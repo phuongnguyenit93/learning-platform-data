@@ -1,140 +1,140 @@
-# Tài khoản cơ sở dữ liệu và quyền vận hành
+# Database Accounts and Operational Privileges
 
-Tài khoản cơ sở dữ liệu của Keycloak là một danh tính hạ tầng có thể đọc và thay đổi dữ liệu cốt lõi của hệ thống danh tính. Nếu tài khoản này có quyền quá rộng hoặc bị lộ, phạm vi ảnh hưởng có thể bao gồm người dùng, client, role, group, credential và cấu hình quan hệ tin cậy của nhiều realm.
+Keycloak's database account is an infrastructure identity capable of reading and modifying core data of the identity system. If this account has overly broad privileges or is compromised, the blast radius can include users, clients, roles, groups, credentials, and trust relationship configurations across multiple realms.
 
-Thiết kế đúng cần cân bằng hai yêu cầu: Keycloak có đủ quyền để hoạt động và thực hiện quy trình nâng cấp được hỗ trợ, còn các tài khoản vận hành không có đặc quyền ngoài nhiệm vụ của chúng. Không thể đạt mục tiêu này chỉ bằng cách đổi tên tài khoản `admin` thành một tên khác.
+Proper design must balance two requirements: Keycloak has sufficient permissions to operate and execute supported upgrade procedures, while operational accounts hold no privileges beyond their duties. This goal cannot be achieved merely by renaming the `admin` account to something else.
 
-Bài học thuộc chương **Dữ liệu và cấu hình**, tập trung vào phân tách tài khoản runtime, migration, backup, restore và monitoring, cùng cách kiểm chứng quyền trong hệ thống Keycloak production. Nội dung không phụ thuộc ngôn ngữ hay framework của các ứng dụng tích hợp.
+This lesson belongs to the **Data and Configuration** chapter and focuses on separating runtime, migration, backup, restore, and monitoring accounts, as well as verifying permissions in production Keycloak systems. The content does not depend on the language or framework of integrated applications.
 
-## 1. Phân biệt ba loại danh tính
+## 1. Distinguish Three Types of Identities
 
-| Danh tính | Được quản lý ở đâu? | Ví dụ nhiệm vụ |
+| Identity | Where Is It Managed? | Example Tasks |
 |---|---|---|
-| Người dùng hoặc service account của realm | Keycloak | Đăng nhập, lấy token, gọi API theo role/scope |
-| Tài khoản quản trị Keycloak | Keycloak và chính sách truy cập quản trị | Quản lý realm, client, người dùng hoặc cấu hình |
-| Tài khoản database | Hệ quản trị cơ sở dữ liệu | Mở kết nối và truy cập bảng/schema phục vụ Keycloak |
+| Realm user or service account | Keycloak | Logging in, obtaining tokens, calling APIs by role/scope |
+| Keycloak admin account | Keycloak and administrative access policies | Managing realms, clients, users, or configurations |
+| Database account | Database management system | Opening connections and accessing tables/schemas for Keycloak |
 
-Tài khoản database không phải một realm user. Cấp role trong Keycloak không trực tiếp cấp quyền SQL, và thu hồi một role quản trị Keycloak không tự thu hồi credential kết nối database.
+A database account is not a realm user. Granting a role in Keycloak does not directly grant SQL privileges, and revoking a Keycloak admin role does not automatically revoke database connection credentials.
 
-Chiều ngược lại cũng quan trọng: người đọc được dữ liệu database có thể tiếp cận nhiều thông tin nhạy cảm dù họ không đăng nhập được vào Admin Console. Vì vậy, quyền database phải được xem là một phần của miền tin cậy danh tính.
+The reverse is also important: someone who can read database data can access sensitive information even if they cannot log in to the Admin Console. Therefore, database permissions must be treated as part of the identity trust domain.
 
-## 2. Phạm vi của tài khoản runtime
+## 2. Scope of the Runtime Account
 
-Keycloak dùng database cho các trạng thái và cấu hình được lưu bền theo phiên bản và chế độ vận hành. Tài khoản ứng dụng thường cần đọc, ghi và xóa dữ liệu của chính nó; không thể coi đây là một ứng dụng chỉ đọc.
+Keycloak uses the database for persisted state and configuration depending on the version and operating mode. The application account typically needs to read, write, and delete its own data; it cannot be treated as a read-only application.
 
-Những hoạt động có thể phát sinh ghi dữ liệu gồm:
+Activities that can generate data writes include:
 
-- Tạo/sửa người dùng, group, role và client.
-- Cập nhật credential và thông tin liên quan đến xác thực.
-- Lưu cấu hình realm, identity provider hoặc provider khác.
-- Lưu những loại phiên, sự kiện và trạng thái được cấu hình để lưu bền.
-- Dọn dữ liệu hết hạn hoặc cập nhật trạng thái của hệ thống.
+- Creating/modifying users, groups, roles, and clients.
+- Updating credentials and authentication-related information.
+- Saving realm, identity provider, or other provider configurations.
+- Storing types of sessions, events, and state configured for persistence.
+- Cleaning up expired data or updating system state.
 
-Chi tiết bảng, sequence và thao tác phụ thuộc phiên bản, hệ database và tính năng sử dụng. Không cắt quyền theo một danh sách bảng quan sát ở một lần đăng nhập rồi giả định đủ cho mọi flow.
+Exact tables, sequences, and operations depend on the version, database system, and features in use. Do not trim permissions based on a list of tables observed during a single login and assume it suffices for every flow.
 
-### Quyền runtime không nên có một cách mặc định
+### Privileges Runtime Should Not Have by Default
 
-- Superuser hoặc tài khoản quản trị toàn hệ database.
-- Tạo database mới, tạo tài khoản hoặc cấp quyền cho tài khoản khác.
-- Đọc/ghi schema của ứng dụng không liên quan.
-- Quản lý replication hoặc cấu hình máy chủ nếu không có nhu cầu đã được xác định.
-- Quyền truy cập hệ điều hành hoặc thực thi chức năng đặc quyền ngoài phạm vi ứng dụng.
+- Superuser or server-wide database administration privileges.
+- Creating new databases, creating accounts, or granting privileges to other accounts.
+- Reading/writing schemas of unrelated applications.
+- Managing replication or server configuration if no defined need exists.
+- Operating system access or executing privileged functions outside application scope.
 
-Một database account chỉ truy cập schema Keycloak vẫn là tài khoản nhạy cảm cao. Quyền tối thiểu thu hẹp phạm vi hạ tầng, không làm dữ liệu bên trong schema trở nên ít nhạy cảm.
+A database account that only accesses the Keycloak schema remains a highly sensitive account. Least privilege narrows the infrastructure blast radius; it does not make the data inside the schema less sensitive.
 
-## 3. Không nhầm realm với ranh giới quyền database
+## 3. Do Not Confuse Realms with Database Permission Boundaries
 
-Nhiều realm trong cùng một triển khai có thể dùng chung database/schema và cùng tài khoản kết nối. Tài khoản đó không tự bị giới hạn theo quyền quản trị của từng realm.
+Multiple realms in the same deployment can share the same database/schema and the same connection account. That account is not automatically restricted by the administrative permissions of individual realms.
 
-Ví dụ, realm `students` và `employees` có đội quản trị ứng dụng khác nhau nhưng cùng nằm trong một database của một cụm Keycloak. Nếu runtime credential cho phép truy cập dữ liệu của cả hai, lộ credential đó có thể ảnh hưởng cả hai realm.
+For example, realms `students` and `employees` have different application administration teams but reside in the same database of one Keycloak cluster. If the runtime credential permits access to both sets of data, compromising that credential can impact both realms.
 
-Nếu tổ chức cần mức phân tách dữ liệu/hạ tầng mạnh hơn giữa tenant hoặc môi trường, phải đánh giá kiến trúc instance, database, schema, credential và mạng tương ứng. Không giả định tạo thêm realm là đã tạo thêm một database security boundary.
+If the organization requires stronger data/infrastructure separation between tenants or environments, evaluate instance, database, schema, credential, and network architectures accordingly. Do not assume creating another realm creates another database security boundary.
 
-Đặc biệt, không dùng chung tài khoản và dữ liệu database giữa production với môi trường thử chỉ để đơn giản hóa cấu hình.
+In particular, never share database accounts and data between production and test environments just to simplify configuration.
 
-## 4. Phân tách các nhiệm vụ vận hành
+## 4. Separating Operational Duties
 
-Một mô hình tham chiếu:
+A reference model:
 
-| Nhiệm vụ | Danh tính riêng | Phạm vi quyền dự kiến |
+| Duty | Dedicated Identity | Expected Permission Scope |
 |---|---|---|
-| Runtime Keycloak | `kc_runtime` | Quyền dữ liệu cần cho vận hành; không quản trị toàn database |
-| Schema migration/nâng cấp | `kc_migration` hoặc cơ chế được kiểm soát tương đương | Quyền DDL/ownership cần thiết trong phạm vi schema theo quy trình được hỗ trợ |
-| Backup | `kc_backup` | Quyền cần cho phương pháp backup đã chọn |
-| Restore | `kc_restore` hoặc vai trò điều phối phục hồi | Quyền tạo/khôi phục ở môi trường đích phù hợp |
-| Monitoring | `kc_monitor` | Metadata/thống kê được chọn, hạn chế dữ liệu ứng dụng |
-| Quản trị database khẩn cấp | Danh tính đặc quyền được bảo vệ | Tác vụ khẩn cấp có thời hạn, audit và phạm vi rõ |
+| Keycloak runtime | `kc_runtime` | Data privileges needed for operations; no database-wide administration |
+| Schema migration/upgrade | `kc_migration` or equivalent controlled mechanism | Required DDL/ownership privileges within the schema per supported procedure |
+| Backup | `kc_backup` | Privileges needed for the chosen backup method |
+| Restore | `kc_restore` or recovery coordination role | Privileges to create/restore in the appropriate target environment |
+| Monitoring | `kc_monitor` | Selected metadata/statistics, restricted from application data |
+| Emergency DB administration | Protected privileged identity | Time-bound emergency tasks with auditing and clear scope |
 
-Tên ở đây là minh họa. Điều quan trọng là credential, quyền hiệu lực và vòng đời truy cập được phân tách, không chỉ có nhiều tên role nhưng cùng một mật khẩu hoặc cùng quyền toàn phần.
+Names here are illustrative. What matters is that credentials, effective permissions, and access lifecycles are separated—not merely having multiple role names sharing the same password or full privileges.
 
-### Không đưa credential migration vào mọi replica nếu không cần
+### Do Not Distribute Migration Credentials to Every Replica Unnecessarily
 
-Nếu quy trình đã hỗ trợ tách migration, quyền nâng cấp nên chỉ xuất hiện trong giai đoạn và thành phần cần dùng. Sau đó, workload runtime không tiếp tục giữ credential có thể thay schema ngoài nhu cầu.
+If the procedure supports separating migrations, upgrade privileges should only be present during the phase and on the component that needs them. Afterward, runtime workloads do not continue holding credentials capable of altering schemas unnecessarily.
 
-Tuy nhiên, không được giả định Keycloak trong mọi phiên bản có thể khởi động với một tài khoản DML-only bằng một thay đổi đơn giản. Phải kiểm tra cách kiểm tra/cập nhật schema thực tế trước khi tách quyền.
+However, do not assume Keycloak in every version can start with a DML-only account via a simple toggle. Verify how schema checks/updates actually work before splitting permissions.
 
-## 5. Quyền DML, DDL và ownership
+## 5. DML, DDL, and Ownership Privileges
 
 ### DML
 
-Các quyền như đọc, thêm, cập nhật và xóa dữ liệu cho phép thực hiện hoạt động ứng dụng trên những đối tượng đã tồn tại. Một số hệ database có quyền riêng cho sequence hoặc đối tượng hỗ trợ.
+Privileges such as reading, inserting, updating, and deleting data allow application operations on existing objects. Some database systems have separate privileges for sequences or supporting objects.
 
 ### DDL
 
-Tạo, thay đổi hoặc xóa bảng, index, constraint và các đối tượng khác thường cần trong migration. Chúng có thể không cần trong trạng thái runtime ổn định nếu quy trình/version hỗ trợ và đã được kiểm chứng.
+Creating, altering, or dropping tables, indexes, constraints, and other objects is typically needed during migrations. They may not be needed during steady-state runtime if supported and verified for the procedure/version.
 
 ### Ownership
 
-Owner của database/schema/table có thể có khả năng vượt ra ngoài tập `GRANT` nhìn thấy trong một đoạn cấu hình. Thu hồi một quyền tường minh không chắc loại được khả năng của owner.
+The owner of a database/schema/table may possess capabilities beyond the `GRANT` statements visible in a configuration snippet. Revoking an explicit privilege does not reliably remove an owner's capabilities.
 
-Tương tự, role membership, quyền kế thừa hoặc khả năng chuyển sang role khác có thể khiến một tài khoản đạt đặc quyền mà người rà soát bỏ sót.
+Similarly, role memberships, inherited privileges, or the ability to switch to another role can allow an account to attain privileges overlooked by a reviewer.
 
-Một bài kiểm tra quyền cần xem:
+A permission audit must inspect:
 
-- Thuộc tính tài khoản, như superuser hoặc quyền tạo role/database.
-- Các role được cấp trực tiếp và gián tiếp.
-- Quyền kế thừa và khả năng dùng vai trò khác.
-- Chủ sở hữu database, schema và đối tượng.
-- Quyền thông qua nhóm/public role hoặc cơ chế tương đương.
-- Default privileges hoặc chính sách cấp quyền cho đối tượng mới.
+- Account attributes, such as superuser or privileges to create roles/databases.
+- Directly and indirectly granted roles.
+- Privilege inheritance and the ability to assume other roles.
+- Owners of the database, schema, and objects.
+- Privileges via groups/`public` role or equivalent mechanisms.
+- Default privileges or permission-granting policies for new objects.
 
-Không chỉ xem một file SQL cấp quyền hiện tại rồi kết luận tài khoản đã tối thiểu.
+Do not inspect only a current permission-granting SQL file and conclude the account is minimal.
 
-## 6. Đặc thù schema migration khi Keycloak khởi động
+## 6. Schema Migration Specifics at Keycloak Startup
 
-Keycloak có cơ chế kiểm tra và xử lý schema phù hợp với phiên bản. Trong các quy trình, cập nhật schema có thể diễn ra khi khởi động, tùy cấu hình và phương thức nâng cấp được hỗ trợ.
+Keycloak has mechanisms to check and handle schemas matching its version. In workflows, schema updates may occur at startup, depending on configuration and supported upgrade methods.
 
-Nếu tài khoản runtime bị thu hồi DDL nhưng quy trình vẫn mong nó tự cập nhật schema, một lần restart hoặc upgrade có thể thất bại dù trước đó dịch vụ đang chạy tốt.
+If the runtime account has DDL revoked while the workflow still expects it to update the schema automatically, a restart or upgrade may fail even though the service previously ran fine.
 
-### Hai mô hình cần đánh giá
+### Two Models to Evaluate
 
-**Mô hình kết hợp:** một tài khoản ứng dụng có quyền cần thiết cho cả khởi động/nâng cấp và runtime trong phạm vi database/schema Keycloak. Mô hình này có thể đơn giản hơn nhưng workload giữ quyền rộng hơn trong thời gian dài.
+**Combined model:** one application account holds the privileges required for both startup/upgrade and runtime within the Keycloak database/schema. This model may be simpler, though the workload retains broader privileges over the long term.
 
-**Mô hình tách nhiệm vụ:** migration được thực hiện bằng danh tính/quy trình riêng; runtime dùng tập quyền nhỏ hơn. Mô hình này chỉ được áp dụng khi phiên bản, cấu hình và quy trình triển khai hỗ trợ đầy đủ, bao gồm các thao tác startup cần thiết.
+**Separated-duties model:** migrations are executed by a separate identity/workflow; runtime uses a smaller privilege set. This model should only be adopted when fully supported by the version, configuration, and deployment workflow, including required startup operations.
 
-Không nên tuyên bố mô hình tách đã hoạt động chỉ vì migration thủ công tạo được bảng. Cần kiểm tra:
+Do not declare the separated model working just because a manual migration created tables. Verify:
 
-1. Khởi động bình thường với schema đúng phiên bản.
-2. Những bảng/metadata hoặc khóa migration mà startup cần truy cập.
-3. Nâng cấp theo đường hỗ trợ, với thứ tự dừng/khởi động và khả năng tương thích đúng.
-4. Quyền của các đối tượng mới sau migration.
-5. Các replica/vùng và quy trình phục hồi có cùng hành vi.
+1. Normal startup with a schema matching the version.
+2. Which tables/metadata or migration locks startup needs to access.
+3. Upgrades along a supported path, with proper stop/start ordering and compatibility.
+4. Permissions on newly created objects after migration.
+5. That replicas/regions and recovery procedures behave identically.
 
-Không tự sửa bảng Keycloak hoặc metadata migration để bỏ qua lỗi quyền. Điều đó có thể làm mất tính nhất quán và tạo trạng thái không được quy trình nâng cấp hỗ trợ.
+Do not manually edit Keycloak tables or migration metadata to bypass permission errors. Doing so can break consistency and create a state unsupported by the upgrade process.
 
-### Điều phối migration
+### Coordinating Migrations
 
-Nhiều node khởi động cùng lúc có thể cần phối hợp thông qua cơ chế của sản phẩm/database. Thiết kế triển khai phải tuân thủ cách nâng cấp được hỗ trợ, không suy rằng mọi phiên bản có thể trộn trong một rolling upgrade tùy ý.
+Multiple nodes starting simultaneously may require coordination through product/database mechanisms. Deployment design must adhere to supported upgrade methods, rather than assuming any versions can be mixed in an arbitrary rolling upgrade.
 
-Nếu gặp lock hoặc migration chưa hoàn tất, điều tra tiến trình thực sự đang chạy và trạng thái database. Không xóa lock theo thói quen khi chưa xác định không còn thao tác đang thực hiện.
+If encountering a lock or incomplete migration, investigate the actual running process and database state. Do not habitually delete locks before confirming no operation is still in progress.
 
-## 7. Ví dụ phân quyền PostgreSQL ở mức khái niệm
+## 7. Conceptual PostgreSQL Privilege Example
 
-Ví dụ sau minh họa ý tưởng cấp quyền dữ liệu cho một runtime role trong một schema đã tồn tại và đã được migration bằng quy trình phù hợp. Nó không phải bộ quyền được chứng nhận cho mọi phiên bản Keycloak hoặc mọi cách quản lý schema.
+The following example illustrates the idea of granting data privileges to a runtime role in a schema that already exists and has been migrated via an appropriate procedure. It is not a certified privilege set for all Keycloak versions or all schema management methods.
 
 ```sql
--- Database iam_db và schema keycloak đã được chuẩn bị.
--- Credential/cơ chế xác thực được cấp qua kênh riêng, không ghi vào script.
+-- Database iam_db and schema keycloak have already been prepared.
+-- Credentials/authentication mechanisms are supplied via a separate channel, not written in the script.
 CREATE ROLE kc_runtime
     LOGIN
     NOSUPERUSER
@@ -149,28 +149,28 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     ON ALL TABLES IN SCHEMA keycloak
     TO kc_runtime;
 
--- Chỉ cần khi các đối tượng/phiên bản triển khai thực sự sử dụng sequence.
+-- Only needed when deployment objects/versions actually use sequences.
 GRANT USAGE
     ON ALL SEQUENCES IN SCHEMA keycloak
     TO kc_runtime;
 ```
 
-Các điểm phải kiểm tra trước khi áp dụng:
+Points to verify before applying:
 
-- Runtime không sở hữu các đối tượng hoặc có role membership cho phép đạt quyền rộng hơn ngoài ý định.
-- Những quyền từ `PUBLIC` hoặc role khác không làm mở schema/database không liên quan.
-- Startup và migration có quy trình thích hợp với quyền đang cấp.
-- Các bảng metadata cần thiết và hành vi sequence đã được kiểm thử.
-- Cơ chế xác thực database không được cấu hình thành cho phép kết nối tùy ý chỉ vì role có `LOGIN`.
+- Runtime does not own objects or hold role memberships granting broader unintended privileges.
+- Privileges from `PUBLIC` or other roles do not expose unrelated schemas/databases.
+- Startup and migration have processes aligned with the granted permissions.
+- Required metadata tables and sequence behaviors have been tested.
+- Database authentication is not configured to allow arbitrary connections simply because the role has `LOGIN`.
 
-Quyền `ON ALL TABLES` áp dụng cho những bảng hiện có trong phạm vi schema ở thời điểm thực thi. Nó không mặc nhiên bảo đảm mọi bảng mới sau một lần nâng cấp đều có cùng quyền.
+The `ON ALL TABLES` privilege applies to tables currently existing within the schema at execution time. It does not automatically guarantee that every new table after an upgrade will receive the same privileges.
 
-### Quyền mặc định cho đối tượng mới
+### Default Privileges for New Objects
 
-Có thể quản lý default privileges theo role thực sự tạo đối tượng, ví dụ:
+Default privileges can be managed per role that actually creates objects, for example:
 
 ```sql
--- Chỉ đúng nếu đối tượng mới được tạo dưới role kc_owner tương ứng.
+-- Only valid if new objects are created under the corresponding kc_owner role.
 ALTER DEFAULT PRIVILEGES FOR ROLE kc_owner IN SCHEMA keycloak
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO kc_runtime;
 
@@ -178,198 +178,198 @@ ALTER DEFAULT PRIVILEGES FOR ROLE kc_owner IN SCHEMA keycloak
     GRANT USAGE ON SEQUENCES TO kc_runtime;
 ```
 
-Nếu migration tạo đối tượng dưới một role khác, các default privileges này không tự áp dụng cho nó. Owner role, login role và role dùng khi tạo đối tượng phải được hiểu chính xác.
+If migration creates objects under a different role, these default privileges do not automatically apply to them. The owner role, login role, and object-creating role must be understood accurately.
 
-Không sao chép bộ quyền này sang hệ database khác rồi đổi tên câu lệnh. Mỗi hệ có mô hình ownership, schema, sequence và quyền vận hành riêng.
+Do not copy this privilege set to another database system and just rename statements. Each system has its own ownership, schema, sequence, and operational privilege model.
 
-## 8. Backup, restore và monitoring không dùng chung quyền runtime
+## 8. Backup, Restore, and Monitoring Do Not Share Runtime Privileges
 
 ### Backup
 
-Một tài khoản có thể đọc database phục vụ backup vẫn có thể đọc password hash, client secret hoặc vật liệu khóa lưu trong phạm vi đó. “Read-only” không có nghĩa ít nhạy cảm đối với hệ thống danh tính.
+An account that can read the database for backups can still read password hashes, client secrets, or key material stored within that scope. "Read-only" does not mean low-sensitivity for an identity system.
 
-Phương pháp logical dump, snapshot hoặc physical backup có yêu cầu quyền khác nhau. Một cơ chế replication/physical backup có thể cho khả năng rộng hơn nhiều so với một số quyền đọc bảng. Chọn phương pháp và quyền theo tài liệu của hệ database, đồng thời bảo vệ artifact backup như dữ liệu nhạy cảm.
+Logical dump, snapshot, or physical backup methods have different privilege requirements. A replication/physical backup mechanism may confer much broader capabilities than certain table read permissions. Choose methods and privileges per the database system's documentation, and protect backup artifacts as sensitive data.
 
-Không tái sử dụng runtime credential cho mọi job backup chỉ vì nó đã có sẵn trong secret store.
+Do not reuse the runtime credential for every backup job simply because it is already in the secret store.
 
 ### Restore
 
-Restore thường cần tạo hoặc thay dữ liệu/đối tượng tại môi trường đích. Quyền này khác với chỉ đọc bản sao.
+Restoring typically requires creating or replacing data/objects in the target environment. These privileges differ from merely reading a backup.
 
-Thực hiện restore test trong môi trường cách ly; xác minh chuỗi kết nối không trỏ production trước khi ghi dữ liệu. Quyền restore production phải thuộc quy trình được kiểm soát, không nằm thường trực trong một job kiểm tra backup.
+Run restore tests in an isolated environment; verify the connection string does not point to production before writing data. Production restore privileges must belong to a controlled workflow, not sit permanently in a backup verification job.
 
 ### Monitoring
 
-Monitoring cần thống kê kết nối, dung lượng, lock, độ trễ hoặc replication theo phạm vi. Nó không nên mặc nhiên có quyền đọc toàn bộ bảng người dùng/credential.
+Monitoring needs connection, storage, lock, latency, or replication statistics within scope. It should not by default have permission to read entire user/credential tables.
 
-Một số view thống kê hoặc query log có thể lộ SQL text, định danh hoặc dữ liệu. Đánh giá quyền và output của công cụ monitoring, không chỉ quyền truy vấn bảng nghiệp vụ.
+Some statistics views or query logs can expose SQL text, identifiers, or data. Evaluate the privileges and outputs of monitoring tools, not just business table query permissions.
 
-### Truy cập con người
+### Human Access
 
-Tránh một tài khoản dùng chung cho mọi người trực vận hành. Danh tính riêng hoặc cơ chế truy cập có thể truy vết giúp biết ai thực hiện thay đổi, thay vì chỉ biết một tên `dbadmin` chung.
+Avoid a single shared account for all on-call operators. Individual identities or traceable access mechanisms identify who made changes rather than showing only a generic `dbadmin` name.
 
-## 9. Credential database và đường mạng
+## 9. Database Credentials and Network Paths
 
-### Lưu và phân phối credential
+### Storing and Distributing Credentials
 
-Lưu credential trong hệ thống quản lý secret phù hợp và cấp quyền đọc theo workload/môi trường. Không ghi mật khẩu vào image, Git, command history, ticket hoặc output chẩn đoán.
+Store credentials in an appropriate secret management system and grant read access per workload/environment. Do not write passwords into images, Git, command history, tickets, or diagnostic outputs.
 
-Ví dụ ý định cấu hình:
+Example configuration intent:
 
 ```text
-Database vendor:     hệ được hỗ trợ trong triển khai
-Database/schema:     dành cho môi trường Keycloak tương ứng
-Runtime username:    danh tính runtime đã được giới hạn
-Runtime credential:  được cấp qua secret manager
-Database endpoint:   địa chỉ được xác thực qua TLS theo cấu hình
+Database vendor:     supported system in deployment
+Database/schema:     dedicated to the corresponding Keycloak environment
+Runtime username:    scoped runtime identity
+Runtime credential:  supplied via secret manager
+Database endpoint:   address verified via TLS per configuration
 ```
 
-URL kết nối có thể chứa credential hoặc tham số nhạy cảm. Công cụ log cấu hình cần che chúng phù hợp, không chỉ che trường có tên `password`.
+Connection URLs may contain credentials or sensitive parameters. Configuration logging tools must mask them properly, not just mask a field named `password`.
 
-### TLS và xác thực server
+### TLS and Server Authentication
 
-Kết nối được mã hóa nhưng không kiểm tra đúng server vẫn có thể bị dẫn tới một endpoint không mong muốn. Cấu hình TLS cần phù hợp với chứng thư, hostname và trust store của hệ database.
+A connection that is encrypted but fails to verify the server properly can still be routed to an unwanted endpoint. TLS configuration must match the database system's certificate, hostname, and trust store.
 
-Nếu nền tảng hỗ trợ xác thực bằng danh tính máy hoặc credential ngắn hạn, đánh giá cách tích hợp với pool và vòng đời credential. Không mặc định đổi cơ chế xác thực là không cần xử lý refresh/reconnect.
+If the platform supports machine identity authentication or short-lived credentials, evaluate integration with pooling and credential lifecycles. Do not assume changing the authentication mechanism eliminates the need to handle refresh/reconnect.
 
-### Giới hạn nguồn kết nối
+### Restricting Connection Sources
 
-Database chỉ nên nhận các nguồn cần thiết: workload Keycloak, migration, backup và monitoring theo thiết kế. Hạn chế mạng giúp giảm phạm vi dùng credential bị lộ, nhưng không thay thế quyền SQL.
+The database should only accept necessary sources: Keycloak workloads, migration, backup, and monitoring by design. Network restrictions limit the blast radius of leaked credentials, though they do not replace SQL permissions.
 
-Một workload cùng mạng bị chiếm quyền có thể thử kết nối nếu firewall cho phép quá rộng. Cần định nghĩa nguồn theo mức chi tiết mà nền tảng hỗ trợ và rà soát các đường truy cập dự phòng.
+A compromised workload on the same network can attempt to connect if firewall rules are overly permissive. Define sources at the granularity supported by the platform and audit fallback access paths.
 
-## 10. Connection pool cũng là quyền sử dụng tài nguyên
+## 10. Connection Pools Are Also Resource Usage Privileges
 
-Mỗi node Keycloak có thể duy trì pool kết nối. Số kết nối tối đa của database phải bao phủ trạng thái triển khai nhiều node, kể cả replica tăng tạm trong rolling deployment và các tác vụ vận hành.
+Each Keycloak node can maintain a connection pool. The database's maximum connection count must cover multi-node deployment states, including temporary extra replicas during rolling deployments and operational tasks.
 
-Mô hình tính sơ bộ:
+A rough calculation model:
 
 ```text
-N_node_tối_đa × P_pool_mỗi_node
+N_max_nodes × P_pool_per_node
 + C_migration_backup_monitoring
-+ C_ứng_dụng_khác
-+ C_dự_phòng
-<= Giới_hạn_kết_nối_có_thể_sử_dụng
++ C_other_apps
++ C_reserve
+<= Usable_connection_limit
 ```
 
-Ví dụ, bốn node tại thời điểm rollout, mỗi node tối đa 30 kết nối, dùng tối đa 120 kết nối. Nếu nhóm tác vụ vận hành và ứng dụng khác cần 50, phải còn đủ phần dự phòng trong giới hạn khả dụng đã tính, không chỉ giới hạn danh nghĩa của máy chủ.
+For example, four nodes during rollout, each with a maximum of 30 connections, use up to 120 connections. If operational tasks and other applications need 50, sufficient buffer must remain within the calculated usable limit, not just the server's nominal limit.
 
-Cần chú ý:
+Pay attention to:
 
-- Mở rộng số node có thể làm vượt giới hạn dù mỗi node không đổi.
-- Một rollout tạo node mới trước khi node cũ dừng có thể tăng đột biến kết nối.
-- Retry dồn dập khi database lỗi có thể làm chậm phục hồi.
-- Timeout rất dài có thể khiến request tích tụ và che giấu vấn đề.
-- Connection limit theo role có thể hữu ích nhưng phải khớp tổng pool hợp lệ.
+- Scaling up node counts can exceed limits even when each node's configuration is unchanged.
+- A rollout creating new nodes before old ones stop can spike connections.
+- Aggressive retries during database errors can slow recovery.
+- Very long timeouts can cause requests to pile up and mask problems.
+- Per-role connection limits can be useful but must align with valid total pools.
 
-Không tăng pool vô hạn để xử lý mọi lỗi latency. Kiểm tra query, lock, dung lượng, tài nguyên database và hành vi ứng dụng theo bằng chứng.
+Do not increase pools indefinitely to fix every latency error. Investigate queries, locks, capacity, database resources, and application behavior based on evidence.
 
-## 11. Rotation credential và kết nối đang mở
+## 11. Credential Rotation and Open Connections
 
-Thay mật khẩu database không nhất thiết làm các kết nối đã xác thực bị đóng ngay. Pool có thể tiếp tục sử dụng kết nối cũ, rồi mới thất bại khi mở kết nối mới.
+Changing a database password does not necessarily close already-authenticated connections immediately. Pools may continue using old connections and only fail when opening new ones.
 
-Một quy trình rotation cần kiểm chứng:
+A rotation workflow must verify:
 
-1. Khả năng chuyển tiếp credential theo cơ chế database/nền tảng được chọn.
-2. Cách phân phối credential mới đến mọi replica và job.
-3. Workload có cần reload/restart pool hay không.
-4. Một kết nối mới thực sự xác thực bằng credential mới thành công.
-5. Credential cũ không còn mở được kết nối mới sau khi kết thúc chuyển đổi.
-6. Các kết nối cũ đã được xử lý theo mục tiêu, đặc biệt khi có sự cố lộ credential.
+1. Credential overlap capability per the chosen database/platform mechanism.
+2. How the new credential is distributed to every replica and job.
+3. Whether workloads require pool reload/restart.
+4. That a new connection genuinely authenticates successfully with the new credential.
+5. That the old credential can no longer open new connections after cutover completes.
+6. That existing connections are handled according to target policy, especially during credential exposure incidents.
 
-Tùy hệ database, có thể dùng danh tính mới hoặc cơ chế chuyển tiếp được hỗ trợ. Nếu đổi login role, phải kiểm tra ownership, default privileges và các quyền liên quan; không chỉ sao chép mật khẩu.
+Depending on the database system, a new identity or supported overlap mechanism may be used. If changing the login role, check ownership, default privileges, and related permissions; do not just copy the password.
 
-### Thu hồi tài khoản khi có sự cố
+### Revoking Accounts During an Incident
 
-Vô hiệu login hoặc thu hồi quyền mở kết nối không tự bảo đảm đã chấm dứt mọi session database đang tồn tại. Cần xác minh hành vi của hệ database và xử lý các kết nối liên quan theo quy trình.
+Disabling login or revoking connection privileges does not guarantee all existing database sessions are terminated. Verify database system behavior and terminate relevant connections per procedure.
 
-Không đóng hàng loạt mọi kết nối của một database dùng chung mà không đánh giá tác động. Phải xác định principal, nguồn và phiên cần xử lý, đồng thời bảo đảm workload hợp lệ có đường khôi phục bằng credential an toàn.
+Do not bulk-terminate all connections to a shared database without assessing impact. Identify the principal, source, and sessions to terminate, while ensuring legitimate workloads have a recovery path with safe credentials.
 
-## 12. Không sửa dữ liệu Keycloak trực tiếp như công cụ quản trị thường ngày
+## 12. Do Not Edit Keycloak Data Directly as a Routine Admin Tool
 
-Một tài khoản SQL có quyền cập nhật có thể bỏ qua validation, audit, cache invalidation và logic của Keycloak. Sửa trực tiếp bảng để đổi role, reset credential hoặc xử lý lỗi có thể tạo trạng thái không nhất quán.
+A SQL account with update permissions can bypass Keycloak's validation, auditing, cache invalidation, and logic. Editing tables directly to change roles, reset credentials, or resolve errors can create inconsistent state.
 
-Ưu tiên Admin Console, Admin REST API hoặc cơ chế được hỗ trợ cho thao tác quản trị. Nếu phải có can thiệp database đặc biệt, cần quy trình cụ thể phù hợp với phiên bản và sự cố, không biến một câu SQL tìm thấy trên mạng thành thao tác vận hành tiêu chuẩn.
+Prefer the Admin Console, Admin REST API, or supported mechanisms for administrative actions. If special database intervention is required, follow a specific procedure appropriate for the version and incident, rather than turning an ad-hoc SQL query found online into standard operating procedure.
 
-Cũng không dùng truy vấn đọc toàn bộ bảng credential để chẩn đoán một lỗi đăng nhập đơn lẻ. Chọn bằng chứng ít nhạy cảm hơn nếu đủ để xác định vấn đề.
+Likewise, do not query the entire credential table to diagnose a single login error. Choose less sensitive evidence if sufficient to identify the problem.
 
-## 13. Ma trận kiểm chứng quyền
+## 13. Privilege Verification Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Runtime khởi động với schema đúng phiên bản | Thành công theo mô hình quyền đã chọn |
-| Login, MFA, cập nhật hồ sơ và refresh theo cấu hình | Các hoạt động hợp lệ không gặp lỗi quyền |
-| Tạo/sửa client, role, group bằng công cụ quản trị được phép | Database hỗ trợ đúng thao tác ứng dụng |
-| Runtime truy cập schema ứng dụng không liên quan | Bị từ chối |
-| Runtime tạo database/role hoặc dùng đặc quyền ngoài thiết kế | Bị từ chối |
-| Migration trên bản sao kiểm thử | Hoàn thành theo đường nâng cấp được hỗ trợ |
-| Bảng/sequence mới sau migration | Có đúng quyền runtime, không dựa vào may mắn |
-| Backup/restore thử | Hoạt động với danh tính và môi trường đúng phạm vi |
-| Monitoring | Đọc đủ thống kê cần thiết, không được mở rộng dữ liệu ngoài mục tiêu |
-| Rotation credential | Kết nối mới dùng credential mới thành công; credential cũ bị xử lý theo kế hoạch |
-| Rollout/failover | Không vượt pool và không quay về credential/quyền cũ |
+| Runtime starts with version-matched schema | Succeeds under the chosen privilege model |
+| Login, MFA, profile update, and refresh per config | Legitimate operations encounter no permission errors |
+| Create/edit clients, roles, groups via permitted admin tools | Database supports application operations properly |
+| Runtime accesses unrelated application schema | Denied |
+| Runtime creates database/role or uses out-of-design privileges | Denied |
+| Migration on test copy | Completes along the supported upgrade path |
+| New tables/sequences after migration | Have proper runtime permissions, not relying on luck |
+| Backup/restore test | Operates with scoped identity and environment |
+| Monitoring | Reads needed stats, cannot expand data access beyond target |
+| Credential rotation | New connections succeed with new credential; old credential handled per plan |
+| Rollout/failover | Does not exceed pool limits and does not revert to old credentials/permissions |
 
-Kiểm thử “không có lỗi” cần bao phủ các hành vi ghi dữ liệu và job nền quan trọng. Một health check trả thành công không chứng minh mọi quyền vận hành cần thiết đều đủ.
+"Error-free" testing must cover key write behaviors and background jobs. A passing health check does not prove all required operational privileges are sufficient.
 
-Ngược lại, nếu một phép thử DDL bị từ chối nhưng runtime là owner hoặc có thể chuyển sang role đặc quyền khác, chưa thể kết luận đặc quyền đã được loại bỏ. Phải kiểm tra quyền hiệu lực đầy đủ.
+Conversely, if a DDL test is denied yet runtime is an owner or can switch to another privileged role, one cannot conclude privileges have been removed. Full effective permissions must be audited.
 
-## 14. Chẩn đoán các lỗi phổ biến
+## 14. Diagnosing Common Errors
 
-### Đăng nhập database thất bại
+### Database Login Failed
 
-Kiểm tra endpoint, username, phương thức xác thực, credential được nạp, TLS và giới hạn nguồn. Không cấp thêm quyền SQL để sửa lỗi chưa qua được bước xác thực kết nối.
+Check endpoint, username, authentication method, loaded credential, TLS, and source restrictions. Do not grant extra SQL permissions to fix an error that failed before passing connection authentication.
 
-### `permission denied` trên schema hoặc bảng
+### `permission denied` on Schema or Table
 
-Xác định câu lệnh/thao tác đang thất bại, schema thực tế, owner, role hiệu lực và thời điểm đối tượng được tạo. Sau migration, đối tượng mới có thể chưa nhận đúng quyền do default privileges đặt cho sai role tạo.
+Identify the failing statement/operation, actual schema, owner, effective role, and when the object was created. After a migration, new objects might lack proper permissions because default privileges were set for the wrong creator role.
 
-Không sửa bằng superuser nếu chưa xác định quyền thiếu chính xác. Một lỗi do trỏ nhầm database/schema cần sửa cấu hình, không mở rộng tài khoản sang dữ liệu khác.
+Do not fix with superuser before determining the exact missing privilege. An error caused by pointing to the wrong database/schema requires fixing configuration, not expanding account access to other data.
 
-### Runtime chạy ổn nhưng upgrade thất bại
+### Runtime Works Fine but Upgrade Fails
 
-Kiểm tra mô hình migration, quyền DDL, ownership và metadata cần thiết. Đây có thể là khoảng trống trong quy trình tách nhiệm vụ, không phải lý do tự chỉnh schema để bỏ qua migration.
+Check the migration model, DDL permissions, ownership, and required metadata. This may be a gap in the separated-duties workflow, not a reason to manually edit the schema to skip migration.
 
-### Lỗi kết nối chỉ xảy ra khi rollout
+### Connection Errors Occur Only During Rollout
 
-Đối chiếu tổng pool ở trạng thái nhiều node nhất, giới hạn theo role/server và các job vận hành cùng thời điểm. Một pool cho từng node hợp lý vẫn có thể làm tổng vượt ngưỡng.
+Compare total pool usage at peak node count, per-role/server limits, and concurrent operational jobs. A per-node pool that seems reasonable can still push the total over the threshold.
 
-### Đổi mật khẩu rồi một số node vẫn hoạt động, số khác lỗi
+### After Password Change Some Nodes Work While Others Fail
 
-Node còn kết nối trong pool có thể chưa xác thực lại; node mới phải mở kết nối bằng credential đang được cấp. Kiểm tra phiên bản secret và thực hiện phép thử kết nối mới, tránh kết luận rotation đã thành công chỉ từ node cũ.
+Nodes retaining pooled connections may not have re-authenticated; new nodes must open connections with the supplied credential. Check secret versions and run a new-connection test rather than concluding rotation succeeded based only on old nodes.
 
-### Tài khoản backup không cần quyền ghi nhưng vẫn nhạy cảm
+### Backup Account Lacks Write Privileges Yet Remains Sensitive
 
-Rủi ro đọc bí mật vẫn tồn tại. Giới hạn nơi dùng, thời gian truy cập, khả năng xuất dữ liệu và bảo vệ artifact, thay vì coi read-only là đã đủ.
+Secret-reading risk still exists. Restrict where it is used, access duration, data export capabilities, and artifact protection rather than treating read-only as sufficient.
 
-## 15. Ví dụ vận hành cho nền tảng học tập
+## 15. Operational Example for the Learning Platform
 
-Một cụm Keycloak có ba replica, một database riêng và quy trình triển khai có thể tạo thêm một replica tạm. Đội nền tảng muốn tránh mọi replica giữ quyền nâng cấp thường trực.
+A Keycloak cluster has three replicas, a dedicated database, and a deployment workflow that may create one temporary extra replica. The platform team wants to avoid having every replica permanently hold upgrade privileges.
 
-Kế hoạch được kiểm chứng trên bản sao môi trường:
+The verified plan on an environment copy:
 
-- Xác định cách phiên bản Keycloak kiểm tra/cập nhật schema và những quyền startup thực sự cần.
-- Chuẩn bị danh tính migration theo quy trình nâng cấp được hỗ trợ.
-- Cấp runtime quyền dữ liệu đã kiểm thử, không sở hữu đối tượng ngoài ý định.
-- Cấu hình quyền đối tượng mới đúng role thực sự tạo chúng.
-- Dùng tài khoản backup và monitoring riêng, với output không chứa secret.
-- Tính pool theo bốn replica ở thời điểm rollout, không chỉ ba replica ổn định.
-- Diễn tập nâng cấp, rotation và restore trước khi áp dụng production.
+- Determine how the Keycloak version checks/updates schemas and which startup permissions are actually needed.
+- Prepare a migration identity following the supported upgrade procedure.
+- Grant runtime tested data privileges without unintended object ownership.
+- Configure new-object privileges for the exact role that actually creates them.
+- Use separate backup and monitoring accounts, with outputs free of secrets.
+- Size pools for four replicas during rollout, not just three steady-state replicas.
+- Rehearse upgrades, rotation, and restores before applying to production.
 
-Trong diễn tập đầu, login thành công nhưng một thao tác quản trị ghi vào bảng mới thất bại. Nguyên nhân là bảng được tạo dưới role khác với role được đặt default privileges. Đội sửa quy trình tạo/cấp quyền và kiểm thử lại, thay vì cấp superuser cho runtime.
+During the first drill, login succeeded, but an administrative write to a new table failed. The cause was that the table was created under a different role than the one configured in default privileges. The team fixed the creation/permission-granting process and re-tested, rather than granting superuser to runtime.
 
-Một bài học khác là sau rotation, các replica cũ còn kết nối nên vẫn khỏe, còn replica mới lỗi xác thực. Phép thử mở kết nối mới giúp phát hiện việc một secret reference chưa được cập nhật trước khi rollout rộng.
+Another lesson was that after rotation, old replicas still held open connections and appeared healthy, while new replicas failed authentication. A new-connection test caught an un-updated secret reference before wide rollout.
 
-## 16. Tiêu chí hoàn thành thiết kế quyền
+## 16. Privilege Design Completion Criteria
 
-Một thiết kế tài khoản database phù hợp cần có bằng chứng rằng:
+An appropriate database account design needs evidence that:
 
-- Runtime không có đặc quyền hạ tầng ngoài nhu cầu đã xác định.
-- Quyền hiệu lực được kiểm tra cả membership, ownership và default privileges.
-- Migration/startup/nâng cấp được hỗ trợ với mô hình quyền đã chọn.
-- Backup, restore, monitoring và truy cập con người có danh tính/phạm vi rõ ràng.
-- Credential, TLS và nguồn kết nối được bảo vệ.
-- Pool được tính cho mở rộng, rollout và tác vụ vận hành.
-- Rotation/thu hồi xử lý cả kết nối mới và session đã tồn tại theo mục tiêu.
-- Khôi phục và failover không phục hồi credential hoặc quyền đã bị loại bỏ.
+- Runtime holds no infrastructure privileges beyond defined needs.
+- Effective permissions are audited across memberships, ownership, and default privileges.
+- Migration/startup/upgrade are supported under the chosen privilege model.
+- Backup, restore, monitoring, and human access have clear identities/scopes.
+- Credentials, TLS, and connection sources are protected.
+- Pools are sized for scaling, rollouts, and operational tasks.
+- Rotation/revocation handles both new connections and existing sessions per objectives.
+- Recovery and failover do not reinstate removed credentials or permissions.
 
-Quyền database là quyền đối với nền tảng danh tính ở tầng lưu trữ. Giới hạn đúng phải đi cùng khả năng vận hành đã kiểm chứng, để mỗi tài khoản chỉ có quyền cần thiết và mỗi giai đoạn thay đổi đều có đường thực hiện rõ ràng.
+Database permissions are privileges over the identity platform at the storage layer. Proper restrictions must pair with verified operability, so every account has only the permissions it needs and every change phase has a clear execution path.

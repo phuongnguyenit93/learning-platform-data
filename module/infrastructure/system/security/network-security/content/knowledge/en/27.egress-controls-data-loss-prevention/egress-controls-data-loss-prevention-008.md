@@ -1,76 +1,76 @@
-# Giới hạn upload từ workload: kiểm soát egress và chống thất thoát dữ liệu
+# Limiting Workload Uploads: Egress Controls and Data Loss Prevention
 
-## 1. Vì sao upload từ workload là một ranh giới bảo mật quan trọng?
+## 1. Why Are Workload Uploads a Critical Security Boundary?
 
-Một workload trên Kubernetes, máy ảo, nền tảng serverless hay hệ thống CI/CD có thể gửi dữ liệu ra ngoài để hoàn tất công việc hợp lệ: tải artifact lên kho lưu trữ, đồng bộ bản sao lưu, gửi telemetry, cập nhật dữ liệu tới đối tác hoặc đẩy kết quả xử lý lên object storage. Nhưng cùng một khả năng **upload** cũng có thể bị lạm dụng: gửi thông tin khách hàng sang tài khoản cloud không thuộc tổ chức, làm rò secrets qua HTTP request, đưa database dump ra một dịch vụ chia sẻ file, hoặc chuyển dữ liệu sang đích ngoài phạm vi được phê duyệt.
+A workload on Kubernetes, a virtual machine, a serverless platform, or a CI/CD system may send data outward to complete legitimate tasks: pushing artifacts to a repository, syncing backups, sending telemetry, updating partner data, or writing processing results to object storage. Yet that same **upload** capability can be abused: sending customer information to an unauthorized cloud account, leaking secrets via HTTP requests, sending a database dump to a file-sharing service, or transferring data to a destination outside the approved scope.
 
-**Giới hạn upload từ workload** không đơn thuần là đặt **giới hạn kích thước file**. Đây là một tập hợp chính sách xác định:
+**Limiting workload uploads** is not merely setting a **file size cap**. It is a set of policies defining:
 
-1. **Workload nào** được phép gửi dữ liệu ra ngoài?
-2. **Loại dữ liệu nào** được xuất khỏi trust boundary?
-3. **Đích nào** được phép nhận và ai sở hữu đích đó?
-4. **Giao thức, đường truyền và thao tác nào** được phép thực hiện?
-5. **Khối lượng/tốc độ/tần suất** upload nằm trong giới hạn nghiệp vụ nào?
-6. **Ai phê duyệt ngoại lệ**, log gì, giám sát thế nào và có thể chặn/thu hồi khi phát hiện bất thường không?
+1. **Which workloads** are permitted to send data outward?
+2. **Which data types** may cross the trust boundary?
+3. **Which destinations** may receive data, and who owns those destinations?
+4. **Which protocols, transport paths, and operations** are allowed?
+5. **What upload volume, rate, and frequency** stay within business bounds?
+6. **Who approves exceptions**, what gets logged, how is it monitored, and can transfers be blocked or revoked upon anomaly?
 
-Trong module **SECURITY_NETWORK_SECURITY**, chủ đề này kết nối **network segmentation, firewall, IDS/IPS, proxy, TLS/mTLS, DNS, Zero Trust Network Access, bảo mật mạng cloud, phân tích flow logs, threat modeling và data loss prevention (DLP)**. Các lớp mạng làm giảm đường thoát dữ liệu, còn **identity và policy ở mức ứng dụng/dữ liệu** quyết định liệu một upload có được phép hay không.
+Within the **SECURITY_NETWORK_SECURITY** module, this topic connects **network segmentation, firewalls, IDS/IPS, proxies, TLS/mTLS, DNS, Zero Trust Network Access, cloud network security, flow log analysis, threat modeling, and data loss prevention (DLP)**. Network layers narrow data exit paths, while **identity and application/data-layer policy** determine whether an upload is allowed.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **egress allowlist, network byte quota, L7 upload policy, DLP content inspection, object-level IAM** và hạn mức nghiệp vụ.
-- Mô hình hóa **workload identity → đích → dữ liệu → hành động upload** thay vì chỉ dựa trên source IP.
-- Giải thích vì sao **HTTPS/TLS, proxy, NAT, DNS, multipart uploads, signed URLs, gRPC streams và QUIC** làm kiểm soát upload phức tạp.
-- Thiết kế **network default deny, egress gateway, proxy authorization, DLP, object storage policy, audit và rate/volume controls** theo các ranh giới thực tế.
-- Phân biệt những thứ **thấy được** ở VPC flow log, firewall, L7 proxy, application và data store; tránh kết luận exfiltration chỉ từ số byte.
-- Thực hiện bài lab **Python offline** phân loại các upload được mô phỏng, xây ma trận kiểm thử **ALLOW/DENY**, runbook và cơ chế vận hành an toàn.
+- Distinguish **egress allowlists, network byte quotas, L7 upload policies, DLP content inspection, object-level IAM**, and business limits.
+- Model **workload identity → destination → data → upload action** instead of relying solely on source IP.
+- Explain why **HTTPS/TLS, proxies, NAT, DNS, multipart uploads, signed URLs, gRPC streams, and QUIC** complicate upload enforcement.
+- Design **network default deny, egress gateways, proxy authorization, DLP, object storage policies, audits, and rate/volume controls** aligned with real boundaries.
+- Distinguish what is **visible** in VPC flow logs, firewalls, L7 proxies, applications, and data stores; avoid concluding exfiltration purely from byte counts.
+- Complete an **offline Python lab** classifying simulated uploads, building an **ALLOW/DENY** test matrix, runbook, and safe operations.
 
-### 1.2. Những điều cần nhớ ngay từ đầu
+### 1.2. Essentials to Remember Up Front
 
-**Chặn tất cả HTTP POST** không phải là chính sách DLP hoàn chỉnh: upload có thể dùng **PUT, PATCH, gRPC client stream, WebSocket, S3 multipart, chunked requests hoặc giao thức khác**. Ngược lại, một POST có thể là JSON nhỏ hợp lệ, không phải upload tệp.
+**Blocking all HTTP POSTs** is not a complete DLP policy: uploads can use **PUT, PATCH, gRPC client streams, WebSockets, S3 multipart, chunked requests, or other protocols**. Conversely, a POST might be a small valid JSON call rather than a file upload.
 
-**HTTPS không tự chống rò rỉ dữ liệu.** TLS bảo vệ bí mật trên đường truyền với peer được xác thực, nhưng nếu workload được phép kết nối và gửi nội dung cho một đích không nên nhận dữ liệu, TLS vẫn vận chuyển nội dung đó thành công.
+**HTTPS does not prevent data leakage by itself.** TLS protects confidentiality in transit to an authenticated peer, but if a workload is permitted to connect and transmit content to a destination that should not receive that data, TLS delivers it cleanly.
 
-**NetworkPolicy chỉ nhìn đường mạng theo khả năng CNI**, không tự biết một request gửi **số tài khoản ngân hàng, dữ liệu khách hàng hay code độc quyền**. Muốn phân tích nội dung cần một điểm có quyền nhìn plaintext hoặc metadata đáng tin ở application/data plane.
+**NetworkPolicy sees only network paths per CNI capabilities** and cannot tell whether a request carries **bank account numbers, customer records, or proprietary source code**. Inspecting content requires a point authorized to see plaintext or trustworthy metadata in the application/data plane.
 
-## 2. Upload hợp lệ khác dữ liệu bị thất thoát như thế nào?
+## 2. How Does a Legitimate Upload Differ from Data Loss?
 
-Không nên gọi mọi egress upload là **data exfiltration**. Vấn đề nằm ở **nguồn dữ liệu, mục đích, quyền, người nhận, loại nội dung và ngữ cảnh**.
+Not every egress upload should be labeled **data exfiltration**. What matters is **data source, purpose, permissions, recipient, content type, and context**.
 
-| Hoạt động | Có thể hợp lệ khi | Nguy cơ |
-| --- | --- | --- |
-| CI runner tải artifact lên registry | Registry thuộc tổ chức, image được phép, role chỉ được push vào repo cần thiết | Đưa source/sensitive build artifact sang registry cá nhân |
-| Backup job tải snapshot lên object storage | Bucket/account/region được phê duyệt, mã hóa/retention đúng | Backup chứa PII bị ghi vào bucket public hoặc tài khoản khác |
-| App gửi log/telemetry | Fields đã được lọc secrets/PII, destination được duyệt | Upload raw Authorization token, request body, database query |
-| Service gửi report tới đối tác | Contract, data classification, recipient identity, approval còn hiệu lực | Gửi dữ liệu vượt phạm vi hợp đồng hoặc sai tenant |
-| ML workload gửi training results | Dataset được phê duyệt, không có dữ liệu nhạy cảm không được phép | Export nguyên training corpus thay vì metrics |
-| Security agent gửi mẫu điều tra | Có incident approval, legal/privacy review và kênh bảo mật | Gửi dump chứa credentials, PII ngoài khu vực lưu trữ kiểm soát |
+| Activity | Potentially Legitimate When | Risk |
+|---|---|---|
+| CI runner pushes artifacts to registry | Organization-owned registry, approved image, role scoped to target repo | Pushing source/sensitive build artifacts to a personal registry |
+| Backup job uploads snapshot to object storage | Approved bucket/account/region, proper encryption/retention | Backup containing PII written to a public bucket or foreign account |
+| App sends logs/telemetry | Fields scrubbed of secrets/PII, approved destination | Uploading raw Authorization tokens, request bodies, database queries |
+| Service sends partner reports | Valid contract, data classification, recipient identity, active approval | Sending data beyond contract scope or to wrong tenant |
+| ML workload sends training results | Approved dataset, free of unauthorized sensitive records | Exporting full training corpus instead of metrics |
+| Security agent sends investigation samples | Incident approval, legal/privacy review, and protected channel | Sending dumps containing credentials/PII outside controlled storage |
 
-Một workload có thể gửi dữ liệu **tới domain đúng nhưng object/bucket/account sai**. Ví dụ đích là object-storage API của cùng một cloud provider: **hostname chính thức** không bảo đảm **bucket thuộc công ty**. Vì vậy cần kết hợp **destination ownership, IAM resource policy, tenant/account ID và application-level authorization**, không chỉ cho phép domain lưu trữ chung.
+A workload may send data **to the right domain yet the wrong object/bucket/account**. For example, the destination is the object-storage API of the same cloud provider: an **official hostname** does not guarantee the **bucket belongs to the company**. Therefore combine **destination ownership, IAM resource policies, tenant/account IDs, and application-level authorization**, rather than allowlisting generic storage domains alone.
 
-### 2.1. Bốn nhóm dữ liệu
+### 2.1. Four Data Categories
 
-| Nhóm dữ liệu | Ví dụ | Hướng kiểm soát |
-| --- | --- | --- |
-| **Public** | Tài liệu đã công khai, mã nguồn đã được phép công bố | Cho phép theo mục đích và rate quota |
-| **Internal** | Logs đã lọc, cấu hình không có secrets | Chỉ gửi tới approved services và có audit |
-| **Confidential** | Dữ liệu khách hàng, báo cáo doanh nghiệp, source private | Destination/recipient allowlist, content policy, approval |
-| **Restricted** | Private keys, access tokens, dữ liệu regulated, dump nhạy cảm | Deny mặc định ngoài các workflow được phê duyệt và giám sát chặt |
+| Data Category | Examples | Control Direction |
+|---|---|---|
+| **Public** | Published docs, approved open-source code | Allow per purpose and rate quota |
+| **Internal** | Scrubbed logs, secret-free configurations | Send only to approved services with audit |
+| **Confidential** | Customer data, corporate reports, private source | Destination/recipient allowlist, content policy, approval |
+| **Restricted** | Private keys, access tokens, regulated data, sensitive dumps | Default deny outside tightly approved and monitored workflows |
 
-Phân loại là **ví dụ mô hình**, không thay cho taxonomy thực tế của tổ chức. Phải xem **data owner, legal/privacy requirements, residency và business need**. Cũng không được tin metadata tự khai như header **X-Data-Class: Public** nếu workload bị compromise có thể tự gán nhãn.
+These tiers are **modeling examples**, not a substitute for an organization's real taxonomy. Account for **data owners, legal/privacy obligations, residency, and business need**. Also never trust self-asserted metadata like an **X-Data-Class: Public** header if a compromised workload can forge labels.
 
-### 2.2. Egress control khác DLP
+### 2.2. Egress Control vs. DLP
 
-- **Egress control:** Kiểm soát nơi workload có thể kết nối, bằng protocol/port/destination/identity và đôi khi hạn mức.
-- **DLP:** Phát hiện hoặc ngăn dữ liệu thuộc loại nhạy cảm rời ranh giới không được phép, dựa trên **nội dung, nhãn, fingerprint hoặc ngữ cảnh**, tùy điểm triển khai.
-- **Application authorization:** Phân quyền workload được thực hiện **upload action, upload tới repository/bucket nào, với dữ liệu của tenant nào**.
-- **Quota/rate limiting:** Giới hạn **mức sử dụng**, không tự kết luận dữ liệu là hợp lệ.
-- **Auditing/detection:** Theo dõi và điều tra hoạt động gửi ra ngoài, có thể trễ hoặc chưa đủ bằng chứng.
+- **Egress control:** Controls where a workload can connect, by protocol/port/destination/identity and sometimes quotas.
+- **DLP:** Detects or stops sensitive data from leaving unauthorized boundaries based on **content, labels, fingerprints, or context**, depending on enforcement point.
+- **Application authorization:** Authorizes whether a workload may perform an **upload action, to which repository/bucket, and with which tenant's data**.
+- **Quota/rate limiting:** Caps **usage volume**, without proving content legitimacy.
+- **Auditing/detection:** Tracks and investigates outbound activity; may lag or lack full evidence.
 
-**Một lớp đơn lẻ không bao phủ tất cả.** Firewall ALLOW TCP/443 không chứng minh payload được phép gửi. DLP kiểm tra “không có số thẻ” không chứng minh upload thuộc tenant đúng. Quota 100 MiB/ngày vẫn có thể cho phép một bí mật 1 KiB rò rỉ.
+**No single layer covers everything.** A firewall ALLOW on TCP/443 does not prove the payload is authorized. DLP reporting "no card numbers" does not prove the upload belongs to the right tenant. A 100 MiB/day quota still permits leaking a 1 KiB secret.
 
-## 3. Mô hình đe dọa và các đường upload có thể tồn tại
+## 3. Threat Model and Potential Upload Paths
 
 ~~~mermaid
 flowchart LR
@@ -87,37 +87,37 @@ flowchart LR
     D -. "Object/action audit" .-> S
 ~~~
 
-### 3.1. Những điểm attacker hoặc lỗi cấu hình có thể khai thác
+### 3.1. Surfaces Attackers or Misconfigurations Can Exploit
 
-| Bề mặt | Tình huống | Hậu quả |
-| --- | --- | --- |
-| **Ứng dụng bị RCE/SSRF** | Process bị điều khiển gửi request tới đích do attacker chọn | Exfil qua đường egress sẵn có |
-| **Cloud workload identity quá quyền** | Pod có thể ghi mọi buckets/accounts, tạo pre-signed URL rộng | Data transfer ra tài nguyên không thuộc phạm vi |
-| **Egress ANY/ANY** | Pod được gửi TCP/443 tới bất kỳ IP/host nào | Proxy bypass, upload qua dịch vụ lạ |
-| **Shared CDN/cloud hostname** | Allowlist domain chung cho nhiều tenants | Gửi tới bucket hoặc SaaS workspace của attacker |
-| **DNS/IPv6/alternate protocol** | Policy chỉ áp IPv4/TCP hoặc tin tên miền tự khai | Có đường upload không qua PEP dự kiến |
-| **Logs và error telemetry** | App vô tình log body/token vào bên thứ ba | Rò dữ liệu qua kênh “hợp lệ” |
-| **Multi-part/chunking** | Nhiều phần nhỏ vượt qua kiểm tra per-request | Tổng dữ liệu nhạy cảm được chuyển ra |
-| **Compression/encryption trước upload** | DLP gateway chỉ thấy ciphertext/archive không hỗ trợ | Content inspection trở nên mù |
-| **Signed URLs** | URL có quyền ghi vào bucket bên ngoài | Thao tác hợp lệ về mặt signature nhưng sai business policy |
-| **NAT/shared IP** | Nhiều Pods dùng một public egress IP | Gán sai workload gây exfil |
-| **Proxy misconfiguration** | Bypass port, tunnel CONNECT, wildcard domains | Chính sách egress không được thực thi |
-| **Supply-chain/agent** | SDK hoặc telemetry library gửi nhiều dữ liệu hơn hợp đồng | Lộ dữ liệu do dependency hợp lệ về mạng |
+| Surface | Scenario | Consequence |
+|---|---|---|
+| **App RCE/SSRF** | Controlled process sends requests to attacker-chosen targets | Exfiltration over existing egress paths |
+| **Over-privileged cloud workload identity** | Pod can write any bucket/account or mint broad pre-signed URLs | Data transfer to out-of-scope resources |
+| **Egress ANY/ANY** | Pod allowed TCP/443 to any IP/host | Proxy bypass, uploads via unknown services |
+| **Shared CDN/cloud hostname** | Domain allowlist shared across many tenants | Sending to attacker-owned bucket or SaaS workspace |
+| **DNS/IPv6/alternate protocol** | Policy covers only IPv4/TCP or trusts self-declared hostnames | Upload path skips intended PEP |
+| **Logs and error telemetry** | App accidentally logs bodies/tokens to a third party | Data leak over a "legitimate" channel |
+| **Multi-part/chunking** | Many small chunks bypass per-request checks | Cumulative sensitive data exported |
+| **Pre-upload compression/encryption** | DLP gateway sees only ciphertext or unsupported archives | Content inspection turns blind |
+| **Signed URLs** | URL authorizes writing to an external bucket | Signature-valid operation violating business policy |
+| **NAT/shared IP** | Multiple Pods share one public egress IP | Misattribution of exfiltrating workload |
+| **Proxy misconfiguration** | Port bypass, CONNECT tunneling, wildcard domains | Egress policy unenforced |
+| **Supply-chain/agent** | SDK or telemetry library transmits more data than contracted | Exposure via network-approved dependency |
 
-### 3.2. Các ranh giới tin cậy
+### 3.2. Trust Boundaries
 
-1. **Data boundary:** dữ liệu public/internal/confidential/restricted.
-2. **Workload boundary:** identity của Pod/VM/function, namespace, cluster, tài khoản và môi trường Prod/Dev.
-3. **Network boundary:** VPC/VNet, CNI, egress gateway, service-to-service tunnel, public Internet.
-4. **Tenant/ownership boundary:** object storage bucket, SaaS workspace, cloud account/project bên nhận.
-5. **Policy boundary:** ai có quyền thay allowlist, DLP rule, quota, proxy và exception?
-6. **Observability boundary:** ai được xem payload/log, báo cáo, DLP matches hoặc dữ liệu bị quarantine?
+1. **Data boundary:** public/internal/confidential/restricted data tiers.
+2. **Workload boundary:** Pod/VM/function identity, namespace, cluster, account, and Prod/Dev environments.
+3. **Network boundary:** VPC/VNet, CNI, egress gateway, service-to-service tunnels, public Internet.
+4. **Tenant/ownership boundary:** receiving object storage bucket, SaaS workspace, cloud account/project.
+5. **Policy boundary:** who can edit allowlists, DLP rules, quotas, proxies, and exceptions?
+6. **Observability boundary:** who can view payloads/logs, reports, DLP matches, or quarantined data?
 
-**Tài sản nhạy cảm cần nhiều kiểm soát độc lập.** Đường từ một Pod Prod đến object store do cloud provider quản lý vẫn có thể vượt **ownership/trust boundary** nếu credentials và bucket policy cho phép ghi vào account ngoài.
+**Sensitive assets require multiple independent controls.** A path from a Prod Pod to cloud-managed object storage can still cross an **ownership/trust boundary** if credentials and bucket policies permit writing to an external account.
 
-## 4. Đơn vị quyết định: workload, dữ liệu, đích và hành động
+## 4. Unit of Decision: Workload, Data, Destination, and Action
 
-Một policy có ích nên mô tả:
+A useful policy should express:
 
 \[
 \text{PermitUpload} =
@@ -128,32 +128,32 @@ Một policy có ích nên mô tả:
 \land \text{ContextWithinLimits}
 \]
 
-**Biểu thức là mô hình ý niệm**, không phải rule syntax hay điều kiện kiểm tra đủ cho mọi backend. Mỗi thành phần phải có **nguồn dữ liệu đáng tin, người thực thi và bằng chứng**.
+**This expression is a conceptual model**, not rule syntax or an exhaustive check for every backend. Each component must have **a trusted data source, an enforcement point, and evidence**.
 
-| Chiều đánh giá | Ví dụ | Dữ liệu cần |
-| --- | --- | --- |
-| **Workload** | Namespace prod-analytics, ServiceAccount report-writer, signed image | K8s/workload identity, IAM principal, deployment owner |
-| **Recipient** | Bucket report-exports trong company cloud account | Account/bucket ID, approved tenant/repository, network endpoint |
-| **Operation** | PutObject cho prefix reports/daily/, không DeleteObject | IAM/object policy, API method/resource |
-| **Data** | Report đã khử định danh, nhãn Internal | Data governance, DLP classification, file provenance |
-| **Volume** | Tối đa 50 MiB/upload; budget theo giờ/ngày | Layer có request bytes và quota accounting đúng |
-| **Time/context** | Batch window có phê duyệt; không ngoài lịch | Job identity, change ticket, UTC, entitlement/JIT |
-| **Transport** | TLS verify đúng hostname; approved region | HTTPS/mTLS, egress proxy, provider endpoint |
-| **Failure action** | DENY, step-up, quarantine hoặc alert-only theo policy | Policy owner, enforcement capabilities |
+| Evaluation Dimension | Example | Required Data |
+|---|---|---|
+| **Workload** | Namespace `prod-analytics`, ServiceAccount `report-writer`, signed image | K8s/workload identity, IAM principal, deployment owner |
+| **Recipient** | Bucket `report-exports` in company cloud account | Account/bucket ID, approved tenant/repository, network endpoint |
+| **Operation** | `PutObject` under prefix `reports/daily/`, no `DeleteObject` | IAM/object policy, API method/resource |
+| **Data** | De-identified report, `Internal` label | Data governance, DLP classification, file provenance |
+| **Volume** | Max 50 MiB/upload; hourly/daily budget | Layer with accurate request bytes and quota accounting |
+| **Time/context** | Approved batch window; not off-schedule | Job identity, change ticket, UTC, entitlement/JIT |
+| **Transport** | TLS verified for exact hostname; approved region | HTTPS/mTLS, egress proxy, provider endpoint |
+| **Failure action** | DENY, step-up, quarantine, or alert-only per policy | Policy owner, enforcement capabilities |
 
-### 4.1. Một identity không nên đại diện cho mọi workload
+### 4.1. One Identity Must Not Represent Every Workload
 
-**Static API key dùng chung 20 Pods** làm khó attribution và revocation. Với Kubernetes, có thể dùng **ServiceAccount identity**, cloud workload federation hoặc mTLS SPIFFE identity, kết hợp **short-lived cloud credentials**. Tuy nhiên **ServiceAccount hợp lệ không đủ** nếu IAM role rộng quyền sang buckets khác hoặc attacker có thể sử dụng identity của một process đã bị chiếm.
+**A static API key shared across 20 Pods** complicates attribution and revocation. On Kubernetes, use **ServiceAccount identities**, cloud workload federation, or mTLS SPIFFE identities combined with **short-lived cloud credentials**. Yet a **valid ServiceAccount is not enough** if the IAM role spans other buckets or an attacker hijacks the compromised process's identity.
 
-### 4.2. Không sử dụng “nguồn IP” làm quyền upload tuyệt đối
+### 4.2. Never Treat "Source IP" as Absolute Upload Authority
 
-NAT gateway có thể gom nhiều workloads vào một IP public; Pod IP có thể tái sử dụng; load balancer/proxy có thể đổi source IP. Dùng **cryptographically verified workload identity** khi có thể, kèm resource authorization. IP/port/subnet chỉ là **một lớp phòng vệ mạng bổ sung**.
+NAT gateways aggregate multiple workloads behind one public IP; Pod IPs are recycled; load balancers/proxies rewrite source IPs. Prefer **cryptographically verified workload identities** paired with resource authorization. IP/port/subnet rules are only an **additional network defense layer**.
 
-### 4.3. Đích phải xác định ở lớp phù hợp
+### 4.3. Identify Destinations at the Appropriate Layer
 
-**TCP destination IP/port** không cho biết bucket, account hay tenant đích; **TLS SNI** không luôn trùng HTTP Host và có thể bị che bởi ECH tùy trường hợp; **HTTP Host/path** chỉ có ở điểm xử lý L7. Với managed object store, chính **storage API/authorization** hoặc một broker ứng dụng có thể phân biệt **bucket/key/role** đáng tin hơn việc chỉ allowlist FQDN cloud provider.
+**TCP destination IP/port** reveals neither the target bucket, account, nor tenant; **TLS SNI** does not always match HTTP Host and may be hidden by ECH depending on deployment; **HTTP Host/path** is only visible at an L7 termination point. For managed object stores, **storage API/authorization** or an application broker distinguishes **bucket/key/role** far more reliably than allowlisting cloud provider FQDNs alone.
 
-## 5. Bản đồ lớp kiểm soát: từ Pod tới data store
+## 5. Control Layer Map: From Pod to Data Store
 
 ~~~mermaid
 flowchart LR
@@ -170,31 +170,31 @@ flowchart LR
     R -. "Object audit" .-> O
 ~~~
 
-| Điểm kiểm soát | Mạnh ở điều gì? | Không tự làm được |
-| --- | --- | --- |
-| **Kubernetes NetworkPolicy/CNI** | Pod/namespace ingress/egress theo IP/port/pod selectors nếu CNI hỗ trợ | Đọc nội dung file, quyết định bucket/object, FQDN theo NetworkPolicy chuẩn |
-| **Cloud SG/NACL/firewall** | Network segments, routes, transport/protocol và một số identity/app rules tùy sản phẩm | Khẳng định từng upload thuộc loại dữ liệu cho phép nếu không có L7 inspect |
-| **DNS filtering** | Chặn resolution tới tên miền cấm theo đường DNS được quản lý | Ngăn direct-IP/DoH/alternate resolver/tunnel khi không có enforcement khác |
-| **L7 outbound proxy** | HTTP method/Host/path, bytes streaming và policy theo request khi nhìn plaintext | Đọc ciphertext của app TLS passthrough, kiểm tra mọi protocol không hỗ trợ |
-| **DLP scanner** | Phân loại nội dung trước upload/in gateway theo khả năng | Chứng minh không có dữ liệu nhạy cảm khi nén/mã hóa/định dạng lạ |
-| **Application upload broker** | Data owner, tenant, object type, destination account, workflow approval | Bảo vệ mọi đường mạng bypass nếu Pod còn direct egress |
-| **Cloud IAM/resource policy** | PutObject/role/bucket/account/region/prefix theo hỗ trợ | Nhận biết nội dung nhạy cảm chỉ từ IAM action |
-| **Storage service audit** | Object owner, operation, identity, bytes, timestamp theo log | Chứng minh các uploads bị chặn trước store, hay ứng dụng có side effect khác |
-| **SIEM/flow logs** | Phát hiện volume/destination anomalies và ghép ngữ cảnh | Tự chặn real time hoặc thấy raw payload khi log là metadata |
+| Control Point | What It Excels At | What It Cannot Do Alone |
+|---|---|---|
+| **Kubernetes NetworkPolicy/CNI** | Pod/namespace ingress/egress by IP/port/pod selectors if CNI supports | Read file contents, decide bucket/object, native FQDN rules |
+| **Cloud SG/NACL/firewall** | Network segments, routes, transport/protocol, some identity/app rules per product | Prove every upload matches allowed data class without L7 inspection |
+| **DNS filtering** | Block resolution of forbidden domains along managed DNS paths | Stop direct-IP/DoH/alternate resolvers/tunnels without other enforcement |
+| **L7 outbound proxy** | HTTP method/Host/path, byte streaming, per-request policy when seeing plaintext | Inspect app TLS passthrough ciphertext or unsupported protocols |
+| **DLP scanner** | Pre-upload or in-gateway content classification within capabilities | Guarantee zero sensitive data inside compressed/encrypted/unrecognized formats |
+| **Application upload broker** | Data owner, tenant, object type, destination account, approval workflows | Block direct network bypass if Pods still hold raw egress |
+| **Cloud IAM/resource policy** | `PutObject`/role/bucket/account/region/prefix per provider support | Detect sensitive content purely from IAM actions |
+| **Storage service audit** | Object owner, operation, identity, bytes, timestamp per logs | Prove blocked pre-store uploads or other app side effects |
+| **SIEM/flow logs** | Detect volume/destination anomalies and correlate context | Block in real time by itself or inspect payloads when metadata-only |
 
-### 5.1. Defense-in-depth không có nghĩa thêm proxy vô hạn
+### 5.1. Defense-in-Depth Does Not Mean Infinite Proxies
 
-Mỗi hop bổ sung tạo **độ trễ, chi phí, blast radius và nơi lưu dữ liệu tạm**. Nên chọn những điểm **có thể thực thi chính sách chính xác nhất**: IAM/object policy cho resource access, app-side classification cho dữ liệu trước mã hóa, firewall/CNI cho chặn bypass, proxy cho HTTP metadata và DLP khi được phép inspect.
+Every extra hop adds **latency, cost, blast radius, and temporary data storage**. Pick points where **policy can be enforced most accurately**: IAM/object policies for resource access, app-side classification before encryption, firewalls/CNIs against bypass, proxies for HTTP metadata, and DLP where inspection is authorized.
 
-### 5.2. Bảng phân biệt ALLOW
+### 5.2. Distinguishing Types of ALLOW
 
-Một **ALLOW** ở NetworkPolicy chỉ nói packet path đã được cho phép tại một điểm. Một **ALLOW** ở proxy có thể chỉ cho Host và POST. Một **ALLOW** ở object store chứng minh identity có quyền **PutObject vào bucket**. Để gọi upload hợp lệ theo business policy, cần xem **đúng dữ liệu, đúng recipient/account, đúng scope và approval**. Không dùng một dấu ALLOW làm kết luận cho mọi lớp.
+An **ALLOW** in NetworkPolicy only states the packet path was permitted at one point. An **ALLOW** at a proxy might cover only Host and POST. An **ALLOW** at an object store proves the identity has permission to **PutObject into a bucket**. Calling an upload business-compliant requires verifying **the right data, right recipient/account, right scope, and approval**. Never extrapolate one ALLOW to all layers.
 
-## 6. Kubernetes egress: NetworkPolicy và lớp CNI
+## 6. Kubernetes Egress: NetworkPolicy and the CNI Layer
 
-Một Pod có thể cần kết nối **DNS, identity broker, service nội bộ, approved object-storage gateway** và không cần direct Internet egress. **Default-deny egress** theo namespace/workload giúp giới hạn đường ra, nhưng chỉ hữu ích khi **CNI có thực thi NetworkPolicy** và rule phù hợp data path thực.
+A Pod may only need **DNS, an identity broker, internal services, and an approved object-storage gateway**, with zero direct Internet egress. Namespace/workload **default-deny egress** narrows exit paths, yet works only when the **CNI enforces NetworkPolicy** and rules match real data paths.
 
-### 6.1. Ví dụ default deny cho namespace
+### 6.1. Namespace Default-Deny Example
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -208,11 +208,11 @@ spec:
     - Egress
 ~~~
 
-Policy này **cô lập egress của những Pods được chọn** theo cơ chế NetworkPolicy được triển khai, **không phải tắt mọi egress của toàn cluster**. Không phải mọi CNI hỗ trợ hoàn toàn giống nhau; service mesh, hostNetwork traffic, NodeLocal DNSCache, cloud-managed services và những giao thức ngoài phạm vi cần test riêng.
+This policy **isolates egress for selected Pods** according to the implemented NetworkPolicy behavior; it **does not turn off all egress across the cluster**. CNI implementations vary; service meshes, hostNetwork traffic, NodeLocal DNSCache, cloud-managed services, and out-of-scope protocols must be tested separately.
 
-### 6.2. Chỉ mở đường DNS và upload broker
+### 6.2. Opening Only DNS and the Upload Broker
 
-Ví dụ minh họa chỉ cho Pods có label **app=report-writer** gửi TCP/443 tới Pod **upload-broker** ở namespace **platform-security**, cộng DNS tới Pods **kube-dns** trong namespace **kube-system**:
+Illustrative example permitting only Pods labeled **app=report-writer** to reach TCP/443 on Pod **upload-broker** in namespace **platform-security**, plus DNS to **kube-dns** Pods in **kube-system**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -251,33 +251,33 @@ spec:
           port: 53
 ~~~
 
-**Các nhãn, cổng và kiến trúc là giả định.** Trong cluster thực, DNS có thể dùng **NodeLocal DNSCache/hostNetwork**, upload broker là Service VIP qua kube-proxy/eBPF, hoặc ingress port khác do sidecar interception. Phải xác minh **packet destination thực tại điểm enforcement** và kết hợp ingress policy phía broker. Một policy cho phép DNS không đồng nghĩa browser/workload không thể sử dụng **DoH qua TCP/443 đã được mở** nếu có đường tới resolver thay thế.
+**Labels, ports, and topology are illustrative assumptions.** In live clusters, DNS may run via **NodeLocal DNSCache/hostNetwork**, the upload broker as a Service VIP via kube-proxy/eBPF, or different ports due to sidecar interception. Verify the **actual packet destination at the enforcement point** and pair with ingress policy on the broker. Allowing DNS also does not stop browsers/workloads from using **DoH over an open TCP/443 path** if an alternate resolver is reachable.
 
-### 6.3. Không đồng nhất CIDR với FQDN policy
+### 6.3. Do Not Equate CIDR Rules with FQDN Policies
 
-Kubernetes NetworkPolicy chuẩn hỗ trợ **IP blocks, selectors và ports**, không có quy tắc FQDN được định nghĩa chuẩn. Một số CNI cung cấp **FQDN egress policy mở rộng** hoặc egress gateway, nhưng cần xem semantics **DNS caching, TTL, CDN/shared IPs, IPv6 và bypass direct-IP**. Khi đích là một **cloud object store dùng địa chỉ động/shared**, cân nhắc **private endpoint, resource policy, upload broker hoặc egress gateway** thay vì mở rộng CIDR public không kiểm soát.
+Standard Kubernetes NetworkPolicy supports **IP blocks, selectors, and ports**, without standard FQDN rules. Some CNIs provide **extended FQDN egress policies** or egress gateways, requiring care around **DNS caching, TTLs, CDN/shared IPs, IPv6, and direct-IP bypass**. When destinations are **cloud object stores with dynamic/shared IPs**, prefer **private endpoints, resource policies, upload brokers, or egress gateways** instead of opening broad public CIDRs.
 
-### 6.4. Phạm vi không tự bao phủ tất cả
+### 6.4. Scope Not Covered Automatically
 
-- Pods dùng **hostNetwork**, các agent/node processes và privileged workloads có thể chịu cơ chế khác.
-- **Service mesh sidecar** có thể phát traffic từ cùng Pod network namespace nhưng tới cổng/interception path khác.
-- **IPv6 và dual-stack** phải được kiểm thử tương đương IPv4.
-- Không suy cả **DNS query lẫn TCP connection** đều đi qua một bộ rule chỉ vì có NetworkPolicy.
-- Egress policy không tự thực thi **data classification, per-object permissions, quota hay API method restrictions**.
+- Pods using **hostNetwork**, node agents/processes, and privileged workloads may hit different mechanisms.
+- **Service mesh sidecars** may originate traffic from the same Pod network namespace to different ports/interception paths.
+- **IPv6 and dual-stack** must be tested equivalently to IPv4.
+- Never assume **both DNS queries and TCP connections** pass through one rule set merely because a NetworkPolicy exists.
+- Egress policies do not enforce **data classification, per-object permissions, quotas, or API method limits**.
 
-### 6.5. Kiểm tra ALLOW/DENY sau thay đổi
+### 6.5. Verifying ALLOW/DENY After Changes
 
-Trong lab/staging có quyền, xác nhận:
+In authorized lab/staging environments, confirm:
 
-1. Report-writer gọi upload broker TCP/443 **ALLOW**, DNS hoạt động.
-2. Report-writer gọi một **external arbitrary endpoint** **DENY**.
-3. Workload khác trong namespace không được **giả danh report-writer chỉ bằng label** khi không có admission/RBAC bảo vệ Pod labels.
-4. Broker chỉ chấp nhận **authenticated workload identity**, không tin một kết nối TCP được allow là đủ.
-5. **Direct Pod IP, service VIP, IPv4/IPv6, DR region và node bypass** không tạo đường trái chính sách.
+1. `report-writer` calling `upload-broker` on TCP/443 gets **ALLOW**, and DNS works.
+2. `report-writer` calling an **arbitrary external endpoint** gets **DENY**.
+3. Other workloads in the namespace cannot **impersonate `report-writer` solely by forging Pod labels** lacking admission/RBAC guards.
+4. The broker accepts only **authenticated workload identities**, never trusting an allowed TCP connection by itself.
+5. **Direct Pod IPs, Service VIPs, IPv4/IPv6, DR regions, and node bypasses** introduce no out-of-policy paths.
 
-## 7. Egress proxy và gateway: kiểm soát HTTP upload
+## 7. Egress Proxies and Gateways: Governing HTTP Uploads
 
-Một outbound HTTP proxy có thể xử lý requests trước khi đi ra external service. Nếu được đặt ở **đúng điểm** và có quyền quan sát HTTP payload/metadata, nó có thể áp chính sách theo **method, destination, URL path, request content type, identity, byte quota và DLP rule**.
+An outbound HTTP proxy can inspect requests before they reach external services. Placed at the **right point** with access to HTTP payloads/metadata, it enforces policy by **method, destination, URL path, request content type, identity, byte quota, and DLP rules**.
 
 ~~~mermaid
 sequenceDiagram
@@ -296,22 +296,22 @@ sequenceDiagram
     P-->>D: Decision metadata / completion
 ~~~
 
-**Một số kiến trúc sẽ dùng separate upload broker thay vì generic forward proxy.** Broker có thể xác minh bucket, tenant, object namespace và data owner trước khi tạo hoặc thực thi upload; generic CONNECT proxy chỉ thấy tunnel và không mặc nhiên biết HTTP path hoặc recipient account bên trong TLS.
+**Some architectures use a dedicated upload broker instead of a generic forward proxy.** A broker verifies bucket, tenant, object namespace, and data owner prior to issuing or executing uploads; a generic CONNECT proxy only sees a tunnel and cannot natively know HTTP paths or recipient accounts inside TLS.
 
-### 7.1. Ba cơ chế proxy khác nhau
+### 7.1. Three Distinct Proxy Mechanisms
 
-| Cơ chế | Proxy nhìn được | Hạn chế |
-| --- | --- | --- |
-| **Forward proxy HTTP plaintext** | Method/Host/path/header/body ở chặng plaintext | Chỉ phù hợp nếu kênh giữa workload và proxy đã được bảo vệ theo rủi ro |
-| **HTTP CONNECT TCP tunnel** | CONNECT target, proxy socket metadata; nội dung HTTPS thường vẫn mã hóa | Không thấy URL, HTTP PUT/POST body hoặc object key bên trong |
-| **TLS termination/inspection do tổ chức kiểm soát** | L7 content và request metadata sau khi giải mã | Cần trust management, bảo vệ payload/keys/PII, chính sách pháp lý; E2E hoặc pinning có thể không tương thích |
+| Mechanism | What the Proxy Sees | Limitations |
+|---|---|---|
+| **Plaintext HTTP forward proxy** | Method/Host/path/headers/body on the plaintext leg | Viable only if workload-to-proxy link protection matches risk |
+| **HTTP CONNECT TCP tunnel** | CONNECT target and tunnel socket metadata; HTTPS content stays encrypted | Blind to URLs, HTTP PUT/POST bodies, or object keys inside |
+| **Organization-controlled TLS termination/inspection** | L7 content and request metadata post-decryption | Requires trust management, key/PII protection, legal policy; incompatible with E2E/pinning |
 
-**Không bật TLS decryption rộng khắp chỉ vì muốn kiểm tra upload.** Với dữ liệu cực nhạy, cách phù hợp có thể là **kiểm tra tại ứng dụng trước khi mã hóa**, proxy xử lý metadata, hoặc **resource-side object permissions**. TLS inspection chỉ dùng khi tổ chức có quyền, mục đích rõ ràng, phạm vi hẹp và bảo vệ bí mật trong proxy.
+**Do not enable blanket TLS decryption everywhere just to inspect uploads.** For highly sensitive data, **app-side inspection prior to encryption**, metadata-only proxies, or **resource-side object permissions** may fit better. Use TLS inspection only with organizational authority, clear purpose, narrow scope, and strict proxy secret hygiene.
 
-### 7.2. Ví dụ policy intent cho outbound HTTP
+### 7.2. Example Outbound HTTP Policy Intent
 
 ~~~yaml
-# PSEUDOCODE minh họa, KHÔNG phải cấu hình hợp lệ của một vendor.
+# Illustrative PSEUDOCODE, NOT valid vendor configuration.
 policy_id: prod-report-upload-v1
 source_workload:
   namespace: prod-reports
@@ -338,120 +338,120 @@ audit:
   log_decision_and_bytes_without_payload: true
 ~~~
 
-**Các con số 50 MiB/request, 200 MiB/giờ, 2 uploads đồng thời chỉ là ví dụ**, không phải hạn mức chung. Upload hợp lệ có thể lớn hơn nhiều (backup, ML artifact), và một secret nhỏ hơn 1 KiB cũng đã là rò rỉ. Quota là **giới hạn tác động**, không chứng minh nội dung an toàn.
+**Numbers like 50 MiB/request, 200 MiB/hour, and 2 concurrent uploads are examples**, not universal limits. Valid uploads can be far larger (backups, ML artifacts), while a sub-1 KiB secret leak is still a breach. Quotas **cap impact**, without proving payloads are safe.
 
-### 7.3. Cảnh giác với HTTP semantics
+### 7.3. Beware HTTP Semantics
 
-Một upload có thể dùng:
+Uploads can arrive via:
 
-- **PUT** object trực tiếp, **POST** form, **PATCH** partial update.
-- **HTTP chunked transfer** không có Content-Length.
-- HTTP/2 **DATA frames** trên nhiều streams.
-- **Content-Encoding gzip**, archive ZIP hoặc file được mã hóa trước.
-- **multipart/form-data** hoặc **S3-style multipart upload** với nhiều requests.
-- **gRPC client/bidirectional stream**, WebSocket binary frames.
-- API-specific batch operations có thể chứa dữ liệu trong **JSON body**, không có file name.
+- Direct object **PUT**, form **POST**, partial update **PATCH**.
+- **HTTP chunked transfer** omitting `Content-Length`.
+- HTTP/2 **DATA frames** across multiplexed streams.
+- **Content-Encoding gzip**, ZIP archives, or pre-encrypted blobs.
+- **multipart/form-data** or **S3-style multipart uploads** spanning multiple requests.
+- **gRPC client/bidirectional streams**, WebSocket binary frames.
+- API-specific batch operations embedding records in a **JSON body** with no filename.
 
-Không chỉ kiểm tra **Content-Length** rồi coi đó là số byte thực sẽ được gửi. Nếu header thiếu/sai hoặc request stream kéo dài, phải có **streaming byte counters, total budgets, timeouts, max body/part limits và overflow/early-abort behavior** theo implementation.
+Never check **`Content-Length`** alone and assume it reflects actual transmitted bytes. Where headers are missing, forged, or streamed indefinitely, enforce **streaming byte counters, aggregate budgets, timeouts, max body/part limits, and early-abort behavior** per implementation.
 
-## 8. Kiểm soát đích upload: host, cloud account, bucket và object
+## 8. Controlling Upload Destinations: Host, Cloud Account, Bucket, and Object
 
-Khi workload được phép gọi **object-storage.example provider API**, câu hỏi khó hơn là **nó có được phép ghi vào tất cả buckets trên provider không?** Địa chỉ mạng, hostname và bucket owner là ba khái niệm khác nhau.
+When a workload can call an **object-storage.example provider API**, the harder question is **can it write to every bucket on that provider?** Network addresses, hostnames, and bucket owners are three different concepts.
 
-### 8.1. Phân biệt 5 kiểu định danh đích
+### 8.1. Distinguishing Five Destination Identifiers
 
-| Thuộc tính đích | Ví dụ | Mức bảo đảm |
-| --- | --- | --- |
-| **Destination IP** | 198.51.100.15 | Địa chỉ mạng có thể shared, thay đổi qua CDN/NAT |
-| **DNS hostname** | uploads.storage.example.org | Có thể shared giữa tenants, phụ thuộc resolution |
-| **TLS peer identity** | Valid certificate cho hostname | Xác thực server, không xác thực bucket owner |
-| **Cloud account / tenant ID** | company-production | Phân định bên quản lý tài nguyên, cần IAM/broker verify |
-| **Bucket/object/container/key** | reports/daily/2026-11-28.json | Resource chính xác, kiểm tra quyền/nhãn/region |
+| Destination Attribute | Example | Assurance Level |
+|---|---|---|
+| **Destination IP** | `198.51.100.15` | Shared network address, shifts across CDNs/NAT |
+| **DNS hostname** | `uploads.storage.example.org` | Can be shared across tenants; resolution-dependent |
+| **TLS peer identity** | Valid certificate for hostname | Authenticates the server, not the bucket owner |
+| **Cloud account / tenant ID** | `company-production` | Identifies resource custodian; needs IAM/broker verification |
+| **Bucket/object/container/key** | `reports/daily/2026-11-28.json` | Exact resource; enforces permissions/labels/region |
 
-Địa chỉ **198.51.100.0/24** là dải TEST-NET dành cho ví dụ tài liệu, không phải IP đích production.
+The **`198.51.100.0/24`** block is a documentation TEST-NET range, not a real production target IP.
 
-### 8.2. Cloud IAM/resource policy
+### 8.2. Cloud IAM/Resource Policy
 
-Đối với object storage, bảo vệ hiệu quả thường yêu cầu:
+Effective object storage protection normally requires:
 
-1. **Dedicated workload identity/role** chỉ có API write cần thiết.
-2. Quyền **bucket/container cụ thể và object key prefix** theo khả năng provider.
-3. Ràng buộc **resource/account/tenant owner**, không cho role ghi sang mọi buckets dù hostname giống nhau.
-4. Chặn **public grants, insecure transport, unencrypted objects hoặc cross-region transfer** theo policy và hỗ trợ của service.
-5. Có **audit log tại storage service** cho object create/complete, requester identity, bucket/key, timestamp và status.
-6. Kiểm soát **ai có quyền sửa IAM/resource policy** hoặc tạo delegation/signed URLs.
+1. **Dedicated workload identity/role** holding only required write APIs.
+2. **Specific bucket/container and object key prefix** permissions per provider support.
+3. **Resource/account/tenant owner constraints**, preventing writes to arbitrary buckets under the same hostname.
+4. Blocking **public grants, insecure transport, unencrypted objects, or cross-region transfers** per policy and service support.
+5. **Storage service audit logs** for object create/complete events, requester identity, bucket/key, timestamp, and status.
+6. Governing **who can modify IAM/resource policies** or issue delegations/signed URLs.
 
-Không tự đồng nhất syntax IAM của AWS S3, Azure Blob và Google Cloud Storage. Quyền action, resource scope, conditions, identity federation và object logging **khác nhau giữa providers và dịch vụ**.
+Never conflate IAM syntax across AWS S3, Azure Blob, and Google Cloud Storage. Action names, resource scopes, conditions, identity federation, and object logging **differ across providers and services**.
 
-### 8.3. So sánh ba kiểu egress ra storage
+### 8.3. Comparing Three Storage Egress Patterns
 
-| Thiết kế | Ưu điểm | Rủi ro cần giải quyết |
-| --- | --- | --- |
-| Workload upload thẳng bằng cloud role hẹp | Hiệu năng tốt, sử dụng native cloud API | Role phải hạn chế bucket/account; content scan trước upload |
-| Workload qua approved upload broker | Broker enforce business recipient/object/data labels | Broker thành điểm nhạy cảm, cần scaling và isolation |
-| Workload qua egress TLS inspection proxy | Central L7 filtering theo khả năng | TLS compatibility, privacy, secrets tại proxy, bypass control |
+| Design | Strengths | Risks to Mitigate |
+|---|---|---|
+| Workload uploads directly with narrow cloud role | High performance, native cloud API support | Role must constrain bucket/account; pre-upload content scan needed |
+| Workload via approved upload broker | Broker enforces business recipient/object/data labels | Broker becomes sensitive chokepoint; needs scaling and isolation |
+| Workload via egress TLS inspection proxy | Centralized L7 filtering where supported | TLS compatibility, privacy, secrets at proxy, bypass control |
 
-### 8.4. Private endpoint không đồng nghĩa dữ liệu thuộc tổ chức
+### 8.4. Private Endpoints Do Not Guarantee Organization Ownership
 
-Private connectivity như cloud private endpoint có thể giữ traffic khỏi public Internet hoặc định tuyến qua mạng riêng. Nhưng **nó không tự chứng minh tài khoản/bucket/tenant đúng nếu endpoint/policy cho phép nhiều tài nguyên**. Cần kết hợp **resource ownership và identity-aware authorization**, đặc biệt khi dịch vụ cloud có **multi-tenant API**.
+Private connectivity like cloud private endpoints keeps traffic off the public Internet or routes over private backbones. Yet **it does not prove the target account/bucket/tenant is yours if the endpoint/policy allows external resources**. Combine **resource ownership and identity-aware authorization**, especially on **multi-tenant cloud APIs**.
 
-## 9. Signed URLs, delegated tokens và upload qua browser hoặc worker
+## 9. Signed URLs, Delegated Tokens, and Browser or Worker Uploads
 
-Nhiều kiến trúc không đưa cloud credential đầy đủ cho workload mà cấp **pre-signed upload URL / SAS / delegated access token**. Điều này giúp giảm phạm vi quyền, nhưng đường upload vẫn cần được kiểm soát.
+Many designs avoid handing full cloud credentials to workloads, issuing **pre-signed upload URLs / SAS / delegated access tokens** instead. That narrows privilege, yet the upload path still requires governance.
 
-### 9.1. Những thuộc tính phải ràng buộc
+### 9.1. Attributes That Must Be Bound
 
-- **Recipient resource:** bucket/container/account, object key hoặc prefix cụ thể.
-- **Operation:** upload/write, không cho list/delete hoặc cấp lại delegation.
-- **TTL:** thời gian đủ ngắn cho workflow, clock skew và file size dự kiến.
-- **Content constraints:** content type, max bytes, checksums/tags nếu scheme hỗ trợ và có enforcement.
-- **Ownership/tenant:** workflow này có được phép viết vào vùng dữ liệu/tenant ấy không?
-- **Replay/multi-use:** URL có cho dùng lại, overwrite, hoặc nhiều parts không; cần kiểm soát khi nhạy cảm.
-- **Audit:** ai cấp URL, cho object nào, workflow/approval nào và ai dùng.
+- **Recipient resource:** exact bucket/container/account, object key, or prefix.
+- **Operation:** upload/write only; disallow list/delete or further delegation.
+- **TTL:** tightly bounded to workflow duration, clock skew, and expected file size.
+- **Content constraints:** content type, max bytes, checksums/tags where supported and enforced by the scheme.
+- **Ownership/tenant:** is this workflow allowed to write to that data zone/tenant?
+- **Replay/multi-use:** whether the URL permits reuse, overwrite, or multiple parts; restrict when sensitive.
+- **Audit:** who issued the URL, for which object, under which workflow/approval, and who redeemed it.
 
-**Không phải mọi loại signed URL hỗ trợ ràng buộc Content-Length, payload hash hoặc single-use theo cùng cách.** Không tự khẳng định chữ ký URL chứng minh người dùng sẽ chỉ gửi dữ liệu đã được DLP kiểm tra. Xác minh **provider-specific signature semantics** và kiểm tra tại upload broker/object-store khi cần.
+**Not all signed URL schemes enforce Content-Length, payload hashes, or single-use identically.** Never assume a URL signature proves only DLP-clean data will follow. Verify **provider-specific signature semantics** and validate at the upload broker/object store where needed.
 
-### 9.2. Tình huống nguy hiểm
+### 9.2. Dangerous Scenario
 
 ~~~text
-Workload -> app broker: "Xin quyền upload báo cáo đã được duyệt"
-App broker -> Workload: URL có quyền ghi quá rộng hoặc sang account khác
-Workload -> Storage API: Gửi dữ liệu nội bộ vào account do kẻ khác sở hữu
+Workload -> app broker: "Request upload grant for approved report"
+App broker -> Workload: URL granted overly broad write rights or another account
+Workload -> Storage API: Sends internal data to an externally owned account
 ~~~
 
-Để giảm rủi ro, broker phải **tự xác định destination từ policy/server-side metadata**, không dùng account ID/bucket tùy ý do client gửi rồi ký. URL ký là một **bearer capability** trong thời hạn hiệu lực, cần được bảo vệ như credential. Không ghi **full signed query parameters** vào access logs, crash reports, tracing hay ticket.
+To mitigate this, the broker must **resolve destinations from server-side policy/metadata**, never blindly signing client-supplied account IDs or buckets. A signed URL acts as a **bearer capability** while valid and must be safeguarded like a credential. Never log **full signed query parameters** into access logs, crash reports, traces, or tickets.
 
-### 9.3. Pre-upload scan và post-upload scan
+### 9.3. Pre-Upload Scan vs. Post-Upload Scan
 
-| Cách làm | Khi phù hợp | Điểm yếu |
-| --- | --- | --- |
-| **Pre-upload scan** | Dữ liệu được kiểm tra trong app/broker trước khi rời boundary | Có race nếu file/payload thay sau scan; cần bind hash/object version |
-| **Inline streaming inspection** | Proxy có quyền nhìn plaintext và có engine đủ khả năng | Streaming/buffering/latency, unknown length và unsupported formats |
-| **Upload vào quarantine staging bucket** | Dịch vụ có thể nhận trước, quét rồi publish tới trusted consumer | Dữ liệu đã rời workload; quarantine ownership/ACL và retention rất quan trọng |
-| **Post-upload asynchronous scan** | Phân loại và xử lý không cần block upload trước | Không ngăn rò rỉ tức thời nếu đích ngoài đã nhận dữ liệu |
+| Approach | Best Fit | Weakness |
+|---|---|---|
+| **Pre-upload scan** | Content inspected in app/broker before crossing boundary | Race condition if file/payload changes post-scan; bind hash/version |
+| **Inline streaming inspection** | Proxy sees plaintext with capable engine | Streaming/buffering/latency, unknown length, unsupported formats |
+| **Upload to quarantine staging bucket** | Store ingests first, scans, then publishes to trusted consumer | Data already left workload; quarantine ownership/ACL/retention critical |
+| **Post-upload asynchronous scan** | Classification/remediation without blocking inline | Does not prevent immediate leakage to external recipients |
 
-**Post-upload scan không phải preventive DLP** khi dữ liệu đã được gửi tới một external uncontrolled recipient. Nếu dùng quarantine, nó phải nằm trong **trust boundary được phép**, không tự chuyển dữ liệu sang bên thứ ba trước khi kiểm tra.
+**Post-upload scanning is not preventive DLP** once bytes reach an uncontrolled external recipient. Any quarantine bucket must reside inside an **approved trust boundary**, never forwarding data to third parties prior to inspection.
 
-### 9.4. Chứng minh file quét là file được upload
+### 9.4. Proving the Scanned File Matches the Uploaded File
 
-Nếu application scan file A nhưng có thể gửi file B ở request sau, policy bị vô hiệu. Thiết kế có thể ràng buộc **object identity, exact bytes/content hash, trusted upload broker, immutable staging object/version và manifest**. Cần xác định **canonicalization, compression/transform, encrypted container và hash algorithm**; hash trước khi biến đổi không tự khớp bytes thực trên wire.
+If an application scans File A yet swaps in File B on a later request, policy fails. Bind **object identity, exact byte/content hash, trusted upload broker, immutable staging object/version, and manifest**. Define **canonicalization, compression/transforms, encrypted containers, and hash algorithms**; hashing before transformations does not automatically match wire bytes.
 
-## 10. Giới hạn kích thước, tốc độ và tổng dung lượng: không nhầm lẫn
+## 10. Size, Rate, and Total Volume Limits: Do Not Conflate Them
 
-**Giới hạn upload** gồm nhiều đơn vị và cửa sổ:
+**Upload limits** span multiple units and windows:
 
-| Giới hạn | Chặn vấn đề | Không chặn được |
-| --- | --- | --- |
-| **Max single request bytes** | Một request quá lớn | Nhiều requests nhỏ, multipart |
-| **Max object size** | Đối tượng lưu trữ quá kích thước | Nhiều objects hoặc nhiều phiên |
-| **Max part size / part count** | Multipart abuse và resource exhaustion | Tổng volume nếu aggregate thiếu |
-| **Per-workload bytes/hour/day** | Tổng dữ liệu upload trong cửa sổ | Dữ liệu nhạy cảm rất nhỏ |
-| **Per-destination/tenant quota** | Đẩy dữ liệu sang đối tác quá mức | Bypass bằng đích khác nếu policy không bao phủ |
-| **Concurrency limit** | Số phiên upload cùng lúc | Tốc độ/total bytes của từng phiên riêng |
-| **Rate limit bytes/s** | Băng thông/egress burst | Tổng data over long duration |
-| **Object write permission scope** | Chặn ghi sai account/bucket/prefix | Nội dung vượt classification nếu role vẫn được phép |
+| Limit | Stops | Does Not Stop |
+|---|---|---|
+| **Max single request bytes** | Oversized single request | Many small requests, multipart |
+| **Max object size** | Oversized stored object | Multiple objects or sessions |
+| **Max part size / part count** | Multipart abuse and resource exhaustion | Total volume if aggregation missing |
+| **Per-workload bytes/hour/day** | Total upload volume in window | Very small sensitive data leaks |
+| **Per-destination/tenant quota** | Excessive transfers to a partner | Bypass via other destinations if uncovered |
+| **Concurrency limit** | Simultaneous upload sessions | Rate/total bytes per individual session |
+| **Rate limit bytes/s** | Bandwidth/egress bursts | Slow cumulative export over long durations |
+| **Object write permission scope** | Writing to wrong account/bucket/prefix | Policy-violating content within allowed role |
 
-### 10.1. Phân biệt MiB và MB
+### 10.1. Distinguishing MiB and MB
 
 \[
 1\ \mathrm{MiB} = 2^{20}\ \mathrm{bytes} = 1{,}048{,}576\ \mathrm{bytes}
@@ -461,74 +461,74 @@ Nếu application scan file A nhưng có thể gửi file B ở request sau, pol
 1\ \mathrm{MB} = 10^6\ \mathrm{bytes}
 \]
 
-Vì vậy **50 MiB = 52.428.800 bytes**; không nhầm với 50.000.000 bytes. Khi định nghĩa quota, phải viết rõ **raw payload bytes, compressed bytes, logical object bytes, network packets bytes hay billed bytes**.
+Hence **50 MiB = 52,428,800 bytes**; do not confuse with 50,000,000 bytes. When defining quotas, state explicitly whether values count **raw payload bytes, compressed bytes, logical object bytes, network packet bytes, or billed bytes**.
 
-### 10.2. Giới hạn per-request không đủ
+### 10.2. Per-Request Limits Alone Are Not Enough
 
-Giả sử policy cho phép tối đa **10 MiB/upload**. Một workload có thể gửi **100 requests × 9 MiB = 900 MiB** mà không vượt per-request, nếu không có **aggregate quota**. Nhưng một secret nhỏ trong request đầu tiên vẫn có thể là incident; quota chỉ giảm quy mô/tốc độ.
+Suppose policy caps uploads at **10 MiB/request**. Without an **aggregate quota**, a workload can send **100 requests × 9 MiB = 900 MiB** while passing every per-request check. Still, one small secret in the very first request remains an incident; quotas only limit scale/speed.
 
-### 10.3. Sliding window và token bucket
+### 10.3. Sliding Windows and Token Buckets
 
-Một hệ thống có thể giới hạn **bytes mỗi phút** theo workload identity và recipient, kết hợp **token bucket** để chấp nhận burst có kiểm soát. Cần:
+Systems can cap **bytes per minute** by workload identity and recipient, paired with **token buckets** for controlled bursts. Ensure:
 
-- Counters nhất quán **giữa proxies/replicas/regions**, tránh quota bị nhân lên khi scale.
-- Khóa quota theo **identity + resource/tenant + policy**, không chỉ theo source IP/NAT.
-- Giữ **atomic accounting**, reserve/release khi upload fail hoặc retry để không double count sai.
-- Quy định **cách tính cancelled upload, retransmission, chunked body và parallel streams**.
-- Không để retry của client làm **dùng hết quota hợp lệ** quá nhanh hoặc tránh quota do reset phiên.
+- Counters stay consistent **across proxies/replicas/regions**, preventing quota multiplication upon horizontal scaling.
+- Quota keys bind **identity + resource/tenant + policy**, not source IP/NAT alone.
+- Maintain **atomic accounting**, reserving/releasing appropriately on failure or retry to avoid erroneous double-counting.
+- Specify **accounting for canceled uploads, retransmissions, chunked bodies, and parallel streams**.
+- Prevent client retries from **exhausting legitimate quota** prematurely or bypassing limits via session resets.
 
-### 10.4. Đọc Content-Length chưa chắc đúng
+### 10.4. Reading `Content-Length` Is Unreliable
 
-HTTP request có thể không khai Content-Length, hoặc dùng **chunked encoding / HTTP/2 DATA frames**. Với proxy L7, enforce nên dựa trên **actual streamed bytes**, có cách kết thúc stream an toàn khi vượt mức. Nếu cần DLP full-body, buffering phải có **memory/disk quota, timeout, max decompression ratio**, và không làm lộ dữ liệu vào buffer/storage không quản lý.
+HTTP requests may omit `Content-Length` or use **chunked encoding / HTTP/2 DATA frames**. At an L7 proxy, enforce limits on **actual streamed bytes**, cleanly terminating oversized streams. If full-body DLP buffering is needed, enforce **memory/disk quotas, timeouts, max decompression ratios**, and ensure sensitive payloads never spill into unmanaged buffers/storage.
 
-### 10.5. Logical bytes, compressed bytes và transfer bytes
+### 10.5. Logical Bytes, Compressed Bytes, and Transfer Bytes
 
-Một file CSV 500 MiB có thể nén còn 50 MiB và được upload trong một request. Nếu quota áp **compressed transfer bytes**, nó không tương đương **logical data size** hoặc số records đã xuất. Muốn kiểm soát rò dữ liệu, có thể cần **data-classification/row-level approval** hoặc quota theo **logical records**, không chỉ lưu lượng trên wire.
+A 500 MiB CSV can compress to 50 MiB and upload in one request. Measuring **compressed transfer bytes** alone misrepresents **logical data size** or exported record count. True data-loss governance may require **data classification, row-level approvals, or logical record quotas**, not just wire byte counters.
 
-## 11. DLP nội dung: phát hiện gì ở đâu?
+## 11. Content DLP: What Is Detected and Where?
 
-Một hệ thống DLP có thể dùng **regex/format detection, data dictionaries, exact data matching, fingerprinting, labels, structured schema, ML classifier hoặc chính sách theo data owner**. Không một cách nào đảm bảo 100% phát hiện secrets/PII dưới mọi dạng.
+A DLP system may combine **regex/format detection, data dictionaries, exact data matching, fingerprinting, labels, structured schemas, ML classifiers, or data-owner policies**. No single method guarantees 100% detection of secrets/PII across every representation.
 
-### 11.1. Các điểm có thể quét
+### 11.1. Candidate Inspection Points
 
-| Điểm | Dữ liệu thấy được | Lợi ích | Rủi ro/hạn chế |
-| --- | --- | --- | --- |
-| **Ứng dụng trước serialization/encryption** | Fields/rows/tenant/labels | Biết nghiệp vụ và classification | Nếu app bị compromise có thể bỏ qua check |
-| **Endpoint/workload DLP agent** | Files/process/clipboard/network theo hỗ trợ | Bao phủ một số kênh ngoài app | Agent/OS permissions, resource overhead và privacy |
-| **Upload broker** | Object/metadata/payload nếu nó nhận bytes | Enforcement tập trung theo recipient/owner | Đòi isolation, scaling, sensitive storage và identity |
-| **Outbound TLS inspection** | HTTP content sau decryption nếu được phép | Có thể kiểm tra nhiều apps chung | Không xử lý mọi TLS/pinning/QUIC, rủi ro lưu plaintext |
-| **Cloud storage staging** | Object sau upload | Scan nội dung trước khi publish nội bộ | Dữ liệu đã được gửi khỏi workload; owner/trust boundary phải phù hợp |
-| **SaaS CASB/API** | Dữ liệu trong SaaS theo API quyền cấp | Discovery và kiểm soát governance | Asynchronous lag, API coverage, SaaS constraints |
+| Point | Visible Data | Benefits | Risks/Limits |
+|---|---|---|---|
+| **App pre-serialization/encryption** | Fields/rows/tenant/labels | Understands business context and classification | Compromised app can skip checks |
+| **Endpoint/workload DLP agent** | Files/processes/clipboard/network per support | Covers channels outside app code | Agent/OS privileges, overhead, privacy |
+| **Upload broker** | Objects/metadata/payloads if broker handles bytes | Centralized enforcement by recipient/owner | Demands isolation, scaling, sensitive storage, identity |
+| **Outbound TLS inspection** | HTTP contents post-decryption where permitted | Uniformly covers many apps | Cannot handle all TLS/pinning/QUIC; plaintext exposure risks |
+| **Cloud storage staging** | Objects post-upload | Scans content before internal publication | Data already left workload; owner/trust boundary critical |
+| **SaaS CASB/API** | Data inside SaaS per API scopes | Discovery and governance | Async lag, API coverage gaps, SaaS constraints |
 
-### 11.2. Phân loại không phải xác thực quyền
+### 11.2. Classification Is Not Authorization
 
-Một file được gắn nhãn **Internal** không chứng minh người xuất có quyền gửi nó tới đối tác. DLP phải phối hợp với **tenant ownership, workflow approval và recipient authorization**. Một file không bị regex phát hiện PII vẫn có thể chứa **mã nguồn private, khóa dạng lạ hoặc bí mật nghiệp vụ**.
+An **Internal** label does not prove the exporter holds approval to send a file to a partner. Pair DLP with **tenant ownership, workflow approvals, and recipient authorization**. A file clean of PII regex matches may still carry **proprietary source code, custom keys, or business secrets**.
 
-### 11.3. Khi dữ liệu đã bị mã hóa hoặc nén
+### 11.3. When Data Is Already Encrypted or Compressed
 
-Nếu app mã hóa archive trước khi gửi, proxy chỉ nhìn **ciphertext** trừ khi có quyền giải mã hợp pháp. Không thể khẳng định scan nội dung hoàn chỉnh chỉ bằng cách đọc TLS headers. Cách an toàn:
+If an app encrypts archives prior to transmission, proxies see only **ciphertext** unless legitimately authorized to decrypt. Never claim complete content inspection just from reading TLS headers. Safer patterns:
 
-1. **Scan trước encryption** tại trusted application/broker.
-2. Ràng buộc **digest, object ID và data classification** với bytes sẽ chuyển.
-3. Chỉ cho upload tới **đích thuộc trust boundary được phê duyệt**.
-4. Chặn **unsupported archive/encrypted payloads** theo policy hoặc yêu cầu review thủ công; ghi rõ false positives.
-5. Theo dõi những egress flows **không qua đường có content visibility**.
+1. **Scan prior to encryption** inside a trusted app/broker.
+2. Bind **digest, object ID, and data classification** to the bytes transmitted.
+3. Permit uploads only to **destinations inside approved trust boundaries**.
+4. Block **unsupported archives/encrypted payloads** per policy or require manual review; track false positives explicitly.
+5. Monitor egress flows **lacking content visibility**.
 
-### 11.4. False positives và false negatives
+### 11.4. False Positives and False Negatives
 
-Quét nội dung dễ báo sai với **test fixtures chứa số giống định danh, dữ liệu đã khử nhận dạng hoặc code snippets**; cũng dễ bỏ sót **base64, screenshot, hình ảnh, nested archives hoặc bí mật ít entropy**. Cần **test corpus được phê duyệt, precision/recall evaluation, human review, feedback loop, rule versioning, multilingual content** và không huấn luyện classifier tùy ý từ dữ liệu bí mật chưa được phép.
+Content scanners false-positive on **test fixtures with identifier-like numbers, de-identified datasets, or code snippets**, and miss **base64, screenshots, images, nested archives, or low-entropy secrets**. Maintain **approved test corpora, precision/recall metrics, human review, feedback loops, rule versioning, multilingual support**, and never train classifiers arbitrarily on unauthorized confidential data.
 
-### 11.5. Block, quarantine, redact hay alert-only?
+### 11.5. Block, Quarantine, Redact, or Alert-Only?
 
-**BLOCK** với dữ liệu restricted đi external unapproved destination; **QUARANTINE** khi cần review trong storage được kiểm soát; **REDACT/TRANSFORM** khi chỉ vài fields cần loại bỏ và application semantics cho phép; **ALERT-ONLY** khi đánh giá tác động của rule mới hoặc noncritical case, có owner/time limit. Không áp alert-only cho secret key lộ rõ vào đích ngoài rồi gọi đó là prevention.
+Use **BLOCK** for restricted data heading to unapproved external targets; **QUARANTINE** when review inside controlled storage is needed; **REDACT/TRANSFORM** when stripping specific fields preserves app semantics; **ALERT-ONLY** temporarily to measure rule impact or noncritical cases with defined owners and time limits. Never set alert-only on clear secret leaks to external destinations and call it prevention.
 
-## 12. Multipart, resumable và streaming uploads: quota phải theo toàn giao dịch
+## 12. Multipart, Resumable, and Streaming Uploads: Quotas Must Span the Whole Transaction
 
-Một lỗi thiết kế phổ biến là kiểm tra **mỗi HTTP request** nhưng bỏ qua **workflow upload** gồm nhiều yêu cầu hoặc một stream kéo dài.
+A frequent design flaw checks **individual HTTP requests** while ignoring an **upload workflow** spanning multiple requests or a long-lived stream.
 
-### 12.1. Multipart object upload
+### 12.1. Multipart Object Upload
 
-Một ứng dụng có thể:
+An application might execute:
 
 ~~~mermaid
 sequenceDiagram
@@ -550,159 +550,159 @@ sequenceDiagram
     B-->>W: Result
 ~~~
 
-Đây là **mô hình logic**, không phải chính xác giao thức multipart của mọi cloud storage. Nếu workload được phép upload mỗi part **8 MiB**, nó có thể hoàn tất object **800 MiB** qua 100 parts trừ khi policy tính tổng **upload ID, object key, recipient, workload và window**.
+This is a **logical model**, not the exact multipart protocol of every cloud store. If a workload is allowed **8 MiB per part**, it can finalize an **800 MiB** object across 100 parts unless policy aggregates across **upload ID, object key, recipient, workload, and window**.
 
-### 12.2. Các điểm accounting
+### 12.2. Accounting Checkpoints
 
-| Sự kiện | Cần kiểm soát | Rủi ro |
-| --- | --- | --- |
-| Begin multipart upload | Workload identity, approved bucket/key, TTL/session | Tạo hàng nghìn phiên để né quota |
-| Upload part | Actual byte count, part number, total reserved/committed budget | Mỗi part hợp lệ nhưng tổng vượt mức |
-| Retry part | Idempotent replacement/dedup và accounting semantics | Double count hoặc bỏ tính khi retry |
-| Complete upload | Parts manifest, object metadata, checksum, classification | Gắn các parts thành object lớn sai policy |
-| Abort/timeout | Cleanup orphaned parts, quota reservation, lifecycle | Storage leak và quota state mâu thuẫn |
-| Copy/compose server-side | Resource actions và source/destination object | Dữ liệu chuyển giữa buckets không đi qua app upload |
+| Event | Control Required | Risk |
+|---|---|---|
+| Begin multipart upload | Workload identity, approved bucket/key, session TTL | Opening thousands of sessions to evade quotas |
+| Upload part | Actual byte count, part number, total reserved/committed budget | Each part passes individually while aggregate exceeds cap |
+| Retry part | Idempotent replacement/dedup and accounting semantics | Double-counting or uncounted retries |
+| Complete upload | Parts manifest, object metadata, checksum, classification | Assembling parts into policy-violating object |
+| Abort/timeout | Cleanup orphaned parts, release quota reservations, lifecycle | Storage leaks and inconsistent quota state |
+| Server-side copy/compose | Resource actions and source/destination objects | Data moves across buckets bypassing app egress |
 
-**Server-side CopyObject/compose/transfer** có thể di chuyển dữ liệu giữa buckets mà **không tạo outbound bytes tương ứng từ workload**. Bảo vệ phải nằm ở **IAM/resource policy/object audit** chứ không chỉ quota của egress gateway.
+**Server-side `CopyObject`/compose/transfers** move data between buckets **without generating corresponding outbound workload bytes**. Protection belongs in **IAM/resource policies/object audits**, not egress gateway byte quotas alone.
 
-### 12.3. Resumable uploads
+### 12.3. Resumable Uploads
 
-Với resumable upload, client có thể tiếp tục từ một offset và tái sử dụng URL/capability. Phải ràng buộc **upload session ID, object key, owner, expiry, allowed offset/range và tổng kích thước**. Nếu client gửi chồng range do retry, quota tính **bytes được nhận, bytes committed và storage object size** theo policy, tránh gian lận hoặc khóa nhầm.
+With resumable uploads, clients resume from an offset and reuse URLs/capabilities. Bind **upload session ID, object key, owner, expiry, allowed offset/range, and maximum total size**. If retries send overlapping byte ranges, define quota accounting consistently across **received bytes, committed bytes, and final object size** to prevent fraud or spurious lockouts.
 
-### 12.4. gRPC client streaming và bidirectional streaming
+### 12.4. gRPC Client Streaming and Bidirectional Streaming
 
-Trong gRPC, một kết nối HTTP/2 có thể chứa **nhiều streams**, một RPC có nhiều messages. Proxy L4 chỉ thấy TCP bytes; nếu cần quota theo **RPC method và message**, phải có **L7 gRPC-aware enforcement** hoặc logic ở service. Đừng coi HTTP/2 connection limit là giới hạn **số objects/microservice operations**.
+In gRPC, one HTTP/2 connection carries **multiple streams**, and one RPC carries multiple messages. L4 proxies observe only TCP bytes; enforcing quotas per **RPC method and message** requires **L7 gRPC-aware proxies** or service-side logic. Never equate an HTTP/2 connection cap with a limit on **objects or microservice operations**.
 
-### 12.5. WebSocket và long-lived TCP
+### 12.5. WebSockets and Long-Lived TCP
 
-WebSocket handshake bắt đầu bằng HTTP nhưng sau **Upgrade**, nội dung binary frames có thể không còn là HTTP requests. Một proxy chỉ kiểm tra URL lúc handshake **không tự kiểm tra mỗi frame/data chunk**. Với raw TCP, MQTT, SFTP hay giao thức custom, policy cần **protocol-aware gateway** hoặc enforcement tại ứng dụng/server; rate cap IP/port chỉ giảm throughput, không nhận biết bí mật.
+WebSocket starts with an HTTP handshake, then **upgrades** into binary frames rather than HTTP requests. A proxy inspecting only the handshake URL **cannot automatically inspect subsequent frames**. Raw TCP, MQTT, SFTP, or custom protocols need **protocol-aware gateways** or endpoint enforcement; IP/port rate caps only throttle bandwidth without spotting leaked secrets.
 
-### 12.6. QUIC/HTTP/3 và UDP
+### 12.6. QUIC/HTTP/3 and UDP
 
-HTTP/3 sử dụng QUIC trên UDP. Một egress proxy chỉ quản lý **HTTP/1.1/TCP 443** có thể không quan sát **UDP/443** nếu network policy còn cho phép. Có thể cần **egress UDP restrictions, compatible proxy support hoặc ứng dụng dùng một transport đã được phép**. Không mặc định chặn UDP/443 giải quyết mọi kiểu bypass, vì ứng dụng có thể đổi sang TCP hoặc đi qua tunnel khác nếu còn đường mở.
+HTTP/3 uses QUIC over UDP. An egress proxy managing only **HTTP/1.1/TCP 443** cannot inspect **UDP/443** if network policies still permit it. You may need **egress UDP restrictions, compatible proxy support, or forcing applications onto approved transports**. Never assume blocking UDP/443 stops every bypass, as apps can fall back to TCP or alternate tunnels if routes remain open.
 
-## 13. TLS, SNI, ECH và giới hạn quan sát payload
+## 13. TLS, SNI, ECH, and Payload Visibility Limits
 
-Một số kiến trúc cố dùng **network firewall hoặc flow log** để suy định upload dữ liệu nhạy cảm qua **TLS**. Đây là giới hạn quan trọng: encryption che nội dung trước các điểm không có khóa/không terminate TLS.
+Some architectures try using **network firewalls or flow logs** to infer sensitive uploads inside **TLS**. This hits a hard ceiling: encryption hides payloads from points lacking keys/TLS termination.
 
 ~~~text
 Application payload / object data
   |
-  |  TLS encryption tại app hoặc proxy
+  |  TLS encryption at app or proxy
   v
-TCP/QUIC traffic trên network
+TCP/QUIC traffic on network
   |
   |  Flow log: source/destination, port, bytes, time, action
-  |  Firewall L4: destination/rule; có thể không thấy HTTP path
+  |  Firewall L4: destination/rule; may miss HTTP path
   v
 Remote TLS endpoint
 ~~~
 
-### 13.1. Tầng nào thấy gì?
+### 13.1. What Each Layer Observes
 
-| Quan sát | Thường thấy được | Chưa thể kết luận |
-| --- | --- | --- |
-| VPC flow log | IP/port/protocol/time/byte counts theo source/sampling | HTTP method, bucket, field PII, user |
-| Network firewall L4 | Destination, ports, route/rule metadata | Object key, JSON payload, content classification |
-| TLS handshake metadata | Có thể thấy SNI/ALPN/cert metadata tùy TLS version/ECH/inspection | Mọi URL/path/Host, data bytes đúng nghĩa application |
-| HTTP CONNECT proxy | CONNECT authority/destination và tunnel metadata | HTTPS request body bên trong tunnel nếu không decrypt |
-| L7 proxy terminating TLS | HTTP method/path/headers/body nếu được phép xử lý | Original application intent và toàn bộ tenant auth nếu backend không cung cấp |
-| Application pre-upload hook | Data labels, tenant, serialized body trước TLS | Bypass qua đường app không đi qua hook |
-| Object storage audit | Authorized object write, bucket/key/bytes theo provider | Nội dung nhạy cảm nếu không có scan/classification |
+| Observation Point | Commonly Visible | Cannot Conclude Alone |
+|---|---|---|
+| VPC flow log | IP/port/protocol/time/byte counts per source/sampling | HTTP method, bucket, PII fields, user |
+| L4 network firewall | Destination, ports, route/rule metadata | Object key, JSON payload, content classification |
+| TLS handshake metadata | SNI/ALPN/cert metadata depending on TLS version/ECH/inspection | Full URL/path/Host or exact application payload bytes |
+| HTTP CONNECT proxy | CONNECT authority/destination and tunnel metadata | HTTPS request bodies inside tunnel unless decrypted |
+| TLS-terminating L7 proxy | HTTP method/path/headers/body when authorized | Original app intent and full tenant auth absent backend context |
+| Application pre-upload hook | Data labels, tenant, serialized body pre-TLS | Bypass paths in app skipping the hook |
+| Object storage audit | Authorized object writes, bucket/key/bytes per provider | Sensitive content without scanning/classification |
 
-### 13.2. ECH và SNI không phải identity/resource policy
+### 13.2. ECH and SNI Are Not Identity or Resource Policies
 
-**Encrypted ClientHello (ECH)** có thể che phần tên đích trong TLS ClientHello theo triển khai. Ngay cả khi firewall thấy SNI, **SNI không chứng minh URL path, account/bucket, tenant hoặc loại dữ liệu**. TLS SNI-based policy cần kết hợp **DNS/endpoint controls, object authorization, workload identity**, và kiểm thử khi clients dùng ECH hoặc direct IP.
+**Encrypted ClientHello (ECH)** can hide the target server name inside TLS ClientHello depending on implementation. Even when firewalls see SNI, **SNI proves neither URL path, account/bucket, tenant, nor data type**. SNI policies must pair with **DNS/endpoint controls, object authorization, and workload identity**, tested against ECH and direct-IP clients.
 
-### 13.3. TLS inspection và vấn đề quyền riêng tư
+### 13.3. TLS Inspection and Privacy Considerations
 
-TLS inspection trên traffic ngoài vùng được phép hoặc không có căn cứ có thể phá kỳ vọng confidentiality và gây rủi ro dữ liệu:
+Performing TLS inspection beyond authorized scope or without justification breaks confidentiality expectations and introduces data risks:
 
-- Proxy có thể nhìn **tokens, credentials, PII và business payload**; cần least privilege, encryption, access audit, retention.
-- Certificate trust/PKI phải được quản lý; không vô hiệu hóa certificate validation của client.
-- Một số ứng dụng dùng **certificate pinning, app mTLS hoặc end-to-end encryption** không phù hợp TLS interception.
-- Nếu tổ chức không có quyền đọc nội dung, chọn **pre-upload data guard và resource-side restrictions** thay vì cố decrypt.
-- Rà soát **phạm vi nhân sự, đối tác, quốc gia/region, contractual và regulatory obligations**.
+- Proxies observe **tokens, credentials, PII, and business payloads**; require least privilege, encryption, access audits, and retention limits.
+- Manage certificate trust/PKI cleanly; never disable client certificate validation.
+- Apps using **certificate pinning, app mTLS, or end-to-end encryption** conflict with TLS interception.
+- Where the organization lacks authority to read contents, favor **pre-upload data guards and resource-side restrictions** over forced decryption.
+- Review **personnel scope, partners, jurisdictions/regions, contractual, and regulatory obligations**.
 
-**Làm nội dung có thể quan sát được không đồng nghĩa xử lý nội dung an toàn.** DLP quarantine và logs phải hạn chế việc tự tạo thêm bản sao dữ liệu nhạy cảm.
+**Making content observable does not automatically make handling it safe.** DLP quarantines and logs must minimize proliferating extra copies of sensitive data.
 
-### 13.4. Không dựa vào một cổng để nhận diện upload
+### 13.4. Do Not Rely on One Port to Identify Uploads
 
-HTTPS có thể chạy cổng khác 443; HTTP có thể dùng 80 hoặc cổng ứng dụng tùy chỉnh; data export có thể đi qua DNS, SSH/SFTP, custom TCP/UDP, VPN tunnel hoặc SaaS SDK. **Chặn PUT/POST ở port 443** vừa không bao phủ tất cả đường ra vừa có thể làm hỏng API requests hợp lệ. Kiểm soát theo **intent và resource**, phối hợp network default deny.
+HTTPS can run on ports other than 443; HTTP on 80 or custom ports; exports can traverse DNS, SSH/SFTP, custom TCP/UDP, VPN tunnels, or SaaS SDKs. **Blocking PUT/POST on port 443** misses alternate paths while breaking legitimate APIs. Control by **intent and resource**, backed by network default deny.
 
-## 14. DNS, CDN, SaaS và cloud provider shared endpoints
+## 14. DNS, CDNs, SaaS, and Shared Cloud Provider Endpoints
 
-Một allowlist **api.example-saas.com** có thể đại diện cho dịch vụ phục vụ hàng nghìn khách hàng khác nhau. Nếu workload được phép upload tới domain đó, liệu nó có thể gửi vào **workspace cá nhân** bằng một API token khác?
+Allowlisting **`api.example-saas.com`** may expose a multi-tenant service serving thousands of customers. If a workload can upload to that domain, could it write to a **personal workspace** using another API token?
 
-### 14.1. Destination control theo cấp độ
+### 14.1. Tiered Destination Controls
 
-1. **DNS domain/IP block**: giảm phạm vi kết nối nhưng không xác định tenant.
-2. **TLS hostname verification**: chứng minh peer sở hữu/chịu trách nhiệm cho tên miền, không chứng minh tenant.
-3. **SaaS tenant/workspace restriction**: yêu cầu ứng dụng/proxy hoặc SaaS API enforce đúng organization ID.
-4. **User/workload authorization**: token được cấp cho role/resource của công ty, không dùng external tenant.
-5. **Data-aware policy**: chỉ loại dữ liệu phù hợp được upload.
-6. **Audit theo object/tenant**: xác nhận dữ liệu thực tới resource nào.
+1. **DNS domain/IP blocking:** narrows reachability without identifying tenants.
+2. **TLS hostname verification:** proves the peer controls the domain, not the tenant.
+3. **SaaS tenant/workspace restriction:** app/proxy or SaaS API enforces exact organization ID.
+4. **User/workload authorization:** tokens scoped strictly to company roles/resources, rejecting external tenants.
+5. **Data-aware policy:** only compliant data categories leave.
+6. **Per-object/tenant audit:** confirms which exact resource received the bytes.
 
-### 14.2. CDN/shared IP và SNI
+### 14.2. CDNs/Shared IPs and SNI
 
-Nhiều domains cùng dùng **một IP CDN**, nên IP reputation hoặc wildcard allowlist không đủ. HTTP CONNECT tunnel có thể chỉ biết **đích TLS** mà không phân biệt SaaS workspace. Nếu cần tenant-level restriction, sử dụng **provider-supported tenant controls, SaaS API, CASB/SSE đúng chức năng hoặc upload broker**; xác minh tool có nhìn đúng request/response chứ không chỉ tên miền.
+Multiple domains share **the same CDN IP**, making IP reputation or wildcard allowlists insufficient. HTTP CONNECT tunnels may expose only the **TLS target** without distinguishing SaaS workspaces. Where tenant isolation is required, use **provider-supported tenant controls, SaaS APIs, capable CASB/SSE, or an upload broker**, verifying the tool sees true request/response headers rather than domain names alone.
 
-### 14.3. DNS proxy không chặn mọi đường bypass
+### 14.3. DNS Proxies Cannot Block All Bypasses
 
-DNS filtering có thể bị đi vòng bởi **IP literal, cached DNS, alternate resolver, DoH/DoT, service mesh DNS capture differences** nếu egress còn mở. Giải pháp defense-in-depth là **chặn direct network paths, chỉ cho approved resolver/egress gateway, enforce identity tại resource** và test thực tế.
+DNS filtering can be bypassed via **IP literals, cached DNS, alternate resolvers, DoH/DoT, or service mesh DNS capture differences** while network routes stay open. Defense in depth requires **blocking direct network paths, permitting only approved resolvers/egress gateways, enforcing resource identity**, and real testing.
 
-### 14.4. Redirect và Host header
+### 14.4. Redirects and Host Headers
 
-HTTP client có thể theo **3xx redirect** tới host khác. Nếu client tiếp tục gửi **Authorization header, signed URL hoặc request body** sang domain không đáng tin, dữ liệu/secret có thể bị lộ. Client SDK và proxy nên:
+HTTP clients may follow **3xx redirects** to other hosts. Forwarding **Authorization headers, signed URLs, or request bodies** to untrusted domains leaks data/secrets. Client SDKs and proxies should:
 
-- Verify **redirect destination** theo allowlist sau mỗi hop.
-- Không gửi **credentials và bodies** sang origin khác ngoài policy.
-- Kiểm tra **TLS certificate/hostname** sau redirect.
-- Phân biệt **Host header/authority do client tự khai** với upstream connection mà proxy thực sự dùng.
+- Validate **redirect destinations** against allowlists on every hop.
+- Strip **credentials and bodies** across unauthorized origin changes.
+- Verify **TLS certificates/hostnames** post-redirect.
+- Distinguish **client-supplied Host/authority headers** from the actual upstream connection used by the proxy.
 
-Không được tin một domain chỉ vì URL ban đầu hợp lệ rồi bỏ kiểm soát toàn bộ redirect chain.
+Never trust an entire redirect chain merely because the initial URL passed validation.
 
-## 15. Cloud workloads: VM, Kubernetes, serverless và CI/CD
+## 15. Cloud Workloads: VMs, Kubernetes, Serverless, and CI/CD
 
-Từng môi trường có đường xuất dữ liệu riêng:
+Each environment presents distinct exit paths:
 
-| Workload | Đường egress thường thấy | Cần bảo vệ |
-| --- | --- | --- |
-| **Kubernetes Pod** | Pod IP → CNI/sidecar → NAT/firewall/gateway | Pod/SA identity, NetworkPolicy, sidecar bypass, secret mount |
-| **VM service** | NIC/SG/host firewall → NAT/proxy | Host/service identity, egress route, process attribution |
-| **Serverless function** | Managed networking/NAT/VPC connector/direct service API | Function execution role, managed egress limitations, logging |
+| Workload | Typical Egress Path | Protections Needed |
+|---|---|---|
+| **Kubernetes Pod** | Pod IP → CNI/sidecar → NAT/firewall/gateway | Pod/SA identity, NetworkPolicy, sidecar bypasses, secret mounts |
+| **VM service** | NIC/SG/host firewall → NAT/proxy | Host/service identity, egress routes, process attribution |
+| **Serverless function** | Managed networking/NAT/VPC connector/direct service API | Function execution role, managed egress limits, logging |
 | **CI/CD runner** | Build tools → artifact registry/object store/external APIs | Short-lived credentials, dependency scripts, push permissions |
-| **Batch/ETL worker** | Data warehouse/object storage → partner uploads | Dataset owner, volume, classification, export workflow approval |
+| **Batch/ETL worker** | Data warehouse/object storage → partner uploads | Dataset owner, volume, classification, export approval |
 | **Service mesh service** | App → sidecar → egress gateway → Internet | Workload mTLS identity, mesh policy, L7 visibility, CNI bypass |
 | **Managed agent/collector** | Telemetry exporter → SaaS provider | Field redaction, vendor contract, network destination control |
 
-### 15.1. Cloud object storage: AWS, Azure và Google Cloud
+### 15.1. Cloud Object Storage: AWS, Azure, and Google Cloud
 
-AWS S3, Azure Blob Storage và Google Cloud Storage có **IAM/resource-level access controls**, logging và private connectivity options theo dịch vụ. Dù vậy **syntax policies, access tokens, signed URL semantics, encryption, regional controls và logs** khác nhau. Thiết kế phải kiểm tra capability của **đúng provider/service/version** thay vì giả định một chính sách chung áp thẳng.
+AWS S3, Azure Blob Storage, and Google Cloud Storage provide **IAM/resource-level access controls**, logging, and private connectivity per service. However, **policy syntax, access tokens, signed URL semantics, encryption, regional controls, and logs** differ. Always verify capabilities of the **exact provider/service/version** rather than copying one generic policy verbatim.
 
-Ví dụ các quyết định cần ràng buộc:
+Key constraints to bind:
 
-- **AWS:** IAM role/session, bucket policy, account/bucket/key resources, object API action và network endpoint điều kiện hỗ trợ.
-- **Azure:** Managed identity/role assignments, storage account/container, SAS/delegation scope, network/private endpoint restrictions theo hỗ trợ.
-- **Google Cloud:** Workload Identity Federation/IAM principals, bucket object permissions, signed URL/delegation và network/egress controls theo hỗ trợ.
+- **AWS:** IAM roles/sessions, bucket policies, account/bucket/key resources, object API actions, and supported network endpoint conditions.
+- **Azure:** Managed identities/role assignments, storage accounts/containers, SAS/delegation scopes, supported network/private endpoint rules.
+- **Google Cloud:** Workload Identity Federation/IAM principals, bucket object permissions, signed URLs/delegation, supported network/egress controls.
 
-**Cloud credential có thể cho phép hành động không đi qua egress gateway**, ví dụ **server-side copy/replication**. Resource policy và audit của storage backend phải bao phủ những thao tác này.
+**Cloud credentials can authorize actions skipping egress gateways**, such as **server-side copy/replication**. Storage resource policies and audits must cover these operations.
 
-### 15.2. Tách environments và tenants
+### 15.2. Separating Environments and Tenants
 
-Một CI runner Dev không nên có quyền **ghi tới Prod reporting bucket** hoặc truy cập tenant khác. Network rule Dev→Prod DENY giúp thu hẹp đường, nhưng API key/cloud role cũng phải **scope theo environment và resource** để ngăn exfil qua provider API hoặc path được phép.
+A Dev CI runner should never hold rights to **write to a Prod reporting bucket** or access another tenant. Network rules setting Dev→Prod DENY narrow paths, yet API keys/cloud roles must also be **scoped by environment and resource** to stop exfiltration via allowed provider APIs.
 
-### 15.3. Runtime identity khác image pull identity
+### 15.3. Runtime Identity Differs from Image Pull Identity
 
-**Image pull credential** thường do node/runtime dùng khi kéo image; application runtime không mặc nhiên cần credentials ấy. Không đưa registry admin key vào container env để publish artifact. Dùng **dedicated service account/short-lived token** cho upload, tách read/pull khỏi write/push.
+**Image pull credentials** are used by nodes/runtimes to pull container images; application runtimes rarely need them. Never place registry admin keys inside container environment variables just to publish build artifacts. Use **dedicated service accounts/short-lived tokens** for uploads, separating read/pull from write/push.
 
-### 15.4. Storage outbound ở cùng provider vẫn là egress
+### 15.4. Outbound Storage Within the Same Provider Still Counts as Egress
 
-Một Pod ở trong VPC gửi dữ liệu tới object store qua **private endpoint** vẫn đang chuyển dữ liệu **ra khỏi trust boundary ứng dụng/namespace**, dù packet không ra public Internet. Đánh giá recipient ownership, classification và audit như các upload khác.
+A VPC Pod writing to object storage over a **private endpoint** still moves data **across the application/namespace trust boundary**, even without traversing the public Internet. Apply recipient ownership, classification, and audit controls identically.
 
-## 16. Thiết kế app-side upload broker: thực thi trước khi dữ liệu rời trust boundary
+## 16. Designing an App-Side Upload Broker: Enforcing Before Data Leaves the Boundary
 
-Một **upload broker** là ứng dụng trung gian có quyền nhận yêu cầu xuất dữ liệu, xác minh policy, thực hiện hoặc cấp capability write có giới hạn tới đúng đích. Mô hình này thích hợp khi việc phân quyền không thể diễn đạt chỉ bằng CIDR/port.
+An **upload broker** is an intermediary service receiving export requests, checking policy, and executing or granting tightly bounded write capabilities to exact destinations. This pattern excels whenever rules cannot be expressed using CIDRs/ports alone.
 
 ~~~mermaid
 flowchart TB
@@ -717,9 +717,9 @@ flowchart TB
     G --> H["Object audit, checksum, completion"]
 ~~~
 
-### 16.1. Server-side decisions không dựa vào trường client tự khai
+### 16.1. Server-Side Decisions Must Not Trust Client-Supplied Fields
 
-Một request:
+Consider a request:
 
 ~~~json
 {
@@ -730,43 +730,43 @@ Một request:
 }
 ~~~
 
-**Không để client tự đặt arbitrary bucket/account URLs hoặc data_classification='Public'** rồi broker chấp nhận. Broker cần resolve **destination_alias** từ cấu hình/registry được phê duyệt, xác minh report ownership/classification và principal đang gọi. Với multitenant app, **tenant ID** được lấy từ identity/context đáng tin, không chỉ từ JSON body.
+**Never accept arbitrary client-supplied bucket/account URLs or `data_classification: 'Public'`.** Brokers must resolve **`destination_alias`** from an approved registry/config and verify report ownership, classification, and caller identity. In multi-tenant apps, derive **tenant ID** from trusted authentication context rather than the JSON body.
 
-### 16.2. Chặn TOCTOU giữa kiểm tra và upload
+### 16.2. Stopping TOCTOU Between Inspection and Upload
 
-**Time-of-check-to-time-of-use (TOCTOU)** xảy ra khi dữ liệu được scan/approve rồi bị thay trước khi gửi. Giải pháp có thể dùng **immutable object version, manifest/checksum, broker-owned staging storage, content hash binding và explicit publish step**. Đừng ghi “DLP scan PASS” cho file A rồi cho phép bất kỳ file B cùng tên đi ra.
+**Time-of-check-to-time-of-use (TOCTOU)** arises when data is scanned/approved and then swapped before upload. Countermeasures include **immutable object versions, manifests/checksums, broker-owned staging storage, content hash bindings, and explicit publish steps**. Never stamp "DLP scan PASS" on File A and let any subsequent File B sharing that filename exit.
 
-### 16.3. Định danh request và tính idempotent
+### 16.3. Request Identity and Idempotency
 
-Một upload đáng tin cần **workflow/request ID, object key, idempotency key, upload session ID, result code và audit event**. Khi client retry vì timeout, server phải phân biệt **đã commit** với **chưa commit**, tránh tạo duplicate objects hoặc tính quota không nhất quán. Không retry vô hạn một operation có side effect nếu chưa có idempotency guarantee.
+Reliable uploads track **workflow/request ID, object key, idempotency key, upload session ID, result code, and audit events**. On timeout retries, servers must distinguish **already committed** from **uncommitted** uploads to avoid duplicate objects or skewed quotas. Never retry side-effecting operations infinitely without idempotency guarantees.
 
-### 16.4. Lựa chọn fail-closed khi classifier lỗi
+### 16.4. Fail-Closed Choices When Classifiers Fail
 
-Nếu DLP engine không trả lời:
+If the DLP engine stops responding:
 
-- **Restricted/confidential external upload:** DENY hoặc giữ trong **quarantine nội bộ** theo policy.
-- **Internal low-risk telemetry:** có thể áp chế độ **redaction tối thiểu và alert** nếu risk owner cho phép.
-- **Critical backup:** có thể tiếp tục tới **trusted internal backup vault** khi đã thiết kế exception, vẫn không gửi ra recipient ngoài thiếu kiểm soát.
+- **Restricted/confidential external uploads:** DENY or route to **internal quarantine** per policy.
+- **Internal low-risk telemetry:** apply **minimal redaction plus alerts** if risk owners authorize it.
+- **Critical backups:** continue only to **trusted internal backup vaults** under pre-designed exceptions, still never sending outward to unverified recipients.
 
-**Failure policy phải dựa trên mức độ dữ liệu và tác động**, có owner/time limit. Không đặt “DLP unavailable → allow all” rồi gọi đó là high availability.
+**Failure policies must align with data sensitivity and impact**, with explicit owners and expirations. Never configure "DLP unavailable → allow all" and call it high availability.
 
-## 17. Observability: đo upload nào, ở đâu và với bằng chứng gì?
+## 17. Observability: Measuring Which Uploads, Where, and with What Evidence
 
-Không có một log stream duy nhất trả lời đầy đủ **“workload đã rò dữ liệu hay chưa?”**. Cần kết hợp:
+No single log stream answers **"did a workload leak data?"** on its own. Correlate:
 
-| Nguồn | Thấy được | Không mặc nhiên chứng minh |
-| --- | --- | --- |
-| CNI/VPC flow logs | IP/port/bytes/direction/time theo điểm thu | HTTP upload thành công, object/bucket nào, nội dung |
-| Firewall/egress gateway | Rule/destination/action/volume, một số app metadata | Dữ liệu nhạy cảm nếu không inspect |
-| L7 proxy access logs | Method/path/Host/status/bytes/identity nếu proxy nhìn HTTP | Object đã commit hoặc payload thuộc tenant hợp lệ |
-| Workload/application logs | Export job ID, report owner, action, validation | Network path ngoài app đã bị chặn ở mọi nơi |
-| Cloud IAM/STS audit | Role/session/token issuance và resource API access | Dữ liệu cụ thể đã upload nếu thiếu object logging |
-| Object store audit | Bucket/object/key/version, requester, operation status | Content classification nếu chưa scan |
-| DLP scanner | Rule/labels/match categories, confidence, decision | Toàn bộ content đã được quét khi format unsupported |
-| DNS resolver logs | Domain queries và thời gian | TCP/HTTP đã tới đúng hostname hay bucket |
+| Source | Visible | Cannot Prove by Default |
+|---|---|---|
+| CNI/VPC flow logs | IP/port/bytes/direction/time per capture point | HTTP upload success, bucket/object name, payload |
+| Firewall/egress gateway | Rule/destination/action/volume, partial app metadata | Sensitive content if uninspected |
+| L7 proxy access logs | Method/path/Host/status/bytes/identity when HTTP-visible | Committed object state or valid tenant payload |
+| Workload/application logs | Export job ID, report owner, action, validation | That non-app network paths are blocked everywhere |
+| Cloud IAM/STS audit | Role/session/token issuance and resource API calls | Exact data uploaded lacking object logging |
+| Object store audit | Bucket/object/key/version, requester, operation status | Content classification without scanning |
+| DLP scanner | Rules/labels/match categories, confidence, decision | Full content coverage when formats are unsupported |
+| DNS resolver logs | Domain queries and timestamps | Whether TCP/HTTP reached that hostname or bucket |
 | EDR/runtime telemetry | Process/network/secret access, workload anomalies | Business approval/data ownership |
 
-### 17.1. Một record chuẩn hóa minh họa
+### 17.1. Illustrative Normalized Record
 
 ~~~json
 {
@@ -791,98 +791,98 @@ Không có một log stream duy nhất trả lời đầy đủ **“workload đ
 }
 ~~~
 
-Đây là **schema giả lập**, không đại diện cho định dạng API thực tế. Tách **declared_bytes, observed_bytes và committed_object_bytes** vì chúng có thể khác nhau. **DLP PASS** cũng chỉ có giá trị trong phạm vi scan đã xác định; không là bằng chứng dữ liệu vô hại tuyệt đối.
+This is a **synthetic schema**, not a real vendor API format. Separate **`declared_bytes`, `observed_bytes`, and `committed_object_bytes`** because they often diverge. **`DLP PASS`** also holds only within defined scan scope—never as absolute proof of harmlessness.
 
-### 17.2. Đếm bytes đúng ranh giới
+### 17.2. Counting Bytes at the Right Boundary
 
-Nếu source NIC thấy **50 MiB egress** và NAT gateway cũng thấy **50 MiB**, không cộng thành **100 MiB data sent** vì có thể **đếm hai lần cùng traffic**. Nếu proxy có **retry**, total upstream bytes có thể cao hơn logical object bytes. Cần chỉ rõ:
+If a source NIC reports **50 MiB egress** and a NAT gateway reports **50 MiB**, never add them into **100 MiB sent**, because you may **double-count identical traffic**. If proxies **retry**, upstream bytes may exceed logical object size. Document clearly:
 
-1. **Accounting point**: app logical payload, proxy forwarded, network transfer hay storage committed.
-2. **Aggregation interval và sampling status**.
-3. **Direction và NAT mapping**.
+1. **Accounting point:** app logical payload, proxy forwarded, network transfer, or storage committed.
+2. **Aggregation interval and sampling status.**
+3. **Direction and NAT mapping.**
 4. **Retry/multipart/parallel upload** semantics.
-5. **Reconciliation với object audit** theo request/object IDs.
+5. **Reconciliation with object audits** by request/object IDs.
 
-### 17.3. Logs phải an toàn
+### 17.3. Keep Logs Secure
 
-Không log **raw Authorization headers, signed URL query strings, private keys, access tokens, full report body, unredacted DLP matches hoặc PII sample text** vào telemetry chung. Có thể ghi **policy ID, classification label, count/category, object alias/version, pseudonymous workload/tenant ID và decision**. Nếu DLP forensic evidence cần payload, lưu trong **quarantine có IAM, encryption, retention và chain of custody** phù hợp.
+Never write **raw Authorization headers, signed URL query strings, private keys, access tokens, full report bodies, unredacted DLP matches, or sample PII text** to general telemetry. Log **policy ID, classification label, match count/category, object alias/version, pseudonymous workload/tenant ID, and decision**. When DLP forensics require payloads, store evidence inside a **quarantine guarded by strict IAM, encryption, retention, and chain of custody**.
 
-### 17.4. Alert theo quality của logging
+### 17.4. Alert on Logging Quality
 
-Nếu upload proxy metrics đột ngột về 0 nhưng NAT egress vẫn tăng, đừng kết luận “workload không còn upload”. Có thể **proxy bypass, collector failure, log delivery mất quyền hoặc policy scope thay đổi**. Cần theo dõi **log volume drift, collection errors, parser errors, ingestion lag, unmonitored paths và object audit reconciliation**.
+If upload proxy metrics suddenly drop to 0 while NAT egress climbs, never assume "workloads stopped uploading". Suspect **proxy bypass, collector failure, lost log delivery permissions, or policy scope drift**. Monitor **log volume drift, collection errors, parser failures, ingestion lag, unmonitored paths, and object audit reconciliation**.
 
-## 18. Threat detection: upload bất thường không luôn là exfiltration
+## 18. Threat Detection: Anomalous Uploads Are Not Always Exfiltration
 
-**Network DLP monitoring** giúp phát hiện mẫu đáng kiểm tra nhưng **không thể tự xác minh dữ liệu đã bị rò** nếu chỉ thấy IP/port/bytes. Trước khi gắn nhãn sự cố, cần biết **workload owner, business schedule, data type, recipient, approval, kết quả upload và chất lượng telemetry**.
+**Network DLP monitoring** surfaces suspicious patterns, yet **cannot prove data theft** solely from IP/port/byte counts. Before declaring an incident, verify **workload owner, business schedule, data type, recipient, approval, upload outcome, and telemetry health**.
 
-| Detection hypothesis | Tín hiệu | Đối chiếu bắt buộc | False positive điển hình |
-| --- | --- | --- | --- |
-| **Upload tới destination mới** | Host/bucket/account chưa từng có trong baseline | Asset inventory, partner onboarding, resource owner | Partner hợp lệ vừa chuyển region |
-| **Egress bytes tăng mạnh** | Outbound volume vượt baseline cùng workload | Backup/ETL job, object audit, compression, retries | Release hoặc migration dữ liệu |
-| **Nhiều upload nhỏ** | Nhiều requests/parts nhỏ liên tục | Multipart workflow ID, DLP metadata, app intent | Telemetry batching, artifact chunks |
-| **Upload ngoài change window** | Công việc gửi dữ liệu trái lịch | Job scheduler, incident approval, JIT grant | Job bị trễ vì queue |
-| **Đích shared SaaS không đúng tenant** | HTTP API hợp lệ nhưng workspace khác | SaaS tenant audit, signed recipient, role/scopes | Tenant ID mới do chuyển hệ thống |
-| **Đọc secrets rồi tạo upload** | Workload đọc secret store và egress tăng | Secret manager audit, process/action, destination | Credential rotation hoặc backup hợp lệ |
-| **DLP rule match** | Payload được thấy có pattern nhạy cảm | Source classification, false-positive corpus, ownership | Test fixtures, synthetic strings |
-| **Proxy logs biến mất nhưng NAT còn traffic** | Không còn proxy access logs, egress vẫn có | Collection health, bypass path, route/policy changes | Logging outage, traffic không thuộc proxy scope |
-| **Cloud API server-side transfer** | Object copy tới bucket/account khác | Object audit, IAM/action, source and destination | Approved cross-account migration |
-| **Data export sau đổi IAM** | New writer permission + object write | Cloud audit, change ticket, data owner | Incident remediation hợp lệ |
-| **Unknown protocol egress** | TCP/UDP không nằm trong allowlist | Workload spec, CNI, approved services | New dependency, monitoring agent |
-| **Unusual upload failures** | 4xx/5xx, quota DENY liên tiếp | Retry logic, auth expiry, policy drift | Client bug, expired signed URLs |
+| Detection Hypothesis | Signal | Mandatory Cross-Check | Typical False Positive |
+|---|---|---|---|
+| **Upload to new destination** | Host/bucket/account absent from baseline | Asset inventory, partner onboarding, resource owner | Approved partner migrated regions |
+| **Egress bytes spike** | Outbound volume exceeds workload baseline | Backup/ETL jobs, object audits, compression, retries | Release or planned migration |
+| **Burst of small uploads** | Rapid stream of tiny requests/parts | Multipart workflow ID, DLP metadata, app intent | Telemetry batching, artifact chunks |
+| **Off-window upload** | Data transfer outside normal schedule | Job scheduler, incident approvals, JIT grants | Delayed job cleared from queue |
+| **Wrong tenant on shared SaaS** | Valid HTTP API targeting another workspace | SaaS tenant audit, signed recipient, role/scopes | Newly provisioned tenant post-migration |
+| **Secret read followed by upload** | Secret store access + rising egress | Secret manager audit, process/action, destination | Routine credential rotation or valid backup |
+| **DLP rule match** | Inspected payload matches sensitive pattern | Source classification, FP corpus, ownership | Test fixtures, synthetic strings |
+| **Proxy logs vanish while NAT flows continue** | Zero proxy logs despite active egress | Collection health, bypass paths, route/policy edits | Logging outage, out-of-scope traffic |
+| **Cloud server-side transfer** | Object copied to another bucket/account | Object audit, IAM/action, source and destination | Approved cross-account migration |
+| **Export after IAM change** | New writer grant + object creation | Cloud audit, change ticket, data owner | Legitimate incident remediation |
+| **Unknown protocol egress** | TCP/UDP outside allowlist | Workload spec, CNI, approved services | New dependency, monitoring agent |
+| **Unusual upload failures** | Consecutive 4xx/5xx or quota DENYs | Retry logic, auth expiry, policy drift | Client bug, expired signed URLs |
 
-### 18.1. Baseline theo workload và dữ liệu
+### 18.1. Baselines by Workload and Data Type
 
-Một **backup worker** thường upload hàng trăm GiB trong khung giờ định trước; một **frontend API** lẽ ra hầu như không upload database dumps. Dùng cùng một ngưỡng **500 MiB/ngày** cho cả hai dễ tạo **false positive** và **false negative**. Baseline nên xét:
+A **backup worker** regularly uploads hundreds of GiB in scheduled windows; a **frontend API** should almost never upload database dumps. Applying one **500 MiB/day** threshold to both invites **false positives** and **false negatives**. Tailor baselines by:
 
-- Workload/service/tenant/environment và nguồn credentials.
-- Loại operation: upload report, backup snapshot, publish artifact, telemetry.
-- Đích thuộc company/partner nào; account/bucket/workspace/region.
-- Data sensitivity và loại nội dung.
-- Lịch batch, thay đổi deployment, seasonal usage.
-- Quota theo logical bytes, transfer bytes, request counts, errors.
-- Sampling/log gaps và các đường không có L7 visibility.
+- Workload/service/tenant/environment and credential source.
+- Operation type: report upload, backup snapshot, artifact publish, telemetry.
+- Destination organization/partner, account/bucket/workspace/region.
+- Data sensitivity and content format.
+- Batch schedules, deployments, and seasonal spikes.
+- Quotas across logical bytes, transfer bytes, request counts, and errors.
+- Sampling/log gaps and paths lacking L7 visibility.
 
-### 18.2. Đừng tự động block toàn bộ CIDR dựa trên một cảnh báo
+### 18.2. Never Auto-Block Entire CIDRs from One Alert
 
-Một public IP shared CDN hoặc cloud platform có thể phục vụ nhiều tenants hợp lệ. Chặn cả IP vì một flow đáng ngờ có thể gây **outage dịch vụ công ty**, trong khi attacker vẫn dùng endpoint khác. Ưu tiên hành động **phạm vi hẹp**: chặn **workload principal, recipient account, upload operation, object prefix, token hoặc session cụ thể**, kết hợp mạng khi cần.
+One shared CDN or cloud platform IP serves many legitimate tenants. Blocking the whole IP after one suspicious flow can cause a **company-wide outage**, while attackers switch endpoints. Favor **narrowly scoped containment**: disable the exact **workload principal, recipient account, upload operation, object prefix, token, or session**, pairing network blocks only as warranted.
 
-### 18.3. Cảnh báo chất lượng DLP
+### 18.3. DLP Quality Metrics
 
-Theo dõi:
+Track:
 
-| Metric | Cảnh báo khi |
-| --- | --- |
-| DLP inspected bytes / eligible bytes | Tỷ lệ inspection giảm hoặc unknown tăng |
-| Unsupported content type/format | Workload gửi nhiều payload không quét được |
-| Proxy bypass egress count | Network flows không có proxy decision tương ứng |
-| Upload bytes by workload and destination owner | Vượt baseline đã tính theo scope |
-| Multipart open/aborted sessions | Nhiều parts chưa hoàn tất hoặc quota reservation lỗi |
-| Object owner/account mismatch | Có writes tới account không được duyệt |
-| Policy DENY and override counts | Tăng bất thường hoặc có exception ngoài change |
-| DLP engine latency and availability | Rules bị bỏ vì timeout hoặc fallback |
-| Scan false-positive rate | Người dùng cần review quá nhiều hoặc tắt kiểm soát |
-| Effective block verification | Workload trái quyền vẫn upload thành công |
+| Metric | Alert When |
+|---|---|
+| DLP inspected bytes / eligible bytes | Inspection ratio drops or `unknown` rises |
+| Unsupported content type/format | Workloads send rising volume of unscannable payloads |
+| Proxy bypass egress count | Network flows lack matching proxy decisions |
+| Upload bytes by workload and destination owner | Exceeds scoped baseline |
+| Multipart open/aborted sessions | Unfinished parts pile up or quota reservations fail |
+| Object owner/account mismatch | Writes target unapproved accounts |
+| Policy DENY and override counts | Unexpected spikes or out-of-change exceptions |
+| DLP engine latency and availability | Rules skipped due to timeouts or fallbacks |
+| Scan false-positive rate | Excess manual reviews or teams disabling controls |
+| Effective block verification | Unauthorized test uploads still succeed |
 
-### 18.4. Nguồn chứng cứ phải độc lập khi có thể
+### 18.4. Keep Evidence Sources Independent Where Possible
 
-Kết hợp **flow logs + proxy decision + object audit + application/business job context + IAM/control-plane changes**. Nếu tất cả logs chỉ dựa vào một client-supplied field, chúng không độc lập. Cũng đừng lấy **trạng thái quota DENY** để kết luận chắc không có upload qua **alternate path**.
+Correlate **flow logs + proxy decisions + object audits + app/business job context + IAM/control-plane changes**. If every log trusts one client-supplied field, signals aren't independent. Equally, never cite a **quota DENY log** to assert no bytes escaped over an **alternate path**.
 
-## 19. Case study A: workload Prod gửi báo cáo tới bucket ngoài công ty
+## 19. Case Study A: Prod Workload Sends Reports to an External Bucket
 
-**Bối cảnh giả định:** Service **report-writer** trong namespace **prod-reports** được phép gửi kết quả hàng ngày lên object storage thuộc account Production. Một thay đổi cấu hình cho phép client truyền **destination_bucket** tùy ý. Egress chỉ lọc domain API của cloud provider, không kiểm tra bucket owner.
+**Hypothetical scenario:** Service **`report-writer`** in namespace **`prod-reports`** exports daily results to object storage in the Production account. A configuration change lets clients pass an arbitrary **`destination_bucket`**. Egress filtering checks only the cloud provider's API domain, ignoring bucket ownership.
 
-### 19.1. Vì sao nhiều lớp có thể vẫn báo ALLOW?
+### 19.1. Why Do Multiple Layers Still Report ALLOW?
 
-| Lớp | Quan sát | Vấn đề |
-| --- | --- | --- |
-| Pod NetworkPolicy | TCP/443 tới provider API ALLOW | Không phân biệt bucket/account |
-| DNS/TLS | Domain chính thức, cert hợp lệ | Peer là provider, không chứng minh tenant |
-| Generic proxy | HTTP PUT/POST tới host được phép | Không xác thực bucket owner trong payload/path |
-| Cloud role hoặc signed URL | Có quyền ghi vào bucket đích | Quyền kỹ thuật tồn tại không đồng nghĩa business-approved |
-| DLP | Scan không phát hiện PII pattern | File có thể chứa bí mật nghiệp vụ hoặc policy cho phép sai recipient |
-| Storage audit | Object tạo thành công ở external account | Bằng chứng dữ liệu rời trust boundary |
+| Layer | Observation | Flaw |
+|---|---|---|
+| Pod NetworkPolicy | TCP/443 to provider API ALLOW | Blind to bucket/account |
+| DNS/TLS | Official domain, valid cert | Authenticates provider, not tenant |
+| Generic proxy | HTTP PUT/POST to allowed host | Does not verify bucket owner inside payload/path |
+| Cloud role or signed URL | Permitted to write target bucket | Technical permission != business approval |
+| DLP | Scan spots no PII patterns | File may contain business secrets or wrong recipient |
+| Storage audit | Object created in external account | Evidence data exited trust boundary |
 
-### 19.2. Threat/data flow
+### 19.2. Threat/Data Flow
 
 ~~~mermaid
 flowchart LR
@@ -893,171 +893,171 @@ flowchart LR
     I["Workload credentials / delegated URL"] -. "Object write authorization" .-> U
 ~~~
 
-### 19.3. Phân tích và xử lý
+### 19.3. Investigation and Remediation
 
-1. Cố định timeline **UTC, workload identity, job ID, application config revision, destination bucket/account và object version**.
-2. Kiểm tra **storage audit** ở nơi có quyền hợp pháp để xác định object đã được tạo và bytes đã commit, không chỉ dựa flow egress.
-3. Xác định **data classification, data owner và partner approval**; không lấy hostname provider làm bằng chứng owner.
-4. Thu hồi **delegated URL, temporary credential hoặc resource policy grant** có thể ghi sai đích; chỉ cho broker generate approved recipient.
-5. Giới hạn IAM **bucket/account/prefix** và egress route; sửa **server-side destination resolution**.
-6. Kiểm thử **company bucket ALLOW**, **external bucket DENY**, **direct API bypass DENY**, và **multipart/server-side copy**.
-7. Nếu xác nhận có rò dữ liệu, phối hợp **incident commander, data/privacy/legal owner**; không copy file đã lộ vào ticket chung.
+1. Establish exact **UTC timeline, workload identity, job ID, app config revision, destination bucket/account, and object version**.
+2. Inspect **storage audits** (where legally authorized) to confirm committed object creation and byte counts rather than relying solely on egress flows.
+3. Determine **data classification, data owner, and partner approval**; never accept provider hostname as proof of ownership.
+4. Revoke **delegated URLs, temporary credentials, or resource policy grants** allowing external writes; let only the broker generate approved recipients.
+5. Scope IAM to exact **bucket/account/prefix** and restrict egress routes; enforce **server-side destination resolution**.
+6. Verify **company bucket ALLOW**, **external bucket DENY**, **direct API bypass DENY**, and **multipart/server-side copy**.
+7. If exposure is confirmed, coordinate with **incident commander and data/privacy/legal owners**; never paste leaked files into public tickets.
 
-### 19.4. Bài học
+### 19.4. Lesson
 
-**Cloud provider API là một điểm mạng, không phải một người nhận duy nhất.** Với dịch vụ multi-tenant, cần **recipient identity và resource-scoped permissions** tại tầng ứng dụng/IAM, bên cạnh network controls.
+**A cloud provider API is a network endpoint, not a single recipient.** Multi-tenant services demand **recipient identity and resource-scoped permissions** in IAM/application layers alongside network controls.
 
-## 20. Case study B: upload multipart vượt hạn mức một request
+## 20. Case Study B: Multipart Upload Bypasses Single-Request Limit
 
-**Bối cảnh giả định:** Một policy chặn file lớn hơn **10 MiB/request**. Batch worker được phép upload tới approved endpoint, nhưng SDK dùng multipart, mỗi part **9 MiB**. Một job tạo **120 parts**, đưa khoảng **1.080 MiB** dữ liệu qua gateway trong cùng giờ. Mọi request riêng lẻ đều được báo ALLOW.
+**Hypothetical scenario:** Policy blocks files over **10 MiB/request**. A batch worker uploads to an approved endpoint via SDK multipart at **9 MiB per part**. One job uploads **120 parts**, pushing roughly **1,080 MiB** through the gateway within one hour. Every individual request logs ALLOW.
 
-### 20.1. Phân biệt volume và content
+### 20.1. Separating Volume from Content
 
 \[
 120 \times 9\ \mathrm{MiB} = 1080\ \mathrm{MiB} \approx 1{,}055\ \mathrm{GiB}
 \]
 
-Đây là **kết quả kích thước nội dung giả định**, không phải chứng cứ exfil. Job có thể upload artifact hợp lệ, nhưng **policy tổng volume nếu có** đã không được thực thi.
+This represents **hypothetical transferred content volume**, not automatic proof of exfiltration. The job may be uploading valid artifacts, yet **any aggregate volume policy** failed to enforce.
 
-### 20.2. Các sai sót thường gặp
+### 20.2. Common Mistakes
 
-- Proxy chỉ kiểm tra **Content-Length từng request**.
-- **Multipart upload ID** không được gắn với user/workload/recipient.
-- Mỗi Pod replica có quota riêng, scale lên N replicas làm **quota tổng bị nhân N**.
-- Retry parts khiến accounting **bị double count** hoặc bị bỏ tính.
-- DLP scan từng part riêng, không quét **logical reassembled object**.
-- Upload đã dùng **HTTP/2 streaming** nên gateway L4 không nhận biết từng object.
+- Proxy checked only **per-request `Content-Length`**.
+- **Multipart upload ID** wasn't bound to user/workload/recipient.
+- Each Pod replica held independent quotas, multiplying the **effective budget by N replicas**.
+- Part retries caused **double-counting** or skipped accounting.
+- DLP scanned individual parts rather than the **reassembled logical object**.
+- Uploads switched to **HTTP/2 streaming**, hiding object boundaries from L4 gateways.
 
-### 20.3. Sửa bằng chính sách toàn workflow
+### 20.3. Fixing with Workflow-Wide Policy
 
-1. Giới hạn **per-part, per-object, per-workload/hour và per-recipient** theo mục tiêu business.
-2. Dùng **quota ledger nhất quán** hoặc cơ chế reservation/commit với concurrency đúng.
-3. Gắn **upload session ID/object key/tenant** và loại bỏ/abort khi tổng vượt policy.
-4. Kiểm tra **complete upload** chỉ sau khi payload/manifest được chấp thuận.
-5. Với dữ liệu nhạy cảm, yêu cầu scan/classification **trên logical object hoặc trước partition** cùng integrity binding.
-6. Test 9 MiB **ALLOW nếu quota còn**, 11 MiB per-request **DENY**, nhiều parts vượt tổng **DENY**, retry idempotent, cleanup sau abort.
+1. Bound **per-part, per-object, per-workload/hour, and per-recipient** limits aligned to business goals.
+2. Maintain a **consistent quota ledger** or reservation/commit store with proper concurrency controls.
+3. Tie **upload session ID/object key/tenant** together and abort transfers breaching aggregate limits.
+4. Permit **`Complete` upload** only after payload/manifest validation passes.
+5. For sensitive data, require classification/scans **on the logical object or pre-partition** with integrity binding.
+6. Test 9 MiB **ALLOW while within budget**, 11 MiB per-request **DENY**, aggregate multipart overflow **DENY**, idempotent retries, and abort cleanup.
 
-### 20.4. Bài học
+### 20.4. Lesson
 
-**Max request size không phải tổng mức upload**. Multipart/chunking, retry, nhiều replicas và streaming cần **accounting xuyên request**. Đồng thời một quota đúng vẫn không thay kiểm tra loại dữ liệu và người nhận.
+**Max request size is not an upload cap.** Multipart/chunking, retries, multi-replica scaling, and streaming demand **cross-request accounting**—and sound quotas still never substitute for content and recipient checks.
 
-## 21. Case study C: telemetry vô tình gửi token ra SaaS bên thứ ba
+## 21. Case Study C: Telemetry Accidentally Exports Tokens to a Third-Party SaaS
 
-**Bối cảnh giả định:** Một service API có thư viện telemetry mới. Khi request tới backend trả lỗi, thư viện thu thập **entire HTTP headers và body** rồi gửi vào SaaS observability mà tổ chức đã cho phép outbound TCP/443. Không ai cố ý tải file, nhưng **bearer tokens và dữ liệu cá nhân** xuất hiện trong telemetry.
+**Hypothetical scenario:** An API service adopts a new telemetry SDK. On backend errors, the SDK captures **entire HTTP headers and bodies** and forwards them to an observability SaaS already allowlisted on outbound TCP/443. Nobody meant to exfiltrate files, yet **bearer tokens and personal data** appear inside telemetry.
 
-### 21.1. Tại sao egress allowlist không bắt được?
+### 21.1. Why Egress Allowlists Missed It
 
-SaaS endpoint là **approved destination**, outbound TLS hoạt động bình thường. Flow logs chỉ biết IP/port/bytes; WAF ở ingress có thể không ghi nhận cách ứng dụng **sao chép headers vào export payload**. Chính sách phải có **data-minimization và logging/redaction** ở nơi phát telemetry hoặc trong broker có quyền kiểm soát nội dung.
+The SaaS endpoint is an **approved destination**, and outbound TLS works normally. Flow logs see only IP/port/bytes; ingress WAFs don't see how the app **copies incoming headers into outbound telemetry payloads**. Protection requires **data minimization and log redaction** at telemetry emission or inside a content-aware broker.
 
-### 21.2. Cần thu thập gì?
+### 21.2. What to Collect
 
-| Nguồn | Giá trị |
-| --- | --- |
-| App release/dependency audit | Phiên bản telemetry SDK, option capture headers/body |
-| App logs/traces schemas | Có raw Authorization/Cookie/query params hay không |
-| SaaS tenant audit | Workspace, upload event, retention, exports, access |
-| SIEM/DLP | Synthetic token marker, classification match và alert |
-| IAM/secret manager | Token nào có thể bị lộ, scope, expiry và revocation |
-| Cloud/network flow | Thời gian và destination SaaS; không phải dữ liệu payload chính xác |
+| Source | Value |
+|---|---|
+| App release/dependency audit | Telemetry SDK version, header/body capture flags |
+| App log/trace schemas | Presence of raw `Authorization`/`Cookie`/query params |
+| SaaS tenant audit | Workspace, ingestion events, retention, exports, access logs |
+| SIEM/DLP | Synthetic token marker detection, classification alerts |
+| IAM/secret manager | Potentially exposed tokens, scopes, expiries, revocation |
+| Cloud/network flows | Timing and SaaS destination (not exact leaked payload) |
 
-### 21.3. Ứng phó
+### 21.3. Response
 
-1. Vô hiệu hóa **unsafe capture** hoặc đổi sang allowlist telemetry fields, có change record.
-2. Hạn chế quyền đọc SaaS logs và làm theo policy **delete/restrict exposure**, có đánh giá chain of copies/backups.
-3. Xác định **credential bị lộ** qua restricted forensic review, revoke/rotate đúng scope; không phát tán raw token trong ticket.
-4. Kiểm tra identity/session misuse ở API, không suy “chưa bị khai thác” chỉ vì không có network anomaly.
-5. Thêm **schema-level redaction test dùng fake token markers** trong staging trước mỗi SDK update.
-6. Thiết kế **approved telemetry fields, retention, tenant controls và data residency**.
+1. Disable **unsafe capture** or switch to field-allowlisted telemetry with change records.
+2. Lock down SaaS log read permissions and execute **deletion/exposure containment** per policy, including copies/backups.
+3. Identify **exposed credentials** via restricted forensic review, revoke/rotate within scope; never copy raw tokens into tickets.
+4. Audit API identity/session misuse rather than assuming "unexploited" from clean network alerts.
+5. Add **schema redaction tests using fake token markers** in staging ahead of every SDK update.
+6. Enforce **approved telemetry fields, retention, tenant isolation, and data residency**.
 
-### 21.4. Bài học
+### 21.4. Lesson
 
-**Data loss có thể xảy ra qua đường đã được phê duyệt và traffic rất nhỏ.** Network quota và domain allowlist không thay thế **kiểm soát dữ liệu trước serialization, log redaction và SaaS tenant governance**.
+**Data loss happens over approved paths in tiny volumes.** Network quotas and domain allowlists cannot replace **pre-serialization data hygiene, log redaction, and SaaS tenant governance**.
 
-## 22. Case study D: policy proxy bị bỏ qua sau thay đổi sidecar/IPv6
+## 22. Case Study D: Proxy Policy Bypassed After Sidecar/IPv6 Rollout
 
-**Bối cảnh giả định:** Đội nền tảng bắt buộc mọi upload đi qua egress gateway. Sau rollout dual-stack, một số Pods gọi trực tiếp một external IPv6 address; các requests này không xuất hiện trong proxy logs. NAT IPv4 dashboards vẫn bình thường, khiến SOC chưa nhận thấy sự thay đổi.
+**Hypothetical scenario:** Platform engineering mandates an egress gateway for all uploads. After enabling dual-stack networking, some Pods connect directly to an external IPv6 address; those requests vanish from proxy logs. IPv4 NAT dashboards stay flat, leaving SOC unaware of the shift.
 
-### 22.1. Những giả thuyết cần xác minh
+### 22.1. Hypotheses to Verify
 
-| Dấu hiệu | Giả thuyết | Evidence |
-| --- | --- | --- |
-| IPv6 egress bytes tăng | CNI/route/policy thiếu rule IPv6 | VPC/CNI flow logs IPv6, effective routes |
-| Egress proxy logs không có request | Direct bypass, capture exclusion hoặc log gap | Sidecar config, CNI rules, proxy health |
-| DNS AAAA record mới | Client chọn IPv6 thay IPv4 | Resolver cache, application/client connection metadata |
-| App hoạt động bình thường | External endpoint reachable ngoài gateway | TLS peer, destination identity, object audit |
-| Sidecar injection không đồng nhất | Pods cũ chưa rollout hoặc webhook lỗi | Effective Pod spec, capture readiness |
+| Symptom | Hypothesis | Evidence |
+|---|---|---|
+| IPv6 egress bytes rise | CNI/routes/policies lack IPv6 rules | IPv6 VPC/CNI flow logs, effective routes |
+| Missing egress proxy logs | Direct bypass, capture exclusion, or log drop | Sidecar config, CNI rules, proxy health |
+| New DNS AAAA records | Clients prefer IPv6 over IPv4 | Resolver caches, client connection metadata |
+| App continues working | External endpoint reachable bypassing gateway | TLS peer, destination identity, object audits |
+| Uneven sidecar injection | Old Pods unrolled or mutating webhook failed | Effective Pod specs, capture readiness |
 
-### 22.2. Kiểm soát và kiểm chứng
+### 22.2. Control and Verification
 
-1. Inventory **IPv4/IPv6 routes, egress gateway enforcement, DNS AAAA, network/firewall policies, hostNetwork/Node-level paths**.
-2. Kiểm tra **thực tế traffic đã qua proxy chưa**, không chỉ xem annotation “mesh enabled”.
-3. Bổ sung **default deny network** ở mọi IP family và network scope cần kiểm soát, chỉ mở gateway/broker hợp lệ.
-4. Test **allowed upload through gateway**, **direct IPv4/IPv6 DENY**, **DoH/alternate resolver** nếu chúng tạo đường bypass theo threat model.
-5. Reconcile **proxy logs, CNI/flow logs và destination object audit** trước/sau rollout.
-6. Sửa vùng cấu hình hẹp, canary và rollback không tái mở upload trái quyền.
+1. Inventory **IPv4/IPv6 routes, egress gateway enforcement, DNS AAAA, network/firewall rules, and hostNetwork/node-level paths**.
+2. Verify **traffic actually traverses the proxy** instead of trusting a `"mesh enabled"` annotation.
+3. Apply **network default deny** across every active IP family and network scope, opening only valid gateways/brokers.
+4. Test **allowed gateway upload**, **direct IPv4/IPv6 DENY**, and **DoH/alternate resolvers** if inside the threat model.
+5. Reconcile **proxy logs, CNI/flow logs, and destination object audits** before/after rollouts.
+6. Fix narrow config gaps, canary changes, and ensure rollbacks don't reopen unauthorized uploads.
 
-### 22.3. Bài học
+### 22.3. Lesson
 
-**Gateway policy chỉ bảo vệ những luồng thực sự đi qua gateway**. Cần kiểm tra **data plane enforcement**, không chỉ control-plane route, và bao phủ **IPv4, IPv6, mesh exclusions, direct IP và cloud-managed egress**.
+**Gateway policies protect only flows that actually pass through the gateway.** Validate **data-plane enforcement** rather than control-plane routes alone, covering **IPv4, IPv6, mesh exclusions, direct IPs, and cloud-managed egress**.
 
-## 23. Runbook: phát hiện, chặn và điều tra upload không được phép
+## 23. Runbook: Detecting, Containing, and Investigating Unauthorized Uploads
 
-### 23.1. Phân biệt ba mục tiêu
+### 23.1. Distinguishing Three Goals
 
-1. **Prevention:** Chặn upload trái chính sách **trước khi bytes rời trust boundary**, nếu điểm thực thi có thể thấy và quyết định.
-2. **Containment:** Khi phát hiện bất thường đã diễn ra, giảm khả năng tiếp tục upload bằng **identity/resource/network restrictions** có scope.
-3. **Investigation and recovery:** Xác minh dữ liệu/đích bị ảnh hưởng, bảo toàn bằng chứng, phục hồi workflow hợp lệ và khắc phục đường bypass.
+1. **Prevention:** Stop policy-violating uploads **before bytes leave the trust boundary**, wherever enforcement points can inspect and decide.
+2. **Containment:** Once anomalies occur, curb ongoing uploads via scoped **identity/resource/network restrictions**.
+3. **Investigation and recovery:** Scope affected data/destinations, preserve evidence, restore valid workflows, and close bypasses.
 
-**Một lệnh chặn network sau sự kiện không thu hồi được dữ liệu đã tới bên nhận.** Nếu object đã commit tại external bucket, cần quy trình incident/data owner/legal/privacy thích hợp; không xóa dấu vết hoặc gửi thêm dữ liệu để “thử”.
+**A post-incident network block cannot erase data already received externally.** If objects committed to an external bucket, engage incident/data-owner/legal/privacy procedures; never delete audit trails or upload additional data to "test".
 
-### 23.2. Quy trình quyết định
+### 23.2. Decision Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Alert upload bất thường / DLP match"] --> B["Verify source, workload, data classification"]
-    B --> C{"Recipient / operation trái policy?"}
-    C -- "Chưa rõ" --> D["Correlate object audit, broker and app workflow"]
+    A["Anomalous upload alert / DLP match"] --> B["Verify source, workload, data classification"]
+    B --> C{"Recipient / operation violates policy?"}
+    C -- "Unclear" --> D["Correlate object audit, broker, and app workflow"]
     D --> C
-    C -- "Không" --> E["Approve/close with baseline, monitor"]
-    C -- "Có hoặc verified leak" --> F["Contain: narrow identity/resource/network scope"]
+    C -- "No" --> E["Approve/close with baseline, monitor"]
+    C -- "Yes or verified leak" --> F["Contain: narrow identity/resource/network scope"]
     F --> G["Preserve logs, trace signed URL and object version"]
-    G --> H["Classify exposure, owner and recipient"]
+    G --> H["Classify exposure, owner, and recipient"]
     H --> I["Revoke/rotate, close bypass, remediate"]
     I --> J["Test authorized ALLOW and unauthorized DENY"]
-    J --> K["Restore workflow, postmortem and owners"]
+    J --> K["Restore workflow, postmortem, and owners"]
 ~~~
 
-### 23.3. Các bước vận hành chi tiết
+### 23.3. Detailed Operational Steps
 
-**Bước 1 — Xác định đúng đối tượng.** Ghi **cloud account/project/subscription, cluster/namespace/Pod UID hoặc VM/function ID, ServiceAccount/IAM role, job ID, UTC event window, data owner và classification**. Tránh attribution chỉ theo public NAT IP hoặc Pod IP hiện tại.
+**Step 1 — Pin down the exact entity.** Record **cloud account/project/subscription, cluster/namespace/Pod UID or VM/function ID, ServiceAccount/IAM role, job ID, UTC window, data owner, and classification**. Never attribute solely by shared NAT public IP or recycled Pod IP.
 
-**Bước 2 — Kiểm tra chất lượng quan sát.** Flow logs có sampling không? Proxy access logs có đủ không? Object store audit có bật cho đúng bucket? DLP thấy plaintext hay chỉ metadata? Logging có delay hay pipeline gap? Ghi nhãn **observed/estimated/unknown**.
+**Step 2 — Assess observability quality.** Are flow logs sampled? Are proxy logs complete? Is object audit enabled on that bucket? Does DLP see plaintext or metadata only? Are pipelines lagging or broken? Label findings **observed/estimated/unknown**.
 
-**Bước 3 — Xác định destination thật.** Không dừng ở **Host/IP**. Xác định **SaaS tenant, cloud account, bucket/container, object key/version, region, signed URL issuer và resource policy** khi có bằng chứng.
+**Step 3 — Identify the real destination.** Look past **Host/IP**. Establish **SaaS tenant, cloud account, bucket/container, object key/version, region, signed URL issuer, and resource policy** wherever evidence exists.
 
-**Bước 4 — Xác định data.** Ưu tiên **metadata/data owner/classification** từ nguồn đáng tin; nếu phải inspect payload thì theo phạm vi cho phép, hạn chế lộ PII/secrets và lưu evidence ở khu vực có quyền. So sánh **hash/object version** nếu kiểm tra pre-upload đã thực hiện.
+**Step 4 — Identify the data.** Favor trusted **metadata/data owner/classification**; inspect payloads only within authorized bounds, minimizing PII/secret exposure and storing evidence securely. Compare **hashes/object versions** if pre-upload scanning ran.
 
-**Bước 5 — Chặn có chọn lọc.** Thu hồi quyền **PutObject** sai bucket, revoke delegated URLs/token khi hỗ trợ, giảm quyền workload, chặn direct egress path, quarantine Pod/job/identity theo mức độ. Tránh chặn toàn bộ cloud provider IP hoặc đóng Internet cho các dịch vụ không liên quan khi có cách hẹp hơn.
+**Step 5 — Contain selectively.** Revoke wrong-bucket **`PutObject`** permissions, revoke delegated URLs/tokens where supported, trim workload privileges, block direct egress paths, and quarantine Pods/jobs/identities proportionally. Avoid blocking entire cloud provider IPs or shutting down Internet access for unrelated apps when narrower surgical options exist.
 
-**Bước 6 — Đối chiếu completion.** Phân biệt **attempt, accepted by gateway, bytes forwarded, upload completed, object created, object copied, data accessed by recipient**; không dùng HTTP 200 ở proxy thay cho object commit nếu workflow có bước Complete riêng.
+**Step 6 — Reconcile completion.** Distinguish **attempt, gateway accepted, bytes forwarded, upload completed, object created, object copied, and recipient accessed**; never treat HTTP 200 at a proxy as object commit when separate `Complete` calls exist.
 
-**Bước 7 — Phục hồi workflow hợp lệ.** Phát hành credentials mới đúng scope, tạo route/exception đã duyệt, thử **ALLOW approved data/object** và **DENY unapproved data/destination**, đo latency/throughput và xác nhận logging.
+**Step 7 — Restore approved workflows.** Issue freshly scoped credentials, reinstate approved routes/exceptions, verify **ALLOW approved data/object** and **DENY unapproved data/destination**, measure latency/throughput, and confirm telemetry.
 
-**Bước 8 — Postmortem.** Ghi policy owner, IAM/capture/scan gaps, detection latency, recipients/data scope, false positives, thay đổi cần thực hiện, kỳ hạn và test regression.
+**Step 8 — Postmortem.** Record policy owners, IAM/capture/scan gaps, detection latency, affected recipients/data, false positives, remediation items with deadlines, and regression tests.
 
-### 23.4. Phân vai
+### 23.4. Role Split
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| **Incident commander / SOC** | Điều phối rủi ro, severity, evidence và phương án containment |
-| **Data owner / privacy** | Data classification, approved recipient, nghĩa vụ thông báo |
-| **Application owner** | Export workflow, job identity, business SLI, retry/idempotency |
+| Role | Responsibilities |
+|---|---|
+| **Incident commander / SOC** | Coordinates risk triage, severity, evidence, and containment |
+| **Data owner / privacy** | Data classification, approved recipients, notification duties |
+| **Application owner** | Export workflows, job identity, business SLIs, retries/idempotency |
 | **Cloud/IAM team** | Cloud roles, bucket/account/resource policies, token/URL revocation |
-| **Network/platform team** | CNI, firewall, egress gateway, routes, direct path, IPv4/IPv6 |
-| **DLP/security engineering** | Scan scope, rule accuracy, quarantine và false positive triage |
-| **Legal/compliance** | Pháp lý/hợp đồng/retention/thông báo theo chính sách tổ chức |
+| **Network/platform team** | CNI, firewalls, egress gateways, routes, direct paths, IPv4/IPv6 |
+| **DLP/security engineering** | Scan coverage, rule accuracy, quarantine, false-positive triage |
+| **Legal/compliance** | Statutory/contractual/retention/notification compliance |
 
-### 23.5. Mẫu incident record
+### 23.5. Incident Record Template
 
 ~~~text
 INCIDENT / CHANGE ID:
@@ -1077,31 +1077,31 @@ ALLOW/DENY REGRESSION / BUSINESS SLI / SAFE ROLLBACK:
 PENDING ACTIONS / RESPONSIBLE OWNERS:
 ~~~
 
-### 23.6. Giới hạn thu hồi
+### 23.6. Limits of Revocation
 
-Xóa một Pod hoặc tắt workload identity **không xóa các bản sao dữ liệu đã được tải lên**. Revoke token có thể có độ trễ vì **TTL/verifier cache/external STS sessions**. Object đã copy tới recipient có thể được sao chép thêm. Báo cáo phải phân biệt **đã chặn đường upload mới**, **credential cũ thực sự bị từ chối**, **dữ liệu ngoài kiểm soát** và **phạm vi chưa xác định**.
+Deleting a Pod or disabling a workload identity **does not delete data already uploaded**. Token revocation can lag due to **TTLs, verifier caches, or external STS sessions**. Recipients may copy objects downstream immediately. Reports must separate **new upload paths blocked**, **old credentials verified rejected**, **data outside control**, and **unknown scope**.
 
-## 24. Lab Python offline: quyết định upload theo workload và recipient
+## 24. Offline Python Lab: Deciding Uploads by Workload and Recipient
 
-Lab hoàn toàn **không mở socket, không quét IP, không gọi cloud API, không đọc tệp, không tải dữ liệu và không cần secrets thật**. Toàn bộ input là các object dữ liệu minh họa trong source code. Mục tiêu: kiểm tra **thứ tự policy**, phân biệt **DENY do quyền/dữ liệu/recipient/quota**, và không tin một upload chỉ vì không vượt hạn mức.
+This lab **opens zero sockets, scans zero IPs, calls zero cloud APIs, reads zero files, transfers zero data, and uses no real secrets**. All inputs are illustrative in-code data objects. Goal: test **policy evaluation order**, distinguish **DENY reasons (permission/data/recipient/quota)**, and never trust an upload just because it fits under a size cap.
 
-### 24.1. Đầu vào
+### 24.1. Inputs
 
-Mỗi **UploadRequest** mang các thông tin đã được giả định là có thể kiểm chứng:
+Each **`UploadRequest`** carries fields assumed verified upstream:
 
-| Field | Vai trò | Giới hạn |
-| --- | --- | --- |
-| workload | Identity từ nguồn tin cậy giả định | Code không xác minh token chữ ký |
-| destination_owner | Cloud account/SaaS tenant được phê duyệt | Code không tra provider ownership |
-| object_prefix | Phạm vi object được phép ghi | Code không thực hiện IAM |
-| data_class | Nhãn được gán đáng tin theo giả định | Code không chạy DLP thật |
-| requested_bytes | Kích thước **logical upload** dự kiến | Code không stream/count actual bytes |
-| used_bytes_this_hour | Tổng đã sử dụng trong kỳ kế toán giả định | Code không có distributed atomic ledger |
-| dlp_status | PASS/BLOCK/UNKNOWN giả lập | Code không scan nội dung |
-| tls_verified | Peer verification theo giả định | Code không thực hiện TLS handshake |
-| authorized | Workload được cấp write permission | Không phải bằng chứng IAM ngoài lab |
+| Field | Role | Limitation |
+|---|---|---|
+| `workload` | Identity from an assumed trusted source | Code does not verify token signatures |
+| `destination_owner` | Approved cloud account/SaaS tenant | Code does not query provider ownership |
+| `object_prefix` | Permitted object scope | Code does not execute real IAM |
+| `data_class` | Assumed trustworthy classification label | Code does not run real DLP |
+| `requested_bytes` | Intended **logical upload** size | Code does not stream/count actual bytes |
+| `used_bytes_this_hour` | Consumed volume in assumed accounting window | Code lacks distributed atomic ledger |
+| `dlp_status` | Simulated `PASS`/`BLOCK`/`UNKNOWN` | Code does not inspect content |
+| `tls_verified` | Assumed peer verification status | Code performs no TLS handshake |
+| `authorized` | Workload write permission grant | Not proof of external IAM |
 
-### 24.2. Source code minh họa Python 3.10+
+### 24.2. Illustrative Python 3.10+ Source Code
 
 ~~~python
 from dataclasses import dataclass, replace
@@ -1222,7 +1222,7 @@ assert evaluate(cases["dlp_block"])[0] == Decision.DENY
 assert evaluate(cases["no_permission"])[0] == Decision.DENY
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 approved ALLOW POLICY_CHECKS_PASSED
@@ -1236,106 +1236,106 @@ dlp_block DENY DLP_BLOCK
 no_permission DENY NO_WORKLOAD_PERMISSION
 ~~~
 
-### 24.3. Đọc kết quả một cách chính xác
+### 24.3. Interpreting Results Accurately
 
-- **ALLOW** chỉ là kết luận của hàm policy giả lập; không chứng minh object đã upload thành công.
-- **REVIEW** nghĩa là **chưa được phép xuất**, chỉ được chuyển sang luồng review/quarantine theo policy, **không coi là ALLOW ngầm**.
-- **DENY wrong_owner** cho thấy hostname/cổng/TLS không đủ thay destination ownership.
-- **DENY secret_data** xảy ra dù file chỉ **10 MiB**, vì kích thước không quyết định mức nhạy cảm.
-- **DENY hourly_quota** dùng tổng 195 MiB đã tiêu thụ + 10 MiB mới = 205 MiB, vượt ngưỡng 200 MiB minh họa.
+- **ALLOW** is strictly the simulated policy function's verdict; it does not prove an object actually uploaded.
+- **REVIEW** means **not permitted to export yet**, routed to review/quarantine per policy, **never an implicit ALLOW**.
+- **DENY `wrong_owner`** illustrates that hostname/port/TLS alone cannot establish destination ownership.
+- **DENY `secret_data`** triggers even on a **10 MiB** file because small size never excuses restricted sensitivity.
+- **DENY `hourly_quota`** combines 195 MiB consumed + 10 MiB new = 205 MiB, breaching the illustrative 200 MiB cap.
 
-### 24.4. Giới hạn thiết yếu
+### 24.4. Essential Limitations
 
-1. **Không xác thực resource ownership thật**: nhãn destination_owner và authorized được tin trước khi gọi hàm.
-2. **Không nhận biết multipart/chunked streaming**: số requested_bytes chỉ là dữ liệu khai báo.
-3. **Không có concurrency/atomic accounting**: hai requests song song có thể cùng đọc used_bytes cũ và vượt quota trong hệ thật.
-4. **Không quét plaintext**, xử lý archive/compression, URL redirect, TLS pinning, ECH hay gRPC.
-5. **Không triển khai cloud IAM, K8s NetworkPolicy, EDR/SIEM, DLP scanner hoặc ZTNA**.
-6. **Không tính quota theo tenant/recipient/account window** ngoài một field giả định.
-7. Prefix string check trong lab **không phải canonical resource validation**: trong hệ thật phải xác định canonical bucket/key, encoding, path/resource semantics từ provider, chống ambiguity.
-8. **Không có workflow approval/JIT, signed URLs, object commit/rollback, classification provenance hoặc versioning**.
+1. **No real resource ownership validation:** `destination_owner` and `authorized` are trusted before invocation.
+2. **Unaware of multipart/chunked streaming:** `requested_bytes` is purely self-declared metadata.
+3. **No concurrency/atomic accounting:** concurrent requests could read stale `used_bytes` and exceed real quotas.
+4. **No plaintext scanning**, archive/compression parsing, redirects, TLS pinning, ECH, or gRPC inspection.
+5. **Does not implement cloud IAM, K8s NetworkPolicy, EDR/SIEM, DLP scanners, or ZTNA.**
+6. **Lacks tenant/recipient/account windowed quotas** beyond one synthetic field.
+7. Prefix string matching here **is not canonical resource validation**: production code must enforce provider canonical bucket/key encoding and path semantics against ambiguity.
+8. **Lacks workflow approvals/JIT, signed URLs, object commit/rollback, classification provenance, or versioning.**
 
-### 24.5. Bài tập mở rộng
+### 24.5. Extension Exercises
 
-1. Thêm **logical bytes, transfer bytes, committed bytes** và giải thích khác nhau khi compression/retry.
-2. Thêm **multipart session ID**, kiểm tra quota xuyên parts và object complete.
-3. Thêm **tenant-specific budget**, với approved recipient và data owner riêng từng tenant.
-4. Thêm **UTC event time**, token validity/TTL và policy revision theo incident timeline.
-5. Thêm **DLP NOT_SUPPORTED/ERROR** và fail-closed khi dữ liệu restricted.
-6. Thêm **server-side copy operation**, không có workload egress bytes nhưng vẫn phải kiểm tra account/object policy.
-7. Thêm **idempotency key** và mô phỏng retry không double count.
-8. Mô phỏng **IPv4/IPv6 direct egress bypass** với boolean effective_gateway_enforced, nhưng không tạo kết nối thật.
-9. Thiết kế audit event chỉ có **decision reason/category**, không chứa payload/token.
-10. Thêm **test suite ALLOW/DENY** cho mọi hard-deny rules và false-positive review path.
+1. Add **logical bytes, transfer bytes, and committed bytes** and explain how compression/retries separate them.
+2. Add a **multipart session ID**, enforcing quotas across parts through object completion.
+3. Add **tenant-specific budgets**, with separate approved recipients and data owners per tenant.
+4. Add **UTC event timestamps**, token validity/TTL, and policy revisions for incident timelines.
+5. Add **DLP `NOT_SUPPORTED`/`ERROR`**, enforcing fail-closed behavior on restricted data.
+6. Add a **server-side copy operation** generating zero workload egress bytes yet still checked against account/object policies.
+7. Add an **idempotency key** and simulate non-double-counting retries.
+8. Simulate **IPv4/IPv6 direct egress bypass** with a boolean `effective_gateway_enforced`, without creating live sockets.
+9. Emit audit records containing only **decision reason/category**, stripping payloads/tokens.
+10. Write an **ALLOW/DENY test suite** covering every hard-deny rule and the false-positive review path.
 
-## 25. Ma trận kiểm thử egress/upload controls
+## 25. Egress/Upload Control Test Matrix
 
-Các ca này dành cho **lab, staging hoặc tài nguyên thuộc phạm vi được cấp quyền**. Dùng **dữ liệu tổng hợp và endpoints thử nghiệm do tổ chức sở hữu**; không đưa PII, private keys hoặc dữ liệu production vào công cụ/đích bên ngoài để “kiểm tra DLP”. Test liên quan **firewall, route, credential revoke, API upload, DR** phải có approval, scope, quota, business SLI, safe rollback.
+These cases apply to **authorized labs, staging environments, or owner-approved resources**. Use **synthetic data and organization-owned test endpoints**; never feed production PII, private keys, or live records into external endpoints to "test DLP". Tests touching **firewalls, routes, credential revocation, API uploads, or DR** require approvals, scope, quotas, business SLIs, and safe rollback.
 
-| Test ID | Tình huống | Expected result/evidence |
-| --- | --- | --- |
-| EG-01 | Workload report-writer có identity đúng | ALLOW upload approved Internal report tới approved broker |
-| EG-02 | Dev workload dùng cùng network egress | DENY do workload/resource authorization |
-| EG-03 | ServiceAccount không có quyền object write | DENY tại IAM/resource API dù network reachable |
-| EG-04 | Prod report-writer thử external account bucket | DENY theo owner/account, không dựa duy nhất Host |
-| EG-05 | Workload gửi Restricted data dù chỉ 1 KiB | DENY theo data policy; quota nhỏ không thay DLP |
-| EG-06 | DLP scanner trả UNKNOWN/timeout | REVIEW/quarantine hoặc DENY theo sensitivity; không auto ALLOW |
-| EG-07 | DLP rule match fake synthetic secret | DENY có audit category, không ghi raw marker trong production log |
-| EG-08 | Upload file Internal hợp lệ | ALLOW chỉ sau classification và recipient validation |
-| EG-09 | Thiết bị/Pod thay IP nhưng identity không đổi | Policy theo identity vẫn đúng, có historical mapping |
-| EG-10 | NAT public IP được dùng chung nhiều workloads | Không gán upload cho một Pod chỉ từ NAT IP |
-| EG-11 | Kubernetes egress default deny | Direct outbound unknown IP/port DENY khi CNI hỗ trợ |
-| EG-12 | Pod → approved upload broker TCP/443 | ALLOW, broker thực hiện authentication/authorization |
-| EG-13 | DNS resolution qua approved resolver | ALLOW cần thiết; không mở mọi TCP/443 từ Pod |
-| EG-14 | Direct DNS tới resolver khác | DENY theo egress policy phù hợp |
-| EG-15 | DoH/DoT alternative resolver | Không tạo đường bypass nếu nằm ngoài approved egress |
-| EG-16 | Upload direct Pod IP / external IP literal | DENY nếu không qua broker/gateway |
-| EG-17 | IPv6 AAAA/destination | IPv6 egress áp policy tương đương IPv4 |
-| EG-18 | HostNetwork workload | Có enforcement riêng, không mặc định Pod policy bao phủ |
-| EG-19 | Sidecar/egress gateway route bị thiếu | Workload không fail-open direct Internet |
-| EG-20 | Proxy HTTP CONNECT tới allowed provider | Không coi CONNECT ALLOW là nội dung upload sạch |
-| EG-21 | Redirect HTTPS sang unapproved hostname | DENY redirect destination, không chuyển Authorization token |
-| EG-22 | SNI đúng nhưng HTTP authority/recipient khác | Policy không tin mỗi SNI để định danh bucket |
-| EG-23 | TLS peer verification thất bại | DENY, không sử dụng insecureSkipVerify để chữa lỗi |
-| EG-24 | ECH/unknown SNI metadata | Áp approved destination/resource controls khác; không mặc định ALLOW |
-| EG-25 | HTTP PUT trong approved workflow | ALLOW nếu identity, class, recipient, quota đạt |
-| EG-26 | HTTP POST JSON chứa fake Restricted field | DLP/application policy DENY dù không có filename |
-| EG-27 | PATCH, WebSocket, gRPC streaming | Chính sách phương thức/giao thức đúng; unknown không bypass |
-| EG-28 | HTTP/2 multiple streams | Quota tính đúng theo request/stream, không chỉ TCP connection |
-| EG-29 | HTTP chunked không có Content-Length | Actual streamed bytes được đo/limit nếu proxy hỗ trợ |
-| EG-30 | Per-request 51 MiB với limit 50 MiB | DENY theo byte measurement đúng, không chỉ client claim |
-| EG-31 | Multipart 100 parts hợp lệ riêng, tổng vượt budget | DENY/abort theo aggregate object/workload quota |
-| EG-32 | Resume upload từ offset cũ | Không vượt object/session quota hoặc thay recipient |
-| EG-33 | Retry part do network timeout | Idempotency/accounting đúng, không double count sai |
-| EG-34 | Parallel replicas cùng upload | Atomic/shared quota không bị nhân lên theo số replicas |
-| EG-35 | Abort multipart giữa chừng | Cleanup orphaned parts, update quota reservations, log status |
-| EG-36 | Compression ratio cao | Logical data size/scan không suy từ compressed bytes duy nhất |
-| EG-37 | Encrypted archive mà DLP không thể inspect | UNKNOWN/REVIEW hoặc DENY theo policy |
-| EG-38 | Content đã scan rồi bị thay trước upload | Hash/object version binding phát hiện TOCTOU |
-| EG-39 | Signed upload URL hết hạn | DENY đúng resource, không tự mở quyền vô hạn |
-| EG-40 | Signed URL có bucket/account ngoài allowlist | Broker DENY trước khi cấp; tránh arbitrary client destination |
-| EG-41 | URL/query chứa credential | Không xuất raw signed query params vào logs/traces |
-| EG-42 | Server-side CopyObject/compose sang account khác | Resource policy DENY, object audit phát hiện dù Pod egress nhỏ |
-| EG-43 | Cloud private endpoint tới external tenant | Không mặc định ALLOW chỉ vì private network path |
-| EG-44 | SaaS domain đúng nhưng workspace sai | SaaS tenant restriction/resource auth DENY |
-| EG-45 | Telemetry SDK export raw Authorization header | Redaction trước upload; scan với fake tokens được kiểm soát |
-| EG-46 | Object store PUT accepted, Complete multipart chưa chạy | Không ghi committed object success sai |
-| EG-47 | Proxy 200 nhưng object store trả lỗi | Audit phân biệt forwarded bytes, object commit, app outcome |
-| EG-48 | VPC flow log có sampled/skip records | Điều tra ghi giới hạn, không kết luận không traffic |
-| EG-49 | NAT có bytes nhưng proxy logs trống | Phát hiện bypass hoặc collector/logging error |
-| EG-50 | Cloud role/bucket policy thay đổi ngoài change | Audit/alert và entitlement review theo owner |
-| EG-51 | Policy failover sang DR region | Đồng bộ approved recipients, keys, egress routes, IPv6, logs |
-| EG-52 | Quota/DLP engine outage | Approved failure policy không wildcard fail-open |
-| EG-53 | DLP false positive trên synthetic non-sensitive file | Review/exception có thời hạn, không tắt scan toàn Prod |
-| EG-54 | Credential hoặc signed URL bị revoke | New object writes bị DENY theo provider semantics |
-| EG-55 | Batch hợp lệ vượt quota do growth | Có workflow request approval/tune limits, không sửa YAML tùy tiện |
-| EG-56 | Direct production export sau policy deployment | ALLOW đúng workflow, DENY các đường bypass đã ghi trong threat model |
-| EG-57 | Data owner đổi classification trong runtime | DLP/job policy re-evaluate, không dùng nhãn cache cũ vô hạn |
-| EG-58 | Product proxy log schema đổi version | Parser phát hiện, decision quality không bị giả ALLOW |
-| EG-59 | Proxy inspect từ account có dữ liệu privacy nhạy cảm | Policy/consent/retention, scope và log access bảo vệ |
-| EG-60 | Incident khôi phục upload broker | Object audit reconciliation, ALLOW hợp lệ và DENY trái quyền cùng đạt |
+| Test ID | Scenario | Expected Result/Evidence |
+|---|---|---|
+| EG-01 | `report-writer` with valid identity | ALLOW approved Internal report upload to approved broker |
+| EG-02 | Dev workload sharing same network egress | DENY via workload/resource authorization |
+| EG-03 | ServiceAccount lacking object write permission | DENY at IAM/resource API despite reachable network |
+| EG-04 | Prod `report-writer` targets external account bucket | DENY by owner/account, not Host alone |
+| EG-05 | Workload sends Restricted data even at 1 KiB | DENY per data policy; small quotas don't replace DLP |
+| EG-06 | DLP scanner returns `UNKNOWN`/timeout | REVIEW/quarantine or DENY per sensitivity; never auto-ALLOW |
+| EG-07 | DLP rule matches fake synthetic secret | DENY with audit category; never log raw marker in production logs |
+| EG-08 | Valid Internal file upload | ALLOW only after classification and recipient validation |
+| EG-09 | Device/Pod changes IP while keeping identity | Identity-based policy holds with historical mapping |
+| EG-10 | NAT public IP shared across multiple workloads | Never attribute uploads to one Pod purely from NAT IP |
+| EG-11 | Kubernetes egress default deny | Direct outbound unknown IP/port DENY when CNI enforces |
+| EG-12 | Pod → approved upload broker TCP/443 | ALLOW; broker performs authentication/authorization |
+| EG-13 | DNS resolution via approved resolver | Necessary ALLOW; do not open all TCP/443 from Pods |
+| EG-14 | Direct DNS to unauthorized resolver | DENY under egress policy |
+| EG-15 | DoH/DoT alternate resolver | Creates no bypass path if outside approved egress |
+| EG-16 | Direct Pod IP / external IP literal upload | DENY unless routed through broker/gateway |
+| EG-17 | IPv6 AAAA/destination | IPv6 egress enforces policy equivalent to IPv4 |
+| EG-18 | `hostNetwork` workload | Separate enforcement verified; never assume Pod policy covers it |
+| EG-19 | Sidecar/egress gateway route missing | Workload fails closed instead of falling back to direct Internet |
+| EG-20 | HTTP CONNECT proxy to allowed provider | Never equate CONNECT ALLOW with clean upload contents |
+| EG-21 | HTTPS redirect to unapproved hostname | DENY redirect target; strip Authorization token |
+| EG-22 | Valid SNI with different HTTP authority/recipient | Policy never trusts SNI alone to identify buckets |
+| EG-23 | TLS peer verification fails | DENY; never work around with `insecureSkipVerify` |
+| EG-24 | ECH/unknown SNI metadata | Enforce approved destination/resource controls; never default ALLOW |
+| EG-25 | HTTP PUT inside approved workflow | ALLOW if identity, class, recipient, and quota pass |
+| EG-26 | HTTP POST JSON with fake Restricted field | DLP/app policy DENY despite lacking filename |
+| EG-27 | PATCH, WebSocket, gRPC streaming | Exact method/protocol policies hold; unknowns cannot bypass |
+| EG-28 | HTTP/2 multiplexed streams | Quotas track requests/streams accurately, not just TCP connections |
+| EG-29 | HTTP chunked without `Content-Length` | Actual streamed bytes measured/capped where proxy supports |
+| EG-30 | 51 MiB single request against 50 MiB cap | DENY by true byte count, not client header claims |
+| EG-31 | 100 valid multipart parts exceeding aggregate budget | DENY/abort via aggregate object/workload quota |
+| EG-32 | Resuming upload from older offset | Respects object/session quota and preserves recipient |
+| EG-33 | Part retry after network timeout | Accurate idempotency/accounting without bad double-counting |
+| EG-34 | Parallel replicas uploading concurrently | Atomic/shared quota does not multiply across replicas |
+| EG-35 | Mid-transfer multipart abort | Cleans up orphaned parts, releases quota reservations, logs status |
+| EG-36 | High-compression ratio payload | Logical size/scanning not inferred purely from compressed wire bytes |
+| EG-37 | Encrypted archive unreadable by DLP | `UNKNOWN`/REVIEW or DENY per policy |
+| EG-38 | Scanned content altered pre-upload | Hash/object version binding catches TOCTOU |
+| EG-39 | Expired signed upload URL | DENY at resource; no unbounded validity |
+| EG-40 | Out-of-allowlist bucket/account requested for signed URL | Broker DENY before issuance; reject arbitrary client targets |
+| EG-41 | URL/query string carries credentials | Raw signed query parameters scrubbed from logs/traces |
+| EG-42 | Server-side `CopyObject`/compose to another account | Resource policy DENY; object audit spots despite tiny Pod egress |
+| EG-43 | Cloud private endpoint targeting external tenant | Never default ALLOW just for private network traversal |
+| EG-44 | Correct SaaS domain but wrong workspace | SaaS tenant restriction/resource auth DENY |
+| EG-45 | Telemetry SDK exports raw Authorization header | Redact pre-upload; validate with controlled synthetic tokens |
+| EG-46 | Object store PUT accepted before multipart Complete | Do not falsely record committed object success |
+| EG-47 | Proxy returns 200 yet object store errors | Audit separates forwarded bytes, object commit, app outcome |
+| EG-48 | VPC flow logs sampled/skipped | Investigation notes blind spots; never assumes zero traffic |
+| EG-49 | NAT shows bytes while proxy logs are blank | Flags bypass or collector/logging failure |
+| EG-50 | Cloud role/bucket policy modified out-of-band | Audit/alert and owner-driven entitlement review |
+| EG-51 | Policy failover to DR region | Sync approved recipients, keys, egress routes, IPv6, logs |
+| EG-52 | Quota/DLP engine outage | Approved failure policy avoids wildcard fail-open |
+| EG-53 | DLP false positive on synthetic clean file | Time-bound review/exception; never disable Prod scanning globally |
+| EG-54 | Credential or signed URL revoked | New object writes DENY per provider semantics |
+| EG-55 | Legitimate batch growth hits quota | Formal workflow requests approval/tuning instead of ad-hoc YAML edits |
+| EG-56 | Production export post-policy rollout | Approved workflow ALLOW; threat-model bypasses DENY |
+| EG-57 | Data owner lowers/raises runtime classification | DLP/job re-evaluates rather than trusting stale cached labels forever |
+| EG-58 | Proxy product log schema version changes | Parser alerts; decision telemetry doesn't silently default ALLOW |
+| EG-59 | Proxy inspects privacy-sensitive account traffic | Policy/consent/retention, tight scope, protected log access |
+| EG-60 | Incident recovery of upload broker | Object audit reconciliation plus passing ALLOW and DENY checks |
 
-### 25.1. Mẫu test record
+### 25.1. Sample Test Record
 
 ~~~text
 TEST / CHANGE ID / OWNER / APPROVER:
@@ -1356,213 +1356,213 @@ ACTUAL RESULT / GAP / FALSE POSITIVE:
 ROLLBACK, RETEST, REMEDIATION, BUSINESS SLI:
 ~~~
 
-### 25.2. Những bài test không được thay thế nhau
+### 25.2. Tests That Never Substitute for One Another
 
-- **ALLOW app→broker** không chứng minh **DENY app→Internet direct IP**.
-- **DENY external hostname** không chứng minh **DENY external bucket cùng hostname provider**.
-- **DLP PASS cho plaintext** không chứng minh ciphertext/archive sẽ được kiểm tra.
-- **HTTP request nhỏ** không chứng minh một multipart workflow nằm trong quota.
-- **Flow log ACCEPT** không chứng minh storage object đã được commit.
-- **Proxy deny log** không chứng minh alternate IPv6/managed cloud API path cũng bị chặn.
-- **Quyền IAM hẹp** không chứng minh ứng dụng đã khử danh tính dữ liệu trước upload.
+- **ALLOW app→broker** does not prove **DENY app→direct Internet IP**.
+- **DENY external hostname** does not prove **DENY external bucket under the same provider hostname**.
+- **DLP PASS on plaintext** does not prove ciphertext/archives are inspected.
+- **Small HTTP request pass** does not prove a multipart workflow stays under quota.
+- **Flow log ACCEPT** does not prove storage objects were committed.
+- **Proxy deny log** does not prove alternate IPv6/managed cloud API paths are blocked.
+- **Narrow IAM permissions** do not prove the app de-identified data before upload.
 
-## 26. Mô hình triển khai tham chiếu theo mức nhạy cảm
+## 26. Reference Deployment Models by Sensitivity Tier
 
-### 26.1. Ba cấu hình minh họa
+### 26.1. Three Illustrative Profiles
 
-| Khả năng | Telemetry Internal | CI artifact | Customer Confidential export |
-| --- | --- | --- | --- |
+| Capability | Internal Telemetry | CI Artifact | Customer Confidential Export |
+|---|---|---|---|
 | Workload identity | Dedicated telemetry role | Dedicated CI job identity | Dedicated approved export role |
-| Destination | Approved observability tenant | Company registry/project | Partner/bucket/account cụ thể |
-| Content policy | Schema allowlist, redact tokens | Artifact signing/scan provenance | Data owner approval + preupload DLP |
-| Network policy | Collector-only egress | Registry/broker-only egress | Broker-only, direct egress DENY |
-| Quota | Rate and volume by workload | Object size/repo and daily budget | Object/recipient/session and approval limit |
+| Destination | Approved observability tenant | Company registry/project | Specific partner/bucket/account |
+| Content policy | Schema allowlist, token redaction | Artifact signing/scan provenance | Data owner approval + pre-upload DLP |
+| Network policy | Collector-only egress | Registry/broker-only egress | Broker-only; direct egress DENY |
+| Quota | Rate and volume by workload | Object size/repo and daily budget | Object/recipient/session and approval cap |
 | Resource auth | SaaS tenant restriction | Repository push only | Restricted account/object/prefix write |
-| TLS | Verified server peer | Verified registry + scoped credential | Verified endpoint and possibly mTLS |
+| TLS | Verified server peer | Verified registry + scoped credential | Verified endpoint and optionally mTLS |
 | Audit | Fields/volume without payload | Artifact digest, builder, registry event | Object version, approval, classification, provenance |
-| Failure response | Bounded queue/redact/drop per policy | Retry with idempotency | Quarantine/DENY if classification unavailable |
+| Failure response | Bounded queue/redact/drop per policy | Idempotent retries | Quarantine/DENY if classification unavailable |
 
-### 26.2. Thứ tự triển khai
+### 26.2. Rollout Sequence
 
-1. **Discovery:** Inventory workloads, outgoing destinations, cloud accounts, APIs, telemetry collectors, backup services và egress paths.
-2. **Data classification:** Xác định data owners, loại dữ liệu, approved exports và những đích được phép.
-3. **Identity:** Cấp IAM/ServiceAccount/mesh identity riêng cho từng workload/environment.
-4. **Observe-only phase có giới hạn:** Thu metadata, hiểu legitimate traffic và false positives; không gửi raw data nhạy cảm vào SIEM.
-5. **Destination restriction:** Chặn unknown egress ở CNI/cloud firewall, cấp đường tới broker/gateway cần thiết.
-6. **Resource policy:** Giới hạn object store/SaaS tenant và API actions theo chủ sở hữu.
-7. **Content policy:** Scan ở app/broker có visibility đúng; chọn deny/quarantine/approval.
-8. **Aggregate quota:** Thiết lập per-object/per-workload/per-recipient logical + transfer accounting.
-9. **Canary enforcement:** Test chức năng hợp lệ lẫn đường trái phép, đo SLO và rollback.
-10. **Production scale:** Mở rộng scope từng namespace/account/region với alert quality và config drift.
-11. **Audit reconciliation:** So application decisions, proxy bytes, storage commits và IAM events.
-12. **Operational review:** Quản lý ngoại lệ, revoke leaked credentials, update owners và test định kỳ.
+1. **Discovery:** Inventory workloads, outbound destinations, cloud accounts, APIs, telemetry collectors, backup targets, and egress paths.
+2. **Data classification:** Identify data owners, data categories, approved exports, and permitted destinations.
+3. **Identity:** Provision dedicated IAM/ServiceAccount/mesh identities per workload/environment.
+4. **Bounded observe-only phase:** Collect metadata, map legitimate flows and false positives; keep raw sensitive payloads out of SIEM.
+5. **Destination restriction:** Block unknown egress at CNI/cloud firewalls while opening required broker/gateway paths.
+6. **Resource policy:** Constrain object store/SaaS tenants and API actions by owner.
+7. **Content policy:** Scan in apps/brokers with proper visibility; decide deny/quarantine/approval actions.
+8. **Aggregate quotas:** Establish logical + transfer accounting per object, workload, and recipient.
+9. **Canary enforcement:** Exercise both legitimate flows and unauthorized paths, checking SLOs and rollback.
+10. **Production scale:** Roll out incrementally across namespaces/accounts/regions with log-quality and config-drift alerts.
+11. **Audit reconciliation:** Reconcile application decisions, proxy bytes, storage commits, and IAM events.
+12. **Operational review:** Govern exceptions, revoke leaked credentials, refresh owners, and run recurring tests.
 
-### 26.3. Điều kiện phải xác minh trước khi gọi giải pháp “bảo vệ upload”
+### 26.3. Verification Criteria Before Declaring "Upload Protected"
 
-Một kiến trúc đạt mục tiêu khi:
+An architecture meets the mark when:
 
-- App hợp lệ vẫn **upload được đúng object vào đúng account/tenant**, với latency/throughput trong SLO.
-- Workload sai identity/tenant, dữ liệu trái classification hoặc đích ngoài allowlist **bị từ chối**.
-- **Direct network bypass/alternate protocol/IPv6** không vượt qua policy bắt buộc.
-- **Actual streaming/multipart bytes và object commits** được accounting đúng.
-- Policy **failures, unknown classification và telemetry gaps** không âm thầm chuyển thành ALLOW.
-- SOC có **decision evidence không chứa secrets**, có cách xác định recipient/data owner và xử lý sự cố.
+- Valid apps reliably **upload exact objects to exact accounts/tenants** within latency/throughput SLOs.
+- Wrong workload identity/tenant, disallowed data classes, and out-of-allowlist targets **are denied**.
+- **Direct network bypasses, alternate protocols, and IPv6** cannot slip past required policies.
+- **Actual streaming/multipart bytes and object commits** are accounted for accurately.
+- Policy **failures, unknown classifications, and telemetry gaps** never silently degrade into ALLOW.
+- SOC receives **secret-free decision evidence** enabling recipient/owner attribution and incident handling.
 
-### 26.4. Ngoại lệ upload lớn cần chính sách riêng
+### 26.4. Exceptions for Legitimate Large Uploads Need Dedicated Policy
 
-Backup, data migration, machine-learning artifacts hoặc incident forensics có thể hợp lệ với dữ liệu rất lớn. Thay vì tắt mọi quota:
+Backups, data migrations, ML artifacts, or incident forensics can legitimately move huge datasets. Instead of disabling quotas globally:
 
-- Cấp **temporary exception** theo workload, source dataset, destination owner, size/time window và approver.
-- Chỉ cho đúng **object namespace** và operation được cấp.
-- Ghi **data classification, encryption/retention/region** và trách nhiệm bên nhận.
-- Dùng **quota phù hợp riêng cho job** và rate scheduling để tránh overload.
-- Kết thúc exception tự động, retire credentials/URLs và review object audit.
+- Grant **temporary exceptions** scoped by workload, source dataset, destination owner, size/time window, and approver.
+- Restrict solely to the authorized **object namespace** and operation.
+- Document **data classification, encryption/retention/region**, and recipient accountability.
+- Use **job-specific quotas** and rate scheduling to protect stability.
+- Expire exceptions automatically, retire credentials/URLs, and review object audits afterward.
 
-**Ngoại lệ phải giải quyết nhu cầu cụ thể, không tạo wildcard upload** cho toàn namespace hoặc cloud provider.
+**Exceptions must solve specific needs rather than creating wildcard uploads** across whole namespaces or cloud providers.
 
-## 27. Những hiểu nhầm phổ biến khi giới hạn upload
+## 27. Common Misconceptions About Upload Limits
 
-| Nhận định sai | Cách hiểu đúng |
-| --- | --- |
-| “Upload nghĩa là chỉ HTTP POST file.” | PUT, PATCH, streaming, multipart, JSON, SFTP và nhiều protocol khác cũng truyền dữ liệu. |
-| “HTTPS tự ngăn dữ liệu rò.” | TLS bảo mật đường truyền tới peer, không quyết định liệu recipient có được phép nhận hay không. |
-| “Chặn port 443 là chặn mọi upload.” | Giao thức có thể dùng cổng khác; chặn 443 phá cả API hợp lệ mà vẫn còn đường khác. |
-| “Cho phép provider domain nghĩa là cho phép company bucket.” | Cloud provider thường multi-tenant; phải xác minh bucket/account owner. |
-| “Private endpoint đồng nghĩa data không rời trust boundary.” | Dữ liệu vẫn có thể sang account/tenant khác qua dịch vụ được chia sẻ. |
-| “NetworkPolicy đọc được file/PII.” | NetworkPolicy chuẩn là network selectors/ports, không phải content DLP. |
-| “FQDN policy có sẵn trong Kubernetes NetworkPolicy chuẩn.” | Cần implementation/CNI extension nếu muốn rule theo tên miền. |
-| “Có sidecar là mọi egress đi qua sidecar.” | Capture, hostNetwork, exclusions, IPv6, protocols và CNI phải được kiểm chứng. |
-| “Egress gateway tồn tại là không thể đi trực tiếp.” | Cần CNI/SG/route enforcement và test bypass. |
-| “DNS filtering ngăn mọi upload tới domain cấm.” | Direct IP, cache, DoH/DoT, proxy khác và tunneling có thể bypass nếu route mở. |
-| “Mọi HTTPS payload đều được proxy scan.” | CONNECT/TLS passthrough không cho proxy thấy body. |
-| “Proxy thấy SNI nên biết bucket đích.” | SNI không chứng minh HTTP path, tenant hoặc resource owner. |
-| “SNI luôn hiển thị trong TLS.” | Visibility phụ thuộc protocol/handshake/ECH/inspection và implementation. |
-| “Đã DLP PASS thì dữ liệu chắc chắn an toàn.” | Coverage, classifier accuracy, supported formats và authorization vẫn giới hạn. |
-| “File đã mã hóa vẫn được DLP kiểm tra nội dung như plaintext.” | Nếu không giải mã hợp pháp được, content scanner có thể mù. |
-| “Base64/ZIP không đổi tính chất dữ liệu.” | Data vẫn nhạy cảm; detectors có thể bỏ sót hoặc cần decode với giới hạn an toàn. |
-| “Content-Length nhỏ hơn limit là request sẽ luôn nhỏ.” | Chunked/HTTP2 stream hoặc header không đáng tin cần actual byte measurement. |
-| “Một request dưới 10 MiB nghĩa là cả upload dưới 10 MiB.” | Multipart/resumable upload có nhiều requests/parts. |
-| “Một TCP connection tương ứng một object upload.” | HTTP/2 multiplex nhiều streams, connection pool chứa nhiều requests. |
-| “Quota một Pod chính là quota toàn service.” | Scale/regions tạo nhiều instances; accounting phải nhất quán. |
-| “Upload thất bại thì không tính bytes nào.” | Dữ liệu có thể đã forwarded/received dù object chưa committed; định nghĩa metric rõ. |
-| “Egress network bytes = object logical bytes.” | Compression, headers, retries, TLS và copy nội bộ làm hai số khác nhau. |
-| “Dữ liệu nhỏ không thể là exfiltration.” | Một token/private key vài KB cũng rất nhạy cảm. |
-| “Bytes cao chắc chắn là exfiltration.” | Backup, migration, artifact publishing có thể hợp lệ. |
-| “Quét mỗi multipart part đủ cho logical object.” | Reassembly, cross-part content và total classification có thể khác. |
-| “Scan file A đảm bảo file B cùng tên cũng sạch.” | Cần immutable version/hash binding để ngăn TOCTOU. |
-| “Signed URL luôn giới hạn kích thước và chỉ dùng một lần.” | Phụ thuộc provider/scheme; xác minh expiry, scope và replay semantics. |
-| “Có signed URL hợp lệ là recipient được business phê duyệt.” | URL có thể trỏ tới bucket/tenant không được phép. |
-| “Chặn upload ở proxy cũng chặn cloud server-side copy.” | Resource-side API operations có thể truyền dữ liệu không đi qua workload. |
-| “Source NAT public IP xác định một Pod duy nhất.” | Nhiều workloads dùng chung NAT; cần mapping và identity theo thời gian. |
-| “Không có proxy logs nghĩa là không có upload.” | Có thể bypass, sampling, logging outage, alternate data path. |
-| “Flow log ACCEPT nghĩa là upload thành công.” | Chỉ là quan sát network/policy tại điểm log, không chứng minh object committed. |
-| “Storage HTTP 200 nghĩa là full multipart upload hoàn tất.” | Có thể mới upload part; cần completion/object audit. |
-| “Cloud role có quyền PutObject là đã đủ về DLP.” | IAM quản lý resource actions, không tự phân loại nội dung. |
-| “DLP phải đọc toàn bộ dữ liệu người dùng để hiệu quả.” | Cần data minimization và scanning đúng điểm/có quyền, cân bằng privacy. |
-| “Nếu DLP outage, cứ allow toàn bộ để đảm bảo uptime.” | Failure policy theo sensitivity; restricted external upload cần fail closed. |
-| “Một rule DLP báo sai thì nên tắt toàn bộ DLP.” | Có workflow review, test corpus, exception hẹp, expiry và owner. |
-| “Chặn IP cloud provider nghi ngờ sẽ xử lý gọn.” | Shared endpoints có thể gây outage lớn; ưu tiên identity/resource/tenant scope. |
-| “Log raw signed URL giúp điều tra hơn.” | URL có thể là bearer credential; cần redact và audit metadata. |
-| “Public source IP trong log là xác thực danh tính.” | IP là network metadata, không phải cryptographic workload identity. |
-| “Dev và Prod cùng bucket/role vẫn an toàn nếu dùng TLS.” | TLS không thay IAM, tenant/environment isolation. |
-| “Đã cập nhật egress policy là mọi Pod/region áp ngay.” | Cần kiểm tra effective CNI/proxy/firewall config và propagation. |
-| “Chỉ kiểm tra IPv4 là đủ.” | IPv6, managed services và multi-region có thể có đường riêng. |
-| “Post-upload scan ngăn dữ liệu ra external recipient.” | Nếu bên ngoài đã nhận bytes, scan sau chỉ giúp phát hiện/phản ứng. |
-| “Không thấy DLP alert chứng minh dữ liệu sạch.” | Pipeline có thể thiếu log, scan unsupported hoặc false negative. |
+| Misconception | Correct Understanding |
+|---|---|
+| "Upload just means HTTP POSTing a file." | PUT, PATCH, streaming, multipart, JSON, SFTP, and other protocols transmit data too. |
+| "HTTPS stops data leaks automatically." | TLS secures transit to a peer without deciding whether that recipient may receive the data. |
+| "Blocking port 443 blocks all uploads." | Protocols use other ports; blocking 443 breaks legitimate APIs while leaving other exits open. |
+| "Allowing the provider domain means allowing our company bucket." | Cloud providers are multi-tenant; verify exact bucket/account ownership. |
+| "Private endpoints mean data never leaves the trust boundary." | Data can still write to foreign accounts/tenants across shared cloud services. |
+| "NetworkPolicy reads files and PII." | Standard NetworkPolicy checks network selectors/ports, not content DLP. |
+| "Standard Kubernetes NetworkPolicy supports FQDN rules natively." | Domain-based rules require CNI extensions or separate gateways. |
+| "Adding a sidecar forces all egress through it." | Capture, `hostNetwork`, exclusions, IPv6, protocols, and CNIs require verification. |
+| "Having an egress gateway makes direct egress impossible." | Enforcing routes at CNI/SG/firewalls plus bypass tests remain mandatory. |
+| "DNS filtering stops every upload to banned domains." | Direct IPs, caches, DoH/DoT, alternate proxies, and tunnels bypass open routes. |
+| "Every HTTPS payload is scanned by the proxy." | CONNECT/TLS passthrough hides request bodies from proxies. |
+| "Seeing SNI tells the proxy which bucket is targeted." | SNI proves neither HTTP path, tenant, nor resource owner. |
+| "SNI is always plaintext in TLS." | Visibility depends on protocol version, handshake, ECH, inspection, and implementation. |
+| "DLP PASS proves data is definitely safe." | Coverage, classifier accuracy, format support, and authorization still bound assurance. |
+| "Encrypted files are DLP-scanned just like plaintext." | Without lawful decryption keys, content scanners can turn blind. |
+| "Base64/ZIP changes data sensitivity." | Sensitivity remains; detectors may miss data or need bounded safe decoding. |
+| "`Content-Length` below cap guarantees a small request." | Chunked/HTTP2 streams or forged headers require counting actual bytes. |
+| "One request under 10 MiB means the whole upload is under 10 MiB." | Multipart/resumable workflows span many requests/parts. |
+| "One TCP connection equals one object upload." | HTTP/2 multiplexes streams, and connection pools reuse sockets across requests. |
+| "One Pod's quota covers the entire service." | Horizontal replicas/regions multiply instances unless accounting is shared. |
+| "Failed uploads consume zero bytes." | Bytes may already have been forwarded/received before commit failure; define metrics clearly. |
+| "Network egress bytes equal logical object bytes." | Compression, headers, retries, TLS, and server-side copies separate the two numbers. |
+| "Small transfers cannot be exfiltration." | A few kilobytes can carry a private key or token. |
+| "High byte volume proves exfiltration." | Backups, migrations, and artifact publishing are often legitimately large. |
+| "Scanning each multipart part inspects the logical object." | Reassembly, cross-part splits, and full classification can differ. |
+| "Scanning File A clears any File B with the same name." | Use immutable versions/hash binding against TOCTOU. |
+| "Signed URLs always limit size and allow single use." | Semantics depend on provider/scheme; check expiry, scope, and replay behavior. |
+| "A valid signed URL proves business recipient approval." | The URL might still point to an unauthorized bucket/tenant. |
+| "Proxy upload blocks also stop cloud server-side copy." | Resource-side API calls move data without crossing workload egress. |
+| "NAT public source IP identifies one unique Pod." | Many workloads share NAT IPs; retain time-correlated identity mappings. |
+| "Missing proxy logs mean zero uploads happened." | Could reflect bypass, sampling, log outages, or alternate paths. |
+| "Flow log ACCEPT means upload succeeded." | Only shows network acceptance at that hop, not committed storage writes. |
+| "Storage HTTP 200 means the full multipart upload finished." | May just confirm one part; verify completion/object audit. |
+| "A cloud role with `PutObject` satisfies DLP." | IAM governs resource actions, not data content classification. |
+| "DLP must read every user secret in raw clear text to work." | Apply data minimization, authorized inspection points, and privacy balance. |
+| "If DLP goes down, allow everything for uptime." | Base failure mode on sensitivity; restricted external exports must fail closed. |
+| "One false-positive DLP rule justifies turning DLP off." | Use review workflows, test corpora, narrow time-bound exceptions, and owners. |
+| "Blocking the suspicious cloud IP solves everything cleanly." | Shared endpoints risk widespread outages; target identities/resources/tenants first. |
+| "Logging raw signed URLs aids investigations." | URLs can be bearer credentials; redact secrets and log metadata. |
+| "Public source IP in logs authenticates workload identity." | IPs are network metadata, not cryptographic workload identity. |
+| "Sharing buckets/roles across Dev and Prod is fine with TLS." | TLS never substitutes for IAM, tenant, or environment isolation. |
+| "Updating egress policy protects all Pods/regions immediately." | Verify effective CNI/proxy/firewall state and propagation lag. |
+| "Checking IPv4 alone suffices." | IPv6, managed services, and multi-region setups introduce separate paths. |
+| "Post-upload scanning stops data reaching external targets." | Once external hosts receive bytes, post-scans aid only detection/response. |
+| "No DLP alerts proves data is clean." | Blind spots may stem from pipeline drops, unsupported formats, or false negatives. |
 
-## 28. Câu hỏi ôn tập và bài tập thiết kế
+## 28. Review Questions and Design Exercises
 
-1. **Giới hạn upload từ workload gồm những trục nào?** Identity, data class, recipient, operation, transport, size/rate/time và approval.
-2. **Vì sao network egress allowlist không phải DLP hoàn chỉnh?** Nó không biết nội dung, tenant, object ownership hoặc resource authorization.
-3. **Một IP của cloud object-storage provider có chứng minh bucket thuộc công ty không?** Không; đó có thể là shared multi-tenant service.
-4. **Default deny egress trong Kubernetes cần gì để có hiệu lực?** CNI hỗ trợ enforcement, đúng selectors/ports, đường bypass được test.
-5. **Kubernetes NetworkPolicy chuẩn có hỗ trợ FQDN rule không?** Không; phụ thuộc CNI extension hoặc gateway khác.
-6. **HTTP CONNECT proxy có mặc nhiên thấy HTTPS PUT body không?** Không; nếu chỉ tunnel nó không giải mã payload.
-7. **Tại sao TLS certificate hợp lệ chưa đủ?** Peer hostname đúng không bảo đảm tenant/account/bucket đúng hoặc dữ liệu được phép.
-8. **Có thể chặn upload bằng cách chỉ DENY POST không?** Không; nhiều method/protocol khác có thể tải dữ liệu.
-9. **Tại sao Content-Length không nên là giới hạn byte duy nhất?** Header thiếu/sai, chunked/HTTP2 streaming cần count actual bytes.
-10. **10 MiB per-request có chặn 100 parts × 9 MiB không?** Không nếu thiếu aggregate quota.
-11. **Logical bytes khác transferred bytes ra sao?** Compression, headers, TLS, retries và object semantics có thể làm khác.
-12. **DLP scan PASS có đồng nghĩa business-approved export không?** Không; còn resource/recipient/tenant approval.
-13. **Khi application nén/mã hóa file trước proxy, DLP cần điều chỉnh gì?** Scan tại điểm thấy plaintext hoặc deny/review unsupported formats.
-14. **Vì sao chỉ allow hostname storage vẫn không ngăn external bucket?** Host chung cho nhiều accounts; phải enforce resource-level policy.
-15. **Signed URL có thể bị rò qua đâu?** Logs/traces/tickets/redirects; nó có thể là bearer capability.
-16. **Quy tắc quan trọng khi tạo signed URL là gì?** Server chọn đúng recipient/resource/action/TTL, không tin arbitrary client inputs.
-17. **Upload broker giúp gì?** Kiểm tra source identity, data owner/classification, destination, quota trước khi transfer.
-18. **Vì sao cần hash/immutable version sau pre-upload scan?** Chống TOCTOU giữa dữ liệu đã quét và payload được gửi.
-19. **Quyền CopyObject/compose có thể bỏ qua quota egress không?** Có nếu chuyển dữ liệu server-side không đi qua workload.
-20. **Vì sao flow log không đủ kết luận exfiltration?** Chỉ thấy metadata/bytes tại điểm log, không biết nội dung/recipient object/business context.
-21. **Storage object audit giúp phân biệt gì?** Attempt so với actual commit/object version/requester theo khả năng service.
-22. **Tại sao không cộng bytes ở source NIC và NAT?** Có thể đếm hai lần cùng traffic.
-23. **Vì sao IPv6/QUIC phải nằm trong test matrix?** Chúng có đường/giao thức riêng có thể bypass policy chỉ thiết kế cho IPv4/TCP.
-24. **Nếu scanner unavailable khi restricted upload, nên làm gì?** Chọn DENY hoặc trusted quarantine theo failure policy đã phê duyệt.
-25. **Tại sao không tự block mọi IP của SaaS khi phát hiện upload lạ?** Shared IP khiến hợp lệ bị gián đoạn, không chặn recipient khác.
-26. **Telemetry upload token có phải data loss dù endpoint được phép?** Có thể; phải redact/token governance, không chỉ network allowlist.
-27. **Sự khác nhau giữa quota request và quota business job?** Quota request tính một transfer, job có nhiều parts/requests/objects.
-28. **Những gì cần để chứng minh đường deny thực sự có hiệu lực?** CNI/proxy/IAM effective configuration, attempted upload test và resource audit.
-29. **Vì sao “no DLP matches” không phải chắc an toàn?** Coverage gaps, unsupported format, false negatives, missing events.
-30. **Khi khôi phục sau incident, ALLOW/DENY cần kiểm thử gì?** Legitimate recipient/data ALLOW, unknown owner/Restricted/direct bypass DENY.
+1. **What dimensions define workload upload limits?** Identity, data class, recipient, operation, transport, size/rate/time, and approval.
+2. **Why isn't a network egress allowlist a complete DLP control?** It misses content, tenant, object ownership, and resource authorization.
+3. **Does a cloud object-storage provider IP prove the bucket belongs to the company?** No; providers run shared multi-tenant endpoints.
+4. **What does Kubernetes default-deny egress require to take effect?** Enforcing CNI, accurate selectors/ports, and verified non-bypassability.
+5. **Does standard Kubernetes NetworkPolicy support FQDN rules?** No; it requires CNI extensions or dedicated egress gateways.
+6. **Does an HTTP CONNECT proxy inspect HTTPS PUT bodies by default?** No; plain tunneling leaves payloads encrypted.
+7. **Why isn't a valid TLS certificate enough?** Matching peer hostname doesn't verify tenant/account/bucket ownership or authorized data.
+8. **Can you stop uploads solely by denying POST?** No; multiple methods and protocols transfer payloads.
+9. **Why shouldn't `Content-Length` be the sole byte limit?** Missing/forged headers, chunked transfers, and HTTP/2 streams require counting live wire bytes.
+10. **Does a 10 MiB per-request cap stop 100 parts × 9 MiB?** No, not without an aggregate quota.
+11. **How do logical bytes differ from transferred bytes?** Compression, headers, TLS, retries, and object overhead separate them.
+12. **Does DLP scan PASS imply business-approved export?** No; resource/recipient/tenant approvals remain distinct.
+13. **When apps compress/encrypt files before the proxy, how must DLP adapt?** Inspect pre-encryption or deny/review unsupported formats.
+14. **Why doesn't allowlisting a storage hostname prevent writes to external buckets?** Multi-tenant hosts serve many accounts; enforce resource-level policies.
+15. **Where can signed URLs leak?** Logs/traces/tickets/redirects; treat them as bearer capabilities.
+16. **What is the cardinal rule when minting signed URLs?** Derive exact recipient/resource/action/TTL server-side without trusting arbitrary client inputs.
+17. **What does an upload broker provide?** Validates source identity, data owner/classification, destination, and quotas prior to transfer.
+18. **Why bind hashes/immutable versions after pre-upload scans?** To stop TOCTOU swaps between scanned data and transmitted bytes.
+19. **Can `CopyObject`/compose bypass egress quotas?** Yes, by moving data server-side without passing through the workload.
+20. **Why aren't flow logs enough to prove exfiltration?** They capture hop metadata/bytes without payload contents, target objects, or business context.
+21. **What does storage object auditing clarify?** Attempted calls vs actual committed object versions and requesters where supported.
+22. **Why must you avoid summing bytes from both source NIC and NAT?** You risk double-counting the same traffic flow.
+23. **Why belong IPv6 and QUIC inside test matrices?** Separate paths/protocols can bypass IPv4/TCP-only controls.
+24. **What should happen if the DLP scanner fails during a restricted upload?** Trigger DENY or trusted quarantine per approved failure policy.
+25. **Why shouldn't you blindly block all IPs of a SaaS provider upon an alert?** Shared IPs cause collateral outages while missing other endpoints.
+26. **Can telemetry leaking a token over an allowlisted endpoint still count as data loss?** Yes; require redaction/token governance beyond network allowlists.
+27. **How does a request quota differ from a business job quota?** Request quotas cap single transfers; job quotas cover many parts, requests, and objects.
+28. **What evidence proves a deny path truly holds?** Effective CNI/proxy/IAM configs, attempted negative tests, and resource audits.
+29. **Why isn't "zero DLP matches" proof of safety?** Coverage gaps, unsupported formats, false negatives, and dropped events undermine confidence.
+30. **During post-incident recovery, what ALLOW/DENY checks are mandatory?** Legitimate recipient/data ALLOW alongside unknown owner, Restricted, and direct bypass DENY.
 
-### Bài tập kiến trúc cuối chương
+### End-of-Chapter Architecture Design Exercise
 
-Một công ty có Kubernetes trên cloud, service **report-writer** tạo báo cáo khách hàng, **CI runner** publish artifact, **backup worker** tải snapshot lên object storage và **telemetry agent** gửi metrics/logs tới SaaS. Hạ tầng gồm **service mesh sidecar, egress gateway, NAT, DNS resolver, CNI NetworkPolicy, IAM workload identity, cloud storage API và DLP broker**. Một số workloads chạy dual-stack IPv4/IPv6; đội ML cần upload large artifacts tới một partner.
+A company runs cloud Kubernetes where **`report-writer`** generates customer reports, **`CI runner`** publishes artifacts, **`backup worker`** uploads snapshots to object storage, and **`telemetry agent`** ships metrics/logs to SaaS. Infrastructure spans **service mesh sidecars, egress gateway, NAT, DNS resolver, CNI NetworkPolicy, IAM workload identity, cloud storage API, and a DLP broker**. Some workloads run dual-stack IPv4/IPv6, and ML teams upload large artifacts to a partner.
 
-Hãy xây bản thiết kế gồm:
+Produce a design covering:
 
-1. **Sơ đồ data flow** từ từng workload tới destination, vẽ tất cả trust boundaries và các đường direct egress tiềm ẩn.
-2. **Inventory nguồn/đích** theo workload ID, environment, partner account/tenant, bucket/object prefix, purpose và data owner.
-3. **Data classification matrix**: Public, Internal, Confidential, Restricted; nêu loại nào được xuất và approval.
-4. **NetworkPolicy/SG/egress gateway policy intent**: chỉ cho đúng brokers, DNS, object APIs; default-deny unknown và IPv6.
-5. **Identity và cloud resource permissions**: Dedicated role/ServiceAccount, bucket/account/object actions, hạn chế server-side copy.
-6. **TLS và L7 visibility**: Điểm terminate TLS, nơi DLP scan payload, xử lý CONNECT/passthrough/ECH/QUIC.
-7. **Multipart/streaming quotas**: Per-request, per-object, per-workload/day, per-recipient và concurrency, cách reconcile retries.
-8. **Pre-upload scan + integrity binding** cho báo cáo Confidential và workflow quarantine/approval khi scanner không hỗ trợ.
-9. **Signed URL/broker lifecycle**: issuer, recipient, expiration, role scope, logging redaction và revoke.
-10. **Telemetry an toàn**: App/proxy/cloud object audit, sampled flow logs, data minimization, detection rules.
-11. **Bốn incident hypotheses**: Externally owned bucket, multipart quota bypass, telemetry token leakage, IPv6 bypass; chỉ rõ evidence cần để xác minh.
-12. **Ma trận 20 ca ALLOW/DENY** và canary/rollback cho cả Prod/DR, logic bytes, multipart, quota engine/DLP outage.
+1. **Data flow diagram** from every workload to each destination, marking all trust boundaries and potential direct egress paths.
+2. **Source/destination inventory** detailing workload ID, environment, partner account/tenant, bucket/object prefix, purpose, and data owner.
+3. **Data classification matrix** (Public, Internal, Confidential, Restricted), specifying export eligibility and required approvals.
+4. **NetworkPolicy/SG/egress gateway policy intent** permitting only exact brokers, DNS, and object APIs with default-deny for unknown and IPv6.
+5. **Identity and cloud resource permissions:** dedicated roles/ServiceAccounts, bucket/account/object actions, server-side copy restrictions.
+6. **TLS and L7 visibility:** TLS termination points, DLP payload scan locations, CONNECT/passthrough/ECH/QUIC handling.
+7. **Multipart/streaming quotas:** per-request, per-object, per-workload/day, per-recipient, concurrency, and retry reconciliation.
+8. **Pre-upload scan + integrity binding** for Confidential reports plus quarantine/approval when formats fail scanning.
+9. **Signed URL/broker lifecycle:** issuer, recipient, expiry, role scope, log redaction, and revocation.
+10. **Safe telemetry:** app/proxy/cloud object audits, sampled flow logs, data minimization, and detection rules.
+11. **Four incident hypotheses:** externally owned bucket, multipart quota bypass, telemetry token leakage, IPv6 bypass—listing verification evidence for each.
+12. **20-case ALLOW/DENY matrix** plus canary/rollback covering Prod/DR, logical bytes, multipart, and quota/DLP outages.
 
-**Tiêu chí đạt:** Kiến trúc phải chứng minh **upload hợp lệ vẫn hoàn tất đúng service/tenant**, còn **workload không đúng identity, dữ liệu trái classification, recipient sai, vượt quota hoặc bypass điểm thực thi** đều bị chặn theo policy và có bằng chứng audit phù hợp. Không tính “mở TCP/443 thành công” là upload business-approved.
+**Passing criteria:** Architecture proves **legitimate uploads still reach approved services/tenants**, while **wrong identities, disallowed classifications, wrong recipients, quota breaches, or enforcement bypasses** are denied per policy with clean audit trails. Never accept "TCP/443 reachable" as a business-approved upload.
 
-## 29. Checklist triển khai và vận hành giới hạn upload
+## 29. Upload-Limit Implementation and Operations Checklist
 
-- [ ] Đã inventory **Pods/VMs/functions/CI runners/agents** nào có thể tạo upload?
-- [ ] Mỗi workload có **owner, environment, business purpose, dedicated identity và entitlement**?
-- [ ] Đã phân loại **data owner, classification, residency và recipient approvals**?
-- [ ] Đã phân biệt **egress control, DLP, IAM/resource auth, quota và monitoring**?
-- [ ] Có sơ đồ **workload → CNI/SG → proxy/gateway → NAT/firewall → recipient**, gồm alternate paths?
-- [ ] Đã kiểm tra **IPv4/IPv6, hostNetwork, service mesh exclusions, managed endpoints và DR**?
-- [ ] Default-deny network egress hoạt động **ở CNI/firewall thật**, không chỉ manifest?
-- [ ] **DNS/DoH/direct IP/alternate resolver/redirect** không bypass egress policy bắt buộc?
-- [ ] Service mesh/egress proxy nhận đúng traffic, không có **uncontrolled CONNECT/passthrough**?
-- [ ] Proxy có quyền **TLS/L7 visibility** khi policy cần content inspection, không giả định đọc ciphertext?
-- [ ] Các yêu cầu TLS inspection tuân thủ **privacy, PKI, authorization và data retention**?
-- [ ] **TLS peer certificate/hostname verification** vẫn được thực thi, không bỏ qua để chữa lỗi?
-- [ ] Đã xác minh **recipient cloud account/SaaS tenant/bucket/key/prefix**, không chỉ hostname?
-- [ ] Cloud IAM/resource policy chỉ cấp **upload/write operations cần thiết**, không broad wildcard?
-- [ ] **Server-side copy/replication/compose** được kiểm tra ở storage resource API?
-- [ ] Signed/delegated upload capabilities có **recipient/action/TTL/owner/approval** phù hợp?
-- [ ] Không log **full signed URL, Authorization, Cookie, private keys hoặc raw payload**?
-- [ ] Content classification được tạo/kiểm tra bởi **nguồn đáng tin**, không tin header tự khai?
-- [ ] DLP scanner có coverage cho **files, JSON, archives, image, compressed/encrypted formats** theo policy?
-- [ ] Khi format không hỗ trợ hoặc DLP timeout, có **DENY/REVIEW/trusted quarantine** đúng sensitivity?
-- [ ] **Pre-upload scan và actual upload** được ràng buộc qua object version/hash/immutable staging?
-- [ ] Giới hạn **per-request, per-part, per-object, per-workload/tenant/day và per-recipient** được định nghĩa rõ?
-- [ ] Quota chỉ rõ **logical, transfer, scanned, forwarded và committed bytes** khác nhau thế nào?
-- [ ] Byte counting thực thi cả khi **Content-Length thiếu, HTTP/2 stream hoặc chunked upload**?
-- [ ] Accounting được đồng bộ **giữa replicas, regions, retry/resume/multipart sessions**?
-- [ ] Có hạn mức **concurrent uploads, rate, timeout và storage buffering/decompression**?
-- [ ] Có **idempotency và cleanup** khi request thất bại/abort rồi retry?
-- [ ] WebSocket/gRPC/QUIC/raw TCP/SFTP có **giải pháp protocol-aware hoặc deny** theo policy?
-- [ ] Logs có **source identity, recipient owner, classification, policy revision, request/object ID và status**?
-- [ ] Có đối soát **flow logs, proxy bytes, DLP decision, cloud IAM và object commits**, không double count?
-- [ ] Logging pipeline có monitoring **skipped/unsupported/late records, schema drift và collector failures**?
-- [ ] Detection rules có **workload baseline, false-positive handling và owner**?
-- [ ] Phân biệt **potential exfiltration** với **confirmed exposure** bằng evidence thích hợp?
-- [ ] Có quy trình **narrow containment, revoke delegated credentials và deny external recipient** khi incident?
-- [ ] Có bảo vệ **forensic evidence, quarantine bucket, access audit và retention**?
-- [ ] Có test **ALLOW approved upload và DENY wrong tenant, data, direct path, oversized, DLP unavailable**?
-- [ ] Có **canary, business SLI, change approval, safe rollback** không khôi phục đường rò rỉ?
-- [ ] Có review định kỳ **IAM permissions, destinations, cloud account ownership, policy exceptions, token TTL**?
+- [ ] Inventoried all **Pods/VMs/functions/CI runners/agents** capable of initiating uploads?
+- [ ] Every workload assigned an **owner, environment, business purpose, dedicated identity, and entitlement**?
+- [ ] Mapped **data owners, classifications, residency, and recipient approvals**?
+- [ ] Clearly separated **egress control, DLP, IAM/resource auth, quotas, and monitoring**?
+- [ ] Diagrammed **workload → CNI/SG → proxy/gateway → NAT/firewall → recipient**, including alternate paths?
+- [ ] Checked **IPv4/IPv6, `hostNetwork`, service mesh exclusions, managed endpoints, and DR**?
+- [ ] Default-deny network egress verified **live at CNI/firewalls**, not just manifests?
+- [ ] Verified **DNS/DoH/direct IPs/alternate resolvers/redirects** cannot bypass mandatory egress policy?
+- [ ] Service mesh/egress proxy receives intended traffic without **uncontrolled CONNECT/passthrough**?
+- [ ] Proxies granted **TLS/L7 visibility** only where policy calls for inspection, never pretending to read ciphertext?
+- [ ] TLS inspection meets **privacy, PKI, authorization, and data retention** standards?
+- [ ] **TLS peer certificate/hostname verification** remains enforced—never disabled to silence errors?
+- [ ] Verified **recipient cloud account/SaaS tenant/bucket/key/prefix**, not just hostname?
+- [ ] Cloud IAM/resource policies grant only **necessary upload/write actions**, avoiding broad wildcards?
+- [ ] **Server-side copy/replication/compose** governed at the storage resource API?
+- [ ] Signed/delegated upload capabilities bind **recipient/action/TTL/owner/approval**?
+- [ ] Scrubbed **full signed URLs, Authorization headers, Cookies, private keys, and raw payloads** from logs?
+- [ ] Content classification originates from/is checked by **trusted sources**, ignoring self-asserted headers?
+- [ ] DLP scanner covers **files, JSON, archives, images, compressed/encrypted formats** per policy?
+- [ ] On unsupported formats or DLP timeouts, apply **DENY/REVIEW/trusted quarantine** matched to sensitivity?
+- [ ] **Pre-upload scans and actual uploads** bound via object versions/hashes/immutable staging?
+- [ ] Defined **per-request, per-part, per-object, per-workload/tenant/day, and per-recipient** limits explicitly?
+- [ ] Quotas clarify differences among **logical, transfer, scanned, forwarded, and committed bytes**?
+- [ ] Byte counting enforces even without **`Content-Length`, across HTTP/2 streams, and on chunked uploads**?
+- [ ] Accounting synchronized **across replicas, regions, retries, resumes, and multipart sessions**?
+- [ ] Bounded **concurrent uploads, rates, timeouts, and buffering/decompression storage**?
+- [ ] Built **idempotency and cleanup** for failed/aborted uploads and retries?
+- [ ] Covered **WebSocket/gRPC/QUIC/raw TCP/SFTP** with protocol-aware controls or explicit denies?
+- [ ] Logs capture **source identity, recipient owner, classification, policy revision, request/object ID, and status**?
+- [ ] Reconciled **flow logs, proxy bytes, DLP decisions, cloud IAM, and object commits** without double-counting?
+- [ ] Logging pipelines monitor **skipped/unsupported/late records, schema drift, and collector failures**?
+- [ ] Detection rules incorporate **workload baselines, false-positive handling, and owners**?
+- [ ] Investigations separate **potential exfiltration** from **confirmed exposure** using proper evidence?
+- [ ] Established **narrow containment, delegated credential revocation, and external recipient deny** playbooks?
+- [ ] Protected **forensic evidence, quarantine buckets, access audits, and retention**?
+- [ ] Tested **ALLOW approved uploads alongside DENY wrong tenant, data, direct path, oversized, and DLP outage**?
+- [ ] Implemented **canaries, business SLIs, change approvals, and safe rollbacks** that never reopen leak paths?
+- [ ] Scheduled recurring reviews of **IAM permissions, destinations, cloud account ownership, policy exceptions, and token TTLs**?
 
-**Kết luận:** **Giới hạn upload từ workload** đòi hỏi nhiều hơn một firewall rule hoặc số MiB tối đa. Một chính sách hiệu quả phải xác định **workload nào được phép, dữ liệu nào có thể rời ranh giới, account/tenant/bucket nào được nhận, giao thức nào có thể truyền, tổng dung lượng được tính ra sao và điểm nào thực thi quyết định**. Kết hợp **network egress default deny, workload identity, resource-scoped IAM, L7 upload broker, DLP đúng nơi có plaintext, quota xuyên multipart/streaming, log đối soát và quy trình revoke/incident** giúp vừa duy trì các workflow hợp lệ vừa giảm cơ hội thất thoát. Chỉ khi kiểm thử được cả **ALLOW đúng business need lẫn DENY đường trái quyền**, gồm cả IPv6, cloud API, signed URLs và đường bypass, tổ chức mới có bằng chứng thuyết phục rằng upload từ workload đang được kiểm soát.
+**Conclusion:** **Limiting workload uploads** demands far more than a firewall rule or a single MiB limit. An effective policy specifies **which workloads are allowed, what data may leave the boundary, which accounts/tenants/buckets may receive it, which protocols carry it, how total volume is accounted for, and where decisions are enforced**. Combining **default-deny network egress, workload identities, resource-scoped IAM, L7 upload brokers, DLP placed where plaintext exists, cross-multipart/streaming quotas, reconciled telemetry, and incident/revocation procedures** sustains valid workflows while cutting data-loss risk. Only when tests verify both **business-needed ALLOWs and unauthorized DENYs**—including IPv6, cloud APIs, signed URLs, and bypass paths—does an organization hold convincing proof that workload uploads are under control.

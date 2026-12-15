@@ -1,127 +1,127 @@
-# Theo dõi MFA bypass
+# Monitoring MFA Bypass
 
-## 1. Mục tiêu theo dõi trong hệ thống PAM
+## 1. Monitoring Objectives in a PAM System
 
-Theo dõi MFA bypass là phát hiện và điều tra những trường hợp đường truy cập hoặc thao tác đặc quyền không đáp ứng yêu cầu xác thực nhiều yếu tố đã được tổ chức đặt ra. Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), phạm vi này bao gồm đăng nhập, kích hoạt quyền, lấy credential, mở phiên quản trị và thay đổi cấu hình nền tảng.
+Monitoring MFA bypass means detecting and investigating cases where access paths or privileged operations fail to satisfy the multi-factor authentication requirements established by the organization. In Privileged Access Management (PAM), this scope covers sign-in, privilege activation, credential retrieval, opening administrative sessions, and modifying platform configurations.
 
-Mục tiêu không phải đếm số lần xuất hiện lời nhắc MFA. Cần xác định **thao tác nào đòi hỏi mức xác thực nào, bằng chứng nào được chấp nhận và hệ thống đã cho phép điều gì xảy ra**.
+The goal is not counting how many times MFA prompts appear. It is determining **which operations demand which authentication level, which evidence is accepted, and what the system allowed to happen**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt bỏ qua kiểm soát, ngoại lệ được phê duyệt, tái sử dụng kết quả xác thực hợp lệ và thiếu dữ liệu.
-- Lập danh mục các đường có thể dẫn đến quyền đặc biệt, kể cả đường quản trị phụ.
-- Liên kết log xác thực với quyết định và phiên sử dụng quyền trong PAM.
-- Thiết kế cảnh báo có căn cứ, có cách xử lý log trễ và có hướng điều tra.
-- Đánh giá mức bao phủ, kiểm thử phát hiện và kiểm chứng biện pháp khắc phục.
+- Distinguish control bypasses, approved exceptions, valid authentication reuse, and missing data.
+- Inventory paths that can lead to special privileges, including secondary admin paths.
+- Correlate authentication logs with PAM privilege decisions and usage sessions.
+- Design well-founded alerts that handle delayed logs and guide investigation.
+- Evaluate coverage, test detections, and verify remediation measures.
 
-Các trạng thái, field và rule trong bài là mô hình minh họa. Trước khi triển khai, cần ánh xạ chúng sang dữ liệu và ngữ nghĩa của hệ thống thực tế.
+States, fields, and rules in this lesson are illustrative models. Before deployment, map them to actual system data and semantics.
 
-## 2. Định nghĩa bypass bằng yêu cầu kiểm soát
+## 2. Defining Bypass Through Control Requirements
 
-Một kết luận về bypass cần dựa trên yêu cầu áp dụng tại thời điểm sự kiện. Ví dụ:
+A bypass conclusion must rest on requirements applicable at the time of the event. For example:
 
 ```text
-Yêu cầu đã được phê duyệt:
-  Nhân sự kích hoạt capability quản trị production phải có
-  kết quả xác thực đáp ứng phương thức và độ mới quy định.
+Approved requirement:
+  Personnel activating production administrative capability must hold
+  authentication outcomes meeting specified method and freshness.
 
-Quan sát thực tế:
-  PAM cấp capability đó cho một người dùng.
+Actual observation:
+  PAM granted that capability to a user.
 
-Câu hỏi điều tra:
-  Có bằng chứng đáp ứng yêu cầu hoặc ngoại lệ hợp lệ cho
-  đúng người, thao tác, tài nguyên và thời điểm này không?
+Investigation question:
+  Is there qualifying evidence or a valid exception for this exact
+  person, operation, resource, and timestamp?
 ```
 
-Nếu yêu cầu xác thực không được đáp ứng nhưng quyền vẫn được cấp, có thể xác nhận một khoảng hở kiểm soát. Điều đó chưa tự chứng minh kẻ tấn công đã chiếm tài khoản; cần phân biệt sai cấu hình, ngoại lệ sai phạm vi và hành vi xâm nhập.
+If authentication requirements were not met yet privileges were granted, a control gap can be confirmed. That alone does not prove an attacker compromised the account; distinguish misconfiguration, mis-scoped exceptions, and intrusion behavior.
 
-Một lần đăng nhập thất bại trước khi tới bước MFA cũng không phải bằng chứng đã vượt MFA thành công. Tương tự, một yêu cầu đã được duyệt nhưng chưa được kích hoạt không đồng nghĩa quyền đã được sử dụng.
+A failed sign-in before reaching the MFA step is also not evidence of a successful MFA bypass. Similarly, an approved request not yet activated does not mean the privilege was used.
 
-Theo dõi cần giữ được các cấp độ: thử truy cập, quyết định cho phép, cấp quyền thực tế và hoạt động tại đích. Khi báo cáo ảnh hưởng, chỉ khẳng định đến cấp độ có bằng chứng.
+Monitoring must preserve levels: access attempt, allow decision, actual provisioning, and target-side activity. When reporting impact, assert only up to the level supported by evidence.
 
-## 3. Những trường hợp dễ bị gọi nhầm là bypass
+## 3. Cases Easily Mislabeled as Bypasses
 
-| Quan sát | Có thể có nghĩa gì? | Điều cần làm rõ |
+| Observation | What Might It Mean? | What to Clarify |
 |---|---|---|
-| Không có lời nhắc MFA mới | Kết quả trước đó vẫn được chấp nhận | Phương thức, độ mới và chính sách tại thao tác |
-| Log ghi single-factor | Chưa đủ để kết luận toàn bộ ngữ cảnh | Chi tiết xác thực và kết quả trước đó |
-| Policy không áp dụng | Không khớp phạm vi hoặc có điều kiện khác | Yêu cầu đã phê duyệt có bao phủ thao tác này không? |
-| Đang có ngoại lệ | Có thể hợp lệ hoặc sai phạm vi/hết hạn | Hồ sơ, người duyệt, tài nguyên và thời gian |
-| Không tìm thấy log MFA | Log trễ, thiếu liên kết hoặc thiếu thu thập | Chất lượng dữ liệu trước khi kết luận |
-| MFA thành công rồi có hoạt động lạ | Có thể có rủi ro phiên hoặc tài khoản | Không giả định mọi hoạt động sau MFA đều đáng tin |
+| No new MFA prompt | Prior outcome still accepted | Method, freshness, and policy at the operation |
+| Log records single-factor | Insufficient to conclude full context | Authentication details and prior outcomes |
+| Policy not applied | Scope mismatch or other conditions | Does the approved requirement cover this operation? |
+| Active exception exists | May be valid or mis-scoped/expired | Record, approver, resource, and timeframe |
+| MFA log not found | Delayed logs, missing correlation, or missing collection | Data quality before concluding |
+| Strange activity after MFA succeeded | Possible session or account risk | Do not assume all post-MFA activity is trustworthy |
 
-Trong Microsoft Entra, một số lần đăng nhập có thể chấp nhận MFA claim đã có từ trước. Tài liệu khuyến nghị không chỉ dựa vào `authenticationRequirement`; chi tiết xác thực lúc đầu cũng có thể chưa đầy đủ cho đến khi được tổng hợp. Vì vậy, một field đơn lẻ hoặc việc không xuất hiện prompt không đủ để xác nhận bypass. [Hướng dẫn đọc sự kiện MFA của Microsoft](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-mfa-reporting).
+In Microsoft Entra, some sign-ins may accept an already-present MFA claim. Documentation advises not relying solely on `authenticationRequirement`; initial authentication details may also be incomplete until aggregated. Thus, a single field or the absence of a prompt is insufficient to confirm a bypass. [Microsoft guidance on reading MFA events](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-mfa-reporting).
 
-Ngược lại, có claim nói rằng MFA đã xảy ra cũng chưa đủ cho mọi thao tác. Nếu policy yêu cầu phương thức cụ thể hoặc xác thực mới trong một khoảng thời gian, phải kiểm tra những điều kiện đó. Cần hiểu claim nào được nguồn có thẩm quyền xác minh, không chỉ tìm chuỗi ký tự “mfa” trong dữ liệu.
+Conversely, having a claim saying MFA occurred is insufficient for every operation. If policy requires a specific method or fresh authentication within a timeframe, verify those exact conditions. Understand which claims are verified by an authoritative source rather than merely searching for the string "mfa" in data.
 
-## 4. Tách bốn kết luận trong quá trình điều tra
+## 4. Separating Four Conclusions During Investigation
 
-Một mô hình phân loại có thể dùng:
+A classification model can use:
 
-- **Đáp ứng yêu cầu:** có bằng chứng xác thực phù hợp hoặc việc tái sử dụng kết quả đáp ứng chính sách.
-- **Ngoại lệ hợp lệ:** đúng đối tượng, phạm vi, thời gian và điều kiện của một ngoại lệ được cho phép.
-- **Chưa đủ bằng chứng:** thiếu dữ liệu, chưa liên kết được hoặc chưa xác định đúng policy áp dụng.
-- **Vi phạm kiểm soát được xác nhận:** quyền hoặc thao tác thành công dù không đáp ứng yêu cầu, không có ngoại lệ hợp lệ.
+- **Requirement satisfied:** qualifying authentication evidence exists or policy-compliant reuse applies.
+- **Valid exception:** matches subject, scope, timeframe, and conditions of an authorized exception.
+- **Insufficient evidence:** missing data, unable to correlate, or applicable policy not yet determined.
+- **Confirmed control violation:** privilege or operation succeeded despite failing requirements without a valid exception.
 
-Ngoài ra, cần theo dõi riêng những tín hiệu liên quan như reset phương thức MFA bất thường, đăng ký credential mới hoặc nghi ngờ chiếm phiên. Chúng có thể dẫn đến truy cập trái phép dù một lần xác thực trông hợp lệ về kỹ thuật.
+Additionally, separately monitor related signals such as unusual MFA method resets, new credential enrollments, or suspected session hijacking. They can lead to unauthorized access even when a given authentication appears technically valid.
 
-Trạng thái “chưa đủ bằng chứng” phải có người phụ trách và hạn xử lý. Nó không phải cách đưa những phiên khó điều tra ra khỏi báo cáo. Nếu nguồn log bị mất, cần mở vấn đề về khả năng quan sát và đánh giá rủi ro, thay vì kết luận mọi phiên đều bình thường.
+The "insufficient evidence" state needs an owner and resolution deadline. It is not a way to sweep hard-to-investigate sessions out of reports. If a log source drops, open an observability and risk-assessment issue instead of concluding all sessions are normal.
 
-## 5. Lập danh mục đường truy cập cần bao phủ
+## 5. Inventorying Access Paths to Cover
 
-Theo dõi chỉ cổng đăng nhập web PAM sẽ bỏ sót những đường khác dẫn đến quyền tương đương. Cần bắt đầu từ tài nguyên và quyền cần bảo vệ, rồi đi ngược để xác định các đường truy cập.
+Monitoring only the PAM web login portal misses other paths leading to equivalent privileges. Start from the resources and privileges to protect, then trace backward to identify access paths.
 
-| Đường truy cập | Sự kiện cần quan sát | Khoảng hở có thể tồn tại |
+| Access Path | Events to Observe | Gaps That May Exist |
 |---|---|---|
-| IdP → PAM web | Xác thực, federation, đăng nhập PAM | PAM chấp nhận bằng chứng không đủ hoặc sai ngữ cảnh |
-| Kích hoạt role/capability JIT | Quyết định và quyền thực tế đã cấp | Chỉ bảo vệ đăng nhập ban đầu, không kiểm tra yêu cầu khi nâng quyền |
-| Vault hoặc credential checkout | Lần lấy, tiết lộ hoặc sử dụng bí mật | Người nhận credential dùng đường ngoài PAM |
-| Proxy quản trị | Mở phiên, tài khoản đích, thời lượng | Có đường SSH/RDP trực tiếp tương đương |
-| Tài khoản quản trị local | Đăng nhập local và hoạt động quản trị | Không đi qua IdP hoặc policy được giám sát |
-| CLI/API quản trị | Chủ thể, loại credential, quyền và tác vụ | Dùng token dài hạn thay cho đường có điều kiện xác thực |
-| Khôi phục tài khoản | Reset, thêm/xóa phương thức, cấp phương thức tạm | Giảm yêu cầu mà thiếu kiểm tra và bằng chứng |
-| Truy cập khẩn cấp | Mọi lần sử dụng cùng hoạt động sau đó | Nhầm tài khoản khẩn cấp với tài khoản được phép dùng thường xuyên |
+| IdP -> PAM web | Authentication, federation, PAM login | PAM accepts insufficient or wrong-context evidence |
+| JIT role/capability activation | Decisions and actual granted privileges | Protects initial sign-in only, skips checking requirements at elevation |
+| Vault or credential checkout | Retrievals, disclosures, or secret usage | Secret recipients use paths outside PAM |
+| Admin proxy | Session opens, target accounts, duration | Equivalent direct SSH/RDP paths exist |
+| Local admin accounts | Local logins and admin activity | Bypasses IdP or monitored policies |
+| Admin CLI/API | Subject, credential type, permissions, tasks | Uses long-lived tokens instead of authentication-conditioned paths |
+| Account recovery | Resets, adding/removing methods, temp methods | Relaxes requirements lacking checks and evidence |
+| Emergency access | Every usage and subsequent activity | Confuses emergency accounts with routinely usable accounts |
 
-Tài khoản người dùng, workload và tài khoản khẩn cấp cần được phân loại rõ. Không áp rule “phải có thao tác MFA của người” lên mọi service principal; nhưng cũng không để một tài khoản người dùng được gắn nhãn service account để thoát giám sát.
+User accounts, workloads, and emergency accounts must be clearly classified. Do not apply a "must have human MFA interaction" rule to every service principal; yet never allow a human account labeled "service account" to escape monitoring.
 
-Đối với đường không hỗ trợ chính sách mong muốn, phải ghi nhận cách chặn, thay thế hoặc kiểm soát bù đắp. Không xem việc không có log IdP là bằng chứng đường đó không tồn tại.
+For paths that do not support the desired policy, document how they are blocked, replaced, or given compensating controls. Never treat the absence of IdP logs as proof that a path does not exist.
 
-## 6. Đối chiếu policy đã phê duyệt với cấu hình có hiệu lực
+## 6. Reconciling Approved Policy with Effective Configuration
 
-Có hai nguồn cần tách biệt:
+Two sources must stay separate:
 
-1. **Yêu cầu được phê duyệt:** mức xác thực tổ chức muốn áp dụng cho loại chủ thể, thao tác và tài nguyên tại thời điểm đó.
-2. **Cấu hình thực tế:** policy nào đang bật, đối tượng nào bị loại trừ, điều kiện nào khớp và thành phần nào thực thi.
+1. **Approved requirement:** the authentication level the organization intends to enforce for subject type, operation, and resource at that time.
+2. **Effective configuration:** which policies are enabled, which subjects excluded, which conditions match, and which components enforce them.
 
-Nếu chỉ dùng cấu hình hiện tại để xác định yêu cầu, việc tắt một policy có thể khiến công cụ giám sát kết luận rằng “không cần MFA”. Theo dõi cần phát hiện chênh lệch giữa baseline đã được cho phép và cấu hình đang chạy, đồng thời xử lý đúng những thay đổi baseline hợp lệ.
+If current configuration alone defines the requirement, disabling a policy could make monitoring conclude "MFA not needed". Monitoring must detect drift between the approved baseline and running configuration while properly handling legitimate baseline updates.
 
-Lưu lịch sử policy, phiên bản, trạng thái bật/tắt, phạm vi người dùng/ứng dụng và thay đổi nhóm loại trừ. Khi điều tra một sự kiện cũ, không lấy cấu hình hôm nay rồi mặc định nó cũng áp dụng lúc sự kiện xảy ra.
+Retain policy history, versions, enable/disable states, user/app scopes, and exclusion group changes. When investigating an older event, do not take today's configuration and assume it applied when the event occurred.
 
-Trong Microsoft Entra, `Not Applied` có nghĩa lần đăng nhập không khớp tiêu chí áp dụng policy trong ngữ cảnh được mô tả; report-only dùng để đánh giá tác động trước khi thực thi. Hai trạng thái này cần được đọc cùng phạm vi và yêu cầu thực tế, không xem là bằng chứng độc lập rằng MFA đã được cưỡng chế. [Tài liệu về chi tiết sign-in log](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-sign-in-log-activity-details).
+In Microsoft Entra, `Not Applied` means the sign-in did not match policy criteria in the described context; report-only evaluates impact before enforcement. Both states must be read alongside scope and actual requirements, never treated as standalone proof that MFA was enforced. [Documentation on sign-in log activity details](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-sign-in-log-activity-details).
 
-Cũng không đồng nhất “Conditional Access success” với “đã hoàn thành đúng phương thức MFA cần cho thao tác PAM”. Cần kiểm tra policy liên quan và bằng chứng được hệ thống sử dụng.
+Also do not equate "Conditional Access success" with "completed the exact MFA method required for the PAM operation". Check the relevant policy and the evidence the system used.
 
-## 7. Nguồn dữ liệu và trách nhiệm của từng nguồn
+## 7. Data Sources and Each Source's Responsibilities
 
-Một thiết kế giám sát nên có ít nhất các nhóm dữ liệu sau trong phạm vi đang bảo vệ:
+A monitoring design should include at least the following data groups within protected scope:
 
-| Nguồn | Dữ liệu đóng góp | Giới hạn cần biết |
+| Source | Contributed Data | Limitations to Know |
 |---|---|---|
-| Hệ thống danh tính | Phương thức, kết quả, thời điểm và ngữ cảnh xác thực | Có thể tái sử dụng kết quả; không phản ánh mọi tác vụ ở đích |
-| Audit cấu hình | Thay đổi policy, nhóm, phương thức và recovery | Thay đổi hợp lệ vẫn cần đối chiếu hồ sơ |
-| PAM | Yêu cầu, quyết định, grant, lease, phiên và ngoại lệ | Trạng thái trên giao diện chưa chắc là quyền đã được cấp ở đích |
-| Vault/proxy | Sử dụng credential, mở phiên và tài khoản đích | Cần biết loại credential và phạm vi quan sát |
-| Hệ thống đích | Đăng nhập và hoạt động quản trị thực tế | Có thể dùng tài khoản chung, cần liên kết lại chủ thể |
-| Quản lý công việc | Incident, change, người phụ trách, cửa sổ cho phép | Một mã ticket không tự chứng minh ngoại lệ hợp lệ |
-| Pipeline giám sát | Độ trễ, lỗi thu thập, mất sự kiện, thay đổi schema | Thiếu dữ liệu có thể làm rule không hoạt động |
+| Identity system | Methods, outcomes, timestamps, and authentication context | May reuse outcomes; does not reflect all target tasks |
+| Config audit | Policy, group, method, and recovery changes | Legitimate changes still require ticket reconciliation |
+| PAM | Requests, decisions, grants, leases, sessions, and exceptions | UI state may not match permissions actually provisioned on target |
+| Vault/proxy | Credential usage, session opens, target accounts | Needs credential type and visibility scope |
+| Target systems | Actual logins and administrative activity | May use shared accounts requiring attribution back to subject |
+| Work management | Incidents, changes, owners, permitted windows | A ticket ID alone does not prove a valid exception |
+| Monitoring pipeline | Latency, collection errors, dropped events, schema shifts | Missing data can silently disable rules |
 
-Các nguồn phải được bảo vệ phù hợp với quyền lực của chúng. Nếu một quản trị viên có thể sửa policy và xóa dấu vết thay đổi trong cùng phạm vi mà không có đối chiếu độc lập, khả năng giải thích sự kiện sẽ yếu.
+Sources must be protected commensurate with their power. If an administrator can modify policy and delete change traces within the same scope without independent reconciliation, event explainability weakens.
 
-Không đưa mật khẩu, OTP, private key, token đầy đủ hoặc cookie phiên vào SIEM để “dễ điều tra”. Dùng định danh sự kiện, tham chiếu bằng chứng và những thuộc tính tối thiểu cần thiết.
+Do not send passwords, OTPs, private keys, full tokens, or session cookies into the SIEM for "easy investigation". Use event identifiers, evidence references, and minimal required attributes.
 
-## 8. Mô hình sự kiện chuẩn hóa minh họa
+## 8. Illustrative Normalized Event Model
 
-Có thể chuẩn hóa hoạt động đặc quyền để so sánh các đường truy cập khác nhau. Ví dụ sau không phải schema của một nhà cung cấp:
+Privileged activity can be normalized to compare different access paths. The example below is not a vendor schema:
 
 ```json
 {
@@ -146,63 +146,63 @@ Có thể chuẩn hóa hoạt động đặc quyền để so sánh các đườ
 }
 ```
 
-Định danh chủ thể nên gồm phạm vi nguồn danh tính, không chỉ tên hiển thị hoặc email có thể thay đổi. Dữ liệu về policy và bằng chứng xác thực phải được lấy từ nguồn đã xác minh, không nhận cờ `mfa_passed: true` do client gửi như một kết luận đáng tin.
+Subject identifiers should include identity source scope, not only mutable display names or emails. Policy and authentication evidence data must come from verified sources rather than trusting client-sent `mfa_passed: true` flags as reliable conclusions.
 
-Cần lưu riêng thời điểm sự kiện và thời điểm nhận log. Ví dụ này cũng không chứng minh các nguồn sẽ luôn cung cấp một khóa liên kết hoàn hảo; việc ánh xạ phải được kiểm thử và có cách biểu diễn khi chưa chắc chắn.
+Store event occurrence time and log ingestion time separately. This example also does not assume sources will always supply a perfect join key; mappings must be tested and provide representations when uncertain.
 
-Không gộp một giá trị correlation ID bất kỳ thành bằng chứng duy nhất. Kết hợp định danh chủ thể, ứng dụng/tài nguyên, phiên, tham chiếu đã xác minh và quan hệ thời gian. Nếu phải dùng cách liên kết theo thời gian, ghi nhận độ tin cậy và nguy cơ ghép nhầm khi có nhiều lần xác thực gần nhau.
+Do not treat an arbitrary correlation ID as sole proof. Combine subject ID, app/resource, session, verified references, and temporal relationships. When time-based correlation is unavoidable, note confidence levels and mis-pairing risks when multiple authentications occur close together.
 
-## 9. Đánh giá bằng chứng xác thực cho đúng thao tác
+## 9. Evaluating Authentication Evidence for the Exact Operation
 
-Với mỗi hoạt động thuộc phạm vi, cần xác định:
+For each in-scope activity, determine:
 
-- Policy nào yêu cầu MFA hoặc mức xác thực cụ thể?
-- Bằng chứng thuộc đúng chủ thể, nguồn và ngữ cảnh được chấp nhận không?
-- Phương thức có đáp ứng yêu cầu, kể cả yêu cầu chống phishing nếu có không?
-- Thời điểm xác thực có đáp ứng độ mới tại thao tác đặc quyền không?
-- Có ngoại lệ hợp lệ cho chính hoạt động đó không?
+- Which policy requires MFA or a specific authentication level?
+- Does evidence belong to the right subject, source, and accepted context?
+- Does the method meet requirements, including phishing-resistant requirements if any?
+- Does authentication timestamp satisfy freshness at the privileged operation?
+- Does a valid exception exist for that exact activity?
 
-Không suy thời điểm xác thực từ thời điểm phát hành một token bất kỳ mà chưa hiểu ngữ nghĩa. Một token mới có thể được phát hành dựa trên phiên đã có; nó không tự chứng minh người dùng vừa hoàn thành MFA mới.
+Do not infer authentication time from the issuance time of an arbitrary token without understanding semantics. A new token can be issued based on an existing session; it does not prove the user just completed fresh MFA.
 
-Cũng không yêu cầu mọi lần truy cập phải có một event prompt mới nếu policy cho phép tái sử dụng kết quả. Mục tiêu là tuân thủ yêu cầu xác thực, không tạo cảnh báo cho cơ chế SSO được phép.
+Nor should every access require a new prompt event if policy permits reusing results. The goal is complying with authentication requirements, not generating alerts for permitted SSO mechanisms.
 
-Nếu cần hardware key cụ thể hoặc user verification, một cờ MFA tổng quát có thể chưa đủ để xác nhận điều đó. Thiết kế phải chỉ rõ bằng chứng nào dịch vụ danh tính cung cấp và PAM diễn giải nó như thế nào. Khi không đủ dữ liệu để xác định, giữ trạng thái chưa xác minh thay vì đoán.
+If a specific hardware key or user verification is required, a generic MFA flag may not suffice to confirm it. The design must specify which evidence the identity service emits and how PAM interprets it. When data is insufficient to determine, keep an unverified state rather than guessing.
 
-## 10. Các nhóm rule phát hiện
+## 10. Detection Rule Categories
 
-### 10.1. Hoạt động đặc quyền thành công nhưng bằng chứng không đáp ứng
+### 10.1. Privileged Activity Succeeded with Non-Compliant Evidence
 
-Bắt đầu từ sự kiện cấp quyền hoặc sử dụng quyền thực tế, sau đó đối chiếu yêu cầu xác thực và ngoại lệ. Phân biệt bằng chứng đã xác nhận không đáp ứng với trường hợp chưa nhận đủ log.
+Start from actual privilege grant or usage events, then reconcile against authentication requirements and exceptions. Separate confirmed non-compliant evidence from cases still missing sufficient logs.
 
-Ưu tiên điều tra tăng theo phạm vi quyền và tác động quan sát được: xem trạng thái lab khác với sửa policy PAM hay lấy credential quản trị hạ tầng nhạy cảm.
+Investigation priority scales with observed privilege scope and impact: viewing lab status differs from modifying PAM policies or retrieving sensitive infrastructure admin credentials.
 
-### 10.2. Thay đổi làm giảm phạm vi MFA rồi có hoạt động đặc quyền
+### 10.2. Changes Reducing MFA Scope Followed by Privileged Activity
 
-Theo dõi việc tắt policy, chuyển sang chế độ chỉ quan sát, sửa điều kiện hoặc thêm chủ thể vào nhóm loại trừ. Liên kết thay đổi đó với các lần cấp hoặc dùng quyền sau đó để xác định tác động.
+Monitor policy disabling, switching to report-only mode, editing conditions, or adding subjects to exclusion groups. Link those changes to subsequent privilege grants or usage to assess impact.
 
-Không chỉ tìm chuỗi “disable MFA”. Một thay đổi thành viên nhóm hoặc ánh xạ ứng dụng cũng có thể làm khác phạm vi áp dụng dù policy vẫn mang trạng thái bật.
+Do not search only for the string "disable MFA". A group membership edit or app mapping change can also alter effective scope even while the policy remains enabled.
 
-### 10.3. Ngoại lệ hết hạn, vượt phạm vi hoặc không có hồ sơ
+### 10.3. Expired, Out-of-Scope, or Undocumented Exceptions
 
-Ngoại lệ nên có chủ thể, tài nguyên, thao tác, lý do, người hoặc chính sách cho phép, thời điểm bắt đầu/kết thúc và điều kiện bù đắp. Dùng ngoài phạm vi hoặc sau thời hạn cần được đánh giá như một bất thường riêng.
+Exceptions need subject, resource, operation, justification, authorizing person or policy, start/end timestamps, and compensating controls. Usage outside scope or past expiration must be evaluated as a distinct anomaly.
 
-Không đưa toàn bộ tài khoản ngoại lệ vào danh sách bỏ qua cảnh báo vĩnh viễn. Ngoại lệ vẫn là một luồng cần bằng chứng và đối chiếu.
+Do not place all exception accounts onto a permanent alert allowlist. Exceptions remain a flow requiring evidence and reconciliation.
 
-### 10.4. Recovery và thay đổi phương thức trước truy cập nhạy cảm
+### 10.4. Recovery and Method Changes Before Sensitive Access
 
-Reset phương thức, thêm credential mới hoặc thay kênh khôi phục rồi kích hoạt quyền có thể là luồng hỗ trợ hợp lệ, cũng có thể cần điều tra. Đối chiếu hồ sơ hỗ trợ, người thực hiện thay đổi, xác minh danh tính và hoạt động tiếp theo.
+Resetting methods, adding new credentials, or altering recovery channels followed by activating privileges may be a valid support flow or warrant investigation. Reconcile support records, actor making changes, identity verification, and subsequent activity.
 
-Không kết luận đây là bypass chỉ vì phương thức mới được dùng; thay vào đó, đánh giá liệu chuỗi cấp lại và sử dụng có đáp ứng quy trình đã được cho phép hay không.
+Do not conclude this is a bypass merely because a new method was used; instead, assess whether the re-issuance and usage chain complied with authorized procedures.
 
-### 10.5. Đường truy cập ngoài điểm kiểm soát
+### 10.5. Access Paths Outside Control Points
 
-Đối chiếu đăng nhập và tác vụ đặc quyền ở máy đích với phiên hoặc grant PAM khi chính sách yêu cầu đi qua PAM. Một đường trực tiếp không được phép có thể làm mất cả kiểm soát xác thực lẫn khả năng liên kết danh tính.
+Reconcile logins and privileged tasks on target hosts against PAM sessions or grants when policy requires going through PAM. Unauthorized direct paths defeat both authentication controls and identity attribution.
 
-Cần kiểm tra những tài khoản được phép đi đường riêng theo thiết kế, như workload hoặc khẩn cấp, trước khi gắn nhãn. Các tài khoản đó vẫn phải có kiểm soát tương ứng, không phải vùng không giám sát.
+Check accounts permitted separate paths by design, such as workloads or emergency accounts, before labeling. Those accounts must still have corresponding controls rather than being unmonitored zones.
 
-## 11. Mã giả phân loại sự kiện
+## 11. Event Classification Pseudocode
 
-Ví dụ dưới đây dành cho thiết kế rule, không phải truy vấn có thể chạy trực tiếp trên log của nhà cung cấp:
+The example below is for rule design, not a query directly executable against vendor logs:
 
 ```text
 for each successfulPrivilegedEvent e:
@@ -234,98 +234,98 @@ for each successfulPrivilegedEvent e:
              reason="evidence-does-not-meet-requirement")
 ```
 
-`approvedRequirementAt` dùng baseline có lịch sử và phạm vi rõ. `resolveTrustedAuthenticationEvidence` phải kiểm tra quan hệ với chủ thể và hoạt động, không chỉ tìm event gần nhất có cùng địa chỉ IP.
+`approvedRequirementAt` uses a baseline with clear history and scope. `resolveTrustedAuthenticationEvidence` must check relationship to subject and activity rather than merely finding the nearest event sharing an IP address.
 
-Rule tạo ứng viên điều tra. Để xác nhận vi phạm, cần kiểm tra mapping, ngữ nghĩa dữ liệu và việc quyền hoặc tác vụ thực sự thành công. Ngược lại, không trì hoãn cảnh báo rủi ro cao chỉ vì một nguồn phụ chưa tới; có thể phát cảnh báo sơ bộ với trạng thái bằng chứng rõ ràng rồi cập nhật.
+Rules generate investigation candidates. Confirming a violation requires checking mappings, data semantics, and whether the privilege or task actually succeeded. Conversely, do not delay high-risk alerts solely because a secondary source has not arrived; preliminary alerts with clear evidence status can fire and update later.
 
-Trường hợp không yêu cầu MFA trong rule này vẫn có thể thuộc rule khác, chẳng hạn thay đổi baseline trái phép hoặc workload dùng credential không được phép. Không coi `outside-this-MFA-rule` là kết luận toàn bộ hoạt động an toàn.
+Cases not requiring MFA under this rule may still fall under another rule, such as unauthorized baseline changes or workloads using unauthorized credentials. Do not treat `outside-this-MFA-rule` as concluding the entire activity is safe.
 
-## 12. Log trễ, dữ liệu thiếu và cảnh báo sai
+## 12. Delayed Logs, Missing Data, and False Alerts
 
-Các nguồn có thể gửi log không cùng lúc, cập nhật chi tiết sau hoặc phát lại sự kiện. Pipeline cần xử lý deduplication, sự kiện đến muộn và việc cập nhật kết luận.
+Sources may ship logs asynchronously, update details later, or replay events. Pipelines must handle deduplication, late arrivals, and conclusion updates.
 
-Có thể dùng khoảng chờ đối chiếu cho loại dữ liệu đã biết độ trễ, nhưng giá trị phải dựa trên đo lường thực tế. Khi quá thời hạn mà chưa đủ dữ liệu, tạo hoặc chuyển vấn đề về thiếu bằng chứng; không đổi thành “MFA không xảy ra” một cách tự động.
+A reconciliation wait window can be used for data types with known latency, though values must rest on actual measurement. Past the deadline with insufficient data, open or escalate a missing-evidence issue; never automatically turn it into "MFA did not happen".
 
-Nên giám sát heartbeat thu thập, tỷ lệ lỗi parser, số sự kiện không ánh xạ được và độ trễ theo từng nguồn. Một rule không phát cảnh báo trong khi nguồn PAM ngừng gửi log không phải dấu hiệu hệ thống đang an toàn.
+Monitor collection heartbeats, parser error rates, unmapped event counts, and per-source latency. A rule firing zero alerts while a PAM source stopped shipping logs is not a sign of a safe system.
 
-Địa chỉ IP, vị trí địa lý hoặc tên thiết bị là dữ liệu ngữ cảnh, không phải khóa nối danh tính tuyệt đối. Nhiều người có thể dùng cùng NAT hoặc VPN, và một người có thể thay đổi địa chỉ. Dùng chúng để hỗ trợ điều tra thay vì chứng minh duy nhất ai đã hoàn thành MFA cho một phiên.
+IP addresses, geolocation, or device names are contextual data, not absolute identity join keys. Multiple users can share NAT or VPNs, and one user can change addresses. Use them to aid investigation rather than solely proving who completed MFA for a session.
 
-## 13. Theo dõi tài khoản khẩn cấp và ngoại lệ
+## 13. Monitoring Emergency Accounts and Exceptions
 
-Tài khoản khẩn cấp có thể được thiết kế với phương thức và phụ thuộc khác tài khoản quản trị thông thường. Không mặc định tên “break-glass” đồng nghĩa không có MFA hoặc được miễn mọi kiểm soát.
+Emergency accounts may be designed with methods and dependencies differing from routine admin accounts. Do not assume the name `break-glass` means no MFA or exemption from all controls.
 
-Theo dõi mọi lần sử dụng, mục đích kích hoạt, người chịu trách nhiệm và hoạt động sau đăng nhập. Có thể cảnh báo cả lần diễn tập đã lên lịch, sau đó phân loại là kiểm thử được cho phép thay vì làm mất sự kiện trong hệ thống.
+Monitor every usage, activation purpose, accountable owner, and post-login activity. Even scheduled drills can trigger alerts and then be triaged as authorized testing rather than dropping events from the system.
 
-Microsoft khuyến nghị giám sát sign-in và audit log của tài khoản emergency access, cảnh báo khi có sử dụng và xem xét sau sự kiện. Chính sách xác thực cụ thể phải theo kiến trúc được chọn; việc là tài khoản khẩn cấp không tự đồng nghĩa phương thức yếu. [Hướng dẫn về tài khoản emergency access](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
+Microsoft recommends monitoring sign-in and audit logs for emergency access accounts, alerting on use, and reviewing post-event. Specific authentication policies must follow the chosen architecture; being an emergency account does not imply weak methods. [Guidance on emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
 
-Một hồ sơ ngoại lệ cần đủ để kiểm tra chính hoạt động quan sát được. Chẳng hạn, ngoại lệ cho một tài khoản đọc trạng thái trong cửa sổ xử lý sự cố không tự cho phép tài khoản đó sửa policy xác thực cả ngày.
+An exception record must suffice to verify the exact observed activity. For instance, an exception for an account to read status during an incident window does not permit that account to modify authentication policies all day.
 
-Sau khi kết thúc, đối chiếu việc đóng ngoại lệ, thu hồi quyền tạm và xử lý credential đã dùng. Không chỉ đóng ticket trong khi cấu hình loại trừ vẫn còn hiệu lực.
+After completion, reconcile exception closure, temporary privilege revocation, and handling of used credentials. Do not close only the ticket while exclusion configurations remain active.
 
-## 14. Điều tra và phản ứng theo bằng chứng
+## 14. Evidence-Based Investigation and Response
 
-Một quy trình điều tra có thể thực hiện theo thứ tự:
+An investigation workflow can follow this order:
 
-1. Xác nhận chủ thể, thao tác, tài nguyên và mức thành công thực tế.
-2. Xác định yêu cầu xác thực áp dụng tại thời điểm sự kiện.
-3. Thu thập bằng chứng xác thực và kiểm tra cách liên kết.
-4. Đối chiếu ngoại lệ, recovery, thay đổi policy và hồ sơ công việc.
-5. Đánh giá hoạt động trước/sau, phạm vi quyền và dữ liệu đã tiếp cận.
-6. Phân loại nguyên nhân, thực hiện phản ứng theo thẩm quyền và kiểm chứng khắc phục.
+1. Confirm subject, operation, resource, and actual success level.
+2. Determine authentication requirements applicable at event time.
+3. Collect authentication evidence and verify correlation.
+4. Reconcile exceptions, recovery, policy changes, and work records.
+5. Assess prior/subsequent activity, privilege scope, and accessed data.
+6. Classify root cause, execute authorized response, and verify remediation.
 
-Phản ứng phụ thuộc loại rủi ro. Có thể cần tạm dừng grant mới, thu hồi phiên hoặc token, xử lý credential bị lộ, sửa điều kiện policy hay điều tra thiết bị. Không mặc định reset mật khẩu sẽ thu hồi mọi phiên ở mọi hệ thống.
+Response depends on risk type. It may require pausing new grants, revoking sessions or tokens, rotating exposed credentials, fixing policy conditions, or investigating devices. Do not assume a password reset revokes all sessions across all systems.
 
-Cũng không tự động vô hiệu hóa tất cả tài khoản chỉ từ một nhánh log thiếu trường. Tự động hóa phản ứng nên có điều kiện đã kiểm thử, phạm vi được cho phép và cách khôi phục. Với cảnh báo mức cao, ưu tiên hạn chế tác động trong khi bảo toàn dữ liệu cần thiết.
+Nor should all accounts be automatically disabled from a single log branch missing fields. Response automation needs tested conditions, authorized scope, and rollback paths. For high-severity alerts, prioritize containing impact while preserving necessary data.
 
-Sau khắc phục, thử lại đúng đường truy cập và cùng loại thao tác đã tạo khoảng hở. Chụp ảnh trạng thái “policy enabled” chưa chứng minh rằng đường CLI, phiên cũ hoặc tài khoản local đã được kiểm soát.
+After remediation, re-test the exact access path and same operation class that created the gap. Screenshotting "policy enabled" does not prove CLI paths, old sessions, or local accounts are controlled.
 
-## 15. Chỉ số theo dõi và cách diễn giải
+## 15. Monitoring Metrics and How to Interpret Them
 
-Các chỉ số hữu ích có thể gồm:
+Useful metrics can include:
 
-| Chỉ số | Ý nghĩa cần theo dõi |
+| Metric | Meaning to Track |
 |---|---|
-| Tỷ lệ hoạt động thuộc phạm vi có bằng chứng phân loại được | Mức bao phủ của giám sát, không phải chỉ tỷ lệ có log |
-| Số vi phạm kiểm soát đã xác nhận | Khoảng hở đã có đủ căn cứ; tách khỏi nghi ngờ chưa xác minh |
-| Số trường hợp thiếu bằng chứng còn mở | Nợ về thu thập, mapping hoặc khả năng điều tra |
-| Sử dụng ngoại lệ theo loại và tài nguyên | Phát hiện ngoại lệ trở thành cách làm thường xuyên |
-| Thời gian phát hiện và xử lý | Khả năng phản ứng theo loại mức độ |
-| Thay đổi phạm vi policy chưa đối chiếu hồ sơ | Rủi ro drift và quản trị cấu hình |
-| Độ trễ, lỗi schema và mất nguồn | Sức khỏe của chính pipeline giám sát |
+| Percentage of in-scope activity with classifiable evidence | Monitoring coverage, not merely percentage having logs |
+| Count of confirmed control violations | Substantiated gaps; separated from unverified suspicions |
+| Open insufficient-evidence cases | Debt in collection, mapping, or investigation capability |
+| Exception usage by type and resource | Detecting exceptions becoming routine practice |
+| Detection and resolution time | Response capability by severity tier |
+| Unreconciled policy scope changes | Drift and configuration governance risk |
+| Latency, schema errors, and lost sources | Health of the monitoring pipeline itself |
 
-Mẫu số phải là tập hoạt động được xác định rõ, chẳng hạn các lần kích hoạt quyền thành công của người dùng thuộc policy đang đánh giá. Không chia số vi phạm cho mọi lần đăng nhập của toàn tổ chức rồi dùng tỷ lệ rất nhỏ để kết luận rủi ro thấp.
+The denominator must be a well-defined activity set, such as successful privilege activations by users under the evaluated policy. Do not divide violation count by all logins across the entire organization and use a tiny ratio to conclude risk is low.
 
-Hiển thị riêng số ngoại lệ và số chưa đủ bằng chứng. Nếu loại chúng ra khỏi báo cáo mà không nói rõ, tỷ lệ đáp ứng có thể đẹp hơn trong khi phần khó quan sát đang tăng.
+Display exception counts and insufficient-evidence counts separately. Hiding them from reports without disclosure can make compliance rates look better while blind spots grow.
 
-Số người đã đăng ký MFA cũng không chứng minh mọi đường truy cập của họ đều bị cưỡng chế MFA. Báo cáo đăng ký, báo cáo thực thi và báo cáo hoạt động đặc quyền phục vụ những câu hỏi khác nhau.
+The number of users enrolled in MFA also does not prove all their access paths enforce MFA. Enrollment reports, enforcement reports, and privileged activity reports answer different questions.
 
-## 16. Bộ kiểm thử phát hiện trong lab
+## 16. Lab Detection Test Suite
 
-Chỉ kiểm thử với tài khoản, dữ liệu và đường truy cập được cho phép. Dùng môi trường lab hoặc phát lại bộ sự kiện kiểm thử; không tắt MFA production chỉ để xem SIEM có báo hay không.
+Test only with authorized accounts, data, and access paths. Use a lab environment or replay test event sets; never disable production MFA just to see if the SIEM alerts.
 
-| Tình huống kiểm thử | Kết quả phân loại mong đợi |
+| Test Scenario | Expected Classification |
 |---|---|
-| MFA mới đáp ứng policy, PAM cấp đúng quyền | Đáp ứng yêu cầu |
-| Tái sử dụng kết quả còn hợp lệ theo policy | Không báo bypass chỉ vì không có prompt mới |
-| Policy yêu cầu xác thực mới nhưng bằng chứng đã quá hạn, grant vẫn thành công | Ứng viên vi phạm, xác minh rồi kết luận theo bằng chứng |
-| Log IdP đến sau log PAM trong độ trễ dự kiến | Chờ đối chiếu và cập nhật trạng thái |
-| Log IdP không đến sau thời hạn xử lý | Khoảng thiếu bằng chứng, không âm thầm đóng là bình thường |
-| Thêm người vào nhóm loại trừ rồi có cấp quyền | Liên kết thay đổi và hoạt động để đánh giá tác động |
-| Report-only được nhầm là enforcement | Phát hiện chênh lệch với baseline đã phê duyệt |
-| Ngoại lệ hợp lệ dùng đúng phạm vi | Ghi nhận sử dụng ngoại lệ, vẫn lưu bằng chứng |
-| Ngoại lệ hết hạn nhưng tiếp tục cấp quyền | Cảnh báo theo điều kiện vi phạm |
-| Recovery rồi thêm khóa mới và dùng quyền nhạy cảm | Điều tra chuỗi recovery, không chỉ nhìn lần MFA thành công |
-| Đăng nhập thất bại ở bước đầu | Không kết luận bypass thành công |
-| Máy đích có hoạt động đặc quyền không nối được PAM | Điều tra đường truy cập và khoảng thiếu liên kết |
-| Workload hợp lệ không có prompt của người | Dùng rule theo loại chủ thể, không áp sai rule human MFA |
-| Parser bỏ toàn bộ log do schema thay đổi | Cảnh báo sức khỏe pipeline |
+| Fresh policy-compliant MFA, PAM grants right privilege | Requirement satisfied |
+| Valid policy-permitted reuse of outcome | Does not report bypass simply because no new prompt appeared |
+| Policy requires fresh auth, evidence expired, grant succeeds | Violation candidate, verified and concluded per evidence |
+| IdP log arrives after PAM log within expected delay | Wait for reconciliation and update state |
+| IdP log fails to arrive past handling deadline | Evidence gap, not silently closed as normal |
+| User added to exclusion group followed by privilege grant | Correlate change and activity to assess impact |
+| Report-only mistaken for enforcement | Drift detected against approved baseline |
+| Valid exception used within scope | Exception usage recorded, evidence still retained |
+| Expired exception continues granting privileges | Alerted per violation condition |
+| Recovery then new key added and sensitive rights used | Investigate recovery chain, not only MFA success |
+| Sign-in fails at first step | Not concluded as successful bypass |
+| Target has privileged activity unlinkable to PAM | Investigate access path and correlation gap |
+| Valid workload without human prompts | Apply subject-type rule rather than misapplying human MFA rule |
+| Parser drops all logs due to schema change | Pipeline health alert |
 
-Với mỗi phép thử, lưu đầu vào, kỳ vọng, kết quả thực tế, thời điểm phát hiện và cách analyst phân loại. Kiểm thử cả cảnh báo đúng lẫn trường hợp không nên cảnh báo để tránh làm người vận hành bỏ qua một rule quá ồn.
+For each test, record inputs, expectations, actual results, detection timestamp, and analyst triage. Test both true alerts and non-alerting cases to prevent operators from ignoring overly noisy rules.
 
-## 17. Bài thực hành xây dựng một rule hoàn chỉnh
+## 17. Practice Building a Complete Rule
 
-Chọn một thao tác PAM trong lab, ví dụ kích hoạt quyền quản trị dịch vụ production giả lập. Xác định baseline xác thực, các ngoại lệ được phép và các nguồn dữ liệu chứng minh quyền đã được cấp.
+Choose a PAM operation in the lab, such as activating simulated production service administration privileges. Define the authentication baseline, permitted exceptions, and data sources proving privileges were granted.
 
-Thiết kế schema liên kết, rule ứng viên vi phạm và rule thiếu bằng chứng. Mô tả cách xử lý SSO hợp lệ, log đến muộn, thay đổi policy và tài khoản khẩn cấp. Chỉ rõ ai nhận cảnh báo, ai xác minh và ai có quyền thực hiện phản ứng.
+Design the correlation schema, violation-candidate rule, and insufficient-evidence rule. Describe how valid SSO, delayed logs, policy changes, and emergency accounts are handled. Specify who receives alerts, who verifies them, and who holds authority to execute responses.
 
-Chuẩn bị ba chuỗi sự kiện: một lần đáp ứng yêu cầu, một lần grant thành công khi bằng chứng không đáp ứng và một lần chưa đủ log. Kết quả cần cho thấy hệ thống phân biệt được cả ba, giữ được bằng chứng cho kết luận và kiểm chứng được việc sửa đúng đường truy cập sau điều tra.
+Prepare three event sequences: one satisfying requirements, one where a grant succeeds with non-compliant evidence, and one with insufficient logs. Outputs must show the system distinguishes all three, preserves supporting evidence for conclusions, and verifies fixing the exact access path after investigation.

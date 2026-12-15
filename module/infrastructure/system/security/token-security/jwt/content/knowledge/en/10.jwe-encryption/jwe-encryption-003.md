@@ -1,303 +1,303 @@
-# Khóa mã hóa nội dung và cơ chế bảo vệ khóa đó
+# Content Encryption Key and Mechanisms to Protect It
 
-## 1. CEK là trung tâm của một JWE
+## 1. The CEK Is at the Core of a JWE
 
-Trong JSON Web Encryption (JWE), **CEK (Content Encryption Key)** là khóa mà thuật toán mã hóa nội dung `enc` sử dụng để biến plaintext thành ciphertext và tạo dữ liệu xác thực toàn vẹn. CEK là vật liệu khóa trực tiếp bảo vệ nội dung JWT hoặc dữ liệu được đặt trong JWE.
+In JSON Web Encryption (JWE), the **CEK (Content Encryption Key)** is the key used by the content encryption algorithm `enc` to transform plaintext into ciphertext and produce integrity authentication data. The CEK is the key material that directly protects the JWT content or data placed inside the JWE.
 
-Một JWE thường có hai lớp công việc mật mã:
+A JWE typically involves two layers of cryptographic work:
 
-- **Bảo vệ khóa:** làm cho bên nhận được ủy quyền có thể lấy được CEK. Việc này được điều khiển bởi tham số `alg`.
-- **Bảo vệ nội dung:** dùng CEK để mã hóa và xác thực plaintext. Việc này được điều khiển bởi tham số `enc`.
+- **Key protection:** enabling the authorized recipient to obtain the CEK. This is governed by the `alg` parameter.
+- **Content protection:** using the CEK to encrypt and authenticate the plaintext. This is governed by the `enc` parameter.
 
-CEK không được gửi nguyên dạng trong JWE. Với các thuật toán quản lý khóa kiểu wrapping hoặc public-key encryption, JWE mang một dạng CEK đã được bảo vệ trong thành phần `encrypted_key`. Với một số cơ chế trực tiếp, thành phần này rỗng vì hai bên đã có hoặc có thể suy ra CEK theo cách khác.
+The CEK is not sent in raw form inside a JWE. With wrapping or public-key encryption key management algorithms, the JWE carries a protected form of the CEK in the `encrypted_key` component. With certain direct mechanisms, this component is empty because both parties already possess or can derive the CEK by other means.
 
-Bài học này thuộc phần **Mã hóa JWE** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Nội dung tập trung vào vòng đời của CEK và cách bảo vệ khóa trong chuẩn JOSE nói chung, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson belongs to the **JWE Encryption** section of the **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`) module. The content focuses on the CEK lifecycle and key protection methods in the JOSE standard in general, independent of programming language or framework.
 
-## 2. Vòng đời của CEK
+## 2. Lifecycle of the CEK
 
-Một luồng JWE điển hình với thuật toán quản lý khóa kiểu wrapping có thể mô tả như sau:
+A typical JWE flow with a wrapping-style key management algorithm can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[Chọn thuật toán enc] --> B[Xác định độ dài CEK]
-    B --> C[Tạo CEK ngẫu nhiên bằng CSPRNG]
-    C --> D[Chọn alg và khóa bên nhận]
-    D --> E[Bảo vệ CEK: encrypt hoặc wrap]
-    C --> F[Mã hóa plaintext bằng CEK và enc]
+    A[Select enc algorithm] --> B[Determine CEK length]
+    B --> C[Generate random CEK using CSPRNG]
+    C --> D[Select alg and recipient key]
+    D --> E[Protect CEK: encrypt or wrap]
+    C --> F[Encrypt plaintext using CEK and enc]
     E --> G[encrypted_key]
-    F --> H[Ciphertext, IV và authentication tag]
-    G --> I[Đóng gói JWE]
+    F --> H[Ciphertext, IV, and authentication tag]
+    G --> I[Assemble JWE]
     H --> I
-    I --> J[Bên nhận lấy CEK bằng alg]
-    J --> K[Xác thực và giải mã nội dung bằng enc]
-    K --> L[Chỉ sử dụng plaintext sau khi xác thực thành công]
+    I --> J[Recipient obtains CEK via alg]
+    J --> K[Authenticate and decrypt content via enc]
+    K --> L[Use plaintext only after authentication succeeds]
 ```
 
-Trình tự cụ thể phụ thuộc `alg`. Với `dir` hoặc `ECDH-ES` trực tiếp, CEK không nhất thiết được tạo trước rồi mới wrap: khóa chia sẻ hoặc khóa được suy ra có thể chính là CEK.
+The exact sequence depends on `alg`. With `dir` or direct `ECDH-ES`, the CEK is not necessarily generated first and then wrapped: the shared key or derived key can itself be the CEK.
 
-### Các bước cần hiểu rõ
+### Steps to Understand Clearly
 
-1. **Chọn `enc` trước khi tạo CEK.** Độ dài và cấu trúc CEK phụ thuộc thuật toán mã hóa nội dung.
-2. **Tạo CEK đủ mạnh.** Với các cơ chế dùng CEK ngẫu nhiên, khóa phải được tạo từ bộ sinh số ngẫu nhiên mật mã an toàn (CSPRNG), không dùng timestamp, UUID thông thường, số ngẫu nhiên của ứng dụng hoặc giá trị có thể dự đoán.
-3. **Bảo vệ CEK theo `alg`.** Có thể mã hóa CEK bằng public key của bên nhận, wrap bằng KEK đối xứng, hoặc suy ra khóa bằng ECDH. Cũng có thể dùng khóa chia sẻ trực tiếp theo `dir`.
-4. **Mã hóa nội dung theo `enc`.** Dùng CEK cùng IV/nonce và các tham số theo yêu cầu của thuật toán.
-5. **Đóng gói JWE.** Đưa protected header, encrypted key, IV, ciphertext và authentication tag vào cấu trúc JWE phù hợp.
-6. **Giải mã tại bên nhận.** Lấy CEK bằng `alg`, sau đó xác thực và giải mã nội dung bằng `enc`. Chỉ chuyển plaintext sang bước nghiệp vụ sau khi xác thực thành công.
-7. **Quản lý CEK sau sử dụng.** Giảm thời gian tồn tại trong bộ nhớ, không ghi log, không lưu bản rõ lâu hơn cần thiết và xử lý an toàn khi tác vụ kết thúc.
+1. **Choose `enc` before generating the CEK.** The CEK length and structure depend on the content encryption algorithm.
+2. **Generate a sufficiently strong CEK.** For mechanisms using a random CEK, the key must be generated from a cryptographically secure pseudorandom number generator (CSPRNG), never from timestamps, standard UUIDs, application-level random numbers, or predictable values.
+3. **Protect the CEK according to `alg`.** The CEK can be encrypted with the recipient's public key, wrapped with a symmetric KEK, or derived via ECDH. A shared key can also be used directly via `dir`.
+4. **Encrypt the content according to `enc`.** Use the CEK together with the IV/nonce and parameters required by the algorithm.
+5. **Package the JWE.** Place the protected header, encrypted key, IV, ciphertext, and authentication tag into the appropriate JWE structure.
+6. **Decrypt at the recipient.** Obtain the CEK via `alg`, then authenticate and decrypt the content via `enc`. Pass plaintext to business logic only after authentication succeeds.
+7. **Manage the CEK after use.** Minimize its lifetime in memory, do not log it, do not store plaintext longer than necessary, and securely clean up when the task finishes.
 
-Trong thiết kế dùng key wrapping, **mỗi JWE thường có CEK ngẫu nhiên riêng**. Nhờ vậy, việc lộ một CEK giới hạn ảnh hưởng vào thông điệp được mã hóa bằng CEK đó. Dùng lại một CEK cho nhiều thông điệp làm tăng phạm vi ảnh hưởng khi khóa bị lộ và tạo thêm yêu cầu kiểm soát IV/nonce.
+In a design using key wrapping, **each JWE typically has its own random CEK**. Thus, exposure of one CEK limits impact to the message encrypted with that CEK. Reusing one CEK across many messages increases the blast radius if the key is compromised and creates additional IV/nonce control requirements.
 
-## 3. Độ dài và cấu trúc CEK phụ thuộc vào `enc`
+## 3. CEK Length and Structure Depend on `enc`
 
-Không được tự chọn độ dài CEK tùy ý. Thuật toán `enc` quy định chính xác kích thước và cách diễn giải khóa.
+You cannot pick an arbitrary CEK length. The `enc` algorithm specifies the exact key size and interpretation.
 
-| Thuật toán `enc` | Độ dài CEK | Ghi chú |
+| `enc` Algorithm | CEK Length | Notes |
 | --- | ---: | --- |
-| `A128GCM` | 128 bit (16 byte) | AES-GCM với khóa AES 128 bit |
-| `A192GCM` | 192 bit (24 byte) | AES-GCM với khóa AES 192 bit |
-| `A256GCM` | 256 bit (32 byte) | AES-GCM với khóa AES 256 bit |
-| `A128CBC-HS256` | 256 bit (32 byte) | Chia thành khóa MAC 128 bit và khóa AES-CBC 128 bit |
-| `A192CBC-HS384` | 384 bit (48 byte) | Chia thành khóa MAC 192 bit và khóa AES-CBC 192 bit |
-| `A256CBC-HS512` | 512 bit (64 byte) | Chia thành khóa MAC 256 bit và khóa AES-CBC 256 bit |
+| `A128GCM` | 128 bits (16 bytes) | AES-GCM with 128-bit AES key |
+| `A192GCM` | 192 bits (24 bytes) | AES-GCM with 192-bit AES key |
+| `A256GCM` | 256 bits (32 bytes) | AES-GCM with 256-bit AES key |
+| `A128CBC-HS256` | 256 bits (32 bytes) | Split into 128-bit MAC key and 128-bit AES-CBC key |
+| `A192CBC-HS384` | 384 bits (48 bytes) | Split into 192-bit MAC key and 192-bit AES-CBC key |
+| `A256CBC-HS512` | 512 bits (64 bytes) | Split into 256-bit MAC key and 256-bit AES-CBC key |
 
-Với các thuật toán CBC-HMAC, CEK là một chuỗi khóa kết hợp theo quy định của JWA: nửa đầu dành cho MAC, nửa sau dành cho mã hóa AES-CBC. Không được lấy nguyên CEK làm một khóa AES duy nhất hoặc tự đảo thứ tự các phần.
+For CBC-HMAC algorithms, the CEK is a concatenated key string as specified by JWA: the first half is for MAC, and the second half is for AES-CBC encryption. Do not use the entire CEK as a single AES key or reverse the order of the halves.
 
-Ví dụ:
+For example:
 
-- `A256GCM` cần CEK 32 byte.
-- `A128CBC-HS256` cũng cần CEK tổng cộng 32 byte, nhưng cách phân chia thành khóa MAC và khóa AES khác hẳn.
-- Hai thuật toán có cùng tổng số byte CEK không có nghĩa là có thể dùng thay thế khóa cho nhau. Mỗi CEK phải được tạo và sử dụng đúng với thuật toán đã định.
+- `A256GCM` requires a 32-byte CEK.
+- `A128CBC-HS256` also requires a 32-byte total CEK, but the split into MAC key and AES key is completely different.
+- Two algorithms having the same total CEK byte count does not mean keys can be used interchangeably. Each CEK must be generated and used strictly for the designated algorithm.
 
-Các tên thuật toán chứa con số không luôn biểu thị cùng một thông số. Hãy dựa vào đặc tả JWA để xác định độ dài CEK, khóa phụ, IV và tag.
+Algorithm names containing numbers do not always indicate the same parameter. Rely on the JWA specification to determine CEK length, subkeys, IV, and tag.
 
-## 4. Các cách để bên nhận có được CEK
+## 4. Ways for the Recipient to Obtain the CEK
 
-### 4.1. Mã hóa CEK bằng khóa công khai của bên nhận
+### 4.1. Encrypting the CEK with the recipient's public key
 
-Với các thuật toán như `RSA-OAEP-256`:
+With algorithms such as `RSA-OAEP-256`:
 
-1. Bên phát hành tạo CEK ngẫu nhiên theo yêu cầu của `enc`.
-2. Bên phát hành dùng **khóa công khai** của bên nhận để mã hóa CEK.
-3. Kết quả được đặt trong `encrypted_key`.
-4. Bên nhận dùng **khóa riêng** tương ứng để khôi phục CEK.
-5. Bên nhận dùng CEK để xác thực và giải mã nội dung.
+1. The issuer generates a random CEK per the requirements of `enc`.
+2. The issuer uses the recipient's **public key** to encrypt the CEK.
+3. The result is placed in `encrypted_key`.
+4. The recipient uses the corresponding **private key** to recover the CEK.
+5. The recipient uses the CEK to authenticate and decrypt the content.
 
 ```mermaid
 flowchart LR
-    C[CEK ngẫu nhiên] --> E[Mã hóa CEK bằng public key]
+    C[Random CEK] --> E[Encrypt CEK with public key]
     E --> EK[encrypted_key]
-    EK --> D[Giải mã bằng private key]
-    D --> C2[CEK tại bên nhận]
-    C2 --> P[Giải mã nội dung JWE]
+    EK --> D[Decrypt with private key]
+    D --> C2[CEK at recipient]
+    C2 --> P[Decrypt JWE content]
 ```
 
-Ưu điểm là bên gửi chỉ cần khóa công khai, không cần giữ khóa riêng giải mã của bên nhận. Tuy nhiên, **bất kỳ ai có khóa công khai đều có thể tạo một JWE mã hóa gửi tới bên nhận**. Việc giải mã thành công vì thế không chứng minh rằng token do một issuer cụ thể phát hành. Nếu cần xác thực nguồn phát hành, phải kiểm tra chữ ký JWS hoặc cơ chế xác thực nguồn thích hợp.
+The advantage is that the sender only needs the public key and does not need to hold the recipient's private decryption key. However, **anyone with the public key can create an encrypted JWE addressed to the recipient**. Successful decryption therefore does not prove that the token was issued by a specific issuer. If origin authentication is required, a JWS signature or an appropriate origin authentication mechanism must be verified.
 
-### 4.2. Wrap CEK bằng một khóa đối xứng (KEK)
+### 4.2. Wrapping the CEK with a symmetric key (KEK)
 
-**KEK (Key Encryption Key)** là khóa dùng để bảo vệ một khóa khác. Trong JWE, các thuật toán như `A128KW`, `A192KW` và `A256KW` dùng AES Key Wrap để wrap CEK.
+A **KEK (Key Encryption Key)** is a key used to protect another key. In JWE, algorithms such as `A128KW`, `A192KW`, and `A256KW` use AES Key Wrap to wrap the CEK.
 
-Quy trình:
+Process:
 
-1. Hai bên đã có KEK được phân phối qua một kênh tin cậy.
-2. Bên phát hành tạo CEK ngẫu nhiên.
-3. Bên phát hành dùng KEK để wrap CEK thành encrypted key.
-4. Bên nhận dùng cùng KEK để unwrap và lấy lại CEK.
-5. CEK được dùng cho `enc`.
+1. Both parties already have a KEK distributed over a trusted channel.
+2. The issuer generates a random CEK.
+3. The issuer uses the KEK to wrap the CEK into the encrypted key.
+4. The recipient uses the same KEK to unwrap and recover the CEK.
+5. The CEK is used for `enc`.
 
 ```text
-CEK ngẫu nhiên
+Random CEK
      |
-     | AES Key Wrap với KEK
+     | AES Key Wrap with KEK
      v
 encrypted_key
      |
-     | AES Key Unwrap với cùng KEK
+     | AES Key Unwrap with same KEK
      v
-CEK được khôi phục
+Recovered CEK
 ```
 
-KEK và CEK có nhiệm vụ riêng:
+KEK and CEK have distinct roles:
 
-| Thuộc tính | CEK | KEK |
+| Property | CEK | KEK |
 | --- | --- | --- |
-| Vai trò | Mã hóa nội dung JWE | Bảo vệ CEK |
-| Được dùng bởi | `enc` | Thuật toán quản lý khóa `alg` |
-| Phạm vi sử dụng nên có | Thường giới hạn theo từng JWE khi dùng wrapping | Có thể bảo vệ nhiều CEK trong phạm vi được quản lý |
-| Khi bị lộ | Có thể giải mã nội dung dùng CEK đó | Có thể unwrap các CEK được bảo vệ bằng KEK đó |
-| Cần bảo vệ | Có, đặc biệt trong bộ nhớ và log | Có, thường cần lưu trong KMS/HSM hoặc kho bí mật được kiểm soát |
+| Role | Encrypts JWE content | Protects the CEK |
+| Used by | `enc` | Key management algorithm `alg` |
+| Recommended scope | Typically scoped per JWE when using wrapping | May protect multiple CEKs within a managed scope |
+| If compromised | Can decrypt content using that CEK | Can unwrap CEKs protected by that KEK |
+| Needs protection | Yes, especially in memory and logs | Yes, typically needs storage in KMS/HSM or controlled secret store |
 
-Không được nhầm **AES Key Wrap** với AES-GCM dùng để mã hóa nội dung. Key Wrap chỉ bảo vệ CEK; `enc` vẫn thực hiện việc mã hóa payload.
+Do not confuse **AES Key Wrap** with AES-GCM used for content encryption. Key Wrap only protects the CEK; `enc` still performs the payload encryption.
 
-### 4.3. Thỏa thuận khóa ECDH để suy ra CEK hoặc KEK
+### 4.3. ECDH key agreement to derive a CEK or KEK
 
-Với `ECDH-ES`, hai bên dùng Elliptic Curve Diffie-Hellman kết hợp KDF theo quy định để suy ra vật liệu khóa chung.
+With `ECDH-ES`, the two parties use Elliptic Curve Diffie-Hellman combined with a specified KDF to derive shared key material.
 
-Có hai dạng:
+There are two forms:
 
-- **`ECDH-ES` trực tiếp:** KDF tạo CEK dùng trực tiếp cho `enc`. Không có encrypted key riêng.
-- **`ECDH-ES+A256KW`** (hoặc biến thể AES Key Wrap khác): ECDH/KDF tạo KEK, sau đó KEK wrap một CEK ngẫu nhiên riêng. Khi đó encrypted key có dữ liệu.
+- **Direct `ECDH-ES`:** The KDF produces the CEK used directly for `enc`. There is no separate encrypted key.
+- **`ECDH-ES+A256KW`** (or other AES Key Wrap variants): ECDH/KDF produces a KEK, and then the KEK wraps a separate random CEK. In this case, the encrypted key is non-empty.
 
-Thông tin public key tạm thời của bên gửi có thể được biểu diễn bằng tham số `epk` trong JOSE Header. Khóa riêng ECDH không được đưa vào token.
+The sender's ephemeral public key information may be represented by the `epk` parameter in the JOSE Header. The ECDH private key is never placed in the token.
 
-Không được tự lấy kết quả ECDH thô làm khóa AES tùy ý. Quy trình phải dùng KDF và các thông tin ngữ cảnh theo JWA, bao gồm các tham số cần thiết như AlgorithmID và thông tin bên gửi/bên nhận khi được sử dụng.
+Do not arbitrarily use raw ECDH output as an AES key. The process must use the KDF and contextual information per JWA, including required parameters such as AlgorithmID and sender/recipient info when used.
 
-**Lưu ý về forward secrecy:** `ECDH-ES` trong JWE với khóa công khai dài hạn của bên nhận không tự động cung cấp forward secrecy. Nếu kẻ tấn công lưu các token cũ và sau đó lấy được khóa riêng dài hạn của bên nhận, họ có thể có khả năng suy ra khóa phiên của các token đã lưu. Không nên xem việc dùng ECDH-ES là bảo đảm rằng dữ liệu lịch sử không thể bị giải mã sau khi khóa bên nhận bị xâm phạm.
+**Note on forward secrecy:** `ECDH-ES` in JWE with a recipient's long-term public key does not automatically provide forward secrecy. If an attacker stores old tokens and later obtains the recipient's long-term private key, they may be able to derive the session keys for the stored tokens. Using ECDH-ES should not be treated as a guarantee that historical data cannot be decrypted after the recipient's key is compromised.
 
-### 4.4. Dùng trực tiếp khóa chia sẻ với `dir`
+### 4.4. Directly using a shared key with `dir`
 
-Với `alg = dir`, khóa đối xứng đã chia sẻ giữa hai bên được dùng trực tiếp làm CEK. Không có bước wrap CEK và thành phần `encrypted_key` rỗng.
+With `alg = dir`, the symmetric key already shared between both parties is used directly as the CEK. There is no CEK wrapping step, and the `encrypted_key` component is empty.
 
-Ví dụ, `dir` kết hợp `A256GCM` đòi hỏi khóa đối xứng 256 bit dùng làm CEK. Cả hai bên phải bảo vệ cùng khóa đó.
+For example, `dir` combined with `A256GCM` requires a 256-bit symmetric key used as the CEK. Both parties must protect that same key.
 
-Đây là một mô hình đơn giản nhưng có hệ quả vận hành quan trọng:
+This is a simple model, but it carries important operational consequences:
 
-- Bên nào giữ khóa đều có thể giải mã nội dung.
-- Nếu khóa bị lộ, mọi JWE còn có thể giải mã bằng khóa đó đều có nguy cơ.
-- Khi dùng AES-GCM, IV/nonce phải duy nhất với cùng một CEK. Nếu dùng một khóa `dir` lâu dài cho nhiều token, hệ thống phải kiểm soát tính duy nhất này trên toàn bộ các lần mã hóa bằng khóa đó.
-- Thay khóa có thể yêu cầu cập nhật đồng bộ các bên gửi và nhận.
+- Any party holding the key can decrypt the content.
+- If the key is exposed, every JWE still decryptable with that key is at risk.
+- When using AES-GCM, the IV/nonce must be unique for the same CEK. If a long-lived `dir` key is used for many tokens, the system must enforce this uniqueness across all encryptions using that key.
+- Key rotation may require synchronized updates across sending and receiving parties.
 
-`dir` phù hợp khi mô hình chia sẻ khóa được quản lý chặt chẽ và có cơ chế tạo, phân phối, thay thế khóa rõ ràng. Không nên chọn chỉ vì cấu hình có ít bước hơn.
+`dir` is suitable when the key-sharing model is tightly managed and has clear key generation, distribution, and replacement mechanisms. It should not be chosen merely because the configuration has fewer steps.
 
-### 4.5. Suy ra KEK từ mật khẩu
+### 4.5. Deriving a KEK from a password
 
-Các thuật toán thuộc họ `PBES2` dùng password-based key derivation để suy ra KEK, sau đó dùng KEK để wrap CEK. Trong JWE, header có các tham số như `p2s` (salt input) và `p2c` (số vòng lặp).
+Algorithms in the `PBES2` family use password-based key derivation to derive a KEK, then use the KEK to wrap the CEK. In JWE, the header contains parameters such as `p2s` (salt input) and `p2c` (iteration count).
 
-Mật khẩu con người thường có entropy thấp hơn khóa ngẫu nhiên. Vì vậy, nếu dùng phương thức này:
+Human passwords typically have lower entropy than random keys. Therefore, if using this method:
 
-- Mật khẩu phải có độ mạnh phù hợp và không được đặt trong token.
-- Cần kiểm tra chính sách KDF, salt và số vòng lặp theo yêu cầu thuật toán và năng lực hệ thống.
-- Tránh dùng một mật khẩu chung cho nhiều người nhận hoặc nhiều môi trường.
-- Cân nhắc nguy cơ dò mật khẩu ngoại tuyến nếu kẻ tấn công lấy được JWE.
+- The password must have adequate strength and must not be placed in the token.
+- Validate the KDF policy, salt, and iteration count according to algorithm requirements and system capacity.
+- Avoid reusing one shared password across many recipients or multiple environments.
+- Account for offline password-guessing risks if an attacker obtains the JWE.
 
-PBES2 không biến một mật khẩu yếu thành bí mật mạnh. Nếu hệ thống có thể dùng khóa ngẫu nhiên được quản lý qua KMS/HSM, đó thường là lựa chọn vận hành tốt hơn.
+PBES2 does not turn a weak password into a strong secret. If the system can use random keys managed via KMS/HSM, that is usually a better operational choice.
 
-## 5. Chọn mô hình bảo vệ CEK theo kiến trúc
+## 5. Choosing a CEK Protection Model by Architecture
 
-| Mô hình | Khi nào cân nhắc | Điểm cần quản lý |
+| Model | When to Consider | Points to Manage |
 | --- | --- | --- |
-| RSA-OAEP | Bên gửi mã hóa cho một bên nhận có cặp khóa public/private | Bảo vệ private key, định danh key version, thu hồi và thay khóa |
-| AES Key Wrap | Các bên đã có KEK đối xứng được phân phối an toàn | Phân phối KEK, giới hạn quyền unwrap, rotation |
-| ECDH-ES trực tiếp | Muốn suy ra CEK từ thỏa thuận khóa theo chuẩn | Quản lý khóa ECDH, curve, KDF và tham số header |
-| ECDH-ES + AES Key Wrap | Muốn suy ra KEK rồi bảo vệ CEK riêng | Cả quản lý khóa ECDH và vòng đời KEK |
-| dir | Mô hình hai bên chia sẻ khóa đối xứng và có kiểm soát chặt | Phạm vi chia sẻ, nonce uniqueness, rotation và số lượng bên giữ khóa |
-| PBES2 | Trường hợp tích hợp dựa trên mật khẩu có lý do rõ ràng | Độ mạnh mật khẩu, salt, chi phí KDF và chống dò ngoại tuyến |
+| RSA-OAEP | Sender encrypts for a recipient with a public/private key pair | Protecting private key, key version IDs, revocation and rotation |
+| AES Key Wrap | Parties already have a securely distributed symmetric KEK | KEK distribution, restricting unwrap permissions, rotation |
+| Direct ECDH-ES | Want to derive the CEK from standard key agreement | Managing ECDH keys, curves, KDF, and header parameters |
+| ECDH-ES + AES Key Wrap | Want to derive a KEK and then separately protect the CEK | Both ECDH key management and KEK lifecycle |
+| dir | Two-party shared symmetric key model with strict controls | Sharing scope, nonce uniqueness, rotation, and number of key holders |
+| PBES2 | Password-based integration cases with a clear justification | Password strength, salt, KDF cost, and offline brute-force resistance |
 
-Không có mô hình nào phù hợp cho mọi hệ thống. Hãy bắt đầu từ số lượng bên nhận, ranh giới tin cậy, cách phân phối khóa, yêu cầu thay khóa và mức độ thiệt hại nếu khóa bị lộ.
+No single model fits every system. Start from the number of recipients, trust boundaries, key distribution method, rotation requirements, and impact if a key is compromised.
 
-## 6. Một CEK cho nhiều người nhận
+## 6. One CEK for Multiple Recipients
 
-JWE JSON Serialization hỗ trợ biểu diễn một nội dung mã hóa cho nhiều recipient. Mô hình thường gặp là:
+JWE JSON Serialization supports representing a single encrypted payload for multiple recipients. A common pattern is:
 
-1. Bên phát hành tạo **một CEK** để mã hóa plaintext một lần.
-2. Với mỗi recipient, bên phát hành bảo vệ cùng CEK bằng khóa hoặc cơ chế quản lý khóa tương ứng.
-3. Mỗi recipient có phần thông tin quản lý khóa riêng, bao gồm encrypted key khi thuật toán cần nó.
-4. Mỗi bên nhận dùng khóa của mình để lấy cùng CEK và giải mã cùng ciphertext.
+1. The issuer generates **one CEK** to encrypt the plaintext once.
+2. For each recipient, the issuer protects that same CEK using the corresponding key or key management mechanism.
+3. Each recipient has its own key management entry, including an encrypted key when required by the algorithm.
+4. Each recipient uses its own key to recover the same CEK and decrypt the same ciphertext.
 
 ```mermaid
 flowchart TD
-    P[Plaintext] --> E[Mã hóa một lần bằng CEK]
+    P[Plaintext] --> E[Encrypt once using CEK]
     C[CEK] --> E
-    C --> R1[Bảo vệ CEK cho recipient A]
-    C --> R2[Bảo vệ CEK cho recipient B]
+    C --> R1[Protect CEK for recipient A]
+    C --> R2[Protect CEK for recipient B]
     R1 --> K1[Encrypted key A]
     R2 --> K2[Encrypted key B]
-    E --> CT[Ciphertext và tag dùng chung]
+    E --> CT[Shared ciphertext and tag]
     K1 --> J[JWE JSON Serialization]
     K2 --> J
     CT --> J
 ```
 
-Điều này có nghĩa mọi recipient được cấu hình thành công đều có thể đọc **cùng một nội dung**. Nếu các bên có quyền xem dữ liệu khác nhau, nên tạo JWE riêng cho từng nhóm quyền hoặc thiết kế payload phù hợp; không dùng một JWE nhiều recipient để giả lập phân quyền ở mức từng claim.
+This means every successfully configured recipient can read **the exact same content**. If different parties have different data access permissions, create separate JWEs for each permission group or design the payload accordingly; do not use a multi-recipient JWE to simulate per-claim authorization.
 
-Các phương thức direct như `dir` và `ECDH-ES` trực tiếp có giới hạn về số recipient: chúng tạo hoặc dùng CEK trực tiếp cho một bên nhận, nên không thể tùy tiện tái sử dụng cùng một ciphertext cho nhiều recipient có CEK khác nhau. Khi cần nhiều recipient, dùng mô hình key wrapping phù hợp hoặc tạo JWE riêng.
+Direct methods such as `dir` and direct `ECDH-ES` have recipient-count limitations: they create or use a CEK directly for one recipient, so the same ciphertext cannot be arbitrarily reused for multiple recipients with different CEKs. When multiple recipients are needed, use an appropriate key wrapping model or create separate JWEs.
 
-## 7. Quản lý CEK và KEK bằng KMS/HSM
+## 7. Managing CEK and KEK with KMS/HSM
 
-Trong hệ thống thực tế, không nên để khóa nhạy cảm nằm trong mã nguồn, tệp cấu hình công khai, biến môi trường không được kiểm soát hoặc kho log. Có thể dùng **KMS (Key Management Service)** hoặc **HSM (Hardware Security Module)** để bảo vệ các khóa dài hạn.
+In production systems, sensitive keys should not sit in source code, public configuration files, uncontrolled environment variables, or log stores. A **KMS (Key Management Service)** or **HSM (Hardware Security Module)** can be used to protect long-term keys.
 
-Các mô hình triển khai phổ biến:
+Common deployment models:
 
-- **KMS giữ KEK:** ứng dụng yêu cầu KMS wrap/unwrap CEK bằng KEK. Ứng dụng chỉ nhận CEK bản rõ trong khoảng thời gian cần thiết để gọi thư viện JOSE mã hóa nội dung.
-- **HSM giữ private key:** thao tác giải mã encrypted key bằng private key được thực hiện trong HSM, hạn chế việc xuất khóa riêng ra ngoài.
-- **KMS sinh data key:** một số KMS có API tạo khóa dữ liệu và trả về cả khóa bản rõ lẫn bản được KMS bảo vệ. Khóa bản rõ dùng làm CEK trong thời gian ngắn; bản được KMS bảo vệ phục vụ lưu trữ hoặc khôi phục theo cơ chế của nhà cung cấp.
+- **KMS holds the KEK:** the application asks the KMS to wrap/unwrap the CEK using the KEK. The application only holds the plaintext CEK for the duration needed to call the JOSE library to encrypt the content.
+- **HSM holds the private key:** decrypting the encrypted key with the private key takes place inside the HSM, limiting export of the private key outside.
+- **KMS generates a data key:** some KMS APIs generate a data key and return both the plaintext key and a KMS-protected version. The plaintext key serves as a short-lived CEK; the KMS-protected version supports storage or recovery per the provider's mechanism.
 
-Cần phân biệt **envelope encryption của một nhà cung cấp** với **định dạng JWE chuẩn**. Một blob khóa đã mã hóa do KMS trả về không mặc nhiên là thành phần `encrypted_key` hợp lệ của JWE. Muốn tạo JWE có khả năng tương tác, phải dùng thuật toán `alg` và cách biểu diễn được JOSE/JWA định nghĩa; không tự gán tên thuật toán riêng hoặc nhét dữ liệu tùy ý vào trường chuẩn.
+Distinguish **a cloud provider's envelope encryption** from the **standard JWE format**. An encrypted key blob returned by a KMS is not automatically a valid JWE `encrypted_key` component. To produce an interoperable JWE, you must use the `alg` algorithms and representations defined by JOSE/JWA; do not invent custom algorithm names or stuff arbitrary data into standard fields.
 
-### Nguyên tắc vận hành với KMS/HSM
+### Operational Principles with KMS/HSM
 
-1. **Quyền tối thiểu:** chỉ dịch vụ cần tạo hoặc giải mã JWE mới có quyền gọi thao tác tương ứng.
-2. **Tách môi trường:** khóa development, staging và production phải được phân tách.
-3. **Tách mục đích:** không dùng cùng một khóa cho ký JWS, quản lý CEK và mã hóa nội dung nếu thiết kế không cho phép rõ ràng.
-4. **Kiểm toán:** ghi nhận ai đã yêu cầu wrap/unwrap, thời điểm và key version; không ghi khóa bản rõ, CEK hoặc plaintext nhạy cảm.
-5. **Giới hạn truy cập:** giới hạn mạng, danh tính workload, quyền quản trị và quyền xuất khóa.
-6. **Khả năng khôi phục:** có quy trình backup hoặc phục hồi khóa phù hợp với loại khóa và chính sách; kiểm thử khôi phục trước khi có sự cố.
-7. **Giám sát:** cảnh báo số lượng thao tác giải mã bất thường, truy cập ngoài vùng, lỗi xác thực và việc sử dụng key version đã ngừng.
+1. **Least privilege:** only services that need to create or decrypt JWEs have permission to invoke the corresponding operations.
+2. **Environment separation:** development, staging, and production keys must be isolated.
+3. **Purpose separation:** do not use the same key for JWS signing, CEK management, and content encryption unless the design explicitly permits it.
+4. **Auditing:** record who requested wrap/unwrap, timestamp, and key version; never log plaintext keys, CEKs, or sensitive plaintext.
+5. **Access restriction:** restrict network access, workload identity, administrative privileges, and key export permissions.
+6. **Recoverability:** establish key backup or recovery procedures appropriate to the key type and policy; test recovery before an incident occurs.
+7. **Monitoring:** alert on unusual decryption volumes, out-of-region access, authentication failures, and usage of retired key versions.
 
-## 8. Thay khóa, thu hồi và xử lý khóa bị lộ
+## 8. Key Rotation, Revocation, and Compromise Response
 
-Khóa không có vòng đời quản lý rõ ràng sẽ trở thành điểm yếu dài hạn. Một chính sách nên xác định ít nhất các trạng thái: tạo mới, đang hoạt động, chỉ dùng giải mã, hết hạn/ngừng phát hành, bị thu hồi và bị xâm phạm.
+Keys without a clear lifecycle management plan become long-term weaknesses. A policy should define at least the following states: newly created, active, decrypt-only, expired/issuance-stopped, revoked, and compromised.
 
-### 8.1. Rotation có kế hoạch
+### 8.1. Planned Rotation
 
-Một quy trình thay khóa thường gồm:
+A key rotation process typically includes:
 
-1. Tạo key version mới và đưa khóa mới vào kho tin cậy của bên nhận.
-2. Cập nhật bên phát hành để dùng khóa mới cho JWE mới.
-3. Giữ khóa cũ ở chế độ **chỉ giải mã** trong thời gian token cũ còn hợp lệ hoặc còn cần xử lý.
-4. Theo dõi số lượng token còn dùng key version cũ.
-5. Khi hết thời gian chuyển tiếp và hết nhu cầu giải mã dữ liệu cũ, ngừng hoặc hủy khóa cũ theo chính sách lưu trữ.
+1. Create a new key version and register the new key in the recipient's trust store.
+2. Update the issuer to use the new key for new JWEs.
+3. Keep the old key in **decrypt-only** mode while old tokens remain valid or still require processing.
+4. Monitor the volume of tokens still using the old key version.
+5. Once the transition window ends and old data no longer needs decryption, disable or destroy the old key according to retention policy.
 
-`kid` có thể giúp chọn key version, nhưng `kid` chỉ là định danh. Bộ phân giải khóa phải ánh xạ nó vào một kho khóa tin cậy đã cấu hình; không lấy một giá trị `kid` không tin cậy làm lý do để tải khóa tùy ý từ URL hoặc hệ thống bên ngoài.
+`kid` can help select a key version, but `kid` is only an identifier. The key resolver must map it into a preconfigured trusted key store; never treat an untrusted `kid` value as grounds to fetch arbitrary keys from an external URL or system.
 
-### 8.2. Có thể thay KEK mà không mã hóa lại toàn bộ payload không?
+### 8.2. Can the KEK Be Rotated Without Re-Encrypting the Entire Payload?
 
-Trong mô hình key wrapping, CEK bảo vệ payload, còn KEK bảo vệ CEK. Vì vậy, về nguyên tắc có thể:
+In the key wrapping model, the CEK protects the payload while the KEK protects the CEK. Therefore, in principle it is possible to:
 
-1. Dùng KEK cũ unwrap CEK.
-2. Dùng KEK mới wrap lại cùng CEK.
-3. Cập nhật phần quản lý khóa của JWE.
+1. Use the old KEK to unwrap the CEK.
+2. Use the new KEK to re-wrap the same CEK.
+3. Update the key management part of the JWE.
 
-Cách này có thể tránh phải mã hóa lại payload lớn. Tuy nhiên, không được sửa chuỗi JWE bằng thao tác thay thế văn bản đơn giản. Protected header tham gia vào quá trình xác thực nội dung (AAD); nếu header hoặc thông tin khóa được bảo vệ thay đổi, tag phải được xử lý lại đúng theo chuẩn. Cần dùng thư viện JOSE có hỗ trợ quy trình chuyển đổi tương ứng và kiểm thử khả năng tương thích.
+This can avoid re-encrypting large payloads. However, you must not modify the JWE string using simple text replacement. The protected header participates in content authentication (AAD); if the header or protected key information changes, the tag must be recomputed per standard. Use a JOSE library that supports the corresponding rewrap workflow and test compatibility.
 
-Với JWE Compact, `kid` thường nằm trong protected header; thay nó làm thay đổi AAD và không thể chỉ thay encrypted key rồi giữ nguyên tag. Với JSON Serialization, vị trí header và từng recipient cũng phải tuân theo quy tắc bảo vệ của JOSE. Nếu không có công cụ và quy trình rewrap an toàn, phương án dễ kiểm soát hơn là phát hành JWE mới.
+In JWE Compact, `kid` typically sits in the protected header; changing it alters the AAD, so you cannot simply swap the encrypted key and keep the same tag. In JSON Serialization, header placement and per-recipient entries must also follow JOSE protection rules. Without safe rewrap tooling and procedures, the more controllable option is to issue a new JWE.
 
-### 8.3. Khi khóa bị xâm phạm
+### 8.3. When a Key Is Compromised
 
-Nếu nghi ngờ khóa giải mã hoặc KEK bị lộ:
+If a decryption key or KEK is suspected of being exposed:
 
-- Ngừng dùng khóa đó để mã hóa JWE mới.
-- Đánh giá những token và dữ liệu nào đã được bảo vệ bằng khóa bị ảnh hưởng.
-- Thu hồi hoặc vô hiệu hóa key version theo khả năng của hệ thống.
-- Thay khóa, cập nhật bên gửi/nhận và giới hạn việc chấp nhận token cũ.
-- Nếu bearer token có thể đã bị lấy cắp, thu hồi phiên/token hoặc áp dụng biện pháp chống phát lại phù hợp; chỉ thay khóa mã hóa không nhất thiết vô hiệu hóa token đã được phát hành.
-- Kiểm tra log truy cập KMS/HSM, thời điểm sử dụng khóa và các bản ghi có thể đã lộ CEK hoặc plaintext.
-- Đánh giá việc phải mã hóa lại dữ liệu lưu trữ và thông báo cho các bên chịu ảnh hưởng theo quy trình tổ chức.
+- Stop using that key to encrypt new JWEs.
+- Assess which tokens and data were protected by the affected key.
+- Revoke or disable the key version as supported by the system.
+- Rotate keys, update senders/recipients, and restrict acceptance of old tokens.
+- If bearer tokens may have been stolen, revoke sessions/tokens or apply appropriate anti-replay measures; rotating the encryption key alone does not necessarily invalidate already-issued tokens.
+- Inspect KMS/HSM access logs, key usage timestamps, and records where CEK or plaintext might have been exposed.
+- Evaluate whether stored data must be re-encrypted and notify affected parties per organizational procedure.
 
-**Thu hồi khóa và thu hồi token là hai việc khác nhau.** Một token đã được giải mã hoặc một access token còn được API chấp nhận có thể tiếp tục có hiệu lực dù hệ thống đã thay khóa dùng để tạo JWE mới.
+**Key revocation and token revocation are two different things.** An already-decrypted token or an access token still accepted by an API can remain valid even after the system rotates the key used to create new JWEs.
 
-## 9. Các lỗi bảo vệ khóa thường gặp
+## 9. Common Key Protection Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Tạo CEK bằng nguồn ngẫu nhiên không an toàn | Kẻ tấn công có thể đoán hoặc tái tạo khóa | Dùng CSPRNG hoặc thư viện JOSE/KMS được tin cậy |
-| Dùng CEK sai độ dài với `enc` | Lỗi giải mã hoặc cấu hình không hợp lệ | Để thư viện kiểm tra độ dài theo JWA |
-| Dùng KEK trực tiếp để mã hóa payload dù cấu hình yêu cầu CEK riêng | Nhầm vai trò khóa, không tuân thủ thuật toán | Phân biệt rõ CEK và KEK |
-| Tái sử dụng IV với cùng CEK AES-GCM | Có thể làm lộ thông tin và phá vỡ xác thực | Bảo đảm IV duy nhất theo yêu cầu của AES-GCM |
-| Dùng một khóa cho nhiều mục đích mật mã | Tăng nguy cơ cross-protocol và ảnh hưởng khi lộ khóa | Tách khóa theo mục đích, thuật toán và môi trường |
-| Lưu CEK/KEK bản rõ trong log hoặc telemetry | Người đọc log có thể giải mã token | Redact dữ liệu nhạy cảm, giới hạn log và quyền truy cập |
-| Phân phối KEK cho quá nhiều dịch vụ | Mở rộng phạm vi có thể unwrap CEK | Quyền tối thiểu và phân vùng khóa theo dịch vụ |
-| Không giữ key version cũ trong thời gian chuyển tiếp | Token cũ không giải mã được | Kế hoạch rotation và thời hạn tương thích |
-| Giữ khóa cũ vô thời hạn | Khóa bị lộ có thể tiếp tục giải mã dữ liệu lịch sử | Chính sách lưu trữ, thu hồi và hủy khóa |
-| Tin rằng JWE đã xác thực issuer | Có thể chấp nhận token từ nguồn không mong muốn | Xác minh JWS hoặc cơ chế xác thực nguồn phù hợp |
-| Tin rằng ECDH-ES mặc nhiên có forward secrecy | Đánh giá thấp rủi ro lộ khóa dài hạn | Đánh giá mô hình khóa và thời gian lưu token thực tế |
+| Generating CEK from an insecure random source | Attacker may guess or reconstruct the key | Use a CSPRNG or trusted JOSE/KMS library |
+| Using a CEK of the wrong length for `enc` | Decryption errors or invalid configuration | Let the library enforce length per JWA |
+| Using KEK directly to encrypt payload when design requires a separate CEK | Confused key roles, non-compliant algorithm usage | Clearly distinguish CEK and KEK |
+| Reusing an IV with the same AES-GCM CEK | Can leak information and break authentication | Guarantee IV uniqueness per AES-GCM requirements |
+| Using one key for multiple cryptographic purposes | Increases cross-protocol risk and compromise blast radius | Separate keys by purpose, algorithm, and environment |
+| Logging plaintext CEK/KEK or sending to telemetry | Log readers can decrypt tokens | Redact sensitive data, restrict logs and access |
+| Distributing KEK to too many services | Broadens the scope capable of unwrapping CEKs | Least privilege and per-service key partitioning |
+| Not keeping old key versions during transition | Old tokens fail to decrypt | Rotation plan and compatibility window |
+| Keeping old keys indefinitely | Compromised keys can still decrypt historical data | Key retention, revocation, and destruction policies |
+| Believing JWE has authenticated the issuer | May accept tokens from unwanted sources | Verify JWS or appropriate origin authentication mechanism |
+| Believing ECDH-ES inherently provides forward secrecy | Underestimates long-term key compromise risk | Evaluate key model and actual token retention periods |
 
-## 10. Ví dụ quy trình phát hành và nhận JWE
+## 10. Example Flow for Issuing and Receiving JWE
 
-Đoạn mã giả sau mô tả cách sử dụng một thư viện JOSE. Tên hàm chỉ có tính minh họa, không phải API của một ngôn ngữ hoặc nhà cung cấp cụ thể.
+The following pseudocode illustrates how to use a JOSE library. Function names are illustrative only, not the API of a specific language or provider.
 
 ```text
-// BÊN PHÁT HÀNH
+// ISSUER
 claims = {
     "iss": "https://issuer.example",
     "sub": "user-42",
@@ -305,8 +305,8 @@ claims = {
     "exp": unixNow() + 300
 }
 
-// Thư viện tạo CEK theo yêu cầu của A256GCM,
-// dùng public key của bên nhận để bảo vệ CEK.
+// Library generates CEK per A256GCM requirements,
+// uses recipient's public key to protect the CEK.
 jwe = JOSE.encrypt(
     plaintext = serialize(claims),
     recipientPublicKey = billingEncryptionPublicKey,
@@ -315,8 +315,8 @@ jwe = JOSE.encrypt(
     kid = "billing-key-v4"
 )
 
-// BÊN NHẬN
-// Chọn private key từ kho khóa tin cậy theo chính sách đã cấu hình.
+// RECIPIENT
+// Select private key from trusted keystore per configured policy.
 plaintext = JOSE.decryptAndAuthenticate(
     jwe = jwe,
     recipientPrivateKey = billingEncryptionPrivateKey,
@@ -324,34 +324,34 @@ plaintext = JOSE.decryptAndAuthenticate(
     allowedEncs = ["A256GCM"]
 )
 
-// Chỉ sử dụng plaintext khi xác thực JWE thành công.
+// Use plaintext only after JWE authentication succeeds.
 claims = parse(plaintext)
 validateIssuerAudienceExpiryAndAuthorization(claims)
 ```
 
-Trong ví dụ này, thư viện tạo CEK, bảo vệ CEK bằng RSA-OAEP-256, mã hóa nội dung bằng AES-256-GCM và kiểm tra tag khi giải mã. Ứng dụng không cần tự xây dựng các phép toán khóa.
+In this example, the library generates the CEK, protects the CEK with RSA-OAEP-256, encrypts the content with AES-256-GCM, and verifies the tag upon decryption. The application does not need to build key operations manually.
 
-Nếu cần xác thực issuer, ví dụ trên vẫn phải bổ sung bước kiểm tra chữ ký JWS hoặc cơ chế tương đương. JWE bảo vệ bí mật và toàn vẹn nội dung; nó không tự chứng minh ai đã phát hành claim.
+If issuer authentication is required, the example above must still add a JWS signature verification step or equivalent mechanism. JWE protects content confidentiality and integrity; it does not by itself prove who issued the claims.
 
-## 11. Checklist thiết kế vòng đời khóa
+## 11. Key Lifecycle Design Checklist
 
-- [ ] Đã xác định thuật toán `enc` và độ dài CEK chính xác.
-- [ ] CEK được tạo bằng CSPRNG hoặc suy ra bằng cơ chế chuẩn được cấu hình đúng.
-- [ ] Đã xác định rõ `alg` bảo vệ CEK bằng public key, KEK, ECDH, khóa trực tiếp hay KDF từ mật khẩu.
-- [ ] CEK và KEK được tách vai trò, tách mục đích và giới hạn phạm vi sử dụng.
-- [ ] Khóa dài hạn được lưu trong KMS/HSM hoặc kho bí mật có kiểm soát phù hợp.
-- [ ] Không ghi CEK, KEK, private key hoặc plaintext nhạy cảm vào log.
-- [ ] IV/nonce được tạo và quản lý đúng theo thuật toán; đặc biệt không tái sử dụng IV AES-GCM với cùng CEK.
-- [ ] Bên nhận chỉ dùng khóa và thuật toán nằm trong danh sách tin cậy đã cấu hình.
-- [ ] `kid` được ánh xạ vào kho khóa tin cậy, không được xem là bằng chứng xác thực khóa.
-- [ ] Có quy trình rotation, thời gian tương thích với token cũ, thu hồi và xử lý sự cố.
-- [ ] Đã đánh giá ảnh hưởng khi CEK, KEK hoặc khóa riêng dài hạn bị lộ.
-- [ ] Nếu dùng nhiều recipient, đã hiểu mọi recipient thành công đều có thể đọc cùng payload.
-- [ ] Đã xác minh nguồn phát hành riêng nếu nghiệp vụ yêu cầu chữ ký hoặc xác thực issuer.
+- [ ] Determined the `enc` algorithm and exact CEK length.
+- [ ] CEK is generated with a CSPRNG or derived via a properly configured standard mechanism.
+- [ ] Clearly identified whether `alg` protects the CEK via public key, KEK, ECDH, direct key, or password-based KDF.
+- [ ] CEK and KEK roles, purposes, and usage scopes are separated and restricted.
+- [ ] Long-term keys are stored in a KMS/HSM or properly controlled secret store.
+- [ ] CEK, KEK, private keys, or sensitive plaintext are never written to logs.
+- [ ] IV/nonce is generated and managed properly per algorithm; specifically never reuse an AES-GCM IV with the same CEK.
+- [ ] Recipient only uses keys and algorithms in the configured trusted allowlist.
+- [ ] `kid` is mapped to a trusted key store and never treated as proof of key authenticity.
+- [ ] Rotation procedure, compatibility window for old tokens, revocation, and incident response are established.
+- [ ] Evaluated the impact if a CEK, KEK, or long-term private key is compromised.
+- [ ] If using multiple recipients, understood that every successful recipient can read the same payload.
+- [ ] Separately verified the issuing source if business requirements mandate signatures or issuer authentication.
 
-**Kết luận:** CEK là khóa trực tiếp bảo vệ nội dung JWE; `alg` quyết định bên nhận lấy được CEK bằng cách nào. Một thiết kế an toàn phải kiểm soát cả cách tạo CEK, cách bảo vệ nó, phạm vi bên nhận, vòng đời khóa dài hạn và xử lý khi khóa bị lộ. Mật mã đúng thuật toán chỉ là một phần; quyền truy cập, rotation, lưu trữ và xác thực nguồn cũng quyết định mức an toàn thực tế.
+**Conclusion:** The CEK is the key directly protecting JWE content; `alg` dictates how the recipient obtains the CEK. A secure design must control how the CEK is generated, how it is protected, recipient scope, long-term key lifecycle, and key compromise response. Using the right cryptographic algorithm is only one part; access control, rotation, storage, and origin authentication also determine actual security.
 
-### Tài liệu tiêu chuẩn
+### Standard References
 
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)

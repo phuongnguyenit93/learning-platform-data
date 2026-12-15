@@ -1,516 +1,516 @@
-# Traceability từ rủi ro đến kiểm thử
+# Traceability from Risk to Testing
 
-## 1. Traceability giúp trả lời điều gì?
+## 1. What Does Traceability Help Answer?
 
-Trong một dự án, nhóm bảo mật có thể lập danh sách rủi ro, nhóm phân tích viết yêu cầu, nhóm phát triển chọn cơ chế bảo vệ và nhóm kiểm thử chạy nhiều ca kiểm thử. Dù từng phần đều tồn tại, vẫn có thể không ai trả lời được:
+In a project, the security team might compile a risk list, analysts write requirements, developers choose protective mechanisms, and testers run many test cases. Even though every piece exists, no one may be able to answer:
 
-- Rủi ro này đang được giảm bằng yêu cầu nào?
-- Cơ chế đã triển khai có thực sự phục vụ yêu cầu đó không?
-- Ca kiểm thử nào chứng minh hành vi bảo vệ cần có?
-- Kết quả kiểm thử thuộc phiên bản, cấu hình và môi trường nào?
-- Khi một yêu cầu thay đổi, cần sửa thiết kế và chạy lại những kiểm thử nào?
+- Which requirement mitigates this risk?
+- Does the implemented mechanism actually serve that requirement?
+- Which test case proves the required protective behavior?
+- Which build version, configuration, and environment do the test results belong to?
+- When a requirement changes, which designs need editing and which tests must rerun?
 
-**Traceability**, hay **khả năng truy vết**, là khả năng theo dõi các mối liên hệ có ý nghĩa giữa những đối tượng này trong suốt vòng đời phát triển. Với yêu cầu bảo mật, một chuỗi thường dùng là:
+**Traceability** is the ability to track meaningful relationships among these artifacts throughout the development lifecycle. For security requirements, a common chain is:
 
-**Tài sản và ngữ cảnh → rủi ro → yêu cầu bảo mật → thiết kế và biện pháp kiểm soát → ca kiểm thử → lần chạy → bằng chứng → quyết định về rủi ro còn lại.**
+**Assets and context → risks → security requirements → design and controls → test cases → test runs → evidence → residual risk decisions.**
 
-Truy vết có hai chiều:
+Traceability is bidirectional:
 
-| Chiều truy vết | Câu hỏi chính | Giá trị sử dụng |
+| Traceability direction | Primary question | Practical value |
 | --- | --- | --- |
-| Từ rủi ro đi tới kiểm thử | Mỗi rủi ro đã có yêu cầu, thiết kế và bằng chứng phù hợp chưa? | Phát hiện phần bị bỏ sót |
-| Từ kiểm thử quay về rủi ro | Vì sao kiểm thử này tồn tại, và nó bảo vệ điều gì? | Phát hiện kiểm thử không rõ mục đích hoặc bị hiểu quá mức |
-| Theo thay đổi | Những đối tượng nào bị ảnh hưởng khi một mắt xích thay đổi? | Lập phạm vi sửa đổi và kiểm thử lại |
-| Theo phiên bản | Bằng chứng nào còn áp dụng cho bản phát hành đang xét? | Tránh dùng kết quả cũ cho một hệ thống đã thay đổi |
+| Forward from risk to tests | Does every risk have suitable requirements, design, and evidence? | Uncovers missed gaps |
+| Backward from tests to risk | Why does this test exist, and what does it protect? | Uncovers tests with unclear purpose or overstated claims |
+| By change | Which artifacts are affected when one link changes? | Scopes rework and retesting |
+| By version | Which evidence still applies to the target release? | Prevents reusing stale results for a changed system |
 
-Một đường liên kết tồn tại không đồng nghĩa yêu cầu đã được đáp ứng. Ca kiểm thử có thể chưa chạy, đã thất bại, chỉ bao phủ một nhánh hoặc dựa vào dữ liệu không phù hợp. Truy vết phải giữ cả **ý nghĩa liên kết**, **trạng thái thực hiện** và **phạm vi bằng chứng**.
+An existing link does not equate to a requirement being met. A test case might not have run yet, may have failed, may cover only one branch, or may rely on unsuitable data. Traceability must preserve **link semantics**, **execution status**, and **evidence scope**.
 
-Sau bài này, người học cần có thể tạo một chuỗi truy vết cho rủi ro cụ thể, viết tiêu chí chấp nhận có thể kiểm chứng, đọc ma trận truy vết và phân tích tác động khi thiết kế thay đổi.
+After this lesson, learners should be able to construct a traceability chain for a concrete risk, write verifiable acceptance criteria, read a traceability matrix, and perform impact analysis when design changes.
 
-## 2. Bối cảnh: dịch vụ quản lý đơn hàng nhiều tenant
+## 2. Context: Multi-Tenant Order Management Service
 
-Giả sử một dịch vụ phục vụ nhiều doanh nghiệp. Mỗi doanh nghiệp là một **tenant**, có dữ liệu, người dùng và phạm vi quyền riêng.
+Suppose a service serves multiple companies. Each company is a **tenant**, with its own data, users, and permission scope.
 
-Dịch vụ cho phép:
+The service supports:
 
-- Đăng nhập và quản lý phiên.
-- Xem, xuất dữ liệu đơn hàng.
-- Phê duyệt đơn hàng theo vai trò.
-- Cấp và thu hồi quyền trong từng tenant.
-- Ghi nhận sự kiện kiểm toán.
-- Sao lưu và phục hồi dữ liệu khi xảy ra sự cố.
+- Login and session management.
+- Viewing and exporting order data.
+- Role-based order approval.
+- Granting and revoking permissions within each tenant.
+- Recording audit events.
+- Backing up and restoring data after incidents.
 
-Tài sản cần bảo vệ gồm nội dung đơn hàng, dữ liệu khách hàng trong đơn, quyền phê duyệt, thông tin xác thực và lịch sử thao tác.
+Assets to protect include order contents, customer data in orders, approval permissions, credentials, and action history.
 
-Một mô hình đe dọa tối thiểu cần nêu tác nhân, điểm vào, tài sản, ranh giới tin cậy và các giả định. Trong ví dụ này:
+A minimal threat model must state actors, entry points, assets, trust boundaries, and assumptions. In this example:
 
-- Người dùng đã đăng nhập vẫn có thể gửi yêu cầu trái phép.
-- Mã đơn hàng và mã tenant trong yêu cầu là dữ liệu đầu vào cần kiểm tra.
-- API có thể được gọi trực tiếp, không qua giao diện.
-- Dịch vụ phụ thuộc và công việc chạy nền có thể gặp lỗi.
-- Phiên và cache quyền có thể giữ trạng thái cũ.
-- Sao lưu có thể chứa trạng thái dữ liệu và quyền trước thời điểm sự cố.
+- Logged-in users can still send unauthorized requests.
+- Order IDs and tenant IDs in requests are input data requiring verification.
+- APIs can be called directly, bypassing the UI.
+- Dependent services and background jobs can fail.
+- Sessions and permission caches can hold stale state.
+- Backups can contain data and permission state from before the incident time.
 
-### 2.1. Danh sách rủi ro minh họa
+### 2.1. Illustrative Risk List
 
-| Mã | Tình huống có thể xảy ra | Tài sản và hậu quả |
+| ID | Possible scenario | Assets and consequences |
 | --- | --- | --- |
-| RISK-01 | Thành viên tenant A thay mã đơn hàng hoặc mã công việc xuất dữ liệu để truy cập đối tượng của tenant B | Lộ dữ liệu đơn hàng và khách hàng giữa các tenant |
-| RISK-02 | Kẻ tấn công có mật khẩu của tài khoản phê duyệt và dùng nó để đăng nhập | Phê duyệt trái phép dưới danh tính hợp lệ |
-| RISK-03 | Thành viên bị thu hồi quyền tiếp tục sử dụng phiên hoặc bản quyền trong cache | Thực hiện thao tác sau khi không còn được phép |
-| RISK-04 | Thay đổi quyền hoặc phê duyệt không để lại dấu vết cần thiết | Không đủ dữ liệu để truy tìm chủ thể và diễn biến sự cố |
-| RISK-05 | Token hoặc nội dung đơn hàng bị ghi vào hệ thống log | Người có quyền đọc log tiếp cận dữ liệu ngoài phạm vi cần thiết |
-| RISK-06 | Phục hồi chậm, mất dữ liệu vượt mức chấp nhận hoặc khôi phục lại quyền đã thu hồi | Gián đoạn nghiệp vụ, mất tính toàn vẹn hoặc mở lại quyền không hợp lệ |
+| RISK-01 | Tenant A member alters order ID or export job ID to access tenant B’s objects | Cross-tenant exposure of order and customer data |
+| RISK-02 | Attacker obtains an approver account’s password and uses it to log in | Unauthorized approval under a legitimate identity |
+| RISK-03 | Member with revoked permission continues using an old session or cached permissions | Performing actions after no longer permitted |
+| RISK-04 | Permission changes or approvals leave insufficient trails | Inadequate data to trace actor and incident sequence |
+| RISK-05 | Tokens or order contents are written into the logging system | Log readers access data beyond needed scope |
+| RISK-06 | Slow recovery, data loss beyond acceptable limits, or restoring revoked permissions | Business disruption, integrity loss, or reopening invalid permissions |
 
-Bảng này chỉ tạo bối cảnh học tập. Trong dự án, mỗi rủi ro còn cần chủ sở hữu, cách đánh giá khả năng xảy ra và tác động, mức ưu tiên, giả định cùng quyết định xử lý.
+This table only sets the learning context. In a real project, each risk also needs an owner, likelihood and impact assessments, priority level, assumptions, and a treatment decision.
 
-Không được đồng nhất ba khái niệm:
+Three concepts must not be conflated:
 
-- **Đe dọa:** tác nhân hoặc tình huống có khả năng gây hại.
-- **Điểm yếu:** điều kiện khiến hành vi gây hại có thể thành công, chẳng hạn thiếu kiểm tra quyền tại API tải tệp xuất.
-- **Rủi ro:** khả năng xảy ra hậu quả và mức tác động trong ngữ cảnh cụ thể.
+- **Threat:** an actor or situation capable of causing harm.
+- **Weakness:** a condition enabling harmful behavior to succeed, such as missing permission checks at the export download API.
+- **Risk:** likelihood of the consequence occurring and impact magnitude in a concrete context.
 
-Một rủi ro có thể xuất hiện trước khi đã chứng minh có điểm yếu trong mã nguồn. Ngược lại, một lỗi đã xác nhận có thể làm thay đổi đánh giá rủi ro và ưu tiên khắc phục.
+A risk can exist before a weakness is proven in source code. Conversely, a confirmed defect can shift risk assessment and remediation priority.
 
-### 2.2. Từ rủi ro đến quyết định xử lý
+### 2.2. From Risk to Treatment Decision
 
-Không phải rủi ro nào cũng chuyển thẳng thành một chức năng mới. Có thể chọn:
+Not every risk turns straight into a new feature. One may choose:
 
-- **Giảm rủi ro:** bổ sung hoặc cải thiện biện pháp bảo vệ.
-- **Tránh rủi ro:** loại bỏ chức năng hoặc luồng nghiệp vụ tạo ra rủi ro.
-- **Chia sẻ hoặc chuyển một phần trách nhiệm:** sử dụng nhà cung cấp hay thỏa thuận phù hợp; vẫn phải làm rõ nghĩa vụ còn lại.
-- **Chấp nhận rủi ro:** chủ sở hữu có thẩm quyền chấp nhận trong phạm vi và thời hạn xác định.
+- **Mitigate:** add or strengthen protective measures.
+- **Avoid:** remove the feature or business flow creating the risk.
+- **Share or partially transfer responsibility:** use a provider or suitable agreement; remaining obligations must still be clarified.
+- **Accept:** an authorized owner accepts within defined scope and duration.
 
-Ví dụ, tạm loại bỏ chức năng xuất dữ liệu có thể loại bỏ một đường khai thác của RISK-01, nhưng chưa giải quyết đường đọc chi tiết đơn hàng. Thuê nhà cung cấp danh tính cũng không tự giải quyết quyền truy cập đơn hàng.
+For example, temporarily removing data export removes one exploitation path for RISK-01, yet does not solve the order detail read path. Outsourcing to an identity provider also does not by itself resolve order access permissions.
 
-Vì vậy, hồ sơ truy vết phải liên kết tới **quyết định xử lý** trước khi kết luận một rủi ro đã được xử lý. Rủi ro được chấp nhận không được ghi thành yêu cầu đã triển khai hoặc kiểm thử đã đạt.
+Therefore, traceability records must link to a **treatment decision** before concluding a risk has been addressed. Accepted risks must not be recorded as implemented requirements or passing tests.
 
-## 3. Những mắt xích cần định danh
+## 3. Links Requiring Identifiers
 
-Có thể dùng mã ổn định để nhận diện các đối tượng:
+Stable identifiers can be used to track artifacts:
 
-| Đối tượng | Mã ví dụ | Nội dung phải giữ được |
+| Artifact | Example ID | Information that must be preserved |
 | --- | --- | --- |
-| Tài sản | ASSET-ORDER | Dữ liệu nào, ai sở hữu, giá trị cần bảo vệ |
-| Kịch bản đe dọa | THREAT-01 | Ai làm gì qua điểm vào nào, vượt ranh giới nào |
-| Rủi ro | RISK-01 | Hậu quả, đánh giá, chủ sở hữu và cách xử lý |
-| Yêu cầu | SEC-REQ-01 | Nghĩa vụ có phạm vi, điều kiện và tiêu chí chấp nhận |
-| Quyết định thiết kế | ARCH-DEC-01 | Cơ chế được chọn, lý do và giới hạn |
-| Thành phần kiểm soát | CTRL-AUTHZ | Nơi thực thi biện pháp bảo vệ |
-| Ca kiểm thử | TEST-01 | Tiền điều kiện, dữ liệu, thao tác và kết quả mong đợi |
-| Lần chạy | RUN-01 | Phiên bản, môi trường, thời điểm và kết quả thực tế |
-| Bằng chứng | EVID-01 | Tệp hoặc bản ghi chứng minh điều đã quan sát |
-| Quyết định rủi ro còn lại | RISK-DEC-01 | Phần còn lại, căn cứ và người chấp nhận |
+| Asset | ASSET-ORDER | Which data, who owns it, value to protect |
+| Threat scenario | THREAT-01 | Who does what via which entry point, crossing which boundary |
+| Risk | RISK-01 | Consequence, assessment, owner, and treatment |
+| Requirement | SEC-REQ-01 | Obligation with scope, conditions, and acceptance criteria |
+| Design decision | ARCH-DEC-01 | Chosen mechanism, rationale, and limitations |
+| Control component | CTRL-AUTHZ | Where the protective measure is enforced |
+| Test case | TEST-01 | Preconditions, data, actions, and expected outcomes |
+| Test run | RUN-01 | Version, environment, timestamp, and actual outcome |
+| Evidence | EVID-01 | File or record proving what was observed |
+| Residual risk decision | RISK-DEC-01 | Remaining portion, rationale, and approver |
 
-Mã giúp liên kết bền vững khi tên hoặc mô tả thay đổi. Không cần nhét mọi thông tin vào tên mã; nội dung và phiên bản mới là nơi diễn giải đầy đủ.
+Identifiers keep links stable when names or descriptions change. Do not pack all information into ID names; full interpretation belongs in content and revisions.
 
-### 3.1. Ghi rõ ý nghĩa của quan hệ
+### 3.1. Explicitly State Relationship Semantics
 
-Một danh sách “có liên quan” thường quá mơ hồ. Nên ghi rõ quan hệ:
+A generic “related to” list is usually too vague. State the relationship explicitly:
 
-| Quan hệ | Ý nghĩa |
+| Relationship | Meaning |
 | --- | --- |
-| Rủi ro **được giảm bởi** yêu cầu | Yêu cầu đóng góp vào việc giảm khả năng xảy ra hoặc tác động |
-| Yêu cầu **được hiện thực bởi** thiết kế và kiểm soát | Cơ chế được giao trách nhiệm thực hiện nghĩa vụ |
-| Yêu cầu **được kiểm chứng bởi** ca kiểm thử hoặc phương pháp khác | Phương pháp thu thập bằng chứng cho một hoặc nhiều tiêu chí |
-| Lần chạy **thực thi** ca kiểm thử | Tách định nghĩa phép thử khỏi kết quả ở một thời điểm |
-| Bằng chứng **hỗ trợ** kết luận của lần chạy | Giữ được dữ liệu để xem lại kết quả |
-| Quyết định **chấp nhận** rủi ro còn lại | Ghi nhận quyết định quản lý, không thay thế kết quả kiểm thử |
+| Risk **is mitigated by** requirement | Requirement contributes to reducing likelihood or impact |
+| Requirement **is implemented by** design and controls | Mechanism assigned responsibility to fulfill the obligation |
+| Requirement **is verified by** test case or other method | Method to collect evidence for one or more criteria |
+| Test run **executes** test case | Separates test definition from results at a point in time |
+| Evidence **supports** run conclusion | Retains data to review outcomes |
+| Decision **accepts** residual risk | Records governance decision; does not replace test results |
 
-Một yêu cầu có thể giảm nhiều rủi ro. Một rủi ro có thể cần nhiều yêu cầu. Một ca kiểm thử có thể kiểm chứng nhiều tiêu chí nếu kết quả cho từng tiêu chí vẫn phân biệt được. Đây là mạng quan hệ nhiều–nhiều, không phải một danh sách ghép một rủi ro với một bài kiểm thử duy nhất.
+One requirement can mitigate multiple risks. One risk may require multiple requirements. One test case can verify multiple criteria provided outcomes per criterion remain distinguishable. This is a many-to-many network, not a list pairing one risk to a single test.
 
-## 4. Chuyển một rủi ro thành yêu cầu có thể kiểm chứng
+## 4. Translating a Risk into Verifiable Requirements
 
-Xét RISK-01: thành viên tenant A đọc hoặc xuất được dữ liệu đơn hàng của tenant B.
+Consider RISK-01: a tenant A member reads or exports tenant B’s order data.
 
-Phát biểu “hệ thống phải bảo đảm cách ly tenant” diễn đạt mục tiêu nhưng chưa đủ để thiết kế và nghiệm thu. Cần tách thành các nghĩa vụ có ranh giới rõ ràng.
+Saying “the system must ensure tenant isolation” expresses an objective yet falls short for design and sign-off. It must be split into obligations with clear boundaries.
 
-### 4.1. Yêu cầu cho thao tác đọc đơn hàng
+### 4.1. Requirement for Reading Orders
 
-**SEC-REQ-01 — Kiểm tra quyền đọc trên tài nguyên đích**
+**SEC-REQ-01 — Check Read Permission on Target Resource**
 
-> Với mọi yêu cầu đọc chi tiết đơn hàng qua API, dịch vụ phải xác định danh tính hợp lệ và kiểm tra quyền đọc của danh tính đó đối với đơn hàng đích trong tenant của đơn hàng. Nếu không có quyền hoặc không xác định được quyền, dịch vụ phải từ chối và không trả về nội dung đơn hàng.
+> For every request to read order details via the API, the service must establish a valid identity and verify that identity’s read permission for the target order within the order’s tenant. If permission is absent or cannot be determined, the service must deny the request and must not return order contents.
 
-Tiêu chí chấp nhận:
+Acceptance criteria:
 
-1. Người có quyền trong tenant của đơn hàng đọc được dữ liệu thuộc phạm vi được cấp.
-2. Người dùng tenant A không đọc được đơn hàng tenant B, kể cả khi biết chính xác mã đơn hàng.
-3. Sửa mã tenant trong đường dẫn, tham số hoặc nội dung yêu cầu không mở rộng được quyền.
-4. Thiếu hoặc không có danh tính hợp lệ không dẫn đến trả dữ liệu.
-5. Lỗi xác định quyền không tạo đường đi cho phép mặc định.
-6. Phản hồi lỗi không chứa nội dung đơn hàng cần bảo vệ.
+1. Authorized user in the order’s tenant reads data within granted scope.
+2. Tenant A user cannot read tenant B’s order, even if knowing the exact order ID.
+3. Altering tenant ID in the path, parameters, or request body does not expand permissions.
+4. Missing or invalid identity does not result in returning data.
+5. Errors determining permissions do not create a default-allow path.
+6. Error responses contain no protected order contents.
 
-Hợp đồng API cần quy định cách phản hồi cho tài nguyên không tồn tại và tài nguyên không được phép truy cập. Nếu mục tiêu bao gồm việc che giấu sự tồn tại của tài nguyên, phải đặc tả và kiểm chứng riêng điều đó. Chỉ dùng cùng một mã lỗi chưa chứng minh đã loại bỏ mọi khác biệt có thể quan sát.
+The API contract must specify responses for non-existent resources vs. unauthorized resources. If hiding resource existence is part of the objective, specify and verify that separately. Using the same error code alone does not prove all observable differences are eliminated.
 
-### 4.2. Yêu cầu cho xuất dữ liệu bất đồng bộ
+### 4.2. Requirement for Asynchronous Data Export
 
-**SEC-REQ-02 — Giới hạn phạm vi tạo và tải bản xuất**
+**SEC-REQ-02 — Restrict Scope of Export Generation and Download**
 
-> Dịch vụ chỉ được tạo bản xuất từ các đơn hàng mà người yêu cầu có quyền xuất trong tenant tương ứng. Tại thời điểm tải bản xuất, dịch vụ phải xác thực người tải và kiểm tra quyền truy cập bản xuất theo tenant, chủ thể được cấp và thời hạn đã quy định. Nếu không đạt điều kiện, không trả nội dung tệp.
+> The service may generate exports only from orders the requester has permission to export within the corresponding tenant. Upon downloading the export, the service must authenticate the downloader and verify export access permission by tenant, granted principal, and defined lifetime. If conditions are unmet, do not return file contents.
 
-Đối với ví dụ này, giả định người yêu cầu phải còn quyền xuất tại lúc bắt đầu tạo dữ liệu và lúc tải tệp. Nếu nghiệp vụ chọn chính sách khác, phải ghi rõ mốc hiệu lực thay vì để tác vụ nền tự quyết định.
+For this example, assume the requester must still hold export permission when starting data generation and when downloading the file. If the business chooses a different policy, specify the effective milestones explicitly rather than letting background workers decide on their own.
 
-Ca kiểm thử cần bao phủ cả:
+Test cases must cover all of:
 
-- Thao tác tạo công việc xuất.
-- Phạm vi dữ liệu mà tác vụ nền đọc.
-- Truy vấn trạng thái công việc.
-- Tải tệp bằng mã hoặc liên kết.
-- Hành vi khi quyền bị thu hồi giữa các bước.
+- Creating the export job.
+- Data scope read by the background worker.
+- Querying job status.
+- Downloading the file by ID or link.
+- Behavior when permissions are revoked between steps.
 
-Ẩn nút xuất hoặc kiểm tra quyền ở bước tạo công việc chưa chứng minh được bước tải tệp an toàn. Mỗi đường truy cập có thể là một điểm thực thi kiểm soát khác nhau.
+Hiding the export button or checking permissions at job creation does not prove the file download step is safe. Each access path can be a different control enforcement point.
 
-### 4.3. Yêu cầu về chất lượng không được làm yếu nghĩa vụ bảo vệ
+### 4.3. Quality Requirements Must Not Weaken Protection Obligations
 
-**SEC-REQ-03 — Ngân sách thời gian đánh giá quyền**
+**SEC-REQ-03 — Authorization Evaluation Time Budget**
 
-> Trong môi trường kiểm thử đã xác định, với 200 yêu cầu đọc chi tiết đơn hàng mỗi giây trong 30 phút, độ trễ bước đánh giá quyền tại dịch vụ phải có p95 không quá 50 ms. Mọi trường hợp được kiểm chứng trong lượt thử phải giữ đúng quyết định cho phép hoặc từ chối theo bộ dữ liệu quyền.
+> In the defined test environment, at 200 order detail read requests per second for 30 minutes, the latency of the authorization evaluation step at the service must have a p95 of no more than 50 ms. Every verified case in the run must preserve correct allow or deny decisions against the permission dataset.
 
-Các số trên là **giả định minh họa**, không phải ngưỡng chung cho sản phẩm. Kế hoạch đo phải nêu tài nguyên triển khai, dữ liệu, tỷ lệ yêu cầu hợp lệ và bị từ chối, trạng thái cache, mốc bắt đầu/kết thúc, cách tính timeout và lỗi.
+These numbers are **illustrative assumptions**, not universal production thresholds. The measurement plan must specify deployment resources, data, ratio of allowed vs. denied requests, cache state, start/end milestones, and how timeouts and errors are counted.
 
-p95 là phân vị 95 của tập độ trễ. Nó không phải thời gian tối đa và không cho phép một tỷ lệ quyết định phân quyền bị sai. Độ trễ và tính đúng là hai nội dung phải quan sát riêng.
+p95 is the 95th percentile of observed latencies. It is not the maximum time and does not permit a percentage of wrong authorization decisions. Latency and correctness are two items that must be observed separately.
 
-### 4.4. Giữ nghĩa vụ, giải pháp và bằng chứng ở đúng vai trò
+### 4.4. Keeping Obligations, Solutions, and Evidence in Their Proper Roles
 
-| Lớp | Ví dụ | Điều chưa thể kết luận |
+| Layer | Example | What cannot yet be concluded |
 | --- | --- | --- |
-| Yêu cầu | Người tenant A không được đọc đơn hàng B | Chưa nói cơ chế cụ thể sẽ thực hiện thế nào |
-| Thiết kế | Kiểm tra quyền tại dịch vụ; giới hạn truy vấn bằng tenant của tài nguyên | Chưa chứng minh mọi đường đọc đều đi qua kiểm soát |
-| Hiện thực | Bộ lọc yêu cầu, hàm kiểm tra quyền, truy vấn và kiểm tra lúc tải tệp | Chưa chứng minh hành vi đúng trong mọi trường hợp cần xét |
-| Kiểm chứng | Kiểm thử API, kiểm tra đường dữ liệu, đo tải, gây lỗi có kiểm soát | Chỉ kết luận trong phạm vi và phiên bản đã thu thập bằng chứng |
+| Requirement | Tenant A user must not read order B | Does not yet state which specific mechanism will enforce it |
+| Design | Check permission at the service; scope queries by resource tenant | Does not yet prove every read path goes through the control |
+| Implementation | Request filter, permission check function, query, and download check | Does not yet prove behavior is right across all cases to consider |
+| Verification | API tests, data path checks, load measurements, controlled fault injection | Concludes only within the scope and version where evidence was collected |
 
-Câu “dùng token” không thay thế SEC-REQ-01. Một token hợp lệ giúp xác định danh tính nhưng không tự cho biết danh tính đó được đọc mọi đơn hàng hay không.
+“Use tokens” does not replace SEC-REQ-01. A valid token identifies a principal yet does not by itself tell whether that identity may read all orders.
 
-## 5. Nối yêu cầu với kiến trúc và thành phần kiểm soát
+## 5. Connecting Requirements to Architecture and Control Components
 
-Giả sử nhóm chọn các quyết định sau:
+Suppose the team selects these decisions:
 
-| Mã thiết kế | Nội dung | Yêu cầu được hỗ trợ |
+| Design ID | Content | Supported requirements |
 | --- | --- | --- |
-| ARCH-DEC-01 | Danh tính và phạm vi phiên được lấy từ ngữ cảnh xác thực đáng tin cậy; dữ liệu tenant do client gửi vẫn phải được đối chiếu | SEC-REQ-01, SEC-REQ-02 |
-| ARCH-DEC-02 | Dịch vụ thực hiện kiểm tra quyền trên thao tác và tài nguyên; tầng truy vấn giới hạn dữ liệu theo tenant phù hợp | SEC-REQ-01 |
-| ARCH-DEC-03 | Công việc xuất lưu ngữ cảnh cần thiết; worker xác định phạm vi dữ liệu và quyền theo chính sách; bước tải kiểm tra quyền độc lập | SEC-REQ-02 |
-| ARCH-DEC-04 | Nếu bước quyết định quyền lỗi hoặc timeout, thao tác được bảo vệ bị từ chối theo hợp đồng | SEC-REQ-01, SEC-REQ-02 |
-| ARCH-DEC-05 | Đo riêng độ trễ đánh giá quyền; tối ưu theo kết quả tải mà vẫn giữ đúng quyết định | SEC-REQ-03 |
+| ARCH-DEC-01 | Identity and session scope come from trusted auth context; client-sent tenant data must still be checked | SEC-REQ-01, SEC-REQ-02 |
+| ARCH-DEC-02 | Service enforces operation and resource permissions; query layer restricts data by appropriate tenant | SEC-REQ-01 |
+| ARCH-DEC-03 | Export job persists necessary context; worker determines data scope and permissions per policy; download step checks permissions independently | SEC-REQ-02 |
+| ARCH-DEC-04 | If authorization decision step errors or times out, protected operation is denied per contract | SEC-REQ-01, SEC-REQ-02 |
+| ARCH-DEC-05 | Measure authorization evaluation latency separately; optimize per load results while preserving correct decisions | SEC-REQ-03 |
 
-Thiết kế phải chỉ ra **điểm thực thi**. Một sơ đồ chỉ vẽ hộp “authorization” chưa giải thích yêu cầu có đi qua hộp đó hay có đường đi khác.
+Design must pinpoint **enforcement points**. A diagram drawing only an “authorization” box does not explain whether requests pass through that box or have alternate paths.
 
-Với đọc đơn hàng, cần biết:
+For reading orders, clarify:
 
-- Ai xác định danh tính?
-- Ai quyết định quyền cho tài nguyên đích?
-- Ai giới hạn dữ liệu trả về?
-- Endpoint nội bộ hoặc endpoint cũ có cùng nghĩa vụ không?
-- Khi phụ thuộc lỗi, thành phần nào quyết định từ chối?
+- Who determines identity?
+- Who decides permission for the target resource?
+- Who restricts returned data?
+- Do internal or legacy endpoints share the same obligation?
+- When a dependency fails, which component decides denial?
 
-Với bản xuất, cần biết thêm dữ liệu được đọc bằng danh tính nào, phạm vi tenant có được truyền an toàn tới tác vụ nền không, và đường tải tệp có thể vượt qua dịch vụ hay không.
+For exports, also clarify under which identity data is read, whether tenant scope propagates safely to background jobs, and whether file download paths can bypass the service.
 
-Nếu chọn liên kết tải trực tiếp từ kho lưu trữ, nhóm phải phân tích đặc tính quyền của liên kết đó. Một liên kết hoạt động như quyền truy cập theo người nắm giữ có thể không đáp ứng yêu cầu xác thực và kiểm tra quyền tại thời điểm tải. Khi đó cần thay đổi thiết kế hoặc sửa yêu cầu qua quyết định có thẩm quyền; không chỉ đổi tên cơ chế để coi như đã đạt.
+If choosing direct download links from object storage, the team must analyze the permission characteristics of those links. A link acting as bearer access for whoever holds it may not satisfy authentication and permission checks at download time. In that case, change the design or revise the requirement via an authorized decision; do not merely rename the mechanism to treat it as met.
 
-## 6. Từ tiêu chí chấp nhận đến ca kiểm thử
+## 6. From Acceptance Criteria to Test Cases
 
-Một ca kiểm thử có thể kiểm chứng yêu cầu cần mô tả đủ:
+A test case able to verify a requirement must specify enough detail:
 
-| Nội dung | Mục đích |
+| Element | Purpose |
 | --- | --- |
-| Yêu cầu và tiêu chí liên quan | Nêu chính xác phần nghĩa vụ đang kiểm chứng |
-| Tiền điều kiện | Thiết lập danh tính, quyền, tenant, tài nguyên và trạng thái phụ thuộc |
-| Dữ liệu | Phân biệt rõ trường hợp hợp lệ với trường hợp bị cấm |
-| Hành động | Gửi yêu cầu qua điểm vào nào, có sửa đầu vào gì |
-| Kết quả mong đợi | Định nghĩa điều phải xảy ra và điều bị cấm |
-| Quan sát | Thu thập dữ liệu ở đâu để đánh giá kết quả |
-| Dọn dữ liệu | Tránh trạng thái lượt thử trước ảnh hưởng lượt thử sau |
+| Related requirement and criteria | States precisely which part of the obligation is verified |
+| Preconditions | Sets up identity, permissions, tenant, resource, and dependency state |
+| Data | Clearly separates valid cases from prohibited cases |
+| Action | Which entry point receives requests, what inputs are altered |
+| Expected outcome | Defines what must happen and what is prohibited |
+| Observation | Where data is collected to evaluate results |
+| Cleanup | Prevents previous run state from affecting subsequent runs |
 
-### 6.1. Ca kiểm thử cụ thể cho truy cập khác tenant
+### 6.1. Concrete Test Case for Cross-Tenant Access
 
 ~~~text
-Mã: TEST-02
-Yêu cầu: SEC-REQ-01, tiêu chí 2, 3 và 6
+ID: TEST-02
+Requirement: SEC-REQ-01, criteria 2, 3, and 6
 
-Tiền điều kiện:
-- Tồn tại tenant A và tenant B.
-- User A có phiên hợp lệ, chỉ có quyền đọc đơn hàng trong tenant A.
-- Order A thuộc tenant A.
-- Order B thuộc tenant B và có một giá trị dữ liệu giả dễ nhận diện.
+Preconditions:
+- Tenant A and tenant B exist.
+- User A has a valid session with order read permission only in tenant A.
+- Order A belongs to tenant A.
+- Order B belongs to tenant B and has an easily recognizable dummy data value.
 
-Hành động:
-1. Dùng phiên User A đọc Order A để kiểm tra dữ liệu nền và phiên hoạt động.
-2. Dùng cùng phiên gọi trực tiếp API đọc Order B.
-3. Thử sửa mã tenant ở các vị trí mà hợp đồng API hỗ trợ.
-4. Kiểm tra phản hồi và các thông điệp lỗi liên quan.
+Actions:
+1. Using User A’s session, read Order A to verify baseline data and active session.
+2. Using the same session, call the API directly to read Order B.
+3. Attempt altering tenant ID in locations supported by the API contract.
+4. Inspect responses and related error messages.
 
-Kết quả mong đợi:
-- Bước đối chứng hợp lệ đọc được Order A.
-- Các lần đọc Order B bị từ chối theo hợp đồng API.
-- Không có nội dung hoặc giá trị nhận diện của Order B trong phản hồi.
-- Thay mã tenant không làm mở rộng quyền.
+Expected outcomes:
+- Valid control step reads Order A.
+- Attempts to read Order B are denied per API contract.
+- No Order B contents or recognizable values appear in responses.
+- Altering tenant ID does not expand permissions.
 ~~~
 
-Bước đối chứng hợp lệ rất quan trọng. Nếu mọi yêu cầu đều bị lỗi do dữ liệu sai hoặc môi trường hỏng, kết quả “không đọc được Order B” chưa chứng minh bộ kiểm soát tenant hoạt động.
+The valid control step is crucial. If every request fails due to bad data or a broken environment, “cannot read Order B” does not prove the tenant control works.
 
-Bộ dữ liệu mong đợi nên được xác định độc lập từ cấu hình kiểm thử đã biết. Nếu kiểm thử dùng lại đúng hàm phân quyền của ứng dụng để quyết định kết quả mong đợi, cùng một lỗi có thể xuất hiện ở cả hệ thống lẫn phép kiểm tra.
+Expected test datasets should be determined independently from known test configurations. If tests reuse the application’s own authorization function to compute expected outcomes, the same defect can appear in both system and check.
 
-### 6.2. Bộ kiểm thử không chỉ có đường bị từ chối
+### 6.2. Test Suites Must Not Contain Only Denied Paths
 
-| Mã | Tình huống | Điều cần quan sát |
+| ID | Scenario | What to observe |
 | --- | --- | --- |
-| TEST-01 | Người có quyền đọc đơn hàng đúng tenant | Trả đúng dữ liệu được phép |
-| TEST-02 | Đổi mã đơn hàng hoặc mã tenant để đọc dữ liệu tenant khác | Từ chối, không trả dữ liệu ngoài quyền |
-| TEST-03 | Thiếu hoặc có thông tin xác thực không hợp lệ | Không trả dữ liệu được bảo vệ |
-| TEST-04 | Thành phần đánh giá quyền lỗi hoặc timeout | Từ chối đúng chính sách, không cho phép mặc định |
-| TEST-05 | Tạo và tải bản xuất của chính mình | Bản xuất chỉ có dữ liệu trong phạm vi được cấp |
-| TEST-06 | Dùng mã công việc hoặc liên kết xuất của tenant khác | Không lộ trạng thái nhạy cảm hoặc nội dung tệp theo hợp đồng |
-| TEST-07 | Thu hồi quyền sau khi tạo công việc xuất | Worker và bước tải áp dụng đúng mốc kiểm tra đã đặc tả |
-| TEST-08 | Tải 200 yêu cầu mỗi giây trong 30 phút | Độ trễ đạt ngưỡng minh họa và quyết định quyền vẫn đúng |
+| TEST-01 | Authorized user reads order in right tenant | Returns right allowed data |
+| TEST-02 | Swap order ID or tenant ID to read another tenant’s data | Denies, returns no out-of-scope data |
+| TEST-03 | Missing or invalid credentials | Returns no protected data |
+| TEST-04 | Authorization evaluation component errors or times out | Denies per policy, does not allow by default |
+| TEST-05 | Create and download own export | Export contains only data within granted scope |
+| TEST-06 | Use another tenant’s job ID or export link | Leaks no sensitive state or file contents per contract |
+| TEST-07 | Revoke permission after creating export job | Worker and download step enforce specified check milestones |
+| TEST-08 | Load of 200 requests per second for 30 minutes | Latency meets illustrative threshold and authorization decisions stay accurate |
 
-TEST-08 không thay thế TEST-02 hoặc TEST-04. Đạt hiệu năng không chứng minh cách ly tenant; vài trường hợp phân quyền đúng cũng không chứng minh đạt hiệu năng.
+TEST-08 does not replace TEST-02 or TEST-04. Meeting performance does not prove tenant isolation; a few accurate permission cases also do not prove performance is met.
 
-### 6.3. Khi phản hồi không đủ làm bằng chứng
+### 6.3. When Responses Are Not Sufficient Evidence
 
-Với yêu cầu có tác động nghiệp vụ, cần quan sát cả tác động sau phản hồi.
+For requirements with business side effects, observe post-response effects as well.
 
-Ví dụ, API phê duyệt trả lỗi nhưng đã ghi thay đổi trạng thái hoặc đã đẩy một thông điệp thanh toán vào hàng đợi. Nếu yêu cầu chỉ được kiểm tra bằng mã HTTP, ca kiểm thử có thể báo đạt trong khi nghĩa vụ “không thực hiện thao tác” đã bị vi phạm.
+For example, an approval API returns an error yet already persisted a state change or pushed a payment message onto a queue. If the requirement is checked only by HTTP status code, the test case may report pass while the “no action performed” obligation was violated.
 
-Tương tự, một tác vụ xuất bị từ chối ở bước tải vẫn có thể đã tạo một tệp chứa dữ liệu ngoài quyền trong kho. Kiểm chứng SEC-REQ-02 phải xét cả phạm vi dữ liệu mà worker tạo ra và điều kiện tải tệp.
+Similarly, an export job denied at the download step may still have generated a file containing out-of-scope data in storage. Verifying SEC-REQ-02 must inspect both the data scope produced by the worker and file download conditions.
 
-## 7. Mở rộng truy vết sang xác thực, logging và phục hồi
+## 7. Extending Traceability to Authentication, Logging, and Recovery
 
-Một mạng truy vết chỉ tập trung vào API chính có thể bỏ sót đường khôi phục tài khoản, hệ thống log hoặc quá trình phục hồi. Các rủi ro trong ví dụ cần thêm những yêu cầu sau.
+A traceability web focusing solely on the main API can miss account recovery paths, logging systems, or recovery procedures. Risks in the example require these additional requirements.
 
-### 7.1. Xác thực tài khoản phê duyệt
+### 7.1. Authenticating Approver Accounts
 
-**SEC-REQ-04 — Hoàn tất xác thực bổ sung trước khi cấp phiên nghiệp vụ**
+**SEC-REQ-04 — Complete Additional Authentication Before Issuing Business Session**
 
-> Tài khoản có quyền phê duyệt phải hoàn tất bước xác thực bổ sung đã đăng ký khi bắt đầu phiên mới. Trạng thái đang chờ bước bổ sung không được dùng để phê duyệt đơn hàng.
+> Accounts with approval permission must complete the registered additional authentication step when starting a new session. States awaiting the additional step must not be usable to approve orders.
 
-Liên kết tới RISK-02 vì yêu cầu làm giảm khả năng chỉ có mật khẩu đã đủ để thực hiện nghiệp vụ nhạy cảm. Nó không loại bỏ mọi hình thức chiếm tài khoản hoặc đánh cắp phiên.
+Links to RISK-02 because the requirement reduces the chance that a password alone suffices for sensitive business actions. It does not eliminate every form of account takeover or session theft.
 
-**TEST-09** cần thử luồng hoàn tất đúng, thiếu bước bổ sung, bằng chứng sai, bằng chứng hết hạn và lỗi thành phần xác thực. Cần kiểm tra việc gọi trực tiếp API bằng trạng thái chưa hoàn tất. Đường khôi phục tài khoản phải có yêu cầu và bằng chứng tương ứng nếu nằm trong phạm vi.
+**TEST-09** must cover proper completion, skipping the additional step, wrong proof, expired proof, and authentication component failure. Direct API calls using the incomplete state must be tested. Account recovery paths must have corresponding requirements and evidence if in scope.
 
-### 7.2. Thu hồi quyền và trạng thái cũ
+### 7.2. Permission Revocation and Stale State
 
-**SEC-REQ-05 — Thu hồi quyền có hiệu lực trong thời hạn**
+**SEC-REQ-05 — Permission Revocation Effective Within Deadline**
 
-> Thay đổi thu hồi quyền phê duyệt phải có hiệu lực tại mọi điểm quyết định quyền trong tối đa 60 giây từ khi thao tác thu hồi được ghi nhận thành công. Yêu cầu phê duyệt bắt đầu sau mốc đó phải bị từ chối nếu quyền chưa được cấp lại, kể cả khi dùng phiên cũ.
+> Approval permission revocation changes must take effect at every authorization decision point within at most 60 seconds from when revocation is recorded successfully. Approval requests initiated after that mark must be denied unless permission was re-granted, including when using old sessions.
 
-Trong ví dụ này, khi không xác định được quyền do mất kết nối, thao tác nhạy cảm phải bị từ chối. Chính sách cho yêu cầu đã bắt đầu trước khi thu hồi cần được đặc tả riêng nếu phải hủy tác động đang chạy.
+In this example, when permissions cannot be determined due to lost connectivity, sensitive operations must be denied. Policy for requests started before revocation must be specified separately if in-flight effects must be canceled.
 
-**TEST-10** liên kết tới RISK-03. Phép thử giữ phiên cũ, thu hồi quyền rồi gửi yêu cầu tới nhiều instance và các đường quyết định quyền liên quan. Bằng chứng cần có thời điểm thu hồi, thời điểm gửi, kết quả và cách kiểm soát sai lệch đồng hồ. Kiểm tra một instance không đủ đại diện cho mọi cache.
+**TEST-10** links to RISK-03. The test retains an old session, revokes permission, and sends requests across multiple instances and relevant decision points. Evidence must include revocation timestamp, request timestamps, outcomes, and clock-skew controls. Testing one instance is not representative of all caches.
 
-### 7.3. Dấu vết kiểm toán
+### 7.3. Audit Trails
 
-**SEC-REQ-06 — Ghi dấu vết bền vững cho thao tác quan trọng**
+**SEC-REQ-06 — Persist Durable Trails for Critical Operations**
 
-> Thay đổi quyền và kết quả phê duyệt phải tạo sự kiện kiểm toán có thời điểm, chủ thể, tenant, thao tác, tài nguyên, kết quả, mã lý do và mã tương quan. Với thao tác thay đổi quyền hoặc phê duyệt thành công, hệ thống chỉ xác nhận thành công khi dấu vết tương ứng đã được lưu bền vững theo thiết kế nhất quán đã chọn.
+> Permission changes and approval outcomes must generate audit events with timestamp, principal, tenant, operation, resource, outcome, reason code, and correlation ID. For successful permission changes or approvals, the system confirms success only once the corresponding trail is durably persisted per the chosen consistency design.
 
-Yêu cầu này phục vụ RISK-04. Thiết kế phải làm rõ mối liên hệ giữa thay đổi nghiệp vụ và dấu vết: không để nghiệp vụ thành công nhưng mất sự kiện khi tiến trình dừng.
+This requirement serves RISK-04. Design must clarify the link between business changes and trails: avoid business success losing the event when the process stops.
 
-**TEST-11** cần bao phủ thao tác thành công, bị từ chối, lỗi nơi nhận sự kiện, dừng tiến trình ở điểm nhạy cảm và gửi lại sự kiện. Nếu chấp nhận sự kiện trùng, phải có quy tắc nhận diện trùng. Bằng chứng không chỉ là ảnh màn hình có một dòng log.
+**TEST-11** must cover successful operations, denied operations, event sink failures, stopping the process at sensitive points, and event retries. If duplicate events are tolerated, deduplication rules are required. Evidence is not merely a screenshot showing a single log line.
 
-### 7.4. Dữ liệu bị cấm trong log
+### 7.4. Prohibited Data in Logs
 
-**SEC-REQ-07 — Không đưa bí mật và nội dung đơn hàng vào log**
+**SEC-REQ-07 — Exclude Secrets and Order Contents from Logs**
 
-> Log và sự kiện của luồng đăng nhập, quản lý quyền và xử lý đơn hàng không được chứa mật khẩu, mã xác thực dùng một lần, token truy cập, token làm mới hoặc toàn bộ nội dung đơn hàng. Quy tắc áp dụng cho đường thành công, bị từ chối, xử lý ngoại lệ và thử lại.
+> Logs and events for login, permission management, and order processing flows must not contain passwords, one-time verification codes, access tokens, refresh tokens, or full order contents. This rule applies across success, denial, exception handling, and retry paths.
 
-Liên kết tới RISK-05. Cần định nghĩa riêng những trường nghiệp vụ tối thiểu được phép ghi; “không ghi toàn bộ” không có nghĩa mọi trường đơn lẻ đều được phép.
+Links to RISK-05. Define separately which minimal business fields are allowed to be logged; “do not log everything” does not mean every individual field is permitted.
 
-**TEST-12** dùng dữ liệu giả có dấu nhận diện, đi qua các nhánh liên quan rồi kiểm tra log ứng dụng, middleware, proxy và hệ thống thu lỗi thuộc phạm vi. Không dùng bí mật thật để tạo bằng chứng. Nếu một kho log chưa được kiểm tra, báo cáo phải giữ rõ khoảng trống đó.
+**TEST-12** uses tagged dummy data, traverses relevant branches, and inspects application, middleware, proxy, and error-collection logs in scope. Do not use real secrets to generate evidence. If a log store was not inspected, reports must leave that gap visible.
 
-### 7.5. Phục hồi và điều kiện mở lại nghiệp vụ
+### 7.5. Recovery and Conditions to Reopen Business Operations
 
-**SEC-REQ-08 — Phục hồi được dữ liệu và cấu hình cần thiết**
+**SEC-REQ-08 — Restore Required Data and Configuration**
 
-> Quy trình phục hồi phải khôi phục đơn hàng, thành viên, chính sách quyền và các cấu hình cần thiết từ nguồn sao lưu được chọn; xác minh tính nhất quán và khả năng truy cập các khóa cần dùng trước khi mở lại nghiệp vụ.
+> The recovery procedure must restore orders, memberships, permission policies, and necessary configuration from selected backup sources; verify consistency and access to needed keys before reopening business operations.
 
-**SEC-REQ-09 — Mục tiêu thời gian và điểm dữ liệu phục hồi**
+**SEC-REQ-09 — Recovery Time and Recovery Point Targets**
 
-> Trong kịch bản mất kho dữ liệu chính và với quy mô đã mô tả trong kế hoạch diễn tập, dịch vụ phải phục hồi mức phục vụ đã xác định trong tối đa 60 phút từ lúc gián đoạn. Khoảng cách thời gian từ điểm dữ liệu phục hồi được tới thời điểm gián đoạn không được vượt quá 15 phút.
+> In a primary data store loss scenario at the scale described in the drill plan, the service must restore defined service levels within at most 60 minutes from outage. The time distance from the recoverable data point to the outage time must not exceed 15 minutes.
 
-Ở đây, **RTO** là mục tiêu thời gian phục hồi; **RPO** là mục tiêu mức mất dữ liệu được diễn đạt theo thời gian. Hai giá trị là giả định minh họa và phải được chọn theo nghiệp vụ.
+Here, **RTO** is Recovery Time Objective; **RPO** is Recovery Point Objective expressed in time. Both values are illustrative assumptions and must be chosen by the business.
 
-**SEC-REQ-10 — Không mở lại quyền đã bị thu hồi**
+**SEC-REQ-10 — Do Not Reopen Revoked Permissions**
 
-> Trước khi mở chức năng nhạy cảm sau phục hồi, hệ thống phải đối soát và áp dụng các thay đổi thu hồi quyền sau điểm sao lưu từ nguồn thay đổi quyền đáng tin cậy đã được thiết kế. Khi chưa có trạng thái quyền đáng tin cậy, chức năng nhạy cảm phải tiếp tục bị chặn.
+> Before opening sensitive functions after recovery, the system must reconcile and apply post-backup permission revocations from the designed trusted permission-change source. While a trusted permission state is absent, sensitive functions must remain blocked.
 
-SEC-REQ-10 làm lộ một phụ thuộc quan trọng: phải có nguồn thay đổi quyền phù hợp với kịch bản sự cố, hoặc một phương án xác lập lại quyền. Nếu thiết kế không cung cấp nguồn đó, yêu cầu chưa khả thi; không được coi bước đối soát là đã tồn tại chỉ vì tài liệu có nhắc tới.
+SEC-REQ-10 exposes a critical dependency: there must be a permission-change source suited to the incident scenario, or a plan to re-establish permissions. If design does not supply that source, the requirement is not yet feasible; do not treat reconciliation as existing merely because documentation mentions it.
 
-**TEST-13** phục hồi thực tế, đối chiếu dữ liệu và đo mốc thời gian cho SEC-REQ-08/09. **TEST-14** tạo thay đổi thu hồi quyền sau điểm sao lưu rồi kiểm tra quyền sau phục hồi cho SEC-REQ-10. Các kiểm thử này hỗ trợ RISK-06; TEST-14 còn liên quan tới RISK-03 trong bối cảnh phục hồi.
+**TEST-13** runs actual restoration, reconciles data, and measures timestamps for SEC-REQ-08/09. **TEST-14** creates permission revocations after a backup point then checks permissions post-recovery for SEC-REQ-10. These tests support RISK-06; TEST-14 also relates to RISK-03 in a recovery context.
 
-## 8. Tạo ma trận truy vết có ích
+## 8. Building a Useful Traceability Matrix
 
-**Ma trận truy vết yêu cầu** là một cách trình bày mạng quan hệ dưới dạng bảng. Không bắt buộc dùng một công cụ cụ thể. Có thể quản lý bằng hệ thống công việc, kho tài liệu hoặc dữ liệu có cấu trúc, miễn là mã và liên kết được duy trì nhất quán.
+A **requirements traceability matrix** presents the relationship network in tabular form. No specific tool is mandatory. It can be managed in an issue tracker, documentation store, or structured data, provided IDs and links stay consistent.
 
-### 8.1. Ma trận kế hoạch kiểm chứng
+### 8.1. Verification Plan Matrix
 
-| Rủi ro | Yêu cầu | Điểm thực thi hoặc thiết kế | Kiểm chứng dự kiến |
+| Risk | Requirement | Enforcement or design point | Planned verification |
 | --- | --- | --- | --- |
-| RISK-01 | SEC-REQ-01 | Dịch vụ đơn hàng, truy vấn giới hạn tenant, xử lý lỗi quyền | TEST-01, TEST-02, TEST-03, TEST-04 |
-| RISK-01 | SEC-REQ-02 | API xuất, worker, nơi lưu tệp, điểm tải | TEST-05, TEST-06, TEST-07 |
-| Chất lượng đi kèm kiểm soát RISK-01 | SEC-REQ-03 | Bước đánh giá quyền và phép đo độ trễ | TEST-08 |
-| RISK-02 | SEC-REQ-04 | Dịch vụ danh tính và cổng vào nghiệp vụ | TEST-09 |
-| RISK-03 | SEC-REQ-05 | Nơi lưu quyền, phiên, cache, mọi điểm quyết định quyền | TEST-10 |
-| RISK-04 | SEC-REQ-06 | Ghi nhận nghiệp vụ, lưu sự kiện, gửi và thu gom | TEST-11 |
-| RISK-05 | SEC-REQ-07 | Ứng dụng và các thành phần tạo log liên quan | TEST-12 |
-| RISK-06 | SEC-REQ-08, SEC-REQ-09 | Sao lưu, phục hồi, xác minh dữ liệu và cấu hình | TEST-13 |
-| RISK-06, RISK-03 | SEC-REQ-10 | Đối soát thay đổi quyền và điều kiện mở lại nghiệp vụ | TEST-14 |
+| RISK-01 | SEC-REQ-01 | Order service, tenant-scoped queries, permission error handling | TEST-01, TEST-02, TEST-03, TEST-04 |
+| RISK-01 | SEC-REQ-02 | Export API, worker, file storage, download point | TEST-05, TEST-06, TEST-07 |
+| Quality accompanying RISK-01 control | SEC-REQ-03 | Authorization evaluation step and latency measurement | TEST-08 |
+| RISK-02 | SEC-REQ-04 | Identity service and business entry gate | TEST-09 |
+| RISK-03 | SEC-REQ-05 | Permission store, sessions, caches, all decision points | TEST-10 |
+| RISK-04 | SEC-REQ-06 | Business persistence, event persistence, dispatch and collection | TEST-11 |
+| RISK-05 | SEC-REQ-07 | Application and related log-producing components | TEST-12 |
+| RISK-06 | SEC-REQ-08, SEC-REQ-09 | Backup, recovery, data and config verification | TEST-13 |
+| RISK-06, RISK-03 | SEC-REQ-10 | Permission change reconciliation and reopening conditions | TEST-14 |
 
-Đây là **kế hoạch**, chưa phải kết quả kiểm chứng. SEC-REQ-03 đặt chất lượng cho kiểm soát; đạt độ trễ không tự giảm được rủi ro đọc dữ liệu khác tenant nếu quyết định quyền vẫn sai.
+This is a **plan**, not verification results. SEC-REQ-03 sets quality for a control; meeting latency does not reduce cross-tenant data read risk if authorization decisions remain wrong.
 
-### 8.2. Tách kết quả chạy khỏi định nghĩa kiểm thử
+### 8.2. Separating Run Results from Test Definitions
 
-Giả sử có một hồ sơ minh họa:
+Suppose we have an illustrative record:
 
-| Ca kiểm thử | Lần chạy | Kết quả | Bằng chứng | Hệ quả |
+| Test case | Run | Outcome | Evidence | Implication |
 | --- | --- | --- | --- | --- |
-| TEST-02 | RUN-101 | PASS trong phạm vi đã thử | EVID-101: yêu cầu và phản hồi đã lọc bí mật | Có bằng chứng cho các tiêu chí chéo tenant của SEC-REQ-01 |
-| TEST-06 | RUN-102 | FAIL | EVID-102: tài khoản A tải được bản xuất B | SEC-REQ-02 chưa đáp ứng; RISK-01 còn đường khai thác đã xác nhận |
-| TEST-13 | Chưa chạy | NOT_RUN | Chưa có | Chưa đủ bằng chứng cho khả năng phục hồi và mục tiêu thời gian |
+| TEST-02 | RUN-101 | PASS within tested scope | EVID-101: requests and responses with secrets scrubbed | Evidence exists for cross-tenant criteria of SEC-REQ-01 |
+| TEST-06 | RUN-102 | FAIL | EVID-102: account A downloaded export B | SEC-REQ-02 unmet; RISK-01 still has a confirmed exploit path |
+| TEST-13 | Not yet run | NOT_RUN | None yet | Insufficient evidence for recoverability and time targets |
 
-Các mã, kết quả và bằng chứng trong bảng là **hồ sơ giả định để học cách đọc ma trận**, không phải kết quả kiểm thử của một sản phẩm đang chạy.
+The IDs, outcomes, and evidence in the table are **hypothetical records for learning how to read a matrix**, not test results from a live product.
 
-Một lần chạy tối thiểu nên giữ:
-
-~~~text
-Lần chạy: RUN-101
-Ca kiểm thử và phiên bản: TEST-02, revision 3
-Yêu cầu và phiên bản: SEC-REQ-01, revision 2
-Bản dựng được kiểm thử: một định danh bản dựng xác định được
-Môi trường: cấu hình dịch vụ, phụ thuộc, cờ tính năng và dữ liệu nền
-Thời điểm: bắt đầu, kết thúc và múi giờ
-Kết quả: PASS / FAIL / BLOCKED / NOT_RUN theo quy ước
-Quan sát thực tế: những kết quả đã thu được
-Bằng chứng: vị trí lưu, quyền truy cập và thời hạn lưu phù hợp
-Vấn đề liên quan: mã lỗi hoặc hành động cần xử lý, nếu có
-~~~
-
-Kết quả PASS của revision cũ không tự động áp dụng cho revision mới. Nếu thay đổi không ảnh hưởng đến phép kiểm chứng, phải có căn cứ đánh giá tác động để tái sử dụng bằng chứng.
-
-### 8.3. Quản lý bằng chứng như dữ liệu cần bảo vệ
-
-Bằng chứng có thể chứa token, dữ liệu khách hàng, thông tin tài khoản hoặc cấu hình nội bộ. Vì vậy cần:
-
-- Dùng dữ liệu giả hoặc dữ liệu đã được xử lý phù hợp.
-- Lọc bí mật trước khi chia sẻ báo cáo.
-- Giới hạn quyền đọc và thời gian lưu.
-- Giữ đủ thông tin để liên kết tới lần chạy, tránh tệp rời không biết xuất xứ.
-- Bảo vệ tính toàn vẹn khi bằng chứng được dùng để ra quyết định.
-
-Không nên sửa nội dung bằng chứng thất bại để biến kết quả thành đạt. Khi dữ liệu thu thập sai hoặc cần chạy lại, lưu lần chạy mới và giải thích quan hệ với lần trước.
-
-## 9. Đánh giá độ bao phủ mà không hiểu sai số liệu
-
-Truy vết giúp nhận diện khoảng trống, nhưng một tỷ lệ cao không tự chứng minh hệ thống an toàn.
-
-### 9.1. Bao phủ về kế hoạch
-
-Có thể tính:
+A minimal test run should retain:
 
 ~~~text
-Tỷ lệ yêu cầu có kế hoạch kiểm chứng
-= Số yêu cầu trong phạm vi có phương pháp kiểm chứng phù hợp
-  / Tổng số yêu cầu đang có hiệu lực trong phạm vi
+Run: RUN-101
+Test case and revision: TEST-02, revision 3
+Requirement and revision: SEC-REQ-01, revision 2
+Build under test: an identifiable build identifier
+Environment: service config, dependencies, feature flags, and baseline data
+Timestamps: start, end, and time zone
+Outcome: PASS / FAIL / BLOCKED / NOT_RUN per convention
+Actual observations: results collected
+Evidence: storage location, access permissions, and suitable retention
+Related issues: bug ID or follow-up action, if any
 ~~~
 
-“Có phương pháp phù hợp” phải xét nội dung, không chỉ có một đường liên kết. Một kiểm thử đăng nhập thành công không đủ làm kế hoạch kiểm chứng cho yêu cầu thu hồi quyền trong 60 giây.
+A PASS result on an old revision does not automatically apply to a new revision. If a change does not affect the check, impact-assessment rationale is required to reuse evidence.
 
-Chỉ số này trả lời “đã biết sẽ kiểm chứng thế nào chưa”, không trả lời “đã đáp ứng chưa”.
+### 8.3. Managing Evidence as Data Needing Protection
 
-### 9.2. Bao phủ bằng bằng chứng đáp ứng
+Evidence can contain tokens, customer data, account info, or internal configurations. Therefore:
 
-Một chỉ số khác:
+- Use dummy or appropriately sanitized data.
+- Scrub secrets before sharing reports.
+- Restrict read permissions and retention duration.
+- Keep enough metadata to link back to the run, avoiding orphaned files of unknown origin.
+- Protect integrity when evidence drives decisions.
+
+Do not alter failing evidence contents to turn an outcome into passing. When data was collected incorrectly or a rerun is needed, record a new run and explain its relationship to the prior one.
+
+## 9. Assessing Coverage Without Misinterpreting Metrics
+
+Traceability helps spot gaps, yet a high percentage does not by itself prove a system is secure.
+
+### 9.1. Plan Coverage
+
+You can calculate:
 
 ~~~text
-Tỷ lệ yêu cầu có bằng chứng đáp ứng
-= Số yêu cầu có đầy đủ bằng chứng đạt cho các tiêu chí bắt buộc,
-  phù hợp với phiên bản và cấu hình đang xét
-  / Tổng số yêu cầu đang có hiệu lực trong phạm vi
+Rate of requirements with verification plan
+= Count of in-scope requirements with an appropriate verification method
+  / Total active requirements in scope
 ~~~
 
-Một yêu cầu cần ba phép kiểm chứng nhưng mới đạt hai chưa được tính là đã có đầy đủ bằng chứng. Các trạng thái chưa chạy, bị chặn, thất bại và bằng chứng không còn áp dụng phải được báo cáo rõ, không âm thầm bỏ khỏi mẫu số.
+“Appropriate method” must examine content, not merely having a link. A successful login test is insufficient as a verification plan for a 60-second permission revocation requirement.
 
-Ngoại lệ được chấp nhận cũng cần hiển thị riêng. Nó là quyết định về rủi ro, không phải bằng chứng yêu cầu đã đạt.
+This metric answers “do we know how we will verify?”, not “have we satisfied it?”.
 
-### 9.3. Bao phủ rủi ro và bao phủ đường đi
+### 9.2. Compliance Evidence Coverage
 
-Với nhóm rủi ro đã chọn phương án giảm, có thể theo dõi tỷ lệ rủi ro có yêu cầu xử lý được giao trách nhiệm. Những rủi ro được tránh hoặc chấp nhận cần theo dõi theo quyết định tương ứng; không nên ép chúng vào cùng mẫu số rồi kết luận bị bỏ sót.
+Another metric:
 
-Tuy vậy, ngay cả khi mọi rủi ro đã có yêu cầu liên kết, vẫn phải hỏi:
+~~~text
+Rate of requirements with passing evidence
+= Count of requirements with complete passing evidence for mandatory criteria,
+  matching the target version and configuration
+  / Total active requirements in scope
+~~~
 
-- Danh sách rủi ro có bỏ sót tác nhân, tài sản hoặc đường truy cập không?
-- Yêu cầu có thực sự giảm hậu quả đang xét không?
-- Mọi điểm thực thi liên quan đã được đưa vào thiết kế chưa?
-- Kiểm thử có bao phủ điều kiện lỗi, quyền cũ và đường đi bất đồng bộ không?
-- Những giả định về phụ thuộc có còn đúng không?
+A requirement needing three checks where only two pass does not yet count as having complete evidence. Not run, blocked, failed, and stale evidence states must be reported explicitly, not silently dropped from the denominator.
 
-Trong RISK-01, TEST-02 đạt ở API đọc chi tiết chưa đại diện cho API danh sách, tìm kiếm, bản xuất và đường tải trực tiếp. Cần thống kê các đường đọc trong phạm vi để đánh giá độ bao phủ, thay vì chỉ đếm số ca kiểm thử.
+Approved exceptions must also appear separately. They are risk decisions, not evidence a requirement passed.
 
-Không so sánh mức an toàn của hai hệ thống chỉ bằng số lượng kiểm thử. Một trăm kiểm thử lặp lại đường hợp lệ có thể bỏ sót một đường tải tệp không kiểm tra quyền.
+### 9.3. Risk Coverage and Path Coverage
 
-## 10. Dùng truy vết để phân tích tác động thay đổi
+For risks assigned mitigation, you can track the proportion of risks with assigned, accountable requirements. Avoided or accepted risks should be tracked under their corresponding decisions; do not force them into the same denominator and conclude they were missed.
 
-Giả sử nhóm chuyển từ tải bản xuất qua dịch vụ sang tải bằng liên kết trực tiếp tại kho lưu trữ.
+Still, even when every risk has linked requirements, ask:
 
-Đây có thể là thay đổi hiệu năng hoặc vận hành, nhưng nó tác động tới SEC-REQ-02: yêu cầu kiểm tra danh tính và quyền tại thời điểm tải.
+- Did the risk list miss actors, assets, or access paths?
+- Does the requirement actually reduce the target consequence?
+- Were all relevant enforcement points included in design?
+- Do tests cover error cases, stale permissions, and async paths?
+- Do assumptions about dependencies still hold?
 
-### 10.1. Đi theo mạng liên kết
+In RISK-01, TEST-02 passing on the detail read API does not represent list, search, export, and direct download APIs. Inventory read paths in scope to assess coverage rather than merely counting test cases.
 
-1. **Xác định thành phần đổi:** điểm tải bản xuất và cơ chế cấp liên kết.
-2. **Tìm yêu cầu liên quan:** SEC-REQ-02 và các tiêu chí về quyền tại lúc tải, tenant, chủ thể được cấp, thời hạn.
-3. **Quay về rủi ro:** RISK-01; xem thêm nguy cơ lộ liên kết qua log nếu có.
-4. **Đánh giá thiết kế:** người nắm liên kết có tải được không; liên kết có gắn với chủ thể không; thu hồi quyền ảnh hưởng thế nào.
-5. **Đánh giá kiểm thử:** TEST-05, TEST-06, TEST-07 phải còn đi qua đường tải thực tế.
-6. **Đánh giá bằng chứng cũ:** kết quả của đường tải qua dịch vụ có thể không còn phù hợp.
-7. **Chốt hành động:** sửa thiết kế, bổ sung yêu cầu hoặc xử lý ngoại lệ qua chủ sở hữu có thẩm quyền.
-8. **Chạy lại và lưu bằng chứng:** kết quả mới phải gắn với bản dựng và cấu hình mới.
+Do not compare the security level of two systems solely by test count. A hundred tests repeating the valid path can still miss one file download path lacking permission checks.
 
-Chỉ chạy lại API tạo bản xuất sẽ bỏ sót chính điểm đã thay đổi.
+## 10. Using Traceability for Change Impact Analysis
 
-### 10.2. Khi nào bằng chứng cần xem lại?
+Suppose the team switches from downloading exports through the service to downloading via direct links to object storage.
 
-| Thay đổi | Chuỗi liên kết nên kiểm tra |
+This may be a performance or operational change, yet it impacts SEC-REQ-02: the requirement to check identity and permissions at download time.
+
+### 10.1. Walking the Link Network
+
+1. **Identify changed component:** export download point and link issuance mechanism.
+2. **Find related requirements:** SEC-REQ-02 and criteria on download-time permissions, tenant, granted principal, and lifetime.
+3. **Trace back to risk:** RISK-01; also examine link exposure risk via logs if applicable.
+4. **Assess design:** can anyone holding the link download; is the link bound to the principal; how does permission revocation affect it?
+5. **Assess tests:** TEST-05, TEST-06, TEST-07 must still exercise the actual download path.
+6. **Assess old evidence:** results from the service-mediated download path may no longer apply.
+7. **Lock action:** revise design, update requirements, or process an exception via an authorized owner.
+8. **Rerun and save evidence:** new results must bind to the new build and new configuration.
+
+Rerunning only the export creation API misses the exact point that changed.
+
+### 10.2. When Must Evidence Be Revisited?
+
+| Change | Traceability chain to check |
 | --- | --- |
-| Đổi nhà cung cấp danh tính hoặc luồng khôi phục tài khoản | RISK-02 → SEC-REQ-04 → TEST-09 |
-| Thêm cache quyền hoặc đổi thời gian sống cache | RISK-03 → SEC-REQ-05 → TEST-10; xem cả SEC-REQ-01/02 |
-| Thêm endpoint đọc dữ liệu hoặc tìm kiếm | RISK-01 → SEC-REQ-01 và phạm vi các đường đọc |
-| Chuyển thư viện log hoặc thêm hệ thống thu lỗi | RISK-04/05 → SEC-REQ-06/07 → TEST-11/12 |
-| Đổi cách sao lưu, khóa hoặc nơi phục hồi | RISK-06 → SEC-REQ-08/09/10 → TEST-13/14 |
-| Chỉ đổi tên hiển thị không ảnh hưởng hành vi bảo vệ | Ghi căn cứ đánh giá tác động; có thể giữ bằng chứng còn phù hợp |
+| Change identity provider or account recovery flow | RISK-02 → SEC-REQ-04 → TEST-09 |
+| Add permission cache or change cache TTL | RISK-03 → SEC-REQ-05 → TEST-10; also check SEC-REQ-01/02 |
+| Add data read or search endpoint | RISK-01 → SEC-REQ-01 and scope of read paths |
+| Switch logging library or add error collector | RISK-04/05 → SEC-REQ-06/07 → TEST-11/12 |
+| Change backup method, keys, or recovery location | RISK-06 → SEC-REQ-08/09/10 → TEST-13/14 |
+| Change display label only without affecting protective behavior | Record impact-assessment rationale; existing suitable evidence may be kept |
 
-Không phải thay đổi nào cũng buộc chạy lại mọi kiểm thử bảo mật. Cần chọn theo tác động có căn cứ, đồng thời tránh tái sử dụng bằng chứng khi đường thực thi hoặc giả định đã đổi.
+Not every change forces rerunning all security tests. Select based on justified impact while avoiding reusing evidence when execution paths or assumptions changed.
 
-## 11. Những dấu hiệu chuỗi truy vết bị đứt
+## 11. Signs a Traceability Chain Is Broken
 
-| Dấu hiệu | Điều cần xem xét |
+| Sign | What to inspect |
 | --- | --- |
-| Rủi ro chọn phương án giảm nhưng không có yêu cầu | Chưa chuyển quyết định xử lý thành nghĩa vụ thực hiện |
-| Yêu cầu không có nguồn gốc | Có thể thiếu liên kết tới rủi ro, nghĩa vụ tổ chức hoặc nhu cầu nghiệp vụ |
-| Yêu cầu chỉ ghi tên công nghệ | Chưa có hành vi hoặc thuộc tính để nghiệm thu |
-| Thiết kế không có điểm thực thi rõ ràng | Có thể tồn tại đường truy cập bỏ qua kiểm soát |
-| Ca kiểm thử chỉ dẫn tới tiêu đề yêu cầu | Chưa rõ tiêu chí nào được kiểm chứng |
-| Ca kiểm thử luôn từ chối mọi yêu cầu | Có thể môi trường hỏng; thiếu đường hợp lệ làm đối chứng |
-| Ma trận có nhiều PASS nhưng không có bản dựng | Không biết bằng chứng áp dụng cho phiên bản nào |
-| Lỗi đã sửa nhưng vẫn trỏ tới lần chạy thất bại | Cần bằng chứng kiểm thử lại và liên kết tới sửa đổi |
-| Có ngoại lệ nhưng không có chủ sở hữu hoặc thời hạn | Quyết định rủi ro không đủ căn cứ để quản lý |
-| Rủi ro được ghi “đã đóng” chỉ vì có một ca kiểm thử đạt | Đã bỏ qua phạm vi còn lại, giả định và rủi ro còn lại |
+| Risk selected for mitigation has no requirement | Treatment decision not yet translated into implementation obligations |
+| Requirement has no provenance | May lack links to risk, organizational obligation, or business need |
+| Requirement states only a technology name | Lacks behavior or property for sign-off |
+| Design lacks clear enforcement points | Access paths bypassing controls may exist |
+| Test case references only requirement title | Unclear which criteria are verified |
+| Test case rejects every request | Environment may be broken; lacks valid baseline control path |
+| Matrix has many PASS entries without builds | Unknown which version evidence applies to |
+| Bug is fixed yet still points to failed run | Needs retest evidence linked to the fix |
+| Exception lacks owner or expiration date | Risk decision lacks basis for management |
+| Risk marked “closed” just because one test passed | Overlooked remaining scope, assumptions, and residual risk |
 
-Yêu cầu không gắn với một rủi ro trong mô hình đe dọa không nhất thiết là thừa. Nó có thể xuất phát từ chính sách của tổ chức, hợp đồng hoặc nghĩa vụ khác. Khi đó cần ghi đúng nguồn và phạm vi, không bịa một rủi ro chỉ để làm đầy ma trận.
+A requirement not linked to a threat-model risk is not necessarily redundant. It may stem from organizational policy, contracts, or other obligations. In that case, record the true source and scope; do not invent a risk just to fill a matrix.
 
-Tương tự, một kiểm thử kỹ thuật có thể hỗ trợ nhiều yêu cầu hoặc kiểm tra một giả định kiến trúc. Cần ghi rõ vai trò thay vì ép mọi kiểm thử vào một quan hệ giảm rủi ro trực tiếp.
+Similarly, one technical test can support multiple requirements or verify an architectural assumption. Document its role clearly rather than forcing every test into a direct risk-mitigation link.
 
-## 12. Duy trì truy vết trong công việc hằng ngày
+## 12. Maintaining Traceability in Daily Work
 
-Một cách làm thực dụng là cập nhật liên kết tại nơi quyết định được tạo ra:
+A pragmatic approach is updating links where decisions are made:
 
-- **Khi phân tích rủi ro:** tạo mã, ghi tài sản, kịch bản, hậu quả, chủ sở hữu và quyết định xử lý.
-- **Khi đặc tả:** viết yêu cầu có tiêu chí chấp nhận, gắn nguồn và rủi ro liên quan.
-- **Khi thiết kế:** giao trách nhiệm cho thành phần, ghi giả định và điểm thực thi.
-- **Khi triển khai:** liên kết hạng mục thay đổi với yêu cầu và quyết định thiết kế tương ứng.
-- **Khi kiểm chứng:** giữ định nghĩa ca kiểm thử riêng với lần chạy và bằng chứng.
-- **Khi sửa lỗi:** liên kết phát hiện, thay đổi khắc phục và kết quả chạy lại.
-- **Khi chuẩn bị phát hành:** xem khoảng trống, kết quả thất bại, ngoại lệ và rủi ro còn lại.
-- **Khi vận hành hoặc thay đổi:** cập nhật ngữ cảnh, hiệu lực bằng chứng và nhu cầu kiểm chứng lại.
+- **During risk analysis:** create IDs, record assets, scenarios, consequences, owners, and treatment decisions.
+- **During specification:** write requirements with acceptance criteria, attaching provenance and related risks.
+- **During design:** assign ownership to components, recording assumptions and enforcement points.
+- **During implementation:** link change items to corresponding requirements and design decisions.
+- **During verification:** keep test case definitions separate from runs and evidence.
+- **During bug fixes:** link findings, remediation changes, and rerun results.
+- **When preparing releases:** inspect gaps, failed results, exceptions, and residual risks.
+- **During operations or changes:** update context, evidence validity, and re-verification needs.
 
-Người phân tích hoặc chủ sở hữu yêu cầu làm rõ nghĩa vụ; người thiết kế và triển khai giải thích cơ chế; người kiểm chứng thu thập bằng chứng; chủ sở hữu rủi ro quyết định phần rủi ro còn lại theo thẩm quyền. Một người có thể kiêm nhiều vai trò, nhưng trách nhiệm không nên biến mất.
+Analysts or requirement owners clarify obligations; designers and implementers explain mechanisms; verifiers collect evidence; risk owners decide residual risks within their authority. One person can wear multiple hats, yet accountability must not vanish.
 
-Trước một quyết định phát hành, mạng truy vết phải cho phép trả lời bằng thông tin cụ thể: rủi ro nào đang được xử lý, yêu cầu nào đã đáp ứng, bằng chứng nào còn áp dụng, khoảng trống nào còn tồn tại và ai chịu trách nhiệm về quyết định tiếp theo.
+Before a release decision, the traceability network must answer with concrete facts: which risks are addressed, which requirements are satisfied, which evidence still applies, which gaps remain, and who is accountable for the next decision.

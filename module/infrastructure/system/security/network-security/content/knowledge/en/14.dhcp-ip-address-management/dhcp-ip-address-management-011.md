@@ -1,101 +1,101 @@
-# Theo dõi thiết bị mới xuất hiện trong DHCP và IP management
+# Tracking Newly Appearing Devices in DHCP and IP Management
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao phát hiện **thiết bị mới xuất hiện trên mạng** là một bài toán kết hợp **DHCP, IPAM, tài sản, kiểm soát truy cập mạng và telemetry lớp 2/lớp 3**, không phải chỉ tìm địa chỉ IP chưa từng thấy.
-2. Đọc đúng các sự kiện **DHCPv4 DORA, DHCP lease/renewal/release, DHCP relay**, cũng như những khác biệt của **DHCPv6, SLAAC, Router Advertisement (RA)** và IPv6 privacy addresses.
-3. Liên kết thông tin **MAC, IP, VLAN/subnet, switch port, SSID/AP, DHCP client identifier, danh tính 802.1X/RADIUS và asset ID**, hiểu giới hạn của từng khóa nhận dạng.
-4. Định nghĩa chính xác **first seen**, **last seen**, **known asset**, **unknown candidate** và **confirmed unauthorized**, tránh nhầm DHCP cấp lại IP, thiết bị roaming hoặc MAC ngẫu nhiên với một thiết bị vật lý mới.
-5. Thiết kế pipeline phát hiện, chấm ưu tiên và cảnh báo từ **DHCP/IPAM, ARP/ND, switch/WLC, NAC, EDR, SIEM, cloud inventory và CMDB**, có độ tin cậy và khả năng truy vết.
-6. Lập quy trình xác minh, cô lập theo rủi ro và phản ứng với **rogue DHCP, thiết bị không được cấp phép, giả mạo MAC và xung đột địa chỉ**, không gây gián đoạn dịch vụ hợp lệ.
-7. Thực hành bằng **dữ liệu giả lập ngoại tuyến** và ma trận nghiệm thu gồm thiết bị cấp IP động, IP tĩnh, IPv6, endpoint di chuyển và các nguồn log thiếu hoặc sai.
+1. Explain why detecting **newly appearing devices on a network** combines **DHCP, IPAM, asset management, network access control, and Layer-2/Layer-3 telemetry**, rather than merely spotting unseen IP addresses.
+2. Accurately interpret **DHCPv4 DORA, DHCP lease/renewal/release, and DHCP relay** events, as well as the differences in **DHCPv6, SLAAC, Router Advertisements (RAs)**, and IPv6 privacy addresses.
+3. Correlate **MAC, IP, VLAN/subnet, switch port, SSID/AP, DHCP client identifier, 802.1X/RADIUS identity, and asset ID**, recognizing the limits of each key.
+4. Define **`first seen`**, **`last seen`**, **`known asset`**, **`unknown candidate`**, and **`confirmed unauthorized`** accurately, avoiding confusing DHCP IP reuse, roaming, or randomized MACs with new physical hardware.
+5. Design a detection, prioritization, and alerting pipeline integrating **DHCP/IPAM, ARP/ND, switches/WLCs, NAC, EDR, SIEM, cloud inventory, and CMDB** with reliability and traceability.
+6. Establish a workflow to verify, contain by risk, and respond to **rogue DHCP, unauthorized devices, MAC spoofing, and address conflicts** without disrupting legitimate services.
+7. Practice using **offline synthetic data** and an acceptance matrix covering dynamic IPs, static IPs, IPv6, roaming endpoints, and missing or skewed logs.
 
-## 1. Vì sao phải theo dõi thiết bị mới xuất hiện?
+## 1. Why Track Newly Appearing Devices?
 
-Trong mạng doanh nghiệp, một thiết bị mới có thể là máy tính của nhân viên vừa được cấp phát, camera IoT mới lắp, máy ảo được tự động tạo, điện thoại dùng Wi-Fi khách, máy in của đối tác hoặc thiết bị **không được cấp phép** kết nối vào mạng nội bộ.
+On an enterprise network, a new device might be a newly provisioned employee laptop, a newly mounted IoT camera, an autoscaled VM, a guest smartphone on guest Wi-Fi, a contractor printer, or an **unauthorized** device plugged into the internal LAN.
 
-Theo dõi thiết bị mới giúp:
+Tracking new appearances supports:
 
-- **Asset discovery:** biết có tài sản nào vừa xuất hiện, thuộc ai, phục vụ mục đích nào và đã được ghi trong CMDB/IPAM chưa.
-- **Network Access Control (NAC):** kiểm tra quyền vào VLAN/SSID/tài nguyên thay vì cho rằng có địa chỉ IP là đã được tin cậy.
-- **Threat detection:** phát hiện tài sản lạ trong management plane, mạng máy chủ hoặc phân đoạn dữ liệu nhạy cảm.
-- **Incident response:** nối một địa chỉ IP tại thời điểm sự cố với switch port, máy chủ DHCP, tài khoản mạng và thiết bị thực tế.
-- **Change management:** so sánh thiết bị mới với kế hoạch triển khai, thay máy, mở rộng dịch vụ và thu hồi tài sản.
-- **Address management:** phát hiện cấp phát trùng, thiết bị dùng IP ngoài scope, cấu hình DHCP sai và IP tĩnh không được quản lý.
+- **Asset discovery:** knowing what assets just appeared, who owns them, their purpose, and whether they are recorded in CMDB/IPAM.
+- **Network Access Control (NAC):** enforcing VLAN/SSID/resource authorization instead of assuming an IP address implies trust.
+- **Threat detection:** spotting unfamiliar assets inside the management plane, server networks, or sensitive data segments.
+- **Incident response:** tying an IP at incident time to a switch port, DHCP server, network account, and physical hardware.
+- **Change management:** reconciling newly observed gear against deployment schedules, hardware swaps, service expansions, and retirements.
+- **Address management:** catching duplicate allocations, out-of-scope IPs, DHCP misconfigurations, and unmanaged static IPs.
 
-Trong module `SECURITY_NETWORK_SECURITY`, năng lực này bổ trợ trực tiếp cho **segmentation, firewall, VPN, IDS/IPS, bảo vệ DNS, wireless security, cloud security và mô hình hóa mối đe dọa**. Nhìn thấy một endpoint mới là điểm khởi đầu cho **xác minh danh tính và áp chính sách**, không phải bằng chứng ngay lập tức về xâm nhập.
+Within the `SECURITY_NETWORK_SECURITY` module, this capability directly supports **segmentation, firewalls, VPNs, IDS/IPS, DNS protection, wireless security, cloud security, and threat modeling**. Seeing a new endpoint is the trigger for **identity verification and policy enforcement**, not instant proof of compromise.
 
-> **Nguyên tắc quan trọng:** “Mới thấy trong telemetry” khác với “thiết bị vật lý mới”; “không có trong inventory” khác với “độc hại”; và “nhận DHCP lease thành công” khác với “được phép truy cập hệ thống nhạy cảm”.
+> **Core principle:** "Newly seen in telemetry" is not the same as "new physical device"; "absent from inventory" is not the same as "malicious"; and "successfully received a DHCP lease" is not the same as "authorized to access sensitive systems."
 
-### 1.1. Những khái niệm dễ nhầm
+### 1.1. Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Điều không thể suy ra trực tiếp |
+| Concept | Meaning | What Cannot Be Inferred Directly |
 |---|---|---|
-| **New IP** | Một địa chỉ vừa được cấp/quan sát | Không chứng minh có thiết bị mới |
-| **New MAC** | Một địa chỉ MAC chưa thấy trong tập dữ liệu | Không chứng minh là phần cứng mới; MAC có thể ngẫu nhiên hoặc giả mạo |
-| **New DHCP client ID** | Một identifier DHCP mới xuất hiện | Không bảo đảm tương ứng duy nhất với thiết bị vật lý |
-| **New lease** | Server vừa cấp một lease hoặc thay binding | Không chứng minh người dùng có quyền truy cập nội bộ |
-| **First seen** | Thời điểm một nguồn telemetry lần đầu ghi nhận entity | Không phải thời điểm thiết bị được chế tạo hoặc kết nối lần đầu trên toàn tổ chức |
-| **Unknown asset** | Không khớp inventory đủ tin cậy tại thời điểm đối chiếu | Không tự đồng nghĩa thiết bị trái phép |
-| **Unauthorized device** | Thiết bị đã được xác minh không đáp ứng chính sách cho zone/loại truy cập | Cần bằng chứng, chính sách và quyết định có thẩm quyền |
-| **Rogue DHCP server** | Server không được ủy quyền cung cấp DHCP service | Là nguy cơ riêng; không nên đánh đồng với DHCP client lạ |
+| **New IP** | An address just allocated/observed | Does not prove a new device exists |
+| **New MAC** | A MAC address unseen in the dataset | Does not prove new hardware; MACs can be randomized or spoofed |
+| **New DHCP client ID** | A newly seen DHCP identifier | Does not guarantee a 1:1 tie to physical hardware |
+| **New lease** | Server just issued a lease or changed binding | Does not prove internal access rights |
+| **`First seen`** | Timestamp a telemetry source first observed an entity | Not when the hardware was built or first touched the organization |
+| **Unknown asset** | No match in trusted inventory at correlation time | Not automatically an unauthorized device |
+| **Unauthorized device** | Device verified as violating zone/access policy | Requires evidence, policy evaluation, and authorized decision |
+| **Rogue DHCP server** | Unauthorized server providing DHCP service | A distinct threat; never conflate with an unknown DHCP client |
 
-## 2. DHCPv4 cung cấp những tín hiệu gì?
+## 2. What Signals Does DHCPv4 Provide?
 
-**DHCPv4** cung cấp cấu hình IPv4 tự động cho client. Quá trình thường được mô tả bằng bốn thông điệp **DORA**:
+**DHCPv4** delivers automatic IPv4 configuration to clients. Initial exchanges typically use four messages—**DORA**:
 
 ```mermaid
 sequenceDiagram
     participant C as DHCP Client
     participant S as DHCP Server
-    C->>S: DHCPDISCOVER (tìm server)
-    S-->>C: DHCPOFFER (đề nghị cấu hình)
-    C->>S: DHCPREQUEST (yêu cầu địa chỉ/cấu hình)
-    S-->>C: DHCPACK (xác nhận lease)
-    Note over C,S: Qua relay khi khác subnet; luồng thực tế có thể khác
+    C->>S: DHCPDISCOVER (find server)
+    S-->>C: DHCPOFFER (propose config)
+    C->>S: DHCPREQUEST (request address/config)
+    S-->>C: DHCPACK (confirm lease)
+    Note over C,S: Via relay across subnets; live flows vary
 ```
 
-DHCPv4 thường dùng **UDP/67 (server)** và **UDP/68 (client)**. Khi server khác subnet, **DHCP relay agent** chuyển tiếp message qua ranh giới mạng, có thể đặt thông tin gateway/relay trong `giaddr` và gắn **Option 82** theo thiết bị/chính sách.
+DHCPv4 typically uses **UDP/67 (server)** and **UDP/68 (client)**. Across subnets, a **DHCP relay agent** forwards messages across network boundaries, inserting gateway/relay info into `giaddr` and optionally **Option 82** per hardware and policy.
 
-**Không phải mọi client đều đi qua DORA đầy đủ ở mọi lần kết nối.** Client có thể renew hoặc rebind bằng DHCPREQUEST mà không phát DHCPDISCOVER mới. Hệ thống theo dõi chỉ bắt sự kiện DHCPDISCOVER sẽ bỏ lỡ thiết bị ở một số tình huống.
+**Not every client runs full DORA on every connection.** Clients renew or rebind with DHCPREQUEST without sending a new DHCPDISCOVER. Monitoring pipelines that watch only DHCPDISCOVER will miss devices in several scenarios.
 
-### 2.1. Trường DHCPv4 thường liên quan nhận diện
+### 2.1. DHCPv4 Fields Tied to Identification
 
-| Trường/sự kiện | Thông tin cung cấp | Cảnh báo khi dùng để nhận diện |
+| Field / Event | Information Provided | Caveat When Used for Identification |
 |---|---|---|
-| `chaddr` | Địa chỉ phần cứng client trong thông điệp DHCP | MAC có thể bị thay đổi, ngẫu nhiên hóa hoặc giả mạo |
-| **Option 61 (Client Identifier)** | Identifier do client khai báo | Có thể khác MAC; format/độ ổn định phụ thuộc client |
-| **Option 12 (Host Name)** | Tên host client đề xuất | Có thể thiếu, đổi tên, trùng hoặc do client tự khai |
-| **Option 81 (Client FQDN)** | Thông tin FQDN phục vụ cập nhật DNS theo thỏa thuận | Không chứng minh danh tính hoặc chủ sở hữu |
-| `yiaddr` / địa chỉ cấp | IPv4 được server đề nghị/cấp | Có thể được cấp lại hoặc chuyển cho thiết bị khác về sau |
-| **DHCPACK** | Server xác nhận lease/cấu hình | Không bảo đảm endpoint còn online sau đó |
-| **DHCPNAK** | Server từ chối request trong tình huống giao thức xác định | Có thể do đổi subnet/cấu hình, không nhất thiết tấn công |
-| **DHCPDECLINE** | Client báo địa chỉ được đề nghị có vẻ đã dùng | Tín hiệu cần xem IP conflict, không tự kết luận spoofing |
-| **DHCPRELEASE** | Client thông báo không dùng lease | Không phải client nào cũng gửi RELEASE khi tắt máy |
-| **Option 82 (Relay Agent Information)** | Có thể cung cấp thông tin circuit/remote ID theo thiết bị relay | Phải tin nguồn relay, không coi là thuộc tính toàn cầu luôn có |
-| **Server ID, scope, relay/giaddr** | Giúp xác định máy chủ và mạng nguồn | Cần gắn nguồn log, VLAN và server đúng thời gian |
+| `chaddr` | Client hardware address inside DHCP message | MAC can be altered, randomized, or spoofed |
+| **Option 61 (Client Identifier)** | Client-declared identifier | Can differ from MAC; format/stability varies by client |
+| **Option 12 (Host Name)** | Client-proposed hostname | Can be missing, renamed, duplicated, or forged |
+| **Option 81 (Client FQDN)** | FQDN metadata for negotiated DNS updates | Proves neither identity nor ownership |
+| `yiaddr` / assigned IP | IPv4 offered/assigned by server | Can be recycled or reassigned to another device later |
+| **DHCPACK** | Server confirms lease/config | Does not guarantee endpoint stays online afterward |
+| **DHCPNAK** | Server denies request in protocol-defined cases | May stem from subnet/config shift, not necessarily attack |
+| **DHCPDECLINE** | Client reports offered IP appears in use | Signals IP conflict check; do not jump to spoofing |
+| **DHCPRELEASE** | Client signals lease relinquishment | Not every client sends RELEASE on shutdown |
+| **Option 82 (Relay Agent Information)** | May supply circuit/remote ID per relay device | Relay source must be trusted; not universally present |
+| **Server ID, scope, relay/`giaddr`** | Helps pinpoint issuing server and source network | Must tie logs, VLAN, and server accurately in time |
 
-**Thông tin client tự khai** như hostname, client identifier hoặc vendor-class có thể hữu ích để phân nhóm nhưng **không phải bằng chứng xác thực mạnh**. Thiết kế nên phân biệt trường đã được thiết bị hạ tầng tin cậy ghi nhận với trường do endpoint có thể tùy ý đặt.
+**Self-reported client fields** such as hostname, client identifier, or vendor-class help categorize hosts, but **are not strong authentication**. Architectures must distinguish infrastructure-recorded fields from endpoint-supplied claims.
 
-### 2.2. Một lease không phải danh tính người dùng
+### 2.2. A Lease Is Not a User Identity
 
-Ví dụ:
+Example:
 
 ```text
-10:00 UTC: DHCP server cấp 192.0.2.20 cho MAC-A
-10:30 UTC: MAC-A ngắt kết nối hoặc hết lease
-11:00 UTC: DHCP server cấp 192.0.2.20 cho MAC-B
+10:00 UTC: DHCP server leases 192.0.2.20 to MAC-A
+10:30 UTC: MAC-A disconnects or lease expires
+11:00 UTC: DHCP server leases 192.0.2.20 to MAC-B
 ```
 
-Một alert firewall lúc **10:10** và một alert lúc **11:10** dù có cùng IP nguồn **không nhất thiết xuất phát từ cùng thiết bị**. Để điều tra phải dùng **đúng thời gian**, lease history, relay/scope, NAT/VPN mapping và bằng chứng switch/NAC.
+A firewall alert at **10:10** and another at **11:10** sharing the same source IP **do not necessarily come from the same device**. Investigations require **accurate timestamps**, lease history, relay/scope, NAT/VPN mappings, and switch/NAC evidence.
 
-Bản ghi cấp lease cần tối thiểu các thông tin `lease_start`, `lease_end/expiry`, `observed_at`, server/scope, IP và client identity **theo khả năng log thực tế**. Sự kiện DHCPACK là một mốc xử lý cấu hình, **không thay thế toàn bộ lịch sử sống/chết của thiết bị**.
+Lease records should capture at minimum `lease_start`, `lease_end/expiry`, `observed_at`, server/scope, IP, and client identity **subject to real logging capabilities**. A DHCPACK marks a configuration milestone, **not an endpoint's full online/offline history**.
 
-### 2.3. DHCP relay và vị trí quan sát
+### 2.3. DHCP Relays and Observation Points
 
-Một DHCP server tập trung có thể cấp lease cho nhiều VLAN/subnet. Nếu không có `scope`, `giaddr`, Option 82 hoặc dữ liệu network device tương ứng, bản ghi lease khó cho biết client đã nối vào **switch port/SSID nào**.
+One centralized DHCP server can serve many VLANs/subnets. Without `scope`, `giaddr`, Option 82, or network-device data, lease logs alone rarely reveal **which switch port or SSID** the client used.
 
 ```text
 Endpoint -- Access switch / AP -- VLAN / DHCP relay -- DHCP server
@@ -105,204 +105,204 @@ Endpoint -- Access switch / AP -- VLAN / DHCP relay -- DHCP server
             +--------------- Asset correlation ------+
 ```
 
-Một log từ server **có thể không phản ánh đầy đủ đường L2**, còn MAC trong message có thể không đủ tin cậy để quy kết người dùng. Cần tương quan với **switch/WLC/NAC** tại cùng thời điểm.
+Server logs **may omit the full L2 path**, and MACs inside DHCP payloads cannot safely attribute users on their own. Correlate with **switches/WLCs/NAC** at the same timestamp.
 
-## 3. IPv6 làm thay đổi bài toán nhận diện thế nào?
+## 3. How Does IPv6 Change Device Identification?
 
-Không thể dùng **DHCPv4 lease logs** để khẳng định đã kiểm kê toàn bộ thiết bị trong mạng **dual-stack**.
+You cannot rely on **DHCPv4 lease logs** to claim complete visibility of devices in a **dual-stack** network.
 
 ### 3.1. DHCPv6
 
-DHCPv6 sử dụng **UDP/546 cho client** và **UDP/547 cho server/relay**. Một luồng phổ biến gồm `SOLICIT → ADVERTISE → REQUEST → REPLY`, nhưng có thể có trường hợp **Rapid Commit** rút ngắn trao đổi khi các bên hỗ trợ.
+DHCPv6 uses **UDP/546 for clients** and **UDP/547 for servers/relays**. A common sequence is `SOLICIT → ADVERTISE → REQUEST → REPLY`, though **Rapid Commit** shortens exchanges when both sides support it.
 
-Những điểm khác so với DHCPv4:
+Key differences from DHCPv4:
 
-- DHCPv6 dùng **DUID (DHCP Unique Identifier)** để nhận dạng client/server và **IAID** để phân biệt những identity association; không thể mặc nhiên quy DUID thành MAC hiện tại.
-- Cơ chế relay có thông tin link/interface tùy triển khai; cần gắn với zone và đường vào thực tế.
-- **IA_NA** có thể liên quan địa chỉ IPv6 thông thường; **IA_PD** liên quan prefix delegation.
-- DHCPv6 **không phải cơ chế phổ quát để cung cấp default gateway cho host IPv6**; thông tin router/default route thường đến từ **Router Advertisement (RA)**.
-- Một thiết bị có thể dùng DHCPv6, SLAAC, địa chỉ tĩnh hoặc kết hợp nhiều cách.
+- DHCPv6 uses **DUID (DHCP Unique Identifier)** to identify clients/servers and **IAID** to separate identity associations; never map DUID 1:1 to a live MAC by default.
+- Relay mechanisms carry link/interface metadata depending on implementation; map them to real zones and ingress paths.
+- **`IA_NA`** handles ordinary IPv6 addresses; **`IA_PD`** handles prefix delegation.
+- DHCPv6 **is not the universal mechanism delivering default gateways to IPv6 hosts**; router/default-route data normally arrives via **Router Advertisements (RAs)**.
+- One device can combine DHCPv6, SLAAC, and static addresses simultaneously.
 
-**Một DUID có thể ổn định qua các lần kết nối tùy client**, nhưng việc thay OS, clone VM, image lỗi hoặc thiết lập quyền riêng tư cũng có thể khiến identifier thay đổi/trùng. Cần phân tích thay vì gắn nhãn “một DUID = một máy” tuyệt đối.
+**A DUID may remain stable across connections on some clients**, yet OS reinstalls, VM cloning, broken images, or privacy settings can alter or duplicate it. Analyze carefully instead of treating "one DUID = one machine" as absolute.
 
-### 3.2. SLAAC, Router Advertisement và Neighbor Discovery
+### 3.2. SLAAC, Router Advertisements, and Neighbor Discovery
 
-Với **Stateless Address Autoconfiguration (SLAAC)**, host có thể tự tạo địa chỉ IPv6 dựa trên prefix do RA thông báo, không cần nhận IPv6 address lease từ DHCPv6 server.
+With **Stateless Address Autoconfiguration (SLAAC)**, hosts generate IPv6 addresses from RA-announced prefixes without requesting an IPv6 address lease from a DHCPv6 server.
 
-Các thành phần liên quan:
+Key components:
 
-- **Router Advertisement (RA):** router thông báo prefix và những tham số liên quan trên link.
-- **Neighbor Discovery (ND):** cơ chế tìm neighbor/router và quản lý một số quan hệ IPv6; xem neighbor table để lấy bằng chứng địa chỉ hiện diện.
-- **Duplicate Address Detection (DAD):** giúp host kiểm tra địa chỉ IPv6 được chọn không xung đột trên link theo cách giao thức định nghĩa.
-- **Privacy/temporary IPv6 addresses:** host có thể dùng nhiều địa chỉ hoặc thay đổi interface identifier theo thời gian để giảm khả năng theo dõi.
+- **Router Advertisement (RA):** routers announce prefixes and link parameters.
+- **Neighbor Discovery (ND):** discovers neighbors/routers and manages link-layer IPv6 bindings; neighbor tables reveal active addresses.
+- **Duplicate Address Detection (DAD):** lets hosts verify candidate IPv6 uniqueness on-link per protocol rules.
+- **Privacy/temporary IPv6 addresses:** hosts hold multiple addresses and rotate interface identifiers over time to resist tracking.
 
-Vì vậy, một laptop có thể có **một MAC Wi-Fi**, **nhiều địa chỉ IPv6** và **một lease DHCPv4**, hoặc **không có DHCPv6 lease**. Alert chỉ dựa “IPv6 mới thấy” có thể sinh quá nhiều false positive.
+Thus a single laptop may hold **one Wi-Fi MAC**, **multiple IPv6 addresses**, and **one DHCPv4 lease**—or **zero DHCPv6 leases**. Alerting solely on "unseen IPv6 address" generates massive false positives.
 
-### 3.3. Những nguồn cần kết hợp cho IPv6
+### 3.3. Sources to Combine for IPv6
 
-| Nguồn | Đóng góp | Giới hạn |
+| Source | Contribution | Limitations |
 |---|---|---|
-| DHCPv6 logs | DUID, IAID, địa chỉ/prefix và thời hạn theo server | Không thấy các địa chỉ chỉ được tạo bởi SLAAC |
-| Router/host ND cache | IPv6 ↔ link-layer neighbor theo thời điểm | Cache có thể stale, bị giả mạo, không đầy đủ |
-| Switch/WLC/NAC | Port/SSID và xác thực thiết bị | Không mặc nhiên thấy mọi địa chỉ IPv6 được host tạo |
-| IPv6 firewall/flow logs | Traffic thực tới/vượt qua ranh giới | Không bảo đảm gắn được với danh tính vật lý |
-| EDR/MDM/agent | Tập địa chỉ trên host, device ID | Phụ thuộc độ phủ agent và chính sách thu thập |
-| IPAM/CMDB | Prefix ownership, subnet, zone và inventory | Cần cập nhật và đối chiếu thời điểm |
+| DHCPv6 logs | DUID, IAID, server-assigned addresses/prefixes, lifetimes | Blind to SLAAC-only addresses |
+| Router/host ND caches | Time-bounded IPv6 ↔ link-layer neighbor mappings | Caches can go stale, be spoofed, or be incomplete |
+| Switches/WLCs/NAC | Ports/SSIDs and device authentication | Do not inherently observe all host-generated IPv6 addresses |
+| IPv6 firewall/flow logs | Actual traffic crossing boundaries | Does not guarantee physical identity linkage |
+| EDR/MDM/agents | Full local host addresses, device ID | Limited by agent coverage and collection policy |
+| IPAM/CMDB | Prefix ownership, subnets, zones, inventory | Requires timely updates and timestamp correlation |
 
-**DHCP snooping của IPv4 không tự động xử lý mọi rủi ro IPv6.** Cần rà soát riêng tính năng bảo vệ **rogue RA, rogue DHCPv6 và ND/source address** theo nhà cung cấp switch/WLC.
+**IPv4 DHCP snooping does not automatically cover IPv6 threats.** Separately evaluate **rogue RA, rogue DHCPv6, and ND/source-address** protections supported by your switches and WLCs.
 
-## 4. “Thiết bị mới” phải được định nghĩa theo ngữ cảnh
+## 4. "New Device" Must Be Defined in Context
 
-Một detector tốt không chỉ đếm khóa chưa thấy trong database.
+An effective detector does more than count unseen database keys.
 
-### 4.1. Các trạng thái đề xuất
+### 4.1. Recommended Lifecycle States
 
-| Trạng thái | Ý nghĩa | Hành động điển hình |
+| State | Meaning | Typical Action |
 |---|---|---|
-| `KNOWN_ACTIVE` | Asset đã được inventory/ủy quyền và có bằng chứng đang hoạt động | Theo dõi bình thường |
-| `KNOWN_REAPPEARED` | Asset đã biết xuất hiện lại sau thời gian vắng mặt | Kiểm tra thay đổi port/zone nếu bất thường |
-| `NEW_OBSERVED` | Nhận được một dấu hiệu của entity chưa từng thấy tại nguồn hiện tại | Bổ sung telemetry, chưa quy kết |
-| `UNKNOWN_CANDIDATE` | Không khớp inventory và có dấu hiệu presence đủ để xem xét | Enrich, yêu cầu xác minh owner |
-| `PENDING_REGISTRATION` | Thiết bị mới đang trong onboarding/đăng ký hợp lệ | Quyền hạn theo vùng onboarding |
-| `AUTHORIZED_NEW` | Đã xác minh và được phê duyệt theo chính sách | Gắn owner/asset ID, áp profile NAC đúng |
-| `UNAUTHORIZED_CONFIRMED` | Đã có bằng chứng vi phạm quyền truy cập tại zone | Phản ứng theo mức độ rủi ro, có audit |
-| `INACTIVE/RETIRED` | Không còn hoạt động hoặc đã thu hồi theo inventory | Không tự động tái cấp quyền nếu thiết bị xuất hiện lại |
+| `KNOWN_ACTIVE` | Inventoried/authorized asset with current activity evidence | Routine monitoring |
+| `KNOWN_REAPPEARED` | Known asset reappearing after absence | Check port/zone changes if anomalous |
+| `NEW_OBSERVED` | First signal of an entity unseen in current source | Gather more telemetry; do not attribute yet |
+| `UNKNOWN_CANDIDATE` | No inventory match with sufficient presence evidence for review | Enrich, request owner confirmation |
+| `PENDING_REGISTRATION` | New device currently in valid onboarding/enrollment | Restrict to onboarding-zone permissions |
+| `AUTHORIZED_NEW` | Verified and approved per policy | Assign owner/asset ID; apply proper NAC profile |
+| `UNAUTHORIZED_CONFIRMED` | Confirmed evidence of policy violation in zone | Respond proportional to risk with audit trail |
+| `INACTIVE/RETIRED` | Decommissioned or revoked in inventory | Never auto-reauthorize if it reappears |
 
-Đây là **mô hình trạng thái cho bài học**, không phải schema cố định của một sản phẩm. Có thể bổ sung `INVESTIGATION_PENDING`, `QUARANTINED`, `DATA_INSUFFICIENT` theo nhu cầu.
+This is a **lesson state model**, not a fixed product schema. States like `INVESTIGATION_PENDING`, `QUARANTINED`, or `DATA_INSUFFICIENT` can be added as needed.
 
-### 4.2. Ba loại “first seen” riêng biệt
+### 4.2. Three Distinct Meanings of "First Seen"
 
-1. **First seen by source:** lần đầu **DHCP server A** hoặc **switch B** quan sát một identifier.
-2. **First seen by zone:** lần đầu một asset xuất hiện trong một VLAN/SSID/management segment, kể cả đã được biết ở zone khác.
-3. **First seen enterprise-wide:** lần đầu tổ chức nhận dạng một asset đã được tương quan từ nhiều nguồn.
+1. **First seen by source:** the first time **DHCP server A** or **switch B** observed an identifier.
+2. **First seen by zone:** the first time an asset appeared in a given VLAN/SSID/management segment, even if already known elsewhere.
+3. **First seen enterprise-wide:** the first time the organization recognized a multi-source correlated asset.
 
-Trong pipeline, mỗi thời điểm cần đi kèm **nguồn và tiêu chí định danh**. Một hệ thống vừa bật thu thập DHCP logs hôm nay sẽ đánh dấu hàng trăm thiết bị là “first seen”, dù chúng đã tồn tại nhiều năm.
+Pipelines must attach **source and identification criteria** to every timestamp. A collector newly enabled on DHCP logs today will label hundreds of long-standing devices as "first seen."
 
-### 4.3. New asset vs new attachment vs new address
+### 4.3. New Asset vs. New Attachment vs. New Address
 
 ```text
-Asset đã biết, đổi từ Wi-Fi sang Ethernet
-  -> New attachment (interface/port), không nhất thiết new asset
+Known asset switches from Wi-Fi to Ethernet
+  -> New attachment (interface/port), not necessarily a new asset
 
-Asset đã biết, renew sang IPv4 khác
-  -> New address/lease, không nhất thiết new asset
+Known asset renews onto a different IPv4
+  -> New address/lease, not necessarily a new asset
 
-Cùng điện thoại dùng private MAC khác trên SSID khác
-  -> New observed MAC, không chắc new physical device
+Same phone uses a different private MAC on another SSID
+  -> New observed MAC, not necessarily new physical hardware
 
-Một thiết bị cắm trái phép vào management VLAN
-  -> New presence in sensitive zone; mức ưu tiên cao hơn
+Unauthorized device plugs into management VLAN
+  -> New presence in sensitive zone; higher priority
 
-VM/container được tạo theo lịch autoscaling
-  -> New workload instance có thể hợp lệ theo inventory/IaC
+VM/container created on an autoscaling schedule
+  -> New workload instance potentially valid per inventory/IaC
 ```
 
-Quyết định “mới” cần so với **đối tượng cần bảo vệ**: máy vật lý, network interface, workload, user, session hay kết nối mạng.
+Define "new" relative to **what is being protected**: physical machine, network interface, workload, user, session, or network attachment.
 
-## 5. Nguồn telemetry: DHCP là một mảnh ghép
+## 5. Telemetry Sources: DHCP Is Just One Piece
 
-### 5.1. Ma trận nguồn bằng chứng
+### 5.1. Evidence Source Matrix
 
-| Nguồn | Bằng chứng hữu ích | Điều không được khẳng định chỉ từ nguồn đó |
+| Source | Useful Evidence | What Must Never Be Claimed from That Source Alone |
 |---|---|---|
-| **DHCPv4/v6 server** | Lease, client ID/DUID, IP, scope, lease interval, server | Client chắc chắn còn online hoặc được phép vào ứng dụng |
-| **DHCP relay / Option 82** | Circuit/relay identity, subnet gốc tùy triển khai | Danh tính người dùng đã xác thực |
-| **Switch MAC/FDB table** | MAC vừa được học ở port/VLAN | MAC là thật hoặc host còn đó sau khi aging |
-| **Switch port link events** | Link up/down, port, trạng thái PoE | Có đúng một endpoint; sau unmanaged switch có thể nhiều thiết bị |
-| **ARP table / ARP inspection** | IPv4 ↔ MAC/neighbor theo thời điểm | ARP là xác thực mạnh hoặc thông tin không stale |
-| **IPv6 ND table** | IPv6 ↔ neighbor/link-layer association | Một IPv6 tương đương một thiết bị vật lý |
-| **802.1X/RADIUS accounting** | Authenticated principal/device, NAS, port/SSID, session | Mỗi principal tương đương một máy trong mọi cấu hình |
-| **Wireless controller/AP** | Association/disassociation, SSID, AP, client MAC | MAC private là định danh bền vững across SSID |
-| **NAC/MDM/EDR** | Device ID, posture, chứng thư, managed status | Agent luôn có mặt trên mọi BYOD/IoT |
-| **IPAM/CMDB** | IP/subnet/owner, asset lifecycle, expected role | Inventory không bao giờ trễ hoặc sai |
-| **Firewall/NetFlow/IPFIX** | Traffic thực từ nguồn tới đích theo thời gian | Biết tên người dùng nếu chỉ có IP/NAT |
-| **DNS/DHCP dynamic DNS** | Hostname/FQDN liên quan địa chỉ | Hostname là danh tính đáng tin |
-| **Cloud/IaC/Kubernetes** | VM instance ID, NIC ID, workload identity, deployment | IP/MAC một workload ephemeral sẽ luôn ổn định |
+| **DHCPv4/v6 server** | Leases, client ID/DUID, IP, scope, lease window, server | Client is still online or authorized to access applications |
+| **DHCP relay / Option 82** | Circuit/relay ID, source subnet depending on setup | Authenticated user identity |
+| **Switch MAC/FDB table** | MAC recently learned on port/VLAN | MAC is genuine or host stayed attached after aging |
+| **Switch port link events** | Link up/down, port, PoE state | Exactly one endpoint exists; unmanaged switches hide multiple devices |
+| **ARP table / ARP inspection** | Point-in-time IPv4 ↔ MAC/neighbor | ARP is strong authentication or never stale |
+| **IPv6 ND table** | IPv6 ↔ neighbor/link-layer binding | One IPv6 equals one physical machine |
+| **802.1X/RADIUS accounting** | Authenticated principal/device, NAS, port/SSID, session | One principal equals one physical host in all setups |
+| **Wireless controller/AP** | Association/disassociation, SSID, AP, client MAC | Private MAC is durable across SSIDs |
+| **NAC/MDM/EDR** | Device ID, posture, certificates, managed status | Agents exist on all BYOD/IoT devices |
+| **IPAM/CMDB** | IP/subnet/owner, asset lifecycle, expected role | Inventory is never stale or wrong |
+| **Firewall/NetFlow/IPFIX** | Live source–destination–port flows over time | Who the user is when seeing only IP/NAT |
+| **DNS/DHCP dynamic DNS** | Hostname/FQDN tied to address | Hostname is trustworthy identity |
+| **Cloud/IaC/Kubernetes** | VM instance ID, NIC ID, workload identity, deployment | Ephemeral workload IP/MAC stays stable |
 
-Nguồn có thể báo **những sự thật khác nhau**: DHCPACK nói server cấp lease; AP association nói station kết nối; RADIUS Access-Accept nói thông tin xác thực được chấp nhận; firewall log nói một flow thực sự đi qua; CMDB nói **chủ sở hữu dự kiến**. Cần tách các sự kiện này thay vì gộp thành “thiết bị đã được cấp phép”.
+Sources report **different truths**: DHCPACK says the server leased an IP; AP association says a station joined wireless; RADIUS Access-Accept says credentials passed; firewall logs say a flow traversed; CMDB says **intended owner**. Keep these distinct rather than collapsing them into "device authorized."
 
-### 5.2. Độ phủ và điểm mù
+### 5.2. Coverage and Blind Spots
 
-- **Static IPv4:** thiết bị đặt IP tĩnh sẽ không có quá trình lấy lease trên DHCP server.
-- **IPv6 SLAAC:** thiết bị có thể giao tiếp IPv6 mà không có DHCPv6 record.
-- **Wi-Fi guest/captive portal:** cùng thiết bị có thể được quan sát qua MAC riêng của SSID.
-- **VPN/cloud overlay:** IP quan sát tại firewall có thể là IP tunnel, NAT hoặc proxy, không phải địa chỉ Wi-Fi của endpoint.
-- **Containers/VMs:** nhiều workload có thể được tạo/xóa trong thời gian ngắn; IP có thể tái sử dụng.
-- **SPAN/collector outage:** thiếu log do điểm quan sát lỗi không có nghĩa không có thiết bị.
-- **Unmanaged switch:** nhiều MAC phía sau một access port, khiến “port → thiết bị” không còn quan hệ một-một.
-- **Dual-stack:** IPv4 và IPv6 có thể chỉ hiện ở các hệ thống khác nhau; cần map về cùng asset khi có bằng chứng.
+- **Static IPv4:** statically configured devices never request DHCP leases.
+- **IPv6 SLAAC:** devices communicate over IPv6 with zero DHCPv6 records.
+- **Guest Wi-Fi / captive portal:** one device appears with SSID-specific randomized MACs.
+- **VPN/cloud overlays:** firewall-observed IPs may be tunnel, NAT, or proxy IPs rather than endpoint Wi-Fi addresses.
+- **Containers/VMs:** workloads spin up and tear down quickly with recycled IPs.
+- **SPAN/collector outages:** missing telemetry from a sensor drop never means zero devices.
+- **Unmanaged switches:** multiple MACs appear behind one access port, breaking 1:1 port-to-device mapping.
+- **Dual-stack:** IPv4 and IPv6 may surface in different logs; merge to one asset only with corroboration.
 
-Kết luận kiểm kê phải ghi **những mạng đã bao phủ, những giao thức đã quan sát và các nguồn còn thiếu**.
+Inventories must explicitly record **covered networks, observed protocols, and missing data sources**.
 
-## 6. Liên kết danh tính: không dùng một khóa duy nhất
+## 6. Identity Linkage: Never Depend on One Key Alone
 
-### 6.1. Thứ bậc tín hiệu nhận diện
+### 6.1. Identification Signal Hierarchy
 
-Một bảng gợi ý về **độ tin cậy trong điều kiện đã xác minh**:
+Illustrative table of **confidence under verified conditions**:
 
-| Tín hiệu | Độ phù hợp để nối asset | Cần kiểm tra |
+| Signal | Suitability for Asset Linkage | What to Verify |
 |---|---|---|
-| **Managed device ID / chứng thư thiết bị** | Cao nếu gắn qua quy trình cấp phát và xác thực đáng tin | Clone/compromise, vòng đời chứng thư, mapping tới asset |
-| **802.1X EAP-TLS identity + RADIUS session** | Tốt cho phiên truy cập có dây/Wi-Fi khi cấu hình đúng | Máy/chứng thư được dùng bởi ai, NAS/port/SSID, session time |
-| **Cloud instance/network-interface ID** | Tốt trong phạm vi tài khoản/provider tương ứng | Instance lifecycle, account/project/region, re-creation |
-| **MAC + switch port + VLAN + thời điểm** | Bằng chứng attachment khá hữu ích | MAC spoofing, private MAC, thiết bị sau switch |
-| **DHCPv4 client ID / DHCPv6 DUID** | Hữu ích để nối các lease theo client | Thay đổi, reuse, clone, implementation differences |
-| **IPv4/IPv6 address** | Phù hợp quy chiếu tạm thời trong đúng time window | Lease reuse, NAT, multiple addresses, SLAAC |
-| **Hostname / vendor class / OUI** | Có ích để gợi ý phân loại | Dễ giả mạo, trùng, randomization và vendor không luôn đúng |
+| **Managed device ID / device certificate** | High when provisioned and authenticated properly | Cloning/compromise, cert lifecycle, mapping to asset |
+| **802.1X EAP-TLS identity + RADIUS session** | Strong for wired/Wi-Fi sessions when configured cleanly | Who uses machine/cert, NAS/port/SSID, session window |
+| **Cloud instance/network-interface ID** | Strong within respective account/provider | Instance lifecycle, account/project/region, recreation |
+| **MAC + switch port + VLAN + timestamp** | Useful attachment evidence | MAC spoofing, private MACs, downstream hubs/switches |
+| **DHCPv4 client ID / DHCPv6 DUID** | Useful to chain leases per client | Changes, reuse, cloning, implementation differences |
+| **IPv4/IPv6 address** | Suitable for transient lookup within exact window | Lease reuse, NAT, multiple addresses, SLAAC |
+| **Hostname / vendor class / OUI** | Helpful classification hints | Easily spoofed, duplicated, randomized, inaccurate OUI |
 
-Đây không phải điểm số chuẩn hóa theo tiêu chuẩn. Một certificate chưa được cấp đúng hoặc endpoint bị chiếm quyền vẫn có thể tạo rủi ro. Ngược lại, một thiết bị không có EDR hoặc 802.1X có thể là IoT hợp lệ cần phương án nhận diện bù.
+This is not a standardized numerical scoring scheme. A poorly issued certificate or compromised endpoint still carries risk. Conversely, an IoT device lacking EDR or 802.1X may be legitimate and require compensating detection controls.
 
-### 6.2. MAC randomization và giả mạo địa chỉ
+### 6.2. MAC Randomization and Address Spoofing
 
-Nhiều hệ điều hành sử dụng **private/randomized MAC** trên Wi-Fi để tăng quyền riêng tư. MAC có thể ổn định trong một mạng nhưng khác trên mạng khác, hoặc thay đổi sau một khoảng/thao tác cấu hình theo hệ điều hành.
+Many operating systems use **private/randomized MACs** on Wi-Fi for privacy. A MAC may stay fixed on one network yet differ on another, or rotate periodically/upon config changes per OS rules.
 
-Hệ quả:
+Implications:
 
-- Một điện thoại có thể tạo **nhiều MAC được quan sát** trên các SSID.
-- Vendor/OUI lookup thường không giúp xác định hãng nếu địa chỉ là locally administered.
-- Một MAC “mới” sau roam hoặc reset cấu hình **không chắc là thiết bị mới**.
-- **MAC spoofing** có thể có biểu hiện giống MAC randomization; không phân biệt được chỉ bằng một cờ trong địa chỉ.
+- One phone can generate **multiple observed MACs** across SSIDs.
+- Vendor/OUI lookups fail on locally administered addresses.
+- A "new" MAC after roaming or config reset **is not necessarily a new device**.
+- **MAC spoofing** can mimic randomized MACs; a single address bit cannot distinguish them.
 
-Để giảm false positive, gắn với **danh tính Wi-Fi/802.1X, chứng thư thiết bị, phiên WLC, asset registry** theo chính sách và quyền riêng tư. Không coi việc dùng MAC ngẫu nhiên là hành vi độc hại mặc định.
+To curb false positives, tie records to **Wi-Fi/802.1X identity, device certificates, WLC sessions, and asset registries** per policy and privacy limits. Never treat MAC randomization as inherently malicious.
 
-### 6.3. Một địa chỉ IP qua thời gian có thể thuộc nhiều thiết bị
+### 6.3. One IP Over Time Can Belong to Multiple Devices
 
-Nếu IPAM cho thấy `192.0.2.30` từng gắn với `asset-A` rồi `asset-B`, flow log chỉ có IP và timestamp phải được nối với:
+If IPAM shows `192.0.2.30` belonged to `asset-A` and later `asset-B`, a flow log containing only IP and timestamp must be joined with:
 
-1. DHCP lease history hoặc static IP ownership tại thời điểm.
-2. VLAN/VRF/network segment và địa chỉ có thể trùng giữa các miền.
-3. NAT/CGNAT/VPN mapping nếu có.
-4. Switch FDB/ARP/ND/WLC association hoặc NAC session.
-5. Asset owner, chứng thư hoặc device identity nếu được ghi.
+1. DHCP lease history or static IP ownership at that timestamp.
+2. VLAN/VRF/network segment to avoid cross-domain IP collisions.
+3. NAT/CGNAT/VPN mappings if applicable.
+4. Switch FDB/ARP/ND/WLC associations or NAC sessions.
+5. Asset owners, certificates, or device identities where logged.
 
-Đừng tạo một asset mới cho mỗi IP mới, và cũng đừng gộp hai asset thành một chỉ vì từng dùng chung IP.
+Never spin up a new asset for every new IP, and never merge two distinct assets just because they reused the same IP.
 
-## 7. Pipeline xử lý sự kiện và đối chiếu IPAM
+## 7. Event Processing and IPAM Reconciliation Pipeline
 
-Một quy trình có thể tổ chức thành:
+A pipeline can be structured as:
 
 ```mermaid
 flowchart TD
-    D["DHCPv4/v6 + relay"] --> I["Ingest + chuẩn hóa"]
+    D["DHCPv4/v6 + relay"] --> I["Ingest + normalize"]
     S["Switch/WLC + ARP/ND"] --> I
     N["NAC/RADIUS + EDR"] --> I
-    I --> V["Kiểm tra nguồn / UTC / dedup / data quality"]
-    V --> C["Correlate theo asset, VLAN, IP/MAC và thời gian"]
-    C --> A["Đối chiếu CMDB/IPAM + expected zone + change ticket"]
-    A --> P{"Đã biết và đúng policy?"}
-    P -- "Có" --> K["Cập nhật last_seen / attachment"]
-    P -- "Chưa rõ" --> U["Unknown candidate + evidence + confidence"]
-    P -- "Vi phạm rõ" --> H["Risk review / NAC policy / incident"]
+    I --> V["Validate source / UTC / dedup / data quality"]
+    V --> C["Correlate by asset, VLAN, IP/MAC, and time"]
+    C --> A["Reconcile CMDB/IPAM + expected zone + change tickets"]
+    A --> P{"Known and policy-compliant?"}
+    P -- "Yes" --> K["Update last_seen / attachment"]
+    P -- "Unclear" --> U["Unknown candidate + evidence + confidence"]
+    P -- "Clear violation" --> H["Risk review / NAC policy / incident"]
     U --> T["Triage + owner verification"]
     T --> A
-    H --> L["Audit + revoke/quarantine nếu được phê duyệt"]
+    H --> L["Audit + revoke/quarantine if approved"]
     K --> O["Telemetry + coverage metrics"]
     L --> O
 ```
 
-### 7.1. Chuẩn hóa sự kiện
+### 7.1. Event Normalization
 
-Ví dụ bản ghi **giả lập**:
+Example **synthetic** record:
 
 ```json
 {
@@ -333,202 +333,202 @@ Ví dụ bản ghi **giả lập**:
 }
 ```
 
-`occurred_at` và `ingested_at` khác nhau: log có thể đến muộn. MAC/hostname/client ID trong ví dụ **không phải danh tính được xác minh**. Trường `asset_id=null` chỉ nói hệ thống chưa tìm được liên kết tại thời điểm xử lý.
+`occurred_at` and `ingested_at` differ because logs arrive delayed. The MAC/hostname/client ID here **are not verified identities**. `asset_id: null` simply states no inventory linkage was found at processing time.
 
-### 7.2. Những trường dữ liệu nên lưu
+### 7.2. Fields Worth Storing
 
-- **Event ID, type và nguồn** để deduplicate và truy vết.
-- **Event time UTC + ingestion time**, độ chính xác và độ lệch đồng hồ nếu biết.
-- **Site / VRF / VLAN / subnet / SSID / AP / switch & port** trong phạm vi có thể thu.
-- **DHCP server / scope / relay / Option 82 / message type**, thời gian bắt đầu/kết thúc lease.
-- **MAC/client identifier/DUID/IAID/IPv4/IPv6**, có ghi mức tin cậy của từng trường.
-- **Authenticated device/principal/session ID** từ NAC/RADIUS khi có và được phép.
+- **Event ID, type, and source** for deduplication and traceability.
+- **UTC event time + ingestion time**, precision, and clock skew if known.
+- **Site / VRF / VLAN / subnet / SSID / AP / switch & port** where collectable.
+- **DHCP server / scope / relay / Option 82 / message type**, lease start/expiry times.
+- **MAC/client identifier/DUID/IAID/IPv4/IPv6** with per-field confidence metadata.
+- **Authenticated device/principal/session ID** from NAC/RADIUS when present and authorized.
 - **Asset ID, owner, expected zone, approval/change ticket**, inventory revision.
 - **Detection rule, confidence, reason, action, action outcome**.
-- **Source health/sample/coverage**, vì detector không thể chính xác hơn telemetry đầu vào.
+- **Source health/sampling/coverage**, as detectors cannot outperform input telemetry.
 
-**Không thu thập tùy tiện dữ liệu nhạy cảm** từ thiết bị người dùng. MAC, IP, hostname, user và vị trí kết nối có thể là dữ liệu cá nhân hoặc có thể liên hệ tới cá nhân; cần kiểm soát truy cập, mục đích xử lý và retention phù hợp.
+**Never collect sensitive user-device data arbitrarily.** MACs, IPs, hostnames, users, and attachment locations can constitute personal or linkable data; enforce access controls, purpose limitation, and retention policies.
 
-### 7.3. Correlation theo thời gian và ngữ cảnh
+### 7.3. Time- and Context-Aware Correlation
 
-Mô hình logic cho một liên kết:
+Logical correlation model:
 
 ```text
 Candidate identity =
-  strong_device_identity (nếu đã xác thực)
-  HOẶC
-  nhóm bằng chứng (site + VLAN/SSID + MAC/client ID + time window)
+  strong_device_identity (if authenticated)
+  OR
+  evidence bundle (site + VLAN/SSID + MAC/client ID + time window)
   + network attachment (port/AP/relay)
   + inventory/owner/change context
 
-IP được dùng như thuộc tính có thời hạn:
+IP is treated as a time-bounded attribute:
   (VRF/site, IP, valid_from, valid_to, source)
 ```
 
-Sử dụng **khoảng thời gian nửa mở** `[start, end)` để tránh một IP tại đúng mốc chuyển lease bị gán đồng thời cho hai chủ, nhưng phải xử lý log thiếu hoặc đến muộn bằng trạng thái **unknown** chứ không tự suy ra duy nhất một thiết bị.
+Use **half-open intervals** `[start, end)` so an IP at a lease transition boundary isn't assigned simultaneously to two owners, while treating missing or late logs as **unknown** rather than guessing a single host.
 
-Một hệ thống tốt có thể giữ **nhiều giả thuyết identity** kèm confidence thay vì ép gộp các record chưa đủ chứng cứ.
+Well-engineered pipelines retain **multiple identity hypotheses** with confidence scores instead of forcing premature merges on weak evidence.
 
-## 8. Quy tắc phát hiện thiết bị mới theo mức độ rủi ro
+## 8. Risk-Based Detection Rules for New Devices
 
-### 8.1. Quy tắc ví dụ
+### 8.1. Example Rules
 
-| Điều kiện | Diễn giải ban đầu | Mức ưu tiên gợi ý |
+| Condition | Initial Interpretation | Suggested Priority |
 |---|---|---|
-| MAC/client ID lần đầu ở **guest VLAN**, có DHCPACK và AP association | Thiết bị guest mới; có thể là khách hợp lệ | Thấp, cần policy guest đúng |
-| MAC lần đầu ở **management VLAN**, switch port mới link up và không khớp NAC | Thiết bị lạ ở phân đoạn nhạy cảm | Cao, cần xác minh ngay |
-| Asset đã biết vừa đổi IPv4, cùng chứng thư/RADIUS identity | Address churn hợp lệ có khả năng cao | Thông tin |
-| MAC mới nhưng authenticated device ID đã biết | Có thể private MAC/adapter mới | Xem xét nếu zone/port bất thường |
-| IP tĩnh chưa có IPAM record, ARP + switch FDB cho thấy hoạt động | Unknown static endpoint candidate | Trung bình/cao theo zone |
-| DHCP server trái phép phát OFFER/ACK trên access port | Nguy cơ rogue DHCP, cần xử lý riêng | Cao, có thể là sự cố hạ tầng |
-| Cùng một IP ở cùng VRF/VLAN được hai MAC khác nhau tranh chấp | IP conflict/spoofing/misconfiguration | Trung bình/cao theo tác động |
-| DHCP client ID trùng trên nhiều host đồng thời | Clone/bug hoặc trùng định danh | Cần phân tích, không vội coi là botnet |
-| Cloud VM mới có instance ID và deployment ticket hợp lệ | Workload mới đã phê duyệt | Thông tin, cập nhật inventory |
+| First-time MAC/client ID in **guest VLAN**, with DHCPACK and AP association | New guest device; likely legitimate visitor | Low; ensure guest policy holds |
+| First-time MAC in **management VLAN**, switch port link-up, no NAC match | Unfamiliar device in sensitive segment | High; verify immediately |
+| Known asset changes IPv4 under same cert/RADIUS identity | Likely legitimate address churn | Informational |
+| New MAC yet known authenticated device ID | Possible private MAC or new adapter | Review if zone/port is unusual |
+| Static IP missing from IPAM, active in ARP + switch FDB | Unknown static endpoint candidate | Medium/high depending on zone |
+| Unauthorized DHCP server sends OFFER/ACK on access port | Rogue DHCP risk; handle separately | High; possible infrastructure fault |
+| Same IP in same VRF/VLAN contested by two MACs | IP conflict/spoofing/misconfiguration | Medium/high by impact |
+| Same DHCP client ID active across multiple hosts concurrently | Clone/bug or ID collision | Investigate; do not jump to botnet |
+| New cloud VM with valid instance ID and deployment ticket | Approved new workload | Informational; update inventory |
 
-**Ngưỡng và độ ưu tiên là ví dụ**, phải tùy môi trường, độ nhạy zone, khả năng giám sát và chính sách doanh nghiệp. Một host không có DHCP log **không được tự xem là an toàn**.
+**Thresholds and priorities are illustrative**, depending on environment, zone sensitivity, visibility, and enterprise policy. A host lacking DHCP logs **must never be presumed safe**.
 
-### 8.2. Bằng chứng tối thiểu trước khi tạo alert
+### 8.2. Minimum Corroboration Before Alerting
 
-Đối với **thiết bị mới chưa xác định**, nên yêu cầu một hoặc nhiều nguồn bổ trợ:
+For **unidentified new devices**, require one or more corroborating signals:
 
-- DHCP lease mới **và** WLC association hoặc switch FDB tại cùng site/zone.
-- Switch port link up **và** MAC thực sự tạo lưu lượng/ARP/ND trong cùng cửa sổ.
-- Một địa chỉ IP tĩnh không có DHCP nhưng có **ARP/ND + switch port** xác nhận sự hiện diện.
-- NAC xác thực danh tính thiết bị nhưng không tìm được inventory match — có thể ưu tiên cao hơn bản ghi MAC đơn lẻ.
-- Một DHCP OFFER từ server không được phép trên cổng không tin cậy — thuộc loại **rogue server detection**, xử lý theo chính sách khác.
+- New DHCP lease **plus** WLC association or switch FDB at the same site/zone.
+- Switch port link-up **plus** MAC generating traffic/ARP/ND within the same window.
+- Static IP lacking DHCP yet confirmed present by **ARP/ND + switch port**.
+- NAC authenticates a device identity lacking an inventory match—often higher priority than a bare MAC event.
+- DHCPOFFER from an unauthorized server on an untrusted port—classified as **rogue server detection** under its own runbook.
 
-Nếu chỉ có **một IP mới ở flow logs**, detector nên ghi `unattributed_new_address` hoặc `insufficient_identity_data` thay vì “máy tính lạ đã vào LAN”.
+If only **one new IP appears in flow logs**, emit `unattributed_new_address` or `insufficient_identity_data` rather than claiming "an unknown computer entered the LAN."
 
-### 8.3. Chấm ưu tiên không đánh đồng với xác suất tấn công
+### 8.3. Priority Is Not Attack Probability
 
-Một mô hình phân loại hành động có thể xét:
+A triage scoring model weighs:
 
-1. **Độ nhạy zone:** guest, user LAN, server, production, management/OOB.
-2. **Chất lượng định danh:** chứng thư đã xác minh, RADIUS session, MAC/port, chỉ IP.
-3. **Inventory mismatch:** không có owner, không nằm trong dải được phép, sai expected VLAN.
-4. **Hành vi traffic:** kết nối tới tài nguyên bị deny, bất thường IDS/IPS, DNS, truy cập admin.
-5. **Tác động:** hệ thống quan trọng hay IoT có quyền rộng.
-6. **Độ mới theo thời gian:** lần đầu sau bao lâu và có triển khai đúng lịch không.
+1. **Zone sensitivity:** guest, user LAN, server, production, management/OOB.
+2. **Identity assurance:** verified certificate, RADIUS session, MAC/port, IP-only.
+3. **Inventory mismatch:** missing owner, outside allowed ranges, wrong expected VLAN.
+4. **Traffic behavior:** denied connection attempts, IDS/IPS hits, DNS, admin access.
+5. **Blast radius:** critical infrastructure vs. restricted IoT.
+6. **Temporal novelty:** first appearance after long absence and alignment with change schedules.
 
-Có thể gán severity **cao** cho unknown candidate ở management VLAN dù độ tin cậy về **danh tính** mới ở mức trung bình. Ngược lại, một lease trong guest VLAN có độ chắc chắn cao rằng “client đang tồn tại” nhưng rủi ro an ninh có thể thấp nếu segmentation đúng.
+An unknown candidate on a management VLAN warrants **high** severity even with medium **identity confidence**. Conversely, a guest VLAN lease may have high certainty that "a client exists" yet carry low security risk when segmentation holds.
 
-**Severity**, **confidence** và **identity assurance** là các khái niệm khác nhau; nên lưu thành các trường riêng.
+**Severity**, **confidence**, and **identity assurance** are distinct concepts; store them in separate fields.
 
-## 9. Kiểm soát rogue DHCP, giả mạo và truy cập trái phép
+## 9. Controlling Rogue DHCP, Spoofing, and Unauthorized Access
 
-### 9.1. Rogue DHCP server
+### 9.1. Rogue DHCP Server
 
-Một thiết bị không được phép có thể trả DHCP OFFER/ACK, làm client nhận **gateway, DNS hoặc IP configuration không đúng**. Tác động có thể là mất mạng, chuyển hướng traffic hoặc làm suy giảm kiểm soát.
+An unauthorized device returning DHCP OFFER/ACK can push **bogus gateways, DNS, or IP configs** to clients, causing outages, traffic diversion, or weakened controls.
 
-Phòng vệ thường dùng:
+Common defenses:
 
-- **DHCP snooping** trên switch hỗ trợ: chỉ cổng tin cậy (ví dụ uplink đến DHCP server/relay đã được phê duyệt) được phép gửi một số message từ phía server; access port không tin cậy bị hạn chế.
-- Tách VLAN, quy hoạch server/relay và cập nhật danh mục **authorized DHCP servers**.
-- Cảnh báo khi thấy **DHCPOFFER/DHCPACK từ nguồn không được phê duyệt** tại vị trí không đúng.
-- Giới hạn rate và bảo vệ DHCP service theo tính năng thiết bị; theo dõi outage và relay error.
-- Kiểm tra định kỳ đường kết nối ở Wi-Fi, switch access, hypervisor vSwitch và lab/VM có DHCP server nội bộ.
+- **DHCP snooping** on supporting switches: permit server-side messages only on trusted ports (e.g., uplinks to authorized DHCP servers/relays); drop on untrusted access ports.
+- Segment VLANs, govern servers/relays, and maintain an **authorized DHCP servers** list.
+- Alert on **DHCPOFFER/DHCPACK from unapproved sources** at unexpected locations.
+- Apply rate limiting and DHCP service protection per hardware capability; monitor outages and relay errors.
+- Periodically audit Wi-Fi, access switches, hypervisor vSwitches, and labs/VMs running local DHCP servers.
 
-**Không bật DHCP snooping trên toàn mạng mà chưa kiểm tra topology.** Cấu hình trusted port sai có thể chặn DHCP hợp lệ và làm hàng loạt client không nhận được địa chỉ.
+**Never enable DHCP snooping network-wide without verifying topology.** Wrong trusted ports block legitimate DHCP and lock clients out of addresses.
 
-### 9.2. Dynamic ARP Inspection (DAI) và IP Source Guard
+### 9.2. Dynamic ARP Inspection (DAI) and IP Source Guard
 
-Trên các switch hỗ trợ:
+On supporting switches:
 
-- **Dynamic ARP Inspection (DAI)** giúp kiểm tra một số bản tin ARP dựa trên binding tin cậy, thường có thể liên kết với DHCP snooping database.
-- **IP Source Guard** có thể giới hạn source IP/MAC tại cổng theo binding/ACL trên nền tảng tương ứng.
-- DHCP snooping binding có thể cung cấp IP–MAC–VLAN–port cho một số cơ chế này.
+- **Dynamic ARP Inspection (DAI)** validates ARP messages against trusted bindings, often sourced from the DHCP snooping database.
+- **IP Source Guard** restricts source IP/MACs on ports against bindings/ACLs on supporting platforms.
+- DHCP snooping bindings supply IP–MAC–VLAN–port data for these controls.
 
-Tuy nhiên, **thiết bị IP tĩnh** không có DHCP snooping binding tương ứng sẽ cần **static binding/ACL hoặc cơ chế trust được cấu hình cẩn thận**; nếu bỏ qua có thể chặn nhầm máy chủ, thiết bị IoT hoặc hạ tầng.
+However, **static-IP devices** lack dynamic DHCP snooping bindings and need **static bindings/ACLs or carefully designed trust exceptions**; omitting them breaks servers, IoT, or infrastructure.
 
-DAI chỉ là cơ chế bảo vệ ARP trong IPv4; với IPv6 cần đánh giá **RA Guard, DHCPv6-Shield, ND inspection và IPv6 source guard** theo hỗ trợ và giới hạn của sản phẩm. RA Guard có yêu cầu xử lý extension headers/fragmentation an toàn trong triển khai; không được mặc định mọi switch có mức bảo vệ tương đương.
+DAI protects IPv4 ARP only; for IPv6, evaluate **RA Guard, DHCPv6-Shield, ND inspection, and IPv6 source guard** within vendor capabilities and limits. RA Guard requires safe extension-header/fragmentation handling; never assume every switch offers identical enforcement.
 
-### 9.3. NAC/802.1X và vùng onboarding
+### 9.3. NAC/802.1X and Onboarding Zones
 
-**802.1X/EAP** xác thực quyền truy cập trên switch/Wi-Fi khi thiết bị và hạ tầng hỗ trợ. NAC có thể dùng **RADIUS, dynamic VLAN, dACL, role/SGT, CoA/reauthentication** tùy nền tảng để đặt thiết bị vào vùng thích hợp.
+**802.1X/EAP** authenticates access on switches/Wi-Fi where endpoints and infrastructure support it. NAC uses **RADIUS, dynamic VLANs, dACLs, roles/SGTs, or CoA/reauthentication** depending on platform to place devices into right zones.
 
-Một luồng kiểm soát hợp lý:
+A sound control flow:
 
-1. Thiết bị kết nối, switch/AP ghi sự kiện **port/link hoặc association**.
-2. NAC kiểm tra danh tính người dùng/thiết bị, chứng thư và posture khi áp dụng.
-3. Unknown/unmanaged endpoint được đặt vào **guest/onboarding/remediation zone** có quyền hạn hẹp.
-4. DHCP/IPAM gắn IP với đúng zone; asset inventory được cập nhật khi có approval.
-5. Chỉ sau khi đạt policy, NAC/PEP mới cho phép mạng nội bộ/tài nguyên thích hợp.
-6. Khi thiết bị bị thu hồi hoặc trở nên không tuân thủ, reauthorize/disconnect/quarantine theo runbook.
+1. Device attaches; switch/AP emits **port/link or association** event.
+2. NAC evaluates user/device identity, certificates, and posture if applicable.
+3. Unknown/unmanaged endpoints land in a tightly restricted **guest/onboarding/remediation zone**.
+4. DHCP/IPAM assigns an IP matching that zone; inventory updates upon approval.
+5. Only after passing policy does NAC/PEP permit internal networks/resources.
+6. Upon revocation or non-compliance, reauthorize/disconnect/quarantine per runbook.
 
-**MAC Authentication Bypass (MAB)** là phương án cho một số thiết bị không hỗ trợ 802.1X nhưng yếu hơn chứng thư: MAC có thể giả mạo. Cần kết hợp segment riêng, port location, owner và giám sát.
+**MAC Authentication Bypass (MAB)** accommodates devices lacking 802.1X, yet is weaker than certificates because MACs can be spoofed. Compensate with dedicated segments, port location limits, owners, and close monitoring.
 
-### 9.4. IPAM không tự thay thế firewall
+### 9.4. IPAM Does Not Replace Firewalls
 
-Ghi một IP/host vào IPAM chỉ giúp **quản lý thông tin**; muốn ngăn truy cập trái phép còn cần **NAC, switch port policy, firewall, microsegmentation, VPN/ZTNA và authorization ở ứng dụng**.
+Recording an IP/host in IPAM merely **organizes metadata**; blocking unauthorized access requires **NAC, switch port policies, firewalls, microsegmentation, VPN/ZTNA, and application authorization**.
 
-Thiết bị lạ có IP từ DHCP nhưng bị NAC đặt trong guest VLAN không có đường đến production có thể là **mô hình an toàn hơn** so với tự cho phép mọi client đã nhận IP vào mạng nội bộ.
+An unknown device receiving a DHCP IP inside a guest VLAN isolated from production is a **much safer architecture** than letting any IP-bearing client reach internal networks.
 
-## 10. Thiết kế theo zone và môi trường
+## 10. Designing by Zone and Environment
 
-### 10.1. Mức kiểm soát khác nhau theo zone
+### 10.1. Control Depth by Zone
 
-| Zone | “Thiết bị mới” điển hình | Chính sách theo dõi |
+| Zone | Typical "New Device" | Monitoring Policy |
 |---|---|---|
-| **Guest Wi-Fi** | Khách/điện thoại có private MAC | Ghi session và sponsor khi cần; client isolation, egress Internet, hạn thời gian |
-| **Employee LAN/Wi-Fi** | Laptop mới, chuyển SSID, thay NIC | Đối chiếu 802.1X/MDM, owner, expected role; cảnh báo thiết bị không đăng ký |
-| **IoT/OT** | Camera, máy in, cảm biến, PLC theo chính sách | Inventory nghiêm ngặt, allowlist dịch vụ, switch port/segment và change window |
-| **Server/data center** | Bare-metal, VM, appliance | Đối chiếu deployment/IaC, hypervisor inventory, IPAM và firewall |
-| **Management/OOB** | Admin appliance, console server/BMC | Ưu tiên rất cao với thiết bị/port lạ, mạng quản trị tách biệt |
-| **Cloud VPC/VNet** | VM/NIC, workload autoscaling | Instance ID, security group/NSG, cloud inventory, activity log |
-| **Kubernetes** | Pod có IP ngắn hạn, node mới | Phân biệt pod/workload vs node; đối chiếu cluster/namespace/deployment/owner |
-| **VPN/remote access** | Client tunnel mới, virtual adapter | IdP/session/device ID, mapping VPN IP và remote posture |
+| **Guest Wi-Fi** | Visitor/phone with private MAC | Log sessions and sponsors if needed; client isolation, Internet egress, time limits |
+| **Employee LAN/Wi-Fi** | New laptop, SSID switch, NIC swap | Correlate 802.1X/MDM, owner, expected role; alert on unregistered gear |
+| **IoT/OT** | Cameras, printers, sensors, PLCs per policy | Strict inventory, service allowlists, port/segment locks, change windows |
+| **Server/data center** | Bare-metal, VMs, appliances | Correlate deployments/IaC, hypervisor inventory, IPAM, and firewalls |
+| **Management/OOB** | Admin appliances, console servers/BMCs | Highest priority on unknown devices/ports; dedicated management network |
+| **Cloud VPC/VNet** | VMs/NICs, autoscaled workloads | Instance IDs, security groups/NSGs, cloud inventory, activity logs |
+| **Kubernetes** | Short-lived pod IPs, new nodes | Separate pod/workload vs. node; correlate cluster/namespace/deployment/owner |
+| **VPN/remote access** | New client tunnels, virtual adapters | IdP/session/device IDs, VPN IP mappings, remote posture |
 
-Trong môi trường autoscaling, “IP mới” có thể xảy ra liên tục và hợp lệ. Nên giám sát theo **workload identity, deployment, namespace, cloud resource ID** thay vì coi mọi IP là thiết bị vật lý mới.
+In autoscaling environments, "new IPs" occur continuously and validly. Track by **workload identity, deployment, namespace, and cloud resource ID** instead of treating every IP as new hardware.
 
-### 10.2. Wi-Fi và roaming
+### 10.2. Wi-Fi and Roaming
 
-Ở Wi-Fi, cùng một station có thể di chuyển giữa các AP, renew IP hoặc đổi BSSID, nhưng vẫn là một thiết bị. WLC thường có log **association, reassociation, authentication, disassociation**, SSID và client MAC.
+In Wi-Fi, one station roams across APs, renews IPs, or switches BSSIDs while remaining one device. WLCs log **association, reassociation, authentication, disassociation**, SSID, and client MAC.
 
-Để tránh đếm trùng:
+To avoid double counting:
 
-- Gắn sự kiện roaming vào một **wireless session** nếu WLC cung cấp session identity đáng tin.
-- So mốc bắt đầu/kết thúc phiên và danh tính 802.1X/MDM khi có.
-- Không tạo “new device” mỗi lần client đổi AP.
-- Với private MAC, phân biệt **per-SSID identity** với **managed device identity**; không dùng MAC để theo dõi cá nhân ngoài mục đích và quyền được cấp.
+- Group roaming events under a single **wireless session** when the WLC supplies reliable session IDs.
+- Correlate session start/end timestamps with 802.1X/MDM identities when present.
+- Never mint a "new device" every time a client switches APs.
+- With private MACs, separate **per-SSID identity** from **managed device identity**; never track individuals beyond authorized purpose and scope.
 
-## 11. Vòng đời phản ứng và runbook điều tra
+## 11. Response Lifecycle and Investigation Runbook
 
-### Giai đoạn A — Xác nhận sự kiện
+### Phase A — Confirm the Event
 
-1. Xác minh **event type**: lease cấp mới, renew, switch MAC learned, AP association, ND neighbor, rogue offer hay inventory mismatch.
-2. Kiểm tra **source health**, dữ liệu trùng, ingestion delay và timestamp UTC.
-3. Đối chiếu asset/identifier theo **site, VRF, VLAN, port/AP và time window**.
-4. Xác định có đổi IP, đổi MAC, roaming hoặc workload autoscaling hợp lệ không.
-5. Gắn nhãn **new observed** hoặc **unknown candidate** và ghi mức tin cậy, không tự chuyển thành unauthorized.
+1. Verify **event type**: new lease, renewal, switch MAC learned, AP association, ND neighbor, rogue offer, or inventory mismatch.
+2. Check **source health**, duplicate ingestion, lag, and UTC timestamps.
+3. Match asset/identifier across **site, VRF, VLAN, port/AP, and time window**.
+4. Check for legitimate IP change, MAC rotation, roaming, or workload autoscaling.
+5. Tag **`new observed`** or **`unknown candidate`** with confidence—never jump straight to unauthorized.
 
-### Giai đoạn B — Enrich và xác định quyền
+### Phase B — Enrich and Determine Authorization
 
-6. Kiểm tra CMDB/IPAM, owner, request onboarding, change ticket hoặc danh sách thiết bị được duyệt.
-7. Xem RADIUS/NAC, MDM/EDR, chứng thư thiết bị và phiên Wi-Fi/VPN.
-8. Kiểm tra expected zone; thiết bị có ở management/production trái mục đích không?
-9. Đối chiếu firewall/NetFlow/DNS/IDS với hoạt động sau khi xuất hiện.
-10. Nếu không có câu trả lời đáng tin, chuyển cho **network owner, asset owner hoặc SOC** xác minh.
+6. Query CMDB/IPAM, owners, onboarding requests, change tickets, and approved hardware lists.
+7. Check RADIUS/NAC, MDM/EDR, device certificates, and Wi-Fi/VPN sessions.
+8. Verify expected zone; is the device improperly sitting in management/production?
+9. Check firewall/NetFlow/DNS/IDS logs for post-arrival activity.
+10. If unclear, escalate to **network owner, asset owner, or SOC** for confirmation.
 
-### Giai đoạn C — Giảm rủi ro có kiểm soát
+### Phase C — Controlled Risk Mitigation
 
-11. Với thiết bị chưa được phê duyệt, áp chính sách **least privilege/onboarding/quarantine** theo khả năng NAC và quyền vận hành, không mặc định cô lập toàn bộ subnet.
-12. Nếu phát hiện rogue DHCP/RA, xử lý **điểm phát không được ủy quyền** trên port/SSID/VM segment, kiểm tra cấu hình relay/trusted uplink.
-13. Nếu có dấu hiệu xâm nhập, phối hợp incident response để bảo toàn log và điều tra host/credential.
-14. Chỉ thực thi disable port, thay VLAN hoặc chặn network theo **runbook được cho phép** và phải có rollback/khả năng truy cập quản trị dự phòng.
-15. Ghi **action, owner, thời điểm, kết quả PEP, ảnh hưởng tới người dùng, lý do và ticket**.
+11. For unapproved devices, enforce **least privilege / onboarding / quarantine** via NAC as authorized rather than shutting down entire subnets.
+12. If rogue DHCP/RA is detected, isolate the **unauthorized emitter** at its port/SSID/VM segment and audit relay/trusted uplinks.
+13. If compromise is suspected, engage incident response to preserve logs and examine hosts/credentials.
+14. Disable ports, shift VLANs, or block networks strictly via **approved runbooks** with rollback and backup management access.
+15. Document **action, owner, timestamp, PEP outcome, user impact, justification, and ticket**.
 
-### Giai đoạn D — Đóng vòng lặp
+### Phase D — Close the Loop
 
-16. Nếu thiết bị hợp lệ, đăng ký asset ID, owner, expected zone, policy và vòng đời.
-17. Nếu được xác minh vi phạm, cập nhật incident, bằng chứng, phương án remediation và thời gian khắc phục.
-18. Nếu là false positive do MAC randomization, IP reuse hay log thiếu, cải tiến correlation rule.
-19. Rà soát stale IPAM entries, lease bindings, các rule ngoại lệ và coverage của telemetry.
+16. If legitimate, register asset ID, owner, expected zone, policy, and lifecycle.
+17. If confirmed unauthorized, update the incident with evidence, remediation steps, and resolution time.
+18. If a false positive from MAC randomization, IP reuse, or missing logs, refine correlation rules.
+19. Audit stale IPAM records, lease bindings, exceptions, and telemetry coverage.
 
-**Không gửi kết luận “đã chặn thiết bị” chỉ vì NAC/API nhận yêu cầu.** Phải xác nhận điểm thực thi đã áp profile/ACL hoặc cổng đã vào đúng trạng thái và kiểm tra lưu lượng tương ứng.
+**Never close an action as "device blocked" merely because a NAC/API accepted the call.** Verify the enforcement point actually applied the profile/ACL or port state and test traffic behavior.
 
-## 12. Giám sát: điều gì cần báo và đo?
+## 12. Monitoring: What to Report and Measure?
 
-### 12.1. Mẫu cảnh báo có thể hành động
+### 12.1. Actionable Alert Example
 
 ```json
 {
@@ -554,47 +554,47 @@ Trong môi trường autoscaling, “IP mới” có thể xảy ra liên tục 
 }
 ```
 
-Dữ liệu hoàn toàn **giả lập**. Độ ưu tiên `low` ở đây do **guest zone đã được giới hạn**, không có nghĩa danh tính MAC này chắc chắn an toàn. Nếu cùng dấu hiệu xuất hiện trên management VLAN, độ ưu tiên có thể tăng đáng kể.
+This record is completely **synthetic**. Priority is `low` because the **guest zone is already constrained**, not because the MAC identity is proven benign. The exact same observation on a management VLAN would carry much higher priority.
 
-### 12.2. Chỉ số vận hành
+### 12.2. Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Unknown candidates/site/day** | Tần suất thiết bị chưa khớp inventory, phân nhóm theo zone |
-| **New observations by source** | Số lượng lease, port link, WLC association, ND; phát hiện thay đổi coverage |
-| **Unknown resolved within SLA** | Khả năng xác minh và gắn owner sau alert |
-| **Unmanaged devices in sensitive zones** | Rủi ro cần ưu tiên |
-| **Rogue DHCP/RA events** | Sự kiện server/router không được ủy quyền, cần xác minh nguồn |
-| **Identity match rate** | Tỷ lệ event nối được asset ID tin cậy |
-| **False positive reasons** | MAC randomization, IP reuse, roaming, new telemetry source, autoscale |
-| **Lease conflict / DECLINE count** | Dấu hiệu lỗi địa chỉ hoặc trùng cấp phát |
-| **Policy enforcement success** | Số lần NAC/PEP xác nhận áp rule, không chỉ số request gửi đi |
-| **Telemetry health** | DHCP log coverage, switch/WLC export, event lag, NTP drift |
+| **Unknown candidates/site/day** | Rate of inventory-unmatched devices grouped by zone |
+| **New observations by source** | Counts of leases, port links, WLC joins, ND; reveals coverage shifts |
+| **Unknown resolved within SLA** | Speed of verifying and assigning owners after alerts |
+| **Unmanaged devices in sensitive zones** | High-priority exposure metric |
+| **Rogue DHCP/RA events** | Unauthorized server/router events requiring source verification |
+| **Identity match rate** | Share of events linked to high-confidence asset IDs |
+| **False positive reasons** | MAC randomization, IP reuse, roaming, new log source, autoscale |
+| **Lease conflict / DECLINE count** | Indicators of addressing faults or duplicate allocation |
+| **Policy enforcement success** | Confirmed PEP enforcement rather than API calls sent |
+| **Telemetry health** | DHCP log coverage, switch/WLC exports, event lag, NTP drift |
 
-**Số candidate giảm** không chắc là tích cực: có thể sensor bị tắt, DHCP server không gửi log, client chuyển sang static IP hoặc IPv6 SLAAC. Health và coverage phải được theo dõi **độc lập với kết quả detection**.
+**Falling candidate counts are not automatically good news:** sensors may have stopped, DHCP servers may lack logging, or hosts shifted to static IPs or IPv6 SLAAC. Monitor health and coverage **independently of detection alerts**.
 
-## 13. Bảo vệ dữ liệu, privacy và tính toàn vẹn log
+## 13. Data Protection, Privacy, and Log Integrity
 
-Tập dữ liệu asset discovery có thể chứa liên kết giữa **địa chỉ IP/MAC, vị trí văn phòng, SSID, user, thời gian và hành vi truy cập**. Vì vậy:
+Asset-discovery datasets link **IP/MAC addresses, office locations, SSIDs, users, timestamps, and access activity**. Therefore:
 
-- Thu thập đúng mục tiêu an ninh/vận hành, theo chính sách và quy định hiện hành.
-- Phân quyền theo trách nhiệm; không cho mọi nhân viên truy cập lịch sử di chuyển/kết nối cá nhân.
-- Bảo vệ kênh chuyển log và nơi lưu bằng xác thực, mã hóa phù hợp và cơ chế kiểm soát sửa/xóa.
-- Định nghĩa thời hạn lưu theo nhu cầu điều tra và nghĩa vụ, không giữ toàn bộ log vô hạn.
-- Ẩn/băm giá trị nhận diện khi phân tích tổng hợp nếu phù hợp, nhưng phải xem cách băm ảnh hưởng khả năng correlation theo thời gian.
-- Lưu policy/rule version và nguồn dữ liệu để phát hiện log bị thay đổi hoặc sự kiện không đáng tin.
-- Đồng bộ thời gian qua NTP, ghi UTC cùng nguồn timestamp; giám sát clock skew và log ingestion lag.
-- Phân biệt **hostname do client tự khai** với danh tính đã được xác thực trong hệ thống.
+- Collect strictly for defined security/operational purposes under current policies and regulations.
+- Enforce role-based access; do not expose personal movement/connection histories to all staff.
+- Protect log transport and storage with authentication, encryption, and tamper controls.
+- Set retention periods matched to investigation and legal needs rather than storing all logs forever.
+- Pseudonymize/hash identifiers in aggregate analytics where appropriate, accounting for time-correlation impacts.
+- Log policy/rule versions and data sources to spot tampered logs or untrusted feeds.
+- Sync clocks via NTP, record UTC alongside timestamp sources, and monitor clock skew and ingestion lag.
+- Keep **client-claimed hostnames** separate from system-authenticated identities.
 
-Việc quản lý dữ liệu tốt giúp tăng **chất lượng bằng chứng** khi xử lý sự cố và tránh gắn sai hành vi cho một cá nhân.
+Sound data governance improves **evidentiary quality** in incidents while preventing unfair attribution to individuals.
 
-## 14. Lab ngoại tuyến: đối chiếu thiết bị từ nhiều nguồn
+## 14. Offline Lab: Multi-Source Device Correlation
 
-Bài lab sử dụng **dữ liệu giả lập**: không scan, không phát DHCP/RA giả, không thao tác vào mạng production.
+This lab uses **synthetic data**: no scanning, no rogue DHCP/RA injection, and no production changes.
 
-### 14.1. Topology và kỳ vọng
+### 14.1. Topology and Expectations
 
-Giả sử mạng lab có:
+Suppose the lab contains:
 
 ```text
 Site: site-lab-01
@@ -603,34 +603,34 @@ VLAN 30 (guest):    192.0.2.64/26
 VLAN 40 (lab IoT):  192.0.2.128/26
 Management VLAN:    198.51.100.0/25
 
-Nguồn quan sát:
-- DHCP server và relay (IPv4)
+Observation sources:
+- DHCP server and relay (IPv4)
 - Switch MAC/FDB/ARP
 - WLC wireless association
 - NAC/802.1X device identity
 - Asset inventory/IPAM
 ```
 
-Các dải trên là **địa chỉ tài liệu**, không phải cấu hình dùng trên Internet. Mỗi VLAN/VRF phải được định nghĩa rõ để tránh đồng nhất địa chỉ IP ở các namespace khác nhau.
+These blocks are **documentation addresses**, not live Internet configs. Define every VLAN/VRF clearly to avoid conflating IPs across namespaces.
 
-### 14.2. Dữ liệu quan sát giả lập
+### 14.2. Synthetic Observation Data
 
-| Sự kiện | MAC quan sát | IP | VLAN | Nguồn | Danh tính/đối chiếu |
+| Event | Observed MAC | IP | VLAN | Source | Identity / Match |
 |---|---|---|---:|---|---|
-| E1 | `02:00:00:00:10:01` | `192.0.2.20` | 10 | DHCPACK | MAC đã có inventory |
-| E2 | `02:00:00:00:10:01` | `192.0.2.20` | 10 | Switch FDB | Cùng MAC và zone |
-| E3 | `7a:a1:a2:a3:a4:a5` | `192.0.2.80` | 30 | DHCPACK | Chưa có asset ID |
-| E4 | `7a:a1:a2:a3:a4:a5` | `192.0.2.80` | 30 | WLC association | Chưa có asset ID |
-| E5 | `02:00:00:00:40:09` | `192.0.2.150` | 40 | Switch FDB | IP tĩnh, chưa có inventory |
-| E6 | `02:00:00:00:40:09` | `192.0.2.150` | 40 | ARP | Không có lease DHCP |
-| E7 | `7e:b1:b2:b3:b4:b5` | `192.0.2.21` | 10 | RADIUS session | `device-cert-001` đã có inventory |
-| E8 | `7e:b1:b2:b3:b4:b5` | `192.0.2.21` | 10 | DHCPACK | Private MAC khác máy đã đăng ký |
+| E1 | `02:00:00:00:10:01` | `192.0.2.20` | 10 | DHCPACK | MAC in inventory |
+| E2 | `02:00:00:00:10:01` | `192.0.2.20` | 10 | Switch FDB | Same MAC and zone |
+| E3 | `7a:a1:a2:a3:a4:a5` | `192.0.2.80` | 30 | DHCPACK | No asset ID yet |
+| E4 | `7a:a1:a2:a3:a4:a5` | `192.0.2.80` | 30 | WLC association | No asset ID yet |
+| E5 | `02:00:00:00:40:09` | `192.0.2.150` | 40 | Switch FDB | Static IP, missing from inventory |
+| E6 | `02:00:00:00:40:09` | `192.0.2.150` | 40 | ARP | No DHCP lease |
+| E7 | `7e:b1:b2:b3:b4:b5` | `192.0.2.21` | 10 | RADIUS session | `device-cert-001` in inventory |
+| E8 | `7e:b1:b2:b3:b4:b5` | `192.0.2.21` | 10 | DHCPACK | Private MAC differs from registered machine |
 
-**Đáp án kỳ vọng:** E1/E2 là asset đã biết; E3/E4 là unknown candidate của guest; E5/E6 là unknown candidate **IP tĩnh** ở lab IoT; E7/E8 có device identity đã xác thực nên có thể ghép với asset đã biết dù MAC mới. Không kết luận E3–E6 là rogue hoặc độc hại nếu chưa có thêm bằng chứng.
+**Expected answers:** E1/E2 is a known asset; E3/E4 is an unknown guest candidate; E5/E6 is an unknown **static-IP** candidate in lab IoT; E7/E8 carries an authenticated device identity linking it to a known asset despite the new MAC. Never declare E3–E6 rogue or malicious without further evidence.
 
-### 14.3. Python minh họa correlation offline
+### 14.3. Illustrative Offline Python Correlation
 
-Đoạn mã chỉ dùng danh sách trong bộ nhớ, **không mở socket hay truy cập mạng**:
+This snippet uses in-memory lists only—**opening no sockets and touching no network**:
 
 ```python
 from collections import defaultdict
@@ -646,7 +646,7 @@ events = [
     ("7e:b1:b2:b3:b4:b5", 10, "dhcp_ack", None),
 ]
 
-# Giả định asset inventory có dữ liệu đáng tin từ nguồn quản lý.
+# Assume asset inventory holds trusted data from management systems.
 known_macs = {"02:00:00:00:10:01"}
 known_device_ids = {"device-cert-001"}
 
@@ -663,7 +663,7 @@ for (vlan, mac), entry in sorted(by_attachment.items()):
         or bool(entry["device_ids"] & known_device_ids)
     )
 
-    # Lab giả định: >=2 loại telemetry là đủ tạo candidate.
+    # Lab assumption: >=2 telemetry types suffice to form a candidate.
     has_corroboration = len(entry["sources"]) >= 2
 
     if known:
@@ -679,205 +679,205 @@ for (vlan, mac), entry in sorted(by_attachment.items()):
     )
 ```
 
-Kết quả dự kiến về phân loại:
+Expected classification output:
 
 ```text
 VLAN 10, MAC 02:00:00:00:10:01 -> KNOWN_ASSET
-VLAN 10, MAC 7e:b1:b2:b3:b4:b5 -> KNOWN_ASSET (nhờ device ID)
+VLAN 10, MAC 7e:b1:b2:b3:b4:b5 -> KNOWN_ASSET (via device ID)
 VLAN 30, MAC 7a:a1:a2:a3:a4:a5 -> UNKNOWN_CANDIDATE
 VLAN 40, MAC 02:00:00:00:40:09 -> UNKNOWN_CANDIDATE
 ```
 
-**Giới hạn của mã minh họa:** chưa xử lý event time, IP reuse, MAC cloning, source trust, multiple sites/VRF, session lifetime, dữ liệu đến muộn hay độ tin cậy của chứng thư. Trong production cần dùng **site/VRF/VLAN/time window** làm context, kiểm tra bằng chứng nguồn và duy trì trạng thái điều tra; không lấy “hai nguồn” làm tiêu chuẩn bảo mật tuyệt đối.
+**Limitations of the snippet:** ignores event timestamps, IP reuse, MAC cloning, source trust, multiple sites/VRFs, session lifetimes, delayed logs, and certificate trust. Production systems require **site/VRF/VLAN/time window** context, source verification, and investigation state rather than treating "two sources" as a security absolute.
 
-### 14.4. Vì sao không tìm new device chỉ từ DHCPACK?
+### 14.4. Why Not Detect New Devices Solely from DHCPACK?
 
-Trong các ví dụ trên:
+In the examples above:
 
-- Thiết bị IP tĩnh ở VLAN 40 có **FDB + ARP** nhưng không có DHCPACK.
-- Thiết bị được ủy quyền dùng **private MAC mới** vẫn được nhận diện nhờ chứng thư/RADIUS.
-- Một máy đã biết có thể nhận lease mới nếu di chuyển zone hoặc renew sau outage.
-- Một VM mới có thể nhận IP động nhưng cần map về **instance/deployment** thay vì số IP.
+- The static-IP device on VLAN 40 produces **FDB + ARP** without any DHCPACK.
+- The authorized device using a **new private MAC** is recognized via certificate/RADIUS.
+- Known hosts receive new leases when moving zones or renewing after outages.
+- New VMs receive dynamic IPs that should map to **instance/deployment** rather than IP numbers.
 
-Nếu detector chỉ kiểm tra `DHCPACK && MAC not in inventory`, nó vừa **bỏ sót IP tĩnh** vừa **tạo false positive** đối với các tình huống hợp lệ.
+A detector checking only `DHCPACK && MAC not in inventory` both **misses static IPs** and **creates false positives** on legitimate changes.
 
-## 15. Ma trận nghiệm thu hệ thống thực tế
+## 15. Production System Acceptance Matrix
 
-| Test case | Dấu hiệu mô phỏng | Kết quả mong đợi |
+| Test Case | Simulated Signal | Expected Outcome |
 |---|---|---|
-| Máy mới vào guest VLAN | DHCPACK + AP association, không có inventory | Candidate với policy guest, không kết luận tấn công |
-| Laptop đã biết đổi IP | Lease mới, cùng device identity | Cập nhật IP/last_seen, không sinh asset trùng |
-| Wi-Fi roaming | Đổi AP, cùng authenticated session/device | Attachment update, không tạo “thiết bị mới” |
-| MAC ngẫu nhiên trên SSID khác | MAC mới nhưng chứng thư đã quản lý | Liên kết asset nếu chứng cứ đủ, giữ dấu vết MAC |
-| Static IPv4 | Không có DHCP, FDB + ARP có mặt | Candidate được phát hiện từ nguồn khác |
-| IPv6 SLAAC | IPv6 ND/flow mới, không có DHCPv6 record | Không báo “không tồn tại”; cần IPv6 identity correlation |
-| IPv6 privacy rotation | Nhiều IPv6 cho cùng endpoint | Không tạo một asset cho mỗi địa chỉ |
-| VM autoscaling được duyệt | VM/NIC ID mới có deployment/owner | New authorized workload, cập nhật inventory |
-| Rogue DHCP Offer | Server không có trong danh mục ở access port | Alert riêng về rogue DHCP, có kiểm tra port trusted |
-| Duplicate IPv4 | Hai MAC cùng claim IP trong cùng VRF/time window | Conflict investigation, không tự kết luận giả mạo |
-| Một IP ở hai VRF | Trùng IP nhưng VRF khác nhau | Không gộp nhầm entity |
-| Dữ liệu DHCP trễ | Lease event đến sau WLC event | Correlate theo event time, không nhân đôi |
-| Collector ngừng ghi | Không còn DHCP logs dù switch vẫn học MAC | Alert telemetry health, giữ trạng thái unknown |
-| Mất RADIUS/NAC | Auth data thiếu, DHCP vẫn cấp IP ở guest | Không coi đã được phép vào mạng nội bộ |
-| NAC quarantine | Policy gửi tới PEP | Xác minh thực thi và đường đến tài nguyên nhạy cảm bị chặn |
-| Rollback sau false positive | Máy hợp lệ bị chặn nhầm trong lab | Khôi phục profile, audit nguyên nhân, cập nhật rule |
+| New host joins guest VLAN | DHCPACK + AP association, absent from inventory | Candidate under guest policy; not flagged as attack |
+| Known laptop changes IP | New lease, same device identity | Updates IP/`last_seen`; no duplicate asset created |
+| Wi-Fi roaming | Changes AP, same authenticated session/device | Updates attachment; no "new device" created |
+| Randomized MAC on another SSID | New MAC yet managed certificate | Links to asset if evidence suffices; preserves MAC trail |
+| Static IPv4 | No DHCP; FDB + ARP present | Candidate discovered from non-DHCP sources |
+| IPv6 SLAAC | New IPv6 ND/flow, no DHCPv6 record | Not ignored as nonexistent; triggers IPv6 identity correlation |
+| IPv6 privacy rotation | Multiple IPv6 addresses for same endpoint | Does not spawn an asset per address |
+| Approved autoscaled VM | New VM/NIC ID with deployment/owner | New authorized workload; inventory updated |
+| Rogue DHCP Offer | Unlisted server on access port | Dedicated rogue-DHCP alert; checks trusted ports |
+| Duplicate IPv4 | Two MACs claim same IP in same VRF/window | Conflict investigation; does not auto-declare spoofing |
+| Identical IP in two VRFs | Matching IPs across distinct VRFs | Entities never merged |
+| Delayed DHCP logs | Lease event arrives after WLC event | Correlated by event time; no duplicate alert |
+| Collector stops logging | DHCP logs drop while switches learn MACs | Telemetry-health alert; state kept unknown |
+| RADIUS/NAC outage | Auth data missing while guest DHCP issues IPs | Never treated as authorized for internal network |
+| NAC quarantine | Policy pushed to PEP | Enforcement confirmed and paths to sensitive assets blocked |
+| Rollback after false positive | Legitimate host mistakenly blocked in lab | Profile restored, root cause audited, rule refined |
 
-**Không cần đưa thiết bị trái phép vào mạng production để kiểm thử.** Có thể dùng event replay, lab cô lập, dữ liệu tổng hợp và kiểm tra policy cấu hình với tài sản đã được cấp phép.
+**Never plug unauthorized gear into production to test detection.** Use event replay, isolated labs, synthetic data, and policy checks with authorized test assets.
 
-## 16. Cách điều tra các trường hợp khó
+## 16. Investigating Tricky Cases
 
-### 16.1. Có DHCP lease nhưng không thấy switch MAC
+### 16.1. DHCP Lease Exists Yet No Switch MAC Appears
 
-Các giả thuyết:
+Hypotheses:
 
-- Event của switch chưa đến hoặc quá thời gian giữ MAC/FDB.
-- Endpoint đã ngắt mạng sau DHCPACK.
-- Lease đến từ mạng khác qua relay, thiếu mapping switch.
-- Port thuộc Wi-Fi/WLC, vSwitch hoặc overlay, không hiện tại access switch dự kiến.
-- MAC client khai không khớp MAC đang được switch học (cấu hình, thiết bị trung gian hoặc giả mạo).
+- Switch events are delayed or MAC/FDB entry aged out.
+- Endpoint disconnected right after DHCPACK.
+- Lease arrived via relay from another network lacking switch telemetry.
+- Port sits on Wi-Fi/WLC, vSwitch, or overlay rather than expected access switch.
+- Client-reported MAC differs from MAC learned by switch (config, intermediary, or spoofing).
 
-Hành động: kiểm tra **relay/scope, NAS/port/AP, event timestamp, source health**; không tuyên bố “MAC giả mạo” chỉ vì hai log thiếu khớp.
+Action: inspect **relay/scope, NAS/port/AP, event timestamps, and source health**; never declare "MAC spoofing" solely from two mismatched logs.
 
-### 16.2. Switch có MAC lạ nhưng DHCP server không có lease
+### 16.2. Switch Shows Unfamiliar MAC Yet DHCP Server Has No Lease
 
-Có thể:
+Possibilities:
 
-- Thiết bị dùng **static IPv4**.
-- Thiết bị chỉ dùng IPv6/SLAAC.
-- DHCP server khác hoặc DHCP relay logging thiếu.
-- Thiết bị chưa xin IP, chỉ phát traffic lớp 2.
-- Một switch/hypervisor đang bridge nhiều MAC.
+- Host uses **static IPv4**.
+- Host uses **IPv6/SLAAC only**.
+- Another DHCP server served it or relay logging failed.
+- Host has not requested an IP yet, emitting only Layer-2 frames.
+- An intermediate switch/hypervisor bridges multiple MACs.
 
-Hành động: kiểm tra **FDB port/VLAN, ARP/ND, RADIUS/WLC, IPAM, traffic logs** và topology. Cần phân biệt MAC của thiết bị mạng/intermediate với endpoint cuối.
+Action: inspect **FDB port/VLAN, ARP/ND, RADIUS/WLC, IPAM, traffic logs**, and topology. Distinguish intermediate networking gear MACs from end hosts.
 
-### 16.3. Một MAC xuất hiện ở hai port khác nhau
+### 16.3. One MAC Appears on Two Different Ports
 
-Có thể do:
+Possible causes:
 
-- Roaming, chuyển cổng, thay docking station.
-- Redundancy/virtualization, L2 topology hoặc MAC movement bình thường trong một số thiết kế.
-- MAC spoofing/duplicate, loop hoặc cấu hình switch sai.
+- Roaming, moving ports, swapping docking stations.
+- Redundancy/virtualization, L2 topology, or normal MAC movement in certain designs.
+- MAC spoofing/duplication, L2 loop, or switch misconfiguration.
 
-Hành động: kiểm tra mốc thời gian, switch MAC move events, topology và xác thực 802.1X. **Xuất hiện ở hai port khác thời điểm** không có nghĩa có hai host giả mạo cùng lúc.
+Action: check timestamps, switch MAC-move events, topology, and 802.1X authentication. **Appearing on two ports at different times** does not mean two hosts spoofed concurrently.
 
-### 16.4. Unknown device trong management VLAN
+### 16.4. Unknown Device in the Management VLAN
 
-Đây là zone nhạy cảm: cần xác minh **lập tức nhưng có kiểm soát**:
+This is a sensitive zone requiring **immediate yet controlled verification**:
 
-1. Xác định port/interface, IP/MAC, loại thiết bị và nguồn telemetry.
-2. So sánh với change window, asset inventory và ticket thiết bị mạng/BMC.
-3. Kiểm tra AAA/NAC/EDR, quyền truy cập vào management services.
-4. Nếu có bằng chứng vi phạm và runbook cho phép, giới hạn luồng/port hoặc đưa sang quarantine để bảo vệ quản trị.
-5. Bảo toàn log, xác minh hiệu lực firewall/NAC và tránh tự khóa khỏi thiết bị hạ tầng.
+1. Identify port/interface, IP/MAC, device type, and telemetry sources.
+2. Compare against change windows, asset inventory, and network/BMC tickets.
+3. Check AAA/NAC/EDR and access attempts toward management services.
+4. If policy violation is confirmed and runbooks authorize, restrict flows/port or quarantine to protect management planes.
+5. Preserve logs, confirm firewall/NAC enforcement, and avoid locking yourself out of infrastructure.
 
-Không dùng “quét toàn subnet để tìm thiết bị lạ” khi chưa có phạm vi được cấp phép; ưu tiên **telemetry thụ động và quản lý hạ tầng hiện có**.
+Never run "subnet-wide scans to hunt rogue gear" without authorized scope; prioritize **passive telemetry and existing infrastructure controls**.
 
-## 17. Anti-pattern và cách sửa
+## 17. Anti-Patterns and Fixes
 
-| Anti-pattern | Vì sao gây lỗi | Cách sửa |
+| Anti-Pattern | Why It Fails | Fix |
 |---|---|---|
-| `Mỗi IP mới = một thiết bị mới` | DHCP renew/reuse, IPv6 privacy và NAT làm sai asset count | Entity correlation + time-bounded IP binding |
-| `Mỗi MAC mới = rogue` | Private MAC, thay NIC hoặc VM có thể hợp lệ | Device identity/NAC + zone/owner/change |
-| Chỉ dùng DHCPv4 logs | Bỏ sót static IPv4, IPv6 SLAAC, DHCPv6 | Bổ sung switch, ARP/ND, IPv6 và cloud inventory |
-| Chỉ dùng hostname/OUI làm định danh | Client tự khai; private MAC làm OUI kém chính xác | Ưu tiên danh tính xác thực, xem hostname/OUI là gợi ý |
-| Không ghi VLAN/VRF/site | Địa chỉ trùng được gộp sai | Namespace và topology bắt buộc trong correlation |
-| Dùng ingestion time thay event time | Log trễ tạo “first seen” sai | Chuẩn hóa UTC, watermark/late events |
-| Coi DHCPACK là authorization | DHCP cấp IP không thay thế NAC/AAA/segmentation | Kiểm tra quyền ở PEP và ứng dụng |
-| Bật DHCP snooping không rà topology | DHCP relay/uplink hợp lệ bị chặn | Phân loại trusted/untrusted port và staged rollout |
-| Bật DAI mà quên static IP | Server/IoT có IP tĩnh bị gián đoạn | Static binding/ACL phù hợp, thử nghiệm |
-| Tự động disable mọi port chứa unknown MAC | Chặn nhầm AP, virtual host, người dùng hợp lệ | Phân tầng rủi ro, phê duyệt, quarantine có rollback |
-| Không kiểm tra IPv6 | Lỗ hổng nhìn thấy thiết bị qua IPv6 | RA/ND/DHCPv6/NAC và dual-stack policy |
-| Không đo telemetry health | “Không thấy thiết bị mới” do mất log | Giám sát exporter/collector, sự kiện thiếu |
-| Lưu user tracking quá rộng | Rủi ro privacy và lạm dụng dữ liệu | Purpose limitation, RBAC, retention và audit |
-| Cập nhật IPAM mà không có owner | Inventory đầy record thiếu giá trị | Quy trình onboarding và rà soát vòng đời |
-| Quên ngắt quyền khi asset nghỉ việc | Thiết bị cũ vẫn có thể kết nối | Revoke credential/NAC policy, asset retirement |
+| `Every new IP = new device` | DHCP renew/reuse, IPv6 privacy, and NAT inflate counts | Entity correlation + time-bounded IP bindings |
+| `Every new MAC = rogue` | Private MACs, NIC swaps, and VMs are normal | Device identity/NAC + zone/owner/change checks |
+| Using DHCPv4 logs alone | Misses static IPv4, IPv6 SLAAC, DHCPv6 | Add switches, ARP/ND, IPv6, and cloud inventory |
+| Identifying solely by hostname/OUI | Client-claimed; private MACs defeat OUI | Prioritize verified identity; treat hostname/OUI as hints |
+| Omitting VLAN/VRF/site | Overlapping private IPs merge erroneously | Enforce namespace and topology in correlation |
+| Using ingestion time as event time | Delayed logs distort "first seen" | Normalize UTC, handle watermarks/late events |
+| Treating DHCPACK as authorization | IP issuance never replaces NAC/AAA/segmentation | Enforce authorization at PEPs and apps |
+| Enabling DHCP snooping blindly | Breaks legitimate relays/uplinks | Map trusted/untrusted ports and stage rollout |
+| Enabling DAI without static-IP prep | Breaks static servers and IoT | Configure static bindings/ACLs and test |
+| Auto-disabling ports on unknown MAC | Drops APs, hypervisors, valid users | Risk-tier, require approval, reversible quarantine |
+| Ignoring IPv6 | Blind spot for IPv6-capable hosts | Cover RA/ND/DHCPv6/NAC and dual-stack policy |
+| Ignoring telemetry health | Zero alerts caused by silent collector failure | Monitor exporters/collectors and missing feeds |
+| Broad user tracking retention | Privacy and abuse exposure | Purpose limitation, RBAC, retention, and audits |
+| Adding IPAM entries without owners | Inventory fills with unactionable records | Enforce onboarding and lifecycle reviews |
+| Forgetting revocation at retirement | Old devices retain access | Revoke credentials/NAC policies on retirement |
 
-## 18. Câu hỏi ôn tập và đáp án
+## 18. Review Questions and Answers
 
-**Câu 1 — New IP hay new device?** Laptop `asset-101` trước đó dùng `192.0.2.20`, sau khi đổi Wi-Fi nhận `192.0.2.21`. NAC xác nhận cùng chứng thư. Đây là thiết bị mới?
+**Q1 — New IP or new device?** Laptop `asset-101` previously used `192.0.2.20` and received `192.0.2.21` after switching Wi-Fi. NAC confirms the same certificate. Is this a new device?
 
-**Đáp án:** Không có căn cứ khẳng định thiết bị mới. Đây có khả năng là **địa chỉ/attachment mới** cho asset đã biết. Cập nhật lịch sử IP và vị trí.
+**Answer:** No basis to call it a new device. It is likely a **new address/attachment** for a known asset. Update IP history and location.
 
-**Câu 2 — DHCP và thiết bị tĩnh.** Switch thấy MAC mới ở cổng access, ARP cho thấy thiết bị dùng IP tĩnh, nhưng server DHCP không có lease. Có nên bỏ qua vì DHCP trống?
+**Q2 — DHCP and static devices.** A switch sees a new MAC on an access port, ARP shows a static IP, and the DHCP server has no lease. Should it be ignored because DHCP is empty?
 
-**Đáp án:** Không. **Không có DHCP lease không chứng minh vắng mặt**. Đối chiếu switch, ARP, NAC, IPAM và owner để xác minh.
+**Answer:** No. **Absence of a DHCP lease does not prove absence of a host**. Check switches, ARP, NAC, IPAM, and owners to verify.
 
-**Câu 3 — DHCPv6 và SLAAC.** Một thiết bị có nhiều địa chỉ IPv6 và không có bản ghi DHCPv6. Đây là lỗi monitoring?
+**Q3 — DHCPv6 and SLAAC.** A device holds multiple IPv6 addresses and zero DHCPv6 records. Is monitoring broken?
 
-**Đáp án:** Chưa chắc. Host có thể dùng **SLAAC và temporary IPv6 addresses**. Cần xem RA, ND, NAC và endpoint/network telemetry.
+**Answer:** Not necessarily. The host may use **SLAAC and temporary IPv6 addresses**. Check RA, ND, NAC, and endpoint/network telemetry.
 
-**Câu 4 — Private MAC.** Một điện thoại đã được đăng ký dùng một MAC khác khi chuyển SSID. Có được kết luận bị giả mạo không?
+**Q4 — Private MAC.** A registered phone uses a different MAC upon switching SSIDs. Can we conclude it was spoofed?
 
-**Đáp án:** Không. Private/randomized MAC là hành vi có thể hợp lệ; kiểm tra session identity, 802.1X/MDM, owner và timing.
+**Answer:** No. Private/randomized MACs are normal behavior; inspect session identity, 802.1X/MDM, owner, and timing.
 
-**Câu 5 — Rogue DHCP.** Một máy trong VLAN user bắt đầu gửi DHCPOFFER nhưng không nằm trong danh sách server cho phép. Mối quan tâm là gì?
+**Q5 — Rogue DHCP.** A machine on a user VLAN starts emitting DHCPOFFERs while absent from the approved server list. What is the concern?
 
-**Đáp án:** Có dấu hiệu **rogue DHCP server** hoặc lab cấu hình nhầm. Kiểm tra switch port, trusted uplink, DHCP snooping, phạm vi, gateway/DNS mà client nhận và tác động; xử lý theo runbook.
+**Answer:** Signs of a **rogue DHCP server** or misconfigured lab. Check switch port, trusted uplinks, DHCP snooping, scope, client-received gateway/DNS, and impact; execute runbook.
 
-**Câu 6 — DAI.** Vì sao bật DAI trên VLAN server có nhiều IP tĩnh mà không chuẩn bị binding có thể gây outage?
+**Q6 — DAI.** Why can enabling DAI on a server VLAN with static IPs without preparing bindings cause an outage?
 
-**Đáp án:** DAI có thể dựa vào binding tin cậy từ DHCP snooping; thiết bị IP tĩnh không có binding tương ứng và **ARP hợp lệ bị chặn**. Cần static binding hoặc cơ chế phù hợp và kiểm thử trước.
+**Answer:** DAI may rely on DHCP snooping bindings; static-IP hosts lack dynamic bindings and **legitimate ARPs get dropped**. Configure static bindings or suitable mechanisms and test first.
 
-**Câu 7 — Cùng IP, hai máy.** IP `192.0.2.40` được lease cho MAC-A buổi sáng và MAC-B buổi chiều. Log firewall chỉ lưu IP nguồn. Có thể gắn cả hai sự kiện cho MAC-A không?
+**Q7 — Same IP, two machines.** IP `192.0.2.40` was leased to MAC-A in the morning and MAC-B in the afternoon. Firewall logs store only source IP. Can both events be attributed to MAC-A?
 
-**Đáp án:** Không. Cần so **timestamp, lease interval, VRF/VLAN, NAT và connection logs**. IP reuse khiến quy kết theo IP đơn thuần dễ sai.
+**Answer:** No. Check **timestamps, lease windows, VRF/VLAN, NAT, and connection logs**. IP reuse breaks naive IP-only attribution.
 
-**Câu 8 — Một MAC hai cổng.** Một MAC xuất hiện trên port 5 lúc 09:00 và port 8 lúc 10:00. Có chắc là MAC spoof?
+**Q8 — One MAC, two ports.** A MAC appears on port 5 at 09:00 and port 8 at 10:00. Is it definitely MAC spoofing?
 
-**Đáp án:** Không. Có thể do chuyển cổng, roaming, failover hoặc topology; đối chiếu **khoảng thời gian**, switch MAC move events và NAC session.
+**Answer:** No. Could be port move, roaming, failover, or topology; check **time gap**, switch MAC-move events, and NAC sessions.
 
-**Câu 9 — RADIUS và DHCP.** Vì sao client có DHCPACK vẫn có thể bị cô lập trong remediation VLAN?
+**Q9 — RADIUS and DHCP.** Why can a client with a DHCPACK still be isolated in a remediation VLAN?
 
-**Đáp án:** DHCPACK chỉ cấp cấu hình IP. **NAC/802.1X, firewall và segmentation** quyết định tài nguyên nào được truy cập. Thiết bị mới có thể chỉ được phép đến dịch vụ onboarding.
+**Answer:** DHCPACK only provides IP settings. **NAC/802.1X, firewalls, and segmentation** govern resource access. New hosts may only reach onboarding services.
 
-**Câu 10 — False positive.** Một hệ thống vừa bắt đầu thu DHCP logs ngày hôm nay và báo 300 “thiết bị hoàn toàn mới”. Làm gì?
+**Q10 — False positives.** A system newly starts ingesting DHCP logs today and flags 300 "brand-new devices." What should you do?
 
-**Đáp án:** Kiểm tra **độ phủ lịch sử và nguồn mới được bật**. “First seen” ở collector mới không tương đương lần xuất hiện đầu của toàn mạng; đối chiếu CMDB/NAC/EDR và đặt thời gian warm-up.
+**Answer:** Inspect **historical coverage and newly enabled feeds**. "First seen" on a new collector does not equal first appearance on the network; reconcile CMDB/NAC/EDR and set warm-up windows.
 
-**Câu 11 — Độ tin cậy.** Chỉ có một flow record chứa IP chưa nằm trong inventory. Có đủ để tự cô lập port không?
+**Q11 — Confidence.** A single flow record shows an IP absent from inventory. Is that enough to shut down a switch port?
 
-**Đáp án:** Chưa. IP có thể tái sử dụng, NAT hoặc thiếu asset mapping. Cần tìm port/VLAN, DHCP/ND, NAC/EDR và xác minh rủi ro theo chính sách.
+**Answer:** Not yet. The IP could be reused, NATted, or missing a mapping. Locate port/VLAN, DHCP/ND, NAC/EDR, and evaluate risk per policy.
 
-**Câu 12 — Cloud autoscaling.** Mỗi ngày một cluster tạo hàng trăm pod với IP mới. Nên tạo một asset vật lý cho mỗi IP?
+**Q12 — Cloud autoscaling.** Every day a cluster spawns hundreds of pods with new IPs. Should one physical asset be created per IP?
 
-**Đáp án:** Không. Theo dõi **pod/workload identity, namespace, deployment, node và cloud resource ID**; vòng đời IP ngắn hạn là một thuộc tính, không phải bằng chứng có hàng trăm máy vật lý mới.
+**Answer:** No. Track **pod/workload identity, namespace, deployment, node, and cloud resource ID**; short-lived IPs are an attribute, not proof of hundreds of new physical machines.
 
-## 19. Checklist triển khai và nghiệm thu
+## 19. Deployment and Acceptance Checklist
 
-- [ ] Định nghĩa “new” theo **asset, network interface, session, workload, zone hay IP**.
-- [ ] Có danh mục **DHCPv4/v6 server, relay, scope, VLAN/VRF, SSID, AP, switch và cloud networks** trong phạm vi giám sát.
-- [ ] Thu DHCP events gồm type, client identifier, MAC/DUID/IAID theo phiên bản, IP/prefix, thời gian và nguồn.
-- [ ] Bổ sung switch FDB/port, ARP/ND, WLC, NAC/RADIUS, IPAM/CMDB, EDR và flow khi khả thi.
-- [ ] Bao phủ **static IPv4, IPv6 SLAAC/privacy, DHCPv6, dual-stack và workload ephemeral**.
-- [ ] Xác định **site/VRF/VLAN** và time window; không đồng nhất cùng IP ở các miền khác.
-- [ ] Có correlation theo danh tính đã xác thực ưu tiên hơn MAC/IP tự khai.
-- [ ] Nhận diện MAC randomization, roaming, DHCP renew/reuse, switch MAC move và VM cloning.
-- [ ] Pipeline có event ID, UTC event time, ingestion time, dedup, late events và source-health.
-- [ ] Phân biệt unknown candidate, pending onboarding, authorized new và confirmed unauthorized.
-- [ ] Alert có asset/zone/port, bằng chứng, confidence, severity, owner, policy và hành động đề xuất.
-- [ ] DHCP snooping, DAI, IP Source Guard, RA/DHCPv6 protections được thiết kế **theo topology**, không bật mù quáng.
-- [ ] NAC/802.1X đặt unknown devices vào vùng quyền thấp; kiểm tra thực thi tại PEP.
-- [ ] Có runbook điều tra, approval/rollback khi chặn port, cách xử lý rogue DHCP và quản lý sự cố.
-- [ ] Bảo vệ dữ liệu cá nhân và log, RBAC/retention, đồng bộ thời gian và kiểm tra log integrity.
-- [ ] Theo dõi telemetry coverage, false positive, inventory match rate, sự kiện rogue, policy enforcement.
-- [ ] Kiểm thử bằng dữ liệu giả lập/lab được cấp phép; không cần đưa thiết bị trái phép vào production.
-- [ ] Có quy trình đăng ký owner, duyệt zone, cấp/chặn quyền và retirement asset khi kết thúc vòng đời.
+- [ ] Defined "new" clearly across **asset, network interface, session, workload, zone, or IP**.
+- [ ] Cataloged **DHCPv4/v6 servers, relays, scopes, VLANs/VRFs, SSIDs, APs, switches, and cloud networks** in scope.
+- [ ] Collected DHCP events including type, client identifier, MAC/DUID/IAID per version, IP/prefix, timestamp, and source.
+- [ ] Added switch FDB/port, ARP/ND, WLC, NAC/RADIUS, IPAM/CMDB, EDR, and flows where feasible.
+- [ ] Covered **static IPv4, IPv6 SLAAC/privacy, DHCPv6, dual-stack, and ephemeral workloads**.
+- [ ] Captured **site/VRF/VLAN** and time windows; avoided merging identical IPs across domains.
+- [ ] Prioritized correlation on verified identity over self-reported MAC/IP.
+- [ ] Handled MAC randomization, roaming, DHCP renew/reuse, switch MAC moves, and VM cloning.
+- [ ] Pipeline includes event IDs, UTC event time, ingestion time, deduplication, late events, and source health.
+- [ ] Distinguished unknown candidate, pending onboarding, authorized new, and confirmed unauthorized.
+- [ ] Alerts include asset/zone/port, evidence, confidence, severity, owner, policy, and recommended action.
+- [ ] DHCP snooping, DAI, IP Source Guard, and RA/DHCPv6 protections designed **per topology**, never enabled blindly.
+- [ ] NAC/802.1X places unknown devices into low-privilege zones; enforcement verified at PEPs.
+- [ ] Runbooks ready for investigation, port-block approval/rollback, rogue DHCP response, and incident handling.
+- [ ] Protected personal data and logs with RBAC/retention, clock sync, and log integrity checks.
+- [ ] Tracked telemetry coverage, false positives, inventory match rate, rogue events, and policy enforcement.
+- [ ] Tested via synthetic data / authorized labs without introducing unauthorized devices into production.
+- [ ] Workflows established for owner registration, zone approval, entitlement changes, and asset retirement.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [RFC 2131 — Dynamic Host Configuration Protocol](https://www.rfc-editor.org/rfc/rfc2131): DHCPv4, lease, trạng thái trao đổi và server/client.
-- [RFC 2132 — DHCP Options and BOOTP Vendor Extensions](https://www.rfc-editor.org/rfc/rfc2132): các option DHCPv4 thông dụng.
-- [RFC 3046 — DHCP Relay Agent Information Option](https://www.rfc-editor.org/rfc/rfc3046): Option 82 và vai trò relay.
-- [RFC 4361 — Node-Specific Client Identifiers for DHCPv4](https://www.rfc-editor.org/rfc/rfc4361): một cách biểu diễn DHCPv4 client identifier dựa trên DUID/IAID.
-- [RFC 8415 — Dynamic Host Configuration Protocol for IPv6 (DHCPv6)](https://www.rfc-editor.org/rfc/rfc8415): DHCPv6, DUID, IA, relay và các phương thức cấp phát.
-- [RFC 4861 — Neighbor Discovery for IP version 6](https://www.rfc-editor.org/rfc/rfc4861): RA và Neighbor Discovery.
-- [RFC 4862 — IPv6 Stateless Address Autoconfiguration](https://www.rfc-editor.org/rfc/rfc4862): SLAAC và duplicate address detection.
-- [RFC 8981 — Temporary Address Extensions for Stateless Address Autoconfiguration in IPv6](https://www.rfc-editor.org/rfc/rfc8981): địa chỉ IPv6 tạm thời phục vụ quyền riêng tư.
-- [RFC 5227 — IPv4 Address Conflict Detection](https://www.rfc-editor.org/rfc/rfc5227): phát hiện xung đột IPv4 với ARP.
-- [RFC 6105 — IPv6 Router Advertisement Guard](https://www.rfc-editor.org/rfc/rfc6105) và [RFC 7113 — Implementation Advice for IPv6 RA-Guard](https://www.rfc-editor.org/rfc/rfc7113): bảo vệ trước RA không được phép và giới hạn triển khai.
-- [RFC 7610 — DHCPv6-Shield: Protecting against Rogue DHCPv6 Servers](https://www.rfc-editor.org/rfc/rfc7610): biện pháp lọc server DHCPv6 không được phép.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): truy cập theo danh tính/tài nguyên, không tin cậy chỉ vì vị trí mạng.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): kiểm soát tài sản, truy cập, ranh giới mạng và audit theo nhóm kiểm soát.
-- **IEEE 802.1X:** cơ chế điều khiển truy cập mạng theo cổng, với xác thực supplicant/authenticator và hệ thống xác thực.
+- [RFC 2131 — Dynamic Host Configuration Protocol](https://www.rfc-editor.org/rfc/rfc2131): DHCPv4, leases, state transitions, and server/client messages.
+- [RFC 2132 — DHCP Options and BOOTP Vendor Extensions](https://www.rfc-editor.org/rfc/rfc2132): standard DHCPv4 options.
+- [RFC 3046 — DHCP Relay Agent Information Option](https://www.rfc-editor.org/rfc/rfc3046): Option 82 and relay behavior.
+- [RFC 4361 — Node-Specific Client Identifiers for DHCPv4](https://www.rfc-editor.org/rfc/rfc4361): representing DHCPv4 client identifiers via DUID/IAID.
+- [RFC 8415 — Dynamic Host Configuration Protocol for IPv6 (DHCPv6)](https://www.rfc-editor.org/rfc/rfc8415): DHCPv6, DUID, IA, relays, and allocation methods.
+- [RFC 4861 — Neighbor Discovery for IP version 6](https://www.rfc-editor.org/rfc/rfc4861): RAs and Neighbor Discovery.
+- [RFC 4862 — IPv6 Stateless Address Autoconfiguration](https://www.rfc-editor.org/rfc/rfc4862): SLAAC and duplicate address detection.
+- [RFC 8981 — Temporary Address Extensions for Stateless Address Autoconfiguration in IPv6](https://www.rfc-editor.org/rfc/rfc8981): temporary IPv6 addresses for privacy.
+- [RFC 5227 — IPv4 Address Conflict Detection](https://www.rfc-editor.org/rfc/rfc5227): IPv4 conflict detection with ARP.
+- [RFC 6105 — IPv6 Router Advertisement Guard](https://www.rfc-editor.org/rfc/rfc6105) and [RFC 7113 — Implementation Advice for IPv6 RA-Guard](https://www.rfc-editor.org/rfc/rfc7113): mitigating unauthorized RAs and implementation caveats.
+- [RFC 7610 — DHCPv6-Shield: Protecting against Rogue DHCPv6 Servers](https://www.rfc-editor.org/rfc/rfc7610): filtering unauthorized DHCPv6 servers.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): identity/resource-based access without trusting network location alone.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): asset, access, boundary, and audit control families.
+- **IEEE 802.1X:** port-based network access control with supplicant/authenticator authentication and authentication servers.
 
-**Ghi nhớ:** Theo dõi thiết bị mới là **bài toán nhận diện có ngữ cảnh**, không phải phép đếm IP hoặc MAC. DHCP/IPAM cung cấp lịch sử cấp địa chỉ; **switch, Wi-Fi, ARP/ND, NAC/RADIUS, endpoint và cloud inventory** giúp xác minh sự hiện diện và danh tính. Một hệ thống đáng tin phải **xử lý IP reuse, MAC randomization, IPv6 SLAAC, IP tĩnh và dữ liệu thiếu**, rồi mới quyết định cảnh báo hay cô lập đúng phạm vi quyền được cấp.
+**Takeaway:** Tracking newly appearing devices is a **contextual identification challenge**, not simple IP or MAC counting. DHCP/IPAM provides allocation history, while **switches, Wi-Fi, ARP/ND, NAC/RADIUS, endpoints, and cloud inventories** verify live presence and identity. A trustworthy system must **handle IP reuse, MAC randomization, IPv6 SLAAC, static IPs, and telemetry gaps** before raising alerts or isolating devices within authorized boundaries.

@@ -1,66 +1,66 @@
-# Bảo vệ control plane endpoint trong Kubernetes: kiểm soát đường vào, danh tính và quyền quản trị
+# Securing the Kubernetes Control Plane Endpoint: Controlling Access, Identity, and Administrative Privileges
 
-Trong chương **Bảo mật mạng Kubernetes** thuộc module **SECURITY_NETWORK_SECURITY**, **control plane endpoint** là một trong những ranh giới quan trọng nhất của cluster. Đây thường là địa chỉ mà người quản trị, hệ thống tự động, kubelet và những thành phần được ủy quyền dùng để liên lạc với **Kubernetes API server (kube-apiserver)**. Endpoint có thể được công bố qua DNS và load balancer, nằm trên mạng riêng hoặc có địa chỉ public nhưng yêu cầu TLS, xác thực và chính sách truy cập chặt chẽ.
+Within the **Kubernetes Network Security** chapter of module **SECURITY_NETWORK_SECURITY**, the **control plane endpoint** is one of the cluster's most critical boundaries. It is typically the address administrators, automation systems, kubelets, and authorized components use to communicate with the **Kubernetes API server (`kube-apiserver`)**. The endpoint may be published via DNS and a load balancer, reside on a private network, or expose a public address protected by TLS, authentication, and strict access policies.
 
-Nếu kẻ tấn công có quyền gọi Kubernetes API với danh tính đủ mạnh, họ có thể đọc Secrets, tạo hoặc sửa workloads, thay NetworkPolicy, tạo ClusterRoleBinding, truy cập logs hoặc dùng các tính năng như **exec, attach, port-forward** để mở rộng phạm vi xâm nhập. Ngược lại, một cluster có API server hoàn toàn private vẫn có thể bị chiếm quyền nếu kubeconfig hoặc service account token bị lộ, RBAC quá rộng hay quyền quản trị cloud bị cấu hình sai.
+If an attacker obtains sufficient permissions to call the Kubernetes API, they can read Secrets, create or modify workloads, alter NetworkPolicies, create ClusterRoleBindings, inspect logs, or abuse features like **`exec`, `attach`, and `port-forward`** to expand access. Conversely, a cluster with a completely private API server can still be compromised if a kubeconfig or service account token leaks, RBAC is overly broad, or cloud administrative permissions are misconfigured.
 
-Vì vậy, **bảo vệ control plane endpoint không đồng nghĩa chỉ đóng cổng 6443**. Cần bảo vệ đồng thời **network reachability, DNS/TLS trust, authentication, authorization, admission, workload/control-plane trust boundaries, audit, khả năng phục hồi và tài khoản của cloud provider**.
+Therefore, **securing the control plane endpoint does not mean simply closing port 6443**. You must simultaneously protect **network reachability, DNS/TLS trust, authentication, authorization, admission, workload/control-plane trust boundaries, auditing, resilience, and cloud provider accounts**.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Vẽ đường kết nối tới **Kubernetes API server** và phân biệt endpoint với **etcd, kubelet, controller manager, scheduler**.
-- Đánh giá các mô hình **public endpoint, public endpoint có allowlist, private endpoint và hybrid access**.
-- Cấu hình tư duy bảo vệ **TLS certificate, CA trust, server name, kubeconfig, user/OIDC identity, service account credentials**.
-- Sử dụng nguyên tắc **least privilege RBAC**, admission controls và phân tách quyền quản trị Kubernetes với quyền quản trị hạ tầng cloud.
-- Hiểu giới hạn của **Security Group, NSG, VPC firewall, Kubernetes NetworkPolicy, private DNS, VPN, bastion và API gateway** đối với endpoint.
-- Xây dựng **audit trail, metrics, rate/concurrency controls, HA và incident-response playbook** cho control plane.
-- Kiểm chứng đường truy cập bằng **kubectl read-only, cloud networking evidence, positive/negative tests** mà không thử xâm nhập hệ thống không thuộc quyền.
+- Diagram connectivity paths to the **Kubernetes API server** and distinguish the endpoint from **etcd, kubelet, controller manager, and scheduler**.
+- Evaluate **public endpoint, public endpoint with allowlists, private endpoint, and hybrid access** models.
+- Design protections for **TLS certificates, CA trust, server names, kubeconfigs, user/OIDC identities, and service account credentials**.
+- Apply **least-privilege RBAC**, admission controls, and separation between Kubernetes administrative privileges and cloud infrastructure privileges.
+- Understand the limits of **Security Groups, NSGs, VPC firewalls, Kubernetes NetworkPolicy, private DNS, VPNs, bastions, and API gateways** regarding the endpoint.
+- Build **audit trails, metrics, rate/concurrency controls, HA, and incident-response playbooks** for the control plane.
+- Verify access paths using **read-only `kubectl`, cloud networking evidence, and positive/negative tests** without probing unauthorized systems.
 
-## 1. Control plane endpoint thực sự là gì?
+## 1. What Is the Control Plane Endpoint Really?
 
-Trong Kubernetes, **API server** cung cấp điểm giao tiếp của Kubernetes API qua HTTPS. Những thao tác tạo Pod, xem Namespace, sửa Deployment, cấp quyền RBAC hoặc đọc tài nguyên cluster phần lớn được thực hiện qua API server. Các thành phần control plane khác cũng sử dụng API server để đọc và cập nhật trạng thái mong muốn của cluster.
+In Kubernetes, the **API server** provides the HTTPS interface to the Kubernetes API. Operations such as creating Pods, listing Namespaces, updating Deployments, granting RBAC roles, or reading cluster resources mostly pass through the API server. Other control-plane components also use the API server to read and update desired cluster state.
 
 ~~~mermaid
 flowchart TB
-    H["Người quản trị / kubectl"] --> E["DNS + TLS endpoint / LB"]
+    H["Administrator / kubectl"] --> E["DNS + TLS endpoint / LB"]
     C["CI/CD + automation"] --> E
-    W["Kubelet / agents được phép"] --> E
+    W["Authorized kubelets / agents"] --> E
     E --> A["kube-apiserver"]
     A --> T["Authentication"]
     T --> Z["Authorization / RBAC / webhook"]
-    Z --> M["Admission policies và validation"]
-    M --> S["Kubernetes resources / etcd qua API server"]
+    Z --> M["Admission policies and validation"]
+    M --> S["Kubernetes resources / etcd via API server"]
     A -. "Audit events / metrics" .-> O["SOC / SRE"]
     S -. "Desired state" .-> R["Controllers / workloads"]
 ~~~
 
-Đây là **luồng logic**: authentication, authorization và admission hoạt động theo các quy tắc của Kubernetes và loại request; không phải mọi request đều đi qua admission theo cùng cách. Đặc biệt, các thao tác đọc tài nguyên không giống create/update khi xét admission.
+This is a **logical flow**: authentication, authorization, and admission operate according to Kubernetes rules and request types; not every request passes through admission identically. In particular, read operations differ from create/update operations during admission.
 
-### 1.1. API server khác các thành phần còn lại
+### 1.1. The API Server Differs from Other Components
 
-| Thành phần | Vai trò | Bảo mật mạng cần chú ý |
+| Component | Role | Network Security Focus |
 | --- | --- | --- |
-| **kube-apiserver** | Cổng API của cluster; xử lý request, kiểm tra danh tính/quyền và tương tác với trạng thái cluster | Endpoint TLS, network ingress, authn/authz, audit, availability |
-| **etcd** | Kho lưu trữ trạng thái cluster, có thể bao gồm dữ liệu Secrets | Không public; kiểm soát client/peer TLS, IAM, backup và encryption at rest |
-| **kubelet** | Agent trên node quản lý các Pod/containers được giao | Kubelet API và xác thực/ủy quyền riêng; không mở tùy tiện cho nguồn lạ |
-| **kube-controller-manager** | Vận hành các control loops | Quyền truy cập API, leader election, credential và cấu hình |
-| **kube-scheduler** | Chọn node cho Pods dựa trên trạng thái và chính sách | Quyền truy cập API, scheduling integrity |
-| **Cloud controller / CSI / CNI agents** | Kết nối API với hạ tầng cloud/network/storage | Service identity, RBAC, IAM, credential boundaries |
-| **Admission webhooks** | Có thể kiểm tra hoặc biến đổi resource ở thời điểm admission | TLS, availability, policy scope, timeout, webhook fail mode |
+| **`kube-apiserver`** | Cluster API gateway; handles requests, validates identity/permissions, interacts with cluster state | Endpoint TLS, network ingress, authn/authz, audit, availability |
+| **`etcd`** | Cluster state store, potentially holding Secret data | Never public; client/peer TLS, IAM, backups, encryption at rest |
+| **`kubelet`** | Node agent managing assigned Pods/containers | Separate Kubelet API and authn/authz; never expose to unknown sources |
+| **`kube-controller-manager`** | Executes control loops | API access rights, leader election, credentials, configuration |
+| **`kube-scheduler`** | Assigns Pods to nodes based on state and policies | API access rights, scheduling integrity |
+| **Cloud controller / CSI / CNI agents** | Connects API to cloud/network/storage infrastructure | Service identity, RBAC, IAM, credential boundaries |
+| **Admission webhooks** | Inspects or mutates resources at admission time | TLS, availability, policy scope, timeouts, webhook failure mode |
 
-Một cluster có API server bảo mật tốt nhưng **etcd hoặc kubelet endpoint lộ ra ngoài** vẫn có thể chịu rủi ro nghiêm trọng. Tuy nhiên, đây là các **bề mặt liên quan**, không nên nhầm rằng mọi cổng control plane đều là API server endpoint.
+A cluster with a well-secured API server still faces severe risk if **etcd or kubelet endpoints are exposed**. However, those are **related surfaces**—never mistake every control-plane port for the API server endpoint.
 
-### 1.2. Địa chỉ và cổng của endpoint
+### 1.2. Endpoint Address and Port
 
-- Trên cluster tự quản, Kubernetes API server thường phục vụ HTTPS trên **TCP 6443** theo nhiều cấu hình mặc định hoặc hướng dẫn phổ biến.
-- Trên dịch vụ managed Kubernetes, client có thể kết nối tới **FQDN trên TCP 443** hoặc cổng do provider quy định; địa chỉ phía sau có thể là load balancer/hạ tầng do provider quản lý.
-- **Không suy ra cổng từ tên thành phần**. Cần xem **kubeconfig server URL, provider cluster endpoint configuration và effective network policy**.
-- Endpoint có thể được truy cập qua **IPv4, IPv6, private DNS, public DNS, VPN hoặc đường mạng riêng** tùy provider và kiến trúc.
+- On self-managed clusters, the Kubernetes API server commonly serves HTTPS on **TCP 6443** per common defaults and guides.
+- On managed Kubernetes services, clients may connect to an **FQDN on TCP 443** or a provider-assigned port; the address behind it may be a provider-managed load balancer/infrastructure.
+- **Never infer port numbers from component names.** Check the **kubeconfig server URL, provider cluster endpoint settings, and effective network policies**.
+- Endpoints may be reachable via **IPv4, IPv6, private DNS, public DNS, VPNs, or private links** depending on provider and architecture.
 
-Ví dụ một kubeconfig có thể khai báo:
+A sample kubeconfig may declare:
 
 ~~~yaml
-# Mẫu minh họa — tên miền giả, không phải kubeconfig đăng nhập thực.
+# Illustrative sample — fictional domain, not a live login kubeconfig.
 apiVersion: v1
 kind: Config
 clusters:
@@ -79,47 +79,47 @@ users:
     user: {}
 ~~~
 
-Đây **không phải credential hợp lệ**. Trong môi trường thật, user entry cần phương thức authentication được phê duyệt. Trường **server** chỉ cho biết nơi client sẽ gửi request; không tự xác nhận endpoint đó đáng tin hoặc user có quyền.
+This is **not a valid credential**. Real environments require an approved authentication method under `user`. The **`server`** field merely tells the client where to send requests; it does not prove the endpoint is trusted or the user is authorized.
 
-## 2. Threat model: điều gì xảy ra nếu API server bị lạm dụng?
+## 2. Threat Model: What Happens If the API Server Is Abused?
 
-### 2.1. Tài sản phải bảo vệ
+### 2.1. Assets to Protect
 
-1. **Kubernetes API access**: quyền đọc/ghi tài nguyên và các subresources.
-2. **Kubeconfigs, tokens, client certificates và OIDC identities**: credential để vào API.
-3. **RBAC objects**: Role, ClusterRole, RoleBinding, ClusterRoleBinding và quyền quản trị tương đương.
-4. **Workload deployment integrity**: Pod/Deployment/DaemonSet/Job/Admission configuration không bị sửa trái phép.
-5. **Secrets và service account tokens**: dữ liệu nhạy cảm, khả năng truy cập hệ thống phụ thuộc.
-6. **Control plane availability**: cluster có thể tiếp tục điều phối workloads và khôi phục lỗi.
-7. **Audit evidence**: bằng chứng ai đã thay gì, bằng danh tính nào, từ đâu và khi nào.
-8. **Cloud/IAM boundary**: quyền tạo/sửa cluster endpoint, control plane network access, node roles và keys.
+1. **Kubernetes API access**: read/write permissions across resources and subresources.
+2. **Kubeconfigs, tokens, client certificates, and OIDC identities**: credentials granting API entry.
+3. **RBAC objects**: Roles, ClusterRoles, RoleBindings, ClusterRoleBindings, and equivalent governance rights.
+4. **Workload deployment integrity**: protecting Pods, Deployments, DaemonSets, Jobs, and admission configs from tampering.
+5. **Secrets and service account tokens**: sensitive data and access to downstream systems.
+6. **Control-plane availability**: ensuring the cluster continues scheduling workloads and recovering from faults.
+7. **Audit evidence**: proving who changed what, under which identity, from where, and when.
+8. **Cloud/IAM boundary**: permissions to create/modify cluster endpoints, control-plane network access, node roles, and keys.
 
-### 2.2. Một kẻ tấn công có thể bắt đầu từ đâu?
+### 2.2. Where Can an Attacker Start?
 
-| Điểm vào | Rủi ro | Biện pháp trọng tâm |
+| Entry Point | Risk | Primary Controls |
 | --- | --- | --- |
-| **Internet-reachable endpoint** | Quét bề mặt TLS/HTTP, thử credential hoặc khai thác API/proxy nếu có lỗ hổng | Patch, network allowlist/private access, authn/authz và rate/DoS protection |
-| **Kubeconfig bị lộ** | Dùng credential/token/cert hoặc context nhầm để gọi API | Bảo vệ file, short-lived auth, revoke/rotate và audit |
-| **CI runner bị chiếm** | Lạm dụng service identity/cluster-admin ở pipeline | Workload identity, least privilege RBAC/IAM, scoped tokens |
-| **Pod bị chiếm quyền** | Dùng mounted service account token hoặc đường network tới API server | Minimal RBAC, token projection, pod hardening, egress policy có hiệu lực |
-| **Cloud IAM role quá rộng** | Thay endpoint access hoặc obtain cluster access qua tích hợp provider | Least privilege cloud IAM, MFA/JIT, approval và audit |
-| **Bastion/VPN bị chiếm** | Có đường private tới API endpoint cùng credential quản trị | PAM/MFA, device posture, session logging, segmentation |
-| **Admission webhook bị lạm dụng** | Cho phép tài nguyên ngoài policy hoặc gây lỗi tạo workload | Hạn chế quyền webhook, policy review, TLS và HA |
-| **Aggregated API/extension** | Bề mặt API bổ sung và service trust boundary | Review APIService/webhook/backend identity và routing |
+| **Internet-reachable endpoint** | TLS/HTTP scanning, credential stuffing, or exploiting API/proxy bugs | Patching, network allowlists/private access, authn/authz, rate/DoS protection |
+| **Leaked kubeconfig** | Abusing leaked credentials/tokens/certs or wrong contexts to call API | File protection, short-lived auth, revoke/rotate, auditing |
+| **Compromised CI runner** | Abusing pipeline service identity / `cluster-admin` | Workload identity, least-privilege RBAC/IAM, scoped tokens |
+| **Compromised Pod** | Abusing mounted service account tokens or network routes to API server | Minimal RBAC, token projection, Pod hardening, enforced egress policy |
+| **Over-privileged Cloud IAM role** | Altering endpoint access or obtaining cluster access via provider integration | Least-privilege cloud IAM, MFA/JIT, approvals, auditing |
+| **Compromised Bastion/VPN** | Combines private API network path with admin credentials | PAM/MFA, device posture, session logging, segmentation |
+| **Abused admission webhook** | Admitting non-compliant resources or breaking workload creation | Restrict webhook edits, policy review, TLS, HA |
+| **Aggregated API/extension** | Additional API surface and service trust boundary | Audit APIServices/webhooks/backend identities and routing |
 
-**Network allowlist không phải authentication.** Một IP được cho phép vẫn có thể thuộc NAT dùng chung, jump host bị chiếm hoặc CI runner đã mất kiểm soát. **RBAC không thay network controls** khi endpoint bị flood ở tầng thấp trước khi xử lý danh tính.
+**A network allowlist is not authentication.** An allowed IP could belong to shared NAT, a compromised jump host, or a hijacked CI runner. Conversely, **RBAC does not replace network controls** when low-level floods exhaust the edge before identity evaluation.
 
-### 2.3. Ba trạng thái cần phân biệt
+### 2.3. Three States to Distinguish
 
-- **Reachable**: client có thể kết nối TCP/TLS tới endpoint.
-- **Authenticated**: API server xác định được một identity theo một cơ chế được cấu hình.
-- **Authorized**: identity được phép thực hiện verb trên resource/subresource trong phạm vi phù hợp.
+- **Reachable**: client can complete TCP/TLS to the endpoint.
+- **Authenticated**: API server verifies a caller identity via a configured mechanism.
+- **Authorized**: that identity is permitted to execute the requested verb on the resource/subresource in scope.
 
-Một kết nối HTTPS thành công **không chứng minh** có quyền liệt kê Secrets; một phản hồi **401** chứng minh request không được xác thực thành công theo ngữ cảnh nhưng endpoint vẫn có thể đang reachable; **403** thường cho biết request đã tới bước quyết định authorization, với những ngoại lệ ngữ nghĩa cần xem log.
+A successful HTTPS connection **does not prove** permission to list Secrets; a **`401`** proves the request failed authentication in context while confirming the endpoint is reachable; a **`403`** usually shows the request reached authorization evaluation, subject to specific semantic cases visible in logs.
 
-## 3. Đường đi tới control plane endpoint
+## 3. Paths to the Control Plane Endpoint
 
-Trước khi thiết kế firewall, hãy xác định **source types, DNS, IP, ports, return path và những bên thực sự cần API**.
+Before designing firewalls, identify **source types, DNS, IPs, ports, return paths, and which actors genuinely require the API**.
 
 ~~~mermaid
 flowchart LR
@@ -133,54 +133,54 @@ flowchart LR
     E -. "Audit/telemetry" .-> O["SOC"]
 ~~~
 
-**Một FQDN có thể phân giải khác nhau** từ laptop bên ngoài, bastion, VPN client và Pod trong cluster. Cần ghi lại đường thực tế cho từng nguồn.
+**A single FQDN can resolve differently** from an external laptop, a bastion, a VPN client, and an in-cluster Pod. Document the live path for every source.
 
-### 3.1. Flow matrix nên có
+### 3.1. Essential Flow Matrix
 
-| Nguồn | Nhu cầu kết nối | Điều kiện an toàn |
+| Source | Connectivity Need | Security Conditions |
 | --- | --- | --- |
-| **Admin laptop** | kubectl đọc/đổi cấu hình theo nhiệm vụ | Managed device, MFA/IdP, private/ZTNA path nếu được chọn, least privilege |
-| **Emergency/break-glass operator** | Khôi phục khi IAM/IdP/network lỗi | Credential được bảo vệ đặc biệt, JIT/procedure, audit và thử định kỳ |
-| **CI/CD runner** | Deploy các resources đã được phê duyệt | Runner identity riêng, RBAC scope hẹp, token ngắn hạn, log |
-| **Node/kubelet** | Đăng ký và đồng bộ workloads | Node certificate/credential, đường node-to-API đúng thiết kế, node authorizer |
-| **System controllers/operators** | Theo dõi/thay trạng thái đã ủy quyền | ServiceAccount riêng, RBAC theo namespace/resource, không cluster-admin đại trà |
-| **Application Pod** | Chỉ nếu thực sự sử dụng Kubernetes API | ServiceAccount tối thiểu, automount token khi cần, kiểm soát egress |
-| **Partner/unmanaged host** | Thông thường không cần gọi control plane | Không nằm trong allowlist/network path, không có credential |
+| **Admin laptop** | `kubectl` read/change per duties | Managed device, MFA/IdP, private/ZTNA path if chosen, least privilege |
+| **Emergency / break-glass operator** | Recovery when IAM/IdP/network fails | Heavily guarded credentials, JIT/procedure, audited and tested periodically |
+| **CI/CD runner** | Deploy approved resources | Dedicated runner identity, narrow RBAC, short-lived tokens, logs |
+| **Node / kubelet** | Register and sync workloads | Node cert/credential, designed node-to-API path, Node authorizer |
+| **System controllers / operators** | Watch/reconcile authorized state | Dedicated ServiceAccount, namespace/resource RBAC, avoid blanket `cluster-admin` |
+| **Application Pod** | Only if genuinely calling Kubernetes API | Minimal ServiceAccount, automount only when needed, egress controls |
+| **Partner / unmanaged host** | Normally no need to call control plane | Excluded from allowlists/network paths, zero credentials |
 
-### 3.2. North–south và east–west với API server
+### 3.2. North–South vs. East–West for the API Server
 
-Đối với một cluster, traffic từ quản trị viên tới API có thể đi từ bên ngoài vào control plane, còn kubelet/Pod tới API có thể đi trong mạng quản trị/nội bộ. Nhưng **không được suy một firewall rule đủ cho cả hai**.
+In a cluster, admin traffic to the API may arrive externally into the control plane, while kubelet/Pod traffic reaches the API over internal/management networks. **Never assume a single firewall rule covers both.**
 
-Nếu giới hạn control plane endpoint theo một tập **admin public IP**, phải kiểm tra **node/CI/control-plane internal path** có độc lập không. Trên managed Kubernetes, một phần traffic nội bộ được provider xử lý qua endpoint hoặc cơ chế không trùng với public path. Thay đổi tùy chọn public/private có thể ảnh hưởng node registration, operators, webhook và DNS.
+When locking down the control plane endpoint to a set of **admin public IPs**, verify whether **node/CI/control-plane internal paths** remain independent. In managed Kubernetes, internal traffic often uses separate provider-managed endpoints or mechanisms. Toggling public/private settings can impact node registration, operators, webhooks, and DNS.
 
-## 4. Public endpoint, private endpoint và hybrid access
+## 4. Public Endpoint, Private Endpoint, and Hybrid Access
 
-### 4.1. Ba mô hình triển khai
+### 4.1. Deployment Models
 
-| Mô hình | Đường truy cập | Lợi ích | Rủi ro/điều kiện |
+| Model | Access Path | Benefits | Risks / Conditions |
 | --- | --- | --- | --- |
-| **Public endpoint có xác thực** | Internet có thể tới TLS endpoint theo network policy | Dễ quản trị từ nhiều mạng, ít phụ thuộc VPN | Bề mặt reachable rộng, cần patching, strong auth, rate/DoS controls |
-| **Public endpoint + authorized source ranges** | Public IP/FQDN nhưng chỉ một số IP/CIDR được phép | Thu hẹp bề mặt network | NAT/shared IP, roaming admin, CI egress changes, provider-specific coverage |
-| **Private endpoint** | Chỉ có đường private qua VPC/VNet, VPN, peering, transit, ZTNA hoặc bastion | Giảm Internet reachability, hỗ trợ segmentation | DNS/routing, private access, recovery path, CI runner location, HA phụ thuộc |
-| **Hybrid/dual access** | Public và private path có policy riêng | Hỗ trợ migration/khả dụng theo use case | Dễ tạo đường bypass hoặc không nhất quán giữa IPs/policies |
+| **Authenticated public endpoint** | Internet reaches TLS endpoint per network policy | Easy remote admin across networks; less VPN dependence | Wide reachable surface; demands patching, strong auth, rate/DoS controls |
+| **Public endpoint + authorized source ranges** | Public IP/FQDN restricted to approved IP/CIDR ranges | Shrinks network surface | Shared NAT IPs, roaming admins, shifting CI egress, provider-specific coverage |
+| **Private endpoint** | Private paths only via VPC/VNet, VPN, peering, transit, ZTNA, or bastion | Eliminates Internet reachability; aids segmentation | DNS/routing, private access, recovery paths, CI runner placement, HA dependencies |
+| **Hybrid / dual access** | Separate public and private paths with distinct policies | Supports migrations or availability use cases | Easy to introduce bypasses or inconsistent IPs/policies |
 
-**Private không đồng nghĩa zero trust**: một máy trong mạng private bị chiếm và có token đủ quyền vẫn có thể gọi API. Ngược lại, public endpoint không tự có nghĩa cluster bị chiếm nếu authentication/authorization thực thi tốt, dù bề mặt rủi ro mạng lớn hơn.
+**Private does not mean Zero Trust**: a compromised machine inside a private network holding an over-privileged token can still call the API. Conversely, a public endpoint does not equal compromise when strong authentication/authorization are enforced, though network exposure is higher.
 
-### 4.2. Public endpoint có allowlist
+### 4.2. Public Endpoint with Allowlists
 
-Đặt allowlist cần quan tâm:
+When configuring allowlists, consider:
 
-1. **IP nguồn thực tại điểm enforcement**: người dùng đi qua VPN, NAT, CGNAT hoặc proxy doanh nghiệp có thể xuất hiện dưới egress IP khác dự kiến.
-2. **CI/CD runners**: hosted runner có thể dùng dải IP thay đổi; không mở 0.0.0.0/0 chỉ để workflow chạy.
-3. **IPv4/IPv6**: nếu endpoint hỗ trợ dual-stack, allowlist phải bao phủ cả address families theo thiết kế.
-4. **Access từ node hoặc control-plane components**: kiểm tra nhà cung cấp xử lý các kết nối nội bộ thế nào trước khi thu hẹp rule.
-5. **Failover**: thêm/bớt IP quản trị phải có change management, không tạo lỗ hổng vĩnh viễn.
+1. **Actual source IP at enforcement:** users behind VPNs, NAT, CGNAT, or corporate proxies may present unexpected egress IPs.
+2. **CI/CD runners:** hosted runners often rotate IPs; never open `0.0.0.0/0` just to keep pipelines green.
+3. **IPv4/IPv6:** if the endpoint is dual-stack, allowlists must cover both address families by design.
+4. **Access from nodes or control-plane components:** verify how the provider routes internal connections before narrowing rules.
+5. **Failover:** adding/removing admin IPs requires change management to avoid permanent holes.
 
-Một IP allowlist nên coi là **lớp giảm bề mặt truy cập**, còn identity, MFA, RBAC và audit vẫn bắt buộc.
+Treat an IP allowlist as a **surface-reduction layer**, while identity, MFA, RBAC, and auditing remain mandatory.
 
-### 4.3. Private endpoint và DNS
+### 4.3. Private Endpoints and DNS
 
-Private endpoint cần **địa chỉ private reachable, DNS đúng, route đúng và firewall cho phép đúng luồng**:
+A private endpoint requires **reachable private addressing, accurate DNS, valid routes, and permitted firewall flows**:
 
 ~~~text
 Admin laptop
@@ -196,143 +196,143 @@ Control plane TLS endpoint
    +-- Authn / Authz / Audit
 ~~~
 
-Các sự cố điển hình:
+Typical failures:
 
-- **DNS giải ra public IP** trong khi public path đã tắt.
-- Laptop được VPN nhưng **không có route** tới subnet/control plane CIDR.
-- Firewall cho forward TCP 443 nhưng **return traffic** đi qua đường khác.
-- Proxy doanh nghiệp cố **TLS interception** làm thay đổi trust chain và client từ chối endpoint.
-- Private DNS được khai báo ở VPC/VNet nhưng **on-prem resolvers** không forward đúng.
-- Network ACL/cloud endpoint policy có đường nguồn/đích khác nhau khi thay region/zone.
+- **DNS resolves a public IP** after public access was disabled.
+- Laptop connects to VPN yet **lacks routes** to the control-plane subnet/CIDR.
+- Firewalls allow forward TCP 443 while **return traffic** routes asymmetrically.
+- Corporate proxies attempt **TLS interception**, breaking trust chains and causing client rejections.
+- Private DNS exists in the VPC/VNet, yet **on-prem resolvers** fail to forward properly.
+- Network ACLs or cloud endpoint policies differ when failing over across regions/zones.
 
-Không sửa lỗi TLS bằng cách **bỏ xác minh certificate**. Phải sửa DNS, CA trust, network route hoặc endpoint chính thống.
+Never fix TLS errors by **skipping certificate verification**. Fix DNS, CA trust, network routes, or the official endpoint.
 
-### 4.4. Bastion, VPN và ZTNA
+### 4.4. Bastion, VPN, and ZTNA
 
-Một bastion/management workstation có thể tạo điểm quản trị tập trung. Tuy nhiên, bastion cũng là tài sản có **giá trị tấn công cao** vì vừa có đường private vừa có thể chứa credential.
+A bastion or management workstation centralizes administrative entry. However, bastions are **high-value targets** because they combine private network reachability with potential credentials.
 
-Controls hữu ích:
+Effective controls:
 
-- **MFA/PAM/JIT access**, device health, hardening và đăng nhập bằng danh tính cá nhân.
-- **Không dùng kubeconfig cluster-admin chia sẻ** trên tất cả bastion users.
-- **Session audit** và chính sách hạn chế copy secrets.
-- Phân đoạn rõ **bastion → Kubernetes API**, không cho bastion truy cập tất cả backend/databases khi không cần.
-- Có **break-glass path** được thử trong tình huống VPN/IdP/DNS mất khả dụng.
+- **MFA/PAM/JIT access**, device posture checks, host hardening, and individual logins.
+- **No shared `cluster-admin` kubeconfig** sitting on bastions for all users.
+- **Session auditing** and restrictions on copying secrets.
+- Strict segmentation of **bastion → Kubernetes API**, preventing bastions from reaching unrelated backends or databases.
+- Tested **break-glass paths** for VPN/IdP/DNS outages.
 
-## 5. TLS và danh tính server: endpoint phải được xác minh
+## 5. TLS and Server Identity: The Endpoint Must Be Verified
 
-Kubernetes API server thường được truy cập qua **HTTPS/TLS**. Client cần xác minh certificate chain của API server và **server identity** phù hợp với endpoint đang truy cập.
+The Kubernetes API server is normally accessed over **HTTPS/TLS**. Clients must validate the API server's certificate chain and **server identity** matching the target endpoint.
 
-### 5.1. Vai trò của CA/SAN trong kubeconfig
+### 5.1. Role of CA and SAN in kubeconfig
 
-Một kubeconfig thường chứa **server URL** cùng thông tin trust cho API server, ví dụ **certificate-authority-data** hoặc đường dẫn tới CA certificate được phê duyệt. Một số tích hợp có cách cung cấp trust tương đương.
+A kubeconfig typically stores the **server URL** alongside trust data for the API server, such as **`certificate-authority-data`** or a path to an approved CA certificate. Some integrations inject equivalent trust stores.
 
-**Một certificate hợp lệ về chữ ký nhưng không khớp FQDN/IP trong server URL** vẫn có thể bị từ chối. Nếu endpoint dùng load balancer hoặc private DNS mới, cần bảo đảm **SAN của serving certificate** phù hợp với hostname/IP mà client xác minh.
+**A validly signed certificate whose FQDN/IP mismatches the server URL** is still rejected. When placing endpoints behind new load balancers or private DNS, verify the **serving certificate SAN** covers every hostname/IP clients validate.
 
-### 5.2. Vì sao không nên dùng insecure-skip-tls-verify
+### 5.2. Why Never to Use `insecure-skip-tls-verify`
 
-Tắt xác minh TLS:
+Disabling TLS verification:
 
-- Khiến client không còn chứng minh chắc chắn đang nói chuyện với **API server được dự kiến**.
-- Có thể làm lộ token/client authentication information tới bên giả mạo khi kết nối bị chuyển hướng.
-- Che lỗi private DNS, cert chain, SAN hoặc CA rotation.
-- Tạo một ngoại lệ khó phát hiện nếu kubeconfig được đưa vào CI.
+- Prevents clients from verifying they are talking to the **intended API server**.
+- Risks leaking tokens and client auth material to spoofed endpoints if traffic is redirected.
+- Masks private DNS, cert chain, SAN, or CA-rotation issues.
+- Leaves a silent vulnerability if the kubeconfig enters CI pipelines.
 
-**Giải pháp đúng** là sửa nguồn tin cậy, certificate, endpoint name hoặc đường đi; không ghi insecure-skip-tls-verify như một phương thức “khắc phục” lâu dài.
+**The right fix** repairs trust anchors, certificates, endpoint names, or routing; never leave `insecure-skip-tls-verify` as a long-term "fix."
 
-### 5.3. Client certificate và serving certificate là hai vai trò
+### 5.3. Client Certificates and Serving Certificates Have Distinct Roles
 
-| Chứng thư | Ai trình bày | Ai kiểm tra | Công dụng |
+| Certificate | Presented By | Checked By | Purpose |
 | --- | --- | --- | --- |
-| **API serving certificate** | API server/load balancer TLS termination | kubectl, kubelet, automation client | Xác minh máy chủ đang được kết nối |
-| **Client certificate** nếu được cấu hình | User/agent/kubelet client | API server và authn chain | Xác thực một identity client |
-| **Etcd client/peer certificates** | Thành phần được ủy quyền gọi etcd | Etcd servers/peers | Bảo vệ kết nối lưu trữ trạng thái, không thay RBAC Kubernetes |
-| **Webhook serving certificate** | Admission/authorization webhook server | API server | Bảo vệ điểm mở rộng webhook |
+| **API serving certificate** | API server / LB TLS termination | `kubectl`, `kubelet`, automation clients | Authenticates the server being called |
+| **Client certificate** (if configured) | User / agent / kubelet client | API server authn chain | Authenticates a client identity |
+| **etcd client/peer certificates** | Authorized components calling etcd | etcd servers/peers | Secures state-store links; never replaces Kubernetes RBAC |
+| **Webhook serving certificate** | Admission/authorization webhook server | API server | Secures webhook extension points |
 
-Không sử dụng certificate của API server để ký leaf certificates khác. **Private keys** phải được giữ ở nơi được kiểm soát; CA key cần có vòng đời và quyền chặt hơn workload key.
+Never reuse the API server certificate to sign leaf certificates. **Private keys** must remain tightly controlled; CA keys demand stricter lifecycles and permissions than workload keys.
 
-### 5.4. Certificate rotation
+### 5.4. Certificate Rotation
 
-Đối với self-managed cluster, cần kiểm kê **API server serving cert, CA trust, client certs, kubelet-related PKI và endpoint aliases**. Managed control planes có thể do provider quản lý phần lớn việc cấp/gia hạn; nhưng đội vận hành vẫn chịu trách nhiệm về kubeconfig, identity, endpoint/network policy và các chứng thư do mình triển khai.
+In self-managed clusters, inventory **API server serving certs, CA trust, client certs, kubelet PKI, and endpoint aliases**. Managed control planes typically automate provider cert issuance/renewal, yet operators remain responsible for kubeconfigs, identities, endpoint/network policies, and self-deployed certs.
 
-Quy trình an toàn:
+Safe process:
 
-1. Xác định issuer/CA, SAN, validity và những client trust anchors.
-2. Cấp/rotate cert theo thiết kế; không làm mất quyền giữa các HA API server replicas.
-3. Xác minh **kubeconfig clients, node registration, CI runners và monitoring**.
-4. Đảm bảo có **overlap/rollout** phù hợp khi thay CA hoặc trust anchor.
-5. Theo dõi certificate expiry và phản hồi TLS lỗi.
+1. Identify issuer/CA, SANs, validity, and client trust anchors.
+2. Issue/rotate certs smoothly without breaking HA API server replicas.
+3. Verify **kubeconfig clients, node registration, CI runners, and monitoring**.
+4. Ensure proper **overlap/rollout** periods when rotating CAs or trust anchors.
+5. Monitor certificate expiration and TLS error spikes.
 
-## 6. Authentication: ai đang gọi Kubernetes API?
+## 6. Authentication: Who Is Calling the Kubernetes API?
 
-Network reachability và TLS server validation mới chỉ đưa request tới **API server đúng**. Bước tiếp theo là **xác thực client** qua cơ chế được cluster hỗ trợ và bật đúng chính sách.
+Network reachability and TLS server validation merely deliver the request to the **right API server**. Next comes **client authentication** via cluster-configured mechanisms.
 
-### 6.1. Các cơ chế thường gặp
+### 6.1. Common Mechanisms
 
-| Cơ chế | Identity được xác định | Rủi ro điển hình | Control |
+| Mechanism | Identity Established | Typical Risks | Controls |
 | --- | --- | --- | --- |
-| **OIDC / external IdP** | Human user hoặc automation identity theo claims được tin | Session/token lộ, nhóm/quyền ánh xạ sai, offboarding chậm | MFA tại IdP, token TTL, claim policy, RBAC mapping |
-| **Exec credential plugin** | kubectl chạy chương trình lấy token theo cấu hình | Kubeconfig độc hại thực thi chương trình tại máy người dùng | Chỉ tin kubeconfig/plugin được phê duyệt, file permissions, integrity |
-| **X.509 client certificate** | Identity/nhóm trong cert theo CA/authn policy | Long-lived cert, private key lộ, thu hồi khó nếu không có chiến lược | Key custody, TTL/rotation, limited trust và RBAC |
-| **ServiceAccount token** | Namespace/service-account identity | Token bị mount không cần thiết, RBAC quá rộng, Pod bị chiếm | Projected/short-lived tokens, audience/TTL, least privilege |
-| **Webhook authentication** | Identity do external authenticator cung cấp | Authenticator thiếu HA, trust/bypass sai | TLS, audit, HA, strict identity mapping |
-| **Cloud IAM-integrated authentication** | Cloud principal ánh xạ sang Kubernetes identity theo provider | Role cloud quá rộng, cluster access mapping sai | Least privilege IAM + Kubernetes RBAC, conditional access |
+| **OIDC / external IdP** | Human or automation identity via trusted claims | Leaked sessions/tokens, wrong group mappings, slow offboarding | MFA at IdP, token TTL, claim policies, RBAC mapping |
+| **Exec credential plugin** | `kubectl` runs a binary to fetch tokens per config | Malicious kubeconfig executes arbitrary code on user's machine | Trust only approved kubeconfigs/plugins, file permissions, integrity |
+| **X.509 client certificate** | Identity/groups from cert per CA/authn policy | Long-lived certs, leaked private keys, hard revocation without strategy | Key custody, TTL/rotation, scoped trust, RBAC |
+| **ServiceAccount token** | Namespace/service-account identity | Unneeded token mounts, broad RBAC, compromised Pods | Projected/short-lived tokens, audience/TTL, least privilege |
+| **Webhook authentication** | Identity supplied by external authenticator | Authenticator lacks HA, trust/bypass errors | TLS, audit, HA, strict identity mapping |
+| **Cloud IAM-integrated auth** | Cloud principal mapped to Kubernetes identity per provider | Overly broad cloud roles, wrong cluster access mappings | Least-privilege IAM + Kubernetes RBAC, conditional access |
 
-Không nên coi **user name trong kubeconfig** là identity được API server tin. Một kubeconfig context đặt tên tùy ý có thể dùng token/cert của một tài khoản khác; phải kiểm tra **credential thực và danh tính trả về từ cơ chế xác thực**.
+Never mistake the **user name label in a kubeconfig** for the identity trusted by the API server. An arbitrarily named kubeconfig context can hold tokens or certs for a completely different account; verify the **actual credential and identity returned by authentication**.
 
-### 6.2. MFA và short-lived credentials
+### 6.2. MFA and Short-Lived Credentials
 
-Với human administrators, ưu tiên **central IdP/MFA và access lifecycle** khi hệ thống hỗ trợ:
+For human administrators, prefer **central IdP/MFA and managed access lifecycles** where supported:
 
-- Người rời tổ chức hoặc đổi nhóm được **thu hồi quyền truy cập** kịp thời.
-- Không phát tán **static admin tokens** qua chat, repository hoặc ticket.
-- Dùng **short-lived access**; lưu refresh credentials theo chính sách bảo mật.
-- Có **break-glass process** không phụ thuộc duy nhất vào một hệ thống IdP đã lỗi.
-- Lưu **user attribution** theo từng thao tác; tránh dùng chung tài khoản “admin”.
+- Departing or role-changing personnel lose **access promptly**.
+- Never distribute **static admin tokens** via chat, repos, or tickets.
+- Use **short-lived access**; protect refresh credentials under security policy.
+- Maintain a **break-glass process** that does not depend solely on a downed IdP.
+- Preserve **individual user attribution** on every action; avoid shared "admin" accounts.
 
-Không thể chỉ bật MFA trên VPN rồi mặc định mọi yêu cầu API đều xác thực mạnh: một **CI token bị lộ** vẫn có thể gọi API qua đường được phép.
+Enabling MFA on the VPN alone does not ensure strong API auth: a **leaked CI token** can still call the API over permitted paths.
 
-### 6.3. ServiceAccount tokens trong Pods
+### 6.3. ServiceAccount Tokens in Pods
 
-Pod có thể dùng Kubernetes API thông qua **ServiceAccount**. Trong nhiều cấu hình hiện đại, token có thể là **projected, bounded tokens** với audience và thời hạn thay vì một Secret token dài hạn được tự tạo theo kiểu legacy.
+Pods access the Kubernetes API via **ServiceAccounts**. Modern clusters typically mount **projected, bounded tokens** with explicit audiences and expiration rather than legacy infinite Secret tokens.
 
-Hãy kiểm tra:
+Audit:
 
-1. Pod có **thực sự cần Kubernetes API** hay không?
-2. ServiceAccount được gắn có **RBAC tối thiểu** không?
-3. Có cần tắt **automountServiceAccountToken** ở Pod hoặc ServiceAccount khi không dùng API không?
-4. Token có **audience/expiration** phù hợp và được rotate theo nền tảng không?
-5. Pod có quyền đọc token của workload khác qua volumes/host mounts không?
-6. Khi Pod/namespace bị xóa hoặc workload bị compromise, đường **credential revoke và session response** là gì?
+1. Does the Pod **genuinely need the Kubernetes API**?
+2. Does its ServiceAccount hold **minimal RBAC**?
+3. Should **`automountServiceAccountToken`** be disabled on the Pod or ServiceAccount when API access isn't needed?
+4. Do tokens carry tight **audiences/expirations** and rotate per platform?
+5. Can the Pod read another workload's token via volumes or host mounts?
+6. When a Pod/namespace is deleted or compromised, what is the **credential revocation and session response** path?
 
-**Tắt automount** giúp giảm nguy cơ lộ token không cần thiết nhưng **không thay thế** kiểm soát quyền tạo Pod, đọc Secrets, mount volumes, exec hoặc dùng node credentials.
+**Disabling automount** reduces needless token exposure, yet **does not replace** controlling Pod creation, Secret reads, volume mounts, `exec`, or node credentials.
 
-### 6.4. Anonymous authentication
+### 6.4. Anonymous Authentication
 
-Một API server có thể cho phép một số request được **gán anonymous identity** tùy cấu hình; authorization vẫn phải quyết định quyền của identity đó. Không nên để các role cho **system:anonymous/system:unauthenticated** có khả năng đọc dữ liệu nhạy cảm hoặc sửa tài nguyên.
+An API server can assign requests an **anonymous identity** depending on config; authorization still governs what that identity can do. Never bind **`system:anonymous` or `system:unauthenticated`** to roles capable of reading sensitive data or modifying resources.
 
-Một số endpoint cần thiết cho health/discovery có thể có hành vi khác nhau theo phiên bản/config; **không tắt tùy tiện** nếu sẽ làm hỏng một thành phần cluster. Thay vào đó, kiểm tra **policy thực tế** và nguyên tắc không cấp quyền nhạy cảm cho anonymous identities.
+Some health/discovery endpoints behave differently across versions and configs; **never toggle settings blindly** in ways that break cluster components. Instead, audit **effective policies** and guarantee zero sensitive privileges for anonymous identities.
 
-## 7. RBAC: API reachable không có nghĩa request được phép
+## 7. RBAC: API Reachable Does Not Mean Request Allowed
 
-**Role-Based Access Control (RBAC)** là cơ chế authorization thường được dùng trong Kubernetes. Nó kiểm tra quyền dựa trên **verbs, apiGroups, resources/subresources, resourceNames và phạm vi namespace/cluster** theo rule hợp lệ.
+**Role-Based Access Control (RBAC)** is Kubernetes' primary authorization mechanism. It evaluates permissions by **verbs, `apiGroups`, `resources`/subresources, `resourceNames`, and namespace/cluster scope**.
 
-### 7.1. Namespace Role và ClusterRole
+### 7.1. Namespace Roles vs. ClusterRoles
 
-| Đối tượng | Vai trò |
+| Object | Role |
 | --- | --- |
-| **Role** | Tập quyền trong phạm vi namespace |
-| **RoleBinding** | Gắn Role hoặc ClusterRole tới subject trong namespace |
-| **ClusterRole** | Tập quyền đối với cluster-scoped resources, non-resource URLs hoặc có thể tái sử dụng trong namespace |
-| **ClusterRoleBinding** | Gắn ClusterRole với subject ở phạm vi cluster |
-| **Subject** | User, Group hoặc ServiceAccount được xác thực |
+| **Role** | Permissions scoped within a single namespace |
+| **RoleBinding** | Binds a Role or ClusterRole to subjects within a namespace |
+| **ClusterRole** | Permissions for cluster-scoped resources, non-resource URLs, or reusable across namespaces |
+| **ClusterRoleBinding** | Binds a ClusterRole to subjects cluster-wide |
+| **Subject** | Authenticated User, Group, or ServiceAccount |
 
-Một ClusterRoleBinding cấp **cluster-admin** cho ServiceAccount CI là phạm vi rất rộng. Dù CI runner chỉ reachable qua private endpoint, khi credential của runner bị chiếm, attacker vẫn có thể sử dụng quyền cluster-admin.
+A ClusterRoleBinding granting **`cluster-admin`** to a CI ServiceAccount is dangerously broad. Even if the CI runner uses a private endpoint, compromising its credential grants cluster-wide control.
 
-### 7.2. Ví dụ Role read-only theo namespace
+### 7.2. Example Read-Only Namespaced Role
 
 ~~~yaml
-# Mẫu áp vào namespace demo-observe trong lab; không triển khai ngoài quyền.
+# Sample for lab namespace demo-observe; do not deploy out of scope.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -358,200 +358,200 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Ví dụ trên **không tạo ServiceAccount**, không cấp quyền xem Secrets/Pods và không cho sửa Deployments. Đây là policy minh họa. Một pipeline thật có thể cần quyền riêng để rollout; không mở rộng bằng wildcard nếu có thể liệt kê chính xác các operations cần thiết.
+This example **creates no ServiceAccount**, grants no access to Secrets or Pods, and disallows editing Deployments. It is an illustrative policy. Real pipelines may require narrow rollout rights; list exact needed operations rather than using wildcards.
 
-### 7.3. Quyền nguy hiểm không chỉ là cluster-admin
+### 7.3. Dangerous Permissions Beyond `cluster-admin`
 
-Xem xét kỹ các quyền:
+Inspect carefully:
 
-- **get/list/watch secrets**: có thể tiếp cận credentials trong namespace.
-- **create/update pods, deployments, jobs, daemonsets**: có thể chạy workload và tác động service identities/mounts theo chính sách cluster.
-- **pods/exec, pods/attach, pods/portforward**: mở rộng quyền tương tác với workload và đường kết nối.
-- **create/update rolebindings/clusterrolebindings** hoặc quyền bind/escalate tương ứng: nguy cơ tăng quyền nếu policy cho phép.
-- **impersonate** user/group/serviceaccount: có thể thực hiện request dưới identity khác trong phạm vi được ủy quyền.
-- **nodes/proxy và các proxy/aggregation subresources**: cần xem tác động tới tài nguyên/node hoặc service phía sau.
-- **create token via serviceaccounts/token**: có thể mint token cho một ServiceAccount được phép theo API và policy.
-- **authorization webhook config, admission policies, CRDs/APIService**: thay đổi các tầng kiểm soát hoặc mở bề mặt mới.
+- **`get`/`list`/`watch secrets`**: exposes namespace credentials.
+- **`create`/`update` pods, deployments, jobs, daemonsets**: launches workloads and accesses service identities/mounts per cluster policy.
+- **`pods/exec`, `pods/attach`, `pods/portforward`**: expands interactive access to workloads and network tunnels.
+- **`create`/`update rolebindings`/`clusterrolebindings`** or `bind`/`escalate`: privilege escalation risks if unconstrained.
+- **`impersonate`** users/groups/serviceaccounts: lets callers act under another identity within granted bounds.
+- **`nodes/proxy` and proxy/aggregation subresources**: inspect impact on nodes and proxied backend services.
+- **Creating tokens via `serviceaccounts/token`**: mints tokens for permitted ServiceAccounts per API/policy.
+- **Authorization webhook configs, admission policies, CRDs/APIServices**: alters enforcement layers or introduces new API surfaces.
 
-Không phải mọi quyền này tự bảo đảm privilege escalation trong mọi cluster, nhưng chúng tạo **đường tác động mạnh** và phải được phân tích cùng Pod Security, admission, node permissions, IAM và trust boundaries.
+Not every one of these rights guarantees privilege escalation in every cluster, yet they create **high-impact paths** that must be assessed alongside Pod Security, admission, node rights, IAM, and trust boundaries.
 
-### 7.4. Kubernetes NetworkPolicy không thay RBAC
+### 7.4. Kubernetes NetworkPolicy Does Not Replace RBAC
 
-NetworkPolicy có thể hạn chế **traffic tới/từ Pods** khi CNI hỗ trợ enforcement. Nó **không đồng nghĩa** một firewall tự động chặn public/private API server endpoint, và thường không kiểm soát đầy đủ **hostNetwork/control-plane endpoints** theo cách nhiều người hình dung.
+NetworkPolicy restricts **Pod traffic** when enforced by the CNI. It **is not** a firewall automatically blocking public/private API server endpoints, and often does not govern **`hostNetwork`/control-plane endpoints** as people assume.
 
-Ngược lại, RBAC có thể chặn verb **delete secrets** nhưng không ngăn một client bị chiếm gửi nhiều kết nối làm nghẽn edge nếu chưa có network/load controls.
+Conversely, RBAC can forbid **`delete secrets`**, yet cannot stop a compromised client from flooding the edge with TCP connections lacking network/load protections.
 
-## 8. Admission: lớp kiểm soát sau authentication và authorization
+## 8. Admission: Control Layer After Authentication and Authorization
 
-**Admission controllers** giúp kiểm tra hoặc biến đổi resource requests tại API server theo rules của Kubernetes và loại operation. Chúng hữu ích để hạn chế các deployment làm mất an toàn, nhưng **không phải lớp thay cho RBAC**.
+**Admission controllers** validate or mutate resource requests at the API server per Kubernetes rules and operation types. They help block unsafe deployments, yet **do not replace RBAC**.
 
-### 8.1. Các control thường quan tâm
+### 8.1. Key Controls
 
-| Control | Đối tượng | Điều cần hiểu |
+| Control | Target | What to Understand |
 | --- | --- | --- |
-| **Pod Security Admission** | Pod security standards theo namespace labels/chính sách | Giảm privileged, host namespaces, unsafe capabilities tùy policy/mode |
-| **ValidatingAdmissionPolicy** | Kiểm tra điều kiện resources theo khả năng phiên bản | Cần quản lý rule, parameter, matchConditions và failure behavior |
-| **Validating/Mutating webhooks** | External services kiểm tra/biến đổi admission requests | TLS, authorization, network reachability, timeout, policy update/HA |
-| **ResourceQuota / LimitRange** | Resource usage trong namespace | Hạn chế số lượng/cỡ workloads, không thay mọi anti-DoS API control |
-| **Image/security supply-chain checks** | Admission extensions/engines khi được triển khai | Định nghĩa trusted registries, signatures và exception review |
+| **Pod Security Admission** | Pod Security Standards by namespace labels/policy | Restricts privileged mode, host namespaces, unsafe capabilities per policy/mode |
+| **ValidatingAdmissionPolicy** | Validates resource conditions per version capability | Requires managing rules, params, `matchConditions`, and failure handling |
+| **Validating/Mutating webhooks** | External services inspecting/mutating admission requests | TLS, authz, network reachability, timeouts, policy updates/HA |
+| **ResourceQuota / LimitRange** | Namespace resource usage | Bounds workload size/count; does not replace API anti-DoS |
+| **Image/supply-chain checks** | Deployed admission extensions/engines | Defines trusted registries, signatures, and exception reviews |
 
-### 8.2. Fail-open và fail-closed là quyết định nghiệp vụ
+### 8.2. Fail-Open vs. Fail-Closed Is an Operational Risk Decision
 
-Nếu webhook **timeout**, tùy cấu hình failure policy, admission request có thể **được phép tiếp tục** hoặc **bị từ chối**. Mỗi lựa chọn có trade-off:
+If a webhook **times out**, depending on `failurePolicy`, admission requests are either **allowed through** or **rejected**. Each carries tradeoffs:
 
-- **Fail-closed:** giữ enforcement khi webhook lỗi nhưng có thể làm deploy/scale/khôi phục dịch vụ thất bại.
-- **Fail-open:** tăng khả năng tiếp tục deploy nhưng có thể nhận tài nguyên không được kiểm tra.
+- **Fail-closed:** preserves policy enforcement when webhooks fail, yet can block deploys, scaling, and incident recovery.
+- **Fail-open:** keeps deployments flowing, yet risks admitting unvalidated resources.
 
-Policy nên phân loại **critical security checks**, webhook availability, namespace scope, cache/fallback và incident plan; không đặt ngẫu nhiên một chế độ cho tất cả.
+Classify **critical security checks**, webhook availability, namespace scopes, caches/fallbacks, and incident procedures rather than applying one uniform mode everywhere.
 
-### 8.3. Webhook network dependency
+### 8.3. Webhook Network Dependency
 
-API server cần có đường tới webhook endpoint nếu webhook được cấu hình. Với private managed control plane, webhook chạy trong Pods hoặc dịch vụ bên ngoài có thể cần **route, DNS, TLS certificate, firewall/security group rules** chính xác.
+The API server must reach configured webhook endpoints. In private managed control planes, webhooks running in Pods or external services require exact **routes, DNS, TLS certificates, and firewall/security group rules**.
 
-Một endpoint API public khỏe **không chứng minh admission webhook healthy**. Kube-apiserver có thể xử lý request nhưng vẫn timeout khi gọi webhook, gây lỗi create/update. Vì vậy, có hai hướng kiểm chứng:
+A healthy public API endpoint **does not prove admission webhooks are healthy**. `kube-apiserver` may answer requests yet time out calling webhooks, breaking creates/updates. Verify two directions:
 
 1. **Client/CI/node → Kubernetes API endpoint**.
-2. **Kubernetes API server → admission/authentication/authorization webhook** và những dependencies tương ứng.
+2. **Kubernetes API server → admission/authentication/authorization webhooks** and their dependencies.
 
-## 9. Những đường nhạy cảm bên trong Kubernetes API
+## 9. Sensitive Paths Inside the Kubernetes API
 
-Không phải mọi lời gọi API có rủi ro như nhau. Một lệnh list Deployments khác việc **exec vào Pod**, mở **port-forward**, thay **ClusterRoleBinding** hoặc deploy container privileged.
+Not all API calls carry equal risk. Listing Deployments differs vastly from **`exec` into a Pod**, opening **`port-forward`**, altering a **`ClusterRoleBinding`**, or deploying a privileged container.
 
-### 9.1. Exec, attach và port-forward
+### 9.1. `exec`, `attach`, and `port-forward`
 
-- **pods/exec** có thể cho phép chạy lệnh trong container với quyền process tương ứng.
-- **pods/attach** có thể truy cập tiến trình tiêu chuẩn tương tác với container.
-- **pods/portforward** tạo đường tới cổng trong Pod thông qua cơ chế Kubernetes API/kubelet path, không cần client có route trực tiếp tới Pod IP.
-- **kubectl proxy** có thể cung cấp proxy HTTP tới API server tại máy vận hành; nếu bind ra địa chỉ ngoài ý định hoặc không có kiểm soát, nó có thể tạo đường API access không được mong muốn.
+- **`pods/exec`** executes commands inside containers with process privileges.
+- **`pods/attach`** attaches to interactive container stdio streams.
+- **`pods/portforward`** tunnels to a Pod port through the Kubernetes API/kubelet path without requiring a direct client-to-Pod IP route.
+- **`kubectl proxy`** opens a local HTTP proxy to the API server on an operator's machine; binding it broadly or without controls creates unintended API exposure.
 
-Những quyền này cần phân quyền/audit riêng. Đặc biệt, **port-forward có thể vượt qua kỳ vọng “không có network route trực tiếp từ laptop tới Pod”**, vì đường kết nối được trung gian qua Kubernetes API và các thành phần cluster.
+These capabilities demand dedicated authorization and auditing. In particular, **`port-forward` can defeat assumptions like "laptops have no direct route to Pods"** because connections tunnel via the Kubernetes API.
 
-### 9.2. API aggregation và CRDs
+### 9.2. API Aggregation and CRDs
 
-Kubernetes có thể mở rộng qua **CustomResourceDefinitions (CRDs)** và **API aggregation/APIService**. Các thành phần này tạo thêm kiểu tài nguyên hoặc backend APIs, với các yêu cầu riêng về authorization, TLS, availability và code security.
+Kubernetes extends via **CustomResourceDefinitions (CRDs)** and **API aggregation (`APIService`)**. These add resource types or backend APIs with their own authorization, TLS, availability, and code-security requirements.
 
-Không cấp quyền sửa APIService, cluster-wide admission/webhooks hoặc CRDs cho tất cả nhóm developer chỉ vì họ cần deploy ứng dụng trong một namespace.
+Never grant permission to modify `APIService`, cluster-wide admission webhooks, or CRDs to application teams simply because they deploy apps in a namespace.
 
-### 9.3. Kubelet API khác Kubernetes API server
+### 9.3. Kubelet API Differs from Kubernetes API Server
 
-Kubelet trên node có các điểm giao tiếp riêng. Việc API server được bảo vệ tốt **không tự chặn trực tiếp kubelet endpoint** nếu node network/firewall đặt sai. Cần bảo vệ node management plane, kubelet authentication/authorization, chứng thư và cloud/host firewall độc lập.
+Kubelets expose node-level interfaces. Securing the API server **does not automatically block direct Kubelet endpoints** if node networks/firewalls are misconfigured. Independently secure the node management plane, Kubelet authn/authz, certificates, and cloud/host firewalls.
 
-### 9.4. Etcd và encryption at rest
+### 9.4. etcd and Encryption at Rest
 
-**Etcd** có thể lưu dữ liệu nhạy cảm của Kubernetes, đặc biệt khi Secrets không được bảo vệ ở mức kỳ vọng. API server endpoint private vẫn không an toàn nếu etcd client/peer interfaces lộ cho người không có quyền.
+**etcd** can store sensitive Kubernetes state, particularly when Secrets lack expected protections. Even a private API server endpoint fails to protect data if etcd client/peer interfaces are exposed to unauthorized actors.
 
-Áp **etcd mTLS, private network isolation, backup encryption, RBAC/quyền host phù hợp và Kubernetes encryption at rest cho dữ liệu cần thiết**. Tính năng encryption at rest không tự thay bảo vệ network endpoint/credential.
+Enforce **etcd mTLS, private network isolation, encrypted backups, strict host/RBAC access, and Kubernetes encryption at rest where required**. Encryption at rest never replaces securing network endpoints and credentials.
 
-## 10. NetworkPolicy, cloud firewall và segmentation
+## 10. NetworkPolicy, Cloud Firewalls, and Segmentation
 
-### 10.1. Control nào đang thực thi ở đâu?
+### 10.1. Which Control Enforces Where?
 
-| Lớp | Có thể kiểm soát | Không tự bảo đảm |
+| Layer | Can Control | Does Not Guarantee |
 | --- | --- | --- |
-| **Cloud firewall/SG/NSG** | Traffic theo IP/CIDR/port đến các network interfaces/endpoints trong phạm vi provider hỗ trợ | Kubernetes verbs, RBAC hoặc API server identity |
-| **Private endpoint/VPC/VNet routing** | Ai có đường network tới API endpoint | User trong mạng private được quyền gì |
-| **VPN/ZTNA/bastion** | Thiết bị/danh tính có đường quản trị | Token CI/Pod không bị lộ hoặc pod RBAC tối thiểu |
-| **Kubernetes NetworkPolicy** | Pod ingress/egress theo labels/ipBlocks/ports nếu CNI enforce | Tất cả host-network/control-plane paths hoặc workload identity |
-| **API server authn/authz** | User/group/service account nào được gọi verb/resource | L3/L4 packet flood/DoS hoàn toàn bị loại bỏ |
-| **Admission/policy engine** | Resource creation/update có đáp ứng policy không | Người có quyền đọc không thể lộ thông tin qua các read APIs |
-| **Firewall egress/policy for Pods** | Pod có thể mở kết nối tới endpoint nào theo enforcement | Service account token/mount hoặc DNS identity tự an toàn |
+| **Cloud firewall/SG/NSG** | IP/CIDR/port traffic to network interfaces/endpoints within provider scope | Kubernetes verbs, RBAC, or API server identity |
+| **Private endpoint / VPC/VNet routing** | Which networks can route to the API endpoint | What users on the private network are authorized to do |
+| **VPN / ZTNA / bastion** | Which devices/identities have admin paths | Protection against leaked CI/Pod tokens or over-broad Pod RBAC |
+| **Kubernetes NetworkPolicy** | Pod ingress/egress by labels/`ipBlock`/ports if CNI enforces | All `hostNetwork`/control-plane paths or workload identity |
+| **API server authn/authz** | Which user/group/service account can call verbs/resources | Complete elimination of L3/L4 floods/DoS |
+| **Admission / policy engine** | Whether resource creates/updates comply with policy | Preventing read-authorized users from leaking data via read APIs |
+| **Pod egress firewall/policy** | Which endpoints a Pod can connect to within enforcement scope | Securing mounted tokens or DNS identity alone |
 
-**NetworkPolicy behavior đối với traffic từ Pod tới API server** phụ thuộc CNI, endpoint path, kube-proxy/service routing, hostNetwork và phạm vi enforcement. Không nên khẳng định một rule NetworkPolicy sẽ chặn mọi cách truy cập control plane trên mọi cluster.
+**NetworkPolicy behavior for Pod-to-API traffic** depends on the CNI, endpoint path, kube-proxy/service routing, `hostNetwork`, and enforcement scope. Never claim a single NetworkPolicy rule blocks all control-plane access across every cluster.
 
-### 10.2. Pod-to-API egress
+### 10.2. Pod-to-API Egress
 
-Một Pod có thể gọi Kubernetes API qua **kubernetes.default.svc** (Service IP) hoặc endpoint khác được cấu hình. Nếu workload không cần gọi API:
+Pods often call the Kubernetes API via **`kubernetes.default.svc`** (Service IP) or another configured endpoint. If a workload does not need the API:
 
-- Giới hạn **RBAC và token automount**.
-- Xem xét **egress policy** tới Kubernetes API Service IP/endpoint theo CNI được triển khai.
-- Kiểm tra Pod có thể tới **API endpoint public/private trực tiếp bằng IP/DNS khác** không.
-- Không chặn nhầm **CoreDNS, CNI agents, monitoring, CSI/controller components** cần Kubernetes API để hoạt động.
+- Minimize **RBAC and disable token automount**.
+- Evaluate **egress policies** targeting the Kubernetes API Service IP/endpoint per deployed CNI.
+- Check whether Pods can still hit **public/private API endpoints directly by alternate IP/DNS**.
+- Avoid accidentally blocking **CoreDNS, CNI agents, monitoring, or CSI/controllers** that legitimately require the Kubernetes API.
 
-**Pod NetworkPolicy không phải cơ chế duy nhất giảm rủi ro token theft**; nếu người tấn công lấy được token và gọi API từ một nơi khác reachable, cần danh tính/expiration/revocation phù hợp.
+**Pod NetworkPolicy is not the sole defense against token theft**; if an attacker extracts a token and calls the API from another reachable host, short-lived identities and revocation matter.
 
-### 10.3. Egress từ API server
+### 10.3. Egress from the API Server
 
-API server có thể cần gọi:
+The API server may initiate outbound calls to:
 
-- Admission webhooks và aggregated API servers.
-- Authn/authz webhooks hoặc external integrations.
-- Etcd hoặc provider-managed dependencies qua network khác.
-- Dịch vụ phục vụ metrics, tracing hoặc control-plane integrations tùy giải pháp.
+- Admission webhooks and aggregated API servers.
+- Authn/authz webhooks or external integrations.
+- etcd or provider-managed dependencies over separate networks.
+- Metrics, tracing, or control-plane integration endpoints per platform.
 
-Tùy platform, các đường này có **khả năng cấu hình khác nhau**. Một network rule quá chặt có thể bảo vệ ingress nhưng làm hỏng **control-plane-to-workload** traffic. Cần flow matrix hai chiều.
+Configurability of these paths varies by platform. Overly tight network rules can break **control-plane-to-workload** flows while protecting ingress. Build a bidirectional flow matrix.
 
-## 11. Managed Kubernetes: EKS, AKS và GKE
+## 11. Managed Kubernetes: EKS, AKS, and GKE
 
-Các cloud providers quản lý nhiều thành phần control plane, nhưng **không thay trách nhiệm của người dùng** đối với IAM, endpoint exposure, private connectivity, workload access và logging. Chi tiết tính năng có thể thay đổi theo cluster mode, version, region và chính sách của provider; xác minh trạng thái thật trước khi sửa.
+Cloud providers manage many control-plane components, yet **never relieve users of responsibility** for IAM, endpoint exposure, private connectivity, workload access, and logging. Exact capabilities vary by cluster mode, version, region, and provider policy; inspect live state before modifying settings.
 
 ### 11.1. Amazon EKS
 
-Trong những mô hình EKS thông dụng, endpoint access có thể được cấu hình theo **public, private hoặc cả hai**, với cách đặt public CIDR restrictions và đường kết nối nội bộ tùy cluster/network settings.
+In common EKS setups, endpoint access can be set to **public, private, or both**, with public CIDR restrictions and internal routing shaped by cluster/network settings.
 
-Cần xem:
+Verify:
 
-- **Endpoint public/private access** đang bật thế nào và CIDR nào được ủy quyền.
-- Admin/CI traffic sử dụng **DNS/route/public egress hay VPC private path**.
-- **AWS IAM principals** có thể xác thực hoặc được gán quyền cluster thông qua cơ chế EKS access configuration nào.
-- **Kubernetes RBAC** và quyền cloud IAM có tạo privilege escalation khi kết hợp không.
-- **Control plane audit/API/authenticator logs** nào đã được bật/đưa tới hệ thống giám sát.
-- Node groups, webhooks, DNS và private access có tiếp tục hoạt động sau change không.
+- Whether **public/private endpoint access** is enabled and which CIDRs are authorized.
+- Whether admin/CI traffic uses **public DNS/egress or private VPC paths**.
+- Which **AWS IAM principals** authenticate or map to cluster permissions via EKS access configuration.
+- Whether **Kubernetes RBAC** combined with cloud IAM creates privilege escalation paths.
+- Which **control-plane audit/API/authenticator logs** are enabled and exported to monitoring.
+- Whether node groups, webhooks, DNS, and private access continue working after changes.
 
-**Không kết luận tắt public access luôn là thay đổi không gián đoạn**: runner hoặc admin ở bên ngoài VPC có thể mất đường nếu không có VPN/peering/transit/private DNS.
+**Never assume disabling public access is zero-impact**: external runners or admins outside the VPC will lose connectivity without VPN/peering/transit/private DNS.
 
 ### 11.2. Azure Kubernetes Service (AKS)
 
-AKS hỗ trợ các mô hình **API server public/private access** và những cơ chế kiểm soát network access theo tính năng/phiên bản; có thể có các lựa chọn **authorized IP ranges, private cluster, API server networking integration** trong các cấu hình phù hợp.
+AKS supports **API server public/private access** models and network-restriction features by version/tier, such as **authorized IP ranges, private clusters, and API server VNet integration** in matching configurations.
 
-Cần kiểm tra:
+Verify:
 
-- Cluster có public FQDN, private FQDN hay cả những tùy chọn khác trong môi trường cụ thể.
-- **Private DNS zone, VNet linkage, VPN/ExpressRoute, UDR/NSG/Azure Firewall** liên quan đến API traffic.
-- **Microsoft Entra ID/integrated authentication** và Kubernetes authorization model được áp.
-- Runner/bastion và những người quản trị qua VPN có được **DNS + route + TLS + identity** đúng không.
-- **Diagnostic settings/audit/metrics** được đẩy tới điểm giám sát nào.
-- Control plane-to-webhook/network paths có bị chặn khi thay firewall không.
+- Whether the cluster exposes a public FQDN, private FQDN, or other variants in your setup.
+- **Private DNS zones, VNet links, VPN/ExpressRoute, UDRs/NSGs/Azure Firewall** governing API traffic.
+- **Microsoft Entra ID / integrated auth** and Kubernetes authorization modes.
+- Whether runners, bastions, and VPN admins have matching **DNS + routes + TLS + identity**.
+- Where **diagnostic settings, audits, and metrics** are exported.
+- Whether control-plane-to-webhook/network paths stay open across firewall changes.
 
-**Authorized IP ranges và private cluster** là những lựa chọn với phạm vi/hành vi riêng; không coi chúng luôn thay thế trực tiếp nhau mà không kiểm chứng.
+**Authorized IP ranges and private clusters** carry distinct scopes and behaviors; never treat them as direct drop-in equivalents without verification.
 
 ### 11.3. Google Kubernetes Engine (GKE)
 
-GKE có những cơ chế quản lý endpoint access/authorized networks/private control plane connectivity và **DNS-based endpoint access** tùy loại cluster và tính năng được bật.
+GKE provides controls for endpoint access, authorized networks, private control-plane connectivity, and **DNS-based endpoint access** depending on cluster mode and enabled features.
 
-Cần kiểm tra:
+Verify:
 
-- Endpoint types nào đang khả dụng và thực sự bật.
-- Private/public access, **authorized networks, IAM/OIDC/Google identity**, Kubernetes RBAC và các policy liên quan.
-- Network path giữa nodes/Pods, admin/CI và control plane, bao gồm **private connectivity và DNS**.
-- Kubernetes audit logs, cloud control-plane audit, metrics và retention.
-- Những nguyên tắc về **VPC firewall rules, master/control-plane connectivity và webhooks** của cluster đang chạy.
+- Which endpoint types are available and actually enabled.
+- Private/public access, **authorized networks, IAM/OIDC/Google identity**, Kubernetes RBAC, and related policies.
+- Network paths among nodes/Pods, admins/CI, and the control plane, including **private connectivity and DNS**.
+- Kubernetes audit logs, cloud control-plane audits, metrics, and retention.
+- **VPC firewall rules, master/control-plane connectivity, and webhooks** on the running cluster.
 
-Không áp cách tư duy **EKS subnet route table + AWS SG** cho GKE mà bỏ qua routing/firewall/endpoint model riêng của GCP.
+Never apply **EKS subnet route tables + AWS SG** mental models blindly to GKE while ignoring GCP's distinct routing/firewall/endpoint model.
 
-### 11.4. So sánh trách nhiệm thay vì so tên menu
+### 11.4. Compare Responsibilities Rather Than Menu Names
 
-| Câu hỏi | EKS/AKS/GKE đều cần trả lời |
+| Question | EKS / AKS / GKE Must All Answer |
 | --- | --- |
-| Endpoint có public reachability không? | Bật/tắt public path, địa chỉ/DNS, source restrictions |
-| Admin/CI đi tới endpoint bằng đường nào? | Public egress, private VPC/VNet, VPN/ZTNA/bastion |
-| Ai có quyền xác thực? | IAM/IdP/credential integration được triển khai thực tế |
-| Sau authentication có quyền gì? | Kubernetes RBAC và các cơ chế authorizer |
-| Resource mutations được kiểm tra ra sao? | Admission webhooks/policies, Pod Security, governance |
-| Control plane log lưu ở đâu? | Provider audit/log export, retention, SOC |
-| Mất private DNS/VPN/provider API sẽ ra sao? | SLO, runbook, break-glass, HA |
-| Node/webhook/operator traffic có an toàn không? | Control-plane-to-node/workload paths, TLS, firewall |
+| Is the endpoint publicly reachable? | Public path enabled/disabled, addresses/DNS, source restrictions |
+| How do admins/CI reach the endpoint? | Public egress, private VPC/VNet, VPN/ZTNA/bastion |
+| Who can authenticate? | Live IAM/IdP/credential integration |
+| What rights follow authentication? | Kubernetes RBAC and active authorizers |
+| How are resource mutations checked? | Admission webhooks/policies, Pod Security, governance |
+| Where are control-plane logs stored? | Provider audit/log exports, retention, SOC |
+| What happens if private DNS/VPN/provider APIs fail? | SLOs, runbooks, break-glass, HA |
+| Is node/webhook/operator traffic secure? | Control-plane-to-node/workload paths, TLS, firewalls |
 
-**Không đánh giá an toàn bằng một checkbox “Private cluster: true”.** Cần kiểm tra toàn bộ đường đi, privilege và telemetry.
+**Never evaluate security from a single checkbox `"Private cluster: true"`.** Audit the entire path, privilege model, and telemetry.
 
-## 12. Self-managed Kubernetes: bảo vệ listener và HA API servers
+## 12. Self-Managed Kubernetes: Securing Listeners and HA API Servers
 
-Trong self-managed clusters, đội vận hành chịu trách nhiệm trực tiếp với **kube-apiserver process, LB/listeners, serving certs, etcd connectivity, firewall, audit policy, patches và HA**.
+In self-managed clusters, operators directly manage **`kube-apiserver` processes, LBs/listeners, serving certs, etcd links, firewalls, audit policies, patches, and HA**.
 
-### 12.1. Kiến trúc HA
+### 12.1. HA Architecture
 
 ~~~mermaid
 flowchart LR
-    A["Admin / kubelets / controllers"] --> V["Approved private endpoint + TLS LB"]
+    A["Admins / kubelets / controllers"] --> V["Approved private endpoint + TLS LB"]
     V --> S1["kube-apiserver A"]
     V --> S2["kube-apiserver B"]
     V --> S3["kube-apiserver C"]
@@ -564,122 +564,122 @@ flowchart LR
     S3 -. "Audit/security metrics" .-> M
 ~~~
 
-**Quorum và số lượng etcd members khác với số API server replicas**; không mặc định một sơ đồ ba API servers yêu cầu đúng ba etcd nodes trong mọi kiến trúc.
+**etcd quorum/member count is independent of API server replica count**; do not assume a diagram with three API servers mandates exactly three etcd nodes in every architecture.
 
-### 12.2. Các kiểm soát self-managed
+### 12.2. Self-Managed Controls
 
-1. **Bind/listen address** theo kiến trúc; không để listener quản trị ngoài mạng được phép.
-2. **TLS server certificate** có SAN của endpoint DNS/IP và trusted CA đúng.
-3. **Client authentication** không dựa trên anonymous access rộng hoặc token tĩnh chia sẻ.
-4. **Authorization** theo RBAC/Node/webhook policy phù hợp, không để chế độ cho phép mọi request.
-5. **Admission/security policies** cho resource mutations và tính toàn vẹn workload.
-6. **Etcd endpoint isolation, mTLS, backup protection và encryption at rest**.
-7. **Audit policy, log forwarding và metrics** có khả năng phục vụ điều tra.
-8. **LB HA, health checks, rate/concurrency limits, endpoint failover**, theo tính năng được hỗ trợ.
-9. **Patch/update strategy** cho API server, OS, runtime và các extensions.
-10. **Backup/restore và break-glass**, thử trên staging, không chỉ lưu tài liệu.
+1. **Bind/listen addresses** aligned with architecture; keep admin listeners off unapproved networks.
+2. **TLS server certificates** with valid endpoint DNS/IP SANs and trusted CAs.
+3. **Client authentication** avoiding broad anonymous access or shared static tokens.
+4. **Authorization** via RBAC/Node/webhook policies, never permissive allow-all modes.
+5. **Admission/security policies** governing resource mutations and workload integrity.
+6. **Etcd endpoint isolation, mTLS, backup protection, and encryption at rest**.
+7. **Audit policies, log forwarding, and metrics** supporting investigations.
+8. **LB HA, health checks, rate/concurrency limits, and endpoint failover** per supported features.
+9. **Patch/update strategy** for API server, OS, runtime, and extensions.
+10. **Backup/restore and break-glass** tested in staging, not merely documented.
 
-### 12.3. Đừng tạo proxy không tương thích Kubernetes API
+### 12.3. Do Not Place an Incompatible Proxy in Front of the Kubernetes API
 
-Kubernetes clients sử dụng **HTTP request/response, watch streams, long-running requests và cơ chế nâng cấp kết nối** cho một số API/subresources. Nếu đặt reverse proxy/L7 WAF phía trước:
+Kubernetes clients rely on **HTTP request/response, watch streams, long-running connections, and connection upgrades** for certain APIs/subresources. If placing a reverse proxy or L7 WAF in front:
 
-- Phải hỗ trợ **HTTP streaming, connection upgrades, timeouts và request/body sizes** của Kubernetes API.
-- Không làm hỏng **TLS identity, client certificate authentication** hoặc truyền identity sai khi terminate TLS.
-- Không log raw Authorization headers, kubeconfigs, request bodies chứa Secrets.
-- Không áp một policy WAF chung khiến watch/logs/exec/port-forward bị cắt hoặc chặn nhầm.
-- Hiểu LB health check và mối quan hệ với API server readiness.
+- Support Kubernetes API **HTTP streaming, connection upgrades, timeouts, and request/body sizes**.
+- Preserve **TLS identity and client certificate authentication**, or carefully handle identity propagation if terminating TLS.
+- Never log raw `Authorization` headers, kubeconfigs, or request bodies carrying Secrets.
+- Avoid generic WAF rules that sever or false-positive on `watch`, `logs`, `exec`, or `port-forward`.
+- Understand LB health checks relative to API server readiness.
 
-**Thêm WAF không phải thay thế** Kubernetes authn/authz; nếu terminate TLS tại proxy thì đây là thay đổi trust boundary phải được thiết kế chặt.
+**Adding a WAF does not replace** Kubernetes authn/authz; terminating TLS at a proxy shifts a critical trust boundary requiring rigorous engineering.
 
-## 13. API endpoint availability và resource exhaustion
+## 13. API Endpoint Availability and Resource Exhaustion
 
-Control plane không chỉ cần giữ bí mật và quyền mà còn phải **sẵn sàng**. Flood các request API, watch/list lớn, expensive authorization/admission calls, webhook timeout hoặc lỗi etcd có thể làm API server chậm và ảnh hưởng cluster operations.
+The control plane must preserve not only confidentiality and integrity, but also **availability**. API request floods, massive `list`/`watch` calls, expensive authorization/admission checks, webhook timeouts, or etcd degradation can stall the API server and disrupt cluster operations.
 
-### 13.1. Những nguồn tải
+### 13.1. Load Sources
 
-| Nguồn | Hiệu ứng có thể xảy ra | Cách quản trị |
+| Source | Potential Effect | Governance |
 | --- | --- | --- |
-| **Nhiều clients GET/LIST/WATCH** | CPU/memory, response encoding, watch cache pressure | Client throttling, API Priority and Fairness, quota theo policy |
-| **Controllers lỗi retry** | Request storm khi API/etcd chậm | Exponential backoff, client QPS/burst hợp lý, fix controller |
-| **Admission webhook chậm** | Create/update bị treo hoặc từ chối theo failure policy | Webhook HA, timeout, latency metrics, scoped matching |
-| **Etcd latency/unhealthy** | API request/consistency operations chậm | Etcd HA, storage performance, backups, metrics |
-| **Large API objects/requests** | Memory, parsing, admission và storage pressure | Resource limits, API validation, request size controls |
-| **Unauthorized network flood** | TLS/connection/edge exhaustion trước RBAC | Network ACL, load/DoS controls, segmentation |
-| **Node reconnect bursts** | Nhiều kubelet/client reconnect khi control plane phục hồi | HA/LB, network stability, restart/backoff policies |
+| **Many GET/LIST/WATCH clients** | CPU/memory spikes, response encoding, watch-cache pressure | Client throttling, API Priority and Fairness, policy quotas |
+| **Buggy retry loops in controllers** | Request storms when API/etcd slow down | Exponential backoff, sane client QPS/burst, fix controllers |
+| **Slow admission webhooks** | Creates/updates hang or fail per `failurePolicy` | Webhook HA, timeouts, latency metrics, scoped matching |
+| **Etcd latency / unhealthiness** | Slow API requests and consistency operations | Etcd HA, storage performance, backups, metrics |
+| **Large API objects/requests** | Memory, parsing, admission, and storage pressure | Resource limits, API validation, request-size controls |
+| **Unauthorized network floods** | TLS/connection/edge exhaustion prior to RBAC | Network ACLs, load/DoS controls, segmentation |
+| **Node reconnect bursts** | Mass kubelet/client reconnects on control-plane recovery | HA/LB, network stability, restart/backoff policies |
 
 ### 13.2. API Priority and Fairness (APF)
 
-Kubernetes hỗ trợ cơ chế **API Priority and Fairness** trong các phiên bản phù hợp nhằm phân bổ concurrency/queueing theo loại request và identity/classification; mục tiêu là hạn chế **một nhóm request chiếm toàn bộ năng lực phục vụ**.
+Kubernetes provides **API Priority and Fairness** in supported versions to manage concurrency and queuing by request type and identity/classification, preventing **one class of requests from starving total capacity**.
 
-Tuy nhiên:
+However:
 
-- APF **không thay network ACL hoặc chống volumetric DDoS** trước khi request tới apiserver.
-- Cần bảo vệ request quan trọng như **node/control-plane operations** và tránh starvation.
-- Sai cấu hình flow schemas/priority levels có thể chặn nhầm workload quan trọng.
-- Không tùy tiện chỉnh ngưỡng để “tăng throughput” khi bottleneck thực là etcd hoặc webhook.
+- APF **does not replace network ACLs or volumetric DDoS protection** in front of the apiserver.
+- Protect critical requests such as **node/control-plane operations** against starvation.
+- Misconfigured FlowSchemas or PriorityLevels can accidentally throttle essential workloads.
+- Never tune thresholds arbitrarily to "boost throughput" when etcd or a webhook is the real bottleneck.
 
-### 13.3. Watch streams và long-running requests
+### 13.3. Watch Streams and Long-Running Requests
 
-Một số Kubernetes clients dùng **watch** để theo dõi tài nguyên và duy trì kết nối lâu dài. Nếu proxy đặt total timeout quá thấp, controllers có thể liên tục reconnect, tăng tải.
+Kubernetes clients use **`watch`** to track resources over long-lived connections. Short total timeouts on proxies force controllers to reconnect continuously, amplifying load.
 
-Mặt khác, nếu không có **connection/stream limits**, nhiều kết nối lâu có thể giữ FD/memory. Cần phân biệt **idle timeout, total deadline, HTTP/2 streams, watch timeout và application cancellation**; không áp một giá trị duy nhất cho mọi request.
+Conversely, lacking **connection/stream limits** allows long-lived connections to exhaust FDs and memory. Distinguish **idle timeouts, total deadlines, HTTP/2 streams, watch timeouts, and app cancellations** instead of applying one uniform timeout everywhere.
 
-### 13.4. Availability là một phần của security
+### 13.4. Availability Is Part of Security
 
-Một outage API server có thể khiến:
+An API server outage can prevent:
 
-- Không thể sửa Deployment hoặc rotate Secrets theo kế hoạch.
-- Cluster operators không được phép phát hành thay đổi khắc phục.
-- Node mới không đăng ký được, autoscaling/rolling updates gặp khó.
-- Admission webhook hoặc controller loops bị ảnh hưởng gián tiếp.
+- Patching Deployments or rotating compromised Secrets on schedule.
+- Operators pushing emergency remediation changes.
+- New nodes registering, breaking autoscaling and rolling updates.
+- Admission webhooks or controller loops functioning cleanly.
 
-**Workloads hiện có có thể tiếp tục chạy trong một số tình huống**, nhưng không nên khẳng định toàn cluster vẫn hoạt động bình thường khi API server không thể phục vụ. Cần runbook phục hồi có tính đến **quorum, backups, node operations và kubelet behavior**.
+**Existing workloads may keep running temporarily**, yet never claim a cluster is healthy while the API server is down. Maintain recovery runbooks covering **quorum, backups, node operations, and kubelet behavior**.
 
-## 14. Audit logs: biết ai gọi API và kết quả gì
+## 14. Audit Logs: Knowing Who Called the API and What Happened
 
-Kubernetes cung cấp cơ chế **audit** để ghi nhận hoạt động của API server theo audit policy và backend được cấu hình. Trên managed clusters, cách bật/export log phụ thuộc provider.
+Kubernetes provides **auditing** to record API server activity per configured audit policies and backends. On managed clusters, enabling and exporting logs varies by provider.
 
-### 14.1. Sự kiện quan trọng
+### 14.1. High-Priority Events
 
-| Event | Vì sao đáng chú ý |
+| Event | Why It Matters |
 | --- | --- |
-| **Tạo/sửa ClusterRoleBinding** | Thay quyền truy cập cluster, có thể cấp quyền quản trị |
-| **Thay Role/RoleBinding** | Mở rộng quyền ở namespace |
-| **Đọc/list Secrets bất thường** | Có thể cho thấy credential access hoặc tooling sai |
-| **Pods/exec, pods/attach, pods/portforward** | Tương tác vào workload hoặc mở đường tới cổng trong Pod |
-| **Tạo Pod privileged/hostNetwork** | Có thể làm tăng bề mặt host/network |
-| **Thay admission policies/webhooks** | Bật/tắt hoặc thay lớp guardrails |
-| **Cập nhật ConfigMaps/Secrets quản trị** | Có thể làm thay cấu hình nhạy cảm |
-| **Request anonymous / 401 / 403 tăng đột biến** | Sai cấu hình client, scanning hoặc credential issue |
-| **Thay access configuration cloud** | Endpoint public/private, authorized ranges/IAM access drift |
-| **APIService/CRD bất thường** | Có thể tạo bề mặt API mới hoặc làm suy giảm API availability |
+| **Create/edit `ClusterRoleBinding`** | Changes cluster-wide permissions; can grant admin |
+| **Alter `Role`/`RoleBinding`** | Expands namespace permissions |
+| **Anomalous Secret reads/lists** | Signals credential access or misbehaving tooling |
+| **`pods/exec`, `pods/attach`, `pods/portforward`** | Interactive workload access or tunneling to Pod ports |
+| **Creating `privileged`/`hostNetwork` Pods** | Expands host/network attack surface |
+| **Altering admission policies/webhooks** | Enables, disables, or weakens guardrails |
+| **Updating admin ConfigMaps/Secrets** | Alters sensitive configurations |
+| **Spikes in anonymous / 401 / 403 requests** | Misconfigured clients, scanning, or credential issues |
+| **Cloud access-config changes** | Drift in public/private endpoints, authorized ranges, or IAM access |
+| **Anomalous `APIService`/CRD changes** | Introduces new API surfaces or degrades API availability |
 
-### 14.2. Audit policy và dữ liệu nhạy cảm
+### 14.2. Audit Policies and Sensitive Data
 
-Kubernetes audit có các **levels** với độ chi tiết khác nhau theo rule; khi ghi request/response bodies, log có thể chứa **Secrets hoặc thông tin nhạy cảm**. Không bật ghi toàn bộ nội dung mọi request trên production mà không đánh giá **data minimization, storage quota, retention và RBAC cho log**.
+Kubernetes audit rules support varying **detail levels**; capturing request/response bodies can record **Secrets or sensitive credentials**. Never log full bodies for all production requests without evaluating **data minimization, storage quotas, retention, and log RBAC**.
 
-Một hướng thiết kế:
+A balanced approach:
 
-- Metadata events cho các activity cần giám sát rộng.
-- Chi tiết cao hơn cho các thay đổi quản trị có giá trị điều tra, nhưng **loại trừ dữ liệu nhạy cảm** phù hợp.
-- Gửi log tới backend có **integrity/retention**, phân quyền theo vai trò.
-- Ghi cả **cloud control-plane audit** cho các thay đổi nằm ngoài Kubernetes API.
+- Metadata-level events for broad activity monitoring.
+- Higher detail for high-value administrative mutations, while **excluding sensitive payloads** appropriately.
+- Forward logs to a backend enforcing **integrity, retention, and role-based access**.
+- Also collect **cloud control-plane audit logs** for changes outside the Kubernetes API.
 
-### 14.3. Nên tương quan các lớp
+### 14.3. Correlate Across Layers
 
 ~~~text
 Client IP / VPN session / CI runner
   -> Cloud firewall / LB / private endpoint flow
   -> Kubernetes API audit (user, groups, verb, resource, response)
-  -> Admission webhook / policy outcome (nếu áp dụng)
+  -> Admission webhook / policy outcome (if applicable)
   -> Controller / node / workload logs
 
-Mục tiêu: kết nối được actor -> request -> authorization -> effect.
+Goal: link actor -> request -> authorization -> effect.
 ~~~
 
-Một log có user **system:serviceaccount:demo:deploy-bot** không tự cho biết ai trong tổ chức đã kích hoạt CI job. Cần correlate **CI pipeline ID, source commit, workflow approver và cloud IAM/session events**.
+An audit entry showing **`system:serviceaccount:demo:deploy-bot`** does not identify which human triggered the CI job. Correlate **CI pipeline IDs, source commits, workflow approvers, and cloud IAM/session events**.
 
-### 14.4. Mẫu normalized audit event
+### 14.4. Sample Normalized Audit Event
 
 ~~~json
 {
@@ -699,46 +699,46 @@ Một log có user **system:serviceaccount:demo:deploy-bot** không tự cho bi�
 }
 ~~~
 
-Đây là **schema minh họa**, không phải dữ liệu gốc được Kubernetes tự tạo. Những trường **networkPath, policyOutcome, secretMaterialRecorded** yêu cầu hệ thống tổng hợp/đánh giá; không tự xuất hiện trong mọi audit backend.
+This is an **illustrative schema**, not native output generated automatically by Kubernetes. Fields like **`networkPath`, `policyOutcome`, and `secretMaterialRecorded`** require enrichment/correlation and are not emitted out of the box by every audit backend.
 
-## 15. Threat model: những sai cấu hình và đường tấn công điển hình
+## 15. Threat Model: Typical Misconfigurations and Attack Paths
 
-Một endpoint an toàn cần chống cả truy cập trái phép, lạm dụng quyền **sau khi xác thực**, suy giảm khả dụng và thay đổi đường kết nối không được phê duyệt.
+A hardened endpoint must defend against unauthorized access, post-authentication privilege abuse, availability degradation, and unapproved connectivity changes.
 
-| Threat / sai sót | Điểm tác động | Hậu quả có thể xảy ra | Controls và evidence |
+| Threat / Flaw | Impact Point | Potential Consequence | Controls and Evidence |
 | --- | --- | --- | --- |
-| **Public API exposure ngoài chủ đích** | Endpoint access / LB / firewall | Tăng bề mặt scan, credential attempts hoặc resource exhaustion | Endpoint inventory, authorized ranges, cloud audit, external reachability test được phép |
-| **Allowlist bị mở quá rộng** | CIDR 0.0.0.0/0, ::/0 hoặc NAT chung | Bất kỳ nguồn có route đều có thể tới TLS endpoint | Strict source policy, IPv4/IPv6 test, approvals, drift alert |
-| **Kubeconfig/token lộ qua repository** | Developer laptop, CI artifact, backup | Kẻ có network path có thể gọi API dưới identity bị lộ | Secret scanning, short TTL, revoke/rotate, audit |
-| **Kubeconfig exec plugin độc hại** | Máy của người quản trị | Có thể thực thi chương trình trên máy người mở kubeconfig | Trusted origin, file review, signing/integrity, endpoint/credential controls |
-| **Cluster-admin cấp cho runner** | RBAC/IAM integration | CI compromise có thể điều khiển toàn cluster | Scoped Roles/Bindings, dedicated identities, pipeline approvals |
-| **ServiceAccount token không cần thiết** | Pod filesystem/environment | Pod bị chiếm có thêm API credential | Disable automount khi không dùng, minimal RBAC, projected token |
-| **RBAC role escalation** | RoleBinding/ClusterRoleBinding hoặc quyền bind/escalate | Mở rộng quyền ngoài intended role | Least privilege, approval, RBAC diff, audit alerts |
-| **Anonymous identity có quyền rộng** | API authentication/authorization | Đọc/sửa tài nguyên không cần credential | Review anonymous authorization, negative tests |
-| **TLS validation bị tắt** | kubectl/SDK/kubeconfig | Có thể chấp nhận API endpoint giả và lộ credential | CA/SAN verification, no insecure skip, PKI lifecycle |
-| **DNS private endpoint sai** | Split DNS, VPN, resolvers | Kết nối tới nhầm public endpoint hoặc outage | DNS answers, route lookup, TLS identity, DNS change audit |
-| **NetworkPolicy được hiểu sai** | Pod-to-API egress/host networking | Pod vẫn gọi API qua đường khác dù nghĩ đã chặn | CNI capability tests, enforce at correct network hop |
-| **Admission webhook fail-open** | Resource create/update | Resource không đạt security policy vẫn được chấp nhận | Failure-policy review, HA, policy logs và tests |
-| **Admission webhook fail-closed nhưng unavailable** | API write path | Không deploy/scale/khắc phục được | Webhook HA, timeouts, runbook, controlled failover |
-| **API server flood/watch churn** | API Priority and Fairness/LB/etcd | API chậm, controllers reconnect, service recovery lỗi | APF metrics, rate/concurrency budgets, load tests có quyền |
-| **API server certificate hết hạn** | TLS ingress hoặc LB | Nhiều client không xác minh được endpoint | Expiry monitoring, rotation canary và rollback |
-| **Etcd/kubelet exposed** | Control-plane adjacent surfaces | Xâm phạm trạng thái cluster hoặc node ngoài API policy | Private network, TLS, host/cloud firewall, access inventory |
-| **Cloud IAM endpoint tampering** | EKS/AKS/GKE control plane configuration | Đổi public/private access, vượt giới hạn admin path | IAM least privilege, configuration audit, IaC guardrails |
-| **Port-forward/exec lạm dụng** | Kubernetes API subresources | Tiếp cận Pod/service ngoài route client trực tiếp | RBAC subresource restrictions, audit, alert |
-| **Secret logging** | Audit policy, proxy, debugging | Token, client auth headers hoặc Secret bodies lộ | Metadata-level logs, redaction, RBAC/retention |
-| **Break-glass không kiểm thử** | Recovery process | Mất quyền quản trị khi IdP/DNS/VPN outage | Secure emergency credential, test, monitoring, approvals |
+| **Unintended public API exposure** | Endpoint access / LB / firewall | Increases scanning, credential probes, or resource exhaustion | Endpoint inventory, authorized ranges, cloud audit, authorized external reachability checks |
+| **Overly broad allowlist** | `0.0.0.0/0`, `::/0`, or shared NAT | Any routable source reaches the TLS endpoint | Strict source policies, IPv4/IPv6 tests, approvals, drift alerts |
+| **Kubeconfig/token leaked in repo** | Dev laptop, CI artifact, backup | Anyone with network reachability calls API under leaked identity | Secret scanning, short TTL, revoke/rotate, auditing |
+| **Malicious kubeconfig exec plugin** | Admin workstation | Executes arbitrary code when admin loads kubeconfig | Trusted origins, file reviews, signing/integrity, endpoint/credential controls |
+| **`cluster-admin` granted to CI runner** | RBAC/IAM integration | Compromised CI controls entire cluster | Scoped Roles/Bindings, dedicated identities, pipeline approvals |
+| **Unnecessary ServiceAccount token** | Pod filesystem/env | Compromised Pod gains an extra API credential | Disable automount when unused, minimal RBAC, projected tokens |
+| **RBAC role escalation** | RoleBinding/ClusterRoleBinding or `bind`/`escalate` | Expands access beyond intended role | Least privilege, approvals, RBAC diffs, audit alerts |
+| **Broad anonymous permissions** | API authn/authz | Reads/writes resources with zero credentials | Audit anonymous bindings, negative tests |
+| **TLS validation disabled** | `kubectl`/SDK/kubeconfig | Accepts spoofed API endpoints and leaks credentials | CA/SAN verification, forbid insecure skip, PKI lifecycle |
+| **Misconfigured private endpoint DNS** | Split DNS, VPN, resolvers | Hits wrong public endpoint or causes outage | DNS answers, route lookups, TLS identity, DNS change audits |
+| **Misunderstood NetworkPolicy** | Pod-to-API egress / host networking | Pods reach API via alternate paths despite assumed block | CNI capability tests, enforce at right hop |
+| **Admission webhook fail-open** | Resource create/update | Non-compliant workloads admitted silently | Failure-policy review, HA, policy logs, and tests |
+| **Fail-closed webhook unavailable** | API write path | Cannot deploy, scale, or remediate | Webhook HA, timeouts, runbooks, controlled failover |
+| **API server flood / watch churn** | APF/LB/etcd | Sluggish API, controller reconnect storms, recovery failure | APF metrics, rate/concurrency budgets, authorized load tests |
+| **Expired API server certificate** | TLS ingress or LB | Clients fail endpoint validation | Expiry alerts, canary rotation, and rollback |
+| **Exposed etcd/kubelet** | Adjacent control-plane surfaces | Compromises cluster state or nodes outside API policies | Private networks, TLS, host/cloud firewalls, access inventories |
+| **Cloud IAM endpoint tampering** | EKS/AKS/GKE control-plane config | Toggles public/private access or bypasses admin path limits | Least-privilege IAM, config audits, IaC guardrails |
+| **`port-forward`/`exec` abuse** | Kubernetes API subresources | Reaches Pods/services bypassing direct client routing | Subresource RBAC restrictions, audits, alerts |
+| **Secret logging** | Audit policy, proxies, debugging | Leaks tokens, auth headers, or Secret bodies | Metadata-level logs, redaction, RBAC/retention |
+| **Untested break-glass** | Recovery workflow | Locked out of cluster during IdP/DNS/VPN outages | Protected emergency credentials, drills, monitoring, approvals |
 
-### 15.1. Cần phân biệt ba hệ quả
+### 15.1. Distinguish Three Outcomes
 
-- **Attack surface:** endpoint reachable hay các verbs nguy hiểm đã được cấp.
-- **Policy violation:** principal được cấp quyền quá rộng, public range mở sai hoặc log nhạy cảm lộ ra.
-- **Confirmed compromise:** có bằng chứng một actor đã xác thực/được ủy quyền và thực hiện hành động trái phép.
+- **Attack surface:** an endpoint is reachable or dangerous verbs are granted.
+- **Policy violation:** a principal holds excessive rights, an allowlist opened improperly, or sensitive logs leaked.
+- **Confirmed compromise:** evidence proves an authenticated/authorized actor performed unauthorized actions.
 
-Không kết luận cluster đã bị chiếm chỉ vì public API trả một TLS handshake. Ngược lại, một token bị lộ dù chưa thấy audit event xấu vẫn cần **điều tra và xử lý theo mức độ rủi ro**.
+Never declare a cluster compromised merely because a public API completed a TLS handshake. Conversely, a leaked token—even without malicious audit events yet—demands **risk-proportionate investigation and rotation**.
 
-## 16. Xây dựng baseline bảo mật theo các lớp
+## 16. Building a Layered Security Baseline
 
-Một security baseline có thể chia thành các tầng trách nhiệm:
+A security baseline divides into layered responsibilities:
 
 ~~~mermaid
 flowchart TD
@@ -750,23 +750,23 @@ flowchart TD
     D --> R["7. Rotation/incident response/HA/break-glass"]
 ~~~
 
-| Lớp | Yêu cầu tối thiểu | Chủ sở hữu điển hình |
+| Layer | Minimum Requirements | Typical Owner |
 | --- | --- | --- |
-| **Cloud account/IAM** | Quyền thay endpoint, IAM access mapping, cluster configuration hạn chế | Cloud platform/IAM |
-| **Network ingress** | Chỉ nguồn cần thiết tới API, private path nếu chọn, DNS/route/IPv6 rõ | Network platform/security |
-| **TLS/PKI** | Server identity verification, CA trust, expiry monitoring | PKI/SRE |
-| **Human/CI credentials** | MFA, short-lived access, JIT/conditional access, no shared admin tokens | IAM/DevOps |
-| **Kubernetes RBAC** | Least privilege theo namespace/resource/verb; bảo vệ privileged subresources | Cluster security |
-| **Admission/workload security** | Guardrails với elevated Pods, webhooks, image policies và security standards | Platform/AppSec |
-| **Audit/monitoring** | API request metadata, RBAC changes, cloud endpoint drift, error/latency metrics | SOC/SRE |
-| **Recovery** | HA, backup, break-glass, runbook và test outage | SRE/Incident response |
+| **Cloud account / IAM** | Restrict endpoint edits, IAM access mappings, cluster config changes | Cloud platform / IAM |
+| **Network ingress** | Only needed sources reach API; private paths where chosen; clear DNS/routes/IPv6 | Network platform / security |
+| **TLS / PKI** | Server identity validation, CA trust, expiry monitoring | PKI / SRE |
+| **Human / CI credentials** | MFA, short-lived access, JIT/conditional access, zero shared admin tokens | IAM / DevOps |
+| **Kubernetes RBAC** | Least privilege by namespace/resource/verb; protect privileged subresources | Cluster security |
+| **Admission / workload security** | Guardrails on elevated Pods, webhooks, image policies, and security standards | Platform / AppSec |
+| **Audit / monitoring** | API request metadata, RBAC changes, cloud endpoint drift, error/latency metrics | SOC / SRE |
+| **Recovery** | HA, backups, break-glass, runbooks, outage drills | SRE / Incident response |
 
-### 16.1. Nên quản trị bằng policy-as-code
+### 16.1. Govern via Policy-as-Code
 
-Một tài liệu policy minh họa có thể trông như:
+An illustrative policy document might look like:
 
 ~~~yaml
-# Mẫu kiểm soát nghiệp vụ, không phải schema của EKS/AKS/GKE hay Kubernetes.
+# Business control template, not an EKS/AKS/GKE or Kubernetes schema.
 control_id: K8S-CONTROL-PLANE-009
 cluster: "demo-cluster"
 environment: "production"
@@ -803,107 +803,107 @@ recovery:
 owner: "Kubernetes Platform + Security"
 ~~~
 
-Không triển khai mẫu này như YAML Kubernetes resource. **Nó là checklist để chuyển thành policies thật** theo provider, phiên bản Kubernetes và công cụ IaC.
+Do not apply this snippet as a Kubernetes resource. **It is a checklist to translate into real policies** tailored to your provider, Kubernetes version, and IaC tooling.
 
-### 16.2. Kiểm soát thay đổi
+### 16.2. Change Control
 
-Các thay đổi sau nên được đưa vào **security review/change process**:
+Require **security review and change control** for:
 
-- Từ private endpoint sang public hoặc thay danh sách authorized IP/CIDR.
-- Thêm máy quản trị, CI runner, VPN route hoặc trust VPC/VNet mới.
-- Thay **ClusterRole, ClusterRoleBinding** hoặc service account được cấp quyền mạnh.
-- Thay OIDC issuer, group claims, cloud IAM cluster access entries/mappings.
-- Thêm sửa **admission webhooks, APIService, authorization webhooks**.
-- Rotate **API server CA/serving cert** hoặc thay endpoint DNS.
-- Thay **control plane audit policy**, log destinations hoặc retention.
-- Chỉnh API Priority and Fairness, proxy timeouts/limits hoặc HA LB.
+- Switching private endpoints to public or editing authorized IP/CIDR lists.
+- Adding new admin hosts, CI runners, VPN routes, or trusted VPCs/VNets.
+- Altering **`ClusterRole`, `ClusterRoleBinding`**, or high-privilege service accounts.
+- Changing OIDC issuers, group claims, or cloud IAM cluster access entries/mappings.
+- Adding/modifying **admission webhooks, `APIService`, or authorization webhooks**.
+- Rotating **API server CA / serving certs** or changing endpoint DNS.
+- Updating **control-plane audit policies**, log destinations, or retention.
+- Tuning API Priority and Fairness, proxy timeouts/limits, or HA LBs.
 
-**Terraform/Helm/apply success không chứng minh policy được thực thi đúng**. Cần test chính nguồn, danh tính và verb/endpoint đang bảo vệ.
+**Successful Terraform/Helm/apply runs do not prove policies work properly.** Test the exact sources, identities, and verbs/endpoints being protected.
 
-## 17. Kiểm tra Kubernetes API mà không ghi đè cấu hình
+## 17. Inspecting the Kubernetes API Without Overwriting Configs
 
-Trong quy trình vận hành, nên bắt đầu từ **lệnh đọc trên cluster đã được cấp quyền**. Không cần tạo workload privileged, sửa firewall hay dùng kỹ thuật vượt xác thực để kiểm tra trạng thái endpoint.
+In operations, start with **read-only commands on authorized clusters**. You do not need privileged workloads, firewall edits, or auth-bypass attempts to assess endpoint posture.
 
-### 17.1. Xem context và endpoint hiện tại
+### 17.1. Inspect Current Context and Endpoint
 
 ~~~bash
-# Chỉ sử dụng kubeconfig/context được cấp quyền.
+# Use only authorized kubeconfig/context.
 kubectl config current-context
 
-# Xem server URL của context đang chọn.
+# View the server URL of the selected context.
 kubectl config view --minify \
   -o jsonpath='{.clusters[0].cluster.server}'
 
-# Xem kết quả xác thực/authorization theo quyền hiện tại.
+# Check authentication/authorization for current identity.
 kubectl auth can-i get deployments -n demo
 kubectl auth can-i list secrets -n demo
 kubectl auth can-i create clusterrolebindings
 
-# Kiểm tra API server reachable và trạng thái phù hợp nếu được cấp quyền.
+# Check API server reachability and status if authorized.
 kubectl cluster-info
 kubectl get --raw='/readyz'
 ~~~
 
-**Không chạy kubectl config view --raw để dán output vào ticket/chats**: tùy kubeconfig, output thô có thể chứa **tokens, client keys hoặc dữ liệu chứng thực**. Các lệnh xem endpoint/permissions phía trên không phải cách chứng minh người khác không có quyền; chỉ kiểm tra **credential/context đang sử dụng**.
+**Never run `kubectl config view --raw` and paste output into tickets or chats**: raw output may contain **tokens, client keys, or auth secrets**. The commands above only verify the **active credential/context**, not that other users lack access.
 
-### 17.2. Kiểm tra RBAC trong phạm vi đọc được
+### 17.2. Inspect RBAC Within Read Scope
 
 ~~~bash
-# Read-only: cần quyền list tương ứng, không dùng trên cluster không sở hữu.
+# Read-only: requires list rights; never run on clusters you do not own.
 kubectl get clusterroles
 kubectl get clusterrolebindings
 kubectl get roles -n demo
 kubectl get rolebindings -n demo
 
-# Kiểm tra service account identity và policy trong namespace.
+# Check service account identities and policies in the namespace.
 kubectl get serviceaccounts -n demo
 kubectl get networkpolicies -n demo
 
-# Xem các admission configurations nếu được phân quyền.
+# Inspect admission configs if authorized.
 kubectl get validatingwebhookconfigurations
 kubectl get mutatingwebhookconfigurations
 ~~~
 
-Sự hiện diện của một ClusterRoleBinding có tên “admin” **không tự cho biết ai đang được cấp quyền cụ thể** nếu chưa xem subjects và roleRef. Không nên chỉ đọc tên object.
+Seeing a ClusterRoleBinding named `admin` **does not tell you who actually holds privileges** without reading its `subjects` and `roleRef`. Never judge solely by object names.
 
-### 17.3. Kiểm tra các dấu hiệu API extensions và resource pressure
+### 17.3. Inspect API Extensions and Resource Pressure Signals
 
 ~~~bash
-# Chỉ đọc danh sách resource khi có quyền.
+# Read resource lists only when authorized.
 kubectl get apiservices
 kubectl get customresourcedefinitions
 
-# APF resources theo khả năng/phiên bản Kubernetes.
+# APF resources per Kubernetes version/capability.
 kubectl get flowschemas
 kubectl get prioritylevelconfigurations
 
-# Trạng thái nodes; không phải bằng chứng đầy đủ về API server HA.
+# Node status; not full proof of API server HA.
 kubectl get nodes -o wide
 ~~~
 
-Các lệnh có thể trả **Forbidden** vì RBAC; đó là phản hồi hợp lệ theo thiết kế, không tự có nghĩa cluster lỗi. Một tài khoản ít quyền **không nên được nâng quyền chỉ để chạy checklist read-only**. Có thể nhờ operator có quyền xuất **metadata đã kiểm soát**.
+Commands returning **`Forbidden`** simply confirm RBAC is enforcing as designed, not a broken cluster. Never escalate a low-privilege account **just to run a read-only checklist**; ask an authorized operator to export **redacted metadata**.
 
-### 17.4. Readiness không đồng nghĩa đầy đủ security
+### 17.4. Readiness Does Not Equal Complete Security
 
-**/readyz** hoặc lệnh cluster-info cho thấy khả năng phục vụ theo điều kiện cụ thể, nhưng:
+**`/readyz`** or `cluster-info` confirms serving readiness under specific checks, yet:
 
-- Không chứng minh endpoint private hay có allowlist đúng.
-- Không kiểm tra RBAC của mọi principal.
-- Không khẳng định audit logging đang bật hoặc không lộ Secrets.
-- Không xác minh routes của mọi nodes/CI/webhooks.
-- Không kiểm thử failover, expiry, IdP outage.
+- Does not prove the endpoint is private or properly allowlisted.
+- Does not audit RBAC across all principals.
+- Does not verify audit logging is enabled or Secret-safe.
+- Does not test routes for all nodes, CI, and webhooks.
+- Does not test failover, cert expiry, or IdP outages.
 
-Health checks là tín hiệu vận hành, cần kết hợp **control-plane config + network path + identity + audit**.
+Health checks are operational signals requiring **control-plane config + network paths + identity + auditing**.
 
-## 18. Kiểm tra TLS và network path theo cách được phép
+## 18. Permitted TLS and Network Path Testing
 
-### 18.1. Xác định FQDN/port rồi kiểm tra đúng hostname
+### 18.1. Identify FQDN/Port and Verify Hostname
 
-Một phép kiểm thử trong mạng đã được ủy quyền có thể xác minh TLS endpoint:
+An authorized network probe can validate the TLS endpoint:
 
 ~~~bash
-# Ví dụ dùng FQDN và CA của lab, không áp dụng cho cluster khác.
-# internal-k8s-ca.pem là file CA certificate đã được phê duyệt.
+# Example using lab FQDN and CA; do not apply to other clusters.
+# internal-k8s-ca.pem is an approved CA certificate file.
 openssl s_client \
   -connect k8s-api.example.test:6443 \
   -servername k8s-api.example.test \
@@ -912,109 +912,109 @@ openssl s_client \
   -CAfile internal-k8s-ca.pem
 ~~~
 
-**-servername** gửi SNI; **-verify_hostname** kiểm tra server identity; **-CAfile** cung cấp trust anchor dự kiến. Nếu đường đi qua private DNS hoặc proxy, phải chạy test từ đúng network zone. Không dùng **-k/insecure** hoặc tắt server verification để “pass” kết quả.
+**`-servername`** sends SNI; **`-verify_hostname`** checks server identity; **`-CAfile`** supplies the expected trust anchor. If traffic traverses private DNS or proxies, run tests from that exact network zone. Never pass **`-k`/insecure** or disable server verification to "pass" a test.
 
-### 18.2. Triệu chứng và lớp cần kiểm tra
+### 18.2. Symptoms and Layers to Check
 
-| Triệu chứng | Những khả năng cần xét | Evidence |
+| Symptom | Possibilities to Examine | Evidence |
 | --- | --- | --- |
-| **DNS NXDOMAIN/không resolve** | Private zone, resolver forwarding, DNS link, record lỗi | DNS answers tại admin/CI/node và DNS change log |
-| **TCP connect timeout** | Route, SG/NSG/firewall, VPN, ACL, wrong endpoint address | Effective route, flow logs, approved source IP |
-| **TLS unknown authority** | CA trust sai, kubeconfig khác cluster, TLS interception | Chain, issuer, fingerprint, kubeconfig CA metadata |
-| **TLS hostname mismatch** | SAN/FQDN sai hoặc client vào endpoint khác | Server URL, SAN, DNS, LB listener |
-| **HTTP 401** | Không có credential hoặc credential không hợp lệ | Authn logs, token expiry, IdP/session state |
-| **HTTP 403** | Không được phép theo authorizer/policy | User/group/verb/resource, RBAC/webhook logs |
-| **API timeout sau TCP/TLS thành công** | API server overloaded, etcd chậm, admission webhook lỗi | Apiserver metrics, etcd, admission latency, APF |
-| **Chỉ kubectl từ laptop lỗi** | VPN/DNS/IdP/context/local kubeconfig | Laptop route, VPN egress, local credential |
-| **Nodes không register** | Node-to-API private path, cert/bootstrap, cloud network ACL | Kubelet logs, node network path, API auth events |
-| **CI không deploy sau private change** | Runner nằm ngoài private network, DNS không resolve, token sai | CI source network, route, endpoint flags, audit |
+| **DNS `NXDOMAIN` / unresolved** | Private zone, resolver forwarding, DNS link, bad record | DNS replies at admin/CI/node and DNS change logs |
+| **TCP connect timeout** | Routes, SG/NSG/firewall, VPN, ACL, wrong endpoint IP | Effective routes, flow logs, approved source IP |
+| **TLS unknown authority** | Wrong CA trust, kubeconfig for wrong cluster, TLS interception | Chain, issuer, fingerprint, kubeconfig CA metadata |
+| **TLS hostname mismatch** | Wrong SAN/FQDN or client hitting different endpoint | Server URL, SAN, DNS, LB listener |
+| **HTTP 401** | Missing or invalid credential | Authn logs, token expiry, IdP/session state |
+| **HTTP 403** | Denied by authorizer/policy | User/group/verb/resource, RBAC/webhook logs |
+| **API timeout after TCP/TLS succeeds** | Overloaded API server, slow etcd, failing admission webhook | Apiserver metrics, etcd, admission latency, APF |
+| **`kubectl` fails only from laptop** | VPN/DNS/IdP/context/local kubeconfig | Laptop routes, VPN egress, local credential |
+| **Nodes fail to register** | Node-to-API private path, cert/bootstrap, cloud ACL | Kubelet logs, node network path, API auth events |
+| **CI fails post-private switch** | Runner outside private network, unresolved DNS, wrong token | CI source network, routes, endpoint flags, audit |
 
-### 18.3. Đường network có thể khác giữa nguồn
+### 18.3. Network Paths Differ by Source
 
-Khi kiểm thử private endpoint, không chỉ chạy từ laptop của một admin đang VPN. Cần các góc nhìn:
+When testing a private endpoint, never test solely from one admin laptop on VPN. Test from:
 
-1. **Managed admin device qua VPN/ZTNA**.
-2. **Bastion/jump host ở management subnet**.
-3. **CI runner thật**, không phải runner giả định cùng network.
-4. **Node/kubelet** nếu nguồn đó phụ thuộc endpoint đã thay.
-5. **Control plane → webhook/service backend**, khi provider hỗ trợ quan sát.
-6. **Các vùng dự phòng/availability zones** và trường hợp failover.
+1. **Managed admin devices over VPN/ZTNA**.
+2. **Bastions/jump hosts in management subnets**.
+3. **Real CI runners**, not an assumed co-located runner.
+4. **Nodes/kubelets** if they rely on the modified endpoint.
+5. **Control plane → webhook/service backends**, where provider observability allows.
+6. **Backup regions / availability zones** and failover paths.
 
-Một nguồn kết nối được không chứng minh toàn bộ cluster vận hành tốt sau khi sửa mạng.
+One source connecting cleanly does not prove the whole cluster survives a network change.
 
-## 19. Case study 1: public endpoint mở rộng sau thay đổi CI
+## 19. Case Study 1: Public Endpoint Opened Broadly After CI Change
 
-### 19.1. Bối cảnh giả định
+### 19.1. Hypothetical Context
 
-Cluster production có public Kubernetes API endpoint nhưng chỉ cho **public IP egress của VPN và CI runners**. Sau khi chuyển CI sang managed runners có IP thay đổi, pipeline bị timeout. Một nhân viên sửa endpoint CIDR thành **0.0.0.0/0** để triển khai chạy lại rồi quên khôi phục.
+A production cluster uses a public Kubernetes API endpoint allowlisting only **VPN and CI runner public egress IPs**. After migrating CI to managed runners with rotating IPs, pipelines time out. An operator sets the endpoint CIDR to **`0.0.0.0/0`** to unblock deploys and forgets to revert it.
 
 ### 19.2. Evidence
 
-| Dấu hiệu | Quan sát | Điều cần xác định |
+| Signal | Observation | What to Determine |
 | --- | --- | --- |
-| **Cloud audit** | Actor thay authorized ranges từ danh sách hẹp sang 0.0.0.0/0 | Có ticket/phê duyệt và thời điểm hiệu lực không? |
-| **Endpoint config** | Public path reachable từ nhiều nguồn | Phạm vi public IPv4/IPv6 hiện tại là gì? |
-| **CI logs** | Deploy thành công sau change | Không chứng minh change an toàn |
-| **API audit** | Có thêm 401/403 từ nguồn không quen thuộc | Scan, misconfiguration hay attempt đáng ngờ? |
-| **RBAC review** | CI identity có quyền rộng trong cluster | Khi CI token lộ, blast radius ra sao? |
-| **Flow/edge logs** | Tăng request tới API endpoint | Cần tách traffic hợp lệ với abuse |
+| **Cloud audit** | Actor changed authorized ranges from tight list to `0.0.0.0/0` | Was there a ticket/approval and effective timestamp? |
+| **Endpoint config** | Public path reachable from anywhere | What is the current IPv4/IPv6 public exposure? |
+| **CI logs** | Deploys succeeded after the change | Does not prove the change was safe |
+| **API audit** | Uptick in `401`/`403` from unfamiliar sources | Scanning, misconfiguration, or suspicious probes? |
+| **RBAC review** | CI identity holds broad cluster privileges | If CI token leaked, what is the blast radius? |
+| **Flow/edge logs** | Higher request volume hitting API endpoint | Separate valid traffic from abuse |
 
-Không được suy rằng **0.0.0.0/0 tự làm cluster bị compromise**; có thể có RBAC/identity chặn mọi thay đổi. Nhưng đây là **mở rộng bề mặt network** và cần xử lý ngay theo policy.
+Never assume **`0.0.0.0/0` alone means the cluster was compromised**; RBAC and identity checks may still have blocked every probe. Still, it is a **network surface expansion** requiring immediate policy remediation.
 
-### 19.3. Khôi phục và phòng ngừa
+### 19.3. Recovery and Prevention
 
-1. Ghi **change record, cloud principal, endpoint setting trước/sau, thời điểm**.
-2. Đánh giá CI runner hiện dùng **egress IP nào**, liệu có thể dùng **private runners/VPC connectivity**.
-3. Khôi phục **restricted CIDRs hoặc private endpoint** theo kiến trúc đã phê duyệt; không gây mất đường khẩn cấp quản trị.
-4. Kiểm tra **MFA/IdP, CI credential TTL và Kubernetes RBAC**; thu hẹp quyền CI nếu quá rộng.
-5. Phân tích API audit/flow logs từ thời điểm mở rộng để tìm **unknown principals, unusual verbs, Secrets access và RBAC changes**.
-6. Bổ sung IaC/policy-as-code chặn **unapproved 0.0.0.0/0 và ::/0** ở public endpoint.
-7. Chạy **positive test** từ runner/managed admin và **negative test** từ nguồn ngoài allowlist được ủy quyền.
+1. Record **change ticket, cloud principal, before/after endpoint settings, and timestamps**.
+2. Determine **which egress IPs** CI runners actually use or whether **private runners / VPC connectivity** can be adopted.
+3. Restore **restricted CIDRs or a private endpoint** per approved architecture without cutting emergency admin paths.
+4. Audit **MFA/IdP, CI credential TTLs, and Kubernetes RBAC**; narrow CI permissions if overly broad.
+5. Analyze API audit/flow logs across the exposure window for **unknown principals, unusual verbs, Secrets access, and RBAC edits**.
+6. Add IaC/policy-as-code blocking **unapproved `0.0.0.0/0` and `::/0`** on public endpoints.
+7. Run **positive tests** from runners/managed admins and **negative tests** from authorized out-of-allowlist sources.
 
-**Bài học:** một thay đổi vì khả dụng CI có thể vô tình thay security boundary. Chọn **network access ổn định cho automation**, không giải quyết bằng public allow-all vĩnh viễn.
+**Lesson:** an availability fix for CI can silently break a security boundary. Build **stable private network access for automation**, never permanent public allow-alls.
 
-## 20. Case study 2: ServiceAccount token bị lộ trong Pod
+## 20. Case Study 2: Leaked ServiceAccount Token Inside a Pod
 
-### 20.1. Bối cảnh giả định
+### 20.1. Hypothetical Context
 
-Một Pod xử lý dữ liệu web không cần Kubernetes API. Do mặc định cấu hình, Pod có service account token mount. ServiceAccount dùng chung cho nhiều Deployments và bị cấp quyền **list Secrets, create Pods** rộng trong namespace. Kẻ tấn công khai thác lỗi ứng dụng để đọc filesystem của container.
+A web-data Pod needs no Kubernetes API access. Due to defaults, it mounts a service account token. The shared ServiceAccount holds broad namespace **`list Secrets` and `create Pods`** rights across Deployments. An attacker exploits an app flaw to read the container filesystem.
 
-### 20.2. Tại sao private control plane không giải quyết đủ?
+### 20.2. Why a Private Control Plane Alone Is Insufficient
 
-Từ bên trong cluster, Pod có thể có đường tới API service hoặc private endpoint theo cấu hình. Nếu token có quyền, **private endpoint có thể được gọi từ một nguồn không đáng tin dù Internet direct access bị chặn**.
+From inside the cluster, the Pod can reach the API Service or private endpoint per configuration. If the token holds rights, **a private endpoint can be called from an untrusted in-cluster source even when Internet access is blocked**.
 
 ~~~mermaid
 flowchart LR
-    X["Pod web bị xâm nhập"] --> T["Mounted ServiceAccount token"]
-    T --> P["Kubernetes API reachable trong cluster"]
+    X["Compromised web Pod"] --> T["Mounted ServiceAccount token"]
+    T --> P["Kubernetes API reachable in cluster"]
     P --> R["RBAC decisions"]
-    R --> S["Resources trong phạm vi role được cấp"]
-    T -. "Giảm rủi ro" .-> C["No token nếu không cần + minimal RBAC + Pod hardening"]
+    R --> S["Resources within granted role scope"]
+    T -. "Mitigate" .-> C["No token if unneeded + minimal RBAC + Pod hardening"]
 ~~~
 
-### 20.3. Điều tra và xử lý
+### 20.3. Investigation and Remediation
 
-| Giai đoạn | Hành động | Evidence |
+| Phase | Action | Evidence |
 | --- | --- | --- |
-| **Identify** | Xác định Pod, ServiceAccount, namespace, role bindings và token exposure | Pod spec, SA metadata, RBAC diff |
-| **Contain** | Cô lập workload bị chiếm theo IR; ngừng sử dụng credential có nguy cơ bị lộ | Network/Pod state, incident record |
-| **Scope** | Tìm API audit events của ServiceAccount, đặc biệt Secrets reads, Pods create và RBAC changes | User identity, sourceIPs, verb/resource, timestamps |
-| **Recover** | Thay workload/image, credential policy và thu hẹp RBAC; kiểm tra token rotation/revocation theo hệ thống | Deployment revision, role changes, validation |
-| **Prevent** | Tắt token automount nơi không cần; cấp SA riêng từng workload và egress policy phù hợp | Admission/policy-as-code, positive/negative tests |
+| **Identify** | Identify Pod, ServiceAccount, namespace, role bindings, and token exposure | Pod spec, SA metadata, RBAC diff |
+| **Contain** | Isolate compromised workload per IR; stop using potentially leaked credentials | Network/Pod state, incident record |
+| **Scope** | Query API audit events for that ServiceAccount, especially Secret reads, Pod creates, RBAC edits | User identity, `sourceIPs`, verb/resource, timestamps |
+| **Recover** | Replace workload/image, tighten credential policy, and narrow RBAC; rotate/revoke tokens per system | Deployment revision, role changes, validation |
+| **Prevent** | Disable token automount where unneeded; assign dedicated SA per workload plus egress policies | Admission/policy-as-code, positive/negative tests |
 
-**Xóa Pod hoặc thay token không phải lúc nào cũng đủ** nếu attacker đã lấy những Secrets khác, tạo resources mới hoặc truy cập cloud IAM qua workload identity. Cần kiểm tra **persistence, lateral movement và downstream credentials** theo bằng chứng.
+**Deleting the Pod or rotating one token is not always enough** if the attacker already extracted other Secrets, created persistence resources, or pivoted into cloud IAM via workload identity. Audit **persistence, lateral movement, and downstream credentials** based on evidence.
 
-### 20.4. Bài học
+### 20.4. Lesson
 
-**Network segmentation và Kubernetes RBAC phải kết hợp**: private endpoint làm giảm Internet attack surface, còn least privilege ngăn một Pod credential biến thành cluster admin khi Pod bị khai thác.
+**Network segmentation and Kubernetes RBAC must reinforce each other**: a private endpoint shrinks Internet exposure, while least privilege prevents a compromised Pod credential from escalating into cluster-wide control.
 
-## 21. Case study 3: chuyển sang private endpoint khiến CI và node lỗi
+## 21. Case Study 3: Switching to a Private Endpoint Breaks CI and Nodes
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Một cluster được chuyển từ public endpoint có allowlist sang **private-only API**. Đội quản trị đã kiểm tra kubectl từ bastion trong VPC thành công, nhưng pipeline ngoài cloud không còn deploy được. Ở một zone khác, một số worker nodes sau khi thay mới cũng không register được.
+A cluster switches from an allowlisted public endpoint to **private-only API**. Admins verify `kubectl` works from an in-VPC bastion, yet external cloud pipelines fail to deploy. In another zone, newly scaled worker nodes fail to register.
 
-### 21.2. Chuỗi điều tra
+### 21.2. Investigation Trace
 
 ~~~text
 Expected:
@@ -1028,155 +1028,155 @@ Observed:
   New nodes       -> bootstrap or network path fails in one subnet/zone
 ~~~
 
-### 21.3. Các bước
+### 21.3. Steps
 
-1. Xác minh **endpoint configuration** và thời điểm thay đổi từ cloud audit.
-2. So sánh **DNS answers** tại bastion, CI runner, các node subnets và on-prem.
-3. Kiểm tra **effective routes, VPN/transit, SG/NSG/firewall và return path** cho từng nguồn.
-4. Đối chiếu node **bootstrap credentials, TLS trust và kubelet logs** trước khi quy mọi lỗi về route.
-5. Kiểm tra **webhook/control-plane-to-workload paths** không bị ảnh hưởng gián tiếp.
-6. Chọn giải pháp đúng: **private CI runners hoặc dedicated private connectivity**, sửa DNS/route/firewall theo scope.
-7. Nếu cần rollback public access tạm thời, phải có **hạn chế CIDR, approval, TTL, audit và kế hoạch đóng lại**, tránh mở all sources.
-8. Kiểm tra failover/multi-zone, để việc một bastion kết nối được không che lỗi ở subnet khác.
+1. Confirm **endpoint configuration** and change timestamp in cloud audit logs.
+2. Compare **DNS replies** at bastion, CI runner, node subnets, and on-prem.
+3. Inspect **effective routes, VPN/transit, SGs/NSGs/firewalls, and return paths** for each source.
+4. Check node **bootstrap credentials, TLS trust, and kubelet logs** before blaming routes for everything.
+5. Verify **webhook / control-plane-to-workload paths** were not indirectly broken.
+6. Apply the proper fix: **private CI runners or dedicated private connectivity**, fixing DNS/routes/firewalls in scope.
+7. If temporary public rollback is required, enforce **tight CIDRs, approvals, TTL, auditing, and a re-closure plan**—never open all sources.
+8. Test failover/multi-zone so one working bastion never masks failures in another subnet.
 
-### 21.4. Bài học
+### 21.4. Lesson
 
-**Private control plane an toàn về hướng truy cập Internet không có nghĩa nó tự reachable đối với mọi client được phép.** Đường node, CI, bastion và webhook cần được thiết kế/vận hành cùng DNS và route.
+**A control plane private against the Internet is not automatically reachable to every authorized client.** Node, CI, bastion, and webhook paths must be designed alongside DNS and routing.
 
-## 22. Case study 4: admission webhook làm control plane chậm
+## 22. Case Study 4: Admission Webhook Slows Down the Control Plane
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Một cluster dùng **ValidatingAdmissionWebhook** để kiểm tra hình ảnh container và Pod Security policy. Sau khi thay webhook service/network, request create Deployment thường bị treo hoặc trả lỗi. API server vẫn nhận GET và một số read requests bình thường, khiến đội vận hành tưởng DNS/endpoint client đã hoàn toàn khỏe.
+A cluster uses a **`ValidatingAdmissionWebhook`** to enforce container image and Pod Security policies. After modifying the webhook's service/network, Deployment creation requests hang or fail. The API server still handles `GET` and read requests fine, leading operators to assume client DNS/endpoint connectivity is completely healthy.
 
-### 22.2. Phân biệt đường vào và đường ra
+### 22.2. Separating Inbound and Outbound Paths
 
-- **kubectl → API server:** TLS/connect/authentication vẫn hoạt động.
-- **API server → webhook:** DNS/route/TLS/Service/endpoint có thể lỗi.
-- **Webhook → backend/policy service:** có thể chậm hoặc không khả dụng.
-- **API admission decision:** tùy failurePolicy và timeout, request bị reject hoặc đi tiếp.
+- **`kubectl` → API server:** TLS, connect, and auth still succeed.
+- **API server → webhook:** DNS, routes, TLS, Service, or endpoints may fail.
+- **Webhook → backend/policy service:** may be slow or down.
+- **API admission decision:** depending on `failurePolicy` and timeouts, requests fail or slip through.
 
-### 22.3. Dữ liệu cần thu
+### 22.3. Evidence to Collect
 
-| Evidence | Câu hỏi |
+| Evidence | Questions |
 | --- | --- |
-| **Admission webhook configuration** | Service/URL, match rules, timeoutSeconds, failurePolicy, caBundle đúng không? |
-| **API server metrics/events** | Admission latency/error/throttle tăng từ khi nào? |
-| **Webhook endpoint health** | Service endpoints/Pods có sẵn sàng và TLS đúng không? |
-| **Network path** | Control plane có tới Pod/service webhook theo provider network constraints không? |
-| **Change record** | Có đổi namespace, CA, DNS, CNI/firewall hay policies? |
-| **Audited requests** | Request nào được admit/deny, resource nào bị ảnh hưởng? |
+| **Admission webhook config** | Are Service/URL, match rules, `timeoutSeconds`, `failurePolicy`, and `caBundle` valid? |
+| **API server metrics/events** | When did admission latency/errors/throttling spike? |
+| **Webhook endpoint health** | Are Service endpoints/Pods ready and TLS valid? |
+| **Network path** | Can the control plane reach the webhook Pod/service under provider network constraints? |
+| **Change records** | Did namespaces, CAs, DNS, CNI/firewalls, or policies change? |
+| **Audited requests** | Which requests were admitted/denied, and which resources were impacted? |
 
-### 22.4. Biện pháp
+### 22.4. Remediation
 
-1. Xử lý **dependency health và route/TLS** của webhook trước.
-2. Cân nhắc **HA replicas, readiness, timeout và narrow match rules**.
-3. Đánh giá **fail-open/fail-closed** cùng nhóm security và owner, không tự tắt security webhook cho toàn cluster.
-4. Kiểm thử **resource hợp lệ được chấp nhận, resource vi phạm bị từ chối**, và failure behavior đúng.
-5. Ghi recovery/fallback strategy để không bị khóa khả năng sửa một cluster đang gặp sự cố.
+1. Fix **webhook dependency health, routing, and TLS** first.
+2. Configure **HA replicas, readiness probes, tight timeouts, and narrow match rules**.
+3. Evaluate **fail-open/fail-closed** jointly with security and owners; never disable security webhooks cluster-wide arbitrarily.
+4. Verify **compliant resources pass, violating resources fail**, and failure behavior matches policy.
+5. Maintain recovery/fallback steps so you never lock yourself out of fixing an impaired cluster.
 
-**Bài học:** bảo vệ endpoint còn gồm những **dependencies mà API server phải gọi**; firewall quá chặt có thể biến một security control thành nguyên nhân outage.
+**Lesson:** protecting the endpoint includes **dependencies called by the API server**; overly restrictive firewalls can turn a security control into an outage trigger.
 
-## 23. Case study 5: port-forward đi vòng đường client-to-Pod thông thường
+## 23. Case Study 5: `port-forward` Bypasses Typical Client-to-Pod Routing
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một data service không có public LoadBalancer và không cho laptop routing tới Pod CIDR. Đội bảo mật nghĩ rằng như vậy không ai bên ngoài data subnet có thể mở kết nối đến port quản trị của Pod. Tuy nhiên, một nhóm operator được cấp **pods/portforward** để debug.
+A data service has no public LoadBalancer, and laptops have no routes to the Pod CIDR. Security assumed no one outside the data subnet could open connections to the Pod's admin port. However, an operator group holds **`pods/portforward`** for debugging.
 
-**Port-forward thông qua Kubernetes API** có thể cung cấp đường kết nối được trung gian bởi control plane/node, không cần laptop có route trực tiếp tới Pod IP. Điều này không có nghĩa port-forward tự vượt RBAC; chính **quyền RBAC** là cổng kiểm soát.
+**`port-forward` via the Kubernetes API** tunnels connections through the control plane/node without needing a direct laptop-to-Pod IP route. It does not bypass RBAC—**RBAC itself is the security gate**.
 
-### 23.2. Kiểm soát
+### 23.2. Controls
 
-- Cấp **pods/portforward** theo nhiệm vụ và namespace, không mặc định cho mọi developer.
-- Bảo vệ **kubeconfig/IdP/MFA** và chỉ cho truy cập API từ nguồn đã phê duyệt.
-- Ghi **audit events** của portforward và correlating logs trong phạm vi quan sát được.
-- Yêu cầu ứng dụng/DB vẫn có **authentication/authorization**, không giả định “chỉ private Pod CIDR” là đủ.
-- Nếu dữ liệu rất nhạy cảm, cân nhắc **JIT operator access** hoặc service-specific debug gateways có kiểm soát.
+- Grant **`pods/portforward`** strictly by role and namespace, never broadly to all developers.
+- Protect **kubeconfigs/IdP/MFA** and restrict API access to approved sources.
+- Log **`portforward` audit events** and correlate across observable logs.
+- Require **authentication/authorization** inside apps/DBs rather than relying on "private Pod CIDR only."
+- For highly sensitive data, consider **JIT operator access** or tightly audited debug gateways.
 
-### 23.3. Giới hạn kết luận
+### 23.3. Scope Limit of Conclusions
 
-Không thể suy rằng một Pod port reachable qua port-forward có nghĩa network policy bị bypass theo cùng ngữ nghĩa ở mọi CNI; cần xem **Kubernetes API tunnel/control-plane path và enforcement thực**. Quan trọng nhất là **threat model không được chỉ xét direct client-to-Pod routing**.
+Reachability via `port-forward` does not mean NetworkPolicy failed identically across CNIs; inspect the **Kubernetes API tunnel / control-plane path and real enforcement**. Most importantly, **threat models must never consider direct client-to-Pod routing alone**.
 
-## 24. Runbook ứng phó khi control plane endpoint có dấu hiệu bị lạm dụng
+## 24. Incident Response Runbook: Suspected Abuse of the Control Plane Endpoint
 
-### Giai đoạn 1 — Xác nhận và phân loại
+### Phase 1 — Confirm and Triage
 
-Thu:
+Collect:
 
-- **Cluster/account/project/subscription ID**, endpoint type, FQDN, thời gian UTC.
-- **Observed source IP** và nơi thực thi allowlist/firewall (biết NAT/proxy có thể thay source).
-- API audit **user/groups, verb, resource, namespace, response code**, request URI/subresource.
-- Cloud audit **principal thay network/IAM/RBAC integration** hoặc endpoint.
-- Các request bất thường: Secrets access, RBAC changes, create privileged Pods, exec/portforward, webhook changes.
-- Health metrics: API 401/403/5xx, latency, APF, etcd, webhook, LB/firewall.
+- **Cluster/account/project/subscription ID**, endpoint type, FQDN, and UTC timestamps.
+- **Observed source IP** and enforcement location (accounting for NAT/proxies).
+- API audit **user/groups, verb, resource, namespace, response code**, and request URI/subresource.
+- Cloud audit **principals modifying network/IAM/RBAC integrations** or endpoints.
+- Anomalous requests: Secrets reads, RBAC edits, privileged Pod creates, `exec`/`portforward`, webhook edits.
+- Health metrics: API 401/403/5xx, latency, APF, etcd, webhooks, and LBs/firewalls.
 
-### Giai đoạn 2 — Containment dựa trên điểm kiểm soát đúng
+### Phase 2 — Containment at the Exact Control Point
 
-| Tình huống | Ưu tiên containment | Điều cần tránh |
+| Scenario | Containment Priority | What to Avoid |
 | --- | --- | --- |
-| **Public endpoint mở ngoài ý định** | Thu hẹp CIDR hoặc chuyển private theo runbook, giữ admin/node/CI path | Cắt mọi đường quản trị khiến không thể khôi phục |
-| **Token/CI identity bị lộ** | Ngừng sử dụng credential, revoke/rotate, giới hạn RBAC/IAM | Chỉ đóng IP nguồn mà bỏ qua token đã bị copy |
-| **RBAC escalation** | Review/revert binding và actor, xác minh persistence | Xóa ngay audit/objects trước khi thu bằng chứng |
-| **Pod/SA credential compromise** | Cô lập workload, thay token/SA policy, xem Secret access | Giả định xóa Pod là đã xóa mọi quyền |
-| **API flood/DoS** | Edge/network safeguards, APF/client rate, sửa retry storm | Bật bypass auth/admission để giảm latency |
-| **Webhook outage** | Khôi phục service/TLS/network, đánh giá fail behavior | Vô hiệu hóa mọi policies ngoài quy trình |
-| **CA/certificate issue** | Kiểm tra trust/rotation, dùng approved recovery path | Bật insecure-skip-tls-verify trên tất cả clients |
+| **Unintended public endpoint** | Narrow CIDRs or switch to private per runbook while preserving admin/node/CI paths | Cutting all admin paths and locking out recovery |
+| **Leaked token / CI identity** | Disable credential, revoke/rotate, trim RBAC/IAM | Blocking only a source IP while leaked tokens stay valid |
+| **RBAC escalation** | Review/revert bindings and actor; hunt persistence | Immediately deleting audit trails/objects before evidence capture |
+| **Pod/SA credential compromise** | Isolate workload, replace tokens/SA policy, audit Secret reads | Assuming deleting the Pod invalidates extracted tokens |
+| **API flood / DoS** | Edge/network protections, APF/client rate limits, fix retry storms | Disabling auth/admission to cut latency |
+| **Webhook outage** | Restore service/TLS/network; assess failure mode | Disabling all policies out of process |
+| **CA/certificate issue** | Verify trust/rotation via approved recovery path | Enabling `insecure-skip-tls-verify` on clients |
 
-### Giai đoạn 3 — Scope và điều tra
+### Phase 3 — Scope and Investigate
 
-1. Xác định **attack window** từ sự kiện sớm nhất đáng tin; xem clock/timezone.
-2. Liệt kê **actors/credentials** liên quan và các resource mutations/reads bất thường trong logs.
-3. Kiểm tra **cloud IAM, network changes, service accounts và admission changes** có mở đường thứ hai không.
-4. Với Secrets có khả năng đã bị đọc, lập kế hoạch **rotate downstream credentials** theo mức độ và dependencies.
-5. Tìm **persistence** như workloads, RBAC bindings, webhooks, scheduled jobs, external identities mà actor đã tạo.
-6. Khôi phục **approved configuration** bằng phiên bản IaC/kube manifests đã kiểm chứng; giữ bằng chứng theo chain of custody nội bộ.
-7. Xác minh **positive/negative tests** và giám sát sau sự cố.
+1. Establish the **attack window** from the earliest reliable event, checking clocks/timezones.
+2. Enumerate **involved actors/credentials** and anomalous mutations/reads in logs.
+3. Inspect **cloud IAM, network changes, service accounts, and admission edits** for secondary backdoors.
+4. For potentially read Secrets, plan **downstream credential rotation** by severity and dependencies.
+5. Hunt **persistence** such as workloads, RBAC bindings, webhooks, cronjobs, or external identities created by the actor.
+6. Restore **approved configurations** from verified IaC/manifests while preserving internal chain-of-custody evidence.
+7. Run **positive/negative tests** and heightened post-incident monitoring.
 
-### Giai đoạn 4 — Khôi phục và hậu kiểm
+### Phase 4 — Recovery and Post-Check
 
-Một sự cố được coi là được kiểm soát khi:
+An incident is contained when:
 
-- Endpoint network policy và các DNS/route paths quay về **trạng thái phê duyệt**.
-- Identity/credentials bị lộ không còn sử dụng được theo mục tiêu thu hồi.
-- RBAC/admission/IAM drift đã được loại bỏ hoặc có exception được chấp thuận.
-- API phục vụ ổn định cho **admin, CI, nodes, controllers và webhooks**.
-- Audit/log retention đủ để xác minh action và phát hiện tái diễn.
-- Có **owner, ticket, timeline, residual risks và deadline cải tiến**.
+- Endpoint network policies and DNS/route paths match **approved baseline**.
+- Compromised identities/credentials are unusable per revocation goals.
+- RBAC/admission/IAM drift is eliminated or covered by an approved exception.
+- The API stably serves **admins, CI, nodes, controllers, and webhooks**.
+- Audit/log retention suffices to verify actions and catch recurrence.
+- **Owners, tickets, timelines, residual risks, and improvement deadlines** are documented.
 
-## 25. Ma trận kiểm thử bảo vệ endpoint
+## 25. Endpoint Protection Test Matrix
 
-Chỉ kiểm thử trên **cluster, mạng và danh tính được cấp quyền**; dùng **staging/canary**, bounded attempts, không quét hoặc flood API của bên thứ ba. Kiểm thử public reachability nên dùng **một nguồn ngoài allowlist được sở hữu/được phép**, không dò tìm các cluster lạ.
+Test strictly against **authorized clusters, networks, and identities**; use **staging/canaries** and bounded probes without scanning or flooding third-party APIs. Test public reachability from an **owned/approved source outside the allowlist**, never probing foreign clusters.
 
-| Test | Phạm vi | Kết quả mong đợi |
+| Test | Scope | Expected Result |
 | --- | --- | --- |
-| **P1 – Admin access** | Managed workstation + IdP/MFA + approved network path | kubectl gọi API, quyền đúng scope, có audit |
-| **N1 – Unapproved source** | Test machine ngoài authorized CIDR/private connectivity | Không tới API theo network policy dự kiến |
-| **P2 – CI access** | Real CI runner/identity đã được phê duyệt | Có route/DNS/TLS, chỉ được deploy đúng namespace |
-| **N2 – CI overprivilege** | Test quyền create ClusterRoleBinding/list Secrets ngoài scope | RBAC từ chối, không tạo mutations |
-| **P3 – Node bootstrap** | Node mới trong staging subnet/zone | Register thành công qua approved path |
-| **N3 – Anonymous access** | Test unauthenticated request vô hại theo policy | Không được đọc/sửa dữ liệu nhạy cảm |
-| **N4 – Expired/revoked credential** | Lab token/cert không còn hợp lệ | Authn từ chối, có evidence |
-| **N5 – TLS trust mismatch** | Lab client dùng wrong CA/hostname | Client từ chối kết nối; không dùng insecure skip |
-| **P4 – Private DNS** | VPN/bastion/CI/node từ các zones khác nhau | Đúng FQDN, private address, route và SAN |
-| **N6 – IPv6 alternate path** | Nếu có dual-stack, test nguồn không được phép | Không bypass IPv4 network policy qua IPv6 |
-| **P5 – ServiceAccount minimal role** | Pod được phép gọi get/list resource hẹp | 200/authorized với required verb, không hơn |
-| **N7 – Pod without API role** | Pod không cần Kubernetes API/token | Không có usable credential và access ngoài policy |
-| **P6 – Admission valid workload** | Lab Deployment hợp lệ | Admit đúng, webhook latency trong SLO |
-| **N8 – Admission deny** | Fixture vi phạm Pod Security/admission policy | Bị từ chối theo policy và có log |
-| **F1 – Webhook unavailable** | Staging outage được kiểm soát | Failure policy đúng và có recovery path |
-| **F2 – API replica/LB failure** | HA staging failover | Client reconnect hợp lý, health/ready và controller behavior phù hợp |
-| **O1 – RBAC alert** | Test binding thay đổi được phê duyệt trong lab | SOC nhận event có actor/verb/resource |
-| **O2 – Cloud endpoint drift** | Test policy-as-code hoặc change preview | Public exposure change không có approval bị chặn/cảnh báo |
-| **O3 – API overload telemetry** | Bounded test requests trong staging | Quan sát APF/concurrency/errors, không gây DoS |
-| **N9 – Port-forward privilege** | Identity không có pods/portforward | Authorization từ chối với evidence |
+| **P1 – Admin access** | Managed workstation + IdP/MFA + approved network path | `kubectl` calls API cleanly with scoped rights and audit |
+| **N1 – Unapproved source** | Test host outside authorized CIDRs / private link | Blocked from API per network policy |
+| **P2 – CI access** | Real approved CI runner/identity | Valid route/DNS/TLS; deploys only to assigned namespace |
+| **N2 – CI over-privilege** | Attempt `ClusterRoleBinding` create or out-of-scope Secrets list | RBAC denies; zero mutations |
+| **P3 – Node bootstrap** | New node in staging subnet/zone | Registers cleanly over approved path |
+| **N3 – Anonymous access** | Benign unauthenticated request per policy | Denied reading/editing sensitive data |
+| **N4 – Expired/revoked credential** | Expired/revoked lab token/cert | Authn rejects with evidence |
+| **N5 – TLS trust mismatch** | Lab client with wrong CA/hostname | Client rejects connection without insecure skip |
+| **P4 – Private DNS** | VPN/bastion/CI/node across zones | Exact FQDN, private IP, route, and SAN |
+| **N6 – IPv6 alternate path** | Unauthorized IPv6 source when dual-stack enabled | IPv4 network policy not bypassed via IPv6 |
+| **P5 – Minimal Pod SA role** | Pod calls permitted narrow `get`/`list` | 200/authorized on required verb only |
+| **N7 – Pod without API role** | Pod needing no Kubernetes API/token | No usable credential or out-of-policy access |
+| **P6 – Valid admission workload** | Valid lab Deployment | Admitted cleanly; webhook latency within SLO |
+| **N8 – Admission deny** | Fixture violating Pod Security / admission policy | Rejected per policy with audit log |
+| **F1 – Webhook unavailable** | Controlled staging outage | Matches `failurePolicy` with recovery path |
+| **F2 – API replica/LB failure** | Staging HA failover | Clients reconnect cleanly; health/controller behavior valid |
+| **O1 – RBAC alert** | Approved binding change test in lab | SOC receives event with actor/verb/resource |
+| **O2 – Cloud endpoint drift** | Policy-as-code check or change preview | Unapproved public exposure flagged or blocked |
+| **O3 – API overload telemetry** | Bounded staging test requests | APF/concurrency/error telemetry visible without DoS |
+| **N9 – `port-forward` privilege** | Identity lacking `pods/portforward` | Authorization denies with evidence |
 
-### 25.1. Positive và negative tests phải cùng mục tiêu
+### 25.1. Positive and Negative Tests Must Pair Together
 
-Nếu một test **unapproved source không kết nối được**, có thể do DNS lỗi hoặc endpoint đang down, không nhất thiết do allowlist. Cần một **positive control** từ nguồn được phép, cùng thời điểm, để xác nhận API đang hoạt động.
+If an **unapproved source cannot connect**, that could reflect broken DNS or a downed endpoint rather than an active allowlist. Pair it with a simultaneous **positive control** from an authorized source to confirm the API is live.
 
-Nếu kiểm tra RBAC bằng kubectl auth can-i, kết quả **no** rất hữu ích nhưng **không thay việc kiểm tra end-to-end** đối với token, admission, aggregated API hoặc subresources khi thiết kế yêu cầu. Không thực hiện những thao tác mutate nguy hiểm trên production chỉ để xác minh deny.
+While `kubectl auth can-i` returning **`no`** is helpful, it **does not replace end-to-end validation** of tokens, admission, aggregated APIs, or subresources when required. Never run dangerous mutating tests in production merely to prove denial.
 
-### 25.2. Chuỗi evidence tối thiểu
+### 25.2. Minimum Evidence Chain
 
 ~~~text
 Test ID / change ID:
@@ -1187,130 +1187,130 @@ DNS answer + IPv4/IPv6 + route:
 TLS certificate verification:
 Authentication result:
 RBAC/authorization result:
-Admission outcome (nếu request thuộc phạm vi):
+Admission outcome (if request in scope):
 Network/firewall and API audit event IDs:
 Business or cluster operation result:
 Rollback/cleanup and residual risk:
 ~~~
 
-## 26. Checklist thiết kế và vận hành thường xuyên
+## 26. Ongoing Design and Operations Checklist
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Cluster endpoint có public/private access theo đúng thiết kế không? | Provider control-plane setting và approved network diagram |
-| Public endpoint có authorized source ranges hẹp? | Effective IPv4/IPv6 allowlists, cloud audit |
-| Private access có DNS, VPN/transit, routes và return path không? | DNS/route/flow tests từ admin/CI/nodes |
-| Kubeconfig server URL và CA trust chính xác? | Sanitized context, TLS hostname/chain verification |
-| Kubeconfigs, client keys, CI tokens có được bảo vệ? | Secure storage, token TTL, secret scanning, offboarding |
-| Human operators có IdP/MFA và quyền theo nhiệm vụ? | IAM/IdP policy, access review, audit |
-| ServiceAccounts có RBAC tối thiểu và token khi cần? | SA/Role/Binding review, automount checks |
-| Cluster-admin, impersonate, bind/escalate permissions đã được review? | RBAC privilege inventory, approvals |
-| Pods/exec, pods/portforward và Secrets reads có được giám sát? | Kubernetes API audit events, alerts |
-| NetworkPolicy đang thực thi đúng phạm vi CNI? | Provider/CNI behavior tests, egress/hostNetwork review |
-| Admission webhooks có TLS, HA, timeout và failure policy đúng? | Configuration + positive/negative/failure tests |
-| Etcd/kubelet management ports có private/enforced network policy? | Host/cloud firewall, TLS/auth config, inventory |
-| API server logs có đủ điều tra nhưng không lộ Secret bodies? | Audit policy, log export, redaction/retention |
-| Cloud IAM thay endpoint access có least privilege? | Role assignments, approval, cloud API events |
-| APF/rate limits/HA bảo vệ khỏi resource exhaustion? | Metrics, SLO, bounded tests và failover evidence |
-| API serving cert/CA rotation có được theo dõi? | Expiry alerts, renewal and recovery runbook |
-| Node/CI/webhook/backup-region paths đã kiểm tra sau change? | Flow matrix, test report, canary |
-| Break-glass đã được diễn tập và lưu bảo mật? | JIT/PAM logs, test record, approval |
+| Does cluster endpoint public/private mode match design? | Provider control-plane settings and approved network diagram |
+| Does a public endpoint enforce tight authorized source ranges? | Effective IPv4/IPv6 allowlists, cloud audits |
+| Does private access have working DNS, VPN/transit, routes, and return paths? | DNS/route/flow tests from admins, CI, and nodes |
+| Are kubeconfig server URLs and CA trust accurate? | Sanitized contexts, TLS hostname/chain checks |
+| Are kubeconfigs, client keys, and CI tokens protected? | Secure storage, token TTLs, secret scanning, offboarding |
+| Do human operators use IdP/MFA and least-privilege roles? | IAM/IdP policies, access reviews, audits |
+| Do ServiceAccounts hold minimal RBAC and mount tokens only when needed? | SA/Role/Binding reviews, automount checks |
+| Are `cluster-admin`, `impersonate`, and `bind`/`escalate` audited? | RBAC privilege inventories, approvals |
+| Are `pods/exec`, `pods/portforward`, and Secret reads monitored? | Kubernetes API audit events, alerts |
+| Does NetworkPolicy enforce within CNI scope? | Provider/CNI behavior tests, egress/`hostNetwork` reviews |
+| Do admission webhooks have valid TLS, HA, timeouts, and failure policies? | Configs + positive/negative/failure tests |
+| Do etcd/kubelet management ports enforce private networks and auth? | Host/cloud firewalls, TLS/auth configs, inventories |
+| Do API server logs capture investigations without leaking Secret bodies? | Audit policies, log exports, redaction/retention |
+| Does cloud IAM governing endpoint edits follow least privilege? | Role assignments, approvals, cloud API events |
+| Do APF, rate limits, and HA protect against exhaustion? | Metrics, SLOs, bounded tests, failover evidence |
+| Are API serving cert / CA rotations monitored? | Expiry alerts, renewal and recovery runbooks |
+| Are node/CI/webhook/backup-region paths re-tested after changes? | Flow matrix, test reports, canaries |
+| Is break-glass drilled and stored securely? | JIT/PAM logs, drill records, approvals |
 
-## 27. Các nhầm lẫn thường gặp
+## 27. Common Mistakes
 
-1. **“Control plane endpoint chính là etcd.”** Kubernetes API server cung cấp API; etcd là kho trạng thái có network/security controls riêng.
-2. **“Cổng API Kubernetes luôn là 6443.”** Self-managed thường dùng 6443, managed endpoint có thể khác.
-3. **“Chỉ cần public endpoint dùng HTTPS là an toàn.”** Còn network exposure, authn/authz, RBAC, admission, audit và availability.
-4. **“Private endpoint đồng nghĩa người trong VPC/VNet được tin.”** Vẫn phải xác thực/ủy quyền từng identity và theo dõi nội bộ.
-5. **“Authorized IP ranges thay thế MFA.”** IP/network location không chứng minh user identity.
-6. **“Tắt public access chắc chắn không ảnh hưởng CI và nodes.”** Cần kiểm tra private DNS, route, firewall và source locations.
-7. **“Một bastion kết nối được chứng minh mọi zones đều khỏe.”** CI, node subnets, webhook và failover path có thể khác.
-8. **“Kubeconfig chỉ là file mô tả nên có thể chia sẻ.”** Nó có thể chứa token, client cert/key hoặc exec credential plugin.
-9. **“Tên context trong kubeconfig là user được xác thực.”** Context label có thể tùy ý; credential thực xác định identity.
-10. **“insecure-skip-tls-verify sửa an toàn lỗi certificate.”** Nó bỏ server identity validation.
-11. **“RBAC chỉ cần chặn cluster-admin.”** Quyền Secrets, exec, portforward, bind/escalate và workload creation cũng cần review.
-12. **“Một Pod trên private network không thể dùng API.”** Pod có thể truy cập Kubernetes API Service/private endpoint theo path cho phép.
-13. **“ServiceAccount token mặc định luôn cần cho mọi Pod.”** Có thể tắt automount khi không sử dụng Kubernetes API.
-14. **“NetworkPolicy luôn chặn control plane endpoint trên mọi CNI.”** Enforcement phụ thuộc CNI, network path, hostNetwork và endpoint semantics.
-15. **“Không có direct route từ laptop tới Pod là không port-forward được.”** Port-forward sử dụng Kubernetes API-mediated path nếu được RBAC cho phép.
-16. **“API server reachable nghĩa user có thể đọc Secrets.”** Reachability, authentication, authorization là những bước khác nhau.
-17. **“HTTP 403 nghĩa firewall đã chặn.”** 403 thường đến từ authorization/application; firewall drop thường không tạo Kubernetes HTTP 403.
-18. **“Webhook luôn fail-closed theo mặc định do là security component.”** Phải xem failurePolicy và behavior thực; không suy từ tên.
-19. **“Webhook fail-open luôn tốt cho availability.”** Có thể nhận workload vi phạm security policies.
-20. **“API server ready chứng minh cả cluster security khỏe.”** Readiness không kiểm tra IAM drift, endpoint exposure, RBAC toàn diện hoặc log hygiene.
-21. **“Watch là một request ngắn nên proxy timeout nào cũng được.”** Watch có thể là long-running stream và cần policy đúng.
-22. **“APF thay DDoS protection ở edge.”** APF kiểm soát concurrency/priority trong API server, không loại bỏ volumetric flood phía trước.
-23. **“Bật audit full request body luôn là tốt.”** Có thể ghi dữ liệu Secrets và tạo rủi ro lưu trữ.
-24. **“Cùng Kubernetes CLI command là hành vi giống trên EKS/AKS/GKE.”** Cloud IAM, endpoint, DNS, firewall, audit integrations khác nhau.
-25. **“Private DNS giải được tên nghĩa đường private tới API hoạt động.”** Còn route, firewall, TLS, authn và return path.
-26. **“Thay API server cert không ảnh hưởng kubelet/CI.”** Cần kiểm tra CA trust/SAN và các clients phụ thuộc.
-27. **“Xóa Pod bị xâm nhập làm token và Secrets không còn nguy hiểm.”** Token/credential đã bị copy hoặc persistence có thể tồn tại.
-28. **“Đã có IAM least privilege nghĩa Kubernetes RBAC tự đúng.”** Cloud IAM và RBAC là hai lớp phải kiểm tra cùng nhau.
-29. **“Không thấy log firewall là không có API traffic.”** Có thể path khác, thiếu telemetry, sampling hoặc provider-managed boundary.
-30. **“Chỉ cần giấu API server FQDN để an toàn.”** DNS name obscurity không thay authentication, authorization hay network controls.
+1. **"The control plane endpoint is etcd."** The Kubernetes API server exposes the API; etcd is the state store with separate network/security controls.
+2. **"The Kubernetes API port is always 6443."** Self-managed clusters commonly use 6443; managed endpoints often differ.
+3. **"A public endpoint is safe as long as it uses HTTPS."** Network exposure, authn/authz, RBAC, admission, auditing, and availability still matter.
+4. **"A private endpoint means everyone in the VPC/VNet is trusted."** Every identity still requires authentication, authorization, and internal monitoring.
+5. **"Authorized IP ranges replace MFA."** IP/network location never authenticates a human identity.
+6. **"Disabling public access never impacts CI or nodes."** Verify private DNS, routes, firewalls, and source networks first.
+7. **"If one bastion connects, all zones are healthy."** CI, node subnets, webhooks, and failover paths can differ.
+8. **"A kubeconfig is just config text, safe to share."** It can hold tokens, client certs/keys, or exec credential plugins.
+9. **"The context name in kubeconfig is the authenticated user."** Context labels are arbitrary; actual credentials determine identity.
+10. **"`insecure-skip-tls-verify` safely fixes cert errors."** It disables server identity verification.
+11. **"RBAC only needs to block `cluster-admin`."** Secret reads, `exec`, `portforward`, `bind`/`escalate`, and workload creation also require review.
+12. **"Pods on private networks cannot reach the API."** Pods can reach the Kubernetes API Service or private endpoint per permitted paths.
+13. **"Every Pod needs its default ServiceAccount token mounted."** Disable automount whenever the Pod does not call the Kubernetes API.
+14. **"NetworkPolicy always blocks the control plane endpoint across all CNIs."** Enforcement varies by CNI, path, `hostNetwork`, and endpoint semantics.
+15. **"No direct laptop-to-Pod route means `port-forward` is impossible."** `port-forward` tunnels via the Kubernetes API when RBAC allows it.
+16. **"If the API server is reachable, users can read Secrets."** Reachability, authentication, and authorization are distinct steps.
+17. **"HTTP 403 means a firewall dropped it."** 403 normally comes from authorization/apps; firewall drops do not generate Kubernetes HTTP 403s.
+18. **"Security webhooks fail closed by default."** Check `failurePolicy` and real behavior rather than guessing from the name.
+19. **"Fail-open webhooks are always better for availability."** They can admit workloads violating security policies.
+20. **"API server `/readyz` proves the whole cluster is secure."** Readiness does not verify IAM drift, endpoint exposure, RBAC, or log hygiene.
+21. **"A `watch` is a short request, so any proxy timeout works."** Watches are long-running streams requiring tailored timeouts.
+22. **"APF replaces edge DDoS protection."** APF manages concurrency/priority inside the API server, not volumetric floods upstream.
+23. **"Logging full request bodies in audit is always best."** It risks storing Secrets and creating data-exposure liability.
+24. **"The same `kubectl` command behaves identically on EKS/AKS/GKE."** Cloud IAM, endpoints, DNS, firewalls, and audit integrations differ.
+25. **"Private DNS resolving the name proves the private API path works."** Routing, firewalls, TLS, authn, and return paths also matter.
+26. **"Rotating the API server cert never impacts kubelets or CI."** Verify CA trust, SANs, and dependent clients.
+27. **"Deleting a compromised Pod neutralizes leaked tokens and Secrets."** Extracted tokens or created persistence may remain valid.
+28. **"Least-privilege cloud IAM means Kubernetes RBAC is automatically right."** Cloud IAM and Kubernetes RBAC are two separate layers requiring joint review.
+29. **"Zero firewall logs means zero API traffic."** Traffic may take another path, lack telemetry, be sampled, or cross provider-managed boundaries.
+30. **"Hiding the API server FQDN is enough for security."** DNS obscurity never replaces authentication, authorization, or network controls.
 
-## 28. Bài tập vận dụng và gợi ý
+## 28. Applied Exercises and Hints
 
-### Bài 1 — Public endpoint đã đủ an toàn?
+### Exercise 1 — Is a Public Endpoint Secure Enough?
 
-Cluster có API endpoint public HTTPS, allowlist **0.0.0.0/0**, yêu cầu OIDC login và Kubernetes RBAC. Có thể kết luận không có rủi ro đáng kể vì attacker không có tài khoản không?
+A cluster exposes a public HTTPS API endpoint with allowlist **`0.0.0.0/0`**, requiring OIDC login and Kubernetes RBAC. Can you conclude there is negligible risk because attackers lack accounts?
 
-**Gợi ý:** không. Endpoint có bề mặt network rộng, có thể chịu quét, credential abuse hoặc resource exhaustion. Nên đánh giá authorized networks/private access, MFA, patching, API audit, APF và quyền sau khi authenticate.
+**Hint:** no. The endpoint has a wide network surface exposed to scanning, credential abuse, and resource exhaustion. Evaluate authorized networks/private access, MFA, patching, API audits, APF, and post-auth permissions.
 
-### Bài 2 — TLS lỗi sau đổi private DNS
+### Exercise 2 — TLS Error After Switching to Private DNS
 
-Sau khi chuyển cluster sang private endpoint, kubectl kết nối được TCP nhưng báo **certificate hostname mismatch**. Có nên bật insecure-skip-tls-verify?
+After switching a cluster to a private endpoint, `kubectl` connects over TCP yet reports **certificate hostname mismatch**. Should you enable `insecure-skip-tls-verify`?
 
-**Gợi ý:** không. Kiểm tra kubeconfig server URL, DNS answer, serving certificate SAN, CA trust và load balancer/endpoint được phê duyệt. Sửa trust/danh tính và kiểm tra lại handshake.
+**Hint:** no. Inspect kubeconfig server URL, DNS answer, serving certificate SAN, CA trust, and the approved load balancer/endpoint. Fix trust/identity and re-test the handshake.
 
-### Bài 3 — CI runner bị mất route
+### Exercise 3 — CI Runner Loses Route
 
-Một Git-based CI runner ngoài VPC đã dùng public API qua allowlist. Từ khi chuyển sang private-only, kubectl timeout. Đội CI đề nghị bật public endpoint cho mọi IP. Hãy đưa phương án an toàn hơn.
+A Git-based CI runner outside the VPC used an allowlisted public API. After switching to private-only, `kubectl` times out. The CI team asks to open the public endpoint to all IPs. Propose a safer design.
 
-**Gợi ý:** đặt runner trong approved private network hoặc cung cấp VPN/transit/private access, cấu hình private DNS và route/firewall đúng, giữ OIDC/workload identity scoped; nếu cần ngoại lệ tạm thời phải có CIDR hẹp, approval, TTL, log và rollback.
+**Hint:** place runners in an approved private network or connect via VPN/transit/private access; fix private DNS and routes/firewalls while keeping scoped OIDC/workload identities. Any temporary exception needs tight CIDRs, approvals, TTL, logs, and rollback.
 
-### Bài 4 — Pod lộ token
+### Exercise 4 — Pod Token Exposure
 
-Pod web bị compromise, token mounted thuộc ServiceAccount có quyền **list Secrets** trong namespace. Endpoint đã private-only. Vì sao dữ liệu vẫn có nguy cơ bị truy cập?
+A web Pod is compromised; its mounted token belongs to a ServiceAccount with **`list Secrets`** in the namespace. The endpoint is private-only. Why is data still at risk?
 
-**Gợi ý:** Pod có đường internal tới API và token mang RBAC quyền Secrets. Cần điều tra API audit, thu hồi/rotate credentials, giảm role, tắt automount nếu không dùng, kiểm tra downstream secrets/identity.
+**Hint:** the Pod has an internal path to the API, and its token carries RBAC rights to Secrets. Check API audits, revoke/rotate credentials, shrink the role, disable automount where unused, and inspect downstream secrets/identities.
 
-### Bài 5 — Port-forward và firewall
+### Exercise 5 — `port-forward` and Firewalls
 
-Database Pod không có public Service; laptop không route tới Pod CIDR. Một operator có quyền pods/portforward. Thiết kế có ngăn operator truy cập DB thông qua API không?
+A database Pod has no public Service, and laptops lack routes to the Pod CIDR. An operator holds `pods/portforward`. Does the network topology prevent the operator from reaching the DB via the API?
 
-**Gợi ý:** không dựa riêng vào thiếu route. Port-forward tạo đường thông qua Kubernetes API khi đủ quyền; hạn chế RBAC subresource, quản trị kubeconfig và DB auth, ghi audit.
+**Hint:** do not rely solely on missing direct routes. `port-forward` creates a path through the Kubernetes API when permitted; lock down subresource RBAC, kubeconfigs, DB auth, and audit logging.
 
-### Bài 6 — Webhook fail-closed
+### Exercise 6 — Fail-Closed Webhook Outage
 
-Security webhook đang fail-closed, service backend bị down khiến Deployment create/update lỗi. Đội app muốn tắt webhook cho toàn cluster. Hãy đưa quy trình phản hồi.
+A fail-closed security webhook goes down, breaking Deployment creates/updates. App teams want to disable the webhook cluster-wide. Outline a safe response.
 
-**Gợi ý:** kiểm tra webhook network/TLS/HA/timeout, xác định phạm vi ảnh hưởng, khôi phục service hoặc dùng exception scoped được security approval, kiểm thử mutation hợp lệ và vi phạm trước khi đóng incident.
+**Hint:** check webhook networking, TLS, HA, and timeouts first; assess blast radius; restore the service or apply a narrowly scoped security-approved exception; test both valid and violating mutations before closing the incident.
 
-### Bài 7 — Break-glass khi IdP lỗi
+### Exercise 7 — Break-Glass During an IdP Outage
 
-Cluster private-only, mọi admin phải dùng SSO qua VPN. IdP bị outage, đồng thời cần sửa cấu hình cluster khẩn cấp. Thiết kế recovery nên có gì?
+A private-only cluster requires all admins to sign in via SSO over VPN. The IdP goes down during an urgent cluster incident. What should the recovery design include?
 
-**Gợi ý:** phương án truy cập dự phòng được bảo vệ, không chia sẻ thường ngày; PAM/dual approval khi phù hợp, audit độc lập, đường network riêng được thử định kỳ, credential expiry/revocation và post-event review.
+**Hint:** protected backup access never shared for daily use; PAM/dual approval where appropriate, independent auditing, periodically tested private network paths, credential expiry/revocation, and post-event review.
 
-### Bài 8 — Threat → control → evidence
+### Exercise 8 — Threat → Control → Evidence
 
-Cho một hệ thống **managed Kubernetes production** với **application Pods, CI runners, admin VPN, private API endpoint và admission webhooks**. Xây dựng ma trận:
+For a **managed Kubernetes production** setup with **application Pods, CI runners, admin VPN, private API endpoint, and admission webhooks**, build a matrix answering:
 
-1. Những **nguồn IP/identity** nào cần kết nối API server?
-2. Phải phân biệt **TLS server trust, client authentication, RBAC, admission** ra sao?
-3. Những verbs/subresources nào không được cấp cho CI và developer thông thường?
-4. **Pod-to-API access** và token automount được giới hạn ở đâu?
-5. Webhook TLS/network/failurePolicy được test thế nào để vừa bảo mật vừa giữ availability?
-6. Những **API audit, cloud audit, flow logs, SLO và alerts** nào chứng minh security controls hoạt động?
-7. Khi private DNS/VPN hoặc CI path lỗi, có kế hoạch **rollback không mở public API toàn Internet** không?
+1. Which **IPs/identities** legitimately need API server connectivity?
+2. How must **TLS server trust, client auth, RBAC, and admission** be separated?
+3. Which verbs/subresources must be withheld from CI and regular developers?
+4. Where are **Pod-to-API access** and token automount restricted?
+5. How are webhook TLS, networking, and `failurePolicy` tested for both security and availability?
+6. Which **API audits, cloud audits, flow logs, SLOs, and alerts** prove controls work?
+7. When private DNS, VPN, or CI paths break, is there a **rollback plan that avoids opening the public API to the entire Internet**?
 
-**Gợi ý:** bắt đầu từ trust boundaries và flow matrix, ánh xạ từng thao tác tới **network enforcement → identity → authorization → admission → audit**, rồi thiết kế test không vượt phạm vi được ủy quyền.
+**Hint:** start from trust boundaries and a flow matrix, map every operation across **network enforcement → identity → authorization → admission → audit**, and design tests staying strictly within authorized scope.
 
-## 29. Tổng kết
+## 29. Summary
 
-**Bảo vệ control plane endpoint** là bảo vệ **cửa ngõ thay đổi trạng thái Kubernetes** và những đường phụ thuộc vào cửa ngõ đó. Một hệ thống an toàn phải xác định rõ **public/private endpoint, DNS/routing, firewall/source policies, TLS server trust, kubeconfig credentials, OIDC/ServiceAccount authentication, RBAC, admission, API audit và khả năng phục hồi**. Trong kiến trúc managed Kubernetes, cloud IAM/endpoint settings là lớp riêng; trong self-managed Kubernetes, đội vận hành còn phải bảo vệ trực tiếp load balancer, serving certs, etcd và HA API servers.
+**Securing the control plane endpoint** means protecting the **gateway that mutates Kubernetes state** and every dependency linked to it. A secure design explicitly defines **public/private endpoints, DNS/routing, firewall/source policies, TLS server trust, kubeconfig credentials, OIDC/ServiceAccount authentication, RBAC, admission, API auditing, and resilience**. In managed Kubernetes, cloud IAM and endpoint settings form a separate layer; in self-managed Kubernetes, operators also directly secure load balancers, serving certs, etcd, and HA API servers.
 
-Không có một control đơn lẻ bảo đảm an toàn: **private endpoint không thay RBAC**, **RBAC không thay network DoS protection**, **NetworkPolicy không mặc nhiên bảo vệ toàn bộ host/control-plane path**, và **admission webhooks không an toàn nếu không có TLS, availability và policy review**. Các API subresources như exec và port-forward cũng cần tính tới vì chúng có thể thay đổi cách tiếp cận workloads mà không cần client có direct route tới Pod.
+No single control suffices: **private endpoints do not replace RBAC**, **RBAC does not stop network DoS**, **NetworkPolicy does not automatically cover all host/control-plane paths**, and **admission webhooks are unsafe without TLS, HA, and policy review**. API subresources such as `exec` and `port-forward` must also be governed because they create access paths to workloads without direct client-to-Pod routing.
 
-Một control plane endpoint chỉ nên được coi là đã được bảo vệ khi **các danh tính được phép truy cập API qua đường tin cậy và thực hiện đúng quyền**, **nguồn và thao tác trái quyền bị từ chối ở đúng lớp**, **control plane vẫn phục vụ node/CI/webhook khi có sự cố**, và **có bằng chứng từ network flow, TLS verification, Kubernetes/cloud audit, positive/negative tests cùng runbook phục hồi để xác minh liên tục**.
+A control plane endpoint is truly protected only when **authorized identities reach the API over trusted paths with exact scoped rights**, **unauthorized sources and actions are denied at the right layer**, **the control plane keeps serving nodes, CI, and webhooks during disruptions**, and **network flow telemetry, TLS validation, Kubernetes/cloud audits, positive/negative tests, and recovery runbooks continuously verify it**.

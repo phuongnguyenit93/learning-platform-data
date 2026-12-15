@@ -1,126 +1,126 @@
-# Credential theft: phát hiện đánh cắp thông tin xác thực trong PAM
+# Credential theft: detecting credential theft in PAM
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Đánh cắp thông tin xác thực, hay **credential theft**, là việc một đối tượng không được phép lấy được mật khẩu, khóa, token hoặc vật liệu xác thực để sử dụng danh tính của người khác. Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), hậu quả có thể vượt xa một lần đăng nhập sai: kẻ tấn công có thể vận hành máy chủ, đọc dữ liệu nhạy cảm, thay đổi cấu hình bảo mật hoặc sử dụng danh tính dịch vụ để tiếp cận nhiều hệ thống.
+**Credential theft** is the unauthorized acquisition of passwords, keys, tokens, or authentication material to use another entity's identity. In Privileged Access Management (PAM), the impact can extend far beyond a single unauthorized login: an attacker can operate servers, read sensitive data, modify security configurations, or use a service identity to reach multiple systems.
 
-Bài học tập trung vào **phát hiện và điều tra** credential theft đối với tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Mục tiêu là nhận ra chuỗi sự kiện đáng nghi, phân biệt bằng chứng với suy đoán, rồi phối hợp thu hồi quyền và bảo toàn bằng chứng.
+This lesson focuses on **detecting and investigating** credential theft targeting administrative accounts, service accounts, and sensitive infrastructure. The goal is to recognize suspicious event chains, distinguish evidence from speculation, and coordinate access revocation and evidence preservation.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc credential bị lấy cắp với việc credential bị sử dụng trái phép.
-- Xác định nguồn log và trường dữ liệu cần thiết để theo dõi một credential qua vault, phiên PAM và hệ thống đích.
-- Xây dựng giả thuyết phát hiện dựa trên hành vi, phạm vi quyền và bối cảnh JIT/JEA.
-- Phân loại cảnh báo, xử lý các trường hợp dễ báo nhầm và nhận biết khoảng trống quan sát.
-- Lập kế hoạch cô lập, thu hồi credential và kiểm tra khôi phục phù hợp với loại danh tính.
+- Distinguish between a credential being stolen and a credential being used without authorization.
+- Identify the log sources and data fields required to track a credential across the vault, PAM sessions, and target systems.
+- Formulate detection hypotheses based on behavior, permission scope, and JIT/JEA context.
+- Triage alerts, handle common false-positive scenarios, and recognize visibility gaps.
+- Plan containment, credential revocation, and recovery verification tailored to the identity type.
 
-Một lần đăng nhập thành công chỉ chứng minh cơ chế xác thực đã chấp nhận yêu cầu. Nó không tự chứng minh người sử dụng credential là chủ thể được phép.
+A successful login only proves that the authentication mechanism accepted the request. It does not prove on its own that the entity using the credential is the authorized principal.
 
-## 2. Credential nào cần bảo vệ?
+## 2. Which credentials need protection?
 
-Credential không chỉ là mật khẩu. Trong PAM, cần kiểm kê cả những vật liệu xác thực và cơ chế ủy nhiệm có thể tạo ra quyền truy cập đặc biệt.
+Credentials are not limited to passwords. In PAM, it is necessary to inventory authentication material and delegation mechanisms that can grant privileged access.
 
-| Loại | Ví dụ trong phạm vi PAM | Điều cần lưu ý khi phát hiện |
+| Type | Example within PAM scope | Detection considerations |
 |---|---|---|
-| Mật khẩu | Mật khẩu tài khoản quản trị cục bộ, tài khoản cơ sở dữ liệu | Cần liên kết lần đọc hoặc cấp mật khẩu với lần sử dụng; đăng nhập hợp lệ không loại trừ mất cắp |
-| Khóa riêng | Khóa SSH của quản trị viên hoặc tác vụ tự động | Định danh bằng key ID hoặc fingerprint; việc khóa công khai còn được tin cậy có thể cho phép sử dụng bản sao khóa riêng |
-| API key và secret của ứng dụng | Danh tính dùng để gọi API quản trị | Phải biết ứng dụng, workload, môi trường và tập API được phép |
-| Token truy cập | Token có thời hạn được cấp cho người hoặc workload | Cần theo dõi phiên cấp phát, thời hạn, phạm vi và khả năng thu hồi của hệ thống phát hành |
-| Chứng thư cùng khóa riêng | Danh tính máy hoặc workload dùng xác thực bằng chứng thư | Theo dõi serial, issuer và liên kết với workload; chỉ có chứng thư công khai không tương đương nắm khóa riêng |
-| Vật liệu xác thực dẫn xuất | Hash mật khẩu hoặc ticket có thể bị lạm dụng trong một số cơ chế xác thực | Không được giả định chỉ mật khẩu dạng rõ mới có giá trị với kẻ tấn công |
-| Vật liệu hỗ trợ xác thực | Recovery code, yếu tố xác thực hoặc phiên đã được xác thực | Cần phân biệt chiếm yếu tố xác thực, đánh cắp phiên và lấy mật khẩu để chọn biện pháp xử lý |
+| Password | Local administrator account password, database account password | Need to correlate password reads or checkouts with usage; a valid login does not rule out theft |
+| Private key | SSH key of an administrator or automated job | Identify by key ID or fingerprint; if the public key remains trusted, a copied private key may still be usable |
+| API key and application secret | Identity used to call administrative APIs | Must know the application, workload, environment, and allowed API set |
+| Access token | Time-bounded token issued to a human or workload | Need to track issuance session, lifetime, scope, and revocation capability of the issuing system |
+| Certificate with private key | Machine or workload identity using certificate-based authentication | Track serial, issuer, and workload binding; possessing only the public certificate does not equal possessing the private key |
+| Derived authentication material | Password hash or ticket that can be abused in certain authentication mechanisms | Never assume only plaintext passwords are valuable to an attacker |
+| Supporting authentication material | Recovery codes, authentication factors, or already-authenticated sessions | Need to distinguish factor compromise, session hijacking, and password theft to choose the right response |
 
-**Bí mật khác với định danh bí mật.** Hệ thống phát hiện thường cần `credential_id`, phiên bản secret, fingerprint khóa, token ID hoặc session ID; không cần lưu nguyên giá trị bí mật vào SIEM.
+**A secret is different from a secret identifier.** Detection systems typically need `credential_id`, secret version, key fingerprint, token ID, or session ID; there is no need to store raw secret values in the SIEM.
 
-Đối với token hoặc cơ chế xác thực không có định danh an toàn sẵn có, cần thiết kế cách liên kết tại nguồn phát hành. Không tự đưa token dạng đầy đủ vào log để giải quyết khó khăn tương quan.
+For tokens or authentication mechanisms without a built-in safe identifier, a correlation linkage must be designed at the issuing source. Do not log full tokens just to solve correlation difficulties.
 
-### 2.1. Danh tính con người và danh tính dịch vụ
+### 2.1. Human identities and service identities
 
-Với quản trị viên, một quy trình hợp lệ thường có người yêu cầu, người phê duyệt, thiết bị truy cập, cửa sổ thời gian và hệ thống đích.
+For an administrator, a legitimate workflow typically includes a requester, an approver, an access device, a time window, and a target system.
 
-Với tài khoản dịch vụ, bối cảnh tương ứng có thể là pipeline, phiên bản triển khai, workload identity, lịch chạy và môi trường. Không nên áp tiêu chí “không có người phê duyệt từng lần” cho một dịch vụ vốn được cấp quyền tự động theo chính sách.
+For a service account, the corresponding context may be a pipeline, deployment version, workload identity, schedule, and environment. You should not apply a "no per-use human approver" criterion to a service that is automatically authorized by policy.
 
-Một tài khoản dịch vụ đột nhiên được dùng trong phiên tương tác có thể đáng nghi, nhưng cần đối chiếu tài liệu vận hành. Một số hệ thống cũ vẫn có ngoại lệ đã được phê duyệt; ngoại lệ phải có chủ sở hữu, phạm vi và ngày hết hạn.
+A service account suddenly used in an interactive session can be suspicious, but it must be cross-checked against operational documentation. Some legacy systems still have approved exceptions; exceptions must have an owner, scope, and expiration date.
 
-## 3. Phân biệt bốn trạng thái thường bị nhầm lẫn
+## 3. Distinguishing four commonly confused states
 
-### 3.1. Credential bị lộ
+### 3.1. Exposed credential
 
-Credential xuất hiện ở nơi không nên có, như log ứng dụng, tệp cấu hình không được bảo vệ, ticket hỗ trợ hoặc kho mã nguồn.
+A credential appears where it should not be, such as in application logs, unprotected configuration files, support tickets, or source code repositories.
 
-Đây là sự cố phơi lộ dù chưa quan sát thấy ai sử dụng. Không cần chờ đăng nhập bất thường mới xử lý bí mật đã bị công khai.
+This is an exposure incident even if no unauthorized use has been observed yet. Do not wait for an anomalous login before handling a secret that has become public.
 
-### 3.2. Credential bị lấy cắp
+### 3.2. Stolen credential
 
-Có bằng chứng một chủ thể không được phép đã thu được credential. Bằng chứng có thể đến từ điều tra endpoint, hệ thống kiểm soát dữ liệu hoặc kết quả phân tích sự cố.
+There is evidence that an unauthorized principal obtained the credential. Evidence may come from endpoint investigation, data loss controls, or incident analysis results.
 
-Một lần gọi API đọc secret từ danh tính hợp lệ chưa đủ để kết luận lấy cắp. Cần xem chủ thể đó có được phép đọc đúng secret trong đúng ngữ cảnh hay không.
+A single API call reading a secret from a valid identity is not sufficient to conclude theft. You need to verify whether that principal was authorized to read that specific secret in that specific context.
 
-### 3.3. Credential bị sử dụng trái phép
+### 3.3. Unauthorized credential use
 
-Có hành động xác thực hoặc gọi API không được ủy quyền bằng credential đó. Một credential có thể bị lạm dụng rất lâu sau khi bị lấy cắp.
+There is an unauthorized authentication event or API call using that credential. A credential can be abused long after it was stolen.
 
-Nếu chỉ quan sát thấy hành vi sử dụng, kết luận điều tra nên là “nghi ngờ sử dụng trái phép credential”, không khẳng định đã xác định được thời điểm và cách credential bị đánh cắp.
+If only usage behavior is observed, the investigative conclusion should be "suspected unauthorized credential use," not a claim that the exact time and method of credential theft have been established.
 
-### 3.4. Quyền hợp lệ bị lạm dụng
+### 3.4. Abuse of legitimate privilege
 
-Người dùng có quyền chính đáng nhưng sử dụng ngoài mục đích được phê duyệt. Trường hợp này có thể là insider misuse, tài khoản bị chiếm hoặc sai sót vận hành.
+A user holds legitimate permissions but uses them outside the approved purpose. This may be insider misuse, account takeover, or an operational mistake.
 
-PAM cần xử lý rủi ro của hành động, nhưng phân loại nguyên nhân phải dựa trên bằng chứng. Việc một lệnh ngoài phạm vi được chạy không tự chứng minh có credential theft.
+PAM must address the risk of the action, but root-cause classification must rest on evidence. Executing an out-of-scope command does not by itself prove credential theft.
 
-| Quan sát | Có thể kết luận ngay | Chưa thể kết luận ngay |
+| Observation | What can be concluded immediately | What cannot be concluded immediately |
 |---|---|---|
-| Secret nằm trong log mà người không liên quan có thể đọc | Credential đã bị phơi lộ | Đã có người lấy hoặc sử dụng secret |
-| Truy cập quản trị từ thiết bị chưa được ghi nhận | Có bất thường so với dữ liệu hiện có | Chắc chắn là kẻ tấn công |
-| Khóa bị xác nhận đã sao chép ra ngoài phạm vi cho phép | Có sự kiện mất kiểm soát khóa | Mọi hành động dùng khóa trước đó đều độc hại |
-| Phiên chạy tác vụ nằm ngoài phạm vi cấp quyền | Có dấu hiệu vi phạm phạm vi | Nguyên nhân là đánh cắp mật khẩu thay vì lạm dụng quyền |
+| A secret is in a log readable by unrelated parties | The credential has been exposed | Someone has already extracted or used the secret |
+| Administrative access from an unrecorded device | An anomaly exists relative to current data | It is definitely an attacker |
+| A key is confirmed copied outside allowed scope | A loss of key control event occurred | Every previous action using the key was malicious |
+| A session runs a task outside the granted scope | Signs of scope violation exist | The root cause is password theft rather than privilege abuse |
 
-## 4. Credential theft nằm ở đâu trong chuỗi truy cập đặc quyền?
+## 4. Where does credential theft occur in the privileged access chain?
 
-Một luồng PAM được quản lý có thể gồm:
+A managed PAM flow may consist of:
 
 ```mermaid
 flowchart LR
-    A[Người hoặc workload yêu cầu quyền] --> B[Kiểm tra chính sách và phê duyệt]
-    B --> C[Cấp quyền JIT hoặc credential]
-    C --> D[Thiết lập phiên hoặc gọi API]
-    D --> E[Hành động trên hệ thống đích]
-    E --> F[Kết thúc phiên và thu hồi quyền]
-    C -. Credential có thể bị sao chép .-> G[Sử dụng ngoài luồng được quản lý]
+    A[Human or workload requests access] --> B[Policy check and approval]
+    B --> C[Issue JIT privilege or credential]
+    C --> D[Establish session or call API]
+    D --> E[Action on target system]
+    E --> F[End session and revoke privilege]
+    C -. Credential may be copied .-> G[Use outside managed flow]
     G --> E
 ```
 
-Sơ đồ cho thấy vì sao chỉ giám sát vault là chưa đủ. Credential có thể được cấp đúng quy trình rồi bị sử dụng ngoài luồng sau đó. Ngược lại, tài khoản quản trị tồn tại ngoài kiểm kê PAM có thể bị sử dụng mà không có sự kiện vault nào.
+The diagram shows why monitoring only the vault is insufficient. A credential can be issued through the proper workflow and then used out-of-band afterward. Conversely, an administrative account existing outside PAM inventory can be used without generating any vault event.
 
-Các điểm quan sát quan trọng gồm:
+Key observation points include:
 
-1. **Trước khi cấp credential:** yêu cầu quyền, thay đổi chính sách, thiết bị và danh tính yêu cầu.
-2. **Khi cấp hoặc đọc credential:** secret nào, phiên bản nào, ai đọc, từ workload nào, gắn với yêu cầu nào.
-3. **Khi sử dụng:** phương thức xác thực, tài nguyên đích, phiên, địa chỉ nguồn và kết quả.
-4. **Sau xác thực:** thay đổi quyền, thao tác nhạy cảm, truy cập dữ liệu và hoạt động theo chuỗi.
-5. **Khi kết thúc:** quyền JIT đã bị gỡ chưa, token có hết hạn không, credential có được luân chuyển theo chính sách không.
+1. **Before credential issuance:** access requests, policy changes, requesting device, and requesting identity.
+2. **During credential issuance or read:** which secret, which version, who read it, from which workload, and linked to which request.
+3. **During use:** authentication method, target resource, session, source address, and outcome.
+4. **Post-authentication:** privilege changes, sensitive operations, data access, and chained activity.
+5. **At termination:** whether JIT privileges were removed, whether tokens expired, and whether credentials were rotated according to policy.
 
-Mức độ kiểm soát phụ thuộc kiến trúc. Có hệ thống chỉ cấp một credential dùng lại; có hệ thống làm trung gian phiên; có hệ thống cấp token ngắn hạn. Không được giả định mọi PAM đều che được credential khỏi người dùng hoặc thu hồi được mọi phiên.
+The level of control depends on architecture. Some systems issue a reusable credential; some broker the session; some issue short-lived tokens. Never assume every PAM solution hides credentials from users or can terminate every session.
 
-## 5. Xây dựng nền tảng dữ liệu trước khi viết rule
+## 5. Building the data foundation before writing rules
 
-### 5.1. Các nguồn log cần tương quan
+### 5.1. Log sources to correlate
 
-| Nguồn | Câu hỏi chính | Hạn chế cần biết |
+| Source | Primary question | Known limitations |
 |---|---|---|
-| Vault hoặc bộ quản lý secret | Ai đọc, tạo, sửa hoặc luân chuyển credential nào? | Không nhất thiết thấy mọi lần credential được sử dụng sau khi cấp |
-| Bộ điều phối quyền JIT/JEA | Quyền nào được cấp, cho ai, trong thời gian và phạm vi nào? | Quyền đã cấp không chứng minh mọi hành động trong cửa sổ đều được phép |
-| Gateway hoặc proxy PAM | Phiên nào đi qua điểm kiểm soát, ai mở và đến đâu? | Không thấy đường truy cập trực tiếp nếu đường đó vẫn tồn tại |
-| IdP và hệ thống xác thực | Danh tính nào được xác thực, bằng phương thức và thiết bị nào? | Không phải mọi tài khoản cục bộ hoặc API key đều qua IdP |
-| Hệ điều hành, cơ sở dữ liệu, API quản trị | Credential có được dùng và hành động nào diễn ra? | Chất lượng log phụ thuộc cấu hình và khả năng ghi nhận của đích |
-| Endpoint hoặc workload runtime | Có dấu hiệu truy cập bất thường vào vật liệu xác thực không? | Không có cảnh báo không đồng nghĩa endpoint không bị xâm nhập |
-| CMDB, kiểm kê tài khoản, thay đổi triển khai | Tài nguyên, chủ sở hữu và thay đổi có hợp lệ không? | Dữ liệu kiểm kê cũ có thể tạo ra tương quan sai |
+| Vault or secrets manager | Who read, created, modified, or rotated which credential? | Does not necessarily see every credential use after issuance |
+| JIT/JEA orchestrator | Which privilege was granted, to whom, for what duration and scope? | A granted privilege does not prove every action within the window is authorized |
+| PAM gateway or proxy | Which sessions traversed the control point, who opened them, and to where? | Cannot see direct access paths if those paths still exist |
+| IdP and authentication systems | Which identity authenticated, by what method, and from which device? | Not every local account or API key goes through the IdP |
+| OS, databases, management APIs | Was the credential used and what actions occurred? | Log quality depends on configuration and target logging capabilities |
+| Endpoint or workload runtime | Are there signs of anomalous access to authentication material? | Absence of alerts does not mean an endpoint is uncompromised |
+| CMDB, account inventory, deployment changes | Are resources, owners, and changes valid? | Stale inventory data can produce false correlations |
 
-Một sự kiện “không tìm thấy phiên PAM” chỉ có ý nghĩa khi bạn biết tài nguyên đó bắt buộc đi qua PAM và dữ liệu phiên đã được thu thập đủ.
+A "no PAM session found" event is only meaningful when you know that the resource is required to go through PAM and that session telemetry has been collected completely.
 
-### 5.2. Bộ trường tương quan tối thiểu
+### 5.2. Minimum correlation fields
 
-Một schema khái niệm có thể như sau:
+A conceptual schema may look like this:
 
 ```yaml
 event_id: evt-example-1001
@@ -141,134 +141,134 @@ target_resource_id: database-prod-example
 result: success
 ```
 
-Đây là dữ liệu minh họa, không phải schema bắt buộc của một sản phẩm. Địa chỉ trong ví dụ không đại diện cho hạ tầng thật. Giá trị `null` thể hiện không có dữ liệu ở trường đó; nó không tự động là bằng chứng vi phạm.
+This is illustrative data, not a mandatory product schema. Addresses in the example do not represent real infrastructure. A `null` value indicates no data in that field; it is not automatically evidence of a violation.
 
-Cần phân biệt:
+Distinguish between:
 
-- `actor_id`: người hoặc workload thực hiện yêu cầu.
-- `subject_account_id`: tài khoản đặc quyền được truy cập hoặc sử dụng.
-- `credential_id`: đối tượng credential đã được cấp hoặc dùng.
-- `pam_session_id`: một phiên quản lý cụ thể, nếu có.
-- `request_id` và `approval_id`: liên kết với quyền được phê duyệt.
+- `actor_id`: the human or workload making the request.
+- `subject_account_id`: the privileged account being accessed or used.
+- `credential_id`: the credential object that was issued or used.
+- `pam_session_id`: a specific managed session, if any.
+- `request_id` and `approval_id`: linkage to the approved authorization.
 
-Nếu nhiều người cùng sử dụng tài khoản quản trị dùng chung, tên tài khoản đích không đủ để truy nguyên người thực hiện. Phải giữ được ánh xạ giữa danh tính cá nhân, lần cấp credential và phiên truy cập.
+If multiple people share an administrative account, the target account name alone is insufficient to trace the actor. You must preserve the mapping between individual identity, credential checkout, and access session.
 
-### 5.3. Chuẩn hóa thời gian và xử lý dữ liệu đến muộn
+### 5.3. Time normalization and late-arriving data handling
 
-Dùng thời điểm phát sinh sự kiện để dựng dòng thời gian; giữ riêng thời điểm thu nhận để đo độ trễ. Đồng bộ đồng hồ và chuẩn hóa múi giờ trước khi so sánh.
+Use event generation time to build timelines; keep ingestion time separate to measure latency. Synchronize clocks and normalize time zones before comparing events.
 
-Nếu log vault đến sau log đích vài phút, rule chạy quá sớm có thể báo “không có lần cấp credential”. Bộ tương quan cần cửa sổ cho dữ liệu đến muộn và cơ chế cập nhật kết quả.
+If vault logs arrive a few minutes after target logs, a rule running too early may report "no credential checkout." The correlator needs a late-event window and a mechanism to update findings.
 
-Một cửa sổ thời gian chỉ là phép xấp xỉ khi không có ID liên kết. Cần ghi rõ độ tin cậy thấp hơn, đặc biệt khi một tài khoản có nhiều lần cấp credential gần nhau.
+A time window is only an approximation when no linking ID exists. Lower confidence must be noted explicitly, especially when an account has multiple credential checkouts close together.
 
-### 5.4. Chất lượng dữ liệu là một phần của phát hiện
+### 5.4. Data quality is part of detection
 
-Theo dõi ít nhất các tình trạng:
+Monitor at least the following conditions:
 
-- Nguồn log ngừng gửi hoặc giảm đột ngột.
-- Trường định danh quan trọng bị thiếu.
-- Ánh xạ tài khoản dịch vụ sang workload không còn đúng.
-- Thay đổi phiên bản collector làm sai tên trường.
-- Độ trễ thu nhận lớn hơn cửa sổ tương quan.
-- Đồng hồ lệch khiến sự kiện hợp lệ trông như xảy ra ngoài cửa sổ JIT.
+- A log source stops sending or drops sharply in volume.
+- Critical identifier fields are missing.
+- Service-account-to-workload mappings become stale.
+- Collector version changes alter field names.
+- Ingestion latency exceeds the correlation window.
+- Clock skew makes valid events appear outside the JIT window.
 
-Khi thiếu dữ liệu, kết quả nên là “chưa đủ bằng chứng để đối chiếu” hoặc một cảnh báo sức khỏe dữ liệu riêng. Không tự biến “không quan sát thấy” thành “không tồn tại”.
+When data is missing, the outcome should be "insufficient evidence to correlate" or a separate data-health alert. Do not turn "not observed" into "does not exist."
 
-## 6. Các giả thuyết phát hiện trọng tâm
+## 6. Core detection hypotheses
 
-### 6.1. Sử dụng credential từ nguồn không thuộc phạm vi được phép
+### 6.1. Credential used from an out-of-scope source
 
-**Giả thuyết:** một credential bị sao chép và dùng từ thiết bị hoặc workload khác với nơi được cấp.
+**Hypothesis:** a credential was copied and used from a device or workload different from where it was issued.
 
-Tương quan các yếu tố:
+Correlate the following factors:
 
-- Tài khoản và credential đang được dùng.
-- Thiết bị hoặc workload được phê duyệt.
-- Tài nguyên đích và môi trường.
-- Cửa sổ quyền hợp lệ.
-- Quan hệ giữa địa chỉ nguồn quan sát ở đích và gateway, NAT hoặc proxy.
+- Account and credential being used.
+- Approved device or workload.
+- Target resource and environment.
+- Valid authorization window.
+- Relationship between the source address observed at the target and any gateway, NAT, or proxy.
 
-**Ví dụ:** secret của pipeline sản xuất vốn chỉ được dùng bởi runner đã đăng ký, nhưng xuất hiện trong một yêu cầu API quản trị từ máy trạm cá nhân. Tín hiệu có giá trị hơn khi có định danh workload hoặc thiết bị, thay vì chỉ khác IP.
+**Example:** a production pipeline secret intended only for registered runners appears in an administrative API request from a personal workstation. The signal is stronger when workload or device identity is available rather than just an IP difference.
 
-**Báo nhầm thường gặp:** thay runner, failover, thay NAT hoặc thay gateway mà kiểm kê chưa cập nhật. Không mở ngoại lệ vĩnh viễn cho cả dải mạng chỉ vì một lần triển khai hợp lệ.
+**Common false positives:** runner replacement, failover, NAT change, or gateway change with un-updated inventory. Do not create permanent broad-subnet exceptions just for a single valid deployment.
 
-### 6.2. Credential được dùng sau khi quyền JIT hết hạn
+### 6.2. Credential used after JIT privilege expires
 
-**Giả thuyết:** credential còn hiệu lực hoặc phiên vẫn tồn tại sau khi quyền tạm thời lẽ ra đã kết thúc.
+**Hypothesis:** a credential remains valid or a session persists after temporary privileges should have ended.
 
-Cần phân biệt:
+Distinguish among:
 
-- Phiên đã được mở trong cửa sổ hợp lệ và được chính sách cho phép tiếp tục.
-- Phiên đáng lẽ phải bị ngắt nhưng chưa bị ngắt.
-- Một lần xác thực mới sau thời điểm hết hạn.
-- Quyền JIT đã gỡ ở bộ điều phối nhưng chưa được gỡ tại đích.
+- A session opened within the valid window and permitted by policy to continue.
+- A session that should have been terminated but was not.
+- A new authentication after the expiration timestamp.
+- JIT privileges removed in the orchestrator but not yet removed on the target.
 
-Sử dụng sau thời hạn có thể là lỗi thực thi chính sách, không nhất thiết là credential theft. Dù vậy, đây vẫn là rủi ro cần xử lý.
+Post-expiration usage may be a policy enforcement bug rather than credential theft. Even so, it remains a risk that must be addressed.
 
-### 6.3. Đọc nhiều credential bất thường rồi truy cập nhiều đích
+### 6.3. Anomalous multi-credential reads followed by multi-target access
 
-**Giả thuyết:** một danh tính bị chiếm quyền đang thu thập secret và mở rộng phạm vi truy cập.
+**Hypothesis:** a compromised identity is harvesting secrets and expanding its access footprint.
 
-Không chỉ đếm tổng số lần đọc. Cần xem:
+Do not simply count total reads. Examine:
 
-- Số credential khác nhau và độ nhạy cảm của chúng.
-- Các đích trước đây danh tính này có được phép quản lý không.
-- Có tác vụ triển khai hoặc khôi phục nào giải thích chuỗi truy cập không.
-- Credential được đọc có được sử dụng ngay sau đó không.
-- Hành động sau xác thực có vượt phạm vi công việc không.
+- Number of distinct credentials and their sensitivity.
+- Whether this identity was previously authorized to manage those targets.
+- Whether a deployment or recovery job explains the access sequence.
+- Whether read credentials are used shortly afterward.
+- Whether post-authentication actions exceed the work scope.
 
-Một tác vụ luân chuyển secret hợp lệ cũng có thể đọc hoặc cập nhật nhiều đối tượng. Baseline cần tách tác vụ tự động đó khỏi phiên quản trị của con người.
+A legitimate secret-rotation job may also read or update many objects. Baselines must separate such automated tasks from human administrative sessions.
 
-### 6.4. Đăng nhập thành công nhưng không khớp một luồng PAM bắt buộc
+### 6.4. Successful login not matching a mandatory PAM workflow
 
-**Giả thuyết:** credential được dùng để đi thẳng đến đích, tránh điểm kiểm soát PAM.
+**Hypothesis:** a credential was used to connect directly to a target, bypassing the PAM control point.
 
-Chỉ áp dụng khi đã xác minh chính sách bắt buộc đi qua PAM đối với tài khoản, tài nguyên và phương thức truy cập đang xét. Tài khoản break-glass được phép có thể theo quy trình khác nhưng vẫn cần ghi nhận và kiểm tra riêng.
+Apply this only after verifying that PAM traversal is mandatory for the account, resource, and access method in question. Authorized break-glass accounts may follow a different workflow, though they still require dedicated logging and review.
 
-Tăng độ tin cậy bằng các tín hiệu độc lập như thiết bị lạ, quyền mới được thêm, credential vừa bị phơi lộ hoặc tác vụ nhạy cảm không có yêu cầu tương ứng.
+Increase confidence using independent signals such as an unfamiliar device, newly added privileges, recently exposed credentials, or sensitive tasks with no matching request.
 
-Không có `pam_session_id` trong log đích không đủ để kết luận bypass, vì đích có thể không ghi trường này.
+The absence of `pam_session_id` in target logs is not enough to conclude a bypass, because the target may not log that field.
 
-### 6.5. Tài khoản dịch vụ chuyển sang hành vi tương tác
+### 6.5. Service account shifting to interactive behavior
 
-**Giả thuyết:** credential của dịch vụ đang bị con người hoặc tiến trình ngoài dự kiến sử dụng.
+**Hypothesis:** a service credential is being used by a human or an unexpected process.
 
-Tín hiệu gồm phiên tương tác, nguồn truy cập ngoài tập workload, truy cập đích mới và thao tác quản trị không thuộc chức năng dịch vụ.
+Signals include interactive sessions, source access outside the workload set, access to new targets, and administrative operations outside the service's function.
 
-Đối chiếu loại đăng nhập hoặc loại client phải dựa vào ý nghĩa trường log của hệ thống cụ thể. Không suy ra “tương tác” chỉ từ tên công cụ.
+Interpreting logon type or client type must rely on the specific system's log field semantics. Do not infer "interactive" from a tool name alone.
 
-### 6.6. Credential cũ vẫn được sử dụng sau luân chuyển
+### 6.6. Old credential still used after rotation
 
-**Giả thuyết:** có bản sao credential nằm ngoài kiểm soát hoặc quá trình thu hồi chưa hoàn tất.
+**Hypothesis:** an uncontrolled copy of the credential exists or the revocation process is incomplete.
 
-Cần tách các khả năng sau:
+Separate the following possibilities:
 
-- Một ứng dụng hợp lệ chưa cập nhật secret và đang xác thực thất bại.
-- Một nguồn không hợp lệ vẫn thử sử dụng credential cũ.
-- Credential cũ vẫn xác thực thành công vì hệ thống đích chấp nhận đồng thời nhiều khóa hoặc phương thức.
-- Token được cấp trước luân chuyển vẫn còn hiệu lực theo vòng đời riêng.
+- A legitimate application has not updated its secret and is failing authentication.
+- An unauthorized source is still attempting to use the old credential.
+- The old credential still authenticates successfully because the target accepts multiple keys or methods simultaneously.
+- A token issued before rotation remains valid under its own lifecycle.
 
-Nếu log chỉ ghi tên tài khoản mà không ghi key ID hoặc phiên bản, không được khẳng định chắc chắn “phiên bản cũ” đã được dùng. Khi đó cần điều tra cấu hình xác thực và nguồn sử dụng.
+If logs only record the account name without key ID or version, do not assert with certainty that the "old version" was used. In that case, investigate authentication configuration and usage sources.
 
-### 6.7. Dấu hiệu trên endpoint đi kèm sự kiện xác thực đặc quyền
+### 6.7. Endpoint indicators paired with privileged authentication events
 
-**Giả thuyết:** có sự kiện đáng nghi liên quan đến vật liệu xác thực trên một endpoint, tiếp theo là truy cập quản trị từ nguồn hoặc ngữ cảnh bất thường.
+**Hypothesis:** suspicious activity involving authentication material occurred on an endpoint, followed by administrative access from an unusual source or context.
 
-Giá trị đến từ chuỗi bằng chứng: cảnh báo endpoint, thời điểm, danh tính đã hoạt động trên máy, credential có khả năng bị ảnh hưởng và sự kiện sử dụng sau đó.
+Value comes from the evidence chain: endpoint alert, timestamp, identity active on the host, potentially affected credentials, and subsequent usage events.
 
-Không cần ghi nội dung credential vào sự kiện điều tra. Lưu định danh, phạm vi bị ảnh hưởng và bằng chứng kỹ thuật theo quy trình kiểm soát truy cập.
+Do not include credential contents in investigation events. Store identifiers, affected scope, and technical evidence under access-controlled procedures.
 
-## 7. Thiết kế rule tương quan có thể giải thích
+## 7. Designing explainable correlation rules
 
-### 7.1. Bắt đầu bằng một câu hỏi cụ thể
+### 7.1. Start with a concrete question
 
-Một rule hữu ích nên trả lời được:
+A useful rule should answer:
 
-> Có lần sử dụng tài khoản đặc quyền nào nằm ngoài phạm vi nguồn, đích hoặc thời gian của lần cấp quyền tương ứng, trong khi dữ liệu kiểm soát đủ để đối chiếu không?
+> Was there a privileged account usage outside the source, target, or time scope of its corresponding grant, while control telemetry was sufficient for correlation?
 
-Câu hỏi này rõ hơn “phát hiện credential theft bằng AI”, vì có đầu vào, điều kiện và giới hạn kết luận có thể kiểm tra.
+This question is clearer than "detect credential theft with AI" because it has testable inputs, conditions, and conclusion boundaries.
 
-### 7.2. Pseudocode cho một luồng tương quan
+### 7.2. Pseudocode for a correlation flow
 
 ```text
 FOR each successful privileged authentication:
@@ -296,13 +296,13 @@ FOR each successful privileged authentication:
         attach action evidence and raise investigation priority
 ```
 
-Đây là logic minh họa, không phải truy vấn dùng trực tiếp cho SIEM. Khi triển khai cần ánh xạ sang schema thực tế, xử lý log trùng, dữ liệu đến muộn và mô hình quyền của hệ thống.
+This is illustrative logic, not a query for direct SIEM execution. When implementing, map to your actual schema and handle duplicate logs, late-arriving data, and the system's authorization model.
 
-Một rule có thể cho kết quả “không khớp quyền được cấp” mà vẫn chưa xác định credential bị lấy cắp. Tên cảnh báo và nội dung giải thích nên giữ đúng mức kết luận này.
+A rule may return "no matching grant" without yet establishing that a credential was stolen. Alert titles and explanations should reflect this exact level of conclusion.
 
-### 7.3. Mỗi finding cần có bằng chứng và lý do
+### 7.3. Every finding needs evidence and rationale
 
-Một bản ghi cảnh báo nên chứa:
+An alert record should include:
 
 ```yaml
 finding_type: privileged_use_outside_grant
@@ -318,223 +318,222 @@ interpretation: suspected_unauthorized_credential_use
 decision: analyst_review_required
 ```
 
-Trường `credential_exposure_evidence: not_observed` không có nghĩa credential chưa bị lộ. Nó chỉ ghi nhận nguồn dữ liệu hiện tại chưa cung cấp bằng chứng đó.
+The field `credential_exposure_evidence: not_observed` does not mean the credential was never exposed. It only records that current data sources have not provided that evidence.
 
-Các hệ thống phân tích cần bảo vệ bản ghi cảnh báo vì chúng chứa thông tin về tài khoản đặc quyền, tài nguyên nhạy cảm và cấu trúc kiểm soát.
+Analytics platforms must protect alert records because they contain details about privileged accounts, sensitive resources, and control structures.
 
-### 7.4. Tách mức độ ảnh hưởng và độ tin cậy
+### 7.4. Separate impact from confidence
 
-**Mức độ ảnh hưởng** phụ thuộc quyền của tài khoản, tài nguyên đích và hành động có thể thực hiện.
+**Impact** depends on the account's privileges, the target resource, and the actions that can be performed.
 
-**Độ tin cậy** phụ thuộc chất lượng bằng chứng và mức độ loại trừ giải thích hợp lệ.
+**Confidence** depends on evidence quality and the degree to which legitimate explanations have been ruled out.
 
-| Tình huống | Ảnh hưởng tiềm tàng | Độ tin cậy ban đầu | Hướng xử lý |
+| Scenario | Potential impact | Initial confidence | Handling direction |
 |---|---|---|---|
-| IP thay đổi nhưng cùng thiết bị quản trị, đúng yêu cầu | Tùy quyền tài khoản | Thấp nếu chỉ có thay đổi IP | Đối chiếu mạng và thiết bị |
-| Tài khoản quản trị đăng nhập từ thiết bị chưa kiểm soát, không có quyền cấp tương ứng | Cao | Trung bình đến cao nếu log đầy đủ | Điều tra ưu tiên, xác minh với chủ sở hữu |
-| Secret được xác nhận đã phơi lộ, sau đó dùng ngoài phạm vi | Cao | Cao đối với việc sử dụng đáng ngờ | Kích hoạt xử lý sự cố theo quy trình |
-| Tài khoản dịch vụ xác thực thất bại sau luân chuyển từ workload quen thuộc | Có thể ảnh hưởng khả dụng | Thấp đối với giả thuyết trộm credential | Kiểm tra triển khai và cập nhật secret |
+| IP changed but same managed admin device and valid request | Depends on account privileges | Low if only IP changed | Correlate network and device records |
+| Admin account logs in from unmanaged device with no matching grant | High | Medium to high if logs are complete | Priority investigation, verify with owner |
+| Secret confirmed exposed, then used out of scope | High | High for suspicious use | Trigger incident response workflow |
+| Service account fails authentication after rotation from known workload | Possible availability impact | Low for credential theft hypothesis | Check deployment and secret update |
 
-Không nên biến tổng điểm thành “xác suất bị tấn công” nếu chưa có cơ sở hiệu chuẩn. Điểm ưu tiên chỉ là cách sắp xếp công việc của đội vận hành.
+Do not turn an arbitrary score sum into a "probability of compromise" without calibration. Priority scores are only a way to order operations team workload.
 
-## 8. Ví dụ điều tra một chuỗi sự kiện
+## 8. Example investigation of an event sequence
 
-Giả sử một quản trị viên được cấp quyền bảo trì cơ sở dữ liệu sản xuất từ 09:00 đến 09:30. Chính sách yêu cầu đi qua gateway PAM và chỉ từ thiết bị quản trị đã đăng ký.
+Suppose an administrator is granted maintenance access to a production database from 09:00 to 09:30. Policy requires going through the PAM gateway and only from a registered admin device.
 
-Các mốc dưới đây dùng cùng một múi giờ đã được chuẩn hóa:
+The timestamps below use the same normalized time zone:
 
-| Thời điểm | Quan sát | Ý nghĩa ban đầu |
+| Time | Observation | Initial meaning |
 |---|---|---|
-| 09:01 | Yêu cầu bảo trì được phê duyệt | Có cơ sở cấp quyền trong phạm vi yêu cầu |
-| 09:03 | Vault cấp credential cho phiên PAM được liên kết | Luồng cấp credential quan sát được |
-| 09:05 | Đăng nhập đích qua gateway đúng chính sách | Chưa thấy lệch phạm vi |
-| 09:12 | Một lần đăng nhập khác vào cùng tài khoản từ thiết bị ngoài tập cho phép | Có dấu hiệu sử dụng bất thường |
-| 09:13 | Phiên thứ hai thực hiện thay đổi quyền không thuộc yêu cầu bảo trì | Tăng mức ảnh hưởng và ưu tiên điều tra |
-| 09:15 | Không tìm thấy phiên gateway tương ứng sau khi đã chờ log đến muộn | Củng cố giả thuyết truy cập ngoài luồng bắt buộc |
+| 09:01 | Maintenance request approved | Basis exists for granting access within request scope |
+| 09:03 | Vault issues credential for linked PAM session | Credential issuance flow observed |
+| 09:05 | Target login through gateway per policy | No scope deviation seen yet |
+| 09:12 | Another login to the same account from a device outside the allowed set | Sign of anomalous usage |
+| 09:13 | Second session performs permission changes outside the maintenance request | Increases impact and investigation priority |
+| 09:15 | No matching gateway session found after waiting for late logs | Reinforces out-of-band access hypothesis |
 
-### 8.1. Điều đã biết
+### 8.1. What is known
 
-Có hai ngữ cảnh sử dụng cùng tài khoản; phiên thứ hai khác nguồn được phê duyệt và có hành động ngoài phạm vi.
+There are two usage contexts for the same account; the second session differs from the approved source and performed out-of-scope actions.
 
-### 8.2. Điều còn chưa biết
+### 8.2. What remains unknown
 
-Chưa biết credential được lấy ở đâu, ai thực sự điều khiển thiết bị ngoài tập cho phép, hoặc có đường truy cập ngoại lệ hợp lệ chưa được đưa vào dữ liệu hay không.
+It is not yet known where the credential was obtained, who actually controls the unapproved device, or whether there is a valid exception path not yet ingested into telemetry.
 
-Cũng chưa chắc hai phiên sử dụng cùng một loại credential nếu tài khoản đích chấp nhận nhiều phương thức xác thực. Cần kiểm tra key ID, phương thức hoặc dữ liệu nguồn phát hành nếu có.
+It is also uncertain whether both sessions used the same credential type if the target account accepts multiple authentication methods. Check key ID, method, or issuing-source telemetry if available.
 
-### 8.3. Kiểm tra tiếp theo
+### 8.3. Next checks
 
-1. Xác nhận dữ liệu thời gian, ánh xạ tài khoản và sức khỏe nguồn log.
-2. Kiểm tra chính sách áp dụng cho đúng tài nguyên và thời điểm.
-3. Đối chiếu thiết bị, gateway, thay đổi mạng và ngoại lệ đã phê duyệt.
-4. Xác minh phiên thứ hai cùng các thay đổi đã thực hiện trên đích.
-5. Kiểm tra dấu hiệu phơi lộ hoặc truy cập credential không hợp lệ.
-6. Phối hợp chủ sở hữu và đội ứng phó để cô lập theo mức rủi ro.
+1. Verify timestamps, account mapping, and log source health.
+2. Check the policy applicable to that exact resource and time.
+3. Cross-check devices, gateways, network changes, and approved exceptions.
+4. Verify the second session and all changes made on the target.
+5. Check for exposure indicators or unauthorized credential access.
+6. Coordinate with the owner and response team to contain based on risk level.
 
-Liên hệ quản trị viên qua một kênh độc lập đã biết trước. Nếu tài khoản chat hoặc email của họ cũng có thể bị chiếm, lời xác nhận từ chính tài khoản đó không đủ để đóng sự cố.
+Contact the administrator via a pre-established out-of-band channel. If their chat or email account might also be compromised, confirmation from that same account is insufficient to close the incident.
 
-## 9. Ứng phó khi nghi ngờ credential theft
+## 9. Responding when credential theft is suspected
 
-Phát hiện chỉ tạo giá trị khi dẫn đến một quyết định phù hợp. Mục tiêu là ngăn sử dụng trái phép, bảo vệ dịch vụ và giữ được bằng chứng cho điều tra.
+Detection only creates value when it leads to an appropriate decision. The goal is to stop unauthorized use, protect services, and preserve investigative evidence.
 
-### 9.1. Định phạm vi trước và trong khi cô lập
+### 9.1. Scoping before and during containment
 
-Xác định:
+Identify:
 
-- Danh tính con người, tài khoản dịch vụ và credential có khả năng liên quan.
-- Tài nguyên đã truy cập và quyền đã được cấp.
-- Phiên đang hoạt động, token và credential dẫn xuất còn hiệu lực.
-- Các phụ thuộc dịch vụ có thể bị ảnh hưởng khi thu hồi.
-- Mức quyền cho phép đội ứng phó tự động hoặc thủ công xử lý.
+- Potentially involved human identities, service accounts, and credentials.
+- Resources accessed and privileges granted.
+- Active sessions, tokens, and derived credentials still valid.
+- Service dependencies that could be impacted by revocation.
+- Authorization levels permitting automated or manual responder actions.
 
-Với dấu hiệu rõ ràng và tác động cao, không cần chờ hoàn tất mọi phân tích mới áp dụng biện pháp cô lập đã được phê duyệt. Thu thập bằng chứng nên tiến hành song song trong khả năng cho phép.
+When indicators are clear and impact is high, do not wait for every analysis to finish before applying pre-approved containment measures. Evidence collection should proceed in parallel as feasible.
 
-### 9.2. Chọn biện pháp theo loại credential
+### 9.2. Choosing actions by credential type
 
-| Đối tượng | Biện pháp có thể áp dụng theo khả năng hệ thống | Điều phải kiểm tra |
+| Subject | Actions available depending on system capability | What must be verified |
 |---|---|---|
-| Mật khẩu quản trị | Đổi mật khẩu và cập nhật vault | Các phiên hoặc token đã cấp có còn hoạt động không |
-| Khóa SSH | Gỡ tin cậy khóa bị ảnh hưởng, cấp khóa thay thế | Mọi đích đang tin cậy khóa đã được cập nhật chưa |
-| API key | Thu hồi key và cấp key thay thế có phạm vi phù hợp | Ứng dụng hợp lệ có chuyển sang key mới thành công không |
-| Token | Thu hồi hoặc chặn theo cơ chế hệ thống hỗ trợ | Thời gian hiệu lực còn lại và phạm vi thu hồi thực tế |
-| Danh tính dịch vụ | Cô lập workload, đổi credential và cập nhật phụ thuộc | Có gây gián đoạn không, có đường khôi phục được kiểm soát không |
-| Quyền tạm thời | Gỡ quyền JIT và chấm dứt phiên khi chính sách yêu cầu | Việc thu hồi đã thực sự có hiệu lực tại đích chưa |
+| Admin password | Change password and update vault | Whether already-issued sessions or tokens remain active |
+| SSH key | Remove trust for affected key, issue replacement key | Whether all targets trusting the key have been updated |
+| API key | Revoke key and issue appropriately scoped replacement | Whether legitimate apps switched to the new key successfully |
+| Token | Revoke or block via mechanisms supported by the system | Remaining lifetime and actual revocation scope |
+| Service identity | Isolate workload, rotate credentials, and update dependencies | Whether disruption occurs and whether controlled recovery exists |
+| Temporary privilege | Remove JIT privilege and terminate sessions if required by policy | Whether revocation has actually taken effect on the target |
 
-Đổi mật khẩu không bảo đảm mọi phiên đã xác thực bị chấm dứt. Luân chuyển secret trong vault cũng không tự chứng minh secret cũ đã mất hiệu lực ở tất cả hệ thống đích.
+Changing a password does not guarantee all authenticated sessions are terminated. Rotating a secret in the vault does not by itself prove the old secret is invalidated across all target systems.
 
-MFA giúp giảm một số rủi ro xác thực nhưng không phải bằng chứng rằng credential hoặc phiên không thể bị chiếm. Cần xem phương thức xác thực, vòng đời phiên và kiểm soát trên đường sử dụng thực tế.
+MFA reduces certain authentication risks, but it is not proof that credentials or sessions cannot be hijacked. Examine authentication methods, session lifetimes, and controls along the actual usage path.
 
-### 9.3. Bảo toàn bằng chứng
+### 9.3. Preserving evidence
 
-Lưu các dữ liệu liên quan theo phạm vi vụ việc:
+Store relevant data according to incident scope:
 
-- Event ID, thời điểm, nguồn log và trạng thái đồng bộ thời gian.
-- Yêu cầu quyền, phê duyệt, phiên PAM và ánh xạ danh tính.
-- Sự kiện đọc, cấp, thay đổi hoặc thu hồi credential.
-- Hành động tại hệ thống đích và bằng chứng thay đổi cấu hình.
-- Các quyết định cô lập: ai thực hiện, khi nào, vì sao, kết quả ra sao.
+- Event IDs, timestamps, log sources, and time-sync status.
+- Access requests, approvals, PAM sessions, and identity mappings.
+- Credential read, issuance, modification, or revocation events.
+- Actions on target systems and configuration change evidence.
+- Containment decisions: who executed them, when, why, and the outcome.
 
-Giữ nguyên bản log gốc khi có thể, kiểm soát quyền truy cập và theo dõi quá trình thu thập. Hash kiểm tra toàn vẹn hỗ trợ phát hiện thay đổi của dữ liệu đã thu thập; tự nó không chứng minh nguồn log đã phản ánh đầy đủ sự kiện thực tế.
+Preserve raw logs where possible, control access, and track collection custody. Integrity hashes help detect alterations to collected data; by themselves they do not prove the log source accurately captured all real-world events.
 
-Không đính kèm mật khẩu, khóa riêng hoặc token đang hoạt động vào ticket. Nếu bằng chứng chứa secret, cần lưu trong kho bằng chứng có kiểm soát phù hợp và thu hồi credential theo quy trình.
+Do not attach active passwords, private keys, or tokens to tickets. If evidence contains secrets, store it in an appropriately controlled evidence repository and revoke the credential per procedure.
 
-### 9.4. Kiểm tra sau thu hồi
+### 9.4. Post-revocation verification
 
-Một sự cố chưa được xử lý xong chỉ vì thao tác “rotate” trả về thành công.
+An incident is not resolved simply because a "rotate" operation returned success.
 
-Cần xác minh:
+Verify that:
 
-1. Credential bị ảnh hưởng không còn xác thực được ở các đích liên quan, theo cách kiểm tra đã được phê duyệt.
-2. Phiên hoặc token cần chấm dứt đã hết khả năng sử dụng.
-3. Workload hợp lệ sử dụng credential mới và hoạt động bình thường.
-4. Quyền hoặc cơ chế truy cập bổ sung do phiên đáng nghi tạo ra đã được điều tra.
-5. Nguồn log tiếp tục ghi nhận được quá trình khôi phục.
-6. Các cảnh báo tiếp diễn được đánh giá, không bị đóng hàng loạt vì đã đổi secret.
+1. Affected credentials can no longer authenticate to relevant targets, using an approved verification method.
+2. Sessions or tokens requiring termination can no longer be used.
+3. Legitimate workloads use the new credential and operate normally.
+4. Additional privileges or backdoor access mechanisms created by the suspicious session have been investigated.
+5. Log sources continue recording the recovery process.
+6. Continuing alerts are evaluated rather than bulk-closed because the secret was changed.
 
-Việc credential cũ không còn dùng được không loại trừ những thay đổi quyền đã được tạo trước khi thu hồi.
+The fact that an old credential no longer works does not undo privilege changes created prior to revocation.
 
-## 10. Kiểm thử khả năng phát hiện một cách có kiểm soát
+## 10. Controlled testing of detection capabilities
 
-Dùng môi trường thử nghiệm, tài khoản và credential dành riêng cho bài tập. Có thể kiểm thử rule bằng sự kiện tổng hợp trước khi tạo hoạt động xác thực thật trong lab.
+Use test environments, accounts, and credentials dedicated to exercises. You can test rules using synthetic events before generating real authentication activity in the lab.
 
-Không cần thực hiện kỹ thuật lấy cắp credential để kiểm tra một rule phát hiện sử dụng ngoài phạm vi. Bạn có thể tạo các luồng truy cập đã được cho phép trong lab và mô phỏng bối cảnh tương quan.
+You do not need to perform credential-theft techniques to test a rule that detects out-of-scope usage. You can generate authorized access flows in the lab and simulate the correlation context.
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test matrix
 
-| Ca | Dữ liệu đưa vào | Kết quả mong đợi |
+| Case | Input data | Expected result |
 |---|---|---|
-| Truy cập hợp lệ | Quyền cấp đúng nguồn, đúng đích, đúng giờ | Không tạo finding ngoài phạm vi |
-| Nguồn không được phép | Có xác thực nhưng thiết bị không thuộc phạm vi grant | Tạo finding kèm lý do sai nguồn |
-| Ngoài thời gian | Xác thực mới sau thời điểm grant hết hiệu lực | Tạo finding hoặc chuyển điều tra theo chính sách phiên |
-| Thiếu log vault | Log đích có nhưng nguồn vault đang mất dữ liệu | Đánh dấu thiếu dữ liệu; không khẳng định chắc chắn không có grant |
-| Log đến muộn | Grant xuất hiện sau sự kiện xác thực trong giới hạn xử lý | Tương quan được cập nhật, tránh giữ cảnh báo sai đã biết |
-| Tác vụ dịch vụ hợp lệ | Nhiều lần đọc secret từ workload đã phê duyệt | Không áp nhầm baseline quản trị viên |
-| Secret đã phơi lộ | Có bằng chứng phơi lộ dù chưa thấy sử dụng | Tạo luồng xử lý phơi lộ theo quy trình |
-| Thu hồi hoàn tất | Credential cũ thất bại, credential mới hợp lệ, phiên cũ đã xử lý | Có bằng chứng kỹ thuật cho khôi phục |
+| Legitimate access | Grant matches source, target, and time | No out-of-scope finding generated |
+| Unauthorized source | Authentication occurs from device outside grant scope | Finding generated with wrong-source reason |
+| Outside time window | New authentication after grant expiration | Finding generated or escalated per session policy |
+| Missing vault logs | Target logs present while vault source is missing data | Marked as missing data; do not assert certainty of no grant |
+| Late-arriving logs | Grant arrives after auth event within processing window | Correlation updated, avoiding persistent known false alert |
+| Valid service task | Multiple secret reads from approved workload | Does not misapply human-admin baseline |
+| Exposed secret | Exposure evidence exists even without observed usage | Triggers exposure handling workflow per procedure |
+| Revocation complete | Old credential fails, new credential works, old sessions handled | Technical evidence exists for recovery |
 
-Đối với mỗi ca, lưu đầu vào, kỳ vọng, kết quả thực tế và các trường bằng chứng. Kết quả phải kiểm tra được bởi người khác.
+For each case, record inputs, expectations, actual results, and evidence fields. Results must be reproducible by others.
 
-### 10.2. Kiểm thử lỗi tương quan
+### 10.2. Testing correlation edge cases
 
-Ngoài ca tấn công giả định, cần kiểm thử những lỗi bình thường:
+In addition to simulated attack cases, test normal failure and edge conditions:
 
-- Cùng tên tài khoản ở hai môi trường khác nhau.
-- Nhiều người dùng chung một tài khoản đích.
-- Nhiều gateway hoặc đường NAT.
-- Sự kiện được gửi lại hoặc đến sai thứ tự.
-- Một credential được cấp cho nhiều đích theo chính sách.
-- Thay đổi workload hợp lệ chưa đồng bộ kiểm kê.
-- Hệ thống không cung cấp key ID hoặc phiên bản credential.
+- Same account name in two different environments.
+- Multiple users sharing one target account.
+- Multiple gateways or NAT paths.
+- Events resent or arriving out of order.
+- One credential issued for multiple targets under policy.
+- Valid workload changes not yet synced to inventory.
+- Systems not providing key ID or credential version.
 
-Nếu không thể phân biệt một trường hợp do thiếu dữ liệu nguồn, ghi rõ giới hạn thay vì bổ sung một phép suy đoán rồi coi là bằng chứng chắc chắn.
+If a case cannot be distinguished due to missing source data, document the limitation rather than adding an assumption and treating it as hard evidence.
 
-## 11. Đo hiệu quả và cải thiện kiểm soát
+## 11. Measuring effectiveness and improving controls
 
-Không đánh giá chất lượng chỉ bằng số lượng cảnh báo. Một đội nhận nhiều cảnh báo nhưng không xác định được danh tính hoặc đích bị ảnh hưởng vẫn có thể phản ứng rất chậm.
+Do not evaluate quality solely by alert volume. A team receiving many alerts without knowing which identity or target is affected can still respond very slowly.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ tài khoản và tài nguyên đặc quyền có đủ nguồn log cần thiết.
-- Tỷ lệ xác thực đặc quyền liên kết được với người hoặc workload cụ thể.
-- Độ trễ từ sự kiện đến finding và từ finding đến quyết định điều tra.
-- Tỷ lệ cảnh báo phải đóng vì dữ liệu thiếu hoặc kiểm kê lỗi.
-- Tỷ lệ credential được thu hồi có bằng chứng kiểm tra tại đích.
-- Số ngoại lệ còn hiệu lực, có chủ sở hữu và có ngày hết hạn.
-- Khả năng phát hiện những ca thử nghiệm đã xác định trong ma trận.
+- Percentage of privileged accounts and resources with required log sources.
+- Percentage of privileged authentications linkable to a specific person or workload.
+- Latency from event to finding and from finding to triage decision.
+- Percentage of alerts closed due to missing data or inventory errors.
+- Percentage of revoked credentials with target-side verification evidence.
+- Number of active exceptions with an owner and expiration date.
+- Detection coverage across the test cases defined in the matrix.
 
-Tỷ lệ báo nhầm cần dựa trên các cảnh báo đã được phân loại với tiêu chí nhất quán. Những cảnh báo chưa đủ dữ liệu không nên bị tự động gộp vào “lành tính”.
+False-positive rates must be based on alerts triaged under consistent criteria. Alerts lacking sufficient data should not be automatically grouped as "benign."
 
-Nếu chỉ biết kết quả của các cảnh báo hệ thống đã tạo, bạn chưa thể tính đầy đủ tỷ lệ bỏ sót. Có thể dùng tập tình huống thử nghiệm đã biết để đo mức bao phủ của tập đó, nhưng cần ghi rõ giới hạn.
+If you only know the outcomes of alerts the system generated, you cannot fully compute the false-negative rate. You can use a known set of test scenarios to measure coverage against that set, while stating its limitations.
 
-Kết quả điều tra cũng nên quay lại cải thiện PAM: loại bỏ tài khoản không có chủ sở hữu, giảm quyền thường trực, giảm thời gian sống credential, ràng buộc workload, thực thi đường truy cập quản lý và thu hồi quyền đúng hạn. Mỗi thay đổi cần được kiểm tra với hoạt động hợp lệ của dịch vụ.
+Investigation findings should also feed back into PAM improvements: removing unowned accounts, reducing standing privileges, shortening credential lifetimes, binding workloads, enforcing managed access paths, and revoking privileges on time. Every change should be tested against legitimate service operations.
 
-## 12. Những lỗi tư duy cần tránh
+## 12. Thinking traps to avoid
 
-**“Đăng nhập thành công nghĩa là người dùng hợp lệ.”** Cơ chế xác thực có thể chấp nhận một credential đúng dù người sử dụng không được phép.
+**"A successful login means a legitimate user."** The authentication mechanism can accept a valid credential even when the user is unauthorized.
 
-**“Credential nằm trong vault thì không thể bị đánh cắp.”** Credential có thể bị lộ sau cấp phát, tại workload sử dụng hoặc trong một đường truy cập chưa được đưa vào PAM.
+**"Credentials in a vault cannot be stolen."** Credentials can be exposed after issuance, at the consuming workload, or on an access path not yet onboarded to PAM.
 
-**“IP lạ là bằng chứng bị tấn công.”** IP là một thuộc tính bối cảnh; NAT, proxy, thay đổi mạng và failover cần được xem xét.
+**"An unfamiliar IP proves an attack."** IP is a contextual attribute; NAT, proxies, network changes, and failover must be considered.
 
-**“Không có log đọc secret nghĩa là không có credential.”** Secret có thể đã được cấp trước đó, tồn tại ngoài vault hoặc nguồn log đang thiếu.
+**"No secret-read log means no credential was used."** The secret may have been issued earlier, exist outside the vault, or the log source may be missing.
 
-**“Đã rotate thì sự cố kết thúc.”** Phiên, token, khóa khác hoặc quyền mới tạo có thể còn hiệu lực.
+**"Once rotated, the incident is over."** Active sessions, tokens, other keys, or newly created privileges may remain valid.
 
-**“Cứ vượt ngưỡng đọc secret là lấy cắp.”** Một tác vụ luân chuyển hoặc khôi phục hợp lệ cũng có thể có tần suất cao. Ngưỡng cần đi kèm vai trò và ngữ cảnh.
+**"Exceeding a secret-read threshold always means theft."** A legitimate rotation or recovery job can also have high frequency. Thresholds must incorporate role and context.
 
-**“Có phê duyệt là mọi hành động đều được phép.”** Phê duyệt có phạm vi đích, thời gian, nguồn và loại tác vụ. Các giới hạn đó phải được đối chiếu với hành động thực tế.
+**"Having an approval means every action is permitted."** Approvals are scoped by target, time, source, and task type. Those limits must be checked against actual actions.
 
-**“Đưa secret vào log sẽ dễ điều tra hơn.”** Điều này tạo thêm nơi phơi lộ. Dùng định danh và liên kết tại nguồn, bảo vệ dữ liệu điều tra.
+**"Logging secrets makes investigation easier."** This creates additional exposure points. Use identifiers and source-side linkage, and protect investigative data.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-### Tình huống 1: tài khoản dịch vụ đổi nguồn
+### Scenario 1: service account changes source
 
-Một tài khoản dịch vụ đọc secret từ runner mới sau khi nhóm triển khai chuyển hạ tầng. API quản trị ghi nhận truy cập từ IP chưa có trong baseline.
+A service account reads a secret from a new runner after the deployment team migrates infrastructure. The management API records access from an IP not yet in the baseline.
 
-Bạn cần kiểm tra ánh xạ workload, thay đổi triển khai, phạm vi quyền và lịch cập nhật kiểm kê. Chỉ riêng IP mới chưa đủ kết luận credential bị lấy cắp. Nếu runner mới không thuộc phạm vi cho phép thì vẫn cần xử lý sai lệch chính sách.
+You need to verify workload mappings, deployment changes, permission scope, and inventory update schedules. A new IP alone is insufficient to conclude credential theft. If the new runner is outside the allowed scope, the policy deviation still needs to be addressed.
 
-### Tình huống 2: mất dữ liệu phiên
+### Scenario 2: missing session telemetry
 
-Hệ thống đích ghi một lần đăng nhập quản trị, nhưng collector của gateway ngừng gửi log trong cùng thời gian.
+The target system logs an administrative login, while the gateway collector stopped sending logs during the same period.
 
-Kết luận đúng là chưa đủ dữ liệu để đối chiếu luồng gateway. Có thể tiếp tục điều tra bằng các nguồn độc lập, đồng thời mở vấn đề sức khỏe log; không khẳng định chắc chắn đã bypass PAM.
+The accurate conclusion is insufficient data to correlate the gateway flow. Continue investigating with independent sources while opening a log-health issue; do not assert with certainty that PAM was bypassed.
 
-### Tình huống 3: credential cũ sau luân chuyển
+### Scenario 3: old credential after rotation
 
-Sau khi đổi secret, một workload quen thuộc liên tục xác thực thất bại, trong khi nguồn không quen thuộc có một lần thành công.
+After rotating a secret, a known workload repeatedly fails authentication, while an unfamiliar source has one successful authentication.
 
-Cần xác định các nguồn đang dùng loại credential nào, quá trình cập nhật ứng dụng và khả năng tồn tại phương thức xác thực khác. Một lần thành công của cùng tên tài khoản chưa tự chứng minh secret cũ còn hiệu lực nếu không có định danh credential.
+You must determine which credential types each source is using, the application update rollout status, and whether other authentication methods exist. One success under the same account name does not by itself prove the old secret remains valid if credential identifiers are absent.
 
-### Tình huống 4: secret bị đưa vào ticket
+### Scenario 4: secret pasted into a ticket
 
-Chưa thấy đăng nhập bất thường nhưng credential quản trị đã xuất hiện trong ticket có quyền đọc rộng.
+No anomalous login has been observed, but an administrative credential appeared in a broadly readable ticket.
 
-Phơi lộ đã đủ cơ sở kích hoạt quy trình thu hồi phù hợp. Cần xác định phạm vi người có thể truy cập ticket, bảo vệ bằng chứng, xử lý các bản sao theo quy trình và theo dõi việc sử dụng; không chờ cảnh báo hành vi mới phản ứng.
+Exposure alone is sufficient grounds to trigger the appropriate revocation workflow. Determine who could access the ticket, preserve evidence, handle copies per procedure, and monitor usage; do not wait for a behavioral alert before reacting.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-Phát hiện credential theft trong PAM là bài toán nối **danh tính, credential, quyền được cấp, phiên và hành động trên đích**. Càng giữ được liên kết định danh rõ ràng, đội vận hành càng ít phải suy đoán từ một địa chỉ IP hoặc tên tài khoản dùng chung.
+Detecting credential theft in PAM is a problem of linking **identity, credential, granted privilege, session, and target action**. The clearer the identity linkage maintained, the less operations teams must guess from an IP address or shared account name.
 
-Một hệ thống phát hiện tốt phải phân biệt được bằng chứng phơi lộ, dấu hiệu sử dụng trái phép, sai lệch chính sách và khoảng trống dữ liệu. Ứng phó cần xác minh hiệu lực thu hồi trên hệ thống thực tế, đồng thời kiểm tra các phiên và thay đổi quyền còn tồn tại.
-
+An effective detection system must distinguish between exposure evidence, signs of unauthorized use, policy deviations, and data gaps. Response must verify revocation effectiveness on actual target systems while checking remaining sessions and privilege changes.

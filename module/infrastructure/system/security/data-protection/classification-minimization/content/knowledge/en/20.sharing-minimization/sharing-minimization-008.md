@@ -1,180 +1,180 @@
 # Public exposure review
 
-## 1. Tình huống mở đầu: đã chọn “Public” có nghĩa là an toàn để công khai?
+## 1. Opening scenario: does choosing "Public" mean it is safe to publish?
 
-Một nền tảng đào tạo trực tuyến chuẩn bị mở đăng ký khóa học. Nhóm nội dung cần công khai **tên khóa, mô tả, lịch khai giảng và học phí** để người học tra cứu. Một nhân viên xuất tệp `courses_2026.xlsx` từ hệ thống quản trị rồi tải lên thư mục chia sẻ có đường dẫn công khai.
+An online learning platform prepares to open course registration. The content team needs to publish **course titles, descriptions, start schedules, and listed fees** for learners to browse. A staff member exports `courses_2026.xlsx` from the admin system and uploads it to a shared folder with a public URL.
 
-Trong tệp có thêm những sheet bị ẩn: danh sách học viên đã đăng ký, email liên hệ, ghi chú hỗ trợ và dự kiến giảm giá riêng cho từng đối tác. Bản xem trước website chỉ hiển thị bốn cột công khai, nhưng người biết đường dẫn có thể tải toàn bộ tệp. Sau đó công cụ tìm kiếm và dịch vụ preview tạo thêm bản sao hoặc trích đoạn.
+The spreadsheet contains hidden sheets: enrolled learner lists, contact emails, support notes, and partner-specific discount plans. The website preview displays only four public columns, yet anyone knowing the URL can download the full file. Search engines and preview services then create additional copies or snippets.
 
-Vấn đề không nằm ở việc công bố lịch khóa học — đó là một mục đích hợp lệ. Vấn đề là **đơn vị đã công khai một tài sản rộng hơn dữ liệu cần thiết** và chưa kiểm tra các đường tiếp cận thực tế.
+The problem is not publishing course schedules—that is a legitimate purpose. The problem is that **the organization exposed an asset broader than needed** and failed to check actual access paths.
 
-**Public exposure review** là quá trình đánh giá trước, trong và sau khi một tài sản hoặc thông tin có thể được tiếp cận rộng rãi, nhằm trả lời:
+**Public exposure review** is the process of evaluating before, during, and after an asset or information becomes broadly accessible, to answer:
 
-1. **Có mục đích cụ thể để công khai không?**
-2. **Đúng đối tượng dữ liệu và đúng phiên bản nào được phép công khai?**
-3. **Ai có thể tiếp cận trong thực tế?** Người không đăng nhập, bất kỳ ai có URL, người đã xác thực, công cụ tìm kiếm, crawler hoặc bên nhận thứ ba?
-4. **Tài sản có thông tin nhạy cảm trực tiếp, ẩn, dẫn xuất hoặc có thể suy luận không?**
-5. **Có thể công bố một bản đã rút gọn thay vì nguồn gốc không?**
-6. **Có đủ quyết định phê duyệt, điểm thực thi kỹ thuật, thời hạn, kiểm thử và khả năng xử lý khi cần thu hồi không?**
+1. **Is there a specific purpose for public release?**
+2. **Which exact data items and versions are permitted to be public?**
+3. **Who can actually access it?** Unauthenticated visitors, anyone with a URL, authenticated users, search engines, crawlers, or third parties?
+4. **Does the asset contain direct, hidden, derived, or inferable sensitive information?**
+5. **Can a reduced copy be published instead of the original source?**
+6. **Are approvals, technical enforcement points, expirations, tests, and revocation capabilities in place?**
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài **Public exposure review** thuộc chương **Minimization chia sẻ**. Nó liên kết chính sách **kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ, hạn chế thu thập, masking/redaction, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử** trong toàn vòng đời.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, **Public exposure review** belongs to the **Sharing Minimization** chapter. It ties together **inventory, sensitivity labeling, sharing purpose and scope, collection limits, masking/redaction, retention, deletion, and protecting logs, copies, and test data** across the lifecycle.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **publicly accessible**, **publicly intended**, **anonymous access**, **link-based access**, **authenticated internet access**, **indexed/discoverable** và **public data đã được phê duyệt**.
-2. Lập danh mục các **bề mặt public exposure** từ website, API, object storage, CDN, bucket, repo, dashboard, file export, tìm kiếm và các bản sao.
-3. Thiết kế quy trình review dựa trên **purpose, owner, classification label, category, phiên bản, người nhận, thời hạn và mức tối thiểu dữ liệu**.
-4. Tạo **public derivative** đã projection, aggregate/redact và kiểm chứng metadata, không cần mở quyền cho dữ liệu nguồn.
-5. Kiểm tra cách hoạt động thực tế của link chia sẻ, signed URL, API, search index, preview, cache và quyền ẩn danh.
-6. Lập bằng chứng review, cơ chế owner approval, kiểm tra sau triển khai, theo dõi drift và xử lý thu hồi.
-7. Ứng phó sự cố dữ liệu bị public nhầm mà không đánh đồng “có thể truy cập” với “đã bị tải”.
-8. Xây bộ test và checklist bảo đảm quy trình chia sẻ phục vụ công việc nhưng giới hạn tối đa phạm vi công khai.
+1. Distinguish **publicly accessible**, **publicly intended**, **anonymous access**, **link-based access**, **authenticated internet access**, **indexed/discoverable**, and **approved public data**.
+2. Inventory **public exposure surfaces** across websites, APIs, object storage, CDNs, buckets, repos, dashboards, file exports, search, and copies.
+3. Design a review workflow driven by **purpose, owner, classification labels, categories, versions, recipients, duration, and data minimization**.
+4. Build **public derivatives** with projections, aggregation/redaction, and verified metadata without exposing source data.
+5. Verify actual behavior of share links, signed URLs, APIs, search indexes, previews, caches, and anonymous permissions.
+6. Establish review evidence, owner approvals, post-release verification, drift monitoring, and revocation handling.
+7. Respond to accidental public exposure without equating "reachable" with "confirmed downloaded."
+8. Build test suites and checklists ensuring sharing serves business needs while strictly bounding public exposure.
 
-## 2. Public exposure và public sharing: cần định nghĩa đúng
+## 2. Public exposure and public sharing: defining terms accurately
 
-### 2.1. “Public” gồm nhiều trạng thái khác nhau
+### 2.1. "Public" encompasses distinct states
 
-| Trạng thái | Diễn giải | Có thể xem là dữ liệu được phê duyệt công khai? |
-| --- | --- | --- |
-| **Publicly intended** | Tổ chức có chủ đích, chủ sở hữu và điều kiện phát hành đã được phê duyệt | Chỉ với nội dung, phiên bản và phạm vi cụ thể được duyệt |
-| **Anonymous access** | Không cần danh tính/đăng nhập vẫn truy cập được | Không; đây chỉ là trạng thái kỹ thuật |
-| **Anyone with link** | Ai có URL/token chia sẻ có thể dùng theo điều kiện link | Không tự động; URL có thể bị chuyển tiếp |
-| **Authenticated over internet** | Endpoint có thể truy cập từ internet nhưng yêu cầu tài khoản | Không đồng nghĩa công khai dữ liệu |
-| **Internet reachable, access denied** | Địa chỉ/port nhìn thấy được nhưng quyền từ chối | Có bề mặt tiếp xúc mạng, chưa chứng minh nội dung public |
-| **Indexed/discoverable** | Công cụ tìm kiếm hoặc hệ thống danh mục tìm thấy trang/tệp | Không chứng minh nội dung đã được cho phép công bố |
-| **Accidentally exposed** | Quyền hoặc cấu hình khiến dữ liệu lộ ngoài audience dự kiến | Phải đánh giá và xử lý như tình huống có nguy cơ |
-| **Approved public artifact** | Bản xuất đã được kiểm tra, xác minh và phát hành qua kênh được duyệt | Có thể công khai theo phạm vi/phiên bản/hạn áp dụng |
+| State | Meaning | Considered approved public data? |
+|---|---|---|
+| **Publicly intended** | Organization intentionally releases with owner and approved terms | Only for exact approved content, version, and scope |
+| **Anonymous access** | Accessible without identity/login | No; merely a technical access state |
+| **Anyone with link** | Anyone holding the URL/token can access per link rules | Not automatically; URLs can be forwarded |
+| **Authenticated over internet** | Internet-reachable endpoint requiring an account | Does not mean data is public |
+| **Internet reachable, access denied** | Address/port reachable yet permissions deny | Network exposure surface exists; does not prove content is public |
+| **Indexed/discoverable** | Search engines or directories discovered page/file | Does not prove publication was authorized |
+| **Accidentally exposed** | Permissions or config leak data beyond intended audience | Must be assessed and handled as a risk event |
+| **Approved public artifact** | Output checked, verified, and released via approved channel | Publicly releasable within approved scope/version/duration |
 
-Không suy luận “tệp có trong Google/Bing” nghĩa là được phê duyệt. Cũng không suy luận “API yêu cầu login” nghĩa là mọi user đã đăng nhập đều được xem mọi hồ sơ.
+Do not infer "it appears in Google/Bing" means it was approved. Nor infer "the API requires login" means every logged-in user may view every record.
 
-### 2.2. Công khai, chia sẻ cho đối tác và quyền xem trong ứng dụng khác nhau
+### 2.2. Public release, partner sharing, and in-app viewing differ
 
-Một nhà kiểm định có thể cần xem bằng chứng học tập nhưng không cần đường truy cập công khai. Có thể cấp quyền riêng theo người nhận, mục đích, hạn và điều kiện xử lý. **Chia sẻ hạn chế không nên bị thay bằng public link chỉ để tiện thao tác.**
+An external auditor may need learning evidence without needing public access. Dedicated access can be granted by recipient, purpose, timeframe, and processing terms. **Restricted sharing must never be replaced by public links merely for convenience.**
 
-Ngược lại, một giáo trình đã được cho phép phát hành cho mọi người có thể là nội dung nên công khai. Review không phải cơ chế “cấm chia sẻ tất cả”, mà bảo đảm **đúng nội dung được phát hành, không kéo theo nội dung dư hoặc bản sao nhạy cảm**.
+Conversely, a textbook approved for public release should be published cleanly. Reviews do not "ban all sharing"; they ensure **exact approved content goes out without carrying excess data or sensitive copies**.
 
-### 2.3. Bốn chiều của exposure
+### 2.3. Four dimensions of exposure
 
-Một review nên đánh giá ít nhất:
+A review should evaluate at least:
 
-- **Audience:** ai thực tế có thể xem/tải, có ràng buộc danh tính không?
-- **Content:** những trường, hàng, tài liệu, metadata, dữ liệu dẫn xuất nào được tiếp cận?
-- **Action:** người nhận chỉ đọc, tải, tìm kiếm, chia sẻ lại, sửa hay gọi API hàng loạt?
-- **Time and persistence:** quyền/URL còn hiệu lực bao lâu, bản sao/cache/index tồn tại thế nào?
+- **Audience:** who can actually view/download, and are identities enforced?
+- **Content:** which fields, rows, documents, metadata, and derivatives are accessible?
+- **Action:** read-only, download, search, reshare, edit, or bulk API calls?
+- **Time and persistence:** how long do permissions/URLs remain valid, and how do copies/caches/indexes persist?
 
-Thêm **scale** (số bản ghi, tốc độ gọi), **discoverability** (có bị index/tìm kiếm không) và **context** (mục đích, hợp đồng, khu vực, version) nếu có tác động.
+Also assess **scale** (record counts, call rates), **discoverability** (indexing/search), and **context** (purpose, contracts, regions, versions) when relevant.
 
-### 2.4. “Khó đoán URL” không phải authorization
+### 2.4. "Hard-to-guess URL" is not authorization
 
-Một URL dài không đoán được có thể hoạt động như một **bearer capability**: ai sở hữu nó có thể truy cập trong thời hạn. Nó vẫn có thể bị chuyển tiếp, lưu vào log, lịch sử trình duyệt, hệ thống chat hoặc công cụ quan sát. Không coi URL không xuất hiện trong menu là bằng chứng tài sản được bảo vệ theo danh tính.
+A long unguessable URL acts as a **bearer capability**: anyone holding it can access it while valid. It can still be forwarded or saved in logs, browser history, chat, or observability tools. Never treat a URL omitted from navigation menus as proof of identity-based protection.
 
-Tương tự, `robots.txt` hoặc `noindex` có thể ảnh hưởng tới hành vi của một số crawler, nhưng **không phải biện pháp kiểm soát quyền truy cập**, không thay authentication, authorization hoặc cấu hình storage.
+Similarly, `robots.txt` or `noindex` may influence certain crawlers, yet **are not access controls** and do not replace authentication, authorization, or storage configuration.
 
-## 3. Công khai càng ít càng tốt nhưng vẫn đạt mục đích
+## 3. Publish as little as possible while achieving the goal
 
-### 3.1. Từ câu hỏi nghiệp vụ tới data contract
+### 3.1. From business need to data contract
 
-Một đề nghị “Cho public dữ liệu khóa học” quá rộng. Hãy viết:
+A request to "Make course data public" is too broad. Write instead:
 
-> “Đưa lên trang tuyển sinh tên khóa, mô tả đã duyệt, lịch khai giảng, học phí niêm yết và liên kết đăng ký của các khóa đang mở; không xuất dữ liệu người học, giá riêng từng đối tác, ghi chú nội bộ hoặc bản dự thảo.”
+> "Publish on the admissions page the course title, approved description, start schedule, listed fee, and registration link for currently open courses; omit learner data, partner-specific pricing, internal notes, or drafts."
 
-Từ đó suy ra:
+This yields concrete decisions:
 
-| Quyết định | Ví dụ |
-| --- | --- |
-| **Mục đích** | Người học tra cứu và đăng ký khóa |
-| **Public audience** | Người truy cập website, không yêu cầu login |
-| **Đơn vị dữ liệu** | Một khóa học đang mở đăng ký |
-| **Cột cần** | `course_slug`, `public_title`, `public_description`, `schedule`, `listed_fee` |
-| **Không cần** | Email người học, hợp đồng đối tác, ghi chú hỗ trợ, ngân sách nội bộ |
-| **Quyền trên nội dung** | Được xem; chỉ nhóm có thẩm quyền được sửa |
-| **Nguồn phê duyệt** | Bản nội dung đã được owner cho phép công bố |
-| **Điểm kết thúc** | Đóng tuyển sinh hoặc bản mới thay thế |
-| **Kiểm soát sau công bố** | URL, CDN, index, version, monitoring và quy trình cập nhật |
+| Decision | Example |
+|---|---|
+| **Purpose** | Learners browse and register for courses |
+| **Public audience** | Website visitors, no login required |
+| **Data unit** | One open-registration course |
+| **Needed columns** | `course_slug`, `public_title`, `public_description`, `schedule`, `listed_fee` |
+| **Not needed** | Learner emails, partner contracts, support notes, internal budgets |
+| **Content permissions** | Viewable; only authorized team may edit |
+| **Approval source** | Content version approved by owner for publication |
+| **End trigger** | Enrollment closes or newer version supersedes |
+| **Post-release controls** | URLs, CDN, indexing, versioning, monitoring, update workflow |
 
-Khi purpose đã rõ, câu hỏi “có nên cho public bảng gốc không?” thường có thể trả lời bằng phương án **tạo bản public riêng**.
+Once purpose is clear, "should we expose the source table publicly?" can usually be answered by **creating a dedicated public copy**.
 
-### 3.2. Thứ tự lựa chọn mức chia sẻ
+### 3.2. Order of sharing options
 
-Đối với mỗi nhu cầu, xem xét:
+For each need, consider:
 
-1. **Không chia sẻ** nếu không có mục đích được phép.
-2. **Trả kết quả tổng hợp** hoặc trạng thái thay vì hồ sơ cá nhân nếu đủ.
-3. **Tạo bản đã rút gọn** (projection, redaction) nếu chỉ một phần nội dung cần công khai.
-4. **Chia sẻ theo danh tính** cho đối tác/nhân sự cụ thể thay vì public.
-5. **Công bố bản public đã phê duyệt** nếu thật sự cần audience rộng.
+1. **Do not share** if no permitted purpose exists.
+2. **Return aggregated results** or statuses instead of personal records if sufficient.
+3. **Create a reduced copy** (projection, redaction) if only part needs publishing.
+4. **Share by verified identity** with specific partners/staff rather than publicly.
+5. **Publish an approved public copy** when broad audiences are genuinely needed.
 
-Thứ tự này là phương pháp xét phương án ít lộ hơn, **không quy định mọi thông tin phải đi qua bước 1–4**. Tài liệu được thiết kế để phổ biến công khai có thể đi thẳng tới phương án 5 sau khi review đúng quy trình.
+This order structures least-exposure thinking; **it does not force every artifact through steps 1–4**. Materials created specifically for public distribution can go straight to option 5 after proper review.
 
-### 3.3. Public derivative: bản dẫn xuất riêng cho mục đích công bố
+### 3.3. Public derivative: a dedicated copy for publication
 
 ```mermaid
 flowchart LR
-    SOURCE[("Hệ thống nguồn: nội dung nội bộ, hồ sơ và metadata")]
+    SOURCE[("Source system: internal content, records, and metadata")]
     SCOPE["Approved public purpose + row scope"]
     SELECT["Column/document selection"]
     TRANS["Redact / aggregate / sanitize metadata"]
-    VALIDATE["Review nội dung, phiên bản, dữ liệu suy luận"]
+    VALIDATE["Review content, version, inferable data"]
     PUBLIC[("Public artifact / public API")]
-    INTERNAL[("Nguồn vẫn được bảo vệ")]
+    INTERNAL[("Source remains protected")]
     SOURCE --> SCOPE --> SELECT --> TRANS --> VALIDATE --> PUBLIC
     SOURCE --> INTERNAL
 ```
 
-Public derivative là **tài sản mới**: có version, owner, purpose, classification, thời điểm công bố, kênh, retention và lineage. Việc duyệt bản dẫn xuất không làm nhãn nguồn trở thành `PUBLIC`.
+A public derivative is **a new asset**: it has a version, owner, purpose, classification, release timestamp, channel, retention, and lineage. Approving a derivative never turns the source label into `PUBLIC`.
 
-### 3.4. “Đã masking” chưa chắc “có thể public”
+### 3.4. "Masked" does not automatically mean "publishable"
 
-| Thao tác | Có thể giảm rủi ro gì? | Cần xác minh gì? |
-| --- | --- | --- |
-| Bỏ cột email | Không phát email thô | Còn ID hoặc cột nào có thể liên kết cá nhân không? |
-| Thay mã học viên bằng chuỗi hash | Che định danh trực tiếp | Hash có thể bị dò/ghép, vẫn có thể là pseudonymous |
-| Làm tròn điểm trung bình | Giảm độ chính xác xuất bản | Nhóm quá nhỏ hoặc query chồng lấp vẫn tiết lộ? |
-| Tổng hợp số hoàn thành theo khóa | Không xuất từng hàng | Khóa có một người, suy luận từ các kỳ khác? |
-| Che số giấy tờ trong PDF | Hạn chế nội dung nhìn thấy | Text layer, attachment, metadata đã bị loại thật chưa? |
-| Xóa sheet riêng tư trước khi đăng XLSX | Giảm nội dung file | Hidden names, comments, formulas, pivot cache, external links? |
-| Chuyển ảnh sang bản không có EXIF | Giảm metadata | Nội dung ảnh/ảnh nền có thông tin nhạy cảm không? |
+| Action | Risk potentially reduced | What must still be verified? |
+|---|---|---|
+| Drop email column | Stops raw email release | Do remaining IDs or columns still link individuals? |
+| Replace learner ID with hash | Hides direct identifier | Can hashes be brute-forced/joined; still pseudonymous? |
+| Round average scores | Reduces published precision | Do tiny groups or overlapping queries still disclose? |
+| Aggregate completions per course | Avoids row-level export | Single-student course; cross-period differencing? |
+| Redact ID numbers in PDFs | Limits visible content | Are text layers, attachments, metadata truly removed? |
+| Delete private XLSX sheets pre-post | Shrinks file contents | Hidden names, comments, formulas, pivot caches, external links? |
+| Strip EXIF from images | Removes metadata | Does image foreground/background show sensitive info? |
 
-**Không có biện pháp duy nhất biến mọi dữ liệu thành công khai.** Cần kiểm tra file cuối và nguy cơ kết hợp với thông tin bên ngoài.
+**No single technique turns any data into public data.** Inspect final files and linkage risk against external information.
 
-## 4. Public exposure surface inventory: dữ liệu có thể lộ ở đâu?
+## 4. Public exposure surface inventory: where can data leak?
 
-### 4.1. Những đường lộ thường gặp
+### 4.1. Common exposure paths
 
-| Bề mặt | Ví dụ | Review cần kiểm tra |
-| --- | --- | --- |
-| **Website/CMS** | Trang khóa học, file đính kèm, draft preview | Phiên bản, widget, metadata, quyền preview, publish state |
-| **REST/GraphQL API** | Endpoint công khai, GraphQL resolver | Record/field authorization, rate/volume, nested fields, enumeration |
-| **Object storage** | Bucket/container, object URL, ACL | Public read, bucket/object policy, inherited permissions, versions |
-| **CDN/edge cache** | Cache tệp hoặc API response | Cache key, TTL, invalidation, route origin, private content caching |
-| **Share links/signed URLs** | Link tải bài giảng hoặc báo cáo | Ai giữ link, expiry, hành động, revocation và lịch sử phát link |
-| **BI/dashboard** | Báo cáo chia sẻ qua URL hoặc iframe | Underlying data export, drill-down, filter/facet, nhóm nhỏ |
-| **Search index** | Trang/tệp bị index, snippet, autocomplete | Có lập chỉ mục nhầm private content, noindex và quyền search không? |
-| **Public repository** | Tài liệu, ví dụ, CI artifacts, source map | PII/secret trong file, commit history, issue, release artifacts |
-| **Static file hosting** | Thư mục `/uploads`, `/exports`, backup archive | Directory listing, file cũ, file tạm, route bypass |
-| **Preview/thumbnail** | PDF thumbnail, video transcript, ảnh thu nhỏ | Nội dung bị trích ra không cùng quyền nguồn |
-| **Documentation/wiki** | Hướng dẫn công khai, mẫu API, ảnh chụp | Dữ liệu thật trong screenshot, endpoint, sample payload |
-| **Logs/observability** | Log hoặc dashboard public nhầm | Token, URL ký, truy vấn chứa PII, quyền export |
-| **Development/test** | Website staging, demo data, test bucket | Có copy production? Auth bị tắt? Cấu hình drift? |
-| **Third-party distribution** | Embed, đối tác, mạng xã hội, hệ thống lưu trữ | Bản sao, cache, quyền tiếp tục dùng và khả năng takedown |
+| Surface | Examples | What reviews must inspect |
+|---|---|---|
+| **Website/CMS** | Course pages, attachments, draft previews | Versions, widgets, metadata, preview rights, publish state |
+| **REST/GraphQL APIs** | Public endpoints, GraphQL resolvers | Record/field authz, rate/volume, nested fields, enumeration |
+| **Object storage** | Buckets/containers, object URLs, ACLs | Public reads, bucket/object policies, inherited rights, versions |
+| **CDN/edge cache** | Cached files or API responses | Cache keys, TTL, invalidation, origin routing, private caching |
+| **Share links/signed URLs** | Download links for lectures or reports | Who holds links, expiry, actions, revocation, issuance history |
+| **BI/dashboards** | Reports shared via URL or iframe | Underlying data exports, drill-downs, filters/facets, small groups |
+| **Search indexes** | Indexed pages/files, snippets, autocomplete | Accidental private indexing, `noindex`, search permissions |
+| **Public repositories** | Docs, examples, CI artifacts, source maps | PII/secrets in files, commit history, issues, release artifacts |
+| **Static file hosting** | `/uploads`, `/exports`, backup archives | Directory listings, stale/temp files, route bypasses |
+| **Previews/thumbnails** | PDF thumbnails, transcripts, thumbnails | Extracted content lacking source permissions |
+| **Documentation/wikis** | Public guides, API samples, screenshots | Real data in screenshots, endpoints, sample payloads |
+| **Logs/observability** | Accidentally public logs or dashboards | Tokens, signed URLs, PII-bearing queries, export rights |
+| **Development/test** | Staging sites, demo data, test buckets | Production copies? Auth disabled? Config drift? |
+| **Third-party distribution** | Embeds, partners, social media, archives | Copies, caches, ongoing usage rights, takedown capability |
 
-Một số đường là public **ở lớp network** nhưng không public **ở lớp dữ liệu**; một số khác là internal URL nhưng dễ bị phát link qua công cụ làm việc. Inventory cần mô tả cả **quyền thực tế** và **đường dữ liệu**, không chỉ nhãn “external/internal”.
+Some paths are public **at the network layer** yet non-public **at the data layer**; others are internal URLs easily leaked via collaboration tools. Inventories must capture both **effective permissions** and **data paths**, not simply "external/internal" labels.
 
-### 4.2. Data flow đa bản sao
+### 4.2. Multi-copy data flows
 
 ```mermaid
 flowchart TD
-    SRC[("Database / file gốc: nhiều dữ liệu")]
+    SRC[("Source DB / files: rich data")]
     JOB["Public derivative job"]
-    ART[("File/JSON output đã review")]
+    ART[("Reviewed file/JSON output")]
     WEB["Website / API"]
     OBJ[("Object storage")]
     CDN["CDN / edge"]
     SEARCH["Search engine / snippets"]
-    THIRD["Bên thứ ba / người tải"]
-    BACK[("Backup / version / archive")]
+    THIRD["Third parties / downloaders"]
+    BACK[("Backup / versions / archive")]
     SRC --> JOB --> ART
     ART --> WEB
     ART --> OBJ --> CDN
@@ -185,9 +185,9 @@ flowchart TD
     OBJ --> BACK
 ```
 
-Sau khi phát hành, dữ liệu có thể trở thành nhiều **bản sao không đồng bộ**. Xóa bản gốc trên website **không chứng minh** đã thu hồi cache, kết quả tìm kiếm, archive, bản tải xuống hoặc bản đã chia sẻ lại.
+Once published, data can become multiple **unsynchronized copies**. Deleting the website source **does not prove** caches, search results, archives, downloads, or reshares were removed.
 
-### 4.3. Inventory tối thiểu theo exposure
+### 4.3. Minimal exposure inventory
 
 ```yaml
 public_exposure_inventory:
@@ -221,243 +221,243 @@ public_exposure_inventory:
   next_review_trigger: source_or_permission_change
 ```
 
-Đây là metadata **mang tính minh họa**, không phải file cấu hình IAM hay chính sách hiện hành. Nhãn nguồn không nhất thiết luôn là `CONFIDENTIAL`; ví dụ muốn nhấn mạnh rằng bản công khai được tách khỏi hệ thống nguồn có nhiều trường cần bảo vệ.
+This metadata is **illustrative**, not live IAM config or active policy. Source labels need not always be `CONFIDENTIAL`; the example highlights separating public artifacts from richer source systems needing protection.
 
-## 5. Gắn nhãn: PUBLIC là kết luận được xác minh, không phải giả định
+## 5. Labeling: PUBLIC is a verified conclusion, not an assumption
 
-### 5.1. Taxonomy minh họa
+### 5.1. Illustrative taxonomy
 
-| Mức phân loại | Đặc điểm | Điều kiện cân nhắc public |
-| --- | --- | --- |
-| `PUBLIC` | Nội dung đã được phép phát hành rộng | Chỉ đúng phiên bản và hành động được duyệt |
-| `INTERNAL` | Nội dung cho hoạt động nội bộ | Không public nếu chưa có quy trình thay đổi/phát hành |
-| `CONFIDENTIAL` | Có dữ liệu cá nhân hoặc nghiệp vụ cần hạn chế | Không công bố nguyên trạng; đánh giá public derivative riêng |
-| `RESTRICTED` | Có nội dung rủi ro cao, bí mật hoặc chứng từ nhạy cảm | Không dùng đường public thông thường; dùng quy trình chuyên trách nếu có nghĩa vụ công bố đặc biệt |
-| `UNKNOWN/UNVERIFIED` | Chưa biết đủ nội dung, nguồn hoặc tình trạng scan | Mặc định không tự phát hành đến khi xác minh |
+| Classification tier | Characteristics | Conditions for public consideration |
+|---|---|---|
+| `PUBLIC` | Content approved for broad release | Exact approved version and actions only |
+| `INTERNAL` | Content for internal operations | Do not make public without release/change workflow |
+| `CONFIDENTIAL` | Personal or restricted business data | Never publish as-is; assess separate public derivative |
+| `RESTRICTED` | High-risk content, secrets, sensitive documents | Exclude from standard public paths; specialized workflow if legally mandated |
+| `UNKNOWN/UNVERIFIED` | Insufficiently known content, source, or scan state | Default to no release until verified |
 
-Các nhãn, ví dụ và biện pháp phụ thuộc taxonomy của tổ chức. Có một số thông tin cá nhân được phép công bố theo căn cứ/điều kiện riêng; **không dùng bảng đơn giản này thay kết luận pháp lý hoặc nghiệp vụ**.
+Labels, examples, and measures depend on organizational taxonomy. Certain personal data may be published under specific conditions/bases; **never replace legal or business conclusions with this simple table**.
 
-### 5.2. Phân biệt nhãn cấp nguồn và nhãn bản phát hành
+### 5.2. Distinguish source labels from release-artifact labels
 
-Một giáo trình `INTERNAL/DRAFT` có thể tạo ra bản PDF đã duyệt `PUBLIC`. Một bản `PUBLIC` ở lần xuất bản trước **không làm mọi bản sửa sau đó cũng public**; comment mới, hình ảnh nhúng hoặc metadata có thể làm thay đổi mức rủi ro.
+An `INTERNAL/DRAFT` syllabus can produce an approved `PUBLIC` PDF. A `PUBLIC` label on an earlier release **does not make subsequent edits automatically public**; new comments, embedded images, or metadata can alter risk.
 
-Quy trình đề xuất:
+Recommended process:
 
-1. Đánh dấu version nguồn.
-2. Tạo file dẫn xuất với những phần đã được phép.
-3. Quét và review **file cuối**.
-4. Owner xác nhận purpose, version và kênh.
-5. Gắn nhãn/trạng thái phát hành cho **artifact cụ thể**.
-6. Chặn thay nội dung bên dưới một approval không còn tương ứng.
+1. Tag the source version.
+2. Generate the derived file with permitted portions.
+3. Scan and review **the final file**.
+4. Owner confirms purpose, version, and channel.
+5. Apply release label/state to **that exact artifact**.
+6. Block swapping underlying content under an outdated approval.
 
-### 5.3. “Chưa phát hiện PII” không phải chứng nhận an toàn
+### 5.3. "No PII detected" is not a safety certificate
 
-Tool có thể:
+Tools can:
 
-- Không đọc được tệp nén có mật khẩu.
-- Bỏ sót chữ trong ảnh/OCR.
-- Không xét speaker notes, layer hoặc object nhúng.
-- Không phát hiện nội dung cá nhân trong đoạn văn tự do.
-- Không biết nghĩa vụ hợp đồng hoặc tính bí mật thương mại.
+- Fail to read password-protected archives.
+- Miss text inside images/OCR.
+- Ignore speaker notes, layers, or embedded objects.
+- Miss personal content inside free-form prose.
+- Know nothing of contractual obligations or trade secrets.
 
-Khi scan thiếu hoặc mâu thuẫn, đánh dấu `NEEDS_REVIEW`, hạn chế quyền và yêu cầu người có trách nhiệm xác minh. **Không dùng điểm confidence cao của detector để tự mở public access.**
+When scans are incomplete or conflicting, mark `NEEDS_REVIEW`, restrict access, and require accountable verification. **Never rely on high detector confidence scores to open public access automatically.**
 
-### 5.4. Quyền phát hành tách khỏi quyền xem
+### 5.4. Separate publishing rights from viewing rights
 
-Người được xem `INTERNAL` hay `CONFIDENTIAL` trong hệ thống **không tự có quyền public**. Cần phân biệt:
+Staff authorized to view `INTERNAL` or `CONFIDENTIAL` data internally **do not automatically hold public release rights**. Separate:
 
-- `READ`: xem nội dung theo nhiệm vụ.
-- `DOWNLOAD`: tạo bản sao cục bộ.
-- `EXPORT`: trích/xử lý tập dữ liệu.
-- `SHARE_EXTERNAL`: chuyển cho người nhận ngoài vùng tin cậy.
-- `PUBLISH_PUBLIC`: làm nội dung sẵn có cho audience rộng.
-- `EDIT_PUBLIC_ARTIFACT`: thay nội dung công khai.
-- `REVOKE_PUBLICATION`: thu hồi phát hành trong phạm vi kiểm soát.
+- `READ`: view content per duty.
+- `DOWNLOAD`: create local copies.
+- `EXPORT`: extract/process datasets.
+- `SHARE_EXTERNAL`: send to recipients outside trust boundaries.
+- `PUBLISH_PUBLIC`: make content broadly available.
+- `EDIT_PUBLIC_ARTIFACT`: modify public content.
+- `REVOKE_PUBLICATION`: withdraw publication within control scope.
 
-Người có quyền `PUBLISH_PUBLIC` không nhất thiết được phép xuất toàn bộ database nguồn. Mô hình hành động có thể phân quyền riêng cho tạo bản dẫn xuất và phê duyệt bản đó.
+Users holding `PUBLISH_PUBLIC` need not be allowed to export the entire source database. Permission models can separate creating derivatives from approving them.
 
-## 6. Ma trận quyết định exposure review
+## 6. Exposure review decision matrix
 
-### 6.1. Các chiều của một quyết định
+### 6.1. Decision dimensions
 
-| Chiều | Ví dụ câu hỏi review |
-| --- | --- |
-| **Purpose** | Người xem công khai cần nhận thông tin này để làm gì? |
-| **Source/content** | File/bảng/document nào và những trường nào được xuất? |
-| **Data category** | PII, kết quả học tập, secret, hợp đồng, giấy tờ, dữ liệu bên thứ ba? |
-| **Actual audience** | Không đăng nhập, anyone-with-link, nhân sự nội bộ, đối tác cụ thể? |
-| **Action** | Xem, tải, tìm kiếm, sửa, in, API bulk? |
-| **Version** | Đã duyệt đúng object/file/commit/version/hash chưa? |
-| **Discovery** | Có thể bị index, preview, trích đoạn hoặc share lại không? |
-| **Volume** | Bao nhiêu hàng, field, đối tượng; có enumeration/bulk download không? |
-| **Time** | Mở bao lâu, có thời điểm chốt quyền, chu kỳ review? |
-| **Destination** | Website, CDN, public bucket, đối tác, repo, nền tảng khác? |
-| **Obligations** | Nghĩa vụ hợp đồng, dữ liệu của trẻ em, retention, yêu cầu chia sẻ? |
-| **Evidence** | Có kết quả kiểm thử truy cập ẩn danh, scanner, review của owner không? |
+| Dimension | Sample review questions |
+|---|---|
+| **Purpose** | Why does the public audience need this information? |
+| **Source/content** | Which file/table/document, and which exact fields are emitted? |
+| **Data category** | PII, academic records, secrets, contracts, IDs, third-party data? |
+| **Actual audience** | Unauthenticated, anyone-with-link, internal staff, specific partner? |
+| **Action** | View, download, search, edit, print, bulk API? |
+| **Version** | Was this exact object/file/commit/version/hash approved? |
+| **Discovery** | Can it be indexed, previewed, excerpted, or reshared? |
+| **Volume** | How many rows, fields, objects; risk of enumeration/bulk download? |
+| **Time** | Open how long, expiration trigger, review cadence? |
+| **Destination** | Website, CDN, public bucket, partner, repo, other platform? |
+| **Obligations** | Contractual duties, children's data, retention, sharing terms? |
+| **Evidence** | Anonymous access test results, scans, owner sign-off present? |
 
-### 6.2. Ma trận hành động minh họa
+### 6.2. Illustrative action matrix
 
-| Tình huống | Quyết định khởi đầu | Điều kiện xử lý |
-| --- | --- | --- |
-| Giáo trình đã duyệt đúng version, chỉ có nội dung công khai | `ALLOW_PUBLIC_AFTER_VERIFY` | Kiểm tra metadata, quyền origin/CDN, link |
-| Bảng điểm cá nhân có tên/email | `DENY_PUBLIC_RAW` | Chia sẻ riêng theo người nhận, hoặc dùng số liệu tổng hợp |
-| Trang lịch khóa có thêm field nội bộ | `TRANSFORM_AND_REVIEW` | Tạo DTO/schema công khai riêng |
-| ZIP/PDF không thể quét hết | `NEEDS_REVIEW` | Không tự công bố khi thiếu bằng chứng |
-| Trang báo cáo có lớp chỉ một học viên | `DISCLOSURE_REVIEW` | Đánh giá suy luận, độ hạt và ngưỡng công bố |
-| Signed link tới file mật được gửi cho đối tác cụ thể | `RESTRICTED_SHARE_REVIEW` | Không đánh đồng với anonymous public; kiểm tra hạn, kênh, recipient |
-| Thư mục staging chứa dữ liệu production | `DENY_OR_CONTAIN` | Hạn quyền, xử lý bản sao và môi trường |
-| Backup hoặc token nằm trong public repository | `INCIDENT_CONTAINMENT` | Không chỉ đổi nhãn; điều tra/cắt đường truy cập |
-| Kênh báo giá công khai nhưng chứa điều khoản riêng từng khách | `TRANSFORM_AND_REVIEW` | Chỉ công bố giá/điều khoản được phép |
+| Scenario | Initial decision | Handling conditions |
+|---|---|---|
+| Approved syllabus version, public content only | `ALLOW_PUBLIC_AFTER_VERIFY` | Check metadata, origin/CDN permissions, links |
+| Individual grade sheet with names/emails | `DENY_PUBLIC_RAW` | Share individually per recipient, or use aggregates |
+| Course schedule page carrying internal fields | `TRANSFORM_AND_REVIEW` | Build dedicated public DTO/schema |
+| Partially unscannable ZIP/PDF | `NEEDS_REVIEW` | Never publish automatically without evidence |
+| Report page showing single-learner class | `DISCLOSURE_REVIEW` | Assess inference, granularity, and release thresholds |
+| Signed link to confidential file for a specific partner | `RESTRICTED_SHARE_REVIEW` | Do not equate with anonymous public; check expiry, channel, recipient |
+| Staging folder containing production data | `DENY_OR_CONTAIN` | Restrict permissions, handle copies and environment |
+| Backups or tokens in a public repository | `INCIDENT_CONTAINMENT` | Do not merely relabel; investigate/cut access paths |
+| Public pricing page containing client-specific terms | `TRANSFORM_AND_REVIEW` | Publish only permitted prices/terms |
 
-Đây là **định hướng ra quyết định**, không phải phân loại tự động tất cả trường hợp. Khi nghĩa vụ bắt buộc và chính sách kỹ thuật mâu thuẫn, phải có người có thẩm quyền giải quyết; không để người tạo file tự vượt qua quy định.
+This provides **decision guidance**, not automatic classification of all cases. When mandatory obligations conflict with technical policies, authorized roles must resolve them; never let file creators bypass rules.
 
-### 6.3. Không dùng “đã có phê duyệt” làm điều kiện toàn năng
+### 6.3. Do not treat "approved" as a universal wildcard
 
-Một approval phải gắn với **nội dung, phiên bản, mục đích, audience, action và thời hạn**. Ví dụ phê duyệt gửi báo cáo cho một nhà kiểm định trong 7 ngày không hợp thức hóa việc public cả folder đó. Một người có thể phê duyệt nội dung về mặt biên tập nhưng không có thẩm quyền quyết định công bố hồ sơ cá nhân.
+An approval must bind to **content, version, purpose, audience, action, and duration**. Approving a report for an auditor for 7 days does not legitimize making the entire folder public. Someone authorized for editorial approval may lack authority to approve publishing personal records.
 
-### 6.4. Xem xét hậu quả confidentiality và integrity
+### 6.4. Evaluate confidentiality and integrity consequences
 
-Review không chỉ xét “có bí mật gì bị lộ?”. Nếu một người ngoài có thể **sửa giáo trình, bảng giá hay hướng dẫn an toàn** trên kênh chính thức, dù nội dung vốn công khai, vấn đề integrity nghiêm trọng có thể xảy ra. Quyền **public read** và **public write** phải phân biệt rõ; hiếm có lý do trao quyền sửa không kiểm soát trên kênh công bố.
+Reviews ask more than "is any secret exposed?" If outsiders can **alter syllabi, price tables, or safety instructions** on official channels, even for public content, severe integrity harm can occur. Distinguish **public read** from **public write**; uncontrolled public write rights are rarely justified on publishing channels.
 
-## 7. Quy trình review trước khi công khai
+## 7. Pre-publication review workflow
 
-### 7.1. Quy trình theo vòng đời
+### 7.1. Lifecycle workflow
 
 ```mermaid
 flowchart TD
-    A["Đề nghị xuất bản hoặc phát hiện đường public mới"]
-    B["Xác định owner, purpose, audience, hành động"]
-    C{"Nguồn, nội dung, label và version đã biết đủ?"}
-    D["Giữ hạn chế / thu thập bằng chứng / owner review"]
-    E["Thiết kế bản public tối thiểu"]
-    F["Kiểm tra field, file ẩn, metadata, suy luận"]
-    G{"Đạt policy và nghĩa vụ áp dụng?"}
-    H["DENY hoặc yêu cầu sửa"]
-    I["Owner/approver xác nhận artifact/version"]
-    J["Publish qua đường được kiểm soát"]
-    K["Kiểm thử truy cập thực tế, scope, cache"]
-    L["Theo dõi thay đổi/TTL/điểm kết thúc"]
-    M["Thu hồi/cập nhật/review lại khi cần"]
+    A["Publication proposal or new public path discovered"]
+    B["Identify owner, purpose, audience, actions"]
+    C{"Source, content, label, and version sufficiently known?"}
+    D["Keep restricted / gather evidence / owner review"]
+    E["Design minimal public artifact"]
+    F["Check fields, hidden content, metadata, inference"]
+    G{"Meets policy and applicable obligations?"}
+    H["DENY or require revisions"]
+    I["Owner/approver confirms exact artifact/version"]
+    J["Publish via controlled channel"]
+    K["Test actual access, scope, cache"]
+    L["Monitor changes/TTL/end-of-life"]
+    M["Revoke/update/re-review as needed"]
     A --> B --> C
-    C -->|"Không"| D --> C
-    C -->|"Có"| E --> F --> G
-    G -->|"Không"| H --> E
-    G -->|"Có"| I --> J --> K --> L --> M
+    C -->|"No"| D --> C
+    C -->|"Yes"| E --> F --> G
+    G -->|"No"| H --> E
+    G -->|"Yes"| I --> J --> K --> L --> M
 ```
 
-Quy trình này hỗ trợ cả **phát hành có chủ đích** và **kiểm tra một tài sản vốn đã đang lộ**. Nếu phát hiện đang public nhầm dữ liệu nhạy cảm, không cần chờ đủ thủ tục xuất bản để **thực hiện containment khẩn cấp** theo quy trình sự cố.
+This process supports both **intended releases** and **auditing already-exposed assets**. When accidental public exposure of sensitive data is discovered, execute **emergency containment** per incident procedures without waiting for full publishing paperwork.
 
-### 7.2. P0 — Xác định tài sản, phiên bản và chủ sở hữu
+### 7.2. P0 — Identify asset, version, and owner
 
-Trước khi xuất bản, xác định:
+Before publishing, confirm:
 
-- `asset_id`, nguồn, phân loại và owner.
-- Nội dung và định dạng thực tế; các file đính kèm/tệp con.
-- `source_version` và `artifact_version` hoặc hash nếu phù hợp.
-- Trạng thái phê duyệt, nhóm người nhận, mục đích.
-- Những đường public/copy đã tồn tại.
+- `asset_id`, source, classification, and owner.
+- Actual content and format; attachments/subfiles.
+- `source_version` and `artifact_version` or hash if suitable.
+- Approval status, target audience, purpose.
+- Existing public paths/copies.
 
-Nếu người dùng chỉ gửi “file trên Drive tên `final-new-2.xlsx`”, không đủ căn cứ để phê duyệt nội dung. Cần object/version có thể kiểm chứng.
+A user sending "the Drive file named `final-new-2.xlsx`" is insufficient basis to approve content. Verifiable objects/versions are required.
 
-### 7.3. P1 — Kiểm tra sự cần thiết và lựa chọn thay thế
+### 7.3. P1 — Necessity check and alternatives
 
-Hỏi:
+Ask:
 
-1. Công khai cho mọi người có thực sự cần không?
-2. Có thể dùng trang/tệp tổng hợp thay raw data không?
-3. Có thể chỉ công bố cột/trang/phần được phép không?
-4. Nếu chỉ một bên nhận cần, vì sao không cấp quyền riêng?
-5. Có thể giới hạn thời điểm công bố hoặc tự hết hạn khi nhiệm vụ kết thúc không?
-6. Kênh có bảo vệ metadata, preview, attachment và bản sao không?
+1. Is public exposure to everyone genuinely necessary?
+2. Can an aggregated page/file replace raw data?
+3. Can only permitted columns/pages/sections be published?
+4. If only one partner needs it, why not grant scoped access?
+5. Can release windows be bounded or auto-expire when tasks end?
+6. Does the channel protect metadata, previews, attachments, and copies?
 
-Không tự công bố hồ sơ cá nhân chỉ vì muốn giảm số lần trả lời yêu cầu từ đối tác.
+Never publish personal records merely to cut down partner support requests.
 
-### 7.4. P2 — Dựng và kiểm tra public artifact
+### 7.4. P2 — Build and inspect the public artifact
 
-Đối với dữ liệu dạng bảng:
+For tabular data:
 
-- Row filtering theo tập được phép công bố.
-- Field allowlist thay `SELECT *`.
-- Tổng hợp hoặc suppress các nhóm có rủi ro suy luận.
-- Chuẩn hóa giá trị công khai, không dùng hidden fields.
-- Schema validation cho output.
+- Row filtering to permitted publishable set.
+- Field allowlist instead of `SELECT *`.
+- Aggregate or suppress groups posing inference risks.
+- Normalize public values; never rely on hidden fields.
+- Output schema validation.
 
-Đối với tài liệu:
+For documents:
 
-- Kiểm tra version, comment/track changes.
-- Kiểm tra speaker notes, hidden sheets, form data, attachment, thumbnail, text layer.
-- Redaction thực sự, không chỉ đặt hình lên nội dung.
-- Xóa metadata không cần, kể cả tên tác giả hoặc vị trí nếu rủi ro.
-- Rà soát bản preview và file tải cuối.
+- Verify version, comments/track changes.
+- Check speaker notes, hidden sheets, form data, attachments, thumbnails, text layers.
+- Real redaction, not visual boxes over text.
+- Strip unnecessary metadata, including author names or locations if risky.
+- Review previews and final downloadable files.
 
-### 7.5. P3 — Phê duyệt và điểm thực thi
+### 7.5. P3 — Approvals and enforcement points
 
-Một review hợp lệ cần có:
+A valid review records:
 
-- Người đề nghị và business owner.
-- Bằng chứng nội dung/version.
-- Danh sách dữ liệu được công khai và phần đã loại.
-- Audience và hành động cho phép.
-- Người phê duyệt có thẩm quyền tương ứng với nhãn/rủi ro.
-- Điều kiện retention, link, owner và mốc review.
-- Kết quả policy kỹ thuật và plan rollback.
+- Requester and business owner.
+- Content/version evidence.
+- List of published data and excluded items.
+- Audience and permitted actions.
+- Authorized approver matching label/risk.
+- Retention, link, owner, and review milestone terms.
+- Technical policy verification and rollback plan.
 
-**Không chỉ ghi “approved=true” trong database rồi tin mọi publisher.** Nếu artifact bị thay thế hoặc route/CDN đổi, approval phải được kiểm tra lại theo điều kiện kích hoạt phù hợp.
+**Do not simply write `approved=true` in a database and trust every publisher.** If an artifact is swapped or a route/CDN changes, re-verify approvals per trigger rules.
 
-### 7.6. P4 — Kiểm thử sau phát hành
+### 7.6. P4 — Post-release testing
 
-Kiểm tra:
+Verify:
 
-1. Chỉ đúng đường public được phép mở trong chế độ không đăng nhập.
-2. Những endpoint/file nguồn không được phép vẫn bị từ chối.
-3. Các query parameters, object IDs, GraphQL/nested fields không mở rộng dữ liệu.
-4. Tệp tải thật không chứa cột/metadata/attachment bị cấm.
-5. CDN/edge có đúng cache behavior và không đưa response cá nhân vào public cache.
-6. Link đã được cấu hình đúng audience, expiry và download action.
-7. Audit và monitoring ghi metadata cần thiết nhưng không ghi secret/public URL có token vào log rộng.
+1. Only exact permitted public paths open unauthenticated.
+2. Unapproved source endpoints/files remain denied.
+3. Query parameters, object IDs, GraphQL/nested fields cannot widen data.
+4. Downloaded files contain no forbidden columns/metadata/attachments.
+5. CDN/edge exhibits correct caching without placing personal responses in public caches.
+6. Links carry exact audience, expiry, and download action config.
+7. Audits/monitoring log needed metadata without logging secrets or tokenized public URLs broadly.
 
-Với hệ thống có quyền thay đổi bất đồng bộ, cần xác minh **trạng thái thực tế**, không chỉ xem màn hình cài đặt ở giao diện quản trị.
+Where permissions propagate asynchronously, verify **effective live state**, not just admin UI settings.
 
-### 7.7. P5 — Review theo sự kiện và kết thúc phát hành
+### 7.7. P5 — Event-driven reviews and end of publication
 
-Cần review lại khi:
+Re-review when:
 
-- Tài sản thay nội dung/version.
-- Nhãn/category/purpose hoặc nghĩa vụ thay đổi.
-- Quyền origin, bucket, CDN, reverse proxy hay gateway thay đổi.
-- Có endpoint mới, bản export mới, vendor mới.
-- File cần hết hiệu lực, link bị chuyển tiếp, owner rời nhiệm vụ.
-- Scanner phát hiện PII/secret hoặc có nghi vấn exposure.
+- Asset content/version changes.
+- Labels/categories/purposes or obligations change.
+- Origin, bucket, CDN, reverse proxy, or gateway permissions change.
+- New endpoints, exports, or vendors appear.
+- Files expire, links are forwarded, or owners leave roles.
+- Scanners detect PII/secrets or suspected exposure occurs.
 
-Không giữ một approval `PUBLIC` vĩnh viễn cho “mọi file tương lai trong folder” nếu folder có thể nhận dữ liệu loại khác.
+Never keep a permanent `PUBLIC` approval for "all future files in a folder" if the folder can receive different data types.
 
-## 8. Trách nhiệm và phê duyệt theo vai trò
+## 8. Role-based responsibilities and approvals
 
-### 8.1. Ma trận vai trò
+### 8.1. Role matrix
 
-| Vai trò | Trách nhiệm chính | Không được mặc định làm |
-| --- | --- | --- |
-| Content/business owner | Xác định mục đích và nội dung được phép công bố | Bỏ qua điều kiện bảo vệ dữ liệu/nhà cung cấp |
-| Data steward | Kiểm kê, label, category, lineage và minimization | Tự sửa quyền production không qua kiểm soát |
-| Privacy/legal theo phạm vi | Đánh giá nghĩa vụ liên quan khi cần | Phê duyệt thay bản nội dung chưa được owner xem |
-| Security/infra | Xác minh public access, CDN, bucket, API, kiểm soát | Quyết định nội dung nào phục vụ nghiệp vụ mà không có owner |
-| Publisher/developer | Tạo public derivative và cấu hình phát hành đúng version | Tự thay nhãn nguồn cho tiện triển khai |
-| Reviewer/auditor | Kiểm tra bằng chứng, giới hạn, lịch review | Truy cập dữ liệu vượt scope của nhiệm vụ |
-| Incident responder | Containment, evidence, đánh giá phạm vi và điều phối | Hứa thu hồi tuyệt đối các bản đã tải bên ngoài |
+| Role | Primary responsibility | Must NOT do by default |
+|---|---|---|
+| Content/business owner | Defines purpose and publishable content | Bypass data/vendor protection rules |
+| Data steward | Inventory, labels, categories, lineage, minimization | Alter production permissions without controls |
+| Privacy/legal (in scope) | Assesses applicable obligations when needed | Approve content not yet reviewed by owner |
+| Security/infra | Verifies public access, CDN, buckets, APIs, controls | Decide business content without owner |
+| Publisher/developer | Builds public derivatives and deploys exact versions | Relabel source data merely for deployment ease |
+| Reviewer/auditor | Checks evidence, limits, review schedules | Access data beyond task scope |
+| Incident responder | Containment, evidence, scoping, coordination | Promise absolute recall of external downloads |
 
-Một tổ chức nhỏ có thể gộp vai trò nhưng vẫn cần **sự phân tách phê duyệt và thực thi tương xứng với rủi ro**.
+Smaller organizations may combine roles while maintaining **separation between approval and execution commensurate with risk**.
 
-### 8.2. Phê duyệt theo tính chất hành động
+### 8.2. Approval matched to action nature
 
-- Đăng lịch khóa học theo mẫu đã duyệt: có thể có luồng tự động với contract và kiểm soát xác định.
-- Phát hành bản PDF mới: owner xác minh nội dung và metadata của bản cuối.
-- Công bố số liệu thống kê nhạy cảm: có thể cần đánh giá data disclosure, nhóm nhỏ và quyền xuất.
-- Công bố dữ liệu cá nhân/hồ sơ nguyên bản: không đi đường tự phục vụ thông thường; cần đánh giá theo nghĩa vụ áp dụng.
-- Public bucket policy hay origin mới: yêu cầu kỹ thuật và quản trị quyền độc lập với biên tập.
+- Posting course schedules via approved templates: automated flows with fixed contracts and controls may apply.
+- Releasing a new PDF: owner verifies final version content and metadata.
+- Publishing sensitive statistics: may require data disclosure, small-group, and export reviews.
+- Publishing raw personal data/records: never via standard self-service; requires assessment under applicable obligations.
+- Public bucket policies or new origins: requires engineering and permission governance independent of editorial work.
 
-Đừng biến việc phê duyệt một trang vào quy trình cồng kềnh nếu schema public an toàn đã được kiểm soát bằng kỹ thuật; cũng đừng biến “đã có mẫu” thành quyền đẩy mọi trường không kiểm tra ra internet.
+Do not bury safe, technically constrained public schemas under heavy bureaucracy; nor treat "we have a template" as permission to push unverified fields onto the internet.
 
-### 8.3. Mẫu phiếu public review
+### 8.3. Sample public review record
 
 ```yaml
 public_exposure_review:
@@ -490,158 +490,158 @@ public_exposure_review:
   recheck_trigger: version_or_permission_change
 ```
 
-Đây là schema minh họa, không phải cách lưu phê duyệt đủ an toàn nếu mọi trường đều có thể bị sửa bởi client. **Approval, policy và object version phải lấy từ nguồn đáng tin**. Tham chiếu tới bằng chứng nên nằm trong vùng có quyền, không dán token, PII hoặc tài liệu nguồn nhạy cảm vào ticket review.
+This schema is illustrative and unsafe if clients can overwrite any field. **Approvals, policies, and object versions must originate from trusted sources.** Keep evidence references inside authorized stores; never paste tokens, PII, or sensitive source documents into review tickets.
 
-## 9. S3, Blob storage, GCS và các cấu hình public access
+## 9. S3, Blob storage, GCS, and public access configurations
 
-### 9.1. Hai lớp cấu hình
+### 9.1. Two configuration layers
 
-Trong object storage, quyền public có thể phát sinh do kết hợp:
+In object storage, public access can emerge from combinations of:
 
-- Cấu hình bucket/container và object.
-- IAM/resource policies hoặc ACL khi sản phẩm còn dùng cơ chế đó.
-- Nhóm danh tính cho phép anonymous/all users.
-- Endpoint, website hosting hoặc gateway/proxy phía trước.
-- Signed URLs, token chia sẻ và thời hạn.
-- CDN trỏ origin có quyền khác.
-- Cấu hình tài khoản/tổ chức, các biện pháp chặn public hoặc policy guardrail.
+- Bucket/container and object settings.
+- IAM/resource policies or ACLs where products still support them.
+- Identity groups permitting anonymous/all users.
+- Fronting endpoints, website hosting, or gateways/proxies.
+- Signed URLs, share tokens, and lifetimes.
+- CDNs pointing to origins with differing permissions.
+- Account/organization public-access blocks or policy guardrails.
 
-Chi tiết phụ thuộc dịch vụ/phiên bản. **Không dùng một ví dụ cấu hình cloud làm bằng chứng chắc chắn cho cloud khác.**
+Exact details depend on service and version. **Never treat one cloud's configuration example as definitive proof for another.**
 
-### 9.2. Lỗi thường gặp
+### 9.2. Common mistakes
 
-| Lỗi | Tại sao nguy hiểm? | Hướng kiểm tra |
-| --- | --- | --- |
-| Public read cả bucket thay vì một object public | Mọi file mới có thể lộ theo policy | Review phạm vi resource/prefix và account guards |
-| Public quyền listing | Lộ tên object/path và hỗ trợ khám phá dữ liệu | Hạn chế list; không coi “tắt listing” là đủ nếu URL trực tiếp còn public |
-| Dùng chung bucket private và public assets | Dễ nhầm quyền hoặc cấu hình inheritance | Tách vùng public/personal data khi hợp lý |
-| Tên object chứa email/ID cá nhân | Metadata và đường dẫn đã tiết lộ thông tin | Dùng object key không mang PII, đặt tên theo nội dung công khai |
-| File mới ghi đè object đã duyệt | Version đã phê duyệt không còn trùng nội dung | Version/hash pinning và quy trình publish |
-| Signed URL sống lâu hoặc được log | Người giữ URL có thể tải trong thời hạn | Giới hạn hạn, scope, kênh, không log token |
-| CDN cache private API response | Nội dung có thể phục vụ sai audience | Cache key, headers, auth-aware rules và kiểm thử thực tế |
-| Staging bucket chứa bản copy production | Đường public có thể lộ dữ liệu thật | Synthetic test data, ACL và inventory |
+| Mistake | Why dangerous? | What to verify |
+|---|---|---|
+| Public read on whole bucket vs. single object | Any new file can leak under policy | Review resource/prefix scope and account guards |
+| Public listing permission | Leaks object names/paths aiding discovery | Restrict listing; disabling listing alone fails if direct URLs stay public |
+| Mixing private and public assets in one bucket | Easy permission or inheritance mistakes | Separate public and personal-data zones where sensible |
+| Object keys containing email/personal IDs | Metadata and paths already leak info | Use PII-free object keys named after public content |
+| New file overwrites approved object | Approved version no longer matches content | Version/hash pinning and publish workflows |
+| Long-lived or logged signed URLs | Any URL holder can download within expiry | Limit expiry, scope, channels; never log tokens |
+| CDN caches private API responses | Content served to wrong audience | Cache keys, headers, auth-aware rules, live testing |
+| Staging bucket holds production copies | Public path exposes real data | Synthetic test data, ACLs, and inventory |
 
-### 9.3. Nguyên tắc kiến trúc
+### 9.3. Architectural principle
 
-Một lựa chọn thường an toàn hơn là **tạo một vùng phát hành chứa duy nhất các artifact đã được duyệt**, với pipeline kiểm tra schema và quyền, thay vì bật public trên bucket nguồn. Nơi phát hành có thể dùng CDN/object store/gateway tùy kiến trúc; cần bảo đảm không có đường bypass tới file gốc.
+A safer pattern is **creating a dedicated publishing zone containing only approved artifacts**, fed by pipelines validating schemas and permissions, rather than enabling public access on source buckets. Publishing zones can use CDNs/object stores/gateways depending on architecture; ensure no bypass paths reach original files.
 
-### 9.4. Public ACL, CORS, encryption và network restrictions
+### 9.4. Public ACLs, CORS, encryption, and network restrictions
 
-- **CORS** điều tiết việc JavaScript trên trình duyệt đọc response từ origin khác; nó **không thay authentication/authorization** và không bảo vệ file khỏi truy cập trực tiếp bằng client khác.
-- **Encryption at rest** không tự ngăn người có quyền đọc object lấy nội dung.
-- **HTTPS** bảo vệ dữ liệu trên đường truyền, không chứng minh tài sản được phép public.
-- **Ẩn directory listing** không chặn truy cập trực tiếp vào object có URL.
-- **Network firewall** có thể giới hạn một số đường, nhưng phải xem có CDN, gateway, route hoặc link khác còn mở không.
-- **Public access block** hoặc organization guardrail (nếu nền tảng hỗ trợ) có thể giảm lỗi, nhưng cần xác minh hiệu quả với origin và đường phân phối cụ thể.
+- **CORS** governs browser JavaScript reading cross-origin responses; it **does not replace authentication/authorization** and does not block direct fetches from other clients.
+- **Encryption at rest** does not stop principals with read permissions from reading contents.
+- **HTTPS** protects transit, without proving assets may be public.
+- **Hiding directory listings** does not block direct access to known object URLs.
+- **Network firewalls** restrict certain paths, yet check whether CDNs, gateways, routes, or links remain open.
+- **Public access blocks** or org guardrails (where supported) reduce errors, yet verify effectiveness across specific origins and distribution paths.
 
-### 9.5. Kiểm thử an toàn
+### 9.5. Safe testing
 
-Với tài sản đã được tổ chức cho phép kiểm thử, kiểm tra **ẩn danh**, **tài khoản không thuộc scope**, **đúng tài khoản được duyệt** và **đường tải qua CDN/gateway**; dùng tài sản thử không chứa dữ liệu thật khi có thể. Không quét, tải hoặc sao chép dữ liệu từ bucket không thuộc phạm vi được cấp phép.
+For organization-authorized assets, test **anonymous**, **out-of-scope accounts**, **exact approved accounts**, and **CDN/gateway paths** using non-real test assets whenever feasible. Never probe, download, or copy data from buckets outside authorized test scope.
 
-## 10. Signed URLs và sharing links: không đồng nhất với quyền công khai
+## 10. Signed URLs and sharing links: not identical to public permissions
 
-### 10.1. Bearer URL là gì?
+### 10.1. What is a bearer URL?
 
-Một signed URL/presigned URL thường chứa thông tin cấp quyền có thời hạn hoặc token, để **người giữ URL** thực hiện một thao tác theo phạm vi cho phép. Tùy hệ thống, URL có thể bị ràng buộc thêm với danh tính, network hoặc điều kiện khác; không mặc định mọi provider thực thi giống nhau.
+A signed/presigned URL typically embeds a time-bounded grant or token allowing **whoever holds the URL** to perform a scoped action. Depending on the system, URLs may bind to identity, network, or other conditions; never assume all providers enforce identically.
 
-Điểm cần hiểu:
+Key points:
 
-- URL chưa chắc cho phép **anonymous access không điều kiện**, nhưng người nhận có thể **chuyển tiếp URL** cho người khác trong thời hạn nếu không có cơ chế ràng buộc danh tính.
-- Khó đoán URL chỉ giảm khả năng tìm ra ngẫu nhiên, **không phải bảo đảm không thể lộ**.
-- Hạn một giờ giới hạn cửa sổ tải nhưng không thu hồi bản đã được tải về.
-- Log URL có query token vào APM, referrer, ticket hoặc chat có thể tạo đường rò mới.
-- Xóa URL khỏi giao diện không đồng nghĩa token/ký đã bị vô hiệu hóa ở origin.
+- URLs do not automatically mean **unconditional anonymous access**, yet recipients can **forward URLs** to others during validity if identity binding is absent.
+- Unguessable URLs only reduce random discovery; **they are not leak-proof**.
+- A one-hour TTL limits download windows without recalling already-downloaded files.
+- Logging tokenized URLs into APM, referrers, tickets, or chat creates new leak paths.
+- Removing a URL from UI does not necessarily revoke the signed token at the origin.
 
-### 10.2. Ma trận chia sẻ qua link
+### 10.2. Link sharing matrix
 
-| Cơ chế | Ai có thể dùng? | Cần review |
-| --- | --- | --- |
-| Public object URL | Người truy cập nếu origin policy cho phép | Nội dung public đã duyệt, version, expiry nếu áp dụng |
-| Anyone-with-link | Bất kỳ ai giữ link theo điều kiện share | Có cần audience rộng đến vậy không, TTL và khả năng chuyển tiếp |
-| Signed URL không gắn identity | Người sở hữu token có thể sử dụng trong hạn | Thời hạn, object/action, kênh phân phối, khả năng revoke |
-| Portal yêu cầu đăng nhập | Actor được xác minh và policy cho phép | Row/object/recipient scope, auth, download audit |
-| Link nội bộ với ACL theo nhóm | Thành viên nhóm đã cấp quyền | Nhóm có quá rộng, có người ngoài, có link cũ không |
-| Link cho đối tác cụ thể | Người nhận đã được phê duyệt | Purpose, danh tính, hợp đồng/điều kiện, hạn và bản sao |
+| Mechanism | Who can use it? | What requires review |
+|---|---|---|
+| Public object URL | Visitors if origin policy permits | Approved public content, version, expiry if applicable |
+| Anyone-with-link | Anyone holding link per share rules | Is such broad audience needed, TTL, forwarding risk |
+| Identity-unbound signed URL | Token holder within expiry | Expiry, object/action, distribution channel, revocability |
+| Login-required portal | Verified actor permitted by policy | Row/object/recipient scope, auth, download audit |
+| Group-ACL internal link | Group members granted access | Overbroad groups, external members, stale links |
+| Partner-specific link | Approved recipient | Purpose, identity, contract/terms, expiry, copies |
 
-Không có phương án luôn tốt cho mọi use case. Một tài liệu công khai thực sự có thể dùng public URL. Tài liệu chứa điểm cá nhân cho đối tác chỉ nên đi qua **đường nhận có kiểm soát phù hợp mục đích**, không chuyển sang public link vì thuận tiện.
+No single option fits every use case. Truly public documents can use public URLs. Documents with personal scores for partners must traverse **purpose-appropriate controlled delivery paths**, not public links for convenience.
 
-### 10.3. Rủi ro URL chứa thông tin nhạy cảm
+### 10.3. Risk of URLs embedding sensitive information
 
-Không nên tạo đường dẫn như:
+Never construct paths like:
 
 ```text
 /public/reports/learner-a@example.test/score-86.csv
 ```
 
-Ngay cả khi server sau đó từ chối nội dung, tên file và path có thể xuất hiện ở log, trình duyệt, proxy hoặc công cụ theo dõi. Dùng định danh opaque phù hợp và bảo vệ metadata. **Opaque ID không tự là authorization**; server vẫn phải xác minh quyền.
+Even if the server later denies content, filenames and paths appear in logs, browsers, proxies, or trackers. Use appropriate opaque identifiers and protect metadata. **Opaque IDs are not authorization**; servers must still verify permissions.
 
-### 10.4. Quy trình phát link hợp lệ
+### 10.4. Valid link issuance workflow
 
-1. Kiểm tra quyền hành động `SHARE/EXPORT/DOWNLOAD`.
-2. Xác minh đúng artifact/version và người nhận/purpose.
-3. Chọn loại link tối thiểu đáp ứng tác vụ.
-4. Áp thời hạn và action scope tương xứng.
-5. Không ghi/hiển thị token ngoài kênh cần thiết.
-6. Ghi audit metadata (không token thô) về người cấp, đối tượng, thời điểm và kết quả.
-7. Xác minh link hết hạn/thu hồi theo semantics provider.
-8. Quản lý bản đã tải hoặc được bên nhận lưu theo điều kiện áp dụng.
+1. Check `SHARE/EXPORT/DOWNLOAD` action permission.
+2. Verify exact artifact/version and recipient/purpose.
+3. Choose the minimal link type fulfilling the task.
+4. Apply proportionate expiration and action scope.
+5. Keep tokens out of unnecessary channels/displays.
+6. Write metadata audits (no raw tokens) for issuer, asset, timestamp, and outcome.
+7. Verify link expiry/revocation against provider semantics.
+8. Manage downloaded or recipient-retained copies under applicable conditions.
 
-## 11. CDN, cache, preview và search engine
+## 11. CDNs, caches, previews, and search engines
 
-### 11.1. CDN có thể tiếp tục trả nội dung sau khi origin đã đổi
+### 11.1. CDNs can keep serving content after origin changes
 
-Khi file công khai đã được cache, việc hạ nhãn tại cơ sở dữ liệu hoặc khóa object nguồn **không đảm bảo ngay lập tức nội dung biến mất khỏi mọi edge**. Cần:
+Once a public file is cached, changing a database label or locking a source object **does not instantly purge content from every edge**. Ensure:
 
-- Xác định cache key và TTL.
-- Kiểm tra response có thể bị cache bởi shared cache hay không.
-- Cấu hình invalidation/purge theo sản phẩm.
-- Xác minh nội dung sau thay đổi từ các đường được phép.
-- Xử lý trình duyệt, proxy và bản tải ngoài phạm vi kiểm soát ở mức thực tế.
+- Define cache keys and TTLs.
+- Check whether shared caches can store responses.
+- Configure product-specific invalidation/purging.
+- Verify content post-change from authorized test paths.
+- Account practically for browser, proxy, and downloaded copies outside direct control.
 
-Với private API, cache không được khiến response của user A trả cho user B. Đặc biệt kiểm tra query parameters, cookies, Authorization và thay đổi tenant trong cache key/behavior.
+For private APIs, caches must never serve User A's response to User B. Check query params, cookies, `Authorization`, and tenant variation in cache keys/behavior.
 
-### 11.2. Preview cũng là một bản sao
+### 11.2. Previews are copies too
 
-Nhiều dịch vụ tạo preview từ PDF/video/ảnh hoặc file Office, gồm thumbnail, text index, OCR, transcript và ảnh từng trang. Nếu file gốc chỉ chứa phần công khai sau khi redaction, preview của **bản cũ** có thể vẫn lộ nội dung trước redaction.
+Many services generate previews from PDFs/videos/images or Office files, including thumbnails, text indexes, OCR, transcripts, and page renders. If the source only became public after redaction, previews of **earlier versions** might still leak pre-redaction text.
 
-Review cần xem:
+Reviews must check:
 
-1. Preview được tạo từ version nào?
-2. Service nào xử lý nội dung gốc?
-3. Preview/index có nhãn và ACL khớp nội dung không?
-4. Có thể làm mới/xóa cache preview đúng nghĩa không?
-5. Có bị phát tới một vendor hoặc public embed không?
+1. Which version generated the preview?
+2. Which service processed the raw content?
+3. Do preview/index labels and ACLs match content?
+4. Can preview caches genuinely be refreshed/purged?
+5. Was it sent to third-party vendors or public embeds?
 
-### 11.3. Search indexing không phải bằng chứng quyền
+### 11.3. Search indexing is not permission evidence
 
-`robots.txt`, `noindex` hoặc yêu cầu gỡ kết quả tìm kiếm có thể hỗ trợ hạn chế **khám phá hoặc hiển thị**, nhưng không chặn người đang biết URL truy cập origin. Một trang đã được index cũng có thể có snippet hoặc bản lưu bên ngoài mà tổ chức không hoàn toàn kiểm soát.
+`robots.txt`, `noindex`, or search-removal requests help limit **discovery or display**, yet do not block users holding URLs from hitting origins. Indexed pages can also leave external snippets or caches outside full organizational control.
 
-**Biện pháp bảo vệ dữ liệu nhạy cảm là chặn truy cập tại origin/gateway và xử lý bản công khai**, không chỉ chặn crawler hoặc xóa kết quả tìm kiếm.
+**Protecting sensitive data requires blocking access at origins/gateways and fixing public copies**, not merely blocking crawlers or de-indexing results.
 
-### 11.4. Search API, facets và autocomplete
+### 11.4. Search APIs, facets, and autocomplete
 
-Một endpoint tìm kiếm có thể trả ba cột công khai nhưng tiết lộ thêm qua:
+A search endpoint may return three public columns yet leak more via:
 
-- Số lượng kết quả sau filter theo thuộc tính nhạy cảm.
-- Snippet có email hoặc ghi chú cá nhân.
-- Autocomplete tên học viên.
-- Sort order cho phép suy luận điểm của một cá nhân.
-- “Related documents” liên kết tới file private.
+- Result counts after filtering on sensitive attributes.
+- Snippets containing emails or personal notes.
+- Autocomplete suggesting learner names.
+- Sort orders revealing individual scores.
+- "Related documents" linking to private files.
 
-Cần kiểm tra **field-level, record-level và inference exposure**, không chỉ xem một kết quả JSON mẫu.
+Inspect **field-level, record-level, and inference exposure**, not merely a single sample JSON result.
 
-## 12. Public API: kiểm tra row, field, volume và suy luận
+## 12. Public APIs: verifying rows, fields, volume, and inference
 
-### 12.1. Ví dụ API khóa học công khai
+### 12.1. Public course API example
 
-Giả sử có endpoint:
+Suppose endpoints exist:
 
 ```text
 GET /public/api/courses
 GET /public/api/courses/{slug}
 ```
 
-Một API public hợp mục đích có thể trả:
+A purpose-fit public API might return:
 
 ```json
 {
@@ -654,21 +654,21 @@ Một API public hợp mục đích có thể trả:
 }
 ```
 
-Số tiền/ngày là ví dụ giả lập. API không nên trả thêm `instructorPrivateEmail`, `learnerList`, `partnerPricing`, `internalNotes` hoặc `draftContent` chỉ vì chúng có trong `CourseEntity`.
+Amounts/dates are synthetic examples. The API must not emit `instructorPrivateEmail`, `learnerList`, `partnerPricing`, `internalNotes`, or `draftContent` simply because `CourseEntity` contains them.
 
-### 12.2. Projection, không serialize entity
+### 12.2. Projections, not serialized entities
 
-Không làm:
+Do not write:
 
 ```java
-// Anti-pattern: entity có thể chứa dữ liệu nội bộ hoặc field mới.
+// Anti-pattern: entity may hold internal data or newly added fields.
 @GetMapping("/public/api/courses/{slug}")
 public CourseEntity getPublicCourse(@PathVariable String slug) {
     return courseRepository.findBySlug(slug).orElseThrow();
 }
 ```
 
-Ví dụ DTO riêng:
+Dedicated DTO example:
 
 ```java
 package com.example.learning.publication;
@@ -686,9 +686,9 @@ public record PublicCourseView(
 ) {}
 ```
 
-Đây là **mô hình hợp đồng dữ liệu**, không phải toàn bộ API. Repository cần chỉ lấy cột được phép; backend kiểm tra `publicationStatus=APPROVED`, đúng tenant/kênh, đúng version và thời điểm. Không nhận giá trị `isPublic=true` từ client như quyết định đã phê duyệt.
+This is a **data contract model**, not the full API. Repositories must select only permitted columns; backends must verify `publicationStatus=APPROVED`, exact tenant/channel, version, and timing. Never accept `isPublic=true` from clients as an approval decision.
 
-### 12.3. Query SQL theo whitelist
+### 12.3. Allowlisted SQL query
 
 ```sql
 SELECT public_slug,
@@ -704,105 +704,105 @@ WHERE publication_status = 'PUBLISHED'
   AND public_slug = :requested_slug;
 ```
 
-`approved_public_courses` là **view/data product giả lập** chỉ chứa trường public. Truy vấn không tự tạo bảo mật nếu role DB có thể truy vấn bảng nguồn hoặc endpoint khác cho thấy nội dung private. Lưu ý `now_utc` từ server/time source đáng tin, không lấy từ tham số caller để mở bản chưa tới ngày phát hành.
+`approved_public_courses` is a **hypothetical public view/data product** holding only public fields. Queries do not ensure security if DB roles can query raw tables or other endpoints expose private content. Note `now_utc` must come from a trusted server/time source, not caller parameters unlocking unreleased schedules.
 
-### 12.4. Enumeration và bulk extraction
+### 12.4. Enumeration and bulk extraction
 
-Public API cần xem:
+Public APIs must verify:
 
-- Có thể thay object ID để lấy draft hoặc hồ sơ không công khai không?
-- Có endpoint liệt kê “ẩn” nhưng trả metadata private không?
-- Paging/limit có thể bị bỏ qua bằng tham số lớn không?
-- Search/filter và GraphQL nested resolver có thể lấy dữ liệu không thuộc contract không?
-- Có đường `/debug`, `/admin`, `/export` bypass policy không?
-- Với dữ liệu public hợp lệ, rate/volume controls có cần để bảo vệ availability hoặc giới hạn lạm dụng không?
+- Can object IDs be swapped to read drafts or private records?
+- Do "hidden" listing endpoints return private metadata?
+- Can paging/limits be bypassed via large parameters?
+- Can search/filters or GraphQL nested resolvers fetch out-of-contract data?
+- Do `/debug`, `/admin`, or `/export` paths bypass policies?
+- For valid public data, are rate/volume limits needed to protect availability or curb scraping?
 
-Rate limiting không biến dữ liệu nhạy cảm thành dữ liệu được phép public; **kiểm soát quyền và chọn field đúng là điều kiện trước**.
+Rate limiting never turns sensitive data into publishable data; **access controls and exact field selection come first**.
 
-### 12.5. Data output có thể lộ qua status/error
+### 12.5. Data leaks via statuses/errors
 
-Một response 403/404 khác nhau, error message hoặc headers có thể tiết lộ ID người học, tài sản đã tồn tại hay không, owner hoặc tên file private. Không trả raw exception/query và object nội bộ trong public error response. Cần giữ đủ thông tin hỗ trợ vận hành qua request ID hoặc mã lỗi an toàn.
+Differing 403/404 responses, error messages, or headers can expose learner IDs, record existence, owners, or private filenames. Never return raw exceptions/queries or internal objects in public error responses. Keep operational troubleshooting info behind request IDs or safe error codes.
 
-## 13. File và dữ liệu phi cấu trúc: kiểm tra bản phát hành cuối
+## 13. Files and unstructured data: checking final release artifacts
 
-### 13.1. File Office/PDF
+### 13.1. Office/PDF files
 
-| Định dạng | Điểm dễ bỏ sót trước public |
-| --- | --- |
-| Word | Comment, tracked changes, content ẩn, author và object nhúng |
-| Excel | Hidden sheets, named ranges, formulas, pivot cache, external links |
-| PowerPoint | Speaker notes, off-slide content, object nhúng |
-| PDF | Text layer, form fields, attachment, annotation, metadata |
-| ZIP/Archive | File con, file trùng, phiên bản cũ, nội dung không đọc được |
-| Ảnh | EXIF, tọa độ, thumbnail, người/vật thể trong ảnh |
-| Video/Audio | Phụ đề, transcript, metadata, nội dung nền và thông tin cá nhân |
-| Markdown/HTML | Comment, link private, embedded script/config, source map |
+| Format | Commonly missed items pre-publication |
+|---|---|
+| Word | Comments, tracked changes, hidden text, author, embedded objects |
+| Excel | Hidden sheets, named ranges, formulas, pivot caches, external links |
+| PowerPoint | Speaker notes, off-slide content, embedded objects |
+| PDF | Text layers, form fields, attachments, annotations, metadata |
+| ZIP/Archives | Nested files, duplicates, old versions, unreadable content |
+| Images | EXIF, coordinates, thumbnails, people/objects in frame |
+| Video/Audio | Subtitles, transcripts, metadata, background content, personal info |
+| Markdown/HTML | Comments, private links, embedded scripts/configs, source maps |
 
-Với PDF, việc đặt hộp màu đen lên văn bản có thể để lại text layer có thể copy/search. **Redaction phải xóa nội dung khỏi artifact cuối** theo công cụ phù hợp và được kiểm chứng. Với ZIP hoặc nội dung mã hóa không thể kiểm tra, không xác nhận “an toàn để công khai” chỉ vì scanner trả kết quả rỗng.
+In PDFs, drawing black rectangles over text can leave copyable/searchable text layers intact. **Redaction must physically strip content from final artifacts** via verified tools. For unreadable encrypted ZIPs or content, never certify "safe for publication" merely because scanners returned empty results.
 
-### 13.2. Metadata là dữ liệu
+### 13.2. Metadata is data
 
-Ngay cả khi nội dung chính đã được làm sạch, tên file, đường dẫn, tác giả, thời điểm, comment, số lần sửa, EXIF, tên sheet hoặc các URL nhúng có thể tiết lộ thông tin cá nhân hay nội bộ.
+Even after cleaning body text, filenames, paths, authors, timestamps, comments, revision counts, EXIF, sheet names, or embedded URLs can reveal personal or internal info.
 
-Checklist file trước public:
+Pre-publication file checklist:
 
-1. Đúng phiên bản, tên file public và owner.
-2. Nội dung được phép công bố, không có phần ẩn.
-3. Metadata đã được đánh giá.
-4. Attachment/link nhúng không mở sang nguồn private.
-5. Tải thử **file cuối**, không chỉ xem thumbnail.
-6. Đánh giá version cũ, cache, preview và lịch sử công bố.
+1. Exact version, public filename, and owner.
+2. Content authorized for release; no hidden parts.
+3. Metadata assessed.
+4. Embedded attachments/links do not point to private sources.
+5. Test-download **the final file**, not just inspect thumbnails.
+6. Review old versions, caches, previews, and release history.
 
-### 13.3. Public repository, code sample và release artifact
+### 13.3. Public repositories, code samples, and release artifacts
 
-Các rủi ro:
+Risks include:
 
-- Commit chứa token, private key hoặc file cấu hình environment.
-- API example chứa dữ liệu học viên thật.
-- Screenshot debug hiển thị email hoặc dữ liệu nhạy cảm.
-- Source map phát hành cả thông tin về code/đường dẫn ngoài nhu cầu.
-- Build logs, CI artifacts, package metadata hoặc file archive được đăng tải.
-- Git history vẫn chứa nội dung đã xóa ở commit mới.
+- Commits holding tokens, private keys, or environment config files.
+- API examples containing real learner data.
+- Debug screenshots showing emails or sensitive info.
+- Source maps exposing code/paths beyond necessity.
+- Published build logs, CI artifacts, package metadata, or archives.
+- Git history retaining secrets deleted only in newer commits.
 
-Không nghĩ “xóa secret khỏi file hiện tại” luôn đủ. Nếu credential thực sự đã lộ, cần đánh giá thu hồi/rotation, các bản sao và lịch sử theo quy trình sự cố. Mục đích của public repository có thể hợp lệ, nhưng **nó không phải nơi lưu dữ liệu kiểm thử production**.
+Do not assume "deleting a secret from the current file" always suffices. If real credentials leaked, assess revocation/rotation, copies, and history per incident processes. Public repositories serve valid goals, yet **are never places to store production test data**.
 
-## 14. Rủi ro suy luận từ thống kê và dữ liệu dẫn xuất
+## 14. Inference risks from statistics and derived data
 
-### 14.1. Ít trường không đồng nghĩa không nhận diện được
+### 14.1. Fewer fields do not guarantee unidentifiability
 
-Một báo cáo public có:
+A public report contains:
 
 ```csv
 course_id,period,completed_count
 C-ONE,2026-Q4,1
 ```
 
-Nếu công chúng đã biết khóa `C-ONE` chỉ có một học viên, họ có thể suy ra trạng thái hoàn thành của người đó. Tương tự, việc công bố hai bản gần nhau về kỳ báo cáo có thể giúp suy ngược một thay đổi cá nhân từ hiệu số.
+If the public knows course `C-ONE` had only one learner, anyone can infer that person's completion status. Similarly, releasing two overlapping reporting periods lets observers deduce single-person changes by differencing.
 
-### 14.2. Những cách giảm rủi ro
+### 14.2. Ways to reduce risk
 
-- Gom các khóa/kỳ thành nhóm đủ lớn khi đáp ứng mục đích.
-- Giới hạn chi tiết theo thời gian/địa lý/nhóm.
-- Áp suppression hoặc threshold công bố được owner phê duyệt.
-- Kiểm tra queries chồng lấp, complementary disclosure và join với nguồn công khai khác.
-- Chỉ chia sẻ chi tiết qua cổng có quyền khi audience rộng không cần.
-- Đánh giá chất lượng số liệu; không làm tròn tùy tiện khiến báo cáo sai nghiêm trọng.
+- Group courses/periods into sufficiently large cohorts when aligned with purpose.
+- Limit temporal/geographic/group precision.
+- Apply owner-approved suppression or release thresholds.
+- Check overlapping queries, complementary disclosure, and joins against other public sources.
+- Share granular details solely via authorized portals when broad audiences do not need them.
+- Preserve data quality; never round arbitrarily to the point of severely distorting reports.
 
-Không đưa ra một ngưỡng nhóm chung áp dụng ở mọi tình huống. Độ an toàn còn phụ thuộc đặc tính tập dữ liệu, nguồn đối chiếu và kiểu truy vấn.
+Do not declare one universal group-size threshold for all contexts. Safety also depends on dataset characteristics, reference sources, and query patterns.
 
-### 14.3. Hashing và pseudonymization không phải magic
+### 14.3. Hashing and pseudonymization are not magic
 
-Một bảng public gồm `learner_hash` và `score` vẫn có thể bị liên kết nếu hash ổn định hoặc có thể dò. Kể cả không đọc ngược hash, một chuỗi bền vững vẫn cho phép theo dõi cùng người qua nhiều kỳ. Phải đánh giá khả năng liên kết và **không công bố dữ liệu theo từng người nếu purpose chỉ cần tổng hợp**.
+A public table of `learner_hash` and `score` can still be linked if hashes are stable or guessable. Even without reversing hashes, persistent tokens enable tracking individuals across periods. Evaluate linkability and **never publish per-person rows when purpose requires only aggregates**.
 
-### 14.4. Đúng audience mới quyết định mức disclosure
+### 14.4. Audience determines disclosure level
 
-Một nhà kiểm định được cấp quyền theo hợp đồng có thể hợp lệ nhận một bộ thông tin chi tiết hơn bản cho công chúng. Cần **hai data contracts và hai kênh chia sẻ**, không giảm kiểm soát bằng cách public toàn dữ liệu rồi hi vọng đối tác tự giới hạn sử dụng.
+A contracted auditor may legitimately receive finer-grained data than the general public. Maintain **two data contracts and two sharing channels**, rather than relaxing controls by publishing everything publicly hoping partners limit themselves.
 
-## 15. Thiết kế kiểm soát tại backend và release pipeline
+## 15. Designing backend and release-pipeline controls
 
-### 15.1. Phân quyền theo hành động
+### 15.1. Action-based authorization
 
-Một yêu cầu phát hành nên được kiểm tra theo:
+Evaluate publication requests against:
 
 ```text
 principal + approved_purpose + source/derived_artifact
@@ -810,9 +810,9 @@ principal + approved_purpose + source/derived_artifact
   + action(PUBLISH_PUBLIC) + approval + current_policy
 ```
 
-Đây là mô hình khái niệm. Các thuộc tính phải đến từ nguồn tin cậy; không để client gửi `approved=true`, `label=PUBLIC` rồi tự phát.
+This is a conceptual model. Attributes must originate from trusted sources; never let clients send `approved=true`, `label=PUBLIC` to self-publish.
 
-### 15.2. Pseudocode tạo bản public
+### 15.2. Pseudocode for creating public releases
 
 ```text
 function proposePublicRelease(actor, request):
@@ -859,11 +859,11 @@ function publishApprovedArtifact(reviewId, targetChannel):
     return PUBLISHED_PENDING_VERIFICATION
 ```
 
-Pseudocode chưa giải quyết mọi vấn đề race condition, version pinning, signature hay deployment atomicity; triển khai thật cần ngăn tình huống **file thay đổi sau review nhưng trước publish**. `PUBLISHED_PENDING_VERIFICATION` nhắc rằng thao tác upload thành công chưa đồng nghĩa mọi đường exposure đã được xác minh.
+This pseudocode omits full race-condition, version-pinning, signing, and atomic-deployment details; real systems must prevent **files changing between review and publication**. `PUBLISHED_PENDING_VERIFICATION` underscores that successful upload does not prove all exposure paths are verified.
 
-### 15.3. Schema output public phải được khóa
+### 15.3. Public output schemas must be locked
 
-Ví dụ data contract:
+Example data contract:
 
 ```json
 {
@@ -888,58 +888,58 @@ Ví dụ data contract:
 }
 ```
 
-Một contract nên có **default deny cho field mới**. Khi entity thêm `privateDiscountNote`, endpoint cũ không tự mở cột. Output validator cũng nên kiểm tra nested objects và file/metadata; field allowlist top-level không phát hiện mọi dữ liệu ẩn.
+Contracts should enforce **default deny for new fields**. Adding `privateDiscountNote` to an entity must not expose it on existing endpoints. Output validators should also inspect nested objects and files/metadata; top-level field allowlists miss hidden data.
 
-### 15.4. Kiểm soát publish trên CI/CD
+### 15.4. CI/CD publication controls
 
-Có thể:
+Practices include:
 
-1. Quản lý public routes/buckets bằng IaC và code review.
-2. Chạy kiểm tra resource policy tránh public rộng ngoài mục đích.
-3. Dùng artifact pipeline chỉ lấy schema đã cho phép.
-4. Kiểm tra secret/PII trong repo và tài liệu ví dụ bằng dữ liệu thử có kiểm soát.
-5. So sánh manifest/hash của artifact được review với artifact triển khai.
-6. Kiểm tra nội dung public theo test và smoke test sau deploy.
-7. Ghi release owner, rollback target, TTL/review trigger.
+1. Managing public routes/buckets via IaC and code review.
+2. Checking resource policies to block unintended broad public grants.
+3. Building artifact pipelines emitting only approved schemas.
+4. Scanning repos and example docs for secrets/PII using controlled test data.
+5. Comparing manifests/hashes between reviewed and deployed artifacts.
+6. Running public content tests and post-deploy smoke tests.
+7. Recording release owner, rollback target, and TTL/review triggers.
 
-Scanner không bắt mọi dạng dữ liệu nhạy cảm, nên **security check trong CI là lớp phòng vệ bổ sung**, không thay review nghiệp vụ và kiểm tra phiên bản cuối.
+Scanners miss edge cases, so **CI security checks supplement**—rather than replace—business reviews and final-version inspections.
 
-## 16. Kiểm thử public exposure theo điều kiện được phép
+## 16. Testing public exposure within authorized bounds
 
-### 16.1. Ma trận actor × channel × asset
+### 16.1. Actor × channel × asset matrix
 
-| Test | Actor/đường kiểm tra | Kỳ vọng |
-| --- | --- | --- |
-| Trang khóa học đã duyệt | Anonymous browser | Đọc được đúng cột public |
-| Bảng điểm lớp học | Anonymous/browser không đăng nhập | Không đọc được dữ liệu |
-| Bảng điểm lớp khác | Giảng viên không được phân công | Bị từ chối dù đã đăng nhập |
-| File nguồn sau khi phát public derivative | Anonymous object URL | Không đọc được nguồn |
-| CDN URL cho file đã duyệt | Anonymous client | Đọc đúng artifact/version |
-| CDN URL cho file chưa duyệt | Anonymous client | Không trả nội dung nhạy cảm |
-| Share link hết hạn | Người giữ link | Bị chặn theo semantics đã thiết kế |
-| Share link bị chuyển tiếp | Người ngoài recipient nếu yêu cầu identity-bound | Không được dùng để bypass người nhận |
-| Public API thêm `fields=email` | Anonymous caller | Không trả field cấm |
-| Public GraphQL nested field | Anonymous caller | Không trả private nested object |
-| Thay object ID từ public sang private | Anonymous caller | Không lộ private content |
-| Tìm kiếm theo email | Public search | Không phát lộ profile/snippet ngoài purpose |
-| Bản PDF public | Tải file cuối | Không có metadata/comment/attachment nhạy cảm |
-| XLSX public | Tải và xem sheet ẩn/pivot | Không có các dữ liệu ngoài contract |
-| Repo public | Kiểm tra sample/commit history trong phạm vi được phép | Không có credentials hoặc dữ liệu thật |
-| Staging/test portal | Anonymous browser | Không lộ bản copy production |
-| Chuyển label sang mức cao hơn | Link cũ/cache/CDN | Bị hạn chế/xử lý đúng quy trình và giới hạn thực tế |
-| Backup restore | Public endpoint sau restore | Không tái phát hành content/quyền đã thu hồi |
+| Test | Actor/check path | Expectation |
+|---|---|---|
+| Approved course page | Anonymous browser | Reads exact public columns only |
+| Class grade sheet | Unauthenticated anonymous browser | Cannot read data |
+| Another class grade sheet | Unassigned instructor | Denied despite being logged in |
+| Source file post-derivative release | Anonymous object URL | Cannot read source |
+| CDN URL for approved file | Anonymous client | Reads exact artifact/version |
+| CDN URL for unapproved file | Anonymous client | Returns no sensitive content |
+| Expired share link | Link holder | Blocked per designed semantics |
+| Forwarded share link | Non-recipient when identity-bound required | Cannot bypass recipient check |
+| Public API with `fields=email` | Anonymous caller | Forbidden field excluded |
+| Public GraphQL nested field | Anonymous caller | Returns no private nested objects |
+| Swap public object ID for private | Anonymous caller | Leaks no private content |
+| Search by email | Public search | Leaks no out-of-purpose profile/snippets |
+| Public PDF copy | Download final file | No sensitive metadata/comments/attachments |
+| Public XLSX copy | Download and inspect hidden sheets/pivots | No out-of-contract data |
+| Public repo | Inspect samples/commit history within authorized scope | No credentials or real data |
+| Staging/test portal | Anonymous browser | Exposes no production copies |
+| Label upgraded higher | Old links/caches/CDN | Restricted/handled per workflow and real limits |
+| Backup restore | Public endpoints post-restore | Does not republish revoked content/permissions |
 
-### 16.2. Negative test và positive test
+### 16.2. Negative tests and positive tests
 
-**Positive:** người không đăng nhập vẫn xem được trang khóa học công khai đã duyệt; URL, CDN và bản tải chứa nội dung đúng.
+**Positive:** unauthenticated visitors view approved public course pages; URLs, CDN, and downloads return accurate content.
 
-**Negative:** người không đăng nhập, người đã đăng nhập nhưng không có quyền, người có URL cũ hoặc caller sửa tham số không nhận được bảng điểm, giấy tờ, file nguồn hoặc field bí mật.
+**Negative:** anonymous users, unauthorized logged-in users, stale-URL holders, or parameter-tampering callers never obtain grade sheets, ID documents, source files, or secret fields.
 
-Trường hợp chỉ test “public page trả 200” mà không test “private source trả 403/404 theo contract” **không đủ**. Ngược lại, chỉ kiểm tra tất cả trả 403 làm hệ thống công bố không hoạt động.
+Testing only "public page returns 200" without testing "private source returns 403/404 per contract" **is insufficient**. Conversely, testing only 403s leaves publishing broken.
 
-### 16.3. Test với dữ liệu canary
+### 16.3. Testing with canary data
 
-Dùng dữ liệu giả lập cố ý đặt trong các trường **không được phép phát hành**:
+Place synthetic canary markers deliberately in **prohibited publication fields**:
 
 ```json
 {
@@ -951,73 +951,73 @@ Dùng dữ liệu giả lập cố ý đặt trong các trường **không đư�
 }
 ```
 
-Kiểm tra các canary không xuất hiện trong:
+Verify canaries never appear in:
 
-- Public API, nested JSON, HTML source và script-injected state.
-- File CSV/XLSX/PDF tải thật.
-- CDN origin và edge response.
-- Search index, previews, thumbnails, sitemap hoặc public docs.
-- Public repository, CI build artifact hoặc source map.
-- Telemetry/log/dashboard bên có quyền public.
+- Public APIs, nested JSON, HTML source, or script-injected state.
+- Actual downloaded CSV/XLSX/PDF files.
+- CDN origins and edge responses.
+- Search indexes, previews, thumbnails, sitemaps, or public docs.
+- Public repos, CI build artifacts, or source maps.
+- Publicly accessible telemetry/logs/dashboards.
 
-**Không thấy canary ở một endpoint không chứng minh các kênh khác an toàn.** Cần kiểm tra nhiều đường và thay đổi sau khi deploy.
+**Not seeing a canary on one endpoint does not prove other channels are safe.** Test multiple paths and post-deployment changes.
 
-### 16.4. Kiểm tra exposure không được biến thành hành động thu thập quá mức
+### 16.4. Exposure testing must not become over-collection
 
-Việc kiểm thử tài sản thực tế phải tuân thủ phạm vi được ủy quyền và nguyên tắc minimization:
+Testing live assets must stay within authorized scope and minimization rules:
 
-- Ưu tiên fixture/tài sản giả lập.
-- Chỉ kiểm tra resource đã được chỉ định và có quyền.
-- Không tải hàng loạt dữ liệu thật để “thử xem có mở được không”.
-- Không ghi token/PII vào test report hoặc chat.
-- Chỉ lưu metadata/bằng chứng tối thiểu của kết quả.
-- Nếu phát hiện file thật đang lộ, **dừng khai thác nội dung** và chuyển quy trình xử lý sự cố.
+- Prefer synthetic fixtures/test assets.
+- Test only designated, authorized resources.
+- Never bulk-download real data "just to see if it opens."
+- Never paste tokens/PII into test reports or chat.
+- Retain only minimal result metadata/evidence.
+- If real exposed files are discovered, **stop extracting content** and escalate to incident response.
 
-### 16.5. Regression test sau thay đổi
+### 16.5. Regression tests after changes
 
-Lặp test khi thay:
+Re-run tests when modifying:
 
-- Dataset schema.
-- Public DTO, serializer hoặc GraphQL schema.
-- Resource policy/IAM/CDN config.
-- Nội dung hoặc version của file.
-- Search index, preview service hoặc website CMS.
-- Export/report logic.
-- Cloud provider/SDK/infrastructure module.
-- Quy tắc retention, owner hoặc audience.
+- Dataset schemas.
+- Public DTOs, serializers, or GraphQL schemas.
+- Resource policies/IAM/CDN configs.
+- File content or versions.
+- Search indexes, preview services, or CMS.
+- Export/reporting logic.
+- Cloud providers/SDKs/infra modules.
+- Retention, owner, or audience rules.
 
-Một review chỉ thực hiện lúc go-live không đủ cho một môi trường có deploy và thay đổi dữ liệu liên tục.
+A single go-live review does not suffice in continuously deployed environments.
 
-## 17. Theo dõi drift và phát hiện public exposure bất thường
+## 17. Drift monitoring and detecting anomalous public exposure
 
-### 17.1. Những tín hiệu cần giám sát
+### 17.1. Signals to monitor
 
-| Tín hiệu | Lý do |
-| --- | --- |
-| Bucket/container/object đổi public access policy | Có thể mở audience ngoài phê duyệt |
-| Cấu hình CDN/origin thay đổi | Có thể bỏ qua auth hoặc cache response private |
-| Public route/API/schema thêm field | Có thể lộ dữ liệu không thuộc contract |
-| Share link mới có quyền rộng/hạn dài | Tăng cơ hội chuyển tiếp |
-| File public bị thay version ngoài workflow | Approval không còn khớp nội dung |
-| Search index có private asset ID hoặc snippet | Có thể đã trích nội dung ngoài scope |
-| Repo có secret hoặc file dữ liệu thật | Rò credential/dữ liệu qua phát hành mã |
-| Staging tạo public endpoint từ bản sao production | Exposure không chủ đích |
-| Lượt tải lớn/bất thường | Cần xem lại volume controls và nguy cơ lạm dụng |
-| Object đã “unpublish” nhưng CDN còn trả | Invalidation/retention chưa đạt |
-| Owner/permission/label đổi | Có thể làm quyết định public cũ hết hiệu lực |
+| Signal | Reason |
+|---|---|
+| Bucket/container/object public policy change | May widen audience beyond approval |
+| CDN/origin config change | May bypass auth or cache private responses |
+| Public route/API/schema field addition | May expose out-of-contract data |
+| New share links with broad rights/long TTL | Increases forwarding opportunity |
+| Public file overwritten out-of-workflow | Approval no longer matches content |
+| Search index holds private asset ID/snippet | May have extracted out-of-scope content |
+| Repo contains secrets or real data files | Credential/data leak via code release |
+| Staging exposes public endpoint from prod copy | Unintended exposure |
+| Large/anomalous downloads | Review volume controls and abuse risk |
+| Unpublished object still served by CDN | Invalidation/retention incomplete |
+| Owner/permission/label changed | May invalidate prior public approval |
 
-Các tín hiệu cần được ưu tiên theo **nhãn, lượng dữ liệu, audience và tác động thực tế**; không nhất thiết mỗi request tải một file công khai đều là sự cố.
+Prioritize signals by **label, data volume, audience, and real impact**; not every download of a public file is an incident.
 
-### 17.2. Kiến trúc kiểm soát drift
+### 17.2. Drift control architecture
 
 ```mermaid
 flowchart LR
     INVENTORY[("Approved publication registry")]
-    ACTUAL["Observed routes / ACL / CDN / API schemas"]
-    COMPARE["Compare approved vs effective exposure"]
+    ACTUAL["Observed routes / ACLs / CDNs / API schemas"]
+    COMPARE["Compare approved vs. effective exposure"]
     ALERT["Risk triage / owner review"]
     FIX["Rollback, restrict, reapprove"]
-    AUDIT[("Audit và test evidence")]
+    AUDIT[("Audit and test evidence")]
     INVENTORY --> COMPARE
     ACTUAL --> COMPARE
     COMPARE --> ALERT --> FIX
@@ -1025,29 +1025,29 @@ flowchart LR
     FIX --> ACTUAL
 ```
 
-Một nguồn đăng ký đã phê duyệt nhưng **không đo effective exposure** sẽ bỏ sót trường hợp có đường bypass. Ngược lại, chỉ quét cấu hình public mà không biết purpose/owner sẽ không phân biệt được bản giáo trình công khai hợp lệ và bảng điểm mở nhầm.
+An approved registry that **never measures effective exposure** misses bypass paths. Conversely, scanning public configs without knowing purpose/owners cannot tell approved public syllabi from leaked grade sheets.
 
-### 17.3. Chỉ số vận hành
+### 17.3. Operational metrics
 
-| KPI | Cách diễn giải |
-| --- | --- |
-| % tài sản public có owner, purpose và version | Bao phủ quản trị nội dung |
-| % public entrypoints đối chiếu registry | Kiểm soát chênh lệch thực tế–phê duyệt |
-| Số tài sản không nhãn/scan thiếu bị phát hành | Lỗi quy trình cần ưu tiên xử lý |
-| Số public artifacts có field ngoài allowlist | Chất lượng projection/serializer |
-| Số cấu hình public access không có approval | Drift/IaC hoặc thao tác thủ công |
-| Tỷ lệ kiểm thử anonymous và unauthorized đạt | Hiệu lực kiểm soát truy cập |
-| Số trường hợp public cache phục vụ private content | Rủi ro cache nghiêm trọng |
-| Số phát hiện PII/secret trong public data | Chất lượng phòng ngừa và detector |
-| Số link tồn tại sau khi hết mục đích | Điểm yếu lifecycle |
-| Thời gian phát hiện → containment | Khả năng phản ứng |
-| Tỷ lệ đóng sự cố có kiểm tra bản sao | Chất lượng khắc phục, không chỉ đóng ticket |
+| KPI | Interpretation |
+|---|---|
+| % public assets with owner, purpose, version | Content governance coverage |
+| % public entrypoints reconciled with registry | Controls gap between live vs. approved |
+| Unlabeled/under-scanned assets published | Process failures needing priority fix |
+| Public artifacts with out-of-allowlist fields | Projection/serializer quality |
+| Unapproved public access configs | IaC drift or manual changes |
+| Pass rate of anonymous and unauthorized checks | Access control effectiveness |
+| Cases of public cache serving private content | Critical cache risk |
+| PII/secret detections in public data | Prevention and detector quality |
+| Links persisting post-purpose | Lifecycle weakness |
+| Time from detection → containment | Response capability |
+| Incident closures verifying copies | Remediation quality, beyond closing tickets |
 
-Không dùng **“số public files càng ít càng tốt”** làm KPI tuyệt đối: tài liệu cần phổ biến hợp lệ là giá trị của sản phẩm. Mục tiêu là **ít dữ liệu thừa và ít đường lộ không được phê duyệt**, không phải cấm công khai nội dung đã được cho phép.
+Never use **"fewer public files is always better"** as an absolute KPI: legitimate public materials create product value. Aim for **minimal excess data and minimal unapproved exposure paths**, not banning authorized publications.
 
-## 18. Logging và audit của public exposure
+## 18. Logging and auditing public exposure
 
-### 18.1. Review event mẫu
+### 18.1. Sample review event
 
 ```json
 {
@@ -1062,185 +1062,185 @@ Không dùng **“số public files càng ít càng tốt”** làm KPI tuyệt 
 }
 ```
 
-Đây là dữ liệu minh họa. Audit nên có nguồn danh tính người phê duyệt, policy/version và bằng chứng hành động phù hợp, nhưng **không cần sao chép file nguồn hoặc nội dung email/giấy tờ** vào bản ghi event. Tham chiếu tới tài sản vẫn có thể liên kết dữ liệu nhạy cảm và cần phân quyền.
+This data is illustrative. Audits should record approver identity source, policy/version, and appropriate action evidence without **copying source files or email/document contents** into events. Asset references remain linkable and require access controls.
 
-### 18.2. Không ghi signed URL vào log
+### 18.2. Never log signed URLs
 
-Ví dụ thông báo lỗi không nên chứa toàn URL có token hoặc query signature. Ưu tiên ghi:
+Error logs should avoid full URLs holding tokens or query signatures. Log instead:
 
 - `artifact_ref`.
 - `delivery_action`.
 - `request_ref`.
-- `expiry_class` hoặc thời hạn dưới dạng metadata nếu cần.
-- Kết quả policy và lỗi dạng mã.
+- `expiry_class` or timeframe as metadata if needed.
+- Policy decision and coded errors.
 
-Không tự ghi header Authorization, cookie, session ID hoặc toàn HTTP query string vào APM để chứng minh đã có request tải.
+Never log `Authorization` headers, cookies, session IDs, or full HTTP query strings into APM just to prove download requests happened.
 
-### 18.3. Đảm bảo integrity của audit
+### 18.3. Ensuring audit integrity
 
-Kết quả review và thao tác public là quyết định có hậu quả. Cần quản trị:
+Review outcomes and publication actions are consequential. Govern:
 
-- Người nào được tạo/sửa/phê duyệt review.
-- Chống thay đổi trái phép bản ghi approval.
-- Truy vết phiên bản policy và artifact.
-- Ghi lúc publish, download (khi mục đích cần), revoke và thay quyền.
-- Truy cập log/audit theo vai trò và retention.
+- Who may create/edit/approve reviews.
+- Tamper protection on approval records.
+- Traceability to policy and artifact versions.
+- Recording publish, download (when purpose requires), revocation, and permission changes.
+- Role-based log/audit access and retention.
 
-Audit là bằng chứng hỗ trợ điều tra, **không thay thế kiểm tra effective access**: một dòng “publication revoked” không chứng minh CDN/cache đã ngừng phục vụ file ở mọi nơi.
+Audits support investigation yet **never replace checking effective access**: a "publication revoked" log entry does not prove CDNs/caches stopped serving everywhere.
 
-## 19. Retention, thu hồi, xóa và giới hạn quyền kiểm soát
+## 19. Retention, revocation, deletion, and control limits
 
-### 19.1. Phân biệt các thời hạn
+### 19.1. Distinguishing lifetimes
 
-| Thời hạn | Ý nghĩa |
-| --- | --- |
-| **Purpose validity** | Mục đích công bố còn tồn tại không? |
-| **Approval validity** | Quyết định phê duyệt còn áp dụng cho version/audience này không? |
-| **Link/credential expiry** | Link hoặc token có còn dùng được không? |
-| **Origin artifact retention** | File lưu ở origin đến khi nào? |
-| **CDN/cache lifetime** | Bản sao cache còn có thể được phục vụ không? |
-| **Search/index lifetime** | Chỉ mục hoặc trích đoạn còn hiển thị không? |
-| **Recipient copy retention** | Bản đã tải/chia sẻ lại do bên nhận giữ bao lâu? |
+| Lifetime | Meaning |
+|---|---|
+| **Purpose validity** | Does the publication purpose still exist? |
+| **Approval validity** | Does approval still cover this version/audience? |
+| **Link/credential expiry** | Are links or tokens still usable? |
+| **Origin artifact retention** | Until when are files kept at origin? |
+| **CDN/cache lifetime** | Can cached copies still be served? |
+| **Search/index lifetime** | Do indexes or snippets still appear? |
+| **Recipient copy retention** | How long do recipients keep downloaded/reshared copies? |
 
-Các mốc khác nhau. **Link hết hạn không làm biến mất file đã tải**, và xóa object tại origin không bảo đảm bản sao ở mọi nơi đã biến mất.
+Milestones differ. **Expiring links do not delete downloaded files**, and deleting origin objects does not guarantee all copies everywhere disappeared.
 
-### 19.2. Unpublish là một quy trình, không chỉ một nút
+### 19.2. Unpublishing is a workflow, not a button
 
-1. Xác định artifact/version/source và tất cả entrypoints có thể theo dõi.
-2. Dừng phát link/đường công khai mới.
-3. Thu hồi hoặc hạn chế quyền tại origin/gateway.
-4. Invalidate/purge CDN/preview/index theo khả năng và quy trình.
-5. Xử lý artifact, lịch sử version, backup và bản sao nội bộ theo retention.
-6. Xác minh từ các đường được phép rằng nội dung không còn public.
-7. Đánh giá bản ngoài hệ thống, search snippet và việc thông báo bên nhận khi cần.
-8. Lưu kết quả **đã xác minh** và giới hạn còn lại.
+1. Identify artifact/version/source and all traceable entrypoints.
+2. Stop issuing new public links/paths.
+3. Revoke or restrict permissions at origin/gateway.
+4. Invalidate/purge CDN/previews/indexes per technical capabilities and process.
+5. Handle artifacts, version histories, backups, and internal copies per retention.
+6. Verify from authorized test paths that content is no longer public.
+7. Assess external copies, search snippets, and recipient notices when needed.
+8. Record **verified** outcomes and remaining limitations.
 
-Không hứa “gỡ hoàn toàn khỏi internet” trong mọi tình huống. Một số người đã tải/chụp ảnh hoặc hệ thống khác lưu bản riêng nằm ngoài khả năng kỹ thuật thu hồi tức thời.
+Never promise "complete removal from the internet" in every case. Downloads, screenshots, or external archives lie beyond instant technical recall.
 
-### 19.3. Backup/restore có thể tái lộ
+### 19.3. Backups/restores can re-expose data
 
-Backup cũ có thể khôi phục:
+Old backups can restore:
 
-- Public ACL đã bị thu hồi.
-- Object bị gỡ hoặc bản chưa được redact.
-- Phiên bản CMS chưa qua review.
-- Cấu hình CDN/origin cũ.
+- Revoked public ACLs.
+- Removed objects or unredacted versions.
+- Unreviewed CMS drafts.
+- Stale CDN/origin configs.
 
-Sau restore, phải đối chiếu các quyết định phê duyệt, thay nhãn, revoke và xóa **xảy ra sau snapshot**. Không cho artifact chưa xác minh tự phát hành từ restore; có thể dùng môi trường cách ly để kiểm tra trước khi mở đường công khai.
+Post-restore, reconcile approvals, relabeling, revocations, and deletions **occurring after the snapshot**. Never auto-publish unverified artifacts from restores; inspect in isolated environments before opening public paths.
 
-## 20. Ứng phó khi phát hiện dữ liệu bị công khai ngoài ý muốn
+## 20. Responding to unintended public exposure
 
-### 20.1. Quy trình ưu tiên
+### 20.1. Priority workflow
 
-**Public exposure sai** có thể là sự cố cần xử lý nhanh vì phạm vi người xem không xác định được đầy đủ. Quy trình mẫu:
+**Improper public exposure** can warrant rapid action because the viewer audience cannot be bounded completely. Reference workflow:
 
 ```mermaid
 flowchart TD
-    DETECT["Phát hiện nghi vấn exposure"]
-    CONTAIN["Ngăn phát tán thêm: restrict/revoke/disable path"]
-    EVIDENCE["Bảo toàn chứng cứ tối thiểu và timeline"]
-    SCOPE["Xác định asset, fields, version, access paths, recipients"]
-    IMPACT["Đánh giá tác động, nghĩa vụ và mức xác minh"]
-    CLEAN["Xử lý origin, CDN, search, exports, backups khi có thể"]
-    TEST["Kiểm thử quyền thực tế và hồi quy"]
-    LESSON["Root cause, policy/CI change, evidence closure"]
+    DETECT["Detect suspected exposure"]
+    CONTAIN["Contain spread: restrict/revoke/disable path"]
+    EVIDENCE["Preserve minimal evidence and timeline"]
+    SCOPE["Determine asset, fields, version, paths, recipients"]
+    IMPACT["Assess impact, obligations, verification bounds"]
+    CLEAN["Remediate origin, CDN, search, exports, backups where possible"]
+    TEST["Test live permissions and regressions"]
+    LESSON["Root cause, policy/CI fix, evidence closure"]
     DETECT --> CONTAIN --> EVIDENCE --> SCOPE --> IMPACT --> CLEAN --> TEST --> LESSON
 ```
 
-Trong thực tế, containment và bảo toàn chứng cứ có thể tiến hành song song; không để nhu cầu điều tra trì hoãn việc giảm phát tán dữ liệu đang lộ.
+In practice, containment and evidence preservation run in parallel; never let investigation tasks delay stopping ongoing exposure.
 
-### 20.2. Tình huống A — bảng điểm bị mở bằng share link
+### 20.2. Scenario A — grade sheet opened via share link
 
-Một nhân viên tạo link `anyone_with_link` cho `grades.xlsx`. Các bước:
+Staff created an `anyone_with_link` URL for `grades.xlsx`. Steps:
 
-1. Thu hồi/hạn chế link trong khả năng được cấp và dừng gửi thêm.
-2. Xác định tài sản, nội dung, học viên bị ảnh hưởng, metadata, link type, thời gian mở.
-3. Kiểm tra lượt truy cập/tải đã quan sát và các nơi đã gửi link.
-4. Xác minh quyền nguồn, preview, version, cache, bản export và người nhận.
-5. Đánh giá nghĩa vụ liên quan và phương án hỗ trợ/ thông báo khi cần.
-6. Sửa cơ chế chia sẻ: chỉ gửi bản cần thiết qua recipient-specific path.
-7. Regression test cấu hình default và UI microcopy.
+1. Revoke/restrict the link within authorized capabilities and stop further sharing.
+2. Identify asset, contents, affected learners, metadata, link type, open duration.
+3. Check observed views/downloads and where the link was sent.
+4. Verify source permissions, previews, versions, caches, exports, and recipients.
+5. Evaluate applicable obligations and support/notification options if required.
+6. Fix sharing mechanism: send only needed slices via recipient-specific paths.
+7. Regression-test default configs and UI microcopy.
 
-**Có URL công khai không chứng minh dữ liệu đã bị tải**, nhưng **không có log tải cũng không chứng minh chắc chắn chưa ai xem**. Cần ghi rõ thông tin quan sát được và phần chưa thể xác minh.
+**A public URL does not prove data was downloaded**, yet **missing download logs do not prove nobody saw it**. Document both observed evidence and unverified gaps.
 
-### 20.3. Tình huống B — secret nằm trong public repository
+### 20.3. Scenario B — secret in a public repository
 
-Một tệp ví dụ Spring Boot trên repository công khai chứa credential:
+A Spring Boot sample file in a public repo contains a credential:
 
-- Ngừng dùng credential, đánh giá thu hồi/rotation và ảnh hưởng theo quy trình.
-- Loại secret khỏi nguồn hiện tại và đánh giá lịch sử/bản sao.
-- Xem log truy cập hoặc hành động nghi vấn khi hợp lệ, tránh in lại secret trong ticket.
-- Dùng secret manager/biến môi trường được quản trị theo cách phù hợp.
-- Thêm secret scanning và pre-commit/CI checks, đồng thời review ví dụ code.
+- Stop using the credential; assess revocation/rotation and impact per process.
+- Remove secret from current source and assess git history/clones.
+- Inspect access logs or anomalous actions where appropriate, keeping raw secrets out of tickets.
+- Use managed secret managers/environment variables properly.
+- Add secret scanning and pre-commit/CI checks, plus review code samples.
 
-Xóa một commit hoặc đổi repository visibility **không thể bảo đảm mọi bản clone ngoài tổ chức biến mất**.
+Deleting a commit or flipping repository visibility **cannot ensure external clones disappeared**.
 
-### 20.4. Tình huống C — CDN trả phản hồi của tài khoản khác
+### 20.4. Scenario C — CDN serves another account's response
 
-Một private endpoint `/api/learners/me` bị cache như tài nguyên public do cache key không xét danh tính. Người dùng A nhận nội dung của B.
+Private endpoint `/api/learners/me` was cached publicly because cache keys ignored identity. User A receives B's data.
 
-Ứng phó:
+Response:
 
-1. Hạn chế hoặc tắt cache sai, tránh tiếp tục trả dữ liệu cá nhân.
-2. Đối chiếu route, cache key, response headers và các đối tượng có thể bị ảnh hưởng.
-3. Purge các bản sao edge phù hợp và kiểm tra origin/auth.
-4. Dùng request canary/identities thử để xác minh ngăn cache lẫn tenant/user.
-5. Đánh giá sự kiện truy cập/ảnh hưởng và nghĩa vụ xử lý.
-6. Thiết kế test phát hiện hành vi cache tương tự cho các private route.
+1. Restrict or disable misconfigured caching immediately to stop serving personal data.
+2. Audit routes, cache keys, response headers, and potentially affected subjects.
+3. Purge edge copies and inspect origin/auth behavior.
+4. Use canary requests/test identities to confirm tenant/user cache isolation.
+5. Assess access events/impact and handling duties.
+6. Add tests detecting cache leakage across private routes.
 
-Sửa `Cache-Control` một chỗ nhưng vẫn để rule edge ghi đè sai có thể không khắc phục được. Cần đo **kết quả thực tế** trên đường phân phối.
+Fixing `Cache-Control` in one place while edge override rules remain broken fails to resolve exposure. Measure **actual live behavior** across delivery paths.
 
-### 20.5. Tình huống D — báo cáo aggregate suy luận được dữ liệu cá nhân
+### 20.5. Scenario D — aggregated report exposes individual data via inference
 
-Một báo cáo công khai theo từng lớp và tháng cho thấy lớp chỉ một học viên có trạng thái “không hoàn thành”. Dù không có email, công chúng biết người duy nhất của lớp.
+A public report by class and month shows a single-learner class marked "incomplete." Without emails, the public knows who that sole student is.
 
-Giải pháp phải đánh giá **độ hạt, kết hợp nguồn, quyền phát hành và cách sửa báo cáo**, không chỉ chạy thêm scanner tìm PII. Có thể gộp nhóm hoặc chuyển báo cáo chi tiết tới đối tác được ủy quyền.
+Remediation must assess **granularity, source combination, release rights, and report redesign**, not just run more PII scanners. Group cohorts or route detailed reports to authorized partners only.
 
-## 21. Case study xuyên suốt: phát hành catalog và báo cáo đào tạo
+## 21. End-to-end case study: publishing course catalogs and training reports
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Hệ thống học tập có:
+A learning system has:
 
-- `course_catalog`: tên khóa, mô tả, lịch, phí, draft notes và kế hoạch nội bộ.
-- `learner_profiles`: ID, email, số điện thoại, trạng thái tài khoản.
-- `assessment_results`: khóa, học viên, điểm, thời điểm hoàn thành.
-- `verification_documents`: giấy tờ xác minh và chứng chỉ.
-- `support_tickets`: nội dung hỗ trợ có thể chứa thông tin cá nhân.
-- `content_assets`: PDF, video, slide, file Office.
+- `course_catalog`: titles, descriptions, schedules, fees, draft notes, internal plans.
+- `learner_profiles`: IDs, emails, phones, account states.
+- `assessment_results`: course, learner, scores, completion times.
+- `verification_documents`: verification docs and certificates.
+- `support_tickets`: support threads potentially holding personal info.
+- `content_assets`: PDFs, videos, slides, Office files.
 
-Người truy cập cần **catalog tuyển sinh**; một nhà kiểm định cần **số liệu hoàn thành**; học viên cần **xem chứng chỉ của chính họ**. Ba nhu cầu này không thể dùng cùng một cơ chế “public folder”.
+Visitors need **the admissions catalog**; an auditor needs **completion stats**; learners need **to view their own certificates**. These three needs cannot share one "public folder."
 
-### 21.2. Quyết định chia sẻ
+### 21.2. Sharing decisions
 
-| Nhu cầu | Audience | Cách cấp dữ liệu phù hợp |
-| --- | --- | --- |
-| Catalog khóa học | Công chúng | Public DTO/file được duyệt chỉ chứa nội dung tuyển sinh |
-| Báo cáo hoàn thành cho nhà kiểm định | Đối tác cụ thể | Bản tổng hợp hạn chế, kênh theo recipient và thỏa thuận |
-| Chứng chỉ của học viên | Học viên được xác thực | Self-service endpoint theo ownership, không mặc định public |
-| Giáo trình phát hành | Công chúng nếu owner phê duyệt | Bản PDF/video sạch metadata/đính kèm phù hợp |
-| Log lỗi kỹ thuật cho hỗ trợ | Nhóm hỗ trợ được giao | Event metadata tối thiểu, không public |
-| Dữ liệu test hệ thống | Developer/test automation có quyền | Synthetic fixtures, không đưa production vào public staging |
+| Need | Audience | Appropriate delivery method |
+|---|---|---|
+| Course catalog | Public | Approved public DTO/files holding admissions content only |
+| Auditor completion report | Specific partner | Scoped aggregates, recipient-bound channel and agreement |
+| Learner certificates | Authenticated learners | Ownership-checked self-service endpoint, not default public |
+| Published syllabus | Public if owner-approved | Metadata/attachment-scrubbed PDF/video |
+| Support error logs | Assigned support team | Minimal event metadata, never public |
+| System test data | Authorized devs/CI | Synthetic fixtures, never production in public staging |
 
-### 21.3. Pipeline phát catalog
+### 21.3. Catalog publishing pipeline
 
-**Bước 1 — Contract:** chỉ `course_slug`, `public_title`, `summary`, `public_schedule`, `listed_fee` và `registration_status`.
+**Step 1 — Contract:** only `course_slug`, `public_title`, `summary`, `public_schedule`, `listed_fee`, and `registration_status`.
 
-**Bước 2 — Row scope:** chỉ khóa đã được owner cho phép tuyển sinh và đang trong cửa sổ công bố; không bao gồm draft hoặc khóa chỉ dành cho nhóm nội bộ.
+**Step 2 — Row scope:** only courses approved by owner for enrollment within active release windows; omit drafts or internal-only courses.
 
-**Bước 3 — Transform:** tạo JSON hoặc trang tĩnh riêng. Không join bảng học viên hay hỗ trợ.
+**Step 3 — Transform:** build dedicated JSON or static pages. Never join learner or support tables.
 
-**Bước 4 — Content review:** xác minh mô tả, link và media. Không trỏ tới tài liệu lưu trong private bucket nếu không có luồng cấp quyền.
+**Step 4 — Content review:** verify descriptions, links, and media. Never point to private-bucket docs lacking authorization flows.
 
-**Bước 5 — Publish:** đưa artifact cụ thể lên vùng phát hành, chỉ quyền public read; quyền sửa thuộc publisher có thẩm quyền.
+**Step 5 — Publish:** push exact artifact to publishing zone with public-read only; write access restricted to authorized publishers.
 
-**Bước 6 — Verify:** request ẩn danh nhận đúng output, private origin/endpoint không mở, CDN trả đúng bản.
+**Step 6 — Verify:** anonymous requests get exact output, private origins/endpoints stay closed, CDN serves right version.
 
-**Bước 7 — Lifecycle:** khi khóa ngừng tuyển sinh, xem có cần ẩn khỏi catalog, giữ trang thông tin cũ hoặc redirect theo mục đích/retention được duyệt.
+**Step 7 — Lifecycle:** when enrollment closes, decide whether to hide from catalog, keep archival info pages, or redirect per approved purpose/retention.
 
-### 21.4. Pipeline số liệu hoàn thành
+### 21.4. Completion-stats pipeline
 
-Nhà kiểm định cần số hoàn thành theo khóa/kỳ. Định hướng query:
+The auditor needs completions per course/term. Query pattern:
 
 ```sql
 SELECT r.course_id,
@@ -1254,168 +1254,168 @@ WHERE r.tenant_id = :verified_tenant_id
 GROUP BY r.course_id;
 ```
 
-`learner_id` cần cho phép đếm người duy nhất nhưng không có trong output. Query không lấy email hoặc giấy tờ. Sau tính toán, đánh giá rủi ro nhóm nhỏ và yêu cầu công bố. **Không cho kết quả này lên public web chỉ vì không chứa tên người**; nhu cầu thực tế chỉ là gửi cho đối tác cụ thể.
+`learner_id` enables distinct-person counting without appearing in output. The query omits emails and documents. Post-computation, assess small-group risks and release rules. **Do not place this on the public web merely because it omits names**; the real need is sending only to a specific partner.
 
-### 21.5. Tình huống chứng chỉ có URL kiểm tra
+### 21.5. Verification URL scenario for certificates
 
-Nền tảng muốn cho doanh nghiệp kiểm tra tính xác thực của chứng chỉ qua QR code. Không có nghĩa `/certificate/{id}` phải trả hồ sơ cá nhân đầy đủ.
+The platform wants employers to verify certificate authenticity via QR code. That does not mean `/certificate/{id}` must return full personal profiles.
 
-Một phương án có thể là **cổng xác minh chỉ trả những thuộc tính thật sự cần và đã được phép tiết lộ**, với kiểm soát chống enumeration và đánh giá khả năng liên kết. Tùy mục đích, cổng có thể xác thực bên kiểm tra, dùng token/consent theo luồng được thiết kế hoặc chỉ trả trạng thái xác thực giới hạn; **QR khó đoán không tự là quyền**.
+One approach is a **verification portal returning only genuinely needed, permitted attributes**, with anti-enumeration controls and linkability assessment. Depending on purpose, portals may authenticate verifiers, use flow-designed tokens/consent, or return bounded verification statuses; **unguessable QR codes are not authorization**.
 
-### 21.6. Khi một bản giáo trình bị thay đổi sau duyệt
+### 21.6. When a syllabus changes after approval
 
-Phiên bản `v2` được duyệt public; nhóm biên soạn tạo `v3` có speaker note trích phản hồi riêng của một học viên. Nếu hệ thống dùng chung URL và tự thay file, approval của `v2` không còn phù hợp.
+Version `v2` was approved public; authors create `v3` with speaker notes quoting private feedback from a learner. If the system overwrites the shared URL's file, `v2`'s approval breaks.
 
-Review phải kiểm tra version binding, tách draft khỏi vùng public, xuất bản `v3` sau khi loại nội dung riêng, làm mới CDN/preview và giữ audit/rollback. **Không thay đổi nhãn của toàn kho giáo trình** chỉ vì một bản tài liệu đã được phép công khai.
+Reviews must enforce version binding, isolate drafts from public zones, publish `v3` only after stripping private content, refresh CDN/previews, and keep audits/rollbacks. **Never relabel the entire courseware repository** merely because one document was approved public.
 
-## 22. Câu hỏi thường gặp
+## 22. Frequently asked questions
 
-**Q1. Nếu file ở bucket private nhưng có signed URL thì có public không?**
+**Q1. If a file sits in a private bucket with a signed URL, is it public?**
 
-Không nhất thiết là “anonymous public object”. Tuy nhiên người giữ signed URL có thể tải trong phạm vi token, vì vậy phải đánh giá **ai nhận URL, khả năng chuyển tiếp, hạn, nội dung và quyền thực tế**. Không gắn nhãn `PUBLIC` chỉ vì tạo được URL.
+Not necessarily an "anonymous public object." Yet anyone holding the signed URL can download within token scope, so evaluate **who receives URLs, forwarding risk, expiry, content, and effective permissions**. Never label `PUBLIC` merely because a URL was generated.
 
-**Q2. Nếu tệp không được Google index, có an toàn chưa?**
+**Q2. If Google hasn't indexed a file, is it safe?**
 
-Chưa. Người biết URL vẫn có thể truy cập nếu origin cho phép. Indexing và authorization là hai lớp khác nhau.
+No. Anyone knowing the URL can still fetch it if origins permit. Indexing and authorization are separate layers.
 
-**Q3. Nếu đã mã hóa HTTPS và mã hóa ở storage, có thể cho mọi người xem được không?**
+**Q3. With HTTPS and storage encryption enabled, can anyone view it?**
 
-Không. Mã hóa bảo vệ đường truyền/lưu trữ trong một số điều kiện; nó không thay quyết định **người nào được nhận nội dung gì**.
+No. Encryption protects transit/storage under specific models; it does not decide **who may receive what content**.
 
-**Q4. Nếu xóa PII khỏi CSV và giữ ID dạng hash thì file có thể public?**
+**Q4. If PII is removed from a CSV keeping hashed IDs, can it go public?**
 
-Không mặc nhiên. Hash có thể liên kết hoặc dò; dữ liệu dẫn xuất có thể suy luận từ nguồn khác. Phải đánh giá nội dung cuối và mục đích.
+Not automatically. Hashes can be linked or guessed; derived data can allow inference from other sources. Assess final contents and purpose.
 
-**Q5. Nếu một file đã được owner phê duyệt, các version mới có được public tự động?**
+**Q5. Once an owner approves a file, are new versions public automatically?**
 
-Chỉ khi workflow có chính sách rõ, bảo đảm mọi thay đổi qua kiểm soát phù hợp. Không lấy approval của version cũ làm giấy phép mở mọi nội dung mới.
+Only if workflows enforce explicit rules ensuring changes pass appropriate controls. Never treat old-version approvals as licenses for unreviewed content.
 
-**Q6. Nếu API cần đăng nhập nhưng có thể gọi từ internet, đó là exposure không?**
+**Q6. If an API requires login yet is internet-callable, is that exposure?**
 
-Có bề mặt truy cập qua internet, nhưng không đồng nghĩa dữ liệu public. Cần kiểm thử authentication, authorization, object scope, field scope và đường bypass.
+An internet-accessible surface exists, yet does not make data public. Test authentication, authorization, object scope, field scope, and bypasses.
 
-**Q7. Nếu không cho listing bucket, có ngăn người biết object URL tải không?**
+**Q7. Disabling bucket listing stops URL-holders from downloading?**
 
-Không nhất thiết. Quyền listing và đọc object là các hành động khác nhau.
+Not necessarily. Listing permissions and object-read permissions are distinct actions.
 
-**Q8. Nếu CDN đã được purge, đã thu hồi hoàn toàn chưa?**
+**Q8. Once CDN is purged, is revocation complete?**
 
-Chưa thể khẳng định. Cần kiểm tra origin, các edge, browser/proxy caches, index, link và bản đã tải trong phạm vi thực tế.
+Not guaranteed. Verify origins, all edges, browser/proxy caches, indexes, links, and downloaded copies within practical reach.
 
-**Q9. Nếu báo cáo tổng hợp không có tên/email thì không cần review?**
+**Q9. If an aggregated report lacks names/emails, does it skip review?**
 
-Vẫn cần khi nhóm nhỏ hoặc nguồn công khai khác có thể giúp suy luận, và cần xem nghĩa vụ hợp đồng hay điều kiện phát hành.
+Review remains necessary when small groups or public sources enable inference, plus check contractual terms and release conditions.
 
-**Q10. Có nên dùng AI để quét mọi dữ liệu trước public không?**
+**Q10. Should AI scan everything before publication?**
 
-Có thể dùng detector được phê duyệt để hỗ trợ, nhưng nó có thể bỏ sót dữ liệu, nhất là ảnh/đính kèm/ngữ cảnh. Đưa dữ liệu vào công cụ AI cũng là một luồng xử lý/chia sẻ cần được quản trị. Không tự gửi hồ sơ nhạy cảm sang dịch vụ chưa được phép.
+Approved detectors can assist, yet miss edge cases especially in images/attachments/context. Feeding data into AI tools is itself a governed processing/sharing flow. Never send sensitive records to unapproved services.
 
-**Q11. Nếu phát hiện một link public nhầm, có nên ngay lập tức xóa toàn bộ chứng cứ không?**
+**Q11. When finding an accidental public link, immediately delete all evidence?**
 
-Không. Cần ưu tiên giảm phát tán, đồng thời bảo toàn bằng chứng cần thiết trong phạm vi được phép để xác định ảnh hưởng, không nhân bản dữ liệu thô sang nơi không bảo vệ.
+No. Prioritize stopping exposure while preserving minimal necessary evidence within authorized bounds to scope impact, without duplicating raw data into unprotected places.
 
-**Q12. Nếu website cần công khai thông tin cho mọi người, minimization có làm khó chức năng không?**
+**Q12. When websites must publish info widely, does minimization hinder functionality?**
 
-Minimization đúng làm rõ dữ liệu **đủ và cần cho công chúng**, giúp kênh phát hành ổn định và giảm việc vô tình gộp nội dung nội bộ với bản công khai. Nó không yêu cầu cấm xuất bản thông tin vốn được phép.
+Proper minimization clarifies **exact sufficient public data**, stabilizing publishing channels and preventing accidental leaks of internal content. It never prohibits releasing authorized public information.
 
-## 23. Bài tập thực hành
+## 23. Practical exercise
 
-Một trung tâm đào tạo dùng Spring Boot, object storage, CDN, dashboard BI, hệ thống tìm kiếm và kho Git. Người dùng đề nghị:
+A training center runs Spring Boot, object storage, CDN, BI dashboards, search, and Git repos. Staff request:
 
-1. Đăng catalog khóa học từ một spreadsheet có sheet ẩn ghi thông tin học viên.
-2. Công bố PDF giáo trình với comment và speaker notes của giảng viên.
-3. Gửi báo cáo hoàn thành theo khóa/kỳ cho một nhà kiểm định qua link.
-4. Phát hành QR để bên tuyển dụng kiểm tra chứng chỉ.
-5. Mở endpoint `GET /public/learners/{id}` để “tiện hỗ trợ”.
-6. Đưa một bản sao database production vào bucket staging để demo.
-7. Cho công chúng xem thống kê lớp chỉ một học viên.
-8. Public một repository có screenshot và ví dụ cấu hình app.
-9. Sử dụng CDN cache cả `/api/courses` và `/api/learners/me`.
-10. Hạ quyền một file đã lộ nhưng vẫn còn preview/search snippet.
+1. Publishing the course catalog from a spreadsheet containing a hidden sheet of learner data.
+2. Publishing course PDFs with instructor comments and speaker notes.
+3. Sending per-course/term completion reports to an auditor via link.
+4. Issuing QR codes for employers to verify certificates.
+5. Opening `GET /public/learners/{id}` for "support convenience."
+6. Putting a production DB copy into a staging bucket for demos.
+7. Showing public statistics for a one-learner class.
+8. Making a repo public that includes screenshots and app config samples.
+9. Caching both `/api/courses` and `/api/learners/me` via CDN.
+10. Revoking permissions on an exposed file whose previews/search snippets remain.
 
-### Yêu cầu
+### Tasks
 
-1. Xác định **business purpose**, audience, action và thời hạn cho từng đề nghị.
-2. Chỉ rõ những trường hoặc tài liệu nào **không cần công khai**.
-3. Phân biệt các tình huống nên **public**, **chia sẻ hạn chế**, **tạo bản dẫn xuất**, **cần review** hoặc **từ chối/contain**.
-4. Lập bảng inventory của website, API, bucket, CDN, repo, search, backup và file export.
-5. Thiết kế contract JSON/schema cho public catalog với default deny field mới.
-6. Đề xuất quy trình làm sạch metadata/comment/hidden sheet trước phát hành.
-7. Nêu lý do signed URL không đảm bảo chỉ người được chỉ định sử dụng.
-8. Giải thích vì sao không dùng `robots.txt` làm cơ chế chống lộ.
-9. Viết ba ca kiểm thử public access cho actor ẩn danh, user không thuộc scope và user được phép.
-10. Viết một ca test thay object ID hoặc field selection để tìm lỗi BOLA/BOPLA theo quyền đã được phép kiểm thử.
-11. Thiết kế cách phát hành PDF `v3` mà không dùng nhầm approval của `v2`.
-12. Xây checklist CDN cache tránh trả private learner data.
-13. Phân tích rủi ro suy luận từ thống kê lớp một học viên và đề xuất biến đổi.
-14. Nêu quy trình đóng public link và các nơi cần tìm bản sao.
-15. Giải thích khác nhau giữa “URL còn truy cập được”, “đã có lượt xem” và “đã tải xuống”.
-16. Thiết kế audit event không ghi PII, secret hoặc token link.
-17. Đề xuất KPI đo chênh lệch giữa **registry phê duyệt** và **exposure thực tế**.
-18. Trình bày quy trình xử lý credential vô tình nằm trong public repository.
-19. Nêu quy trình review khi thay schema API hoặc bật CDN mới.
-20. Tạo kế hoạch test regression ngăn dữ liệu production bị public từ môi trường staging.
+1. Identify **business purpose**, audience, action, and duration for each request.
+2. Specify which fields or documents **must not go public**.
+3. Classify scenarios into **public**, **restricted share**, **create derivative**, **needs review**, or **deny/contain**.
+4. Inventory website, APIs, buckets, CDN, repos, search, backups, and exports.
+5. Design a JSON/schema contract for the public catalog with default-deny on new fields.
+6. Propose a workflow to strip metadata/comments/hidden sheets pre-release.
+7. Explain why signed URLs do not guarantee exclusive use by the intended person.
+8. Explain why `robots.txt` is not an anti-leak mechanism.
+9. Write three public-access test cases for anonymous, out-of-scope user, and authorized user.
+10. Write a test modifying object IDs or field selections to catch BOLA/BOPLA within authorized testing boundaries.
+11. Design publishing PDF `v3` without accidentally reusing `v2`'s approval.
+12. Build a CDN cache checklist preventing leakage of private learner data.
+13. Analyze inference risk from single-learner class stats and propose transforms.
+14. Outline closing a public link and where to hunt for lingering copies.
+15. Explain differences between "URL reachable," "views logged," and "downloaded."
+16. Design an audit event omitting PII, secrets, and link tokens.
+17. Propose KPIs measuring drift between **approved registries** and **actual exposure**.
+18. Outline incident handling for credentials committed to public repos.
+19. Define review triggers when changing API schemas or enabling new CDNs.
+20. Build a regression test plan keeping production data from going public via staging.
 
-### Hướng đối chiếu
+### Reference checklist
 
-| Tình huống | Kết luận cần có |
-| --- | --- |
-| Catalog có sheet ẩn | Không public spreadsheet gốc; tạo bản tối thiểu đã kiểm tra |
-| PDF có comment | Redaction/loại metadata và xác minh file cuối đúng version |
-| Báo cáo cho một đối tác | Cân nhắc cổng recipient-specific thay public link |
-| QR xác minh chứng chỉ | Chỉ trả thuộc tính tối thiểu, cân nhắc enumeration và quyền người tra |
-| Public endpoint học viên | Không tự công khai hồ sơ vì nhu cầu hỗ trợ |
-| Staging chứa production | Giữ hạn chế/contain; thay bằng synthetic data và kiểm tra quyền |
-| Báo cáo nhóm một người | Cần đánh giá suy luận; aggregate/suppress hoặc thu hẹp audience |
-| Repository có screenshot/config | Kiểm tra secret, PII và history; xử lý credential nếu đã lộ |
-| CDN cache private endpoint | Sai ranh giới; fix cache behavior và kiểm thử chéo người dùng |
-| Preview còn nội dung | Unpublish không chỉ xóa origin; review preview/index/bản sao |
+| Scenario | Required conclusion |
+|---|---|
+| Catalog with hidden sheet | Do not publish raw spreadsheet; build verified minimal copy |
+| PDF with comments | True redaction/metadata strip and verify exact final version |
+| Report for one partner | Consider recipient-specific portal over public links |
+| QR certificate verification | Return minimal attributes; consider enumeration and verifier auth |
+| Public learner endpoint | Never expose profiles publicly for support convenience |
+| Staging holding production | Restrict/contain; swap with synthetic data and verify permissions |
+| Single-person group report | Assess inference; aggregate/suppress or narrow audience |
+| Repo with screenshots/config | Check secrets, PII, history; rotate/remediate leaked credentials |
+| CDN caching private endpoint | Wrong boundary; fix cache rules and test cross-user isolation |
+| Preview retains content | Unpublishing exceeds origin deletion; check previews/indexes/copies |
 
-Một đáp án tốt phải giải thích **vì sao có thể hoặc không thể public** theo nhu cầu cụ thể, không chỉ liệt kê nhãn. Với nội dung nhạy cảm chưa biết đủ, mặc định không tự mở quyền; với nội dung đã được phép phát hành, chứng minh đúng schema/version và đường truy cập thực tế.
+Strong answers explain **why items can or cannot be public** given specific needs, not merely list labels. For uncertain sensitive content, default away from opening access; for authorized public content, prove exact schema/version and live access paths.
 
-## 24. Checklist Public exposure review
+## 24. Public exposure review checklist
 
-### Trước khi phát hành
+### Pre-release
 
-- [ ] Đã xác định purpose công khai, owner, audience và action cần.
-- [ ] Đã cân nhắc kênh chia sẻ hạn chế thay public khi audience nhỏ.
-- [ ] Có object ID/source/version và kiểm tra nhãn/category.
-- [ ] Bản nguồn và artifact công khai được phân biệt.
-- [ ] Đã chọn tối thiểu rows/fields/pages cần công khai.
-- [ ] Đã rà soát data category gồm PII, secret, hợp đồng và dữ liệu bên thứ ba.
-- [ ] Không dùng toàn entity, `SELECT *` hoặc file gốc chứa dữ liệu dư.
-- [ ] Redaction/masking/aggregation được kiểm tra trên output thật.
-- [ ] Đã kiểm tra nhóm nhỏ và nguy cơ suy luận nếu xuất số liệu.
-- [ ] Đã kiểm tra hidden sheets, comment, notes, attachment, EXIF, text layer và metadata.
-- [ ] Scanner không đọc được hết thì không coi là “không có vấn đề”.
-- [ ] Có approval đúng người, đúng version, channel và thời hạn.
-- [ ] Có cấu hình origin/CDN/API/storage theo default deny ngoài vùng public đã duyệt.
-- [ ] Đã xét URL ký, share link, quyền list/read, index và preview.
-- [ ] Có rollback/containment path và kế hoạch kiểm thử sau phát hành.
+- [ ] Public purpose, owner, audience, and needed actions defined.
+- [ ] Restricted sharing channels considered before public when audiences are small.
+- [ ] Object ID/source/version identified and labels/categories checked.
+- [ ] Source records and public artifacts kept separate.
+- [ ] Minimal publishable rows/fields/pages selected.
+- [ ] Data categories reviewed including PII, secrets, contracts, third-party data.
+- [ ] No full entities, `SELECT *`, or raw excess-data files used.
+- [ ] Redaction/masking/aggregation verified on actual outputs.
+- [ ] Small groups and inference risks checked for statistical outputs.
+- [ ] Hidden sheets, comments, notes, attachments, EXIF, text layers, metadata checked.
+- [ ] Incomplete scanner reads never treated as "no issues."
+- [ ] Authoritative approval bound to exact version, channel, and duration.
+- [ ] Origin/CDN/API/storage configured default-deny outside approved public zones.
+- [ ] Signed URLs, share links, list/read permissions, indexing, and previews evaluated.
+- [ ] Rollback/containment path and post-release test plan prepared.
 
-### Sau phát hành và trong vận hành
+### Post-release and ongoing operations
 
-- [ ] Anonymous test nhận đúng artifact public, không đọc được nguồn private.
-- [ ] Authenticated user không tự thấy mọi resource của tenant khác.
-- [ ] API/GraphQL không trả field/nested object ngoài contract.
-- [ ] CDN cache đúng audience, version và không rò private response.
-- [ ] Tệp tải thật không chứa dữ liệu bị cấm hoặc bản cũ.
-- [ ] Log/Audit không chứa signed token, cookie, password hoặc bản raw data.
-- [ ] Có registry owner/purpose/label/version/entrypoints của public asset.
-- [ ] Theo dõi drift của resource policies, share links, API schema và search index.
-- [ ] Có review trigger khi asset, owner, policy, label hoặc vendor đổi.
-- [ ] Có lifecycle cho link, origin, CDN cache, preview, search, backup và bản dẫn xuất.
-- [ ] Có quy trình thu hồi và lưu bằng chứng trạng thái thực tế.
-- [ ] Có ca thử dữ liệu canary và quyền sau đổi version/restore.
-- [ ] Khi phát hiện public nhầm, ưu tiên containment và assessment, không chỉ xóa UI link.
-- [ ] Báo cáo rõ điều đã xác minh và giới hạn không thể thu hồi ở bên nhận.
+- [ ] Anonymous tests receive exact public artifacts without reading private sources.
+- [ ] Authenticated users cannot access other tenants' resources.
+- [ ] APIs/GraphQL emit no out-of-contract fields/nested objects.
+- [ ] CDN caches match audience/version without leaking private responses.
+- [ ] Downloaded files contain no forbidden data or stale versions.
+- [ ] Logs/audits omit signed tokens, cookies, passwords, or raw data.
+- [ ] Public asset registry tracks owner/purpose/label/version/entrypoints.
+- [ ] Resource policies, share links, API schemas, and search indexes monitored for drift.
+- [ ] Review triggers exist when assets, owners, policies, labels, or vendors change.
+- [ ] Lifecycles cover links, origins, CDN caches, previews, search, backups, derivatives.
+- [ ] Revocation workflows record verified live states.
+- [ ] Canary tests and post-version/post-restore permission checks run.
+- [ ] Accidental public exposure prioritizes containment and assessment over simply removing UI links.
+- [ ] Reports clearly distinguish verified outcomes from unrecallable recipient limits.
 
-## 25. Ghi nhớ
+## 25. Key takeaway
 
-**Public exposure review là đánh giá sự khác biệt giữa nội dung *được phép công khai* và nội dung *thực sự có thể bị tiếp cận công khai*.** Nhãn `PUBLIC` chỉ có ý nghĩa khi được gắn cho đúng dữ liệu, đúng phiên bản và mục đích; một đường URL hoạt động không phải bằng chứng phê duyệt, và việc xóa URL khỏi giao diện không bảo đảm mọi bản sao đã biến mất.
+**Public exposure review evaluates the gap between content *permitted to be public* and content *actually reachable publicly*.** A `PUBLIC` label holds meaning only when bound to exact data, version, and purpose; a working URL is not approval evidence, and deleting UI links does not guarantee all copies vanished.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, quy trình là **inventory và classification → purpose/audience/action → tạo public derivative tối thiểu → kiểm tra field, nội dung ẩn, metadata và suy luận → phê duyệt theo phiên bản → thực thi quyền trên API/storage/CDN → kiểm thử actual exposure → theo dõi drift, retention, thu hồi và xử lý bản sao**.
+In `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, the workflow is **inventory and classification → purpose/audience/action → build minimal public derivative → check fields, hidden content, metadata, and inference → versioned approval → enforce on APIs/storage/CDN → test actual exposure → monitor drift, retention, revocation, and copy handling**.
 
-Mục tiêu không phải ngăn mọi hoạt động xuất bản, mà là **công bố đúng thông tin cần thiết với đúng audience và quyền, trong khi giữ các phần không cần thiết ngoài bề mặt công khai**.
+The objective is not halting publication, but **releasing exact needed information to the exact right audience and permissions while keeping everything unneeded off the public surface**.
 
-**Tài liệu tham khảo định hướng:** OWASP Authorization Cheat Sheet, OWASP API Security Top 10 (Broken Object Level Authorization, Broken Object Property Level Authorization, Security Misconfiguration), OWASP Logging Cheat Sheet; NIST Privacy Framework về data minimization và quản trị rủi ro; NIST SP 800-53 về access control, audit và bảo vệ thông tin; tài liệu chính thức của nền tảng object storage, CDN, CMS, search và signed URL đang triển khai để xác minh semantics thực tế. Các ma trận, YAML/JSON, SQL, Java và sơ đồ chỉ phục vụ học tập, cần đối chiếu chính sách, hợp đồng, công nghệ và nghĩa vụ áp dụng.
+**Orienting references:** OWASP Authorization Cheat Sheet, OWASP API Security Top 10 (Broken Object Level Authorization, Broken Object Property Level Authorization, Security Misconfiguration), OWASP Logging Cheat Sheet; NIST Privacy Framework on data minimization and risk management; NIST SP 800-53 on access control, audit, and information protection; official documentation of deployed object storage, CDN, CMS, search, and signed URL platforms to verify real semantics. Matrices, YAML/JSON, SQL, Java, and diagrams are strictly educational and must be checked against organizational policies, contracts, technologies, and applicable obligations.

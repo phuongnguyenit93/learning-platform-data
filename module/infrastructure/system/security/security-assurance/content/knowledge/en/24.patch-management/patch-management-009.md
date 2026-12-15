@@ -1,49 +1,49 @@
-# Theo dõi patch coverage – Đo lường độ bao phủ bản vá bằng bằng chứng
+# Tracking Patch Coverage – Measuring Patch Coverage with Evidence
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Định nghĩa **patch coverage** và phân biệt với patch deployment success, vulnerability remediation, SLA compliance, scanner coverage và security assurance.
-- Xây dựng **mẫu số đúng** từ asset inventory, patch applicability, phạm vi thời gian và các nghĩa vụ vá; tránh làm đẹp chỉ số bằng cách loại bỏ các tài sản chưa có dữ liệu.
-- Phân biệt các trạng thái **applicable, not applicable có bằng chứng, installed, effective, pending reboot, failed, rolled back, deferred, exception và unknown**.
-- Xác minh bản vá thực sự có hiệu lực trên **host, VM, container, Kubernetes workload, Java dependency, image và managed service** thay vì chỉ thấy package đã được tải về.
-- Thiết kế inventory/reconciliation, freshness rule, data provenance, denominator confidence và quality gates để không đánh đồng “không thấy lỗi” với “đã vá”.
-- Phân tích các chỉ số: asset coverage, asset–patch obligation coverage, deadline/SLA compliance, critical exposure, deployment success, scan coverage và thời gian khắc phục.
-- Xây dashboard theo business criticality, Internet exposure, environment, vulnerability exploitability và patch cohort; tách tỷ lệ trung bình với **số lượng critical gaps thực tế**.
-- Tạo mẫu evidence register, requirement/acceptance criteria, kiểm thử dữ liệu, drift detection, finding và escalation.
-- Thực hành với ví dụ Java 17, JUnit 5, Linux/Windows/Kubernetes và hai case study trong chương trình **SECURITY_SECURITY_ASSURANCE**.
+- Define **patch coverage** and distinguish it from patch deployment success, vulnerability remediation, SLA compliance, scanner coverage, and security assurance.
+- Construct a **valid denominator** from asset inventories, patch applicability, time windows, and patching obligations; avoid inflating metrics by dropping unmeasured assets.
+- Distinguish states: **applicable, verified not applicable, installed, effective, pending reboot, failed, rolled back, deferred, exception, and unknown**.
+- Verify patches are genuinely active across **hosts, VMs, containers, Kubernetes workloads, Java dependencies, images, and managed services** rather than seeing only downloaded packages.
+- Design inventory/reconciliation, freshness rules, data provenance, denominator confidence, and quality gates so "no defects seen" is never equated with "patched".
+- Analyze metrics: asset coverage, asset–patch obligation coverage, deadline/SLA compliance, critical exposures, deployment success, scan coverage, and time to remediate.
+- Build dashboards segmented by business criticality, Internet exposure, environment, exploitability, and patch cohort; pair average percentages with **absolute counts of real critical gaps**.
+- Create evidence register templates, requirements/acceptance criteria, data tests, drift detection, findings, and escalations.
+- Practice with Java 17, JUnit 5, Linux/Windows/Kubernetes examples, and two case studies in **SECURITY_SECURITY_ASSURANCE**.
 
-## 1. Patch coverage là gì?
+## 1. What Is Patch Coverage?
 
-**Patch coverage (độ bao phủ bản vá)** mô tả tỷ lệ hoặc mức độ các **tài sản/nghĩa vụ vá thuộc phạm vi** đã được triển khai và xác minh một cách phù hợp. Chỉ số này giúp tổ chức biết phần nào trong diện cần xử lý đã đạt trạng thái vá được chấp nhận, phần nào còn thiếu và mức tin cậy của kết luận.
+**Patch coverage** describes the proportion or extent to which **in-scope assets/patching obligations** have been deployed and appropriately verified. This metric tells organizations what portion of required targets reached an acceptable patch state, what remains missing, and how confident the conclusion is.
 
-Trong quản lý bản vá, câu “đã deploy patch” chưa đủ. Cần chứng minh:
+In patch management, saying "patch deployed" is insufficient. Prove:
 
-1. Đã biết **tài sản nào** phải đánh giá.
-2. Đã biết **bản vá hoặc trạng thái đích nào** áp dụng cho tài sản đó.
-3. Bản vá/configuration/fixed version đã có trên **instance thực sự chạy**.
-4. Các bước cần để có hiệu lực như restart, rollout, failover, rebuild hoặc migration đã hoàn thành khi cần.
-5. Không có rollback, host/image cũ hoặc đường thực thi khác giữ vulnerability.
-6. Có telemetry/test/evidence đủ mới và đúng scope để đưa vào tử số.
-7. Việc chưa rõ, hết hạn evidence hoặc ngoại lệ vẫn được trình bày, không biến mất khỏi báo cáo.
+1. You know **which assets** must be evaluated.
+2. You know **which patch or target state** applies to each asset.
+3. The patch/configuration/fixed version resides on the **actually running instance**.
+4. Necessary activation steps—restarts, rollouts, failovers, rebuilds, or migrations—finished where needed.
+5. No rollbacks, old hosts/images, or alternate execution paths retain the vulnerability.
+6. Telemetry/tests/evidence are sufficiently fresh and properly scoped for numerator inclusion.
+7. Unknowns, expired evidence, and exceptions remain visible rather than disappearing from reports.
 
-Trong dịch vụ **SECURITY_SECURITY_ASSURANCE**, patch coverage là một **security assurance claim có điều kiện**: “Trong tập tài sản và patch requirements đã xác định, bao nhiêu nghĩa vụ có bằng chứng xác nhận bản vá hiệu lực ở thời điểm đánh giá?”. Nhóm phải truy được từ **risk và requirement → asset/patch → triển khai → xác minh → evidence → finding/remediation/retest**, không chỉ xem một tỷ lệ phần trăm.
+Within **SECURITY_SECURITY_ASSURANCE**, patch coverage is a **conditional security assurance claim**: "Across the defined asset set and patch requirements, how many obligations carry evidence confirming an active patch at the evaluation timestamp?". Teams must trace **risk and requirements → assets/patches → deployment → verification → evidence → findings/remediation/retesting**, rather than watching a single percentage.
 
-### Ví dụ dễ nhầm
+### Easily Confused Example
 
-Nhóm vận hành báo: “Đã triển khai bản vá tới 98% máy chủ”. Nhưng:
-- 14 VM không cài agent nên không nằm trong dashboard.
-- 7 Windows servers đã cài update nhưng còn pending reboot.
-- Một số Kubernetes nodes đã vá nhưng container images vẫn dùng dependency dễ bị khai thác.
-- Một Java service đã nâng `pom.xml` nhưng release production vẫn chạy JAR cũ.
-- Các host vừa được tạo từ golden image lỗi không có trong đợt scan.
+Operations reports: "Deployed patches to 98% of servers." Yet:
+- 14 VMs lack agents and are absent from the dashboard.
+- 7 Windows servers installed the update but remain pending reboot.
+- Some Kubernetes nodes were patched, while container images still bundle an exploitable dependency.
+- A Java service bumped `pom.xml`, yet production runs the old JAR.
+- Hosts newly spawned from a flawed golden image missed the scan window.
 
-Con số 98% có thể là **job delivery success trên các máy nhìn thấy**, không phải patch coverage hoặc vulnerability remediation coverage của toàn hệ thống. Phải xác định **mẫu số, trạng thái hoàn thành, nguồn evidence và thời điểm** trước khi công bố.
+That 98% may reflect **job delivery success across visible hosts**, not true patch coverage or vulnerability remediation coverage across the system. Define **denominator, completion state, evidence sources, and timestamp** before publishing.
 
-## 2. Patch coverage nằm ở đâu trong patch management?
+## 2. Where Does Patch Coverage Sit in Patch Management?
 
-Quy trình quản lý bản vá thường gồm:
+Patch management workflows typically span:
 
 ~~~mermaid
 flowchart LR
@@ -58,196 +58,196 @@ flowchart LR
     M --> I
 ~~~
 
-Patch coverage **không tự thay thế** các hoạt động khác:
+Patch coverage **does not replace** other activities:
 
-| Thước đo/hoạt động | Câu hỏi | Không tự chứng minh |
+| Measure / Activity | Question | What It Does Not Prove |
 | --- | --- | --- |
-| **Inventory coverage** | Có nhận diện đủ assets thuộc scope? | Assets đã vá |
-| **Scan coverage** | Scanner có kiểm tra được các assets? | Patch hiệu lực |
-| **Deployment success** | Job/tool nói áp dụng thành công? | Runtime đang chạy fixed code |
-| **Package installed** | Package hoặc KB đã có trong inventory? | Đã restart/load fixed binary khi cần |
-| **Patch coverage** | Trong nghĩa vụ thuộc scope, bao nhiêu đã **verified effective**? | Không còn vulnerability khác |
-| **Vulnerability remediation coverage** | Bao nhiêu findings/exposures được xác minh đã sửa? | Mọi bản vá baseline đều đạt |
-| **SLA compliance** | Bao nhiêu nghĩa vụ đáp ứng deadline theo policy? | Toàn bộ nghĩa vụ hiện đã vá |
-| **Exception coverage** | Bao nhiêu deferred findings có acceptance hợp lệ? | Findings đã fixed |
-| **Security assurance** | Claim có đủ evidence đúng version/deployment/scope? | Rủi ro không thể xảy ra trong tương lai |
+| **Inventory coverage** | Were all in-scope assets identified? | Assets are patched |
+| **Scan coverage** | Did scanners inspect the assets? | Patches are active |
+| **Deployment success** | Did the tool report apply succeeded? | Runtime executes fixed code |
+| **Package installed** | Is the package or KB listed in inventory? | Restart/reload of fixed binary occurred where needed |
+| **Patch coverage** | Of in-scope obligations, how many are **verified effective**? | Zero other vulnerabilities remain |
+| **Vulnerability remediation coverage** | How many findings/exposures are verified fixed? | All baseline patches met |
+| **SLA compliance** | How many obligations met policy deadlines? | All obligations currently patched |
+| **Exception coverage** | How many deferred findings have valid acceptances? | Findings are fixed |
+| **Security assurance** | Does claim have exact version/deployment/scope evidence? | Risk cannot occur in the future |
 
-**Patch coverage là một chỉ số về tình trạng áp dụng**, không phải tuyên bố hệ thống “không còn lỗ hổng”.
+**Patch coverage measures application posture**, never a declaration that the system "has zero vulnerabilities".
 
-## 3. Đơn vị đo: coverage của cái gì?
+## 3. Unit of Measurement: Coverage of What?
 
-Không có một mẫu số duy nhất phù hợp mọi tình huống. Phải nêu rõ **unit of analysis**.
+No single denominator fits every context. State the exact **unit of analysis**.
 
-### 3.1. Asset coverage
+### 3.1. Asset Coverage
 
-Mỗi host/workload tính một lần nếu nó đạt **tất cả patch requirements bắt buộc trong baseline**.
+Each host/workload counts once if it meets **all mandatory baseline patch requirements**.
 
-- Phù hợp: nhìn nhanh tình trạng compliance của fleet.
-- Giới hạn: một host thiếu một critical patch và một host thiếu 20 patches đều tính là một host chưa compliant.
-- Phải có quy định thế nào là “fully patched” theo baseline/time window.
+- Good for: quick view of fleet compliance.
+- Limitation: a host missing one critical patch and one missing 20 patches both count as one non-compliant host.
+- Requires defining "fully patched" per baseline/time window.
 
-### 3.2. Asset–patch obligation coverage
+### 3.2. Asset–Patch Obligation Coverage
 
-Mỗi cặp **(asset, patch requirement)** áp dụng được tính là một nghĩa vụ.
+Each applicable **(asset, patch requirement)** pair counts as one obligation.
 
-Ví dụ:
-- `vm-01` cần `OS-PATCH-A` và `OS-PATCH-B` → **2** obligations.
-- `vm-02` chỉ cần `OS-PATCH-A` → **1** obligation.
+Example:
+- `vm-01` needs `OS-PATCH-A` and `OS-PATCH-B` → **2** obligations.
+- `vm-02` needs `OS-PATCH-A` only → **1** obligation.
 
-Nếu cả hai bản vá đã hiệu lực trên `vm-01` nhưng `vm-02` thiếu patch A:
+If both patches are active on `vm-01` while `vm-02` lacks patch A:
 - Verified = 2 obligations.
 - Applicable obligations = 3.
-- Coverage = `2/3 ≈ 66,7%`.
+- Coverage = `2/3 ≈ 66.7%`.
 
-Thước đo này hữu ích cho patch campaign và requirement traceability, nhưng có thể che chuyện một asset cực kỳ quan trọng chưa vá nếu gộp mọi cặp với trọng số bằng nhau.
+Useful for patch campaigns and requirement traceability, yet equal weighting can hide an unpatched ultra-critical asset.
 
-### 3.3. Vulnerability–asset coverage
+### 3.3. Vulnerability–Asset Coverage
 
-Đơn vị là **(asset, vulnerability finding)** sau khi xác minh applicability. Một bản vá có thể sửa nhiều vulnerabilities; ngược lại một vulnerability có thể cần kết hợp package update và configuration change. Không được đồng nhất số patches với số CVEs.
+Unit is **(asset, vulnerability finding)** post-applicability check. One patch may resolve multiple vulnerabilities; conversely, one vulnerability may require combining a package update and a config change. Never equate patch counts with CVE counts.
 
-### 3.4. Release/image coverage
+### 3.4. Release/Image Coverage
 
-Đơn vị là **image digest, deployment hoặc workload instance**:
-- Có bao nhiêu replicas chạy đúng fixed digest?
-- Có image cũ còn ở node, scheduled job, CronJob hoặc rollback registry không?
-- Có deployment mới từ base image cũ không?
+Unit is **image digest, deployment, or workload instance**:
+- How many replicas run the exact fixed digest?
+- Do old images linger on nodes, scheduled jobs, CronJobs, or rollback registries?
+- Are new deployments spinning up from old base images?
 
-**Docker tag mutable không đủ làm định danh patch status**. Cần digest/runtime identity. “Image đã build” không nghĩa “image đang chạy”.
+**Mutable Docker tags cannot identify patch status.** Require digests/runtime identities. "Image built" does not mean "image running".
 
-### 3.5. Các phép đo phải được đặt tên
+### 3.5. Named Metrics
 
-| Tên chỉ số | Đơn vị | Ví dụ câu hỏi |
+| Metric Name | Unit | Example Question |
 | --- | --- | --- |
-| Fleet patch-baseline coverage | Host/workload | Bao nhiêu assets đạt toàn bộ baseline? |
-| Patch obligation coverage | Asset–patch requirement | Bao nhiêu nghĩa vụ có evidence effective? |
-| Critical exposure coverage | Critical/exposed obligations | Bao nhiêu gap ở public-facing services đã được xử lý? |
-| Vulnerability remediation coverage | Affected asset–finding | Có bao nhiêu exposures hết affected? |
-| Deployment completion | Jobs/targets | Tool triển khai hoàn tất ở bao nhiêu target? |
-| Evidence coverage | Obligations with acceptable observations | Bao nhiêu nghĩa vụ có trạng thái được chứng minh? |
+| Fleet patch-baseline coverage | Host/workload | How many assets meet the full baseline? |
+| Patch obligation coverage | Asset–patch requirement | How many obligations have effective evidence? |
+| Critical exposure coverage | Critical/exposed obligations | How many public-facing gaps are resolved? |
+| Vulnerability remediation coverage | Affected asset–finding | How many exposures are no longer affected? |
+| Deployment completion | Jobs/targets | On how many targets did the deploy tool finish? |
+| Evidence coverage | Obligations with acceptable observations | How many obligations have proven statuses? |
 
-Không trộn các tỷ lệ với mẫu số khác nhau rồi kết luận chung “patch coverage 95%”.
+Never blend ratios with mismatched denominators and report a generic "95% patch coverage".
 
-## 4. Xác định phạm vi và mẫu số đáng tin
+## 4. Establishing Scope and a Trustworthy Denominator
 
-### 4.1. Bắt đầu từ scope được phê duyệt
+### 4.1. Start from Approved Scope
 
-Các chiều cần xác định:
-- Hệ thống, owner, business unit và service.
-- Production/staging/dev và quy tắc bao gồm.
-- Cloud account/project/subscription, datacenter, cluster và region.
-- Host/VM, bare metal, VDI, laptop, appliance, container base image và managed services.
-- OS, middleware, libraries, runtime, firmware, network device và patch families theo scope.
-- Asset criticality, data classification và network exposure.
-- Snapshot timestamp hoặc reporting window.
-- Policy/baseline version và patch applicability source.
+Dimensions to define:
+- Systems, owners, business units, and services.
+- Production/staging/dev and inclusion rules.
+- Cloud accounts/projects/subscriptions, datacenters, clusters, and regions.
+- Hosts/VMs, bare metal, VDI, laptops, appliances, container base images, managed services.
+- In-scope OSes, middleware, libraries, runtimes, firmware, network devices, patch families.
+- Asset criticality, data classification, and network exposure.
+- Snapshot timestamp or reporting window.
+- Policy/baseline version and patch applicability source.
 
-**Đừng xác định mẫu số từ “các máy agent đang gửi telemetry”** nếu tổ chức còn assets không có agent. Đó là denominator bias.
+**Never build your denominator from "machines currently sending agent telemetry"** if agentless assets exist. That creates denominator bias.
 
-### 4.2. Nguồn để dựng inventory
+### 4.2. Inventory Sources
 
-| Nguồn | Điểm mạnh | Hạn chế |
+| Source | Strength | Limitation |
 | --- | --- | --- |
-| CMDB/service catalog | Owner, business context, criticality | Có thể chưa cập nhật |
-| Cloud/VM inventory | Running/terminated instances, tags, regions | Không tự thấy mọi software |
-| Endpoint/patch agents | Installed package và job status | Unmanaged/offline assets vắng mặt |
-| Vulnerability scanner | Detections, versions, exposure | Coverage và detection limitations |
-| Container registry | Image manifests và digests | Image tồn tại không có nghĩa đã deploy |
-| Kubernetes API | Pods, nodes, images, rollout hiện tại | Job/cluster khác có thể chưa inventory |
-| CI/CD artifact records | Build/deployment identity | Release chưa chắc vào mọi runtime |
-| SBOM/dependency graph | Package identity trong artifact được mô tả | SBOM có thể thiếu/bị lệch build |
-| Network discovery | Phát hiện unmanaged hosts/services | Không luôn xác định owner |
-| Asset ownership attestations | Xác nhận scope/ngoại lệ vận hành | Có thể không có telemetry độc lập |
+| CMDB/service catalog | Owners, business context, criticality | Can go stale |
+| Cloud/VM inventory | Running/terminated instances, tags, regions | Does not auto-inspect all internal software |
+| Endpoint/patch agents | Installed packages and job statuses | Unmanaged/offline assets absent |
+| Vulnerability scanners | Detections, versions, exposure | Coverage and detection limits |
+| Container registries | Image manifests and digests | Existence does not mean deployed |
+| Kubernetes API | Live pods, nodes, images, rollouts | Other jobs/clusters may go uninventoried |
+| CI/CD artifact records | Build/deployment identities | Releases may not reach all runtimes |
+| SBOM/dependency graphs | Component identities inside described artifacts | SBOMs may be incomplete or lag builds |
+| Network discovery | Catches unmanaged hosts/services | Does not always identify owners |
+| Asset ownership attestations | Confirms scope/operational exceptions | May lack independent telemetry |
 
-### 4.3. Hợp nhất và khử trùng lặp
+### 4.3. Merging and Deduplicating
 
-Một asset có thể xuất hiện với hostname, IP, cloud instance ID, VM UUID, endpoint agent ID hoặc Kubernetes UID. Phải định nghĩa **identity rule theo asset class** và không gộp sai:
-- IP động không phải primary key đáng tin cho VM.
-- Hostname có thể tái sử dụng.
-- Một container image digest có thể chạy ở nhiều deployments.
-- Một image tag có thể trỏ tới digest khác nhau theo thời gian.
-- Một node có nhiều pods, patch node OS không vá application libraries.
-- Một service trải nhiều regions cần kiểm tra các release/deployments tương ứng.
+One asset may appear by hostname, IP, cloud instance ID, VM UUID, endpoint agent ID, or Kubernetes UID. Define **per-class identity rules** and avoid bad merges:
+- Dynamic IPs are unreliable primary keys for VMs.
+- Hostnames can be reused.
+- One container image digest can run across multiple deployments.
+- One image tag can point to different digests over time.
+- One node runs multiple pods; patching node OS does not patch app libraries.
+- Multi-region services require checking corresponding regional releases/deployments.
 
-Lưu mapping và provenance khi reconcile. Nếu không xác định được asset identity, tạo **reconciliation gap**, không lặng lẽ xóa khỏi population.
+Retain mappings and provenance during reconciliation. When asset identity cannot be resolved, log a **reconciliation gap**—never silently drop it from the population.
 
-### 4.4. Applicability phải có bằng chứng
+### 4.4. Applicability Must Be Evidenced
 
-Patch requirement chỉ áp dụng nếu thỏa điều kiện, ví dụ:
-- OS version/architecture có affected build.
-- Package/version và config đang affected.
-- Vendor advisory áp dụng cho firmware model.
-- Product feature/code path thuộc scope cần khắc phục.
-- Bản vá được thay thế bởi superseding patch hoặc fixed backport tương đương theo advisory/vendor.
+A patch requirement applies only when conditions match, e.g.:
+- OS version/architecture matches affected builds.
+- Package/version and configs are affected.
+- Vendor advisory applies to the firmware model.
+- Product feature/code path sits within remediation scope.
+- Patch is superseded by a superseding patch or equivalent fixed backport per advisory/vendor.
 
-**Not applicable** phải có nguồn xác minh; không dùng “scan không báo” làm bằng chứng nếu scan bị thiếu nguồn. Khi applicability chưa biết, cần theo dõi trạng thái **UNKNOWN_APPLICABILITY**, thường vẫn đưa vào tập nghĩa vụ chưa xác định cho tới khi triage.
+**Not applicable** requires a verified source; never use "scan reported nothing" as proof if the scanner lacked access/sources. Track uncertain applicability as **UNKNOWN_APPLICABILITY**, keeping it in the unresolved set until triaged.
 
-### 4.5. EOL và tài sản không còn hỗ trợ
+### 4.5. EOL and Unsupported Assets
 
-Một host unsupported không được loại khỏi mẫu số chỉ vì vendor không còn patch. Cần:
-- Ghi tình trạng unsupported/no fix.
-- Xác định risk treatment (upgrade/migrate/isolate/decommission).
-- Giữ gap hoặc risk exposure đúng scope.
-- Chỉ loại khỏi active population khi đã **decommission được kiểm chứng**, không chỉ tạo ticket.
-- Ngoại lệ/risk acceptance có thẩm quyền không tự biến host thành patched.
+An unsupported host must not leave the denominator merely because the vendor stopped shipping patches. You must:
+- Record unsupported/no-fix status.
+- Define risk treatment (upgrade/migrate/isolate/decommission).
+- Preserve the gap or scoped risk exposure.
+- Exclude from active population only upon **verified decommissioning**, not merely opening a ticket.
+- Authorized exceptions/risk acceptances never turn hosts into patched.
 
-## 5. Patch lifecycle và trạng thái kiểm chứng
+## 5. Patch Lifecycle and Verification States
 
-### 5.1. State model
+### 5.1. State Model
 
-| Trạng thái | Diễn giải | Tính vào verified numerator? |
+| State | Interpretation | Included in Verified Numerator? |
 | --- | --- | --- |
-| **CANDIDATE** | Có patch requirement cần đánh giá | Chưa |
-| **NOT_APPLICABLE_VERIFIED** | Không áp dụng, có evidence đúng scope | Loại khỏi mẫu số áp dụng, báo riêng |
-| **UNKNOWN_APPLICABILITY** | Chưa biết có áp dụng không | Không; theo dõi như unresolved |
-| **APPLICABLE_NOT_PATCHED** | Xác nhận cần vá nhưng chưa làm | Không |
-| **SCHEDULED** | Đã lên lịch | Không |
-| **DOWNLOADED/STAGED** | Đã tải hoặc chuẩn bị rollout | Không |
-| **DEPLOYING** | Đang triển khai | Không |
-| **INSTALLED_PENDING_RESTART** | Package/KB cài nhưng chưa active nếu cần restart | Không |
-| **DEPLOY_FAILED** | Thất bại hoặc không xác định kết quả | Không |
-| **ROLLED_BACK** | Quay lại affected build/version | Không |
-| **VERIFIED_EFFECTIVE** | Đúng fixed state trên runtime, có evidence còn fresh | **Có** |
-| **DEFERRED_APPROVED** | Có ngoại lệ hợp lệ hoặc approved defer | Không |
-| **MITIGATED_NOT_PATCHED** | Control giảm exposure nhưng chưa vá | Không |
-| **UNKNOWN/STALE_EVIDENCE** | Dữ liệu thiếu, sai scope hoặc quá cũ | Không |
+| **CANDIDATE** | Patch requirement awaiting evaluation | Not yet |
+| **NOT_APPLICABLE_VERIFIED** | Inapplicable, with properly scoped evidence | Excluded from eligible denominator, reported separately |
+| **UNKNOWN_APPLICABILITY** | Applicability unknown | No; tracked as unresolved |
+| **APPLICABLE_NOT_PATCHED** | Confirmed needing patch, unhandled | No |
+| **SCHEDULED** | Scheduled | No |
+| **DOWNLOADED/STAGED** | Downloaded or staged for rollout | No |
+| **DEPLOYING** | Deploying | No |
+| **INSTALLED_PENDING_RESTART** | Package/KB installed, inactive pending restart if required | No |
+| **DEPLOY_FAILED** | Failed or inconclusive outcome | No |
+| **ROLLED_BACK** | Reverted to affected build/version | No |
+| **VERIFIED_EFFECTIVE** | Exact fixed state running on runtime with fresh evidence | **Yes** |
+| **DEFERRED_APPROVED** | Valid exception or approved deferral | No |
+| **MITIGATED_NOT_PATCHED** | Exposure-reducing control active, unpatched | No |
+| **UNKNOWN/STALE_EVIDENCE** | Missing, mis-scoped, or expired data | No |
 
-Nếu một bản vá là **hotpatch và thực sự có hiệu lực không cần reboot** theo cơ chế vendor đã xác minh, có thể đánh dấu VERIFIED_EFFECTIVE. Không dùng “mọi Linux/Windows đều cần reboot” hoặc “mọi patch không cần reboot”; quyết định theo package/runtime và evidence.
+If a patch is a **hotpatch truly active without rebooting** per a verified vendor mechanism, it may mark `VERIFIED_EFFECTIVE`. Never assume "all Linux/Windows patches need reboots" or "none need reboots"; decide by package/runtime and evidence.
 
-### 5.2. Installed không đồng nghĩa effective
+### 5.2. Installed Does Not Equal Effective
 
-Một package có thể đã được tải/cài nhưng:
-- Process vẫn giữ old library đã map trong memory.
-- Kernel mới chưa boot.
-- Windows update pending restart.
-- Kubernetes deployment vẫn chạy image cũ.
-- Replica hoặc node khác chưa rollout.
-- Workload đang chạy container image khác image vừa scan.
-- Job rollback sau deployment failure.
-- Phần mềm có nhiều copy của cùng library, một copy vẫn vulnerable.
+A package may be downloaded/installed while:
+- Processes still hold old libraries mapped in memory.
+- The new kernel has not booted.
+- Windows Update awaits restart.
+- Kubernetes deployments still run the old image.
+- Other replicas or nodes have not rolled out.
+- Workloads run a different container image than scanned.
+- Jobs rolled back after deployment failure.
+- Software holds multiple copies of a library, leaving one vulnerable.
 
-Tùy patch type, cần xác minh **loaded module, running kernel, process version, image digest, process restart hoặc end-to-end behavior**.
+Depending on patch type, verify **loaded modules, running kernels, process versions, image digests, process restarts, or end-to-end behavior**.
 
-### 5.3. “Patched” phải dựa trên effective fix semantics
+### 5.3. "Patched" Must Rest on Effective Fix Semantics
 
-Một package Linux có thể dùng **security backport**: version string không giống upstream fixed version nhưng vendor package có patch. Một Windows update có thể được supersede bởi cumulative update. Vì vậy:
-- Không chỉ so sánh lexical version number.
-- Dùng vendor advisories/fixed build metadata thích hợp.
-- Đối chiếu OS distribution release, channel, package build hoặc supersedence.
-- Gắn kết luận vào advisory/patch rule version và artifact thực tế.
-- Retest critical vulnerability khi cần, vì presence của KB/package không tự chứng minh mọi exploit path đã hết.
+Linux packages may use **security backports**: version strings differ from upstream fixed versions while vendor packages carry the patch. Windows updates may be superseded by cumulative updates. Thus:
+- Never compare lexical version numbers alone.
+- Use appropriate vendor advisories/fixed-build metadata.
+- Cross-check OS distribution releases, channels, package builds, or supersedence.
+- Tie conclusions to advisory/patch rule versions and actual artifacts.
+- Retest critical vulnerabilities when needed, as KB/package presence does not prove all exploit paths are closed.
 
-## 6. Công thức và diễn giải tỷ lệ
+## 6. Formulas and Ratio Interpretation
 
-### 6.1. Phân loại tập hợp
+### 6.1. Set Definitions
 
-Tại snapshot time `t`, định nghĩa:
+At snapshot time `t`, define:
 
-- **Candidate universe U(t):** các cặp asset–patch requirement có thể liên quan theo inventory và baseline đã phê duyệt.
-- **Verified not applicable N(t):** cặp được loại khỏi áp dụng **có bằng chứng đáng tin**.
-- **Eligible denominator D(t):** tập `U(t) \ N(t)`, bao gồm cặp applicable và cặp chưa rõ applicability cần điều tra.
-- **Verified effective V(t):** tập con `D(t)` có patch/runtime evidence hợp lệ, fresh và không bị rolled back.
+- **Candidate universe U(t):** asset–patch requirement pairs potentially relevant per approved inventory and baseline.
+- **Verified not applicable N(t):** pairs excluded from applicability **with trustworthy evidence**.
+- **Eligible denominator D(t):** set `U(t) \ N(t)`, covering both confirmed applicable pairs and unknown-applicability pairs needing investigation.
+- **Verified effective V(t):** subset of `D(t)` with valid, fresh patch/runtime evidence and no rollbacks.
 
-Vậy:
+Thus:
 
 ~~~text
 Patch obligation coverage (%) =
@@ -257,492 +257,492 @@ Patch obligation coverage (%) =
 Eligible obligations =
     candidate in-scope obligations − verified_not_applicable
 
-Unknown applicability / stale evidence / approved deferral
-    vẫn thuộc denominator cho tới khi có quyết định loại trừ phù hợp.
+Unknown applicability / stale evidence / approved deferrals
+    remain in the denominator until an appropriate exclusion decision occurs.
 ~~~
 
-**Denominator bằng 0** không được báo 100% theo mặc định: hiển thị `N/A (0 eligible obligations)` với inventory scope và reason rõ ràng. Nếu không biết population, kết quả là `INCONCLUSIVE`, không phải `N/A`.
+**Zero denominator** must never default to 100%: display `N/A (0 eligible obligations)` with clear inventory scope and rationale. If the population itself is unknown, output `INCONCLUSIVE`, not `N/A`.
 
-### 6.2. Ví dụ tính toán
+### 6.2. Calculation Example
 
-Trong một patch cohort có 132 candidate asset–patch pairs:
-- 12 **NOT_APPLICABLE_VERIFIED** có evidence.
+In a patch cohort with 132 candidate asset–patch pairs:
+- 12 **NOT_APPLICABLE_VERIFIED** with evidence.
 - 72 **VERIFIED_EFFECTIVE**.
 - 18 **APPLICABLE_NOT_PATCHED**.
 - 10 **INSTALLED_PENDING_RESTART**.
 - 8 **DEPLOY_FAILED**.
 - 7 **UNKNOWN/STALE**.
-- 5 **DEFERRED_APPROVED** nhưng còn affected.
+- 5 **DEFERRED_APPROVED**, yet still affected.
 
-Tổng eligible = 132 − 12 = **120**, đúng bằng 72 + 18 + 10 + 8 + 7 + 5.
+Total eligible = 132 − 12 = **120**, matching 72 + 18 + 10 + 8 + 7 + 5.
 
 ~~~text
 Coverage = 72 / 120 × 100 = 60%
 
-Not applicable verified: 12 (báo riêng)
-Pending restart:        10 (chưa tính numerator)
-Approved deferrals:      5 (chưa vá; giữ denominator)
-Unknown/stale:           7 (không tự tính patched)
+Not applicable verified: 12 (reported separately)
+Pending restart:        10 (not counted in numerator)
+Approved deferrals:      5 (unpatched; retained in denominator)
+Unknown/stale:           7 (not auto-counted patched)
 ~~~
 
-Nếu dashboard loại 5 exceptions và 7 unknown khỏi denominator rồi báo 72/108 = 66,7%, nó đang mô tả **một population khác**, không phải coverage đầy đủ ban đầu. Phải công bố chính xác exclusion criteria, lý do và risk implication. Ngoại lệ có thể ảnh hưởng **policy compliance** khi đúng thẩm quyền nhưng **không làm tăng technical patch coverage**.
+If a dashboard drops the 5 exceptions and 7 unknowns from the denominator to report 72/108 = 66.7%, it describes **a different population**, not the original full coverage. Publish exact exclusion criteria, reasons, and risk implications. Exceptions may affect **policy compliance** when properly authorized, yet **never raise technical patch coverage**.
 
-### 6.3. Asset-level metric
+### 6.3. Asset-Level Metric
 
-Một asset được tính “fully patched” chỉ khi:
-- Đã biết đầy đủ relevant patch baseline cho asset.
-- Mọi applicable obligations đã VERIFIED_EFFECTIVE.
-- Không có UNKNOWN/STALE nghĩa vụ bắt buộc.
-- Evidence còn hạn theo policy.
+An asset counts "fully patched" only when:
+- Its full relevant patch baseline is known.
+- Every applicable obligation is `VERIFIED_EFFECTIVE`.
+- Zero mandatory obligations are `UNKNOWN/STALE`.
+- Evidence remains within policy freshness limits.
 
 ~~~text
 Fleet patch-baseline coverage (%) =
     100 × fully_verified_assets / all_in_scope_assets
 ~~~
 
-Nếu một asset không có đủ applicability inventory, nó chưa phải fully verified. Đừng gộp asset không có telemetry như đã đạt.
+If an asset lacks full applicability inventory, it is not fully verified. Never treat missing telemetry as compliant.
 
-### 6.4. SLA compliance khác coverage
+### 6.4. SLA Compliance Differs from Coverage
 
-Ví dụ: một patch chưa deploy nhưng remediation deadline **chưa đến**. Nó làm technical coverage thấp hơn 100%, nhưng chưa nhất thiết vi phạm SLA.
+Example: a patch is not yet deployed, yet its remediation deadline **has not arrived**. Technical coverage is under 100%, without necessarily breaching SLA.
 
-Ngược lại, một patch đã deploy **sau deadline** có thể làm current coverage tăng, nhưng không xóa lịch sử SLA breach. Hai chỉ số nên báo riêng:
+Conversely, a patch deployed **after its deadline** raises current coverage without erasing the historical SLA breach. Report separately:
 
-- **Current verified patch coverage:** đã hiệu lực tại snapshot `t` hay chưa.
-- **Deadline performance:** đã xử lý đúng hạn theo policy/vulnerability risk chưa.
-- **Open overdue:** số nghĩa vụ quá hạn còn affected.
-- **Historical lateness:** số nghĩa vụ đã sửa nhưng từng quá hạn.
+- **Current verified patch coverage:** effective at snapshot `t`.
+- **Deadline performance:** resolved on time per policy/vulnerability risk.
+- **Open overdue:** overdue obligations still affected.
+- **Historical lateness:** resolved obligations that breached deadlines.
 
-Không reset deadline khi đổi ticket/scanner ID hoặc tạo exception trễ.
+Never reset deadlines when swapping ticket/scanner IDs or issuing late exceptions.
 
-## 7. Mốc thời gian, cohort và denominator drift
+## 7. Timelines, Cohorts, and Denominator Drift
 
-### 7.1. Theo dõi một cohort cố định
+### 7.1. Tracking a Fixed Cohort
 
-Một patch campaign thường chốt một cohort: ví dụ các assets và patch requirements xác định ở thời điểm `t0`. Đo:
-- Coverage tại `t0`.
-- Coverage sau 24h, 7 ngày hoặc từng maintenance wave theo lịch.
-- Khi kết thúc, số verified/overdue/unknown/exception.
-- Assets bổ sung sau `t0` như một cohort mới hoặc được thêm theo rule minh bạch.
+Patch campaigns often lock a cohort: assets and patch requirements fixed at time `t0`. Measure:
+- Coverage at `t0`.
+- Coverage at 24h, 7 days, or scheduled maintenance waves.
+- At closure: verified, overdue, unknown, and excepted counts.
+- Assets added post-`t0` as a new cohort or per transparent rules.
 
-Cohort cố định giúp không bị “đổi mẫu số” để làm tăng %.
+Fixed cohorts prevent "moving the denominator" to inflate percentages.
 
-### 7.2. Continuous fleet snapshot
+### 7.2. Continuous Fleet Snapshots
 
-Đối với vận hành liên tục, mỗi snapshot `t` cần lấy current assets và baseline hiện hành. Nếu autoscaling làm số assets tăng/giảm, tỷ lệ có thể biến động dù không có host nào vừa patch:
-- VM terminated có bằng chứng có thể rời population active.
-- VM mới từ image cũ được thêm và là unpatched obligation.
-- Pod được tạo lại từ digest fixed có thể tăng coverage.
-- Pod cũ ở region chưa rollout vẫn làm giảm coverage.
+In ongoing operations, each snapshot `t` reads current assets and baselines. When autoscaling grows or shrinks fleets, percentages shift even without patching activity:
+- Terminated VMs with evidence leave the active population.
+- New VMs spawned from old images enter as unpatched obligations.
+- Pods recreated from fixed digests raise coverage.
+- Old pods in un-updated regions keep dragging coverage down.
 
-Cần hiển thị cả **absolute counts** và denominator, không chỉ đường %.
+Display **absolute counts** alongside denominators, not just percentage lines.
 
-### 7.3. So sánh lịch sử phải cùng định nghĩa
+### 7.3. Historical Comparisons Require Consistent Definitions
 
-Nếu dashboard đổi từ asset-level sang obligation-level hoặc tăng scan coverage, các số trước/sau **không so sánh trực tiếp**. Lưu:
+If a dashboard switches from asset-level to obligation-level or expands scan coverage, before/after figures **cannot be compared directly**. Retain:
 - Metric definition/version.
-- Population rules và exclusion rules.
+- Population and exclusion rules.
 - Asset inventory snapshot.
-- Patch baseline và rule version.
+- Patch baseline and rule versions.
 - Measurement timestamp.
-- Evidence freshness threshold.
+- Evidence freshness thresholds.
 
-Nếu không thể tái hiện cách tính cũ, phải ghi limitation thay vì diễn giải chênh lệch như kết quả remediation.
+When historical methods cannot be reconstructed, note limitations instead of attributing changes solely to remediation.
 
-## 8. Evidence freshness và confidence
+## 8. Evidence Freshness and Confidence
 
-### 8.1. Evidence có vòng đời
+### 8.1. Evidence Has a Lifecycle
 
-Một patch observation có thể là đúng tại lúc kiểm tra nhưng trở nên lỗi thời vì:
-- Instance reimaged/rollback.
-- Golden image đổi.
-- Deployment chuyển region.
-- Vendor patch được supersede.
-- Advisory scope thay đổi.
-- Agent mất kết nối.
-- Container image tag được retarget.
-- Application process khởi động lại từ artifact cũ.
+An observation accurate at check time can go stale when:
+- Instances reimage/roll back.
+- Golden images change.
+- Deployments move regions.
+- Vendor patches are superseded.
+- Advisory scopes shift.
+- Agents disconnect.
+- Container image tags repoint.
+- Processes restart from old artifacts.
 
-Do đó mỗi observation nên có `observedAt`, `source`, `assetId`, `patchRequirementId`, `artifactDigest/build` và `verificationMethod`.
+Therefore, every observation needs `observedAt`, `source`, `assetId`, `patchRequirementId`, `artifactDigest/build`, and `verificationMethod`.
 
-### 8.2. Freshness policy
+### 8.2. Freshness Policies
 
-Một quy tắc phải xác định:
-- Dữ liệu nào cần kiểm tra trực tiếp từ runtime.
-- Evidence tối đa bao nhiêu tuổi theo criticality/risk.
-- Tín hiệu thay đổi nào làm evidence mất hiệu lực **ngay**, không chờ hết TTL.
-- Lỗi clock/timezone hoặc future timestamp xử lý ra sao.
-- Outage của scanner/agent có làm chuyển `UNKNOWN/STALE` không.
-- Reviewers và runbooks khi nguồn telemetry thất bại.
+A policy must define:
+- Which data requires direct runtime inspection.
+- Maximum evidence age by criticality/risk.
+- Which change signals invalidate evidence **immediately**, without waiting for TTL expiry.
+- Handling of clock skew/timezones or future timestamps.
+- Whether scanner/agent outages flip status to `UNKNOWN/STALE`.
+- Reviewers and runbooks when telemetry sources fail.
 
-Thời hạn freshness nên theo policy và risk, **không áp một con số giờ/ngày tùy ý như chuẩn phổ quát**. Với patch hot exploited ở public endpoint, dữ liệu cũ vài tuần hiển nhiên chưa đủ.
+Freshness limits should derive from policy and risk—**never apply an arbitrary hour/day count as a universal standard**. For actively exploited public-facing flaws, weeks-old data is plainly inadequate.
 
-### 8.3. Data-quality dimensions
+### 8.3. Data-Quality Dimensions
 
-| Chiều | Cần chứng minh | Dấu hiệu vấn đề |
+| Dimension | Must Prove | Warning Sign |
 | --- | --- | --- |
-| **Completeness** | Tất cả assets/baselines trong scope | Unmanaged hosts, unscanned regions |
-| **Accuracy** | Version/effective state đúng | Agent báo installed nhưng kernel cũ |
-| **Freshness** | Observation đủ gần snapshot | Lần scan cũ, offline |
-| **Identity matching** | Gắn đúng asset/build/deployment | Reused hostname, wrong image tag |
-| **Applicability confidence** | Not-applicable có evidence | Không có advisory mapping |
-| **Integrity/provenance** | Evidence không bị sửa trái phép | Log/report không có trust controls |
-| **Consistency** | Nguồn không mâu thuẫn hoặc được reconcile | Agent PASS, scanner vẫn thấy vulnerable |
-| **Coverage boundaries** | Biết nguồn nào chưa kiểm tra | Thiếu queues/images/test environment |
+| **Completeness** | All in-scope assets/baselines covered | Unmanaged hosts, unscanned regions |
+| **Accuracy** | Exact versions/effective states | Agent says installed while kernel is old |
+| **Freshness** | Observations sufficiently recent to snapshot | Stale scans, offline hosts |
+| **Identity matching** | Bound to exact asset/build/deployment | Reused hostnames, wrong image tags |
+| **Applicability confidence** | Not-applicable backed by evidence | Missing advisory mappings |
+| **Integrity/provenance** | Evidence protected from tampering | Logs/reports lacking trust controls |
+| **Consistency** | Sources agree or reconciled | Agent PASS while scanner sees vulnerable |
+| **Coverage boundaries** | Clear view of unchecked sources | Unchecked queues/images/test envs |
 
-### 8.4. Không để UNKNOWN biến thành PASS
+### 8.4. Never Let UNKNOWN Become PASS
 
-Trạng thái nguồn nên có `HEALTHY`, `DEGRADED`, `UNAVAILABLE` và `UNKNOWN`. Khi không có observation, không dùng giá trị default `PATCHED` hoặc “last known green” vô thời hạn.
+Source statuses should include `HEALTHY`, `DEGRADED`, `UNAVAILABLE`, and `UNKNOWN`. When observations are missing, never default to `PATCHED` or perpetual "last known green".
 
-Một dashboard tốt đặt cạnh tỷ lệ coverage:
-- Số assets không có agent.
-- Số patch obligations chưa biết applicability.
-- Tỷ lệ fresh evidence.
-- Số source outages và last observed age.
-- Số conflicting observations cần reconciliation.
+Strong dashboards pair coverage percentages with:
+- Agentless asset count.
+- Unknown-applicability obligation count.
+- Fresh evidence rate.
+- Source outages and last-observed ages.
+- Conflicting observations awaiting reconciliation.
 
-## 9. Xác minh patch coverage trên hệ điều hành và máy chủ
+## 9. Verifying Patch Coverage on Operating Systems and Servers
 
-### 9.1. Linux: package installed khác running state
+### 9.1. Linux: Package Installed Differs from Running State
 
-Ví dụ đọc thông tin **chỉ để quan sát** trên một Debian/Ubuntu host:
+**Read-only** inspection examples on a Debian/Ubuntu host:
 
 ~~~bash
-# Kernel thực sự đang chạy:
+# Actually running kernel:
 uname -r
 
-# Kernel package đã được cài có thể khác kernel đang chạy:
+# Installed kernel package may differ from the running kernel:
 dpkg-query -W linux-image-amd64
 
-# Package được cài trong hệ thống Debian/Ubuntu:
+# Installed package on Debian/Ubuntu systems:
 dpkg-query -W openssl
 ~~~
 
-Với RPM-based distribution, có thể quan sát package bằng `rpm -q <PACKAGE_NAME>` và kernel bằng `uname -r`. Output cần được đối chiếu **theo distro, release, vendor advisory và fix semantics**; đừng coi upstream version string là quy tắc duy nhất, bởi vendor có thể backport security patches.
+On RPM-based distributions, inspect packages via `rpm -q <PACKAGE_NAME>` and kernel via `uname -r`. Reconcile outputs **against distro, release, vendor advisories, and fix semantics**; never treat upstream version strings as the sole rule because vendors backport security fixes.
 
-Cần trả lời:
-1. Host có thuộc patch cohort không?
-2. Advisory áp dụng cho distro/kernel/package build nào?
-3. Fixed package thực sự được installed?
-4. Nếu cần reboot, host đã boot vào kernel/fixed component?
-5. Các process còn giữ library cũ không, cần restart?
-6. Host có chạy đúng kernel/security config đã verify hay bị rollback?
-7. Observation được lấy khi nào, từ nguồn/identity nào?
-8. Có nhiều kernel/package copies và host nào trong fleet chưa cập nhật?
+Questions to answer:
+1. Does the host belong to the patch cohort?
+2. Which distro/kernel/package builds does the advisory target?
+3. Was the fixed package actually installed?
+4. If reboot is needed, did the host boot into the fixed kernel/component?
+5. Do processes still hold old libraries in memory, needing restarts?
+6. Is the host running the verified kernel/security config or was it rolled back?
+7. When was the observation taken, from which source/identity?
+8. Are multiple kernel/package copies present, and which fleet hosts remain un-updated?
 
-Một lệnh `dpkg-query` hoặc `rpm -q` đơn lẻ **không chứng minh** vulnerability remediation cho mọi service. Có thể cần vendor advisory mapping, package manager history, process inspection, reboot state và negative tests theo risk.
+A single `dpkg-query` or `rpm -q` **does not prove** vulnerability remediation across every service. Vendor advisory mappings, package manager history, process inspection, reboot states, and risk-aligned negative tests may be needed.
 
-### 9.2. Windows: KB và trạng thái restart
+### 9.2. Windows: KBs and Restart States
 
-Ví dụ kiểm tra thông tin ở host Windows:
+Example checks on a Windows host:
 
 ~~~powershell
-# Minh họa inspection; Get-HotFix không liệt kê đầy đủ mọi loại update.
+# Illustrative inspection; Get-HotFix does not list all update types.
 Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 20
 
-# Thông tin OS/build để đối chiếu policy/advisory:
+# OS/build info for policy/advisory matching:
 Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber
 ~~~
 
-**Hạn chế:** `Get-HotFix` không phải nguồn đầy đủ cho mọi Windows servicing stack, Defender definition, application patch hoặc firmware. Cumulative/superseded updates khiến việc đối chiếu một KB theo kiểu “có/không” có thể sai. Cần nguồn inventory/patch management phù hợp, effective OS build, update history và required reboot state.
+**Limitation:** `Get-HotFix` is incomplete for all Windows servicing stacks, Defender definitions, application patches, or firmware. Cumulative/superseded updates make simple presence/absence KB checks error-prone. Use proper inventory/patch management sources, effective OS builds, update histories, and pending reboot states.
 
-Khi agent báo `INSTALL_SUCCEEDED` nhưng còn pending restart, mặc định **chưa chứng minh effective state**, trừ khi patch mechanism/requirement cụ thể xác nhận hotpatch có hiệu lực không cần reboot.
+When an agent reports `INSTALL_SUCCEEDED` yet restart is pending, default to **unproven effective state** unless a specific patch mechanism/requirement confirms a rebootless hotpatch is active.
 
-### 9.3. Network appliances và firmware
+### 9.3. Network Appliances and Firmware
 
-Patch coverage của router/firewall/appliance cần:
-- Device inventory và model/firmware family.
-- Vendor advisory và affected/fixed firmware.
-- Running firmware, active/standby node state.
-- Maintenance window và failover integrity.
+Router/firewall/appliance patch coverage requires:
+- Device inventories and model/firmware families.
+- Vendor advisories and affected/fixed firmware.
+- Running firmware and active/standby node states.
+- Maintenance windows and failover integrity.
 - Management-plane exposure.
-- Telemetry/attestation từ device hoặc vendor.
-- Rollback/recovery và support status.
+- Telemetry/attestations from devices or vendors.
+- Rollback/recovery and support status.
 
-Một firmware image đã upload nhưng appliance vẫn chạy version cũ không được counted patched. Với HA pair, cần xét **mọi node có thể xử lý traffic**, không chỉ active node.
+An uploaded firmware image while the appliance still boots the old version never counts patched. For HA pairs, verify **every traffic-handling node**, not only the active unit.
 
-### 9.4. Host agent bị offline
+### 9.4. Offline Host Agents
 
-Nếu patch agent offline:
-- Không loại host khỏi population chỉ vì không thấy.
-- Dùng discovery/CMDB/cloud inventory xác minh host còn active.
-- Tách trạng thái **asset offline** với **asset decommissioned**.
-- Chỉ đánh dấu VERIFIED_EFFECTIVE nếu evidence hiện có vẫn còn hợp lệ theo policy và không có trigger làm stale.
-- Nếu không đủ evidence, dùng UNKNOWN/STALE; mở việc điều tra source-health.
+When a patch agent goes offline:
+- Never drop the host from the population merely because it vanished.
+- Use discovery/CMDB/cloud inventories to check if it remains active.
+- Separate **offline assets** from **decommissioned assets**.
+- Mark `VERIFIED_EFFECTIVE` only if existing evidence remains policy-valid with no invalidation triggers.
+- Lacking sufficient evidence, mark `UNKNOWN/STALE` and open source-health investigation.
 
-## 10. Coverage cho Java/Spring Boot, container và Kubernetes
+## 10. Coverage for Java/Spring Boot, Containers, and Kubernetes
 
-### 10.1. Java dependency patch
+### 10.1. Java Dependency Patches
 
-Một issue có thể được sửa bằng nâng `com.example.training:report-parser`. Để gọi patch effective cần:
-1. Build/dependency graph thực tế xác nhận không còn affected version theo advisory.
-2. Version fixed/mitigated đúng ecosystem và configuration.
-3. Release JAR/WAR/container được tạo từ source với dependency update.
-4. Artifact digest gắn với CI tests và SCA/security verification.
-5. Production deployment thực sự chạy đúng artifact/digest.
-6. Các worker/CronJob/legacy endpoints không còn dùng old library.
-7. Nếu còn affected library ở classpath khác, không đóng toàn bộ finding.
-8. Nếu remediation cần config/feature disable, phải xác minh effective behavior riêng.
+An issue may be fixed by upgrading `com.example.training:report-parser`. To claim effective patching:
+1. Build/dependency graph confirms no affected versions remain per advisory.
+2. Fixed/mitigated version matches ecosystem and configuration.
+3. Release JAR/WAR/container built from updated dependency source.
+4. Artifact digest bound to CI tests and SCA/security verification.
+5. Production deployments actually run the exact artifact/digest.
+6. Workers/CronJobs/legacy endpoints no longer use the old library.
+7. If affected libraries remain on other classpaths, never close the full finding.
+8. If remediation relies on configs/feature disablement, verify effective behavior separately.
 
-Ví dụ lệnh để quan sát resolved dependencies:
+Example commands inspecting resolved dependencies:
 
 ~~~bash
-# Maven: phục vụ quan sát resolved dependency graph.
+# Maven: inspect resolved dependency graph.
 mvn -B -ntp dependency:tree
 
-# Gradle: quan sát runtimeClasspath theo cấu hình tương ứng.
+# Gradle: inspect runtimeClasspath per matching configuration.
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-**Các lệnh này không tự chứng minh runtime production đã vá.** Chúng cũng có thể không bao phủ các configurations khác, plugin, native libraries hoặc dynamically loaded modules.
+**These commands do not prove production runtime is patched.** They may also omit other configurations, plugins, native libraries, or dynamically loaded modules.
 
-### 10.2. Container images
+### 10.2. Container Images
 
-Cần phân biệt bốn trạng thái:
-- Base image đã publish fixed version.
-- Application image đã rebuild từ base image mới.
-- Image digest đã được scan, approved và publish.
-- Workloads đang chạy **đúng digest** đã approved.
+Distinguish four states:
+- Base image published fixed version.
+- Application image rebuilt atop new base image.
+- Image digest scanned, approved, and published.
+- Workloads actually running the **exact approved digest**.
 
-Một container đang chạy không tự thay đổi bytes vì có image mới trong registry. Rollout phải thay image/pod theo deployment strategy và kiểm tra replicas.
+Running containers do not swap bytes just because a registry gains a new image. Rollouts must replace images/pods per deployment strategy and verify replicas.
 
-### 10.3. Kubernetes rollout
+### 10.3. Kubernetes Rollouts
 
-Các câu hỏi:
-- Những deployments/DaemonSets/StatefulSets/CronJobs nào thuộc scope?
-- Desired image digest là gì?
-- Pods thực tế đang chạy digest nào?
-- Rollout đã completed và available replicas đủ theo policy?
-- Old pods hoặc orphan jobs có còn chạy?
-- Cluster/namespace/region khác có dùng image cũ?
-- Có pod bị rollback hoặc scale-up từ image chưa vá?
-- Node OS patch có hoàn tất reboot/drain và quay lại scheduling an toàn?
+Questions:
+- Which Deployments/DaemonSets/StatefulSets/CronJobs are in scope?
+- What is the desired image digest?
+- Which digests are pods actually running?
+- Did rollouts complete with policy-compliant available replicas?
+- Are old pods or orphaned jobs still running?
+- Do other clusters/namespaces/regions still use old images?
+- Did any pod roll back or scale up from an unpatched image?
+- Did node OS patches finish drains/reboots and resume safe scheduling?
 
-Lệnh quan sát có thể dùng trong môi trường **được phép**:
+Read-only commands usable in **authorized** environments:
 
 ~~~bash
-# Chỉ liệt kê và xem hiện trạng; không thực hiện rollout.
+# List and inspect current state only; performs no rollout.
 kubectl get deployments -A
 kubectl get pods -A -o wide
 
-# Đọc dữ liệu trạng thái, gồm imageID trong containerStatuses khi có.
+# Read status payloads including containerStatuses[].imageID where present.
 kubectl get pods -A -o json
 ~~~
 
-Output JSON chỉ là raw data. Cần ánh xạ `metadata.uid`, namespace, owner/controller, `spec.containers[].image` và `status.containerStatuses[].imageID` sang approved release digest/patch obligation. Một pod không Ready cũng chưa chắc đang phục vụ traffic; một CronJob chưa chạy vẫn là tương lai có thể tạo workload vulnerable. Cần quy định scope và cách xử lý inactive controllers.
+JSON output is merely raw data. Map `metadata.uid`, namespace, owner/controller, `spec.containers[].image`, and `status.containerStatuses[].imageID` to approved release digests/patch obligations. Unready pods are not necessarily serving traffic; idle CronJobs remain future risks able to spawn vulnerable workloads. Define scope and rules for inactive controllers.
 
-### 10.4. Image digest và tag
+### 10.4. Image Digests vs. Tags
 
-Ví dụ:
-- `registry.example/app:stable` có thể trỏ sang image khác theo thời gian.
-- `registry.example/app@sha256:<DIGEST>` định danh immutable artifact content theo manifest digest.
-- Nếu CI scan digest A nhưng production pull digest B, không được dùng evidence A để tính B patched.
+Example:
+- `registry.example/app:stable` can point to different images over time.
+- `registry.example/app@sha256:<DIGEST>` uniquely identifies immutable manifest content.
+- If CI scanned digest A while production pulled digest B, never use A's evidence to mark B patched.
 
-**Artifact integrity là cần nhưng chưa đủ:** image A có thể đúng bytes đã build nhưng vẫn chứa vulnerable package; phải có patch baseline/advisory mapping và remediation verification.
+**Artifact integrity is necessary but insufficient:** image A may match exact built bytes while still containing a vulnerable package; patch baseline/advisory mapping and remediation verification remain mandatory.
 
-### 10.5. Dependency và OS patch là hai cấp độc lập
+### 10.5. Dependency and OS Patching Are Independent Layers
 
-Một pod có fixed Java library nhưng host/node kernel vulnerable; hoặc node fully patched nhưng container vẫn dùng affected JAR. Vì vậy:
-- Node OS baseline đo trên nodes.
-- Container base image dependencies đo trên image digests.
-- Application dependencies đo trên built artifacts/workload releases.
-- Không cộng các lớp thành một “100% patched” chung khi không nêu rõ đơn vị và quy tắc.
-- Risk scenario có thể đòi **nhiều nghĩa vụ** cùng được xác minh.
+A pod may have a fixed Java library on a vulnerable node kernel; or a patched node may run containers holding affected JARs. Therefore:
+- Measure node OS baselines on nodes.
+- Measure container base image dependencies on image digests.
+- Measure app dependencies on built artifacts/workload releases.
+- Never sum layers into a vague "100% patched" without stating units and rules.
+- One risk scenario may require verifying **multiple obligations**.
 
-## 11. Managed services, serverless và SaaS
+## 11. Managed Services, Serverless, and SaaS
 
-Tổ chức có thể không có quyền truy cập package manager của managed database, PaaS hoặc SaaS. Điều này không làm mất yêu cầu quản trị patch risk.
+Organizations may lack package-manager access to managed databases, PaaS, or SaaS. That does not remove patch risk governance duties.
 
-### Cần phân định trách nhiệm
+### Delineate Responsibilities
 
-- Phần nào do cloud/vendor quản lý (managed OS, engine, control plane)?
-- Phần nào do khách hàng kiểm soát (engine version, client library, plugin, config, maintenance window)?
-- Provider có version/advisory/maintenance status và evidence nào?
-- Có delayed maintenance, version pin hoặc upgrade window chưa hoàn thành?
-- Có contractual/security obligations và cách escalation khi vendor chậm?
-- Có quyền/khả năng lựa chọn fixed engine version hay phải chờ vendor?
+- What does the cloud/vendor manage (managed OS, engines, control planes)?
+- What does the customer control (engine versions, client libraries, plugins, configs, maintenance windows)?
+- Which version/advisory/maintenance statuses and evidence does the provider supply?
+- Are there delayed maintenance windows, pinned versions, or incomplete upgrades?
+- What contractual/security duties and vendor escalation paths exist?
+- Can customers select fixed engine versions or must they wait on the vendor?
 
-### Cách đánh giá
+### Evaluation Matrix
 
-| Hệ thống | Kiểu evidence | Giới hạn |
+| System | Evidence Type | Limitation |
 | --- | --- | --- |
-| Managed database | Engine version, provider advisory/maintenance status, config | Host-level patches có thể không quan sát trực tiếp |
-| Managed Kubernetes control plane | Cluster version/provider maintenance notice | Worker node/app image vẫn có trách nhiệm riêng |
-| Serverless function | Published function version, runtime, layer/package digests | Provider underlying host patches không tự quan sát |
-| SaaS | Vendor attestation, release notice, contract/security report | Độ chi tiết và freshness phụ thuộc vendor |
-| IoT/appliance | Firmware version và vendor confirmation | Device offline hoặc OTA chưa apply |
+| Managed database | Engine versions, provider advisories/maintenance statuses, configs | Host-level patches often not directly observable |
+| Managed Kubernetes control plane | Cluster versions/provider maintenance notices | Worker nodes/app images carry separate duties |
+| Serverless functions | Published function versions, runtimes, layer/package digests | Underlying provider host patches unobservable |
+| SaaS | Vendor attestations, release notices, security reports | Granularity and freshness depend on vendor |
+| IoT/appliances | Firmware versions and vendor confirmations | Offline devices or unapplied OTAs |
 
-Nếu evidence không đủ để chứng minh claim cần thiết, ghi **vendor-assurance limitation/INCONCLUSIVE** hoặc evidence-level thay thế đã được chính sách phê duyệt. Không tự ghi patched chỉ vì “vendor quản lý”.
+When evidence cannot substantiate required claims, record **vendor-assurance limitation/INCONCLUSIVE** or policy-approved substitute evidence. Never assume patched just because "it's vendor-managed".
 
-## 12. Ưu tiên theo risk thay vì chạy theo phần trăm
+## 12. Risk-First Prioritization Instead of Chasing Percentages
 
-Patch coverage toàn fleet có thể cao trong khi một số gap cực kỳ nguy hiểm còn tồn tại. Cần phân tầng theo:
+Fleet-wide coverage can look high while critical gaps persist. Segment by:
 
-- **Asset criticality:** core identity, payment, customer data, production admin.
+- **Asset criticality:** core identity, payments, customer data, production admin.
 - **Exposure:** Internet-facing, partner-facing, internal, restricted management.
-- **Exploit intelligence:** known exploited, evidence exploitation, credible public exploit.
-- **Severity:** CVSS và affected component risk.
-- **Reachability:** vulnerable code path, privileges, preconditions.
-- **Business impact:** dữ liệu, availability, safety, privacy.
-- **Time to deadline:** remediation target và overdue days.
-- **Compensating controls:** verified coverage, bypass và durability.
-- **Evidence confidence:** actual deployment, version, source health và testing.
+- **Exploit intelligence:** known exploited, active exploitation evidence, credible public exploits.
+- **Severity:** CVSS and affected component risk.
+- **Reachability:** vulnerable code paths, privileges, preconditions.
+- **Business impact:** data, availability, safety, privacy.
+- **Time to deadline:** remediation targets and overdue days.
+- **Compensating controls:** verified coverage, bypasses, durability.
+- **Evidence confidence:** actual deployments, versions, source health, testing.
 
-### Risk-segmented reporting
+### Risk-Segmented Reporting
 
-| Segment | Coverage có ích | Ngoài tỷ lệ phải hiển thị |
+| Segment | Useful Coverage | Must Display Beyond Percentage |
 | --- | --- | --- |
-| Internet-facing critical | Verified effective obligations / eligible critical obligations | Số affected endpoints, active exploit, overdue |
+| Internet-facing critical | Verified effective / eligible critical obligations | Affected endpoints, active exploits, overdue counts |
 | Identity/admin services | Critical baseline per service/host | MFA/IAM/TLS dependencies, failure modes |
-| Customer data workloads | Relevant OS/app/image obligations | Cross-tenant risk và actual deployment |
-| Internal batch/queues | Worker/producer/library obligations | Internal bypass, unscanned jobs |
-| End-user devices | Device baseline coverage | Unmanaged/offline/unsupported |
-| Vendor/managed services | Verified provider/customer obligations | Evidence freshness và owner |
-| Unsupported/EOL | Migration/isolation treatment progress | Số assets chưa rời production |
+| Customer data workloads | Relevant OS/app/image obligations | Cross-tenant risks and actual deployments |
+| Internal batch/queues | Worker/producer/library obligations | Internal bypasses, unscanned jobs |
+| End-user devices | Device baseline coverage | Unmanaged/offline/unsupported counts |
+| Vendor/managed services | Verified provider/customer obligations | Evidence freshness and owners |
+| Unsupported/EOL | Migration/isolation progress | Count of assets still in production |
 
-### Ví dụ: coverage cao nhưng vẫn cần escalation
+### Example: High Coverage Still Requiring Escalation
 
-Fleet có 1.000 nghĩa vụ, 990 verified effective: **99%**. Trong 10 còn lại, một nghĩa vụ nằm ở public API xử lý dữ liệu nhạy cảm với lỗ hổng đang bị khai thác. Chỉ số 99% **không** làm giảm tính cấp bách của risk cụ thể.
+A fleet has 1,000 obligations, 990 verified effective: **99%**. Among the remaining 10, one sits on a public sensitive-data API with an actively exploited flaw. That 99% **does nothing** to lower the urgency of that specific risk.
 
-Đặt song song:
-- Coverage toàn fleet.
-- Coverage của critical/known exploited exposures.
-- Số public/high-impact unpatched obligations.
-- Số overdue critical gaps.
-- Số UNKNOWN assets và confidence.
-- Hành động containment và owner.
+Display side by side:
+- Fleet-wide coverage.
+- Coverage of critical/known-exploited exposures.
+- Count of public/high-impact unpatched obligations.
+- Count of overdue critical gaps.
+- Count of UNKNOWN assets and confidence levels.
+- Containment actions and owners.
 
-Không dùng trung bình toàn fleet làm điều kiện duy nhất cho release/admission.
+Never use fleet averages as the sole release/admission gate.
 
-## 13. Exceptions, mitigation và patch coverage
+## 13. Exceptions, Mitigations, and Patch Coverage
 
-Khi không thể vá đúng hạn, vulnerability management có thể có **time-bound exception/risk acceptance** hoặc compensating controls. Nhưng trạng thái đó **không** biến bản vá thành hiệu lực.
+When timely patching is blocked, vulnerability management may use **time-bound exceptions/risk acceptances** or compensating controls. Neither turns an unpatched state into an effective patch.
 
-Ví dụ:
-- Một host có exception phê duyệt vì maintenance window.
-- Một WAF rule giúp giảm khả năng khai thác web vulnerability.
-- Một package đã được cô lập khỏi public ingress.
-- Một managed device cần chờ vendor patch.
+Examples:
+- A host holds an approved maintenance-window exception.
+- A WAF rule reduces exploitation likelihood of a web flaw.
+- A package is isolated from public ingress.
+- A managed device awaits a vendor patch.
 
-Cách báo:
-- **Technical patch coverage:** nghĩa vụ còn unpatched vẫn ở denominator, không vào numerator.
-- **Risk treatment status:** mitigated/exception active có record riêng.
-- **SLA policy status:** có thể cho phép một deviation đúng authority theo policy, nhưng không rewrite lịch sử.
-- **Residual risk:** vẫn có owner, uncertainty và các trigger.
-- **Remediation backlog:** vẫn cần plan và deadline.
+How to report:
+- **Technical patch coverage:** unpatched obligations stay in the denominator, excluded from the numerator.
+- **Risk treatment status:** mitigated/active exceptions retain separate records.
+- **SLA policy status:** policy-authorized deviations may be permitted without rewriting history.
+- **Residual risk:** retains owners, uncertainties, and review triggers.
+- **Remediation backlog:** keeps active plans and deadlines.
 
-| Tình trạng | Patch numerator | Risk management |
+| Situation | Patch Numerator | Risk Management |
 | --- | --- | --- |
-| Verified effective fixed state | Có | Risk scenario có thể resolved nếu test phù hợp |
-| Installed, cần restart | Không | Work item còn mở |
-| WAF/segmentation verified, chưa patch | Không | Mitigation với coverage/risk review |
-| Approved exception, chưa patch | Không | Chấp nhận residual risk theo hạn/scope |
-| False positive / not applicable có evidence | Loại khỏi eligible denominator | Lưu rationale/expiry của determination |
-| Scanner silent vì thiếu source | Không | UNKNOWN/INCONCLUSIVE |
-| EOL không có patch | Không | Migration/isolation/decommission; possible exception |
+| Verified effective fixed state | Yes | Risk scenario may resolve if tests fit |
+| Installed, needs restart | No | Work item stays open |
+| WAF/segmentation verified, unpatched | No | Mitigation with coverage/risk review |
+| Approved exception, unpatched | No | Residual risk accepted within expiry/scope |
+| Evidenced false positive / N/A | Excluded from eligible denominator | Store determination rationale/expiry |
+| Scanner silent due to missing source | No | UNKNOWN/INCONCLUSIVE |
+| EOL without patch | No | Migration/isolation/decommission; possible exception |
 
-### Tránh lạm dụng denominator
+### Avoid Denominator Abuse
 
-Nếu công bố riêng `policy-compliant-or-excepted` có thể cộng các ngoại lệ hợp lệ theo định nghĩa compliance **nhưng phải đặt tên chỉ số khác**. Không trình bày kết quả này là technical patch coverage hoặc vulnerability fixed rate.
+You may publish a separate `policy-compliant-or-excepted` metric counting authorized exceptions under compliance rules—**provided it carries a distinct name**. Never present it as technical patch coverage or vulnerability remediation rate.
 
-## 14. Reconcile nhiều nguồn và xử lý mâu thuẫn
+## 14. Reconciling Multiple Sources and Resolving Conflicts
 
-Một nền tảng thường có các quan sát:
-- Patch tool báo installation succeeded.
-- EDR agent báo package version mới.
-- Vulnerability scanner vẫn báo affected.
-- Cloud inventory liệt kê instance mới chưa scan.
-- CMDB ghi asset đã decommission, nhưng network discovery còn thấy service.
-- CI báo fixed image, runtime vẫn chạy old image digest.
+Platforms often exhibit conflicting observations:
+- Patch tool reports installation succeeded.
+- EDR agent reports new package version.
+- Vulnerability scanner still reports affected.
+- Cloud inventory lists new unscanned instances.
+- CMDB lists an asset retired, yet network discovery detects a live service.
+- CI reports fixed image, while runtime runs an old digest.
 
-Đó không phải tình huống nên chọn nguồn “xanh nhất”.
+Never resolve this by picking whichever source looks "greenest".
 
-### Quy trình reconciliation
+### Reconciliation Workflow
 
-1. Map mọi record tới **canonical asset/deployment identity** và timestamp.
-2. Kiểm tra loại evidence: intent/job result hay actual-state observation?
-3. Kiểm tra baseline/advisory rule version và vendor backports/supersedence.
-4. So sánh deployment/build/digest đúng với thời điểm scan.
-5. Xem evidence freshness, source completeness và credentials của scanner.
-6. Phân loại: conflicting, stale, not applicable, unpatched hoặc verified effective.
-7. Chạy kiểm tra bổ sung trên đúng asset khi kết luận ảnh hưởng critical.
-8. Giữ audit trail của quyết định, không xóa record trái chiều.
-9. Tạo finding nếu source/coverage có vấn đề hệ thống.
-10. Recompute metrics với snapshot/rules có version.
+1. Map all records to **canonical asset/deployment identities** and timestamps.
+2. Classify evidence type: intent/job outcome vs. actual-state observation?
+3. Check baseline/advisory rule versions and vendor backports/supersedence.
+4. Match deployments/builds/digests to the exact scan timestamp.
+5. Check evidence freshness, source completeness, and scanner credentials.
+6. Categorize: conflicting, stale, not applicable, unpatched, or verified effective.
+7. Run targeted checks on the asset when conclusions affect critical risks.
+8. Keep an audit trail of decisions; never delete conflicting records.
+9. Open findings if systematic source/coverage defects appear.
+10. Recompute metrics using versioned snapshots/rules.
 
-### Mẫu reconciliation
+### Reconciliation Examples
 
-| Observation A | Observation B | Câu hỏi | Trạng thái tạm |
+| Observation A | Observation B | Question | Interim State |
 | --- | --- | --- | --- |
-| Job SUCCESS | Pending reboot | Fix đã active chưa? | Pending restart |
-| Fixed JAR in CI | Old digest in production | Release nào đang chạy? | Unpatched production |
-| Scanner affected | Vendor backport claimed | Package build/advisory mapping đúng không? | INCONCLUSIVE tới khi xác minh |
-| CMDB retired | Cloud instance running | Host đã decommission thật chưa? | In scope / investigate |
-| KB absent | Superseding cumulative KB installed | Windows servicing state tương đương? | Verify effective |
-| No scan finding | Scanner source down | Có actual-state evidence khác không? | UNKNOWN |
-| Container image scanned fixed | Old CronJob template | Job tương lai có thể chạy affected image? | Scope gap |
+| Job SUCCESS | Pending reboot | Is the fix active? | Pending restart |
+| Fixed JAR in CI | Old digest in prod | Which release is running? | Unpatched production |
+| Scanner affected | Vendor backport claimed | Do package build/advisory mappings match? | INCONCLUSIVE until verified |
+| CMDB retired | Cloud instance running | Was host actually decommissioned? | In scope / investigate |
+| KB absent | Superseding cumulative KB installed | Equivalent Windows servicing state? | Verify effective |
+| Zero scan findings | Scanner source down | Any other actual-state evidence? | UNKNOWN |
+| Container image scanned fixed | Old CronJob template | Could future jobs run the vulnerable image? | Scope gap |
 
-## 15. Rollout waves, rollback và trạng thái bền vững
+## 15. Rollout Waves, Rollbacks, and Persistent States
 
-Một patch campaign có thể theo waves: canary → limited production → broad production. Để theo dõi coverage chính xác:
-- Gắn mỗi nghĩa vụ với `waveId`, deployment/maintenance window và owner.
-- Báo trạng thái theo từng wave, không biến scheduled thành patched.
-- Đặt acceptance tests cho app health, functionality và security effectiveness.
-- Xác minh restart/reboot, primary/standby và workloads có khả năng tự khởi động lại.
-- Theo dõi rollback events; nếu quay về affected version, **rút khỏi numerator**.
-- Sau rollback cần containment/exception/reassessment nếu còn rủi ro.
-- Không sửa lịch sử snapshot đã chụp; ghi snapshot mới và event trail.
+Patch campaigns may roll out in waves: canary → limited production → broad production. To track coverage accurately:
+- Bind each obligation to `waveId`, deployment/maintenance windows, and owners.
+- Report status per wave; never count scheduled as patched.
+- Require acceptance tests for app health, functionality, and security effectiveness.
+- Verify restarts/reboots, primary/standby pairs, and auto-restarting workloads.
+- Track rollback events; reverting to affected versions **removes them from the numerator**.
+- Post-rollback, enforce containment/exceptions/reassessment if risks remain.
+- Never overwrite historical snapshots; capture new snapshots and event trails.
 
-### Xử lý rollback
+### Handling Rollbacks
 
-1. Release A có fixed package, verified PASS.
-2. Deployment gặp regression, rollback về Release B chứa affected package.
-3. Snapshot sau rollback phải đổi applicable obligation thành **ROLLED_BACK/UNPATCHED**.
-4. Patch coverage giảm và risk/finding được mở lại hoặc cập nhật.
-5. Đội ngũ tìm phương án fix mới, compensating control và kế hoạch tiếp tục.
+1. Release A contains the fixed package and verifies PASS.
+2. Deployment hits a regression and rolls back to Release B holding the affected package.
+3. Post-rollback snapshots must flip applicable obligations to **ROLLED_BACK/UNPATCHED**.
+4. Patch coverage drops; findings reopen or update.
+5. Teams pursue new fixes, compensating controls, and rollout plans.
 
-Không giữ trạng thái “Patched” vì trước đó từng đạt một lần.
+Never preserve "Patched" status merely because a build passed once previously.
 
-## 16. Security assurance requirements cho coverage
+## 16. Security Assurance Requirements for Coverage
 
-Các ID dưới đây là **mẫu phục vụ đào tạo**, không phải mã điều khoản chuẩn.
+IDs below are **training examples**, not standard compliance clauses.
 
-| ID | Yêu cầu có thể kiểm chứng | Verification |
+| ID | Verifiable Requirement | Verification |
 | --- | --- | --- |
-| **PC-REQ-01** | Assets thuộc patch scope phải được reconcile từ inventory độc lập, có owner | Asset joins và unmanaged-host discovery tests |
-| **PC-REQ-02** | Patch requirement được map theo product/version/config và advisory/baseline version | Applicability rule review |
-| **PC-REQ-03** | NOT_APPLICABLE chỉ được loại khỏi denominator khi có verified evidence | Exclusion negative tests |
-| **PC-REQ-04** | UNKNOWN/STALE/DEFERRED không được tính verified patched | Metric unit tests |
-| **PC-REQ-05** | Installed pending restart/rollout không được counted effective nếu activation chưa chứng minh | Reboot/restart tests |
-| **PC-REQ-06** | Metrics phải ghi unit, scope, cutoff, denominator/numerator và calculation version | Dashboard/evidence inspection |
-| **PC-REQ-07** | CI artifact và production runtime phải được đối chiếu digest đối với app/image patch | Deployment verification |
-| **PC-REQ-08** | Critical Internet-facing unpatched obligations phải được alert/escalate theo policy | Synthetic gap/alert test |
-| **PC-REQ-09** | Mỗi overdue/unsupported obligation phải có owner và risk treatment | Backlog/exception review |
-| **PC-REQ-10** | Coverage evidence phải có freshness/source-health và không tự PASS khi thiếu dữ liệu | Source-outage tests |
-| **PC-REQ-11** | Backport, supersedence và applicable version mapping phải dùng trusted vendor rules | Vendor mapping tests |
-| **PC-REQ-12** | Rollback phải cập nhật current patched status và risk | Rollback integration test |
-| **PC-REQ-13** | Release phải xác minh transitive app dependencies/workers thuộc patch scope | Artifact/SBOM/test comparison |
-| **PC-REQ-14** | Status/finding/exception phải tách biệt, không làm sai technical numerator | Approved-deferral negative test |
-| **PC-REQ-15** | Coverage theo cohort/criticality phải công bố denominator drift và absolute gap counts | Historical comparison review |
-| **PC-REQ-16** | Patch coverage findings chỉ được đóng sau actual-state verification/retest | Closure evidence test |
-| **PC-REQ-17** | Managed/vendor assets phải có shared-responsibility mapping và evidence limitation | Vendor assurance review |
-| **PC-REQ-18** | Changes thêm image/host/region/patch rule phải kích hoạt reassessment | Change-trigger test |
+| **PC-REQ-01** | In-scope assets must reconcile from independent inventories with owners | Asset joins and unmanaged-host discovery tests |
+| **PC-REQ-02** | Patch obligations mapped by exact product/version/config and advisory/baseline version | Applicability rule reviews |
+| **PC-REQ-03** | `NOT_APPLICABLE` excluded from denominator only with verified evidence | Exclusion negative tests |
+| **PC-REQ-04** | `UNKNOWN/STALE/DEFERRED` never counted verified patched | Metric unit tests |
+| **PC-REQ-05** | Installed pending restart/rollout never counted effective before verified activation | Reboot/restart tests |
+| **PC-REQ-06** | Metrics state unit, scope, cutoff, denominator/numerator, and calculation version | Dashboard/evidence inspections |
+| **PC-REQ-07** | CI artifacts and production runtimes reconciled by digest for app/image patches | Deployment verification |
+| **PC-REQ-08** | Critical Internet-facing unpatched obligations alerted/escalated per policy | Synthetic gap/alert tests |
+| **PC-REQ-09** | Every overdue/unsupported obligation has an owner and risk treatment | Backlog/exception reviews |
+| **PC-REQ-10** | Coverage evidence tracks freshness/source health; never auto-PASSES on missing data | Source-outage tests |
+| **PC-REQ-11** | Backports, supersedence, and applicability mappings use trusted vendor rules | Vendor mapping tests |
+| **PC-REQ-12** | Rollbacks update current patched statuses and risks | Rollback integration tests |
+| **PC-REQ-13** | Releases verify in-scope transitive app dependencies/workers | Artifact/SBOM/test comparisons |
+| **PC-REQ-14** | Statuses/findings/exceptions separated so technical numerators stay accurate | Approved-deferral negative tests |
+| **PC-REQ-15** | Cohort/criticality coverage publishes denominator drift and absolute gap counts | Historical comparison reviews |
+| **PC-REQ-16** | Patch coverage findings close only after actual-state verification/retests | Closure evidence tests |
+| **PC-REQ-17** | Managed/vendor assets maintain shared-responsibility mappings and evidence limits | Vendor assurance reviews |
+| **PC-REQ-18** | Adding images/hosts/regions/patch rules triggers reassessment | Change-trigger tests |
 
-Yêu cầu cần được gắn với **risk, service owner, acceptance criteria, policy, evidence và actual deployment**. Không dùng “dashboard có số liệu” làm bằng chứng rằng các requirements đã được thỏa.
+Bind requirements to **risks, service owners, acceptance criteria, policies, evidence, and live deployments**. Never cite "dashboard has numbers" as proof requirements are satisfied.
 
-## 17. Java 17: tính coverage có kiểm soát denominator và freshness
+## 17. Java 17: Computing Coverage with Denominator and Freshness Controls
 
-Ví dụ này minh họa bộ tính **asset–patch obligation coverage**. Nó không thay endpoint inventory, advisory applicability engine hoặc scanner, mà bảo vệ một số invariant khi tổng hợp:
+This example demonstrates an **asset–patch obligation coverage** calculator. It does not replace endpoint inventories, advisory applicability engines, or scanners, but enforces invariants during aggregation:
 
-- Một cặp asset–patch chỉ xuất hiện một lần trong snapshot.
-- Out-of-scope chỉ bị bỏ nếu scope đã được xác định bởi nguồn đáng tin.
-- Verified not applicable **chỉ được loại** khi có fresh evidence.
-- Unknown applicability, missing evidence và stale observations vẫn được giữ trong eligible denominator.
-- Chỉ `APPLICABLE + VERIFIED_EFFECTIVE + fresh evidence` mới vào numerator.
-- Deferred approval, installed-pending-restart, failed hoặc rolled back đều **không** tính patched.
-- Eligible denominator bằng zero ⇒ coverage là **N/A**, không tự báo 100%.
+- Each asset–patch pair appears at most once per snapshot.
+- Out-of-scope items are skipped only when scope comes from a trusted source.
+- Verified not-applicable is **excluded only** with fresh evidence.
+- Unknown applicability, missing evidence, and stale observations stay in the eligible denominator.
+- Only `APPLICABLE + VERIFIED_EFFECTIVE + fresh evidence` enters the numerator.
+- Deferred approvals, installed-pending-restart, failed, and rolled-back states **never** count patched.
+- Zero eligible denominator ⇒ coverage is **N/A** (`null`), never defaulting to 100%.
 
-### 17.1. Data model và calculator
+### 17.1. Data Model and Calculator
 
 ~~~java
 import java.time.Clock;
@@ -820,7 +820,7 @@ public final class PatchCoverageCalculator {
                         "Invalid observation or identity");
             }
             if (!row.inScope()) {
-                // In-scope rule phải có provenance riêng ở upstream.
+                // In-scope rule must have separate upstream provenance.
                 continue;
             }
 
@@ -845,8 +845,8 @@ public final class PatchCoverageCalculator {
                 continue;
             }
 
-            // Unknown applicability hoặc N/A thiếu chứng cứ:
-            // không được tự biến mất khỏi denominator.
+            // Unknown applicability or N/A lacking evidence:
+            // must not silently vanish from the denominator.
             eligible++;
 
             if (row.applicability() == Applicability.APPLICABLE
@@ -871,15 +871,15 @@ public final class PatchCoverageCalculator {
 }
 ~~~
 
-**Giới hạn của code học tập:**
-- `evidenceRef` không được cryptographically verified trong ví dụ; production phải xác minh source, authorization, integrity và mapping tới actual asset/deployment.
-- Mỗi observation có cặp `assetId + requirementId` duy nhất. Nếu hệ thống có nhiều observations theo thời gian, upstream phải chọn một current snapshot nhất quán và lưu history, không tự lấy bản “xanh nhất”.
-- `NOT_APPLICABLE_VERIFIED` là classification cần nguồn có thẩm quyền. Fresh timestamp + evidenceRef chỉ là **điều kiện tối thiểu**, không phải assurance đầy đủ.
-- `Duration` là một rule minh họa. Freshness phải được thiết lập theo risk/service class và trigger invalidation, không chỉ theo tuổi tuyệt đối.
-- Không có input inventory không chứng minh denominator thật sự bằng 0; cần inventory completeness và baseline assessment độc lập.
-- Code chưa tính exposure-weighted metrics, SLA history hoặc per-segment dashboards. Chúng có rule khác và không được gộp tùy tiện.
+**Limitations of this learning snippet:**
+- `evidenceRef` is not cryptographically verified here; production must verify sources, authorization, integrity, and mapping to actual assets/deployments.
+- Each observation carries a unique `assetId + requirementId`. When multiple historical observations exist, upstream logic must select a consistent current snapshot and keep history—never cherry-picking the "greenest" run.
+- `NOT_APPLICABLE_VERIFIED` needs authoritative backing. Fresh timestamps + `evidenceRef` are **minimum prerequisites**, not full assurance.
+- `Duration` is an illustrative rule. Freshness must align with risk/service classes and event-driven invalidation triggers, not absolute age alone.
+- Empty inventory input does not prove the true denominator is 0; independent inventory completeness and baseline checks are required.
+- This code omits exposure-weighted metrics, SLA histories, or per-segment dashboards, which obey distinct rules and must not be conflated arbitrarily.
 
-### 17.2. JUnit 5: kiểm tra những lỗi mẫu số phổ biến
+### 17.2. JUnit 5: Testing Common Denominator Pitfalls
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1028,20 +1028,20 @@ class PatchCoverageCalculatorTest {
 }
 ~~~
 
-Các test minh họa logic aggregation. Trong workflow thật cần kiểm thử thêm **inventory completeness, actual effective patch, supersedence/backport mapping, source outages, rollout/restart, conflicting observations, clock skew, rollback và patch cohort rules**.
+These tests illustrate aggregation logic. Real workflows must additionally test **inventory completeness, actual effective patches, supersedence/backport mappings, source outages, rollouts/restarts, conflicting observations, clock skew, rollbacks, and patch cohort rules**.
 
-## 18. Coverage evidence register
+## 18. Coverage Evidence Register
 
-Một số đo có thể giải thích và kiểm toán phải lưu **cả kết quả lẫn định nghĩa phép tính**.
+An auditable metric must retain **both its outputs and its exact calculation definition**.
 
-### 18.1. YAML mẫu
+### 18.1. Sample YAML
 
-Các giá trị `<...>` là placeholder cần điền từ hệ thống thực, không phải bằng chứng đã thu thập.
+Values in `<...>` are placeholders to populate from real systems, not collected evidence.
 
 ~~~yaml
 assessment_id: PATCH-COVERAGE-2026-EXAMPLE
 module: SECURITY_SECURITY_ASSURANCE
-topic: Theo dõi patch coverage
+topic: Tracking patch coverage
 service: reporting-platform
 metric:
   id: PATCH-OBLIGATION-COVERAGE
@@ -1118,9 +1118,9 @@ reassessment_triggers:
   - "Expiry or invalidation of risk exception"
 ~~~
 
-Các con số 132, 12, 120 và 72 trong mẫu **chỉ là ví dụ từ mục 6**, không phải kết quả scan hiện tại. Trường `assurance.result` không tự thành PASS vì coverage 60%; PASS/FAIL/INCONCLUSIVE phải được quyết định dựa trên **acceptance criteria đã phê duyệt cho metric quality/target và risk-specific hard stops**.
+Figures 132, 12, 120, and 72 here **are merely Section 6 examples**, not real scan results. `assurance.result` does not automatically become PASS at 60%; PASS/FAIL/INCONCLUSIVE must follow **approved acceptance criteria for metric quality/targets and risk-specific hard stops**.
 
-### 18.2. Traceability của một patch obligation
+### 18.2. Traceability of a Patch Obligation
 
 ~~~text
 RISK-PC-01:
@@ -1138,185 +1138,185 @@ RISK-PC-01:
   -> MONITOR: new image rollout, registry/scan/source health
 ~~~
 
-### 18.3. Evidence chất lượng cao phải chứng minh gì?
+### 18.3. What Must High-Quality Evidence Prove?
 
-- **Identity:** chính xác asset/workload/service và patch requirement.
-- **Applicability:** advisory/baseline version, affected/fixed semantics.
-- **Implementation:** patch installed/published, change/version/commit/digest.
-- **Effectiveness:** actual running kernel/process/image/fixed behavior trong scope.
-- **Timing:** observedAt/cutoff, target deadline và source freshness.
-- **Completeness:** inventory và expected population bao phủ đúng.
-- **Consistency:** conflicting scanners/agents đã được reconcile.
-- **Governance:** risk owner, exception, reviewer, finding history.
-- **Integrity:** evidence storage/transport/retention được bảo vệ.
+- **Identity:** exact asset/workload/service and patch requirement.
+- **Applicability:** advisory/baseline versions, affected/fixed semantics.
+- **Implementation:** patch installed/published, changes/versions/commits/digests.
+- **Effectiveness:** actual running kernels/processes/images/fixed behaviors in scope.
+- **Timing:** `observedAt`/cutoff, target deadlines, source freshness.
+- **Completeness:** inventory and expected populations accurately covered.
+- **Consistency:** conflicting scanners/agents reconciled.
+- **Governance:** risk owners, exceptions, reviewers, finding histories.
+- **Integrity:** evidence storage/transport/retention protected.
 
-Không ghi raw credentials, token, private key hoặc dữ liệu khách hàng vào evidence. Dùng IDs, digests, sanitized logs và references tới hệ thống lưu trữ được phê duyệt.
+Never put raw credentials, tokens, private keys, or customer data into evidence. Use IDs, digests, sanitized logs, and references to approved stores.
 
-## 19. Dashboard giúp người vận hành ra quyết định
+## 19. Dashboards That Drive Actionable Decisions
 
-Một dashboard cần trả lời **“tôi phải xử lý gì tiếp theo?”**, không chỉ trình bày số tổng.
+A dashboard must answer **"what should I handle next?"**, not just show headline numbers.
 
-### 19.1. Cấu trúc gợi ý
+### 19.1. Suggested Structure
 
-| Vùng hiển thị | Số liệu | Quyết định hỗ trợ |
+| Panel | Metrics | Decision Supported |
 | --- | --- | --- |
-| Coverage tổng | Verified/eligible %, numerator/denominator | Xu hướng toàn scope |
-| Critical public exposures | Unpatched/overdue count | Containment và ưu tiên |
-| Unknown inventory | Unmanaged, stale, incomplete | Phục hồi visibility |
-| Patch lifecycle | Missing, scheduled, pending restart, failed, rolled back | Hành động vận hành |
-| Exceptions | Active, expiring, expired, rejected | Reassess/risk escalation |
-| Deadline | Overdue, nearing due, fixed late | Remediation scheduling |
-| Segment breakdown | Region, service, owner, patch cohort, image type | Tìm điểm nóng |
-| Evidence quality | Freshness/source health/conflicts | Tin cậy phép đo |
-| Regressions | Rollback, new affected assets, baseline drift | Reopen/contain |
-| Remediation progress | Deployment waves, retest status | Close findings |
+| Overall coverage | Verified/eligible %, numerator/denominator | Scope-wide trend |
+| Critical public exposures | Unpatched/overdue counts | Containment and prioritization |
+| Unknown inventory | Unmanaged, stale, incomplete counts | Restoring visibility |
+| Patch lifecycle | Missing, scheduled, pending restart, failed, rolled back | Operational actions |
+| Exceptions | Active, expiring, expired, rejected | Reassessment/risk escalation |
+| Deadlines | Overdue, due soon, fixed late | Remediation scheduling |
+| Segment breakdown | Region, service, owner, patch cohort, image type | Pinpointing hotspots |
+| Evidence quality | Freshness/source health/conflicts | Measurement confidence |
+| Regressions | Rollbacks, new affected assets, baseline drift | Reopening/containment |
+| Remediation progress | Deployment waves, retest status | Closing findings |
 
-### 19.2. Không dùng một badge “green” để che risk
+### 19.2. Never Hide Risk Behind One "Green" Badge
 
-Ví dụ:
+Example:
 - Coverage = 99%.
 - Critical Internet-facing unpatched = 1.
 - Unknown agents = 20.
 - Evidence freshness = 78%.
 
-Mặc dù tỷ lệ coverage cao, kết luận risk **không được tự là PASS**. Phải trình bày limitations và issues có owner. Tỷ lệ 99% có thể không đáng tin nếu denominator chưa bao phủ unknown hosts.
+Despite 99% coverage, risk conclusions **cannot automatically be PASS**. Surface limitations and owned issues. That 99% may be untrustworthy if the denominator omits unknown hosts.
 
-### 19.3. Phân tích theo hướng hành động
+### 19.3. Action-Oriented Drill-Downs
 
-Những câu hỏi hữu ích:
-- Gap nào có risk/impact cao nhất?
-- Bao nhiêu assets chỉ còn thiếu reboot?
-- Cluster nào có nhiều failed deployments?
-- Image digest cũ còn ở những workloads nào?
-- Có new host nào được tạo từ golden image lỗi?
-- Sources nào mất dữ liệu khiến UNKNOWN tăng?
-- Có exception nào sắp hết hạn trước khi có patch rollout?
-- Khi một patch cohort đã hoàn tất, số open findings còn liên quan là bao nhiêu?
+Useful questions:
+- Which gaps carry the highest risk/impact?
+- How many assets need only a reboot?
+- Which cluster has the most failed deployments?
+- Which workloads still run old image digests?
+- Did any new host spawn from a flawed golden image?
+- Which sources dropped telemetry, spiking UNKNOWN?
+- Which exceptions expire before the next patch rollout?
+- Once a patch cohort finishes, how many open findings remain?
 
-## 20. Verification test plan cho patch coverage
+## 20. Verification Test Plan for Patch Coverage
 
-| Test ID | Tình huống | Expected result |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| **PC-T01** | Asset/patch verified effective, evidence fresh | Count numerator |
-| **PC-T02** | Installed pending reboot | Eligible, không count numerator |
-| **PC-T03** | Patch staged/downloaded chưa active | Không count numerator |
-| **PC-T04** | Patch deploy FAILED | Không count numerator |
-| **PC-T05** | Patch rollback về affected version | Trạng thái unpatched, coverage giảm |
-| **PC-T06** | Not-applicable có evidence còn fresh | Exclude eligible, ghi riêng |
-| **PC-T07** | Not-applicable không có evidence | Giữ denominator/UNKNOWN |
-| **PC-T08** | Applicability unknown | Giữ denominator, không count patched |
-| **PC-T09** | Agent/scanner offline, evidence stale | Không tự count patched |
-| **PC-T10** | Evidence future timestamp | Không accept |
-| **PC-T11** | Asset không có agent nhưng vẫn running | Có trong inventory/gap |
-| **PC-T12** | CMDB retired nhưng cloud instance running | Reconcile, không tự exclude |
-| **PC-T13** | Duplicate identity/obligation | Reject/dedupe có audit |
-| **PC-T14** | Asset mới sinh từ old golden image | New unpatched obligation |
-| **PC-T15** | Windows superseding KB chứa fix | Evaluate vendor state đúng |
-| **PC-T16** | Linux distro backported patch | Verify fixed build/advisory, tránh false fail |
-| **PC-T17** | Old kernel vẫn running sau package update | Không count patched khi patch cần reboot |
-| **PC-T18** | Container image fixed đã build nhưng pod old digest | Không count production patched |
-| **PC-T19** | New CronJob vẫn dùng vulnerable image | Detect future execution exposure |
-| **PC-T20** | Node OS patched, app JAR vulnerable | App obligation vẫn unpatched |
-| **PC-T21** | CI artifact fixed, production rollout incomplete | Chỉ replicas/deployments verified |
-| **PC-T22** | Approved exception nhưng chưa patch | Không count technical numerator |
-| **PC-T23** | No assets/obligations in verified scope | Coverage N/A, không 100% |
+| **PC-T01** | Asset/patch verified effective, fresh evidence | Count in numerator |
+| **PC-T02** | Installed pending reboot | Eligible; do not count in numerator |
+| **PC-T03** | Patch staged/downloaded, not yet active | Do not count in numerator |
+| **PC-T04** | Patch deploy FAILED | Do not count in numerator |
+| **PC-T05** | Patch rolled back to affected version | Status unpatched; coverage drops |
+| **PC-T06** | Not-applicable with fresh evidence | Exclude from eligible; report separately |
+| **PC-T07** | Not-applicable lacking evidence | Keep in denominator/UNKNOWN |
+| **PC-T08** | Applicability unknown | Keep in denominator; do not count patched |
+| **PC-T09** | Agent/scanner offline, stale evidence | Do not auto-count patched |
+| **PC-T10** | Evidence has future timestamp | Reject |
+| **PC-T11** | Agentless asset still running | Present in inventory/gaps |
+| **PC-T12** | CMDB retired while cloud instance running | Reconcile; do not auto-exclude |
+| **PC-T13** | Duplicate identity/obligation | Reject/deduplicate with audit |
+| **PC-T14** | New asset spawned from old golden image | New unpatched obligation |
+| **PC-T15** | Windows superseding KB contains fix | Evaluate vendor state accurately |
+| **PC-T16** | Linux distro backported patch | Verify fixed build/advisory; avoid false fail |
+| **PC-T17** | Old kernel still running post-package update | Do not count patched if reboot required |
+| **PC-T18** | Fixed container image built, pod runs old digest | Do not count production patched |
+| **PC-T19** | New CronJob uses vulnerable image | Detect future execution exposure |
+| **PC-T20** | Node OS patched, app JAR vulnerable | App obligation stays unpatched |
+| **PC-T21** | CI artifact fixed, production rollout incomplete | Only verified replicas/deployments count |
+| **PC-T22** | Approved exception, unpatched | Do not count in technical numerator |
+| **PC-T23** | Zero assets/obligations in verified scope | Coverage N/A, not 100% |
 | **PC-T24** | Inventory population unknown/partial | Assessment INCONCLUSIVE/limitation |
-| **PC-T25** | Scan agent PASS, scanner FAIL trên cùng runtime | Reconciliation finding |
-| **PC-T26** | Vendor managed patch không có đủ evidence | Vendor assurance limitation/INCONCLUSIVE |
-| **PC-T27** | Snapshot denominator đổi do autoscale | Report cohort/absolute counts, no misleading comparison |
-| **PC-T28** | Critical unpatched asset trong fleet 99% | Escalation theo risk, không dựa % tổng |
-| **PC-T29** | SLA deadline chưa tới nhưng patch chưa deploy | Unpatched; không tự overdue |
-| **PC-T30** | Patch deploy sau deadline | Coverage hiện có tăng; lịch sử lateness còn |
-| **PC-T31** | Source-health collector down và zero vulnerabilities | Không kết luận toàn fleet patched |
-| **PC-T32** | Evidence ref không trùng asset/digest | Không accept verified effective |
-| **PC-T33** | Patch rule/advisory cập nhật applicability | Recalculate affected cohort có version |
-| **PC-T34** | Decommission verified, asset removed từ active scope | Document exclusion và preserve history |
-| **PC-T35** | Exception expired, asset vẫn unpatched | Risk escalation; không đổi technical state |
-| **PC-T36** | Effective patch verified ở staging nhưng không có prod evidence | Không tính production patched |
+| **PC-T25** | Scan agent PASSES, scanner FAILS on same runtime | Reconciliation finding |
+| **PC-T26** | Vendor-managed patch lacks sufficient evidence | Vendor assurance limitation/INCONCLUSIVE |
+| **PC-T27** | Snapshot denominator shifts due to autoscale | Report cohorts/absolute counts; no misleading comparisons |
+| **PC-T28** | Critical unpatched asset in 99% fleet | Escalate by risk, not overall % |
+| **PC-T29** | SLA deadline future, patch undeployed | Unpatched; not auto-overdue |
+| **PC-T30** | Patch deploys after deadline | Current coverage rises; historical lateness stays |
+| **PC-T31** | Source-health collector down and zero vulns reported | Do not conclude fleet is patched |
+| **PC-T32** | Evidence ref mismatches asset/digest | Reject verified effective |
+| **PC-T33** | Patch rule/advisory updates applicability | Recalculate affected cohort with versioning |
+| **PC-T34** | Verified decommission removes asset from active scope | Document exclusion and retain history |
+| **PC-T35** | Exception expires, asset still unpatched | Risk escalation; technical state unchanged |
+| **PC-T36** | Effective patch verified in staging, no prod evidence | Do not count production patched |
 
-### Chạy test ở nhiều tầng
+### Multi-Layer Test Execution
 
-- **Unit:** denominator, numerator, statuses, freshness, duplicate handling, N/A.
+- **Unit:** denominators, numerators, states, freshness, duplicate handling, N/A.
 - **Integration:** inventory joins, scanners, patch agents, cloud discovery, advisory rules.
-- **System:** actual OS/kernel/application/container runtime, restart và rollback.
-- **Security negative:** forged evidence, wrong deployment/digest, missing agent, unknown applicability, false exclusion.
-- **Operational:** patch rollout waves, maintenance window, exception review và alert escalation.
-- **Recovery:** agent/source outage, job retry, rollback, source reconciliation và retest.
+- **System:** actual OS/kernel/app/container runtimes, restarts, and rollbacks.
+- **Security negative:** forged evidence, wrong deployments/digests, missing agents, unknown applicability, false exclusions.
+- **Operational:** patch rollout waves, maintenance windows, exception reviews, alert escalations.
+- **Recovery:** agent/source outages, job retries, rollbacks, source reconciliations, retests.
 
-Không cần gây outage hoặc reboot production trái quy trình để chứng minh controls. Sử dụng test instances, staging/canary và các phép kiểm thực tế **chỉ đọc** khi thích hợp; ghi rõ limitations của failure scenarios chưa thực hiện.
+Do not cause production outages or unauthorized reboots to prove controls. Use test instances, staging/canary, and **read-only** live checks where appropriate; document limitations of unexecuted failure scenarios.
 
-## 21. Vận hành: từ patch coverage gap tới remediation finding
+## 21. Operations: From Patch Coverage Gap to Remediation Finding
 
-Một dashboard không có người hành động thì chưa tạo thành chương trình assurance. Mỗi gap cần có **owner, next action, deadline và verification plan**.
+A dashboard without accountable action does not form an assurance program. Every gap requires **an owner, next action, deadline, and verification plan**.
 
-### 21.1. Triage và phân luồng
+### 21.1. Triage and Routing
 
-| Gap | Primary owner gợi ý | Việc cần làm |
+| Gap | Suggested Primary Owner | Required Action |
 | --- | --- | --- |
-| Asset không có inventory/agent | Platform/Asset owner | Discover, map identity, triển khai telemetry |
-| Applicability UNKNOWN | Vulnerability/Patch analyst | Đối chiếu advisory, version/build, vendor evidence |
-| Patch NOT_PATCHED | Service/Operations owner | Lập rollout, maintenance window, test |
-| INSTALLED_PENDING_RESTART | Operations/SRE | Kiểm soát restart, xác minh running state |
-| DEPLOY_FAILED | Release/Patch engineer | Root cause, retry/rollback an toàn |
-| ROLLED_BACK | Change owner + Security | Đánh giá risk tái xuất hiện, treatment và replan |
-| EOL/UNSUPPORTED | System/Business/Risk owner | Migration, isolation hoặc decommission plan |
-| Critical exploited exposure | Security incident/risk escalation | Containment và remediation ưu tiên |
-| Evidence stale/conflicting | Data/Control owner | Source-health, reconcile, verify actual state |
-| Approved exception expiring | Risk owner + Remediation owner | Reassess, deploy fix hoặc revoke |
+| Asset missing inventory/agent | Platform/Asset owner | Discover, map identity, deploy telemetry |
+| Applicability UNKNOWN | Vulnerability/Patch analyst | Cross-check advisories, versions/builds, vendor evidence |
+| Patch NOT_PATCHED | Service/Operations owner | Plan rollout, maintenance window, tests |
+| INSTALLED_PENDING_RESTART | Operations/SRE | Controlled restart, verify running state |
+| DEPLOY_FAILED | Release/Patch engineer | Root cause, safe retry/rollback |
+| ROLLED_BACK | Change owner + Security | Assess re-exposure risk, treatment, replan |
+| EOL/UNSUPPORTED | System/Business/Risk owner | Migration, isolation, or decommission plan |
+| Critical exploited exposure | Security incident/risk escalation | Priority containment and remediation |
+| Stale/conflicting evidence | Data/Control owner | Source health, reconcile, verify actual state |
+| Expiring approved exception | Risk owner + Remediation owner | Reassess, deploy fix, or revoke |
 
-### 21.2. Một workflow thực dụng
+### 21.2. Practical Workflow
 
 ~~~mermaid
 flowchart TD
     SNAP["Inventory + patch/advisory snapshot"] --> CALC["Calculate coverage by versioned rules"]
     CALC --> GAP{"Unresolved/unknown/overdue?"}
-    GAP -- "Không" --> MON["Maintain freshness and drift monitoring"]
-    GAP -- "Có" --> PRI["Risk triage + owner"]
+    GAP -- "No" --> MON["Maintain freshness and drift monitoring"]
+    GAP -- "Yes" --> PRI["Risk triage + owner"]
     PRI --> PATH{"Can patch within target?"}
-    PATH -- "Có" --> CHANGE["Patch plan + canary + rollout"]
-    PATH -- "Không" --> RISK["Mitigation/exception/escalation with evidence"]
+    PATH -- "Yes" --> CHANGE["Patch plan + canary + rollout"]
+    PATH -- "No" --> RISK["Mitigation/exception/escalation with evidence"]
     RISK --> CHANGE
     CHANGE --> OBS["Actual-state verification"]
     OBS --> DONE{"Requirement PASS?"}
-    DONE -- "Không" --> FIND["Finding / root cause / rollback / retest"]
+    DONE -- "No" --> FIND["Finding / root cause / rollback / retest"]
     FIND --> PRI
-    DONE -- "Có" --> CLOSE["Close finding; update numerator with evidence"]
+    DONE -- "Yes" --> CLOSE["Close finding; update numerator with evidence"]
     CLOSE --> MON
     MON --> SNAP
 ~~~
 
-### 21.3. Finding không đóng chỉ vì job success
+### 21.3. Findings Never Close Solely on Job Success
 
-Một finding xử lý patch chỉ được đóng khi:
-- Verified target fixed state đã xuất hiện ở **actual runtime**.
-- Không còn affected instances nằm trong claim scope hoặc các exceptions được theo dõi minh bạch.
-- Required restart/reboot/rollout đã hoàn tất.
-- Scan/advisory mapping và negative tests phù hợp.
-- Evidence gắn source/artifact/deployment, timestamps, reviewer.
-- Risk owner/assessor chấp nhận limitations hợp lý theo policy.
+A patch remediation finding closes only when:
+- Verified target fixed state exists on **actual runtimes**.
+- Zero affected instances remain in claim scope, or exceptions are tracked transparently.
+- Required restarts/reboots/rollouts finished.
+- Scan/advisory mappings and negative tests align.
+- Evidence binds source/artifact/deployment, timestamps, and reviewers.
+- Risk owners/assessors accept reasonable limitations per policy.
 
-Ticket `Done`, CI `green`, installer exit code 0 hoặc change request `Closed` chỉ là **một phần** của evidence.
+Ticket `Done`, green CI, installer exit code 0, or `Closed` change requests represent only **part** of the evidence.
 
-## 22. Case study 1 – Java/Spring Boot trên Kubernetes
+## 22. Case Study 1 – Java/Spring Boot on Kubernetes
 
-### 22.1. Kiến trúc và sự cố
+### 22.1. Architecture and Incident
 
-Ứng dụng báo cáo đa tenant có:
-- `report-api` và `export-worker`.
+A multi-tenant reporting app includes:
+- `report-api` and `export-worker`.
 - Java 17/Spring Boot, Maven dependency graph.
-- Container registry và Kubernetes tại hai regions.
-- Image base OS và một library parse report.
-- CI/CD đã build image mới sau khi upgrade vulnerable dependency.
-- Security scanner nói image mới không còn affected library.
-- Deployment region A đã hoàn tất; region B vẫn còn một số pods cũ do rollout chưa kết thúc.
-- Một CronJob tạo export workers từ template image cũ.
+- Container registry and Kubernetes across two regions.
+- Base image OS and a report-parsing library.
+- CI/CD built a new image after upgrading the vulnerable dependency.
+- Security scanner says the new image lacks the affected library.
+- Region A deployment finished; Region B still has old pods due to an incomplete rollout.
+- A CronJob spawns export workers from an old image template.
 
-Tại thời điểm đánh giá, cohort của **20 running report-api pods** yêu cầu fixed application image:
-- 15 pods chạy digest mới, có deployment/runtime verification.
-- 3 pods đang restart/rollout.
-- 2 pods vẫn dùng old digest.
+At evaluation time, a cohort of **20 running `report-api` pods** requires the fixed application image:
+- 15 pods run the new digest with deployment/runtime verification.
+- 3 pods are restarting/rolling out.
+- 2 pods still run the old digest.
 
-Nếu coi **mỗi running pod là một obligation** trong cohort này:
+Counting **each running pod as one obligation** in this cohort:
 
 ~~~text
 Eligible running-pod obligations = 20
@@ -1327,59 +1327,59 @@ Old vulnerable digest           = 2
 Running-pod image patch coverage = 15 / 20 × 100 = 75%
 ~~~
 
-**75% là patch coverage của 20 running-pod obligations được định nghĩa**, không phải “75% toàn bộ Kubernetes/application vulnerabilities đã được sửa”. CronJob template cũ là một **nghĩa vụ riêng cần theo dõi**; nodes cũng có baseline kernel riêng. Nếu claim bao gồm các workload có thể chạy trong tương lai, phải bổ sung CronJob và những template/controllers tương ứng vào scope.
+**75% is the patch coverage of the 20 defined running-pod obligations**, not "75% of all Kubernetes/application vulnerabilities fixed". The old CronJob template is a **separate obligation to track**; nodes also carry their own kernel baseline. If claims include workloads that could spawn in the future, include CronJobs and corresponding templates/controllers in scope.
 
-### 22.2. Những sai lầm có thể xảy ra
+### 22.2. Potential Mistakes
 
-- Chỉ kiểm CI scan và báo 100% production patched.
-- Chỉ kiểm Deployment desired image nhưng không kiểm current pods.
-- Kiểm region A rồi suy sang region B.
-- Quên CronJob/import worker có dependency vulnerable.
-- Dùng mutable tag `stable` thay vì image digest.
-- Không kiểm tra rollback sau rollout failure.
-- Không lưu evidence về actual runtime `imageID` và thời điểm.
+- Checking only the CI scan and reporting 100% production patched.
+- Checking Deployment desired images without inspecting live pods.
+- Inspecting Region A and extrapolating to Region B.
+- Forgetting CronJobs/import workers carrying the vulnerable dependency.
+- Using mutable tag `stable` instead of image digests.
+- Skipping rollback checks after rollout failures.
+- Failing to retain evidence of actual runtime `imageID` and timestamps.
 
-### 22.3. Bảng kiểm theo layer
+### 22.3. Layer-by-Layer Checklist
 
-| Layer | Patch requirement | Evidence |
+| Layer | Patch Requirement | Evidence |
 | --- | --- | --- |
-| Java dependencies | Fixed affected library version, không còn old copy ở packaged artifact | Maven graph + artifact/SBOM + scan |
-| Container base image | Fixed OS/library packages theo advisory | Immutable digest + image scan |
-| Deployment | Actual running pod digest trùng approved image | Kubernetes runtime identity/status |
-| CronJob | Template không tạo workload vulnerable | CronJob spec + new-job verification |
-| Kubernetes node | Kernel/OS patches effective khi applicable | Node OS/running kernel + reboot |
-| Worker jobs | Không có long-running worker dùng old JAR | Queue worker/process/deployment inventory |
-| Rollback policy | Old image không tự được restore ngoài treatment | Rollback negative test + release approval |
+| Java dependencies | Fixed affected library version; no old copies in packaged artifacts | Maven graph + artifact/SBOM + scans |
+| Container base image | Fixed OS/library packages per advisory | Immutable digest + image scans |
+| Deployment | Actual running pod digests match approved image | Kubernetes runtime identities/statuses |
+| CronJob | Templates cannot spawn vulnerable workloads | CronJob specs + new-job verification |
+| Kubernetes nodes | Kernel/OS patches active where applicable | Node OS/running kernels + reboots |
+| Worker jobs | Zero long-running workers holding old JARs | Queue worker/process/deployment inventories |
+| Rollback policy | Old images cannot auto-restore outside treatment | Rollback negative tests + release approvals |
 
-### 22.4. Remediation plan
+### 22.4. Remediation Plan
 
-1. Gắn advisory, release digest, deployment/region và source commit vào patch obligations.
-2. Hoàn thành rollout region B, kiểm tra readiness và running image IDs.
-3. Sửa CronJob template; trigger controlled job để verify image nếu policy yêu cầu.
-4. Kiểm tra export-worker và các runtime-loaded libraries.
-5. Tái scan artifact và runtime inventory; reconcile conflicts.
-6. Dừng sử dụng old image tag/digest cho rollback mặc định hoặc có controlled exception.
-7. Đóng finding khi claim scope đã verify, cập nhật coverage snapshot có version.
-8. Tiếp tục monitoring để phát hiện scale-up từ template cũ.
+1. Link advisories, release digests, deployments/regions, and source commits to patch obligations.
+2. Complete Region B rollout; inspect readiness and running image IDs.
+3. Update the CronJob template; trigger a controlled job to verify the image if policy requires.
+4. Inspect `export-worker` and dynamically loaded runtime libraries.
+5. Re-scan artifacts and runtime inventories; reconcile conflicts.
+6. Stop using old image tags/digests as default rollback targets without controlled exceptions.
+7. Close findings once claim scope verifies; save a versioned coverage snapshot.
+8. Continue monitoring to detect scale-ups from old templates.
 
-### 22.5. Assurance claim
+### 22.5. Assurance Claim
 
-> Trong phạm vi các report-api pods đang chạy và các controllers đã được inventory tại thời điểm đánh giá, mọi workload được đánh dấu VERIFIED_EFFECTIVE phải dùng đúng approved image digest chứa fixed parser release; observations được lấy từ actual Kubernetes status, đối chiếu với CI artifact và advisory mapping. Các chưa hoàn tất rollout, CronJobs và node/kernel obligations được báo riêng, không tự tính patched.
+> Within the scope of running `report-api` pods and inventoried controllers at the time of assessment, every workload marked `VERIFIED_EFFECTIVE` runs the exact approved image digest containing the fixed parser release; observations were gathered from live Kubernetes status and reconciled against CI artifacts and advisory mappings. Incomplete rollouts, CronJobs, and node/kernel obligations are reported separately and excluded from patched counts.
 
-Claim chỉ đạt khi evidence minh chứng **từng scope**. Một tỷ lệ 75% không nói toàn hệ thống PASS về security.
+The claim holds only when evidence proves **each scope**. A 75% rate does not signify the whole system PASSES security.
 
-## 23. Case study 2 – Hybrid VM fleet với pending reboot và EOL
+## 23. Case Study 2 – Hybrid VM Fleet with Pending Reboots and EOL
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một tổ chức quản lý 50 VMs thuộc patch campaign, gồm Windows và Linux, với owner rõ. Kết quả từ patch platform:
-- 30 VMs có effective patched state được verify trên runtime.
-- 10 VMs đã cài package/update nhưng còn restart/reboot cần thiết.
-- 5 VMs có deployment failures.
-- 3 VMs offline và không có evidence đủ mới.
-- 2 VMs dùng OS EOL, không còn patch supported.
+An organization manages 50 VMs in a patch campaign across Windows and Linux with clear owners. Patch platform output:
+- 30 VMs verified with effective patched state on runtime.
+- 10 VMs installed packages/updates yet still require restarts/reboots.
+- 5 VMs suffered deployment failures.
+- 3 VMs are offline lacking sufficiently fresh evidence.
+- 2 VMs run EOL OSes with no supported patches left.
 
-Nếu doanh nghiệp xét một **baseline obligation cho mỗi VM trong campaign** và giữ cả EOL trong population cần xử lý, ta có:
+Assigning one **baseline obligation per VM in the campaign** and keeping EOL in the population needing treatment:
 
 ~~~text
 Eligible obligations = 50
@@ -1392,166 +1392,165 @@ Unsupported/EOL      = 2
 Coverage             = 30 / 50 × 100 = 60%
 ~~~
 
-Ở đây việc giữ 2 EOL trong unresolved population nhằm tránh bỏ qua **risk obligations**. Nếu metric thuần “vendor patch applicability” không có patch tồn tại, cần trình bày EOL dưới **remediation/migration obligations riêng**, không làm sai mẫu số của patch-specific metric. Cách mô hình hóa phải được ghi rõ trong metric definition.
+Keeping the 2 EOL hosts in the unresolved population avoids hiding **risk obligations**. If a metric strictly measures "vendor patch applicability" where no patch exists, present EOL under **separate remediation/migration obligations** without distorting patch-specific denominators. Document modeling choices explicitly in the metric definition.
 
-### 23.2. Vì sao báo “45/50 installed” sai?
+### 23.2. Why Is Reporting "45/50 Installed" Wrong?
 
-Ví dụ patch platform có thể tính 30 verified + 10 pending + 5 failed job attempts là “processed”. Nhưng processed **khác** patched. 3 unknown và 2 EOL không thể biến mất khỏi báo cáo chỉ vì không có patch job.
+A patch platform might add 30 verified + 10 pending + 5 failed attempts as "processed". Yet processed **differs from** patched. And the 3 unknowns and 2 EOLs cannot vanish simply because no patch job ran.
 
-### 23.3. Xử lý theo nhóm
+### 23.3. Handling by Group
 
-| Nhóm | Tác vụ | Điều kiện đóng |
+| Group | Action | Closure Condition |
 | --- | --- | --- |
-| 30 verified | Duy trì evidence freshness và drift checks | Runtime còn đạt baseline |
-| 10 pending reboot | Lên maintenance/restart, kiểm tra running state | Actual fixed state PASS |
-| 5 failed | RCA, retry/alternative mitigation, change review | Deploy + verification |
-| 3 unknown | Reconcile CMDB/cloud, khôi phục source hoặc kiểm trực tiếp | Fresh evidence/triage |
-| 2 EOL | Migrate/replace/decommission/isolate theo risk | Evidence risk treatment và exit plan |
+| 30 verified | Maintain evidence freshness and drift checks | Runtime continues meeting baseline |
+| 10 pending reboot | Schedule maintenance/restarts; verify running state | Actual fixed state PASSES |
+| 5 failed | RCA, retry/alternative mitigation, change review | Deployment + verification |
+| 3 unknown | Reconcile CMDB/cloud, restore telemetry, or inspect directly | Fresh evidence/triage |
+| 2 EOL | Migrate/replace/decommission/isolate per risk | Evidence of risk treatment and exit plan |
 
-### 23.4. Critical exposure không được chờ tỷ lệ tổng
+### 23.4. Critical Exposure Must Not Wait for Overall Percentages
 
-Giả sử một trong 5 failed VMs cung cấp Internet-facing authentication và có critical known exploited vulnerability. Dù coverage fleet tăng sau khi khởi động lại 10 máy khác, **critical exposure vẫn yêu cầu escalation/containment** theo chính sách.
+Suppose one of the 5 failed VMs handles Internet-facing authentication and carries a critical known exploited vulnerability. Even if fleet coverage climbs after rebooting the 10 pending machines, **critical exposure still demands immediate escalation/containment** per policy.
 
-### 23.5. Review sau thay đổi inventory
+### 23.5. Reviewing After Inventory Changes
 
-Nếu 4 VMs được decommission thật và 6 VMs mới được tạo, phải lưu:
+If 4 VMs are genuinely decommissioned and 6 new VMs are created, record:
 - Asset/decommission evidence.
-- VMs mới thuộc patch cohort nào.
-- Baseline version và inventory cutoff.
-- Tỷ lệ history cho cohort cũ và new snapshot.
-- Không so sánh % nếu denominator rule hoặc asset population không đồng nhất.
+- Which patch cohorts the new VMs join.
+- Baseline versions and inventory cutoffs.
+- Historical percentages for the old cohort vs. new snapshot.
+- Never compare percentages across mismatched denominator rules or populations.
 
-## 24. Bài tập thực hành
+## 24. Practical Exercise
 
-### Bối cảnh
+### Context
 
-Bạn phụ trách một nền tảng microservices và hạ tầng cho hệ thống tài chính. Các nguồn dữ liệu:
-- CMDB có 210 assets; cloud API có 218 running instances.
-- Patch platform thấy 198 agents; 20 instances không có agent.
-- Vulnerability scanner báo một số missing fixes, nhưng có Linux vendor backports.
-- Windows update platform cho biết nhiều servers cần reboot.
-- CI đã cập nhật base image nhưng hai Kubernetes namespaces vẫn chạy image cũ.
-- Java service có một vulnerable transitive dependency.
-- Một network appliance EOL không có fixed firmware.
-- Risk owner phê duyệt exception cho một host trong phạm vi hẹp.
-- Ở một region, scanner source health bị lỗi.
+You oversee a microservices and infrastructure platform for a financial system. Data sources:
+- CMDB lists 210 assets; cloud API lists 218 running instances.
+- Patch platform sees 198 agents; 20 instances lack agents.
+- Vulnerability scanner reports several missing fixes, though Linux vendor backports exist.
+- Windows update platform shows multiple servers awaiting reboot.
+- CI updated a base image, yet two Kubernetes namespaces still run the old image.
+- A Java service holds a vulnerable transitive dependency.
+- An EOL network appliance lacks fixed firmware.
+- Risk owner approved a narrowly scoped exception for one host.
+- In one region, scanner source health failed.
 
-### Yêu cầu
+### Tasks
 
-1. Vẽ asset/patch evidence flow từ CMDB, cloud inventory, patch agent, scanner, artifact/CI và runtime.
-2. Chọn **đơn vị đo**, baseline, scope, cutoff và freshness policy cho hai metrics: fleet OS patch coverage và application-image patch coverage.
-3. Reconcile chênh lệch **210 vs 218 vs 198**, xác định nguồn authoritative cho những thuộc tính nào.
-4. Định nghĩa trạng thái cho pending reboot, Linux backport, stale agent, EOL, exception và image digest mismatch.
-5. Lập một bảng asset–patch obligations gồm ít nhất **15 dòng** với identity, applicability, status, evidence timestamp và source.
-6. Tính numerator/denominator/coverage, nêu rõ cách xử lý UNKNOWN và NOT_APPLICABLE.
-7. Đề xuất ít nhất **10 test cases** cho aggregation, actual patch effectiveness, source coverage và rollback.
-8. Viết ít nhất **6 security requirements** truy về risk và controls.
-9. Thiết kế dashboard có coverage %, absolute critical overdue count, unknown count, exceptions, freshness và pending-reboot.
-10. Chứng minh rằng approved exception không tăng technical numerator.
-11. Xác định đường khắc phục cho vulnerable Java library và Kubernetes old image.
-12. Viết một evidence register theo YAML mẫu, có version/cutoff, patch baseline, actual deployment IDs và reviewer.
-13. Lập kế hoạch xử lý khi một critical Internet-facing asset unpatched nhưng overall coverage lớn hơn 98%.
-14. Xác định review triggers khi thêm VM, thay image, vendor phát hành backport, scanner mất nguồn hoặc rollback.
-15. Viết scoped assurance claim có limitation, PASS/FAIL/INCONCLUSIVE và remediation/retest.
+1. Sketch asset/patch evidence flow across CMDB, cloud inventory, patch agents, scanners, artifacts/CI, and runtime.
+2. Select **measurement units**, baselines, scope, cutoff, and freshness policies for two metrics: fleet OS patch coverage and application-image patch coverage.
+3. Reconcile **210 vs. 218 vs. 198**, naming the authoritative source per attribute.
+4. Define statuses for pending reboots, Linux backports, stale agents, EOL, exceptions, and image digest mismatches.
+5. Build an asset–patch obligations table of at least **15 rows** with identities, applicability, statuses, evidence timestamps, and sources.
+6. Compute numerator/denominator/coverage, explicitly detailing how `UNKNOWN` and `NOT_APPLICABLE` are handled.
+7. Propose at least **10 test cases** covering aggregation, actual patch effectiveness, source coverage, and rollbacks.
+8. Write at least **6 security requirements** tracing back to risks and controls.
+9. Design a dashboard displaying coverage %, absolute critical overdue counts, unknown counts, exceptions, freshness, and pending-reboots.
+10. Prove that approved exceptions do not inflate the technical numerator.
+11. Map remediation paths for the vulnerable Java library and old Kubernetes image.
+12. Draft an evidence register matching the YAML template, with versions/cutoffs, patch baselines, actual deployment IDs, and reviewers.
+13. Outline handling when one critical Internet-facing asset stays unpatched while overall coverage exceeds 98%.
+14. Define review triggers upon adding VMs, swapping images, vendor backport releases, scanner source loss, or rollbacks.
+15. Write a scoped assurance claim with limitations, PASS/FAIL/INCONCLUSIVE, and remediation/retesting.
 
-### Gợi ý giải
+### Solution Hints
 
-| Vấn đề | Hướng tiếp cận |
+| Issue | Approach |
 | --- | --- |
-| CMDB và cloud không đồng nhất | Canonical identity, authoritative source theo field, reconcile |
-| Agent thiếu | UNKNOWN/data quality gap; không bỏ denominator |
-| Linux backport | Đối chiếu distro/vendor fixed build, không so lexical upstream version |
-| Windows pending reboot | Installed chưa chắc effective |
-| Image cũ | Verify runtime digest, không chỉ CI/build scan |
-| Java transitive vulnerable | Resolved dependency graph + actual artifact/deployment |
-| EOL appliance | Risk treatment/migration/unsupported metric riêng |
-| Approved exception | Technical patched = false; risk/compliance view riêng |
-| Scanner source down | Không có finding không nghĩa no vulnerability |
-| 98% overall | Critical exposure count và risk escalation độc lập |
+| CMDB and cloud diverge | Canonical identity, authoritative source per field, reconcile |
+| Missing agents | UNKNOWN/data quality gap; keep in denominator |
+| Linux backports | Match distro/vendor fixed builds, not lexical upstream versions |
+| Windows pending reboots | Installed does not mean effective |
+| Old images | Verify runtime digests, not just CI/build scans |
+| Vulnerable Java transitive | Resolved dependency graphs + actual artifacts/deployments |
+| EOL appliance | Separate risk treatment/migration/unsupported metrics |
+| Approved exception | Technical patched = false; separate risk/compliance views |
+| Scanner source down | Zero findings does not mean zero vulnerabilities |
+| 98% overall | Independent critical exposure counts and risk escalations |
 
-### Câu hỏi nâng cao
+### Advanced Question
 
-Một dashboard báo **100% patch coverage** vì tất cả 200 máy có agent đều trả “Patch installed”. Trong khi cloud inventory có thêm 18 instances không có agent, 12 Windows máy chưa reboot, và một Java service production vẫn chạy image digest cũ.
+A dashboard reports **100% patch coverage** because all 200 agent-equipped machines returned "Patch installed". Meanwhile, cloud inventory shows 18 agentless instances, 12 Windows machines have not rebooted, and a production Java service still runs an old image digest.
 
-**Có thể kết luận 100% PATCHED không?**
+**Can you conclude 100% PATCHED?**
 
-**Định hướng:** không. Dashboard chỉ mô tả installation result từ population 200 visible agents. Nó chưa xác định đúng full asset inventory, required activation, application artifact và deployment. Cần xây lại eligible denominator, phân loại UNKNOWN và PENDING, xác minh runtime và báo coverage theo các units/scope tách biệt. Nếu inventory completeness chưa đủ thì security assurance claim **INCONCLUSIVE** dù deployment job dashboard xanh.
+**Guidance:** No. The dashboard reflects only installation outputs across 200 visible agents. It fails to capture full asset inventories, required activations, application artifacts, and deployments. Rebuild the eligible denominator, classify `UNKNOWN` and `PENDING`, verify runtimes, and report coverage by distinct units/scopes. Without adequate inventory completeness, the security assurance claim is **INCONCLUSIVE** even when deployment job dashboards look green.
 
-## 25. Những ngộ nhận thường gặp
+## 25. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai? | Thực hành phù hợp |
+| Misconception | Why Wrong? | Good Practice |
 | --- | --- | --- |
-| “Job success nghĩa là patched.” | Cài xong nhưng chưa active/rollback | Verify runtime |
-| “Số máy có agent là toàn fleet.” | Unmanaged/unreachable assets bị loại | Inventory reconciliation |
-| “Không có scan finding là đã vá.” | Missing source, rules, scan coverage | Data-quality và actual-state checks |
-| “Đã download patch tức là effective.” | Chưa cài/restart | Tách lifecycle states |
-| “Vá một host nghĩa là vá mọi service trên host.” | App/container deps độc lập | Layer-specific obligations |
-| “CI image mới nghĩa là production dùng image mới.” | Old replicas/regions/CronJob | Actual deployed digest |
-| “Kernel package mới nghĩa running kernel mới.” | Cần boot vào kernel | Runtime `uname -r` + vendor rules |
-| “Thiếu Windows KB chắc chắn vulnerable.” | Cumulative update có supersedence | Effective servicing/build check |
-| “Upstream version thấp luôn vulnerable trên Linux.” | Vendor security backport | Distro advisory mapping |
-| “Approved exception là đã patched.” | Risk acceptance khác technical state | Tách risk/technical views |
-| “EOL không có patch nên loại asset.” | Risk tồn tại, cần migration | Unsupported/migration tracking |
-| “UNKNOWN thì nên xóa cho sạch mẫu số.” | Thổi phồng coverage | Giữ unresolved và confidence |
-| “Denominator 0 nghĩa là 100%.” | Không có eligible không phải verified | Báo N/A hoặc INCONCLUSIVE |
-| “Tỷ lệ cao nghĩa là risk thấp.” | Một critical exposure vẫn nguy hiểm | Segment theo risk/absolute gaps |
-| “Patch đã từng hiệu lực thì mãi patched.” | Rollback/reimage/drift | Invalidate/refresh evidence |
-| “Tính % tổng là đủ.” | Không biết owner/route/priority | Drill-down và actionable backlog |
-| “Scanner và agent mâu thuẫn thì lấy nguồn xanh hơn.” | Có thể che failure | Evidence reconciliation |
-| “Gộp CVE count với patch count.” | Quan hệ nhiều-nhiều | Nêu rõ metric unit |
-| “Tất cả vendor services tự được patched.” | Thiếu visibility và shared responsibility | Vendor assurance/evidence limits |
-| “SLA đúng hạn đồng nghĩa coverage 100%.” | Các nghĩa vụ chưa tới hạn chưa patched | Báo SLA và coverage riêng |
-| “Ticket Done là finding closed.” | Chưa test runtime | Actual-state retest |
-| “Dùng tag stable như digest.” | Tag mutable | Pin/verify immutable digest |
-| “Fresh timestamp là evidence đủ.” | Source/digest mapping có thể sai | Provenance/identity/quality |
-| “Một lần snapshot là liên tục.” | Fleet/advisory/exposure đổi | Monitoring/reassessment triggers |
+| "Job success means patched." | Installed, yet inactive or rolled back | Verify runtime |
+| "Agent-equipped machines equal the whole fleet." | Unmanaged/unreachable assets omitted | Inventory reconciliation |
+| "No scan findings means patched." | Missing sources, rules, scan coverage | Data-quality and actual-state checks |
+| "Downloaded patch means effective." | Not installed/restarted | Separate lifecycle states |
+| "Patching a host patches all services on it." | App/container deps are independent | Layer-specific obligations |
+| "New CI image means production runs it." | Old replicas/regions/CronJobs remain | Actual deployed digests |
+| "New kernel package means new running kernel." | Must boot into the kernel | Runtime `uname -r` + vendor rules |
+| "Missing Windows KB means certainly vulnerable." | Cumulative updates supersede | Effective servicing/build checks |
+| "Lower upstream version on Linux is always vulnerable." | Vendor security backports | Distro advisory mappings |
+| "Approved exception means patched." | Risk acceptance ≠ technical state | Separate risk vs. technical views |
+| "EOL has no patch, so drop asset." | Risk persists; needs migration | Unsupported/migration tracking |
+| "Delete UNKNOWNs to clean the denominator." | Inflates coverage | Retain unresolved and confidence |
+| "Denominator 0 means 100%." | Zero eligible ≠ verified | Report N/A or INCONCLUSIVE |
+| "High percentage means low risk." | One critical exposure remains dangerous | Segment by risk/absolute gaps |
+| "Once patched, forever patched." | Rollbacks/reimaging/drift happen | Invalidate/refresh evidence |
+| "Overall % alone suffices." | Hides owners/routes/priorities | Drill-downs and actionable backlogs |
+| "Scanner and agent conflict: pick greener source." | Masks failures | Evidence reconciliation |
+| "Merge CVE counts with patch counts." | Many-to-many relationship | State exact metric unit |
+| "All vendor services auto-patch themselves." | Lack of visibility and shared responsibility | Vendor assurance/evidence limits |
+| "On-time SLA equals 100% coverage." | Not-yet-due obligations remain unpatched | Report SLA and coverage separately |
+| "Ticket Done means finding closed." | Runtime untested | Actual-state retests |
+| "Use `stable` tag like a digest." | Tags are mutable | Pin/verify immutable digests |
+| "Fresh timestamp suffices as evidence." | Source/digest mapping may be wrong | Provenance/identity/quality |
+| "One snapshot suffices continuously." | Fleets/advisories/exposures change | Monitoring/reassessment triggers |
 
-## 26. Checklist dành cho patch coverage assurance
+## 26. Checklist for Patch Coverage Assurance
 
-### Trước khi tính
+### Before Calculating
 
-- [ ] Đã xác nhận scope, owner, environment/region và snapshot cutoff.
-- [ ] Đơn vị metric là asset, obligation, finding hay workload được ghi rõ.
-- [ ] Có canonical asset inventory từ nhiều nguồn và reconciliation report.
-- [ ] EOL/unmanaged/offline assets được theo dõi, không im lặng loại bỏ.
-- [ ] Patch baseline, vendor advisory, applicability rules có version.
-- [ ] Verified not applicable có evidence; unknown vẫn hiện diện.
-- [ ] Dữ liệu có freshness policy, source-health và timestamp đáng tin.
-- [ ] Không dùng installed/downloaded/assigned như effective nếu chưa đạt criteria.
-- [ ] Bao phủ OS, middleware, app dependency, image, node và worker theo scope.
+- [ ] Scope, owners, environments/regions, and snapshot cutoff confirmed.
+- [ ] Metric unit explicitly stated: asset, obligation, finding, or workload.
+- [ ] Canonical asset inventory built from multiple sources with reconciliation report.
+- [ ] EOL/unmanaged/offline assets tracked, never silently dropped.
+- [ ] Patch baselines, vendor advisories, and applicability rules versioned.
+- [ ] Verified not-applicable supported by evidence; unknowns kept visible.
+- [ ] Data has freshness policies, source health, and reliable timestamps.
+- [ ] Installed/downloaded/assigned never counted effective before meeting criteria.
+- [ ] In-scope OSes, middleware, app deps, images, nodes, and workers covered.
 
-### Trước khi công bố
+### Before Publishing
 
-- [ ] Tử số, mẫu số, exclusion và công thức minh bạch.
-- [ ] Denominator 0 hiển thị N/A; inventory unknown hiển thị INCONCLUSIVE.
-- [ ] Tách technical coverage, SLA compliance, exceptions và mitigation.
-- [ ] Báo absolute critical/known exploited/overdue gaps.
-- [ ] Báo UNKNOWN, stale evidence và scan/source health.
-- [ ] Đã reconcile conflicting observations và version mapping.
-- [ ] Kết quả theo region/owner/criticality có drill-down.
-- [ ] Báo metric definition/version, baseline và cutoff.
+- [ ] Numerators, denominators, exclusions, and formulas transparent.
+- [ ] Zero denominator displays N/A; unknown inventory displays INCONCLUSIVE.
+- [ ] Technical coverage, SLA compliance, exceptions, and mitigations separated.
+- [ ] Absolute counts of critical/known-exploited/overdue gaps reported.
+- [ ] `UNKNOWN`, stale evidence, and scan/source health reported.
+- [ ] Conflicting observations and version mappings reconciled.
+- [ ] Results drill down by region/owner/criticality.
+- [ ] Metric definition/version, baseline, and cutoff disclosed.
 
-### Sau rollout và khi review
+### Post-Rollout and During Review
 
-- [ ] Deployment/reboot/rollout verified trên actual runtime.
-- [ ] Old images/replicas/jobs và rollback cases đã được kiểm tra.
-- [ ] Risk findings/overdue gaps có owner, deadline, treatment.
-- [ ] Exceptions có authority, scope, expiry và không tăng numerator.
-- [ ] Findings chỉ đóng sau verified remediation và retest.
-- [ ] New asset, new advisory, patch supersedence, rollback và monitoring outage kích hoạt reassessment.
-- [ ] Evidence register gắn commit/digest/deployment/asset/time/reviewer.
-- [ ] Báo hạn chế, gaps, false positives/backports và nguồn nào chưa kiểm.
+- [ ] Deployments/reboots/rollouts verified on actual runtimes.
+- [ ] Old images/replicas/jobs and rollback cases inspected.
+- [ ] Risk findings/overdue gaps have owners, deadlines, and treatments.
+- [ ] Exceptions have authority, scopes, expiries, and do not inflate numerators.
+- [ ] Findings close only after verified remediation and retesting.
+- [ ] New assets, new advisories, patch supersedence, rollbacks, and monitoring outages trigger reassessment.
+- [ ] Evidence register binds commits/digests/deployments/assets/times/reviewers.
+- [ ] Limitations, gaps, false positives/backports, and unchecked sources disclosed.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Patch coverage chỉ có ý nghĩa khi biết đang đo trên tập tài sản/nghĩa vụ nào**, với baseline, snapshot, tử số, mẫu số và source evidence minh bạch.
-- Nên phân biệt **asset coverage, asset–patch obligation coverage, vulnerability remediation coverage, deployment success và SLA compliance**; không gộp thành một tỷ lệ chung sai ngữ nghĩa.
-- Một nghĩa vụ chỉ vào **verified patched numerator** khi có bằng chứng trạng thái sửa lỗi **đã hiệu lực trên đúng runtime** và còn phù hợp.
-- Pending reboot, downloaded, scheduled, failed, rolled back, exception và UNKNOWN **không tự được coi là patched**.
-- **Verified not applicable** có thể loại khỏi eligible denominator theo rule; unknown/stale/unmanaged không được tự loại để làm đẹp metric.
-- Coverage cao không loại trừ **một critical exploited exposure**; cần phân tích theo risk segments và absolute overdue counts.
-- Java dependency, container image, Kubernetes deployment, node OS, firmware và managed service có **mô hình applicability/verification khác nhau**.
-- Evidence cần có identity, source, observation time, patch/baseline rule, actual artifact/deployment digest, freshness, completeness, reviewer và limitation.
-- Approved exception giảm/nhận residual risk theo thẩm quyền, **không sửa technical patch coverage**; remediation vẫn cần milestone và retest.
-- Trong **SECURITY_SECURITY_ASSURANCE**, quản lý liên tục **risk → requirement → patch obligation → deployment → verification → evidence → finding → remediation/retest** là điều làm coverage có giá trị kiểm toán.
-
+- **Patch coverage is meaningful only when you know which asset/obligation set is measured**, with transparent baselines, snapshots, numerators, denominators, and source evidence.
+- Separate **asset coverage, asset–patch obligation coverage, vulnerability remediation coverage, deployment success, and SLA compliance**; never collapse them into one misleading percentage.
+- An obligation enters the **verified patched numerator** only with current evidence that the fix state is **active on the exact runtime**.
+- Pending reboots, downloaded, scheduled, failed, rolled back, exceptions, and `UNKNOWN` **never auto-count as patched**.
+- **Verified not-applicable** may exit the eligible denominator per rules; unknown/stale/unmanaged items must never be dropped just to polish metrics.
+- High coverage never eliminates **a single critical exploited exposure**; analyze by risk segments and absolute overdue counts.
+- Java dependencies, container images, Kubernetes deployments, node OSes, firmware, and managed services have **distinct applicability/verification models**.
+- Evidence requires identity, sources, observation timestamps, patch/baseline rules, actual artifact/deployment digests, freshness, completeness, reviewers, and limitations.
+- Approved exceptions reduce/accept residual risk under authority, **never fixing technical patch coverage**; remediation still needs milestones and retests.
+- In **SECURITY_SECURITY_ASSURANCE**, continuously managing **risk → requirements → patch obligations → deployments → verification → evidence → findings → remediation/retesting** is what makes coverage auditable.

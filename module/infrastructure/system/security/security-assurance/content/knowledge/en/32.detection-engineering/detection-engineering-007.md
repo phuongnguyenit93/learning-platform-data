@@ -1,124 +1,124 @@
-# Detection test: Kiểm thử khả năng phát hiện trong security assurance
+# Detection Testing: Testing Detection Capability in Security Assurance
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **detection test** và phân biệt kiểm thử logic phát hiện, chất lượng telemetry, tích hợp pipeline và hiệu quả phản ứng.
-2. Viết **detection contract** có thể kiểm chứng: giả thuyết đe dọa, phạm vi, nguồn dữ liệu, điều kiện kích hoạt, ngoại lệ và tiêu chí chấp nhận.
-3. Tạo dữ liệu thử **positive, negative, boundary, adversarial và regression**; đánh giá kết quả bằng expected/actual thay vì quan sát dashboard theo cảm tính.
-4. Kiểm thử cửa sổ thời gian, thứ tự sự kiện, dữ liệu trễ, trùng, thiếu, parser thay đổi và sự cố pipeline.
-5. Thiết kế thử nghiệm end-to-end có kiểm soát, từ hành vi hoặc sự kiện nguồn đến alert, case và phản ứng của người trực.
-6. Lưu bằng chứng đủ để auditor hoặc reviewer độc lập đánh giá **claim → control → test → evidence → decision**, đồng thời xác định khoảng trống và rủi ro tồn dư.
+1. Explain **detection testing** and distinguish tests of detection logic, telemetry quality, pipeline integration, and response effectiveness.
+2. Author a verifiable **detection contract**: threat hypothesis, scope, data sources, trigger conditions, exceptions, and acceptance criteria.
+3. Build **positive, negative, boundary, adversarial, and regression** test data; evaluate outcomes against expected/actual results rather than gut-feel dashboard checks.
+4. Test time windows, event ordering, late-arriving, duplicate, and missing data, schema changes, and pipeline outages.
+5. Design controlled end-to-end tests from source behavior or events through alerts, cases, and on-call responder actions.
+6. Preserve sufficient evidence for auditors or independent reviewers to assess **claim → control → test → evidence → decision**, while identifying gaps and residual risks.
 
-## 1. Detection test là gì?
+## 1. What Is Detection Testing?
 
-**Detection test** là hoạt động tạo, tái phát hoặc mô phỏng các sự kiện có đầu ra kỳ vọng đã định để xác minh rằng một cơ chế phát hiện bảo mật nhận diện đúng hành vi cần chú ý, hạn chế cảnh báo sai và chuyển kết quả đến đúng nơi trong thời hạn mong muốn.
+**Detection testing** is the activity of generating, replaying, or simulating events with predefined expected outputs to verify that a security detection mechanism accurately identifies target behaviors, limits false alerts, and delivers results to the right destination within target timeframes.
 
-Một rule được bật trong SIEM, EDR hoặc nền tảng phân tích log **không đồng nghĩa** rule đã được kiểm thử hoặc đang có khả năng phát hiện. Rule có thể đúng cú pháp nhưng sai tên trường; đúng trên dữ liệu giả nhưng nguồn production thiếu log; tạo alert nhưng không được chuyển tới người trực; hoặc từng hoạt động tốt nhưng ngừng khớp khi parser đổi schema.
+A rule marked enabled in a SIEM, EDR, or log analytics platform **does not mean** the rule has been tested or is actively capable of detecting. A rule may have valid syntax yet wrong field names; pass on dummy data while production sources lack logs; fire alerts that never reach on-call staff; or work initially and break silently when a parser updates its schema.
 
-Trong mô-đun **SECURITY_SECURITY_ASSURANCE**, detection test là một phương pháp tạo bằng chứng cho chương trình security assurance liên tục: từ phân tích rủi ro và security controls đến kiểm thử, audit, ghi nhận phát hiện và xác minh khắc phục. Detection test tập trung vào **khả năng phát hiện và xử lý tín hiệu**; nó không tự chứng minh rằng biện pháp phòng ngừa đã ngăn được xâm nhập.
+In the **SECURITY_SECURITY_ASSURANCE** module, detection testing generates evidence for continuous security assurance: from risk analysis and security controls to testing, auditing, finding tracking, and remediation verification. Detection testing focuses on **signal detection and handling capability**; it does not by itself prove preventive measures blocked intrusions.
 
-### 1.1. Một tuyên bố cần kiểm chứng
+### 1.1. A Claim Requiring Verification
 
-Giả sử nhóm bảo mật đưa ra claim:
+Suppose the security team makes this claim:
 
-> Trong cluster production, mọi lần tạo hoặc sửa quyền truy cập quản trị trái chính sách đều được ghi nhận, phát hiện và chuyển thành cảnh báo có đủ thông tin điều tra trong tối đa 5 phút.
+> In the production cluster, every unauthorized creation or modification of administrative access permissions is recorded, detected, and turned into an alert with sufficient investigative details within 5 minutes.
 
-Có ít nhất bốn thành phần phải chứng minh:
+At least four elements must be proven:
 
-- **Visibility:** nguồn có phát sự kiện cho những thao tác thuộc phạm vi không?
-- **Logic:** rule có phân biệt thao tác bị cấm, thao tác được phê duyệt và các tình huống biến thể không?
-- **Delivery:** kết quả có đi qua collector, parser, correlation, alert router và hệ thống case không?
-- **Response readiness:** alert có đến đúng owner, đủ bối cảnh và được tiếp nhận/điều tra theo thời hạn không?
+- **Visibility:** do sources emit events for in-scope operations?
+- **Logic:** does the rule distinguish prohibited actions, approved actions, and variant patterns?
+- **Delivery:** do results flow through collector, parser, correlation, alert router, and case system?
+- **Response readiness:** do alerts reach the right owner with sufficient context and get acknowledged/investigated on time?
 
-Nếu chỉ replay một JSON và thấy rule trả true, ta mới chứng minh được **một phần logic** trên **một mẫu dữ liệu**. Claim end-to-end vẫn chưa được chứng minh.
+Replaying a single JSON file and seeing the rule return true proves only **one piece of logic** on **one sample input**. The end-to-end claim remains unproven.
 
-### 1.2. Phân biệt với các phép thử liên quan
+### 1.2. Distinguishing Related Activities
 
-| Hoạt động | Câu hỏi cần trả lời | Kết quả điển hình |
+| Activity | Question Answered | Typical Output |
 |---|---|---|
-| **Detection test** | Giả thuyết phát hiện có đúng trong những điều kiện đã định không? | Pass/fail theo test case, độ trễ, evidence. |
-| **Telemetry validation** | Nguồn và pipeline có cung cấp sự kiện đủ trường, đúng thời gian không? | Coverage, parse/ingest quality, health. |
-| **Detection engineering** | Nên phát hiện hành vi gì, bằng những tín hiệu, logic và quy trình nào? | Use case, rule, phiên bản, runbook, test suite. |
-| **Threat hunting** | Có dấu hiệu hoạt động đáng nghi chưa được phát hiện tự động không? | Giả thuyết điều tra, findings, detection gaps. |
-| **Adversary emulation / purple teaming** | Khi một kỹ thuật đe dọa được mô phỏng có kiểm soát, tầng bảo vệ/giám sát nhìn thấy điều gì? | Kết quả thực thi, observed telemetry, alert và gaps. |
-| **Penetration testing** | Kẻ tấn công có thể khai thác điểm yếu và tạo tác động nào trong phạm vi được phép? | Bằng chứng khai thác, rủi ro, khuyến nghị. |
-| **Incident response exercise** | Người và quy trình phản ứng có xử lý đúng không? | Timeline, quyết định, chất lượng runbook. |
+| **Detection testing** | Does the detection hypothesis hold under defined conditions? | Pass/fail per test case, latency, evidence. |
+| **Telemetry validation** | Do sources and pipelines deliver complete fields on time? | Coverage, parse/ingest quality, health. |
+| **Detection engineering** | Which behaviors to detect, using what signals, logic, and workflows? | Use cases, rules, versions, runbooks, test suites. |
+| **Threat hunting** | Are there suspicious signs not yet covered by automated detections? | Investigation hypotheses, findings, detection gaps. |
+| **Adversary emulation / purple teaming** | When a threat technique is simulated safely, what do defense/monitoring layers observe? | Execution outcomes, observed telemetry, alerts, and gaps. |
+| **Penetration testing** | Which weaknesses can an attacker exploit and what impact occurs within authorized scope? | Exploitation evidence, risks, recommendations. |
+| **Incident response exercise** | Do people and response workflows execute properly? | Timelines, decisions, runbook quality. |
 
-Những hoạt động này có thể hỗ trợ nhau. Detection test không yêu cầu tạo ra xâm nhập thực; nhiều phép thử có thể dùng event synthetic đã kiểm soát hoặc replay dữ liệu đã ẩn danh.
+These activities complement one another. Detection testing does not require staging real intrusions; many checks use controlled synthetic events or anonymized data replays.
 
-## 2. Mô hình kiểm thử theo lớp
+## 2. Layered Testing Model
 
-Một detection pipeline có thể mô tả:
+A detection pipeline can be modeled as:
 
 ~~~mermaid
 flowchart LR
-    T["Hành vi / test event"] --> S["Nguồn telemetry"]
+    T["Behavior / test event"] --> S["Telemetry source"]
     S --> C["Collector + transport"]
     C --> P["Parse + normalize"]
     P --> R["Rule / correlation"]
     R --> A["Alert routing"]
     A --> I["Case + triage"]
-    I --> O["Kết quả phản ứng"]
+    I --> O["Response outcome"]
     S -.-> H["Data health"]
     C -.-> H
     P -.-> H
 ~~~
 
-Một phép thử có thể chạy ở một tầng, nhiều tầng hoặc toàn bộ chuỗi:
+Tests can target one layer, multiple layers, or the full chain:
 
-| Lớp test | Đầu vào | Điều được chứng minh | Điều chưa được chứng minh |
+| Test Layer | Input | What It Proves | What It Does Not Prove |
 |---|---|---|---|
-| **T1 — Rule unit test** | Fixture event đã chuẩn hóa. | Điều kiện, filter, join, grouping, threshold, suppression và output của rule trong môi trường test. | Hành vi nguồn thật, parser, collector, routing. |
-| **T2 — Parser/schema contract test** | Raw event từ phiên bản nguồn cụ thể. | Biến đổi sang field chuẩn, timestamp và các giá trị thiết yếu. | Rule tạo alert hay không, độ trễ cuối chuỗi. |
-| **T3 — Pipeline integration test** | Raw event phát vào một ingress/bus được ủy quyền. | Truyền, ingest, parse, correlation, alert tạo đúng. | Nguồn phát sinh event cho hành vi thật; người trực phản ứng. |
-| **T4 — Source-to-alert test** | Hành vi an toàn được thực hiện trên hệ thống thử nghiệm. | Nguồn thực sinh telemetry; alert đến đích và trong SLA. | Người trực hiểu và xử lý alert theo quy trình. |
-| **T5 — End-to-end response test** | Tình huống diễn tập đã thông báo và cho phép. | Alert, routing, acknowledgment, triage, escalation, kiểm soát hành động. | Mọi kỹ thuật tấn công có thể xảy ra đều được bao phủ. |
-| **T6 — Resilience/health test** | Thay đổi schema, nguồn ngắt thử nghiệm, event trễ/trùng hoặc parser lỗi có kiểm soát. | Năng lực phát hiện gián đoạn và hành vi recovery. | Không có điểm mù ngoài phạm vi được thử. |
+| **T1 — Rule unit test** | Normalized event fixtures. | Rule conditions, filters, joins, grouping, thresholds, suppressions, and outputs in test harness. | Real source behavior, parsers, collectors, routing. |
+| **T2 — Parser/schema contract test** | Raw events from specific source versions. | Mapping into normalized fields, timestamps, and required values. | Whether rules fire alerts or end-to-end latency. |
+| **T3 — Pipeline integration test** | Raw events injected into an authorized ingress/bus. | Transport, ingest, parsing, correlation, accurate alert creation. | Whether real sources emit events for live behavior; responder action. |
+| **T4 — Source-to-alert test** | Safe action executed on a test system. | Real source emits telemetry; alert reaches target within SLA. | Whether responders understand and follow process. |
+| **T5 — End-to-end response test** | Announced, authorized exercise scenario. | Alerting, routing, acknowledgment, triage, escalation, action controls. | Coverage of all possible attack techniques. |
+| **T6 — Resilience/health test** | Controlled schema shifts, simulated source drops, delayed/duplicate events, parser errors. | Capability to detect outages and recovery behavior. | Absence of blind spots outside tested scope. |
 
-**Nguyên tắc:** kết luận phải gắn với tầng đã kiểm thử. Một test T1 pass không được ghi nhận như kết quả T5.
+**Principle:** conclusions must match the tested layer. A passing T1 test must never be reported as a T5 result.
 
-### 2.1. Khi nào chọn tầng nào?
+### 2.1. When to Choose Which Layer?
 
-- Khi **viết/sửa rule**, bắt đầu bằng T1 và T2 để phát hiện lỗi nhanh, deterministic và chi phí thấp.
-- Khi **đổi collector, parser, index hoặc correlation engine**, ưu tiên T2/T3 cùng thử nghiệm dữ liệu trễ và lỗi đầu vào.
-- Khi **bật source hoặc triển khai môi trường mới**, cần T4 để tránh trường hợp rule tốt nhưng không có event thật.
-- Khi **cam kết SLA phát hiện/phản ứng**, cần T4/T5 và đo timestamp đầy đủ.
-- Khi **triển khai chương trình assurance liên tục**, cần T6, synthetic canary, regression và inventory nguồn giám sát.
+- When **writing/editing rules**, start with T1 and T2 for fast, deterministic, low-cost defect discovery.
+- When **changing collectors, parsers, indexes, or correlation engines**, prioritize T2/T3 plus late and malformed input tests.
+- When **enabling new sources or environments**, require T4 to catch cases where rules are valid yet live events never generate.
+- When **committing to detection/response SLAs**, require T4/T5 with full timestamp measurement.
+- When **running continuous assurance programs**, require T6, synthetic canaries, regressions, and monitored source inventories.
 
-## 3. Viết detection contract trước khi viết test
+## 3. Write the Detection Contract Before Writing Tests
 
-Một test tốt bắt đầu bằng tiêu chí chấp nhận có thể quan sát, không bắt đầu bằng một câu query rời rạc.
+A solid test begins with observable acceptance criteria, not an isolated query.
 
-### 3.1. Cấu trúc detection contract
+### 3.1. Detection Contract Structure
 
-| Thành phần | Nội dung cần định nghĩa |
+| Component | Content to Define |
 |---|---|
-| **ID, phiên bản, owner** | Định danh ổn định; người sở hữu rule và bộ test. |
-| **Threat hypothesis** | Hành vi nguy hiểm, actor giả định, tài sản cần bảo vệ, tác động. |
-| **Scope** | Tài khoản/cloud account, cluster, namespace, tenant, asset, môi trường. |
-| **Required telemetry** | Nguồn log, event type, trường bắt buộc, schema/parser version. |
-| **Logic** | Predicate, threshold, time window, grouping key, join, allowlist. |
-| **Output contract** | Alert type, severity, actor, target, time, correlation ID, link raw evidence. |
-| **Time contract** | Lấy event_time hay ingest_time; cửa sổ tính thế nào; chấp nhận late event bao lâu. |
-| **Exception/suppression** | Điều kiện cho phép, người duyệt, hiệu lực và ngày hết hạn. |
-| **Response contract** | Alert gửi đến kênh nào, owner, runbook, mốc SLA. |
-| **Pass/fail** | Tập test bắt buộc, expected result, độ trễ tối đa, tiêu chí dữ liệu. |
-| **Limitations** | Kỹ thuật không bao phủ, điểm mù có chủ đích, giới hạn nguồn. |
+| **ID, version, owner** | Stable identifier; owner of rule and test suite. |
+| **Threat hypothesis** | Risky behavior, assumed actor, protected asset, impact. |
+| **Scope** | Cloud accounts, clusters, namespaces, tenants, assets, environments. |
+| **Required telemetry** | Log sources, event types, mandatory fields, schema/parser versions. |
+| **Logic** | Predicates, thresholds, time windows, grouping keys, joins, allowlists. |
+| **Output contract** | Alert type, severity, actor, target, timestamp, correlation ID, raw evidence link. |
+| **Time contract** | `event_time` vs. `ingest_time`; window calculation; allowed lateness duration. |
+| **Exception/suppression** | Permitted conditions, approver, validity, and expiration. |
+| **Response contract** | Destination channel, owner, runbook, SLA milestones. |
+| **Pass/fail** | Mandatory test suite, expected outcomes, max latency, data criteria. |
+| **Limitations** | Uncovered techniques, intentional blind spots, source limits. |
 
-### 3.2. Mẫu hợp đồng YAML minh họa
+### 3.2. Illustrative YAML Contract Template
 
 ~~~yaml
 id: DET-K8S-RBAC-007
 version: "1.0.0"
-title: "Cảnh báo cấp quyền cluster-admin ngoài phê duyệt"
+title: "Alert on unapproved cluster-admin privilege assignment"
 owner: "security-detection-team"
 scope:
   environment: production
   clusters: ["cluster-prod-a"]
 threat:
-  hypothesis: "Actor tăng quyền truy cập cluster trái chính sách"
+  hypothesis: "Actor escalates cluster access privileges against policy"
 data:
   source: "kubernetes-api-audit"
   schema_version: "v1"
@@ -151,70 +151,70 @@ exceptions:
   expiration_required: true
 ~~~
 
-Đây là **định dạng mô tả để học tập**, không phải schema chuẩn của một SIEM cụ thể; các khóa như **required_effective_privilege** đòi logic tra cứu quyền thực tế trong triển khai. “cluster-admin-equivalent” phải có định nghĩa kiểm chứng, vì tên role tùy ý không đủ để suy ra quyền hiệu lực.
+This is an **educational descriptive format**, not a standard schema for any specific SIEM; keys like `required_effective_privilege` demand real privilege-resolution logic in implementation. "cluster-admin-equivalent" must have a verifiable definition, as arbitrary role names cannot establish effective privileges.
 
-## 4. Thiết kế dữ liệu và kết quả kỳ vọng
+## 4. Designing Test Data and Expected Outcomes
 
-### 4.1. Đơn vị của phép thử
+### 4.1. Anatomy of a Test Case
 
-Một test case nên có:
+A test case should contain:
 
-1. **Precondition:** môi trường, phiên bản rule/parser, tập quyền và nguồn dữ liệu.
-2. **Input:** raw event, normalized event hoặc hành vi thử nghiệm, kèm thứ tự/timing.
-3. **Expected observation:** số lượng detection hit, alert, field, severity, target và thời điểm kỳ vọng.
-4. **Negative expectation:** sự kiện nào **không** được tạo alert.
-5. **Acceptance threshold:** độ trễ, độ chính xác trường, số event bị drop, hành vi de-dup.
-6. **Cleanup/rollback:** xóa dữ liệu hoặc quyền thử nghiệm và khôi phục cấu hình trong phạm vi được phép.
-7. **Evidence:** test ID, timestamp, artifact version, actual output và người review.
+1. **Preconditions:** environment, rule/parser version, privilege sets, and data sources.
+2. **Input:** raw events, normalized events, or test actions, with ordering/timing.
+3. **Expected observation:** detection hit count, alerts, fields, severity, targets, and expected timing.
+4. **Negative expectations:** which events must **not** trigger alerts.
+5. **Acceptance thresholds:** latency, field accuracy, dropped-event count, dedup behavior.
+6. **Cleanup/rollback:** delete test data/privileges and restore configs within authorized scope.
+7. **Evidence:** test ID, timestamp, artifact versions, actual output, and reviewer.
 
-Cần phân biệt **test failed** với **test inconclusive**. Test bị ngắt do lỗi hạ tầng hoặc thiếu dữ liệu nguồn không nên tự động tính là detection đã fail logic; cũng không được tính là pass.
+Distinguish **test failed** from **test inconclusive**. A test aborted by infrastructure failure or missing source data must not automatically count as a rule logic failure—nor as a pass.
 
-### 4.2. Các nhóm test cơ bản
+### 4.2. Core Test Categories
 
-| Nhóm | Đầu vào | Câu hỏi |
+| Category | Input | Question |
 |---|---|---|
-| **Positive** | Hành vi rõ ràng đáp ứng rule. | Có phát hiện và cảnh báo đúng không? |
-| **Negative** | Hành vi hợp lệ hoặc không thuộc phạm vi. | Có tránh alert sai không? |
-| **Near-miss/boundary** | Ngay dưới, bằng, trên ngưỡng; sát biên time window. | Rule xử lý toán tử, ranh giới thời gian và state đúng không? |
-| **Variant/evasion-resistant** | Biến thể tên role, actor, IP, cách gọi API hoặc trình tự thực hiện vẫn thuộc threat. | Rule có dựa vào giả định quá hẹp không? |
-| **Correlation** | Nhiều nguồn, nhiều actor, nhiều tenant, thứ tự event phức tạp. | Có join/group đúng chủ thể và bối cảnh không? |
-| **Schema/parser** | Field thiếu/null, enum đổi, nested field, timestamp lỗi. | Hệ thống fail safely và tạo tín hiệu health không? |
-| **Reliability** | Duplicate, delay, out-of-order, replay, backlog, lỗi bus. | Có mất alert, double count hoặc tạo false positive không? |
-| **Routing/response** | Alert có độ ưu tiên, kênh người trực, nhận ticket/case. | Alert có thể được xử lý và truy vết không? |
-| **Regression** | Bộ tình huống từng pass/fail đã sửa. | Bản cập nhật có làm hỏng hành vi cần giữ không? |
+| **Positive** | Behavior clearly matching the rule. | Does it detect and alert accurately? |
+| **Negative** | Legitimate or out-of-scope behavior. | Does it avoid false alerts? |
+| **Near-miss/boundary** | Just below, at, or above thresholds; window edges. | Does the rule handle operators, window bounds, and state accurately? |
+| **Variant/evasion-resistant** | Variations in role names, actors, IPs, API calls, or execution orders still within the threat. | Does the rule rely on overly narrow assumptions? |
+| **Correlation** | Multiple sources, actors, tenants, complex event ordering. | Does it join/group the right subjects and context? |
+| **Schema/parser** | Missing/null fields, enum shifts, nested fields, bad timestamps. | Does the system fail safely and emit health signals? |
+| **Reliability** | Duplicates, delays, out-of-order, replays, backlogs, bus errors. | Any dropped alerts, double-counting, or false positives? |
+| **Routing/response** | Alert priority, on-call channel, ticket/case intake. | Can alerts be handled and traced? |
+| **Regression** | Suite of previously passed/fixed failed scenarios. | Did updates break preserved behaviors? |
 
-Một rule chỉ được test với positive case dễ gặp có nguy cơ **overfitting**. Cần đặc biệt kiểm tra các negative case gần giống threat thật, nơi có thể tạo nhiều cảnh báo nhiễu.
+A rule tested only against easy positive cases risks **overfitting**. Pay special attention to negative cases closely resembling real threats, where noisy false alerts commonly arise.
 
-### 4.3. Dữ liệu thử nên đại diện, xác định và an toàn
+### 4.3. Representative, Deterministic, and Safe Test Data
 
-Có bốn chiến lược, tùy câu hỏi kiểm chứng:
+Four strategies, depending on the verification question:
 
-- **Synthetic fixtures:** event giả lập có field theo schema xác định; nhanh, không lộ dữ liệu thật, nhưng có nguy cơ bỏ qua hành vi nguồn.
-- **Sanitized historical replay:** dữ liệu thực đã làm sạch, giữ ngữ nghĩa cần thiết; tốt cho regression, nhưng phải quản trị quyền riêng tư và drift.
-- **Controlled behavior generation:** phát sinh một hành động hợp lệ trong sandbox/cluster thử nghiệm; dùng để xác nhận nguồn thực phát telemetry.
-- **Authorized adversary emulation:** mô phỏng kỹ thuật đe dọa dưới phạm vi, mục tiêu và ngưỡng dừng đã duyệt; dùng để tìm điểm mù ngoài giả định ban đầu.
+- **Synthetic fixtures:** fabricated events adhering to schema; fast, zero real-data leakage, yet risks missing true source quirks.
+- **Sanitized historical replay:** scrubbed real data preserving needed semantics; great for regression, yet requires privacy governance and drift management.
+- **Controlled behavior generation:** executing benign authorized actions in sandboxes/test clusters; confirms real sources emit telemetry.
+- **Authorized adversary emulation:** simulating threat techniques under approved scope, goals, and stop conditions; uncovers blind spots outside initial assumptions.
 
-Đừng cố làm test “giống thật” bằng cách dùng credential, secrets hoặc dữ liệu của khách hàng trong môi trường không an toàn. Dữ liệu giả đủ để test logic; test hành vi thật dùng đối tượng thử đã tạo có chủ đích.
+Never make tests "realistic" by using real credentials, secrets, or customer data in unsafe environments. Dummy data suffices for testing logic; live behavior tests should use purpose-built test objects.
 
-### 4.4. Dataset có nhãn và trường hợp cần thận trọng
+### 4.4. Labeled Datasets and Caution Cases
 
-Một bản ghi thử có thể được gắn:
+A test record may be labeled:
 
-- **should_alert=true**: có đủ bằng chứng theo detection contract để cảnh báo.
-- **should_alert=false**: hành vi hợp lệ hoặc không đáp ứng điều kiện.
-- **indeterminate**: trường không đủ, mẫu không đại diện hoặc chuyên gia chưa thống nhất.
+- **`should_alert=true`**: sufficient evidence per detection contract to alert.
+- **`should_alert=false`**: legitimate activity or conditions unmet.
+- **`indeterminate`**: insufficient fields, unrepresentative sample, or expert disagreement.
 
-Các nhãn là **ground truth cho tình huống thử**, không tự động chứng minh ground truth của lưu lượng production. Nhãn có thể sai hoặc thay đổi khi risk policy thay đổi; cần version và người review.
+Labels serve as **ground truth for test scenarios**, not automatic production traffic ground truth. Labels can be wrong or change when risk policies evolve; track versions and reviewers.
 
-## 5. Ví dụ xuyên suốt: kiểm thử phát hiện thay đổi RBAC trong Kubernetes
+## 5. Running Example: Testing Kubernetes RBAC Change Detection
 
-### 5.1. Threat hypothesis
+### 5.1. Threat Hypothesis
 
-Một danh tính bị lộ có thể cấp quyền quản trị cluster cho một subject khác bằng **ClusterRoleBinding**, hoặc sửa một binding hiện hữu để trỏ sang role mạnh hơn. Mục tiêu là phát hiện khi hành vi xảy ra **ngoài thay đổi được phê duyệt**, bao gồm cả role đặt tên khác thường nhưng có quyền hiệu lực tương đương.
+A compromised identity may grant cluster-admin permissions to another subject via a **ClusterRoleBinding**, or modify an existing binding to reference a stronger role. The objective is detecting when this happens **outside approved changes**, including custom-named roles carrying equivalent effective privileges.
 
-**Ranh giới kiểm chứng:** một cluster thử nghiệm được ủy quyền và bản kiểm thử logic của rule production. Để chứng minh claim áp dụng cho production, cần thu thêm bằng chứng cấu hình và nguồn telemetry production; không mặc định kết quả sandbox áp dụng nguyên vẹn.
+**Verification boundary:** an authorized test cluster plus logic tests against the production rule. Extending claims to production requires additional configuration and production telemetry evidence; never assume sandbox results transfer verbatim.
 
-### 5.2. Event mẫu đã chuẩn hóa
+### 5.2. Normalized Sample Event
 
 ~~~json
 {
@@ -247,54 +247,54 @@ Một danh tính bị lộ có thể cấp quyền quản trị cluster cho mộ
 }
 ~~~
 
-Các tên nguồn và actor trong ví dụ là **dữ liệu giả**. Trong Kubernetes audit thật, cấu trúc sự kiện khác JSON này; cần parser chuyển đổi và kiểm tra quyền hiệu lực. Giá trị **approved_change** phải đến từ nguồn quản lý thay đổi đáng tin, không lấy nguyên từ payload do actor kiểm soát.
+Source and actor names here are **synthetic data**. Real Kubernetes audit logs differ from this JSON structure; parsers must transform them and resolve effective privileges. `approved_change` must come from a trusted change-management source, never copied blindly from actor-controlled payloads.
 
-### 5.3. Logic rule cần test
+### 5.3. Rule Logic Under Test
 
 ~~~text
 DETECTION: unexpected_privileged_rbac_binding
 
 INPUT: normalized Kubernetes API audit events
 
-1. Chỉ xét environment thuộc production policy scope.
-2. Chỉ xét action create/update/patch trên RoleBinding
-   hoặc ClusterRoleBinding, outcome thành công.
-3. Xác định quyền hiệu lực được cấp qua roleRef tại thời
-   điểm kiểm tra và phạm vi quyền chịu tác động.
-4. Nếu quyền thuộc privilege policy nhạy cảm:
-      - đối chiếu actor, target, thời gian với approval có hiệu lực
-      - chỉ loại trừ khi approval xác thực khớp cả phạm vi và hành động
-5. Nếu không có approval hợp lệ:
-      tạo alert gắn actor, cluster, binding, subject,
-      effective_privilege, event_time và raw-event reference
-6. Dedupe các event tương ứng cùng một thay đổi theo
-   stable event id / correlation key phù hợp.
+1. Consider only environments within production policy scope.
+2. Consider only create/update/patch actions on RoleBinding
+   or ClusterRoleBinding with successful outcome.
+3. Resolve effective privileges granted via roleRef at check time
+   and the affected permission scope.
+4. If privileges belong to sensitive privilege policy:
+      - reconcile actor, target, time against valid approvals
+      - exclude only when verified approval matches scope and action
+5. If no valid approval exists:
+      create alert attaching actor, cluster, binding, subject,
+      effective_privilege, event_time, and raw-event reference
+6. Deduplicate events belonging to the same change by stable
+   event ID / appropriate correlation key.
 ~~~
 
-**Lưu ý:** thông tin quyền hiệu lực trong audit event đôi khi không đủ. Khi phải truy vấn state hiện tại, cần phòng tránh **race condition**: role/binding có thể đã bị sửa/xóa sau hành động. Chỉ kết luận chắc chắn quyền tại thời điểm sự kiện nếu có snapshot đáng tin hoặc chuỗi audit cho phép tái dựng trạng thái.
+**Note:** audit events sometimes lack full effective-privilege details. When querying current cluster state, guard against **race conditions**: the role/binding may have been edited or deleted after the action. Assert point-in-time privileges with certainty only when backed by trustworthy snapshots or audit chains enabling state reconstruction.
 
-### 5.4. Bảng test bắt buộc
+### 5.4. Mandatory Test Matrix
 
-| ID | Điều kiện đầu vào | Expected | Mục đích |
+| ID | Input Condition | Expected | Purpose |
 |---|---|---|---|
-| **P01** | Tạo ClusterRoleBinding mới cấp cluster-admin, không có approval. | 1 alert High, đầy đủ actor/target/subject. | Positive cho create. |
-| **P02** | Update/patch binding để tăng quyền hiệu lực, không có approval. | Alert High. | Phát hiện thay đổi, không chỉ tạo mới. |
-| **P03** | Bind role tên tùy ý nhưng chứa quyền nhạy cảm tương đương. | Alert tương ứng. | Tránh dựa vào chuỗi tên role. |
-| **N01** | Tạo RoleBinding chỉ cấp quyền đọc tài nguyên thử được phép. | 0 alert cho detection này. | Giảm false positive. |
-| **N02** | Thay đổi nhạy cảm có approval đã xác thực, còn hiệu lực, đúng actor và resource. | 0 alert vi phạm; có thể giữ audit info. | Kiểm chứng ngoại lệ hẹp. |
-| **N03** | Yêu cầu thay đổi quyền bị Kubernetes API từ chối, không có quyền hiệu lực phát sinh. | Không tạo alert “đã cấp quyền thành công”; có thể có rule riêng theo dõi attempt. | Phân biệt attempt và action hoàn tất. |
-| **B01** | Approval hết hạn một giây trước event_time. | Alert. | Thử biên thời hạn ngoại lệ. |
-| **B02** | Approval hợp lệ cho cluster A nhưng event xảy ra ở cluster B. | Alert. | Không lẫn scope. |
-| **C01** | Hai event cùng correlation ID nhưng thuộc hai binding khác nhau. | Đúng hai alert hoặc hai finding riêng theo hợp đồng. | Không de-dup quá mức. |
-| **C02** | Một event được gửi lại với cùng event_id. | Không double count alert. | Idempotency. |
-| **D01** | Event thiếu roleRef hoặc actor đáng tin. | Không gắn nhãn “benign”; tạo health/parser finding theo contract. | Đối xử dữ liệu thiếu. |
-| **E01** | Alert đến đúng kênh người trực, có runbook và chứng cứ liên kết. | Alert/case được tạo trong SLA. | End-to-end delivery. |
+| **P01** | Create new ClusterRoleBinding granting cluster-admin, no approval. | 1 High alert, complete actor/target/subject. | Positive test for create. |
+| **P02** | Update/patch binding escalating effective privileges, no approval. | High alert. | Detects modifications, not only creations. |
+| **P03** | Bind arbitrarily named role carrying equivalent sensitive privileges. | Matching alert. | Avoids relying on role name strings. |
+| **N01** | Create RoleBinding granting only authorized read-only test access. | 0 alerts for this detection. | Reduces false positives. |
+| **N02** | Sensitive change with verified, valid approval matching actor and resource. | 0 violation alerts; may retain audit info. | Verifies narrow exception. |
+| **N03** | Privilege change rejected by Kubernetes API; no effective privileges granted. | No "privileges granted" alert; separate attempt rule if applicable. | Separates attempts from completed changes. |
+| **B01** | Approval expired one second before `event_time`. | Alert. | Tests exception expiration boundary. |
+| **B02** | Approval valid for cluster A while event occurs in cluster B. | Alert. | Prevents cross-scope bleed. |
+| **C01** | Two events share correlation ID yet target two distinct bindings. | Exactly two alerts or two findings per contract. | Prevents over-deduplication. |
+| **C02** | Single event redelivered with identical `event_id`. | Does not double-count alerts. | Idempotency. |
+| **D01** | Event missing `roleRef` or trusted actor. | Do not label "benign"; emit health/parser finding per contract. | Handles missing data safely. |
+| **E01** | Alert reaches on-call channel with runbook and linked evidence. | Alert/case created within SLA. | End-to-end delivery. |
 
-Không nên sửa kết quả kỳ vọng để khớp rule hiện tại. Nếu detection có chủ đích bỏ qua attempted changes, giữ N03 là test âm tính và thêm use case riêng để theo dõi các nỗ lực bất thường, nếu threat model yêu cầu.
+Never alter expected outputs merely to fit a buggy rule. If a detection intentionally ignores attempted changes, keep N03 as a negative test and add a separate use case to track anomalous attempts if the threat model requires it.
 
-### 5.5. Fixture định dạng đơn giản
+### 5.5. Simple Fixture Format
 
-Trong thực tế, một bộ fixture có thể mô tả case theo cấu trúc sau:
+In practice, a fixture suite can specify cases as follows:
 
 ~~~yaml
 suite_id: DET-K8S-RBAC-007-regression
@@ -324,29 +324,29 @@ cases:
       data_quality_finding_count: 1
 ~~~
 
-Cách tổ chức này giúp CI so sánh **actual** với **expected**. Đây là schema học tập, cần ánh xạ sang framework test và cơ chế query/alert thực tế của tổ chức.
+This structure lets CI compare **actual** vs. **expected**. It is an educational schema that must be mapped to your organization's test framework and live query/alert mechanisms.
 
-### 5.6. Kiểm thử thủ công theo trình tự
+### 5.6. Step-by-Step Manual Testing Procedure
 
-1. Chuẩn bị namespace, service account, role/binding và policy trong **sandbox được phép**.
-2. Ghi lại commit/digest phiên bản rule, parser, cấu hình nguồn và tên test run.
-3. Đảm bảo nguồn Kubernetes audit, collector và đường truyền đã healthy; đồng bộ thời gian và ghi timestamp gốc.
-4. Chạy N01 để xác minh thay đổi được phép không tạo cảnh báo nhạy cảm.
-5. Chạy P01 trong môi trường thử nghiệm với subject và quyền giới hạn phạm vi thử; sau đó kiểm tra raw audit → normalized event → detection hit → alert.
-6. Chạy P02/P03 và các biến thể boundary; xác nhận field actor/target, logic privilege và approval.
-7. Chạy C02 để phát hiện alert bị lặp, D01 để xác nhận pipeline báo thiếu dữ liệu.
-8. Kiểm tra E01 với kênh on-call thử hoặc diễn tập có thông báo; giữ trace event ID và thời gian từng mốc.
-9. Khôi phục role/binding và các cấu hình thử; lưu evidence, verdict và ticket cho case fail.
+1. Prepare namespace, service account, role/binding, and policies in an **authorized sandbox**.
+2. Record rule, parser, source-config commit/digest versions, and the test run ID.
+3. Confirm Kubernetes audit source, collector, and transport are healthy; sync clocks and log original timestamps.
+4. Run N01 to verify permitted changes do not trigger sensitive alerts.
+5. Run P01 in the test environment using a test-scoped subject and privileges; trace raw audit → normalized event → detection hit → alert.
+6. Run P02/P03 and boundary variants; verify actor/target fields, privilege logic, and approval handling.
+7. Run C02 to catch duplicate alerts and D01 to confirm missing-data reporting.
+8. Verify E01 against a test on-call channel or announced drill; preserve event IDs and stage timestamps.
+9. Clean up test roles/bindings/configs; archive evidence, verdict, and tickets for any failed cases.
 
-**Không làm thí nghiệm bằng cách cấp cluster-admin mới trên production chỉ để xem alert có hoạt động.** Nếu cần xác thực đường production, dùng phương thức canary được cấp phép, test account/tài nguyên không nhạy cảm hoặc cách kiểm chứng được phê duyệt phù hợp với hệ thống.
+**Never experiment by granting real new cluster-admin rights in production just to verify an alert fires.** When production path verification is required, use authorized canaries, non-sensitive test accounts/resources, or approved verification methods appropriate for the system.
 
-## 6. Kiểm thử correlation và cửa sổ thời gian
+## 6. Testing Correlation and Time Windows
 
-Các rule chuỗi sự kiện có thể đúng trên một file JSON được sắp xếp nhưng sai khi chạy thực tế vì log đến trễ, trùng hoặc lệch đồng hồ.
+Event-sequence rules may pass on a pre-sorted JSON file yet fail in production due to delayed logs, duplicates, or clock skew.
 
-### 6.1. Ví dụ: nhiều lần xác thực thất bại rồi thành công
+### 6.1. Example: Multiple Auth Failures Followed by Success
 
-Giả thuyết: một actor có **ít nhất 5 lần thất bại trong 10 phút** rồi đăng nhập thành công từ cùng context đáng tin có thể đáng điều tra. Các số liệu chỉ để minh họa.
+Hypothesis: an actor with **at least 5 failures within 10 minutes** followed by a successful login from the same trusted context warrants investigation. Values are illustrative only.
 
 ~~~text
 RULE login_after_failures
@@ -359,7 +359,7 @@ OUTPUT  = one alert per relevant session/sequence
 EXCLUDE = verified synthetic load tests with valid approval
 ~~~
 
-Với **event_time**:
+By **event_time**:
 
 ~~~text
 09:00:00  failure
@@ -375,7 +375,7 @@ EXPECTED: 1 alert
 09:02:00  failure
 09:03:00  failure
 09:05:00  success
-EXPECTED: 0 alert theo ngưỡng 5
+EXPECTED: 0 alerts under threshold of 5
 
 09:00:00  failure (actor A)
 09:01:00  failure (actor B)
@@ -383,63 +383,63 @@ EXPECTED: 0 alert theo ngưỡng 5
 09:03:00  failure (actor B)
 09:04:00  failure (actor A)
 09:05:00  success (actor A)
-EXPECTED: 0 alert nếu actor A mới có 3 failures
+EXPECTED: 0 alerts since actor A only has 3 failures
 ~~~
 
-Định nghĩa cửa sổ cần chính xác:
+Window definitions must be exact:
 
-- Nếu rule dùng cửa sổ **[t-10 phút, t]**, có tính event ở đúng đầu biên không?
-- Đếm các thất bại **trước** thành công hay mọi event xuất hiện trong window?
-- Nếu success đến trước failure trên bus nhưng event_time đúng thứ tự, có xử lý lại không?
-- Nếu cùng event_id được gửi lại, có nhân đôi bộ đếm không?
-- Actor qua proxy/NAT có cùng IP; có đủ danh tính tin cậy để không gộp nhầm hai người?
-- Nếu event_time lệch 4 phút với đồng hồ hệ thống, kết quả và thời gian cảnh báo bị ảnh hưởng ra sao?
+- If a rule uses `[t-10 minutes, t]`, are boundary events at the exact start included?
+- Does it count failures **preceding** success or any event in the window?
+- If the success arrives before failures on the bus while `event_time` order holds, does the engine re-evaluate?
+- If the same `event_id` is replayed, does the counter double?
+- If actors share a proxy/NAT IP, is there reliable identity to avoid merging two users?
+- If `event_time` skews 4 minutes from system clocks, how are results and alert timing affected?
 
-### 6.2. Event time, processing time và late arrival
+### 6.2. Event Time, Processing Time, and Late Arrivals
 
-| Mốc | Ý nghĩa | Nguy cơ khi nhầm |
+| Milestone | Meaning | Risk When Confused |
 |---|---|---|
-| **event_time** | Lúc hành vi được nguồn ghi nhận. | Đồng hồ nguồn sai hoặc timestamp bị làm giả. |
-| **ingested_at** | Khi collector/ingestion nhận bản ghi. | Bị ảnh hưởng bởi transport lag/backpressure. |
-| **processed_at** | Khi rule engine đánh giá bản ghi. | Có thể muộn do queue hoặc lịch chạy batch. |
-| **alert_created_at** | Khi alert được tạo. | Có thể khác thời gian người trực nhận cảnh báo. |
-| **acknowledged_at** | Khi người trực/case nhận xác nhận. | Không đo được nếu chưa tích hợp hệ thống xử lý. |
+| **event_time** | When the action was recorded by the source. | Wrong source clock or spoofed timestamps. |
+| **ingested_at** | When the collector/ingestion received the record. | Skewed by transport lag or backpressure. |
+| **processed_at** | When the rule engine evaluated the record. | Delayed by queues or batch schedules. |
+| **alert_created_at** | When the alert was created. | Differs from when responders actually receive it. |
+| **acknowledged_at** | When on-call/case staff acknowledged receipt. | Unmeasurable without ticketing integration. |
 
-Ví dụ event xảy ra lúc **10:00:00**, đến pipeline lúc **10:03:00**, rule tạo alert lúc **10:03:10**, người trực nhận lúc **10:03:20**. Detection latency từ hành vi đến alert là **190 giây**, trong đó **180 giây** là chậm ingest; runtime xử lý nhanh không có nghĩa toàn chuỗi nhanh.
+For example, an event occurs at **10:00:00**, arrives at the pipeline at **10:03:00**, alerts at **10:03:10**, and is acknowledged at **10:03:20**. Detection latency from behavior to alert is **190 seconds**, of which **180 seconds** is ingest lag; fast query runtime does not mean fast end-to-end detection.
 
-### 6.3. Test matrix cho event timing
+### 6.3. Event Timing Test Matrix
 
-| Test ID | Tình huống | Expected |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| TW01 | Event ở đúng mốc ranh giới cửa sổ. | Kết quả theo quy ước biên đã tài liệu hóa. |
-| TW02 | Event đến muộn nhưng còn trong allowed lateness. | Rule giữ khả năng phát hiện theo hợp đồng. |
-| TW03 | Event đến sau khi cửa sổ đã đóng. | Xử lý theo policy: late finding, backfill/re-evaluate hoặc gap được ghi nhận, không silently ignore. |
-| TW04 | Trùng một event_id ba lần. | Không làm tăng count nếu hệ thống cam kết dedup. |
-| TW05 | Các event đến đảo thứ tự. | Không mất chuỗi cần phát hiện trong giới hạn đã định. |
-| TW06 | Timestamp bị thiếu hoặc không parse được. | Quarantine/data-quality alert; không âm thầm gắn nhãn benign. |
-| TW07 | Hai actor dùng cùng IP công cộng. | Correlation không gộp sai nếu group key theo actor. |
-| TW08 | Service restart giữa cửa sổ. | State được khôi phục hoặc gap được phát hiện theo khả năng cam kết. |
+| TW01 | Event exactly on window boundary. | Outcome matches documented boundary convention. |
+| TW02 | Event arrives late yet within allowed lateness. | Rule preserves detection per contract. |
+| TW03 | Event arrives after window closes. | Handled per policy: late finding, backfill/re-eval, or gap logged—never silently ignored. |
+| TW04 | Same `event_id` duplicated three times. | Does not inflate counts if system commits to dedup. |
+| TW05 | Events arrive out of order. | Target sequence preserved within defined bounds. |
+| TW06 | Timestamp missing or unparseable. | Quarantine/data-quality alert; never silently labeled benign. |
+| TW07 | Two actors share one public IP. | Correlation does not wrongly merge if keyed by actor. |
+| TW08 | Service restarts mid-window. | State recovered or gap flagged per committed guarantees. |
 
-**Đối với hệ thống stateful:** cần kiểm tra checkpointing, window eviction, reprocessing và semantics xử lý. “Exactly once” là một cam kết phức tạp của toàn chuỗi; không thể suy ra chỉ từ việc message broker hỗ trợ acknowledgment.
+**For stateful systems:** verify checkpointing, window eviction, reprocessing, and processing semantics. "Exactly once" is a complex end-to-end property—never infer it merely from message-broker acknowledgments.
 
-## 7. Kiểm thử dữ liệu nguồn, parser và schema drift
+## 7. Testing Source Data, Parsers, and Schema Drift
 
-Một detection có thể lỗi dù logic bất biến vì định dạng upstream đổi.
+A detection can fail despite unchanged logic because upstream formats shift.
 
-### 7.1. Những vấn đề thường gặp
+### 7.1. Common Issues
 
-- API chuyển trường **user.id** sang **principal.id**, khiến filter cũ bỏ qua.
-- Log bị đổi kiểu dữ liệu: status code dạng chuỗi thay vì số.
-- Trường action bị đổi chữ hoa/chữ thường, namespace hoặc prefix.
-- Timestamp bị mất timezone, bị gửi dưới millisecond vs second.
-- Nguồn log mới dùng field **roleName**, nhưng rule cần kiểm tra quyền hiệu lực chứ không chỉ tên.
-- Agent ngừng đẩy event hoặc chỉ gửi một phần do filter/retention.
-- Multi-tenant pipeline làm mất tenant ID, dẫn đến nhầm target hoặc correlate sai.
-- Parser lỗi nhưng hệ thống vẫn đưa event thành mẫu rỗng rồi phân loại “không có rủi ro”.
+- API renames `user.id` to `principal.id`, causing old filters to skip events.
+- Log changes data type: status code emitted as string instead of integer.
+- Action field changes casing, namespace, or prefix.
+- Timestamps lose timezone or switch between milliseconds and seconds.
+- New log source supplies `roleName`, yet the rule needs effective privileges rather than names.
+- Agent stops pushing events or ships only a subset due to filter/retention changes.
+- Multi-tenant pipeline drops tenant ID, causing wrong targets or bad correlations.
+- Parser errors leave empty event templates that get classified "no risk."
 
-### 7.2. Parser contract test
+### 7.2. Parser Contract Test
 
-Ví dụ input raw event:
+Example raw event input:
 
 ~~~json
 {
@@ -468,142 +468,142 @@ response.status: "success"
 event_time: "2026-11-28T08:00:01Z"
 ~~~
 
-**Điểm cần phân biệt:** phép chuyển **responseStatus.code = 201 → success** chỉ xác nhận API trả kết quả thành công theo phạm vi thao tác. Nó **không** chứng minh role đã cấp quyền admin; parser/logic enrichment phải tra cứu đối tượng liên quan bằng nguồn đáng tin. Nếu event gốc không chứa roleRef, phải thu thêm dữ liệu hoặc kết luận “insufficient context”.
+**Distinction to keep clear:** mapping `responseStatus.code = 201 → success` confirms only that the API succeeded for that request scope. It does **not** prove the role granted admin access; enrichment/parser logic must resolve the referenced object from a trusted source. If the raw event omits `roleRef`, fetch additional state or report "insufficient context."
 
-### 7.3. Negative contract test
+### 7.3. Negative Contract Tests
 
-- Trường target.name null → parser ghi lỗi hoặc đánh dấu quality finding; không tự thay bằng một tên hợp lệ khác.
-- event_time không parse → không tạo một timestamp giả rồi tuyên bố latency đạt.
-- actor.id thiếu → data-quality finding; không mặc định actor là “system”.
-- Event status **403** bị từ chối → không biến thành sự kiện “đã thay đổi quyền”.
-- Event từ tenant B → không gắn vào case của tenant A do thiếu tenant scope.
+- `target.name` is null → parser logs error or flags quality finding; never substitute another valid name.
+- `event_time` fails to parse → never fabricate a timestamp and claim latency SLA met.
+- `actor.id` missing → data-quality finding; never default actor to `"system"`.
+- Event with status **403** denied → never map into "privileges modified."
+- Event from tenant B → never attach to a tenant A case due to missing tenant scope.
 
-Những test này liên quan **data integrity** và có giá trị bảo mật ngay cả khi chưa tạo alert.
+These tests protect **data integrity** and deliver security value even before alerts fire.
 
-## 8. Kiểm thử alert output, suppression và routing
+## 8. Testing Alert Output, Suppression, and Routing
 
-Một rule khớp đúng nhưng tạo cảnh báo thiếu actor, sai severity hoặc gửi nhầm kênh có thể không đáp ứng nhu cầu assurance.
+A rule that matches accurately yet outputs alerts lacking actor info, carrying wrong severity, or hitting the wrong channel fails assurance needs.
 
-### 8.1. Output contract
+### 8.1. Output Contract
 
-Một alert hữu ích thường chứa:
+A useful alert typically contains:
 
-- Detection ID, rule version, điều kiện trigger, severity và mức tin cậy.
-- Event/case ID, actor, target, tenant, cluster/account, thời gian và reference đến log gốc.
-- Giải thích vì sao rule khớp, field nào quyết định kết quả, liên kết runbook.
-- Owner, kênh routing, SLA và trạng thái xử lý.
-- Dấu vết suppression/dedup/enrichment có thể kiểm tra, không làm mất raw evidence.
+- Detection ID, rule version, trigger conditions, severity, and confidence.
+- Event/case ID, actor, target, tenant, cluster/account, timestamp, and raw log reference.
+- Explanation of why the rule matched, decisive fields, runbook link.
+- Owner, routing channel, SLA, and handling status.
+- Auditable suppression/dedup/enrichment traces without losing raw evidence.
 
-Kiểm thử alert cần xác minh **nội dung**, **số lượng**, **độ trễ**, **người nhận** và **quyền xem**. Ví dụ 1 alert gửi đúng SIEM nhưng nhóm trực không có quyền xem raw event sẽ gây chậm điều tra.
+Alert testing must verify **content**, **count**, **latency**, **recipients**, and **view permissions**. For instance, an alert routed properly to the SIEM yet unreadable by on-call staff slows investigation.
 
-### 8.2. Suppression và allowlist
+### 8.2. Suppression and Allowlists
 
-Một ngoại lệ hợp lệ cần giới hạn theo actor, action, target, environment và thời gian; không chỉ đối chiếu actor name.
+Valid exceptions must constrain actor, action, target, environment, and time—not match solely on actor name.
 
-Test nên có:
+Tests should cover:
 
-| Test | Kỳ vọng |
+| Test | Expected |
 |---|---|
-| Approval hợp lệ, đúng actor và target, thời gian trong hiệu lực. | Không phát alert vi phạm; có audit về ngoại lệ được áp dụng. |
-| Approval hết hạn. | Alert. |
-| Approval cho cluster khác. | Alert. |
-| Actor khác dùng cùng ticket ID. | Alert nếu không đúng phạm vi phê duyệt. |
-| Ticket tồn tại nhưng chưa được duyệt. | Alert. |
-| Rule suppression bị xóa/cập nhật bởi principal không được phép. | Thay đổi bị chặn hoặc có audit/finding theo control tương ứng. |
+| Valid approval, matching actor and target, within active window. | No violation alert; audit trail records applied exception. |
+| Expired approval. | Alert. |
+| Approval for a different cluster. | Alert. |
+| Different actor reusing the same ticket ID. | Alert if outside approved scope. |
+| Ticket exists yet not approved. | Alert. |
+| Suppression rule modified/deleted by unauthorized principal. | Change blocked or audit/finding emitted per relevant control. |
 
-Nếu rule gặp thay đổi quyền thực sự nguy hiểm nhưng có suppression rộng và im lặng hoàn toàn, bộ test phải thể hiện đây là **lỗ hổng coverage**, không phải “giảm false positive thành công”.
+If a rule encounters a genuinely dangerous privilege change yet stays completely silent due to broad suppression, tests must flag this as a **coverage gap**, not "false positive reduction success."
 
-### 8.3. Tránh alert storm và mất tín hiệu quan trọng
+### 8.3. Preventing Alert Storms and Signal Loss
 
-Kiểm tra trường hợp cùng một hành vi tạo nhiều log:
+Test scenarios where one behavior spawns multiple logs:
 
-- Nhiều pod hoặc collector gửi trùng event.
-- Event update và watch notification trùng nội dung nhưng khác event_id.
-- Rule chạy lại cửa sổ và tạo alert cũ.
-- Một actor thực hiện nhiều thay đổi khác nhau gần nhau, cần phân biệt những finding riêng.
+- Multiple pods or collectors emit duplicate events.
+- Update events and watch notifications overlap in content with distinct `event_id`s.
+- Rule re-evaluates overlapping windows and re-emits old alerts.
+- One actor performs several distinct changes close together, requiring separate findings.
 
-Tiêu chí dedupe cần vừa hạn chế nhiễu vừa không gộp các đối tượng bị xâm phạm khác nhau. Nếu test chỉ so sánh số alert, bổ sung kiểm tra **alert payload** và **số tài sản/actor bị tác động**.
+Dedup criteria must curb noise without collapsing distinct compromised targets. If tests check only alert counts, add checks on **alert payloads** and **affected assets/actors**.
 
-## 9. Từ test rule đến end-to-end exercise
+## 9. From Rule Testing to End-to-End Exercises
 
-### 9.1. Thực hiện test trong môi trường được phép
+### 9.1. Executing Tests in Authorized Environments
 
-Một quy trình khả dụng:
+A practical workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Chốt claim + phạm vi + rủi ro"] --> B["Tạo test ID và expected outcome"]
-    B --> C["Xác nhận nguồn và pipeline healthy"]
-    C --> D["Chạy fixture / hành vi có kiểm soát"]
-    D --> E["Thu raw event, normalized event"]
-    E --> F["Đối chiếu detection hit, alert, case"]
-    F --> G{"Đạt tất cả acceptance criteria?"}
-    G -->|Có| H["Lưu evidence + verdict PASS"]
-    G -->|Không| I["FAIL/INCONCLUSIVE + root cause"]
-    I --> J["Sửa và regression test"]
+    A["Lock claim + scope + risk"] --> B["Create test ID and expected outcome"]
+    B --> C["Verify sources and pipeline healthy"]
+    C --> D["Run fixtures / controlled behavior"]
+    D --> E["Collect raw and normalized events"]
+    E --> F["Reconcile detection hit, alert, case"]
+    F --> G{"All acceptance criteria met?"}
+    G -->|Yes| H["Store evidence + PASS verdict"]
+    G -->|No| I["FAIL/INCONCLUSIVE + root cause"]
+    I --> J["Fix and regression test"]
     J --> C
-    H --> K["Rà soát + lịch kiểm tra lại"]
+    H --> K["Review + schedule retest"]
 ~~~
 
-Các bước:
+Steps:
 
-1. Phê duyệt phạm vi, người thực hiện và loại hành vi được phép phát sinh.
-2. Xác nhận test không ảnh hưởng người dùng thật; dùng synthetic event hoặc tài nguyên lab nếu đủ mục tiêu.
-3. Ghi trạng thái ban đầu của source, collector, parser, rule và kênh alert.
-4. Tạo test run ID duy nhất để phân biệt với hoạt động thực.
-5. Ghi thời gian hành vi, ingest, detection, routing, acknowledgment bằng UTC.
-6. Kiểm chứng expected vs actual theo cùng phiên bản rule và dataset.
-7. Thu bằng chứng và dọn dẹp state/permissions của test.
-8. Phân loại kết quả, khắc phục và chạy lại case đã fail cùng regression quan trọng.
+1. Approve scope, operators, and permitted test actions.
+2. Confirm tests will not impact real users; use synthetic events or lab resources where sufficient.
+3. Record baseline states of sources, collectors, parsers, rules, and alert channels.
+4. Assign a unique test run ID to separate from live activity.
+5. Log action, ingest, detection, routing, and acknowledgment times in UTC.
+6. Verify expected vs. actual under the same rule version and dataset.
+7. Gather evidence and clean up test state/permissions.
+8. Classify outcomes, remediate, and re-run failed cases alongside core regressions.
 
-Nếu diễn tập có thể kích hoạt phản ứng tự động gây gián đoạn, cấu hình trước chế độ test hoặc cơ chế phê duyệt. Không cố tình tắt log production, khai thác lỗ hổng thật hay cấp quyền admin thật chỉ để có bằng chứng.
+If exercises could trigger disruptive automated responses, pre-configure test mode or approval gates. Never deliberately disable production logs, exploit real vulnerabilities, or grant real admin privileges merely to generate evidence.
 
-### 9.2. Test dữ liệu và logic không thay thế test con người
+### 9.2. Testing Data and Logic Does Not Replace Testing People
 
-Ví dụ rule tạo alert trong 20 giây nhưng kênh trực không có người nhận trong 30 phút. Mục tiêu “phát hiện trong một phút” có thể đạt, còn mục tiêu “tiếp nhận trong năm phút” **không đạt**. Cần test routing và response trong bài diễn tập để phân biệt các kết luận.
+Suppose a rule generates alerts in 20 seconds while the on-call channel sits unmonitored for 30 minutes. The "detect within one minute" objective may pass while "acknowledge within five minutes" **fails**. Test routing and human response in drills to separate these conclusions.
 
-## 10. Đo độ hiệu quả: metrics và diễn giải đúng
+## 10. Measuring Effectiveness: Metrics and Accurate Interpretation
 
-### 10.1. Confusion matrix cho tập test có nhãn
+### 10.1. Confusion Matrix for Labeled Test Suites
 
-| | Hành vi thực sự cần cảnh báo | Hành vi không cần cảnh báo |
+| | Behavior Truly Requires Alert | Behavior Does Not Require Alert |
 |---|---|---|
-| **Rule tạo alert** | True positive (TP) | False positive (FP) |
-| **Rule không tạo alert** | False negative (FN) | True negative (TN) |
+| **Rule emits alert** | True positive (TP) | False positive (FP) |
+| **Rule emits no alert** | False negative (FN) | True negative (TN) |
 
-Các chỉ số:
+Metrics:
 
-- **Precision** = TP / (TP + FP): trong những cảnh báo tạo ra, bao nhiêu cảnh báo đúng theo nhãn.
-- **Recall / sensitivity** = TP / (TP + FN): trong những tình huống đáng phát hiện của **tập thử**, có bao nhiêu được phát hiện.
-- **False-positive rate** = FP / (FP + TN): trong những trường hợp âm tính của tập thử, tỷ lệ bị cảnh báo sai.
-- **Specificity** = TN / (TN + FP): trong những trường hợp âm tính, tỷ lệ được phân loại đúng.
-- **Detection latency** = alert_created_at − event_time, nếu nguồn thời gian đáng tin và cùng hệ quy chiếu.
-- **Delivery latency** = received_at − alert_created_at, nếu đã có mốc nhận đáng tin.
-- **Coverage** = số use case ưu tiên có test đạt / tổng use case ưu tiên trong phạm vi và kỳ báo cáo.
+- **Precision** = TP / (TP + FP): fraction of emitted alerts matching positive labels.
+- **Recall / sensitivity** = TP / (TP + FN): fraction of target situations in the **test set** detected.
+- **False-positive rate** = FP / (FP + TN): fraction of negative test cases falsely alerted.
+- **Specificity** = TN / (TN + FP): fraction of negative cases accurately ignored.
+- **Detection latency** = `alert_created_at - event_time`, given synchronized, trusted clocks.
+- **Delivery latency** = `received_at - alert_created_at`, given trusted receipt timestamps.
+- **Coverage** = priority use cases with passing tests / total priority use cases in scope and reporting period.
 
-**Không áp dụng công thức khi mẫu số bằng 0.** Đặc biệt, nếu tập dữ liệu chỉ có positive cases thì không thể kết luận precision hoặc false-positive rate; nếu chỉ test một kiểu tấn công, recall tính ra chỉ phản ánh tập đó.
+**Never evaluate formulas when the denominator is zero.** In particular, a positive-only dataset cannot determine precision or false-positive rate; testing only one attack style yields recall strictly for that style.
 
-### 10.2. Ví dụ tính metrics từ test suite
+### 10.2. Example Metric Calculation from a Test Suite
 
-Một bộ thử gồm 40 trường hợp đã được reviewer gắn nhãn: 20 positive, 20 negative. Kết quả:
+A test suite of 40 reviewer-labeled cases contains 20 positives and 20 negatives. Results:
 
-- 17 positive có alert → TP = 17.
-- 3 positive bị bỏ sót → FN = 3.
-- 4 negative bị alert → FP = 4.
-- 16 negative không alert → TN = 16.
+- 17 positives alerted → TP = 17.
+- 3 positives missed → FN = 3.
+- 4 negatives alerted → FP = 4.
+- 16 negatives silent → TN = 16.
 
-Suy ra:
+Hence:
 
-- **Precision** = 17 / (17 + 4) ≈ **81,0%**.
+- **Precision** = 17 / (17 + 4) ≈ **81.0%**.
 - **Recall** = 17 / (17 + 3) = **85%**.
 - **False-positive rate** = 4 / (4 + 16) = **20%**.
 - **Specificity** = 16 / (16 + 4) = **80%**.
 
-Đây là kết quả **trên bộ test được chọn**, không phải tỷ lệ dự đoán chắc chắn trong production. Dataset synthetic có thể không đại diện cơ cấu hành vi thực tế; tỷ lệ xuất hiện threat ngoài thực tế thường rất khác tỷ lệ 50% positive trong test suite. Cần kết hợp hậu kiểm incident, dữ liệu vận hành, đánh giá mẫu alert và authorized emulation để hiểu giới hạn.
+These reflect **only the chosen test suite**, not guaranteed production rates. Synthetic datasets rarely mirror live traffic mixes; real-world threat base rates differ sharply from a 50% positive test suite. Pair with incident post-mortems, operational data, alert sampling, and authorized emulation to understand limits.
 
-### 10.3. Đo thời gian bằng timestamp đúng
+### 10.3. Measuring Timing with Accurate Timestamps
 
-Giả sử:
+Suppose:
 
 ~~~text
 event_time         = 10:00:00 UTC
@@ -614,20 +614,20 @@ received_at        = 10:00:33 UTC
 acknowledged_at    = 10:01:10 UTC
 ~~~
 
-Khi timestamp đáng tin:
+With trustworthy timestamps:
 
-- Ingestion latency = **7 giây**.
-- Detection latency (event → alert) = **25 giây**.
-- Delivery latency (alert → received) = **8 giây**.
-- Time-to-ack (received → acknowledged) = **37 giây**.
+- Ingestion latency = **7 seconds**.
+- Detection latency (event → alert) = **25 seconds**.
+- Delivery latency (alert → received) = **8 seconds**.
+- Time-to-ack (received → acknowledged) = **37 seconds**.
 
-Phải khai báo định nghĩa trước khi so với SLA. Không đánh đồng MTTD trên sự cố thực với detection latency của các event canary.
+State definitions explicitly before comparing against SLAs. Never equate real-incident MTTD with canary event detection latency.
 
-## 11. Tự động hóa test trong CI/CD và định kỳ
+## 11. Automating Tests in CI/CD and Scheduled Runs
 
-### 11.1. Cấu trúc pipeline thử nghiệm
+### 11.1. Test Pipeline Structure
 
-Một workflow có thể gồm:
+A workflow can follow:
 
 ~~~mermaid
 flowchart LR
@@ -636,43 +636,43 @@ flowchart LR
     U --> C["Correlation + replay"]
     C --> E["Integration test"]
     E --> R["Review approval"]
-    R --> D["Deploy có kiểm soát"]
+    R --> D["Controlled deployment"]
     D --> S["Scheduled canary + health + regression"]
-    S --> F["Findings / cải tiến"]
+    S --> F["Findings / improvements"]
     F --> PR
 ~~~
 
-Gợi ý về những gate phải vượt qua:
+Suggested gates:
 
-| Gate | Khi chạy | Điều kiện pass |
+| Gate | When Run | Pass Condition |
 |---|---|---|
-| **Static/schema gate** | Mỗi pull request. | Rule parse được, trường hợp lệ, owner và test metadata đủ. |
-| **Logic regression gate** | Mỗi thay đổi rule/allowlist. | Các positive/negative/boundary bắt buộc đúng expected. |
-| **Parser contract gate** | Khi parser/schema nguồn thay đổi. | Field trọng yếu không mất hoặc được migration có test. |
-| **Integration gate** | Trước deploy và khi pipeline thay đổi. | Event có thể đi qua ingestion, correlation, alert đúng. |
-| **Response gate** | Theo lịch và khi thay đổi routing/runbook. | Alert được chuyển đúng nơi, case/ack có trace. |
-| **Continuous health gate** | Theo lịch vận hành. | Nguồn critical healthy, độ trễ và backlog trong ngưỡng. |
+| **Static/schema gate** | Every pull request. | Rule parses cleanly; valid fields, owner, and test metadata complete. |
+| **Logic regression gate** | Every rule/allowlist edit. | Mandatory positive/negative/boundary cases match expected. |
+| **Parser contract gate** | Whenever parser/source schema changes. | Critical fields preserved or covered by tested migrations. |
+| **Integration gate** | Pre-deploy and pipeline changes. | Events traverse ingestion, correlation, and alerting accurately. |
+| **Response gate** | Scheduled and on routing/runbook edits. | Alerts route accurately; cases/acks leave traces. |
+| **Continuous health gate** | Scheduled operations. | Critical sources healthy; latency and backlog within bounds. |
 
-Một false-positive test fail có thể là release blocker đối với rule có ảnh hưởng vận hành lớn. Phân loại mức độ chặn theo rủi ro và thẩm quyền phê duyệt, tránh tạo một pipeline chỉ có tên “security” nhưng luôn cho qua các fail không được review.
+A failing false-positive test can be a release blocker for high-impact operational rules. Classify blocking severity by risk and approval authority—avoid building a "security" pipeline that waves through unreviewed failures.
 
-### 11.2. Duy trì bộ test có giá trị
+### 11.2. Maintaining a Valuable Test Suite
 
-- Version rule, parser, fixture, môi trường và expected outcome cùng nhau.
-- Dùng stable test IDs để truy vết từ lần đầu phát hiện lỗi tới lần sửa.
-- Gắn test với threat/use-case ID và control requirement để xác định phạm vi.
-- Lưu case thể hiện bug từng xảy ra dưới dạng regression.
-- Thay đổi threshold phải kéo theo sửa expected kết hợp đánh giá noise và coverage.
-- Không bỏ test fail khỏi suite chỉ để pipeline chuyển màu xanh; nếu cần loại trừ, ghi owner, lý do, rủi ro và thời hạn.
-- Theo dõi test flakiness; phân biệt do hạ tầng với do logic.
-- Định kỳ chạy test bằng raw-source/event giả lập có kiểm soát, vì unit fixture có thể bypass parser hoặc collector.
+- Version rules, parsers, fixtures, environments, and expected outcomes together.
+- Use stable test IDs to trace defects from discovery to fix.
+- Map tests to threat/use-case IDs and control requirements to clarify scope.
+- Save past bug scenarios as permanent regression tests.
+- Threshold edits must update expected cases alongside noise and coverage checks.
+- Never delete failing tests just to turn CI green; any temporary exclusion needs owner, rationale, risk, and expiry.
+- Monitor test flakiness; separate infrastructure failures from logic errors.
+- Periodically test with controlled live-source/raw events, since unit fixtures bypass parsers and collectors.
 
-### 11.3. Synthetic canary là phép thử health, không thay hết threat test
+### 11.3. Synthetic Canaries Are Health Checks, Not Full Threat Tests
 
-Một event giả dạng **security.detection.test_canary**, có test_run_id, phát từ nguồn chuyên dụng và đi qua pipeline, giúp đo đường ingest và alert. Tuy nhiên, canary không chứng minh IAM audit hoặc Kubernetes audit **thật** còn đủ quyền, đủ trường và đang thu thập đúng môi trường. Cần bổ sung source health, asset inventory, sampling data quality và các test sinh hành vi được ủy quyền.
+A synthetic `security.detection.test_canary` event carrying `test_run_id`, emitted from a dedicated source through the pipeline, validates ingest and alerting paths. However, canaries do not prove **real** IAM audits or Kubernetes audits retain permissions, complete fields, and right environments. Supplement with source health, asset inventories, data-quality sampling, and authorized action tests.
 
-## 12. Bằng chứng assurance và quyết định PASS/FAIL
+## 12. Assurance Evidence and PASS/FAIL Decisions
 
-### 12.1. Truy vết từ mục tiêu đến bằng chứng
+### 12.1. Traceability from Objective to Evidence
 
 ~~~mermaid
 flowchart LR
@@ -686,16 +686,16 @@ flowchart LR
     Action --> Claim
 ~~~
 
-Một hồ sơ kiểm thử cần trả lời:
+A test record must answer:
 
-- **Đã kiểm tra gì?** Detection/use-case ID, security objective và phạm vi.
-- **Đã kiểm tra ở đâu?** Environment, tenant/cluster, log source, integration route, rule/parser version.
-- **Đã tạo gì?** Test IDs, dữ liệu hoặc hành vi, timestamp, expected outcomes.
-- **Thực tế ra sao?** Raw/normalized event, alert/case, timing, lỗi và health signals.
-- **Được ai đánh giá?** Người chạy, reviewer, owner, quyết định và thời hạn.
-- **Còn thiếu gì?** Chưa thử production, thiếu kỹ thuật biến thể, dữ liệu trễ ngoài giới hạn hoặc tác động không thể kết luận.
+- **What was tested?** Detection/use-case ID, security objective, and scope.
+- **Where was it tested?** Environment, tenant/cluster, log source, integration path, rule/parser versions.
+- **What was generated?** Test IDs, inputs or actions, timestamps, expected outcomes.
+- **What actually happened?** Raw/normalized events, alerts/cases, timing, errors, and health signals.
+- **Who evaluated it?** Operator, reviewer, owner, verdict, and expiration.
+- **What is still missing?** Production untested, missing variant techniques, delayed data past bounds, or inconclusive impacts.
 
-### 12.2. Cấu trúc evidence minh họa
+### 12.2. Illustrative Evidence Directory Structure
 
 ~~~text
 assurance/detection-tests/DET-K8S-RBAC-007/
@@ -720,84 +720,84 @@ assurance/detection-tests/DET-K8S-RBAC-007/
     review-decision.md
 ~~~
 
-Đây là **mô hình lưu trữ**, không phải yêu cầu cố định của công cụ. Trong môi trường thật, chú ý:
+This is an **illustrative storage layout**, not a rigid tool mandate. In real environments:
 
-- Phân quyền truy cập, encryption, retention và giới hạn dữ liệu cá nhân.
-- Không đưa token/secret hay dữ liệu nhạy cảm vào fixture và báo cáo.
-- Liên kết event/alert bằng ID và truy vết được đến nguồn; tránh chỉ lưu ảnh dashboard.
-- Lưu timestamp có timezone, commit/digest của rule và parser, phiên bản schema.
-- Bảo vệ bằng chứng khỏi chỉnh sửa/xóa trái phép và có audit quyền quản trị.
-- Nếu vì riêng tư chỉ giữ dữ liệu tổng hợp, phải nêu giới hạn khả năng tái hiện/đối chiếu.
+- Enforce access controls, encryption, retention, and personal-data limits.
+- Never store tokens/secrets or sensitive payloads in fixtures and reports.
+- Link events/alerts by ID traceable to sources; avoid relying solely on dashboard screenshots.
+- Store timezone-aware timestamps, rule/parser commits/digests, and schema versions.
+- Protect evidence from unauthorized modification/deletion and audit admin access.
+- If privacy allows retaining only aggregates, document limits on reproducibility and reconciliation.
 
-### 12.3. Ghi verdict rõ ràng
+### 12.3. Recording Clear Verdicts
 
-| Trạng thái | Khi dùng | Hành động |
+| Status | When Used | Action |
 |---|---|---|
-| **PASS** | Test chạy hợp lệ, mọi điều kiện expected quan trọng được thỏa. | Lưu evidence, cập nhật trạng thái coverage và lịch kiểm tra lại. |
-| **FAIL** | Test hợp lệ nhưng actual trái expected. | Tạo finding/ticket, severity, owner, kế hoạch sửa và regression. |
-| **INCONCLUSIVE** | Test không đủ dữ liệu hoặc hạ tầng test bị lỗi nên không xác định hiệu lực. | Sửa môi trường/nguồn, chạy lại; không tính thành pass. |
-| **NOT RUN** | Chưa chạy vì ngoài phạm vi, chưa được phép hoặc chưa có điều kiện. | Nêu lý do, rủi ro và kế hoạch/ngoại lệ. |
-| **WAIVED/EXCEPTION** | Quy trình chấp nhận rủi ro tồn dư đã phê duyệt. | Ghi người phê duyệt, giới hạn và hạn hết hiệu lực; không đổi thành PASS. |
+| **PASS** | Valid test execution; all critical expected conditions met. | Archive evidence, update coverage status and retest schedule. |
+| **FAIL** | Valid test execution yet actual violates expected. | Open finding/ticket, severity, owner, fix plan, and regression test. |
+| **INCONCLUSIVE** | Insufficient data or test-infra failure prevented determining effectiveness. | Fix environment/source, rerun; never count as pass. |
+| **NOT RUN** | Unexecuted due to out-of-scope, unapproved, or unmet prerequisites. | Document rationale, risk, and plan/exception. |
+| **WAIVED/EXCEPTION** | Formal residual-risk acceptance approved. | Record approver, limits, and expiry; never rewrite to PASS. |
 
-**Kết luận đúng phải theo phạm vi claim.** Tất cả unit tests pass chỉ cho phép khẳng định logic hoạt động trên fixture. Muốn khẳng định detection hoạt động trong production phải có bằng chứng chất lượng nguồn, pipeline và cảnh báo trong môi trường đó, kèm giới hạn kiểm chứng được công bố.
+**Conclusions must honor claim scope.** Passing all unit tests supports only that logic works on fixtures. Claiming detection works in production requires source-quality, pipeline, and alerting evidence in that environment, with verification boundaries disclosed.
 
-## 13. Các thất bại thường gặp và cách khắc phục
+## 13. Common Failures and Remedies
 
-| Vấn đề | Tại sao kết luận dễ sai | Cách xử lý |
+| Issue | Why Conclusions Go Wrong | Remedy |
 |---|---|---|
-| Chỉ có test dương tính. | Rule có thể cảnh báo tất cả event. | Thêm negative và near-miss để đo phân biệt. |
-| Coi event replay là kiểm thử end-to-end. | Replay bỏ qua nguồn và một phần pipeline. | Đánh dấu T1/T3 đúng tầng; bổ sung T4/T5. |
-| So expected trên số alert mà bỏ qua payload. | Alert thiếu actor/target, sai tenant hoặc severity vẫn được tính pass. | So cả field bắt buộc và provenance. |
-| Dùng cùng dataset xây rule và đánh giá. | Kết quả có thể overfit. | Giữ holdout/cases độc lập, thử variants có kiểm soát. |
-| Không test event trễ hoặc out-of-order. | Stateful rule mất chuỗi hoặc tăng đếm sai. | Time-window, replay, dedup và restart tests. |
-| Coi thiếu log là negative outcome. | Không phân biệt không xảy ra hành vi và mất telemetry. | Data health gate, inconclusive và source gap alert. |
-| Không kiểm tra approval/suppression hết hạn. | Allowlist quá rộng che hành vi nguy hiểm. | Boundary và scope tests cho ngoại lệ. |
-| Hard-code tên role hoặc username. | Biến thể tên làm bỏ sót quyền tương đương. | Test effective permissions và actor identity. |
-| Chỉ đo rule execution time. | Chậm ingest/routing vẫn làm trượt SLA. | Timestamp event → ingest → alert → delivered → ack. |
-| Dùng dataset synthetic để suy ra false-negative rate production. | Phân bố synthetic khác môi trường thật. | Nêu hạn chế, kết hợp incident review và authorized emulation. |
-| Kích hoạt hành động nguy hiểm trong production. | Test làm tăng rủi ro hơn giá trị bảo đảm. | Sandbox, canary và plan kiểm soát/rollback. |
-| Lưu ảnh màn hình nhưng thiếu versions. | Auditor không thể tái hiện hoặc xác định rule nào đã chạy. | Thêm fixture, raw/normalized event, expected/actual, commit và timeline. |
+| Positive-only tests. | Rule might alert on every event. | Add negative and near-miss cases to measure discrimination. |
+| Treating event replay as end-to-end testing. | Replay skips real sources and early pipeline stages. | Label T1/T3 accurately; supplement with T4/T5. |
+| Comparing expected solely on alert count, ignoring payload. | Alerts missing actor/target, wrong tenant, or wrong severity still pass. | Assert mandatory fields and provenance. |
+| Using same dataset to build and evaluate rules. | Overfitted metrics. | Keep independent holdouts/cases; test controlled variants. |
+| Skipping late or out-of-order events. | Stateful rules drop chains or miscount. | Test time windows, replays, dedup, and restarts. |
+| Treating missing logs as negative outcomes. | Conflates absence of activity with lost telemetry. | Data-health gates, inconclusive states, source-gap alerts. |
+| Not testing expired approvals/suppressions. | Broad allowlists mask dangerous actions. | Boundary and scope tests for exceptions. |
+| Hard-coding role names or usernames. | Name variants miss equivalent privileges. | Test effective permissions and actor identities. |
+| Measuring only rule execution time. | Slow ingest/routing still breaches SLA. | Timestamp event → ingest → alert → delivered → ack. |
+| Inferring production FNR from synthetic data. | Synthetic distributions differ from live traffic. | State limits; combine incident reviews and authorized emulation. |
+| Triggering dangerous actions in production. | Testing adds more risk than assurance value. | Sandboxes, canaries, controlled rollback plans. |
+| Saving screenshots without versions. | Auditors cannot reproduce or tell which rule ran. | Attach fixtures, raw/normalized events, expected/actual, commits, and timelines. |
 
-## 14. Bài tập ứng dụng: đánh giá một test suite có vấn đề
+## 14. Applied Exercise: Evaluating a Flawed Test Suite
 
-**Bối cảnh:** nhóm detection có rule cảnh báo “nhiều lần đăng nhập thất bại rồi thành công”. Để chứng minh chất lượng, họ chạy 10 positive fixtures, cả 10 đều tạo alert. Hệ thống cho biết “100% detection accuracy” và đóng issue. Sau deploy, nhân viên trực nhận hàng trăm cảnh báo do một service account tự động retry; trong khi một số hành vi đáng ngờ khác không bị phát hiện vì event đến trễ hơn window của rule.
+**Context:** a detection team owns a rule alerting on "multiple failed logins followed by success." To prove quality, they run 10 positive fixtures; all 10 alert. They report "100% detection accuracy" and close the issue. After deployment, on-call staff receive hundreds of alerts from a service account auto-retrying, while several genuinely suspicious activities go undetected because events arrive later than the rule's window.
 
-**Phân tích:**
+**Analysis:**
 
-1. **Tuyên bố vượt quá bằng chứng:** 10/10 positive pass chỉ chứng minh recall trên **10 positive fixtures cụ thể**, không thể tính accuracy/precision/FPR khi chưa có negative cases.
-2. **Thiếu negative context:** service account retry và shared IP cần là test âm tính/near-miss nếu đáp ứng định nghĩa hành vi hợp lệ.
-3. **Thiếu time-window tests:** chưa xác minh allowed lateness, event-time ordering và window closure.
-4. **Thiếu tầng tích hợp:** bộ fixture không xác nhận parser, nguồn production, alert routing và người trực.
-5. **Quyết định sửa:** giữ 10 positive fixtures, bổ sung negative/edge cases, kiểm tra rule filtering/correlation, cập nhật runbook, chạy regression và thử source-to-alert trong môi trường được phép.
-6. **Assurance finding:** ghi phạm vi claim chưa đạt, owner, ngưỡng chất lượng mới, ngày khắc phục và bằng chứng chạy lại.
+1. **Claim exceeds evidence:** 10/10 passing positives proves recall only on **those 10 specific positive fixtures**; accuracy, precision, and FPR cannot be computed without negative cases.
+2. **Missing negative context:** service-account retries and shared IPs belong as negative/near-miss tests if defined as legitimate behavior.
+3. **Missing time-window tests:** allowed lateness, event-time ordering, and window closure were never verified.
+4. **Missing integration layer:** fixtures fail to verify parsers, production sources, alert routing, and on-call handling.
+5. **Remediation decision:** retain the 10 positive fixtures, add negative/edge cases, inspect rule filtering/correlation, update the runbook, run regressions, and execute source-to-alert tests in an authorized environment.
+6. **Assurance finding:** document unmet claim scope, owner, new quality thresholds, remediation due date, and rerun evidence.
 
-**Yêu cầu thực hành:** thiết kế tối thiểu 8 test cases (2 positive, 2 negative, 2 boundary, 1 reliability, 1 end-to-end). Với mỗi case, nêu input, expected alert count, các field phải đúng và một bằng chứng cần giữ.
+**Practical task:** design at least 8 test cases (2 positive, 2 negative, 2 boundary, 1 reliability, 1 end-to-end). For each case, state inputs, expected alert count, required accurate fields, and one piece of evidence to preserve.
 
-## 15. Checklist trước khi kết luận detection test đạt
+## 15. Checklist Before Concluding a Detection Test Passes
 
-- [ ] Test gắn với threat hypothesis, use-case ID và security claim cụ thể.
-- [ ] Phạm vi hệ thống, dữ liệu, environment và kỹ thuật tấn công rõ ràng.
-- [ ] Rule version, parser version, schema và nguồn dữ liệu được chốt.
-- [ ] Có test positive, negative, boundary và regression liên quan rủi ro.
-- [ ] Correlation kiểm tra actor, tenant, target, điều kiện thời gian và join key.
-- [ ] Có test trùng lặp, thứ tự đảo, đến trễ và trường dữ liệu thiếu khi áp dụng.
-- [ ] Dữ liệu không đạt chất lượng sinh health finding hoặc verdict inconclusive đúng chính sách.
-- [ ] Alert payload, severity, dedup, suppression, routing và runbook được xác minh.
-- [ ] Tuyên bố về SLA có đo mốc event, ingest, alert, delivered và acknowledgment phù hợp.
-- [ ] Test end-to-end được thực hiện trong phạm vi được phép, có rollback hoặc cleanup.
-- [ ] PASS/FAIL/INCONCLUSIVE phân biệt rõ; case fail có owner và kế hoạch khắc phục.
-- [ ] Evidence có ID, thời điểm, phiên bản, expected/actual và người review.
-- [ ] Kết luận chỉ áp dụng cho phạm vi đã thử; điểm mù và rủi ro tồn dư được ghi.
-- [ ] Test suite được tái chạy sau thay đổi rule, parser, nguồn, policy và hệ thống vận hành.
+- [ ] Tests tie to a specific threat hypothesis, use-case ID, and security claim.
+- [ ] System, data, environment, and attack-technique scope are explicit.
+- [ ] Rule version, parser version, schema, and data sources are locked down.
+- [ ] Risk-relevant positive, negative, boundary, and regression tests exist.
+- [ ] Correlation verifies actor, tenant, target, timing conditions, and join keys.
+- [ ] Duplicates, out-of-order, late arrivals, and missing fields tested where applicable.
+- [ ] Low-quality data emits health findings or inconclusive verdicts per policy.
+- [ ] Alert payload, severity, dedup, suppression, routing, and runbooks verified.
+- [ ] SLA claims measure event, ingest, alert, delivery, and acknowledgment timestamps properly.
+- [ ] End-to-end tests executed within authorized scope with rollback/cleanup.
+- [ ] `PASS`/`FAIL`/`INCONCLUSIVE` separated cleanly; failed cases have owners and fix plans.
+- [ ] Evidence includes IDs, timestamps, versions, expected/actual, and reviewer.
+- [ ] Conclusions apply strictly to tested scope; blind spots and residual risks documented.
+- [ ] Test suite reruns after changes to rules, parsers, sources, policies, or operations.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Một rule tạo đúng một alert trên JSON fixture. Đã có thể tuyên bố “phát hiện mọi trường hợp cấp quyền admin trong production” chưa? Cần thêm bằng chứng nào?
-2. Vì sao cần negative tests và near-miss tests, kể cả khi mục tiêu ưu tiên của tổ chức là không bỏ sót hành vi nguy hiểm?
-3. Event có event_time 10:00 nhưng ingest lúc 10:05; rule tạo alert lúc 10:05:05. Nếu SLA là phát hiện trong 2 phút từ khi hành vi xảy ra, kết quả ra sao?
-4. Sự kiện đổi quyền bị API từ chối nhưng rule vẫn tạo alert “quyền admin đã được cấp”. Đây là loại lỗi nào, và nên có test gì?
-5. Khi rule được sửa để giảm false positive, tại sao phải chạy lại cả positive và regression cases?
-6. Một canary event đi qua SIEM bình thường nhưng Kubernetes audit đã bị ngừng. Claim nào được canary hỗ trợ, claim nào vẫn chưa được chứng minh?
-7. Bạn sẽ lưu những bằng chứng gì để một người không tham gia thử nghiệm có thể tái hiện hoặc thẩm định kết quả?
+1. A rule emits one accurate alert on a JSON fixture. Can you claim "detects all admin privilege grants in production"? What extra evidence is needed?
+2. Why are negative tests and near-miss tests necessary even when the organization's top priority is never missing dangerous behavior?
+3. An event has `event_time` 10:00 yet ingests at 10:05; the rule creates an alert at 10:05:05. If the SLA requires detecting within 2 minutes of occurrence, what is the verdict?
+4. A privilege-change request is denied by the API, yet the rule still alerts "admin privilege granted." What kind of bug is this, and what tests should cover it?
+5. When a rule is edited to cut false positives, why must both positive and regression suites rerun?
+6. A canary traverses the SIEM normally while Kubernetes audit collection has stopped. Which claim does the canary support, and which remains unproven?
+7. Which evidence artifacts would you archive so someone outside the test can reproduce or audit your verdict?
 
-**Điểm cốt lõi:** detection test không chỉ kiểm tra query có chạy hay không. Nó chứng minh trong **phạm vi xác định** rằng nguồn dữ liệu cung cấp đủ tín hiệu, logic phân biệt đúng hành vi, cảnh báo đến đúng nơi đúng thời gian và các giới hạn được ghi nhận minh bạch. Đó là cơ sở để vận hành security assurance liên tục và khắc phục những khoảng trống phát hiện có bằng chứng.
+**Core takeaway:** detection testing checks far more than whether a query runs. Within a **defined scope**, it proves that data sources supply adequate signals, logic accurately separates behaviors, alerts reach the right destination on time, and limits are transparently recorded. That forms the foundation for operating continuous security assurance and remediating detection gaps with evidence.

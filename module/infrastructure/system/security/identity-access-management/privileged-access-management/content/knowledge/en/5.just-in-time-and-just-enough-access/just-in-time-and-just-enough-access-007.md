@@ -1,80 +1,80 @@
-# Session-specific privilege: quyền đặc quyền gắn với từng phiên
+# Session-Specific Privilege: Privileged Access Bound to Each Session
 
-## 1. Mục tiêu và ý nghĩa trong PAM
+## 1. Purpose and meaning in PAM
 
-**Session-specific privilege** là cách cấp và thực thi quyền đặc quyền cho một phiên truy cập cụ thể. Quyền chỉ có giá trị trong ngữ cảnh đã được xác định: ai khởi tạo phiên, đi tới tài nguyên nào, được làm gì, từ môi trường nào và trong khoảng thời gian nào. Một phiên khác của cùng người dùng không mặc nhiên được hưởng quyền đó.
+**Session-specific privilege** is the practice of granting and enforcing privileged access for one specific access session. Permissions are valid only within the defined context: who initiated the session, which resource it reaches, what can be done, from which environment, and during what time interval. Another session belonging to the same user does not implicitly inherit those permissions.
 
-Trong quản lý truy cập đặc quyền (PAM), đây là cách kết hợp hai nguyên tắc của chương JIT và JEA:
+In Privileged Access Management (PAM), this is how the two principles of the JIT and JEA chapter combine:
 
-- **Just-in-time (JIT):** quyền được kích hoạt khi cần và kết thúc theo thời hạn hoặc sự kiện đã quy định.
-- **Just-enough access (JEA):** quyền chỉ bao gồm các thao tác và tài nguyên cần thiết để hoàn thành công việc.
-- **Ràng buộc theo phiên:** phần quyền JIT/JEA đó chỉ được sử dụng qua phiên được chấp thuận, không lan sang những kết nối khác.
+- **Just-in-time (JIT):** privileges are activated when needed and end at a defined deadline or event.
+- **Just-enough access (JEA):** privileges include only the operations and resources necessary to complete the job.
+- **Session binding:** that JIT/JEA privilege slice is usable only through the approved session and does not spill over to other connections.
 
-Ví dụ, một kỹ sư cần khởi động lại dịch vụ thanh toán trên máy `app-pay-03` để xử lý sự cố. Thay vì thêm kỹ sư vào nhóm quản trị toàn bộ máy chủ trong 30 phút, hệ thống tạo phiên `ses-7f21`, cho phép kiểm tra trạng thái và khởi động lại đúng dịch vụ trong tối đa 15 phút. Việc mở một SSH session khác không tự tạo ra quyền tương đương.
+For example, an engineer needs to restart the payment service on host `app-pay-03` to resolve an incident. Instead of adding the engineer to a server-wide admin group for 30 minutes, the system creates session `ses-7f21`, permitting status inspection and restart of that specific service for at most 15 minutes. Opening another SSH session does not automatically create equivalent permissions.
 
-Mục tiêu học tập của bài là:
+The learning objectives of this lesson are:
 
-1. Phân biệt danh tính, phiên, credential và quyền của phiên.
-2. Thiết kế grant đủ chặt để quyền không thoát khỏi phiên đã duyệt.
-3. Hiểu cách thực thi, hết hạn và thu hồi quyền trên các hệ thống khác nhau.
-4. Xây dựng bằng chứng phục vụ kiểm toán và ứng phó sự cố cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm.
+1. Distinguish identity, session, credential, and session privileges.
+2. Design grants tight enough that permissions cannot escape the approved session.
+3. Understand enforcement, expiration, and revocation behaviors across different systems.
+4. Build evidence supporting auditing and incident response for admin accounts, service accounts, and sensitive infrastructure.
 
-## 2. Bốn khái niệm cần tách rõ
+## 2. Four concepts to keep clearly separated
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| Danh tính người yêu cầu | Ai chịu trách nhiệm cho công việc? | Kỹ sư `an.ops` hoặc workload `deploy-prod` |
-| Danh tính thực thi | Tài nguyên đích thấy chủ thể nào? | Tài khoản tạm trên máy đích hoặc service principal |
-| Phiên | Công việc đang diễn ra qua ngữ cảnh truy cập nào? | Phiên SSH, phiên quản trị cơ sở dữ liệu, ngữ cảnh gọi API |
-| Grant của phiên | Ngữ cảnh đó được làm gì, tới đâu và đến khi nào? | Chỉ đọc trạng thái và restart một dịch vụ trước 10:15 |
+| Requester identity | Who is accountable for the work? | Engineer `an.ops` or workload `deploy-prod` |
+| Execution identity | Which principal does the target resource see? | Temporary account on target host or service principal |
+| Session | Through which access context is the work happening? | SSH session, database admin session, API call context |
+| Session grant | What can that context do, up to where, and until when? | Read status and restart one service before 10:15 only |
 
-**Credential** là phương tiện chứng minh hoặc sử dụng danh tính: mật khẩu, khóa, chứng thư, token hoặc cơ chế xác thực tương đương. Credential không đồng nghĩa với toàn bộ chính sách phân quyền. Một credential có thể mở được kết nối nhưng các thao tác bên trong vẫn phải chịu kiểm tra quyền.
+A **credential** is the means of proving or exercising an identity: password, key, certificate, token, or equivalent authentication mechanism. A credential does not equate to the entire authorization policy. A credential may open a connection while operations inside remain subject to permission checks.
 
-Cần phân biệt thêm:
+Also distinguish:
 
-- **Request:** yêu cầu truy cập, có mục đích và phạm vi mong muốn.
-- **Approval:** quyết định cho phép một phạm vi sau khi xem xét yêu cầu.
-- **Grant:** quyền thực tế đã được cấp, có giới hạn và điều kiện thực thi.
-- **Session:** ngữ cảnh sử dụng grant, có vòng đời riêng.
+- **Request:** access request with intended purpose and desired scope.
+- **Approval:** decision permitting a scope after reviewing the request.
+- **Grant:** actual issued privilege with constraints and execution conditions.
+- **Session:** context in which the grant is used, with its own lifecycle.
 
-Một request có thể tạo nhiều lần thử kết nối. Các lần thử không nên cùng dùng lại grant mà không có quy tắc rõ ràng. Nếu cho phép kết nối lại sau mất mạng, phải xác định kết nối lại có tiếp tục phiên cũ hay tạo phiên mới, còn thời hạn bao nhiêu và cần xác thực lại điều gì.
+One request may generate multiple connection attempts. Attempts should not reuse a grant without explicit rules. If reconnection after network loss is permitted, specify whether reconnecting resumes the old session or creates a new one, how much lifetime remains, and what re-authentication is required.
 
-### 2.1. Phiên không nhất thiết là một kết nối TCP
+### 2.1. A session is not necessarily a single TCP connection
 
-Một phiên làm việc logic có thể gồm nhiều kết nối: giao diện quản trị, kênh truyền lệnh và kênh truyền file. Ngược lại, một kết nối lâu dài hoặc một connection pool có thể phục vụ nhiều người dùng hay nhiều công việc.
+One logical work session may span multiple connections: management UI, command channel, and file transfer channel. Conversely, one long-lived connection or a connection pool may serve multiple users or jobs.
 
-Vì vậy, `session_id` trong thiết kế PAM cần đại diện cho **ranh giới quyền**, không chỉ là số định danh của socket. Tất cả các kênh con phải được nhận diện và kiểm soát; một kết nối phụ không được trở thành đường đi vòng qua chính sách.
+Therefore, `session_id` in PAM design should represent an **authorization boundary**, not just a socket identifier. All sub-channels must be identified and controlled; an auxiliary connection must not become a bypass around policy.
 
-Đối với API không có kết nối liên tục, phiên có thể là ngữ cảnh ủy quyền gồm danh tính, job, grant và credential ngắn hạn. Mỗi request vẫn phải chứng minh rằng nó thuộc ngữ cảnh hợp lệ đó.
+For stateless APIs without persistent connections, a session can be an authorization context comprising identity, job, grant, and short-lived credentials. Each request must still prove it belongs to that valid context.
 
-## 3. So sánh với quyền thường trực và JIT theo tài khoản
+## 3. Comparison with standing privileges and account-level JIT
 
-| Mô hình | Đơn vị được cấp quyền | Điểm cần chú ý |
+| Model | Unit receiving permission | Key consideration |
 |---|---|---|
-| Quyền thường trực | Tài khoản hoặc nhóm | Quyền tồn tại giữa các lần làm việc, làm tăng khoảng thời gian có thể bị lạm dụng |
-| JIT theo tài khoản | Tài khoản trong một khoảng thời gian | Nhiều phiên của cùng tài khoản có thể được hưởng quyền vừa kích hoạt |
-| Quyền gắn với phiên | Một phiên hoặc ngữ cảnh ủy quyền xác định | Phải ràng buộc và kiểm tra quyền tại mọi đường truy cập có thể sử dụng grant |
+| Standing privilege | Account or group | Permissions persist between work periods, widening the window for abuse |
+| Account-level JIT | Account for a duration | Multiple sessions of the same account may benefit from the newly activated privilege |
+| Session-specific privilege | A specific session or authorization context | Must bind and enforce permissions along every access path capable of using the grant |
 
-JIT theo tài khoản có thể phù hợp với một số nền tảng, nhưng không tự trở thành quyền theo phiên. Nếu hệ thống chỉ thêm người dùng vào nhóm quản trị trong 15 phút, một phiên mở sẵn hoặc một kết nối trực tiếp khác có thể nhận được tác động của thay đổi đó, tùy cách tài nguyên đánh giá quyền và lưu thông tin xác thực.
+Account-level JIT may fit some platforms, yet does not automatically become session-specific privilege. If a system merely adds a user to an admin group for 15 minutes, an already-open session or another direct connection may pick up the effect of that change, depending on how the resource evaluates rights and caches credentials.
 
-Cũng không thể suy ra rằng xóa tài khoản khỏi nhóm sẽ lập tức làm mất quyền trong mọi phiên đã mở. Có hệ thống giữ quyền trong token, tiến trình hoặc phiên đăng nhập đến một mốc làm mới hoặc kết thúc cụ thể. Thiết kế phải xác định hành vi thực tế của từng loại tài nguyên.
+Nor can one infer that removing the account from the group immediately strips privileges from all open sessions. Some systems keep permissions inside tokens, processes, or login sessions until a specific refresh or termination point. Design must determine actual behavior for each resource type.
 
-Ví dụ về phạm vi:
+Scope example:
 
 ```text
-Yêu cầu quá rộng:
-  an.ops có quyền admin trên nhóm máy chủ thanh toán trong 1 giờ.
+Overly broad request:
+  an.ops has admin rights on the payment server group for 1 hour.
 
-Yêu cầu theo phiên:
-  Phiên ses-7f21 của an.ops được kiểm tra trạng thái và restart
-  payment-api trên app-pay-03, trong 15 phút, qua cổng PAM đã chỉ định.
+Session-specific request:
+  Session ses-7f21 of an.ops may inspect status and restart
+  payment-api on app-pay-03, for 15 minutes, via the designated PAM gateway.
 ```
 
-Điểm quyết định không phải là có gắn nhãn `session_id` trong log hay không. Cần có cơ chế từ chối việc sử dụng quyền ở ngoài phiên được cấp.
+The decisive factor is not whether a `session_id` tag appears in logs. There must be a mechanism rejecting use of the privilege outside the granted session.
 
-## 4. Mô hình quyền của một phiên
+## 4. Permission model for a session
 
-Có thể mô tả một grant như sau:
+A grant can be described as follows:
 
 ```text
 G = {
@@ -94,39 +94,39 @@ G = {
 }
 ```
 
-| Thành phần | Vai trò | Ví dụ giới hạn |
+| Component | Role | Constraint example |
 |---|---|---|
-| `requester` | Gắn trách nhiệm với chủ thể yêu cầu | Một người dùng hoặc workload đã xác thực |
-| `execution_identity` | Xác định danh tính dùng ở đích | Danh tính tạm cho riêng grant |
-| `session_binding` | Chứng minh request thuộc phiên đã duyệt | Liên kết phiên phía máy chủ và khóa của client |
-| `target_scope` | Hạn chế tài nguyên | Một máy, một cơ sở dữ liệu, một namespace |
-| `allowed_actions` | Hạn chế thao tác | Đọc trạng thái, restart dịch vụ cụ thể |
-| `valid_from`, `expires_at` | Giới hạn thời gian tuyệt đối | Từ khi kích hoạt đến mốc hết hạn |
-| `conditions` | Giữ ngữ cảnh truy cập phù hợp | Thiết bị hợp lệ, đường đi bắt buộc, mức xác thực |
-| `revocation_state` | Cho phép chặn trước hạn | Active hoặc revoked |
+| `requester` | Binds accountability to requesting subject | An authenticated user or workload |
+| `execution_identity` | Defines identity used at target | Ephemeral identity dedicated to the grant |
+| `session_binding` | Proves request belongs to approved session | Server-side session binding and client key |
+| `target_scope` | Restricts resources | One host, one database, one namespace |
+| `allowed_actions` | Restricts operations | Read status, restart specific service |
+| `valid_from`, `expires_at` | Absolute time bounds | From activation until expiration milestone |
+| `conditions` | Maintains valid access context | Compliant device, mandatory path, assurance level |
+| `revocation_state` | Allows pre-expiration blocking | Active or revoked |
 
-Không nhất thiết mọi trường đều nằm trong credential mà người dùng giữ. Một số trường có thể chỉ được lưu tại hệ thống ủy quyền và được cổng PAM hoặc tài nguyên đích tra cứu qua tham chiếu grant.
+Not every field must reside inside a credential held by the user. Some fields may reside solely in the authorization system and be queried by the PAM gateway or target resource via grant reference.
 
-### 4.1. Quyền hiệu lực là giao của các giới hạn
+### 4.1. Effective privilege is the intersection of constraints
 
-Một mô hình tư duy hữu ích là:
+A useful mental model is:
 
 ```text
-Quyền hiệu lực của phiên
-  = quyền nền tảng cho phép
-    ∩ chính sách PAM hiện hành
-    ∩ phạm vi được phê duyệt
-    ∩ ràng buộc của grant
-    ∩ điều kiện còn hợp lệ tại thời điểm thao tác
+Effective session privilege
+  = platform-allowed permissions
+    ∩ active PAM policy
+    ∩ approved scope
+    ∩ grant constraints
+    ∩ conditions still valid at operation time
 ```
 
-Ví dụ, approval cho phép restart một dịch vụ không có nghĩa hệ thống phải cấp shell quản trị toàn máy. Nếu cơ chế thực thi không biểu diễn được phạm vi hẹp đó, cần dùng một thao tác quản trị đã đóng gói, một tác vụ tự động có đầu vào giới hạn hoặc một cách tiếp cận khác phù hợp với mức rủi ro.
+For instance, an approval allowing restart of one service does not mean the system must open a host-wide admin shell. If the execution mechanism cannot represent that narrow scope, use a packaged administrative action, an automated task with constrained inputs, or another approach suited to the risk level.
 
-Đây là mô hình thiết kế, không phải lời bảo đảm rằng mọi sản phẩm tự động tính được giao của các tập quyền. Cần triển khai các giới hạn ở những điểm có thể thực thi chúng.
+This is a design model, not a guarantee that every product automatically computes the intersection of permission sets. Limits must be implemented at the points capable of enforcing them.
 
-### 4.2. Điều kiện quyết định cho một thao tác
+### 4.2. Decision condition for an operation
 
-Một yêu cầu chỉ được phép khi đồng thời thỏa mãn:
+A request is permitted only when all hold simultaneously:
 
 ```text
 allow = authenticated
@@ -139,98 +139,98 @@ allow = authenticated
     AND required_context_is_valid
 ```
 
-Kiểm tra `arguments_in_scope` rất quan trọng. Cho phép lệnh `restart-service` nhưng không kiểm soát tên dịch vụ có thể biến quyền restart một dịch vụ thành quyền tác động đến nhiều dịch vụ. Đường dẫn, namespace, tên tài nguyên và các tham số khác cũng cần được chuẩn hóa và kiểm tra tại nơi có hiểu biết phù hợp về chúng.
+Checking `arguments_in_scope` is critical. Allowing `restart-service` without controlling service name can turn permission to restart one service into permission to affect many services. Paths, namespaces, resource names, and other parameters must also be normalized and verified where they are properly understood.
 
-## 5. Vòng đời của quyền theo phiên
+## 5. Lifecycle of session-specific privilege
 
 ```mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Approved: Đủ điều kiện và được duyệt
-    Requested --> Rejected: Bị từ chối
-    Approved --> Active: Xác thực, gắn phiên và cấp quyền
-    Approved --> Expired: Hết cửa sổ kích hoạt
-    Active --> Closing: Hoàn tất hoặc kết thúc bình thường
-    Active --> Closing: Hết hạn hoặc bị thu hồi
-    Closing --> Closed: Chặn truy cập và dọn quyền thành công
-    Closing --> CleanupPending: Chưa xác nhận dọn quyền
-    CleanupPending --> Closed: Khắc phục và xác nhận
+    Requested --> Approved: Eligible and approved
+    Requested --> Rejected: Denied
+    Approved --> Active: Authenticated, bound to session, and granted
+    Approved --> Expired: Activation window elapsed
+    Active --> Closing: Completed or normal termination
+    Active --> Closing: Expired or revoked
+    Closing --> Closed: Access blocked and privileges cleaned successfully
+    Closing --> CleanupPending: Cleanup not yet confirmed
+    CleanupPending --> Closed: Remediated and confirmed
     Rejected --> [*]
     Expired --> [*]
     Closed --> [*]
 ```
 
-### 5.1. Yêu cầu và phê duyệt
+### 5.1. Request and approval
 
-Yêu cầu nên nêu rõ công việc, đích, tập thao tác, thời lượng và mã sự cố hoặc thay đổi nếu quy trình có sử dụng. Người phê duyệt đánh giá phạm vi thực tế, đặc biệt với thao tác sửa cấu hình, quản lý danh tính hoặc tác động đến dữ liệu nhạy cảm.
+Requests should specify the work, target, operation set, duration, and incident or change ID if used by the workflow. Approvers evaluate actual scope, especially for config edits, identity management, or actions impacting sensitive data.
 
-Tách **cửa sổ được phép kích hoạt** khỏi **thời lượng phiên sau kích hoạt**. Ví dụ, approval có thể dùng từ 09:00 đến 10:00, nhưng mỗi phiên chỉ được hoạt động tối đa 15 phút. Chính sách phải xác định phiên có được vượt qua 10:00 hay không; không để cách hiểu này phụ thuộc vào phía client.
+Separate **allowed activation window** from **post-activation session duration**. For example, an approval may be usable from 09:00 to 10:00, while each session may run at most 15 minutes. Policy must define whether a session may run past 10:00; do not leave this interpretation up to the client.
 
-### 5.2. Kích hoạt và gắn phiên
+### 5.2. Activation and session binding
 
-Khi kích hoạt, hệ thống xác thực chủ thể và mức bảo đảm cần thiết, tạo định danh phiên, gắn grant với phiên và chuẩn bị danh tính thực thi. Nếu phải xác thực lại hoặc kiểm tra thiết bị, thực hiện trước khi mở đường tới đích.
+At activation, the system authenticates the subject at the required assurance level, creates a session identifier, binds the grant to the session, and prepares the execution identity. If re-authentication or device checks are required, run them before opening the path to the target.
 
-Không cấp credential có thể dùng ở bất kỳ đâu rồi chỉ ghi lại rằng nó được tạo cho một phiên. Đó mới là mối liên hệ phục vụ truy vết; để trở thành ràng buộc thực thi, còn phải kiểm soát nơi và cách credential có thể được sử dụng.
+Do not issue a credential usable anywhere and merely log that it was created for one session. That is only a trace link; to become an enforceable binding, where and how the credential can be used must also be controlled.
 
-### 5.3. Sử dụng và tái đánh giá
+### 5.3. Usage and re-evaluation
 
-Trong phiên, các thao tác phải đi qua điểm kiểm soát phù hợp. Các sự kiện như thay đổi rủi ro thiết bị, tắt danh tính hoặc thu hồi approval có thể dẫn đến yêu cầu xác thực lại, giảm quyền hoặc kết thúc phiên theo chính sách đã thiết kế.
+During the session, operations must pass through appropriate control points. Events such as device risk changes, identity disablement, or approval revocation can trigger re-authentication, privilege reduction, or session termination per designed policy.
 
-Thao tác nhạy cảm hơn phạm vi đã duyệt cần một quyết định mới. Không tự mở rộng grant hiện tại chỉ vì người dùng đã đăng nhập vào phiên đặc quyền.
+Operations more sensitive than the approved scope require a new decision. Never auto-expand the current grant just because the user is already logged into a privileged session.
 
-### 5.4. Kết thúc và dọn quyền
+### 5.4. Termination and privilege cleanup
 
-Khi công việc xong, hết hạn hoặc bị thu hồi, hệ thống cần xử lý cả khả năng truy cập lẫn quyền còn sót lại:
+When work ends, expires, or is revoked, the system must address both access paths and leftover privileges:
 
-1. Đánh dấu grant không còn dùng được và chặn thao tác mới.
-2. Kết thúc hoặc cô lập phiên và các kênh con theo mức độ khẩn cấp.
-3. Thu hồi credential, tài khoản tạm hoặc quyền được tạo thêm tại đích nếu cơ chế hỗ trợ.
-4. Xử lý tiến trình, job hoặc tài nguyên được tạo trong phiên theo chính sách.
-5. Xác nhận kết quả và ghi nhận phần chưa dọn xong để xử lý tiếp.
+1. Mark the grant unusable and block new operations.
+2. Terminate or isolate the session and sub-channels according to urgency.
+3. Revoke credentials, temporary accounts, or extra target-side permissions created if supported by mechanisms.
+4. Handle processes, jobs, or resources created during the session per policy.
+5. Confirm results and record uncleaned items for follow-up handling.
 
-Không ghi `Closed` thành công nếu mới đóng giao diện người dùng trong khi quyền ở đích còn tồn tại. Trạng thái `CleanupPending` cần cảnh báo, chủ thể chịu trách nhiệm và biện pháp hạn chế truy cập trong thời gian khắc phục.
+Do not mark `Closed` successfully if only the UI closed while target privileges persist. `CleanupPending` requires alerts, an accountable owner, and access-limiting measures during remediation.
 
-## 6. Các cách thực thi và giới hạn của chúng
+## 6. Enforcement approaches and their limits
 
-### 6.1. Cổng PAM hoặc session broker
+### 6.1. PAM gateway or session broker
 
-Cổng PAM có thể xác thực người dùng, đưa credential tới đích, giới hạn đường kết nối, ghi nhận hoạt động và kết thúc phiên. Việc giữ credential khỏi phía người dùng giúp giảm nguy cơ sao chép và sử dụng lại bên ngoài phiên.
+A PAM gateway can authenticate users, inject credentials to targets, restrict connection paths, record activity, and terminate sessions. Keeping credentials off the user side reduces copying and reuse outside the session.
 
-Tuy nhiên, có cổng trung gian không tự bảo đảm JEA. Nếu cổng chỉ chuyển tiếp một giao thức mã hóa mà không hiểu thao tác, hoặc mở một shell có quyền rộng, cổng có thể chỉ kiểm soát được kết nối và thời lượng. Để hạn chế thao tác phải có cơ chế hiểu giao thức, kiểm soát tại đích hoặc dùng tác vụ quản trị được giới hạn sẵn.
+However, an intermediary gateway does not guarantee JEA by itself. If the gateway merely forwards an encrypted protocol without understanding operations, or opens a broad-privilege shell, it may only control connectivity and duration. Restricting operations requires protocol-aware mechanisms, target-side controls, or pre-constrained admin tasks.
 
-Cần xem xét đường truy cập trực tiếp tới đích. Nếu cùng credential vẫn dùng được qua một đường khác, phải có ràng buộc ở mạng, danh tính hoặc tài nguyên để đường đó không phá vỡ thiết kế phiên.
+Examine direct paths to the target. If the same credential still works via another path, network, identity, or resource constraints must prevent that path from breaking the session design.
 
-### 6.2. Danh tính hoặc credential tạm tại đích
+### 6.2. Ephemeral target identities or credentials
 
-Một cách khác là tạo tài khoản tạm, cấp chứng thư ngắn hạn hoặc dùng token có phạm vi hẹp. Mỗi grant có danh tính hay tham chiếu riêng để hỗ trợ truy vết và thu hồi độc lập.
+Another approach is creating temporary accounts, issuing short-lived certificates, or using narrowly scoped tokens. Each grant gets a distinct identity or reference to aid independent tracing and revocation.
 
-Thời hạn ngắn giúp giảm thời gian credential có thể bị lạm dụng, nhưng không thay thế hoàn toàn ràng buộc phiên. Với bearer token, bên sở hữu token thường có thể sử dụng nó theo điều kiện mà tài nguyên chấp nhận. Việc thêm trường `session_id` không tự ngăn token bị sao chép.
+Short lifetimes reduce how long credentials can be abused, yet do not fully replace session binding. With bearer tokens, whoever holds the token can typically use it under whatever conditions the resource accepts. Adding a `session_id` claim does not automatically stop token copying.
 
-Nếu nền tảng hỗ trợ, có thể gắn việc sử dụng credential với khóa mà client phải chứng minh sở hữu, giới hạn audience hoặc dùng xác thực giữa các thành phần. Những cơ chế này cần được kiểm tra tương thích với tài nguyên và mô hình đe dọa cụ thể.
+Where supported by the platform, bind credential usage to a key the client must prove possession of, restrict audience, or use inter-component authentication. These mechanisms must be checked for compatibility with the specific resource and threat model.
 
-### 6.3. Điểm thực thi tại tài nguyên
+### 6.3. Enforcement point at the resource
 
-Máy chủ, cơ sở dữ liệu hoặc API có thể áp dụng vai trò, quyền đối tượng, thủ tục quản trị hoặc endpoint chuyên biệt. Đây thường là nơi kiểm tra ý nghĩa thao tác tốt hơn so với một cổng chỉ thấy luồng dữ liệu.
+Servers, databases, or APIs can apply roles, object permissions, administrative procedures, or dedicated endpoints. This is often a better place to inspect operation semantics than a gateway seeing only byte streams.
 
-Ví dụ, API quản trị có thể chỉ cung cấp hành động restart cho một service ID nằm trong grant; cơ sở dữ liệu có thể cấp vai trò tạm chỉ đủ đọc các view cần thiết. Nếu sử dụng tài khoản chung ở phía đích, phải duy trì liên kết đáng tin cậy giữa danh tính thật, grant và hoạt động mà đích quan sát được.
+For instance, an admin API can expose restart solely for a service ID in the grant; a database can grant a temporary role sufficient only to read needed views. If a shared account is used on the target, maintain a reliable link among real identity, grant, and target-observed activity.
 
-### 6.4. Những quyền dễ thoát khỏi phạm vi phiên
+### 6.4. Permissions that easily escape session scope
 
-Một thao tác có vẻ hẹp có thể tạo ra khả năng thực thi rộng hơn:
+Seemingly narrow operations can yield broader execution capability:
 
-- Trình soạn thảo, trình phân trang hoặc công cụ quản trị có chức năng gọi shell.
-- Sửa unit dịch vụ, script khởi động hoặc plugin mà tiến trình đặc quyền sẽ nạp.
-- Đọc file chứa secret rồi sử dụng secret đó ở một phiên khác.
-- Tạo khóa truy cập, tài khoản, tác vụ định kỳ hoặc cơ chế tự khởi động.
-- Chuyển tiếp agent, mở tunnel hoặc tải file thực thi qua kênh chưa kiểm soát.
+- Editors, pagers, or admin tools with shell-escape features.
+- Editing service units, startup scripts, or plugins loaded by privileged processes.
+- Reading secret files and then using those secrets in another session.
+- Creating access keys, accounts, scheduled jobs, or autorun mechanisms.
+- Forwarding agents, opening tunnels, or uploading executables over unmonitored channels.
 
-Vì vậy, chỉ lọc tên lệnh hoặc các chuỗi lệnh nguy hiểm thường chưa đủ để chứng minh JEA. Cần xét cả tác dụng gián tiếp, tham số và quyền nền của danh tính thực thi.
+Thus, filtering command names or dangerous command strings alone rarely proves JEA. Indirect effects, parameters, and baseline rights of the execution identity must be evaluated.
 
-## 7. Ví dụ thiết kế: restart dịch vụ thanh toán
+## 7. Design example: restarting the payment service
 
-Tình huống: kỹ sư trực ca cần phục hồi `payment-api` trên `app-pay-03`. Kỹ sư cần xem trạng thái, đọc log đã được hạn chế dữ liệu và restart dịch vụ; không cần sửa unit, đọc kho credential hoặc mở shell toàn quyền.
+Scenario: the on-call engineer needs to recover `payment-api` on `app-pay-03`. The engineer needs to view status, read redacted logs, and restart the service; no need to edit unit files, read the credential vault, or open a full shell.
 
-Mẫu dưới đây là **mô hình chính sách minh họa**, không phải cấu hình có thể nạp trực tiếp vào một sản phẩm PAM:
+The template below is an **illustrative policy model**, not configuration directly loadable into a PAM product:
 
 ```yaml
 request:
@@ -265,9 +265,9 @@ grant:
   policy_version: pam-payment-12
 ```
 
-Các điều kiện trong mẫu chỉ có tác dụng khi có điểm thực thi hỗ trợ chúng. Chẳng hạn, `allow_interactive_shell: false` phải tương ứng với thiết kế không cấp shell, thay vì một nhãn được lưu nhưng không kiểm tra.
+Constraints in the template take effect only when supported by enforcement points. For example, `allow_interactive_shell: false` must correspond to a design that does not provision a shell, rather than a stored label left unchecked.
 
-Đối với thao tác restart, một luồng xử lý có thể là:
+For the restart operation, a processing flow might be:
 
 ```text
 handle_request(authenticated_channel, request):
@@ -289,171 +289,171 @@ handle_request(authenticated_channel, request):
     return result
 ```
 
-Đoạn mã là pseudocode mô tả các điểm kiểm tra. `context` được lấy từ kênh đã xác thực, không phải từ `session_id` mà client tự khai. `invoke_fixed_admin_operation` ánh xạ tới thao tác cố định với đối số đã kiểm tra; không ghép đầu vào người dùng thành chuỗi shell tùy ý.
+This snippet is pseudocode illustrating checkpoints. `context` comes from the authenticated channel, not from a client-asserted `session_id`. `invoke_fixed_admin_operation` maps to a fixed operation with validated arguments; never concatenate user input into arbitrary shell strings.
 
-Trong triển khai thực, quyết định cho phép và thời điểm thao tác bắt đầu có thể cách nhau. Với thao tác nhạy cảm, cần giảm khoảng cách này, kiểm tra lại trạng thái tại điểm thực thi khi có thể và ghi rõ giới hạn về thao tác đang chạy khi grant bị thu hồi.
+In real deployments, authorization decision time and operation start time may diverge. For sensitive actions, minimize this gap, re-check state at enforcement points where possible, and document limits for operations in flight when a grant is revoked.
 
-### 7.1. Diễn biến và kết quả mong đợi
+### 7.1. Timeline and expected outcomes
 
-| Thời điểm | Sự kiện | Kết quả |
+| Timestamp | Event | Outcome |
 |---|---|---|
-| 10:00 | Kích hoạt `ses-7f21` | Tạo grant với đích và thao tác đã duyệt |
-| 10:02 | Đọc trạng thái `payment-api` | Cho phép, có audit event |
-| 10:04 | Yêu cầu restart cùng dịch vụ | Cho phép qua thao tác quản trị cố định |
-| 10:05 | Yêu cầu restart dịch vụ khác | Từ chối do ngoài phạm vi |
-| 10:06 | Mở phiên thứ hai để dùng cùng grant | Từ chối nếu không có liên kết phiên hợp lệ |
-| 10:08 | Hoàn tất công việc | Đóng phiên, thu hồi quyền, xác nhận dọn xong |
-| 10:15 | Thử dùng lại credential hoặc grant cũ | Từ chối; ghi nhận sự kiện nếu cần điều tra |
+| 10:00 | Activate `ses-7f21` | Grant created with approved target and actions |
+| 10:02 | Read `payment-api` status | Allowed, audit event recorded |
+| 10:04 | Request restart of same service | Allowed via fixed administrative operation |
+| 10:05 | Request restart of another service | Denied as out of scope |
+| 10:06 | Open second session using same grant | Denied without valid session binding |
+| 10:08 | Complete work | Close session, revoke access, confirm cleanup complete |
+| 10:15 | Attempt to reuse old credential or grant | Denied; record event if investigation needed |
 
-Nếu cần sửa cấu hình để xử lý tiếp, kỹ sư phải yêu cầu phạm vi mới. Việc restart thành công không tạo ra quyền sửa cấu hình.
+If config changes are needed to continue troubleshooting, the engineer must request a new scope. A successful restart does not create permission to edit configurations.
 
-## 8. Thời hạn, thu hồi và thao tác đang chạy
+## 8. Expiration, revocation, and running operations
 
-### 8.1. Ba loại thời gian khác nhau
+### 8.1. Three distinct time types
 
-| Loại giới hạn | Ý nghĩa | Rủi ro nếu nhầm lẫn |
+| Limit type | Meaning | Risk if confused |
 |---|---|---|
-| Thời hạn tuyệt đối | Mốc kết thúc quyền của grant | Hoạt động liên tục có thể kéo dài quyền nếu chỉ dựa vào idle timeout |
-| Idle timeout | Ngắt phiên sau một thời gian không hoạt động theo định nghĩa của hệ thống | Keepalive hoặc hoạt động tự động có thể làm sai ý nghĩa nếu được tính là thao tác người dùng |
-| Thời hạn credential | Mốc credential không còn được chấp nhận theo cơ chế xác thực tương ứng | Không nhất thiết kết thúc phiên hoặc tiến trình đã xác thực trước đó |
+| Absolute deadline | End milestone for grant validity | Continuous activity can extend access if relying solely on idle timeout |
+| Idle timeout | Disconnects session after system-defined inactivity period | Keepalives or automated activity can skew intent if counted as user actions |
+| Credential lifetime | Milestone when credential is no longer accepted by its auth mechanism | Does not necessarily terminate prior authenticated sessions or processes |
 
-Nếu credential hết hạn sau grant thì điểm ủy quyền vẫn phải chặn sử dụng sau mốc của grant. Nếu muốn kiểm soát ngay cả khi không tra cứu được grant trực tuyến, cần thiết kế thời hạn và phạm vi credential phù hợp với mức rủi ro đó.
+If a credential expires after the grant, authorization points must still block use past the grant's deadline. If control is needed even without online grant lookup, design credential lifetimes and scopes commensurate with that risk.
 
-Gia hạn phiên là một quyết định cấp quyền có thay đổi. Cần đánh giá lại điều kiện và ghi sự kiện gia hạn; không tự làm mới vô hạn chỉ vì phiên có lưu lượng.
+Session extension is an authorization decision with a change. Re-evaluate conditions and log an extension event; do not auto-renew indefinitely simply because the session has traffic.
 
-### 8.2. Thu hồi không chỉ là xóa token
+### 8.2. Revocation is more than deleting a token
 
-Có ít nhất ba hành động khác nhau:
+There are at least three distinct actions:
 
-1. **Chặn thao tác mới:** grant không còn được chấp nhận.
-2. **Kết thúc phiên:** đóng kết nối hoặc vô hiệu hóa ngữ cảnh tại đích.
-3. **Xử lý tác động còn tồn tại:** credential bị lộ, tiến trình nền, job đang chạy hoặc thay đổi đã ghi vào hệ thống.
+1. **Block new operations:** grant is no longer accepted.
+2. **Terminate session:** close connections or invalidate context at target.
+3. **Handle remaining impacts:** exposed credentials, background processes, running jobs, or already-written system changes.
 
-Token tự chứa có thể tiếp tục được tài nguyên chấp nhận đến khi hết hạn nếu tài nguyên không có cơ chế kiểm tra thu hồi phù hợp. Token có thể thu hồi ở hệ thống phát hành cũng không bảo đảm mọi điểm thực thi biết ngay việc thu hồi nếu có cache hoặc độ trễ truyền trạng thái.
+Self-contained tokens may continue being accepted by resources until expiration if the resource lacks suitable revocation checks. A token revocable at the issuer also does not guarantee all enforcement points learn immediately when caches or propagation delays exist.
 
-Cần xác định rõ độ trễ thu hồi tối đa có thể chấp nhận, những nơi giữ cache, cách đồng bộ trạng thái và cách chứng minh mục tiêu đã đạt. Không mô tả hệ thống là thu hồi tức thời khi chưa có bằng chứng từ toàn bộ đường thực thi.
+Define maximum acceptable revocation latency, cache locations, state synchronization methods, and how target compliance is proven. Do not describe a system as having instant revocation without evidence across the entire execution path.
 
-### 8.3. Thao tác đã bắt đầu có thể cần cách xử lý riêng
+### 8.3. Already-started operations may need dedicated handling
 
-Một lệnh sao lưu, truy vấn dài hoặc job triển khai có thể tiếp tục chạy sau khi phiên bị ngắt. Hệ thống phải quy định loại thao tác nào bị hủy, loại nào được hoàn tất có kiểm soát và cách chuyển quyền giám sát cho chủ thể phù hợp.
+A backup command, long query, or deployment job may keep running after the session disconnects. The system must define which operations are canceled, which are allowed controlled completion, and how monitoring ownership transfers to an appropriate subject.
 
-Quyền theo phiên giới hạn việc thực hiện công việc; nó không tự hoàn tác dữ liệu đã sửa, secret đã đọc hoặc tài khoản đã tạo. Việc khôi phục cấu hình, thay secret hay xử lý sự cố là các hành động tiếp theo phải có chủ thể và quy trình rõ ràng.
+Session-specific privilege limits performing work; it does not automatically undo modified data, read secrets, or created accounts. Config restoration, secret rotation, or incident remediation are follow-up actions requiring explicit owners and procedures.
 
-### 8.4. Khi mất kết nối tới hệ thống chính sách
+### 8.4. When connection to the policy system is lost
 
-Với thao tác đặc quyền mới, thiết kế thường cần từ chối khi không đủ căn cứ xác định quyền hợp lệ. Đối với phiên đang hoạt động, phải định nghĩa trước cách xử lý: kết thúc, giới hạn thêm hoặc cho phép một tập công việc an toàn trong thời gian rất ngắn có giới hạn.
+For new privileged operations, design usually requires denying when valid authorization cannot be established. For active sessions, define behavior beforehand: terminate, further restrict, or permit a very short bounded set of safe tasks.
 
-Mọi lựa chọn phải có mốc kết thúc có thể thực thi tại chỗ. Việc mất kết nối không được âm thầm làm grant tồn tại vô hạn. Đồng hồ phía máy chủ và sự sai lệch thời gian giữa các điểm kiểm soát cũng cần được quản lý theo chính sách thời hạn.
+Every option must have a locally enforceable end milestone. Losing connectivity must not silently allow a grant to persist indefinitely. Server-side clocks and time skew among control points must also be managed under expiration policy.
 
-## 9. Tài khoản dịch vụ, tác vụ tự động và connection pool
+## 9. Service accounts, automation tasks, and connection pools
 
-### 9.1. Gắn quyền với lần chạy công việc
+### 9.1. Bind access to each job run
 
-Đối với tài khoản dịch vụ, một phiên có thể là lần chạy pipeline, tác vụ bảo trì hoặc job xử lý sự cố. Chủ thể yêu cầu là workload đã xác thực; người hoặc nhóm chịu trách nhiệm vận hành vẫn cần được ghi nhận riêng.
+For service accounts, a session may correspond to a pipeline run, maintenance job, or incident remediation job. The requesting subject is the authenticated workload; the human or team accountable for operations must still be recorded separately.
 
-Ví dụ, pipeline `deploy-prod` nhận grant cho job `job-62`, chỉ được cập nhật một deployment trong một namespace. Grant kết thúc khi job hoàn tất, bị hủy hoặc tới thời hạn tối đa. Không dùng một service account đặc quyền thường trực cho mọi job rồi chỉ phân biệt chúng bằng tên trong log.
+For instance, pipeline `deploy-prod` receives a grant for `job-62`, restricted to updating one deployment in one namespace. The grant ends when the job finishes, is canceled, or hits maximum duration. Do not use one standing privileged service account for all jobs and distinguish them only by a name in logs.
 
-Các bước quan trọng gồm:
+Key steps include:
 
-- Dùng bằng chứng danh tính workload có thể kiểm tra, không tin trực tiếp tên job do request gửi lên.
-- Tạo phạm vi quyền phù hợp với môi trường, tài nguyên và hành động của lần chạy.
-- Giữ credential khỏi log, tham số dòng lệnh dễ bị quan sát và artifact của pipeline.
-- Xử lý cả job con, bước retry và bước dọn dẹp khi job chính kết thúc.
+- Use verifiable workload identity evidence, never directly trusting a job name submitted in the request.
+- Create access scopes matching the run's environment, resources, and actions.
+- Keep credentials out of logs, visible command-line arguments, and pipeline artifacts.
+- Handle child jobs, retry steps, and cleanup steps when the main job finishes.
 
-### 9.2. Không để quyền rò qua connection pool
+### 9.2. Prevent privilege leakage through connection pools
 
-Connection pool có thể tái sử dụng kết nối giữa nhiều request. Nếu request A nâng quyền trên một kết nối rồi trả kết nối đó vào pool, request B có nguy cơ nhận ngữ cảnh còn giữ vai trò, transaction hoặc biến phiên của A.
+Connection pools reuse connections across multiple requests. If request A elevates privilege on a connection and returns it to the pool, request B risks inheriting A's retained roles, transactions, or session variables.
 
-Một thiết kế phù hợp có thể tách pool theo danh tính hoặc phạm vi quyền, hoặc đặt và xác minh lại ngữ cảnh cho mỗi lần mượn kết nối bằng cơ chế được tài nguyên hỗ trợ. Khi không thể bảo đảm làm sạch trạng thái, hủy kết nối đặc quyền trước khi cho công việc khác sử dụng.
+An appropriate design may isolate pools by identity or permission scope, or reset and re-verify context on every checkout using resource-supported mechanisms. When state cleanup cannot be guaranteed, destroy privileged connections before letting other tasks use them.
 
-Không dùng trường `session_id` trong dữ liệu ứng dụng làm bằng chứng duy nhất rằng kết nối cơ sở dữ liệu đang có đúng quyền. Cần liên kết được ngữ cảnh ứng dụng với quyền mà cơ sở dữ liệu thực sự thực thi.
+Never use an application-data `session_id` field as sole proof that a database connection holds the right permissions. Application context must correlate with permissions actually enforced by the database.
 
-### 9.3. Ủy quyền qua nhiều dịch vụ
+### 9.3. Multi-service authorization delegation
 
-Nếu phiên gọi dịch vụ A, rồi A gọi dịch vụ B, quyền không nên tự động mở rộng thành toàn bộ quyền nền của A hoặc B. Cần phân biệt danh tính gọi dịch vụ với phạm vi công việc được ủy quyền, giữ đúng audience và chỉ chuyển tiếp thông tin thật sự cần thiết.
+If a session calls service A, and A calls service B, privileges should not automatically expand to A's or B's full baseline rights. Distinguish service-calling identity from delegated work scope, preserve proper audience, and forward only genuinely needed information.
 
-Thiết kế chuỗi gọi phải chỉ ra nơi grant gốc được kiểm tra, nơi phạm vi bị thu hẹp và nơi ngăn dịch vụ trung gian thực hiện yêu cầu vượt quyền. Việc chuyển tiếp nguyên credential đặc quyền qua mọi dịch vụ làm tăng phạm vi có thể bị lạm dụng nếu một dịch vụ bị xâm phạm.
+Call-chain design must show where the original grant is checked, where scope is narrowed, and where intermediary services are prevented from executing over-privileged requests. Forwarding raw privileged credentials across every service expands blast radius if one service is compromised.
 
-## 10. Giám sát và bằng chứng kiểm toán
+## 10. Monitoring and audit evidence
 
-Một bản ghi phiên hữu ích phải trả lời được: ai yêu cầu, ai duyệt, dùng danh tính thực thi nào, truy cập đích nào, làm gì, theo chính sách nào và quyền đã kết thúc ra sao.
+A useful session record must answer: who requested, who approved, which execution identity was used, which target was accessed, what was done, under which policy, and how access ended.
 
-| Nhóm bằng chứng | Nội dung nên liên kết |
+| Evidence group | Content to correlate |
 |---|---|
-| Yêu cầu và phê duyệt | Request ID, lý do, phạm vi được duyệt, người duyệt, thời điểm |
-| Danh tính và ngữ cảnh | Chủ thể thực, danh tính thực thi, tham chiếu thiết bị hoặc workload, mức xác thực |
-| Phiên và grant | Session ID, grant ID, đích, thời hạn, phiên bản chính sách, lần gia hạn |
-| Hoạt động | Thao tác, đối số đã lọc phù hợp, thời điểm, quyết định cho phép hoặc từ chối, kết quả |
-| Kết thúc | Nguyên nhân đóng, thời điểm thu hồi, xác nhận tại đích, tác vụ dọn dẹp còn thiếu |
+| Request and approval | Request ID, reason, approved scope, approver, timestamp |
+| Identity and context | Real subject, execution identity, device or workload reference, assurance level |
+| Session and grant | Session ID, grant ID, target, expiration, policy version, extensions |
+| Activity | Operation, properly sanitized arguments, timestamp, allow or deny decision, outcome |
+| Termination | Closure reason, revocation timestamp, target confirmation, incomplete cleanup tasks |
 
-Không ghi mật khẩu, private key, bearer token hoặc nội dung secret vào audit log. Log và bản ghi phiên có thể chứa dữ liệu nhạy cảm; cần giới hạn người xem, thời gian lưu và hoạt động xuất dữ liệu theo yêu cầu của tổ chức.
+Never log passwords, private keys, bearer tokens, or secret values. Logs and session recordings can contain sensitive data; restrict viewers, retention, and export actions per organizational policy.
 
-Ghi hình hoặc ghi terminal hỗ trợ điều tra nhưng không thay thế kiểm soát quyền. Với API, truy vấn tự động hoặc thao tác qua nhiều kênh, bản ghi hình cũng có thể không thể hiện đầy đủ hành động thực tế tại đích.
+Video or terminal recording aids investigation, yet does not replace authorization controls. For APIs, automated queries, or multi-channel operations, recordings may not capture actual target actions completely either.
 
-Các ID do hệ thống tin cậy cấp giúp liên kết sự kiện giữa cổng PAM, kho credential và tài nguyên. Nếu đích chỉ thấy một tài khoản chung và thiếu liên kết đáng tin cậy với phiên gốc, việc quy trách nhiệm sẽ kém chắc chắn.
+System-issued trusted IDs help link events across PAM portal, credential vault, and resources. If the target sees only a generic shared account without a reliable link to the originating session, accountability weakens.
 
-Các chỉ số vận hành có thể theo dõi:
+Operational metrics to track:
 
-- Tỷ lệ phiên kết thúc có xác nhận thu hồi và dọn quyền thành công.
-- Độ trễ từ quyết định thu hồi đến khi các điểm thực thi từ chối sử dụng grant.
-- Số phiên còn mở sau mốc hết hạn hoặc số grant ở trạng thái dọn dẹp chưa hoàn tất.
-- Số lần dùng grant ngoài phiên, sai đích hoặc ngoài tập thao tác được phép.
-- Số lần sử dụng đường khẩn cấp và thời gian hoàn tất xem xét sau sự kiện.
+- Percentage of closed sessions with confirmed revocation and successful cleanup.
+- Latency from revocation decision to enforcement points rejecting grant use.
+- Number of sessions still open past expiration or grants in incomplete cleanup state.
+- Number of attempts to use a grant outside its session, against wrong targets, or outside allowed operations.
+- Number of emergency path uses and time to complete post-incident review.
 
-Cần định nghĩa rõ cách đo. Ví dụ, đóng kết nối ở cổng PAM không đủ để tính rằng mọi tác động tại tài nguyên đã kết thúc.
+Define measurements clearly. For example, closing a connection at the PAM gateway is insufficient to count all effects at the resource as terminated.
 
-## 11. Mối đe dọa và lỗi thiết kế thường gặp
+## 11. Common threats and design flaws
 
-| Tình huống | Vì sao thiết kế yếu | Hướng kiểm soát |
+| Situation | Why the design is weak | Control direction |
 |---|---|---|
-| Dùng lại credential ở phiên khác | Credential chỉ gắn nhãn phiên, không có ràng buộc sử dụng | Kiểm tra liên kết phiên, giữ credential tại broker hoặc dùng cơ chế chứng minh phù hợp |
-| Cấp quyền nhóm toàn cục khi mở một phiên | Quyền thuộc tài khoản, có thể ảnh hưởng nhiều phiên | Dùng danh tính tạm, vai trò theo ngữ cảnh hoặc điểm thực thi riêng |
-| Mở được đường trực tiếp tới đích | Chính sách chỉ nằm ở gateway | Kiểm soát đường truy cập và quyền tại đích theo mô hình đã chọn |
-| Hết hạn nhưng tiến trình vẫn chạy đặc quyền | Chỉ xử lý vòng đời kết nối | Quản lý job, tiến trình con và thao tác đang chạy |
-| Tự gia hạn nhờ keepalive | Nhầm hoạt động mạng với nhu cầu được phê duyệt | Đặt thời hạn tuyệt đối, định nghĩa idle timeout và yêu cầu gia hạn rõ ràng |
-| Pool dùng lại kết nối còn quyền | Ngữ cảnh quyền sống lâu hơn request | Tách pool hoặc xác minh làm sạch trạng thái trước khi tái sử dụng |
-| Lọc lệnh nhưng cho phép sửa script đặc quyền | Quyền gián tiếp vượt giới hạn thao tác | Đánh giá tác dụng thực tế và dùng thao tác quản trị cố định |
-| Chỉ có video, thiếu grant và kết quả thu hồi | Không chứng minh được giới hạn và vòng đời quyền | Liên kết log chính sách, phiên, hoạt động và dọn quyền |
+| Reusing credentials in another session | Credential only tagged with session label, lacks usage binding | Verify session binding, keep credentials at broker, or use proof-of-possession |
+| Granting global group rights when opening one session | Rights belong to account, can affect multiple sessions | Use ephemeral identities, context roles, or dedicated enforcement points |
+| Direct paths open to target | Policy lives only at the gateway | Control access paths and target-side permissions per chosen model |
+| Expiration hits while processes keep running privileged | Only connection lifecycle was handled | Manage jobs, child processes, and in-flight operations |
+| Auto-extending via keepalives | Confuses network traffic with approved business need | Enforce absolute deadlines, define idle timeouts, and require explicit extension |
+| Pool reuses still-privileged connections | Permission context outlives the request | Isolate pools or verify state cleanup before reuse |
+| Filtering commands while letting users edit privileged scripts | Indirect privilege bypasses operation limits | Assess actual effects and use fixed administrative operations |
+| Video only, missing grant and revocation results | Cannot prove permission bounds and lifecycle | Link policy logs, sessions, activities, and permission cleanup |
 
-Một phiên được giám sát vẫn có thể thực hiện hành động quá rộng nếu danh tính phía đích có quyền quá lớn. Bản ghi hoạt động giúp truy vết; JEA cần cơ chế ngăn hoặc giới hạn hành động ngay khi thực hiện.
+A monitored session can still perform overly broad actions if the target identity holds excessive privileges. Activity logs provide traceability; JEA needs mechanisms blocking or constraining actions at execution time.
 
-## 12. Truy cập khẩn cấp và ứng phó sự cố
+## 12. Emergency access and incident response
 
-Khi luồng PAM bình thường gặp sự cố, có thể cần đường truy cập khẩn cấp. Đường này phải được thiết kế trước với danh tính rõ ràng, phạm vi cần thiết, thời hạn, cảnh báo và bằng chứng phù hợp với khả năng của hạ tầng lúc đó.
+When normal PAM flows fail, emergency access paths may be necessary. Such paths must be pre-designed with clear identity, needed scope, expiration, alerts, and evidence suited to infrastructure capabilities during an outage.
 
-Nếu hạ tầng khẩn cấp không thể đáp ứng đầy đủ ràng buộc theo phiên, phải ghi nhận phần bảo đảm bị giảm. Không coi tài khoản khẩn cấp có quyền rộng là tương đương với JIT/JEA chỉ vì nó được sử dụng trong thời gian ngắn.
+If emergency infrastructure cannot satisfy full session binding, record the reduced assurance explicitly. Never treat a broad-privilege emergency account as equivalent to JIT/JEA simply because it is used briefly.
 
-Sau khi dùng đường khẩn cấp, cần kết thúc quyền còn tồn tại, thay credential khi đã bị tiết lộ hoặc theo thiết kế của cơ chế đó, đối chiếu hoạt động và khôi phục đường truy cập chuẩn.
+After using an emergency path, terminate remaining privileges, rotate credentials if exposed or required by mechanism design, reconcile activity, and restore standard access paths.
 
-Trong một sự cố nghi ngờ lộ credential của phiên:
+During an incident of suspected session credential compromise:
 
-1. Xác định grant, các phiên liên quan và tài nguyên đã truy cập từ nguồn bằng chứng tin cậy.
-2. Thu hồi quyền và ngăn tiếp tục sử dụng tại những điểm thực thi liên quan.
-3. Tìm tiến trình, job, khóa, tài khoản hoặc thay đổi bền vững được tạo trong thời gian đặc quyền.
-4. Bảo toàn bằng chứng và xử lý credential bị ảnh hưởng theo mức độ lộ lọt.
-5. Xác nhận dọn quyền tại đích trước khi đóng hồ sơ khắc phục.
+1. Identify the grant, related sessions, and accessed resources from trusted evidence sources.
+2. Revoke privileges and block further usage at relevant enforcement points.
+3. Search for processes, jobs, keys, accounts, or persistent changes created during the privileged window.
+4. Preserve evidence and handle affected credentials according to exposure severity.
+5. Confirm target-side cleanup before closing remediation records.
 
-Không giới hạn điều tra vào phiên đang hiển thị trong PAM nếu credential có khả năng đã được dùng bên ngoài đường truy cập đó.
+Do not limit investigation to the session visible inside PAM if credentials may have been used outside that access path.
 
-## 13. Bài tập thiết kế
+## 13. Design exercise
 
-Thiết kế một phiên cho kỹ sư cơ sở dữ liệu cần đọc trạng thái replication trên một cụm sản xuất trong 10 phút. Kỹ sư không được sửa dữ liệu, thay cấu hình hoặc truy cập cụm khác.
+Design a session for a database engineer who needs to read replication status on one production cluster for 10 minutes. The engineer must not modify data, alter configurations, or access other clusters.
 
-Hãy mô tả:
+Describe:
 
-1. Danh tính người yêu cầu, danh tính thực thi và phạm vi tài nguyên.
-2. Các thao tác đọc thực sự cần thiết và dữ liệu đầu ra có thể nhạy cảm.
-3. Cách liên kết grant với phiên và ngăn dùng credential ở phiên khác.
-4. Thời hạn tuyệt đối, idle timeout và hành vi khi người dùng kết nối lại.
-5. Cách chặn thao tác mới, xử lý truy vấn đang chạy và xác nhận thu hồi.
-6. Những bằng chứng cần có để chứng minh phiên đã kết thúc đúng phạm vi.
+1. Requester identity, execution identity, and resource scope.
+2. Read operations genuinely needed and potentially sensitive output data.
+3. How to bind the grant to the session and prevent credential reuse in other sessions.
+4. Absolute deadline, idle timeout, and behavior when the user reconnects.
+5. How to block new operations, handle running queries, and confirm revocation.
+6. Evidence needed to prove the session ended within scope.
 
-Một hướng giải phù hợp là dùng vai trò chỉ đọc các thông tin vận hành cần thiết, đi qua đường truy cập được kiểm soát và cấp grant riêng cho phiên. Tuy nhiên, vai trò cụ thể phải được xác định theo quyền mà hệ quản trị cơ sở dữ liệu thực tế hỗ trợ. Không giả định mọi lệnh mang tên kiểm tra trạng thái đều vô hại hoặc mọi metadata đều được phép công khai.
+A suitable approach uses a role limited to reading required operational details, routed through a controlled path, with a grant dedicated to the session. However, specific roles must match permissions actually supported by the database management system. Never assume every command named status-check is harmless or all metadata is safe to expose.
 
-Dùng bốn tình huống để tự kiểm tra thiết kế: cùng người dùng mở phiên thứ hai; credential bị sao chép; phiên hết hạn khi truy vấn còn chạy; hệ thống cấp quyền mất kết nối. Với mỗi tình huống, chỉ ra điểm nào từ chối, điểm nào dọn quyền và bằng chứng nào xác nhận kết quả.
+Use four scenarios to self-test the design: same user opens a second session; credential is copied; session expires while a query is running; authorization system loses connectivity. For each scenario, state which point denies, which cleans up permissions, and which evidence confirms the outcome.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Session-specific privilege là quyền được giới hạn và thực thi theo một phiên cụ thể. JIT giới hạn thời gian; JEA giới hạn năng lực; ràng buộc theo phiên giới hạn ngữ cảnh được sử dụng phần quyền đó.
+Session-specific privilege is access restricted and enforced per specific session. JIT limits time; JEA limits capabilities; session binding limits the context in which those privileges can be used.
 
-Một thiết kế đầy đủ phải nối được yêu cầu, approval, grant, danh tính thực thi, thao tác tại đích và xác nhận kết thúc. Nhãn phiên, credential ngắn hạn hay bản ghi hoạt động đều chỉ là một phần của thiết kế. Điều cần chứng minh là quyền không được sử dụng ngoài phạm vi đã duyệt và phần quyền tạm đã được xử lý khi phiên kết thúc.
+A complete design must connect request, approval, grant, execution identity, target operations, and termination confirmation. Session tags, short-lived credentials, or activity logs are each only one piece of the design. What must be proven is that privileges cannot be used outside approved scope and temporary privileges are handled when the session ends.

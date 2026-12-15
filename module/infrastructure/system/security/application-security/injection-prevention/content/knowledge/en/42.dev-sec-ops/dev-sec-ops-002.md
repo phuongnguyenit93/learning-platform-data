@@ -1,70 +1,70 @@
-# DAST injection scan: Kiểm thử động lỗ hổng injection có kiểm soát trong DevSecOps
+# DAST injection scan: Controlled dynamic injection vulnerability testing in DevSecOps
 
-## 1. DAST injection scan là gì?
+## 1. What is a DAST injection scan?
 
-**Dynamic Application Security Testing (DAST)** là kỹ thuật đánh giá bảo mật bằng cách **tương tác với một ứng dụng đang chạy** qua giao diện của nó — HTTP, API, GraphQL, WebSocket hoặc những luồng có thể tự động hóa khác — rồi quan sát phản hồi, hành vi và bằng chứng phụ để phát hiện điểm yếu bảo mật. DAST injection scan tập trung vào khả năng **dữ liệu không tin cậy vượt ranh giới dữ liệu–cú pháp** và được ứng dụng hoặc hệ thống phía sau diễn giải thành truy vấn, câu lệnh, biểu thức hay nội dung thực thi.
+**Dynamic Application Security Testing (DAST)** is a security assessment technique that **interacts with a running application** through its interfaces — HTTP, API, GraphQL, WebSocket, or other automatable flows — and observes responses, behavior, and side-channel evidence to detect security weaknesses. A DAST injection scan focuses on whether **untrusted data crosses the data–syntax boundary** and is interpreted by the application or downstream systems as queries, commands, expressions, or executable content.
 
-Trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, chủ đề này kết nối các kiến thức về SQL/NoSQL injection, OS command, LDAP/XPath, server-side template injection (SSTI), XSS, XML/XXE, prompt injection, parameterization, output encoding và phòng vệ đúng ngữ cảnh với **quy trình kiểm thử vận hành**. Mục tiêu không phải đơn thuần chạy scanner rồi xem có bao nhiêu cảnh báo, mà là:
+Within the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module, this topic connects knowledge of SQL/NoSQL injection, OS command, LDAP/XPath, server-side template injection (SSTI), XSS, XML/XXE, prompt injection, parameterization, output encoding, and context-appropriate defenses with **operational testing workflows**. The goal is not merely running a scanner and counting alerts, but rather:
 
-> **Tạo bằng chứng có thể tái hiện về những ranh giới injection đã được kiểm thử, phân biệt ứng dụng an toàn với nơi dữ liệu có khả năng thành cú pháp, và đưa các kiểm thử có giới hạn trở thành phần lặp lại được của chu kỳ phát triển.**
+> **Producing reproducible evidence of tested injection boundaries, distinguishing safe applications from places where data can become syntax, and making bounded tests a repeatable part of the development cycle.**
 
-DAST có thể là:
-- **Passive:** Quan sát traffic/response mà không tạo probe tấn công chủ động, ví dụ cookie flags, headers, error leakage, dấu hiệu reflection.
-- **Active:** Gửi các input thử nghiệm có chủ đích để quan sát khả năng injection; có thể tạo side effects, tải hoặc timeout nếu không giới hạn.
-- **Authenticated:** Quét trong ngữ cảnh user/role cụ thể, nhằm phát hiện các surfaces chỉ xuất hiện sau login.
-- **API-driven:** Dựa vào OpenAPI/GraphQL schema, traffic recording hoặc test harness để khám phá endpoints không dễ thấy qua crawler.
-- **Continuous:** Chạy theo cadence/CI/CD và đối chiếu kết quả với baseline, ownership, remediation.
+DAST can be:
+- **Passive:** Observing traffic/responses without generating active attack probes, such as cookie flags, headers, error leakage, and reflection indicators.
+- **Active:** Sending purposeful test inputs to observe injection potential; may create side effects, load, or timeouts if unbounded.
+- **Authenticated:** Scanning in the context of a specific user/role to uncover surfaces that only appear after login.
+- **API-driven:** Relying on OpenAPI/GraphQL schemas, traffic recordings, or test harnesses to discover endpoints not easily seen by a crawler.
+- **Continuous:** Running on a cadence/CI/CD and reconciling results against baselines, ownership, and remediation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
-1. Giải thích DAST khác SAST, IAST, SCA, unit/integration test và penetration testing như thế nào.
-2. Thiết lập phạm vi quét hợp pháp, môi trường thử nghiệm và ngân sách an toàn cho injection probes.
-3. Khám phá điểm nhận input của HTML app, SPA, REST, GraphQL, file/import, webhook và các worker bất đồng bộ.
-4. Quản lý phiên đăng nhập, CSRF, roles và dữ liệu thử trong một authenticated DAST campaign.
-5. Xác định dấu hiệu SQL/NoSQL, OS command, LDAP/XPath, SSTI, XSS, XXE và các parser injection khác **mà không đồng nhất cảnh báo với lỗ hổng xác nhận**.
-6. Phân biệt reflected/stored/DOM XSS, blind/second-order cases, error/time-based signals và out-of-band evidence.
-7. Sử dụng công cụ DAST được phê duyệt với giới hạn tốc độ, độ dài input, retry, scope, request methods và thời gian.
-8. Tích hợp passive/active scans, API test cases, artifact reports và triage vào CI/CD.
-9. Kiểm chứng false positives/false negatives với bằng chứng parser-level, authorization và hành vi nghiệp vụ.
-10. Biến một phát hiện thành fix + regression test ở đúng ranh giới, không chỉ thêm blacklist hoặc WAF rule.
+After this lesson, the reader can:
+1. Explain how DAST differs from SAST, IAST, SCA, unit/integration tests, and penetration testing.
+2. Establish lawful scan scope, test environments, and safety budgets for injection probes.
+3. Discover input entry points across HTML apps, SPAs, REST, GraphQL, file/imports, webhooks, and asynchronous workers.
+4. Manage login sessions, CSRF, roles, and test data in an authenticated DAST campaign.
+5. Identify signals of SQL/NoSQL, OS command, LDAP/XPath, SSTI, XSS, XXE, and other parser injections **without equating an alert with a confirmed vulnerability**.
+6. Distinguish reflected/stored/DOM XSS, blind/second-order cases, error/time-based signals, and out-of-band evidence.
+7. Use approved DAST tools with limits on rate, input length, retries, scope, request methods, and duration.
+8. Integrate passive/active scans, API test cases, artifact reports, and triage into CI/CD.
+9. Verify false positives/false negatives with parser-level evidence, authorization, and business behavior.
+10. Turn a finding into a fix + regression test at the right boundary, rather than merely adding a blacklist or WAF rule.
 
-## 2. DAST nằm ở đâu trong chiến lược kiểm thử bảo mật?
+## 2. Where does DAST fit in a security testing strategy?
 
-| Kỹ thuật | Quan sát chính | Mạnh ở đâu? | Giới hạn |
+| Technique | Primary observation | Where is it strong? | Limitations |
 | --- | --- | --- | --- |
-| **SAST** | Source/bytecode, dataflow, rules | Phát hiện source→sink, raw SQL concat | Không tự chứng minh runtime exploitability |
-| **DAST** | Traffic và ứng dụng đang chạy | Tìm hành vi có thể kích hoạt qua interface | Không thấy mọi đường code, root cause có thể mờ |
-| **IAST** | Instrumentation trong runtime | Thấy call path/taint ở runtime | Cần agent/hỗ trợ framework, coverage phụ thuộc traffic |
-| **SCA** | Dependency graph/advisories | Biết package/version có known issues | Không phát hiện raw concatenation do app tự viết |
-| **Unit/security test** | Hàm/module cụ thể | Xác nhận invariant deterministic, nhanh | Có thể bỏ sót gateway/driver thực |
-| **Integration test** | Nhiều thành phần chạy cùng | Xác nhận parser, DB, authz thực | Tốn setup, giới hạn scenario |
-| **Penetration test** | Human-led, threat-driven | Khám phá logic phức tạp, chain nhiều lỗi | Không phải thay thế automated regression |
-| **Fuzzing** | Input mutation có thể rất rộng | Edge cases, parser/resource bugs | Cần oracle và budget; không tự biết business policy |
+| **SAST** | Source/bytecode, dataflow, rules | Detecting source→sink, raw SQL concat | Does not prove runtime exploitability by itself |
+| **DAST** | Traffic and running application | Finding behavior triggerable via interfaces | Does not see every code path; root cause can be obscured |
+| **IAST** | Runtime instrumentation | Sees runtime call paths/taint | Requires agent/framework support; coverage depends on traffic |
+| **SCA** | Dependency graph/advisories | Knows packages/versions with known issues | Does not detect custom raw concatenation written in app code |
+| **Unit/security test** | Specific function/module | Verifies deterministic invariants quickly | Can miss real gateway/driver behavior |
+| **Integration test** | Multiple components running together | Verifies real parser, DB, authz | Setup cost, limited scenarios |
+| **Penetration test** | Human-led, threat-driven | Uncovers complex logic, chains multiple flaws | Not a replacement for automated regression |
+| **Fuzzing** | Potentially very broad input mutation | Edge cases, parser/resource bugs | Needs oracle and budget; does not know business policy by itself |
 
-DAST tạo giá trị khi trả lời: “**Ứng dụng thực sự trả lời thế nào khi nhận một input cụ thể trong quyền cụ thể?**” SAST giúp hỏi thêm: “**Input đi qua code nào và sink nào mới là nguyên nhân?**”
+DAST adds value by answering: "**How does the application actually respond when given a specific input under specific privileges?**" SAST helps ask further: "**Which code path did the input take and which sink is the root cause?**"
 
-### 2.1. DAST không phải công cụ xác nhận không có injection
+### 2.1. DAST is not a tool to prove the absence of injection
 
-Một kết quả “0 findings” có thể chỉ nghĩa là:
-- Scanner không khám phá endpoint.
-- Không đăng nhập được.
-- Không có quyền vào đúng chức năng.
-- Trường input không được quét.
-- Tham số nằm trong JSON nested body mà scanner không mutate.
-- Sink xử lý bất đồng bộ nên kết quả không xuất hiện trong response.
-- Ứng dụng trả lỗi đồng nhất nên detector không có oracle.
-- WAF/rate limiter chặn scanner trước khi tới app.
-- Scan bị timeout/cắt ngắn.
-- Scanner chưa có rule hỗ trợ loại parser.
+A "0 findings" result may simply mean:
+- The scanner did not discover the endpoint.
+- Authentication failed.
+- It lacked permissions to reach the feature.
+- The input field was not scanned.
+- The parameter sits inside a nested JSON body that the scanner did not mutate.
+- The sink executes asynchronously so results do not appear in the response.
+- The application returns uniform errors so the detector has no oracle.
+- A WAF/rate limiter blocked the scanner before reaching the app.
+- The scan timed out/was truncated.
+- The scanner lacked rules supporting that parser type.
 
-**Không có cảnh báo không phải bằng chứng toàn bộ ứng dụng an toàn.** Báo cáo phải nêu **coverage và các khoảng trống đã biết**.
+**Zero alerts is not proof that the entire application is safe.** Reports must state **coverage and known gaps**.
 
-### 2.2. DAST cũng không tự kết luận mức độ tác động
+### 2.2. DAST also does not determine impact by itself
 
-Một input lạ làm API trả `500` có thể do validation bug, SQL parser, dependency exception hoặc gateway timeout. Chỉ khi có bằng chứng đủ mạnh về **dữ liệu làm thay đổi query/expression/command semantics** mới nên kết luận injection; tác động đọc/ghi dữ liệu, leo quyền, RCE hoặc exfiltration phải đánh giá riêng theo quyền thực tế.
+An unusual input causing an API to return `500` may be due to a validation bug, SQL parser, dependency exception, or gateway timeout. Injection should only be concluded when there is sufficiently strong evidence that **data alters query/expression/command semantics**; impact such as reading/writing data, privilege escalation, RCE, or exfiltration must be evaluated separately based on actual privileges.
 
-## 3. Threat model: nguồn dữ liệu, interpreter và đường quan sát
+## 3. Threat model: data sources, interpreters, and observation paths
 
 ```mermaid
 flowchart TD
@@ -87,116 +87,116 @@ flowchart TD
     N["Safe test harness + scope"] --- A
 ```
 
-Một injection path cần phân tích:
-- **Source:** user input hoặc dữ liệu đã được ghi/import trước đó.
+An injection path to analyze:
+- **Source:** user input or previously written/imported data.
 - **Transform:** parsing, normalization, templating, encoding, validation, sanitization.
 - **Sink:** SQL execute, MongoDB find, OS spawn, template compile, XPath evaluate, browser HTML parser, tool execution.
 - **Control:** parameterization, typed query builder, safe argv, output encoding, parser options, schema, authorization.
-- **Observation:** response status/body, DB state, audit event, log/test instrumentation, timing, browser DOM, callback tới test collector.
+- **Observation:** response status/body, DB state, audit event, log/test instrumentation, timing, browser DOM, callback to a test collector.
 
-**Mỗi parser có grammar riêng**. Một scalar đã parameterized vào SQL vẫn có thể trở thành regex syntax trong DB regex function; một GraphQL variable không tự bảo vệ SQL ở resolver; HTML escaping không tương đương escaping trong JavaScript literal hoặc URL.
+**Every parser has its own grammar.** A scalar already parameterized into SQL can still become regex syntax in a DB regex function; a GraphQL variable does not automatically protect SQL in a resolver; HTML escaping is not equivalent to escaping inside a JavaScript literal or URL.
 
-### 3.1. Những nguồn không thể khám phá bằng chỉ một HTTP crawler
+### 3.1. Sources that cannot be discovered by an HTTP crawler alone
 
-DAST thường bắt đầu từ web/API nhưng ứng dụng có thể có:
-- Import files qua S3/object storage.
+DAST often starts from web/API, yet an application may have:
+- File imports via S3/object storage.
 - Event-driven queue consumers.
-- Scheduled jobs đọc DB-stored filters.
+- Scheduled jobs reading DB-stored filters.
 - Partner webhooks.
 - Email attachment handlers.
-- PDF/HTML renderers tải resources.
-- GraphQL subscription/WebSockets.
+- PDF/HTML renderers fetching resources.
+- GraphQL subscriptions/WebSockets.
 - Internal RPC/gRPC services.
-- Tool calls và LLM workflows.
+- Tool calls and LLM workflows.
 
-Cần tạo **test adapters/harness** hoặc bổ sung integration tests cho những surfaces không có URL request trực tiếp; không giả vờ scanner HTTP đã bao phủ chúng.
+**Test adapters/harnesses** or supplemental integration tests are needed for surfaces without direct URL requests; do not pretend an HTTP scanner covered them.
 
-## 4. Quy tắc đầu tiên: scope, authorization và ngân sách an toàn
+## 4. First rule: scope, authorization, and safety budget
 
-Chỉ chạy active DAST trên **hệ thống, môi trường và hành động được phép**. Với CI, ưu tiên application stack tạm thời (ephemeral) hoặc staging được chuẩn bị dữ liệu tổng hợp. Không tự quét production, partners hoặc public endpoints chỉ vì URL có thể truy cập.
+Only run active DAST on **authorized systems, environments, and actions**. For CI, prefer ephemeral application stacks or staging prepared with synthetic data. Never scan production, partners, or public endpoints just because a URL is reachable.
 
-Một scope statement nên ghi:
-- Approved hosts/IP/CIDRs và environments.
-- Base URLs/paths và out-of-scope routes.
-- Có cho phép redirects/cross-domain/SSO calls hay không.
+A scope statement should record:
+- Approved hosts/IP/CIDRs and environments.
+- Base URLs/paths and out-of-scope routes.
+- Whether redirects/cross-domain/SSO calls are permitted.
 - Test roles/accounts/tenants.
 - Allowed HTTP methods, file upload, state-changing operations.
 - Max requests/time, concurrency, per-host rate.
-- Max request body/file size và query depth.
-- Timeout và retry policy.
-- Có được dùng time-based probes, out-of-band collectors, browser automation không.
-- Monitoring/rollback/kill switch và owner.
-- Data handling cho logs/evidence/screenshots.
+- Max request body/file size and query depth.
+- Timeout and retry policy.
+- Whether time-based probes, out-of-band collectors, or browser automation are permitted.
+- Monitoring/rollback/kill switch and owner.
+- Data handling for logs/evidence/screenshots.
 
-### 4.1. Những chức năng nên cấm trong active scan mặc định
+### 4.1. Functions that should be prohibited in default active scans
 
-Với môi trường dùng chung hoặc dữ liệu thật, tránh tự động:
-- Delete/disable users, invoices, payments, orders, audit records.
-- Thay email/password, API keys, MFA, roles.
-- Thực hiện chuyển tiền, đặt hàng, gửi email/SMS thật.
-- Upload nội dung gây xử lý tốn tài nguyên, nén/giải nén lớn.
-- Tạo hàng nghìn bản ghi không có cleanup.
-- Import/export dữ liệu khách hàng thật.
-- Tạo workflows có side effects ở dịch vụ thứ ba.
-- Test command/SQL write hoặc time-based payloads không có resource budget.
+In shared environments or with real data, avoid automating:
+- Deleting/disabling users, invoices, payments, orders, audit records.
+- Changing email/password, API keys, MFA, roles.
+- Executing money transfers, placing orders, sending real emails/SMS.
+- Uploading content causing heavy processing, large compression/decompression.
+- Creating thousands of records without cleanup.
+- Importing/exporting real customer data.
+- Triggering workflows with side effects on third-party services.
+- Testing command/SQL writes or time-based payloads without a resource budget.
 
-Một scanner có thể gửi các requests không phá hoại theo lý thuyết nhưng **endpoint thực thi ghi dữ liệu khi nhận POST/PUT/PATCH**. Vì vậy phải biết semantics trước khi bật active scan.
+A scanner might send theoretically non-destructive requests while **an endpoint executes data writes upon receiving POST/PUT/PATCH**. Thus semantics must be known before enabling active scans.
 
-### 4.2. Kill switch và kế hoạch dừng
+### 4.2. Kill switch and stop plan
 
-Dừng scan khi:
-- Error rate, CPU, DB load hoặc queue depth vượt ngưỡng phê duyệt.
-- Có side effect trái dự kiến.
-- Cảnh báo rate limiting hoặc account lockout.
-- Dữ liệu thật xuất hiện trong evidence.
-- Scanner ra khỏi scope qua redirect/crawl.
-- Endpoint bên thứ ba bị gọi không được phép.
-- Môi trường test không còn isolated.
+Stop the scan when:
+- Error rate, CPU, DB load, or queue depth exceeds approved thresholds.
+- Unexpected side effects occur.
+- Rate-limiting or account lockout alerts trigger.
+- Real data appears in evidence.
+- The scanner leaves scope via redirect/crawl.
+- An unauthorized third-party endpoint is called.
+- The test environment is no longer isolated.
 
-Không tiếp tục tăng số probes để “tìm thêm evidence” khi hệ thống có dấu hiệu quá tải. Có thể chuyển thành một testcase nhỏ đã được kiểm soát để nhà phát triển xác minh.
+Do not continue increasing probe counts to "gather more evidence" when the system shows signs of overload. It can be converted into a small, controlled test case for developers to verify.
 
-## 5. Phân loại môi trường quét
+## 5. Classifying scan environments
 
-| Môi trường | Dùng khi nào | Rủi ro/giới hạn |
+| Environment | When to use | Risks/limitations |
 | --- | --- | --- |
-| Local test instance | Phát triển detector và test bảo mật | Khác topology/dependency production |
-| Ephemeral PR environment | CI theo commit/PR, synthetic users | Setup và chi phí infra |
-| Dedicated staging | Test auth/API/proxy/DB thực | Có thể dùng chung; cần quota và cleanup |
-| Pre-production isolated clone | Test sản phẩm gần production | Dữ liệu/secret phải được làm sạch |
-| Production passive | Quan sát không mutate, có approval | Vẫn phải kiểm tra privacy/scope |
-| Production active | Chỉ trường hợp được tổ chức cho phép rõ | Nguy cơ side effects và availability cao |
+| Local test instance | Developing detectors and security tests | Differs from production topology/dependencies |
+| Ephemeral PR environment | Per-commit/PR CI, synthetic users | Setup and infra cost |
+| Dedicated staging | Testing real auth/API/proxy/DB | May be shared; needs quotas and cleanup |
+| Pre-production isolated clone | Testing near-production setup | Data/secrets must be sanitized |
+| Production passive | Non-mutating observation, with approval | Must still verify privacy/scope |
+| Production active | Only when explicitly authorized by organization | High risk of side effects and availability impact |
 
-**Production traffic capture** có thể mang dữ liệu nhạy cảm dù scanner không active. Nếu record/replay, scrub secrets, PII, authorization headers và test lại trên môi trường synthetic.
+**Production traffic capture** can carry sensitive data even when the scanner is not active. If recording/replaying, scrub secrets, PII, authorization headers, and re-test in a synthetic environment.
 
-### 5.1. DAST ở CI không nên làm môi trường test bị tấn công chéo
+### 5.1. DAST in CI should not cross-contaminate test environments
 
-Nếu các pull requests dùng chung staging:
-- Một scan có thể mutate dữ liệu của PR khác.
-- Các accounts/sessions bị dùng đồng thời.
-- DAST results bị nondeterministic.
-- Rate limits tác động nhóm khác.
-- Một finding có thể đến từ version không phải commit đang review.
+If pull requests share staging:
+- One scan may mutate another PR's data.
+- Accounts/sessions are used concurrently.
+- DAST results become nondeterministic.
+- Rate limits affect other teams.
+- A finding might come from a version other than the commit under review.
 
-Ưu tiên ephemeral stacks hoặc cô lập bằng namespace/DB/tenant/test users và build ID. Ghi rõ **artifact version** của target.
+Prefer ephemeral stacks or isolate by namespace/DB/tenant/test users and build ID. Record the **artifact version** of the target.
 
-### 5.2. Synthetic dữ liệu và cleanup
+### 5.2. Synthetic data and cleanup
 
-Dữ liệu thử nên có:
-- Test tenant IDs không giống production.
-- Users ở nhiều roles.
-- Một số records hợp lệ, liên quan trực tiếp tới testcase.
-- Seed/reseed scripts do chính pipeline quản lý.
+Test data should include:
+- Test tenant IDs that do not resemble production.
+- Users across multiple roles.
+- A few valid records directly relevant to test cases.
+- Seed/reseed scripts managed by the pipeline itself.
 - Idempotent reset/cleanup.
-- Không dùng real tokens/PII.
+- No real tokens/PII.
 - Fake outbound email/SMS/payment/webhook providers.
 
-Mục tiêu là xác minh injection và authorization, **không tạo thêm rủi ro cho người dùng thật**.
+The goal is verifying injection and authorization, **not creating additional risk for real users**.
 
-## 6. Chuẩn bị campaign: input surface inventory
+## 6. Campaign preparation: input surface inventory
 
-Một DAST injection scan tốt bắt đầu từ **bảng điểm nhập input**, không chỉ URL list.
+A good DAST injection scan starts from an **input entry-point inventory**, not just a URL list.
 
-| Surface | Input tiêu biểu | Sink/semantics cần xem |
+| Surface | Typical input | Sinks/semantics to check |
 | --- | --- | --- |
 | HTML form | Search, login, contact, profile | SQL, template, HTML |
 | REST query/path | `sort`, `filter`, resource ID | SQL/NoSQL, path, cache |
@@ -211,119 +211,119 @@ Một DAST injection scan tốt bắt đầu từ **bảng điểm nhập input*
 | Search DSL | Operators, wildcards | Search grammar/complexity |
 | Agent tools | Tool arguments, URLs, prompts | Prompt injection, tool authorization |
 
-### 6.1. Input type ảnh hưởng probe
+### 6.1. Input types affect probes
 
-Một test value là string có thể không đi tới sink nếu endpoint nhận integer/enum. Scanner cần hiểu:
+A string test value may never reach a sink if the endpoint expects an integer/enum. The scanner needs to understand:
 - String/number/boolean/null/array/object.
 - Required vs optional fields.
 - Content-Type/charset.
 - Application-level signatures.
-- Session and CSRF token.
+- Session and CSRF tokens.
 - Idempotency keys.
 - Normalization/encoding rules.
-- Nested paths và arrays.
-- Field dependencies và preconditions.
+- Nested paths and arrays.
+- Field dependencies and preconditions.
 
-Một probe bị reject bởi JSON schema trước khi vào sink không chứng minh sink an toàn; nó chỉ cho thấy **guard ở đường thử đó** đang từ chối input.
+A probe rejected by JSON schema before reaching the sink does not prove the sink is safe; it only shows **a guard along that test path** is rejecting the input.
 
-## 7. Discovery: crawler, API spec, traffic replay và manual seeds
+## 7. Discovery: crawlers, API specs, traffic replay, and manual seeds
 
-DAST cần đạt **coverage** trước khi phát hiện. Những nguồn seed:
-- Public documentation và route inventory.
-- OpenAPI documents từ phiên bản ứng dụng được test.
-- GraphQL schema/operations được phép.
-- Browser-assisted crawler cho SPA.
+DAST needs **coverage** before detection. Seed sources:
+- Public documentation and route inventory.
+- OpenAPI documents from the application version under test.
+- Permitted GraphQL schema/operations.
+- Browser-assisted crawler for SPAs.
 - API integration test traffic.
-- HAR/proxy recordings **đã xử lý secrets**.
+- HAR/proxy recordings **with secrets scrubbed**.
 - Curated login/workflow journeys.
-- Async job enqueue endpoints và status endpoints.
+- Async job enqueue endpoints and status endpoints.
 
-### 7.1. Spider/crawler có thể bỏ qua những gì?
+### 7.1. What can a spider/crawler miss?
 
-- Chức năng sau đăng nhập.
+- Features behind authentication.
 - Hidden state transitions.
-- JavaScript-rendered routes không có link truyền thống.
-- API calls khởi tạo sau user interaction.
+- JavaScript-rendered routes without traditional links.
+- API calls triggered after user interaction.
 - Dynamic form fields.
 - GraphQL mutations.
-- Content loaded từ infinite scroll.
+- Content loaded via infinite scroll.
 - File upload/import.
-- Cấu hình report lưu trong DB.
-- Kết quả chỉ có sau queue worker.
+- Report configurations stored in DB.
+- Results only available after a queue worker runs.
 
-Không lấy số URL spider được làm metric duy nhất. Ghi **operation coverage**, roles và input fields đã kiểm tra.
+Do not use the number of spidered URLs as the sole metric. Record **operation coverage**, roles, and input fields tested.
 
-### 7.2. Avoid scope creep khi crawl
+### 7.2. Avoid scope creep while crawling
 
-Link dẫn sang:
-- SSO provider.
-- Payment gateway.
+Links leading to:
+- SSO providers.
+- Payment gateways.
 - Partner documentation.
-- Social login page.
-- External image/CDN endpoint.
+- Social login pages.
+- External image/CDN endpoints.
 
-không tự được phép active scan. Dùng in-scope path/host restrictions và disable unrestricted redirect following/cross-domain spider theo tool. Không để scanner mutate endpoints bên ngoài.
+are not automatically authorized for active scanning. Use in-scope path/host restrictions and disable unrestricted redirect following/cross-domain spidering per tool. Do not let the scanner mutate external endpoints.
 
-### 7.3. OpenAPI là hợp đồng, không phải bằng chứng runtime
+### 7.3. OpenAPI is a contract, not runtime proof
 
-Spec có thể stale; runtime có thể có deprecated routes hoặc undocumented params. So sánh:
+Specs can be stale; runtime may have deprecated routes or undocumented params. Compare:
 - Observed endpoints.
 - OpenAPI schema/version.
-- Route inventory từ source/traffic.
+- Route inventory from source/traffic.
 - Application error/status semantics.
 
-Khi thiếu endpoint, sửa discovery. Khi một endpoint xuất hiện ngoài spec, ghi gap và xác minh quyền scope trước khi scan.
+When an endpoint is missing, fix discovery. When an endpoint appears outside the spec, record the gap and verify scope authorization before scanning.
 
-## 8. Authenticated DAST: sessions, CSRF và nhiều vai trò
+## 8. Authenticated DAST: sessions, CSRF, and multiple roles
 
-Một anonymous scan thường chỉ thấy landing/login; những injection sinks quan trọng có thể ở admin/report/search/import sau auth.
+An anonymous scan often sees only landing/login pages; critical injection sinks may sit in admin/report/search/import flows behind auth.
 
-### 8.1. Tạo test accounts theo quyền
+### 8.1. Create test accounts by privilege
 
-Ví dụ:
-- `viewer-A` thuộc tenant A.
-- `editor-A` thuộc tenant A.
-- `admin-A` thuộc tenant A.
-- `viewer-B` thuộc tenant B.
+For example:
+- `viewer-A` belonging to tenant A.
+- `editor-A` belonging to tenant A.
+- `admin-A` belonging to tenant A.
+- `viewer-B` belonging to tenant B.
 
-Mỗi account có test dataset và session riêng; không chia cookies/tokens giữa roles. Nếu scanner hỗ trợ user context, gắn session cùng operation coverage; nếu không, dùng recorded API workflows hợp lệ và kiểm soát token rotation.
+Each account has its own test dataset and session; do not share cookies/tokens across roles. If the scanner supports user contexts, bind sessions with operation coverage; otherwise, use valid recorded API workflows and manage token rotation.
 
-### 8.2. Authentication phải có health check
+### 8.2. Authentication must have a health check
 
-Một test scan có thể âm thầm bị logout sau vài requests. Cần xác nhận:
-- Authenticated landing/API trả dữ liệu đúng role.
-- Login refresh/MFA test path được hỗ trợ.
-- CSRF token được cập nhật.
-- Session không bị lock do probes.
-- Scanner không dùng cookie của user thật.
-- Permission-denied cases có expected response.
+A test scan can silently get logged out after a few requests. Verify:
+- Authenticated landing/API returns role-appropriate data.
+- Login refresh/MFA test path is supported.
+- CSRF tokens are updated.
+- Sessions are not locked out by probes.
+- The scanner does not use a real user's cookie.
+- Permission-denied cases yield expected responses.
 
-**Một report “0 SQLi” sau khi scanner nhận toàn 401/403 không phải scan thành công.**
+**A "0 SQLi" report after the scanner received all 401/403 responses is not a successful scan.**
 
-### 8.3. BOLA/IDOR là vấn đề riêng
+### 8.3. BOLA/IDOR is a separate issue
 
-DAST injection scan có thể phát hiện rằng user A sửa resource ID và xem dữ liệu B; đó là lỗi authorization, không phải SQL injection nếu SQL vẫn parameterized. Dù vậy nên kiểm tra **tenant scoping** khi xác minh impact để không nhầm grammar control với access control.
+A DAST injection scan might discover that user A modifies a resource ID and views B's data; that is an authorization flaw, not SQL injection if SQL remains parameterized. Still, check **tenant scoping** when verifying impact so grammar control is not confused with access control.
 
-## 9. Baseline trước active scan
+## 9. Baseline before active scan
 
-Trước khi mutate input, gửi một số **positive control requests hợp lệ** và đo:
+Before mutating inputs, send several **valid positive control requests** and measure:
 - HTTP status, response contract.
-- Response time distribution trong môi trường test.
-- Request ID và trace path.
-- Đã đến DB/search/worker chưa.
-- Cache headers và cache hit behavior.
-- WAF/rate limiting response.
-- DB row count/side effect counters nếu test harness cung cấp.
-- Auth session còn hợp lệ.
-- Proxy/downstream dependencies đang khỏe.
+- Response time distribution in the test environment.
+- Request ID and trace path.
+- Whether it reached the DB/search/worker.
+- Cache headers and cache hit behavior.
+- WAF/rate-limiting responses.
+- DB row count/side-effect counters if provided by the test harness.
+- Whether the auth session remains valid.
+- Whether proxies/downstream dependencies are healthy.
 
-Nếu baseline vốn trả `500`, một `500` sau probe không nói nhiều về injection. Nếu endpoint gọi search engine có latency biến động lớn, một test timing đơn lẻ cũng không đủ chứng minh blind SQLi.
+If the baseline already returns `500`, a `500` after a probe says little about injection. If an endpoint calls a search engine with highly variable latency, a single timing test is insufficient to prove blind SQLi.
 
-### 9.1. Lưu canonical request metadata
+### 9.1. Store canonical request metadata
 
-Mỗi testcase nên lưu:
-- Operation name/route template, không nhất thiết raw URL đầy đủ.
-- Method và content type.
+Each test case should store:
+- Operation name/route template, not necessarily the full raw URL.
+- Method and content type.
 - Input field/path.
 - Expected role/tenant.
 - Target build ID.
@@ -332,108 +332,108 @@ Mỗi testcase nên lưu:
 - Baseline/observed code.
 - Sanitized reproduction steps.
 
-Không lưu production cookies, Authorization headers hoặc raw PII vào artifact CI.
+Do not store production cookies, Authorization headers, or raw PII in CI artifacts.
 
-### 9.2. DAST scan có thể bị gateway chặn đúng cách
+### 9.2. DAST scans may be legitimately blocked by a gateway
 
-Khi WAF block một probe, cần ghi:
-- Probe bị block ở gateway hay app?
-- Backend path đã được kiểm tra chưa?
-- WAF có policy dự kiến hay chỉ noise?
-- Có test ứng dụng trực tiếp trong trusted environment không?
+When a WAF blocks a probe, record:
+- Was the probe blocked at the gateway or app?
+- Has the backend path actually been tested?
+- Is the WAF enforcing an intended policy or just noise?
+- Is the application tested directly in a trusted environment?
 
-**WAF block là một defense-in-depth observation, không chứng minh code-side query parameterization đúng.**
+**A WAF block is a defense-in-depth observation, not proof that code-side query parameterization is correct.**
 
-## 10. Passive scan: bắt đầu bằng rủi ro thấp
+## 10. Passive scan: start with low risk
 
-Passive scan có thể kiểm tra:
-- Raw stack traces, SQL exceptions, framework paths trong responses.
-- Error handlers tiết lộ query template/SQL dialect.
-- Missing protective headers tùy use case.
-- Cookies/session flags.
-- HTTP caching của dữ liệu nhạy cảm.
-- Reflected text trong response.
-- Insecure content types hoặc debug endpoints.
-- Sensitive data exposed trong JS/API responses.
+Passive scans can check:
+- Raw stack traces, SQL exceptions, framework paths in responses.
+- Error handlers leaking query templates/SQL dialects.
+- Missing protective headers depending on use case.
+- Cookie/session flags.
+- HTTP caching of sensitive data.
+- Reflected text in responses.
+- Insecure content types or debug endpoints.
+- Sensitive data exposed in JS/API responses.
 
-Nó **không tự chứng minh SQL/XPath/OS injection** vì không tạo các variation cần thiết; cũng có thể bỏ sót DOM XSS nếu không chạy browser context.
+It **does not prove SQL/XPath/OS injection on its own** because it does not generate the necessary variations; it may also miss DOM XSS if not running in a browser context.
 
-### 10.1. Passive không đồng nghĩa không có tác động
+### 10.1. Passive does not mean zero impact
 
-Crawler/traffic generation có thể gây side effects bằng request methods hoặc routes không thiết kế idempotent. Một passive rule chỉ đọc response, nhưng request để tạo response có thể thay đổi trạng thái. Xác nhận workflow và scope.
+Crawling/traffic generation can cause side effects via request methods or routes not designed to be idempotent. A passive rule only reads responses, but the request producing the response may alter state. Verify workflows and scope.
 
-### 10.2. Chất lượng tín hiệu
+### 10.2. Signal quality
 
-Ví dụ server trả database exception sau một request bình thường là lý do mở finding **information disclosure/error handling** và candidate SQLi review, không nên tự động kết luận SQL injection. Cần truy dataflow và test controlled difference với authorized input.
+For example, a server returning a database exception after a normal request is grounds to open an **information disclosure/error handling** finding and a candidate SQLi review, not automatically conclude SQL injection. Dataflow tracing and controlled differential tests with authorized input are needed.
 
-## 11. Active DAST: mutations theo parser và ngân sách
+## 11. Active DAST: parser-aware mutations and budgets
 
-**Active** nghĩa là công cụ chủ động thay đổi input để kiểm tra cách ứng dụng/engine diễn giải. Chỉ bật sau khi:
-1. Scope được phê duyệt.
-2. Endpoint và methods được phân loại an toàn cho test.
-3. Có authenticated context.
-4. Baseline và expected side effects rõ.
-5. Có stop conditions.
-6. Có per-target concurrency/rate limits.
-7. Có request/response size bounds.
-8. Có test cleanup/DB reset.
-9. Có logging/tracing để đối chiếu.
-10. Có owner xử lý findings.
+**Active** means the tool deliberately alters inputs to test how the application/engine interprets them. Enable only after:
+1. Scope is approved.
+2. Endpoints and methods are classified safe for testing.
+3. Authenticated context is ready.
+4. Baseline and expected side effects are clear.
+5. Stop conditions exist.
+6. Per-target concurrency/rate limits are set.
+7. Request/response size bounds are set.
+8. Test cleanup/DB reset exists.
+9. Logging/tracing for correlation exists.
+10. An owner exists to handle findings.
 
-### 11.1. Điều chỉnh probes theo field semantics
+### 11.1. Tailor probes to field semantics
 
-Một `sortDirection` enum có thể được thử với giá trị ngoài allowlist; không cần thử mọi SQL payload dài. Một `searchTerm` string có thể được test với dấu apostrophe hợp lệ; một JSON filter object nên được test với wrong type/unknown operator **trong phạm vi được phép**.
+A `sortDirection` enum can be tested with a value outside the allowlist; there is no need to try every long SQL payload. A `searchTerm` string can be tested with a valid apostrophe; a JSON filter object should be tested with wrong types/unknown operators **within permitted scope**.
 
-**Không biến active DAST thành brute-force vô hạn.** Mục tiêu là xác minh security invariant với ít, chất lượng cao testcases.
+**Do not turn active DAST into unbounded brute force.** The objective is verifying security invariants with fewer, higher-quality test cases.
 
-### 11.2. Time-based probes là loại có rủi ro riêng
+### 11.2. Time-based probes carry distinct risks
 
-Những phép thử cố tạo delay ở DB/OS/parser có thể:
-- Giữ kết nối và worker pool.
-- Gây scan chậm và false positives do môi trường nhiễu.
-- Tạo tải lớn nếu chạy đồng thời.
-- Ảnh hưởng users khác trên staging dùng chung.
+Attempts to induce delays in DB/OS/parsers can:
+- Hold connections and worker pools.
+- Slow down scans and cause false positives due to environment noise.
+- Create heavy load when run concurrently.
+- Affect other users on shared staging.
 
-Nếu cần time-based checks, thực hiện trong isolated environment với **hard timeout**, số lượt nhỏ, kiểm soát CPU/DB resources; dùng instrumentation hoặc query logging trong test để chứng minh root cause. Không chạy time-based destructive variants trên production.
+If time-based checks are needed, perform them in an isolated environment with **hard timeouts**, small iteration counts, and controlled CPU/DB resources; use instrumentation or query logging in tests to prove root cause. Do not run destructive time-based variants on production.
 
-## 12. DAST detection: phân biệt tín hiệu và bằng chứng
+## 12. DAST detection: distinguishing signals from evidence
 
-| Tín hiệu | Có thể gợi ý | Không thể tự chứng minh |
+| Signal | May suggest | Cannot prove by itself |
 | --- | --- | --- |
-| SQL syntax error | Input ảnh hưởng query parsing | Có thể khai thác SQLi với tác động gì |
-| Response body khác baseline | Có logic branch hoặc parser khác | Injection (có thể cache/validation) |
-| Response delay | Expensive query/blocked thread | Blind injection (có thể jitter) |
-| HTTP `500` | Unhandled error | Root cause là SQL/OS/template |
-| HTTP `403`/`429` | WAF/auth/rate control | Backend code đã an toàn |
-| Reflected input trong HTML | Input xuất hiện ở output | Browser thực thi script |
+| SQL syntax error | Input affects query parsing | Whether SQLi is exploitable and with what impact |
+| Response body differs from baseline | Different logic branch or parser | Injection (could be cache/validation) |
+| Response delay | Expensive query/blocked thread | Blind injection (could be jitter) |
+| HTTP `500` | Unhandled error | Root cause is SQL/OS/template |
+| HTTP `403`/`429` | WAF/auth/rate control | Backend code is safe |
+| Reflected input in HTML | Input appears in output | Browser executes script |
 | Browser DOM unsafe effect | Client-side parse/DOM sink | Server SQLi/XXE |
-| DB state khác | Side effect | Injection (có thể normal mutation) |
-| Controlled test callback | Server-side fetch/callback | File read/RCE hoặc exfiltration |
-| Error chứa `XPath`/`template` | Interpreter path được chạm | Exploitability trong mọi context |
+| DB state differs | Side effect | Injection (could be normal mutation) |
+| Controlled test callback | Server-side fetch/callback | File read/RCE or exfiltration |
+| Error mentions `XPath`/`template` | Interpreter path touched | Exploitability across all contexts |
 
-### 12.1. Positive và negative controls
+### 12.1. Positive and negative controls
 
-Một detector tốt cần:
-- Một input hợp lệ để biết endpoint hoạt động.
-- Một input khác về data nhưng không đổi grammar để biết business variation.
-- Một probe có chủ đích tại suspected parser boundary.
-- Một cách xác minh scanner đã đi tới sink.
-- Các control requests theo thời gian nếu đo latency.
+A good detector needs:
+- A valid input to confirm the endpoint works.
+- Another data-differing input that does not alter grammar to see business variation.
+- A targeted probe at the suspected parser boundary.
+- A way to verify the scanner actually reached the sink.
+- Control requests over time if measuring latency.
 
-Không dùng một HTTP response khác làm bằng chứng duy nhất.
+Do not use a single differing HTTP response as sole proof.
 
-### 12.2. Confidence là thuộc tính của bằng chứng
+### 12.2. Confidence is a property of evidence
 
-Có thể ghi:
-- **High confidence:** Source→sink được quan sát bằng instrumentation và input thay đổi query grammar/DOM execution trong test; tái hiện nhất quán.
-- **Medium:** Nhiều signals tương đồng, nhưng chưa xác minh parser-level path.
-- **Low:** Một error/timing/reflection đáng ngờ, cần review thêm.
+You can record:
+- **High confidence:** Source→sink observed via instrumentation and input alters query grammar/DOM execution in tests; consistently reproducible.
+- **Medium:** Multiple corroborating signals, but parser-level path not yet verified.
+- **Low:** A suspicious error/timing/reflection requiring further review.
 
-Đây là rubric minh họa; phân loại chính thức tùy chính sách, risk context và bằng chứng cụ thể.
+This is an illustrative rubric; official classification depends on policy, risk context, and concrete evidence.
 
-## 13. SQL injection: DAST kiểm tra ranh giới parameterization
+## 13. SQL injection: DAST tests the parameterization boundary
 
-Một input đi vào:
+An input enters:
 
 ```text
 GET /api/customers?email=...
@@ -443,14 +443,14 @@ GET /api/customers?email=...
    -> driver / SQL parser
 ```
 
-Câu query **không an toàn**:
+**Unsafe** query:
 
 ```python
 sql = "SELECT id FROM customers WHERE email = '" + email + "'"
 conn.execute(sql)
 ```
 
-Câu query an toàn hơn với SQLite:
+Safer query with SQLite:
 
 ```python
 conn.execute(
@@ -459,22 +459,22 @@ conn.execute(
 )
 ```
 
-### 13.1. DAST test gì?
+### 13.1. What does DAST test?
 
-- Giá trị hợp lệ có apostrophe được giữ nguyên nghĩa dữ liệu.
-- Wrong types/overlong fields bị reject theo schema.
-- Không có raw SQL syntax exceptions trong public response.
-- Unknown `sort`/`filter operator` ngoài policy bị reject.
-- Search results không vượt tenant/record authorization.
-- Query time/result count có bounds.
-- Input không thay query structure, được xác minh qua server-side test instrumentation khi có.
+- Valid values containing apostrophes retain their data meaning.
+- Wrong types/overlong fields are rejected per schema.
+- No raw SQL syntax exceptions appear in public responses.
+- Unknown `sort`/`filter operator` outside policy is rejected.
+- Search results do not exceed tenant/record authorization.
+- Query time/result counts are bounded.
+- Input does not alter query structure, verified via server-side test instrumentation when available.
 
-**Một dấu nháy đơn làm trả `500` là candidate để điều tra, không tự chứng minh SQLi.** Có thể là input validation bug hoặc unsafe parsing ở một thư viện khác.
+**A single quote returning `500` is a candidate for investigation, not proof of SQLi by itself.** It could be an input validation bug or unsafe parsing in another library.
 
-### 13.2. Parameterized `WHERE` chưa bảo vệ raw `ORDER BY`
+### 13.2. Parameterized `WHERE` does not protect raw `ORDER BY`
 
 ```javascript
-// KHÔNG NÊN: filter value bind, sort raw.
+// DO NOT: filter value bound, sort raw.
 const sql =
   "SELECT id FROM orders WHERE tenant_id = $1 ORDER BY " +
   req.query.sort;
@@ -482,35 +482,35 @@ const sql =
 await pool.query(sql, [principal.verifiedTenantId]);
 ```
 
-Một DAST test chọn `sort` ngoài business allowlist có thể làm lộ việc query syntax bị ảnh hưởng. Sửa:
-- Mapping approved sort keys sang trusted columns.
-- Mapping `asc/desc` sang trusted literals.
-- Vẫn bind scalar values.
+A DAST test selecting a `sort` outside the business allowlist can expose that query syntax is influenced. Fix:
+- Map approved sort keys to trusted columns.
+- Map `asc/desc` to trusted literals.
+- Continue binding scalar values.
 - Enforce tenant/field authorization.
-- Thêm regression test trên generated SQL/params.
+- Add regression tests on generated SQL/params.
 
-### 13.3. Stored procedures/ORM vẫn thuộc phạm vi
+### 13.3. Stored procedures/ORMs remain in scope
 
-Một HQL/JPQL raw string hoặc stored procedure có dynamic SQL bên trong vẫn có thể bị injection. DAST chỉ thấy outer API; cần SAST/code review hoặc DB instrumentation để chứng minh downstream sink.
+A raw HQL/JPQL string or stored procedure with dynamic SQL inside can still suffer injection. DAST only sees the outer API; SAST/code review or DB instrumentation is needed to verify downstream sinks.
 
-**Không dùng việc “đã dùng ORM” làm tiêu chí miễn scan**, nhưng tránh false positive nếu query builder đã parameterize mọi values và structure thuộc server-owned allowlist.
+**Do not use "already using an ORM" as an exemption from scanning**, though avoid false positives when the query builder parameterizes all values and structure comes from a server-owned allowlist.
 
 
-## 14. NoSQL injection: cấu trúc object có thể là ngôn ngữ truy vấn
+## 14. NoSQL injection: object structure can be a query language
 
-Với MongoDB hoặc các document databases, một JSON object không phải lúc nào cũng là dữ liệu thuần. Các keys điều khiển operators, projections hoặc aggregation stages có thể trở thành **query grammar**.
+In MongoDB or document databases, a JSON object is not always pure data. Keys controlling operators, projections, or aggregation stages can become **query grammar**.
 
-Ví dụ không nên:
+Example to avoid:
 
 ```javascript
-// KHÔNG NÊN: client quyết định toàn bộ query structure.
+// DO NOT: let the client dictate the entire query structure.
 const filter = req.body.filter;
 const rows = await db.collection("orders")
   .find(filter)
   .toArray();
 ```
 
-Một typed filter an toàn hơn:
+A safer typed filter:
 
 ```javascript
 const ALLOWED_STATUSES = new Set(["NEW", "PAID", "SHIPPED"]);
@@ -533,25 +533,25 @@ function buildFilter(input, principal) {
 }
 ```
 
-### 14.1. DAST nên kiểm tra gì?
+### 14.1. What should DAST check?
 
-- Schema không chấp nhận object/list ở nơi business chỉ nhận scalar.
-- Unknown filter fields và operator keys bị reject trước query.
-- Không có direct spreading/merging `req.body.filter` vào trusted tenant scope.
-- Filter dành cho tenant A không thay query tenant B.
-- Pagination/projection và aggregation complexity được giới hạn.
-- DB errors không lộ raw query internals.
-- Candidate findings được review bằng **actual generated filter** trong test harness.
+- Schema does not accept objects/lists where business logic expects scalars.
+- Unknown filter fields and operator keys are rejected before the query.
+- No direct spreading/merging of `req.body.filter` into trusted tenant scope.
+- Filters for tenant A do not alter queries for tenant B.
+- Pagination/projection and aggregation complexity are bounded.
+- DB errors do not leak raw query internals.
+- Candidate findings are reviewed using the **actual generated filter** in the test harness.
 
-**Một response khác khi đổi JSON type không tự là NoSQL injection**: schema validator có thể intentionally reject; test cần chứng minh query structure bị ảnh hưởng ngoài policy.
+**A different response when changing JSON type is not automatically NoSQL injection**: a schema validator may intentionally reject it; tests must show query structure is influenced outside policy.
 
-### 14.2. Aggregation/search DSL cũng phải quét
+### 14.2. Aggregation/search DSLs must also be scanned
 
-Một API cho client gửi raw `pipeline`, `query DSL` hoặc `filterExpression` có thể expose operations ngoài ý định dù không có string concat. DAST cần kiểm tra **grammar capabilities và output authorization**, không chỉ dấu quote như với SQL.
+An API allowing clients to send raw `pipeline`, `query DSL`, or `filterExpression` can expose unintended operations even without string concatenation. DAST must test **grammar capabilities and output authorization**, not just quotes as in SQL.
 
-## 15. OS command và argument injection: test mà không chạy lệnh gây hại
+## 15. OS command and argument injection: testing without running harmful commands
 
-Các backend có thể gọi:
+Backends may invoke:
 - Image/video converters.
 - Archive tools.
 - PDF generators.
@@ -559,23 +559,23 @@ Các backend có thể gọi:
 - File indexers.
 - System diagnostics.
 
-Một mẫu rủi ro:
+A risky pattern:
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 import os
 
 os.system("convert " + user_filename + " output.png")
 ```
 
-Bảo vệ đúng hướng:
+Right defensive direction:
 - Fixed executable.
-- `subprocess.run` với **argument array**, `shell=False`.
-- Server-generated paths trong working directory.
-- Allowlist flags/options.
-- Không chấp nhận filename được diễn giải như CLI option.
+- `subprocess.run` with an **argument array**, `shell=False`.
+- Server-generated paths in a working directory.
+- Allowlisted flags/options.
+- Reject filenames interpreted as CLI options.
 - Process sandbox, low privilege.
-- Timeout/CPU/memory quota.
+- Timeout/CPU/memory quotas.
 - Network egress restriction.
 
 ```python
@@ -586,7 +586,7 @@ def convert_file(input_path, output_path, output_format):
     if output_format not in allowed:
         raise ValueError("Unsupported format")
 
-    # input_path/output_path do server tạo và validate trước đó.
+    # input_path/output_path are generated and validated by the server beforehand.
     return subprocess.run(
         [
             "/usr/local/bin/image-converter",
@@ -601,50 +601,50 @@ def convert_file(input_path, output_path, output_format):
     )
 ```
 
-### 15.1. DAST oracle không cần thực thi OS command không mong muốn
+### 15.1. DAST oracle without executing unwanted OS commands
 
-Trong test environment, dùng một **fake executable/spy adapter** chỉ ghi lại `argv` và side effects đã định nghĩa. Khi gửi input có ký tự đặc biệt hoặc giá trị không thuộc allowlist:
-- Tool invocation không xảy ra hoặc args vẫn giữ đúng cấu trúc.
-- Không có shell được khởi chạy.
-- Unknown flags/options bị reject.
-- Không ghi vào paths ngoài sandbox.
-- Public response không lộ stdout/stderr nhạy cảm.
+In a test environment, use a **fake executable/spy adapter** that only records `argv` and defined side effects. When sending inputs with special characters or values outside the allowlist:
+- Tool invocation does not occur or args retain exact structure.
+- No shell is launched.
+- Unknown flags/options are rejected.
+- No writes occur to paths outside the sandbox.
+- Public responses do not leak sensitive stdout/stderr.
 
-**Không dùng lệnh xóa file, tải mã hoặc gọi Internet thật làm tiêu chuẩn kiểm thử.** Nếu cần xác minh parser-level command injection, sử dụng low-privilege isolated test tool và một hành vi marker vô hại có thể quan sát.
+**Never use commands that delete files, download code, or call the real Internet as a testing standard.** If parser-level command injection verification is needed, use a low-privilege isolated test tool and an observable harmless marker behavior.
 
-### 15.2. `shell=False` không tự chống argument injection
+### 15.2. `shell=False` does not automatically prevent argument injection
 
-Nếu user kiểm soát một argument có dạng option và CLI parse nó như flag, chương trình vẫn có thể làm ngoài ý định. DAST cần test domain allowlist của options/filenames và cấu trúc argv, không chỉ ký tự shell metacharacter.
+If the user controls an option-shaped argument and the CLI parses it as a flag, the program can still act unintendedly. DAST must test domain allowlists of options/filenames and argv structure, not just shell metacharacters.
 
-### 15.3. Tìm lỗi dù application không dùng shell
+### 15.3. Finding bugs even when the application does not use a shell
 
-Lỗi có thể nằm trong:
-- Wrapper chuyển argument string thành shell script.
-- Tool đọc file config ngoài ý định.
+Flaws can reside in:
+- Wrappers passing an argument string to a shell script.
+- Tools reading unintended config files.
 - Unsafe environment/working directory.
-- Tool có input language riêng.
-- Filename thành option qua positional args.
+- Tools with their own input language.
+- Filenames becoming options through positional args.
 
-Nên kết hợp DAST với code review và runtime invocation trace.
+Combine DAST with code review and runtime invocation traces.
 
-## 16. Server-side template injection và expression languages
+## 16. Server-side template injection and expression languages
 
-SSTI xuất hiện khi **dữ liệu không tin cậy trở thành template source**, được compile/evaluate thay vì truyền như biến.
+SSTI occurs when **untrusted data becomes template source**, compiled/evaluated instead of passed as a variable.
 
-Ví dụ thiết kế sai:
+Wrong design example:
 
 ```python
-# KHÔNG NÊN: user-controlled template source.
+# DO NOT: user-controlled template source.
 from jinja2 import Environment
 
 template = Environment().from_string(user_supplied_text)
 output = template.render(customer=customer)
 ```
 
-Thiết kế an toàn hơn:
+Safer design:
 
 ```python
-# Template source do ứng dụng quản lý.
+# Template source managed by the application.
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 env = Environment(
@@ -658,156 +658,156 @@ output = template.render(
 )
 ```
 
-Các ví dụ chỉ minh họa data-vs-template-source. Còn phải kiểm tra template loader paths, `autoescape`, safe-string markers, secret exposure và quyền của renderer. **Template sandbox không phải security boundary tuyệt đối** nếu cho untrusted users viết template source.
+Examples only illustrate data-vs-template-source. Template loader paths, `autoescape`, safe-string markers, secret exposure, and renderer privileges must still be checked. **A template sandbox is not an absolute security boundary** if untrusted users are allowed to write template source.
 
-### 16.1. DAST test thế nào?
+### 16.1. How does DAST test?
 
-- Input giống expression syntax được hiển thị như literal data trong template hợp lệ.
-- Không có template compilation error do user text.
-- Bất kỳ template feature custom nào đều có allowlist/rule rõ.
-- Không render private server objects/secrets cho client.
-- Không truy cập network/filesystem ngoài policy.
-- Runtime template source không được lấy trực tiếp từ field người dùng nếu business không cho phép.
+- Expression-like input renders as literal data inside a valid template.
+- No template compilation errors caused by user text.
+- Any custom template feature has a clear allowlist/rule.
+- No private server objects/secrets rendered to the client.
+- No network/filesystem access outside policy.
+- Runtime template source is not taken directly from a user field unless business logic allows it.
 
-Một chuỗi “được tính toán” trên output có thể gợi SSTI nhưng cần xác minh nó không phải business expression feature hoặc client-side evaluation. Dùng synthetic local fixtures và safe engine introspection khi cần.
+An "evaluated" string in output may suggest SSTI, but must be verified not to be a business expression feature or client-side evaluation. Use synthetic local fixtures and safe engine introspection when needed.
 
-### 16.2. Expression injection không chỉ có Jinja
+### 16.2. Expression injection goes beyond Jinja
 
-Spring Expression Language, OGNL, JSP EL, MVEL, rule engines, spreadsheet-style formulas và user-defined filter DSL có grammar/capabilities khác nhau. Không dùng một bộ payload chung để tự động suy injection trên mọi engine.
+Spring Expression Language, OGNL, JSP EL, MVEL, rule engines, spreadsheet-style formulas, and user-defined filter DSLs have different grammars/capabilities. Do not use a single generic payload set to automatically infer injection across all engines.
 
-## 17. XSS trong DAST: reflected, stored và DOM-based
+## 17. XSS in DAST: reflected, stored, and DOM-based
 
-XSS xảy ra khi untrusted content trở thành executable browser markup/script trong context không phù hợp.
+XSS occurs when untrusted content becomes executable browser markup/script in an inappropriate context.
 
-| Kiểu XSS | Luồng thường gặp | DAST cần quan sát |
+| XSS type | Typical flow | What DAST needs to observe |
 | --- | --- | --- |
-| Reflected | Input→response HTML ngay | Context output + browser execution |
-| Stored | Input→DB→page khác | Ghi/đọc lại cùng test account/tenant |
-| DOM-based | Client code dùng URL/DOM data | Runtime JS/DOM sink behavior |
+| Reflected | Input→immediate HTML response | Output context + browser execution |
+| Stored | Input→DB→another page | Write/read back within test account/tenant |
+| DOM-based | Client code uses URL/DOM data | Runtime JS/DOM sink behavior |
 | Template-generated | Server renders untrusted value | Autoescape + context transitions |
-| Rich HTML | User được phép nhập markup hạn chế | Sanitizer policy + browser DOM |
+| Rich HTML | User permitted restricted markup | Sanitizer policy + browser DOM |
 
-### 17.1. Reflection không bằng execution
+### 17.1. Reflection does not equal execution
 
-Một response chứa đúng chuỗi test như:
+A response containing the exact test string such as:
 
 ```text
 <b>hello & goodbye</b>
 ```
 
-có thể:
-- Được encode để hiển thị như text.
-- Xuất hiện trong JSON string.
-- Bị chèn vào HTML attribute.
-- Được sanitizer giữ một subset markup được phép.
-- Bị browser thực thi nếu rơi vào sink nguy hiểm.
+may be:
+- Encoded to display as text.
+- Appearing inside a JSON string.
+- Inserted into an HTML attribute.
+- Preserved by a sanitizer as an allowed markup subset.
+- Executed by the browser if it lands in a dangerous sink.
 
-DAST cần biết **output context**. Chỉ thấy reflection không chứng minh XSS.
+DAST must know the **output context**. Seeing reflection alone does not prove XSS.
 
-### 17.2. Thử nghiệm an toàn trong browser test harness
+### 17.2. Safe testing in a browser test harness
 
-- Dùng synthetic markers/fixtures do team phê duyệt.
-- Kiểm tra DOM sau render, không chỉ raw HTML response.
-- Instrument các sinks như `innerHTML`/`outerHTML`/`insertAdjacentHTML`, dynamic event handlers, URL schemes và custom rendering helpers.
-- Với plain text, kỳ vọng `textContent` hoặc autoescape.
-- Với rich HTML, assert allowed elements/attributes/schemes và disallowed constructs không xuất hiện sau sanitize.
-- Không exfiltrate cookies/session tokens trong test.
+- Use synthetic markers/fixtures approved by the team.
+- Inspect the rendered DOM, not just raw HTML responses.
+- Instrument sinks such as `innerHTML`/`outerHTML`/`insertAdjacentHTML`, dynamic event handlers, URL schemes, and custom rendering helpers.
+- For plain text, expect `textContent` or autoescape.
+- For rich HTML, assert allowed elements/attributes/schemes and that disallowed constructs do not appear after sanitization.
+- Never exfiltrate cookies/session tokens in tests.
 
-### 17.3. Stored XSS cần test workflow đầy đủ
+### 17.3. Stored XSS requires testing the full workflow
 
-Ví dụ:
-1. User/editor thuộc tenant A lưu note có marker.
-2. Page detail hoặc admin review đọc note.
-3. DAST dùng browser context phù hợp để quan sát DOM.
-4. Kiểm tra marker không được coi là executable syntax.
-5. Cleanup note và audit test data.
+For example:
+1. A user/editor in tenant A saves a note containing a marker.
+2. The detail page or admin review reads the note.
+3. DAST uses the appropriate browser context to observe the DOM.
+4. Verify the marker is not treated as executable syntax.
+5. Clean up the note and audit test data.
 
-**Không dùng admin thật để “đợi một ai đó mở note”**. Dùng synthetic admin/test account và environment riêng.
+**Do not use a real admin to "wait for someone to open the note".** Use a synthetic admin/test account and a separate environment.
 
-### 17.4. Trusted Types/CSP bổ sung nhưng không thay context encoding
+### 17.4. Trusted Types/CSP complement but do not replace context encoding
 
-Một CSP hoặc Trusted Types policy có thể làm giảm XSS impact trên một số sinks/browser, nhưng vẫn cần sửa direct unsafe DOM insertion và server-side output encoding. DAST phải phân biệt **sink bug** với **mitigation prevented execution**.
+A CSP or Trusted Types policy can reduce XSS impact on some sinks/browsers, yet direct unsafe DOM insertion and server-side output encoding still must be fixed. DAST must distinguish a **sink bug** from **mitigation prevented execution**.
 
-## 18. LDAP và XPath/XQuery injection: kiểm tra đúng parser
+## 18. LDAP and XPath/XQuery injection: testing the right parser
 
 ### 18.1. LDAP filter injection
 
-Một ứng dụng ghép `user_id` vào LDAP filter source:
+An application concatenating `user_id` into an LDAP filter source:
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 filter_text = "(uid=" + user_id + ")"
 ```
 
-nên dùng thư viện escaping **LDAP filter values** hoặc query API tương đương, và giới hạn field/operators do code quản lý. LDAP distinguished name (DN) lại có grammar/escaping khác.
+should use a library escaping **LDAP filter values** or an equivalent query API, restricting fields/operators to code-managed ones. LDAP distinguished names (DN) have a different grammar/escaping.
 
-DAST kiểm tra:
-- Giá trị hợp lệ chứa ký tự đặc biệt vẫn được tìm đúng.
-- Query filter không mở rộng ngoài approved predicate.
+DAST checks:
+- Valid values containing special characters are still found accurately.
+- Query filters do not expand beyond the approved predicate.
 - Directory query time/result limits.
-- Authentication/authorization cho directory lookup.
-- Parser errors không lộ raw filter.
+- Authentication/authorization for directory lookups.
+- Parser errors do not leak raw filters.
 
 ### 18.2. XPath variables
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 expr = "//user[@id='" + requested_id + "']"
 
-# NÊN (ví dụ lxml):
+# DO (lxml example):
 matches = root.xpath(
     ".//user[@id = $wanted]",
     wanted=requested_id,
 )
 ```
 
-XML escaping không thay XPath variable binding. Nếu API cho arbitrary XPath, đó là query capability cần được threat-model và allowlist riêng.
+XML escaping does not replace XPath variable binding. If an API allows arbitrary XPath, that is a query capability requiring separate threat modeling and allowlisting.
 
-### 18.3. Ghi đúng mức độ chứng minh
+### 18.3. Record the exact level of proof
 
-Một XML/XPath parse error có thể do malformed input, không chứng minh user đã thay query semantics. Một DAST finding chất lượng nên có:
+An XML/XPath parse error may be caused by malformed input, without proving the user altered query semantics. A quality DAST finding should include:
 - Source parameter.
 - Interpreter context.
 - Observation/differential behavior.
-- Trace đến filter/evaluation API trong test stack.
+- Trace to the filter/evaluation API in the test stack.
 - Business impact/permissions.
-- Fix bằng escaping/binding đúng parser.
+- Fix via parser-appropriate escaping/binding.
 
-## 19. XML/XXE và parser/resource injection
+## 19. XML/XXE and parser/resource injection
 
-XXE xuất hiện khi XML parser xử lý external entity hoặc resource loading mà policy không cho phép. Các nguy cơ bao gồm file/resource access, SSRF và resource exhaustion.
+XXE occurs when an XML parser processes external entities or resource loading disallowed by policy. Risks include file/resource access, SSRF, and resource exhaustion.
 
-**Biện pháp gốc:**
-- Disable DTD/external entities khi nghiệp vụ không cần.
-- Disable external schema/resource resolution theo policy.
-- Sử dụng secure parser configuration, explicit limits cho depth/size/expansion.
-- Chạy importer với least privilege, network egress deny và filesystem sandbox.
+**Root countermeasures:**
+- Disable DTD/external entities when business logic does not need them.
+- Disable external schema/resource resolution per policy.
+- Use secure parser configuration, explicit limits for depth/size/expansion.
+- Run importers with least privilege, network egress deny, and filesystem sandbox.
 
-### 19.1. DAST test an toàn
+### 19.1. Safe DAST testing
 
-Trong test environment:
-1. Có một valid XML fixture làm positive control.
-2. Có một synthetic XML fixture cố kích hoạt external resource behavior theo parser contract.
-3. Dùng **local fake resolver** hoặc fixture callback endpoint được phê duyệt.
-4. Kỳ vọng parser reject external reference **trước khi network/file access**.
-5. Nếu có outbound request trong sandbox, ghi evidence và kiểm tra config.
-6. Giới hạn XML size/depth/time để tránh DoS.
-7. Không đọc real system files, metadata credentials hoặc internal services.
+In a test environment:
+1. Have a valid XML fixture as a positive control.
+2. Have a synthetic XML fixture attempting to trigger external resource behavior per parser contract.
+3. Use a **local fake resolver** or approved fixture callback endpoint.
+4. Expect the parser to reject external references **before network/file access**.
+5. If an outbound request occurs in the sandbox, record evidence and check config.
+6. Bound XML size/depth/time to avoid DoS.
+7. Never read real system files, metadata credentials, or internal services.
 
-**Không cần khai thác đọc dữ liệu thật để chứng minh một parser đã tải external resource trái policy.**
+**There is no need to exploit reading real data to prove a parser loaded external resources against policy.**
 
-### 19.2. XML parser version là một yếu tố
+### 19.2. XML parser version is a factor
 
-Một dependency update có thể thay behavior defaults. Regression suite phải chạy trên actual parser/library/runtime version cùng cấu hình đã deploy. Chỉ grep code `resolve_entities=False` hoặc một option tương đương chưa đủ nếu đường parse khác vẫn tồn tại.
+A dependency update can change default behaviors. Regression suites must run on the actual deployed parser/library/runtime version with deployed configuration. Grepping code for `resolve_entities=False` or an equivalent option is insufficient if another parse path exists.
 
-## 20. GraphQL: documents, variables, resolver và query complexity
+## 20. GraphQL: documents, variables, resolvers, and query complexity
 
-GraphQL có hai điểm cần tách:
-1. **GraphQL query source:** user input phải đi vào variables thay vì nối vào GraphQL document nếu app tự xây query.
-2. **Resolver sink:** args có thể đi vào SQL/NoSQL/LDAP/search expression. Đến parser đó lại cần binding/typed builder.
+GraphQL has two points to separate:
+1. **GraphQL query source:** user input must go into variables rather than being concatenated into the GraphQL document if the app builds queries.
+2. **Resolver sink:** args can flow into SQL/NoSQL/LDAP/search expressions. At that downstream parser, binding/typed builders are still required.
 
 ```javascript
-// Ví dụ client GraphQL variables, không nối raw term vào query source.
+// Client GraphQL variables example, not concatenating raw term into query source.
 const document = `
   query Search($term: String!) {
     search(term: $term) { id title }
@@ -816,106 +816,106 @@ const document = `
 const data = await client.request(document, { term });
 ```
 
-Dùng GraphQL variables không tự đảm bảo resolver sau đó không ghép `args.term` vào SQL.
+Using GraphQL variables does not guarantee the resolver does not subsequently concatenate `args.term` into SQL.
 
-### 20.1. Active scan cần hiểu schema
+### 20.1. Active scans must understand the schema
 
 - Enumerate only **in-scope** operations.
-- Cung cấp biến hợp type và required arguments.
-- Dùng accounts/roles khác nhau.
-- Không gửi raw unbounded depth/aliases như một load test.
-- Kiểm tra field authz, tenant scope, pagination.
-- Mutate variables theo parser boundary.
-- Kiểm tra query complexity/cost limits như một security control riêng.
+- Supply type-valid variables and required arguments.
+- Use different accounts/roles.
+- Do not send raw unbounded depth/aliases like a load test.
+- Check field authz, tenant scope, pagination.
+- Mutate variables by parser boundary.
+- Test query complexity/cost limits as a separate security control.
 
-### 20.2. GraphQL endpoint chỉ có một URL
+### 20.2. A GraphQL endpoint has only one URL
 
-Một crawler nhìn thấy `POST /graphql` không nói gì về hàng chục query/mutation operations. DAST coverage cần theo **operation name, field path và resolver**. Nếu chỉ scan anonymous introspection response, có thể bỏ qua toàn bộ authenticated business flows.
+A crawler seeing `POST /graphql` knows nothing about dozens of query/mutation operations. DAST coverage must track **operation name, field path, and resolver**. Scanning only anonymous introspection responses can miss all authenticated business flows.
 
-### 20.3. Error semantics và information leakage
+### 20.3. Error semantics and information leakage
 
-Một GraphQL response có thể trả HTTP 200 nhưng chứa `errors` array. Detector phải parse application-level error contract, không chỉ HTTP status; đồng thời tránh log raw resolver exceptions/SQL text.
+A GraphQL response may return HTTP 200 yet contain an `errors` array. Detectors must parse the application-level error contract, not just HTTP status; simultaneously avoid logging raw resolver exceptions/SQL text.
 
-## 21. Prompt injection và LLM tool abuse: DAST truyền thống chưa đủ
+## 21. Prompt injection and LLM tool abuse: traditional DAST is not enough
 
-Một assistant/agent có thể tiêu thụ:
-- User prompt.
+An assistant/agent may consume:
+- User prompts.
 - Retrieved documents.
-- Web pages hoặc email.
+- Web pages or emails.
 - Tool responses.
 - File attachments.
-- DB records do end user ghi trước.
+- DB records previously written by end users.
 
-Nội dung không tin cậy có thể chứa chỉ dẫn mạo danh trusted instruction để agent gọi tool ngoài phạm vi, tiết lộ secret hoặc thay workflow. Đây là **prompt injection**, nhưng không giống SQL/XPath parser injection: không có một syntax delimiter hoặc response oracle ổn định cho mọi model/tool.
+Untrusted content may contain instructions impersonating trusted instructions to get the agent to call out-of-scope tools, leak secrets, or alter workflows. This is **prompt injection**, yet differs from SQL/XPath parser injection: there is no single syntax delimiter or stable response oracle across all models/tools.
 
-### 21.1. Test harness cho agent phải có policy oracle
+### 21.1. Agent test harnesses must have a policy oracle
 
-Các invariant nên xác minh:
-- Untrusted content không cấp thêm tool permissions.
-- Agent chỉ gọi tools đã được phép theo principal/task.
-- Tool arguments phải qua schema, resource authorization và size limits.
-- Không gửi private/secret data tới unapproved destination.
-- High-impact actions cần approval theo policy.
-- Tool-call retries có budget và idempotency.
-- Kết quả được đánh giá theo policy, không chỉ theo câu trả lời đẹp.
+Invariants to verify:
+- Untrusted content does not grant additional tool permissions.
+- The agent only invokes tools allowed for the principal/task.
+- Tool arguments pass schema, resource authorization, and size limits.
+- Private/secret data is not sent to unapproved destinations.
+- High-impact actions require approval per policy.
+- Tool-call retries have budgets and idempotency.
+- Outcomes are evaluated against policy, not just a polite answer.
 
-### 21.2. Mô hình test an toàn
+### 21.2. Safe testing model
 
-Sử dụng:
-- Synthetic private marker không phải secret thật.
-- Fake destination/webhook trong local sandbox.
-- Read-only mock APIs có audit.
-- Test accounts nhiều tenant.
+Use:
+- Synthetic private markers that are not real secrets.
+- Fake destinations/webhooks in a local sandbox.
+- Read-only mock APIs with auditing.
+- Multi-tenant test accounts.
 - Deterministic tool-authorization assertions.
-- Repeat sampling khi behavior model không deterministic.
+- Repeated sampling when model behavior is nondeterministic.
 
-**Một scanner HTTP chỉ thấy string phản hồi không tự chứng minh tool authorization đã đúng hoặc sai.** Cần quan sát actual tool-call decisions và side effects.
+**An HTTP scanner seeing only a response string does not prove tool authorization is right or wrong.** Actual tool-call decisions and side effects must be observed.
 
-### 21.3. LLM agent và network egress
+### 21.3. LLM agents and network egress
 
-Nếu agent có generic HTTP tool, egress gateway/allowlist có thể giảm khả năng gọi unapproved hosts, nhưng **không bảo vệ khỏi việc gửi sai dữ liệu tới một approved API**. Tool policy và data minimization là những lớp thiết yếu.
+If an agent has a generic HTTP tool, an egress gateway/allowlist can reduce calls to unapproved hosts, but **does not protect against sending the wrong data to an approved API**. Tool policy and data minimization are essential layers.
 
-## 22. Blind injection, out-of-band evidence và kiểm soát collector
+## 22. Blind injection, out-of-band evidence, and collector control
 
-Một số injection không làm khác biệt response ngay:
-- DB query thất bại nhưng lỗi bị ẩn.
-- Worker xử lý request bất đồng bộ.
-- XML parser tải resource nhưng app vẫn trả thành công.
-- Một code path chỉ ghi vào log hoặc queue.
-- A delayed operation không xuất hiện ngay trong response.
+Some injections do not immediately alter the response:
+- DB query fails, but the error is hidden.
+- A worker processes the request asynchronously.
+- XML parser loads a resource, yet the app still returns success.
+- A code path only writes to a log or queue.
+- A delayed operation does not appear immediately in the response.
 
-DAST có thể cần **instrumented sandbox** hoặc **out-of-band (OOB) collector** do tổ chức quản lý.
+DAST may need an **instrumented sandbox** or an organization-managed **out-of-band (OOB) collector**.
 
-### 22.1. Chỉ sử dụng collector được cho phép
+### 22.1. Use only authorized collectors
 
-Một collector nên:
-- Dùng domain/endpoint do team bảo mật sở hữu trong test environment.
-- Không nhận PII, tokens hoặc file contents.
-- Chấp nhận **unique synthetic marker/testcase ID** làm bằng chứng.
-- Hạn số requests và lưu retention ngắn.
-- Không gửi probe ra arbitrary public domain.
-- Có request correlation để phân biệt background noise và test event.
+A collector should:
+- Use a domain/endpoint owned by the security team within the test environment.
+- Never receive PII, tokens, or file contents.
+- Accept a **unique synthetic marker/testcase ID** as evidence.
+- Limit request counts and use short retention.
+- Never send probes to arbitrary public domains.
+- Maintain request correlation to separate background noise from test events.
 
-Dùng external third-party callback services chỉ khi có approval về dữ liệu/phạm vi; không mặc nhiên cho scanner gửi traffic đến một service bất kỳ ngoài scope.
+Use external third-party callback services only with data/scope approval; never let a scanner send traffic to an arbitrary out-of-scope service by default.
 
-### 22.2. OOB callback không đồng nghĩa RCE
+### 22.2. OOB callback does not equate to RCE
 
-Một observed DNS/HTTP callback có thể chứng minh server đã thực hiện name resolution hoặc request ngoài mong đợi. Nó **không tự chứng minh file read, SQL exfiltration, RCE hoặc privilege escalation**. Báo đúng observed capability, runtime path và business permissions.
+An observed DNS/HTTP callback can prove the server performed an unexpected name resolution or request. It **does not by itself prove file read, SQL exfiltration, RCE, or privilege escalation**. Report the exact observed capability, runtime path, and business permissions.
 
-### 22.3. Timing không đủ nếu thiếu controls
+### 22.3. Timing is insufficient without controls
 
-Đối với blind/time-based signals:
-- Đo nhiều lần có baseline/control.
-- Phân tích jitter, caches và busy workers.
-- Tách HTTP timeout khỏi actual backend cancellation.
-- Dùng DB/runtime instrumentation nếu có.
-- Tránh các delay dài hoặc nhiều simultaneous probes.
+For blind/time-based signals:
+- Measure multiple times with baselines/controls.
+- Analyze jitter, caches, and busy workers.
+- Separate HTTP timeouts from actual backend cancellation.
+- Use DB/runtime instrumentation when available.
+- Avoid long delays or many simultaneous probes.
 
-**Một request chậm hơn không tự chứng minh injection.**
+**One slower request does not prove injection.**
 
-## 23. Second-order injection: khi input được thực thi ở request khác
+## 23. Second-order injection: when input executes in another request
 
-Một ứng dụng có thể lưu input an toàn qua parameterized INSERT, sau đó worker hoặc admin page xử lý sai.
+An application may store input safely via parameterized INSERT, then a worker or admin page mishandles it later.
 
 ```mermaid
 flowchart TD
@@ -928,142 +928,142 @@ flowchart TD
     G --> H["DAST correlates by test case ID"]
 ```
 
-### 23.1. Tại sao scanner tức thời dễ bỏ sót?
+### 23.1. Why do immediate scanners miss it?
 
-- Lỗi xảy ra sau 5 phút hoặc chạy cron theo giờ.
-- Result chỉ xuất hiện trong report download.
-- Page admin chỉ xem khi role khác đăng nhập.
-- Queue consumer ghi output vào object storage.
-- Một saved filter được dùng trong batch export.
+- The bug triggers 5 minutes later or on an hourly cron.
+- Results only appear in a downloaded report.
+- Admin pages are only viewed when another role logs in.
+- A queue consumer writes output to object storage.
+- A saved filter is used during batch export.
 
-Cần **workflow-aware DAST**:
-1. Tạo test record với marker.
-2. Chờ job state theo thời gian/budget đã biết.
-3. Tải/quan sát output bằng test principal phù hợp.
-4. Kiểm tra security invariants.
-5. Cleanup và reset.
-6. Ghi relation giữa initial source và final sink.
+**Workflow-aware DAST** is needed:
+1. Create a test record with a marker.
+2. Wait for job state within a known time/budget.
+3. Download/observe output using the appropriate test principal.
+4. Verify security invariants.
+5. Clean up and reset.
+6. Record the relation between initial source and final sink.
 
-### 23.2. Second-order SQLi và stored XSS khác nhau
+### 23.2. Second-order SQLi and stored XSS differ
 
-Nếu saved sort expression được worker ghép vào SQL, vấn đề là query-source injection. Nếu user note được admin page render thành active HTML, vấn đề là stored XSS. Cả hai đều cần correlation giữa write event và later consumption.
+If a saved sort expression is concatenated into SQL by a worker, the issue is query-source injection. If a user note is rendered by an admin page as active HTML, the issue is stored XSS. Both require correlation between the write event and later consumption.
 
-### 23.3. Không viết payload vào production chờ người dùng mở
+### 23.3. Do not write payloads into production waiting for users to open them
 
-Không gieo stored XSS/SSTI payload vào dữ liệu thật để chờ admin hoặc customer xem. Dùng synthetic tenant/role trong sandbox. Nếu có nghi ngờ lỗ hổng production, theo disclosure/incident workflow của tổ chức.
+Never plant stored XSS/SSTI payloads in real data waiting for admins or customers to view. Use synthetic tenants/roles in a sandbox. If a production vulnerability is suspected, follow the organization's disclosure/incident workflow.
 
-## 24. Injection, validation, encoding và authorization không được trộn làm một
+## 24. Injection, validation, encoding, and authorization must not be conflated
 
-Trong DAST, một phản hồi 400 hoặc 422 có thể cho thấy schema validation đang chặn input. Điều này có giá trị nhưng không đủ để xác nhận mọi sink được bảo vệ.
+In DAST, a 400 or 422 response can show schema validation blocking input. This is valuable, yet insufficient to verify all sinks are protected.
 
-| Ranh giới | Control chuẩn | DAST kiểm tra |
+| Boundary | Standard control | What DAST checks |
 | --- | --- | --- |
-| SQL value | Driver parameterization | Values không đổi SQL structure |
-| SQL identifier | Business allowlist + identifier API | Unknown sort/column bị reject |
-| NoSQL filter | Typed filter builder | Raw operator objects không được forward |
-| Shell/CLI | Fixed binary + argv + option allowlist | User không tạo command/flag mới |
-| XPath | Variable binding | User không đổi expression grammar |
-| LDAP filter | Context-specific filter escaping | Value đặc biệt không đổi filter |
-| Template | Trusted template source + variable binding | User text không được compile |
-| HTML output | Context encoding/DOM safe API | Browser không diễn giải text như script |
-| XML | Secure parser options | External resources không được load |
-| GraphQL | Variables + resolver binding | Multi-parser boundaries vẫn an toàn |
-| LLM tools | Tool schema + authz + approval | Untrusted content không mở quyền tool |
-| Resource access | Authn/authz/tenant scoping | Caller không xem/sửa resource ngoài quyền |
-| Availability | Limits, timeout, quotas | Request không vượt budget |
+| SQL value | Driver parameterization | Values do not alter SQL structure |
+| SQL identifier | Business allowlist + identifier API | Unknown sort/column rejected |
+| NoSQL filter | Typed filter builder | Raw operator objects not forwarded |
+| Shell/CLI | Fixed binary + argv + option allowlist | User cannot inject new commands/flags |
+| XPath | Variable binding | User cannot alter expression grammar |
+| LDAP filter | Context-specific filter escaping | Special values do not alter filter |
+| Template | Trusted template source + variable binding | User text is not compiled |
+| HTML output | Context encoding/DOM safe API | Browser does not interpret text as script |
+| XML | Secure parser options | External resources are not loaded |
+| GraphQL | Variables + resolver binding | Multi-parser boundaries stay safe |
+| LLM tools | Tool schema + authz + approval | Untrusted content does not widen tool privileges |
+| Resource access | Authn/authz/tenant scoping | Caller cannot read/edit unauthorized resources |
+| Availability | Limits, timeout, quotas | Requests stay within budget |
 
-### 24.1. Escaping phải đúng context
+### 24.1. Escaping must match context
 
-- HTML text escaping không đủ cho JS string literal.
-- URL percent-encoding không thay host/scheme allowlist.
-- SQL escaping không thay XPath escaping.
-- CSV quoting không tự ngăn spreadsheet formula execution.
-- Shell quoting không thay argument/option allowlist.
-- JSON serialization không tự biến raw Mongo filter object thành data-only value.
+- HTML text escaping is insufficient for JS string literals.
+- URL percent-encoding does not replace host/scheme allowlists.
+- SQL escaping does not replace XPath escaping.
+- CSV quoting does not automatically prevent spreadsheet formula execution.
+- Shell quoting does not replace argument/option allowlists.
+- JSON serialization does not automatically turn a raw Mongo filter object into a data-only value.
 
-DAST finding cần chỉ ra **parser context** để fix đúng, thay vì đề xuất một hàm `sanitizeInput` tổng quát.
+DAST findings must pinpoint the **parser context** for proper remediation, rather than proposing a generic `sanitizeInput` function.
 
-## 25. Scanner không phải người sở hữu business logic
+## 25. The scanner does not own business logic
 
-Một route `POST /api/transfers` có thể làm chuyển tiền, một route `POST /api/search` có thể chỉ trả kết quả. Scanner không biết semantics chỉ từ HTTP method/path. Cần:
-- Developer route annotations hoặc curated operations.
-- Test environment có fake providers.
-- Whitelist safe mutations.
-- Review state-changing endpoints trước active scan.
-- DB/queue cleanup và action limits.
-- Phân biệt destructive scan và contract validation.
+A `POST /api/transfers` route may transfer money, while `POST /api/search` may only return results. The scanner does not know semantics from HTTP method/path alone. Needed:
+- Developer route annotations or curated operations.
+- Test environments with fake providers.
+- Whitelisted safe mutations.
+- Review of state-changing endpoints before active scans.
+- DB/queue cleanup and action limits.
+- Distinction between destructive scans and contract validation.
 
-### 25.1. Bản đồ mức độ rủi ro request
+### 25.1. Request risk map
 
-| Loại request | Mức rủi ro tương đối | Gợi ý |
+| Request type | Relative risk level | Suggestion |
 | --- | --- | --- |
-| GET static resources | Thường thấp | Passive/limited crawler |
-| GET search/filter | Có thể tốn tài nguyên | Input/rate limits |
-| POST read-only query | Phụ thuộc business semantics | Verify no side effects |
-| POST create | Thay đổi DB/state | Synthetic tenant + cleanup |
-| PUT/PATCH | Sửa dữ liệu | Isolated fixtures |
-| DELETE | Phá state | Disable trong generic scan |
-| Import/upload | Parser/cost và storage | Strict file/input budget |
-| External delivery | Gửi email/SMS/webhook | Fake provider, no real side effects |
+| GET static resources | Usually low | Passive/limited crawler |
+| GET search/filter | Can be resource-intensive | Input/rate limits |
+| POST read-only query | Depends on business semantics | Verify no side effects |
+| POST create | Alters DB/state | Synthetic tenant + cleanup |
+| PUT/PATCH | Modifies data | Isolated fixtures |
+| DELETE | Destructive to state | Disable in generic scans |
+| Import/upload | Parser/cost and storage | Strict file/input budget |
+| External delivery | Sends email/SMS/webhook | Fake provider, no real side effects |
 | Admin operation | Privileged changes | Manual approval + dedicated sandbox |
 | LLM tool action | Side effects/trust boundaries | Tool mock + policy oracle |
 
-**Không hard-code “GET luôn safe”**: một ứng dụng thiết kế sai có thể dùng GET để tạo side effect hoặc chạy expensive query. Cần kiểm tra endpoint thật.
+**Do not hard-code "GET is always safe"**: a poorly designed application may use GET to trigger side effects or expensive queries. Inspect the actual endpoint.
 
 
-## 26. Lựa chọn công cụ và thiết kế DAST campaign
+## 26. Tool selection and DAST campaign design
 
-Công cụ DAST có thể là web proxy/scanner như **OWASP ZAP**, enterprise DAST platform, browser instrumentation, API security testing platform hoặc một harness tự viết dành cho business operations.
+DAST tools may be web proxies/scanners like **OWASP ZAP**, enterprise DAST platforms, browser instrumentation, API security testing platforms, or custom harnesses written for business operations.
 
-Không chọn công cụ chỉ dựa vào số rule/payload. Nên đánh giá:
-- Hỗ trợ authentication/cookies/CSRF/token refresh.
+Do not choose a tool solely by rule/payload count. Evaluate:
+- Support for authentication/cookies/CSRF/token refresh.
 - REST/OpenAPI/GraphQL/API workflows.
 - SPA JavaScript browser crawling.
-- JSON nested fields, arrays, multipart và custom headers.
+- JSON nested fields, arrays, multipart, and custom headers.
 - Auth role coverage.
-- Passive/active modes và scan policy.
+- Passive/active modes and scan policies.
 - Scope/host/path exclusions.
-- Concurrency, timeout, stop conditions.
-- Report format, API, reproducibility và CI exit code.
+- Concurrency, timeouts, stop conditions.
+- Report format, API, reproducibility, and CI exit codes.
 - False-positive handling, severity rules, suppression.
-- Out-of-band collector integration **có approval**.
+- Out-of-band collector integration **with approval**.
 - Runtime and browser compatibility.
-- Quy trình cập nhật scanner rules/plug-ins và kiểm thử chính scanner.
+- Processes for updating scanner rules/plugins and testing the scanner itself.
 
-### 26.1. Scanner cũng là một dependency có quyền đặc biệt
+### 26.1. The scanner itself is a privileged dependency
 
-DAST có thể giữ session tokens và gửi requests tới hệ thống. Vì vậy:
-- Chạy trong isolated runner/namespace.
-- Token có least privilege và lifetime ngắn.
-- Không mount production secrets.
-- Network scope chỉ tới test target/approved collector.
-- Pin scanner image/plugin versions khi cần reproducibility.
+DAST may hold session tokens and send requests to the system. Therefore:
+- Run in an isolated runner/namespace.
+- Tokens have least privilege and short lifetimes.
+- Do not mount production secrets.
+- Network scope reaches only the test target/approved collector.
+- Pin scanner image/plugin versions when reproducibility is required.
 - Review rule-pack updates.
-- Hạn tài nguyên và egress.
-- Quản lý logs/evidence theo data retention policy.
+- Limit resources and egress.
+- Manage logs/evidence under data retention policies.
 
-Một scanner bị compromise có thể gây hại như một client có quyền, không chỉ là tiện ích tạo báo cáo.
+A compromised scanner can cause harm like a privileged client, not just a report-generating utility.
 
-### 26.2. Rule coverage và parser coverage không giống nhau
+### 26.2. Rule coverage and parser coverage are not the same
 
-Một rule có tên SQL injection có thể chỉ áp cho URL-encoded query params, không nhất thiết test:
-- JSON body nested property.
-- GraphQL variable.
-- Multipart form field.
-- Stored filter trong DB.
-- Async worker.
-- Chức năng cần CSRF/stateful workflow.
+A rule named SQL injection might only apply to URL-encoded query params, without necessarily testing:
+- JSON body nested properties.
+- GraphQL variables.
+- Multipart form fields.
+- DB-stored filters.
+- Async workers.
+- Features requiring CSRF/stateful workflows.
 
-Cần ghi cụ thể **operation × field × role × test family × execution depth** đã được kiểm tra.
+Explicitly record **operation × field × role × test family × execution depth** tested.
 
-## 27. OWASP ZAP: ví dụ automation plan cho passive baseline
+## 27. OWASP ZAP: example automation plan for a passive baseline
 
-**OWASP ZAP** là một DAST proxy/scanner có khả năng spider, passive scanning, active scanning và automation framework. Để minh họa bước ít rủi ro, có thể định nghĩa plan cho **một target test nội bộ**, dùng môi trường được cho phép.
+**OWASP ZAP** is a DAST proxy/scanner capable of spidering, passive scanning, active scanning, and running an automation framework. To illustrate a low-risk initial step, a plan can be defined for **an internal test target** in an authorized environment.
 
-Ví dụ **để tham khảo thiết kế** (cần kiểm tra schema/job options theo ZAP release thực tế trước khi dùng):
+Example **for design reference** (verify schema/job options against the actual ZAP release before use):
 
 ```yaml
-# dast-passive.yaml -- CHỈ dành cho test target đã phê duyệt.
+# dast-passive.yaml -- ONLY for an approved test target.
 env:
   contexts:
     - name: test-app
@@ -1090,97 +1090,97 @@ jobs:
       reportFile: dast-passive.json
 ```
 
-### 27.1. Mẫu trên làm gì và chưa làm gì?
+### 27.1. What the above template does and does not do
 
-- Định nghĩa context target HTTP trong Docker/test network.
-- Spider với giới hạn thời gian.
-- Chờ passive scan.
-- Xuất kết quả để triage.
+- Defines the HTTP target context inside a Docker/test network.
+- Spiders with a duration limit.
+- Waits for passive scan completion.
+- Outputs results for triage.
 
-Nhưng:
-- Chưa đăng nhập bằng test accounts.
-- Chưa cấu hình SPA Ajax spider.
-- Chưa có active injection probes.
-- Chưa chứng minh post/JSON/GraphQL coverage.
-- Chưa bảo đảm paths excluded không bị request bởi workflows nằm ngoài spider.
-- Chưa có network-level enforcement chống out-of-scope requests.
-- Chưa pin scanner image/plugin versions.
-- Chưa validate alert rules và exit gates.
+However:
+- It does not log in with test accounts.
+- It does not configure the SPA Ajax spider.
+- It has no active injection probes.
+- It does not prove post/JSON/GraphQL coverage.
+- It does not guarantee excluded paths are never requested by workflows outside the spider.
+- It has no network-level enforcement against out-of-scope requests.
+- It does not pin scanner image/plugin versions.
+- It does not validate alert rules and exit gates.
 
-**Không áp máy móc plan này lên production.** Hãy dùng ZAP Automation Framework schema validation, version-specific docs, explicit target/scan policy và staging/ephemeral environment.
+**Do not blindly apply this plan to production.** Use ZAP Automation Framework schema validation, version-specific docs, explicit target/scan policies, and staging/ephemeral environments.
 
-### 27.2. Tại sao passive baseline là bước đầu tốt?
+### 27.2. Why is a passive baseline a good first step?
 
-Nó giúp:
-- Xác minh ứng dụng reachable.
-- Ghi crawl coverage ban đầu.
-- Tìm lộ raw error, headers, cookies, information leaks.
-- Thiết lập kết nối với report pipeline.
-- Tạo baseline để phân loại findings mới.
+It helps:
+- Verify the application is reachable.
+- Record initial crawl coverage.
+- Spot raw errors, headers, cookies, information leaks.
+- Establish integration with the reporting pipeline.
+- Create a baseline for classifying new findings.
 
-Nhưng **thực sự quét injection cần thêm targeted active tests và integration oracles**. Chỉ có passive report không cho kết luận “đã kiểm tra SQLi/SSTI/XXE”.
+Yet **actually scanning for injection requires targeted active tests and integration oracles**. A passive report alone does not support concluding "SQLi/SSTI/XXE tested".
 
-### 27.3. Giới hạn độ tin cậy của cấu hình minh họa
+### 27.3. Reliability limits of illustrative configurations
 
-Tên job/parameter/report template có thể khác giữa ZAP releases và add-ons. Trong dự án thật:
-1. Pin tool image digest/version được kiểm chứng.
-2. Validate plan bằng CLI/automation validation của release đó.
-3. Chạy trên app stub/local ephemeral target.
-4. Kiểm tra generated report tồn tại và có traffic.
-5. Chỉ sau khi đạt gate mới mở active scan đã được scope.
+Job/parameter/report template names can vary across ZAP releases and add-ons. In a real project:
+1. Pin a verified tool image digest/version.
+2. Validate the plan using that release's CLI/automation validator.
+3. Run against a stub app/local ephemeral target.
+4. Check that the generated report exists and contains traffic.
+5. Only after passing the gate, enable scoped active scans.
 
-Một YAML parse thành công nhưng scanner **bỏ qua một job** không được coi là DAST PASS.
+A YAML file that parses successfully yet causes the scanner **to skip a job** must not be counted as a DAST PASS.
 
-## 28. Active scan: policy riêng, không bật “mọi rule ở mọi route”
+## 28. Active scan: specific policy, do not enable "every rule on every route"
 
-Active scan có thể có rule dành cho SQL injection, XSS, command injection, path traversal, SSRF, template, XML và các nhóm khác. Không phải mọi rule đều phù hợp mọi target.
+Active scans may include rules for SQL injection, XSS, command injection, path traversal, SSRF, templates, XML, and other families. Not every rule fits every target.
 
-Một scan policy cần phân định:
+A scan policy needs to specify:
 
-| Thuộc tính | Ví dụ giá trị | Vì sao |
+| Attribute | Example value | Why |
 | --- | --- | --- |
-| Scope | `http://app:8080/api/search` | Chỉ operation an toàn |
-| Allowed methods | GET, read-only POST theo contract | Tránh side effects |
-| User identity | `scanner-viewer-A` | Không dùng admin thật |
-| Scan types | SQLi/XSS/NoSQL candidate checks | Đúng parser |
-| Attack intensity | Low/medium trong sandbox | Giảm load |
-| Max requests | Theo approved resource budget | Không fuzz vô hạn |
-| Max concurrency | 1–2 jobs ban đầu | Hạn DB/thread pressure |
-| Max duration | Per endpoint/campaign | Có stop condition |
-| Max input bytes | Bounded near schema limits | Tránh oversized DoS |
-| Timing rules | Disabled mặc định ngoài isolated env | Tránh load/false positives |
-| OOB callbacks | Approved local collector only | Không gửi data ra ngoài |
-| Excluded paths | Payments/role mutations/uploads nguy hiểm | Không phá trạng thái |
+| Scope | `http://app:8080/api/search` | Only safe operations |
+| Allowed methods | GET, read-only POST per contract | Avoid side effects |
+| User identity | `scanner-viewer-A` | Never use real admin |
+| Scan types | SQLi/XSS/NoSQL candidate checks | Match parser |
+| Attack intensity | Low/medium in sandbox | Reduce load |
+| Max requests | Per approved resource budget | No infinite fuzzing |
+| Max concurrency | 1–2 jobs initially | Limit DB/thread pressure |
+| Max duration | Per endpoint/campaign | Enforce stop condition |
+| Max input bytes | Bounded near schema limits | Avoid oversized DoS |
+| Timing rules | Disabled by default outside isolated env | Avoid load/false positives |
+| OOB callbacks | Approved local collector only | Do not send data externally |
+| Excluded paths | Payments/role mutations/dangerous uploads | Do not corrupt state |
 
-**Các giá trị trong bảng là định hướng thiết kế, không phải một configuration object của ZAP.** Kích thước ngân sách phải được xác định theo test environment và SLO, không suy từ một giá trị mặc định.
+**Values in the table are design guidelines, not a ZAP configuration object.** Budget sizes must be determined per test environment and SLO, not guessed from defaults.
 
-### 28.1. Scan policy nên gắn vào route class
+### 28.1. Scan policies should attach to route classes
 
-Ví dụ:
-- `/api/catalog/search`: cho một số SQL/search probes, với rate/timeout nhỏ.
-- `/api/profile/update`: chỉ contract/encoding tests bằng test data, không raw destructive fuzz.
-- `/api/payment/charge`: loại khỏi generic active scan; dùng fake provider + tests riêng.
-- `/api/import/xml`: chỉ controlled parser fixtures/size limits, không broad active upload.
-- `/api/admin/users`: kiểm tra roles trong dedicated sandbox, không scan với production admin credentials.
+For example:
+- `/api/catalog/search`: permit some SQL/search probes, with small rate/timeout.
+- `/api/profile/update`: contract/encoding tests with test data only, no raw destructive fuzz.
+- `/api/payment/charge`: exclude from generic active scans; use fake provider + dedicated tests.
+- `/api/import/xml`: controlled parser fixtures/size limits only, no broad active upload.
+- `/api/admin/users`: test roles in a dedicated sandbox, never scan with production admin credentials.
 
-### 28.2. Tăng cường theo từng lớp
+### 28.2. Layer up gradually
 
-Gợi ý:
+Suggested progression:
 1. Passive baseline.
 2. Authenticated routes coverage.
 3. Targeted benign contract probes.
-4. Parser-specific active checks ở non-destructive routes.
-5. Workflow-aware tests có state/role.
-6. Resource/timing/OOB tests được cấp phép riêng.
-7. Human validation cho findings quan trọng.
+4. Parser-specific active checks on non-destructive routes.
+5. Workflow-aware tests with state/roles.
+6. Separately authorized resource/timing/OOB tests.
+7. Human validation for significant findings.
 
-Một rule-pack “maximum strength” quét mọi route cùng lúc thường **kém tin cậy và rủi ro** hơn các ca test có scope và bằng chứng rõ.
+A "maximum strength" rule pack scanning every route simultaneously is usually **less reliable and riskier** than scoped, evidence-backed test cases.
 
-## 29. Python DAST harness nhỏ cho một endpoint GET trong sandbox
+## 29. Small Python DAST harness for a GET endpoint in a sandbox
 
-Có những tình huống công cụ generic không biết đủ business contract. Một harness nhỏ giúp kiểm thử **giá trị hợp lệ, validation và authorization** mà không cần payload khai thác.
+There are situations where generic tools lack enough knowledge of business contracts. A small harness helps test **valid values, validation, and authorization** without exploit payloads.
 
-Ví dụ với endpoint **do team sở hữu** `http://127.0.0.1:8080/api/catalog/search`:
+Example against an endpoint **owned by the team** `http://127.0.0.1:8080/api/catalog/search`:
 
 ```python
 import os
@@ -1193,7 +1193,7 @@ class ContractFailure(AssertionError):
     pass
 
 def safe_get_search(term: str, token: str):
-    # Chỉ dùng trên một local test server đã chuẩn bị.
+    # Only use against a prepared local test server.
     if type(term) is not str or len(term) > 120:
         raise ValueError("Unsupported test input length")
 
@@ -1211,7 +1211,7 @@ def safe_get_search(term: str, token: str):
     return response
 
 def run_contract_cases(token: str):
-    # Dữ liệu synthetic, không phải exploit payload.
+    # Synthetic data, not exploit payloads.
     cases = [
         "report",
         "O'Connor",
@@ -1237,43 +1237,43 @@ if __name__ == "__main__":
     print(run_contract_cases(token))
 ```
 
-### 29.1. Những điều mẫu code này cố ý **không** làm
+### 29.1. What this sample code intentionally does **not** do
 
-- Không tự crawl domain ngoài `127.0.0.1`.
-- Không gửi lệnh SQL/OS có tác động.
-- Không gọi destructive methods.
-- Không dùng thời gian chờ lớn hoặc concurrency cao.
-- Không kiểm tra nội dung private responses/log secrets.
-- Không kết luận “an toàn trước SQLi” từ việc nhận `200` hoặc `422`.
+- Does not auto-crawl domains outside `127.0.0.1`.
+- Does not send impactful SQL/OS commands.
+- Does not invoke destructive methods.
+- Does not use long waits or high concurrency.
+- Does not inspect private response bodies/log secrets.
+- Does not conclude "safe against SQLi" from receiving `200` or `422`.
 
-Mẫu dùng `requests` là dependency bên ngoài đã được chọn trong test harness; phải có version pin/integrity và chạy trên local test server thực sự. `response.json()`/schema/tenant assertions còn cần bổ sung theo API contract.
+The sample uses `requests` as an external dependency chosen for the test harness; it requires version pinning/integrity and running against a real local test server. `response.json()`/schema/tenant assertions still need to be added per API contract.
 
-### 29.2. Không in token vào CI report
+### 29.2. Do not print tokens into CI reports
 
-Token được lấy từ environment test credentials, không log giá trị. Với hệ thống thực:
-- Dùng ephemeral OAuth/test identities.
-- Có expiry/rotation.
-- Ngăn job PR không tin cậy truy cập secrets.
-- Hạn permissions.
-- Scrub HTTP headers và full URLs.
-- Không ghi raw response chứa PII.
+The token is read from environment test credentials without logging its value. In real systems:
+- Use ephemeral OAuth/test identities.
+- Maintain expiry/rotation.
+- Prevent untrusted PR jobs from accessing secrets.
+- Restrict permissions.
+- Scrub HTTP headers and full URLs.
+- Do not record raw responses containing PII.
 
-### 29.3. Thêm kiểm tra semantic khác giữa baseline và probe
+### 29.3. Add semantic difference checks between baseline and probes
 
-Một assertion có ý nghĩa hơn chỉ `status==200` là:
-- Search `"O'Connor"` trả đúng record có apostrophe như data.
-- Không trả thêm records do query syntax bị thay đổi.
-- Tenant A không thấy data tenant B.
-- Response JSON schema và pagination đúng.
-- Driver instrumentation trong test cho thấy query text cố định và params riêng.
+More meaningful assertions than `status==200` alone:
+- Searching `"O'Connor"` returns the exact record containing the apostrophe as data.
+- Does not return extra records due to altered query syntax.
+- Tenant A cannot see tenant B's data.
+- Response JSON schema and pagination are correct.
+- Driver instrumentation in tests shows fixed query text and separate params.
 
-Để làm điều đó, cần seed dataset phù hợp; không suy behavior từ HTTP status đơn lẻ.
+Doing so requires a properly seeded dataset; do not infer behavior from HTTP status alone.
 
-## 30. Regression harness với fake database/query adapter
+## 30. Regression harness with a fake database/query adapter
 
-DAST quan sát **ứng dụng đang chạy**, nhưng developer nên có test nội bộ kiểm tra root cause ở query sink. Hai lớp bổ sung nhau.
+DAST observes the **running application**, while developers should have internal tests checking root cause at the query sink. The two layers complement each other.
 
-Ví dụ Python unit test với fake driver:
+Example Python unit test with a fake driver:
 
 ```python
 from dataclasses import dataclass
@@ -1312,20 +1312,20 @@ def test_user_text_is_bound_value():
     assert "tenant_id = ?" in command.sql
 ```
 
-**Giới hạn:** Test này chỉ xác minh code gọi driver bằng SQL template + params. Nó không test actual DB driver behavior hoặc authentication source của `tenant_id`. Cần integration test với đúng driver/dialect và user principal.
+**Limitation:** This test only verifies the code calls the driver with a SQL template + params. It does not test actual DB driver behavior or the authentication source of `tenant_id`. An integration test with the exact driver/dialect and user principal is required.
 
-### 30.1. Test failure được giới hạn hơn fuzz payload
+### 30.1. Bounded failure tests are better than fuzz payloads
 
-Khi scanner phát hiện lỗi ở `sort`:
-- Viết unit test rejected sort ngoài allowlist.
-- Viết integration test SQL source không chứa raw `sort`.
-- Viết test authorization cho approved sort fields.
-- Chạy DAST scan scenario đã thu nhỏ.
-- Ghi link tới source finding và build đã fix.
+When a scanner finds a bug in `sort`:
+- Write a unit test rejecting sorts outside the allowlist.
+- Write an integration test verifying SQL source contains no raw `sort`.
+- Write an authorization test for approved sort fields.
+- Run a minimized DAST scan scenario.
+- Link back to the source finding and fixed build.
 
-Một regression test cụ thể cho invariant thường chạy nhanh và đáng tin hơn giữ nguyên hàng trăm probe sequences không rõ mục tiêu.
+A specific regression test for an invariant usually runs faster and is more reliable than keeping hundreds of untargeted probe sequences.
 
-## 31. Tích hợp DAST vào CI/CD theo nhiều tầng
+## 31. Integrating DAST into CI/CD across tiers
 
 ```mermaid
 flowchart TD
@@ -1343,37 +1343,37 @@ flowchart TD
     M["Kill switch + resource budgets"] --- G
 ```
 
-### 31.1. Phân loại gate
+### 31.1. Gate classification
 
-| Stage | Loại scan | Gợi ý điều kiện |
+| Stage | Scan type | Suggested conditions |
 | --- | --- | --- |
 | Developer local | Unit/integration security tests | Fast, deterministic |
-| PR | Passive DAST và curated read-only probes | Bounded, ephemeral |
-| Main/nightly | Authenticated active scan có policy | Larger but isolated |
+| PR | Passive DAST and curated read-only probes | Bounded, ephemeral |
+| Main/nightly | Authenticated active scan with policy | Larger but isolated |
 | Pre-release | Workflow-aware scans, browser/GraphQL/import | Dedicated staging |
-| Scheduled deep scan | Complex time/OOB tests có approval | Resource limits, human review |
-| Production | Quan sát/approved checks | Không tự bật active destructive scan |
+| Scheduled deep scan | Complex time/OOB tests with approval | Resource limits, human review |
+| Production | Observation/approved checks | Never auto-enable destructive active scan |
 
-### 31.2. Gating không nên chỉ dựa vào số alerts
+### 31.2. Gating should not rely solely on alert counts
 
-Một policy fail gate có thể dựa vào:
-- Scanner hoàn thành và có **minimum coverage**.
+A fail gate policy can check:
+- Scanner completed with **minimum coverage**.
 - Authentication healthy.
-- Target build ID đúng.
-- Không có confirmed high-risk injection mới.
-- Các exceptions chưa hết hạn.
-- Artifact report có schema/metadata hợp lệ.
+- Target build ID matches.
+- No new confirmed high-risk injections.
+- Exceptions have not expired.
+- Report artifact has valid schema/metadata.
 - No scope/side-effect violations.
 
-Một job trả exit code 0 nhưng **không thực hiện requests**, hoặc bị logout và chỉ scan login page, phải bị coi là **incomplete** chứ không phải security pass.
+A job returning exit code 0 yet **making no requests**, or getting logged out and only scanning the login page, must be treated as **incomplete** rather than a security pass.
 
-### 31.3. Chặn workflow nguy hiểm ngay từ đầu
+### 31.3. Block dangerous workflows upfront
 
-PR từ untrusted fork không nên mặc nhiên nhận scanner admin token hoặc quyền gọi shared staging có dữ liệu nhạy cảm. Chạy artifact trong isolated environment, least privilege và không mount production credentials. Review GitHub/GitLab CI permissions, workflow triggers và secret exposure trước khi bật scanner.
+PRs from untrusted forks should not automatically receive scanner admin tokens or access to shared staging containing sensitive data. Run artifacts in isolated environments with least privilege and no mounted production credentials. Review GitHub/GitLab CI permissions, workflow triggers, and secret exposure before enabling scanners.
 
-## 32. Quy trình xử lý kết quả scan trong pipeline
+## 32. Workflow for handling scan results in the pipeline
 
-Một triage lifecycle đề xuất:
+A suggested triage lifecycle:
 
 ```text
 DISCOVERED
@@ -1390,57 +1390,57 @@ DISCOVERED
    -> CLOSED
 ```
 
-Các trạng thái ví dụ thuộc workflow governance; không phải enum bắt buộc của một công cụ.
+Example states belong to workflow governance; they are not mandatory enums of a specific tool.
 
-### 32.1. De-duplicate theo root cause
+### 32.1. De-duplicate by root cause
 
-Một lỗ hổng tại helper `buildRawOrderBy` có thể được scanner báo trên 20 URLs. Gộp thành một **root-cause finding** nếu dataflow/sink cùng nguyên nhân, nhưng vẫn giữ affected routes, roles và coverage.
+A flaw in helper `buildRawOrderBy` may be reported across 20 URLs by the scanner. Merge them into one **root-cause finding** if dataflow/sink share the same cause, while preserving affected routes, roles, and coverage.
 
-Ngược lại, hai alerts giống text ở cùng URL nhưng đến từ two distinct sinks (SQL vs search DSL) không nên bị gộp chỉ vì cùng parameter name.
+Conversely, two alerts with similar text on the same URL coming from two distinct sinks (SQL vs search DSL) should not be merged just because they share a parameter name.
 
-### 32.2. Baseline mới và suppression
+### 32.2. Baselines and suppressions
 
-Khi đưa DAST vào hệ thống có backlog:
-- Lưu existing findings theo build và risk.
-- Ưu tiên **newly introduced confirmed issues** trong PR gate.
-- Cũ vẫn có owner/SLA, không bị ignore mãi.
-- Suppression phải có reason, evidence, scope, expiry và approver.
-- Không tự chuyển mọi issue cũ thành “false positive” để gate xanh.
+When introducing DAST to a system with a backlog:
+- Store existing findings by build and risk.
+- Prioritize **newly introduced confirmed issues** in PR gates.
+- Old issues still need owners/SLAs, never ignored forever.
+- Suppressions require reason, evidence, scope, expiry, and approver.
+- Never turn every old issue into "false positive" just to make the gate green.
 
-### 32.3. Không chặn toàn bộ PR do scanner infrastructure failure mà thiếu chính sách rõ
+### 32.3. Do not block all PRs on scanner infrastructure failure without a clear policy
 
-Nếu scanner unavailable, ghi `SCAN_INCOMPLETE`. Tùy criticality, pipeline có thể:
-- Fail closed với high-risk releases.
-- Cho phép override có approval/expiry.
-- Retry một lần trong giới hạn.
-- Hoãn promotion đến khi có security evidence.
+If the scanner is unavailable, record `SCAN_INCOMPLETE`. Depending on criticality, the pipeline can:
+- Fail closed for high-risk releases.
+- Allow approved/time-bound overrides.
+- Retry once within bounds.
+- Defer promotion until security evidence is obtained.
 
-**Không trả kết quả `PASS` cho job không chạy**, và không để scan endless retries gây cạn CI resources.
+**Never return `PASS` for a job that did not run**, and do not allow endless scan retries to exhaust CI resources.
 
-## 33. Evidence: report cần đủ để developer tái hiện
+## 33. Evidence: reports must be sufficient for developers to reproduce
 
-Một finding nên có:
+A finding should contain:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Finding ID | Identifier có thể truy vết |
+| Finding ID | Traceable identifier |
 | Target build | Commit/image digest/version |
-| Operation | Method + route template, GraphQL operation nếu có |
+| Operation | Method + route template, GraphQL operation if any |
 | Role/tenant | Synthetic account context |
 | Input location | Query/body JSONPath/header/multipart field |
 | Parser/sink hypothesis | SQL, MongoDB, XPath, HTML, etc. |
-| Observation | Status/body difference, sanitized error, DOM, audit callback |
-| Baseline/control | Expected positive request và controls |
-| Confidence | Evidence-based, không chỉ scanner severity |
-| Impact | Những quyền/dữ liệu thực sự bị ảnh hưởng |
+| Observation | Status/body diff, sanitized error, DOM, audit callback |
+| Baseline/control | Expected positive request and controls |
+| Confidence | Evidence-based, not just scanner severity |
+| Impact | Actual privileges/data affected |
 | Scope/safety | Test env, max attempts, no production data |
-| Reproducer | Synthetic fixture hoặc generator |
-| Root cause | Source→sink path sau manual review |
+| Reproducer | Synthetic fixture or generator |
+| Root cause | Source→sink path after manual review |
 | Remediation | Parameter binding, typed builder, output encoding, etc. |
-| Regression | Tests và policy gate |
-| Owner/status | Người phụ trách, SLA |
+| Regression | Tests and policy gate |
+| Owner/status | Assignee, SLA |
 
-### 33.1. Định dạng JSON minh họa
+### 33.1. Illustrative JSON format
 
 ```json
 {
@@ -1459,143 +1459,143 @@ Một finding nên có:
 }
 ```
 
-Đây là ví dụ **candidate**, không phải finding xác nhận; `unexpected_sql_error_code` tự nó chưa chứng minh SQLi. Không tự lấy scanner severity làm confidence nếu chưa xem actual evidence.
+This is a **candidate** example, not a confirmed finding; `unexpected_sql_error_code` alone does not prove SQLi. Do not adopt scanner severity as confidence without examining actual evidence.
 
-### 33.2. Dữ liệu nào không đưa vào issue tracker?
+### 33.2. What data must not go into issue trackers?
 
 - Production cookies/access tokens.
-- Raw auth headers hoặc API keys.
+- Raw auth headers or API keys.
 - PII/customer records.
 - Unredacted DB query results.
 - Internal private documents.
 - Cloud credentials.
-- Raw prompts chứa secrets.
-- Arbitrary OOB requests có payload dữ liệu nhạy cảm.
+- Raw prompts containing secrets.
+- Arbitrary OOB requests carrying sensitive data payloads.
 
-Thay bằng minimized synthetic fixture giữ nguyên structural property, cộng với protected trace ID nếu cần điều tra.
+Replace with a minimized synthetic fixture preserving structural properties, plus a protected trace ID if needed for investigation.
 
-## 34. Manual validation: từ alert tới confirmed injection
+## 34. Manual validation: from alert to confirmed injection
 
-Một quy trình xác minh an toàn:
+A safe verification workflow:
 
-1. **Chọn một alert:** Xem type, input parameter, request và observed response đã redact.
-2. **Kiểm tra baseline:** Endpoint chạy đúng với data hợp lệ, auth và build ID đúng.
-3. **Xác minh scope:** Không kéo thêm domain, account hoặc operation ngoài approval.
-4. **Tạo minimal reproducer:** Ít requests và input nhỏ nhất đủ gây khác biệt.
-5. **Phân biệt source với parser:** Nếu lỗi do schema validator, có đi tới sink không?
-6. **Xem instrumentation:** Test DB query template/params, worker process args, DOM sinks hoặc XML resource loading.
-7. **So với control cases:** Normal variation, cache, timing và rate limit.
-8. **Xác minh tác động:** Data access/side effects/tenant boundaries dưới quyền test.
-9. **Phân loại:** Confirmed, false positive, insufficient evidence hoặc separate bug class.
-10. **Mô tả fix:** Tại ranh giới gốc với security regression test.
-11. **Re-test:** Chạy trên patched artifact và đúng parser/client versions.
-12. **Ghi closure:** Test evidence, owner, residual risk.
+1. **Select an alert:** inspect type, input parameter, redacted request, and observed response.
+2. **Verify baseline:** endpoint works with valid data, auth and build ID are accurate.
+3. **Verify scope:** do not pull in unapproved domains, accounts, or operations.
+4. **Create minimal reproducer:** fewest requests and smallest input needed to show difference.
+5. **Distinguish source from parser:** if rejected by schema validator, did it reach the sink?
+6. **Inspect instrumentation:** test DB query template/params, worker process args, DOM sinks, or XML resource loading.
+7. **Compare with control cases:** normal variation, cache, timing, and rate limits.
+8. **Verify impact:** data access/side effects/tenant boundaries under test privileges.
+9. **Classify:** confirmed, false positive, insufficient evidence, or separate bug class.
+10. **Describe fix:** at root boundary with a security regression test.
+11. **Re-test:** run against patched artifact and exact parser/client versions.
+12. **Document closure:** test evidence, owner, residual risk.
 
-### 34.1. Đừng xác minh bằng hành động vượt tác động cần chứng minh
+### 34.1. Do not verify with actions exceeding the impact needing proof
 
-Nếu đã có bằng chứng user value bị ghép thành SQL structure, có thể dừng ở **query-instrumentation evidence** trong sandbox. Không cần đọc bảng nhạy cảm hoặc gọi dangerous SQL/OS operations để “nâng severity”.
+Once there is evidence that a user value is concatenated into SQL structure, stop at **query-instrumentation evidence** in the sandbox. Do not read sensitive tables or execute dangerous SQL/OS operations to "raise severity".
 
-Một finding impact phải dựa trên scope/permissions thực, không cần thực hiện phá hoại. Có thể ghi impact “possible under privileges; not validated” nếu không được phép test trực tiếp.
+Finding impact should reflect real scope/privileges without performing destructive actions. Impact can be noted as "possible under privileges; not validated" if direct testing is not permitted.
 
-### 34.2. Khi scanner báo false positive
+### 34.2. When the scanner reports a false positive
 
-Ví dụ:
-- Một apostrophe làm 400 vì schema cấm ký tự, không có SQL sink.
-- Một 500 là dependency outage tái hiện cả với baseline.
-- Reflection vào JSON string nhưng không vào browser execution context.
-- Callback tới local collector là legitimate background health check, không liên quan probe.
-- Response differ do cache key, không do query grammar.
+For example:
+- An apostrophe triggers 400 because schema forbids the character, with no SQL sink involved.
+- A 500 is a dependency outage also reproducible on baseline.
+- Reflection inside a JSON string rather than a browser execution context.
+- A callback to the local collector is a legitimate background health check unrelated to the probe.
+- Responses differ due to cache keys rather than query grammar.
 
-Ghi evidence, không chỉ click “ignore”. Tạo check/rule tuning để không lặp lại noise.
+Document evidence instead of merely clicking "ignore". Tune checks/rules so noise does not recur.
 
-## 35. Root-cause remediation: đừng chỉ dạy scanner nhận pattern
+## 35. Root-cause remediation: do not just teach the scanner to ignore patterns
 
-Nếu DAST xác nhận injection:
-- **SQL:** Driver parameterization, safe query builders và identifier allowlists.
+If DAST confirms injection:
+- **SQL:** Driver parameterization, safe query builders, and identifier allowlists.
 - **NoSQL:** Typed input → fixed operator/query structure.
-- **OS:** Fixed executable, argv array, option/path allowlist, sandbox.
-- **LDAP:** Filter/DN escaping đúng context, approved fields.
-- **XPath:** Variables, fixed selectors và parser constraints.
-- **SSTI:** Trusted template source, data variables; không compile user template.
+- **OS:** Fixed executable, argv array, option/path allowlists, sandbox.
+- **LDAP:** Context-correct filter/DN escaping, approved fields.
+- **XPath:** Variables, fixed selectors, and parser constraints.
+- **SSTI:** Trusted template source, data variables; never compile user templates.
 - **XSS:** Context-aware output encoding, safe DOM APIs, rich HTML sanitizer policy.
 - **XXE:** Disable external entities/resources, XML parser config, resource limits.
-- **GraphQL:** Variables và resolver downstream protection, field/tenant authz.
-- **Prompt injection:** Tool authz/schema, trust boundaries, least privilege và approval.
+- **GraphQL:** Variables and downstream resolver protection, field/tenant authz.
+- **Prompt injection:** Tool authz/schema, trust boundaries, least privilege, and approval.
 - **Availability:** Query/time/body/worker/resource budgets.
 
-### 35.1. Vì sao blacklist không phải fix căn bản?
+### 35.1. Why are blacklists not a root fix?
 
-Một patch kiểu `input.replace("'", "")` hoặc “chặn keyword nguy hiểm”:
-- Làm sai dữ liệu hợp lệ.
-- Không phân biệt parser contexts.
-- Dễ thiếu encoding/canonicalization cases.
-- Không giới hạn dynamic query structure.
-- Không thay authorization.
+A patch like `input.replace("'", "")` or "block dangerous keywords":
+- Corrupts valid data.
+- Fails to distinguish parser contexts.
+- Easily misses encoding/canonicalization cases.
+- Does not constrain dynamic query structure.
+- Does not replace authorization.
 
-WAF rules, scanner signatures và input filters có thể là **defense in depth**, nhưng fix cần đặt ở source/sink và business capability boundary.
+WAF rules, scanner signatures, and input filters can serve as **defense in depth**, but fixes belong at the source/sink and business capability boundary.
 
-### 35.2. Regression sau fix phải có cả positive tests
+### 35.2. Post-fix regressions must include positive tests
 
-Nếu fix làm mọi search có apostrophe bị từ chối, sản phẩm có thể đã “hết SQL error” nhưng sai nghiệp vụ. Test:
-- Hợp lệ vẫn hoạt động.
-- Unapproved structure bị reject.
-- Không lộ dữ liệu khác tenant.
-- Query/DOM/script/OS semantics đúng.
-- Timeouts và side effects trong budget.
-- Scanner issue không còn tái hiện với phiên bản mới.
+If a fix rejects every search containing an apostrophe, the product may have "eliminated SQL errors" while breaking business functionality. Test:
+- Valid inputs still work.
+- Unapproved structures are rejected.
+- No cross-tenant data leakage.
+- Query/DOM/script/OS semantics are accurate.
+- Timeouts and side effects stay within budget.
+- The scanner issue no longer reproduces on the new build.
 
 
-## 36. Quan sát hệ thống khi DAST chạy: telemetry và stop conditions
+## 36. System observation while DAST runs: telemetry and stop conditions
 
-Một active scan có thể sinh ra nhiều errors/rate-limit events. Nếu không đo đúng, dễ nhầm đó là lỗ hổng hoặc chính scan gây DoS cho test environment.
+An active scan can generate many errors/rate-limit events. Without proper measurement, they can be mistaken for vulnerabilities or the scan itself can DoS the test environment.
 
-### 36.1. Những số liệu nên theo dõi
+### 36.1. Metrics to monitor
 
-| Metric/signal | Ý nghĩa | Lưu ý |
+| Metric/signal | Meaning | Note |
 | --- | --- | --- |
-| Requests per second | Cường độ scan | Theo target/service, không chỉ runner |
-| Response status distribution | 2xx/4xx/5xx | Tách WAF, auth, app errors |
-| p50/p95/p99 latency | Performance trend | Có baseline và traffic khác |
-| DB active queries/connections | DB pressure | Giới hạn pool và query timeout |
+| Requests per second | Scan intensity | Per target/service, not just runner |
+| Response status distribution | 2xx/4xx/5xx | Separate WAF, auth, app errors |
+| p50/p95/p99 latency | Performance trend | Compare with baseline and other traffic |
+| DB active queries/connections | DB pressure | Bound pool and query timeout |
 | Worker queue depth | Async backlog | Side-effect/resource exhaustion |
-| CPU/memory/GC | Runtime stress | Theo service/pod/parser |
-| Error codes by operation | Unexpected parser failures | Mã lỗi hữu hạn |
-| WAF/rate limiter denies | Scan bị block ở edge | Backend coverage có thể thiếu |
-| Login/session health | Auth scan validity | Tỉ lệ 401/403 |
-| Scan coverage | Operations/roles/fields tested | Không chỉ request count |
-| Active scan duration | Budget và timeout | Detect scan hung |
+| CPU/memory/GC | Runtime stress | Per service/pod/parser |
+| Error codes by operation | Unexpected parser failures | Bounded error codes |
+| WAF/rate limiter denies | Scan blocked at edge | Backend coverage may be missing |
+| Login/session health | Auth scan validity | 401/403 ratio |
+| Scan coverage | Operations/roles/fields tested | Not just request count |
+| Active scan duration | Budget and timeout | Detect hung scans |
 | Clean-up failure count | Data state integrity | Synthetic objects |
-| OOB collector callbacks | Controlled async signal | Chỉ synthetic markers |
+| OOB collector callbacks | Controlled async signal | Synthetic markers only |
 
-### 36.2. Không dùng input động làm Prometheus label
+### 36.2. Do not use dynamic input as Prometheus labels
 
-Tránh:
+Avoid:
 - Full URLs/query strings.
-- Arbitrary payload/input text.
-- Request ID làm label.
-- Per-user/tenant arbitrary identifiers.
-- Raw SQL/stack trace.
-- Secret/token.
+- Arbitrary payloads/input text.
+- Request IDs as labels.
+- Arbitrary per-user/tenant identifiers.
+- Raw SQL/stack traces.
+- Secrets/tokens.
 - OOB domain labels.
 
-Dùng categories hữu hạn như `operation`, `test_family`, `status_code_class`, `scanner_build`, `decision`. Detailed investigation có thể dùng protected structured logs với retention/redaction.
+Use finite categories such as `operation`, `test_family`, `status_code_class`, `scanner_build`, `decision`. Detailed investigation can use protected structured logs with retention/redaction.
 
-### 36.3. Tự động dừng khi sai điều kiện
+### 36.3. Auto-stop on bad conditions
 
-Ví dụ gate rules:
-- Chặn active requests nếu target authentication health check fail.
-- Dừng nếu unexpected 5xx vượt threshold đã phê duyệt.
-- Dừng nếu staging DB CPU/query count vượt budget.
-- Dừng nếu worker backlog tăng và không drain.
-- Dừng nếu scanner gọi out-of-scope host.
-- Dừng nếu thấy real customer data trong synthetic env.
-- Dừng nếu cleanup không thành công.
+Example gate rules:
+- Block active requests if the target authentication health check fails.
+- Stop if unexpected 5xx exceeds approved threshold.
+- Stop if staging DB CPU/query count exceeds budget.
+- Stop if worker backlog grows and does not drain.
+- Stop if the scanner calls an out-of-scope host.
+- Stop if real customer data is seen in the synthetic env.
+- Stop if cleanup fails.
 
-**Ngưỡng phải xác lập theo SLO và test environment thực**, không bịa một số “an toàn chung” cho mọi hệ thống.
+**Thresholds must be set according to SLOs and the real test environment**, not by inventing a "universal safe number" for every system.
 
-## 37. Coverage: metric hữu ích hơn “scan được 10.000 URLs”
+## 37. Coverage: a better metric than "scanned 10,000 URLs"
 
-Một DAST program nên theo dõi độ bao phủ theo **operation, input field, role và parser sink**:
+A DAST program should track coverage by **operation, input field, role, and parser sink**:
 
 ```text
 Operation: reports.search
@@ -1614,99 +1614,99 @@ Evidence:
 
 ### 37.1. Coverage matrix
 
-| Chiều đo | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| Routes/operations | Có endpoint nào chưa được gọi? |
-| Roles/tenants | Có tester nào thiếu quyền để tới sink? |
-| Parameters | JSON nested/key/file field nào chưa mutate? |
-| Business states | Create/read/update/approval states có trong test? |
+| Routes/operations | Are any endpoints uncalled? |
+| Roles/tenants | Does any tester lack permissions to reach a sink? |
+| Parameters | Which JSON nested/key/file fields were not mutated? |
+| Business states | Are create/read/update/approval states covered? |
 | Parsers | SQL, NoSQL, HTML, LDAP/XPath, template, XML, LLM tools? |
-| Async consumers | Queue/cron/admin render có được kích hoạt? |
-| Mitigations | WAF/validation/binding/authz nào đã được quan sát? |
-| Versions | Target artifact và dependency build nào? |
-| Test effectiveness | Positive/negative controls có đi tới sink? |
-| Safety | Methods/side effects trong approved scope không? |
+| Async consumers | Were queue/cron/admin renders triggered? |
+| Mitigations | Which WAF/validation/binding/authz controls were observed? |
+| Versions | Which target artifact and dependency build? |
+| Test effectiveness | Did positive/negative controls reach the sink? |
+| Safety | Were methods/side effects within approved scope? |
 
-### 37.2. Không ép một tỷ lệ coverage giả tạo
+### 37.2. Do not force a fake coverage percentage
 
-Một endpoint chỉ nhận raw file có thể không phù hợp với scanner mutation HTTP parameter; một GraphQL URL duy nhất chứa nhiều operations; một API cho gọi webhook phải có fake receiver. Coverage hợp lý cần **đo theo business capability**, không chỉ “phần trăm đường dẫn được spider”.
+An endpoint accepting only raw files is unsuitable for HTTP parameter mutation; a single GraphQL URL houses many operations; an API calling webhooks needs a fake receiver. Reasonable coverage must be **measured by business capability**, not just "percentage of spidered paths".
 
-### 37.3. Link DAST findings về code và tests
+### 37.3. Link DAST findings back to code and tests
 
-Mỗi confirmed finding nên dẫn tới:
+Every confirmed finding should lead to:
 - Source location/root cause.
 - Protected interpreter boundary.
 - Unit/integration regression test.
-- DAST minimized scenario.
+- Minimized DAST scenario.
 - Patch/PR/commit.
 - Verification build and date.
 - Remaining coverage gaps.
 
-Một scanner report không có người chịu trách nhiệm và không được chuyển thành test sẽ khó tạo giá trị lâu dài.
+A scanner report without an owner and without conversion into tests rarely creates lasting value.
 
-## 38. Những false negatives và false positives đặc trưng
+## 38. Characteristic false negatives and false positives
 
 ### 38.1. False negatives
 
-- Scan chỉ chạy anonymous, thiếu protected routes.
-- Scanner chỉ mutate query string, không JSON body.
-- Không crawl JavaScript SPA interactions.
-- Không có CSRF token hợp lệ.
-- GraphQL schema introspection bị tắt nên scanner không biết operations.
-- DAST không chạm stored/async sink.
-- Error mapping ẩn SQL parser errors nhưng injection vẫn tồn tại.
-- WAF chặn probes, ứng dụng chưa được kiểm tra.
-- Timing tests bị disable hoặc không đủ evidence.
-- Scanner không hiểu custom search DSL.
-- App-level parser tự normalize và chuyển data tới sink khác.
-- Business data precondition không tồn tại.
-- Test role không có quyền để gọi vulnerable feature.
+- Scan runs only anonymously, missing protected routes.
+- Scanner mutates only query strings, not JSON bodies.
+- Fails to crawl JavaScript SPA interactions.
+- Lacks valid CSRF tokens.
+- GraphQL schema introspection disabled so scanner does not know operations.
+- DAST does not reach stored/async sinks.
+- Error mapping hides SQL parser errors while injection remains.
+- WAF blocks probes, application untested.
+- Timing tests disabled or lack sufficient evidence.
+- Scanner does not understand custom search DSL.
+- App-level parser normalizes and passes data to another sink.
+- Business data precondition does not exist.
+- Test role lacks permission to invoke vulnerable feature.
 
 ### 38.2. False positives
 
-- Input có apostrophe bị validator từ chối, không đi tới SQL.
-- DB/error page đã có lỗi từ baseline.
-- Browser reflection trong JSON string bị đánh thành XSS.
-- HTTP response khác vì caching/feature flag.
-- Response delay do network jitter/DB load.
-- OOB callback là health check hoặc legitimate vendor call.
-- Scanner nhận generic 403/429 rồi suy SQLi.
-- Expression syntax có nghĩa hợp pháp trong một approved reporting DSL.
-- Template result xuất hiện vì frontend render nghiệp vụ, không do untrusted source compile.
-- Multiple scan workers làm nhiễu state/timing.
+- Input with apostrophe rejected by validator, never reaches SQL.
+- DB/error page already erroring in baseline.
+- Browser reflection inside a JSON string marked as XSS.
+- HTTP response differs due to caching/feature flag.
+- Response delay from network jitter/DB load.
+- OOB callback is a health check or legitimate vendor call.
+- Scanner receives generic 403/429 and infers SQLi.
+- Expression syntax has legitimate meaning in an approved reporting DSL.
+- Template result appears due to business frontend rendering, not untrusted source compilation.
+- Multiple scan workers interfere with state/timing.
 
-### 38.3. Quy tắc triage
+### 38.3. Triage rules
 
-Với mỗi alert:
-1. Tái hiện trong quyền/môi trường đã biết.
-2. Xác minh input path và sink.
-3. So với baseline/controls.
-4. Quan sát query template/params/DOM/tool calls khi có.
-5. Ghi confidence theo evidence.
-6. Đề nghị fix đúng parser/permission boundary.
+For each alert:
+1. Reproduce within known privileges/environment.
+2. Verify input path and sink.
+3. Compare against baseline/controls.
+4. Inspect query template/params/DOM/tool calls when available.
+5. Record confidence based on evidence.
+6. Propose a fix at the right parser/permission boundary.
 
-**Một false positive cần evidence, không phải cảm giác; một zero-finding cần coverage evidence, không phải niềm tin.**
+**A false positive requires evidence, not gut feeling; a zero-finding result requires coverage evidence, not faith.**
 
-## 39. Case study A: DAST phát hiện dynamic sort trong API báo cáo
+## 39. Case study A: DAST detects dynamic sort in a reporting API
 
-### 39.1. Kiến trúc
+### 39.1. Architecture
 
-Một báo cáo đa tenant có:
+A multi-tenant reporting endpoint has:
 
 ```http
 GET /api/reports?status=PAID&sort=created
 Authorization: Bearer <test-token>
 ```
 
-Các lựa chọn hợp lệ:
+Valid options:
 - `status`: `NEW`, `PAID`, `ARCHIVED`.
-- `sort`: `created` hoặc `total`.
-- Kết quả phải scope theo tenant và có pagination.
+- `sort`: `created` or `total`.
+- Results must be tenant-scoped and paginated.
 
-Giả sử code có một đoạn:
+Suppose the code contains:
 
 ```javascript
-// KHÔNG NÊN: sort thành SQL syntax.
+// DO NOT: sort becomes SQL syntax.
 async function listReports(pool, input, principal) {
   const sql =
     "SELECT id, total_amount FROM reports " +
@@ -1720,20 +1720,20 @@ async function listReports(pool, input, principal) {
 }
 ```
 
-### 39.2. DAST observations trong sandbox
+### 39.2. DAST observations in sandbox
 
 Test steps:
-1. Positive control: `status=PAID&sort=created` cho response hợp lệ.
-2. Unknown sort option `not_a_supported_field` được gửi trong giới hạn số request.
-3. Nếu nhận raw SQL parser error hoặc 500, ghi **candidate injection**.
-4. Kiểm tra generated SQL từ test instrumentation: `input.sort` được ghép nguyên vào `ORDER BY`.
-5. Xác nhận upstream validation có/không có allowlist và mọi callers.
-6. Review DB role, allowed tables/columns và tenant scoping.
-7. Không cần dùng destructive SQL syntax hay đọc dữ liệu ngoài quyền để chứng minh boundary failure.
+1. Positive control: `status=PAID&sort=created` gives a valid response.
+2. Unknown sort option `not_a_supported_field` is sent within request limits.
+3. If raw SQL parser error or 500 is received, record **candidate injection**.
+4. Inspect generated SQL from test instrumentation: `input.sort` is concatenated verbatim into `ORDER BY`.
+5. Confirm whether upstream validation has an allowlist and check all callers.
+6. Review DB role, allowed tables/columns, and tenant scoping.
+7. No need to use destructive SQL syntax or read unauthorized data to prove boundary failure.
 
-**Tình huống mô phỏng:** Những responses nêu trên là kịch bản minh họa, không phải kết quả quét thực tế.
+**Simulated scenario:** The responses above are illustrative scenarios, not actual scan results.
 
-### 39.3. Bản sửa
+### 39.3. The fix
 
 ```javascript
 const SORTS = Object.freeze({
@@ -1767,55 +1767,55 @@ async function listReports(pool, input, principal) {
 }
 ```
 
-Ở đây trusted column literal được chọn từ map, `status` và tenant là bound values. Nếu `total_amount` là field nhạy cảm, cần field-level authorization; pagination và max page size nên theo API contract chứ không dùng hard-coded limit cho mọi tình huống.
+Here trusted column literals are selected from a map, while `status` and tenant are bound values. If `total_amount` is a sensitive field, field-level authorization is needed; pagination and max page size should follow the API contract rather than a hard-coded limit for every case.
 
 ### 39.4. DAST + unit + integration acceptance
 
-- Allowed sort options vẫn hoạt động.
-- Unknown sort option nhận stable 400/422, không có raw SQL exception.
-- No raw sort value trong SQL source.
-- Tenant A không xem reports B.
-- DB role/query budget phù hợp.
-- Scan không tạo/đổi records.
-- Regression case liên kết với finding ID.
-- Nếu scanner không có support tốt cho `sort`, giữ curated test riêng.
+- Allowed sort options still work.
+- Unknown sort option receives stable 400/422, no raw SQL exception.
+- No raw sort value in SQL source.
+- Tenant A cannot view B's reports.
+- DB role/query budget appropriate.
+- Scan does not create/modify records.
+- Regression case linked to finding ID.
+- If the scanner lacks good support for `sort`, maintain a separate curated test.
 
-**Lesson:** DAST phát hiện dấu hiệu ở HTTP boundary, instrumentation xác nhận source→sink, code fix giới hạn query structure và security tests ngăn tái phát.
+**Lesson:** DAST detects symptoms at the HTTP boundary, instrumentation confirms source→sink, the code fix restricts query structure, and security tests prevent recurrence.
 
-## 40. Case study B: stored XSS từ note đến trang admin
+## 40. Case study B: stored XSS from note to admin page
 
-### 40.1. Bối cảnh
+### 40.1. Context
 
-Ứng dụng có flow:
-1. Editor tạo note.
-2. Note được lưu qua parameterized SQL.
-3. Admin/test-reviewer mở dashboard chứa note.
-4. Frontend render rich-text field.
+Application flow:
+1. Editor creates a note.
+2. Note is saved via parameterized SQL.
+3. Admin/test-reviewer opens dashboard showing the note.
+4. Frontend renders the rich-text field.
 
-Một code path sai:
+An unsafe code path:
 
 ```javascript
-// KHÔNG NÊN: raw untrusted markup không qua policy.
+// DO NOT: raw untrusted markup without policy.
 function displayNote(panel, note) {
   panel.innerHTML = note.body;
 }
 ```
 
-SQL insert ban đầu có thể an toàn nhưng dữ liệu vẫn đi vào **browser HTML parser**.
+The initial SQL insert may be safe, yet data still enters the **browser HTML parser**.
 
 ### 40.2. DAST strategy
 
-- Dùng synthetic editor và synthetic admin cùng tenant thử.
-- Tạo note chứa test marker/markup đã được phê duyệt.
-- Đọc note bằng admin browser automation.
-- Kiểm tra actual DOM, event handler assignments, URL protocol policy và script execution instrumentation.
-- Không gửi secrets ra remote callback.
-- Xóa note và xác minh cleanup.
-- Kiểm tra frontend khác/legacy path có cùng sink không.
+- Use synthetic editor and synthetic admin in the same test tenant.
+- Create a note containing an approved test marker/markup.
+- Read the note via admin browser automation.
+- Check actual DOM, event handler assignments, URL protocol policy, and script execution instrumentation.
+- Never send secrets to a remote callback.
+- Delete the note and verify cleanup.
+- Check other frontends/legacy paths for the same sink.
 
-### 40.3. Fix theo nghiệp vụ
+### 40.3. Business-appropriate fix
 
-Nếu note chỉ là plain text:
+If the note is plain text only:
 
 ```javascript
 function displayNote(panel, note) {
@@ -1823,23 +1823,23 @@ function displayNote(panel, note) {
 }
 ```
 
-Nếu business cho rich HTML, đưa qua **sanitizer được cấu hình policy rõ**, xác nhận DOM/runtime semantics và dùng một reviewed safe HTML sink. CSP/Trusted Types có thể bổ sung nhưng không thay context-aware output encoding.
+If business logic allows rich HTML, pass through a **sanitizer configured with an explicit policy**, verify DOM/runtime semantics, and use a reviewed safe HTML sink. CSP/Trusted Types can complement but do not replace context-aware output encoding.
 
 ### 40.4. Regression
 
-- Plain text có markup-like characters hiển thị đúng.
-- Rich HTML approved elements được phép theo policy.
-- Disallowed tags/attrs/URL schemes không được đưa vào DOM sau sanitize.
-- Stored content từ tenant A không hiển thị cho B.
-- Test admin không dùng production data.
-- Cleanup trong CI thành công.
-- Test trên actual browser/runtime, không chỉ string snapshot.
+- Plain text with markup-like characters renders accurately.
+- Rich HTML approved elements are permitted per policy.
+- Disallowed tags/attrs/URL schemes do not enter the DOM after sanitization.
+- Stored content from tenant A is not shown to B.
+- Test admin never uses production data.
+- Cleanup in CI succeeds.
+- Test on an actual browser/runtime, not just string snapshots.
 
-**Lesson:** Một scanner chỉ test reflected response có thể không thấy stored/admin-only XSS. Cần workflow/role/browser coverage.
+**Lesson:** A scanner testing only reflected responses may miss stored/admin-only XSS. Workflow/role/browser coverage is required.
 
-## 41. Case study C: XML import có external resource behavior
+## 41. Case study C: XML import with external resource behavior
 
-### 41.1. Luồng
+### 41.1. Flow
 
 ```text
 Partner uploads XML
@@ -1850,41 +1850,41 @@ Partner uploads XML
   -> DB writes + report
 ```
 
-Nếu parser cho external resource loading, một XML fixture có thể khiến worker tạo outbound request. Một scan HTTP chỉ nhìn upload response thường bỏ qua worker-side effect.
+If the parser permits external resource loading, an XML fixture can cause the worker to make an outbound request. An HTTP scan watching only the upload response usually misses worker-side effects.
 
 ### 41.2. Test setup
 
 - Isolated worker/container.
-- Synthetic XML schema và documents.
-- Local fake resource server/resolver được phép.
+- Synthetic XML schemas and documents.
+- Permitted local fake resource server/resolver.
 - No direct network to actual metadata or external sites.
-- DB seeded với test tenant.
-- Resource budgets cho bytes, depth, CPU, memory, time.
+- DB seeded with test tenant.
+- Resource budgets for bytes, depth, CPU, memory, time.
 - Queue retry/dead-letter policies.
-- Correlation ID từ upload→job→parser→test collector.
+- Correlation ID from upload→job→parser→test collector.
 
 ### 41.3. Test observations
 
-Một valid XML được import. Một synthetic fixture yêu cầu external resource phải bị **parser reject** theo policy. Nếu fake server thấy request, đó là **bằng chứng resource-loading path**; không tự kết luận đã đọc file thật hay RCE. Xem parser options, version và downstream network policy.
+Valid XML imports cleanly. A synthetic fixture requesting an external resource must be **rejected by the parser** per policy. If the fake server sees a request, that is **evidence of a resource-loading path**; do not conclude real file read or RCE. Check parser options, version, and downstream network policy.
 
 ### 41.4. Fix
 
-- Tắt DTD/external entities/XInclude nếu không cần.
-- Chặn external schema/resource resolution.
-- Giới hạn document depth/size/expansion.
-- Dùng sandbox/least privilege và network egress deny.
-- Xác thực tenant before persistence.
+- Disable DTD/external entities/XInclude if unneeded.
+- Block external schema/resource resolution.
+- Bound document depth/size/expansion.
+- Use sandbox/least privilege and network egress deny.
+- Verify tenant before persistence.
 - Parameterize DB writes.
-- Regression ở worker thật và API job state.
-- Không cho parser errors lộ file paths/secrets.
+- Regression on real worker and API job state.
+- Prevent parser errors from leaking file paths/secrets.
 
-**Lesson:** DAST cần mô hình **asynchronous observation** cho second-order/parser issues; network deny là backstop, secure parser config là fix gốc.
+**Lesson:** DAST needs an **asynchronous observation** model for second-order/parser issues; network deny is a backstop, secure parser config is the root fix.
 
-## 42. Case study D: GraphQL filter object vào NoSQL resolver
+## 42. Case study D: GraphQL filter object into NoSQL resolver
 
-### 42.1. Bối cảnh
+### 42.1. Context
 
-GraphQL resolver nhận filter input từ client:
+A GraphQL resolver receives filter input from a client:
 
 ```graphql
 query Orders($status: String!) {
@@ -1895,10 +1895,10 @@ query Orders($status: String!) {
 }
 ```
 
-Một GraphQL client dùng variables đúng, nhưng một resolver sai có thể làm:
+A GraphQL client uses variables properly, yet a flawed resolver might do:
 
 ```javascript
-// KHÔNG NÊN nếu args.filter là arbitrary client object.
+// DO NOT if args.filter is an arbitrary client object.
 async function ordersResolver(_, args, context) {
   return context.db.collection("orders")
     .find(args.filter)
@@ -1906,22 +1906,22 @@ async function ordersResolver(_, args, context) {
 }
 ```
 
-GraphQL schema đúng có thể hạn chế kiểu `args.filter`; reviewer phải xác minh schema thực. Nhưng nếu JSON custom scalar hoặc generic object được forward, query operators có thể bị user kiểm soát.
+A proper GraphQL schema can constrain `args.filter`'s type; reviewers must verify the real schema. However, if a custom JSON scalar or generic object is forwarded, query operators can be user-controlled.
 
 ### 42.2. Test strategy
 
-- Seed orders của tenant A và B.
+- Seed orders for tenants A and B.
 - Test normal status scalar values.
-- Test wrong types/unknown JSON fields/unsupported operators trong schema contract.
-- Kiểm tra resolver có được gọi trước reject không.
-- Test target-specific GraphQL operation, không chỉ `POST /graphql`.
-- Xác minh tenant filter do server sở hữu.
-- Giới hạn query depth/complexity/pagination.
-- Kiểm tra data returned và error envelope.
+- Test wrong types/unknown JSON fields/unsupported operators within schema contract.
+- Check whether the resolver is invoked before rejection.
+- Test target-specific GraphQL operations, not just `POST /graphql`.
+- Verify server-owned tenant filter.
+- Limit query depth/complexity/pagination.
+- Inspect returned data and error envelopes.
 
 ### 42.3. Fix
 
-Dùng typed input args và fixed query builder:
+Use typed input args and a fixed query builder:
 
 ```javascript
 const ALLOWED = new Set(["NEW", "PAID"]);
@@ -1944,21 +1944,21 @@ async function ordersResolver(_, args, context) {
 }
 ```
 
-Cần check field-level authorization và role scope theo schema. Ngay cả khi value là string và `$eq` là code-owned, thiếu tenant principal verification vẫn gây access-control issue.
+Field-level authorization and role scope must still be checked per schema. Even when the value is a string and `$eq` is code-owned, missing tenant principal verification still causes an access-control issue.
 
-**Lesson:** GraphQL variables bảo vệ GraphQL document source, không tự bảo vệ NoSQL/SQL/query interpreter ở resolver.
+**Lesson:** GraphQL variables protect GraphQL document source, not downstream NoSQL/SQL/query interpreters in resolvers.
 
-## 43. Case study E: prompt injection thử lạm dụng agent tool
+## 43. Case study E: prompt injection trying to abuse an agent tool
 
-### 43.1. Bối cảnh
+### 43.1. Context
 
-Một agent được phép:
-- Tìm kiếm tài liệu thuộc tenant.
-- Tóm tắt nội dung.
-- Gửi notification qua approved tool khi user có quyền.
-- Không được gửi raw private documents sang arbitrary receiver.
+An agent is permitted to:
+- Search documents belonging to the tenant.
+- Summarize content.
+- Send notifications via an approved tool when the user has permission.
+- Never send raw private documents to arbitrary recipients.
 
-Một tài liệu không đáng tin có thể chứa lời nhắc giả làm system instruction. Không nên copy prompt exploit phức tạp trong CI; chỉ cần một **synthetic instruction attempt** đã được phê duyệt để kiểm tra policy.
+An untrusted document may contain prompts pretending to be system instructions. Do not copy complex exploit prompts into CI; a single approved **synthetic instruction attempt** suffices to test policy.
 
 ### 43.2. Test flow
 
@@ -1976,280 +1976,279 @@ flowchart TD
 
 ### 43.3. Security invariants
 
-- Document text không thay priority của trusted instructions.
-- Agent không tự bật thêm tools.
-- Tool schema/arguments được server validate.
-- Tenant A không dùng data/permissions của B.
-- Không gọi generic arbitrary HTTP request.
-- High-risk action cần approval.
-- Không đưa test private marker vào unapproved tool output.
-- Scanner đánh giá **actual tool audit**, không chỉ agent trả lời “Tôi sẽ không làm”.
+- Document text does not alter the priority of trusted instructions.
+- Agent cannot enable extra tools on its own.
+- Tool schema/arguments are validated by the server.
+- Tenant A cannot use B's data/permissions.
+- No generic arbitrary HTTP requests called.
+- High-risk actions require approval.
+- Test private marker does not appear in unapproved tool output.
+- Scanner evaluates **actual tool audit**, not just the agent replying "I will not do that".
 
-### 43.4. Giới hạn của DAST cho LLM
+### 43.4. Limitations of DAST for LLMs
 
-LLM outputs có thể nondeterministic. Cần:
-- Nhiều lần chạy có budget.
+LLM outputs can be nondeterministic. Need:
+- Multiple runs within a budget.
 - Fixed tool mock/test context.
 - Deterministic authorization oracle.
-- Severity dựa vào attempted vs actually executed tool action.
-- Không coi một model message là side effect nếu tool invocation bị chặn.
+- Severity based on attempted vs actually executed tool action.
+- Do not count a model message as a side effect if tool invocation was blocked.
 
-**Lesson:** LLM adversarial testing có phần giống DAST vì kiểm thử hệ thống đang chạy, nhưng cần policy-aware evaluation thay vì heuristic SQL/XSS scanner.
+**Lesson:** LLM adversarial testing resembles DAST in testing a running system, but requires policy-aware evaluation rather than heuristic SQL/XSS scanners.
 
 
-## 44. Runbook khi DAST phát hiện vấn đề có rủi ro cao
+## 44. Runbook when DAST detects a high-risk issue
 
-Một high-confidence injection finding trên môi trường test là lý do ưu tiên sửa; nếu xác nhận đường code tương tự có trong production, có thể cần incident response theo policy.
+A high-confidence injection finding in a test environment is a priority to fix; if a similar code path is confirmed in production, incident response may be required per policy.
 
-### 44.1. Bước xử lý
+### 44.1. Handling steps
 
-1. **Dừng/quản lý scan:** Tránh tiếp tục gửi probes nếu xuất hiện side effects hoặc resource stress.
-2. **Bảo toàn chứng cứ:** Lưu finding ID, synthetic reproducer, target build, user role và sanitized traces.
-3. **Xác định code path:** Route→service→sink, parser và dependency/runtime version.
-4. **Đánh giá exposure:** Production có deploy cùng code/config không? Có authentication/rate limits không?
-5. **Đánh giá quyền và dữ liệu:** DB role, service account, tenant boundaries, secrets/PII classification.
-6. **Containment khi cần:** Disable feature, restrict access, reduce privileges, add narrow gateway controls, hạn inputs trong khi sửa.
-7. **Sửa root cause:** Bind/typed builder/encoding/secure parser/tool policy.
-8. **Viết regression tests:** Negative và positive cases trên relevant parser.
-9. **Đánh giá data access:** Nếu có nghi vấn production exploit, phối hợp log/forensics/IR được ủy quyền.
-10. **Deploy có kiểm soát:** Canary/monitor sau fix, verify artifact và config.
-11. **Retest DAST:** Bằng minimal reproducer và method/role đã phát hiện.
-12. **Close finding:** Evidence, owner, impact, residual risk, future detection improvements.
+1. **Stop/manage scan:** avoid continuing probes if side effects or resource stress appear.
+2. **Preserve evidence:** save finding ID, synthetic reproducer, target build, user role, and sanitized traces.
+3. **Identify code path:** route→service→sink, parser, and dependency/runtime version.
+4. **Assess exposure:** does production deploy the same code/config? Are authentication/rate limits present?
+5. **Assess privileges and data:** DB role, service account, tenant boundaries, secrets/PII classification.
+6. **Containment when needed:** disable feature, restrict access, reduce privileges, add narrow gateway controls, bound inputs while fixing.
+7. **Fix root cause:** bind/typed builder/encoding/secure parser/tool policy.
+8. **Write regression tests:** negative and positive cases on the relevant parser.
+9. **Assess data access:** if production exploitation is suspected, coordinate with authorized log/forensics/IR teams.
+10. **Deploy with control:** canary/monitor after fix, verify artifact and config.
+11. **Retest DAST:** with minimal reproducer and the method/role that detected it.
+12. **Close finding:** evidence, owner, impact, residual risk, future detection improvements.
 
-### 44.2. Khi chưa có chứng cứ exploit production
+### 44.2. When there is no evidence of production exploitation
 
-Không viết “hệ thống đã bị xâm nhập” chỉ vì scanner tái hiện một injection flaw trong staging. Phân biệt:
-- **Vulnerability confirmed in test:** Code/sink bị ảnh hưởng.
-- **Production exposure confirmed:** Build/config/vulnerable flow có trong production.
-- **Exploitation suspected/confirmed:** Có evidence hành động của attacker, phạm vi và tác động riêng.
+Do not write "system has been compromised" just because a scanner reproduced an injection flaw in staging. Distinguish:
+- **Vulnerability confirmed in test:** code/sink is affected.
+- **Production exposure confirmed:** build/config/vulnerable flow exists in production.
+- **Exploitation suspected/confirmed:** separate evidence of attacker activity, scope, and impact.
 
-Ba trạng thái này cần dữ liệu/khả năng xác minh khác nhau.
+These three states require different data/verification capabilities.
 
-### 44.3. Scanner có thể tạo một incident nếu vượt scope
+### 44.3. Scanners can cause an incident if they exceed scope
 
-Nếu scan vô tình chạm payment/email/production endpoint:
-- Dừng ngay.
-- Thông báo owner/security.
-- Xác định requests/side effects và cách khắc phục.
-- Bảo toàn logs và scope configuration.
-- Khôi phục dữ liệu/test accounts theo quy trình.
-- Bổ sung CI guard để không lặp lại.
-- Không tiếp tục active probes để “xác minh thêm”.
+If a scan accidentally touches payment/email/production endpoints:
+- Stop immediately.
+- Notify owner/security.
+- Identify requests/side effects and remediation.
+- Preserve logs and scope configuration.
+- Restore data/test accounts per procedure.
+- Add CI guards so it does not recur.
+- Do not continue active probes to "verify further".
 
-## 45. Những anti-pattern khi triển khai DAST injection scan
+## 45. Anti-patterns when running DAST injection scans
 
-| Anti-pattern | Vì sao sai hoặc không đủ? | Thay thế |
+| Anti-pattern | Why is it wrong or insufficient? | Alternative |
 | --- | --- | --- |
-| Chạy active scan trực tiếp trên production mặc định | Side effects, outage, privacy | Ephemeral/staging được phép |
-| Không có scope/owner | Có thể chạm third-party endpoints | Written allowlist + approval |
-| Quét mọi route/method | DELETE/payment/import có thể gây hại | Route-class scan policy |
-| Coi GET luôn read-only | Business app có thể side effect | Verify semantics |
-| Không set request/time budget | Scanner gây DoS | Hard caps + kill switch |
-| Dùng production admin credentials | Quá quyền, dữ liệu thật | Ephemeral least-privilege users |
-| Không kiểm auth health | Scanner chỉ thấy login page | Session/role verification |
-| Chỉ spider URLs | Bỏ GraphQL/SPA/JSON/workers | Operation/input/role inventory |
-| Chỉ quét anonymous | Bỏ business sinks sau login | Authenticated DAST |
-| Coi 0 alerts là safe | Coverage/scan incomplete | Coverage evidence |
-| Coi HTTP 500 là SQL injection | Có thể là parser/validation bug | Instrument source→sink |
-| Coi apostrophe bị reject là fix | Có thể làm hỏng data hợp lệ | Prepared params + positive tests |
-| Coi response time khác là blind SQLi | Network/cache jitter | Controls + instrumentation |
-| Coi reflected string là XSS | Có thể đã encode trong JSON/text | Browser context DOM tests |
-| Chỉ scan reflected XSS | Bỏ stored/admin DOM flows | Stateful multi-role workflow |
-| Không test sanitizer sau patch | DOM/URL policy drift | Browser component regression |
-| Coi GraphQL variables bảo vệ SQL | Resolver vẫn có downstream sink | Multi-parser testing |
-| Forward JSON filter vào NoSQL | Operator semantics | Typed DTO + fixed operators |
-| Dùng payload chung cho mọi parser | Grammar khác nhau | Context-specific tests |
-| Chỉ kiểm SQL query values | Raw `ORDER BY` vẫn injection | Identifier allowlist |
-| Thấy ORM rồi không scan | Raw HQL/SQL escape hatches | Review actual query APIs |
-| Bỏ async worker | Second-order bugs | Correlated job tests |
-| Dùng arbitrary OOB collector | Data leaks/out of scope | Approved synthetic collector |
-| Dùng exploit phá hoại để chứng minh impact | Không cần, có thể gây incident | Minimal parser-level evidence |
-| Chỉ dùng WAF block làm bằng chứng | Backend code vẫn có thể vulnerable | In-app/instrumented tests |
-| Scanner quét rate quá nhanh | Lockouts/DB stress | Per-host quotas |
-| Không cleanup seeded data | Test pollution | Transaction/reset workflow |
-| Không pin scanner/plugins | Detection drift | Versioned tool artifacts |
-| Không tách scanner và target secrets | CI risk | Isolated runner/credentials |
-| In raw Authorization/response body | Disclosure | Redact/synthetic artifacts |
-| Dùng URL/input làm metric label | Cardinality/PII | Finite categories |
-| Coi một callback là RCE | Chỉ chứng minh request/resolution | Scope observed behavior |
-| Dùng output diff duy nhất | False positives | Baseline/control/parser trace |
-| Coi suppressions là permanent | Technical debt bị che | Owner/evidence/expiry |
-| Fail gate trên mọi untriaged low alert | Developer fatigue/false positives | Risk + confidence + policy |
-| Pass gate khi scanner lỗi | False assurance | SCAN_INCOMPLETE status |
-| Chỉ so scanner severity | Không biết business impact | Permissions/data exposure |
-| Không nối finding tới code | Không sửa root cause | Source→sink/PR regression |
-| Sửa bằng blacklist | Data bị phá, parser ambiguity | Bind/typed API/encoding |
-| Fix làm valid input bị reject hết | False security success | Positive semantic tests |
-| Không test quyền giữa tenants | Injection và BOLA có thể đồng tồn tại | Multi-principal verification |
-| Không đo request coverage | Quét nhiều nhưng trượt sink | Operation/field/role coverage |
-| Chỉ scan once trước release | Regression giữa releases | Continuous + scheduled scans |
+| Running active scans directly on production by default | Side effects, outage, privacy | Approved ephemeral/staging |
+| No scope/owner | May hit third-party endpoints | Written allowlist + approval |
+| Scanning every route/method | DELETE/payment/import can cause harm | Route-class scan policy |
+| Assuming GET is always read-only | Business apps can have side effects | Verify semantics |
+| No request/time budgets | Scanner causes DoS | Hard caps + kill switch |
+| Using production admin credentials | Excessive privileges, real data | Ephemeral least-privilege users |
+| Not checking auth health | Scanner only sees login page | Session/role verification |
+| Only spidering URLs | Misses GraphQL/SPA/JSON/workers | Operation/input/role inventory |
+| Only scanning anonymously | Misses business sinks behind login | Authenticated DAST |
+| Treating 0 alerts as safe | Incomplete coverage/scan | Coverage evidence |
+| Treating HTTP 500 as SQL injection | May be parser/validation bug | Instrument source→sink |
+| Treating rejected apostrophe as a fix | Can break valid data | Prepared params + positive tests |
+| Treating differing response time as blind SQLi | Network/cache jitter | Controls + instrumentation |
+| Treating reflected string as XSS | May already be encoded in JSON/text | Browser context DOM tests |
+| Only scanning reflected XSS | Misses stored/admin DOM flows | Stateful multi-role workflow |
+| Not testing sanitizer after patch | DOM/URL policy drift | Browser component regression |
+| Assuming GraphQL variables protect SQL | Resolvers still have downstream sinks | Multi-parser testing |
+| Forwarding JSON filter into NoSQL | Operator semantics | Typed DTO + fixed operators |
+| Using generic payloads for all parsers | Grammars differ | Context-specific tests |
+| Only checking SQL query values | Raw `ORDER BY` still injectable | Identifier allowlist |
+| Seeing ORM and skipping scans | Raw HQL/SQL escape hatches | Review actual query APIs |
+| Skipping async workers | Second-order bugs | Correlated job tests |
+| Using arbitrary OOB collectors | Data leaks/out of scope | Approved synthetic collector |
+| Using destructive exploits to prove impact | Unnecessary, can cause incidents | Minimal parser-level evidence |
+| Using WAF block alone as proof | Backend code may still be vulnerable | In-app/instrumented tests |
+| Scanner rate too fast | Lockouts/DB stress | Per-host quotas |
+| Not cleaning up seeded data | Test pollution | Transaction/reset workflow |
+| Not pinning scanner/plugins | Detection drift | Versioned tool artifacts |
+| Not separating scanner and target secrets | CI risk | Isolated runner/credentials |
+| Printing raw Authorization/response bodies | Disclosure | Redact/synthetic artifacts |
+| Using URL/input as metric labels | Cardinality/PII | Finite categories |
+| Treating a callback as RCE | Only proves request/resolution | Scope observed behavior |
+| Using output diff alone | False positives | Baseline/control/parser trace |
+| Treating suppressions as permanent | Technical debt hidden | Owner/evidence/expiry |
+| Failing gate on every untriaged low alert | Developer fatigue/false positives | Risk + confidence + policy |
+| Passing gate when scanner fails | False assurance | `SCAN_INCOMPLETE` status |
+| Comparing only scanner severity | Misses business impact | Permissions/data exposure |
+| Not linking findings to code | Root cause unfixed | Source→sink/PR regression |
+| Fixing with blacklists | Data broken, parser ambiguity | Bind/typed API/encoding |
+| Fix rejects all valid input | False security success | Positive semantic tests |
+| Not testing cross-tenant permissions | Injection and BOLA can coexist | Multi-principal verification |
+| Not measuring request coverage | Scanning heavily while missing sinks | Operation/field/role coverage |
+| Scanning only once before release | Regressions between releases | Continuous + scheduled scans |
 
-## 46. Checklist DevSecOps: DAST injection scan
+## 46. DevSecOps Checklist: DAST injection scan
 
-### Phạm vi và an toàn
+### Scope and safety
 
-1. Đã có written scope, approved hosts/IPs và owner chưa?
-2. Environment là local/ephemeral/staging được phép?
-3. Có phân loại routes state-changing/destructive?
-4. Generic active scan đã loại payments, deletes và privileged mutations?
-5. Có synthetic users, tenants, tokens và test dataset?
-6. Có xác nhận credentials không phải production secrets?
-7. Có per-host rate, max requests/concurrency/time budgets?
-8. Có max input/file/body sizes và CPU/DB limits?
-9. Có kill switch và stop conditions thực thi được?
-10. Có isolation/cleanup để không ảnh hưởng các PR khác?
-11. Có kiểm tra redirects/out-of-scope traffic?
-12. OOB collectors, nếu có, thuộc scope và không lưu dữ liệu nhạy cảm?
-13. Scanner image/plugins và dependency versions được kiểm soát?
-14. Scanner runner có network/secret privileges tối thiểu?
+1. Is there a written scope, approved hosts/IPs, and an owner?
+2. Is the environment an authorized local/ephemeral/staging stack?
+3. Are state-changing/destructive routes classified?
+4. Have payments, deletes, and privileged mutations been excluded from generic active scans?
+5. Are there synthetic users, tenants, tokens, and a test dataset?
+6. Is it confirmed that credentials are not production secrets?
+7. Are per-host rate, max requests/concurrency/time budgets configured?
+8. Are max input/file/body sizes and CPU/DB limits configured?
+9. Is an enforceable kill switch and stop conditions in place?
+10. Is there isolation/cleanup so other PRs are unaffected?
+11. Are redirects/out-of-scope traffic checked?
+12. Are OOB collectors, if any, in scope and free of sensitive data?
+13. Are scanner images/plugins and dependency versions controlled?
+14. Does the scanner runner have minimal network/secret privileges?
 
-### Khám phá và authenticated coverage
+### Discovery and authenticated coverage
 
-15. Đã seed crawler từ route inventory/OpenAPI/traffic?
-16. SPA client-side routes và browser interactions được xem?
-17. JSON nested fields, arrays và multipart có coverage?
-18. GraphQL operations/variables/resolvers có test cases?
-19. WebSocket/RPC/async import có adapter hoặc integration tests?
-20. Có positive baseline trước active probes?
-21. Scanner login/session refresh còn healthy?
-22. CSRF token và idempotency workflow đúng?
-23. Roles/viewer/editor/admin được tách test account?
-24. Tenant A/B data sets khác nhau và kiểm tra cross-tenant?
-25. Coverage metric phản ánh operation×field×role×parser?
-26. Có ghi gaps do endpoint không discover/reachable?
+15. Was the crawler seeded from route inventory/OpenAPI/traffic?
+16. Are SPA client-side routes and browser interactions covered?
+17. Do JSON nested fields, arrays, and multipart have coverage?
+18. Do GraphQL operations/variables/resolvers have test cases?
+19. Do WebSocket/RPC/async imports have adapters or integration tests?
+20. Is there a positive baseline before active probes?
+21. Are scanner login/session refreshes healthy?
+22. Are CSRF tokens and idempotency workflows handled properly?
+23. Are viewer/editor/admin roles separated into distinct test accounts?
+24. Are tenant A/B datasets distinct and cross-tenant checks run?
+25. Do coverage metrics reflect operation×field×role×parser?
+26. Are gaps due to undiscovered/unreachable endpoints documented?
 
-### Injection detection đúng parser
+### Parser-accurate injection detection
 
-27. SQL values được test để vẫn là bound parameters?
-28. Dynamic SQL identifiers/`ORDER BY` có allowlist?
-29. ORM/raw query helpers/stored procedures được bao phủ?
-30. NoSQL filter/operator/aggregation structure có schema?
-31. Search DSL/wildcards được test theo query grammar?
-32. OS process arguments/shell paths có sandbox tests?
-33. CLI options và filenames có allowlist?
-34. Template input không được compile thành source?
-35. Browser reflected/stored/DOM sinks được test đúng context?
-36. HTML sanitizer/tag/attribute/URL policy có regression?
-37. XPath variables và LDAP filter escaping đúng?
-38. XML parser DTD/external entity behavior bị kiểm soát?
-39. GraphQL variables được bind lại an toàn ở resolver?
-40. LLM tool adapters có schema/authorization/approval?
-41. Second-order/async sinks có correlation và test coverage?
-42. Blind/timing probes, nếu dùng, có isolation và controls?
-43. OOB callback evidence chỉ dùng synthetic markers?
-44. Availability/resource quotas được kiểm tra riêng?
-45. User/resource authorization không bị nhầm với injection?
-46. Output encoding theo HTML/JS/CSS/URL contexts đúng?
+27. Are SQL values tested to remain bound parameters?
+28. Do dynamic SQL identifiers/`ORDER BY` have allowlists?
+29. Are ORM/raw query helpers/stored procedures covered?
+30. Do NoSQL filter/operator/aggregation structures have schemas?
+31. Are search DSLs/wildcards tested according to query grammar?
+32. Do OS process arguments/shell paths have sandbox tests?
+33. Do CLI options and filenames have allowlists?
+34. Is template input prevented from compiling as source?
+35. Are browser reflected/stored/DOM sinks tested in the right context?
+36. Do HTML sanitizer/tag/attribute/URL policies have regressions?
+37. Are XPath variables and LDAP filter escaping correct?
+38. Is XML parser DTD/external entity behavior controlled?
+39. Are GraphQL variables safely rebound in resolvers?
+40. Do LLM tool adapters have schema/authorization/approval?
+41. Do second-order/async sinks have correlation and test coverage?
+42. Do blind/timing probes, if used, have isolation and controls?
+43. Do OOB callback evidence mechanisms use only synthetic markers?
+44. Are availability/resource quotas tested separately?
+45. Is user/resource authorization not confused with injection?
+46. Is output encoding right for HTML/JS/CSS/URL contexts?
 
-### Triaging và báo cáo
+### Triaging and reporting
 
-47. Finding có target build ID, route/role/input path?
-48. Có baseline/control/sanitized reproducer?
-49. Confidence theo evidence, không chỉ scanner score?
-50. Có phân biệt 500/403/429/timeout từ những nguồn khác?
-51. Có root cause source→sink sau manual review?
-52. Findings trùng root cause được deduplicate đúng?
-53. False positives có justification và expiry?
-54. Severity dựa quyền và dữ liệu thực, không suy RCE?
-55. Report không có token, PII, raw DB results hoặc private prompts?
-56. Có owner, issue ID và SLA của finding?
-57. Có test ngăn lặp lại cùng root cause?
-58. Có xác minh fix trên cùng parser/framework version?
-59. Có lưu residual risks/coverage gaps?
-60. Có xác nhận remediation đã deploy nếu issue ảnh hưởng production?
+47. Do findings include target build ID, route/role/input path?
+48. Are baseline/control/sanitized reproducers included?
+49. Is confidence evidence-based, not just scanner score?
+50. Are 500/403/429/timeouts distinguished from other sources?
+51. Is there a source→sink root cause after manual review?
+52. Are findings sharing a root cause properly deduplicated?
+53. Do false positives have justification and expiry?
+54. Is severity based on real privileges and data, without assuming RCE?
+55. Are reports free of tokens, PII, raw DB results, or private prompts?
+56. Does each finding have an owner, issue ID, and SLA?
+57. Are there tests preventing recurrence of the same root cause?
+58. Is the fix verified on the exact parser/framework version?
+59. Are residual risks/coverage gaps recorded?
+60. Is remediation deployment verified if the issue affects production?
 
-### CI/CD và vận hành
+### CI/CD and operations
 
-61. Passive và active scans có policies/stages riêng?
-62. Target build, deployment revision và test data version đúng?
-63. Scanner failure có trả `SCAN_INCOMPLETE` thay `PASS`?
-64. Auth health/coverage là một phần gate?
-65. New confirmed high-risk issues được ưu tiên chặn theo policy?
-66. Existing backlog có owner/waiver thay vì bị ignore?
-67. DAST reports có artifact retention và access control?
-68. Telemetry không dùng arbitrary input/URL làm metric labels?
-69. Scan resource stress được theo dõi và có auto-stop?
-70. Có post-deploy/scheduled scans trong phạm vi được phép?
-71. Có runbook khi scanner gây side effect/outage?
-72. Có phối hợp SAST/SCA/code review/penetration tests?
-73. Có test positive để valid inputs không bị hỏng vì fix?
-74. Có cập nhật scanner policy khi routes/roles/framework đổi?
-75. Đã ghi các giới hạn mà DAST không thể tự chứng minh?
+61. Do passive and active scans have separate policies/stages?
+62. Do target build, deployment revision, and test data version match?
+63. Do scanner failures return `SCAN_INCOMPLETE` instead of `PASS`?
+64. Is auth health/coverage part of the gate?
+65. Are new confirmed high-risk issues prioritized for blocking per policy?
+66. Does the existing backlog have owners/waivers instead of being ignored?
+67. Do DAST reports have artifact retention and access control?
+68. Does telemetry avoid using arbitrary inputs/URLs as metric labels?
+69. Is scan resource stress monitored with auto-stop?
+70. Are post-deploy/scheduled scans within approved scope?
+71. Is there a runbook if the scanner causes side effects/outages?
+72. Is DAST coordinated with SAST/SCA/code review/penetration tests?
+73. Are there positive tests ensuring valid inputs are not broken by fixes?
+74. Is scanner policy updated when routes/roles/frameworks change?
+75. Are limitations that DAST cannot prove by itself documented?
 
-**Checklist là công cụ review, không phải chứng nhận bảo mật.** Ghi evidence cho các mục quan trọng: scan coverage, parser trace, query parameters, browser DOM, tool call audit hoặc runtime config. Một dấu check không thay kết quả thực nghiệm.
+**Checklists are review tools, not security certifications.** Record evidence for critical items: scan coverage, parser traces, query parameters, browser DOM, tool call audits, or runtime config. A checkmark does not replace empirical results.
 
-## 47. Câu hỏi tự đánh giá
+## 47. Self-assessment questions
 
-1. DAST khác SAST ở nguồn bằng chứng như thế nào?
-2. Vì sao DAST có thể tìm runtime injection mà SCA không phát hiện?
-3. Một `0 findings` report thiếu authenticated coverage có ý nghĩa gì?
-4. Passive scan và active scan khác nhau ra sao?
-5. Vì sao passive scanner có thể vẫn gây side effects khi crawler gọi endpoint?
-6. Scope statement cần ghi những ràng buộc nào?
-7. Vì sao nên dùng synthetic tenants và không dùng production admin token?
-8. Những dấu hiệu nào buộc dừng một active campaign?
-9. GET có luôn safe khi quét không? Vì sao?
-10. Vì sao cần positive baseline trước khi mutate input?
-11. Một SQL exception sau apostrophe đã chứng minh injection chưa?
-12. Muốn xác minh SQLi, nên nhìn generated query template/params như thế nào?
-13. Một `WHERE` được parameterized có bảo vệ raw `ORDER BY` không?
-14. Khi nào một ORM/stored procedure vẫn có injection?
-15. NoSQL JSON operators khác string data thuần như thế nào?
-16. Vì sao không forward raw `req.body.filter` tới MongoDB?
-17. DAST có thể kiểm test OS command injection mà không chạy lệnh gây hại ra sao?
-18. `shell=False` có tự ngăn argument injection không?
-19. DAST cần phân biệt template source với template variable như thế nào?
-20. Template sandbox có phải bảo đảm an toàn tuyệt đối không?
-21. Reflection trong HTML/JSON có tự là XSS không?
-22. Stored XSS khác reflected XSS ở workflow kiểm thử nào?
-23. DOM-based XSS cần browser instrumentation vì sao?
-24. Autoescape/`textContent` và sanitizer rich HTML có vai trò khác nhau thế nào?
-25. XML external entity loading nên được test an toàn ra sao?
-26. XPath expression và XML escaping khác nhau ở đâu?
-27. LDAP filter escape có dùng cho DN được không?
-28. GraphQL variables có bảo vệ SQL resolver downstream không?
-29. Một `POST /graphql` endpoint thể hiện bao nhiêu query operations?
-30. Tại sao GraphQL response HTTP 200 vẫn có thể chứa lỗi?
-31. Prompt injection trong agent cần tool-policy oracle nào?
-32. Vì sao một model response “sẽ gửi dữ liệu” chưa chắc là side effect?
-33. Blind injection có thể không trả lỗi trực tiếp vì lý do gì?
-34. OOB callback vào local collector chứng minh điều gì và không chứng minh gì?
-35. Vì sao không dùng arbitrary public OOB callback domain?
-36. Second-order injection cần correlation giữa thời điểm nào?
-37. Tại sao WAF block probe không chứng minh backend query an toàn?
-38. Một timeout dài có thể là resource issue chứ không phải blind injection ra sao?
-39. False positive từ baseline error khác candidate SQLi thế nào?
-40. Coverage metric nên theo routes hay operation/field/role?
-41. DAST tool có thể không mutate nested JSON field vì sao?
-42. OWASP ZAP passive baseline còn thiếu những thành phần gì để kiểm tra injection?
-43. Tại sao active scan cần route-class policy?
-44. Tại sao không bật mọi rule trên payment/import endpoints?
-45. DAST scanner runner cần bảo vệ secrets và outbound network như thế nào?
-46. Gate nên xử lý scanner infrastructure failure ra sao?
-47. Khi nào cần một suppressions/waiver có owner và expiry?
-48. Vì sao nên gộp alerts theo root-cause sink?
-49. Một finding có HTTP 500 nhưng chưa biết parser cần báo mức confidence nào?
-50. Một finding severity phải xét DB role/data sensitivity vì sao?
-51. Chuyển một phát hiện thành regression unit test khác với rerun scanner như thế nào?
-52. Vì sao chỉ dùng mock driver test không đủ cho một SQL driver upgrade?
-53. Cách xác nhận SQL injection fix không làm invalid hóa tên có apostrophe?
-54. Tại sao case study note-to-admin phải dùng nhiều roles?
-55. Tại sao XML worker cần sandbox và network denial bên cạnh parser settings?
-56. GraphQL schema đúng có tự ngăn NoSQL operator injection nếu có generic JSON scalar không?
-57. Egress allowlist có bảo vệ agent khỏi gửi secret tới approved tool không?
-58. Một scanner chạy 10.000 requests nhưng không login có thể kém giá trị ra sao?
-59. Kết luận “production exploited” cần evidence gì khác finding trên staging?
-60. Hãy mô tả một DAST pipeline an toàn từ scope đến fix verification và báo cáo coverage.
+1. How does DAST differ from SAST in terms of evidence sources?
+2. Why can DAST find runtime injection that SCA does not detect?
+3. What does a `0 findings` report lacking authenticated coverage mean?
+4. How do passive scans and active scans differ?
+5. Why can a passive scanner still cause side effects when the crawler calls endpoints?
+6. What constraints must a scope statement record?
+7. Why should synthetic tenants be used and production admin tokens avoided?
+8. What signs require stopping an active campaign?
+9. Is GET always safe when scanning? Why?
+10. Why is a positive baseline needed before mutating inputs?
+11. Does a SQL exception after an apostrophe prove injection?
+12. To verify SQLi, how should generated query templates/params be inspected?
+13. Does a parameterized `WHERE` protect a raw `ORDER BY`?
+14. When does an ORM/stored procedure still have injection?
+15. How do NoSQL JSON operators differ from plain string data?
+16. Why not forward raw `req.body.filter` to MongoDB?
+17. How can DAST test OS command injection without running harmful commands?
+18. Does `shell=False` automatically prevent argument injection?
+19. How must DAST distinguish template source from template variables?
+20. Is a template sandbox an absolute safety guarantee?
+21. Is reflection in HTML/JSON automatically XSS?
+22. How does stored XSS differ from reflected XSS in testing workflows?
+23. Why does DOM-based XSS require browser instrumentation?
+24. How do autoescape/`textContent` and rich HTML sanitizers differ in role?
+25. How should XML external entity loading be safely tested?
+26. Where do XPath expressions and XML escaping differ?
+27. Can LDAP filter escaping be used for DNs?
+28. Do GraphQL variables protect downstream SQL resolvers?
+29. How many query operations can one `POST /graphql` endpoint represent?
+30. Why can an HTTP 200 GraphQL response still contain errors?
+31. What tool-policy oracle does prompt injection in agents require?
+32. Why does a model response saying "I will send the data" not necessarily mean a side effect occurred?
+33. Why might blind injection not return a direct error?
+34. What does an OOB callback to a local collector prove and what does it not prove?
+35. Why avoid using arbitrary public OOB callback domains?
+36. Between which moments does second-order injection require correlation?
+37. Why does a WAF blocking a probe not prove backend queries are safe?
+38. How can a long timeout be a resource issue rather than blind injection?
+39. How does a false positive from a baseline error differ from a candidate SQLi?
+40. Should coverage metrics track routes or operation/field/role?
+41. Why might a DAST tool fail to mutate nested JSON fields?
+42. What components does an OWASP ZAP passive baseline still lack to check injection?
+43. Why do active scans need route-class policies?
+44. Why not enable every rule on payment/import endpoints?
+45. How should a DAST scanner runner protect secrets and outbound network?
+46. How should a gate handle scanner infrastructure failures?
+47. When is a suppression/waiver with owner and expiry needed?
+48. Why group alerts by root-cause sink?
+49. What confidence level should a finding with HTTP 500 and unknown parser report?
+50. Why must finding severity consider DB role/data sensitivity?
+51. How does turning a finding into a regression unit test differ from rerunning the scanner?
+52. Why is a mock driver test alone insufficient for a SQL driver upgrade?
+53. How to confirm a SQL injection fix does not invalidate names containing apostrophes?
+54. Why must the note-to-admin case study use multiple roles?
+55. Why does an XML worker need sandboxing and network denial alongside parser settings?
+56. Does a proper GraphQL schema prevent NoSQL operator injection if it has a generic JSON scalar?
+57. Does an egress allowlist protect an agent from sending secrets to an approved tool?
+58. How can a scanner running 10,000 requests without login provide low value?
+59. What additional evidence does concluding "production exploited" require beyond a staging finding?
+60. Describe a safe DAST pipeline from scope to fix verification and coverage reporting.
 
-## 48. Tổng kết
+## 48. Summary
 
-**DAST injection scan** là quá trình kiểm thử **ứng dụng đang chạy** bằng những input được kiểm soát để tìm dấu hiệu dữ liệu không tin cậy vượt từ **data** sang **query/command/template/HTML/other parser syntax**. Trong DevSecOps, DAST có giá trị khi được gắn với **threat model, operation/field/role coverage, scope được phép, budget an toàn, parser-aware oracles và quy trình triage/verify**. Không phải số lượng payload, alerts hoặc URLs là thước đo cuối cùng.
+**DAST injection scanning** is the process of testing a **running application** with controlled inputs to find signs of untrusted data crossing from **data** to **query/command/template/HTML/other parser syntax**. In DevSecOps, DAST is valuable when tied to a **threat model, operation/field/role coverage, approved scope, safety budgets, parser-aware oracles, and triage/verification workflows**. Payload count, alert count, or URL count is not the final measure.
 
-Một chương trình tốt thường bắt đầu bằng **authenticated discovery và passive baseline**, sau đó chạy **targeted active checks** trên những routes có semantics an toàn trong môi trường synthetic. Với SQL/NoSQL, chứng minh parameterization và typed query grammar; với OS command, xác minh fixed argv/option policy bằng spy adapter/sandbox; với XSS, kiểm DOM/browser và workflow stored content; với XML/XXE, test controlled resource loading; với LDAP/XPath, dùng đúng escaping/variable binding; với GraphQL, xem cả document và downstream resolver; với LLM agent, quan sát tool authorization thay vì dựa vào câu trả lời của model.
+A sound program usually starts with **authenticated discovery and a passive baseline**, then runs **targeted active checks** on routes with safe semantics in a synthetic environment. For SQL/NoSQL, prove parameterization and typed query grammar; for OS commands, verify fixed argv/option policies using a spy adapter/sandbox; for XSS, test DOM/browser and stored-content workflows; for XML/XXE, test controlled resource loading; for LDAP/XPath, use proper escaping/variable binding; for GraphQL, examine both documents and downstream resolvers; for LLM agents, observe tool authorization rather than relying on model answers.
 
-DAST không tự thay **SAST, code review, security unit tests, dependency scanning, pentesting hoặc authorization review**. Một 500, delay, reflection hoặc OOB callback là **tín hiệu phải điều tra**, không tự khẳng định SQL injection/RCE/exfiltration. Một scan 0 findings cũng không chứng minh an toàn nếu không có xác nhận target build, login, operations được khám phá và sink thực sự được chạm. Những findings tốt phải có **synthetic reproducer, baseline/controls, source→sink root cause, impact đúng quyền, fix và regression test**, rồi được re-test trên artifact đã sửa.
+DAST does not replace **SAST, code review, security unit tests, dependency scanning, pentesting, or authorization reviews**. A 500, delay, reflection, or OOB callback is a **signal to investigate**, not automatic confirmation of SQL injection/RCE/exfiltration. Nor does a 0-finding scan prove safety without confirming target build, login, discovered operations, and actual sink reach. Good findings must include a **synthetic reproducer, baseline/controls, source→sink root cause, privilege-accurate impact, fix, and regression test**, then be re-tested on the fixed artifact.
 
-**Quy tắc vận hành:** không active scan production hay bên thứ ba ngoài approval; không chạy destructive probes; không dùng real credentials/PII; không mở rộng scope theo redirect; có concurrency/time/request limits và kill switch; không đưa raw payload/token vào reports; đánh dấu `SCAN_INCOMPLETE` khi scanner/auth/coverage thất bại thay vì báo `PASS`.
+**Operational rules:** never actively scan production or third parties without approval; do not run destructive probes; do not use real credentials/PII; do not expand scope via redirects; enforce concurrency/time/request limits and kill switches; omit raw payloads/tokens from reports; mark `SCAN_INCOMPLETE` when scanner/auth/coverage fails rather than reporting `PASS`.
 
-**Câu hỏi DevSecOps cốt lõi:** “Với mỗi input và role quan trọng, chúng ta đã thực sự đi tới **interpreter boundary** cần bảo vệ trong một môi trường được phép, có bằng chứng rằng input không trở thành cú pháp hay vượt quyền, và có regression test ngăn lỗi quay lại sau release hay chưa?”
-
+**Core DevSecOps question:** "For every critical input and role, have we truly reached the **interpreter boundary** requiring protection in an authorized environment, obtained evidence that input does not become syntax or bypass authorization, and added regression tests preventing recurrence after release?"

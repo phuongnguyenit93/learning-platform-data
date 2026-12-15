@@ -1,30 +1,30 @@
-# Quản lý token ngắn hạn và xử lý hết hạn
+# Managing Short-Lived Tokens and Handling Expiration
 
-Trong tích hợp máy với máy, service account thường nhận access token từ Keycloak rồi dùng token để gọi API. Token có thời hạn ngắn giúp giới hạn thời gian sử dụng một token bị lộ, nhưng đòi hỏi workload biết lúc nào cần xin token mới và xử lý đúng khi token hết hạn hoặc bị từ chối.
+In machine-to-machine integrations, a service account typically obtains an access token from Keycloak and uses it to call APIs. Short-lived tokens limit the window in which a leaked token can be used, yet require workloads to know when to request a new token and handle expiration or rejection properly.
 
-Một cơ chế quản lý token tốt cần cân bằng ba mục tiêu: không dùng token quá hạn, không xin token cho mọi request và không tạo đợt tải đồng loạt khi nhiều tiến trình cùng làm mới. Nó cũng phải phân biệt lỗi token với thiếu quyền và tránh gửi lại thao tác ghi ngoài ý muốn.
+A solid token management mechanism balances three goals: never using expired tokens, not requesting a token for every request, and avoiding thundering-herd spikes when many processes refresh together. It must also distinguish token errors from insufficient permissions and avoid retrying unintended write operations.
 
-Bài học tập trung vào service account dùng Client Credentials trong Keycloak, độc lập với ngôn ngữ hoặc framework triển khai workload.
+This lesson focuses on service accounts using Client Credentials in Keycloak, independent of the workload's language or framework.
 
-## 1. Thời hạn token giải quyết vấn đề gì?
+## 1. What Problem Does Token Lifetime Solve?
 
-Access token là bằng chứng được API chấp nhận theo các điều kiện như issuer, audience, thời hạn và quyền. Với Bearer token thông thường, bên giữ token có thể sử dụng nó trong phạm vi còn được chấp nhận.
+An access token is proof accepted by an API under conditions such as issuer, audience, lifetime, and permissions. With standard Bearer tokens, whoever holds the token can use it while it remains accepted.
 
-Thời hạn ngắn làm giảm cửa sổ sử dụng token bị lộ, đồng thời giúp những thay đổi về quyền được phản ánh qua token mới thường xuyên hơn. Nó không tự ngăn một kẻ đã có credential của client tiếp tục xin token mới.
+Short lifetimes shrink the window of exposure for a leaked token while allowing permission changes to be reflected in new tokens more frequently. They do not prevent an attacker who already holds the client credentials from continuing to request new tokens.
 
-Cần phân biệt:
+Distinguish:
 
-| Dữ liệu | Mục đích | Vòng đời |
+| Data | Purpose | Lifecycle |
 |---|---|---|
-| Client secret hoặc khóa riêng | Chứng minh danh tính workload với Keycloak | Được quản lý và xoay theo chính sách credential |
-| Access token | Gọi API trong phạm vi đã được cấp | Ngắn hạn theo cấu hình token |
-| Refresh token nếu được cấu hình hỗ trợ | Xin token mới theo cơ chế refresh | Có chính sách riêng và cũng là dữ liệu nhạy cảm |
+| Client secret or private key | Proves workload identity to Keycloak | Managed and rotated per credential policy |
+| Access token | Calls APIs within granted scope | Short-lived per token configuration |
+| Refresh token if configured and supported | Requests new tokens via refresh mechanism | Has its own policy and is also sensitive data |
 
-Trong Client Credentials thông dụng, workload xin access token mới bằng client authentication. Không thiết kế dựa trên giả định rằng token response luôn có refresh token. Nếu môi trường bật một khả năng refresh đặc thù, phải kiểm tra phiên bản, cấu hình, cách bảo vệ và vòng đời riêng của nó.
+In standard Client Credentials, the workload requests a new access token via client authentication. Do not design around the assumption that the token response always contains a refresh token. If an environment enables a specialized refresh capability, check its version, configuration, protection, and separate lifecycle.
 
-## 2. Đọc thời gian hiệu lực đúng cách
+## 2. Reading Validity Timestamps Properly
 
-Token response thường có `expires_in`, ví dụ:
+The token response typically includes `expires_in`, for example:
 
 ```json
 {
@@ -34,368 +34,368 @@ Token response thường có `expires_in`, ví dụ:
 }
 ```
 
-`expires_in` biểu diễn thời gian sống theo giây trong response. Con số 300 chỉ minh họa, không phải giá trị cố định của mọi client Keycloak.
+`expires_in` represents the lifetime in seconds in the response. The number 300 is illustrative only, not a fixed value for every Keycloak client.
 
-Nếu access token là JWT, có thể có các claim thời gian:
+If the access token is a JWT, it may carry time claims:
 
-| Claim | Ý nghĩa |
+| Claim | Meaning |
 |---|---|
-| `iat` | Thời điểm phát hành |
-| `exp` | Thời điểm hết hạn |
-| `nbf` nếu có | Thời điểm sớm nhất token được chấp nhận |
+| `iat` | Issuance time |
+| `exp` | Expiration time |
+| `nbf` if present | Earliest time the token is accepted |
 
-Các claim này sử dụng thời gian tuyệt đối theo quy ước của JWT. API phải xác minh chúng cùng chữ ký và các điều kiện khác theo cơ chế tin cậy đã cấu hình.
+These claims use absolute timestamps per JWT conventions. The API must verify them along with the signature and other conditions per the configured trust mechanism.
 
-### 2.1. Giải mã JWT không đồng nghĩa xác minh token
+### 2.1. Decoding a JWT Is Not Verifying a Token
 
-Workload có thể đọc `exp` của token do nó vừa nhận từ endpoint tin cậy để hỗ trợ lập lịch. Việc đọc payload không biến dữ liệu đó thành bằng chứng cho một quyết định cấp quyền.
+The workload may read `exp` from a token it just received from a trusted endpoint to assist scheduling. Reading the payload does not turn that data into evidence for an authorization decision.
 
-Resource server vẫn phải xác minh token đúng cách. Không nhận một chuỗi token tùy ý từ bên ngoài, chỉ đọc `exp` rồi coi đó là một token được phép sử dụng.
+The resource server must still verify the token properly. Never accept an arbitrary external token string, read only `exp`, and treat it as an authorized token.
 
-Cũng không giả định mọi access token sẽ luôn là JWT đọc được. Cơ chế cache của bên gọi có thể dựa vào metadata phản hồi như `expires_in`, với hợp đồng và kiểm tra response phù hợp.
+Nor should you assume every access token will always be a readable JWT. The caller's caching mechanism can rely on response metadata such as `expires_in`, paired with an appropriate contract and response validation.
 
-### 2.2. Không hardcode thời hạn thực tế
+### 2.2. Do Not Hardcode Actual Lifetimes
 
-Thời hạn có thể chịu ảnh hưởng của cấu hình realm, client và khả năng từng phiên bản. Khi thay cấu hình, token đã phát hành không tự đổi `exp`.
+Lifetimes can be influenced by realm settings, client settings, and version capabilities. When settings change, already-issued tokens do not change their `exp`.
 
-Workload nên sử dụng thời hạn của token response thực tế. Nếu response thiếu dữ liệu cần thiết hoặc trả thời hạn không hợp lệ, không mặc định cache token vô thời hạn.
+The workload should use the actual token response lifetime. If a response lacks required fields or returns an invalid lifetime, never default to caching the token indefinitely.
 
-## 3. Phân biệt mốc làm mới và mốc ngừng sử dụng
+## 3. Distinguishing Renewal Time and Stop-Using Time
 
-Chờ đúng giây hết hạn mới xin token tạo ra một khoảng trống dễ gây lỗi. Ngược lại, làm mới quá sớm làm tăng tải không cần thiết.
+Waiting until the exact second of expiration to request a token creates an error-prone gap. Conversely, renewing too early adds unnecessary load.
 
-Nên có hai mốc riêng:
+Maintain two separate milestones:
 
 ```text
 renew_at:
-  Bắt đầu cố gắng xin token mới.
+  Start attempting to request a new token.
 
 safe_until:
-  Không tiếp tục sử dụng token cũ sau mốc an toàn này.
+  Stop using the old token after this safety cutoff.
 ```
 
-Khoảng từ `renew_at` đến `safe_until` cho phép xử lý một gián đoạn ngắn của token endpoint mà vẫn dùng token cũ nếu nó còn đủ hiệu lực và chính sách hệ thống cho phép.
+The window between `renew_at` and `safe_until` absorbs brief token endpoint disruptions while still using the old token if it remains sufficiently valid and system policy allows it.
 
-### 3.1. Dùng đồng hồ monotonic cho lịch cục bộ
+### 3.1. Use a Monotonic Clock for Local Scheduling
 
-Đồng hồ hệ thống theo giờ thực có thể nhảy khi đồng bộ thời gian. Để tính khoảng chờ trong tiến trình, nên dùng đồng hồ monotonic, tức loại đồng hồ đo khoảng thời gian không bị điều chỉnh như giờ lịch.
+Wall-clock system time can jump during time synchronization. For computing durations inside a process, use a monotonic clock—one that measures elapsed time without calendar adjustments.
 
-Một cách tính bảo thủ là ghi nhận thời điểm ngay trước khi gửi request xin token:
+A conservative calculation records the timestamp immediately before sending the token request:
 
 ```text
-t_send = thời điểm monotonic trước request thành công
-L = expires_in nhận được
-M = khoảng dự phòng an toàn
-R = thời gian dành trước cho làm mới
-J = độ lệch ngẫu nhiên để phân tán làm mới
+t_send = monotonic time before the successful request
+L = received expires_in
+M = safety margin
+R = lead time reserved for renewal
+J = random jitter to spread renewals
 
 safe_until = t_send + L - M
 renew_at   = safe_until - R - J
 ```
 
-Dùng mốc gửi request giúp không cộng thêm toàn bộ độ trễ nhận response vào thời gian token được coi là còn dùng được. Cần kiểm tra lại khi nhận response: nếu token không còn đủ thời gian an toàn thì không lưu nó như một token sử dụng lâu dài.
+Using the send timestamp avoids adding the entire response latency to the duration the token is considered usable. Re-check upon receiving the response: if the token lacks sufficient remaining safe time, do not cache it as a long-lived usable token.
 
-Đây là mô hình bên gọi, không phải công thức nội bộ của Keycloak. Khi cần đối chiếu với `exp`, phải chuyển đổi giữa thời gian tuyệt đối và monotonic có kiểm soát, đồng thời tính đến sai lệch đồng hồ.
+This is a caller-side model, not Keycloak's internal formula. When comparing with `exp`, convert carefully between absolute time and monotonic time while accounting for clock skew.
 
-### 3.2. Ví dụ lịch làm mới
+### 3.2. Renewal Schedule Example
 
-Giả sử:
-
-```text
-L = 300 giây
-M = 15 giây
-R = 30 giây
-J = 10 giây cho lần cấp này
-```
-
-Khi đó:
+Suppose:
 
 ```text
-safe_until = t_send + 285 giây
-renew_at   = t_send + 245 giây
+L = 300 seconds
+M = 15 seconds
+R = 30 seconds
+J = 10 seconds for this issuance
 ```
 
-Workload bắt đầu làm mới trước mốc ngừng sử dụng 40 giây trong lần này. Nếu xin token mới tạm thời thất bại, nó chỉ có thể tiếp tục dùng token cũ trong phần thời gian an toàn còn lại và theo chính sách đã chọn.
+Then:
 
-Các con số cần được chọn theo độ trễ token endpoint, sai lệch đồng hồ, deadline của request và SLA hệ thống. Không áp dụng một tỷ lệ cố định cho mọi thời hạn, đặc biệt khi token rất ngắn.
+```text
+safe_until = t_send + 285 seconds
+renew_at   = t_send + 245 seconds
+```
 
-### 3.3. Không coi clock skew của API là thời gian được dùng thêm
+The workload starts renewing 40 seconds before the stop-using cutoff in this cycle. If requesting a new token fails temporarily, it can continue using the old token only within the remaining safe window and per chosen policy.
 
-API có thể cho phép một mức lệch đồng hồ trong xác minh token. Bên gọi không nên cố dùng token sau `exp` bằng cách dựa vào phần nới đó.
+Choose numbers based on token endpoint latency, clock skew, request deadlines, and system SLAs. Do not apply a fixed percentage across all lifetimes, especially when tokens are very short.
 
-Đồng bộ thời gian ở Keycloak, workload và API vẫn cần thiết. Khi đồng hồ lệch đáng kể, lỗi có thể xuất hiện ở cả `exp`, `nbf` và cơ chế client authentication dùng assertion có thời gian.
+### 3.3. Do Not Treat API Clock Skew as Extra Usage Time
 
-## 4. Cache access token theo đúng ngữ cảnh
+An API may allow a clock-skew leeway during token verification. Callers should not try to keep using tokens past `exp` by relying on that leeway.
 
-Nếu mỗi API request đều xin token mới, workload làm tăng tải và phụ thuộc vào token endpoint dù token trước đó còn hiệu lực. Một token cache trong bộ nhớ thường đủ cho nhiều ứng dụng máy với máy.
+Time synchronization across Keycloak, workloads, and APIs remains essential. Significant clock drift can trigger errors across `exp`, `nbf`, and time-bounded client assertion authentication.
 
-Khóa cache cần phân biệt các ngữ cảnh ảnh hưởng đến token, ví dụ:
+## 4. Caching Access Tokens in the Right Context
+
+If every API request fetches a new token, the workload increases load and creates direct dependency on the token endpoint even when the previous token is still valid. An in-memory token cache is usually sufficient for many machine-to-machine applications.
+
+The cache key must distinguish contexts affecting the token, for example:
 
 ```text
 Issuer / realm
 + Client ID
-+ Tập scope được yêu cầu
-+ Tài nguyên hoặc audience theo cơ chế tích hợp
-+ Ngữ cảnh tenant nếu có ảnh hưởng đến cấp token
-+ Danh tính khóa ràng buộc token nếu cơ chế đó được dùng
++ Requested scope set
++ Target resource or audience per integration mechanism
++ Tenant context if it affects token issuance
++ Token-binding key identity if that mechanism is used
 ```
 
-Không lấy token đã xin cho `billing-api` rồi tái sử dụng cho `inventory-api` chỉ vì cùng client hoặc cùng realm. Không dùng token quyền cao thay cho token quyền thấp như một cách tối ưu cache ngoài chính sách.
+Do not take a token obtained for `billing-api` and reuse it for `inventory-api` merely because they share a client or realm. Do not substitute a higher-privilege token for a lower-privilege token as an off-policy cache optimization.
 
-### 4.1. Chuẩn hóa tập scope để tránh cache dư thừa
+### 4.1. Normalizing Scope Sets to Avoid Redundant Cache Entries
 
-Nếu hợp đồng coi scope là tập giá trị, các request:
+If the contract treats scopes as a set of values, requests:
 
 ```text
 scope=billing-read billing-export
 scope=billing-export billing-read
 ```
 
-có thể dùng cùng một khóa cache chuẩn hóa bằng cách loại trùng và sắp xếp. Không biến đổi nội dung tên scope hoặc gộp những ngữ cảnh có ý nghĩa quyền khác nhau.
+can share one normalized cache key by deduplicating and sorting. Do not alter scope names themselves or merge contexts with different permission semantics.
 
-### 4.2. Bảo vệ token trong cache
+### 4.2. Protecting Tokens in Cache
 
-Token cache là nơi chứa credential có thể dùng để truy cập API. Giới hạn quyền đọc bộ nhớ, tránh ghi token vào log và không lưu ra file chỉ để thuận tiện chẩn đoán.
+A token cache holds credentials usable for API access. Restrict memory read permissions, avoid writing tokens to logs, and never dump them to disk merely for troubleshooting convenience.
 
-Nếu cần cache phân tán, đánh giá thêm quyền truy cập, mã hóa, vòng đời, lỗi đồng bộ và ranh giới giữa các workload. Chia sẻ token giữa những thành phần không cùng ranh giới tin cậy có thể làm mất ý nghĩa phân tách danh tính máy.
+If a distributed cache is needed, also evaluate access controls, encryption, lifecycle, synchronization failures, and boundaries between workloads. Sharing tokens across components without a shared trust boundary can defeat machine identity separation.
 
-Không nhất thiết phải có một token cache tập trung cho toàn bộ cụm. Mỗi tiến trình có thể giữ token riêng nếu tải và mô hình bảo mật cho phép, kết hợp jitter để phân tán thời điểm làm mới.
+A centralized cluster-wide token cache is not always required. Each process can hold its own token if load and security models allow, combined with jitter to stagger renewal times.
 
-## 5. Single-flight: một lần làm mới cho nhiều yêu cầu cùng lúc
+## 5. Single-Flight: One Refresh for Many Concurrent Requests
 
-Khi nhiều request cùng thấy token cần làm mới, nếu mỗi request đều gọi Keycloak, số lần xin token có thể tăng đột biến. Single-flight là cơ chế để các request cùng ngữ cảnh dùng chung một lần cấp token đang diễn ra.
+When many requests simultaneously see that a token needs renewal, having each request call Keycloak can cause a sharp request spike. Single-flight lets concurrent requests for the same context share one in-progress token fetch.
 
 ```mermaid
 flowchart TD
-    A[Nhiều request cần cùng loại token] --> B{Token còn đủ hiệu lực?}
-    B -->|Có và chưa tới mốc làm mới| C[Dùng token hiện tại]
-    B -->|Cần token mới| D{Đã có lần làm mới đang chạy?}
-    D -->|Có| E[Chờ kết quả theo deadline]
-    D -->|Chưa| F[Một bên thực hiện xin token]
-    F --> G[Cập nhật cache nguyên tử]
-    G --> H[Các bên dùng token mới]
+    A[Multiple requests need the same token type] --> B{Is token still sufficiently valid?}
+    B -->|Yes and before renew_at| C[Use current token]
+    B -->|Needs new token| D{Is a refresh already running?}
+    D -->|Yes| E[Wait for result up to deadline]
+    D -->|No| F[One caller performs token request]
+    F --> G[Atomically update cache]
+    G --> H[Callers use new token]
 ```
 
-Một thuật toán khái quát có thể là:
+A general algorithm could be:
 
 ```text
 get_token(context, minimum_remaining_time):
-  đọc token hiện tại
+  read current token
 
-  nếu token đủ thời gian an toàn và chưa tới renew_at:
-    trả token
+  if token has enough safe time and not past renew_at:
+    return token
 
-  tham gia hoặc tạo single-flight cho context
+  join or start single-flight for context
 
-  bên thực hiện chính:
-    xin token mới với deadline và retry có giới hạn
-    kiểm tra response và thời gian sử dụng còn lại
-    nếu hợp lệ:
-      thay cache bằng token mới một cách nguyên tử
-    nếu lỗi tạm thời:
-      chỉ dùng token cũ khi vẫn đủ thời gian an toàn
-      và chính sách cho phép
-    nếu không còn token phù hợp:
-      trả lỗi có kiểm soát
+  leader:
+    request new token with bounded deadline and retry
+    validate response and remaining usable time
+    if valid:
+      atomically replace cache with new token
+    if transient error:
+      use old token only if still within safe time
+      and policy permits
+    if no suitable token remains:
+      return controlled error
 
-  các bên chờ:
-    nhận kết quả hoặc hết deadline riêng
+  waiters:
+    receive result or hit individual deadline
 ```
 
-Đây là pseudocode để giải thích trách nhiệm, không phải một thư viện dùng trực tiếp.
+This is pseudocode to explain responsibilities, not a drop-in library.
 
-### 5.1. Không để một request chậm giữ mọi bên vô thời hạn
+### 5.1. Never Let One Slow Request Block Everything Indefinitely
 
-Lần xin token phải có timeout và các bên chờ phải có deadline. Khóa hoặc trạng thái single-flight cần được giải phóng cả khi lỗi, hủy request hoặc response không hợp lệ.
+The token request must have a timeout, and waiters must have deadlines. Locks or single-flight state must be released on errors, cancellations, or invalid responses.
 
-Một bên chờ hết thời gian không nhất thiết phải hủy lần cấp token đang phục vụ các request khác. Hành vi này cần được thiết kế rõ theo mô hình đồng thời của ứng dụng.
+A single waiter timing out should not necessarily cancel an in-flight token fetch serving other requests. Design this behavior explicitly around the application's concurrency model.
 
-### 5.2. Phân tán giữa các instance
+### 5.2. Distributing Load Across Instances
 
-Single-flight trong một tiến trình không ngăn 100 instance cùng làm mới. Jitter giúp tách thời điểm; khởi động theo giai đoạn và giới hạn retry cũng giúp giảm đợt tải.
+In-process single-flight does not stop 100 instances from refreshing together. Jitter staggers timing; staggered startup and bounded retries also dampen load waves.
 
-Không tăng đồng loạt thời hạn token chỉ để che một lỗi phối hợp làm mới. Trước hết đo số lần cấp token thực tế và nguyên nhân làm mới quá thường xuyên.
+Do not globally inflate token lifetimes just to mask a renewal coordination bug. First measure actual token issuance rates and investigate why renewals happen too often.
 
-## 6. Xử lý lỗi ở token endpoint
+## 6. Handling Errors at the Token Endpoint
 
-Không phải lỗi nào cũng nên retry.
+Not every error should be retried.
 
-| Loại lỗi | Hướng xử lý |
+| Error Type | Handling Guidance |
 |---|---|
-| Timeout hoặc lỗi mạng tạm thời | Retry có giới hạn, theo ngân sách thời gian và chính sách |
-| HTTP 5xx có tính tạm thời | Backoff cùng jitter; không tạo vòng lặp nhanh |
-| HTTP 429 | Tôn trọng tín hiệu giới hạn tốc độ và `Retry-After` khi phù hợp |
-| `invalid_client` | Kiểm tra credential, phương thức client authentication và trạng thái client |
-| Grant hoặc scope không được phép | Sửa cấu hình hoặc request; không retry cùng dữ liệu vô hạn |
-| Response thiếu hoặc sai trường cần thiết | Không cache như thành công; cảnh báo và xử lý có kiểm soát |
-| TLS hoặc hostname không hợp lệ | Từ chối; sửa cấu hình tin cậy, không tắt xác minh để tiếp tục |
+| Timeout or transient network error | Bounded retry within time budget and policy |
+| Transient HTTP 5xx | Backoff with jitter; avoid tight retry loops |
+| HTTP 429 | Honor rate-limit signals and `Retry-After` when applicable |
+| `invalid_client` | Check credentials, client authentication method, and client status |
+| Disallowed grant or scope | Fix configuration or request; do not retry endlessly with identical data |
+| Response missing or invalid required fields | Do not cache as success; alert and fail cleanly |
+| Invalid TLS or hostname | Reject; fix trust configuration, never disable verification to proceed |
 
-Backoff phải có giới hạn tổng thời gian. Nếu job chỉ còn deadline ngắn, không tiếp tục retry vượt deadline rồi làm hàng đợi công việc tích tụ.
+Backoff must have an overall time cap. If a job has a tight deadline remaining, do not keep retrying past its deadline and pile up queued work.
 
-### 6.1. Có được tiếp tục dùng token cũ khi làm mới lỗi?
+### 6.1. Can the Old Token Still Be Used When Renewal Fails?
 
-Có thể, nếu token vẫn còn đủ hiệu lực, API còn chấp nhận và chính sách hệ thống cho phép. Việc token endpoint đang lỗi không tự làm token cũ hết hạn ngay.
+Yes, if the token remains sufficiently valid, the API still accepts it, and system policy allows it. Token endpoint downtime does not automatically expire existing tokens immediately.
 
-Tuy nhiên, không được kéo dài `safe_until` chỉ vì chưa xin được token mới. Khi đã vượt mốc an toàn, workload cần chờ có kiểm soát, hoãn tác vụ hoặc thất bại theo thiết kế.
+However, do not extend `safe_until` merely because obtaining a new token failed. Once past the safety cutoff, the workload must wait cleanly, defer tasks, or fail as designed.
 
-Với lỗi cho thấy credential bị thu hồi hoặc có sự cố bảo mật, chính sách có thể yêu cầu dừng thay vì tiếp tục dùng token cũ. Cần phân biệt tình huống đó với một timeout mạng ngắn.
+For errors indicating credential revocation or a security incident, policy may require halting rather than continuing with the old token. Distinguish that scenario from a brief network timeout.
 
-### 6.2. Không dùng credential dự phòng rộng quyền hơn để chữa lỗi
+### 6.2. Do Not Fail Over to a Broader-Privilege Credential to Fix Errors
 
-Nếu `report-reader` không xin token được, tự động chuyển sang một client quản trị khác có thể biến lỗi khả dụng thành vượt ranh giới quyền. Danh tính dự phòng, nếu thực sự cần, phải có mục đích, quyền và quy trình riêng đã được thiết kế.
+If `report-reader` fails to obtain a token, automatically failing over to another administrative client can turn an availability issue into a privilege boundary breach. Any fallback identity, if truly needed, must have its own designed purpose, permissions, and workflow.
 
-## 7. Xử lý API trả 401 hoặc 403
+## 7. Handling 401 or 403 Responses from the API
 
-Bên gọi cần hiểu hợp đồng lỗi của API, không chỉ dựa vào một mã trạng thái cho mọi tình huống.
+Callers need to understand the API's error contract rather than relying on one status code for all cases.
 
-| Phản hồi | Khả năng | Có nên tự xin token mới? |
+| Response | Possibility | Should It Automatically Request a New Token? |
 |---|---|---|
-| 401 với tín hiệu token không hợp lệ hoặc hết hạn | Token cũ, bị thu hồi hoặc không được API chấp nhận | Có thể thử làm mới một lần nếu phù hợp |
-| 401 do issuer hoặc audience sai | Request dùng sai ngữ cảnh token | Sửa cấu hình; xin lại cùng loại token thường không giải quyết |
-| 403 hoặc `insufficient_scope` theo hợp đồng | Danh tính không có đủ quyền | Không tạo vòng làm mới để tìm quyền |
-| 429 | API giới hạn tốc độ | Áp dụng chính sách tải của API, không coi là lỗi hết hạn |
-| 5xx hoặc timeout | Lỗi dịch vụ hoặc mạng | Retry theo tính chất thao tác, không mặc định token là nguyên nhân |
+| 401 with invalid or expired token signal | Stale, revoked, or rejected token | May attempt one refresh if appropriate |
+| 401 due to wrong issuer or audience | Request used wrong token context | Fix configuration; re-requesting the same token rarely helps |
+| 403 or `insufficient_scope` per contract | Identity lacks sufficient permission | Do not loop refreshing to hunt for permissions |
+| 429 | API rate limiting | Apply API backoff policy; do not treat as expiration |
+| 5xx or timeout | Service or network error | Retry per operation semantics; do not assume token is the cause |
 
-API cần trả thông tin đủ nhất quán, chẳng hạn `WWW-Authenticate` phù hợp khi áp dụng Bearer authentication. Dù vậy, bên gọi vẫn phải giới hạn số lần thử lại để tránh vòng lặp khi cấu hình sai.
+APIs should return sufficiently consistent metadata, such as an appropriate `WWW-Authenticate` header when applying Bearer authentication. Even so, callers must cap retry counts to prevent infinite loops under misconfiguration.
 
-### 7.1. Mẫu xử lý 401 có giới hạn
+### 7.1. Bounded 401 Handling Pattern
 
-Một cách tiếp cận:
+One approach:
 
-1. Ghi nhận token nào đã được dùng cho request thất bại qua tham chiếu nội bộ an toàn.
-2. Chỉ vô hiệu hóa cache nếu mục hiện tại vẫn là token đó.
-3. Tham gia single-flight để xin token mới nếu lỗi phù hợp.
-4. Chỉ gửi lại request nếu thao tác có thể retry an toàn.
-5. Nếu vẫn thất bại, dừng và phân loại lỗi thay vì lặp vô hạn.
+1. Record which token was used for the failed request via a safe internal reference.
+2. Invalidate the cache only if the current entry is still that exact token.
+3. Join single-flight to obtain a new token if the error warrants it.
+4. Resend the request only if the operation can be safely retried.
+5. If it still fails, stop and classify the error instead of looping indefinitely.
 
-Bước 2 tránh một race condition: request A nhận 401 muộn từ token cũ, trong khi request B đã cập nhật token mới. Nếu A xóa cache vô điều kiện, nó sẽ loại token mới và tạo thêm lần xin token không cần thiết.
+Step 2 prevents a race condition: request A receives a late 401 from the old token while request B has already updated the cache with a new token. If A clears the cache unconditionally, it evicts the fresh token and triggers redundant token requests.
 
-### 7.2. Không xóa cache bằng cách log token ra rồi đối chiếu thủ công
+### 7.2. Do Not Invalidate Cache by Logging and Comparing Raw Tokens
 
-Dùng đối tượng entry, số phiên bản cache hoặc một định danh tương quan nội bộ. Nếu dùng giá trị dẫn xuất từ token để quan sát, đánh giá độ nhạy cảm cùng nguy cơ lộ thông tin; không ghi toàn bộ token vào log.
+Use an entry object reference, cache version number, or an internal correlation identifier. If using a token-derived value for observability, evaluate sensitivity and leakage risk; never log full tokens.
 
-## 8. Retry request API phải xét tính lặp an toàn
+## 8. Retrying API Requests Must Account for Idempotency
 
-Lấy token mới và gửi lại API request là hai thao tác khác nhau. Một request ghi có thể đã được xử lý nhưng phản hồi bị mất, hoặc lỗi được phát sinh ở một thành phần phía sau theo cách bên gọi không dự đoán được.
+Obtaining a new token and resending an API request are two separate actions. A write request might already have succeeded while the response was lost, or an error might originate downstream in ways the caller cannot predict.
 
-Vì vậy, không tự động gửi lại mọi request chỉ vì đã có token mới.
+Therefore, never automatically resend every request simply because a fresh token was acquired.
 
-| Thao tác | Điều cần quyết định |
+| Operation | What Must Be Decided |
 |---|---|
-| Đọc dữ liệu | Có thể retry theo hợp đồng và deadline |
-| Tạo hóa đơn, thanh toán hoặc đặt hàng | Cần cơ chế chống thực hiện trùng, chẳng hạn idempotency key được API hỗ trợ |
-| Upload nhiều phần | Cần biết phần nào đã được xác nhận và cách tiếp tục |
-| Cập nhật có điều kiện | Cần version hoặc điều kiện cạnh tranh phù hợp |
+| Reading data | Can be retried per contract and deadline |
+| Creating invoices, payments, or orders | Requires duplicate-prevention mechanisms such as an API-supported idempotency key |
+| Multipart upload | Must know which parts were acknowledged and how to resume |
+| Conditional update | Requires appropriate version or concurrency preconditions |
 
-Nếu dùng idempotency key, giữ nguyên khóa cho cùng một hành động nghiệp vụ khi gửi lại. Một access token mới không có nghĩa phải tạo một hành động nghiệp vụ mới.
+When using an idempotency key, keep the same key for the same business action on retry. A new access token does not mean creating a new business action.
 
-### 8.1. Không yêu cầu token sống suốt mọi job một cách máy móc
+### 8.1. Do Not Mechanically Require Tokens to Outlive Entire Jobs
 
-Một job có thể chạy nhiều giờ nhưng chỉ dùng token khi gửi từng API request. Nó có thể lấy token mới giữa các request mà không cần một token sống nhiều giờ.
+A job may run for hours yet only use tokens when sending individual API requests. It can obtain fresh tokens between requests without needing a multi-hour token.
 
-Với request dài hoặc stream, phải hiểu API kiểm tra token lúc nhận request hay còn đánh giá lại trong quá trình xử lý. Chọn `minimum_remaining_time` theo hợp đồng đó, thời gian chờ trước khi gửi và deadline liên quan; không suy đoán rằng mọi API đều hủy xử lý đúng giây token hết hạn.
+For long requests or streams, understand whether the API checks the token only on request arrival or re-evaluates it during processing. Choose `minimum_remaining_time` based on that contract, pre-send queue delay, and related deadlines; do not assume every API aborts processing on the exact second a token expires.
 
-## 9. Chọn thời hạn token theo rủi ro và khả năng vận hành
+## 9. Choosing Token Lifetimes by Risk and Operability
 
-Token quá dài tăng cửa sổ ảnh hưởng khi bị lộ hoặc khi quyền đã thay đổi. Token quá ngắn tăng tần suất cấp token và làm hệ thống nhạy hơn với gián đoạn ở authorization server.
+Tokens that are too long widen exposure when leaked or when permissions change. Tokens that are too short increase issuance frequency and make systems more sensitive to authorization server hiccups.
 
-Cần xem xét:
+Consider:
 
-- Mức nhạy cảm của API và quyền trong token.
-- Thời gian phản ứng mong muốn khi cần thu hồi quyền.
-- Số workload cùng tốc độ gọi API.
-- Khả năng cache và làm mới token của client.
-- Độ ổn định cùng năng lực token endpoint.
-- Các cơ chế kiểm tra trạng thái hoặc quyền hiện hành tại resource server.
+- Sensitivity of the API and permissions inside the token.
+- Desired response time when permissions must be revoked.
+- Number of workloads and API call rates.
+- Client token caching and renewal capabilities.
+- Stability and capacity of the token endpoint.
+- Runtime status or permission checks at the resource server.
 
-Không có một thời hạn duy nhất tối ưu cho mọi service account. Sau khi chọn, đo token cấp mỗi giây, tỷ lệ lỗi cùng cửa sổ quyền cũ có thể còn được sử dụng.
+There is no single optimal lifetime for every service account. After choosing one, measure token issuances per second, error rates, and the window in which old permissions can remain usable.
 
-### 9.1. Hết hạn và thu hồi là hai việc khác nhau
+### 9.1. Expiration and Revocation Are Two Different Things
 
-Hết hạn là giới hạn thời gian đã có trong token hoặc cơ chế kiểm tra liên quan. Thu hồi yêu cầu token hoặc phiên không còn được chấp nhận trước thời điểm đó theo khả năng hệ thống.
+Expiration is a time limit built into the token or related check mechanism. Revocation requires that a token or session stop being accepted prior to that time per system capabilities.
 
-Đổi secret, vô hiệu hóa client hoặc gỡ role thường tác động đến việc cấp token mới và những kiểm tra tương ứng. Một API chỉ xác minh JWT cục bộ có thể vẫn chấp nhận access token cũ còn hạn nếu không có cơ chế bổ sung.
+Changing a secret, disabling a client, or removing roles typically affects new token issuance and corresponding checks. An API verifying JWTs locally may keep accepting an old unexpired access token unless supplemental mechanisms exist.
 
-Vì vậy, SLA thu hồi ngắn hơn thời gian sống token cần được thực hiện bằng thiết kế phù hợp tại nơi thực thi quyền, không chỉ bằng việc sửa cấu hình client rồi chờ workload tự làm mới.
+Thus, revocation SLAs shorter than token lifetimes must be met through proper enforcement-point design, not merely by editing client configuration and waiting for workloads to renew.
 
-## 10. Xoay credential trong lúc token cache đang hoạt động
+## 10. Rotating Credentials While Token Caches Are Active
 
-Khi credential được thay, token đã cache và credential xin token mới có vòng đời riêng. Một workload có thể tiếp tục gọi API bằng token cũ trong khi chưa có khả năng xin token mới bằng credential mới.
+When credentials change, cached tokens and new-token credentials have separate lifecycles. A workload may keep calling APIs using an old token while still unable to fetch new tokens with the new credential.
 
-Kiểm thử xoay cần xác nhận:
+Rotation testing must confirm:
 
-1. Mọi instance nhận được credential mới.
-2. Client authentication bằng credential mới hoạt động.
-3. Cơ chế làm mới không tiếp tục sử dụng dữ liệu credential cũ đã cache sai.
-4. Credential cũ bị từ chối sau giai đoạn chuyển tiếp theo kế hoạch.
-5. Token cache được xử lý phù hợp với mục tiêu thay đổi, đặc biệt khi nguyên nhân là lộ bí mật.
+1. All instances receive the new credential.
+2. Client authentication with the new credential works.
+3. The renewal mechanism does not keep using improperly cached stale credential data.
+4. Old credentials are rejected after the planned transition period.
+5. Token caches are handled in line with the change objective, especially if triggered by secret exposure.
 
-Nếu cơ chế xác thực hoặc ràng buộc token phụ thuộc khóa cụ thể, token cache phải phân biệt đúng ngữ cảnh khóa và bằng chứng sử dụng token. Không tái sử dụng token đã ràng buộc với một khóa mà workload không còn có thể chứng minh.
+If authentication or token binding depends on a specific key, the token cache must distinguish key contexts and proof of possession properly. Never reuse a token bound to a key the workload can no longer prove possession of.
 
-## 11. Quan sát hệ thống quản lý token
+## 11. Observing the Token Management System
 
-Những chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Nhóm | Nội dung cần theo dõi |
+| Group | What to Track |
 |---|---|
-| Cấp token | Tốc độ xin token, độ trễ và lỗi theo loại |
-| Cache | Tỷ lệ dùng lại token, số lần làm mới và thời gian chờ single-flight |
-| Thời gian | Thời gian an toàn còn lại lúc gửi API request, sai lệch đồng hồ khi có khả năng đo |
-| API | 401, 403 và số request retry sau khi làm mới |
-| Ổn định | Số lần retry, token endpoint bị giới hạn tốc độ và công việc bị hoãn |
-| Credential | Lỗi sau xoay, `invalid_client` và instance chưa cập nhật |
+| Token issuance | Request rate, latency, and errors by category |
+| Cache | Token reuse rate, refresh count, and single-flight wait duration |
+| Timing | Remaining safe time at API send, clock skew if measurable |
+| API | 401s, 403s, and requests retried after refresh |
+| Stability | Retry count, token endpoint rate limiting, and deferred tasks |
+| Credentials | Post-rotation errors, `invalid_client`, and un-updated instances |
 
-Giới hạn nhãn metric để tránh số lượng chuỗi quá lớn. Không đưa raw token, secret hoặc một giá trị riêng cho từng token vào nhãn.
+Limit metric label cardinality to avoid metric explosion. Never put raw tokens, secrets, or per-token unique values in labels.
 
-Một tỷ lệ xin token cao có thể do cache key không nhất quán, không dùng single-flight, token bị xóa nhầm khi 401 hoặc mỗi API request đều tạo client quản lý token mới. Đừng chỉ tăng năng lực Keycloak trước khi hiểu nguyên nhân.
+High token request rates may stem from inconsistent cache keys, missing single-flight, mistaken eviction on 401, or creating a new token-manager client on every API request. Do not just scale up Keycloak capacity before understanding the cause.
 
-## 12. Ma trận kiểm thử thời gian và cạnh tranh
+## 12. Timing and Concurrency Test Matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What Must Be Proven |
 |---|---|
-| Token mới nhận | Được cache đúng ngữ cảnh và sử dụng trước mốc an toàn |
-| Gần `renew_at` | Một lần làm mới phục vụ các request cùng ngữ cảnh |
-| Token endpoint chậm | Có timeout; các bên chờ không treo vô hạn |
-| Làm mới lỗi nhưng token cũ còn an toàn | Hành vi đúng chính sách đã chọn |
-| Vượt `safe_until` và không có token mới | Không tiếp tục dùng token cũ |
-| Nhiều instance cùng khởi động | Không tạo đợt xin token vượt khả năng đã thiết kế |
-| Hai token theo hai tập scope khác nhau | Không dùng nhầm token giữa các quyền |
-| 401 muộn từ token cũ | Không xóa token mới vừa cập nhật |
-| 403 do thiếu quyền | Không tạo vòng xin token hoặc retry vô hạn |
-| Response thiếu `expires_in` theo hợp đồng cần trường này | Không cache vô thời hạn |
-| Đồng hồ giờ thực bị điều chỉnh | Lịch cục bộ không sai do dùng sai loại đồng hồ |
-| Credential vừa được xoay | Token mới xin được bằng credential đúng |
-| Request ghi được gửi lại | Không tạo hiệu ứng nghiệp vụ trùng ngoài hợp đồng |
+| Newly received token | Cached under right context and used before safety cutoff |
+| Approaching `renew_at` | One refresh serves concurrent requests in the same context |
+| Slow token endpoint | Timeout enforced; waiters do not hang indefinitely |
+| Refresh fails while old token is still safe | Behavior matches chosen policy |
+| Past `safe_until` with no new token | Stops using old token |
+| Many instances start simultaneously | Does not create a token request surge beyond designed capacity |
+| Two tokens for two different scope sets | Tokens are never mixed across permissions |
+| Late 401 from old token | Does not evict a newly updated token |
+| 403 due to insufficient permission | Does not trigger token-request or retry loops |
+| Response missing `expires_in` when contract requires it | Does not cache indefinitely |
+| Wall clock adjusted | Local schedule unaffected thanks to monotonic clock |
+| Credentials just rotated | New token fetched with the right credentials |
+| Write request retried | Does not produce duplicate business side effects outside contract |
 
-Các phép thử thời gian có thể dùng đồng hồ kiểm soát được trong môi trường kiểm thử để kiểm tra mốc sát hạn mà không phải chờ lâu. Không sửa đồng hồ máy dùng chung hoặc môi trường sản xuất chỉ để làm token hết hạn nhanh.
+Timing tests can use controllable clocks in test environments to exercise near-expiry boundaries without waiting long durations. Never alter system clocks on shared hosts or production environments just to expire tokens faster.
 
-Cần chạy thêm một phép thử tích hợp thực với Keycloak và API để xác nhận thư viện, response, clock skew cùng cấu hình triển khai có hành vi như mô hình.
+Run a real integration test against Keycloak and the API as well to verify that libraries, responses, clock skew, and deployment configuration behave like the model.
 
-## 13. Tình huống thực tế
+## 13. Practical Scenario
 
-Một hệ thống có 80 instance xử lý dữ liệu, mỗi instance xin token mới cho từng API request. Khi lưu lượng tăng, token endpoint trở thành điểm nghẽn. Nhóm thêm cache nhưng mọi instance lại làm mới cùng thời điểm, khiến tải xuất hiện thành từng đợt.
+A system had 80 data-processing instances, each requesting a new token for every API call. As traffic grew, the token endpoint became a bottleneck. The team added caching, yet all instances refreshed at the same moment, causing periodic load spikes.
 
-Họ chuyển sang cache theo issuer, client và tập scope, dùng mốc monotonic với khoảng dự phòng. Mỗi tiến trình áp dụng single-flight; thời điểm làm mới được phân tán bằng jitter.
+They switched to caching by issuer, client, and scope set, using monotonic timestamps with a safety margin. Each process applied single-flight; renewal times were spread out using jitter.
 
-Trong kiểm thử, một request nhận 401 muộn từ token cũ sau khi cache đã có token mới. Nhóm sửa logic vô hiệu hóa thành chỉ loại entry còn khớp với token đã thất bại, tránh xóa nhầm token mới.
+In testing, a request received a late 401 from an old token after the cache already held a new token. The team updated eviction logic to remove entries only when matching the failed token, preventing accidental eviction of the fresh token.
 
-Họ cũng tách xử lý 403 khỏi lỗi hết hạn. Với thao tác ghi, request chỉ được gửi lại khi API có cơ chế chống thực hiện trùng đã kiểm chứng. Khi Keycloak gián đoạn ngắn, token còn an toàn vẫn được dùng theo chính sách; khi hết thời gian an toàn, công việc được hoãn có kiểm soát thay vì tiếp tục dùng token quá hạn.
+They also separated 403 handling from expiration errors. For writes, requests were retried only when the API provided verified duplicate prevention. During brief Keycloak outages, still-safe tokens continued serving per policy; once safe time expired, jobs backed off cleanly rather than sending expired tokens.
 
-Kết quả là token vẫn ngắn hạn nhưng việc sử dụng ổn định hơn, tải cấp token giảm và các tình huống lỗi có giới hạn rõ ràng.
+As a result, tokens remained short-lived while usage stabilized, issuance load dropped, and failure modes became strictly bounded.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Một cơ chế quản lý token ngắn hạn sẵn sàng vận hành cần có:
+A production-ready short-lived token management mechanism needs:
 
-- Nguồn thời gian hiệu lực được xử lý đúng theo token response và hợp đồng.
-- Phân biệt mốc bắt đầu làm mới với mốc ngừng dùng token cũ.
-- Cache key phản ánh đúng issuer, client, scope và ngữ cảnh tài nguyên liên quan.
-- Single-flight, jitter, timeout và retry có giới hạn.
-- Xử lý 401 khác với thiếu quyền hoặc lỗi dịch vụ.
-- Vô hiệu hóa cache an toàn khi có cập nhật đồng thời.
-- Retry thao tác ghi tuân thủ cơ chế chống thực hiện trùng của API.
-- Chính sách rõ khi token endpoint không sẵn sàng và token cũ đã hết thời gian an toàn.
-- Kiểm thử xoay credential, sai lệch thời gian và cửa sổ thu hồi quyền.
-- Quan sát được kết quả mà không ghi lộ credential hoặc token.
+- Validity durations handled properly per token response and contract.
+- Separation between renewal start time and old-token stop-using time.
+- Cache keys accurately reflecting issuer, client, scopes, and relevant resource context.
+- Single-flight, jitter, timeouts, and bounded retries.
+- Distinct handling of 401 versus insufficient permissions or service failures.
+- Safe cache invalidation under concurrent updates.
+- Write retries honoring the API's idempotency mechanism.
+- Clear policy when the token endpoint is unavailable and old tokens pass safe lifetime.
+- Tested credential rotation, clock skew, and permission revocation windows.
+- Observability without leaking credentials or tokens.
 
-Quản lý thời hạn tốt giúp workload sử dụng đúng quyền trong đúng thời gian mà không biến mỗi API request thành một lần phụ thuộc trực tiếp vào Keycloak. Độ an toàn đến từ cả thời hạn ngắn lẫn cách cấp, giữ, làm mới và ngừng sử dụng token.
+Good lifetime management allows workloads to use the right permissions at the right time without turning every API call into a direct dependency on Keycloak. Security comes from both short lifetimes and how tokens are issued, stored, renewed, and retired.

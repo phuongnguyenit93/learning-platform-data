@@ -1,86 +1,86 @@
-# Metric validation success và failure
+# Validation Success and Failure Metrics
 
-Một API có thể xác minh hàng nghìn access token mỗi giây. Khi token hợp lệ, request được tiếp tục; khi token sai chữ ký, hết hạn, sai issuer hoặc sai audience, hệ thống phải từ chối. Nếu chỉ nhìn HTTP status hoặc log từng request, đội vận hành khó biết bao nhiêu token được xác minh thành công, vì sao token bị từ chối, validator có đang lỗi phụ thuộc hay không và sự cố ảnh hưởng tới API nào.
+An API can verify thousands of access tokens per second. When a token is valid, the request proceeds; when a token has an invalid signature, is expired, has the wrong issuer, or has the wrong audience, the system must reject it. Looking only at HTTP status codes or per-request logs makes it difficult for operations teams to know how many tokens were verified successfully, why tokens are being rejected, whether the validator is experiencing dependency failures, and which APIs are affected by an incident.
 
-**Metric validation success và failure** là cách đo có cấu trúc kết quả xác minh token, thời gian xử lý và lỗi của các thành phần phụ thuộc như JWKS, introspection hoặc cache. Metrics giúp phát hiện cấu hình issuer sai, khóa ký bị xoay, token hết hạn hàng loạt, tấn công dò token hoặc Authorization Server mất khả dụng.
+**Validation success and failure metrics** provide a structured way to measure token verification outcomes, processing duration, and failures in dependencies such as JWKS, introspection, or caches. Metrics help detect misconfigured issuers, rotated signing keys, mass token expirations, token probing attacks, or Authorization Server unavailability.
 
-Bài học thuộc chương **Observability** của mô-đun **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Chủ đề gắn với mô hình tin cậy và vòng đời token bảo mật: phân biệt JWT, opaque token, access token, refresh token; kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại trong OAuth 2.0/OIDC.
+This lesson belongs to the **Observability** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The topic connects to the trust model and secure token lifecycle: distinguishing JWTs, opaque tokens, access tokens, and refresh tokens; validating claims, scopes, and audiences; storage, revocation, and preventing token theft or replay in OAuth 2.0/OIDC.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế metrics cho validation thành công, token bị từ chối và lỗi hạ tầng.
-- Phân biệt **authentication/validation** với **authorization** để thống kê đúng nguyên nhân.
-- Định nghĩa metric name, label có cardinality kiểm soát và không chứa token/PII.
-- Theo dõi JWT, opaque token, JWKS, introspection và cache.
-- Viết truy vấn PromQL để theo dõi tỷ lệ, số lượng, latency và xu hướng failure.
-- Thiết lập dashboard, alert và test để bảo đảm instrumentation phản ánh đúng quyết định bảo mật.
+- Design metrics for successful validations, rejected tokens, and infrastructure errors.
+- Distinguish **authentication/validation** from **authorization** so causes are counted accurately.
+- Define metric names and labels with controlled cardinality and without tokens or PII.
+- Monitor JWTs, opaque tokens, JWKS, introspection, and caches.
+- Write PromQL queries to track rates, counts, latency, and failure trends.
+- Set up dashboards, alerts, and tests to ensure instrumentation accurately reflects security decisions.
 
-## 1. Đo điều gì khi xác minh token?
+## 1. What to Measure During Token Verification
 
-Một request đến resource server thường đi qua các bước:
+A request arriving at a resource server typically passes through these steps:
 
-1. Đọc header Authorization và parse Bearer token.
-2. Xác định loại token và validation profile được phép.
-3. Với JWT: xác minh chữ ký, issuer, audience, thời gian và claims bắt buộc.
-4. Với opaque token: gọi introspection hoặc cơ chế xác minh do Authorization Server (AS) cung cấp.
-5. Kiểm tra trạng thái thu hồi và các ràng buộc như sender constraint nếu có.
-6. Khi token hợp lệ, thực hiện **authorization** theo scope, route/action, tenant và quyền trên tài nguyên.
-7. Ghi nhận kết quả, trả response và chuyển request nếu được phép.
+1. Read the Authorization header and parse the Bearer token.
+2. Determine the token type and allowed validation profile.
+3. For a JWT: verify signature, issuer, audience, time claims, and required claims.
+4. For an opaque token: call introspection or the verification mechanism provided by the Authorization Server (AS).
+5. Check revocation status and constraints such as sender constraints, if present.
+6. Once the token is valid, perform **authorization** based on scope, route/action, tenant, and resource permissions.
+7. Record the outcome, return a response, and forward the request if permitted.
 
-Metrics cần phản ánh đúng từng giai đoạn:
+Metrics must accurately reflect each stage:
 
-| Giai đoạn | Câu hỏi vận hành | Ví dụ kết quả |
+| Stage | Operational Question | Example Outcomes |
 |---|---|---|
-| Parse credential | Có Bearer header đúng cấu trúc không? | missing, malformed, parsed |
-| Token validation | Chứng cứ có hợp lệ theo issuer/profile không? | accepted, rejected, error |
-| Dependency | JWKS/introspection/cache có hoạt động không? | success, timeout, unavailable |
-| Authorization | Chủ thể có quyền gọi action này không? | allow, deny |
-| HTTP handling | API trả kết quả gì? | 2xx, 401, 403, 5xx |
+| Credential parsing | Is there a structurally valid Bearer header? | missing, malformed, parsed |
+| Token validation | Is the credential valid according to the issuer/profile? | accepted, rejected, error |
+| Dependency | Are JWKS/introspection/cache working? | success, timeout, unavailable |
+| Authorization | Is the principal allowed to invoke this action? | allow, deny |
+| HTTP handling | What did the API return? | 2xx, 401, 403, 5xx |
 
-**Không gộp tất cả vào một metric auth_failed.** Token hết hạn là validation rejection; introspection timeout là dependency error; token hợp lệ nhưng thiếu orders:write là authorization denial. Ba tình huống cần cách xử lý và alert khác nhau.
+**Do not lump everything into a single `auth_failed` metric.** An expired token is a validation rejection; an introspection timeout is a dependency error; a valid token lacking `orders:write` is an authorization denial. These three situations require different handling and different alerts.
 
-## 2. Phân biệt validation failure, authorization denial và dependency error
+## 2. Distinguishing Validation Failure, Authorization Denial, and Dependency Error
 
-Đây là quy tắc quan trọng nhất khi thiết kế metric:
+This is the most important rule in metric design:
 
-| Tình huống | Validation | Authorization | Phân loại metric |
+| Situation | Validation | Authorization | Metric Classification |
 |---|---|---|---|
-| Token có chữ ký, issuer, audience và thời gian hợp lệ | Thành công | Có thể tiếp tục | outcome=accepted |
-| JWT chữ ký sai | Bị từ chối | Chưa thực hiện | outcome=rejected, reason=invalid_signature |
-| JWT hết hạn | Bị từ chối | Chưa thực hiện | outcome=rejected, reason=expired |
-| Sai issuer hoặc audience | Bị từ chối | Chưa thực hiện | outcome=rejected, reason tương ứng |
-| Opaque token introspection trả active=false | Bị từ chối | Chưa thực hiện | outcome=rejected, reason=inactive |
-| Introspection timeout | Chưa xác minh được | Không được cấp quyền | outcome=error, reason=introspection_timeout |
-| JWKS không thể lấy khóa mới cần thiết | Chưa xác minh được | Không được cấp quyền | outcome=error, reason=jwks_unavailable |
-| Token hợp lệ nhưng thiếu scope | Thành công | Bị từ chối | Authorization decision=deny, reason=insufficient_scope |
-| Token hợp lệ nhưng sai tenant/resource ownership | Thành công | Bị từ chối | Authorization decision=deny, reason theo policy |
-| Không có Bearer header | Không có token để xác minh | Chưa thực hiện | Credential parse=missing; không tính là malformed JWT |
+| Token has valid signature, issuer, audience, and time claims | Succeeded | May proceed | outcome=accepted |
+| JWT with invalid signature | Rejected | Not executed | outcome=rejected, reason=invalid_signature |
+| Expired JWT | Rejected | Not executed | outcome=rejected, reason=expired |
+| Wrong issuer or audience | Rejected | Not executed | outcome=rejected, corresponding reason |
+| Opaque token introspection returns `active=false` | Rejected | Not executed | outcome=rejected, reason=inactive |
+| Introspection timeout | Could not verify | Not granted access | outcome=error, reason=introspection_timeout |
+| JWKS cannot fetch required new key | Could not verify | Not granted access | outcome=error, reason=jwks_unavailable |
+| Valid token lacking required scope | Succeeded | Denied | Authorization decision=deny, reason=insufficient_scope |
+| Valid token with wrong tenant/resource ownership | Succeeded | Denied | Authorization decision=deny, policy-based reason |
+| Missing Bearer header | No token to verify | Not executed | Credential parse=missing; do not count as malformed JWT |
 
-401 Unauthorized thường tương ứng thiếu hoặc không chấp nhận được credential; 403 Forbidden thường tương ứng principal đã xác thực nhưng không có quyền. API contract có thể có ngoại lệ, nhưng metric phải lưu **lý do nội bộ chính xác**, không chỉ suy luận từ status code.
+`401 Unauthorized` typically corresponds to a missing or unacceptable credential; `403 Forbidden` typically corresponds to an authenticated principal lacking permissions. An API contract may have exceptions, but metrics must record the **exact internal reason**, not merely infer it from the HTTP status code.
 
-Không nên tính lỗi AS hoặc timeout thành token invalid. Nếu AS không phản hồi, hệ thống chưa biết token có hợp lệ hay không; thống kê thành invalid sẽ làm sai tỷ lệ từ chối và che giấu lỗi hạ tầng.
+Do not count AS errors or timeouts as invalid tokens. If the AS does not respond, the system does not yet know whether the token is valid; counting it as invalid distorts rejection rates and hides infrastructure failures.
 
-## 3. Bộ metrics cốt lõi
+## 3. Core Metric Set
 
-Nên bắt đầu bằng một tập metric nhỏ, có định nghĩa và đơn vị rõ:
+Start with a small set of metrics with clear definitions and units:
 
-| Metric logic | Loại | Ý nghĩa |
+| Logical Metric | Type | Meaning |
 |---|---|---|
-| security.token.validation | Counter | Số lần validation kết thúc theo outcome/reason |
-| security.token.validation.duration | Timer/Histogram | Thời gian xử lý validation |
-| security.token.validation.dependency | Counter | Lỗi phụ thuộc JWKS, introspection hoặc cache |
-| security.token.introspection.requests | Counter | Số request introspection theo kết quả |
-| security.token.introspection.duration | Timer/Histogram | Độ trễ gọi AS introspection |
-| security.token.jwks.refresh | Counter | Kết quả refresh JWKS |
-| security.token.cache.operations | Counter | Hit, miss, error theo loại cache |
-| security.authorization.decision | Counter | Quyết định allow/deny sau validation |
-| security.authorization.decision.duration | Timer/Histogram | Thời gian áp dụng policy authorization |
+| security.token.validation | Counter | Number of validation attempts ending by outcome/reason |
+| security.token.validation.duration | Timer/Histogram | Validation processing duration |
+| security.token.validation.dependency | Counter | JWKS, introspection, or cache dependency failures |
+| security.token.introspection.requests | Counter | Number of introspection requests by outcome |
+| security.token.introspection.duration | Timer/Histogram | Latency of calling AS introspection |
+| security.token.jwks.refresh | Counter | JWKS refresh outcomes |
+| security.token.cache.operations | Counter | Hit, miss, error by cache type |
+| security.authorization.decision | Counter | Allow/deny decisions after validation |
+| security.authorization.decision.duration | Timer/Histogram | Time spent evaluating authorization policy |
 
-Tên metric export thực tế phụ thuộc thư viện và backend. Ví dụ Micrometer có thể dùng tên dạng dấu chấm, sau đó Prometheus naming convention chuyển thành tên snake_case và counter thường có hậu tố _total.
+Actual exported metric names depend on the library and backend. For example, Micrometer may use dot-separated names, which the Prometheus naming convention then converts to snake_case and typically adds a `_total` suffix for counters.
 
-### 3.1. Counter cho validation
+### 3.1. Validation Counter
 
-Một metric validation nên có outcome rõ ràng:
+A validation metric should have clear outcomes:
 
 ```text
 security_token_validation_total{
@@ -92,15 +92,15 @@ security_token_validation_total{
 } 12500
 ```
 
-Các outcome khuyến nghị:
+Recommended outcomes:
 
-- accepted: token đã đáp ứng validation profile.
-- rejected: token không hợp lệ theo profile hoặc policy xác thực.
-- error: không thể hoàn tất xác minh do lỗi dependency/hệ thống.
+- accepted: the token satisfied the validation profile.
+- rejected: the token is invalid under the validation profile or authentication policy.
+- error: verification could not complete due to a dependency/system error.
 
-Reason nên là enum cố định, ví dụ:
+Reason should be a fixed enum, for example:
 
-| Nhóm | Reason gợi ý |
+| Group | Suggested Reasons |
 |---|---|
 | Parse | missing, malformed_header, malformed_token |
 | Signature/key | invalid_signature, unknown_kid, unsupported_algorithm |
@@ -110,18 +110,18 @@ Reason nên là enum cố định, ví dụ:
 | Opaque/revocation | inactive, revoked, introspection_invalid_response |
 | Dependency | introspection_timeout, introspection_unavailable, jwks_unavailable, cache_error |
 
-Không dùng exception message tự do làm label. Chuyển lỗi thư viện thành mã reason đã định nghĩa để label không tạo vô hạn giá trị.
+Do not use free-form exception messages as labels. Map library errors to defined reason codes so labels cannot produce unbounded values.
 
-### 3.2. Histogram cho latency
+### 3.2. Latency Histogram
 
-Đo latency validation để nhận biết:
+Measure validation latency to detect:
 
-- JWT validation chậm bất thường dù JWKS đã cache.
-- Opaque token tăng độ trễ do introspection.
-- Cache miss hoặc JWKS refresh làm tăng latency.
-- Một issuer/resource server có vấn đề riêng.
+- Unusually slow JWT validation even when JWKS is cached.
+- Increased opaque token latency due to introspection.
+- Latency spikes caused by cache misses or JWKS refreshes.
+- Issues isolated to a specific issuer/resource server.
 
-Ví dụ metric logic:
+Example logical metric:
 
 ```text
 security_token_validation_duration_seconds_bucket
@@ -129,84 +129,84 @@ security_token_validation_duration_seconds_sum
 security_token_validation_duration_seconds_count
 ```
 
-Histogram cần bucket phù hợp với đặc tính hệ thống. JWT local validation thường nhanh hơn một lần gọi mạng introspection; có thể theo dõi riêng token_format để không trộn hai phân bố latency khác nhau.
+Histograms need buckets suited to system characteristics. Local JWT validation is usually faster than a network introspection call; tracking `token_format` separately prevents mixing two distinct latency distributions.
 
-### 3.3. Dependency metrics
+### 3.3. Dependency Metrics
 
-Đối với opaque token, theo dõi request introspection, timeout, HTTP error và latency. Đối với JWT, theo dõi JWKS fetch/refresh, unknown kid, cache hit/miss và lỗi xác minh khóa. Những metric này giúp phân biệt:
+For opaque tokens, track introspection requests, timeouts, HTTP errors, and latency. For JWTs, track JWKS fetches/refreshes, unknown `kid`s, cache hits/misses, and key verification errors. These metrics help distinguish:
 
-- Người dùng gửi token sai.
-- AS trả active=false.
-- AS hoặc mạng đang lỗi.
-- Gateway giữ JWKS cũ hoặc không tìm thấy key.
-- Cache bị quá tải hoặc lỗi kết nối.
+- Users sending invalid tokens.
+- The AS returning `active=false`.
+- The AS or network failing.
+- A gateway holding stale JWKS or failing to find a key.
+- A cache being overloaded or failing connections.
 
-Không ghi giá trị token, raw kid tùy ý hoặc URL do token cung cấp làm label. Nếu cần phân biệt key rotation, dùng trạng thái hữu hạn như refresh_result=success|failure và log sự kiện có kiểm soát.
+Do not record token values, arbitrary raw `kid`s, or token-supplied URLs as labels. If you need to distinguish key rotations, use a finite state such as `refresh_result=success|failure` and log events under proper controls.
 
-## 4. Thiết kế labels: cardinality và dữ liệu nhạy cảm
+## 4. Label Design: Cardinality and Sensitive Data
 
-Label giúp lọc metric theo token format, issuer, resource server, outcome và reason. Tuy nhiên, mỗi tổ hợp label tạo một time series. Nếu label nhận giá trị tùy ý theo request, số series có thể tăng không giới hạn, làm tăng chi phí và gây mất ổn định hệ thống metrics.
+Labels allow filtering metrics by token format, issuer, resource server, outcome, and reason. However, every label combination creates a time series. If a label accepts arbitrary per-request values, the series count can grow without bound, increasing costs and destabilizing the metrics system.
 
-### 4.1. Labels nên dùng
+### 4.1. Labels to Use
 
-| Label | Giá trị ví dụ | Quy tắc |
+| Label | Example Values | Rule |
 |---|---|---|
-| token_format | jwt, opaque, unknown | Tập hữu hạn |
-| outcome | accepted, rejected, error | Enum cố định |
-| reason | expired, invalid_signature, audience_mismatch | Enum cố định, không phải exception text |
-| issuer | company_idp, partner_idp | Alias cấu hình, không lấy raw iss tùy ý |
-| resource_server | orders_api, payments_api | Tên service cấu hình |
-| validation_profile | user_access, service_access | Tập profile đã định nghĩa |
+| token_format | jwt, opaque, unknown | Finite set |
+| outcome | accepted, rejected, error | Fixed enum |
+| reason | expired, invalid_signature, audience_mismatch | Fixed enum, not exception text |
+| issuer | company_idp, partner_idp | Configured alias, never arbitrary raw `iss` |
+| resource_server | orders_api, payments_api | Configured service name |
+| validation_profile | user_access, service_access | Defined profile set |
 | dependency | jwks, introspection, cache | Enum |
 | dependency_result | success, timeout, unavailable | Enum |
 | decision | allow, deny | Enum |
-| action | orders_read, orders_create, payments_charge | Action catalog hữu hạn |
+| action | orders_read, orders_create, payments_charge | Finite action catalog |
 
-### 4.2. Labels không nên dùng
+### 4.2. Labels to Avoid
 
-Không đưa các giá trị sau vào Prometheus labels hoặc metric tags:
+Do not put the following values into Prometheus labels or metric tags:
 
-- Access token, refresh token, raw JWT, opaque token hoặc token fingerprint theo từng request.
-- sub, jti, email, username, session ID hoặc client-generated request ID.
-- IP address, user-agent hoặc URL đầy đủ có ID động.
-- Tenant ID nếu số tenant lớn hoặc tăng theo thời gian; dùng log/tracing có kiểm soát hoặc nhóm tenant theo phân loại hữu hạn nếu thực sự cần.
-- Raw issuer URL, arbitrary audience hoặc kid do bên ngoài cung cấp nếu không có giới hạn.
-- Exception message, SQL error hoặc dữ liệu lấy trực tiếp từ header/request.
+- Access tokens, refresh tokens, raw JWTs, opaque tokens, or per-request token fingerprints.
+- `sub`, `jti`, email, username, session ID, or client-generated request IDs.
+- IP addresses, user-agents, or full URLs containing dynamic IDs.
+- Tenant IDs if the tenant count is large or grows over time; use access-controlled logs/tracing or group tenants into a finite classification if truly needed.
+- Raw issuer URLs, arbitrary audiences, or externally supplied `kid`s if unbounded.
+- Exception messages, SQL errors, or data taken directly from headers/requests.
 
-Một hệ có 50.000 tenant và 20 reason có thể tạo hàng triệu series nếu gắn tenant ID vào mọi counter. Metrics là dữ liệu tổng hợp; cần dùng log/event bảo vệ quyền truy cập để điều tra một tenant hoặc request cụ thể.
+A system with 50,000 tenants and 20 reasons can create millions of series if tenant IDs are attached to every counter. Metrics are aggregated data; use access-controlled logs/events to investigate a specific tenant or request.
 
-### 4.3. Phân biệt metric và log
+### 4.3. Distinguishing Metrics and Logs
 
-| Dữ liệu | Nơi phù hợp | Ví dụ |
+| Data | Appropriate Place | Example |
 |---|---|---|
-| Tổng validation accepted/rejected | Metric | outcome=accepted |
-| Lý do từ chối thuộc enum | Metric | reason=expired |
-| Request ID/correlation ID | Log hoặc trace | request_id=req-8321 |
-| Subject/client cụ thể | Log audit có kiểm soát | client_id=billing-worker-prod |
-| Token raw/refresh token | Không ghi log | Không được thu thập |
-| Stack trace của dependency error | Log kỹ thuật đã redaction | Lỗi timeout introspection |
+| Total accepted/rejected validations | Metric | outcome=accepted |
+| Enum rejection reason | Metric | reason=expired |
+| Request ID/correlation ID | Log or trace | request_id=req-8321 |
+| Specific subject/client | Access-controlled audit log | client_id=billing-worker-prod |
+| Raw token/refresh token | Never log | Must not be collected |
+| Dependency error stack trace | Redacted technical log | Introspection timeout error |
 
-Nếu cần liên kết metric với trace, có thể dùng exemplar chứa trace ID theo backend hỗ trợ; không dùng token hoặc subject làm exemplar.
+If you need to link metrics to traces, you can use exemplars containing a trace ID where supported by the backend; do not use tokens or subjects in exemplars.
 
-## 5. Đo JWT và opaque token riêng
+## 5. Measuring JWTs and Opaque Tokens Separately
 
-### 5.1. JWT validation
+### 5.1. JWT Validation
 
-JWT access token thường được xác minh offline sau khi gateway/resource server có khóa công khai từ JWKS. Metrics nên ghi nhận:
+JWT access tokens are usually verified offline once the gateway/resource server obtains public keys from JWKS. Metrics should record:
 
-- Kết quả xác minh chữ ký.
-- Issuer, audience và token type có hợp lệ không.
-- Expiration/not-before và claim profile.
-- Unknown kid, JWKS refresh và lỗi lấy khóa.
-- Thời gian validation, phân biệt cache hit/miss nếu có.
+- Signature verification result.
+- Whether issuer, audience, and token type are valid.
+- Expiration/not-before and claim profile checks.
+- Unknown `kid`, JWKS refresh, and key retrieval errors.
+- Validation duration, separating cache hits/misses if applicable.
 
-Một JWT có chữ ký đúng nhưng sai aud phải được tính là rejected, reason audience_mismatch. Một JWT hết hạn là rejected/expired, không phải dependency error. Nếu JWKS endpoint timeout và validator không có khóa cần thiết, kết quả là error/jwks_unavailable.
+A JWT with a valid signature but wrong `aud` must be counted as `rejected`, reason `audience_mismatch`. An expired JWT is `rejected`/`expired`, not a dependency error. If the JWKS endpoint times out and the validator lacks the required key, the result is `error`/`jwks_unavailable`.
 
-**JWKS cache hit không đồng nghĩa token validation thành công.** Mỗi request vẫn cần kiểm tra signature, issuer, audience, expiry và policy; cache khóa chỉ giảm việc tải public key.
+**A JWKS cache hit does not equal successful token validation.** Every request must still verify signature, issuer, audience, expiry, and policy; caching keys only avoids refetching public keys.
 
-### 5.2. Opaque token và introspection
+### 5.2. Opaque Tokens and Introspection
 
-Opaque token thường cần AS introspection hoặc cơ chế tra cứu trạng thái:
+Opaque tokens typically require AS introspection or a state lookup mechanism:
 
 ```text
 security_token_introspection_requests_total{
@@ -221,47 +221,47 @@ security_token_introspection_requests_total{
 security_token_introspection_duration_seconds
 ```
 
-Phân biệt:
+Distinguish carefully:
 
-- active=false: AS đã phản hồi rằng token không active; đây là kết quả từ chối token.
-- Timeout/5xx/response không đọc được: chưa xác minh được; đây là dependency/system error.
-- active=true nhưng thiếu audience/scope/expiry thiết yếu: response không đáp ứng hợp đồng; không tự cho phép.
-- Cache hit active=true: không phải lần gọi introspection mới. Có thể ghi metric cache riêng; không tính nhầm là AS vừa xác minh token.
+- `active=false`: the AS responded that the token is inactive; this is a token rejection outcome.
+- Timeout/5xx/unreadable response: verification could not be completed; this is a dependency/system error.
+- `active=true` but missing essential audience/scope/expiry: the response does not satisfy the contract; do not allow automatically.
+- Cache hit `active=true`: this is not a fresh introspection call. Record a separate cache metric; do not miscount it as the AS having just verified the token.
 
-Nếu có cache introspection, theo dõi hit/miss và TTL/freshness theo policy. Cache entry phải hết hạn trước token expiry và giới hạn độ trễ thu hồi. Không dùng sliding expiration khiến active=true tồn tại vô hạn.
+If using an introspection cache, track hits/misses and TTL/freshness per policy. Cache entries must expire before token expiry and bound revocation propagation delay. Do not use sliding expiration that allows `active=true` to persist indefinitely.
 
-## 6. Định nghĩa metric contract
+## 6. Defining a Metric Contract
 
-Trước khi instrument code, đội phát triển và vận hành nên thống nhất metric contract:
+Before instrumenting code, development and operations teams should agree on a metric contract:
 
-| Thuộc tính | Quy ước đề xuất |
+| Property | Proposed Convention |
 |---|---|
-| Tên metric | security.token.validation |
-| Loại | Counter |
-| Đơn vị | Lần validation |
-| Tăng khi nào | Mỗi lần một validation attempt kết thúc |
+| Metric name | security.token.validation |
+| Type | Counter |
+| Unit | Validation attempts |
+| When incremented | Whenever a validation attempt completes |
 | Outcome | accepted, rejected, error |
-| Reason | Enum có giới hạn |
-| Phạm vi | Một resource server/validation profile |
-| Không bao gồm | Token raw, subject, request ID, tenant ID tùy ý |
+| Reason | Bounded enum |
+| Scope | One resource server/validation profile |
+| Excluded | Raw token, subject, request ID, arbitrary tenant ID |
 
-Với metric latency:
+For the latency metric:
 
-| Thuộc tính | Quy ước đề xuất |
+| Property | Proposed Convention |
 |---|---|
-| Tên | security.token.validation.duration |
-| Loại | Timer/Histogram |
-| Đơn vị | Giây |
-| Điểm bắt đầu | Trước bước validation |
-| Điểm kết thúc | Khi accepted/rejected/error |
-| Ghi nhận | Tất cả attempt đã bắt đầu |
-| Phân loại | token_format, outcome, issuer, resource_server |
+| Name | security.token.validation.duration |
+| Type | Timer/Histogram |
+| Unit | Seconds |
+| Start point | Before the validation step |
+| End point | Upon accepted/rejected/error |
+| Recorded for | All started attempts |
+| Breakdown | token_format, outcome, issuer, resource_server |
 
-Không đo duration chỉ với request thành công; nếu lỗi timeout không được ghi latency, p95/p99 sẽ trông tốt giả tạo đúng lúc hệ thống đang có vấn đề.
+Do not measure duration only for successful requests; if timeout errors are excluded from latency recording, p95/p99 will look artificially healthy right when the system is failing.
 
-### Mô hình kết quả chuẩn hóa
+### Standardized Outcome Model
 
-Một enum nội bộ có thể là:
+An internal enum can look like:
 
 ```java
 public enum ValidationOutcome {
@@ -287,11 +287,11 @@ public enum ValidationReason {
 }
 ```
 
-INSUFFICIENT_SCOPE không nằm trong validation reason vì đó là authorization denial sau khi token đã được xác minh. Nên có enum riêng cho AuthorizationDecision và AuthorizationReason.
+`INSUFFICIENT_SCOPE` does not belong in validation reasons because it is an authorization denial after the token has been verified. Maintain separate enums for `AuthorizationDecision` and `AuthorizationReason`.
 
-## 7. Ví dụ instrumentation với Micrometer
+## 7. Instrumentation Example with Micrometer
 
-Ví dụ dưới đây minh họa cách ghi counter và timer trong Java. Các label được truyền từ enum/configuration đã kiểm soát:
+The example below illustrates how to record a counter and timer in Java. Labels are passed from controlled enums/configurations:
 
 ```java
 public final class TokenValidationMetrics {
@@ -328,9 +328,9 @@ public final class TokenValidationMetrics {
 }
 ```
 
-Đây là ví dụ theo API Micrometer; cần điều chỉnh theo phiên bản và cách đặt tên metric trong dự án. Chỉ gọi record **một lần cho mỗi attempt kết thúc**. Không ghi accepted ở decoder rồi lại ghi accepted ở filter cho cùng một request, nếu không counter sẽ đếm gấp đôi. Cần chọn một ranh giới instrumentation rõ ràng, ví dụ kết quả validation cuối cùng tại resource server.
+This example follows the Micrometer API; adapt it to the version and metric naming conventions used in your project. Call `record` **once per completed attempt**. Do not record `accepted` in the decoder and then record `accepted` again in a filter for the same request, or the counter will double-count. Choose a single clear instrumentation boundary, such as the final validation outcome at the resource server.
 
-Với authorization, dùng metric riêng:
+For authorization, use a separate metric:
 
 ```java
 registry.counter(
@@ -344,17 +344,17 @@ registry.counter(
 ).increment();
 ```
 
-Không lấy request URI trực tiếp làm label vì path có thể chứa ID động. Map route/action sang tên catalog cố định.
+Do not take the raw request URI directly as a label because paths can contain dynamic IDs. Map routes/actions to fixed catalog names.
 
-## 8. Prometheus query cho success và failure
+## 8. Prometheus Queries for Success and Failure
 
-Giả sử exporter tạo counter:
+Assume the exporter produces the counter:
 
 ```promql
 security_token_validation_total
 ```
 
-### 8.1. Tốc độ validation theo outcome
+### 8.1. Validation Rate by Outcome
 
 ```promql
 sum by (outcome) (
@@ -362,9 +362,9 @@ sum by (outcome) (
 )
 ```
 
-Biểu đồ này cho thấy số lần accepted/rejected/error mỗi giây trong cửa sổ 5 phút.
+This chart shows the per-second rate of `accepted`/`rejected`/`error` over a 5-minute window.
 
-### 8.2. Tỷ lệ rejected trên các attempt đã có kết quả
+### 8.2. Rejection Ratio Among Completed Attempts
 
 ```promql
 sum(rate(security_token_validation_total{outcome="rejected"}[5m]))
@@ -375,7 +375,7 @@ clamp_min(
 )
 ```
 
-Mẫu số loại error ra vì đó là request chưa xác định token hợp lệ hay không. Theo dõi error rate riêng:
+The denominator excludes `error` because those are requests where token validity could not be determined. Track the error rate separately:
 
 ```promql
 sum(rate(security_token_validation_total{outcome="error"}[5m]))
@@ -383,9 +383,9 @@ sum(rate(security_token_validation_total{outcome="error"}[5m]))
 clamp_min(sum(rate(security_token_validation_total[5m])), 1e-9)
 ```
 
-Tỷ lệ rejected tăng không tự động có nghĩa hệ thống lỗi: có thể là bot dò token, client gửi token hết hạn, sai cấu hình audience hoặc đợt deploy làm issuer thay đổi. Cần xem reason, traffic và dependency metrics.
+An increased rejection ratio does not automatically mean the system is broken: it could be token probing bots, clients sending expired tokens, an audience misconfiguration, or a deployment that changed the issuer. Inspect the `reason`, traffic, and dependency metrics.
 
-### 8.3. Failure theo reason và API
+### 8.3. Failures by Reason and API
 
 ```promql
 sum by (reason, resource_server) (
@@ -393,7 +393,7 @@ sum by (reason, resource_server) (
 )
 ```
 
-Một đợt audience_mismatch tăng riêng ở payments_api có thể là client đang dùng token sai audience. expired tăng đồng loạt sau deploy có thể liên quan clock skew hoặc token lifetime. invalid_signature tăng sau key rotation có thể là JWKS refresh/cache.
+A spike in `audience_mismatch` isolated to `payments_api` may mean a client is sending tokens with the wrong audience. A widespread rise in `expired` after a deployment may relate to clock skew or token lifetime. A rise in `invalid_signature` after key rotation may point to JWKS refresh/caching.
 
 ### 8.4. Latency p95/p99
 
@@ -406,64 +406,64 @@ histogram_quantile(
 )
 ```
 
-Theo dõi p95/p99 riêng cho JWT và opaque token; opaque introspection có network latency khác local JWT validation. Nếu exporter dùng tên metric khác, thay bằng tên thực tế trong registry.
+Track p95/p99 separately for JWTs and opaque tokens; opaque introspection has network latency characteristics different from local JWT validation. If your exporter uses a different metric name, substitute the actual name in your registry.
 
-### 8.5. Introspection timeout
+### 8.5. Introspection Timeouts
 
 ```promql
 sum(rate(security_token_introspection_requests_total{result="timeout"}[5m]))
 ```
 
-Theo dõi thêm tỷ lệ timeout trên tổng introspection request và p95 latency để tránh alert chỉ dựa trên số tuyệt đối khi traffic biến động.
+Also track the timeout ratio over total introspection requests and p95 latency to avoid alerting solely on absolute counts as traffic fluctuates.
 
-## 9. Dashboard vận hành
+## 9. Operational Dashboards
 
-Một dashboard cho token validation nên có các nhóm:
+A token validation dashboard should include these panels:
 
-| Panel | Dữ liệu | Mục đích |
+| Panel | Data | Purpose |
 |---|---|---|
-| Validation volume | accepted/rejected/error rate | Biết lưu lượng và outcome |
-| Reject reasons | expired, invalid signature, issuer/audience mismatch, malformed claim, inactive | Nhận biết nguyên nhân từ chối |
-| Validation latency | p50/p95/p99 theo token format | Phát hiện suy giảm hiệu năng |
-| JWT key health | JWKS refresh success/failure, unknown kid, cache hit/miss | Phát hiện vấn đề xoay khóa |
-| Opaque/introspection health | request rate, timeout, 4xx/5xx, latency, active/inactive | Phát hiện AS hoặc mạng lỗi |
-| Authorization decisions | allow/deny theo action/reason | Phân biệt token hợp lệ nhưng thiếu quyền |
-| HTTP result | 2xx/401/403/5xx theo route/service | Đối chiếu tác động tới API |
-| Dependency health | AS, cache, network error | Tìm nguồn gây lỗi |
+| Validation volume | accepted/rejected/error rate | Understand traffic and outcomes |
+| Reject reasons | expired, invalid signature, issuer/audience mismatch, malformed claim, inactive | Identify rejection causes |
+| Validation latency | p50/p95/p99 by token format | Detect performance degradation |
+| JWT key health | JWKS refresh success/failure, unknown kid, cache hit/miss | Detect key rotation issues |
+| Opaque/introspection health | request rate, timeout, 4xx/5xx, latency, active/inactive | Detect AS or network failures |
+| Authorization decisions | allow/deny by action/reason | Distinguish valid tokens lacking permissions |
+| HTTP results | 2xx/401/403/5xx by route/service | Correlate API impact |
+| Dependency health | AS, cache, network errors | Pinpoint error sources |
 
-Dashboard nên hỗ trợ lọc theo issuer alias, resource server, token format và môi trường. Tránh dashboard có dropdown chứa hàng chục nghìn tenant, subject hoặc token fingerprint.
+The dashboard should support filtering by issuer alias, resource server, token format, and environment. Avoid dashboard dropdowns containing tens of thousands of tenants, subjects, or token fingerprints.
 
-### Success rate không phải mục tiêu duy nhất
+### Success Rate Is Not the Only Goal
 
-Một tỷ lệ validation success cao có thể là dấu hiệu tốt, nhưng cũng có thể do validator vô tình fail open và chấp nhận token sai. Tỷ lệ rejected cao có thể là hệ thống bảo vệ đang hoạt động đúng trước một đợt dò quét.
+A high validation success rate can be a good sign, or it can mean the validator accidentally failed open and is accepting invalid tokens. A high rejection rate can mean the defense mechanism is working properly against a probing wave.
 
-Do đó:
+Therefore:
 
-- Theo dõi accepted/rejected/error riêng biệt.
-- Đo dependency availability/latency riêng.
-- Kiểm thử token sai vẫn bị từ chối trong khi AS/cache lỗi.
-- Theo dõi authorization deny riêng để phát hiện client thiếu scope hoặc cố gọi action ngoài quyền.
-- Đối chiếu metrics với audit event và HTTP outcome, không tối ưu một con số success rate đơn lẻ.
+- Track `accepted`/`rejected`/`error` separately.
+- Measure dependency availability/latency independently.
+- Test that invalid tokens are still rejected while the AS/cache is failing.
+- Track authorization denials separately to detect clients lacking scopes or attempting out-of-bounds actions.
+- Cross-check metrics with audit events and HTTP outcomes rather than optimizing a single success-rate number.
 
-## 10. Alert: cảnh báo đúng điều cần điều tra
+## 10. Alerting: Alert on What Needs Investigation
 
-| Tín hiệu | Ý nghĩa có thể có | Hành động điều tra |
+| Signal | Possible Meaning | Investigation Action |
 |---|---|---|
-| error tăng đột ngột | AS, JWKS, cache hoặc network không khả dụng | Kiểm tra dependency, timeout, deploy và circuit breaker |
-| invalid_signature tăng mạnh | Token bị sửa, key mismatch hoặc cấu hình issuer/JWKS sai | Kiểm tra key rotation, kid, issuer và nguồn phát hành |
-| audience_mismatch tăng ở một API | Client gửi token cho resource server khác | Kiểm tra client registration, token exchange và route |
-| expired tăng đồng loạt | Token lifetime, clock skew hoặc refresh flow | Kiểm tra NTP, AS clock và refresh behavior |
-| unknown_kid tăng liên tục | AS xoay khóa hoặc bị flood kid giả | Kiểm tra JWKS, rate limit forced refresh |
-| Introspection timeout/p95 tăng | AS hoặc mạng chậm | Kiểm tra AS saturation, DNS, TLS, connection pool |
-| inactive tăng | Token bị thu hồi/hết hiệu lực hoặc client dùng token cũ | Kiểm tra logout, revocation và refresh |
-| Authorization insufficient_scope tăng | Client gọi action chưa được cấp quyền | Kiểm tra scope mapping, release và client behavior |
-| Validation latency tăng nhưng dependency ổn | CPU/parser/crypto/cache contention | Profile validator, kích thước token và concurrency |
+| Sudden rise in `error` | AS, JWKS, cache, or network unavailable | Check dependencies, timeouts, deployments, and circuit breakers |
+| Sharp rise in `invalid_signature` | Tampered tokens, key mismatch, or wrong issuer/JWKS config | Check key rotation, `kid`, issuer, and issuing source |
+| Rise in `audience_mismatch` on one API | Client sending tokens meant for another resource server | Check client registration, token exchange, and routing |
+| Widespread rise in `expired` | Token lifetime, clock skew, or refresh flow issues | Check NTP, AS clock, and refresh behavior |
+| Continuous rise in `unknown_kid` | AS rotated keys or fake `kid` flood | Check JWKS and rate-limit forced refreshes |
+| Rise in introspection timeout/p95 | Slow AS or network | Check AS saturation, DNS, TLS, and connection pools |
+| Rise in `inactive` | Tokens revoked/invalidated or client reusing old tokens | Check logout, revocation, and refresh flows |
+| Rise in authorization `insufficient_scope` | Client calling actions without granted permissions | Check scope mapping, releases, and client behavior |
+| Validation latency up while dependencies stable | CPU/parser/crypto/cache contention | Profile validator, token size, and concurrency |
 
-Alert nên có ngưỡng theo traffic baseline, cửa sổ thời gian và mức độ ảnh hưởng. Ví dụ: cảnh báo khi introspection timeout ratio vượt ngưỡng trong 5 phút và số request tối thiểu đủ lớn; tránh alert một timeout đơn lẻ ở hệ thống ít traffic.
+Alerts should use thresholds tied to traffic baselines, time windows, and impact severity. For example: alert when the introspection timeout ratio exceeds a threshold over 5 minutes with a sufficient minimum request count; avoid paging on a single timeout in low-traffic systems.
 
-### Availability SLI cho validator
+### Availability SLI for the Validator
 
-Có thể định nghĩa availability của bước validation dependency dựa trên số lần xác minh hoàn tất, tách khỏi tỷ lệ token hợp lệ:
+You can define availability for the validation step based on completed verifications, separate from the valid-token ratio:
 
 ```text
 validation_completion =
@@ -473,7 +473,7 @@ validation_dependency_error =
   error caused by unavailable dependency
 ```
 
-Ví dụ SLI:
+Example SLI:
 
 ```promql
 1 -
@@ -484,35 +484,35 @@ Ví dụ SLI:
 )
 ```
 
-Đây chỉ là SLI minh họa. Cần phân loại error để chỉ tính lỗi dependency/hệ thống vào availability; lỗi lập trình hoặc lỗi nội bộ có thể được theo dõi riêng. **Rejected token không phải lỗi availability**: validator đã hoàn thành và bảo vệ đúng khi từ chối credential không hợp lệ.
+This is an illustrative SLI only. Classify errors so that only dependency/system errors count against availability; programming bugs or internal errors can be tracked separately. **Rejected tokens are not availability errors**: the validator completed its job and properly protected the system by rejecting invalid credentials.
 
-## 11. Kiểm thử instrumentation
+## 11. Testing Instrumentation
 
-Metrics cũng là một phần của security behavior. Nếu metric sai, đội vận hành có thể kết luận sai về sự cố. Tạo test cho cả kết quả và side effect instrumentation:
+Metrics are part of security behavior. If metrics are wrong, operations teams can draw wrong conclusions during incidents. Write tests for both outcomes and instrumentation side effects:
 
-| Ca test | Input | Metric mong đợi |
+| Test Case | Input | Expected Metric |
 |---|---|---|
-| JWT hợp lệ | Chữ ký, issuer, audience, thời gian và claims hợp lệ | accepted tăng 1 |
-| JWT chữ ký sai | Payload bị sửa sau khi ký | rejected/invalid_signature tăng 1 |
-| JWT hết hạn | exp đã qua | rejected/expired tăng 1 |
-| JWT sai audience | aud không chứa API | rejected/audience_mismatch tăng 1 |
-| Claim malformed | exp sai kiểu hoặc thiếu claim bắt buộc | rejected/malformed_claim hoặc reason cụ thể tăng 1 |
-| Opaque inactive | Introspection trả active=false | rejected/inactive tăng 1 |
-| Introspection timeout | AS không phản hồi | error/introspection_timeout tăng 1, không tăng rejected |
-| JWKS unavailable | Không lấy được khóa cần thiết | error/jwks_unavailable tăng 1 |
-| Token đúng nhưng thiếu scope | Scope không cho action | Validation accepted tăng 1; authorization deny/insufficient_scope tăng 1 |
-| Token sai tenant | Tenant binding không khớp resource | Validation có thể accepted; authorization deny tăng |
-| Không có Bearer header | Request không có credential | Parse missing; không tăng malformed JWT |
-| Cache hit | Introspection result còn fresh | Cache hit tăng; không giả lập một AS introspection mới |
-| Một request qua nhiều filter | Cùng validation attempt | Chỉ tăng counter validation một lần |
-| Token raw chứa dữ liệu nhạy cảm | Gửi token test có marker | Không xuất hiện trong metric label, log hoặc trace |
-| Label bất thường | kid, subject hoặc URL rất dài | Bị map thành enum/alias hoặc không đưa vào label |
+| Valid JWT | Valid signature, issuer, audience, timestamps, and claims | `accepted` increments by 1 |
+| JWT with invalid signature | Payload modified after signing | `rejected`/`invalid_signature` increments by 1 |
+| Expired JWT | `exp` in the past | `rejected`/`expired` increments by 1 |
+| JWT with wrong audience | `aud` does not contain the API | `rejected`/`audience_mismatch` increments by 1 |
+| Malformed claim | `exp` has wrong type or missing required claim | `rejected`/`malformed_claim` or specific reason increments by 1 |
+| Inactive opaque token | Introspection returns `active=false` | `rejected`/`inactive` increments by 1 |
+| Introspection timeout | AS does not respond | `error`/`introspection_timeout` increments by 1; `rejected` does not increment |
+| JWKS unavailable | Required key cannot be retrieved | `error`/`jwks_unavailable` increments by 1 |
+| Valid token lacking scope | Scope does not permit action | Validation `accepted` increments by 1; authorization `deny`/`insufficient_scope` increments by 1 |
+| Token with wrong tenant | Tenant binding does not match resource | Validation may be `accepted`; authorization `deny` increments |
+| Missing Bearer header | Request has no credential | Parse `missing`; do not increment malformed JWT |
+| Cache hit | Introspection result still fresh | Cache hit increments; do not simulate a new AS introspection |
+| One request traversing multiple filters | Same validation attempt | Increment validation counter only once |
+| Raw token containing sensitive data | Send test token with canary marker | Does not appear in metric labels, logs, or traces |
+| Abnormal labels | Very long `kid`, subject, or URL | Mapped to enum/alias or excluded from labels |
 
-Kiểm tra thêm histogram count tăng đúng một lần, Timer ghi cả accepted/rejected/error, và metric vẫn được ghi khi exception xảy ra. Không để exception thoát trước finally khiến latency/error attempt không được quan sát.
+Also verify that the histogram count increments exactly once, the Timer records `accepted`, `rejected`, and `error`, and metrics are still recorded when an exception occurs. Do not let an exception bypass `finally` and leave latency/error attempts unobserved.
 
-### Test bằng metric registry trong Java
+### Testing with a Metric Registry in Java
 
-Ví dụ kiểm tra counter với Micrometer SimpleMeterRegistry:
+Example testing a counter using Micrometer `SimpleMeterRegistry`:
 
 ```java
 @Test
@@ -545,87 +545,87 @@ void recordsExpiredTokenAsRejected() {
 }
 ```
 
-Đây là ví dụ theo API Micrometer; cần điều chỉnh theo phiên bản và cách đặt tên metric trong dự án. Nên có test tương tự cho ERROR và authorization denial, đồng thời xác nhận không có tag động.
+This example uses the Micrometer API; adapt it to your project's version and metric naming conventions. Include similar tests for `ERROR` and authorization denials, and verify that no dynamic tags are emitted.
 
-## 12. Bảo vệ metrics endpoint
+## 12. Securing the Metrics Endpoint
 
-Metrics endpoint có thể tiết lộ topology, issuer alias, traffic, trạng thái dependency và mẫu hoạt động bảo mật. Không để endpoint quản trị này công khai chỉ vì nó không trả token.
+A metrics endpoint can expose topology, issuer aliases, traffic volume, dependency status, and security activity patterns. Do not leave this administrative endpoint public simply because it does not return tokens.
 
-Thực hành:
+Practices:
 
-- Chỉ Prometheus/collector hoặc hệ thống monitoring được phép truy cập endpoint metrics.
-- Dùng mạng nội bộ, authentication và TLS/mTLS khi phù hợp.
-- Không expose claims, token raw, user/tenant identifier hoặc exception chi tiết trong metric.
-- Tách metrics vận hành khỏi audit logs có dữ liệu nhạy cảm.
-- Giới hạn label/cardinality và bảo vệ dashboard/query access.
-- Theo dõi chính exporter/collector để phát hiện scrape failure, dropped samples và ingestion lag.
-- Không để metrics instrumentation làm chậm đường xác minh token; dùng registry và label set có giới hạn.
+- Allow only Prometheus/collectors or monitoring systems to access the metrics endpoint.
+- Use internal networks, authentication, and TLS/mTLS where appropriate.
+- Do not expose claims, raw tokens, user/tenant identifiers, or detailed exceptions in metrics.
+- Separate operational metrics from audit logs containing sensitive data.
+- Bound labels/cardinality and protect dashboard/query access.
+- Monitor the exporter/collector itself to detect scrape failures, dropped samples, and ingestion lag.
+- Do not let metrics instrumentation slow down the token verification path; use bounded registries and label sets.
 
-Metrics có thể giúp phát hiện hành vi tấn công nhưng không thay thế audit log, SIEM hay trace. Counter tổng hợp không đủ để điều tra một request cụ thể; log/audit cần correlation ID và chính sách bảo vệ riêng.
+Metrics can help detect attacks, but they do not replace audit logs, SIEMs, or traces. Aggregated counters are insufficient to investigate a specific request; logs/audits require correlation IDs and dedicated protection policies.
 
-## 13. Lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gộp invalid token và introspection timeout | Che giấu lỗi AS, làm sai rejection rate | Tách rejected và error |
-| Đếm thiếu scope là validation failure | Không phân biệt authn/authz | Metric authorization riêng |
-| Dùng HTTP 401/403 làm reason duy nhất | Không biết nguyên nhân cụ thể | Reason enum nội bộ |
-| Label bằng raw sub, jti, token | Cardinality cực lớn và rò dữ liệu | Không dùng identifier theo request làm tag |
-| Label bằng exception message | Mỗi message tạo time series mới | Map exception sang enum |
-| Đếm validation ở nhiều filter | Counter tăng gấp đôi | Chọn một instrumentation boundary |
-| Chỉ ghi metric success | Failure/timeout không được quan sát | Ghi accepted/rejected/error và duration cho mọi attempt |
-| Chỉ đo tỷ lệ success | Có thể che giấu fail-open hoặc tấn công | Dashboard nhiều outcome, negative test |
-| Cache hit bị tính là introspection request | Đánh giá sai tải AS | Metric cache và AS request riêng |
-| JWKS cache hit được xem là token valid | Bỏ qua claim validation | Tách cache key fetch với validation result |
-| Ghi token vào log khi lỗi | Token có thể bị replay | Redaction và reason code |
-| Không giới hạn label tenant/path | Prometheus quá tải | Alias/route catalog hữu hạn |
-| Alert theo số lỗi tuyệt đối | False positive khi traffic tăng | Dùng rate/ratio, baseline và minimum traffic |
-| Không test metric khi exception | Thiếu dữ liệu đúng lúc sự cố | Timer/counter trong finally hoặc wrapper an toàn |
+| Merging invalid tokens and introspection timeouts | Hides AS failures, distorts rejection rates | Separate `rejected` and `error` |
+| Counting missing scope as a validation failure | Blurs authn/authz boundary | Separate authorization metric |
+| Using HTTP 401/403 as the only reason | Specific cause is unknown | Use internal reason enum |
+| Labeling with raw `sub`, `jti`, or token | Huge cardinality and data leakage | Never use per-request identifiers as tags |
+| Labeling with exception messages | Every message creates a new time series | Map exceptions to enums |
+| Counting validation in multiple filters | Counter double-counts | Choose a single instrumentation boundary |
+| Recording metrics only on success | Failures/timeouts go unobserved | Record accepted/rejected/error and duration for every attempt |
+| Measuring only success rate | Can hide fail-open bugs or attacks | Dashboard multiple outcomes; add negative tests |
+| Counting cache hits as introspection requests | Misestimates AS load | Separate cache and AS request metrics |
+| Treating a JWKS cache hit as a valid token | Skips claim validation | Separate key-fetch caching from validation outcome |
+| Logging tokens on error | Tokens can be replayed | Redact and use reason codes |
+| Unbounded tenant/path labels | Prometheus overloaded | Use finite aliases/route catalogs |
+| Alerting on absolute error counts | False positives when traffic grows | Use rates/ratios, baselines, and minimum traffic |
+| Failing to test metrics on exceptions | Missing data right during an incident | Put timer/counter in `finally` or a safe wrapper |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- **Metric contract:** định nghĩa validation attempt, outcome, reason, latency và điểm ghi nhận.
-- **Tách lớp:** parse, token validation, dependency, authorization và HTTP response có metrics riêng.
-- **JWT:** theo dõi signature/issuer/audience/time/claim failure, unknown kid và JWKS refresh.
-- **Opaque:** theo dõi active/inactive, introspection latency/timeout và cache freshness.
-- **Labels:** chỉ dùng enum, issuer alias, resource server và action catalog; không có token, subject, tenant ID tùy ý hoặc URL động.
-- **Latency:** ghi histogram cho accepted/rejected/error, phân biệt JWT và opaque.
-- **Dashboard:** volume, outcome, reason, latency, dependency health, authorization deny và HTTP result.
-- **Alert:** dùng rate/ratio, baseline, thời gian và minimum traffic; rejected không bị coi là availability error.
-- **Instrumentation tests:** xác nhận mỗi attempt chỉ ghi một lần, reason đúng, cache hit không giả thành AS call và không có secret trong telemetry.
-- **Metrics endpoint:** hạn chế truy cập, TLS/auth phù hợp, cardinality được kiểm soát.
-- **Incident response:** kết hợp metric với log/audit/trace đã redaction; không dựa vào metric để truy tìm token cụ thể.
+- **Metric contract:** define validation attempt, outcome, reason, latency, and recording point.
+- **Layer separation:** parse, token validation, dependencies, authorization, and HTTP response each have dedicated metrics.
+- **JWT:** monitor signature/issuer/audience/time/claim failures, unknown `kid`, and JWKS refreshes.
+- **Opaque:** monitor active/inactive, introspection latency/timeouts, and cache freshness.
+- **Labels:** use only enums, issuer aliases, resource servers, and action catalogs; no tokens, subjects, arbitrary tenant IDs, or dynamic URLs.
+- **Latency:** record histograms for accepted/rejected/error, distinguishing JWT and opaque.
+- **Dashboards:** volume, outcome, reason, latency, dependency health, authorization denials, and HTTP outcomes.
+- **Alerts:** use rates/ratios, baselines, duration windows, and minimum traffic; `rejected` is not treated as an availability error.
+- **Instrumentation tests:** confirm each attempt is recorded once, reasons are accurate, cache hits are not miscounted as AS calls, and no secrets appear in telemetry.
+- **Metrics endpoint:** restrict access, use appropriate TLS/auth, and control cardinality.
+- **Incident response:** combine metrics with redacted logs/audits/traces; do not rely on metrics to look up a specific token.
 
-### Bài tập suy luận
+### Reasoning Exercise
 
-Trong 5 phút, orders-api ghi nhận:
+Over 5 minutes, `orders-api` records:
 
-| Outcome/reason | Số lần |
+| Outcome/reason | Count |
 |---|---:|
-| accepted | 9.000 |
+| accepted | 9,000 |
 | rejected/expired | 500 |
 | rejected/audience_mismatch | 300 |
 | error/introspection_timeout | 200 |
 
-**Câu hỏi 1:** Tỷ lệ rejected trên các lần validation đã có kết quả là bao nhiêu?
+**Question 1:** What is the rejection ratio among validation attempts that reached a verdict?
 
-**Đáp:** Có 9.800 lần đã có kết quả (accepted + rejected), trong đó 800 lần bị từ chối. Tỷ lệ là khoảng **8,16%**. Hai trăm timeout không được đưa vào mẫu số này vì chưa xác định token hợp lệ hay không.
+**Answer:** There are 9,800 attempts that reached a verdict (`accepted` + `rejected`), of which 800 were rejected. The ratio is approximately **8.16%**. The 200 timeouts are excluded from this denominator because whether the tokens were valid was never determined.
 
-**Câu hỏi 2:** Có thể kết luận 8,16% là lỗi hệ thống không?
+**Question 2:** Can we conclude that 8.16% indicates a system outage?
 
-**Đáp:** Không. expired có thể là client dùng token cũ; audience_mismatch có thể là cấu hình client sai hoặc hành vi dò quét. Phải phân tích reason và đối chiếu release/traffic.
+**Answer:** No. `expired` may be clients sending old tokens; `audience_mismatch` may be client misconfiguration or probing. Analyze the reasons and cross-check releases and traffic.
 
-**Câu hỏi 3:** Hai trăm timeout nên được theo dõi ở đâu?
+**Question 3:** Where should the 200 timeouts be tracked?
 
-**Đáp:** outcome=error, reason=introspection_timeout, cùng latency/error rate của AS. Đây là tín hiệu availability/dependency, không phải token invalid.
+**Answer:** `outcome=error`, `reason=introspection_timeout`, alongside AS latency/error rate. This is an availability/dependency signal, not an invalid token.
 
-**Câu hỏi 4:** Nếu token hợp lệ nhưng thiếu orders:write, ghi metric nào?
+**Question 4:** If a token is valid but lacks `orders:write`, which metrics are recorded?
 
-**Đáp:** Validation accepted; authorization deny/insufficient_scope. Cách ghi này giữ đúng ranh giới xác thực và phân quyền.
+**Answer:** Validation `accepted`; authorization `deny`/`insufficient_scope`. This preserves the proper boundary between authentication and authorization.
 
-**Nguyên tắc cốt lõi:** *Metric tốt cho biết validator đã chấp nhận, từ chối hay không thể hoàn tất; nó không làm lộ token và không đánh đồng token sai với hệ thống xác minh đang lỗi.* Khi outcome, reason, latency và labels được định nghĩa nhất quán, đội vận hành có thể phát hiện sự cố mà vẫn giữ được ranh giới bảo mật.
+**Core principle:** *Good metrics tell you whether the validator accepted, rejected, or could not complete; they do not expose tokens and never conflate bad tokens with a failing verification system.* When outcomes, reasons, latency, and labels are defined consistently, operations teams can detect incidents while preserving security boundaries.
 
-### Tiêu chuẩn và tài liệu tham khảo
+## Standards and References
 
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
 - [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009)

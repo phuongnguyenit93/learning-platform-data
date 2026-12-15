@@ -1,39 +1,39 @@
-# Changed header test: kiểm thử thay đổi header trong xác thực HMAC
+# Changed header test: testing header modification in HMAC authentication
 
-## 1. Bài toán và mục tiêu
+## 1. Problem statement and objectives
 
-Trong mô hình **HMAC request authentication**, client và server chia sẻ một secret. Client tạo chữ ký HMAC từ biểu diễn chuẩn hóa (*canonical request*) của HTTP request; server dựng lại cùng biểu diễn, tự tính HMAC và so sánh chữ ký. Hệ thống có thể ràng buộc phương thức, URI, một tập header và nội dung body vào chữ ký tùy theo hợp đồng ký.
+In the **HMAC request authentication** model, the client and server share a secret. The client computes an HMAC signature from a normalized representation (*canonical request*) of the HTTP request; the server rebuilds the same representation, computes the HMAC, and compares signatures. Depending on the signing contract, the system may bind the HTTP method, URI, a set of headers, and the body into the signature.
 
-**Changed header test** kiểm tra một tính chất quan trọng: **nếu một header đã được đưa vào canonical request bị thay đổi sau khi client ký, chữ ký cũ phải không còn hợp lệ**. Ngược lại, việc thay đổi header không nằm trong hợp đồng ký không tự động làm HMAC thất bại. Bài kiểm thử cũng cần phân biệt thay đổi giá trị thực sự với các biến đổi cú pháp được hợp đồng chuẩn hóa cho phép.
+The **Changed header test** verifies a vital property: **if a header included in the canonical request is modified after the client signs, the old signature must no longer be valid**. Conversely, modifying a header excluded from the signing contract does not automatically cause HMAC to fail. The test suite must also distinguish real value changes from syntactic transformations permitted by contract normalization.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện header nào bắt buộc được ký, header nào chỉ phục vụ truyền tải hoặc quan sát.
-2. Tạo request có chữ ký hợp lệ, giữ nguyên chữ ký rồi chỉ thay đổi **một** header để kiểm tra tính toàn vẹn.
-3. Kiểm thử các tình huống header bị thiếu, trùng, đổi tên chữ hoa/thường, thay khoảng trắng, hoặc bị gateway/proxy viết lại.
-4. Xác định nguyên nhân thất bại là **signature mismatch** thay vì timestamp hết hạn, nonce đã dùng, thiếu credential hay thiếu quyền truy cập.
-5. Viết bài kiểm thử tích hợp cho luồng xác thực HMAC trong ứng dụng Java/Spring Security.
+1. Identify which headers must be signed versus headers used purely for transport or observability.
+2. Construct a validly signed request, preserve the signature, and alter **a single** header to verify integrity.
+3. Test scenarios where headers are missing, duplicated, changed in name casing, altered in whitespace, or rewritten by a gateway/proxy.
+4. Pinpoint the failure cause as a **signature mismatch** rather than an expired timestamp, consumed nonce, missing credential, or insufficient permissions.
+5. Write integration tests for HMAC authentication flows in Java/Spring Security applications.
 
-Phạm vi là tính toàn vẹn và **xác thực HTTP request**; HMAC xác nhận request được tạo bởi bên có secret và phần dữ liệu được ký chưa bị thay đổi, nhưng **không tự quyết định client có quyền thực hiện thao tác hay không**.
+The scope is integrity and **HTTP request authentication**; HMAC confirms the request was created by a party holding the secret and that the signed portions have not been altered, yet **does not by itself decide whether the client is authorized to perform the operation**.
 
-## 2. Chốt hợp đồng canonical request trước khi viết test
+## 2. Lock down the canonical request contract before writing tests
 
-Không có một cách canonical hóa header dùng chung cho mọi hệ thống HMAC. Client và server phải dùng **cùng một phiên bản hợp đồng**. Ví dụ dưới đây sử dụng một hợp đồng minh họa `v1`; khi triển khai thực tế, cần thay bằng hợp đồng của API đang kiểm thử.
+There is no universal header canonicalization scheme shared across all HMAC systems. Client and server must use **the exact same contract version**. The examples below use an illustrative `v1` contract; in real implementations, substitute the contract of the API under test.
 
-| Thành phần | Quy tắc của hợp đồng `v1` minh họa |
+| Component | Rules of illustrative `v1` contract |
 |---|---|
-| HTTP method | Viết hoa, ví dụ `POST`. |
-| Request target | Dùng path và raw query theo thứ tự đã thỏa thuận, ví dụ `/v1/payments?currency=VND&orderId=42`. Không tự giải mã/mã hóa lại URI hoặc sắp xếp query nếu hợp đồng không quy định. |
-| Header được ký | `Content-Type`, `X-Client-Id`, `X-Nonce`, `X-Timestamp`; tất cả bắt buộc có mặt đúng một lần. |
-| Tên header | Đưa về chữ thường và sắp xếp theo tên: `content-type`, `x-client-id`, `x-nonce`, `x-timestamp`. HTTP header name vốn không phân biệt hoa/thường. |
-| Giá trị header | Bỏ khoảng trắng/tabs ở **đầu và cuối** (OWS); giữ nguyên ký tự và khoảng trắng **bên trong**. Không tự đổi chữ hoa/thường của giá trị. Từ chối CR/LF trong giá trị. |
-| Header trùng | Từ chối nếu header bắt buộc được ký xuất hiện nhiều lần, trừ khi hợp đồng định nghĩa rõ cách gộp. Không mặc nhiên lấy giá trị đầu hoặc cuối. |
-| Body | SHA-256 trên **byte body thực sự truyền đi**, xuất dưới dạng hex chữ thường. Body rỗng vẫn có giá trị SHA-256 xác định. |
-| Mã hóa canonical | UTF-8, các dòng ngăn bằng `\n` (LF), không thêm dòng trống cuối. |
-| HMAC | `HMAC-SHA256(secret, UTF8(canonicalRequest))`, chữ ký xuất hex chữ thường. |
-| Header chữ ký | `X-Signature: v1=<hex>`; bản thân `X-Signature` không nằm trong canonical request. Phiên bản `v1` được ràng buộc bởi dòng đầu của canonical request. |
+| HTTP method | Uppercase, e.g., `POST`. |
+| Request target | Use path and agreed raw query order, e.g., `/v1/payments?currency=VND&orderId=42`. Do not decode/re-encode the URI or sort query parameters unless specified by contract. |
+| Signed headers | `Content-Type`, `X-Client-Id`, `X-Nonce`, `X-Timestamp`; all mandatory and present exactly once. |
+| Header names | Lowercase and sorted by name: `content-type`, `x-client-id`, `x-nonce`, `x-timestamp`. HTTP header names are case-insensitive. |
+| Header values | Trim **leading and trailing** whitespace/tabs (OWS); preserve characters and **internal** whitespace. Never change value casing. Reject CR/LF in values. |
+| Duplicate headers | Reject if a mandatory signed header appears multiple times, unless the contract explicitly defines merging rules. Never silently pick the first or last value. |
+| Body | SHA-256 over **actual transmitted body bytes**, output as lowercase hex. An empty body still has a well-defined SHA-256 value. |
+| Canonical encoding | UTF-8, lines separated by `\n` (LF), no trailing blank line. |
+| HMAC | `HMAC-SHA256(secret, UTF8(canonicalRequest))`, signature output in lowercase hex. |
+| Signature header | `X-Signature: v1=<hex>`; `X-Signature` itself is excluded from the canonical request. Version `v1` is bound by the first line of the canonical request. |
 
-Ví dụ request gốc:
+Original request example:
 
 ```http
 POST /v1/payments?currency=VND&orderId=42 HTTP/1.1
@@ -43,12 +43,12 @@ X-Client-Id: client-a
 X-Nonce: 6af3d8f5-32af-4fd4-87eb-723e8597a649
 X-Timestamp: 1795800000
 X-Request-Id: req-1001
-X-Signature: v1=<chu-ky-hex-do-client-tinh>
+X-Signature: v1=<client-computed-hex-signature>
 
 {"orderId":42,"amount":100000}
 ```
 
-Canonical request tương ứng là **chuỗi dưới đây, không có dòng trống cuối**:
+The corresponding canonical request is the **string below, with no trailing blank line**:
 
 ```text
 v1
@@ -58,61 +58,61 @@ content-type:application/json
 x-client-id:client-a
 x-nonce:6af3d8f5-32af-4fd4-87eb-723e8597a649
 x-timestamp:1795800000
-body-sha256:<sha256-hex-cua-byte-body>
+body-sha256:<sha256-hex-of-body-bytes>
 ```
 
-Ở đây `<sha256-hex-cua-byte-body>` và `<chu-ky-hex-do-client-tinh>` là chỗ giữ chỗ để giải thích; triển khai thật phải thay bằng các giá trị hex được tính, không đưa dấu `<...>` vào dữ liệu ký. `Host` và `X-Request-Id` không được ký trong **hợp đồng minh họa** này. Nếu ứng dụng dùng host, tenant, quyền truy cập, key id hoặc một header điều hướng nghiệp vụ để đưa ra quyết định bảo mật, phải cân nhắc đưa trường đó vào hợp đồng ký và kiểm thử nó tương ứng.
+Here `<sha256-hex-of-body-bytes>` and `<client-computed-hex-signature>` are explanatory placeholders; real implementations replace them with computed hex values without `<...>` delimiters in the signed data. `Host` and `X-Request-Id` are unsigned in this **illustrative contract**. If an application relies on host, tenant, access rights, key ID, or a business-routing header to make security decisions, consider including that field in the signing contract and testing it accordingly.
 
-Với secret `K` và canonical request `C`, chữ ký là:
+With secret `K` and canonical request `C`, the signature is:
 
 \[
 S = \operatorname{HMAC}_{\mathrm{SHA256}}(K,\operatorname{UTF8}(C))
 \]
 
-Nếu kẻ trung gian thay `X-Timestamp: 1795800000` thành `X-Timestamp: 1795800001` nhưng giữ nguyên `S`, server tạo canonical request khác và tính ra HMAC khác. Giá trị timestamp mới vẫn có thể nằm trong cửa sổ thời gian hợp lệ; request **vẫn phải bị từ chối vì chữ ký không khớp**. Tương tự, đổi `Content-Type` từ `application/json` thành `application/json; charset=UTF-8` sẽ làm thay đổi canonical request theo quy tắc `v1` trên, dù hai giá trị có thể được ứng dụng xử lý tương đương về mặt media type.
+If an intermediary changes `X-Timestamp: 1795800000` to `X-Timestamp: 1795800001` while keeping `S`, the server constructs a different canonical request and computes a different HMAC. Even if the new timestamp still sits within the valid time window, the request **must still be rejected due to signature mismatch**. Likewise, changing `Content-Type` from `application/json` to `application/json; charset=UTF-8` alters the canonical request under `v1` above, even though the application may treat both equivalently as media types.
 
-## 3. Thiết kế changed header test có giá trị
+## 3. Designing a valuable changed header test
 
-### 3.1. Chuẩn bị fixture hợp lệ
+### 3.1. Preparing a valid fixture
 
-Một changed header test đáng tin cậy bắt đầu từ một request có chữ ký hợp lệ và **được endpoint chấp nhận** trong môi trường kiểm thử:
+A reliable changed header test starts from a validly signed request that **the endpoint accepts** in the test environment:
 
-1. Dùng client test và secret dành riêng cho môi trường kiểm thử, đã đăng ký ở server.
-2. Chọn method, URI, body và tất cả header bắt buộc; tạo `X-Timestamp` gần thời điểm server kiểm tra, `X-Nonce` mới cho từng request.
-3. Tính SHA-256 của body byte, dựng canonical request độc lập theo hợp đồng, tính HMAC-SHA256 rồi gửi request gốc.
-4. Xác minh request gốc đi qua xác thực HMAC thành công. Endpoint hoặc test identity phải có quyền phù hợp để kết quả không bị lẫn với `403 Forbidden`.
-5. Tạo một request thử nghiệm từ cùng bộ dữ liệu ký; **chỉ sửa header đang được khảo sát, không ký lại** và không thay đổi signature.
+1. Use a test client and test-environment secret registered on the server.
+2. Select method, URI, body, and all required headers; generate `X-Timestamp` near the server's verification time and a fresh `X-Nonce` per request.
+3. Compute body SHA-256, independently construct the canonical request per contract, compute HMAC-SHA256, and send the original request.
+4. Verify the original request passes HMAC authentication. The endpoint or test identity must hold proper permissions so the outcome is not obscured by `403 Forbidden`.
+5. Build a mutated test request from the same signing data; **modify only the header under investigation without re-signing** and leave the signature unchanged.
 
-Điểm mấu chốt là **chữ ký phản ánh dữ liệu *trước* khi thay đổi**, còn request trên đường truyền chứa dữ liệu *sau* khi thay đổi. Nếu code test ký lại request sau khi sửa header, đó là phép thử một request hợp lệ khác, không phải changed header test.
+The key principle is that **the signature reflects data *before* the modification**, while the request on the wire carries data *after* the modification. If test code re-signs the request after modifying the header, it tests a new valid request rather than a changed header test.
 
-Không nên gửi request gốc rồi tái sử dụng chính `X-Nonce` trong request biến đổi: cơ chế chống replay có thể từ chối request thứ hai trước khi phép kiểm tra chữ ký được quan sát. Hãy dùng một fixture độc lập với nonce mới cho mỗi ca kiểm thử; xây chữ ký từ giá trị gốc rồi biến đổi giá trị header **trước lần gửi duy nhất** của ca đó.
+Do not send the original request and then reuse the exact same `X-Nonce` in the mutated request: anti-replay may reject the second request before signature verification is observed. Use an independent fixture with a fresh nonce per test case; compute the signature from the original value and mutate the header value **before that case's single transmission**.
 
-### 3.2. Ma trận test
+### 3.2. Test matrix
 
-Trong bảng này, giả định server trả `401 Unauthorized` cho HMAC không hợp lệ và `400 Bad Request` cho định dạng header sai. Đó là quy ước kiểm thử ví dụ; nếu API công bố mã lỗi khác, phải theo đúng hợp đồng của API nhưng vẫn giữ nguyên nguyên tắc **từ chối truy cập trước khi xử lý nghiệp vụ**.
+In this table, assume the server returns `401 Unauthorized` for invalid HMAC and `400 Bad Request` for malformed header formats. That is an illustrative test convention; if the API specifies other error codes, follow the API contract while upholding the rule of **denying access before business processing**.
 
-| Ca kiểm thử | Phép biến đổi sau khi đã ký | Kết quả mong đợi |
+| Test case | Transformation after signing | Expected outcome |
 |---|---|---|
-| Control | Không sửa header, signature hợp lệ, nonce chưa dùng | Qua bước xác thực HMAC; endpoint có thể trả `2xx` khi fixture có đủ quyền. |
-| Changed `Content-Type` | `application/json` → `application/json; charset=UTF-8` | Từ chối vì signature mismatch theo hợp đồng `v1`. |
-| Changed `X-Client-Id` | `client-a` → `client-b` | Từ chối; không được xác thực nhầm sang danh tính/key khác. |
-| Changed `X-Timestamp` | Tăng một giây, vẫn trong cửa sổ cho phép | Từ chối do signature mismatch, không quy lỗi thành timestamp quá hạn. |
-| Changed `X-Nonce` | Thay bằng nonce mới, đúng định dạng | Từ chối vì signature mismatch, không quy lỗi thành nonce trùng. |
-| Missing signed header | Bỏ `X-Nonce` hoặc `Content-Type` | Từ chối vì thiếu trường ký bắt buộc; không thế giá trị rỗng rồi chấp nhận. |
-| Duplicate signed header | Gửi hai `X-Client-Id` khác nhau | Từ chối định dạng mơ hồ; tránh khác biệt cách đọc giữa gateway và ứng dụng. |
-| Changed unsigned header | Chỉ sửa `X-Request-Id`, giữ signature cũ | HMAC vẫn hợp lệ theo `v1` nếu header này không ảnh hưởng quyết định bảo mật. |
-| Changed header-name case | `X-Nonce` → `x-nonce`, giữ nguyên giá trị | HMAC vẫn hợp lệ vì tên header được chuẩn hóa về lowercase. |
-| Changed outer OWS | Thêm dấu cách đầu/cuối giá trị đã ký | HMAC vẫn hợp lệ **nếu** stack HTTP giữ được dữ liệu và hai phía cùng trim OWS theo hợp đồng. |
-| Changed inner whitespace | Đổi khoảng trắng bên trong giá trị header có khoảng trắng | Từ chối nếu canonical value thực sự thay đổi theo `v1`. |
-| Changed body | Sửa một byte JSON sau khi ký, không đổi signature | Từ chối vì body hash trong canonical request thay đổi. |
-| Changed method/URI | Đổi path, raw query hoặc method sau khi ký | Từ chối nếu biểu diễn canonical khác. |
-| Changed signature | Sửa một ký tự của chữ ký hex hoặc phiên bản không hỗ trợ | Từ chối; định dạng sai có thể nhận mã lỗi riêng. |
+| Control | No header modified, valid signature, unused nonce | Passes HMAC authentication; endpoint may return `2xx` if fixture is authorized. |
+| Changed `Content-Type` | `application/json` → `application/json; charset=UTF-8` | Rejected due to signature mismatch under `v1` contract. |
+| Changed `X-Client-Id` | `client-a` → `client-b` | Rejected; must not mistakenly authenticate as another identity/key. |
+| Changed `X-Timestamp` | Increment by one second, still within allowed window | Rejected due to signature mismatch, never misattributed to expired timestamp. |
+| Changed `X-Nonce` | Swap to a fresh, well-formed nonce | Rejected due to signature mismatch, never misattributed to duplicate nonce. |
+| Missing signed header | Drop `X-Nonce` or `Content-Type` | Rejected for missing required signed field; never substitute empty string and accept. |
+| Duplicate signed header | Send two differing `X-Client-Id` headers | Reject ambiguous format; avoid parsing discrepancies between gateway and app. |
+| Changed unsigned header | Modify only `X-Request-Id`, keep old signature | HMAC stays valid under `v1` provided that header does not influence security decisions. |
+| Changed header-name case | `X-Nonce` → `x-nonce`, keep value | HMAC stays valid because header names normalize to lowercase. |
+| Changed outer OWS | Add leading/trailing spaces around signed value | HMAC stays valid **if** the HTTP stack preserves data and both sides trim OWS per contract. |
+| Changed inner whitespace | Alter internal spaces inside a header value containing spaces | Rejected if canonical value actually changes under `v1`. |
+| Changed body | Alter one byte of JSON after signing, keep signature | Rejected because body hash in canonical request changes. |
+| Changed method/URI | Change path, raw query, or method after signing | Rejected whenever canonical representation differs. |
+| Changed signature | Alter one hex character of signature or unsupported version | Rejected; malformed format may map to a distinct error code. |
 
-Các ca **positive** (control, header không ký, đổi hoa/thường tên header, trim OWS) quan trọng ngang các ca **negative**: chúng bắt được lỗi canonical hóa quá chặt hoặc xử lý sai hợp đồng. Ngược lại, header không ký mà điều khiển tenant, scope, nội dung định tuyến hoặc lựa chọn secret là một điểm cần đánh giá lại thiết kế; không thể chỉ dựa vào việc test HMAC vẫn thành công để kết luận an toàn.
+**Positive** cases (control, unsigned header, header-name casing, OWS trimming) matter just as much as **negative** cases: they catch overly strict canonicalization or contract-handling bugs. Conversely, an unsigned header that controls tenant, scope, routing target, or secret selection indicates a design flaw requiring review; never conclude the system is secure solely because HMAC passes.
 
-## 4. Ví dụ kiểm thử tích hợp bằng Java, JUnit 5 và Spring MockMvc
+## 4. Java, JUnit 5, and Spring MockMvc integration test example
 
-Đoạn mã dưới đây minh họa cách **ký dữ liệu gốc rồi gửi một header đã bị sửa với chữ ký cũ**. Giả định ứng dụng Spring Boot đã cấu hình bộ lọc xác thực HMAC cho `POST /v1/payments`, dùng đúng hợp đồng `v1` ở phần 2, client `client-a` có key test và đủ quyền gọi endpoint. Cần thay URI, fixture key, body và kỳ vọng HTTP theo ứng dụng cụ thể. Bộ ký trong test độc lập với bộ canonical hóa trong production để tránh hai phía cùng mắc một lỗi mà test vẫn xanh.
+The code below demonstrates **signing original data and then sending a modified header with the old signature**. It assumes a Spring Boot app configured with an HMAC authentication filter on `POST /v1/payments`, implementing the `v1` contract from section 2, with client `client-a` holding a test key and permission to call the endpoint. Adapt URI, key fixture, body, and HTTP expectations to your application. The test signer intentionally avoids reusing the server's production canonicalizer so a shared bug cannot pass both sides silently.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -137,7 +137,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ChangedHeaderHmacIT {
     private static final String CLIENT_ID = "client-a";
-    // Chỉ dùng secret fixture, trùng với cấu hình test ở server.
+    // Test fixture secret only, matching test configuration on the server.
     private static final byte[] TEST_KEY =
             "integration-test-secret-only".getBytes(StandardCharsets.UTF_8);
     private static final String TARGET =
@@ -148,7 +148,7 @@ class ChangedHeaderHmacIT {
 
     @Autowired MockMvc mockMvc;
 
-    // Bộ ký ở phía test cố ý không dùng lại implementation canonical của server.
+    // Test signer intentionally avoids reusing server canonical implementation.
     private static String sign(String contentType, String timestamp, String nonce)
             throws Exception {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(BODY);
@@ -201,7 +201,7 @@ class ChangedHeaderHmacIT {
         String nonce = UUID.randomUUID().toString();
         String signature = sign("application/json", timestamp, nonce);
 
-        // Chỉ thay Content-Type trên đường truyền; chữ ký vẫn ký giá trị cũ.
+        // Alter only Content-Type on the wire; signature still covers the old value.
         send("application/json; charset=UTF-8", timestamp, nonce,
                 signature, "req-mutated-content-type")
                 .andExpect(status().isUnauthorized());
@@ -213,7 +213,7 @@ class ChangedHeaderHmacIT {
         String nonce = UUID.randomUUID().toString();
         String signature = sign("application/json", timestamp, nonce);
 
-        // X-Request-Id không nằm trong hợp đồng ký v1.
+        // X-Request-Id is excluded from the v1 signing contract.
         send("application/json", timestamp, nonce, signature, "req-modified")
                 .andExpect(status().is2xxSuccessful());
     }
@@ -233,74 +233,74 @@ class ChangedHeaderHmacIT {
 }
 ```
 
-**Cách đọc kết quả:** test `changingSignedContentTypeWithoutResigningIsRejected` chỉ đáng tin nếu bộ lọc HMAC thực sự xử lý request trước controller và báo **signature mismatch**. Nếu ứng dụng trả `401` do không tìm thấy client, trả `415` vì media type, hoặc trả `403` vì thiếu quyền, cần sửa fixture hoặc điểm quan sát trước khi kết luận. Nên kiểm tra thêm mã lỗi nội bộ đã được lược bỏ thông tin nhạy cảm, metric hoặc test spy của verifier để biết chính xác nhánh từ chối. Với endpoint yêu cầu quyền riêng, fixture `client-a` phải được cấp quyền tương ứng.
+**How to interpret results:** `changingSignedContentTypeWithoutResigningIsRejected` is only trustworthy if the HMAC filter genuinely runs before the controller and reports **signature mismatch**. If the app returns `401` because the client wasn't found, `415` due to unsupported media type, or `403` due to missing authority, fix the fixture or observation point before drawing conclusions. Check sanitized internal error codes, metrics, or a verifier spy to verify the exact rejection branch. For endpoints requiring specific authorities, grant them to the `client-a` fixture.
 
-Trong ứng dụng dùng **Spring WebFlux**, nguyên tắc giống hệt nhưng dùng `WebTestClient` và `WebFilter` thay cho `MockMvc` và servlet filter. Điều cần quan sát vẫn là dữ liệu header mà bộ xác minh nhận được và canonical request mà server thực sự sử dụng.
+In **Spring WebFlux** applications, the exact same principles apply using `WebTestClient` and `WebFilter` instead of `MockMvc` and servlet filters. What matters remains the header values seen by the verifier and the canonical request the server actually constructs.
 
-## 5. Các trường hợp dễ làm test sai
+## 5. Common mistakes that invalidate tests
 
-### 5.1. Thay đổi header rồi ký lại
-
-```text
-SAI MỤC TIÊU: sign(headers_moi) -> send(headers_moi, signature_moi)
-ĐÚNG MỤC TIÊU: sign(headers_goc) -> send(headers_da_sua, signature_goc)
-```
-
-Trường hợp đầu kiểm tra khả năng tạo chữ ký cho một request mới. Trường hợp sau mới chứng minh HMAC phát hiện header đã bị can thiệp sau khi ký. Dữ liệu khác trong canonical request cần giữ nguyên, ngoại trừ phép biến đổi được chủ đích kiểm tra.
-
-### 5.2. Không nhất quán quy tắc canonical hóa
-
-- **Hoa/thường tên header:** `X-Client-Id` và `x-client-id` phải được nhìn như cùng một tên. Nếu client đưa tên về lowercase còn server giữ nguyên chữ hoa, request hợp lệ có thể bị từ chối.
-- **Hoa/thường giá trị:** `client-a` và `CLIENT-A` là hai giá trị khác nhau theo hợp đồng `v1`; không được lowercase giá trị khi hợp đồng không yêu cầu.
-- **Khoảng trắng:** trim OWS đầu/cuối khác với gộp khoảng trắng giữa chuỗi. Hai bên phải áp dụng đúng cùng một quy tắc.
-- **Header lặp:** một số HTTP stack kết hợp các giá trị bằng dấu phẩy, số khác lấy phần tử đầu hoặc cuối. Phải có quy tắc xử lý trùng rõ ràng, ưu tiên từ chối trường hợp mơ hồ trước khi xác minh.
-- **Header bắt buộc nhưng thiếu:** không coi header vắng mặt và header có giá trị rỗng là tương đương nếu hợp đồng không nêu; fail closed.
-- **Byte body và URI:** không parse JSON rồi serialize lại để băm, và không đổi thứ tự query khi hợp đồng ký raw request target. Hai bên có thể nhận cùng dữ liệu nghiệp vụ nhưng tạo ra chuỗi ký khác nhau.
-
-Nếu hợp đồng hỗ trợ `X-Signed-Headers` hoặc chọn subset header động, phải kiểm tra danh sách đó được ràng buộc vào chữ ký hoặc bị giới hạn bởi chính sách server. Client không được tùy ý bỏ một header bảo mật khỏi tập được ký để né phát hiện thay đổi.
-
-### 5.3. Proxy/gateway thay đổi header
-
-Khi có reverse proxy, API gateway, ingress hay service mesh, luồng xử lý có thể là:
+### 5.1. Changing a header and then re-signing
 
 ```text
-Client --(ký request)--> Gateway --(thêm/sửa header)--> HMAC verifier --> Controller
+WRONG GOAL: sign(new_headers) -> send(new_headers, new_signature)
+RIGHT GOAL: sign(orig_headers) -> send(modified_headers, orig_signature)
 ```
 
-Gateway có thể thêm `X-Forwarded-*`, chuẩn hóa `Host`, sửa `Content-Type`, gộp header lặp hoặc thay request target. Nếu một trường đã được ký bị thay đổi trước verifier, signature mismatch là kết quả **đúng theo hợp đồng**. Cần quyết định ranh giới ký/xác minh: bảo toàn các byte và header được ký qua gateway, hoặc chuẩn hóa ở điểm được các bên tin cậy và công bố chính xác trong hợp đồng; không nới lỏng verifier để chấp nhận thay đổi tùy ý.
+The first checks signing capability for a new request. Only the second proves HMAC detects header tampering after signing. Keep all other fields in the canonical request unchanged except the exact mutation under test.
 
-Một bài test tích hợp nên gửi cùng fixture qua **đường đi production-like**, đồng thời thu thập (trong môi trường an toàn) tên header được ký, phiên bản canonical và mã nguyên nhân lỗi ở phía verifier. Nếu ký `Host` hoặc `X-Forwarded-*`, phải xác định rõ giá trị nào được tin cậy và gateway nào được phép cung cấp; không lấy giá trị forwarded do client tự khai làm nguồn sự thật.
+### 5.2. Inconsistent canonicalization rules
 
-### 5.4. Trộn lẫn HMAC, replay protection và authorization
+- **Header-name casing:** `X-Client-Id` and `x-client-id` must be treated as the same name. If the client lowercases names while the server preserves uppercase, valid requests will fail.
+- **Value casing:** `client-a` and `CLIENT-A` are distinct values under `v1`; never lowercase values unless specified by contract.
+- **Whitespace:** trimming leading/trailing OWS differs from collapsing internal whitespace. Both sides must apply the exact same rule.
+- **Duplicate headers:** some HTTP stacks join values with commas, while others pick the first or last element. Define explicit duplicate rules, preferring rejection of ambiguous requests before verification.
+- **Missing mandatory header:** never treat an absent header as equivalent to an empty header unless specified; fail closed.
+- **Body bytes and URI:** never parse JSON and re-serialize to hash, and never reorder query parameters when the contract signs the raw request target. Both sides might receive identical business data yet produce different canonical strings.
 
-Trong một hệ thống đầy đủ, verifier thường kiểm tra timestamp có nằm trong giới hạn sai lệch đồng hồ, nonce có bị tái sử dụng, signature có hợp lệ và client có bị khóa hay không. Chỉ sau khi danh tính được xác thực mới kiểm tra quyền truy cập tài nguyên. Test phải xác định đúng lớp thất bại:
+If the contract supports `X-Signed-Headers` or dynamic header selection, verify that the header list itself is bound into the signature or constrained by server policy. Clients must never be allowed to omit a security-relevant header from the signed set to evade tamper detection.
 
-| Kiểm tra | Ví dụ | Ý nghĩa |
+### 5.3. Proxy/gateway modifying headers
+
+With a reverse proxy, API gateway, ingress, or service mesh, the flow may be:
+
+```text
+Client --(signs request)--> Gateway --(adds/modifies header)--> HMAC verifier --> Controller
+```
+
+Gateways may inject `X-Forwarded-*`, normalize `Host`, modify `Content-Type`, merge duplicate headers, or rewrite the request target. If a signed field changes before reaching the verifier, a signature mismatch is the **contract-compliant** result. Decide the signing/verification boundary cleanly: preserve signed bytes and headers across the gateway, or normalize at a trusted point and document that exact rule in the contract; never loosen the verifier to accept arbitrary changes.
+
+Integration tests should send the same fixture along a **production-like path**, capturing (in a safe environment) the signed header names, canonical version, and verifier failure reason code. When signing `Host` or `X-Forwarded-*`, specify which values are trusted and which gateways may supply them; never trust client-supplied forwarded headers as truth.
+
+### 5.4. Conflating HMAC, replay protection, and authorization
+
+In a complete system, the verifier typically checks clock-skew timestamp bounds, nonce uniqueness, signature validity, and whether the client is disabled. Only after identity is authenticated are resource access permissions evaluated. Tests must identify the exact failing layer:
+
+| Check | Example | Meaning |
 |---|---|---|
-| HMAC integrity | Header được ký thay đổi nhưng chữ ký giữ nguyên | Chữ ký không khớp; từ chối xác thực. |
-| Freshness | `X-Timestamp` đã quá hạn, dù được ký hợp lệ | Từ chối request cũ theo chính sách thời gian. |
-| Replay | Cùng nonce đã được chấp nhận trước đó, chữ ký vẫn hợp lệ | Từ chối request lặp; nonce cần được ghi nhận nguyên tử và có TTL phù hợp. |
-| Key lifecycle | Client dùng key bị thu hồi hoặc key version hết hiệu lực | Từ chối theo trạng thái credential/rotation. |
-| Authorization | HMAC hợp lệ nhưng client thiếu quyền tạo payment | Trả `403` (hoặc mã tương đương theo API); không kết luận HMAC sai. |
+| HMAC integrity | Signed header altered while signature kept | Signature mismatch; reject authentication. |
+| Freshness | `X-Timestamp` expired, even though validly signed | Reject stale request per time policy. |
+| Replay | Same nonce already accepted earlier, signature still valid | Reject repeated request; nonce must be recorded atomically with matching TTL. |
+| Key lifecycle | Client uses a revoked key or expired key version | Reject per credential/rotation state. |
+| Authorization | Valid HMAC, yet client lacks permission to create payment | Return `403` (or API equivalent); do not conclude HMAC failed. |
 
-Không dùng cùng nonce để chạy lần lượt nhiều positive test. Với request HMAC sai, chính sách ghi nhận nonce cũng phải có quy tắc rõ ràng, tránh cho phép request giả mạo chiếm nonce hợp lệ; kiểm tra việc ghi nhận và chống race trong một nhóm test riêng. Nếu có key rotation, cần đảm bảo key id/client id được ràng buộc và lookup secret theo chính sách server, đồng thời thử changed header với key hiện hành và key còn trong thời gian chuyển tiếp.
+Never reuse the same nonce across sequential positive tests. For invalid-HMAC requests, nonce-recording rules must also be explicit so forged requests cannot occupy legitimate nonces; test recording and race protection in a dedicated suite. During key rotation, ensure key ID/client ID bindings and secret lookups follow server policy, and test changed headers against both active and overlap-retiring keys.
 
-## 6. Tiêu chí chấp nhận và chẩn đoán lỗi
+## 6. Acceptance criteria and failure diagnosis
 
-Một changed header test đạt yêu cầu khi có đủ bằng chứng sau:
+A changed header test is satisfactory when backed by the following evidence:
 
-1. **Baseline pass:** một request với canonical request và chữ ký hợp lệ được verifier chấp nhận; fixture có quyền gọi endpoint.
-2. **Signed header fails:** thay một header được ký, giữ nguyên chữ ký gốc và các dữ liệu còn lại; verifier từ chối rõ ràng vì HMAC mismatch.
-3. **Unsigned header behaves as specified:** thay header không ký vẫn hợp lệ về mặt HMAC, nhưng header có ảnh hưởng bảo mật phải được kiểm tra hoặc bổ sung vào hợp đồng ký.
-4. **Normalization pass:** các biến đổi chỉ thuộc phần chuẩn hóa đã công bố (như casing tên header) không phá chữ ký.
-5. **Ambiguity fails closed:** header ký bị thiếu, bị lặp hoặc chứa định dạng nguy hiểm bị từ chối nhất quán giữa HTTP stack, gateway và verifier.
-6. **Side effects absent:** request HMAC sai không đi vào xử lý nghiệp vụ và không tạo payment, ghi giao dịch hoặc thực hiện thay đổi trạng thái.
-7. **Observability safe:** log/metric có loại lỗi và correlation id đủ để phân tích, nhưng không ghi shared secret, khóa, canonical chứa dữ liệu nhạy cảm, toàn bộ chữ ký hay dữ liệu cá nhân của body.
+1. **Baseline passes:** a request with a valid canonical request and signature is accepted by the verifier; the fixture is authorized to call the endpoint.
+2. **Signed header fails:** altering a single signed header while keeping the original signature and remaining inputs causes the verifier to reject explicitly due to HMAC mismatch.
+3. **Unsigned header behaves as specified:** altering an unsigned header keeps HMAC valid, while any header affecting security must be validated or added to the signing contract.
+4. **Normalization passes:** variations strictly within published normalization rules (such as header-name casing) do not break signatures.
+5. **Ambiguity fails closed:** missing, duplicated, or dangerously formatted signed headers are rejected consistently across the HTTP stack, gateway, and verifier.
+6. **Side effects absent:** failed-HMAC requests never enter business logic and create no payments, transaction records, or state mutations.
+7. **Observability safe:** logs/metrics capture error category and correlation ID for diagnostics without recording shared secrets, keys, sensitive canonical requests, full signatures, or personal body data.
 
-Khi test thất bại ngoài dự kiến, kiểm tra theo thứ tự: header thật sự đến verifier là gì; có duplicate/gộp header hay không; canonical request có cùng version, thứ tự, LF, encoding và body hash không; timestamp và nonce có hợp lệ không; request có đi qua đúng security filter chain không; cuối cùng mới kiểm tra ánh xạ HTTP status. Đặc biệt, **không dùng duy nhất HTTP 401 làm bằng chứng signature mismatch** nếu hệ thống có nhiều nguyên nhân trả cùng mã.
+When a test fails unexpectedly, check in order: what headers actually arrived at the verifier; whether headers were duplicated/merged; whether canonical requests match in version, ordering, LF, encoding, and body hash; whether timestamp and nonce are valid; whether the request traversed the right security filter chain; and finally HTTP status mapping. Above all, **never use HTTP 401 alone as proof of signature mismatch** when multiple causes map to the same status code.
 
-## 7. Bài tập thực hành
+## 7. Practice exercise
 
-Giữ nguyên hợp đồng `v1` và xây bảng kiểm thử tự động có tối thiểu sáu tình huống: request hợp lệ, đổi `Content-Type` sau khi ký, đổi `X-Timestamp` trong cửa sổ hợp lệ, đổi `X-Nonce` sang giá trị chưa dùng, đổi `X-Request-Id` không ký, và đổi casing tên `X-Client-Id`. Với mỗi tình huống, ghi rõ **giá trị đã ký**, **giá trị thực gửi**, **signature có được giữ nguyên không**, **lý do verifier chấp nhận/từ chối** và **có phát sinh tác dụng nghiệp vụ không**.
+Keep the `v1` contract unchanged and build an automated test table with at least six scenarios: valid request, changing `Content-Type` after signing, changing `X-Timestamp` within the valid window, changing `X-Nonce` to an unused value, changing unsigned `X-Request-Id`, and changing the casing of `X-Client-Id`. For each scenario, record the **signed value**, **actually sent value**, **whether the signature was preserved**, **why the verifier accepted/rejected**, and **whether any business side effects occurred**.
 
-Sau đó bổ sung một ca gateway thay `Content-Type` trước verifier và một ca gửi hai `X-Client-Id`. Giải thích vì sao việc bỏ qua header thay đổi hoặc tự động dùng một trong hai giá trị có thể làm mất ràng buộc danh tính. Kết quả mong đợi của bài tập là bộ test có thể phân biệt được lỗi canonicalization, lỗi toàn vẹn chữ ký, lỗi chống replay và lỗi phân quyền.
+Then add one case where a gateway modifies `Content-Type` before the verifier and one case sending duplicate `X-Client-Id` headers. Explain why ignoring modified headers or arbitrarily picking one of two values breaks identity binding. The expected result of this exercise is a test suite capable of cleanly distinguishing canonicalization bugs, signature integrity errors, anti-replay errors, and authorization errors.

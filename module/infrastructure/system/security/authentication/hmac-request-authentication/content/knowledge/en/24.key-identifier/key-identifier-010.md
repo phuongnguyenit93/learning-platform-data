@@ -1,29 +1,29 @@
-# Kiểm thử key lookup
+# Testing Key Lookup
 
-**Key lookup** là bước server dùng **key identifier (key ID)** từ HTTP request để tìm credential record và shared secret tương ứng, rồi tính lại **expected HMAC**. Kiểm thử bước này không đơn giản là chứng minh “ID có trong map”; phải chứng minh verifier chọn **đúng ID, đúng secret, đúng algorithm, đúng audience, đúng principal và đúng key lifecycle**. Một lỗi fallback key, stale cache hoặc nhận header nhập nhằng có thể làm hỏng cả thiết kế request signing.
+**Key lookup** is the step where the server uses a **key identifier (key ID)** from an HTTP request to locate the corresponding credential record and shared secret, then recomputes the **expected HMAC**. Testing this step goes far beyond proving "the ID exists in a map"; it must prove the verifier chooses **the right ID, right secret, right algorithm, right audience, right principal, and right key lifecycle**. A single fallback-key bug, stale cache, or ambiguous header can undermine the entire request-signing design.
 
-Bài thuộc chương **Key identifier** của mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: xác thực HTTP request bằng HMAC trên shared secret và canonical request gồm method, URI, signed headers và/hoặc body. Bài còn đặt key lookup trong ngữ cảnh timestamp/nonce chống replay, key rotation, proxy/gateway và phân biệt authentication với authorization.
+This lesson belongs to the **Key identifier** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: HTTP request authentication with HMAC using a shared secret and a canonical request containing method, URI, signed headers, and/or body. It also situates key lookup within timestamp/nonce replay defense, key rotation, proxies/gateways, and separating authentication from authorization.
 
-> **Nguyên tắc:** Key ID là **selector do client khai**, không phải bằng chứng xác thực. Lookup phải là **exact ID → một credential record đáng tin**; không trim/case-fold ID, không chọn khóa mặc định, không thử nhiều secret đến khi tag khớp. Chỉ tạo authenticated principal sau khi kiểm record policy, HMAC và replay/freshness thành công.
+> **Principle:** Key ID is a **client-asserted selector**, not proof of authentication. Lookup must be **exact ID → one trusted credential record**; never trim/case-fold IDs, never pick a default key, and never try multiple secrets until a tag matches. Create an authenticated principal only after record policy, HMAC, and replay/freshness checks succeed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nêu mục đích key ID và ranh giới tin cậy của key registry.
-2. Thiết kế contract lookup exact-match, xử lý key ID sai grammar và HTTP header duplicates.
-3. Kiểm thử unknown, expired, not-yet-active, disabled, revoked và retiring keys.
-4. Kiểm thử rotation overlap, secret pairing, audience và algorithm policy.
-5. Phân biệt registry `MISSING` với `UNAVAILABLE`, và thực hiện fail-closed.
-6. Kiểm thử stale/negative cache, invalidation, concurrent lookups và multi-node propagation.
-7. Viết Java 17 credential registry, HMAC verifier và các test cases JUnit.
-8. Chứng minh key ID được đưa vào canonical request đã ký.
-9. Kiểm thử thông tin lỗi, key enumeration/timing và logging an toàn.
-10. Phân biệt xác thực principal từ key record với phân quyền trên resource.
+1. State the purpose of key ID and the trust boundary of the key registry.
+2. Design an exact-match lookup contract, handling malformed key IDs and duplicate HTTP headers.
+3. Test unknown, expired, not-yet-active, disabled, revoked, and retiring keys.
+4. Test rotation overlap, secret pairing, audience, and algorithm policies.
+5. Distinguish registry `MISSING` from `UNAVAILABLE`, and enforce fail-closed behavior.
+6. Test stale/negative caches, invalidation, concurrent lookups, and multi-node propagation.
+7. Write a Java 17 credential registry, HMAC verifier, and JUnit test cases.
+8. Prove that key ID is included in the signed canonical request.
+9. Test error disclosures, key enumeration/timing, and safe logging.
+10. Distinguish principal authentication from the key record against resource authorization.
 
-## 2. Key ID không phải secret và không phải quyền
+## 2. Key ID Is Not a Secret and Not a Permission
 
-Một request minh họa:
+Illustrative request:
 
 ~~~http
 POST /v1/orders/42 HTTP/1.1
@@ -37,7 +37,7 @@ X-Signature: <base64url-hmac-sha256-tag>
 {"status":"confirmed"}
 ~~~
 
-Trusted registry có thể chứa:
+The trusted registry may hold:
 
 ~~~text
 keyId:       partner-a-k3
@@ -51,31 +51,31 @@ notAfter:    2027-01-01T00:00:00Z
 secretRef:   secret-manager/partner-a-k3
 ~~~
 
-Đây là ví dụ, không phải credential thật. Production secrets phải được bảo vệ và không xuất hiện trong code/log/response.
+These are examples, not real credentials. Production secrets must be protected and absent from source code, logs, and responses.
 
-| Thuộc tính | Nguồn | Ý nghĩa |
+| Attribute | Source | Meaning |
 | --- | --- | --- |
-| Key ID từ request | Caller khai, chưa xác minh | Selector cho lookup |
-| Shared secret | Registry/secret manager đáng tin | Tính expected HMAC |
-| Algorithm | Server-side protocol/key policy | Không phụ thuộc đề nghị tùy ý của client |
-| Principal ID | Credential record | Identity sau authentication thành công |
-| Tenant/audience/scope | Registry + policy | Giới hạn vùng áp dụng |
-| Key status/time validity | Registry lifecycle | ACTIVE/REVOKED/RETIRING, thời hạn |
-| Signed timestamp/nonce | Request + HMAC binding | Freshness và replay |
-| Authorization | Server resource policy | Quyền thực hiện action |
+| Key ID from request | Caller-asserted, unverified | Lookup selector |
+| Shared secret | Trusted registry/secret manager | Computes expected HMAC |
+| Algorithm | Server-side protocol/key policy | Independent of arbitrary client proposals |
+| Principal ID | Credential record | Identity post-successful authentication |
+| Tenant/audience/scope | Registry + policy | Restricts applicability domain |
+| Key status/time validity | Registry lifecycle | ACTIVE/REVOKED/RETIRING, validity bounds |
+| Signed timestamp/nonce | Request + HMAC binding | Freshness and replay defense |
+| Authorization | Server resource policy | Authority to perform action |
 
-**Biết key ID không chứng minh sở hữu secret.** Key ID thường là định danh công khai hoặc opaque, nhưng vẫn có thể tiết lộ tenant/đối tác nếu đặt theo tên thật; vì vậy logging/enumeration cần policy.
+**Knowing a key ID does not prove possession of the secret.** Key IDs are typically public or opaque identifiers, yet can reveal tenant/partner names if derived from real names; therefore logging and enumeration need policies.
 
-### 2.1. Không tạo principal ngay khi lookup tìm thấy record
+### 2.1. Do Not Create a Principal Immediately When Lookup Finds a Record
 
-Sai:
+Wrong:
 
 ~~~java
 KeyRecord record = registry.lookup(keyId);
-securityContext.setPrincipal(record.principalId()); // Chưa verify HMAC!
+securityContext.setPrincipal(record.principalId()); // HMAC not verified yet!
 ~~~
 
-Đúng về thứ tự:
+Right order:
 
 ~~~text
 validate HTTP and key ID grammar
@@ -88,11 +88,11 @@ validate HTTP and key ID grammar
   -> authorize(action, resource, tenant)
 ~~~
 
-Không ghi nonce hay cấp principal từ **request chưa qua MAC**, vì attacker có thể giả key ID, chiếm replay namespace hoặc tạo identity giả.
+Never record a nonce or issue a principal from a **request that has not passed MAC**, as attackers can spoof key IDs, pollute replay namespaces, or forge identities.
 
-## 3. Contract exact-match lookup
+## 3. Exact-Match Lookup Contract
 
-Một interface có ý nghĩa:
+A clean interface:
 
 ~~~text
 lookupExact(keyId) -> FOUND(exactly one record)
@@ -100,7 +100,7 @@ lookupExact(keyId) -> FOUND(exactly one record)
                    | UNAVAILABLE
 ~~~
 
-**Không** làm:
+**Do not** do:
 
 ~~~text
 find first key by prefix
@@ -110,120 +110,120 @@ pick newest ACTIVE key for tenant when ID missing
 try k1, k2, k3 secrets until one signature verifies
 ~~~
 
-Một key ID phải chọn **đúng một credential record và một secret/algorithm xác định**. Registry cần unique constraint theo ID hoặc guarantee tương đương. Không biến key rotation thành một vòng lặp thử mọi secret.
+One key ID must pick **exactly one credential record and a deterministic secret/algorithm**. The registry needs a unique constraint on ID or equivalent guarantee. Never turn key rotation into a loop trying all secrets.
 
-### 3.1. Key ID grammar V1
+### 3.1. Key ID Grammar V1
 
 ~~~text
 [A-Za-z0-9_-]{1,64}
 ~~~
 
-- 1–64 ký tự ASCII.
-- **Case-sensitive**: `Partner-A-k3` khác `partner-a-k3`.
-- Reject spaces/tabs, CR/LF, NUL, Unicode, slash, colon, dot, percent.
-- Không auto `trim()`/`toLowerCase()` hoặc Unicode normalization.
-- Không alias, prefix matching hay fallback.
-- Production scheme khác có thể dùng grammar khác, nhưng phải công bố version và test chính xác.
+- 1–64 ASCII characters.
+- **Case-sensitive**: `Partner-A-k3` differs from `partner-a-k3`.
+- Reject spaces/tabs, CR/LF, NUL, Unicode, slashes, colons, dots, percent signs.
+- Never auto-`trim()`/`toLowerCase()` or apply Unicode normalization.
+- No aliases, prefix matching, or fallbacks.
+- Other production schemes may use another grammar, provided they publish a version and test it strictly.
 
-### 3.2. Test table input key ID
+### 3.2. Key ID Input Test Table
 
-| Input | Kỳ vọng |
+| Input | Expectation |
 | --- | --- |
-| `partner-a-k3` | Format hợp lệ |
-| `PARTNER-A-K3` | Format hợp lệ nhưng là **ID khác** |
+| `partner-a-k3` | Valid format |
+| `PARTNER-A-K3` | Valid format, yet a **different ID** |
 | ` partner-a-k3` | Reject |
 | `partner-a-k3 ` | Reject |
 | `partner.a.k3` | Reject |
 | `partner/a/k3` | Reject |
-| `partner%2Da-k3` | Reject, không percent-decode |
-| Ký tự Cyrillic trông giống Latin | Reject non-ASCII |
-| CR/LF, NUL, TAB, DEL | Reject tại HTTP boundary |
-| Null hoặc chuỗi rỗng | Reject |
-| 65 ký tự | Reject |
+| `partner%2Da-k3` | Reject; never percent-decode |
+| Cyrillic homoglyph characters | Reject non-ASCII |
+| CR/LF, NUL, TAB, DEL | Reject at HTTP boundary |
+| Null or empty string | Reject |
+| 65 characters | Reject |
 
-HTTP **field names** case-insensitive nhưng **key ID values** theo protocol này case-sensitive. Hai quy tắc không được đánh đồng.
+HTTP **field names** are case-insensitive whereas **key ID values** under this protocol are case-sensitive. Never conflate the two rules.
 
-### 3.3. Duplicate ID headers
+### 3.3. Duplicate ID Headers
 
 ~~~http
 X-Key-Id: partner-a-k2
 x-key-id: partner-a-k3
 ~~~
 
-Đây là hai occurrences cùng field name. Edge HTTP parser phải **reject**, không first-wins hoặc last-wins; ngay cả khi cả hai values giống nhau vẫn reject để không tạo nhiều representations của cùng credential.
+These are two occurrences of the same field name. Edge HTTP parsers must **reject** rather than applying first-wins or last-wins; even when both values match, reject to prevent multiple representations of the same credential.
 
-Nếu key ID nằm trong `Authorization`, cần đúng **một Authorization field** và grammar cố định. Nếu ứng dụng hỗ trợ đồng thời cả `Authorization` và `X-Key-Id`, phải có policy đối chiếu rõ, tốt nhất là chọn một nguồn chính và reject nguồn xung đột.
+If key ID sits inside `Authorization`, require **exactly one Authorization field** with fixed grammar. If an application accepts both `Authorization` and `X-Key-Id`, enforce an explicit reconciliation policy—ideally choosing one authoritative source and rejecting conflicting sources.
 
-### 3.4. Proxy có thể làm mất dấu duplicates
+### 3.4. Proxies Can Erase Evidence of Duplicates
 
-`HttpServletRequest.getHeader("X-Key-Id")` thường chỉ trả một value. `getHeaders` đọc danh sách mà container còn giữ lại, **không phục hồi raw headers đã bị gateway merge/drop**. Vì vậy test duplicate cần gửi raw requests vào ingress/gateway thật, không chỉ mock Java controller.
+`HttpServletRequest.getHeader("X-Key-Id")` typically returns only one value. `getHeaders` reads whatever the container still sees, **never recovering raw headers merged or dropped by a gateway**. Therefore duplicate tests must send raw HTTP requests to a real ingress/gateway, not just mock a Java controller.
 
-## 4. Danh mục invariant cần chứng minh
+## 4. Invariant Checklist to Prove
 
-Key lookup được coi đúng chỉ khi các tính chất sau cùng được bảo vệ:
+Key lookup is sound only when all of these properties hold together:
 
-| Invariant | Phép kiểm thử |
+| Invariant | Verification test |
 | --- | --- |
-| Exactly one ID trên request | Duplicates, case-variant names bị reject |
-| Exact match | Case changes/prefix/suffix không chọn record gốc |
-| One ID → one record | Duplicate rows vi phạm unique constraint |
-| No fallback | MISSING không thử default/tenant's newest key |
-| Secret pairing | Tag tính bằng k2 không được chấp nhận khi request khai k3 |
-| Server-selected algorithm | Caller khai algorithm khác không đổi HMAC algorithm |
-| Correct audience | Orders key không gọi payments API |
-| Lifecycle enforcement | REVOKED/DISABLED/PROVISIONED reject |
-| Temporal validity | notBefore inclusive, notAfter exclusive |
-| RETIRING overlap | Chỉ verify trong khoảng policy cho phép |
-| Key ID bound to MAC | Thay key ID mà giữ tag cũ bị reject |
-| Principal trust | Principal lấy từ registry chỉ sau MAC, không từ caller role |
-| Lookup outage | Không cho request đi tiếp |
-| No secret leakage | Logs/errors không chứa shared secret hoặc expected tag |
-| Rotation consistency | Nodes không tiếp tục chấp nhận key cũ ngoài policy |
-| Replay integrity | MAC sai không claim nonce |
-| Same HTTP semantics | Gateway/backend không parse key ID khác nhau |
+| Exactly one ID per request | Duplicates and case-variant header names rejected |
+| Exact match | Case changes, prefixes, and suffixes never select the original record |
+| One ID → one record | Duplicate rows blocked by unique constraint |
+| No fallback | MISSING never tries default or tenant's newest key |
+| Secret pairing | Tag computed with k2 rejected when request claims k3 |
+| Server-selected algorithm | Caller asserting another algorithm never changes HMAC algorithm |
+| Right audience | Orders key cannot call payments API |
+| Lifecycle enforcement | REVOKED/DISABLED/PROVISIONED rejected |
+| Temporal validity | `notBefore` inclusive, `notAfter` exclusive |
+| RETIRING overlap | Verified only within policy-permitted window |
+| Key ID bound to MAC | Swapping key ID while keeping old tag rejected |
+| Principal trust | Principal taken from registry post-MAC only, never from caller role |
+| Lookup outage | Request halted |
+| No secret leakage | Logs/errors omit shared secrets and expected tags |
+| Rotation consistency | Nodes do not keep honoring old keys out of policy |
+| Replay integrity | Bad MAC never claims a nonce |
+| Consistent HTTP semantics | Gateway and backend parse key ID identically |
 
-### 4.1. Phân biệt FIND, MISSING, UNAVAILABLE
+### 4.1. Separating FOUND, MISSING, UNAVAILABLE
 
 ~~~text
-FOUND(record):      exact ID tồn tại
-MISSING:            nguồn lookup đáng tin xác nhận không tồn tại
-UNAVAILABLE:        không thể có kết quả đáng tin (timeout/partition/error)
-INVALID_KEY_ID:     bị reject ở parser trước lookup
+FOUND(record):      exact ID exists
+MISSING:            trusted lookup source confirms ID is absent
+UNAVAILABLE:        cannot obtain a trustworthy result (timeout/partition/error)
+INVALID_KEY_ID:     rejected by parser before lookup
 ~~~
 
-Một network timeout **không phải** bằng chứng key ID không tồn tại. Trả kết quả nội bộ đúng loại giúp vận hành, rate-limiting và incident analysis. Mặt ngoài API có thể dùng generic authentication errors để hạn chế key enumeration, nhưng không nên bỏ qua `UNAVAILABLE` để tăng tỷ lệ thành công.
+A network timeout is **not** proof a key ID does not exist. Returning accurate internal outcomes aids operations, rate limiting, and incident triage. Public API responses can present generic authentication errors to curb key enumeration, yet must never swallow `UNAVAILABLE` just to inflate success rates.
 
-### 4.2. Fail closed khi registry và secret manager lỗi
+### 4.2. Fail Closed When Registry and Secret Manager Fail
 
-Nếu exact record tồn tại nhưng secret manager trả lỗi, không dùng:
+If the exact record exists yet the secret manager errors out, never use:
 
-- Secret mặc định của service.
-- Một secret cũ được cache ngoài tuổi hiệu lực nếu policy không cho.
-- Secret mới nhất của cùng principal.
-- Empty key hoặc key sinh từ chuỗi key ID.
-- Một thuật toán khác để “thử cho tương thích”.
+- A service-wide default secret.
+- A cached old secret past its validity age if policy forbids it.
+- The principal's newest secret.
+- An empty key or a key derived from the key ID string.
+- Another algorithm to "try for compatibility."
 
-Những lựa chọn đó có thể làm mất tính ràng buộc key ID và trạng thái revocation. Với API nhạy cảm, không có trusted key record/secret nghĩa là **không thể xác minh request**, nên phải từ chối.
+All of those break key ID binding and revocation guarantees. For sensitive APIs, lacking a trusted key record/secret means **unable to verify the request**, so reject.
 
-### 4.3. Error messages và key-existence oracle
+### 4.3. Error Messages and Key-Existence Oracles
 
-Response nên hạn chế rò rỉ chi tiết:
+Responses should avoid leaking internals:
 
 ~~~text
-Không trả cho caller:
+Do NOT return to callers:
 "Key partner-a-k3 exists but signature mismatched"
 "Key partner-a-k3 expired at 08:13:02"
 "Expected MAC bytes 0..7: ..."
 "Trying fallback key k2"
 ~~~
 
-Một hệ thống có thể trả HTTP authentication failure chung, và theo contract trả temporary failure phù hợp khi phụ thuộc nội bộ không hoạt động. Internal metrics vẫn cần `AUTH_KEY_LOOKUP_MISSING`, `AUTH_KEY_REVOKED`, `AUTH_KEY_LOOKUP_UNAVAILABLE`, nhưng **redact** dữ liệu nhạy cảm.
+A system can return a generic HTTP authentication failure, and per contract an appropriate temporary failure when internal dependencies are down. Internal metrics still need `AUTH_KEY_LOOKUP_MISSING`, `AUTH_KEY_REVOKED`, and `AUTH_KEY_LOOKUP_UNAVAILABLE`, with sensitive data **redacted**.
 
-**Timing:** MISSING có thể reject nhanh, FOUND có thể tốn thời gian HMAC và secret lookup; đó có thể là **key-existence timing oracle**. `MessageDigest.isEqual` chỉ giảm leak trong so tag, không làm toàn bộ key lookup constant-time. Đánh giá theo threat model, số lượt probing, rate limits, key ID entropy, response policy và đo có kiểm soát; không khẳng định một benchmark ít mẫu đã chứng minh không có leak.
+**Timing:** MISSING can reject fast while FOUND spends time on secret lookup and HMAC; that can become a **key-existence timing oracle**. `MessageDigest.isEqual` only curbs leaks during tag comparison, never making full key lookup constant-time. Assess threat model, probe volume, rate limits, key ID entropy, response policy, and controlled benchmarks—never assume a small-sample benchmark proves zero leak.
 
-## 5. Vòng đời khóa và thời gian hiệu lực
+## 5. Key Lifecycle and Validity Intervals
 
-Một credential record có thể có:
+A credential record may carry:
 
 ~~~text
 keyId        = partner-a-k3
@@ -238,60 +238,60 @@ principal    = partner-a-service
 tenant       = tenant-A
 ~~~
 
-### 5.1. Policy status minh họa
+### 5.1. Illustrative Status Policy
 
-| Status | Được verify? | Lưu ý |
+| Status | Verifiable? | Notes |
 | --- | --- | --- |
-| PROVISIONED | Không | Key chưa active |
-| ACTIVE | Có nếu audience/algorithm/time hợp lệ | Chữ ký và anti-replay vẫn bắt buộc |
-| RETIRING | Có chỉ trong overlap được policy cho phép | Không khuyến khích client ký request mới |
-| REVOKED | Không | Emergency hoặc kết thúc lifecycle |
-| DISABLED | Không | Tạm khóa credential |
+| PROVISIONED | No | Key not yet activated |
+| ACTIVE | Yes if audience/algorithm/time valid | Signature and anti-replay still mandatory |
+| RETIRING | Yes only within policy-permitted overlap | Clients discouraged from signing new requests |
+| REVOKED | No | Emergency or end of lifecycle |
+| DISABLED | No | Temporarily suspended credential |
 
-Không chỉ dựa vào status text. Một key ACTIVE nhưng đã hết notAfter vẫn reject; key RETIRING có verifyUntil đã qua cũng reject.
+Never rely solely on the status string. An ACTIVE key past `notAfter` still fails; a RETIRING key past `verifyUntil` also fails.
 
-### 5.2. Contract thời gian rõ ràng
+### 5.2. Explicit Time Contract
 
 \[
 \text{validAt}(t) \iff \text{notBefore} \le t < \text{notAfter}
 \]
 
-- notBefore **inclusive**.
-- notAfter **exclusive**.
-- `Instant` và UTC; không dùng local timezone.
-- Reject khoảng rỗng/đảo ngược: `notAfter <= notBefore`.
-- Check thêm `verifyUntil` cho RETIRING.
-- Không mặc định dùng signed client timestamp để “quay thời gian” key status về quá khứ. Key policy thường được kiểm tại **thời điểm server admission**, kể cả client ký từ trước khi revoke.
+- `notBefore` **inclusive**.
+- `notAfter` **exclusive**.
+- Use `Instant` and UTC; never local timezones.
+- Reject empty or inverted intervals: `notAfter <= notBefore`.
+- Also check `verifyUntil` for RETIRING.
+- Never use client-signed timestamps by default to "rewind" key status into the past. Key policy is normally checked at **server admission time**, even if the client signed before revocation.
 
-### 5.3. Key rotation k2 → k3
+### 5.3. Key Rotation k2 → k3
 
 ~~~text
 k2 -> secret-v2, RETIRING until time T
 k3 -> secret-v3, ACTIVE from time T0
 ~~~
 
-Các kiểm thử quan trọng:
+Key tests:
 
-| Key ID trên request | Secret tạo tag | Kỳ vọng |
+| Key ID on request | Secret producing tag | Expectation |
 | --- | --- | --- |
-| k2 | secret-v2 | Có thể pass trong overlap |
-| k3 | secret-v3 | Pass khi ACTIVE |
+| k2 | secret-v2 | Passes during overlap |
+| k3 | secret-v3 | Passes when ACTIVE |
 | k2 | secret-v3 | Reject |
 | k3 | secret-v2 | Reject |
-| k9 không tồn tại | secret-v2 | Reject |
-| k2 đã REVOKED | secret-v2 | Reject dù tag cryptographically correct |
-| k3 trước notBefore | secret-v3 | Reject |
-| k2 sau verifyUntil | secret-v2 | Reject |
+| Non-existent k9 | secret-v2 | Reject |
+| REVOKED k2 | secret-v2 | Reject even with cryptographically valid tag |
+| k3 before notBefore | secret-v3 | Reject |
+| k2 after verifyUntil | secret-v2 | Reject |
 
-**Không** thử secret-v2 sau khi request khai k3. Nếu key ID chỉ là label gắn với principal chung còn secret được chọn bằng vòng lặp, sẽ khó đảm bảo revocation/rotation đúng và audit không thể giải thích “request thực sự dùng key nào”.
+**Never** try `secret-v2` after a request claims `k3`. If key ID were merely a label on a shared principal while secrets were looped over, enforcing revocation/rotation accurately becomes impossible and audits cannot tell "which key the request actually used."
 
-### 5.4. Không tái sử dụng ID cho secret mới
+### 5.4. Never Reuse an ID for a New Secret
 
-Một policy an toàn là **mỗi key rotation tạo key ID mới**. Nếu thay secret dưới cùng một ID trong khi caches còn secret cũ, các verifier nodes có thể cho kết quả khác nhau. Trong trường hợp bắt buộc re-key cùng ID, cần protocol/version policy và atomic lifecycle transition được kiểm thử riêng; mặc định tránh alias ID này.
+A safe policy is **creating a new key ID for every key rotation**. Overwriting a secret behind an existing ID while caches still hold the old secret causes verifier nodes to diverge. If re-keying the same ID is strictly unavoidable, design an explicit protocol/version policy and tested atomic lifecycle transitions; otherwise avoid ID aliasing.
 
-## 6. Test key ID được ký trong canonical request
+## 6. Testing That Key ID Is Signed in the Canonical Request
 
-Đây là một canonical request minh họa:
+An illustrative canonical request:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -306,63 +306,63 @@ nonce:6bfb21974a08417199273b09ca49a3ec
 body-sha256:<actual-hex-digest-of-raw-body>
 ~~~
 
-Client tính:
+Client computes:
 
 ~~~text
 canonicalBytes = UTF8(canonicalRequest)
 signature = Base64URL_NoPadding(HMAC-SHA256(secretForK3, canonicalBytes))
 ~~~
 
-Verifier **không tin** canonical string do caller khai; nó tái tạo từ method, path/query, validated signed headers, raw body digest và metadata ở HTTP boundary đáng tin.
+The verifier **never trusts** a caller-provided canonical string; it reconstructs it from method, path/query, validated signed headers, raw body digest, and trusted HTTP-boundary metadata.
 
-### 6.1. Metamorphic test tráo ID
+### 6.1. Metamorphic ID-Swapping Test
 
-1. Tạo request đúng với key ID k3 và secret-v3.
-2. Đảm bảo key ID xuất hiện trong canonical bytes.
-3. Đổi request key ID thành k2 nhưng **giữ nguyên tag**.
-4. Verifier lookup exact k2 và tính expected HMAC theo k2/canonical ID k2.
-5. Kết quả **phải reject**.
+1. Build a valid request with key ID k3 and `secret-v3`.
+2. Ensure key ID appears inside the canonical bytes.
+3. Change request key ID to k2 while **keeping the exact tag**.
+4. Verifier looks up exact k2 and computes expected HMAC using k2 and canonical ID k2.
+5. Outcome **must reject**.
 
-Test phải thất bại nếu ai đó “tối ưu” verifier bằng cách bỏ key ID khỏi canonical request hoặc thử các keys của principal đến khi tag khớp.
+This test must fail if anyone "optimizes" the verifier by dropping key ID from the canonical request or trying all principal keys until a tag matches.
 
-### 6.2. Trường hợp key ID trong Authorization
+### 6.2. When Key ID Resides in `Authorization`
 
-Nếu protocol dùng:
+If a protocol uses:
 
 ~~~http
 Authorization: HMAC-V1 k3.1800000030.6bfb21974a08417199273b09ca49a3ec.<signature>
 ~~~
 
-thì parser phải trích **đúng một key ID**, validate grammar, và ràng buộc key ID này trong canonical bytes. **Không** ký nguyên field Authorization chứa tag đầu ra vào chính input tạo tag (phụ thuộc vòng). Tương tự, timestamp và nonce cần được ký.
+the parser must extract **exactly one key ID**, validate its grammar, and bind that key ID inside canonical bytes. **Never** sign the full `Authorization` field containing the output tag into the input that generates the tag (circular dependency). Likewise, timestamp and nonce must be signed.
 
-### 6.3. Algorithm/audience cũng phải được ràng buộc đáng tin
+### 6.3. Algorithm and Audience Must Also Be Trusted Bindings
 
-- Algorithm chọn theo key record/protocol version phía server, không tin `X-Algorithm: none`.
-- Audience nằm trong canonical marker/signed metadata và được đối chiếu route/key record.
-- Không cho cùng secret tùy tiện dùng xuyên service mà thiếu signed audience.
-- Nếu client có quyền chọn danh sách signed headers, phải enforce **mandatory signed fields** từ server và từ chối downgrade.
+- Algorithm comes from the server-side key record/protocol version; never trust `X-Algorithm: none`.
+- Audience sits in the canonical marker/signed metadata and is checked against route/key record.
+- Never allow a secret to be reused across services lacking signed audience.
+- If clients may select a list of signed headers, enforce **mandatory signed fields** server-side and reject downgrades.
 
-### 6.4. Raw HTTP identity nhất quán qua gateway
+### 6.4. Consistent Raw HTTP Identity Across Gateways
 
-Một proxy có thể strip path prefix, đổi HTTP/1.1↔HTTP/2, normalize URI hoặc gộp headers. Nếu signer/verifier/handler dùng những representations khác nhau, một HMAC đúng có thể bảo vệ request semantics khác với thao tác handler thực hiện. Test e2e phải xác nhận đúng **signing boundary** và cùng method/path/query/header/body tại verifier và router.
+A proxy might strip path prefixes, translate HTTP/1.1↔HTTP/2, normalize URIs, or merge headers. If signer, verifier, and handler see different representations, a valid HMAC could protect semantics different from what the handler executes. E2E tests must validate the **signing boundary** and exact method/path/query/header/body parity between verifier and router.
 
-## 7. Test negative caching và key metadata cache
+## 7. Testing Negative Caching and Key Metadata Caches
 
-Lookup thường được cache để giảm độ trễ DB/secret manager. Cache là tối ưu hiệu năng nhưng có thể làm thay đổi **quyết định bảo mật** nếu không có TTL và invalidation policy rõ.
+Lookups are often cached to reduce DB/secret-manager latency. Caching is a performance optimization that can alter **security decisions** without explicit TTL and invalidation policies.
 
-### 7.1. Cache hit và miss
+### 7.1. Cache Hits and Misses
 
-Kiểm tra:
+Verify:
 
-1. Lần đầu k3 chưa cache → registry trả record k3.
-2. Lần thứ hai k3 trong cache → trả **cùng identity/status/algorithm/secret version** theo policy.
-3. Cache miss → fetch đúng **một** record, không fetch theo tenant wildcard.
-4. Không dùng stale record khi policy yêu cầu xác nhận trạng thái mới.
-5. Không để cache key bị collisions do normalize/shorten key ID.
+1. First uncached lookup for k3 → registry returns record k3.
+2. Second cached lookup for k3 → returns **the exact same identity/status/algorithm/secret version** per policy.
+3. Cache miss → fetches **one** exact record, never a tenant wildcard.
+4. Never serve stale records when policy requires fresh status verification.
+5. Never allow cache key collisions from normalizing or truncating key IDs.
 
-### 7.2. Negative caching
+### 7.2. Negative Caching
 
-Cache `MISSING` có thể giảm enumeration load, nhưng khi key k4 **vừa được provision**, entry negative stale có thể làm request hợp lệ bị từ chối:
+Caching `MISSING` reduces enumeration load, yet when key k4 is **newly provisioned**, a stale negative entry can reject valid requests:
 
 ~~~text
 T1: lookup(k4) -> MISSING, cache negative
@@ -370,9 +370,9 @@ T2: create and activate k4 in registry
 T3: verifier sees cached MISSING -> rejects until expiry/invalidation
 ~~~
 
-Đây thường là **availability/consistency bug**, không trực tiếp là accept unauthorized. Dù vậy cần test bootstrap/rotation propagation và xử lý cache invalidation.
+This is primarily an **availability/consistency bug**, not directly unauthorized acceptance. Still, test bootstrap/rotation propagation and cache invalidation.
 
-### 7.3. Stale ACTIVE sau revoke là lỗi bảo mật
+### 7.3. Stale ACTIVE Post-Revocation Is a Security Bug
 
 ~~~text
 T1: node A caches k2 ACTIVE + secret-v2
@@ -382,27 +382,27 @@ T4: attacker with stolen secret-v2 signs request
 T5: node A accepts despite revocation
 ~~~
 
-Đây là tình huống nghiêm trọng hơn negative cache: cho phép credential không còn được chấp nhận. Thiết kế phải công bố **maximum revocation propagation delay** và liệu emergency revoke có cần immediate invalidation hoặc fail-closed check. Không có cache TTL nào tự bảo đảm “thu hồi tức thì” nếu không có một cơ chế consistency/invalidation đáp ứng yêu cầu.
+This is far more severe than stale negative caches: it admits disallowed credentials. Designs must declare a **maximum revocation propagation delay** and whether emergency revocations require immediate invalidation or fail-closed checks. No cache TTL alone guarantees "instant revocation" without a matching consistency/invalidation mechanism.
 
-### 7.4. Key cache và clock drift
+### 7.4. Key Caches and Clock Drift
 
-Key có notAfter theo UTC, nhưng các nodes có clock lệch. Node chậm có thể coi key còn hiệu lực sau node nhanh. Cần đồng bộ clock, giám sát offset, kiểm tra time boundaries và policy rõ khi clock vượt ngưỡng cho phép.
+Keys carry UTC `notAfter` bounds while nodes experience clock drift. A slow node can consider a key still valid after a fast node rejects it. Synchronize clocks, monitor offsets, test time boundaries, and define clear policies when skew exceeds thresholds.
 
-### 7.5. Single-flight và concurrent reload
+### 7.5. Single-Flight and Concurrent Reloads
 
-Nhiều threads cùng lookup k3 khi cache hết hạn có thể tạo request storm tới registry. Single-flight/coalescing là tối ưu hợp lý, nhưng phải kiểm tra:
+Many threads looking up k3 simultaneously upon cache expiry can trigger a thundering herd against the registry. Single-flight/request coalescing is a sensible optimization, provided tests verify:
 
-- Caller nào cũng nhận **cùng** result/policy.
-- Exceptions/timeouts không bị biến thành fake FOUND.
-- Cache entry không chứa một secret reference bị đổi sang credential khác.
-- Concurrent refresh và revoke không cho phép stale value ghi đè metadata mới.
-- Không giữ secret trong logs/metrics hoặc exception traces.
+- Every caller receives the **exact same** result/policy.
+- Exceptions/timeouts never turn into fake FOUND results.
+- Cache entries never carry a secret reference swapped from another credential.
+- Concurrent refresh and revocation never let a stale load overwrite newer metadata.
+- Secrets never leak into logs, metrics, or exception stack traces.
 
-## 8. Điểm phân biệt authentication và authorization
+## 8. Distinguishing Authentication from Authorization
 
-Key lookup trả record với `principalId=partner-a-service`, `tenant=tenant-A`. Sau HMAC và replay pass, server có thể tạo authenticated principal đó.
+Key lookup returns a record with `principalId=partner-a-service`, `tenant=tenant-A`. After HMAC and replay pass, the server establishes that authenticated principal.
 
-Nhưng nếu request target là:
+Yet if the request targets:
 
 ~~~http
 DELETE /v1/tenants/tenant-B/orders/42 HTTP/1.1
@@ -412,15 +412,15 @@ X-Nonce: 6bfb21974a08417199273b09ca49a3ec
 X-Signature: <valid-tag-with-k3-secret>
 ~~~
 
-thì key lookup có thể **FOUND**, MAC đúng, timestamp fresh và nonce mới, nhưng **authorization phải từ chối** vì principal A không có quyền trên tenant B.
+key lookup may return **FOUND**, MAC passes, timestamp is fresh, and nonce is new—yet **authorization must deny** because principal A lacks rights on tenant B.
 
-Không dùng `X-Tenant-Id` hoặc `X-Role` caller tự khai làm nguồn quyền; HMAC ký một lời yêu cầu không có nghĩa server cấp quyền theo nội dung lời yêu cầu.
+Never treat caller-asserted `X-Tenant-Id` or `X-Role` as permission sources; HMAC-signing a request does not mean the server grants authority to fulfill the request's claim.
 
-## 9. Java 17: mô hình credential và registry có thể kiểm thử
+## 9. Java 17: Testable Credential Model and Registry
 
-Ví dụ sau tập trung vào **key lookup contract**. Trong hệ thống thật, credential metadata và secret thường nằm ở các services/storage riêng, secret có thể ở KMS/HSM. Để học và unit test, ta dùng một immutable-ish credential record chứa bản sao secret bytes, chỉ sử dụng test secrets.
+The following examples focus on the **key lookup contract**. In real systems, credential metadata and secrets often reside in separate stores, with secrets inside a KMS/HSM. For learning and unit tests, we use an immutable-ish credential record holding a copy of test secret bytes, using test secrets only.
 
-### 9.1. KeyStatus và KeyRecord
+### 9.1. `KeyStatus` and `KeyRecord`
 
 ~~~java
 public enum KeyStatus {
@@ -459,21 +459,21 @@ public record KeyRecord(
             throw new IllegalArgumentException("Invalid record");
         }
 
-        // Tránh caller sửa secret input array sau khi tạo record.
+        // Prevent callers from mutating the secret array after creation.
         secret = secret.clone();
     }
 
     @Override
     public byte[] secret() {
-        // Tránh để caller sửa secret của record.
+        // Prevent callers from mutating the record's internal secret.
         return secret.clone();
     }
 }
 ~~~
 
-**Giới hạn:** `record` chứa secret trong heap phù hợp cho unit test; production cần hạn chế vòng đời secret, truy cập có phân quyền và zeroization khi có thể. Không dùng `toString()` tự sinh của record chứa `secret` trong logs; dù `byte[]` thường in dạng identity, không dựa vào đó như một ranh giới bảo mật. Redact metadata/sensitive data một cách chủ động.
+**Limitation:** a `record` holding secrets on the heap is fine for unit tests; production should minimize secret lifetimes, enforce access controls, and zeroize where feasible. Never invoke the auto-generated `toString()` of a secret-bearing record in logs; even though `byte[]` usually prints as an identity reference, never rely on that as a security boundary. Proactively redact metadata and sensitive data.
 
-### 9.2. Interface registry với MISSING và UNAVAILABLE tách biệt
+### 9.2. Registry Interface Separating `MISSING` and `UNAVAILABLE`
 
 ~~~java
 import java.util.Optional;
@@ -499,9 +499,9 @@ public final class KeyLookupUnavailableException
 }
 ~~~
 
-Không dùng `Optional.empty()` để báo timeout/partition. Một controller có thể map hai lỗi sang response bên ngoài theo policy, nhưng chúng có nguyên nhân và retry behavior khác.
+Never return `Optional.empty()` to signal a timeout or partition. Controllers can map both failures to external responses per policy, yet their root causes and retry behaviors differ.
 
-### 9.3. Strict key ID validation
+### 9.3. Strict Key ID Validation
 
 ~~~java
 import java.util.regex.Pattern;
@@ -517,15 +517,15 @@ public final class KeyIdV1 {
             throw new IllegalArgumentException("Invalid key ID");
         }
 
-        // Không normalize, trim, lowercase hoặc percent-decode.
+        // Never normalize, trim, lowercase, or percent-decode.
         return raw;
     }
 }
 ~~~
 
-Pattern trong Java cần `matches()`, không dùng `find()`, để từ chối một chuỗi hợp lệ có thêm suffix độc hại.
+Java's `Pattern` requires `matches()`, never `find()`, to reject a valid string carrying a malicious suffix.
 
-### 9.4. Chính sách key validity và audience
+### 9.4. Key Validity and Audience Policy
 
 ~~~java
 import java.time.Instant;
@@ -558,9 +558,9 @@ public final class KeyPolicyV1 {
 }
 ~~~
 
-**Bài test cần phát hiện:** Một implementation chỉ kiểm `status == ACTIVE` mà quên `notAfter` sẽ nhận key hết hạn. Một implementation cho RETIRING dù `verifyUntil == null` sẽ làm overlap không có giới hạn.
+**What tests must catch:** an implementation checking only `status == ACTIVE` while forgetting `notAfter` will accept expired keys. One accepting `RETIRING` even when `verifyUntil == null` opens an unbounded overlap.
 
-### 9.5. In-memory fake registry, chỉ dành cho test
+### 9.5. In-Memory Fake Registry, Strictly for Tests
 
 ~~~java
 import java.util.Map;
@@ -603,20 +603,20 @@ public final class FakeRegistry implements CredentialRegistry {
 }
 ~~~
 
-Fake này cố ý không tự normalize key IDs. Nó **không** chứng minh cache consistency, KMS permissions, DB isolation hoặc multi-node behavior; những điều đó cần integration/failure tests riêng.
+This fake intentionally does not auto-normalize key IDs. It **does not** prove cache consistency, KMS permissions, DB isolation, or multi-node behavior; those require dedicated integration and failure tests.
 
-## 10. Java 17: xác minh HMAC theo đúng record đã lookup
+## 10. Java 17: Verifying HMAC Against the Exact Looked-Up Record
 
-Ta muốn phân biệt:
+We want to distinguish:
 
-- `INVALID_ID`: ID sai format, không query registry.
-- `UNKNOWN_KEY`: exact ID không có record.
-- `KEY_NOT_ALLOWED`: record không cho verify theo policy/time/audience.
-- `LOOKUP_UNAVAILABLE`: registry/KMS không thể đưa kết quả đáng tin.
-- `MAC_MISMATCH`: HMAC theo đúng record không khớp.
-- `MAC_VALID`: tag đúng cho expected canonical bytes **nhưng chưa hoàn thành chống replay hoặc authorization**.
+- `INVALID_ID`: malformed ID, never queries registry.
+- `UNKNOWN_KEY`: exact ID has no record.
+- `KEY_NOT_ALLOWED`: record disallowed by policy/time/audience.
+- `LOOKUP_UNAVAILABLE`: registry/KMS cannot return a trustworthy result.
+- `MAC_MISMATCH`: HMAC under the exact record disagrees.
+- `MAC_VALID`: tag matches expected canonical bytes **yet replay protection and authorization are not yet complete**.
 
-### 10.1. Result type không tự cấp quyền
+### 10.1. Result Type That Grants No Permissions by Itself
 
 ~~~java
 public enum VerifyOutcome {
@@ -629,9 +629,9 @@ public enum VerifyOutcome {
 }
 ~~~
 
-**Không** trả `principalId` trong response khi `MAC_MISMATCH`, dù lookup đã tìm thấy record. Principal chỉ được thiết lập khi MAC hợp lệ và các bước freshness/replay đạt yêu cầu.
+**Never** return `principalId` in responses on `MAC_MISMATCH`, even though lookup located a record. Principal is established only after MAC passes and freshness/replay gates succeed.
 
-### 10.2. Verifier helper Java 17
+### 10.2. Java 17 Verifier Helper
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -653,12 +653,12 @@ public final class KeyLookupVerifierV1 {
 
     /**
      * PRECONDITION:
-     * - trustedCanonicalBytes do HTTP adapter/verifier tự tái dựng.
-     * - key ID là metadata được bao phủ trong canonical bytes.
-     * - presentedTag đã strict Base64URL decode về full 32 bytes.
-     * - không có duplicated/ambiguous signed headers.
+     * - trustedCanonicalBytes is reconstructed by the HTTP adapter/verifier.
+     * - key ID is metadata covered inside canonical bytes.
+     * - presentedTag was strictly Base64URL-decoded to full 32 bytes.
+     * - no duplicated/ambiguous signed headers exist.
      *
-     * Helper này chỉ đánh giá LOOKUP + HMAC, chưa kiểm nonce/authz.
+     * This helper evaluates LOOKUP + HMAC only, without nonce/authz checks.
      */
     public VerifyOutcome verifyMac(
             String rawKeyId,
@@ -703,7 +703,7 @@ public final class KeyLookupVerifierV1 {
                     record.secret(), record.algorithm()));
             expected = mac.doFinal(trustedCanonicalBytes);
         } catch (GeneralSecurityException cryptoFailure) {
-            // Không chấp nhận request nếu crypto bị lỗi.
+            // Never accept a request when cryptography fails.
             return VerifyOutcome.LOOKUP_UNAVAILABLE;
         }
 
@@ -714,30 +714,30 @@ public final class KeyLookupVerifierV1 {
 }
 ~~~
 
-**Ranh giới của ví dụ:** Hàm nhận `trustedCanonicalBytes` theo **precondition**. Trong production, không bao giờ nhận một canonical string do client đưa vào như “đã tin”. HTTP adapter phải tự tạo canonical bytes có chứa **key ID thực nhận** và method/path/query/headers/body đúng contract. Có thể thay kiểu `byte[]` bằng một giá trị chỉ được tạo bởi trusted canonicalizer để dễ enforce trong kiến trúc.
+**Example boundary:** the method takes `trustedCanonicalBytes` as a **precondition**. In production, never accept a client-supplied canonical string as "trusted." The HTTP adapter must construct canonical bytes containing the **actually received key ID** and method/path/query/headers/body per contract. You can replace raw `byte[]` with a value type constructible only by a trusted canonicalizer to enforce this architecturally.
 
-### 10.3. Không so String signatures hoặc MAC prefix
+### 10.3. Never Compare String Signatures or MAC Prefixes
 
 ~~~java
-// Không dùng phép so này cho HMAC tag:
+// Do NOT use these comparisons for HMAC tags:
 expectedHex.startsWith(presentedHex);
 expectedHex.equals(presentedHex);
 java.util.Arrays.equals(expectedTag, suppliedTag);
 ~~~
 
-Decode signature vào 32 byte rồi dùng `MessageDigest.isEqual`. Việc key lookup chạy nhanh/chậm không tự trở thành constant-time, nhưng comparator không nên cố tình thoát sớm theo số byte khớp.
+Decode the signature to 32 bytes and use `MessageDigest.isEqual`. Fast/slow key lookups do not automatically become constant-time, yet the comparator itself must never exit early based on the number of matching bytes.
 
-### 10.4. Nên phân loại crypto failure rõ hơn trong production
+### 10.4. Classify Crypto Failures More Explicitly in Production
 
-Trong helper, crypto exception được quy về outcome không chấp nhận để minh họa fail-closed. Production nên có phân loại riêng **CRYPTO_UNAVAILABLE/CONFIG_ERROR**, telemetry bảo mật và exception handling chủ động; không để algorithm bị caller thay, không silently fallback sang algorithm cũ.
+In the helper, crypto exceptions map to a non-accepting outcome to demonstrate fail-closed behavior. Production should distinguish **`CRYPTO_UNAVAILABLE`/`CONFIG_ERROR`**, emit security telemetry, and handle exceptions explicitly; never let callers alter the algorithm, and never silently fall back to legacy algorithms.
 
-### 10.5. Một lớp key record/secret manager thật có thể bất đồng thời điểm
+### 10.5. Real Key Record and Secret Manager Layers Can Skew in Time
 
-Nếu registry trả metadata ACTIVE nhưng secret manager trả secret đã bị rotate/revoke, cần chọn một protocol version/secret reference nhất quán theo record. Không fetch “latest secret for principal” độc lập với key ID. Test phải ghép **ID, status, version, secretRef và secret bytes** chính xác.
+If the registry returns ACTIVE metadata while the secret manager returns a rotated/revoked secret, resolve a consistent protocol version/secret reference tied to the record. Never fetch "latest secret for principal" independently of the key ID. Tests must pair **ID, status, version, `secretRef`, and secret bytes** accurately.
 
-## 11. Kết nối với freshness, replay và principal
+## 11. Connecting to Freshness, Replay, and Principal
 
-Một request có `MAC_VALID` vẫn chưa được xử lý nghiệp vụ:
+A request yielding `MAC_VALID` is still not ready for business processing:
 
 ~~~mermaid
 flowchart TD
@@ -758,29 +758,29 @@ flowchart TD
     K -- Yes --> L[Business handler with idempotency]
 ~~~
 
-### 11.1. TTL phải bao phủ toàn freshness window
+### 11.1. TTL Must Cover the Entire Freshness Window
 
-Đặt `A` là max past age, `F` là future skew, `M` là operational/clock margin. Một TTL nonce bảo thủ:
+Let `A` be max past age, `F` be future skew, and `M` be operational/clock margin. A conservative nonce TTL:
 
 \[
 \text{nonceTtl} \ge A + F + M
 \]
 
-Ví dụ `A=300` giây, `F=30` giây, `M=30` giây → 360 giây. Nếu lưu nonce chỉ 300 giây từ lần nhận đầu mà signed timestamp hợp lệ ở mép tương lai, replay entry có thể hết trước khi request stale.
+For example, `A=300` seconds, `F=30` seconds, `M=30` seconds → 360 seconds. If a nonce is retained for only 300 seconds from first receipt while its signed timestamp sits near the future edge, the replay entry can expire before the request goes stale.
 
-### 11.2. Nonce được claim sau MAC
+### 11.2. Claim Nonces Post-MAC
 
-Khi `verifyMac` trả `MAC_VALID`, verifier mới kiểm timestamp và claim nonce bằng shared store atomic insert-if-absent. Nếu key lookup thất bại hoặc HMAC mismatch, **không ghi nonce** vào replay store. Nếu registry/nonce store unavailable, chọn fail-closed theo security policy.
+Once `verifyMac` returns `MAC_VALID`, the verifier validates the timestamp and claims the nonce using a shared atomic insert-if-absent store. If key lookup fails or HMAC mismatches, **never write the nonce** to the replay store. If registry or nonce store is unavailable, fail closed per security policy.
 
-### 11.3. Không trộn authentication với authorization
+### 11.3. Never Mix Authentication with Authorization
 
-Sau MAC/freshness/replay, principal từ record `partner-a-service` có thể được authenticated. Nhưng authorization vẫn phải kiểm tra principal đó được phép sửa order/tenant trong URI hay không. Một `X-Role: admin` do client tự khai không phải bằng chứng server đã cấp role, kể cả nếu nó được HMAC ký.
+After MAC/freshness/replay, the principal from record `partner-a-service` can be authenticated. Authorization must still verify whether that principal may modify the order/tenant in the URI. A client-asserted `X-Role: admin` is never proof the server granted that role, even if HMAC-signed.
 
-## 12. JUnit 5: test exact lookup và key-secret pairing
+## 12. JUnit 5: Testing Exact Lookup and Key-Secret Pairing
 
-Các test sau dùng Java 17, JUnit Jupiter, `FakeRegistry`, `KeyRecord` và `KeyLookupVerifierV1` ở mục trước. Đặt mỗi `public class/record` vào file Java tương ứng nếu chạy như project thật. Đây là **bộ ví dụ học thuật**, không phải code đã được chạy/QA trong STEP 4.
+The following tests use Java 17, JUnit Jupiter, `FakeRegistry`, `KeyRecord`, and `KeyLookupVerifierV1` from the previous section. Place each `public class/record` in its matching Java file if running as a real project. This is an **educational test suite**, not code compiled/QA'd in STEP 4.
 
-### 12.1. Dữ liệu test và HMAC fixture
+### 12.1. Test Data and HMAC Fixtures
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -840,8 +840,8 @@ public class KeyLookupVerifierV1Test {
     }
 
     private static byte[] canonical(String id) {
-        // Test fixture do server-side builder giả lập tạo.
-        // Key ID PHẢI nằm trong những bytes được ký.
+        // Test fixture created by simulated server-side builder.
+        // Key ID MUST be included in signed bytes.
         String message = String.join("\n",
                 "HMAC-REQUEST-V1",
                 "POST",
@@ -940,15 +940,15 @@ public class KeyLookupVerifierV1Test {
 }
 ~~~
 
-**Ý nghĩa:** Test `wrongSecret` không chỉ chứng minh HMAC khác secret cho tag khác; nó bảo vệ invariant “lookup k3 → chỉ dùng secret k3”, kể cả k2 và k3 cùng principal. Test `invalidIdIsRejectedBeforeLookup` chứng minh input sai grammar không gây registry query.
+**Significance:** `samePrincipalDoesNotAllowWrongSecret` proves more than that distinct secrets yield different tags; it guards the invariant "lookup k3 → use only secret k3," even when k2 and k3 share the same principal. `invalidIdIsRejectedBeforeLookup` proves malformed inputs trigger zero registry queries.
 
-### 12.2. Ghi chú về canonical fixture
+### 12.2. Note on Canonical Fixtures
 
-`canonical(id)` trong test tạo một chuỗi cố định và bao gồm key ID. Nó **không phải thư viện canonical request đầy đủ**. Production phải build canonical bytes từ HTTP request được parser/gateway xác nhận, gồm method/path/query, signed headers, raw body digest và metadata đúng contract. Test riêng phải chứng minh không có khoảng trống giữa bytes được ký và request handler thực thi.
+`canonical(id)` in the test creates a fixed string containing the key ID. It is **not a complete canonical-request library**. Production must build canonical bytes from the parser/gateway-validated HTTP request, including method/path/query, signed headers, raw body digest, and metadata per contract. Separate tests must verify there is no gap between signed bytes and what the request handler executes.
 
-### 12.3. Tại sao unknown-key test ký với secret k2?
+### 12.3. Why Does the Unknown-Key Test Sign with Secret `k2`?
 
-Ta muốn phát hiện implementation kiểu:
+We want to catch a broken implementation like:
 
 ~~~text
 lookup k9 -> missing
@@ -957,11 +957,11 @@ HMAC(secret-k2, message-of-k9) -> match
 accept
 ~~~
 
-Bằng cách tạo tag **cố tình đúng với fallback secret**, test đảm bảo hệ thống vẫn trả `UNKNOWN_KEY`. Nếu test chỉ dùng random invalid tag, một implementation có fallback nhưng tag vẫn không khớp có thể vượt qua test mà không bộc lộ bug.
+By crafting a tag **deliberately valid under the fallback secret**, the test proves the system still returns `UNKNOWN_KEY`. If the test only used a random invalid tag, a buggy fallback implementation whose tag mismatched anyway would pass silently without exposing the flaw.
 
-## 13. JUnit 5: kiểm tra key lifecycle và time boundaries
+## 13. JUnit 5: Verifying Key Lifecycle and Time Boundaries
 
-Các test sau dùng `KeyPolicyV1.canVerify`, dễ tách khỏi HMAC để nhìn rõ policy:
+The following tests target `KeyPolicyV1.canVerify`, isolating policy checks from HMAC to make the logic crystal clear:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1068,41 +1068,41 @@ public class KeyPolicyV1Test {
 }
 ~~~
 
-### 13.1. Những trường hợp bổ sung
+### 13.1. Additional Cases to Cover
 
-Ngoài các test trên, nên kiểm:
+Beyond the tests above, verify:
 
-- `verifyUntil` nằm **sau** notAfter: key vẫn phải hết hạn ở notAfter.
-- Chuyển ACTIVE → REVOKED khi request đang chờ secret lookup.
-- Lookup status thay đổi giữa lần test và lần admission.
-- Key record bị sửa metadata trong cache nhưng secret cũ vẫn còn.
-- SecretRef k3 trỏ nhầm secret-v2.
-- Algorithm metadata sai version dù `keyId` đúng.
-- Clock lệch giữa hai nodes và timestamp ở biên.
-- K2 RETIRING được phép verify đến cutoff; sau cutoff mọi node đều reject.
+- `verifyUntil` sits **after** `notAfter`: the key must still expire at `notAfter`.
+- Transition ACTIVE → REVOKED while a request is awaiting secret lookup.
+- Lookup status changes between check time and admission time.
+- Key record metadata updated in cache while old secret lingers.
+- `secretRef` for k3 mistakenly points to `secret-v2`.
+- Wrong algorithm metadata version even when `keyId` matches.
+- Clock skew across two nodes and boundary timestamps.
+- RETIRING k2 allowed up to cutoff; past cutoff every node rejects.
 
-### 13.2. Test boundary khác với test HMAC
+### 13.2. Boundary Tests vs. HMAC Tests
 
-Ở `KeyPolicyV1Test`, không cần tính HMAC; ta đang kiểm tra **đường policy**. Ở integration tests, vẫn cần chứng minh dù tag đúng với secret của key đã revoked, request **bị reject**. Nếu chỉ test policy helper, code controller có thể quên gọi helper.
+In `KeyPolicyV1Test`, no HMAC is computed because we are testing the **policy path**. Integration tests must still prove that even with a valid tag computed from a revoked key's secret, the request **is rejected**. Testing only the policy helper misses middleware that forgets to invoke it.
 
-## 14. Property-based và mutation tests
+## 14. Property-Based and Mutation Tests
 
-Ví dụ các thuộc tính hữu ích:
+Examples of valuable properties:
 
-1. Với key ID V1 hợp lệ, `validateExact(id)` trả đúng **cùng chuỗi**, không normalize.
-2. Với key ID có ít nhất một ký tự ngoài grammar, validator phải reject.
-3. Thêm suffix/prefix vào một ID hợp lệ không được match ID gốc.
-4. Đổi case một ký tự alphabetic tạo một ID khác; không được vô tình lookup bản ghi cũ.
-5. Với bất kỳ 2 secrets khác nhau k2/k3 đã chọn từ test fixtures, tag tạo dưới một secret không được verifier chấp nhận dưới ID còn lại (ngoại trừ collision lý thuyết không nên dùng làm điều kiện test cho random inputs).
-6. Sửa method/path/query/header/body trong signed canonical input phải đổi tag hoặc bị contract reject.
-7. Tráo key ID giữ tag cũ phải fail.
-8. Một key ID MISSING phải fail **ngay cả khi** tag được tạo từ một secret khác tồn tại trong registry.
-9. Một key REVOKED/EXPIRED không được verify pass dù tag đúng.
-10. Registry exceptions không được chuyển thành default key FOUND.
+1. For any valid V1 key ID, `validateExact(id)` returns the exact **same string** without normalization.
+2. For any key ID containing at least one character outside the grammar, the validator rejects.
+3. Appending a suffix or prefix to a valid ID never matches the original ID.
+4. Flipping the case of one alphabetic character produces a distinct ID that never hits the original record.
+5. For any two distinct secrets k2/k3 chosen from test fixtures, a tag computed under one secret is never accepted under the other ID (barring theoretical collisions not expected in test inputs).
+6. Mutating method/path/query/header/body in the signed canonical input changes the tag or violates the contract.
+7. Swapping key ID while keeping the old tag fails.
+8. A `MISSING` key ID fails **even when** the tag was computed with another existing secret in the registry.
+9. A `REVOKED`/`EXPIRED` key never passes verification even with a valid tag.
+10. Registry exceptions never turn into a default `FOUND` key.
 
-### 14.1. Mutation tests phát hiện thay đổi code nguy hiểm
+### 14.1. Mutation Tests Catch Dangerous Code Changes
 
-Tưởng tượng một refactor xóa check:
+Imagine a refactor accidentally deleting the check:
 
 ~~~java
 if (!record.keyId().equals(keyId)) {
@@ -1110,33 +1110,33 @@ if (!record.keyId().equals(keyId)) {
 }
 ~~~
 
-Một fake registry bị lỗi trả **record k2 cho lookup k3**; test phải reject. Nếu các test chỉ dùng map lookup luôn đúng, nhánh bảo vệ mapping integrity sẽ không được kiểm.
+A buggy fake registry returning **record k2 for lookup k3** must be rejected by tests. If tests only use a faithful map lookup, that mapping-integrity guard goes untested.
 
-Tương tự, nếu ai đó đổi:
+Similarly, if someone replaces:
 
 ~~~text
 registry.findExact(k3)
 ~~~
 
-thành:
+with:
 
 ~~~text
 registry.findLatestActiveForTenant(A)
 ~~~
 
-test `wrongSecret`, `unknownIdNoFallback` và rotation cross-tests phải thất bại.
+the `samePrincipalDoesNotAllowWrongSecret`, `unknownIdDoesNotFallBackToK2`, and cross-rotation tests must fail.
 
-### 14.2. Đừng kiểm HMAC bằng cùng logic production đang test
+### 14.2. Never Verify HMAC Using the Same Production Logic Under Test
 
-Unit test tính tag bằng `Mac.getInstance("HmacSHA256")` giúp tạo input cho verifier, nhưng có thể bỏ sót lỗi nếu cùng một hàm canonicalizer bị dùng sai ở cả signer và verifier tests. Cần **known-answer test vectors** cho HMAC primitive (ví dụ RFC 4231) và **independent canonical examples** được xác nhận bằng test fixtures/versioned protocol.
+Unit tests computing tags with `Mac.getInstance("HmacSHA256")` create inputs for the verifier, yet can miss bugs if a shared buggy canonicalizer is used by both signer and verifier tests. Include **known-answer test vectors** for the HMAC primitive (e.g., RFC 4231) and **independent canonical examples** validated against test fixtures and the versioned protocol.
 
-Không cần hardcode secrets thật hay key IDs production trong tests.
+Never hardcode real secrets or production key IDs in tests.
 
-## 15. Kiểm thử integration: registry, secret manager và gateway
+## 15. Integration Testing: Registry, Secret Manager, and Gateway
 
-Unit tests với `FakeRegistry` chứng minh semantics của một implementation nhỏ, nhưng không chứng minh toàn bộ request pipeline đúng. Cần integration tests ở những ranh giới mà dữ liệu HTTP hoặc trạng thái key có thể biến đổi.
+Unit tests against `FakeRegistry` prove semantics of a small component, not correctness of the full request pipeline. Add integration tests at boundaries where HTTP payloads or key states can shift.
 
-### 15.1. Luồng từ HTTP edge đến principal
+### 15.1. Flow from HTTP Edge to Principal
 
 ~~~mermaid
 sequenceDiagram
@@ -1161,45 +1161,45 @@ sequenceDiagram
     A->>A: Authorize action/resource/tenant
 ~~~
 
-Production có thể lookup một record chứa secret bytes hoặc dùng KMS/HSM tính HMAC trực tiếp. Nhưng invariants không đổi: **key ID chọn đúng một version/secret**, status/audience/algorithm được thực thi và mọi lỗi không chắc chắn không tạo authenticated principal.
+Production may fetch a record holding secret bytes or invoke KMS/HSM HMAC directly. Either way, invariants stay identical: **key ID selects one exact version/secret**, status/audience/algorithm are enforced, and uncertain failures never create an authenticated principal.
 
-### 15.2. Topology cần test
+### 15.2. Topologies to Test
 
-| Topology | Kiểm thử quan trọng |
+| Topology | Key checks |
 | --- | --- |
-| Gateway verify + lookup | Gateway strip identity headers tự khai, chọn đúng key ID |
-| Backend verify + lookup | Proxy giữ đúng signed semantics và key ID |
-| Cả gateway/backend verify | Hai tầng chọn cùng ID/version; không double-claim nonce vô tình |
-| Multi-node registry cache | Rotation/revocation propagation có hạn rõ |
-| Multi-region registry | Các vùng không chọn secret/policy khác nhau cho cùng ID ngoài guarantee |
-| Endpoint hỗ trợ Basic/Bearer/HMAC | Không fallback schemes vào HMAC endpoint ngoài policy |
-| HTTP/1.1 và HTTP/2 | Duplicates và case-insensitive header names nhất quán |
-| Reverse proxy path rewrite | Signing boundary và canonical request được xác định |
+| Gateway verify + lookup | Gateway strips client-asserted identity headers, selects exact key ID |
+| Backend verify + lookup | Proxy preserves exact signed semantics and key ID |
+| Both gateway/backend verify | Both layers pick the same ID/version; no accidental double nonce claiming |
+| Multi-node registry cache | Bounded rotation/revocation propagation |
+| Multi-region registry | Regions never pick conflicting secrets/policies for the same ID outside guarantees |
+| Endpoint supporting Basic/Bearer/HMAC | No out-of-policy fallback across schemes on HMAC endpoints |
+| HTTP/1.1 and HTTP/2 | Consistent duplicate handling and case-insensitive header names |
+| Reverse proxy path rewrite | Explicit signing boundary and canonical request alignment |
 
-### 15.3. Duplicate header tại ingress
+### 15.3. Duplicate Headers at Ingress
 
 ~~~http
 X-Key-Id: partner-a-k2
 x-key-id: partner-a-k3
 ~~~
 
-Edge parser phải từ chối trước khi chọn secret. Nếu proxy đã bỏ/mix hai occurrences, Java backend không khôi phục được raw request gốc. Vì vậy test phải gửi malformed HTTP vào **ingress thật**, không chỉ `MockHttpServletRequest`.
+Edge parsers must reject before selecting a secret. Once a proxy drops or merges two occurrences, Java backends cannot recover the raw request. Therefore send malformed raw HTTP requests into the **real ingress**, not just `MockHttpServletRequest`.
 
-### 15.4. Spoofed gateway identity
+### 15.4. Spoofed Gateway Identity
 
-Nếu gateway truyền `X-Authenticated-Client` tới backend nhưng không xóa header cùng tên do Internet tự khai, backend có thể cấp identity sai.
+If the gateway passes `X-Authenticated-Client` to the backend without stripping inbound headers of the same name from the Internet, the backend can grant false identities.
 
-Test bảo đảm:
+Tests ensure:
 
-1. Client-supplied identity/proxy headers được strip/reject.
-2. Gateway gắn trusted principal chỉ sau key policy, HMAC và replay.
-3. Kênh nội bộ được bảo vệ (ví dụ mTLS hoặc integrity-protected assertion).
-4. Backend chặn direct access trái trust boundary.
-5. Backend authorization không tự dùng caller `X-Role` hay `X-Tenant-Id` làm quyền.
+1. Client-supplied identity/proxy headers are stripped or rejected.
+2. Gateway attaches the trusted principal only after key policy, HMAC, and replay checks pass.
+3. Internal hops are protected (e.g., mTLS or integrity-protected assertions).
+4. Backend blocks direct access bypassing the trust boundary.
+5. Backend authorization never trusts caller `X-Role` or `X-Tenant-Id` as permissions.
 
-## 16. Cache invalidation, propagation và concurrency
+## 16. Cache Invalidation, Propagation, and Concurrency
 
-### 16.1. Revocation propagation across nodes
+### 16.1. Revocation Propagation Across Nodes
 
 ~~~text
 Node A caches k2 ACTIVE and secret-v2
@@ -1210,16 +1210,16 @@ Node B misses invalidation and keeps ACTIVE
 Attacker with stolen secret-v2 signs request through B
 ~~~
 
-Kiểm thử:
+Tests:
 
-- Revoke k2 ở registry.
-- Gửi signed request k2/secret-v2 tới từng node.
-- Đánh giá theo **revocation consistency guarantee** của hệ thống.
-- Nếu yêu cầu revoke tức thời, node không chắc về state mới cần fail closed hoặc query một authority nhất quán.
-- Nếu có propagation deadline, test đúng deadline và metrics cảnh báo.
-- Không dừng ở “DB record REVOKED”; phải đo hành vi của **actual verifier nodes**.
+- Revoke k2 in the registry.
+- Send requests signed with k2/`secret-v2` to every node.
+- Evaluate against the system's **revocation consistency guarantee**.
+- If immediate revocation is mandated, nodes uncertain of fresh state must fail closed or query a consistent authority.
+- If a propagation deadline exists, test the exact deadline and alerting metrics.
+- Never stop at "DB record is REVOKED"; assert the behavior of **actual verifier nodes**.
 
-### 16.2. Cache race: stale refresh đè bản ghi mới
+### 16.2. Cache Race: Stale Refresh Overwriting Newer Record
 
 ~~~text
 T1: Thread A starts loading old k2 ACTIVE record
@@ -1228,21 +1228,21 @@ T3: Thread B installs REVOKED record in cache
 T4: Thread A completes late and overwrites cache with ACTIVE
 ~~~
 
-Một cache không version-aware có thể **hồi sinh credential đã revoke**. Cách giảm rủi ro gồm monotonic record revision, fencing stale cache loads và invalidation protocol. Test cần dùng barriers/latches để chủ động điều phối interleaving, không chỉ đợi timing may mắn.
+A non-version-aware cache can **resurrect a revoked credential**. Mitigations include monotonic record revisions, fencing stale cache loads, and invalidation protocols. Tests should use barriers/latches to drive deterministic interleavings rather than relying on lucky timing.
 
-### 16.3. Burst cùng một key ID
+### 16.3. Burst on the Same Key ID
 
-Khi 100 threads cùng lookup k3 lúc cache miss:
+When 100 threads look up k3 concurrently on a cache miss:
 
-- Nếu dùng single-flight, giới hạn số fetch đến registry.
-- Mọi callers nhận đúng record version/status.
-- Registry timeout không chuyển thành fake FOUND/default secret.
-- Exceptions không bị cache vĩnh viễn.
-- Concurrent revoke và refresh không cho stale ACTIVE override state mới.
+- With single-flight, bound the number of registry fetches.
+- All callers receive the exact same record version/status.
+- Registry timeouts never become fake FOUND/default secrets.
+- Exceptions are never cached permanently.
+- Concurrent revocations and refreshes never allow stale ACTIVE to overwrite newer state.
 
-Single-flight là tối ưu hiệu năng; **correctness và policy consistency mới là yêu cầu bảo mật**.
+Single-flight is a performance optimization; **correctness and policy consistency are security requirements**.
 
-### 16.4. Negative cache và key mới provision
+### 16.4. Negative Cache and Newly Provisioned Keys
 
 ~~~text
 T1: lookup k4 -> MISSING; cache negative
@@ -1251,81 +1251,81 @@ T3: client signs valid request with k4
 T4: stale negative cache still rejects until invalidation/TTL
 ~~~
 
-Thường đây là availability/rollout bug; cần test provisioning SLA, negative TTL và invalidation. Không tái sử dụng cùng key ID cho một secret khác chỉ để “cứu” negative cache.
+Usually an availability/rollout bug; test provisioning SLAs, negative TTLs, and invalidations. Never reuse the same key ID for another secret just to "bypass" a negative cache.
 
-### 16.5. Secret manager outage
+### 16.5. Secret Manager Outage
 
-Record k3 FOUND nhưng không thể lấy secret theo `secretRef`:
+Record k3 is FOUND yet fetching the secret via `secretRef` fails:
 
-- Không coi bất kỳ tag nào là authenticated.
-- Không dùng secret cũ ngoài policy hoặc secret của k2.
-- Không xuất secretRef/internal path trong public response.
-- Ghi metric `AUTH_SECRET_UNAVAILABLE` đã redacted.
-- Retry bounded/circuit-breaker theo policy; không tạo unbounded lookup storm.
-- Với endpoint nhạy cảm, fail closed và không claim nonce.
+- Never treat any tag as authenticated.
+- Never use an out-of-policy old secret or k2's secret.
+- Never expose `secretRef`/internal paths in public responses.
+- Emit redacted `AUTH_SECRET_UNAVAILABLE` metric.
+- Enforce bounded retries/circuit breakers per policy; prevent unbounded lookup storms.
+- For sensitive endpoints, fail closed and claim no nonce.
 
-### 16.6. Clock skew và key validity
+### 16.6. Clock Skew and Key Validity
 
-Mỗi verifier dùng UTC clock cho `notBefore/notAfter` và timestamp freshness. Node nhanh và node chậm có thể có quyết định khác nhau gần cutoff. Giám sát clock offset, đặt acceptance policy rõ và test ngay trước/đúng/sau key validity boundaries; không dùng `LocalDateTime` hoặc timezone mặc định để diễn giải Instant.
+Every verifier uses a UTC clock for `notBefore/notAfter` and timestamp freshness. Fast and slow nodes can disagree near cutoffs. Monitor clock offsets, define acceptance policy, and test right before/at/after key validity boundaries; never use `LocalDateTime` or default system timezones to interpret `Instant`.
 
-## 17. Ma trận kiểm thử key lookup
+## 17. Key Lookup Test Matrix
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Group | Scenario | Expected outcome |
 | --- | --- | --- |
-| Parser | Key ID đúng grammar | Exact lookup |
-| Parser | Null/empty/65 chars | Reject trước lookup |
-| Parser | CR/LF/Unicode/whitespace | Reject ở HTTP edge/validator |
-| Parser | Case variant của ID | ID khác, không lowercase |
-| HTTP | Duplicate `X-Key-Id` khác case | Reject trước lookup |
-| HTTP | Hai Authorization credentials | Reject ambiguity |
-| HTTP | Proxy merge/drop key field | Edge xử lý theo signing contract, không tự chọn |
-| Registry | Exact ID FOUND | Đúng một record |
-| Registry | Unknown key | Reject, không fallback |
-| Registry | ID có prefix trùng | Không match record khác |
-| Registry | Registry trả record khác ID | Reject mapping integrity |
-| Registry | Duplicate IDs trong store | Unique constraint/storage invariant |
+| Parser | Well-formed Key ID | Exact lookup |
+| Parser | Null/empty/65 chars | Reject before lookup |
+| Parser | CR/LF/Unicode/whitespace | Reject at HTTP edge/validator |
+| Parser | Case variant of ID | Distinct ID, never lowercased |
+| HTTP | Duplicate `X-Key-Id` with differing case | Reject before lookup |
+| HTTP | Two Authorization credentials | Reject ambiguity |
+| HTTP | Proxy merges/drops key field | Edge enforces signing contract without guessing |
+| Registry | Exact ID FOUND | Exactly one record |
+| Registry | Unknown key | Reject, no fallback |
+| Registry | ID sharing a prefix | Never matches another record |
+| Registry | Registry returns record with different ID | Reject mapping integrity |
+| Registry | Duplicate IDs in store | Unique constraint / storage invariant |
 | Registry | Timeout/partition | UNAVAILABLE, fail closed |
-| Secret | Secret manager unavailable | Không accept |
-| Secret | k3 secretRef trỏ nhầm secret-v2 | Test phát hiện wrong pairing |
-| Secret | ID k3, HMAC tạo bởi secret-v2 | Reject MAC mismatch |
-| Secret | ID k2, HMAC tạo bởi secret-v3 | Reject MAC mismatch |
-| Secret | Unknown k9, tag từ secret-v2 | Reject unknown, không fallback |
-| Algorithm | Key HmacSHA1 trong V1 chỉ nhận SHA256 | Reject |
-| Algorithm | Client khai `algorithm=none` | Không override server policy |
-| Audience | Key orders tới payments API | Reject |
+| Secret | Secret manager unavailable | Never accept |
+| Secret | k3 `secretRef` mispointed to `secret-v2` | Test catches wrong pairing |
+| Secret | ID k3, HMAC computed with `secret-v2` | Reject MAC mismatch |
+| Secret | ID k2, HMAC computed with `secret-v3` | Reject MAC mismatch |
+| Secret | Unknown k9, tag from `secret-v2` | Reject unknown, no fallback |
+| Algorithm | `HmacSHA1` key under SHA256-only V1 | Reject |
+| Algorithm | Client sends `algorithm=none` | Never overrides server policy |
+| Audience | Orders key sent to payments API | Reject |
 | Status | PROVISIONED | Reject |
 | Status | DISABLED | Reject |
-| Status | REVOKED | Reject dù tag đúng |
-| Status | ACTIVE trong window | Có thể verify |
-| Status | RETIRING trong overlap | Verify nếu policy cho |
-| Status | RETIRING sau cutoff | Reject |
-| Time | Before notBefore một tick | Reject |
-| Time | Exactly notBefore | Chấp nhận biên policy |
-| Time | Just before notAfter | Chấp nhận biên policy |
-| Time | Exactly notAfter | Reject |
-| Time | Clock skew giữa nodes | Đáp ứng policy và offset limit |
-| Rotation | k2/k3 overlap | Không dùng secret chéo |
-| Rotation | k2 vừa revoke | Không accept ngoài propagation guarantee |
-| Cache | Negative k4 rồi provision | Invalidation/TTL theo SLA |
-| Cache | Stale ACTIVE sau revoke | Không accept trái policy |
-| Cache | Slow refresh đè record mới | Phát hiện/fence stale version |
-| Cache | 100 requests cùng key khi miss | Correctness và bounded load |
-| Canonical | Tráo key ID giữ tag | Reject |
-| Canonical | Signed path/body/header đổi | MAC mismatch hoặc contract reject |
-| Replay | MAC sai, nonce mới | Không ghi nonce |
-| Replay | MAC đúng, nonce trùng | Replay reject |
+| Status | REVOKED | Reject even with valid tag |
+| Status | ACTIVE within window | Verifiable |
+| Status | RETIRING within overlap | Verifiable if policy allows |
+| Status | RETIRING past cutoff | Reject |
+| Time | One tick before `notBefore` | Reject |
+| Time | Exactly `notBefore` | Accepted at policy boundary |
+| Time | Just before `notAfter` | Accepted at policy boundary |
+| Time | Exactly `notAfter` | Reject |
+| Time | Clock skew across nodes | Within policy and offset bounds |
+| Rotation | k2/k3 overlap | Never cross-use secrets |
+| Rotation | k2 just revoked | Never accepted past propagation guarantee |
+| Cache | Negative k4 then provisioned | Invalidation/TTL meets SLA |
+| Cache | Stale ACTIVE post-revocation | Never accepted out of policy |
+| Cache | Slow refresh overwrites newer record | Detected / stale version fenced |
+| Cache | 100 concurrent requests for same uncached key | Correctness and bounded load |
+| Canonical | Swap key ID keeping old tag | Reject |
+| Canonical | Signed path/body/header altered | MAC mismatch or contract rejection |
+| Replay | Bad MAC, fresh nonce | Nonce not recorded |
+| Replay | Valid MAC, duplicate nonce | Replay rejected |
 | Replay | Shared replay store unavailable | Fail closed |
-| Authorization | Tenant A key gọi resource tenant B | Authorization reject |
-| Logging | Secret manager/registry error | Không log secret/expected tag |
-| Errors | Unknown vs revoked key | Không tiết lộ details ngoài policy |
-| Timing | MISSING vs FOUND latency | Đánh giá key-existence oracle có kiểm soát |
-| Gateway | HTTP/1.1↔HTTP/2 | Same key ID/signed semantics |
-| Gateway | Forged identity header | Không tạo principal từ spoof |
-| Distributed | Failover/replication | Đúng consistency/failure semantics đã công bố |
+| Authorization | Tenant A key calls tenant B resource | Authorization denies |
+| Logging | Secret manager/registry error | Never logs secret or expected tag |
+| Errors | Unknown vs. revoked key | Leaks no details beyond policy |
+| Timing | MISSING vs. FOUND latency | Controlled evaluation of key-existence oracle |
+| Gateway | HTTP/1.1↔HTTP/2 | Identical key ID and signed semantics |
+| Gateway | Forged identity header | Never creates principal from spoof |
+| Distributed | Failover/replication | Meets published consistency/failure semantics |
 
-### 17.1. Cross-secret tests quan trọng hơn “2 happy paths”
+### 17.1. Cross-Secret Tests Matter More Than "2 Happy Paths"
 
-Hai bài test “k2 ký đúng → pass” và “k3 ký đúng → pass” **không bắt lỗi fallback secret**. Cần explicit cross tests:
+Two tests "k2 signs validly → pass" and "k3 signs validly → pass" **fail to catch fallback-secret bugs**. Add explicit cross-tests:
 
 ~~~text
 id=k2, signature created with secret-v3 -> REJECT
@@ -1333,203 +1333,203 @@ id=k3, signature created with secret-v2 -> REJECT
 id=k9, signature created with secret-v2 -> REJECT
 ~~~
 
-Một implementation sai thử mọi ACTIVE secret có thể vượt happy paths, nhưng phải thất bại với negative tests này.
+A buggy implementation trying every ACTIVE secret passes happy paths yet fails all three negative tests.
 
-### 17.2. Integration tests phải đi qua actual policy
+### 17.2. Integration Tests Must Exercise Actual Policy
 
-`KeyPolicyV1.canVerify` có thể đúng nhưng HTTP middleware quên gọi hàm. Vì vậy ký request bằng secret của một key REVOKED, gửi qua endpoint thật và assert business handler **không chạy**; tương tự key expired hoặc wrong audience.
+`KeyPolicyV1.canVerify` can be bug-free while HTTP middleware forgets to call it. Sign a request using a REVOKED key's secret, send it through the real endpoint, and assert the business handler **never executes**; repeat for expired keys and wrong audiences.
 
-### 17.3. Test từ gateway thay vì chỉ mock container
+### 17.3. Test Through the Gateway Rather Than Only Mocking Containers
 
-Nếu ingress đã loại một `X-Key-Id` trong hai occurrences, mock ở Java không biết request từng duplicate. Raw HTTP integration test cần kiểm tra edge reject ambiguity trước khi thành phần tiếp theo mất evidence.
+If ingress drops one `X-Key-Id` out of two occurrences, Java-level mocks never observe that the request had duplicates. Raw HTTP integration tests must verify the edge rejects ambiguity before downstream components lose the evidence.
 
-## 18. Tình huống thực tế: request được nhận bằng khóa đã thu hồi
+## 18. Real-World Scenario: Request Accepted with a Revoked Key
 
-Một hệ thống có 3 pods A/B/C, mỗi pod cache key record 10 phút:
+A system runs 3 pods A/B/C, each caching key records for 10 minutes:
 
 ~~~text
 T0: k2 ACTIVE, secret-v2
-T1: credential k2 bị lộ, Security team revoke k2 tại registry
-T2: pod A nhận invalidation; pod B và C vẫn cache ACTIVE
-T3: attacker gửi HMAC đúng dưới k2 tới pod B
-T4: pod B chấp nhận vì dùng stale ACTIVE record
+T1: credential k2 compromised; Security revokes k2 in registry
+T2: pod A receives invalidation; pods B and C still cache ACTIVE
+T3: attacker sends valid HMAC under k2 to pod B
+T4: pod B accepts due to stale ACTIVE record
 ~~~
 
-HMAC primitive ở pod B có thể hoàn toàn đúng. Lỗi là **key lookup policy consistency**.
+The HMAC primitive on pod B worked flawlessly. The bug is **key lookup policy consistency**.
 
-### 18.1. Điều tra
+### 18.1. Investigation
 
-1. Kiểm tra current registry record, version, status và revoke timestamp.
-2. Kiểm tra cache TTL/invalidation và revision tại mỗi verifier node.
-3. Kiểm tra key ID trên signed request có đúng k2 hay đã fallback sang ID khác.
-4. Kiểm tra secret reference có bị alias/reused không.
-5. Kiểm tra những requests nào được nhận trong propagation window.
-6. Kiểm tra principal, audience, scope và authorization outcome.
-7. Đánh giá sự cố theo **revocation guarantee đã công bố**, không chỉ theo trạng thái hiện tại của DB.
+1. Inspect the current registry record, version, status, and revocation timestamp.
+2. Check cache TTL/invalidation and revision on every verifier node.
+3. Verify whether the signed request's key ID was strictly k2 or fell back to another ID.
+4. Check whether the secret reference was aliased or reused.
+5. Audit all requests accepted during the propagation window.
+6. Review principal, audience, scope, and authorization outcomes.
+7. Evaluate the incident against the **published revocation guarantee**, not merely the DB's final state.
 
-### 18.2. Cách khắc phục
+### 18.2. Remediation
 
-- Tách unique key IDs theo mỗi lần rotation; không thay secret dưới cùng một ID.
-- Dùng monotonic record version và cache invalidation có thể quan sát.
-- Với emergency revoke, ưu tiên consistency mạnh hơn hoặc fail closed nếu không xác nhận được policy mới.
-- Giới hạn thời gian chấp nhận record stale theo threat model; đo/alert khi vượt.
-- Test cùng signed request k2 trên **mọi verifier node** khi revoke.
-- Áp dụng timestamp/nonce replay protection và business authorization, nhưng **không coi chúng thay revocation**.
+- Issue unique key IDs per rotation; never swap secrets behind the same ID.
+- Enforce monotonic record versions and observable cache invalidation.
+- For emergency revocations, prefer stronger consistency or fail closed when fresh policy cannot be confirmed.
+- Cap stale-record tolerance per threat model; measure and alert when exceeded.
+- Test the exact signed k2 request across **every verifier node** upon revocation.
+- Enforce timestamp/nonce replay defense and business authorization, while **never treating them as substitutes for revocation**.
 
-## 19. Sai lầm triển khai thường gặp
+## 19. Common Implementation Mistakes
 
-### 19.1. Case-fold key ID
+### 19.1. Case-Folding Key IDs
 
-`Partner-A-k3` và `partner-a-k3` là hai identifiers khác nhau theo V1. Auto lowercase tạo alias không được signer/registry contract đồng ý.
+`Partner-A-k3` and `partner-a-k3` are distinct identifiers under V1. Auto-lowercasing introduces aliases unsupported by the signer/registry contract.
 
-### 19.2. Trim hoặc decode trước lookup
+### 19.2. Trimming or Decoding Before Lookup
 
-`" partner-a-k3 "`, `partner%2Da-k3` hoặc Unicode confusable phải reject, không normalize thành ID hợp lệ ở một tầng còn tầng khác giữ nguyên.
+`" partner-a-k3 "`, `partner%2Da-k3`, and confusable Unicode must be rejected rather than normalized to a valid ID at one layer while another layer preserves the original.
 
-### 19.3. Dùng prefix query
+### 19.3. Using Prefix Queries
 
-`LIKE "partner-a%"` có thể chọn nhầm record, đặc biệt khi k1/k2/k3 đồng tồn tại.
+`LIKE "partner-a%"` can pick the wrong record, especially while k1/k2/k3 coexist.
 
-### 19.4. Fallback default secret
+### 19.4. Falling Back to a Default Secret
 
-Unknown ID phải reject. Một shared fallback secret có thể làm request mạo ID được chấp nhận.
+Unknown IDs must be rejected. A shared fallback secret allows requests with forged IDs to be accepted.
 
-### 19.5. Thử tất cả secret của principal
+### 19.5. Trying All Secrets of a Principal
 
-“MAC khớp với một secret bất kỳ” không chứng minh **key ID được yêu cầu** hợp lệ và chưa revoked. Key rotation phải chọn secret theo exact ID.
+"MAC matches some secret" fails to prove the **requested key ID** is valid and unrevoked. Key rotation must resolve secrets by exact ID.
 
-### 19.6. Xem RETIRING là ACTIVE vô thời hạn
+### 19.6. Treating RETIRING as Indefinitely ACTIVE
 
-RETIRING chỉ được verify trong overlap rõ. Sau verifyUntil, tag đúng vẫn phải reject.
+RETIRING is verifiable only within an explicit overlap. Past `verifyUntil`, even valid tags must be rejected.
 
-### 19.7. Tin client khai algorithm
+### 19.7. Trusting Client-Asserted Algorithms
 
-`X-Algorithm: none` không được tắt HMAC. Key version và algorithm phải do server contract/key record quyết định.
+`X-Algorithm: none` must never turn off HMAC. Key version and algorithm belong strictly to server contracts/key records.
 
-### 19.8. Gộp MISSING và UNAVAILABLE vào default FOUND
+### 19.8. Collapsing MISSING and UNAVAILABLE into Default FOUND
 
-Timeout hoặc partition là lỗi độ tin cậy, không phải lý do cấp principal tạm.
+Timeouts or partitions are reliability errors, never reasons to issue temporary principals.
 
-### 19.9. Cache ACTIVE quá lâu sau revoke
+### 19.9. Caching ACTIVE Too Long After Revocation
 
-Một node với stale ACTIVE có thể nhận stolen secret. Cần clock consistency, invalidation/TTL và test propagation.
+Nodes holding stale ACTIVE records admit stolen secrets. Enforce clock consistency, invalidation/TTLs, and propagation tests.
 
-### 19.10. Cấp principal trước HMAC
+### 19.10. Granting Principals Pre-HMAC
 
-Biết key ID hoặc tìm thấy key record không đồng nghĩa đã chứng minh caller sở hữu secret.
+Knowing a key ID or finding a key record never proves the caller owns the secret.
 
-### 19.11. Ghi nonce trước MAC
+### 19.11. Recording Nonces Pre-MAC
 
-Attacker có thể poison replay store bằng key ID/nonce tự khai. Claim nonce sau MAC hợp lệ và freshness.
+Attackers can poison the replay store using self-asserted key IDs and nonces. Claim nonces only after valid MAC and freshness.
 
-### 19.12. Coi HMAC đúng là đủ quyền
+### 19.12. Assuming Valid HMAC Grants Permissions
 
-Principal A ký request tới tenant B vẫn phải bị authorization từ chối.
+Principal A signing a request for tenant B must still be denied by authorization.
 
-### 19.13. Log secret để chẩn đoán lookup
+### 19.13. Logging Secrets to Diagnose Lookups
 
-Không xuất raw HMAC secret, signed request còn hạn, expected tag hoặc full credentials vào log.
+Never write raw HMAC secrets, still-valid signed requests, expected tags, or full credentials to logs.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài tập 1 — Strict ID parser
+### Exercise 1 — Strict ID Parser
 
-Viết tests cho `KeyIdV1.validateExact`: ID hợp lệ, null, empty, 64/65 chars, Unicode, CRLF, leading/trailing whitespace, dot, slash, percent-encoding và case variants.
+Write tests for `KeyIdV1.validateExact`: valid IDs, null, empty, 64/65 chars, Unicode, CRLF, leading/trailing whitespace, dots, slashes, percent-encoding, and case variants.
 
-### Bài tập 2 — Không có fallback
+### Exercise 2 — Zero Fallback
 
-Tạo FakeRegistry chỉ có k2. Gửi request khai k9 nhưng ký bằng secret-v2. Kiểm tra outcome vẫn là UNKNOWN_KEY, không thử k2.
+Create a `FakeRegistry` containing only k2. Send a request claiming k9 yet signed with `secret-v2`. Verify the outcome stays `UNKNOWN_KEY` without trying k2.
 
-### Bài tập 3 — Cross-secret rotation
+### Exercise 3 — Cross-Secret Rotation
 
-Thêm k2 RETIRING và k3 ACTIVE trong overlap. Tạo 4 tổ hợp ID/secret. Chỉ cho hai cặp đúng qua, sau cutoff k2 phải reject.
+Add k2 RETIRING and k3 ACTIVE during overlap. Build all 4 ID/secret combinations. Permit only the two matching pairs, and verify k2 rejects after cutoff.
 
-### Bài tập 4 — Lifecycle boundaries
+### Exercise 4 — Lifecycle Boundaries
 
-Dùng `Clock.fixed` để kiểm notBefore inclusive, notAfter exclusive và RETIRING verifyUntil exclusive; thử key status REVOKED với signature cryptographically correct.
+Use `Clock.fixed` to verify inclusive `notBefore`, exclusive `notAfter`, and exclusive RETIRING `verifyUntil`; test `REVOKED` status with a cryptographically valid signature.
 
-### Bài tập 5 — Cache invalidation
+### Exercise 5 — Cache Invalidation
 
-Mô phỏng stale ACTIVE ở node B sau revoke. Viết test chứng minh behavior đúng theo SLA (hoặc chọn strong-consistency/fail-closed guarantee).
+Simulate stale ACTIVE on node B post-revocation. Write a test verifying behavior adheres to SLA (or strong-consistency/fail-closed guarantees).
 
-### Bài tập 6 — Lookup errors
+### Exercise 6 — Lookup Errors
 
-Fake registry ném `KeyLookupUnavailableException`. Kiểm tra helper trả LOOKUP_UNAVAILABLE và caller không tạo principal/claim nonce.
+Have the fake registry throw `KeyLookupUnavailableException`. Verify the helper returns `LOOKUP_UNAVAILABLE` and callers create no principal and claim no nonce.
 
-### Bài tập 7 — Gateway duplicate headers
+### Exercise 7 — Gateway Duplicate Headers
 
-Gửi hai `X-Key-Id` khác case qua ingress. Kiểm tra request bị từ chối trước khi verifier lựa chọn key; test cả HTTP/1.1 và HTTP/2 nếu deployment hỗ trợ.
+Send two `X-Key-Id` headers with differing case through ingress. Verify rejection occurs before the verifier selects a key; test both HTTP/1.1 and HTTP/2 if supported.
 
-### Bài tập 8 — Key ID signed binding
+### Exercise 8 — Signed Key ID Binding
 
-Ký một request với k3. Đổi key ID thành k2 nhưng giữ signature, kiểm tra HMAC mismatch. Xác nhận key ID hiện diện trong canonical bytes thực nhận.
+Sign a request with k3. Change key ID to k2 while keeping the signature and verify HMAC mismatch. Confirm key ID is present in actual canonical bytes.
 
-### Bài tập 9 — Authn vs authz
+### Exercise 9 — Authn vs. Authz
 
-Principal tenant A dùng secret đúng để ký request cập nhật order tenant B. Xác minh MAC/nonce đúng, nhưng authorization phải từ chối.
+Tenant A's principal uses the right secret to sign an order update for tenant B. Verify MAC/nonce pass while authorization denies.
 
-### Bài tập 10 — Observability và incident review
+### Exercise 10 — Observability and Incident Review
 
-Thiết kế metric/structured log để phân biệt INVALID_ID, MISSING, REVOKED, UNAVAILABLE, MAC_MISMATCH và policy deny mà không log shared secret, expected tag hoặc nguyên signed request.
+Design metrics/structured logs distinguishing `INVALID_ID`, `MISSING`, `REVOKED`, `UNAVAILABLE`, `MAC_MISMATCH`, and policy denials without logging shared secrets, expected tags, or raw signed requests.
 
-## 21. Checklist Kiểm thử key lookup
+## 21. Key Lookup Testing Checklist
 
-- [ ] Key ID được parse strict trước khi lookup; không normalize/trim/percent-decode ngoài contract.
-- [ ] Một request có đúng một key ID/Authorization selector; duplicate HTTP fields bị reject tại ingress.
-- [ ] Registry có exact unique key ID; không prefix/case-insensitive alias ngoài protocol.
-- [ ] Không có default secret hoặc fallback thử nhiều secrets.
-- [ ] Mỗi key ID ánh xạ đúng một version, secretRef, algorithm, principal và audience.
-- [ ] Secret đến từ trusted store và không được ghi logs/source.
-- [ ] Key status ACTIVE/RETIRING/REVOKED/DISABLED/PROVISIONED được kiểm.
-- [ ] notBefore/notAfter/verifyUntil có inclusive/exclusive boundaries rõ, test bằng UTC Clock.
-- [ ] RETIRING chỉ verify trong overlap, revoke có hiệu lực theo consistency guarantee.
-- [ ] Error MISSING và UNAVAILABLE được phân biệt nội bộ, fail closed.
-- [ ] Cache và negative-cache TTL/invalidation/record versions được test.
-- [ ] Multi-node/region propagation, clock skew và failover có tests.
-- [ ] Algorithm/audience được áp từ server-side policy, không từ unsigned client hint.
-- [ ] Key ID, timestamp, nonce và các mandatory signed fields được HMAC bảo vệ.
-- [ ] Verifier dùng canonical bytes từ request thực nhận, không từ caller-supplied string.
-- [ ] Full HMAC tag được so bằng primitive phù hợp như `MessageDigest.isEqual`.
-- [ ] MAC sai không tạo principal hoặc claim nonce.
-- [ ] Freshness và shared atomic nonce replay store hoạt động độc lập với key lookup.
-- [ ] Authentication principal đến từ record đáng tin, authorization kiểm action/resource/tenant riêng.
-- [ ] Gateway/backend thống nhất signing boundary; không tin client-supplied identity headers.
-- [ ] Negative tests bao gồm cross-key secret, unknown key signed with existing secret và revoked-key valid MAC.
-- [ ] External errors hạn chế key enumeration/secret leakage; logs/metrics redacted.
-- [ ] Test coverage có unit, fake/integration, concurrency, failure injection và end-to-end gateway.
+- [ ] Key ID is strictly parsed before lookup; no out-of-contract normalization, trimming, or percent-decoding.
+- [ ] A request carries exactly one key ID/`Authorization` selector; duplicate HTTP fields rejected at ingress.
+- [ ] Registry enforces exact unique key IDs; no prefix or case-insensitive aliases outside protocol.
+- [ ] No default secret or fallback trying multiple secrets.
+- [ ] Each key ID maps to exactly one version, `secretRef`, algorithm, principal, and audience.
+- [ ] Secrets come from a trusted store and never appear in logs or source code.
+- [ ] Key statuses ACTIVE/RETIRING/REVOKED/DISABLED/PROVISIONED are checked.
+- [ ] `notBefore`/`notAfter`/`verifyUntil` have explicit inclusive/exclusive bounds tested via UTC `Clock`.
+- [ ] RETIRING verifies only during overlap; revocations take effect per consistency guarantee.
+- [ ] `MISSING` and `UNAVAILABLE` errors are separated internally and fail closed.
+- [ ] Positive and negative cache TTLs, invalidation, and record versions are tested.
+- [ ] Multi-node/region propagation, clock skew, and failover have tests.
+- [ ] Algorithm/audience come from server-side policy, never unsigned client hints.
+- [ ] Key ID, timestamp, nonce, and mandatory signed fields are HMAC-protected.
+- [ ] Verifier uses canonical bytes built from the actual received request, never caller-supplied strings.
+- [ ] Full HMAC tags are compared using an appropriate primitive like `MessageDigest.isEqual`.
+- [ ] Invalid MAC creates no principal and claims no nonce.
+- [ ] Freshness and shared atomic nonce replay store operate independently of key lookup.
+- [ ] Authenticated principal comes from trusted record; authorization checks action/resource/tenant separately.
+- [ ] Gateway and backend agree on signing boundary; client-supplied identity headers are distrusted.
+- [ ] Negative tests include cross-key secrets, unknown keys signed with existing secrets, and valid MACs under revoked keys.
+- [ ] External errors curb key enumeration and secret leakage; logs/metrics are redacted.
+- [ ] Test coverage spans unit, fake/integration, concurrency, failure injection, and end-to-end gateway tests.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. **Key ID có phải mật khẩu không?** Không; nó là selector do caller khai.
-2. **Lookup FOUND có đủ để tạo principal không?** Không; phải verify MAC và anti-replay.
-3. **Vì sao exact match quan trọng?** Ngăn chọn nhầm credential, secret và status.
-4. **Key ID case-insensitive vì HTTP header name case-insensitive?** Không; tên field và giá trị key ID có contract khác.
-5. **Unknown key có được thử secret khác không?** Không; phải reject exact lookup.
-6. **MISSING khác UNAVAILABLE thế nào?** MISSING là không có record đáng tin; UNAVAILABLE không thể xác minh trạng thái lookup.
-7. **Tại sao tag đúng với k2 không được chấp nhận dưới ID k3?** K3 phải dùng secret/policy của k3, không fallback.
-8. **Key REVOKED nhưng tag tính đúng có được accept không?** Không; lifecycle policy chặn.
-9. **Biên notAfter được test thế nào?** notAfter là exclusive trong contract minh họa.
-10. **RETIRING có thể verify mãi không?** Không; cần cutoff/overlap.
-11. **Vì sao cache ACTIVE sau revoke nguy hiểm?** Node stale có thể nhận stolen secret ngoài policy.
-12. **Negative cache có thể gây gì khi provision key mới?** Reject tạm thời key hợp lệ do cached MISSING.
-13. **Tại sao phải ký key ID trong canonical bytes?** Để không tráo credential selector mà giữ tag cũ.
-14. **Ai quyết định algorithm?** Server protocol/key record, không phải client tự khai.
-15. **Lookup UNAVAILABLE có được fail open không?** Không với API cần xác thực nghiêm ngặt.
-16. **Nonce ghi trước MAC có rủi ro gì?** Attacker có thể poison replay store.
-17. **Key ID đã xác minh có nghĩa principal có quyền trên tenant khác không?** Không; authorization riêng.
-18. **Một test với two valid keys có phát hiện fallback không?** Chưa; cần cross-secret và unknown-key negative tests.
-19. **Tại sao test raw HTTP ingress quan trọng?** Proxy có thể merge/drop duplicate headers trước Java.
-20. **Có thể suy toàn bộ verifier constant-time từ MessageDigest.isEqual không?** Không; lookup, cache, parser và response timing cũng quan trọng.
+1. **Is Key ID a password?** No; it is a caller-asserted selector.
+2. **Is lookup `FOUND` enough to create a principal?** No; MAC and anti-replay must also verify.
+3. **Why does exact matching matter?** Prevents selecting wrong credentials, secrets, and statuses.
+4. **Is Key ID case-insensitive because HTTP header names are case-insensitive?** No; field names and key ID values obey separate contracts.
+5. **Can unknown keys try other secrets?** No; reject exact lookup failures.
+6. **How does `MISSING` differ from `UNAVAILABLE`?** `MISSING` confirms absence of a record; `UNAVAILABLE` cannot verify lookup state.
+7. **Why must a valid tag under k2 be rejected under ID k3?** k3 must use k3's secret and policy, with no fallback.
+8. **May a `REVOKED` key with a valid tag be accepted?** No; lifecycle policy blocks it.
+9. **How should `notAfter` boundary be tested?** `notAfter` is exclusive in the illustrative contract.
+10. **Can `RETIRING` verify forever?** No; require an explicit cutoff/overlap.
+11. **Why is caching ACTIVE after revocation dangerous?** Stale nodes can admit stolen secrets out of policy.
+12. **What bug can negative caching cause when provisioning a new key?** Temporary rejection of a valid key due to cached `MISSING`.
+13. **Why sign key ID inside canonical bytes?** Prevents swapping the credential selector while keeping an old tag.
+14. **Who picks the algorithm?** Server protocol/key record, never arbitrary client claims.
+15. **May `UNAVAILABLE` lookup fail open?** Never on APIs requiring strict authentication.
+16. **What is the risk of recording nonces before MAC?** Attackers can poison the replay store.
+17. **Does a verified Key ID mean the principal has rights on another tenant?** No; authorization is separate.
+18. **Does testing two valid keys catch secret fallbacks?** No; cross-secret and unknown-key negative tests are needed.
+19. **Why test raw HTTP ingress?** Proxies can merge or drop duplicate headers before Java sees them.
+20. **Can you infer end-to-end constant time from `MessageDigest.isEqual`?** No; lookup, cache, parsing, and response timings also matter.
 
-## 23. Tài liệu tham khảo và hướng đọc tiếp
+## 23. References and Further Reading
 
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Cơ chế HMAC với shared secret.
-- **RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors.** Kiểm tra HMAC primitive độc lập với registry.
-- **RFC 9110 — HTTP Semantics.** Authentication fields, header semantics và request targets.
-- **RFC 9112 / RFC 9113 — HTTP/1.1 / HTTP/2.** Framing, duplicate/case header handling, gateway boundary.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Shared-secret HMAC mechanics.
+- **RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors.** Verifying HMAC primitives independently of registries.
+- **RFC 9110 — HTTP Semantics.** Authentication fields, header semantics, and request targets.
+- **RFC 9112 / RFC 9113 — HTTP/1.1 / HTTP/2.** Framing, duplicate/case header handling, gateway boundaries.
 - **RFC 3986 — Uniform Resource Identifier Generic Syntax.** Canonical URI/path/query.
 - **Java SE 17 — `javax.crypto.Mac`, `SecretKeySpec`, `MessageDigest.isEqual`, `Clock`, `Instant`.** Crypto/time APIs.
-- **JUnit Jupiter (JUnit 5) — User Guide.** Parameterized tests, fixtures, assertions và concurrency-related integration tests.
-- **OWASP — API authentication, credential lifecycle và security logging guidance.** Bối cảnh bảo vệ identity, secrets và error oracles.
+- **JUnit Jupiter (JUnit 5) — User Guide.** Parameterized tests, fixtures, assertions, and concurrency-related integration tests.
+- **OWASP — API authentication, credential lifecycle, and security logging guidance.** Context on protecting identities, secrets, and error oracles.
 
-**Kết luận:** **Kiểm thử key lookup phải chứng minh selector do client khai luôn dẫn tới đúng một key record đáng tin, đúng policy và đúng shared secret—không fallback, không tự normalize ID và không cấp quyền trước HMAC.** Bộ test tốt không dừng ở hai “happy path”; phải có wrong-secret pairing, unknown-ID signed by existing secret, revoked-key valid MAC, cache stale/rotation races, registry outage và parser/gateway ambiguity. Khi kết hợp với canonical request, timestamp/nonce, key rotation, trusted principal và authorization riêng, key lookup mới trở thành một mắt xích đáng tin trong xác thực HTTP request bằng HMAC.
+**Conclusion:** **Testing key lookup must prove a client-asserted selector always leads to one exact trusted key record, right policy, and right shared secret—with no fallback, no silent ID normalization, and no principal granted pre-HMAC.** A strong test suite does not stop at two "happy paths"; it requires wrong-secret pairings, unknown IDs signed with existing secrets, valid MACs on revoked keys, stale-cache/rotation races, registry outages, and parser/gateway ambiguity tests. Combined with canonical requests, timestamp/nonce checks, key rotation, trusted principals, and separate authorization, key lookup becomes a trustworthy link in HTTP request authentication with HMAC.

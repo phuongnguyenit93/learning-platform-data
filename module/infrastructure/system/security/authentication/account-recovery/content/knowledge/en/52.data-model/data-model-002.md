@@ -1,34 +1,34 @@
-# Recovery challenge entity — Mô hình dữ liệu cho thử thách khôi phục tài khoản
+# Recovery Challenge Entity — Data Model for Account Recovery Challenges
 
-## 1. Challenge đại diện cho một yêu cầu chứng minh cụ thể
+## 1. A Challenge Represents a Specific Proof Requirement
 
-Recovery challenge là thực thể ghi lại một thử thách mà người yêu cầu khôi phục phải đáp ứng trong một ngữ cảnh xác định. Ví dụ: nhập mã được gửi tới một địa chỉ đã đăng ký hoặc trình bày token từ liên kết khôi phục.
+A recovery challenge is the entity that records a challenge a recovery requester must satisfy within a defined context. For example: entering a code sent to a registered address or presenting a token from a recovery link.
 
-Thực thể này cần giúp máy chủ trả lời:
+This entity must help the server answer:
 
-1. Thử thách thuộc yêu cầu recovery và tài khoản nào?
-2. Bằng chứng được phép dùng cho mục đích gì?
-3. Máy chủ xác minh bằng chứng như thế nào mà không lưu bí mật dưới dạng dễ lộ?
-4. Thử thách còn hạn, còn lượt thử và còn là thử thách hiện hành không?
-5. Đã có giao dịch nào tiêu thụ bằng chứng này thành công chưa?
+1. Which recovery request and account does the challenge belong to?
+2. For what purpose is the evidence allowed to be used?
+3. How does the server verify the evidence without storing secrets in an easily exposed form?
+4. Is the challenge still within its validity window, within its attempt limit, and still the active challenge?
+5. Has any transaction already successfully consumed this evidence?
 
-Một bản ghi chỉ gồm email, code và expiresAt thường thiếu những ràng buộc cần thiết. Cùng một mã có thể bị chấp nhận nhầm cho yêu cầu khác, bộ đếm thử sai có thể mất cập nhật và hai máy chủ có thể đồng thời xác nhận thành công.
+A record containing only email, code, and expiresAt usually lacks necessary constraints. The same code could be mistakenly accepted for another request, failed attempt counters could suffer lost updates, and two servers could simultaneously confirm success.
 
-OWASP khuyến nghị token hoặc mã khôi phục được sinh bằng nguồn ngẫu nhiên an toàn, lưu trữ an toàn, có hạn dùng và chỉ dùng một lần. Mô hình dữ liệu phải tạo điều kiện thực thi các đặc tính đó. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends that recovery tokens or codes be generated from a secure random source, stored securely, have an expiration, and be single-use. The data model must make it possible to enforce those properties. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Các tên thực thể, trạng thái và SQL trong bài là một phương án thiết kế minh họa. Phần schema cụ thể tập trung vào challenge sử dụng OTP do máy chủ cấp hoặc URL token, không phải schema đầy đủ cho mọi hình thức xác minh danh tính.
+The entity names, statuses, and SQL in this article represent an illustrative design option. The concrete schema section focuses on challenges using server-issued OTPs or URL tokens, not a complete schema for every form of identity verification.
 
-## 2. Phân biệt challenge với request, bằng chứng và quyền khôi phục
+## 2. Distinguishing Challenge from Request, Evidence, and Recovery Grant
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Recovery request | Điều phối một hành trình recovery, các yêu cầu bằng chứng và kết quả chung |
-| Recovery challenge | Quản lý một thử thách được cấp cho một yêu cầu chứng minh cụ thể |
-| Verification attempt | Ghi nhận một lần gửi bằng chứng và kết quả xử lý tối thiểu |
-| Verified evidence | Ghi lại kết quả chứng minh đã được chấp nhận, cùng nguồn gốc và phạm vi |
-| Recovery grant | Cấp quyền có giới hạn để thực hiện hành động tiếp theo khi đã đủ điều kiện |
+| Recovery request | Orchestrates a recovery journey, evidence requirements, and overall outcome |
+| Recovery challenge | Manages a challenge issued for a specific proof requirement |
+| Verification attempt | Records a single evidence submission and minimal processing outcome |
+| Verified evidence | Records an accepted proof result, along with its origin and scope |
+| Recovery grant | Grants scoped permission to perform the next action once eligible |
 
-Một request có thể cần nhiều challenge. Một challenge thành công chỉ cung cấp bằng chứng trong phạm vi của nó; việc có được một bằng chứng không tự cho phép bỏ qua các yêu cầu còn lại.
+A request may require multiple challenges. A successful challenge only provides evidence within its own scope; obtaining one piece of evidence does not automatically allow skipping the remaining requirements.
 
 ~~~mermaid
 erDiagram
@@ -38,67 +38,67 @@ erDiagram
     RECOVERY_REQUEST ||--o{ RECOVERY_GRANT : authorizes
 ~~~
 
-Trong mô hình minh họa, một challenge tạo tối đa một bằng chứng được chấp nhận. Request mới là nơi quyết định tổ hợp bằng chứng có đủ để cấp grant hay chưa.
+In the illustrative model, one challenge produces at most one accepted piece of evidence. The request is where the system decides whether the combination of evidence is sufficient to issue a grant.
 
-Không dùng boolean “verified” trên tài khoản để thay toàn bộ cấu trúc này. Giá trị đó không giải thích ai đã xác minh, bằng cách nào, cho request nào hoặc tại thời điểm nào.
+Do not use a boolean "verified" flag on the account to replace this entire structure. That value does not explain who verified it, how, for which request, or at what time.
 
-## 3. Những nhóm trường cốt lõi
+## 3. Core Field Groups
 
-### Định danh và phạm vi
+### Identity and Scope
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| challengeId | Định danh không chứa bí mật xác minh |
-| tenantId | Phạm vi tenant nếu dịch vụ có nhiều tenant |
-| requestId | Yêu cầu recovery sở hữu challenge |
-| accountId | Tài khoản đích đã được máy chủ xác định |
-| requirementKey | Yêu cầu bằng chứng trong request mà challenge đáp ứng |
-| purpose | Hành động recovery đang được xem xét |
-| generation | Lần cấp challenge trong cùng request và requirement |
+| challengeId | Identifier containing no verification secret |
+| tenantId | Tenant scope if the service is multi-tenant |
+| requestId | Recovery request that owns the challenge |
+| accountId | Server-determined target account |
+| requirementKey | Evidence requirement within the request that the challenge satisfies |
+| purpose | Recovery action under consideration |
+| generation | Issuance sequence within the same request and requirement |
 
-purpose có thể là RESET_PASSWORD, REPLACE_MFA hoặc REGISTER_PASSKEY. Các giá trị cụ thể phụ thuộc nghiệp vụ; chúng phải được xác định ở máy chủ.
+purpose can be RESET_PASSWORD, REPLACE_MFA, or REGISTER_PASSKEY. Specific values depend on business logic; they must be determined on the server.
 
-Không lấy accountId hoặc purpose từ biểu mẫu rồi tin rằng chúng đúng. Máy chủ cần đối chiếu request, quyền tiếp tục và quan hệ sở hữu dữ liệu. Một UUID khó đoán cũng không thay thế kiểm soát truy cập.
+Do not take accountId or purpose from a form and trust them as valid. The server must cross-check the request, eligibility to continue, and data ownership relationships. An unguessable UUID also does not replace access control.
 
-### Cơ chế bằng chứng và kênh
+### Evidence Mechanism and Channel
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| proofType | Cách xác minh, chẳng hạn OTP hoặc URL_TOKEN |
-| destinationRef | Tham chiếu nội bộ tới đích gửi đã được chọn |
-| destinationVersion | Phiên bản thông tin liên hệ dùng khi cấp challenge |
-| verifierMac | Giá trị dùng để kiểm tra bí mật trong thiết kế HMAC minh họa |
-| verifierKeyId | Tham chiếu tới phiên bản khóa phía máy chủ |
-| policyVersion | Chính sách dùng khi cấp challenge |
+| proofType | Verification method, such as OTP or URL_TOKEN |
+| destinationRef | Internal reference to the selected delivery destination |
+| destinationVersion | Version of the contact information used when issuing the challenge |
+| verifierMac | Value used to verify the secret in the illustrative HMAC design |
+| verifierKeyId | Reference to the server-side key version |
+| policyVersion | Policy used when issuing the challenge |
 
-Tham chiếu đích gửi giúp tránh sao chép email hoặc số điện thoại đầy đủ vào mọi bản ghi. Nó cũng giúp nhận biết rằng địa chỉ đã thay đổi sau lúc cấp challenge.
+Referencing the delivery destination avoids copying the full email or phone number into every record. It also helps detect when the address has changed after the challenge was issued.
 
-Thay đổi thông tin liên hệ có thể làm challenge cũ không còn phù hợp. Chính sách cần xác định khi nào phải thu hồi hoặc xác minh lại; việc bản ghi còn trỏ tới một địa chỉ không tự chứng minh địa chỉ ấy còn an toàn.
+Changing contact information can render an old challenge unsuitable. Policy must define when to revoke or re-verify; the fact that a record still points to an address does not prove that address is still safe.
 
-### Vòng đời và giới hạn
+### Lifecycle and Limits
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| state | Trạng thái lưu trữ của challenge |
-| failedAttempts | Số lần xác minh sai đã được ghi nhận |
-| maxFailedAttempts | Ngưỡng thử sai của challenge |
-| createdAt, issuedAt | Thời điểm tạo và bắt đầu hiệu lực |
-| expiresAt | Hạn cuối được chấp nhận bằng chứng |
-| resolvedAt | Thời điểm kết thúc bằng tiêu thụ, khóa hoặc thu hồi |
-| consumedAt | Thời điểm bằng chứng đã được chấp nhận và tiêu thụ |
-| rowVersion | Phiên bản bản ghi nếu cần đối chiếu cập nhật |
+| state | Stored state of the challenge |
+| failedAttempts | Number of failed verification attempts recorded |
+| maxFailedAttempts | Failed-attempt threshold of the challenge |
+| createdAt, issuedAt | Creation time and start of validity |
+| expiresAt | Deadline by which evidence may be accepted |
+| resolvedAt | Time when the challenge ended via consumption, locking, or revocation |
+| consumedAt | Time when the evidence was accepted and consumed |
+| rowVersion | Record version if update reconciliation is needed |
 
-Giới hạn thử sai và thời hạn phải do chính sách phía máy chủ quyết định. Không cho client gửi maxFailedAttempts hoặc expiresAt tùy ý.
+Failed-attempt limits and expirations must be determined by server-side policy. Do not let the client submit arbitrary maxFailedAttempts or expiresAt values.
 
-policyVersion phục vụ giải thích nguồn gốc cấu hình, không cho phép tiếp tục dùng một chính sách cũ đã bị thu hồi vì lý do bảo mật.
+policyVersion serves to explain configuration provenance; it does not permit continuing to use an old policy that was revoked for security reasons.
 
-## 4. Lưu verifier thay cho bí mật
+## 4. Storing a Verifier Instead of the Secret
 
-Mã OTP ngắn và token ngẫu nhiên dài có đặc tính khác nhau.
+Short OTP codes and long random tokens have different properties.
 
-Token có đủ entropy có thể được kiểm tra qua giá trị băm với thiết kế phù hợp. OTP ngắn có không gian tìm kiếm nhỏ: một mã sáu chữ số chỉ có một triệu khả năng. OWASP chỉ rõ rằng băm OTP không đem lại khả năng chống dò ngoại tuyến mạnh như băm mật khẩu. Xem [Hashing OTPs](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#hashing-otps).
+Tokens with sufficient entropy can be verified via a hash value with an appropriate design. Short OTPs have a small search space: a six-digit code has only one million possibilities. OWASP explicitly points out that hashing OTPs does not provide strong offline brute-force resistance like password hashing does. See [Hashing OTPs](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#hashing-otps).
 
-Một phương án cho OTP và token do dịch vụ cấp là lưu HMAC-SHA-256 của bí mật cùng ngữ cảnh. Khóa HMAC được quản lý ngoài cơ sở dữ liệu chứa challenge.
+One option for service-issued OTPs and tokens is storing an HMAC-SHA-256 of the secret bound to its context. The HMAC key is managed outside the database storing challenges.
 
 ~~~text
 verifierMac = HMAC-SHA-256(
@@ -121,32 +121,32 @@ verifierMac = HMAC-SHA-256(
 )
 ~~~
 
-Đây là thiết kế minh họa, không phải yêu cầu dùng cùng một định dạng cho mọi hệ thống. Cách mã hóa cần có thứ tự, kiểu dữ liệu và ranh giới trường rõ ràng; không nối chuỗi tùy ý khiến hai tập giá trị khác nhau sinh cùng một chuỗi đầu vào.
+This is an illustrative design, not a requirement to use the exact same format in every system. The encoding must have unambiguous ordering, data types, and field boundaries; do not concatenate strings arbitrarily such that two different sets of values produce the same input string.
 
-Các trường tham gia MAC phải giữ nguyên trong vòng đời challenge. Nếu đổi mục đích, đích gửi hoặc ngữ cảnh xác minh, hãy cấp challenge mới thay vì sửa những trường đó tại chỗ.
+Fields included in the MAC must remain immutable over the challenge's lifecycle. If the purpose, destination, or verification context changes, issue a new challenge instead of mutating those fields in place.
 
-HMAC giúp hạn chế dò OTP ngoại tuyến khi chỉ cơ sở dữ liệu bị lộ và khóa vẫn được bảo vệ. Nó không ngăn dò trực tuyến qua API, không bảo vệ khi cả khóa và dữ liệu cùng bị chiếm quyền, và không làm kênh gửi OTP trở thành chống phishing.
+HMAC helps limit offline OTP guessing when only the database is compromised and the key remains protected. It does not prevent online guessing via the API, does not protect when both the key and data are compromised, and does not make an OTP delivery channel phishing-resistant.
 
-Cần lưu verifierKeyId để tìm đúng khóa khi kiểm tra. Không lưu chính khóa HMAC cạnh verifierMac. Kế hoạch xoay khóa phải tính đến challenge còn hiệu lực; nếu khóa bị lộ, có thể cần thu hồi các challenge liên quan thay vì tiếp tục chấp nhận.
+verifierKeyId must be stored to locate the right key during verification. Do not store the HMAC key itself next to verifierMac. Key rotation plans must account for still-valid challenges; if a key is compromised, related challenges may need to be revoked rather than continuing to be accepted.
 
-Bí mật gốc chỉ xuất hiện ở các điểm cần thiết cho việc cấp, gửi và xác minh; bảng challenge không lưu giá trị gốc. Không đưa OTP hay URL token vào log, exception, tracing hoặc sự kiện phân tích.
+The raw secret only appears at points necessary for issuance, delivery, and verification; the challenge table does not store the raw value. Do not put OTPs or URL tokens into logs, exceptions, tracing, or analytics events.
 
-Mã có số 0 ở đầu cần được xử lý như chuỗi theo định dạng đã quy định. Không chuyển “004812” thành số nguyên rồi vô tình chấp nhận một biểu diễn khác. Nếu hỗ trợ chuẩn hóa đầu vào, quy tắc phải rõ và nhất quán giữa lúc cấp với lúc kiểm tra.
+Codes with leading zeros must be handled as strings according to the defined format. Do not convert "004812" into an integer and accidentally accept an alternate representation. If input normalization is supported, the rules must be explicit and consistent between issuance and verification.
 
-So sánh các giá trị MAC bằng cơ chế phù hợp để tránh rò rỉ thời gian so sánh. Quyền truy cập, thời hạn, giới hạn thử và trạng thái request vẫn phải được kiểm tra riêng.
+Compare MAC values using an appropriate mechanism to avoid timing leaks. Access permissions, expiration, attempt limits, and request status must still be checked separately.
 
-## 5. Chọn vòng đời dễ thực thi một lần
+## 5. Choosing a Lifecycle Easy to Enforce as Single-Use
 
-Trong mô hình này, state có bốn giá trị lưu trữ:
+In this model, state has four stored values:
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| ISSUED | Đã cấp, chưa kết thúc; còn phải kiểm tra hạn và ngữ cảnh |
-| CONSUMED | Đã xác minh thành công và tiêu thụ bằng chứng |
-| LOCKED | Đã đạt ngưỡng thử sai, không còn được kiểm tra bằng challenge này |
-| REVOKED | Bị thu hồi, chẳng hạn do cấp phiên bản thay thế hoặc hủy request |
+| ISSUED | Issued, not yet terminal; still requires checking expiration and context |
+| CONSUMED | Successfully verified and evidence consumed |
+| LOCKED | Reached failed-attempt threshold; no longer allowed for verification via this challenge |
+| REVOKED | Revoked, for example due to issuing a replacement version or cancelling the request |
 
-Hết hạn được xác định bằng expiresAt, không cần chờ một công việc nền đổi state:
+Expiration is determined by expiresAt, without needing to wait for a background job to change state:
 
 ~~~text
 canAttempt =
@@ -159,15 +159,15 @@ canAttempt =
     and contextMatches
 ~~~
 
-Một bản ghi ISSUED vẫn có thể đã hết hạn. Khi hiển thị trạng thái hoặc xét quyền dùng, phải kết hợp state với thời gian.
+An ISSUED record can still be expired. When displaying status or evaluating eligibility for use, state must be combined with time.
 
-Trong phương án này, xác minh thành công và tiêu thụ bí mật là cùng một chuyển trạng thái sang CONSUMED. Không tạo một khoảng hở “VERIFIED nhưng còn dùng lại được” trước lúc ghi nhận bằng chứng.
+In this design, successful verification and secret consumption happen in the same state transition to CONSUMED. Do not create a gap of "VERIFIED but still reusable" before recording the evidence.
 
-CONSUMED chỉ nói rằng challenge đã hoàn thành nhiệm vụ chứng minh. Nó không có nghĩa mật khẩu đã được đổi, MFA đã được thay hoặc mọi session cũ đã bị thu hồi.
+CONSUMED only states that the challenge has completed its proof duty. It does not mean the password has been changed, MFA has been replaced, or all old sessions have been revoked.
 
-Các trạng thái kết thúc không được chuyển ngược về ISSUED. Nếu cần thử lại theo chính sách, cấp challenge mới với định danh và generation mới.
+Terminal states must not transition back to ISSUED. If retrying is allowed by policy, issue a new challenge with a new identifier and generation.
 
-## 6. Schema PostgreSQL minh họa
+## 6. Illustrative PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE recovery_challenge (
@@ -249,23 +249,23 @@ CREATE INDEX recovery_challenge_expiry_lookup
     WHERE state = 'ISSUED';
 ~~~
 
-Schema chỉ trình bày bảng challenge. Khi tích hợp, cần bổ sung khóa ngoại tới mô hình request, account và đích gửi thực tế; khóa ngoại ghép hoặc ràng buộc tương đương phải ngăn việc ghép request của tenant này với account của tenant khác.
+The schema only presents the challenge table. When integrating, foreign keys to the actual request, account, and delivery destination models must be added; composite foreign keys or equivalent constraints must prevent pairing a request from one tenant with an account from another tenant.
 
-Không đặt một CHECK phụ thuộc thời gian hiện tại để hy vọng cơ sở dữ liệu tự vô hiệu hóa bản ghi khi đồng hồ chạy. Các CHECK ở đây chỉ bảo vệ quan hệ giữa dữ liệu lưu; điều kiện còn hạn phải được xét khi xử lý thao tác.
+Do not define a CHECK depending on the current time expecting the database to automatically invalidate records as the clock ticks. The CHECKs here only protect relationships between stored data; validity conditions must be evaluated when handling operations.
 
-Chỉ mục một bản ISSUED áp dụng cho **một requirement trong một request**, không phải toàn bộ tài khoản. Một bản ISSUED đã hết hạn vẫn chiếm vị trí trong chỉ mục. Luồng cấp mới phải thu hồi bản đó trong cùng giao dịch trước khi thêm bản thay thế.
+The single-ISSUED index applies to **one requirement within one request**, not the entire account. An expired ISSUED record still occupies the slot in the index. The re-issuance flow must revoke that record in the same transaction before inserting the replacement.
 
-Schema không dùng sự biến mất của bản ghi để biểu diễn tiêu thụ. Giữ dấu vết kết thúc giúp phân biệt đã dùng, đã khóa và bị thay thế trong thời gian lưu dữ liệu được phép.
+The schema does not use record deletion to represent consumption. Retaining terminal traces helps distinguish used, locked, and superseded records within the allowed data retention period.
 
-## 7. Xác minh và tiêu thụ trong cùng giao dịch
+## 7. Verify and Consume in the Same Transaction
 
-Hai request xác minh có thể đến đồng thời ở hai máy chủ. Nếu cả hai cùng đọc “chưa dùng”, cùng so sánh đúng rồi cùng ghi thành công, thuộc tính dùng một lần đã bị phá vỡ.
+Two verification requests can arrive concurrently at two servers. If both read "unused", both compare equal, and both write success, the single-use property is broken.
 
-Một cách thực hiện là khóa request trước, rồi khóa challenge theo một thứ tự thống nhất. Mọi đường cập nhật liên quan như cấp lại, hủy và tiêu thụ phải tuân theo cùng giao thức phối hợp.
+One approach is to lock the request first, then lock the challenge in a consistent order. Every related update path such as re-issuance, cancellation, and consumption must follow the same coordination protocol.
 
-PostgreSQL mô tả SELECT FOR UPDATE là cơ chế khóa các hàng được chọn để ngăn các giao dịch khác sửa, xóa hoặc lấy khóa xung đột cho tới khi giao dịch kết thúc. Xem [Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+PostgreSQL describes SELECT FOR UPDATE as a mechanism that locks selected rows to prevent other transactions from modifying, deleting, or acquiring conflicting locks until the transaction ends. See [Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-Ví dụ truy vấn khóa challenge, sau khi đã khóa request:
+Example query to lock the challenge, after locking the request:
 
 ~~~sql
 SELECT *
@@ -276,9 +276,9 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ~~~
 
-Các tham số phải đến từ ngữ cảnh đã được máy chủ đối chiếu. Không chỉ tìm challenge bằng mã người dùng nhập rồi tự chọn tài khoản từ kết quả.
+Parameters must come from a server-verified context. Do not simply look up a challenge by a user-entered code and then pick the account from the result.
 
-Một luồng giả mã:
+A pseudocode flow:
 
 ~~~text
 begin transaction
@@ -329,156 +329,156 @@ commit
 return acceptedEvidenceReference
 ~~~
 
-eligibleAt cần kiểm tra hạn dùng, thời điểm bắt đầu hiệu lực, trạng thái request, giới hạn thử, generation hiện hành và chính sách còn cho phép tiếp tục. Kiểm tra này diễn ra sau khi lấy khóa, không chỉ ở một bước đọc trước giao dịch.
+eligibleAt must check expiration, start of validity, request state, attempt limits, current generation, and whether policy still permits continuing. This check occurs after acquiring locks, not only in a pre-transaction read step.
 
-Bản ghi bằng chứng cần có ràng buộc duy nhất cho challenge trong phạm vi thích hợp, chẳng hạn tenantId và challengeId. Tiêu thụ challenge và ghi bằng chứng phải cùng commit hoặc cùng rollback. Nếu cập nhật tiêu thụ không tác động đúng một bản ghi, không được ghi bằng chứng thành công.
+The evidence record must have a unique constraint for the challenge within the appropriate scope, such as tenantId and challengeId. Challenge consumption and evidence recording must commit together or roll back together. If the consumption update does not affect exactly one record, accepted evidence must not be recorded.
 
-Các thao tác trong ví dụ được giữ ngắn; việc gửi email, chờ người dùng hoặc gọi một quy trình hỗ trợ kéo dài không nằm trong giao dịch đang khóa hàng. Nếu nhiều thực thể phải khóa, cần thống nhất thứ tự ở mọi đường xử lý và có cách xử lý lỗi giao dịch phù hợp.
+Operations in the example are kept short; sending emails, waiting for users, or calling long-running support workflows must not sit inside a transaction holding row locks. If multiple entities must be locked, ordering must be consistent across all processing paths with appropriate transaction error handling.
 
-### Đừng để lỗi nghiệp vụ làm mất bộ đếm thử sai
+### Do Not Let Business Errors Lose the Failed-Attempt Counter
 
-Nếu tăng failedAttempts rồi ném exception khiến transaction rollback, số lần sai có thể không được lưu. Người tấn công sẽ tiếp tục thử dù ứng dụng tưởng rằng đã giới hạn.
+If failedAttempts is incremented and then an exception is thrown causing the transaction to roll back, the failed count may not be persisted. An attacker could keep trying even though the application believes it enforced a limit.
 
-Kết quả “bằng chứng không hợp lệ” cần đi qua nhánh commit phần cập nhật bộ đếm. Lỗi hạ tầng làm rollback là một trường hợp khác và phải được kiểm soát bằng các giới hạn ở tầng rộng hơn.
+An "invalid proof" outcome must go through the branch that commits the counter update. Infrastructure errors causing a rollback are a different case and must be controlled by broader-layer limits.
 
-Trong mô hình này, failedAttempts chỉ đếm lần xác minh sai của challenge còn được phép thử. Lần thành công không tăng bộ đếm này; lần gửi tới challenge đã kết thúc cũng không biến nó thành một thử thách mới.
+In this model, failedAttempts only counts failed verification attempts on a challenge still eligible for attempts. A successful attempt does not increment this counter; submissions to an already terminal challenge do not turn it into a new challenge.
 
-## 8. Hạn dùng cần một mốc quyết định đáng tin
+## 8. Expiration Needs a Trusted Decision Timestamp
 
-Chỉ có expiresAt chưa đủ nếu thời gian dùng để kiểm tra bị client điều khiển hoặc bị lấy quá sớm.
+Having expiresAt alone is not enough if the time used for checking is client-controlled or fetched too early.
 
-Ví dụ, giao dịch bắt đầu trước khi mã hết hạn nhưng phải chờ khóa một khoảng dài. Nếu dùng lại thời gian từ đầu giao dịch, hệ thống có thể chấp nhận bằng chứng sau mốc dự kiến.
+For example, a transaction starts before the code expires but waits a long time for a lock. If the timestamp from the start of the transaction is reused, the system could accept evidence past the intended cutoff.
 
-Trong PostgreSQL, now() và CURRENT_TIMESTAMP phản ánh thời điểm bắt đầu giao dịch, còn clock_timestamp() trả thời gian thực tại lúc gọi. Khi cần kiểm tra sau lúc chờ khóa, phải chọn hàm và thời điểm lấy mốc phù hợp. Xem [Current Date/Time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+In PostgreSQL, now() and CURRENT_TIMESTAMP reflect the transaction start time, whereas clock_timestamp() returns the actual current time at the moment it is called. When checking after waiting for locks, an appropriate function and sampling point must be chosen. See [Current Date/Time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Trong giả mã trên, decisionTime được lấy từ đồng hồ cơ sở dữ liệu sau khi khóa và ngay trước chuyển trạng thái. Nó là mốc quyết định dùng cho điều kiện thời gian và các timestamp kết quả, không phải giá trị nhận từ client.
+In the pseudocode above, decisionTime is read from the database clock after locking and right before state transitions. It is the decision timestamp used for time checks and resulting timestamps, not a value received from the client.
 
-Cần định nghĩa rõ biên hạn dùng. Bài dùng điều kiện:
+Expiration boundaries must be clearly defined. This article uses the condition:
 
 ~~~text
 issuedAt <= decisionTime < expiresAt
 ~~~
 
-Khi decisionTime bằng expiresAt, bằng chứng không còn được chấp nhận. Thời điểm quyết định và thời điểm commit có thể khác nhau; tài liệu hệ thống phải nói rõ ý nghĩa của consumedAt và không nhầm nó với một cam kết rằng mọi công việc tiếp theo đã hoàn tất trước expiresAt.
+When decisionTime equals expiresAt, evidence is no longer accepted. Decision time and commit time may differ; system documentation must clarify the meaning of consumedAt and not mistake it for a guarantee that all downstream work finished before expiresAt.
 
-Công việc nền dọn bản ghi giúp quản lý dung lượng, không phải hàng rào ngăn token hết hạn được sử dụng. Cho dù công việc nền bị chậm, đường xác minh vẫn phải từ chối đúng hạn.
+Background cleanup jobs help manage storage capacity, not serve as the barrier preventing expired tokens from being used. Even if background jobs lag, the verification path must still reject on time.
 
-Không lấy thời gian từ replica có thể trễ hoặc tin một cache còn ghi “ISSUED” để quyết định tiêu thụ. Quyết định cần đi qua nơi thực thi cập nhật nhất quán đã chọn.
+Do not read time from a potentially lagging replica or trust a cache still showing "ISSUED" to decide consumption. Decisions must go through the chosen strongly consistent update path.
 
-## 9. Cấp lại tạo challenge mới theo chính sách rõ ràng
+## 9. Re-issuance Creates a New Challenge Under Clear Policy
 
-Có hai khái niệm khác nhau: thử gửi lại một thông điệp chứa cùng challenge và cấp một challenge mới.
+There are two distinct concepts: retrying delivery of a message containing the same challenge, and issuing a new challenge.
 
-Trong phương án “challenge mới thay challenge cũ”, quy trình có thể là:
+In the "new challenge replaces old challenge" approach, the workflow can be:
 
-1. Khóa request và xác nhận còn được phép cấp lại.
-2. Xác định requirement cần đáp ứng.
-3. Đánh dấu bản ISSUED cũ của requirement là REVOKED.
-4. Sinh challengeId, bí mật và generation mới.
-5. Ghi verifier cùng thời hạn, giới hạn thử và ràng buộc ngữ cảnh mới.
-6. Cập nhật tham chiếu challenge hiện hành của requirement.
-7. Commit dữ liệu cấp mới và công việc gửi nếu dùng cơ chế hàng đợi phù hợp.
+1. Lock the request and confirm re-issuance is still permitted.
+2. Identify the requirement to satisfy.
+3. Mark the requirement's old ISSUED record as REVOKED.
+4. Generate a new challengeId, secret, and generation.
+5. Write the new verifier along with expiration, attempt limit, and context bindings.
+6. Update the requirement's current challenge reference.
+7. Commit the newly issued data and delivery job if using an appropriate queue mechanism.
 
-Việc thu hồi và thêm bản mới phải cùng giao dịch. Chỉ mục một ISSUED là hàng rào bổ sung; khóa request giúp phối hợp cả khi trước đó chưa có challenge nào.
+Revocation and inserting the new record must happen in the same transaction. The single-ISSUED index is an additional guardrail; locking the request coordinates even when no prior challenge existed.
 
-Không đổi bí mật ngay trên cùng một challengeId rồi đặt failedAttempts về không. Cách đó làm khó phân biệt các lần cấp, các lần gửi và kết quả của yêu cầu đến muộn.
+Do not replace the secret in place on the same challengeId and reset failedAttempts to zero. That approach makes it difficult to distinguish issuances, deliveries, and outcomes of late-arriving requests.
 
-Khi hai yêu cầu “gửi mã mới” đến đồng thời, không để cả hai tạo ra hai challenge hiện hành cho cùng requirement. Khi xác minh cạnh tranh với cấp lại, giao dịch có quyền khóa trước sẽ xác định diễn tiến; giao dịch sau phải kiểm tra lại trạng thái mới.
+When two "send new code" requests arrive concurrently, do not allow both to create two active challenges for the same requirement. When verification races with re-issuance, the transaction acquiring the lock first determines the outcome; the subsequent transaction must re-check the updated state.
 
-Giới hạn theo challenge chưa ngăn được việc liên tục cấp challenge mới để nhận thêm lượt đoán. Cần có ngân sách thử và giới hạn cấp lại theo account, request, nguồn hoặc phạm vi phù hợp. Các bộ đếm rộng hơn không được tự reset chỉ vì generation tăng.
+Per-challenge limits do not stop continuously issuing new challenges to obtain more guesses. Attempt budgets and re-issuance limits are needed per account, request, source, or appropriate scope. Broader counters must not automatically reset just because generation increments.
 
-Quy tắc “một challenge hiện hành” trong một request cũng không giải quyết mọi request song song của cùng tài khoản. Chính sách cấp quyền cuối cùng cần xét những yêu cầu khác, phiên bản bảo mật tài khoản và các thay đổi đã xảy ra.
+The "one current challenge" rule within one request also does not solve all parallel requests for the same account. Final authorization policy must consider other requests, account security version, and changes that have occurred.
 
-## 10. Tách trạng thái chuyển phát khỏi trạng thái xác minh
+## 10. Separate Delivery State from Verification State
 
-Nhà cung cấp email hoặc SMS chấp nhận thông điệp không đồng nghĩa chủ tài khoản đã nhận, đọc hoặc trình bày bằng chứng hợp lệ.
+An email or SMS provider accepting a message does not mean the account owner received, read, or presented valid evidence.
 
-Các lần chuyển phát nên có bản ghi riêng, tham chiếu challengeId:
+Delivery attempts should have their own records referencing challengeId:
 
-| Nhóm dữ liệu chuyển phát | Ví dụ |
+| Delivery Data Group | Examples |
 | --- | --- |
-| Định danh | deliveryId, challengeId, kênh gửi |
-| Lần thử | attemptNumber, thời điểm thử, thời điểm thử lại |
-| Kết quả nhà cung cấp | Đã chấp nhận, lỗi tạm thời, không chuyển phát được |
-| Đối chiếu | Mã tham chiếu nhà cung cấp với phạm vi truy cập phù hợp |
+| Identity | deliveryId, challengeId, delivery channel |
+| Attempt | attemptNumber, attemptedAt, nextRetryAt |
+| Provider outcome | Accepted, transient failure, undeliverable |
+| Reconciliation | Provider reference ID with appropriate access scope |
 
-Callback chuyển phát không có quyền đặt challenge thành CONSUMED. Nó chỉ cập nhật dữ liệu chuyển phát theo cơ chế xác thực callback.
+A delivery callback does not have permission to set the challenge to CONSUMED. It only updates delivery data according to the callback authentication mechanism.
 
-Nếu dùng transactional outbox, việc lưu challenge và công việc gửi có thể cùng một giao dịch cơ sở dữ liệu. Outbox giúp tránh mất công việc sau commit nhưng không bảo đảm phía người nhận chỉ nhận đúng một thông điệp.
+If using a transactional outbox, saving the challenge and the delivery job can happen in the same database transaction. An outbox prevents losing jobs after commit, though it does not guarantee the recipient receives exactly one message.
 
-Một verifier HMAC không cho phép tái dựng bí mật để gửi lại. Nếu dispatcher cần truy cập bí mật sau commit, phải có thiết kế riêng, chẳng hạn payload được mã hóa với quản lý khóa, quyền truy cập và thời gian lưu rất hạn chế. Payload mã hóa vẫn là dữ liệu nhạy cảm, không được đưa vào log hoặc giữ lâu như audit thông thường.
+An HMAC verifier does not allow reconstructing the secret for resending. If the dispatcher needs access to the secret after commit, a dedicated design is required, such as an encrypted payload with key management, access control, and a very limited retention window. The encrypted payload remains sensitive data and must not be logged or retained long-term like regular audit records.
 
-Trong trường hợp đó, bí mật gốc chỉ xuất hiện tại các điểm cần giải mã để gửi; bảng challenge vẫn chỉ lưu verifier. Không dùng nhu cầu retry làm lý do lưu OTP dạng rõ lâu dài.
+In that case, the raw secret only appears where decryption is needed for delivery; the challenge table still stores only the verifier. Do not use retry needs as a reason to store plaintext OTPs long-term.
 
-Dispatcher cũng cần xử lý công việc đã cũ. Nếu challenge bị thay thế hoặc hết hạn, chính sách gửi phải ngăn hoặc xử lý thông điệp trễ phù hợp. Không tự chuyển người nhận sang challenge khác chỉ vì một công việc cũ đang được retry.
+The dispatcher must also handle stale jobs. If a challenge was superseded or expired, delivery policy must prevent or appropriately handle late messages. Do not automatically switch the recipient to a different challenge simply because an old job is being retried.
 
-## 11. Retry sau thành công không được tạo thêm quyền
+## 11. Retries After Success Must Not Create Extra Grants
 
-Một tình huống thường gặp:
+A common scenario:
 
-1. Máy chủ tiêu thụ challenge và ghi bằng chứng thành công.
-2. Giao dịch commit.
-3. Kết nối bị mất trước khi client nhận phản hồi.
-4. Client gửi lại cùng thao tác.
+1. Server consumes the challenge and records evidence successfully.
+2. Transaction commits.
+3. Connection drops before the client receives the response.
+4. Client retries the same operation.
 
-Challenge lúc này đã CONSUMED. Không xác minh bí mật thêm một lần rồi tạo bằng chứng hoặc grant mới.
+The challenge is now CONSUMED. Do not verify the secret a second time and create new evidence or a new grant.
 
-Nếu có hỗ trợ idempotency, khóa idempotency phải gắn với đúng người hoặc ngữ cảnh được phép tiếp tục, request và loại thao tác. Bản ghi kết quả cần được phối hợp với giao dịch tiêu thụ để retry có thể nhận lại kết quả được phép xem.
+If idempotency is supported, the idempotency key must be bound to the exact person or context authorized to continue, the request, and the operation type. The result record must be coordinated with the consumption transaction so retries can receive the result they are permitted to see.
 
-Biết challengeId hoặc khóa idempotency không mặc nhiên cấp quyền lấy một grant. Việc trả lại kết quả nhạy cảm vẫn phải kiểm tra quyền của người gọi và giới hạn hiệu lực.
+Knowing a challengeId or idempotency key does not implicitly grant permission to obtain a grant. Returning sensitive results must still verify caller authorization and validity limits.
 
-Nếu không thể khôi phục cùng kết quả một cách an toàn, cung cấp cách tra cứu hoặc tiếp tục đã được thiết kế cho giao dịch đó. Không đặt state trở lại ISSUED để “sửa” một lỗi phản hồi mạng.
+If the same result cannot be safely recovered, provide a lookup or continuation flow designed for that transaction. Do not set state back to ISSUED to "fix" a network response failure.
 
-Bản ghi bằng chứng cũng cần giới hạn sử dụng ở cấp điều phối. Một challenge đã tiêu thụ chỉ tạo một bằng chứng không có nghĩa bằng chứng đó được phép dùng cho vô số request khác.
+Evidence records also need usage limits at the orchestration level. A consumed challenge producing one piece of evidence does not mean that evidence can be used across countless other requests.
 
-## 12. Mở rộng cho passkey, TOTP và xác minh thủ công
+## 12. Extending for Passkeys, TOTP, and Manual Verification
 
-Phần schema phía trên không nên được mở rộng bằng cách nhét mọi loại bí mật vào verifierMac.
+The schema above should not be extended by stuffing every type of secret into verifierMac.
 
-| Loại bằng chứng | Dữ liệu chuyên biệt cần quan tâm |
+| Evidence Type | Specialized Data of Concern |
 | --- | --- |
-| OTP do máy chủ cấp | Verifier, đích gửi, thời hạn, lượt thử và generation |
-| URL token | Token đủ entropy, phạm vi sử dụng, verifier và tiêu thụ một lần |
-| Passkey/WebAuthn | Challenge của giao thức, credential hợp lệ, origin, RP ID và kết quả kiểm tra giao thức |
-| TOTP của phương thức đã đăng ký | Tham chiếu authenticator, cửa sổ thời gian và trạng thái chống dùng lại ở authenticator |
-| Xét duyệt danh tính thủ công | Tham chiếu hồ sơ bằng chứng, quyết định có thẩm quyền và nguồn gốc quyết định |
+| Server-issued OTP | Verifier, delivery destination, expiration, attempts, and generation |
+| URL token | High-entropy token, usage scope, verifier, and single-use consumption |
+| Passkey/WebAuthn | Protocol challenge, eligible credentials, origin, RP ID, and protocol verification outcome |
+| Registered TOTP method | Authenticator reference, time window, and anti-replay state at the authenticator |
+| Manual identity review | Evidence dossier reference, authoritative decision, and decision provenance |
 
-Đối với passkey, có một chuỗi challenge trùng khớp chưa đủ để chấp nhận assertion; vẫn cần toàn bộ việc kiểm tra giao thức và chính sách của phương thức xác thực.
+For passkeys, having a matching challenge string is not enough to accept an assertion; full protocol and authenticator policy checks are still required.
 
-Đối với TOTP, cần ngăn cùng một mã hoặc bước thời gian được chấp nhận qua các request cạnh tranh ở phạm vi authenticator thích hợp. Một bộ đếm trên từng recovery challenge riêng lẻ không tự giải quyết việc dùng lại TOTP giữa các luồng.
+For TOTP, the same code or time step must be prevented from being accepted across competing requests at the appropriate authenticator scope. A counter on an individual recovery challenge alone does not solve TOTP reuse across flows.
 
-Đối với hỗ trợ thủ công, nhân viên không được đặt một cột “verified” mà thiếu bằng chứng quyết định, phạm vi và kiểm soát quyền. Tài liệu định danh nên nằm trong hệ thống lưu trữ được bảo vệ tương ứng, không nằm trong một trường JSON tùy ý của challenge.
+For manual support, staff must not flip a "verified" column without decision evidence, scope, and access control. Identity documents should reside in an appropriately protected storage system, not inside an arbitrary JSON field on the challenge.
 
-Có thể dùng một phần vòng đời chung và các bảng chi tiết theo proofType. Các trường cần ràng buộc chặt nên có kiểu và quy tắc rõ; JSON mở rộng không được trở thành nơi ghi đè purpose, accountId, state hoặc thời hạn mà bỏ qua kiểm soát.
+A shared lifecycle portion and per-proofType detail tables can be used. Tightly constrained fields should have explicit types and rules; extension JSON must not become a place to overwrite purpose, accountId, state, or expiration while bypassing controls.
 
-## 13. Dữ liệu lưu trữ và dữ liệu được công bố là hai hợp đồng
+## 13. Stored Data and Published Data Are Two Separate Contracts
 
-Một API trả trạng thái challenge không nên serialize nguyên entity cơ sở dữ liệu.
+An API returning challenge status should not serialize the raw database entity.
 
-Phản hồi tối thiểu có thể gồm trạng thái hiển thị, mốc thời gian cần thiết và hành động được phép trình bày trong ngữ cảnh đã được xác định. Không trả verifierMac, verifierKeyId, đích gửi đầy đủ, chi tiết chính sách rủi ro hoặc định danh nội bộ không cần thiết.
+A minimal response can include display status, necessary timestamps, and allowed actions presented within the established context. Do not return verifierMac, verifierKeyId, full delivery destination, risk policy details, or unnecessary internal identifiers.
 
-Các lỗi như không tìm thấy challenge, đã hết hạn hoặc không khớp tài khoản cần có cách phản hồi phù hợp để tránh dò dữ liệu. Phân loại nội bộ có thể chi tiết hơn nội dung công khai.
+Errors such as challenge not found, expired, or account mismatch must respond appropriately to avoid data enumeration. Internal classification can be more detailed than public messages.
 
-Audit nên tập trung vào sự kiện cấp, lần thử thất bại, khóa, thu hồi và tiêu thụ, cùng định danh tham chiếu và thời điểm. Không ghi submittedSecret hoặc toàn bộ request body.
+Auditing should focus on issuance, failed attempts, locks, revocations, and consumption events, along with reference identifiers and timestamps. Do not log submittedSecret or the entire request body.
 
-Với schema minh họa đang yêu cầu verifierMac không rỗng, việc xóa challenge phải theo chính sách retention và quan hệ tham chiếu đã thiết kế. Nếu cần giữ metadata nhưng loại bỏ verifier sớm hơn, phải thiết kế mô hình lưu trữ và ràng buộc cho trường hợp đó; không đơn giản gán NULL trái với schema.
+With the illustrative schema requiring verifierMac to be non-null, challenge deletion must follow designed retention policies and referential relationships. If metadata must be retained while removing the verifier earlier, a storage model and constraints must be designed for that case; do not simply assign NULL in violation of the schema.
 
-Xóa dữ liệu xác minh nhạy cảm và giữ bằng chứng tối thiểu phục vụ điều tra là những nhu cầu cần phối hợp. Không mặc định giữ mọi bản ghi, payload và bí mật mã hóa mãi chỉ vì chúng liên quan tới bảo mật.
+Purging sensitive verification data and retaining minimal evidence for investigation are needs that must be coordinated. Do not keep every record, payload, and encrypted secret forever merely because they relate to security.
 
-## 14. Ví dụ xuyên suốt: thay MFA sau khi mất thiết bị
+## 14. End-to-End Example: Replacing MFA After Losing a Device
 
-Hà mất điện thoại chứa ứng dụng MFA. Một request recovery được tạo theo chính sách của dịch vụ và có một requirement xác minh qua kênh được phép.
+Ha loses her phone containing her MFA app. A recovery request is created under the service's policy and has a verification requirement via an allowed channel.
 
-**Cấp challenge C1:** Máy chủ ghi requestId, accountId, purpose REPLACE_MFA, requirementKey, đích gửi và generation 1. Mã gốc đi qua đường gửi được bảo vệ; bảng challenge lưu verifier.
+**Issuing challenge C1:** The server records requestId, accountId, purpose REPLACE_MFA, requirementKey, delivery destination, and generation 1. The raw code goes through the protected delivery channel; the challenge table stores the verifier.
 
-**Nhập sai:** Hai lần nhập sai được ghi tăng failedAttempts. Các cập nhật được phối hợp để không mất một lần tăng do hai máy chủ cùng xử lý.
+**Wrong entries:** Two wrong entries are recorded by incrementing failedAttempts. Updates are coordinated so an increment is not lost when two servers process concurrently.
 
-**Cấp challenge C2:** Hà được phép yêu cầu mã mới. Giao dịch thu hồi C1, tạo C2 với generation 2 và chuyển tham chiếu hiện hành sang C2. Một lần xác minh đến muộn cho C1 không được tiêu thụ C1 nữa.
+**Issuing challenge C2:** Ha is permitted to request a new code. The transaction revokes C1, creates C2 with generation 2, and moves the current reference to C2. A late-arriving verification for C1 can no longer consume C1.
 
-**Nhập đúng C2:** Hai lần gửi giống nhau tới hai máy chủ cạnh tranh. Giao dịch đầu tiên đủ điều kiện tiêu thụ C2 và ghi một bằng chứng. Giao dịch thứ hai đọc trạng thái đã kết thúc, không tạo bằng chứng thứ hai.
+**Correct entry for C2:** Two identical submissions reach two competing servers. The first eligible transaction consumes C2 and records one piece of evidence. The second transaction reads the terminal state and does not create a second piece of evidence.
 
-**Đánh giá ở request:** Bằng chứng này được đối chiếu với các yêu cầu khác. Nếu chính sách còn yêu cầu một bước độc lập, Hà phải hoàn tất bước đó trước khi nhận quyền thay MFA.
+**Evaluation at the request:** This evidence is checked against other requirements. If policy also requires an independent step, Ha must complete that step before receiving authorization to replace MFA.
 
-**Kết thúc:** Khi việc thay MFA thực sự hoàn tất, hệ thống xử lý các challenge và grant còn lại theo chính sách. Việc thu hồi session, liên kết recovery khác và thông báo bảo mật được quản lý ở phạm vi tương ứng, không bị suy ra từ riêng trạng thái CONSUMED của C2.
+**Completion:** When the MFA replacement actually completes, the system handles remaining challenges and grants per policy. Session revocation, other recovery bindings, and security notifications are managed within their respective scopes, rather than being inferred solely from C2's CONSUMED state.
 
-Một recovery challenge entity có ích khi nó gắn bằng chứng với đúng ngữ cảnh, giữ hạn dùng và lượt thử đáng tin, đồng thời cho phép tiêu thụ nguyên tử. Ranh giới đó giúp hệ thống phân biệt rõ “đã chấp nhận một bằng chứng” với “đã cho phép và hoàn tất khôi phục tài khoản”.
+A recovery challenge entity is useful when it binds evidence to the exact context, maintains reliable expiration and attempt counts, and enables atomic consumption. That boundary helps the system clearly distinguish "accepted one piece of evidence" from "authorized and completed account recovery".

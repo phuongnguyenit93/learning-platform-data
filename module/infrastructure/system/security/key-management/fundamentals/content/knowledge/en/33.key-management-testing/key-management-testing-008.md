@@ -1,274 +1,274 @@
 # Test key revocation
 
-Thu hồi khóa và credential là một thao tác quan trọng trong vòng đời quản lý khóa mật mã. Tuy nhiên, việc đổi trạng thái một bản ghi thành `REVOKED` chưa chứng minh rằng bí mật cũ đã mất hiệu lực trên toàn hệ thống. Token có thể còn được cache, session có thể vẫn hoạt động, service secret cũ có thể vẫn được dịch vụ đích chấp nhận và ciphertext có thể vẫn phụ thuộc vào khóa cũ.
+Revoking keys and credentials is a critical operation in the cryptographic key management lifecycle. However, flipping a record's status to `REVOKED` does not prove that the old secret has lost validity across the entire system. Tokens may still be cached, sessions may remain active, old service secrets may still be accepted by target services, and ciphertexts may still depend on the old key.
 
-**Test key revocation** là nhóm kiểm thử xác minh rằng khi một credential, chứng thư hoặc khóa bị thu hồi, mọi điểm thực thi liên quan sẽ từ chối việc sử dụng mới theo chính sách; trạng thái thu hồi được lan truyền đúng; các session và cache được xử lý; dữ liệu cần bảo toàn vẫn có thể phục hồi theo thiết kế; và audit ghi lại đầy đủ thao tác mà không làm lộ bí mật.
+**Test key revocation** is the testing category that verifies when a credential, certificate, or key is revoked, all relevant enforcement points reject new usage per policy; revocation state propagates properly; active sessions and caches are handled; data needing preservation remains recoverable as designed; and audits record the full operation without leaking secrets.
 
-Trong module Security Key Management Fundamentals, kiểm thử cần gắn với toàn bộ vòng đời khóa: tạo, cấp phát, lưu trữ, sử dụng, rotation, thu hồi, backup, recovery và destruction. Cần phân biệt thu hồi password, API token, service secret, chứng thư, signing key, KEK và DEK vì mỗi loại có điểm thực thi và hậu quả khác nhau.
+In the Security Key Management Fundamentals module, testing must connect to the full key lifecycle: generation, provisioning, storage, usage, rotation, revocation, backup, recovery, and destruction. Distinguish revoking passwords, API tokens, service secrets, certificates, signing keys, KEKs, and DEKs, because each has different enforcement points and consequences.
 
-## 1. Mục tiêu của kiểm thử key revocation
+## 1. Objectives of key revocation testing
 
-Một bộ kiểm thử thu hồi cần trả lời các câu hỏi:
+A revocation test suite must answer these questions:
 
-- Credential hoặc key version đã bị thu hồi có bị từ chối ở lần sử dụng tiếp theo không?
-- Mọi API gateway, resource server, worker, replica và region có nhận trạng thái mới trong thời gian mục tiêu không?
-- Access token, refresh token, session cookie hoặc connection đang tồn tại có được xử lý theo chính sách không?
-- Credential mới có thể thay thế credential cũ mà không làm gián đoạn workload hợp lệ không?
-- Dữ liệu đã mã hóa bằng khóa cũ có còn đọc được trong giai đoạn chuyển tiếp không?
-- Một khóa bị compromise có bị ngăn sử dụng cho cả thao tác mới và quy trình thông thường không?
-- Revoke lặp lại có an toàn, idempotent và không làm trạng thái bị đảo ngược không?
-- Audit event có ghi đúng actor, resource, lý do, thời điểm và kết quả không?
-- Log, response và telemetry có tránh chứa key material, password, token hoặc plaintext không?
+- Is the revoked credential or key version rejected on its next attempted use?
+- Do all API gateways, resource servers, workers, replicas, and regions receive the updated state within the target window?
+- Are existing access tokens, refresh tokens, session cookies, or connections handled per policy?
+- Can a new credential replace the old credential without disrupting valid workloads?
+- Is data encrypted under the old key still readable during the transition window?
+- Is a compromised key blocked from both new operations and normal workflows?
+- Are repeated revocations safe, idempotent, and immune to state reversal?
+- Do audit events accurately record actor, resource, reason, timestamp, and outcome?
+- Do logs, responses, and telemetry avoid containing key material, passwords, tokens, or plaintext?
 
-Kết quả mong đợi không chỉ là API thu hồi trả về HTTP 200. Cần chứng minh credential cũ thực sự bị từ chối ở nơi xác thực hoặc nơi thực hiện thao tác mật mã, trạng thái được lan truyền, và không có đường vòng tiếp tục chấp nhận bản sao credential cũ.
+The expected result is not just the revocation API returning HTTP 200. Tests must prove the old credential is actually rejected at the authentication or cryptographic execution point, state propagates, and no bypass path continues accepting copies of the old credential.
 
-## 2. Phân biệt revoke, disable, expire, rotate và destroy
+## 2. Distinguishing revoke, disable, expire, rotate, and destroy
 
-Trước khi viết test, cần xác định chính xác thao tác đang được kiểm tra:
+Before writing tests, determine the exact operation being tested:
 
-| Hành động | Ý nghĩa | Bằng chứng cần kiểm tra |
+| Action | Meaning | Evidence to verify |
 |---|---|---|
-| Revoke | Đánh dấu credential/chứng thư không còn được chấp nhận | Validator hoặc relying party từ chối credential |
-| Disable | Tạm dừng thao tác với key hoặc secret version | KMS/HSM/provider từ chối action bị vô hiệu hóa |
-| Expire | Credential hết hiệu lực theo thời gian | Request sau thời điểm hết hạn bị từ chối |
-| Rotate | Tạo giá trị mới và chuyển workload sang dùng giá trị mới | Credential mới hoạt động; credential cũ bị thu hồi tại đúng thời điểm |
-| Destroy | Hủy key material hoặc bản sao theo quy trình | Không còn khả năng sử dụng/khôi phục từ các bản sao được quản lý, theo semantics của nền tảng |
+| Revoke | Mark credential/certificate no longer accepted | Validator or relying party rejects the credential |
+| Disable | Temporarily pause operations on a key or secret version | KMS/HSM/provider denies disabled actions |
+| Expire | Credential becomes invalid by time | Requests after expiration timestamp are rejected |
+| Rotate | Create new value and transition workloads to use it | New credential works; old credential is revoked at the right time |
+| Destroy | Destroy key material or copies per workflow | No longer usable/recoverable from managed copies, per platform semantics |
 
-Một test chỉ kiểm tra cột `status=REVOKED` là chưa đủ. Ví dụ, xóa token khỏi bảng nội bộ nhưng resource server vẫn xác minh JWT cục bộ mà không hỏi trạng thái thì token có thể tiếp tục hợp lệ đến khi hết hạn. Tương tự, xóa một secret khỏi secret manager không làm database hoặc dịch vụ bên ngoài ngừng chấp nhận password cũ.
+A test checking only a `status=REVOKED` column is insufficient. For example, removing a token from an internal table while resource servers validate JWTs locally without querying status allows the token to remain valid until expiry. Likewise, deleting a secret from a secret manager does not stop a database or external service from accepting the old password.
 
-## 3. Xác định điểm thực thi thu hồi
+## 3. Identifying revocation enforcement points
 
-Mỗi loại credential có một hoặc nhiều thành phần quyết định có chấp nhận credential hay không. Kiểm thử phải gọi đúng các điểm đó.
+Each credential type has one or more components deciding whether to accept it. Tests must invoke those exact points.
 
-| Loại credential/key | Điểm thực thi chính | Kiểm thử thu hồi |
+| Credential/key type | Primary enforcement point | Revocation test |
 |---|---|---|
-| Password | Authentication service | Password cũ không đăng nhập được; verifier mới hoạt động |
-| Opaque API token | Token store hoặc introspection service | Token bị đánh dấu revoked và validator từ chối |
-| JWT access token | Resource server, issuer, introspection hoặc denylist | Token bị từ chối theo cơ chế revoke đã thiết kế |
-| Refresh token | Authorization server | Không cấp access token mới; token family bị xử lý theo policy |
-| Service secret | Hệ thống đích đang xác thực secret | Credential cũ bị từ chối tại database/API/service đích |
-| X.509 certificate | CA, CRL/OCSP và relying party | Client kiểm tra trạng thái và từ chối certificate đã revoke |
-| Signing key | KMS/HSM, signing service và verifier | Không ký mới bằng khóa bị thu hồi; verifier áp dụng trust policy |
-| Encryption key | KMS/HSM/provider và ứng dụng giải mã | Thao tác bị chặn hoặc giới hạn theo decrypt-only/recovery policy |
+| Password | Authentication service | Old password cannot log in; new verifier works |
+| Opaque API token | Token store or introspection service | Token marked revoked and validator rejects |
+| JWT access token | Resource server, issuer, introspection, or denylist | Token rejected per designed revocation mechanism |
+| Refresh token | Authorization server | No new access tokens issued; token family handled per policy |
+| Service secret | Target system authenticating the secret | Old credential rejected at target database/API/service |
+| X.509 certificate | CA, CRL/OCSP, and relying party | Client checks status and rejects revoked certificate |
+| Signing key | KMS/HSM, signing service, and verifier | No new signing with revoked key; verifier enforces trust policy |
+| Encryption key | KMS/HSM/provider and decrypting application | Operations blocked or restricted per decrypt-only/recovery policy |
 
-Nếu có nhiều lớp, test cần chứng minh cả lớp ứng dụng và lớp hạ tầng. Ví dụ, ứng dụng từ chối trước khi gọi KMS là tốt, nhưng KMS/HSM vẫn cần policy riêng để ngăn một workload bị bypass ứng dụng gọi trực tiếp.
+When multiple layers exist, tests must verify both the application layer and infrastructure layer. For instance, an application rejecting before calling KMS is good, but KMS/HSM still needs independent policy to block a workload that bypasses the application and calls directly.
 
-## 4. Thiết kế ma trận kiểm thử thu hồi
+## 4. Designing a revocation test matrix
 
-Ma trận kiểm thử nên bao phủ principal, credential/key, trạng thái trước và sau revoke, action, điểm thực thi và thời gian propagation.
+The test matrix should cover principal, credential/key, pre- and post-revoke states, action, enforcement point, and propagation time.
 
-| Trước revoke | Hành động | Sau revoke | Kết quả mong đợi |
+| Pre-revoke | Action | Post-revoke | Expected outcome |
 |---|---|---|---|
-| Token active | Revoke token | Token revoked | Request dùng token cũ bị từ chối |
-| Refresh token active | Revoke token family | Family revoked | Không thể refresh bằng bất kỳ token con nào trong family |
-| Service secret v1 active | Cấp v2 rồi revoke v1 | v2 active, v1 revoked | Workload dùng v2 thành công; v1 bị dịch vụ đích từ chối |
-| Certificate valid | CA revoke certificate | Revoked | Relying party kiểm tra CRL/OCSP và từ chối theo policy |
-| Key v1 active | Disable hoặc retire v1 | Disabled/decrypt-only | Action không còn được phép bị từ chối; action được giữ lại vẫn hoạt động |
-| KEK v1 đang wrap DEK | Rotate sang KEK v2 | DEK được rewrap | Wrapped DEK cũ/mới được xử lý theo version; không mất khả năng giải mã |
-| Principal có quyền | Revoke permission | Permission revoked | Request mới bị từ chối sau propagation mục tiêu |
+| Active token | Revoke token | Token revoked | Requests using old token are rejected |
+| Active refresh token | Revoke token family | Family revoked | Cannot refresh using any child token in the family |
+| Service secret v1 active | Issue v2 then revoke v1 | v2 active, v1 revoked | Workload succeeds with v2; v1 rejected by target service |
+| Valid certificate | CA revokes certificate | Revoked | Relying party checks CRL/OCSP and rejects per policy |
+| Key v1 active | Disable or retire v1 | Disabled/decrypt-only | Disallowed actions denied; retained actions still work |
+| KEK v1 wrapping DEK | Rotate to KEK v2 | DEK rewrapped | Old/new wrapped DEKs handled by version; no loss of decryption |
+| Principal has permission | Revoke permission | Permission revoked | New requests denied after target propagation |
 
-Nên có các biến thể với request đồng thời, cache chưa hết TTL, replica chậm, timeout, retry và lỗi audit sink. Test phải nêu rõ thời điểm bắt đầu đo và thời điểm kỳ vọng mọi điểm thực thi từ chối credential cũ.
+Include variants with concurrent requests, unexpired cache TTLs, lagging replicas, timeouts, retries, and audit sink errors. Tests must specify when measurement starts and when all enforcement points are expected to reject the old credential.
 
-## 5. Kiểm thử idempotency và trạng thái chuyển tiếp
+## 5. Testing idempotency and state transitions
 
-Thu hồi thường được gọi lại do retry, timeout hoặc nhiều operator cùng xử lý. API revoke nên có hành vi idempotent: gọi lại không làm credential hoạt động trở lại và không ghi đè mất thông tin thu hồi ban đầu.
+Revocation is frequently retried due to client retries, timeouts, or multiple operators acting. Revocation APIs should be idempotent: calling again must not reactivate the credential or overwrite initial revocation details.
 
-Các ca cần kiểm tra:
+Cases to test:
 
-- Revoke một credential active lần đầu trả kết quả thành công và lưu `revokedAt`.
-- Revoke cùng credential lần thứ hai trả `ALREADY_REVOKED` hoặc kết quả tương đương theo API.
-- Revoke credential không tồn tại trả kết quả không tìm thấy theo contract, không tạo record giả.
-- Hai request revoke đồng thời không tạo trạng thái mâu thuẫn.
-- Retry sau client timeout đọc lại trạng thái trước khi thực hiện lại thao tác.
-- Revoke không thể bị một thao tác cập nhật metadata thông thường ghi đè thành active.
-- Chỉ quy trình reissue/replacement được ủy quyền mới tạo credential mới; không “unrevoke” bí mật cũ một cách ngầm định.
+- Revoking an active credential the first time returns success and records `revokedAt`.
+- Revoking the same credential a second time returns `ALREADY_REVOKED` or equivalent per API.
+- Revoking a non-existent credential returns not-found per contract without creating a dummy record.
+- Two concurrent revocation requests do not leave conflicting states.
+- Retrying after a client timeout reads current state before re-executing the operation.
+- Revocation cannot be overwritten back to active by a routine metadata update.
+- Only an authorized reissue/replacement workflow creates a new credential; never implicitly "unrevoke" an old secret.
 
-Với key state, cần kiểm tra state machine hợp lệ. Ví dụ, key `DESTROYED` không thể được chuyển về `ACTIVE` bằng một update metadata; nếu cần phục hồi, phải có backup/restore đúng quy trình và một định danh phiên bản được quản lý rõ ràng.
+For key states, validate the allowed state machine. For example, a `DESTROYED` key cannot transition back to `ACTIVE` via a metadata update; if recovery is needed, it must follow backup/restore procedures with an explicitly managed version identifier.
 
-## 6. Kiểm thử thu hồi password và session
+## 6. Testing password and session revocation
 
-Password reset hoặc password revoke phải được kiểm tra cùng session và token đã phát hành. Thay verifier chỉ ngăn password cũ dùng cho lần đăng nhập mới; session cookie hoặc refresh token đã cấp trước đó có thể vẫn hoạt động.
+Password reset or password revocation must be tested alongside issued sessions and tokens. Changing a verifier only prevents the old password from being used for new logins; previously issued session cookies or refresh tokens may remain active.
 
-Kịch bản kiểm thử:
+Test scenario:
 
-1. Tạo người dùng test và đăng nhập bằng password v1.
-2. Xác nhận session và refresh token được cấp.
-3. Reset password sang v2 hoặc đánh dấu credential v1 không còn hợp lệ.
-4. Thử đăng nhập bằng password v1 và xác minh bị từ chối.
-5. Thử đăng nhập bằng password v2 và xác minh thành công.
-6. Dùng session cũ gọi endpoint bảo vệ và kiểm tra kết quả theo policy session revocation.
-7. Dùng refresh token cũ xin access token mới và xác minh bị từ chối nếu token family đã bị thu hồi.
-8. Xác minh recovery code, app password hoặc factor bị lộ được xử lý theo đúng phạm vi.
-9. Kiểm tra audit và thông báo bảo mật không chứa password hoặc token.
+1. Create a test user and log in with password v1.
+2. Confirm a session and refresh token are issued.
+3. Reset password to v2 or mark credential v1 invalid.
+4. Attempt login with password v1 and verify rejection.
+5. Attempt login with password v2 and verify success.
+6. Call a protected endpoint with the old session and check outcome per session revocation policy.
+7. Request a new access token with the old refresh token and verify rejection if the token family was revoked.
+8. Verify compromised recovery codes, app passwords, or factors are handled within proper scope.
+9. Check that audits and security notifications contain no passwords or tokens.
 
-Nếu sản phẩm chủ đích giữ session đang hoạt động sau password change, test phải phản ánh chính sách đó và kiểm tra các phiên rủi ro cao được yêu cầu xác thực lại. Không tự suy luận rằng password đổi thì mọi session tự động bị thu hồi.
+If the product intentionally preserves active sessions after a password change, tests must reflect that policy and verify high-risk sessions require re-authentication. Never assume changing a password automatically revokes every session.
 
-## 7. Kiểm thử opaque token, JWT và refresh token
+## 7. Testing opaque tokens, JWTs, and refresh tokens
 
-### Opaque token
+### Opaque tokens
 
-Opaque token thường được kiểm tra qua token store hoặc introspection endpoint. Sau khi revoke, validator cần nhận trạng thái `active=false` hoặc kết quả tương đương.
+Opaque tokens are typically checked via a token store or introspection endpoint. After revocation, validators must receive `active=false` or equivalent.
 
-Test nên xác minh:
+Tests should verify:
 
-- Token active trước revoke được chấp nhận.
-- Token bị revoke bị từ chối ở request kế tiếp sau propagation mục tiêu.
-- Token khác của cùng user/client vẫn hoạt động nếu chỉ revoke một token.
-- Revoke toàn bộ client/session chỉ ảnh hưởng đúng phạm vi được yêu cầu.
-- Cache introspection không giữ kết quả active quá TTL cho phép.
-- Token bị revoke không được tái kích hoạt khi database replica đồng bộ trễ.
+- Active tokens are accepted prior to revocation.
+- Revoked tokens are rejected on the next request after target propagation.
+- Other tokens belonging to the same user/client keep working if only one token is revoked.
+- Revoking an entire client/session affects only the requested scope.
+- Introspection caches do not hold an active result beyond the allowed TTL.
+- Revoked tokens are not reactivated when a database replica lags.
 
-### JWT access token
+### JWT access tokens
 
-JWT có thể được xác minh cục bộ bằng chữ ký và claim `exp`, `iss`, `aud`. Nếu resource server không kiểm tra trạng thái trực tuyến, việc revoke một JWT đã phát hành không tự động làm chữ ký của nó mất hiệu lực.
+JWTs can be validated locally via signature and `exp`, `iss`, `aud` claims. If resource servers perform no online status check, revoking an issued JWT does not automatically invalidate its signature.
 
-Vì vậy, test cần phản ánh chính xác thiết kế:
+Therefore, tests must accurately match the architecture:
 
-- Với access token TTL ngắn, kiểm tra token cũ bị từ chối khi hết hạn.
-- Với denylist theo `jti`, xác minh mọi resource server kiểm tra denylist và cache được invalidated.
-- Với introspection, xác minh issuer trả `active=false` sau revoke.
-- Với session/credential version, xác minh token phát hành trước mốc revoke bị từ chối.
-- Nếu xoay signing key để xử lý compromise, xác minh ảnh hưởng đến mọi token ký bằng key cũ và khả năng chuyển tiếp key mới.
+- With short-TTL access tokens, verify old tokens are rejected upon expiration.
+- With a `jti` denylist, verify every resource server checks the denylist and caches are invalidated.
+- With introspection, verify the issuer returns `active=false` after revocation.
+- With session/credential versioning, verify tokens issued prior to the revocation boundary are rejected.
+- If rotating signing keys to contain a compromise, verify the impact on all tokens signed by the old key and transition to the new key.
 
-Không khẳng định JWT có thể bị revoke tức thời nếu kiến trúc chỉ xác minh chữ ký offline và không có denylist, introspection hoặc cơ chế version tương đương.
+Do not claim JWTs can be revoked instantaneously if the architecture relies purely on offline signature verification without a denylist, introspection, or equivalent versioning mechanism.
 
-### Refresh token
+### Refresh tokens
 
-Với refresh token rotation, mỗi lần refresh có thể phát hành token mới và vô hiệu hóa token trước. Test cần thử dùng lại token cũ, thu hồi family, revoke client và xử lý race giữa hai request refresh đồng thời. Nếu phát hiện reuse, hệ thống có thể thu hồi cả family/session theo chính sách để ngăn token bị sao chép tiếp tục được dùng.
+With refresh token rotation, each refresh may issue a new token and invalidate the prior one. Tests must try reusing old tokens, revoking families, revoking clients, and handling races between two concurrent refresh requests. Upon detecting reuse, the system may revoke the entire family/session per policy to prevent copied tokens from remaining usable.
 
-## 8. Kiểm thử thu hồi service secret
+## 8. Testing service secret revocation
 
-Service secret thường được ứng dụng đọc lại để kết nối tới database hoặc API. Vì thế, thu hồi phải xảy ra tại hệ thống đích chấp nhận secret.
+Service secrets are typically read by applications to connect to databases or APIs. Hence, revocation must happen at the target system accepting the secret.
 
-Kịch bản rotation và revocation:
+Rotation and revocation scenario:
 
-1. Tạo secret v1 và cấu hình workload test sử dụng v1.
-2. Xác minh workload kết nối thành công.
-3. Tạo secret v2 tại dịch vụ đích và lưu vào secret manager.
-4. Cấp workload quyền đọc v2; cập nhật client hoặc connection pool.
-5. Xác minh kết nối mới dùng v2 thành công.
-6. Thu hồi hoặc disable v1 tại dịch vụ đích.
-7. Thử kết nối bằng v1 trực tiếp và xác minh bị từ chối.
-8. Xác minh workload không còn lấy v1 từ cache hoặc local configuration.
-9. Kiểm tra connection pool cũ được drain/refresh theo policy.
-10. Xác minh audit có sự kiện tạo, đọc, rotate và revoke mà không chứa giá trị secret.
+1. Create secret v1 and configure the test workload to use v1.
+2. Verify the workload connects successfully.
+3. Create secret v2 on the target service and store it in the secret manager.
+4. Grant the workload read access to v2; update client or connection pool.
+5. Verify new connections succeed using v2.
+6. Revoke or disable v1 on the target service.
+7. Attempt connecting directly with v1 and verify rejection.
+8. Verify the workload no longer reads v1 from caches or local configs.
+9. Verify old connection pools are drained/refreshed per policy.
+10. Verify audits contain create, read, rotate, and revoke events without secret values.
 
-Chỉ xóa secret v1 khỏi secret manager không chứng minh credential đã bị thu hồi. Nếu database hoặc API vẫn chấp nhận v1, bản sao bị lộ vẫn có thể được sử dụng. Test phải xác minh ở chính hệ thống đích.
+Merely deleting secret v1 from the secret manager does not prove the credential is revoked. If the database or API still accepts v1, an exposed copy remains usable. Tests must verify at the target system itself.
 
-## 9. Kiểm thử certificate revocation
+## 9. Testing certificate revocation
 
-Certificate revocation thường được phân phối qua CRL hoặc OCSP. Việc CA ghi nhận certificate đã revoke không có nghĩa mọi client đều biết trạng thái ngay lập tức; client có thể cache CRL/OCSP response hoặc áp dụng chính sách soft-fail/hard-fail khác nhau.
+Certificate revocation is typically distributed via CRL or OCSP. Recording a revocation at the CA does not mean every client immediately knows; clients may cache CRL/OCSP responses or apply different soft-fail/hard-fail policies.
 
-Các ca kiểm thử:
+Test cases:
 
-- Certificate hợp lệ được chấp nhận trước khi revoke.
-- CA phát hành trạng thái revoked với đúng serial number và issuer.
-- Relying party lấy được CRL/OCSP response mới và từ chối certificate.
-- Certificate khác cùng CA vẫn được chấp nhận nếu không bị ảnh hưởng.
-- Cache trạng thái cũ hết hiệu lực trong thời gian mục tiêu.
-- Khi không truy cập được OCSP/CRL, client hành xử đúng chính sách đã định.
-- Certificate mới được cấp và xác minh đúng chain, identity và key usage.
+- Valid certificate is accepted before revocation.
+- CA publishes revoked status with the exact serial number and issuer.
+- Relying parties fetch updated CRL/OCSP responses and reject the certificate.
+- Other unaffected certificates from the same CA continue being accepted.
+- Stale status caches expire within the target window.
+- When OCSP/CRL is unreachable, clients behave strictly per defined policy.
+- Replacement certificates are issued and verified for chain, identity, and key usage.
 
-Với hệ thống yêu cầu hard-fail, test phải chứng minh client từ chối khi không xác minh được trạng thái theo policy. Với soft-fail, test cần ghi rõ cửa sổ rủi ro và kiểm tra monitoring cảnh báo khi trạng thái không thể lấy được. Không giả định mọi TLS client đều có cùng hành vi kiểm tra revocation.
+For systems requiring hard-fail, tests must prove clients reject when status cannot be verified per policy. For soft-fail, tests must document the risk window and verify monitoring alerts when status is unreachable. Never assume all TLS clients share identical revocation checking behavior.
 
-## 10. Kiểm thử encryption key, DEK và KEK
+## 10. Testing encryption keys, DEKs, and KEKs
 
-Thu hồi encryption key cần cân bằng giữa chặn sử dụng khóa và duy trì khả năng đọc dữ liệu hợp lệ.
+Revoking encryption keys requires balancing blocking key usage against preserving valid data readability.
 
-### DEK bị thu hồi
+### Revoked DEK
 
-DEK mã hóa payload. Nếu DEK bị compromise, test cần xác minh hệ thống dừng sử dụng DEK đó cho dữ liệu mới, tạo DEK mới và chuyển dữ liệu theo kế hoạch. Nếu dữ liệu cũ còn cần đọc, cần xác định rõ có cho phép recovery/decrypt trong môi trường kiểm soát hay phải chặn hoàn toàn theo mức độ compromise.
+A DEK encrypts payloads. If a DEK is compromised, tests must verify the system stops using that DEK for new data, creates a new DEK, and migrates data as planned. If old data must still be read, determine explicitly whether recovery/decryption is allowed in a controlled environment or must be blocked completely depending on compromise severity.
 
-### KEK bị thu hồi
+### Revoked KEK
 
-KEK bảo vệ DEK. Khi KEK cũ được rotate, test cần xác minh DEK được rewrap bằng KEK mới, metadata `wrappingKeyId/version` được cập nhật sau khi thao tác thành công và dữ liệu vẫn giải mã được. Nếu KEK bị compromise, rewrap đơn thuần không xóa được bản sao wrapped DEK và ciphertext mà attacker đã lấy trước đó; cần đánh giá re-encryption theo threat model.
+A KEK protects DEKs. When an old KEK is rotated, tests must verify DEKs are rewrapped with the new KEK, `wrappingKeyId/version` metadata updates after the operation succeeds, and data remains decryptable. If the KEK was compromised, rewrapping alone does not invalidate copies of wrapped DEKs and ciphertexts an attacker previously obtained; evaluate re-encryption based on the threat model.
 
-### Các kiểm tra quan trọng
+### Critical checks
 
-- Encrypt mới bằng key version đã disable/revoked bị từ chối.
-- Decrypt dữ liệu cũ được phép hoặc bị chặn đúng theo policy đã định.
-- Key ID/version trong metadata luôn trỏ tới đúng khóa.
-- Wrapped DEK không bị xóa trước khi xác minh bản mới.
-- Không destroy key material khi còn dữ liệu, backup hoặc archive phụ thuộc.
-- Khi key đã destroyed, hệ thống không giả vờ khôi phục bằng cách tạo alias cùng tên.
-- Audit ghi thao tác disable, revoke, rotate, rewrap, decrypt và destroy.
+- New encryption with a disabled/revoked key version is rejected.
+- Decryption of old data is allowed or blocked strictly per policy.
+- Key ID/version in metadata always points to the right key.
+- Old wrapped DEK is not deleted before verifying the new copy.
+- Key material is never destroyed while data, backups, or archives still depend on it.
+- Once a key is destroyed, the system does not pretend recovery by creating an alias with the same name.
+- Audits log disable, revoke, rotate, rewrap, decrypt, and destroy operations.
 
-## 11. Kiểm thử propagation, cache và replica
+## 11. Testing propagation, caches, and replicas
 
-Trong hệ thống phân tán, trạng thái revoke có thể được lưu ở token store, database replica, API gateway, authorization service, local cache, process memory và thiết bị người dùng. Test phải đo được thời gian từ khi trạng thái được ghi nhận tại nguồn đến khi mọi điểm thực thi từ chối credential cũ.
+In distributed systems, revocation state may reside in token stores, database replicas, API gateways, authorization services, local caches, process memory, and user devices. Tests must measure the time from when revocation commits at the source until every enforcement point rejects the old credential.
 
-Định nghĩa **revocation latency**:
+Define **revocation latency**:
 
 \[
 T_{revoke} = t_{last\_accept} - t_{revoke\_commit}
 \]
 
-Trong đó `t_revoke_commit` là thời điểm trạng thái revoke được commit tại nguồn có thẩm quyền, còn `t_last_accept` là thời điểm cuối cùng bất kỳ điểm thực thi nào vẫn chấp nhận credential cũ. Mục tiêu SLA cần quy định `T_revoke` tối đa cho từng loại credential.
+Where `t_revoke_commit` is when the revocation status commits at the authoritative source, and `t_last_accept` is the last timestamp any enforcement point still accepts the old credential. SLA targets must specify the maximum `T_revoke` for each credential class.
 
-Test nên:
+Tests should:
 
-- Gửi request hợp lệ trước revoke để xác nhận baseline.
-- Commit revoke và ghi nhận timestamp tại nguồn.
-- Gửi request lặp lại tới tất cả node, region, gateway và đường truy cập.
-- Kiểm tra cache invalidation event đã được nhận và xử lý.
-- Kiểm tra replica lag, consumer bị lỗi và event bị mất.
-- Kiểm tra restart workload không nạp lại trạng thái active cũ từ local cache.
-- Đo thời điểm cuối cùng request dùng credential cũ được chấp nhận.
-- Cảnh báo nếu propagation vượt SLA.
+- Send valid requests before revocation to establish a baseline.
+- Commit revocation and record the timestamp at the source.
+- Send repeated requests across all nodes, regions, gateways, and access paths.
+- Verify cache invalidation events are received and processed.
+- Test replica lag, failed consumers, and dropped events.
+- Verify workload restarts do not reload old active states from local cache.
+- Measure the last timestamp a request using the old credential is accepted.
+- Alert if propagation exceeds SLA.
 
-Không chỉ kiểm tra một instance hoặc chờ một TTL cố định rồi giả định toàn bộ hệ thống đã đồng bộ. Cần quan sát mọi điểm thực thi có quyền chấp nhận credential.
+Do not test only one instance or wait a fixed TTL and assume the entire system is synchronized. Observe every enforcement point authorized to accept the credential.
 
-## 12. Kiểm thử concurrency, race condition và retry
+## 12. Testing concurrency, race conditions, and retries
 
-Thu hồi có thể xảy ra đồng thời với request sử dụng credential. Hệ thống cần định nghĩa điểm hiệu lực: request đã được authorization trước thời điểm revoke có được phép hoàn tất hay phải bị hủy nếu thao tác chưa bắt đầu?
+Revocation can occur concurrently with requests using the credential. The system must define the effective point: may a request authorized before revocation complete, or must it abort if the operation has not begun?
 
-Các tình huống cần kiểm thử:
+Scenarios to test:
 
-- Decrypt bắt đầu đồng thời với key disable.
-- Hai refresh request dùng cùng refresh token trước khi token family bị revoke.
-- Service secret v1 bị thu hồi trong lúc connection pool tạo kết nối mới.
-- Revoke token đồng thời với request đang xác thực qua cache.
-- Hai operator gửi cùng một lệnh revoke.
-- Client timeout sau khi revoke đã commit rồi retry.
-- Event invalidation đến sai thứ tự hoặc bị gửi trùng.
+- Decryption starting concurrently with key disable.
+- Two refresh requests using the same refresh token right before token family revocation.
+- Service secret v1 revoked while a connection pool establishes a new connection.
+- Token revocation concurrent with a request authenticating via cache.
+- Two operators issuing the same revocation command.
+- Client timing out after revocation commits and then retrying.
+- Invalidation events arriving out of order or duplicated.
 
-Test phải xác minh không có trạng thái cuối mâu thuẫn, không có quyền được khôi phục ngoài ý muốn và audit ghi được cả request ban đầu lẫn retry. Với thao tác có side effect, dùng transaction, compare-and-set, idempotency key hoặc state machine để xử lý concurrency.
+Tests must verify there are no inconsistent final states, no unintended reactivation of permissions, and audits capture both original requests and retries. For operations with side effects, use transactions, compare-and-set, idempotency keys, or state machines to handle concurrency.
 
-## 13. Kiểm thử lỗi và fail-closed
+## 13. Testing errors and fail-closed behavior
 
-Nếu hệ thống không thể xác định credential có còn hợp lệ hay không, hành vi cần theo policy đã phê duyệt. Với thao tác nhạy cảm, thường phải fail-closed thay vì mặc định cho phép.
+If the system cannot determine whether a credential remains valid, behavior must follow approved policy. For sensitive operations, systems generally must fail-closed rather than allowing by default.
 
-Các fault injection test nên gồm:
+Fault injection tests should include:
 
-- Token store hoặc introspection service timeout.
-- KMS/HSM không khả dụng.
-- Policy engine trả lỗi hoặc không xác định được decision.
-- Database replica chậm hoặc không đồng bộ.
-- Cache invalidation queue bị đầy hoặc consumer dừng.
-- CRL/OCSP endpoint không truy cập được.
-- Audit sink lỗi hoặc không ghi được event revoke.
-- Credential metadata thiếu version, owner hoặc trạng thái.
+- Token store or introspection service timeouts.
+- KMS/HSM unavailability.
+- Policy engine errors or indeterminate decisions.
+- Lagging or out-of-sync database replicas.
+- Full cache invalidation queues or stopped consumers.
+- Unreachable CRL/OCSP endpoints.
+- Audit sink errors or failure to record revocation events.
+- Credential metadata missing version, owner, or status.
 
-Test phải xác minh ứng dụng không tự chuyển sang credential cũ, không bypass policy, không log secret và không trả thành công giả. Nếu có chế độ degraded operation, cần xác định rõ loại thao tác nào được phép, trong bao lâu và cách ghi nhận rủi ro.
+Tests must verify the application does not fall back to old credentials, bypass policies, log secrets, or return false successes. If a degraded operation mode exists, clearly define which operations are permitted, for how long, and how risk is recorded.
 
-## 14. Kiểm thử audit và bằng chứng thu hồi
+## 14. Testing audits and revocation evidence
 
-Một lần revoke cần tạo audit event đủ để điều tra:
+A revocation must produce audit events sufficient for investigation:
 
-- Credential/key ID và version.
-- Loại credential và owner.
-- Actor hoặc workload yêu cầu thu hồi.
-- Người phê duyệt nếu cần dual control.
-- Lý do và ticket/incident reference.
-- Thời điểm yêu cầu, commit và propagation hoàn tất.
-- Kết quả, lỗi và các điểm thực thi chưa xác nhận.
-- Thao tác thay thế, rotation, disable hoặc destroy liên quan.
+- Credential/key ID and version.
+- Credential type and owner.
+- Actor or workload requesting revocation.
+- Approver if dual control is required.
+- Reason and ticket/incident reference.
+- Request, commit, and propagation completion timestamps.
+- Outcomes, errors, and unconfirmed enforcement points.
+- Related replacement, rotation, disable, or destroy operations.
 
-Test cần xác minh audit không chứa password, token, private key, DEK, KEK hoặc plaintext. Kiểm tra cả event thành công, từ chối, retry và lỗi. Nếu revoke API trả success nhưng một replica vẫn chấp nhận credential cũ, audit/monitoring cần thể hiện propagation chưa hoàn tất thay vì đánh dấu toàn bộ quy trình đã xong.
+Tests must verify audits contain no passwords, tokens, private keys, DEKs, KEKs, or plaintext. Test success, denial, retry, and error events. If the revoke API returns success while a replica still accepts the old credential, audits/monitoring must reflect incomplete propagation instead of marking the entire workflow complete.
 
-## 15. Ví dụ Java: kiểm thử idempotent revoke cho API token
+## 15. Java example: testing idempotent revocation for API tokens
 
-Ví dụ sau dùng JUnit 5 và Mockito để xác minh service thu hồi token gọi repository với thời điểm xác định và xử lý lần gọi lặp lại. Các domain type là minh họa; repository production cần thực hiện cập nhật nguyên tử trong transaction.
+The example below uses JUnit 5 and Mockito to verify a token revocation service calls the repository with a deterministic clock and handles repeated calls. Domain types are illustrative; production repositories must perform atomic updates inside a transaction.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -319,9 +319,9 @@ class TokenRevocationServiceTest {
 }
 ```
 
-Ví dụ tập trung vào thời gian xác định và contract idempotent. Cần bổ sung test quyền của actor, token không tồn tại, hai request đồng thời và việc validator từ chối token sau commit. Không dùng `Clock.systemUTC()` trực tiếp trong logic cần test thời gian; inject `Clock` giúp test expiry và propagation có thể lặp lại.
+The example focuses on deterministic timing and an idempotent contract. Add tests for actor permissions, missing tokens, concurrent requests, and validators rejecting tokens post-commit. Do not use `Clock.systemUTC()` directly in time-sensitive logic; injecting `Clock` makes expiry and propagation tests repeatable.
 
-Một interface tối thiểu có thể là:
+A minimal interface could look like:
 
 ```java
 import java.time.Instant;
@@ -349,63 +349,63 @@ public final class TokenRevocationService {
 }
 ```
 
-Trong triển khai thật, repository nên cập nhật có điều kiện, ví dụ `UPDATE ... WHERE status = 'ACTIVE'`, để lần revoke thứ hai không ghi đè thời điểm/lý do đầu tiên. Service cũng phải kiểm tra authorization của actor và phát audit event sau khi trạng thái đã commit.
+In actual implementations, the repository should perform a conditional update, such as `UPDATE ... WHERE status = 'ACTIVE'`, so a second revocation does not overwrite the original timestamp/reason. The service must also check actor authorization and emit an audit event after state commits.
 
-## 16. Integration test end-to-end
+## 16. End-to-end integration tests
 
-Một kịch bản end-to-end nên đi qua các thành phần thật trong môi trường cô lập:
+An end-to-end scenario should traverse real components in an isolated environment:
 
-1. Provision key hoặc credential test và cấp quyền cho workload test.
-2. Gửi request hợp lệ và lưu request ID, key ID/token ID cùng kết quả.
-3. Gọi revoke API bằng actor được phép.
-4. Xác minh trạng thái đã commit tại nguồn có thẩm quyền.
-5. Gửi request mới dùng credential cũ tới từng endpoint/node/region.
-6. Xác minh tất cả bị từ chối trong SLA propagation.
-7. Nếu có credential mới, xác minh workload hợp lệ dùng credential mới thành công.
-8. Kiểm tra session, refresh token, connection pool, cache và batch job cũ.
-9. Truy vấn audit log và đối chiếu event với request ID.
-10. Kiểm tra backup/recovery hoặc khả năng đọc ciphertext nếu test liên quan encryption key.
-11. Thu hồi credential test, dọn key test theo lifecycle và xác minh không còn tài nguyên ngoài ý muốn.
+1. Provision a test key or credential and grant access to a test workload.
+2. Send a valid request and record request ID, key ID/token ID, and outcome.
+3. Call the revoke API using an authorized actor.
+4. Verify the state has committed at the authoritative source.
+5. Send new requests using the old credential to every endpoint/node/region.
+6. Verify all are rejected within the propagation SLA.
+7. If a replacement credential exists, verify valid workloads succeed with the new credential.
+8. Check existing sessions, refresh tokens, connection pools, caches, and batch jobs.
+9. Query audit logs and correlate events with the request ID.
+10. Verify backup/recovery or ciphertext readability if testing an encryption key.
+11. Revoke test credentials, clean up test keys per lifecycle, and confirm no stray resources remain.
 
-Integration test phải chạy với principal ít quyền và một principal được cấp quyền hợp lệ để phân biệt lỗi policy với lỗi cấu hình key. Không dùng production key, production credential hoặc dữ liệu khách hàng thật.
+Integration tests must run with a least-privilege principal and an authorized principal to distinguish policy errors from key configuration errors. Never use production keys, production credentials, or real customer data.
 
-## 17. Mutation testing và regression testing
+## 17. Mutation testing and regression testing
 
-Mutation testing giúp xác minh test suite có phát hiện được lỗi trong logic thu hồi hay không. Trong môi trường test, thử các thay đổi:
+Mutation testing verifies whether the test suite detects bugs in revocation logic. In a test environment, try these mutations:
 
-- Bỏ kiểm tra `revokedAt` khi xác thực token.
-- Bỏ cache invalidation sau khi commit revoke.
-- Đổi default deny thành default allow khi introspection lỗi.
-- Cho phép refresh token cũ được dùng lại.
-- Chỉ xóa secret khỏi secret manager mà không revoke tại dịch vụ đích.
-- Bỏ kiểm tra CRL/OCSP trong relying party.
-- Cho phép encrypt bằng key version đã retired.
-- Cho phép chuyển key state từ `DESTROYED` về `ACTIVE` bằng cập nhật metadata.
-- Bỏ audit event hoặc ghi event trước khi transaction commit.
+- Remove the `revokedAt` check during token validation.
+- Remove cache invalidation after committing revocation.
+- Change default deny to default allow when introspection errors.
+- Allow old refresh tokens to be reused.
+- Delete secret from secret manager only, without revoking at the target service.
+- Skip CRL/OCSP checks in relying parties.
+- Allow encrypting with a retired key version.
+- Allow transitioning key state from `DESTROYED` back to `ACTIVE` via metadata update.
+- Skip audit events or log events before the transaction commits.
 
-Test suite phải thất bại khi mutation làm credential cũ được chấp nhận hoặc làm mất bằng chứng audit. Regression suite nên giữ các ca từng gây sự cố và chạy lại khi thay đổi IAM, token validator, KMS/HSM policy, cache, certificate client hoặc rotation workflow.
+The test suite must fail whenever mutations allow old credentials to be accepted or lose audit evidence. The regression suite should retain past incident cases and re-run whenever IAM, token validators, KMS/HSM policies, caches, certificate clients, or rotation workflows change.
 
-## 18. Checklist triển khai Test key revocation
+## 18. Implementation checklist for Test key revocation
 
-- Xác định loại credential/key và điểm thực thi có thẩm quyền.
-- Phân biệt revoke, disable, expire, rotate và destroy trong test case.
-- Kiểm tra credential cũ bị từ chối ở lần sử dụng tiếp theo theo SLA.
-- Kiểm tra session, access token, refresh token và connection đang tồn tại.
-- Kiểm tra service secret bị từ chối tại chính dịch vụ đích.
-- Kiểm tra CRL/OCSP, cache và hành vi soft-fail/hard-fail của relying party.
-- Kiểm tra DEK/KEK, wrapped key, key version và khả năng đọc dữ liệu cũ.
-- Kiểm tra idempotency, concurrency, retry và state transition.
-- Đo revocation latency trên mọi node, region, gateway và replica.
-- Fault-inject lỗi token store, KMS/HSM, policy engine, cache và audit sink.
-- Xác minh không có fallback sang credential cũ hoặc quyền rộng hơn.
-- Xác minh audit có actor, resource, reason, timestamp và kết quả nhưng không chứa secret.
-- Kiểm thử rotation/replacement và recovery trong môi trường cô lập.
-- Chạy mutation và regression tests cho logic thu hồi.
-- Lưu bằng chứng test, version policy, ID tài nguyên, request ID và kết quả propagation.
+- Identify credential/key type and authoritative enforcement points.
+- Distinguish revoke, disable, expire, rotate, and destroy in test cases.
+- Verify old credentials are rejected on subsequent use within SLA.
+- Test existing sessions, access tokens, refresh tokens, and active connections.
+- Test service secret rejection at the target service itself.
+- Test CRL/OCSP, caches, and relying party soft-fail/hard-fail behavior.
+- Test DEKs/KEKs, wrapped keys, key versions, and readability of old data.
+- Test idempotency, concurrency, retries, and state transitions.
+- Measure revocation latency across all nodes, regions, gateways, and replicas.
+- Fault-inject errors in token store, KMS/HSM, policy engine, caches, and audit sink.
+- Verify no fallback to old credentials or broader privileges.
+- Verify audits capture actor, resource, reason, timestamp, and outcome without secrets.
+- Test rotation/replacement and recovery in an isolated environment.
+- Run mutation and regression tests on revocation logic.
+- Store test evidence, policy versions, resource IDs, request IDs, and propagation results.
 
-Test key revocation chỉ hoàn tất khi hệ thống chứng minh credential cũ không còn được chấp nhận tại mọi điểm thực thi theo mục tiêu thời gian, đồng thời workload hợp lệ có thể tiếp tục bằng credential mới hoặc quy trình recovery được phê duyệt. Với token và session, trọng tâm là validator và cache; với service secret, phải kiểm tra tại dịch vụ đích; với certificate, phải kiểm tra hành vi của relying party; với encryption key, phải bảo toàn metadata và dữ liệu phụ thuộc trong khi ngăn sử dụng khóa đã bị thu hồi. Audit và bằng chứng propagation là một phần của kết quả kiểm thử, không phải bước ghi nhận tùy chọn.
+Test key revocation is complete only when the system proves the old credential is no longer accepted at any enforcement point within target timing, while valid workloads continue using replacement credentials or approved recovery workflows. For tokens and sessions, focus on validators and caches; for service secrets, test at the target service; for certificates, test relying party behavior; for encryption keys, preserve dependent metadata and data while blocking use of the revoked key. Auditing and propagation evidence are integral parts of test outcomes, not optional records.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [RFC 7009: OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009)

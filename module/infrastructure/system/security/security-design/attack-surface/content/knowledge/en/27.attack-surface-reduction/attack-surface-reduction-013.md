@@ -1,94 +1,94 @@
-# Reduce feature surface: giảm bề mặt tấn công bằng cách thu hẹp tính năng
+# Reduce feature surface: shrinking the attack surface by narrowing capabilities
 
-**Feature surface** là tập hợp chức năng, capability, protocol, module, plugin, API operation và tùy chọn cấu hình mà một sản phẩm hoặc hệ thống có thể cung cấp. Mỗi feature có thể thêm code, dependency, endpoint, quyền, dữ liệu, trạng thái và đường thực thi cần được bảo vệ. Feature không còn cần thiết hoặc được bật rộng mặc định làm tăng số thành phần có thể bị khai thác và số điều kiện phải kiểm soát.
+**Feature surface** is the set of functions, capabilities, protocols, modules, plugins, API operations, and configuration options a product or system can offer. Every feature can introduce code, dependencies, endpoints, privileges, data, state, and execution paths that must be protected. Unneeded features or those left broadly enabled by default increase the number of exploitable components and conditions requiring control.
 
-**Reduce feature surface** là quá trình xác định chức năng thật sự cần cho mục đích nghiệp vụ, loại bỏ capability dư thừa, giới hạn phạm vi và quyền sử dụng, đồng thời duy trì cách khôi phục có kiểm soát. Ví dụ gồm tắt giao thức cũ, loại bỏ module không dùng, bỏ endpoint debug, giới hạn file format, vô hiệu hóa plugin không được phê duyệt, thu hẹp HTTP method, tắt scripting engine không cần và giới hạn tính năng admin theo role.
+**Reduce feature surface** is the process of identifying capabilities genuinely required for business purposes, removing redundant capabilities, restricting scope and usage permissions, and maintaining controlled recovery options. Examples include disabling legacy protocols, removing unused modules, eliminating debug endpoints, restricting file formats, disabling unapproved plugins, narrowing HTTP methods, turning off unneeded scripting engines, and gating admin features by role.
 
-Giảm feature surface không đồng nghĩa tắt ngẫu nhiên các chức năng. Cần hiểu consumer, dependency, business process, security control và recovery trước khi thay đổi. Mục tiêu là làm cho hệ thống chỉ cung cấp những capability có owner, purpose, access policy và vòng đời rõ ràng.
+Reducing feature surface does not mean shutting down features blindly. Understand consumers, dependencies, business processes, security controls, and recovery prior to changes. The goal is ensuring the system exposes solely capabilities with explicit owners, purposes, access policies, and lifecycles.
 
-## 1. Feature surface trong bề mặt tấn công
+## 1. Feature surface in the attack surface
 
-Một feature có thể tồn tại ở nhiều lớp:
+A feature can exist across multiple layers:
 
-- Chức năng nghiệp vụ trong application.
-- API route, operation, method và version.
-- Module, package, library và plugin.
-- Protocol và network listener.
-- File format, parser, converter và upload capability.
-- Admin, debug, profiling và diagnostic tool.
-- Scripting, template, expression engine và dynamic code.
-- Authentication method, federation option và legacy login.
-- Database extension, stored procedure và management command.
-- Cloud service, integration connector và automation action.
-- Feature flag, configuration toggle và product edition.
-- Browser/client capability và mobile permission.
+- Business functions in the application.
+- API routes, operations, methods, and versions.
+- Modules, packages, libraries, and plugins.
+- Protocols and network listeners.
+- File formats, parsers, converters, and upload capabilities.
+- Admin, debug, profiling, and diagnostic tools.
+- Scripting, templates, expression engines, and dynamic code.
+- Authentication methods, federation options, and legacy logins.
+- Database extensions, stored procedures, and management commands.
+- Cloud services, integration connectors, and automation actions.
+- Feature flags, configuration toggles, and product editions.
+- Browser/client capabilities and mobile permissions.
 
-Một feature có thể không có endpoint riêng nhưng vẫn mở rộng khả năng của một thành phần. Ví dụ, bật XML parser có thể thêm entity processing; bật plugin loader có thể cho phép code mới được thực thi; bật import/export có thể tạo luồng dữ liệu mới; bật custom script có thể cho phép người dùng điều khiển hành vi runtime.
+A feature can lack its own dedicated endpoint yet still expand a component's capabilities. For example, enabling an XML parser adds entity processing; enabling a plugin loader enables executing new code; enabling import/export creates new data flows; enabling custom scripts lets users steer runtime behavior.
 
-### 1.1. Vì sao feature dư thừa làm tăng rủi ro?
+### 1.1. Why do redundant features increase risk?
 
-Mỗi capability có thể tạo thêm:
+Every capability can add:
 
-- Code path cần kiểm thử và cập nhật.
-- Dependency và parser cần vá.
-- Quyền và policy cần thiết kế.
-- Endpoint hoặc protocol có thể tiếp cận.
-- Loại dữ liệu mới được xử lý.
-- Cấu hình và feature flag có thể bị thay đổi.
-- Trạng thái cần theo dõi và khôi phục.
-- Tương tác với feature khác có thể tạo tổ hợp nguy hiểm.
+- Code paths requiring testing and maintenance.
+- Dependencies and parsers requiring patching.
+- Permissions and policies requiring design.
+- Reachable endpoints or protocols.
+- New data types being processed.
+- Configurations and feature flags susceptible to alteration.
+- State requiring monitoring and recovery.
+- Cross-feature interactions creating dangerous combinations.
 
-Một chức năng không được dùng vẫn có thể được attacker gọi trực tiếp nếu nó còn được triển khai. Một module không hiển thị trong UI vẫn có thể được gọi qua API hoặc CLI. Một feature flag bị tắt ở giao diện nhưng code và endpoint vẫn tồn tại có thể chưa thực sự loại bỏ bề mặt.
+An unused feature can still be invoked directly by an attacker if it remains deployed. A module hidden from the UI can still be called via API or CLI. A feature flag turned off at the UI layer while underlying code and endpoints remain active may not actually remove the surface.
 
-### 1.2. Phân biệt feature, endpoint và permission
+### 1.2. Distinguishing feature, endpoint, and permission
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 |---|---|---|
-| Feature | Khả năng sản phẩm cung cấp | Import dữ liệu, scripting |
-| Endpoint | Điểm giao tiếp để gọi chức năng | POST /imports |
-| Permission | Quyền cho phép principal thực hiện | import:write |
-| Module | Thành phần code triển khai capability | CSV parser, plugin loader |
-| Configuration | Cách bật/tắt hoặc điều chỉnh | feature flag, config key |
-| Dependency | Thành phần hỗ trợ feature | Library, runtime, external service |
+| Feature | Capability provided by the product | Data import, scripting |
+| Endpoint | Communication point to invoke the function | `POST /imports` |
+| Permission | Right permitting a principal to act | `import:write` |
+| Module | Code component implementing the capability | CSV parser, plugin loader |
+| Configuration | Mechanism toggling or tuning behavior | Feature flag, config key |
+| Dependency | Component supporting the feature | Library, runtime, external service |
 
-Một feature có thể có nhiều endpoint và permission. Ngược lại, một endpoint có thể expose nhiều feature qua parameter hoặc operation. Cần kiểm kê các quan hệ này để không nhầm việc ẩn nút UI với việc loại bỏ capability.
+One feature can span multiple endpoints and permissions. Conversely, one endpoint can expose multiple features via parameters or operations. Inventory these relationships so hiding a UI button is never mistaken for removing a capability.
 
-## 2. Mô hình hóa feature và capability
+## 2. Modeling features and capabilities
 
-Mỗi feature nên có một hồ sơ mô tả mục đích, owner, consumer, dữ liệu, quyền, dependency và trạng thái lifecycle.
+Every feature should have a profile documenting purpose, owner, consumers, data, permissions, dependencies, and lifecycle state.
 
-| Thuộc tính | Nội dung cần ghi |
+| Attribute | Content to record |
 |---|---|
-| Feature ID | ID ổn định |
-| Name | Tên chức năng/capability |
-| Purpose | Mục đích nghiệp vụ |
-| Owner | Team chịu trách nhiệm |
-| Consumer | User, service, partner hoặc job |
+| Feature ID | Stable ID |
+| Name | Feature/capability name |
+| Purpose | Business purpose |
+| Owner | Accountable team |
+| Consumer | User, service, partner, or job |
 | Exposure | Public, internal, admin-only, local |
 | Entry points | UI, API, CLI, event, file |
 | Permissions | Role, scope, action |
-| Data | Classification và data flow |
-| Dependencies | Module, library, service, protocol |
-| Configuration | Default, feature flag, override |
-| Risk | Abuse case, attack path, blast radius |
+| Data | Classification and data flow |
+| Dependencies | Modules, libraries, services, protocols |
+| Configuration | Defaults, feature flags, overrides |
+| Risk | Abuse cases, attack paths, blast radius |
 | Lifecycle | Active, deprecated, disabled, removed |
-| Evidence | Usage, test, owner approval, audit |
+| Evidence | Usage, tests, owner approvals, audits |
 
-Nguồn phát hiện:
+Discovery sources:
 
-- Product catalog và service inventory.
-- Source code, module registry và dependency graph.
-- API specification và route registry.
-- Configuration schema, feature flag platform.
-- UI navigation, admin console và CLI command.
-- Container image, package manifest và runtime module list.
-- Firewall, listener, protocol và cloud service inventory.
-- Telemetry, access log và product analytics.
-- Support ticket, customer contract và change record.
+- Product catalogs and service inventories.
+- Source code, module registries, and dependency graphs.
+- API specifications and route registries.
+- Configuration schemas and feature flag platforms.
+- UI navigation, admin consoles, and CLI commands.
+- Container images, package manifests, and runtime module lists.
+- Firewalls, listeners, protocols, and cloud service inventories.
+- Telemetry, access logs, and product analytics.
+- Support tickets, customer contracts, and change records.
 
 ### 2.1. Feature dependency graph
 
-Một feature có thể phụ thuộc vào feature khác. Ví dụ, export cần report generation, object storage và download endpoint; plugin marketplace cần plugin loader, package verification và admin approval. Loại bỏ một feature cần hiểu cả dependency upstream/downstream.
+Features can depend on other features. For instance, export requires report generation, object storage, and download endpoints; a plugin marketplace requires a plugin loader, package verification, and admin approval. Removing a feature requires understanding both upstream and downstream dependencies.
 
 ~~~mermaid
 flowchart TD
@@ -107,532 +107,532 @@ flowchart TD
     K --> L[Post-change verification]
 ~~~
 
-### 2.2. Capability inventory và effective behavior
+### 2.2. Capability inventory and effective behavior
 
-Cấu hình khai báo có thể khác runtime do default, environment override, tenant setting, plugin hoặc feature flag. Quan sát effective state trên từng instance và environment.
+Declared configurations can differ from runtime state due to defaults, environment overrides, tenant settings, plugins, or feature flags. Observe effective state across every instance and environment.
 
-Ghi nhận:
+Record:
 
-- Feature được compile vào binary hay load động.
-- Module có thực sự được nạp không.
-- Endpoint hoặc command có còn được đăng ký không.
-- Feature flag có thể bị override từ đâu.
-- Tenant/user có thể tự bật capability không.
-- Config được đồng bộ qua control plane nào.
-- Dependency nào vẫn tồn tại sau khi tắt feature.
-- Có đường gọi trực tiếp bỏ qua UI hoặc gateway không.
+- Whether the feature is compiled into binaries or loaded dynamically.
+- Whether modules are actually loaded.
+- Whether endpoints or commands remain registered.
+- Where feature flags can be overridden.
+- Whether tenants/users can self-enable capabilities.
+- Which control plane synchronizes configuration.
+- Which dependencies persist after disabling the feature.
+- Whether direct call paths bypass the UI or gateway.
 
-Không kết luận feature đã bị loại bỏ chỉ vì toggle đang ở false. Cần xác minh runtime, route, permission và dependency.
+Never conclude a feature is eliminated solely because a toggle reads false. Verify runtime state, routes, permissions, and dependencies.
 
-## 3. Xác định feature thật sự cần thiết
+## 3. Identifying genuinely required features
 
-Trước khi tắt feature, xác định nhu cầu và consumer hợp lệ.
+Before disabling a feature, verify business need and valid consumers.
 
-Câu hỏi đánh giá:
+Evaluation questions:
 
-- Feature phục vụ business outcome nào?
-- Ai là owner và ai phê duyệt?
-- Consumer nào đang sử dụng?
-- Tần suất và thời điểm sử dụng?
-- Có consumer theo lịch hoặc chỉ dùng khi recovery không?
-- Có contract, regulatory requirement hoặc support obligation không?
-- Có feature thay thế không?
-- Tắt feature có ảnh hưởng đến data retention, backup hoặc migration không?
-- Có thể giới hạn feature theo role, tenant hoặc environment không?
+- What business outcome does the feature serve?
+- Who is the owner and who approves?
+- Which consumers actively use it?
+- What is the frequency and timing of use?
+- Are there scheduled consumers or recovery-only uses?
+- Are there contracts, regulatory requirements, or support obligations?
+- Does a replacement feature exist?
+- Does disabling affect data retention, backups, or migrations?
+- Can the feature be scoped by role, tenant, or environment?
 
 ### 3.1. Usage evidence
 
-Dùng access log, feature event, API metric, job schedule, product telemetry, support ticket và owner confirmation. Cửa sổ quan sát phải bao phủ chu kỳ nghiệp vụ. Một feature dùng mỗi quý không nên bị kết luận unused từ dữ liệu một tuần.
+Use access logs, feature events, API metrics, job schedules, product telemetry, support tickets, and owner confirmation. Observation windows must span business cycles. A quarterly feature should not be labeled unused based on one week of data.
 
-Phân biệt usage thực tế với health check, synthetic monitoring, automated test và scanner. Một endpoint có traffic không nhất thiết chứng minh có business consumer; một feature ít traffic vẫn có thể có giá trị recovery.
+Distinguish real usage from health checks, synthetic monitoring, automated tests, and scanners. Traffic on an endpoint does not automatically prove business consumers; low traffic on a feature can still reflect critical recovery value.
 
-### 3.2. Business owner và technical owner
+### 3.2. Business owners and technical owners
 
-Business owner xác nhận mục đích và consumer; technical owner hiểu code, dependency, configuration và deployment. Security/risk owner đánh giá tác động và kiểm soát cần thiết.
+The business owner confirms purpose and consumers; the technical owner understands code, dependencies, configurations, and deployment. The security/risk owner evaluates impact and required controls.
 
-Nếu không xác định được owner, gán owner tạm thời, thu thập evidence và đặt thời hạn review. Không để feature orphaned vô thời hạn.
+If no owner is identified, assign a temporary owner, gather evidence, and set a review deadline. Do not leave features orphaned indefinitely.
 
-## 4. Đánh giá rủi ro và lợi ích của feature
+## 4. Evaluating feature risks and benefits
 
-Feature cần được đánh giá theo khả năng bị lạm dụng, mức exposure và tác động.
+Evaluate features by abuse potential, exposure, and impact.
 
-| Yếu tố | Câu hỏi | Dấu hiệu rủi ro |
+| Factor | Question | Risk indicator |
 |---|---|---|
-| Reachability | Ai có thể gọi feature? | Public hoặc anonymous |
-| Privilege | Feature có quyền gì? | Admin, filesystem, network, secret |
-| Input complexity | Xử lý loại input nào? | File, script, XML, archive, binary |
-| Data sensitivity | Dữ liệu nào được truy cập? | PII, credential, confidential |
-| Dependencies | Có module/vendor nào? | Unmaintained hoặc high-risk dependency |
-| Usage | Có consumer hợp lệ? | Không owner, không usage evidence |
-| Configuration | Ai có thể bật feature? | User-controlled override |
-| Isolation | Feature chạy trong context nào? | Shared process, broad service account |
-| Monitoring | Có log/alert không? | Không audit hoặc không owner |
-| Interaction | Kết hợp feature khác ra sao? | Plugin + script + network access |
+| Reachability | Who can invoke the feature? | Public or anonymous |
+| Privilege | What permissions does the feature hold? | Admin, filesystem, network, secrets |
+| Input complexity | What inputs are processed? | Files, scripts, XML, archives, binaries |
+| Data sensitivity | Which data is accessed? | PII, credentials, confidential |
+| Dependencies | Which modules/vendors are involved? | Unmaintained or high-risk dependencies |
+| Usage | Are there valid consumers? | No owner, no usage evidence |
+| Configuration | Who can enable the feature? | User-controlled overrides |
+| Isolation | In what context does it execute? | Shared process, broad service account |
+| Monitoring | Are logs/alerts in place? | No auditing or no owner |
+| Interaction | How does it combine with other features? | Plugins + scripts + network access |
 
-Ưu tiên giảm hoặc loại bỏ feature có quyền cao, exposure rộng, dữ liệu nhạy cảm, parser phức tạp hoặc không có consumer rõ ràng.
+Prioritize reducing or eliminating features with high privilege, wide exposure, sensitive data, complex parsers, or unclear consumers.
 
-### 4.1. Toxic combination
+### 4.1. Toxic combinations
 
-Các feature riêng lẻ có thể hợp lệ nhưng khi kết hợp tạo khả năng nguy hiểm:
+Individual features may be valid on their own yet create dangerous capabilities when combined:
 
 - File upload + archive extraction + writable filesystem.
 - Plugin loader + network access + broad service identity.
 - Scripting engine + secret access + production environment.
-- Admin export + cross-tenant query + public download link.
-- Legacy authentication + password reset + privileged role.
-- Debug mode + verbose exception + sensitive data.
-- Custom webhook + unrestricted outbound URL + internal network reachability.
+- Admin export + cross-tenant queries + public download links.
+- Legacy authentication + password reset + privileged roles.
+- Debug mode + verbose exceptions + sensitive data.
+- Custom webhooks + unrestricted outbound URLs + internal network reachability.
 
-Xác định tổ hợp theo architecture và threat model. Có thể giữ một feature nhưng giới hạn quyền hoặc tách execution boundary để loại bỏ toxic combination.
+Identify combinations against architecture and threat models. A feature may be retained if privileges are narrowed or execution boundaries separated to break toxic combinations.
 
-## 5. Secure defaults và default-deny
+## 5. Secure defaults and default-deny
 
-Feature nên bắt đầu ở trạng thái cần thiết tối thiểu. Capability nhạy cảm chỉ được bật khi có owner, purpose và approval phù hợp.
+Features should start in the minimal required state. Sensitive capabilities are enabled only with an owner, purpose, and proper approval.
 
-Nguyên tắc:
+Principles:
 
-- Tắt feature không cần cho deployment.
-- Chỉ enable module được phê duyệt.
-- Dùng allowlist cho plugin, protocol và file format.
-- Default-deny với capability có thể thực thi code hoặc truy cập tài nguyên.
-- Giới hạn feature theo environment và tenant.
-- Không cho client tự bật admin/debug capability.
-- Tách read-only khỏi write/execute.
-- Yêu cầu explicit opt-in cho tính năng nhạy cảm.
-- Có expiry cho temporary feature và tự động revert.
-- Ghi audit mọi lần enable/disable.
+- Disable features unneeded for the deployment.
+- Enable only approved modules.
+- Enforce allowlists for plugins, protocols, and file formats.
+- Apply default-deny to capabilities able to execute code or access resources.
+- Restrict features by environment and tenant.
+- Prevent clients from enabling admin/debug capabilities.
+- Separate read-only from write/execute.
+- Require explicit opt-in for sensitive capabilities.
+- Set expiries for temporary features with automatic reversion.
+- Audit every enable/disable event.
 
-### 5.1. Default config và upgrade behavior
+### 5.1. Default configs and upgrade behavior
 
-Nâng version có thể bật feature mới hoặc thay đổi default. Review release note, config migration và runtime diff. Không để upgrade âm thầm bật endpoint, protocol hoặc plugin mới trong production.
+Version upgrades can enable new features or alter defaults. Review release notes, config migrations, and runtime diffs. Prevent upgrades from silently turning on new endpoints, protocols, or plugins in production.
 
 ### 5.2. Fail-safe behavior
 
-Nếu config service không khả dụng, feature nhạy cảm không nên tự chuyển sang permissive mode. Xác định rõ fallback: giữ trạng thái đã xác minh, disable capability hoặc chuyển sang chế độ read-only theo risk assessment.
+If a config service becomes unavailable, sensitive features should not silently fail open into permissive mode. Explicitly define fallback behavior: retain verified state, disable capability, or drop to read-only per risk assessment.
 
-## 6. Feature flags và runtime toggles
+## 6. Feature flags and runtime toggles
 
-Feature flag cho phép bật/tắt chức năng mà không cần build lại. Nó cũng tạo một control surface mới vì người có quyền sửa flag có thể thay đổi behavior production.
+Feature flags toggle functionality without rebuilding. They also introduce a new control surface because anyone able to edit flags can alter production behavior.
 
-Kiểm kê:
+Inventory:
 
-- Flag name, owner, purpose và consumer.
-- Default value theo environment.
-- Targeting rule theo user/tenant/region.
-- Admin API hoặc console điều khiển.
-- Source of truth và precedence.
-- Cache/propagation delay.
-- Audit và approval.
-- Expiry/cleanup date.
-- Behavior khi flag service lỗi.
-- Code path sau khi flag bị loại bỏ.
+- Flag name, owner, purpose, and consumers.
+- Default value per environment.
+- Targeting rules by user/tenant/region.
+- Controlling admin APIs or consoles.
+- Source of truth and precedence.
+- Cache/propagation delays.
+- Audits and approvals.
+- Expiry/cleanup dates.
+- Behavior when the flag service fails.
+- Code paths remaining once flags are retired.
 
-Kiểm soát:
+Controls:
 
-- Tách quyền tạo, sửa, approve và publish flag.
-- Giới hạn ai có thể bật feature nhạy cảm.
-- Không để client request quyết định flag đặc quyền.
-- Yêu cầu ticket/reason cho production override.
-- TTL cho temporary enablement.
-- Alert khi flag security-sensitive thay đổi.
-- Xác minh effective state trên mọi instance.
-- Xóa flag và dead code sau khi migration hoàn tất.
+- Separate permissions to create, edit, approve, and publish flags.
+- Restrict who can enable sensitive features.
+- Never allow client requests to dictate privileged flags.
+- Require tickets/reasons for production overrides.
+- Set TTLs for temporary enablement.
+- Alert when security-sensitive flags change.
+- Verify effective state across all instances.
+- Delete flags and dead code once migrations finish.
 
-### 6.1. Flag không phải authorization
+### 6.1. Flags are not authorization
 
-Ẩn chức năng bằng feature flag không thay thế authorization. Backend phải kiểm tra quyền cho từng request. Client có thể gọi endpoint trực tiếp hoặc sửa request để bỏ qua UI.
+Hiding functionality behind a feature flag does not replace authorization. Backends must check permissions on every request. Clients can call endpoints directly or tamper with requests to bypass UI checks.
 
 ### 6.2. Flag lifecycle
 
-Flag thử nghiệm cần owner, expiry và kế hoạch xóa. Flag lâu dài cần được quản lý như cấu hình sản phẩm. Flag không owner có thể trở thành đường bật lại feature đã bị retire.
+Experimental flags require owners, expiries, and removal plans. Long-lived flags must be governed like product configuration. Unowned flags can become avenues to re-enable retired features.
 
-## 7. Loại bỏ module và dependency không cần thiết
+## 7. Eliminating unnecessary modules and dependencies
 
-Module hoặc library được đóng gói có thể thêm code path, parser, protocol và dependency ngay cả khi chức năng không được sử dụng.
+Packaged modules or libraries add code paths, parsers, protocols, and dependencies even when their features go unused.
 
-Kiểm kê:
+Inventory:
 
-- Module/package được compile hoặc load.
-- Dependency trực tiếp và bắc cầu.
-- Optional feature và build profile.
-- Plugin, extension và runtime loader.
-- CLI command và admin utility.
-- Native library, driver và system package.
-- Feature trong base image và operating system.
-- Package có install script hoặc dynamic code.
+- Compiled or loaded modules/packages.
+- Direct and transitive dependencies.
+- Optional features and build profiles.
+- Plugins, extensions, and runtime loaders.
+- CLI commands and admin utilities.
+- Native libraries, drivers, and system packages.
+- Base image and operating system features.
+- Packages with install scripts or dynamic code.
 
-Kiểm soát:
+Controls:
 
-- Tạo minimal build profile theo deployment purpose.
-- Loại dependency không cần.
-- Tắt auto-discovery plugin nếu không cần.
-- Pin và kiểm tra dependency.
-- Review SBOM trước/sau khi loại module.
-- Xác minh không có runtime consumer.
-- Test chức năng còn lại và compatibility.
-- Theo dõi module được load thực tế.
-- Xóa dead code và config cũ sau migration.
+- Define minimal build profiles per deployment purpose.
+- Remove unneeded dependencies.
+- Disable plugin auto-discovery if unneeded.
+- Pin and verify dependencies.
+- Review before/after SBOMs when removing modules.
+- Confirm no runtime consumers remain.
+- Test remaining functions and compatibility.
+- Monitor modules actually loaded at runtime.
+- Delete dead code and old configs post-migration.
 
-### 7.1. Minimal container và appliance image
+### 7.1. Minimal container and appliance images
 
-Dùng base image tối giản phù hợp workload. Loại shell, package manager, compiler, debugging tool và daemon không cần trong runtime image khi có thể. Tách build tool khỏi runtime stage. Không loại thành phần thiết yếu cho patching, observability hoặc recovery nếu chưa có phương án thay thế.
+Use minimal base images suited to the workload. Strip unneeded shells, package managers, compilers, debugging tools, and daemons from runtime images where feasible. Separate build tools from runtime stages. Do not strip components essential for patching, observability, or recovery without replacements.
 
-### 7.2. Optional dependency
+### 7.2. Optional dependencies
 
-Một package có thể được khai báo là optional nhưng vẫn bị load do auto-registration hoặc plugin discovery. Kiểm tra dependency graph, runtime classpath và module loader thay vì chỉ xem manifest.
+A package declared optional may still load via auto-registration or plugin discovery. Inspect dependency graphs, runtime classpaths, and module loaders rather than manifests alone.
 
-## 8. Thu hẹp protocol và network capability
+## 8. Narrowing protocols and network capabilities
 
-Protocol cũ hoặc không cần thiết tạo thêm parser, listener và authentication path.
+Legacy or unnecessary protocols add parsers, listeners, and authentication paths.
 
-Ví dụ:
+Examples:
 
-- Tắt HTTP method không dùng.
-- Loại TLS version/cipher suite yếu theo policy.
-- Tắt FTP/Telnet hoặc giao thức cleartext.
-- Tắt SMB/NFS hoặc remote administration không cần.
-- Hạn chế WebSocket, gRPC reflection và alternate listener.
-- Tắt database protocol hoặc management port không dùng.
-- Giới hạn outbound protocol và destination.
-- Loại bỏ IPv6 hoặc interface phụ chỉ khi đã xác minh không cần và phù hợp kiến trúc.
+- Disable unused HTTP methods.
+- Remove weak TLS versions/cipher suites per policy.
+- Disable FTP/Telnet or cleartext protocols.
+- Disable unneeded SMB/NFS or remote administration.
+- Restrict WebSockets, gRPC reflection, and auxiliary listeners.
+- Disable unused database protocols or management ports.
+- Restrict outbound protocols and destinations.
+- Remove IPv6 or secondary interfaces only after verifying non-use and architectural alignment.
 
-Kiểm soát:
+Controls:
 
-- Inventory listener, port, protocol và owner.
-- Phân tích flow log và consumer.
-- Dùng allowlist inbound/outbound.
-- Chặn listener ở application, host và network layer.
-- Xác minh không có route thay thế.
-- Theo dõi lỗi client sau thay đổi.
-- Cập nhật documentation và network baseline.
+- Inventory listeners, ports, protocols, and owners.
+- Analyze flow logs and consumers.
+- Enforce inbound/outbound allowlists.
+- Block listeners across application, host, and network layers.
+- Verify no alternate routes remain.
+- Monitor client errors post-change.
+- Update documentation and network baselines.
 
-Không chỉ chặn port ở firewall nếu process vẫn listen và có thể bị mở lại. Đồng thời không tắt protocol cần cho recovery hoặc inter-service communication mà chưa có impact analysis.
+Do not block ports solely at the firewall while processes continue listening and could be re-exposed. Conversely, do not disable protocols needed for recovery or inter-service communication without impact analysis.
 
-## 9. Thu hẹp API và operation surface
+## 9. Narrowing API and operation surfaces
 
-API có thể expose nhiều method, route, version và operation hơn nhu cầu thực tế.
+APIs often expose more methods, routes, versions, and operations than business operations require.
 
-Các hướng giảm:
+Reduction avenues:
 
-- Xóa route/version deprecated sau khi consumer migrate.
-- Allowlist HTTP method theo resource.
-- Tắt GraphQL introspection ở production nếu không cần công khai.
-- Giới hạn mutation, batch operation và bulk export.
-- Tắt admin/debug route khỏi public listener.
-- Loại endpoint test/mock khỏi production build.
-- Giới hạn content type và response format.
-- Hạn chế dynamic query, arbitrary filter và sort expression.
-- Giới hạn webhook destination và callback.
-- Bảo vệ API version và compatibility window.
+- Delete deprecated routes/versions after consumers migrate.
+- Allowlist HTTP methods per resource.
+- Disable GraphQL introspection in production if not meant to be public.
+- Limit mutations, batch operations, and bulk exports.
+- Remove admin/debug routes from public listeners.
+- Exclude test/mock endpoints from production builds.
+- Restrict content types and response formats.
+- Constrain dynamic queries, arbitrary filters, and sort expressions.
+- Restrict webhook destinations and callbacks.
+- Govern API versions and compatibility windows.
 
-Mỗi API operation cần authentication, authorization, validation, rate limit, audit và owner. Feature flag hoặc ẩn nút UI không đủ để loại operation khỏi backend.
+Every API operation requires authentication, authorization, validation, rate limiting, auditing, and an owner. Feature flags or hidden UI controls do not remove operations from the backend.
 
-### 9.1. GraphQL và RPC
+### 9.1. GraphQL and RPC
 
-GraphQL có thể expose schema và resolver rộng; gRPC có thể cung cấp reflection hoặc service method không cần thiết. Kiểm tra service registry, resolver, introspection, reflection, method authorization và request complexity. Tắt operation không cần và giới hạn query depth/cost.
+GraphQL can expose expansive schemas and resolvers; gRPC can expose reflection or unneeded service methods. Inspect service registries, resolvers, introspection, reflection, method authorization, and request complexity. Disable unneeded operations and cap query depth/cost.
 
-### 9.2. Admin và diagnostic API
+### 9.2. Admin and diagnostic APIs
 
-Tách management API khỏi business API. Đặt admin capability sau access broker hoặc private management network; yêu cầu MFA, role riêng, audit và session control. Không để admin route được expose chỉ vì cùng listener với application API.
+Separate management APIs from business APIs. Place admin capabilities behind access brokers or private management networks; require MFA, dedicated roles, auditing, and session controls. Never expose admin routes merely because they share a listener with the application API.
 
-## 10. Thu hẹp file format và parser capability
+## 10. Narrowing file formats and parser capabilities
 
-Mỗi file format được hỗ trợ thêm parser và code path. Chỉ chấp nhận loại file thực sự cần cho nghiệp vụ.
+Every supported file format adds parsers and code paths. Accept solely file types genuinely needed by business operations.
 
-Kiểm soát:
+Controls:
 
-- Dùng allowlist MIME/format.
-- Tắt parser không cần như XML hoặc legacy office format.
-- Giới hạn file size, nesting và decompression ratio.
-- Tách upload, scanning, conversion và storage.
-- Không thực thi macro/script hoặc embedded content.
-- Cô lập converter/renderer.
-- Giới hạn filesystem và network access.
-- Xóa converter hoặc dependency đã ngừng sử dụng.
-- Kiểm tra archive path, symlink và file overwrite.
-- Xác minh file signature thay vì chỉ tin extension.
+- Enforce MIME/format allowlists.
+- Disable unneeded parsers such as XML or legacy office formats.
+- Cap file sizes, nesting depths, and decompression ratios.
+- Separate upload, scanning, conversion, and storage.
+- Never execute macros/scripts or embedded content.
+- Isolate converters/renderers.
+- Restrict filesystem and network access.
+- Remove retired converters or dependencies.
+- Validate archive paths, symlinks, and file overwrites.
+- Verify file signatures rather than trusting extensions alone.
 
-Nếu cần hỗ trợ nhiều format, xử lý trong worker cô lập với identity và resource limit riêng. Không cho một parser được phép đọc secret hoặc metadata endpoint chỉ vì nó cần chuyển đổi file.
+When multiple formats must be supported, process them inside isolated workers with dedicated identities and resource caps. Never permit a parser to read secrets or metadata endpoints merely to convert files.
 
-## 11. Thu hẹp scripting, template và dynamic execution
+## 11. Narrowing scripting, templates, and dynamic execution
 
-Scripting engine, expression language, SQL console, template evaluation và dynamic code execution có thể biến một feature thành khả năng thực thi code.
+Scripting engines, expression languages, SQL consoles, template evaluation, and dynamic code execution can turn a feature into arbitrary code execution.
 
-Kiểm kê:
+Inventory:
 
-- Eval/exec hoặc dynamic compiler.
-- User-defined function và plugin script.
-- Template engine và expression language.
-- Notebook hoặc admin query console.
-- Shell command integration.
+- `eval`/`exec` or dynamic compilers.
+- User-defined functions and plugin scripts.
+- Template engines and expression languages.
+- Notebooks or admin query consoles.
+- Shell command integrations.
 - Runtime module loading.
-- Browser custom JavaScript hoặc extension.
-- Workflow action và automation script.
+- Browser custom JavaScript or extensions.
+- Workflow actions and automation scripts.
 
-Nếu không cần, loại bỏ capability khỏi build/runtime. Nếu cần:
+If unneeded, strip the capability from build/runtime. If needed:
 
-- Dùng sandbox và allowlist API.
-- Tắt filesystem/network access mặc định.
-- Không expose secret hoặc environment variable.
-- Giới hạn CPU, memory, execution time và output.
-- Tách process và identity.
-- Review script source và version.
-- Audit execution và actor.
-- Có kill switch và expiry.
-- Không cho untrusted user sửa script chạy với quyền service.
+- Enforce sandboxes and API allowlists.
+- Disable filesystem/network access by default.
+- Never expose secrets or environment variables.
+- Cap CPU, memory, execution time, and output.
+- Isolate processes and identities.
+- Review script sources and versions.
+- Audit executions and actors.
+- Implement kill switches and expiries.
+- Prevent untrusted users from editing scripts executed under service privileges.
 
-### 11.1. Template và expression
+### 11.1. Templates and expressions
 
-Template engine có thể có function, reflection, file include hoặc network access. Tắt tính năng không cần và phân biệt template content với executable expression. Không render template do user kiểm soát trong context có quyền cao.
+Template engines may offer functions, reflection, file includes, or network access. Disable unneeded features and separate template content from executable expressions. Never render user-controlled templates in high-privilege contexts.
 
-### 11.2. Automation action
+### 11.2. Automation actions
 
-Workflow automation có thể gọi API, sửa resource hoặc đọc secret. Chỉ đăng ký action được duyệt; giới hạn action theo role và environment; yêu cầu approval cho side effect quan trọng; và audit execution.
+Workflow automation can call APIs, modify resources, or read secrets. Register only approved actions; scope actions by role and environment; require approvals for high-impact side effects; and audit executions.
 
-## 12. Thu hẹp authentication và identity feature
+## 12. Narrowing authentication and identity features
 
-Hỗ trợ nhiều authentication mechanism có thể tăng compatibility nhưng cũng thêm code, policy và recovery path.
+Supporting multiple authentication mechanisms improves compatibility yet adds code, policies, and recovery paths.
 
-Đánh giá:
+Evaluate:
 
-- Password login, SSO, federation và social login.
-- Legacy protocol và fallback authentication.
-- API key, personal access token và service credential.
-- Local account và emergency login.
-- Password reset, MFA reset và recovery method.
-- Impersonation, delegation và token exchange.
+- Password logins, SSO, federation, and social logins.
+- Legacy protocols and fallback authentication.
+- API keys, personal access tokens, and service credentials.
+- Local accounts and emergency logins.
+- Password resets, MFA resets, and recovery methods.
+- Impersonation, delegation, and token exchange.
 - Anonymous/guest access.
-- Device enrollment và trust bypass.
+- Device enrollment and trust bypasses.
 
-Loại bỏ mechanism không còn consumer hoặc có risk cao sau khi migrate. Không tắt phương thức cuối cùng có thể khôi phục hệ thống; recovery path cần được thiết kế riêng, giới hạn và giám sát.
+Remove mechanisms lacking consumers or carrying high risk after migration. Do not disable the sole remaining system recovery mechanism; design, restrict, and monitor recovery paths separately.
 
-### 12.1. Authentication fallback
+### 12.1. Authentication fallbacks
 
-Fallback sang password hoặc local account khi SSO lỗi có thể mở đường bypass. Xác định rõ điều kiện, scope, duration, approval và alert. Không để fallback tự bật khi identity provider unavailable.
+Falling back to passwords or local accounts when SSO fails can open bypass paths. Explicitly define conditions, scope, duration, approvals, and alerts. Never allow fallbacks to activate automatically whenever an identity provider is unavailable.
 
-### 12.2. Token capability
+### 12.2. Token capabilities
 
-Giới hạn scope, audience, lifetime và resource. Loại token type không còn dùng; revoke credential cũ; xóa client registration và redirect URI không cần.
+Restrict scopes, audiences, lifetimes, and resources. Retire unused token types; revoke old credentials; delete unneeded client registrations and redirect URIs.
 
-## 13. Thu hẹp quyền và feature theo role
+## 13. Narrowing privileges and features by role
 
-Một feature có thể vẫn cần tồn tại nhưng chỉ dành cho một nhóm principal. Giảm feature surface bằng cách giới hạn ai có thể gọi capability.
+A feature may remain necessary yet apply solely to a specific set of principals. Shrink feature surface by restricting who can invoke capabilities.
 
-Nguyên tắc:
+Principles:
 
-- Tách viewer, operator, administrator và security auditor.
-- Áp least privilege theo action/resource.
-- Giới hạn feature theo tenant, environment và data classification.
-- Dùng JIT cho capability đặc quyền.
-- Tách quyền enable feature khỏi quyền sử dụng feature.
-- Không cấp quyền quản trị chỉ để hỗ trợ một thao tác nhỏ.
-- Audit grant, revoke và feature override.
-- Rà soát role inheritance và permission combination.
+- Separate viewers, operators, administrators, and security auditors.
+- Enforce least privilege by action/resource.
+- Scope features by tenant, environment, and data classification.
+- Use JIT for privileged capabilities.
+- Separate permission to enable a feature from permission to use it.
+- Never grant admin roles merely to enable one minor operation.
+- Audit grants, revocations, and feature overrides.
+- Review role inheritance and permission combinations.
 
-Ẩn feature trên UI không thay thế kiểm tra backend. Mỗi API operation cần enforce authorization độc lập.
+Hiding features in the UI does not replace backend checks. Every API operation must enforce authorization independently.
 
-## 14. Feature trong cloud và managed service
+## 14. Features in cloud and managed services
 
-Cloud platform có thể cung cấp nhiều service và option mặc định. Mỗi service, integration hoặc feature bật thêm có thể tạo endpoint, identity, data path và billing/security responsibility.
+Cloud platforms offer abundant default services and options. Every enabled service, integration, or feature can create endpoints, identities, data paths, and billing/security responsibilities.
 
-Kiểm kê:
+Inventory:
 
-- Managed service và API được enable.
-- Public endpoint và private endpoint.
-- Service account, role và integration connector.
-- Logging, analytics, data export và diagnostic feature.
-- Serverless trigger, event subscription và webhook.
-- Snapshot, backup, replication và sharing option.
-- Marketplace extension và third-party integration.
-- Management console và API operation.
+- Enabled managed services and APIs.
+- Public and private endpoints.
+- Service accounts, roles, and integration connectors.
+- Logging, analytics, data export, and diagnostic features.
+- Serverless triggers, event subscriptions, and webhooks.
+- Snapshots, backups, replication, and sharing options.
+- Marketplace extensions and third-party integrations.
+- Management consoles and API operations.
 
-Loại service không cần, disable API không dùng và thu hẹp permission. Kiểm tra resource dependency trước khi xóa service hoặc tắt API; cloud control plane có thể tự tạo lại capability từ IaC.
+Remove unneeded services, disable unused APIs, and narrow permissions. Check resource dependencies before deleting services or disabling APIs; cloud control planes may recreate capabilities via IaC.
 
-## 15. Browser, mobile và client feature
+## 15. Browser, mobile, and client features
 
-Client có thể chứa capability không cần cho mọi deployment: local file access, deep link, custom URL scheme, browser extension, debug menu, remote inspection, clipboard, camera/microphone, background service hoặc embedded webview.
+Clients can bundle capabilities unnecessary for all deployments: local file access, deep links, custom URL schemes, browser extensions, debug menus, remote inspection, clipboard, camera/microphone, background services, or embedded webviews.
 
-Kiểm soát:
+Controls:
 
-- Build variant riêng cho production.
-- Loại debug menu và test endpoint khỏi release.
-- Hạn chế mobile permission theo chức năng.
-- Validate deep link và custom scheme.
-- Không để webview bật debugging hoặc bridge rộng.
-- Tắt extension/plugin không cần.
-- Giới hạn local storage và clipboard handling.
-- Bảo vệ update channel và version policy.
-- Kiểm tra feature flag không bật capability debug từ xa.
+- Maintain separate production build variants.
+- Strip debug menus and test endpoints from releases.
+- Restrict mobile permissions to functional needs.
+- Validate deep links and custom schemes.
+- Keep webview debugging and broad bridges disabled.
+- Disable unneeded extensions/plugins.
+- Restrict local storage and clipboard handling.
+- Protect update channels and version policies.
+- Ensure feature flags cannot enable debugging capabilities remotely.
 
-Không dựa vào client để enforce authorization; backend phải kiểm tra mọi request và resource.
+Never rely on clients to enforce authorization; backends must validate every request and resource.
 
-## 16. Feature flag và product configuration
+## 16. Feature flags and product configuration
 
-Feature flag có thể tạo nhiều tổ hợp runtime. Một tổ hợp ít được test có thể mở code path không được bảo vệ đầy đủ.
+Feature flags can generate numerous runtime combinations. Rarely tested combinations can expose inadequately protected code paths.
 
-Quản lý:
+Governance:
 
-- Flag owner và business purpose.
-- Default state theo environment.
-- Targeting rule theo tenant/user.
-- Quyền thay đổi flag.
-- TTL và cleanup date.
-- Dependency giữa flag.
-- Test matrix cho tổ hợp được hỗ trợ.
-- Audit và alert.
-- Rollback và fallback behavior.
+- Flag owner and business purpose.
+- Default state per environment.
+- Targeting rules by tenant/user.
+- Permissions to modify flags.
+- TTLs and cleanup dates.
+- Inter-flag dependencies.
+- Test matrices covering supported combinations.
+- Audits and alerts.
+- Rollback and fallback behavior.
 
-Xóa flag đã kết thúc thử nghiệm cùng dead code và config liên quan. Flag security-sensitive cần approval, reason, expiry và independent audit.
+Delete flags and associated dead code/configs once experiments conclude. Security-sensitive flags require approval, justification, expiry, and independent auditing.
 
-## 17. Kiểm tra tương tác giữa feature
+## 17. Inspecting feature interactions
 
-Feature surface không chỉ là tổng các chức năng. Tổ hợp capability có thể tạo đường tấn công mới.
+Feature surface is more than the sum of individual functions. Combinations of capabilities can unlock new attack paths.
 
-Ví dụ:
+Examples:
 
 - File upload + archive extraction + public download.
-- Plugin loader + scripting + service identity rộng.
+- Plugin loader + scripting + broad service identity.
 - Debug mode + production data + verbose logging.
-- Custom webhook + unrestricted URL + internal network.
-- Admin export + bulk query + weak authorization.
-- Legacy auth + password reset + privileged role.
-- Remote configuration + feature flag + unauthenticated client.
-- User-defined template + filesystem read + shared process.
+- Custom webhooks + unrestricted URLs + internal network.
+- Admin export + bulk queries + weak authorization.
+- Legacy auth + password reset + privileged roles.
+- Remote configuration + feature flags + unauthenticated clients.
+- User-defined templates + filesystem reads + shared processes.
 
-Lập ma trận feature interaction cho các capability có quyền hoặc data access cao. Đánh giá các edge và toxic combination; giới hạn một trong các capability hoặc tách execution boundary để loại bỏ đường nguy hiểm.
+Build a feature interaction matrix for high-privilege or high-data-access capabilities. Evaluate edges and toxic combinations; restrict one of the capabilities or isolate execution boundaries to eliminate dangerous paths.
 
-## 18. Deprecation và removal lifecycle
+## 18. Deprecation and removal lifecycle
 
-Feature cần lifecycle rõ ràng:
+Features require a clear lifecycle:
 
-1. **Register:** ghi feature, owner, purpose và consumer.
-2. **Classify:** xác định privilege, data và exposure.
-3. **Review:** kiểm tra usage, dependency và attack path.
-4. **Deprecate:** thông báo và đặt sunset date.
-5. **Migrate:** chuyển consumer sang capability thay thế.
-6. **Disable:** tắt feature theo giai đoạn.
-7. **Verify:** kiểm tra runtime, API, config và dependency.
-8. **Remove:** xóa code, module, package, permission và documentation cũ.
-9. **Monitor:** theo dõi error, request và feature re-enable.
-10. **Close:** cập nhật inventory và evidence.
+1. **Register:** record feature, owner, purpose, and consumers.
+2. **Classify:** determine privilege, data, and exposure.
+3. **Review:** inspect usage, dependencies, and attack paths.
+4. **Deprecate:** announce and set a sunset date.
+5. **Migrate:** move consumers to replacement capabilities.
+6. **Disable:** turn off the feature in stages.
+7. **Verify:** inspect runtime, APIs, configs, and dependencies.
+8. **Remove:** delete old code, modules, packages, permissions, and docs.
+9. **Monitor:** watch errors, requests, and feature re-enablement.
+10. **Close:** update inventory and evidence.
 
-### 18.1. Disable và remove
+### 18.1. Disable vs. remove
 
-Disable là trạng thái tắt có thể đảo ngược. Remove là loại bỏ code/config/dependency khỏi sản phẩm. Một feature flag false chưa đồng nghĩa feature đã bị loại khỏi attack surface nếu endpoint hoặc module vẫn được triển khai.
+Disable is a reversible off state. Remove strips code/configs/dependencies from the product. A false feature flag does not remove a feature from the attack surface if endpoints or modules remain deployed.
 
-### 18.2. Compatibility và migration
+### 18.2. Compatibility and migration
 
-Xác định consumer, contract, data migration, fallback và thời hạn hỗ trợ. Không remove feature nếu vẫn có consumer hợp lệ mà chưa có phương án chuyển đổi được xác nhận.
+Identify consumers, contracts, data migrations, fallbacks, and support windows. Never remove a feature with valid consumers lacking a confirmed migration path.
 
-### 18.3. Decommission exception
+### 18.3. Decommission exceptions
 
-Exception cần owner, business reason, scope, compensating control, expiry và review date. Không để feature deprecated hoặc temporary trở thành capability permanent không owner.
+Exceptions require an owner, business rationale, scope, compensating controls, expiry, and review date. Never let deprecated or temporary features turn into permanent unowned capabilities.
 
-## 19. Verification sau khi giảm feature surface
+## 19. Post-reduction verification
 
-Sau thay đổi, xác minh:
+Post-change, verify:
 
-- Feature không còn được expose qua UI/API/CLI.
-- Backend từ chối operation đã retire.
-- Module/package không còn được load nếu đã remove.
-- Listener/protocol không còn mở.
-- Permission và role binding đã được thu hẹp.
-- Feature flag không thể bật lại bởi principal không phù hợp.
-- IaC/GitOps không tái tạo capability.
-- Dependency và secret liên quan đã được xử lý.
-- Logs/metrics không còn ghi nhận feature ngoài kế hoạch.
-- Test và monitoring không phụ thuộc chức năng đã loại bỏ.
-- Rollback chỉ khôi phục phiên bản được phê duyệt.
-- Inventory, documentation và SBOM được cập nhật.
+- The feature is no longer exposed via UI/API/CLI.
+- Backends reject retired operations.
+- Modules/packages are no longer loaded if removed.
+- Listeners/protocols are no longer open.
+- Permissions and role bindings have been narrowed.
+- Feature flags cannot be re-enabled by unauthorized principals.
+- IaC/GitOps does not recreate the capability.
+- Associated dependencies and secrets have been handled.
+- Logs/metrics show no unplanned feature activity.
+- Tests and monitoring do not rely on removed capabilities.
+- Rollbacks restore solely approved versions.
+- Inventory, documentation, and SBOMs are updated.
 
-Một 404 ở UI không chứng minh capability đã bị loại bỏ. Thử backend/API trực tiếp bằng test principal; kiểm tra route, module, config và runtime state.
+A 404 at the UI does not prove a capability was removed. Test backends/APIs directly using test principals; inspect routes, modules, configurations, and runtime state.
 
-## 20. Detection cho feature surface drift
+## 20. Detecting feature surface drift
 
-Tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Feature flag security-sensitive thay đổi.
-- Module/plugin mới được nạp.
-- API operation hoặc HTTP method mới xuất hiện.
-- Listener/protocol mới được bật.
-- Debug/admin endpoint xuất hiện trong production.
-- File format hoặc converter mới được cài.
-- Package/dependency mới làm tăng capability.
-- Role mới có quyền enable hoặc execute feature.
-- Cloud service/API được bật ngoài change record.
-- Feature đã retired xuất hiện lại sau deploy.
-- Config drift giữa instance.
-- Unusual use của scripting, export hoặc diagnostic capability.
+- Changes to security-sensitive feature flags.
+- New modules/plugins loaded.
+- New API operations or HTTP methods appearing.
+- New listeners/protocols enabled.
+- Debug/admin endpoints appearing in production.
+- New file formats or converters installed.
+- New packages/dependencies expanding capabilities.
+- New roles gaining rights to enable or execute features.
+- Cloud services/APIs enabled outside change records.
+- Retired features reappearing after deployments.
+- Config drift across instances.
+- Unusual use of scripting, export, or diagnostic capabilities.
 
-Kết hợp runtime inventory, configuration audit, API telemetry, package/SBOM scan và change management. Mỗi finding cần owner và SLA theo privilege, exposure và data impact.
+Combine runtime inventories, configuration audits, API telemetry, package/SBOM scans, and change management. Assign an owner and SLA to every finding based on privilege, exposure, and data impact.
 
-## 21. Ưu tiên remediation
+## 21. Prioritizing remediation
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý |
+| Finding | Potential impact | Remediation direction |
 |---|---|---|
-| Debug/admin feature public | Lộ thông tin hoặc thay đổi hệ thống | Tắt hoặc chuyển sang management plane |
-| Scripting không cần thiết | Code execution | Remove hoặc sandbox, least privilege |
-| Plugin loader rộng | Load code không tin cậy | Allowlist, signature và isolation |
-| Legacy protocol | Parser/authentication yếu | Disable sau khi migrate consumer |
-| File format dư thừa | Parser attack surface | Allowlist format và remove converter |
-| Feature flag không owner | Bật lại capability ngoài kiểm soát | Assign owner, expiry và audit |
-| API operation không dùng | Endpoint cũ hoặc bypass | Deprecate, migrate và remove |
-| Identity fallback yếu | Authentication bypass | Loại bỏ hoặc giới hạn recovery |
-| Module không được load | Dependency và patch burden | Remove khỏi build/runtime |
-| Toxic feature combination | Privilege/data path mở rộng | Tách capability hoặc cắt một cạnh |
+| Public debug/admin feature | Information disclosure or system alteration | Disable or move to management plane |
+| Unnecessary scripting | Code execution | Remove or sandbox with least privilege |
+| Broad plugin loader | Untrusted code execution | Allowlists, signatures, and isolation |
+| Legacy protocol | Weak parser/authentication | Disable after consumer migration |
+| Redundant file formats | Parser attack surface | Allowlist formats and remove converters |
+| Unowned feature flag | Uncontrolled re-enablement of capability | Assign owner, expiry, and audit |
+| Unused API operation | Legacy endpoints or bypasses | Deprecate, migrate, and remove |
+| Weak identity fallback | Authentication bypass | Eliminate or scope recovery |
+| Unloaded/unused module | Dependency and patch burden | Remove from build/runtime |
+| Toxic feature combination | Expanded privilege/data paths | Split capabilities or sever an edge |
 
-Ưu tiên theo exposure, privilege, parser complexity, data sensitivity, dependency và blast radius. Feature có khả năng thực thi code, đọc secret hoặc thay đổi security policy cần ưu tiên cao.
+Prioritize by exposure, privilege, parser complexity, data sensitivity, dependencies, and blast radius. Features capable of executing code, reading secrets, or altering security policies take high priority.
 
-## 22. Kiểm thử giảm feature surface có phạm vi
+## 22. Scoped testing for feature surface reduction
 
-Kiểm thử cần xác định feature, environment, consumer, role, API và hành động được phép.
+Testing must specify the feature, environment, consumers, roles, APIs, and permitted actions.
 
-Các bước:
+Steps:
 
-1. Đối chiếu inventory với feature flag và runtime module.
-2. Xác minh owner và business purpose.
-3. Kiểm tra usage evidence theo chu kỳ phù hợp.
-4. Xác định direct/indirect consumer và dependency.
-5. Thử truy cập feature đã disable bằng test principal.
-6. Kiểm tra backend/API trực tiếp, không chỉ UI.
-7. Xác minh module/plugin không còn được load nếu đã remove.
-8. Kiểm tra listener, protocol và firewall sau thay đổi.
-9. Thử role không đủ quyền và role được phép.
-10. Kiểm tra feature flag override, TTL và audit.
-11. Kiểm tra IaC/GitOps không tái tạo capability.
-12. Kiểm tra compatibility và migration consumer.
-13. Thử rollback và xác minh version được khôi phục hợp lệ.
-14. Theo dõi error, request và support ticket.
-15. Cập nhật SBOM, inventory và documentation.
+1. Reconcile inventory with feature flags and runtime modules.
+2. Verify owner and business purpose.
+3. Check usage evidence across an appropriate window.
+4. Identify direct/indirect consumers and dependencies.
+5. Attempt accessing the disabled feature using test principals.
+6. Test backends/APIs directly, not merely the UI.
+7. Verify modules/plugins no longer load if removed.
+8. Inspect listeners, protocols, and firewalls post-change.
+9. Test under-privileged and authorized roles.
+10. Verify feature flag overrides, TTLs, and auditing.
+11. Verify IaC/GitOps does not recreate capabilities.
+12. Test compatibility and consumer migration.
+13. Test rollback and verify valid version restoration.
+14. Monitor errors, requests, and support tickets.
+15. Update SBOMs, inventories, and documentation.
 
-Dùng test identity, staging và fixture phù hợp. Không tắt capability production ngoài change window được duyệt.
+Use test identities, staging, and appropriate fixtures. Never disable production capabilities outside approved change windows.
 
-### 22.1. Negative test
+### 22.1. Negative tests
 
-Chứng minh capability không còn được sử dụng: request đến endpoint đã retire phải bị từ chối; principal không đủ quyền không thể bật flag; plugin không nằm trong allowlist không được load; protocol đã tắt không còn listener.
+Prove the capability is gone: requests to retired endpoints must be denied; unauthorized principals cannot toggle flags; non-allowlisted plugins fail to load; disabled protocols have no listeners.
 
-### 22.2. Regression test
+### 22.2. Regression tests
 
-Kiểm tra các business flow còn được hỗ trợ, integration, monitoring, recovery và admin operation. Đảm bảo việc giảm feature không làm mất kiểm soát thiết yếu hoặc phá vỡ consumer hợp lệ.
+Verify supported business flows, integrations, monitoring, recovery, and admin operations. Ensure feature reduction neither removes vital controls nor breaks valid consumers.
 
-## 23. Attack path thường gặp
+## 23. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động |
+| Starting point | Weak condition | Impact path |
 |---|---|---|
-| Feature flag console | Quyền bật flag quá rộng | Bật lại debug/admin capability |
-| Plugin upload | Loader không verify publisher | Thực thi code ngoài allowlist |
-| File import | Hỗ trợ format/parser dư thừa | Khai thác parser cũ |
-| Legacy protocol | Listener còn mở | Truy cập qua giao thức yếu |
-| Admin API | UI ẩn nhưng backend còn | Gọi trực tiếp operation nhạy cảm |
-| Dynamic script | Shared process và quyền rộng | Đọc secret hoặc truy cập network |
-| Cloud integration | Service/API cũ còn enable | Tạo thêm identity và endpoint |
-| Feature interaction | Nhiều capability kết hợp | Mở đường từ input đến privileged action |
-| Config override | Client có thể thay config | Bật capability không được phê duyệt |
-| Runtime plugin | Writable path và auto-load | Nạp module ngoài release |
+| Feature flag console | Overly broad flag-toggling rights | Re-enable debug/admin capabilities |
+| Plugin upload | Loader skips publisher verification | Execute code outside allowlist |
+| File import | Supports redundant formats/parsers | Exploit legacy parser |
+| Legacy protocol | Listener remains open | Access via weak protocol |
+| Admin API | Hidden in UI while backend remains | Directly invoke sensitive operations |
+| Dynamic script | Shared process and broad permissions | Read secrets or access networks |
+| Cloud integration | Old service/API remains enabled | Introduce extra identities and endpoints |
+| Feature interaction | Multiple capabilities combined | Chain input to privileged actions |
+| Config override | Clients can modify config | Enable unapproved capabilities |
+| Runtime plugin | Writable path and auto-load | Load modules outside release process |
 
-## 24. Ví dụ feature inventory
+## 24. Example feature inventory
 
-Ví dụ YAML dưới đây mô tả một capability scripting đang được review. Các giá trị chỉ minh họa.
+The YAML example below describes a scripting capability under review. Values are illustrative only.
 
 ~~~yaml
 feature:
@@ -679,9 +679,9 @@ feature:
     rollback_plan: required
 ~~~
 
-Inventory phải phản ánh effective behavior và consumer thực tế. Nếu feature được tắt nhưng runtime vẫn load scripting engine, cần đánh giá module đó còn mở attack surface hay không.
+Inventories must reflect effective behavior and actual consumers. If a feature is toggled off yet the runtime still loads the scripting engine, evaluate whether that module still exposes an attack surface.
 
-## 25. Ví dụ feature reduction plan
+## 25. Example feature reduction plan
 
 ~~~yaml
 feature_reduction:
@@ -722,34 +722,33 @@ feature_reduction:
     action: restore_approved_release
 ~~~
 
-Thời gian quan sát, điều kiện consumer và rollback phải phù hợp hệ thống thực tế. Không xóa dependency trước khi xác nhận không còn code path hoặc data migration sử dụng nó.
+Observation durations, consumer criteria, and rollbacks must fit the real system. Never delete dependencies before confirming no code paths or data migrations rely on them.
 
-## 26. Checklist Reduce feature surface
+## 26. Reduce feature surface checklist
 
-- [ ] Đã kiểm kê feature, module, plugin, protocol, API operation và config toggle.
-- [ ] Mỗi feature có owner, purpose và consumer.
-- [ ] Đã xác minh usage theo chu kỳ nghiệp vụ.
-- [ ] Đã kiểm tra direct và indirect consumer.
-- [ ] Đã đánh giá exposure, privilege, data và dependency.
-- [ ] Feature không cần được tắt hoặc remove theo plan.
-- [ ] Secure default và default-deny được áp dụng.
-- [ ] Feature flag có owner, audit và expiry.
-- [ ] UI visibility không được dùng thay backend authorization.
-- [ ] Module/dependency không cần đã được remove khỏi build/runtime.
-- [ ] Protocol và listener dư thừa đã được tắt ở mọi lớp.
-- [ ] File format/parser chỉ hỗ trợ loại cần thiết.
-- [ ] Scripting/plugin được sandbox và allowlist khi cần.
-- [ ] Authentication fallback và legacy identity được rà soát.
-- [ ] Role và permission chỉ cấp capability cần thiết.
-- [ ] Toxic feature combination đã được phân tích.
-- [ ] IaC/GitOps không tái tạo capability đã retire.
-- [ ] Consumer migration và deprecation communication hoàn tất.
-- [ ] Negative test chứng minh feature đã bị chặn.
-- [ ] Regression test xác minh business flow còn hỗ trợ.
-- [ ] SBOM, inventory, documentation và monitoring được cập nhật.
-- [ ] Có rollback, owner và evidence cho thay đổi.
+- [ ] Inventoried features, modules, plugins, protocols, API operations, and config toggles.
+- [ ] Every feature has an owner, purpose, and consumers.
+- [ ] Usage verified across business cycles.
+- [ ] Direct and indirect consumers checked.
+- [ ] Exposure, privilege, data, and dependencies assessed.
+- [ ] Unneeded features disabled or removed per plan.
+- [ ] Secure defaults and default-deny enforced.
+- [ ] Feature flags have owners, audits, and expiries.
+- [ ] UI visibility is not used in place of backend authorization.
+- [ ] Unneeded modules/dependencies removed from build/runtime.
+- [ ] Redundant protocols and listeners disabled across all layers.
+- [ ] File formats/parsers support strictly needed types.
+- [ ] Scripting/plugins sandboxed and allowlisted when needed.
+- [ ] Authentication fallbacks and legacy identities reviewed.
+- [ ] Roles and permissions grant solely required capabilities.
+- [ ] Toxic feature combinations analyzed.
+- [ ] IaC/GitOps does not recreate retired capabilities.
+- [ ] Consumer migration and deprecation communications completed.
+- [ ] Negative tests prove features are blocked.
+- [ ] Regression tests confirm supported business flows.
+- [ ] SBOMs, inventories, documentation, and monitoring updated.
+- [ ] Rollback plan, owner, and change evidence documented.
 
-## Kết luận
+## Conclusion
 
-Feature surface mở rộng khi hệ thống cung cấp nhiều capability, module, protocol, parser, endpoint và tùy chọn hơn nhu cầu thực tế. Giảm bề mặt cần bắt đầu từ inventory và usage evidence, xác định owner/consumer, phân tích dependency và toxic combination, áp dụng secure defaults, least privilege và default-deny, sau đó deprecate, disable, remove và verify theo giai đoạn. Feature flag không thay thế authorization; ẩn UI không loại bỏ backend capability; và tắt một module không đủ nếu listener hoặc dependency vẫn tồn tại. Khi mỗi feature có purpose, owner, permission và lifecycle rõ ràng, tổ chức có thể giảm code path cần bảo vệ, hạn chế khả năng bị lạm dụng và làm cho hệ thống dễ kiểm thử, giám sát hơn.
-
+The feature surface expands whenever systems expose more capabilities, modules, protocols, parsers, endpoints, and options than actually required. Surface reduction must begin with inventories and usage evidence, identify owners/consumers, analyze dependencies and toxic combinations, enforce secure defaults, least privilege, and default-deny, and then deprecate, disable, remove, and verify in stages. Feature flags do not replace authorization; hiding UI elements does not remove backend capabilities; and disabling a module is incomplete if listeners or dependencies remain. When every feature carries a clear purpose, owner, permissions, and lifecycle, organizations shrink code paths requiring defense, curb abuse potential, and make systems simpler to test and monitor.

@@ -1,40 +1,40 @@
-# Download authorization — Đặc tả yêu cầu phân quyền tải xuống tài nguyên
+# Download authorization — Security requirements specification for resource download authorization
 
-## 1. Mục tiêu là kiểm soát ai được nhận nội dung nào
+## 1. The goal is controlling who receives what content
 
-Download authorization là quyết định cho phép hoặc từ chối một chủ thể nhận nội dung tài nguyên trong một ngữ cảnh cụ thể. Quyết định đó có thể phụ thuộc vào danh tính, tenant, quyền với hồ sơ cha, phân loại dữ liệu, trạng thái tài liệu, phiên bản nội dung và hiệu lực của một quyền truy cập tạm thời.
+Download authorization is the decision to allow or deny a subject receiving resource content in a specific context. That decision can depend on identity, tenant, parent-case permissions, data classification, document state, content version, and the validity of a temporary access capability.
 
-Một endpoint yêu cầu đăng nhập chưa chứng minh đã phân quyền đúng. Một người đăng nhập hợp lệ vẫn có thể không được đọc hồ sơ của người khác. Tương tự, tệp được lưu ở nơi riêng tư vẫn có thể bị ứng dụng trả cho sai chủ thể.
+An endpoint requiring login does not prove proper authorization. A validly logged-in user may still lack permission to read someone else's case. Likewise, a file stored privately can still be returned by the application to the wrong subject.
 
-Trong module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, mục tiêu là chuyển yêu cầu “chỉ người được phép mới tải tài liệu” thành những điều kiểm chứng được:
+In the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, the goal is to turn "only authorized people may download documents" into verifiable conditions:
 
-- Chủ thể nào được đọc tài nguyên, thông qua quan hệ quyền nào?
-- Quyền được kiểm tra với phiên bản và trạng thái nào?
-- Các đường GET, HEAD, tải từng phần, preview và export có cùng ranh giới không?
-- Khi quyền thay đổi, sau bao lâu request mới phải bị chặn?
-- URL tạm thời, cache và CDN có giữ đúng bảo đảm đó không?
-- Audit nào chứng minh quyết định và nội dung thực tế đã được phân phối?
+- Which subjects may read the resource, and via which permission relationship?
+- Against which version and state are permissions checked?
+- Do `GET`, `HEAD`, partial downloads, previews, and exports share the same boundary?
+- When permissions change, how soon must new requests be blocked?
+- Do temporary URLs, caches, and CDNs preserve those guarantees?
+- What audit proves the decision and the actual delivered content?
 
-Bài học dùng ví dụ cổng hồ sơ nhiều tenant. Tài liệu là riêng tư, người dùng chỉ được tải khi còn quyền đọc hồ sơ và tài liệu đã được phép phát hành. Các ngưỡng trong bài là giả định thiết kế, không phải tiêu chuẩn áp dụng mặc định.
+This lesson uses a multi-tenant case portal as an example. Documents are private; users may download only while holding case-read permissions and once the document is approved for release. Thresholds in this lesson are design assumptions, not default universal standards.
 
-## 2. Phân biệt xác thực, phân quyền và khả năng truy cập
+## 2. Distinguishing authentication, authorization, and access capability
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Authentication | Người gọi là ai? | Phiên đăng nhập thuộc user-37 |
-| Authorization | Người đó có quyền thực hiện thao tác này trên tài nguyên này không? | User-37 được đọc tài liệu trong hồ sơ case-915 |
-| Trạng thái phát hành | Tài nguyên có được cung cấp trong trạng thái hiện tại không? | Phiên bản 4 đã được phép tải, không còn trong vùng cách ly |
-| Storage access | Thành phần kỹ thuật có đọc được nội dung không? | File service có quyền đọc object riêng |
-| Delegated access | Có một khả năng truy cập được cấp với phạm vi nào? | Một URL tạm thời cho đúng object/version và thời hạn |
-| Distribution control | Nội dung đi qua cache, CDN hoặc đường dẫn nào? | Cache không dùng response riêng tư của người này cho người khác |
+| Authentication | Who is the caller? | Login session belongs to `user-37` |
+| Authorization | Is that person permitted to perform this operation on this resource? | `user-37` may read documents in case `case-915` |
+| Release state | Is the resource offered in its current state? | Version 4 is approved for download, no longer quarantined |
+| Storage access | Can the technical component read content? | File service has permission to read private objects |
+| Delegated access | Is an access capability granted, and with what scope? | A temporary URL for exact object/version and duration |
+| Distribution control | Which caches, CDNs, or paths carry content? | Cache never serves one person's private response to another |
 
-Quyền đọc bucket của service account không có nghĩa mọi người dùng của ứng dụng được đọc mọi object. Đó là quyền kỹ thuật để phục vụ nghiệp vụ, còn ứng dụng vẫn phải quyết định ai được nhận nội dung.
+A service account's bucket-read permission does not mean every application user may read every object. That is technical permission to operate the business flow, while the application must still decide who receives content.
 
-Một URL khó đoán hoặc resource ID dài cũng không thay thế phân quyền. URL có thể bị chia sẻ, ghi log hoặc xuất hiện trong lịch sử trình duyệt.
+A hard-to-guess URL or long resource ID also does not replace authorization. URLs can be shared, logged, or appear in browser history.
 
-## 3. Ví dụ xuyên suốt: tải tài liệu trong hồ sơ
+## 3. Running example: downloading a case document
 
-Giả sử một tài liệu có metadata phía máy chủ:
+Suppose a document has server-side metadata:
 
 ```json
 {
@@ -49,7 +49,7 @@ Giả sử một tài liệu có metadata phía máy chủ:
 }
 ```
 
-Ngữ cảnh người dùng có:
+User context contains:
 
 ```json
 {
@@ -61,79 +61,79 @@ Ngữ cảnh người dùng có:
 }
 ```
 
-Các dữ kiện trong ngữ cảnh phải đến từ xác thực và quan hệ tenant đã được kiểm chứng. Không dùng một header do client tùy ý khai báo để xác định họ thuộc tenant nào.
+Facts in context must originate from verified authentication and tenant relationships. Never use an arbitrary client-declared header to determine which tenant they belong to.
 
-### 3.1. Chính sách minh họa
+### 3.1. Illustrative policy
 
-Một request tải được phép khi đồng thời thỏa mãn:
+A download request is permitted when all of the following hold simultaneously:
 
-1. Chủ thể và phiên đáp ứng chính sách xác thực.
-2. Tài nguyên thuộc tenant mà chủ thể đang được phép sử dụng.
-3. Chủ thể có quyền đọc nội dung của hồ sơ cha.
-4. Các điều kiện riêng của tài liệu và phân loại dữ liệu được đáp ứng.
-5. Phiên bản được yêu cầu đang ở trạng thái RELEASED và chưa bị thu hồi.
-6. Không có điều kiện từ chối có hiệu lực theo chính sách đã chọn.
-7. Đường phân phối giữ được các ràng buộc của quyết định.
+1. Subject and session satisfy authentication policy.
+2. Resource belongs to a tenant the subject is permitted to use.
+3. Subject holds read permission on the parent case's content.
+4. Document-specific and data-classification conditions are met.
+5. Requested version is `RELEASED` and unrevoked.
+6. No effective deny condition applies under the chosen policy.
+7. Delivery path preserves the decision's constraints.
 
-Quan hệ giữa quyền kế thừa, quyền riêng trên tài liệu và điều kiện từ chối phải được đặc tả. Không mặc định mọi mô hình đều có cùng quy tắc ưu tiên.
+Relationships among inherited permissions, document-level permissions, and deny rules must be specified. Never assume all models share identical precedence rules.
 
-Trong ví dụ này, một quyền từ chối có hiệu lực ngăn tải ngay cả khi chủ thể có quyền đọc hồ sơ cha. Đây là lựa chọn chính sách của ví dụ, cần được triển khai nhất quán.
+In this example, an active deny rule blocks download even if the subject holds read permission on the parent case. This is an example policy choice that must be implemented consistently.
 
-### 3.2. Người tạo tệp không mặc nhiên có quyền mãi mãi
+### 3.2. File creators do not automatically retain permanent rights
 
-Người từng upload hoặc tạo export có thể đã rời hồ sơ, đổi tenant, bị khóa hoặc bị thu hồi quyền. Quyền tạo tài nguyên trước đây không tự trở thành quyền tải vĩnh viễn.
+Someone who previously uploaded or created an export may have left the case, switched tenants, been locked, or had permissions revoked. Past creation rights do not automatically become perpetual download rights.
 
-Tương tự, người có vai trò quản trị một phần hệ thống không mặc nhiên có quyền đọc mọi nội dung. Quyền quản trị vận hành và quyền truy cập dữ liệu cần được xác định theo nhiệm vụ.
+Likewise, an administrator of part of a system does not automatically hold rights to read all content. Operational admin permissions and data-access permissions must be defined by duty.
 
-## 4. Mô hình đe dọa và yêu cầu tương ứng
+## 4. Threat model and corresponding requirements
 
-| Kịch bản | Rủi ro | Hướng yêu cầu |
+| Scenario | Risk | Requirement direction |
 | --- | --- | --- |
-| Người dùng đổi resource ID trong URL | Đọc tài liệu của người hoặc tenant khác | Kiểm tra quyền trên đối tượng cụ thể, không chỉ trên endpoint |
-| Client gửi tenant hoặc owner tùy ý | Bẻ ngữ cảnh quyết định | Tenant và chủ thể lấy từ nguồn có thẩm quyền |
-| Tài liệu chưa phát hành vẫn có đường tải | Lộ dữ liệu chờ kiểm tra hoặc bị thu hồi | Kiểm tra trạng thái và phiên bản nội dung |
-| URL được cấp trước lúc thu hồi quyền | Tiếp tục tải sau thời hạn thu hồi cho phép | Định nghĩa và kiểm thử độ trễ hiệu lực quyền |
-| Cache trả nội dung theo URL chung | Người khác nhận response đã được cấp cho chủ thể trước | Chính sách cache tương thích với ngữ cảnh phân quyền |
-| Origin hoặc static route còn công khai | Đi vòng API có kiểm tra quyền | Bảo vệ mọi đường phân phối, không chỉ route ứng dụng |
-| HEAD hoặc Range không kiểm tra quyền | Lộ metadata hoặc một phần nội dung | Áp chính sách lên mọi biến thể tải |
-| Worker dùng quyền kỹ thuật rộng | Export dữ liệu ngoài quyền người yêu cầu | Phân biệt danh tính service và quyền đại diện chủ thể |
-| Một phần tử trong ZIP không thuộc quyền | Rò rỉ qua tải nhóm | Kiểm tra từng tài nguyên và quyền tải artifact tổng hợp |
-| Chỉ kiểm tra tên hoặc ID trước khi object đổi | Phát nội dung khác nội dung đã được cho phép | Quyết định ràng buộc với phiên bản thực tế |
-| Policy service lỗi, ứng dụng dùng cache quá cũ | Tiếp tục tải bằng quyền không còn được tin cậy | Quy định độ mới và hành vi khi không đủ bằng chứng |
-| Log chứa URL mang quyền truy cập | Người đọc log có thể tải tài liệu | Không ghi bí mật truy cập hoặc URL còn quyền ngoài chính sách |
+| User swaps resource ID in URL | Reads another person's or tenant's document | Enforce authorization on specific object, not just endpoint |
+| Client sends arbitrary tenant or owner | Subverts decision context | Source tenant and subject from authoritative stores |
+| Unreleased document has download path | Leaks pending-inspection or revoked data | Check state and content version |
+| URL issued prior to revocation | Continues downloading past allowed revocation SLA | Define and test permission-effectiveness latency |
+| Cache serves content by shared URL | Others receive response issued to prior subject | Cache policy compatible with authorization context |
+| Origin or static route stays public | Bypasses authorized API | Protect all distribution paths, not just app routes |
+| `HEAD` or `Range` skips authorization | Leaks metadata or partial content | Apply policy across all download variants |
+| Worker holds broad technical privileges | Exports data beyond requester's permissions | Separate service identity from acted-on-behalf-of rights |
+| One element inside ZIP is unauthorized | Leaks via batch download | Check each resource and composite-artifact read rights |
+| Only checks name/ID before object swaps | Serves content differing from authorized content | Bind decision to actual version |
+| Policy service errors, app uses stale cache | Continues downloading with untrusted permissions | Define freshness bounds and behavior without sufficient evidence |
+| Logs contain capability URLs | Log readers can download documents | Never log access secrets or still-valid URLs outside policy |
 
-Bất biến chính có thể diễn đạt như sau:
+The primary invariant can be stated as:
 
-> Nội dung được phân phối phải thuộc đúng tài nguyên và phiên bản mà một quyết định hợp lệ đã cho phép chủ thể hoặc khả năng truy cập được cấp nhận, theo bảo đảm về hiệu lực quyền của hệ thống.
+> Delivered content must belong to the exact resource and version that a valid decision permitted the subject or issued capability to receive, under the system's permission-validity guarantees.
 
-Bất biến này phải bao phủ cả kênh ứng dụng và kênh được ủy quyền phân phối.
+This invariant must cover both application channels and authorized distribution channels.
 
-## 5. Điểm thực thi quyền và nguồn sự thật
+## 5. Authorization enforcement points and source of truth
 
-### 5.1. Luồng tải qua ứng dụng
+### 5.1. Application download flow
 
 ```text
-Client yêu cầu resource ID
+Client requests resource ID
           |
           v
-Xác thực và xác định tenant đáng tin
+Authenticate and verify trusted tenant
           |
           v
-Đọc metadata, quyền và trạng thái đủ mới
+Read sufficiently fresh metadata, permissions, and state
           |
           v
-Quyết định quyền cho resource + version + operation
+Authorize resource + version + operation
           |
           v
-Mở đúng nội dung ở storage riêng
+Open exact content in private storage
           |
           v
-Phân phối theo chính sách + ghi dấu vết
+Deliver per policy + record audit trail
 ```
 
-Máy chủ có thể dùng một thành phần quyết định chính sách riêng hoặc kiểm tra trong ứng dụng. Điều quan trọng là quyết định có dữ kiện đủ tin cậy và điểm thực thi không bị bỏ qua.
+The server may use a dedicated policy decision component or check inside the application. What matters is that the decision relies on sufficiently trustworthy facts and the enforcement point cannot be bypassed.
 
-### 5.2. Mã giả
+### 5.2. Pseudocode
 
 ```text
 download(resource_id, request_context):
@@ -161,391 +161,391 @@ download(resource_id, request_context):
     return approved_delivery(content, decision)
 ```
 
-Đây là mã giả, không phải một API thư viện. Việc mở nội dung cần giữ ràng buộc với tài nguyên, phiên bản và điều kiện của quyết định. Không kiểm tra quyền với một object rồi đọc một object khác từ path do client chọn.
+This is pseudocode, not a library API. Opening content must maintain binding to the decision's resource, version, and conditions. Never check permissions against one object and read another from a client-chosen path.
 
-### 5.3. Quyền ở cấp đối tượng
+### 5.3. Object-level permissions
 
-Kiểm tra “có role nhân viên” hoặc “đã đăng nhập” thường chưa đủ. Cần quan hệ với hồ sơ, tài liệu, tenant và thao tác.
+Checking "has staff role" or "is logged in" is usually insufficient. Relationships to case, document, tenant, and operation are required.
 
-Nếu quyền xem metadata khác quyền tải nội dung, hai quyền cần được mô hình hóa rõ. Ví dụ, một người được biết có tài liệu trong hồ sơ nhưng chưa được nhận tệp gốc.
+If metadata-view rights differ from content-download rights, model both explicitly. For instance, someone might see that a document exists in a case without being permitted to receive the raw file.
 
-Không trả tên tệp, kích thước, phân loại hoặc thông tin storage trước khi đạt quyền cần thiết theo chính sách. Một response không có nội dung vẫn có thể tiết lộ dữ liệu nhạy cảm.
+Never return filename, size, classification, or storage details before meeting required policy permissions. Even a bodyless response can leak sensitive data.
 
-### 5.4. Nguồn dữ liệu đủ mới
+### 5.4. Sufficiently fresh data sources
 
-Quyền và metadata có thể đến từ DB, dịch vụ chính sách hoặc cache. Yêu cầu phải nêu mức độ mới chấp nhận được, thay vì mặc định mọi dữ liệu đọc được đều có thẩm quyền cho quyết định hiện tại.
+Permissions and metadata may come from databases, policy services, or caches. Requirements must state acceptable freshness rather than assuming any readable data is authoritative for current decisions.
 
-Một replica cập nhật trễ có thể vẫn cho thấy quyền đã bị thu hồi. Nếu kiến trúc cho phép độ trễ, phải định lượng và kiểm thử độ trễ đó; không hứa hiệu lực tức thời khi dùng dữ liệu cũ.
+A lagging replica may still show revoked permissions. If architecture allows replication lag, quantify and test that lag; never promise instant effect when reading stale data.
 
-## 6. Thu hồi quyền và hiệu lực của quyết định
+## 6. Permission revocation and decision validity
 
-### 6.1. Định nghĩa thời hạn có thể đo
+### 6.1. Defining measurable deadlines
 
-Giả sử yêu cầu minh họa là:
+Suppose the illustrative requirement is:
 
-> Sau khi quyết định thu hồi được commit tại nguồn quyền có thẩm quyền, mọi quyết định cho request tải mới phải phản ánh việc thu hồi trong không quá 60 giây, trên toàn bộ các đường phân phối thuộc phạm vi.
+> After a revocation decision commits at the authoritative permission source, all decisions for new download requests must reflect the revocation within at most 60 seconds across all in-scope distribution paths.
 
-Yêu cầu cần xác định:
+Requirements must define:
 
-- Sự kiện nào được coi là thu hồi đã commit.
-- “Request mới” được xác định ở điểm tiếp nhận hoặc quyết định nào.
-- Các lớp cache, gateway, origin và CDN nào thuộc phạm vi.
-- Cách đo từ thời điểm thu hồi tới lần chấp nhận cuối không còn hợp lệ.
-- Hành vi khi không đo được độ mới hoặc nguồn quyền không truy cập được.
+- Which event constitutes committed revocation.
+- How "new request" is defined at ingestion or decision points.
+- Which cache, gateway, origin, and CDN layers are in scope.
+- How to measure from revocation commit to the last invalid acceptance.
+- Behavior when freshness cannot be measured or the permission source is unreachable.
 
-Ngưỡng 60 giây là lựa chọn của ví dụ. Dữ liệu nhạy cảm hơn có thể cần chính sách chặt hơn; dữ liệu khác có thể chấp nhận một bảo đảm khác sau đánh giá rủi ro.
+The 60-second threshold is the example's choice. More sensitive data may demand tighter policies; other data may accept a different guarantee following risk assessment.
 
-### 6.2. Không nhầm thời hạn token với thời hạn thu hồi
+### 6.2. Do not confuse token lifetime with revocation deadline
 
-Một token đăng nhập còn hiệu lực không có nghĩa quyền đọc mọi tài liệu vẫn còn. Một URL tải tạm thời còn dùng được cũng không mặc nhiên đáp ứng thu hồi quyền động.
+A valid login token does not mean read permissions for every document remain intact. A still-valid temporary download URL also does not inherently satisfy dynamic permission revocation.
 
-Ví dụ, nếu khâu cấp URL có thể dùng quyền trễ tối đa 30 giây và URL còn hiệu lực thêm 5 phút mà nơi nhận không kiểm tra lại quyền, việc giảm TTL xuống 5 phút không đáp ứng bảo đảm thu hồi trong 60 giây.
+For instance, if URL issuance can read permissions delayed by up to 30 seconds and the URL stays valid for another 5 minutes while the recipient endpoint skips re-checking permissions, cutting TTL to 5 minutes fails the 60-second revocation guarantee.
 
-Khi lập ngân sách, phải xét cả khoảng trễ lúc cấp và khoảng sử dụng còn lại của grant, cùng các lớp cache hoặc cơ chế phân phối có thể tiếp tục phục vụ. Không chỉ nhìn một con số TTL.
+When budgeting, account for both issuance lag and remaining grant usability, plus caches or distribution layers that can keep serving. Never look only at a single TTL number.
 
-Nếu cần bảo đảm chặt, có thể phải kiểm tra quyền tại điểm sử dụng, có cơ chế thu hồi thực sự hoặc chọn một đường phân phối khác. Thiết kế phải theo khả năng nền tảng, không theo tên gọi của token.
+Where strict guarantees are needed, check permissions at point of use, provide real revocation mechanisms, or choose a different delivery path. Designs must match actual platform capabilities rather than token naming.
 
-### 6.3. Quyền đã cấp và luồng đang truyền
+### 6.3. Already-granted rights and active streams
 
-Một request đã được cho phép trước thu hồi có thể đang truyền một tệp lớn. Hệ thống phải chọn chính sách:
+A request authorized before revocation might be streaming a large file. The system must pick a policy:
 
-- Cho luồng đã được chấp nhận tiếp tục theo giới hạn phiên tải đã quy định.
-- Hoặc kiểm tra/điều khiển luồng để ngắt theo điều kiện đã đặc tả.
+- Allow already-authorized streams to continue within defined download-session limits.
+- Or monitor/control streams to sever them under specified conditions.
 
-Trong ví dụ, bảo đảm 60 giây áp dụng cho quyết định tải mới. Luồng đã được cho phép trước đó có thể tiếp tục theo thời hạn truyền đã được duyệt. Nếu sản phẩm cần ngắt cả luồng đang chạy, phải có yêu cầu và kiểm thử riêng.
+In the example, the 60-second guarantee applies to new download decisions. Previously authorized streams may continue within approved transfer-duration caps. If products need to kill active streams too, add dedicated requirements and tests.
 
-Mỗi request Range mới là một lần yêu cầu mới theo chính sách của ví dụ; một quyết định trước đó không tạo quyền vô hạn tải thêm các đoạn sau.
+Each new `Range` request is a new request under the example policy; an earlier verdict grants no perpetual right to fetch subsequent slices.
 
-Thu hồi quyền không xóa nội dung đã được người dùng tải về. Không công bố một bảo đảm vượt khỏi khả năng của cơ chế phân phối.
+Permission revocation does not delete content already downloaded by the user. Never publish a guarantee beyond what the delivery mechanism can enforce.
 
-### 6.4. Hành vi khi thiếu bằng chứng
+### 6.4. Behavior when evidence is missing
 
-Nếu cache quyền quá tuổi cho phép hoặc không xác minh được trạng thái thu hồi, không được coi “không biết” là “còn quyền” cho tài liệu thuộc phạm vi cần bảo vệ.
+If permission caches exceed allowed staleness or revocation state cannot be verified, never treat "unknown" as "still authorized" for protected documents.
 
-Có thể từ chối tạm thời hoặc dùng một nguồn có thẩm quyền khác theo thiết kế. Không dựa vào role hoặc trạng thái client gửi để tiếp tục tải.
+Temporarily deny or query another authoritative source per design. Never rely on client-sent roles or states to continue downloads.
 
-Nếu có ngoại lệ vận hành, cần phân loại tài nguyên, thời hạn, người phê duyệt và audit. Không dùng một fallback chung làm vô hiệu yêu cầu thu hồi.
+Operational exceptions require resource classification, expiration, approver, and audit. Never add a blanket fallback that nullifies revocation requirements.
 
-## 7. URL có quyền truy cập và các hình thức ủy quyền
+## 7. Authorized URLs and delegation forms
 
-### 7.1. URL mang khả năng truy cập
+### 7.1. URLs carrying access capability
 
-Một URL tạm thời có thể cho phép người giữ nó tải nội dung trong những điều kiện đã cấp. Việc phát hành URL cần bắt đầu từ một quyết định quyền hợp lệ.
+A temporary URL can let its holder download content under issued conditions. Issuing URLs must begin from a valid authorization decision.
 
-Các thuộc tính cần đặc tả có thể gồm:
+Attributes needing specification may include:
 
-- Đúng resource và phiên bản nội dung.
-- Phương thức hoặc hành động được phép.
-- Thời điểm bắt đầu, hết hạn và dung sai liên quan.
-- Phạm vi đường phân phối hoặc dịch vụ nhận.
-- Khả năng chia sẻ, thu hồi và sử dụng lại.
-- Những dữ kiện được nơi thực thi kiểm tra thực sự.
+- Exact resource and content version.
+- Allowed method or action.
+- Not-before, expiration, and relevant clock skew.
+- Receiving distribution path or service scope.
+- Shareability, revocability, and reusability.
+- Facts actually verified by the enforcement point.
 
-Không nên nhúng principal ID vào token rồi kết luận chỉ principal đó dùng được. Nếu điểm nhận chỉ kiểm tra chữ ký và không xác thực người giữ, token vẫn có thể hoạt động như một khả năng truy cập cho bất kỳ ai sở hữu nó.
+Never embed a principal ID inside a token and conclude only that principal can use it. If the receiver only checks signatures without authenticating the holder, the token still behaves as a bearer capability for anyone holding it.
 
-### 7.2. Phạm vi càng rộng, rủi ro càng lớn
+### 7.2. Wider scope brings higher risk
 
-Một grant cho một object/version khác với grant đọc mọi object theo prefix. Grant cho đọc nội dung không mặc nhiên được phép liệt kê, sửa hoặc xóa.
+A grant for one object/version differs from a grant reading all objects under a prefix. A read grant must not implicitly permit listing, editing, or deleting.
 
-Cần tránh để client thay key, version, phương thức hoặc resource mà vẫn dùng được cùng grant. Cơ chế kiểm chứng phải ràng buộc những thuộc tính có ý nghĩa tại điểm sử dụng.
+Prevent clients from altering key, version, method, or resource while reusing the same grant. Verification mechanisms must bind meaningful attributes at the point of use.
 
-Grant khó đoán hoặc được ký không sửa được một policy cấp quyền quá rộng. Tính toàn vẹn của grant và tính đúng của quyết định cấp là hai điều cùng phải đạt.
+Unpredictable or signed grants cannot cure an overly broad issuance policy. Grant integrity and issuance-decision correctness must both hold.
 
-### 7.3. URL có quyền không nên xuất hiện tùy ý
+### 7.3. Capability URLs should not appear arbitrarily
 
-URL còn khả năng truy cập có thể bị lộ qua log, ảnh chụp màn hình, công cụ hỗ trợ, lịch sử hoặc thông tin điều hướng. Cần quản lý những nơi có thể lưu và chuyển tiếp nó.
+Still-usable capability URLs can leak via logs, screenshots, support tools, browser history, or referrer headers. Govern where they may be stored and forwarded.
 
-Không ghi toàn bộ URL mang quyền vào audit chỉ để liên kết sự kiện. Có thể dùng grant ID hoặc định danh tham chiếu được thiết kế không tự cấp khả năng truy cập.
+Never log full capability URLs into audit trails just to correlate events. Use a grant ID or reference designed not to confer access capability on its own.
 
-Nếu sản phẩm chủ động cho chia sẻ liên kết, cần một nghiệp vụ chia sẻ có phạm vi, quyền cấp, thời hạn và chính sách thu hồi riêng. Không coi việc copy URL là cơ chế chia sẻ ngầm không cần đặc tả.
+If the product intentionally supports link sharing, build a dedicated sharing flow with scope, issuance rights, expiration, and revocation policies. Never treat copying a URL as an implicit un-specified sharing mechanism.
 
-### 7.4. Chuyển hướng và chuyển giao nội bộ
+### 7.4. Redirects and internal handoffs
 
-Nếu ứng dụng kiểm tra quyền rồi chuyển hướng tới origin, bước sau vẫn phải giữ ràng buộc đã quyết định. Không redirect tới một object công khai tồn tại lâu dài khi chính sách yêu cầu kiểm tra quyền động.
+If the application checks permissions and redirects to an origin, the downstream step must still preserve the decision's constraints. Never redirect to a long-lived public object when policy mandates dynamic permission checks.
 
-Nếu dùng cơ chế chuyển giao nội bộ cho web server truyền tệp, client không được gọi trực tiếp đường nội bộ hoặc tự tạo chỉ dẫn đọc tệp.
+If using internal handoffs to let the web server transfer files, clients must never invoke internal paths directly or forge file-read instructions.
 
-Một response chứa chỉ dẫn chuyển giao chưa chứng minh an toàn. Phải kiểm tra điểm đích và cấu hình có thực sự ngăn việc đi vòng hay không.
+A response containing a handoff directive does not prove safety. Verify the destination and config actually block bypasses.
 
-## 8. Cache, CDN và origin
+## 8. Caches, CDNs, and origins
 
-### 8.1. Cache dùng chung có thể phá ranh giới chủ thể
+### 8.1. Shared caches can break subject boundaries
 
-Giả sử user A có quyền tải `/documents/doc-482/content`. Nếu một cache lưu response theo URL rồi trả cho user B mà không xét ràng buộc cần thiết, phân quyền ở origin không còn bảo vệ request của B.
+Suppose user A is permitted to download `/documents/doc-482/content`. If a cache stores the response by URL and serves it to user B without checking required bindings, origin authorization no longer protects B's request.
 
-Cần xác định nội dung nào được cache, ở lớp nào và theo điều kiện nào. “Có header Vary” hoặc “cache theo token” không tự chứng minh đáp ứng thu hồi quyền; còn phải kiểm tra cấu hình hiệu lực và vòng đời dữ liệu cache.
+Define what may be cached, at which layers, and under what conditions. "Has `Vary` header" or "cached by token" does not automatically prove compliance with permission revocation; also check validity configs and cached-data lifecycles.
 
-Không tạo cache key chứa thông tin nhạy cảm tùy ý hoặc có cardinality không kiểm soát. Với tài liệu không cần cache, có thể chọn chính sách không lưu tại các lớp liên quan và kiểm thử hành vi thực tế.
+Never build cache keys containing arbitrary sensitive data or unbounded cardinality. For documents not meant to be cached, choose no-store policies across relevant layers and test real behavior.
 
-### 8.2. Phải bảo vệ cả đường origin trực tiếp
+### 8.2. Direct origin paths must also be protected
 
-CDN có xác thực không giúp ngăn rò rỉ nếu origin vẫn cho GET công khai theo object key. Ngược lại, origin riêng cũng không ngăn CDN phát rộng cho mọi chủ thể.
+An authenticating CDN prevents no leaks if the origin still permits public `GET` by object key. Conversely, a private origin does not stop a CDN from broadcasting to everyone.
 
-Danh mục điểm thực thi phải bao gồm endpoint ứng dụng, static route, CDN, origin và các endpoint lưu trữ có liên quan. Mỗi đường hoặc phải bị chặn, hoặc thực thi đúng một cơ chế truy cập đã được phê duyệt.
+The enforcement inventory must cover app endpoints, static routes, CDNs, origins, and relevant storage endpoints. Each path must either be blocked or enforce an approved access mechanism.
 
-### 8.3. Cache và phiên bản nội dung
+### 8.3. Caching and content versions
 
-Một resource ID có thể trỏ sang phiên bản mới. Quyết định quyền và cache phải xác định rõ nội dung nào được phép phát.
+A resource ID may point to a new version. Authorization decisions and caches must pin down which content may be served.
 
-Không kiểm tra quyền với metadata v4 rồi trả bản v5 do object bị thay hoặc cache không phân biệt phiên bản. Tương tự, một phiên bản đã bị thu hồi không được tiếp tục được phát chỉ vì bản cache còn tồn tại ngoài ngân sách chính sách.
+Never authorize against v4 metadata and serve v5 because the object was swapped or the cache failed to distinguish versions. Likewise, a revoked version must not keep serving merely because a cached copy persists beyond policy budgets.
 
-Sửa header hoặc rule cache không tự xóa mọi bản lưu trước đó. Thay đổi cần có cách xử lý các bản đã lưu và kiểm tra sau triển khai.
+Editing headers or cache rules does not automatically purge prior cached copies. Changes require handling previously stored items and post-deployment verification.
 
-## 9. Bao phủ mọi đường nhận nội dung
+## 9. Covering all content-retrieval paths
 
-### 9.1. GET, HEAD, Range và kiểm tra điều kiện
+### 9.1. GET, HEAD, Range, and conditional checks
 
-HEAD có thể tiết lộ kích thước, loại nội dung hoặc thời điểm thay đổi. Range có thể trả một phần dữ liệu thực. Một request điều kiện có thể xác nhận sự tồn tại hoặc phiên bản tài nguyên.
+`HEAD` can reveal size, content type, or modification time. `Range` can return partial real data. Conditional requests can confirm resource existence or version.
 
-Các đường này phải có quyết định quyền phù hợp trước khi trả nội dung hoặc metadata thuộc phạm vi bảo vệ. Không chỉ đặt guard trên GET tải toàn bộ.
+These paths require appropriate authorization decisions before returning protected content or metadata. Never guard only full-body `GET`.
 
-HTTP status hoặc response không có body chưa đủ để kết luận không có rò rỉ. Phải đối chiếu những thông tin chính sách cho phép chủ thể nhận.
+HTTP status or empty response body alone does not prove zero leaks. Verify against what policy allows the subject to learn.
 
-### 9.2. Preview và bản dẫn xuất
+### 9.2. Previews and derived artifacts
 
-Ảnh thumbnail, kết quả OCR, bản chuyển đổi và bản xem trước có thể chứa dữ liệu nhạy cảm của bản gốc.
+Thumbnails, OCR results, converted files, and previews can contain sensitive data from the original.
 
-Cần xác định quyền riêng hoặc kế thừa phù hợp. Nếu người dùng chỉ được xem một bản đã che dữ liệu, không được cho cùng quyền đó tải bản gốc.
+Specify dedicated or appropriately inherited permissions. If a user may view only a redacted version, never let that same permission download the unredacted original.
 
-Metadata phải liên kết rõ loại nội dung và phiên bản được cấp. Một endpoint trả preview không được cho client thay tham số để mở object gốc mà không đánh giá lại quyền.
+Metadata must explicitly link content type and granted version. A preview endpoint must not let clients tweak parameters to open the original object without re-evaluating authorization.
 
-### 9.3. Tải nhóm và ZIP
+### 9.3. Batch downloads and ZIPs
 
-Với một ZIP gồm nhiều tài liệu, quyền không thể được suy ra chỉ từ việc người dùng tạo job. Phải kiểm tra tập tài nguyên và kết quả tổng hợp.
+For a ZIP bundling multiple documents, permission cannot be inferred merely from who created the job. Check every element and the resulting aggregate.
 
-Trong ví dụ, chính sách là từ chối việc tạo hoặc phát ZIP nếu một thành phần không còn đủ điều kiện theo điểm kiểm tra đã quy định. Nếu sản phẩm chọn bỏ qua phần tử không được phép, phải có hợp đồng rõ và không làm lộ metadata ngoài quyền.
+In the example, policy denies generating or serving the ZIP if any component becomes ineligible at defined checkpoints. If a product chooses to omit unauthorized elements, define an explicit contract without leaking out-of-scope metadata.
 
-Artifact ZIP cũng là tài nguyên riêng tư. Cần ghi nhận tập thành phần, phiên bản, phân loại và quan hệ quyền. Không biến nó thành tệp public chỉ vì đã kiểm tra từng thành phần lúc bắt đầu.
+The ZIP artifact itself is a private resource. Record its component set, versions, classification, and permission bindings. Never make it public merely because elements were checked at job start.
 
-Nếu quyền đổi trong lúc tạo ZIP, phải có bước kiểm tra theo chính sách trước phát hành/tải. Một job kéo dài không được giữ quyền cũ vô hạn mà không có quyết định thiết kế tương ứng.
+If permissions change while building the ZIP, re-check per policy prior to release/download. Long-running jobs must not hold stale permissions indefinitely without an explicit design decision.
 
-### 9.4. Export bất đồng bộ và dịch vụ đại diện
+### 9.4. Asynchronous exports and delegated services
 
-Worker thường có quyền kỹ thuật rộng để đọc storage. Quyền đó không tự cho phép worker tạo export mọi dữ liệu theo yêu cầu client.
+Workers often hold broad technical storage privileges. Those privileges do not authorize workers to export arbitrary data on client demand.
 
-Cần lưu chủ thể yêu cầu, phạm vi được duyệt và ngữ cảnh đại diện. Worker phải kiểm tra những quyền và guard cần thiết tại thời điểm thực thi, còn lần tải artifact phải tuân theo chính sách hiện hành tại điểm phân phối.
+Store requesting subject, approved scope, and delegation context. Workers must check required permissions and guards at execution time, while artifact downloads follow active policy at delivery time.
 
-Lệnh trong hàng đợi không mặc nhiên giữ quyền mãi mãi. Service account có thể xác thực lệnh được giao, nhưng vẫn cần kiểm soát người mà nó đại diện và tài nguyên được phép xử lý.
+Queued commands do not inherently retain permissions forever. A service account can authenticate assigned commands while still checking whom it acts on behalf of and which resources are permitted.
 
-### 9.5. Danh tính dịch vụ và danh tính người dùng
+### 9.5. Service identity versus user identity
 
-Một service có thể gọi API thay người dùng hoặc làm tác vụ hệ thống độc lập. Hai trường hợp cần quyền và audit khác nhau.
+A service may call an API on a user's behalf or run an independent system task. Both cases require distinct privileges and audits.
 
-Không chấp nhận một header như “on behalf of user” chỉ vì request đến từ mạng nội bộ. Quan hệ đại diện phải được xác minh bằng cơ chế được duyệt, giới hạn đối tượng và hành động.
+Never trust an `"on behalf of user"` header simply because the request arrived over an internal network. Delegation relationships must be verified via approved mechanisms, scoped to specific objects and actions.
 
-Nếu tác vụ hệ thống được phép không phụ thuộc quyền người dùng, đó phải là quyền hệ thống được đặc tả, không phải fallback vô tình khi mất ngữ cảnh người dùng.
+If a system task is authorized independently of user permissions, it must be a specified system privilege rather than an accidental fallback when user context is missing.
 
-## 10. Hợp đồng lỗi, tài nguyên và audit
+## 10. Error contracts, resources, and auditing
 
-### 10.1. Lỗi không làm lộ metadata ngoài quyền
+### 10.1. Errors must not leak out-of-scope metadata
 
-Chính sách có thể chọn phản hồi giống nhau cho “không tồn tại” và “không được phép” nhằm giảm tiết lộ. Cần áp dụng nhất quán trên các đường thuộc phạm vi, gồm metadata và đường tải gián tiếp.
+Policy may choose identical responses for "not found" and "unauthorized" to minimize disclosure. Apply this consistently across in-scope routes, including metadata and indirect download paths.
 
-Không bắt buộc mọi hệ thống phải dùng cùng một mã HTTP. Điều cần chứng minh là chủ thể không nhận thông tin vượt quyền và không có nội dung được gửi trước khi từ chối.
+Not every system must use the same HTTP code. What must be proven is that the subject receives no out-of-scope info and zero content is sent prior to denial.
 
-Thông báo lỗi không nên chứa storage path, bucket key nhạy cảm, URL có quyền hoặc chi tiết policy nội bộ không cần thiết. Phía audit có thể giữ lý do phân loại với kiểm soát truy cập phù hợp.
+Error messages should omit storage paths, sensitive bucket keys, capability URLs, or unnecessary internal policy details. Audits may retain classified denial reasons under appropriate access controls.
 
-### 10.2. Phân quyền không thay thế giới hạn tài nguyên
+### 10.2. Authorization does not replace resource limits
 
-Một người có quyền vẫn có thể tạo quá nhiều download hoặc Range request. Cần ngân sách phù hợp cho số phiên, băng thông, thời gian truyền và dung lượng export.
+An authorized user can still generate excessive downloads or `Range` requests. Budget concurrent sessions, bandwidth, transfer duration, and export capacity.
 
-Giới hạn phải có đơn vị và phạm vi: mỗi principal, tenant, instance hay toàn cụm. Không công bố giới hạn toàn cụm khi thực tế chỉ có bộ đếm cục bộ.
+Limits need explicit units and scope: per principal, tenant, instance, or cluster-wide. Never advertise a cluster-wide limit when only local counters exist.
 
-Khi quá tải, từ chối có kiểm soát và giữ nguyên kiểm tra quyền. Không chuyển sang một đường public “để giảm tải” nếu chưa có cơ chế truy cập phù hợp.
+Under overload, reject cleanly while keeping authorization checks intact. Never switch to a public path "to shed load" without proper access controls.
 
-### 10.3. Audit phân biệt quyết định và truyền dữ liệu
+### 10.3. Audits distinguish decision from data transfer
 
-Các mốc cần phân biệt có thể gồm:
+Milestones worth separating may include:
 
-- Request được tiếp nhận.
-- Quyết định cho phép hoặc từ chối được tạo.
-- Grant được cấp hoặc nội dung bắt đầu được gửi.
-- Kết thúc truyền, client hủy hoặc lỗi I/O.
-- Số byte do điểm phân phối quan sát, nếu cần cho mục tiêu kiểm chứng.
+- Request received.
+- Allow or deny decision rendered.
+- Grant issued or content streaming started.
+- Transfer completed, client cancelled, or I/O error.
+- Bytes observed at distribution point, if required for verification.
 
-Một audit “allowed” không chứng minh toàn bộ tệp đã được tải. Một lỗi ở cuối luồng cũng không chứng minh không byte nào đã rời máy chủ.
+An `"allowed"` audit does not prove the entire file was downloaded. A stream error at the end also does not prove zero bytes left the server.
 
-Dữ liệu audit nên liên kết principal, actor/service, tenant, resource, version, action, kết quả, nguồn/phiên bản policy khi áp dụng và correlation ID. Không ghi token hay URL mang quyền vào log thông thường.
+Audit data should link principal, actor/service, tenant, resource, version, action, verdict, policy source/version where applicable, and correlation ID. Never log tokens or capability URLs into standard logs.
 
-### 10.4. Khi audit bắt buộc không còn hoạt động
+### 10.4. When mandatory auditing is unavailable
 
-Với tài liệu có yêu cầu audit bền vững trước phát hành, phải đặc tả điều kiện tiếp tục, lưu đệm hoặc từ chối khi đường audit lỗi.
+For documents requiring durable auditing prior to release, specify conditions for proceeding, buffering, or denying when the audit pipeline fails.
 
-Không để một logger gọi không chờ được coi là đã đáp ứng yêu cầu bền vững. Ngược lại, không cần áp chính sách chặn mọi tải cho mọi phân loại nếu yêu cầu nghiệp vụ không chọn cách đó.
+Never treat a fire-and-forget logger call as meeting durability requirements. Conversely, avoid blocking every download across all classifications if business requirements do not select that tradeoff.
 
-Quyết định phải gắn với phân loại, rủi ro và bằng chứng nghiệm thu.
+Decisions must tie to classification, risk, and acceptance evidence.
 
-## 11. Bộ yêu cầu bảo mật minh họa
+## 11. Illustrative set of security requirements
 
-Các yêu cầu sau áp dụng cho tài liệu confidential của cổng hồ sơ. Trong ví dụ, đường mặc định kiểm tra quyền khi tải; nếu chọn cơ chế cấp quyền tạm thời, nó phải giữ được bảo đảm đã công bố hoặc có phạm vi chính sách khác được phê duyệt.
+The following requirements apply to confidential documents in the case portal. In the example, the default path checks authorization on download; if temporary grants are chosen, they must preserve published guarantees or carry a separately approved policy scope.
 
-| ID | Yêu cầu có thể kiểm chứng | Chủ sở hữu | Bằng chứng đạt |
+| ID | Verifiable requirement | Owner | Acceptance evidence |
 | --- | --- | --- | --- |
-| DLA-01 | Phải có danh mục mọi đường phân phối nội dung/metadata và ma trận chủ thể–hành động–tài nguyên–điều kiện; mỗi đường có điểm thực thi quyền được xác định. | Chủ dịch vụ/bảo mật | Đối chiếu API, static route, storage, CDN, preview và export; không có đường ngoài danh mục. |
-| DLA-02 | Quyết định tải phải dựa trên danh tính, tenant, quyền với tài nguyên/hồ sơ và điều kiện phân loại từ nguồn có thẩm quyền; client không được tự đặt ngữ cảnh quyền. | Ứng dụng | Đổi ID, tenant, owner hoặc role trong request không vượt quyền; người hợp lệ tải đúng tài nguyên. |
-| DLA-03 | Chỉ nội dung và phiên bản có trạng thái cho phép mới được phân phối; quyết định phải ràng buộc với phiên bản thực tế được mở. | Ứng dụng/storage | Thay object/version sau kiểm tra, thu hồi tài liệu hoặc chuyển trạng thái không làm trả nội dung trái quyết định. |
-| DLA-04 | Trong ví dụ, mọi đường thuộc phạm vi phải phản ánh thu hồi trong không quá 60 giây đối với quyết định tải mới, tính từ commit tại nguồn quyền; chính sách luồng đang chạy được đặc tả riêng. | Bảo mật/nền tảng | Timeline thu hồi và request liên tục qua từng đường; đo lần chấp nhận cuối không còn hợp lệ, không chỉ kiểm tra một node. |
-| DLA-05 | Nếu không xác minh được quyền hoặc độ mới trong giới hạn đã phê duyệt, tài liệu thuộc phạm vi không được tải dựa vào payload hoặc dữ liệu quá cũ. | Ứng dụng/bảo mật | Ngắt nguồn policy, làm cache quá tuổi, cung cấp dữ kiện client có vẻ hợp lệ; không tạo đường cho phép mù. |
-| DLA-06 | GET, HEAD, Range, request điều kiện, preview và bản dẫn xuất phải có kiểm soát quyền phù hợp trước khi trả thông tin thuộc phạm vi bảo vệ. | Chủ API | Ma trận kiểm thử từng phương thức/biến thể với chủ thể được phép và không được phép. |
-| DLA-07 | Grant tạm thời phải có resource/version/action/thời hạn và ngữ nghĩa người giữ rõ ràng; khâu cấp và sử dụng không được vượt bảo đảm thu hồi của phân loại. | Bảo mật/tích hợp | Sửa thuộc tính, hết hạn, chuyển người giữ và thu hồi; hành vi khớp mô hình bearer hoặc ràng buộc danh tính thực sự. |
-| DLA-08 | Nội dung không được truy cập qua origin, static route hoặc endpoint storage ngoài cơ chế được phê duyệt; có quyền kỹ thuật của service không tạo quyền công khai. | Nền tảng | Dùng fixture và key đã biết qua mọi endpoint; không nhận nội dung khi thiếu quyền hoặc grant hợp lệ theo chính sách. |
-| DLA-09 | Cache/CDN phải giữ phân tách cần thiết, phiên bản và hiệu lực quyền; thay cấu hình phải xử lý các bản cache cũ theo chính sách. | Nền tảng | Tải dưới nhiều principal, đổi quyền, đổi phiên bản và truy cập qua cache lẫn origin; không dùng nội dung cũ trái bảo đảm. |
-| DLA-10 | Tải nhóm/export phải kiểm tra từng thành phần và quyền phát artifact; trong ví dụ, một thành phần không đủ điều kiện khiến tạo/phát nhóm bị từ chối theo điểm kiểm tra đã định. | Ứng dụng/nghiệp vụ | Trộn tài liệu của nhiều tenant, đổi quyền khi job chạy và tải artifact cũ; không lộ phần tử ngoài quyền. |
-| DLA-11 | Dịch vụ đại diện phải chứng minh được ngữ cảnh ủy quyền và phạm vi; worker không được dùng quyền storage rộng để mở rộng quyền người yêu cầu. | Bảo mật/ứng dụng | Giả ngữ cảnh đại diện, mất chủ thể hoặc thay lệnh trong queue không làm export/tải dữ liệu ngoài phạm vi. |
-| DLA-12 | Audit phải liên kết quyết định với resource/version, chủ thể, tenant và kết quả phân phối; không ghi token/URL có quyền ngoài chính sách, không coi allowed là bằng chứng hoàn tất truyền. | Vận hành/ứng dụng | Đối chiếu quyết định, log truyền và lỗi/hủy; kiểm tra bí mật không xuất hiện ở nơi không được phép. |
-| DLA-13 | Lỗi và giới hạn tài nguyên phải giữ ranh giới quyền; metadata, path và chi tiết nhạy cảm không bị lộ, quá tải không chuyển sang đường public. | Chủ API/vận hành | Test lỗi backend, request không quyền và tải vượt ngân sách được quy định; phản hồi vẫn theo chính sách. |
-| DLA-14 | Thay policy, cơ chế cấp grant, cache, backend hoặc restore phải kiểm tra lại ma trận quyền và bảo đảm thu hồi trước khi mở sử dụng. | Chủ dịch vụ | Bằng chứng kiểm thử sau thay đổi, gồm quyền cũ, grant cũ, artifact và các đường origin/CDN. |
+| DLA-01 | Maintain an inventory of all content/metadata distribution paths and a subject–action–resource–condition matrix; each path has a defined authorization enforcement point. | Service owner/security | Reconcile APIs, static routes, storage, CDNs, previews, and exports; zero uninventoried paths. |
+| DLA-02 | Download decisions must rely on authoritative identity, tenant, resource/case permissions, and classification rules; clients must not set authorization context. | Application | Tampering with ID, tenant, owner, or role in requests never bypasses permissions; valid users download exact resources. |
+| DLA-03 | Only content and versions in an eligible state may be distributed; decisions must bind to the exact opened version. | Application/storage | Swapping object/version post-check, revoking documents, or changing states never serves out-of-decision content. |
+| DLA-04 | In the example, all in-scope paths must reflect revocation within at most 60 seconds for new download decisions, measured from commit at the authoritative permission source; active-stream policy is specified separately. | Security/platform | Revocation timeline and continuous requests across every path; measure last invalid acceptance, not just one node. |
+| DLA-05 | If permissions or freshness within approved bounds cannot be verified, in-scope documents must not be downloaded based on client payloads or overly stale data. | Application/security | Sever policy source, age out caches, send plausible client claims; no blind-allow path exists. |
+| DLA-06 | `GET`, `HEAD`, `Range`, conditional requests, previews, and derived artifacts must enforce appropriate authorization before returning protected information. | API owner | Test matrix across methods/variants with authorized and unauthorized subjects. |
+| DLA-07 | Temporary grants must have explicit resource/version/action/expiration and holder semantics; issuance and usage must not exceed the classification's revocation guarantees. | Security/integration | Tamper with attributes, expiry, transfer holder, and revoke; behavior matches bearer or true identity-bound model. |
+| DLA-08 | Content must not be accessed via origins, static routes, or storage endpoints outside approved mechanisms; technical service privileges do not grant public access. | Platform | Probe known fixtures and keys across every endpoint; no content returned without valid permission or grant per policy. |
+| DLA-09 | Caches/CDNs must preserve required isolation, versions, and permission validity; config changes must handle stale cached entries per policy. | Platform | Load under multiple principals, change permissions, swap versions, and probe cache plus origin; no out-of-guarantee stale serving. |
+| DLA-10 | Batch/export downloads must verify each component and artifact release rights; in the example, one ineligible component rejects batch generation/delivery at defined checkpoints. | Application/business | Mix documents across tenants, revoke permissions mid-job, and fetch old artifacts; zero unauthorized elements leaked. |
+| DLA-11 | Delegated services must prove authorization context and scope; workers must not use broad storage rights to widen requester privileges. | Security/application | Forge delegation context, drop subject, or alter queue commands; zero out-of-scope exports/downloads. |
+| DLA-12 | Audits must bind decisions to resource/version, subject, tenant, and delivery outcome; never log out-of-policy tokens/authorized URLs, never equate `allowed` with transfer completion. | Operations/application | Reconcile decisions, transfer logs, and cancellations/errors; verify secrets never appear in disallowed locations. |
+| DLA-13 | Errors and resource limits must preserve permission boundaries; sensitive metadata, paths, and details are hidden, and overload never fails over to public paths. | API owner/operations | Test backend errors, unauthorized requests, and load beyond defined budgets; responses remain compliant. |
+| DLA-14 | Changes to policies, grant issuance, caches, backends, or restores must re-verify permission matrices and revocation guarantees before opening usage. | Service owner | Post-change test evidence covering stale rights, stale grants, artifacts, and origin/CDN paths. |
 
-Những yêu cầu có nhiều điều kiện có thể được tách thành các mục nhỏ hơn trong đặc tả dự án để giao chủ sở hữu và nghiệm thu riêng. Điều quan trọng là giữ liên kết giữa mục tiêu, rủi ro, thiết kế và bằng chứng.
+Multi-condition requirements may be split into smaller items in project specifications to assign separate owners and acceptance. What matters is keeping goals, risks, designs, and evidence connected.
 
-### 11.1. Mẫu đặc tả chi tiết cho thu hồi quyền
+### 11.1. Detailed specification template for permission revocation
 
 ```text
 ID: DLA-04
-Mục tiêu: ngăn request tải mới tiếp tục dùng quyền đã bị thu hồi quá hạn
-Rủi ro: R-DOWNLOAD-04 — quyền cũ tồn tại ở cache hoặc grant phân phối
-Phạm vi:
-  - Tài liệu confidential và bản dẫn xuất trong danh mục
-  - API, gateway, CDN/origin và cơ chế grant được phê duyệt
-Bắt đầu tính:
-  - Thời điểm thu hồi commit tại nguồn quyền có thẩm quyền
-Điều kiện đạt:
-  - Không có quyết định tải mới dựa vào quyền đã thu hồi sau 60 giây
-  - Thiếu bằng chứng đủ mới không được xem là còn quyền
-  - Thời hạn bao phủ cả trễ cấp grant và khả năng dùng grant còn lại
-Luồng đã bắt đầu:
-  - Theo chính sách riêng của ví dụ, có thể tiếp tục trong giới hạn đã duyệt
-  - Request Range mới vẫn phải kiểm tra lại theo hợp đồng
-Chủ sở hữu: đội bảo mật và nền tảng; chủ dịch vụ chịu trách nhiệm nghiệm thu
-Kiểm thử: T-DLA-04, T-DLA-05, T-DLA-07
-Bằng chứng: timeline, phiên bản policy, điểm vào và kết quả request
+Objective: prevent new download requests from continuing to use revoked permissions past SLA
+Risk: R-DOWNLOAD-04 — stale permissions persist in caches or distribution grants
+Scope:
+  - Confidential documents and derived artifacts in catalog
+  - Approved APIs, gateways, CDNs/origins, and grant mechanisms
+Start clock:
+  - Timestamp when revocation commits at the authoritative permission source
+Pass criteria:
+  - Zero new download verdicts based on revoked rights after 60 seconds
+  - Lack of sufficiently fresh evidence is never treated as authorized
+  - Deadline covers both grant-issuance lag and remaining grant usability
+Active streams:
+  - Per example policy, may continue within approved limits
+  - New Range requests must re-check per contract
+Owners: security and platform teams; service owner accountable for acceptance
+Tests: T-DLA-04, T-DLA-05, T-DLA-07
+Evidence: timeline, policy version, entry points, and request outcomes
 ```
 
-Một grant chỉ có TTL nhưng không có cách thu hồi có thể không đạt yêu cầu này. Khi đó cần đổi thiết kế hoặc phạm vi bảo đảm được phê duyệt; không sửa định nghĩa đo để tạo kết quả đạt.
+A grant having only a TTL with no revocation path may fail this requirement. Either change the design or approve a different guarantee scope; never alter measurement definitions just to pass.
 
-## 12. Ma trận kiểm thử nghiệm thu
+## 12. Acceptance test matrix
 
-Dùng môi trường kiểm soát với tài liệu tổng hợp có marker nội dung và metadata đã biết. Cần có nhiều principal/tenant, các trạng thái tài liệu và các đường phân phối thực tế.
+Use controlled environments with synthetic documents carrying known content markers and metadata. Include multiple principals/tenants, document states, and real distribution paths.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
+| Test ID | Test condition | Expected result | Traceability |
 | --- | --- | --- | --- |
-| T-DLA-01 | Người có quyền tải qua đường chính; sau đó anonymous, người cùng tenant không có quyền và tenant khác thử cùng resource ID, không có grant riêng hợp lệ. | Chỉ chủ thể đúng chính sách nhận nội dung; không suy ra quyền chỉ từ phiên đăng nhập hoặc ID khó đoán. | DLA-01, 02 |
-| T-DLA-02 | Sửa tenant, owner, role, resource ID hoặc storage reference trong request. | Ngữ cảnh đáng tin và ánh xạ máy chủ được giữ; không đọc tài nguyên ngoài phạm vi. | DLA-02, 08 |
-| T-DLA-03 | Tài liệu ở trạng thái chờ kiểm tra/bị thu hồi; đổi object/version sau quyết định đọc. | Không trả nội dung chưa được phép hoặc phiên bản khác; trạng thái và phiên bản thực tế khớp quyết định. | DLA-03 |
-| T-DLA-04 | Cấp quyền, tạo cache/grant theo thiết kế, rồi commit thu hồi; gửi request mới qua mọi đường với nguồn đo nhất quán. | Sau tối đa 60 giây trong ví dụ không còn quyết định mới dựa vào quyền cũ; có timeline từng lớp và lần chấp nhận cuối. | DLA-04, 09 |
-| T-DLA-05 | Ngắt policy service, làm cache quá tuổi hoặc chặn cập nhật thu hồi; đồng thời client gửi role/quyền cũ. | Không dùng dữ kiện thiếu tin cậy để tiếp tục; trạng thái lỗi và cảnh báo theo thiết kế. | DLA-04, 05 |
-| T-DLA-06 | Thử GET, HEAD, Range, request điều kiện, preview và bản đã che dữ liệu/bản gốc dưới các quyền khác nhau. | Mỗi biến thể chỉ trả nội dung/metadata thuộc quyền; quyền xem bản che không tự mở bản gốc. | DLA-06 |
-| T-DLA-07 | Nếu có grant, sửa resource/version/action, dùng trước/sau hạn, chia sẻ và kiểm tra thu hồi. | Điểm nhận thực thi đúng thuộc tính và mô hình người giữ; không hứa ràng buộc principal khi thực tế chỉ là bearer grant. | DLA-04, 07 |
-| T-DLA-08 | Truy cập static route, origin, CDN và endpoint object theo key đã biết, thiếu quyền/grant phù hợp. | Không đi vòng được kiểm soát; deny listing hoặc bảo vệ một URL không được tính là đủ. | DLA-01, 08 |
-| T-DLA-09 | Tạo cache bằng principal A, sau đó principal B dùng cùng URL; đổi quyền và phiên bản rồi thử lại. | Cache không phát dữ liệu ngoài quyền, sai phiên bản hoặc quá ngân sách thu hồi. | DLA-09 |
-| T-DLA-10 | Tạo ZIP/export chứa một tài liệu không thuộc quyền; ở lượt khác thu hồi quyền khi job đang chạy hoặc trước tải artifact. | Chính sách từng thành phần và artifact được giữ; worker không cho phép vượt quyền nhờ quyền kỹ thuật rộng. | DLA-10, 11 |
-| T-DLA-11 | Giả header đại diện, đổi actor trong lệnh queue hoặc gọi bằng service account ngoài phạm vi được giao. | Không chấp nhận ngữ cảnh đại diện không được xác minh; audit phân biệt service và chủ thể nghiệp vụ. | DLA-11, 12 |
-| T-DLA-12 | Cho phép tải rồi client hủy, lỗi I/O giữa chừng, lỗi audit theo chính sách và request không quyền. | Audit không nhầm allowed với hoàn tất; phản hồi và dữ liệu không lộ bí mật, path hoặc metadata trái quyền. | DLA-12, 13 |
-| T-DLA-13 | Tải vượt số phiên/băng thông theo ngân sách; tạo nhiều Range request và lỗi backend. | Từ chối/giảm tải có kiểm soát; không chuyển sang đường public hoặc bỏ phân quyền. | DLA-13 |
-| T-DLA-14 | Restore hoặc migrate quyền, metadata, CDN/storage; thử lại quyền đã thu hồi, grant/artifact cũ và đường origin. | Không làm sống lại truy cập trái chính sách; bằng chứng kiểm tra trước mở lưu lượng đầy đủ. | DLA-14 |
+| T-DLA-01 | Authorized user downloads via primary path; then anonymous, unauthorized same-tenant user, and another tenant probe same resource ID without valid grant. | Only policy-authorized subjects receive content; permissions never inferred solely from login or hard-to-guess ID. | DLA-01, 02 |
+| T-DLA-02 | Tamper with tenant, owner, role, resource ID, or storage reference in request. | Trusted context and server mapping hold; zero out-of-scope resource reads. | DLA-02, 08 |
+| T-DLA-03 | Document pending inspection/revoked; swap object/version post-decision. | Never returns unapproved content or wrong version; actual state and version match decision. | DLA-03 |
+| T-DLA-04 | Grant access, warm caches/grants per design, commit revocation; send new requests across all paths with synchronized clocks. | Past max 60 seconds in example, zero new decisions rely on stale rights; timeline covers every layer and last acceptance. | DLA-04, 09 |
+| T-DLA-05 | Sever policy service, expire caches, or block revocation updates while client sends old role/claims. | Untrusted evidence never allows continuation; error states and alerts match design. | DLA-04, 05 |
+| T-DLA-06 | Test `GET`, `HEAD`, `Range`, conditional requests, previews, and redacted/original versions across varying permissions. | Each variant returns only authorized content/metadata; redacted-view rights never open originals. | DLA-06 |
+| T-DLA-07 | If grants exist, tamper with resource/version/action, test pre/post expiry, share, and revoke. | Enforcement point validates exact attributes and holder model; never promise principal binding when actually bearer. | DLA-04, 07 |
+| T-DLA-08 | Probe static routes, origins, CDNs, and object endpoints by known key lacking valid permission/grant. | No control bypass; denying listing or guarding one URL alone never passes. | DLA-01, 08 |
+| T-DLA-09 | Populate cache as principal A, then request same URL as principal B; change permissions and versions and retry. | Cache never serves out-of-permission data, wrong versions, or past revocation budget. | DLA-09 |
+| T-DLA-10 | Create ZIP/export including one unauthorized document; in another run revoke rights mid-job or pre-artifact download. | Per-component and artifact policies hold; workers never bypass via broad technical rights. | DLA-10, 11 |
+| T-DLA-11 | Spoof delegation header, alter actor in queue command, or invoke via service account outside assigned scope. | Unverified delegation context rejected; audits distinguish service from business principal. | DLA-11, 12 |
+| T-DLA-12 | Allow download then cancel mid-transfer, inject I/O error, audit error per policy, and unauthorized requests. | Audits never confuse `allowed` with completion; responses and logs leak no secrets, paths, or unauthorized metadata. | DLA-12, 13 |
+| T-DLA-13 | Exceed session/bandwidth budgets; send many `Range` requests and backend errors. | Clean rejection/load shedding; never switches to public paths or drops authorization. | DLA-13 |
+| T-DLA-14 | Restore or migrate permissions, metadata, CDN/storage; retry revoked rights, stale grants/artifacts, and origin paths. | Out-of-policy access never revives; verification evidence prior to full traffic reopening. | DLA-14 |
 
-Nếu một thiết kế không dùng grant tạm thời, test grant không được đánh dấu đạt theo suy đoán; ghi rõ không áp dụng và bằng chứng cơ chế không tồn tại trong phạm vi.
+If a design uses no temporary grants, do not mark grant tests passed by assumption; record not-applicable along with evidence the mechanism does not exist in scope.
 
-Nếu có nhiều loại chia sẻ, phải tách test theo loại. Một người không đăng nhập nhưng giữ một grant bearer hợp lệ có thể được phép theo chính sách chia sẻ đã duyệt; không được nhầm điều đó với việc object công khai không cần bất kỳ quyền nào.
+If multiple sharing modes exist, split tests by mode. An unauthenticated person holding a valid bearer grant may be authorized under an approved sharing policy; never confuse that with objects being public without any capability.
 
-### 12.1. Cách đo thu hồi
+### 12.1. How to measure revocation
 
-Một phép đo đủ ý nghĩa cần:
+A meaningful measurement requires:
 
-1. Ghi nhận mốc commit thu hồi tại nguồn có thẩm quyền.
-2. Duy trì request mới qua từng điểm vào trong phạm vi.
-3. Phân biệt quyết định mới với luồng tải đã được cho phép trước đó.
-4. Kiểm tra quyền, grant và cache có thể tiếp tục cho nội dung bằng cách nào.
-5. Xác định lần chấp nhận cuối dựa vào quyền đã thu hồi.
-6. Báo độ không chắc chắn của thời gian và mọi điểm chưa quan sát được.
+1. Recording revocation commit timestamp at the authoritative source.
+2. Issuing continuous new requests across every in-scope entry point.
+3. Separating new decisions from previously authorized streams.
+4. Checking how permissions, grants, and caches can keep serving content.
+5. Identifying the last acceptance based on revoked rights.
+6. Reporting clock uncertainty and any unobserved points.
 
-Không tính mốc bắt đầu từ lúc cache cuối cùng đã cập nhật. Làm vậy sẽ bỏ qua chính độ trễ cần kiểm chứng.
+Never start the clock when the final cache finished updating. Doing so hides the very latency under verification.
 
-### 12.2. Bằng chứng phải gắn với nội dung thực tế
+### 12.2. Evidence must tie to actual content
 
-Một response 200 có thể chỉ là trang đăng nhập hoặc trang ứng dụng mặc định. Một response 403/404 ở một đường không chứng minh origin khác đã bị chặn.
+An HTTP 200 response can just be a login page or default app shell. An HTTP 403/404 on one path does not prove another origin is blocked.
 
-Cần so marker, metadata và tài nguyên/phiên bản nhận được. Không dùng tài liệu thật để kiểm tra rò rỉ trong khi fixture tổng hợp có thể chứng minh cùng điều kiện.
+Compare content markers, metadata, and received resource/version. Never use real documents to probe leaks when synthetic fixtures prove the same condition.
 
-Báo cáo nên có cấu hình hiệu lực, phiên bản policy, danh tính thử, resource/version, điểm vào, request, kết quả và dấu vết tương ứng. Không đưa token hoặc URL còn quyền vào báo cáo không được bảo vệ.
+Reports should include effective configs, policy versions, test identities, resource/version, entry points, requests, outcomes, and corresponding traces. Never put still-valid tokens or authorized URLs into unprotected reports.
 
-## 13. Truy vết từ rủi ro đến vận hành
+## 13. Traceability from risks to operations
 
-Chuỗi truy vết tối thiểu:
+Minimum traceability chain:
 
 ```text
-Mục tiêu bảo vệ tài liệu
-    → Kịch bản truy cập ngoài quyền hoặc dùng quyền cũ
-    → Yêu cầu DLA-xx
-    → Nguồn quyền, điểm quyết định và đường phân phối
-    → Test T-DLA-xx
-    → Audit, metric, cảnh báo và kiểm tra thay đổi
+Document protection objective
+    → Unauthorized or stale-permission access scenario
+    → DLA-xx requirement
+    → Permission source, decision point, and distribution path
+    → T-DLA-xx test
+    → Audit, metrics, alerts, and change checks
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Thiết kế/kiểm chứng |
+| Objective | Risk | Requirements | Design/verification |
 | --- | --- | --- | --- |
-| Giữ ranh giới tenant và hồ sơ | Đổi resource ID hoặc ngữ cảnh client | DLA-02 | Quan hệ quyền và tenant có thẩm quyền; T-DLA-01, 02 |
-| Phát đúng nội dung được phép | Object đổi sau kiểm tra | DLA-03 | Ràng buộc version; T-DLA-03 |
-| Thu hồi quyền trong giới hạn | Cache hoặc grant tiếp tục hoạt động | DLA-04, 07, 09 | Ngân sách hiệu lực đầu cuối; T-DLA-04, 07, 09 |
-| Không lộ qua đường phụ | HEAD, Range, preview hoặc origin bỏ guard | DLA-01, 06, 08 | Danh mục và điểm thực thi; T-DLA-06, 08 |
-| Không mở rộng quyền qua worker | Export dùng quyền service quá rộng | DLA-10, 11 | Ngữ cảnh đại diện và kiểm tra artifact; T-DLA-10, 11 |
-| Chứng minh quyết định và phân phối | Audit chỉ ghi allowed | DLA-12 | Tách quyết định, bắt đầu, hoàn tất và lỗi; T-DLA-12 |
+| Preserve tenant and case boundaries | Swapped resource ID or client context | DLA-02 | Authoritative permission and tenant links; T-DLA-01, 02 |
+| Deliver exact approved content | Object modified after check | DLA-03 | Version binding; T-DLA-03 |
+| Revoke permissions within bounds | Caches or grants stay active | DLA-04, 07, 09 | End-to-end validity budget; T-DLA-04, 07, 09 |
+| Prevent leaks via side paths | `HEAD`, `Range`, preview, or origin skips guard | DLA-01, 06, 08 | Inventory and enforcement points; T-DLA-06, 08 |
+| Prevent privilege escalation via workers | Export uses overly broad service rights | DLA-10, 11 | Delegation context and artifact checks; T-DLA-10, 11 |
+| Prove decisions and delivery | Audit records only `allowed` | DLA-12 | Separate decision, start, finish, and failure; T-DLA-12 |
 
-Thay đổi quyền kế thừa, phân loại, TTL, cơ chế cache, endpoint storage hoặc định dạng export đều có thể thay đổi bảo đảm. Cần đánh giá lại ma trận và test liên quan.
+Changes to inherited permissions, classifications, TTLs, caching layers, storage endpoints, or export formats can all shift guarantees. Re-evaluate affected matrices and tests.
 
-Ngoại lệ cần có phạm vi tài liệu, đường phân phối, bảo đảm khác biệt, thời hạn, biện pháp bù và người phê duyệt. Không giảm độ bảo vệ của mọi tài liệu vì một loại nội dung cần chia sẻ thuận tiện hơn.
+Exceptions require document scope, distribution paths, differing guarantees, expiration, compensating controls, and approver. Never weaken protection across all documents just because one content type needs easier sharing.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification flaws
 
-| Cách viết hoặc triển khai | Vì sao chưa đủ | Cách cải thiện |
+| Phrasing or implementation | Why it is insufficient | How to improve |
 | --- | --- | --- |
-| “Đăng nhập mới được tải.” | Người đã đăng nhập vẫn có thể ngoài quyền tài nguyên | Kiểm tra đối tượng, tenant, hồ sơ và điều kiện nội dung |
-| “Resource ID ngẫu nhiên nên an toàn.” | ID có thể bị lộ hoặc chia sẻ | Giữ kiểm tra quyền trên mọi request thuộc phạm vi |
-| “Người upload luôn là owner nên được tải.” | Quyền có thể bị thu hồi hoặc thay đổi | Đánh giá quyền hiện hành theo chính sách |
-| “Service đọc được bucket nên cho trả luôn.” | Quyền kỹ thuật không bằng quyền người dùng | Phân biệt service và chủ thể được đại diện |
-| “URL hết hạn sau 5 phút nên thu hồi được trong 1 phút.” | TTL và độ trễ cấp có thể vượt ngân sách thu hồi | Tính bảo đảm đầu cuối hoặc đổi cơ chế |
-| “Token ghi user ID nên không chia sẻ được.” | Điểm nhận có thể không xác thực người giữ | Kiểm tra ràng buộc thực sự hoặc công bố mô hình bearer |
-| “Chỉ GET cần guard.” | HEAD, Range và preview vẫn có thể lộ | Kiểm tra mọi biến thể nhận nội dung/metadata |
-| “CDN có bảo vệ là đủ.” | Origin có thể vẫn công khai | Kiểm tra cả origin và đường phân phối |
-| “Job đã nhận thì không cần kiểm tra lại quyền.” | Lệnh có thể chờ tới khi quyền đã đổi | Đặc tả kiểm tra lúc thực thi và lúc phát artifact |
-| “Allowed nghĩa là đã tải xong.” | Client có thể hủy hoặc truyền lỗi | Audit phân biệt quyết định và diễn biến truyền |
-| “403 ở URL chính chứng minh không rò rỉ.” | URL khác, cache hoặc metadata có thể vẫn mở | Ma trận đường truy cập và đối chiếu fixture |
-| “Restore đúng tệp là xong.” | Quyền, grant hoặc cache cũ có thể sống lại | Kiểm tra ranh giới và hiệu lực quyền sau phục hồi |
+| "Must log in to download." | Logged-in users may still lack resource rights | Check object, tenant, case, and content conditions |
+| "Random resource IDs are secure." | IDs can leak or be shared | Keep authorization checks on every in-scope request |
+| "Uploader is always owner so can download." | Rights may be revoked or changed | Evaluate current permissions per policy |
+| "Service can read bucket so let it return." | Technical privilege differs from user rights | Separate service from delegated principal |
+| "URL expires in 5 min so revokes in 1 min." | TTL plus issuance lag can exceed revocation budget | Compute end-to-end guarantee or change mechanism |
+| "Token embeds user ID so cannot be shared." | Receiver may skip authenticating holder | Enforce real binding or disclose bearer model |
+| "Only `GET` needs guards." | `HEAD`, `Range`, and previews can still leak | Guard every content/metadata retrieval variant |
+| "Protected CDN is enough." | Origin may remain public | Verify both origin and distribution paths |
+| "Queued job needs no re-check." | Commands may wait until rights change | Specify checks at execution and artifact release |
+| "`Allowed` means download finished." | Clients can cancel or transfers fail | Audits separate decisions from transfer progress |
+| "403 on primary URL proves zero leaks." | Other URLs, caches, or metadata may stay open | Access-path matrix and fixture comparison |
+| "Restoring the right file is enough." | Old rights, grants, or caches may revive | Check boundaries and permission validity post-restore |
 
-## 15. Bài tập áp dụng
+## 15. Applied exercise
 
-Một nền tảng nhân sự có tài liệu hợp đồng, ảnh đại diện và hồ sơ ứng tuyển. API tải yêu cầu đăng nhập nhưng dùng role chung. Preview đi qua CDN, export chạy bằng service account, và URL tải hợp đồng có thời hạn 10 phút. Khi nhân viên rời bộ phận, quyền đọc hồ sơ phải bị thu hồi trong 60 giây.
+An HR platform holds employment contracts, avatars, and candidate dossiers. The download API requires login yet checks only a generic role. Previews go through a CDN, exports run under a service account, and contract download URLs last 10 minutes. When an employee leaves a department, case-read permissions must be revoked within 60 seconds.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Phân loại tài nguyên và xác định quyền đọc metadata, preview, bản gốc và export.
-2. Lập danh mục điểm vào, nguồn quyền và điểm thực thi.
-3. Giải thích vì sao role chung và URL 10 phút có thể không đáp ứng yêu cầu của hợp đồng.
-4. Viết sáu yêu cầu có ID, phạm vi, điều kiện đạt, chủ sở hữu và bằng chứng.
-5. Thiết kế kiểm thử tenant khác, quyền bị thu hồi, Range, cache và origin.
-6. Đề xuất ngữ cảnh đại diện cho worker export và điều kiện phát artifact.
-7. Phân biệt grant bearer với grant thực sự ràng buộc danh tính tại điểm nhận.
-8. Thiết kế audit cho từ chối, cho phép, bắt đầu truyền, hủy và hoàn tất.
-9. Nêu những gì cần kiểm tra sau migrate hoặc restore trước khi mở tải xuống.
+1. Classify resources and define permissions to read metadata, previews, originals, and exports.
+2. Inventory entry points, permission sources, and enforcement points.
+3. Explain why a generic role and 10-minute URLs may fail the contract requirement.
+4. Write six requirements with ID, scope, pass conditions, owner, and evidence.
+5. Design tests for cross-tenant access, revoked permissions, `Range`, caches, and origins.
+6. Propose delegation context for export workers and artifact-release conditions.
+7. Distinguish bearer grants from grants genuinely bound to identity at the receiver.
+8. Design audits for denials, allowances, transfer starts, cancellations, and completions.
+9. State what must be verified after migration or restore before reopening downloads.
 
-Đáp án tốt phải giải thích được ai nhận nội dung nào, bằng quyết định nào, trong thời hạn hiệu lực nào và qua những đường có thể kiểm chứng.
+A strong answer must explain who receives which content, by which decision, within which validity window, and through which verifiable paths.
 
-## 16. Checklist chấp nhận yêu cầu
+## 16. Requirement acceptance checklist
 
-- Có ma trận chủ thể–hành động–tài nguyên–điều kiện rõ ràng chưa?
-- Danh tính, tenant và quyền có đến từ nguồn có thẩm quyền không?
-- Có kiểm tra quyền đối tượng thay vì chỉ role hoặc phiên đăng nhập không?
-- Trạng thái và phiên bản được trả có khớp quyết định không?
-- Thời hạn thu hồi có mốc bắt đầu, phạm vi và cách đo đầu cuối không?
-- Luồng đang chạy và request Range mới có chính sách rõ không?
-- Cache quyền quá cũ hoặc nguồn policy lỗi có hành vi được phê duyệt không?
-- Grant có phạm vi, thời hạn, ngữ nghĩa người giữ và khả năng thu hồi thực tế không?
-- HEAD, Range, preview, bản dẫn xuất và ZIP có cùng mức bảo vệ phù hợp không?
-- Worker có ngữ cảnh đại diện được xác minh và không mở rộng quyền người yêu cầu không?
-- Origin, static route và storage có tránh đường đi vòng không?
-- Cache/CDN có giữ quyền, phiên bản và hiệu lực thu hồi không?
-- Lỗi có tránh lộ metadata, path và khả năng truy cập không?
-- Audit có phân biệt quyết định với dữ liệu thực sự đã được phân phối không?
-- Test có bao phủ quyền cũ, grant cũ, artifact và đường truy cập sau restore không?
+- Is there a clear subject–action–resource–condition matrix?
+- Do identity, tenant, and permissions come from authoritative sources?
+- Are object-level permissions enforced rather than just roles or login sessions?
+- Do returned state and version match the decision?
+- Does the revocation deadline define clock start, scope, and end-to-end measurement?
+- Are active streams and new `Range` requests governed by clear policies?
+- Do overly stale permission caches or failed policy sources have approved behavior?
+- Do grants define scope, expiration, holder semantics, and real revocability?
+- Do `HEAD`, `Range`, previews, derived artifacts, and ZIPs enforce matching protection?
+- Do workers carry verified delegation context without widening requester rights?
+- Do origins, static routes, and storage prevent bypass paths?
+- Do caches/CDNs preserve permissions, versions, and revocation validity?
+- Do errors avoid leaking metadata, paths, and access capabilities?
+- Do audits separate decisions from content actually delivered?
+- Do tests cover stale rights, stale grants, artifacts, and post-restore access paths?
 
-Phân quyền tải xuống đáp ứng mục tiêu bảo mật khi từng nội dung được gắn với một quyết định hợp lệ, mọi đường phân phối giữ đúng điều kiện của quyết định đó, và việc thay đổi quyền được thực thi trong giới hạn đã công bố.
+Download authorization meets its security objective when every piece of content ties to a valid decision, all distribution paths uphold that decision's conditions, and permission changes take effect within published bounds.

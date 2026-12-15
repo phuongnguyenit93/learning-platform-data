@@ -1,456 +1,456 @@
-# Truy cập tạm thời và quyền khẩn cấp
+# Temporary Access and Emergency Privileges
 
-Một nền tảng học tập gặp lỗi khiến nhiều người học không thể mở bài kiểm tra. Nhân viên trực vận hành cần kiểm tra một số bản ghi tiến độ và log lỗi trong cơ sở dữ liệu production. Tài khoản thông thường chỉ có quyền xem chỉ số tổng hợp; người trực đề nghị cấp quyền quản trị toàn bộ database trong một tuần “để xử lý cho nhanh”. Một đồng nghiệp đề xuất dùng tài khoản quản trị chung được cất từ trước. Tình huống càng khó nếu hệ thống quản lý danh tính tập trung đang gặp sự cố, còn dữ liệu liên quan có thể bao gồm bài làm, thông tin nhân viên hoặc dữ liệu của trẻ em.
+A learning platform hits an outage preventing many learners from opening quizzes. On-call operations staff need to inspect some progress records and error logs in the production database. Regular accounts can only view aggregated metrics; the on-call engineer requests full database admin access for one week “to fix it quickly.” A colleague suggests using a pre-stored shared admin account. The situation grows harder if the centralized identity management system is itself failing, while involved data may include assignments, employee details, or children's data.
 
-Tổ chức cần khôi phục dịch vụ nhanh nhưng không được biến nhu cầu sửa lỗi thành **quyền truy cập vô hạn vào dữ liệu cá nhân**. Giải pháp không chỉ là “cho quyền” hoặc “từ chối quyền”, mà là thiết kế cơ chế **truy cập tạm thời** (*time-bound / just-in-time access*) và **quyền khẩn cấp** (*emergency access / break-glass*) có phạm vi, căn cứ, người chịu trách nhiệm, thời hạn, giám sát và kết thúc rõ ràng.
+The organization needs to restore service quickly without turning bug-fixing into **unlimited access to personal data**. The answer is not simply “grant access” or “deny access,” but designing **temporary access** (*time-bound / just-in-time access*) and **emergency privileges** (*emergency access / break-glass*) with clear scope, basis, accountable owners, duration, monitoring, and closure.
 
-Bài học thuộc chương **Sử dụng dữ liệu nội bộ** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Nội dung kết nối việc kiểm soát ai được dùng dữ liệu với toàn bộ vòng đời quyền riêng tư: giới hạn mục đích, tối thiểu hóa dữ liệu, minh bạch, căn cứ xử lý, quyền của chủ thể, *Privacy by Design*, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động.
+This lesson belongs to the **Internal Data Use** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. Its content links controlling who uses data with the entire privacy lifecycle: purpose limitation, data minimization, transparency, processing bases, subject rights, *Privacy by Design*, sharing governance, retention, deletion, and impact assessment.
 
-> **Giới hạn pháp lý:** Quyền truy cập kỹ thuật, sự cho phép của quản lý và tình trạng khẩn cấp **không tự tạo ra căn cứ pháp lý** để xử lý mọi dữ liệu cá nhân. Quy định về vai trò các bên, mục đích sử dụng, dữ liệu nhạy cảm, trẻ em, người lao động, nghĩa vụ bảo mật, lưu log, thông báo và sự cố khác nhau theo pháp luật và hợp đồng áp dụng. Các mốc, quy tắc phê duyệt và cấu hình trong ví dụ là **mẫu quản trị kỹ thuật**, không phải ngưỡng hoặc miễn trừ pháp lý chung.
+> **Legal boundary:** Technical access permissions, managerial approval, and emergency situations **do not automatically create a legal basis** to process any personal data. Rules on party roles, usage purposes, sensitive data, children, employees, security obligations, log retention, notifications, and incidents vary under applicable law and contracts. Timeframes, approval rules, and configurations in examples are **technical governance templates**, not universal legal thresholds or exemptions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt quyền truy cập thường trực, tạm thời, theo nhiệm vụ và cơ chế **break-glass** thực sự dùng cho tình huống khẩn cấp.
-2. Giải thích tại sao **được cấp quyền hệ thống** không đồng nghĩa **được phép sử dụng dữ liệu cho mọi mục đích**.
-3. Xác định phạm vi quyền tối thiểu theo dữ liệu, môi trường, hành động, mục đích, thời gian và người thực hiện.
-4. Thiết kế quy trình yêu cầu–thẩm định–phê duyệt–kích hoạt–giám sát–thu hồi–hậu kiểm với bằng chứng phù hợp.
-5. Xử lý trường hợp hệ thống IAM/PAM hoặc người phê duyệt thông thường không sẵn sàng mà vẫn giữ kiểm soát trách nhiệm giải trình.
-6. Thiết kế cơ chế thu hồi và kiểm tra tại thời điểm thực thi để tránh session, token, job và credential tồn tại quá hạn.
-7. Quản lý rủi ro từ xuất dữ liệu, chia sẻ nội bộ, bên cung cấp hỗ trợ, log, bản sao, dữ liệu suy luận và quyền chủ thể.
-8. Đặt chỉ số, cảnh báo và bộ kiểm thử cho cơ chế truy cập tạm và khẩn cấp.
-9. Áp dụng phương pháp trong tình huống khôi phục nền tảng học tập khi có dữ liệu cá nhân.
+1. Distinguish standing access, temporary access, task-based access, and genuine **break-glass** mechanisms for emergencies.
+2. Explain why **having system access** does not mean **being permitted to use data for every purpose**.
+3. Define minimal permission scope by data, environment, action, purpose, time, and actor.
+4. Design request–assess–approve–activate–monitor–revoke–post-review workflows with appropriate evidence.
+5. Handle scenarios where IAM/PAM systems or normal approvers are unavailable while preserving accountability controls.
+6. Design revocation and execution-time enforcement checks so sessions, tokens, jobs, and credentials do not outlive expiration.
+7. Manage risks from data exports, internal sharing, vendor support, logs, copies, inferred data, and subject rights.
+8. Establish metrics, alerts, and test suites for temporary and emergency access mechanisms.
+9. Apply the methodology to restoring a learning platform containing personal data.
 
-## 2. Định nghĩa và các khái niệm cần phân biệt
+## 2. Definitions and Concepts to Distinguish
 
-### 2.1. Quyền thường trực (*standing access*)
+### 2.1. Standing Access
 
-Là quyền được duy trì trong thời gian dài vì nhiệm vụ thường xuyên. Ví dụ, nhân viên hỗ trợ có thể xem thông tin trạng thái tài khoản **đúng phạm vi cần cho xử lý hỗ trợ**.
+Access maintained long-term for recurring duties. For example, support staff may view account status information **strictly within the scope needed for support handling**.
 
-Quyền thường trực **không có nghĩa quyền không giới hạn**. Nó vẫn cần phạm vi, mục đích, kiểm tra định kỳ, cơ chế thu hồi khi đổi vai trò và ngăn sử dụng ngoài chức năng.
+Standing access **does not mean unlimited access**. It still requires scope, purpose, periodic reviews, revocation mechanisms on role changes, and prevention of out-of-function use.
 
-### 2.2. Truy cập tạm thời (*temporary access*)
+### 2.2. Temporary Access
 
-Là quyền cấp **có thời hạn** cho một công việc cụ thể: điều tra ticket, migration, xác minh sai lệch, kiểm thử khôi phục hoặc hỗ trợ nhà cung cấp. Khi hết hạn hoặc hoàn thành công việc, quyền phải được thu hồi và phiên truy cập liên quan được xử lý theo thiết kế.
+Access granted **with a time limit** for a specific task: ticket investigation, migration, discrepancy verification, recovery testing, or vendor assistance. Upon expiration or task completion, permissions must be revoked and active sessions handled per design.
 
-Ví dụ: kỹ sư được xem các trường log tối thiểu của một dịch vụ trong một cửa sổ công việc, thay vì được truy cập toàn bộ cơ sở dữ liệu nhiều ngày.
+Example: an engineer views minimal log fields of one service during a maintenance window, rather than accessing the entire database for days.
 
-### 2.3. Just-in-time (JIT) access
+### 2.3. Just-in-Time (JIT) Access
 
-**JIT** là mô hình quyền chỉ được kích hoạt **khi phát sinh nhu cầu đã được đánh giá** và tự kết thúc theo điều kiện. Có thể phối hợp với *privileged access management* (PAM) hoặc *privileged identity management* (PIM).
+**JIT** is an access model activated **only when an evaluated need arises** and automatically terminated per conditions. It can integrate with *privileged access management* (PAM) or *privileged identity management* (PIM).
 
-JIT không nhất thiết chỉ dùng cho tình huống khẩn cấp. Nó cũng hữu ích với thao tác bảo trì thường kỳ đã được phê duyệt trước nhưng không cần giữ quyền quản trị liên tục.
+JIT is not limited to emergencies. It is also valuable for routine pre-approved maintenance that does not warrant holding permanent admin privileges.
 
-### 2.4. Quyền khẩn cấp (*break-glass*)
+### 2.4. Emergency Privileges (*Break-glass*)
 
-**Break-glass** là đường truy cập dự phòng cho tình huống nghiêm trọng, ví dụ hệ thống xác thực thông thường hoặc một đường quản trị quan trọng không hoạt động và tổ chức cần khôi phục hoạt động, hạn chế tổn hại hoặc xử lý sự cố.
+**Break-glass** is a fallback access path for severe situations—for example, when standard authentication or a critical administrative channel fails and the organization must restore operations, limit harm, or handle an incident.
 
-Nó phải **được thiết kế và kiểm thử từ trước**, có điều kiện kích hoạt, cách xác minh người thực hiện, giới hạn quyền trong khả năng thực tế, nhật ký và hậu kiểm. “Dự án sắp tới hạn” không tự trở thành tình huống break-glass.
+It must be **designed and tested in advance**, with activation conditions, actor verification, practical permission limits, logging, and post-review. “Project deadline approaching” does not make a situation break-glass.
 
-### 2.5. Phân biệt theo mục đích và cơ chế
+### 2.5. Distinguishing by Purpose and Mechanism
 
-| Loại truy cập | Khi nào phù hợp? | Phê duyệt / kích hoạt | Vòng đời |
+| Access type | When appropriate? | Approval / activation | Lifecycle |
 | --- | --- | --- | --- |
-| Quyền thường trực | Nhiệm vụ lặp lại thực sự cần một tập dữ liệu giới hạn. | Theo vai trò và kiểm tra định kỳ. | Thu hồi khi đổi vai trò, kết thúc công việc hoặc thay chính sách. |
-| Quyền tạm thời | Công việc dự kiến hoặc có thể lên kế hoạch, cần quyền ngoài thường lệ. | Yêu cầu cụ thể, xét scope, owner và thời hạn. | Cấp–theo dõi–thu hồi–kiểm chứng. |
-| JIT đặc quyền | Cần thao tác có quyền cao nhưng không cần duy trì thường trực. | Kích hoạt theo cơ chế đã thiết kế; có thể yêu cầu phê duyệt. | Chỉ mở khi làm việc, tự đóng và hậu kiểm phù hợp. |
-| Break-glass | Tình huống khẩn nghiêm trọng, kênh thông thường không đáp ứng kịp hoặc không sẵn sàng. | Theo thủ tục khẩn cấp được chuẩn bị; kiểm soát thay thế phù hợp. | Kích hoạt ngắn, giám sát cao, thu hồi và hậu kiểm. |
-| Truy cập của nhà cung cấp | Bên nhận hỗ trợ một nhiệm vụ đã xác định. | Kiểm tra vai trò/hợp đồng, chủ hệ thống và giới hạn. | Có điểm bắt đầu, hạn, kiểm soát phiên và kết thúc. |
-| Tài khoản dịch vụ | Hệ thống hoặc job xử lý dữ liệu theo chức năng tự động. | Danh tính máy, chính sách chức năng và secret. | Không dùng break-glass của con người để thay cơ chế máy. |
+| Standing access | Recurring duties genuinely needing a bounded dataset. | By role and periodic review. | Revoked on role change, offboarding, or policy change. |
+| Temporary access | Planned or foreseeable work needing non-routine permissions. | Specific request checking scope, owner, and duration. | Provision–monitor–revoke–verify. |
+| Privileged JIT | Needs high-privilege actions without holding them permanently. | Activated via pre-designed mechanism; may require approval. | Opens only while working; auto-closes with appropriate post-review. |
+| Break-glass | Severe emergency where normal paths cannot respond in time or are unavailable. | Follows prepared emergency procedure; appropriate compensating controls. | Short activation, high monitoring, revocation, and post-review. |
+| Vendor access | External recipient assisting a defined task. | Check role/contract, system owner, and limits. | Clear start, expiry, session controls, and termination. |
+| Service accounts | Systems or jobs processing data per automated functions. | Machine identity, functional policy, and secrets. | Never use human break-glass to replace machine mechanisms. |
 
-Một quyền có thể vừa là **tạm thời** vừa là **đặc quyền**, nhưng không phải mọi quyền tạm đều là quyền khẩn cấp.
+Access can be both **temporary** and **privileged**, yet not all temporary access is emergency access.
 
-## 3. Rủi ro quyền riêng tư của quyền truy cập nội bộ
+## 3. Privacy Risks of Internal Access
 
-Bảo mật thường hỏi: **“Người này có được xác thực và có quyền đọc hệ thống không?”** Quyền riêng tư còn hỏi: **“Họ cần dữ liệu nào để thực hiện mục đích gì, và việc dùng dữ liệu đó có phù hợp không?”**
+Security typically asks: **“Is this person authenticated and authorized to read the system?”** Privacy also asks: **“Which data do they need for which purpose, and is using that data appropriate?”**
 
-### 3.1. Truy cập hợp lệ về kỹ thuật vẫn có thể sai mục đích
+### 3.1. Technically Valid Access Can Still Be Out of Purpose
 
-Một nhân viên có quyền chạy truy vấn trên kho phân tích có thể đọc lịch sử học tập để xử lý lỗi. Nhưng cùng quyền đó không tự cho phép nhân viên xây bảng xếp hạng đồng nghiệp hoặc chia sẻ danh sách điểm thấp cho quản lý không liên quan.
+An employee authorized to query an analytics store can read learning history to debug errors. Yet that same access does not authorize building a leaderboard of peers or sharing low-score lists with unrelated managers.
 
-**RBAC hoặc tài khoản admin không phải một cơ sở xử lý dữ liệu cá nhân.**
+**RBAC or an admin account is not a personal data processing basis.**
 
-### 3.2. Năm dạng mất kiểm soát điển hình
+### 3.2. Five Typical Control Failures
 
-- **Scope quá rộng:** cấp quyền toàn bộ database thay vì vài trường hoặc bản ghi.
-- **Thời gian quá dài:** quyền “tạm” kéo dài nhiều tháng hoặc bị gia hạn tự động.
-- **Mục đích trôi dạt:** dùng dữ liệu có được khi debug cho phân tích hoặc tuyển dụng.
-- **Bản sao không kiểm soát:** xuất CSV, chụp màn hình, ghi request body vào chat/ticket.
-- **Không truy vết được:** dùng tài khoản chung hoặc bỏ qua ghi nhận người thực hiện.
+- **Overly broad scope:** granting access to an entire database instead of a few fields or records.
+- **Overly long duration:** “temporary” access lasting months or auto-renewing.
+- **Purpose drift:** using data gathered while debugging for analytics or recruiting.
+- **Uncontrolled copies:** exporting CSVs, taking screenshots, pasting request bodies into chat/tickets.
+- **Lack of attribution:** using shared accounts or omitting actor logging.
 
-### 3.3. Hậu quả với chủ thể dữ liệu
+### 3.3. Consequences for Data Subjects
 
-| Tình huống | Hậu quả có thể xảy ra |
+| Situation | Potential consequences |
 | --- | --- |
-| Kỹ sư xem bài tập cá nhân không liên quan lỗi. | Mất tính riêng tư, cảm giác bị giám sát, thông tin nhạy cảm có thể bị tiếp xúc ngoài nhu cầu. |
-| Admin xuất toàn bộ dữ liệu học viên để “phòng khi cần”. | Tăng bản sao, nguy cơ dùng tiếp ngoài mục đích và khó thực hiện quyền xóa. |
-| Tài khoản break-glass không có cá nhân chịu trách nhiệm. | Khó xác định người đã truy cập, khắc phục sai phạm hoặc cung cấp thông tin chính xác khi cần. |
-| Quyền tiếp tục hoạt động sau hết hạn. | Bề mặt truy cập lớn hơn dự định, nguy cơ sử dụng dữ liệu quá lâu. |
-| Log chứa nguyên dữ liệu bài học để ghi hoạt động người xử lý. | Tạo thêm bản sao dữ liệu cá nhân với thời hạn và bên nhận mới. |
-| Nhà cung cấp được cấp quyền support toàn bộ môi trường. | Bên ngoài có thể tiếp xúc nhiều dữ liệu hơn phạm vi hợp đồng và mục đích hỗ trợ. |
+| Engineer views personal assignments unrelated to the bug. | Loss of privacy, feeling surveilled, sensitive info exposed beyond need. |
+| Admin exports all learner data “just in case.” | Increases copies, risks out-of-purpose reuse, complicates erasure rights. |
+| Break-glass account lacks an accountable individual. | Hard to tell who accessed, remediate misconduct, or give accurate answers when asked. |
+| Permissions remain active past expiry. | Larger access surface than intended, risk of prolonged data use. |
+| Logs record raw lesson data to trace operator activity. | Creates new personal data copies with new retention and recipients. |
+| Vendor granted support access across the entire environment. | External party exposed beyond contract scope and support purpose. |
 
-Một hệ thống có thể không bị tấn công mạng nhưng vẫn gây **rủi ro privacy** vì quyền nội bộ không được giới hạn và giám sát đúng.
+A system can suffer zero cyberattacks yet still create **privacy risk** because internal access is poorly bounded and monitored.
 
-## 4. Nguyên tắc thiết kế quyền truy cập tạm
+## 4. Design Principles for Temporary Access
 
-### 4.1. Cấp ít quyền nhất (*least privilege*)
+### 4.1. Grant Least Privilege
 
-Chỉ cấp các quyền thực sự cần: xem metadata, truy vấn giới hạn, chạy một tác vụ, sửa một bản ghi trong phạm vi, hay khởi động lại dịch vụ. Đừng cấp `database_owner` nếu nhu cầu chỉ là đọc một kết quả tổng hợp.
+Grant only genuinely needed actions: viewing metadata, bounded queries, running a task, editing a scoped record, or restarting a service. Never grant `database_owner` if the need is only reading an aggregate result.
 
-### 4.2. Cấp đúng lúc và hết hạn thực sự
+### 4.2. Just-in-Time and Truly Expiring
 
-Hạn quyền cần xuất phát từ công việc, không phải “cứ cấp một tháng cho tiện”. Có thể chọn một cửa sổ đủ thực thi và dự phòng hợp lý, nhưng **mốc cụ thể trong ví dụ là chính sách nội bộ**, không phải yêu cầu pháp luật chung.
+Access limits should stem from the task, not “grant a month for convenience.” A window sufficient for execution plus reasonable buffer can be picked, yet **specific numbers in examples are internal policy**, not universal statutory requirements.
 
-### 4.3. Gắn với người chịu trách nhiệm
+### 4.3. Tied to an Accountable Person
 
-Một phiên đặc quyền phải có **định danh người thực hiện hoặc cơ chế quy thuộc có thể kiểm chứng**. Một tài khoản kỹ thuật chung có thể tồn tại trong kiến trúc dự phòng, nhưng phải có cách quản lý người sử dụng, giữ an toàn thông tin truy cập, ghi nhật ký và truy vết sau sự kiện.
+A privileged session must have **actor identity or verifiable attribution**. A shared fallback technical account may exist in backup architecture, yet requires controls over who uses it, credential protection, logging, and post-event attribution.
 
-### 4.4. Gắn với mục đích đã xác định
+### 4.4. Tied to a Defined Purpose
 
-Ghi mã ticket, sự cố, maintenance, quyền của chủ thể hoặc nghiệp vụ tương ứng. Một ticket **không tự cho phép xem mọi dữ liệu**; cần kiểm tra mục đích và dữ liệu thực sự liên quan.
+Record ticket, incident, maintenance, subject-rights, or business reference. A ticket **does not authorize viewing all data**; verify purpose and genuinely relevant data.
 
-### 4.5. Giảm dữ liệu trước khi nâng quyền
+### 4.5. Minimize Data Before Elevating Permissions
 
-Có thể giải quyết bằng:
+Issues can often be solved via:
 
-- Dashboard tổng hợp thay vì bảng chi tiết.
-- Log đã che trường nhạy cảm thay vì bản ghi đầy đủ.
-- Tài khoản test và dữ liệu giả thay vì production.
-- Truy vấn theo đối tượng cụ thể thay vì xuất toàn bộ dataset.
-- Công cụ hỗ trợ hiển thị một số trạng thái đã lọc.
-- Một thao tác khôi phục tự động thay vì shell quản trị.
+- Aggregated dashboards instead of detailed tables.
+- Logs with sensitive fields masked instead of full records.
+- Test accounts and fake data instead of production.
+- Queries scoped to specific subjects instead of full dataset exports.
+- Support tools displaying filtered statuses.
+- An automated recovery action instead of an admin shell.
 
-**Biện pháp tốt nhất đôi khi là không cần truy cập dữ liệu cá nhân.**
+**Sometimes the best control is not accessing personal data at all.**
 
-### 4.6. Đo được và thu hồi được
+### 4.6. Measurable and Revocable
 
-Mọi quyền tạm cần có trạng thái, thời hạn, người sở hữu, sự kiện cấp/thu hồi và kết quả hậu kiểm. Không nên phụ thuộc vào trí nhớ của một nhân viên để gỡ quyền khi dự án kết thúc.
+Every temporary grant needs status, expiry, owner, grant/revocation events, and post-review outcomes. Never rely on an employee's memory to remove permissions when a project ends.
 
-## 5. Thiết kế yêu cầu truy cập: ai, làm gì, vì sao, khi nào?
+## 5. Designing Access Requests: Who, What, Why, When?
 
-### 5.1. Hồ sơ yêu cầu tối thiểu
+### 5.1. Minimum Request Record
 
-| Trường | Mục tiêu |
+| Field | Goal |
 | --- | --- |
-| `access_request_id` | Mã yêu cầu ổn định, liên kết lịch sử. |
-| `requester_id` | Người thực hiện được xác thực hoặc định danh bên cung cấp hỗ trợ. |
-| `business_justification` | Mô tả việc cần làm, không chỉ “để debug”. |
-| `purpose_id` và `ticket_ref` | Mục đích, ticket/sự cố có thể truy vết. |
-| `resource_scope` | Hệ thống, môi trường, bộ dữ liệu, đối tượng. |
-| `allowed_actions` | Chỉ đọc, chạy thao tác quản trị được xác định, sửa/xóa có kiểm soát. |
-| `data_categories` | Những loại dữ liệu cá nhân có thể tiếp xúc. |
-| `start_at` / `expires_at` | Cửa sổ truy cập đề xuất, có múi giờ. |
-| `approver_ref` | Người có quyền phê duyệt theo phân cấp. |
-| `risk_flags` | Dữ liệu nhạy cảm, trẻ em, môi trường production, nhà cung cấp, quyền ghi/xóa. |
-| `compensating_controls` | Những biện pháp hạn chế và giám sát bổ sung. |
-| `closure_requirements` | Bằng chứng thu hồi, kiểm tra việc xuất dữ liệu và phần còn tồn. |
+| `access_request_id` | Stable request ID linked to history. |
+| `requester_id` | Authenticated actor or support provider identity. |
+| `business_justification` | Description of required work, not just “for debugging.” |
+| `purpose_id` and `ticket_ref` | Traceable purpose and ticket/incident. |
+| `resource_scope` | System, environment, dataset, subjects. |
+| `allowed_actions` | Read-only, defined admin actions, controlled edit/delete. |
+| `data_categories` | Categories of personal data potentially exposed. |
+| `start_at` / `expires_at` | Proposed access window, with time zone. |
+| `approver_ref` | Authorized approver per hierarchy. |
+| `risk_flags` | Sensitive data, children, production, vendors, write/delete rights. |
+| `compensating_controls` | Additional restriction and monitoring measures. |
+| `closure_requirements` | Revocation evidence, export checks, and residue handling. |
 
-Không lưu nguyên nội dung hồ sơ người học hoặc bản sao tài liệu nhạy cảm vào ticket phê duyệt khi có thể dùng **tham chiếu an toàn**.
+Do not store raw learner profile contents or copies of sensitive documents inside approval tickets when **safe references** work.
 
-### 5.2. Yêu cầu chưa đủ cụ thể
+### 5.2. Insufficiently Specific Request
 
-> “Xin quyền admin vào hệ thống học để sửa lỗi trong khoảng thời gian cần thiết.”
+> “Requesting admin access to the learning system to fix a bug for as long as needed.”
 
-Không rõ:
+Unclear:
 
-- Lỗi nào, dữ liệu nào, môi trường nào?
-- Cần đọc hay chỉnh sửa?
-- Có phương án ít quyền hơn không?
-- Ai chấp thuận, thời gian nào?
-- Có dữ liệu người khác hoặc dữ liệu đặc biệt nhạy cảm không?
+- Which bug, which data, which environment?
+- Read or edit needed?
+- Are lower-privilege options available?
+- Who approves, for what time window?
+- Is others' data or special sensitive data involved?
 
-**Yêu cầu mơ hồ cần được thu hẹp**, không mặc định cấp quyền cao nhất.
+**Vague requests must be narrowed**, never defaulted to highest privileges.
 
-### 5.3. Yêu cầu rõ hơn
+### 5.3. Clearer Request
 
-> “Trong đợt khắc phục lỗi hiển thị tiến độ của ticket INC-DEMO-014, cần xem mã lỗi và trạng thái đồng bộ của các tài khoản thử nghiệm hoặc nhóm bản ghi đã được xác định. Chỉ đọc, không xuất danh sách, trong cửa sổ đã phê duyệt; nếu cần dữ liệu thật ngoài phạm vi thì tạo yêu cầu bổ sung.”
+> “During remediation of the progress-display error on ticket INC-DEMO-014, need to view error codes and sync statuses for test accounts or identified record subset. Read-only, no list exports, within the approved window; if out-of-scope real data is needed, open an additional request.”
 
-Phương án này vẫn cần **xác minh điều kiện xử lý dữ liệu và quyền thực tế**, nhưng tạo cơ sở rõ ràng để giảm scope.
+This still requires **verifying data processing conditions and actual permissions**, yet establishes a clear foundation to minimize scope.
 
-## 6. Sàng lọc mục đích và điều kiện pháp lý
+## 6. Screening Purpose and Legal Conditions
 
-Một người được giao xử lý sự cố không đồng nghĩa được phép xử lý mọi thông tin trong database. Quyền kỹ thuật phải nằm trong **phạm vi xử lý hợp lệ của tổ chức**.
+Being assigned an incident does not authorize processing all information in the database. Technical permissions must remain within **the organization's valid processing scope**.
 
-### 6.1. Những câu hỏi cần hỏi trước khi cấp quyền
+### 6.1. Questions to Ask Before Granting Access
 
-1. Mục đích được xác định có liên quan đến hoạt động xử lý hiện có không?
-2. Dữ liệu nào thực sự cần cho thao tác và dữ liệu nào chỉ tình cờ nằm cùng bảng?
-3. Căn cứ và nghĩa vụ xử lý theo luật áp dụng đã được đánh giá chưa?
-4. Có dữ liệu của trẻ em, nhân viên, dữ liệu nhạy cảm hoặc người thứ ba không?
-5. Nếu có bên ngoài hỗ trợ, họ thuộc vai trò nào và giới hạn hợp đồng ra sao?
-6. Thông báo và khả năng thực hiện quyền của chủ thể có bị ảnh hưởng không?
-7. Có cách dùng ít dữ liệu hơn hoặc thao tác gián tiếp không?
-8. Có cần PIA/DPIA hoặc đánh giá thay đổi khi mức tác động tăng không?
-9. Dữ liệu được đọc có phải đang trong trạng thái hạn chế, giữ chứng cứ hoặc đã có quyết định xóa không?
-10. Có cần chuyển đánh giá pháp lý/compliance trước khi triển khai không?
+1. Does the defined purpose relate to an existing processing activity?
+2. Which data is genuinely needed for the action and which merely sits in the same table?
+3. Have legal bases and processing obligations under applicable law been assessed?
+4. Is children's data, employee data, sensitive data, or third-party data involved?
+5. If external parties assist, what is their role and contractual boundary?
+6. Are notices and data subject rights execution affected?
+7. Is there a lower-data or indirect approach?
+8. Is a PIA/DPIA or change assessment required as impact increases?
+9. Is the data being read under processing restriction, legal hold, or pending erasure?
+10. Must Legal/Compliance assess before proceeding?
 
-### 6.2. Khẩn cấp không phải một căn cứ xử lý chung
+### 6.2. Emergency Is Not a Blanket Processing Basis
 
-Một số khung pháp luật có điều kiện xử lý riêng trong hoàn cảnh khẩn cấp được xác định cụ thể. Nhưng **“chúng tôi cần sửa hệ thống ngay” không tự chứng minh đáp ứng các điều kiện đó**.
+Some legal frameworks have specific processing conditions for defined emergencies. Yet **“we need to fix the system right away” does not prove those conditions are met**.
 
-Đối với khôi phục nền tảng học tập, thường cần đánh giá mục đích vận hành/an ninh và phạm vi dữ liệu theo quy tắc áp dụng. Không được tự tuyên bố tất cả dữ liệu nhạy cảm, quyền riêng tư hoặc nghĩa vụ hợp đồng được miễn.
+For restoring a learning platform, operational/security purposes and data scopes must generally be assessed under applicable rules. Never declare all sensitive data, privacy rights, or contractual obligations waived.
 
-### 6.3. Không sử dụng quyền kỹ thuật để vượt quyền của chủ thể
+### 6.3. Never Use Technical Privileges to Override Subject Rights
 
-Nếu người dùng đã thực hiện lựa chọn hoặc quyền hợp lệ khiến một luồng xử lý phải dừng, tài khoản đặc quyền **không được coi là đường vòng** để khởi động lại luồng đó cho mục đích cũ.
+If a user exercised a valid choice or right halting a processing flow, privileged accounts **must not be treated as a bypass** to restart that flow for the old purpose.
 
-Một bản ghi được giữ hạn chế vì lý do pháp lý không mặc nhiên được dùng trong phân tích hay marketing. Việc kiểm tra/xử lý nó phải nằm trong **đúng mục đích được phép**.
+A record retained under legal restriction is not automatically usable for analytics or marketing. Checking/handling it must stay within **the exact permitted purpose**.
 
-## 7. Quyền tối thiểu ở nhiều lớp
+## 7. Multi-Layer Least Privilege
 
-### 7.1. Tài nguyên, hành động và ngữ cảnh
+### 7.1. Resources, Actions, and Context
 
-Có thể định nghĩa scope theo nhiều chiều:
+Scope can be defined across multiple dimensions:
 
-| Chiều | Ví dụ giới hạn |
+| Dimension | Scope example |
 | --- | --- |
-| **Môi trường** | Production chỉ với một dịch vụ, không tự mở mọi hệ thống. |
-| **Tài nguyên** | Bảng tiến độ của dịch vụ học, không phải toàn database. |
-| **Dữ liệu** | Trường trạng thái và timestamp; che email và nội dung bài làm. |
-| **Đối tượng** | Tập bản ghi liên quan ticket hoặc ID đã được xác định. |
-| **Hành động** | Chỉ đọc, không export, không sửa, không xem secret. |
-| **Mục đích** | Chẩn đoán sự cố đã xác định, không dùng cho báo cáo HR. |
-| **Thời gian** | Cửa sổ đã duyệt, tự hết hạn và giới hạn phiên. |
-| **Danh tính** | Một người xác thực, thiết bị/kênh quản trị được phép. |
-| **Bên nhận** | Không tự chia sẻ lại với nhóm khác, vendor hoặc công cụ AI. |
+| **Environment** | Production for one service only, not opening all systems automatically. |
+| **Resource** | Progress table of the learning service, not the whole database. |
+| **Data** | Status and timestamp fields; mask emails and assignment contents. |
+| **Subjects** | Record subset linked to the ticket or identified IDs. |
+| **Action** | Read-only, no export, no edit, no viewing secrets. |
+| **Purpose** | Diagnosing the defined incident, not HR reporting. |
+| **Time** | Approved window, auto-expiring and session-limited. |
+| **Identity** | One authenticated person, authorized admin device/channel. |
+| **Recipients** | No resharing with other teams, vendors, or AI tools. |
 
-**Least privilege** không chỉ là chọn role nhỏ hơn. Nếu role có thể đọc toàn bộ bài làm trong khi nhiệm vụ cần một mã lỗi, vẫn có thể quá rộng.
+**Least privilege** is not just picking a smaller role. If a role can read entire assignments when the task needs one error code, it remains overly broad.
 
-### 7.2. RBAC, ABAC và purpose-bound access
+### 7.2. RBAC, ABAC, and Purpose-Bound Access
 
-- **RBAC:** cấp theo vai trò như support, SRE, incident commander. Hữu ích nhưng không đủ mô tả mọi phạm vi.
-- **ABAC:** quyết định theo thuộc tính người dùng, tài nguyên, thời gian, tình huống, mức nhạy cảm hoặc môi trường.
-- **Purpose-bound access:** ràng buộc hoạt động với mục đích xử lý được xác định và điều kiện tương ứng.
-- **PAM/PIM:** kiểm soát việc kích hoạt danh tính đặc quyền, phiên, credential hoặc quyền quản trị.
+- **RBAC:** grants by role like support, SRE, incident commander. Useful yet insufficient to describe full scope.
+- **ABAC:** decides by attributes of user, resource, time, situation, sensitivity, or environment.
+- **Purpose-bound access:** binds operations to a defined processing purpose and corresponding conditions.
+- **PAM/PIM:** controls activation of privileged identities, sessions, credentials, or admin rights.
 
-Có thể kết hợp nhiều cơ chế. **Ghi `purpose_id` trên request không có tác dụng nếu backend bỏ qua hoặc người dùng tự điền mục đích giả**.
+Multiple mechanisms can combine. **Putting `purpose_id` on a request is useless if the backend ignores it or users supply fake purposes.**
 
-### 7.3. Dữ liệu nhạy cảm và cột thông tin
+### 7.3. Sensitive Data and Columns
 
-Không nên chỉ tạo một role `read_all` cho mọi chuyên viên hỗ trợ. Có thể cần các cách giảm tiếp xúc:
+Do not create a single `read_all` role for all support specialists. Ways to limit exposure include:
 
-- **Column masking:** che trường không cần.
-- **Row filtering:** chỉ các đối tượng liên quan.
-- **Proxy hoặc truy vấn mẫu:** cung cấp thao tác được kiểm soát thay vì SQL tùy ý.
-- **Approval riêng cho export:** việc tải hàng loạt cần điều kiện khác việc xem một bản ghi.
-- **Read-only replica có giới hạn:** chỉ nếu nội dung và vòng đời replica được quản trị.
-- **Audit truy vấn nhạy cảm:** ghi metadata phù hợp mà không lưu toàn bộ kết quả.
+- **Column masking:** hide unneeded fields.
+- **Row filtering:** only relevant records.
+- **Proxies or templated queries:** provide controlled operations instead of arbitrary SQL.
+- **Separate export approval:** bulk downloads need stricter conditions than viewing one record.
+- **Bounded read-only replicas:** only if replica contents and lifecycles are governed.
+- **Auditing sensitive queries:** log appropriate metadata without storing full results.
 
-### 7.4. Quyền đọc, sửa và xóa không nên gộp
+### 7.4. Never Merge Read, Edit, and Delete Permissions
 
-Truy cập để **xem** dữ liệu khác quyền **điều chỉnh** tiến độ hoặc **xóa** hồ sơ học tập. Một lỗi có thể được chẩn đoán chỉ bằng dữ liệu tổng hợp, trong khi sửa trạng thái thật cần kiểm tra thay đổi, rollback và thông báo phù hợp.
+Access to **view** data differs from permission to **adjust** progress or **delete** learning profiles. A bug can be diagnosed using aggregates, whereas editing real state requires change checks, rollback, and appropriate notifications.
 
-**Không tăng lên quyền ghi/xóa chỉ vì quyền đọc đang được cấp tạm.**
+**Never escalate to write/delete permissions merely because temporary read access was granted.**
 
-## 8. Quy trình cấp quyền tạm thời theo nhiệm vụ
+## 8. Task-Based Temporary Access Provisioning Workflow
 
-Một quy trình quản trị có thể dùng các bước:
+A governance workflow can follow these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Phát sinh nhiệm vụ cụ thể"] --> B["Thử phương án không cần dữ liệu hoặc ít quyền"]
-    B --> C{"Cần thêm quyền?"}
-    C -- "Không" --> D["Thực hiện theo quyền thông thường"]
-    C -- "Có" --> E["Nộp ticket: mục đích, scope, hành động, thời hạn"]
-    E --> F["Owner và Privacy/Security đánh giá khi cần"]
-    F --> G{"Phù hợp điều kiện và phạm vi?"}
-    G -- "Chưa" --> H["Thu hẹp, bổ sung, hoặc từ chối"]
+    A["Specific task arises"] --> B["Try options needing no real data or less privilege"]
+    B --> C{"Additional permissions needed?"}
+    C -- "No" --> D["Execute under normal permissions"]
+    C -- "Yes" --> E["Submit ticket: purpose, scope, actions, expiry"]
+    E --> F["Owner and Privacy/Security assess when needed"]
+    F --> G{"Meets conditions and scope?"}
+    G -- "Not yet" --> H["Narrow, supplement, or deny"]
     H --> E
-    G -- "Có" --> I["Người có thẩm quyền phê duyệt"]
-    I --> J["Kích hoạt JIT với hạn và policy"]
-    J --> K["Thực hiện qua kênh kiểm soát, ghi nhận"]
-    K --> L["Kết thúc sớm hoặc hết hạn"]
-    L --> M["Thu hồi role, token, session, job khi cần"]
-    M --> N["Kiểm chứng và review kết quả, dữ liệu đã xuất"]
-    N --> O["Đóng ticket, lưu bằng chứng tối thiểu"]
+    G -- "Yes" --> I["Authorized person approves"]
+    I --> J["Activate JIT with expiry and policy"]
+    J --> K["Execute via controlled channel, log"]
+    K --> L["End early or expire"]
+    L --> M["Revoke roles, tokens, sessions, jobs as needed"]
+    M --> N["Verify and review outcomes, exported data"]
+    N --> O["Close ticket, store minimal evidence"]
 ~~~
 
-Quy trình không phải công thức pháp lý. Các điểm chuyển chuyên trách và người phê duyệt cần phù hợp mức rủi ro, vai trò và cấu trúc tổ chức.
+Workflows are not legal formulas. Specialist escalations and approvers must fit risk level, roles, and organizational structure.
 
-### 8.1. Các trạng thái công việc nên có
+### 8.1. Recommended Workflow States
 
-| Trạng thái | Nghĩa |
+| State | Meaning |
 | --- | --- |
-| `draft` | Chưa đủ thông tin. |
-| `submitted` | Đã nộp, chờ đánh giá. |
-| `scope_review` | Đang thu hẹp dữ liệu, quyền và mục đích. |
-| `approval_pending` | Chờ người có thẩm quyền. |
-| `approved_not_active` | Đủ điều kiện phê duyệt nhưng chưa tới cửa sổ hoặc chưa kích hoạt. |
-| `active` | Quyền tạm đang có hiệu lực theo policy. |
-| `suspended` | Tạm dừng vì thay điều kiện hoặc rủi ro. |
-| `expired` | Đã qua mốc hiệu lực; phải kiểm chứng quyền đã mất tác dụng. |
-| `revoked` | Bị thu hồi trước hạn. |
-| `closure_review` | Đang kiểm tra phiên, bản xuất, công việc còn lại. |
-| `closed` | Có kết quả và bằng chứng hoàn tất. |
+| `draft` | Insufficient information. |
+| `submitted` | Submitted, awaiting assessment. |
+| `scope_review` | Narrowing data, permissions, and purpose. |
+| `approval_pending` | Awaiting authorized approver. |
+| `approved_not_active` | Conditions approved, yet window not started or not activated. |
+| `active` | Temporary access currently active per policy. |
+| `suspended` | Paused due to changed conditions or risk. |
+| `expired` | Past validity cutoff; must verify permissions lost effect. |
+| `revoked` | Revoked early before expiration. |
+| `closure_review` | Checking sessions, exports, remaining work. |
+| `closed` | Has outcomes and completion evidence. |
 
-**“Đã hết hạn trên ticket” không đồng nghĩa role, session và credential thực tế đã bị vô hiệu hóa.**
+**“Expired on the ticket” does not automatically mean actual roles, sessions, and credentials are disabled.**
 
-### 8.2. Phê duyệt có điều kiện
+### 8.2. Conditional Approval
 
-Một yêu cầu có thể được chấp thuận **chỉ nếu** công cụ ghi audit hoạt động, kho dữ liệu đã lọc trường và người thực hiện hoàn thành xác thực phù hợp.
+A request can be approved **only if** auditing works, the data store filters fields, and the actor completes appropriate authentication.
 
-Không cấp quyền trước rồi bổ sung kiểm soát sau khi sự kiện kết thúc. Nếu không thể đáp ứng điều kiện, cần đánh giá phương án khác hoặc từ chối theo quy trình.
+Never grant access upfront and add controls after the event ends. If conditions cannot be met, evaluate alternatives or deny per workflow.
 
-## 9. Phê duyệt: phân tách trách nhiệm và tránh “tự cấp quyền”
+## 9. Approval: Separation of Duties and Avoiding “Self-Approval”
 
-### 9.1. Những vai trò thường tham gia
+### 9.1. Typical Participating Roles
 
-- **Requester:** mô tả công việc và phạm vi.
-- **Business or incident owner:** xác nhận nhu cầu và mức độ khẩn cấp.
-- **Data/system owner:** xác nhận tài sản và mức truy cập phù hợp.
-- **Security/IAM/PAM:** thiết kế cơ chế kích hoạt, bảo vệ credential và thu hồi.
-- **Privacy/Legal/Compliance:** đánh giá vấn đề pháp lý, phạm vi dữ liệu, ngoại lệ và bằng chứng khi cần.
-- **Authorized approver:** ra quyết định trong phân cấp.
-- **Independent reviewer:** kiểm tra sau, nhất là trường hợp đặc quyền cao hoặc khẩn cấp.
+- **Requester:** describes work and scope.
+- **Business or incident owner:** confirms need and urgency.
+- **Data/system owner:** confirms assets and appropriate access level.
+- **Security/IAM/PAM:** designs activation, credential protection, and revocation.
+- **Privacy/Legal/Compliance:** assesses legal issues, data scope, exceptions, and evidence when needed.
+- **Authorized approver:** decides within delegated authority.
+- **Independent reviewer:** conducts post-review, especially for high-privilege or emergency cases.
 
-Không bắt mọi yêu cầu đơn giản đi qua cùng số cấp duyệt, nhưng **người xin không nên tự mặc định quyền phê duyệt cho chính rủi ro của mình**.
+Not every simple request needs the same number of approval tiers, yet **requesters should not default to approving their own risks**.
 
-### 9.2. Hai người kiểm tra trong tình huống nhạy cảm
+### 9.2. Dual Control in Sensitive Situations
 
-Với thao tác có thể xuất số lượng lớn dữ liệu, đổi quyền quản trị hoặc tác động đến tính toàn vẹn, có thể áp dụng **dual control/four-eyes** khi phù hợp.
+For actions capable of exporting bulk data, altering admin permissions, or impacting integrity, **dual control/four-eyes** can apply where appropriate.
 
-Đây là biện pháp nội bộ, không phải quy tắc pháp lý chung. Khi cần ứng phó khẩn cấp mà người thứ hai không liên lạc được, tổ chức phải có **phương án thay thế đã thiết kế và hậu kiểm**, thay vì phát sinh cách vượt kiểm soát tùy ý.
+This is an internal control, not a universal legal rule. When emergency response is needed and the second person is unreachable, the organization must have **pre-designed fallback procedures and post-review**, rather than ad-hoc control workarounds.
 
-### 9.3. Hạn chế xung đột lợi ích
+### 9.3. Limiting Conflicts of Interest
 
-Người đang bị điều tra về một truy vấn bất thường không nên tự phê duyệt việc xóa audit log liên quan. Một nhân viên sản phẩm không nên dùng quyền cấp dữ liệu để truy cập hồ sơ của đồng nghiệp vì tò mò.
+Someone under investigation for anomalous queries should not approve deleting related audit logs. A product employee should not use data-provisioning permissions to view a colleague's profile out of curiosity.
 
-Quy trình cần cơ chế **phân tách vai trò, giám sát và chuyển cấp** cho trường hợp xung đột.
+Workflows need **role separation, monitoring, and escalation** for conflicts.
 
-## 10. Thiết kế break-glass trước khi xảy ra sự cố
+## 10. Designing Break-Glass Before Incidents Strike
 
-**Break-glass** cần là một phần của khả năng phục hồi, không phải “bí quyết truyền tay” của một nhóm quản trị.
+**Break-glass** must be part of resilience engineering, not a “secret passed around” by an admin group.
 
-### 10.1. Những trường hợp có thể kích hoạt
+### 10.1. Valid Activation Cases
 
-Tùy tổ chức, ví dụ:
+Depending on the organization, e.g.:
 
-- Hệ thống danh tính thông thường không thể cấp quyền để khôi phục dịch vụ thiết yếu.
-- Đường quản trị chính gặp lỗi khi cần cô lập tác nhân gây hại hoặc khôi phục thành phần quan trọng.
-- Người có quyền khôi phục chính không thể truy cập trong tình huống nghiêm trọng đã được xác định.
-- Cần thao tác cấp cứu hệ thống nhằm ngăn tổn hại đang xảy ra, với điều kiện được phép và phạm vi kỹ thuật phù hợp.
+- Standard identity systems cannot grant permissions needed to restore an essential service.
+- Primary admin paths fail when needing to isolate a threat actor or recover a critical component.
+- Primary recovery holders are unreachable during a defined severe situation.
+- Emergency system action is needed to stop ongoing harm, under permitted conditions and appropriate technical scope.
 
-**Không nên** dùng break-glass chỉ vì người quản lý đang bận, yêu cầu thiếu ticket hoặc dự án muốn tránh quy trình bình thường.
+**Never** use break-glass just because a manager is busy, a request lacks a ticket, or a project wants to skip normal procedures.
 
-### 10.2. Cơ chế dự phòng phải thật sự độc lập
+### 10.2. Fallback Mechanisms Must Be Truly Independent
 
-Nếu tài khoản break-glass chỉ có thể đăng nhập thông qua **chính hệ thống IAM/SSO đang lỗi**, nó có thể không giúp khôi phục.
+If a break-glass account can only sign in via **the very IAM/SSO system that is down**, it cannot help recover.
 
-Cần đánh giá rủi ro phụ thuộc:
+Assess dependency risks:
 
-- Dùng kênh xác thực dự phòng có được bảo vệ, kiểm thử và quản trị không?
-- Có kiểm soát credential, khóa/thiết bị xác thực và quyền truy cập vật lý phù hợp không?
-- Nếu người phê duyệt chính không liên lạc được, ai được ủy quyền thay thế?
-- Thông báo và log có tiếp tục được gửi theo cơ chế phù hợp khi hạ tầng chính lỗi không?
-- Làm sao đối chiếu sự kiện sau khi hệ thống trung tâm phục hồi?
-- Khả năng khôi phục có tạo ra một tài khoản quyền cao **thường trực, không giám sát** không?
+- Is the fallback authentication channel protected, tested, and governed?
+- Are credentials, hardware keys/devices, and physical access appropriately controlled?
+- If the primary approver is unreachable, who is delegated as alternate?
+- Do notifications and logs still emit via appropriate mechanisms when primary infrastructure fails?
+- How will events be reconciled once the central system recovers?
+- Does recovery capability create an **unmonitored, permanent high-privilege account**?
 
-Không có một kiến trúc dự phòng đúng cho mọi hệ thống. Cần cân bằng **khả năng sử dụng trong khẩn cấp với rủi ro quyền thường trực**, bảo vệ credential và hậu kiểm.
+No single backup architecture fits every system. Balance **usability during emergencies with standing-privilege risk**, credential protection, and post-review.
 
-### 10.3. Xác thực và quản lý thông tin truy cập
+### 10.3. Authentication and Credential Management
 
-Các lựa chọn kỹ thuật có thể bao gồm kho credential có kiểm soát, tài khoản chuyên dùng được bảo vệ, cơ chế người được ủy quyền nhận quyền hoặc token có thời hạn. Những lựa chọn này cần thiết kế phù hợp hạ tầng, kiểm soát vật lý/kỹ thuật và khả năng hoạt động khi mất kết nối.
+Technical options can include controlled credential vaults, protected dedicated accounts, delegated access release mechanisms, or time-bound tokens. Choices must fit infrastructure, physical/technical controls, and offline resilience.
 
-Nguyên tắc:
+Principles:
 
-1. Danh tính hoặc người sử dụng phải quy thuộc được.
-2. Credential được bảo vệ, không lưu plaintext trong tài liệu/chat.
-3. Không dùng tài khoản khẩn cấp cho công việc hằng ngày.
-4. Phát hiện khi tài khoản khẩn được sử dụng.
-5. Chỉ cho phép thao tác tối thiểu cần khôi phục.
-6. Sau sự kiện, thu hồi/đổi credential hoặc khôi phục trạng thái bảo vệ theo quy trình.
-7. Kiểm tra định kỳ khả năng sử dụng và kiểm soát truy cập.
+1. Identity or operator must be attributable.
+2. Credentials are protected—never stored in plaintext in docs/chats.
+3. Never use emergency accounts for daily work.
+4. Detect whenever emergency accounts are used.
+5. Permit only minimal operations required for recovery.
+6. Post-event, revoke/rotate credentials or restore protected state per process.
+7. Test usability and access controls periodically.
 
-### 10.4. Thủ tục khi kênh phê duyệt không sẵn sàng
+### 10.4. Procedures When Approval Channels Are Unavailable
 
-Tổ chức nên quy định trước:
+Organizations should define upfront:
 
-- Ngưỡng tình huống thực sự nghiêm trọng.
-- Ai có quyền tuyên bố kích hoạt.
-- Bằng chứng cần ghi tối thiểu ngay lúc khẩn cấp.
-- Những kiểm soát không thể bỏ qua.
-- Những biện pháp thay thế khi không thể có phê duyệt đồng thời.
-- Ai được thông báo sớm nhất có thể.
-- Thời điểm hậu kiểm, cách xử lý truy cập bất thường.
-- Hành động thu hồi và bảo toàn dữ liệu cần thiết.
+- Thresholds for genuinely severe situations.
+- Who holds authority to declare activation.
+- Minimal evidence recorded immediately during the emergency.
+- Non-bypassable controls.
+- Compensating measures when contemporaneous approval is impossible.
+- Who gets notified at the earliest possible moment.
+- Timing of post-review and handling anomalous access.
+- Necessary revocation and data preservation actions.
 
-**Hậu kiểm không phải phê duyệt hồi tố để xóa bỏ xử lý dữ liệu trái quy định đã xảy ra.**
+**Post-review is not retroactive approval to whitewash unlawful data processing that already occurred.**
 
-## 11. Vòng đời một phiên break-glass
+## 11. Lifecycle of a Break-Glass Session
 
 ~~~mermaid
 flowchart TD
-    A["Sự cố nghiêm trọng được xác định"] --> B["Kiểm tra giải pháp thông thường còn dùng được không"]
-    B --> C{"Đủ tiêu chí khẩn cấp?"}
-    C -- "Không" --> D["Trở về JIT/approval thông thường"]
-    C -- "Có" --> E["Kích hoạt theo runbook khẩn đã thiết kế"]
-    E --> F["Ghi incident, danh tính, lý do, scope"]
-    F --> G["Cấp quyền tối thiểu khả dụng, cảnh báo giám sát"]
-    G --> H["Thao tác qua kênh được kiểm soát"]
-    H --> I["Khôi phục/dừng thiệt hại và kết thúc phiên"]
-    I --> J["Thu hồi quyền, khóa/token/session; kiểm chứng"]
-    J --> K["Hậu kiểm: ai làm gì, truy cập dữ liệu nào"]
-    K --> L{"Có sai lệch / sự cố dữ liệu?"}
-    L -- "Có" --> M["Chuyển xử lý sự cố/nghĩa vụ pháp lý"]
-    L -- "Không" --> N["Đóng báo cáo và cải tiến runbook"]
+    A["Severe incident identified"] --> B["Check if standard solutions still work"]
+    B --> C{"Meets emergency criteria?"}
+    C -- "No" --> D["Return to standard JIT/approval"]
+    C -- "Yes" --> E["Activate per pre-designed emergency runbook"]
+    E --> F["Log incident, identity, reason, scope"]
+    F --> G["Grant minimal usable privilege, trigger monitoring alerts"]
+    G --> H["Operate via controlled channel"]
+    H --> I["Recover/halt harm and end session"]
+    I --> J["Revoke permissions, keys/tokens/sessions; verify"]
+    J --> K["Post-review: who did what, which data accessed"]
+    K --> L{"Any discrepancy / data incident?"}
+    L -- "Yes" --> M["Escalate to incident/legal obligations handling"]
+    L -- "No" --> N["Close report and improve runbook"]
     M --> N
 ~~~
 
-**Hạn truy cập khẩn nên ngắn và tương xứng theo thiết kế tổ chức**, nhưng không dùng một số giờ cố định như căn cứ pháp lý chung. Trong trường hợp đặc biệt, gia hạn hoặc tái kích hoạt vẫn phải có kiểm soát, lý do và bằng chứng.
+**Emergency durations should be short and proportionate per organizational design**, without treating a fixed hour count as a universal legal basis. In exceptional cases, renewal or reactivation still requires controls, justification, and evidence.
 
-### 11.1. Kích hoạt không đồng nghĩa đọc dữ liệu
+### 11.1. Activation Does Not Mean Reading Data
 
-Một tài khoản khẩn có thể có nhiệm vụ **khôi phục IAM, sửa cấu hình mạng hoặc khởi động dịch vụ** mà không cần đọc thông tin cá nhân. Nếu có thể chia quyền khẩn cấp **hạ tầng** và quyền đọc **nội dung dữ liệu**, hãy cân nhắc tách biệt.
+An emergency account may be tasked with **restoring IAM, fixing network config, or restarting services** without reading personal info. Whenever **infrastructure** recovery rights and **data-content** reading rights can be separated, consider separating them.
 
-### 11.2. Giới hạn sau khi đã khôi phục
+### 11.2. Limits Once Recovered
 
-Khi đường quản trị thông thường hoạt động lại, các phiên khẩn cần dừng, quyền tạm được gỡ và những thao tác tiếp theo trở lại quy trình thường lệ. Không để phiên break-glass trở thành “lối đi tắt” được dùng nhiều tuần sau sự cố.
+When normal admin paths resume, emergency sessions must stop, temporary privileges must be stripped, and subsequent actions must return to standard workflows. Never let a break-glass session become a “shortcut” used for weeks after an incident.
 
-## 12. Cấp quyền bằng công cụ kỹ thuật
+## 12. Provisioning Permissions with Technical Tools
 
-### 12.1. JIT role activation
+### 12.1. JIT Role Activation
 
-Hệ thống có thể định nghĩa một vai trò **đủ khả năng thực hiện công việc nhưng mặc định không hoạt động**, rồi kích hoạt theo request cụ thể có hạn.
+Systems can define a role **capable of performing the job yet inactive by default**, activated only per time-bound specific request.
 
-Cần kiểm tra:
+Verify:
 
-- User đã xác thực và thuộc nhóm đủ điều kiện chưa?
-- Request/ticket còn hợp lệ không?
-- Mục đích đã được đánh giá chưa?
-- Quyền được kích hoạt trên **đúng tài nguyên** không?
-- Có MFA hoặc xác thực tăng cường phù hợp không?
-- Token/session nào có khả năng tồn tại sau hạn?
-- Có thể thu hồi sớm và kiểm chứng không?
+- Is the user authenticated and in an eligible group?
+- Is the request/ticket still valid?
+- Has the purpose been assessed?
+- Is permission activated on the **exact resource**?
+- Is MFA or step-up authentication enforced where appropriate?
+- Can any tokens/sessions outlive expiration?
+- Can it be revoked early and verified?
 
-### 12.2. Session broker và thao tác trung gian
+### 12.2. Session Brokers and Mediated Operations
 
-Một **bastion hoặc proxy đặc quyền** có thể giúp người xử lý thực hiện thao tác qua kênh kiểm soát thay vì lấy credential gốc. Nó có thể giới hạn command, kết nối, phiên và ghi lại metadata phù hợp.
+A **bastion or privileged proxy** lets handlers execute operations via a controlled channel instead of obtaining raw credentials. It can restrict commands, connections, sessions, and record appropriate metadata.
 
-Tuy nhiên, **ghi toàn bộ màn hình hoặc câu lệnh SQL kèm giá trị người dùng** có thể làm tăng dữ liệu nhạy cảm trong hệ thống audit. Cần xác định cách lưu bản ghi phiên theo mục đích, khả năng che dữ liệu, quyền xem và thời hạn.
+However, **recording full screens or SQL statements with user values** can multiply sensitive data inside audit systems. Define how session recordings are stored by purpose, masking capabilities, viewing rights, and retention.
 
-### 12.3. Secret rotation và token TTL
+### 12.3. Secret Rotation and Token TTLs
 
-Khi hết hạn, việc xóa role trong IAM có thể chưa vô hiệu ngay token đã được cấp, kết nối database đang mở hoặc job đang chạy. Hệ thống cần xác định:
+Upon expiry, removing an IAM role may not immediately invalidate already-issued tokens, open database connections, or running jobs. Determine:
 
-- Token/JWT đã cấp còn hiệu lực bao lâu?
-- Có khả năng **revocation/introspection** khi cần không?
-- Session còn sống có bị kiểm tra lại quyền không?
-- Kết nối cơ sở dữ liệu có quyền trong cả vòng đời session không?
-- Credential tạm có được hủy hoặc quay vòng không?
-- Job bắt đầu trước hạn có thể tiếp tục sau khi quyền bị thu hồi không?
+- How long do issued tokens/JWTs remain valid?
+- Is **revocation/introspection** supported when needed?
+- Do live sessions re-check permissions?
+- Do database connections hold privileges for the entire connection lifetime?
+- Are temporary credentials destroyed or rotated?
+- Can a job started before expiry keep running after access revocation?
 
-**Một trường `expires_at` không tự làm vô hiệu mọi phương thức sử dụng quyền.**
+**An `expires_at` field alone does not invalidate every avenue of permission use.**
 
-## 13. Kiểm tra quyền tại thời điểm thực thi
+## 13. Checking Permissions at Execution Time
 
-### 13.1. Vì sao check lúc phát token chưa đủ?
+### 13.1. Why Checking Only at Token Issuance Is Not Enough
 
-Một kỹ sư kích hoạt quyền lúc 09:00, hết hạn lúc 10:00. Token cache vẫn sống đến 16:00; job xử lý khối dữ liệu được enqueue lúc 09:30 nhưng chạy lúc 11:00.
+An engineer activates permissions at 09:00, expiring at 10:00. Token cache lives until 16:00; a bulk data job is enqueued at 09:30 yet executes at 11:00.
 
-Nếu hệ thống chỉ xét quyền lúc đăng nhập hoặc lúc enqueue, quyền “tạm” **trên thực tế có thể kéo dài hơn dự kiến**.
+If the system only checks permissions at login or enqueue time, “temporary” access **effectively lasts longer than intended**.
 
-### 13.2. Pseudocode kiểm tra quyền
+### 13.2. Authorization Check Pseudocode
 
 ~~~typescript
 type AccessDecision =
@@ -479,8 +479,8 @@ function evaluateTemporaryAccess(input: {
   subjectRestrictionApplies: boolean;
   mandatoryRequirementsMet: boolean;
 }): AccessDecision {
-  // Minh họa logic ranh giới truy cập; dữ liệu policy và trạng thái
-  // phải lấy từ hệ thống đáng tin cậy, không tin các boolean client.
+  // Illustrative access-boundary logic; policies and state
+  // must come from trusted systems, never trust client booleans.
   if (!input.mandatoryRequirementsMet) {
     return { action: "deny", reason: "Mandatory requirements not met" };
   }
@@ -515,21 +515,21 @@ function evaluateTemporaryAccess(input: {
 }
 ~~~
 
-Hàm này **không tự xác định luật, quyền của chủ thể hay tính hợp lệ của một trường hợp khẩn cấp**. Hệ thống thật phải kiểm tra role, đối tượng dữ liệu, thuộc tính nhạy cảm, tình huống, thẩm quyền người yêu cầu, phiên bản grant, race condition, token/session và mức bảo đảm của nguồn chính sách.
+This function **does not determine law, subject rights, or emergency validity**. Real systems must check roles, data subjects, sensitivity attributes, context, requester authority, grant versions, race conditions, tokens/sessions, and policy-source assurance.
 
-### 13.3. Kiểm soát “fail closed” và đường khẩn cấp
+### 13.3. “Fail Closed” Controls and Emergency Paths
 
-Đối với truy cập dữ liệu nhạy cảm, khi không xác minh được quyền, không nên mặc định **cho phép mọi truy cập**. Nhưng một tổ chức cũng phải thiết kế **kênh khẩn cấp riêng có kiểm soát** để không tự làm mất khả năng khôi phục trong sự cố IAM.
+For sensitive data access, when permissions cannot be verified, do not default to **allowing all access**. Yet an organization must also design a **separate controlled emergency channel** so it does not lock itself out during an IAM outage.
 
-Điểm quan trọng là **đường break-glass có điều kiện rõ**, không phải thay bất kỳ lỗi kiểm tra quyền nào bằng `allow_all=true`.
+The key is a **break-glass path with clear conditions**, not replacing every authorization failure with `allow_all=true`.
 
-### 13.4. Không tin ticket ID do client tự nhập
+### 13.4. Never Trust Client-Supplied Ticket IDs
 
-Có ticket không đủ để cấp quyền. Backend cần kiểm tra ticket còn hiệu lực, người đề nghị được xác thực, scope đã duyệt, phiên bản grant và các điều kiện còn đáp ứng.
+Having a ticket is not enough to grant access. The backend must verify the ticket is active, the requester is authenticated, scope was approved, grant version matches, and conditions remain satisfied.
 
-## 14. Ví dụ mô hình grant và nhật ký
+## 14. Example Grant Model and Audit Event
 
-### 14.1. Mẫu YAML grant tạm thời
+### 14.1. Sample Temporary Grant YAML
 
 ~~~yaml
 grant_id: TEMP-ACCESS-DEMO-006
@@ -569,9 +569,9 @@ closure:
 status: illustrative_not_effective
 ~~~
 
-Đây là **mẫu chưa phê duyệt**, không phải một quyền đã tồn tại. Dữ liệu thật và ticket phải được xác định đúng phạm vi trước khi kích hoạt.
+This is an **unapproved template**, not an active grant. Real data and tickets must be properly scoped before activation.
 
-### 14.2. Mẫu sự kiện audit tối thiểu
+### 14.2. Minimal Audit Event Sample
 
 ~~~json
 {
@@ -590,580 +590,580 @@ status: illustrative_not_effective
 }
 ~~~
 
-Sự kiện cần đủ để điều tra, đối chiếu quyền và thời gian nhưng **không nên tự chép email, bài làm, mật khẩu hoặc nội dung nhạy cảm vào audit log** chỉ để chứng minh ai đã truy cập.
+Events must suffice to investigate and reconcile permissions and timestamps, yet **should never copy emails, assignments, passwords, or sensitive contents into audit logs** just to prove who accessed them.
 
-### 14.3. Trạng thái grant và trạng thái phiên
+### 14.3. Grant State vs. Session State
 
-Nên tách:
+Separate:
 
-- **Grant state:** quyền được duyệt, đang hiệu lực, bị đình chỉ, thu hồi, hết hạn.
-- **Session state:** phiên đã mở, bị đóng, còn kết nối hoặc token tồn.
-- **Task state:** tác vụ async đã bắt đầu/chạy xong/lỗi.
-- **Data outcome:** dữ liệu có bị xuất/sửa/xóa hoặc phát sinh bản sao không.
-- **Review state:** đã hậu kiểm, có phát hiện và khắc phục chưa.
+- **Grant state:** approved, active, suspended, revoked, expired.
+- **Session state:** open, closed, lingering connections, or active tokens.
+- **Task state:** async jobs started/completed/failed.
+- **Data outcome:** whether data was exported/edited/deleted or generated copies.
+- **Review state:** post-reviewed, findings identified and remediated.
 
-Một hồ sơ `grant.status=revoked` chưa chứng minh mọi session, job và bản xuất đã được xử lý.
+`grant.status=revoked` alone does not prove every session, job, and export was handled.
 
-## 15. Ghi nhận và giám sát truy cập: đủ để giải trình, không thu thừa
+## 15. Logging and Monitoring Access: Accountable Without Over-Collecting
 
-### 15.1. Những dữ liệu audit nên cân nhắc
+### 15.1. Audit Fields to Consider
 
-| Trường thông tin | Mục đích |
+| Information field | Purpose |
 | --- | --- |
-| Người/nguồn truy cập đã xác thực | Quy thuộc trách nhiệm. |
-| Grant, role, phiên bản quyền | Biết điều kiện đã cấp khi sự kiện xảy ra. |
-| Ticket, sự cố hoặc purpose | Đối chiếu mục đích hợp lệ. |
-| Tài nguyên và loại thao tác | Xác định phạm vi truy cập thực tế. |
-| Thời điểm và kết quả | Kiểm tra nằm trong cửa sổ không. |
-| Dấu hiệu export, khối lượng, truy vấn bất thường | Phát hiện rủi ro vượt scope. |
-| Phiên/công cụ/điểm truy cập | Hỗ trợ điều tra khi có sai lệch. |
-| Liên kết bằng chứng an toàn | Truy xuất chi tiết khi thật sự cần. |
+| Authenticated actor/source | Attribute accountability. |
+| Grant, role, permission version | Know conditions granted when event occurred. |
+| Ticket, incident, or purpose | Cross-check valid purpose. |
+| Resource and action type | Determine actual access scope. |
+| Timestamp and decision outcome | Verify within valid window. |
+| Export signals, volume, anomalous queries | Detect out-of-scope risks. |
+| Session/tool/access point | Aid investigation on discrepancy. |
+| Safe evidence link | Retrieve details only when genuinely needed. |
 
-Không có một mẫu audit bắt buộc giống nhau cho mọi hệ thống; độ chi tiết phải phù hợp rủi ro, nghĩa vụ và tính cần thiết.
+No single mandatory audit schema fits every system; granularity must fit risk, obligations, and necessity.
 
-### 15.2. Phân biệt log truy cập với nội dung truy cập
+### 15.2. Distinguish Access Logs from Accessed Contents
 
-Audit cần ghi rằng một người đã xem một đối tượng theo scope nào. **Điều đó không luôn đòi lưu bản sao nội dung dữ liệu đã xem.**
+Audits must record that someone viewed an object under a given scope. **That does not always require storing copies of the data values viewed.**
 
-Ví dụ, ghi “đã truy vấn 12 dòng trạng thái đồng bộ” có thể hữu ích hơn lưu 12 email, điểm kiểm tra và nội dung bài tập trong hệ thống giám sát.
+For example, logging “queried 12 sync-status rows” is often more useful than storing 12 emails, test scores, and assignment texts in the monitoring system.
 
-### 15.3. Session recording có thể tạo dữ liệu nhạy cảm mới
+### 15.3. Session Recording Can Create New Sensitive Data
 
-Ghi hình phiên hoặc transcript lệnh có thể lộ dữ liệu hiển thị trên màn hình, mật khẩu, token và nội dung hồ sơ. Cần đánh giá:
+Screen recordings or command transcripts can expose on-screen data, passwords, tokens, and profile contents. Evaluate:
 
-- Có cần ghi toàn bộ không hay metadata đủ?
-- Có cách che/redact nội dung và secret không?
-- Ai được xem bản ghi, trong trường hợp nào?
-- Bản ghi lưu bao lâu, ở đâu và được bảo vệ thế nào?
-- Có yêu cầu thông báo/điều kiện riêng đối với nhân viên, nhà cung cấp hoặc người liên quan không?
+- Is full recording needed or does metadata suffice?
+- Can contents and secrets be masked/redacted?
+- Who may view recordings, under what conditions?
+- How long, where, and how safely are recordings stored?
+- Are there specific notice/condition requirements for employees, vendors, or affected individuals?
 
-**Giám sát đặc quyền cũng là hoạt động xử lý dữ liệu cần quản trị quyền riêng tư.**
+**Privileged monitoring is itself a data processing activity requiring privacy governance.**
 
-### 15.4. Không được tự xóa hoặc sửa nhật ký để tránh hậu kiểm
+### 15.4. Never Allow Self-Deleting or Editing Logs to Evade Post-Review
 
-Những quyền được dùng trong tình huống khẩn cấp không nên cho phép người thực hiện tự sửa mất toàn bộ bằng chứng truy cập nếu có thể thiết kế tách biệt. Nhật ký cần bảo vệ tính toàn vẹn, khả năng truy xuất theo thẩm quyền, thời hạn và quyền liên quan.
+Privileges used during emergencies should not let the actor erase all access evidence wherever separation is technically feasible. Logs need integrity protection, authorized retrievability, retention limits, and matching rights controls.
 
-## 16. Xuất dữ liệu: quyền xem khác quyền sao chép
+## 16. Exporting Data: Viewing Rights Differ from Copying Rights
 
-Một phiên truy cập có thời hạn có thể gây rủi ro dài hạn nếu trong vài phút người dùng tải xuống toàn bộ hồ sơ.
+A time-limited session can still cause long-term risk if within a few minutes the user downloads entire profiles.
 
-### 16.1. Phân loại mức hành động
+### 16.1. Classifying Action Levels
 
-| Hành động | Rủi ro thường cần xem |
+| Action | Risks typically requiring review |
 | --- | --- |
-| Xem chỉ số tổng hợp | Khả năng nhận diện lại nhóm nhỏ và mục đích dùng số liệu. |
-| Xem một bản ghi đã che | Nội dung còn có thể nhận diện, quyền truy cập theo đối tượng. |
-| Truy vấn tùy ý trong production | Vượt phạm vi, liên kết dữ liệu, ảnh hưởng tải hệ thống. |
-| Xuất CSV/bảng tính | Bản sao mới khó thu hồi, lưu trên thiết bị và chia sẻ lại. |
-| Chụp màn hình hoặc dán vào ticket | Bản sao nằm ngoài kho dữ liệu có quản trị chính. |
-| Gửi dữ liệu cho vendor hoặc công cụ AI | Bên nhận, mục đích mới, hợp đồng, lưu giữ và dữ liệu dẫn xuất. |
-| Chỉnh sửa/xóa dữ liệu | Tính toàn vẹn, quyền của chủ thể, khả năng rollback và bằng chứng. |
+| View aggregated metrics | Small-group re-identification and metric usage purpose. |
+| View one masked record | Remaining identifiability, object-level authorization. |
+| Arbitrary queries in production | Out-of-scope access, data linking, system load impact. |
+| Export CSV/spreadsheets | Hard-to-revoke copies, device storage, onward sharing. |
+| Screenshot or paste into tickets | Copies outside governed primary stores. |
+| Send data to vendors or AI tools | Recipients, new purposes, contracts, retention, and derived data. |
+| Edit/delete data | Integrity, subject rights, rollback capability, and evidence. |
 
-### 16.2. Đặt quyền export thành quyền riêng
+### 16.2. Make Export a Separate Permission
 
-Trong tình huống cần kiểm tra một bản ghi, không tự cấp `export_all`. Có thể dùng:
+When a record must be inspected, never auto-grant `export_all`. Options:
 
-- Kết quả có giới hạn số dòng/field.
-- Công cụ xem qua proxy, giới hạn tải xuống.
-- Phê duyệt thêm cho export hàng loạt.
-- Dùng dữ liệu giả hoặc bản đã giảm nhận diện phù hợp để chia sẻ lỗi.
-- DLP hoặc kiểm soát đường chia sẻ trong phạm vi thực tế.
-- Lịch và cơ chế xử lý tệp tạm, cache, log sau kết thúc.
+- Row/field-limited query results.
+- View-only proxy tools restricting downloads.
+- Extra approval for bulk exports.
+- Fake data or properly reduced-identifiability versions for sharing bugs.
+- DLP or sharing controls within practical scope.
+- Schedule and mechanism to dispose of temp files, caches, and logs afterward.
 
-Không hứa “không ai có thể chụp màn hình” nếu không kiểm chứng được điều đó; quản trị cả **quy trình con người và kỹ thuật**.
+Never promise “nobody can take screenshots” unless verifiable; govern both **human workflows and technical controls**.
 
-### 16.3. Việc kết thúc quyền không tự xóa bản đã xuất
+### 16.3. Ending Access Does Not Delete Exported Copies
 
-Nếu người dùng đã tải CSV xuống, hết hạn IAM không làm file biến mất. Trước khi đóng hồ sơ, cần xác định **có xuất dữ liệu không, vị trí tệp, người nhận, mục đích, thời hạn và phương án xử lý**.
+If a user already downloaded a CSV, IAM expiration does not erase the file. Before closing the record, verify **whether data was exported, file locations, recipients, purpose, expiry, and disposal plan**.
 
-## 17. Truy cập tạm với nhân viên hỗ trợ và nhà cung cấp
+## 17. Temporary Access for Support Staff and Vendors
 
-### 17.1. Nhân viên hỗ trợ
+### 17.1. Support Staff
 
-Bộ phận hỗ trợ thường cần xem thông tin tài khoản, tiến độ hoặc yêu cầu của người học. Nên thiết kế **công cụ hỗ trợ theo tác vụ**:
+Support often needs to view account info, progress, or learner requests. Design **task-based support tools**:
 
-- Chỉ xem những thông tin cần giải quyết yêu cầu.
-- Có mã ticket và ràng buộc đối tượng.
-- Không hiển thị trường nhạy cảm nếu không cần.
-- Không có quyền xem hàng loạt thông tin người dùng.
-- Theo dõi những lần xem bất thường hoặc không liên quan ticket.
-- Hạn chế bản sao trong email/chat hỗ trợ.
+- View only info needed to resolve the request.
+- Require ticket IDs and object binding.
+- Hide sensitive fields when unnecessary.
+- No bulk viewing across all users.
+- Monitor anomalous views or views unrelated to tickets.
+- Restrict copies in support emails/chats.
 
-Đừng buộc mọi nhân viên hỗ trợ vào production database chỉ vì chưa có màn hình admin phù hợp.
+Never force all support staff into the production database just because an appropriate admin UI was never built.
 
-### 17.2. Nhà cung cấp kỹ thuật
+### 17.2. Technical Vendors
 
-Khi bên ngoài cần sửa lỗi, có thêm những câu hỏi:
+When external parties must fix bugs, additional questions arise:
 
-1. Bên nào quyết định mục đích và bên nào xử lý theo chỉ dẫn?
-2. Hợp đồng, phạm vi dịch vụ và điều kiện bảo mật/dữ liệu đã được đánh giá chưa?
-3. Nhà cung cấp được cấp quyền gì và ai chịu trách nhiệm phê duyệt?
-4. Có cần thấy dữ liệu người dùng thật không, hay chỉ log đã che?
-5. Có thể dùng session broker hoặc thao tác qua người nội bộ không?
-6. Có bên phụ, công cụ từ xa, bản ghi phiên hoặc dữ liệu chuyển đi nơi khác không?
-7. Quyền và bản sao dữ liệu được thu hồi/xử lý khi công việc kết thúc thế nào?
+1. Who determines purposes and who processes on instruction?
+2. Have contracts, service scopes, and security/data conditions been evaluated?
+3. What permissions does the vendor receive and who approves?
+4. Do they actually need real user data, or only redacted logs?
+5. Can a session broker or internal operator mediation be used?
+6. Are there subprocessors, remote tools, session recordings, or cross-location transfers?
+7. How are access and data copies revoked/handled when work finishes?
 
-**Hợp đồng đã ký không tự cho phép tài khoản vendor xem mọi dữ liệu**, và một ticket support không thay căn cứ/điều kiện chia sẻ theo luật áp dụng.
+**A signed contract does not automatically permit vendor accounts to view all data**, and a support ticket does not replace sharing bases/conditions under applicable law.
 
-### 17.3. Tài khoản nhà thầu khi kết thúc hợp đồng
+### 17.3. Contractor Accounts at Contract End
 
-Quyền tạm có thể hết hạn đúng trên hệ thống A nhưng vẫn còn tài khoản VPN, kho log hoặc token của công cụ B. Cần một **inventory danh tính–tài nguyên–credential** và cơ chế offboarding đủ bao phủ.
+Temporary access might expire properly on System A while VPN accounts, log stores, or Tool B tokens remain live. Maintain an **identity–resource–credential inventory** and thorough offboarding workflow.
 
-## 18. Tài khoản dịch vụ và automation không được “mượn” đường khẩn
+## 18. Service Accounts and Automation Must Not “Borrow” Emergency Paths
 
-### 18.1. Danh tính máy khác danh tính con người
+### 18.1. Machine Identities Differ from Human Identities
 
-Một job chạy định kỳ có thể cần đọc dữ liệu cá nhân để thực hiện mục đích đã xác định. Nó nên dùng **service identity** với quyền riêng, thay vì tái sử dụng tài khoản khẩn hoặc tài khoản quản trị của nhân viên.
+A scheduled job may need to read personal data for a defined purpose. It should use a **service identity** with dedicated permissions, rather than reusing emergency or employee admin accounts.
 
-### 18.2. Phân biệt ba nguy cơ
+### 18.2. Three Distinct Risks
 
-| Nguy cơ | Biện pháp |
+| Risk | Measure |
 | --- | --- |
-| Secret của job không có hạn, chia sẻ rộng. | Quản lý credential/rotation, cấp quyền theo dịch vụ. |
-| Job thực thi bằng quyền cũ sau khi mục đích kết thúc. | Kiểm tra policy và trạng thái hiện hành tại thời điểm chạy. |
-| Job ghi dữ liệu cá nhân vào log/queue ngoài mục đích. | Tối thiểu hóa payload, retention cho log và queue, giám sát. |
+| Job secrets lack expiry, shared broadly. | Credential management/rotation, per-service permissions. |
+| Job runs under old permissions after purpose ends. | Check current policy and state at execution time. |
+| Job logs personal data into out-of-purpose logs/queues. | Payload minimization, log/queue retention, monitoring. |
 
-### 18.3. Không đặt tất cả phụ thuộc vào một tài khoản siêu quyền
+### 18.3. Do Not Depend on One Super-Privileged Account
 
-Một service account dùng được để sửa mọi database vừa làm tăng bề mặt rủi ro vừa gây khó quy thuộc. Nên tách nhiệm vụ, scope và người quản lý theo hệ thống.
+A single service account able to edit every database expands blast radius and obscures attribution. Separate tasks, scopes, and owners by system.
 
-## 19. Mối liên hệ với yêu cầu quyền của chủ thể dữ liệu
+## 19. Relationship to Data Subject Rights Requests
 
-### 19.1. Truy cập theo yêu cầu quyền không đồng nghĩa quyền tùy ý xem
+### 19.1. Rights-Request Access Does Not Mean Arbitrary Viewing
 
-Một người gửi yêu cầu truy cập hoặc sửa dữ liệu. Nhân viên xử lý có thể cần xem hồ sơ liên quan để tìm nguồn và đáp ứng quyền. Nhưng họ cần **mục đích, phạm vi, xác minh tương xứng và kênh xử lý phù hợp**, không dùng yêu cầu đó để mở toàn bộ lịch sử hoặc dữ liệu người khác ngoài phạm vi.
+Someone submits an access or rectification request. Handlers may need to inspect related profiles to locate sources and fulfill rights. Yet they need **purpose, scope, proportionate verification, and dedicated channels**, without using the request to open full histories or unrelated third-party data.
 
-### 19.2. Không tạo “ngoại lệ DSAR” bằng cách xin quyền admin
+### 19.2. Do Not Create a “DSAR Exception” by Requesting Admin Rights
 
-Nếu một hệ thống chưa có API để thực hiện yêu cầu xóa, có thể cần thao tác kỹ thuật được kiểm soát. Nhưng **grant admin không tự cho phép bỏ qua các điều kiện hoặc thời hạn pháp lý** của quyền.
+If a system lacks an API to execute erasure, controlled technical operations may be required. Yet **an admin grant does not waive statutory conditions or deadlines** for rights.
 
-Pháp chế/privacy xác định quyền và ngoại lệ; kỹ thuật thực thi trong scope; compliance/DSAR theo dõi bằng chứng và phản hồi. Không hứa đã xóa toàn bộ khi mới chạy tác vụ một nguồn.
+Legal/privacy determines rights and exceptions; engineering executes in scope; compliance/DSAR tracks evidence and responses. Never promise full deletion after running a task on only one source.
 
-### 19.3. Quyền riêng của dữ liệu người thứ ba
+### 19.3. Privacy of Third-Party Data
 
-Một yêu cầu truy cập bài tập có thể chứa thông tin của giảng viên, bạn học hoặc người xuất hiện trong file. Khi cấp quyền tạm để xử lý, cần đánh giá **bảo vệ người thứ ba**, redaction và giới hạn bản sao, không để mọi người có ticket đều đọc nội dung không liên quan.
+An assignment access request may contain info about instructors, peers, or people appearing in files. When granting temporary access to handle it, assess **third-party protection**, redaction, and copy limits—do not let everyone with the ticket read unrelated contents.
 
-### 19.4. Hạn chế xử lý hoặc legal hold
+### 19.4. Restriction of Processing or Legal Hold
 
-Có thể có dữ liệu được giữ vì một mục đích hạn chế đã được xác định. Việc cấp quyền tạm không có nghĩa được dùng dữ liệu đó cho phân tích hành vi hoặc quảng cáo.
+Data may be retained for a defined restricted purpose. Granting temporary access does not allow using that data for behavioral analytics or advertising.
 
-**Thẩm quyền truy cập một nguồn dữ liệu khác với quyền xử lý dữ liệu cho một mục đích mới.**
+**Authority to access a data source differs from permission to process data for a new purpose.**
 
-## 20. Retention và xóa dữ liệu phát sinh từ truy cập tạm
+## 20. Retention and Deletion of Data Arising from Temporary Access
 
-Một phiên truy cập chỉ kéo dài vài phút có thể sinh dữ liệu phụ sống nhiều năm.
+A session lasting only minutes can spawn secondary data living for years.
 
-### 20.1. Những bản sao thường bị quên
+### 20.1. Commonly Forgotten Copies
 
-- CSV và file tải về.
-- File ảnh hoặc video ghi lỗi.
-- Kết quả SQL được lưu trong tool.
-- Clipboard, chat, ticket và email hỗ trợ.
-- Log, trace và session recording.
-- Workspace tạm, máy ảo và container debug.
-- Cache, queue, data warehouse và snapshot.
-- Tệp nhà cung cấp thu thập khi hỗ trợ.
-- Prompt/đầu ra từ công cụ AI nếu có sử dụng.
+- CSVs and downloaded files.
+- Error screenshots or videos.
+- SQL results saved in query tools.
+- Clipboards, chats, tickets, and support emails.
+- Logs, traces, and session recordings.
+- Temporary workspaces, VMs, and debug containers.
+- Caches, queues, data warehouses, and snapshots.
+- Files collected by vendors during support.
+- AI prompts/outputs if used.
 
-Cần một **kế hoạch xử lý dữ liệu phát sinh** theo mục đích, không chỉ một lệnh vô hiệu role.
+A **purpose-driven disposal plan for generated data** is required, not just one command disabling a role.
 
-### 20.2. Bản ghi quản trị cũng có dữ liệu cá nhân
+### 20.2. Administrative Records Also Hold Personal Data
 
-Danh tính nhân viên, địa chỉ IP, thiết bị, thời điểm truy cập và lý do công việc có thể là dữ liệu cá nhân. Audit và hồ sơ phê duyệt cần **mục đích, quyền truy cập, thời hạn và biện pháp bảo vệ** riêng.
+Employee identity, IP, device, access timestamp, and business reason can be personal data. Audits and approval records need their own **purpose, access permissions, retention, and safeguards**.
 
-### 20.3. Tránh xóa nhầm chứng cứ bắt buộc
+### 20.3. Avoid Accidentally Deleting Mandatory Evidence
 
-Không mặc định xóa mọi audit ngay khi session kết thúc. Có thể phải giữ một số bằng chứng theo nghĩa vụ hoặc mục đích hợp lệ đã xác định. Cần phân biệt **bằng chứng tối thiểu** với **dữ liệu gốc không cần lưu tiếp**, và giới hạn dùng bản ghi giữ lại.
+Do not delete all audits immediately when a session ends. Certain evidence may need retention under valid obligations or defined purposes. Separate **minimal evidence** from **source data needing no further retention**, and restrict use of retained records.
 
-### 20.4. Backup và restore
+### 20.4. Backups and Restores
 
-Nếu grant đã thu hồi nhưng backup IAM cũ được khôi phục, có thể phát sinh quyền cũ. Cần diễn tập quy trình restore với kiểm tra **quyết định thu hồi/quyền đã hết hạn**, không chỉ kiểm tra hệ thống đăng nhập hoạt động.
+If a grant was revoked yet an old IAM backup is restored, stale permissions can reappear. Drill restore workflows with checks for **revoked/expired permission decisions**, not merely verifying login works.
 
-## 21. Giám sát, cảnh báo và điều tra việc dùng quyền
+## 21. Monitoring, Alerting, and Investigating Privilege Use
 
-### 21.1. Những dấu hiệu cần xem
+### 21.1. Signals Worth Checking
 
-| Dấu hiệu | Câu hỏi điều tra |
+| Signal | Investigation question |
 | --- | --- |
-| Kích hoạt quyền khẩn nhiều lần ngoài sự cố nghiêm trọng. | Break-glass có bị dùng thay quy trình thông thường không? |
-| Quyền tạm được gia hạn nhiều lần. | Có nhu cầu thường trực cần thiết kế quyền hẹp hơn không? |
-| Truy cập dataset không liên quan ticket. | Scope hoặc cách kiểm soát mục đích có lỗi không? |
-| Xuất dữ liệu hàng loạt trong phiên read-only dự kiến. | Công cụ có cấp quyền thừa hoặc bị vượt kiểm soát không? |
-| Phiên hoạt động sau `expires_at`. | Token, connection, job hoặc revocation có vấn đề không? |
-| Tài khoản vendor truy cập ngoài cửa sổ hỗ trợ. | Offboarding hoặc kiểm soát điều kiện chưa hiệu quả? |
-| Login khẩn nhưng không có incident. | Có truy cập bất thường hoặc hồ sơ sự cố bị bỏ quên? |
-| Cùng một emergency credential được dùng bởi nhiều người. | Có thể quy thuộc và điều tra từng hành động không? |
-| Audit log ngừng hoạt động đúng lúc kích hoạt quyền cao. | Có cần kế hoạch ghi nhận thay thế/báo động không? |
-| Dữ liệu xuất hiện lại sau restore. | Quyền thu hồi và xử lý dữ liệu đã được áp dụng lại chưa? |
+| Repeated emergency activations outside severe incidents. | Is break-glass replacing standard workflows? |
+| Temporary grants renewed repeatedly. | Is there a standing need requiring a narrower dedicated role? |
+| Accessing datasets unrelated to the ticket. | Is scope or purpose control flawed? |
+| Bulk data exports during an expected read-only session. | Did tools grant excess rights or get bypassed? |
+| Sessions active past `expires_at`. | Are tokens, connections, jobs, or revocation broken? |
+| Vendor accounts accessing outside support windows. | Are offboarding or conditional controls ineffective? |
+| Emergency login without an incident. | Is there anomalous access or a missing incident record? |
+| Same emergency credential used by multiple people. | Can each action be attributed and investigated? |
+| Audit logging stops right when elevated access activates. | Is fallback logging/alerting needed? |
+| Data reappears after restore. | Were revocations and data disposals reapplied? |
 
-### 21.2. Cảnh báo không được làm lộ dữ liệu
+### 21.2. Alerts Must Not Leak Data
 
-Một cảnh báo có thể nêu grant ID, loại tài nguyên, người có trách nhiệm, thời gian và hành động cần xem. Không nên đính kèm toàn bộ nội dung bài tập, hồ sơ học viên, secret hoặc kết quả truy vấn nhạy cảm vào kênh chat rộng.
+An alert can state grant ID, resource type, responsible owner, timestamp, and action needing review. Never attach full assignment contents, learner profiles, secrets, or sensitive query results into wide chat channels.
 
-### 21.3. Khi phát hiện sử dụng ngoài phạm vi
+### 21.3. When Out-of-Scope Usage Is Detected
 
-1. Giữ bằng chứng tối thiểu và xác định hoạt động đang tiếp diễn.
-2. Thu hồi/hạn chế quyền theo quy trình khi cần.
-3. Xác định dữ liệu nào được xem, sửa, xuất hoặc gửi tiếp.
-4. Phân tích nguyên nhân: policy, scope, người dùng, công cụ, job, vendor.
-5. Đánh giá nghĩa vụ về sự cố dữ liệu cá nhân theo luật/hợp đồng áp dụng.
-6. Thực hiện biện pháp khắc phục, xử lý bản sao và kênh phản hồi phù hợp.
-7. Ghi timeline trung thực và kiểm tra không tái diễn.
+1. Preserve minimal evidence and check whether the activity is ongoing.
+2. Revoke/restrict permissions per workflow when needed.
+3. Determine which data was viewed, edited, exported, or sent onward.
+4. Analyze root cause: policy, scope, user, tool, job, vendor.
+5. Assess personal data incident obligations under applicable law/contracts.
+6. Execute remediation, copy handling, and appropriate response channels.
+7. Record an honest timeline and verify non-recurrence.
 
-**Không tạo một yêu cầu quyền truy cập có ngày bắt đầu lùi về trước** để hợp thức hóa một hành vi đã vượt scope.
+**Never create a backdated access request** to legitimize out-of-scope behavior that already happened.
 
-## 22. Kịch bản thực hành: sự cố đồng bộ tiến độ học
+## 22. Practice Scenario: Learning Progress Sync Incident
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Nền tảng học tập lưu:
+The learning platform stores:
 
-- Tài khoản và thông tin liên lạc.
-- Tiến độ từng bài học và kết quả bài kiểm tra.
-- File bài tập có thể có dữ liệu người thứ ba.
-- Log an ninh và vận hành.
-- Báo cáo cho khách hàng doanh nghiệp ở những chương trình phù hợp.
-- Kho phân tích và một số bản sao backup.
+- Accounts and contact info.
+- Per-lesson progress and quiz results.
+- Assignment files that may contain third-party data.
+- Security and operational logs.
+- Enterprise customer reports for relevant programs.
+- An analytics store and backup copies.
 
-Vào một buổi sáng, người học báo rằng **tiến độ bị đặt về 0%** sau khi hoàn thành bài. Tỷ lệ lỗi tăng, nhóm SRE cần khôi phục dịch vụ.
+One morning, learners report **progress resetting to 0%** after completing lessons. Error rates spike; SRE needs to restore service.
 
-### 22.2. Đề xuất có rủi ro
+### 22.2. Risky Proposal
 
-> “Cấp quyền `db_admin` và `export_all` cho cả nhóm vận hành trong bảy ngày; sau khi sửa thì chúng tôi tự gỡ.”
+> “Grant `db_admin` and `export_all` to the entire ops team for seven days; we'll remove it once fixed.”
 
-Các vấn đề:
+Problems:
 
-- Quyền quá rộng so với chẩn đoán trạng thái đồng bộ.
-- Không biết mỗi thành viên cần làm gì.
-- Export hàng loạt tạo bản sao dữ liệu cá nhân.
-- Không có mốc hoặc cơ chế thu hồi được kiểm chứng.
-- Không phân biệt xem dữ liệu và chỉnh sửa kết quả học.
-- Dữ liệu người thứ ba trong file có thể bị tiếp xúc ngoài mục đích.
-- Hạn “bảy ngày” không xuất phát từ kế hoạch xử lý cụ thể.
+- Privileges far exceed diagnosing sync status.
+- Unclear what each team member needs to do.
+- Bulk exports create copies of personal data.
+- No verified expiration or revocation mechanism.
+- Fails to separate viewing data from editing learning results.
+- Third-party data in files may be exposed out of purpose.
+- The “seven days” window lacks any concrete remediation plan.
 
-### 22.3. Phương án 1 — Giảm quyền trước
+### 22.3. Option 1 — Minimize Permissions First
 
-Nhóm có thể:
+The team can:
 
-1. Kiểm tra alert và metric tổng hợp.
-2. Dùng tài khoản thử nghiệm hoặc log đã che để tái hiện lỗi.
-3. Thu hẹp tập bản ghi lỗi bằng mã tham chiếu được kiểm soát.
-4. Cấp một **restricted diagnostic view** chỉ gồm mã trạng thái, thời điểm và lỗi đồng bộ, không có email và nội dung bài làm.
-5. Chỉ cho một hoặc vài người có nhiệm vụ đọc theo cửa sổ xác định.
-6. Nếu cần sửa bản ghi, tạo **thao tác có điều kiện** và phê duyệt riêng, không biến quyền đọc thành quyền ghi.
+1. Inspect alerts and aggregated metrics.
+2. Use test accounts or masked logs to reproduce the bug.
+3. Narrow failing records via controlled reference IDs.
+4. Grant a **restricted diagnostic view** showing only status codes, timestamps, and sync errors—without emails or assignment contents.
+5. Allow only one or a few assigned responders to read during a defined window.
+6. If records must be fixed, create a **conditional operation** with separate approval rather than turning read access into write access.
 
-### 22.4. Trình tự minh họa
+### 22.4. Illustrative Sequence
 
-| Mốc trong kịch bản | Sự kiện | Kiểm soát |
+| Scenario timestamp | Event | Control |
 | --- | --- | --- |
-| 09:00 | SRE phát hiện tỷ lệ lỗi tăng. | Mở incident, xác định tác động ban đầu. |
-| 09:10 | Nhóm kiểm tra metric và test account. | Chưa cần quyền dữ liệu thật. |
-| 09:25 | Cần đối chiếu vài trạng thái cụ thể. | Tạo request với scope hẹp và mục đích. |
-| 09:35 | Người có thẩm quyền duyệt JIT sau khi kiểm tra điều kiện. | Cấp read-only vào view giới hạn. |
-| 09:40–10:10 | Kỹ sư kiểm tra bản ghi trong phạm vi. | Audit metadata, chặn export không cần. |
-| 10:15 | Phát hiện worker retry ghi lại trạng thái cũ. | Chuyển sang thay code/queue và review thao tác. |
-| 10:40 | Kết thúc chẩn đoán. | Thu hồi quyền sớm, kiểm chứng session/token. |
-| Sau sự cố | Hậu kiểm và QA dữ liệu đã sửa. | Đánh giá tác động người học và quyền khi cần. |
+| 09:00 | SRE spots error-rate spike. | Open incident, assess initial impact. |
+| 09:10 | Team checks metrics and test accounts. | No real-data permissions needed yet. |
+| 09:25 | Need to inspect a few specific statuses. | Create request with narrow scope and purpose. |
+| 09:35 | Authorized approver grants JIT after checking conditions. | Read-only on restricted view granted. |
+| 09:40–10:10 | Engineer inspects scoped records. | Audit metadata, block unneeded exports. |
+| 10:15 | Finds worker retry overwriting with stale status. | Shift to code/queue fix and change review. |
+| 10:40 | Diagnosis finishes. | Revoke access early; verify sessions/tokens. |
+| Post-incident | Post-review and QA of repaired data. | Assess learner impact and rights if needed. |
 
-Thời gian là **minh họa vận hành**, không phải SLA hoặc điều kiện pháp lý bắt buộc.
+Timestamps are **operational illustrations**, not SLAs or mandatory legal deadlines.
 
-### 22.5. Nếu IAM trung tâm cũng ngừng hoạt động?
+### 22.5. What If Central IAM Is Also Down?
 
-Khi không thể kích hoạt JIT mà hệ thống cần khôi phục theo tiêu chí khẩn cấp, tổ chức có thể cân nhắc đường **break-glass đã được thiết kế, kiểm thử và bảo vệ**.
+When JIT cannot activate and the system requires recovery under emergency criteria, consider a **pre-designed, tested, protected break-glass path**.
 
-Runbook cần phân biệt **quyền khôi phục IAM/hạ tầng** với **quyền đọc hồ sơ người học**. Nếu sửa một cấu hình mạng có thể giải quyết sự cố, không mặc định dùng tài khoản khẩn đọc nội dung bài làm.
+Runbooks must distinguish **IAM/infrastructure recovery permissions** from **learner-profile reading permissions**. If fixing a network config resolves the outage, never default to using emergency accounts to read assignment contents.
 
-### 22.6. Nếu người trực phải xem hồ sơ thật?
+### 22.6. What If Responders Must View Real Profiles?
 
-Chỉ khi có lý do, căn cứ và điều kiện phù hợp, có thể dùng kênh đọc có kiểm soát với bộ dữ liệu tối thiểu. Phải ghi phạm vi, lý do, ai xem, kết quả và bất kỳ bản sao nào đã tạo.
+Only with valid reason, basis, and conditions, use a controlled read channel with minimal fields. Log scope, reason, viewer, outcome, and any created copies.
 
-**Không đưa nội dung cá nhân vào AI/chat ngoài chỉ vì đây là tình huống khẩn cấp.**
+**Never put personal contents into external AI/chat tools just because it is an emergency.**
 
-### 22.7. Nếu có sai lệch trong quá trình xử lý?
+### 22.7. What If Something Goes Wrong During Handling?
 
-Một kỹ sư vô tình xuất dữ liệu của nhiều người hơn cần thiết. Đây không phải việc chỉ “xóa file là xong”. Cần xác định dữ liệu, nơi file đến, người nhận, nghĩa vụ và nguy cơ; thu hồi/xử lý theo quy trình và ghi trung thực.
+An engineer accidentally exports more people's data than needed. This is not “just delete the file.” Identify data, destinations, recipients, obligations, and risks; reclaim/handle per workflow and document honestly.
 
-### 22.8. Kết luận tình huống
+### 22.8. Scenario Conclusion
 
-Một cơ chế quyền tốt giúp nhóm **khôi phục nhanh mà không mở mọi cánh cửa**: truy cập theo ticket, giới hạn field và hành động, thời hạn ngắn, quyền khẩn được chuẩn bị sẵn khi thực sự cần, bằng chứng hậu kiểm và cơ chế xử lý dữ liệu phát sinh.
+A sound access mechanism lets teams **recover quickly without throwing every door wide open**: ticket-based access, field and action limits, short windows, prepared emergency paths when genuinely needed, post-review evidence, and handling for generated data.
 
-## 23. Những tình huống bổ sung
+## 23. Additional Scenarios
 
-### 23.1. Nhà cung cấp gửi yêu cầu truy cập lúc nửa đêm
+### 23.1. Vendor Requests Access at Midnight
 
-Nhà cung cấp hạ tầng muốn đăng nhập production để kiểm tra một lỗi khó tái hiện. Cần xác định vai trò/hợp đồng, điều kiện xử lý, người phê duyệt, phương án giám sát và scope. Nếu kênh thường trực chưa được cấp, không tự cho phép dùng credential cá nhân của nhân viên nội bộ.
+An infrastructure vendor wants to log into production to inspect a hard-to-reproduce bug. Verify role/contract, processing conditions, approvers, monitoring plan, and scope. If no standing channel is authorized, never lend an internal employee's personal credentials.
 
-### 23.2. Nhân viên hỗ trợ muốn xem hồ sơ người thân
+### 23.2. Support Agent Wants to View a Relative's Profile
 
-Dù có role support, việc xem hồ sơ của người thân không liên quan nhiệm vụ là dấu hiệu sử dụng sai mục đích. Cần kiểm tra lý do truy cập, owner, phân quyền và cảnh báo bất thường; không dùng câu “tài khoản có quyền” để kết luận hợp lệ.
+Even with a support role, viewing a relative's profile unrelated to a task signals out-of-purpose use. Check access reason, owner, permissions, and anomaly alerts; never cite “account had permission” to conclude validity.
 
-### 23.3. Kỹ sư cần sửa tiến độ sau khi quyền đọc được cấp
+### 23.3. Engineer Needs to Fix Progress After Read Access Was Granted
 
-Một JIT grant read-only không tự cho phép sửa `progress_percent`. Việc ghi thay đổi có thể ảnh hưởng chứng nhận hoặc báo cáo; cần thao tác có kiểm soát, người quyết định và kiểm thử tính toàn vẹn.
+A read-only JIT grant does not authorize editing `progress_percent`. Writing changes can impact certificates or reports; requires controlled actions, authorized decision-makers, and integrity tests.
 
-### 23.4. Quyền admin được cấp trong lúc kiểm tra bảo mật
+### 23.4. Admin Privileges Granted During Security Testing
 
-Hoạt động kiểm tra an ninh có thể cần quyền đặc biệt, nhưng vẫn phải có **mục đích, môi trường, dữ liệu được phép xem, cách ghi bằng chứng và xử lý kết quả**. Không dùng quyền này để trích xuất dữ liệu cá nhân ngoài phạm vi.
+Security testing may require elevated privileges, yet still needs **purpose, environment, permitted data, evidence logging, and result handling**. Never use such privileges to extract personal data beyond scope.
 
-### 23.5. Hệ thống quản lý quyền bị lỗi khi cần khôi phục
+### 23.5. Access System Fails When Recovery Is Needed
 
-Không có tài khoản dự phòng được kiểm thử thì vận hành có thể bế tắc. Ngược lại, một tài khoản dự phòng lưu trong file chia sẻ không bảo vệ tạo rủi ro khác. Cần **diễn tập có kiểm soát** và cơ chế bảo vệ/giám sát kênh khẩn.
+Lacking tested fallback accounts can deadlock operations. Conversely, storing a fallback account in an unprotected shared file creates another risk. Run **controlled drills** and protect/monitor emergency channels.
 
-### 23.6. Người dùng đã yêu cầu xóa nhưng log còn tồn
+### 23.6. User Requested Erasure, Yet Logs Remain
 
-Kỹ sư xin JIT vào log để tìm nguyên nhân. Có thể cần xử lý dữ liệu theo mục đích bảo vệ hệ thống hoặc điều tra trong điều kiện phù hợp, nhưng không dùng grant như căn cứ để tiếp tục xử lý ngoài phạm vi hoặc giữ log vô hạn.
+An engineer requests JIT log access to trace root cause. Data may need processing for system protection or investigation under appropriate conditions, yet never use the grant as a basis for out-of-scope processing or indefinite log retention.
 
-### 23.7. Báo cáo có dữ liệu trẻ em
+### 23.7. Report Contains Children's Data
 
-Một quyền truy cập vào dashboard “chỉ dành cho học vụ” có thể bao gồm dữ liệu trẻ. Cần xem đối tượng, người có quyền thực sự, mức chi tiết và điều kiện tăng cường theo luật; không mặc định admin học vụ được xem mọi dữ liệu trẻ em.
+Access to an “academic-staff-only” dashboard may include children's data. Check subjects, actual authorized viewers, granularity, and enhanced statutory conditions; never assume academic admins may view all children's data by default.
 
-### 23.8. Tài khoản khẩn thường xuyên được dùng cho deploy
+### 23.8. Emergency Account Regularly Used for Deployments
 
-Nếu nhóm dùng break-glass mỗi tuần để deploy, cần xem lại **thiết kế quy trình release và quyền JIT thông thường**. Đường khẩn lặp lại không còn đúng mục đích và có thể che nhu cầu cải tiến kiểm soát chuẩn.
+If a team uses break-glass weekly to deploy, revisit **release workflow design and standard JIT permissions**. Repeated emergency paths cease to serve their purpose and mask the need to fix standard controls.
 
-## 24. Trách nhiệm và RACI
+## 24. Responsibilities and RACI
 
-**RACI** phân biệt người làm (R), người chịu trách nhiệm cho kết quả (A), người tham vấn (C) và người được thông tin (I). Ma trận sau chỉ là ví dụ nội bộ, **không tự thay đổi trách nhiệm pháp lý**.
+**RACI** distinguishes Responsible (R), Accountable for outcome (A), Consulted (C), and Informed (I). This matrix is only an internal example and **does not alter statutory liability**.
 
-| Hoạt động | Người đề nghị | Data/System owner | Security/IAM | Privacy/Legal | Incident/Business owner |
+| Activity | Requester | Data/System owner | Security/IAM | Privacy/Legal | Incident/Business owner |
 | --- | --- | --- | --- | --- | --- |
-| Mô tả nhu cầu và phạm vi | **R** | C | C | C khi cần | **A** cho mục tiêu nghiệp vụ |
-| Xác định dữ liệu tối thiểu | C | **A/R** | C | C | I |
-| Xác định điều kiện pháp lý | C | C | C | **A/R** tư vấn theo thẩm quyền | I |
-| Thiết kế quyền JIT/PAM | I | C | **A/R** | C | I |
-| Phê duyệt grant | C | C | R quản lý workflow | C | **A** hoặc người được phân cấp |
-| Thực thi công việc | **R** | C | R điều kiện kỹ thuật | I | **A** điều phối |
-| Giám sát phiên và scope | I | C | **A/R** | C khi cần | I |
-| Thu hồi và xác minh | C | C | **A/R** | C nếu có dữ liệu/sự cố | I |
-| Hậu kiểm break-glass | C | C | R | C | **A** hoặc reviewer độc lập |
-| Điều tra xử lý sai mục đích | C | C | R kỹ thuật | R nghĩa vụ riêng tư | **A** theo quy trình sự cố |
+| Describe need and scope | **R** | C | C | C when needed | **A** for business goal |
+| Define minimal data | C | **A/R** | C | C | I |
+| Identify legal conditions | C | C | C | **A/R** advise per authority | I |
+| Design JIT/PAM permissions | I | C | **A/R** | C | I |
+| Approve grant | C | C | R workflow mgmt | C | **A** or delegated |
+| Execute task | **R** | C | R technical conditions | I | **A** coordinate |
+| Monitor session and scope | I | C | **A/R** | C when needed | I |
+| Revoke and verify | C | C | **A/R** | C if data/incident | I |
+| Post-review break-glass | C | C | R | C | **A** or independent reviewer |
+| Investigate out-of-purpose use | C | C | R technical | R privacy obligations | **A** per incident workflow |
 
-Tổ chức có thể phân cấp khác. Điều quan trọng là **ai thực sự được phê duyệt, ai bảo đảm quyền bị gỡ, ai xác minh dữ liệu có bị xuất hoặc dùng sai và ai báo sự cố khi cần**.
+Organizations may structure authority differently. What matters is **who actually approves, who ensures permissions are stripped, who verifies whether data was exported or misused, and who reports incidents when required**.
 
-## 25. Đo lường và KPI/KRI
+## 25. Measurement and KPIs/KRIs
 
-Không nên đánh giá cơ chế quyền chỉ bằng việc “đã có PAM”. Cần đo hiệu quả và hệ quả đối với dữ liệu.
+Do not evaluate access controls merely by “we bought PAM.” Measure effectiveness and impact on data.
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi dùng sai |
+| Metric | Meaning | Warning if misused |
 | --- | --- | --- |
-| Tỷ lệ quyền đặc quyền đang ở trạng thái thường trực. | Phát hiện phạm vi quyền có thể giảm bằng JIT. | Không tự xóa quyền vận hành cần thiết thiếu kế hoạch. |
-| Số grant tạm quá hạn chưa gỡ trên tài nguyên. | Lỗi thu hồi thực tế. | Trạng thái ticket không đủ; phải kiểm tra session/token. |
-| Số lần dùng break-glass ngoài tiêu chí định nghĩa. | Đường khẩn có bị dùng thay thủ tục không? | Không chỉ xem số lần mà bỏ qua mức nghiêm trọng. |
-| Tỷ lệ grant có ticket/purpose/scope/owner đầy đủ. | Mức độ giải trình. | Trường điền đủ nhưng không đúng thực tế vẫn rủi ro. |
-| Thời gian từ kết thúc nhiệm vụ đến thu hồi. | Độ trễ tồn tại của quyền. | Phải xét các loại credential và job. |
-| Tỷ lệ phiên đặc quyền được kiểm tra theo rủi ro. | Hiệu lực hậu kiểm. | Thu thập quá nhiều dữ liệu audit cũng gây rủi ro. |
-| Số truy cập/exports ngoài scope được phát hiện. | Khả năng phát hiện sai lệch. | Số phát hiện tăng có thể do giám sát tốt hơn. |
-| Tỷ lệ nhà cung cấp được offboard đủ hệ thống. | Nguy cơ quyền còn sót. | Phải xem credential, VPN, repo, dữ liệu xuất. |
-| Số quyền khẩn không thể dùng trong diễn tập. | Rủi ro không khôi phục được dịch vụ. | Không dùng quyền thật quá rộng chỉ để test. |
-| Số lần restore làm sống lại grant đã thu hồi. | Lỗi khôi phục IAM/authorization. | Cần diễn tập và kiểm chứng trước mở dịch vụ. |
-| Số bản xuất dữ liệu không có owner/hạn xử lý. | Rủi ro mất kiểm soát dữ liệu cá nhân. | Cần kiểm soát cả bản sao ngoài công cụ chính. |
+| % of privileged permissions standing permanently. | Finds scope reducible via JIT. | Never blindly strip needed ops rights without a plan. |
+| Overdue temporary grants still active on resources. | Actual revocation failures. | Ticket status isn't enough; check sessions/tokens. |
+| Break-glass uses outside defined criteria. | Are emergency paths bypassing procedures? | Don't just count occurrences and ignore severity. |
+| % of grants with complete ticket/purpose/scope/owner. | Accountability level. | Full fields that don't match reality remain risky. |
+| Time from task end to revocation. | Privilege lingering latency. | Must include all credential types and jobs. |
+| % of privileged sessions reviewed by risk. | Post-review effectiveness. | Collecting excessive audit data creates risk too. |
+| Out-of-scope accesses/exports detected. | Ability to catch drift. | Rising detections may reflect better monitoring. |
+| % of vendors offboarded across all systems. | Lingering access risk. | Check credentials, VPN, repos, exported data. |
+| Emergency privileges unusable during drills. | Risk of failing service recovery. | Never use overly broad real access just to test. |
+| Restores resurrecting revoked grants. | IAM/authorization recovery flaws. | Drill and verify before reopening service. |
+| Data exports lacking owner/expiry. | Risk of losing personal data control. | Cover copies outside primary tools too. |
 
-### 25.1. Không tối ưu theo một chỉ số duy nhất
+### 25.1. Never Optimize for One Metric Alone
 
-Mục tiêu “0 phút cấp quyền” có thể khiến nhóm bỏ qua đánh giá. Mục tiêu “không ai có quyền cao” có thể khiến tổ chức không khôi phục được hệ thống. Cần cân bằng **khả năng thực hiện công việc với kiểm soát thực chất và thời gian khắc phục**.
+A “0-minute provisioning” goal can push teams to skip reviews. A “nobody holds elevated permissions” goal can leave the organization unable to recover systems. Balance **ability to perform work with substantive controls and recovery time**.
 
-### 25.2. Đo rủi ro còn lại
+### 25.2. Measuring Residual Risk
 
-Nếu tổ chức cho rằng đã giảm rủi ro nhờ quyền JIT, phải kiểm tra:
+If an organization claims JIT lowered risk, verify:
 
-- Có còn token dài hạn không?
-- Có còn session sống sau khi quyền hết hạn không?
-- Có đường dữ liệu khác không bị chặn không?
-- Có thể xuất dữ liệu hàng loạt trong thời gian ngắn không?
-- Audit có đủ chứng cứ và có bảo vệ nội dung nhạy cảm không?
+- Are long-lived tokens still issued?
+- Do sessions stay alive after permissions expire?
+- Are other data paths left unblocked?
+- Can bulk data be exported in a short window?
+- Do audits hold sufficient evidence while protecting sensitive content?
 
-Một thiết kế **ngắn hạn trên giấy** chưa chắc ngắn hạn trong thực tế.
+A design that is **short-lived on paper** is not necessarily short-lived in practice.
 
-## 26. Kiểm thử hệ thống quyền truy cập tạm và khẩn cấp
+## 26. Testing Temporary Access and Emergency Privilege Systems
 
-### 26.1. Bộ test case
+### 26.1. Test Case Suite
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Người không có ticket yêu cầu quyền cao. | Không được cấp theo luồng thường, chuyển đánh giá phù hợp. |
-| Người có ticket nhưng sai hệ thống. | Từ chối vì resource out of scope. |
-| Có quyền đọc nhưng thử export. | Bị chặn hoặc yêu cầu quyền/phê duyệt riêng. |
-| Grant chưa tới giờ bắt đầu. | Không được kích hoạt trước thời hạn. |
-| Grant vừa tới mốc hết hiệu lực. | Không thể thực hiện hành động mới theo scope cũ. |
-| Session/token còn sống sau revocation. | Bị kiểm soát/đóng theo thiết kế; phát hiện sai lệch. |
-| Job được enqueue trước khi grant hết hạn. | Kiểm tra trạng thái khi chạy và quyền mục đích liên quan. |
-| Đổi mục đích xử lý trong lúc grant đang hiệu lực. | Không tự được dùng cho purpose mới. |
-| Người dùng bị thu hồi quyền xử lý theo quyết định. | Grant không trở thành đường vòng bỏ qua ràng buộc. |
-| Truy cập log chứa dữ liệu nhạy cảm. | Có cách lọc, che và hạn chế phù hợp. |
-| Nhà cung cấp hoàn thành việc trước hạn. | Quyền được thu hồi sớm và kiểm tra offboarding. |
-| Hệ thống IAM trung tâm không hoạt động. | Break-glass đã thiết kế có thể khôi phục chức năng cần thiết. |
-| Break-glass không có sự cố phù hợp. | Bị chặn hoặc cảnh báo/đánh giá bất thường theo thiết kế. |
-| Không thể liên hệ người phê duyệt thông thường. | Chỉ dùng đường thay thế có thẩm quyền định trước khi đủ điều kiện. |
-| Audit tập trung không hoạt động. | Có cơ chế bằng chứng/giám sát thay thế tương xứng khi khẩn. |
-| Sau khi khôi phục backup IAM cũ. | Grant đã thu hồi không tự hoạt động trở lại. |
-| Nhân viên copy dữ liệu sang ticket/chat. | Đường copy được giới hạn/phát hiện và xử lý bản sao phù hợp. |
-| Trẻ em hoặc dữ liệu người thứ ba trong đối tượng. | Quyền và thao tác được đánh giá theo phạm vi và bảo vệ tăng cường khi áp dụng. |
-| Kiểm tra bằng dữ liệu thử. | Không cần mở quyền thật trên dữ liệu người dùng chỉ để thử chức năng. |
-| Đóng hồ sơ nhưng chưa có bằng chứng thu hồi. | Trạng thái đóng phải bị chặn/đánh dấu phần còn thiếu theo quy trình. |
+| Person without a ticket requests elevated access. | Not granted via standard flow; routed for proper review. |
+| Person has ticket for wrong system. | Denied as resource out of scope. |
+| Has read permission, tries exporting. | Blocked or requires separate export permission/approval. |
+| Grant before start time. | Cannot activate early. |
+| Grant hits expiration timestamp. | New actions under old scope blocked. |
+| Session/token still alive after revocation. | Controlled/terminated per design; drift detected. |
+| Job enqueued before grant expired. | Policy and purpose rights checked at execution time. |
+| Processing purpose changes while grant is active. | Cannot automatically serve the new purpose. |
+| User's processing permission revoked per rights decision. | Grant cannot act as a bypass around restrictions. |
+| Accessing logs containing sensitive data. | Appropriate filtering, masking, and limits exist. |
+| Vendor finishes task early. | Permissions revoked early and offboarding checked. |
+| Central IAM system fails. | Pre-designed break-glass can restore essential functions. |
+| Break-glass triggered without qualifying incident. | Blocked or alerts/triggers anomaly review per design. |
+| Standard approvers unreachable. | Only pre-authorized fallback path used when criteria met. |
+| Central audit unavailable. | Proportionate fallback evidence/monitoring exists for emergencies. |
+| After restoring an old IAM backup. | Revoked grants do not reactivate automatically. |
+| Employee copies data into ticket/chat. | Copy paths limited/detected and copies handled appropriately. |
+| Children's or third-party data among subjects. | Permissions and operations assessed with enhanced protections where applicable. |
+| Testing with mock data. | Never need real user-data access just to test features. |
+| Closing record without revocation evidence. | Closure blocked/flagged for missing items per workflow. |
 
-### 26.2. Diễn tập break-glass định kỳ
+### 26.2. Periodic Break-Glass Drills
 
-Một buổi diễn tập có thể dùng **môi trường giả lập hoặc phạm vi thử được kiểm soát**, không cần xem dữ liệu cá nhân thật. Cần xác minh:
+Drills can use **simulated environments or controlled test scopes** without viewing real personal data. Verify:
 
-- Kênh dự phòng vẫn hoạt động khi một phụ thuộc bị vô hiệu hóa theo kịch bản.
-- Người có quyền biết cách kích hoạt và ghi sự kiện.
-- Có thể thu hồi/khôi phục credential, session và audit đúng.
-- Người giám sát nhận được cảnh báo.
-- Bản ghi quyền sau diễn tập không còn hiệu lực.
-- Không để môi trường test tạo đường truy cập thật ngoài dự kiến.
+- Fallback channels still work when a dependency is disabled per scenario.
+- Authorized staff know how to activate and log events.
+- Credentials, sessions, and audits can be revoked/restored properly.
+- Monitors receive alerts.
+- Post-drill grant records no longer remain active.
+- Test environments create no unexpected live access paths.
 
-### 26.3. Kiểm thử sau thay đổi kiến trúc
+### 26.3. Testing After Architecture Changes
 
-Đổi SSO, IdP, công cụ PAM, cloud account, token lifetime, quy tắc truy cập, provider hoặc cấu trúc database cần **kiểm tra lại đường thường lẫn khẩn**. Không chờ sự cố thật mới phát hiện tài khoản khẩn phụ thuộc hệ thống đã hỏng.
+Changing SSO, IdP, PAM tools, cloud accounts, token lifetimes, access rules, providers, or database structures requires **re-testing both standard and emergency paths**. Never wait for a real outage to discover emergency accounts depend on the broken system.
 
-## 27. Các sai lầm và ngộ nhận thường gặp
+## 27. Common Mistakes and Misconceptions
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Có quyền admin nghĩa là được xem mọi dữ liệu.” | Dùng ngoài mục đích hợp lệ. | Tách authorization kỹ thuật khỏi căn cứ/mục đích xử lý. |
-| “Tạm thời nên cấp toàn bộ trong một tuần cho tiện.” | Quyền rộng và tồn tại lâu hơn việc cần làm. | Thu hẹp field/action/time; JIT. |
-| “Break-glass dành cho mọi việc gấp.” | Đường khẩn bị lạm dụng. | Đặt tiêu chí sự cố nghiêm trọng và hậu kiểm. |
-| “Tài khoản chung dễ vận hành.” | Khó quy thuộc người thực hiện. | Danh tính cá nhân hoặc cơ chế quy thuộc đáng tin cậy. |
-| “Chỉ cần mã ticket.” | Ticket không chứng minh quyền đúng scope. | Kiểm tra purpose, người duyệt, dữ liệu và hành động. |
-| “Role read-only không có rủi ro.” | Có thể đọc/export thông tin nhạy cảm. | Xem dữ liệu, object, export và giám sát. |
-| “Hết hạn grant trong IAM là đủ.” | Token/session/job vẫn chạy. | Kiểm tra revocation tại thời điểm thực thi. |
-| “Người dùng đang xử lý lỗi thì mọi log đều cần.” | Thu thêm dữ liệu và có thể xem thông tin không liên quan. | Chỉ log trường cần, che nội dung. |
-| “Session recording càng chi tiết càng tốt.” | Tạo bản sao nội dung, secret và dữ liệu nhân viên. | Đánh giá mục đích, minimization, quyền và retention. |
-| “Đã gỡ VPN của vendor thì xong.” | Token, repo, app, file export có thể còn. | Offboarding theo inventory toàn diện. |
-| “MFA không hoạt động thì cho phép tất cả.” | Mở lối đi không kiểm soát. | Đường khẩn riêng có thiết kế và điều kiện. |
-| “Có quyền khẩn thì không cần thông báo/sự cố.” | Bỏ qua nghĩa vụ áp dụng. | Xem điều kiện luật/hợp đồng, incident response riêng. |
-| “Cấp quyền đọc rồi tự sửa dữ liệu.” | Ảnh hưởng tính toàn vẹn và quyền. | Phê duyệt riêng cho ghi/xóa. |
-| “Phục hồi IAM thì những quyền cũ có thể dùng lại.” | Quyền đã thu hồi sống lại. | Tái áp dụng quyết định thu hồi sau restore. |
-| “Xóa file CSV là không còn bản sao.” | File có thể ở chat, email, backup, log. | Data inventory và disposal workflow. |
-| “Pháp chế đã duyệt nên mọi query đều hợp lệ.” | Điều kiện phê duyệt có thể hẹp hơn thao tác. | Kiểm tra luồng thực tế và scope grant. |
-| “Tất cả yêu cầu nhạy cảm phải chờ nhiều ngày.” | Cản trở ứng phó cần thiết hoặc tạo cách vượt quy trình. | Phân cấp theo rủi ro; chuẩn bị JIT/break-glass trước. |
-| “Truy cập khẩn xong thì không cần review.” | Không biết dữ liệu đã bị xem, xuất hoặc dùng sai. | Thu hồi, hậu kiểm và khắc phục. |
+| “Admin permission means allowed to view all data.” | Used outside valid purposes. | Separate technical authorization from processing basis/purpose. |
+| “Temporary, so grant everything for a week for convenience.” | Permissions too broad and outlive the task. | Narrow fields/actions/time; use JIT. |
+| “Break-glass is for anything urgent.” | Emergency path abused. | Define severe incident criteria and post-review. |
+| “Shared accounts are easy to operate.” | Hard to attribute actor. | Individual identities or trustworthy attribution mechanisms. |
+| “Just require a ticket ID.” | Ticket alone doesn't prove scoped authority. | Verify purpose, approver, data, and actions. |
+| “Read-only roles carry zero risk.” | Can still read/export sensitive info. | Check data, subjects, exports, and monitoring. |
+| “Expiring the IAM grant is enough.” | Tokens/sessions/jobs keep running. | Enforce revocation checks at execution time. |
+| “Debugging means all logs are needed.” | Over-collects data and exposes unrelated info. | Log only needed fields, mask content. |
+| “More detailed session recordings are always better.” | Duplicates content, secrets, and employee data. | Assess purpose, minimization, permissions, and retention. |
+| “Removed vendor VPN so we're done.” | Tokens, repos, apps, exports may remain. | Offboard against comprehensive inventory. |
+| “MFA is down so allow everyone.” | Opens uncontrolled access. | Pre-designed, conditional emergency path. |
+| “Emergency privilege waives incident/notification duties.” | Skips applicable obligations. | Check legal/contractual conditions; separate incident response. |
+| “Granted read, so self-edit data too.” | Damages integrity and rights. | Separate approval for writes/deletes. |
+| “Restoring IAM lets old grants resume.” | Revoked privileges resurrect. | Reapply revocation decisions post-restore. |
+| “Deleting the CSV means no copies remain.” | File may live in chat, email, backups, logs. | Data inventory and disposal workflow. |
+| “Legal approved, so every query is valid.” | Approval conditions may be narrower than operations. | Check actual flows and grant scope. |
+| “All sensitive requests must wait days.” | Obstructs needed response or drives workarounds. | Tier by risk; prepare JIT/break-glass upfront. |
+| “Once emergency access ends, no review needed.” | Unknown what data was viewed, exported, or misused. | Revoke, post-review, and remediate. |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Câu 1.** Quyền thường trực, JIT và break-glass khác nhau ở đâu?
+**Q1.** How do standing access, JIT, and break-glass differ?
 
-**Gợi ý:** Quyền thường trực phục vụ nhiệm vụ lặp lại; JIT chỉ kích hoạt khi có nhu cầu và hạn; break-glass là đường dự phòng cho tình huống nghiêm trọng theo thủ tục đã thiết kế.
+**Hint:** Standing access serves recurring duties; JIT activates only when need and expiry exist; break-glass is a fallback path for severe incidents following pre-designed procedures.
 
-**Câu 2.** Một kỹ sư có role `db_admin` có tự được dùng dữ liệu người học để phân tích nhân sự không?
+**Q2.** Can an engineer with `db_admin` automatically use learner data for HR analysis?
 
-**Gợi ý:** Không. Role kỹ thuật không thay mục đích, căn cứ và điều kiện xử lý dữ liệu.
+**Hint:** No. Technical roles do not replace purpose, basis, and data processing conditions.
 
-**Câu 3.** Tại sao nên cung cấp diagnostic view thay cho quyền đọc toàn database?
+**Q3.** Why provide a diagnostic view instead of full-database read access?
 
-**Gợi ý:** Giảm số trường, bản ghi và thông tin cá nhân người xử lý có thể tiếp xúc; hỗ trợ giải quyết đúng nhiệm vụ.
+**Hint:** Reduces fields, records, and personal info handlers can see; supports resolving the exact task.
 
-**Câu 4.** Một token còn hiệu lực sau khi grant hết hạn. Cần xem vấn đề gì?
+**Q4.** A token remains valid after its grant expires. What must be checked?
 
-**Gợi ý:** Cơ chế kiểm tra quyền tại thời điểm thực thi, session revocation, token TTL, job và credential.
+**Hint:** Execution-time authorization checks, session revocation, token TTLs, jobs, and credentials.
 
-**Câu 5.** Break-glass có nên phụ thuộc hoàn toàn vào IdP có thể gặp sự cố không?
+**Q5.** Should break-glass depend entirely on an IdP that could fail?
 
-**Gợi ý:** Đường dự phòng phải được thiết kế/kiểm thử theo kịch bản phụ thuộc; vẫn phải bảo vệ danh tính, credential và hậu kiểm.
+**Hint:** Fallback paths must be designed and tested against dependency scenarios while still protecting identities, credentials, and post-reviews.
 
-**Câu 6.** Nếu người phê duyệt không liên lạc được trong sự cố nghiêm trọng, nhân viên có thể tự mở `allow_all` không?
+**Q6.** If approvers are unreachable during a severe outage, can staff toggle `allow_all`?
 
-**Gợi ý:** Không. Cần kênh khẩn cấp và ủy quyền thay thế đã chuẩn bị; điều kiện, giám sát và hậu kiểm phù hợp.
+**Hint:** No. Pre-prepared emergency channels and alternate delegations are needed, with appropriate conditions, monitoring, and post-review.
 
-**Câu 7.** Vì sao một ticket hỗ trợ không tự cho phép xem toàn bộ lịch sử người dùng?
+**Q7.** Why does a support ticket not authorize viewing a user's entire history?
 
-**Gợi ý:** Ticket chỉ là lý do công việc; phạm vi dữ liệu và quyền phải tương xứng với việc cần làm.
+**Hint:** A ticket is only a work reason; data scope and permissions must be proportionate to the required task.
 
-**Câu 8.** Quyền xem một bản ghi và quyền export toàn bộ có nên được coi là một không?
+**Q8.** Should viewing one record and exporting everything share the same permission?
 
-**Gợi ý:** Không. Export tạo bản sao lâu dài và có rủi ro khác, cần phạm vi/điều kiện riêng.
+**Hint:** No. Exports create persistent copies with distinct risks, needing separate scope and conditions.
 
-**Câu 9.** Ghi hình phiên truy cập có rủi ro privacy không?
+**Q9.** Does session recording pose privacy risks?
 
-**Gợi ý:** Có thể chứa dữ liệu cá nhân, secret hoặc thông tin nhân viên; cần minimization, bảo vệ quyền và thời hạn.
+**Hint:** Can capture personal data, secrets, or employee info; needs minimization, access protection, and retention.
 
-**Câu 10.** Hết hạn IAM role có xóa được CSV mà người dùng tải về không?
+**Q10.** Does IAM role expiration delete a CSV a user already downloaded?
 
-**Gợi ý:** Không. Phải quản lý bản sao xuất ra và kế hoạch xử lý theo mục đích.
+**Hint:** No. Exported copies must be governed with purpose-based disposal plans.
 
-**Câu 11.** Một job đã được enqueue khi quyền còn hiệu lực nhưng chạy sau khi quyền bị thu hồi. Cần xử lý thế nào?
+**Q11.** A job was enqueued while access was active, yet executes after revocation. How should this be handled?
 
-**Gợi ý:** Kiểm tra policy và quyết định tại thời điểm thực thi, không chỉ khi tạo job.
+**Hint:** Check policy and decisions at execution time, not just at job creation.
 
-**Câu 12.** Tại sao không nên dùng tài khoản break-glass cho công việc deploy thường kỳ?
+**Q12.** Why avoid using break-glass accounts for routine deployments?
 
-**Gợi ý:** Biến đường khẩn thành quyền thường trực khó giám sát; nên xây JIT/quy trình vận hành phù hợp.
+**Hint:** Turns an emergency path into hard-to-monitor standing privileges; build proper JIT/operational workflows instead.
 
-**Câu 13.** Khi vendor đã hoàn tất xử lý, cần làm gì ngoài việc đóng ticket?
+**Q13.** When a vendor finishes troubleshooting, what is needed besides closing the ticket?
 
-**Gợi ý:** Thu hồi credential, session, quyền app/VPN, xác định bản xuất và bằng chứng offboarding.
+**Hint:** Revoke credentials, sessions, app/VPN permissions, check exports, and obtain offboarding evidence.
 
-**Câu 14.** Nếu dữ liệu đang bị hạn chế xử lý do quyền chủ thể hoặc legal hold, grant tạm có tự mở quyền dùng nó cho mục đích mới không?
+**Q14.** If data is restricted under subject rights or legal hold, does a temporary grant unlock it for a new purpose?
 
-**Gợi ý:** Không. Quyền truy cập hệ thống không bỏ qua ràng buộc mục đích, căn cứ và ngoại lệ hợp lệ.
+**Hint:** No. System access permissions do not override purpose constraints, bases, and valid exceptions.
 
-**Câu 15.** KPI “100% ticket đóng đúng hạn” có chứng minh quyền tạm đã được thu hồi không?
+**Q15.** Does a KPI of “100% tickets closed on time” prove temporary permissions were revoked?
 
-**Gợi ý:** Không. Phải kiểm tra role, token, session, job và bản sao dữ liệu theo scope.
+**Hint:** No. Must verify roles, tokens, sessions, jobs, and data copies within scope.
 
-**Câu 16.** Một lần sử dụng break-glass không có incident ID. Cần kết luận ngay là vi phạm không?
+**Q16.** A break-glass activation lacks an incident ID. Should it immediately be concluded a violation?
 
-**Gợi ý:** Cần điều tra tình huống, lý do, bằng chứng và quy trình thay thế; không tự coi hợp lệ hoặc sai phạm chỉ từ một trường metadata.
+**Hint:** Investigate context, reason, evidence, and fallback procedures; never conclude validity or misconduct from a single metadata field alone.
 
-## 29. Checklist truy cập tạm thời và quyền khẩn cấp
+## 29. Temporary Access and Emergency Privileges Checklist
 
-### A. Trước khi cấp quyền
+### A. Before Granting Access
 
-- [ ] Đã xác định công việc, mục đích và người chịu trách nhiệm.
-- [ ] Đã thử phương án không cần quyền cao hoặc không cần dữ liệu cá nhân thật.
-- [ ] Đã xác định dữ liệu, đối tượng, trường, hệ thống và môi trường cần thiết.
-- [ ] Đã kiểm tra căn cứ/điều kiện xử lý và nghĩa vụ theo luật/hợp đồng áp dụng.
-- [ ] Có đánh giá thêm cho dữ liệu nhạy cảm, trẻ em, người lao động hoặc người thứ ba khi cần.
-- [ ] Đã xác định quyền đọc, ghi, xóa, export riêng; không dùng một role cho mọi thao tác.
-- [ ] Có mã ticket/incident/purpose, owner và hồ sơ phê duyệt đúng thẩm quyền.
-- [ ] Cửa sổ thời gian được xác định, không mặc định vô hạn.
-- [ ] Đã xem điều kiện dữ liệu đang bị hạn chế hoặc yêu cầu quyền đang có hiệu lực.
-- [ ] Nhà cung cấp/bên ngoài có vai trò và điều kiện truy cập đã được rà soát.
-- [ ] Đã xác định cơ chế kiểm chứng và dữ liệu audit tối thiểu.
+- [ ] Task, purpose, and accountable owner defined.
+- [ ] Options needing lower privilege or no real personal data tried first.
+- [ ] Needed data, subjects, fields, systems, and environments identified.
+- [ ] Processing bases/conditions and obligations checked under applicable law/contracts.
+- [ ] Additional review performed for sensitive, children's, employee, or third-party data when needed.
+- [ ] Read, write, delete, and export permissions separated; not one role for everything.
+- [ ] Ticket/incident/purpose ID, owner, and authorized approval record exist.
+- [ ] Time window defined, never indefinite by default.
+- [ ] Conditions verified for restricted data or active rights requests.
+- [ ] Vendors/external parties have reviewed roles and access conditions.
+- [ ] Verification mechanism and minimal audit fields defined.
 
-### B. Kích hoạt và vận hành
+### B. Activation and Operation
 
-- [ ] Người dùng được xác thực và grant thuộc đúng danh tính.
-- [ ] Quyền được cấp theo scope và mục đích đã phê duyệt.
-- [ ] Điều kiện tăng cường như xác thực/giám sát được thực thi khi phù hợp.
-- [ ] Không để client tự khai `is_approved=true` thay quyết định backend.
-- [ ] Có kiểm tra quyền hiện hành khi thực hiện thao tác có rủi ro.
-- [ ] Hạn chế export, copy dữ liệu, chuyển tới vendor/AI ngoài phạm vi.
-- [ ] Log truy cập có đủ metadata nhưng không ghi nội dung nhạy cảm thừa.
-- [ ] Có cảnh báo khi dùng quyền ngoài scope, ngoài giờ hoặc vượt hạn.
-- [ ] Có cơ chế ngừng sớm nếu mục đích kết thúc, rủi ro tăng hoặc điều kiện không còn.
-- [ ] Với break-glass, đã xác định tiêu chí khẩn, người được ủy quyền và kênh dự phòng.
-- [ ] Không dùng break-glass thay thủ tục thông thường chỉ vì muốn nhanh.
+- [ ] User authenticated and grant bound to exact identity.
+- [ ] Access granted per approved scope and purpose.
+- [ ] Enhanced measures like step-up auth/monitoring enforced where appropriate.
+- [ ] Clients prevented from forging `is_approved=true` in place of backend decisions.
+- [ ] Current permissions checked at execution time for risky operations.
+- [ ] Exports, data copying, and out-of-scope vendor/AI transfers restricted.
+- [ ] Access logs capture sufficient metadata without recording excess sensitive contents.
+- [ ] Alerts fire on out-of-scope, after-hours, or over-limit usage.
+- [ ] Early-termination mechanisms exist if purpose ends, risk rises, or conditions lapse.
+- [ ] For break-glass, emergency criteria, delegated actors, and independent fallback channels defined.
+- [ ] Break-glass never used to bypass normal procedures just for speed.
 
-### C. Kết thúc và hậu kiểm
+### C. Closure and Post-Review
 
-- [ ] Role, token, session, credential, VPN và job liên quan được thu hồi/kiểm tra.
-- [ ] Không chỉ dựa trạng thái ticket để khẳng định đã thu hồi.
-- [ ] Đã đối chiếu thao tác với mục đích và scope được phép.
-- [ ] Đã xem có xuất/chia sẻ hoặc tạo bản sao dữ liệu không.
-- [ ] Đã xử lý bản sao tại file, ticket, log, cache, queue, AI/vendor theo quy tắc.
-- [ ] Có chứng cứ kết quả, người review và phần còn tồn có owner rõ ràng.
-- [ ] Bất thường hoặc xử lý sai được chuyển đúng quy trình sự cố/pháp lý khi cần.
-- [ ] Quyền đã thu hồi không tái xuất hiện sau đồng bộ hoặc restore.
-- [ ] Hồ sơ grant và audit có mục đích, quyền và thời hạn lưu phù hợp.
-- [ ] Runbook được cập nhật từ bài học và diễn tập.
+- [ ] Related roles, tokens, sessions, credentials, VPNs, and jobs revoked/checked.
+- [ ] Never rely solely on ticket status to claim revocation.
+- [ ] Actions reconciled against permitted purpose and scope.
+- [ ] Checked whether data was exported, shared, or copied.
+- [ ] Copies in files, tickets, logs, caches, queues, and AI/vendors handled per rules.
+- [ ] Outcome evidence, reviewer, and remaining residue have clear owners.
+- [ ] Anomalies or mishandling escalated to incident/legal workflows when needed.
+- [ ] Revoked permissions do not resurrect after syncs or restores.
+- [ ] Grant records and audits have appropriate purpose, access rights, and retention.
+- [ ] Runbooks updated from lessons learned and drills.
 
-### D. Quản trị định kỳ
+### D. Periodic Governance
 
-- [ ] Danh mục quyền đặc quyền thường trực được rà soát để giảm khi có thể.
-- [ ] Có review đối với grant tạm kéo dài hoặc dùng break-glass lặp lại.
-- [ ] Đã thử tình huống mất IdP/PAM/SSO trong môi trường an toàn.
-- [ ] Cập nhật theo thay đổi API, cloud account, vendor, token hoặc dữ liệu nhạy cảm.
-- [ ] Có theo dõi quyền quá hạn thực tế, session còn sống, xuất dữ liệu và sai lệch.
-- [ ] Phân công rõ product, data owner, IAM/security, privacy/legal và người phê duyệt.
-- [ ] Không tự coi quyền đã an toàn chỉ vì cấu hình có MFA hoặc hạn truy cập.
+- [ ] Standing privileged access inventory reviewed to minimize where possible.
+- [ ] Extended temporary grants or repeated break-glass uses reviewed.
+- [ ] IdP/PAM/SSO outage scenarios drilled in safe environments.
+- [ ] Updated upon changes to APIs, cloud accounts, vendors, tokens, or sensitive data.
+- [ ] Actual overdue grants, live sessions, exports, and drift tracked.
+- [ ] Clear division across product, data owner, IAM/security, privacy/legal, and approvers.
+- [ ] Never assume access is safe solely because MFA or expiry was configured.
 
-Checklist chỉ giúp đánh giá **mức độ hoàn thiện quy trình và kiểm soát**; nó không thay thế phân tích pháp lý, thẩm định riêng tư hay kiểm chứng rằng một hệ thống đang hoạt động đúng thực tế.
+Checklists only assess **process and control maturity**; they do not replace legal analysis, privacy assessments, or verification that a system behaves properly in reality.
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Truy cập tạm thời và quyền khẩn cấp là hai cơ chế bổ sung nhau:** truy cập tạm giảm quyền thường trực khi cần xử lý một nhiệm vụ có kế hoạch hoặc có thể đánh giá; break-glass bảo đảm khả năng khôi phục trong sự cố nghiêm trọng khi đường thông thường không đủ. Cả hai phải được ràng buộc với **mục đích, dữ liệu, hành động, danh tính, thời gian, thẩm quyền, giám sát và cơ chế thu hồi**.
+**Temporary access and emergency privileges are complementary mechanisms:** temporary access reduces standing privileges for planned or assessable tasks; break-glass preserves recovery capability in severe incidents when normal paths fall short. Both must bind tightly to **purpose, data, actions, identity, time, authority, monitoring, and revocation**.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, quản trị quyền truy cập nội bộ chỉ đáng tin cậy khi đồng thời tôn trọng **giới hạn mục đích, giảm thu thập, căn cứ xử lý, minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, quản lý bên nhận, lưu giữ/xóa và đánh giá tác động**. Người có quyền cao có thể cần sửa hệ thống, nhưng điều đó không làm dữ liệu cá nhân trở thành nguồn được tùy ý sử dụng.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, internal access governance is trustworthy only when simultaneously respecting **purpose limitation, collection minimization, processing bases, transparency, data subject rights, Privacy by Design, recipient management, retention/deletion, and impact assessment**. High-privilege operators may need to fix systems, yet that never turns personal data into a free-for-all resource.
 
-**Trước khi cấp một quyền tạm hoặc kích hoạt break-glass, hãy hỏi: “Ai cần thực hiện thao tác nào cho mục đích gì, có thể dùng ít dữ liệu và ít quyền hơn không, quyền sẽ hết hiệu lực thực sự khi nào và ai chứng minh được dữ liệu cùng phiên truy cập đã được kiểm soát sau sự kiện?”**
+**Before granting temporary access or activating break-glass, ask: “Who needs to perform which action for what purpose, can less data and fewer rights be used, when will access genuinely lose effect, and who can prove data and sessions were controlled afterward?”**

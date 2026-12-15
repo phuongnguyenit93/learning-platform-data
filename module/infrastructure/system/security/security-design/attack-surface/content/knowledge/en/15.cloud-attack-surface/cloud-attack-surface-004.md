@@ -1,199 +1,199 @@
-# Instance metadata service
+# Instance Metadata Service
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Instance Metadata Service (IMDS) và xác định vai trò của metadata endpoint trong hạ tầng cloud.
-- Phân biệt instance metadata, instance identity, user data và credential do workload sử dụng.
-- Mô tả các cách triển khai metadata service phổ biến ở AWS, Google Cloud và Microsoft Azure.
-- Nhận diện nguy cơ khi metadata endpoint có thể được truy cập từ ứng dụng, container hoặc workload không cần quyền.
-- Phân tích cách SSRF, process compromise và cấu hình mạng yếu có thể dẫn tới lộ credential hoặc thông tin hạ tầng.
-- Thiết kế IAM least privilege, workload identity và network control để giảm tác động khi metadata bị truy cập trái phép.
-- Bảo vệ user data, token, log và các thông tin cấu hình nhạy cảm.
-- Kiểm thử khả năng truy cập metadata trong phạm vi được phê duyệt và xây dựng quy trình giám sát, ứng phó sự cố.
+- Explain the Instance Metadata Service (IMDS) and identify the role of metadata endpoints in cloud infrastructure.
+- Distinguish between instance metadata, instance identity, user data, and credentials used by workloads.
+- Describe common metadata service implementations in AWS, Google Cloud, and Microsoft Azure.
+- Identify risks when metadata endpoints can be accessed by unauthorized applications, containers, or workloads.
+- Analyze how SSRF, process compromise, and weak network configurations can lead to credential or infrastructure information exposure.
+- Design IAM least privilege, workload identity, and network controls to reduce impact upon unauthorized metadata access.
+- Protect user data, tokens, logs, and sensitive configuration information.
+- Test metadata reachability within approved scope and establish monitoring and incident response procedures.
 
-## 1. Instance Metadata Service là gì?
+## 1. What is the Instance Metadata Service?
 
-**Instance Metadata Service (IMDS)** là giao diện do nền tảng cloud cung cấp để một máy ảo hoặc workload truy vấn thông tin về môi trường đang chạy. Thông tin có thể bao gồm instance ID, vùng triển khai, network interface, địa chỉ IP, image, cấu hình máy, thông tin khởi tạo và danh tính workload.
+The **Instance Metadata Service (IMDS)** is an interface provided by a cloud platform for a virtual machine or workload to query information about its running environment. Information may include instance ID, deployment zone, network interfaces, IP addresses, image, machine configuration, startup data, and workload identity.
 
-Một số cloud provider cũng cung cấp credential ngắn hạn qua metadata endpoint cho instance hoặc workload được gán identity. Ứng dụng có thể sử dụng credential này để gọi dịch vụ cloud mà không cần nhúng access key dài hạn vào source code hoặc image.
+Some cloud providers also deliver short-lived credentials via the metadata endpoint for instances or workloads assigned an identity. Applications can use these credentials to call cloud services without embedding long-lived access keys in source code or images.
 
-IMDS thường được truy cập qua địa chỉ link-local hoặc hostname nội bộ chỉ có ý nghĩa trong môi trường cloud. Vì vậy, endpoint này có thể không xuất hiện như một dịch vụ Internet công khai nhưng vẫn nằm trong network attack surface của instance, container và ứng dụng chạy trên đó.
+IMDS is typically accessed via a link-local address or internal hostname meaningful only within the cloud environment. Therefore, this endpoint may not appear as a public Internet service, yet it still resides within the network attack surface of the instance, containers, and applications running on it.
 
-Metadata endpoint cần được xem như một ranh giới bảo mật. Nếu một ứng dụng có lỗ hổng SSRF hoặc một process bị xâm nhập có thể truy cập IMDS, attacker có thể đọc thông tin cấu hình hoặc credential mà workload được phép lấy. Tác động tiếp theo phụ thuộc quyền của identity đó.
+Metadata endpoints must be treated as a security boundary. If an application has an SSRF vulnerability or a compromised process can access IMDS, an attacker can read configuration information or credentials that the workload is permitted to retrieve. Subsequent impact depends on that identity's permissions.
 
-### 1.1. IMDS cung cấp những loại dữ liệu nào?
+### 1.1. What types of data does IMDS provide?
 
-Thông tin thường được chia thành các nhóm:
+Information is typically categorized into:
 
-- **Instance metadata:** ID, loại máy, vùng/zone, region, network interface và thông tin cấu hình.
-- **Instance identity:** bằng chứng hoặc thuộc tính xác định instance/workload trong cloud.
-- **User data / startup data:** dữ liệu do người triển khai cung cấp để khởi tạo instance hoặc cấu hình ứng dụng.
-- **Workload credential:** token hoặc credential tạm thời gắn với instance role, managed identity hoặc service account.
-- **Platform metadata:** thông tin do provider quản lý để hỗ trợ agent và ứng dụng.
+- **Instance metadata:** ID, machine type, availability zone, region, network interfaces, and configuration details.
+- **Instance identity:** evidence or attributes identifying the instance/workload in the cloud.
+- **User data / startup data:** data provided by the deployer to initialize the instance or configure applications.
+- **Workload credentials:** temporary tokens or credentials bound to an instance role, managed identity, or service account.
+- **Platform metadata:** provider-managed information supporting agents and applications.
 
-Không phải mọi provider hoặc loại workload đều cung cấp cùng dữ liệu. Đường dẫn, header, phiên bản API và cơ chế xác thực khác nhau theo nền tảng.
+Not every provider or workload type exposes the same data. Paths, headers, API versions, and authentication mechanisms differ by platform.
 
-### 1.2. Vì sao IMDS thuộc attack surface?
+### 1.2. Why does IMDS belong to the attack surface?
 
-IMDS có thể làm lộ:
+IMDS can expose:
 
-- Topology, network interface, private IP và thông tin định vị tài nguyên.
-- Tên role, service account hoặc identity gắn với workload.
-- Credential tạm thời để gọi API cloud.
-- User data có thể chứa cấu hình nhạy cảm nếu thiết kế sai.
-- Thông tin phục vụ fingerprinting và lựa chọn đường tấn công tiếp theo.
+- Topology, network interfaces, private IPs, and resource location info.
+- Role names, service accounts, or identities attached to the workload.
+- Temporary credentials to call cloud APIs.
+- User data that may hold sensitive configurations if poorly designed.
+- Information useful for fingerprinting and selecting subsequent attack paths.
 
-Một credential tạm thời vẫn là credential có giá trị. Nếu được cấp quyền rộng, thời hạn còn lại đủ dài hoặc có thể refresh liên tục khi attacker duy trì quyền truy cập, nó có thể tạo ra đường di chuyển từ một ứng dụng sang tài nguyên cloud khác.
+A temporary credential is still a valuable credential. If granted broad permissions, with sufficient remaining lifetime or continuous refresh while the attacker retains access, it can create a movement path from an application to other cloud resources.
 
-## 2. Metadata, user data và workload identity
+## 2. Metadata, user data, and workload identity
 
-Ba khái niệm này thường được dùng cùng nhau nhưng có ý nghĩa khác nhau.
+These three concepts are often used together but have distinct meanings.
 
-| Khái niệm | Mục đích | Ví dụ | Rủi ro cần quản lý |
+| Concept | Purpose | Examples | Risk to manage |
 |---|---|---|---|
-| Instance metadata | Mô tả môi trường instance | ID, region, network interface | Lộ topology và thông tin hạ tầng |
-| User data | Truyền dữ liệu khởi tạo do operator cung cấp | Startup script, bootstrap config | Secret hoặc lệnh nhạy cảm bị lộ |
-| Workload identity | Xác định workload khi gọi dịch vụ cloud | Instance role, managed identity, service account | Credential bị sử dụng vượt quyền |
+| Instance metadata | Describes the instance environment | ID, region, network interface | Exposure of topology and infrastructure details |
+| User data | Passes initialization data provided by operators | Startup scripts, bootstrap config | Exposure of secrets or sensitive commands |
+| Workload identity | Identifies the workload when calling cloud services | Instance role, managed identity, service account | Credentials abused beyond intended privilege |
 
-### 2.1. Instance metadata không phải secret store
+### 2.1. Instance metadata is not a secret store
 
-Một số trường metadata có thể không nhạy cảm khi đứng riêng, nhưng khi kết hợp có thể tiết lộ topology hoặc hỗ trợ attacker xác định mục tiêu. Metadata endpoint không nên được dùng để lưu password, API key hoặc secret tùy ý.
+Individual metadata fields might seem benign in isolation, but when combined can reveal topology or help attackers select targets. The metadata endpoint must not be used to store passwords, API keys, or arbitrary secrets.
 
-Nếu cần secret, dùng secret manager với identity và policy phù hợp. Không coi metadata service là nơi lưu trữ bí mật chung.
+If secrets are needed, use a secret manager with appropriate identities and policies. Do not treat the metadata service as a general-purpose secret repository.
 
-### 2.2. User data không nên chứa secret
+### 2.2. User data should not contain secrets
 
-User data thường được dùng để truyền cấu hình khởi tạo. Nội dung có thể được lưu, truy xuất hoặc xuất hiện trong log và công cụ quản trị tùy nền tảng. Không đặt private key, password, access token hoặc credential dài hạn trong startup script.
+User data is frequently used to pass initialization configurations. Its contents can be stored, retrieved, or surfaced in logs and management tools depending on the platform. Do not place private keys, passwords, access tokens, or long-lived credentials in startup scripts.
 
-Dùng secret manager hoặc cơ chế bootstrap an toàn để lấy secret khi workload cần. Giới hạn ai có thể đọc user data và rà soát các image/template cũ.
+Use a secret manager or secure bootstrap mechanisms to fetch secrets when the workload needs them. Restrict who can read user data and review legacy images/templates.
 
-### 2.3. Workload identity thay cho static credential
+### 2.3. Workload identity instead of static credentials
 
-Thay vì đặt access key dài hạn trong file cấu hình, workload có thể nhận credential ngắn hạn thông qua identity gắn với instance hoặc service account. Điều này giảm nguy cơ rò rỉ secret dài hạn, nhưng endpoint cấp credential vẫn cần được bảo vệ và quyền của identity cần tối thiểu.
+Rather than placing long-lived access keys in configuration files, workloads can obtain short-lived credentials through an identity attached to the instance or service account. This reduces the risk of long-lived secret leakage, though the credential-issuing endpoint still requires protection and the identity's permissions must be minimal.
 
-## 3. Địa chỉ và cách hoạt động của metadata endpoint
+## 3. Metadata endpoint addresses and behavior
 
-Metadata service thường được cung cấp qua địa chỉ link-local hoặc hostname nội bộ. Địa chỉ và giao thức phụ thuộc provider.
+Metadata services are typically served over link-local addresses or internal hostnames. Addresses and protocols depend on the provider.
 
-| Provider | Endpoint/đặc điểm phổ biến | Cơ chế bảo vệ đáng chú ý |
+| Provider | Common endpoint/characteristics | Notable protection mechanisms |
 |---|---|---|
-| AWS EC2 | IPv4 link-local `169.254.169.254`; IPv6 `fd00:ec2::254` khi được bật và hỗ trợ | IMDSv2 session token, metadata options, hop limit |
-| Google Cloud | `metadata.google.internal` và địa chỉ link-local `169.254.169.254` | Header `Metadata-Flavor: Google`, service account scope và IAM |
-| Microsoft Azure | `169.254.169.254` với path và API version của IMDS | Header `Metadata: true`, managed identity và API version |
-| Nền tảng khác | Có thể dùng endpoint hoặc agent riêng | Xác minh tài liệu và cấu hình provider cụ thể |
+| AWS EC2 | IPv4 link-local `169.254.169.254`; IPv6 `fd00:ec2::254` when enabled and supported | IMDSv2 session token, metadata options, hop limit |
+| Google Cloud | `metadata.google.internal` and link-local address `169.254.169.254` | `Metadata-Flavor: Google` header, service account scopes, and IAM |
+| Microsoft Azure | `169.254.169.254` with IMDS path and API version | `Metadata: true` header, managed identity, and API version |
+| Other platforms | May use dedicated endpoints or agents | Verify specific provider documentation and configurations |
 
-Không giả định mọi cloud provider dùng cùng endpoint, header hoặc cơ chế token. Cần xác định provider, loại compute service, phiên bản API và cấu hình thực tế trước khi thiết kế policy.
+Do not assume all cloud providers share the same endpoints, headers, or token mechanisms. Confirm the provider, compute service type, API version, and actual configuration before designing policies.
 
-### 3.1. Link-local address
+### 3.1. Link-local addresses
 
-Địa chỉ link-local được dùng trong phạm vi mạng cục bộ của host hoặc môi trường mạng. Nó không được định tuyến như địa chỉ Internet thông thường, nhưng process trên instance có thể truy cập được nếu route và policy cho phép.
+Link-local addresses operate within the local network scope of the host or network environment. They are not routed like regular Internet addresses, yet processes on the instance can reach them if routes and policies allow.
 
-Vì thế, firewall perimeter không nhất thiết chặn được truy cập IMDS từ chính instance. Cần kiểm soát tại host, network namespace, container runtime, proxy và ứng dụng.
+Consequently, perimeter firewalls do not necessarily block IMDS access from the instance itself. Controls are needed at the host, network namespace, container runtime, proxy, and application layers.
 
-### 3.2. Metadata hostname
+### 3.2. Metadata hostnames
 
-Một số provider công bố hostname nội bộ trỏ tới metadata service. Việc phân giải DNS có thể phụ thuộc resolver và môi trường. Không nên chỉ chặn một hostname mà bỏ qua địa chỉ link-local tương ứng hoặc đường IPv6 nếu provider hỗ trợ.
+Some providers publish internal hostnames pointing to the metadata service. DNS resolution can depend on the resolver and environment. Do not block only a hostname while ignoring the corresponding link-local address or IPv6 path if supported by the provider.
 
-### 3.3. Không suy đoán từ địa chỉ
+### 3.3. Do not guess from addresses
 
-Một địa chỉ link-local có thể được dùng bởi nhiều dịch vụ hạ tầng. Cần xác minh endpoint theo provider và loại workload. Không áp dụng quy tắc chặn hoặc allowlist một cách máy móc khiến dịch vụ hệ thống khác bị ảnh hưởng.
+A link-local address may be used by multiple infrastructure services. Verify endpoints according to the provider and workload type. Do not blindly apply blocking or allowlist rules that disrupt other system services.
 
 ## 4. AWS EC2 Instance Metadata Service
 
-AWS EC2 cung cấp IMDS để instance lấy metadata và credential của instance profile khi được gán IAM role.
+AWS EC2 provides IMDS for instances to fetch metadata and instance profile credentials when an IAM role is attached.
 
-### 4.1. IMDSv1 và IMDSv2
+### 4.1. IMDSv1 and IMDSv2
 
-- **IMDSv1** dùng request trực tiếp tới metadata endpoint mà không yêu cầu session token.
-- **IMDSv2** dùng session-oriented request: client trước hết yêu cầu một token bằng phương thức PUT, sau đó gửi token trong header khi đọc metadata.
+- **IMDSv1** uses direct requests to the metadata endpoint without requiring a session token.
+- **IMDSv2** uses session-oriented requests: the client first requests a token via a PUT method, then sends that token in a header when reading metadata.
 
-IMDSv2 bổ sung một rào cản hữu ích trước một số kiểu SSRF và request forgery đơn giản vì attacker cần khả năng tạo request theo đúng phương thức và header. Tuy nhiên, IMDSv2 không phải biện pháp duy nhất. Nếu ứng dụng SSRF cho phép attacker điều khiển method và header hoặc có khả năng proxy request đủ linh hoạt, token requirement có thể không ngăn được mọi trường hợp.
+IMDSv2 adds a useful barrier against certain simple SSRF and request forgery patterns because attackers need the capability to craft requests with the required method and header. However, IMDSv2 is not a standalone control. If an SSRF vulnerability allows attackers to control methods and headers or flexibly proxy requests, the token requirement may not stop every case.
 
 ### 4.2. Metadata options
 
-Khi cấu hình EC2, cần quản lý các tùy chọn metadata như:
+When configuring EC2, manage metadata options such as:
 
-- Endpoint có được bật hay không.
-- Có yêu cầu IMDSv2 token hay không.
-- Hop limit cho response token.
-- Hỗ trợ IPv6 nếu cần.
-- Cấu hình mặc định ở cấp account, launch template và instance.
+- Whether the endpoint is enabled.
+- Whether IMDSv2 tokens are required.
+- Hop limit for token responses.
+- IPv6 support if needed.
+- Default configurations at the account, launch template, and instance levels.
 
-Ưu tiên yêu cầu IMDSv2 và tắt IMDSv1 nếu workload tương thích. Kiểm tra drift giữa account default, launch template và instance đang chạy.
+Prefer requiring IMDSv2 and disabling IMDSv1 if workloads are compatible. Check for drift between account defaults, launch templates, and running instances.
 
-### 4.3. Instance profile và IAM role
+### 4.3. Instance profiles and IAM roles
 
-Credential lấy từ IMDS có thể đại diện cho IAM role gắn với instance. Quyền của role quyết định tài nguyên cloud mà credential có thể truy cập.
+Credentials fetched from IMDS can represent the IAM role attached to the instance. The role's permissions determine which cloud resources the credentials can access.
 
-Không gán role quản trị rộng cho instance chỉ vì ứng dụng cần đọc một bucket hoặc ghi log. Tách role theo workload, environment và nhiệm vụ; giới hạn resource/action và điều kiện truy cập.
+Do not attach a broad administrative role to an instance just because an application needs to read one bucket or write logs. Separate roles by workload, environment, and duty; constrain resources/actions and access conditions.
 
-### 4.4. Hop limit và container
+### 4.4. Hop limits and containers
 
-Hop limit ảnh hưởng số network hop mà response IMDS có thể đi qua. Giá trị thấp có thể giảm khả năng một số container nhận response qua network namespace, nhưng cần kiểm thử theo kiến trúc CNI/container thực tế. Không coi hop limit là biện pháp đầy đủ để ngăn mọi container truy cập metadata.
+The hop limit affects how many network hops an IMDS response can traverse. A low value can reduce the ability of some containers to receive responses across network namespaces, but it must be tested against actual CNI/container architectures. Do not treat hop limits as a complete control to prevent all containers from accessing metadata.
 
-Với container cần cloud identity riêng, ưu tiên cơ chế identity dành cho workload thay vì cấp quyền truy cập instance role chung.
+For containers needing separate cloud identities, prefer dedicated workload identity mechanisms instead of granting access to a shared instance role.
 
 ## 5. Google Cloud metadata server
 
-Google Cloud cung cấp metadata server cho VM và workload được hỗ trợ. Metadata server có thể trả thông tin instance, project và credential của service account gắn với workload.
+Google Cloud provides a metadata server for VMs and supported workloads. The metadata server can return instance info, project info, and credentials for the service account attached to the workload.
 
 ### 5.1. Request header
 
-Các request tới metadata server thường cần header:
+Requests to the metadata server typically require the header:
 
 ~~~http
 Metadata-Flavor: Google
 ~~~
 
-Header này giúp phân biệt request có chủ đích tới metadata server và giảm một số kiểu truy cập vô tình. Nó không thay thế IAM, workload isolation hoặc kiểm soát SSRF. Nếu một SSRF primitive cho phép gửi header tùy ý, attacker có thể thử đáp ứng yêu cầu header.
+This header helps distinguish intentional requests to the metadata server and reduces certain accidental accesses. It does not replace IAM, workload isolation, or SSRF controls. If an SSRF primitive allows sending arbitrary headers, an attacker can attempt to satisfy the header requirement.
 
-### 5.2. Service account credential
+### 5.2. Service account credentials
 
-VM có thể sử dụng service account được gắn với instance để lấy access token. Scope và IAM role cùng ảnh hưởng khả năng truy cập dịch vụ. Scope không nên được xem là thay thế IAM policy; cần cấu hình cả hai theo yêu cầu nền tảng.
+VMs can use an attached service account to retrieve access tokens. Both scopes and IAM roles affect service access capabilities. Scopes should not be treated as a replacement for IAM policies; configure both according to platform requirements.
 
-### 5.3. Workload identity cho Kubernetes
+### 5.3. Workload identity for Kubernetes
 
-Với workload trên Google Kubernetes Engine, Workload Identity Federation for GKE giúp liên kết Kubernetes service account với Google Cloud identity theo policy, giảm nhu cầu dùng credential của node cho mọi pod.
+For workloads on Google Kubernetes Engine, Workload Identity Federation for GKE binds Kubernetes service accounts to Google Cloud identities per policy, reducing the need to use node credentials across all pods.
 
-Mỗi workload cần identity riêng và chỉ được impersonate service account phù hợp. Không gán quyền cloud rộng cho node service account nếu pod không cần quyền đó.
+Each workload needs a dedicated identity and should only impersonate appropriate service accounts. Do not grant broad cloud permissions to node service accounts if pods do not need them.
 
 ## 6. Microsoft Azure Instance Metadata Service
 
-Azure IMDS cung cấp thông tin về VM và hỗ trợ lấy token cho Managed Identity khi được cấu hình.
+Azure IMDS provides VM information and supports fetching tokens for Managed Identities when configured.
 
-### 6.1. Header và API version
+### 6.1. Header and API version
 
-Request tới Azure IMDS thường cần header:
+Requests to Azure IMDS typically require the header:
 
 ~~~http
 Metadata: true
 ~~~
 
-Endpoint sử dụng API version trong query theo hợp đồng của provider. Ứng dụng cần dùng version được hỗ trợ và xử lý response/error theo tài liệu tương ứng. Không gửi request tới endpoint metadata tùy ý do người dùng cung cấp.
+The endpoint uses an API version in the query per provider contract. Applications must use supported versions and handle responses/errors per relevant documentation. Do not send requests to arbitrary user-supplied metadata endpoints.
 
-### 6.2. Managed identity
+### 6.2. Managed identities
 
-Managed Identity cho phép workload nhận token để gọi Azure resource mà không cần lưu client secret trong ứng dụng. Có thể có system-assigned hoặc user-assigned identity.
+Managed Identity allows workloads to obtain tokens to call Azure resources without storing client secrets in applications. Identities can be system-assigned or user-assigned.
 
-- Gắn identity theo nhu cầu của workload.
-- Chỉ cấp role cần thiết trên resource cụ thể.
-- Nếu có nhiều user-assigned identity, chọn identity theo cấu hình server-side đã kiểm soát.
-- Thu hồi role assignment và identity khi workload không còn cần.
-- Theo dõi token acquisition bất thường.
+- Attach identities according to workload needs.
+- Grant only necessary roles on specific resources.
+- When multiple user-assigned identities exist, select identities via controlled server-side configuration.
+- Revoke role assignments and identities when workloads are no longer needed.
+- Monitor abnormal token acquisition.
 
-### 6.3. Container và Azure workload identity
+### 6.3. Containers and Azure Workload Identity
 
-Đối với Kubernetes, Azure Workload Identity có thể liên kết Kubernetes service account với Microsoft Entra identity thông qua federation. Đây là cách tách identity của pod khỏi identity chung của node khi kiến trúc hỗ trợ.
+For Kubernetes, Azure Workload Identity can link Kubernetes service accounts to Microsoft Entra identities via federation. This separates pod identities from shared node identities when supported by the architecture.
 
-Không giả định mọi pod cần truy cập Azure IMDS. Xác định rõ pod nào dùng managed identity và chặn đường truy cập không cần thiết theo khả năng của nền tảng.
+Do not assume every pod needs access to Azure IMDS. Explicitly identify which pods use managed identities and block unnecessary access paths per platform capabilities.
 
-## 7. Credential exposure và blast radius
+## 7. Credential exposure and blast radius
 
-Nếu IMDS trả credential cho workload, việc truy cập trái phép có thể chuyển thành truy cập API cloud.
+If IMDS returns workload credentials, unauthorized access can translate into cloud API access.
 
-### 7.1. Đường tấn công điển hình
+### 7.1. Typical attack path
 
 ~~~text
 Untrusted request
@@ -215,316 +215,315 @@ Cloud API using workload identity
 Resources allowed by IAM policy
 ~~~
 
-Đây là mô hình rủi ro ở mức khái niệm. Khả năng khai thác phụ thuộc cách ứng dụng tạo request, metadata protection, network isolation và IAM.
+This is a conceptual risk model. Exploitability depends on how the application makes requests, metadata protections, network isolation, and IAM.
 
-### 7.2. Quyền của credential quyết định tác động
+### 7.2. Credential permissions determine impact
 
-Credential chỉ có thể thực hiện hành động mà identity được cấp phép, trừ khi còn có lỗi hoặc misconfiguration khác. Vì vậy, least privilege là lớp giảm thiểu quan trọng ngay cả khi metadata endpoint bị truy cập.
+Credentials can only perform actions permitted to the identity, barring other bugs or misconfigurations. Thus, least privilege is a critical mitigation even if the metadata endpoint is accessed.
 
-Đánh giá:
+Evaluate:
 
-- Action được phép.
-- Resource ARN/ID và phạm vi.
-- Điều kiện theo tag, network, account hoặc principal.
-- Khả năng assume role hoặc impersonate identity khác.
-- Quyền đọc secret, snapshot, object storage hoặc control plane.
-- Khả năng sửa security group, firewall, policy hoặc compute resource.
+- Permitted actions.
+- Resource ARNs/IDs and scope.
+- Conditions by tag, network, account, or principal.
+- Ability to assume roles or impersonate other identities.
+- Permissions to read secrets, snapshots, object storage, or the control plane.
+- Ability to modify security groups, firewalls, policies, or compute resources.
 
-### 7.3. Credential tạm thời vẫn cần bảo vệ
+### 7.3. Temporary credentials still require protection
 
-Credential ngắn hạn giúp giảm thời gian sử dụng nếu bị lộ, nhưng không loại bỏ rủi ro. Attacker có thể sử dụng ngay trong thời hạn còn hiệu lực hoặc duy trì foothold để tiếp tục lấy credential mới.
+Short-lived credentials reduce usage windows upon exposure, but do not eliminate risk. Attackers can use them immediately while valid or maintain a foothold to continuously fetch new credentials.
 
-Không đưa token vào URL, log, error response, telemetry hoặc file tạm không được bảo vệ.
+Do not place tokens in URLs, logs, error responses, telemetry, or unprotected temporary files.
 
-## 8. SSRF và truy cập metadata
+## 8. SSRF and metadata access
 
-Server-Side Request Forgery (SSRF) xảy ra khi server gửi request tới destination do attacker tác động. Nếu server có thể truy cập metadata endpoint, SSRF có thể trở thành đường lấy thông tin instance hoặc credential.
+Server-Side Request Forgery (SSRF) occurs when a server sends requests to destinations influenced by an attacker. If the server can reach the metadata endpoint, SSRF can become a path to read instance info or credentials.
 
-### 8.1. Những chức năng có thể tạo SSRF
+### 8.1. Features prone to SSRF
 
-- URL preview hoặc link unfurl.
-- Import dữ liệu từ URL.
-- Webhook tester hoặc callback validator.
-- PDF/image renderer tải remote resource.
-- Proxy hoặc fetch endpoint.
-- Tích hợp avatar, feed hoặc document converter.
-- Plugin có quyền gọi HTTP.
+- URL previews or link unfurling.
+- Importing data from URLs.
+- Webhook testers or callback validators.
+- PDF/image renderers loading remote resources.
+- Proxy or fetch endpoints.
+- Avatar, feed, or document converter integrations.
+- Plugins with HTTP calling permissions.
 
-### 8.2. Kiểm soát ở ứng dụng
+### 8.2. Application controls
 
-- Không nhận URL tùy ý nếu chức năng có thể dùng destination key hoặc provider allowlist.
-- Parse URL bằng thư viện chuẩn.
-- Chỉ cho phép scheme và host cần thiết.
-- Resolve DNS và kiểm tra địa chỉ đích theo policy.
-- Chặn link-local, loopback, private và reserved address khi không có use case.
-- Kiểm tra lại sau redirect; giới hạn redirect count.
-- Xử lý cả IPv4, IPv6 và dạng địa chỉ canonical.
-- Không chuyển tiếp credential, cookie hoặc Authorization header tới destination ngoài.
-- Giới hạn timeout, response size và concurrency.
+- Do not accept arbitrary URLs if functionality can use destination keys or provider allowlists.
+- Parse URLs with standard libraries.
+- Allow only required schemes and hosts.
+- Resolve DNS and check destination addresses against policies.
+- Block link-local, loopback, private, and reserved addresses when there is no valid use case.
+- Re-validate after redirects; limit redirect counts.
+- Handle IPv4, IPv6, and canonical address formats.
+- Do not forward credentials, cookies, or Authorization headers to external destinations.
+- Cap timeouts, response sizes, and concurrency.
 
-### 8.3. Kiểm soát ở network và runtime
+### 8.3. Network and runtime controls
 
-- Chặn egress từ workload tới metadata endpoint nếu workload không cần.
-- Dùng host firewall, network namespace hoặc CNI policy phù hợp.
-- Bảo vệ proxy và service fetcher khỏi bypass network control.
-- Tách workload cần metadata khỏi workload không cần.
-- Không dựa duy nhất vào WAF hoặc regex chặn chuỗi IP.
-- Kiểm thử đường truy cập trực tiếp và qua proxy.
+- Block egress from workloads to metadata endpoints if workloads do not need them.
+- Use host firewalls, network namespaces, or appropriate CNI policies.
+- Protect proxies and service fetchers against network control bypasses.
+- Separate workloads needing metadata from those that do not.
+- Do not rely solely on WAFs or regexes blocking IP strings.
+- Test both direct access paths and paths via proxies.
 
-### 8.4. IMDSv2 và header requirement không thay thế SSRF fix
+### 8.4. IMDSv2 and header requirements do not replace SSRF fixes
 
-Yêu cầu token hoặc header đặc biệt có thể giảm một số request giả mạo đơn giản. Nếu ứng dụng cho phép attacker kiểm soát method, header, URL và redirect, rào cản này có thể không đủ. Sửa gốc SSRF và giới hạn quyền IAM vẫn là kiểm soát chính.
+Requiring tokens or special headers can stop some simple forged requests. If an application allows attackers to control methods, headers, URLs, and redirects, this barrier may be insufficient. Fixing the root SSRF and constraining IAM permissions remain the primary controls.
 
-## 9. Container, Kubernetes và metadata isolation
+## 9. Containers, Kubernetes, and metadata isolation
 
-Container thường chia sẻ kernel và network path với node theo cấu hình nền tảng. Nếu container có thể truy cập IMDS của node, nó có thể nhận credential gắn với node hoặc instance.
+Containers often share kernels and network paths with nodes depending on platform configuration. If a container can reach the node's IMDS, it can obtain credentials bound to the node or instance.
 
-### 9.1. Rủi ro node credential inheritance
+### 9.1. Risk of node credential inheritance
 
-Nếu nhiều pod dùng chung node role hoặc instance identity, một pod bị xâm nhập có thể có quyền rộng hơn chức năng của nó. Đây là vấn đề phân tách identity và blast radius.
+If multiple pods share a node role or instance identity, one compromised pod gains broader permissions than its function requires. This is an identity separation and blast radius problem.
 
-### 9.2. Nguyên tắc cô lập
+### 9.2. Isolation principles
 
-- Dùng workload identity riêng cho pod hoặc service khi provider hỗ trợ.
-- Hạn chế quyền node role; chỉ cấp quyền nền tảng cần thiết.
-- Chặn pod không cần identity truy cập metadata endpoint.
-- Kiểm soát hostNetwork, privileged container và host namespace.
-- Dùng network policy hoặc host-level enforcement phù hợp.
-- Kiểm tra CNI và đường đi thực tế của packet.
-- Theo dõi pod mới, service account mới và identity binding.
-- Không để debug container hoặc sidecar mở đường truy cập ngoài policy.
+- Use dedicated workload identities for pods or services where supported by the provider.
+- Restrict node role permissions; grant only needed platform permissions.
+- Block pods not needing identities from accessing metadata endpoints.
+- Control `hostNetwork`, privileged containers, and host namespaces.
+- Use appropriate network policies or host-level enforcement.
+- Inspect the CNI and actual packet paths.
+- Monitor new pods, new service accounts, and identity bindings.
+- Do not allow debug containers or sidecars to open access paths outside policy.
 
-### 9.3. Kubernetes trên AWS
+### 9.3. Kubernetes on AWS
 
-Với EKS, cân nhắc IAM Roles for Service Accounts (IRSA) hoặc EKS Pod Identity để cấp quyền riêng cho workload. Hạn chế quyền instance profile của node và cấu hình IMDS để pod không cần thiết không nhận credential node. Hop limit có thể là một phần của thiết kế nhưng cần kiểm thử cùng CNI và mode triển khai.
+For EKS, consider IAM Roles for Service Accounts (IRSA) or EKS Pod Identity to grant dedicated permissions to workloads. Restrict node instance profile permissions and configure IMDS so unnecessary pods do not obtain node credentials. Hop limits can be part of the design, but must be tested alongside the CNI and deployment mode.
 
-### 9.4. Kubernetes trên Google Cloud và Azure
+### 9.4. Kubernetes on Google Cloud and Azure
 
-GKE Workload Identity Federation và Azure Workload Identity cho phép gắn identity cloud với Kubernetes service account theo federation. Cần kiểm tra trust condition, namespace, service account, audience và quyền impersonation. Không cho phép mọi service account trong cluster dùng chung identity cloud có quyền rộng.
+GKE Workload Identity Federation and Azure Workload Identity allow binding cloud identities to Kubernetes service accounts via federation. Inspect trust conditions, namespaces, service accounts, audiences, and impersonation permissions. Do not allow all service accounts in a cluster to share a broadly privileged cloud identity.
 
-## 10. Network controls và metadata access policy
+## 10. Network controls and metadata access policies
 
-Metadata endpoint thường được truy cập từ host hoặc workload qua network path nội bộ. Kiểm soát phải được thiết kế theo nơi thực thi thực tế.
+Metadata endpoints are typically accessed from hosts or workloads via internal network paths. Controls must be designed around where enforcement actually happens.
 
-### 10.1. Host-level control
+### 10.1. Host-level controls
 
-Host firewall hoặc cơ chế network filtering có thể giới hạn process/user nào được phép truy cập metadata. Policy cần phù hợp với agent hệ thống và provider integration đang cần metadata.
+Host firewalls or network filtering mechanisms can limit which processes/users are allowed to reach metadata. Policies must accommodate system agents and provider integrations that require metadata.
 
-Tránh rule chung làm gián đoạn cloud agent, monitoring hoặc credential provider hợp lệ. Kiểm thử trên image và loại instance cụ thể trước khi rollout.
+Avoid blanket rules that break legitimate cloud agents, monitoring, or credential providers. Test on specific images and instance types before rollout.
 
-### 10.2. Container-level control
+### 10.2. Container-level controls
 
-Cần xác định policy được áp dụng ở node, pod, network namespace hay eBPF/CNI. Network policy Kubernetes chuẩn không phải lúc nào cũng kiểm soát được mọi link-local path hoặc traffic host-level theo cùng cách; xác minh hành vi của CNI và nền tảng.
+Determine whether policies apply at the node, pod, network namespace, or eBPF/CNI level. Standard Kubernetes network policies do not always govern all link-local paths or host-level traffic identically; verify CNI and platform behavior.
 
-### 10.3. Proxy và NO_PROXY
+### 10.3. Proxies and NO_PROXY
 
-Một số ứng dụng dùng HTTP proxy cho outbound traffic và cấu hình `NO_PROXY` để bypass proxy cho địa chỉ nội bộ. Nếu metadata address nằm trong bypass list, request có thể đi thẳng tới endpoint. Ngược lại, proxy có thể được cấu hình cho phép truy cập metadata.
+Some applications use HTTP proxies for outbound traffic and configure `NO_PROXY` to bypass proxies for internal addresses. If the metadata address is in the bypass list, requests can go straight to the endpoint. Conversely, proxies may be configured to allow metadata access.
 
-Review proxy environment, transparent proxy, service mesh egress và route để biết request metadata đi theo đường nào.
+Review proxy environments, transparent proxies, service mesh egress, and routes to know which paths metadata requests take.
 
-### 10.4. IPv4 và IPv6
+### 10.4. IPv4 and IPv6
 
-Nếu provider hỗ trợ metadata qua IPv6, kiểm soát chỉ chặn IPv4 là chưa đủ. Kiểm kê cả route, firewall và policy cho mọi protocol/address family được bật. Không giả định địa chỉ IPv6 của provider nếu chưa xác minh cấu hình.
+If a provider supports metadata over IPv6, blocking only IPv4 is insufficient. Inventory routes, firewalls, and policies for every enabled protocol/address family. Do not assume provider IPv6 addresses without verifying configurations.
 
-## 11. IAM least privilege và workload identity
+## 11. IAM least privilege and workload identity
 
-Ngay cả khi metadata endpoint bị truy cập, quyền của credential cần giới hạn tác động.
+Even if a metadata endpoint is reached, credential permissions must constrain the impact.
 
-### 11.1. Tách role theo workload
+### 11.1. Separating roles by workload
 
-Không dùng một instance role chung cho nhiều ứng dụng không liên quan. Tách identity theo service, môi trường và nhiệm vụ. Workload chỉ nhận quyền tới tài nguyên cần thiết.
+Do not share one instance role across multiple unrelated applications. Separate identities by service, environment, and duty. Workloads should receive permissions only to required resources.
 
 ### 11.2. Least privilege
 
-- Giới hạn action cụ thể thay vì wildcard.
-- Giới hạn resource cụ thể.
-- Dùng condition theo principal, tag, account hoặc network khi phù hợp.
-- Không cấp quyền quản trị chỉ để giải quyết một thao tác đọc/ghi nhỏ.
-- Hạn chế assume-role/impersonation chain.
-- Review policy định kỳ và khi service thay đổi.
+- Constrain specific actions rather than wildcards.
+- Constrain specific resources.
+- Use conditions by principal, tag, account, or network where appropriate.
+- Do not grant administrative permissions merely to solve a minor read/write operation.
+- Restrict assume-role/impersonation chains.
+- Review policies periodically and when services change.
 
-### 11.3. Credential lifetime và rotation
+### 11.3. Credential lifetime and rotation
 
-Dùng credential ngắn hạn và cơ chế rotation do provider quản lý. Monitor token acquisition và các lần refresh bất thường. Không tự lưu bản sao credential lâu dài trong cache hoặc file.
+Use short-lived credentials and provider-managed rotation mechanisms. Monitor token acquisition and abnormal refreshes. Do not save long-term copies of credentials in caches or files.
 
 ### 11.4. Identity federation
 
-Khi workload chạy ngoài VM hoặc trong Kubernetes, dùng federation/workload identity thay cho static key nếu có thể. Ràng buộc trust bằng subject, namespace, service account, audience và environment. Không tạo trust condition quá rộng.
+When workloads run outside VMs or inside Kubernetes, use federation/workload identity instead of static keys whenever possible. Bind trust by subject, namespace, service account, audience, and environment. Avoid overly broad trust conditions.
 
-## 12. User data, startup script và bootstrap
+## 12. User data, startup scripts, and bootstrapping
 
-User data thường hỗ trợ khởi tạo instance bằng script hoặc cấu hình. Đây là dữ liệu có thể ảnh hưởng tới hành vi lúc boot và có thể được truy cập bởi các thành phần có quyền phù hợp.
+User data typically assists instance initialization using scripts or configurations. This data can affect boot-time behavior and may be readable by components with appropriate permissions.
 
-### 12.1. Không lưu secret trong user data
+### 12.1. Do not store secrets in user data
 
-Không đặt password, API key, private key, token hoặc secret dài hạn trong user data. Startup script có thể xuất hiện trong log, image pipeline, snapshot hoặc công cụ quản trị tùy môi trường.
+Do not put passwords, API keys, private keys, tokens, or long-lived secrets in user data. Startup scripts can surface in logs, image pipelines, snapshots, or management tools depending on the environment.
 
-Dùng secret manager với identity tối thiểu để lấy secret lúc runtime; hạn chế output của script và xóa dữ liệu tạm khi không còn cần.
+Use a secret manager with minimal identity to fetch secrets at runtime; limit script output and remove temporary data when no longer needed.
 
-### 12.2. Bảo vệ bootstrap
+### 12.2. Protecting bootstrapping
 
-- Xác minh nguồn của startup configuration.
-- Review thay đổi launch template/image.
-- Hạn chế quyền sửa user data và instance metadata options.
-- Ghi audit cho bootstrap config.
-- Tránh chạy script tải và thực thi nội dung không xác minh.
-- Pin artifact và xác minh checksum/signature theo pipeline.
-- Tách bootstrap identity khỏi identity runtime nếu cần.
+- Verify sources of startup configurations.
+- Review launch template/image changes.
+- Restrict permissions to modify user data and instance metadata options.
+- Audit bootstrap configurations.
+- Avoid running scripts that download and execute unverified content.
+- Pin artifacts and verify checksums/signatures via pipelines.
+- Separate bootstrap identity from runtime identity if needed.
 
 ### 12.3. Metadata options drift
 
-Một instance có thể được tạo từ launch template cũ hoặc cấu hình override. Kiểm tra metadata endpoint, token requirement và hop limit thực tế ở instance đang chạy, không chỉ cấu hình mặc định.
+An instance may be created from an old launch template or an overridden configuration. Verify actual metadata endpoints, token requirements, and hop limits on running instances, not just default settings.
 
-## 13. Monitoring và audit
+## 13. Monitoring and auditing
 
-### 13.1. Sự kiện cần theo dõi
+### 13.1. Events to monitor
 
-- Thay đổi metadata options hoặc endpoint configuration.
-- Thay đổi instance profile, role, service account hoặc managed identity.
-- Credential issuance hoặc token acquisition bất thường.
-- Thay đổi IAM policy, role binding hoặc federation trust.
-- Truy cập metadata từ workload không nằm trong baseline.
-- Host firewall, network policy hoặc egress rule thay đổi.
-- Pod privileged, hostNetwork hoặc service account mới.
-- Startup script/user data thay đổi.
-- SSRF finding hoặc outbound request tới link-local destination.
+- Changes to metadata options or endpoint configurations.
+- Changes to instance profiles, roles, service accounts, or managed identities.
+- Abnormal credential issuance or token acquisition.
+- Changes to IAM policies, role bindings, or federation trusts.
+- Metadata access from workloads outside baseline.
+- Changes to host firewalls, network policies, or egress rules.
+- New privileged pods, `hostNetwork` pods, or service accounts.
+- Changes to startup scripts/user data.
+- SSRF findings or outbound requests to link-local destinations.
 
-Không phải provider nào cũng cung cấp log cho từng request IMDS. Có thể cần kết hợp audit control plane, host telemetry, eBPF/network flow và application logs.
+Not every provider logs individual IMDS requests. It may be necessary to combine control plane audits, host telemetry, eBPF/network flows, and application logs.
 
-### 13.2. Dấu hiệu cần cảnh báo
+### 13.2. Signals requiring alerts
 
-- Workload không cần cloud API nhưng bắt đầu lấy credential.
-- Một role được dùng từ workload hoặc vùng mạng bất thường.
-- Số lần token acquisition tăng đột biến.
-- Instance role có quyền mới hoặc quyền wildcard.
-- Metadata options chuyển về chế độ yếu hơn.
-- Container truy cập link-local metadata ngoài policy.
-- User data chứa chuỗi có dạng secret hoặc lệnh tải thực thi.
-- SSRF endpoint có request tới link-local/reserved address.
+- Workloads that do not need cloud APIs starting to retrieve credentials.
+- A role used from an unusual workload or network zone.
+- Sudden spikes in token acquisition count.
+- Instance roles gaining new permissions or wildcard permissions.
+- Metadata options downgraded to a weaker mode.
+- Containers accessing link-local metadata outside policy.
+- User data containing secret-like strings or download-and-execute commands.
+- SSRF endpoints making requests to link-local/reserved addresses.
 
-### 13.3. Không log credential
+### 13.3. Do not log credentials
 
-Không ghi token response, access key, session token, secret hoặc toàn bộ metadata payload vào log. Khi cần tương quan, ghi identity, resource, thời điểm, request ID và quyết định policy theo cách không làm lộ credential.
+Do not record token responses, access keys, session tokens, secrets, or full metadata payloads in logs. When correlation is required, log identity, resource, timestamp, request ID, and policy decision in a manner that does not expose credentials.
 
-## 14. Kiểm thử IMDS có phạm vi
+## 14. Scoped IMDS testing
 
-Kiểm thử cần xác định cloud account/project/subscription, instance hoặc cluster, workload, role, môi trường và người phê duyệt. Dùng workload thử nghiệm và identity có quyền tối thiểu; không trích xuất hoặc lưu credential production để chứng minh rủi ro.
+Testing must identify the cloud account/project/subscription, instance or cluster, workload, role, environment, and approver. Use test workloads and least-privilege test identities; do not extract or store production credentials to demonstrate risk.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Group | Case to verify | Expected outcome |
 |---|---|---|
-| Inventory | Liệt kê instance/workload có metadata endpoint | Có owner và nhu cầu truy cập rõ |
-| Endpoint configuration | IMDS bật/tắt và token requirement | Phù hợp baseline của provider |
-| AWS protocol | Instance có yêu cầu IMDSv2 không | IMDSv1 bị vô hiệu nếu workload tương thích |
-| GCP request | Metadata access yêu cầu header phù hợp | Chỉ workload dự kiến truy cập |
-| Azure request | Metadata access dùng header và API version hợp lệ | Chỉ workload dự kiến truy cập |
-| IAM | Role/service account có quyền vượt nhu cầu | Quyền được giảm theo least privilege |
-| SSRF | Endpoint fetch URL thử truy cập link-local | Request bị chặn theo policy |
-| Redirect | URL ngoài chuyển hướng tới metadata address | Redirect bị kiểm tra lại và chặn |
-| Container isolation | Pod không cần identity thử truy cập metadata | Không nhận credential node |
-| Workload identity | Pod/service dùng identity riêng | Không kế thừa role chung ngoài ý muốn |
-| Network | IPv4/IPv6, proxy và direct route | Không có đường bypass policy |
-| User data | Startup data có secret hoặc credential | Secret được chuyển sang secret manager |
-| Monitoring | Thay đổi role, metadata option và access bất thường | Có audit/alert phù hợp |
-| Logging | Metadata response chứa token | Không ghi raw credential |
-| Incident response | Identity bị nghi ngờ lộ | Có quy trình revoke/rotate và điều tra |
+| Inventory | List instances/workloads with metadata endpoints | Clear owners and access needs |
+| Endpoint configuration | IMDS enabled/disabled and token requirements | Matches provider baseline |
+| AWS protocol | Whether instances require IMDSv2 | IMDSv1 disabled if workloads are compatible |
+| GCP requests | Metadata access requires appropriate header | Only intended workloads access |
+| Azure requests | Metadata access uses valid header and API version | Only intended workloads access |
+| IAM | Role/service account permissions beyond need | Permissions reduced to least privilege |
+| SSRF | URL-fetch endpoint attempts to reach link-local | Request blocked per policy |
+| Redirect | External URL redirects to metadata address | Redirect re-validated and blocked |
+| Container isolation | Pod not needing identity attempts metadata access | Does not receive node credentials |
+| Workload identity | Pod/service uses dedicated identity | Does not inherit shared role unintentionally |
+| Network | IPv4/IPv6, proxies, and direct routes | No policy bypass paths |
+| User data | Startup data containing secrets or credentials | Secrets moved to secret manager |
+| Monitoring | Role changes, metadata options, and anomalous access | Appropriate audits/alerts generated |
+| Logging | Metadata response containing tokens | Raw credentials not logged |
+| Incident response | Suspected identity exposure | Revoke/rotate and investigation procedures exist |
 
-### 14.1. Kiểm thử sau thay đổi
+### 14.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm loại instance, node pool hoặc container runtime.
-- Bật/tắt IMDS hoặc thay metadata protocol.
-- Thay IMDSv2 requirement, hop limit hoặc IPv6.
-- Thay instance profile, managed identity hoặc service account.
-- Thay IAM policy hoặc federation trust.
-- Thêm SSRF-capable feature, URL fetcher hoặc document renderer.
-- Thay CNI, host firewall, proxy hoặc egress policy.
-- Thay startup script, launch template hoặc machine image.
+- Adding instance types, node pools, or container runtimes.
+- Enabling/disabling IMDS or changing metadata protocols.
+- Changing IMDSv2 requirements, hop limits, or IPv6.
+- Changing instance profiles, managed identities, or service accounts.
+- Changing IAM policies or federation trusts.
+- Adding SSRF-capable features, URL fetchers, or document renderers.
+- Changing CNI, host firewalls, proxies, or egress policies.
+- Changing startup scripts, launch templates, or machine images.
 
-Mỗi phát hiện cần gắn với instance/workload, provider, identity, endpoint, policy, bằng chứng và kết quả xác minh lại.
+Every finding must link to the instance/workload, provider, identity, endpoint, policy, evidence, and re-verification results.
 
-## 15. Ví dụ: bảo vệ workload xử lý ảnh trên VM và Kubernetes
+## 15. Example: protecting an image processing workload on VMs and Kubernetes
 
-Một nền tảng nhận ảnh người dùng và tạo thumbnail. Dịch vụ chạy trên VM hoặc Kubernetes và cần ghi kết quả vào object storage.
+A platform accepts user images and generates thumbnails. The service runs on VMs or Kubernetes and needs to write outputs to object storage.
 
-### 15.1. Thiết kế có rủi ro
+### 15.1. Risky design
 
-- VM dùng role có quyền quản trị toàn account.
-- Image processor có chức năng tải URL để lấy ảnh từ bên ngoài.
-- Container được phép truy cập metadata endpoint của node.
-- User data chứa credential dài hạn.
-- Process ghi debug log toàn bộ response metadata.
-- Không có alert khi role hoặc metadata option thay đổi.
+- VMs use a role with account-wide administrative permissions.
+- The image processor has a feature to fetch URLs to pull external images.
+- Containers are allowed to access the node's metadata endpoint.
+- User data contains long-lived credentials.
+- Processes write full metadata responses to debug logs.
+- No alerts exist when roles or metadata options change.
 
-Nếu image processor bị khai thác qua SSRF hoặc parser vulnerability, attacker có thể tìm cách truy cập metadata và sử dụng credential của workload.
+If the image processor is exploited via SSRF or a parser vulnerability, an attacker can attempt to access metadata and use the workload's credentials.
 
-### 15.2. Thiết kế an toàn hơn
+### 15.2. Safer design
 
-- Tách role/identity cho image processor, chỉ cho phép ghi vào bucket/prefix cần thiết.
-- Dùng workload identity riêng cho pod nếu nền tảng hỗ trợ.
-- Chặn metadata access với workload không cần; giới hạn node role.
-- Bắt buộc metadata protocol an toàn theo provider.
-- URL fetcher dùng allowlist và chặn link-local/private destination.
-- Parser chạy trong sandbox, không có egress ngoài yêu cầu.
-- User data chỉ chứa bootstrap config không có secret.
-- Log identity và kết quả xử lý, không log token.
-- Monitor IAM change, metadata option và request tới link-local.
+- Separate role/identity for the image processor, allowing writes only to the required bucket/prefix.
+- Use dedicated workload identity for pods if supported by the platform.
+- Block metadata access for workloads that do not need it; constrain node roles.
+- Enforce secure metadata protocols per provider.
+- URL fetcher uses an allowlist and blocks link-local/private destinations.
+- Parser runs in a sandbox with no unnecessary egress.
+- User data contains only bootstrap config without secrets.
+- Log identities and processing outcomes without logging tokens.
+- Monitor IAM changes, metadata options, and requests to link-local addresses.
 
-### 15.3. Kiểm soát theo lớp
+### 15.3. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Cloud configuration | Metadata option và instance identity baseline |
-| Network | Link-local/egress control, IPv4/IPv6 và proxy policy |
-| Workload | Service account riêng, container isolation |
-| IAM | Role tối thiểu, resource scope và credential ngắn hạn |
-| Application | SSRF prevention và URL allowlist |
-| File processing | Parser sandbox và resource limits |
-| Secrets | Secret manager, không dùng user data làm secret store |
-| Operations | Audit, alert, credential rotation và incident response |
+| Cloud configuration | Metadata options and instance identity baseline |
+| Network | Link-local/egress controls, IPv4/IPv6, and proxy policies |
+| Workload | Dedicated service account, container isolation |
+| IAM | Minimal role, resource scope, and short-lived credentials |
+| Application | SSRF prevention and URL allowlist |
+| File processing | Parser sandbox and resource limits |
+| Secrets | Secret manager; never use user data as a secret store |
+| Operations | Audit, alerting, credential rotation, and incident response |
 
-## 16. Sai lầm thường gặp
+## 16. Common mistakes
 
-- **Coi metadata là dữ liệu vô hại:** credential và topology có thể nằm cùng interface.
-- **Đặt secret trong user data:** startup configuration có thể bị đọc hoặc lưu ở nhiều nơi.
-- **Bật IMDSv2 rồi bỏ qua SSRF:** request linh hoạt vẫn có thể đáp ứng method/header trong một số tình huống.
-- **Dùng instance role quá rộng:** một workload bị xâm nhập có thể tác động nhiều tài nguyên.
-- **Cho mọi pod dùng node identity:** làm mất phân tách quyền giữa workload.
-- **Chỉ chặn IPv4:** bỏ sót endpoint IPv6 nếu provider hỗ trợ.
-- **Chỉ chặn hostname:** request có thể dùng địa chỉ link-local trực tiếp.
-- **Chỉ dựa vào network perimeter:** metadata có thể truy cập từ host/container path nội bộ.
-- **Tin CNI network policy luôn chặn link-local:** hành vi phụ thuộc CNI và host networking.
-- **Không kiểm tra redirect trong URL fetcher:** destination có thể đổi sau lần kiểm tra đầu.
-- **Log token metadata:** tạo thêm bản sao credential trong hệ thống quan sát.
-- **Không kiểm tra cấu hình instance thực tế:** launch template và instance override có thể khác.
-- **Coi credential ngắn hạn là không cần bảo vệ:** attacker vẫn có thể dùng trong thời gian hiệu lực.
-- **Không có quy trình revoke/rotate:** sự cố metadata exposure có thể kéo dài.
-- **Không phân biệt instance identity với user identity:** workload authentication không chứng minh quyền người dùng cuối.
+- **Treating metadata as harmless data:** credentials and topology can reside on the same interface.
+- **Putting secrets in user data:** startup configurations can be read or persisted in multiple places.
+- **Enabling IMDSv2 and ignoring SSRF:** flexible requests may still satisfy methods/headers in certain scenarios.
+- **Using overly broad instance roles:** one compromised workload can impact many resources.
+- **Letting all pods use the node identity:** eliminates privilege separation across workloads.
+- **Blocking only IPv4:** misses IPv6 endpoints if supported by the provider.
+- **Blocking only hostnames:** requests can use link-local addresses directly.
+- **Relying only on network perimeters:** metadata is reachable from internal host/container paths.
+- **Assuming CNI network policies always block link-local:** behavior depends on the CNI and host networking.
+- **Failing to re-check redirects in URL fetchers:** destinations can change after initial validation.
+- **Logging metadata tokens:** creates extra copies of credentials in observability systems.
+- **Not checking actual instance configurations:** launch templates and instance overrides can differ.
+- **Assuming short-lived credentials need no protection:** attackers can still use them within their validity window.
+- **Lacking a revoke/rotate process:** metadata exposure incidents can persist.
+- **Confusing instance identity with user identity:** workload authentication does not prove end-user permissions.
 
-## 17. Checklist rà soát Instance metadata service
+## 17. Instance metadata service review checklist
 
-- [ ] Tất cả instance, node, container và workload có thể truy cập metadata được kiểm kê.
-- [ ] Provider, endpoint, protocol và API version được xác định chính xác.
-- [ ] Metadata chỉ được bật cho workload có nhu cầu.
-- [ ] User data không chứa password, token, private key hoặc secret dài hạn.
-- [ ] Workload identity được tách theo service, tenant và môi trường.
-- [ ] Instance role/node role có quyền tối thiểu và resource scope rõ.
-- [ ] AWS IMDSv2 được yêu cầu khi workload tương thích; IMDSv1 được tắt theo baseline.
-- [ ] GCP metadata access và service account IAM/scope được cấu hình đúng.
-- [ ] Azure IMDS/Managed Identity dùng header, API version và role assignment phù hợp.
-- [ ] Container/pod không cần identity bị chặn khỏi metadata endpoint.
-- [ ] Kubernetes workload identity được ưu tiên thay cho node credential dùng chung.
-- [ ] Host firewall, CNI, network namespace và egress policy được kiểm thử.
-- [ ] Cả IPv4 và IPv6 metadata path được xem xét.
-- [ ] SSRF controls chặn link-local/private/reserved destination và kiểm tra redirect.
-- [ ] Proxy, NO_PROXY và direct route không tạo đường bypass ngoài policy.
-- [ ] Metadata option, role assignment và bootstrap config có audit.
-- [ ] Credential ngắn hạn không bị ghi vào log, URL, file hoặc telemetry.
-- [ ] Có alert cho metadata access bất thường, role change và token acquisition spike.
-- [ ] Có quy trình revoke/rotate credential và điều tra workload bị xâm nhập.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] All instances, nodes, containers, and workloads capable of reaching metadata are inventoried.
+- [ ] Provider, endpoint, protocol, and API version are accurately identified.
+- [ ] Metadata is enabled only for workloads with a legitimate need.
+- [ ] User data contains no passwords, tokens, private keys, or long-lived secrets.
+- [ ] Workload identities are separated by service, tenant, and environment.
+- [ ] Instance roles/node roles have minimal permissions and clear resource scopes.
+- [ ] AWS IMDSv2 is required where workloads are compatible; IMDSv1 is disabled per baseline.
+- [ ] GCP metadata access and service account IAM/scopes are properly configured.
+- [ ] Azure IMDS/Managed Identity uses appropriate headers, API versions, and role assignments.
+- [ ] Containers/pods not needing identities are blocked from the metadata endpoint.
+- [ ] Kubernetes workload identity is preferred over shared node credentials.
+- [ ] Host firewalls, CNI, network namespaces, and egress policies are tested.
+- [ ] Both IPv4 and IPv6 metadata paths are reviewed.
+- [ ] SSRF controls block link-local/private/reserved destinations and validate redirects.
+- [ ] Proxies, `NO_PROXY`, and direct routes create no out-of-policy bypass paths.
+- [ ] Metadata options, role assignments, and bootstrap configurations are audited.
+- [ ] Short-lived credentials are not recorded in logs, URLs, files, or telemetry.
+- [ ] Alerts exist for abnormal metadata access, role changes, and token acquisition spikes.
+- [ ] Procedures exist to revoke/rotate credentials and investigate compromised workloads.
+- [ ] Testing is executed within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Instance Metadata Service là giao diện hạ tầng cloud hữu ích nhưng nhạy cảm vì có thể cung cấp thông tin instance và credential của workload. Nếu ứng dụng, container hoặc process không cần thiết truy cập được endpoint, lỗi SSRF hoặc compromise cục bộ có thể trở thành đường lấy identity cloud. Bảo vệ IMDS cần cấu hình protocol phù hợp theo provider, workload identity riêng, IAM least privilege, cô lập metadata access, kiểm soát SSRF và bảo vệ user data. Khi endpoint, role, network path và credential lifecycle được kiểm kê, giám sát và kiểm thử, tổ chức có thể giảm nguy cơ biến một lỗi ứng dụng thành truy cập trái phép vào tài nguyên cloud.
-
+The Instance Metadata Service is a useful yet sensitive cloud infrastructure interface because it can supply instance information and workload credentials. If unnecessary applications, containers, or processes can reach the endpoint, SSRF flaws or local compromise can become a path to acquire cloud identities. Protecting IMDS requires configuring provider-appropriate protocols, dedicated workload identities, IAM least privilege, metadata access isolation, SSRF controls, and user data protection. When endpoints, roles, network paths, and credential lifecycles are inventoried, monitored, and tested, organizations can reduce the risk of an application bug turning into unauthorized access to cloud resources.

@@ -1,19 +1,19 @@
 # Recovery request replay handling
 
-Một yêu cầu khôi phục tài khoản có thể đến máy chủ nhiều lần dù người dùng chỉ nhấn nút một lần. Trình duyệt gửi lại sau khi mất kết nối, ứng dụng di động retry vì timeout, proxy thử lại, hoặc hàng đợi chuyển cùng một thông điệp cho hai lần xử lý. Kẻ tấn công cũng có thể chủ động phát lại request để làm ngập email, tạo nhiều token hoặc liên tục làm mất hiệu lực liên kết mà nạn nhân vừa nhận.
+An account recovery request can reach the server multiple times even though the user clicked the button only once. A browser retries after losing connectivity, a mobile app retries due to a timeout, a proxy retries, or a queue delivers the same message for two processing attempts. An attacker can also actively replay requests to flood emails, generate multiple tokens, or repeatedly invalidate the link a victim just received.
 
-Bài học thuộc chương **Initiation Requests** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`. Trọng tâm là xử lý phát lại ở bước khởi tạo recovery cho trường hợp mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Thiết kế cần cho phép retry hợp lệ, giới hạn tác dụng phụ và giữ nguyên yêu cầu xác minh danh tính trước khi thay đổi thông tin bảo mật.
+This lesson belongs to the **Initiation Requests** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module. The focus is replay handling at the recovery initiation step for lost passwords, MFA, passkeys, or authentication devices. The design needs to permit legitimate retries, bound side effects, and preserve identity verification requirements before changing security credentials.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt retry, idempotency, chống lạm dụng và chống sử dụng lại token.
-- Xây dựng ranh giới giao dịch để request trùng không tạo thêm challenge hoặc lệnh gửi.
-- Xử lý race condition, hàng đợi giao lại và lỗi không biết chắc nhà cung cấp đã gửi hay chưa.
-- Thiết kế thời hạn lưu, chính sách gửi lại và phản hồi công khai không làm lộ tài khoản.
+- Distinguish retries, idempotency, anti-abuse, and token-reuse prevention.
+- Establish transaction boundaries so duplicate requests do not create extra challenges or dispatch commands.
+- Handle race conditions, queue redeliveries, and errors where it is uncertain whether the provider already sent the message.
+- Design retention periods, resend policies, and public responses that do not disclose accounts.
 
-## 1. Phát lại ở bước khởi tạo là gì?
+## 1. What is replay at the initiation step?
 
-Giả sử ứng dụng gửi một request minh họa:
+Suppose an app sends an illustrative request:
 
 ```http
 POST /account-recovery/requests HTTP/1.1
@@ -27,88 +27,88 @@ Idempotency-Key: 4f2c8d46-84ec-4dd3-82ce-4b84f54ee243
 }
 ```
 
-Máy chủ lưu yêu cầu và tạo công việc gửi email, nhưng kết nối đứt trước khi ứng dụng nhận phản hồi. Ứng dụng không biết request thất bại hay chỉ mất phản hồi. Nếu mỗi lần gọi đều tạo token và gửi email mới, một thao tác có thể sinh nhiều tác dụng phụ.
+The server saves the request and creates an email dispatch job, but the connection drops before the app receives the response. The app does not know whether the request failed or only the response was lost. If every call creates a new token and sends a new email, a single operation can spawn multiple side effects.
 
-Các dạng lặp cần xử lý khác nhau:
+Different forms of repetition require different handling:
 
-| Dạng lặp | Ví dụ | Cơ chế chính |
+| Form of repetition | Example | Primary mechanism |
 |---|---|---|
-| Cùng một thao tác được gửi lại | Retry cùng key và cùng nội dung | Idempotency trong phạm vi được xác định |
-| Nhiều request mới cùng nhắm một tài khoản | Mỗi lần dùng key khác | Giới hạn theo tài khoản, kênh và chính sách challenge đang hoạt động |
-| Hai request đến đồng thời | Hai instance cùng đọc trạng thái chưa tồn tại | Unique constraint, khóa hoặc cập nhật có điều kiện |
-| Cùng một sự kiện được hàng đợi giao lại | Consumer xử lý xong nhưng mất ACK | Xử lý sự kiện có tính idempotent |
-| Gọi lại thao tác gửi lại hướng dẫn | Nhấn “Gửi lại” nhiều lần | Idempotency riêng và khoảng nghỉ gửi |
-| Dùng lại liên kết hoặc mã đã tiêu thụ | Gửi token cũ sau khi đổi mật khẩu | Kiểm tra token một lần và chuyển trạng thái nguyên tử |
+| Same operation resent | Retry with same key and same content | Idempotency within a defined scope |
+| Multiple new requests targeting one account | Each uses a different key | Limits per account, channel, and active-challenge policy |
+| Two requests arriving concurrently | Two instances both read non-existent state | Unique constraints, locks, or conditional updates |
+| Same event redelivered by queue | Consumer finished processing but lost ACK | Idempotent event handling |
+| Re-invoking the resend-instructions action | Clicking “Resend” multiple times | Separate idempotency and dispatch cooldown |
+| Reusing a consumed link or code | Submitting an old token after changing password | Single-use token checks and atomic state transitions |
 
-Idempotency có nghĩa là các lần thực hiện lại cùng một thao tác không tạo thêm tác dụng nghiệp vụ ngoài tác dụng đã được chấp nhận. Nó không chứng minh người gửi là chủ tài khoản. Kẻ tấn công có thể tạo key mới, đổi trình duyệt hoặc bỏ cookie, nên idempotency không thay thế rate limit và đánh giá rủi ro.
+Idempotency means repeated executions of the same operation produce no additional business effects beyond the already-accepted effect. It does not prove the sender is the account owner. Attackers can generate new keys, switch browsers, or drop cookies, so idempotency does not replace rate limits and risk evaluation.
 
-Chống phát lại request khởi tạo cũng không tự bảo vệ bước dùng token. Hai bước có trạng thái và bất biến riêng.
+Preventing initiation request replay also does not automatically protect the token redemption step. The two steps have separate states and invariants.
 
-## 2. Những bất biến cần bảo vệ
+## 2. Invariants to protect
 
-Trước khi chọn Redis, database hay thư viện retry, hãy xác định kết quả hệ thống phải giữ:
+Before choosing Redis, a database, or a retry library, define the outcomes the system must uphold:
 
-1. Trong thời hạn cam kết, cùng một thao tác hợp lệ chỉ tạo tối đa một ý định khởi tạo bền vững.
-2. Cùng key nhưng khác nội dung không được âm thầm trở thành một thao tác mới.
-3. Request trùng không tự tạo challenge mới, gia hạn challenge cũ hoặc đặt lại số lần thử.
-4. Request mới dùng key khác vẫn chịu giới hạn theo tài khoản và kênh đã xác minh.
-5. Bước khởi tạo không đổi mật khẩu, xóa MFA, đăng ký passkey mới hoặc thu hồi session của người dùng.
-6. Thông điệp khôi phục chỉ gửi đến kênh đủ điều kiện trong hồ sơ, không đến địa chỉ do request tùy ý cung cấp.
-7. Phản hồi công khai không xác nhận tài khoản có tồn tại, đã có challenge hay đã gửi thành công.
-8. Mọi quyền thực hiện hành động nhạy cảm vẫn cần bằng chứng theo mục đích và mức rủi ro.
+1. Within the committed window, the same valid operation creates at most one durable initiation intent.
+2. Same key with different content must never silently become a new operation.
+3. Duplicate requests do not automatically create new challenges, extend old challenges, or reset attempt counters.
+4. New requests using different keys remain subject to limits per account and verified channel.
+5. The initiation step does not change passwords, delete MFA, register new passkeys, or revoke user sessions.
+6. Recovery messages are sent only to eligible channels on file, never to arbitrary addresses supplied in requests.
+7. Public responses do not confirm whether an account exists, has an active challenge, or had a message sent successfully.
+8. Any authority to perform sensitive actions still requires evidence matching the purpose and risk level.
 
-Một request có thể được ghi nhận thành công nhưng bị chính sách nội bộ ngăn gửi. Vì vậy, “đã tiếp nhận” không đồng nghĩa “email chắc chắn đã đến” hoặc “người gửi đã được xác minh”.
+A request can be recorded successfully yet blocked from sending by internal policy. Therefore, “accepted” does not mean “email definitely arrived” or “sender has been verified”.
 
-## 3. Thiết kế idempotency key và phạm vi sử dụng
+## 3. Designing idempotency keys and usage scope
 
-### 3.1. Key đại diện cho một thao tác
+### 3.1. A key represents one operation
 
-Client tạo một key khó đoán cho một lần người dùng chủ động bắt đầu recovery và giữ nguyên key khi retry thao tác đó. Khi người dùng chủ động thực hiện một thao tác mới, client có thể tạo key mới, nhưng máy chủ vẫn áp dụng chính sách chống lạm dụng độc lập.
+The client generates an unpredictable key for one instance of the user actively starting recovery and keeps the key identical across retries of that operation. When the user actively performs a new operation, the client may generate a new key, yet the server still applies independent anti-abuse policies.
 
-Máy chủ cần giới hạn độ dài, bảng ký tự và số key được lưu trên một nguồn gửi. Không nhận key tùy ý dài rồi dùng trực tiếp trong log hoặc làm tên tài nguyên.
+The server must bound key length, character set, and the number of keys stored per sender source. Do not accept arbitrarily long keys and use them directly in logs or as resource names.
 
-Một phạm vi minh họa:
+An illustrative scope:
 
 ```text
 scope = tenant_id + endpoint + server_flow_id
 operation_key = scope + idempotency_key
 ```
 
-`server_flow_id` có thể là mã ngẫu nhiên do máy chủ cấp cho một luồng trước đăng nhập, được bảo vệ khi truyền qua cookie hoặc cơ chế tương ứng. Nó chỉ định phạm vi thao tác, không phải bằng chứng sở hữu tài khoản.
+`server_flow_id` can be a random identifier issued by the server for a pre-authentication flow, protected in transit via cookies or an equivalent mechanism. It scopes the operation; it is not proof of account ownership.
 
-Không tin một `tenant_id` hay flow ID tùy ý do client khai báo mà không kiểm tra. Không dùng riêng địa chỉ IP làm phạm vi: nhiều người có thể chung IP, còn một người có thể đổi IP giữa hai lần retry.
+Do not trust an arbitrary `tenant_id` or flow ID asserted by the client without validation. Do not use IP address alone as the scope: multiple users can share an IP, and one user can change IPs between two retries.
 
-Tạo flow mới hoặc đổi key không được giúp vượt quota tài khoản. Các lớp giới hạn sau khi phân giải tài khoản phải hoạt động xuyên qua các flow đó.
+Creating a new flow or changing keys must not help bypass account quotas. Limiting layers after account resolution must operate across those flows.
 
-### 3.2. Ràng buộc key với nội dung nghiệp vụ
+### 3.2. Binding keys to business content
 
-Lưu fingerprint của các trường ảnh hưởng đến ý nghĩa thao tác, chẳng hạn:
+Store a fingerprint of fields affecting operation meaning, such as:
 
-- Tenant đã được máy chủ xác định.
-- Loại định danh và khóa định danh theo chính sách chung của hệ thống.
-- Mục đích recovery được phép.
-- Lựa chọn kênh nếu API thực sự cho phép chọn trong tập kênh đã xác minh.
-- Ngữ cảnh khác có thể làm thay đổi challenge hoặc thông điệp.
+- Server-resolved tenant.
+- Identifier type and identifier key under the system's common policy.
+- Permitted recovery purpose.
+- Channel choice if the API actually allows selecting from a set of verified channels.
+- Other context that could alter the challenge or message.
 
-Dữ liệu phải được tuần tự hóa không nhập nhằng. Không nối chuỗi bằng một dấu phân cách mà không quy định escape. Không hash nguyên JSON rồi mặc định hai request cùng nghĩa phải có cùng byte: thứ tự field, khoảng trắng và cách biểu diễn định danh có thể khác nhau.
+Data must be serialized unambiguously. Do not concatenate strings with a delimiter without defining escaping. Do not hash raw JSON and assume two semantically identical requests have identical bytes: field order, whitespace, and identifier representations can differ.
 
-Có thể dùng HMAC trên biểu diễn chuẩn của nội dung để giảm lộ định danh khi kho idempotency bị đọc. Hash thuần của một email phổ biến có thể bị đoán bằng cách thử danh sách email; HMAC cần khóa bí mật riêng và cách quản lý khóa phù hợp.
+An HMAC over a canonical content representation can be used to reduce identifier exposure if the idempotency store is read. Plain hashes of common emails can be guessed by testing email lists; HMAC requires a separate secret key and proper key management.
 
-| Tình huống | Quyết định nội bộ |
+| Scenario | Internal decision |
 |---|---|
-| Chưa có key trong scope | Cố gắng tạo bản ghi thao tác bằng thao tác nguyên tử |
-| Có key, fingerprint giống nhau | Dùng lại biên nhận; không tạo thêm công việc |
-| Có key, fingerprint khác nhau | Từ chối áp dụng nội dung mới; không sửa thao tác cũ |
-| Có key, thao tác đang xử lý | Trả biên nhận chung; giữ nguyên công việc đang chạy |
-| Có key, thao tác đã hoàn tất hoặc bị chặn gửi | Không mở lại thao tác chỉ vì client retry |
+| Key absent in scope | Attempt to create the operation record atomically |
+| Key present, identical fingerprint | Reuse receipt; create no additional work |
+| Key present, different fingerprint | Refuse to apply new content; do not modify old operation |
+| Key present, operation processing | Return generic receipt; leave running work unchanged |
+| Key present, operation completed or dispatch blocked | Do not reopen the operation solely because the client retried |
 
-Trong API recovery công khai, có thể dùng cùng phản hồi chung cho các request hợp cú pháp này, kể cả xung đột key. Chi tiết xung đột phục vụ quan sát nội bộ. Nếu chọn một mã lỗi riêng cho việc dùng key sai, lỗi đó chỉ được phụ thuộc vào hợp đồng request của người gọi, không vào trạng thái tài khoản.
+In a public recovery API, the same generic response can be used for these syntactically valid requests, including key conflicts. Conflict details serve internal observability. If choosing a distinct error code for key misuse, that error must depend solely on the caller's request contract, never on account state.
 
-Không trả token recovery trong kết quả idempotency. Biết key hoặc biên nhận không được cấp quyền xem kênh liên hệ hay lấy token.
+Do not return recovery tokens in idempotency results. Knowing a key or receipt must not grant permission to view contact channels or retrieve tokens.
 
-## 4. Dữ liệu và trạng thái cần lưu
+## 4. Data and state to persist
 
-Một mô hình khái niệm gồm ba nhóm dữ liệu:
+A conceptual model comprises three data groups:
 
 ```text
 RecoveryInitiation
@@ -146,24 +146,24 @@ OutboxEvent
   next_attempt_at
 ```
 
-`internal_outcome` có thể biểu thị không tìm được tài khoản, chặn vì quota, dùng lại challenge đủ điều kiện hoặc đã tạo công việc gửi. Không đưa field này vào phản hồi công khai.
+`internal_outcome` can represent account not found, blocked by quota, reused eligible challenge, or dispatch job created. Do not include this field in public responses.
 
-Các ràng buộc quan trọng:
+Critical constraints:
 
-- Duy nhất một bản ghi theo scope và key.
-- Một operation không sinh hai sự kiện khởi tạo giống nhau.
-- Một lệnh gửi cụ thể có event ID và generation ổn định khi retry.
-- Quyết định tạo challenge được tuần tự hóa theo tài khoản và mục đích, kể cả khi các operation dùng key khác nhau.
+- Unique single record per scope and key.
+- One operation does not spawn two identical initiation events.
+- A specific dispatch command has a stable event ID and generation on retry.
+- Decisions to create challenges are serialized per account and purpose, even when operations use different keys.
 
-Để khóa quyết định khi chưa có challenge, có thể dùng một bản ghi slot ổn định theo `(account_id, purpose)`. Chỉ `SELECT ... FOR UPDATE` một tập kết quả rỗng không tự tạo ra mọi bảo đảm cần thiết trên mọi database. Cần cơ chế tạo slot duy nhất, mức cô lập hoặc primitive tương đương đã được xác định rõ.
+To lock the decision when no challenge exists yet, a stable slot record keyed by `(account_id, purpose)` can be used. Merely running `SELECT ... FOR UPDATE` on an empty result set does not automatically provide every guarantee needed across all databases. An explicit unique-slot creation mechanism, isolation level, or equivalent primitive is required.
 
-Không cần áp dụng mọi tên bảng trong ví dụ. Điều bắt buộc là các bất biến được thực thi bằng ranh giới lưu trữ phù hợp, không chỉ bằng một câu `if` trong ứng dụng.
+Not every table name in the example has to be adopted. What is mandatory is that invariants are enforced by appropriate storage boundaries, not merely by an `if` statement in application code.
 
-## 5. Chấp nhận request và xử lý đồng thời
+## 5. Accepting requests and handling concurrency
 
-### 5.1. Không dùng “kiểm tra rồi ghi” rời rạc
+### 5.1. Do not use decoupled “check then write”
 
-Cách làm sau có race condition:
+The following approach has a race condition:
 
 ```text
 if not exists(idempotencyKey):
@@ -172,13 +172,13 @@ if not exists(idempotencyKey):
     saveIdempotencyKey()
 ```
 
-Hai instance có thể cùng thấy key chưa tồn tại, rồi cùng tạo challenge và gửi email. Nếu tiến trình chết sau gửi nhưng trước lưu key, retry cũng gửi lại.
+Two instances can simultaneously see the key does not exist, then both create challenges and send emails. If a process dies after sending but before saving the key, retries will send again too.
 
-Một mutex trong bộ nhớ chỉ bảo vệ một process. Khóa phân tán có thời hạn cũng không thay thế trạng thái bền vững: khóa có thể hết hạn khi worker cũ vẫn đang chạy. Phần ghi nghiệp vụ vẫn cần unique constraint, kiểm tra phiên bản hoặc điều kiện cập nhật để worker cũ không ghi đè kết quả mới.
+An in-memory mutex only protects a single process. Time-bounded distributed locks also do not replace durable state: a lock can expire while an old worker is still running. Business writes still need unique constraints, version checks, or conditional updates so a stale worker cannot overwrite newer results.
 
-### 5.2. Ghi ý định và outbox trong cùng transaction
+### 5.2. Persisting intent and outbox in the same transaction
 
-Một cách tổ chức là tiếp nhận request trước, rồi phân giải tài khoản trong công việc nền. Với request hợp cú pháp được chấp nhận, đường ghi biên nhận không cần phản ánh tài khoản có tồn tại hay không.
+One way to organize this is accepting the request first, then resolving the account in background work. For syntactically valid accepted requests, the receipt-writing path does not need to reflect whether the account exists.
 
 ```text
 acceptRecovery(input, trustedContext):
@@ -207,15 +207,15 @@ acceptRecovery(input, trustedContext):
     return genericAcceptedResponse()
 ```
 
-`insertInitiationIfAbsent` phải dựa trên thao tác nguyên tử và unique constraint. Khi hai transaction cạnh tranh, nhánh đọc bản ghi hiện có phải tuân thủ hành vi khóa và mức cô lập của database; nếu gặp lỗi cạnh tranh có thể retry có giới hạn. Nó không phải phép đọc rồi ghi riêng biệt được đổi tên.
+`insertInitiationIfAbsent` must rely on an atomic operation and a unique constraint. When two transactions race, the branch reading the existing record must respect the database's locking behavior and isolation level; bounded retries may be used on concurrency errors. It is not a separate read-then-write merely renamed.
 
-Nếu transaction rollback, cả biên nhận và sự kiện đều chưa được chấp nhận. Nếu commit xong nhưng HTTP response bị mất, lần retry đọc lại bản ghi và không thêm sự kiện.
+If the transaction rolls back, neither the receipt nor the event was accepted. If commit succeeds but the HTTP response is lost, the retry reads the existing record and adds no events.
 
-Không cố gửi email bên trong transaction database để “gộp mọi thứ làm một”. Việc gửi qua mạng không rollback cùng database và có thể giữ khóa quá lâu. Outbox lưu bền vững ý định xử lý, sau đó dispatcher chuyển sự kiện đi với cơ chế retry.
+Do not try to send emails inside the database transaction to “bundle everything into one”. Network sends do not roll back with the database and can hold locks too long. The outbox durably records processing intent, after which a dispatcher delivers events with retry mechanisms.
 
-### 5.3. Giới hạn tài khoản phải được kiểm tra sau lookup
+### 5.3. Account limits must be checked after lookup
 
-Worker xử lý sự kiện khởi tạo cần có tính idempotent:
+The worker processing initiation events needs to be idempotent:
 
 ```text
 processInitiation(operationId):
@@ -248,109 +248,109 @@ processInitiation(operationId):
     commit
 ```
 
-Đây là mã giả về ranh giới trạng thái, chưa phải mã thư viện. Các nhánh không có kênh phù hợp, cần xác minh bổ sung hoặc phiên bản bảo mật đã thay đổi phải kết thúc hoặc chuyển sang luồng phù hợp mà không phát hành sai challenge.
+This is pseudocode about state boundaries, not library code. Branches with no eligible channel, requiring additional verification, or where security version changed must finish or route to an appropriate flow without wrongly issuing challenges.
 
-Quyết định giữ chỗ quota gửi và ghi lệnh gửi phải phối hợp nguyên tử hoặc có cơ chế nhất quán tương đương. Không kiểm tra quota ở một nơi rồi cho nhiều worker cùng gửi dựa trên cùng một số dư cũ. Các bước đánh giá tốn thời gian có thể nằm ngoài transaction, nhưng điều kiện bảo mật ảnh hưởng đến phát hành phải được kiểm tra lại khi ghi.
+Decisions to reserve sending quota and record dispatch commands must coordinate atomically or via an equivalent consistency mechanism. Do not check quota in one place and then let multiple workers send based on the same stale balance. Expensive evaluation steps can live outside the transaction, yet security conditions affecting issuance must be re-checked on write.
 
-Hai operation khác key cùng nhắm một tài khoản sẽ cạnh tranh trên slot và quota. Nhờ vậy, idempotency theo request và chính sách theo tài khoản bổ sung cho nhau.
+Two operations with different keys targeting the same account will contend on the slot and quota. Thus, per-request idempotency and per-account policy complement each other.
 
-## 6. Retry và gửi lại hướng dẫn là hai ý định khác nhau
+## 6. Retries and resending instructions are two different intents
 
-Retry có mục tiêu biết lại kết quả của cùng thao tác. “Gửi lại hướng dẫn” là yêu cầu tạo thêm một lần gửi có chủ đích. Hai ý định này không nên dùng chung logic “mỗi request đều phát token mới”.
+A retry aims to learn the result of the same operation again. “Resend instructions” is an intentional request to create another dispatch. These two intents should not share a “every request issues a new token” logic.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 |---|---|
-| Retry cùng key | Không thêm challenge hoặc lệnh gửi |
-| Request mới trong khoảng nghỉ gửi | Có thể gộp vào trạng thái đang hoạt động, không gửi thêm |
-| Người dùng chủ động gửi lại sau khoảng nghỉ | Xét quota và rủi ro rồi tạo một lệnh gửi mới có idempotency riêng |
-| Challenge đã hết hạn | Chỉ tạo challenge mới nếu chính sách cho phép; không hồi sinh token cũ |
-| Tài khoản đổi kênh hoặc thay đổi trạng thái bảo mật | Đánh giá lại điều kiện và vô hiệu hóa phù hợp |
+| Retry with same key | Add no challenge or dispatch command |
+| New request during dispatch cooldown | May coalesce into active state, send nothing extra |
+| User actively resends after cooldown | Check quota and risk, then create a new dispatch command with its own idempotency |
+| Challenge expired | Create a new challenge only if policy permits; never resurrect old token |
+| Account changed channel or security state | Re-evaluate eligibility and invalidate appropriately |
 
-Ví dụ, sản phẩm có thể đặt khoảng nghỉ gửi là 60 giây và token có hạn dùng 10 phút. Đây chỉ là số minh họa; thời gian thực tế phải theo rủi ro, loại kênh và khả năng vận hành.
+For example, a product may set a 60-second dispatch cooldown and a 10-minute token expiration. These are purely illustrative numbers; actual timings must follow risk, channel type, and operational capability.
 
-Những quy tắc cần giữ:
+Rules to preserve:
 
-- Retry không cập nhật `expires_at` của challenge đang có.
-- Retry không đặt lại `attempts_used` hoặc bộ đếm đoán mã.
-- Request chưa xác thực không liên tục thay token rồi làm liên kết trước đó của nạn nhân vô hiệu.
-- Hết khoảng nghỉ gửi không tự chứng minh người yêu cầu là chủ tài khoản.
-- Không thu hồi session hiện có chỉ vì ai đó nhập email của nạn nhân vào recovery.
+- Retries do not update `expires_at` of an existing challenge.
+- Retries do not reset `attempts_used` or code-guessing counters.
+- Unverified requests do not continuously rotate tokens and invalidate the victim's previous link.
+- Expiration of a dispatch cooldown does not itself prove the requester is the account owner.
+- Do not revoke existing sessions simply because someone entered the victim's email into recovery.
 
-Nếu chọn gửi lại cùng token, hệ thống cần cách cung cấp token đó cho dịch vụ gửi một cách an toàn. Chỉ có `token_digest` thì không thể khôi phục token gốc để gửi lại. Có thể dùng bản payload được mã hóa, giới hạn thời gian và quyền đọc, hoặc chọn chính sách phát hành khác đã được đánh giá. Không đổi sang lưu token thô chỉ để tiện resend.
+If choosing to resend the same token, the system needs a secure way to supply that token to the sending service. Having only `token_digest` does not allow recovering the original token to resend. An encrypted payload with restricted lifetime and read access can be used, or another evaluated issuance policy selected. Never switch to storing plaintext tokens just for resend convenience.
 
-Nếu chọn tạo token mới, việc thay thế token trước phải có chính sách rõ để hạn chế hành vi làm gián đoạn recovery của nạn nhân. Không biến thao tác gửi lại công khai thành nút vô hiệu hóa token liên tục.
+If choosing to generate a new token, replacing the prior token requires an explicit policy to curb disrupting the victim's recovery. Never turn a public resend action into a button that continuously invalidates tokens.
 
-## 7. Hàng đợi, dịch vụ gửi và giới hạn của bảo đảm một lần
+## 7. Queues, delivery services, and limits of once-only guarantees
 
-Outbox giúp tránh mất ý định gửi khi database đã commit mà process chết. Nó không tự bảo đảm email hoặc SMS ngoài hệ thống chỉ được gửi đúng một lần.
+An outbox prevents losing dispatch intent if the process dies after database commit. It does not by itself guarantee external email or SMS is sent strictly once.
 
-Xét chuỗi sự kiện:
+Consider the sequence:
 
 ```text
-1. Dispatcher gọi nhà cung cấp gửi email.
-2. Nhà cung cấp chấp nhận và gửi email.
-3. Kết nối đứt trước khi dispatcher nhận kết quả.
-4. Dispatcher chưa ghi nhận SENT và thử lại.
+1. Dispatcher calls the email provider.
+2. Provider accepts and sends the email.
+3. Connection drops before dispatcher receives the result.
+4. Dispatcher has not recorded SENT and retries.
 ```
 
-Ở bước 4, hệ thống không biết chắc lần trước đã gửi hay chưa. Nếu nhà cung cấp hỗ trợ idempotency hoặc tra cứu trạng thái theo mã yêu cầu, dùng cùng mã gửi ổn định để chống trùng trong phạm vi họ cam kết. Nếu không có khả năng đó, không thể hứa tuyệt đối “email chỉ gửi đúng một lần” chỉ bằng transaction trong database của mình.
+At step 4, the system is uncertain whether the previous attempt already sent. If the provider supports idempotency or status lookup by request ID, use the same stable dispatch ID to deduplicate within the window they guarantee. Without that capability, you cannot strictly promise “email sent exactly once” using your own database transaction alone.
 
-Thiết kế thực tế nên:
+A practical design should:
 
-1. Giữ event ID và payload ổn định cho retry cùng một lệnh gửi.
-2. Không tạo challenge mới khi chỉ retry delivery.
-3. Ghi nhận delivery attempt và trạng thái kết quả không chắc chắn.
-4. Áp dụng backoff, giới hạn số lần thử và thời hạn thử không vượt quá tính hữu ích của challenge.
-5. Đối soát trạng thái với nhà cung cấp khi có thể; chuyển các lỗi kéo dài sang xử lý vận hành.
-6. Kiểm tra challenge, kênh và phiên bản bảo mật trước khi gửi lại công việc còn tồn đọng.
+1. Keep event ID and payload stable across retries of the same dispatch command.
+2. Never create a new challenge when only retrying delivery.
+3. Record delivery attempts and indeterminate-outcome states.
+4. Apply backoff, retry limits, and retry deadlines not exceeding the challenge's usefulness.
+5. Reconcile status with the provider when possible; escalate persistent errors to operational handling.
+6. Check challenge, channel, and security version before resending backlogged jobs.
 
-Có thể đánh dấu worker đang xử lý bằng lease, nhưng worker mất lease không được tự do ghi đè trạng thái của worker mới. Dùng version hoặc điều kiện cập nhật cho quyền sở hữu công việc. Vẫn phải tính đến tình huống một lời gọi mạng cũ hoàn tất muộn.
+Workers processing jobs can be marked with leases, yet a worker whose lease expired must not freely overwrite a newer worker's state. Use versions or conditional updates for job ownership. Late completion of a stale network call must still be accounted for.
 
-Sự kiện đến muộn sau khi challenge hết hạn hoặc tài khoản đổi kênh không được khởi động lại một recovery cũ. Nếu một thông điệp đã rời hệ thống trước khi trạng thái thay đổi, bước redeem vẫn phải từ chối token không còn hợp lệ.
+Events arriving late after a challenge expires or an account changes channels must not restart an old recovery. If a message left the system before state changed, the redemption step must still reject invalid tokens.
 
-Mục tiêu có thể đạt được trong database là một chuyển trạng thái nghiệp vụ hợp lệ và một ý định gửi cho mỗi operation hoặc generation đã cho phép. Số thông điệp thực tế đến người nhận còn phụ thuộc khả năng chống trùng của kênh bên ngoài.
+The goal achievable in the database is one valid business state transition and one dispatch intent per authorized operation or generation. The actual number of messages reaching the recipient still depends on the external channel's deduplication capabilities.
 
-## 8. Cửa sổ phát lại, thời gian lưu và chống lạm dụng
+## 8. Replay windows, retention, and anti-abuse
 
-### 8.1. Không có một TTL dùng cho mọi thứ
+### 8.1. There is no single TTL for everything
 
-| Loại thời gian | Ý nghĩa |
+| Duration type | Meaning |
 |---|---|
-| Thời hạn lưu idempotency | Khoảng thời gian cùng key còn được nhận diện là cùng thao tác |
-| Hạn dùng challenge | Khoảng thời gian token còn có thể được chấp nhận |
-| Khoảng nghỉ gửi | Khoảng cách tối thiểu giữa các lần gửi được phép |
-| Thời hạn retry delivery | Khoảng thời gian hệ thống còn thử chuyển một thông điệp |
-| Thời hạn lưu dấu xử lý sự kiện | Khoảng thời gian nhận diện sự kiện hàng đợi đã xử lý |
+| Idempotency retention period | Duration the same key is still recognized as the same operation |
+| Challenge lifetime | Duration a token can still be accepted |
+| Dispatch cooldown | Minimum interval between permitted dispatches |
+| Delivery retry deadline | Duration the system keeps trying to deliver a message |
+| Event-processing marker retention | Duration processed queue events are recognized |
 
-Thời hạn idempotency cần bao phủ cửa sổ retry mà API cam kết. Thời hạn nhận diện sự kiện cần tính cả khả năng broker giao lại hoặc vận hành phát lại dữ liệu cũ. Dọn bản ghi đang xử lý chỉ vì đã đến thời điểm TTL có thể tạo điều kiện cho cùng công việc được chấp nhận lại.
+Idempotency retention must cover the retry window promised by the API. Event-recognition retention must account for broker redeliveries or operational replays of old data. Cleaning up in-progress records solely because a TTL elapsed can allow the same job to be re-accepted.
 
-Sau khi hết thời hạn lưu và không còn dấu vết, hệ thống có thể không nhận ra cùng key đã từng được dùng. Không tuyên bố chống phát lại vô thời hạn. Khi request được coi là mới, các kiểm tra challenge đang hoạt động, quota và rủi ro vẫn phải giữ tác dụng.
+Once retention expires and no trace remains, the system may not recognize that the same key was used before. Do not claim infinite replay protection. When a request is treated as new, active-challenge, quota, and risk checks must still hold.
 
-Nếu cần giữ tombstone để chặn mở lại thao tác, chỉ lưu dữ liệu tối thiểu và có vòng đời rõ ràng. Không giữ email, token hay toàn bộ request vô hạn chỉ để phục vụ deduplication.
+If tombstones are needed to block reopening operations, store only minimal data with an explicit lifecycle. Do not retain emails, tokens, or entire requests indefinitely solely for deduplication.
 
-### 8.2. Timestamp và nonce có giới hạn riêng
+### 8.2. Timestamps and nonces have their own limits
 
-Timestamp do client gửi không tự chứng minh request mới: kẻ tấn công có thể sửa timestamp. Chữ ký có thể bảo vệ tính toàn vẹn trong một giao thức thích hợp, nhưng request có chữ ký vẫn có thể được phát lại trong cửa sổ hợp lệ nếu không có cơ chế kiểm tra nonce hoặc trạng thái tương ứng.
+Client-sent timestamps do not by themselves prove a request is fresh: an attacker can alter timestamps. Signatures can protect integrity in a proper protocol, yet signed requests can still be replayed within the validity window without corresponding nonce or state checks.
 
-Một nonce do máy chủ cấp có thể ràng buộc với flow, mục đích và hạn dùng. Việc tiêu thụ nonce cần nguyên tử nếu yêu cầu dùng một lần. Khi nonce đã tiêu thụ nhưng phản hồi bị mất, retry hợp lệ cần được ánh xạ đến biên nhận đã có; không tạo operation mới chỉ vì nonce bị dùng rồi.
+A server-issued nonce can bind to flow, purpose, and expiration. Nonce consumption must be atomic if single-use is required. When a nonce is consumed but the response is lost, valid retries need to map to the existing receipt; do not create a new operation just because the nonce was already used.
 
-Nonce của biểu mẫu recovery công khai không phải bằng chứng sở hữu tài khoản. Kẻ tấn công vẫn có thể mở flow mới để lấy nonce mới.
+A public recovery form nonce is not proof of account ownership. An attacker can still open a new flow to obtain a new nonce.
 
-Sử dụng đồng hồ máy chủ hoặc thời gian của nơi lưu trữ làm căn cứ thực thi thời hạn. Việc lệch đồng hồ giữa các node phải được tính đến; không giao quyền gia hạn challenge cho timestamp trên client.
+Use server clocks or storage-layer time as the basis for enforcing expirations. Clock skew across nodes must be accounted for; never delegate challenge-extension authority to client timestamps.
 
-### 8.3. Rate limit vẫn cần trước và sau idempotency
+### 8.3. Rate limits remain necessary before and after idempotency
 
-Cần giới hạn request đến để replay không tiêu hao vô hạn việc đọc database hoặc tạo log. Đồng thời, sau lookup cần giới hạn theo account ID và kênh đã xác minh để các key khác nhau không tạo vô hạn lần gửi.
+Incoming requests must be limited so replays cannot consume infinite database reads or log writes. Simultaneously, after lookup, limits by account ID and verified channel are needed so different keys cannot create infinite dispatches.
 
-Theo dõi cả số request thô và số tác dụng phụ đã phát sinh. Deduplicate thành công không có nghĩa lưu lượng đó vô hại. Ngược lại, retry delivery nội bộ không nên bị tính như một yêu cầu gửi lại mới của người dùng rồi tự tạo một vòng phát hành khác.
+Track both raw request counts and spawned side effects. Successful deduplication does not mean that traffic is harmless. Conversely, internal delivery retries should not be counted as a new user resend request and trigger another issuance cycle.
 
-Không dùng khóa IP cứng làm điều kiện sở hữu token: người dùng có thể đổi mạng trong quá trình recovery. Dữ liệu mạng và thiết bị phù hợp hơn cho đánh giá rủi ro và hạn chế lạm dụng.
+Do not use strict IP locking as a condition of token ownership: users can switch networks during recovery. Network and device data are better suited for risk assessment and abuse throttling.
 
-## 9. Phản hồi công khai và ranh giới bảo mật
+## 9. Public responses and security boundaries
 
-Một phản hồi minh họa cho request hợp cú pháp:
+An illustrative response for a syntactically valid request:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -358,76 +358,76 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu thông tin phù hợp với một tài khoản đủ điều kiện, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký."
+  "message": "If the information matches an eligible account, recovery instructions will be sent via the registered channel."
 }
 ```
 
-Giữ thông điệp này nhất quán cho tài khoản không tồn tại, operation đã tiếp nhận, request bị gộp và trường hợp không được gửi vì chính sách. Không đưa thông tin như “email này đã yêu cầu 3 lần”, “token còn hiệu lực” hoặc “MFA recovery đang chờ duyệt” cho người chưa xác thực.
+Keep this message consistent for non-existent accounts, accepted operations, coalesced requests, and cases suppressed by policy. Never return details like “this email requested 3 times”, “token still active”, or “MFA recovery pending review” to unauthenticated callers.
 
-Cần xem xét cả mã trạng thái, kích thước, header, thời gian phản hồi và endpoint đọc biên nhận. Nếu có receipt ID, nó phải khó đoán và endpoint tra cứu không được trả trạng thái nhạy cảm chỉ dựa trên ID đó. Một idempotency key không phải credential.
+Inspect status codes, sizes, headers, response times, and receipt-reading endpoints together. If a receipt ID exists, it must be unpredictable and lookup endpoints must not return sensitive state based solely on that ID. An idempotency key is not a credential.
 
-Nếu hạ tầng không thể ghi nhận một thao tác đáng lẽ cần lưu bền vững, không coi một cache cục bộ là bằng chứng hoàn tất. Có thể trả lỗi khả dụng chung cho cả endpoint để client retry, hoặc thực hiện chính sách giảm tải đã định nghĩa; không bỏ qua deduplication rồi phát hành không kiểm soát. Việc cố ý chặn gửi vì chính sách là một kết quả khác với lỗi ghi nhận ngoài dự kiến.
+If infrastructure cannot record an operation that should be persisted durably, do not treat a local cache as proof of completion. Return a generic availability error for the entire endpoint so clients can retry, or execute a defined load-shedding policy; never skip deduplication and issue unchecked. Intentionally suppressing a dispatch by policy is a different outcome from an unexpected persistence failure.
 
-TLS bảo vệ đường truyền, còn POST chỉ lựa chọn phương thức HTTP; cả hai không tự ngăn mọi phát lại ở tầng ứng dụng. Với luồng dựa trên trình duyệt và cookie, áp dụng bảo vệ CSRF phù hợp cùng chính sách origin và cookie. Các kiểm tra này giảm một số cách kích hoạt trái ý người dùng, nhưng không thay thế chống bot trên endpoint công khai.
+TLS protects transport, and POST merely selects the HTTP method; neither by itself prevents all application-layer replays. For browser- and cookie-based flows, apply appropriate CSRF protections alongside origin and cookie policies. These checks reduce certain unwanted triggers, yet do not replace anti-bot defenses on public endpoints.
 
-Tránh đặt identifier, key nhạy cảm hoặc token vào URL có thể đi vào lịch sử, access log và referrer. Không gửi token recovery trong log, thông báo lỗi hoặc kết quả truy vấn idempotency.
+Avoid putting identifiers, sensitive keys, or tokens into URLs that enter browser history, access logs, and referrers. Never put recovery tokens in logs, error messages, or idempotency query results.
 
-## 10. Liên hệ với token, MFA, passkey và session
+## 10. Relationship to tokens, MFA, passkeys, and sessions
 
-Replay ở bước khởi tạo thường làm tăng số cơ hội tấn công. Ví dụ, nếu mỗi request tạo thêm một mã hợp lệ song song, số mã mà kẻ tấn công có thể đoán trúng có thể tăng. Chính sách số challenge hoạt động và quota theo tài khoản phải được xác định, thay vì chỉ giới hạn từng mã riêng lẻ.
+Replays at the initiation step often multiply attack surface. For instance, if each request creates an additional parallel valid code, the number of codes an attacker could guess increases. Active-challenge caps and per-account quotas must be defined, rather than bounding only individual codes.
 
-Khi dùng token, hệ thống vẫn cần kiểm tra purpose, account ID, hạn dùng, trạng thái tiêu thụ, kênh và phiên bản bảo mật cần thiết. Việc đánh dấu token đã dùng và áp dụng thay đổi nhạy cảm phải phối hợp nguyên tử hoặc qua một quy trình trạng thái có bảo đảm tương đương. Hai request redeem đồng thời không được cùng đổi thông tin bảo mật như thể mỗi request có một quyền riêng.
+At token redemption, the system still needs to verify purpose, account ID, expiration, consumption state, channel, and required security version. Marking the token used and applying the sensitive change must coordinate atomically or via a state workflow with equivalent guarantees. Two concurrent redemption requests must never both change security credentials as if each held a separate privilege.
 
-Một operation khởi tạo lại không được:
+A replayed initiation operation must never:
 
-- Xóa cờ token đã tiêu thụ.
-- Tạo quyền bỏ qua kiểm tra danh tính đang chờ.
-- Hạ luồng lấy lại MFA hoặc passkey xuống chỉ còn biết email.
-- Chuyển đích nhận sang email chưa xác minh vừa được nhập.
-- Gọi lại hành động thu hồi session chỉ vì hàng đợi giao lại sự kiện khởi tạo.
+- Clear a token's consumed flag.
+- Grant permission to bypass pending identity checks.
+- Downgrade MFA or passkey recovery flows to merely knowing an email.
+- Redirect delivery to a newly entered unverified email.
+- Re-invoke session revocation simply because a queue redelivered an initiation event.
 
-Sau recovery thành công, chính sách thu hồi session hoặc refresh token, thông báo bảo mật và đăng nhập lại phụ thuộc hành động đã thực hiện. Các tác dụng đó thuộc bước hoàn tất được cho phép; phải có cơ chế tránh lặp riêng khi công việc nền được giao lại.
+After successful recovery, session or refresh-token revocation policies, security notifications, and re-authentication depend on the action performed. Those effects belong to the authorized completion step; dedicated deduplication is required when background jobs are redelivered.
 
-## 11. Tình huống theo dòng thời gian
+## 11. Timeline scenario
 
-Lan mất mật khẩu và nhấn “Khôi phục” trên điện thoại:
+Lan forgets her password and taps “Recover” on her phone:
 
-| Thời điểm | Sự kiện | Kết quả mong đợi |
+| Time | Event | Expected outcome |
 |---|---|---|
-| T0 | Client gửi operation K1 | Lưu một biên nhận và một sự kiện xử lý |
-| T1 | Database commit nhưng HTTP response bị mất | Công việc vẫn tồn tại |
-| T2 | Client retry K1 với cùng nội dung | Trả phản hồi chung, không thêm sự kiện |
-| T3 | Broker giao sự kiện khởi tạo cho worker | Tạo một challenge đủ điều kiện và một ý định gửi |
-| T4 | Worker xử lý xong nhưng mất ACK | Lần giao lại thấy operation đã áp dụng, không tạo challenge mới |
-| T5 | Kẻ tấn công gửi K2, K3 cùng nhắm tài khoản Lan | Chịu slot challenge, quota và khoảng nghỉ theo tài khoản |
-| T6 | Lan chủ động gửi lại sau khoảng nghỉ | Xét một operation gửi lại riêng theo chính sách |
-| T7 | Lan dùng token và hoàn tất đổi mật khẩu | Tiêu thụ quyền một lần và áp dụng kiểm soát session phù hợp |
-| T8 | Một request hoặc sự kiện cũ xuất hiện lại | Không khôi phục trạng thái cũ hoặc mở lại token đã dùng |
+| T0 | Client sends operation K1 | Persist one receipt and one processing event |
+| T1 | Database commits but HTTP response is lost | Work still exists |
+| T2 | Client retries K1 with same content | Return generic response, add no events |
+| T3 | Broker delivers initiation event to worker | Create one eligible challenge and one dispatch intent |
+| T4 | Worker finishes processing but loses ACK | Redelivery sees operation applied, creates no new challenge |
+| T5 | Attacker sends K2, K3 both targeting Lan's account | Subject to challenge slots, quotas, and per-account cooldown |
+| T6 | Lan actively clicks resend after cooldown | Evaluate a separate resend operation per policy |
+| T7 | Lan redeems token and finishes password change | Consume privilege once and apply appropriate session controls |
+| T8 | An old request or event reappears | Do not restore old state or reopen consumed token |
 
-Nếu một sự kiện gửi ở T3 đã đến nhà cung cấp nhưng kết quả bị mất, có thể cần retry cùng mã gửi. Điều đó khác với tạo một challenge thứ hai. Đây là lý do phải phân biệt operation, challenge và delivery event trong dữ liệu và quan sát hệ thống.
+If a dispatch event at T3 reached the provider but the response was lost, retrying with the same dispatch ID may be needed. That differs from creating a second challenge. This is why operations, challenges, and delivery events must be distinguished in data and system observability.
 
-## 12. Tiêu chí kiểm tra thiết kế
+## 12. Design verification criteria
 
-Các tình huống dưới đây giúp đánh giá triển khai sau này; chúng không đòi hỏi một công cụ hay framework cụ thể:
+The scenarios below help evaluate a subsequent implementation; they do not mandate a specific tool or framework:
 
-| Tình huống | Bất biến cần quan sát |
+| Scenario | Invariant to observe |
 |---|---|
-| Gửi tuần tự 10 request cùng key và payload | Một operation; không nhân số challenge hoặc ý định gửi |
-| Hai instance nhận cùng key đồng thời | Unique constraint phân xử; không cùng nhận là operation mới |
-| Cùng key nhưng đổi identifier hoặc purpose | Không sửa operation cũ, không thực hiện payload mới |
-| Khác key nhưng cùng tài khoản | Quota và slot vẫn giới hạn tác dụng phụ |
-| Tiến trình chết trước commit | Không tồn tại nửa biên nhận hoặc ý định gửi bị tách rời |
-| Chết sau commit, trước HTTP response | Retry đọc kết quả đã lưu và không tạo mới |
-| Broker giao lại sự kiện đã xử lý | Không phát hành lại challenge hoặc mở lại operation |
-| Nhà cung cấp đã gửi nhưng response bị mất | Retry giữ nguyên mã gửi; thừa nhận giới hạn của kênh ngoài |
-| Lease worker hết hạn khi worker cũ chưa dừng | Worker cũ không ghi đè kết quả mới bằng cập nhật vô điều kiện |
-| Retry nhiều lần khi token sắp hết hạn | Hạn dùng và số lần thử không được đặt lại |
-| Đổi kênh hoặc tăng phiên bản bảo mật trước delivery | Công việc cũ được đánh giá lại, không gửi sai kênh |
-| Sự kiện đến sau khi token hết hạn hoặc đã dùng | Không tạo lại quyền từ trạng thái cũ |
-| Dọn dữ liệu idempotency | Giữ đúng cửa sổ cam kết; không dọn công việc đang xử lý thiếu kiểm soát |
-| Kho trạng thái chống trùng gặp sự cố | Không chuyển sang phát hành không kiểm soát |
-| Tài khoản tồn tại và không tồn tại | Phản hồi công khai và hành vi quan sát được không tiết lộ trạng thái riêng |
+| Send 10 sequential requests with same key and payload | One operation; do not multiply challenges or dispatch intents |
+| Two instances receive same key concurrently | Unique constraint arbitrates; neither both accept as a new operation |
+| Same key but changed identifier or purpose | Do not modify old operation, do not execute new payload |
+| Different keys for same account | Quotas and slots still limit side effects |
+| Process dies before commit | No half-written receipts or orphaned dispatch intents exist |
+| Process dies after commit, before HTTP response | Retry reads stored result and creates nothing new |
+| Broker redelivers already-processed event | Do not reissue challenge or reopen operation |
+| Provider already sent but response lost | Retry keeps same dispatch ID; acknowledge limits of external channels |
+| Worker lease expires while old worker has not stopped | Old worker does not overwrite new results via unconditional updates |
+| Repeated retries as token nears expiration | Expiration and attempt counts are not reset |
+| Channel changed or security version incremented before delivery | Old job is re-evaluated, never sent to wrong channel |
+| Event arrives after token expired or consumed | Do not recreate privileges from stale state |
+| Idempotency data cleanup | Honor committed window; never clean up in-progress jobs recklessly |
+| Deduplication state store fails | Do not fall back to unchecked issuance |
+| Existing vs. non-existent account | Public responses and observable behavior do not disclose private state |
 
-Trong vận hành, nên theo dõi tỷ lệ request trùng, xung đột key, operation bị gộp, số challenge mới, số delivery attempt, thời gian chờ và số lần bị quota chặn. Log dùng correlation ID và ID nội bộ với quyền truy cập phù hợp, tránh token và định danh đầy đủ.
+In operations, monitor duplicate request rates, key conflicts, coalesced operations, new challenges, delivery attempts, queue wait times, and quota blocks. Logs use correlation IDs and internal IDs with proper access controls, avoiding tokens and full identifiers.
 
-Một luồng khởi tạo đáng tin cậy giữ được ý định của người dùng qua lỗi mạng và retry, trong khi số quyền khôi phục và số tác dụng phụ vẫn bị kiểm soát bởi trạng thái bền vững, quota và chính sách bảo mật. Quyền đổi mật khẩu, lấy lại MFA hay đăng ký lại passkey chỉ xuất hiện sau khi các bước xác minh tương ứng đã hoàn tất.
+A reliable initiation flow preserves user intent across network failures and retries, while recovery privileges and side effects remain governed by durable state, quotas, and security policy. Authority to change passwords, recover MFA, or re-register passkeys appears only after the corresponding verification steps complete.

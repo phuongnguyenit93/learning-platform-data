@@ -1,80 +1,80 @@
-# Project thực hành: Chọn KDF và tham số
+# Hands-on Project: Choosing a KDF and Parameters
 
-Trong project này, bạn sẽ chọn thuật toán băm mật khẩu và hiệu chỉnh tham số cho một dịch vụ đăng nhập giả lập. Bạn sẽ benchmark Argon2id, bcrypt, scrypt và PBKDF2 trên cùng môi trường, đo cả thời gian xác minh lẫn mức tiêu thụ tài nguyên, sau đó đưa ra quyết định dựa trên yêu cầu bảo mật và năng lực phục vụ.
+In this project, you will select a password hashing algorithm and tune parameters for a simulated login service. You will benchmark Argon2id, bcrypt, scrypt, and PBKDF2 in the same environment, measure both verification time and resource consumption, and then make a decision based on security requirements and serving capacity.
 
-Mục tiêu không phải tìm một bộ tham số tốt nhất cho mọi hệ thống. Một cấu hình phù hợp phải làm cho việc đoán mật khẩu ngoại tuyến tốn kém, đồng thời giữ độ trễ đăng nhập và mức sử dụng CPU/bộ nhớ trong giới hạn vận hành của chính dịch vụ đó.
+The goal is not to find a single parameter set that is best for every system. An appropriate configuration must make offline password guessing expensive, while keeping login latency and CPU/memory usage within the operational limits of that specific service.
 
-## 1. Kịch bản và yêu cầu đầu ra
+## 1. Scenario and Output Requirements
 
-Bạn là kỹ sư phụ trách dịch vụ xác thực có khoảng 50.000 tài khoản. Dịch vụ chạy trong container, có giới hạn CPU và bộ nhớ, và phải phục vụ các đợt đăng nhập tập trung vào đầu giờ làm việc. Hiện tại nhóm muốn chuẩn hóa cấu hình cho mật khẩu mới và lập kế hoạch nâng cấp các hash cũ.
+You are an engineer responsible for an authentication service with approximately 50,000 accounts. The service runs in containers with CPU and memory limits and must handle login bursts concentrated at the start of the workday. Currently, the team wants to standardize the configuration for new passwords and plan upgrades for legacy hashes.
 
-Các yêu cầu của project:
+Project requirements:
 
-- So sánh bốn lựa chọn Argon2id, bcrypt, scrypt và PBKDF2.
-- Dùng salt ngẫu nhiên riêng cho mỗi lần tạo hash.
-- Ghi lại thuật toán và đầy đủ tham số cần thiết để xác minh lại hash.
-- Đo thời gian tạo hash và verify bằng cùng một máy, runtime và bộ dữ liệu thử nghiệm.
-- Đo p50/p95, CPU, bộ nhớ và khả năng xử lý nhiều lần verify đồng thời.
-- Chọn một cấu hình mục tiêu và giải thích lý do, giới hạn cũng như phương án tương thích.
-- Chứng minh hash cũ có thể được nâng cấp sau khi xác minh mật khẩu thành công.
-- Xác nhận rate limit và giới hạn concurrency bảo vệ endpoint khỏi quá tải KDF.
+- Compare the four options: Argon2id, bcrypt, scrypt, and PBKDF2.
+- Use a unique random salt for each hash generation.
+- Record the algorithm and all parameters required to re-verify the hash.
+- Measure hash generation and verification times using the same machine, runtime, and test dataset.
+- Measure p50/p95, CPU, memory, and the ability to handle multiple concurrent verifications.
+- Select a target configuration and explain the rationale, limits, and compatibility approach.
+- Demonstrate that legacy hashes can be upgraded after successful password verification.
+- Confirm that rate limiting and concurrency limits protect the endpoint from KDF overload.
 
-Tất cả phép thử dùng tài khoản và mật khẩu giả lập trong môi trường lab hoặc staging. Không đưa hash production, mật khẩu người dùng thật hay secret vào script, báo cáo hoặc kho mã nguồn.
+All tests use synthetic accounts and passwords in a lab or staging environment. Do not include production hashes, real user passwords, or secrets in scripts, reports, or the source repository.
 
-## 2. Chuẩn bị môi trường lab
+## 2. Preparing the Lab Environment
 
-Chọn một máy hoặc container đại diện cho môi trường triển khai. Ghi lại hệ điều hành, kiến trúc CPU, số vCPU, giới hạn bộ nhớ, phiên bản Python, phiên bản thư viện và giới hạn container. Nếu benchmark trên laptop nhưng production chạy trên máy khác, kết quả chỉ có giá trị tham khảo và cần chạy lại trên phần cứng đại diện trước khi phê duyệt.
+Choose a machine or container representative of the deployment environment. Record the operating system, CPU architecture, vCPU count, memory limits, Python version, library versions, and container limits. If benchmarking on a laptop while production runs on a different machine, the results are only for reference and must be re-run on representative hardware before approval.
 
-Ví dụ cài thư viện cho Python:
+Example library installation for Python:
 
 ```bash
 python -m venv .venv
 ```
 
-Kích hoạt virtual environment theo hệ điều hành, sau đó cài các dependency:
+Activate the virtual environment according to your operating system, then install the dependencies:
 
 ```bash
 python -m pip install argon2-cffi bcrypt
 ```
 
-`hashlib.scrypt` và `hashlib.pbkdf2_hmac` có sẵn trong Python chuẩn. Ghi phiên bản dependency đã cài vào file lock hoặc báo cáo lab để người khác có thể lặp lại phép đo.
+`hashlib.scrypt` and `hashlib.pbkdf2_hmac` are available in the Python standard library. Record the installed dependency versions in a lockfile or lab report so others can reproduce the measurements.
 
-Tạo một mật khẩu thử nghiệm có độ dài vừa phải, không chứa dữ liệu cá nhân và không dùng lại mật khẩu thật. Ví dụ trong script là chuỗi cố định chỉ dành cho lab. Trong hệ thống thật, mật khẩu đến từ người dùng và không được hard-code.
+Create a test password of moderate length that contains no personal data and does not reuse any real password. The example in the script is a fixed string for lab use only. In a real system, the password comes from the user and must never be hard-coded.
 
-## 3. Xác định tiêu chí trước khi benchmark
+## 3. Defining Criteria Before Benchmarking
 
-Trước khi chạy thử, viết ra các giới hạn để tránh chọn thuật toán chỉ vì một lần đo có vẻ nhanh.
+Before running tests, write down the limits to avoid choosing an algorithm simply because a single measurement looks fast.
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to answer |
 |---|---|
-| Bảo mật | Thuật toán có phù hợp cho password hashing và còn được duy trì không? |
-| Chi phí đoán ngoại tuyến | Tham số có làm tăng đáng kể chi phí CPU/bộ nhớ cho mỗi lần thử không? |
-| Độ trễ | p95/p99 verify có nằm trong mục tiêu trải nghiệm đăng nhập không? |
-| Bộ nhớ | Bao nhiêu phép verify có thể chạy đồng thời trước khi chạm giới hạn RAM? |
-| Thông lượng | Dịch vụ có xử lý được tải bình thường và burst dự kiến không? |
-| Tương thích | Có hỗ trợ runtime, thư viện, định dạng lưu và yêu cầu triển khai hiện tại không? |
-| Vận hành | Có thể benchmark, giám sát, nâng cấp tham số và xử lý hash legacy không? |
+| Security | Is the algorithm suitable for password hashing and still actively maintained? |
+| Offline guessing cost | Do the parameters significantly increase the CPU/memory cost per attempt? |
+| Latency | Is verify p95/p99 within the login experience target? |
+| Memory | How many concurrent verifications can run before hitting the RAM limit? |
+| Throughput | Can the service handle normal load and expected bursts? |
+| Compatibility | Does it support the current runtime, libraries, storage format, and deployment requirements? |
+| Operations | Can parameters be benchmarked, monitored, upgraded, and can legacy hashes be handled? |
 
-Đặt SLO cho endpoint đăng nhập và ngân sách tài nguyên dành riêng cho KDF. Ví dụ, nhóm có thể đặt mục tiêu p95 verify dưới một ngưỡng nội bộ và dành một phần bộ nhớ container cho worker KDF; con số cụ thể phải lấy từ yêu cầu dịch vụ, không sao chép từ project này.
+Set an SLO for the login endpoint and a dedicated resource budget for the KDF. For example, the team might set a target verify p95 below an internal threshold and reserve a portion of container memory for KDF workers; concrete numbers must come from the service's requirements, not be copied from this project.
 
-## 4. Chọn bộ tham số khởi đầu cho lab
+## 4. Choosing Initial Lab Parameter Sets
 
-Để bắt đầu so sánh, có thể dùng các cấu hình thử nghiệm sau. Đây là baseline lab để thu thập dữ liệu, không phải cấu hình production áp dụng cho mọi máy.
+To begin the comparison, you can use the following test configurations. These serve as a lab baseline for collecting data, not a production configuration applicable to every machine.
 
-| Thuật toán | Cấu hình lab ban đầu | Ý nghĩa |
+| Algorithm | Initial lab configuration | Meaning |
 |---|---|---|
-| Argon2id | memory cost 19 MiB, time cost 2, parallelism 1 | KDF memory-hard; memory cost được truyền cho thư viện theo KiB |
-| bcrypt | cost factor 12 | Chi phí tăng theo cấp số nhân khi tăng cost; cần kiểm tra giới hạn đầu vào của thư viện |
-| scrypt | `N=2^14`, `r=8`, `p=1` | Memory-hard; mức bộ nhớ xấp xỉ phụ thuộc `128 × N × r` byte, cộng overhead |
-| PBKDF2 | HMAC-SHA-256, 600.000 iterations | Tương thích rộng; chi phí chủ yếu theo CPU và số vòng lặp |
+| Argon2id | memory cost 19 MiB, time cost 2, parallelism 1 | Memory-hard KDF; memory cost is passed to the library in KiB |
+| bcrypt | cost factor 12 | Cost increases exponentially when increasing cost; check the library's input limit |
+| scrypt | `N=2^14`, `r=8`, `p=1` | Memory-hard; approximate memory depends on `128 × N × r` bytes, plus overhead |
+| PBKDF2 | HMAC-SHA-256, 600,000 iterations | Broad compatibility; cost is primarily CPU and iteration count |
 
-Các giá trị này chỉ là điểm bắt đầu. Kiểm tra hướng dẫn bảo mật hiện hành, yêu cầu của môi trường và phiên bản thư viện trước khi chọn tham số thực tế. Không giảm tham số dưới mức chính sách chỉ để làm benchmark chạy nhanh hơn.
+These values are only a starting point. Check current security guidance, environment requirements, and library versions before choosing actual parameters. Do not lower parameters below policy minimums just to make the benchmark run faster.
 
-## 5. Viết benchmark tạo hash và verify
+## 5. Writing the Hash Generation and Verification Benchmark
 
-Script sau đo riêng thời gian tạo hash và xác minh. Mỗi lần tạo hash sinh salt mới. Mỗi lần verify sử dụng đúng bản ghi vừa tạo. Script dùng cùng mật khẩu lab cho các thuật toán để so sánh trên cùng điều kiện đầu vào.
+The following script separately measures hash generation and verification times. Each hash generation creates a new random salt. Each verification uses the exact record just created. The script uses the same lab password across algorithms to compare under identical input conditions.
 
-Lưu thành `benchmark_kdf.py`:
+Save as `benchmark_kdf.py`:
 
 ```python
 import hashlib
@@ -208,80 +208,80 @@ if __name__ == "__main__":
         print(benchmark(*case))
 ```
 
-Chạy script:
+Run the script:
 
 ```bash
 python benchmark_kdf.py
 ```
 
-Script là công cụ học tập đơn giản. Nó chưa đo mức sử dụng bộ nhớ, CPU theo tiến trình hoặc thông lượng đồng thời. Với Argon2id và scrypt, cần bổ sung đo tài nguyên ở cấp process/container bằng công cụ phù hợp của hệ điều hành hoặc nền tảng. Khi đưa vào ứng dụng thật, lưu metadata tham số cùng salt và digest; hai hàm scrypt/PBKDF2 trong script chỉ trả tuple để minh họa phép tính, chưa phải serializer định dạng lưu hoàn chỉnh.
+The script is a simple learning tool. It does not yet measure memory usage, per-process CPU, or concurrent throughput. For Argon2id and scrypt, you must add process/container-level resource measurement using appropriate OS or platform tools. When moving to a real application, store parameter metadata alongside the salt and digest; the two scrypt/PBKDF2 functions in the script only return tuples to illustrate the computation and are not complete storage format serializers.
 
-## 6. Đọc kết quả benchmark
+## 6. Reading Benchmark Results
 
-Chạy mỗi cấu hình nhiều lần, loại lần chạy khởi động nếu runtime có chi phí warm-up, và ghi median cùng p95. Không so sánh kết quả đo trên các máy khác nhau như thể điều kiện tương đương.
+Run each configuration multiple times, discard warm-up runs if the runtime has warm-up overhead, and record both median and p95. Do not compare measurements taken on different machines as if conditions were equivalent.
 
-Tạo bảng kết quả có ít nhất các cột:
+Create a results table with at least the following columns:
 
-| Thuật toán | Tham số | Hash median | Verify median | Verify p95 | Peak memory | CPU | Ghi chú |
+| Algorithm | Parameters | Hash median | Verify median | Verify p95 | Peak memory | CPU | Notes |
 |---|---|---:|---:|---:|---:|---:|---|
-| Argon2id | m/t/p | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Memory-hard |
-| bcrypt | cost | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Kiểm tra giới hạn đầu vào |
-| scrypt | N/r/p | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Memory-hard |
-| PBKDF2 | PRF/iterations | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | CPU-bound |
+| Argon2id | m/t/p | Actual measurement | Actual measurement | Actual measurement | Actual measurement | Actual measurement | Memory-hard |
+| bcrypt | cost | Actual measurement | Actual measurement | Actual measurement | Actual measurement | Actual measurement | Check input limit |
+| scrypt | N/r/p | Actual measurement | Actual measurement | Actual measurement | Actual measurement | Actual measurement | Memory-hard |
+| PBKDF2 | PRF/iterations | Actual measurement | Actual measurement | Actual measurement | Actual measurement | Actual measurement | CPU-bound |
 
-Không điền số liệu ước đoán. Ghi cả phiên bản thư viện, CPU, RAM, giới hạn container và số lần lặp. Nếu một thuật toán nhanh hơn, hỏi xem nó có đang dùng chi phí bảo vệ thấp hơn hay không. So sánh có ý nghĩa khi từng cấu hình đã đạt mức bảo vệ tối thiểu mà tổ chức chấp nhận.
+Do not fill in estimated numbers. Record the library version, CPU, RAM, container limits, and iteration counts as well. If one algorithm is faster, ask whether it is using a lower protection cost. Comparisons are meaningful only when each configuration already meets the minimum protection level accepted by the organization.
 
-## 7. Hiệu chỉnh tham số theo mục tiêu
+## 7. Tuning Parameters to Target
 
-Sau baseline, điều chỉnh từng tham số một để quan sát tác động. Không đổi nhiều biến cùng lúc vì sẽ khó biết yếu tố nào gây ra thay đổi.
+After the baseline, adjust one parameter at a time to observe the impact. Do not change multiple variables simultaneously, as it will be difficult to tell which factor caused the change.
 
 ### Argon2id
 
-- Tăng `memory_cost` để tăng lượng bộ nhớ cho mỗi lần verify; kiểm tra tổng RAM khi có nhiều request đồng thời.
-- Tăng `time_cost` để tăng số vòng xử lý; đo tác động tới latency.
-- Điều chỉnh `parallelism` theo số lõi CPU và cách thư viện triển khai; không giả định tăng parallelism luôn làm một request nhanh hơn khi nhiều request cùng chạy.
+- Increase `memory_cost` to raise the memory required per verification; check total RAM when many requests run concurrently.
+- Increase `time_cost` to raise the number of passes; measure the impact on latency.
+- Adjust `parallelism` according to CPU core count and library implementation; do not assume increasing parallelism always makes a single request faster when many requests run concurrently.
 
 ### bcrypt
 
-- Tăng cost factor từng bước và đo thời gian verify; chi phí tăng theo cấp số nhân.
-- Xác minh prefix và hành vi tương thích của phiên bản thư viện.
-- Kiểm thử mật khẩu dài theo giới hạn byte của thư viện, bảo đảm ứng dụng không âm thầm cắt đầu vào.
+- Increase the cost factor step by step and measure verification time; cost grows exponentially.
+- Verify the prefix and compatibility behavior of the library version.
+- Test long passwords against the library's byte limit, ensuring the application does not silently truncate inputs.
 
 ### scrypt
 
-- Tăng `N` để tăng chi phí tính toán và bộ nhớ theo đặc tính thuật toán.
-- Đánh giá `r` và `p` cùng giới hạn bộ nhớ, thời gian và khả năng song song.
-- Kiểm tra `maxmem`/giới hạn bộ nhớ của runtime nếu API cung cấp; cấu hình giới hạn phải đủ cho tham số đã chọn và không mở đường tiêu thụ tài nguyên vô hạn.
+- Increase `N` to raise computational and memory cost according to algorithm properties.
+- Evaluate `r` and `p` alongside memory limits, latency, and concurrency capacity.
+- Check `maxmem`/runtime memory limits if exposed by the API; configured limits must suffice for the chosen parameters without opening a path to unbounded resource consumption.
 
 ### PBKDF2
 
-- Chọn PRF được thư viện và chính sách hỗ trợ.
-- Tăng iteration count theo hướng dẫn hiện hành và benchmark thực tế.
-- Ghi rõ độ dài digest, salt và phiên bản định dạng; không chỉ lưu số vòng lặp trong tài liệu rời.
+- Select a PRF supported by the library and policy.
+- Increase the iteration count according to current guidance and actual benchmarks.
+- Explicitly record digest length, salt, and format version; do not store the iteration count only in separate documentation.
 
-Sau mỗi thay đổi, chạy lại benchmark đơn lẻ và kiểm tra verify với mật khẩu đúng/sai. Ghi cấu hình cũ, cấu hình mới, kết quả, lý do và người phê duyệt.
+After each change, re-run the single-operation benchmark and test verification with matching and mismatching passwords. Record the old configuration, new configuration, results, rationale, and approver.
 
-## 8. Tính concurrency và ngân sách bộ nhớ
+## 8. Calculating Concurrency and Memory Budget
 
-Độ trễ của một phép verify chưa đủ để đánh giá năng lực dịch vụ. Một cấu hình memory-hard có thể chạy tốt ở một request nhưng gây OOM khi nhiều request cùng lúc.
+The latency of a single verification is not enough to evaluate service capacity. A memory-hard configuration may run fine for one request but cause an OOM when many requests arrive simultaneously.
 
-Ước lượng ban đầu cho Argon2id:
+Initial estimate for Argon2id:
 
 \[
 M_{KDF} \approx m \times C
 \]
 
-Trong đó `m` là memory cost cho một phép verify và `C` là số phép verify đồng thời. Với ví dụ 19 MiB và 20 phép verify cùng lúc, phần bộ nhớ dành cho KDF đã xấp xỉ 380 MiB, chưa tính runtime, ứng dụng, allocator và overhead.
+Where `m` is the memory cost per verification and `C` is the number of concurrent verifications. With an example of 19 MiB and 20 concurrent verifications, the memory reserved for the KDF alone is approximately 380 MiB, not counting the runtime, application, allocator, and overhead.
 
-Với scrypt, thành phần bộ nhớ chính có thể ước lượng gần đúng bằng:
+For scrypt, the main memory component can be approximated by:
 
 \[
 M_{scrypt} \approx 128 \times N \times r
 \]
 
-Đây là ước lượng cho một phép tính, chưa bao gồm overhead của thư viện và hệ điều hành. Đo peak memory thực tế để xác định concurrency an toàn.
+This is an estimate for a single computation, excluding library and OS overhead. Measure actual peak memory to determine safe concurrency.
 
-Tính giới hạn worker từ ngân sách tài nguyên:
+Calculate the worker limit from the resource budget:
 
 \[
 C_{max} \leq \left\lfloor
@@ -289,72 +289,72 @@ C_{max} \leq \left\lfloor
 \right\rfloor
 \]
 
-Giới hạn thực tế còn phải xét CPU, latency, số request ngoài KDF và headroom cho burst. Không đặt concurrency bằng toàn bộ RAM chia cho memory cost vì ứng dụng còn cần bộ nhớ cho các thành phần khác.
+The practical limit must also account for CPU, latency, non-KDF requests, and burst headroom. Do not set concurrency equal to total RAM divided by memory cost, because the application also needs memory for other components.
 
-Trong thử nghiệm tải, tăng số request đồng thời theo từng nấc. Theo dõi p95/p99, throughput, queue depth, CPU, RAM, swap, timeout và OOM. Khi hàng đợi tăng liên tục, hệ thống cần backpressure hoặc từ chối có kiểm soát thay vì tiếp tục nhận request vô hạn.
+During load testing, increase the number of concurrent requests in steps. Monitor p95/p99, throughput, queue depth, CPU, RAM, swap, timeouts, and OOMs. When the queue grows continuously, the system needs backpressure or controlled rejection instead of continuing to accept requests indefinitely.
 
-## 9. Thiết kế giới hạn xác thực quanh KDF
+## 9. Designing Authentication Limits Around the KDF
 
-Đặt rate limit trước bước verify để request vượt ngưỡng không tiêu tốn chi phí KDF. Kết hợp giới hạn theo tài khoản, nguồn gửi và toàn dịch vụ. Bổ sung semaphore hoặc worker pool để giới hạn số phép KDF đang chạy cùng lúc.
+Place rate limiting before the verification step so requests exceeding the threshold do not consume KDF cost. Combine per-account, source, and service-wide limits. Add a semaphore or worker pool to cap the number of KDF operations running concurrently.
 
-Luồng xử lý đề xuất:
+Proposed processing flow:
 
 ```text
-Nhận request đăng nhập
+Receive login request
         |
         v
-Chuẩn hóa định danh và xác định nguồn gửi đáng tin cậy
+Normalize identifier and determine trusted source
         |
         v
-Kiểm tra rate limit theo tài khoản/IP/toàn dịch vụ
+Check per-account / IP / global rate limits
         |
-        +---- Vượt ngưỡng ----> Trả phản hồi giới hạn phù hợp
-        |
-        v
-Kiểm tra slot worker KDF và hàng đợi có giới hạn
-        |
-        +---- Hết năng lực ----> Backpressure hoặc từ chối có kiểm soát
+        +---- Exceeds threshold ----> Return appropriate rate-limit response
         |
         v
-Đọc hash và kiểm tra định dạng/tham số trong allowlist
+Check KDF worker slot and bounded queue
+        |
+        +---- Out of capacity ----> Backpressure or controlled rejection
         |
         v
-Verify bằng KDF
+Read hash and validate format/parameters against allowlist
         |
         v
-Nếu thành công: kiểm tra needs_rehash và cập nhật có điều kiện
+Verify with KDF
+        |
+        v
+If successful: check needs_rehash and perform conditional update
 ```
 
-Không chỉ giới hạn theo IP vì nhiều người có thể dùng chung NAT và tấn công có thể phân tán. Không chỉ khóa tài khoản theo số lần sai vì kẻ tấn công có thể gây từ chối dịch vụ cho người dùng hợp lệ. Ghi metric tổng hợp cho quyết định rate limit, số phép verify đồng thời và hàng đợi.
+Do not limit solely by IP, because multiple users may share NAT and attacks can be distributed. Do not rely solely on locking accounts after failed attempts, because attackers can cause denial of service for legitimate users. Record aggregated metrics for rate-limit decisions, concurrent verifications, and queue depth.
 
-## 10. Chọn thuật toán và tham số mục tiêu
+## 10. Selecting the Target Algorithm and Parameters
 
-Sau khi đo, lập decision record có lý do rõ ràng. Bảng dưới đây là hướng tham khảo khi cân nhắc:
+After measuring, create a decision record with clear rationale. The table below serves as a reference guide when weighing options:
 
-| Lựa chọn | Khi phù hợp | Điểm cần chú ý |
+| Option | When suitable | Points to watch |
 |---|---|---|
-| Argon2id | Mặc định ưu tiên cho hệ thống mới khi thư viện và môi trường hỗ trợ tốt | Cần quản lý memory cost, concurrency và benchmark theo container limit |
-| scrypt | Khi cần KDF memory-hard và có thư viện được duy trì, tương thích | Phải kiểm soát `N`, `r`, `p` và giới hạn bộ nhớ |
-| bcrypt | Khi duy trì hệ thống cũ hoặc cần tương thích định dạng hiện hữu | Có giới hạn đầu vào theo byte và cost chủ yếu tăng thời gian CPU |
-| PBKDF2 | Khi yêu cầu tương thích hoặc môi trường mật mã được phê duyệt cần PBKDF2 | Chọn PRF/iteration phù hợp; không xem số vòng lặp cũ là đủ cho hiện tại |
+| Argon2id | Preferred default for new systems when library and environment support is solid | Must manage memory cost, concurrency, and benchmark against container limits |
+| scrypt | When a memory-hard KDF is needed and a maintained, compatible library is available | Must control `N`, `r`, `p`, and memory limits |
+| bcrypt | When maintaining legacy systems or needing compatibility with existing formats | Has a byte-based input limit and cost mainly increases CPU time |
+| PBKDF2 | When compatibility requirements or validated cryptographic environments require PBKDF2 | Choose an appropriate PRF/iteration count; do not treat legacy iteration counts as sufficient today |
 
-Argon2id thường là lựa chọn tốt để bắt đầu cho hệ thống mới. Tuy nhiên, quyết định cuối phải tính tới yêu cầu triển khai, thư viện được hỗ trợ, chính sách của tổ chức, benchmark và năng lực vận hành. Nếu có yêu cầu tuân thủ hoặc module mật mã được xác thực, xác minh thuật toán và cách triển khai được phép trước khi phê duyệt.
+Argon2id is generally a good starting choice for new systems. However, the final decision must consider deployment requirements, supported libraries, organizational policy, benchmarks, and operational capacity. If compliance requirements or validated cryptographic modules apply, verify permitted algorithms and implementations before approval.
 
-Decision record cần nêu:
+The decision record must state:
 
-- Thuật toán, phiên bản và thư viện.
-- Tham số chính xác và định dạng lưu.
-- Kết quả benchmark trên phần cứng đại diện.
-- SLO latency, memory budget và concurrency tối đa.
-- Lý do chọn, phương án bị loại và các rủi ro còn lại.
-- Cách rehash hash cũ, thời hạn tương thích và xử lý tài khoản không hoạt động.
-- Người phê duyệt, ngày hiệu lực và điều kiện cần benchmark lại.
+- Algorithm, version, and library.
+- Exact parameters and storage format.
+- Benchmark results on representative hardware.
+- Latency SLO, memory budget, and maximum concurrency.
+- Rationale for selection, rejected alternatives, and residual risks.
+- How legacy hashes are rehashed, compatibility timeline, and handling of inactive accounts.
+- Approver, effective date, and conditions requiring re-benchmarking.
 
-## 11. Thực hành verify và nâng cấp hash
+## 11. Practicing Verification and Hash Upgrades
 
-Một ứng dụng cần lưu metadata cùng hash để verify đúng tham số đã dùng lúc tạo. Argon2id và bcrypt thường cung cấp chuỗi tự mô tả qua thư viện. Với scrypt/PBKDF2, nếu thư viện không trả định dạng tự mô tả, ứng dụng phải lưu algorithm ID, version, tham số, salt và digest theo schema đã được kiểm thử.
+An application must store metadata alongside the hash to verify with the exact parameters used at creation time. Argon2id and bcrypt typically provide self-describing strings via libraries. For scrypt/PBKDF2, if the library does not return a self-describing format, the application must store the algorithm ID, version, parameters, salt, and digest according to a tested schema.
 
-Pseudo-code cho luồng nâng cấp:
+Pseudo-code for the upgrade flow:
 
 ```python
 def authenticate(user, password):
@@ -375,41 +375,41 @@ def authenticate(user, password):
     return authentication_succeeded()
 ```
 
-Đây là pseudo-code; tên hàm và cách cập nhật phải được thay bằng API thực tế. `compare_and_swap` hoặc cập nhật có điều kiện ngăn một request đăng nhập ghi đè hash mới được tạo bởi thao tác đổi mật khẩu đồng thời. Không ghi password hoặc giá trị hash đầy đủ vào log.
+This is pseudo-code; function names and update mechanics must be replaced with actual APIs. `compare_and_swap` or conditional updates prevent a login request from overwriting a newer hash created by a concurrent password change operation. Do not log passwords or full hash values.
 
-Thực hành các trường hợp:
+Practice these cases:
 
-1. Tạo hash mới theo chính sách mục tiêu và xác minh mật khẩu đúng.
-2. Xác minh mật khẩu sai phải trả thất bại.
-3. Tạo hai hash cho cùng một mật khẩu; salt khác nhau phải làm hai chuỗi hash khác nhau, nhưng cả hai đều verify được.
-4. Tạo một bản ghi legacy bằng cấu hình lab cũ; xác minh thành công rồi kiểm tra `needs_rehash`.
-5. Rehash bằng cấu hình mục tiêu và xác minh lại mật khẩu.
-6. Mô phỏng hai request cùng cập nhật; thao tác cũ không được ghi đè bản ghi mới hơn.
-7. Thử bản ghi có algorithm ID không hỗ trợ hoặc tham số vượt giới hạn; hệ thống phải từ chối an toàn trước khi chạy KDF tốn tài nguyên.
+1. Create a new hash under the target policy and verify the correct password.
+2. Verifying a wrong password must return failure.
+3. Generate two hashes for the same password; different salts must produce different hash strings, yet both must verify.
+4. Create a legacy record using an older lab configuration; verify successfully and then check `needs_rehash`.
+5. Rehash using the target configuration and re-verify the password.
+6. Simulate two concurrent update requests; the stale operation must not overwrite the newer record.
+7. Test a record with an unsupported algorithm ID or out-of-bounds parameters; the system must safely reject it before running an expensive KDF.
 
-## 12. Kiểm thử và tiêu chí đạt
+## 12. Testing and Acceptance Criteria
 
-Hoàn thành ma trận kiểm thử sau trong môi trường lab:
+Complete the following test matrix in the lab environment:
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Hash cùng mật khẩu hai lần | Salt khác nhau và hai hash khác nhau |
-| Verify mật khẩu đúng | Thành công cho mọi định dạng được hỗ trợ |
-| Verify mật khẩu sai | Thất bại; không tiết lộ chi tiết tài khoản |
-| Định dạng bị cắt cụt hoặc sai phiên bản | Bị từ chối an toàn và có mã lỗi nội bộ |
-| Tham số KDF ngoài allowlist | Không thực thi phép tính với chi phí bất thường |
-| Rehash sau verify thành công | Hash mới dùng chính sách hiện hành và verify được |
-| Cập nhật đồng thời | Không ghi đè thay đổi mật khẩu mới hơn |
-| Rate limit vượt ngưỡng | Request bị từ chối trước bước KDF |
-| Đạt concurrency mục tiêu | p95/p99 và tài nguyên nằm trong ngân sách |
-| Vượt concurrency mục tiêu | Queue/backpressure hoạt động; không có OOM hoặc hàng đợi vô hạn |
-| Log/telemetry | Không chứa mật khẩu, hash, salt, pepper hoặc token |
+| Hash the same password twice | Different salts and two different hashes |
+| Verify correct password | Succeeds for all supported formats |
+| Verify wrong password | Fails; does not disclose account details |
+| Truncated format or wrong version | Safely rejected with an internal error code |
+| KDF parameters outside allowlist | Does not execute computation with abnormal cost |
+| Rehash after successful verification | New hash uses current policy and verifies |
+| Concurrent updates | Does not overwrite a newer password change |
+| Rate limit exceeded | Request rejected before the KDF step |
+| At target concurrency | p95/p99 and resources remain within budget |
+| Above target concurrency | Queue/backpressure operates; no OOM or unbounded queue |
+| Logs/telemetry | Contains no passwords, hashes, salts, peppers, or tokens |
 
-Project đạt khi có thể chứng minh cấu hình đã chọn thỏa yêu cầu bảo mật nội bộ, SLO đăng nhập và giới hạn tài nguyên trên phần cứng đại diện; có kế hoạch rehash cho dữ liệu cũ; và có bằng chứng kiểm thử cho các trường hợp đúng, sai, lỗi định dạng và tải đồng thời.
+The project passes when you can demonstrate that the chosen configuration satisfies internal security requirements, login SLOs, and resource limits on representative hardware; has a rehash plan for legacy data; and has test evidence for valid, invalid, malformed, and concurrent load cases.
 
-## 13. Hồ sơ bàn giao
+## 13. Deliverables Package
 
-Tạo một thư mục kết quả gồm các mục sau:
+Create an output directory containing the following items:
 
 ```text
 kdf-selection-project/
@@ -424,45 +424,45 @@ kdf-selection-project/
   monitoring-and-runbook.md
 ```
 
-Nội dung tối thiểu:
+Minimum contents:
 
-- `environment.md`: CPU, RAM, container limit, hệ điều hành, runtime và phiên bản thư viện.
-- `benchmark-results.csv`: hash/verify median và p95, số lần đo và tham số chính xác.
-- `resource-test-results.csv`: peak memory, CPU, throughput, concurrency, queue và timeout.
-- `kdf-decision-record.md`: lựa chọn thuật toán, tham số, lý do và phê duyệt.
-- `target-configuration.yml`: cấu hình mục tiêu không chứa secret.
-- `migration-plan.md`: định dạng legacy, cách verify-then-rehash, thời hạn hỗ trợ và xử lý tài khoản không hoạt động.
-- `test-report.md`: kết quả ma trận kiểm thử và lỗi đã xử lý.
-- `monitoring-and-runbook.md`: metric, ngưỡng cảnh báo, giới hạn concurrency và bước điều tra.
+- `environment.md`: CPU, RAM, container limits, OS, runtime, and library versions.
+- `benchmark-results.csv`: hash/verify median and p95, sample count, and exact parameters.
+- `resource-test-results.csv`: peak memory, CPU, throughput, concurrency, queue, and timeouts.
+- `kdf-decision-record.md`: algorithm choice, parameters, rationale, and approval.
+- `target-configuration.yml`: target configuration without secrets.
+- `migration-plan.md`: legacy formats, verify-then-rehash approach, support deadline, and handling of inactive accounts.
+- `test-report.md`: test matrix results and resolved defects.
+- `monitoring-and-runbook.md`: metrics, alert thresholds, concurrency limits, and investigation steps.
 
-Không đưa mật khẩu thử nghiệm nhạy cảm, hash production, pepper hoặc token vào các tệp bàn giao. Dùng dữ liệu giả và kiểm tra nội dung trước khi chia sẻ.
+Do not include sensitive test passwords, production hashes, peppers, or tokens in the deliverables. Use synthetic data and review contents before sharing.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Vì sao không thể chọn KDF chỉ dựa trên thời gian hash nhanh nhất?
-2. Salt giải quyết vấn đề gì và vì sao không cần giữ bí mật?
-3. Pepper bổ sung lớp bảo vệ nào, và vì sao việc xoay pepper không tự bảo vệ bản hash cũ đã bị lấy cùng pepper cũ?
-4. Vì sao Argon2id cần đo bộ nhớ khi tăng concurrency?
-5. Khi nào PBKDF2 hoặc bcrypt có thể được giữ lại vì tương thích hoặc yêu cầu môi trường?
-6. Vì sao không thể chuyển hash cũ sang thuật toán mới nếu không có mật khẩu gốc?
-7. `needs_rehash` nên chạy ở thời điểm nào và vì sao cần cập nhật có điều kiện?
-8. Vì sao rate limit phải chạy trước KDF và cần thêm giới hạn tổng số verify đồng thời?
-9. Những metric nào giúp nhận biết KDF đang gây quá tải?
-10. Khi nào phải benchmark lại cấu hình đã chọn?
+1. Why can you not choose a KDF based solely on the fastest hash time?
+2. What problem does salt solve, and why does it not need to be kept secret?
+3. What layer of protection does pepper add, and why does rotating the pepper not automatically protect an old hash that was already leaked together with the old pepper?
+4. Why does Argon2id require measuring memory when increasing concurrency?
+5. When might PBKDF2 or bcrypt be retained for compatibility or environmental requirements?
+6. Why can legacy hashes not be migrated to a new algorithm without the original password?
+7. When should `needs_rehash` run, and why is a conditional update required?
+8. Why must rate limiting run before the KDF, and why is an additional cap on total concurrent verifications needed?
+9. Which metrics help identify that the KDF is causing overload?
+10. When must the chosen configuration be re-benchmarked?
 
-## 15. Thang đánh giá project
+## 15. Project Grading Rubric
 
-| Hạng mục | Điểm |
+| Category | Points |
 |---|---:|
-| Chuẩn bị môi trường và ghi nhận phiên bản | 10 |
-| Benchmark đủ bốn thuật toán, có median/p95 và tham số rõ | 20 |
-| Đo CPU, bộ nhớ và concurrency | 20 |
-| Quyết định KDF/tham số có căn cứ và phù hợp SLO | 15 |
-| Verify, salt, định dạng và rehash hoạt động đúng | 15 |
-| Rate limit, giới hạn worker và xử lý lỗi an toàn | 10 |
-| Hồ sơ bàn giao, giám sát và runbook đầy đủ | 10 |
-| **Tổng** | **100** |
+| Environment setup and version documentation | 10 |
+| Benchmark covering all four algorithms with median/p95 and clear parameters | 20 |
+| CPU, memory, and concurrency measurements | 20 |
+| Justified KDF/parameter decision aligned with SLO | 15 |
+| Verification, salt, formatting, and rehash working properly | 15 |
+| Rate limiting, worker caps, and safe error handling | 10 |
+| Complete deliverables, monitoring, and runbook | 10 |
+| **Total** | **100** |
 
-Điểm đạt đề xuất là 80/100, đồng thời không có lỗi nghiêm trọng như lưu mật khẩu rõ, dùng hash nhanh tổng quát thay cho password KDF, dùng salt cố định, ghi secret vào log hoặc cho phép tham số hash không giới hạn. Các tiêu chí này phải được đáp ứng dù tổng điểm đạt.
+The recommended passing score is 80/100, with zero critical defects such as storing plaintext passwords, using a fast general-purpose hash instead of a password KDF, using a static salt, logging secrets, or allowing unbounded hash parameters. These criteria must be met regardless of the total score.
 
-Kết quả project là một quyết định có thể giải thích và tái lập: thuật toán cùng tham số được chọn dựa trên benchmark, giới hạn tài nguyên và yêu cầu bảo mật; hash cũ có lộ trình chuyển đổi; và luồng đăng nhập có cơ chế bảo vệ để KDF duy trì được chi phí phù hợp trong điều kiện vận hành thực tế.
+The outcome of the project is an explainable and reproducible decision: the chosen algorithm and parameters are grounded in benchmarks, resource limits, and security requirements; legacy hashes have a migration path; and the login flow has safeguards so the KDF maintains appropriate cost under real operational conditions.

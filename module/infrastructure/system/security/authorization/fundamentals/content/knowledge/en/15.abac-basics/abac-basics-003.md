@@ -1,27 +1,27 @@
-# Resource attribute: thuộc tính tài nguyên trong ABAC
+# Resource attribute: resource attributes in ABAC
 
-Giả sử Lan là `editor` của tenant A. Vai trò này cho phép cô chỉnh sửa tài liệu, nhưng không có nghĩa Lan có thể sửa **mọi** tài liệu. Một tài liệu thuộc tenant B phải bị chặn; tài liệu tenant A đã `PUBLISHED` có thể bị khóa; tài liệu `CONFIDENTIAL` cần yêu cầu mức truy cập cao hơn; tài liệu riêng tư do người khác sở hữu có thể đòi ACL cụ thể. Những thông tin ấy nằm ở **tài nguyên đang được yêu cầu**, không chỉ ở user.
+Suppose Lan is an `editor` in tenant A. This role allows her to edit documents, but it does not mean Lan can edit **every** document. A document belonging to tenant B must be blocked; a `PUBLISHED` document in tenant A may be locked; a `CONFIDENTIAL` document may require a higher access level; a private document owned by someone else may require a specific ACL. That information resides on the **requested resource**, not just on the user.
 
-**Resource attribute** là thuộc tính mô tả tài nguyên và được sử dụng trong quyết định **Attribute-Based Access Control (ABAC)**: ví dụ `tenant_id`, `owner_id`, `classification`, `state`, `visibility` hoặc `project_id`. Chính sách đánh giá thuộc tính đó cùng **subject – action – context** để trả lời: *principal này có được thực hiện thao tác này trên đúng tài nguyên này, trong điều kiện hiện tại không?*
+A **resource attribute** is an attribute describing a resource and used in an **Attribute-Based Access Control (ABAC)** decision: for example `tenant_id`, `owner_id`, `classification`, `state`, `visibility`, or `project_id`. The policy evaluates those attributes alongside **subject – action – context** to answer: *is this principal allowed to perform this operation on this exact resource, under the current conditions?*
 
-Bài thuộc chương **ABAC nền tảng** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung liên kết RBAC với ABAC, quyền theo object và tenant, quyết định PEP/PDP, xác minh nguồn thuộc tính, thực thi tại server, quản trị policy, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **ABAC basics** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It connects RBAC with ABAC, object- and tenant-level permissions, PEP/PDP decisions, attribute source verification, server-side enforcement, policy governance, auditing, and access vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa **resource attribute** và phân biệt nó với subject, action, environment/context attribute.
-- Thiết kế bộ thuộc tính tài nguyên gồm định danh, tenant, owner, project, nhãn bảo mật, trạng thái và thông tin chia sẻ.
-- Xác định **nguồn có thẩm quyền** cho từng thuộc tính; không tin giá trị tự khai từ request body hoặc HTTP header.
-- Viết điều kiện ABAC kết hợp role/permission với `resource.tenant_id`, `resource.owner_id`, `resource.state` và `resource.classification`.
-- Phân biệt quyền ở **loại tài nguyên** với quyền ở **đúng object**, và phân biệt quyền đọc list/search với quyền đọc chi tiết.
-- Xử lý thuộc tính không có, lỗi thời, sai kiểu, mâu thuẫn, thay đổi đồng thời hoặc đến từ nhiều nguồn.
-- Thực hiện kiểm tra phía server và bảo vệ thao tác bằng transaction, conditional update và chiến lược chống **TOCTOU**.
-- Xây ma trận kiểm thử ABAC, BOLA/IDOR, cross-tenant, mass assignment, PDP/PIP failure và cache contamination.
+- Define **resource attribute** and distinguish it from subject, action, and environment/context attributes.
+- Design a resource attribute set including identifier, tenant, owner, project, security label, state, and sharing info.
+- Identify **authoritative sources** for each attribute; avoid trusting self-declared values from request bodies or HTTP headers.
+- Write ABAC conditions combining roles/permissions with `resource.tenant_id`, `resource.owner_id`, `resource.state`, and `resource.classification`.
+- Distinguish permissions on a **resource type** from permissions on an **exact object**, and distinguish list/search read permissions from detail read permissions.
+- Handle missing, stale, mistyped, conflicting, concurrently modified, or multi-source attributes.
+- Perform server-side checks and protect operations with transactions, conditional updates, and **TOCTOU** defenses.
+- Build a test matrix for ABAC, BOLA/IDOR, cross-tenant, mass assignment, PDP/PIP failures, and cache contamination.
 
-## 2. Vị trí của resource attribute trong mô hình ABAC
+## 2. Place of resource attributes in the ABAC model
 
-Trong mô hình phân quyền theo thuộc tính, quyết định có thể được biểu diễn khái quát:
+In the attribute-based authorization model, a decision can be represented generally as:
 
 ```text
 Decision = Evaluate(
@@ -33,53 +33,53 @@ Decision = Evaluate(
 )
 ```
 
-| Nhóm thuộc tính | Mô tả | Ví dụ |
+| Attribute group | Description | Examples |
 | --- | --- | --- |
-| **Subject** | Chủ thể yêu cầu và tư cách bảo mật của họ | `principal_id`, `tenant_roles`, `department`, `clearance` |
-| **Action** | Hành động nghiệp vụ cần kiểm soát | `document:read`, `document:update`, `document:export` |
-| **Resource** | Đặc tính của **đúng đối tượng** bị truy cập | `tenant_id`, `owner_id`, `classification`, `state` |
-| **Environment / context** | Điều kiện thực hiện request | Thời điểm, mức xác thực, mục đích, tình trạng thiết bị |
-| **Policy** | Quy tắc kết hợp các thuộc tính | Chỉ editor cùng tenant sửa bản nháp có quyền trên object |
+| **Subject** | Requesting subject and their security standing | `principal_id`, `tenant_roles`, `department`, `clearance` |
+| **Action** | Business operation to control | `document:read`, `document:update`, `document:export` |
+| **Resource** | Characteristics of the **exact object** being accessed | `tenant_id`, `owner_id`, `classification`, `state` |
+| **Environment / context** | Conditions of request execution | Timestamp, authentication strength, purpose, device posture |
+| **Policy** | Rules combining the attributes | Only same-tenant editor edits drafts with object permission |
 
-Đây là mô hình khái niệm. Một hệ thống có thể gọi thông tin môi trường là `context` và phân loại một thuộc tính vào nhóm khác tùy thiết kế. Điều quan trọng là **ý nghĩa, nguồn tin cậy và cách kiểm soát** phải rõ ràng.
+This is a conceptual model. A system may call environmental information `context` and categorize an attribute into another group depending on design. What matters is that **semantics, trusted sources, and controls** are clear.
 
-### Cùng principal, cùng action, khác resource
+### Same principal, same action, different resource
 
-Lan có role `editor` ở tenant A và gọi `document:update`:
+Lan has the `editor` role in tenant A and calls `document:update`:
 
-| Resource | Thuộc tính liên quan | Quyết định minh họa |
+| Resource | Relevant attributes | Illustrative decision |
 | --- | --- | --- |
-| `doc-1` | Tenant A, owner Lan, `DRAFT` | `PERMIT` nếu các điều kiện khác thỏa |
-| `doc-2` | Tenant A, owner Minh, `DRAFT`, không có grant sửa | `DENY` |
-| `doc-3` | Tenant A, owner Lan, `PUBLISHED` | `DENY` nếu chỉ cho sửa `DRAFT` |
-| `doc-4` | Tenant B, owner Lan, `DRAFT` | `DENY` vì principal hiện tại thuộc A |
-| `doc-5` | Tenant A, owner Lan, `DRAFT`, nhãn `RESTRICTED` | Có thể `DENY` nếu clearance không đủ |
+| `doc-1` | Tenant A, owner Lan, `DRAFT` | `PERMIT` if other conditions hold |
+| `doc-2` | Tenant A, owner Minh, `DRAFT`, no edit grant | `DENY` |
+| `doc-3` | Tenant A, owner Lan, `PUBLISHED` | `DENY` if only `DRAFT` may be edited |
+| `doc-4` | Tenant B, owner Lan, `DRAFT` | `DENY` because current principal belongs to A |
+| `doc-5` | Tenant A, owner Lan, `DRAFT`, `RESTRICTED` label | May `DENY` if clearance is insufficient |
 
-**Có role không đồng nghĩa với có quyền trên mọi object.** ABAC sử dụng resource attribute để thu hẹp quyền theo đặc tính cụ thể của từng tài nguyên.
+**Having a role does not mean having permission on every object.** ABAC uses resource attributes to narrow permissions based on the specific characteristics of each resource.
 
-## 3. Resource attribute bao gồm những gì?
+## 3. What do resource attributes include?
 
-Không có một danh sách thuộc tính bắt buộc cho mọi ứng dụng. Các nhóm thường gặp:
+There is no mandatory list of attributes for every application. Common groups:
 
-| Nhóm | Thuộc tính ví dụ | Tác dụng trong authorization |
+| Group | Example attributes | Role in authorization |
 | --- | --- | --- |
-| **Định danh** | `id`, `type`, `version` | Xác định object duy nhất và phiên bản đánh giá |
-| **Phạm vi tổ chức** | `tenant_id`, `organization_id`, `project_id` | Giới hạn tenant, project, workspace |
-| **Sở hữu và quan hệ** | `owner_principal_id`, `created_by`, `acl_version` | Kiểm tra chủ sở hữu, cộng tác và quyền object |
-| **Phân loại bảo mật** | `classification`, `sensitivity` | So sánh với clearance, policy dữ liệu |
-| **Trạng thái vòng đời** | `state`, `is_archived`, `is_deleted` | Giới hạn các action theo trạng thái |
-| **Hiển thị và chia sẻ** | `visibility`, `sharing_policy` | Quy tắc private, tenant-wide, public |
-| **Tuân thủ và giữ dữ liệu** | `legal_hold`, `retention_until` | Cấm xóa/sửa hoặc giới hạn xuất dữ liệu |
-| **Điều kiện đặc thù** | `region`, `business_unit`, `customer_tier` | Quyền theo thị trường, tổ chức và phạm vi |
-| **Dấu vết quản trị** | `policy_tag`, `data_owner_id`, `attribute_version` | Kiểm chứng nguồn và sự thay đổi |
+| **Identity** | `id`, `type`, `version` | Uniquely identify the object and evaluation version |
+| **Organizational scope** | `tenant_id`, `organization_id`, `project_id` | Restrict tenant, project, workspace |
+| **Ownership and relations** | `owner_principal_id`, `created_by`, `acl_version` | Check owner, collaborators, and object permissions |
+| **Security classification** | `classification`, `sensitivity` | Compare with clearance, data policies |
+| **Lifecycle state** | `state`, `is_archived`, `is_deleted` | Restrict actions by state |
+| **Visibility and sharing** | `visibility`, `sharing_policy` | Private, tenant-wide, public rules |
+| **Compliance and retention** | `legal_hold`, `retention_until` | Prohibit deletion/modification or restrict data export |
+| **Domain-specific conditions** | `region`, `business_unit`, `customer_tier` | Permissions by market, org unit, and scope |
+| **Governance trail** | `policy_tag`, `data_owner_id`, `attribute_version` | Verify source and changes |
 
-Những tên trên là **schema ví dụ của ứng dụng**. Không phải mọi field đều là thuộc tính để cấp quyền. Ví dụ `title` thường là nội dung hiển thị; nếu policy không dựa vào `title`, đừng đưa cả tiêu đề bí mật vào log PDP chỉ vì trường ấy có sẵn.
+The names above are **example application schemas**. Not every field is an authorization attribute. For example, `title` is usually display content; if the policy does not rely on `title`, do not dump confidential titles into PDP logs just because the field is handy.
 
-### Định danh và thuộc tính để kiểm tra quyền
+### Identifier vs. attributes used for permission checks
 
-`resource.id` trả lời **object nào**; `resource.tenant_id` trả lời object thuộc tenant nào; `resource.owner_principal_id` trả lời ai sở hữu theo dữ liệu hiện hành. Chúng không thể thay thế nhau. Một tài liệu `doc-42` có thể chỉ được đánh số duy nhất **trong tenant**; lúc đó phải mang cả tenant vào định danh canonical hoặc luôn ràng buộc truy vấn theo tenant.
+`resource.id` answers **which object**; `resource.tenant_id` answers which tenant the object belongs to; `resource.owner_principal_id` answers who currently owns it per current data. They cannot substitute for one another. A document `doc-42` might only be uniquely numbered **within a tenant**; in that case you must include tenant in the canonical identifier or always scope queries by tenant.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -96,11 +96,11 @@ Ví dụ:
 }
 ```
 
-Đây là ví dụ **resource attributes đã được server tải và xác minh**, không phải body mà client được tự khai để xin quyền.
+This is an example of **resource attributes loaded and verified by the server**, not a body that the client can self-declare to ask for permission.
 
-## 4. Phân biệt thuộc tính tài nguyên với thuộc tính chủ thể
+## 4. Distinguishing resource attributes from subject attributes
 
-Một nguyên tắc hữu ích: **đừng đặt dữ liệu ở sai phía của phép so sánh**.
+A useful rule of thumb: **do not put data on the wrong side of the comparison**.
 
 ```text
 subject.tenant_id == resource.tenant_id
@@ -109,33 +109,33 @@ subject.clearance >= resource.classification
 resource.state    == "DRAFT"
 ```
 
-| Thuộc tính | Nằm ở đâu? | Tại sao? |
+| Attribute | Where does it live? | Why? |
 | --- | --- | --- |
-| Lan có role `editor` tại A | Subject hoặc tenant principal | Role là quyền/tư cách được cấp cho chủ thể |
-| `doc-42` thuộc tenant A | Resource | Tenant của object là sự thật về object |
-| `doc-42` có owner Lan | Resource | Quan hệ sở hữu được lưu/kiểm chứng theo tài nguyên |
-| Lan có clearance `CONFIDENTIAL` | Subject | Mức truy cập là đặc tính của principal |
-| `doc-42` gắn nhãn `RESTRICTED` | Resource | Độ nhạy cảm của dữ liệu |
-| Request sử dụng MFA | Context | Mức xác thực của request/session hiện tại |
+| Lan has `editor` role at A | Subject or tenant principal | Role is a privilege/standing granted to the subject |
+| `doc-42` belongs to tenant A | Resource | The object's tenant is a fact about the object |
+| `doc-42` has owner Lan | Resource | Ownership relation is stored/verified per resource |
+| Lan has `CONFIDENTIAL` clearance | Subject | Access tier is a characteristic of the principal |
+| `doc-42` is labeled `RESTRICTED` | Resource | Sensitivity level of the data |
+| Request uses MFA | Context | Authentication level of the current request/session |
 
-Không lưu `userCanEdit=true` trên chính resource như một sự thật chung nếu quyền thay đổi theo user, thời gian, role hoặc tenant. Đó có thể chỉ là **kết quả đánh giá tại một thời điểm**, không phải thuộc tính bất biến của object.
+Do not store `userCanEdit=true` on the resource itself as a universal truth if permissions vary by user, time, role, or tenant. That can only be an **evaluation result at a point in time**, not an immutable property of the object.
 
 ### Derived attributes
 
-Một số thuộc tính được **suy ra** chứ không nằm trực tiếp trong một cột:
+Some attributes are **derived** rather than sitting directly in a single column:
 
-- `effective_classification` có thể là mức lớn nhất giữa nhãn tài liệu và nhãn dự án.
-- `is_owner` là quan hệ so sánh giữa subject hiện tại và `resource.owner_id`.
-- `has_active_share_grant` xuất phát từ ACL và thời hạn grant.
-- `is_editable` có thể được tính từ state, legal hold và business rules.
+- `effective_classification` may be the maximum of the document label and the project label.
+- `is_owner` is a comparison relation between the current subject and `resource.owner_id`.
+- `has_active_share_grant` derives from ACLs and grant expiration.
+- `is_editable` may be computed from state, legal hold, and business rules.
 
-Thuộc tính dẫn xuất vẫn phải có **nguồn dữ liệu và phiên bản xác định**. Đừng để PEP tính `is_editable` một cách khác PDP hoặc để client tự gửi `is_owner=true`.
+Derived attributes must still have a **defined data source and version**. Do not let the PEP compute `is_editable` differently from the PDP or let the client send `is_owner=true`.
 
-## 5. Nguồn có thẩm quyền: tin resource attribute từ đâu?
+## 5. Authoritative sources: where to trust resource attributes from?
 
-ABAC **không tự an toàn** chỉ vì rule nhìn có vẻ chính xác. Nếu thuộc tính đầu vào bị giả mạo, PDP có thể cấp quyền sai.
+ABAC is **not automatically secure** just because the rules look right. If input attributes are spoofed, the PDP can grant permissions erroneously.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```http
 PATCH /api/tenants/tenant-A/documents/doc-42
@@ -143,7 +143,7 @@ Authorization: Bearer <valid-token>
 Content-Type: application/json
 
 {
-  "title": "Nội dung mới",
+  "title": "New content",
   "tenant_id": "tenant-A",
   "owner_principal_id": "tp-A-17",
   "state": "DRAFT",
@@ -151,78 +151,78 @@ Content-Type: application/json
 }
 ```
 
-Nếu server **lấy những thuộc tính trong body** để hỏi PDP mà không tra cứu document thực tế, attacker có thể giả owner, state hoặc classification. Dù PDP áp dụng rule đúng, nó vẫn quyết định trên dữ liệu sai.
+If the server **takes attributes from the body** to query the PDP without looking up the actual document, an attacker can spoof owner, state, or classification. Even if the PDP applies the right rules, it decides on false data.
 
-### Bảng nguồn dữ liệu tin cậy
+### Trusted data sources table
 
-| Thuộc tính | Nguồn nên có thẩm quyền | Không nên tin |
+| Attribute | Recommended authoritative source | Do not trust |
 | --- | --- | --- |
-| `tenant_id` của tài liệu | Database nghiệp vụ hoặc hệ thống quản lý object | Tenant ID do client tự khai để “chứng minh” quyền |
-| `owner_principal_id` | Bảng tài liệu/quyền sở hữu được bảo vệ | Body cập nhật hoặc header `X-Owner` |
-| `state` | State machine và bản ghi hiện hành | `state=DRAFT` từ body khi policy kiểm tra quyền |
-| `classification` | Dịch vụ phân loại dữ liệu hoặc DB đã được kiểm soát | Nhãn từ biểu mẫu không có quyền gán |
-| `visibility` | Thiết lập chia sẻ đã được cấp phép | Query `?visibility=PUBLIC` |
-| `acl_version` và grants | Permission store/ACL service | Danh sách collaborator do caller tự đưa |
-| `legal_hold` | Hệ thống compliance/retention | Giá trị `false` từ client |
-| `project_id` | Quan hệ project–resource được quản lý | Project ID do client thay đổi tùy ý |
+| Document's `tenant_id` | Business database or object management system | Client-declared tenant ID to "prove" access |
+| `owner_principal_id` | Protected document/ownership table | Update body or `X-Owner` header |
+| `state` | State machine and current record | `state=DRAFT` from body when policy checks access |
+| `classification` | Data classification service or controlled DB | Labels from unauthorized forms |
+| `visibility` | Authorized sharing settings | Query `?visibility=PUBLIC` |
+| `acl_version` and grants | Permission store/ACL service | Collaborator list provided by caller |
+| `legal_hold` | Compliance/retention system | `false` value from client |
+| `project_id` | Managed project–resource relationship | Project ID arbitrarily changed by client |
 
-**PIP (Policy Information Point)** có thể cung cấp các thuộc tính này cho PDP. Trong kiến trúc khác, PEP tải resource bằng repository tin cậy rồi đưa metadata vào yêu cầu PDP. Cả hai cách cần ranh giới xác thực và hợp đồng rõ ràng.
+The **PIP (Policy Information Point)** can supply these attributes to the PDP. In another architecture, the PEP loads the resource using a trusted repository and passes metadata into the PDP request. Both approaches require clear trust boundaries and contracts.
 
-### Metadata PIP cũng cần authorization
+### PIP metadata also needs authorization
 
-Một PDP có quyền hỏi PIP không có nghĩa mọi caller được xem metadata thô của object. PIP nên kiểm tra service identity, giới hạn phạm vi, sử dụng kết nối được bảo vệ và không tiết lộ owner, classification hoặc ACL của tenant khác trong response/log công khai. Có thể chỉ trả dữ liệu tối thiểu phục vụ policy.
+A PDP having permission to query the PIP does not mean every caller may see raw object metadata. The PIP should verify service identity, limit scope, use protected connections, and avoid exposing owners, classifications, or ACLs of other tenants in public responses/logs. It may return only minimal data needed for policy evaluation.
 
-## 6. Thiết kế schema: kiểu, giá trị và tính đầy đủ
+## 6. Schema design: types, values, and completeness
 
-Resource attribute cần **schema có kiểu và ràng buộc**, không chỉ chuỗi tùy ý.
+Resource attributes need a **typed and constrained schema**, not just arbitrary strings.
 
-| Thuộc tính | Kiểu gợi ý | Giá trị/ràng buộc |
+| Attribute | Suggested type | Values/constraints |
 | --- | --- | --- |
-| `id` | Định danh canonical | Không rỗng; chỉ hợp lệ trong phạm vi định danh |
-| `tenant_id` | Định danh tenant | Phải liên kết với object hiện hành |
-| `owner_principal_id` | ID principal hoặc nullable có quy tắc | Phải là principal hợp lệ trong scope nghiệp vụ |
+| `id` | Canonical identifier | Non-empty; valid only within identifier scope |
+| `tenant_id` | Tenant identifier | Must be bound to the current object |
+| `owner_principal_id` | Principal ID or governed nullable | Must be a valid principal in business scope |
 | `classification` | Enum | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` |
 | `state` | Enum | `DRAFT`, `IN_REVIEW`, `APPROVED`, `PUBLISHED`, `ARCHIVED` |
-| `visibility` | Enum | `PRIVATE`, `TENANT`, `PUBLIC` theo chính sách |
-| `legal_hold` | Boolean | `true`/`false` từ nguồn compliance |
-| `version` | Số nguyên tăng đơn điệu | Dùng phát hiện thay đổi dữ liệu |
-| `updated_at` | Timestamp | Hỗ trợ quan sát độ mới, không tự thay version |
+| `visibility` | Enum | `PRIVATE`, `TENANT`, `PUBLIC` per policy |
+| `legal_hold` | Boolean | `true`/`false` from compliance source |
+| `version` | Monotonically increasing integer | Used to detect data modifications |
+| `updated_at` | Timestamp | Aids freshness observation, does not replace version |
 
-**Enum không phải thứ tự tự nhiên.** Ví dụ `"RESTRICTED" > "PUBLIC"` theo so sánh chuỗi không tạo ra thứ tự phân loại bảo mật đáng tin. Nếu cần so sánh classification/clearance, định nghĩa **bảng thứ bậc rõ ràng** và kiểm tra nhãn lạ.
+**Enums do not have a natural ordering.** For instance, `"RESTRICTED" > "PUBLIC"` via string comparison does not produce a reliable security classification ordering. If classification/clearance must be compared, define an **explicit precedence table** and reject unknown labels.
 
-### Thiếu thuộc tính và giá trị không hợp lệ
+### Missing attributes and invalid values
 
-Giả sử policy yêu cầu:
+Suppose a policy requires:
 
 ```text
 resource.classification <= subject.clearance
 AND resource.state == "DRAFT"
 ```
 
-Nếu resource thiếu `classification`, hệ thống **không được giả định PUBLIC**. Nếu PIP lỗi khiến `state` không thể xác minh, không được giả định `DRAFT`. Tùy policy engine, đây là `Indeterminate` hoặc rule không match; ở PEP, **chỉ Permit hợp lệ mới được thực thi**.
+If a resource is missing `classification`, the system **must not assume PUBLIC**. If a PIP error prevents verifying `state`, it must not assume `DRAFT`. Depending on the policy engine, this is `Indeterminate` or a non-matching rule; at the PEP, **only a valid Permit may execute**.
 
-Phân biệt:
+Distinguish:
 
-- Thuộc tính **không liên quan** tới policy đang đánh giá có thể không cần tải.
-- Thuộc tính **bắt buộc** nhưng không có cần làm đánh giá không thể cấp quyền.
-- Thuộc tính **optional có default được phê duyệt** có thể nhận giá trị mặc định theo schema; default đó không được tự động mở thêm quyền.
-- Giá trị **không nhận diện** hoặc **sai kiểu** phải bị reject/fail closed theo hợp đồng.
+- Attributes **irrelevant** to the policy being evaluated may not need to be loaded.
+- **Mandatory** but unavailable attributes must prevent the evaluation from granting permission.
+- **Optional attributes with approved defaults** may take schema defaults; such defaults must never automatically open extra permissions.
+- **Unrecognized** or **mistyped** values must be rejected/fail closed per contract.
 
-## 7. Tenant attribute: biên bắt buộc của object
+## 7. Tenant attribute: mandatory object boundary
 
-Trong SaaS đa tenant, `resource.tenant_id` là một trong những thuộc tính quan trọng nhất. Role `editor` của Lan tại tenant A không cấp quyền sửa tài liệu tenant B.
+In multi-tenant SaaS, `resource.tenant_id` is one of the most important attributes. Lan's `editor` role in tenant A does not grant permission to edit tenant B's documents.
 
 ```text
 subject.tenant_id = "tenant-A"
 resource.tenant_id = "tenant-B"
 action = "document:update"
 
-Kết quả: DENY (không đủ điều kiện tenant).
+Result: DENY (tenant condition not met).
 ```
 
-**Tenant trong URL chỉ là tenant client yêu cầu**, không phải tenant của resource đã được xác minh. Server phải tải object với điều kiện tenant, hoặc tra ID canonical an toàn rồi kiểm quan hệ tenant trước khi tiết lộ dữ liệu.
+**The tenant in the URL is only the tenant the client is requesting**, not the verified tenant of the resource. The server must load the object with a tenant constraint, or look up a canonical ID safely and check the tenant relationship before disclosing data.
 
-### SQL lookup có ràng buộc tenant
+### Tenant-constrained SQL lookup
 
 ```sql
 SELECT id, tenant_id, owner_principal_id,
@@ -233,52 +233,52 @@ WHERE tenant_id = :requested_tenant_id
   AND deleted_at IS NULL;
 ```
 
-Tránh:
+Avoid:
 
 ```sql
--- KHÔNG ĐỦ trong hệ thống multi-tenant:
+-- INSUFFICIENT in a multi-tenant system:
 SELECT * FROM documents WHERE id = :requested_document_id;
 ```
 
-Nếu `id` không duy nhất toàn cục, truy vấn không ràng buộc tenant có thể trả **sai object**. Nếu ID duy nhất toàn cục, truy vấn vẫn có thể vô tình nạp dữ liệu ngoài phạm vi trước khi kiểm quyền.
+If `id` is not globally unique, a query without a tenant constraint can return the **wrong object**. Even if IDs are globally unique, the query may still accidentally load out-of-scope data before authorization is checked.
 
-### Composite identity và cache
+### Composite identity and caching
 
-Nếu một tài liệu được định danh trong phạm vi tenant, khóa cache phải chứa **tenant + resource ID + các thuộc tính ảnh hưởng policy**. Không cache `resource["doc-42"]` nếu hai tenant đều có ID `doc-42`. Tương tự, cached decision `PERMIT` cho A không được tái sử dụng ở B.
+If a document is identified within a tenant scope, the cache key must include **tenant + resource ID + policy-affecting attributes**. Do not cache `resource["doc-42"]` if two tenants both have ID `doc-42`. Likewise, a cached `PERMIT` decision for A must not be reused for B.
 
-## 8. Ownership attribute: người sở hữu không mặc nhiên toàn quyền
+## 8. Ownership attribute: owner does not automatically have full control
 
-`owner_principal_id` có thể biểu diễn người tạo, người chịu trách nhiệm hoặc người có quyền quản lý object, nhưng **cần định nghĩa riêng ý nghĩa của từng quan hệ**:
+`owner_principal_id` may represent the creator, responsible party, or object manager, but **the meaning of each relationship must be defined separately**:
 
-| Quan hệ | Ý nghĩa có thể có | Không nên suy ra |
+| Relationship | Possible meaning | Should not infer |
 | --- | --- | --- |
-| `created_by` | Người tạo bản ghi ban đầu | Người tạo luôn là owner hiện tại |
-| `owner_principal_id` | Chủ sở hữu hiện tại theo domain | Owner được xóa bất kể legal hold |
-| `data_owner_id` | Người chịu trách nhiệm quản trị dữ liệu | Có quyền đọc mọi trường PII |
-| `approver_principal_id` | Người được chỉ định duyệt | Có quyền sửa nội dung |
-| `shared_with` hoặc ACL | Principal có grant cụ thể | Mọi collaborator có quyền share/delete |
+| `created_by` | User who originally created the record | Creator is always current owner |
+| `owner_principal_id` | Current domain owner | Owner can delete regardless of legal hold |
+| `data_owner_id` | Person responsible for data governance | Permitted to read all PII fields |
+| `approver_principal_id` | Designated approver | Permitted to edit content |
+| `shared_with` or ACL | Principal with specific grant | Every collaborator can share/delete |
 
-Ví dụ rule sửa:
+Example update rule:
 
 ```text
-PERMIT document:update khi:
-  subject có permission document:update trong tenant;
+PERMIT document:update when:
+  subject has document:update permission in tenant;
   subject.tenant_id == resource.tenant_id;
   (subject.id == resource.owner_principal_id
-   OR có active ACL grant document:update);
+   OR has active ACL grant document:update);
   resource.state == DRAFT;
   resource.legal_hold == false.
 ```
 
-Nếu object bị chuyển chủ sở hữu, chính sách owner-based phải áp dụng **owner hiện hành**, không dùng owner từ lúc cấp token hoặc lúc tải trang. Tác vụ thay owner thường là **action nhạy cảm riêng** như `document:transfer_ownership`, không nằm mặc định trong `document:update`.
+If object ownership is transferred, owner-based policies must apply to the **current owner**, not the owner from token issuance time or page load time. Changing owner is usually a **separate sensitive action** like `document:transfer_ownership`, not included by default in `document:update`.
 
-### ACL là thuộc tính hay quan hệ?
+### Is an ACL an attribute or a relationship?
 
-ACL có thể được biểu diễn như một tập thuộc tính của resource hoặc được lưu trong bảng quan hệ độc lập. Với quy mô lớn, không nhất thiết tải toàn bộ ACL vào request PDP; có thể hỏi PIP “principal này có active grant `document:update` trên resource này không?”. Cần bảo đảm kết quả PIP có tenant scope, freshness và không phải giá trị client tự khai.
+An ACL can be modeled as a set of resource attributes or stored in a separate relationship table. At large scale, there is no need to load the entire ACL into the PDP request; the PIP can be queried: "does this principal have an active `document:update` grant on this resource?". Ensure the PIP result has tenant scope, freshness, and is not a client-declared value.
 
-## 9. Classification attribute: nhãn bảo mật và clearance
+## 9. Classification attribute: security labels and clearance
 
-Một chính sách có thể yêu cầu mức clearance của subject đủ cao để truy cập resource:
+A policy may require the subject's clearance level to be high enough to access the resource:
 
 ```text
 PUBLIC          = 0
@@ -286,34 +286,34 @@ INTERNAL        = 1
 CONFIDENTIAL    = 2
 RESTRICTED      = 3
 
-AllowRead chỉ khi:
+AllowRead only when:
   subject.clearance_rank >= resource.classification_rank
-  AND các điều kiện role/tenant/ACL/context cũng hợp lệ.
+  AND role/tenant/ACL/context conditions are also valid.
 ```
 
-Đây là **mô hình thứ bậc minh họa**, không phải quy tắc áp dụng tự động cho mọi tổ chức. Trong mô hình bảo mật thông tin chính thức, có thể còn **compartments**, mục đích sử dụng, khu vực địa lý, nhãn pháp lý hoặc quy tắc luồng thông tin riêng. Clearance đủ cao **không thay thế** yêu cầu “need to know”, RBAC hay ACL.
+This is an **illustrative hierarchical model**, not an automatic rule for every organization. In formal information security models, there may also be **compartments**, intended purposes, geographic regions, legal labels, or dedicated information-flow rules. Sufficient clearance **does not replace** "need to know," RBAC, or ACLs.
 
-### Bảng quyết định ví dụ
+### Example decision table
 
-| Subject clearance | Resource classification | Kết quả riêng điều kiện clearance |
+| Subject clearance | Resource classification | Result for clearance condition alone |
 | --- | --- | --- |
-| `INTERNAL` | `PUBLIC` | Thỏa |
-| `INTERNAL` | `INTERNAL` | Thỏa |
-| `INTERNAL` | `CONFIDENTIAL` | Không thỏa |
-| `CONFIDENTIAL` | `INTERNAL` | Thỏa |
-| `RESTRICTED` | `RESTRICTED` | Thỏa |
-| Không biết | `INTERNAL` | Không có cơ sở cấp quyền |
-| `CONFIDENTIAL` | Nhãn lạ `TOPSECRET_X` | Không có cơ sở cấp quyền |
+| `INTERNAL` | `PUBLIC` | Satisfied |
+| `INTERNAL` | `INTERNAL` | Satisfied |
+| `INTERNAL` | `CONFIDENTIAL` | Not satisfied |
+| `CONFIDENTIAL` | `INTERNAL` | Satisfied |
+| `RESTRICTED` | `RESTRICTED` | Satisfied |
+| Unknown | `INTERNAL` | No basis for granting |
+| `CONFIDENTIAL` | Unknown label `TOPSECRET_X` | No basis for granting |
 
-**Phải kiểm nguồn của nhãn resource.** Nếu user có `document:update` và được sửa trực tiếp `classification="PUBLIC"` bằng body, họ có thể hạ nhãn để vượt policy. Thao tác gắn/hạ nhãn cần quyền, quy trình và audit riêng.
+**The source of resource labels must be controlled.** If a user with `document:update` can directly edit `classification="PUBLIC"` via the body, they can downgrade the label to bypass policy. Labeling/downgrading operations require separate permissions, workflows, and audits.
 
-### Classification khi export và tổng hợp dữ liệu
+### Classification during data export and aggregation
 
-Một export chứa nhiều tài liệu có thể mang độ nhạy cảm của **tập dữ liệu kết hợp**; chỉ kiểm classification của một item là không đủ. Trong một số hệ thống, classification hiệu lực của artifact cần ít nhất bằng mức nhạy cảm cao nhất của các nguồn hoặc theo policy phân loại của tổ chức. Cần kiểm hàng, field, đích xuất, người nhận và cách phát artifact theo quy tắc đã duyệt.
+An export containing multiple documents may carry the sensitivity of the **combined dataset**; checking the classification of a single item is insufficient. In some systems, the effective classification of an artifact needs to be at least the highest sensitivity of its sources or follow organizational classification policies. Rows, fields, export destinations, recipients, and artifact release methods must all be checked against approved rules.
 
-## 10. State attribute: hành động phụ thuộc vòng đời tài nguyên
+## 10. State attribute: actions dependent on resource lifecycle
 
-`resource.state` giúp mô tả **trạng thái nghiệp vụ hiện hành**:
+`resource.state` describes the **current business state**:
 
 ```mermaid
 flowchart LR
@@ -324,33 +324,33 @@ flowchart LR
     P -->|"document:archive"| X["ARCHIVED"]
 ```
 
-| Action | Trạng thái nguồn hợp lệ minh họa | Điều kiện bổ sung |
+| Action | Illustrative valid source states | Additional conditions |
 | --- | --- | --- |
-| `document:update` | `DRAFT` | Editor và owner/ACL được phép sửa |
-| `document:submit` | `DRAFT` | Có quyền submit, dữ liệu hợp lệ |
-| `document:approve` | `IN_REVIEW` | Approver, không tự duyệt theo SoD |
-| `document:publish` | `APPROVED` | Publisher có quyền và obligations |
-| `document:archive` | `PUBLISHED` | Có quyền lưu trữ, retention phù hợp |
-| `document:delete` | Một số state theo policy | Không `legal_hold`, thời hạn lưu giữ cho phép |
+| `document:update` | `DRAFT` | Editor and allowed owner/ACL |
+| `document:submit` | `DRAFT` | Submit permission, valid data |
+| `document:approve` | `IN_REVIEW` | Approver, no self-approval per SoD |
+| `document:publish` | `APPROVED` | Publisher with permission and obligations |
+| `document:archive` | `PUBLISHED` | Archive permission, appropriate retention |
+| `document:delete` | Certain states per policy | No `legal_hold`, allowed retention period |
 
-Một user có `document:publish` nhưng gửi request xuất bản tài liệu ở `DRAFT` **không đủ điều kiện**. Authorization theo action và state machine phải phối hợp, không cho client tự đổi `resource.state` rồi khiến rule match.
+A user with `document:publish` sending a request to publish a document in `DRAFT` is **not eligible**. Action authorization and the state machine must coordinate, never allowing the client to change `resource.state` itself so a rule matches.
 
-### State hiện hành phải được kiểm tại thời điểm thực thi
+### Current state must be checked at execution time
 
-Luồng nguy hiểm:
+Dangerous flow:
 
 ```text
-t1: Server tải doc-42, state=DRAFT, version=8.
-t2: PDP trả PERMIT document:update.
-t3: Reviewer chuyển doc-42 sang IN_REVIEW, version=9.
-t4: Server UPDATE theo id đơn lẻ, ghi đè tài liệu đã gửi duyệt.
+t1: Server loads doc-42, state=DRAFT, version=8.
+t2: PDP returns PERMIT document:update.
+t3: Reviewer transitions doc-42 to IN_REVIEW, version=9.
+t4: Server runs UPDATE by id alone, overwriting the document submitted for review.
 ```
 
-Giải pháp: áp dụng **conditional update** theo tenant, version và các điều kiện state/owner/ACL mà policy phụ thuộc. Nếu có thay đổi, trả conflict hoặc đánh giá lại. Việc decision từng đúng ở `t2` không cấp một giấy phép vĩnh viễn.
+Solution: apply a **conditional update** on tenant, version, and the state/owner/ACL conditions the policy depends on. On change, return conflict or re-evaluate. A decision that was valid at `t2` does not grant a perpetual license.
 
-## 11. Thuộc tính kế thừa và tài nguyên lồng nhau
+## 11. Inherited attributes and nested resources
 
-Nhiều resource không đứng độc lập:
+Many resources do not stand alone:
 
 ```text
 tenant-A
@@ -359,7 +359,7 @@ tenant-A
               └── document-42 (classification=INTERNAL, state=DRAFT)
 ```
 
-Nếu policy quy định tài liệu không được có classification hiệu lực thấp hơn container, thì:
+If policy stipulates that a document cannot have an effective classification lower than its container, then:
 
 ```text
 effectiveClassification(document-42)
@@ -367,46 +367,46 @@ effectiveClassification(document-42)
   = CONFIDENTIAL
 ```
 
-**Quy tắc kế thừa phải được thiết kế tường minh.** Không phải mọi thuộc tính đều kế thừa theo cùng cách:
+**Inheritance rules must be designed explicitly.** Not all attributes inherit the same way:
 
-| Thuộc tính | Ví dụ cách kết hợp | Cần xác định |
+| Attribute | Example combination rule | Must specify |
 | --- | --- | --- |
-| Classification | Mức chặt nhất theo hierarchy | Nhãn có thể hạ hay không; ai cho phép |
-| Region/residency | Constraint từ parent và object | Có được chuyển region không |
-| Visibility | Parent private có giới hạn child public không | Thứ tự ưu tiên và ngoại lệ |
-| Retention/legal hold | Một legal hold ở parent có thể chặn xóa child | Thời điểm hiệu lực và cách thu hồi |
-| ACL | Kế thừa grant, deny override hoặc không kế thừa | Tránh mở quyền ngoài dự kiến |
+| Classification | Strictest level in hierarchy | Whether labels can be lowered; who allows it |
+| Region/residency | Constraint from parent and object | Whether moving regions is allowed |
+| Visibility | Does private parent restrict public child? | Precedence and exceptions |
+| Retention/legal hold | A legal hold on parent may block deleting child | Effective time and revocation |
+| ACL | Inherit grants, deny override, or no inheritance | Avoid unintended privilege expansion |
 
-Các thuộc tính dẫn xuất có thể được **materialize** để tối ưu. Khi project đổi classification hoặc ACL, cần làm mới các child liên quan và kiểm soát khoảng thời gian dữ liệu stale. Nếu không thể bảo đảm thuộc tính dẫn xuất còn đúng ở hành động nhạy cảm, hãy đánh giá lại hoặc fail closed.
+Derived attributes can be **materialized** for optimization. When a project changes classification or ACL, related children must be refreshed and staleness windows controlled. If derived attributes cannot be guaranteed accurate for sensitive actions, re-evaluate or fail closed.
 
-## 12. PEP, PDP, PIP sử dụng resource attributes thế nào?
+## 12. How PEP, PDP, and PIP use resource attributes
 
 ```mermaid
 flowchart TD
-    C["Client yêu cầu document:update"] --> A["Authentication: actor đã xác thực"]
-    A --> PEP["PEP tại server"]
-    PEP --> DB["Resource repository: tải đúng tenant/id/version"]
+    C["Client requests document:update"] --> A["Authentication: actor verified"]
+    A --> PEP["Server-side PEP"]
+    PEP --> DB["Resource repository: load exact tenant/id/version"]
     DB --> PEP
-    PEP -->|"subject, action, resource, context"| PDP["PDP đánh giá ABAC/RBAC"]
-    PIP["PIP: owner, classification, ACL, state nguồn tin cậy"] -->|"Attribute có kiểm chứng"| PDP
-    PAP["PAP: quản trị/version policy"] --> PDP
-    PDP -->|"PERMIT / DENY / lỗi"| PEP
-    PEP --> DEC{"PERMIT hợp lệ + obligation đầy đủ?"}
-    DEC -- "Không" --> STOP["Không thực thi; audit phù hợp"]
-    DEC -- "Có" --> ENF["Đọc/ghi có ràng buộc tenant, object, version"]
-    ENF --> OUT["Response theo quyền và audit"]
+    PEP -->|"subject, action, resource, context"| PDP["PDP evaluates ABAC/RBAC"]
+    PIP["PIP: trusted owner, classification, ACL, state"] -->|"Verified attributes"| PDP
+    PAP["PAP: policy governance/versioning"] --> PDP
+    PDP -->|"PERMIT / DENY / error"| PEP
+    PEP --> DEC{"Valid PERMIT + full obligations?"}
+    DEC -- "No" --> STOP["Do not execute; appropriate audit"]
+    DEC -- "Yes" --> ENF["Read/write constrained by tenant, object, version"]
+    ENF --> OUT["Authorized response and audit"]
 ```
 
-Hai kiểu tích hợp thường gặp:
+Two common integration patterns:
 
-1. **PEP cung cấp resource attributes:** server tải object từ database và gửi thuộc tính cần thiết cho PDP. Ưu điểm là gần dữ liệu nghiệp vụ; cần thống nhất schema và tránh client-controlled fields.
-2. **PDP hỏi PIP:** PEP gửi resource ID/type, PDP tự lấy owner/state/classification từ nguồn có thẩm quyền. Ưu điểm là policy engine kiểm soát việc lấy thuộc tính; cần authorization của PIP, xử lý latency, freshness và multi-tenant scoping.
+1. **PEP supplies resource attributes:** server loads the object from the database and sends needed attributes to the PDP. Advantage: close to business data; requires aligned schemas and avoiding client-controlled fields.
+2. **PDP queries PIP:** PEP sends resource ID/type, PDP retrieves owner/state/classification from authoritative sources. Advantage: policy engine controls attribute fetching; requires PIP authorization, handling latency, freshness, and multi-tenant scoping.
 
-Có thể kết hợp cả hai. Nhưng **không cho phép một thuộc tính cùng tên lấy từ hai nguồn mâu thuẫn mà không có quy tắc ưu tiên rõ ràng**. Ví dụ PEP gửi `classification=PUBLIC` còn PIP trả `RESTRICTED` phải được coi là vấn đề nhất quán và xử lý theo chính sách an toàn, không tùy ý chọn giá trị dễ Permit nhất.
+Both can be combined. However, **never allow an attribute with the same name to come from two conflicting sources without an explicit precedence rule**. For example, PEP sending `classification=PUBLIC` while PIP returns `RESTRICTED` must be treated as a consistency issue and handled under safe policies, never arbitrarily picking the value easiest to Permit.
 
-### Contract của dữ liệu đưa PDP
+### Data contract passed to the PDP
 
-Một request evaluation minh họa:
+An illustrative evaluation request:
 
 ```json
 {
@@ -434,28 +434,28 @@ Một request evaluation minh họa:
 }
 ```
 
-Đây là **JSON contract nội bộ minh họa**, không phải schema bắt buộc của AuthZEN. Nếu triển khai OpenID AuthZEN Authorization API 1.0, cần sử dụng cấu trúc `subject`, `action` với `name`, `resource` có `type`/`id` và `properties` theo đặc tả; phần thuộc tính nghiệp vụ như owner/state/classification được đưa vào `properties` theo hợp đồng. PDP/PEP phải xác thực và kiểm response đúng format tương ứng.
+This is an **illustrative internal JSON contract**, not a mandatory AuthZEN schema. If implementing OpenID AuthZEN Authorization API 1.0, use the `subject`, `action` with `name`, `resource` with `type`/`id` and `properties` structure per specification; domain attributes like owner/state/classification go into `properties` per contract. The PDP/PEP must validate and check responses in the corresponding format.
 
-## 13. Viết rule ABAC với resource attribute
+## 13. Writing ABAC rules with resource attributes
 
-Ví dụ policy cho phép đọc tài liệu khi:
+Example policy allowing reading a document when:
 
-1. Subject active trong tenant và có permission `document:read`.
+1. Subject is active in tenant and has `document:read` permission.
 2. `subject.tenant_id == resource.tenant_id`.
-3. Classification resource không vượt clearance subject.
-4. Resource không bị xóa.
-5. Object là của subject, có visibility `TENANT` hoặc có grant đọc tương ứng.
+3. Resource classification does not exceed subject clearance.
+4. Resource is not deleted.
+5. Object belongs to subject, has `TENANT` visibility, or has a corresponding read grant.
 
-Cho phép cập nhật chỉ khi:
+Allow updating only when:
 
-1. Subject có `document:update` trong đúng tenant.
-2. Classification/tenant hợp lệ.
-3. Resource ở `DRAFT`, không bị legal hold.
-4. Subject là owner (hoặc có grant sửa tương đương nếu policy quy định).
+1. Subject has `document:update` in the right tenant.
+2. Classification/tenant are valid.
+3. Resource is in `DRAFT` and not under legal hold.
+4. Subject is the owner (or has an equivalent edit grant if policy specifies).
 
-### Rego (OPA) minh họa
+### Illustrative Rego (OPA)
 
-Đây là một ví dụ policy **Rego v1** đơn giản. Input là thuộc tính **server đã xác minh**:
+This is a simple **Rego v1** policy example. Input consists of **server-verified** attributes:
 
 ```rego
 package documents.authz
@@ -519,27 +519,27 @@ allow if {
 }
 ```
 
-**Diễn giải:** nếu role/permission không cho action, tenant khác, classification không hợp lệ hoặc state không thỏa, `allow` mặc định `false`. Các nhãn không có trong `levels` không nên được tự hạ xuống `PUBLIC`. Ví dụ không định nghĩa ACL viết, chia sẻ chéo project hoặc nghĩa vụ bảo mật bắt buộc; hệ thống thật cần mở rộng đúng schema và chính sách.
+**Interpretation:** if role/permission does not allow the action, tenant differs, classification is invalid, or state is not satisfied, `allow` defaults to `false`. Labels absent from `levels` must not be automatically downgraded to `PUBLIC`. The example does not define write ACLs, cross-project sharing, or mandatory security obligations; real systems must extend it to match exact schemas and policies.
 
-**Giới hạn quan trọng của ví dụ:** `reader_principal_ids` chỉ minh họa object ACL ở quy mô nhỏ; ở sản phẩm thật ACL có thể ở PIP, và principal ID phải đi kèm tenant scope. `visibility="TENANT"` trong ví dụ chỉ cho phép những người **đã có permission đọc trong cùng tenant và đủ clearance**, không biến tài liệu thành public Internet.
+**Important limitation of the example:** `reader_principal_ids` only illustrates small-scale object ACLs; in real products ACLs may reside in a PIP, and principal IDs must carry tenant scope. `visibility="TENANT"` in the example only permits people who **already have read permission in the same tenant and sufficient clearance**, without making the document public on the Internet.
 
-### Kết hợp RBAC và ABAC, không chọn một bỏ một
+### Combining RBAC and ABAC, not choosing one over the other
 
 ```text
 RBAC candidate permission: "document:update"
 ABAC resource check: same tenant, state=DRAFT,
                      classification allowed
-Object relation: principal owner hoặc có writer ACL
-Environment: authentication strength/purpose thỏa policy
+Object relation: principal owner or has writer ACL
+Environment: authentication strength/purpose satisfies policy
 
-Tất cả điều kiện bắt buộc hợp lệ => có thể PERMIT.
+All mandatory conditions valid => may PERMIT.
 ```
 
-Role là cách gán permission theo trách nhiệm; resource attribute là điều kiện đánh giá **đúng object và thời điểm**. Không dùng Boolean `hasEditorRole` thay toàn bộ phép kiểm.
+Roles are a way of assigning permissions by responsibility; resource attributes are conditions evaluating the **exact object and point in time**. Do not use a Boolean `hasEditorRole` in place of the full check.
 
-## 14. PEP TypeScript: lấy resource thật rồi hỏi quyền
+## 14. TypeScript PEP: load the real resource before evaluating permissions
 
-Một controller cập nhật tài liệu nên tải resource trong tenant trước khi đánh giá. Các hàm trong ví dụ là interface minh họa, không phải thư viện có sẵn:
+A controller updating a document should load the resource within the tenant before evaluation. Functions in the example are illustrative interfaces, not a prebuilt library:
 
 ```ts
 type DocumentResource = {
@@ -563,8 +563,8 @@ async function updateDocument(req: Request, res: Response) {
   const tenantId = parseTenantId(req.params.tenantId);
   const documentId = parseDocumentId(req.params.documentId);
 
-  // Chỉ nhận field được chỉnh sửa; không cho client ghi owner/state/label
-  // trong action document:update thông thường.
+  // Accept only editable fields; do not allow client to write owner/state/label
+  // in a normal document:update action.
   const fields = validateEditableDocumentFields(req.body);
 
   const principal = await tenantPrincipals.findActive({
@@ -572,7 +572,7 @@ async function updateDocument(req: Request, res: Response) {
   });
   if (!principal) throw new ForbiddenError();
 
-  // Nạp đúng resource, tránh BOLA/IDOR hoặc đọc nhầm tenant.
+  // Load exact resource, preventing BOLA/IDOR or reading wrong tenant.
   const document: DocumentResource | null =
     await documents.findOne({ tenantId, documentId });
   if (!document) throw new NotFoundError();
@@ -606,7 +606,7 @@ async function updateDocument(req: Request, res: Response) {
       tenantId, actorId: actor.id, documentId,
       reason: classifyPolicyFailure(error)
     });
-    // Không biến lỗi PDP/PIP thành mặc định Allow.
+    // Do not turn PDP/PIP errors into default Allow.
     throw new ServiceUnavailableError();
   }
 
@@ -621,7 +621,7 @@ async function updateDocument(req: Request, res: Response) {
     throw new ForbiddenError();
   }
 
-  // Chỉ được tiếp tục nếu obligations bắt buộc có thể được thực thi.
+  // Proceed only if mandatory obligations can be enforced.
   await obligationEnforcer.ensureSupported(decision.obligations);
 
   const updated = await documents.updateIfCurrent({
@@ -636,7 +636,7 @@ async function updateDocument(req: Request, res: Response) {
   });
   if (!updated) throw new ConflictError();
 
-  // Audit/obligation bắt buộc cần cơ chế transaction/outbox bền vững.
+  // Mandatory audit/obligations need durable transaction/outbox mechanisms.
   await audit.recordUpdate({
     actorId: actor.id,
     tenantPrincipalId: principal.id,
@@ -648,20 +648,20 @@ async function updateDocument(req: Request, res: Response) {
 }
 ```
 
-Ví dụ có chủ đích **đơn giản hóa các cơ chế transaction và obligation** để nhấn mạnh attribute trust boundary. Trong production:
+The example intentionally **simplifies transaction and obligation mechanisms** to emphasize the attribute trust boundary. In production:
 
-- Có thể cần kiểm tra lại membership, ACL, clearance hoặc policy version trước commit; `expectedVersion` của tài liệu **không đủ** để phát hiện mọi thay đổi quyền nằm ở bảng khác.
-- Nếu `audit` là obligation bắt buộc, hãy ghi audit/outbox trong cùng transaction hoặc cơ chế bảo đảm nhất quán phù hợp, không commit rồi mong ghi log luôn thành công.
-- Với PDP dùng Boolean `decision` như AuthZEN, adapter phải validate response và ánh xạ sang semantics nội bộ; đoạn mã đang dùng enum giả định để giải thích `PERMIT/DENY/INDETERMINATE`.
-- `ownerPrincipalId`, `classification` và `state` phải đến từ repository/PIP tin cậy; không lấy trực tiếp từ `req.body`.
+- You may need to re-check membership, ACL, clearance, or policy version before commit; the document's `expectedVersion` is **not enough** to detect every permission change located in other tables.
+- If `audit` is a mandatory obligation, write the audit/outbox within the same transaction or appropriate consistency mechanism rather than committing and hoping log writing succeeds.
+- With a PDP using a Boolean `decision` such as AuthZEN, the adapter must validate the response and map it to internal semantics; the snippet uses a hypothetical enum to explain `PERMIT/DENY/INDETERMINATE`.
+- `ownerPrincipalId`, `classification`, and `state` must come from a trusted repository/PIP; never take them directly from `req.body`.
 
-### Vì sao cần kiểm thuộc tính ở hai nơi?
+### Why check attributes in two places?
 
-PDP đánh giá policy dựa trên snapshot thuộc tính; repository/transaction bảo vệ **điều kiện dữ liệu khi sử dụng quyết định đó**. Đây không phải chạy hai policy mâu thuẫn mà là chống việc resource đổi giữa hai thời điểm. Nếu policy phức tạp hơn câu SQL có thể biểu diễn, cần cơ chế tái đánh giá an toàn hoặc transaction nhất quán với các nguồn thuộc tính liên quan.
+The PDP evaluates policy on an attribute snapshot; the repository/transaction protects **data conditions when using that decision**. This is not running two conflicting policies, but preventing the resource from changing between the two points in time. If the policy is more complex than SQL can express, a safe re-evaluation mechanism or a transaction consistent with the relevant attribute sources is required.
 
-## 15. SQL bảo vệ resource attribute khỏi TOCTOU
+## 15. SQL protecting resource attributes from TOCTOU
 
-Giả sử tài liệu `doc-42` đang có `version=8`, owner Lan, `classification=INTERNAL`, `state=DRAFT`. Trước khi ghi, reviewer có thể chuyển state hoặc admin có thể đổi owner. Một conditional update minh họa:
+Suppose document `doc-42` currently has `version=8`, owner Lan, `classification=INTERNAL`, `state=DRAFT`. Before writing, a reviewer may transition state or an admin may change owner. An illustrative conditional update:
 
 ```sql
 UPDATE documents
@@ -677,13 +677,13 @@ WHERE tenant_id = :tenant_id
 RETURNING id, version;
 ```
 
-Nếu không có dòng trả về, có thể resource đã đổi version/owner/state/classification, không còn thỏa điều kiện. Server không nên thử lại **bỏ điều kiện** để cập nhật bằng mọi giá. Có thể trả `409 Conflict`/`412 Precondition Failed` theo hợp đồng sau khi áp dụng chính sách ẩn metadata.
+If no row is returned, the resource may have changed version/owner/state/classification and no longer satisfies the conditions. The server must not retry **dropping the conditions** to force the update. It may return `409 Conflict`/`412 Precondition Failed` per contract after applying metadata-hiding policies.
 
-**Giới hạn:** câu SQL này chưa kiểm membership hoặc ACL ở nguồn khác. Nếu các nguồn đó có thể thay đổi độc lập, giải pháp phải đáp ứng yêu cầu nhất quán: cùng transaction khi có thể, lock/version fencing, kiểm lại quyền hoặc cơ chế tương đương. Không thể lấy `PERMIT` một lần rồi mặc định đúng mãi.
+**Limitation:** this SQL does not check membership or ACLs in other sources. If those sources can change independently, the solution must meet consistency requirements: same transaction where possible, lock/version fencing, permission re-checking, or equivalent mechanisms. You cannot obtain `PERMIT` once and assume it stays true forever.
 
-### Thay đổi resource attribute là một thao tác được phân quyền
+### Changing resource attributes is a permissioned operation
 
-Các thay đổi `owner`, `tenant`, `classification`, `visibility`, `legal_hold` hoặc `state` có thể làm **thay đổi quyền truy cập của nhiều người**. Đừng đặt chúng chung với `document:update` nếu chính sách yêu cầu quyền quản trị riêng:
+Changes to `owner`, `tenant`, `classification`, `visibility`, `legal_hold`, or `state` can **alter access rights for many people**. Do not lump them into `document:update` if policy requires separate administrative permissions:
 
 ```text
 document:update_content
@@ -694,13 +694,13 @@ document:publish
 document:place_legal_hold
 ```
 
-Các tên action là ví dụ. Khi thực hiện, PEP phải đánh giá **thuộc tính trước/sau**, kiểm tra người có quyền thay đổi, validation và audit. Đặc biệt, hạ nhãn bảo mật hoặc chuyển tenant có thể cần quy trình phê duyệt riêng.
+These action names are examples. When executed, the PEP must evaluate **before/after attributes**, verify who is authorized to make the change, validate, and audit. In particular, downgrading security labels or transferring tenants may require separate approval workflows.
 
-## 16. Resource attribute trong list, search, count và export
+## 16. Resource attributes in list, search, count, and export
 
-Với một object, kiểm policy theo `document:read` tương đối trực tiếp. Với **danh sách**, chỉ hỏi “user có permission `document:list` không?” là chưa đủ nếu từng item có owner/classification/visibility khác nhau.
+For a single object, checking policy via `document:read` is relatively straightforward. For **lists**, simply asking "does the user have `document:list` permission?" is insufficient when individual items have different owners/classifications/visibilities.
 
-### SQL minh họa filter theo resource attribute
+### Illustrative SQL filtering by resource attributes
 
 ```sql
 SELECT d.id, d.title, d.state
@@ -723,81 +723,81 @@ WHERE d.tenant_id = :tenant_id
   );
 ```
 
-**Điều kiện bắt buộc ngoài SQL mẫu:** actor phải có permission nghiệp vụ phù hợp (`document:list`/`document:read` theo thiết kế), là tenant member active, có clearance đã kiểm chứng và mọi chính sách state/project/region khác cũng phải được áp dụng. SQL này chỉ là ví dụ khi catalog classification được lưu bằng `classification_rank` có nguồn đáng tin, **không phải một policy engine thay thế mọi rule**.
+**Mandatory conditions outside the sample SQL:** the actor must have the appropriate business permission (`document:list`/`document:read` per design), be an active tenant member, have verified clearance, and all other state/project/region policies must also be applied. This SQL is only an example when the classification catalog is stored as a trusted `classification_rank`, **not a policy engine replacing every rule**.
 
-### Vì sao lọc ở database có ý nghĩa?
+### Why filtering in the database matters
 
-Nếu server tải 10.000 bản ghi rồi trả tổng số `10.000` cho user chỉ được xem 3 bản ghi, chính **count** đã rò thông tin. Tương tự:
+If the server loads 10,000 records and returns a total count of `10,000` to a user allowed to see only 3 records, the **count** itself leaks information. Similarly:
 
-- Search facets có thể tiết lộ tag/owner/classification của object ngoài quyền.
-- Pagination trên tập chưa lọc có thể gây page rỗng kỳ lạ hoặc lộ số lượng.
-- Autocomplete, dashboard aggregation và report có thể làm lộ dữ liệu dù không mở trang chi tiết.
-- Export được chạy bởi worker có quyền database rộng vẫn phải giới hạn **hàng, cột và artifact** theo chính sách actor.
+- Search facets can reveal tags/owners/classifications of out-of-scope objects.
+- Pagination over an unfiltered set can produce odd empty pages or leak counts.
+- Autocomplete, dashboard aggregations, and reports can leak data without opening a detail page.
+- Exports run by a worker with broad database privileges must still filter **rows, columns, and artifacts** per the actor's policy.
 
-Đối với query phức tạp, có thể dùng PDP Resource Search, predicate được policy engine cung cấp hoặc một lớp SQL/filter thống nhất. Dù chọn cách nào, **không tin UI tự ẩn những item trái quyền**.
+For complex queries, you can use PDP Resource Search, policy-engine-supplied predicates, or a unified SQL/filter layer. Whichever approach you choose, **never rely on the UI to hide unauthorized items**.
 
 ### Field-level classification
 
-Một tài liệu có nhãn `INTERNAL` nhưng chứa trường `salary` được gắn `CONFIDENTIAL`. Nếu policy yêu cầu theo nhãn trường, việc cấp `document:read` ở mức document có thể cần **redaction** hoặc kiểm riêng `document:read_sensitive_fields`. PEP phải đảm bảo nghĩa vụ lọc trường trước khi trả dữ liệu. Không phát nguyên object JSON rồi mong frontend ẩn thuộc tính nhạy cảm.
+A document is labeled `INTERNAL` but contains a `salary` field marked `CONFIDENTIAL`. If policy requires field-level labels, granting `document:read` at the document level may require **redaction** or separately checking `document:read_sensitive_fields`. The PEP must ensure field-filtering obligations run before returning data. Never release the full JSON object and expect the frontend to hide sensitive attributes.
 
-## 17. Freshness, cache và thay đổi thuộc tính
+## 17. Freshness, caching, and attribute changes
 
-Resource attribute có **độ biến động khác nhau**:
+Resource attributes have **different volatility**:
 
-| Thuộc tính | Thay đổi thường gặp | Rủi ro của cache |
+| Attribute | Common changes | Caching risk |
 | --- | --- | --- |
-| `tenant_id` | Di chuyển/merge resource (có kiểm soát) | Dùng dữ liệu object từ tenant cũ |
-| `owner_principal_id` | Chuyển quyền sở hữu | Cache vẫn cho owner cũ |
-| `state` | Mỗi bước workflow | Cho phép sửa tài liệu đã duyệt |
-| `classification` | Nâng/hạ mức nhạy cảm | Phát dữ liệu theo nhãn thấp cũ |
-| `visibility` | Đổi private/tenant/public | Công khai nhầm object |
-| ACL/grants | Share/revoke, expiry | Grant bị thu hồi nhưng cached Permit còn |
-| `legal_hold` | Bật/tắt bởi compliance | Xóa tài liệu đang bị giữ |
+| `tenant_id` | Controlled resource move/merge | Using object data from old tenant |
+| `owner_principal_id` | Ownership transfer | Cache still grants to old owner |
+| `state` | Each workflow step | Allows editing approved documents |
+| `classification` | Sensitivity upgrade/downgrade | Releases data under old lower label |
+| `visibility` | Switch private/tenant/public | Accidentally exposes object |
+| ACL/grants | Share/revoke, expiry | Grant revoked while cached Permit remains |
+| `legal_hold` | Enabled/disabled by compliance | Deletes document under hold |
 
-Một cache kết quả `ALLOW` cần khóa phù hợp với **subject, tenant, action, resource, context liên quan, policy version và attribute versions**. Nhưng không phải mọi phiên bản đều nằm ở một bản ghi: ACL, membership và nhãn bảo mật có thể đổi ở các nguồn khác.
+An `ALLOW` result cache needs keys matching **subject, tenant, action, resource, relevant context, policy version, and attribute versions**. Yet not all versions reside in one record: ACLs, memberships, and security labels can change in other sources.
 
-### Nguyên tắc khi attribute stale
+### Principles when attributes are stale
 
-1. **Không tái sử dụng `ALLOW` vượt TTL/cam kết revocation** hoặc với tenant/object khác.
-2. Có cơ chế invalidation theo event, version/epoch hoặc đánh giá lại cho action nhạy cảm.
-3. Nếu PIP/PDP lỗi hoặc thuộc tính quan trọng không thể lấy từ nguồn đáng tin, **fail closed**.
-4. Cache `DENY` quá lâu có thể gây từ chối sai sau khi được cấp quyền, nên cũng cần chính sách làm mới.
-5. Cache key phải tính đúng định danh resource composite và các ngữ cảnh có ảnh hưởng quyết định; không chỉ `userId:action`.
+1. **Do not reuse `ALLOW` beyond TTL/revocation commitments** or across different tenants/objects.
+2. Implement event-driven invalidation, versions/epochs, or re-evaluation for sensitive actions.
+3. If the PIP/PDP fails or critical attributes cannot be fetched from trusted sources, **fail closed**.
+4. Caching `DENY` for too long can cause false denials after permissions are granted, so a refresh policy is also needed.
+5. Cache keys must account for composite resource identifiers and contexts affecting decisions; not just `userId:action`.
 
-Một cache quyết định **không tự an toàn** chỉ vì có trường `resource.version` nếu quyền còn phụ thuộc vào bảng membership, ACL hoặc policy mới phát hành. Cần mô hình hóa toàn bộ nguồn ảnh hưởng để đặt TTL/invalidation phù hợp.
+A decision cache is **not automatically safe** just because it includes `resource.version` if permissions also depend on membership tables, ACLs, or newly published policies. Model all influencing sources to set appropriate TTLs/invalidation.
 
-## 18. Khi resource attribute nằm trong nhiều hệ thống
+## 18. When resource attributes live across multiple systems
 
-Các tổ chức có thể phân tán thông tin:
+Organizations may distribute information:
 
 ```text
 Document DB      -> owner, state, tenant, version
 Classification   -> classification, retention
 Permission store -> object ACL, group grants
 Project service  -> project membership, data residency
-PDP/PIP adapter  -> chuẩn hóa attributes và policy evaluation
+PDP/PIP adapter  -> normalize attributes and evaluate policy
 ```
 
-Khi ghép dữ liệu, xác định:
+When joining data, specify:
 
-- **Source of truth** cho từng field; không để server nào cũng được sửa `classification`.
-- **Identity và scope:** cùng `documentId` phải được tra trong đúng tenant/project.
-- **Thời điểm snapshot:** nếu thuộc tính đến từ các nguồn khác nhau, quyết định có thể dựa trên phiên bản không đồng bộ.
-- **Fallback an toàn:** không có PIP classification không có nghĩa resource `PUBLIC`.
-- **Schema/version:** thay đổi enum, tên field hoặc semantics phải được rollout cùng policy.
-- **Quyền truy vấn PIP:** không dùng service có đặc quyền quá rộng làm oracle cho tenant khác.
+- **Source of truth** for each field; do not allow arbitrary servers to modify `classification`.
+- **Identity and scope:** the same `documentId` must be looked up in the exact tenant/project.
+- **Snapshot point in time:** if attributes come from different sources, decisions might be based on out-of-sync versions.
+- **Safe fallback:** missing PIP classification does not mean the resource is `PUBLIC`.
+- **Schema/version:** enum, field-name, or semantic changes must be rolled out together with policies.
+- **PIP query permissions:** do not use an overly privileged service as an oracle for other tenants.
 
-### Trường hợp mâu thuẫn
+### Conflicting cases
 
-Document DB trả `classification=CONFIDENTIAL`; dịch vụ classification trả `RESTRICTED`. Nếu không có quy tắc nhất quán, PDP có thể cấp quyền theo giá trị thấp hơn.
+Document DB returns `classification=CONFIDENTIAL`; classification service returns `RESTRICTED`. Without a consistency rule, the PDP might grant access based on the lower value.
 
-Giải pháp không nhất thiết luôn là “lấy max”: cần policy xác định nguồn có thẩm quyền, quy trình đồng bộ và các trường hợp cho phép suy diễn. Khi không thể chứng minh kết quả an toàn, **từ chối thao tác nhạy cảm và ghi lỗi dữ liệu** thay vì tự chọn kết quả dễ Permit.
+The solution is not necessarily always "take max": you need a policy specifying the authoritative source, synchronization processes, and allowed inference cases. When a safe result cannot be proven, **deny the sensitive operation and log a data error** rather than picking the most permissive result.
 
-## 19. Audit resource attributes mà không làm lộ dữ liệu
+## 19. Auditing resource attributes without leaking data
 
-Audit nên giải thích **thuộc tính nào ảnh hưởng tới quyết định**, nhưng không ghi toàn bộ resource vào log.
+Audits should explain **which attributes influenced the decision**, without logging the entire resource.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -817,141 +817,141 @@ Ví dụ:
 }
 ```
 
-Đây là **event nội bộ minh họa**. Cần chính sách lưu và quyền xem audit vì ngay cả resource ID, reason code hay classification cũng có thể nhạy cảm. Không log access token, private key, thông tin cá nhân không cần thiết, nội dung tài liệu hoặc danh sách ACL đầy đủ.
+This is an **illustrative internal event**. Retention and audit-viewing policies are needed because even resource IDs, reason codes, or classifications can be sensitive. Do not log access tokens, private keys, unnecessary personal info, document contents, or full ACL lists.
 
-Phân biệt:
+Distinguish:
 
-- **Decision audit:** PDP đã Permit/Deny hoặc không thể đánh giá.
-- **Enforcement audit:** resource có bị đọc/ghi/phát file hay thao tác đã bị chặn.
-- **Attribute change audit:** owner, classification, visibility, state hoặc ACL thay đổi bởi ai.
-- **Policy change audit:** PAP đã phát hành rule/version nào làm thay đổi ngữ nghĩa evaluation.
+- **Decision audit:** PDP Permitted/Denied or could not evaluate.
+- **Enforcement audit:** whether the resource was read/written/exported or the operation was blocked.
+- **Attribute change audit:** who changed owner, classification, visibility, state, or ACL.
+- **Policy change audit:** which rules/version the PAP published that altered evaluation semantics.
 
-Một dòng log nói “DENY” không đủ nếu code vẫn đã cập nhật database trước đó. Kiểm thử và điều tra phải xem side effect thực tế.
+A log line saying "DENY" is not enough if code already updated the database beforehand. Testing and investigations must inspect actual side effects.
 
-## 20. Ma trận kiểm thử Resource attribute
+## 20. Resource attribute test matrix
 
-Dữ liệu chuẩn bị:
+Test setup data:
 
-- Lan có `editor` và clearance `CONFIDENTIAL` trong tenant A, principal `tp-A-17`.
-- Minh có `viewer` và clearance `INTERNAL` trong tenant A.
-- Tenant B có `doc-B-1`, Lan không có membership ở B.
+- Lan has `editor` and `CONFIDENTIAL` clearance in tenant A, principal `tp-A-17`.
+- Minh has `viewer` and `INTERNAL` clearance in tenant A.
+- Tenant B has `doc-B-1`; Lan has no membership in B.
 - `doc-A-1`: owner Lan, `DRAFT`, `INTERNAL`, `PRIVATE`, version 8.
-- `doc-A-2`: owner Minh, `DRAFT`, `INTERNAL`, `PRIVATE`, không chia sẻ cho Lan.
+- `doc-A-2`: owner Minh, `DRAFT`, `INTERNAL`, `PRIVATE`, not shared with Lan.
 - `doc-A-3`: owner Lan, `PUBLISHED`, `INTERNAL`.
 - `doc-A-4`: owner Lan, `DRAFT`, `RESTRICTED`.
-- Có thể giả lập lỗi PIP/PDP, đổi ACL/state/classification và cache stale.
+- PIP/PDP failures, ACL/state/classification changes, and stale caches can be simulated.
 
-| Ca kiểm thử | Điều kiện / đầu vào | Kỳ vọng |
+| Test case | Condition / input | Expected |
 | --- | --- | --- |
-| Đúng owner và state | Lan update `doc-A-1` | Permit nếu permission và mọi điều kiện còn hợp lệ |
-| Sai owner | Lan update `doc-A-2` không có ACL | Deny, không cập nhật |
-| Sai state | Lan update `doc-A-3` `PUBLISHED` | Deny, không ghi |
-| Sai classification | Lan đọc `doc-A-4` `RESTRICTED` | Deny vì clearance thấp hơn |
-| Tenant khác | Lan dùng URL tenant A truy cập `doc-B-1` | Không nạp/phát dữ liệu B |
-| Tenant principal B không tồn tại | Lan gọi trực tiếp tenant B | Không được dùng role A |
-| Resource ID trùng giữa tenants | Cùng `doc-42` ở A và B | Chỉ chọn object đúng tenant |
-| Giả owner trong body | Client gửi `owner_principal_id=Lan` | PDP dùng owner từ DB, không bị lừa |
-| Giả state trong body | Client gửi `state=DRAFT` để sửa tài liệu PUBLISHED | Không vượt state machine |
-| Giả classification | Client gửi `classification=PUBLIC` | Không hạ nhãn và không Permit trái policy |
-| Mass assignment | Body chứa `visibility=PUBLIC` trong update title | Không sửa visibility |
-| Đổi owner hợp lệ | Actor có quyền `transfer_ownership` | Thay đổi có kiểm soát, audit và invalidation |
-| Unknown classification | Nhãn không có trong schema | Không mặc định PUBLIC |
-| Thiếu classification bắt buộc | PIP trả dữ liệu thiếu field | Không tạo Permit |
-| Sai kiểu `legal_hold` | PIP trả string `"false"` thay Boolean | Validate reject/fail closed |
-| Legal hold bật | Cố xóa tài liệu bị legal hold | Deny dù actor có role admin theo policy |
-| ACL đọc riêng | Minh đọc object có grant read active | Permit trong phạm vi và clearance phù hợp |
-| ACL hết hạn | Minh đọc object bằng grant expired | Deny |
-| ACL bị thu hồi | Cache cũ còn Permit sau revoke | Không dùng Allow stale ngoài cam kết |
-| Inherited classification | Project `CONFIDENTIAL` chứa document `INTERNAL` | Dùng nhãn hiệu lực theo quy tắc kế thừa |
-| Parent đổi nhãn | Project nâng classification khi child cache cũ | Không cho phép theo nhãn cũ trái cam kết |
-| Data owner khác creator | Object đổi owner sau khi tạo | Policy dùng owner hiện hành, không dùng `created_by` sai |
-| List metadata | List bao gồm object private ngoài ACL | Không lộ item/count/facet trái quyền |
-| Export mixed scope | Batch có tài liệu A và B hoặc nhãn khác nhau | Không phát file chứa object/field trái quyền |
-| Field-level classification | Read object nhưng field `personalId` nhạy cảm | Redact hoặc deny field theo policy |
-| TOCTOU state | `DRAFT -> IN_REVIEW` sau Permit trước UPDATE | Conditional update từ chối |
-| TOCTOU owner | Chuyển owner sau evaluation | Không cập nhật bằng quyết định owner cũ |
-| PDP timeout | Không nhận decision hợp lệ | Fail closed, không side effect |
-| PIP timeout | Thiếu thuộc tính cần thiết cho policy | Fail closed, không giả default an toàn |
-| Attribute conflict | DB và classification service trả nhãn mâu thuẫn | Xử lý theo source-of-truth; không tự hạ nhãn |
-| Cross-tenant cache | Cache Permit A cho object có ID giống B | Không dùng lại Permit |
-| Role hợp lệ nhưng ACL sai | Editor được update action nhưng object private người khác | Deny |
-| Service principal | Worker chạy export không có quyền trên object | Không dùng đặc quyền hệ thống để bypass |
-| Audit | Deny/Permit/error và attribute mutation | Log đúng actor/action/object/tenant/version, không lộ secret |
+| Valid owner and state | Lan updates `doc-A-1` | Permit if permissions and all other conditions are valid |
+| Wrong owner | Lan updates `doc-A-2` without ACL | Deny, no update |
+| Wrong state | Lan updates `PUBLISHED` `doc-A-3` | Deny, no write |
+| Wrong classification | Lan reads `RESTRICTED` `doc-A-4` | Deny due to lower clearance |
+| Other tenant | Lan uses tenant A URL to access `doc-B-1` | Do not load/release B's data |
+| Non-existent tenant B principal | Lan calls tenant B directly | Must not use role from A |
+| Duplicate resource ID across tenants | Same `doc-42` in A and B | Select only object in exact tenant |
+| Spoofed owner in body | Client sends `owner_principal_id=Lan` | PDP uses owner from DB, not fooled |
+| Spoofed state in body | Client sends `state=DRAFT` to edit PUBLISHED document | Cannot bypass state machine |
+| Spoofed classification | Client sends `classification=PUBLIC` | Does not downgrade label and does not Permit against policy |
+| Mass assignment | Body contains `visibility=PUBLIC` during title update | Does not modify visibility |
+| Valid owner change | Actor has `transfer_ownership` permission | Controlled change, audit, and invalidation |
+| Unknown classification | Label not in schema | Do not default to PUBLIC |
+| Missing mandatory classification | PIP returns data missing the field | Do not produce Permit |
+| Wrong type for `legal_hold` | PIP returns string `"false"` instead of Boolean | Validate reject/fail closed |
+| Legal hold enabled | Attempt to delete document under legal hold | Deny even if actor has admin role per policy |
+| Dedicated read ACL | Minh reads object with active read grant | Permit within appropriate scope and clearance |
+| Expired ACL | Minh reads object with expired grant | Deny |
+| Revoked ACL | Stale cache retains Permit after revoke | Do not use stale Allow beyond commitment |
+| Inherited classification | `CONFIDENTIAL` project contains `INTERNAL` document | Use effective label per inheritance rule |
+| Parent label change | Project upgrades classification while child cache is stale | Do not allow under old label against commitment |
+| Data owner differs from creator | Object changes owner after creation | Policy uses current owner, not `created_by` erroneously |
+| List metadata | List includes out-of-ACL private objects | Do not leak unauthorized items/counts/facets |
+| Mixed-scope export | Batch contains A and B documents or differing labels | Do not release file with unauthorized objects/fields |
+| Field-level classification | Read object containing sensitive `personalId` field | Redact or deny field per policy |
+| TOCTOU state | `DRAFT -> IN_REVIEW` after Permit before UPDATE | Conditional update rejects |
+| TOCTOU owner | Ownership transferred after evaluation | Do not update using old-owner decision |
+| PDP timeout | No valid decision received | Fail closed, zero side effects |
+| PIP timeout | Missing attributes needed for policy | Fail closed, do not assume safe defaults |
+| Attribute conflict | DB and classification service return conflicting labels | Handle per source-of-truth; do not auto-downgrade |
+| Cross-tenant cache | Cache Permit A for object with same ID as B | Do not reuse Permit |
+| Valid role but wrong ACL | Editor has update action but object is someone else's private doc | Deny |
+| Service principal | Worker runs export without permission on object | Do not use system privileges to bypass |
+| Audit | Deny/Permit/error and attribute mutation | Log exact actor/action/object/tenant/version, no secrets leaked |
 
-### Kiểm thử bất biến với property-based testing
+### Invariant testing with property-based testing
 
 ```text
 Invariant 1:
   subject.tenant_id != resource.tenant_id
-  => không thực thi protected action.
+  => do not execute protected action.
 
 Invariant 2:
-  resource.attribute bắt buộc không đáng tin hoặc không xác định
-  => không có PERMIT được giả định.
+  mandatory resource.attribute untrusted or undetermined
+  => no PERMIT may be assumed.
 
 Invariant 3:
-  Resource classification tăng vượt subject clearance
-  => quyền đọc không tự tiếp tục bằng cached ALLOW cũ.
+  Resource classification increases above subject clearance
+  => read access does not continue via stale cached ALLOW.
 
 Invariant 4:
-  Resource state/owner/version thay đổi sau evaluation
-  => protected write phải revalidate hoặc abort.
+  Resource state/owner/version changes after evaluation
+  => protected write must revalidate or abort.
 
 Invariant 5:
-  Caller không có action thay đổi classification/owner/visibility
-  => không thể thay đổi các thuộc tính này qua mass assignment.
+  Caller lacks action to change classification/owner/visibility
+  => cannot alter these attributes via mass assignment.
 
 Invariant 6:
-  Chỉ có RBAC action permission nhưng object không thuộc scope/ACL
+  Has RBAC action permission only, while object is outside scope/ACL
   => DENY.
 ```
 
-Bộ test nên kiểm **HTTP response, database, job queue, file export, signed URL, audit, attribute store, cache và policy version**. Không chỉ assert endpoint trả `403`: nếu database đã ghi trước khi từ chối, lỗ hổng vẫn tồn tại.
+Test suites should verify **HTTP responses, database, job queues, export files, signed URLs, audits, attribute stores, caches, and policy versions**. Do not only assert the endpoint returns `403`: if the database was already written before rejecting, the vulnerability still exists.
 
-## 21. Những lỗi thiết kế phổ biến
+## 21. Common design mistakes
 
-**1. Tin thuộc tính tài nguyên do client cung cấp.** Server hỏi PDP trên `owner`, `state` hoặc `classification` giả mạo rồi cấp quyền sai.
+**1. Trusting client-provided resource attributes.** The server queries the PDP on spoofed `owner`, `state`, or `classification` and grants access erroneously.
 
-**2. Chỉ kiểm role, bỏ object attribute.** Có role `editor` bị suy là sửa được tài liệu thuộc tenant khác, của user khác hoặc đã publish.
+**2. Checking only roles, skipping object attributes.** Having the `editor` role is assumed to allow editing documents in another tenant, belonging to another user, or already published.
 
-**3. Nhầm tenant trong URL với tenant của object.** Client thay ID hoặc path để đọc object tenant khác.
+**3. Confusing the tenant in the URL with the object's tenant.** Clients swap IDs or paths to read another tenant's object.
 
-**4. Dùng `created_by` thay `owner_id`.** Quyền cũ giữ nguyên sau khi chuyển sở hữu, hoặc người tạo được hưởng quyền mà policy không quy định.
+**4. Using `created_by` instead of `owner_id`.** Old permissions remain after ownership transfer, or creators receive privileges not specified by policy.
 
-**5. Không định nghĩa schema/missing-value behavior.** Nhãn lạ hoặc `state` rỗng bị mặc định thành giá trị dễ Permit nhất.
+**5. Undefined schema/missing-value behavior.** Unknown labels or empty `state` default to the easiest-to-Permit value.
 
-**6. Hạ classification qua action update thường.** Một người sửa nội dung vô tình có quyền thay độ nhạy cảm hoặc visibility.
+**6. Downgrading classification via normal update actions.** A content editor accidentally gains permission to change sensitivity or visibility.
 
-**7. Bỏ qua thuộc tính kế thừa.** Project bị nâng mức bảo mật nhưng child giữ nhãn cũ trong cache.
+**7. Ignoring inherited attributes.** A project's security level is raised while children keep old labels in cache.
 
-**8. Cache `ALLOW` thiếu tenant, resource và phiên bản thuộc tính.** Quyền của object này áp dụng sai cho object khác.
+**8. `ALLOW` cache lacking tenant, resource, and attribute versions.** Permissions for one object apply erroneously to another.
 
-**9. PDP/PIP lỗi mà mặc định cho phép.** Timeout, body sai hoặc thiếu thuộc tính được xử lý như không có rule cấm.
+**9. PDP/PIP errors defaulting to allow.** Timeouts, malformed bodies, or missing attributes are treated as having no prohibiting rules.
 
-**10. Toàn bộ data được trả rồi UI tự lọc.** List, search, count, export và field nhạy cảm bị lộ trước khi giao diện ẩn.
+**10. Returning all data and letting the UI filter.** Lists, searches, counts, exports, and sensitive fields leak before the UI hides them.
 
-**11. Không xử lý TOCTOU.** State/owner thay đổi sau khi PDP Permit nhưng trước commit.
+**11. Not handling TOCTOU.** State/owner changes after PDP Permit but before commit.
 
-**12. Mâu thuẫn nguồn dữ liệu.** PDP dùng classification khác repository, hoặc dùng snapshot cũ mà không có chiến lược nhất quán.
+**12. Conflicting data sources.** PDP uses a different classification than the repository, or uses stale snapshots without a consistency strategy.
 
-## 22. Checklist thiết kế Resource attribute
+## 22. Resource attribute design checklist
 
-- Đã xác định **resource type/id** và phạm vi duy nhất của ID, đặc biệt theo tenant chưa?
-- Có mô tả rõ `tenant_id`, `owner_principal_id`, `classification`, `state`, `visibility`, `legal_hold` và các thuộc tính policy thực sự cần không?
-- Mỗi thuộc tính có schema kiểu, enum, giá trị hợp lệ và nguồn có thẩm quyền không?
-- Giá trị quan trọng có được lấy từ server/PIP đáng tin, không lấy từ client body/header không?
-- Có phân biệt subject attribute, resource attribute, action và environment/context không?
-- Permission RBAC có được kết hợp với điều kiện tenant/object/ABAC thay vì chỉ so tên role không?
-- Thuộc tính bắt buộc bị thiếu, sai kiểu hoặc PIP lỗi có dẫn tới **không Permit** không?
-- Có xác định thứ tự ưu tiên khi DB, PIP hoặc metadata kế thừa mâu thuẫn không?
-- Classification/clearance có thứ bậc tường minh, không so sánh string hoặc mặc định nhãn lạ thành PUBLIC không?
-- Các thay đổi owner/visibility/classification/state có action/approval/audit riêng khi cần không?
-- SQL và cache có ràng buộc đúng tenant, object, source version và không lẫn ACL của người khác không?
-- List/search/count/export/download có kiểm resource/field-level permissions tại server không?
-- Có bảo vệ TOCTOU khi state, owner, legal hold, membership hoặc ACL thay đổi không?
-- Audit có ghi đúng quyết định và kết quả thực thi, nhưng tránh lộ metadata/credential không?
-- Kiểm thử đã bao phủ BOLA/IDOR, cross-tenant, mass assignment, stale cache, missing attributes, role hợp lệ nhưng object trái quyền chưa?
+- Are **resource type/id** and ID uniqueness scope—especially per tenant—defined?
+- Are `tenant_id`, `owner_principal_id`, `classification`, `state`, `visibility`, `legal_hold`, and the attributes the policy genuinely needs clearly specified?
+- Does each attribute have a typed schema, enum, valid values, and authoritative source?
+- Are critical values fetched from trusted server/PIP sources, never from client body/headers?
+- Are subject attributes, resource attributes, action, and environment/context distinguished?
+- Are RBAC permissions combined with tenant/object/ABAC conditions instead of only matching role names?
+- Do missing/mistyped mandatory attributes or PIP errors lead to **no Permit**?
+- Is precedence defined when DB, PIP, or inherited metadata conflict?
+- Do classification/clearance have explicit precedence, without string comparisons or defaulting unknown labels to PUBLIC?
+- Do changes to owner/visibility/classification/state have separate actions/approvals/audits when needed?
+- Are SQL queries and caches bound to exact tenant, object, and source versions without mixing other users' ACLs?
+- Do list/search/count/export/download enforce resource/field-level permissions on the server?
+- Is there TOCTOU protection when state, owner, legal hold, membership, or ACL changes?
+- Does auditing log exact decisions and execution outcomes while avoiding metadata/credential leaks?
+- Does testing cover BOLA/IDOR, cross-tenant, mass assignment, stale caches, missing attributes, and valid role on unauthorized objects?
 
-## Tổng kết
+## Summary
 
-**Resource attribute** là tập thông tin mô tả **đúng tài nguyên đang được yêu cầu**, như tenant, owner, classification, state, visibility và legal hold. Trong **ABAC**, những thuộc tính ấy được kết hợp với subject, action và context để đánh giá chính sách. Điểm quyết định không chỉ là **có các trường nào**, mà là **ai kiểm soát giá trị, giá trị có đúng object/tenant và còn mới không, thiếu dữ liệu được xử lý thế nào và PEP thực thi ra sao**. Khi sử dụng nguồn thuộc tính đáng tin, kết hợp RBAC với ABAC và ACL, bảo vệ transaction chống TOCTOU, áp dụng deny by default và kiểm thử đến side effect thực tế, hệ thống có thể cấp quyền theo đúng ngữ cảnh mà không mở rộng đặc quyền hoặc để lộ dữ liệu giữa các tenant.
+**Resource attributes** are the set of information describing the **exact requested resource**, such as tenant, owner, classification, state, visibility, and legal hold. In **ABAC**, those attributes are combined with subject, action, and context to evaluate policy. What decides security is not just **which fields exist**, but **who controls the values, whether values match the exact object/tenant and are fresh, how missing data is handled, and how the PEP enforces decisions**. By using trusted attribute sources, combining RBAC with ABAC and ACLs, protecting transactions against TOCTOU, applying deny by default, and testing down to actual side effects, systems can grant permissions in the right context without expanding privileges or leaking data across tenants.

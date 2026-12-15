@@ -1,144 +1,144 @@
-# Yêu cầu kênh liên hệ đã được xác minh khi khôi phục tài khoản
+# Verified Contact Requirement
 
-Trong chương **Eligibility Rules** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, yêu cầu **Verified contact requirement** xác định khi nào một email hoặc số điện thoại được phép tham gia luồng khôi phục tài khoản.
+In the **Eligibility Rules** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, the **Verified contact requirement** determines when an email address or phone number is permitted to participate in an account recovery flow.
 
-Một địa chỉ có định dạng đúng, nhận được thư hoặc vừa nhận được OTP chưa chắc là kênh recovery hợp lệ của tài khoản đang xét. Hệ thống cần biết kênh đó đã được liên kết với tài khoản bằng cách nào, đã xác minh giá trị nào, còn được phép sử dụng hay không và đang chứng minh điều gì.
+An address with valid syntax, that can receive messages, or that just received an OTP is not necessarily a valid recovery channel for the account under consideration. The system needs to know how that channel was linked to the account, which exact value was verified, whether it is still permitted for use, and what it proves.
 
-Điểm quan trọng là tách ba kết luận:
+The key is separating three conclusions:
 
-1. **Liên kết đã được thiết lập:** kênh này thuộc cấu hình liên hệ của đúng tài khoản theo quy trình được phép.
-2. **Quyền tiếp cận đã được kiểm tra:** một người đã trình được bằng chứng nhận thông điệp ở kênh đó tại thời điểm xác định.
-3. **Đủ quyền thực hiện recovery:** tập bằng chứng và chính sách cho phép một hành động cụ thể như đổi mật khẩu, thay MFA hoặc đăng ký lại passkey.
+1. **Linkage is established:** this channel belongs to the contact configuration of the right account under an authorized process.
+2. **Access has been tested:** someone presented proof of receiving a message at that channel at a specific point in time.
+3. **Sufficient authority to execute recovery:** the set of evidence and policy permit a specific action such as changing a password, replacing MFA, or re-registering a passkey.
 
-Kết luận thứ hai không tự tạo ra kết luận thứ nhất hoặc thứ ba.
+The second conclusion does not automatically establish the first or the third.
 
-Bài học tập trung vào điều kiện dùng kênh liên hệ trong recovery khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nó không đặt ra quy tắc rằng mọi tài khoản phải có email hoặc số điện thoại mới được recovery; một dịch vụ có thể có phương án khác, chẳng hạn bằng chứng đã đăng ký hoặc mã dự phòng, nếu chính sách cho phép.
+This lesson focuses on the conditions for using contact channels in recovery when a password, MFA, passkey, or authentication device is lost. It does not mandate that every account must have an email or phone number to recover; a service may have alternative methods, such as enrolled authenticators or backup codes, if policy allows.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt kênh được khai báo, kênh đã xác minh và kênh đủ điều kiện recovery.
-- Thiết kế liên kết giữa tài khoản, kênh, phiên bản giá trị và bằng chứng xác minh.
-- Ngăn việc thêm một địa chỉ của đối thủ ngay trong recovery rồi dùng nó để lấy tài khoản.
-- Xử lý thay đổi, thu hồi, tái xác minh và mất quyền truy cập kênh liên hệ.
-- Kiểm tra lại điều kiện ở lúc phát hành bằng chứng, chấp nhận bằng chứng và hoàn tất recovery.
+- Distinguish a declared channel, a verified channel, and a recovery-eligible channel.
+- Design linkage among account, channel, value version, and verification evidence.
+- Prevent adding an adversary's address mid-recovery and using it to take over the account.
+- Handle change, revocation, re-verification, and loss of access to a contact channel.
+- Re-check conditions when issuing evidence, accepting evidence, and completing recovery.
 
-## 1. Vì sao trường “email đã có” chưa đủ?
+## 1. Why an "Existing Email" Field Is Not Enough
 
-Giả sử An đăng ký tài khoản bằng một địa chỉ email nhưng chưa bao giờ xác nhận thư gửi đến địa chỉ đó. Dịch vụ vẫn lưu địa chỉ để hiển thị trên hồ sơ.
+Suppose An registers an account with an email address but never confirms the message sent to that address. The service still stores the address for display on the profile.
 
-Sau này, An chọn “Quên mật khẩu”. Nếu hệ thống gửi token recovery tới mọi giá trị đang nằm trong trường email, nó đã coi dữ liệu người dùng từng nhập là một liên kết đã được xác minh.
+Later, An selects "Forgot password." If the system sends recovery tokens to whatever value happens to be in the email field, it treats user-entered data as an established verified linkage.
 
-Điều đó có thể dẫn tới:
+That can lead to:
 
-- Gửi bí mật tới địa chỉ bị nhập sai.
-- Cấp recovery qua một số điện thoại không còn thuộc người dùng.
-- Cho phép người khác khai báo email của nạn nhân rồi tạo quan hệ tài khoản không rõ ràng.
-- Sử dụng kênh chỉ dành cho thông báo như thể nó có thẩm quyền khôi phục.
-- Chấp nhận một địa chỉ mới do người yêu cầu đưa vào khi chưa chứng minh quyền với tài khoản cũ.
+- Sending secrets to a mistyped address.
+- Granting recovery through a phone number that no longer belongs to the user.
+- Allowing someone else to enter a victim's email and create ambiguous account relationships.
+- Using a notification-only channel as if it held recovery authority.
+- Accepting a new address entered by a requester before proving authority over the old account.
 
-Vấn đề không chỉ là hệ thống có gửi được thông điệp hay không. Vấn đề là **căn cứ nào cho phép thông điệp ở kênh đó tác động tới quyền của tài khoản**.
+The issue is not merely whether the system can deliver a message. The issue is **what grounds authorize a message on that channel to affect account privileges**.
 
-### Ba thuộc tính nên được lưu và đánh giá riêng
+### Three Attributes That Should Be Stored and Evaluated Separately
 
-| Thuộc tính | Ý nghĩa | Không tự chứng minh |
+| Attribute | Meaning | Does Not By Itself Prove |
 |---|---|---|
-| Đã khai báo | Hệ thống có một giá trị email hoặc số điện thoại | Người khai báo kiểm soát giá trị đó |
-| Đã xác minh | Có bằng chứng tiếp cận đúng giá trị theo một quy trình | Người đó sẽ luôn kiểm soát kênh hoặc có mọi quyền recovery |
-| Được phép dùng cho recovery | Chính sách cho phép kênh tham gia hành động đang xét | Riêng kênh đó đủ để vượt MFA hoặc passkey |
+| Declared | The system holds an email or phone value | That the declarer controls that value |
+| Verified | Evidence of access to the exact value exists under a process | That the person will always control the channel or holds full recovery rights |
+| Permitted for recovery | Policy allows the channel to participate in the evaluated action | That this channel alone suffices to bypass MFA or passkeys |
 
-Một email nhận thông báo thanh toán có thể đã xác minh nhưng không được dùng cho recovery. Một số điện thoại liên hệ của bộ phận hỗ trợ cũng không tự trở thành yếu tố xác thực.
+A billing-notification email may be verified yet ineligible for recovery. A support contact phone number does not automatically become an authentication factor.
 
-## 2. “Đã xác minh” thực sự có nghĩa gì?
+## 2. What Does "Verified" Actually Mean?
 
-Một cách hiểu hữu ích là:
+A useful definition is:
 
-> Hệ thống đã chấp nhận một bằng chứng cho thấy có quyền tiếp cận một giá trị liên hệ cụ thể, trong đúng ngữ cảnh, vào một thời điểm.
+> The system accepted evidence demonstrating access to a specific contact value, in the proper context, at a point in time.
 
-Ý nghĩa này phải đi cùng thông tin về quy trình và nguồn bằng chứng.
+This meaning must be accompanied by metadata about the process and evidence source.
 
-| Tín hiệu | Có thể kết luận | Không nên kết luận |
+| Signal | Can Conclude | Should Not Conclude |
 |---|---|---|
-| Email có định dạng hợp lệ | Chuỗi đáp ứng quy tắc định dạng đang dùng | Hộp thư tồn tại hoặc thuộc người dùng |
-| Miền nhận email có thể hoạt động | Có khả năng định tuyến thư theo kiểm tra tương ứng | Người yêu cầu kiểm soát hộp thư cụ thể |
-| Nhà cung cấp báo đã phát thư hoặc SMS | Hệ thống gửi có kết quả giao nhận ở mức đó | Người nhận hợp pháp đã đọc và xác nhận |
-| Trình duyệt mở liên kết bằng GET | URL đã được truy cập | Người dùng chủ động đồng ý; có thể là bộ quét |
-| Token hoặc OTP được trình đúng | Người trình đã có bí mật được gửi trong phạm vi token | Họ là chủ hợp pháp của tài khoản trong mọi tình huống |
-| Một nguồn danh tính khác báo kênh đã xác minh | Có một khẳng định từ nguồn đó | Nguồn được phép dùng cho recovery nếu chưa kiểm tra quan hệ tin cậy |
+| Email has valid syntax | String matches active formatting rules | Mailbox exists or belongs to the user |
+| Receiving email domain is reachable | Mail routing capability exists per corresponding check | Requester controls the specific mailbox |
+| Provider reports email or SMS delivered | Delivery system succeeded at that transport level | Legitimate recipient read and confirmed it |
+| Browser opens link via GET | URL was fetched | User intentionally consented; could be a link scanner |
+| Token or OTP presented correctly | Presenter obtained the secret sent within the token's scope | Presenter is the legitimate owner in all situations |
+| Another identity source reports channel verified | An assertion came from that source | Source is allowed for recovery without checking trust boundaries |
 
-Với bằng chứng từ nhà cung cấp danh tính, cần xác định nguồn nào được tin, định danh nào liên kết với tài khoản cục bộ, ý nghĩa và độ mới của kết quả. Không nhận một cờ “verified” tùy ý do trình duyệt gửi lên rồi coi là sự thật.
+For evidence from an identity provider, define which sources are trusted, which identifier maps to the local account, and the semantics and freshness of the assertion. Never accept an arbitrary `verified` flag sent by the browser as truth.
 
-### Xác minh kênh không phải xác minh danh tính pháp lý
+### Channel Verification Is Not Legal Identity Verification
 
-Một người kiểm soát hộp thư có thể không phải người mà tên hiển thị trong hộp thư gợi ý. Một số điện thoại có thể được dùng chung hoặc được cấp lại.
+Someone controlling a mailbox may not be the person suggested by the display name on that mailbox. A phone number can be shared or reassigned.
 
-Vì vậy, yêu cầu verified contact giải quyết một phần của eligibility: kênh có đủ căn cứ để được dùng trong luồng hay chưa. Nó không tự giải quyết toàn bộ bài toán xác định chủ tài khoản.
+Therefore, the verified contact requirement solves one part of eligibility: whether the channel has sufficient grounds to be used in the flow. It does not solve the entire problem of identifying the account owner.
 
-## 3. Liên kết lịch sử và quyền tiếp cận hiện tại
+## 3. Historical Linkage and Current Access
 
-Một kênh đáng xem xét cho recovery cần có cả nguồn gốc liên kết và điều kiện hiện hành.
+A channel worth considering for recovery requires both linkage provenance and current validity.
 
-### Liên kết lịch sử đáng tin cậy
+### Trustworthy Historical Linkage
 
-Ví dụ, người dùng đang có session được xác thực phù hợp, chủ động thêm một email recovery, xác nhận địa chỉ và hoàn tất những điều kiện thay đổi kênh mà chính sách yêu cầu.
+For example, a user holding an appropriately authenticated session proactively adds a recovery email, confirms the address, and completes the channel-change conditions required by policy.
 
-Đây là một quá trình thiết lập liên kết. Hệ thống biết tại sao email đó được gắn với tài khoản.
+This is a linkage-establishment process. The system knows why that email is attached to the account.
 
-Trong giai đoạn đăng ký tài khoản mới, quy trình có thể khác vì chưa có tài khoản cũ để xác thực. Tuy nhiên, xác nhận đăng ký không được âm thầm chuyển quyền một tài khoản đã tồn tại hoặc giữ lại các session không đáng tin từ một quá trình đăng ký trước đó. Xung đột với tài khoản hiện hữu phải được xử lý riêng.
+During new-account registration, the flow may differ because no prior account exists to authenticate. However, confirming registration must not silently transfer ownership of an existing account or retain untrusted sessions from an earlier registration attempt. Conflicts with existing accounts must be handled separately.
 
-### Quyền tiếp cận hiện tại
+### Current Access
 
-Khi recovery, hệ thống có thể gửi một challenge tới kênh đã đủ điều kiện. Kết quả thành công chứng minh người yêu cầu hiện có thể tiếp cận thông điệp đó.
+During recovery, the system may send a challenge to an eligible channel. Success proves the requester currently has access to that message.
 
-Điều này không xóa bỏ các nguy cơ:
+This does not eliminate risks such as:
 
-- Hộp thư bị đối thủ kiểm soát.
-- Số điện thoại đã được cấp lại hoặc bị chuyển quyền ngoài ý muốn.
-- Hộp thư công việc đã được gán cho nhân viên khác.
-- Kênh được dùng chung hoặc có chuyển tiếp sang bên khác.
-- Hai kênh nhìn khác nhau nhưng cùng phụ thuộc vào một tài khoản nền.
+- Mailbox controlled by an adversary.
+- Phone number reassigned or ported unexpectedly.
+- Work mailbox reassigned to another employee.
+- Shared channel or forwarding configured to another party.
+- Two apparently distinct channels relying on the same underlying account.
 
-Một dấu thời gian xác minh từ trước không chứng minh quyền tiếp cận hiện tại. Một OTP hiện tại cũng không tự chứng minh liên kết lịch sử với tài khoản cũ.
+A past verification timestamp does not prove current access. Likewise, a current OTP does not prove historical linkage to the old account.
 
-### Cạm bẫy xác minh ngược
+### The Reverse-Verification Trap
 
-Luồng sau không tạo được liên kết đáng tin với tài khoản đích:
+The following flow fails to establish trustworthy linkage to the target account:
 
-1. Người chưa xác minh chọn tài khoản cần lấy lại.
-2. Họ nhập một email mới.
-3. Hệ thống gửi mã tới email mới.
-4. Họ nhận và nhập đúng mã.
-5. Hệ thống cấp quyền recovery cho tài khoản đã chọn.
+1. An unauthenticated person selects the account to recover.
+2. They enter a new email.
+3. The system sends a code to the new email.
+4. They receive and enter the correct code.
+5. The system grants recovery access for the selected account.
 
-Quy trình chỉ chứng minh họ đọc được email mới. Đối thủ có thể làm mọi bước bằng hộp thư của mình.
+This process only proves they can read the new email. An adversary can perform every step using their own mailbox.
 
-Kênh nhận challenge recovery phải được lấy từ liên kết đủ điều kiện đã có. Nếu người dùng mất kênh cũ và cần đổi kênh, việc cho phép đổi phải dựa trên một đường xác minh khác được phê duyệt, không dựa riêng vào khả năng đọc địa chỉ mới.
+Recovery challenge channels must come from an existing eligible linkage. If a user lost their old channel and needs to change it, permission to change must rely on another approved verification route, not solely on reading the new address.
 
-## 4. Mô hình dữ liệu cần giữ được giá trị đã xác minh
+## 4. Data Model Must Bind to the Verified Value
 
-Một cờ `emailVerified = true` đứng cạnh trường email có thể bị sai nghĩa sau khi giá trị email thay đổi.
+An `emailVerified = true` flag sitting next to an email field can become misleading once the email value changes.
 
-Ví dụ:
+For example:
 
 ~~~text
-Trước thay đổi:
+Before change:
 email = old-address
 emailVerified = true
 
-Sau một cập nhật sai:
+After a flawed update:
 email = new-address
 emailVerified = true
 ~~~
 
-Địa chỉ mới đang thừa hưởng kết quả xác minh của địa chỉ cũ.
+The new address is inheriting the verification result of the old address.
 
-### Gắn xác minh với bản ghi và phiên bản
+### Binding Verification to Record and Version
 
-Một mô hình minh họa có thể gồm:
+An illustrative model may include:
 
 ~~~text
 contact_id
 account_id
-tenant_id nếu hệ thống có phạm vi tổ chức
+tenant_id if the system is organization-scoped
 type
 destination_reference
 value_version
@@ -150,81 +150,80 @@ verification_source
 recovery_allowed
 recovery_not_before
 revoked_at
-last_revalidated_at nếu chính sách cần
+last_revalidated_at if policy requires
 ~~~
 
-Các trường có thể được tổ chức khác nhau. Những thuộc tính quan trọng là:
+Fields may be structured differently. The essential properties are:
 
-- Kênh gắn với đúng tài khoản và phạm vi tổ chức.
-- Kết quả xác minh chỉ áp dụng cho đúng giá trị hoặc phiên bản.
-- Có trạng thái thu hồi và mục đích sử dụng.
-- Có nguồn gốc, thời điểm và phương pháp xác minh khi cần giải thích.
-- Có điều kiện hiệu lực bổ sung nếu chính sách yêu cầu.
+- The channel binds to the exact account and organization scope.
+- Verification results apply only to the exact value or version.
+- Revocation state and permitted usage purposes are tracked.
+- Provenance, timestamp, and verification method are recorded when explainability is needed.
+- Additional validity conditions are enforced if policy requires.
 
-Giá trị liên hệ thực tế cần được bảo vệ theo thiết kế lưu trữ của dịch vụ. Không nên đưa địa chỉ đầy đủ vào mọi log chỉ vì dữ liệu dùng để gửi thông điệp.
+Actual contact values should be protected according to the service's storage design. Full addresses should not be written into every log merely because the data is used for sending messages.
 
-### Dùng phiên bản để tránh khôi phục kết quả cũ
+### Using Versions to Prevent Reinstating Stale Results
 
-Khi đổi từ A sang B rồi quay lại A, không nên tự nhận lại kết quả xác minh cũ chỉ vì chuỗi ký tự giống nhau. Quyền kiểm soát kênh hoặc ngữ cảnh liên kết có thể đã thay đổi.
+When switching from A to B and then back to A, the old verification result must not be automatically accepted again just because the string matches. Control over the channel or linkage context may have changed.
 
-Một challenge nên gắn với `contact_id` và `value_version`. Challenge phát hành cho phiên bản cũ không xác nhận phiên bản mới, kể cả khi giá trị hiển thị trùng nhau.
+A challenge should bind to `contact_id` and `value_version`. Challenges issued for an old version must not verify a new version, even when display values match.
 
-### Vai trò của chuẩn hóa và tính duy nhất
+### Role of Normalization and Uniqueness
 
-Chuẩn hóa phải nhất quán giữa đăng ký, xác minh, đăng nhập và recovery. Không tự xóa dấu chấm, hậu tố hoặc biến đổi phần địa chỉ theo quy tắc của một nhà cung cấp rồi áp dụng cho mọi email; có thể làm hai địa chỉ khác nhau bị gộp.
+Normalization must be consistent across registration, verification, login, and recovery. Do not strip dots, suffixes, or transform the local part using one provider's rules and apply that across all emails; doing so can merge two distinct addresses.
 
-Số điện thoại cũng cần được phân tích theo ngữ cảnh mã quốc gia và quy tắc rõ ràng, thay vì so sánh chuỗi hiển thị tùy ý.
+Phone numbers must also be parsed with country-code context and clear rules rather than arbitrary display-string comparisons.
 
-Việc một kênh có được gắn với nhiều tài khoản hay không là quyết định sản phẩm. Nếu cho phép, luồng recovery phải giải quyết đúng tài khoản và phạm vi quyền; nếu không cho phép, cần ràng buộc dữ liệu và xử lý cạnh tranh. Trong cả hai trường hợp, không tự chuyển liên kết từ tài khoản khác khi người dùng xác nhận một địa chỉ.
+Whether a single channel may be linked to multiple accounts is a product decision. If permitted, recovery flows must resolve the exact target account and authorization scope; if disallowed, enforce data constraints and handle contention. In either case, confirming an address must never silently transfer linkage away from another account.
 
-## 5. Vòng đời của kênh liên hệ
+## 5. Contact Channel Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Khai báo hoặc đề xuất kênh"] --> B["PENDING"]
-    B --> C["Xác minh đúng giá trị và ngữ cảnh"]
+    A["Declare or propose channel"] --> B["PENDING"]
+    B --> C["Verify exact value and context"]
     C --> D["VERIFIED"]
-    D --> E{"Đủ chính sách dùng cho recovery?"}
-    E -->|Có| F["RECOVERY_ELIGIBLE"]
-    E -->|Chưa| G["Chưa được chọn cho recovery"]
-    F --> H["Kiểm tra lại khi phát hành và dùng challenge"]
-    D --> I["Thay đổi, thu hồi hoặc vô hiệu"]
+    D --> E{"Meets policy for recovery use?"}
+    E -->|Yes| F["RECOVERY_ELIGIBLE"]
+    E -->|Not yet| G["Not selected for recovery"]
+    F --> H["Re-check when issuing and consuming challenge"]
+    D --> I["Change, revoke, or invalidate"]
     F --> I
-    I --> J["Không dùng kết quả cũ để cấp quyền mới"]
+    I --> J["Do not use stale result for new grants"]
 ~~~
 
-Tên trạng thái trong sơ đồ mang tính minh họa. Có thể triển khai bằng trạng thái cùng các thuộc tính, không cần một enum cho mỗi ô.
+State names in the diagram are illustrative. Implementation may combine status with attributes without needing an enum per box.
 
-### Thêm kênh
+### Adding a Channel
 
-Người dùng phải có thẩm quyền thêm kênh vào đúng tài khoản. Xác minh kênh mới là một điều kiện riêng, không thay cho thẩm quyền ấy.
+The user must have authority to add a channel to the right account. Verifying the new channel is a separate condition and does not replace that authority.
 
-Nếu chính sách yêu cầu xác thực lại, thời gian chờ hoặc cảnh báo qua kênh đã có, chỉ sau khi đạt những điều kiện đó kênh mới được chọn cho recovery tương ứng.
+If policy requires re-authentication, a waiting period, or notification to an existing channel, the new channel becomes eligible for corresponding recovery only after those conditions are met.
 
-### Thay đổi kênh
+### Changing a Channel
 
-Giữ địa chỉ mới ở trạng thái chờ thay vì ghi đè kênh recovery đang có rồi để nguyên cờ verified. Tại thời điểm chuyển, kiểm tra quyền thay đổi và sự nhất quán của phiên bản.
+Keep the new address in a pending state instead of overwriting the active recovery channel while leaving the verified flag intact. At transition time, check authority to change and version consistency.
 
-Việc thông báo tới kênh cũ giúp phát hiện thay đổi khi khả dụng. Tuy nhiên, nếu kênh cũ bị mất hoặc bị xâm nhập, bắt buộc mọi trường hợp phải xác nhận qua nó sẽ làm recovery bế tắc hoặc cho đối thủ quyền cản trở. Cần một quy trình thay thế đã được phê duyệt.
+Notifying the old channel helps detect changes when available. However, if the old channel is lost or compromised, requiring confirmation through it in every case will deadlock recovery or give an adversary veto power. An approved alternative workflow is needed.
 
-### Thu hồi hoặc nghi ngờ xâm nhập
+### Revocation or Suspected Compromise
 
-Kênh đã thu hồi không được phát hành challenge recovery mới. Challenge còn tồn tại cần bị từ chối hoặc xử lý theo quy tắc vô hiệu tương ứng.
+A revoked channel must not issue new recovery challenges. Existing challenges must be rejected or handled under corresponding invalidation rules.
 
-Nếu kênh chỉ bị đánh dấu cần xem xét, chính sách phải nói rõ được dùng cho thông báo, xác minh hay không được dùng cho hành động nào. Một trạng thái mơ hồ như “có vấn đề” dễ dẫn tới cách hiểu khác nhau giữa các endpoint.
+If a channel is merely flagged for review, policy must specify clearly whether it may be used for notifications, verification, or no actions at all. An ambiguous state such as "problematic" easily leads to inconsistent interpretations across endpoints.
 
-### Tái xác minh
+### Re-Verification
 
-Có thể cần kiểm tra lại khi thay đổi giá trị, xuất hiện sự cố, có dấu hiệu kênh được gán lại hoặc quy trình yêu cầu độ mới.
+Re-checking may be required upon value changes, incidents, signs of channel reassignment, or workflows requiring freshness.
 
-Không có một thời hạn tái xác minh phù hợp cho mọi sản phẩm. Việc người dùng không mở email lâu ngày không tự chứng minh mất quyền kênh; cũng không nên coi một lần xác minh từ rất lâu là bảo đảm kiểm soát vĩnh viễn.
+There is no single re-verification interval suitable for every product. A user not opening emails for a long time does not prove loss of channel control; nor should a very old verification be treated as a guarantee of permanent control.
 
-Tái xác minh quyền tiếp cận hiện tại không tự hợp thức hóa một liên kết đã bị thu hồi hoặc một kênh mới chưa được phép thêm.
+Re-verifying current access does not automatically legitimize a previously revoked link or an unauthorized new channel.
 
+## 6. Channel Selection Conditions for a Recovery Action
 
-## 6. Điều kiện chọn kênh cho một hành động recovery
-
-Có thể diễn đạt điều kiện chọn kênh bằng một phép kết hợp:
+Channel selection eligibility can be expressed as a conjunction:
 
 ~~~text
 canUseContactForRecovery =
@@ -236,49 +235,49 @@ canUseContactForRecovery =
     AND notInvalidatedByCurrentSecurityState
 ~~~
 
-Đây là mô hình quyết định, không phải chỉ cần sáu cờ do phía người dùng gửi lên.
+This is a decision model, not six flags submitted by the user.
 
-| Điều kiện | Câu hỏi cần trả lời |
+| Condition | Question to Answer |
 |---|---|
-| Đúng liên kết | Kênh thuộc tài khoản đích và đúng phạm vi tổ chức không? |
-| Đúng phiên bản đã xác minh | Bằng chứng xác minh áp dụng cho giá trị hiện tại không? |
-| Còn hoạt động | Kênh có bị thu hồi, thay thế hoặc đình chỉ không? |
-| Đúng mục đích | Kênh được dùng cho hành động này hay chỉ nhận thông báo? |
-| Đủ điều kiện kích hoạt | Có thời gian chờ hoặc điều kiện bổ sung chưa hoàn tất không? |
-| Phù hợp trạng thái hiện hành | Có sự kiện xâm nhập hoặc thay đổi bảo mật làm quyết định cũ mất hiệu lực không? |
+| Proper linkage | Does the channel belong to the target account and correct organization scope? |
+| Verified current version | Does verification evidence apply to the current value? |
+| Still active | Has the channel been revoked, replaced, or suspended? |
+| Proper purpose | Is the channel permitted for this action or only for notifications? |
+| Activation conditions met | Are there incomplete waiting periods or extra conditions? |
+| Consistent with current state | Has a compromise event or security change invalidated prior decisions? |
 
-Kết quả này chỉ trả lời **có thể dùng kênh trong nhánh recovery đang xét hay không**. Sau đó, chính sách vẫn phải quyết định tập bằng chứng cần có để cấp quyền.
+This result only answers **whether the channel can be used in the evaluated recovery branch**. Afterward, policy still decides what set of evidence is required to grant authority.
 
-### Phân biệt eligibility của kênh và authorization của hành động
+### Distinguishing Channel Eligibility from Action Authorization
 
-Một email có thể đủ điều kiện nhận token đặt lại mật khẩu, nhưng token email không được phép xóa passkey.
+An email may be eligible to receive a password-reset token, yet an email token must not be allowed to delete a passkey.
 
-Một số điện thoại có thể được dùng để gửi cảnh báo, nhưng không được dùng để thay email recovery.
+A phone number may be used to send alerts, yet not be allowed to change a recovery email.
 
-Một tài khoản có passkey hoặc mã dự phòng hợp lệ có thể có đường recovery không cần liên hệ qua email, nếu chính sách đã thiết kế như vậy. Không nên biến “verified contact requirement” của một nhánh thành điều kiện mới chặn mọi nhánh khác.
+An account with a valid passkey or backup code may have a recovery path that does not require email contact, if policy is designed that way. Do not turn one branch's "verified contact requirement" into a new condition blocking all other branches.
 
-### Thiếu dữ liệu không đồng nghĩa đủ điều kiện
+### Missing Data Does Not Mean Eligible
 
-Nếu bản ghi cũ chỉ có email và một cờ không rõ nguồn, không tự suy diễn rằng email đã xác minh. Cần quy tắc chuyển đổi dữ liệu hoặc đường xác minh phù hợp, đồng thời tính tới người dùng thật có thể bị ảnh hưởng.
+If a legacy record holds only an email and a flag of unknown origin, do not assume the email is verified. Data migration rules or appropriate verification paths are needed, while accounting for legitimate users who may be affected.
 
-Khi dịch vụ kiểm tra điều kiện gặp lỗi, không mặc định cho phép gửi bí mật tới bất kỳ giá trị nào có sẵn. Có thể trì hoãn, thử lại hoặc chuyển sang phương án đã được phê duyệt mà vẫn giữ yêu cầu bảo mật.
+When the eligibility-checking service fails, do not default to sending secrets to whatever value is present. Defer, retry, or route to an approved fallback while maintaining security requirements.
 
-## 7. Luồng phát hành và chấp nhận challenge đúng phạm vi
+## 7. Properly Scoped Challenge Issuance and Acceptance Flow
 
-Một luồng dùng kênh đã xác minh có thể được tổ chức như sau:
+A flow using a verified channel can be organized as follows:
 
-1. Tiếp nhận định danh tài khoản hoặc thông tin tra cứu.
-2. Giải quyết tài khoản đích theo quy tắc của dịch vụ.
-3. Chọn kênh từ cấu hình đủ điều kiện phía máy chủ.
-4. Tạo hồ sơ recovery và challenge ràng buộc với đúng tài khoản, kênh, phiên bản và mục đích.
-5. Gửi thông điệp tới giá trị đã được chọn, không lấy một đích tùy ý từ biểu mẫu.
-6. Khi nhận bằng chứng, kiểm tra lại challenge và điều kiện kênh.
-7. Ghi nhận bằng chứng tiếp cận kênh vào hồ sơ.
-8. Chỉ cấp quyền tiếp theo khi toàn bộ chính sách recovery được đáp ứng.
+1. Accept an account identifier or lookup input.
+2. Resolve the target account according to service rules.
+3. Select the channel from server-side eligible configuration.
+4. Create a recovery record and challenge bound to the exact account, channel, version, and purpose.
+5. Send the message to the selected value, never taking an arbitrary destination from the form.
+6. Upon receiving evidence, re-check both the challenge and channel eligibility.
+7. Record proof of channel access on the recovery record.
+8. Grant further authority only when the full recovery policy is satisfied.
 
-Trước khi người yêu cầu có đủ quyền xem thông tin tài khoản, phản hồi cần tránh tiết lộ tùy tiện tài khoản tồn tại, có bao nhiêu yếu tố hoặc dùng kênh nào.
+Before the requester holds sufficient privilege to view account information, responses should avoid casually leaking whether an account exists, how many factors it has, or which channels are used.
 
-### Challenge nên gắn với những gì?
+### What Should a Challenge Bind To?
 
 ~~~text
 challenge_id
@@ -294,34 +293,34 @@ expires_at
 used_at
 ~~~
 
-Token cần được sinh bằng nguồn ngẫu nhiên mật mã, đủ khó đoán cho cách sử dụng. Lưu dấu băm hoặc HMAC thay cho token thô khi phù hợp với thiết kế.
+Tokens should be generated from a cryptographic random source with sufficient unpredictability for their usage. Store a digest or HMAC instead of raw tokens where appropriate for the design.
 
-Với OTP ngắn, phải có giới hạn thử, thời hạn và phạm vi rõ; lưu dấu băm không tự làm một mã dễ đoán trở nên khó thử.
+For short OTPs, enforce clear attempt limits, short lifetimes, and narrow scope; hashing does not by itself make a guessable code hard to brute-force.
 
-### Tách mục đích xác minh
+### Separating Verification Purposes
 
-Các mục đích sau không nên dùng lẫn nhau:
+The following purposes must not be interchangeable:
 
-- Xác nhận kênh mới trong quá trình thêm liên hệ.
-- Chứng minh tiếp cận kênh đã có trong recovery.
-- Phê duyệt thay kênh recovery.
-- Thực hiện thay đổi credential hoặc cấp session.
+- Confirming a new channel while adding contact details.
+- Proving access to an existing channel during recovery.
+- Approving a recovery channel change.
+- Applying a credential change or issuing a session.
 
-Một token dùng để xác nhận email đăng ký không tự có quyền reset mật khẩu của một tài khoản khác có cùng địa chỉ hiển thị.
+A token used to confirm a registration email must not automatically gain permission to reset the password of another account sharing the same display address.
 
-Tương tự, token recovery không nên tự đưa một kênh bị thu hồi trở lại trạng thái hoạt động. Đó là một thay đổi cấu hình bảo mật, cần thẩm quyền riêng.
+Similarly, a recovery token should not automatically restore a revoked channel back to active state. That is a security configuration change requiring separate authority.
 
-### Không chỉ kiểm tra khi gửi
+### Do Not Check Only at Send Time
 
-Giữa lúc phát hành challenge và lúc sử dụng, kênh có thể bị thay hoặc thu hồi. Vì vậy, kết quả eligibility lúc phát hành không đủ để chấp nhận mọi token về sau.
+Between challenge issuance and usage, the channel can be changed or revoked. Therefore, eligibility at send time is insufficient to accept every token later.
 
-Nếu thông điệp đi qua hàng đợi gửi, worker cũng cần xử lý đúng phiên bản và trạng thái hiện hành trước khi gửi theo thiết kế. Dù đã gửi hoặc thư cũ đến trễ, endpoint nhận token vẫn phải từ chối challenge đã mất hiệu lực.
+If messages pass through a send queue, workers should also respect current versions and active status before sending as designed. Even if sent or if an old email arrives late, the token-acceptance endpoint must reject invalidated challenges.
 
-Không thể thu hồi một email đã tới hộp thư, nhưng có thể và cần vô hiệu quyền của token trong email đó.
+You cannot unsend an email already delivered to a mailbox, but you can and must invalidate the authority of the token inside that email.
 
-## 8. Mã giả kiểm tra bằng chứng tiếp cận kênh
+## 8. Pseudocode for Verifying Channel Access Proof
 
-Đoạn mã sau minh họa nhánh recovery qua kênh đã đủ điều kiện. Nó không dùng để xác minh kênh mới trong trạng thái đăng ký chờ.
+The following snippet illustrates the recovery branch using an eligible channel. It is not for verifying a new channel in a pending registration state.
 
 ~~~text
 function acceptRecoveryContactProof(rawToken, recoveryContext):
@@ -370,182 +369,182 @@ function acceptRecoveryContactProof(rawToken, recoveryContext):
     return limitedRecoveryContext(attempt.id)
 ~~~
 
-Những điểm cần giữ:
+Points to maintain:
 
-- Kiểm tra và tiêu thụ token dùng một lần phải xử lý cạnh tranh an toàn.
-- Các ràng buộc tài khoản, hồ sơ và phiên bản phải được kiểm tra phía máy chủ.
-- Một bằng chứng thành công chỉ được gắn vào đúng hồ sơ.
-- Kết quả không tự là session tài khoản đầy đủ.
-- Kiểm tra cuối trước khi đổi credential vẫn phải đánh giá toàn bộ điều kiện hiện hành.
+- Checking and consuming single-use tokens must be concurrency-safe.
+- Account, attempt, and version bindings must be checked server-side.
+- A successful proof attaches only to the intended recovery attempt.
+- The outcome is not by itself a full account session.
+- Final checks before credential changes must still evaluate all current conditions.
 
-Nếu hệ thống ghi nhận bằng chứng rồi mất kết nối trước khi trả phản hồi, tiếp tục bằng checkpoint và context phù hợp. Không bật token đã dùng trở lại để giải quyết lỗi giao diện.
+If the system records the proof and then loses connection before returning a response, resume using appropriate checkpoints and context. Do not re-enable a consumed token to fix UI errors.
 
-Nếu dùng phiên bản bảo mật để vô hiệu challenge, cần định nghĩa những thay đổi nào làm tăng phiên bản và xử lý hồ sơ bị ảnh hưởng. Không chỉ thêm một trường phiên bản mà các đường thay đổi kênh hoặc credential không cập nhật nó.
+If a security version is used to invalidate challenges, define which changes increment the version and handle affected attempts. Do not add a version field that channel-change or credential-change paths forget to update.
 
-## 9. Các trường hợp dễ bị gắn nhãn verified sai
+## 9. Cases Where the Verified Label Is Commonly Misapplied
 
-### Địa chỉ đã xác minh được sửa trực tiếp
+### Verified Address Is Edited Directly
 
-Một endpoint cập nhật hồ sơ đổi email nhưng không xóa hoặc thay phạm vi xác minh. Kết quả là địa chỉ mới thừa hưởng cờ của địa chỉ cũ.
+A profile-update endpoint changes the email without clearing or scoping verification. As a result, the new address inherits the old address's flag.
 
-Cách tránh là quản lý kênh mới ở trạng thái chờ, ràng buộc xác minh với phiên bản và chỉ kích hoạt sau đúng quy trình.
+Avoid this by holding new channels in a pending state, binding verification to a version, and activating only after the proper flow.
 
-### Xác nhận một địa chỉ cho nhiều tài khoản không kiểm soát
+### Confirming One Address Across Multiple Uncontrolled Accounts
 
-Một token được tạo cho tài khoản A, nhưng endpoint chỉ tìm email rồi đánh dấu verified cho mọi tài khoản có email ấy.
+A token is created for account A, yet the endpoint searches by email and marks every account with that email as verified.
 
-Bằng chứng cần gắn với đúng quan hệ tài khoản–kênh. Việc cùng giá trị liên hệ xuất hiện ở nhiều nơi không cho phép một token tác động tới tất cả.
+Evidence must bind to a specific account-channel relationship. Having the same contact value appear in multiple places does not let one token affect all of them.
 
-### Nhập lại cùng một số đã bị thu hồi
+### Re-Entering a Previously Revoked Number
 
-Một số điện thoại bị loại vì nghi xâm nhập. Người chưa được xác minh nhập lại số đó và nhận OTP, rồi hệ thống khôi phục quyền recovery ngay.
+A phone number was removed due to suspected compromise. An unauthenticated person re-enters that number, receives an OTP, and the system immediately restores recovery eligibility.
 
-Đây là nhầm lẫn giữa tiếp cận hiện tại với quyền thay đổi cấu hình. Việc tái liên kết phải có căn cứ được phép, không chỉ có OTP.
+This confuses current access with authority to modify configuration. Re-linkage requires permitted grounds, not just an OTP.
 
-### Đồng bộ cờ từ nguồn không đáng tin
+### Syncing Flags from Untrusted Sources
 
-Một công cụ nhập dữ liệu, API quản trị hoặc tích hợp ngoài gửi cờ verified mà không có hợp đồng tin cậy hoặc bằng chứng tương ứng.
+A data-import tool, admin API, or external integration sends a verified flag without a trust contract or corresponding evidence.
 
-Cần kiểm soát nguồn, quyền ghi và ý nghĩa của cờ. Sửa dữ liệu hành chính không được tự cấp một kênh recovery mới.
+Control sources, write permissions, and flag semantics. Editing administrative metadata must not silently grant a new recovery channel.
 
-### Địa chỉ công việc hoặc hộp thư dùng chung
+### Work Addresses or Shared Mailboxes
 
-Địa chỉ có thể được chuyển cho người khác sau khi nhân sự thay đổi. Hộp thư bộ phận có thể được nhiều người đọc.
+An address may be reassigned to another person after staff changes. A department mailbox may be read by multiple people.
 
-Nếu dịch vụ cho phép dùng chúng, phải xác định mô hình quyền: tài khoản thuộc cá nhân hay tổ chức, ai được ủy nhiệm và điều gì xảy ra khi quyền kênh thay đổi. Kiểm soát một miền email không tự chứng minh quyền cá nhân với mọi tài khoản dùng miền đó.
+If the service permits using them, define the ownership model: whether the account belongs to an individual or organization, who is delegated, and what happens when channel access changes. Controlling an email domain does not prove personal authority over every account using that domain.
 
-### Số điện thoại được cấp lại
+### Reassigned Phone Numbers
 
-Một số từng xác minh có thể thuộc người khác ở thời điểm sau. OTP hiện tại chứng minh tiếp cận số hiện tại, không chứng minh người nhận là chủ tài khoản trong lịch sử.
+A previously verified number may belong to someone else later. A current OTP proves access to the current number, not that the recipient is the historical account owner.
 
-Cần đánh giá theo rủi ro, bằng chứng bổ sung và cơ chế thay hoặc ngừng dùng kênh. Không thể giải quyết mọi trường hợp chỉ bằng việc gửi thêm một SMS.
+Evaluate based on risk, additional evidence, and mechanisms to replace or retire channels. Not every case can be resolved simply by sending another SMS.
 
-### Kênh mới vừa được thêm sau một session bị đánh cắp
+### New Channel Added After a Stolen Session
 
-Ngay cả khi người thêm kênh có session hợp lệ về mặt kỹ thuật, session đó có thể không đủ bảo đảm cho thay đổi nhạy cảm. Chính sách cần quy định khi nào phải xác thực lại hoặc dùng bằng chứng khác trước khi cho phép thêm kênh recovery.
+Even if the person adding a channel held a technically valid session, that session may lack sufficient assurance for sensitive changes. Policy must define when re-authentication or alternate evidence is required before adding a recovery channel.
 
-Xác nhận kênh mới chỉ chứng minh người đó kiểm soát kênh mới, không sửa được việc thẩm quyền thêm kênh vốn chưa đủ.
+Confirming the new channel only proves control of the new channel; it does not cure insufficient authority to add the channel.
 
-## 10. Khi người dùng không còn kênh đã xác minh
+## 10. When the User No Longer Has a Verified Channel
 
-Một người dùng thật có thể mất email, mất số điện thoại hoặc thiết bị nhận mã. Yêu cầu verified contact không nên được biến thành một vòng lặp vô ích: “muốn đổi email thì phải nhận mã qua email đã mất”.
+A legitimate user may lose their email, phone number, or code-receiving device. The verified contact requirement should not become a catch-22 loop: "to change your email, receive a code at the email you lost."
 
-Thay vào đó, cần xem các đường đã được chính sách thiết lập:
+Instead, examine routes established by policy:
 
-| Tài sản hoặc quyền còn lại | Có thể hỗ trợ thế nào? | Điều kiện |
+| Remaining Asset or Right | How It May Help | Conditions |
 |---|---|---|
-| Passkey đã đăng ký | Xác thực để thực hiện nhánh thay kênh hoặc recovery tương ứng | Kiểm tra đúng yêu cầu và phạm vi hành động |
-| Mã dự phòng hợp lệ, giữ riêng | Cung cấp bằng chứng sở hữu theo chính sách | Dùng một lần; không mặc định an toàn nếu đã lộ cùng email |
-| Một kênh độc lập khác đã đủ điều kiện | Nhận challenge theo nhánh được phép | Đánh giá tính độc lập và mức bảo đảm |
-| Session hiện có | Có thể hỗ trợ chuyển tiếp hoặc xác thực lại | Session phải đủ điều kiện; không chỉ dựa vào cookie |
-| Quyền quản trị tổ chức đã thiết lập | Có thể xử lý theo mô hình tài khoản thuộc tổ chức | Xác minh đúng thẩm quyền và ghi rõ cơ sở cấp quyền |
-| Quy trình xác minh tăng cường phù hợp | Xem xét khi dịch vụ có dữ liệu và năng lực liên kết đáng tin cậy | Không thu thập tài liệu vô ích hoặc hứa chắc sẽ recovery |
+| Registered passkey | Authenticate to perform a channel-change or recovery branch | Verify exact requirements and action scope |
+| Valid backup code kept separately | Provide proof of possession per policy | Single-use; do not assume safe if exposed alongside email |
+| Another independent eligible channel | Receive challenge on permitted branch | Assess independence and assurance level |
+| Existing session | May assist transition or re-authentication | Session must be eligible; do not rely solely on cookies |
+| Established organization admin authority | Handle under organization-owned account model | Verify proper authority and record basis of grant |
+| Appropriate enhanced verification process | Review when service holds reliable data and linkage capability | Do not collect useless documents or guarantee recovery |
 
-Nếu không có bất kỳ đường đủ tin cậy nào, có thể phải chưa cấp lại quyền. Đây là giới hạn thực tế, không phải vấn đề có thể sửa bằng việc cho người yêu cầu tự chọn email mới.
+If no sufficiently trustworthy route exists, access may have to remain ungranted. This is a practical boundary, not an issue to fix by letting the requester pick a new email arbitrarily.
 
-Không phải dịch vụ nào cũng đã biết danh tính pháp lý của người dùng. Một giấy tờ mới được cung cấp chưa chắc liên kết được với tài khoản cũ. Chỉ tăng lượng tài liệu thu thập không tự làm bằng chứng mạnh hơn.
+Not every service already knows a user's legal identity. A newly submitted document may not be reliably linkable to an old account. Simply collecting more documents does not automatically make evidence stronger.
 
-### Sau khi đủ điều kiện đổi kênh
+### After Eligibility to Change Channel Is Met
 
-Quy trình có thể gồm:
+The process may include:
 
-1. Xác minh thẩm quyền thay đổi bằng đường phù hợp.
-2. Đưa kênh mới vào trạng thái chờ.
-3. Xác minh quyền tiếp cận đúng giá trị mới.
-4. Áp dụng thời gian chờ hoặc hạn chế nếu chính sách yêu cầu.
-5. Kích hoạt phạm vi recovery được phép.
-6. Xử lý challenge cũ, session và cảnh báo theo kế hoạch.
-7. Ghi lại cơ sở liên kết mới mà không lưu bí mật thô.
+1. Verify authority to make the change via an appropriate route.
+2. Place the new channel in a pending state.
+3. Verify access to the exact new value.
+4. Apply a waiting period or restrictions if policy requires.
+5. Activate permitted recovery scope.
+6. Handle old challenges, sessions, and alerts as planned.
+7. Record the basis of the new linkage without storing raw secrets.
 
-Không được cho bước xác minh kênh mới tự thay thế bước đầu tiên.
+The step of verifying the new channel must never replace the first step.
 
-## 11. Verified contact không có nghĩa là bằng chứng độc lập hoặc đủ mạnh
+## 11. Verified Contact Does Not Mean Independent or Strong Evidence
 
-Giả sử tài khoản dùng email làm recovery và gửi thêm một OTP tới cùng hộp thư khi người dùng mất passkey. Cả email lẫn OTP đều hợp lệ, nhưng vẫn chỉ dựa vào một miền kiểm soát.
+Suppose an account uses email for recovery and also sends an OTP to the same mailbox when a user loses a passkey. Both the email link and OTP are valid, yet both rely on a single control domain.
 
-Nếu hộp thư bị xâm nhập, đối thủ có thể hoàn thành cả hai.
+If the mailbox is compromised, an adversary can complete both.
 
-Tương tự:
+Similarly:
 
-- Hai alias cùng chuyển về một hộp thư không tạo hai kênh độc lập.
-- Mã dự phòng lưu trong email không độc lập với sự cố email.
-- Kênh thứ hai được khôi phục qua kênh thứ nhất có thể cùng nằm trong phạm vi sự cố.
-- Passkey mới được đăng ký trong một context recovery yếu không chứng minh quyền sở hữu trước đó.
+- Two aliases forwarding to one mailbox do not create two independent channels.
+- Backup codes stored inside an email inbox are not independent of an email compromise.
+- A second channel recovered via the first channel may fall within the same compromise scope.
+- A new passkey registered inside a weak recovery context does not prove prior ownership.
 
-Chính sách cần xem mức bảo đảm của toàn bộ tập bằng chứng, không chỉ đếm số kênh có nhãn verified.
+Policy must examine the assurance of the entire evidence set, not merely count channels labeled verified.
 
-### Trường hợp sản phẩm chấp nhận email là gốc tin cậy
+### When Products Accept Email as a Trust Root
 
-Một số dịch vụ chủ động cho phép recovery chỉ qua email đã liên kết và xác minh. Trong mô hình đó, chiếm hộp thư có thể kéo theo chiếm tài khoản.
+Some services intentionally allow recovery solely through a linked, verified email. In that model, mailbox compromise can lead to account compromise.
 
-Thiết kế token tốt vẫn cần thiết để chống đoán, phát lại và lộ token ngoài ý muốn. Nhưng nó không loại bỏ rủi ro từ việc gửi đúng bí mật vào hộp thư của đối thủ.
+Good token design remains necessary to prevent guessing, replay, and accidental token leakage. Yet it cannot eliminate the risk of delivering the right secret into an adversary's mailbox.
 
-Tài liệu và trải nghiệm cần phản ánh đúng mức bảo đảm. Không được gọi một luồng email-only là đã bảo vệ được trước mọi trường hợp hộp thư bị xâm nhập.
+Documentation and user experience must accurately reflect this assurance level. Never claim an email-only flow protects against all cases of mailbox compromise.
 
-## 12. Chống lạm dụng và bảo vệ thông tin liên hệ
+## 12. Abuse Prevention and Contact Information Protection
 
-### Gửi mã và thử mã
+### Sending and Attempting Codes
 
-Cần giới hạn việc tạo yêu cầu, gửi lại, thử OTP và chọn kênh. Có thể kết hợp tài khoản, kênh, hồ sơ và nguồn yêu cầu.
+Rate-limit request creation, resends, OTP attempts, and channel selection. Combine dimensions such as account, channel, recovery attempt, and request origin.
 
-Giới hạn chỉ theo tài khoản có thể bị dùng để ngăn nạn nhân recovery. Giới hạn chỉ theo IP có thể ảnh hưởng người dùng chung mạng hoặc bị né. Cần đánh giá tác động từ chối dịch vụ và có cách xử lý người dùng hợp lệ.
+Account-only limits can be abused to block victims from recovering. IP-only limits can affect users sharing networks or be bypassed. Evaluate denial-of-service impact and provide safe paths for legitimate users.
 
-Không cho người chưa xác minh thay phiên gửi mã tới một danh sách địa chỉ tùy ý dưới danh nghĩa một tài khoản đích.
+Never let unauthenticated callers cycle through sending codes to an arbitrary list of addresses on behalf of a target account.
 
-### Thông tin hiển thị
+### Displayed Information
 
-Một danh sách email hoặc số điện thoại recovery đầy đủ có thể tiết lộ dữ liệu cá nhân. Trước khi có quyền phù hợp, phản hồi nên tối thiểu và nhất quán theo thiết kế chống dò tài khoản.
+A full list of recovery emails or phone numbers can leak personal data. Before appropriate authorization, responses should stay minimal and consistent with anti-enumeration design.
 
-Hiển thị một phần giá trị cũng có thể làm lộ thông tin khi kết hợp với dữ liệu khác. Chỉ hiển thị gợi ý khi thật sự cần và phù hợp với trạng thái xác minh của người xem.
+Partially masking values can also leak information when combined with other data. Display hints only when genuinely needed and appropriate for the viewer's verification state.
 
-Thông báo “đã gửi nếu thông tin đủ điều kiện” có thể giúp hạn chế tiết lộ ở điểm khởi tạo. Nhưng thông báo chung không thay thế kiểm tra eligibility phía máy chủ.
+Notices such as "sent if the information is eligible" can reduce disclosure at the initiation point. However, generic notices do not replace server-side eligibility checks.
 
-### Token, URL và nhật ký
+### Tokens, URLs, and Logs
 
-Không ghi token, OTP, mã dự phòng hoặc URL chứa bí mật vào log. Trang xử lý token nên tránh tài nguyên bên thứ ba và kiểm soát việc lộ qua referrer hoặc công cụ phân tích.
+Never write tokens, OTPs, backup codes, or URLs containing secrets to logs. Token-handling pages should avoid third-party resources and control exposure via referrers or analytics tools.
 
-Không dùng một yêu cầu GET để hoàn tất recovery hoặc thay đổi credential. Bộ quét email có thể truy cập URL tự động; thao tác chấp nhận bằng chứng và thay đổi trạng thái cần được thiết kế với hành động xác nhận phù hợp, bao gồm bảo vệ chống giả mạo yêu cầu theo ngữ cảnh.
+Do not use a GET request to complete recovery or modify credentials. Email scanners may fetch URLs automatically; proof acceptance and state changes should be designed with an appropriate confirmation action, including contextual request-forgery protections.
 
-Nhật ký nên chứa mã tài khoản, mã kênh, phiên bản, mục đích và mã lý do. Giá trị liên hệ đầy đủ chỉ nên xuất hiện ở nơi cần thiết với quyền truy cập tương ứng.
+Logs should include account ID, channel ID, version, purpose, and reason code. Full contact values should appear only where necessary with matching access controls.
 
-## 13. Tình huống kiểm tra thiết kế
+## 13. Design Review Test Scenarios
 
-Bảng sau là các tình huống rà soát cho bài học, không phải kết quả kiểm thử của một hệ thống cụ thể.
+The following table lists review scenarios for this lesson, not test results of a specific system.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Email có trong hồ sơ nhưng chưa xác minh | Không tự đủ điều kiện cho nhánh yêu cầu verified contact |
-| Nhà cung cấp báo thư đã phát | Không tự đánh dấu đã xác minh chỉ từ delivery status |
-| Người yêu cầu nhập email mới khi bắt đầu recovery tài khoản cũ | Không dùng việc nhận mã ở email mới làm căn cứ chuyển quyền |
-| Email được sửa nhưng cờ verified cũ vẫn còn | Phiên bản và quy trình cập nhật ngăn kế thừa xác minh sai |
-| Token cho kênh phiên bản cũ được trình sau thay đổi | Bị từ chối theo ràng buộc phiên bản hoặc cơ chế vô hiệu |
-| Đổi A sang B rồi trở lại A | Không tự hồi sinh challenge hoặc kết quả xác minh cũ |
-| Cùng địa chỉ xuất hiện ở hai tài khoản | Token chỉ tác động tới đúng quan hệ tài khoản–kênh |
-| Token xác minh đăng ký được gửi tới endpoint recovery | Bị từ chối vì sai mục đích hoặc phạm vi |
-| Kênh bị thu hồi sau khi đã phát hành token | Token không tiếp tục cấp quyền trái trạng thái hiện hành |
-| Thư trong hàng đợi đến sau khi kênh thay đổi | Endpoint vẫn từ chối token mất hiệu lực |
-| Hai yêu cầu cùng dùng một token | Chỉ một lần tiêu thụ thành công |
-| Bộ quét mở liên kết | Không hoàn tất recovery hoặc đổi credential bằng GET |
-| Người dùng mất kênh nhưng còn bằng chứng độc lập được phép | Có nhánh recovery hoặc thay kênh phù hợp, không bắt nhận mã ở kênh đã mất |
-| Chỉ còn email bị nghi xâm nhập | Không coi nhiều mã qua cùng email là bằng chứng độc lập |
-| Tài khoản không có verified contact nhưng có đường recovery khác được phép | Không áp đặt yêu cầu email ngoài phạm vi chính sách của nhánh đó |
-| API hoặc công cụ nhập liệu tự đặt verified | Chỉ nguồn và người có quyền đúng phạm vi mới được tạo kết quả tương ứng |
+| Email exists on profile but is unverified | Not automatically eligible for a branch requiring verified contact |
+| Provider reports message delivered | Do not mark verified solely from delivery status |
+| Requester enters new email when starting recovery of old account | Do not treat receiving a code at the new email as grounds to transfer control |
+| Email is edited while old verified flag remains | Versioning and update flow prevent erroneous verification inheritance |
+| Token for an old channel version is presented after change | Rejected via version binding or invalidation mechanism |
+| Change A to B and then back to A | Do not automatically resurrect old challenges or verification results |
+| Same address appears on two accounts | Token affects only the exact account-channel relationship |
+| Registration verification token sent to recovery endpoint | Rejected for wrong purpose or scope |
+| Channel revoked after token issuance | Token does not continue granting privileges against current state |
+| Queued email arrives after channel changed | Endpoint still rejects invalidated token |
+| Two requests present the same token | Only one consumption succeeds |
+| Link scanner opens URL | Does not complete recovery or change credentials via GET |
+| User lost channel but holds permitted independent proof | Suitable recovery or channel-change branch exists without forcing codes to lost channel |
+| Only a suspected-compromised email remains | Do not treat multiple codes to the same email as independent evidence |
+| Account lacks verified contact but has another permitted recovery route | Do not enforce email requirement outside that branch's policy scope |
+| API or import tool sets verified directly | Only properly scoped authoritative sources and actors may produce that state |
 
-## 14. Ví dụ xuyên suốt: thêm kênh mới và recovery sau đó
+## 14. End-to-End Example: Adding a New Channel and Recovering Later
 
-Bình đang sử dụng tài khoản có passkey. Anh muốn thêm một email recovery mới.
+Binh uses an account with a passkey. He wants to add a new recovery email.
 
-Một trình tự phù hợp có thể là:
+An appropriate sequence could be:
 
-1. Bình chứng minh thẩm quyền thay đổi theo chính sách của tài khoản.
-2. Dịch vụ tạo bản ghi liên hệ mới ở trạng thái chờ với phiên bản xác định.
-3. Challenge xác minh được ràng buộc với tài khoản, bản ghi và đúng phiên bản.
-4. Bình trình bằng chứng nhận thông điệp; dịch vụ ghi kết quả xác minh.
-5. Sau các điều kiện kích hoạt cần thiết, kênh được phép dùng cho những hành động recovery đã quy định.
-6. Khi Bình mất thiết bị, hệ thống chọn kênh từ cấu hình này, không lấy một địa chỉ mới tùy ý từ biểu mẫu.
-7. Bằng chứng tiếp cận email được ghi vào hồ sơ, nhưng việc thay passkey và cấp session vẫn cần toàn bộ điều kiện recovery tương ứng.
-8. Nếu email bị thu hồi hoặc thay đổi trong lúc hồ sơ đang chạy, các quyết định liên quan được kiểm tra lại trước khi cấp quyền.
+1. Binh proves authority to make the change per account policy.
+2. The service creates a new contact record in a pending state with a specific version.
+3. The verification challenge binds to the account, record, and exact version.
+4. Binh presents proof of receiving the message; the service records the verification result.
+5. After required activation conditions, the channel is permitted for defined recovery actions.
+6. When Binh loses his device, the system selects the channel from this configuration, never taking an arbitrary new address from the form.
+7. Proof of email access is recorded on the attempt, while replacing the passkey and issuing a session still require satisfying all corresponding recovery conditions.
+8. If the email is revoked or changed while the attempt is in progress, relevant decisions are re-checked before granting authority.
 
-Nếu một người khác chỉ biết tên tài khoản của Bình và nhập email của họ, việc họ nhận được mã ở email ấy không cho phép họ thực hiện chuỗi trên.
+If someone else merely knows Binh's account name and enters their own email, receiving a code at that email does not allow them to carry out the sequence above.
 
-Yêu cầu kênh liên hệ đã xác minh chỉ có ý nghĩa khi giữ được cả **nguồn gốc liên kết, đúng giá trị đã xác minh và phạm vi quyền hiện hành**. Một cờ verified đơn lẻ không thay thế ba điều đó.
+The verified contact requirement is meaningful only when **linkage provenance, exact verified value, and current privilege scope** are preserved together. A standalone verified flag cannot replace those three properties.

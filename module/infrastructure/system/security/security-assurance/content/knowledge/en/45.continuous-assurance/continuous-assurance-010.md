@@ -1,190 +1,190 @@
-# Đo độ trưởng thành của Continuous Assurance: Từ kiểm tra rời rạc đến năng lực bảo đảm có bằng chứng
+# Measuring Continuous Assurance Maturity: From Ad-Hoc Checks to Evidence-Backed Assurance Capability
 
-## 1. Đặt vấn đề: độ trưởng thành là gì?
+## 1. Problem Statement: What Is Maturity?
 
-**Độ trưởng thành (maturity)** của một chương trình **continuous security assurance** là mức độ mà tổ chức **thiết kế, vận hành, đo lường, kiểm chứng và cải tiến được năng lực bảo đảm các mục tiêu bảo mật theo thời gian**, một cách lặp lại, có trách nhiệm và có bằng chứng đáng tin.
+**Maturity** of a **continuous security assurance** program is the degree to which an organization **designs, operates, measures, verifies, and improves its capability to assure security objectives over time**—repeatably, accountably, and with trustworthy evidence.
 
-Một chương trình có thể quét hàng triệu cấu hình mỗi ngày nhưng vẫn chưa trưởng thành nếu nó không biết **có bao nhiêu tài sản nằm ngoài công cụ**, không kiểm tra độ tin cậy của nguồn log, không gắn phát hiện với risk owner, hoặc đóng finding mà chưa retest. Ngược lại, một đội nhỏ có thể đạt mức trưởng thành đáng kể cho một **phạm vi hẹp nhưng quan trọng** nếu có claims rõ ràng, nguồn bằng chứng đáng tin, người chịu trách nhiệm, quy trình xử lý và năng lực nhận diện khi kết luận không còn hiệu lực.
+A program can scan millions of configurations daily and remain immature if it does not know **how many assets sit outside its tools**, fails to verify log-source reliability, fails to bind findings to risk owners, or closes findings without retesting. Conversely, a small team can reach notable maturity across a **narrow yet critical scope** if it holds clear claims, reliable evidence sources, accountable owners, structured workflows, and the ability to recognize when conclusions lose validity.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro và yêu cầu đến security controls, kiểm thử, audit, remediation và chương trình security assurance liên tục. **Đo độ trưởng thành** không phải làm đẹp một bảng xếp hạng. Đó là tìm ra **năng lực nào đáng tin, năng lực nào yếu, sai lệch nào ảnh hưởng đến kết luận bảo mật và đầu tư cải tiến ở đâu trước**.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is **evidence-backed evaluation** that systems meet security objectives, spanning risk analysis and requirements through security controls, testing, auditing, remediation, and continuous assurance. **Measuring maturity** is not about polishing a scorecard. It is about pinpointing **which capabilities are trustworthy, which are weak, which gaps affect security conclusions, and where to invest improvements first**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **maturity**, **control effectiveness**, **assurance coverage**, **security posture** và **compliance**.
-2. Thiết kế một mô hình **0–5 mức** với tiêu chí và bằng chứng cụ thể; hiểu đây là quy ước nội bộ chứ không phải cấp chứng nhận phổ quát.
-3. Đánh giá các chiều năng lực: governance, scope/inventory, claims, test, evidence, automation, vận hành, exceptions, remediation, independent review và improvement.
-4. Xác định mẫu số kiểm tra độc lập, freshness, độ tin cậy và phần không thể kết luận.
-5. Tính toán, trình bày **scorecard có điều kiện và rào chắn rủi ro**, tránh điểm trung bình che lỗi Critical.
-6. Thiết kế KPI, review cadence, cơ chế hiệu chỉnh giữa reviewer và đánh giá lại sau thay đổi.
-7. Đưa kết quả đánh giá thành roadmap cải tiến, có owner, tiêu chí thành công và retest.
-8. Áp dụng qua ví dụ cloud/SaaS, detection pipeline, DR, vendor assurance cùng mẫu YAML, JSON, SQL và pseudocode.
+1. Distinguish **maturity**, **control effectiveness**, **assurance coverage**, **security posture**, and **compliance**.
+2. Design a **0–5 level** model with concrete criteria and evidence anchors, recognizing it as an internal convention rather than universal certification.
+3. Assess capability dimensions: governance, scope/inventory, claims, tests, evidence, automation, operations, exceptions, remediation, independent review, and improvement.
+4. Establish independent denominator checks, freshness, trustworthiness, and inconclusive elements.
+5. Compute and present **conditional scorecards with risk gates**, preventing averages from masking Critical failures.
+6. Design KPIs, review cadences, inter-reviewer calibration, and change-triggered re-evaluations.
+7. Convert assessment outcomes into improvement roadmaps with owners, success criteria, and retesting.
+8. Apply concepts through cloud/SaaS, detection pipeline, DR, and vendor assurance examples alongside YAML, JSON, SQL, and pseudocode templates.
 
-## 2. Phân biệt maturity với những điều thường bị đánh đồng
+## 2. Distinguishing Maturity from Frequently Conflated Concepts
 
-| Đại lượng | Câu hỏi | Ví dụ quan sát | Không được suy ra |
+| Quantity | Question | Observed Example | Never Infer |
 | --- | --- | --- | --- |
-| **Process/capability maturity** | Chương trình có thể thực hiện bảo đảm một cách đáng tin, lặp lại và cải tiến ở mức nào? | Scope, owners, evidence, retest, review hoạt động | Maturity cao **không** có nghĩa mọi control PASS |
-| **Control effectiveness** | Một control cụ thể có đạt hiệu lực trong tình huống và thời gian kiểm thử không? | Negative test cho authorization, restore test | Một test PASS không chứng minh chương trình trưởng thành |
-| **Assurance coverage** | Bao nhiêu asset–control–claim pairs được đánh giá đủ bằng chứng? | 80/100 cặp được kiểm tra | Phần được quan sát không bằng toàn bộ population |
-| **Security posture/risk** | Hệ thống đang có những exposure, threat paths và residual risks nào? | IAM admin quá rộng, CVE bị khai thác | Điểm posture của scanner không là maturity rating |
-| **Compliance** | Nghĩa vụ được xác định là áp dụng có được đáp ứng không? | Obligation–control evidence mapping | “Trưởng thành L4” không miễn một nghĩa vụ pháp lý |
-| **Automation coverage** | Bao nhiêu kiểm tra có thể chạy tự động đúng phạm vi? | 90% scheduled checks automated | Nhiều scripts không chứng minh rules đúng |
-| **Audit readiness** | Có hồ sơ đúng phiên bản, nguồn, thời gian để auditor tái dựng không? | Evidence retrieval và review records | Có đủ tài liệu chưa chứng minh operating effectiveness |
+| **Process/capability maturity** | How reliably, repeatably, and improvable does the program deliver assurance? | Scope, owners, evidence, retests, reviews operate | High maturity **does not** mean all controls PASS |
+| **Control effectiveness** | Does a specific control work in tested scenarios and time windows? | Authorization negative tests, restore tests | One PASS test does not prove a mature program |
+| **Assurance coverage** | How many asset–control–claim pairs have sufficient evidence evaluated? | 80/100 pairs checked | Observed subset does not equal full population |
+| **Security posture/risk** | Which exposures, threat paths, and residual risks currently exist? | Over-broad IAM admin, exploited CVE | Scanner posture score is not a maturity rating |
+| **Compliance** | Are obligations determined applicable actually met? | Obligation–control evidence mappings | "Maturity L4" does not waive any legal duty |
+| **Automation coverage** | How many checks run automatically across the right scope? | 90% scheduled checks automated | Many scripts do not prove rules are right |
+| **Audit readiness** | Do versioned, sourced, timestamped records let auditors reconstruct conclusions? | Evidence retrieval and review records | Having docs does not prove operating effectiveness |
 
-### Hai ví dụ đối lập
+### Two Contrasting Examples
 
-**Ví dụ A — Tự động hóa rất cao, maturity thấp:** dashboard CSPM hiển thị `98% PASS` nhưng chỉ thu từ 60/80 cloud accounts. Không có người chịu trách nhiệm cho 20 accounts còn thiếu. Những controls bị bỏ sót cũng không tạo finding. Chương trình có năng lực quét nhưng **thiếu quản trị scope và kiểm soát blind spots**.
+**Example A — Very high automation, low maturity:** a CSPM dashboard reports `98% PASS` yet pulls from only 60/80 cloud accounts. Nobody owns the 20 missing accounts. Unchecked controls never open findings. The program has scanning automation yet **lacks scope governance and blind-spot controls**.
 
-**Ví dụ B — Maturity quy trình tốt, control vẫn FAIL:** đội có authoritative inventory, bộ test bao phủ tất cả accounts và mỗi ngày phát hiện một thiết lập IAM sai. Finding được ưu tiên, owner nhận trách nhiệm, containment được phê duyệt, remediation được retest; báo cáo nêu rõ FAIL trong lúc xử lý. **Sự trưởng thành thể hiện ở việc phát hiện và xử lý trung thực**, không phải điểm xanh tuyệt đối.
+**Example B — Strong process maturity while controls still FAIL:** a team maintains an authoritative inventory, test suites covering all accounts, and spots an IAM misconfiguration daily. Findings are prioritized, owners take accountability, containment gets approved, fixes get retested, and reports openly show FAIL during remediation. **Maturity shows in honest detection and handling**, not spotless green scores.
 
-**Nguyên tắc:** báo cáo maturity và kết quả security assurance **trên các trục riêng**, không biến một trục thành đại diện cho trục còn lại.
+**Principle:** report maturity and security assurance outcomes **on separate axes**, never letting one substitute for the other.
 
-## 3. Vì sao cần một mô hình đo được thay vì nhận xét “đã trưởng thành”?
+## 3. Why Use a Measurable Model Instead of Saying "We Are Mature"?
 
-Một nhận xét dựa trên cảm giác như “team đã làm rất tốt” không giúp xác định chi phí, chủ sở hữu hoặc rủi ro. Mô hình đo độ trưởng thành cần:
+A subjective remark like "the team is doing great" gives zero help on cost, ownership, or risk. A maturity measurement model needs:
 
-- **Ngôn ngữ chung** để các đội hiểu “đã định nghĩa”, “đã triển khai”, “đã kiểm chứng”, “được giám sát” khác nhau thế nào.
-- **Evidence anchors**: muốn công nhận một mức phải có chứng cứ quan sát được, không chỉ tuyên bố.
-- **Khả năng so sánh có kiểm soát** giữa kỳ, giữa dịch vụ tương đương và giữa các mảng capability.
-- **Ranh giới phạm vi** để mức L4 của một service không bị hiểu thành toàn tập đoàn L4.
-- **Quy tắc chống tô hồng**, ví dụ UNKNOWN, thiếu assets hoặc thiếu reviewer không thể được làm thành PASS.
-- **Khả năng chuyển thành hành động**: thiếu kiểm tra source-to-sink thì phải thiết kế canary, thiếu ownership phải bổ sung RACI.
-- **Khả năng tái dựng** khi evaluator, policy, tổ chức hoặc mô hình chấm điểm thay đổi.
+- **Shared vocabulary** so teams agree how "defined," "implemented," "verified," and "monitored" differ.
+- **Evidence anchors:** claiming a level requires observable evidence, not assertions alone.
+- **Controlled comparability** across periods, peer services, and capability areas.
+- **Scope boundaries** so one service's L4 is never mistaken for enterprise-wide L4.
+- **Anti-sugarcoating rules** preventing UNKNOWNs, missing assets, or missing reviewers from turning into PASS.
+- **Actionability:** missing source-to-sink checks points to building canaries; missing ownership points to adding RACI.
+- **Reproducibility** when evaluators, policies, organizations, or scoring models evolve.
 
-Điểm maturity là **một công cụ quản lý năng lực**, không phải sự bảo đảm tuyệt đối về an toàn, điều kiện chứng nhận hay dự báo chính xác số sự cố sẽ xảy ra.
+A maturity score is **a capability management tool**, not an absolute security guarantee, certification condition, or exact predictor of incident counts.
 
-## 4. Đo cái gì, cho ai, trong phạm vi nào?
+## 4. What Is Measured, For Whom, and Within What Scope?
 
-Đơn vị đánh giá cần xác định trước để không so sánh lệch:
+Define the unit of assessment upfront to avoid apples-to-oranges comparisons:
 
-| Chiều scope | Câu hỏi bắt buộc |
+| Scope Dimension | Mandatory Question |
 | --- | --- |
-| **Organizational entity** | Pháp nhân/đơn vị nào sở hữu và vận hành chương trình? |
-| **Service/business capability** | Hệ thống nào, mức độ trọng yếu theo BIA/risk? |
-| **Environment** | Production, staging, DR, cloud account, region nào? |
-| **Asset and control population** | Tổng cặp tài sản–control cần kiểm tra là bao nhiêu? |
-| **Assurance claims** | Top-level security goals nào cần chứng minh? |
-| **Assessment window** | Đánh giá kỳ nào; trạng thái nào được ghi nhận? |
-| **Baseline and rubric version** | Dùng tiêu chí chấm và control catalog phiên bản nào? |
-| **Dependencies** | Shared IdP, CI/CD, vendor, logging, KMS có được tính không? |
-| **Exclusions** | Đối tượng nào được loại trừ có căn cứ và ai phê duyệt? |
-| **Reviewer and authority** | Ai thu bằng chứng, chấm mức và phê duyệt kết quả? |
+| **Organizational entity** | Which legal entity/unit owns and operates the program? |
+| **Service/business capability** | Which systems, and what criticality per BIA/risk? |
+| **Environment** | Which production, staging, DR, cloud accounts, regions? |
+| **Asset and control population** | How many total asset–control pairs require checking? |
+| **Assurance claims** | Which top-level security goals need proof? |
+| **Assessment window** | Which period is assessed; which states are recorded? |
+| **Baseline and rubric version** | Which scoring criteria and control catalog versions apply? |
+| **Dependencies** | Are shared IdP, CI/CD, vendors, logging, KMS included? |
+| **Exclusions** | Which items are excluded with rationale and who approved? |
+| **Reviewer and authority** | Who collects evidence, scores levels, and approves results? |
 
-Một kết luận tốt có dạng:
+A solid conclusion reads:
 
-> “Đánh giá năng lực continuous assurance cho Payment API production tại các account thuộc inventory revision R17, trong kỳ 01–30/11, theo rubric v1.2. Các subprocessor chưa cung cấp evidence được ghi UNKNOWN và không tính là đã được đánh giá.”
+> "Continuous assurance capability assessment for Payment API production across accounts in inventory revision R17, from 11/01–11/30, under rubric v1.2. Subprocessors lacking delivered evidence are marked UNKNOWN and excluded from assessed counts."
 
-Nó tốt hơn câu “Doanh nghiệp đạt maturity 4/5” không có đơn vị, phạm vi hoặc mốc đo.
+That beats "Enterprise achieved 4/5 maturity" lacking units, scope, or timestamps.
 
-### Nên đo theo ba lớp
+### Measure Across Three Layers
 
-1. **Năng lực chương trình (capability):** quy trình, trách nhiệm, tiêu chí, phản ứng, cải tiến.
-2. **Khả năng hỗ trợ bằng chứng (assurability):** coverage, freshness, confidence, evidence provenance và khắc phục khoảng mù.
-3. **Kết quả an ninh thực tế (outcome):** controls PASS/FAIL, findings, incident performance, residual risks.
+1. **Program capability:** processes, accountability, criteria, response, improvement.
+2. **Assurability (evidence supportability):** coverage, freshness, confidence, provenance, and blind-spot closure.
+3. **Actual security outcomes:** PASS/FAIL controls, findings, incident performance, residual risks.
 
-Lớp 3 có thể xấu ngay cả khi lớp 1 trưởng thành, và **sự minh bạch của lớp 1** giúp tổ chức nhận diện lớp 3 sớm hơn.
+Layer 3 can look poor even when Layer 1 is mature, and **Layer 1 transparency** helps organizations spot Layer 3 issues earlier.
 
-## 5. Một maturity model 0–5 có tiêu chí rõ
+## 5. A 0–5 Maturity Model with Clear Criteria
 
-Có thể sử dụng một thang năng lực **0–5** dưới đây. Đây là **rubric đề xuất cho bài học**, không phải cấp độ chính thức của NIST, ISO, GSN hay mọi sản phẩm GRC.
+You can use the **0–5** capability scale below. This is an **educational rubric proposed for this lesson**, not an official tier from NIST, ISO, GSN, or any GRC product.
 
-| Mức | Tên đề xuất | Dấu hiệu có thể kiểm chứng | Giới hạn |
+| Level | Proposed Name | Verifiable Indicators | Limitations |
 | --- | --- | --- | --- |
-| **L0 — Absent** | Chưa hình thành | Không có owner/criteria hoặc không có cách chứng minh control | Có thể có thao tác riêng lẻ nhưng không thành năng lực |
-| **L1 — Ad hoc** | Phản ứng tình huống | Có kiểm tra thủ công nhưng phụ thuộc cá nhân, evidence thiếu chuẩn | Khó tái lập, khó biết scope và lần sau |
-| **L2 — Repeatable** | Lặp lại trong phạm vi | Có inventory/scope, checklist, owner và các kỳ kiểm tra nhất quán | Có thể chưa liên kết claims, automation hoặc quality gates đầy đủ |
-| **L3 — Defined & integrated** | Được chuẩn hóa và tích hợp | Baselines versioned, claims, RACI, risk-based process, evidence chain, findings/retest | Chưa nhất thiết đo hiệu quả và blind spots thường xuyên |
-| **L4 — Measured & controlled** | Được đo và quản lý theo dữ liệu | Coverage/freshness/test reliability được đo, event-driven invalidation, quality gates, independent challenge | Cần chứng minh vận hành qua nhiều chu kỳ, không chỉ demo |
-| **L5 — Adaptive & improving** | Thích nghi, cải tiến liên tục | Threat/change-driven priorities, feedback từ incident/retest, cải tiến được đo hiệu quả, stress-test evaluator | Không đồng nghĩa “không còn rủi ro” hoặc tự động 100% |
+| **L0 — Absent** | Unformed | No owners/criteria or no way to substantiate controls | Isolated ad-hoc actions may exist without systemic capability |
+| **L1 — Ad hoc** | Reactive | Manual checks depend on individuals; unstandardized evidence | Hard to reproduce, unclear scope and next cycle |
+| **L2 — Repeatable** | Scoped repeatability | Inventories/scopes, checklists, owners, and consistent check cycles exist | May lack full claim links, automation, or quality gates |
+| **L3 — Defined & integrated** | Standardized & integrated | Versioned baselines, claims, RACI, risk-based workflows, evidence chains, findings/retests | May not yet measure effectiveness and blind spots regularly |
+| **L4 — Measured & controlled** | Data-measured & governed | Coverage/freshness/test reliability measured, event-driven invalidation, quality gates, independent challenge | Must prove operation over multiple cycles, not just a demo |
+| **L5 — Adaptive & improving** | Adaptive, continuously improving | Threat/change-driven priorities, incident/retest feedback, measured improvement efficacy, evaluator stress tests | Never means "zero risk" or 100% automation |
 
-### Cách đọc đúng một mức
+### How to Read a Level Accurately
 
-**L2** không có nghĩa “mọi thứ ở mức trung bình”: nó nói một năng lực **có thể lặp lại được** nhưng chưa đủ khả năng chuẩn hóa và đo chất lượng theo L3/L4. **L5** đòi hỏi bằng chứng năng lực cải tiến và thích nghi, không chỉ việc dùng AI/automation.
+**L2** does not mean "mediocre at everything": it means capability is **repeatable** while lacking L3/L4 standardization and quality measurement. **L5** requires evidence of measurable improvement and adaptation, not merely buying AI/automation tools.
 
-**Điều kiện chung:** một mức chỉ được công nhận khi **mọi tiêu chí bắt buộc của mức đó và các mức trước** đã có evidence phù hợp. Không thể “nhảy” L1 lên L4 vì mua công cụ dashboard mặc dù chưa có scope hoặc owner.
+**General rule:** a level is recognized only when **all mandatory criteria of that level and all prior levels** have supporting evidence. You cannot "jump" from L1 to L4 by buying a dashboard tool while lacking scope or owners.
 
-## 6. Các chiều đo maturity cho Continuous Assurance
+## 6. Maturity Dimensions for Continuous Assurance
 
-Một mô hình cần chấm **theo chiều năng lực** thay vì dồn mọi vấn đề vào một con số.
+Models should score **by capability dimension** instead of collapsing everything into one number.
 
-| ID | Chiều năng lực | Câu hỏi trọng tâm | Ví dụ bằng chứng |
+| ID | Capability Dimension | Core Question | Example Evidence |
 | --- | --- | --- | --- |
-| **M01 Governance & accountability** | Ai quyết định scope, risk và mức assurance? | Charter, RACI, approval, review record |
-| **M02 Scope & authoritative inventory** | Tất cả cặp asset–control thuộc yêu cầu có được biết? | Cloud/CMDB reconciliation, service catalog |
-| **M03 Security claims & traceability** | Objectives/risks/requirements có nối tới tests và verdict? | Claim tree, control mapping, baselines |
-| **M04 Control test design** | Có test positive/negative/failure mode phù hợp? | Test specs, boundary/abuse-case results |
-| **M05 Evidence quality & lifecycle** | Evidence đúng nguồn, scope, kỳ và được bảo vệ? | Provenance, version, retrieval, integrity |
-| **M06 Timeliness & change awareness** | Khi có change, kết luận cũ bị invalidation đúng lúc? | Event triggers, SLA, freshness tests |
-| **M07 Automation & integration** | Máy thu/check gì, thiếu nguồn được xử lý thế nào? | Job logs, CI/CD gates, safe canaries |
-| **M08 Telemetry & self-assurance** | Program biết khi cảm biến/evaluator bị lỗi không? | Collector health, negative fixtures, coverage alarms |
-| **M09 Findings & verified remediation** | FAIL/UNKNOWN có owner và retest có chất lượng? | Finding↔change↔test↔closure chain |
-| **M10 Exceptions & risk decisions** | Rủi ro còn lại được phê duyệt đúng hạn/phạm vi? | Risk register, expiry, compensation test |
-| **M11 External dependencies** | Vendor/DR/privacy/contract evidence được đánh giá lại theo thay đổi? | SOC scope, DPA, restore tests, third-party reviews |
-| **M12 Independent challenge & improvement** | Ai phản biện, làm mới rubric và kiểm chứng cải tiến? | Calibrations, internal audit, postmortems |
+| **M01 Governance & accountability** | Who decides scope, risk, and assurance levels? | Charter, RACI, approvals, review logs |
+| **M02 Scope & authoritative inventory** | Are all required asset–control pairs known? | Cloud/CMDB reconciliation, service catalogs |
+| **M03 Security claims & traceability** | Do objectives/risks/requirements link to tests and verdicts? | Claim trees, control mappings, baselines |
+| **M04 Control test design** | Do positive/negative/failure-mode tests fit? | Test specs, boundary/abuse-case results |
+| **M05 Evidence quality & lifecycle** | Does evidence match source, scope, period, and protections? | Provenance, versions, retrieval, integrity |
+| **M06 Timeliness & change awareness** | On changes, do stale conclusions invalidate promptly? | Event triggers, SLAs, freshness tests |
+| **M07 Automation & integration** | What do machines collect/check, and how are missing sources handled? | Job logs, CI/CD gates, safe canaries |
+| **M08 Telemetry & self-assurance** | Does the program catch when sensors/evaluators fail? | Collector health, negative fixtures, coverage alarms |
+| **M09 Findings & verified remediation** | Do FAIL/UNKNOWN items get owners and quality retests? | Finding↔change↔test↔closure chains |
+| **M10 Exceptions & risk decisions** | Is residual risk approved within expiry/scope? | Risk registers, expirations, compensation tests |
+| **M11 External dependencies** | Are vendor/DR/privacy/contract evidence re-evaluated on change? | SOC scope, DPAs, restore tests, third-party reviews |
+| **M12 Independent challenge & improvement** | Who challenges, refreshes rubrics, and verifies improvements? | Calibrations, internal audits, postmortems |
 
-Có thể tách thêm chuyên ngành như IAM, cryptography hoặc detection engineering. Nhưng nếu mỗi đội tự sáng chế chiều và tên mức, rất khó so sánh hoặc quản lý chất lượng. Nên dùng **core rubric chung** và các **control-specific addenda**.
+Specialized addenda can extend into IAM, cryptography, or detection engineering. Yet if every team invents custom dimensions and level names, cross-comparisons and QA break down. Keep a **shared core rubric** plus **control-specific addenda**.
 
-## 7. M01 — Governance: không có chủ sở hữu thì không có assurance
+## 7. M01 — Governance: Without Ownership, There Is No Assurance
 
-Một chương trình trưởng thành phải quy định rõ:
+A mature program clearly designates:
 
-- **Risk owner** chịu trách nhiệm quyết định mức rủi ro còn lại.
-- **Control owner** định nghĩa control, scope, tiêu chí bắt buộc.
-- **Evidence producer** chịu trách nhiệm nguồn, chất lượng và lịch cung cấp.
-- **Evaluator/assessor** kiểm tra evidence theo criteria và công bố giới hạn.
-- **Business/service owner** xác nhận tác động và business acceptance khi cần.
-- **Legal/Compliance** xác định điều kiện áp dụng của nghĩa vụ pháp lý/hợp đồng.
-- **Independent reviewer/internal audit** kiểm tra phương pháp và tính đáng tin của một số claims.
+- **Risk owner** accountable for residual risk decisions.
+- **Control owner** defining controls, scope, and mandatory criteria.
+- **Evidence producer** accountable for sources, quality, and delivery schedules.
+- **Evaluator/assessor** verifying evidence against criteria and stating limits.
+- **Business/service owner** confirming impact and business acceptance where needed.
+- **Legal/Compliance** determining applicability of legal/contractual obligations.
+- **Independent reviewer/internal audit** inspecting methods and credibility of key claims.
 
-### Evidence theo cấp
+### Evidence by Level
 
-- **L1:** cá nhân security chạy kiểm tra khi có sự cố, không có ownership map ổn định.
-- **L2:** RACI và lịch review đã tồn tại; findings có người nhận.
-- **L3:** governance charter và versioned control ownership áp dụng nhiều dịch vụ.
-- **L4:** có decision logs, escalation SLA, kiểm tra việc phân quyền thực tế và audit quyền reviewer.
-- **L5:** lessons learned và thay đổi risk/business model dẫn tới cập nhật governance với evidence tác động.
+- **L1:** security individuals run checks during incidents with no stable ownership map.
+- **L2:** RACI and review schedules exist; findings receive assignees.
+- **L3:** governance charter and versioned control ownership span multiple services.
+- **L4:** decision logs, escalation SLAs, actual permission checks, and reviewer-authority audits exist.
+- **L5:** lessons learned and shifting risk/business models trigger governance updates backed by impact evidence.
 
-**Cạm bẫy:** văn bản RACI có đầy đủ nhưng các cảnh báo Critical không ai tiếp nhận. Reviewer phải nhìn **kết quả hoạt động**, không chỉ tài liệu.
+**Pitfall:** polished RACI docs sit on wikis while Critical alerts go unacknowledged. Reviewers must inspect **operational behavior**, not just documents.
 
-## 8. M02 — Scope và authoritative inventory: đo năng lực biết mẫu số
+## 8. M02 — Scope and Authoritative Inventory: Knowing the Denominator
 
-Muốn bảo đảm cloud logging, IAM hoặc vulnerability management, trước tiên phải biết các tài sản nào **phải** được kiểm tra.
+Before assuring cloud logging, IAM, or vulnerability management, you must know which assets **must** be checked.
 
-### Các trạng thái population
+### Population States
 
-- **Expected:** các asset–control pairs thuộc baseline, được xác định từ inventory có thẩm quyền.
-- **Observed:** các pairs công cụ kiểm tra thực sự thu được.
-- **Evaluated:** các pairs đã được áp tiêu chí và có kết quả hợp lệ.
-- **Verified PASS:** các pairs đủ bằng chứng và thỏa mandatory criteria.
-- **Unknown/uncovered:** pairs không có bằng chứng đủ hoặc không được quan sát.
+- **Expected:** asset–control pairs under baseline, resolved from authoritative inventory.
+- **Observed:** pairs checking tools actually reached.
+- **Evaluated:** pairs assessed against criteria with valid outcomes.
+- **Verified PASS:** pairs holding sufficient evidence and meeting mandatory criteria.
+- **Unknown/uncovered:** pairs lacking sufficient evidence or un-observed.
 
-Một biểu thức minh họa:
+An illustrative expression:
 
 \[
 \text{Coverage}_{\mathrm{verified}}=
-\frac{\#\text{PASS pairs hợp lệ}}{\#\text{expected in-scope pairs}}.
+\frac{\#\text{valid PASS pairs}}{\#\text{expected in-scope pairs}}.
 \]
 
-Nếu expected 120, observed 105, verified PASS 96:
+If expected is 120, observed is 105, and verified PASS is 96:
 
-- Observed coverage = 105/120 = **87,5%**.
+- Observed coverage = 105/120 = **87.5%**.
 - Verified PASS coverage = 96/120 = **80%**.
-- 15 pairs không quan sát **không** được loại khỏi mẫu số.
-- 9 pairs đã quan sát nhưng chưa PASS cần phân loại FAIL/UNKNOWN theo evidence.
+- The 15 unobserved pairs are **not** dropped from the denominator.
+- The 9 observed yet non-PASS pairs must classify as FAIL/UNKNOWN per evidence.
 
-### Maturity anchors
+### Maturity Anchors
 
-**L2:** đã có authoritative inventory và kiểm tra được trên một tập scope được xác định. **L3:** inventory gắn owner, service, baseline và có reconcile giữa cloud/org API, CMDB, CI/CD, SIEM. **L4:** có drift/missing-source alerts và đo độc lập expected-vs-observed. **L5:** thay đổi tài sản mới tự kích hoạt risk/control applicability, kiểm thử và review các gaps xuyên phạm vi.
+**L2:** authoritative inventory exists and checks run across defined scope. **L3:** inventory carries owners, services, baselines, and reconciles cloud/org APIs, CMDB, CI/CD, and SIEM. **L4:** drift/missing-source alerts operate and expected-vs-observed is measured independently. **L5:** new asset changes auto-trigger risk/control applicability, tests, and cross-scope gap reviews.
 
-**Mẫu số không đáng tin** làm vô hiệu những tỷ lệ xanh phía sau. Với hệ thống Critical, inventory gap lớn có thể là **maturity gate** ngăn nhận L4/L5 dù automation hoàn chỉnh.
+**An untrustworthy denominator** invalidates every green rate downstream. For Critical systems, major inventory gaps act as a **maturity gate** blocking L4/L5 regardless of automation polish.
 
-## 9. M03 — Claims, requirements và traceability
+## 9. M03 — Claims, Requirements, and Traceability
 
-Một chương trình maturity cao không chỉ báo “CSPM 95%” mà có thể nói **security claim nào đang được hỗ trợ bởi những phép thử nào và giả định nào**.
+High-maturity programs do not report "CSPM 95%"; they explain **which security claims are backed by which tests and assumptions**.
 
-### Chuỗi truy vết tối thiểu
+### Minimum Traceability Chain
 
 ```mermaid
 flowchart LR
@@ -194,326 +194,326 @@ flowchart LR
     G --> A["Assumptions & scope"]
     G --> T["Test criteria"]
     T --> E["Evidence + provenance"]
-    E --> V["Verdict theo asset, thời gian"]
+    E --> V["Verdict by asset, time"]
     V --> F["Finding / remediation / retest"]
     F --> G
 ```
 
-Một control có thể hỗ trợ nhiều claims, và một claim có thể phụ thuộc nhiều controls. Nếu assumption **“mọi cloud accounts được inventoried”** bị phản bác, phải tái đánh giá những claims về IAM, audit, backup, scanning và detection đang dựa vào nó.
+One control can support multiple claims, and one claim can rely on multiple controls. If the assumption **"all cloud accounts are inventoried"** fails, re-evaluate dependent IAM, audit, backup, scanning, and detection claims.
 
-### Các mức quan sát
+### Observable Tiers
 
-- L1: checklist và mô tả chung, chưa liên kết.
-- L2: control mapping theo service, có ID và test owner.
-- L3: objectives/risks → requirements → claims → evidence → verdict có version.
-- L4: dependency graph hỗ trợ impact analysis khi evidence/assumption thay đổi.
-- L5: program chủ động kiểm tra defeaters và cải thiện lập luận từ kết quả incident/threat modeling.
+- L1: checklists and prose descriptions, unlinked.
+- L2: controls mapped per service with IDs and test owners.
+- L3: versioned objectives/risks → requirements → claims → evidence → verdicts.
+- L4: dependency graphs enable impact analysis when evidence/assumptions shift.
+- L5: program proactively tests defeaters and refines arguments from incidents/threat models.
 
-**Đếm số controls trong catalog không phải đo traceability.** Phải chứng minh được đường suy luận trong các claim quan trọng.
+**Counting catalog controls does not measure traceability.** Prove the chain of reasoning across critical claims.
 
-## 10. M04 — Đánh giá năng lực thiết kế và thực hiện phép thử
+## 10. M04 — Assessing Test Design and Execution Capability
 
-Test coverage không chỉ là số lượng test cases. Một bộ test có thể luôn PASS vì chỉ kiểm tra **happy path**.
+Test coverage is more than test counts. Suites can stay 100% PASS solely by testing **happy paths**.
 
-| Cấp phép thử | Ví dụ | Giới hạn |
+| Check Level | Example | Limitation |
 | --- | --- | --- |
-| **Design review** | Chính sách yêu cầu MFA và least privilege | Chưa chắc đã triển khai |
-| **Configuration readback** | IAM policy/tenant setting tại thời điểm T | Chưa chứng minh hành vi với mọi đường truy cập |
-| **Positive test** | Actor được phép thực hiện thao tác hợp lệ | Không chứng minh unauthorized actor bị chặn |
-| **Negative/abuse-case test** | Tenant A không thể đọc dữ liệu tenant B | Chỉ bao phủ các kịch bản được thử |
-| **Failure-mode test** | Collector mất nguồn tạo cảnh báo/UNKNOWN | Phải thử an toàn, biết recovery behavior |
-| **Regression test** | Policy/parser thay đổi vẫn xử lý kịch bản cũ | Chất lượng phụ thuộc dữ liệu đại diện |
-| **End-to-end test** | Event nguồn → SIEM → alert receipt | Không tự chứng minh mọi event type |
-| **Independent retest** | Người khác tái hiện điều kiện với evidence mới | Cần tiêu chí và scope rõ |
+| **Design review** | Policy mandates MFA and least privilege | Unclear if implemented |
+| **Configuration readback** | IAM policy/tenant settings at time T | Does not prove behavior across all access paths |
+| **Positive test** | Authorized actor performs valid action | Does not prove unauthorized actors are blocked |
+| **Negative/abuse-case test** | Tenant A cannot read tenant B data | Covers only tested scenarios |
+| **Failure-mode test** | Missing collector source triggers alerts/UNKNOWN | Needs safe execution; tests recovery behavior |
+| **Regression test** | Policy/parser edits still handle prior cases | Quality relies on representative fixtures |
+| **End-to-end test** | Source event → SIEM → alert receipt | Does not automatically prove every event type |
+| **Independent retest** | Separate person reproduces checks with fresh evidence | Requires clear criteria and scope |
 
-### Chấm M04
+### Scoring M04
 
-- **L1:** test thủ công không ổn định, thiếu tiêu chí.
-- **L2:** bộ test tái lập được cho các controls ưu tiên.
-- **L3:** test có version, acceptance criteria và có positive/negative cases.
-- **L4:** đo test reliability, coverage theo threat scenarios, failure-mode, independent review.
-- **L5:** tests được điều chỉnh dựa trên incidents, threat intelligence phù hợp và phát hiện false negative bằng red-team/tabletop được phép.
+- **L1:** ad-hoc manual tests lacking criteria.
+- **L2:** repeatable tests for priority controls.
+- **L3:** versioned tests with acceptance criteria including positive/negative cases.
+- **L4:** measures test reliability, threat-scenario coverage, failure modes, independent reviews.
+- **L5:** tests adapt from incidents, relevant threat intelligence, and authorized red-team/tabletop false-negative hunts.
 
-**Không nên đánh giá test quality bằng “100% test PASS”**. Một test luôn PASS dù control bị disable là chỉ số **kiểm tra vô dụng**, không phải trưởng thành.
+**Never judge test quality by "100% test PASS."** A test always passing even when the control is turned off measures **worthless checking**, not maturity.
 
-## 11. M05 — Evidence quality, integrity và freshness
+## 11. M05 — Evidence Quality, Integrity, and Freshness
 
-Độ trưởng thành của evidence không chỉ là “có tệp PDF trong thư mục audit”.
+Evidence maturity is more than "PDFs saved in an audit folder."
 
-| Thuộc tính | Tiêu chí kiểm tra | Ví dụ bằng chứng |
+| Attribute | Verification Criterion | Example Evidence |
 | --- | --- | --- |
-| **Source/provenance** | Biết nguồn và quyền thu thập? | Cloud API path, test runner identity, collector version |
-| **Scope** | Phù hợp entity/service/assets/control? | Inventory revision và asset IDs |
-| **Timeliness** | Quan sát và đánh giá trong kỳ hợp lệ? | `observed_at`, `evaluated_at`, `valid_until` |
-| **Completeness** | Có thiếu asset/event types hoặc sampling bias? | Population reconciliation, gap register |
-| **Integrity** | Bảo vệ chống sửa/xóa không có thẩm quyền? | Versioning, hash, access/audit logs |
-| **Reliability** | Có kiểm chứng độc lập hoặc test hành vi? | Synthetic canary, negative test, reviewer |
-| **Reproducibility** | Một reviewer khác tái dựng được query/tiêu chí? | Test definition, rule version, raw evidence reference |
-| **Retention/retrieval** | Còn truy xuất được trong kỳ audit? | Retrieval test và policy |
-| **Limitations** | Những gì không biết được ghi rõ? | Unknowns và scope exclusions |
+| **Source/provenance** | Known origin and collection permissions? | Cloud API path, test runner identity, collector version |
+| **Scope** | Matches entity/service/assets/control? | Inventory revision and asset IDs |
+| **Timeliness** | Observed and evaluated inside valid window? | `observed_at`, `evaluated_at`, `valid_until` |
+| **Completeness** | Any missing assets/event types or sampling bias? | Population reconciliation, gap register |
+| **Integrity** | Protected against unauthorized edits/deletes? | Versioning, hashes, access/audit logs |
+| **Reliability** | Independent corroboration or behavioral tests? | Synthetic canaries, negative tests, reviewers |
+| **Reproducibility** | Can another reviewer reconstruct queries/criteria? | Test definitions, rule versions, raw evidence refs |
+| **Retention/retrieval** | Retrievable across the audit period? | Retrieval tests and policies |
+| **Limitations** | Unknowns explicitly documented? | Unknowns and scope exclusions |
 
-**L2:** lưu evidence có ID/time. **L3:** có metadata, version, scope, evidence index. **L4:** freshness/integrity/retrieval được giám sát và có kiểm thử; stale evidence gây re-evaluation. **L5:** cải tiến chất lượng từ các nguồn đối chiếu và red-team challenges đối với evidence pipeline.
+**L2:** stores evidence with IDs/timestamps. **L3:** carries metadata, versions, scope, and evidence index. **L4:** freshness/integrity/retrieval monitored and tested; stale evidence triggers re-evaluation. **L5:** quality improved via cross-source checks and red-team challenges against the evidence pipeline.
 
-### Quan trọng: dữ liệu hiện tại không thay lịch sử
+### Critical Rule: Present Data Does Not Replace History
 
-Nếu audit logging bị tắt từ ngày 1–3 và bật lại ngày 4, evidence ngày 5 không chứng minh không có sự kiện ngày 1–3. Tổ chức phải ghi **historical blind spot** và rủi ro liên quan.
+If audit logging was off from days 1–3 and turned back on day 4, day-5 evidence does not prove zero events on days 1–3. Record the **historical blind spot** and associated risk.
 
-Một bằng chứng có hash đúng **chỉ bảo đảm tính nhất quán với hash được ghi**, không chứng minh dữ liệu nguồn đầy đủ hoặc không bị giả mạo ngay từ đầu.
+A valid hash **only guarantees consistency with the recorded hash**, not that original source data was complete or unmanipulated upfront.
 
-## 12. M06 — Timeliness và năng lực nhận biết thay đổi
+## 12. M06 — Timeliness and Change Awareness
 
-**Continuous** đòi hỏi biết lúc nào bằng chứng cũ không còn đại diện, không phải chỉ đặt cron job.
+**Continuous** demands knowing when old evidence ceases to represent reality, not just setting cron jobs.
 
-### Những trigger quan trọng
+### Critical Triggers
 
-1. Cloud account/cluster/tenant hoặc workload mới.
+1. New cloud account/cluster/tenant or workload.
 2. IAM grants, federation trust, break-glass usage.
-3. Release mới, parser/detection rule hoặc runtime artifact đổi.
-4. Network ingress/egress, policy hoặc encryption key thay.
-5. Data processing purpose, data classification hoặc subprocessor đổi.
-6. Backup/DR dependencies hoặc BIA/RTO/RPO thay.
-7. Incident, exploited vulnerability, new active threat.
-8. Ngoại lệ hết hạn, remediation rollback hoặc finding tái phát.
-9. Evidence source mất, collector lag, API permission thay.
-10. Requirement/baseline/obligation được cập nhật có thẩm quyền.
+3. New release, parser/detection rule, or runtime artifact change.
+4. Network ingress/egress, policy, or encryption key edits.
+5. Data processing purpose, classification, or subprocessor shifts.
+6. Backup/DR dependencies or BIA/RTO/RPO edits.
+7. Incidents, exploited vulnerabilities, active new threats.
+8. Expired exceptions, remediation rollbacks, or recurring findings.
+9. Evidence source outages, collector lag, API permission changes.
+10. Authorized updates to requirements/baselines/obligations.
 
-### Bằng chứng maturity
+### Maturity Evidence
 
-- L2: chạy lại checks có lịch và biết ngày hết hạn review.
-- L3: có catalog trigger, owner và expiry/freshness policies.
-- L4: event-driven invalidation, đo thời gian từ trigger tới re-evaluation, cảnh báo khi mất nguồn.
-- L5: điều chỉnh tần suất/độ sâu theo rủi ro và hiệu quả phát hiện thực tế, học từ misses.
+- L2: re-runs scheduled checks and tracks review due dates.
+- L3: trigger catalog, owners, and expiry/freshness policies exist.
+- L4: event-driven invalidation, measures trigger-to-re-evaluation latency, alerts on source loss.
+- L5: adjusts check cadence/depth by risk and real detection performance, learning from misses.
 
-**Không gộp “time to detect security incident” với “time to invalidate stale assurance claim”**; chúng có liên quan nhưng đo mục tiêu khác nhau.
+**Never merge "time to detect security incident" with "time to invalidate stale assurance claim"**; they relate yet measure distinct goals.
 
-## 13. M07 — Automation và tích hợp an toàn
+## 13. M07 — Automation and Safe Integration
 
-Các cấp:
+Levels:
 
-| Cấp | Hành vi observable | Điểm cần kiểm tra |
+| Level | Observable Behavior | What to Inspect |
 | --- | --- | --- |
-| **L1** | Chạy script thủ công khi có audit | Người sửa script có thể sửa tiêu chí tùy ý? |
-| **L2** | Scheduled checks cho controls được chọn | Job có báo lỗi, ai nhận? |
-| **L3** | CI/CD/cloud/CMDB/GRC nối ID, version, evidence | Có phân biệt deployed vs verified? |
-| **L4** | On-change triggers, automated safe tests, evidence completeness gates | Missing data có thành UNKNOWN? |
-| **L5** | Adaptive prioritization, self-test evaluator, closed-loop retest có human oversight | Automation có giữ nguyên thẩm quyền risk/legal? |
+| **L1** | Manual script runs during audits | Can script editors alter criteria arbitrarily? |
+| **L2** | Scheduled checks for selected controls | Do failing jobs alert, and who owns them? |
+| **L3** | CI/CD/cloud/CMDB/GRC linked by ID, version, evidence | Distinguishes deployed vs verified? |
+| **L4** | On-change triggers, automated safe tests, evidence completeness gates | Does missing data become UNKNOWN? |
+| **L5** | Adaptive prioritization, evaluator self-tests, closed-loop retesting with human oversight | Does automation preserve risk/legal authority? |
 
-Một engine maturity cao **không được tự**:
+A high-maturity engine **must never autonomously**:
 
-- Chấp nhận rủi ro hoặc cấp ngoại lệ vượt quyền.
-- Tự khẳng định quy định pháp luật áp dụng.
-- Đóng finding chỉ vì PR merge hoặc CI xanh.
-- Cưỡng chế thay đổi phá hoại trên production khi chưa có runbook/approval.
-- Đưa raw secrets/dữ liệu khách hàng không cần thiết vào evidence store.
-- Tự biến test timeout, skipped hoặc missing source thành PASS.
+- Accept risk or grant exceptions beyond authority.
+- Self-declare legal applicability or compliance.
+- Close findings solely on PR merge or green CI.
+- Enforce destructive production edits without runbooks/approvals.
+- Dump unnecessary raw secrets/customer data into the evidence store.
+- Turn timeouts, skipped tests, or missing sources into PASS.
 
-Automation nên tăng **khả năng phát hiện và tốc độ phản ứng có bằng chứng**, không tạo “chiếc máy tạo dashboard xanh”.
+Automation should amplify **detection capability and evidence-backed response speed**, not create a "green dashboard factory."
 
-## 14. M08 — Health của chính hệ thống assurance
+## 14. M08 — Health of the Assurance System Itself
 
-Khi hệ thống theo dõi bị hỏng, dashboard vẫn có thể trông bình thường. **Self-assurance** là một chiều năng lực không thể bỏ qua.
+When the monitoring system breaks, dashboards can still appear normal. **Self-assurance** is an indispensable capability dimension.
 
-### Các failure modes cần test
+### Failure Modes to Test
 
-- Collector vẫn chạy nhưng parser mapping mất trường quan trọng.
-- Expected sources tăng nhưng connectors không được tạo.
-- Token thu evidence hết quyền; query trả rỗng và bị diễn giải là “không có lỗi”.
-- Một test suite bị skip khi nâng CI/CD runner.
-- Dashboard chỉ đếm items đã có kết quả nên không thấy những assets chưa được đánh giá.
-- Alert route bị mute hoặc không có on-call owner.
-- `valid_until` đã qua nhưng biểu tượng PASS vẫn còn.
-- Evaluator dùng baseline hoặc rule version đã bị thay.
-- Cùng identity/network gây **common-mode failure** cho control và hệ thống kiểm chứng.
+- Collector keeps running while parser drops critical fields.
+- Expected sources grow while connectors go uncreated.
+- Evidence-collection tokens lose permissions; empty queries get read as "zero violations."
+- A test suite gets skipped after a CI/CD runner upgrade.
+- Dashboards count only evaluated items, hiding unassessed assets.
+- Alert routes get muted or lack on-call owners.
+- `valid_until` passes while PASS badges stay lit.
+- Evaluators run modified baseline or rule versions.
+- Shared identity/network creates **common-mode failure** across controls and verification systems.
 
-### Maturity anchors
+### Maturity Anchors
 
-**L1:** chỉ phát hiện lỗi program khi có audit. **L2:** monitoring job status và log errors. **L3:** monitoring health, completeness và missing-source checks có owner. **L4:** failure injection có kiểm soát/negative fixtures và independent population reconciliation. **L5:** phát hiện systematic false assurances, cải tiến evaluator và kiểm chứng cả khả năng ứng phó khi assurance pipeline hỏng.
+**L1:** program failures caught only during audits. **L2:** monitors job status and error logs. **L3:** owned monitoring of health, completeness, and missing-source checks. **L4:** controlled fault injection/negative fixtures and independent population reconciliation. **L5:** catches systemic false assurances, refines evaluators, and proves resilience when assurance pipelines degrade.
 
-**Collector UP không chứng minh detector đúng semantics.** Test một event thật/được phép tới normalized record, analytic và alert receipt.
+**Collector UP does not prove semantic detection works.** Test real/authorized events end-to-end through normalized records, analytics, and alert receipts.
 
-## 15. M09 — Findings, remediation và vòng phản hồi
+## 15. M09 — Findings, Remediation, and Feedback Loops
 
-Mức trưởng thành không đo bằng số tickets đã đóng; nó đo **việc sai lệch được phát hiện, phân công, ưu tiên, sửa đúng nguyên nhân và xác minh hiệu quả**.
+Maturity is not measured by closed ticket counts; it measures **whether deviations are spotted, owned, prioritized, fixed at root cause, and verified effective**.
 
-### Các mốc khác nhau
+### Distinct Milestones
 
-- **Detected:** finding có bằng chứng ban đầu.
-- **Triaged:** xác nhận scope, risk, owner và duplicate/false positive với căn cứ.
-- **Planned:** remediation plan, acceptance criteria, change/rollback.
-- **Implemented:** sửa code/config/process đã triển khai.
-- **Pending verification:** chưa có retest đủ điều kiện.
-- **Verified:** evidence chứng minh mục tiêu được đạt trong scope.
-- **Closed verified:** reviewer có thẩm quyền chấp nhận closure.
-- **Reopened:** lỗi tái phát hoặc evidence mới cho thấy kết luận cũ không còn đúng.
+- **Detected:** finding has initial evidence.
+- **Triaged:** scope, risk, owner, and duplicate/false-positive status substantiated.
+- **Planned:** remediation plan, acceptance criteria, change/rollback ready.
+- **Implemented:** code/config/process fix deployed.
+- **Pending verification:** qualified retest not yet run.
+- **Verified:** evidence proves objective met in scope.
+- **Closed verified:** authorized reviewer approves closure.
+- **Reopened:** bug recurs or new evidence refutes prior conclusion.
 
-**L2** có ticket tracking; **L3** có finding–control–change–test mapping; **L4** đo time-to-verified-remediation, overdue High/Critical, recurrence và retest quality; **L5** đánh giá hiệu quả systemic fixes và ngăn lỗi cùng root cause xuất hiện ở assets mới.
+**L2** tracks tickets; **L3** links finding–control–change–test; **L4** measures time-to-verified-remediation, overdue High/Critical, recurrence, and retest quality; **L5** measures systemic fix efficacy and prevents same-root-cause bugs on new assets.
 
-Một PR merge không phải evidence đủ để chấm control PASS. Thậm chí rollback code **không tự phục hồi log, data integrity hoặc tokens đã bị lộ trong quá khứ**.
+A merged PR is insufficient evidence to mark a control PASS. Even code rollbacks **do not restore lost logs, data integrity, or previously exposed tokens**.
 
-## 16. M10 — Exceptions và quyết định rủi ro
+## 16. M10 — Exceptions and Risk Decisions
 
-Ngoại lệ chỉ cho phép sai khác theo **thẩm quyền, điều kiện, scope và thời hạn**; nó không làm baseline đổi theo ý người dùng.
+Exceptions allow deviations only within **authority, conditions, scope, and expiry**; they do not bend baselines at user discretion.
 
-### Kiểm tra maturity
+### Maturity Checks
 
-- Có quy trình **eligibility** trước khi cấp, bao gồm nghĩa vụ không thể tự miễn?
-- Risk owner khác người đề nghị khi mức rủi ro đòi hỏi?
-- `effective_at` / `expires_at` và timezone rõ?
-- Compensating controls đã **được kiểm thử**, có monitoring và invalidation triggers?
-- Khi tới expiry, automation có đổi trạng thái và escalation?
-- Renewal có fresh risk assessment, evidence, remediation milestones?
-- Findings vẫn hiển thị khi risk được accept?
-- Có đo **cumulative exposure/renewal count** để nhận diện exception debt?
-- Có phân biệt control FAIL, exception approved và compliance obligation?
+- Is there an **eligibility** check upfront, including non-waivable obligations?
+- Is the risk owner separate from the requester when risk demands?
+- Are `effective_at` / `expires_at` and timezones clear?
+- Were compensating controls **tested**, monitored, and given invalidation triggers?
+- On expiry, does automation change status and escalate?
+- Do renewals require fresh risk assessments, evidence, and remediation milestones?
+- Do findings stay visible while risk is accepted?
+- Do you track **cumulative exposure/renewal counts** to spot exception debt?
+- Are control FAIL, approved exception, and compliance obligations clearly distinguished?
 
-### Cấp năng lực
+### Capability Tiers
 
-- L1: ngoại lệ qua email không có hạn.
-- L2: đăng ký ngoại lệ và owner/expiry.
-- L3: policy, authority, bù trừ, remediation/exit plan và audit log.
-- L4: expiry/condition monitoring, renewal review, exception debt metrics.
-- L5: nguồn rủi ro ngoại lệ lặp lại được xử lý ở cấp hệ thống và có evidence cải tiến.
+- L1: email exceptions with no expiry.
+- L2: exception register with owners/expirations.
+- L3: policies, authorities, compensating controls, remediation/exit plans, and audit logs.
+- L4: expiry/condition monitoring, renewal reviews, exception-debt metrics.
+- L5: recurring exception drivers eliminated systemically with evidence of improvement.
 
-**Risk acceptance không chứng minh control đạt và không tự hợp pháp hóa vi phạm luật.** Phải tách outcome bảo mật khỏi governance decision.
+**Risk acceptance does not prove controls pass and never legalizes statutory violations.** Separate security outcomes from governance decisions.
 
-## 17. M11 — Phụ thuộc bên ngoài: vendor, data và recovery
+## 17. M11 — External Dependencies: Vendors, Data, and Recovery
 
-Continuous assurance thường có **shared responsibility**. Một nhà cung cấp có báo cáo SOC 2 còn hạn không có nghĩa customer IAM, SIEM, data flows hoặc DR đã được bảo đảm.
+Continuous assurance often spans **shared responsibility**. A vendor's valid SOC 2 report does not assure customer IAM, SIEM, data flows, or DR.
 
-### Các trường hợp phải đánh giá
+### Cases Requiring Evaluation
 
-- SOC 2 report scope và kỳ đánh giá; exclusions, carve-outs và **CUECs**.
-- Chứng chỉ ISO có đúng dịch vụ/pháp nhân/vùng hệ thống và thời gian không.
-- DPA, subprocessor, data residency, remote support và việc sử dụng dữ liệu mới.
-- Customer-side controls: IAM, logging, encryption, backup, recovery test.
-- Vendor incidents, thay đổi product hoặc nhà cung cấp phụ.
-- Exit capability và khả năng truy xuất evidence khi vendor thay portal.
-- Nghĩa vụ pháp lý/hợp đồng chỉ sau khi có **applicability review** đúng điều kiện.
+- SOC 2 report scope and review period; exclusions, carve-outs, and **CUECs**.
+- Whether ISO certs match exact services/legal entities/regions and dates.
+- DPAs, subprocessors, data residency, remote support, and new data uses.
+- Customer-side controls: IAM, logging, encryption, backups, recovery tests.
+- Vendor incidents, product updates, or fourth-party changes.
+- Exit capability and evidence retrieval if vendors alter portals.
+- Legal/contractual obligations only after proper **applicability reviews**.
 
-### Maturity anchors
+### Maturity Anchors
 
-- L2: inventory vendors quan trọng, báo cáo và hạn review.
-- L3: shared control map, evidence scopes, named owners và trigger thay đổi.
-- L4: vendor/customer evidence được đối chiếu, đo freshness/gaps và kiểm thử continuity/exit khi liên quan.
-- L5: điều chỉnh assurance theo dependency concentration, supplier incidents và học từ reassessment failures.
+- L2: inventory critical vendors, reports, and review due dates.
+- L3: shared control maps, evidence scopes, named owners, and change triggers.
+- L4: vendor/customer evidence reconciled, freshness/gaps measured, continuity/exit tested where relevant.
+- L5: assurance adapts to dependency concentration, supplier incidents, and reassessment lessons.
 
-**Không dùng sự thiếu bằng chứng của vendor làm bằng chứng “không có vấn đề”.** Ghi UNKNOWN và quyết định rủi ro có giới hạn.
+**Never treat missing vendor evidence as "no issues."** Record UNKNOWN and make bounded risk decisions.
 
-## 18. M12 — Independent challenge và cải tiến có thể đo
+## 18. M12 — Independent Challenge and Measurable Improvement
 
-Maturity cần được **thử thách bởi người không chỉ quan tâm điểm đẹp**.
+Maturity must be **challenged by people who care about truth over flattering scores**.
 
-### Các phương pháp
+### Methods
 
-1. **Evidence sampling** độc lập: lấy mẫu từ authoritative population, không chỉ từ danh sách PASS.
-2. **Rubric calibration:** hai reviewers chấm cùng một tập findings và giải thích mức khác nhau.
-3. **Negative fixtures:** đặt control giả định FAIL, quan sát evaluator có phát hiện.
-4. **Defeater review:** đặt phản ví dụ: “Làm sao tất cả checks PASS mà top-level claim vẫn sai?”.
-5. **Incident learning:** dùng missed detections hoặc failed recoveries để sửa model/test.
-6. **Versioned assessments:** lưu rubric, baseline, evaluator version; không sửa kết quả cũ mất lịch sử.
-7. **Value realization:** theo dõi việc cải tiến có giảm UNKNOWN, tăng coverage/retest reliability hoặc giảm repeat findings không.
-8. **Independent assurance:** audit/review xác định claims thật sự được evidence hỗ trợ, ghi dissent và giới hạn.
+1. Independent **evidence sampling**: sample from the authoritative population, not just PASS lists.
+2. **Rubric calibration:** have two reviewers independently score the same records and reconcile discrepancies.
+3. **Negative fixtures:** intentionally fail controls and check if evaluators catch them.
+4. **Defeater reviews:** pose counterexamples: "How could every check PASS while the top-level claim is still false?"
+5. **Incident learning:** feed missed detections or failed recoveries back into models/tests.
+6. **Versioned assessments:** preserve rubrics, baselines, evaluator versions; never overwrite old scores cleanly.
+7. **Value realization:** check whether improvements cut UNKNOWNs, raise coverage/retest reliability, or curb repeat findings.
+8. **Independent assurance:** audits/reviews confirm which claims evidence truly supports, recording dissent and limits.
 
-Ở **L5**, phải có bằng chứng rằng phản biện **dẫn tới thay đổi có hiệu quả**, không chỉ số lần họp hoặc số kiến nghị.
+At **L5**, prove challenges **drove effective changes**, not merely meeting counts or recommendation lists.
 
-## 19. Tách capability scoring khỏi kết quả control
+## 19. Separating Capability Scoring from Control Outcomes
 
-Một cách quản trị bền vững là duy trì **hai bảng song song**:
+A sustainable governance model maintains **two parallel views**:
 
-| Bảng | Nội dung | Quyết định hỗ trợ |
+| View | Contents | Decisions Supported |
 | --- | --- | --- |
-| **Maturity profile** | M01...M12, mức 0–5, evidence anchors và reviewer confidence | Nên đầu tư cải tiến năng lực nào? |
-| **Security assurance results** | Control/claim PASS, FAIL, UNKNOWN, exceptions, risk/materiality | Có thể tin vào trạng thái kiểm soát nào, phải sửa gì ngay? |
+| **Maturity profile** | M01...M12, 0–5 levels, evidence anchors, and reviewer confidence | Which capability investments to fund? |
+| **Security assurance results** | Control/claim PASS, FAIL, UNKNOWN, exceptions, risk/materiality | Which control states are trustworthy, and what needs urgent fixing? |
 
-Ví dụ một đội đạt **M09/L4** vì luôn phát hiện, gán owner và retest findings đúng cách, nhưng một vulnerability Critical chưa được sửa nên **claim kiểm soát đó vẫn FAIL**. Không nên hạ maturity M09 xuống L0 vì có finding đang mở, cũng không nên dùng M09/L4 để báo rủi ro đã được chấp nhận.
+For example, a team earns **M09/L4** by consistently detecting, assigning, and properly retesting findings, yet an unfixed Critical vulnerability leaves **that control claim FAILING**. Never drop M09 to L0 over an open finding, and never use M09/L4 to claim risk was accepted.
 
-Ngược lại, một đội không thấy finding nào trong sáu tháng có thể rất yếu ở M02 và M08 vì **không thấy tài sản/đường lỗi**. “Không có FAIL” chưa đủ chứng minh năng lực kiểm tra.
+Conversely, a team seeing zero findings in six months may be very weak in M02 and M08 because **it cannot see assets or failure paths**. "Zero FAILs" does not prove mature checking.
 
-## 20. Cách thiết kế rubric có evidence anchors
+## 20. Designing Rubrics with Evidence Anchors
 
-Mỗi chỉ tiêu maturity phải biến từ tuyên bố chung thành **thực hành quan sát được**.
+Each maturity criterion must translate from vague prose into **observable practice**.
 
-### Ví dụ chi tiết: rubric cho M02 — inventory
+### Detailed Example: Rubric for M02 — Inventory
 
-| Level | Điều kiện tối thiểu | Bằng chứng cần trình |
+| Level | Minimum Condition | Required Evidence |
 | --- | --- | --- |
-| **L0** | Không có inventory/owner | Không tìm thấy baseline/scope hợp lệ |
-| **L1** | Một số nguồn lập danh sách thủ công | Danh sách rời rạc, người giữ |
-| **L2** | Có danh mục tài sản trong scope, owner và kỳ review | Inventory version, trách nhiệm, sample |
-| **L3** | Có chuẩn IDs, xác định expected population, đối chiếu >=2 nguồn phù hợp | Organization API/CMDB/SIEM diff + quyết định xử lý |
-| **L4** | Có trigger tài sản mới, đo missing-source/coverage và kiểm soát mất nguồn | Alert test, logs, trend qua nhiều kỳ |
-| **L5** | Reassessment tự kích hoạt claims và systemic improvements sau misses | Dependency graph, before-after evidence của cải tiến |
+| **L0** | No inventory/owners | No valid baseline/scope found |
+| **L1** | Some ad-hoc manual lists | Scattered lists, informal keepers |
+| **L2** | Scoped asset catalog, owners, and review cadence | Inventory versions, accountability, samples |
+| **L3** | Canonical IDs, expected population defined, ≥2 independent sources reconciled | Org API/CMDB/SIEM diffs + resolution decisions |
+| **L4** | New-asset triggers, missing-source/coverage metrics, source-loss controls | Alert tests, logs, multi-period trends |
+| **L5** | Asset shifts auto-trigger claim reassessments and systemic fixes after misses | Dependency graphs, before–after improvement evidence |
 
-Không nên chấm L4 chỉ vì “có tính năng reconcile trong sản phẩm”. Phải có **bằng chứng tính năng đang vận hành**, phát hiện được thiếu nguồn thật/giả lập và có owner xử lý.
+Never award L4 merely because "the tool has a reconciliation feature." Require **evidence the feature operates**, catches real/simulated missing sources, and routes to owners.
 
-### Ví dụ: rubric cho M05 — evidence
+### Example: Rubric for M05 — Evidence
 
-| Level | Điều kiện |
+| Level | Condition |
 | --- | --- |
-| L0 | Không có evidence truy xuất được |
-| L1 | Có ảnh chụp/file thủ công, thiếu scope và timestamp |
-| L2 | Có evidence IDs, owners, thời gian và phạm vi cơ bản |
-| L3 | Versioned test definitions, provenance, baseline/control/asset linking |
-| L4 | Freshness, retrieval, integrity/coverage checks được thực hiện và có phản ứng |
-| L5 | Independence/contradiction testing và cải tiến evidence reliability có đo hiệu quả |
+| L0 | No retrievable evidence |
+| L1 | Manual screenshots/files lacking scope and timestamps |
+| L2 | Evidence IDs, owners, basic timestamps, and scope |
+| L3 | Versioned test definitions, provenance, baseline/control/asset linkage |
+| L4 | Freshness, retrieval, integrity/coverage checks active and acted upon |
+| L5 | Independence/contradiction testing and measurable evidence-reliability improvements |
 
-**Evidence anchors nên tránh dùng ngưỡng số tùy tiện** như “muốn L4 phải có 50 dashboards” nếu không chứng minh ngưỡng đó liên quan năng lực thực.
+**Evidence anchors should avoid arbitrary numeric quotas** like "L4 requires 50 dashboards" unless linked directly to real capability.
 
-## 21. Phương pháp chấm mức: evidence first, không tự xếp hạng
+## 21. Scoring Methodology: Evidence First, Not Self-Rating
 
-Maturity 0–5 là **thang thứ bậc (ordinal)**: L4 biểu thị một tập năng lực khác và cao hơn L3 theo rubric, **không có nghĩa “gấp đôi L2”**. Phương pháp chính nên là **đánh giá theo tiêu chí và bằng chứng**, không chỉ tính trung bình số.
+Maturity 0–5 is an **ordinal scale**: L4 denotes a distinct, higher capability set than L3 per rubric, **not "twice L2."** Primary scoring should rely on **criteria and evidence**, not blind arithmetic averaging.
 
-### Quy trình cho từng chiều
+### Per-Dimension Process
 
-1. Xác định **scope và kỳ**, ví dụ M02 cho Payment API production trong 30 ngày.
-2. Đọc **rubric version** và các điều kiện bắt buộc từ L0 tới L5.
-3. Thu evidence cho những thực hành đã vận hành, **không chỉ tài liệu thiết kế**.
-4. Xem **coverage**: các assets/teams/risk tiers nào thực sự được áp dụng.
-5. Xem **freshness** và lịch sử vận hành qua các chu kỳ có liên quan.
-6. Ghi **missing, contradictory, stale evidence** và những ngoại lệ có ảnh hưởng.
-7. Chọn **mức cao nhất mà mọi điều kiện bắt buộc đến mức đó được chứng minh**.
-8. Ghi **assessor confidence, limitations, evidence IDs và reviewer sign-off**.
-9. Khi một điều kiện chỉ đạt ở pilot, ghi mức **theo pilot** thay vì gán cả tổ chức.
-10. Lập action để tăng đúng năng lực chưa đạt, có tiêu chí chấp nhận và retest.
+1. Define **scope and period**, e.g., M02 for Payment API production over 30 days.
+2. Read the **rubric version** and mandatory gates from L0 through L5.
+3. Gather evidence of **operational practices**, not just design docs.
+4. Check **coverage**: which assets/teams/risk tiers actually apply it.
+5. Check **freshness** and multi-cycle operational history where relevant.
+6. Record **missing, contradictory, stale evidence**, and impacting exceptions.
+7. Assign the **highest level where every mandatory condition through that level is proven**.
+8. Record **assessor confidence, limitations, evidence IDs, and reviewer sign-off**.
+9. When a condition holds only in a pilot, score **as pilot** rather than org-wide.
+10. Assign actions for unmet capabilities with acceptance criteria and retesting.
 
-### Ba nhãn tách biệt
+### Three Distinct Labels
 
-- **Assessed level:** mức được chứng minh cho phạm vi.
-- **Target level:** mức tổ chức muốn đạt trong tương lai.
-- **Unverified claimed level:** mức do nhóm tự khai, chưa có bằng chứng.
+- **Assessed level:** level proven for the scope.
+- **Target level:** level the organization aims to reach.
+- **Unverified claimed level:** self-claimed level lacking evidence.
 
-Không làm mất chữ **unverified** khi hiển thị dashboard. Nếu không thể đánh giá do evidence thiếu, ghi **NOT_ASSESSED/INDETERMINATE** với nguyên nhân; đừng tự xếp L0 cho một nhóm chỉ vì auditor không có quyền đọc, cũng đừng cho L4 vì nhóm nói “đã làm”.
+Never strip the word **unverified** on dashboards. If insufficient evidence prevents scoring, mark **INDETERMINATE/NOT_ASSESSED** with reasons; never assign L0 simply because auditors lacked read permissions, nor L4 because a team said "we do it."
 
-## 22. Cơ chế rào chắn: ngăn điểm tổng hợp che lỗ hổng nền tảng
+## 22. Gating Mechanisms: Preventing Composite Scores from Masking Foundational Gaps
 
-Một số năng lực là **điều kiện tiên quyết** của các mức trưởng thành cao. Ví dụ:
+Certain capabilities are **prerequisites** for higher maturity:
 
-- Không có authoritative inventory thì không thể tuyên bố control coverage toàn scope.
-- Không có evidence provenance/freshness thì các con số PASS không có cơ sở đủ tin cậy.
-- Không có self-monitoring thì hệ thống evaluator có thể báo xanh giả khi sensor chết.
-- Không có người chịu trách nhiệm xử lý findings thì monitoring không tạo được vòng assurance khép kín.
-- Không có quyền review độc lập cho rủi ro Critical thì quyết định có thể thiếu kiểm tra đối kháng.
+- Without authoritative inventory, full-scope control coverage cannot be claimed.
+- Without evidence provenance/freshness, PASS numbers lack credible footing.
+- Without self-monitoring, evaluators can stay falsely green when sensors die.
+- Without accountable finding owners, monitoring never closes the assurance loop.
+- Without independent review rights on Critical risks, decisions lack adversarial checks.
 
-### Gating policy minh họa
+### Illustrative Gating Policy
 
-Theo **chính sách giả định cho hệ thống Critical**, có thể đặt:
+Under a **fictional policy for Critical systems**, you could set:
 
-| Điều kiện | Rule để tuyên bố mức tổng của một service |
+| Condition | Rule for Publishing Service Overall Level |
 | --- | --- |
-| M02 Scope/Inventory chưa chứng minh đạt L3 | Không tuyên bố tổng thể L4+ |
-| M05 Evidence Quality chưa chứng minh đạt L3 | Không tuyên bố tổng thể L4+ |
-| M08 Self-assurance chưa chứng minh đạt L3 | Không tuyên bố tổng thể L4+ |
-| Critical claims có evidence UNKNOWN | Hiển thị rõ “critical assurance gap”, không xếp outcome PASS |
-| Mandatory legal obligation chưa được review | Không dùng maturity score làm kết luận compliance |
-| Một chiều không có evidence đủ | Report INDETERMINATE cho chiều đó; không âm thầm loại khỏi profile |
+| M02 Scope/Inventory not proven at L3 | Cannot declare overall L4+ |
+| M05 Evidence Quality not proven at L3 | Cannot declare overall L4+ |
+| M08 Self-Assurance not proven at L3 | Cannot declare overall L4+ |
+| Critical claims have UNKNOWN evidence | Clearly flag "critical assurance gap"; disallow PASS |
+| Mandatory legal obligation unreviewed | Never use maturity scores as compliance conclusions |
+| Dimension lacks sufficient evidence | Report INDETERMINATE for that dimension; never drop from profile |
 
-Các gate là **quy ước đánh giá nội bộ**, không phải bắt buộc của NIST hay ISO. Một tổ chức có thể yêu cầu nhiều hoặc ít hơn, nhưng phải ban hành **trước kỳ đánh giá**, áp dụng nhất quán và bảo đảm tính có căn cứ.
+Gates are **internal assessment conventions**, not NIST or ISO mandates. Organizations may tighten or relax them, provided rules are **published pre-assessment**, applied consistently, and substantiated.
 
-**Điều quan trọng:** gate trưởng thành **khác** gate rủi ro bảo mật. Một ứng dụng có maturity L4 trong quy trình khắc phục vẫn có thể phải dừng phát hành vì một lỗ hổng Critical đang bị khai thác. Kết luận risk vẫn phải hiển thị riêng.
+**Key distinction:** maturity gates **differ** from security risk gates. An app with L4 remediation-process maturity may still need a release freeze due to an actively exploited Critical vulnerability. Risk outcomes remain displayed separately.
 
-## 23. Điểm tổng hợp chỉ là phép hỗ trợ, không thay maturity profile
+## 23. Composite Scores Are Descriptive Aids, Never Replacements for Profiles
 
-Một số chương trình muốn tạo **chỉ số mô tả** để theo dõi xu hướng. Có thể sử dụng trung bình có trọng số như công cụ phụ trợ với cảnh báo rõ về tính ordinal:
+Some programs want a **descriptive index** to watch trends. Weighted averages can assist with explicit warnings about ordinality:
 
 \[
 S_{\mathrm{illustrative}}
@@ -521,399 +521,399 @@ S_{\mathrm{illustrative}}
 \quad w_i>0,\quad L_i\in\{0,1,2,3,4,5\}.
 \]
 
-Do các mức 0–5 không phải một khoảng đo vật lý, \(S\) **không phải maturity level chính thức** và không được diễn giải “L4 tốt hơn L2 đúng 2 lần”. Nó chỉ là **chỉ số nội bộ để mô tả profile theo cùng một rubric**, cần đi cùng các gates, confidence và distribution.
+Because levels 0–5 are not equal physical intervals, \(S\) **is not an official maturity level** and must never be read as "L4 is exactly 2x better than L2." It is only an **internal descriptive index across a profile under one rubric**, paired with gates, confidence, and distributions.
 
-### Ví dụ số học
+### Numerical Example
 
-Một dịch vụ Critical được đánh giá 7 chiều trọng tâm:
+A Critical service is assessed across 7 core dimensions:
 
-| Chiều | Mức được chứng minh | Trọng số minh họa | Đóng góp |
+| Dimension | Proven Level | Illustrative Weight | Contribution |
 | --- | ---: | ---: | ---: |
-| M01 Governance | 3 | 0,15 | 0,45 |
-| M02 Inventory | 2 | 0,20 | 0,40 |
-| M03 Claims | 3 | 0,15 | 0,45 |
-| M04 Test design | 4 | 0,15 | 0,60 |
-| M05 Evidence quality | 2 | 0,15 | 0,30 |
-| M09 Remediation | 3 | 0,10 | 0,30 |
-| M08 Self-assurance | 1 | 0,10 | 0,10 |
-| **Tổng** | — | **1,00** | **2,60** |
+| M01 Governance | 3 | 0.15 | 0.45 |
+| M02 Inventory | 2 | 0.20 | 0.40 |
+| M03 Claims | 3 | 0.15 | 0.45 |
+| M04 Test design | 4 | 0.15 | 0.60 |
+| M05 Evidence quality | 2 | 0.15 | 0.30 |
+| M09 Remediation | 3 | 0.10 | 0.30 |
+| M08 Self-assurance | 1 | 0.10 | 0.10 |
+| **Total** | — | **1.00** | **2.60** |
 
-Chỉ số mô tả là **2,60**. Không nên làm tròn thành “đạt L3” vì **inventory L2, evidence L2 và self-assurance L1** là các điểm yếu nền tảng.
+The descriptive index is **2.60**. Do not round up to "achieved L3" because **L2 inventory, L2 evidence, and L1 self-assurance** are foundational weaknesses.
 
-Theo **gating policy minh họa ở mục 22**, chương trình **chưa đủ điều kiện tuyên bố tổng thể L4+**. Nếu tổ chức quy định mức tổng **không được vượt mức thấp nhất của các năng lực Critical gate**, nó chỉ có thể công bố **tổng mức tối đa L1** trong trường hợp này, **không được gọi 2,60 là mức chứng nhận**. Cách chấm nghiêm này phù hợp khi muốn bảo thủ, nhưng phải công bố quy tắc trước kỳ đánh giá.
+Under the **illustrative gating policy in Section 22**, the program **is ineligible to declare overall L4+**. If policy caps overall levels at **the lowest Critical gate**, it can publish **max overall L1** here—**never calling 2.60 a certified level**. Strict capping suits conservative governance when rules are announced before assessment.
 
-### Nên trình bày kết quả thế nào?
+### How Should Results Be Presented?
 
-- **Profile:** L3/L2/L3/L4/L2/L3/L1 theo các chiều và scope.
-- **Critical gaps:** M02, M05 và M08, có owner và kế hoạch.
-- **Descriptive index:** 2,60, chỉ để theo dõi nội bộ nếu có ích.
-- **Gate verdict:** chưa đủ điều kiện tuyên bố mức tổng cao; mức tổng nếu áp dụng tính theo policy riêng.
-- **Security outcomes:** tỷ lệ control PASS/FAIL/UNKNOWN và critical risk exposures ở một bảng khác.
+- **Profile:** L3/L2/L3/L4/L2/L3/L1 across dimensions and scope.
+- **Critical gaps:** M02, M05, and M08, with owners and plans.
+- **Descriptive index:** 2.60, strictly for internal tracking if helpful.
+- **Gate verdict:** ineligible for high overall rating; overall tier computed per explicit policy.
+- **Security outcomes:** control PASS/FAIL/UNKNOWN rates and critical risk exposures in a separate panel.
 
-Một tổ chức có thể **không dùng chỉ số tổng** và chỉ công bố maturity heatmap/profile. Đây thường là lựa chọn an toàn hơn khi quy mô và loại dịch vụ khác nhau nhiều.
+Organizations may **skip composite scores altogether** and publish only maturity heatmaps/profiles—often safer when service scales and types vary widely.
 
-## 24. Trọng số, scope và so sánh giữa các đội
+## 24. Weights, Scope, and Cross-Team Comparisons
 
-Trọng số (nếu có) nên được thiết kế theo **rủi ro và mục đích ra quyết định**, được phê duyệt, version hóa và ổn định trong kỳ.
+Weights (if used) should reflect **risk and decision goals**, stay approved, versioned, and stable within periods.
 
-### Những bẫy so sánh
+### Comparison Traps
 
-- Dịch vụ A chạy public APIs xử lý dữ liệu nhạy cảm; dịch vụ B là static documentation site. Không nhất thiết có cùng target maturity ở tất cả các chiều.
-- Team A đánh giá toàn bộ cloud organization; team B chỉ đánh giá một pilot. Không thể so A và B như hai population tương đương.
-- Team A ghi UNKNOWN trung thực, team B loại assets thiếu dữ liệu khỏi mẫu số. Team B có dashboard đẹp nhưng kết luận yếu.
-- Tháng trước dùng rubric v1.0, tháng này v1.2 bổ sung control mới. Mức giảm có thể do **model thay**, không hẳn năng lực tụt.
-- Một công ty mua công cụ lớn nên automation L4, nhưng governance L1; kết luận tổng không được che maturity debt.
+- Service A runs public APIs handling sensitive data; service B is a static documentation site. They need not share identical maturity targets across all dimensions.
+- Team A assessed its entire cloud organization; team B assessed only a pilot. Never compare A and B as equivalent populations.
+- Team A honestly logs UNKNOWN; team B strips missing-data assets from denominators. Team B gets prettier dashboards with weaker conclusions.
+- Last month used rubric v1.0; this month v1.2 added new controls. Drops may reflect **model updates**, not capability decay.
+- A company bought heavy tooling for L4 automation while keeping L1 governance; composite scores must not mask maturity debt.
 
-### Khi so sánh qua thời gian
+### Comparing Over Time
 
-1. Ghi **rubric version và change log**.
-2. Giữ phạm vi population, hoặc đánh dấu những assets/services mới được bổ sung.
-3. So sánh cùng risk tiers; nếu risk mix đổi, trình bày hai cohort.
-4. Tách **growth of measured scope** khỏi **improvement in operations**.
-5. Không biến “chưa có data” thành điểm 0 tùy tiện.
-6. Nếu đổi rubric, cân nhắc **dual scoring** cho một kỳ chuyển tiếp để giải thích chênh lệch.
-7. Hiển thị mức độ tin cậy và số lượng evidence bị challenge/revised.
+1. Record **rubric versions and change logs**.
+2. Hold population scope steady, or flag newly added assets/services.
+3. Compare within risk tiers; if risk mix shifts, show separate cohorts.
+4. Separate **measured scope growth** from **operational improvement**.
+5. Never turn "missing data" into arbitrary 0 scores.
+6. When rubrics change, consider **dual scoring** during a transition period to explain deltas.
+7. Display confidence levels and how much evidence was challenged/revised.
 
-## 25. Chất lượng đầu vào: thiếu, cũ, mâu thuẫn và không độc lập
+## 25. Input Quality: Missing, Stale, Contradictory, and Non-Independent Data
 
-Một chương trình trưởng thành phải đánh giá **chất lượng dữ liệu để chấm chính chương trình**.
+A mature program must assess **the quality of data used to score the program itself**.
 
-| Tình huống | Cách xử lý | Không được làm |
+| Situation | Handling | Never Do |
 | --- | --- | --- |
-| Không có evidence của một chiều | INDETERMINATE/NOT_ASSESSED, yêu cầu owner bổ sung | Chấm tự động L5 theo tự khai |
-| Evidence có nhưng sai environment | Không dùng cho production claim | Dùng staging screenshot thay production |
-| Evidence hết hạn/đã bị invalidated | REVIEW_REQUIRED và chỉ rõ khoảng thời gian | Giữ nhãn VALIDATED vô thời hạn |
-| Hai nguồn mâu thuẫn | Điều tra confidence/provenance/scope | Chọn nguồn có điểm cao hơn |
-| Nguồn đo và control dùng chung dependency | Kiểm tra common-mode risks | Gọi hai dashboard là hai nguồn độc lập |
-| Review có xung đột lợi ích | Chỉ định reviewer phù hợp và khai báo giới hạn | Cho người sửa tự xác nhận Critical control |
-| Mẫu chỉ gồm những items PASS | Bổ sung denominator độc lập | Công bố tỷ lệ 100% |
-| Không thể truy xuất bản gốc | Ghi evidence retrieval gap | Suy đoán file còn tồn tại vì có link |
+| No evidence for a dimension | INDETERMINATE/NOT_ASSESSED; request owner supply | Auto-score L5 from self-claims |
+| Evidence exists from wrong environment | Exclude from production claims | Use staging screenshots for production |
+| Evidence expired/invalidated | REVIEW_REQUIRED with exact interval noted | Keep VALIDATED indefinitely |
+| Two sources contradict | Investigate confidence/provenance/scope | Pick whichever scores higher |
+| Measurement source and control share dependency | Inspect common-mode risks | Call two dashboards two independent sources |
+| Reviewer has conflict of interest | Assign proper reviewer and disclose limits | Let fixer self-sign Critical controls |
+| Sample contains only PASS items | Add independent denominator | Publish 100% rate |
+| Original artifact unretrievable | Log evidence retrieval gap | Assume files still exist from links |
 
-### Self-attestation có vị trí nào?
+### Where Does Self-Attestation Fit?
 
-Tự khai có thể là **bằng chứng sơ bộ của thiết kế/quy trình** hoặc thích hợp cho risk thấp theo policy, nhưng để công nhận L4/L5 đối với năng lực Critical cần **bằng chứng hoạt động và kiểm chứng độc lập phù hợp**. Không nhất thiết kiểm toán độc lập toàn bộ mỗi ngày, nhưng phải có cơ chế review challenge và sampling.
+Self-declarations work as **preliminary design/process evidence** or for low-risk cases per policy, yet recognizing L4/L5 on Critical capabilities demands **operational evidence and appropriate independent verification**. Daily full independent audits are unnecessary, provided challenge reviews and sampling run.
 
-## 26. Độ tin cậy của điểm đánh giá và hiệu chỉnh reviewers
+## 26. Score Reliability and Reviewer Calibration
 
-Không phải hai reviewers luôn ra cùng mức nếu rubric thiếu định nghĩa.
+Two reviewers will not assign the same level if rubrics lack crisp definitions.
 
-### Calibration workshop
+### Calibration Workshop
 
-1. Chọn một số hồ sơ **đã ẩn thông tin không cần thiết** ở nhiều mức.
-2. Cho reviewers chấm **độc lập** từng M01–M12 và ghi evidence IDs.
-3. So sánh các trường hợp chấm khác nhau, phân biệt **bất đồng về bằng chứng** và **bất đồng về tiêu chí**.
-4. Cập nhật evidence anchors/rubric examples và version.
-5. Thử lại với hồ sơ mới, không chỉ dữ liệu từng dùng để chỉnh rubric.
-6. Ghi **adjudication** cho cases không thể đồng thuận, có người quyết định rõ.
-7. Duy trì tần suất calibration theo rủi ro và khi rubric thay đổi.
+1. Select several records **stripped of unnecessary identifiers** spanning multiple tiers.
+2. Have reviewers independently score M01–M12 and cite evidence IDs.
+3. Compare disagreements, separating **disagreements over evidence** from **disagreements over criteria**.
+4. Refine evidence anchors/rubric examples and bump version.
+5. Re-test on fresh records, not just calibration tuning samples.
+6. Log **adjudications** for unresolved splits with an explicit decision authority.
+7. Run calibration periodically by risk and whenever rubrics change.
 
-Có thể theo dõi **inter-rater agreement** bằng tỷ lệ trùng mức hoặc thước đo phù hợp, nhưng không coi thống nhất cao là bằng chứng mọi đánh giá đều chính xác: hai người có thể cùng dựa trên một assumption sai.
+Track **inter-rater agreement** via agreement percentages or fitting metrics, while remembering high agreement does not guarantee accuracy: two reviewers can share the same false assumption.
 
-### Confidence nên được gắn với căn cứ
+### Confidence Must Bind to Grounds
 
-Đề xuất ba mức:
+Recommended three tiers:
 
-- **HIGH:** scope rõ, evidence trực tiếp, mới, đủ, reviewer độc lập phù hợp.
-- **MEDIUM:** evidence đáng tin nhưng sampling/giới hạn có lý do.
-- **LOW:** chủ yếu tự khai, thiếu kiểm tra hoặc nhiều giả định chưa xác minh.
+- **HIGH:** clear scope, direct, fresh, complete evidence, appropriate independent reviewer.
+- **MEDIUM:** trustworthy evidence with justified sampling/limits.
+- **LOW:** mostly self-declared, missing checks, or unverified assumptions.
 
-Confidence **không nhân thẳng** với mức maturity để tạo một con số lạ khi chưa có phương pháp thống kê được kiểm chứng. Nên hiển thị thành thuộc tính và giới hạn.
+Confidence **must never be multiplied straight** against maturity levels into weird numbers without validated statistical methods. Display it as an attribute with limitations.
 
-## 27. Đo năng lực trong khoảng thời gian, không chỉ ngày audit
+## 27. Measuring Capability Over Time, Not Just on Audit Day
 
-Đánh giá maturity L4 thường cần chứng minh **quy trình đã vận hành qua nhiều kỳ và đã phản ứng với thay đổi**. Một demo một ngày không chứng minh tính bền vững.
+L4 maturity typically requires proving **processes operated across multiple periods and adapted to changes**. A one-day demo never proves sustainability.
 
-### Các loại chứng cứ theo thời gian
+### Time-Based Evidence Types
 
-- **Point-in-time:** snapshot config, workflow được phê duyệt.
-- **Period evidence:** lịch sử scheduled checks, failures, reviews và remediation qua nhiều kỳ.
-- **Event evidence:** IAM grant, new account, policy change, incident, vendor change.
-- **Negative evidence có phương pháp:** missing-source test, denied-access tests.
-- **Outcome evidence:** finding được verified closure, giảm recurrence, evidence freshness cải thiện.
-- **Challenge evidence:** independent review phát hiện và xử lý false assurance.
+- **Point-in-time:** config snapshots, approved workflows.
+- **Period evidence:** multi-cycle history of scheduled checks, failures, reviews, and remediation.
+- **Event evidence:** IAM grants, new accounts, policy edits, incidents, vendor changes.
+- **Methodical negative evidence:** missing-source tests, denied-access tests.
+- **Outcome evidence:** verified finding closures, falling recurrence, improved evidence freshness.
+- **Challenge evidence:** independent reviews catching and resolving false assurance.
 
-### Chu kỳ đánh giá gợi ý
+### Suggested Review Cadences
 
-| Loại hoạt động | Nhịp minh họa | Lưu ý |
+| Activity | Illustrative Cadence | Notes |
 | --- | --- | --- |
-| Critical evidence/asset coverage | Event-driven + kiểm tra định kỳ | Nguồn mất phải tạo signal ngay khi phát hiện |
-| Findings và exceptions | Hằng tuần hoặc theo risk tier | High/Critical có thể cần theo dõi nhanh hơn |
-| Dimension health | Hằng tháng | Xác định xu hướng và blockers |
-| Formal maturity assessment | Hằng quý hoặc gắn planning cycle | Phải giữ rubric/scope versions |
-| Independent calibration/review | Theo rủi ro hoặc khi model đổi | Không thay routine operating tests |
-| Major incident/change | Reassess ngay các chiều/claims liên quan | Không chờ quý sau |
+| Critical evidence/asset coverage | Event-driven + periodic checks | Source loss must fire signals immediately |
+| Findings and exceptions | Weekly or by risk tier | High/Critical may need faster tracking |
+| Dimension health | Monthly | Spot trends and blockers |
+| Formal maturity assessment | Quarterly or aligned to planning cycles | Preserve rubric/scope versions |
+| Independent calibration/review | By risk or when model changes | Does not replace routine operating tests |
+| Major incident/change | Immediate reassessment of affected dimensions/claims | Never wait for next quarter |
 
-Các tần suất là **ví dụ quản trị**, không phải lịch chuẩn hay nghĩa vụ pháp lý phổ quát.
+Frequencies are **governance examples**, not universal legal schedules or standards.
 
-## 28. Chỉ số dẫn dắt và chỉ số kết quả
+## 28. Leading and Lagging Indicators
 
-Maturity không nên đo chỉ bằng các kết quả quá khứ (*lagging indicators*) hoặc chỉ bằng checklist hoạt động (*leading indicators*).
+Maturity should not rely solely on backward outcomes (*lagging indicators*) or activity checklists (*leading indicators*).
 
-| Nhóm | KPI | Tại sao có ích? | Giới hạn |
+| Group | KPI | Why Useful? | Limitation |
 | --- | --- | --- | --- |
-| **Leading** | Tỷ lệ control có owner, scope và acceptance criteria | Năng lực thiết kế | Có hồ sơ không đồng nghĩa vận hành |
-| **Leading** | Asset inventory reconciliation coverage | Khả năng biết mẫu số | Tập nguồn tham chiếu có thể thiếu |
-| **Leading** | Tỷ lệ mandatory tests có negative/failure-mode cases | Khả năng phát hiện bypass và blind spots | Cần kiểm tra chất lượng cases |
-| **Leading** | Event-driven trigger coverage | Có thể invalidation khi thay đổi | Event loss làm chỉ số đẹp giả |
-| **Leading** | Evidence freshness/retrieval success | Có thể dựa vào evidence hiện tại | Nguồn mới nhưng sai scope vẫn yếu |
-| **Leading** | Critical assumption validation coverage | Claim premises đáng tin hơn | Có thể bỏ sót assumption ngầm |
-| **Lagging** | Verified remediation time | Sửa thực tế nhanh thế nào | Cần tách Critical vs Low |
-| **Lagging** | Repeat/root-cause findings | Hệ thống có loại nguyên nhân tái diễn? | Ít finding có thể do không tìm thấy |
-| **Lagging** | Regression detection delay | Khả năng phát hiện control drift sau change | Thời điểm lỗi thực có thể không biết |
-| **Lagging** | Open High/Critical exposure age | Rủi ro còn tồn tại bao lâu | Không thay risk impact assessment |
-| **Lagging** | Exception debt / repeated renewals | Quản trị temporary risk và backlog | Approved không đồng nghĩa safe |
-| **Lagging** | Missed incident/detection gaps discovered later | Hiệu lực chương trình sau thực tế | Phụ thuộc dữ liệu điều tra |
-| **Quality** | Reviewer disagreement rate | Rubric có rõ và dễ áp dụng? | Đồng thuận cao không bảo đảm đúng |
-| **Quality** | Evaluator negative-fixture pass rate | Khả năng phát hiện trường hợp FAIL đã biết | Fixtures phải được kiểm tra độc lập |
-| **Quality** | UNKNOWN age & population | Những điều chưa thể kết luận | Không ép UNKNOWN thành FAIL/PASS |
+| **Leading** | % controls with owners, scope, and acceptance criteria | Design readiness | Paper records do not prove operations |
+| **Leading** | Asset inventory reconciliation coverage | Ability to know denominator | Reference sources may still omit items |
+| **Leading** | % mandatory tests with negative/failure-mode cases | Ability to catch bypasses and blind spots | Must check case quality |
+| **Leading** | Event-driven trigger coverage | Ability to invalidate on change | Event loss fakes pretty metrics |
+| **Leading** | Evidence freshness/retrieval success | Ability to rely on current evidence | Fresh wrong-scope data stays weak |
+| **Leading** | Critical assumption validation coverage | Stronger claim premises | Implicit assumptions can still slip |
+| **Lagging** | Verified remediation time | How fast real fixes close | Separate Critical vs Low |
+| **Lagging** | Repeat/root-cause findings | Is the system eliminating root causes? | Few findings may mean poor detection |
+| **Lagging** | Regression detection delay | Speed catching post-change control drift | True fault start may be unknown |
+| **Lagging** | Open High/Critical exposure age | How long risks persist | Does not replace risk impact analysis |
+| **Lagging** | Exception debt / repeated renewals | Temporary-risk and backlog governance | Approved does not mean safe |
+| **Lagging** | Missed incident/detection gaps caught later | Post-hoc program effectiveness | Depends on investigative data |
+| **Quality** | Reviewer disagreement rate | Is the rubric clear and repeatable? | High agreement does not guarantee accuracy |
+| **Quality** | Evaluator negative-fixture pass rate | Ability to catch known FAIL cases | Fixtures need independent verification |
+| **Quality** | UNKNOWN age & population | What remains inconclusive | Never coerce UNKNOWN into FAIL/PASS |
 
-Chọn **một tập nhỏ chỉ số gắn quyết định** thay vì tối đa hóa số lượng metrics. Câu hỏi là “khi chỉ số xấu, **ai làm gì**?”, không phải “đặt được bao nhiêu biểu đồ?”.
+Choose **a small set of decision-linked metrics** rather than maximizing chart count. Ask "when this metric turns bad, **who does what?**"—not "how many graphs can we plot?"
 
-## 29. Định nghĩa KPI đúng mẫu số
+## 29. Defining KPIs with Right Denominators
 
-Với tập \(P\) là các cặp asset–control thuộc phạm vi áp dụng (được xác định độc lập):
+Let \(P\) be the set of applicable asset–control pairs (independently determined):
 
 \[
 \begin{aligned}
 \text{Assessed coverage} &=
-\frac{\#\{\text{pairs có verdict có căn cứ}\}}{|P|},\\
+\frac{\#\{\text{pairs with substantiated verdict}\}}{|P|},\\
 \text{Verified PASS coverage} &=
-\frac{\#\{\text{pairs PASS hợp lệ}\}}{|P|},\\
+\frac{\#\{\text{valid PASS pairs}\}}{|P|},\\
 \text{UNKNOWN share} &=
-\frac{\#\{\text{pairs UNKNOWN hoặc thiếu evidence}\}}{|P|}.
+\frac{\#\{\text{pairs UNKNOWN or lacking evidence}\}}{|P|}.
 \end{aligned}
 \]
 
-Một `UNKNOWN` có đánh giá và một pair **chưa được đánh giá** có thể được tách thành hai hàng, nhưng không được biến cả hai thành PASS.
+Evaluated `UNKNOWN` items and **unassessed** pairs can be shown on two separate rows, yet neither may convert to PASS.
 
-### Ví dụ
+### Example
 
-Trong một kỳ có 200 pairs bắt buộc: 150 PASS, 20 FAIL, 20 UNKNOWN đã ghi nhận và 10 chưa được đánh giá.
+In one period with 200 mandatory pairs: 150 PASS, 20 FAIL, 20 recorded UNKNOWN, and 10 unassessed.
 
 - **Verdict recorded coverage:** (150+20+20)/200 = **95%**.
 - **Verified PASS coverage:** 150/200 = **75%**.
 - **FAIL share:** 20/200 = **10%**.
 - **Evidence gap/unknown including unassessed:** (20+10)/200 = **15%**.
 
-Một hệ thống có 95% các pairs được đánh giá **không đồng nghĩa 95% an toàn**. Chưa kể trong 20 FAIL có thể có control Critical yêu cầu containment ngay.
+95% assessed coverage **does not mean 95% secure**. Worse, those 20 FAILs could hold Critical controls demanding immediate containment.
 
-**Maturity KPI** như “12/12 dimensions đã được đánh giá” khác với những tỷ lệ control trên; không nên cộng hai mẫu số.
+**Maturity KPIs** like "12/12 dimensions assessed" measure something distinct from control ratios above; never mix both denominators.
 
-## 30. Dashboard maturity nên hiển thị điều gì?
+## 30. What Should Maturity Dashboards Display?
 
-Một dashboard hữu dụng cần có **chiều sâu để hành động**.
+Useful dashboards provide **depth for action**.
 
-### Lớp lãnh đạo
+### Leadership Layer
 
-- Heatmap M01–M12 theo service/risk tier, có **level, confidence, scope version**.
-- Top 5 **critical capability gaps** và hành động cần funding.
-- Critical security assurance claims **FAIL/UNKNOWN** riêng với maturity.
-- Xu hướng coverage, evidence freshness, verified remediation, exception debt.
-- Những dịch vụ **chưa được đánh giá** hoặc scope mới xuất hiện.
+- M01–M12 heatmap by service/risk tier with **level, confidence, scope version**.
+- Top 5 **critical capability gaps** and actions needing funding.
+- Critical **FAIL/UNKNOWN** security assurance claims separate from maturity.
+- Trends in coverage, evidence freshness, verified remediation, exception debt.
+- **Unassessed** services or newly emerging scope.
 
-### Lớp chủ control/kỹ thuật
+### Control Owner / Engineering Layer
 
-- Asset–control population và từng status.
-- Evidence sources đang mất/lag, stale tests, version mismatch.
-- Runtime drift, failing canaries và reviewer challenges.
-- Finding IDs, owners, milestones, retest, extension/exception expiry.
-- Mối liên hệ giữa change triggers và claims bị invalidated.
+- Asset–control population and per-item statuses.
+- Missing/lagging evidence sources, stale tests, version mismatches.
+- Runtime drift, failing canaries, and reviewer challenges.
+- Finding IDs, owners, milestones, retests, exception extensions/expiries.
+- Links between change triggers and invalidated claims.
 
-### Lớp audit/assurance
+### Audit / Assurance Layer
 
-- Evidence index có version và timestamps.
-- Rubric/assessment decision log và independent reviewer.
-- Sample selection và exclusions có căn cứ.
-- Contradictions, unresolved assumptions, findings lịch sử.
-- Khả năng truy xuất raw evidence trong kỳ được đánh giá.
+- Versioned, timestamped evidence index.
+- Rubric/assessment decision logs and independent reviewers.
+- Sampling selections and substantiated exclusions.
+- Contradictions, unresolved assumptions, historical findings.
+- Retrievability of raw evidence over the assessed period.
 
-**Không tô một ô “Maturity L4” bằng màu xanh rồi che rằng control liên quan FAIL.** Nếu cần dashboard tổng hợp, nên dùng **hai panel**: mức năng lực và kết quả assurance/risk.
+**Never paint a "Maturity L4" tile green while hiding that the linked control FAILS.** Summary dashboards should use **two panels**: capability tiers and assurance/risk outcomes.
 
-## 31. Quy trình đánh giá maturity 10 bước
+## 31. Ten-Step Maturity Assessment Workflow
 
 ```mermaid
 flowchart TD
-    A["1. Chọn phạm vi, criticality, period"] --> B["2. Cố định rubric & gates"]
-    B --> C["3. Kiểm tra inventory và population"]
-    C --> D["4. Thu evidence theo M01-M12"]
-    D --> E["5. Kiểm tra provenance, coverage, freshness"]
-    E --> F["6. Independent challenge và calibration"]
-    F --> G["7. Chấm mức từng chiều + confidence"]
-    G --> H["8. Công bố profile, gates, FAIL/UNKNOWN riêng"]
-    H --> I["9. Ưu tiên gaps, owners, milestones"]
-    I --> J["10. Retest & reassess theo thay đổi"]
+    A["1. Select scope, criticality, period"] --> B["2. Lock rubric & gates"]
+    B --> C["3. Verify inventory and population"]
+    C --> D["4. Collect evidence across M01-M12"]
+    D --> E["5. Check provenance, coverage, freshness"]
+    E --> F["6. Independent challenge and calibration"]
+    F --> G["7. Score each dimension + confidence"]
+    G --> H["8. Publish profile, gates, FAIL/UNKNOWN separately"]
+    H --> I["9. Prioritize gaps, owners, milestones"]
+    I --> J["10. Retest & reassess on changes"]
     J --> C
 ```
 
-### Chi tiết và sản phẩm đầu ra
+### Step Details and Deliverables
 
-| Bước | Sản phẩm có thể kiểm toán |
+| Step | Auditable Artifact |
 | --- | --- |
 | 1 | Scope memo: legal entity, service, environment, risk tier, window |
 | 2 | Rubric version, level definitions, mandatory gates |
-| 3 | Authoritative inventory và asset–control expected population |
-| 4 | Evidence requests và artifacts theo ID |
+| 3 | Authoritative inventory and expected asset–control population |
+| 4 | Evidence requests and ID-tracked artifacts |
 | 5 | Evidence quality/coverage/gaps report |
-| 6 | Reviewer disagreement và challenge log |
-| 7 | Dimension-level decisions với rationale |
-| 8 | Maturity profile, separate assurance findings và limits |
-| 9 | Improvement backlog theo risk/value/cost, executive owner |
-| 10 | Verified outcome evidence, next assessment triggers và historical version |
+| 6 | Reviewer disagreement and challenge log |
+| 7 | Dimension-level decisions with rationale |
+| 8 | Maturity profile, separate assurance findings, and limits |
+| 9 | Improvement backlog ranked by risk/value/cost, executive owner |
+| 10 | Verified outcome evidence, next assessment triggers, and historical versions |
 
-**Không đặt L5 làm mục tiêu mặc định cho tất cả dịch vụ.** Mức đích phải dựa trên business impact, threat/risk và lợi ích của assurance. Có thể đặt mức cao hơn cho dịch vụ xử lý tiền/dữ liệu nhạy cảm so với hệ thống ít rủi ro.
+**Do not set L5 as default target for every service.** Targets must reflect business impact, threats/risks, and assurance benefit. Aim higher for payment/sensitive-data services than low-risk systems.
 
-## 32. Lộ trình tăng trưởng: từ “chạy check” tới “điều khiển bằng evidence”
+## 32. Growth Roadmap: From "Running Checks" to "Evidence-Driven Governance"
 
-Một lộ trình minh họa cho chương trình ở L1–L2:
+Illustrative roadmap for a program starting at L1–L2:
 
-| Giai đoạn | Trọng tâm | Deliverables | Tiêu chí xác minh |
+| Phase | Focus | Deliverables | Verification Criteria |
 | --- | --- | --- | --- |
-| **Ngày 1–30** | Scope, ownership và risk priorities | 3–5 claims Critical, RACI, expected inventory | Có thể tìm được những assets chưa được monitor |
-| **Ngày 31–60** | Evidence và test quality | Control catalog, positive/negative checks, evidence index | Reproduce ít nhất các claim đã chọn trong scope |
-| **Ngày 61–90** | Event triggers và findings | New-asset detection, log canary, retest workflow | Thêm asset/disable source gây UNKNOWN/FAIL đúng |
-| **Quý tiếp theo** | Quality gates và independent review | Calibration, reviewer challenge, metrics & exception handling | Có phiên đánh giá lặp lại, findings được verified closure |
-| **Sau khi ổn định** | Adaptive assurance | Risk-driven priorities, dependency impacts, systematic RCA | Có evidence trước–sau cải tiến hiệu quả |
+| **Days 1–30** | Scope, ownership, and risk priorities | 3–5 Critical claims, RACI, expected inventory | Able to spot unmonitored assets |
+| **Days 31–60** | Evidence and test quality | Control catalog, positive/negative checks, evidence index | Reproduce at least selected in-scope claims |
+| **Days 61–90** | Event triggers and findings | New-asset detection, log canaries, retest workflows | Adding assets/disabling sources triggers proper UNKNOWN/FAIL |
+| **Next Quarter** | Quality gates and independent reviews | Calibration, reviewer challenges, metrics & exception handling | Repeatable evaluations, findings reach verified closure |
+| **Once Stabilized** | Adaptive assurance | Risk-driven priorities, dependency impacts, systemic RCA | Before–after evidence of effective improvements |
 
-Đây không phải thời hạn phải đạt L4 trong 90 ngày. Phụ thuộc quy mô, pháp lý, hệ thống và năng lực đội; timeline chỉ giúp **chuyển kế hoạch thành kết quả kiểm chứng được**.
+This is not a mandate to hit L4 in 90 days. Real timelines depend on scale, legal context, systems, and team capacity; milestones merely **convert plans into verifiable outcomes**.
 
-### Chọn việc ưu tiên
+### Prioritizing Work
 
-Với mỗi capability gap, đánh giá:
+For each capability gap, weigh:
 
-1. **Risk reduction** nếu cải tiến thành công.
-2. **Population/blast radius** của lỗ hổng.
-3. **Urgency** (incident, regulatory, contract, change rate).
-4. **Dependency**: cải tiến inventory có thể giúp nhiều control khác.
-5. **Cost/feasibility**: người, công cụ, quyền truy cập, vendor.
-6. **Evidence of success**: kiểm chứng rằng cải tiến thực sự vận hành.
-7. **Owner và deadline**: không để roadmap là bảng ý tưởng.
+1. **Risk reduction** if improved successfully.
+2. **Population/blast radius** of the gap.
+3. **Urgency** (incidents, regulatory, contractual, change rate).
+4. **Dependencies:** fixing inventory unlocks many downstream controls.
+5. **Cost/feasibility:** staffing, tooling, permissions, vendors.
+6. **Evidence of success:** verifying improvements actually run.
+7. **Owner and deadline:** avoid roadmaps turning into wishlists.
 
-Thường nên ưu tiên **authoritative inventory, evidence quality và remediation verification** trước những dashboard tính điểm cao cấp, vì đó là nền móng của kết luận có căn cứ.
+Usually prioritize **authoritative inventory, evidence quality, and remediation verification** before fancy scoring dashboards—because they form the foundation of substantiated conclusions.
 
-## 33. Case study A: SaaS có nhiều công cụ nhưng maturity lệch
+## 33. Case Study A: Tool-Heavy SaaS with Skewed Maturity
 
-### Bối cảnh
+### Context
 
-Công ty giả định **OrchidSaaS** có CSPM, SAST, dependency scanning, SIEM và GRC portal. Mỗi công cụ báo phần lớn kiểm tra xanh. Lãnh đạo muốn tuyên bố “continuous assurance L4”.
+Fictional company **OrchidSaaS** owns CSPM, SAST, dependency scanning, SIEM, and a GRC portal. Every tool reports mostly green checks. Leadership wants to declare "L4 continuous assurance."
 
-Independent review phát hiện:
+Independent review uncovers:
 
-- 12 production cloud accounts nhưng CSPM theo dõi 9.
-- CI/CD scan đúng build nhưng runtime một cluster dùng image digest khác.
-- SIEM health đo số event tổng, không có missing-source/canary cho IAM.
-- 7 findings đã đóng khi PR merge, chưa có runtime retest.
-- GRC portal chứa evidence đã hết hạn nhưng verdict vẫn PASS.
-- Chỉ một số service có control owner rõ.
+- 12 production cloud accounts exist while CSPM watches only 9.
+- CI/CD scans exact builds while one runtime cluster runs a different image digest.
+- SIEM health tracks total event counts without IAM missing-source/canary tests.
+- 7 findings closed at PR merge without runtime retests.
+- GRC portal holds expired evidence while keeping verdicts PASS.
+- Only some services have clear control owners.
 
-### Maturity profile minh họa
+### Illustrative Maturity Profile
 
-| Chiều | Mức giả định | Lý do |
+| Dimension | Fictional Level | Rationale |
 | --- | --- | --- |
-| M01 Governance | L2 | Có owners một phần, chưa đầy đủ |
-| M02 Inventory | L1 | Không biết và không reconcile đầy đủ population |
-| M03 Claims | L2 | Có checklist controls nhưng argument linking yếu |
-| M04 Tests | L3 | Có automated tests nhưng ít negative/failure-mode |
-| M05 Evidence | L2 | Lưu hồ sơ nhưng freshness không kiểm soát |
-| M07 Automation | L3 | Tích hợp công cụ nhưng có coverage gaps |
-| M08 Self-assurance | L1 | Không phát hiện mất nguồn và version mismatch |
-| M09 Remediation | L2 | Chưa phân biệt deployed với verified |
+| M01 Governance | L2 | Partial owners, incomplete |
+| M02 Inventory | L1 | Unaware of and fails to reconcile full population |
+| M03 Claims | L2 | Control checklists exist yet argument linking is weak |
+| M04 Tests | L3 | Automated tests exist yet few negative/failure-mode checks |
+| M05 Evidence | L2 | Files stored without freshness controls |
+| M07 Automation | L3 | Tools integrated yet coverage gaps persist |
+| M08 Self-assurance | L1 | Misses lost sources and version mismatches |
+| M09 Remediation | L2 | Fails to separate deployed from verified |
 
-Không nên gọi chương trình L4 chỉ vì sở hữu nhiều công cụ. **Điểm yếu cơ sở là inventory và self-assurance**, có thể che rủi ro nghiêm trọng.
+Do not call the program L4 just for owning many tools. **Foundational weaknesses sit in inventory and self-assurance**, masking severe risks.
 
-### Roadmap thực dụng
+### Pragmatic Roadmap
 
-- Tạo nguồn expected cloud accounts từ organization API, đối chiếu CSPM/SIEM.
-- Gắn runtime digest với bản scan, alert khi drift.
-- Chạy source-to-sink IAM canary, test parser semantics và missing-source.
-- Chỉ đóng findings sau independent readback/retest.
-- Đánh dấu stale evidence REVIEW_REQUIRED theo policy.
-- Cập nhật dashboard thành **maturity profile + FAIL/UNKNOWN security claims**.
+- Source expected cloud accounts from organization APIs, reconciling CSPM/SIEM.
+- Bind runtime digests to scanned builds, alerting on drift.
+- Run source-to-sink IAM canaries, testing parser semantics and missing sources.
+- Close findings only after independent readbacks/retests.
+- Flag stale evidence REVIEW_REQUIRED per policy.
+- Rebuild dashboards into **maturity profiles + FAIL/UNKNOWN security claims**.
 
-**Bài học:** maturity đo bằng **năng lực có bằng chứng**, không phải số license đã mua.
+**Lesson:** maturity is measured by **evidence-backed capability**, not license counts.
 
-## 34. Case study B: Detection engineering có ít incidents nhưng blind spots
+## 34. Case Study B: Detection Engineering with Few Incidents Yet Blind Spots
 
-### Bối cảnh
+### Context
 
-Một SOC có metric “99,9% uptime” của SIEM, số incident thấp và 250 detection rules. Đội muốn chấm M08 L5 vì “hệ thống chạy ổn”.
+A SOC cites "99.9% SIEM uptime," low incident counts, and 250 detection rules. The team wants to score M08 L5 because "things run smoothly."
 
-Kiểm tra ngẫu nhiên:
+Spot checks reveal:
 
-- Một collector đã mất quyền đọc cloud audit events hai tuần.
-- Rule vẫn bật nhưng parser đổi schema, field `targetRole` bị null.
-- Dashboard uptime chỉ đo `process alive`.
-- Danh sách sources lấy từ chính SIEM, không từ organization inventory.
-- Không có test end-to-end về alert đến on-call.
+- One collector lost cloud-audit read rights two weeks ago.
+- Rules remain enabled yet parser schema shifted, leaving `targetRole` null.
+- Uptime dashboards measure only `process alive`.
+- Source lists come from SIEM itself rather than organization inventories.
+- Zero end-to-end tests verify alerts reaching on-call.
 
-### Các câu hỏi maturity
+### Maturity Questions
 
-**M02:** mẫu số có độc lập hay không? **M04:** có negative/missing-source và semantic regression tests? **M05:** raw evidence và period nào còn truy xuất? **M08:** chương trình tự nhận biết khi detector/collector hỏng? **M09:** ticket đã sửa có retest từ source tới alert chưa?
+**M02:** is the denominator independent? **M04:** do negative/missing-source and semantic regression tests run? **M05:** which raw evidence and periods remain retrievable? **M08:** does the program detect when detectors/collectors break? **M09:** were fixed tickets retested from source to alert?
 
-### Quyết định thích hợp
+### Appropriate Decision
 
-Chưa đủ căn cứ cho M08 L5. Có thể chứng minh một số **operational checks L1–L2**, nhưng phải mở finding cho khoảng mù, đánh giá historical exposure, sửa collector/parser, thêm canary và evidence review. Không có nhiều incidents **không chứng minh** khả năng phát hiện trưởng thành nếu telemetry chưa đủ.
+Insufficient basis for M08 L5. Some **L1–L2 operational checks** are proven, yet you must open findings for blind spots, assess historical exposure, fix collectors/parsers, and add canaries and evidence reviews. Low incident counts **do not prove** mature detection capability when telemetry falls short.
 
-**Bài học:** rủi ro về **false assurance** có thể nguy hiểm hơn nhiều chỉ số vận hành kém.
+**Lesson:** **false assurance** risks can be deadlier than ugly operational metrics.
 
-## 35. Case study C: DR trưởng thành về quy trình, nhưng recovery claim vẫn UNKNOWN
+## 35. Case Study C: Process-Mature DR While Recovery Claim Stays UNKNOWN
 
-Một tổ chức có BIA, runbook, backup dashboards và báo cáo diễn tập hằng quý. Bài diễn tập gần nhất đạt mục tiêu kỹ thuật sau hai giờ. Sau đó nhóm platform đổi KMS policy và replication topology, nhưng chưa có restore test với failure domain mới.
+An organization maintains a BIA, runbooks, backup dashboards, and quarterly drill reports. The last drill hit technical targets in two hours. Afterward, platform changed KMS policies and replication topologies without running restore tests against the new failure domain.
 
-| Chiều | Khả năng maturity | Trạng thái recovery claim |
+| Dimension | Maturity Capability | Recovery Claim Status |
 | --- | --- | --- |
-| Governance/runbook | Có thể L3 nếu evidence vận hành đủ | Không xác định outcome hiện tại |
-| Backup scheduling | Có thể L3/L4 với monitoring tốt | Job success không chứng minh restore |
-| Change-awareness | Yếu nếu KMS change không invalidation | Cần REVIEW_REQUIRED |
-| Test quality | Thấp nếu thiếu primary-down scenario | UNKNOWN về failure-mode |
-| Evidence/retest | Phải thử key access, data integrity, business acceptance | UNKNOWN cho end-to-end RTO/RPO |
+| Governance/runbooks | Potentially L3 with sufficient operating evidence | Current outcome indeterminate |
+| Backup scheduling | Potentially L3/L4 with solid monitoring | Job success does not prove restore |
+| Change-awareness | Weak if KMS edit failed to invalidate | Needs REVIEW_REQUIRED |
+| Test quality | Low if primary-down scenario missing | UNKNOWN for failure-mode |
+| Evidence/retests | Must test key access, data integrity, business acceptance | UNKNOWN for end-to-end RTO/RPO |
 
-Phương án cải tiến: gắn backup/DR assurance claims với KMS/IAM/config change triggers, kiểm thử restore trong môi trường cô lập được phê duyệt, dùng business RTO/RPO đo từ đúng mốc, lưu kết quả và đánh giá lại profile năng lực sau khi vận hành qua vài kỳ.
+Improvement plan: bind backup/DR assurance claims to KMS/IAM/config change triggers, test restores in approved isolated environments, measure business RTO/RPO from exact milestones, store results, and re-score capability profiles after operating across multiple cycles.
 
-**Không đổi recovery UNKNOWN thành PASS chỉ vì maturity trung bình ở nhóm tài liệu cao.**
+**Never flip recovery UNKNOWN to PASS simply because documentation maturity scores high.**
 
-## 36. Case study D: Vendor assurance và đổi subprocessor
+## 36. Case Study D: Vendor Assurance and Subprocessor Changes
 
-Một doanh nghiệp có review nhà cung cấp hằng năm. Vendor SaaS có báo cáo audit gần đây và nhiều controls đáp ứng checklist. Sau kỳ review, vendor thêm subprocessor mới cho tính năng AI xử lý nội dung khách hàng.
+An enterprise runs annual vendor reviews. A SaaS vendor supplies a recent audit report meeting checklist items. Mid-year, the vendor adds a new subprocessor for an AI feature processing customer content.
 
-Chương trình trưởng thành phải:
+A mature program must:
 
-1. Bắt **change trigger** từ product/vendor update.
-2. Kiểm tra thực tế data categories, purposes, roles, regions và access paths.
-3. Đánh giá **scope của report**: có bao gồm subprocessor và hoạt động mới không?
-4. Kiểm tra hợp đồng/DPA/CUECs và trách nhiệm phía khách hàng.
-5. Thu evidence bổ sung, test các customer-side controls phù hợp.
-6. Ghi các nghĩa vụ **UNDETERMINED/UNKNOWN** khi cần Legal/Privacy review.
-7. Ra quyết định hạn chế feature, giảm scope, chấp nhận rủi ro hợp lệ hoặc bổ sung controls.
-8. Dùng sự kiện này để **nâng cấp M06/M11**, không chờ annual vendor audit.
+1. Catch **change triggers** from product/vendor updates.
+2. Inspect actual data categories, purposes, roles, regions, and access paths.
+3. Assess **report scope**: does it cover the new subprocessor and activity?
+4. Check contracts/DPAs/CUECs and customer-side duties.
+5. Collect supplemental evidence and test relevant customer-side controls.
+6. Record obligations **UNDETERMINED/UNKNOWN** pending Legal/Privacy reviews.
+7. Decide whether to restrict features, narrow scope, validly accept risk, or add controls.
+8. Use the event to **upgrade M06/M11**, instead of waiting for next year's audit.
 
-Một chương trình chỉ có checklist năm nhưng không nhận diện vendor change **khó được coi L4 về change awareness**.
+A program relying on annual checklists that misses vendor shifts **can hardly claim L4 change awareness**.
 
-## 37. Case study E: Tăng maturity nhờ phát hiện sai kết luận
+## 37. Case Study E: Raising Maturity by Catching False Conclusions
 
-Một đội cloud đã có baseline và automation chạy hằng ngày. Trong audit, reviewer đưa vào một **test fixture bị mất evidence** có chủ đích. Evaluator cũ trả PASS vì một truy vấn rỗng được hiểu là “không có vi phạm”.
+A cloud team maintains baselines and daily automation. During an audit, reviewers inject an intentional **evidence-missing test fixture**. The old evaluator returns PASS because an empty query was read as "zero violations."
 
-### Quá trình cải tiến
+### Improvement Journey
 
-- **Detect:** negative fixture chỉ ra false assurance.
-- **Classify:** lỗi evaluator, không chỉ lỗi cloud configuration.
-- **Contain:** đánh dấu các claims dùng rule này REVIEW_REQUIRED, tìm khoảng ảnh hưởng.
-- **Fix:** tách ba trạng thái `no_violations_observed`, `query_failed` và `source_unavailable`.
-- **Test:** fixture PASS/FAIL/UNKNOWN, missing-source và timeout.
-- **Look-across:** rà mọi evaluator dùng logic truy vấn rỗng tương tự.
-- **Retest:** chạy các bài kiểm tra sau sửa trên population độc lập.
-- **Improve:** thêm kiểm tra negative fixture vào build của assurance pipeline.
+- **Detect:** negative fixture exposes false assurance.
+- **Classify:** evaluator defect, not merely cloud config drift.
+- **Contain:** mark claims using that rule REVIEW_REQUIRED, bound impacted scope.
+- **Fix:** split three states: `no_violations_observed`, `query_failed`, and `source_unavailable`.
+- **Test:** PASS/FAIL/UNKNOWN, missing-source, and timeout fixtures.
+- **Look-across:** audit all evaluators using similar empty-query logic.
+- **Retest:** run post-fix checks across independent populations.
+- **Improve:** embed negative-fixture checks into the assurance pipeline build.
 
-Maturity M08 có thể **tăng** khi tổ chức phát hiện và sửa thành công cơ chế tự báo xanh giả, **mặc dù số UNKNOWN tạm thời tăng**. Vì vậy, số liệu “UNKNOWN giảm” chỉ có ý nghĩa khi kiểm tra **tính đúng đắn của việc phân loại**, không khuyến khích che nguồn.
+M08 maturity can **rise** when organizations spot and fix false-green mechanisms, **even though UNKNOWN counts spike temporarily**. Therefore "falling UNKNOWNs" means progress only after verifying **classification accuracy**, not hiding sources.
 
-## 38. YAML: rubric và gating policy minh họa
+## 38. YAML: Illustrative Rubric and Gating Policy
 
-Đây là cấu trúc dữ liệu học tập; **không phải tiêu chuẩn ISO/NIST hay cấu hình chạy trực tiếp**. Các ngưỡng/gates chỉ có hiệu lực sau khi tổ chức phê duyệt.
+Educational data structure; **not an ISO/NIST standard or runnable config**. Thresholds/gates take effect only upon organizational approval.
 
 ```yaml
 maturityRubric:
   id: CONTINUOUS-ASSURANCE-MATURITY
   version: "1.2.0"
-  language: vi
+  language: en
   scale:
     0: absent
     1: ad-hoc
@@ -975,9 +975,9 @@ maturityRubric:
     separateComplianceConclusions: true
 ```
 
-Lưu ý: `noEvidence: INDETERMINATE` không có nghĩa năng lực thực tế bằng 0; nó có nghĩa **reviewer chưa chứng minh được** mức. Không dùng `UNKNOWN` để bao che tài sản thuộc phạm vi bắt buộc; cần owner và thời hạn bổ sung evidence.
+Note: `noEvidence: INDETERMINATE` does not mean actual capability is 0; it means **reviewers have not proven** a level. Never use `UNKNOWN` to shelter mandatory in-scope assets; assign owners and evidence deadlines.
 
-## 39. JSON: một kết quả đánh giá không che Critical gaps
+## 39. JSON: An Assessment Output Not Hiding Critical Gaps
 
 ```json
 {
@@ -1058,13 +1058,13 @@ Lưu ý: `noEvidence: INDETERMINATE` không có nghĩa năng lực thực tế b
 }
 ```
 
-Tất cả nội dung JSON là **ví dụ giả định**, không phải kết quả của một hệ thống thực tế. Dù `M01` có mức tốt, các gate yếu ngăn đưa ra claim maturity cao cho toàn service; claim IAM audit còn UNKNOWN phải được trình bày độc lập.
+All JSON contents are **fictional examples**, not live system outputs. Even with `M01` strong, weak gates block declaring high service maturity; the UNKNOWN IAM audit claim stays presented separately.
 
-## 40. SQL: truy vấn điểm yếu và evidence coverage
+## 40. SQL: Querying Weaknesses and Evidence Coverage
 
-Giả sử hệ thống GRC dùng PostgreSQL với các bảng giả định: `maturity_assessments`, `maturity_dimension_results`, `expected_asset_controls` và `latest_control_evaluations`. SQL chỉ dùng để **báo cáo read-only**, không thay quyết định assessment.
+Assume a PostgreSQL GRC database with fictional tables: `maturity_assessments`, `maturity_dimension_results`, `expected_asset_controls`, and `latest_control_evaluations`. SQL serves solely for **read-only reporting**, not assessment decisions.
 
-### 40.1. Những chiều có level dưới mục tiêu hoặc chưa đánh giá
+### 40.1. Dimensions Below Target Level or Unassessed
 
 ```sql
 SELECT
@@ -1089,9 +1089,9 @@ WHERE a.is_current = TRUE
 ORDER BY a.service_id, d.dimension_id;
 ```
 
-Nếu `assessed_level IS NULL`, không được tự áp giá trị 0 khi chấm điểm; báo **INDETERMINATE**. Mức đích và mức đạt phải cùng rubric/scope version mới có thể so sánh có nghĩa.
+If `assessed_level IS NULL`, never coerce to 0 when scoring; report **INDETERMINATE**. Targets and achieved levels must share rubric/scope versions for meaningful comparisons.
 
-### 40.2. Coverage theo population kỳ vọng độc lập
+### 40.2. Coverage Against Independent Expected Population
 
 ```sql
 SELECT
@@ -1118,9 +1118,9 @@ GROUP BY p.service_id, p.control_id
 ORDER BY p.service_id, p.control_id;
 ```
 
-Cần bảo đảm mỗi asset–control–baseline chỉ có **một bản latest hợp lệ** để tránh nhân đôi `COUNT(*)`. Bản ghi `e.is_current_and_valid = TRUE` phải được xác định bởi logic kiểm tra provenance/freshness thực, không chỉ boolean tự khai. Evidence thiếu không tự động đồng nghĩa control FAIL.
+Guarantee each asset–control–baseline holds **at most one valid latest record** to avoid inflating `COUNT(*)`. `e.is_current_and_valid = TRUE` must come from actual provenance/freshness checks, not self-declared booleans. Missing evidence never automatically equals control FAIL.
 
-## 41. Pseudocode: chấm maturity có gate và giữ UNKNOWN
+## 41. Pseudocode: Scoring Maturity with Gates While Preserving UNKNOWN
 
 ```text
 function assess_maturity(scope, window, rubric_version):
@@ -1191,148 +1191,148 @@ function assess_maturity(scope, window, rubric_version):
     return {profile, gate_decision, control_results}
 ```
 
-Đoạn trên là **pseudocode**, không phải code vận hành. Một trường hợp evidence **đầy đủ chứng minh không có năng lực** có thể được đánh L0; trường hợp **thiếu dữ liệu để xác định** phải để INDETERMINATE, không tự suy ra mức 0.
+This is **pseudocode**, not operational code. When evidence **fully proves absent capability**, scoring L0 is valid; when **data is lacking to decide**, mark INDETERMINATE rather than guessing 0.
 
-Hệ thống thực cần xử lý các vấn đề như account ownership, event ordering, clock skew, API errors, permission denied, document conflicts, linked scopes, reviewer decisions và khả năng thay đổi rubric theo thời gian.
+Real systems must handle account ownership, event ordering, clock skew, API errors, permission denied, document conflicts, linked scopes, reviewer decisions, and rubric evolution over time.
 
-## 42. Test plan cho hệ thống chấm độ trưởng thành
+## 42. Test Plan for the Maturity Scoring System
 
-Không thể tin điểm maturity nếu **chính bộ chấm** chưa được kiểm tra.
+Do not trust maturity ratings if **the scoring system itself** goes untested.
 
-| Test ID | Kịch bản | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| **MAT-T01** | Không có evidence cho M02 | INDETERMINATE; không auto L0/L5 |
-| **MAT-T02** | Có policy RACI nhưng không vận hành theo thời gian | Chưa đủ L4 Governance |
-| **MAT-T03** | Mua CSPM, inventory chỉ thấy 70/90 accounts | M02 không đạt gate coverage |
-| **MAT-T04** | Test job chạy hằng giờ nhưng bỏ assets mới | M06/M08 không được chấm cao |
-| **MAT-T05** | Test luôn PASS kể cả khi fixture cố ý FAIL | M04/M08 finding |
-| **MAT-T06** | Collector UP, parser không map event field | Semantic canary phát hiện |
-| **MAT-T07** | Control PASS nhưng evidence đã hết hạn | REVIEW_REQUIRED, không dùng làm chứng cứ hiện hành |
-| **MAT-T08** | Reviewers chấm cùng case khác nhau | Calibration + adjudication |
-| **MAT-T09** | Rubric đổi v1.1 → v1.2 | Không so xu hướng khi chưa ghi version/mapping |
-| **MAT-T10** | Critical gate M08 chỉ L1, composite index cao | Gate ngăn claim maturity cao |
-| **MAT-T11** | Finding được đóng khi PR merge | M09 không được ghi verified closure |
-| **MAT-T12** | Risk owner accept rủi ro, control FAIL | Control FAIL vẫn hiển thị riêng |
-| **MAT-T13** | Exception hết hạn nhưng hệ thống vẫn lệch | Exposure/gap được escalated |
-| **MAT-T14** | Vendor report còn hạn nhưng subprocessor mới | M11 change reassessment |
-| **MAT-T15** | Review scope chỉ gồm một pilot | Không công bố enterprise-wide maturity |
-| **MAT-T16** | Một cloud account nằm ngoài cả CMDB và SIEM | Organization API có thể phát hiện mẫu số mới |
-| **MAT-T17** | Reviewer chỉ dùng PASS sample | Sampling bias được chỉ ra |
-| **MAT-T18** | Evidence link không truy xuất được lúc audit | M05 gap về retrieval |
-| **MAT-T19** | Maturity tăng nhưng Critical controls FAIL nhiều hơn | Hiển thị cả hai trục, risk decision riêng |
-| **MAT-T20** | Có incident chứng minh threat assumption sai | Affected claims và rubric evidence được review |
-| **MAT-T21** | Negative fixture được bỏ qua sau CI/CD upgrade | Regression check phát hiện chương trình tự giám sát mất hiệu lực |
-| **MAT-T22** | Service ít rủi ro target L3, Critical target L4 | Target justification theo risk được giữ |
-| **MAT-T23** | Control gap đã được sửa nhưng chưa retest | Maturity remediation không được nâng dựa trên merge |
-| **MAT-T24** | Điểm team tăng do loại UNKNOWN khỏi mẫu số | Coverage audit bác bỏ phép tính |
+| **MAT-T01** | Zero evidence for M02 | INDETERMINATE; never auto L0/L5 |
+| **MAT-T02** | RACI policy exists without operating over time | Ineligible for L4 Governance |
+| **MAT-T03** | CSPM bought, inventory sees 70/90 accounts | M02 fails coverage gate |
+| **MAT-T04** | Test job runs hourly yet misses new assets | M06/M08 cannot score high |
+| **MAT-T05** | Test always PASSES even with intentional FAIL fixture | M04/M08 finding |
+| **MAT-T06** | Collector UP, parser drops event field | Semantic canary catches it |
+| **MAT-T07** | Control PASSES yet evidence expired | REVIEW_REQUIRED; barred as current evidence |
+| **MAT-T08** | Reviewers score same case differently | Calibration + adjudication |
+| **MAT-T09** | Rubric changes v1.1 → v1.2 | Block trend comparisons lacking version/mapping notes |
+| **MAT-T10** | Critical gate M08 only L1, composite index high | Gate blocks high-maturity claims |
+| **MAT-T11** | Finding closed on PR merge | M09 refuses verified closure |
+| **MAT-T12** | Risk owner accepts risk, control FAILS | Control FAIL remains displayed separately |
+| **MAT-T13** | Exception expires while system stays non-compliant | Exposure/gap escalated |
+| **MAT-T14** | Vendor report valid yet new subprocessor added | M11 change reassessment |
+| **MAT-T15** | Review scope covers only a pilot | Block enterprise-wide maturity claims |
+| **MAT-T16** | Cloud account absent from both CMDB and SIEM | Organization API surfaces new denominator |
+| **MAT-T17** | Reviewer samples only PASS items | Sampling bias flagged |
+| **MAT-T18** | Evidence link unretrievable at audit time | M05 retrieval gap |
+| **MAT-T19** | Maturity rises while more Critical controls FAIL | Display both axes; separate risk decisions |
+| **MAT-T20** | Incident proves threat assumption false | Affected claims and rubric evidence reviewed |
+| **MAT-T21** | Negative fixture skipped after CI/CD upgrade | Regression check catches broken self-monitoring |
+| **MAT-T22** | Low-risk service targets L3, Critical targets L4 | Risk-based target justifications preserved |
+| **MAT-T23** | Control gap fixed yet untested | Remediation maturity stays unpromoted on merge |
+| **MAT-T24** | Team score rises by excluding UNKNOWN from denominator | Coverage audit rejects calculation |
 
-### Đánh giá kết quả test
+### Evaluating Test Outcomes
 
-- **PASS:** workflow phát hiện và trả kết quả đúng theo rubric/version và evidence.
-- **FAIL:** có phản ví dụ chứng minh evaluator không đáp ứng.
-- **UNKNOWN:** môi trường test, nguồn hoặc quyền không đủ.
-- **NOT_APPLICABLE:** test thực sự ngoài scope với căn cứ.
-- **EXCEPTION:** quyết định khác biệt được phê duyệt theo policy; không làm FAIL thành PASS.
+- **PASS:** workflow detects and returns the exact result per rubric/version and evidence.
+- **FAIL:** counterexample proves evaluator fails criteria.
+- **UNKNOWN:** test environment, sources, or permissions insufficient.
+- **NOT_APPLICABLE:** test genuinely out-of-scope with basis.
+- **EXCEPTION:** approved deviation under policy; never flips FAIL to PASS.
 
-## 43. Anti-patterns khi đo độ trưởng thành
+## 43. Anti-Patterns in Measuring Maturity
 
-1. **Lấy số lượng công cụ làm maturity:** mua SIEM/CSPM không bảo đảm năng lực đánh giá.
-2. **Tạo score để xếp hạng nhân sự:** gây áp lực che UNKNOWN hoặc giữ finding ngoài hệ thống.
-3. **Dùng một con số trung bình:** L5 ở automation che L1 ở inventory/self-assurance.
-4. **Không cố định rubric:** cùng L3 có nghĩa khác nhau qua mỗi kỳ.
-5. **Mẫu số từ công cụ bị đánh giá:** missing assets không được tính.
-6. **Gọi L4 từ một demo thành công:** chưa có evidence vận hành qua thay đổi.
-7. **Không phân biệt documented và operating:** policy có nhưng không ai thực hiện.
-8. **Không phân biệt maturity và compliance:** mức cao không có giá trị miễn pháp luật.
-9. **Dùng control FAIL để tự hạ tất cả capability levels:** che năng lực phát hiện lỗi tốt.
-10. **Dùng control PASS để nâng maturity vô điều kiện:** có thể PASS do test scope nhỏ.
-11. **Tự khai mức cao không có evidence:** bỏ yêu cầu kiểm chứng.
-12. **Gộp UNKNOWN và NOT_APPLICABLE:** làm điểm xanh giả.
-13. **Loại các assets chưa test khỏi mẫu số:** làm sai xu hướng coverage.
-14. **Không phân biệt before/after khi rubric đổi:** cải tiến giả.
-15. **Chọn trọng số sau khi thấy kết quả:** thao túng điểm tổng.
-16. **Không đo reviewer disagreement:** rubric khó tái lập.
-17. **Chỉ đo automation rate:** test lỗi vẫn tự chạy đều.
-18. **Không có self-test:** assurance pipeline có thể báo xanh khi mất nguồn.
-19. **Không bảo vệ evidence:** dữ liệu audit nhạy cảm hoặc có thể bị sửa.
-20. **Đóng finding khi code merge:** chưa chứng minh hiệu lực runtime.
-21. **Risk acceptance thành remediation PASS:** tráo đổi loại quyết định.
-22. **Không theo dõi exception debt:** một lỗi được gia hạn vô hạn.
-23. **Maturity target giống nhau cho mọi tài sản:** không ưu tiên theo BIA/risk.
-24. **Không quản lý dependencies:** vendor/KMS/IdP thay đổi khiến evidence cũ lỗi thời.
-25. **Không ghi uncertainty/time windows:** nhìn kết quả tại T như đúng mọi thời điểm.
-26. **Không đo historical blind spots:** việc bật logging hôm nay bị diễn giải như giám sát quá khứ.
-27. **Không diễn giải mức thấp theo điểm yếu cụ thể:** roadmap chỉ còn “tăng lên L4”.
-28. **Không có owner cho cải tiến:** scorecard không thay đổi thực tế.
-29. **Không retest nâng maturity:** hành động hoàn thành trên giấy không đủ.
-30. **Dùng mức L5 như trạng thái vĩnh viễn:** năng lực cần được duy trì và kiểm chứng lại.
+1. **Equating tool count with maturity:** buying SIEM/CSPM does not guarantee assessment capability.
+2. **Scoring to rank staff:** pressures hiding UNKNOWNs or keeping findings off-system.
+3. **Using one average number:** L5 automation hides L1 inventory/self-assurance.
+4. **Unfrozen rubrics:** L3 changes meaning every period.
+5. **Pulling denominators from the evaluated tool:** missing assets vanish.
+6. **Declaring L4 from one successful demo:** lacks operating evidence across changes.
+7. **Confusing documented with operating:** policies exist while nobody follows them.
+8. **Confusing maturity with compliance:** high scores carry zero legal exemptions.
+9. **Lowering all capability levels on control FAIL:** hides strong fault-detection capability.
+10. **Raising maturity unconditionally on control PASS:** may pass only due to tiny test scope.
+11. **Self-claiming high levels without evidence:** bypasses verification.
+12. **Merging UNKNOWN and NOT_APPLICABLE:** generates false green scores.
+13. **Dropping untested assets from denominators:** distorts coverage trends.
+14. **Ignoring before/after when rubrics shift:** fake improvements.
+15. **Picking weights after seeing results:** manipulates totals.
+16. **Not measuring reviewer disagreement:** irreproducible rubrics.
+17. **Measuring automation rate alone:** broken tests happily run on schedule.
+18. **Lacking self-tests:** assurance pipelines stay green when sources drop.
+19. **Leaving evidence unprotected:** sensitive audit data exposed or tampered with.
+20. **Closing findings on code merge:** runtime effectiveness unproven.
+21. **Treating risk acceptance as remediation PASS:** swaps decision types.
+22. **Ignoring exception debt:** one bug gets renewed forever.
+23. **Uniform maturity targets for all assets:** fails to prioritize by BIA/risk.
+24. **Neglecting dependencies:** vendor/KMS/IdP edits make old evidence stale.
+25. **Omitting uncertainty/time windows:** reads point-in-time T as always true.
+26. **Ignoring historical blind spots:** turning logging on today gets spun as past monitoring.
+27. **Not explaining low levels by concrete gaps:** roadmaps read only "reach L4."
+28. **No owners for improvements:** scorecards drive zero real change.
+29. **Raising maturity without retests:** paper completions fall short.
+30. **Treating L5 as permanent status:** capabilities must be maintained and re-verified.
 
-## 44. Bài tập và câu hỏi tự đánh giá
+## 44. Exercises and Self-Assessment Questions
 
-1. Giải thích vì sao một chương trình có 500 automated checks mỗi ngày nhưng không có authoritative inventory có thể chỉ đạt mức thấp ở M02.
-2. Phân biệt maturity level, security posture và control effectiveness bằng ví dụ privileged IAM.
-3. Tự thiết kế rubric 0–5 cho M08 Self-assurance, mỗi mức có ít nhất một evidence anchor.
-4. Một team có 12 cloud accounts nhưng SIEM chỉ biết 9. Đề xuất expected/observed population và cách đánh giá maturity.
-5. Một kiểm soát access PASS ở 40/40 principals đã test, trong khi authoritative IAM có 47 principals. Vì sao không thể tuyên bố 100%?
-6. Thiết kế bảng hai trục hiển thị maturity M09 L4 và một finding Critical FAIL.
-7. Vì sao thang 0–5 là ordinal? Khi nào có thể dùng weighted mean và tại sao cần caveat?
-8. Tính chỉ số mô tả 2,60 từ bảng ở mục 23 và xác định gate yếu nhất.
-9. Một đánh giá ghi “L4 nhưng evidence là slide tự khai”. Cần thay bằng bằng chứng nào?
-10. Chấm M04 khi bộ test chỉ có happy path và không bao giờ chạy negative/failure-mode.
-11. Một collector UP nhưng parser không nhận event IAM trust. Hãy thiết kế negative fixture cho evaluator.
-12. Nêu khác biệt giữa test coverage, asset coverage và verified PASS coverage.
-13. Cho expected=120, observed=105, PASS=96; tính tỷ lệ bao phủ và phần chưa quan sát.
-14. Cho expected=200, PASS=150, FAIL=20, UNKNOWN=20, unassessed=10; tính tỷ lệ có recorded verdict, verified PASS và evidence gap.
-15. Một rubric v1.2 có thêm yêu cầu missing-source test so với v1.1. Làm sao báo cáo xu hướng mà không gây hiểu lầm?
-16. Đề xuất 5 leading và 5 lagging indicators để đo năng lực continuous assurance.
-17. Tại sao “không có incidents sáu tháng” không chứng minh detection assurance trưởng thành?
-18. Tổ chức có 5 services: 1 Critical, 2 High, 2 Low. Hãy thiết kế maturity targets theo risk, có rationale.
-19. Viết mẫu assessment scope với legal entity, environment, baseline, period, rubric và exclusions.
-20. Tạo YAML rubric cho M02, M05 và M08 có required evidence theo các mức.
-21. Tạo JSON assessment khi M02 L2, M05 L2, M08 L1, nhưng một control có operational PASS.
-22. Thiết kế SQL truy vấn dimensions dưới target level hoặc evidence STALE.
-23. Thiết kế cách reconcile cloud organization API, CMDB và SIEM để bắt account mới.
-24. Một reviewer đánh M09 L4, reviewer khác L2 trên cùng hồ sơ. Hãy tổ chức calibration và lưu adjudication.
-25. Giải thích vì sao hai nguồn evidence đồng thuận nhưng cùng phụ thuộc một IdP không nhất thiết độc lập.
-26. Một vendor SOC report bao gồm service A nhưng feature mới dùng subprocessor B. Dimension M11 cần trigger và evidence gì?
-27. Một DR drill đạt trước khi đổi KMS; trạng thái claim recovery hiện nay là gì và maturity M06 bị ảnh hưởng ra sao?
-28. Một team tạo ticket mới mỗi lần gia hạn cùng exception. Đề xuất chỉ số exception debt và data lineage.
-29. Sau một lỗi parser, chương trình ghi nhiều UNKNOWN hơn trước. Khi nào đây có thể là dấu hiệu tăng maturity?
-30. Thiết kế roadmap 90 ngày cho một đội security hai người với 3 claims Critical.
-31. Một dashboard có maturity profile rất đẹp nhưng nhiều High findings quá hạn. Bạn sẽ trình bày lãnh đạo thế nào?
-32. Viết rule phân biệt L0 (đã chứng minh chưa có năng lực) và INDETERMINATE (thiếu evidence).
-33. Thiết kế một exercise kiểm tra accuracy của engine khi test runner bị timeout.
-34. Một cloud service thay data classification, biến control encryption mới thành bắt buộc. Thiết kế on-change trigger.
-35. Đưa ra ba dấu hiệu maturity gap có thể ảnh hưởng nhiều security claims cùng lúc.
-36. Làm thế nào đo thời gian từ change event tới invalidation của evidence cũ?
-37. Nêu cách bảo vệ raw evidence chứa thông tin về keys, IAM grants và phát hiện bảo mật.
-38. Xây hai KPI riêng cho “remediation code merged” và “finding verified closed”.
-39. Nếu một dịch vụ chỉ được đánh giá trong pilot, có thể dùng kết luận cho cả doanh nghiệp không? Vì sao?
-40. Thiết kế một maturity assessment gồm scope, 12 dimensions, evidence, gates, outcomes, risk decisions và improvement backlog.
-41. Giải thích tại sao maturity L5 không đồng nghĩa “an toàn tuyệt đối” hoặc “không có residual risk”.
-42. Hãy nêu một ví dụ khi hệ thống bảo mật có tiến bộ nhưng maturity score tạm giảm vì rubric mới nghiêm hơn.
-43. Tạo test MAT-T01...MAT-T24 trong môi trường mô phỏng để phát hiện false maturity claims.
-44. Đề xuất cách đo hiệu quả của một systemic improvement ở M02 sau khi cloud account onboarding thay đổi.
-45. Nêu tiêu chí tối thiểu để auditor độc lập có thể tái dựng rating cho một service từ ba tháng trước.
+1. Explain why a program running 500 automated checks daily without an authoritative inventory can score low on M02.
+2. Distinguish maturity level, security posture, and control effectiveness using a privileged IAM example.
+3. Design a 0–5 rubric for M08 Self-assurance, with at least one evidence anchor per level.
+4. A team has 12 cloud accounts while SIEM knows only 9. Propose expected/observed populations and maturity scoring.
+5. An access control PASSES on 40/40 tested principals, while authoritative IAM lists 47. Why can't you claim 100%?
+6. Design a two-axis table showing M09 L4 maturity alongside a Critical FAIL finding.
+7. Why is the 0–5 scale ordinal? When may weighted means be used and with what caveats?
+8. Calculate the descriptive index 2.60 from Section 23's table and identify the weakest gate.
+9. An assessment says "L4 backed by self-claimed slide deck." Which evidence must replace it?
+10. Score M04 when test suites cover only happy paths and never run negative/failure-mode cases.
+11. A collector stays UP yet the parser misses IAM trust events. Design a negative fixture for the evaluator.
+12. State differences among test coverage, asset coverage, and verified PASS coverage.
+13. Given expected=120, observed=105, PASS=96; compute coverage rates and unobserved share.
+14. Given expected=200, PASS=150, FAIL=20, UNKNOWN=20, unassessed=10; compute recorded-verdict, verified PASS, and evidence-gap rates.
+15. Rubric v1.2 adds missing-source tests compared to v1.1. How do you report trends without misleading readers?
+16. Propose 5 leading and 5 lagging indicators to measure continuous assurance capability.
+17. Why does "zero incidents in six months" not prove mature detection assurance?
+18. An organization has 5 services: 1 Critical, 2 High, 2 Low. Design risk-based maturity targets with rationale.
+19. Draft a sample assessment scope covering legal entity, environment, baseline, period, rubric, and exclusions.
+20. Write a YAML rubric for M02, M05, and M08 listing required evidence per level.
+21. Write a JSON assessment where M02 is L2, M05 is L2, M08 is L1, yet one control holds operational PASS.
+22. Design SQL querying dimensions below target level or holding STALE evidence.
+23. Design reconciliation across cloud organization APIs, CMDB, and SIEM to catch new accounts.
+24. Reviewer A scores M09 L4 while Reviewer B scores L2 on the same file. Run calibration and log adjudication.
+25. Explain why two agreeing evidence sources sharing one IdP are not necessarily independent.
+26. A vendor SOC report covers service A while a new feature uses subprocessor B. Which triggers and evidence does M11 need?
+27. A DR drill passed before a KMS change; what is the recovery claim's status now, and how is M06 affected?
+28. A team opens a fresh ticket each time it renews the same exception. Propose exception-debt metrics and data lineage.
+29. After a parser bug, the program logs more UNKNOWNs than before. When can this signal higher maturity?
+30. Design a 90-day roadmap for a two-person security team covering 3 Critical claims.
+31. A dashboard shows a gorgeous maturity profile alongside many overdue High findings. How do you brief leadership?
+32. Write rules distinguishing L0 (proven absent capability) from INDETERMINATE (missing evidence).
+33. Design an exercise checking engine accuracy when a test runner times out.
+34. A cloud service upgrades data classification, making a new encryption control mandatory. Design the on-change trigger.
+35. Give three maturity gaps capable of affecting multiple security claims simultaneously.
+36. How do you measure latency from change event to invalidation of stale evidence?
+37. Describe how to protect raw evidence holding keys, IAM grants, and security findings.
+38. Build two separate KPIs for "remediation code merged" vs "finding verified closed."
+39. If a service was assessed only in a pilot, can conclusions extend enterprise-wide? Why?
+40. Design a maturity assessment covering scope, 12 dimensions, evidence, gates, outcomes, risk decisions, and improvement backlog.
+41. Explain why L5 maturity does not mean "absolute safety" or "zero residual risk."
+42. Give an example where security improves yet maturity scores dip temporarily due to a stricter new rubric.
+43. Build tests MAT-T01...MAT-T24 in a simulated environment to catch false maturity claims.
+44. Propose how to measure effectiveness of a systemic M02 improvement after cloud account onboarding changed.
+45. State minimum criteria so an independent auditor can reproduce a service's rating from three months ago.
 
-**Tiêu chí một bài làm tốt:** liên kết được **business risk → scope và population → rubric/levels → evidence anchors và chất lượng → dimension profile → gates và uncertainty → separate control outcomes → improvement owners → retest → period-over-period validation**. Không suy ra một hệ thống an toàn hoặc tuân thủ chỉ từ một con số maturity.
+**Criteria for a strong solution:** connects **business risk → scope and population → rubric/levels → evidence anchors and quality → dimension profile → gates and uncertainty → separate control outcomes → improvement owners → retesting → period-over-period validation**. Never infer a system is secure or compliant from a maturity score alone.
 
-## 45. Tài liệu tham khảo và nguyên tắc áp dụng
+## 45. References and Application Principles
 
-- **NIST SP 800-137 — Information Security Continuous Monitoring (ISCM):** tham khảo xây dựng, duy trì và sử dụng chương trình giám sát tình trạng an ninh phục vụ quyết định dựa trên rủi ro.
-- **NIST SP 800-53 và NIST SP 800-53A:** catalog control, các phương pháp examine/interview/test và đánh giá hiệu lực. Đây không phải thang 0–5 của bài.
-- **NIST SP 800-37 — Risk Management Framework:** vòng đời authorization và continuous monitoring.
-- **NIST SP 800-55 — Performance Measurement Guide for Information Security:** tham khảo cách lập và sử dụng security performance measures; cần kiểm tra phiên bản đang áp dụng khi dùng thật.
-- **NIST Cybersecurity Framework (CSF) 2.0:** Govern/Identify/Protect/Detect/Respond/Recover và Organizational Profiles để xác định outcome/độ lệch. **CSF Implementation Tiers không phải thang 0–5 được định nghĩa trong bài**, và không nên đồng nhất chúng với certification.
-- **ISO/IEC 27001, ISO/IEC 27002 và ISO/IEC 27004:** quản trị ISMS, security controls và theo dõi/đo lường/đánh giá theo hệ thống quản lý. Không mặc định các tiêu chuẩn này là luật bắt buộc.
-- **CMMI và các mô hình capability maturity:** tham khảo tư duy xây các mức năng lực có tiêu chí, nhưng các nhãn 0–5 trong bài là thiết kế minh họa và **không phải CMMI appraisal**.
-- **COBIT và các mô hình quản trị CNTT:** tham khảo phân biệt quản trị, mục tiêu, năng lực/quy trình và performance; không gán nhầm một chỉ số tự xây thành kết quả đánh giá chính thức.
-- **Goal Structuring Notation (GSN), Claims–Arguments–Evidence và OMG SACM:** tham khảo mô hình hóa claims, arguments, assumptions và evidence có khả năng truy vết.
-- **CIS Controls/CIS Benchmarks, OWASP ASVS/SAMM, CSA Cloud Controls Matrix và SLSA:** nguồn tham khảo cụ thể hóa yêu cầu control, engineering practice, cloud shared responsibilities và supply-chain provenance khi phù hợp phạm vi.
-- **Tài liệu thực của tổ chức:** BIA, risk appetite, authoritative inventory, control catalog, security requirements, evidence-retention policy, incident records, findings, exceptions, vendor reports và legal applicability decisions.
+- **NIST SP 800-137 — Information Security Continuous Monitoring (ISCM):** reference for building, maintaining, and using security-posture monitoring to support risk-based decisions.
+- **NIST SP 800-53 and NIST SP 800-53A:** control catalogs, examine/interview/test methods, and effectiveness evaluation. These are not this lesson's 0–5 scale.
+- **NIST SP 800-37 — Risk Management Framework:** authorization and continuous monitoring lifecycle.
+- **NIST SP 800-55 — Performance Measurement Guide for Information Security:** reference for building and using security performance measures; verify the active edition in real use.
+- **NIST Cybersecurity Framework (CSF) 2.0:** Govern/Identify/Protect/Detect/Respond/Recover and Organizational Profiles for identifying outcomes/gaps. **CSF Implementation Tiers are not the 0–5 scale defined here**, and should never be equated with certification.
+- **ISO/IEC 27001, ISO/IEC 27002, and ISO/IEC 27004:** ISMS governance, security controls, and management-system monitoring/measurement/evaluation. Never assume these standards are mandatory laws by default.
+- **CMMI and capability maturity models:** conceptual references for criteria-backed capability tiers, yet this lesson's 0–5 labels are illustrative designs and **not CMMI appraisals**.
+- **COBIT and IT governance frameworks:** reference for distinguishing governance, objectives, capabilities/processes, and performance; never mislabel a custom score as an official appraisal.
+- **Goal Structuring Notation (GSN), Claims–Arguments–Evidence, and OMG SACM:** references for modeling traceable claims, arguments, assumptions, and evidence.
+- **CIS Controls/CIS Benchmarks, OWASP ASVS/SAMM, CSA Cloud Controls Matrix, and SLSA:** references for concretizing control requirements, engineering practices, cloud shared responsibilities, and supply-chain provenance where in scope.
+- **Actual organizational artifacts:** BIA, risk appetite, authoritative inventory, control catalog, security requirements, evidence-retention policy, incident records, findings, exceptions, vendor reports, and legal applicability decisions.
 
-### Khi mang mô hình vào doanh nghiệp
+### Bringing the Model into an Enterprise
 
-Cần **phiên bản hóa rubric**, nhận diện rõ rằng đây là **thang đo nội bộ**, chọn target theo risk, dùng evidence đáng tin và yêu cầu reviewers có thẩm quyền. Nếu muốn dùng maturity score trong hợp đồng, quản lý hoặc audit chính thức, phải kiểm tra tiêu chí và ngữ nghĩa thống nhất với bên nhận báo cáo, **không tuyên bố chứng nhận hoặc sự tuân thủ không có căn cứ**.
+**Version the rubric**, explicitly state it is an **internal scale**, set targets by risk, require trustworthy evidence, and assign authorized reviewers. To use maturity scores in contracts, governance, or formal audits, align criteria and semantics with report recipients, **never making unsubstantiated certification or compliance claims**.
 
-**Đo độ trưởng thành không phải cuộc thi đạt L5.** Giá trị của nó nằm ở khả năng trả lời: **chúng ta biết hệ thống nào thuộc phạm vi, đang khẳng định điều gì, dựa trên bằng chứng nào, độ tin cậy đến đâu, còn blind spots nào và phải cải thiện năng lực nào để giảm rủi ro có thể chứng minh**. Một chương trình continuous assurance trưởng thành không ngại công bố FAIL và UNKNOWN; nó biến sự thật ấy thành quyết định, khắc phục, kiểm thử lại và học hỏi liên tục.
+**Measuring maturity is not a race to L5.** Its value lies in answering: **which systems are in scope, what are we claiming, based on which evidence, with what confidence, what blind spots remain, and which capabilities must improve to measurably lower risk**. A mature continuous assurance program is unafraid to surface FAIL and UNKNOWN—turning those facts into decisions, fixes, retests, and continuous learning.

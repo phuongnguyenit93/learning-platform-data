@@ -1,14 +1,14 @@
-# Signed headers field trong Authorization header khi xác thực HMAC
+# Signed headers field in the Authorization header for HMAC authentication
 
-> **Chương:** Authorization header  
-> **Bài học:** Signed headers field — xác định chính xác những HTTP headers nào tham gia vào canonical request và được chữ ký HMAC bảo vệ.  
-> **Phạm vi:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — xây dựng xác thực HTTP request bằng shared secret và canonical request chứa method, URI, signed headers hoặc body theo hợp đồng; chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+> **Chapter:** Authorization header  
+> **Lesson:** Signed headers field — specifying exactly which HTTP headers participate in the canonical request and are protected by the HMAC signature.  
+> **Scope:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — building HTTP request authentication using a shared secret and a canonical request containing method, URI, signed headers, or body per contract; anti-replay via timestamp/nonce, key rotation, proxy/gateway testing, and distinguishing authentication from authorization.
 
-## 1. SignedHeaders là gì và giải quyết vấn đề nào?
+## 1. What is SignedHeaders and what problem does it solve?
 
-Một HTTP request mang nhiều headers, nhưng không phải header nào cũng có ý nghĩa như nhau. Có header dùng để định tuyến, header quyết định cách đọc body, header định danh client, header chứa timestamp/nonce, và header do proxy tự bổ sung. Khi xác thực HMAC, server phải biết **chính xác những field nào đã được client ký**.
+An HTTP request carries many headers, yet not all headers have the same significance. Some headers route traffic, some govern how the body is read, some identify the client, some hold timestamp/nonce, and some are added automatically by proxies. During HMAC verification, the server must know **exactly which fields the client signed**.
 
-Một profile minh họa sử dụng HTTP `Authorization` với custom authentication scheme:
+An illustrative profile uses HTTP `Authorization` with a custom authentication scheme:
 
 ```http
 POST /v1/transfers?mode=commit HTTP/1.1
@@ -22,73 +22,73 @@ Authorization: HMAC-SHA256 Credential="partner-01/key-2026-11", SignedHeaders="c
 {"transferId":"transfer-101","amountMinorUnits":100000}
 ```
 
-Trong header `Authorization`, ba tham số minh họa có vai trò:
+In the `Authorization` header, the three illustrative parameters have the following roles:
 
-| Tham số | Ý nghĩa | Quy tắc bảo mật |
+| Parameter | Meaning | Security rule |
 | --- | --- | --- |
-| `Credential` | Client ID và key ID để server chọn shared secret | **Được ràng buộc vào canonical bytes**, không phải bằng chứng nhận dạng khi chưa xác minh MAC |
-| `SignedHeaders` | Danh sách **tên HTTP headers** tham gia HMAC | Phải canonical, đúng bộ bắt buộc, không cho client âm thầm bỏ header nhạy cảm |
-| `Signature` | Tag HMAC-SHA256 ở dạng Base64URL không padding | Decode thành bytes và so với MAC do server tính |
+| `Credential` | Client ID and key ID for server to select shared secret | **Bound into canonical bytes**, not proof of identity prior to MAC verification |
+| `SignedHeaders` | List of **HTTP header names** participating in HMAC | Must be canonical, exact required set, never let clients silently drop sensitive headers |
+| `Signature` | HMAC-SHA256 tag in unpadded Base64URL | Decoded to bytes and compared against server-computed MAC |
 
-`SignedHeaders` **không phải một HTTP header độc lập** trong ví dụ. Nó là **tham số của trường HTTP `Authorization`**. Nói “signed headers field” ở đây tức danh sách định danh những field được đưa vào phép ký, không đồng nghĩa việc ký nguyên văn toàn bộ header `Authorization`.
+`SignedHeaders` **is not an independent HTTP header** in the example. It is a **parameter of the HTTP `Authorization` field**. Saying “signed headers field” here means the parameter identifying which fields enter the signing input, not signing the entire `Authorization` header verbatim.
 
-**Đây là signing profile tự thiết kế cho mục đích học tập**, không phải định dạng chuẩn áp dụng cho mọi dịch vụ. Một số hệ thống như AWS Signature Version 4 có khái niệm `SignedHeaders` riêng, nhưng không được tùy tiện dùng cú pháp/thuật toán của chúng thay cho hợp đồng API hiện tại.
+**This is a custom signing profile for learning purposes**, not a universal format applied across all services. Some systems like AWS Signature Version 4 have their own `SignedHeaders` concept, yet their syntax/algorithms must not be arbitrarily substituted for the current API contract.
 
-### 1.1 Vì sao không ký “mọi header”?
+### 1.1 Why not sign “every header”?
 
-Một số header có thể thay đổi khi request đi qua HTTP stack:
+Some headers can change as a request traverses the HTTP stack:
 
-- `Connection`, `Keep-Alive`, `Transfer-Encoding` và các *hop-by-hop headers*;
-- `Content-Length` khi proxy đổi cách truyền hoặc giải nén;
+- `Connection`, `Keep-Alive`, `Transfer-Encoding`, and other *hop-by-hop headers*;
+- `Content-Length` when a proxy changes transfer framing or decompresses;
 - `User-Agent`, `Via`, tracing/correlation headers;
-- Các header được CDN, API gateway hoặc load balancer thêm vào;
-- Các header thể hiện cùng ngữ nghĩa nhưng có biểu diễn khác theo HTTP/1.1 và HTTP/2.
+- Headers added by CDNs, API gateways, or load balancers;
+- Headers carrying the same semantics with different representations across HTTP/1.1 and HTTP/2.
 
-Ký không chọn lọc làm client/server thường xuyên tạo MAC khác nhau vì hạ tầng thay đổi những field không liên quan nghiệp vụ.
+Unselective signing causes clients and servers to constantly compute different MACs because infrastructure alters non-business fields.
 
-### 1.2 Vì sao không chỉ ký body?
+### 1.2 Why not sign only the body?
 
-Nếu chỉ ký raw JSON body:
+If only the raw JSON body is signed:
 
 ```text
 HMAC(secret, SHA256(body))
 ```
 
-attacker có thể tìm cách đổi `POST` thành method khác, thay target, `Host`, Content-Type, timestamp, tenant/operation header hoặc nonce. HMAC vẫn có thể khớp nếu các trường đó **không nằm trong canonical bytes**, dẫn tới sai ngữ cảnh xác thực.
+an attacker could change `POST` to another method, swap the target, `Host`, Content-Type, timestamp, tenant/operation header, or nonce. The HMAC would still match if those fields **were not inside canonical bytes**, leading to a wrong authentication context.
 
-**SignedHeaders giúp ràng buộc những metadata quan trọng vào tag**, còn method, URI và body hash vẫn được ký riêng theo signing contract.
+**SignedHeaders binds critical metadata into the tag**, while method, URI, and body hash remain separately signed under the signing contract.
 
-### 1.3 Mục tiêu học tập
+### 1.3 Learning objectives
 
-Sau bài này, người học cần:
+After this lesson, learners should be able to:
 
-1. Hiểu khác biệt giữa `Authorization` header, tham số `SignedHeaders` và các HTTP headers thực tế được ký.
-2. Thiết kế danh sách required/optional signed headers không cho phép *header stripping* hoặc *unsigned-header confusion*.
-3. Canonicalize header names/values theo quy tắc **cụ thể, có version**.
-4. Ràng buộc `SignedHeaders` và `Credential` vào HMAC để không bị sửa bằng tag cũ.
-5. Phát hiện header thiếu, trùng tên khác casing, multi-value, whitespace và CRLF injection.
-6. Kiểm thử HTTP/1.1 `Host` với HTTP/2 `:authority` qua proxy/gateway.
-7. Triển khai và kiểm thử signer/verifier Java 17 có timestamp, nonce, key policy và anti-replay.
+1. Understand the difference between the `Authorization` header, the `SignedHeaders` parameter, and the actual signed HTTP headers.
+2. Design required/optional signed header lists that prevent *header stripping* or *unsigned-header confusion*.
+3. Canonicalize header names/values per **explicit, versioned** rules.
+4. Bind `SignedHeaders` and `Credential` into the HMAC so they cannot be altered under an old tag.
+5. Detect missing headers, duplicate names with different casing, multi-value headers, whitespace, and CRLF injection.
+6. Test HTTP/1.1 `Host` against HTTP/2 `:authority` across proxies/gateways.
+7. Implement and test a Java 17 signer/verifier with timestamp, nonce, key policy, and anti-replay.
 
-## 2. Cấu trúc Authorization header: có gì được ký?
+## 2. Authorization header structure: what gets signed?
 
-Profile `hmac-signedheaders-v1` minh họa:
+Illustrative `hmac-signedheaders-v1` profile:
 
 ```text
 Authorization: HMAC-SHA256 Credential="<clientId>/<keyId>", SignedHeaders="<semicolon-separated-names>", Signature="<base64url-tag>"
 ```
 
-Ví dụ giá trị:
+Example value:
 
 ```text
 HMAC-SHA256 Credential="partner-01/key-2026-11", SignedHeaders="content-type;host;x-idempotency-key;x-nonce;x-timestamp", Signature="bVd8...example..."
 ```
 
-Chuỗi `bVd8...example...` chỉ để minh họa, **không phải chữ ký Base64URL hợp lệ**. Khi kiểm thử thực, phải thay bằng tag 32 bytes được HMAC-SHA256 tính và encode thành **43 ký tự Base64URL không padding**.
+The string `bVd8...example...` is illustrative only, **not a valid Base64URL signature**. In real testing, replace it with a 32-byte tag computed by HMAC-SHA256 and encoded as **43 unpadded Base64URL characters**.
 
-### 2.1 Grammar minh họa, không áp dụng đoán mò
+### 2.1 Illustrative grammar, do not guess
 
-Một grammar **cố định** giúp tránh việc client, gateway và verifier phân tích một header theo nhiều cách:
+A **fixed** grammar prevents client, gateway, and verifier from parsing one header in conflicting ways:
 
 ```text
 authorization-value =
@@ -97,65 +97,65 @@ authorization-value =
     "Signature=\"" signature-base64url "\""
 
 credential = client-id "/" key-id
-client-id = 1..64 ký tự ASCII [A-Za-z0-9._-]
-key-id = 1..64 ký tự ASCII [A-Za-z0-9._-]
+client-id = 1..64 ASCII chars [A-Za-z0-9._-]
+key-id = 1..64 ASCII chars [A-Za-z0-9._-]
 
 signed-header-names =
     "content-type;host;x-idempotency-key;x-nonce;x-timestamp"
 
-signature-base64url = chính xác 43 ký tự [A-Za-z0-9_-]
+signature-base64url = exactly 43 chars [A-Za-z0-9_-]
 ```
 
-Đây là **một dạng cú pháp hẹp do API chọn**, không phải toàn bộ grammar của HTTP authentication framework. Những dịch vụ khác có thể dùng tên scheme, parameter order, token/quoted-string và escaping khác; không được cho phép các biến thể đó khi profile hiện tại không định nghĩa.
+This is a **narrow API-chosen syntax**, not the full HTTP authentication framework grammar. Other services may use different scheme names, parameter orders, tokens/quoted-strings, and escaping; such variants must not be allowed when not defined by the current profile.
 
-Theo profile trên, verifier phải từ chối:
+Under this profile, the verifier must reject:
 
-- Scheme khác, chẳng hạn `Bearer`, `Basic` hoặc `HMAC` không đúng tên.
-- Thiếu `Credential`, `SignedHeaders` hoặc `Signature`.
-- Parameter bị lặp, đảo thứ tự, chèn dấu phẩy, thêm spaces hoặc escape quotes khác format đã quy định.
-- Client/key ID không đúng grammar hoặc không thuộc policy.
-- Header `Authorization` xuất hiện nhiều lần, kể cả khi tên khác casing.
-- Tag sai alphabet, sai độ dài, padding hoặc decode không canonical.
+- Other schemes, such as `Bearer`, `Basic`, or misnamed `HMAC`.
+- Missing `Credential`, `SignedHeaders`, or `Signature`.
+- Repeated parameters, reordered parameters, inserted commas, extra spaces, or escaped quotes outside the specified format.
+- Client/key IDs not matching the grammar or out of policy.
+- `Authorization` appearing multiple times, even with differing casing.
+- Tag with wrong alphabet, wrong length, padding, or non-canonical decoding.
 
-**Không nên viết `authorization.split(",")` một cách tùy tiện** khi một grammar rộng hơn có thể chứa quoted-string hoặc escape. Với profile hẹp của bài, có thể dùng **một parser/regex đã anchor chính xác toàn bộ chuỗi**; với grammar phức tạp hơn cần parser đúng chuẩn/cấu trúc rõ.
+**Never carelessly write `authorization.split(",")`** when a broader grammar could include quoted-strings or escapes. For this lesson's narrow profile, **a regex/parser strictly anchored across the entire string** may be used; more complex grammars require a proper standard/structured parser.
 
-### 2.2 Tại sao không ký toàn bộ chuỗi Authorization?
+### 2.2 Why not sign the entire Authorization string?
 
-Nếu chuỗi Authorization chứa `Signature=<tag>`, lấy toàn bộ nó làm input HMAC sẽ tạo **phụ thuộc vòng**: cần biết tag để dựng input, nhưng phải có input mới tính được tag.
+Because the Authorization string contains `Signature=<tag>`, using the whole string as HMAC input creates a **circular dependency**: you need the tag to build the input, yet you need the input to compute the tag.
 
-Cách giải quyết:
+The solution:
 
-- **Không** đưa chính giá trị `Signature` vào canonical message.
-- Đưa **Credential và SignedHeaders** (đã parse/validate) vào canonical message như những trường được ràng buộc.
-- Dùng các **HTTP header values thực tế** tương ứng SignedHeaders để dựng các dòng canonical.
-- Đưa method, target, audience, body digest và profile version vào message.
-- Tính MAC rồi mới xây chuỗi Authorization cuối cùng.
+- **Exclude** the `Signature` value itself from the canonical message.
+- Include **Credential and SignedHeaders** (parsed/validated) in the canonical message as bound fields.
+- Use the **actual HTTP header values** matching SignedHeaders to construct the canonical lines.
+- Include method, target, audience, body digest, and profile version in the message.
+- Compute the MAC and only then build the final Authorization string.
 
-Đây là một cách thiết kế; nhiều giao thức khác dùng tên credential scope hoặc format canonical khác. Điều không thay đổi là **không để lựa chọn field ký có thể bị sửa ngoài phạm vi MAC**.
+This is one design approach; other protocols use different credential scopes or canonical formats. What never changes is **preventing signed-field selection from being altered outside the MAC's coverage**.
 
-## 3. Chọn tập signed headers: bảo mật quan trọng hơn linh hoạt tùy ý
+## 3. Selecting the signed headers set: security over arbitrary flexibility
 
-Profile bài học yêu cầu **đúng năm headers**:
+The lesson's profile requires **exactly five headers**:
 
 ```text
 content-type;host;x-idempotency-key;x-nonce;x-timestamp
 ```
 
-Danh sách này là **lowercase ASCII**, **sắp theo thứ tự byte từ điển tăng dần**, ngăn cách bằng dấu `;`, **không có khoảng trắng**, không trùng. Bản thân chuỗi danh sách cũng xuất hiện trong canonical request.
+This list is **lowercase ASCII**, **sorted in ascending lexicographical byte order**, separated by `;`, **with no spaces**, and no duplicates. The list string itself also appears in the canonical request.
 
-| Header | Tại sao ký? | Chú ý |
+| Header | Why sign? | Note |
 | --- | --- | --- |
-| `content-type` | Quyết định diễn giải raw body | Profile chọn chính xác `application/json` |
-| `host` | Ràng buộc authority đích | HTTP/2 cần mapping `:authority` đúng policy |
-| `x-idempotency-key` | Ràng buộc business operation khi retry | Retry cùng nghiệp vụ giữ key này |
-| `x-nonce` | Ràng buộc một signed attempt, chống sửa nonce | Base64URL 16 random bytes, server claim một lần |
-| `x-timestamp` | Ràng buộc thời điểm ký để giới hạn replay window | Unix epoch seconds strict |
+| `content-type` | Determines raw body interpretation | Profile picks exact `application/json` |
+| `host` | Binds target authority | HTTP/2 requires mapping `:authority` per policy |
+| `x-idempotency-key` | Binds business operation on retry | Retries of same operation keep this key |
+| `x-nonce` | Binds a signed attempt, prevents nonce tampering | 16 random bytes Base64URL, server claims once |
+| `x-timestamp` | Binds signing time to bound replay window | Strict Unix epoch seconds |
 
-Ngoài năm header này, **method, raw target, profile, audience và body digest cũng được ký** nhưng không nằm trong `SignedHeaders` vì chúng **không phải HTTP field names** trong danh sách.
+Beyond these five headers, **method, raw target, profile, audience, and body digest are also signed**, though not listed in `SignedHeaders` because they are **not HTTP field names** in the list.
 
-### 3.1 Danh sách do client khai không được quyết định chính sách bảo vệ
+### 3.1 A client-declared list must not govern protection policy
 
-Một thiết kế sai:
+A flawed design:
 
 ```text
 Server:
@@ -164,50 +164,50 @@ Server:
   accept when MAC matches
 ```
 
-Nếu client giữ secret nhưng không đáng tin ở mức chính sách, nó có thể ký request bỏ `x-nonce` hoặc `x-timestamp` và yêu cầu server chỉ xác minh hai headers khác. Khi đó cơ chế replay bị bypass **bằng một request được ký hợp lệ**.
+If a client holds a secret but is not policy-trusted, it could sign a request omitting `x-nonce` or `x-timestamp` and tell the server to verify only two other headers. Replay protection would then be bypassed **with a validly signed request**.
 
-Server phải:
+The server must:
 
-1. Có **policy bắt buộc** về tên headers với từng endpoint/signing profile.
-2. Kiểm tra tất cả field bắt buộc thực sự xuất hiện một lần.
-3. Kiểm tra `SignedHeaders` đúng tập policy; với profile của bài còn phải đúng **thứ tự canonical**.
-4. Không nhận field name ngoài allowlist nếu có thể tác động vào xác thực/nghiệp vụ.
-5. Không bỏ kiểm tra signed timestamp/nonce chỉ vì client gửi một danh sách ngắn hơn.
+1. Maintain a **mandatory policy** on header names per endpoint/signing profile.
+2. Verify all required fields actually appear once.
+3. Verify `SignedHeaders` matches the policy set; in this lesson's profile, it must also match **canonical order**.
+4. Reject field names outside the allowlist if they could influence authentication/business logic.
+5. Never skip checking signed timestamp/nonce merely because the client sent a shorter list.
 
-Trong một profile hỗ trợ optional signed headers, có thể cho một superset được cho phép, nhưng **bộ bắt buộc vẫn không thể bị loại** và mỗi thêm/bớt làm thay đổi canonical bytes/signature. Điều kiện cho phép phải được thiết kế/kiểm thử với semantics của backend; không được tự áp dụng mô hình optional vào profile fixed-list đang dùng.
+In a profile supporting optional signed headers, an allowed superset can be permitted, yet **the required set cannot be omitted** and every addition/removal changes canonical bytes/signature. Permitting rules must be designed/tested against backend semantics; never apply an optional model to a fixed-list profile unthinkingly.
 
-### 3.2 Một trường nghiệp vụ không ký có thể phá toàn bộ bảo vệ
+### 3.2 An unsigned business field can break all protection
 
-Giả sử backend dựa trên:
+Suppose the backend relies on:
 
 ```http
 X-Tenant-Id: tenant-A
 ```
 
-nhưng trường này **không** nằm trong signed headers, không được suy ra từ principal đáng tin và không bị gateway cố định. Attacker có thể sửa nó sang `tenant-B` mà MAC trên các trường còn lại vẫn đúng.
+yet this field is **not** in signed headers, not derived from a trusted principal, and not pinned by the gateway. An attacker can change it to `tenant-B` while the MAC over the remaining fields stays valid.
 
-Có hai thiết kế an toàn:
+There are two safe designs:
 
-- Đưa `x-tenant-id` vào required signed headers và ràng buộc authorization với principal/tenant; hoặc
-- Không tin giá trị client gửi, mà suy tenant từ client identity đã xác thực và server-side policy.
+- Put `x-tenant-id` into required signed headers and bind authorization to principal/tenant; or
+- Ignore client-sent values and derive the tenant from the authenticated client identity and server-side policy.
 
-**Một trường không ký không mặc nhiên là field có thể tin dùng**. Trường không ảnh hưởng quyết định bảo mật hoặc nghiệp vụ có thể được bỏ khỏi signed set, nhưng phải được phân loại có chủ đích.
+**An unsigned field is not by default a field safe to trust**. Fields that do not affect security or business decisions can be excluded from the signed set, yet must be intentionally classified.
 
-### 3.3 Không tự chọn SignedHeaders từ mọi header có mặt
+### 3.3 Do not auto-select SignedHeaders from whatever headers are present
 
-Một sai lầm ở client:
+A client mistake:
 
 ```text
 signedHeaders = sort(allPresentRequestHeaders())
 ```
 
-Header của HTTP client có thể được thêm sau khi signer chạy: `Content-Length`, `User-Agent`, trace context hoặc proxy metadata. Nếu signer dựa vào “mọi header hiện có” mà request trên wire khác, server sẽ tính canonical khác.
+HTTP client headers may be added after the signer runs: `Content-Length`, `User-Agent`, trace context, or proxy metadata. If the signer depends on “every header present” while the wire request differs, the server will compute a different canonical.
 
-**Chốt signed field allowlist trước khi dựng request**, tạo các giá trị đã ký một lần, và bảo đảm chính các values đó đi tới verifier. Mọi thay đổi hạ tầng vào trường đã ký phải được xử lý ở trust boundary hoặc từ chối.
+**Lock down the signed field allowlist before building the request**, generate signed values once, and ensure those exact values reach the verifier. Any infrastructure mutation to signed fields must be handled at the trust boundary or rejected.
 
-## 4. Header names: lowercase ASCII và sắp thứ tự ổn định
+## 4. Header names: lowercase ASCII and stable ordering
 
-HTTP field names **không phân biệt hoa/thường**. Các tên sau cùng chỉ một field name về ngữ nghĩa:
+HTTP field names are **case-insensitive**. The following names refer to the same semantic field name:
 
 ```http
 Content-Type: application/json
@@ -215,7 +215,7 @@ content-type: application/json
 CONTENT-TYPE: application/json
 ```
 
-Signing profile có thể normalize **tên** thành ASCII lowercase:
+The signing profile can normalize **names** to lowercase ASCII:
 
 ```text
 Content-Type       -> content-type
@@ -225,21 +225,21 @@ X-Nonce            -> x-nonce
 X-Timestamp        -> x-timestamp
 ```
 
-Nhưng phải **không** tự lowercase values hoặc Unicode text.
+Yet it must **not** auto-lowercase values or Unicode text.
 
-### 4.1 Sắp xếp SignedHeaders
+### 4.1 Sorting SignedHeaders
 
-Danh sách canonical của bài:
+The lesson's canonical list:
 
 ```text
 content-type;host;x-idempotency-key;x-nonce;x-timestamp
 ```
 
-Vì chỉ dùng ASCII lowercase và dấu `-`, phép sắp xếp ordinal theo bytes đã được định nghĩa ổn định giữa Java, Go, Python, Node.
+Using only lowercase ASCII and `-`, ordinal byte sorting is stably defined across Java, Go, Python, and Node.
 
-Không dùng locale-specific collation cho field names; không tự thay `-` bằng `_`, không đổi hoa/thường bằng thuật toán Unicode khi chưa validate token ASCII.
+Never use locale-specific collation for field names; never turn `-` into `_`, and never apply Unicode case folding before validating ASCII tokens.
 
-### 4.2 Không bỏ qua tên trùng chỉ vì khác casing
+### 4.2 Do not ignore duplicate names just because casing differs
 
 Request:
 
@@ -248,76 +248,76 @@ X-Nonce: QW7TqnhFEcB7hKrLNZ5IQA
 x-nonce: AAAAAAAAAAAAAAAAAAAAAA
 ```
 
-Nếu verifier lấy giá trị đầu mà backend lấy giá trị sau, chữ ký có thể được xác minh cho **nonce khác nonce được xử lý**.
+If the verifier reads the first value while the backend reads the second, the signature could verify for **a different nonce than the one processed**.
 
-Profile của bài **từ chối mọi duplicate signed field**, kể cả:
+This lesson's profile **rejects all duplicate signed fields**, including:
 
-- Trùng tên đúng casing.
-- Hai tên chỉ khác hoa/thường.
-- Một framework trả về danh sách nhiều values.
-- Gateway gộp thành chuỗi comma-separated khi field không có quy tắc list semantics tương ứng.
+- Exact-case duplicate names.
+- Two names differing only by case.
+- A framework returning a list of multiple values.
+- A gateway merging into a comma-separated string when the field lacks list semantics.
 
-Không có quy tắc phổ quát rằng mọi HTTP header có thể gộp bằng dấu phẩy. Với `Authorization` và các trường `x-nonce`/`x-timestamp` của bài, phải yêu cầu **chính xác một giá trị**.
+There is no universal rule that every HTTP header may be comma-joined. For `Authorization` and this lesson's `x-nonce`/`x-timestamp` fields, **exactly one value** must be required.
 
-## 5. Header values: canonicalize rõ ràng, tránh parser differential
+## 5. Header values: canonicalize explicitly, avoid parser differentials
 
-HTTP field name và field value có các quy tắc khác nhau. Có thể lowercase tên `Content-Type`, nhưng **không thể mặc định lowercase giá trị** hoặc biến đổi Unicode tùy ý.
+HTTP field names and field values follow different rules. One may lowercase the `Content-Type` name, yet **cannot by default lowercase values** or arbitrarily transform Unicode.
 
-Profile minh họa quy định cho năm signed header values:
+The illustrative profile specifies for the five signed header values:
 
-1. Dữ liệu trong profile là **ASCII in được** (`U+0020` đến `U+007E`).
-2. Từ chối `CR`, `LF`, `NUL`, các control characters, `DEL`, Unicode non-ASCII và tab `HTAB` trong **giá trị signed fields** của profile.
-3. Loại bỏ **ASCII space U+0020** ở đầu/cuối.
-4. Chuẩn hóa mỗi chuỗi nhiều spaces U+0020 bên trong thành **một** space.
-5. Giá trị cuối cùng không được rỗng, phải qua validation của header đó.
-6. Backend phải sử dụng cùng giá trị ngữ nghĩa sau canonicalization, không một raw value khác với verifier.
-7. Nếu một field khác đòi hỏi quoted-string, structured fields hoặc byte values phức tạp, phải tạo **profile canonicalization riêng**.
+1. Data in the profile is **printable ASCII** (`U+0020` to `U+007E`).
+2. Reject `CR`, `LF`, `NUL`, control characters, `DEL`, non-ASCII Unicode, and `HTAB` tabs inside **this profile's signed field values**.
+3. Strip leading/trailing **ASCII space U+0020**.
+4. Collapse every run of multiple internal U+0020 spaces into **one** space.
+5. The final value must be non-empty and pass that header's validation.
+6. The backend must use the exact post-canonicalization semantic value, never a raw value differing from the verifier's.
+7. If another field requires quoted-strings, structured fields, or complex byte values, create a **separate canonicalization profile**.
 
-Ví dụ:
+Examples:
 
 ```text
 "   application/json   " -> "application/json"
 "transfer-101"          -> "transfer-101"
-"transfer  101"         -> "transfer 101" (nhưng bị idempotency grammar từ chối)
-"\ttransfer-101"        -> REJECT (tab bị cấm theo profile)
+"transfer  101"         -> "transfer 101" (but rejected by idempotency grammar)
+"\ttransfer-101"        -> REJECT (tabs forbidden by profile)
 "part\r\nX-Role:admin"  -> REJECT (CR/LF injection)
 ```
 
-Vì năm values đều bị ràng buộc bởi grammar nghiêm ngặt, đa số khoảng trắng nội bộ sẽ bị validation từ chối. Quy tắc canonical spaces vẫn được nêu cụ thể để không có hai implementation tự chọn khác nhau.
+Because all five values are bound by strict grammars, most internal whitespace is rejected by validation. Canonical space rules are still explicitly stated so no two implementations choose differently.
 
-### 5.1 Vì sao không gọi `String.trim()` rồi coi là đủ?
+### 5.1 Why isn't calling `String.trim()` enough?
 
-`String.trim()`, `strip()`, `replaceAll("\\s+", " ")` và parser HTTP có thể xử lý nhiều loại whitespace khác nhau. Với dữ liệu ký, phải định nghĩa **đúng ký tự nào** bị loại/giữ.
+`String.trim()`, `strip()`, `replaceAll("\\s+", " ")`, and HTTP parsers can treat different whitespace characters differently. For signed data, **exactly which characters** are removed/kept must be defined.
 
-Trong profile này, chỉ ASCII space `0x20` được trim/collapse. Tab bị từ chối, thay vì silently normalize. Điều này tránh client chấp nhận một variant mà proxy/backend giải thích khác.
+In this profile, only ASCII space `0x20` is trimmed/collapsed. Tabs are rejected rather than silently normalized. This prevents a client from accepting a variant that a proxy/backend interprets differently.
 
-### 5.2 Header value chứa dấu phẩy hoặc nhiều values
+### 5.2 Header values containing commas or multiple values
 
-Một số HTTP fields là danh sách hợp lệ, một số không. Với profile hiện tại, `Content-Type`, `Host`, timestamp, nonce và idempotency key đều phải cung cấp **một giá trị canonical duy nhất**.
+Some HTTP fields are valid lists, others are not. In the current profile, `Content-Type`, `Host`, timestamp, nonce, and idempotency key must each supply **a single canonical value**.
 
 ```http
 X-Timestamp: 1795800000, 1795800001
 ```
 
-Phải từ chối vì không khớp grammar timestamp, **không chọn phần tử đầu hoặc cuối**.
+Must be rejected for failing timestamp grammar, **never selecting the first or last item**.
 
-Một profile khác muốn ký header list-value (ví dụ `Accept`) phải định nghĩa chính xác cách parse, ordering, quotes, repeated lines và canonical formatting. Không copy logic gộp dấu phẩy từ header khác mà thiếu specification.
+Another profile wishing to sign list-valued headers (e.g., `Accept`) must specify exact parsing, ordering, quoting, repeated lines, and canonical formatting. Never copy comma-joining logic from another header without a specification.
 
-### 5.3 Header values Unicode
+### 5.3 Unicode header values
 
-Không nên cho phép text Unicode tự do trong một field value rồi giả định HTTP/1.1, HTTP/2, Java Servlet và gateway đều giữ nguyên UTF-8. HTTP header field values có grammar và ràng buộc wire-format riêng.
+Do not allow arbitrary Unicode text in a field value and assume HTTP/1.1, HTTP/2, Java Servlets, and gateways all preserve UTF-8 identically. HTTP header field values have their own grammar and wire-format constraints.
 
-Nếu nghiệp vụ cần ký Unicode text, chọn một trường ứng dụng có biểu diễn ASCII được quy định hoặc ký raw JSON body/canonical JSON bytes theo hợp đồng. **Không dùng `new String(headerBytes, UTF_8)` và tự động replacement malformed data** làm canonicalization bảo mật.
+If business logic needs to sign Unicode text, choose an application field with a specified ASCII representation or sign raw JSON body/canonical JSON bytes per contract. **Never use `new String(headerBytes, UTF_8)` with automatic malformed-data replacement** as security canonicalization.
 
-## 6. Host, authority và HTTP/2: dễ ký sai qua gateway
+## 6. Host, authority, and HTTP/2: easy to mis-sign across gateways
 
-Ở HTTP/1.1 client thường gửi:
+In HTTP/1.1 clients typically send:
 
 ```http
 Host: payments.example.test
 ```
 
-Trong HTTP/2, authority thường xuất hiện dưới dạng pseudo-header:
+In HTTP/2, authority typically appears as a pseudo-header:
 
 ```text
 :authority = payments.example.test
@@ -326,17 +326,17 @@ Trong HTTP/2, authority thường xuất hiện dưới dạng pseudo-header:
 :scheme    = https
 ```
 
-**Không được mặc định ký nguyên văn pseudo-header `:authority` như một HTTP field tên `host`**. Signing profile cần quy tắc đưa các trường HTTP/1.1 và HTTP/2 về **canonical authority** tương ứng.
+**Never blindly sign the raw pseudo-header `:authority` as an HTTP field named `host`**. The signing profile needs rules mapping HTTP/1.1 and HTTP/2 fields to the corresponding **canonical authority**.
 
-Profile của bài quy định:
+The lesson's profile specifies:
 
-- Canonical signed field `host` đại diện cho **authority đích đáng tin**, ở ví dụ là `payments.example.test`.
-- Ở HTTP/1.1, adapter kiểm tra `Host` đúng grammar, một giá trị duy nhất.
-- Ở HTTP/2, adapter kiểm tra `:authority` và các giá trị Host khác nếu hiện diện theo protocol; từ chối mâu thuẫn/nhập nhằng.
-- Gateway bảo vệ trust boundary, chuyển đúng authority đã xác minh tới canonicalizer.
-- Demo Java 17 dùng một `Host` tổng hợp để tập trung vào field signing, **không tự cài HTTP/2 parser**.
+- Canonical signed field `host` represents the **trusted target authority**, `payments.example.test` in the example.
+- In HTTP/1.1, the adapter checks `Host` matches grammar, single value.
+- In HTTP/2, the adapter checks `:authority` and any `Host` values if present per protocol; rejects conflicts/ambiguity.
+- The gateway protects the trust boundary, passing the verified canonical authority to the canonicalizer.
+- The Java 17 demo uses a synthetic `Host` to focus on field signing, **without implementing an HTTP/2 parser**.
 
-### 6.1 Port mặc định, tên miền, IPv6
+### 6.1 Default ports, domain names, IPv6
 
 ```text
 payments.example.test
@@ -345,25 +345,25 @@ PAYMENTS.EXAMPLE.TEST
 [2001:db8::1]:8443
 ```
 
-Các biểu diễn có thể tương đương trong một số ngữ cảnh URL, nhưng **không được tự xem là cùng chuỗi ký**. Nếu profile cho phép default-port normalization, host case normalization, IDNA/punycode hoặc IPv6 formatting, phải định nghĩa thuật toán/version, kiểm thử cùng HTTP stack và tránh Host-header injection.
+Representations may be equivalent in some URL contexts, yet **must not automatically be treated as the same signed string**. If a profile allows default-port normalization, host case normalization, IDNA/punycode, or IPv6 formatting, it must specify the algorithm/version, test alongside the HTTP stack, and prevent Host-header injection.
 
-Profile ví dụ đơn giản: chỉ chấp nhận đúng `payments.example.test`, không chấp nhận tự thêm `:443` hay đổi case để tránh suy đoán.
+The example profile is simple: it accepts only exact `payments.example.test`, disallowing implicit `:443` additions or case changes to avoid guesswork.
 
-### 6.2 Proxy tự đổi Host
+### 6.2 Proxy altering Host
 
-Nếu client ký `payments.example.test` nhưng reverse proxy chuyển request tới `backend.internal` và thay `Host`, verifier ở backend có thể nhận authority khác và tính MAC sai.
+If the client signs `payments.example.test` yet a reverse proxy forwards to `backend.internal` and replaces `Host`, a backend verifier may see a different authority and compute a mismatched MAC.
 
-Các hướng thiết kế:
+Design options:
 
-1. **Xác minh trước rewrite** tại gateway tin cậy.
-2. Gateway truyền canonical authority qua kênh nội bộ được bảo vệ, không tin một `X-Forwarded-Host` do client ngoài tự gửi.
-3. Xác minh lại hoặc tạo signature mới giữa gateway và backend bằng identity/key riêng nếu có thay đổi cần thiết.
+1. **Verify before rewrite** at a trusted gateway.
+2. Gateway forwards the canonical authority over a protected internal channel, never trusting an external client-sent `X-Forwarded-Host`.
+3. Re-verify or issue a new signature between gateway and backend using a dedicated identity/key if transformations are needed.
 
-Không âm thầm bỏ `host` khỏi `SignedHeaders` chỉ vì gateway khó cấu hình: cần xác định host có ảnh hưởng đến routing, tenant, audience và chính sách authorization hay không.
+Never silently drop `host` from `SignedHeaders` merely because the gateway is hard to configure: determine whether host affects routing, tenant, audience, and authorization policies.
 
-## 7. Định dạng canonical request có danh sách SignedHeaders
+## 7. Canonical request format with SignedHeaders list
 
-Một hợp đồng tự chứa `hmac-signedheaders-v1` định nghĩa:
+A self-contained `hmac-signedheaders-v1` contract defines:
 
 ```text
 hmac-signedheaders-v1
@@ -380,18 +380,18 @@ x-timestamp:1795800000
 <sha256-lowercase-hex-of-raw-body-bytes>
 ```
 
-Quy tắc đầy đủ:
+Complete rules:
 
-1. Các dòng 1–2 là profile version và audience được server policy cho phép.
-2. Dòng 3 là **Credential** đã parse từ `Authorization`; đây là giá trị được ràng buộc vào HMAC, không phải bí mật.
-3. Method và raw target đã được xác định ở một trust boundary; profile demo yêu cầu đúng `POST` và `/v1/transfers?mode=commit`.
-4. Dòng `SignedHeaders` xuất hiện **nguyên dạng canonical** như đã validate.
-5. Mỗi header name ở SignedHeaders tạo một dòng `lowercase-name:canonical-value`, đúng thứ tự danh sách.
-6. Values không chứa CR/LF, nên ranh giới dòng không bị nhập nhằng.
-7. Cuối cùng là SHA-256 digest dạng **64 ký tự hex chữ thường** của raw body bytes.
-8. Mọi dòng được nối bằng **một LF `0x0A`**, encode UTF-8, **không có LF cuối và không có BOM**.
-9. Tag được tính bằng HMAC-SHA256 với shared secret thuộc đúng client/key/audience/profile.
-10. Tag 32 bytes encode Base64URL không padding thành 43 ký tự trong `Signature`.
+1. Lines 1–2 are the profile version and audience permitted by server policy.
+2. Line 3 is **Credential** parsed from `Authorization`; this is a value bound into the HMAC, not a secret.
+3. Method and raw target are determined at a trust boundary; the demo profile requires exact `POST` and `/v1/transfers?mode=commit`.
+4. The `SignedHeaders` line appears **in exact canonical form** as validated.
+5. Each header name in SignedHeaders creates a `lowercase-name:canonical-value` line, in list order.
+6. Values contain no CR/LF, so line boundaries are unambiguous.
+7. Finally comes the SHA-256 digest as **64 lowercase hex characters** of the raw body bytes.
+8. All lines are joined by **one LF `0x0A`**, UTF-8 encoded, **with no trailing LF and no BOM**.
+9. The tag is computed with HMAC-SHA256 using the shared secret of the matching client/key/audience/profile.
+10. The 32-byte tag is encoded in unpadded Base64URL into 43 characters in `Signature`.
 
 ```text
 bodyDigestHex = lowercase_hex(SHA256(rawBodyBytes))
@@ -412,49 +412,49 @@ expectedTag = HMAC_SHA256(secret, UTF8(canonicalText))
 authorizationSignature = BASE64URL_NO_PADDING(expectedTag)
 ```
 
-**Điểm bảo mật quan trọng:** `SignedHeaders` **và** các dòng header values đều có trong canonical bytes. Nếu attacker thay tên hoặc giá trị bất kỳ mà giữ tag, server phải từ chối.
+**Key security point:** Both `SignedHeaders` **and** the header value lines are in the canonical bytes. If an attacker alters any name or value while keeping the tag, the server must reject.
 
-### 7.1 Vì sao không ký nguyên cả `Authorization`?
+### 7.1 Why not sign the entire `Authorization`?
 
-`Credential` và `SignedHeaders` được đưa vào canonical text như **dữ liệu đầu vào**, trong khi `Signature` là **kết quả đầu ra**; không tạo vòng lặp. Server dùng Credential chỉ để **chọn candidate key thuộc policy**, rồi xác thực bằng MAC trước khi coi client đã được chứng thực.
+`Credential` and `SignedHeaders` enter the canonical text as **input data**, while `Signature` is the **output**, avoiding a cycle. The server uses Credential solely to **select a policy-permitted candidate key**, then verifies via MAC before considering the client authenticated.
 
-### 7.2 SignedHeaders không bao gồm raw body
+### 7.2 SignedHeaders does not include the raw body
 
-Raw body bytes được ràng buộc qua `bodyDigestHex`. Nếu body JSON bị đổi `amountMinorUnits` nhưng SignedHeaders vẫn giống, digest đổi → canonical bytes đổi → MAC cũ không khớp.
+Raw body bytes are bound via `bodyDigestHex`. If the JSON body's `amountMinorUnits` changes while SignedHeaders stays identical, the digest changes → canonical bytes change → old MAC mismatches.
 
-Không được tự re-serialize JSON trước khi hash nếu profile quy định ký raw bytes. Để body có nghĩa giống nhau sau whitespace/property ordering được ký giống nhau, cần một JSON canonicalization protocol **riêng**, version và kiểm thử cross-language.
+Never auto-re-serialize JSON before hashing if the profile specifies signing raw bytes. For JSON payloads with equivalent meaning across whitespace/property ordering to sign identically, a **separate** JSON canonicalization protocol must be versioned and cross-language tested.
 
-### 7.3 Cần tránh nhầm lẫn header với dữ liệu authority/path
+### 7.3 Avoid confusing headers with authority/path data
 
-`host` là HTTP field được ký, method và raw target là những trường riêng của canonical request. HTTP/2 pseudo headers không nhất thiết tương ứng 1:1 với cấu trúc HTTP/1.1. Phải có adapter đúng profile trước khi xây canonical bytes.
+`host` is a signed HTTP field, while method and raw target are separate fields of the canonical request. HTTP/2 pseudo-headers do not necessarily map 1:1 to HTTP/1.1 structure. A profile-compliant adapter must precede canonical byte construction.
 
-## 8. Tấn công khi SignedHeaders được xử lý không đúng
+## 8. Attacks when SignedHeaders is mishandled
 
-### 8.1 Bỏ x-nonce khỏi danh sách
+### 8.1 Dropping x-nonce from the list
 
-Một signer có shared secret nhưng cố gửi:
+A signer holding the shared secret tries sending:
 
 ```text
 SignedHeaders="content-type;host;x-idempotency-key;x-timestamp"
 ```
 
-Nếu server chấp nhận bộ field tự chọn, nonce có thể không được ký. Attacker có thể thay nonce của request cũ hoặc một client bị lỗi có thể bỏ replay control.
+If the server accepts a self-chosen field set, the nonce may go unsigned. An attacker could swap an old request's nonce or a buggy client could drop replay control.
 
-**Chính sách an toàn của bài:** verifier so danh sách với **chuỗi required cố định**; thiếu `x-nonce` → từ chối ngay, dù có thể tính được một HMAC cho tập field còn lại.
+**Lesson's safe policy:** the verifier compares the list against the **fixed required string**; missing `x-nonce` → reject immediately, even if an HMAC could be computed for the remaining subset.
 
-### 8.2 Bỏ x-timestamp
+### 8.2 Dropping x-timestamp
 
-Nếu client ký nonce nhưng timestamp không được bảo vệ, attacker có thể sửa `X-Timestamp` thành thời gian mới để kéo dài hạn request. Đây là lỗi binding. Chọn required set có cả `x-timestamp` và kiểm tra time window sau MAC.
+If a client signs the nonce while timestamp is unprotected, an attacker can edit `X-Timestamp` to a new time to extend request lifetime. This is a binding flaw. Choose a required set containing `x-timestamp` and check the time window after MAC.
 
-### 8.3 SignedHeaders có duplicate
+### 8.3 SignedHeaders has duplicates
 
 ```text
 SignedHeaders="content-type;host;host;x-idempotency-key;x-nonce;x-timestamp"
 ```
 
-Danh sách trùng name không được chấp nhận. Nếu parser A giữ duplicate còn parser B dùng Map loại duplicate, kết quả ký/xử lý có thể chênh lệch. Profile yêu cầu **đúng thứ tự và đúng năm tên**.
+Duplicate names in the list must not be accepted. If parser A keeps duplicates while parser B uses a Map deduplicating them, signing/processing outcomes can diverge. The profile requires **exact order and exact five names**.
 
-### 8.4 Case/whitespace biến thể
+### 8.4 Case/whitespace variants
 
 ```text
 SignedHeaders="Content-Type;Host;X-Nonce"
@@ -462,9 +462,9 @@ SignedHeaders="content-type; host;x-nonce"
 SignedHeaders="x-timestamp;x-nonce;host;content-type;x-idempotency-key"
 ```
 
-Profile từ chối vì danh sách không canonical, không đủ required set hoặc sai order. **Tên HTTP header trong request** vẫn có thể dùng casing khác, nhưng **chuỗi SignedHeaders** phải đúng lowercase/sorted.
+The profile rejects because the list is non-canonical, lacks the required set, or has wrong order. **HTTP header names in the request** may still have different casing, yet **the `SignedHeaders` string** must be exact lowercase/sorted.
 
-### 8.5 Thêm unsigned header điều khiển quyền
+### 8.5 Adding unsigned permission-controlling headers
 
 ```http
 X-Role: admin
@@ -472,34 +472,34 @@ X-Tenant-Id: tenant-other
 X-HTTP-Method-Override: DELETE
 ```
 
-Nếu backend tin những trường này mà chúng không được ký hoặc cố định bằng policy tin cậy, attacker có thể thay semantics mà HMAC không đổi.
+If the backend trusts these fields when they are unsigned or unpinned by trusted policy, an attacker can alter semantics without changing the HMAC.
 
-Profile bài học **không cho những headers ngoài tập đã định ảnh hưởng nghiệp vụ**; demo Java từ chối mọi field ngoài `Authorization` và năm signed fields. Production có thể cho phép `User-Agent`/trace headers không nhạy cảm, nhưng phải có allowlist và chặn các trường điều khiển identity, routing hoặc authorization.
+This lesson's profile **disallows headers outside the defined set from affecting business logic**; the Java demo rejects any field outside `Authorization` and the five signed fields. Production may permit insensitive `User-Agent`/trace headers, yet must enforce an allowlist and block fields controlling identity, routing, or authorization.
 
-### 8.6 Nhầm SignedHeaders với key rotation
+### 8.6 Confusing SignedHeaders with key rotation
 
-Nếu client thay `Credential="partner-01/key-2026-11"` thành key khác, server không được thử ngẫu nhiên các secrets cho đến khi một tag khớp. Credential được ràng buộc vào canonical bytes; resolver phải kiểm tra key ID thuộc đúng client, audience, profile và còn hiệu lực.
+If a client changes `Credential="partner-01/key-2026-11"` to another key, the server must not try arbitrary secrets until a tag matches. Credential is bound into canonical bytes; the resolver must verify the key ID belongs to the right client, audience, profile, and is active.
 
-**MAC hợp lệ không thể thay thế authorization theo resource/tenant.** Client có key hợp lệ nhưng thiếu quyền vẫn phải bị backend từ chối.
+**A valid MAC cannot replace resource/tenant authorization.** A client with a valid key yet lacking permission must still be rejected by the backend.
 
-## 9. Java 17: signer và verifier có SignedHeaders field
+## 9. Java 17: signer and verifier with SignedHeaders field
 
-Bài thực hành bên dưới dùng **chỉ JDK 17** và các HTTP request **mô phỏng bằng record**, không mở kết nối mạng. Lý do: để tập trung vào canonical signed headers, ta cần quan sát chính xác từng field trước khi cho framework HTTP tự rewrite.
+The lab below uses **only JDK 17** and **record-simulated** HTTP requests without opening network connections. Reason: to focus on canonical signed headers, we need to observe each field accurately before an HTTP framework auto-rewrites it.
 
-Chương trình minh họa:
+The program demonstrates:
 
-- Authorization grammar cố định, bao gồm `Credential`, `SignedHeaders` và `Signature`.
-- Lowercase field names; reject duplicate header names khác casing và multi-value.
-- Canonical header values theo quy tắc ASCII space; từ chối CR/LF, tab và Unicode ngoài profile.
-- Required list `content-type;host;x-idempotency-key;x-nonce;x-timestamp`, **không chấp nhận client bỏ một field**.
-- Bind `Credential` và `SignedHeaders` vào HMAC-SHA256.
-- Kiểm tra tag Base64URL no padding và dùng `MessageDigest.isEqual`.
-- Timestamp/nonce đã ký, replay store in-memory chỉ để mô phỏng.
-- Kiểm thử sửa signed value, sửa danh sách, đổi key ID, gửi trùng header, exact replay và timestamp hết hạn.
+- Fixed Authorization grammar, including `Credential`, `SignedHeaders`, and `Signature`.
+- Lowercased field names; rejecting case-differing duplicate header names and multi-values.
+- Canonical header values per ASCII space rules; rejecting CR/LF, tabs, and out-of-profile Unicode.
+- Required list `content-type;host;x-idempotency-key;x-nonce;x-timestamp`, **refusing clients dropping a field**.
+- Binding `Credential` and `SignedHeaders` into HMAC-SHA256.
+- Verifying unpadded Base64URL tags using `MessageDigest.isEqual`.
+- Signed timestamp/nonce, in-memory replay store for simulation only.
+- Testing modified signed values, altered lists, swapped key IDs, duplicate headers, exact replay, and expired timestamps.
 
-**Giới hạn cố ý:** không có HTTP server/parsing, không có HTTP/2 adapter, không có Redis TTL hoặc business authorization. Những phần đó được thảo luận riêng, không được coi demo là mã production.
+**Intentional limitations:** no HTTP server/parsing, no HTTP/2 adapter, no Redis TTL or business authorization. Those aspects are discussed separately; the demo must not be treated as production code.
 
-Lưu thành `SignedHeadersDemo.java`:
+Save as `SignedHeadersDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -546,8 +546,8 @@ public final class SignedHeadersDemo {
             "content-type", "host", "x-idempotency-key",
             "x-nonce", "x-timestamp");
 
-    // Đây là grammar HẸP của profile demo, không phải
-    // parser tổng quát cho mọi Authorization scheme.
+    // This is a NARROW grammar for the demo profile, not a
+    // general parser for arbitrary Authorization schemes.
     private static final Pattern AUTH = Pattern.compile(
             "^HMAC-SHA256 Credential=\""
             + "([A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,64})"
@@ -573,7 +573,7 @@ public final class SignedHeadersDemo {
         boolean claimOnce(String key) throws StoreFailure;
     }
 
-    // Chỉ để minh họa trong một JVM; không TTL/durability.
+    // Single-JVM illustration only; no TTL/durability.
     static final class DemoReplayStore implements ReplayStore {
         private final Set<String> claimed =
                 ConcurrentHashMap.newKeySet();
@@ -584,7 +584,7 @@ public final class SignedHeadersDemo {
         }
     }
 
-    // Record snapshot: header map và body không thay đổi sau ký.
+    // Snapshot record: header map and body unchanged after signing.
     public record WireRequest(
             String method,
             String rawTarget,
@@ -631,8 +631,8 @@ public final class SignedHeadersDemo {
             String name = sourceName.toLowerCase(Locale.ROOT);
             if (!name.equals("authorization")
                     && !SIGNED.contains(name)) {
-                // Profile này chỉ mô phỏng 6 headers.
-                // Server thật cho phép header khác khi an toàn.
+                // This profile simulates only 6 headers.
+                // Real servers allow other headers when safe.
                 throw new IllegalArgumentException(
                         "Unsigned field not allowed");
             }
@@ -659,7 +659,7 @@ public final class SignedHeadersDemo {
                 matcher.group(1), matcher.group(2), matcher.group(3));
     }
 
-    // Chỉ cho ASCII printable; trim/collapse ASCII SPACE.
+    // Printable ASCII only; trim/collapse ASCII SPACE.
     static String canonicalValue(String raw) {
         if (raw == null || raw.length() > 1024) {
             throw new IllegalArgumentException("Bad header value size");
@@ -670,7 +670,7 @@ public final class SignedHeadersDemo {
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
             if (c < 0x20 || c > 0x7E) {
-                // Reject CR/LF, HTAB, DEL và non-ASCII.
+                // Reject CR/LF, HTAB, DEL, and non-ASCII.
                 throw new IllegalArgumentException(
                         "Unsupported header character");
             }
@@ -834,8 +834,8 @@ public final class SignedHeadersDemo {
             return Result.BAD_AUTHORIZATION;
         }
 
-        // Demo giả lập resolver chỉ chấp nhận một Credential.
-        // Production: resolver theo client/key/audience/profile.
+        // Demo simulates resolver accepting only one Credential.
+        // Production: resolve by client/key/audience/profile.
         if (!CREDENTIAL.equals(auth.credential())) {
             return Result.BAD_CREDENTIAL;
         }
@@ -869,7 +869,7 @@ public final class SignedHeadersDemo {
             return Result.BAD_SIGNATURE;
         }
 
-        // Signed timestamp và nonce lấy từ chính header đã ký.
+        // Signed timestamp and nonce come from the exact signed headers.
         long signedAt = Long.parseLong(
                 canonicalValue(headers.get("x-timestamp")));
         long now = clock.instant().getEpochSecond();
@@ -938,13 +938,13 @@ public final class SignedHeadersDemo {
         System.out.println("Exact replay: "
                 + verify(secret, first, clock, store));
 
-        // Đổi signed idempotency key nhưng giữ signature.
+        // Alter signed idempotency key while keeping signature.
         WireRequest changedValue = replaceHeader(
                 first, "X-Idempotency-Key", "transfer-102");
         System.out.println("Tampered signed value: "
                 + verify(secret, changedValue, clock, store));
 
-        // Đổi SignedHeaders nhưng giữ tag cũ.
+        // Alter SignedHeaders while keeping old tag.
         String oldAuth = header(first, "authorization");
         String changedList = oldAuth.replace(
                 "SignedHeaders=\"" + REQUIRED + "\"",
@@ -954,7 +954,7 @@ public final class SignedHeadersDemo {
         System.out.println("Removed required signed field: "
                 + verify(secret, missingField, clock, store));
 
-        // Header có hai tên khác casing nhưng cùng ý nghĩa.
+        // Header has two differently cased names with same meaning.
         Map<String, List<String>> duplicated =
                 new LinkedHashMap<>(first.headers());
         duplicated.put("x-nonce",
@@ -965,7 +965,7 @@ public final class SignedHeadersDemo {
         System.out.println("Duplicate nonce header: "
                 + verify(secret, duplicateNonce, clock, store));
 
-        // Kiểm tra field name không phân biệt casing.
+        // Verify case-insensitive field name handling.
         Map<String, List<String>> recased =
                 new LinkedHashMap<>(first.headers());
         String v = recased.remove("X-Idempotency-Key").get(0);
@@ -977,7 +977,7 @@ public final class SignedHeadersDemo {
                 + verify(secret, sameHeaderDifferentCase,
                         clock, new DemoReplayStore()));
 
-        // Sửa Credential sang key ID không thuộc policy.
+        // Change Credential to key ID outside policy.
         String changedCredential = oldAuth.replace(
                 "partner-01/key-2026-11",
                 "partner-01/key-2026-10");
@@ -986,7 +986,7 @@ public final class SignedHeadersDemo {
         System.out.println("Unrecognized key ID: "
                 + verify(secret, wrongKey, clock, store));
 
-        // Ký hợp lệ một timestamp đã quá hạn.
+        // Validly sign an expired timestamp.
         WireRequest expired = signForDemo(
                 secret, body,
                 Clock.offset(clock, Duration.ofSeconds(-301)),
@@ -1010,14 +1010,14 @@ public final class SignedHeadersDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 SignedHeadersDemo.java
 java SignedHeadersDemo
 ```
 
-Kết quả kỳ vọng về **verdict**, giá trị nonce/signature thay đổi ở mỗi lần chạy:
+Expected output for **verdicts** (nonce/signature values change on each run):
 
 ```text
 First: ACCEPTED
@@ -1032,44 +1032,44 @@ Re-signed new attempt: ACCEPTED
 Replay store unavailable: STORE_UNAVAILABLE
 ```
 
-### 9.1 Vì sao những test này có ý nghĩa?
+### 9.1 Why are these tests meaningful?
 
-- Thay `X-Idempotency-Key` thành một value khác vẫn đúng grammar, nhưng canonical bytes thay đổi → MAC cũ bị từ chối.
-- Xóa `x-idempotency-key` khỏi `SignedHeaders` không chỉ làm MAC khác; nó còn **vi phạm required-set policy**.
-- Hai tên `X-Nonce` và `x-nonce` không tạo hai fields khác nhau; adapter phải phát hiện duplicate.
-- Đổi casing của tên header **không** làm canonical name đổi, nên request mới vẫn được xác thực (dùng store mới để không vướng replay).
-- Đổi `Credential` phải đi qua key policy trước khi MAC; demo từ chối key ID không được phép.
-- Signed timestamp hết hạn vẫn có HMAC hợp lệ nhưng bị time gate từ chối.
-- Replay nguyên request có MAC đúng nhưng nonce đã claim; retry ký mới được phép qua lớp anti-replay, sau đó vẫn cần idempotency nghiệp vụ.
-- Replay store không xác định kết quả phải **fail closed**.
+- Changing `X-Idempotency-Key` to another syntactically valid value alters canonical bytes → old MAC is rejected.
+- Deleting `x-idempotency-key` from `SignedHeaders` does not just alter MAC; it **violates required-set policy**.
+- `X-Nonce` and `x-nonce` do not create two distinct fields; the adapter must catch duplicates.
+- Changing header name casing **does not** alter the canonical name, so the fresh request still authenticates (using a fresh store to avoid replay).
+- Changing `Credential` hits key policy before MAC; the demo rejects unauthorized key IDs.
+- An expired signed timestamp still has a valid HMAC yet is rejected by the time gate.
+- Verbatim replay of a request has a valid MAC yet already-claimed nonce; re-signed retries pass anti-replay, after which business idempotency is still needed.
+- An indeterminate replay store outcome must **fail closed**.
 
-### 9.2 Các giả định của mã demo
+### 9.2 Assumptions of the demo code
 
-Mã không thể thay thế toàn bộ HTTP server:
+This code cannot replace a full HTTP server:
 
-1. `WireRequest` là dữ liệu mô phỏng; production phải có adapter HTTP/1.1 và HTTP/2 đúng với trust boundary.
-2. Demo chỉ chấp nhận **đúng năm signed fields và một Authorization**; server thật phải xử lý an toàn các header bổ sung, framing, Host/:authority và hop-by-hop semantics.
-3. `DemoReplayStore` không có TTL, không chia sẻ multi-instance, không durable và không giải quyết multi-region failover.
-4. Credential và key ID được cố định; production cần key resolver, chính sách rotation/revocation và phân biệt principals.
-5. Demo không parse JSON/schema, không kiểm tra duplicate JSON keys, không thực hiện business authorization hay idempotency store.
-6. Ví dụ canonicalizes ASCII spaces theo profile; production phải bảo đảm handler sử dụng **đúng giá trị đã được xác minh**.
-7. Không nên gửi request đã ký chứa dữ liệu nhạy cảm qua HTTP plaintext; TLS và quản lý secret an toàn vẫn là yêu cầu độc lập.
+1. `WireRequest` is simulated data; production requires compliant HTTP/1.1 and HTTP/2 adapters at the trust boundary.
+2. The demo accepts **only five signed fields and one Authorization**; real servers must safely handle extra headers, framing, Host/:authority, and hop-by-hop semantics.
+3. `DemoReplayStore` has no TTL, is not shared across instances, is not durable, and does not handle multi-region failover.
+4. Credential and key ID are hardcoded; production needs a key resolver, rotation/revocation policies, and principal isolation.
+5. The demo does not parse JSON/schemas, check duplicate JSON keys, or implement business authorization or an idempotency store.
+6. The example canonicalizes ASCII spaces per profile; production must ensure handlers consume **the exact verified value**.
+7. Signed requests containing sensitive data must not be sent over plaintext HTTP; TLS and safe secret management remain independent requirements.
 
-## 10. Khi nào SignedHeaders cho phép optional headers?
+## 10. When should SignedHeaders allow optional headers?
 
-Một số hệ thống cần ký thêm `x-tenant-id`, `x-operation-mode`, `content-encoding` hoặc một header nghiệp vụ khác ở một số routes.
+Some systems need to sign additional headers like `x-tenant-id`, `x-operation-mode`, `content-encoding`, or another business header on certain routes.
 
-Có hai cách có chủ đích:
+There are two intentional patterns:
 
-### 10.1 Fixed signed set (dễ kiểm toán)
+### 10.1 Fixed signed set (easy to audit)
 
 ```text
 Required == SignedHeaders
 ```
 
-Đây là chính sách của bài học. Tất cả requests thuộc một signing profile phải ký đúng tập header, giúp hạn chế chọn field tùy ý và giảm biến thể canonical.
+This is this lesson's policy. Every request under a signing profile must sign the exact header set, curbing arbitrary field selection and minimizing canonical variants.
 
-Ưu điểm: đơn giản, dễ tạo golden vectors, chống header omission. Nhược điểm: thay đổi endpoint có thể cần profile mới nếu bộ field nghiệp vụ thay đổi.
+Pros: simple, easy to create golden vectors, prevents header omission. Cons: endpoint changes may need a new profile if business fields change.
 
 ### 10.2 Required set + allowed optional set
 
@@ -1083,57 +1083,57 @@ policy:
   unsigned fields affecting behavior must be rejected or ignored
 ```
 
-Cách này chỉ an toàn khi **semantics từng endpoint** xác định rõ header nào bắt buộc. Nếu `POST /transfers` cần idempotency key, `x-idempotency-key` phải nằm trong required set cho route đó, không thể chỉ là optional.
+This approach is safe only when **per-endpoint semantics** explicitly specify which headers are mandatory. If `POST /transfers` needs an idempotency key, `x-idempotency-key` must be in the required set for that route, never merely optional.
 
-Danh sách optional cũng phải canonical sorting, unique, có giới hạn số field/bytes, và **toàn bộ danh sách phải được MAC bảo vệ**.
+The optional list must also be canonically sorted, unique, bounded in count/bytes, and **the entire list must be MAC-protected**.
 
-### 10.3 Đổi danh sách phải đổi profile hay không?
+### 10.3 Does changing the list require changing the profile?
 
-Không phải mọi thay đổi tập optional đều cần version mới nếu profile đã định nghĩa cú pháp và chính sách theo route, nhưng thay đổi **cách parse/normalize header**, bắt buộc một header mới hoặc đổi trust boundary **có thể phá tương thích**. Cần phân tích versioning, golden vectors, SDK rollout và downgrade trước khi triển khai.
+Not every change to the optional set requires a new version if the profile already defines per-route syntax and policy, yet changing **how headers are parsed/normalized**, mandating a new header, or shifting trust boundaries **can break compatibility**. Analyze versioning, golden vectors, SDK rollout, and downgrades before deployment.
 
-Không thêm fallback kiểu “thử danh sách hiện tại, không được thì thử một danh sách cũ” mà không có policy và thời hạn chuyển tiếp rõ; điều đó tăng nguy cơ header stripping hoặc signature confusion.
+Never add fallbacks like “try the current list, if that fails try an old list” without an explicit policy and migration deadline; that raises the risk of header stripping or signature confusion.
 
-## 11. SignedHeaders và anti-replay: phải ký timestamp + nonce
+## 11. SignedHeaders and anti-replay: timestamp + nonce must be signed
 
-Trong bài, `x-timestamp` và `x-nonce` là hai field bắt buộc. Chúng có vai trò khác nhau:
+In this lesson, `x-timestamp` and `x-nonce` are required fields. They serve distinct roles:
 
-- Timestamp đã ký giới hạn tuổi request.
-- Nonce đã ký nhận diện một network attempt.
-- Replay store dùng nonce đã chứng thực để chặn request đã dùng.
+- Signed timestamp bounds request age.
+- Signed nonce identifies a single network attempt.
+- The replay store uses the authenticated nonce to block reused requests.
 
-### 11.1 Cửa sổ timestamp minh họa
+### 11.1 Illustrative timestamp window
 
-`X-Timestamp` là Unix epoch seconds, chuỗi decimal canonical:
+`X-Timestamp` is Unix epoch seconds, canonical decimal string:
 
 ```text
 [1-9][0-9]{9,11}
 ```
 
-Server chấp nhận:
+The server accepts:
 
 \[
 now - 300 \le signedAt \le now + 60.
 \]
 
-Nếu quá cũ hoặc quá xa tương lai, request phải bị từ chối **ngay cả khi MAC đúng**. Đồng hồ `now` là wall clock của server, không phải thời gian do client hoặc proxy tự khai.
+If too old or too far in the future, the request must be rejected **even if the MAC is valid**. The `now` clock is the server's wall clock, not time claimed by the client or a proxy.
 
-### 11.2 Nonce uniqueness và TTL
+### 11.2 Nonce uniqueness and TTL
 
-Nonce trong profile mã hóa 16 bytes do `SecureRandom` sinh, Base64URL không padding dài 22 ký tự. Không dùng `Random` hay timestamp làm nguồn nonce vì profile yêu cầu tính khó dự đoán và xác suất trùng rất thấp.
+The nonce in this profile encodes 16 bytes generated by `SecureRandom` into 22-character unpadded Base64URL. Never use `Random` or timestamps as a nonce source because the profile requires unpredictability and negligible collision probability.
 
-Server kiểm tra nonce **sau khi MAC và time hợp lệ**, bằng atomic insert-if-absent trên replay store dùng chung.
+The server checks the nonce **after MAC and time pass**, via atomic insert-if-absent in a shared replay store.
 
-Ví dụ:
+Example:
 
 ```redis
 SET hmac-replay:v1:payments-api-prod:partner-01:<nonce> 1 NX EX 420
 ```
 
-Với `PAST=300` giây và `FUTURE=60` giây, một request được nhận sớm nhất lúc `signedAt-60` và muộn nhất lúc `signedAt+300`: khoảng tối đa **360 giây** tính từ lần nhận sớm nhất. TTL `420` trong ví dụ có thêm 60 giây margin, chỉ phù hợp nếu kiến trúc đã đánh giá clock skew, TTL precision và failure modes.
+With `PAST=300` seconds and `FUTURE=60` seconds, a request can be accepted earliest at `signedAt-60` and latest at `signedAt+300`: a maximum span of **360 seconds** from earliest acceptance. The `420` TTL in the example adds a 60-second margin, suitable only if the architecture has evaluated clock skew, TTL precision, and failure modes.
 
-Redis `SET NX EX` atomic trên một primary nhưng không mặc nhiên durable qua failover với replication bất đồng bộ hoặc consistent giữa nhiều primary/regions. Các nghiệp vụ nhạy cảm cần đánh giá store consistency và transaction/idempotency riêng.
+Redis `SET NX EX` is atomic on a single primary, yet is not automatically durable across failover with asynchronous replication or consistent across multiple primaries/regions. Sensitive operations must evaluate store consistency and separate transactions/idempotency.
 
-### 11.3 Thứ tự kiểm tra
+### 11.3 Verification order
 
 ```mermaid
 sequenceDiagram
@@ -1142,38 +1142,38 @@ sequenceDiagram
     participant V as HMAC verifier
     participant R as Replay store
     participant B as Business handler
-    C->>C: Chọn SignedHeaders required
-    C->>C: Tạo timestamp + nonce; canonical; HMAC
-    C->>G: Authorization + các signed headers + body
-    G->>V: Forward tại trust boundary
+    C->>C: Select required SignedHeaders
+    C->>C: Generate timestamp + nonce; canonical; HMAC
+    C->>G: Authorization + signed headers + body
+    G->>V: Forward at trust boundary
     V->>V: Parse Authorization, required headers, canonical
     V->>V: Resolve key, verify HMAC
-    alt MAC không khớp / format không đạt
-        V-->>C: Từ chối
-    else MAC hợp lệ
-        V->>V: Kiểm tra signed timestamp
-        V->>R: Atomic claim signed nonce
-        alt Nonce trùng hoặc store lỗi
-            V-->>C: Từ chối
+    alt MAC mismatch / bad format
+        V-->>C: Reject
+    else Valid MAC
+        V->>V: Check signed timestamp
+        V->>R: Atomically claim signed nonce
+        alt Duplicate nonce or store error
+            V-->>C: Reject
         else Claim NEW
             V->>B: Authenticated principal + verified request
-            B->>B: Authorization và idempotency
+            B->>B: Authorization and idempotency
         end
     end
 ```
 
-**Không claim nonce trước MAC**: attacker có thể gửi nonce giả để làm đầy hoặc chiếm replay store. Nếu store timeout hoặc không chắc kết quả claim, không chạy nghiệp vụ (*fail closed*).
+**Never claim the nonce before MAC:** an attacker can send bogus nonces to fill or lock out the replay store. If the store times out or the claim outcome is uncertain, never execute business logic (*fail closed*).
 
-## 12. SignedHeaders và retry an toàn
+## 12. SignedHeaders and safe retries
 
-Khi response của một request đã ký bị mất, client không thể suy ra server đã xử lý hay chưa. Mọi attempt mới cần:
+When a signed request's response is lost, the client cannot tell whether the server processed it. Every new attempt requires:
 
-- Method/target/body/idempotency key **giữ nguyên** cho cùng operation.
-- Timestamp mới phù hợp với thời gian gửi; có thể cùng giây khi retries nhanh.
-- Nonce **mới** sinh bằng CSPRNG.
-- Chữ ký **mới**, vì timestamp/nonce nằm trong SignedHeaders.
-- Key ID có thể thay nếu rotate key nhưng phải dùng secret/key ID còn hiệu lực.
-- Danh sách `SignedHeaders` vẫn tuân thủ profile được phép.
+- Method/target/body/idempotency key **unchanged** for the same operation.
+- A fresh timestamp suited to send time; may match the same second on fast retries.
+- A **fresh** nonce generated with CSPRNG.
+- A **fresh** signature, since timestamp/nonce are inside SignedHeaders.
+- Key ID may change if keys rotate, provided an active secret/key ID is used.
+- The `SignedHeaders` list still conforms to the permitted profile.
 
 ```text
 Attempt A:
@@ -1184,90 +1184,89 @@ Attempt A:
 
 Attempt B:
   X-Timestamp=T2
-  X-Nonce=N2  (mới)
-  X-Idempotency-Key=transfer-101  (giữ nguyên)
-  Signature=M2  (tính lại từ canonical bytes)
+  X-Nonce=N2  (fresh)
+  X-Idempotency-Key=transfer-101  (preserved)
+  Signature=M2  (recomputed from canonical bytes)
 ```
 
-**Không gửi lại nguyên Authorization header và nonce cũ** rồi gọi đó là retry an toàn. Nếu server đã claim N1, request đó bị replay store từ chối. Một attempt mới N2 có thể qua anti-replay, nhưng business idempotency store phải ngăn việc chuyển tiền hai lần.
+**Do not resend the exact old Authorization header and nonce** and call it a safe retry. If the server already claimed N1, the replay store rejects that request. A fresh attempt N2 can pass anti-replay, yet a business idempotency store must prevent transferring funds twice.
 
-Business idempotency key **không phải nonce**; same operation phải giữ key ổn định, trong khi nonce thay theo attempt.
+A business idempotency key **is not a nonce**; the same operation must hold the key steady while the nonce changes per attempt.
 
-## 13. Kiểm thử proxy/gateway và các ranh giới tin cậy
+## 13. Testing proxies/gateways and trust boundaries
 
-| Thành phần/hop | Rủi ro với SignedHeaders | Kiểm thử cần có |
+| Component / hop | Risk with SignedHeaders | Required test |
 | --- | --- | --- |
-| Java HTTP client | Tự thêm/sửa Content-Type hoặc Host | Header value thực trên wire khớp canonical |
-| Reverse proxy | Rewrite `Host` hoặc path | Verifier ở đúng boundary; authority mapping chuẩn |
-| HTTP/2 gateway | `:authority` ↔ `Host`; lowercase header names | Cùng canonical field `host`, không nhập nhằng |
-| CDN | Tự thêm tracing/`Via` headers | Không ảnh hưởng signed set; field mới không điều khiển security |
-| Gateway retries | Gửi lại cùng Authorization/nonce | Replay store từ chối; policy retry ở tầng signer |
-| Middleware | Merge duplicate `X-Nonce` | Reject duplicate tại hop còn quan sát được |
-| JSON handler | Parse/serialize body lần nữa | Digest raw body bytes đúng payload handler dùng |
-| Compression | Decompress gzip hoặc thay Content-Encoding | Profile xác định body bytes/encoding rõ |
-| Key resolver | Propagation chậm trong rotation | Client/key/audience/profile policy nhất quán |
-| Multi-region | Replay store không chia sẻ, key state drift | Global uniqueness/failover theo threat model |
-| Backend authorization | Tin `X-Tenant-Id` unsigned | Dùng principal/verified field, không tin ngoài hợp đồng |
+| Java HTTP client | Auto-adds/modifies Content-Type or Host | Actual wire header values match canonical |
+| Reverse proxy | Rewrites `Host` or path | Verifier at proper boundary; standardized authority mapping |
+| HTTP/2 gateway | `:authority` ↔ `Host`; lowercase header names | Same canonical `host` field, no ambiguity |
+| CDN | Auto-adds tracing/`Via` headers | Does not affect signed set; new fields do not govern security |
+| Gateway retries | Resends same Authorization/nonce | Replay store rejects; retry policy sits at signer layer |
+| Middleware | Merges duplicate `X-Nonce` | Rejects duplicates at hop where observable |
+| JSON handler | Re-parses/re-serializes body | Digest matches exact payload raw body bytes used by handler |
+| Compression | Decompresses gzip or alters Content-Encoding | Profile explicitly defines body bytes/encoding |
+| Key resolver | Slow propagation during rotation | Consistent client/key/audience/profile policy |
+| Multi-region | Unshared replay store, key state drift | Global uniqueness/failover per threat model |
+| Backend authorization | Trusts unsigned `X-Tenant-Id` | Use principal/verified fields, never trust out-of-contract data |
 
-### 13.1 Kiểm tra ngay cả khi chỉ đổi casing
+### 13.1 Test even pure casing changes
 
-Một request HTTP/2 thường dùng lowercase field names. Nếu client ký `Content-Type` và backend thấy `content-type`, danh sách SignedHeaders canonical vẫn phải ổn định. Nhưng nếu **cả hai field xuất hiện như duplicate**, phải reject chứ không coi là hai fields khác.
+HTTP/2 requests typically use lowercase field names. If a client signs `Content-Type` and the backend sees `content-type`, the canonical SignedHeaders list must remain identical. Yet if **both fields appear as duplicates**, reject rather than treating them as two distinct fields.
 
-### 13.2 Host và X-Forwarded-Host không đồng nghĩa
+### 13.2 Host and X-Forwarded-Host are not synonymous
 
-Không để client ngoài gửi:
+Never let external clients send:
 
 ```http
 Host: payments.example.test
 X-Forwarded-Host: other-tenant.example.test
 ```
 
-rồi verifier ký Host nhưng backend dùng `X-Forwarded-Host` không đáng tin để định tuyến tenant. Gateway phải strip/recreate forwarded headers theo trust policy hoặc backend bỏ qua dữ liệu đó.
+where the verifier signs Host while the backend routes tenants via untrusted `X-Forwarded-Host`. The gateway must strip/recreate forwarded headers per trust policy, or the backend must ignore that data.
 
-### 13.3 Signed headers có thể bị framework thay đổi thứ tự trên wire
+### 13.3 Wire ordering of signed headers may be changed by frameworks
 
-**Thứ tự xuất hiện của các header lines trên wire không cần là thứ tự SignedHeaders**. Canonicalizer phải thu thập, validate và sắp xếp theo danh sách đã được ký, không phụ thuộc thứ tự mà HTTP library gửi.
+**The appearance order of header lines on the wire need not match SignedHeaders order**. The canonicalizer must collect, validate, and order them according to the signed list, independent of the order sent by the HTTP library.
 
-Điều phải cố định là **danh sách tên và cách tạo từng canonical header line**, không phải vị trí thực tế của header trong HTTP message.
+What must remain fixed is **the list of names and how each canonical header line is built**, not the physical header position inside the HTTP message.
 
-## 14. Kiểm thử âm tính: bắt lỗi header stripping và canonicalization
+## 14. Negative testing: catching header stripping and canonicalization bugs
 
-| Ca kiểm thử | Đầu vào/thao tác | Kết quả cần đạt |
+| Test case | Input / action | Expected outcome |
 | --- | --- | --- |
-| Đầy đủ five required headers | Authorization hợp lệ, HMAC đúng | Qua MAC; tiếp tục time/nonce |
-| Thiếu `x-nonce` trong SignedHeaders | Danh sách rút gọn | Từ chối policy |
-| Thiếu `x-timestamp` | Danh sách không đủ | Từ chối policy |
-| Thiếu `x-idempotency-key` | Danh sách không đủ | Từ chối policy |
-| Thay thứ tự SignedHeaders | Tên giống nhưng order khác | Từ chối danh sách không canonical |
-| Tên header viết hoa trong SignedHeaders | `Content-Type` | Từ chối theo grammar lowercase |
-| Hai tên trùng trong SignedHeaders | `host;host` | Từ chối |
-| Thay value Content-Type | `application/json` → `text/plain` | Từ chối format/MAC |
-| Thay idempotency key | String mới đúng grammar, tag cũ | BAD_SIGNATURE |
-| Thay timestamp | Timestamp mới đúng grammar, tag cũ | BAD_SIGNATURE |
-| Thay nonce | Nonce mới đúng grammar, tag cũ | BAD_SIGNATURE |
-| Thay Host | Host khác, tag cũ | Từ chối validation/MAC |
-| Đổi casing của header name | `X-Nonce` → `x-nonce` | Vẫn canonical giống nhau |
-| Duplicate name khác casing | Cả `X-Nonce` và `x-nonce` | Từ chối duplicate |
-| Duplicate Authorization | Hai Authorization values | Từ chối |
-| Header gộp comma | `X-Timestamp: t1,t2` | Từ chối grammar |
-| CRLF injection | Value chứa `\r\nX-Role: admin` | Từ chối control characters |
-| Tab/Unicode ở signed value | Outside profile ASCII printable | Từ chối |
-| Extra spaces đầu/cuối | `"  transfer-101  "` | Canonical trim SP theo policy; handler dùng cùng value |
-| Multiple internal spaces | Grammar của field không cho | Từ chối sau canonicalization |
-| Optional header không được phép | `X-Tenant-Id` ảnh hưởng quyền | Từ chối hoặc bỏ qua theo policy; demo từ chối |
-| Thay Credential | Key ID khác, tag cũ | Key policy từ chối hoặc MAC sai |
-| Tag padding `=` | Base64URL padding không cho phép | Từ chối |
-| Tag hex thay Base64URL | Sai encoding | Từ chối |
-| Body JSON reformat | Raw bytes khác, tag cũ | MAC không khớp |
-| Timestamp đã hết hạn nhưng HMAC mới đúng | Client ký time cũ | Time gate từ chối |
-| Exact replay | Gửi lại cùng Authorization/nonce | Replay store từ chối |
-| Retry ký mới | Nonce/signature mới, same operation key | Qua anti-replay, business idempotency xét tiếp |
-| Store lỗi | Nonce claim timeout | Fail closed |
-| Host rewrite qua proxy | Client/server canonical authority khác | MAC fail hoặc rewrite được hợp đồng xử lý |
-| HTTP/2/HTTP/1.1 | `:authority`/`Host` được mapping | Cùng canonical semantics đã định |
-| Authorization đúng nhưng tenant sai quyền | Principal không có quyền resource | Authorization nghiệp vụ từ chối |
+| All five required headers | Valid Authorization, matching MAC | Passes MAC; proceeds to time/nonce |
+| Missing `x-nonce` in SignedHeaders | Shortened list | Policy reject |
+| Missing `x-timestamp` | Incomplete list | Policy reject |
+| Missing `x-idempotency-key` | Incomplete list | Policy reject |
+| Reordered SignedHeaders | Same names, different order | Rejects non-canonical list |
+| Uppercase header name in SignedHeaders | `Content-Type` | Rejects per lowercase grammar |
+| Duplicate name in SignedHeaders | `host;host` | Rejects |
+| Altered Content-Type value | `application/json` → `text/plain` | Rejects format/MAC |
+| Altered idempotency key | Grammatically valid new string, old tag | BAD_SIGNATURE |
+| Altered timestamp | Grammatically valid new timestamp, old tag | BAD_SIGNATURE |
+| Altered nonce | Grammatically valid new nonce, old tag | BAD_SIGNATURE |
+| Altered Host | Different host, old tag | Rejects validation/MAC |
+| Changed header name casing | `X-Nonce` → `x-nonce` | Still yields identical canonical |
+| Case-differing duplicate names | Both `X-Nonce` and `x-nonce` | Rejects duplicate |
+| Comma-merged header | `X-Timestamp: t1,t2` | Rejects grammar |
+| CRLF injection | Value contains `\r\nX-Role: admin` | Rejects control characters |
+| Tab/Unicode in signed value | Outside printable ASCII profile | Rejects |
+| Extra leading/trailing spaces | `"  transfer-101  "` | Canonical trims SP per policy; handler uses same value |
+| Multiple internal spaces | Disallowed by field grammar | Rejects after canonicalization |
+| Disallowed optional header | `X-Tenant-Id` affecting permissions | Rejects or ignores per policy; demo rejects |
+| Altered Credential | Different key ID, old tag | Key policy rejects or MAC fails |
+| `=` tag padding | Base64URL padding disallowed | Rejects |
+| Hex tag instead of Base64URL | Wrong encoding | Rejects |
+| JSON body reformatted | Different raw bytes, old tag | MAC mismatches |
+| Expired timestamp with valid fresh HMAC | Client signed old time | Time gate rejects |
+| Exact replay | Resending same Authorization/nonce | Replay store rejects |
+| Re-signed retry | Fresh nonce/signature, same operation key | Passes anti-replay, business idempotency evaluates next |
+| Store failure | Nonce claim times out | Fails closed |
+| Host rewrite across proxy | Client/server canonical authority differs | MAC fails or rewrite handled per contract |
+| HTTP/2 / HTTP/1.1 | `:authority`/`Host` mapped | Matches defined canonical semantics |
+| Valid Authorization yet unauthorized tenant | Principal lacks resource permission | Business authorization denies |
 
-### 14.1 Golden vectors cần ghi lại bytes, không chỉ text
+### 14.1 Golden vectors must record bytes, not just text
 
 ```text
 profile: hmac-signedheaders-v1
@@ -1277,6 +1276,7 @@ audience: payments-api-prod
 credential: partner-01/key-2026-11
 method: POST
 raw_target: /v1/transfers?mode=commit
+content_type: application/json
 signed_headers: content-type;host;x-idempotency-key;x-nonce;x-timestamp
 canonical_header_1: content-type:application/json
 canonical_header_2: host:payments.example.test
@@ -1291,106 +1291,106 @@ signature_base64url: <43-char-tag>
 authorization_header: <exact-value>
 ```
 
-Các giá trị `<...>` chỉ là placeholders, **không phải vector đã tính**. Khi tạo test vector thật, chọn fixed secret/nonce/timestamp **chỉ trong test**, tính digest và tag với implementation độc lập, đối chiếu giữa Java/Go/Node/Python và thử biến đổi gateway.
+`<...>` values are placeholders only, **not computed vectors**. When generating real test vectors, pick test-only fixed secret/nonce/timestamp, compute digests and tags with an independent implementation, cross-check between Java/Go/Node/Python, and test gateway transformations.
 
-### 14.2 Kiểm thử âm tính nên báo lỗi ở đúng lớp
+### 14.2 Negative tests must fail at the right layer
 
-Nếu sửa `X-Timestamp` nhưng giữ tag, kết quả đúng là **BAD_SIGNATURE** trước khi có thể kết luận timestamp expired (giả sử format vẫn hợp lệ). Muốn test time window, phải **ký thật** một request mang timestamp đã cũ bằng secret thử nghiệm.
+If modifying `X-Timestamp` while keeping the tag, the right verdict is **BAD_SIGNATURE** before concluding the timestamp expired (assuming valid format). To test the time window, you must **genuinely sign** a request bearing an old timestamp using the test secret.
 
-Nếu xóa `x-nonce` khỏi `SignedHeaders`, kết quả phải là **BAD_AUTHORIZATION / POLICY_REJECTED**, không cố tính MAC với tập thiếu để “cứu tương thích”.
+If removing `x-nonce` from `SignedHeaders`, the outcome must be **BAD_AUTHORIZATION / POLICY_REJECTED**, never trying to compute a MAC over the incomplete set “to preserve compatibility”.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tin `SignedHeaders` do client tự chọn | Client có key bỏ field bắt buộc | Required-set policy và ký chính danh sách |
-| Chỉ ký values, không ký names/list | Header confusion/stripping | Canonical name:value và SignedHeaders trong MAC |
-| Ký nguyên `Authorization` gồm Signature | Phụ thuộc vòng | Chỉ bind Credential + SignedHeaders, không bind Signature |
-| Sắp header theo thứ tự xuất hiện | Client/server order khác | Canonical sorted names |
-| Lowercase cả header values | Đổi nội dung application | Chỉ normalize name; value theo profile |
-| Dùng Unicode whitespace normalization tùy tiện | Parser differential | Quy tắc ASCII SP cụ thể và reject controls |
-| Cho phép duplicate headers | Verifier/backend chọn khác | Reject duplicate tại ingress |
-| Tin `X-Forwarded-Host` từ client | Host/tenant spoofing | Gateway strip/recreate và trust boundary |
-| Ký hop-by-hop headers không ổn định | MAC mismatch qua proxy | Chọn stable fields và adapter semantics |
-| Bỏ Host vì gateway rewrite | Signature có thể dùng sai authority | Giải quyết mapping/trust, ký audience/authority phù hợp |
-| Body digest không dựa trên raw bytes | Signer/verifier/hash khác handler | Dùng đúng bytes theo hợp đồng |
-| Thử nhiều key/format đến khi MAC khớp | Downgrade, key confusion | Resolve đúng key/profile policy |
-| Timestamp/nonce không signed | Có thể sửa để né replay | Required SignedHeaders và time/nonce gate |
-| Replay store không atomic hoặc không chia sẻ | Exact replay qua instance khác | Shared atomic claim + TTL/consistency |
-| Idempotency key không signed | Attacker đổi business operation | Required header và business fingerprint |
-| MAC đúng ⇒ có quyền | Client vượt tenant/resource | Authorization độc lập |
+| Trusting client-selected `SignedHeaders` | Client with key omits mandatory fields | Required-set policy and sign the list itself |
+| Signing values only, omitting names/list | Header confusion/stripping | Canonical name:value and SignedHeaders in MAC |
+| Signing entire `Authorization` including Signature | Circular dependency | Bind only Credential + SignedHeaders, never Signature |
+| Ordering headers by wire appearance | Client/server order diverges | Canonical sorted names |
+| Lowercasing header values as well | Alters application content | Normalize names only; values per profile |
+| Arbitrary Unicode whitespace normalization | Parser differential | Specific ASCII SP rule and reject controls |
+| Allowing duplicate headers | Verifier/backend pick differently | Reject duplicates at ingress |
+| Trusting `X-Forwarded-Host` from client | Host/tenant spoofing | Gateway strips/recreates and enforces trust boundary |
+| Signing unstable hop-by-hop headers | MAC mismatches across proxies | Pick stable fields and adapter semantics |
+| Dropping Host because gateway rewrites | Signature may apply to wrong authority | Resolve mapping/trust, sign appropriate audience/authority |
+| Body digest not based on raw bytes | Signer/verifier/hash disagrees with handler | Use exact bytes per contract |
+| Trying multiple keys/formats until MAC matches | Downgrade, key confusion | Resolve right key/profile policy |
+| Unsigned timestamp/nonce | Editable to evade replay | Required SignedHeaders and time/nonce gate |
+| Non-atomic or unshared replay store | Exact replay across other instances | Shared atomic claim + TTL/consistency |
+| Unsigned idempotency key | Attacker alters business operation | Required header and business fingerprint |
+| Valid MAC ⇒ authorized | Client accesses unauthorized tenant/resource | Independent authorization |
 
-## 16. Code review checklist cho SignedHeaders
+## 16. Code review checklist for SignedHeaders
 
-Khi review một triển khai API Java/Spring/Servlet:
+When reviewing a Java/Spring/Servlet API implementation:
 
-1. **Profile:** scheme, version, audience, algorithm, tag encoding/length có được định nghĩa chặt?
-2. **Credential:** client ID/key ID có được bind trong MAC và resolve qua policy đang active?
-3. **SignedHeaders:** required set và optional set có được định nghĩa theo endpoint?
-4. **Header parser:** có reject duplicate Authorization, signed headers và các tên khác casing?
-5. **Names:** có lowercase ASCII và sort ordinal theo contract?
-6. **Values:** canonical whitespace, CRLF rejection, encoding và single-value semantics có nhất quán với backend?
-7. **Authority:** Host/HTTP/2 :authority được mapping như thế nào tại gateway?
-8. **Method/URI:** raw target, percent-encoding, query duplicates có được xử lý theo đúng contract?
-9. **Body:** raw bytes/canonical JSON và Content-Encoding được ràng buộc thế nào?
-10. **MAC:** có dùng `Mac.getInstance("HmacSHA256")` và so tag bytes bằng `MessageDigest.isEqual`?
-11. **Replay:** timestamp và nonce đã ký, time window chặt, atomic nonce claim và fail closed?
-12. **Rotation:** key ID/version/algorithm policy có ngăn downgrade và giữ scope nonce phù hợp?
-13. **Rights:** client giữ secret có bị kiểm tra action/tenant/resource trước khi xử lý?
-14. **Idempotency:** retries dùng nonce mới nhưng business key ổn định, tránh side effect lặp?
-15. **Gateway:** HTTP/1.1/HTTP/2, proxy rewrite, auto retry, forwarded headers, request smuggling đã được kiểm thử?
-16. **Observability:** không log shared secret, expected MAC, raw Authorization signature hay body nhạy cảm?
-17. **Interoperability:** có golden vectors bytes cụ thể và negative tests cross-language?
+1. **Profile:** are scheme, version, audience, algorithm, and tag encoding/length tightly defined?
+2. **Credential:** are client ID/key ID bound in the MAC and resolved via active policy?
+3. **SignedHeaders:** are required and optional sets defined per endpoint?
+4. **Header parser:** does it reject duplicate Authorization, signed headers, and differently cased duplicates?
+5. **Names:** are they lowercased ASCII and ordinally sorted per contract?
+6. **Values:** are canonical whitespace, CRLF rejection, encoding, and single-value semantics consistent with the backend?
+7. **Authority:** how are Host/HTTP/2 :authority mapped at the gateway?
+8. **Method/URI:** are raw target, percent-encoding, and query duplicates handled per contract?
+9. **Body:** how are raw bytes/canonical JSON and Content-Encoding bound?
+10. **MAC:** does it use `Mac.getInstance("HmacSHA256")` and compare tag bytes with `MessageDigest.isEqual`?
+11. **Replay:** are timestamp and nonce signed, time window strict, nonce claim atomic, and behavior fail-closed?
+12. **Rotation:** do key ID/version/algorithm policies prevent downgrades and preserve proper nonce scoping?
+13. **Rights:** is a secret-holding client checked for action/tenant/resource before processing?
+14. **Idempotency:** do retries use fresh nonces yet stable business keys, preventing duplicate side effects?
+15. **Gateway:** have HTTP/1.1/HTTP/2, proxy rewrites, auto retries, forwarded headers, and request smuggling been tested?
+16. **Observability:** are shared secrets, expected MACs, raw Authorization signatures, and sensitive bodies excluded from logs?
+17. **Interoperability:** are concrete byte golden vectors and cross-language negative tests present?
 
-**Review note:** Việc verifier chạy thành công với một SDK duy nhất **chưa chứng minh** canonicalization tương thích qua proxy hoặc chặn toàn bộ header confusion. Kiểm thử âm tính quan trọng ngang test happy path.
+**Review note:** Having the verifier succeed with a single SDK **does not prove** canonicalization survives proxies or blocks all header confusion. Negative testing is as important as happy-path testing.
 
-## 17. Bài tập thực hành
+## 17. Hands-on exercises
 
-**Bài 1 — SignedHeaders cơ bản:** Viết canonical headers cho HTTP request với `Content-Type`, `Host`, `X-Timestamp`, `X-Nonce` và `X-Idempotency-Key`. Sắp tên lowercase theo đúng thứ tự, ghép dòng `name:value`, thêm profile/audience/method/target/body digest.
+**Exercise 1 — Basic SignedHeaders:** Write canonical headers for an HTTP request with `Content-Type`, `Host`, `X-Timestamp`, `X-Nonce`, and `X-Idempotency-Key`. Sort lowercase names properly, format `name:value` lines, and add profile/audience/method/target/body digest.
 
-**Bài 2 — Header stripping:** Sửa `SignedHeaders` để bỏ `x-nonce` nhưng giữ tag cũ. Chứng minh verifier theo profile fixed-set từ chối ở policy trước khi claim nonce.
+**Exercise 2 — Header stripping:** Edit `SignedHeaders` to omit `x-nonce` while keeping the old tag. Prove a fixed-set verifier rejects at policy before claiming the nonce.
 
-**Bài 3 — Optional policy:** Thiết kế profile cho endpoint `POST /v1/transfers` có thêm `x-tenant-id` bắt buộc và endpoint `GET /v1/status` chỉ cần một số field. Làm rõ route-specific required set và không cho client tùy ý bỏ field có ảnh hưởng quyền.
+**Exercise 3 — Optional policy:** Design a profile for `POST /v1/transfers` requiring `x-tenant-id` and `GET /v1/status` needing fewer fields. Clarify route-specific required sets and prevent clients from arbitrarily dropping permission-affecting fields.
 
-**Bài 4 — Case-insensitive name:** Ký với `X-Timestamp` rồi gửi với `x-timestamp`. Vì sao MAC có thể giữ đúng? Nếu cả hai xuất hiện thì tại sao phải từ chối?
+**Exercise 4 — Case-insensitive names:** Sign with `X-Timestamp` then send with `x-timestamp`. Why does the MAC remain valid? If both appear together, why must the request be rejected?
 
-**Bài 5 — Whitespace/CRLF:** Thử value `"  application/json  "`, tab, CRLF và non-ASCII. So sánh canonical output theo profile, phân tích sự nhất quán giữa server verifier và business handler.
+**Exercise 5 — Whitespace/CRLF:** Test `"  application/json  "`, tabs, CRLF, and non-ASCII. Compare canonical output under the profile and analyze consistency between server verifier and business handler.
 
-**Bài 6 — HTTP/2 :authority:** Thiết kế adapter lấy `:authority` và ánh xạ sang canonical `host`. Thử Host/:authority mâu thuẫn và proxy rewrite tới internal hostname.
+**Exercise 6 — HTTP/2 :authority:** Design an adapter extracting `:authority` and mapping it to canonical `host`. Test conflicting Host/:authority and proxy rewrites to internal hostnames.
 
-**Bài 7 — HMAC binding:** Thay `X-Idempotency-Key` hoặc `Content-Type` sau ký nhưng giữ signature; giải thích tại sao tag sai hoặc format bị từ chối.
+**Exercise 7 — HMAC binding:** Change `X-Idempotency-Key` or `Content-Type` post-signing while keeping the signature; explain why the tag mismatches or format is rejected.
 
-**Bài 8 — Key rotation:** Đổi Credential sang key ID đã thu hồi hoặc key mới và giữ tag cũ; thực hiện resolver kiểm tra policy, chứng minh không thử mọi secret hoặc format để “cứu” request.
+**Exercise 8 — Key rotation:** Switch Credential to a revoked key ID or a new key while keeping the old tag; implement a policy-checking resolver and prove it never tries every secret or format to “rescue” the request.
 
-**Bài 9 — Replay:** Gửi request hợp lệ hai lần, kiểm tra nonce store. Lần thứ hai HMAC vẫn có thể đúng nhưng phải bị từ chối. Tạo attempt mới có nonce/tag mới và cùng idempotency key để chứng minh tầng nghiệp vụ xử lý retry đúng.
+**Exercise 9 — Replay:** Send a valid request twice and inspect the nonce store. On the second attempt, HMAC may still succeed yet must be rejected. Build a new attempt with a fresh nonce/tag and the same idempotency key to show the business layer handles retries cleanly.
 
-**Bài 10 — Canonical digest:** Ký body JSON raw bytes, sau đó để gateway reformat JSON hoặc giải nén trước verifier; xác định cần version hóa Content-Encoding/trust boundary gì.
+**Exercise 10 — Canonical digest:** Sign raw JSON body bytes, then have a gateway reformat JSON or decompress before the verifier; identify what Content-Encoding/trust-boundary versioning is needed.
 
-**Bài 11 — Fuzz header parsing:** Sinh input có duplicate Authorization, order sai, unknown params, quote escaping, dấu phẩy, newline và strings rất dài. Đảm bảo parser fail closed, không throw exception không được xử lý hoặc phân bổ tài nguyên vô hạn.
+**Exercise 11 — Fuzz header parsing:** Generate inputs with duplicate Authorization, wrong ordering, unknown params, quote escaping, commas, newlines, and huge strings. Ensure the parser fails closed without unhandled exceptions or unbounded allocations.
 
-**Bài 12 — Cross-language vectors:** Viết signer ở Java 17, verifier ở ngôn ngữ khác; so byte hex canonical, SHA-256 digest, HMAC bytes và Base64URL. Đặc biệt test tên header khác casing và field order khác trên wire.
+**Exercise 12 — Cross-language vectors:** Write a signer in Java 17 and a verifier in another language; compare canonical hex bytes, SHA-256 digests, HMAC bytes, and Base64URL. Specifically test differing header name casing and wire field ordering.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Trong ví dụ, `SignedHeaders` là một HTTP header riêng hay tham số trong `Authorization`?
-2. Vì sao không đưa toàn bộ `Authorization` chứa `Signature` vào canonical message?
-3. Vì sao `Credential` và chính chuỗi `SignedHeaders` phải được ràng buộc trong MAC?
-4. Điều gì xảy ra nếu server chấp nhận danh sách signed fields do client tùy chọn mà không có required set?
-5. Tên HTTP header khác casing có tạo ra field mới không?
-6. Vì sao duplicated `X-Nonce` và `x-nonce` phải bị từ chối?
-7. Nên lowercase tên header hay cả values?
-8. Vì sao `String.trim()` hoặc `replaceAll("\\s+", " ")` không đủ để làm signing contract?
-9. `SignedHeaders` phải dùng thứ tự các headers trên wire hay thứ tự canonical?
-10. `Host` trong HTTP/1.1 và `:authority` trong HTTP/2 cần xử lý thế nào?
-11. Một unsigned `X-Tenant-Id` có thể nguy hiểm trong điều kiện nào?
-12. Tại sao method, raw URI target và body hash không nhất thiết nằm trong `SignedHeaders` nhưng vẫn được ký?
-13. Vì sao timestamp và nonce phải là required signed fields khi chống replay?
-14. Replay store timeout khi MAC đã đúng thì có được bỏ qua để chạy nghiệp vụ không?
-15. Khi retry cùng operation, nonce và idempotency key thay đổi như thế nào?
-16. Đổi key ID trong giai đoạn rotation có tự tạo một client identity/operation mới không?
-17. HMAC hợp lệ, timestamp mới, nonce chưa dùng có đủ chứng minh client được quyền sửa tài nguyên tenant khác không?
-18. Làm sao kiểm thử gateway rewrite mà không nhầm lỗi MAC với lỗi thời gian?
-19. Với `content-type;host;x-idempotency-key;x-nonce;x-timestamp`, header nào được thêm vào canonical line format `name:value`?
-20. Vì sao một signed header list canonical duy nhất giúp kiểm thử đa ngôn ngữ và chống signature confusion?
+1. In the example, is `SignedHeaders` a separate HTTP header or a parameter inside `Authorization`?
+2. Why is the entire `Authorization` containing `Signature` excluded from the canonical message?
+3. Why must `Credential` and the `SignedHeaders` string itself be bound inside the MAC?
+4. What happens if a server accepts an arbitrary client-chosen signed fields list without a required set?
+5. Do differently cased HTTP header names create distinct fields?
+6. Why must duplicated `X-Nonce` and `x-nonce` be rejected?
+7. Should header names be lowercased, or values as well?
+8. Why are `String.trim()` or `replaceAll("\\s+", " ")` insufficient for a signing contract?
+9. Must `SignedHeaders` use the wire header order or canonical order?
+10. How must `Host` in HTTP/1.1 and `:authority` in HTTP/2 be handled?
+11. Under what conditions can an unsigned `X-Tenant-Id` be dangerous?
+12. Why are method, raw URI target, and body hash signed even though they are not inside `SignedHeaders`?
+13. Why must timestamp and nonce be required signed fields for anti-replay?
+14. If the replay store times out while the MAC is valid, may it be skipped to run business logic?
+15. When retrying the same operation, how do the nonce and idempotency key change?
+16. Does rotating the key ID during a rotation window create a new client identity/operation?
+17. Are a valid HMAC, fresh timestamp, and unused nonce enough to prove a client may modify another tenant's resource?
+18. How do you test gateway rewrites without confusing a MAC error with a timestamp error?
+19. Given `content-type;host;x-idempotency-key;x-nonce;x-timestamp`, which headers are added as `name:value` canonical lines?
+20. Why does a single canonical signed header list help cross-language testing and prevent signature confusion?
 
-**Ghi nhớ:** `SignedHeaders` trong `Authorization` là **hợp đồng công khai về những HTTP fields được HMAC bảo vệ**, không phải giấy phép để client tự bỏ qua timestamp, nonce, authority hoặc header nghiệp vụ quan trọng. Server phải có required-set policy, xác minh **chính danh sách** và từng canonical `name:value` cùng Credential, method, URI và body digest; từ chối duplicate/ambiguous headers, kiểm soát HTTP/2–gateway authority mapping. Sau khi MAC khớp, vẫn phải kiểm tra signed timestamp, atomic nonce claim, key policy, phân quyền theo resource/tenant và idempotency cho retries.
+**Takeaway:** `SignedHeaders` in `Authorization` is a **public contract declaring which HTTP fields are protected by HMAC**, not a license for clients to omit timestamp, nonce, authority, or critical business headers. The server must enforce a required-set policy, verify **the exact list** and each canonical `name:value` alongside Credential, method, URI, and body digest; reject duplicate/ambiguous headers; and control HTTP/2–gateway authority mapping. Even after the MAC matches, it must still verify the signed timestamp, atomically claim the nonce, enforce key policy, authorize against resource/tenant, and preserve retry idempotency.

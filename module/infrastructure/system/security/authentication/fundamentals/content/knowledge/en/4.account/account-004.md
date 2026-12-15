@@ -1,279 +1,279 @@
-# Account ownership — Quyền kiểm soát tài khoản
+# Account Ownership — Account Control Rights
 
-## 1. Account ownership là gì?
+## 1. What is account ownership?
 
-Trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu nguyên lý xác thực từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. **Account ownership** (quyền kiểm soát tài khoản) kết nối các cơ chế ấy: hệ thống cần xác định *ai được công nhận là chủ thể có quyền kiểm soát tài khoản*, bằng chứng nào đủ để xác nhận quyền kiểm soát đó và làm thế nào duy trì nó khi thông tin đăng nhập thay đổi.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study authentication principles ranging from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. **Account ownership** (control rights over an account) connects these mechanisms: the system must determine *who is recognized as the subject authorized to control the account*, what evidence is sufficient to confirm that control, and how to preserve it when sign-in details change.
 
-Ví dụ: Lan đăng ký một tài khoản, xác minh email và thêm passkey. Một ngày, Lan mất điện thoại chứa passkey; người khác kiểm soát số điện thoại cũ của Lan và yêu cầu khôi phục tài khoản. Nếu chỉ cần nhận được mã SMS để đổi toàn bộ credential, hệ thống có thể trao quyền kiểm soát tài khoản cho người không phải Lan. Mọi kiểm tra phân quyền về sau vẫn có thể hoạt động “đúng” theo tài khoản, nhưng tài khoản đã bị chiếm đoạt.
+Example: Lan registers an account, verifies an email, and adds a passkey. One day, Lan loses the phone containing the passkey; someone else gains control of Lan's old phone number and requests account recovery. If receiving an SMS code alone allows replacing all credentials, the system may hand control of the account to someone who is not Lan. All downstream authorization checks might still operate “correctly” for that account, yet the account has been taken over.
 
-Trong thực hành, cần phân biệt ba tầng:
+In practice, three layers must be distinguished:
 
-1. **Danh tính/tài khoản được hệ thống ghi nhận**: bản ghi có ID ổn định, trạng thái, các phương thức xác thực được liên kết và quy tắc quản lý vòng đời.
-2. **Quyền kiểm soát tài khoản**: khả năng thực hiện những hành động được chính sách cho phép để đăng nhập, quản lý credential, cập nhật kênh khôi phục và quản lý phiên.
-3. **Quyền trên tài nguyên**: quyền xem hóa đơn, sửa tài liệu, quản trị tổ chức... được quyết định qua authorization. Chủ tài khoản không mặc nhiên sở hữu mọi tài nguyên mà tài khoản có thể truy cập.
+1. **System-recorded identity/account**: a record with a stable ID, status, linked authentication methods, and lifecycle rules.
+2. **Account control (ownership)**: the ability to perform policy-permitted actions to sign in, manage credentials, update recovery channels, and manage sessions.
+3. **Resource permissions**: permissions to view invoices, edit documents, administer organizations, etc., determined via authorization. An account owner does not automatically own every resource the account can access.
 
-“Ownership” trong thiết kế hệ thống là **mối quan hệ và tập quyền được chính sách công nhận**, không phải lời khẳng định rằng một yếu tố đơn lẻ chứng minh tuyệt đối một con người là ai. Một email được xác minh chứng minh khả năng kiểm soát hộp thư tại thời điểm kiểm tra; một lần đăng nhập bằng passkey chứng minh khả năng sử dụng khóa riêng tương ứng trong ngữ cảnh xác thực hợp lệ. Việc ai là chủ thể hợp pháp của tài khoản còn phụ thuộc quy tắc đăng ký, hợp đồng, tổ chức, nghiệp vụ và đôi khi yêu cầu xác minh danh tính ngoài hệ thống.
+“Ownership” in system design is a **policy-recognized relationship and set of privileges**, not an assertion that a single factor proves with absolute certainty who a human is. A verified email proves control over a mailbox at check time; a passkey sign-in proves ability to use the corresponding private key in a valid authentication context. Who the lawful owner of an account is also depends on registration rules, contracts, organizational policies, business logic, and sometimes external identity verification.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt tài khoản, định danh, credential, phiên, kênh liên hệ và quyền sở hữu tài nguyên.
-- Mô hình hóa cách tài khoản được tạo, xác thực, liên kết phương thức đăng nhập, phục hồi và chuyển giao quyền kiểm soát.
-- Giải thích vì sao kiểm soát email, số điện thoại hay một phiên đang mở chưa chắc đủ để thay đổi chủ thể kiểm soát tài khoản.
-- Nhận diện account takeover (ATO), phishing, replay, chiếm đoạt phiên, social login linking sai và các đường vòng qua khôi phục.
-- Thiết kế chính sách thay đổi credential, MFA, email và khôi phục theo mức độ rủi ro.
+- Distinguish account, identifier, credential, session, contact channel, and resource ownership.
+- Model how accounts are created, authenticated, linked to sign-in methods, recovered, and transferred in control.
+- Explain why controlling an email, phone number, or open session may not be sufficient to change who controls the account.
+- Recognize account takeover (ATO), phishing, replay, session hijacking, improper social login linking, and recovery bypasses.
+- Design risk-tiered policies for changing credentials, MFA, email, and recovery.
 
-## 2. Mô hình tài khoản: cái gì có thể được sở hữu hoặc kiểm soát?
+## 2. Account model: what can be owned or controlled?
 
-Một hệ thống thường lưu **định danh tài khoản nội bộ** tách khỏi các dữ liệu có thể thay đổi:
+A system typically stores an **internal account identifier** separately from mutable data:
 
-| Thành phần | Ví dụ | Vai trò trong account ownership |
+| Component | Example | Role in Account Ownership |
 |---|---|---|
-| Account ID | `acc_8fa3` | Định danh nội bộ ổn định để gắn credential và quyền; tránh dùng email làm khóa chính |
-| Chủ thể đăng nhập liên kết | `issuer + subject` của một IdP | Chỉ tới danh tính do nhà cung cấp xác thực phát hành, trong phạm vi tin cậy cụ thể |
-| Credential | Mật khẩu đã băm, public key của passkey, chứng chỉ, yếu tố MFA | Bằng chứng cho phép thực hiện đăng nhập theo chính sách |
-| Kênh liên hệ/khôi phục | Email, số điện thoại, mã khôi phục | Dùng cho thông báo hoặc khôi phục; không tự động là bằng chứng đủ để nhận toàn quyền |
-| Phiên và token | Session cookie, access token | Duy trì khả năng gọi hệ thống sau khi xác thực; có thể bị đánh cắp hoặc bị thu hồi |
-| Vai trò, tenant, quyền | Thành viên `tenant-A`, quản trị dự án | Xác định hành động trên tài nguyên; phải được kiểm tra riêng |
-| Trạng thái tài khoản | `PENDING`, `ACTIVE`, `SUSPENDED`, `CLOSED` | Cho biết có được đăng nhập hoặc thay đổi thông tin hay không |
+| Account ID | `acc_8fa3` | Stable internal identifier for attaching credentials and permissions; avoid using email as primary key |
+| Federated login subject | `issuer + subject` of an IdP | Points to an identity issued by an authentication provider within a specific trust scope |
+| Credential | Hashed password, passkey public key, certificate, MFA factor | Evidence enabling sign-in per policy |
+| Contact/recovery channel | Email, phone number, recovery codes | Used for notifications or recovery; not automatically sufficient proof to take full control |
+| Sessions and tokens | Session cookie, access token | Maintains ability to call the system after authentication; can be stolen or revoked |
+| Roles, tenant, permissions | Member of `tenant-A`, project admin | Determines actions on resources; must be checked separately |
+| Account status | `PENDING`, `ACTIVE`, `SUSPENDED`, `CLOSED` | Indicates whether sign-in or data changes are permitted |
 
-Một thiết kế có thể cho phép tài khoản có nhiều credential, nhiều thiết bị và nhiều danh tính bên ngoài. Credential có thể bị thay thế mà account ID vẫn giữ nguyên. Tách biệt này giúp giữ lịch sử, dữ liệu, quyền hợp lệ và nhật ký khi người dùng đổi email hoặc đăng ký passkey mới.
+A design may allow an account to have multiple credentials, multiple devices, and multiple external identities. Credentials can be replaced while the account ID stays the same. This separation preserves history, data, valid permissions, and logs when a user changes email or registers a new passkey.
 
-### Ba loại bằng chứng dễ bị nhầm lẫn
+### Three easily confused types of evidence
 
-- **Proof of knowledge**: biết bí mật, chẳng hạn mật khẩu hoặc recovery code. Bí mật bị lộ thì người khác cũng có thể sử dụng.
-- **Proof of possession/control**: có quyền sử dụng thiết bị, khóa riêng hoặc kênh nhận mã. Việc có thiết bị không chứng minh chắc chắn chủ thể hợp pháp đang thao tác.
-- **Identity proofing**: quy trình đối chiếu một cá nhân/tổ chức với danh tính được khẳng định, có thể gồm giấy tờ và kiểm tra ngoài hệ thống. Xác thực bằng mật khẩu hay passkey thông thường không tự thực hiện bước này.
+- **Proof of knowledge**: knowing a secret, such as a password or recovery code. If the secret leaks, someone else can use it too.
+- **Proof of possession/control**: having ability to use a device, private key, or code-receiving channel. Having a device does not conclusively prove the lawful subject is operating it.
+- **Identity proofing**: matching an individual or organization to a claimed identity, potentially involving documents and out-of-band verification. Standard password or passkey authentication does not perform this step automatically.
 
-Nếu sản phẩm chỉ cần tài khoản bút danh để lưu ghi chú, chính sách có thể dựa trên credential đã đăng ký. Nếu sản phẩm quản lý tài khoản tài chính theo danh tính pháp lý, bằng chứng kiểm soát credential và quy trình xác minh chủ thể là hai yêu cầu khác nhau.
+If a product only needs pseudonymous accounts for saving notes, policy may rely on registered credentials. If a product manages financial accounts tied to legal identity, proof of credential control and subject identity verification are two distinct requirements.
 
-## 3. Quyền kiểm soát không chỉ nằm ở thao tác đăng nhập
+## 3. Control is more than just signing in
 
-Luồng quản lý tài khoản cần xử lý nhiều hành động hơn “login thành công”:
+Account management flows must handle far more than “login succeeded”:
 
-| Hành động | Điều hệ thống thực sự cần kiểm tra |
+| Action | What the System Truly Needs to Verify |
 |---|---|
-| Đăng nhập | Người yêu cầu có cung cấp bằng chứng hợp lệ cho một credential đã liên kết không? |
-| Xem danh sách phương thức đăng nhập | Phiên hiện tại có được phép xem thông tin bảo mật này không? |
-| Thêm passkey/MFA | Chủ thể hiện tại đã xác thực đủ mới, đủ mạnh để liên kết một phương thức kiểm soát mới chưa? |
-| Xóa phương thức đăng nhập | Sau khi xóa còn phương thức hợp lệ theo chính sách không? Có dấu hiệu chiếm đoạt không? |
-| Đổi email hoặc số điện thoại khôi phục | Ai yêu cầu, đã xác thực lại chưa, kênh mới đã được xác minh chưa, có cần cảnh báo kênh cũ không? |
-| Đặt lại mật khẩu khi mất quyền truy cập | Bằng chứng phục hồi có đạt chính sách để trao quyền thiết lập credential mới không? |
-| Thêm social login/IdP | Chủ thể nội bộ có thực sự chấp thuận gắn định danh bên ngoài này không? |
-| Chuyển quyền sở hữu trong tổ chức | Chủ thể hiện tại có quyền chuyển giao, người nhận có đồng ý và các quy tắc tổ chức có cho phép không? |
-| Đóng/xóa tài khoản | Có kiểm tra lại danh tính, quyền thao tác, ràng buộc dữ liệu và nghĩa vụ của tổ chức không? |
+| Sign in | Did the requester provide valid evidence for a linked credential? |
+| View sign-in methods list | Is the current session permitted to view this security information? |
+| Add passkey/MFA | Has the current subject authenticated recently and strongly enough to attach a new control method? |
+| Remove sign-in method | Will a valid method remain per policy after removal? Are there signs of takeover? |
+| Change recovery email or phone number | Who requested it, have they re-authenticated, is the new channel verified, and should the old channel be alerted? |
+| Reset password when access is lost | Does recovery evidence meet policy for granting authority to set a new credential? |
+| Add social login/IdP | Did the internal subject genuinely consent to linking this external identifier? |
+| Transfer ownership in an organization | Does the current subject have transfer authority, does the recipient consent, and do org rules allow it? |
+| Close/delete account | Were identity, authorization, data constraints, and organizational obligations re-verified? |
 
-Các hành động làm thay đổi credential, kênh khôi phục hoặc chủ thể gắn với tài khoản là **thao tác thay đổi gốc tin cậy**. Chính sách bảo vệ chúng thường phải chặt hơn việc đọc hồ sơ cá nhân thông thường.
+Actions that alter credentials, recovery channels, or the subject tied to an account are **root-of-trust modification operations**. Policies protecting them usually need to be stricter than those for reading an ordinary user profile.
 
-### Sơ đồ vòng đời
+### Lifecycle diagram
 
 ```mermaid
 flowchart TD
-    A["Đăng ký / tạo tài khoản"] --> B["Xác lập Account ID và credential đầu tiên"]
-    B --> C["Xác minh kênh liên hệ (nếu yêu cầu)"]
-    C --> D["ACTIVE: đăng nhập và dùng dịch vụ"]
-    D --> E["Thêm/đổi/gỡ credential hoặc liên kết IdP"]
-    E --> F{"Xác thực đủ mới và đúng chính sách?"}
-    F -->|Có| G["Áp dụng thay đổi + ghi audit + thông báo"]
-    F -->|Không| H["Từ chối / step-up / quy trình khôi phục"]
+    A["Register / create account"] --> B["Establish Account ID and initial credential"]
+    B --> C["Verify contact channel (if required)"]
+    C --> D["ACTIVE: sign in and use service"]
+    D --> E["Add/change/remove credential or link IdP"]
+    E --> F{"Auth recent enough and compliant?"}
+    F -->|Yes| G["Apply change + audit log + notify"]
+    F -->|No| H["Deny / step-up / recovery flow"]
     G --> D
     H --> D
-    D --> I["Mất credential: khôi phục tài khoản"]
-    I --> J{"Bằng chứng phục hồi hợp lệ?"}
-    J -->|Có| K["Thiết lập lại phương thức + xử lý phiên cũ"]
+    D --> I["Lost credential: account recovery"]
+    I --> J{"Valid recovery proof?"}
+    J -->|Yes| K["Re-establish method + handle old sessions"]
     K --> D
-    J -->|Không| L["Từ chối hoặc chuyển kiểm tra bổ sung"]
-    D --> M["Tạm khóa / đóng tài khoản theo chính sách"]
+    J -->|No| L["Deny or escalate for additional review"]
+    D --> M["Suspend / close account per policy"]
 ```
 
-Các trạng thái trên chỉ minh họa. Hệ thống thực tế có thể cần thêm `RECOVERY_PENDING`, `LOCKED` hoặc `DELETION_PENDING`. Quan trọng là các chuyển trạng thái phải có điều kiện được thực thi ở máy chủ, không thể thay đổi chỉ bằng dữ liệu do trình duyệt gửi.
+These states are illustrative. Production systems may also need `RECOVERY_PENDING`, `LOCKED`, or `DELETION_PENDING`. Crucially, state transitions must have preconditions enforced on the server and must not be alterable merely via browser-submitted data.
 
-## 4. Xác lập quyền kiểm soát lúc đăng ký
+## 4. Establishing control at registration
 
-Một luồng đăng ký cơ bản có thể thực hiện:
+A basic registration flow may proceed as follows:
 
-1. Sinh account ID nội bộ **không phụ thuộc email hay tên đăng nhập**.
-2. Thu thập credential đầu tiên qua luồng bảo vệ bằng TLS, chống lạm dụng và xử lý lỗi an toàn.
-3. Nếu dùng mật khẩu, lưu dạng **băm thích hợp với mật khẩu kèm salt riêng và cấu hình chi phí phù hợp**; không lưu mật khẩu rõ hoặc mã hóa có thể đảo ngược như phương thức lưu chính.
-4. Nếu dùng passkey, kiểm tra thông điệp đăng ký WebAuthn, challenge, origin, RP ID và các điều kiện máy chủ yêu cầu trước khi lưu public key cùng metadata cần thiết.
-5. Nếu email/số điện thoại là yêu cầu của nghiệp vụ, gửi thử thách chứng minh khả năng kiểm soát kênh đó; thời hạn ngắn, dùng một lần, giới hạn thử và không để lộ mã xác minh.
-6. Kích hoạt tài khoản và gán các quyền khởi tạo tối thiểu theo chính sách, sau khi điều kiện đăng ký đạt yêu cầu.
+1. Generate an internal account ID **independent of email or username**.
+2. Collect the initial credential over a TLS-protected flow with anti-abuse controls and safe error handling.
+3. If using passwords, store them using a **password-appropriate hash with a unique salt and suitable cost parameters**; do not store plaintext passwords or reversible encryption as primary storage.
+4. If using passkeys, validate the WebAuthn registration message, challenge, origin, RP ID, and server-required conditions before saving the public key and necessary metadata.
+5. If email/phone is required by the business flow, send a challenge proving control over that channel; make it short-lived, single-use, attempt-limited, and never expose the verification code.
+6. Activate the account and assign minimal initial permissions per policy once registration requirements pass.
 
-**Xác minh email không phải chứng minh một cá nhân cụ thể là ai.** Một địa chỉ email cũng có thể đổi chủ theo thời gian. Không nên tự ghép tài khoản có email trùng với người dùng của một IdP khác nếu chưa hoàn thành luồng liên kết có bằng chứng thích hợp.
+**Email verification does not prove who a specific individual is.** An email address can also change hands over time. Do not automatically merge an account whose email matches a user from another IdP unless a linking flow with appropriate evidence has been completed.
 
-Với tài khoản do doanh nghiệp cấp, quan hệ ownership có thể khởi đầu từ lời mời quản trị viên, quy trình nhân sự hoặc hệ thống quản lý danh tính của tổ chức. Người dùng có quyền sử dụng tài khoản theo chính sách tổ chức, nhưng quyền quản lý vòng đời tài khoản có thể vẫn thuộc bên quản trị.
+For enterprise-provisioned accounts, the ownership relationship may begin from an admin invitation, HR workflow, or organizational identity management system. Users have permission to use the account per org policy, while account lifecycle management authority may remain with administrators.
 
-## 5. Xác thực đăng nhập chứng minh điều gì?
+## 5. What does sign-in authentication prove?
 
-Khi người dùng đăng nhập thành công, hệ thống có thể phát hành phiên hoặc token gắn với account ID. Kết quả đó cho phép máy chủ xử lý request *như xuất phát từ chủ thể đã xác thực*, trong thời hạn và phạm vi cho phép. Tuy nhiên, nó không chứng minh rằng **chính chủ thể hợp pháp luôn là người đang điều khiển phiên**.
+When a user signs in successfully, the system can issue a session or token bound to the account ID. That result allows the server to treat requests *as originating from the authenticated subject* within the permitted lifetime and scope. However, it does not prove that **the rightful owner is always the person operating the session**.
 
-### Mật khẩu, MFA và passkey
+### Passwords, MFA, and passkeys
 
-- **Mật khẩu:** kiểm tra người gọi biết bí mật đã đăng ký; dễ chịu ảnh hưởng từ tái sử dụng mật khẩu, credential stuffing hoặc trang đăng nhập giả mạo.
-- **MFA:** bổ sung yếu tố độc lập theo chính sách; OTP qua tin nhắn hoặc ứng dụng vẫn có thể bị phishing hoặc chuyển tiếp thời gian thực. MFA cần được ràng buộc với đúng lần xác thực, đúng phiên và đúng thao tác khi thiết kế yêu cầu xác thực lại.
-- **Passkey/WebAuthn:** yêu cầu bộ xác thực tạo chữ ký cho challenge với khóa riêng tương ứng, gắn với RP ID và origin đã kiểm tra. Cơ chế này chống phishing tốt khi triển khai đúng. Passkey được đồng bộ giữa nhiều thiết bị vẫn có thể đại diện cho cùng một credential; không được suy luận “mỗi passkey = một thiết bị duy nhất” hoặc “có passkey = chủ thể pháp lý đã được định danh”.
-- **Chứng chỉ/mTLS:** có thể chứng minh một client hoặc workload đang giữ khóa liên quan đến chứng chỉ hợp lệ. Với tài khoản dịch vụ, còn phải xác định hệ thống hay đội nào được phép tạo, xoay và thu hồi khóa; chứng chỉ không tự cấp quyền trên mọi dữ liệu.
+- **Passwords:** verify the caller knows the registered secret; vulnerable to password reuse, credential stuffing, or spoofed login pages.
+- **MFA:** adds an independent factor per policy; SMS or app OTPs can still be phished or relayed in real time. MFA must be bound to the exact authentication attempt, session, and operation when designing re-authentication requirements.
+- **Passkeys/WebAuthn:** require the authenticator to sign a challenge using the corresponding private key, bound to the verified RP ID and origin. This mechanism is strongly phishing-resistant when implemented properly. A passkey synced across devices can still represent the same credential; do not infer “one passkey = one unique device” or “has passkey = legal identity has been verified.”
+- **Certificates/mTLS:** can prove a client or workload holds the key associated with a valid certificate. For service accounts, you must also define which system or team is permitted to create, rotate, and revoke keys; a certificate does not inherently grant access to all data.
 
-### Phiên hợp lệ có thể nằm trong tay kẻ tấn công
+### A valid session can be in an attacker's hands
 
-Session cookie và bearer token có thể bị lấy cắp qua lỗ hổng ứng dụng, thiết bị bị xâm nhập hoặc kênh truyền không được bảo vệ. Kẻ tấn công dùng lại phiên thường không cần biết mật khẩu. Do đó:
+Session cookies and bearer tokens can be stolen through application vulnerabilities, compromised devices, or unprotected transport channels. Attackers replaying a session typically do not need to know the password. Therefore:
 
-- Dùng HTTPS; đặt `Secure`, `HttpOnly`, `SameSite` thích hợp cho cookie; bảo vệ request thay đổi dữ liệu khỏi CSRF khi dùng cookie.
-- Giới hạn thời hạn phiên và phiên không hoạt động; hỗ trợ đăng xuất, thu hồi phiên, quản lý thiết bị và phát hiện hoạt động bất thường.
-- Không lưu credential/token vào log, URL hoặc chỗ hiển thị công khai; bảo vệ chống XSS và rò rỉ dữ liệu.
-- Với thao tác nhạy cảm, yêu cầu bằng chứng xác thực **đủ mới**, không chỉ thấy cookie còn hiệu lực.
+- Use HTTPS; set `Secure`, `HttpOnly`, and appropriate `SameSite` attributes on cookies; protect state-changing requests against CSRF when using cookies.
+- Enforce session lifetimes and idle timeouts; support sign-out, session revocation, device management, and anomaly detection.
+- Never store credentials/tokens in logs, URLs, or public views; protect against XSS and data leaks.
+- For sensitive operations, require authentication evidence that is **sufficiently fresh**, rather than merely seeing a valid cookie.
 
-Việc dùng thêm khóa ràng buộc token với phía gửi, nếu kiến trúc hỗ trợ, có thể giảm rủi ro replay bearer token. Phải xem xét khả năng triển khai và kiểu client thay vì giả định mọi token đều tự chống replay.
+Adding sender-constrained token binding, if supported by the architecture, can reduce bearer token replay risks. Evaluate deployment feasibility and client types rather than assuming all tokens inherently resist replay.
 
-## 6. Quyền thay đổi credential và kênh khôi phục
+## 6. Authority to change credentials and recovery channels
 
-Một người chiếm được phiên trong vài phút có thể cố thêm passkey do họ kiểm soát, đổi email và xóa phương thức đăng nhập cũ. Khi đó họ đạt được quyền truy cập lâu dài ngay cả sau khi phiên ban đầu hết hạn. Vì vậy, **quản lý credential là bề mặt tấn công ưu tiên cao**.
+Someone who hijacks a session for a few minutes might try adding a passkey they control, changing the email, and removing older sign-in methods. They then gain persistent access even after the original session expires. Therefore, **credential management is a high-priority attack surface**.
 
-Một chính sách cho thao tác nhạy cảm thường kết hợp:
+A policy for sensitive operations typically combines:
 
-1. Xác minh phiên hiện hành và trạng thái tài khoản từ nguồn tin cậy.
-2. Yêu cầu **reauthentication/step-up** theo mức rủi ro: ví dụ xác thực lại bằng phương thức có mức bảo đảm phù hợp và thời gian đủ gần.
-3. Kiểm tra CSRF, challenge dùng một lần và các ràng buộc giao thức liên quan.
-4. Xác thực kênh hoặc credential **mới** trước khi kích hoạt.
-5. Ghi audit sự kiện; thông báo qua kênh đã tồn tại trước thay đổi nếu phù hợp.
-6. Cân nhắc thu hồi các phiên khác, yêu cầu người dùng kiểm tra thiết bị và trì hoãn thực thi những thay đổi đặc biệt nguy hiểm.
+1. Verifying the current session and account status from a trusted source.
+2. Requiring risk-based **re-authentication/step-up**: e.g., re-authenticating with a method of appropriate assurance within a sufficiently recent window.
+3. Checking CSRF protections, single-use challenges, and relevant protocol constraints.
+4. Verifying the **new** channel or credential before activating it.
+5. Recording audit events; notifying via pre-existing channels prior to the change when appropriate.
+6. Considering revoking other sessions, prompting the user to review devices, and delaying particularly dangerous changes.
 
-Không nên thiết kế “đã mở trang Settings = được phép xóa MFA”. Điều kiện cần được kiểm tra **tại thời điểm máy chủ thực hiện thay đổi**. Trường hợp phiên còn hợp lệ nhưng đã quá lâu kể từ lần xác thực mạnh, hệ thống có thể yêu cầu step-up trước khi tiếp tục.
+Do not design “opened the Settings page = allowed to delete MFA.” Conditions must be checked **at the time the server executes the change**. If a session is valid but too much time has elapsed since strong authentication, the system can require step-up before proceeding.
 
-### Đổi email
+### Changing email
 
-Đổi email thường ảnh hưởng đồng thời đến danh tính hiển thị, kênh thông báo, khôi phục và đôi khi tên đăng nhập. Một luồng an toàn nên:
+Changing an email often impacts display identity, notification channels, recovery, and sometimes sign-in names simultaneously. A secure flow should:
 
-- Yêu cầu bằng chứng quyền kiểm soát tài khoản hiện tại theo chính sách.
-- Xác minh địa chỉ email mới trước khi sử dụng để khôi phục.
-- Thông báo thay đổi đến địa chỉ cũ khi có thể, không gửi token hay credential trong thông báo.
-- Quy định cách xử lý khi người dùng báo thay đổi trái phép: dừng/chặn thay đổi đang chờ, thu hồi phiên đáng ngờ hoặc chuyển kiểm tra bổ sung.
-- Không tự động gán lại account ID hay quyền tài nguyên dựa trên email mới.
+- Require proof of control over the current account per policy.
+- Verify the new email address before using it for recovery.
+- Notify the old address of the change when possible, without including tokens or credentials in the notice.
+- Define handling when a user reports an unauthorized change: halt/block pending changes, revoke suspicious sessions, or escalate for additional review.
+- Never automatically reassign account IDs or resource permissions based on the new email.
 
-### Gỡ yếu tố cuối cùng
+### Removing the last factor
 
-Nếu xóa passkey cuối cùng hoặc phương thức MFA bắt buộc, tài khoản có thể mất khả năng đăng nhập an toàn. Hệ thống phải kiểm tra **còn đường xác thực hoặc khôi phục hợp lệ** theo chính sách. “Ngăn bị khóa tài khoản” cũng không nên trở thành lý do vô hiệu hóa mọi yêu cầu bảo mật; có thể dùng recovery code dự phòng, phương thức xác thực thứ hai hoặc quy trình hỗ trợ được kiểm soát.
+If the last passkey or mandatory MFA method is removed, the account may lose the ability to sign in securely. The system must verify **a valid authentication or recovery path remains** per policy. “Preventing account lockout” must not become a reason to disable all security checks; use backup recovery codes, a second authentication method, or a controlled support process.
 
-## 7. Liên kết danh tính: một tài khoản, nhiều cách đăng nhập
+## 7. Identity linking: one account, many sign-in methods
 
-Lan có thể dùng mật khẩu, passkey và tài khoản của một nhà cung cấp bên ngoài để truy cập cùng tài khoản nội bộ. Khi liên kết, hệ thống thiết lập quan hệ tin cậy giữa account ID hiện hữu và một định danh xác thực mới.
+Lan might use a password, a passkey, and an external provider account to access the same internal account. When linking, the system establishes a trust relationship between an existing account ID and a new authentication identifier.
 
-Với OpenID Connect (OIDC), cặp **`iss` (issuer) + `sub` (subject)** là cơ sở định danh chủ thể trong phạm vi nhà phát hành. Email hoặc tên hiển thị trong ID token không phải khóa liên kết thay thế đáng tin cậy. Phía ứng dụng phải kiểm tra token đúng giao thức, chữ ký, issuer, audience, hạn hiệu lực, nonce/state khi áp dụng và các ràng buộc luồng xác thực.
+With OpenID Connect (OIDC), the **`iss` (issuer) + `sub` (subject)** pair serves as the basis for identifying the subject within the issuer's scope. Email or display name in an ID token is not a reliable alternative linking key. The application must validate tokens per protocol, signature, issuer, audience, expiration, nonce/state where applicable, and authentication flow constraints.
 
-### Quy trình liên kết khuyến nghị
+### Recommended linking flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng
+    participant U as User
+    participant A as Application
     participant I as Identity Provider
-    participant D as Kho tài khoản
-    U->>A: Yêu cầu liên kết IdP mới
-    A->>A: Kiểm tra phiên + xác thực lại
-    A->>I: Bắt đầu luồng OIDC có state/nonce phù hợp
-    I-->>A: Kết quả xác thực được kiểm chứng
-    A->>D: Kiểm tra iss+sub đã gắn tài khoản nào chưa
-    alt Chưa liên kết và chính sách cho phép
-        A->>D: Gắn iss+sub với account ID hiện hữu
-        A-->>U: Xác nhận, ghi audit và thông báo
-    else Đã gắn tài khoản khác / không đủ bằng chứng
-        A-->>U: Từ chối, chuyển xử lý hợp lệ
+    participant D as Account Store
+    U->>A: Request to link new IdP
+    A->>A: Verify session + re-authenticate
+    A->>I: Start OIDC flow with proper state/nonce
+    I-->>A: Verified authentication result
+    A->>D: Check if iss+sub is already linked to any account
+    alt Unlinked and policy allows
+        A->>D: Attach iss+sub to existing account ID
+        A-->>U: Confirm, audit log, and notify
+    else Linked to another account / insufficient proof
+        A-->>U: Deny, route to valid handling
     end
 ```
 
-Các điểm cần bảo vệ:
+Points to protect:
 
-- Người dùng phải chứng minh quyền kiểm soát tài khoản **đang được liên kết**; việc vừa đăng nhập được vào một IdP mới không đủ để chiếm tài khoản cũ.
-- Thực hiện kiểm tra và ghi liên kết theo cách nhất quán/atomic để tránh hai yêu cầu đồng thời gắn cùng một định danh vào hai tài khoản.
-- Chỉ cho phép gỡ một liên kết nếu còn phương thức truy cập theo chính sách; ghi audit và gửi thông báo.
-- Không tự nhập vai tài khoản khác do trùng email hoặc do phía client cung cấp account ID mục tiêu.
-- Xem thay đổi thuộc tính của IdP, email được IdP xác minh và trạng thái người dùng là **tín hiệu cần diễn giải**, không phải căn cứ tự động để chuyển ownership.
+- The user must prove control of the account **being linked to**; merely signing in to a new IdP is insufficient to claim an existing account.
+- Check and write the link consistently/atomically to prevent two concurrent requests from attaching the same identifier to two accounts.
+- Permit unlinking only if an accessible sign-in method remains per policy; record audits and send notifications.
+- Never automatically assume another account's identity based on matching email or a client-supplied target account ID.
+- Treat IdP attribute changes, IdP-verified emails, and user states as **signals to interpret**, not automatic grounds for transferring ownership.
 
-### Vì sao tự động ghép theo email có thể gây account takeover?
+### Why can auto-merging by email cause account takeover?
 
-Giả sử tài khoản cũ `acc-17` đăng ký email `a@example.com`. Nhà cung cấp ngoài trả một tài khoản khác có cùng email. Nếu ứng dụng tin ngay email để gán `acc-17` cho phiên mới, người vừa đăng nhập bên ngoài có thể nhận dữ liệu và quyền của chủ thể cũ dù chưa hề chứng minh quyền kiểm soát `acc-17`. Tình huống còn nghiêm trọng hơn khi email chưa được nhà cung cấp xác minh hoặc được tái sử dụng.
+Suppose legacy account `acc-17` registered email `a@example.com`. An external provider returns a different account with the same email. If the application immediately trusts the email to bind `acc-17` to the new session, the person who just signed in externally can gain the old subject's data and permissions without ever proving control over `acc-17`. The situation is even worse if the email was unverified by the provider or was recycled.
 
-Việc liên kết cần một **quy trình có bằng chứng hai phía**, hoặc quy trình cấp phát/di chuyển được quản trị rõ ràng trong mô hình tổ chức.
+Linking requires a **two-sided proof process**, or a clearly governed provisioning/migration procedure in an organizational model.
 
-## 8. Account recovery: đường quay lại tài khoản cũng là đường để chiếm đoạt
+## 8. Account recovery: the road back is also a path for takeover
 
-Khôi phục tài khoản xảy ra khi người dùng mất credential hoặc không thể hoàn tất MFA. Đây là điểm khó của thiết kế: người dùng thật cần lấy lại quyền truy cập nhưng kẻ tấn công cũng có thể giả vờ “mất quyền đăng nhập”.
+Account recovery occurs when users lose credentials or cannot complete MFA. This is a difficult design point: legitimate users need to regain access, while attackers can also pretend to have “lost sign-in access.”
 
-Nguyên tắc cốt lõi: **khôi phục là một cơ chế cấp lại quyền kiểm soát**, vì vậy phải được đánh giá như một phần của kiến trúc xác thực, chứ không phải một ngoại lệ có thể bỏ qua yêu cầu bảo mật.
+Core principle: **recovery is a mechanism for re-granting control**, so it must be evaluated as part of the authentication architecture rather than an exception that bypasses security requirements.
 
-### Các phương thức khôi phục và giới hạn
+### Recovery methods and limitations
 
-| Phương thức | Ưu điểm | Rủi ro và điều kiện |
+| Method | Pros | Risks and Conditions |
 |---|---|---|
-| Recovery code được tạo trước | Có thể dùng khi mất điện thoại; không phụ thuộc SMS | Phải phát hành, lưu và dùng một lần an toàn; bị lộ sẽ có giá trị cao |
-| Link khôi phục gửi email | Dễ sử dụng với ứng dụng rủi ro thấp/trung bình | Tài khoản email có thể bị chiếm hoặc đổi chủ; email có thể không đủ cho thao tác độ rủi ro cao |
-| OTP qua SMS | Phù hợp một số nhóm người dùng | Dễ bị SIM swap, chuyển tiếp, malware, phishing; không nên mặc nhiên là yếu tố khôi phục mạnh |
-| Credential dự phòng đã đăng ký | Giảm phụ thuộc bộ phận hỗ trợ | Cần bảo vệ luồng thêm/gỡ credential từ đầu |
-| Quy trình hỗ trợ được kiểm soát | Phù hợp khi người dùng mất mọi yếu tố | Dễ bị social engineering, lạm quyền nhân viên; cần bằng chứng, kiểm soát, audit và tách nhiệm vụ theo rủi ro |
-| Quản trị viên tổ chức đặt lại quyền truy cập | Hữu ích cho tài khoản công việc | Chỉ đúng trong chính sách tổ chức; quyền admin phải được giới hạn, ghi nhận và kiểm tra |
+| Pre-generated recovery codes | Works when phone is lost; no SMS dependency | Must be issued, stored, and consumed once securely; high impact if leaked |
+| Email recovery link | Easy to use for low/medium-risk apps | Email accounts can be compromised or reassigned; email may be insufficient for high-risk actions |
+| SMS OTP | Suitable for some user groups | Vulnerable to SIM swap, forwarding, malware, phishing; should not be assumed a strong recovery factor |
+| Registered backup credential | Reduces reliance on support | Requires protecting add/remove credential flows from the start |
+| Controlled support process | Useful when user loses all factors | Vulnerable to social engineering, insider abuse; needs evidence, controls, audits, and separation of duties by risk |
+| Org admin resets access | Useful for work accounts | Valid only within org policy; admin privileges must be scoped, logged, and audited |
 
-Các token khôi phục nên khó đoán, có TTL ngắn phù hợp, dùng một lần, gắn với yêu cầu cụ thể, được xử lý an toàn và giới hạn tần suất. Mã và URL khôi phục không được xuất hiện trong log. Phản hồi yêu cầu khôi phục nên hạn chế tiết lộ tài khoản có tồn tại hay không; áp dụng kiểm soát chống bot và lạm dụng mà vẫn tính đến người dùng hợp lệ.
+Recovery tokens should be unpredictable, have an appropriately short TTL, be single-use, bound to the specific request, handled securely, and rate-limited. Recovery codes and URLs must never appear in logs. Responses to recovery requests should limit disclosing whether an account exists; apply bot and abuse controls while still accommodating legitimate users.
 
-### Luồng khôi phục minh họa
+### Illustrative recovery flow
 
-1. Người dùng yêu cầu khôi phục; hệ thống tạo yêu cầu mới, ghi nhận ngữ cảnh rủi ro và phản hồi chung để tránh enumeration.
-2. Hệ thống cung cấp phương thức khôi phục đã đăng ký phù hợp mức rủi ro, giới hạn số lần thử và thời hạn.
-3. Người dùng chứng minh kiểm soát bằng chứng phục hồi; máy chủ xác minh tính hợp lệ, ràng buộc, tính một lần và trạng thái tài khoản.
-4. Sau khi đủ điều kiện, hệ thống cho phép đăng ký credential thay thế theo một phiên khôi phục có phạm vi hẹp. Phiên này **không mặc nhiên là phiên đăng nhập đầy đủ** cho các thao tác nghiệp vụ khác.
-5. Hệ thống xử lý phiên/token cũ theo chính sách, cảnh báo thay đổi và ghi audit. Với tài khoản rủi ro cao, có thể đặt giai đoạn hạn chế thao tác nhạy cảm hoặc xác minh bổ sung.
+1. User requests recovery; system creates a new request, logs risk context, and returns a generic response to avoid enumeration.
+2. System offers registered recovery methods appropriate to the risk level, limiting attempts and duration.
+3. User proves control of recovery evidence; server verifies validity, bindings, single-use, and account status.
+4. Once qualified, the system allows enrolling replacement credentials under a narrowly scoped recovery session. This session **is not automatically a full sign-in session** for other business operations.
+5. System handles old sessions/tokens per policy, sends change alerts, and records audit logs. For high-risk accounts, a restriction window on sensitive actions or extra verification can be imposed.
 
-Nếu khôi phục bằng email cho phép bỏ qua hoàn toàn MFA hoặc passkey đã thiết lập, bảo mật hiệu dụng của tài khoản có thể chỉ còn bằng bảo mật của hộp thư. Chính sách phải xác định rõ đánh đổi theo dữ liệu và tác động của tài khoản.
+If email recovery allows completely bypassing configured MFA or passkeys, the effective security of the account may be reduced to that of the mailbox. Policy must explicitly weigh these trade-offs based on the account's data and impact.
 
-## 9. Shared account, tài khoản tổ chức và tài khoản dịch vụ
+## 9. Shared accounts, organizational accounts, and service accounts
 
-Không phải tài khoản nào cũng thuộc một cá nhân duy nhất.
+Not every account belongs to a single individual.
 
-### Tài khoản cá nhân
+### Personal accounts
 
-Thông thường một chủ thể nội bộ có các phương thức đăng nhập do họ đăng ký. Việc chuyển giao tài khoản cá nhân có thể bị cấm bởi điều khoản dịch vụ, yêu cầu tuân thủ hoặc ràng buộc dữ liệu. Nếu cần đổi người chịu trách nhiệm cho tài nguyên, nên **chuyển quyền tài nguyên bằng quy trình authorization**, thay vì giao mật khẩu và toàn bộ lịch sử cá nhân.
+Usually one internal subject owns the sign-in methods they registered. Transferring personal accounts may be prohibited by terms of service, compliance requirements, or data constraints. If responsibility for resources needs to change, **transfer resource permissions via authorization workflows** instead of handing over passwords and full personal history.
 
-### Tài khoản tổ chức
+### Organizational accounts
 
-Doanh nghiệp có thể là đơn vị quản lý vòng đời tài khoản nhân viên: tạo, cấp nhóm, khóa khi nghỉ việc, khôi phục theo chính sách. Nhân viên kiểm soát credential sử dụng hằng ngày nhưng không nhất thiết được tự ý chuyển quyền quản trị tổ chức hoặc xóa dữ liệu công ty. Cần phân định:
+An enterprise may be the entity managing employee account lifecycles: creating accounts, assigning groups, locking on offboarding, and recovering per policy. Employees control credentials used day-to-day, yet are not necessarily authorized to transfer org admin rights or delete company data unilaterally. Distinguish:
 
-- **Account controller/owner theo nghiệp vụ:** ai chịu trách nhiệm hoặc có thẩm quyền quản lý vòng đời tài khoản.
-- **Authenticated user:** chủ thể đang đăng nhập và thực hiện hành động.
-- **Tenant/workspace owner:** người hoặc tổ chức có quyền điều hành một không gian làm việc.
-- **Resource owner:** chủ thể có quyền theo chính sách đối với đối tượng cụ thể.
+- **Business account controller/owner:** who is responsible for or authorized to manage the account lifecycle.
+- **Authenticated user:** the subject currently signed in and performing actions.
+- **Tenant/workspace owner:** the person or organization authorized to govern a workspace.
+- **Resource owner:** the subject with policy-defined rights over a specific object.
 
-Các danh xưng này có thể trùng nhau nhưng không mặc nhiên tương đương. Chẳng hạn, người sở hữu workspace có thể mời thành viên nhưng không được đọc dữ liệu nhân sự được bảo vệ bởi chính sách riêng.
+These roles can overlap without being inherently equivalent. For instance, a workspace owner might invite members without being allowed to read HR data protected by a separate policy.
 
-### Tài khoản dịch vụ và workload
+### Service accounts and workloads
 
-Tài khoản dùng để chạy job hoặc gọi API cần có đơn vị chịu trách nhiệm, credential có thể xoay và thu hồi, phân quyền tối thiểu và audit. Không dùng chung credential cá nhân cho automation. Khi người quản lý nghỉ việc, credential của workload cần tiếp tục được kiểm soát bởi đội/đơn vị được chỉ định; không được để bí mật chỉ tồn tại trên máy cá nhân.
+Accounts used to run jobs or call APIs need an accountable owner, rotatable and revocable credentials, least privilege, and auditing. Never share personal credentials for automation. When a maintainer leaves, workload credentials must remain under the control of the designated team/unit; secrets must never live solely on a personal machine.
 
-### Tài khoản dùng chung
+### Shared accounts
 
-Việc nhiều người cùng biết một mật khẩu làm mất khả năng quy trách nhiệm và khó thu hồi riêng một cá nhân. Nếu yêu cầu nghiệp vụ cần quyền truy cập chung, ưu tiên **nhiều danh tính cá nhân cùng được cấp quyền** thông qua role, nhóm hoặc delegation. Nếu buộc phải dùng tài khoản dùng chung, cần chính sách quản lý credential, giới hạn truy cập và audit bổ sung, nhưng vẫn khó đạt khả năng truy vết như danh tính riêng.
+Multiple people knowing a single password destroys accountability and makes revoking one individual difficult. When business needs require shared access, prefer **granting permissions to multiple individual identities** via roles, groups, or delegation. If a shared account is unavoidable, enforce credential management policies, access restrictions, and extra auditing—though achieving individual-level traceability remains difficult.
 
-## 10. Triển khai chính sách ownership ở máy chủ
+## 10. Implementing ownership policy on the server
 
-Thiết kế API có thể chia thành hai nhóm:
+API design can be divided into two layers:
 
-- **Identity/session layer:** xác minh credential, token, phiên, độ mới xác thực và trạng thái tài khoản.
-- **Account-management policy:** quyết định phiên hiện tại có được phép thêm passkey, xóa MFA, đổi email, liên kết IdP hoặc khôi phục quyền kiểm soát không.
+- **Identity/session layer:** verifies credentials, tokens, sessions, authentication recency, and account status.
+- **Account-management policy:** decides whether the current session may add a passkey, remove MFA, change email, link an IdP, or recover control.
 
-Một bản ghi ngữ cảnh đáng tin cậy có thể chứa:
+A trusted context record might look like:
 
 ```text
 AuthenticatedContext {
-  accountId              // từ phiên/token đã kiểm chứng
-  identityIssuer         // nguồn xác thực đáng tin cậy
-  identitySubject        // sub trong phạm vi issuer
+  accountId              // from verified session/token
+  identityIssuer         // trusted authentication source
+  identitySubject        // sub within issuer scope
   sessionId
-  authenticatedAt        // thời điểm chứng minh danh tính, không phải lúc refresh token
-  authenticationMethods  // do hệ thống/IdP đáng tin cậy xác nhận
-  assuranceLevel         // diễn giải theo chính sách của hệ thống
+  authenticatedAt        // time identity was proved, not token refresh time
+  authenticationMethods  // verified by trusted system/IdP
+  assuranceLevel         // interpreted per system policy
 }
 ```
 
-Ví dụ Java dưới đây minh họa **quy tắc cho phép bắt đầu thay đổi credential**. Đây là mã logic chính sách, giả định middleware đã xác minh phiên và dịch vụ trạng thái tài khoản là nguồn đáng tin cậy:
+The Java example below illustrates **rules allowing initiation of a credential change**. This is policy logic code assuming middleware has already verified the session and the account status service is a trusted source:
 
 ```java
 import java.time.Clock;
@@ -309,13 +309,13 @@ final class AccountOwnershipPolicy {
         if (actor == null || targetAccountId == null || type == null) {
             return false;
         }
-        // Không tin accountId do client khai làm chủ thể đang đăng nhập.
+        // Do not trust client-claimed accountId as the signed-in subject.
         if (!actor.accountId().equals(targetAccountId)) return false;
         if (accounts.getStatus(targetAccountId) != AccountStatus.ACTIVE) {
             return false;
         }
 
-        // Quy định minh họa: xác thực mạnh trong 5 phút gần nhất.
+        // Illustrative rule: strong authentication within the last 5 minutes.
         Instant authTime = actor.authenticatedAt();
         if (!actor.strongAuthentication() || authTime == null) return false;
         Instant now = clock.instant();
@@ -328,92 +328,92 @@ final class AccountOwnershipPolicy {
 }
 ```
 
-Đoạn mã **chỉ kiểm tra điều kiện đầu vào để bắt đầu** thao tác. Để triển khai thực tế, handler vẫn phải xác minh credential/email mới, challenge một lần và CSRF; kiểm tra chính sách cho từng `ChangeType`; thực hiện cập nhật nhất quán; giữ audit; thông báo; giới hạn tần suất và xử lý phiên cũ. Giá trị `strongAuthentication` phải đến từ hệ thống đã kiểm chứng, không được gán từ header hay JSON của client. Phải xác định rõ khi nào một quá trình khôi phục có thể cấp quyền thực hiện từng hành động.
+This snippet **only checks preconditions to start** the operation. In production, the handler must still verify the new credential/email, single-use challenge, and CSRF; enforce policies per `ChangeType`; perform consistent updates; retain audits; notify; rate-limit; and handle old sessions. The `strongAuthentication` value must originate from verified systems, never from client headers or JSON. It must also clearly define when a recovery flow grants permission to perform each action.
 
-Không nên dùng mỗi `actor.accountId == targetAccountId` để cho phép mọi thay đổi: chính sách có thể cần thêm role quản trị được giới hạn, dual control cho tổ chức, trạng thái đang khôi phục hoặc kiểm tra rủi ro. Khi có quyền quản trị thay mặt, audit cần ghi **cả người thực thi và tài khoản mục tiêu**.
+Do not rely solely on `actor.accountId == targetAccountId` to allow all changes: policy may also require scoped admin roles, dual control for organizations, recovery state checks, or risk evaluations. When administrative delegation is involved, audit logs must record **both the acting administrator and the target account**.
 
-## 11. Threat modeling: cách kẻ tấn công chiếm quyền kiểm soát
+## 11. Threat modeling: how attackers hijack control
 
-Một sơ đồ ranh giới tin cậy hữu ích:
+A helpful trust-boundary diagram:
 
 ```mermaid
 flowchart LR
-    U["Người dùng / thiết bị"] -->|Credential, yêu cầu| A["Authentication service"]
-    E["Email / SMS / IdP ngoài"] -->|Thông điệp, assertion| A
-    A -->|Phiên đã xác minh| B["Account-management API"]
-    B -->|Chính sách + cập nhật| C[("Kho account, credential, recovery")]
-    B -->|Sự kiện bảo mật| D["Audit / notification"]
-    X["Kẻ tấn công"] -.->|Phishing, replay, chiếm phiên| U
-    X -.->|Lạm dụng recovery hoặc liên kết| E
+    U["User / device"] -->|Credentials, requests| A["Authentication service"]
+    E["Email / SMS / external IdP"] -->|Messages, assertions| A
+    A -->|Verified session| B["Account-management API"]
+    B -->|Policy + updates| C[("Account, credential, recovery store")]
+    B -->|Security events| D["Audit / notification"]
+    X["Attacker"] -.->|Phishing, replay, session hijack| U
+    X -.->|Recovery or linking abuse| E
 ```
 
-Từng đường đi đòi hỏi một biện pháp kiểm chứng riêng. Tin vào browser vì browser vừa hiển thị “đăng nhập thành công”, hoặc tin hoàn toàn vào một kênh khôi phục ngoài mà không đánh giá rủi ro, sẽ làm mất ranh giới tin cậy.
+Each path requires its own verification control. Trusting a browser because it displays “login succeeded,” or blindly trusting an external recovery channel without risk assessment, breaks the trust boundary.
 
-| Mối đe dọa | Kịch bản cụ thể | Kiểm soát trọng tâm |
+| Threat | Concrete Scenario | Core Control |
 |---|---|---|
-| Credential stuffing | Kẻ tấn công thử cặp email/mật khẩu bị lộ | Chống tự động hóa, rate limit theo nhiều tín hiệu, phát hiện bất thường, MFA/passkey |
-| Phishing | Người dùng nhập mật khẩu/OTP trên trang giả | Passkey/WebAuthn chống phishing, xác minh origin, giáo dục và giám sát phù hợp |
-| Replay session/token | Token hoặc cookie bị sao chép và dùng lại | Bảo vệ token, thời hạn, thu hồi, kiểm soát rủi ro, ràng buộc token khi phù hợp |
-| Session-to-account takeover | Kẻ tấn công có phiên rồi thêm credential riêng | Step-up trước thay đổi, thông báo, giới hạn phiên, audit |
-| SIM swap / mất email | Kẻ tấn công chiếm kênh nhận mã khôi phục | Không coi một kênh yếu là đủ cho mọi tài khoản; recovery code và kiểm tra bổ sung |
-| Account linking sai | Ghép hai tài khoản vì trùng email | Chứng minh quyền kiểm soát hai phía; kiểm tra `iss + sub`; giao dịch atomic |
-| Nhân viên hỗ trợ bị lừa | Người giả mạo nhờ reset MFA | Playbook xác minh, giới hạn quyền, kiểm soát bổ sung và audit |
-| Tái sử dụng định danh | Email/username đổi chủ nhưng vẫn liên kết dữ liệu cũ | Account ID ổn định; không tái gán quyền theo chuỗi email |
-| Quyền tổ chức lẫn quyền cá nhân | Owner workspace tự cấp quyền đối với dữ liệu riêng tư | Chính sách riêng cho account, tenant và resource; phân tách trách nhiệm |
+| Credential stuffing | Attacker tries leaked email/password pairs | Anti-automation, multi-signal rate limiting, anomaly detection, MFA/passkey |
+| Phishing | User enters password/OTP on a spoofed page | Phishing-resistant passkey/WebAuthn, origin verification, appropriate education and monitoring |
+| Session/token replay | Token or cookie copied and reused | Token protection, expiration, revocation, risk controls, token binding where appropriate |
+| Session-to-account takeover | Attacker holds a session and adds their own credential | Step-up before changes, notifications, session limits, auditing |
+| SIM swap / lost email | Attacker hijacks the channel receiving recovery codes | Do not treat a weak channel as sufficient for all accounts; recovery codes and extra checks |
+| Improper account linking | Merging two accounts due to matching email | Two-sided proof of control; verify `iss + sub`; atomic transactions |
+| Social-engineered support | Impersonator convinces staff to reset MFA | Verification playbook, scoped permissions, extra controls, and auditing |
+| Identifier reuse | Email/username changes hands but stays tied to old data | Stable account ID; do not reassign access based on email string |
+| Org rights vs personal rights | Workspace owner grants themselves access to private data | Separate policies for account, tenant, and resource; separation of duties |
 
-Một số chỉ báo cần giám sát: nhiều lần reset thất bại, thêm credential ngay sau đăng nhập từ môi trường bất thường, thay đồng thời email và MFA, đăng nhập từ thiết bị lạ, đăng xuất hàng loạt hoặc nhiều yêu cầu liên kết IdP thất bại. Các tín hiệu chỉ nên hỗ trợ quyết định theo chính sách và có cơ chế xử lý trường hợp người dùng hợp lệ bị chặn.
+Indicators to monitor include: repeated failed resets, credential additions right after sign-in from unusual environments, simultaneous changes to email and MFA, sign-ins from unfamiliar devices, bulk sign-outs, or repeated failed IdP linking attempts. Signals should inform policy-driven decisions and include mechanisms for legitimate users who get blocked.
 
-## 12. Tình huống thực tế
+## 12. Real-world scenarios
 
-### Tình huống A — Điện thoại bị mất
+### Scenario A — Lost phone
 
-Minh có hai passkey trên hai thiết bị và một recovery code đã lưu an toàn. Khi mất điện thoại, Minh đăng nhập bằng passkey còn lại, mở trang quản lý thiết bị, xác thực lại theo chính sách rồi gỡ credential bị mất. Hệ thống ghi audit, gửi thông báo và thu hồi phiên từ thiết bị bị mất nếu có khả năng quản lý phiên tương ứng.
+Minh has two passkeys on two devices and a safely stored recovery code. When the phone is lost, Minh signs in using the remaining passkey, opens the device management page, re-authenticates per policy, and removes the lost credential. The system writes an audit log, sends a notification, and revokes the session from the lost device if corresponding session management is available.
 
-**Điểm mấu chốt:** mất một thiết bị không nhất thiết làm mất toàn bộ account ownership; phương thức dự phòng được đăng ký trước có thể giảm phụ thuộc vào khôi phục khẩn cấp.
+**Key point:** losing one device does not necessarily lose full account ownership; pre-registered backup methods reduce reliance on emergency recovery.
 
-### Tình huống B — Email đổi chủ
+### Scenario B — Email changes hands
 
-Hà từng đăng ký bằng email công việc nhưng đã nghỉ việc. Người mới nhận địa chỉ email đó có thể đọc thư mới gửi đến hộp thư. Nếu hệ thống cho phép chỉ dùng link email để tạo mật khẩu mới rồi vào tài khoản cũ, ownership có thể bị chuyển sai. Cách xử lý phù hợp phụ thuộc chính sách tài khoản: tài khoản công việc có thể thuộc quyền quản trị tổ chức, còn dữ liệu cá nhân có thể cần quy trình riêng.
+Ha registered using a work email but later left the company. The successor receiving that email address can read new messages sent to the inbox. If the system allows simply using an email link to set a new password and enter the old account, ownership can be transferred improperly. Proper handling depends on account policy: corporate accounts may fall under organizational admin control, whereas personal data may require separate procedures.
 
-**Điểm mấu chốt:** email là kênh có thể thay đổi chủ sở hữu; không được coi địa chỉ email là danh tính bất biến.
+**Key point:** email is a channel whose owner can change; never treat an email address as an immutable identity.
 
-### Tình huống C — Social login trùng email
+### Scenario C — Social login with matching email
 
-Tài khoản `acc-21` đã có mật khẩu. Một đăng nhập OIDC mới gửi email giống `acc-21` nhưng có cặp `iss/sub` chưa từng liên kết. Hệ thống không tự cho phép truy cập `acc-21`. Người dùng phải đăng nhập vào tài khoản hiện hữu và hoàn tất quy trình liên kết được bảo vệ, hoặc đi theo quy trình khôi phục/kiểm tra riêng nếu không còn credential cũ.
+Account `acc-21` already has a password. A new OIDC sign-in returns the same email as `acc-21` but has an unlinked `iss/sub` pair. The system does not automatically grant access to `acc-21`. The user must sign in to the existing account and complete a protected linking flow, or go through a separate recovery/verification flow if old credentials are unavailable.
 
-**Điểm mấu chốt:** trùng thuộc tính hồ sơ không chứng minh hai danh tính bên ngoài cùng sở hữu một tài khoản nội bộ.
+**Key point:** matching profile attributes do not prove two external identities own the same internal account.
 
-### Tình huống D — Chủ workspace rời tổ chức
+### Scenario D — Workspace owner leaves organization
 
-Nhân viên A là owner duy nhất của workspace dự án. Khi A nghỉ việc, doanh nghiệp cần chuyển quyền điều hành cho B bằng luồng quản trị có kiểm soát, giữ audit và rà soát quyền API/integration. Không giải quyết bằng cách đưa cho B mật khẩu, recovery code hoặc passkey của A.
+Employee A is the sole owner of a project workspace. When A leaves, the enterprise must transfer administrative authority to B via a controlled admin flow, keeping audits and reviewing API/integration permissions. Do not solve this by handing A's password, recovery code, or passkey to B.
 
-**Điểm mấu chốt:** ownership của workspace là quyền nghiệp vụ có thể chuyển qua authorization; credential cá nhân gắn với chủ thể đã xác thực thì không nên được “chuyển tay”.
+**Key point:** workspace ownership is a business permission transferable via authorization; personal credentials bound to an authenticated subject should never be “handed over.”
 
-## 13. Bài tập thiết kế
+## 13. Design exercise
 
-Một ứng dụng có tài khoản `acc-501` với email đã xác minh, mật khẩu, MFA qua ứng dụng xác thực và hai phiên đang hoạt động. Người yêu cầu thay email và xóa MFA từ một phiên đăng nhập cách đây 25 ngày; ngay trước đó hệ thống ghi nhận nhiều lần thử mật khẩu sai.
+An application has account `acc-501` with a verified email, password, authenticator-app MFA, and two active sessions. Someone requests changing the email and removing MFA from a session authenticated 25 days ago; shortly before that, the system recorded multiple failed password attempts.
 
-Hãy đề xuất:
+Propose:
 
-1. Điều kiện máy chủ cần kiểm tra trước khi cho phép đổi email và xóa MFA.
-2. Cách chứng minh quyền kiểm soát email mới và bảo vệ email cũ.
-3. Nếu người dùng thật đã mất điện thoại, đường khôi phục nào phù hợp để không biến thành đường vòng vượt MFA?
-4. Chính sách xử lý hai phiên đang tồn tại và việc ghi audit/thông báo.
-5. Cách phân biệt “người có phiên đang mở” với “chủ thể được phép thay đổi gốc tin cậy của tài khoản”.
+1. Server preconditions to verify before allowing email change and MFA removal.
+2. How to prove control over the new email and protect the old email.
+3. If the legitimate user actually lost their phone, which recovery path is appropriate without turning into an MFA bypass?
+4. Policy for handling the two existing sessions and audit/notification logging.
+5. How to distinguish “someone holding an open session” from “the subject authorized to alter the account's root of trust.”
 
-Một đáp án hợp lý phải yêu cầu xác thực lại đủ mạnh và gần đây hoặc đi theo luồng khôi phục có kiểm soát; không dựa riêng vào việc session cookie còn hiệu lực. Cần xác minh email mới, có thông báo phù hợp, kiểm soát tần suất và dấu hiệu lạm dụng, đánh giá thu hồi phiên và đảm bảo không vô tình loại bỏ mọi phương thức truy cập hợp lệ.
+A sound answer must require sufficiently strong and recent re-authentication or a controlled recovery workflow; it must not rely solely on a valid session cookie. It should verify the new email, send appropriate alerts, enforce rate limits and abuse checks, evaluate session revocation, and ensure all valid access methods are not inadvertently eliminated.
 
-## 14. Checklist thiết kế account ownership
+## 14. Account ownership design checklist
 
-- [ ] Tài khoản có ID nội bộ ổn định, tách khỏi email và tên hiển thị.
-- [ ] Có chính sách rõ ai được tạo, sử dụng, sửa, khôi phục, vô hiệu hóa và chuyển quyền tài khoản.
-- [ ] Mỗi credential/IdP liên kết đều có nguồn gốc và quy trình xác minh.
-- [ ] Không tự gộp tài khoản dựa trên email hoặc thông tin hồ sơ trùng nhau.
-- [ ] Thay đổi credential, recovery factor, email và liên kết IdP được bảo vệ bằng kiểm tra phía máy chủ và xác thực đủ mới.
-- [ ] Khôi phục có bằng chứng, giới hạn thử, chống replay, thông báo và xử lý phiên cũ.
-- [ ] Phiên/token có hạn sử dụng, khả năng thu hồi và cơ chế bảo vệ khỏi lạm dụng.
-- [ ] Phân biệt chủ tài khoản, người quản trị tổ chức, chủ workspace và người sở hữu tài nguyên.
-- [ ] Audit ghi chủ thể, tài khoản mục tiêu, hành động, thời điểm và kết quả; không ghi bí mật.
-- [ ] Có kiểm thử kịch bản ATO, đổi email, mất yếu tố, liên kết IdP, quyền tổ chức và các yêu cầu đồng thời.
+- [ ] Accounts have a stable internal ID, separated from email and display name.
+- [ ] Clear policies define who can create, use, modify, recover, disable, and transfer accounts.
+- [ ] Every linked credential/IdP has provenance and a verification workflow.
+- [ ] Accounts are never auto-merged based on matching email or profile fields.
+- [ ] Credential, recovery factor, email, and IdP link changes are protected by server-side checks and sufficiently fresh authentication.
+- [ ] Recovery has evidence requirements, attempt limits, replay protection, notifications, and old session handling.
+- [ ] Sessions/tokens have expiration, revocation capability, and abuse protections.
+- [ ] Account owner, organization admin, workspace owner, and resource owner are distinct.
+- [ ] Audits record actor, target account, action, timestamp, and outcome; never log secrets.
+- [ ] Tests cover ATO scenarios, email changes, lost factors, IdP linking, org permissions, and concurrent requests.
 
-**Kết luận:** Account ownership là tập hợp các quy tắc và bằng chứng cho biết ai được phép kiểm soát vòng đời một tài khoản. Muốn giữ quyền đó đúng chủ thể, hệ thống phải xem đăng nhập, quản lý credential, liên kết danh tính, phiên và khôi phục như **một chuỗi tin cậy liên tục**. Chỉ cần một mắt xích yếu ở bước thay email, thêm yếu tố hoặc khôi phục cũng có thể làm mất tác dụng của các cơ chế xác thực mạnh ở những bước còn lại.
+**Conclusion:** Account ownership is the set of rules and evidence specifying who is permitted to control an account's lifecycle. To keep that control with the rightful subject, systems must treat sign-in, credential management, identity linking, sessions, and recovery as **one continuous chain of trust**. Even a single weak link when changing an email, adding a factor, or recovering an account can undermine strong authentication mechanisms elsewhere in the flow.

@@ -1,105 +1,105 @@
-# Chia sẻ báo cáo cho đối tác
+# Sharing Reports with Partners
 
-## 1. Mục tiêu tình huống
+## 1. Scenario Objective
 
-Chia sẻ báo cáo cho đối tác là hoạt động thường gặp trong vận hành dịch vụ: doanh nghiệp gửi báo cáo hiệu quả, chất lượng, mức sử dụng, tiến độ, sự cố hoặc kết quả chiến dịch cho một đơn vị bên ngoài. Báo cáo có thể chỉ chứa số liệu tổng hợp, nhưng cũng có thể chứa tên, mã tài khoản, email, nội dung yêu cầu hỗ trợ, vị trí, thông tin sức khỏe, lịch sử giao dịch hoặc dữ liệu được suy ra từ hành vi.
+Sharing reports with partners is a routine activity in service operations: an enterprise sends performance, quality, usage, progress, incident, or campaign outcome reports to an external organization. A report may contain only aggregated metrics, or it may contain names, account IDs, emails, support ticket contents, locations, health info, transaction histories, or behaviorally inferred data.
 
-Một file Excel có vài dòng dữ liệu không tự động là an toàn. Một báo cáo tổng hợp theo nhóm nhỏ có thể cho phép đối tác suy ra một cá nhân; một mã đã thay tên có thể nối lại với hồ sơ nguồn; một bản PDF không có tên người vẫn có thể lộ qua metadata hoặc phần ghi chú. Chia sẻ đúng nội dung nhưng gửi nhầm người, mở liên kết công khai hoặc để quyền tải tồn tại lâu hơn mục đích cũng có thể gây rủi ro.
+An Excel file with just a few rows is not automatically safe. A report aggregated over small groups can let a partner deduce an individual; a pseudonymized code can be re-linked to a source profile; a PDF without names can still leak data via metadata or comment notes. Even with proper content, sending to the wrong recipient, opening a public link, or leaving download access active longer than the purpose requires creates risk.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, bài thực hành này kết nối các nguyên tắc bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, thực thi quyền của chủ thể dữ liệu, **Privacy by Design**, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, this exercise connects privacy principles across the entire personal data lifecycle: purpose specification, collection minimization, transparency, data subject rights enforcement, **Privacy by Design**, sharing governance, retention, deletion, and privacy impact assessment.
 
-Sau bài học, người học có thể xác định mục đích và vai trò các bên; giảm trường dữ liệu; đánh giá khả năng tái nhận diện; thiết kế phê duyệt, truyền, cấp quyền, lưu giữ và xóa báo cáo; xử lý gửi nhầm; đồng thời ghi bằng chứng có thể kiểm tra lại.
+After this lesson, learners can identify purposes and party roles; minimize data fields; assess re-identification risk; design approvals, transmission, access grants, retention, and report deletion; handle misdirected deliveries; and record auditable evidence.
 
-## 2. Tình huống xuyên suốt: báo cáo hiệu quả dịch vụ LearnBridge
+## 2. Running Scenario: LearnBridge Service Performance Report
 
-### 2.1. Bối cảnh
+### 2.1. Context
 
-LearnBridge là một nền tảng học tập giả lập. Công ty vận hành nền tảng ký hợp đồng với BrightPath, đối tác cung cấp chương trình hỗ trợ học tập cho một số trường. Theo kế hoạch đánh giá quý, BrightPath yêu cầu báo cáo gồm:
+LearnBridge is a fictional learning platform. Its operating company contracts with BrightPath, a partner providing learning support programs for several schools. Under the quarterly evaluation plan, BrightPath requests a report containing:
 
-- Số học viên đăng ký và hoàn tất khóa học.
-- Tỷ lệ hoàn thành bài tập theo khóa và nhóm lớp.
-- Danh sách học viên cần hỗ trợ do không hoạt động gần đây.
-- Điểm đánh giá, số lần đăng nhập và ghi chú của giáo viên.
-- Email và số điện thoại để BrightPath chủ động liên hệ.
+- Number of enrolled and completed learners.
+- Assignment completion rates by course and class group.
+- A list of learners needing support due to recent inactivity.
+- Assessment scores, login counts, and teacher notes.
+- Emails and phone numbers so BrightPath can proactively reach out.
 
-Nhóm sản phẩm dự kiến xuất CSV từ data warehouse rồi gửi qua email. File có thể có vài nghìn dòng. Đội dữ liệu đề xuất thêm tên, mã học viên, trường, lớp và lịch sử bài làm để đối tác tiện phân tích. Bộ phận quyền riêng tư nhận yêu cầu rà soát trước khi chia sẻ.
+The product team plans to export a CSV from the data warehouse and email it. The file may have several thousand rows. The data team proposes adding names, student IDs, schools, classes, and exercise history to make analysis easier for the partner. The privacy team receives a review request before sharing.
 
-Đây là **tình huống hoàn toàn giả lập**. Tên tổ chức, đối tác, dữ liệu và yêu cầu không mô tả hệ thống hoặc hợp đồng thật.
+This is a **completely fictional scenario**. Organization names, partners, data, and requests do not describe real systems or contracts.
 
-### 2.2. Vì sao yêu cầu cần xem xét?
+### 2.2. Why Does the Request Need Review?
 
-Yêu cầu trộn nhiều mục đích:
+The request mixes multiple purposes:
 
-| Nội dung yêu cầu | Mục đích có thể có | Vấn đề cần làm rõ |
-| --- | --- | --- |
-| Số đăng ký và hoàn tất | Đo kết quả chương trình | Có thể dùng số liệu tổng hợp thay danh sách từng học viên? |
-| Tỷ lệ hoàn thành bài tập | Đánh giá tiến độ | Nhóm lớp nhỏ có làm lộ kết quả cá nhân? |
-| Danh sách không hoạt động | Liên hệ hỗ trợ | Đối tác có trách nhiệm liên hệ không; cần trường nào? |
-| Điểm và lịch sử đăng nhập | Phân tích hiệu quả | Có cần điểm chi tiết và dấu thời gian? |
-| Ghi chú giáo viên | Hiểu bối cảnh cần hỗ trợ | Ghi chú tự do có thể chứa thông tin nhạy cảm. |
-| Email/số điện thoại | Liên hệ người học | Có thể dùng luồng liên hệ có kiểm soát thay file đại trà? |
+| Requested Content | Potential Purpose | Issues to Clarify |
+|---|---|---|
+| Enrollment and completion counts | Measure program outcomes | Can aggregate figures replace individual learner lists? |
+| Assignment completion rate | Evaluate progress | Do small class groups expose individual results? |
+| Inactivity list | Support outreach | Is the partner responsible for outreach; which fields are needed? |
+| Scores and login history | Analyze effectiveness | Are granular scores and timestamps required? |
+| Teacher notes | Understand support context | Free-text notes may contain sensitive information. |
+| Email/phone number | Contact learners | Can a controlled outreach workflow replace bulk file transfers? |
 
-**Không nên phê duyệt cả gói dữ liệu chỉ vì một phần báo cáo có ích.** Tách từng mục đích, người nhận, trường dữ liệu và kết quả mong muốn. Một phần có thể chia sẻ dưới dạng tổng hợp; phần khác cần quy trình riêng; có phần không cần thiết và nên loại bỏ.
+**Do not approve the entire data package merely because part of the report is useful.** Separate each purpose, recipient, data field, and desired outcome. Part may be shared in aggregate; another part may need a dedicated workflow; another may be unnecessary and should be excluded.
 
-## 3. Bước đầu tiên: xác định vai trò của các bên
+## 3. Step One: Determine Party Roles
 
-Trước khi chọn định dạng báo cáo, cần xác định ai quyết định mục đích và phương tiện của từng hoạt động. Tên gọi “đối tác”, “nhà cung cấp” hoặc “đơn vị triển khai” không tự quyết định vai trò xử lý dữ liệu.
+Before choosing a report format, determine who decides the purposes and means of each activity. Labels like "partner," "vendor," or "implementing unit" do not automatically determine data processing roles.
 
-| Vai trò khái quát | Cách hiểu | Câu hỏi kiểm tra |
-| --- | --- | --- |
-| Bên quyết định mục đích và phương tiện (controller trong một số khuôn khổ pháp lý) | Quyết định vì sao và các phương tiện cơ bản nào được dùng | Ai quyết định mục đích báo cáo, nhóm người, trường, người nhận và thời hạn? |
-| Bên xử lý theo chỉ dẫn (processor) | Xử lý thay mặt bên quyết định theo chỉ dẫn và thỏa thuận | Đối tác chỉ thực hiện dịch vụ được giao hay tự quyết mục đích độc lập? |
-| Bên nhận độc lập | Nhận dữ liệu và tự quyết một hoạt động xử lý riêng | Đối tác dùng báo cáo cho phân tích hoặc liên hệ theo mục đích riêng? |
-| Bên cùng quyết định | Hai hay nhiều bên cùng quyết định mục đích/phương tiện thiết yếu | Các bên cùng thiết kế hoạt động hay mỗi bên quyết định phần riêng? |
+| General Role | Interpretation | Check Questions |
+|---|---|---|
+| Party deciding purposes and means (controller in some legal frameworks) | Decides why and which essential means are used | Who decides the report's purpose, subject groups, fields, recipients, and retention? |
+| Party processing on instructions (processor) | Processes on behalf of the deciding party under instructions and agreement | Does the partner strictly perform an assigned service, or decide independent purposes? |
+| Independent recipient | Receives data and independently determines a separate processing activity | Does the partner use the report for its own analytics or outreach? |
+| Joint decision-makers | Two or more parties jointly determine essential purposes/means | Do both jointly design the activity, or does each decide separate parts? |
 
-Tên và định nghĩa pháp lý chính xác phụ thuộc quy định áp dụng. Cần phân tích **theo hoạt động cụ thể**, không chỉ theo tên công ty hoặc điều khoản hợp đồng mẫu.
+Exact legal terms and definitions depend on applicable regulations. Analyze **by specific activity**, not merely by company names or boilerplate contract clauses.
 
-### 3.1. Áp dụng vào LearnBridge
+### 3.1. Applying to LearnBridge
 
-Hãy đặt các câu hỏi:
+Ask:
 
-1. Hai bên cùng quyết định chỉ tiêu đánh giá chương trình hay BrightPath tự yêu cầu sau khi hợp đồng bắt đầu?
-2. BrightPath chỉ liên hệ hỗ trợ theo chỉ dẫn hay tự chọn học viên, nội dung liên hệ và kênh?
-3. Dữ liệu học tập có được BrightPath dùng cho báo cáo riêng hoặc kết hợp nguồn khác?
-4. Ai trả lời yêu cầu truy cập, sửa hoặc xóa dữ liệu của học viên đã được chia sẻ?
-5. Ai chịu trách nhiệm thông báo, bảo mật, lưu giữ, xử lý sự cố và xóa?
+1. Did both parties jointly define program evaluation metrics, or did BrightPath independently request them after the contract began?
+2. Does BrightPath only perform support outreach under instructions, or does it choose learners, messaging, and channels independently?
+3. Will BrightPath use learning data for its own reports or combine it with other sources?
+4. Who responds to learner requests to access, correct, or delete shared data?
+5. Who is responsible for notices, security, retention, incident handling, and deletion?
 
-Một đối tác có thể là bên xử lý cho công việc hỗ trợ, nhưng là bên quyết định độc lập cho thống kê sản phẩm của chính họ. Cần lập mapping vai trò **theo từng mục đích** và được người có thẩm quyền xác nhận.
+A partner may be a processor for support tasks, yet an independent decision-maker for its own product statistics. Map roles **per purpose** and obtain confirmation from an authorized owner.
 
-**Không tự kết luận BrightPath là processor hay controller** chỉ từ mô tả tình huống. Đề bài chưa cung cấp hợp đồng, quyết định thực tế và luật áp dụng; đó là thông tin cần xác minh.
+**Do not conclude whether BrightPath is a processor or controller** from the scenario summary alone. The prompt omits the contract, actual decision-making, and applicable law; those must be verified.
 
-## 4. Bước hai: xác định mục đích và điều kiện chia sẻ
+## 4. Step Two: Define Purpose and Sharing Conditions
 
-Chia sẻ dữ liệu là một hoạt động xử lý. Cần xác định mục đích cụ thể, căn cứ hoặc điều kiện xử lý, nhóm chủ thể dữ liệu, phạm vi dữ liệu, người nhận, cách sử dụng, thời hạn, minh bạch và quyền liên quan.
+Data sharing is a processing activity. Define the specific purpose, legal basis or processing conditions, data subject groups, data scope, recipients, permitted uses, retention, transparency, and related rights.
 
-| Mục đích | Dữ liệu dự kiến tối thiểu | Quyết định sơ bộ |
-| --- | --- | --- |
-| Báo cáo số đăng ký/hoàn tất | Khóa học, kỳ báo cáo, số lượng tổng hợp | Ưu tiên tổng hợp; kiểm nhóm nhỏ. |
-| Tỷ lệ hoàn thành | Khóa, nhóm đủ lớn, số lượng và tỷ lệ | Chỉ chia sẻ sau khi đánh giá nguy cơ suy ra cá nhân. |
-| Xác định người cần hỗ trợ | Mã tham chiếu và trạng thái hỗ trợ | Cần mục đích rõ, thẩm quyền người nhận, dữ liệu tối thiểu. |
-| Chia sẻ điểm chi tiết | Có thể không cần cho báo cáo tổng thể | Chưa phê duyệt; xem mức tổng hợp. |
-| Ghi chú giáo viên | Có thể chứa thông tin riêng tư của trẻ/gia đình | Không đưa vào báo cáo chung; xem riêng nhu cầu và điều kiện. |
-| Email/số điện thoại | Kênh liên hệ cá nhân | Chưa phê duyệt đến khi làm rõ điều kiện và người liên hệ. |
+| Purpose | Minimal Proposed Data | Preliminary Decision |
+|---|---|---|
+| Enrollment/completion reporting | Course, reporting period, aggregate counts | Prefer aggregation; check small groups. |
+| Completion rates | Course, sufficiently large group, counts and rates | Share only after assessing individual inference risk. |
+| Identifying learners needing support | Reference ID and support status | Needs clear purpose, recipient authority, minimal data. |
+| Sharing detailed scores | Likely unnecessary for high-level reporting | Not approved; consider aggregate level. |
+| Teacher notes | May contain private child/family info | Exclude from general report; review necessity and conditions separately. |
+| Email/phone numbers | Personal contact channels | Hold pending clarification of conditions and outreach owner. |
 
-Không dùng một căn cứ chung cho mọi mục đích. Điều kiện chia sẻ số liệu tổng hợp có thể khác điều kiện chuyển email để đối tác liên hệ từng học viên. Việc có hợp đồng dịch vụ không tự cho phép gửi mọi dữ liệu khác. Sự đồng ý cũng không phải công cụ mặc định để hợp thức hóa yêu cầu vượt quá cần thiết.
+Do not use one blanket basis for every purpose. Conditions for sharing aggregate metrics may differ from transferring emails for partner outreach to individual learners. Having a service contract does not automatically permit sending unrelated data. Nor is consent a default tool to legitimize requests beyond what is necessary.
 
-## 5. Bước ba: giảm dữ liệu trước khi xuất
+## 5. Step Three: Minimize Data Before Export
 
-**Data minimization** giới hạn dữ liệu ở mức phù hợp và cần thiết cho mục đích. Không phải đối tác muốn trường nào cũng nên được đưa vào báo cáo; cũng không phải dữ liệu có sẵn trong data warehouse thì có thể sử dụng.
+**Data minimization** limits data to what is adequate and necessary for the purpose. Just because a partner wants a field—or it happens to sit in the data warehouse—does not mean it belongs in the report.
 
-| Trường được yêu cầu | Có cần cho báo cáo tổng thể? | Phương án ưu tiên |
-| --- | --- | --- |
-| Tên học viên | Thường không | Loại bỏ. |
-| Mã học viên | Không cần cho tổng số; có thể cần cho danh sách hỗ trợ đã duyệt | Chỉ dùng mã tham chiếu giới hạn nếu thực sự cần. |
-| Trường/lớp | Có thể cần phân nhóm | Dùng cấp nhóm đủ lớn; tránh tổ hợp quá chi tiết. |
-| Khóa học | Thường cần | Giữ mã/tên khóa ở mức cần. |
-| Ngày đăng nhập chính xác | Thường không cần | Dùng khoảng thời gian hoặc trạng thái chuẩn hóa. |
-| Điểm từng bài | Có thể quá chi tiết | Dùng tỷ lệ, dải điểm hoặc chỉ báo tổng hợp. |
-| Ghi chú tự do | Thường không cần cho KPI | Loại khỏi báo cáo; nếu có nhu cầu hỗ trợ riêng thì rà soát độc lập. |
-| Email/số điện thoại | Chỉ cần cho luồng liên hệ được phê duyệt | Dùng cổng liên hệ hoặc quy trình chuyển giao có kiểm soát. |
-| IP/ID thiết bị | Không cần cho báo cáo hiệu quả học tập thông thường | Loại khỏi file. |
+| Requested Field | Needed for Overall Report? | Preferred Option |
+|---|---|---|
+| Learner name | Usually no | Exclude. |
+| Student ID | Not needed for totals; may be needed for approved support list | Use limited reference code only if genuinely needed. |
+| School/class | Grouping may be needed | Use sufficiently large group level; avoid overly granular combinations. |
+| Course | Usually needed | Keep course code/name at needed level. |
+| Exact login dates | Usually unnecessary | Use time windows or standardized status. |
+| Per-assignment scores | Often overly granular | Use rates, score bands, or aggregate indicators. |
+| Free-text notes | Usually unnecessary for KPIs | Exclude from report; review independently if specific support needs exist. |
+| Email/phone | Needed only for approved outreach flows | Use outreach portal or controlled handoff workflow. |
+| IP/device ID | Unnecessary for standard learning effectiveness reports | Remove from file. |
 
-### 5.1. Ví dụ báo cáo tổng hợp sau giảm thiểu
+### 5.1. Example Aggregate Report After Minimization
 
 ~~~csv
 quarter,course_ref,learner_group,registered_count,completed_count,completion_rate
@@ -107,167 +107,167 @@ quarter,course_ref,learner_group,registered_count,completed_count,completion_rat
 2026-Q3,COURSE-B,GROUP-LARGE-02,180,135,75.0
 ~~~
 
-Giá trị là giả lập. Bảng vẫn cần kiểm xem learner_group có đủ lớn và có thể liên kết với roster mà BrightPath đã biết hay không. Nếu nhóm chỉ có một học viên, tỷ lệ 100% có thể tiết lộ kết quả cá nhân dù không có tên.
+Values are synthetic. Still verify whether `learner_group` is large enough and whether it can be linked to a roster BrightPath already knows. If a group has only one learner, a 100% rate reveals an individual's outcome even without a name.
 
-### 5.2. Một báo cáo không nhất thiết phải là một file
+### 5.2. A Report Need Not Be a File
 
-Nếu đối tác chỉ cần liên hệ một số học viên:
+If the partner only needs to contact selected learners:
 
-- LearnBridge có thể giữ dữ liệu liên hệ và gửi lời mời theo quy trình được phê duyệt.
-- Đối tác gửi yêu cầu hỗ trợ kèm mã tham chiếu; LearnBridge kiểm tra phạm vi rồi điều phối.
-- Cổng đối tác có thể hiển thị trường đã giới hạn theo vai trò.
-- Báo cáo tổng hợp được chia riêng khỏi danh sách định danh, với owner và quyền khác nhau.
+- LearnBridge can retain contact data and send invitations via an approved workflow.
+- The partner submits support requests with reference IDs; LearnBridge checks scope and dispatches.
+- A partner portal can display role-restricted fields.
+- Aggregate reports are separated from identifying lists, with distinct owners and permissions.
 
-Giảm số bản sao giúp thu hẹp bề mặt rủi ro và đơn giản hóa quản lý quyền, lưu giữ và xóa.
+Reducing copies narrows the risk surface and simplifies access, retention, and deletion management.
 
-## 6. Bước bốn: đánh giá tổng hợp, giả danh hóa và nguy cơ tái nhận diện
+## 6. Step Four: Assess Aggregation, Pseudonymization, and Re-Identification Risk
 
-### 6.1. Tổng hợp không đồng nghĩa luôn vô danh
+### 6.1. Aggregation Does Not Guarantee Anonymity
 
-Một bảng không có tên vẫn có thể nhận diện cá nhân khi nhóm chỉ có một hoặc hai người; tổ hợp trường lớp, khóa học, thời gian và sự kiện đủ đặc thù; đối tác có roster để đối chiếu; hoặc các kỳ báo cáo liên tiếp cho phép tính hiệu số và suy ra người mới tham gia.
+A table without names can still identify an individual when a group has only one or two people; combinations of school, class, course, time, and events are sufficiently unique; the partner has a roster to cross-reference; or consecutive reporting periods allow differencing to deduce newly joined individuals.
 
-Đánh giá báo cáo cùng với **nguồn dữ liệu khác người nhận có thể biết**, tần suất báo cáo, mức độ chi tiết và khả năng yêu cầu nhiều lát cắt chồng lấn.
+Assess the report alongside **other data sources the recipient may know**, reporting frequency, granularity, and the potential for overlapping queries.
 
-### 6.2. Giả danh hóa không xóa nghĩa vụ quản trị
+### 6.2. Pseudonymization Does Not Remove Governance Obligations
 
-Thay tên bằng mã LEARNER-001 giảm lộ định danh trực tiếp, nhưng đối tác có thể nối lại nếu có bảng mapping hoặc nguồn khác. Mã ổn định cũng cho phép theo dõi cùng một người qua nhiều kỳ.
+Replacing names with `LEARNER-001` reduces direct identifier exposure, but the partner can re-link it if a mapping table or another source exists. Stable codes also allow tracking the same individual across periods.
 
-Nếu cần đối soát theo thời gian, hãy xác định lý do dùng cùng mã; cân nhắc mã riêng theo đối tác hoặc mục đích; giữ bảng ánh xạ ở hệ thống riêng có thẩm quyền; giới hạn người tra cứu; audit thao tác và xác định thời hạn tồn tại của mã.
+If longitudinal reconciliation is needed, document why the same code is used; consider partner- or purpose-specific codes; keep mapping tables in a separate authorized system; restrict lookup access; audit lookups; and define code lifespans.
 
-**Pseudonymized data vẫn có thể là dữ liệu cá nhân** nếu có thể liên kết lại theo bối cảnh. Không ghi là anonymous chỉ vì xóa tên hoặc thay ID.
+**Pseudonymized data may still be personal data** if re-linkable in context. Never label it anonymous simply because names were removed or IDs replaced.
 
-### 6.3. Chọn ngưỡng nhóm theo rủi ro
+### 6.3. Choose Group Thresholds Based on Risk
 
-Không có kích thước nhóm chung bảo đảm vô danh cho mọi dữ liệu. Ngưỡng phù hợp phụ thuộc tính nhạy cảm, kiến thức nền của người nhận, mức chi tiết, khả năng liên kết và các truy vấn có thể lặp lại.
+There is no universal group size guaranteeing anonymity for all data. Appropriate thresholds depend on sensitivity, recipient background knowledge, granularity, linkability, and repeatable queries.
 
-Quy trình thận trọng:
+Prudent process:
 
-1. Xác định nhóm nhỏ nhất có thể xuất hiện.
-2. Kiểm tra người nhận có roster hoặc nguồn khác để nhận diện thành viên không.
-3. Gộp nhóm, giảm độ chi tiết thời gian hoặc bỏ chiều phân tích rủi ro.
-4. Giới hạn truy vấn chồng lấn và tần suất xuất nếu có thể suy ra thông tin.
-5. Kiểm thử trường hợp nhóm nhỏ và cá nhân nổi bật.
+1. Identify the smallest group that can appear.
+2. Check whether the recipient has rosters or other sources to identify members.
+3. Merge groups, coarsen time granularity, or drop risky breakdown dimensions.
+4. Restrict overlapping queries and export frequency where inference is possible.
+5. Test edge cases involving small groups and outlier individuals.
 
-Không chỉ kiểm ngưỡng số lượng. Một nhóm nhiều người vẫn có thể làm lộ một người nếu thuộc tính của hầu hết thành viên đã biết và chỉ còn một cá nhân chưa biết.
+Do not check cell counts alone. A large group can still expose one person if attributes of nearly all members are already known, leaving only one unknown individual.
 
-## 7. Bước năm: kiểm soát nơi nhận và cách truyền báo cáo
+## 7. Step Five: Control Recipients and Delivery Channels
 
-Khi nội dung được duyệt, cần kiểm soát **ai nhận, nhận qua kênh nào, ai có thể mở, có thể tải/chuyển tiếp không và quyền còn hiệu lực bao lâu**.
+Once content is approved, control **who receives it, via which channel, who can open it, whether it can be downloaded/forwarded, and how long access remains valid**.
 
-### 7.1. Kiểm người nhận
+### 7.1. Verify Recipients
 
-- Xác minh người nhận đại diện đúng tổ chức và đang làm nhiệm vụ liên quan.
-- Không dùng danh sách email cũ trong chuỗi thư làm bằng chứng duy nhất.
-- Kiểm tra nhóm phân phối, quyền trong cổng chia sẻ và tài khoản dịch vụ.
-- Tách quyền xem báo cáo tổng hợp khỏi quyền xem danh sách hỗ trợ định danh.
-- Khi đầu mối thay đổi, thu hồi quyền cũ và xác nhận quyền mới.
+- Confirm recipients represent the right organization and hold relevant duties.
+- Do not rely on old email lists in thread histories as sole proof.
+- Audit distribution lists, sharing portal permissions, and service accounts.
+- Separate access to aggregate reports from access to identifying support lists.
+- When points of contact change, revoke old access and confirm new rights.
 
-### 7.2. Chọn kênh chia sẻ
+### 7.2. Select Sharing Channel
 
-| Kênh | Rủi ro | Kiểm soát |
-| --- | --- | --- |
-| Email đính kèm | Gửi nhầm, forward, lưu bản sao, mailbox bị chiếm | Kiểm recipient, bảo vệ file phù hợp, phê duyệt và giới hạn dữ liệu. |
-| Liên kết chia sẻ | Quyền anyone-with-link, tải hoặc truy cập sau khi hết mục đích | Chỉ định danh người nhận, expiration, thu hồi và audit. |
-| Cổng đối tác | Tài khoản chung, quyền quá rộng, export ngoài kiểm soát | SSO/MFA theo rủi ro, RBAC, tenant isolation, log và review. |
-| API | Token dài hạn, endpoint sai, payload vượt schema | Authentication, authorization từng đối tượng, TLS, allowlist và audit. |
-| SFTP/kênh truyền tệp | Credential dùng chung, thư mục sai, tệp tồn tại lâu | Danh tính riêng, folder scope, mã hóa, retention và xác nhận nhận/xóa. |
+| Channel | Risks | Controls |
+|---|---|---|
+| Email attachment | Misdirected send, forwarding, lingering copies, compromised mailbox | Recipient verification, appropriate file protection, approval, and data limits. |
+| Sharing link | Anyone-with-link access, downloads, or access lingering past purpose | Named recipients only, expiration, revocation, and audit. |
+| Partner portal | Shared accounts, overly broad roles, uncontrolled exports | Risk-based SSO/MFA, RBAC, tenant isolation, logging, and reviews. |
+| API | Long-lived tokens, wrong endpoints, over-exposed payloads | Authentication, object-level authorization, TLS, allowlists, and audits. |
+| SFTP/file transfer | Shared credentials, wrong directories, long-lived files | Individual identities, folder scoping, encryption, retention, and receipt/deletion confirmation. |
 
-Không có kênh nào tự an toàn chỉ nhờ tên gọi. Cần kiểm cả cấu hình và cách sử dụng.
+No channel is inherently secure by name alone. Verify both configuration and operational usage.
 
-### 7.3. Metadata và nội dung phụ của báo cáo
+### 7.3. Report Metadata and Auxiliary Content
 
-Trước khi gửi, kiểm tra tên file, tên sheet, tab/hàng/cột ẩn, công thức, comment, tracked changes, metadata tác giả, đường dẫn nội bộ, pivot cache, chart data, external links, trang phụ và header/footer.
+Before sending, inspect filenames, sheet names, hidden tabs/rows/columns, formulas, comments, tracked changes, author metadata, internal paths, pivot caches, chart data, external links, extra pages, and headers/footers.
 
-Một file đã xóa cột email nhưng sheet ẩn hoặc pivot cache vẫn giữ email. Nên xuất từ nguồn sạch hoặc kiểm tra các thành phần phụ trước khi phát hành.
+A file with its email column deleted may still retain emails in a hidden sheet or pivot cache. Export from clean sources or inspect auxiliary components prior to release.
 
-## 8. Bước sáu: retention và xóa sau chia sẻ
+## 8. Step Six: Retention and Post-Sharing Deletion
 
-Mỗi báo cáo phải có **mục đích, owner và thời hạn**. Không nên gửi file rồi để người nhận giữ vô thời hạn.
+Every report must have a **purpose, owner, and expiration**. Do not send files and let recipients keep them indefinitely.
 
-Trước khi chia sẻ, xác định:
+Before sharing, determine:
 
-1. Đối tác được giữ báo cáo đến khi nào hoặc đến sự kiện nào?
-2. Bản sao trong email, download, cache, BI và backup được xử lý ra sao?
-3. Đối tác có được dùng báo cáo cho mục đích khác hoặc chuyển cho bên khác không?
-4. Ai xác nhận xóa hoặc hạn chế sử dụng khi mục đích kết thúc?
-5. Nếu phải giữ một phần dữ liệu vì nghĩa vụ hoặc tranh chấp, phần nào, lý do và quyền được giới hạn ra sao?
+1. Until when or which event may the partner retain the report?
+2. How are copies in emails, downloads, caches, BI tools, and backups handled?
+3. Is the partner allowed to reuse the report for other purposes or transfer it onward?
+4. Who confirms deletion or restricted use when the purpose ends?
+5. If part of the data must be retained due to obligations or disputes, which part, why, and how is access restricted?
 
-### 8.1. Xác nhận xóa có bằng chứng
+### 8.1. Evidence-Backed Deletion Confirmation
 
-Một lời nhắn “đã xóa file” có thể chưa đủ nếu báo cáo còn trong thư mục tải xuống, mailbox của nhiều người, kho tệp, BI, backup, email chuyển tiếp hoặc bản xuất mới tạo từ báo cáo cũ. Quy trình phải được xác định trong thỏa thuận và năng lực hệ thống. Có thể yêu cầu xác nhận xóa hoặc bằng chứng phù hợp, đồng thời hiểu rõ bản sao mà đối tác có nghĩa vụ phải giữ.
+A message saying "deleted the file" may be insufficient if the report sits in downloads folders, multiple mailboxes, file shares, BI tools, backups, forwarded emails, or derivative exports. Procedures must be established in agreements and system capabilities. Request appropriate deletion confirmations or evidence while recognizing copies the partner is obligated to retain.
 
-Không cam kết “xóa hoàn toàn khỏi mọi hệ thống ngay lập tức” nếu backup, hệ thống nhận hoặc nghĩa vụ giữ chưa được kiểm soát. Mô tả chính xác chính sách, phạm vi, mốc thời gian và ngoại lệ.
+Do not promise "immediate complete deletion from all systems" if backups, downstream systems, or retention obligations are uncontrolled. Accurately state policies, scopes, timelines, and exceptions.
 
-## 9. Quyền của chủ thể dữ liệu và minh bạch
+## 9. Data Subject Rights and Transparency
 
-Khi báo cáo có dữ liệu cá nhân, tổ chức cần xem xét cách cá nhân được thông tin về mục đích, bên nhận, lựa chọn và quyền liên quan theo quy định áp dụng.
+When reports contain personal data, organizations must consider how individuals are informed about purposes, recipients, choices, and related rights under applicable regulations.
 
-Hãy kiểm tra:
+Verify:
 
-- Người học đã được thông tin về việc chia sẻ cho đối tác hoặc nhóm đối tác phù hợp chưa?
-- Mục đích liên hệ hỗ trợ có được giải thích riêng với mục đích báo cáo tổng hợp không?
-- Có cần lựa chọn hoặc sự đồng ý cho hoạt động nào không?
-- Khi người học yêu cầu truy cập, sửa hoặc xóa, ai điều phối dữ liệu đã chia sẻ?
-- Nếu người học là trẻ em, ai có thẩm quyền đại diện và cách bảo vệ lợi ích/an toàn của trẻ ra sao?
-- Người nhận có thể dùng báo cáo để quyết định ảnh hưởng cá nhân không; rủi ro và quyền liên quan đã được xem xét chưa?
+- Have learners been informed about sharing with the partner or relevant partner categories?
+- Is support outreach explained separately from aggregate reporting?
+- Are choices or consent required for any activities?
+- When a learner requests access, correction, or deletion, who coordinates the shared data?
+- If learners are children, who holds representative authority and how are their interests/safety protected?
+- Could recipients use the report to make decisions affecting individuals; have related risks and rights been assessed?
 
-Thông báo chung “chúng tôi có thể chia sẻ dữ liệu với đối tác” có thể chưa giải thích đủ. Nội dung cần phù hợp hoạt động thực tế: nhóm người nhận, mục đích, loại dữ liệu, cách sử dụng và kênh thực hiện quyền. Nội dung cuối cần được rà soát theo vai trò, hợp đồng, loại dữ liệu và luật liên quan.
+Vague notices like "we may share data with partners" may not explain enough. Copy must reflect actual operations: recipient categories, purposes, data types, uses, and rights channels. Final copy must be reviewed against roles, contracts, data types, and relevant laws.
 
-## 10. Bước bảy: đánh giá rủi ro trước phê duyệt
+## 10. Step Seven: Pre-Approval Risk Assessment
 
-| Yếu tố | Câu hỏi | Ví dụ rủi ro |
-| --- | --- | --- |
-| Tính nhạy cảm | Có dữ liệu sức khỏe, trẻ em, tài chính hoặc đánh giá cá nhân? | Tiết lộ có hậu quả lớn. |
-| Độ chi tiết | Cấp người, lớp, nhóm hay tổng hợp? | Nhóm nhỏ làm lộ cá nhân. |
-| Khả năng liên kết | Người nhận có roster hoặc dữ liệu ngoài để đối chiếu? | Mã giả danh bị nối về danh tính. |
-| Phạm vi người nhận | Một đầu mối hay nhiều nhóm/tài khoản? | Nhiều bản sao, khó thu hồi. |
-| Quyền sử dụng | Có được xem, xuất, chuyển tiếp hoặc kết hợp? | Dùng dữ liệu cho mục đích mới. |
-| Kênh truyền | Có kiểm danh tính, mã hóa, expiration và audit? | Gửi nhầm hoặc liên kết công khai. |
-| Retention | Có bao nhiêu bản sao và thời hạn? | File tồn tại sau khi kết thúc dịch vụ. |
-| Tác động cá nhân | Báo cáo có thể dẫn đến đánh giá hoặc quyết định bất lợi? | Học viên bị phân loại sai. |
+| Factor | Question | Risk Example |
+|---|---|---|
+| Sensitivity | Is there health, children's, financial, or personal evaluation data? | Disclosure carries major consequences. |
+| Granularity | Individual, class, group, or aggregate level? | Small groups expose individuals. |
+| Linkability | Does the recipient have rosters or external data to cross-reference? | Pseudonymous IDs re-linked to identities. |
+| Recipient scope | One point of contact or multiple groups/accounts? | Multiple copies, hard to revoke. |
+| Usage rights | Can they view, export, forward, or combine? | Data repurposed for new uses. |
+| Transmission channel | Identity checks, encryption, expiration, and audit present? | Misdirected send or public links. |
+| Retention | How many copies and for how long? | Files persist after service ends. |
+| Individual impact | Could the report lead to adverse evaluations or decisions? | Learners misclassified. |
 
-Nếu hoạt động đáp ứng tiêu chí phải đánh giá tác động quyền riêng tư theo luật/chính sách áp dụng, cần thực hiện quy trình tương ứng trước khi triển khai. Không kết luận mọi báo cáo đều bắt buộc DPIA; cũng không bỏ qua đánh giá khi bối cảnh cho thấy rủi ro cao.
+If the activity meets criteria requiring a privacy impact assessment under applicable law/policy, conduct the corresponding process prior to deployment. Do not assume every report mandates a DPIA; nor skip assessments when context indicates high risk.
 
-## 11. Quy trình quyết định chia sẻ
+## 11. Sharing Decision Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Đối tác gửi yêu cầu] --> B[Xác định mục đích và vai trò]
-    B --> C{Mục đích và điều kiện đã rõ?}
-    C -- Chưa --> X[Giữ yêu cầu chờ làm rõ]
-    C -- Rõ --> D[Kiểm kê trường và nguồn]
-    D --> E[Giảm thiểu, tổng hợp hoặc giả danh hóa]
-    E --> F[Đánh giá tái nhận diện và tác động]
-    F --> G{Phạm vi phù hợp?}
-    G -- Không --> H[Loại trường, đổi định dạng hoặc từ chối phần yêu cầu]
+    A[Partner sends request] --> B[Define purpose and roles]
+    B --> C{Purposes and conditions clear?}
+    C -- No --> X[Hold request pending clarification]
+    C -- Yes --> D[Inventory fields and sources]
+    D --> E[Minimize, aggregate, or pseudonymize]
+    E --> F[Assess re-identification and impact]
+    F --> G{Scope appropriate?}
+    G -- No --> H[Drop fields, change format, or reject part of request]
     H --> E
-    G -- Có --> I[Phê duyệt nội dung và người nhận]
-    I --> J[Truyền qua kênh được kiểm soát]
-    J --> K[Theo dõi truy cập, retention và quyền dữ liệu]
-    K --> L[Hết mục đích: thu hồi và xử lý bản sao]
-    L --> M[Đối soát và lưu bằng chứng]
+    G -- Yes --> I[Approve content and recipients]
+    I --> J[Transmit via controlled channel]
+    J --> K[Monitor access, retention, and data rights]
+    K --> L[Purpose ends: revoke and handle copies]
+    L --> M[Reconcile and store evidence]
 ~~~
 
-### 11.1. Quyết định sơ bộ cho LearnBridge
+### 11.1. Preliminary Decisions for LearnBridge
 
-| Hạng mục | Quyết định sơ bộ | Việc cần hoàn thành |
-| --- | --- | --- |
-| Số đăng ký/hoàn tất | Có thể chia sẻ tổng hợp | Kiểm nhóm nhỏ, kỳ và chiều phân tích. |
-| Tỷ lệ theo nhóm lớp | Có điều kiện | Gộp nhóm hoặc giảm chi tiết. |
-| Danh sách không hoạt động | Tách luồng xem xét | Xác minh mục đích, vai trò, dữ liệu tối thiểu và quyền liên hệ. |
-| Điểm từng bài | Chưa đủ cơ sở | Chứng minh tính cần thiết; xem mức tổng hợp. |
-| Ghi chú giáo viên | Không đưa vào báo cáo chung | Nếu cần riêng, rà soát dữ liệu nhạy cảm và thẩm quyền. |
-| Email/số điện thoại | Chưa phê duyệt | Làm rõ điều kiện, người nhận và phương án liên hệ. |
+| Item | Preliminary Decision | Actions to Complete |
+|---|---|---|
+| Enrollment/completion counts | Can share aggregated | Check small groups, periods, and breakdown dimensions. |
+| Rates by class group | Conditional | Merge groups or coarsen granularity. |
+| Inactivity list | Split into separate review flow | Verify purpose, roles, minimal data, and outreach authority. |
+| Per-assignment scores | Insufficient basis | Prove necessity; consider aggregate level. |
+| Teacher notes | Exclude from general report | If needed separately, review sensitive data and authority. |
+| Email/phone numbers | Not approved | Clarify conditions, recipients, and outreach alternatives. |
 
-Đây là kết luận sơ bộ trên thông tin tình huống, không phải quyết định pháp lý. Chỉ phát hành sau khi các điểm cần xác minh và phê duyệt đã được xử lý.
+These are preliminary conclusions based on scenario info, not legal determinations. Release only after verification items and approvals are resolved.
 
-## 12. Mẫu manifest cho một lần chia sẻ
+## 12. Sample Manifest for a Single Share
 
 ~~~yaml
 share_id: SHARE-EXAMPLE-2026-Q3-01
 activity_id: partner_learning_summary
 report_ref: report-aggregate-v1
-purpose: đánh giá kết quả chương trình học tập theo nhóm
+purpose: evaluate group-level learning program outcomes
 sender_owner: learnbridge-data-owner
 recipient_org: BrightPath
 recipient_contact_role: approved-program-reviewer
@@ -291,197 +291,197 @@ approval_ref: APPROVAL-EXAMPLE-17
 status: approved-for-example
 ~~~
 
-Tất cả dữ liệu là giả lập. Manifest phân biệt file được tạo, file được duyệt và file thực tế đã gửi. Khi tạo file mới sau chỉnh sửa, cần xác minh checksum/phiên bản hoặc cơ chế tương đương để bảo đảm đúng bản đã duyệt được truyền đi.
+All data is synthetic. The manifest distinguishes the generated file, the approved file, and the actually transmitted file. When regenerating files after edits, verify checksums/versions or equivalent mechanisms to ensure the exact approved version is transmitted.
 
-Manifest không thay hợp đồng, vai trò pháp lý, căn cứ xử lý, thông báo hoặc nghĩa vụ theo luật. Nó giúp truy vết nội dung nào được phép chia sẻ, với ai, vì sao, khi nào và trong giới hạn nào.
+A manifest does not replace contracts, legal roles, processing bases, notices, or statutory obligations. It enables tracing what content was authorized for sharing, with whom, why, when, and within what limits.
 
-## 13. Thỏa thuận và điều kiện xử lý với đối tác
+## 13. Partner Processing Agreements and Terms
 
-Khi hoạt động cần thỏa thuận hoặc điều khoản xử lý dữ liệu, nội dung được xác định theo vai trò và luật áp dụng. Các chủ đề có thể cần đề cập:
+When an activity requires data processing agreements or clauses, content is determined by roles and applicable law. Topics that may need coverage:
 
-- Mục đích, loại dữ liệu, nhóm chủ thể và thao tác được phép.
-- Chỉ dẫn xử lý và giới hạn dùng cho mục đích khác.
-- Người được phép truy cập, yêu cầu bảo mật và quản lý tài khoản.
-- Bên xử lý tiếp theo, phê duyệt và cơ chế quản lý thay đổi.
-- Vị trí xử lý, chuyển dữ liệu và biện pháp liên quan.
-- Hỗ trợ thực hiện quyền của chủ thể dữ liệu.
-- Thông báo/phối hợp khi có sự cố.
-- Retention, hoàn trả, xóa và bằng chứng khi kết thúc.
-- Quyền kiểm tra, cung cấp thông tin và xử lý vi phạm thỏa thuận.
+- Purposes, data categories, subject groups, and permitted operations.
+- Processing instructions and restrictions against secondary uses.
+- Authorized personnel, security requirements, and account management.
+- Subprocessors, approvals, and change management mechanisms.
+- Processing locations, data transfers, and related safeguards.
+- Assistance with data subject rights requests.
+- Incident notification and cooperation.
+- Retention, return, deletion, and proof upon termination.
+- Audit rights, information provision, and breach remedies.
 
-Nếu đối tác là bên quyết định độc lập cho mục đích riêng, thỏa thuận và thông báo phải phản ánh đúng quan hệ đó. Không gọi một bên là processor chỉ để né việc làm rõ mục đích và trách nhiệm.
+If a partner acts as an independent decision-maker for its own purposes, agreements and notices must reflect that relationship accurately. Never label a party a processor just to avoid clarifying purposes and responsibilities.
 
-## 14. Tình huống sai sót: báo cáo được gửi nhầm
+## 14. Error Scenario: Report Sent to Wrong Recipient
 
-### 14.1. Diễn biến
+### 14.1. Sequence of Events
 
-Một nhân viên LearnBridge xuất báo cáo hỗ trợ có mã học viên và email. Nhân viên gửi tới địa chỉ có tên gần giống đầu mối BrightPath nhưng thuộc tổ chức khác. Email đã được gửi; chưa biết người nhận đã mở hoặc tải file chưa.
+A LearnBridge employee exports a support report containing student IDs and emails. The employee sends it to an address closely resembling BrightPath's contact but belonging to a different organization. The email is sent; it is unknown whether the recipient opened or downloaded the file.
 
-### 14.2. Hành động ngay
+### 14.2. Immediate Actions
 
-1. Báo qua kênh ứng cứu nội bộ; ghi thời điểm phát hiện, người báo, file/phiên bản, người nhận và kênh.
-2. Nếu dùng liên kết, thu hồi quyền hoặc vô hiệu hóa trong phạm vi kiểm soát. Nếu là tệp đính kèm, liên hệ người nhận qua quy trình được duyệt để yêu cầu không mở/chuyển tiếp và xóa; không giả định họ chưa xem.
-3. Bảo toàn bằng chứng tối thiểu: email header, share audit, checksum file và log liên quan.
-4. Xác định nhóm chủ thể, loại dữ liệu, số bản ghi, độ nhạy cảm và khả năng gây ảnh hưởng.
-5. Đánh giá đây có phải sự cố dữ liệu cá nhân không, nghĩa vụ thông báo cho ai và mốc thời gian nào theo luật/vai trò áp dụng.
-6. Phối hợp qua đầu mối được xác minh; giới hạn chia sẻ thêm trong thời gian điều tra.
-7. Sửa quy trình recipient verification, review file và cơ chế chia sẻ sau xử lý.
+1. Report via the internal incident channel; log discovery time, reporter, file/version, recipient, and channel.
+2. If a link was used, revoke permissions or disable it within controllable scope. If an attachment, contact the recipient through an approved workflow requesting they not open/forward and delete it; do not assume they have not viewed it.
+3. Preserve minimal evidence: email headers, share audits, file checksums, and related logs.
+4. Determine subject groups, data types, record counts, sensitivity, and potential harm.
+5. Assess whether this constitutes a personal data breach, notification obligations, recipients, and statutory/role-based timelines.
+6. Coordinate via verified contacts; pause further sharing during investigation.
+7. Fix recipient verification, file review, and sharing controls post-incident.
 
-### 14.3. Điều không nên làm
+### 14.3. What Not to Do
 
-- Không xóa email hoặc log để che dấu sai sót.
-- Không gửi file khác chứa thêm dữ liệu để “giải thích” khi chưa được phê duyệt.
-- Không khẳng định “không có rủi ro vì file có mật khẩu” khi chưa đánh giá mật khẩu, người nhận và dữ liệu.
-- Không chờ biết chắc người nhận đã mở file mới báo quy trình sự cố.
-- Không tự đặt hạn thông báo chung; xác định nghĩa vụ thực tế theo vai trò và quy định.
+- Do not delete emails or logs to conceal mistakes.
+- Do not send another file containing more data to "explain" without approval.
+- Do not assert "zero risk because the file was password-protected" without assessing the password strength, recipient, and data.
+- Do not wait for proof the recipient opened the file before notifying incident response.
+- Do not invent generic notification deadlines; determine actual obligations by role and regulations.
 
-### 14.4. Bản ghi timeline mẫu
+### 14.4. Sample Timeline Log
 
-| Thời điểm | Sự kiện | Bằng chứng cần giữ |
-| --- | --- | --- |
-| 09:05 | Nhân viên phát hiện email gửi sai | Incident ref, email header, file version |
-| 09:12 | Báo sự cố tới đầu mối nội bộ | Ticket và người tiếp nhận |
-| 09:18 | Thu hồi link chia sẻ nếu có | Share audit và kết quả xác minh |
-| 09:25 | Xác minh người nhận thực tế | Directory/recipient validation |
-| 09:40 | Bắt đầu đánh giá dữ liệu và chủ thể bị ảnh hưởng | Data manifest và nguồn |
-| Sau đó | Quyết định xử lý/thông báo/đóng | Người phê duyệt, căn cứ và bằng chứng |
+| Timestamp | Event | Evidence to Preserve |
+|---|---|---|
+| 09:05 | Employee discovers misdirected email | Incident ref, email header, file version |
+| 09:12 | Reported incident to internal contact | Ticket and assignee |
+| 09:18 | Revoked sharing link if applicable | Share audit and verification result |
+| 09:25 | Verified actual recipient | Directory/recipient validation |
+| 09:40 | Began assessing affected data and subjects | Data manifest and sources |
+| Later | Handling/notification/closure decisions | Approver, rationale, and evidence |
 
-Các thời điểm chỉ minh họa. Timeline thực tế phải phân biệt **lúc gửi, lúc phát hiện, lúc tiếp nhận, lúc xác minh và lúc biện pháp có hiệu lực**.
+Timestamps are illustrative. Real timelines must distinguish **time sent, time discovered, time intaken, time verified, and time controls took effect**.
 
-## 15. Phân vai trong quy trình chia sẻ
+## 15. Role Division in Sharing Workflows
 
-| Vai trò | Trách nhiệm điển hình |
-| --- | --- |
-| Business owner | Giải thích mục đích nghiệp vụ và nhu cầu của đối tác. |
-| Data owner/steward | Xác định trường, nguồn, phân loại và tính tối thiểu. |
-| Privacy/legal owner | Rà vai trò, điều kiện xử lý, minh bạch, quyền và rủi ro. |
-| Security | Xem kênh truyền, quyền, mã hóa, logging và ứng phó sự cố. |
-| Partner/vendor manager | Xác minh tổ chức, đầu mối, hợp đồng và quyền bên nhận. |
-| Engineering/data platform | Tạo báo cáo theo data contract, hạn chế field và cung cấp bằng chứng. |
-| Approver | Phê duyệt đúng thẩm quyền, phạm vi và ngoại lệ. |
-| Sender/operator | Kiểm phiên bản cuối, người nhận, kênh và manifest. |
+| Role | Typical Responsibilities |
+|---|---|
+| Business owner | Explain business purpose and partner needs. |
+| Data owner/steward | Identify fields, sources, classification, and minimization. |
+| Privacy/legal owner | Review roles, processing conditions, transparency, rights, and risks. |
+| Security | Review delivery channels, permissions, encryption, logging, and incident response. |
+| Partner/vendor manager | Verify organization, contacts, contracts, and recipient permissions. |
+| Engineering/data platform | Build reports per data contracts, restrict fields, and provide evidence. |
+| Approver | Approve within authority, scope, and exceptions. |
+| Sender/operator | Verify final version, recipients, channel, and manifest. |
 
-Người tạo file không nên tự quyết tất cả khía cạnh. Với dữ liệu nhạy cảm hoặc chia sẻ quy mô lớn, nên phân tách vai trò tạo, rà soát và phê duyệt theo rủi ro.
+The file creator should not unilaterally decide every aspect. For sensitive data or large-scale sharing, segregate creation, review, and approval duties proportionate to risk.
 
-## 16. Ma trận kiểm tra trước khi gửi
+## 16. Pre-Send Verification Matrix
 
-| Nhóm | Câu hỏi | Bằng chứng |
-| --- | --- | --- |
-| Mục đích | Báo cáo phục vụ mục đích cụ thể đã xác định? | Request, owner approval, activity ref |
-| Vai trò | Vai trò từng bên được xác định theo hoạt động? | Hợp đồng, mô tả công việc, quyết định |
-| Điều kiện xử lý | Đã xác minh điều kiện chia sẻ phù hợp? | Policy/legal review ref |
-| Data minimization | Mỗi trường có cần cho mục đích? | Data dictionary, field review, export schema |
-| Tái nhận diện | Nhóm nhỏ/tổ hợp có thể lộ cá nhân? | Risk assessment, test mẫu |
-| Người nhận | Danh tính, tổ chức, vai trò và quyền đã kiểm? | Recipient validation, access list |
-| Kênh | Truyền và tải có được kiểm soát? | Channel config, link expiry, API policy |
-| File hygiene | Sheet/metadata/comment/hidden data đã kiểm? | Export check hoặc scan result |
-| Retention | Có thời hạn và phương pháp xử lý bản sao? | Retention policy, agreement, deletion plan |
-| Quyền dữ liệu | Có đường xử lý yêu cầu hợp lệ? | DSR workflow, owner mapping |
-| Vendor/transfer | Bên nhận và vị trí xử lý phù hợp? | Vendor review, transfer assessment khi áp dụng |
-| Phê duyệt | Đúng người duyệt đúng phiên bản? | Approval record và manifest |
+| Category | Question | Evidence |
+|---|---|---|
+| Purpose | Does the report serve a specific identified purpose? | Request, owner approval, activity ref |
+| Roles | Are party roles defined per activity? | Contracts, SOWs, decisions |
+| Processing conditions | Are appropriate sharing conditions verified? | Policy/legal review ref |
+| Data minimization | Is every field necessary for the purpose? | Data dictionary, field review, export schema |
+| Re-identification | Could small groups/combinations expose individuals? | Risk assessment, sample tests |
+| Recipients | Are identity, organization, role, and access verified? | Recipient validation, access list |
+| Channel | Are transmission and downloads controlled? | Channel config, link expiry, API policy |
+| File hygiene | Checked hidden sheets/metadata/comments/hidden data? | Export checks or scan results |
+| Retention | Are retention periods and copy handling defined? | Retention policy, agreements, deletion plan |
+| Data rights | Is there a path to handle valid requests? | DSR workflow, owner mapping |
+| Vendor/transfer | Are recipients and processing locations appropriate? | Vendor review, transfer assessment if applicable |
+| Approval | Did the right approver sign off on the exact version? | Approval record and manifest |
 
-**Điều kiện dừng:** chưa rõ mục đích/vai trò, chưa xác định được người nhận, phát hiện dữ liệu vượt phạm vi, nguy cơ tái nhận diện chưa xử lý hoặc thiếu phê duyệt cần thiết thì không phát hành theo luồng dự kiến.
+**Stop conditions:** unclear purpose/roles, unverified recipients, out-of-scope data detected, unaddressed re-identification risks, or missing required approvals must block release via the planned flow.
 
-## 17. Các lỗi phổ biến và bài học
+## 17. Common Mistakes and Lessons Learned
 
-| Sai lầm | Rủi ro | Cách khắc phục |
-| --- | --- | --- |
-| Gửi toàn bộ dữ liệu vì đối tác nói “cần phân tích” | Chia sẻ quá mức | Hỏi đầu ra nghiệp vụ và kiểm từng trường. |
-| Gọi đối tác là processor theo tên hợp đồng | Vai trò thực tế có thể khác | Phân tích ai quyết định mục đích/phương tiện. |
-| Xóa tên nhưng giữ mã ổn định | Có thể nối lại cá nhân | Đánh giá giả danh hóa và nguồn liên kết. |
-| Chỉ kiểm tổng số dòng | Nhóm nhỏ có thể làm lộ cá nhân | Kiểm nhóm nhỏ, knowledge nền và truy vấn chồng lấn. |
-| Gửi email tới danh sách dài | Khó thu hồi, nhiều bản sao | Cổng xác thực, quyền tối thiểu và thời hạn. |
-| Không kiểm sheet ẩn/metadata | Dữ liệu đã loại vẫn có thể tồn tại | Xuất bản sạch và kiểm toàn file. |
-| Không có ngày hết hạn | Báo cáo bị giữ vô thời hạn | Retention policy và đối soát xóa. |
-| Chỉ sửa thông báo thay vì sửa luồng sai | Hành vi vẫn không phù hợp | Đánh giá lại mục đích, điều kiện, quyền và thiết kế. |
-| Không theo dõi yêu cầu xóa của đối tác | Không biết bản sao đã được xử lý | Xác nhận và lưu bằng chứng. |
-| Không ghi người duyệt/phiên bản | Không truy vết nội dung đã gửi | Manifest, version/checksum và approval record. |
+| Mistake | Risk | Remediation |
+|---|---|---|
+| Sending all data because partner said "need it for analysis" | Excessive sharing | Ask for business outputs and check every field. |
+| Labeling partner a processor solely by contract title | Actual role may differ | Analyze who determines purposes/means. |
+| Removing names while keeping stable IDs | Individuals can be re-linked | Assess pseudonymization and linking sources. |
+| Checking only total row counts | Small groups can expose individuals | Check small cells, background knowledge, and overlapping queries. |
+| Emailing long distribution lists | Hard to revoke, many copies | Authenticated portals, least privilege, and expirations. |
+| Skipping hidden sheet/metadata checks | Removed data may still linger | Export clean copies and inspect entire files. |
+| No expiration date | Reports retained indefinitely | Retention policies and deletion reconciliation. |
+| Fixing notices instead of fixing bad flows | Behavior remains improper | Reassess purpose, conditions, permissions, and design. |
+| Not tracking partner deletion requests | Unknown if copies were handled | Confirm and store evidence. |
+| Not recording approver/version | Cannot trace what was sent | Manifests, versions/checksums, and approval records. |
 
-## 18. Bài tập ra quyết định
+## 18. Decision Exercises
 
-Hãy chọn một hướng: **chia sẻ tổng hợp**, **chia sẻ có điều kiện sau rà soát**, **tách quy trình**, **yêu cầu thêm thông tin** hoặc **từ chối phần không cần thiết**.
+Choose one direction: **share aggregated**, **conditional share after review**, **split workflow**, **request more info**, or **reject unnecessary parts**.
 
-### Tình huống A — KPI theo nhóm lớn
+### Scenario A — KPIs by Large Group
 
-BrightPath chỉ cần số đăng ký và hoàn tất theo khóa, quý và khu vực. Không cần danh sách cá nhân.
+BrightPath only needs enrollment and completion counts by course, quarter, and region. No individual lists needed.
 
-**Gợi ý:** Có thể chia sẻ tổng hợp nếu kiểm nhóm nhỏ, khả năng đối chiếu, mục đích và người nhận. Giảm trường và ghi rõ kỳ/phạm vi.
+**Suggestion:** Can share aggregated after checking small groups, cross-referencing possibilities, purpose, and recipients. Minimize fields and specify period/scope.
 
-### Tình huống B — Danh sách học viên không hoạt động
+### Scenario B — Inactive Learner List
 
-Đối tác muốn biết học viên nào chưa đăng nhập để gọi điện hỗ trợ.
+The partner wants to know which learners haven't logged in so they can call to offer support.
 
-**Gợi ý:** Tách thành hoạt động liên hệ hỗ trợ; xác minh vai trò/điều kiện, người được phép liên hệ, dữ liệu tối thiểu và minh bạch áp dụng. Cân nhắc LearnBridge thực hiện liên hệ mà không chuyển email/điện thoại.
+**Suggestion:** Separate into a support outreach activity; verify roles/conditions, authorized callers, minimal data, and applicable transparency. Consider having LearnBridge perform outreach without transferring emails/phones.
 
-### Tình huống C — Ghi chú giáo viên
+### Scenario C — Teacher Notes
 
-Đối tác muốn mọi ghi chú để “hiểu hoàn cảnh từng học viên”.
+The partner wants all notes to "understand each learner's circumstances."
 
-**Gợi ý:** Chưa chia sẻ. Ghi chú tự do có thể chứa thông tin sức khỏe, gia đình hoặc dữ liệu của người khác. Cần xác định nhu cầu cụ thể, trường cần thiết, điều kiện, thẩm quyền và phương án giảm dữ liệu.
+**Suggestion:** Do not share yet. Free-text notes may contain health, family, or third-party data. Determine concrete needs, necessary fields, conditions, authority, and data-reduction options.
 
-### Tình huống D — Một nhóm có hai học viên
+### Scenario D — A Two-Learner Group
 
-Báo cáo không có tên, nhưng một nhóm chỉ có hai người và đối tác đã biết một người nghỉ học.
+The report lacks names, yet one group has only two learners and the partner already knows one dropped out.
 
-**Gợi ý:** Có thể suy ra trạng thái người còn lại. Gộp nhóm, bỏ chiều phân tích hoặc trì hoãn chia sẻ cho đến khi rủi ro được xử lý.
+**Suggestion:** The remaining person's status can be deduced. Merge groups, drop breakdown dimensions, or hold sharing until the risk is mitigated.
 
-### Tình huống E — Dùng báo cáo để huấn luyện mô hình
+### Scenario E — Using Reports to Train Models
 
-BrightPath muốn dùng điểm và lịch sử bài làm trong báo cáo quý để huấn luyện mô hình gợi ý khóa học riêng.
+BrightPath wants to use scores and assignment histories in quarterly reports to train its proprietary course recommendation model.
 
-**Gợi ý:** Đây là mục đích mới. Đánh giá lại mục đích, vai trò, điều kiện xử lý, minh bạch, độ nhạy cảm, quyền và tác động. Phê duyệt báo cáo KPI không đồng nghĩa chấp thuận training.
+**Suggestion:** This is a new purpose. Reassess purposes, roles, processing conditions, transparency, sensitivity, rights, and impacts. Approving a KPI report does not authorize model training.
 
-### Tình huống F — Gửi nhầm email
+### Scenario F — Misdirected Email
 
-Nhân viên gửi báo cáo có mã học viên và email tới một tổ chức khác do nhập sai địa chỉ.
+An employee emails a report with student IDs and emails to another organization due to a typo.
 
-**Gợi ý:** Kích hoạt quy trình sự cố, thu hồi link nếu có, bảo toàn bằng chứng, xác định phạm vi và đánh giá nghĩa vụ thông báo. Không xóa dấu vết hoặc mặc định người nhận chưa mở.
+**Suggestion:** Trigger incident response, revoke links if applicable, preserve evidence, determine scope, and assess notification obligations. Never erase traces or assume the recipient didn't open it.
 
-## 19. Checklist vận hành theo từng lần chia sẻ
+## 19. Operational Checklist per Share
 
-Trước khi nhấn Send hoặc bật quyền:
+Before clicking Send or enabling permissions:
 
-- [ ] Có yêu cầu chia sẻ và business owner chịu trách nhiệm.
-- [ ] Mục đích, phạm vi và vai trò từng bên được xác định.
-- [ ] Điều kiện xử lý và nghĩa vụ minh bạch được rà soát.
-- [ ] Danh mục field giới hạn cho mục đích; không có dữ liệu thừa hoặc secret.
-- [ ] Báo cáo tổng hợp được đánh giá nhóm nhỏ và khả năng liên kết.
-- [ ] Dữ liệu giả danh có kiểm soát mã và mapping; không mô tả sai là anonymous.
-- [ ] Người nhận, tổ chức, vai trò, nhóm truy cập và quyền tải được xác minh.
-- [ ] Kênh truyền có xác thực, bảo vệ, thời hạn và audit phù hợp.
-- [ ] Sheet ẩn, comment, metadata, external link và dữ liệu phụ đã kiểm.
-- [ ] Có phê duyệt đúng phiên bản, sharing manifest và bằng chứng phát hành.
-- [ ] Retention, xử lý bản sao, bên nhận tiếp theo và xóa khi hết mục đích đã rõ.
-- [ ] Quyền của chủ thể dữ liệu và cách phối hợp yêu cầu đã xác định.
-- [ ] Có đầu mối báo sự cố và cách thu hồi quyền khi sai sót.
-- [ ] Có lịch review khi đổi mục đích, trường, đối tác, người nhận hoặc kênh.
+- [ ] Share request exists with an accountable business owner.
+- [ ] Purpose, scope, and each party's roles are defined.
+- [ ] Processing conditions and transparency obligations reviewed.
+- [ ] Field list restricted to purpose; no excess data or secrets.
+- [ ] Aggregate reports evaluated for small groups and linkability.
+- [ ] Pseudonymized data has ID/mapping controls; never mislabeled anonymous.
+- [ ] Recipients, organizations, roles, access groups, and download rights verified.
+- [ ] Delivery channel has appropriate auth, protection, expiration, and auditing.
+- [ ] Hidden sheets, comments, metadata, external links, and auxiliary data inspected.
+- [ ] Approval matches exact version, sharing manifest, and release evidence.
+- [ ] Retention, copy handling, onward recipients, and end-of-purpose deletion defined.
+- [ ] Data subject rights and request coordination mechanisms defined.
+- [ ] Incident contacts and revocation mechanisms ready in case of error.
+- [ ] Review triggers scheduled for changes in purpose, fields, partner, recipients, or channel.
 
-Sau khi gửi:
+After sending:
 
-- [ ] Đối chiếu người nhận thực tế và thời điểm gửi.
-- [ ] Kiểm tra quyền truy cập đúng scope.
-- [ ] Ghi xác nhận nhận file hoặc hoàn tất truyền theo quy trình.
-- [ ] Theo dõi thời hạn, thu hồi link/tài khoản khi hết nhu cầu.
-- [ ] Đối soát xóa hoặc xử lý bản sao theo chính sách/thỏa thuận.
-- [ ] Cập nhật finding nếu có sai lệch; giữ evidence trong kho được bảo vệ.
+- [ ] Reconcile actual recipients and delivery timestamps.
+- [ ] Verify access permissions match scope.
+- [ ] Log file receipt confirmation or transfer completion per workflow.
+- [ ] Monitor deadlines, revoke links/accounts when no longer needed.
+- [ ] Reconcile deletion or copy handling per policies/agreements.
+- [ ] Log findings if discrepancies appear; store evidence in a protected repository.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao “đối tác yêu cầu” chưa đủ để chia sẻ mọi trường trong báo cáo?
-2. Điều gì quyết định vai trò của mỗi bên: tên trên hợp đồng hay hoạt động thực tế?
-3. Một bảng tổng hợp có thể tiết lộ cá nhân bằng cách nào?
-4. Mã học viên thay bằng token ổn định có tự động thành dữ liệu vô danh không?
-5. Vì sao nên tách luồng liên hệ học viên khỏi báo cáo KPI?
-6. Vì sao kiểm sheet ẩn, metadata và pivot cache trước khi gửi?
-7. Báo cáo hết mục đích; cần xem xét những bản sao nào?
-8. Phải làm gì khi phát hiện file gửi nhầm người nhận?
-9. Phê duyệt KPI có cho phép dùng file để huấn luyện mô hình không?
-10. Khi nào cần đánh giá tác động quyền riêng tư?
+1. Why is "the partner requested it" insufficient to share every field in a report?
+2. What determines each party's role: contract titles or actual operations?
+3. How can an aggregate table disclose an individual?
+4. Does replacing student IDs with stable tokens automatically make data anonymous?
+5. Why should learner outreach flows be separated from KPI reports?
+6. Why check hidden sheets, metadata, and pivot caches before sending?
+7. When a report's purpose ends, which copies must be considered?
+8. What must be done when discovering a file was sent to the wrong recipient?
+9. Does KPI approval permit using the file for model training?
+10. When is a privacy impact assessment needed?
 
-**Gợi ý đáp án:** (1) Phải chứng minh mục đích, điều kiện, sự cần thiết, phạm vi và quyền người nhận. (2) Hoạt động thực tế quyết định ai xác lập mục đích/phương tiện; hợp đồng là bằng chứng cần đối chiếu. (3) Nhóm rất nhỏ, kiến thức nền, tổ hợp thuộc tính hoặc truy vấn chồng lấn. (4) Không; nếu có thể liên kết/tái định danh thì vẫn cần quản trị phù hợp. (5) Liên hệ cá nhân có mục đích, người nhận, dữ liệu và biện pháp khác KPI tổng hợp. (6) Dữ liệu đã loại có thể còn trong thành phần phụ. (7) Email, download, BI, kho tệp, cache, backup, export và bản sao bên nhận. (8) Báo ứng cứu, thu hồi quyền nếu có, bảo toàn bằng chứng, xác định phạm vi và đánh giá nghĩa vụ theo luật/vai trò. (9) Không; đó là mục đích mới cần đánh giá riêng. (10) Khi luật/chính sách và mức rủi ro của hoạt động yêu cầu.
+**Suggested answers:** (1) Must prove purpose, conditions, necessity, scope, and recipient rights. (2) Actual operations determine who sets purposes/means; contracts are evidence to reconcile. (3) Tiny groups, background knowledge, attribute combinations, or overlapping queries. (4) No; if linkable/re-identifiable, appropriate governance still applies. (5) Individual outreach has different purposes, recipients, data, and safeguards than aggregate KPIs. (6) Removed data can persist in auxiliary components. (7) Emails, downloads, BI tools, file shares, caches, backups, exports, and recipient copies. (8) Report to IR, revoke permissions if possible, preserve evidence, determine scope, and assess legal/role obligations. (9) No; that is a new purpose requiring separate assessment. (10) When applicable law/policy and activity risk levels require it.
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-Chia sẻ báo cáo cho đối tác là một hoạt động xử lý dữ liệu cá nhân cần được thiết kế và kiểm soát từ trước khi xuất file. Bắt đầu bằng **mục đích và vai trò**, sau đó giảm dữ liệu tới mức cần thiết, đánh giá khả năng tái nhận diện, kiểm người nhận và kênh truyền, rồi quản lý quyền, retention, xóa và bằng chứng sau chia sẻ.
+Sharing reports with partners is a personal data processing activity that must be designed and controlled before exporting files. Start with **purposes and roles**, then minimize data to what is necessary, assess re-identification risk, verify recipients and delivery channels, and manage post-share permissions, retention, deletion, and evidence.
 
-Theo **Privacy by Design**, không biến một yêu cầu báo cáo thành lý do gửi toàn bộ hồ sơ. Báo cáo tổng hợp vẫn cần kiểm nhóm nhỏ và khả năng liên kết; mã giả danh vẫn có thể là dữ liệu cá nhân; bỏ tên khỏi giao diện không xóa các bản sao trong file, log hoặc hệ thống đối tác. Khi thiếu thông tin về mục đích, vai trò, người nhận hoặc điều kiện xử lý, hãy giữ phần chia sẻ ở trạng thái chờ rà soát và chỉ phát hành phiên bản đã được phê duyệt.
+Under **Privacy by Design**, never turn a reporting request into an excuse to send full profiles. Aggregate reports still require small-group and linkability checks; pseudonymized codes can still be personal data; hiding names in UI views does not erase copies in files, logs, or partner systems. When information on purpose, roles, recipients, or processing conditions is missing, hold the share for review and release only approved versions.

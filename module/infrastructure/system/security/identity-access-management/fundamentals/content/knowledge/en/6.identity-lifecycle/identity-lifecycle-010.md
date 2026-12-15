@@ -1,152 +1,152 @@
-# Identity merge: hợp nhất danh tính trong vòng đời IAM
+# Identity merge: merging identities in the IAM lifecycle
 
-## 1. Identity merge là gì?
+## 1. What is identity merge?
 
-**Identity merge** là quy trình hợp nhất các hồ sơ danh tính đã được xác định là đại diện cho cùng một chủ thể, theo một chính sách và kế hoạch chuyển đổi được phê duyệt. Kết quả thường có một hồ sơ chuẩn để quản lý về sau, cùng các liên kết có kiểm soát tới hồ sơ cũ và lịch sử liên quan.
+**Identity merge** is the process of consolidating identity profiles determined to represent the same subject, according to an approved policy and transition plan. The result typically establishes a canonical profile for ongoing management, along with controlled links to legacy profiles and related history.
 
-Ví dụ, một nhân viên từng có hồ sơ nhà thầu, sau đó được tạo thêm hồ sơ nhân viên. Hai hồ sơ có thể cùng chỉ một người nhưng gắn với những quan hệ công việc, tài khoản và quyền khác nhau. Hệ thống cần xác định có thực sự nên hợp nhất hồ sơ hay chỉ nên liên kết chúng dưới một chủ thể chung.
+For example, an employee previously held a contractor profile and was later provisioned with an employee profile. Both profiles may point to the same person yet carry different work relationships, accounts, and permissions. The system must determine whether to actually merge the profiles or merely link them under a shared subject.
 
-Các nguyên nhân tạo hồ sơ trùng thường gồm:
+Common causes of duplicate profiles include:
 
-- Nhập dữ liệu từ nhiều nguồn chưa có quy tắc liên kết thống nhất.
-- Người dùng tự đăng ký trước khi nhận lời mời chính thức.
-- Tạo lại hồ sơ sau khi đổi email, thay nguồn nhân sự hoặc quay lại tổ chức.
-- Chuyển đổi IdP hoặc tích hợp thêm nguồn liên kết danh tính.
-- Thử lại provisioning nhưng thiếu cơ chế xử lý lặp phù hợp.
+- Importing data from multiple sources without unified linking rules.
+- Users self-registering before receiving an official invitation.
+- Recreating profiles after email changes, HR source changes, or returning to the organization.
+- Migrating IdPs or integrating additional identity federation sources.
+- Retrying provisioning without proper idempotent handling.
 
-Merge không chỉ là dọn dữ liệu trùng. Trong IAM, thay đổi quan hệ giữa danh tính và tài khoản có thể thay đổi người được nhận quyền, người được khôi phục tài khoản và cách token được hiểu. Vì vậy, đây là một thao tác quản trị nhạy cảm cần có căn cứ, giới hạn quyền và khả năng truy vết.
+Merging is not merely cleaning up duplicate data. In IAM, altering relationships between identities and accounts can change who receives permissions, who can recover an account, and how tokens are interpreted. Therefore, it is a sensitive administrative operation requiring evidence, privilege boundaries, and traceability.
 
-## 2. Phân biệt hợp nhất hồ sơ, liên kết tài khoản và chuyển dữ liệu
+## 2. Distinguish profile merging, account linking, and data migration
 
-Trước khi thực hiện, phải nêu rõ đối tượng nào được hợp nhất. Một quyết định ở tầng hồ sơ không tự kéo theo quyết định ở mọi tầng khác.
+Before acting, clarify which object is being merged. A decision at the profile layer does not automatically entail decisions at all other layers.
 
-| Thao tác | Mục đích | Điều không tự động kéo theo |
+| Operation | Purpose | What does not automatically follow |
 |---|---|---|
-| Identity resolution | Xác định những bản ghi nào có thể hoặc thực sự cùng chủ thể | Không tự thay đổi tài khoản, quyền hoặc thông tin xác thực |
-| Identity linking | Ghi quan hệ giữa các hồ sơ hoặc danh tính ngoài | Không nhất thiết loại bỏ hồ sơ độc lập |
-| Identity merge | Chọn mô hình hồ sơ chuẩn và hợp nhất trong phạm vi đã duyệt | Không mặc nhiên cộng tất cả quyền và yếu tố xác thực |
-| Account linking | Cho phép một tài khoản nội bộ liên kết với danh tính hoặc cách đăng nhập khác | Không chứng minh mọi thuộc tính ngoài đời của hai hồ sơ đều giống nhau |
-| Account consolidation | Thu gọn những tài khoản cụ thể theo kế hoạch | Không nhất thiết hợp nhất mọi quan hệ công việc |
-| Data migration | Chuyển dữ liệu hoặc quyền sở hữu ở ứng dụng nghiệp vụ | Không tự chứng minh người nhận dữ liệu được phép xem toàn bộ dữ liệu cũ |
-| Duplicate suppression | Đánh dấu hoặc ẩn bản ghi trùng khỏi một màn hình | Không xử lý xong các đường đăng nhập, token và quyền còn tồn tại |
+| Identity resolution | Determine which records may or actually represent the same subject | Does not alter accounts, permissions, or credentials |
+| Identity linking | Record relationship between profiles or external identities | Does not necessarily eliminate independent profiles |
+| Identity merge | Select canonical profile model and consolidate within approved scope | Does not automatically union all permissions and authentication factors |
+| Account linking | Allow an internal account to link to another identity or login method | Does not prove all real-world attributes of both profiles match |
+| Account consolidation | Consolidate specific accounts per plan | Does not necessarily merge all work relationships |
+| Data migration | Move data or ownership in business applications | Does not prove the data recipient is permitted to view all legacy data |
+| Duplicate suppression | Flag or hide duplicate records from a UI screen | Does not handle still-existing login paths, tokens, and permissions |
 
-Một người có thể cần nhiều tài khoản hợp lệ: tài khoản làm việc thường ngày, tài khoản quản trị và tài khoản thuộc một quan hệ tổ chức khác. Chúng không trở thành bản ghi lỗi chỉ vì cùng thuộc một người.
+One person may legitimately need multiple accounts: a regular work account, an admin account, and an account belonging to another organizational relationship. They do not become erroneous duplicates simply because they belong to the same person.
 
-Tương tự, cùng một người tham gia hai tenant không có nghĩa có thể gộp dữ liệu hoặc quyền giữa hai tenant. Phạm vi tổ chức, ranh giới quản lý và mục đích sử dụng phải được giữ rõ ràng.
+Similarly, the same person participating in two tenants does not mean data or permissions may be combined across tenants. Organizational scope, management boundaries, and usage purpose must remain distinct.
 
-## 3. Vì sao gộp sai là một sự kiện an ninh?
+## 3. Why is wrongful merging a security incident?
 
-Nếu hai người khác nhau bị gộp, hậu quả có thể vượt xa việc hiển thị sai tên:
+If two different people are merged, consequences go far beyond displaying the wrong name:
 
-- Người A có thể nhận quyền xem dữ liệu của người B.
-- Yếu tố xác thực hoặc kênh khôi phục của một tài khoản yếu hơn có thể trở thành đường vào tài khoản nhạy cảm.
-- Lệnh đình chỉ, điều kiện nghỉ việc hoặc giới hạn tổ chức có thể bị bỏ qua.
-- Nhật ký có thể được diễn giải sai người thực hiện.
-- Ứng dụng nghiệp vụ có thể chuyển nhầm dữ liệu hoặc trách nhiệm phê duyệt.
+- Person A can receive permission to view Person B's data.
+- A weaker authentication factor or recovery channel from one account can become an entry path into a sensitive account.
+- Suspension orders, termination conditions, or organizational restrictions can be bypassed.
+- Logs can be misattributed to the wrong actor.
+- Business applications can misroute data or approval responsibilities.
 
-Một số tác động không thể đảo ngược chỉ bằng việc tách lại hồ sơ. Nếu dữ liệu đã được tiết lộ hoặc một giao dịch đã được thực hiện, sửa liên kết danh tính không làm các tác động đó biến mất.
+Some impacts cannot be reversed merely by splitting the profiles back apart. If data was disclosed or a transaction executed, fixing the identity link does not undo those actions.
 
-Ngược lại, không xử lý hồ sơ trùng cũng tạo rủi ro: quyền tồn tại ở nhiều tài khoản, thu hồi bỏ sót, hoặc khôi phục nhầm một tài khoản cũ. Mục tiêu là hợp nhất có kiểm soát, với phạm vi đủ rõ để không đánh đổi sự an toàn lấy một cơ sở dữ liệu trông gọn hơn.
+Conversely, leaving duplicate profiles unhandled also creates risk: permissions lingering across multiple accounts, incomplete revocations, or mistakenly restoring an old account. The goal is controlled consolidation with clear enough scope to never trade security for a tidier-looking database.
 
-## 4. Điều kiện trước khi đề nghị merge
+## 4. Prerequisites before proposing a merge
 
-Một yêu cầu merge cần trả lời được những câu hỏi sau:
+A merge request must answer the following questions:
 
-1. Hai hồ sơ thực sự đại diện cho cùng chủ thể hay mới chỉ giống một số thuộc tính?
-2. Nguồn nào có thẩm quyền xác nhận, và căn cứ còn phù hợp ở thời điểm ra quyết định không?
-3. Việc hợp nhất có được phép trong cùng phạm vi tổ chức, mục đích và chính sách dữ liệu không?
-4. Có lý do cần giữ tài khoản hoặc quan hệ độc lập không?
-5. Ai được đề nghị, ai được xem bằng chứng và ai được phê duyệt?
-6. Những quyền, phiên, yếu tố xác thực, liên kết ngoài và ứng dụng nào sẽ bị ảnh hưởng?
-7. Có phương án xử lý khi một bước thất bại hoặc khi phát hiện gộp sai không?
+1. Do the two profiles genuinely represent the same subject, or do they merely share some attributes?
+2. Which authoritative source confirms this, and is the evidence still valid at decision time?
+3. Is merging permitted within the same organizational scope, purpose, and data policy?
+4. Is there a reason to keep separate accounts or relationships?
+5. Who may propose, who may view evidence, and who holds approval authority?
+6. Which permissions, sessions, authentication factors, external links, and applications will be affected?
+7. Is there a plan for handling a failed step or discovering a wrongful merge?
 
-Người dùng chứng minh quyền kiểm soát cả hai tài khoản có thể là một điều kiện quan trọng trong một số luồng tự phục vụ. Tuy nhiên, điều đó không tự chứng minh mọi danh tính pháp lý hoặc quan hệ nhân sự trong hai tài khoản đều thuộc cùng một người. Một tài khoản cũng có thể đang bị chiếm dụng hoặc được khôi phục bằng luồng yếu.
+A user proving control of both accounts can be an important condition in certain self-service flows. However, that alone does not prove every legal identity or HR relationship in both accounts belongs to the same person. An account may also be compromised or recovered via a weak flow.
 
-Với hồ sơ do tổ chức quản lý, cần kết hợp căn cứ từ nguồn có thẩm quyền và các kiểm tra phù hợp. Với trường hợp ít bảo đảm hơn, chính sách có thể chấp nhận phạm vi liên kết hẹp hơn, nhưng không được mô tả kết quả như một merge có mức tin cậy cao hơn thực tế.
+For organizationally managed profiles, combine evidence from authoritative sources with appropriate checks. For lower-assurance cases, policy may accept a narrower linking scope, but must never represent the outcome as a higher-confidence merge than actually verified.
 
-Khi không đủ căn cứ, nên giữ các hồ sơ riêng và chuyển xem xét. Áp lực dọn dữ liệu không làm thông tin chưa chắc chắn trở thành bằng chứng đã xác nhận.
+When evidence is insufficient, keep profiles separate and route for review. Pressure to clean up data does not turn uncertain information into verified proof.
 
-## 5. Tìm ứng viên và xác nhận cùng chủ thể
+## 5. Finding candidates and confirming the same subject
 
-### 5.1. Dấu hiệu tìm kiếm không phải kết luận
+### 5.1. Search signals are not conclusions
 
-Những thuộc tính như tên, email, số điện thoại hoặc ngày sinh có thể giúp tìm ứng viên. Chúng cần được hiểu trong ngữ cảnh:
+Attributes such as name, email, phone number, or date of birth help find candidates. They must be interpreted in context:
 
-| Dấu hiệu | Có thể hỗ trợ điều gì? | Giới hạn |
+| Signal | What it can assist with | Limitations |
 |---|---|---|
-| Họ tên giống nhau | Tìm hồ sơ cần xem xét | Nhiều người cùng tên; cách viết và chuyển tự có thể khác |
-| Email trùng | Tìm liên hệ giữa các lần đăng ký | Email có thể được cấp lại, dùng chung hoặc có nguồn xác nhận khác nhau |
-| Số điện thoại trùng | Phát hiện khả năng trùng kênh liên lạc | Số có thể đổi chủ hoặc dùng cho nhiều người |
-| Một mã nội bộ được nguồn có thẩm quyền xác nhận | Hỗ trợ liên kết trong đúng phạm vi nguồn đó | Mã phải được xác minh nguồn, phạm vi và quy tắc tái sử dụng |
-| Kết quả kiểm chứng trước đây | Cung cấp căn cứ về danh tính đã được kiểm tra | Phải xem đúng chủ thể, phương pháp, thời điểm và phạm vi kết quả |
-| Người dùng kiểm soát hai tài khoản | Hỗ trợ xác nhận ý định và quyền kiểm soát | Không tự chứng minh các hồ sơ ngoài đời đã gắn đúng ngay từ đầu |
+| Similar full names | Finding profiles needing review | Multiple people share names; spelling and transliteration can differ |
+| Matching email | Finding connections across registrations | Emails can be reassigned, shared, or verified by different sources |
+| Matching phone number | Detecting possible shared contact channel | Numbers can change owners or be shared by multiple people |
+| An internal ID confirmed by an authoritative source | Supporting linking within that exact source's scope | ID must verify source, scope, and reuse rules |
+| Previous proofing results | Providing evidence about a verified identity | Must verify right subject, method, timestamp, and result scope |
+| User controls both accounts | Supporting confirmation of intent and control | Does not prove real-world profiles were properly bound initially |
 
-Việc chuẩn hóa tên hoặc email để tìm ứng viên phải giữ được giá trị gốc và quy tắc đã sử dụng. So khớp gần đúng không nên trực tiếp tạo tác động lên quyền.
+Normalizing names or emails to find candidates must preserve original values and applied rules. Fuzzy matching should never directly alter permissions.
 
-### 5.2. Xem xét tính độc lập của nguồn
+### 5.2. Consider source independence
 
-Hai hệ thống có thể cùng sao chép dữ liệu từ một nguồn ban đầu. Việc chúng trả về cùng tên và ngày sinh không nhất thiết là hai xác nhận độc lập.
+Two systems may have copied data from a single upstream source. Both returning the same name and date of birth does not constitute two independent confirmations.
 
-Cần ghi nguồn của từng thuộc tính và điều nguồn đó được phép xác nhận. Một bản ghi nhân sự đáng tin cho quan hệ công việc không tự thay thế mọi kiểm tra danh tính ngoài phạm vi quản lý của nguồn.
+Record the provenance of each attribute and what that source is allowed to assert. An HR record trusted for work relationships does not automatically substitute for all identity proofing checks outside that source's scope.
 
-### 5.3. Kết quả resolution nên rõ ràng
+### 5.3. Resolution outcomes should be explicit
 
-Có thể phân biệt các kết quả:
+Distinguish outcomes:
 
-- **Cùng chủ thể đã được xác nhận theo chính sách:** đủ căn cứ để lập kế hoạch merge trong phạm vi được phép.
-- **Chỉ là ứng viên:** cần bổ sung hoặc xem xét trước khi quyết định.
-- **Khác chủ thể:** không merge; xử lý sai sót thuộc tính nếu có bằng quy trình riêng.
-- **Chưa thể kết luận:** giữ riêng, không biến sự thiếu dữ liệu thành quyết định hợp nhất.
+- **Same subject confirmed per policy:** sufficient basis to plan a merge within permitted scope.
+- **Candidate only:** needs supplementation or review before deciding.
+- **Different subjects:** do not merge; fix attribute errors if any via a separate workflow.
+- **Inconclusive:** keep separate; never turn missing data into a merge decision.
 
-Nếu sử dụng điểm so khớp, cần hiểu cách hiệu chỉnh và các trường hợp sai. Một điểm cao không tự thay thế kiểm tra bắt buộc, không phải mặc nhiên là xác suất cùng một người, và không xóa được ranh giới tenant.
+If using match scores, understand calibration and false-positive modes. A high score never replaces mandatory checks, is not automatically a probability of being the same person, and does not erase tenant boundaries.
 
-## 6. Chọn hồ sơ chuẩn và giữ nguồn gốc dữ liệu
+## 6. Selecting the canonical profile and preserving provenance
 
-Hồ sơ được giữ làm chuẩn thường được gọi là canonical record hoặc survivor. Cách chọn phải dựa trên chính sách, chẳng hạn nguồn quản lý chính, định danh ổn định và khả năng tích hợp. Không nên mặc định chọn hồ sơ mới nhất, hồ sơ có nhiều quyền nhất hoặc hồ sơ có email thuận tiện nhất.
+The retained profile is often called the canonical record or survivor. Selection must follow policy, such as primary managing source, stable identifier, and integration capability. Never default to picking the newest profile, the profile with the most permissions, or the one with the most convenient email.
 
-Một mô hình dữ liệu có thể giữ:
+A data model may retain:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Hồ sơ chuẩn | Điểm quản lý danh tính sau merge trong phạm vi đã định |
-| Hồ sơ nguồn ở trạng thái đã chuyển đổi | Giữ tham chiếu, nguồn gốc và ngăn sử dụng lại không có kiểm soát |
-| Bản ghi alias hoặc mapping | Cho phép tìm mối liên hệ với định danh cũ theo mục đích được phép |
-| Merge case | Lưu căn cứ, kế hoạch, phê duyệt, phiên bản và kết quả |
-| Quan hệ tổ chức riêng | Giữ thời hạn, trạng thái và quyền theo từng quan hệ |
-| Lịch sử thay đổi | Hỗ trợ giải thích, đối soát và xử lý gộp sai |
+| Canonical profile | Identity management anchor post-merge within defined scope |
+| Transitioned source profile | Retain reference, provenance, and prevent uncontrolled reuse |
+| Alias or mapping record | Enable lookup of connections to legacy identifiers for permitted purposes |
+| Merge case | Store basis, plan, approvals, versions, and results |
+| Separate org relationships | Preserve duration, state, and permissions per relationship |
+| Change history | Support explanation, reconciliation, and handling wrongful merges |
 
-Một alias dùng để tra cứu lịch sử không nên tự trở thành đường cấp quyền. Nếu hệ thống chỉ đổi mọi định danh cũ sang định danh chuẩn trong bước authorization, token cũ của một tài khoản hạn chế có thể vô tình được hưởng quyền của hồ sơ chuẩn.
+An alias used for historical lookup must never become a permission-granting path. If the system simply rewrites every old identifier to the canonical identifier during authorization, an old token from a restricted account could accidentally inherit the canonical profile's permissions.
 
-Do đó, phải phân biệt hai thao tác:
+Thus, distinguish two operations:
 
 ```text
-Tra cứu liên hệ lịch sử:
-  định danh cũ → hồ sơ chuẩn, kèm nguồn gốc và phạm vi
+Historical connection lookup:
+  old identifier → canonical profile, with provenance and scope
 
-Chấp nhận một yêu cầu truy cập:
-  token/phiên hợp lệ → chủ thể và tài khoản được chấp nhận
-  → trạng thái, quyền, phạm vi và điều kiện hiện hành
+Admitting an access request:
+  valid token/session → accepted subject and account
+  → current state, permissions, scope, and conditions
 ```
 
-Thao tác thứ hai cần toàn bộ kiểm tra truy cập, không chỉ một phép chuyển alias. Định danh cũ cũng không nên bị cấp lại cho một người khác rồi tiếp tục mang liên hệ lịch sử của người trước.
+The second operation requires full access checks, not merely an alias translation. Old identifiers must also never be reassigned to another person while continuing to carry the prior person's historical links.
 
-## 7. Lập kế hoạch merge có thể xem xét trước khi thực thi
+## 7. Build a reviewable merge plan before execution
 
-Trước khi sửa trạng thái, tạo một kế hoạch thể hiện cụ thể kết quả dự kiến. Người phê duyệt cần thấy tác động, không chỉ hai tên và một nút xác nhận.
+Before modifying state, build a plan showing the concrete expected outcome. Approvers need to see impact, not just two names and a confirm button.
 
-Kế hoạch nên bao gồm:
+The plan should include:
 
-- Hồ sơ nguồn, hồ sơ chuẩn, tenant và quan hệ liên quan.
-- Căn cứ xác nhận cùng chủ thể, nguồn và thời điểm.
-- Thuộc tính nào được giữ, thay đổi hoặc chuyển xem xét.
-- Tài khoản và liên kết ngoài nào được giữ, chuyển hoặc vô hiệu hóa.
-- Quyền nào vẫn hợp lệ, quyền nào phải gỡ và quyền nào cần phê duyệt mới.
-- Căn cứ đình chỉ hoặc hạn chế nào tiếp tục áp dụng theo phạm vi.
-- Phiên, token, yếu tố xác thực và kênh khôi phục cần xử lý thế nào.
-- Ứng dụng nào cần chuyển đổi, ai chịu trách nhiệm và điều kiện hoàn tất.
-- Khả năng khôi phục, giới hạn của việc tách lại và thời điểm cần dừng.
+- Source profile, canonical profile, tenant, and affected relationships.
+- Basis confirming same subject, source, and timestamp.
+- Which attributes are kept, changed, or flagged for review.
+- Which accounts and external links are kept, migrated, or disabled.
+- Which permissions remain valid, which must be removed, and which need new approval.
+- Which suspension holds or restrictions continue applying per scope.
+- How sessions, tokens, authentication factors, and recovery channels are handled.
+- Which applications require migration, who is accountable, and completion criteria.
+- Reversibility, limits of unmerging, and when to halt.
 
-Ví dụ cấu trúc kế hoạch tối giản, dùng tham chiếu giả:
+Minimal illustrative plan structure using dummy references:
 
 ```json
 {
@@ -168,106 +168,106 @@ Ví dụ cấu trúc kế hoạch tối giản, dùng tham chiếu giả:
 }
 ```
 
-Đây là ví dụ minh họa, không phải bộ hành động mặc định cho mọi trường hợp. Một triển khai cần thể hiện chi tiết đủ để biết đối tượng và hành vi nào được phê duyệt.
+This is an illustrative example, not a default action set for all cases. Implementations must provide enough detail to show exactly which objects and behaviors are approved.
 
-Kế hoạch phải gắn với phiên bản dữ liệu. Nếu trong lúc chờ duyệt có thêm quyền quản trị, lệnh đình chỉ hoặc liên kết xác thực mới, kế hoạch cũ có thể không còn đúng. Những thay đổi ảnh hưởng trọng yếu cần được đánh giá và phê duyệt lại theo chính sách.
+Plans must bind to data versions. If administrative rights, suspension holds, or new login bindings are added while awaiting approval, the old plan may no longer be valid. Materially impactful changes must be re-evaluated and re-approved per policy.
 
-## 8. Xử lý xung đột: không cộng tất cả mọi thứ
+## 8. Handling conflicts: never blindly union everything
 
-### 8.1. Thuộc tính hồ sơ
+### 8.1. Profile attributes
 
-Mỗi thuộc tính cần có nguồn ưu tiên và quy tắc riêng. Tên hiển thị có thể do người dùng chọn, còn trạng thái nhân sự phải đến từ nguồn được phép. Quy tắc “giữ giá trị cập nhật mới nhất” không phù hợp cho mọi trường.
+Each attribute needs source precedence and explicit rules. Display name may be user-chosen, while employment status must come from the authorized source. "Keep the most recently updated value" does not fit every field.
 
-Nếu hai nguồn có thẩm quyền trả về dữ liệu mâu thuẫn, cần xác định phạm vi, độ mới và nguyên nhân. Không âm thầm ghi đè chỉ để hồ sơ hết cảnh báo. Giá trị được chọn cần giữ được nguồn gốc và căn cứ.
+If two authoritative sources return conflicting data, check scope, freshness, and root cause. Never silently overwrite just to clear profile warnings. Selected values must preserve provenance and basis.
 
-### 8.2. Quan hệ công việc và quyền
+### 8.2. Work relationships and permissions
 
-Không mặc định lấy hợp của toàn bộ quyền từ hai hồ sơ. Cũng không nhất thiết lấy giao của mọi quyền, vì có thể làm mất quyền hợp lệ mà không có lý do. Cần tính lại từ các quan hệ hiện hành, phê duyệt và chính sách RBAC/ABAC.
+Do not default to taking the union of all permissions from both profiles. Nor blindly take the intersection of all permissions, which can drop valid permissions without cause. Recompute from current relationships, approvals, and RBAC/ABAC policies.
 
-Ví dụ, quyền nhà thầu hết hạn không được tiếp tục chỉ vì hồ sơ nhà thầu đã merge vào hồ sơ nhân viên. Quyền đặc quyền cần giữ cơ chế phê duyệt, thời hạn và phân tách nhiệm vụ.
+For instance, expired contractor permissions must not continue simply because the contractor profile merged into an employee profile. Privileged access must maintain approvals, durations, and separation of duties.
 
-Một ứng dụng có thể cần tách tài khoản quản trị khỏi tài khoản thường dù chúng cùng thuộc một người. Merge hồ sơ danh tính không được làm tài khoản thường tự nhận các đặc quyền của tài khoản quản trị.
+An application may require keeping an admin account separate from a regular account even when both belong to one person. Merging identity profiles must never let the regular account inherit the admin account's privileges.
 
-### 8.3. Đình chỉ và các hạn chế
+### 8.3. Suspensions and restrictions
 
-Căn cứ đình chỉ, điều kiện chấm dứt quan hệ và hạn chế an ninh phải được đánh giá theo phạm vi. Không chọn trạng thái `ACTIVE` chỉ vì một trong hai hồ sơ đang hoạt động.
+Suspension holds, termination conditions, and security restrictions must be evaluated by scope. Never choose `ACTIVE` merely because one of the two profiles is active.
 
-Nếu hồ sơ nguồn có lệnh giữ an ninh áp dụng cho toàn bộ truy cập của chủ thể trong miền quản lý, chuyển sang hồ sơ chuẩn không được làm mất lệnh giữ đó. Nếu một hạn chế chỉ áp dụng cho một quan hệ đã kết thúc, cần xử lý theo đúng phạm vi thay vì chặn hoặc mở mọi quan hệ tùy ý.
+If the source profile carries a security hold applying to all subject access in the management domain, migrating to the canonical profile must preserve that hold. If a restriction applied only to an ended relationship, handle it per exact scope rather than arbitrarily blocking or opening all relationships.
 
-### 8.4. Mức bảo đảm và kết quả proofing
+### 8.4. Assurance levels and proofing results
 
-Kết quả kiểm chứng cần giữ chủ thể, nguồn, phương pháp, thời điểm và điều kiện áp dụng. Không chọn nhãn mức bảo đảm cao nhất trong hai hồ sơ rồi áp cho mọi tài khoản, phiên và quan hệ.
+Proofing results must preserve subject, source, method, timestamp, and applicability conditions. Never pick the highest assurance label of the two profiles and apply it to every account, session, and relationship.
 
-Một lần xác thực mạnh trên tài khoản A không trở thành bằng chứng rằng phiên hiện tại của tài khoản B vừa xác thực mạnh. Khi merge thay đổi đường truy cập, có thể cần xác thực lại hoặc kiểm chứng bổ sung theo chính sách.
+A strong authentication on account A does not become proof that account B's current session recently authenticated strongly. When a merge alters access paths, re-authentication or additional verification may be needed per policy.
 
-### 8.5. Yếu tố xác thực và kênh khôi phục
+### 8.5. Authentication factors and recovery channels
 
-Không sao chép mật khẩu, khóa hoặc mã khôi phục giữa các hồ sơ như dữ liệu thông thường. Mỗi phương thức phải được đánh giá về nguồn đăng ký, quyền kiểm soát, phạm vi và mức đáp ứng chính sách.
+Do not copy passwords, keys, or recovery codes across profiles like ordinary data. Each method must be evaluated for registration source, control, scope, and policy compliance.
 
-Email hoặc số điện thoại cũ không tự trở thành kênh khôi phục của hồ sơ chuẩn. Một yếu tố đáng ngờ, bị thu hồi hoặc đăng ký từ luồng không đủ mạnh không được hồi sinh sau merge.
+Old emails or phone numbers do not automatically become recovery channels on the canonical profile. Suspicious, revoked, or weakly registered factors must not revive after a merge.
 
-Khi cần đăng ký lại, sử dụng một luồng binding được bảo vệ. Nhân viên không được yêu cầu người dùng gửi mật khẩu, OTP hoặc mã khôi phục để hỗ trợ chuyển đổi.
+When re-registration is needed, use a protected binding flow. Staff must never ask users to send passwords, OTPs, or recovery codes to assist migration.
 
-### 8.6. Phiên và token đang tồn tại
+### 8.6. Existing sessions and tokens
 
-Cần xác định phiên nào mất hiệu lực do thay đổi danh tính, quyền hoặc liên kết. Có thể phải thu hồi phiên của cả hồ sơ nguồn và tài khoản đích bị ảnh hưởng, rồi yêu cầu đăng nhập mới theo kế hoạch.
+Identify which sessions lose validity due to identity, permission, or link changes. Revoking sessions of both the source profile and affected target accounts, then requiring fresh login per plan, may be necessary.
 
-Token mang định danh cũ không được tự động đổi thành danh tính có quyền rộng hơn chỉ vì alias đã được tạo. Hệ thống phải giữ hiệu lực thu hồi hoặc ranh giới thế hệ truy cập phù hợp. Token mới chỉ được cấp sau khi điều kiện xác thực, tài khoản và quyền hiện hành đáp ứng.
+Tokens carrying the old identifier must never automatically convert into a higher-privileged identity simply because an alias exists. The system must maintain revocation enforcement or appropriate access-generation boundaries. New tokens are issued only after current authentication, account, and permission conditions pass.
 
-## 9. Liên kết danh tính ngoài và ranh giới tenant
+## 9. External identity links and tenant boundaries
 
-Trong OIDC, issuer và subject đã được xác minh có ý nghĩa trong phạm vi tích hợp. Subject có thể được cấp khác nhau giữa các client hoặc nhóm client; hai chuỗi subject khác nhau không tự chứng minh là hai người khác nhau, và email giống nhau cũng không tự chứng minh là cùng người.
+In OIDC, verified issuer and subject carry meaning within the integration scope. Subjects may be issued differently across clients or client groups; two different subject strings do not prove two different people, and identical emails do not prove the same person.
 
-Việc chuyển liên kết cần dựa vào cấu hình tin cậy và căn cứ đã được duyệt. Không sửa issuer hoặc subject trong một token có chữ ký để làm cho nó trông như token của hồ sơ chuẩn. Phản hồi giao thức phải được xác minh nguyên vẹn; ánh xạ nội bộ là một bước riêng có kiểm soát.
+Migrating bindings must rely on trusted configuration and approved evidence. Never alter issuer or subject inside a signed token to make it look like the canonical profile's token. Protocol responses must be verified intact; internal mapping is a separate controlled step.
 
-Những ràng buộc duy nhất của liên kết cần được xác định trong đúng không gian định danh, tenant và quan hệ với provider. Không để cùng một danh tính ngoài bị gắn trái phép vào nhiều tài khoản cạnh tranh, hoặc bị lấy từ tenant này sang tenant khác chỉ vì cấu hình đăng nhập có tên tương tự.
+Uniqueness constraints on bindings must be defined within the right namespace, tenant, and provider relationship. Never let the same external identity be improperly attached to competing accounts, or pulled across tenants merely because login configurations share similar names.
 
-Một claim `email_verified` nói về thuộc tính email theo ngữ nghĩa của nguồn. Nó không phải lệnh cho phép merge mọi tài khoản có cùng email, không thay thế kiểm chứng cùng chủ thể và không cho phép chuyển dữ liệu giữa tổ chức.
+An `email_verified` claim speaks to the email attribute under the source's semantics. It is not an instruction to merge every account sharing that email, does not replace same-subject proofing, and does not allow moving data across organizations.
 
-Nếu cần chuyển đổi IdP, kế hoạch phải mô tả cách xác nhận liên hệ giữa định danh cũ và mới. Không nên suy ra quan hệ đó từ tên hiển thị hoặc để lần đăng nhập đầu tiên tự quyết định người nào sở hữu hồ sơ cũ.
+When migrating IdPs, the plan must specify how to confirm correspondence between old and new identifiers. Do not infer that relationship from display names or let first login arbitrarily decide who owns a legacy profile.
 
-## 10. Quy trình thực thi và trạng thái thành công một phần
+## 10. Execution workflow and partial success state
 
-Một luồng thực hiện có thể tách thành các giai đoạn sau:
+An execution flow can be split into the following phases:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện ứng viên trùng] --> B[Xác nhận cùng chủ thể và phạm vi]
-    B --> C{Đủ căn cứ?}
-    C -- Chưa --> D[Giữ riêng và chuyển xem xét]
-    C -- Có --> E[Lập kế hoạch tác động]
-    E --> F[Phê duyệt theo thẩm quyền]
-    F --> G[Kiểm tra lại phiên bản và điều kiện]
-    G --> H[Áp kiểm soát chuyển đổi và xử lý truy cập cũ]
-    H --> I[Cập nhật hồ sơ, liên kết và sự kiện cục bộ]
-    I --> J[Chuyển đổi tại hệ thống đích]
-    J --> K{Đã đối soát đủ điều kiện?}
-    K -- Chưa --> L[Xử lý phần lỗi hoặc dừng theo kế hoạch]
+    A[Detect duplicate candidates] --> B[Confirm same subject and scope]
+    B --> C{Sufficient evidence?}
+    C -- No --> D[Keep separate and route for review]
+    C -- Yes --> E[Build impact plan]
+    E --> F[Approve under authority]
+    F --> G[Re-check versions and conditions]
+    G --> H[Apply transition controls and handle old access]
+    H --> I[Update local profile, links, and events]
+    I --> J[Migrate at target systems]
+    J --> K{Mandatory conditions reconciled?}
+    K -- No --> L[Handle errors or halt per plan]
     L --> J
-    K -- Có --> M[Hoàn tất và giám sát sau merge]
+    K -- Yes --> M[Complete and monitor post-merge]
 ```
 
-### Chuẩn bị và hạn chế thay đổi đồng thời
+### Prepare and constrain concurrent changes
 
-Cần xác định những thay đổi nào bị tạm giữ trong thời gian chuyển đổi, chẳng hạn thêm yếu tố xác thực, liên kết IdP hoặc cấp đặc quyền trên các tài khoản liên quan. Phạm vi và thời gian hạn chế phải đủ rõ, không khóa toàn bộ hệ thống chỉ vì một hồ sơ đang merge.
+Identify which changes are paused during transition, such as adding authentication factors, IdP links, or granting privileges on affected accounts. Restriction scope and duration must be clear; never lock the entire system just because one profile is merging.
 
-Trước khi áp dụng, kiểm tra lại revision, trạng thái tài khoản, căn cứ đình chỉ và phê duyệt. Nếu kế hoạch đã lệch khỏi dữ liệu hiện hành, chuyển lại bước phù hợp thay vì tiếp tục theo ảnh chụp cũ.
+Before applying, re-check revisions, account state, suspension holds, and approvals. If the plan diverged from current data, route back to the appropriate step instead of proceeding on an old snapshot.
 
-### Giao dịch cục bộ và chuyển đổi phân tán
+### Local transactions and distributed transition
 
-Cập nhật hồ sơ chuẩn, liên kết nguồn và bản ghi sự kiện có thể được thực hiện trong một giao dịch cục bộ. Những cập nhật tại ứng dụng từ xa vẫn cần cơ chế gửi, xử lý lặp, xác nhận và đối soát.
+Updating the canonical profile, source links, and event logs can execute inside one local transaction. Updates in remote applications still require dispatch, idempotent handling, confirmation, and reconciliation.
 
-Gửi sự kiện thành công không chứng minh ứng dụng đã chuyển dữ liệu đúng. Cũng không thể mặc định mọi hệ thống cùng đổi trạng thái nguyên tử.
+Successfully emitting an event does not prove an application migrated data properly. Nor can all systems be assumed to switch states atomically.
 
-### Trạng thái phải phản ánh thực tế
+### Status must reflect reality
 
-Có thể sử dụng các trạng thái như đề xuất, chờ xem xét, đã duyệt, đang áp dụng, đang đối soát, hoàn tất hoặc cần xử lý lỗi. Những tên này là minh họa; điều quan trọng là phân biệt phần đã làm với phần chưa có kết luận.
+Statuses such as proposed, awaiting review, approved, applying, reconciling, completed, or error-handling required can be used. Names are illustrative; what matters is separating completed parts from inconclusive parts.
 
-Nếu điều kiện bảo vệ tại một hệ thống bắt buộc chưa hoàn tất, không mở đường truy cập mới chỉ để báo merge thành công. Với một tích hợp tùy chọn, chính sách có thể cho phép hoàn tất phạm vi khác, nhưng phải ghi rõ giới hạn và trạng thái còn chờ.
+If protective controls at a mandatory system remain incomplete, do not open new access paths just to report merge success. For optional integrations, policy may allow completing other scopes while recording limits and pending state explicitly.
 
-## 11. Giả mã áp dụng kế hoạch merge
+## 11. Pseudocode for applying a merge plan
 
-Giả mã sau chỉ mô tả các điều kiện bảo vệ chính, không phải mã triển khai hoàn chỉnh:
+The pseudocode below illustrates core guard conditions only, not a complete implementation:
 
 ```text
 apply_merge(case_ref):
@@ -298,125 +298,125 @@ apply_merge(case_ref):
     complete_only_when_required_conditions_confirmed(plan)
 ```
 
-Việc khóa hoặc kiểm tra phiên bản cần được thiết kế nhất quán để hai yêu cầu merge không cùng dùng một hồ sơ theo hai hướng khác nhau. Lần gọi lại do mất phản hồi phải nhận diện được công việc đã làm; không tạo thêm chuỗi alias hoặc chuyển quyền lần nữa.
+Locking or version checks must be designed consistently so two merge requests cannot simultaneously use one profile in conflicting directions. Retries due to lost responses must recognize completed work; never create another alias chain or repeat permission shifts.
 
-`prepare_transition_controls` có thể chứa thao tác ở hệ thống ngoài. Nếu bước cập nhật cục bộ sau đó thất bại, không được tự phục hồi phiên hoặc yếu tố đã thu hồi chỉ để quay về trạng thái cũ. Cần giữ trạng thái an toàn, ghi phần đã làm và chuyển xử lý phù hợp.
+`prepare_transition_controls` may involve operations in external systems. If the local update subsequently fails, do not auto-restore revoked sessions or factors just to roll back. Maintain a safe state, record what was done, and route appropriately.
 
-Tương tự, sau khi commit cục bộ, tác vụ hệ thống đích phải đọc trạng thái và revision hiện hành. Một tác vụ cũ không được ghi đè lệnh đình chỉ hoặc thay đổi quyền mới xuất hiện trong lúc đối soát.
+Similarly, after local commit, target-system workers must read current state and revision. Stale tasks must not overwrite suspension holds or new permission changes arising during reconciliation.
 
-## 12. Ví dụ xuyên suốt: hồ sơ nhà thầu và hồ sơ nhân viên
+## 12. End-to-end example: contractor profile and employee profile
 
-Mai từng có hồ sơ nhà thầu tại một công ty. Sau khi chuyển sang nhân viên, quy trình mới tạo thêm hồ sơ thứ hai. Công ty muốn có một điểm quản lý danh tính chung, nhưng vẫn phải giữ lịch sử và phân biệt các quan hệ công việc.
+Mai previously held a contractor profile at a company. After converting to employee, a new workflow created a second profile. The company wants a unified identity management anchor while keeping history and separating work relationships.
 
-### Bước 1: xác định đúng chủ thể
+### Step 1: Identify the exact subject
 
-Hệ thống phát hiện tên và một kênh liên lạc giống nhau. Các dấu hiệu này chỉ tạo ứng viên. Người có trách nhiệm đối chiếu nguồn tổ chức và căn cứ cần thiết để xác nhận hai hồ sơ thuộc cùng Mai trong phạm vi được phép.
+The system detects matching name and one matching contact channel. These signals only generate candidates. The responsible party reconciles organizational sources and necessary evidence to confirm both profiles belong to Mai within permitted scope.
 
-Nếu nguồn chưa đủ rõ, hai hồ sơ được giữ riêng. Không merge chỉ vì Mai hiện đăng nhập được một tài khoản và nhớ tên tài khoản còn lại.
+If sources are insufficiently clear, both profiles stay separate. Never merge simply because Mai can currently log into one account and remembers the other account's name.
 
-### Bước 2: lập kế hoạch
+### Step 2: Build the plan
 
-Hồ sơ nhân viên được chọn làm chuẩn theo chính sách quản lý. Quan hệ nhà thầu vẫn được giữ trong lịch sử với trạng thái đã kết thúc; nó không được chuyển thành quan hệ đang hoạt động.
+The employee profile is selected as canonical per management policy. The contractor relationship remains in history as ended; it is not converted into an active relationship.
 
-Quyền vào dự án nhà thầu đã hết hạn được đánh dấu không cấp lại. Tài khoản quản trị, nếu có lý do tách riêng, tiếp tục được quản lý độc lập thay vì biến thành một phương thức đăng nhập cho tài khoản thường.
+Expired contractor project permissions are marked do-not-regrant. An admin account, if justified separately, continues being managed independently rather than turning into a login method for the regular account.
 
-### Bước 3: xử lý bảo đảm và truy cập
+### Step 3: Handle assurance and access
 
-Kế hoạch xem xét yếu tố xác thực, kênh khôi phục và phiên của các tài khoản bị ảnh hưởng. Email khôi phục cũ không tự được thêm vào hồ sơ chuẩn. Những phiên hoặc token cần thu hồi được xử lý trước khi mở đường truy cập mới theo kế hoạch.
+The plan evaluates authentication factors, recovery channels, and sessions of affected accounts. Old recovery emails are not automatically added to the canonical profile. Sessions or tokens needing revocation are handled before opening new access paths per plan.
 
-Nếu hồ sơ nhà thầu đang có một căn cứ đình chỉ an ninh áp dụng cho chủ thể trong toàn miền, căn cứ đó phải được giữ và đánh giá đúng phạm vi. Việc hồ sơ nhân viên đang hoạt động không xóa được lệnh giữ.
+If the contractor profile carried a domain-wide security suspension hold for the subject, that hold must be preserved and evaluated per scope. The employee profile being active does not erase that hold.
 
-### Bước 4: chuyển đổi ứng dụng
+### Step 4: Application migration
 
-Ứng dụng quản lý dự án giữ lịch sử công việc với tác giả ban đầu, đồng thời có thể tra cứu liên hệ đến hồ sơ chuẩn khi người xem có quyền. Không đổi mọi sự kiện lịch sử thành định danh mới rồi làm mất thông tin nguồn.
+The project management application retains work history with original authorship while allowing authorized viewers to look up the link to the canonical profile. Never rewrite all historical events to the new identifier and lose source attribution.
 
-Việc chuyển quyền xem dữ liệu nhà thầu sang tài khoản nhân viên được chủ ứng dụng xem xét riêng. Cùng một người không có nghĩa mọi dữ liệu của quan hệ cũ phải tự động xuất hiện trong quan hệ mới.
+Transferring contractor data view permissions to the employee account is reviewed separately by the application owner. Being the same person does not mean all data from the old relationship must automatically appear in the new relationship.
 
-### Bước 5: hoàn tất và kiểm tra
+### Step 5: Complete and verify
 
-Sau khi hệ thống đích bắt buộc được đối soát, Mai đăng nhập lại theo luồng được chấp nhận. Quyền được tính từ quan hệ nhân viên hiện hành; các quyền đã hết hạn không quay lại.
+Once mandatory target systems reconcile, Mai logs in fresh via an accepted flow. Permissions compute from the current employee relationship; expired permissions do not return.
 
-Token cũ mang định danh nhà thầu không được tự nhận quyền nhân viên chỉ nhờ alias. Hồ sơ nguồn được giữ theo chính sách dữ liệu và lịch sử, đồng thời không còn là một đường đăng ký hoặc khôi phục độc lập ngoài kế hoạch.
+Old tokens carrying the contractor identifier must not automatically gain employee permissions via the alias. The source profile is retained per data and history policy while ceasing to act as an independent registration or recovery path outside the plan.
 
-## 13. Gộp sai, rollback và unmerge
+## 13. Wrongful merges, rollbacks, and unmerging
 
-Khả năng tách lại phải được xem xét trước khi merge, không đợi đến lúc xảy ra sự cố. Cần biết những thay đổi nào có thể đảo lại bằng dữ liệu đã lưu và những tác động nào không thể đảo ngược tự động.
+Re-splitting capability must be considered before merging, not when an incident occurs. Know which changes are reversible from saved data and which impacts cannot be automatically undone.
 
-Các thông tin hỗ trợ gồm:
+Supporting data includes:
 
-- Hồ sơ và revision trước thay đổi, trong phạm vi được phép lưu.
-- Nguồn gốc của thuộc tính, quyền, liên kết và quan hệ được chuyển.
-- Danh sách hành động ở hệ thống đích cùng kết quả xác nhận.
-- Các thay đổi xảy ra sau merge, để tránh ghi đè dữ liệu mới hợp lệ.
-- Người đề nghị, người phê duyệt và căn cứ của quyết định ban đầu.
+- Pre-change profiles and revisions within permitted storage scope.
+- Provenance of migrated attributes, permissions, links, and relationships.
+- List of target system actions alongside confirmation outcomes.
+- Post-merge changes, to avoid overwriting valid new data.
+- Requester, approvers, and basis of the initial decision.
 
-Nếu phát hiện nghi vấn gộp sai, cần hạn chế các đường truy cập bị ảnh hưởng và đánh giá phạm vi dữ liệu hoặc hành động đã phát sinh. Không chờ hoàn tất toàn bộ phân tích rồi mới xem xét kiểm soát truy cập có thể đang sai.
+If a wrongful merge is suspected, restrict affected access paths and evaluate the scope of exposed data or actions taken. Do not wait until full analysis finishes before reviewing access controls that might be wrong.
 
-Unmerge không nên chỉ phục hồi một bản sao cơ sở dữ liệu cũ. Trong thời gian sau merge có thể đã phát sinh dữ liệu mới, thay đổi quyền hoặc thu hồi thông tin xác thực. Việc tách phải có kế hoạch xác định dữ liệu thuộc chủ thể nào, quyền nào được phép và những đối tượng nào cần được đăng ký lại.
+Unmerging should not merely restore an old database snapshot. Since the merge, new data, permission changes, or credential revocations may have occurred. Splitting requires a plan defining which data belongs to which subject, which permissions are allowed, and which items need re-registration.
 
-Không khôi phục mật khẩu, khóa hoặc phiên đã bị thu hồi chỉ vì chúng từng có trong ảnh chụp trước merge. Những thông tin này cần được xử lý theo trạng thái an ninh hiện hành.
+Never restore revoked passwords, keys, or sessions just because they appeared in a pre-merge snapshot. Handle them per current security state.
 
-Nếu đã có tiết lộ dữ liệu hoặc giao dịch sai, cần xử lý như một sự kiện có tác động thực tế. Unmerge sửa cấu trúc liên kết, không xóa được việc dữ liệu đã bị xem hoặc hành động đã được thực hiện.
+If data disclosure or wrongful transactions occurred, treat it as an incident with real-world impact. Unmerging fixes link structures; it does not erase that data was viewed or actions were executed.
 
-## 14. Nhật ký, quyền riêng tư và vận hành
+## 14. Logging, privacy, and operations
 
-### Giữ lịch sử đúng người thực hiện
+### Keep history tied to the true actor
 
-Nhật ký lịch sử nên giữ định danh người thực hiện và ngữ cảnh gốc. Có thể bổ sung thông tin “định danh này hiện liên quan tới hồ sơ chuẩn nào” cho mục đích tra cứu được phép, nhưng không nên viết lại lịch sử như thể mọi hành động từ trước đều dùng tài khoản chuẩn.
+Historical logs should preserve the acting identifier and original context. Metadata noting "which canonical profile this identifier now links to" can be added for authorized lookup, without rewriting history as though all past actions used the canonical account.
 
-Một bản ghi merge cần cho phép trả lời: ai yêu cầu, ai duyệt, căn cứ nào được dùng, dữ liệu nào đổi, hệ thống đích nào xác nhận và quyền truy cập thay đổi ra sao.
+A merge record should answer: who requested, who approved, which basis was used, which data changed, which target systems confirmed, and how access changed.
 
-Các bản ghi cần được bảo vệ khỏi sửa hoặc xóa trái phép. Khi sửa sai hợp lệ, giữ dấu vết quyết định trước và căn cứ thay đổi, thay vì làm như merge sai chưa từng xảy ra.
+Records must be protected against unauthorized edits or deletion. When validly correcting a mistake, keep a trail of the prior decision and correction basis rather than pretending the wrongful merge never occurred.
 
-### Hạn chế dữ liệu và phạm vi xem xét
+### Minimize data and review scope
 
-Hồ sơ merge có thể chứa thông tin nhận dạng, quan hệ công việc và dữ liệu điều tra nhạy cảm. Người phê duyệt chỉ nên xem phần cần cho nhiệm vụ; không mặc định mọi quản trị viên đều cần toàn bộ bằng chứng.
+Merge cases may contain identifying data, work relationships, and sensitive investigative details. Approvers should view only what is needed for their task; never assume every admin needs all evidence.
 
-Không ghi mật khẩu, OTP, mã khôi phục, API key hoặc token vào kế hoạch và log. Không nhân bản toàn bộ ảnh giấy tờ sang mọi ứng dụng chỉ vì danh tính đã được hợp nhất.
+Never write passwords, OTPs, recovery codes, API keys, or tokens into plans or logs. Never replicate ID photos across all applications merely because identities were consolidated.
 
-Chính sách lưu giữ phải xét cả hồ sơ chuẩn, hồ sơ nguồn, alias, bằng chứng và bản sao ở hệ thống đích. Không dùng merge như một cách bỏ qua yêu cầu bảo vệ hoặc xử lý dữ liệu của từng phạm vi tổ chức.
+Retention policies must cover the canonical profile, source profile, aliases, evidence, and target copies. Never use merging as a way to bypass protection or data disposal rules of individual organizational scopes.
 
-### Đo hiệu quả và phát hiện bất thường
+### Measure effectiveness and detect anomalies
 
-Các chỉ số hữu ích gồm số ứng viên cần xem xét, tỷ lệ merge bị từ chối, số lần kế hoạch phải duyệt lại, số trường hợp gộp sai đã xác nhận và số hệ thống đích chưa đối soát xong.
+Useful metrics include candidates awaiting review, merge rejection rate, plan re-approval frequency, confirmed wrongful merges, and target systems still unreconciled.
 
-Nên theo dõi những thay đổi bất thường sau merge như tăng đặc quyền không có phê duyệt, kênh khôi phục mới ngoài kế hoạch hoặc truy cập từ định danh nguồn đã được chuyển đổi. Những dấu hiệu này cần điều tra trong ngữ cảnh, không phải tự động kết luận người dùng gian lận.
+Monitor post-merge anomalies such as unapproved privilege increases, unplanned new recovery channels, or access from transitioned source identifiers. Investigate these signals in context rather than automatically concluding user fraud.
 
-Không dùng riêng số lượng bản ghi được giảm để đánh giá thành công. Một quy trình xử lý ít hồ sơ hơn nhưng giữ đúng ranh giới danh tính có thể an toàn hơn việc tự động gộp nhiều hồ sơ mà thiếu căn cứ.
+Never measure success solely by record count reduction. A workflow merging fewer profiles while maintaining accurate identity boundaries can be safer than blindly auto-merging many profiles without basis.
 
-## 15. Những lỗi thường gặp và tự kiểm tra
+## 15. Common mistakes and self-check
 
-| Lỗi thiết kế | Hậu quả | Hướng xử lý |
+| Design mistake | Consequence | Mitigation |
 |---|---|---|
-| Merge theo email hoặc tên trùng | Gộp nhầm người hoặc nhầm tổ chức | Tách tìm ứng viên khỏi xác nhận cùng chủ thể |
-| Gộp mọi tài khoản của cùng người | Mất phân tách tài khoản thường, đặc quyền hoặc quan hệ | Xác định rõ tầng dữ liệu và phạm vi cần hợp nhất |
-| Cộng toàn bộ quyền | Tự nâng quyền hoặc giữ quyền đã hết hạn | Tính lại từ nguồn, quan hệ và phê duyệt hiện hành |
-| Chọn nhãn bảo đảm cao nhất | Gán bằng chứng vượt phạm vi thực tế | Giữ nguồn, thời điểm, phương pháp và liên kết của kết quả |
-| Chuyển mọi yếu tố và kênh khôi phục | Tạo đường vào yếu hơn cho tài khoản nhạy cảm | Đánh giá và binding lại theo kế hoạch được duyệt |
-| Alias cũ tự mang quyền hồ sơ chuẩn | Token cũ nhận quyền rộng hơn | Phân biệt tra cứu lịch sử với quyết định truy cập |
-| Bỏ lệnh đình chỉ khi chọn hồ sơ hoạt động | Vượt kiểm soát an ninh hoặc vòng đời | Giữ các hạn chế còn áp dụng theo đúng phạm vi |
-| Viết lại toàn bộ tác giả lịch sử | Mất căn cứ kiểm toán | Giữ định danh và ngữ cảnh gốc, bổ sung liên hệ có kiểm soát |
-| Báo hoàn tất khi ứng dụng đích còn lỗi | Trạng thái phân tán không nhất quán | Theo dõi tác vụ, xử lý lặp và đối soát |
-| Unmerge bằng phục hồi mọi dữ liệu cũ | Ghi đè thay đổi mới hoặc hồi sinh bí mật đã thu hồi | Lập kế hoạch tách dựa trên nguồn gốc và trạng thái hiện hành |
+| Merging on matching email or name | Merging wrong people or organizations | Separate candidate finding from same-subject confirmation |
+| Merging all accounts of one person | Loss of separation between regular, privileged, or relationship accounts | Clarify exact data layers and scope to consolidate |
+| Unioning all permissions | Self-escalation or retaining expired permissions | Recompute from current sources, relationships, and approvals |
+| Picking the highest assurance label | Attributing evidence beyond actual scope | Preserve source, timestamp, method, and result binding |
+| Migrating all factors and recovery channels | Creating a weaker path into sensitive accounts | Evaluate and re-bind per approved plan |
+| Old aliases inherit canonical profile rights | Old tokens receive broader rights | Separate historical lookup from access decisions |
+| Dropping holds when choosing active profile | Bypassing security or lifecycle controls | Preserve applicable restrictions in exact scope |
+| Rewriting all historical authorship | Loss of audit evidence | Keep original identifier and context, add controlled links |
+| Reporting complete while target apps error | Inconsistent distributed state | Track jobs, handle retries, and reconcile |
+| Unmerging by restoring all old data | Overwriting new changes or reviving revoked secrets | Build split plan based on provenance and current state |
 
-**Tình huống 1: hai tài khoản có cùng email đã được xác minh. Có đủ để merge không?**
+**Scenario 1: Two accounts share the same verified email. Is that enough to merge?**
 
-Chưa thể kết luận. Cần biết email được nguồn nào xác minh, có thể được cấp lại hay không, hai hồ sơ thuộc phạm vi nào và chính sách yêu cầu căn cứ gì. Xác minh email không tự chứng minh đầy đủ cùng một chủ thể.
+Inconclusive. Know which source verified the email, whether it can be reassigned, which scopes the profiles belong to, and what policy requires. Email verification does not by itself fully prove the same subject.
 
-**Tình huống 2: một hồ sơ có quyền quản trị, hồ sơ kia có phương thức đăng nhập thuận tiện hơn. Có thể gộp cả quyền và phương thức không?**
+**Scenario 2: One profile holds admin permissions while the other has a more convenient login method. Can permissions and methods be merged?**
 
-Không tự động. Đây là thay đổi đường truy cập vào đặc quyền. Cần đánh giá sự tách biệt tài khoản, mức bảo đảm, nguồn đăng ký yếu tố và phê duyệt quyền; có thể phải giữ tài khoản quản trị riêng.
+Not automatically. That alters the access path to privileges. Evaluate account separation, assurance levels, factor registration sources, and permission approvals; keeping the admin account separate may be required.
 
-**Tình huống 3: hồ sơ nguồn bị đình chỉ, hồ sơ chuẩn đang hoạt động. Có thể bỏ trạng thái nguồn không?**
+**Scenario 3: The source profile is suspended while the canonical profile is active. Can the source status be ignored?**
 
-Không chỉ từ nhãn trạng thái. Phải đánh giá căn cứ và phạm vi đình chỉ. Các hạn chế vẫn áp dụng cho chủ thể hoặc quan hệ liên quan phải tiếp tục có hiệu lực.
+Not solely from status labels. Evaluate the hold's basis and scope. Restrictions still applying to the subject or relevant relationship must remain effective.
 
-**Tình huống 4: hệ thống đã tạo alias nên token mang subject cũ có thể dùng quyền mới không?**
+**Scenario 4: The system created an alias, so can a token carrying the old subject use new permissions?**
 
-Không nên suy ra như vậy. Token và phiên phải được kiểm tra theo chính sách chuyển đổi, thu hồi và quyền hiện hành. Alias phục vụ liên hệ dữ liệu không phải một sự phê duyệt cấp quyền.
+Do not infer that. Tokens and sessions must be evaluated under transition, revocation, and current permission policies. Aliases serve data correlation, not permission approval.
 
-**Tình huống 5: merge đã chuyển nhầm dữ liệu và sau đó được tách lại. Có thể coi sự cố đã được xóa hoàn toàn không?**
+**Scenario 5: A merge mis-transferred data and was later unmerged. Can the incident be considered completely erased?**
 
-Không. Cần xác định dữ liệu đã được xem, hành động đã phát sinh và hệ thống nào còn giữ bản sao hoặc liên kết sai. Tách lại là một phần khắc phục, không đảo ngược mọi tác động đã xảy ra.
+No. Assess what data was viewed, what actions occurred, and which systems retain bad copies or links. Splitting is part of remediation, not a reversal of every realized impact.
 
-Một thiết kế identity merge đầy đủ phải chứng minh được vì sao các hồ sơ cùng chủ thể, phạm vi nào được hợp nhất và từng đường truy cập được xử lý ra sao. Hồ sơ chuẩn, quyền, phương thức xác thực, hạn chế và lịch sử cần được quản lý theo căn cứ riêng để việc giảm trùng lặp không làm mất ranh giới bảo vệ của IAM.
+A complete identity merge design must prove why profiles represent the same subject, which scope is consolidated, and how each access path is handled. Canonical profiles, permissions, authentication methods, restrictions, and history must each be governed on their own basis so deduplication never erodes IAM protective boundaries.

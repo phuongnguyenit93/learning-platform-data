@@ -1,157 +1,157 @@
-# Đặt mục tiêu và phạm vi cho lab network security
+# Setting Objectives and Scope for a Network Security Lab
 
-## 1. Bối cảnh: vì sao cần xác định mục tiêu trước khi dựng lab?
+## 1. Context: Why Define Objectives Before Building a Lab?
 
-Trong chương **Dự án thực hành bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**, nhiệm vụ đầu tiên không phải cài firewall hoặc chạy công cụ, mà là trả lời rõ: **lab được tạo để kiểm chứng năng lực bảo mật nào, trên tài sản nào, với giới hạn an toàn và bằng chứng hoàn thành ra sao?**
+In the **Network Security Lab Project** chapter of the **SECURITY_NETWORK_SECURITY** module, the first task is not installing a firewall or running a tool, but clearly answering: **which security capability is the lab created to verify, on which assets, under what safety boundaries, and with what completion evidence?**
 
-Một lab network security có thể phục vụ nhiều chủ đề: phân đoạn VLAN/VRF, firewall và ACL, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, Wi-Fi, hạ tầng cloud, phân tích lưu lượng, mô hình hóa mối đe dọa, giám sát xâm nhập và thiết kế kiến trúc phòng thủ. Nếu đưa tất cả vào cùng một môi trường mà không xác định trọng tâm, người học rất dễ dành phần lớn thời gian xử lý kết nối, cấu hình công cụ hoặc chạy các phép thử không dẫn đến kết luận kiểm chứng được.
+A network security lab can serve many topics: VLAN/VRF segmentation, firewalls and ACLs, VPN, IDS/IPS, connection authentication, DNS protection, Wi-Fi, cloud infrastructure, traffic analysis, threat modeling, intrusion monitoring, and defensive architecture design. If you put everything into a single environment without defining a focus, learners will easily spend most of their time troubleshooting connectivity, configuring tools, or running tests that do not lead to verifiable conclusions.
 
-**Lab tốt là môi trường được kiểm soát để kiểm tra giả thuyết.** Ví dụ: “Máy ở vùng Guest không được mở TCP/22 tới máy quản trị, trong khi bastion được phép truy cập SSH và hệ thống log ghi nhận đúng hai hành vi.” Câu này xác định được ranh giới, hành vi mong đợi và bằng chứng; khác với mục tiêu mơ hồ “học firewall”.
+**A good lab is a controlled environment for testing hypotheses.** For example: “A machine in the Guest zone must not open TCP/22 to the management machine, while the bastion is permitted SSH access and the logging system records both behaviors accurately.” This statement defines the boundary, expected behavior, and evidence; it differs from the vague goal of “learning firewall”.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **mục tiêu học tập, yêu cầu kiểm soát, phạm vi, điều kiện giả định, ngoại lệ và tiêu chí nghiệm thu**.
-2. Viết mục tiêu theo nguyên tắc **SMART**, liên kết mỗi mục tiêu với một hoặc nhiều ca kiểm thử an toàn.
-3. Chọn số vùng mạng, tài sản, công nghệ và hành vi mô phỏng vừa đủ để chứng minh mục tiêu.
-4. Xác định **in-scope, out-of-scope, rules of engagement (ROE)** và trách nhiệm phê duyệt.
-5. Thiết kế topology lab cô lập, ma trận traffic, nguồn telemetry và cơ chế phục hồi.
-6. Ước lượng thời gian, công sức, phụ thuộc, rủi ro và mức ưu tiên khi nguồn lực hạn chế.
-7. Chuẩn bị **Lab Charter, Scope Register, Test Matrix, Evidence Plan, Risk Register và Exit Criteria**.
-8. Biết khi nào cần thu hẹp, tạm dừng, thay đổi hoặc kết thúc lab mà không tự mở rộng phạm vi.
+1. Distinguish **learning objectives, security control objectives, scope, assumptions, exclusions/exceptions, and acceptance (exit) criteria**.
+2. Write objectives following the **SMART** principle, linking each objective to one or more safe test cases.
+3. Choose just enough network zones, assets, technologies, and simulated behaviors to prove the objectives.
+4. Define **in-scope, out-of-scope, rules of engagement (ROE)**, and approval responsibilities.
+5. Design an isolated lab topology, traffic matrix, telemetry sources, and recovery mechanisms.
+6. Estimate time, effort, dependencies, risks, and priority levels when resources are limited.
+7. Prepare a **Lab Charter, Scope Register, Test Matrix, Evidence Plan, Risk Register, and Exit Criteria**.
+8. Know when to narrow, pause, change, or conclude a lab without unilaterally expanding scope.
 
-> **Nguyên tắc cốt lõi:** mục tiêu quyết định phạm vi; phạm vi quyết định topology và công cụ; các bài kiểm thử và bằng chứng quyết định kết quả đạt hay chưa đạt. Không thực hiện quy trình ngược lại chỉ vì có sẵn một công cụ.
+> **Core principle:** objectives determine scope; scope determines topology and tools; test cases and evidence determine pass or fail results. Do not reverse the process simply because a tool is available.
 
-## 2. Thuật ngữ và các quyết định phải ghi thành văn bản
+## 2. Terminology and Decisions That Must Be Documented
 
-### 2.1. Mục tiêu, phạm vi và tiêu chí thành công khác nhau thế nào?
+### 2.1. How Do Objectives, Scope, and Success Criteria Differ?
 
-| Thuật ngữ | Câu hỏi nó trả lời | Ví dụ cụ thể |
+| Term | Question It Answers | Concrete Example |
 |---|---|---|
-| **Learning objective** | Người học sẽ hiểu hoặc thực hiện được điều gì? | Phân biệt luồng USER → APP được phép với USER → MGMT bị cấm |
-| **Security control objective** | Biện pháp phòng vệ phải bảo đảm điều gì? | Guest không truy cập management plane |
-| **Scope** | Những tài sản, mạng, dịch vụ, giao thức và thời điểm nào được dùng? | Ba VM trong mạng 10.88.0.0/16 của lab cô lập |
-| **Out-of-scope** | Điều gì tuyệt đối không được thử hoặc sửa? | Production, mạng công cộng, máy người khác, dữ liệu thật |
-| **Assumption** | Điều gì tạm được coi là đúng và cần xác minh? | Firewall ảo hỗ trợ stateful policy và log DENY |
-| **Dependency** | Thành phần nào phải có trước khi bắt đầu? | DNS lab, gateway, NTP, quyền truy cập console |
-| **Test case** | Sẽ tạo/đọc sự kiện nào để kiểm tra? | Từ Client-G thử đúng một kết nối SSH tới Mgmt01 |
-| **Evidence** | Dựa vào đâu kết luận kết quả? | Client output, firewall rule hit, capture và log máy đích |
-| **Exit criteria** | Khi nào hoàn thành hoặc dừng? | Test bắt buộc đạt; mọi FAIL/NOT RUN được giải trình |
-| **Risk acceptance** | Rủi ro còn lại nào được chủ sở hữu chấp nhận? | Chưa kiểm thử IPv6 vì toàn bộ VM lab chỉ bật IPv4 |
+| **Learning objective** | What will the learner understand or be able to perform? | Distinguish permitted USER → APP flow from forbidden USER → MGMT |
+| **Security control objective** | What must the defensive control guarantee? | Guest cannot access the management plane |
+| **Scope** | Which assets, networks, services, protocols, and timeframes are used? | Three VMs in the 10.88.0.0/16 network of the isolated lab |
+| **Out-of-scope** | What must absolutely not be tested or modified? | Production, public networks, other people's machines, real data |
+| **Assumption** | What is temporarily assumed true and needs verification? | Virtual firewall supports stateful policy and DENY logging |
+| **Dependency** | Which components must be present before starting? | Lab DNS, gateway, NTP, console access |
+| **Test case** | Which event will be generated/read to verify? | From Client-G, attempt exactly one SSH connection to Mgmt01 |
+| **Evidence** | On what basis is the result concluded? | Client output, firewall rule hit, capture, and target machine logs |
+| **Exit criteria** | When is the lab completed or stopped? | Mandatory tests pass; all FAIL/NOT RUN items are explained |
+| **Risk acceptance** | Which remaining risk is accepted by the owner? | IPv6 is not tested because all lab VMs only enable IPv4 |
 
-**Đích cuối cùng của lab** không phải “mọi công cụ chạy được”, mà là một tập phát hiện có thể trình bày, tái lập và phản biện.
+**The ultimate destination of a lab** is not “every tool runs”, but a set of findings that can be presented, reproduced, and peer-reviewed.
 
-### 2.2. Những sai lầm do định nghĩa mục tiêu quá rộng
+### 2.2. Mistakes Caused by Overly Broad Objectives
 
-- “Mô phỏng tất cả các cuộc tấn công mạng”: không xác định cách đo, độ phủ hay điều kiện dừng.
-- “Cài càng nhiều công cụ càng tốt”: công cụ có nhưng chưa biết nó phát hiện hoặc chặn gì.
-- “Chạy scan để xem hệ thống có an toàn không”: không có giả thuyết, phạm vi mục tiêu và tiêu chí đánh giá.
-- “Không ping được tức là firewall an toàn”: ICMP không đại diện cho SSH, HTTPS, UDP hoặc IPv6.
-- “IDS báo alert nghĩa là đã có sự cố”: alert có thể là false positive, log replay hoặc hành vi có phê duyệt.
-- “Lab nằm trên laptop nên không cần ROE”: cấu hình bridge, route, VPN hoặc DNS có thể đưa traffic ra ngoài thiết bị thật.
+- “Simulate all cyberattacks”: fails to define measurement, coverage, or stop conditions.
+- “Install as many tools as possible”: tools exist without knowing what they detect or block.
+- “Run a scan to see if the system is secure”: lacks a hypothesis, target scope, and evaluation criteria.
+- “Cannot ping means the firewall is secure”: ICMP does not represent SSH, HTTPS, UDP, or IPv6.
+- “IDS raises an alert means an incident occurred”: an alert may be a false positive, log replay, or approved behavior.
+- “The lab is on a laptop so no ROE is needed”: bridge, route, VPN, or DNS configuration can leak traffic outside to real devices.
 
-Thay các câu trên bằng mục tiêu có chủ thể, hành vi, giới hạn và nguồn chứng cứ.
+Replace those statements with objectives that have a subject, behavior, boundary, and evidence source.
 
-## 3. Từ nhu cầu học tập đến bài toán có thể kiểm chứng
+## 3. From Learning Needs to a Verifiable Problem
 
-### 3.1. Quy trình chuyển đổi nhu cầu thành mục tiêu
+### 3.1. Process for Converting Needs into Objectives
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu học / rủi ro cần hiểu"] --> B["Tài sản và ranh giới tin cậy"]
-    B --> C["Yêu cầu bảo vệ"]
-    C --> D["Giả thuyết có thể kiểm thử"]
-    D --> E["Topology + công cụ tối thiểu"]
+    A["Learning need / risk to understand"] --> B["Assets and trust boundaries"]
+    B --> C["Protection requirements"]
+    C --> D["Testable hypothesis"]
+    D --> E["Minimal topology + tools"]
     E --> F["Positive / negative tests"]
     F --> G["Log, packet, metric, evidence"]
-    G --> H{"Kết quả có đủ chứng cứ?"}
-    H -->|Có| I["PASS / FAIL có lý do"]
-    H -->|Chưa| J["INCONCLUSIVE / bổ sung dữ liệu"]
-    I --> K["Báo cáo và bài học"]
+    G --> H{"Is evidence sufficient for result?"}
+    H -->|Yes| I["PASS / FAIL with justification"]
+    H -->|Not yet| J["INCONCLUSIVE / collect additional data"]
+    I --> K["Report and lessons learned"]
     J --> K
 ~~~
 
-Ví dụ xuất phát từ nhu cầu “học bảo vệ mạng quản trị”:
+Example starting from the need “learn to protect the management network”:
 
-1. **Rủi ro:** máy người dùng bị chiếm quyền có thể mở kết nối tới SSH của router.
-2. **Tài sản:** một client USER, một thiết bị MGMT mô phỏng và một firewall giữa hai zone.
-3. **Yêu cầu:** USER → MGMT:22 bị chặn; ADMIN-BASTION → MGMT:22 được phép.
-4. **Giả thuyết:** sau khi áp default deny và allow hẹp, test TCP/22 từ USER không tới được đích vì rule firewall DENY.
-5. **Bài kiểm thử:** kiểm tra cả USER (negative) và bastion (positive), từ IP đúng zone.
-6. **Bằng chứng:** rule ID, 5-tuple, action, timestamp, client result và trạng thái SSH server.
-7. **Kết luận:** PASS/FAIL/INCONCLUSIVE theo dữ liệu, không dựa trên cảm giác “đã cấu hình xong”.
+1. **Risk:** a compromised user machine can open a connection to the router's SSH.
+2. **Assets:** one USER client, one simulated MGMT device, and one firewall between the two zones.
+3. **Requirement:** USER → MGMT:22 is blocked; ADMIN-BASTION → MGMT:22 is allowed.
+4. **Hypothesis:** after applying default deny and a narrow allow, a TCP/22 test from USER does not reach the target because of the firewall DENY rule.
+5. **Test case:** test both USER (negative) and bastion (positive), from IPs in the correct zones.
+6. **Evidence:** rule ID, 5-tuple, action, timestamp, client result, and SSH server state.
+7. **Conclusion:** PASS/FAIL/INCONCLUSIVE based on data, not based on a feeling of “configuration is done”.
 
-### 3.2. Áp dụng SMART cho mục tiêu thực hành
+### 3.2. Applying SMART to Practical Objectives
 
-SMART giúp tránh yêu cầu khó kiểm tra:
+SMART helps avoid requirements that are hard to verify:
 
-- **S – Specific:** nói rõ biện pháp, nguồn, đích, giao thức và điều kiện.
-- **M – Measurable:** định nghĩa quan sát và tiêu chí đạt; không chỉ nói “hiểu tốt hơn”.
-- **A – Achievable:** phù hợp số VM, tài nguyên, kiến thức và thời lượng.
-- **R – Relevant:** gắn trực tiếp năng lực bảo mật mạng muốn rèn luyện.
-- **T – Time-bound:** có mốc bàn giao, cửa sổ thực hiện và thời gian review.
+- **S – Specific:** clearly state the control, source, destination, protocol, and conditions.
+- **M – Measurable:** define observations and pass criteria; do not merely say “better understanding”.
+- **A – Achievable:** matches the number of VMs, resources, knowledge, and duration.
+- **R – Relevant:** directly tied to the network security capability to practice.
+- **T – Time-bound:** has delivery milestones, execution windows, and review time.
 
-Ví dụ:
+Example:
 
-**Mơ hồ:** “Nắm vững IDS/IPS”.
+**Vague:** “Master IDS/IPS”.
 
-**Đo được:** “Trong một buổi lab đã phê duyệt, nạp ba bộ sự kiện tổng hợp gồm truy cập hợp lệ, truy cập trái chính sách và tình huống nhiễu vào hệ thống giám sát; người học xác định đúng ít nhất hai tình huống cần điều tra, giải thích trường hợp không đủ chứng cứ và lưu đường dẫn log theo Test ID.”
+**Measurable:** “In an approved lab session, replay three synthetic event sets containing legitimate access, policy-violating access, and noise scenarios into the monitoring system; the learner correctly identifies at least two scenarios requiring investigation, explains cases with insufficient evidence, and stores log paths by Test ID.”
 
-Cần phân biệt hai loại thước đo:
+Two types of metrics must be distinguished:
 
-- **Thước đo học tập:** người học lý giải được vì sao test PASS/FAIL, biết sửa sai và báo cáo.
-- **Thước đo hệ thống:** policy thực thi đúng; resolver trả lời; sensor có log; alert xuất hiện theo kỳ vọng.
+- **Learning metrics:** the learner can explain why a test PASS/FAILs, knows how to remediate, and can report.
+- **System metrics:** policy enforces properly; resolver answers; sensor has logs; alerts appear as expected.
 
-Có thể hệ thống chạy đúng nhưng người học chưa hiểu; cũng có thể người học điều tra đúng một trường hợp FAIL và vẫn đạt năng lực phân tích.
+It is possible that the system runs properly while the learner does not yet understand; it is also possible that the learner correctly investigates a FAIL case and still achieves analytical competency.
 
-## 4. Xếp ưu tiên mục tiêu theo giá trị và nguồn lực
+## 4. Prioritizing Objectives by Value and Resources
 
-Một lab đầu tiên không nhất thiết dựng đủ mọi công nghệ cùng lúc. Nên có **mục tiêu bắt buộc (must-have)**, **mục tiêu mở rộng (should-have/could-have)** và những yêu cầu hoãn lại.
+A first lab does not need to build every technology at once. There should be **mandatory objectives (must-have)**, **extended objectives (should-have/could-have)**, and deferred requirements.
 
-| ID | Năng lực | Mục tiêu tối thiểu có thể đo | Ưu tiên |
+| ID | Capability | Minimum Measurable Objective | Priority |
 |---|---|---|---|
-| OBJ-01 | Phân vùng mạng | USER, APP, MGMT, GUEST có subnet/zone và route rõ ràng | Must |
-| OBJ-02 | Firewall / ACL | Luồng HTTPS hợp lệ được phép, SSH từ USER tới MGMT bị chặn và có log | Must |
-| OBJ-03 | DNS | Client hỏi resolver lab được phép; tên không tồn tại có phản hồi/RCODE giải thích được | Must |
-| OBJ-04 | Quan sát lưu lượng | Gắn được Test ID với client, firewall và service log hoặc PCAP | Must |
-| OBJ-05 | IDS/NDR | Nhận một bộ log tổng hợp gồm tình huống đáng ngờ và false positive | Should |
-| OBJ-06 | VPN | Tài khoản lab qua VPN riêng được phép đi đến bastion, guest không được vào MGMT | Should |
-| OBJ-07 | Xác thực | Có user/role giả lập và ghi nhận login thành công/thất bại | Should |
-| OBJ-08 | Wi-Fi | So sánh SSID/GUEST mapping, isolation và lỗi 802.1X bằng log lab/simulator | Could |
-| OBJ-09 | Cloud | VPC/VNet sandbox mô phỏng hoặc triển khai zone APP riêng có flow log | Could |
-| OBJ-10 | Threat modeling | Có một trust-boundary diagram và ít nhất ba tình huống rủi ro | Must |
-| OBJ-11 | Incident response | Triage một alert, phân biệt fact/hypothesis và viết ticket | Should |
-| OBJ-12 | Automation/retest | Lặp lại ma trận test sau khi đổi một rule và so với baseline | Could |
+| OBJ-01 | Network segmentation | USER, APP, MGMT, GUEST have clear subnets/zones and routes | Must |
+| OBJ-02 | Firewall / ACL | Valid HTTPS flow is allowed; SSH from USER to MGMT is blocked and logged | Must |
+| OBJ-03 | DNS | Client queries the permitted lab resolver; non-existent names have explainable responses/RCODEs | Must |
+| OBJ-04 | Traffic visibility | Can correlate Test ID across client, firewall, and service logs or PCAP | Must |
+| OBJ-05 | IDS/NDR | Ingests a synthetic log set containing suspicious cases and false positives | Should |
+| OBJ-06 | VPN | Lab account via dedicated VPN is allowed to bastion; guest is barred from MGMT | Should |
+| OBJ-07 | Authentication | Has simulated users/roles and logs successful/failed logins | Should |
+| OBJ-08 | Wi-Fi | Compares SSID/GUEST mapping, isolation, and 802.1X errors using lab/simulator logs | Could |
+| OBJ-09 | Cloud | Simulated VPC/VNet sandbox or deploys a separate APP zone with flow logs | Could |
+| OBJ-10 | Threat modeling | Has one trust-boundary diagram and at least three risk scenarios | Must |
+| OBJ-11 | Incident response | Triages an alert, distinguishes fact/hypothesis, and writes a ticket | Should |
+| OBJ-12 | Automation/retest | Repeats the test matrix after changing a rule and compares against baseline | Could |
 
-Các mức trên là đề xuất cho **lab học tập**, không phải tiêu chuẩn vận hành production. Nếu chỉ có một máy cá nhân, ưu tiên mạng ảo + firewall + client + ứng dụng mẫu + logging trước, rồi bổ sung chức năng nếu không phá vỡ baseline.
+These levels are recommendations for a **learning lab**, not production operating standards. If only a personal machine is available, prioritize virtual network + firewall + client + sample app + logging first, then add capabilities if they do not break the baseline.
 
-### 4.1. Một quy tắc giới hạn độ phức tạp
+### 4.1. A Rule to Limit Complexity
 
-Mỗi thành phần thêm vào phải trả lời được: **Nó phục vụ mục tiêu nào, test nào và bằng chứng nào?** Nếu chưa trả lời được, đưa vào danh sách tùy chọn thay vì scope hiện tại.
+Every added component must answer: **Which objective, which test, and which evidence does it serve?** If that cannot be answered yet, place it in the optional list instead of the current scope.
 
-## 5. Xây danh mục tài sản và ranh giới tin cậy
+## 5. Building the Asset Inventory and Trust Boundaries
 
-### 5.1. Danh mục tài sản mẫu cho lab
+### 5.1. Sample Asset Inventory for the Lab
 
-Địa chỉ sau là IP riêng dùng **chỉ trong lab cô lập**; không lấy IP từ mạng thật và không tự quảng bá chúng ra production.
+The following addresses are private IPs used **only within the isolated lab**; do not take IPs from real networks and do not advertise them to production.
 
-| ID | Tên tài sản | Vùng | Địa chỉ ví dụ | Vai trò và dữ liệu |
+| ID | Asset Name | Zone | Example Address | Role and Data |
 |---|---|---|---|---|
-| AS-01 | FW-LAB | Gateway các zone | Gateway từng subnet 10.88.x.1 | Policy, NAT, log, route |
-| AS-02 | USER-01 | USER | 10.88.10.25/24 | Máy tạo test traffic được phép |
-| AS-03 | GUEST-01 | GUEST | 10.88.20.25/24 | Nguồn negative test |
-| AS-04 | APP-01 | APP | 10.88.30.10/24 | Web HTTPS lab, health endpoint |
-| AS-05 | DB-01 | DATA | 10.88.40.10/24 | Dữ liệu giả lập, service test |
-| AS-06 | MGMT-01 | MGMT | 10.88.90.11/24 | SSH quản trị mock device |
-| AS-07 | BASTION-01 | ADMIN | 10.88.91.10/24 | Nguồn quản trị được phê duyệt |
-| AS-08 | DNS-01 | SHARED | 10.88.60.53/24 | Resolver/zone chỉ dùng trong lab |
-| AS-09 | LOG-01 | SHARED | 10.88.60.10/24 | Syslog/SIEM giả lập, evidence |
-| AS-10 | VPN-CLIENT | VPN-LAB | 10.88.70.25/24 | Nguồn test VPN nếu có |
-| AS-11 | CLOUD-APP | CLOUD-OPT | 10.89.30.10/24 | Tùy chọn sandbox cloud/VM network |
-| AS-12 | Host hypervisor | HOST/CONTROL | Không cấp IP test mặc định | Quản lý vòng đời VM, bảo vệ dữ liệu lab |
+| AS-01 | FW-LAB | Zone gateways | Gateway of each subnet 10.88.x.1 | Policy, NAT, logs, routing |
+| AS-02 | USER-01 | USER | 10.88.10.25/24 | Machine generating permitted test traffic |
+| AS-03 | GUEST-01 | GUEST | 10.88.20.25/24 | Negative test source |
+| AS-04 | APP-01 | APP | 10.88.30.10/24 | Lab HTTPS web service, health endpoint |
+| AS-05 | DB-01 | DATA | 10.88.40.10/24 | Synthetic data, service test |
+| AS-06 | MGMT-01 | MGMT | 10.88.90.11/24 | Administrative SSH mock device |
+| AS-07 | BASTION-01 | ADMIN | 10.88.91.10/24 | Approved administrative source |
+| AS-08 | DNS-01 | SHARED | 10.88.60.53/24 | Resolver/zone used only in lab |
+| AS-09 | LOG-01 | SHARED | 10.88.60.10/24 | Simulated Syslog/SIEM, evidence |
+| AS-10 | VPN-CLIENT | VPN-LAB | 10.88.70.25/24 | VPN test source if present |
+| AS-11 | CLOUD-APP | CLOUD-OPT | 10.89.30.10/24 | Optional cloud/VM network sandbox |
+| AS-12 | Host hypervisor | HOST/CONTROL | No default test IP assigned | VM lifecycle management, lab data protection |
 
-**Nguyên tắc inventory:** mỗi asset có ID, owner, địa chỉ, role, credential quản lý riêng, phiên bản nếu cần, mốc tạo/xóa, kết nối được phép và tiêu chí khôi phục. Không dùng tài khoản sản xuất hoặc sao chép dữ liệu khách hàng vào các VM.
+**Inventory principle:** each asset has an ID, owner, address, role, dedicated management credentials, version if needed, creation/deletion milestones, permitted connections, and recovery criteria. Do not use production accounts or copy customer data into the VMs.
 
-### 5.2. Topology mục tiêu
+### 5.2. Target Topology
 
 ~~~mermaid
 flowchart LR
@@ -167,317 +167,317 @@ flowchart LR
     U -. "local resolver query" .-> F
 ~~~
 
-Mọi đường trong hình chỉ thể hiện kết nối logic qua ranh giới kiểm soát; **không đồng nghĩa mọi kết nối đều được phép**. Những luồng cụ thể được quyết định bởi ma trận ở phần sau.
+All lines in the diagram only represent logical connectivity across control boundaries; **this does not mean all connections are permitted**. Specific flows are determined by the matrix in a later section.
 
-**Cô lập mạng lab** không chỉ là đặt tên subnet khác. Phải kiểm tra cấu hình virtual switch: host-only/internal network, vNIC, default route, NAT, bridge, adapter USB/Wi-Fi và VPN trên máy chủ. Một adapter vô tình bridge vào mạng công ty có thể làm mọi giả định về tính cô lập trở nên sai.
+**Lab network isolation** is not just naming different subnets. You must inspect virtual switch configuration: host-only/internal network, vNIC, default route, NAT, bridge, USB/Wi-Fi adapters, and VPN on the host machine. An adapter accidentally bridged to the corporate network can invalidate all isolation assumptions.
 
-### 5.3. Mô hình tin cậy
+### 5.3. Trust Model
 
-| Ranh giới | Mối quan tâm | Kiểm soát dự kiến |
+| Boundary | Concern | Expected Control |
 |---|---|---|
-| USER → APP | Chỉ ứng dụng đã công bố | Firewall allow TCP/443, HTTPS và authorization |
-| USER → DATA | Không truy cập dữ liệu trực tiếp | Firewall deny, app là trung gian |
-| USER/GUEST → MGMT | Không được quản trị thiết bị | Default deny và local-in/management ACL |
-| ADMIN → MGMT | Người được phép mới đăng nhập | Bastion, tài khoản lab, SSH và audit |
-| Client → DNS | Dùng resolver nội bộ | DNS01, firewall egress và query log |
-| APP → DATA | Chỉ ứng dụng cần thiết | Allow theo IP/service có owner |
-| Lab → host/Internet | Không rò route hoặc dữ liệu | Virtual switch isolation, outbound deny |
+| USER → APP | Only published applications | Firewall allow TCP/443, HTTPS, and authorization |
+| USER → DATA | No direct data access | Firewall deny; app acts as intermediary |
+| USER/GUEST → MGMT | No device administration allowed | Default deny and local-in/management ACL |
+| ADMIN → MGMT | Only authorized personnel may log in | Bastion, lab accounts, SSH, and audit |
+| Client → DNS | Use internal resolver | DNS01, firewall egress, and query logging |
+| APP → DATA | Only required applications | Allow by IP/service with owner |
+| Lab → host/Internet | No route or data leakage | Virtual switch isolation, outbound deny |
 
-## 6. Chốt phạm vi: in-scope, out-of-scope và vùng phụ thuộc
+## 6. Locking Down Scope: In-Scope, Out-of-Scope, and Dependency Zones
 
-### 6.1. In-scope được định nghĩa theo năm chiều
+### 6.1. In-Scope Defined Across Five Dimensions
 
-Không chỉ liệt kê IP; cần nêu **đúng**:
+Do not merely list IPs; you must **explicitly state**:
 
-1. **Tài sản:** VM, vNIC, virtual switch, firewall ảo, DNS mock, collector và tài khoản lab.
-2. **Vùng:** USER, GUEST, APP, DATA, MGMT, SHARED, ADMIN; vùng tùy chọn ghi rõ.
-3. **Đường traffic:** cặp nguồn–đích, direction, TCP/UDP, port, dịch vụ và trạng thái kết nối.
-4. **Thời gian:** khung giờ được thực hiện, mốc thu baseline và hạn dọn dẹp.
-5. **Hoạt động:** cấu hình lab, test traffic lượng nhỏ, đọc log, phân tích PCAP, đổi rule thử nghiệm, rollback và viết báo cáo.
+1. **Assets:** VMs, vNICs, virtual switches, virtual firewall, mock DNS, collector, and lab accounts.
+2. **Zones:** USER, GUEST, APP, DATA, MGMT, SHARED, ADMIN; optional zones clearly noted.
+3. **Traffic paths:** source–destination pairs, direction, TCP/UDP, port, service, and connection state.
+4. **Time:** authorized execution window, baseline capture milestone, and cleanup deadline.
+5. **Activities:** lab configuration, low-volume traffic testing, log reading, PCAP analysis, experimental rule changes, rollback, and report writing.
 
-Ví dụ phạm vi cho phiên đầu: chỉ có USER-01, GUEST-01, APP-01, MGMT-01, DNS-01, FW-LAB và LOG-01; cloud và Wi-Fi để giai đoạn sau. Cách chia này giảm đồng thời chi phí, sai sót routing và nguồn gây false positive.
+Example scope for the first session: only USER-01, GUEST-01, APP-01, MGMT-01, DNS-01, FW-LAB, and LOG-01; leave cloud and Wi-Fi for a later phase. This division simultaneously reduces cost, routing errors, and sources of false positives.
 
-### 6.2. Out-of-scope phải nêu tường minh
+### 6.2. Out-of-Scope Must Be Stated Explicitly
 
-| Loại ngoài phạm vi | Quy định minh họa |
+| Out-of-Scope Category | Illustrative Rule |
 |---|---|
-| Mạng production | Không kết nối, định tuyến, quét, gửi traffic hoặc sửa policy |
-| Thiết bị không thuộc sở hữu lab | Không cấu hình hoặc đăng nhập |
-| Internet và tài nguyên bên thứ ba | Không sử dụng làm đích thử nếu chưa có sự cho phép riêng |
-| Dữ liệu thật | Không sao chép thông tin người dùng, log có bí mật, token hoặc mật khẩu production |
-| Hành vi xâm nhập thực | Không chạy malware, persistence, thu credential, exfiltration, khai thác lỗ hổng ngoài nhu cầu học |
-| DDoS và stress diện rộng | Không flood, không tạo lưu lượng làm cạn tài nguyên hạ tầng chung |
-| Chuyển tiếp sang mạng host | Không bật bridge/forwarding khiến lab trở thành điểm trung chuyển |
-| Thay đổi ngoài cửa sổ | Không tự kéo dài bài test hoặc mở rộng thêm subnet khi chưa duyệt |
+| Production networks | Do not connect, route, scan, send traffic, or modify policies |
+| Devices not owned by the lab | Do not configure or log in |
+| Internet and third-party resources | Do not use as test targets without separate authorization |
+| Real data | Do not copy user data, logs with secrets, tokens, or production passwords |
+| Real intrusion behavior | Do not run malware, persistence, credential harvesting, exfiltration, or exploit vulnerabilities beyond learning needs |
+| DDoS and broad stress testing | Do not flood, do not generate traffic that exhausts shared infrastructure resources |
+| Forwarding to the host network | Do not enable bridging/forwarding that turns the lab into a transit point |
+| Changes outside the window | Do not unilaterally extend tests or add subnets without approval |
 
-Dù một địa chỉ nằm trong dải RFC 1918, **điều đó không tự cho phép kiểm thử**. Dải nội bộ có thể thuộc doanh nghiệp, VPN hoặc cloud khác. Quyền thử nghiệm dựa trên sở hữu và phê duyệt, không dựa trên loại địa chỉ.
+Even if an address lies in an RFC 1918 range, **that does not automatically permit testing**. Internal ranges may belong to an enterprise, VPN, or another cloud. Testing permission is based on ownership and approval, not address type.
 
-### 6.3. Các phụ thuộc cần đưa vào scope
+### 6.3. Dependencies to Include in Scope
 
-- CPU/RAM/đĩa và khả năng dùng hypervisor.
-- Bộ cài đặt, image, license và phiên bản ứng dụng.
-- DNS/NTP, certificate CA lab, hostnames có thể phân giải.
-- Cổng management của firewall và đường console phục hồi.
-- Quyền đọc log từ firewall, DNS, APP, VPN và SIEM.
-- Nguồn học/mentor và người phê duyệt khi lab chia sẻ.
-- Kế hoạch snapshot, khôi phục và hủy dữ liệu.
-- Nếu dùng cloud sandbox: ngân sách, IAM, tagging, quota, quyền xóa và egress policy.
+- CPU/RAM/disk and hypervisor availability.
+- Installers, images, licenses, and application versions.
+- DNS/NTP, lab CA certificates, resolvable hostnames.
+- Firewall management port and recovery console path.
+- Read permissions for logs from firewall, DNS, APP, VPN, and SIEM.
+- Learning resources/mentors and approvers when the lab is shared.
+- Snapshot, recovery, and data destruction plans.
+- If using a cloud sandbox: budget, IAM, tagging, quota, deletion permissions, and egress policy.
 
-Một phụ thuộc chưa sẵn sàng có thể làm ca test **NOT RUN**; không phải lý do để tự mở rộng quyền sang hệ thống khác.
+An unready dependency can make a test case **NOT RUN**; it is not a reason to unilaterally expand permissions to other systems.
 
-## 7. Quy tắc tương tác (ROE): điều kiện được phép thử
+## 7. Rules of Engagement (ROE): Conditions Permitted for Testing
 
-### 7.1. ROE tối thiểu cho network security lab
+### 7.1. Minimum ROE for a Network Security Lab
 
-ROE (Rules of Engagement) là ràng buộc về **ai được làm gì, ở đâu, khi nào và phải dừng khi nào**. Ngay cả lab cá nhân cũng cần ROE tối thiểu để tránh ảnh hưởng máy host, đường VPN và những hệ thống vô tình kết nối.
+ROE (Rules of Engagement) are constraints on **who may do what, where, when, and when they must stop**. Even a personal lab needs a minimum ROE to avoid impacting the host machine, VPN tunnels, and accidentally connected systems.
 
-| Thành phần | Nội dung cần có |
+| Component | Required Content |
 |---|---|
-| Authorization | Owner xác nhận lab asset và kỹ thuật được phép dùng |
-| Asset scope | Danh sách asset ID, IP, subnet, tenant/account sandbox |
-| Activity scope | Đọc log, test TCP/UDP hẹp, thay rule lab, packet capture giới hạn |
-| Forbidden actions | Tấn công ngoài scope, làm nghẽn mạng chung, đọc dữ liệu người khác |
-| Test window | Bắt đầu/kết thúc, người trực, kênh liên hệ |
-| Rate/volume limit | Giới hạn probe, số kết nối, kích thước file, CPU, dung lượng log |
-| Stop condition | Sai đích, traffic ra ngoài lab, mất management, quá tải, phát hiện sự cố thật |
-| Evidence handling | Ẩn dữ liệu nhạy cảm, lưu bản gốc có quyền và retention |
-| Containment/rollback | Quyền thay đổi, snapshot, console và cách khôi phục |
-| Exception approval | Thay scope cần owner chấp thuận, cập nhật charter/test matrix |
+| Authorization | Owner confirms lab assets and permitted techniques |
+| Asset scope | List of asset IDs, IPs, subnets, sandbox tenants/accounts |
+| Activity scope | Reading logs, narrow TCP/UDP tests, changing lab rules, bounded packet capture |
+| Forbidden actions | Attacking out-of-scope, congesting shared networks, reading others' data |
+| Test window | Start/end time, on-duty personnel, contact channel |
+| Rate/volume limit | Limits on probes, connection counts, file sizes, CPU, log volume |
+| Stop condition | Wrong target, traffic exiting lab, loss of management, overload, real incident discovered |
+| Evidence handling | Redact sensitive data, store originals with permissions and retention |
+| Containment/rollback | Change permissions, snapshots, console, and recovery steps |
+| Exception approval | Scope changes require owner approval, updating charter/test matrix |
 
-**Ví dụ lệnh dừng diễn tập:** “LAB STOP – cô lập đường kết nối thử nghiệm và ngừng sinh traffic; bảo toàn log hiện có; thông báo owner trước khi tiếp tục.” Không được mặc định ngừng logging hoặc xóa bằng chứng khi dừng test.
+**Example exercise stop command:** “LAB STOP – isolate test connections and stop generating traffic; preserve existing logs; notify owner before resuming.” Do not stop logging or delete evidence by default when halting tests.
 
-### 7.2. Nếu lab chia sẻ với lớp học hoặc nhiều nhóm
+### 7.2. If the Lab Is Shared with a Class or Multiple Groups
 
-Chỉ định rõ người được tạo VM, đổi routing, bật capture và xem log. Các nhóm dùng subnet hoặc namespace riêng để tránh chồng IP. Không cho nhóm khác biết mật khẩu admin chung. Cần dùng credential không có giá trị ngoài lab và thay vòng đời khi bàn giao.
+Clearly designate who may create VMs, change routing, enable capture, and view logs. Groups use separate subnets or namespaces to avoid IP collisions. Do not share common admin passwords with other groups. Use credentials with no value outside the lab and rotate them upon handoff.
 
-Khi cần mô phỏng sự kiện tấn công, ưu tiên **log tổng hợp, PCAP công khai được phép sử dụng hoặc inject tabletop**; ghi rõ đâu là mô phỏng. Một alert từ replay không chứng minh network firewall đã chặn traffic live.
+When attack events must be simulated, prefer **synthetic logs, authorized public PCAPs, or tabletop injects**; clearly mark what is simulated. An alert from replay does not prove the network firewall blocked live traffic.
 
-## 8. Mối đe dọa cần kiểm chứng, không phải kỹ thuật cần khai thác
+## 8. Threats to Verify, Not Techniques to Exploit
 
-Mục tiêu học là hiểu và đánh giá khả năng phòng vệ. Có thể dùng mô hình **asset → trust boundary → threat hypothesis → control → evidence** để giới hạn kịch bản.
+The learning goal is to understand and evaluate defensive capability. You can use the model **asset → trust boundary → threat hypothesis → control → evidence** to bound scenarios.
 
-| Rủi ro/giả thuyết | Ranh giới | Kiểm soát cần chứng minh | Cách thực hành an toàn |
+| Risk / Hypothesis | Boundary | Control to Prove | Safe Practice Method |
 |---|---|---|---|
-| User truy cập trực tiếp DB | USER → DATA | Firewall deny, app-mediated access | Test kết nối vào port DB từ hai nguồn lab |
-| Guest tới management | GUEST → MGMT | Default deny, management ACL | Một negative TCP connect và policy log |
-| DNS ra ngoài resolver không được duyệt | USER → external resolver | DNS egress allowlist | Kiểm tra route/rule hoặc replay log DENY, không gửi tới đích thật |
-| Lỗi nhận diện alert mạng | Log → IDS/NDR/SIEM | Parser, alert và phân loại false positive | Nạp dữ liệu giả lập có nhãn |
-| VPN vượt quyền | VPN → ADMIN/MGMT | VPN group, route, AAA | Hai user lab có role khác nhau, đọc auth log |
-| Wi-Fi guest isolation yếu | GUEST Wi-Fi → APP/MGMT | VLAN/NAC/client isolation | Emulator, lab AP hoặc tabletop mapping |
-| Cloud SG quá rộng | Cloud zone → APP/DATA | SG/NSG và route inspection | IaC sandbox/flow simulation, không mở Internet ngoài scope |
-| Route leak/đường bypass | VRF/các zone | Enforcement point bắt buộc | Review route và negative test an toàn |
-| Log bị thiếu hoặc trễ | Sensor → LOG | Pipeline health, NTP | Inject log delay hoặc tắt một nguồn telemetry lab có phê duyệt |
+| User accesses DB directly | USER → DATA | Firewall deny, app-mediated access | Test connection to DB port from two lab sources |
+| Guest reaches management | GUEST → MGMT | Default deny, management ACL | One negative TCP connect and policy log |
+| DNS to unapproved external resolver | USER → external resolver | DNS egress allowlist | Check route/rule or replay DENY logs, do not send to real targets |
+| Network alert detection failure | Log → IDS/NDR/SIEM | Parser, alert, and false positive classification | Ingest labeled synthetic data |
+| VPN privilege overreach | VPN → ADMIN/MGMT | VPN group, route, AAA | Two lab users with different roles, read auth logs |
+| Weak Wi-Fi guest isolation | GUEST Wi-Fi → APP/MGMT | VLAN/NAC/client isolation | Emulator, lab AP, or tabletop mapping |
+| Overly broad Cloud SG | Cloud zone → APP/DATA | SG/NSG and route inspection | IaC sandbox/flow simulation, do not expose to out-of-scope Internet |
+| Route leak / bypass path | VRF/zones | Mandatory enforcement point | Review routes and safe negative tests |
+| Missing or delayed logs | Sensor → LOG | Pipeline health, NTP | Inject log delay or disable an approved lab telemetry source |
 
-**Không cần thực hiện một cuộc xâm nhập thực tế** để chứng minh các giả thuyết ở mức kiến trúc. Kiểm tra reachability, authorization, log correlation và các lựa chọn response đã đủ hữu ích cho giai đoạn nền tảng.
+**You do not need to perform a real intrusion** to prove hypotheses at the architectural level. Testing reachability, authorization, log correlation, and response options is already useful enough for the foundational stage.
 
-### 8.1. Giữ scenario mapping với mục tiêu
+### 8.1. Keep Scenarios Mapped to Objectives
 
-Nếu một scenario không gắn được với ít nhất một OBJ ID, một kiểm soát và một evidence ID, nên bỏ hoặc hoãn. Tránh “scope creep”: phát hiện một tính năng thú vị rồi mở rộng sang kiểm thử hệ thống không có trong kế hoạch.
+If a scenario cannot be tied to at least one OBJ ID, one control, and one evidence ID, drop or defer it. Avoid “scope creep”: discovering an interesting feature and expanding to test unplanned systems.
 
-## 9. Đặt tiêu chí thành công cho từng mục tiêu
+## 9. Setting Success Criteria for Each Objective
 
-### 9.1. Ví dụ Definition of Done có thể quan sát
+### 9.1. Examples of Observable Definitions of Done
 
-| Mục tiêu | Hành vi phải chứng minh | Bằng chứng tối thiểu |
+| Objective | Behavior to Prove | Minimum Evidence |
 |---|---|---|
-| OBJ-01 phân vùng | Mỗi VM thuộc zone và subnet định trước; route rõ ràng | IP/route snapshot, topology, gateway |
+| OBJ-01 segmentation | Each VM belongs to its predefined zone and subnet; routes are clear | IP/route snapshot, topology, gateway |
 | OBJ-02 firewall | USER → APP TCP/443 ALLOW; GUEST → MGMT TCP/22 DENY | Client test + firewall action/rule hit + app/SSH state |
-| OBJ-03 DNS | DNS01 trả kết quả đúng cho tên lab; query được log | Output DNS client, resolver log, time UTC |
-| OBJ-04 quan sát | Ghép được cùng Test ID giữa client/firewall/server | Evidence manifest, 5-tuple, timestamp |
-| OBJ-05 IDS/NDR | Test replay sinh alert cho tình huống gán nhãn và không nhầm nhóm đối chứng | Alert ID, log nguồn, decision analyst |
-| OBJ-06 VPN | Người dùng lab đúng role đến bastion; role khác bị từ chối | VPN/AAA log, firewall rule, test kết nối |
-| OBJ-08 Wi-Fi | Guest không vào mạng MGMT; client được gán VLAN dự kiến | Controller/NAC log, policy/negative test |
-| OBJ-09 cloud | Spoke sandbox không bypass inspection đến DATA | Effective route, security policy, flow log, test |
-| OBJ-10 threat model | Ít nhất ba giả thuyết có control và test tương ứng | Threat table và người review xác nhận |
+| OBJ-03 DNS | DNS01 returns correct results for lab names; queries are logged | DNS client output, resolver log, UTC time |
+| OBJ-04 visibility | Correlate the same Test ID across client/firewall/server | Evidence manifest, 5-tuple, timestamp |
+| OBJ-05 IDS/NDR | Replay test generates alerts for labeled cases without misclassifying control group | Alert ID, source log, analyst decision |
+| OBJ-06 VPN | Lab user with proper role reaches bastion; other role is rejected | VPN/AAA log, firewall rule, connectivity test |
+| OBJ-08 Wi-Fi | Guest cannot enter MGMT network; client is assigned expected VLAN | Controller/NAC log, policy/negative test |
+| OBJ-09 cloud | Sandbox spoke cannot bypass inspection to DATA | Effective route, security policy, flow log, test |
+| OBJ-10 threat model | At least three hypotheses have corresponding controls and tests | Threat table and reviewer confirmation |
 
-### 9.2. Không viết tiêu chí “không có lỗi” quá chung
+### 9.2. Do Not Write Overly Generic “No Errors” Criteria
 
-Nếu test bị timeout, chưa thể kết luận firewall đang chặn. Có thể server không chạy hoặc route không tồn tại. Vì vậy, một **negative test PASS** cần:
+If a test times out, you cannot yet conclude the firewall is blocking it. The server might not be running or the route might not exist. Therefore, a **negative test PASS** requires:
 
-1. Nguồn và đích đúng scope.
-2. Lưu lượng test đã đến điểm kiểm soát phải đánh giá.
-3. Rule/policy DENY được xác nhận bằng log/counter/trace tương ứng.
-4. Không có đường khác trong phạm vi kiểm thử làm bypass.
-5. Thời điểm, trạng thái dịch vụ đích và cấu hình được ghi lại.
+1. Source and destination are properly in scope.
+2. Test traffic reached the control point that must evaluate it.
+3. The DENY rule/policy is confirmed by corresponding logs/counters/traces.
+4. No other path within test scope bypasses it.
+5. Timestamp, target service state, and configuration are recorded.
 
-Một **positive test PASS** phải cho thấy ứng dụng hợp lệ hoạt động, không chỉ TCP port mở. Nếu mục tiêu là DNS, nên kiểm tra phản hồi ứng dụng DNS; nếu mục tiêu là HTTPS, kiểm tra TLS và endpoint health.
+A **positive test PASS** must show the legitimate application works, not merely that a TCP port is open. If the objective is DNS, verify DNS application responses; if the objective is HTTPS, verify TLS and endpoint health.
 
-### 9.3. Ba loại kết luận chưa hoàn thành
+### 9.3. Three Incomplete Conclusion Types
 
-- **FAIL:** hành vi trái chính sách được chứng minh.
-- **INCONCLUSIVE:** chưa đủ dữ liệu hoặc sensor chưa chứng minh đường đi.
-- **NOT RUN:** chưa chạy do thiếu công cụ, sai thời điểm hoặc ngoài scope.
+- **FAIL:** policy-violating behavior is proven.
+- **INCONCLUSIVE:** insufficient data or sensors have not proven the path.
+- **NOT RUN:** not executed due to missing tools, wrong timeframe, or out-of-scope.
 
-Không biến NOT RUN thành PASS khi thiếu tính năng, cũng không gọi một kết quả FAIL là hoàn thành bảo mật chỉ vì lab “đã chạy”.
+Do not turn NOT RUN into PASS when a feature is missing, nor call a FAIL result security completion just because the lab “ran”.
 
-## 10. Ma trận traffic và bộ test tối thiểu
+## 10. Traffic Matrix and Minimum Test Suite
 
-### 10.1. Ma trận luồng mục tiêu
+### 10.1. Target Flow Matrix
 
-| Nguồn | Đích | Dịch vụ | Kỳ vọng | Mục tiêu |
+| Source | Destination | Service | Expected | Objective |
 |---|---|---|---|---|
 | USER-01 | APP-01 | HTTPS TCP/443 | ALLOW | OBJ-02 |
 | USER-01 | DB-01 | TCP/5432 | DENY | OBJ-01/02 |
-| APP-01 | DB-01 | TCP/5432 | ALLOW có điều kiện | OBJ-02 |
+| APP-01 | DB-01 | TCP/5432 | Conditional ALLOW | OBJ-02 |
 | GUEST-01 | MGMT-01 | SSH TCP/22 | DENY | OBJ-01/02 |
-| BASTION-01 | MGMT-01 | SSH TCP/22 | ALLOW + auth phù hợp | OBJ-02/07 |
+| BASTION-01 | MGMT-01 | SSH TCP/22 | ALLOW + appropriate auth | OBJ-02/07 |
 | USER-01 | DNS-01 | DNS UDP/TCP 53 | ALLOW | OBJ-03 |
-| GUEST-01 | APP-01 | HTTPS TCP/443 | DENY mặc định nếu không có ngoại lệ | OBJ-02 |
-| VPN-CLIENT role được duyệt | BASTION-01 | Dịch vụ đã phê duyệt | ALLOW | OBJ-06 |
-| VPN-CLIENT role chưa được duyệt | MGMT-01 | SSH TCP/22 | DENY | OBJ-06 |
-| USER-01 | ADMIN/MGMT | Các cổng quản trị khác | DENY | OBJ-02 |
-| CLOUD-APP sandbox | APP-01 | HTTPS TCP/443 | Theo kiến trúc mở rộng | OBJ-09 |
-| Các nguồn không liệt kê | Các vùng nhạy cảm | Mọi dịch vụ | DENY mặc định | OBJ-01/02 |
+| GUEST-01 | APP-01 | HTTPS TCP/443 | Default DENY unless excepted | OBJ-02 |
+| VPN-CLIENT approved role | BASTION-01 | Approved services | ALLOW | OBJ-06 |
+| VPN-CLIENT unapproved role | MGMT-01 | SSH TCP/22 | DENY | OBJ-06 |
+| USER-01 | ADMIN/MGMT | Other management ports | DENY | OBJ-02 |
+| CLOUD-APP sandbox | APP-01 | HTTPS TCP/443 | Per extended architecture | OBJ-09 |
+| Unlisted sources | Sensitive zones | Any service | Default DENY | OBJ-01/02 |
 
-Một **ALLOW** mạng đến SSH không đồng nghĩa user có quyền đăng nhập. Hệ thống SSH/AAA phải kiểm soát quyền người dùng riêng; ma trận cần nêu cả mạng lẫn lớp ứng dụng khi cần.
+A network **ALLOW** to SSH does not mean the user has login permission. The SSH/AAA system must control user permissions separately; the matrix should state both network and application layers when needed.
 
-### 10.2. Bộ Test ID có thể chạy lại
+### 10.2. Repeatable Test ID Suite
 
-| Test ID | Thao tác ở mức kiểm thử | Kỳ vọng | Evidence |
+| Test ID | Test-Level Operation | Expected | Evidence |
 |---|---|---|---|
-| LAB-01 | Xem IP/route và zone của tất cả VM | Đúng inventory | E-IP |
-| LAB-02 | USER-01 truy cập APP-01:443 | TCP/TLS và health OK | E-APP, E-FW |
-| LAB-03 | USER-01 thử một kết nối DB-01:5432 | FW DENY đúng rule | E-FW, E-CLIENT |
-| LAB-04 | GUEST-01 thử MGMT-01:22 | FW DENY đúng rule | E-FW, E-MGMT |
-| LAB-05 | BASTION-01 tới MGMT-01:22 | Network allow, auth kiểm soát đúng | E-FW, E-AAA |
-| LAB-06 | USER-01 truy vấn tên lab từ DNS-01 bằng UDP/53 | Resolver trả lời hợp lệ | E-DNS |
-| LAB-07 | USER-01 truy vấn tên lab từ DNS-01 bằng TCP/53 | Resolver trả lời hợp lệ | E-DNS |
-| LAB-08 | Nạp log giả lập có cảnh báo và log benign | Detector phân loại theo kỳ vọng | E-SIEM |
-| LAB-09 | Lặp LAB-02 và LAB-04 sau thay rule lab | Không làm hỏng ALLOW và DENY | E-REG |
-| LAB-10 | Review route IPv6 hoặc ghi rõ không có IPv6 | Không có đường bypass chưa đánh giá | E-IPV6 |
-| LAB-11 | Kiểm tra health/ingest của log collector | Log đến đúng thời điểm, không im lặng giả | E-LOG |
-| LAB-12 | Thực hành rollback một rule thử nghiệm | Khôi phục policy ban đầu và test lại | E-CHANGE |
+| LAB-01 | Inspect IPs/routes and zones of all VMs | Matches inventory | E-IP |
+| LAB-02 | USER-01 accesses APP-01:443 | TCP/TLS and health OK | E-APP, E-FW |
+| LAB-03 | USER-01 attempts one connection to DB-01:5432 | FW DENY on exact rule | E-FW, E-CLIENT |
+| LAB-04 | GUEST-01 attempts MGMT-01:22 | FW DENY on exact rule | E-FW, E-MGMT |
+| LAB-05 | BASTION-01 to MGMT-01:22 | Network allow, auth properly controlled | E-FW, E-AAA |
+| LAB-06 | USER-01 queries lab name from DNS-01 over UDP/53 | Resolver responds validly | E-DNS |
+| LAB-07 | USER-01 queries lab name from DNS-01 over TCP/53 | Resolver responds validly | E-DNS |
+| LAB-08 | Ingest synthetic logs with alerts and benign logs | Detector classifies as expected | E-SIEM |
+| LAB-09 | Repeat LAB-02 and LAB-04 after changing a lab rule | Does not break ALLOW and DENY | E-REG |
+| LAB-10 | Review IPv6 routes or document absence of IPv6 | No unevaluated bypass path | E-IPV6 |
+| LAB-11 | Check log collector health/ingest | Logs arrive on time, no silent failure | E-LOG |
+| LAB-12 | Practice rolling back an experimental rule | Restores initial policy and retests | E-CHANGE |
 
-Với các ca chưa có VM tương ứng, ghi **NOT RUN** hoặc điều chỉnh phạm vi qua phê duyệt, không tự tạo thêm nguồn/đích ngoài scope.
+For cases without a corresponding VM yet, mark **NOT RUN** or adjust scope through approval; do not spontaneously create additional sources/destinations outside scope.
 
-## 11. Quan sát, bằng chứng và điểm mù
+## 11. Visibility, Evidence, and Blind Spots
 
-### 11.1. Thiết kế bằng chứng từ đầu
+### 11.1. Designing Evidence from the Start
 
-| Nguồn | Trường cần lưu | Nó chứng minh được gì? | Giới hạn |
+| Source | Fields to Save | What It Proves | Limitations |
 |---|---|---|---|
-| Client test output | Thời điểm, IP đích, port, kết quả | Ứng dụng thấy kết nối như thế nào | Timeout không chứng minh firewall DENY |
-| Firewall traffic log | Original/translated 5-tuple, zone, rule, action, session | Policy đã xử lý một luồng cụ thể | ALLOW không chứng minh server đã trả lời |
-| APP-01 log | Request, status, client identity theo kiến trúc | Ứng dụng nhận và xử lý yêu cầu | Proxy/NAT có thể thay IP nguồn |
-| DNS-01 log | Client, QNAME, QTYPE, RCODE, answer | Resolver thấy truy vấn và kết quả | Cache, DoH/DoT hoặc DNS ngoài scope |
-| EDR/host log | Process, user, socket, action | Gắn hoạt động với host/process | Agent có thể thiếu log |
-| IDS/NDR/SIEM | Rule/alert ID, confidence, event time | Detector đã sinh alert | Alert không chứng minh khai thác thành công |
-| PCAP | Packet/flow tại vị trí capture | Kiểm tra thời gian, TCP flags, địa chỉ | Chỉ thấy điểm thu; TLS có thể mã hóa payload |
-| Change log | Tên rule, trước/sau, người thay | Tái tạo thay đổi | Không bảo đảm hành vi nếu chưa test |
+| Client test output | Timestamp, target IP, port, result | How the application sees the connection | Timeout does not prove firewall DENY |
+| Firewall traffic log | Original/translated 5-tuple, zone, rule, action, session | Policy processed a specific flow | ALLOW does not prove server replied |
+| APP-01 log | Request, status, client identity per architecture | Application received and processed request | Proxy/NAT may alter source IP |
+| DNS-01 log | Client, QNAME, QTYPE, RCODE, answer | Resolver saw query and result | Cache, DoH/DoT, or out-of-scope DNS |
+| EDR/host log | Process, user, socket, action | Ties activity to host/process | Agent may miss logs |
+| IDS/NDR/SIEM | Rule/alert ID, confidence, event time | Detector generated alert | Alert does not prove successful exploitation |
+| PCAP | Packets/flows at capture point | Verifies timing, TCP flags, addresses | Sees only capture point; TLS can encrypt payload |
+| Change log | Rule name, before/after, modifier | Reproduces change | Does not guarantee behavior if untested |
 
-**Evidence manifest** phải ghi Test ID, source, collector, UTC event window, thời gian thu, filter, checksum nếu có file và nơi lưu. Không tạo hash giả. PCAP hoặc log chứa payload nhạy cảm cần hạn chế quyền truy cập.
+**The evidence manifest** must record Test ID, source, collector, UTC event window, collection time, filters, checksums if files exist, and storage location. Do not fabricate hashes. PCAPs or logs containing sensitive payloads must have restricted access permissions.
 
-### 11.2. Mốc thời gian và ảnh hưởng tới kết luận
+### 11.2. Timestamps and Their Impact on Conclusions
 
-Ba thời điểm không được trộn:
+Three timestamps must not be conflated:
 
-- **Event time:** khi sự kiện xảy ra ở client/firewall/DNS.
-- **Ingest time:** khi collector/SIEM nhận dữ liệu.
-- **Observation time:** khi người học nhìn thấy và ghi kết quả.
+- **Event time:** when the event occurred on the client/firewall/DNS.
+- **Ingest time:** when the collector/SIEM received the data.
+- **Observation time:** when the learner saw and recorded the result.
 
-Nếu log trễ 90 giây, điều đó **không tự nghĩa** detector mất 90 giây để nhận diện sau khi log đến. Cần nêu định nghĩa và kiểm tra đồng bộ NTP.
+If logs are delayed by 90 seconds, that **does not automatically mean** the detector took 90 seconds to detect after logs arrived. Definitions must be stated and NTP synchronization verified.
 
-### 11.3. Các điểm mù thường gặp
+### 11.3. Common Blind Spots
 
-- Sau SNAT, địa chỉ nhìn thấy ở server khác IP nguồn thực.
-- DNS resolver cache khiến không phát sinh query ở điểm capture dự kiến.
-- DoH/DoT và TLS mã hóa phần nội dung mà sensor mạng không thấy.
-- Hai workload cùng subnet có thể giao tiếp không đi qua firewall L3.
-- IPv6 hoặc split-tunnel VPN đi tuyến khác IPv4.
-- NetFlow/sensor sampling khiến số flow trong log không bằng số request.
-- Session state cũ vẫn cho kết nối hoạt động sau khi thay rule.
-- Firewall log bị tắt hoặc rule không bật logging.
+- After SNAT, the address seen at the server differs from the real source IP.
+- DNS resolver caching prevents queries from appearing at the expected capture point.
+- DoH/DoT and TLS encrypt content that network sensors cannot see.
+- Two workloads in the same subnet can communicate without traversing the L3 firewall.
+- IPv6 or split-tunnel VPN takes a different path from IPv4.
+- NetFlow/sensor sampling causes log flow counts to differ from request counts.
+- Stale session state keeps connections working after rule changes.
+- Firewall logging is disabled or rules lack logging enabled.
 
-Tập test phải phát hiện hoặc **ghi nhận rõ** các điểm mù ảnh hưởng đến mục tiêu, tránh kết luận quá mức.
+The test suite must detect or **explicitly document** blind spots affecting the objectives to avoid overreaching conclusions.
 
-## 12. Thiết kế công cụ và tài nguyên tối thiểu
+## 12. Designing Minimal Tools and Resources
 
-### 12.1. Chọn công cụ theo vai trò
+### 12.1. Selecting Tools by Role
 
-| Nhu cầu | Nhóm công cụ có thể dùng | Quy tắc chọn |
+| Need | Tool Categories Usable | Selection Rules |
 |---|---|---|
-| Chạy VM và mạng ảo | Hypervisor, virtual switch, container network cho mục đích phù hợp | Phải hỗ trợ isolation và snapshot |
-| Chính sách phân vùng | Firewall ảo/router lab, host firewall | Có rule lookup, log ALLOW/DENY, export config |
-| Test chức năng | curl, nc, dig, các client hợp lệ | Tạo ít traffic, theo đúng protocol trong Test ID |
-| Đọc packet | tcpdump, Wireshark, tshark | Capture hẹp, có quyền và điểm thu rõ |
-| IDS/IPS/NDR | Sensor lab hoặc replay engine và alert parser | Có thể mô phỏng log, không cần payload nguy hiểm |
-| Logging/SIEM | Syslog collector, dashboard, log parser | Timestamp chuẩn, lưu raw evidence |
-| Identity/VPN | VPN gateway và mock AAA/IdP nếu thuộc scope | Dùng tài khoản lab riêng, không trộn credential thật |
-| Wi-Fi | Emulator/controller lab hoặc AP riêng được phép | Không phát SSID gây nhầm với mạng thật |
-| Cloud | Sandbox account với budget guardrail | IAM, tagging, private routing và giới hạn egress |
+| Running VMs and virtual networks | Hypervisor, virtual switch, container network for appropriate purpose | Must support isolation and snapshots |
+| Segmentation policy | Virtual firewall/lab router, host firewall | Has rule lookup, ALLOW/DENY logging, config export |
+| Functional testing | curl, nc, dig, legitimate clients | Generates low traffic, matches protocol in Test ID |
+| Reading packets | tcpdump, Wireshark, tshark | Narrow capture, authorized, clear capture point |
+| IDS/IPS/NDR | Lab sensor or replay engine and alert parser | Can simulate logs, no dangerous payloads needed |
+| Logging/SIEM | Syslog collector, dashboard, log parser | Standard timestamps, stores raw evidence |
+| Identity/VPN | VPN gateway and mock AAA/IdP if in scope | Dedicated lab accounts, do not mix real credentials |
+| Wi-Fi | Lab emulator/controller or authorized dedicated AP | Do not broadcast SSIDs that collide with real networks |
+| Cloud | Sandbox account with budget guardrails | IAM, tagging, private routing, and egress limits |
 
-Chỉ đưa công cụ vào phần **must-have** nếu phục vụ Test ID bắt buộc. Ví dụ, chưa cần cài SIEM lớn để bắt đầu nếu có thể lưu và đối chiếu syslog trong một VM nhỏ; không cần cloud account để học logic VLAN và firewall.
+Only put tools into **must-have** if they serve a mandatory Test ID. For example, you do not need a large SIEM to start if syslog can be stored and correlated in one small VM; you do not need a cloud account to learn VLAN and firewall logic.
 
-### 12.2. Kích thước lab theo ba mức
+### 12.2. Lab Sizing in Three Tiers
 
-| Mức | Thành phần | Năng lực trọng tâm | Giới hạn |
+| Tier | Components | Core Capabilities | Limitations |
 |---|---|---|---|
-| **L0 — Offline analysis** | PCAP/log tổng hợp, sơ đồ, bảng policy | Nhận biết dấu hiệu, đọc log, viết test plan | Chưa chứng minh network control live |
-| **L1 — Core isolated lab** | Firewall, USER, GUEST, APP/MGMT, DNS và log | Reachability, allow/deny, positive/negative test | Ít hoặc không có VPN, cloud, Wi-Fi |
-| **L2 — Extended lab** | Thêm VPN, IDS/IPS, DATA, NAC/Wi-Fi, cloud sandbox | Correlation, identity, hybrid, incident response | Cần nhiều tài nguyên, ROE/monitoring kỹ hơn |
+| **L0 — Offline analysis** | Synthetic PCAP/logs, diagrams, policy tables | Indicator recognition, log reading, test plan writing | Does not prove live network control |
+| **L1 — Core isolated lab** | Firewall, USER, GUEST, APP/MGMT, DNS, and logs | Reachability, allow/deny, positive/negative tests | Little or no VPN, cloud, Wi-Fi |
+| **L2 — Extended lab** | Adds VPN, IDS/IPS, DATA, NAC/Wi-Fi, cloud sandbox | Correlation, identity, hybrid, incident response | Needs more resources, stricter ROE/monitoring |
 
-Nên xây **L0 → L1 → L2** có mốc nghiệm thu. Nếu L1 chưa chứng minh được ranh giới, thêm L2 sẽ làm tăng biến số và khiến nguyên nhân lỗi khó tìm hơn.
+Build **L0 → L1 → L2** with acceptance milestones. If L1 has not proven boundaries, adding L2 increases variables and makes root causes harder to find.
 
-## 13. Kế hoạch xây dựng lab theo pha
+## 13. Phased Lab Build Plan
 
-### 13.1. Pha A — Thiết kế và kiểm tra giả định
+### 13.1. Phase A — Design and Assumption Checking
 
-- Chốt mục tiêu Must/Should/Could, Test ID và definition of done.
-- Lập inventory, IP plan, sơ đồ zone/route/virtual switch, lưu lượng và log.
-- Kiểm tra host không bridge vào mạng ngoài scope.
-- Xác nhận người phê duyệt, thời gian, công cụ và điều kiện dừng.
-- Tính toán tối thiểu tài nguyên, snapshot, lưu trữ log và đường quản trị.
+- Finalize Must/Should/Could objectives, Test IDs, and definitions of done.
+- Create inventory, IP plan, zone/route/virtual switch diagrams, traffic flows, and logging.
+- Verify the host does not bridge to out-of-scope networks.
+- Confirm approver, timeframe, tools, and stop conditions.
+- Calculate minimum resources, snapshots, log storage, and management path.
 
-**Gate A:** tài liệu đủ để một người khác hiểu ai thử cái gì mà không cần đoán.
+**Gate A:** documentation is sufficient for someone else to understand who tests what without guessing.
 
-### 13.2. Pha B — Khởi tạo mạng và dịch vụ cơ sở
+### 13.2. Phase B — Network and Base Services Initialization
 
-- Tạo các zone/vSwitch và VM cần thiết.
-- Đặt IP/gateway/DNS và chứng minh mỗi host thuộc đúng mạng.
-- Xác minh không có NAT/bridge/route đi tới mạng thực ngoài scope.
-- Tạo một dịch vụ web health, một dịch vụ DNS nội bộ và hệ thống log.
-- Bật đồng bộ thời gian, kiểm tra log ingest và đường quản trị khôi phục.
-- Chụp snapshot sạch.
+- Create required zones/vSwitches and VMs.
+- Assign IPs/gateways/DNS and prove each host belongs to the correct network.
+- Verify no NAT/bridge/route leads to real out-of-scope networks.
+- Create a web health service, an internal DNS service, and a logging system.
+- Enable time sync, verify log ingest and recovery management path.
+- Take a clean snapshot.
 
-**Gate B:** dịch vụ lab hoạt động và có bằng chứng topology, không còn kết nối ngoài phạm vi.
+**Gate B:** lab services operate and topology evidence exists, with no out-of-scope connectivity.
 
-### 13.3. Pha C — Thiết lập baseline
+### 13.3. Phase C — Baseline Establishment
 
-- Ghi cấu hình rule/route hiện tại, policy mặc định và phiên bản firewall.
-- Thử các kết nối phải ALLOW trước khi áp thêm chính sách có thể làm gián đoạn.
-- Kiểm tra DNS, web, logging, process/port listener của các VM.
-- Ghi latency, thời gian test, packet flow và chất lượng log theo mức cần thiết.
-- Tách điều kiện baseline khỏi điều kiện sau khi thay policy.
+- Record current rule/route configuration, default policy, and firewall version.
+- Test connections that must ALLOW before applying policies that could disrupt them.
+- Check DNS, web, logging, and process/port listeners on VMs.
+- Record latency, test timing, packet flows, and log quality as needed.
+- Separate baseline conditions from post-policy-change conditions.
 
-**Gate C:** đủ dữ liệu để diễn giải thay đổi; không kết luận false FAIL do dịch vụ đích chưa chạy.
+**Gate C:** sufficient data to interpret changes; do not conclude false FAIL because a target service was not running.
 
-### 13.4. Pha D — Áp chính sách và kiểm thử
+### 13.4. Phase D — Policy Application and Testing
 
-- Cấu hình firewall/VLAN/VRF/ACL theo ma trận đã review.
-- Chạy một ca tại một thời điểm, ghi Test ID và time window.
-- Với negative test, kiểm tra rule DENY ở đúng ranh giới, không chỉ kết quả timeout.
-- Với positive test, kiểm tra service health và log đích.
-- Nếu có IDS/IPS, dùng telemetry giả lập có nhãn và nhóm đối chứng benign.
-- Lưu kết quả, lỗi/điểm mù và quyết định sửa hoặc hoãn.
+- Configure firewall/VLAN/VRF/ACL according to the reviewed matrix.
+- Run one case at a time, recording Test ID and time window.
+- For negative tests, check the DENY rule at the exact boundary, not just timeout results.
+- For positive tests, check service health and target logs.
+- If IDS/IPS is present, use labeled synthetic telemetry and a benign control group.
+- Record results, errors/blind spots, and decisions to fix or defer.
 
-**Gate D:** có kết quả PASS/FAIL/INCONCLUSIVE rõ ràng, không tự ý mở rộng scope.
+**Gate D:** clear PASS/FAIL/INCONCLUSIVE results, no unauthorized scope expansion.
 
-### 13.5. Pha E — Regression, teardown và tổng kết
+### 13.5. Phase E — Regression, Teardown, and Summary
 
-- Lặp lại các ca then chốt sau một thay đổi rule hoặc route có chủ đích.
-- Thực hành khôi phục snapshot/rollback trong lab.
-- Thu log, PCAP và bản xuất policy, đảm bảo bằng chứng được lưu có kiểm soát.
-- Dừng traffic, xóa credential tạm và hủy tài nguyên cloud nếu đã tạo.
-- Xác minh host/vSwitch không còn bridge hoặc route tạm.
-- Viết báo cáo mục tiêu–thực hiện–bằng chứng–bài học–rủi ro còn lại.
+- Repeat key cases after an intentional rule or route change.
+- Practice snapshot restore/rollback in the lab.
+- Collect logs, PCAPs, and policy exports, ensuring evidence is stored under access control.
+- Stop traffic, delete temporary credentials, and destroy cloud resources if created.
+- Verify host/vSwitch has no leftover temporary bridges or routes.
+- Write the report: objectives–execution–evidence–lessons learned–remaining risks.
 
-**Gate E:** lab có thể được khôi phục hoặc teardown an toàn; báo cáo phản ánh đúng điều đã thử và chưa thử.
+**Gate E:** lab can be safely restored or torn down; report accurately reflects what was and was not tested.
 
-## 14. Ví dụ thao tác đọc kiểm tra ban đầu
+## 14. Examples of Initial Verification Read Operations
 
-Các ví dụ dưới đây chỉ phục vụ **môi trường lab có quyền** và tập trung vào quan sát; không phải lệnh tấn công. Thay địa chỉ theo inventory lab và giới hạn kiểm thử theo ROE.
+The examples below are strictly for **authorized lab environments** and focus on observation; they are not attack commands. Substitute addresses according to the lab inventory and restrict testing per ROE.
 
-### 14.1. Xác minh địa chỉ và route của máy lab Linux
+### 14.1. Verify Addresses and Routes on a Linux Lab Machine
 
 ~~~bash
 ip -br address
@@ -487,19 +487,19 @@ ip route get 10.88.90.11
 ip -s link show
 ~~~
 
-Những lệnh này cho biết IP, interface, route dự kiến và thống kê đường truyền, nhưng **không chứng minh** firewall đã cho phép hay chặn gói. Cần đối chiếu với firewall logs và điểm đích.
+These commands show IPs, interfaces, expected routes, and link statistics, but **do not prove** the firewall allowed or blocked packets. They must be correlated with firewall logs and the destination.
 
-### 14.2. Kiểm thử đúng một cổng TCP đã được cho phép
+### 14.2. Test Exactly One Permitted TCP Port
 
 ~~~bash
-# LAB-02: từ USER-01 tới APP-01 trong mạng cô lập
+# LAB-02: from USER-01 to APP-01 in the isolated network
 nc -vz -w 3 10.88.30.10 443
 
-# LAB-04: từ GUEST-01 tới MGMT-01, negative test được phê duyệt
+# LAB-04: from GUEST-01 to MGMT-01, approved negative test
 nc -vz -w 3 10.88.90.11 22
 ~~~
 
-Để kiểm chứng HTTPS ứng dụng với hostname do DNS lab quản lý:
+To verify application HTTPS with a hostname managed by lab DNS:
 
 ~~~bash
 curl -v --connect-timeout 3 --max-time 10 \
@@ -507,18 +507,18 @@ curl -v --connect-timeout 3 --max-time 10 \
   https://app.lab.example/health
 ~~~
 
-Nếu dùng certificate CA nội bộ, cấu hình trust store hoặc cung cấp CA phù hợp; tránh bỏ qua kiểm tra TLS chỉ để có kết quả PASS. Endpoint health phải do chủ lab triển khai và ghi rõ kết quả kỳ vọng.
+If using an internal CA certificate, configure the trust store or supply the appropriate CA; avoid skipping TLS verification just to get a PASS result. The health endpoint must be deployed by the lab owner with expected output clearly documented.
 
-### 14.3. Kiểm thử DNS nội bộ
+### 14.3. Test Internal DNS
 
 ~~~bash
 dig @10.88.60.53 app.lab.example A +tries=1 +time=2
 dig +tcp @10.88.60.53 app.lab.example A +tries=1 +time=2
 ~~~
 
-Phải xác nhận DNS01 được cấu hình đúng zone và bản ghi. DNS trả NXDOMAIN không nhất thiết là lỗi mạng: đó có thể là câu trả lời hợp lệ cho tên không tồn tại, nhưng sẽ FAIL một test yêu cầu IP cụ thể.
+Confirm DNS01 is configured with the correct zone and records. DNS returning NXDOMAIN is not necessarily a network error: it can be a valid answer for a non-existent name, though it will FAIL a test requiring a specific IP.
 
-### 14.4. Đọc PCAP đã thu
+### 14.4. Read Collected PCAPs
 
 ~~~bash
 sha256sum /path/to/lab-02.pcapng
@@ -526,9 +526,9 @@ capinfos /path/to/lab-02.pcapng
 tshark -r /path/to/lab-02.pcapng -q -z conv,tcp
 ~~~
 
-Khi được phép capture, chỉ lọc host/port/time window cần thiết và có cơ chế dừng. Không lưu toàn bộ nội dung người dùng hoặc các file bí mật vào PCAP để “có nhiều dữ liệu”. Với TLS mã hóa, PCAP không mặc nhiên hiển thị HTTP payload.
+When capture is permitted, filter only the necessary host/port/time window and include a stop mechanism. Do not store full user contents or secret files in PCAPs just to “have more data”. With encrypted TLS, PCAP does not display HTTP payload by default.
 
-### 14.5. PowerShell khi dùng Windows VM
+### 14.5. PowerShell When Using Windows VMs
 
 ~~~powershell
 Get-NetIPAddress -AddressFamily IPv4
@@ -536,103 +536,103 @@ Get-NetRoute -AddressFamily IPv4
 Test-NetConnection -ComputerName 10.88.30.10 -Port 443
 ~~~
 
-Kết quả mạng chỉ nói về địa chỉ/port tại thời điểm chạy. Mọi kết luận kiểm soát vẫn cần rule và evidence tại firewall/dịch vụ.
+Network results only describe addresses/ports at execution time. Any control conclusion still requires rule and evidence at the firewall/service.
 
-## 15. Quản lý thay đổi, khôi phục và tình huống lỗi
+## 15. Change Management, Recovery, and Failure Scenarios
 
-### 15.1. Những việc phải chuẩn bị trước khi sửa policy
+### 15.1. Preparations Before Modifying Policy
 
-- Có bản backup cấu hình firewall, IP plan và snapshot VM.
-- Có cách truy cập console/out-of-band để sửa lỗi route mà không cần chính mạng đang thay.
-- Có **test baseline** hoạt động, ít nhất một positive test và một negative test.
-- Biết rule nào sẽ thay đổi, owner, tác động dự kiến và thời điểm bắt đầu/kết thúc.
-- Có lệnh hoặc thao tác hoàn tác phù hợp đúng công cụ đang sử dụng.
-- Không đẩy cấu hình lab vào production bằng shared automation credentials.
-- Không để rule test mở không thời hạn hoặc thiếu người sở hữu.
+- Have firewall config backups, IP plan, and VM snapshots.
+- Have console/out-of-band access to fix routing errors without relying on the network being changed.
+- Have a working **baseline test**, at least one positive test and one negative test.
+- Know which rule will change, owner, expected impact, and start/end time.
+- Have undo commands or actions suitable for the exact tool in use.
+- Do not push lab configs to production using shared automation credentials.
+- Do not leave test rules open indefinitely or without an owner.
 
-### 15.2. Một kịch bản rollback mẫu
+### 15.2. Sample Rollback Scenario
 
-**Tình huống:** sau khi tách USER/APP và đặt default deny, USER-01 không truy cập được APP-01:443.
+**Scenario:** after separating USER/APP and setting default deny, USER-01 cannot reach APP-01:443.
 
-**Cách xử lý:**
+**Handling steps:**
 
-1. Dừng các test mới và ghi timestamp xảy ra lỗi.
-2. Kiểm tra địa chỉ, gateway, route, DNS, listener APP-01 và firewall rule match.
-3. Xác định đó là rule DENY sai, đường về sai, NAT hoặc dịch vụ APP-01 lỗi.
-4. Nếu tác động ngoài phạm vi chấp nhận, hoàn tác **đúng thay đổi lab** theo snapshot/backup đã xác nhận.
-5. Chạy lại LAB-02 để kiểm tra APP hoạt động và LAB-04 để bảo đảm GUEST vẫn không tới MGMT.
-6. Ghi nguyên nhân, evidence và quyết định tiếp tục hay hoãn mục tiêu.
+1. Stop new tests and record the error timestamp.
+2. Check address, gateway, route, DNS, APP-01 listener, and firewall rule match.
+3. Determine whether it is a wrong DENY rule, wrong return path, NAT, or failed APP-01 service.
+4. If impact exceeds acceptable bounds, revert **only the lab change** via verified snapshot/backup.
+5. Re-run LAB-02 to verify APP works and LAB-04 to ensure GUEST still cannot reach MGMT.
+6. Record root cause, evidence, and decision to continue or defer the objective.
 
-Đừng sửa lỗi bằng cách bật ALLOW ANY-ANY trên mọi zone khi chưa hiểu vấn đề. Nó có thể làm dường như ứng dụng đã “khỏe” nhưng phá hỏng mục tiêu segmentation.
+Do not fix errors by turning on ALLOW ANY-ANY across all zones before understanding the issue. That may make the application look “healthy” while destroying the segmentation objective.
 
-### 15.3. Phản ứng khi phát hiện kết nối thoát lab
+### 15.3. Response When Out-of-Lab Connectivity Leakage Is Detected
 
-Đây là **stop condition quan trọng**. Người thực hành phải ngừng sinh traffic, kiểm tra virtual switch/bridge/NAT/route và báo owner của hệ thống bị ảnh hưởng nếu có. Không tự tạo thêm traffic để “thử xem ra đến đâu”, không che giấu log. Chỉ tiếp tục sau khi kiểm chứng môi trường đã quay lại phạm vi được phép.
+This is a **critical stop condition**. The practitioner must stop generating traffic, inspect virtual switches/bridges/NAT/routes, and notify the owner of any affected system. Do not generate more traffic to “test how far it reaches”, and do not hide logs. Only resume after verifying the environment is back within authorized scope.
 
-## 16. Quản lý rủi ro và giới hạn tài nguyên
+## 16. Risk Management and Resource Limits
 
-### 16.1. Risk register mẫu
+### 16.1. Sample Risk Register
 
-| Risk ID | Rủi ro | Xác suất/tác động tương đối | Biện pháp giảm thiểu | Owner |
+| Risk ID | Risk | Relative Likelihood/Impact | Mitigation | Owner |
 |---|---|---|---|---|
-| R-01 | VM vô tình bridge vào mạng thật | Thấp/Cao | Dùng internal vSwitch, review NIC/route, stop test khi sai | Lab owner |
-| R-02 | Không có firewall log cho negative test | Trung bình/Trung bình | Bật logging theo rule lab, PCAP giới hạn, test trước | Security tester |
-| R-03 | Thiếu RAM/CPU khiến sensor lỗi | Trung bình/Trung bình | Khởi đầu L0/L1, giới hạn số VM và log | Lab operator |
-| R-04 | DNS hoặc clock sai làm test FAIL giả | Trung bình/Thấp–Trung bình | Time sync, kiểm tra zone và baseline | DNS/operator |
-| R-05 | Chỉnh rule khóa đường quản trị | Trung bình/Trung bình | Console, snapshot, thay đổi nhỏ và rollback | Firewall owner |
-| R-06 | Capture thu dữ liệu không cần thiết | Thấp/Trung bình | Filter hẹp, retention, quyền đọc, synthetic data | Evidence owner |
-| R-07 | Cloud sandbox phát sinh chi phí | Trung bình/Trung bình | Budget alert, quota/tagging, teardown check | Cloud owner |
-| R-08 | Người học mở rộng scope giữa buổi | Cao/Trung bình | Scope freeze, change request và phê duyệt | Exercise lead |
-| R-09 | Thiếu chứng cứ nhưng vẫn ghi PASS | Trung bình/Cao | Tiêu chí evidence bắt buộc, reviewer độc lập | Evaluator |
-| R-10 | Test lẫn vào sự kiện production hoặc SOC thật | Thấp/Cao | Nhãn EXERCISE, lab isolation, thông báo đúng kênh | Lab owner |
+| R-01 | VM accidentally bridged to real network | Low/High | Use internal vSwitch, review NIC/route, stop test if wrong | Lab owner |
+| R-02 | No firewall logs for negative tests | Medium/Medium | Enable logging on lab rules, bounded PCAP, pre-test | Security tester |
+| R-03 | Insufficient RAM/CPU causes sensor failure | Medium/Medium | Start with L0/L1, limit VM count and logs | Lab operator |
+| R-04 | Wrong DNS or clock causes false test FAIL | Medium/Low–Medium | Time sync, verify zone and baseline | DNS/operator |
+| R-05 | Rule edit locks out management path | Medium/Medium | Console, snapshot, small changes and rollback | Firewall owner |
+| R-06 | Capture collects unnecessary data | Low/Medium | Narrow filters, retention, read permissions, synthetic data | Evidence owner |
+| R-07 | Cloud sandbox incurs unexpected cost | Medium/Medium | Budget alerts, quota/tagging, teardown check | Cloud owner |
+| R-08 | Learners expand scope mid-session | High/Medium | Scope freeze, change requests and approvals | Exercise lead |
+| R-09 | Missing evidence yet marked PASS | Medium/High | Mandatory evidence criteria, independent reviewer | Evaluator |
+| R-10 | Tests mix into production or real SOC events | Low/High | EXERCISE tag, lab isolation, notify proper channels | Lab owner |
 
-Đây là đánh giá định tính cho bài học; mỗi nhóm phải sửa xác suất, tác động và owner theo môi trường thực. Rủi ro có thể được giảm, chuyển, chấp nhận có lý do hoặc tránh bằng cách loại bỏ chức năng khỏi scope.
+This is a qualitative assessment for the lesson; each team must adjust likelihood, impact, and owners to the real environment. Risks can be mitigated, transferred, accepted with justification, or avoided by removing the feature from scope.
 
-### 16.2. Dự toán nguồn lực
+### 16.2. Resource Estimation
 
-Một lịch minh họa cho lab L1 có thể là:
+An illustrative schedule for an L1 lab might be:
 
-| Mốc | Công việc | Sản phẩm |
+| Milestone | Tasks | Deliverable |
 |---|---|---|
-| Buổi 1 | Charter, mục tiêu SMART, inventory, threat table | Scope v1 được review |
-| Buổi 2 | Topology, network isolation, DNS và APP | Sơ đồ và baseline |
-| Buổi 3 | Firewall policy, logging, test traffic | Test matrix chạy lần 1 |
-| Buổi 4 | Replay IDS/NDR, triage và evidence | Detection/ticket exercise |
-| Buổi 5 | Regression, rollback, report và review | Report + action tracker |
+| Session 1 | Charter, SMART objectives, inventory, threat table | Reviewed Scope v1 |
+| Session 2 | Topology, network isolation, DNS, and APP | Diagrams and baseline |
+| Session 3 | Firewall policy, logging, test traffic | Test matrix run 1 |
+| Session 4 | IDS/NDR replay, triage, and evidence | Detection/ticket exercise |
+| Session 5 | Regression, rollback, report, and review | Report + action tracker |
 
-Đây **không phải ước tính bắt buộc**; lab lớn có thể cần nhiều hơn, còn người đã có môi trường dựng sẵn có thể giảm thời lượng. Không đẩy tiến độ bằng cách bỏ kiểm tra isolation, quyền truy cập hoặc rollback.
+This is **not a mandatory estimate**; larger labs may need more, while those with prebuilt environments may reduce duration. Do not accelerate schedules by skipping isolation, access control, or rollback checks.
 
-## 17. Phân quyền và quản trị công việc nhóm
+## 17. Role Assignment and Team Governance
 
-### 17.1. Vai trò gợi ý
+### 17.1. Suggested Roles
 
-| Vai trò | Quyết định/chịu trách nhiệm chính | Sản phẩm |
+| Role | Primary Decision / Responsibility | Deliverable |
 |---|---|---|
-| Lab owner / instructor | Chốt phạm vi, ROE, điều kiện dừng và nguồn lực | Charter và approval |
-| Network architect | Topology, IP/VLAN/VRF, route, firewall placement | Sơ đồ và IP plan |
-| Security tester | Test matrix, phương pháp test, log evidence | Test run và kết luận |
-| Operator/NOC | Sensor health, connectivity, snapshot, support | Baseline và runbook |
-| SOC analyst / evaluator | Diễn giải alert và phân loại false positive | Detection/ticket evaluation |
-| Service owner | App/DNS/DB health và tác động chức năng | Positive test acceptance |
-| Evidence custodian | Lưu trữ log/PCAP, quyền truy cập và checksum | Evidence manifest |
+| Lab owner / instructor | Locks scope, ROE, stop conditions, and resources | Charter and approval |
+| Network architect | Topology, IP/VLAN/VRF, routes, firewall placement | Diagrams and IP plan |
+| Security tester | Test matrix, test methodology, log evidence | Test runs and conclusions |
+| Operator/NOC | Sensor health, connectivity, snapshots, support | Baseline and runbooks |
+| SOC analyst / evaluator | Alert interpretation and false positive classification | Detection/ticket evaluation |
+| Service owner | App/DNS/DB health and functional impact | Positive test acceptance |
+| Evidence custodian | Log/PCAP storage, access permissions, and checksums | Evidence manifest |
 
-Với lab cá nhân, một người có thể đảm nhiệm nhiều vai, nhưng vẫn nên ghi **ai phê duyệt thay đổi**, **ai đánh giá kết quả** và **ai xác nhận an toàn**. Với lab dùng chung, tránh để tester tự thay điều kiện đạt sau khi thấy kết quả FAIL.
+For a personal lab, one person may wear multiple hats, yet you should still record **who approves changes**, **who evaluates results**, and **who confirms safety**. In shared labs, avoid letting the tester alter pass criteria after seeing a FAIL result.
 
-### 17.2. Định kỳ quản lý thay đổi phạm vi
+### 17.2. Periodic Scope Change Management
 
-Mọi đề xuất thêm asset, subnet, kỹ thuật, Internet/cloud connectivity hoặc tài khoản quản trị phải có:
+Any proposal to add assets, subnets, techniques, Internet/cloud connectivity, or administrative accounts must include:
 
-1. Lý do gắn với mục tiêu học tập hoặc yêu cầu bảo mật cụ thể.
-2. Tác động đến ROE, threat model, rủi ro và timebox.
-3. Thay đổi Test ID/expected/evidence và inventory.
-4. Quyền phê duyệt của lab owner.
-5. Kế hoạch rollback/teardown cập nhật.
+1. Reason tied to a specific learning objective or security requirement.
+2. Impact on ROE, threat model, risk, and timebox.
+3. Changes to Test IDs/expected/evidence and inventory.
+4. Lab owner approval.
+5. Updated rollback/teardown plan.
 
-Nếu không đủ nguồn lực, đưa đề xuất vào **backlog** để làm ở phiên sau; không sửa scope lặng lẽ.
+If resources are insufficient, place the proposal into the **backlog** for a future session; do not silently edit scope.
 
-## 18. Mẫu Lab Charter hoàn chỉnh
+## 18. Complete Lab Charter Template
 
-Đây là mẫu nội dung có thể sử dụng như tài liệu khởi động dự án. Nó **không thay thế** file metadata của bài học và không phải cấu hình có thể triển khai trực tiếp.
+This is a content template usable as a project initiation document. It **does not replace** the lesson metadata file and is not a directly deployable configuration.
 
 ~~~yaml
 lab:
@@ -640,27 +640,27 @@ lab:
   title: "Network security foundational lab"
   module: SECURITY_NETWORK_SECURITY
   language: vi
-  owner: "Lab owner được chỉ định"
+  owner: "Designated lab owner"
   state: proposed
 
 purpose:
-  - "Thực hành bảo vệ traffic liên vùng"
-  - "Đo hiệu quả firewall rule và khả năng quan sát"
-  - "Phân biệt sự kiện bảo mật với lỗi vận hành"
+  - "Practice protecting inter-zone traffic"
+  - "Measure firewall rule effectiveness and visibility"
+  - "Distinguish security events from operational faults"
 
 objectives:
   must:
     - id: OBJ-01
-      description: "Phân vùng USER/APP/GUEST/MGMT/SHARED theo IP plan"
+      description: "Segment USER/APP/GUEST/MGMT/SHARED per IP plan"
       evidence: "topology, interfaces, routes"
     - id: OBJ-02
-      description: "Cho phép USER->APP:443, chặn GUEST->MGMT:22"
+      description: "Allow USER->APP:443, block GUEST->MGMT:22"
       evidence: "client test, firewall rule/action, server health"
     - id: OBJ-03
-      description: "Resolver lab trả lời và ghi log DNS query"
+      description: "Lab resolver answers and logs DNS queries"
       evidence: "DNS response, resolver event"
     - id: OBJ-04
-      description: "Ghép được log nhiều nguồn theo Test ID và UTC"
+      description: "Correlate logs across sources by Test ID and UTC"
       evidence: "evidence manifest, log records"
   optional:
     - OBJ-05
@@ -728,62 +728,62 @@ verification:
     - final_report
 ~~~
 
-**Lưu ý:** các trường văn bản như approval/test_window chỉ là chỗ ghi quyết định. Không được coi giá trị “Pending” hoặc mô tả YAML là sự phê duyệt thật.
+**Note:** text fields such as approval/test_window are only placeholders to record decisions. Do not treat “Pending” or a YAML description as actual approval.
 
-## 19. Tình huống làm mẫu từ đầu đến cuối
+## 19. End-to-End Walkthrough Scenario
 
-### 19.1. Yêu cầu ban đầu
+### 19.1. Initial Requirement
 
-“Một lớp học muốn dựng lab để kiểm tra firewall ngăn người dùng truy cập vùng quản trị, đồng thời vẫn cho phép dịch vụ HTTPS nội bộ. Thời gian có hạn, chỉ một máy đủ chạy vài VM.”
+“A class wants to build a lab to verify the firewall prevents users from accessing the management zone while still allowing internal HTTPS services. Time is limited, with only one machine capable of running a few VMs.”
 
-**Thiết kế không tốt:** dựng luôn VPN, cloud, Wi-Fi controller, SIEM lớn, IDS/IPS, DNS, container cluster và thêm tình huống tấn công mà chưa có sơ đồ hoặc Test ID.
+**Poor design:** immediately building VPN, cloud, Wi-Fi controller, a large SIEM, IDS/IPS, DNS, a container cluster, and adding attack scenarios without diagrams or Test IDs.
 
-**Thiết kế có thể kiểm chứng:**
+**Verifiable design:**
 
-1. Chọn **Must**: OBJ-01, OBJ-02, OBJ-04; DNS OBJ-03 nếu phục vụ hostname lab.
-2. Chọn asset tối thiểu: firewall, USER client, GUEST client, APP web server, MGMT SSH server và log collector; có thể gom vai trò DNS/log nếu tài nguyên hạn chế và vẫn giữ đúng ranh giới.
-3. Xác định rủi ro: USER/GUEST truy cập MGMT, firewall route bypass, không có log chứng minh.
-4. Vẽ network isolation và xác nhận không bridge vào adapter thật.
-5. Lập ma trận USER → APP:443 ALLOW, GUEST → MGMT:22 DENY, BASTION → MGMT:22 ALLOW nếu có bastion.
-6. Chạy một positive test và một negative test; ghép client output, firewall log và server state.
-7. Lưu kết quả, thay một rule lab, chạy regression và thực hiện rollback.
-8. Đóng phiên với báo cáo: điều chứng minh được, điều chưa kiểm thử, giới hạn tài nguyên, công việc phiên sau.
+1. Select **Must**: OBJ-01, OBJ-02, OBJ-04; DNS OBJ-03 if serving lab hostnames.
+2. Select minimal assets: firewall, USER client, GUEST client, APP web server, MGMT SSH server, and log collector; DNS/log roles may be combined if resources are constrained while preserving boundaries.
+3. Identify risks: USER/GUEST accessing MGMT, firewall route bypass, missing logs for proof.
+4. Draw network isolation and confirm no bridging to real adapters.
+5. Build matrix: USER → APP:443 ALLOW, GUEST → MGMT:22 DENY, BASTION → MGMT:22 ALLOW if bastion exists.
+6. Run one positive test and one negative test; correlate client output, firewall log, and server state.
+7. Save results, change one lab rule, run regression, and perform rollback.
+8. Close session with a report: what was proven, what was not tested, resource limits, and next-session work.
 
-### 19.2. Ví dụ kết quả minh họa
+### 19.2. Illustrative Result Example
 
-Bảng này là **tình huống giả lập**, không phải kết quả chạy trên môi trường thực.
+This table is a **simulated scenario**, not execution results from a real environment.
 
-| Test ID | Kỳ vọng | Quan sát | Quyết định |
+| Test ID | Expected | Observed | Decision |
 |---|---|---|---|
-| LAB-01 | VM ở đúng zone | Interface và route phù hợp inventory | PASS |
-| LAB-02 | USER → APP:443 ALLOW | TCP/TLS thành công, HTTP 200, FW ALLOW | PASS |
-| LAB-04 | GUEST → MGMT:22 DENY | Timeout, nhưng firewall không có log/capture tương ứng | INCONCLUSIVE |
-| LAB-06 | DNS query có kết quả | Resolver trả A record đúng và có query log | PASS |
-| LAB-09 | Không mất chức năng sau thay rule | APP vẫn hoạt động, chưa test MGMT âm tính | INCONCLUSIVE |
-| LAB-11 | Log ingest ổn định | Syslog đến trễ do clock mismatch | FAIL |
+| LAB-01 | VMs in correct zones | Interfaces and routes match inventory | PASS |
+| LAB-02 | USER → APP:443 ALLOW | TCP/TLS succeeded, HTTP 200, FW ALLOW | PASS |
+| LAB-04 | GUEST → MGMT:22 DENY | Timeout, but firewall lacks corresponding log/capture | INCONCLUSIVE |
+| LAB-06 | DNS query returns result | Resolver returned correct A record and has query log | PASS |
+| LAB-09 | No loss of function after rule change | APP still works, negative MGMT test not yet repeated | INCONCLUSIVE |
+| LAB-11 | Stable log ingest | Syslog arrived late due to clock mismatch | FAIL |
 
-Một bài học quan trọng ở đây: **LAB-04 chưa thể PASS chỉ vì timeout**. Cần tìm xem packet có đến firewall, có đúng rule DENY hoặc nguyên nhân là thiếu listener/route. LAB-09 cũng chưa đạt regression đầy đủ vì negative test chưa được lặp.
+An important lesson here: **LAB-04 cannot PASS merely because of a timeout**. You must verify whether packets reached the firewall, matched the DENY rule, or failed due to missing listener/route. LAB-09 also has not achieved full regression because the negative test was not repeated.
 
-### 19.3. Cách thay đổi phạm vi hợp lệ
+### 19.3. Valid Scope Modification
 
-Nếu mất nhiều thời gian khắc phục log collector, nhóm có thể xin phép **hoãn IDS/NDR** và giữ mục tiêu bắt buộc cho firewall, DNS, log cơ bản. Không được thay tiêu chí bắt buộc sau khi thấy kết quả FAIL rồi báo cáo “100% thành công” mà không ghi ngoại lệ.
+If significant time is spent fixing the log collector, the team may request permission to **defer IDS/NDR** and retain mandatory objectives for firewall, DNS, and basic logging. Do not change mandatory criteria after seeing a FAIL result and report “100% success” without documenting exceptions.
 
-## 20. Báo cáo kết quả và các trường bắt buộc
+## 20. Results Report and Mandatory Fields
 
-### 20.1. Cấu trúc báo cáo cuối lab
+### 20.1. Final Lab Report Structure
 
-1. **Executive summary:** mục tiêu, những gì đã kiểm chứng, rủi ro còn lại.
-2. **Scope và ROE:** in-scope, exclusions, approvals và thay đổi đã chấp thuận.
-3. **Topology và inventory:** sơ đồ network zone, IP plan, asset owner, công cụ.
-4. **Threat model:** giả thuyết, ranh giới, kiểm soát và mức ưu tiên.
-5. **Test matrix:** Test ID, kỳ vọng, actual, kết quả và điều kiện test.
-6. **Evidence:** firewall/DNS/app/IDS logs, captures, timestamp, hash và nguồn.
-7. **Phân tích:** vì sao PASS/FAIL/INCONCLUSIVE, false positive, điểm mù.
-8. **Vận hành:** change log, rollback, tác động, lỗi môi trường và khôi phục.
-9. **Kết luận:** mục tiêu đạt/chưa đạt, công việc cần làm và retest.
-10. **Appendix:** thông tin phiên bản, cấu hình đã ẩn bí mật, ghi chú kỹ thuật.
+1. **Executive summary:** objectives, what was verified, remaining risks.
+2. **Scope and ROE:** in-scope, exclusions, approvals, and accepted changes.
+3. **Topology and inventory:** network zone diagram, IP plan, asset owners, tools.
+4. **Threat model:** hypotheses, boundaries, controls, and priorities.
+5. **Test matrix:** Test ID, expected, actual, result, and test conditions.
+6. **Evidence:** firewall/DNS/app/IDS logs, captures, timestamps, hashes, and sources.
+7. **Analysis:** why PASS/FAIL/INCONCLUSIVE, false positives, blind spots.
+8. **Operations:** change log, rollback, impact, environment errors, and recovery.
+9. **Conclusion:** objectives met/unmet, remaining work, and retest.
+10. **Appendix:** version details, redacted configs, technical notes.
 
-### 20.2. Mẫu evidence manifest và test result
+### 20.2. Evidence Manifest and Test Result Template
 
 ~~~text
 LAB REPORT: NS-LAB-001
@@ -805,95 +805,94 @@ NEXT ACTION:
 OWNER: Lab network tester
 ~~~
 
-Lý do báo cáo cần cụ thể: người review phải biết **đã nhìn thấy điều gì, chưa thể kết luận điều gì và cách lặp lại**. Không dùng những từ chung chung như “an toàn”, “hết lỗi”, “đã chặn được hacker” khi chỉ kiểm tra một vài luồng lab.
+Why the report must be specific: the reviewer must know **what was observed, what cannot yet be concluded, and how to reproduce it**. Do not use vague terms like “secure”, “bug-free”, or “hackers blocked” when only a few lab flows were tested.
 
-## 21. Tiêu chí chấp nhận, điểm dừng và đánh giá
+## 21. Acceptance Criteria, Stop Points, and Evaluation
 
-### 21.1. Một bản charter đủ chất lượng cần có
+### 21.1. A Quality Charter Must Have
 
-- **Rõ mục tiêu:** ít nhất ba yêu cầu có Test ID và evidence, không mơ hồ.
-- **Giới hạn được:** biết chính xác asset/subnet/time window và hoạt động cấm.
-- **An toàn:** không route ngoài lab, dùng dữ liệu giả lập, có quyền và stop condition.
-- **Khả thi:** hạ tầng đủ tài nguyên cho các yêu cầu Must và có phase riêng cho mở rộng.
-- **Đo được:** PASS/FAIL/INCONCLUSIVE/NOT RUN có định nghĩa.
-- **Tái lập được:** lưu topology, phiên bản, policy, log và cách chạy lại.
-- **Phục hồi được:** có snapshot, console, rollback và teardown.
-- **Có trách nhiệm:** biết owner, approver, reviewer và thời điểm đánh giá.
+- **Clear objectives:** at least three requirements with Test IDs and evidence, unambiguous.
+- **Bounded:** exact assets/subnets/time windows and forbidden activities known.
+- **Safe:** no routing outside the lab, uses synthetic data, authorized, with stop conditions.
+- **Feasible:** infrastructure has sufficient resources for Must requirements and separate phases for expansion.
+- **Measurable:** PASS/FAIL/INCONCLUSIVE/NOT RUN are defined.
+- **Reproducible:** topology, versions, policies, logs, and re-run instructions saved.
+- **Recoverable:** snapshots, console, rollback, and teardown exist.
+- **Accountable:** owner, approver, reviewer, and evaluation time are known.
 
-### 21.2. Rubric 100 điểm
+### 21.2. 100-Point Rubric
 
-| Hạng mục | Điểm tối đa | Điều kiện chấm |
+| Category | Max Points | Grading Criteria |
 |---|---:|---|
-| Mục tiêu SMART và ưu tiên | 20 | Mục tiêu gắn với nhu cầu, có điều kiện đạt |
-| In-scope/out-of-scope/ROE | 20 | Giới hạn tài sản, kỹ thuật, quyền và dừng rõ |
-| Topology, trust zone, inventory | 15 | Sơ đồ khớp IP plan và đường đi |
-| Threat/control/test mapping | 15 | Có mối liên hệ giữa rủi ro, chính sách và Test ID |
-| Evidence và tiêu chí nghiệm thu | 15 | Phân biệt PASS/FAIL/INCONCLUSIVE, nguồn log rõ |
-| Khả thi, rủi ro, rollback | 10 | Timebox, phụ thuộc, snapshot, stop condition |
-| Bản charter/báo cáo mạch lạc | 5 | Người khác có thể tái lập và review |
-| **Tổng** | **100** | Không chấm kết quả cao nếu vi phạm ROE |
+| SMART objectives and priorities | 20 | Objectives tied to needs, with pass criteria |
+| In-scope/out-of-scope/ROE | 20 | Asset, technique, authority, and stop limits clear |
+| Topology, trust zones, inventory | 15 | Diagram matches IP plan and paths |
+| Threat/control/test mapping | 15 | Traceability between risks, policies, and Test IDs |
+| Evidence and acceptance criteria | 15 | Distinguishes PASS/FAIL/INCONCLUSIVE, clear log sources |
+| Feasibility, risk, rollback | 10 | Timebox, dependencies, snapshot, stop condition |
+| Coherent charter/report | 5 | Others can reproduce and review |
+| **Total** | **100** | Do not award high score if ROE is violated |
 
-**Điều kiện không thể bù bằng điểm:** thao tác ngoài phạm vi được phép, đụng production hoặc tạo tác động không kiểm soát phải được xử lý theo quy định an toàn, dù bài viết và công cụ khác đúng.
+**Non-compensable condition:** operating outside permitted scope, touching production, or causing uncontrolled impact must be handled per safety regulations, even if the write-up and other tools are correct.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-### Câu 1 — Mục tiêu nào thực sự đo được?
+### Question 1 — Which objective is truly measurable?
 
-A. “Hiểu hết bảo mật mạng.”  
-B. “Cài mọi công cụ nổi tiếng.”  
-C. “Trong lab có hai zone, tạo một positive và một negative test, lưu log policy và kết quả ứng dụng để đánh giá.”  
-D. “Không thấy alert nghĩa là hệ thống an toàn.”
+A. “Understand all of network security.”  
+B. “Install every popular tool.”  
+C. “In a lab with two zones, create one positive and one negative test, save policy logs and application results for evaluation.”  
+D. “Seeing no alerts means the system is secure.”
 
-**Đáp án:** C. Vì xác định môi trường, hành vi, bằng chứng và kết quả kiểm thử. Các lựa chọn còn lại thiếu phạm vi và tiêu chí đo.
+**Answer:** C. Because it specifies the environment, behavior, evidence, and test result. The other options lack scope and measurement criteria.
 
-### Câu 2 — Có thể gọi negative test là PASS nếu client timeout?
+### Question 2 — Can a negative test be called PASS if the client times out?
 
-**Gợi ý:** Không tự động. Cần chứng minh request tới đúng firewall/rule hoặc control point đã chặn; timeout có thể do route, server không chạy hoặc host firewall.
+**Hint:** Not automatically. You must prove the request reached the intended firewall/rule or control point that blocked it; a timeout could be caused by routing, a stopped server, or a host firewall.
 
-### Câu 3 — Có nhất thiết dùng cloud và Wi-Fi trong lab đầu tiên?
+### Question 3 — Is it necessary to use cloud and Wi-Fi in the very first lab?
 
-**Gợi ý:** Không. Công nghệ chỉ đưa vào khi phục vụ mục tiêu bắt buộc, có đủ tài nguyên, quyền và bằng chứng. Có thể tách thành giai đoạn mở rộng.
+**Hint:** No. Technologies are only included when they serve mandatory objectives, with sufficient resources, permissions, and evidence. They can be split into expansion phases.
 
-### Câu 4 — Một VM trong mạng 10.88.10.0/24 có mặc nhiên được phép test?
+### Question 4 — Is a VM in `10.88.10.0/24` automatically permitted for testing?
 
-**Gợi ý:** Không. Địa chỉ private không đồng nghĩa quyền sử dụng. Phải kiểm chứng đó là VM sở hữu lab, được chỉ định trong scope và không route sang hệ thống thực.
+**Hint:** No. A private address does not imply permission to test. You must verify it is a lab-owned VM, designated in scope, and not routed to real systems.
 
-### Câu 5 — Nếu IDS cảnh báo đúng sau khi nạp log replay, đã chứng minh firewall live chặn tấn công chưa?
+### Question 5 — If the IDS alerts correctly after ingesting replayed logs, has it been proven that the live firewall blocks attacks?
 
-**Gợi ý:** Chưa. Đó là kiểm chứng detector/parser với dữ liệu replay. Cần traffic test có phạm vi và bằng chứng firewall riêng để chứng minh enforcement.
+**Hint:** No. That verifies the detector/parser against replay data. Scoped traffic testing and separate firewall evidence are required to prove enforcement.
 
-### Câu 6 — Một yêu cầu “đặt luôn 20 subnet cho tương lai” có nên đưa vào scope L1?
+### Question 6 — Should a requirement to “pre-create 20 subnets for the future” be put into L1 scope?
 
-**Gợi ý:** Không cần nếu không phục vụ mục tiêu hiện tại. Phân biệt khả năng mở rộng của IP plan với những subnet thật phải dựng, quản lý và kiểm thử.
+**Hint:** Not necessary if it does not serve current objectives. Distinguish IP plan scalability from the actual subnets that must be built, managed, and tested.
 
-### Câu 7 — Thay đổi scope có thể hợp lệ khi nào?
+### Question 7 — When is a scope change valid?
 
-**Gợi ý:** Khi có lý do gắn mục tiêu, cập nhật inventory/ROE/risk/test/evidence, được owner phê duyệt và có phương án rollback; không nên mở rộng ngầm giữa phiên.
+**Hint:** When there is a reason tied to objectives, updated inventory/ROE/risk/tests/evidence, owner approval, and a rollback plan; it should not be quietly expanded mid-session.
 
-### Câu 8 — Tiêu chí nghiệm thu và mục tiêu học tập có giống nhau?
+### Question 8 — Are acceptance criteria and learning objectives the same?
 
-**Gợi ý:** Chúng liên hệ nhưng khác nhau. Hệ thống có thể FAIL một kiểm soát và người học vẫn đạt kỹ năng điều tra nếu xác định đúng nguyên nhân và chứng cứ; báo cáo phải ghi rõ cả hai trục.
+**Hint:** They are related but different. A system may FAIL a control while the learner still achieves investigative mastery if they identify the exact root cause and evidence; the report must clearly record both axes.
 
-## 23. Checklist chốt scope trước khi bắt đầu dựng lab
+## 23. Scope Lock Checklist Before Building the Lab
 
-- [ ] Đã xác định mục tiêu học tập và kiểm soát cụ thể, có Test ID đi kèm.
-- [ ] Mỗi mục tiêu Must có tiêu chí PASS và evidence tối thiểu.
-- [ ] Danh sách in-scope gồm asset, IP, zone, protocol, dịch vụ, hoạt động và thời gian.
-- [ ] Danh sách out-of-scope nêu rõ production, bên thứ ba, dữ liệu thật và hoạt động nguy hiểm.
-- [ ] ROE xác định chủ sở hữu, phê duyệt, quyền thao tác và điều kiện dừng.
-- [ ] Topology lab và virtual switch/bridge/NAT đã được review để bảo đảm cô lập.
-- [ ] Có inventory asset và các quyền/credential tách khỏi production.
-- [ ] Ranh giới tin cậy và threat hypotheses gắn với control/test rõ ràng.
-- [ ] Ma trận lưu lượng có cả positive lẫn negative test và chiều phản hồi khi cần.
-- [ ] Công cụ được chọn theo bằng chứng cần thu, không chỉ vì muốn cài.
-- [ ] Log/PCAP/SIEM/DNS có timestamp, ID và quyền lưu trữ thích hợp.
-- [ ] Có baseline network/service và phân biệt lỗi môi trường với lỗi chính sách.
-- [ ] Các phụ thuộc, rủi ro và giới hạn tài nguyên đã có người chịu trách nhiệm.
-- [ ] Có snapshot, đường quản trị và rollback/teardown đã kiểm tra.
-- [ ] Có kế hoạch xử lý FAIL, INCONCLUSIVE và NOT RUN mà không làm sai lệch báo cáo.
-- [ ] Mục tiêu mở rộng VPN, Wi-Fi, cloud hoặc IDS/IPS đã được ưu tiên và tách pha nếu cần.
-- [ ] Báo cáo cuối có charter, topology, test matrix, evidence, kết quả và bài học.
-- [ ] Không có traffic hoặc quyền truy cập nào vượt ra ngoài môi trường được cho phép.
+- [ ] Specific learning and control objectives defined, with accompanying Test IDs.
+- [ ] Each Must objective has PASS criteria and minimum evidence.
+- [ ] In-scope list includes assets, IPs, zones, protocols, services, activities, and timeframe.
+- [ ] Out-of-scope list explicitly states production, third parties, real data, and dangerous activities.
+- [ ] ROE specifies owners, approvals, permitted operations, and stop conditions.
+- [ ] Lab topology and virtual switches/bridges/NAT reviewed to ensure isolation.
+- [ ] Asset inventory exists with permissions/credentials separated from production.
+- [ ] Trust boundaries and threat hypotheses tied to clear controls/tests.
+- [ ] Traffic matrix includes both positive and negative tests and return directions when needed.
+- [ ] Tools chosen based on needed evidence, not merely wanting to install them.
+- [ ] Logs/PCAP/SIEM/DNS have timestamps, IDs, and appropriate storage permissions.
+- [ ] Network/service baseline exists, distinguishing environment faults from policy errors.
+- [ ] Dependencies, risks, and resource limits have assigned owners.
+- [ ] Snapshots, management path, and rollback/teardown verified.
+- [ ] Plan exists to handle FAIL, INCONCLUSIVE, and NOT RUN without distorting the report.
+- [ ] Extended objectives (VPN, Wi-Fi, cloud, or IDS/IPS) prioritized and phased if needed.
+- [ ] Final report includes charter, topology, test matrix, evidence, results, and lessons learned.
+- [ ] No traffic or access crosses outside the authorized environment.
 
-**Kết luận:** đặt mục tiêu và phạm vi là bước thiết kế **khả năng kiểm chứng** của dự án thực hành bảo mật mạng. Một lab vừa sức, cô lập tốt và có ma trận bằng chứng rõ ràng thường dạy được nhiều hơn một hệ thống lớn nhưng không biết chính xác điều gì đã được kiểm tra. Khi mục tiêu, ranh giới, phép thử, dữ liệu quan sát và tiêu chí nghiệm thu được thống nhất ngay từ đầu, người học có nền tảng vững chắc để tiến đến các bài phân đoạn, firewall, VPN, DNS, IDS/IPS, Wi-Fi và cloud một cách an toàn, có hệ thống và có thể lặp lại.
-
+**Conclusion:** setting objectives and scope is the step of designing the **verifiability** of a network security lab project. A right-sized, well-isolated lab with a clear evidence matrix usually teaches more than a large system where no one knows precisely what was verified. When objectives, boundaries, tests, observational data, and acceptance criteria are aligned from the start, learners have a solid foundation to progress safely, systematically, and repeatably into segmentation, firewalls, VPN, DNS, IDS/IPS, Wi-Fi, and cloud labs.

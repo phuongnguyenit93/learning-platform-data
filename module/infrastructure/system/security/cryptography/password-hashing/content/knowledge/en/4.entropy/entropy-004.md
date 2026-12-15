@@ -1,97 +1,97 @@
-# Passphrase
+# Passphrases
 
-**Passphrase** (cụm từ mật khẩu) là bí mật xác thực được tạo từ nhiều từ hoặc thành phần dễ đọc, thường ngăn cách bằng dấu cách hay dấu nối. Một passphrase có thể dài và dễ ghi nhớ hơn chuỗi ký tự ngắn, nhưng **độ dài không tự động bảo đảm khó đoán**: độ an toàn phụ thuộc chủ yếu vào cách các từ được chọn, số khả năng thực sự có thể xuất hiện và khả năng của kẻ tấn công.
+A **passphrase** is an authentication secret formed from multiple readable words or components, usually separated by spaces or hyphens. A passphrase can be longer and easier to memorize than a short character string, yet **length does not automatically guarantee unpredictability**: security depends primarily on how the words are chosen, how many possibilities can actually occur, and the attacker's capabilities.
 
-Trong module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`, passphrase liên quan trực tiếp đến **entropy của mật khẩu** và mức độ chống **dò đoán ngoại tuyến** khi bảng password hash bị lộ. Đây là lớp bảo vệ ở phía *người dùng tạo bí mật*; máy chủ vẫn cần lưu và xác minh bằng Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt và chi phí phù hợp. Passphrase không thay thế password hashing, còn thuật toán hashing mạnh cũng không thể biến một bí mật rất dễ đoán thành bí mật có entropy cao.
+In the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module, passphrases relate directly to **password entropy** and resistance against **offline guessing** when a password hash table leaks. This is the *user secret-creation* layer; the server still must store and verify using Argon2id, scrypt, bcrypt, or PBKDF2 with appropriate salt and cost. A passphrase does not replace password hashing, and a strong hashing algorithm cannot turn a highly predictable secret into a high-entropy secret.
 
-## 1. Passphrase là gì, khác gì với một câu có nghĩa?
+## 1. What Is a Passphrase, and How Does It Differ from a Meaningful Sentence?
 
-So sánh ba cách tạo bí mật (đều chỉ là ví dụ, **không sử dụng nguyên văn**):
+Compare three secret-creation approaches (all purely examples, **do not use verbatim**):
 
-| Cách chọn | Ví dụ minh họa | Đánh giá |
+| Selection Method | Illustrative Example | Assessment |
 | --- | --- | --- |
-| Mẫu ngắn, dễ đoán | `TenToi@2026` | Có chữ hoa, ký tự đặc biệt và số nhưng theo khuôn mẫu phổ biến, dễ được thử sớm |
-| Một câu quen thuộc | `toi-yeu-ca-phe-moi-sang` | Dài hơn nhưng có cấu trúc ngôn ngữ và ý nghĩa; không được phép mặc định là ngẫu nhiên |
-| Nhiều từ chọn độc lập bằng nguồn ngẫu nhiên an toàn | `[từ A] [từ B] [từ C] [từ D] [từ E] [từ F]` | Nếu lấy đều từ danh sách đủ lớn, có thể ước lượng số khả năng và entropy của quy trình tạo |
+| Short, predictable pattern | `TenToi@2026` | Has uppercase, special character, and digits, but follows a common template easily tested early |
+| A familiar sentence | `toi-yeu-ca-phe-moi-sang` | Longer, yet carries linguistic structure and meaning; must not be assumed random |
+| Multiple words chosen independently via a secure random source | `[word A] [word B] [word C] [word D] [word E] [word F]` | If drawn uniformly from a sufficiently large list, possibilities and generation-process entropy can be estimated |
 
-Một passphrase là **dễ nhớ** khi có thể đọc, liên tưởng và nhập lại; nó là **khó đoán** khi kẻ tấn công không thể ưu tiên chính xác các ứng viên có xác suất cao. Hai tính chất này có thể cùng tồn tại, nhưng không đồng nhất. Đặc biệt, lời bài hát, thành ngữ, câu trích dẫn, tên người thân, địa điểm quen thuộc, ngày sinh, câu nói trong phim hoặc mẫu từ bàn phím dù dài vẫn thường dễ bị đưa vào danh sách đoán.
+A passphrase is **memorable** when it can be read, associated, and re-typed; it is **unpredictable** when attackers cannot accurately prioritize high-probability candidates. These two properties can coexist, but they are not identical. In particular, song lyrics, idioms, quotes, relatives' names, familiar places, birth dates, movie lines, or keyboard patterns—even when long—often enter guess lists easily.
 
-Ngược lại, nhiều từ thông dụng được **rút ngẫu nhiên, độc lập** từ một danh sách đã biết có thể tạo không gian tìm kiếm rất lớn. Không cần giữ bí mật danh sách từ hay thuật toán chọn; bí mật cần bảo vệ chính là **kết quả lựa chọn cụ thể**.
+Conversely, multiple common words **drawn randomly and independently** from a known list can create a very large search space. There is no need to keep the word list or selection algorithm secret; the secret to protect is **the specific chosen outcome**.
 
-## 2. Entropy của passphrase được tính như thế nào?
+## 2. How Is Passphrase Entropy Calculated?
 
-**Entropy**, trong ngữ cảnh tạo mật khẩu, biểu diễn lượng bất định về bí mật trước khi biết giá trị cụ thể. Với một bộ sinh chọn *đều* một trong `N` kết quả có thể xảy ra, entropy lý tưởng là:
-
-\[
-H = \log_2(N)\ \text{bit}
-\]
-
-Nếu danh sách có `W` từ khác nhau, mỗi từ được chọn **đều xác suất và độc lập**, có cho phép lặp lại, thì với `k` lần chọn:
+**Entropy**, in the context of password creation, represents the amount of uncertainty about a secret before its specific value is known. For a generator choosing *uniformly* among `N` possible outcomes, ideal entropy is:
 
 \[
-N = W^k, \qquad H = k\log_2(W)\ \text{bit}.
+H = \log_2(N)\ \text{bits}
 \]
 
-Ví dụ, một danh sách chứa **7.776 từ** tương ứng với `6^5` kết quả của năm lần tung xúc xắc sáu mặt. Nếu mỗi lần chọn có xác suất bằng nhau, một từ đóng góp khoảng `log₂(7776) ≈ 12,925` bit. Khi tiếp tục chọn độc lập từ cùng danh sách:
+If a list has `W` distinct words, and each word is chosen **equiprobably and independently**, allowing repetition, then with `k` selections:
 
-| Số từ ngẫu nhiên | Số tổ hợp | Entropy lý thuyết gần đúng |
+\[
+N = W^k, \qquad H = k\log_2(W)\ \text{bits}.
+\]
+
+For example, a list containing **7,776 words** corresponds to the `6^5` outcomes of five rolls of a six-sided die. If every selection has equal probability, one word contributes about `log₂(7776) ≈ 12.925` bits. Continuing independent selections from the same list:
+
+| Random Word Count | Combinations | Approximate Theoretical Entropy |
 | ---: | ---: | ---: |
-| 3 từ | `7.776³` | 38,8 bit |
-| 4 từ | `7.776⁴` | 51,7 bit |
-| 5 từ | `7.776⁵` | 64,6 bit |
-| 6 từ | `7.776⁶` | 77,5 bit |
-| 7 từ | `7.776⁷` | 90,5 bit |
+| 3 words | `7,776³` | 38.8 bits |
+| 4 words | `7,776⁴` | 51.7 bits |
+| 5 words | `7,776⁵` | 64.6 bits |
+| 6 words | `7,776⁶` | 77.5 bits |
+| 7 words | `7,776⁷` | 90.5 bits |
 
-Ví dụ **6 từ** đạt khoảng `6 × 12,925 ≈ 77,5 bit` theo **mô hình sinh ngẫu nhiên đã nêu**. Con số này chỉ mô tả bộ sinh lý tưởng, **không tự áp dụng cho một người tự nghĩ ra sáu từ**. Nếu người dùng thiên về những từ gắn với sở thích, chủ đề, ngữ pháp, vần điệu hoặc câu có nghĩa, các lựa chọn không còn đồng xác suất và độc lập; công thức `k log₂(W)` sẽ đánh giá quá cao entropy thực tế.
+For instance, **6 words** reach roughly `6 × 12.925 ≈ 77.5 bits` under the **stated random generation model**. That number describes only the ideal generator; it **does not automatically apply to a human inventing six words**. If a user leans toward words tied to hobbies, themes, grammar, rhyme, or meaningful sentences, choices are no longer equiprobable and independent; the formula `k log₂(W)` will overestimate real entropy.
 
-### Điều kiện để phép tính có ý nghĩa
+### Conditions for the Calculation to Be Meaningful
 
-1. **Danh sách được xác định rõ:** có đúng `W` lựa chọn phân biệt, không tính hai mục trùng nhau thành hai khả năng khác nhau nếu cách sinh không phân phối đều.
-2. **Nguồn ngẫu nhiên có chất lượng mật mã:** dùng CSPRNG (*cryptographically secure pseudorandom number generator*) hoặc xúc xắc công bằng với cách ánh xạ đã thiết kế đúng. Không dùng `random` không bảo đảm an toàn mật mã, đồng hồ hệ thống hoặc số thứ tự dự đoán được để chọn từ.
-3. **Mỗi lần chọn độc lập:** biết các từ trước không làm thay đổi cơ hội đoán từ tiếp theo. Việc cố chọn từ “hay hơn”, cùng chủ đề, không lặp hoặc dễ kể thành câu có thể làm lệch phân phối nếu không tính lại mô hình.
-4. **Không thay đổi theo quy luật đoán được:** thêm hậu tố `123`, đổi một chữ thành ký hiệu hoặc chèn tên dịch vụ có thể tạo cảm giác phức tạp nhưng không tăng entropy như một lựa chọn ngẫu nhiên thực sự.
-5. **Bí mật không bị lộ qua kênh khác:** công thức entropy không còn giúp gì nếu passphrase xuất hiện nguyên văn trong log, ảnh chụp màn hình, trình quản lý clipboard hoặc tin nhắn.
+1. **Well-defined list:** exactly `W` distinct choices, never counting duplicate entries as two distinct possibilities unless distribution remains uniform.
+2. **Cryptographic-quality randomness:** use a CSPRNG (*cryptographically secure pseudorandom number generator*) or fair dice with a properly designed mapping. Never use non-cryptographic `random`, the system clock, or predictable sequences to choose words.
+3. **Independent selections:** knowing earlier words does not alter the chance of guessing the next word. Trying to pick "nicer" words, same-theme words, avoiding repeats, or telling an easy story skews the distribution unless the model is recalculated.
+4. **No predictable transformations:** appending `123`, changing a letter to a symbol, or inserting a service name may create an impression of complexity without adding entropy like a genuine random choice.
+5. **No leakage through other channels:** entropy formulas offer no help if the passphrase appears verbatim in logs, screenshots, clipboard managers, or messages.
 
-Một **dấu phân cách cố định**, như một dấu cách hoặc dấu `-` giữa các từ, thường không được cộng thêm bit entropy: nếu kẻ tấn công biết quy tắc ghép, dấu đó hoàn toàn dự đoán được. Tương tự, viết hoa chữ đầu của tất cả từ theo quy tắc cố định không tạo thêm lựa chọn độc lập.
+A **fixed separator**, such as a space or `-` between words, typically adds zero bits of entropy: if an attacker knows the joining rule, that character is completely predictable. Likewise, capitalizing the first letter of all words by a fixed rule creates no extra independent choice.
 
-## 3. Passphrase chống được gì trong mô hình tấn công?
+## 3. What Does a Passphrase Defend Against in an Attack Model?
 
-### Dò đoán trực tuyến và dò đoán ngoại tuyến
+### Online Guessing vs. Offline Guessing
 
-- **Trực tuyến (online):** kẻ tấn công gửi mật khẩu thử đến endpoint đăng nhập. Rate limiting, kiểm soát lạm dụng, giám sát đăng nhập và MFA có thể làm giảm tốc độ hoặc khả năng thành công. Passphrase khó đoán vẫn là một lớp bảo vệ quan trọng.
-- **Ngoại tuyến (offline):** kẻ tấn công có bản sao hash và salt từ cơ sở dữ liệu, rồi chạy thử các ứng viên trên phần cứng của họ. API đăng nhập không nhìn thấy những lần đoán này; rate limiting của endpoint không giới hạn trực tiếp tốc độ thử. An toàn phụ thuộc đồng thời vào **khả năng chống đoán của bí mật** và **chi phí xác minh một ứng viên hash**.
+- **Online:** an attacker submits password guesses to a login endpoint. Rate limiting, abuse controls, login monitoring, and MFA can reduce speed or success likelihood. An unpredictable passphrase remains an important defense layer.
+- **Offline:** an attacker has a copy of hashes and salts from a database and tests candidates on their own hardware. The login API does not see these guesses; endpoint rate limiting does not directly cap testing speed. Security relies simultaneously on the **secret's guess resistance** and the **verification cost per hash candidate**.
 
-Hãy tưởng tượng một passphrase được chọn ngẫu nhiên theo quy trình 6 từ trong bảng trên. Kẻ tấn công có thể biết toàn bộ danh sách 7.776 từ và biết cả số từ lẫn dấu nối; họ vẫn phải tìm đúng tổ hợp đã chọn. Ngược lại, nếu người dùng đặt một câu thơ phổ biến hoặc một đoạn trích trong sách, chương trình dò đoán có thể thử câu đó sớm, dù nó dài và có nhiều từ.
+Imagine a passphrase chosen randomly via the 6-word process in the table above. An attacker may know the entire 7,776-word list and even know the word count and hyphen separator; they still must find the exact selected combination. Conversely, if a user chooses a popular poem line or book excerpt, guessing software may try that sentence early, even though it is long and multi-word.
 
-### Entropy và chi phí băm là hai biến khác nhau
+### Entropy and Hashing Cost Are Two Distinct Variables
 
-| Thuộc tính | Thay đổi ở đâu? | Có ích gì khi bảng hash bị lộ? |
+| Property | Where Does It Change? | How Does It Help When a Hash Table Leaks? |
 | --- | --- | --- |
-| **Passphrase khó đoán** | Quy trình người dùng tạo bí mật | Tăng số ứng viên mà kẻ tấn công có thể phải thử |
-| **Salt ngẫu nhiên riêng** | Máy chủ sinh khi tạo hash | Giảm hiệu quả bảng tính sẵn và buộc tính toán riêng theo salt, nhưng **không thêm entropy cho mật khẩu** |
-| **Chi phí Argon2id/scrypt/bcrypt/PBKDF2** | Máy chủ chọn thuật toán và tham số | Tăng thời gian/tài nguyên trên mỗi ứng viên, cần cân bằng với tải đăng nhập hợp lệ |
-| **Pepper được giữ tách biệt** (nếu dùng) | Hạ tầng quản lý bí mật của máy chủ | Có thể bổ sung bảo vệ trong trường hợp chỉ lộ bảng hash, nhưng không thay thế salt hoặc mật khẩu khó đoán |
-| **MFA hoặc passkey** | Thiết kế xác thực tài khoản | Bổ sung lớp xác thực hoặc giảm phụ thuộc vào mật khẩu; không làm tăng entropy toán học của passphrase |
+| **Unpredictable passphrase** | User's secret-creation process | Increases the number of candidates an attacker may need to try |
+| **Unique random salt** | Server generates when creating hash | Reduces precomputed table efficacy and forces per-salt computation, yet **adds no entropy to the password** |
+| **Argon2id/scrypt/bcrypt/PBKDF2 cost** | Server selects algorithm and parameters | Increases time/resources per candidate, balanced against legitimate login load |
+| **Separately stored pepper** (if used) | Server secret-management infrastructure | Can add protection when only the hash table leaks, but does not replace salt or unpredictable passwords |
+| **MFA or passkey** | Account authentication design | Adds an authentication layer or reduces password reliance; does not increase mathematical passphrase entropy |
 
-Một mật khẩu yếu được băm bằng Argon2id vẫn có thể bị dò ra nếu kẻ tấn công đủ thời gian và tài nguyên. Một passphrase mạnh được lưu bằng SHA-256 thuần hoặc không có salt cũng làm tăng rủi ro không cần thiết. Hai phía cần phối hợp: **bí mật khó đoán** và **quy trình lưu/xác minh đúng chuẩn**.
+A weak password hashed with Argon2id can still be cracked given enough attacker time and resources. A strong passphrase stored with plain SHA-256 or without salt also creates unnecessary risk. Both sides must work together: **an unpredictable secret** and **compliant storage/verification**.
 
-Không có phép quy đổi cố định kiểu “77 bit tương đương bao nhiêu năm phá hash”. Thời gian tấn công phụ thuộc thuật toán, tham số, chi phí CPU/RAM của mỗi phép thử, phần cứng, phân phối mật khẩu thực tế, số tài khoản và chiến lược ưu tiên ứng viên của kẻ tấn công. Các ước lượng thời gian chỉ có giá trị khi công khai giả định.
+There is no fixed conversion like "77 bits equals how many years to crack a hash." Attack time depends on the algorithm, parameters, CPU/RAM cost per guess, hardware, real password distribution, account count, and the attacker's candidate prioritization strategy. Time estimates are valid only when assumptions are explicitly stated.
 
-## 4. Tạo passphrase bằng nguồn ngẫu nhiên an toàn
+## 4. Generating Passphrases with a Secure Random Source
 
-Một quy trình có thể kiểm tra được:
+An auditable procedure:
 
-1. Chọn một **danh sách từ công khai và đáng tin cậy**, có kích thước xác định (ví dụ danh sách 7.776 từ được thiết kế để chọn bằng xúc xắc). Danh sách nên rõ ràng, dễ nhận diện từ và tránh các từ có thể gây khó nhập.
-2. Chọn ngẫu nhiên từng từ bằng CSPRNG hoặc xúc xắc công bằng, sử dụng phương pháp bảo đảm các từ đồng xác suất. Lặp `k` lần và **không sửa lựa chọn theo ý thích**.
-3. Ghép các từ bằng quy tắc cố định, nhất quán. Có thể dùng dấu cách nếu dịch vụ chấp nhận; khi cần dấu nối, hãy nhớ dấu nối cố định không tự cộng thêm entropy.
-4. Kiểm tra passphrase có thể nhập chính xác trên thiết bị và dịch vụ đích. Không tự thêm quy luật dễ đoán để “làm đẹp”.
-5. Lưu vào trình quản lý mật khẩu hoặc ghi nhớ một cách an toàn tùy mục đích. Không gửi passphrase vào chat, ticket, log hoặc công cụ phân tích để “đánh giá độ mạnh”.
+1. Select a **public, trustworthy word list** of known size (e.g., a 7,776-word list designed for dice selection). The list should be clear, easy to recognize, and avoid words hard to type.
+2. Randomly pick each word using a CSPRNG or fair dice, using a method ensuring equiprobable words. Repeat `k` times and **do not alter selections by preference**.
+3. Join the words using a fixed, consistent rule. Spaces can be used if the service accepts them; when hyphens are needed, remember a fixed hyphen adds no entropy on its own.
+4. Verify the passphrase can be typed accurately on target devices and services. Never add predictable rules to "beautify" it.
+5. Store in a password manager or memorize securely depending on purpose. Never paste passphrases into chats, tickets, logs, or analytics tools to "check strength."
 
-Đối với bộ sinh chọn một mục bằng số ngẫu nhiên, phải tránh **thiên lệch phân phối**. Một số cách lấy số ngẫu nhiên rồi dùng phép chia lấy dư trực tiếp có thể ưu tiên vài mục nếu miền giá trị không chia hết cho `W`. Thư viện CSPRNG đáng tin cậy có API chọn đều trong một miền hữu hạn sẽ xử lý vấn đề này.
+For generators selecting an entry via a random number, **distribution bias** must be avoided. Some methods that take a random number and apply direct modulo division can favor certain entries if the range is not divisible by `W`. Reputable CSPRNG libraries provide APIs for uniform selection in a finite range that handle this issue.
 
-### Ví dụ Python: chọn sáu từ từ một wordlist
+### Python Example: Selecting Six Words from a Wordlist
 
-Ví dụ giả sử bạn đã có file `wordlist.txt` đáng tin cậy, **mỗi dòng đúng một từ**, tổng cộng 7.776 từ khác nhau. Chương trình dưới đây minh họa việc tạo passphrase; không tự sinh danh sách ngắn vài chục từ rồi áp dụng con số entropy của bảng trên.
+Suppose you have a trusted `wordlist.txt` file with **exactly one word per line**, totaling 7,776 distinct words. The program below illustrates passphrase generation; do not generate a short list of a few dozen words yourself and apply the entropy figures from the table above.
 
 ```python
 import math
@@ -101,7 +101,7 @@ from pathlib import Path
 
 def generate_passphrase(wordlist_path: Path, count: int = 6) -> tuple[str, float]:
     if count < 1:
-        raise ValueError("count phải lớn hơn 0")
+        raise ValueError("count must be greater than 0")
 
     words = wordlist_path.read_text(encoding="utf-8").splitlines()
     if (
@@ -110,108 +110,108 @@ def generate_passphrase(wordlist_path: Path, count: int = 6) -> tuple[str, float
         or any(not word or word != word.strip() or len(word.split()) != 1
                for word in words)
     ):
-        raise ValueError("Cần wordlist gồm đúng 7.776 từ riêng biệt, một từ/dòng")
+        raise ValueError("Requires a wordlist of exactly 7,776 distinct words, one word per line")
 
-    # secrets.choice sử dụng nguồn ngẫu nhiên thích hợp cho bí mật.
+    # secrets.choice uses a random source suitable for secrets.
     selected = [secrets.choice(words) for _ in range(count)]
     phrase = " ".join(selected)
     estimated_entropy = count * math.log2(len(words))
     return phrase, estimated_entropy
 
 
-# Dùng trong chương trình cục bộ đáng tin cậy:
+# Use in a trusted local program:
 # phrase, bits = generate_passphrase(Path("wordlist.txt"), count=6)
-# Đưa phrase vào giao diện riêng; KHÔNG ghi phrase vào log hoặc telemetry.
+# Present phrase in a private UI; DO NOT write phrase to logs or telemetry.
 ```
 
-Hàm cho phép **lặp lại từ**: nếu mỗi lần chọn độc lập với xác suất đều nhau, việc một từ vô tình xuất hiện hai lần vẫn là một kết quả hợp lệ. `estimated_entropy` là con số dành cho **quy trình sinh**, chỉ đúng khi danh sách và nguồn ngẫu nhiên đáp ứng giả định. Trong ứng dụng thực tế, cần lấy wordlist từ nguồn uy tín, xác minh định dạng và tính toàn vẹn; file `wordlist.txt` không được chương trình tự tạo ra bằng các từ tùy ý rồi khẳng định đạt 77,5 bit.
+The function permits **word repetition**: if every selection is independent with equal probability, having a word appear twice by chance remains a valid outcome. `estimated_entropy` is a figure for the **generation process**, valid only when the list and random source satisfy assumptions. In real applications, obtain wordlists from reputable sources and verify format and integrity; a `wordlist.txt` file must not be generated arbitrarily by a program and then claimed to achieve 77.5 bits.
 
-**Không in passphrase ra terminal được ghi hình hoặc thu log, không đưa vào telemetry hay báo lỗi**, và không dùng các dịch vụ web không tin cậy để sinh/kiểm tra bí mật. Ngay cả máy cục bộ cũng cần kiểm soát công cụ ghi màn hình, lịch sử clipboard, bản sao lưu và quyền truy cập.
+**Do not print passphrases to recorded or logged terminals, do not send them to telemetry or error reports**, and do not use untrusted web services to generate or test secrets. Even local machines require controls over screen recorders, clipboard history, backups, and access permissions.
 
-### Tạo bằng xúc xắc, không cần phần mềm sinh số ngẫu nhiên
+### Generating with Dice, Without Random Number Software
 
-Một danh sách 7.776 mục có thể được đánh số bằng năm chữ số từ `1` đến `6`, tương ứng với `6^5` kết quả. Tung năm viên xúc xắc sáu mặt công bằng (hoặc tung một viên năm lần), đọc năm kết quả theo thứ tự để lấy **một từ**. Lặp lại cho từng từ của passphrase.
+A 7,776-entry list can be indexed with five digits from `1` to `6`, corresponding to `6^5` outcomes. Roll five fair six-sided dice (or roll one die five times) and read the five results in order to look up **one word**. Repeat for each word of the passphrase.
 
-Ví dụ chuỗi chỉ số `1-4-6-2-5` dùng để **tra một mục** trong danh sách; nó không phải một từ bí mật có thể sử dụng độc lập. Không tự chọn một chuỗi số mình thích, không loại bỏ các từ trùng xuất hiện, và không sửa thứ tự cho thành câu có nghĩa. Sự độc lập của các lần tung là lý do ta có thể cộng entropy giữa các từ.
+For example, the index sequence `1-4-6-2-5` is used to **look up an entry** in the list; it is not a secret word to be used on its own. Do not manually pick a number sequence you like, do not discard repeated words, and do not rearrange the order to form a meaningful sentence. The independence of the rolls is why entropy adds across words.
 
-## 5. Chọn passphrase cho tình huống thực tế
+## 5. Choosing Passphrases for Real-World Scenarios
 
-### Tài khoản cá nhân và mật khẩu chính của trình quản lý mật khẩu
+### Personal Accounts and Password Manager Master Passwords
 
-Với nhiều tài khoản trực tuyến, trình quản lý mật khẩu có thể tạo và lưu **mật khẩu ngẫu nhiên riêng cho từng dịch vụ** mà người dùng không cần nhớ. Passphrase đặc biệt hữu ích khi một bí mật phải **nhập thủ công thường xuyên**, như mật khẩu chính của trình quản lý mật khẩu hoặc khi đăng nhập trên thiết bị chưa đồng bộ.
+For most online accounts, a password manager can generate and store **a unique random password per service** that the user does not have to memorize. Passphrases are especially helpful when a secret must be **entered manually on a regular basis**, such as a password manager's master password or logging in on an unsynced device.
 
-Đối với bí mật có giá trị cao, nên cân nhắc passphrase gồm nhiều từ chọn ngẫu nhiên từ danh sách đủ lớn (chẳng hạn năm hoặc sáu từ, hoặc nhiều hơn nếu mô hình đe dọa yêu cầu). Đây là **định hướng theo mô hình tạo ngẫu nhiên**, không phải chuẩn bảo đảm mọi passphrase năm hoặc sáu từ đều an toàn. Mật khẩu phải **duy nhất cho từng tài khoản**; dùng lại một passphrase mạnh ở nhiều nơi vẫn tạo nguy cơ chiếm dây chuyền nếu nó lộ từ một dịch vụ.
+For high-value secrets, consider a passphrase of multiple words randomly chosen from a sufficiently large list (for instance five or six words, or more if the threat model demands). This is **guidance based on a random generation model**, not a guarantee that every five- or six-word passphrase is safe. Passwords must be **unique per account**; reusing a strong passphrase across places still creates cascading takeover risk if it leaks from one service.
 
-### Ghi nhớ mà không làm mất tính ngẫu nhiên
+### Memorizing Without Losing Randomness
 
-Sau khi tạo passphrase, có thể luyện gõ và ghi nhớ bằng liên tưởng hình ảnh nối các từ **đã được chọn**. Không đổi từ theo câu chuyện muốn kể hoặc chọn lại toàn bộ chỉ vì cụm từ nghe kỳ lạ. Liên tưởng giúp nhớ **đầu ra** của quy trình sinh, trong khi entropy đến từ **đầu vào ngẫu nhiên** của quy trình đó.
+After generating a passphrase, practice typing and memorizing it through visual imagery linking the **already selected** words. Do not swap words to fit a preferred story or re-generate everything just because the phrase sounds strange. Associations help remember the **output** of the generation process, while entropy comes from the **random input** of that process.
 
-Nếu người dùng có nhu cầu hỗ trợ tiếp cận, có thể chọn danh sách từ dễ đọc, dễ phát âm, phù hợp ngôn ngữ và thiết bị. Khi đổi danh sách, phải tính lại entropy theo **số lựa chọn thực sự** và độ đồng đều; không giữ nguyên giá trị của danh sách 7.776 từ nếu danh sách mới nhỏ hơn.
+If users have accessibility needs, choose a word list that is easy to read, pronounce, and suits the language and device. When changing lists, recalculate entropy according to the **actual number of choices** and uniformity; do not keep the 7,776-word list value if the new list is smaller.
 
-### Tương thích đầu vào: khoảng trắng, Unicode và giới hạn độ dài
+### Input Compatibility: Whitespace, Unicode, and Length Limits
 
-Passphrase thường dài hơn mật khẩu thông thường. Hệ thống xác thực nên hỗ trợ độ dài đủ lớn, bảo toàn dấu cách và ký tự mà chính sách cho phép, đồng thời giải thích rõ hành vi xử lý khoảng trắng đầu/cuối. **Không âm thầm cắt ngắn** dữ liệu trước khi băm hoặc so sánh; thao tác như vậy có thể khiến hai passphrase khác nhau cho cùng đầu vào hashing.
+Passphrases are usually longer than ordinary passwords. Authentication systems should support sufficiently long inputs, preserve spaces and characters permitted by policy, and clearly document leading/trailing whitespace handling. **Never silently truncate** input before hashing or comparison; doing so can cause two different passphrases to produce the same hashing input.
 
-Unicode cần được xử lý **nhất quán** giữa đăng ký và đăng nhập. Hai chuỗi trông giống nhau có thể có biểu diễn mã Unicode khác nhau; nếu ứng dụng áp dụng chuẩn hóa ký tự, quy tắc phải được xác định và áp dụng nhất quán trong toàn bộ luồng xác minh, thay đổi mật khẩu và di trú. Không nên tự ý chuyển thành chữ thường hoặc xóa mọi dấu/space vì làm mất các phân biệt mà người dùng tưởng có trong bí mật của mình.
+Unicode must be handled **consistently** between registration and login. Two visually identical strings can have different Unicode code point representations; if an application applies character normalization, the rule must be defined and applied consistently across verification, password changes, and migrations. Never arbitrarily lowercase or strip all diacritics/spaces, as that removes distinctions users expect in their secrets.
 
-Đặc biệt với **bcrypt**, nhiều triển khai có giới hạn đầu vào khoảng 72 **byte** (không phải 72 ký tự), nên passphrase dài hoặc có ký tự đa byte có thể bị ảnh hưởng. Cần biết hành vi của phiên bản thư viện đang dùng: triển khai có thể cắt ngắn hoặc báo lỗi. Không ngầm cắt bớt passphrase để né giới hạn; hãy chọn API và chính sách xử lý mật khẩu dài một cách minh bạch, bảo đảm hành vi xác minh nhất quán. Argon2id hoặc scrypt có thể là lựa chọn thuận tiện hơn cho hệ thống mới có hỗ trợ phù hợp.
+Especially with **bcrypt**, many implementations have an input limit around 72 **bytes** (not 72 characters), so long passphrases or multi-byte characters can be affected. Know the behavior of the library version in use: implementations may truncate or return an error. Never silently truncate passphrases to bypass limits; choose APIs and long-password handling policies transparently to ensure consistent verification behavior. Argon2id or scrypt can be more convenient options for new systems with appropriate support.
 
-## 6. Hệ thống phải lưu và xác minh passphrase ra sao?
+## 6. How Must Systems Store and Verify Passphrases?
 
-Passphrase vẫn là **mật khẩu**. Khi đăng ký hay đổi bí mật, hệ thống nên tạo salt ngẫu nhiên riêng cho lần băm và lưu **hash có tham số**, không lưu passphrase thuần, không mã hóa để lấy lại sau này. Khi đăng nhập, đưa chính xác dữ liệu đã được xử lý theo chính sách nhất quán vào API `verify` của thư viện password hashing.
+A passphrase is still a **password**. At registration or secret change, the system should generate a unique random salt per hash and store a **parameterized hash**, never storing plaintext passphrases and never encrypting them for later recovery. At login, pass the exact data processed under consistent policy into the password hashing library's `verify` API.
 
 ```text
-Người dùng tạo passphrase khó đoán
+User creates an unpredictable passphrase
       |
       v
-Nhập qua kênh TLS đến máy chủ
+Submitted over TLS channel to server
       |
       v
-Kiểm tra độ dài / chuẩn hóa đã định nghĩa nhất quán (nếu có)
+Consistently defined length check / normalization (if any)
       |
       v
-Argon2id / scrypt / bcrypt / PBKDF2 + salt riêng + tham số chi phí
+Argon2id / scrypt / bcrypt / PBKDF2 + unique salt + cost parameters
       |
       v
-Lưu chuỗi hash đã định dạng: thuật toán + tham số + salt + kết quả
+Store formatted hash string: algorithm + parameters + salt + digest
 
-Đăng nhập: nhận passphrase -> cùng chính sách xử lý -> verify(hash đã lưu)
-           -> thành công: có thể rehash nếu cần nâng cấp tham số
+Login: receive passphrase -> same processing policy -> verify(stored hash)
+       -> success: can rehash if parameter upgrade is needed
 ```
 
-- **Không ghi** passphrase vào log đăng nhập, log debug, trace, báo lỗi, bản sao request hoặc các công cụ hỗ trợ. Một lần lộ bản rõ có thể làm vô hiệu lợi ích entropy và thuật toán băm.
-- **Đo chi phí băm trên hạ tầng thực tế:** Argon2id/scrypt sử dụng bộ nhớ; bcrypt/PBKDF2 chủ yếu điều chỉnh chi phí tính toán. Không chọn tham số khiến nhiều yêu cầu đồng thời làm cạn CPU/RAM; đặt kiểm soát tải và rate limit cho endpoint đăng nhập.
-- **Nâng cấp hash theo thời gian:** khi chính sách thuật toán/chi phí thay đổi, sau lần xác minh thành công có thể rehash bằng chính passphrase vừa nhập và cập nhật an toàn. Không thể lấy lại passphrase từ hash cũ để chuyển đổi trực tiếp nếu người dùng chưa xác thực.
-- **Kết hợp lớp bảo vệ khác:** MFA, passkey khi khả thi, kiểm tra mật khẩu bị lộ, giám sát đăng nhập bất thường và quy trình reset an toàn. Chúng giúp giảm rủi ro thực tế nhưng không được tính như những bit entropy bổ sung vào passphrase.
+- **Never log** passphrases in login logs, debug logs, traces, error reports, request dumps, or support tools. A single plaintext leak can nullify the benefits of entropy and hashing algorithms.
+- **Measure hashing cost on real infrastructure:** Argon2id/scrypt use memory; bcrypt/PBKDF2 primarily tune compute cost. Never pick parameters that let concurrent requests exhaust CPU/RAM; enforce load controls and rate limits on login endpoints.
+- **Upgrade hashes over time:** when algorithm/cost policies change, after a successful verification you can rehash using the passphrase just submitted and update safely. You cannot recover the passphrase from an old hash to convert directly without the user authenticating.
+- **Combine other defense layers:** MFA, passkeys when feasible, breached-password checks, anomalous login monitoring, and secure reset flows. These reduce practical risk but must not be counted as extra entropy bits on the passphrase.
 
-## 7. Sai lầm thường gặp và cách đánh giá
+## 7. Common Mistakes and How to Evaluate Them
 
-| Nhận định | Vì sao có vấn đề? | Cách suy nghĩ đúng |
+| Claim | Why Is It Problematic? | Correct Way to Think |
 | --- | --- | --- |
-| “Càng dài thì chắc chắn càng khó đoán” | Một câu quen thuộc có thể có xác suất cao trong danh sách thử | Xem **cách sinh** và phân phối ứng viên, không chỉ số ký tự |
-| “Sáu từ bất kỳ tương đương 77,5 bit” | Công thức chỉ đúng cho sáu lần chọn đều, độc lập từ danh sách 7.776 từ | Không gán entropy lý thuyết cho cụm từ do con người tự đặt |
-| “Thêm `!2026` làm entropy tăng mạnh” | Đây là hậu tố phổ biến, dễ được thử theo quy tắc | Ưu tiên các lựa chọn ngẫu nhiên thực sự; không cộng bit tùy tiện |
-| “Có salt nghĩa là mật khẩu mạnh hơn” | Salt không làm bí mật người dùng khó đoán hơn | Salt giảm khả năng dùng lại bảng hash tính sẵn; entropy đến từ bí mật |
-| “Băm Argon2id rồi thì passphrase yếu cũng ổn” | Kẻ tấn công vẫn có thể thử các ứng viên, nhất là từ danh sách phổ biến | Dùng đồng thời passphrase khó đoán và cấu hình hashing phù hợp |
-| “Dùng chung passphrase mạnh cho mọi nơi để dễ nhớ” | Lộ bí mật ở một nơi đe dọa các nơi khác | Mỗi tài khoản một mật khẩu riêng; dùng trình quản lý mật khẩu |
-| “Có MFA thì không cần giữ bí mật mật khẩu” | MFA có thể bị lừa đảo, bị vô hiệu hoặc bị lỗi khi khôi phục | Duy trì passphrase an toàn cùng các yếu tố bổ sung |
+| "Longer is definitely harder to guess" | A familiar sentence may have high probability in guess lists | Look at **generation method** and candidate distribution, not just character count |
+| "Any six words equal 77.5 bits" | The formula holds only for six uniform, independent picks from a 7,776-word list | Do not assign theoretical entropy to human-invented phrases |
+| "Adding `!2026` greatly increases entropy" | This is a common suffix easily tested by rules | Prefer genuinely random choices; do not add bits arbitrarily |
+| "Having a salt means a stronger password" | Salt does not make a user's secret harder to guess | Salt reduces reuse of precomputed hash tables; entropy comes from the secret |
+| "Once hashed with Argon2id, a weak passphrase is fine" | Attackers can still test candidates, especially from common lists | Use both unpredictable passphrases and proper hashing configuration |
+| "Reuse one strong passphrase everywhere to remember easily" | Leaking the secret in one place threatens other places | One unique password per account; use a password manager |
+| "With MFA, there's no need to keep passwords secret" | MFA can be phished, disabled, or weak in recovery | Maintain a secure passphrase alongside additional factors |
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**Câu 1.** Hai người chọn sáu từ bằng cách tự nghĩ ra một câu dễ nhớ. Một người khác dùng bộ sinh đều từ 7.776 từ để lấy sáu từ, có thể lặp. Có thể gán cùng entropy khoảng 77,5 bit cho cả ba người không?
+**Question 1.** Two people pick six words by inventing a memorable sentence. Another person uses a uniform generator over 7,776 words to pick six words, allowing repeats. Can we assign the same ~77.5 bits of entropy to all three?
 
-**Giải thích:** Không. Chỉ quy trình thứ ba đáp ứng giả định để dùng `6 log₂(7776)`. Hai câu tự đặt phụ thuộc thói quen ngôn ngữ, trí nhớ và lựa chọn có thiên lệch; không đủ cơ sở để đưa ra cùng một con số.
+**Explanation:** No. Only the third process satisfies the assumptions to use `6 log₂(7776)`. The two self-invented sentences depend on language habits, memory, and biased choices; there is no basis to assign the same figure.
 
-**Câu 2.** Một hệ thống dùng Argon2id với salt riêng, nhưng middleware ghi passphrase thuần mỗi khi đăng nhập thất bại. Passphrase dài có bảo vệ người dùng trước người đọc được log không?
+**Question 2.** A system uses Argon2id with unique salts, yet middleware logs the plaintext passphrase on every failed login. Does a long passphrase protect users against someone who can read the logs?
 
-**Giải thích:** Không, nếu bản rõ đã bị lộ. Password hashing bảo vệ dữ liệu lưu để xác minh, không bảo vệ bản sao passphrase nằm trong log. Cần loại bỏ việc ghi bí mật ở các tầng ứng dụng và quan sát.
+**Explanation:** No, if plaintext has been exposed. Password hashing protects stored verification data, not plaintext copies of passphrases sitting in logs. Secret logging must be eliminated across application and observability layers.
 
-**Câu 3.** Một nhóm muốn giảm danh sách từ xuống 1.024 mục để dễ phát âm, vẫn sinh sáu từ đều và độc lập. Entropy lý thuyết bằng bao nhiêu?
+**Question 3.** A team wants to shrink a word list to 1,024 entries for easier pronunciation, still generating six words uniformly and independently. What is the theoretical entropy?
 
-**Giải thích:** `log₂(1024) = 10` bit/từ nên sáu từ có **60 bit**. Việc thay wordlist thay đổi không gian tìm kiếm; không thể giữ con số khoảng 77,5 bit của danh sách 7.776 từ.
+**Explanation:** `log₂(1024) = 10` bits/word, so six words give **60 bits**. Changing the wordlist alters the search space; you cannot keep the ~77.5-bit figure of the 7,776-word list.
 
-**Câu 4.** Người dùng có passphrase ngẫu nhiên mạnh, nhưng hệ thống đang lưu bằng SHA-256 thuần. Chỉ cần tăng số từ của passphrase là đủ để bỏ qua việc nâng cấp lưu trữ không?
+**Question 4.** A user has a strong random passphrase, yet the system stores it with plain SHA-256. Is simply increasing the passphrase's word count enough to skip upgrading storage?
 
-**Giải thích:** Không. Bộ sinh passphrase và cơ chế lưu trữ giải quyết hai phần khác nhau của rủi ro. Hệ thống phải dùng password hashing chuyên dụng có salt và tham số chi phí, đồng thời bảo vệ luồng đăng nhập và tránh rò rỉ bản rõ.
+**Explanation:** No. Passphrase generation and storage mechanisms address two different parts of risk. Systems must use dedicated password hashing with salt and cost parameters, while protecting login flows and avoiding plaintext leaks.
 
-Passphrase có giá trị khi **được tạo theo quy trình khó dự đoán, được nhập và lưu nhất quán, và không bị sao chép ra những kênh không an toàn**. Khi phân tích entropy, hãy luôn bắt đầu từ câu hỏi “Bí mật được sinh như thế nào?”; khi phân tích password storage, hãy tiếp tục với câu hỏi “Nếu hash bị lấy cắp, mỗi lần đoán tốn bao nhiêu tài nguyên và có cách nào khác để lộ mật khẩu thuần không?”.
+A passphrase has value when it **is generated via an unpredictable process, entered and stored consistently, and not copied to insecure channels**. When analyzing entropy, always start with the question "How was the secret generated?"; when analyzing password storage, continue with the question "If hashes are stolen, how many resources does each guess cost and are there other ways plaintext passwords could leak?".

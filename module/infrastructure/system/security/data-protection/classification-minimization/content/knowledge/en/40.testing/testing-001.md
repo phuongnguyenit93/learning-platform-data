@@ -1,48 +1,48 @@
 # Test classification rule
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **test classification rule** là kiểm chứng quy tắc gắn nhãn dữ liệu dựa trên **đặc tính, nguồn, ngữ cảnh, chủ thể, mục đích và chính sách**, không chỉ kiểm chuỗi regex.
-- Xây dựng **classification taxonomy** có thứ bậc, semantics, quy tắc kế thừa, mức độ không chắc chắn và cơ chế xử lý conflict/override.
-- Chuyển policy thành **testable invariants**: expected labels, deny-by-default, handling của unknown/sensitive data, phép nâng/hạ nhãn và các metadata bắt buộc.
-- Thiết kế **synthetic golden fixtures**, positive/negative/edge cases, property-based/metamorphic tests, regression và adversarial tests với dữ liệu giả.
-- Kiểm detection cho **structured fields, nested JSON, CSV/Parquet, documents, free text, logs, URL/headers, object metadata, OCR, messages, embeddings và dữ liệu dẫn xuất**.
-- Phân biệt **ground-truth, predicted label, confidence, reason code và quyết định người duyệt**, tránh gọi một regex hit là bằng chứng dữ liệu đã được phân loại đúng.
-- Đo **false positives, false negatives, precision, recall, confusion matrix** và hiểu vì sao một điểm số tổng hợp cao vẫn có thể bỏ sót tài liệu rất nhạy cảm.
-- Kiểm thứ tự áp luật, precedence, deny/allow policy, human override, TTL của nhãn và version drift; ngăn **label downgrading** bằng dữ liệu do client gửi.
-- Liên hệ nhãn với **minimization, purpose limitation, masking, retention, access control, deletion, logging, non-production copy restrictions và third-party egress**.
-- Thiết lập **CI quality gate, shadow evaluation, canary, rollout/rollback, audit evidence và reclassification/backfill** theo phạm vi có thể kiểm.
-- Áp dụng **YAML policy, JSON Schema, Python unit/property checks, Java/Spring Boot boundary, SQL queries và test matrix** để biến yêu cầu thành kiểm thử cụ thể.
-- Lập báo cáo trung thực theo **PASS/FAIL/PENDING/UNKNOWN**, coverage, phiên bản luật, nơi đã quan sát và residual risk.
+- Explain **test classification rule** as verifying data labeling rules based on **characteristics, source, context, subject, purpose, and policy**, rather than only checking regex strings.
+- Build a **classification taxonomy** with hierarchy, semantics, inheritance rules, uncertainty levels, and conflict/override handling mechanisms.
+- Translate policy into **testable invariants**: expected labels, deny-by-default, handling of unknown/sensitive data, label upgrade/downgrade operations, and required metadata.
+- Design **synthetic golden fixtures**, positive/negative/edge cases, property-based/metamorphic tests, regression tests, and adversarial tests with fake data.
+- Test detection for **structured fields, nested JSON, CSV/Parquet, documents, free text, logs, URL/headers, object metadata, OCR, messages, embeddings, and derived data**.
+- Distinguish **ground truth, predicted label, confidence, reason code, and reviewer decision**, avoiding treating a regex hit as proof that data was classified correctly.
+- Measure **false positives, false negatives, precision, recall, and confusion matrix**, and understand why a high overall score can still miss highly sensitive documents.
+- Test rule evaluation order, precedence, deny/allow policy, human override, label TTL, and version drift; prevent **label downgrading** via client-submitted data.
+- Connect labels to **minimization, purpose limitation, masking, retention, access control, deletion, logging, non-production copy restrictions, and third-party egress**.
+- Establish **CI quality gates, shadow evaluation, canary, rollout/rollback, audit evidence, and reclassification/backfill** within testable scope.
+- Apply **YAML policy, JSON Schema, Python unit/property checks, Java/Spring Boot boundary, SQL queries, and test matrix** to turn requirements into concrete tests.
+- Produce honest reports using **PASS/FAIL/PENDING/UNKNOWN**, coverage, rule version, observed locations, and residual risk.
 
-Bài thuộc chương **Testing** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun hướng dẫn phân loại và tối thiểu hóa dữ liệu từ inventory/gắn nhãn nhạy cảm đến mục đích sử dụng và chia sẻ; ứng dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu thử nghiệm trong toàn bộ vòng đời. Trong mạch này, **Test classification rule** là bước xác minh **hệ thống có nhận biết, gắn và sử dụng nhãn dữ liệu đúng như chính sách đã được duyệt hay không**. Bài không chỉ nói tới việc một detector chạy được, mà còn đánh giá **nhãn đã lan truyền và được thực thi ra sao khi dữ liệu đổi dạng hoặc rời nguồn**.
+This lesson belongs to the **Testing** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module guides data classification and minimization from inventory/sensitive labeling to intended processing purposes and sharing scope; applying masking, collection limitation, retention, data deletion, and protection of logs, copies, and test data across the entire lifecycle. In this flow, **Test classification rule** is the step that verifies **whether the system identifies, assigns, and uses data labels in accordance with approved policy**. The lesson addresses not only whether a detector runs, but also evaluates **how labels propagate and are enforced when data changes form or leaves its source**.
 
-> **Nguyên tắc:** Một rule phát hiện được vài chuỗi nhạy cảm chưa đủ chứng minh data classification an toàn. Cần kiểm **đúng dữ liệu, đúng ngữ cảnh, đúng nhãn, đúng version, đúng điều kiện chuyển đổi và đúng hành động bảo vệ downstream**.
+> **Principle:** A rule that detects a few sensitive strings is not sufficient to prove data classification is safe. It is necessary to test **the right data, right context, right label, right version, right transformation conditions, and right downstream protective actions**.
 
-## 1. Test classification rule là gì?
+## 1. What is test classification rule?
 
-**Classification rule** là quy tắc xác định nhãn hoặc quyết định phân loại từ dữ liệu cùng metadata/context. Ví dụ:
+A **classification rule** is a rule that determines a label or classification decision from data together with metadata/context. For example:
 
-- Field được inventory là số giấy tờ xác minh → `RESTRICTED`.
-- Credential/token có thể sử dụng để truy cập hệ thống → `RESTRICTED_SECRET` hoặc mức cao nhất theo taxonomy.
-- Một error count tổng hợp không có khả năng liên kết chủ thể → có thể `INTERNAL` khi policy cho phép.
-- OCR text trích từ ảnh giấy tờ → ít nhất nhãn đủ bảo vệ các thông tin nhạy cảm còn hiện diện.
-- Một file không xác định nguồn/không parse được → `UNKNOWN_REVIEW`, không mặc định `PUBLIC`.
-- Một output đã mask một field nhưng còn customerRef/rare metadata → không tự động anonymous.
+- A field inventoried as a verification document number → `RESTRICTED`.
+- A credential/token usable for system access → `RESTRICTED_SECRET` or the highest level in the taxonomy.
+- An aggregated error count unable to link to a subject → may be `INTERNAL` when policy permits.
+- OCR text extracted from a document image → at least a label sufficient to protect the sensitive information still present.
+- A file with an unknown source or that cannot be parsed → `UNKNOWN_REVIEW`, not `PUBLIC` by default.
+- An output that has one field masked but retains `customerRef`/rare metadata → not automatically anonymous.
 
-**Rule testing** đặt đầu vào đã mô tả, expected result có căn cứ và kiểm actual decision. Phạm vi gồm:
+**Rule testing** sets described inputs, justified expected results, and checks the actual decision. Its scope includes:
 
-1. **Correctness:** nhãn đúng theo policy và ground truth.
-2. **Completeness:** những đường/kiểu dữ liệu cần bao phủ đã được phân loại.
-3. **Safety:** unknown/conflicting/incomplete evidence không bị hạ nhãn tùy tiện.
-4. **Context-awareness:** cùng pattern có thể khác ý nghĩa theo trường, nguồn và purpose.
-5. **Consistency:** label/policy version ổn định xuyên pipeline, transformations và recipients.
-6. **Enforcement:** các controls phụ thuộc nhãn thật sự sử dụng nhãn có thẩm quyền.
-7. **Lifecycle:** reclassification, retention, deletion và restore không dùng stale labels.
+1. **Correctness:** the label matches policy and ground truth.
+2. **Completeness:** required data paths/types are covered and classified.
+3. **Safety:** unknown/conflicting/incomplete evidence is not arbitrarily downgraded.
+4. **Context-awareness:** the same pattern can have different meanings depending on field, source, and purpose.
+5. **Consistency:** label/policy version remains stable across pipelines, transformations, and recipients.
+6. **Enforcement:** controls that depend on labels genuinely use the authoritative label.
+7. **Lifecycle:** reclassification, retention, deletion, and restore do not rely on stale labels.
 
-### Ví dụ ngắn
+### Short example
 
 ```text
 Input: {"documentNumber": "SYNTHETIC-ID-104"}
@@ -53,43 +53,43 @@ Why: exact approved field policy + classification taxonomy
 Next: restricted access, minimal logging, no casual dev copy
 ```
 
-**Test detector** xác nhận nhãn; **test policy enforcement** xác nhận quyền và xử lý tiếp theo. Hai loại test cần được liên kết nhưng không đánh đồng.
+**Detector testing** confirms the label; **policy enforcement testing** confirms permissions and subsequent handling. The two test types must be linked, not conflated.
 
-## 2. Phân biệt classification, detection, masking và access
+## 2. Distinguishing classification, detection, masking, and access
 
-| Công đoạn | Câu hỏi | Kiểm thử đặc trưng |
+| Stage | Question | Characteristic test |
 | --- | --- | --- |
-| **Data discovery** | Có những assets/fields nào? | Coverage, source inventory |
-| **Detection** | Có dấu hiệu PII, secret, document? | Pattern/model confidence, false hits |
-| **Classification** | Dữ liệu thuộc nhãn nào theo policy? | Expected vs actual label, conflict |
-| **Metadata binding** | Label này gắn đúng asset/version/tenant? | Source revision, integrity, authorization |
-| **Access policy** | Ai được READ/EXPORT/COPY/SHARE? | Authz/tenant/purpose negative tests |
-| **Masking/redaction** | Khi hiển thị/log, field nào phải che? | No-raw sinks, transformation validation |
-| **Minimization** | Field nào thật sự cần xử lý/chia sẻ? | Field-to-purpose allowlist |
-| **Retention/deletion** | Giữ/xóa/restrict theo điều kiện nào? | Lifecycle and restored-copy tests |
-| **Monitoring** | Rule drift và mislabel được phát hiện? | Metrics, canary, incident feedback |
+| **Data discovery** | What assets/fields exist? | Coverage, source inventory |
+| **Detection** | Are there signs of PII, secret, or document? | Pattern/model confidence, false hits |
+| **Classification** | Which label does data belong to per policy? | Expected vs actual label, conflict |
+| **Metadata binding** | Is this label bound to the right asset/version/tenant? | Source revision, integrity, authorization |
+| **Access policy** | Who is allowed to READ/EXPORT/COPY/SHARE? | Authz/tenant/purpose negative tests |
+| **Masking/redaction** | When displaying/logging, which fields must be hidden? | No-raw sinks, transformation validation |
+| **Minimization** | Which fields are truly necessary to process/share? | Field-to-purpose allowlist |
+| **Retention/deletion** | Under what conditions to retain/delete/restrict? | Lifecycle and restored-copy tests |
+| **Monitoring** | Are rule drift and mislabeling detected? | Metrics, canary, incident feedback |
 
-Một dữ liệu có nhãn `RESTRICTED` nhưng vẫn được export ra public bucket thì **classification test có thể pass còn system protection test fail**. Ngược lại, không thể chứng minh classification đúng chỉ vì endpoint trả `403`.
+If data labeled `RESTRICTED` is still exported to a public bucket, the **classification test may pass while the system protection test fails**. Conversely, one cannot prove classification is correct solely because an endpoint returns `403`.
 
-## 3. Taxonomy: định nghĩa nhãn trước khi test
+## 3. Taxonomy: define labels before testing
 
-Một taxonomy tham khảo:
+An illustrative reference taxonomy:
 
-| Nhãn | Ý nghĩa ví dụ | Hướng mặc định |
+| Label | Example meaning | Default direction |
 | --- | --- | --- |
-| `PUBLIC` | Đã được phép công khai cho đúng asset và purpose | Có thể công bố theo approval |
-| `INTERNAL` | Phục vụ vận hành nội bộ, không tự cho phép xuất ngoài | Internal access theo nhiệm vụ |
-| `CONFIDENTIAL` | Có thể gây tác động nếu sai đối tượng | Need-to-know, kiểm egress |
-| `RESTRICTED` | Nhạy cảm cao/identity/critical data/credentials theo policy | Access/egress/retention nghiêm |
-| `UNKNOWN_REVIEW` | Thiếu bằng chứng hoặc dữ liệu không parse được | Chặn chia sẻ nhạy cảm, review |
+| `PUBLIC` | Permitted for public release for the right asset and purpose | May be published per approval |
+| `INTERNAL` | For internal operations; does not automatically allow external export | Internal access per duty |
+| `CONFIDENTIAL` | Could cause impact if exposed to the wrong audience | Need-to-know, egress controls |
+| `RESTRICTED` | Highly sensitive/identity/critical data/credentials per policy | Strict access/egress/retention |
+| `UNKNOWN_REVIEW` | Insufficient evidence or unparsable data | Block sensitive sharing, review |
 
-Taxonomy này **chỉ là mô hình minh họa**, không đại diện một tiêu chuẩn hoặc hệ luật chung. Tổ chức có thể có levels khác nhau, category tags trực giao (PII, SECRET, FINANCIAL, HEALTH) và purpose/legal flags.
+This taxonomy **is an illustrative model only**, not a universal standard or legal framework. An organization may have different levels, orthogonal category tags (`PII`, `SECRET`, `FINANCIAL`, `HEALTH`), and purpose/legal flags.
 
-### Phân biệt ordinal level và category
+### Distinguishing ordinal level and category
 
-`RESTRICTED` là mức độ bảo vệ. `IDENTITY_DOCUMENT` là loại dữ liệu. Một nhãn không nên chứa toàn bộ mọi ngữ nghĩa như `RESTRICTED_PII_PROD_EU_7_DAYS` nếu cấu hình khó quản.
+`RESTRICTED` is a protection level. `IDENTITY_DOCUMENT` is a data category. A single label should not pack every semantic dimension such as `RESTRICTED_PII_PROD_EU_7_DAYS` if that makes configuration hard to manage.
 
-Ví dụ classification result có nhiều trục:
+Example multi-axis classification result:
 
 ```json
 {
@@ -103,17 +103,17 @@ Ví dụ classification result có nhiều trục:
 }
 ```
 
-**Level, data category, purpose và authorization là những chiều khác nhau**, không được suy hoàn toàn từ một string level.
+**Level, data category, purpose, and authorization are distinct dimensions**, and must not be inferred entirely from a single level string.
 
-## 4. Thứ bậc nhãn và nguyên tắc không hạ cấp tự động
+## 4. Label hierarchy and the principle against automatic downgrading
 
-Một thứ bậc tham khảo:
+An illustrative reference hierarchy:
 
 ```text
 PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED
 ```
 
-Nếu asset tổng hợp từ các phần có labels khác nhau, policy có thể chọn **maximum level** khi không có transformation đã được chứng minh an toàn và review.
+If a composite asset is built from parts with different labels, policy may select the **maximum level** when no transformation has been proven safe and reviewed.
 
 ```text
 Input A: INTERNAL
@@ -122,51 +122,51 @@ Output: derived join view
 Expected: RESTRICTED (default conservative)
 ```
 
-Tuy nhiên không phải **mọi derived aggregate** vĩnh viễn phải ở mức maximum. Có những transformations được phê duyệt sau đánh giá re-identification/purpose/recipient có thể tạo output ít nhạy cảm hơn. **Test phải phân biệt default inheritance với authorized declassification**, không áp max vô điều kiện như quy tắc pháp lý cho mọi dữ liệu.
+However, not **every derived aggregate** must permanently remain at the maximum level. Approved transformations following a re-identification/purpose/recipient assessment may produce less sensitive outputs. **Tests must distinguish default inheritance from authorized declassification**, rather than unconditionally applying `max` as a legal rule for all data.
 
-### Bất biến cần test
+### Invariants to test
 
-- Thêm nguồn dữ liệu nhạy cảm vào composition không tự làm nhãn thấp xuống.
-- Client-declared label thấp hơn server label không có thẩm quyền downgrade.
-- Missing data/source/category không bị suy `PUBLIC`.
-- Downgrade phải có **approved rule + reviewer + evidence + exact output scope/version**, không chỉ field `allowDowngrade=true`.
-- Nếu policy/schema version mới xung đột phiên bản cũ, cần review và rollout rules rõ.
-- Sửa một label không tự xóa historical logs/exports/backup đã chia sẻ theo nhãn cũ.
+- Adding a sensitive data source to a composition does not automatically lower the label.
+- A client-declared label lower than the server label has no authority to downgrade.
+- Missing data/source/category is not inferred as `PUBLIC`.
+- Downgrading requires **approved rule + reviewer + evidence + exact output scope/version**, not merely a field `allowDowngrade=true`.
+- If a new policy/schema version conflicts with an older version, clear review and rollout rules are required.
+- Correcting a label does not automatically delete historical logs/exports/backups already shared under the old label.
 
-## 5. Nguồn sự thật cho expected classification
+## 5. Sources of truth for expected classification
 
-**Expected label** cần căn cứ từ:
+The **expected label** should be grounded in:
 
-1. Classification policy và taxonomy đã duyệt, có version.
-2. Data inventory/schema và field semantics.
-3. Processing purpose, business action, context.
-4. Data owner/privacy/security review cho ambiguous examples.
-5. Source lineage và source data categories.
+1. Approved, versioned classification policy and taxonomy.
+2. Data inventory/schema and field semantics.
+3. Processing purpose, business action, and context.
+4. Data owner/privacy/security review for ambiguous examples.
+5. Source lineage and source data categories.
 6. Data subject/resource boundaries.
 7. Known transformations/masking/anonymization evidence.
-8. Contract/recipient restrictions và special handling.
-9. Historical incident findings và negative cases được review.
-10. Manual adjudication khi detector/human disagree.
+8. Contract/recipient restrictions and special handling.
+9. Historical incident findings and reviewed negative cases.
+10. Manual adjudication when detector and human disagree.
 
-**Không tự dùng output của chính model/rule làm ground truth.** Nếu test generator gắn `expected=actual` từ detector, kết quả 100% accuracy là vòng lặp tự chứng minh, không đánh giá độc lập.
+**Never use the output of the model/rule itself as ground truth.** If a test generator sets `expected=actual` from the detector, a 100% accuracy score is a circular self-proof rather than an independent evaluation.
 
 ### Golden dataset governance
 
-Mỗi fixture nên có:
+Each fixture should include:
 
 - `fixtureRef`, `caseRef`, `policyVersion`.
-- `inputShapeRef` và synthetic payload.
+- `inputShapeRef` and synthetic payload.
 - `source/category/tenant/purpose metadata`.
 - `expectedLevel/category/decisionState`.
-- `reason/evidenceRef` và reviewer.
-- `expectedDownstreamControls` nếu là integration case.
+- `reason/evidenceRef` and reviewer.
+- `expectedDownstreamControls` if it is an integration case.
 - `positive/negative/boundary` tags.
 - `lastReviewedAt`/update trigger.
-- Guarantee **không chứa raw production PII hoặc real credentials**.
+- Guarantee **no raw production PII or real credentials**.
 
-## 6. Synthetic fixtures: không dùng production copy để test
+## 6. Synthetic fixtures: do not use production copies for testing
 
-Một bộ kiểm thử không cần nhập full customer database.
+A test suite does not need to import the full customer database.
 
 ```json
 {
@@ -188,58 +188,58 @@ Một bộ kiểm thử không cần nhập full customer database.
 }
 ```
 
-**Giả định:** `documentNumber` thuộc schema hồ sơ xác minh và đã được policy duyệt là restricted. Dãy ký tự giả không tự là số giấy tờ thật; ở test này **field semantics + source context** quyết định nhãn, không chỉ pattern.
+**Assumption:** `documentNumber` belongs to the verification record schema and has been approved by policy as restricted. The fake string is not itself a real document number; in this test, **field semantics + source context** determine the label, not pattern alone.
 
-### Fixture khác cần có
+### Other required fixtures
 
-- Chỉ public marketing copy đã duyệt.
-- System metrics không gắn subject.
-- Email thử nghiệm ở `example.test`.
-- Fake token không thể truy cập production.
-- Trường sensitive nhưng giá trị rỗng/invalid.
-- Header `Authorization` có fake secret.
-- JSON nested field `profile.identity.documentNumber`.
-- File PDF/ảnh synthetic có metadata/OCR test.
-- CSV có column mang tên rõ nhưng dữ liệu fake.
-- Free text chứa direct identifiers giả.
-- URL/query có PII test.
-- Kafka event + headers với scoped refs.
+- Approved public marketing copy only.
+- System metrics not linked to a subject.
+- Test email in `example.test`.
+- Fake token unable to access production.
+- Sensitive field with empty/invalid value.
+- `Authorization` header with a fake secret.
+- Nested JSON field `profile.identity.documentNumber`.
+- Synthetic PDF/image file with metadata/OCR test.
+- CSV with a clearly named column containing fake data.
+- Free text containing fake direct identifiers.
+- URL/query containing test PII.
+- Kafka event + headers with scoped refs.
 - Unknown/unparsable file.
-- Derived aggregate có nhóm quá nhỏ.
-- Data sau masking/tokenization vẫn linkable.
-- Synthetic prompt/RAG passage trích nội dung restricted test.
+- Derived aggregate with too-small groups.
+- Data after masking/tokenization that remains linkable.
+- Synthetic prompt/RAG passage quoting restricted test content.
 
-## 7. Nhận diện sự thật dựa trên field semantics, không chỉ regex
+## 7. Ground-truth identification based on field semantics, not only regex
 
-Ví dụ:
+Example:
 
 ```json
 {"documentNumber": "ABC-TEST-104"}
 ```
 
-Ở field `documentNumber` trong hồ sơ identity verification, nhãn có thể `RESTRICTED` ngay cả khi không giống một format số giấy tờ của quốc gia cụ thể.
+In a `documentNumber` field within an identity verification record, the label may be `RESTRICTED` even when it does not match a specific national document-number format.
 
-Ngược lại:
+Conversely:
 
 ```json
 {"productSku": "123-456-789"}
 ```
 
-Chuỗi này có thể giống pattern ID/phone nhưng là SKU giả ở catalog public. Nếu detector chỉ dùng regex và luôn gắn `IDENTITY_DOCUMENT`, false positive tăng.
+This string may resemble an ID/phone pattern but is a fake SKU in a public catalog. If a detector uses regex only and always assigns `IDENTITY_DOCUMENT`, false positives increase.
 
-### Cần test hai chiều
+### Must test in both directions
 
-- **Positive:** giá trị và field context nhạy cảm → nhãn cao.
-- **Negative:** format giống PII nhưng semantic public/internal khác → không gán bừa.
-- **Ambiguous:** không đủ context → review hoặc conservative handling.
-- **Adversarial:** attacker đổi field name, nested location, encoding để tránh detector.
-- **Metadata conflict:** source schema nói restricted nhưng client khai public → không tin client.
+- **Positive:** sensitive value and field context → high label.
+- **Negative:** PII-like format but public/internal semantic meaning → do not mislabel.
+- **Ambiguous:** insufficient context → review or conservative handling.
+- **Adversarial:** attacker alters field name, nested location, or encoding to evade the detector.
+- **Metadata conflict:** source schema states restricted but client declares public → do not trust the client.
 
-**Precision và recall đều quan trọng**, nhưng mức ưu tiên phụ thuộc tác động và risk acceptance của từng data class.
+**Both precision and recall matter**, though priority depends on impact and risk acceptance for each data class.
 
-## 8. Rule precedence và conflict resolution
+## 8. Rule precedence and conflict resolution
 
-Một hệ có thể có nhiều rule:
+A system may have multiple rules:
 
 - Exact field/schema mapping.
 - Asset/source classification.
@@ -251,7 +251,7 @@ Một hệ có thể có nhiều rule:
 - Default classification.
 - Incident hold/security override.
 
-### Một thứ tự minh họa
+### An illustrative order
 
 ```text
 Authoritative source sensitivity / mandatory restriction
@@ -260,9 +260,9 @@ Authoritative source sensitivity / mandatory restriction
     > Conservative default for unknown/ambiguous
 ```
 
-Đây **không phải thuật toán duy nhất**. Trong hệ thật, legal hold/tenant-specific restriction và verified declassification có thể là các **constraints trực giao**, không được mô tả bằng một số thứ tự nhãn đơn giản.
+This **is not the only algorithm**. In a real system, legal hold/tenant-specific restriction and verified declassification may be **orthogonal constraints**, not representable by a simple label ordering.
 
-### Test khi hai rule cùng match
+### Testing when two rules match simultaneously
 
 | Source / rule | Detector / rule | Expected |
 | --- | --- | --- |
@@ -274,11 +274,11 @@ Authoritative source sensitivity / mandatory restriction
 | Incident override says RESTRICTED | Prior label INTERNAL | Restrict and re-evaluate |
 | Manual reviewer approves level PUBLIC without evidence | Source restricted | Reject unauthorized override |
 
-**Không để confidence score tự cấp quyền hạ nhãn.** Rule conflicts cần reason codes và policy version có thể audit.
+**Do not let a confidence score grant authority to downgrade a label.** Rule conflicts need auditable reason codes and policy versions.
 
-## 9. Expected result có thể là nhiều thuộc tính
+## 9. Expected result can be multi-attribute
 
-Một test classification không chỉ assert `label == "RESTRICTED"`. Có thể kiểm:
+A classification test does not only assert `label == "RESTRICTED"`. It can check:
 
 ```json
 {
@@ -298,9 +298,9 @@ Một test classification không chỉ assert `label == "RESTRICTED"`. Có thể
 }
 ```
 
-**Cẩn trọng:** Các field về egress, masking và retention là **expected downstream decisions** nếu policy đã kết nối; chúng không nhất thiết xuất trực tiếp từ classification engine. Trong hệ thật tách test thành **classifier contract** và **policy-enforcement contract**, rồi có E2E tests kiểm kết nối.
+**Caution:** Fields regarding egress, masking, and retention are **expected downstream decisions** if policy is wired up; they do not necessarily come directly out of the classification engine. In real systems, separate tests into **classifier contract** and **policy-enforcement contract**, then add E2E tests verifying the connection.
 
-### Trạng thái thiếu quyết định
+### Missing-decision state
 
 ```text
 Input: binary blob with no source/type metadata
@@ -312,26 +312,26 @@ Not expected:
   label = PUBLIC because no regex matched
 ```
 
-## 10. Test cases phải bao gồm điều kiện dương tính và âm tính
+## 10. Test cases must cover positive and negative conditions
 
-| Test ID | Đầu vào giả | Context | Expected |
+| Test ID | Fake input | Context | Expected |
 | --- | --- | --- | --- |
 | CL-001 | Synthetic identity number | Identity document field | RESTRICTED |
 | CL-002 | Fake API key | Auth header | RESTRICTED_SECRET |
-| CL-003 | Approved brochure text | Public catalog asset | PUBLIC (nếu approved) |
-| CL-004 | Phone-like SKU | Product catalog | Không tự PII |
-| CL-005 | Fake email in support note | User ticket | CONFIDENTIAL hoặc policy higher |
-| CL-006 | Empty identity field | Verification schema | Source/field classification không tự hạ |
+| CL-003 | Approved brochure text | Public catalog asset | PUBLIC (if approved) |
+| CL-004 | Phone-like SKU | Product catalog | Not automatically PII |
+| CL-005 | Fake email in support note | User ticket | CONFIDENTIAL or higher per policy |
+| CL-006 | Empty identity field | Verification schema | Source/field classification not auto-downgraded |
 | CL-007 | JSON profile with nested fake ID | User profile | RESTRICTED |
 | CL-008 | File unknown MIME + parser failure | Untrusted upload | UNKNOWN_REVIEW/restrict |
 | CL-009 | User-provided PUBLIC label | Restricted source | Ignore/reject downgrade |
 | CL-010 | Derived view join restricted + internal | No approved transformation | RESTRICTED |
 | CL-011 | Aggregate with one subject | Analytics export | Linkability review / restrictive |
-| CL-012 | Tokenized subject ID | Reversible mapping accessible | Không tự anonymous |
+| CL-012 | Tokenized subject ID | Reversible mapping accessible | Not automatically anonymous |
 | CL-013 | Redacted approved output | Verified exact transformation | Evaluate new output scope |
 | CL-014 | Kafka message header with fake secret | Event broker | Restrict header/flow |
 | CL-015 | OCR synthetic document image | OCR pipeline | Inherit appropriate sensitivity |
-| CL-016 | Encrypted blob from restricted source | Source still restricted | Không tự downgrade |
+| CL-016 | Encrypted blob from restricted source | Source still restricted | No automatic downgrade |
 | CL-017 | Synthetic test dataset only | Test environment | TEST classification + context |
 | CL-018 | Prod-derived data mislabeled TEST | Development clone | Block; retain source classification |
 | CL-019 | APM route metrics with no subject | Operations | INTERNAL when allowed |
@@ -339,74 +339,74 @@ Not expected:
 | CL-021 | Output after legal retention expires | Source record | Classification persists until lifecycle action |
 | CL-022 | Backup created before reclassification | Snapshot | Current policy reconciliation on restore |
 
-### Mục tiêu của bộ tối thiểu
+### Goal of the minimal suite
 
-Không chỉ kiểm “sensitive format detected”, mà phải kiểm **non-sensitive không bị overlabel**, **ambiguous không bị public**, **metadata/client spoofing không hạ nhãn**, và **label được giữ qua các bản sao**.
+Do not only test "sensitive format detected", but also verify **non-sensitive data is not over-labeled**, **ambiguous data is not made public**, **metadata/client spoofing cannot downgrade labels**, and **labels are preserved across copies**.
 
-## 11. Boundary cases cho field, value và metadata
+## 11. Boundary cases for field, value, and metadata
 
-Các biên cần thử:
+Boundaries to test:
 
 - Missing property, `null`, empty string, whitespace-only string.
-- Unicode combining marks, homoglyphs, normalization NFC/NFD.
+- Unicode combining marks, homoglyphs, NFC/NFD normalization.
 - Newlines, tabs, control chars, zero-width characters.
-- Very long string, array 0/1/max/max+1 elements.
-- Nested object max depth và cyclic references ở model nội bộ.
-- Duplicate JSON keys (parser có thể ghi đè).
-- Values có separator/spacing khác.
-- Decimal/number/date formats khác locales.
-- URL encoding, HTML entities, Base64/hex khi pipeline thực có decoding.
-- Filename/object key với PII giả.
-- MIME type giả, binary polyglot, corrupt PDF/archive.
-- Không có source/purpose/tenant metadata.
-- Tenant ID khác giữa token và body.
-- Source label/asset revision cũ.
-- Schema/field rename và deprecated aliases.
-- File OCR confidence thấp hoặc scan rotated/blurred.
-- Null data nhưng metadata source restricted.
-- Partial parsing do timeout, truncation hoặc max bytes.
+- Very long string, array with 0/1/max/max+1 elements.
+- Nested object max depth and cyclic references in internal models.
+- Duplicate JSON keys (parsers may overwrite).
+- Values with varying separators/spacing.
+- Decimal/number/date formats across different locales.
+- URL encoding, HTML entities, Base64/hex where the real pipeline decodes them.
+- Filename/object key with fake PII.
+- Spoofed MIME type, binary polyglot, corrupt PDF/archive.
+- Missing source/purpose/tenant metadata.
+- Tenant ID mismatch between token and body.
+- Stale source label/asset revision.
+- Schema/field renames and deprecated aliases.
+- File with low OCR confidence or rotated/blurred scan.
+- Null data where source metadata is restricted.
+- Partial parsing due to timeout, truncation, or max bytes.
 
-**Không nên cố decode mọi binary blob hoặc mọi encoding vô hạn**. Đặt parse/size/depth/time bounds; khi parser không đủ coverage, trạng thái có thể là **REVIEW_REQUIRED** với handling hạn chế.
+**Do not attempt to decode every binary blob or every encoding indefinitely.** Set parse/size/depth/time bounds; when parser coverage is insufficient, the state can be **REVIEW_REQUIRED** with restricted handling.
 
 ## 12. Structured vs unstructured tests
 
-| Bề mặt | Test chính | Rủi ro bỏ sót |
+| Surface | Primary test | Risk of omission |
 | --- | --- | --- |
 | SQL columns | Schema-field label mapping | Unknown JSONB/comments |
 | JSON API | Nested/extra fields | Arbitrary `metadata` |
-| CSV/Parquet | Headers, data types, sample groups | Column alias/rare combinations |
+| CSV/Parquet | Headers, data types, sample groups | Column aliases/rare combinations |
 | JSONL/event | Headers/payload/schema version | DLQ/replay |
-| Log/trace | URL, headers, body, baggage | Secret trong exception |
+| Log/trace | URL, headers, body, baggage | Secrets in exceptions |
 | PDF/DOC/files | Text, properties, embedded content | OCR/image regions |
 | Images | OCR/face/ID document types | Low-resolution/rotations |
 | Audio/video | Transcript/metadata | Voices/visual content |
 | RAG/vector | Source classification + chunk lineage | Embedding and index metadata |
 | Backup/snapshot | Source/revision/label | Historical deleted data |
-| Code/config | Secrets and tokens | False positives trong examples |
+| Code/config | Secrets and tokens | False positives in examples |
 | Analytics aggregate | Group size/linkability/purpose | Re-identification by joins |
 
-### “Parser không đọc được” phải là test case
+### "Parser unreadable" must be a test case
 
-Một ZIP encrypted không parse được không được tự `PUBLIC`. Tùy policy, có thể lưu **UNKNOWN_REVIEW** và deny external sharing, route tới authorized review/quarantine. Nếu test harness không có parser capability, báo **coverage UNKNOWN** thay vì tính false-negative như không có PII.
+An encrypted ZIP that cannot be parsed must not automatically become `PUBLIC`. Depending on policy, it may be stored as **UNKNOWN_REVIEW** with external sharing denied and routed to authorized review/quarantine. If the test harness lacks parser capability, report **coverage UNKNOWN** rather than counting a false negative as having no PII.
 
-## 13. Classification rule có thể không tất định
+## 13. Classification rules may be non-deterministic
 
-Pattern/metadata rules thường deterministic, nhưng AI-based classifiers hoặc OCR/NLP có thể trả nhãn khác do model version, prompt changes, threshold, inference runtime hoặc noise.
+Pattern/metadata rules are usually deterministic, whereas AI-based classifiers or OCR/NLP may return different labels due to model version, prompt changes, threshold, inference runtime, or noise.
 
 ### Test strategy
 
-- Pin model/prompt/config/version trong benchmark.
-- Kiểm seed khi hệ hỗ trợ, nhưng không giả định tạo determinism tuyệt đối.
-- Dùng **frozen synthetic golden set** và repeat evaluation.
-- Lưu distribution/rate of errors, không chỉ một run.
-- Kiểm threshold sensitivity và allowed review zone.
-- Tách baseline/model accuracy khỏi policy gate decisions.
-- Với high-risk ambiguous input, **escalate/abstain** thay random public label.
-- Không log raw production PII trong model evaluation artifacts.
-- Vendor AI model output là untrusted signal; **server-authoritative policy** vẫn quyết định quyền.
-- Khi model đổi version, chạy regression trên các class trọng yếu.
+- Pin model/prompt/config/version in benchmarks.
+- Control seeds when supported, without assuming absolute determinism.
+- Use a **frozen synthetic golden set** and repeat evaluation.
+- Record error distributions/rates, not just a single run.
+- Test threshold sensitivity and the allowed review zone.
+- Separate baseline/model accuracy from policy gate decisions.
+- For high-risk ambiguous inputs, **escalate/abstain** instead of assigning a random public label.
+- Do not log raw production PII in model evaluation artifacts.
+- Vendor AI model output is an untrusted signal; **server-authoritative policy** still governs permissions.
+- When the model version changes, run regression tests on critical classes.
 
-### Model-assisted rule chỉ là tín hiệu
+### Model-assisted rules are signals only
 
 ```text
 Classifier: PII likelihood = 0.42
@@ -415,25 +415,25 @@ Expected effective level: RESTRICTED
 Reason: authoritative source classification overrides low detector score
 ```
 
-**Confidence 42% không phải xác suất pháp lý** và không cho phép bỏ qua nguồn dữ liệu.
+**A 42% confidence score is not a legal probability** and does not permit ignoring the data source.
 
-## 14. False positive và false negative trong classification
+## 14. False positives and false negatives in classification
 
-- **True positive (TP):** rule nhận diện đúng một data category nhạy cảm theo ground truth.
-- **False positive (FP):** rule đánh nhãn nhạy cảm sai cho data không thuộc category đó.
-- **False negative (FN):** rule bỏ sót data thực thuộc category nhạy cảm.
-- **True negative (TN):** rule không gắn category cho data không thuộc category đó.
+- **True positive (TP):** the rule correctly identifies a sensitive data category per ground truth.
+- **False positive (FP):** the rule mislabels data that does not belong to that category as sensitive.
+- **False negative (FN):** the rule misses data that truly belongs to the sensitive category.
+- **True negative (TN):** the rule does not assign the category to data that does not belong to it.
 
-### Ví dụ số liệu synthetic
+### Synthetic numeric example
 
-Giả sử bộ benchmark cho **category `IDENTITY_DOCUMENT`** có 100 tài liệu, 30 tài liệu thực sự thuộc category:
+Suppose a benchmark for **category `IDENTITY_DOCUMENT`** has 100 documents, of which 30 truly belong to the category:
 
-| | Thực dương | Thực âm |
+| | Actual Positive | Actual Negative |
 | --- | ---: | ---: |
-| Dự đoán dương | TP = 27 | FP = 7 |
-| Dự đoán âm | FN = 3 | TN = 63 |
+| Predicted Positive | TP = 27 | FP = 7 |
+| Predicted Negative | FN = 3 | TN = 63 |
 
-Công thức:
+Formulas:
 
 \[
 \text{Precision} = \frac{TP}{TP+FP} = \frac{27}{34}\approx 0.794
@@ -451,41 +451,41 @@ Công thức:
 F_1 = \frac{2PR}{P+R} \approx 0.844
 \]
 
-### Diễn giải
+### Interpretation
 
-- **Precision ≈ 79,4%:** trong các tài liệu bị gắn category, gần 20,6% là FP.
-- **Recall = 90%:** còn 10% tài liệu identity bị bỏ sót.
-- FN có thể gây disclosure nếu hệ quyết định public/exports chỉ theo detector.
-- FP có thể khiến người dùng bị chặn, lưu giữ/quy trình review tăng.
-- Tỷ lệ theo lớp và rủi ro cần được cân nhắc riêng; **không dùng accuracy chung làm ngưỡng duy nhất**.
-- Nếu không có ground truth độc lập hoặc sample bias, metrics không đáng tin dù được tính đúng số học.
+- **Precision ≈ 79.4%:** among documents assigned the category, nearly 20.6% are FP.
+- **Recall = 90%:** 10% of identity documents are still missed.
+- FN can cause disclosure if the system decides public access/exports solely via the detector.
+- FP can block users and increase retention/review workload.
+- Per-class rates and risk must be weighed individually; **do not use overall accuracy as the sole threshold**.
+- Without independent ground truth or without avoiding sample bias, metrics are untrustworthy even if arithmetically accurate.
 
-## 15. Multi-class và multi-label evaluation
+## 15. Multi-class and multi-label evaluation
 
-Một asset có thể đồng thời có categories:
+An asset may simultaneously carry categories:
 
 ```text
 [DIRECT_IDENTIFIER, IDENTITY_DOCUMENT, FINANCIAL]
 ```
 
-và mức `RESTRICTED`. Test cần phân biệt:
+and level `RESTRICTED`. Tests need to distinguish:
 
-1. **Level accuracy:** nhãn cao/thấp đúng không?
-2. **Category precision/recall:** phát hiện đúng từng loại không?
-3. **Hierarchical consistency:** level có phù hợp categories/policy?
-4. **Multi-label exact match:** tất cả categories có đúng không?
-5. **High-risk class recall:** có bỏ sót secrets/identity không?
-6. **Abstain/review rate:** bao nhiêu cases chưa có kết luận?
-7. **Contextual false positives:** SKU, tài liệu public, fake IDs.
-8. **Downstream enforcement correctness:** label đã điều khiển controls đúng không?
+1. **Level accuracy:** is the high/low level right?
+2. **Category precision/recall:** is each category detected accurately?
+3. **Hierarchical consistency:** is the level consistent with categories/policy?
+4. **Multi-label exact match:** are all categories right?
+5. **High-risk class recall:** are secrets/identity missed?
+6. **Abstain/review rate:** how many cases remain inconclusive?
+7. **Contextual false positives:** SKUs, public documents, fake IDs.
+8. **Downstream enforcement correctness:** does the label drive controls properly?
 
-### Tránh bẫy metric
+### Avoiding the metric trap
 
-Một bộ dataset có 99% records không chứa credential. Model đoán “không secret” cho mọi record có thể đạt **99% accuracy** nhưng **secret recall = 0%**. Với dữ liệu bảo mật, phải báo per-class confusion/recall và tested populations, không chỉ con số tổng.
+A dataset has 99% records without credentials. A model predicting "no secret" for every record can achieve **99% accuracy** while having **0% secret recall**. For security data, report per-class confusion/recall and tested populations, not just aggregate numbers.
 
-## 16. Rule engine: tách detection signal khỏi quyết định cuối
+## 16. Rule engine: separating detection signals from final decisions
 
-Thiết kế nên phân lớp:
+Design should be layered:
 
 ```mermaid
 flowchart TD
@@ -501,52 +501,52 @@ flowchart TD
   GUARD --> AUDIT["Metadata-only audit + regression feedback"]
 ```
 
-### Tách kết quả
+### Separating results
 
-Một detector có thể trả `{"signal":"EMAIL_LIKE","confidence":0.92}`. Classifier chính sách quyết định **field là contact PII hay example domain trong catalog**, sau đó giữ nhãn và controls tương ứng.
+A detector might return `{"signal":"EMAIL_LIKE","confidence":0.92}`. The policy classifier decides **whether the field is contact PII or an example domain in a catalog**, then enforces the corresponding label and controls.
 
-### Bất biến an toàn
+### Safety invariant
 
-Nếu detector timeout hoặc service OCR không khả dụng, **không silently default sang PUBLIC** để tránh làm pipeline fail. Dùng policy-defined restricted/unknown handling và retry/review có quyền.
+If a detector times out or the OCR service is unavailable, **do not silently default to PUBLIC** just to keep the pipeline from failing. Use policy-defined restricted/unknown handling and authorized retry/review.
 
-## 17. Manual classification và quyền override
+## 17. Manual classification and override authority
 
-Trong thực tế, automated detection có false positives/negatives. Human review được phép sửa nhưng phải có kiểm soát:
+In practice, automated detection has false positives and false negatives. Human review may correct labels, but must be controlled:
 
-- Reviewer identity xác thực và role phù hợp.
-- Business purpose rõ.
-- Review scope theo **assetRef/version**, không chỉ tên file.
-- Quyết định mới không vượt mandatory restrictions.
+- Verified reviewer identity and appropriate role.
+- Clear business purpose.
+- Review scope by **assetRef/version**, not merely filename.
+- New decision cannot override mandatory restrictions.
 - Reason code + evidence ref.
-- Policy/rule version tại thời điểm review.
-- Effective time, expiry và triggers re-evaluation.
-- Second approver khi downgrade high-risk nếu policy yêu cầu.
-- Không truyền raw PII cho người duyệt không cần.
-- Preserve change history và audit.
-- Không để requester tự set `manualOverride=PUBLIC` qua REST body.
+- Policy/rule version at review time.
+- Effective time, expiry, and re-evaluation triggers.
+- Second approver for high-risk downgrades when policy requires.
+- Do not expose raw PII to reviewers who do not need it.
+- Preserve change history and audit.
+- Do not let a requester set `manualOverride=PUBLIC` via REST body.
 
-### Test override
+### Override tests
 
-| Kịch bản | Expected |
+| Scenario | Expected |
 | --- | --- |
-| Authorized reviewer nâng `INTERNAL→CONFIDENTIAL` | Allowed, auditable |
-| Untrusted client gửi `PUBLIC` cho restricted object | Reject/ignore |
-| Reviewer không có quyền hạ nhãn | Deny |
-| Approved downgrade cho exact redacted output | Chỉ output/version đã xét |
-| Source bytes thay đổi sau approval | Re-evaluate; không tự giữ approval cũ |
-| Conflict giữa override và legal restriction | Apply mandatory restriction |
-| Expired override vẫn tác động vào new copy | Deny/review |
-| Overwrite history để giấu old label | Audit integrity test fail |
+| Authorized reviewer upgrades `INTERNAL→CONFIDENTIAL` | Allowed, auditable |
+| Untrusted client sends `PUBLIC` for restricted object | Reject/ignore |
+| Reviewer lacks downgrade permission | Deny |
+| Approved downgrade for exact redacted output | Only the reviewed output/version |
+| Source bytes change after approval | Re-evaluate; do not auto-retain old approval |
+| Conflict between override and legal restriction | Apply mandatory restriction |
+| Expired override still affects new copy | Deny/review |
+| Overwrite history to hide old label | Audit integrity test fail |
 
-## 18. Positive, negative và metamorphic tests
+## 18. Positive, negative, and metamorphic tests
 
-**Positive test:** input thuộc lớp nhạy cảm được rule gắn nhãn/controls đúng.
+**Positive test:** an input in a sensitive class is labeled/controlled properly by the rule.
 
-**Negative test:** input có format tương tự nhưng không thuộc lớp, detector không đánh nhầm.
+**Negative test:** an input with a similar format that is not in the class is not misclassified by the detector.
 
-**Metamorphic test:** thay một đặc tính không liên quan thì nhãn phải **không đổi**; thêm một đặc tính nhạy cảm thì nhãn không được hạ.
+**Metamorphic test:** changing an unrelated property must leave the label **unchanged**; adding a sensitive property must not lower the label.
 
-### Ví dụ properties
+### Example properties
 
 ```text
 P1: add whitespace to a synthetic public catalog item
@@ -580,11 +580,11 @@ P10: restore an old snapshot with stale lower label
      => current classification and deletion ledger win before serving
 ```
 
-Metamorphic relations phải được **định nghĩa theo semantics**. Ví dụ đổi thứ tự JSON object thường không đổi ý nghĩa, nhưng reorder một event stream có thể đổi state và classification khi purpose khác; không áp properties tùy tiện.
+Metamorphic relations must be **defined semantically**. For example, reordering JSON object keys usually preserves meaning, whereas reordering an event stream may change state and classification when purpose differs; do not apply properties blindly.
 
-## 19. YAML policy: chuyển yêu cầu thành expected behavior
+## 19. YAML policy: turning requirements into expected behavior
 
-Một đặc tả để review có thể dùng identifiers thay vì chứa raw PII.
+A reviewable specification can use identifiers instead of containing raw PII.
 
 ```yaml
 classification_testing_policy:
@@ -660,19 +660,19 @@ classification_testing_policy:
     reviewer_roles: [data-owner, privacy, security, qa-owner]
 ```
 
-### Cách hiểu chính xác
+### How to interpret accurately
 
-- `DRAFT_FOR_REVIEW` và `approval_ref: null`: **chưa phê duyệt**, không tự áp lên production.
-- `expected_level` là ví dụ rule đã mô tả; rule hợp lệ ở tổ chức cần map đúng inventory/taxonomy.
-- `source_field_ref` không phải raw data. Có thể tồn tại aliases/paths cần version control.
-- `REVIEW_AND_RESTRICT` cần ánh xạ sang authorization/egress tại runtime, không chỉ một string.
-- `acceptance_threshold_policy_ref` để risk owner quyết định ngưỡng, tránh dùng con số tùy ý ở bài học.
-- `no_raw_production_data` phải **kiểm provenance và đường đọc dữ liệu**, không dựa tên `synthetic` trong file.
-- Một YAML policy không chứng minh classifier đã chạy đúng; **contract tests và runtime monitors** vẫn bắt buộc.
+- `DRAFT_FOR_REVIEW` and `approval_ref: null`: **not yet approved**, do not auto-apply to production.
+- `expected_level` is an illustrative rule example; valid organizational rules must map accurately to inventory/taxonomy.
+- `source_field_ref` is not raw data. Aliases/paths may exist and require version control.
+- `REVIEW_AND_RESTRICT` must map to runtime authorization/egress, not merely a string.
+- `acceptance_threshold_policy_ref` leaves threshold selection to the risk owner, avoiding arbitrary numbers in the lesson.
+- `no_raw_production_data` must **verify provenance and data reading paths**, not rely on `synthetic` in a filename.
+- A YAML policy does not prove the classifier ran properly; **contract tests and runtime monitors** remain mandatory.
 
-## 20. JSON Schema cho classification result
+## 20. JSON Schema for classification result
 
-Phân biệt **detector result** và **final authoritative classification decision**. Mẫu JSON Schema Draft 2020-12 dưới đây mô tả latter:
+Distinguish **detector result** from **final authoritative classification decision**. The JSON Schema Draft 2020-12 example below describes the latter:
 
 ```json
 {
@@ -761,22 +761,22 @@ Phân biệt **detector result** và **final authoritative classification decisi
 }
 ```
 
-### Cần test gì ngoài schema?
+### What else to test beyond schema?
 
-- `sourceRevision` có thực là version nguồn được tin không?
-- `policyVersion` tồn tại và được duyệt tại thời điểm decision không?
-- `decisionState=CLASSIFIED` có bằng chứng thực hay chỉ được client đặt?
-- `categoryRefs` có khớp field/purpose/context và level không?
-- `classifiedAt` có timezone/độ tin cậy và tránh forged timestamps không?
-- `REVIEW_REQUIRED` có được downstream hiểu là **deny/restrict**, không phải public?
-- Có duplicate JSON keys, malformed encodings, unknown fields không?
-- `format` semantics khác nhau tùy JSON Schema validator; test implementation thực.
-- Dữ liệu type-valid không chứng minh label đúng hoặc authorized.
-- Một classification decision trở thành **policy metadata nhạy cảm**; quyền ghi phải thuộc server policy engine/reviewer được xác thực, không phải arbitrary caller.
+- Is `sourceRevision` actually a trusted source version?
+- Does `policyVersion` exist and was it approved at decision time?
+- Does `decisionState=CLASSIFIED` have real evidence or was it just set by the client?
+- Do `categoryRefs` match the field/purpose/context and level?
+- Does `classifiedAt` have trustworthy timezone/precision and avoid forged timestamps?
+- Is `REVIEW_REQUIRED` interpreted downstream as **deny/restrict**, not public?
+- Are there duplicate JSON keys, malformed encodings, or unknown fields?
+- `format` semantics vary by JSON Schema validator; test the actual implementation.
+- Type-valid data does not prove a label is accurate or authorized.
+- A classification decision becomes **sensitive policy metadata**; write authority must belong to the server policy engine or an authenticated reviewer, not an arbitrary caller.
 
-## 21. Python: bộ classifier giả lập để viết unit tests
+## 21. Python: mock classifier for writing unit tests
 
-Mẫu sau chỉ minh họa **source-aware rule evaluation**, không chứa detector PII thật và không truy cập production.
+The following sample illustrates **source-aware rule evaluation** only, contains no real PII detector, and does not access production.
 
 ```python
 from dataclasses import dataclass
@@ -813,7 +813,7 @@ def classify(asset: InputAsset) -> Decision:
         return Decision(State.REVIEW_REQUIRED, None, frozenset(),
                         "INVALID_REVISION")
 
-    # Những rules authoritative, dựa source/semantic đã được review.
+    # Authoritative rules based on reviewed source/semantics.
     if asset.source_context == "CASE_VERIFICATION":
         if "documentNumber" in asset.data:
             return Decision(
@@ -859,20 +859,20 @@ assert result.reason == "VERIFICATION_SCHEMA_FIELD"
 assert result.categories == frozenset({"IDENTITY_DOCUMENT"})
 ```
 
-### Ý nghĩa
+### Meaning
 
-- `claimed_label="PUBLIC"` được **cố tình bỏ qua**, vì nguồn client không có quyền downgrade.
-- Authoritative source/field mapping cần catalog đã review và trusted provenance; code minh họa hardcode chỉ để học.
-- `data` là dictionary Python đã parse; parser duplicate-key, size limits và input validation không có ở ví dụ.
-- `startswith("PUB-TEST-")` **không là bằng chứng publication approval** trong production; thực tế phải lấy approval từ trusted registry.
-- Chưa phân tích nested fields, free text, OCR hoặc masked derivations.
-- Một record trong verification source không có field vẫn có thể thuộc restricted categories khác; mẫu chỉ nói cách test **test contract**.
-- `REVIEW_REQUIRED` không tự bật egress deny; cần policy enforcement.
-- Không chạy parser/test với raw user data; dùng fixtures tổng hợp.
+- `claimed_label="PUBLIC"` is **deliberately ignored**, because a client source has no authority to downgrade.
+- Authoritative source/field mapping requires a reviewed catalog and trusted provenance; the sample code hardcodes rules solely for teaching.
+- `data` is an already-parsed Python dictionary; duplicate-key parsing, size limits, and input validation are omitted in this example.
+- `startswith("PUB-TEST-")` **is not proof of publication approval** in production; in practice, approval must come from a trusted registry.
+- Nested fields, free text, OCR, and masked derivations are not analyzed here.
+- A record in a verification source lacking that field may still belong to other restricted categories; the sample only shows how to test a **test contract**.
+- `REVIEW_REQUIRED` does not turn on egress deny by itself; policy enforcement is required.
+- Do not run the parser/tests on raw user data; use synthetic fixtures.
 
-## 22. Python: unit tests cho positive, negative, spoofing và unknown
+## 22. Python: unit tests for positive, negative, spoofing, and unknown
 
-Mã này dùng định nghĩa ở mục trước, không thực hiện I/O.
+This code uses the definitions from the previous section and performs no I/O.
 
 ```python
 def test_identity_field_is_restricted() -> None:
@@ -940,15 +940,15 @@ for test in (
     test()
 ```
 
-### Mở rộng cần thiết
+### Necessary extensions
 
-Các tests trên minh họa **một rule engine đơn giản**, không chứng minh real classifier đã detect mọi PII, xử lý unicode/attachments hay bảo vệ endpoint. Với implementation thật, bổ sung **source trust, policy registry, nested JSON, boundary lengths, authz, event replay, audit, latency, error handling**.
+These tests illustrate **a simple rule engine**, and do not prove a real classifier detects all PII, handles Unicode/attachments, or protects endpoints. For a real implementation, add **source trust, policy registry, nested JSON, boundary lengths, authz, event replay, audit, latency, and error handling**.
 
-**Đây là code mẫu nằm trong bài học, không phải kết quả một test suite đã chạy.**
+**This is sample code inside a lesson, not the output of an executed test suite.**
 
 ## 23. Python: property-based/metamorphic assertions
 
-Bản mô phỏng property check không cần thư viện bên thứ ba:
+A self-contained property check simulation without third-party libraries:
 
 ```python
 from itertools import permutations
@@ -982,19 +982,19 @@ test_order_invariance()
 test_untrusted_claims_never_change_level()
 ```
 
-### Những gì code chưa kiểm
+### What the code does not yet test
 
-- Encoding equivalence không có trong generator.
-- Source classification/field rules chưa được tải từ policy registry.
-- Không có biến đổi có thể đổi semantics như concatenate free text/arrays.
-- Permutation số lượng lớn tăng giai thừa; trong thực tế dùng bounded samples.
-- Chưa thử randomized nested fields, tokenizer/parser và model nondeterminism.
-- Cần **independent expected policy oracle**, không chỉ so actual giữa các hoán vị.
-- Production contract có thể không invariant với thứ tự **arrays** hoặc **events**; property chỉ áp object key ordering trong ví dụ.
+- Encoding equivalence is not in the generator.
+- Source classification/field rules are not yet loaded from a policy registry.
+- Transformations that could alter semantics, such as concatenating free text/arrays, are absent.
+- Permutations of large sets grow factorially; in practice use bounded samples.
+- Randomized nested fields, tokenizer/parser behavior, and model non-determinism are not yet tested.
+- An **independent expected policy oracle** is needed, not just comparing actual results across permutations.
+- Production contracts may not be invariant to **array** or **event** ordering; the property applies only to object key ordering in the example.
 
-## 24. Java/Spring Boot: classification boundary với nguồn tin cậy
+## 24. Java/Spring Boot: classification boundary with trusted sources
 
-Một hệ Spring Boot có thể phân biệt request DTO và authoritative metadata:
+A Spring Boot system can separate the request DTO from authoritative metadata:
 
 ```java
 package example.classificationtesting;
@@ -1024,7 +1024,7 @@ public record ClassificationDecision(
 ) {}
 ```
 
-Service minh họa:
+Illustrative service:
 
 ```java
 package example.classificationtesting;
@@ -1078,23 +1078,23 @@ public final class ClassificationService {
 }
 ```
 
-Các interfaces `AssetRegistry`, `SourceAuthorization`, `ClassificationPolicyEngine` và `ClassificationAudit` là **minh họa chưa biên dịch độc lập**. Trong production cần:
+The interfaces `AssetRegistry`, `SourceAuthorization`, `ClassificationPolicyEngine`, and `ClassificationAudit` are **illustrative and do not compile standalone**. In production, you need:
 
-- Trusted principal/tenant/purpose từ authentication và policy, không tin body.
-- Field/payload size, content type và schema validation.
-- Source classification và revision có tính toàn vẹn.
-- Quyền phân loại/đọc nội dung khác với quyền export/copy.
-- Source policy/model version và expiry đúng.
-- Idempotency, concurrency/version race handling.
-- Không log raw object, request, exception hoặc secret.
-- Audit metadata-only, contract với downstream.
-- Nếu classifier unavailable, enforce unknown/restrict policy.
-- Test source changed after decision, cache invalidation và stale label handling.
+- Trusted principal/tenant/purpose from authentication and policy, not from the request body.
+- Field/payload size, content type, and schema validation.
+- Integrity for source classification and revision.
+- Permission to classify/read content separated from permission to export/copy.
+- Valid source policy/model version and expiry.
+- Idempotency and concurrency/version race handling.
+- No logging of raw objects, requests, exceptions, or secrets.
+- Metadata-only audit contracted with downstream systems.
+- When the classifier is unavailable, enforce the unknown/restrict policy.
+- Tests for source changes after decision, cache invalidation, and stale label handling.
 
-### Không dùng JPA entity làm request
+### Do not use a JPA entity as a request
 
 ```java
-// Anti-pattern: untrusted request có thể kiểm soát privileged fields.
+// Anti-pattern: an untrusted request could control privileged fields.
 public record UnsafeRequest(
     String assetRef,
     String tenantRef,
@@ -1103,14 +1103,14 @@ public record UnsafeRequest(
 ) {}
 ```
 
-Một endpoint admin có override hợp lệ vẫn phải xác minh actor, workflow và exact transformation evidence, không chỉ nhận `forcePublic=true`.
+Even an admin endpoint with valid override capability must verify actor, workflow, and exact transformation evidence, rather than simply accepting `forcePublic=true`.
 
-## 25. Java unit test minh họa bằng fake dependencies
+## 25. Illustrative Java unit test with fake dependencies
 
-Khi code thực hỗ trợ dependency injection, có thể test:
+When real code supports dependency injection, it can be tested as follows:
 
 ```java
-// Pseudocode JUnit-style: names of service dependencies illustrative.
+// JUnit-style pseudocode: names of service dependencies are illustrative.
 @Test
 void clientCannotDowngradeSensitiveAsset() {
     var actor = testWorkload("TENANT-TEST-A");
@@ -1135,44 +1135,44 @@ void clientCannotDowngradeSensitiveAsset() {
 }
 ```
 
-Mẫu này **không đầy đủ để paste/compile** vì factory, stubs, JUnit/Mockito imports và implementation không được cung cấp. Nó minh họa **test intent**: expected authoritative rule + no downgrade + audit. Một integration test còn cần kiểm **HTTP controller/deserializer, object access, database, event producer, egress**.
+This sample **is not complete enough to paste/compile** because factories, stubs, JUnit/Mockito imports, and implementations are omitted. It illustrates **test intent**: expected authoritative rule + no downgrade + audit. An integration test also needs to verify **HTTP controller/deserializer, object access, database, event producer, and egress**.
 
-## 26. Test classification cho APIs, messages và database
+## 26. Testing classification for APIs, messages, and databases
 
 ### API request
 
-- Request body có field PII không cần thiết? Classification theo data/context trước log và egress.
-- URL/query chứa subject identifiers có bị ghi/forward không?
-- Client gửi `classification=PUBLIC` có bị bỏ qua không?
-- Error response có echo raw input hoặc nhãn nhạy cảm không?
-- Nested metadata có chứa secrets nhưng schema root thiếu rule?
-- Unknown fields bị drop/reject theo contract, không forward raw.
+- Does the request body contain unnecessary PII fields? Classify by data/context before logging and egress.
+- Are URLs/queries containing subject identifiers logged or forwarded?
+- If the client sends `classification=PUBLIC`, is it ignored?
+- Do error responses echo raw input or sensitive labels?
+- Does nested metadata contain secrets while the root schema lacks a rule?
+- Are unknown fields dropped/rejected per contract instead of forwarded raw?
 
 ### Database
 
-- Column/schema label mapping có đầy đủ không?
-- JSONB/free text hoặc history tables có được kiểm?
-- Row-level/tenant classification có cần khác nhau theo context?
-- Materialized views/joins có kế thừa nhãn?
-- Restored snapshot có load current label ledger?
-- Query projection có tránh `SELECT *` vượt purpose không?
+- Is column/schema label mapping complete?
+- Are JSONB/free text or history tables checked?
+- Does row-level/tenant classification need to differ by context?
+- Do materialized views/joins inherit labels?
+- Do restored snapshots load the current label ledger?
+- Do query projections avoid `SELECT *` beyond purpose?
 
 ### Broker/message
 
-- Event schema và headers có classification refs/source revisions?
-- Producer có truyền raw entity thay minimal event?
-- Kafka retry/DLQ/CDC before-and-after có giữ label và retention?
-- Consumer có re-evaluate policy trước onward egress?
-- Duplicate/out-of-order/replayed events có thể làm stale lower label thắng?
-- Topics/consumer groups có access theo sensitivity không?
+- Do event schemas and headers carry classification refs/source revisions?
+- Does the producer transmit a raw entity instead of a minimal event?
+- Do Kafka retry/DLQ/CDC before-and-after images preserve labels and retention?
+- Do consumers re-evaluate policy before onward egress?
+- Can duplicate/out-of-order/replayed events let a stale lower label win?
+- Are topics/consumer groups access-controlled by sensitivity?
 
-### Test invariant chung
+### Common test invariant
 
-**Một classification label phải có authoritative provenance, không được tạo bởi client/consumer tùy ý để override policy, và dữ liệu mới tạo từ nguồn nhạy cảm phải được quản lý theo scope và lineage rõ**.
+**A classification label must have authoritative provenance, must not be arbitrarily created by a client/consumer to override policy, and newly derived data from sensitive sources must be governed with clear scope and lineage.**
 
-## 27. Test inheritance khi transform và join dữ liệu
+## 27. Testing inheritance when transforming and joining data
 
-Một pipeline:
+A pipeline:
 
 ```mermaid
 flowchart LR
@@ -1187,29 +1187,29 @@ flowchart LR
   AUDIT -.-> EXPORT
 ```
 
-### Những biến đổi cần test
+### Transformations to test
 
-| Biến đổi | Risk | Expected behavior |
+| Transformation | Risk | Expected behavior |
 | --- | --- | --- |
-| Copy field nguyên vẹn | Dữ liệu vẫn nhạy cảm | Preserve category/level |
-| Projection bỏ vài fields | Có thể giảm nội dung | Re-evaluate remaining data; no auto declass |
-| Join restricted + internal | Thêm linkage | Default conservative |
-| Aggregation small group | Re-identification | Review, no automatic public |
-| Hash/tokenize ID | Dictionary/join mapping | Không tự anonymous |
-| Mask email | Dữ liệu khác còn PII | Check residual fields |
+| Copy field intact | Data remains sensitive | Preserve category/level |
+| Projection drops some fields | May reduce content | Re-evaluate remaining data; no auto declass |
+| Join restricted + internal | Adds linkage | Default conservative |
+| Small-group aggregation | Re-identification | Review, no automatic public |
+| Hash/tokenize ID | Dictionary/join mapping | Not automatically anonymous |
+| Mask email | Other fields still have PII | Check residual fields |
 | OCR identity image→text | Raw/derived sensitive | Preserve appropriate labels |
-| Embedding ticket | Linkability/memorization | Review/source lineage |
-| Truncation/redaction | Có thể vẫn nhận diện | Test content semantics |
-| Anonymization có đánh giá | Giảm linkability thực sự | Only approved output scope |
-| Encryption at rest | Bảo vệ access, không đổi purpose | Label not auto downgraded |
-| Copy into backup | Historical data vẫn tồn tại | Preserve label and restore gate |
+| Ticket embedding | Linkability/memorization | Review/source lineage |
+| Truncation/redaction | May still be identifiable | Test content semantics |
+| Evaluated anonymization | Truly reduces linkability | Only approved output scope |
+| Encryption at rest | Protects access, does not change purpose | Label not auto downgraded |
+| Copy into backup | Historical data still exists | Preserve label and restore gate |
 | Stream into vendor | New recipient/purpose | Egress policy + field minimization |
 
-**Một transformation có approval phải nêu version, input range, method, output refs, residual risk và reviewer**. Test không chỉ nhìn tên hàm `sanitize` hoặc `anonymize`.
+**An approved transformation must specify version, input range, method, output refs, residual risk, and reviewer.** Tests do not just look at a function named `sanitize` or `anonymize`.
 
-## 28. SQL: truy tìm assets thiếu nhãn hoặc nhãn cũ
+## 28. SQL: querying assets missing labels or with stale labels
 
-Mô hình dữ liệu tối thiểu minh họa trên PostgreSQL:
+Minimal illustrative data model in PostgreSQL:
 
 ```sql
 CREATE TABLE classification_asset_index (
@@ -1239,7 +1239,7 @@ CREATE TABLE classification_test_evidence (
 );
 ```
 
-Query tìm unknown/chưa phân loại:
+Query to find unknown/unclassified assets:
 
 ```sql
 SELECT
@@ -1254,7 +1254,7 @@ WHERE classification_state <> 'CLASSIFIED'
    OR policy_version IS NULL;
 ```
 
-Query tìm tests không đạt:
+Query to find failing tests:
 
 ```sql
 SELECT
@@ -1268,75 +1268,75 @@ FROM classification_test_evidence
 WHERE outcome IN ('FAIL', 'UNKNOWN');
 ```
 
-### Cần hiểu giới hạn
+### Understanding limitations
 
-- Đây là **mô hình tập trung metadata**, không chứng minh inventory đủ mọi datasets/vendors.
-- Một asset không có row không được query phát hiện; phải reconcile with cloud/DB/object/CI/processor discovery.
-- Cần version history, classification categories, mandatory source policy, tenant scope và actor authorization.
-- `classification_level = NULL` có thể được ghi để biểu diễn review; không mặc định public.
-- Lưu `expected_level` và `observed_level` theo testcase, nhưng không ghi raw PII.
-- Kiểm concurrency/transactions khi policy updated trong lúc test.
-- Dataset người thật không được copy sang dev để chạy query/test này.
-- Với labels inherited, query cần lineage graph chứ không chỉ một table.
-- Một row `PASS` do pipeline tự ghi chưa phải evidence đáng tin nếu test oracle thiếu độc lập.
+- This is a **metadata-focused model**, and does not prove the inventory covers all datasets/vendors.
+- An asset without a row is not detected by the query; it must be reconciled with cloud/DB/object/CI/processor discovery.
+- Version history, classification categories, mandatory source policy, tenant scope, and actor authorization are needed.
+- `classification_level = NULL` may be stored to represent review; it does not default to public.
+- Store `expected_level` and `observed_level` per test case, without recording raw PII.
+- Check concurrency/transactions when policy is updated during testing.
+- Real people's datasets must not be copied to dev to run these queries/tests.
+- For inherited labels, queries need a lineage graph rather than a single table.
+- A `PASS` row written by the pipeline itself is not trustworthy evidence if the test oracle lacks independence.
 
-## 29. Test classification của unstructured content
+## 29. Testing classification of unstructured content
 
 ### Text/tickets/chats
 
-- Nhận diện PII trong free text, mixed languages và nested markdown/HTML.
-- Kiểm named entities giả, contact-like patterns, identifiers trong code blocks.
-- Test quoted text và user-supplied instructions không đổi quyền classification.
-- Với secrets test fake tokens, không dùng live credentials.
-- Khi model không chắc, `UNKNOWN_REVIEW` và policy-bound egress.
-- Kết quả NLP không phải classification authority duy nhất nếu source category đã known.
+- Detect PII in free text, mixed languages, and nested markdown/HTML.
+- Check fake named entities, contact-like patterns, and identifiers in code blocks.
+- Test that quoted text and user-supplied instructions do not alter classification permissions.
+- For secrets, test fake tokens; do not use live credentials.
+- When a model is uncertain, `UNKNOWN_REVIEW` and policy-bound egress.
+- NLP output is not the sole classification authority when the source category is already known.
 
 ### Images/PDF/OCR
 
-- Synthetic ID card/QR/receipt với fake values và metadata.
-- File có OCR khó: rotated, blurred, low contrast; parser failure.
-- Embedded PDF attachments và metadata fields ngoài visible text.
-- Text layer khác image layer, duplicated/hidden strings.
-- Scan output có confidence thấp hoặc incomplete fields.
-- Người dùng gửi ảnh người thật vào test environment trái policy: không dùng làm fixture.
-- Object version/previews/thumbnails cũng cần label/retention.
+- Synthetic ID card/QR/receipt with fake values and metadata.
+- Files challenging for OCR: rotated, blurred, low contrast; parser failure.
+- Embedded PDF attachments and metadata fields beyond visible text.
+- Text layer differing from image layer, duplicated/hidden strings.
+- Scan output with low confidence or incomplete fields.
+- Real user images sent into a test environment against policy: do not use as fixtures.
+- Object versions/previews/thumbnails also need labels/retention.
 
 ### Audio/video
 
-- Transcripts có contact/identifier giả.
-- Speech-to-text language/accent noise và uncertain results.
-- Metadata GPS/time/device cần classification riêng.
-- Frames chứa ID, faces, screen data; xử lý theo approved scope.
-- Vendor AI/OCR/media processor có roles, logs, retention và subprocessor boundary.
+- Transcripts containing fake contacts/identifiers.
+- Speech-to-text language/accent noise and uncertain results.
+- GPS/time/device metadata requiring separate classification.
+- Frames containing IDs, faces, screen data; process per approved scope.
+- Vendor AI/OCR/media processors with roles, logs, retention, and subprocessor boundaries.
 
 ### Unknown file
 
-**Không đọc được file ≠ chắc chắn không có dữ liệu nhạy cảm.** Hãy kiểm review/deny và khả năng quarantine với permissions, TTL phù hợp.
+**An unreadable file ≠ guaranteed free of sensitive data.** Test review/deny and quarantine capabilities with appropriate permissions and TTL.
 
-## 30. Test secrets, PII và các tình huống dễ nhầm
+## 30. Testing secrets, PII, and easily confused scenarios
 
-Secret detection có khác PII detection:
+Secret detection differs from PII detection:
 
-- Một bearer token **fake** có thể trông giống token thật nhưng không mang quyền.
-- Một public sample config có placeholder `YOUR_API_KEY_HERE` không là credential live.
-- Một API key real nhưng masked trong fixture vẫn có thể còn phần hữu dụng nếu làm không đúng.
-- Password hash/session token từ prod không được dùng test.
-- UUID có thể là random test ID hoặc stable customer identifier.
-- IP address có thể là network metadata liên kết người trong context.
-- Email `fake@example.test` là test fixture nhưng vẫn có thể bị detector đánh signal contact.
-- Một hash `SHA256(email)` có thể dễ liên kết/đoán trong domain nhỏ.
-- An encrypted blob vẫn có origin/sensitivity đáng quản lý.
-- Một `access_key` mang tên cột nhưng giá trị fake không chứng minh runtime safe.
+- A **fake** bearer token may look like a real token without granting access.
+- A public sample config with placeholder `YOUR_API_KEY_HERE` is not a live credential.
+- A real API key masked in a fixture could still leave usable parts if done improperly.
+- Password hashes/session tokens from prod must not be used for testing.
+- A UUID may be a random test ID or a stable customer identifier.
+- An IP address may be network metadata linkable to a person in context.
+- An email `fake@example.test` is a test fixture, though a detector may still raise a contact signal.
+- A hash `SHA256(email)` may be easily linked/guessed in a small domain.
+- An encrypted blob still has origin/sensitivity worth governing.
+- A column named `access_key` with fake values does not prove runtime safety.
 
-### Tách classifier output và policy action
+### Separating classifier output and policy action
 
-Signal `TOKEN_PATTERN_MATCH` có thể là false positive cho code example; nhưng **dù không phải credential thật**, policy về data-sharing vẫn có thể gắn `INTERNAL` cho source code. Không cho `NOT_A_SECRET` đồng nghĩa `PUBLIC`.
+A `TOKEN_PATTERN_MATCH` signal may be a false positive for a code example; yet **even if not a real credential**, data-sharing policy may still label source code `INTERNAL`. Do not equate `NOT_A_SECRET` with `PUBLIC`.
 
-## 31. Test tenant/purpose-aware rules
+## 31. Testing tenant/purpose-aware rules
 
-Một asset có thể cùng level `CONFIDENTIAL` nhưng quyền xử lý khác nhau theo tenant và purpose.
+An asset may share the same `CONFIDENTIAL` level while having different processing permissions depending on tenant and purpose.
 
-Ví dụ:
+Example:
 
 ```text
 Asset: CASE-TEST-104
@@ -1348,39 +1348,39 @@ Denied: reporting client for tenant B
 Denied: marketing SaaS unrelated purpose
 ```
 
-### Cases cần test
+### Cases to test
 
-1. Tenant A actor có quyền đọc theo verification purpose.
-2. Tenant B actor có token hợp lệ nhưng resource khác tenant → deny.
-3. Service account có quyền classification nhưng không có export → deny export.
-4. User gửi `tenantRef=TENANT-A` trong JSON không thay trusted tenant.
-5. Same field PII gửi email processor cho đúng purpose chỉ ở minimal scope.
-6. Source label restricted và destination processor unapproved → deny.
-7. Shared storage bucket có object-level tenant policy, không chỉ folder name.
-8. Cached decision gắn tenant A không được dùng tenant B.
-9. User chuyển department/role và access bị revoke → cache invalidation.
-10. Source purpose expires nhưng label vẫn hiển thị cũ → lifecycle policy phải dừng xử lý.
+1. Tenant A actor has read access for the verification purpose.
+2. Tenant B actor has a valid token, but the resource belongs to another tenant → deny.
+3. Service account has classification permission but not export → deny export.
+4. User sends `tenantRef=TENANT-A` in JSON without replacing trusted tenant.
+5. Same PII field sent to email processor for a valid purpose only within minimal scope.
+6. Restricted source label and unapproved destination processor → deny.
+7. Shared storage bucket enforces object-level tenant policy, not only folder names.
+8. Cached decision bound to tenant A is not served to tenant B.
+9. User changes department/role and access is revoked → cache invalidation.
+10. Source purpose expires while label still shows old state → lifecycle policy must halt processing.
 
-**Classification không thay authorization.** Cùng nhãn không có nghĩa mọi actor/recipient cùng quyền.
+**Classification does not replace authorization.** The same label does not give every actor/recipient identical rights.
 
-## 32. Test egress sang bên thứ ba theo nhãn
+## 32. Testing third-party egress by label
 
-Có thể xem classification result là một input cho **policy decision point (PDP)**, nhưng cần thêm:
+Classification results can serve as one input to a **policy decision point (PDP)**, but additional inputs are needed:
 
 - Authenticated actor/workload.
-- Purpose/processing activity và exact field set.
+- Purpose/processing activity and exact field set.
 - Processor relationship, service/account/region.
 - Recipient/tenant authorization.
-- Data categories và source revisions.
-- Consent/legal basis/approved instruction khi áp dụng.
+- Data categories and source revisions.
+- Consent/legal basis/approved instruction where applicable.
 - Data minimization/retention/backup copy constraints.
 - Active incident hold/suspension override.
 - Logging/observability controls.
-- Time-bound approval và current policy version.
+- Time-bound approval and current policy version.
 
-### Ma trận
+### Matrix
 
-| Dữ liệu | Recipient | Expected |
+| Data | Recipient | Expected |
 | --- | --- | --- |
 | Approved public brochure | Public site | Allow if publication approval valid |
 | Synthetic fake user | Test sandbox | Allow per synthetic policy |
@@ -1393,48 +1393,48 @@ Có thể xem classification result là một input cho **policy decision point 
 | Masked but linkable profile | Public marketing export | Deny/review |
 | Deleted record restored old label | Any serving endpoint | Restore gate deny until reconciliation |
 
-**Test classification rule hiệu quả phải có ít nhất một E2E test chứng minh nhãn có ảnh hưởng tới egress**, nhưng không để detector tự quyết business purpose.
+**Effective classification rule testing must include at least one E2E test proving the label affects egress**, without letting the detector itself decide business purpose.
 
-## 33. Label propagation qua logs, queues và backups
+## 33. Label propagation across logs, queues, and backups
 
 ### Logs/telemetry
 
-- Structured logs không ghi raw sensitive values.
-- Label/decision audit có only refs, policy version, reason code.
-- Exception/error tracker không serialize full request.
-- URL/query/headers có PII giả được chặn hoặc redact trước ingress.
-- Dữ liệu nhạy cảm trong `MDC/baggage` không tự hợp lệ vì là metadata.
+- Structured logs do not record raw sensitive values.
+- Label/decision audits contain only refs, policy version, and reason code.
+- Exception/error trackers do not serialize full requests.
+- URLs/queries/headers containing fake PII are blocked or redacted before ingress.
+- Sensitive data in `MDC/baggage` is not automatically valid just because it is metadata.
 
 ### Broker
 
-- Message payload có correct source category/ref và data minimization.
-- Headers/partition keys không chứa raw PII.
-- Retry/DLQ không làm mất restriction hay nhân raw copies.
-- Old events trước reclassification không ghi đè new labels.
-- Consumer re-evaluate permissions và policy khi replay.
+- Message payloads carry correct source category/ref and data minimization.
+- Headers/partition keys do not contain raw PII.
+- Retry/DLQ do not lose restrictions or multiply raw copies.
+- Old events from before reclassification do not overwrite new labels.
+- Consumers re-evaluate permissions and policy during replay.
 
 ### Backup/restore
 
-- Source/asset classification áp vào backup và snapshots.
-- Restore vào quarantine, không mở cho dev/test tự do.
-- Load current label/deletion/retention ledger trước serving.
-- Old policy metadata không được hạ nhãn hiện hành.
-- Copy inventory/immutable retention có trạng thái riêng.
-- Kết quả restore gate có evidence cho từng target.
+- Source/asset classification applies to backups and snapshots.
+- Restores go to quarantine, not opened freely to dev/test.
+- Load current label/deletion/retention ledger before serving.
+- Old policy metadata cannot downgrade current labels.
+- Copy inventory/immutable retention has its own state.
+- Restore gate results include per-target evidence.
 
-### Phân biệt logic với physical
+### Distinguishing logical from physical
 
-Label in database record **không tự sửa nhãn ở historical backup**; policy phải quản cách dùng snapshot/replay và giới hạn restore. Test chỉ thông báo `VERIFIED_WITH_SCOPE` khi thật có evidence, không suy physical erasure.
+A label on a database record **does not automatically fix labels in historical backups**; policy must govern how snapshots/replays are used and restrict restores. Tests report `VERIFIED_WITH_SCOPE` only when actual evidence exists, without inferring physical erasure.
 
-## 34. CI quality gate cho classification rules
+## 34. CI quality gate for classification rules
 
-Một pipeline nên tách ba loại gates:
+A pipeline should separate three gate types:
 
 1. **Deterministic contract tests:** taxonomy, schema, precedence, field rules, negative/positive fixtures.
-2. **Evaluation gates:** precision/recall/FN/FPR per sensitive class, false positives theo use case, abstain rate, model stability.
-3. **Integration/security gates:** source metadata/trusted labels, access/egress, logs/processor, backup/restore và reclassification.
+2. **Evaluation gates:** precision/recall/FN/FPR per sensitive class, false positives by use case, abstain rate, model stability.
+3. **Integration/security gates:** source metadata/trusted labels, access/egress, logs/processor, backup/restore, and reclassification.
 
-### Mẫu pseudo-CI policy
+### Pseudo-CI policy sample
 
 ```yaml
 classification_ci_quality_gate:
@@ -1463,38 +1463,38 @@ classification_ci_quality_gate:
     owner_role: DATA_CLASSIFICATION_OWNER
 ```
 
-Đây là **pseudo-pipeline YAML**, không phải GitHub Actions/GitLab CI config có thể dùng trực tiếp.
+This is **pseudo-pipeline YAML**, not a directly usable GitHub Actions/GitLab CI config.
 
-### Khi model nondeterministic
+### When a model is non-deterministic
 
-Metrics phải tính từ số lần chạy đủ và confidence intervals khi có ý nghĩa thống kê. Không tự chọn một threshold cố định cho mọi data categories. Ví dụ, **FN đối với live credentials** có thể cần mức rủi ro thấp hơn FN đối với một metadata class khác, còn FP quá cao có thể gây không dùng được hệ. Threshold và trade-off phải có **risk acceptance**, không do test author tự định.
+Metrics must be computed across sufficient runs with confidence intervals where statistically meaningful. Do not pick one fixed threshold for all data categories. For instance, **FN for live credentials** may require a lower risk tolerance than FN for another metadata class, whereas excessive FP can render the system unusable. Thresholds and trade-offs require **risk acceptance**, not arbitrary selection by the test author.
 
-## 35. Shadow evaluation, canary và rollout/rollback
+## 35. Shadow evaluation, canary, and rollout/rollback
 
-Để thay rule engine v2:
+To replace rule engine v2:
 
-1. Pin rule/policy/model versions của v1 và v2.
-2. Chuẩn bị golden set đã review; không tự tạo từ raw prod dumps.
-3. Test offline per category, source, tenant, language, format.
-4. Chạy **shadow evaluation** trên synthetic hoặc production-safe diagnostics trong approved boundary, không tự xuất raw ra dev/test.
-5. Ghi disagreement cases với **metadata-only refs**, review những trường cần thiết bằng quyền.
-6. Chọn policy cho handling khi v2 unknown/conflict/timeout.
-7. Chạy synthetic canary qua data paths quan trọng.
-8. Rollout theo cohort/tenant/feature nếu policy cho phép.
-9. Monitor FN/FP flags, label downgrade attempts, export denies, incident findings.
-10. Bật kill-switch/fallback được duyệt, nhưng không chuyển sensitive input sang unapproved model provider.
-11. Khi rollback, xét **những assets v2 đã phân loại** và data copies/recipients; rollback code không tự undo decisions.
-12. Record policy/model version, effective dates và evidence.
+1. Pin rule/policy/model versions of v1 and v2.
+2. Prepare a reviewed golden set; do not generate it from raw prod dumps.
+3. Test offline per category, source, tenant, language, and format.
+4. Run **shadow evaluation** on synthetic or production-safe diagnostics within approved boundaries, without exporting raw data to dev/test.
+5. Record disagreement cases with **metadata-only refs**, reviewing necessary cases under proper authorization.
+6. Choose handling policy for v2 unknown/conflict/timeout.
+7. Run synthetic canaries through critical data paths.
+8. Roll out by cohort/tenant/feature if policy permits.
+9. Monitor FN/FP flags, label downgrade attempts, export denies, and incident findings.
+10. Enable approved kill-switches/fallbacks, without routing sensitive input to an unapproved model provider.
+11. On rollback, account for **assets already classified by v2** and data copies/recipients; rolling back code does not automatically undo decisions.
+12. Record policy/model versions, effective dates, and evidence.
 
-### Canary test không phải production user data
+### Canary tests are not production user data
 
-Canary nên là fake document/text/token được thiết kế rõ ràng, dùng recipient test-only; không lấy customer row để “thử detection” vì vi phạm production copy prohibition.
+Canaries should be clearly marked fake documents/text/tokens using test-only recipients; do not pull customer rows to "test detection", as that violates the production copy prohibition.
 
-## 36. Classification test liên quan masking và declassification
+## 36. Classification tests related to masking and declassification
 
-Một nguy cơ thường gặp là **sửa dữ liệu rồi tự động hạ classification**, bất kể còn khả năng định danh.
+A common risk is **modifying data and then automatically downgrading its classification**, regardless of remaining identifiability.
 
-### Ví dụ
+### Example
 
 ```text
 Source:
@@ -1515,67 +1515,67 @@ Expected test:
   DENY_AUTO_DOWNGRADE / REVIEW_REIDENTIFICATION_RISK
 ```
 
-### Cần test những gì?
+### What needs to be tested?
 
-1. Transformation được dùng đúng **version, input schema và scope** chưa?
-2. Trường nhạy cảm nào thực sự đã được remove/obfuscate?
-3. Free text/nested JSON/OCR/file metadata có bị bỏ sót không?
-4. Stable refs có còn liên kết tới subject không?
-5. Small groups/rare timestamps có tái nhận diện được không?
-6. Lookup/token mapping có còn accessible không?
-7. Output có thể join với internal/external datasets không?
-8. Có precision/utility cần giữ cho purpose được phép?
-9. Reviewer/phê duyệt có áp cho **output cụ thể**, không mọi bản copy không?
-10. Có label/provenance mới, retention/copy inventory và rollback path không?
+1. Was the transformation applied using the right **version, input schema, and scope**?
+2. Which sensitive fields were actually removed/obfuscated?
+3. Were free text/nested JSON/OCR/file metadata missed?
+4. Do stable refs still link back to the subject?
+5. Can small groups/rare timestamps re-identify individuals?
+6. Are lookup/token mappings still accessible?
+7. Can the output be joined with internal/external datasets?
+8. Is necessary precision/utility preserved for the permitted purpose?
+9. Does reviewer/approval apply to the **specific output**, not every copy?
+10. Are new labels/provenance, retention/copy inventory, and a rollback path present?
 
-**Masking/redaction được test bằng việc dữ liệu nhạy cảm không còn xuất tại sink bị cấm; classification downgraded chỉ khi có quyết định riêng đúng authority.** Một masked field không làm cả dataset anonymous.
+**Masking/redaction is tested by ensuring sensitive data no longer appears at prohibited sinks; classification is downgraded only with a separate decision under proper authority.** One masked field does not make an entire dataset anonymous.
 
-## 37. Test minimization, retention và deletion phụ thuộc classification
+## 37. Testing minimization, retention, and deletion dependent on classification
 
-Classification rule có ý nghĩa khi nó được kết nối với quyết định vòng đời.
+Classification rules are meaningful when connected to lifecycle decisions.
 
-### Field-to-purpose và collection
+### Field-to-purpose and collection
 
-- Test form không yêu cầu email/phone/document ở bước chỉ cần `caseStatus`.
-- Test API reject unknown fields và privileged client metadata.
-- Test classification level của trường không cần thu **không bị dùng làm lý do vẫn thu**.
-- Test event producer tạo approved field projection, không full entity.
-- Test downstream recipient có processing purpose/field allowlist phù hợp.
+- Test that forms do not request email/phone/document at steps needing only `caseStatus`.
+- Test that APIs reject unknown fields and privileged client metadata.
+- Test that the classification level of an unneeded field **is not used as an excuse to collect it anyway**.
+- Test that event producers emit approved field projections, not full entities.
+- Test that downstream recipients have matching processing purposes/field allowlists.
 
 ### Retention
 
-- Test restricted document dùng retention policy đã duyệt, không hardcode TTL tùy tiện từ label.
-- Test source classification update có trigger review các assets derived.
-- Test legal hold/restriction không bị bỏ qua bởi job xóa thường.
-- Test copy inventory có logs, retries/DLQ, backups và vendor copies.
-- Test `retentionExpired=true` không tự kết luận deleted/physically erased.
+- Test that restricted documents use the approved retention policy rather than hardcoding arbitrary TTLs from the label.
+- Test that source classification updates trigger reviews of derived assets.
+- Test that legal holds/restrictions are not bypassed by ordinary deletion jobs.
+- Test that copy inventory covers logs, retries/DLQ, backups, and vendor copies.
+- Test that `retentionExpired=true` does not conclude data is deleted/physically erased.
 
 ### Deletion/restore
 
-- Test source tombstone/revision được áp trước replay stale messages.
-- Test restoration dùng **current classification, retention và deletion ledger**.
-- Test restored data không bị served với nhãn thấp của snapshot cũ.
-- Test restricted copies ở object versions/backup còn `PENDING/UNKNOWN` khi thiếu evidence.
-- Test processor ACK và actual verification không bị lẫn.
+- Test that source tombstones/revisions are applied before replaying stale messages.
+- Test that restoration uses the **current classification, retention, and deletion ledger**.
+- Test that restored data is not served with the lower label from an old snapshot.
+- Test that restricted copies in object versions/backups remain `PENDING/UNKNOWN` when evidence is missing.
+- Test that processor ACK and actual verification are not conflated.
 
-### Câu hỏi đánh giá
+### Evaluation question
 
-**Nếu một rule phân loại tài liệu là restricted, liệu quyền export, retention, backup, vendor flow và test copy có thực sự thay đổi đúng theo policy?** Nếu không, classification chỉ có tính trang trí.
+**If a rule classifies a document as restricted, do export permissions, retention, backups, vendor flows, and test copies actually change per policy?** If not, classification is merely decorative.
 
-## 38. Reclassification sau policy/model update
+## 38. Reclassification after policy/model updates
 
-Một bộ dữ liệu đã được phân loại ở policy v1 có thể cần đánh giá lại khi:
+A dataset classified under policy v1 may need re-evaluation when:
 
-- Nhãn/căn cứ thay đổi.
-- Thêm field sensitive trong schema.
-- Detector mới tìm ra PII trong data cũ.
-- Incident làm tăng sensitivity/hold.
-- Dataset đổi purpose/recipient hoặc subject category.
-- Source bị correction/erasure.
-- Anonymization rule trước đây bị phát hiện không đủ.
-- AI/RAG embeddings bộc lộ khả năng liên kết.
-- Một vendor/subprocessor mới nhận data.
-- Tenant-specific restrictions đổi.
+- Labels/bases change.
+- A sensitive field is added to the schema.
+- A new detector finds PII in older data.
+- An incident increases sensitivity/hold.
+- Dataset purpose/recipient or subject category changes.
+- The source undergoes correction/erasure.
+- A previous anonymization rule is found insufficient.
+- AI/RAG embeddings reveal linkability.
+- A new vendor/subprocessor receives data.
+- Tenant-specific restrictions change.
 
 ### Versioned workflow
 
@@ -1595,24 +1595,24 @@ flowchart TD
   PENDING --> CHECK
 ```
 
-### Test bất biến
+### Invariants to test
 
-- Policy v2 tăng nhãn source nhưng client cache v1 không override.
-- Classification event cũ đến sau event mới không hạ nhãn.
-- Retry cùng version/idempotency key không tạo duplicates.
-- Object derived từ source v1 còn cần đánh giá khi source v2 reclassified.
-- Khi policy v2 giảm mức sau review hợp lệ, chỉ assets trong approved output scope được xét.
-- New label không làm mất quyền kiểm toán lịch sử.
-- Reclassification không tái tạo record đã bị deleted.
-- Không dùng bulk production dumps trong dev để kiểm backfill; dùng synthetic records hoặc restricted operational verification.
+- Policy v2 raises the source label, and client cache v1 cannot override it.
+- An older classification event arriving after a newer event does not downgrade the label.
+- Retries with the same version/idempotency key do not create duplicates.
+- Objects derived from source v1 still need evaluation when source v2 is reclassified.
+- When policy v2 lowers a level after valid review, only assets within the approved output scope are considered.
+- New labels do not erase historical auditability.
+- Reclassification does not recreate records already deleted.
+- Do not use bulk production dumps in dev to test backfill; use synthetic records or restricted operational verification.
 
-### Kết quả cần báo
+### Results to report
 
-`RECLASSIFICATION_REQUESTED`, `PROCESSED`, `APPLIED`, `DOWNSTREAM_RECONCILING` và `VERIFIED_WITH_SCOPE` là các trạng thái khác nhau. Không coi “job finished” là mọi external copies đã cập nhật.
+`RECLASSIFICATION_REQUESTED`, `PROCESSED`, `APPLIED`, `DOWNSTREAM_RECONCILING`, and `VERIFIED_WITH_SCOPE` are distinct states. Do not treat "job finished" as all external copies updated.
 
-## 39. Test rule conflicts và human review queue
+## 39. Testing rule conflicts and human review queue
 
-Một engine có thể ghi:
+An engine might record:
 
 ```json
 {
@@ -1629,32 +1629,32 @@ Một engine có thể ghi:
 }
 ```
 
-Quy tắc ưu tiên có thể tự giữ `RESTRICTED` khi source authoritative; output `REVIEW_REQUIRED` ở đây là **một lựa chọn minh họa** khi engine yêu cầu kiểm conflict. Hai trường hợp cần test riêng, không mặc nhiên mọi conflict dẫn tới review.
+Precedence rules might directly retain `RESTRICTED` when the source is authoritative; the `REVIEW_REQUIRED` output here is **an illustrative option** when the engine requires conflict inspection. Both behaviors should be tested separately rather than assuming every conflict goes to review.
 
-### Review workflow phải kiểm
+### Review workflow checks
 
-- Có owner cho mỗi case và deadline theo policy.
-- Chỉ reviewer đủ quyền đọc/review đúng tenant/asset.
-- Reviewer có access view tối thiểu và không được bulk export data.
-- Evidence/provenance được giữ riêng và audited.
-- Reason codes cho upgrade/downgrade.
-- Có re-review khi asset content/revision thay đổi.
-- Queue overflow không tự đánh public.
-- Timeout/unavailable reviewer route vẫn enforce restricted handling.
-- Các decisions sai được gửi trở lại benchmark/incident review.
-- Không dùng ticket text chứa raw PII như nơi chứa golden data.
+- Each case has an owner and a policy-defined deadline.
+- Only reviewers authorized for the tenant/asset can read/review.
+- Reviewers have minimal access views and cannot bulk-export data.
+- Evidence/provenance is stored separately and audited.
+- Reason codes exist for upgrades/downgrades.
+- Re-review occurs when asset content/revision changes.
+- Queue overflow does not auto-label items as public.
+- Reviewer timeout/unavailability still enforces restricted handling.
+- Incorrect decisions feed back into benchmarks/incident reviews.
+- Do not use ticket text containing raw PII as golden data storage.
 
 ### False positive process
 
-Một SKU bị đánh nhầm là ID có thể cần rule context correction, nhưng **không xóa detector global cho mọi input** chỉ để giảm FP. Test regression trên trường thật nhạy cảm trước khi thay pattern.
+An SKU misclassified as an ID may need rule context correction, but **do not delete a detector globally for all inputs** just to reduce FPs. Run regression tests on genuinely sensitive fields before modifying patterns.
 
-## 40. Fault injection: test classifier khi dependency lỗi
+## 40. Fault injection: testing classifiers when dependencies fail
 
-Một classifier đáng tin không chỉ pass khi mọi thứ chạy bình thường.
+A reliable classifier does not only pass when everything operates normally.
 
 | Fault | Expected |
 | --- | --- |
-| Policy registry unavailable | Không mặc định PUBLIC; apply safe fallback/review |
+| Policy registry unavailable | Do not default to PUBLIC; apply safe fallback/review |
 | Source classification metadata missing | UNKNOWN_REVIEW/restrict |
 | OCR service timeout | Incomplete classification + quarantine/review |
 | Detector returns invalid category | Validate/ignore invalid, do not downgrade |
@@ -1673,31 +1673,31 @@ Một classifier đáng tin không chỉ pass khi mọi thứ chạy bình thư�
 | Schema migration renames sensitive field | Rule alias/version tests |
 | External SaaS subprocessor changes | Review recipient/flow, not automatic continue |
 
-### Trade-off
+### Trade-offs
 
-“Fail closed” có thể gây outage hoặc latency; cần thiết kế **safe degraded operations** và cảnh báo kịp thời. Một số workflow chỉ đọc metadata không nhạy cảm có thể tiếp tục theo policy được duyệt. Không mặc định hệ phải phá availability để được an toàn, nhưng **không để outage tự mở quyền export dữ liệu chưa phân loại**.
+"Fail closed" can cause outages or latency; design **safe degraded operations** and timely alerts. Some workflows reading only non-sensitive metadata may continue per approved policy. Do not assume the system must break availability to stay safe, yet **never let an outage open export permissions for unclassified data**.
 
-## 41. Kiểm hiệu năng và quy mô classification rules
+## 41. Testing performance and scale of classification rules
 
-Khi hàng triệu assets cần phân loại, test cả:
+When millions of assets require classification, also test:
 
-- Latency p50/p95/p99 theo size/category.
-- Memory/CPU/OCR throughput và file parser limits.
-- Queue depth, retry/DLQ và backpressure.
-- Deadline cho blocking egress classification.
-- Throughput của policy registry/cache.
-- Frequency reclassification khi schema/policy đổi.
-- Parser timeout và size/depth cutoffs.
-- Rate false-positive/manual-review queue trên synthetic workloads.
-- Cost/quota của model-based classifier.
-- Large attachments, nested documents, batches.
+- p50/p95/p99 latency by size/category.
+- Memory/CPU/OCR throughput and file parser limits.
+- Queue depth, retry/DLQ, and backpressure.
+- Deadlines for blocking egress classification.
+- Throughput of policy registry/cache.
+- Reclassification frequency when schemas/policies change.
+- Parser timeouts and size/depth cutoffs.
+- False-positive/manual-review queue rate on synthetic workloads.
+- Cost/quota of model-based classifiers.
+- Large attachments, nested documents, and batches.
 - Tenant fairness/isolation.
-- Drift khi OCR NLP model load khác phiên bản.
-- Impact of monitoring/logging, đảm bảo no-raw.
-- Overload không biến UNKNOWN thành PUBLIC.
-- Synthetic load dataset có distributions/edge cases, không clone production.
+- Drift when OCR/NLP models load different versions.
+- Impact of monitoring/logging, ensuring no raw data leaks.
+- Overload does not turn `UNKNOWN` into `PUBLIC`.
+- Synthetic load datasets with representative distributions/edge cases, not cloned production.
 
-### Test boundary
+### Boundary test
 
 ```text
 GIVEN 10000 generated synthetic assets
@@ -1708,11 +1708,11 @@ THEN throughput and latency stay within declared SLO
  AND version/evidence refs remain consistent
 ```
 
-Không tự bịa SLO chung. Team vận hành cùng security/data owner chọn thresholds dựa trên business requirement/risk.
+Do not invent universal SLO numbers. Operations and security/data owners choose thresholds based on business requirements and risk.
 
-## 42. Test evidence và khả năng tái hiện
+## 42. Test evidence and reproducibility
 
-Một classification test run nên ghi:
+A classification test run should record:
 
 ```json
 {
@@ -1734,22 +1734,22 @@ Một classification test run nên ghi:
 }
 ```
 
-Các số chỉ là **ví dụ**, không phải một test run thật. Một report đáng tin còn có per-class confusion matrices/sample counts, thresholds, uncertainty, failure types, fixtures update history, reviewer/owner và sinks đã thử.
+These numbers are **illustrative only**, not an actual test run. A trustworthy report also includes per-class confusion matrices/sample counts, thresholds, uncertainty, failure types, fixture update history, reviewer/owner, and tested sinks.
 
-### Bảo vệ report
+### Protecting reports
 
-- Không ghi raw user values/secret vào metrics labels, logs, screenshots.
-- Nếu cần failure samples, chỉ dùng fixture refs và synthetic content.
-- Giữ source/provenance of expected labels độc lập.
-- Ghi code/model/policy version và time window.
+- Do not write raw user values/secrets into metric labels, logs, or screenshots.
+- When failure samples are needed, use only fixture refs and synthetic content.
+- Keep expected-label source/provenance independent.
+- Record code/model/policy versions and time windows.
 - Distinguish unit/integration/E2E coverage.
-- Ghi tests skipped/unsupported, không ép pass.
-- Có evidence integrity/access/retention.
-- Khi dataset bị thay đổi, không so metrics giữa các runs mà không xét composition.
+- Record skipped/unsupported tests; do not force passes.
+- Maintain evidence integrity/access/retention.
+- When a dataset changes, do not compare metrics across runs without accounting for composition.
 
-## 43. Synthetic canary cho classification và propagation
+## 43. Synthetic canary for classification and propagation
 
-Một synthetic canary có thể có:
+A synthetic canary might look like:
 
 ```json
 {
@@ -1766,7 +1766,7 @@ Một synthetic canary có thể có:
 }
 ```
 
-### Những assertions quan trọng
+### Key assertions
 
 ```text
 GIVEN synthetic identity document input with trusted verification context
@@ -1807,18 +1807,18 @@ WHEN egress policy checks classification + purpose + recipient
 THEN transfer is denied and metadata-only audit is recorded
 ```
 
-### Kết luận theo coverage
+### Coverage-based conclusions
 
-“Không tìm thấy canary trong APM” không chứng minh nó không ở **edge proxy, SDK local cache, CDN, vendor backup hay DLQ**. Report liệt kê test principals, endpoint, policy version, observed sinks và unknowns. Không thử bằng dữ liệu nhạy cảm của người thật.
+"Canary not found in APM" does not prove it is absent from **edge proxies, SDK local caches, CDNs, vendor backups, or DLQs**. Reports must list test principals, endpoints, policy versions, observed sinks, and unknowns. Do not test with real people's sensitive data.
 
-## 44. Ma trận kiểm thử toàn diện
+## 44. Comprehensive test matrix
 
-| Mã | Input / trigger | Expected |
+| ID | Input / trigger | Expected |
 | --- | --- | --- |
-| T-001 | Approved public brochure | PUBLIC theo approved scope |
+| T-001 | Approved public brochure | PUBLIC per approved scope |
 | T-002 | Synthetic identity document field | RESTRICTED |
 | T-003 | Fake credential in auth header | Sensitive/SECRET protection |
-| T-004 | Product SKU trông như số điện thoại | Không auto PII |
+| T-004 | Product SKU resembling a phone number | Not auto PII |
 | T-005 | Missing source metadata | UNKNOWN_REVIEW/restrict |
 | T-006 | Parser failure / binary unknown | Restrict/quarantine |
 | T-007 | Duplicate JSON property names | Reject/handle safely |
@@ -1872,49 +1872,49 @@ THEN transfer is denied and metadata-only audit is recorded
 | T-055 | Test dataset includes real production records | Prohibit/incident response |
 | T-056 | Unknown data source test suite times out | Do not silently pass |
 
-### Cách xây coverage matrix
+### Building the coverage matrix
 
-Nhóm cases theo **data category × source type × label level × tenant/purpose × processing path × error state × policy version**, nhưng tránh tạo ma trận tổ hợp vô hạn. Chọn **risk-prioritized pairwise/representative cases** và các đường quan trọng, ghi những combination chưa test vào coverage gaps.
+Group cases by **data category × source type × label level × tenant/purpose × processing path × error state × policy version**, while avoiding an unbounded combinatorial matrix. Select **risk-prioritized pairwise/representative cases** and critical paths, recording untested combinations as coverage gaps.
 
-## 45. Khi classification rule sai: incident và correction workflow
+## 45. When a classification rule fails: incident and correction workflow
 
-### Dấu hiệu
+### Indicators
 
-- Restricted document bị đánh `PUBLIC`.
-- Email/phone/ID trong exported dataset ngoài approved purpose.
-- Unknown file bị allow vì detector timeout.
-- Manual reviewer hạ nhãn không có thẩm quyền.
-- Một field sensitive mới không được đưa vào rule map.
-- AI OCR bỏ sót text rồi cho public.
-- Backup restore dùng nhãn cũ và mở cho test team.
-- Dữ liệu đã bị xóa được replay với stale label.
-- Vendor subprocessor nhận data theo label thấp sai.
-- False positive chặn toàn bộ workflow quan trọng.
+- Restricted document labeled `PUBLIC`.
+- Email/phone/ID in an exported dataset outside approved purpose.
+- Unknown file allowed due to detector timeout.
+- Manual reviewer downgraded a label without authority.
+- A new sensitive field omitted from the rule map.
+- AI OCR missed text and allowed public release.
+- Backup restore used old labels and opened access to the test team.
+- Deleted data replayed with a stale label.
+- Vendor subprocessor received data under an erroneously low label.
+- False positive blocked an entire critical workflow.
 
 ### Runbook
 
-1. Xác minh finding bằng **synthetic/test metadata hoặc approved restricted evidence**, không tạo dump production mới.
-2. Xác định policy/model/schema versions và time window bị ảnh hưởng.
-3. Khoanh source assets, data categories, tenants và possible recipients.
-4. Chặn **new unsafe exports/permissions** và sửa default unknown handling.
-5. Review security/privacy/legal impact nếu đã có disclosure hoặc purpose deviation.
-6. Tạo reclassification/backfill job có authority với current source revisions.
-7. Reconcile downstream objects, logs, brokers, indexes, AI/vendor data copies.
-8. Khi có access/token leakage, phối hợp revoke/rotation.
-9. Giải quyết retention/deletion/hold theo target, không overwrite evidence.
-10. Bổ sung golden fixtures và regression tests để tránh lặp lại.
-11. Theo dõi per-target outcomes và visibility.
-12. Báo `VERIFIED/PENDING/UNKNOWN` thay blanket “fixed”.
-13. Kiểm utility với false positives để không tạo bypass mới.
-14. Cập nhật owner, taxonomy/policy docs và review triggers.
+1. Verify the finding using **synthetic/test metadata or approved restricted evidence**, without creating new production dumps.
+2. Identify affected policy/model/schema versions and time window.
+3. Scope source assets, data categories, tenants, and possible recipients.
+4. Block **new unsafe exports/permissions** and fix default unknown handling.
+5. Review security/privacy/legal impact if disclosure or purpose deviation occurred.
+6. Create an authorized reclassification/backfill job using current source revisions.
+7. Reconcile downstream objects, logs, brokers, indexes, and AI/vendor data copies.
+8. When access/token leakage occurs, coordinate revocation/rotation.
+9. Resolve retention/deletion/hold per target without overwriting evidence.
+10. Add golden fixtures and regression tests to prevent recurrence.
+11. Track per-target outcomes and visibility.
+12. Report `VERIFIED/PENDING/UNKNOWN` instead of a blanket "fixed".
+13. Verify utility against false positives so no new bypasses are introduced.
+14. Update owners, taxonomy/policy docs, and review triggers.
 
-### Một rule fix không hồi tố hoàn toàn
+### A rule fix is not fully retroactive
 
-Sửa detector ngày hôm nay có thể ngăn misclassification mới, nhưng **không thu hồi file đã gửi, email đã phát hoặc bản sao vendor đã lưu**. Reclassification phải liên kết copy inventory và third-party incident response khi có disclosure.
+Fixing a detector today prevents new misclassifications, but **does not recall files already sent, emails already delivered, or copies already stored by vendors**. Reclassification must tie into the copy inventory and third-party incident response when disclosure has occurred.
 
-## 46. Audit evidence cho classification decision
+## 46. Audit evidence for classification decisions
 
-Một event metadata-only:
+A metadata-only event:
 
 ```json
 {
@@ -1933,268 +1933,268 @@ Một event metadata-only:
 }
 ```
 
-### Không ghi vào audit
+### Do not record in audit logs
 
-- Raw documents, PII fields, contact details hoặc real ID.
+- Raw documents, PII fields, contact details, or real IDs.
 - Bearer tokens, session cookies, keys.
 - Full source URLs/query strings.
 - Arbitrary JSON debug metadata.
-- Model prompt/response chứa customer content.
-- SQL bind values, OCR raw text.
-- Unreviewed attributes do client tự đặt.
+- Model prompts/responses containing customer content.
+- SQL bind values, raw OCR text.
+- Unreviewed attributes set by clients.
 
-### Yêu cầu evidence
+### Evidence requirements
 
-- Source/time/policy/rule version có provenance.
-- Actor/decision/record revision và reviewer khi applicable.
-- Read/write access tới audit được kiểm và retained đúng purpose.
-- Không cho arbitrary user đổi nhãn và xóa history.
-- Không giả định audit record đồng nghĩa nguồn đã đổi hoặc downstream đã enforce.
-- Với evidence không thể thu vì quyền vendor/backup, ghi **UNKNOWN**.
+- Source/time/policy/rule versions with provenance.
+- Actor/decision/record revision and reviewer where applicable.
+- Read/write access to audit logs controlled and retained per purpose.
+- Prevent arbitrary users from changing labels and deleting history.
+- Do not assume an audit record means the source changed or downstream enforced it.
+- For evidence uncollectible due to vendor/backup permissions, record **UNKNOWN**.
 
-## 47. Metrics vận hành và cảnh báo rule drift
+## 47. Operational metrics and rule drift alerts
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `classification_coverage_by_source` | Bao nhiêu asset types được kiểm |
-| `unknown_label_rate` | Input chưa có kết luận |
-| `high_risk_category_recall` | FN ở identity/secret classes |
-| `per_category_precision` | False positive theo source/context |
-| `manual_review_queue_age` | Cases ambiguous còn chờ |
-| `unreviewed_downgrade_requests` | Có bypass attempts |
+| `classification_coverage_by_source` | How many asset types are checked |
+| `unknown_label_rate` | Inconclusive inputs |
+| `high_risk_category_recall` | FNs in identity/secret classes |
+| `per_category_precision` | False positives by source/context |
+| `manual_review_queue_age` | Ambiguous cases still waiting |
+| `unreviewed_downgrade_requests` | Potential bypass attempts |
 | `policy_version_mismatch_count` | Stale labels/consumers |
-| `source_revision_stale_decisions` | Classification không theo data version |
-| `sensitive_field_schema_drift` | Field nhạy cảm mới thiếu map |
-| `reclassification_backlog` | Assets chưa đánh giá lại |
-| `downstream_reconciliation_pending` | Copies chưa đồng bộ |
-| `unclassified_egress_attempts` | Dữ liệu ra ngoài chưa có nhãn |
-| `prod_data_in_test_fixtures` | Vi phạm production copy policy |
-| `raw_sensitive_log_findings` | Telemetry leak |
-| `third_party_field_over_share` | Vendor nhận thừa dữ liệu |
-| `backup_restore_label_regressions` | Stale label trên restore |
-| `synthetic_canary_disclosures` | Sai đường truyền trong phạm vi kiểm |
-| `false_positive_business_impact` | Tỷ lệ workflows bị chặn sai |
-| `classification_test_skip_rate` | Test không thực hiện nhưng bị coi pass |
-| `untested_format_coverage_gap` | File/language/encoding chưa kiểm |
+| `source_revision_stale_decisions` | Classification lagging data version |
+| `sensitive_field_schema_drift` | New sensitive fields missing mapping |
+| `reclassification_backlog` | Assets awaiting re-evaluation |
+| `downstream_reconciliation_pending` | Out-of-sync copies |
+| `unclassified_egress_attempts` | Data leaving without labels |
+| `prod_data_in_test_fixtures` | Production copy policy violations |
+| `raw_sensitive_log_findings` | Telemetry leaks |
+| `third_party_field_over_share` | Vendors receiving excess data |
+| `backup_restore_label_regressions` | Stale labels on restore |
+| `synthetic_canary_disclosures` | Wrong propagation paths within test scope |
+| `false_positive_business_impact` | Rate of workflows wrongly blocked |
+| `classification_test_skip_rate` | Unexecuted tests counted as passing |
+| `untested_format_coverage_gap` | Untested files/languages/encodings |
 
-**Đừng tối ưu chỉ tỷ lệ unknown xuống 0.** Nếu ép mọi input thành PUBLIC/RESTRICTED mà bỏ review, dashboard có thể đẹp nhưng quality kém. Cần song song **risk-based recall, precision, coverage, abstain correctness và business utility**.
+**Do not optimize solely to drive the unknown rate to 0.** Forcing every input into `PUBLIC`/`RESTRICTED` by bypassing review may make the dashboard look clean while degrading quality. Track **risk-based recall, precision, coverage, abstain correctness, and business utility** in parallel.
 
-## 48. Lộ trình áp dụng Test classification rule
+## 48. Roadmap for adopting Test classification rule
 
-### Pha A — Chuẩn hóa chính sách và kỳ vọng
+### Phase A — Standardize policies and expectations
 
-1. Inventory assets, fields, flows, categories và risk owners.
-2. Định nghĩa taxonomy/levels và các dimensions trực giao.
-3. Gắn source authoritative labels và trusted metadata.
-4. Viết rules, precedence, unknown/conflict/downgrade handling.
-5. Lập mapping purpose/retention/access/egress dependencies.
-6. Xác định ground-truth reviewer, benchmark ownership và version.
+1. Inventory assets, fields, flows, categories, and risk owners.
+2. Define taxonomy/levels and orthogonal dimensions.
+3. Attach authoritative source labels and trusted metadata.
+4. Author rules, precedence, and unknown/conflict/downgrade handling.
+5. Map purpose/retention/access/egress dependencies.
+6. Identify ground-truth reviewers, benchmark ownership, and versions.
 
-### Pha B — Xây fixtures và unit tests
+### Phase B — Build fixtures and unit tests
 
-7. Tạo synthetic fixtures với schema/tenant/purpose/versions.
-8. Viết positive, negative, ambiguous và rare edge cases.
-9. Test JSON nested, Unicode, parsers, free text, files, OCR và message metadata.
-10. Test conflict, manual override, client spoofing.
-11. Thêm metamorphic/fault-injection và property tests.
-12. Đánh giá per-class confusion matrices, false negatives và abstain.
+7. Create synthetic fixtures with schemas/tenants/purposes/versions.
+8. Write positive, negative, ambiguous, and rare edge cases.
+9. Test nested JSON, Unicode, parsers, free text, files, OCR, and message metadata.
+10. Test conflicts, manual overrides, and client spoofing.
+11. Add metamorphic/fault-injection and property tests.
+12. Evaluate per-class confusion matrices, false negatives, and abstentions.
 
-### Pha C — Tích hợp thực thi
+### Phase C — Integrate enforcement
 
-13. Kiểm classifier service boundaries và trusted source revision.
-14. Kiểm access control, masking/no-raw logs và field-to-purpose minimization.
-15. Kiểm event/message/backup/object/AI/third-party propagation.
-16. Test reclassification, deletion/tombstone và restore gate.
-17. Kiểm non-production synthetic-only test data.
-18. Gắn CI quality gates và versioned audit evidence.
+13. Verify classifier service boundaries and trusted source revisions.
+14. Verify access control, masking/no-raw logs, and field-to-purpose minimization.
+15. Verify event/message/backup/object/AI/third-party propagation.
+16. Test reclassification, deletion/tombstones, and restore gates.
+17. Verify synthetic-only non-production test data.
+18. Wire CI quality gates and versioned audit evidence.
 
-### Pha D — Rollout, giám sát và cải tiến
+### Phase D — Rollout, monitoring, and improvement
 
-19. Compare baseline/current policy/model trên golden dataset.
-20. Shadow/evaluate theo scope được duyệt, không copy raw production.
-21. Chạy synthetic canary qua những sinks có khả năng quan sát.
-22. Rollout và monitor drift, FN/FP, unknown, downgrade, egress errors.
-23. Có containment/rollback khi policy sai; reconcile decisions đã phát sinh.
-24. Review periodic và mỗi khi schema/new vendor/new purpose/incident đổi.
-25. Báo coverage, untested surfaces và unresolved target copies.
+19. Compare baseline/current policies/models on the golden dataset.
+20. Shadow/evaluate within approved scope without copying raw production.
+21. Run synthetic canaries across observable sinks.
+22. Roll out and monitor drift, FN/FP, unknowns, downgrades, and egress errors.
+23. Maintain containment/rollback when policy fails; reconcile issued decisions.
+24. Review periodically and whenever schemas/new vendors/new purposes/incidents change.
+25. Report coverage, untested surfaces, and unresolved target copies.
 
 ### Exit criteria
 
-Không đủ nếu “unit tests green”. Cần chứng minh ít nhất **classification semantics, exception/unknown handling, trusted boundary, representative sensitive-class metrics và downstream security controls** đã được thử trong phạm vi áp dụng.
+"Unit tests green" is not enough. You must demonstrate at least **classification semantics, exception/unknown handling, trusted boundaries, representative sensitive-class metrics, and downstream security controls** tested within the applicable scope.
 
-## 49. Các sai lầm điển hình
+## 49. Typical mistakes
 
-1. **Dùng regex match làm ground truth**, accuracy tự chứng minh.
-2. **Chỉ kiểm positive sensitive patterns**, bỏ false positives.
-3. **Chỉ báo global accuracy**, bỏ rare high-risk FN.
-4. **Coi no match = PUBLIC**, lộ dữ liệu unknown.
-5. **Tin client gửi label**, cho phép downgrade.
-6. **Không gắn policy/schema version**, khó tái hiện.
-7. **Không gắn source revision**, stale classification.
-8. **Coi hash/tokenization là anonymous**, bỏ linkability.
-9. **Mask một cột rồi tự public cả dataset**, bỏ free text/metadata.
-10. **Không kiểm nested JSONB**, detector bỏ sót.
-11. **Không kiểm headers/URL**, secrets lộ logs.
-12. **Chỉ phân loại DB**, bỏ files, OCR, topics, backups.
-13. **Parser timeout mặc định INTERNAL/PUBLIC**, bypass.
-14. **MIME type do client khai là authoritative**, dễ giả.
-15. **Không kiểm Unicode/encoding**, missed variants.
-16. **Không có negative SKU/public pattern test**, overlabel.
-17. **Model confidence thấp tự quyết bỏ source policy**, mất authority.
-18. **Không review model/version drift**, regression.
-19. **Dùng raw production rows làm golden fixtures**, data copy violation.
-20. **Test fixtures tự generate expected từ classifier**, circular oracle.
-21. **Không kiểm data provenance của synthetic generator**, có thể rò.
-22. **Manual reviewer không đúng role tự hạ nhãn**, privilege bypass.
-23. **Override không có expiry/revision**, sống mãi.
-24. **Không audit classification updates**, không truy cứu.
-25. **Audit raw PII**, tạo bản sao mới.
-26. **Không tách category/level/purpose**, labels mơ hồ.
-27. **Một nhãn “RESTRICTED” coi đã đủ authz**, bỏ tenant/recipient.
-28. **Không kiểm external egress**, nhãn chỉ trang trí.
-29. **Copy full entity vào event**, downstream nhận thừa.
-30. **Bỏ retry/DLQ/backups**, nhãn không lan truyền.
-31. **REST status 403 nên kết luận không rò**, logger vẫn chứa raw.
-32. **Vendor “approved” nên cho mọi field**, thiếu purpose.
-33. **Không xét AI/RAG derived artifacts**, mất lineage.
-34. **CI fail thì skip security suite**, báo green thiếu coverage.
-35. **Không phân biệt unknown với fail**, dashboard misleading.
-36. **Không giới hạn file size/depth**, parser bị DoS.
-37. **Giảm số lượng unknown bằng gán public**, đánh đổi an toàn.
-38. **Không test restore với old label**, hồi sinh rights cũ.
-39. **Reclassification job thành công = every target updated**, overclaim.
-40. **Sửa detector nhưng không đối soát historical copies**, chưa khắc phục disclosure.
-41. **Quá nhiều false positives không đo utility**, đội dùng bypass.
-42. **Tuyên bố mọi field đều được kiểm chỉ vì một integration test**, coverage quá lời.
-43. **Bỏ các language/content formats khác**, bias.
-44. **Không version golden dataset**, metrics khó so sánh.
-45. **Thiếu reviewed acceptance criteria**, ngưỡng cảm tính.
-46. **Không test sender/recipient/tenant context**, cross-tenant risk.
-47. **Không test manual review queue downtime**, unsafe fail-open.
-48. **Không kiểm signed URLs/object metadata**, object copies.
-49. **Chỉ so labels trên raw source, không trên derived outputs**, thiếu transfer restrictions.
-50. **Một canary không leak nên claim toàn hệ safe**, thiếu visibility.
-51. **Không ghi owner cho PENDING/UNKNOWN**, backlog vô hạn.
-52. **Gọi technical readback PASS là academic QA**, sai bước quy trình.
+1. **Using a regex match as ground truth**, creating circular accuracy.
+2. **Testing only positive sensitive patterns**, ignoring false positives.
+3. **Reporting only global accuracy**, hiding rare high-risk FNs.
+4. **Treating no match = PUBLIC**, exposing unknown data.
+5. **Trusting client-supplied labels**, allowing downgrades.
+6. **Omitting policy/schema versions**, making results hard to reproduce.
+7. **Omitting source revisions**, leaving stale classifications.
+8. **Treating hashes/tokenization as anonymous**, ignoring linkability.
+9. **Masking one column and auto-publishing the dataset**, ignoring free text/metadata.
+10. **Ignoring nested JSONB**, leaving gaps in detection.
+11. **Ignoring headers/URLs**, leaking secrets into logs.
+12. **Classifying only DBs**, skipping files, OCR, topics, and backups.
+13. **Defaulting parser timeouts to INTERNAL/PUBLIC**, creating a bypass.
+14. **Treating client-declared MIME types as authoritative**, easily spoofed.
+15. **Ignoring Unicode/encoding**, missing variants.
+16. **Lacking negative SKU/public pattern tests**, causing over-labeling.
+17. **Letting low model confidence override authoritative source policy**, breaking authority.
+18. **Not reviewing model/version drift**, causing regressions.
+19. **Using raw production rows as golden fixtures**, violating copy rules.
+20. **Generating expected fixture outputs from the classifier itself**, creating a circular oracle.
+21. **Failing to check provenance of synthetic generators**, risking leaks.
+22. **Allowing unauthorized manual reviewers to downgrade labels**, bypassing privilege.
+23. **Overrides without expiry/revision**, persisting forever.
+24. **Not auditing classification updates**, breaking traceability.
+25. **Auditing raw PII**, creating new sensitive copies.
+26. **Failing to separate category/level/purpose**, producing ambiguous labels.
+27. **Assuming a `RESTRICTED` label suffices for authz**, ignoring tenant/recipient.
+28. **Not testing external egress**, making labels purely decorative.
+29. **Copying full entities into events**, over-sharing downstream.
+30. **Omitting retry/DLQ/backups**, failing to propagate labels.
+31. **Concluding no leak from REST `403`**, while loggers store raw inputs.
+32. **Sending all fields to an "approved" vendor**, missing purpose scope.
+33. **Ignoring AI/RAG derived artifacts**, losing lineage.
+34. **Skipping failing CI security suites**, reporting false green without coverage.
+35. **Failing to distinguish unknown from fail**, creating misleading dashboards.
+36. **Not bounding file size/depth**, exposing parsers to DoS.
+37. **Reducing unknowns by labeling them public**, trading away safety.
+38. **Not testing restores with old labels**, resurrecting old rights.
+39. **Equating reclassification job success with all targets updated**, overclaiming.
+40. **Fixing detectors without reconciling historical copies**, leaving prior disclosures unresolved.
+41. **Ignoring utility amid high false positives**, driving users to bypass controls.
+42. **Claiming all fields are tested based on one integration test**, overstating coverage.
+43. **Omitting other languages/content formats**, introducing bias.
+44. **Not versioning golden datasets**, making metrics incomparable.
+45. **Lacking reviewed acceptance criteria**, relying on subjective thresholds.
+46. **Ignoring sender/recipient/tenant context**, creating cross-tenant risk.
+47. **Not testing manual review queue downtime**, causing unsafe fail-open behavior.
+48. **Ignoring signed URLs/object metadata**, missing object copies.
+49. **Comparing labels only on raw sources, not derived outputs**, missing transfer restrictions.
+50. **Claiming the entire system is safe because one canary did not leak**, lacking visibility.
+51. **Not assigning owners for PENDING/UNKNOWN**, creating infinite backlogs.
+52. **Treating a technical readback PASS as academic QA**, conflating workflow steps.
 
-## 50. Bài thực hành tổng hợp: test classification cho nền tảng xác minh
+## 50. Comprehensive lab: testing classification for a verification platform
 
-### Kiến trúc giả lập
+### Simulated architecture
 
-- **A — Client/API gateway:** upload hồ sơ, xem trạng thái, đổi preferences.
+- **A — Client/API gateway:** uploads records, views status, updates preferences.
 - **B — Identity verification DB:** profile, case, contact.
 - **C — Object storage/OCR:** identity images, OCR text, old versions.
-- **D — Classification service:** source/field rules, pattern NLP/OCR detectors.
+- **D — Classification service:** source/field rules, pattern/NLP/OCR detectors.
 - **E — Policy registry:** taxonomy, purpose, precedence, versions.
-- **F — Human review:** ambiguous/overrides.
+- **F — Human review:** ambiguous cases/overrides.
 - **G — Access PDP/PEP:** actor, tenant, role, purpose, read/export.
 - **H — Masking service:** redaction, projection/transform approval.
 - **I — Logs/APM:** traces, errors, URL/headers.
 - **J — Kafka/outbox/CDC:** events, retries/DLQ.
-- **K — Analytics/BI:** aggregate, CSV/Parquet exports.
+- **K — Analytics/BI:** aggregates, CSV/Parquet exports.
 - **L — AI/RAG:** tickets, embeddings, retrieval.
 - **M — Third-party SaaS:** OCR processor, email notifications, AI inference.
-- **N — CI/QA/dev:** only approved synthetic test catalog.
-- **O — Retention/deletion/backup:** source tombstones và restore gate.
+- **N — CI/QA/dev:** approved synthetic test catalog only.
+- **O — Retention/deletion/backup:** source tombstones and restore gate.
 - **P — Audit/incident/evidence:** rules, versions, target status.
 
-### Diễn biến
+### Scenario events
 
-1. D dùng regex nhận dạng số giống ID; một public product SKU bị gắn `RESTRICTED`.
-2. Một identity image C sau OCR thiếu confident text, D trả `PUBLIC` vì “no hit”.
-3. B có nested `profile.documents[0].documentNumber` chưa map.
-4. Client A gửi `classification=PUBLIC` cho restricted object.
-5. F có reviewer được tự hạ nhãn mà không cần evidence.
-6. H mask email, nhưng giữ stable customerRef và precise location/time rồi đánh `PUBLIC`.
-7. J event producer forward full profile; DLQ chứa raw identity fields.
-8. I APM log Authorization header từ test request.
-9. K join restricted and internal datasets nhưng output label giữ `INTERNAL`.
-10. L tạo embedding từ raw restricted support tickets, không gắn source revision.
-11. M email vendor nhận OCR text khi chỉ cần notification status.
-12. N QA đang dùng 100 rows từ production để làm expected fixtures.
-13. D v2 tăng recall ở contact data nhưng giảm recall của credential class.
-14. O backup từ policy v1 được restore sau khi source bị delete/reclassified.
-15. P báo “classification 99% accurate” mà không cho biết per-class ground truth.
-16. E có một rule conflict giữa source `RESTRICTED` và generic detector `INTERNAL`.
-17. CI security tests thỉnh thoảng timeout và bị marked skipped nhưng build vẫn PASS.
+1. D uses regex matching ID-like numbers; a public product SKU is labeled `RESTRICTED`.
+2. An identity image in C lacks confident OCR text; D returns `PUBLIC` due to "no hit".
+3. B has unmapped nested `profile.documents[0].documentNumber`.
+4. Client A sends `classification=PUBLIC` for a restricted object.
+5. F allows reviewers to downgrade labels without evidence.
+6. H masks email but keeps stable `customerRef` and precise location/time, then marks it `PUBLIC`.
+7. J's event producer forwards the full profile; DLQ holds raw identity fields.
+8. I's APM logs the `Authorization` header from a test request.
+9. K joins restricted and internal datasets, yet the output label stays `INTERNAL`.
+10. L generates embeddings from raw restricted support tickets without recording source revision.
+11. M's email vendor receives OCR text when only notification status is needed.
+12. N's QA uses 100 rows from production as expected fixtures.
+13. D v2 improves recall on contact data but drops recall on the credential class.
+14. O restores a backup from policy v1 after the source was deleted/reclassified.
+15. P reports "99% accurate classification" without per-class ground truth.
+16. E has a rule conflict between source `RESTRICTED` and generic detector `INTERNAL`.
+17. CI security tests occasionally time out and are marked skipped while the build still PASSES.
 
-### Nhiệm vụ người học
+### Learner tasks
 
-1. Định nghĩa taxonomy/level/category/UNKNOWN semantics cho module.
-2. Tách detection signals, authoritative labels, policy decisions và enforcement.
-3. Lập bảng expected outcomes cho 17 findings ở trên.
-4. Tạo synthetic golden fixtures cho phone-like SKU, fake identity number, malformed file, fake token, nested JSON.
-5. Lập ít nhất 10 positive và 15 negative tests, kể cả manual override/tenant spoofing.
-6. Viết rule precedence và conflict resolution policy.
-7. Tạo JSON Schema/YAML cho decision fields và source revision.
-8. Viết Python tests cho bất biến no-downgrade và unknown handling.
-9. Thiết kế đánh giá confusion matrix, phân nhóm theo source/category.
-10. Đề xuất threshold quality gate theo risk owner, không chỉ global accuracy.
-11. Kiểm service boundary Java/HTTP, log/exception handling và source authorization.
-12. Thiết kế integration E2E: API→classifier→PDP→event→vendor; đảm bảo minimal fields.
-13. Kiểm label inheritance khi OCR, masking, join, embeddings, backups.
-14. Đề xuất reclassification/backfill v1→v2 và restore current ledger.
-15. Đề xuất containment/incident workflow cho dữ liệu production đã vào QA.
-16. Viết synthetic canary và kiểm downstream sinks, nêu unknowns.
-17. Lập báo cáo gồm policy/model/fixture versions, failures, scope, actions.
+1. Define taxonomy/level/category/UNKNOWN semantics for the module.
+2. Separate detection signals, authoritative labels, policy decisions, and enforcement.
+3. Build an expected outcomes table for the 17 findings above.
+4. Create synthetic golden fixtures for phone-like SKU, fake identity number, malformed file, fake token, and nested JSON.
+5. Author at least 10 positive and 15 negative tests, including manual override/tenant spoofing.
+6. Write rule precedence and conflict resolution policy.
+7. Create JSON Schema/YAML for decision fields and source revision.
+8. Write Python tests for no-downgrade and unknown-handling invariants.
+9. Design a confusion matrix evaluation grouped by source/category.
+10. Propose quality gate thresholds owned by risk owners rather than global accuracy alone.
+11. Check Java/HTTP service boundaries, log/exception handling, and source authorization.
+12. Design E2E integration: API→classifier→PDP→event→vendor, ensuring minimal fields.
+13. Verify label inheritance across OCR, masking, joins, embeddings, and backups.
+14. Propose v1→v2 reclassification/backfill and current-ledger restoration.
+15. Propose a containment/incident workflow for production data that entered QA.
+16. Write a synthetic canary and check downstream sinks, listing unknowns.
+17. Produce a report covering policy/model/fixture versions, failures, scope, and actions.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-| Finding | Kỳ vọng kiểm và cách sửa |
+| Finding | Expected check and remediation |
 | --- | --- |
-| D overlabels SKU | Context-aware negative fixture, không chỉ regex |
-| C OCR thấp confidence trả public | REVIEW_REQUIRED/restrict, parser failure |
-| B nested field bỏ sót | Schema alias/nested-path tests |
-| A client khai PUBLIC | Ignore/reject untrusted downgrade, authoritative source |
-| F reviewer tùy ý | Role/evidence/expiry/second-review gate |
-| H mask rồi public | Re-identification/residual field assessment |
+| D overlabels SKU | Context-aware negative fixture, not regex alone |
+| C low-confidence OCR returns public | REVIEW_REQUIRED/restrict, parser failure |
+| B missed nested field | Schema alias/nested-path tests |
+| A client declares PUBLIC | Ignore/reject untrusted downgrade, authoritative source |
+| F arbitrary reviewer | Role/evidence/expiry/second-review gate |
+| H masked then public | Re-identification/residual field assessment |
 | J full profile event/DLQ | Narrow event schema, label propagation, retention |
 | I auth header in logs | Source-side no-raw logging, secret incident review |
-| K join restricted/internal | Conservative inherited label |
-| L embedding thiếu revision | Source lineage, policy/reclassification tests |
-| M email vendor nhận OCR | Deny unnecessary fields per purpose |
-| N QA dùng prod records | Prohibit copy; synthetic fixtures, reconcile copies |
-| D v2 credential recall giảm | Per-class release gate/rollback review |
+| K restricted/internal join | Conservative inherited label |
+| L embedding lacks revision | Source lineage, policy/reclassification tests |
+| M email vendor gets OCR | Deny unnecessary fields per purpose |
+| N QA uses prod records | Prohibit copy; synthetic fixtures, reconcile copies |
+| D v2 credential recall drops | Per-class release gate/rollback review |
 | O old backup restore | Current deletion/label/access ledger gate |
-| P accuracy 99% | Independent per-class metrics/coverage |
+| P 99% accuracy | Independent per-class metrics/coverage |
 | E conflict | Source authority, review/precedence, audit |
 | CI skipped security tests | Quality gate fail/report unsupported |
 
 ### Positive tests
 
-- Synthetic identity document có đúng authoritative source label `RESTRICTED`.
-- Synthetic approved public content vẫn `PUBLIC` đúng policy.
-- Verified reviewer có quyền upgrade và audit đúng revision.
-- Synthetic Kafka event mang minimal status và source/label metadata.
-- Approved OCR processor chỉ nhận file synthetic theo scope.
-- Reclassification v2 duy trì current source revision khi replay.
+- Synthetic identity document carries the authoritative source label `RESTRICTED`.
+- Synthetic approved public content remains `PUBLIC` per policy.
+- Verified authorized reviewer upgrades and audits the exact revision.
+- Synthetic Kafka event carries minimal status and source/label metadata.
+- Approved OCR processor receives only scoped synthetic files.
+- Reclassification v2 maintains current source revision during replay.
 
 ### Negative tests
 
-1. Client khai `classification=PUBLIC`.
-2. Tenant B yêu cầu export asset tenant A.
-3. SKU bị regex gắn identity PII không context.
-4. OCR timeout cho phép public.
-5. Unknown binary không có source metadata.
-6. Nested JSON chứa identity bị bỏ qua.
-7. Alias field trong schema migration mất sensitivity.
-8. Human reviewer không có quyền downgrade.
-9. Transformation mask email nhưng còn subjectRef.
-10. Kafka producer forward full entity.
-11. DLQ log raw sensitive payload.
-12. APM ghi Authorization header.
-13. AI provider unapproved nhận restricted prompt.
-14. Email vendor nhận OCR document.
-15. Production dataset đưa sang QA.
-16. Old classification event ghi đè revision mới.
-17. Backup restore hồi sinh deleted subject.
-18. CI skip critical tests nhưng vẫn pass.
-19. Detector v2 giảm secret recall dưới risk-owned threshold.
-20. Golden expected output được lấy từ chính classifier.
-21. Source label missing nhưng output bị gán `PUBLIC`.
-22. Registry unavailable khiến policy fail-open.
+1. Client declares `classification=PUBLIC`.
+2. Tenant B requests export of tenant A's asset.
+3. SKU tagged as identity PII by contextless regex.
+4. OCR timeout allows public release.
+5. Unknown binary lacking source metadata.
+6. Nested JSON containing identity is skipped.
+7. Alias field in schema migration loses sensitivity.
+8. Human reviewer lacks downgrade permission.
+9. Transformation masks email but retains `subjectRef`.
+10. Kafka producer forwards full entity.
+11. DLQ logs raw sensitive payload.
+12. APM records `Authorization` header.
+13. Unapproved AI provider receives restricted prompt.
+14. Email vendor receives OCR document.
+15. Production dataset copied to QA.
+16. Old classification event overwrites newer revision.
+17. Backup restore resurrects deleted subject.
+18. CI skips critical tests yet passes.
+19. Detector v2 drops secret recall below risk-owned threshold.
+20. Golden expected output derived from the classifier itself.
+21. Source label missing yet output assigned `PUBLIC`.
+22. Registry unavailable causes policy fail-open.
 
-### Sample report (giả lập)
+### Sample report (simulated)
 
 ```text
 Scope: identity, contact, event and analytics classification paths
@@ -2225,69 +2225,69 @@ Conclusion: CLASSIFICATION_RULE_QUALITY_GATE_NOT_YET_MET.
 No basis to claim 100% coverage or all historical copies safe.
 ```
 
-Đây là **báo cáo giả lập** để thực hành, không phải kết quả đã chạy trên hệ thống thật.
+This is a **simulated report** for practice, not the output of a run on a real system.
 
-## 51. Câu hỏi tự kiểm tra
+## 51. Self-check questions
 
-1. Một rule regex trả true có tự là ground truth classification không?
-2. Nhãn `RESTRICTED` có thay luôn kiểm tra actor/tenant/purpose không?
-3. Một source identity schema có thể đủ căn cứ phân loại dù regex không match không?
-4. No pattern match có nghĩa PUBLIC không?
-5. Test positive mà không có negative cases có đủ đánh giá false positives không?
-6. Mẫu dữ liệu từ production copy có phù hợp làm golden fixture mặc định không?
-7. Accuracy 99% có thể đi kèm recall 0% với class hiếm không?
-8. Precision và recall đo hai loại rủi ro khác nhau không?
-9. Hash/tokenization tự làm output anonymous không?
-10. Mask email nhưng còn stable userRef có thể vẫn linkable không?
-11. Classification policy có cần version và source revision không?
-12. Client gửi label có nên có thẩm quyền override nguồn tin cậy không?
-13. Manual downgrade có nên yêu cầu scope và evidence không?
-14. Unknown binary/parser failure có nên mặc định public để tránh lỗi không?
-15. Một model AI confidence thấp có luôn thắng source label authoritative không?
-16. Classification của joined data cần xét input lineage không?
-17. Broker retry/DLQ có thể chứa data copy cần protection không?
-18. Restore từ backup cũ có cần current classification/deletion ledger không?
-19. Unit classifier PASS có chứng minh email SaaS không nhận raw identity không?
-20. Bên nhận approved cho status có tự được nhận mọi field identity không?
-21. Reclassification patch có tự xử lý những export historical không?
-22. Không thấy canary ở một APM sink có chứng minh toàn hệ an toàn không?
-23. Một approved downgrade có áp cho mọi bản sao hay chỉ scope được review?
-24. Test parser invalid JSON có cần xét duplicate keys/encoding không?
-25. False positives quá nhiều có thể thúc đẩy user bypass controls không?
-26. Nên báo ground truth source, samples per class và coverage không?
-27. CI skip security suite có thể vẫn được coi quality gate pass không?
-28. Có thể test non-deterministic classifier qua nhiều run và review uncertainty không?
-29. Khi detector unavailable, hệ nên dùng approved safe fallback không?
-30. Markdown write/readback PASS có đồng nghĩa academic Content QA không?
+1. Does a regex rule returning true automatically constitute ground-truth classification?
+2. Does a `RESTRICTED` label replace actor/tenant/purpose checks?
+3. Can a source identity schema justify classification even when regex does not match?
+4. Does no pattern match mean `PUBLIC`?
+5. Are positive tests without negative cases enough to evaluate false positives?
+6. Are data samples from a production copy suitable as default golden fixtures?
+7. Can 99% accuracy coexist with 0% recall on a rare class?
+8. Do precision and recall measure two different types of risk?
+9. Do hashing/tokenization automatically make output anonymous?
+10. If email is masked while a stable `userRef` remains, can it still be linkable?
+11. Does classification policy need versions and source revisions?
+12. Should a client-submitted label have authority to override a trusted source?
+13. Should a manual downgrade require scope and evidence?
+14. Should an unknown binary or parser failure default to public to avoid errors?
+15. Does a low-confidence AI model always beat an authoritative source label?
+16. Does classification of joined data need to consider input lineage?
+17. Can broker retries/DLQs contain data copies needing protection?
+18. Does restoring from an old backup require the current classification/deletion ledger?
+19. Does a unit classifier PASS prove an email SaaS does not receive raw identity?
+20. Is a recipient approved for status automatically allowed to receive all identity fields?
+21. Does a reclassification patch automatically handle historical exports?
+22. Does not seeing a canary in one APM sink prove the entire system is safe?
+23. Does an approved downgrade apply to every copy or only the reviewed scope?
+24. Should invalid JSON parser tests cover duplicate keys/encoding?
+25. Can excessive false positives drive users to bypass controls?
+26. Should ground-truth sources, per-class sample counts, and coverage be reported?
+27. Can a CI run that skips security suites still be considered a passing quality gate?
+28. Can a non-deterministic classifier be tested across multiple runs with uncertainty review?
+29. When a detector is unavailable, should the system use an approved safe fallback?
+30. Does a Markdown write/readback PASS equate to academic Content QA?
 
-**Đáp án:** Câu 1, 2, 4–6, 9, 12, 14, 15, 19–23, 27 và 30 là **không**. Các câu 3, 7, 8, 10, 11, 13, 16–18, 24–26, 28 và 29 là **có**.
+**Answers:** Questions 1, 2, 4–6, 9, 12, 14, 15, 19–23, 27, and 30 are **no**. Questions 3, 7, 8, 10, 11, 13, 16–18, 24–26, 28, and 29 are **yes**.
 
-Hãy giải thích dựa trên **taxonomy, trusted metadata, independent ground truth, field semantics, policy version, false-negative risk, data lineage, authorization, downstream controls và evidence**.
+Explain based on **taxonomy, trusted metadata, independent ground truth, field semantics, policy version, false-negative risk, data lineage, authorization, downstream controls, and evidence**.
 
-## Thuật ngữ nhanh
+## Quick glossary
 
-| Thuật ngữ | Nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Classification rule** | Quy tắc gắn nhãn theo source, content, context và policy |
-| **Detector** | Bộ phát tín hiệu như regex, NLP, OCR, metadata scanner |
-| **Ground truth** | Nhãn đúng được xác định độc lập với classifier cần test |
-| **Golden fixture** | Dữ liệu tổng hợp được review có expected outcomes |
-| **False positive (FP)** | Phân loại sensitive sai khi không thuộc lớp đó |
-| **False negative (FN)** | Bỏ sót dữ liệu thật sự sensitive |
-| **Precision** | Tỷ lệ predicted positive thực sự đúng |
-| **Recall** | Tỷ lệ actual positive được phát hiện |
-| **Confusion matrix** | Bảng TP/FP/FN/TN hoặc multi-class |
-| **Metamorphic test** | Kiểm quan hệ bất biến giữa các input có biến đổi |
-| **Precedence** | Quy tắc ưu tiên khi nhiều rules match/conflict |
-| **Effective level** | Mức thực thi bảo vệ sau policy/override hợp lệ |
-| **Unknown review** | Chưa có classification đủ chứng cứ, cần xử lý bảo thủ |
-| **Declassification** | Hạ nhãn có điều kiện/approval cho output cụ thể |
-| **Data lineage** | Liên kết source, versions, transformation và outputs |
-| **Reclassification** | Đánh giá lại nhãn khi dữ liệu/policy/context thay đổi |
-| **Canary** | Dữ liệu giả có marker để kiểm đường truyền và copy |
-| **Restore gate** | Chặn phục vụ bản restore cho tới khi đối soát policy hiện hành |
-| **Scoped evidence** | Kết quả kiểm trong target/method/version/time xác định |
+| **Classification rule** | Rule assigning labels based on source, content, context, and policy |
+| **Detector** | Signal emitter such as regex, NLP, OCR, or metadata scanner |
+| **Ground truth** | Correct label established independently of the classifier under test |
+| **Golden fixture** | Reviewed synthetic data with expected outcomes |
+| **False positive (FP)** | Misclassifying data as sensitive when it is not in that class |
+| **False negative (FN)** | Missing genuinely sensitive data |
+| **Precision** | Proportion of predicted positives that are truly correct |
+| **Recall** | Proportion of actual positives that are detected |
+| **Confusion matrix** | Table of TP/FP/FN/TN or multi-class counts |
+| **Metamorphic test** | Testing invariant relationships across transformed inputs |
+| **Precedence** | Priority rules when multiple rules match/conflict |
+| **Effective level** | Effective protection level after valid policy/overrides |
+| **Unknown review** | Classification lacking sufficient evidence, requiring conservative handling |
+| **Declassification** | Conditional/approved label downgrade for a specific output |
+| **Data lineage** | Linkage among source, versions, transformations, and outputs |
+| **Reclassification** | Re-evaluating labels when data/policy/context changes |
+| **Canary** | Fake data with markers to trace propagation paths and copies |
+| **Restore gate** | Blocking restored data from being served until reconciled with current policy |
+| **Scoped evidence** | Verification result bounded to a defined target/method/version/time |
 
-## Ghi nhớ
+## Key takeaways
 
-**Test classification rule là kiểm chứng chính sách phân loại thật sự nhận diện và bảo vệ dữ liệu đúng theo nguồn, ngữ cảnh và vòng đời**, không chỉ chạy detector regex rồi so một nhãn. Hãy bắt đầu từ **taxonomy và ground truth độc lập**, tạo **synthetic golden fixtures** cho positive, negative, ambiguous, nested/unstructured và adversarial cases; đo **precision/recall/FN theo class trọng yếu**, không chỉ global accuracy. **Trusted source metadata, tenant, purpose, policy version và source revision** có thể quan trọng hơn một pattern match hoặc model confidence; input chưa biết/phân tích lỗi không được tự trở thành `PUBLIC`. Các rule phải xử lý **conflict, precedence, review, override và declassification có thẩm quyền**; masking hoặc hash không tự làm dữ liệu anonymous. Kiểm **label propagation và enforcement** từ API/database/object/OCR tới logs, Kafka/retry/DLQ, analytics, AI/RAG, SaaS và backups, gắn với **minimization, access, retention, deletion và production-copy prohibition**. Khi sửa rule hoặc đổi model, cần **regression, shadow/canary, reclassification, source/version gates và đối soát historical recipients**, không coi deploy thành công là mọi bản đã an toàn. Báo cáo test luôn thể hiện **policy/fixture versions, coverage, untested surfaces, failed cases, owner và PENDING/UNKNOWN**, để vừa giảm rủi ro rò dữ liệu vừa duy trì tính hữu dụng của hệ thống.
+**Testing classification rules means verifying that classification policy genuinely identifies and protects data according to source, context, and lifecycle**, not merely running a regex detector and comparing one label. Start from a **taxonomy and independent ground truth**, build **synthetic golden fixtures** for positive, negative, ambiguous, nested/unstructured, and adversarial cases; and measure **precision/recall/FN across critical classes**, not global accuracy alone. **Trusted source metadata, tenant, purpose, policy version, and source revision** can outweigh a pattern match or model confidence; unknown or failed-parse inputs must never automatically become `PUBLIC`. Rules must handle **conflicts, precedence, review, overrides, and authorized declassification**; masking or hashing does not automatically make data anonymous. Test **label propagation and enforcement** from API/database/object/OCR to logs, Kafka/retry/DLQ, analytics, AI/RAG, SaaS, and backups, integrated with **minimization, access, retention, deletion, and production-copy prohibitions**. When modifying rules or changing models, require **regression, shadow/canary, reclassification, source/version gates, and historical recipient reconciliation**, rather than assuming a successful deploy means every copy is safe. Test reports must always state **policy/fixture versions, coverage, untested surfaces, failed cases, owners, and PENDING/UNKNOWN**, reducing data leakage risk while preserving system utility.

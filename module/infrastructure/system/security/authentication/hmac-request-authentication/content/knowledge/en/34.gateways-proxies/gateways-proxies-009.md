@@ -1,40 +1,40 @@
-# Trust gateway trong xác thực HMAC request qua gateway và proxy
+# Gateway Trust in HMAC Request Authentication Across Gateways and Proxies
 
-## 1. Trust gateway là gì và vì sao cần thiết?
+## 1. What Is Gateway Trust and Why Is It Needed?
 
-Trong một hệ thống API thực tế, request hiếm khi đi thẳng từ client đến Spring Boot service. Nó thường đi qua CDN, WAF, load balancer, API gateway, ingress hoặc reverse proxy. Những thành phần này có thể kết thúc TLS, định tuyến, viết lại path, thay Host, chuẩn hóa header, giải nén payload hoặc gắn thêm thông tin về người gọi.
+In a production API architecture, requests rarely travel directly from a client to a Spring Boot service. They typically pass through a CDN, WAF, load balancer, API gateway, ingress, or reverse proxy. These components can terminate TLS, route traffic, rewrite paths, replace Host, normalize headers, decompress payloads, or attach caller metadata.
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client ký HTTP request bằng HMAC với shared secret. Phía xác minh dựng lại **canonical request** từ method, URI, header và/hoặc body theo hợp đồng, kiểm tra chữ ký, timestamp/nonce chống replay và trạng thái credential. Khi đặt proxy/gateway vào giữa, xuất hiện câu hỏi quan trọng:
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, a client signs HTTP requests using HMAC with a shared secret. The verifier reconstructs the **canonical request** from method, URI, headers, and/or body per contract, and validates the signature, timestamp/nonce against replays, and credential state. Placing proxies or gateways in front raises a central question:
 
-> Backend nên tin thông tin nào do gateway cung cấp, và làm sao chứng minh thông tin đó thật sự đến từ một gateway được phép?
+> Which information supplied by a gateway should the backend trust, and how can it prove that information genuinely came from an authorized gateway?
 
-**Trust gateway** là thiết kế và thực thi *ranh giới tin cậy* giữa các lớp mạng, gateway và ứng dụng. Không phải cứ request đi từ một IP nội bộ, có header `X-Authenticated-Client` hoặc qua một load balancer là request đã xác thực.
+**Gateway trust** is the design and enforcement of *trust boundaries* across network layers, gateways, and applications. Simply arriving from an internal IP, carrying `X-Authenticated-Client`, or passing through a load balancer does not make a request authenticated.
 
-Một thiết kế đúng cần chứng minh:
+A sound design must prove that:
 
-1. Request ở lớp ngoài được xác thực bằng đúng HMAC/secret theo **canonical contract**.
-2. Chỉ một **gateway được xác thực và được ủy quyền** mới có quyền đưa thông tin danh tính vào backend.
-3. Header, URI, body và tenant context không thể bị client trực tiếp giả mạo hoặc bị proxy thay đổi mà không được phát hiện.
-4. Backend không có đường bypass, direct ingress, worker route hoặc fallback nào tự động tin thông tin chưa được xác minh.
-5. HMAC thành công chứng minh danh tính client, nhưng **phân quyền** với tenant/action/resource vẫn được đánh giá độc lập.
-6. Thu hồi key, key rotation, nonce chống replay và các chính sách trust được thực thi nhất quán trên mọi gateway.
+1. Requests at the outer edge are authenticated with the exact HMAC/secret under the **canonical contract**.
+2. Only an **authenticated and authorized gateway** can pass identity information into the backend.
+3. Headers, URIs, bodies, and tenant context cannot be directly spoofed by clients or silently altered by proxies without detection.
+4. The backend has no bypass paths, direct ingresses, worker routes, or fallbacks that implicitly trust unverified metadata.
+5. Valid HMAC proves client identity, while **authorization** over tenant/action/resource is evaluated independently.
+6. Key revocation, key rotation, anti-replay nonces, and trust policies are enforced consistently across all gateways.
 
-Chủ đề thuộc chương **Gateway và proxy**. Trọng tâm bài là *một gateway được tin theo điều kiện nào*, không đơn giản là cách thêm header forward.
+This topic belongs to the **Gateways and Proxies** chapter. Its focus is *under what conditions a gateway may be trusted*, rather than simply how to forward headers.
 
-## 2. Mô hình đe dọa: “header nội bộ” không tự mang tính tin cậy
+## 2. Threat Model: "Internal Headers" Are Not Inherently Trustworthy
 
-Giả sử mạng có một API gateway và dịch vụ thanh toán:
+Suppose a network includes an API gateway and a payment service:
 
 ~~~mermaid
 flowchart LR
     C["Partner Client"] --> G["Public API Gateway"]
     G --> B["Payment Service"]
     B --> D[("Tenant-scoped Database")]
-    A["Attacker hoặc workload nội bộ sai quyền"] -.-> B
-    X["Client tự gắn X-Authenticated-Client"] -.-> G
+    A["Attacker or under-privileged internal workload"] -.-> B
+    X["Client injects X-Authenticated-Client"] -.-> G
 ~~~
 
-Client hợp lệ `partner-a` ký request:
+Legitimate client `partner-a` signs a request:
 
 ~~~http
 POST /api/payments HTTP/1.1
@@ -49,54 +49,54 @@ X-Authenticated-Client: platform-admin
 {"paymentId":"pay-101","amount":250000}
 ~~~
 
-`X-Authenticated-Client: platform-admin` là **dữ liệu không đáng tin** vì client tự gửi. Nếu gateway chuyển nguyên header đó xuống service, service có thể hiểu sai thành danh tính được xác thực, dù HMAC hoàn toàn không chứng minh `platform-admin`.
+`X-Authenticated-Client: platform-admin` is **untrusted data** because the client sent it. If the gateway forwards that header intact to the service, the service may misinterpret it as an authenticated identity even though the HMAC never attested `platform-admin`.
 
-Một đường tấn công khác: service có thể bị gọi trực tiếp từ một pod, VM hoặc internal load balancer không đi qua gateway. Nếu backend chỉ kiểm tra “header `X-Authenticated-Client` có tồn tại”, kẻ tấn công không cần sở hữu bất kỳ shared secret HMAC nào.
+Another attack path: the service might be directly reachable from a pod, VM, or internal load balancer bypassing the gateway. If the backend only checks whether "`X-Authenticated-Client` exists," an attacker needs no HMAC shared secret at all.
 
-Các tình huống phải nằm trong threat model:
+The threat model must account for these vectors:
 
-| Đường tấn công | Nguyên nhân |
+| Attack vector | Root cause |
 | --- | --- |
-| Client tự gửi header dành cho gateway | Gateway không xóa trước khi tự thêm header |
-| Gọi trực tiếp backend | Network policy/ingress cho phép bypass gateway |
-| Pod nội bộ gửi header giả | Tin mạng nội bộ/IP mà không xác thực workload |
-| Gateway A được phép gọi một service, nhưng gọi service B | Không ràng buộc identity với audience/đích được phép |
-| Proxy rewrite path/Host/body | Canonical bytes tại verifier khác bytes client ký |
-| Gateway xác thực nhưng backend chọn tenant từ header client | Confused deputy, thiếu phân quyền tenant |
-| Gateway dùng cache trạng thái credential cũ | Key đã revoke nhưng vẫn được chấp nhận |
-| Request replay qua gateway/region khác | Nonce store phân tán không nhất quán |
-| Header duplicate, HTTP/2 → HTTP/1.1 | Các tầng parse khác nhau, có thể chọn giá trị trái ngược |
-| Gateway nội bộ bị compromise | Attacker có khả năng tạo assertion hợp lệ của gateway |
+| Client supplies gateway-reserved headers | Gateway does not strip them before setting its own headers |
+| Direct call to backend | Network policy/ingress allows bypassing the gateway |
+| Internal pod sends forged headers | Implicitly trusting private network/IP without workload identity |
+| Gateway A authorized for one service calls service B | Identity is not bound to permitted audience/destination |
+| Proxy rewrites path/Host/body | Canonical bytes at verifier differ from client-signed bytes |
+| Gateway authenticates, backend picks tenant from client header | Confused deputy, missing tenant authorization |
+| Gateway relies on stale cached credential state | Revoked key continues to be accepted |
+| Request replayed across another gateway/region | Distributed nonce store lacks consistency |
+| Duplicate headers, HTTP/2 → HTTP/1.1 | Different parsing across layers selects conflicting values |
+| Internal gateway compromised | Attacker gains ability to mint valid gateway assertions |
 
-Cần phân biệt hai chiều: **gateway xác minh client**, và **backend xác minh gateway**. Hai phép xác minh này dùng hai trust relationship khác nhau.
+Distinguish two directions: **the gateway verifying the client**, and **the backend verifying the gateway**. These two verifications rely on distinct trust relationships.
 
-## 3. Phân chia trách nhiệm: client, gateway, service
+## 3. Division of Responsibilities: Client, Gateway, Service
 
-| Thành phần | Thông tin nắm giữ | Trách nhiệm |
+| Component | Information held | Responsibilities |
 | --- | --- | --- |
-| HMAC client | Key ID và shared secret của chính client | Tạo signature theo canonical contract, timestamp/nonce mới |
-| API gateway | Chính sách route, verifier, credential registry access hoặc HMAC verification service | Từ chối request không hợp lệ, tạo danh tính đã xác thực, xóa header spoofed |
-| Service/backend | Chính sách endpoint, tenant/resource/action; trust config cho gateway | Xác thực bằng chứng từ gateway hoặc tự verify HMAC; áp authorization |
-| Credential registry | Key → principal/client/tenant, trạng thái, version, hiệu lực | Nguồn sự thật để xác định secret và vòng đời key |
-| Replay store | Nonce đã dùng, namespace, TTL | Atomic insert-if-absent xuyên mọi verifier được phép nhận cùng key |
-| Secret manager | Shared secret HMAC; có thể còn giữ key ký assertion nội bộ | Cấp quyền đọc/key riêng biệt, giám sát, thu hồi |
-| Service mesh/mTLS | Workload identity giữa các hop | Xác thực kênh/peer, không tự cấp quyền nghiệp vụ |
-| Policy/authorization service | Quyền theo principal, tenant, action, resource | Quyết định quyền tách biệt với kết quả HMAC |
+| HMAC client | Its own key ID and shared secret | Compute signature per canonical contract with fresh timestamp/nonce |
+| API gateway | Route policies, verifier, credential registry access or HMAC verification service | Reject invalid requests, derive verified identity, strip spoofed headers |
+| Service/backend | Endpoint, tenant/resource/action policies; gateway trust config | Verify proof from gateway or verify HMAC itself; enforce authorization |
+| Credential registry | Key → principal/client/tenant, status, version, validity | Source of truth for resolving secret references and key lifecycle |
+| Replay store | Used nonces, namespaces, TTL | Atomic insert-if-absent across all verifiers eligible for the same key |
+| Secret manager | HMAC shared secrets; optionally internal assertion signing keys | Enforce read ACLs, auditing, and revocation |
+| Service mesh/mTLS | Inter-hop workload identity | Authenticate transport channel/peer; never grants business permissions |
+| Policy/authorization service | Permissions by principal, tenant, action, resource | Decide access independently of HMAC outcome |
 
-Không nên trao cho gateway toàn bộ khả năng quyết định quyền nghiệp vụ chỉ vì nó là điểm xác thực. Gateway có thể kiểm tra policy cấp coarse-grained (endpoint/method/scope), còn service kiểm tra **resource-level authorization** và bảo vệ dữ liệu tenant ở storage.
+Do not delegate full business authorization to the gateway merely because it performs authentication. The gateway may enforce coarse-grained policies (endpoint/method/scope), while the service enforces **resource-level authorization** and tenant data isolation in storage.
 
-### Hai câu hỏi kiểm toán
+### Two Audit Questions
 
-- **Ai được quyền tuyên bố principal này là `partner-a`?** Chỉ verifier tin cậy, sau khi HMAC và credential state hợp lệ.
-- **Ai được quyền tuyên bố `partner-a` có quyền tạo payment trong `tenant-b`?** Policy/authorization có dữ liệu grant và ownership; một HMAC hợp lệ hoặc header từ gateway không tự chứng minh được quyền này.
+- **Who is authorized to assert this principal is `partner-a`?** Only a trusted verifier, after HMAC and credential state pass.
+- **Who is authorized to assert `partner-a` may create payments in `tenant-b`?** Authorization policy backed by grants and ownership data; a valid HMAC or gateway header never proves that permission by itself.
 
-## 4. Hai kiến trúc xác minh HMAC qua gateway
+## 4. Two Architectures for HMAC Verification Across Gateways
 
-Có hai mô hình chính, mỗi mô hình có hợp đồng trust khác nhau.
+There are two primary patterns, each with its own trust contract.
 
-### Phương án A — Backend tự xác minh HMAC
+### Option A — Backend Verifies HMAC Directly
 
-Gateway là thành phần định tuyến và bảo vệ lưu lượng, nhưng **service sở hữu quyết định HMAC cuối cùng**.
+The gateway routes and protects traffic, while **the service owns the final HMAC decision**.
 
 ~~~mermaid
 sequenceDiagram
@@ -106,28 +106,28 @@ sequenceDiagram
     participant R as Credential Registry
     participant N as Shared Nonce Store
     C->>G: Signed HTTP request
-    G->>S: Forward signed request theo hợp đồng
-    S->>R: Lookup đúng key ID, owner, state
+    G->>S: Forward signed request per contract
+    S->>R: Lookup exact key ID, owner, state
     R-->>S: Credential + secret reference
-    S->>S: Canonicalize request và verify HMAC
-    S->>N: Check+set nonce nguyên tử
-    N-->>S: Nonce mới
-    S->>S: Authentication rồi authorization
+    S->>S: Canonicalize request and verify HMAC
+    S->>N: Atomic check+set nonce
+    N-->>S: Fresh nonce
+    S->>S: Authentication then authorization
     S-->>C: Response
 ~~~
 
-**Ưu điểm:** backend không cần tin header `X-Authenticated-Client` như bằng chứng xác thực; mỗi service có thể chứng minh trực tiếp signature. **Đánh đổi:** gateway phải bảo toàn thông tin ký qua route rewrite, hệ thống có nhiều verifier và cần kiểm soát truy cập shared secret/nonce store cho nhiều service.
+**Advantage:** the backend never needs to trust `X-Authenticated-Client` as authentication proof; each service verifies the signature directly. **Trade-off:** the gateway must preserve signed inputs across route rewrites, multiple verifiers exist, and secret/nonce-store access must be controlled across multiple services.
 
-Điều kiện cần có:
+Required conditions:
 
-- Hợp đồng quyết định **URI trước hay sau proxy rewrite** được ký.
-- Server nhìn thấy đúng signed header và body bytes.
-- Nếu cần original target, giá trị đó đến từ proxy tin cậy và không thể do client giả mạo.
-- Nếu service có thể bị gọi trực tiếp, vẫn phải có kiểm soát mạng và authentication ở backend; HMAC không thay thế TLS.
+- The contract decides whether the **pre-rewrite or post-rewrite URI** is signed.
+- The server observes the exact signed headers and body bytes.
+- If the original target is needed, it comes from a trusted proxy and cannot be spoofed by clients.
+- If the service is directly reachable, network controls and backend authentication must still hold; HMAC does not replace TLS.
 
-### Phương án B — Gateway xác minh HMAC, backend tin assertion đã được chứng thực
+### Option B — Gateway Verifies HMAC, Backend Trusts Attested Assertions
 
-Gateway xác minh HMAC rồi tạo **authentication assertion nội bộ** để service kiểm tra.
+The gateway verifies HMAC and mints an **internal authentication assertion** checked by the service.
 
 ~~~mermaid
 sequenceDiagram
@@ -135,115 +135,115 @@ sequenceDiagram
     participant G as Gateway
     participant S as Backend Service
     participant P as Authorization Policy
-    C->>G: HMAC signed request
+    C->>G: HMAC-signed request
     G->>G: Verify secret/state/signature/timestamp/nonce
-    alt HMAC không hợp lệ
-        G-->>C: 401 / theo hợp đồng
-    else HMAC hợp lệ
-        G->>G: Xóa header nội bộ giả mạo
-        G->>G: Tạo assertion ký: principal, key, audience, target
-        G->>S: mTLS + assertion + body được ràng buộc
+    alt Invalid HMAC
+        G-->>C: 401 / per contract
+    else Valid HMAC
+        G->>G: Strip forged internal headers
+        G->>G: Mint signed assertion: principal, key, audience, target
+        G->>S: mTLS + assertion + bound body
         S->>S: Verify gateway identity + assertion
         S->>P: Check tenant/action/resource authorization
         P-->>S: Allow / deny
-        S-->>C: Response theo policy
+        S-->>C: Policy-compliant response
     end
 ~~~
 
-**Ưu điểm:** tập trung quản trị HMAC, secret, replay và rotation tại gateway; service ít phụ thuộc vào canonicalization của client. **Đánh đổi:** gateway trở thành thành phần bảo mật đặc quyền. Backend phải kiểm tra **nguồn và tính toàn vẹn của assertion**, giới hạn đặc quyền của từng gateway và không tin bất kỳ header thuần văn bản nào từ client.
+**Advantage:** centralizes HMAC, secrets, replay protection, and key rotation at the gateway; services depend less on client canonicalization. **Trade-off:** the gateway becomes a privileged security component. The backend must verify **assertion provenance and integrity**, limit each gateway's privileges, and never trust plain-text client headers.
 
-Cả hai phương án đều hợp lệ nếu threat model, trust configuration và kiểm thử tương ứng đầy đủ. **Không được trộn ngầm**: một số route tự verify HMAC, một số route chỉ đọc header gateway, trong khi người triển khai không biết route nào thuộc mô hình nào.
+Both options are sound if backed by matching threat models, trust configurations, and tests. **Never mix them implicitly**—where some routes verify HMAC themselves and others blindly read gateway headers without clarity on which model applies where.
 
-### Ma trận lựa chọn
+### Selection Matrix
 
-| Câu hỏi | Verify tại backend | Verify tại gateway |
+| Question | Verify at backend | Verify at gateway |
 | --- | --- | --- |
-| Ai giữ shared secret của client? | Backend/verifier hoặc secret service | Gateway/verifier trung tâm |
-| Ai kiểm tra nonce? | Backend, store chung | Gateway, store chung |
-| Backend có cần biết canonical request ngoài? | Có | Không nhất thiết, nếu assertion ràng buộc request đúng |
-| Backend nhận danh tính bằng gì? | Authentication do backend tạo | mTLS peer + assertion nội bộ đã verify |
-| Tấn công giả header nội bộ có nguy hiểm? | Không nếu backend bỏ qua header đó | Có nếu gateway/backend không bảo vệ trust boundary |
-| Proxy rewrite ảnh hưởng thế nào? | Phải bảo toàn canonical bytes được ký | Gateway verify trước rewrite; backend phải biết request đã được ràng buộc vào assertion |
-| Tránh bypass gateway | Backend vẫn tự verify HMAC, nhưng cần network control | **Bắt buộc**, backend không được chấp nhận assertion tự khai |
+| Who holds client shared secrets? | Backend/verifier or secret service | Central gateway/verifier |
+| Who checks nonces? | Backend, shared store | Gateway, shared store |
+| Must backend know external canonical request? | Yes | Not necessarily, if assertion binds the request properly |
+| How does backend receive identity? | Backend-built Authentication | mTLS peer + verified internal assertion |
+| Is internal header spoofing dangerous? | No if backend ignores those headers | Yes if gateway/backend fail to enforce trust boundaries |
+| How do proxy rewrites affect it? | Must preserve signed canonical bytes | Gateway verifies before rewrite; backend must confirm request is bound to assertion |
+| Preventing gateway bypass | Backend still verifies HMAC, though network controls remain needed | **Mandatory**; backend must never accept unverified assertions |
 
-## 5. Định nghĩa trust boundary, không chỉ “mạng private”
+## 5. Defining the Trust Boundary, Not Just a "Private Network"
 
-Mạng private, VPC, Kubernetes cluster hoặc một CIDR allowlist **không tự chứng minh** peer là gateway được ủy quyền. Bên trong mạng còn có các workload khác, container bị xâm nhập, SSRF, endpoint debug hoặc đường tunnel.
+A private network, VPC, Kubernetes cluster, or CIDR allowlist **does not by itself prove** the peer is an authorized gateway. Other workloads, compromised containers, SSRF, debug endpoints, or tunnels can exist inside the network.
 
-Một trust boundary vững hơn có nhiều lớp:
+A stronger trust boundary combines multiple layers:
 
-1. **Network boundary:** service backend không có public ingress; hạn chế inbound bằng network policy/firewall tới gateway hoặc service mesh ingress đã phê duyệt.
-2. **Transport identity:** gateway kết nối backend bằng **mTLS** hoặc kênh xác thực tương đương; backend xác minh chain chứng chỉ và workload identity cụ thể.
-3. **Caller authorization:** backend kiểm tra gateway A được phép gọi service/route này hay không; cùng CA tin cậy chưa đủ.
-4. **Application assertion:** principal, tenant, key ID và quyền mà gateway chuyển tiếp được bảo vệ bằng chữ ký/MAC hoặc kênh đã kiểm soát và có ngữ nghĩa chặt chẽ.
-5. **Request binding:** assertion liên quan đến method, target, body digest và audience phù hợp với request mà service thực sự xử lý.
-6. **Defense in depth:** backend áp authorization với action/resource/tenant, không chỉ `isAuthenticated`.
+1. **Network boundary:** backend service has no public ingress; inbound traffic is restricted by network policies/firewalls to approved gateways or service-mesh ingresses.
+2. **Transport identity:** gateway connects to backend over **mTLS** or an equivalent authenticated channel; backend verifies certificate chains and specific workload identities.
+3. **Caller authorization:** backend checks whether gateway A is permitted to call this service/route; sharing a trusted CA alone is insufficient.
+4. **Application assertion:** forwarded principal, tenant, key ID, and claims are protected by signature/MAC or a tightly controlled authenticated channel with strict semantics.
+5. **Request binding:** the assertion ties to the exact method, target, body digest, and audience processed by the service.
+6. **Defense in depth:** backend enforces action/resource/tenant authorization rather than checking only `isAuthenticated`.
 
-Lấy ví dụ một service mesh dùng workload identity `spiffe://example.internal/ns/edge/sa/api-gateway`. Backend có thể cho phép danh tính này thực hiện `POST /internal/payments` nhưng không cho phép workload của namespace khác tự truyền assertion. SPIFFE là một **ví dụ hình thức identity**, không phải giá trị mặc định của mọi hệ thống.
+For instance, a service mesh might assign workload identity `spiffe://example.internal/ns/edge/sa/api-gateway`. The backend can allow that identity to invoke `POST /internal/payments` while denying workloads from other namespaces attempting to pass assertions. SPIFFE is an **example identity format**, not a built-in default for every environment.
 
-Nếu dùng mTLS tại sidecar, phải xác định **service có tin kết luận xác thực của sidecar không**, kết luận đó được chuyển tiếp qua kênh nào, và có đường truy cập bypass sidecar không. Một header do sidecar thiết lập chỉ đáng tin sau khi tất cả đường ingress không tin cậy bị chặn hoặc được làm sạch.
+When using sidecar mTLS, clarify **whether the service trusts the sidecar's authentication verdict**, over which channel that verdict is passed, and whether any path bypasses the sidecar. Headers written by a sidecar are trustworthy only when all untrusted ingress paths are blocked or sanitized.
 
-## 6. Header forwarded và header danh tính: tin theo nguồn, không tin theo tên
+## 6. Forwarded Headers and Identity Headers: Trust by Source, Not by Name
 
-Những header sau thường xuất hiện trong môi trường proxy:
+These headers frequently appear in proxy environments:
 
-| Header | Ý nghĩa thường gặp | Độ tin cậy mặc định |
+| Header | Typical meaning | Default trustworthiness |
 | --- | --- | --- |
-| `Forwarded` | Thông tin `for`, `by`, `host`, `proto` | Không tin khi đến trực tiếp từ client |
-| `X-Forwarded-For` | Chuỗi hop/client IP | Không dùng làm bằng chứng authentication |
-| `X-Forwarded-Proto` | Scheme mà proxy thấy | Chỉ tin sau khi proxy đã xác thực và làm sạch |
-| `X-Forwarded-Host` | Host bên ngoài | Chỉ dùng theo trust configuration |
-| `X-Original-URI`, `X-Rewrite-URL` | URI trước rewrite | Có thể bị giả mạo; không tin trừ khi gateway tạo an toàn |
-| `X-Authenticated-Client` | Identity do gateway tuyên bố | **Không** đáng tin nếu chỉ là header plaintext |
-| `X-Authenticated-Tenant` | Tenant do gateway tuyên bố | Cần chứng cứ đã xác thực/được ủy quyền |
-| `X-Gateway-Assertion` | Assertion nội bộ | Cần xác minh signature, issuer, audience, thời hạn, request binding |
+| `Forwarded` | `for`, `by`, `host`, `proto` metadata | Untrusted when arriving directly from client |
+| `X-Forwarded-For` | Hop/client IP chain | Never use as authentication proof |
+| `X-Forwarded-Proto` | Scheme observed by proxy | Trust only after proxy authentication and sanitization |
+| `X-Forwarded-Host` | External host | Use only per trust configuration |
+| `X-Original-URI`, `X-Rewrite-URL` | Pre-rewrite URI | Spoofable; do not trust unless securely generated by gateway |
+| `X-Authenticated-Client` | Gateway-asserted identity | **Untrusted** if merely a plaintext header |
+| `X-Authenticated-Tenant` | Gateway-asserted tenant | Requires verified/authorized proof |
+| `X-Gateway-Assertion` | Internal assertion | Must verify signature, issuer, audience, expiry, request binding |
 
-**Tên header không tạo quyền.** Client có thể tự thêm các header mang tên “internal”, “trusted”, “authenticated”, “original”. Gateway phải **xóa toàn bộ header có thể dùng để giả mạo danh tính** do client gửi trước khi tự đặt giá trị mới.
+**Header names do not create authority.** Clients can inject headers labeled "internal," "trusted," "authenticated," or "original." The gateway must **strip all client-supplied headers usable for identity spoofing** before setting fresh values.
 
-Quy tắc ở ingress:
+Ingress rules:
 
 ~~~text
-1. Nhận request từ client như dữ liệu không tin cậy.
-2. Từ chối header mơ hồ/trùng theo hợp đồng HMAC.
-3. Xóa Forwarded/X-Forwarded-* không đáng tin theo trust policy.
-4. Xóa X-Authenticated-*, X-Internal-*, X-Gateway-Assertion đầu vào.
-5. Verify HMAC trên canonical bytes theo contract.
-6. Chỉ sau VERIFY PASS mới tạo request context/assertion nội bộ.
-7. Gửi qua mTLS hoặc kênh đã xác thực tới backend được phép.
+1. Treat incoming client requests as untrusted data.
+2. Reject ambiguous/duplicate headers per HMAC contract.
+3. Strip untrusted Forwarded/X-Forwarded-* per trust policy.
+4. Strip inbound X-Authenticated-*, X-Internal-*, X-Gateway-Assertion.
+5. Verify HMAC over canonical bytes per contract.
+6. Only after VERIFY PASS, create internal request context/assertion.
+7. Forward over mTLS or authenticated channel to authorized backend.
 ~~~
 
-Các bước trên là **pseudocode chính sách**, không phải cú pháp cấu hình cho một gateway cụ thể. Tùy sản phẩm, gateway có thể dùng danh sách header chính xác thay vì wildcard; điều quan trọng là tất cả tên có ý nghĩa bảo mật phải nằm trong **allowlist và test spoofing**.
+These steps are **policy pseudocode**, not configuration syntax for a specific gateway. Depending on the product, gateways may enumerate exact header names rather than wildcards; what matters is putting all security-relevant names under an **allowlist and spoofing tests**.
 
-### Duplicate header và khác biệt chuẩn hóa
+### Duplicate Headers and Normalization Differentials
 
-Khi nhận hai header `X-Tenant-Id`, một proxy có thể ghép thành `tenant-a,tenant-b`, trong khi backend lấy giá trị đầu hoặc cuối. HTTP/2 yêu cầu tên header lowercase, còn HTTP/1.1 có thể viết hoa/thường; những cách parse không đồng nhất tạo rủi ro signature confusion.
+When receiving two `X-Tenant-Id` headers, a proxy might combine them into `tenant-a,tenant-b`, while the backend takes the first or last value. HTTP/2 mandates lowercase header names, whereas HTTP/1.1 permits mixed casing; inconsistent parsing creates signature-confusion risks.
 
-Hợp đồng ký cần xác định cách xử lý **duplicate signed headers**; với header định danh như `X-Key-Id`, `X-Tenant-Id`, `X-Signature`, cách an toàn là **chỉ chấp nhận đúng một giá trị chuẩn**. Cần kiểm soát ambiguous `Content-Length`/`Transfer-Encoding` và các dạng request smuggling tại proxy, vì hai tầng không được phép hiểu ranh giới request khác nhau.
+The signing contract must specify how **duplicate signed headers** are handled; for identifying headers like `X-Key-Id`, `X-Tenant-Id`, and `X-Signature`, the safest rule is **accepting exactly one canonical value**. Also guard against ambiguous `Content-Length`/`Transfer-Encoding` and request smuggling at the proxy so the two layers never disagree on request boundaries.
 
-## 7. Client IP, Forwarded chain và X-Forwarded-For không phải credential
+## 7. Client IP, Forwarded Chains, and X-Forwarded-For Are Not Credentials
 
-Có hệ thống dùng `X-Forwarded-For` để chọn tenant hoặc cấp quyền. Đây là sai lầm.
+Some systems use `X-Forwarded-For` to choose a tenant or grant permissions. That is a mistake.
 
-Ví dụ:
+Example:
 
 ~~~http
 X-Forwarded-For: 203.0.113.123, 10.10.0.8
 ~~~
 
-Chuỗi này có thể chứa IP do client tự khai từ trước gateway, địa chỉ proxy hoặc nhiều hop. Không có quy tắc chung nào cho phép “lấy IP bên trái nhất” rồi coi đó là danh tính xác thực.
+This chain can include client-supplied IPs prepended before the gateway, proxy addresses, or multiple hops. There is no universal rule allowing you to "take the leftmost IP" and treat it as an authenticated identity.
 
-Nếu cần client IP để **rate limit, audit hoặc fraud detection**, hãy:
+If you need the client IP for **rate limiting, auditing, or fraud detection**:
 
-- Chỉ lấy từ cơ chế forwarded header của **proxy/hop đã được nhận diện là tin cậy**;
-- Cấu hình danh sách trusted proxy theo địa chỉ/workload identity phù hợp, số hop và cách sanitize;
-- Không để `ForwardedHeaderFilter` hoặc cấu hình forward-headers tự biến một header client gửi thành canonical host/scheme đáng tin;
-- Phân biệt client IP suy luận từ proxy với **principal đã xác thực HMAC**.
+- Extract it only from forwarding mechanisms of **proxies/hops identified as trusted**;
+- Configure the trusted proxy list using appropriate addresses/workload identities, hop counts, and sanitization;
+- Prevent `ForwardedHeaderFilter` or forward-headers settings from turning a client-sent header into a trusted canonical host/scheme;
+- Distinguish proxy-inferred client IPs from the **HMAC-authenticated principal**.
 
-Địa chỉ IP không thay thế key ID, HMAC signature hoặc authorization. Với NAT/mobile networks, cùng IP có thể chứa nhiều client; với SSRF hoặc proxy bị compromise, IP có thể đánh lừa chính sách đơn giản.
+IP addresses do not replace key IDs, HMAC signatures, or authorization. With NATs and mobile networks, many clients share one IP; with SSRF or a compromised proxy, IP-based checks can easily be deceived.
 
-## 8. Canonical request qua gateway: điều gì phải giữ nguyên?
+## 8. Canonical Request Across Gateways: What Must Stay Intact?
 
-Giả sử client ký:
+Suppose a client signs:
 
 ~~~http
 POST /public/v1/payments?currency=VND HTTP/1.1
@@ -259,7 +259,7 @@ X-Signature: <base64-hmac-sha256>
 {"paymentId":"pay-101","amount":250000}
 ~~~
 
-Một **hợp đồng minh họa** `HMAC-REQUEST-V1` dùng các dòng UTF-8:
+An **illustrative contract** `HMAC-REQUEST-V1` uses UTF-8 lines:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -271,47 +271,47 @@ partner-a-k4
 tenant-a
 2026-11-28T04:00:00Z
 9b74b76a-ae6b-4514-a65f-1fd9cb174dcb
-<sha256-hex-cua-raw-body-bytes>
+<sha256-hex-of-raw-body-bytes>
 ~~~
 
-Đây chỉ là cấu trúc, **không** phải vector chữ ký thật. Phần digest phải là SHA-256 thực của body bytes; thứ tự trường, ký tự `LF` và có/không có newline cuối phải được đặc tả chính xác.
+This illustrates structure only, **not** an actual signature vector. The digest must be the real SHA-256 of the body bytes; field order, `LF` delimiters, and trailing newline behavior must be specified precisely.
 
-Gateway có thể đổi path:
+The gateway may rewrite the path:
 
 ~~~text
 External target: /public/v1/payments?currency=VND
 Internal target: /internal/payments?currency=VND
 ~~~
 
-Nếu backend tự verify HMAC nhưng dựng chuỗi ký từ internal target, signature sẽ sai. Đừng “chữa” bằng cách tin header `X-Original-URI` do client gửi.
+If the backend verifies HMAC itself using the internal target to build the signing string, the signature fails. Never "fix" this by trusting a client-supplied `X-Original-URI` header.
 
-### Cách xử lý hợp lệ
+### Valid Ways to Handle This
 
-**Trường hợp gateway verify trước rewrite:** gateway xác minh external target với HMAC client; sau đó tạo assertion nội bộ có binding với internal request. Backend không cần tái xác minh HMAC client, nhưng phải xác minh assertion và đường truyền.
+**When gateway verifies before rewrite:** the gateway verifies the external target against the client HMAC, then mints an internal assertion bound to the internal request. The backend does not re-verify the client HMAC, but must verify the assertion and transport channel.
 
-**Trường hợp backend verify:** gateway cần bảo toàn đủ thông tin external target theo trust contract; backend lấy external target từ metadata **chỉ do gateway tạo, qua kênh đã xác thực**, hoặc hợp đồng định nghĩa request mà backend nhận là canonical target. Điều này bắt buộc kiểm thử toàn tuyến.
+**When backend verifies:** the gateway must preserve sufficient external-target data under a trust contract; the backend obtains the external target from metadata **created exclusively by the gateway over an authenticated channel**, or the contract designates the request received by the backend as the canonical target. End-to-end testing is mandatory.
 
-Các dạng transformation ảnh hưởng chữ ký:
+Transformations affecting signatures:
 
-| Transformation | Điều kiện an toàn |
+| Transformation | Safety condition |
 | --- | --- |
-| Rewrite path/context path | Điểm verify biết chính xác target của hợp đồng |
-| Sắp xếp lại query string | Quy tắc canonical query định nghĩa rõ; không dựa ngẫu nhiên proxy |
-| Percent decode / normalize dot segments | Không gây signature confusion hoặc route sai |
-| Đổi Host, scheme, port | Nếu được ký, phải bảo toàn giá trị gốc tin cậy hoặc verify trước rewrite |
-| Chuyển HTTP/1.1 ↔ HTTP/2 | Signed header canonicalization nhất quán, từ chối ambiguity |
-| Giải nén/nén body | Xác định ký bytes nào; không tự biến đổi sau verify mà không ràng buộc |
-| Chỉnh JSON whitespace/field order | Body digest sẽ thay đổi nếu ký raw bytes |
-| Thêm/xóa Content-Type | Nếu Content-Type được ký, không thay đổi sau verify |
-| Duplicate headers | Từ chối hoặc xử lý theo hợp đồng duy nhất |
+| Rewrite path/context path | Verifier knows exact contract target |
+| Reorder query string | Canonical query rules clearly defined; never depend on arbitrary proxy behavior |
+| Percent-decode / normalize dot segments | Must not cause signature confusion or misrouting |
+| Alter Host, scheme, port | If signed, preserve trusted original values or verify before rewrite |
+| Translate HTTP/1.1 ↔ HTTP/2 | Consistent signed-header canonicalization; reject ambiguity |
+| Decompress/compress body | Specify which bytes are signed; never transform after verification without re-binding |
+| Edit JSON whitespace/field order | Body digest changes if raw bytes are signed |
+| Add/remove Content-Type | If Content-Type is signed, never alter after verification |
+| Duplicate headers | Reject or process under a single deterministic contract |
 
-Đừng dùng việc xác minh HMAC bằng client secret tại gateway làm lý do để **bỏ qua tính toàn vẹn phần dữ liệu truyền xuống backend**. Kênh nội bộ cần bảo vệ, và assertion phải gắn với request mà backend xử lý.
+Never treat HMAC verification with a client secret at the gateway as an excuse to **neglect integrity for data forwarded to the backend**. The internal channel must be protected, and assertions must bind to the exact request processed by the backend.
 
-## 9. Thiết kế authentication assertion nội bộ
+## 9. Designing Internal Authentication Assertions
 
-Nếu chọn mô hình gateway xác minh HMAC, backend có thể nhận một assertion được ký theo JWS/JWT, hoặc một **giao thức nội bộ khác có xác thực và chống phát lại**. Không nhất thiết mọi hệ thống phải dùng JWT; điều quan trọng là tiêu chí kiểm tra.
+If choosing gateway HMAC verification, the backend can receive an assertion signed as JWS/JWT, or an **alternative authenticated internal protocol with replay protection**. Not every system must use JWT; the verification criteria are what matter.
 
-Một payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -336,26 +336,26 @@ Một payload minh họa:
 }
 ~~~
 
-**Các timestamp Unix và ID trên chỉ minh họa cấu trúc**, không được sử dụng như assertion hợp lệ ngoài một test vector có chữ ký và thời gian được dựng phù hợp. Những trường đã liệt kê là gợi ý kiến trúc, không phải claim chuẩn bắt buộc của JWT hay Spring Security.
+**The Unix timestamps and IDs above illustrate structure only** and must not be used as valid assertions outside a properly signed and timed test vector. The listed fields are architectural suggestions, not mandatory standard claims of JWT or Spring Security.
 
-### Các kiểm tra bắt buộc ở backend
+### Mandatory Backend Checks
 
-1. Assertion có **chữ ký hợp lệ** hoặc được truyền bằng một kênh có ngữ nghĩa xác thực tương đương; chỉ tin thuật toán và key từ cấu hình cho phép, không tin `alg` do token tự chỉ định tùy ý.
-2. `iss` khớp **gateway được phép**, `aud` khớp chính xác service/route tiêu thụ.
-3. `exp`, `nbf`, `iat` hợp lý theo đồng hồ server và clock skew được định nghĩa; assertion có TTL ngắn.
-4. `jti` được chống phát lại nếu assertion có thể bị lấy lại/phát lại trong mô hình đe dọa (hoặc dùng cơ chế ràng buộc channel/request tương đương).
-5. Peer gửi thực sự là **gateway có quyền**, ví dụ mTLS identity nằm trong allowlist; possession một bearer assertion không tự chứng minh workload gửi là gateway.
-6. Method/internal target được ràng buộc với HTTP request **backend nhận**; external target/body digest khớp quyết định gateway đã verify.
-7. Principal/tenant/credential được lấy từ claim đã được verify, **không** từ header request gốc.
-8. Service kiểm tra quyền theo target tenant, action và resource; assertion xác thực không biến thành một role toàn quyền.
-9. Ký/thu hồi key assertion của gateway được quản lý **tách biệt** khỏi shared secret HMAC của client.
-10. Không log token assertion nguyên vẹn; token có thể chứa định danh và bằng chứng bearer nhạy cảm.
+1. Assertion carries a **valid signature** or arrives over a channel with equivalent authentication semantics; trust only configured algorithms and keys, never arbitrary `alg` headers dictated by the token.
+2. `iss` matches an **authorized gateway**; `aud` matches the exact consuming service/route.
+3. `exp`, `nbf`, and `iat` are valid against the server clock within bounded skew; assertion has a short TTL.
+4. `jti` is replay-protected if assertions can be captured and replayed in the threat model (or equivalent channel/request binding is enforced).
+5. The sending peer is actually an **authorized gateway**, e.g., an allowlisted mTLS identity; possessing a bearer assertion alone does not prove the sending workload is a gateway.
+6. Method and internal target are bound to the HTTP request **received by the backend**; external target and body digest match the gateway's verification decision.
+7. Principal, tenant, and credential are taken from verified claims, **never** from raw request headers.
+8. The service checks permissions against target tenant, action, and resource; an authentication assertion never turns into a wildcard admin role.
+9. Gateway assertion signing/revocation keys are managed **separately** from client HMAC shared secrets.
+10. Never log complete assertion tokens; they can contain identifiers and sensitive bearer proof.
 
-Nếu body được phép thay đổi ở gateway sau khi verify HMAC, phải định nghĩa một **bằng chứng toàn vẹn mới cho body downstream** (ví dụ digest body trong assertion hoặc chữ ký request nội bộ). Backend tính digest trên bytes thực nhận rồi so với claim đã xác minh. Nếu assertion chỉ có principal mà không ràng buộc request, một assertion bị đánh cắp hoặc bị tráo có thể được dùng cho target khác.
+If the gateway is permitted to modify the body after verifying HMAC, define **fresh integrity proof for the downstream body** (such as the body digest inside the assertion or an internal request signature). The backend computes the digest over received bytes and compares it against the verified claim. If an assertion contains only the principal without request binding, a stolen or swapped assertion can be reused against a different target.
 
-## 10. Ví dụ Java 17: xác minh ràng buộc request ở backend
+## 10. Java 17 Example: Verifying Request Binding at the Backend
 
-Đoạn sau minh họa bước **đối chiếu claims đã được xác thực** với request thực tế trong một ứng dụng Spring MVC hoặc service nội bộ. Nó giả định **bước xác minh chữ ký assertion, issuer, audience, key, thời hạn, mTLS peer và replay đã hoàn tất trước đó**. Không được tạo object `VerifiedGatewayAssertion` trực tiếp từ header JSON do client gửi.
+The snippet below illustrates **cross-checking already-authenticated claims** against the actual request in a Spring MVC application or internal service. It assumes **assertion signature, issuer, audience, key, expiration, mTLS peer, and replay checks have already completed**. Never construct `VerifiedGatewayAssertion` directly from client-sent JSON headers.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -427,18 +427,18 @@ final class GatewayRequestBinding {
 }
 ~~~
 
-Đây là **điều kiện bổ sung sau cryptographic verification**, không phải verifier JWT/HMAC assertion độc lập. Một object record Java có constructor từ bên ngoài không tự được bảo vệ; ứng dụng phải chỉ tạo `VerifiedGatewayAssertion` trong **thành phần verifier được kiểm soát**, sau khi đã xác minh chữ ký và các tiêu chí ở phần trước.
+This is an **additional check after cryptographic verification**, not a standalone JWT/HMAC assertion verifier. A Java record with a public constructor is not inherently protected; the application must instantiate `VerifiedGatewayAssertion` exclusively inside a **controlled verifier component** after verifying the signature and all prior criteria.
 
-Trong production, việc xác minh phải thực hiện trên **bytes thực tế** và canonical internal target theo hợp đồng đã phê duyệt; không cho người gọi chọn tùy ý `canonicalInternalTarget`. Nếu backend xử lý streaming body, cần cơ chế stage/verify trước side effect tương đương, không vội cho controller ghi dữ liệu khi chưa đối chiếu digest.
+In production, verification must operate on the **actual bytes** and canonical internal target per the approved contract; never allow callers to pick `canonicalInternalTarget` arbitrarily. If the backend handles streaming bodies, stage and verify before side effects equivalently—never let controllers write data before verifying the digest.
 
-Ví dụ này kiểm tra body digest sau assertion; nó không tự xác nhận quyền tenant. Phần authorization phải được chạy riêng sau đó.
+This example validates the body digest after assertion verification; it does not establish tenant permissions. Authorization must run separately afterward.
 
-## 11. Spring Security: không biến header vào SecurityContext quá sớm
+## 11. Spring Security: Do Not Promote Headers Into SecurityContext Prematurely
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~java
-// SAI: chưa xác minh nguồn header và assertion.
+// WRONG: header source and assertion have not been verified.
 String clientId = request.getHeader("X-Authenticated-Client");
 Authentication auth =
     UsernamePasswordAuthenticationToken.authenticated(
@@ -446,11 +446,11 @@ Authentication auth =
 SecurityContextHolder.getContext().setAuthentication(auth);
 ~~~
 
-Nếu client có thể gọi backend hoặc làm gateway chuyển tiếp header giả, code này tự tạo principal tin cậy từ dữ liệu không đáng tin.
+If a client can reach the backend directly or trick the gateway into forwarding a forged header, this code manufactures a trusted principal from untrusted input.
 
-Với Spring Security 6 theo Servlet, nên dùng một `AuthenticationProvider`/service riêng để xác minh **gateway identity và assertion**. Một adapter/filter chỉ xây token *chưa xác thực*, đưa vào `AuthenticationManager` rồi mới gắn kết quả tin cậy vào `SecurityContext`. Với WebFlux, sử dụng `ReactiveAuthenticationManager`, `SecurityWebFilterChain` và Reactor Context thay vì thread-local Servlet.
+In Servlet-based Spring Security 6, use a dedicated `AuthenticationProvider`/service to verify **gateway identity and assertion**. An adapter/filter builds only an *unauthenticated* token, passes it to `AuthenticationManager`, and stores only the verified result in `SecurityContext`. In WebFlux, use `ReactiveAuthenticationManager`, `SecurityWebFilterChain`, and the Reactor Context rather than Servlet thread-locals.
 
-Ví dụ điều kiện đặt vào filter hoặc provider:
+Example conditions for the filter or provider:
 
 ~~~text
 if request bypasses approved gateway:
@@ -467,17 +467,17 @@ authentication = trusted principal from validated assertion
 continue to tenant/resource authorization
 ~~~
 
-Không gán `ROLE_ADMIN` hoặc `ROLE_SUPERUSER` cho mọi principal từ gateway. Authority phải đến từ chính sách server có kiểm soát. Nếu backend nhận role/scope từ assertion, cần xác minh gateway đó có quyền cấp **chính xác loại scope/role đó**, không chỉ chữ ký token.
+Never assign `ROLE_ADMIN` or `ROLE_SUPERUSER` to every principal arriving from the gateway. Authorities must come from controlled server-side policy. If the backend accepts roles/scopes inside the assertion, verify the gateway is authorized to assert **those specific scopes/roles**, not just that the token signature is valid.
 
-### Cần một chain riêng cho hop nội bộ?
+### Should Internal Hops Use a Separate Filter Chain?
 
-Có thể tách đường `/internal/**` thành chain yêu cầu gateway identity/assertion, trong khi `/public/**` sử dụng HMAC trực tiếp hoặc từ chối. Tuy nhiên, các đường match/ưu tiên của `SecurityFilterChain` phải được kiểm thử; chain matcher rộng hơn không được đứng trước chain nội bộ rồi cho bypass xác thực.
+You can isolate `/internal/**` into a chain requiring gateway identity/assertions, while `/public/**` verifies HMAC directly or rejects. However, `SecurityFilterChain` matchers and ordering must be tested; a broader matcher must never precede the internal chain and allow authentication bypass.
 
-Một endpoint health check được mở công khai không có nghĩa toàn bộ `/internal/**` được mở. Các lối gọi trực tiếp bởi job, debug route, actuator, sidecar hoặc test harness phải được liệt kê riêng trong threat model.
+A publicly exposed health check does not imply all of `/internal/**` is open. Direct invocation paths via jobs, debug routes, actuator, sidecars, or test harnesses must be enumerated individually in the threat model.
 
-## 12. Quy tắc gateway thực thi trước khi phát hành assertion
+## 12. Rules the Gateway Enforces Before Issuing an Assertion
 
-Một thuật toán kiểm soát có thể viết dưới dạng:
+A control algorithm can be written as:
 
 ~~~text
 RECEIVE request
@@ -510,63 +510,63 @@ RECEIVE request
   +-- send body and assertion; backend revalidates claims + rights
 ~~~
 
-Thứ tự có thể được điều chỉnh để tối ưu loại bỏ request lỗi, nhưng **không có đường trả thành công trước khi toàn bộ điều kiện bảo mật tương ứng hoàn tất**. Đặc biệt không “chấp nhận tạm” khi registry, secret manager hoặc replay store không khả dụng.
+Ordering may be tuned to drop invalid requests early, yet **no path may return success before every required security condition passes**. In particular, never "provisionally accept" requests when the registry, secret manager, or replay store is unavailable.
 
-Nếu gateway đã ghi nonce nhưng backend lỗi trước khi xử lý nghiệp vụ, client retry **y nguyên HMAC/timestamp/nonce** có thể bị xem là replay. Hệ thống cần thiết kế **idempotency** và chính sách retry riêng; không bỏ chống replay để xử lý lỗi mạng. Một request tạo thanh toán cần idempotency key và nghiệp vụ giao dịch rõ ràng.
+If the gateway records the nonce and the backend errors before processing business logic, a client retry with the **exact same HMAC/timestamp/nonce** will be flagged as a replay. Design dedicated **idempotency** and retry policies; never disable replay protection to work around network errors. Payment-creation requests require an idempotency key and explicit transaction semantics.
 
-## 13. Chống replay ở cả hai ranh giới
+## 13. Anti-Replay Across Both Boundaries
 
-Có ít nhất hai lớp cần đánh giá replay:
+At least two layers require replay evaluation:
 
-**Lớp client → gateway:** HMAC signature có thể được phát lại trong cửa sổ timestamp nếu không lưu nonce. Dùng replay store nguyên tử, ví dụ khóa `(credentialId, nonce)`, TTL bao phủ toàn bộ khoảng thời gian timestamp còn được phép. Store phải chia sẻ trên mọi gateway/region nhận request cùng credential hoặc phân vùng theo quy tắc rõ ràng mà không cho cùng chữ ký được phát lại qua vùng khác.
+**Client → gateway layer:** HMAC signatures can be replayed within the timestamp window unless nonces are recorded. Use an atomic replay store, e.g., keyed by `(credentialId, nonce)`, with TTL covering the entire permissible timestamp window. The store must be shared across all gateways/regions accepting that credential, or partitioned under strict rules so the same signature cannot be replayed across regions.
 
-**Lớp gateway → backend:** một assertion dạng bearer có thể bị lấy lại từ log hoặc một workload bị xâm nhập. Chữ ký và `exp` chưa tự chặn phát lại trong TTL. Theo threat model, cần `jti` replay protection, ràng buộc token với kênh/mTLS peer, method/target/body digest và audience, hoặc giải pháp tương đương.
+**Gateway → backend layer:** a bearer-style assertion can be captured from logs or a compromised workload. Signature and `exp` alone do not prevent replay within the TTL. Per the threat model, enforce `jti` replay protection, bind tokens to the mTLS peer/channel, method/target/body digest, and audience, or apply equivalent controls.
 
-| Trường hợp | Cách kiểm soát |
+| Scenario | Control |
 | --- | --- |
-| Request HMAC gửi lại tới gateway khác | Shared nonce store + atomic check |
-| Header assertion bị copy sang một request khác | Method/target/body binding và audience |
-| Assertion bị gửi đến service khác | `aud` và gateway route permission |
-| Assertion cũ sau rotation key nội bộ | Kiểm tra key version, trusted signing keys, expiry |
-| Assertion từ workload không phải gateway | mTLS identity/service authorization |
-| Assertion thiếu `jti` khi hợp đồng yêu cầu replay protection | Từ chối |
-| Replay store không đọc/ghi được | Fail closed theo mức bảo đảm đã công bố |
+| HMAC request replayed to another gateway | Shared nonce store + atomic check |
+| Assertion header copied onto a different request | Method/target/body binding and audience |
+| Assertion sent to a different service | `aud` and gateway route permissions |
+| Old assertion after internal key rotation | Check key version, trusted signing keys, expiry |
+| Assertion sent by non-gateway workload | mTLS identity/service authorization |
+| Assertion missing `jti` when replay protection is required | Reject |
+| Replay store unreadable/unwritable | Fail closed per guaranteed assurance level |
 
-Hai lớp replay có **namespace và đối tượng khác nhau**. Không dùng nonce HMAC client thay thế cho `jti` assertion nội bộ trừ khi giao thức định nghĩa rõ cách liên kết và tính duy nhất; mỗi lớp phải bảo vệ đúng trust boundary của mình.
+The two replay layers have **distinct namespaces and targets**. Never reuse the client HMAC nonce in place of the internal assertion's `jti` unless the protocol explicitly defines their linkage and uniqueness; each layer must guard its own trust boundary.
 
-## 14. Key rotation: secret của client khác key của gateway
+## 14. Key Rotation: Client Secrets Differ From Gateway Keys
 
-Một hệ thống có **ít nhất hai vòng đời khóa**:
+A system has **at least two key lifecycles**:
 
-| Nhóm key | Bên sở hữu | Dùng để làm gì? | Rotation |
+| Key category | Owner | Purpose | Rotation |
 | --- | --- | --- | --- |
-| HMAC shared secret của client | Client và verifier/gateway | Xác minh request từ client | Key ID/version, ACTIVE/REVOKED, thời hạn, overlap có kiểm soát |
-| Gateway assertion signing key | Gateway/identity platform | Chứng thực assertion nội bộ | `kid`, trust store/JWKS hoặc distribution tương đương, rollover/revoke |
-| mTLS certificate/private key | Gateway/workload identity | Chứng thực peer/kênh | Certificate lifecycle, CA/trust roots, CRL/OCSP theo mô hình hoặc lifetime ngắn |
-| Service authorization policy key/config | Policy platform | Giới hạn authority, tenant, service audience | Version/publish/invalidate, audit |
+| Client HMAC shared secret | Client and verifier/gateway | Authenticate client requests | Key ID/version, ACTIVE/REVOKED, validity window, controlled overlap |
+| Gateway assertion signing key | Gateway/identity platform | Attest internal assertions | `kid`, trust store/JWKS or equivalent distribution, rollover/revocation |
+| mTLS certificate/private key | Gateway/workload identity | Authenticate peer/channel | Certificate lifecycle, CA/trust roots, CRL/OCSP or short lifetimes |
+| Service authorization policy key/config | Policy platform | Scope authorities, tenant, service audience | Version/publish/invalidate, audit |
 
-Không tái sử dụng **shared secret HMAC của client** để ký assertion gateway. Client không được có khả năng tự tạo token nội bộ giả mạo gateway.
+Never reuse a **client HMAC shared secret** to sign gateway assertions. Clients must never be able to mint internal tokens impersonating the gateway.
 
-Khi `partner-a-k3` bị REVOKED, request khai K3 phải bị chặn dù HMAC tính bằng K3 đúng. Khi ký assertion gateway được rotate, backend chỉ chấp nhận key/issuer được cấu hình và không vô hạn giữ key cũ. **Key overlap** khi rotation cần ranh giới thời gian rõ ràng; `kid` không tự chứng minh key đáng tin.
+Once `partner-a-k3` is REVOKED, requests declaring K3 must be blocked even when the HMAC computed with K3 is valid. When gateway assertion signing keys rotate, the backend accepts only configured keys/issuers and does not retain old keys indefinitely. **Key overlap** during rotation needs explicit time bounds; `kid` does not by itself prove a key is trusted.
 
-### Cache trạng thái
+### State Caching
 
-Gateway có thể cache credential hoặc client state để giảm latency. Nếu key bị thu hồi ở nguồn nhưng gateway cache ACTIVE thêm 60 giây, trong cửa sổ đó vẫn có nguy cơ chấp nhận request mới. Event bất đồng bộ và TTL đơn thuần **không chứng minh thu hồi tức thì**.
+Gateways may cache credentials or client states to reduce latency. If a key is revoked at the source while the gateway caches ACTIVE for another 60 seconds, new requests remain accepted during that window. Asynchronous events and TTLs alone **do not prove immediate revocation**.
 
-Nếu yêu cầu là “mọi request đến sau commit REVOKED đều bị chặn”, cần cơ chế đọc đủ mới, invalidation mạnh kèm kiểm chứng revision hoặc fail closed khi không thể chứng minh freshness. Tương tự với việc thu hồi gateway assertion signing key hoặc mTLS identity: backend phải cập nhật trust configuration theo cam kết.
+If the requirement is "every request arriving after a REVOKED commit is blocked," enforce sufficiently fresh reads, strong invalidation with revision verification, or fail closed when freshness cannot be proven. The same applies when revoking gateway assertion signing keys or mTLS identities: the backend must update trust configurations per its SLA.
 
-## 15. Multi-tenant: trust gateway không đồng nghĩa trust quyền
+## 15. Multi-Tenant: Gateway Trust Does Not Mean Permission Trust
 
-Giả sử gateway xác minh rằng `partner-a` sở hữu HMAC key K4. Request đã ký có `X-Tenant-Id: tenant-b`. Kể cả gateway tạo assertion mang `target_tenant = tenant-b`, **nó vẫn cần kiểm tra xem partner-a có quyền thao tác tenant-b không**; nếu không, backend phải từ chối theo policy.
+Suppose the gateway verifies that `partner-a` owns HMAC key K4. The signed request specifies `X-Tenant-Id: tenant-b`. Even if the gateway emits an assertion carrying `target_tenant = tenant-b`, **the system must still check whether partner-a is authorized for tenant-b**; if not, the backend must deny per policy.
 
-Các thông tin cần phân biệt:
+Distinguish these attributes:
 
-- **Credential owner tenant:** tenant đăng ký key; được registry tin cậy xác định.
-- **Requested target tenant:** claim trong request client đã được ràng buộc vào HMAC, nhưng không tự mang quyền.
-- **Effective tenant:** tenant đã vượt qua authorization; backend dùng nó trong query/database scope.
-- **Resource owner tenant:** tenant thật của resource đang được đọc/ghi.
+- **Credential owner tenant:** the tenant that registered the key, determined by the trusted registry.
+- **Requested target tenant:** a claim in the client request bound into the HMAC, carrying no authority of its own.
+- **Effective tenant:** the tenant cleared by authorization, used by the backend for query/database scoping.
+- **Resource owner tenant:** the actual tenant owning the record being read or written.
 
-Một query đúng phải scope theo effective tenant đã qua policy:
+A proper query scopes by the policy-cleared effective tenant:
 
 ~~~sql
 SELECT payment_id, tenant_id, amount
@@ -575,19 +575,19 @@ WHERE tenant_id = :effective_tenant
   AND payment_id = :payment_id;
 ~~~
 
-Nếu service lấy `tenantId` trực tiếp từ header gốc/JSON body rồi chọn database, gateway xác thực HMAC thành công cũng không ngăn được cross-tenant access. Với delegated grants, authorization phải kiểm tra principal + target tenant + action + resource + hiệu lực grant. Gateway có thể cấp coarse-grained claims, nhưng service vẫn chịu trách nhiệm kiểm soát quyền dữ liệu thực.
+If the service pulls `tenantId` straight from raw headers or JSON bodies to query the database, successful gateway HMAC authentication will not stop cross-tenant access. With delegated grants, authorization must check principal + target tenant + action + resource + grant validity. The gateway may provide coarse-grained claims, yet the service remains responsible for real data access control.
 
-## 16. TLS, certificate và các phương án tin gateway
+## 16. TLS, Certificates, and Approaches to Trusting the Gateway
 
-### TLS từ client đến edge
+### TLS From Client to Edge
 
-TLS bảo vệ giao tiếp client → edge (tính bí mật, toàn vẹn và chứng thực server khi cấu hình đúng). HMAC chứng minh người gọi sở hữu shared secret và ràng buộc request; hai cơ chế **bổ sung**, không thay thế nhau. HMAC không mã hóa body, nên vẫn cần HTTPS.
+TLS protects client → edge communication (confidentiality, integrity, and server authentication when properly configured). HMAC proves the caller holds the shared secret and binds the request; the two **complement** rather than replace each other. HMAC does not encrypt bodies, so HTTPS remains necessary.
 
-### mTLS từ gateway đến backend
+### mTLS From Gateway to Backend
 
-mTLS cung cấp xác thực **hai chiều** ở mức kết nối. Backend cần kiểm tra identity của gateway, không chỉ “certificate được CA nào đó ký”. Nếu CA có thể cấp certificate cho nhiều workload, phải kiểm tra SAN/SPIFFE ID hoặc ràng buộc identity cụ thể và policy cho từng service.
+mTLS provides **mutual** authentication at the connection level. The backend must verify the gateway's specific identity, not merely "any certificate signed by some CA." If the CA issues certificates to multiple workloads, check SAN/SPIFFE ID or specific identity bindings and per-service policies.
 
-Định nghĩa quyền tối thiểu:
+Minimal privilege definition:
 
 ~~~text
 allow:
@@ -600,86 +600,86 @@ deny:
   all_other_peer_identities: true
 ~~~
 
-Đây là **policy minh họa**, không phải YAML sẵn dùng cho Istio, Envoy hay Spring Security. Nhà cung cấp service mesh có thể sử dụng cú pháp riêng; không được copy policy trên mà cho rằng đã thực thi.
+This is an **illustrative policy**, not ready-to-run YAML for Istio, Envoy, or Spring Security. Service-mesh providers use their own syntax; never copy the policy above and assume it is enforced.
 
-### Chỉ dùng mTLS, có cần JWT assertion không?
+### With mTLS Alone, Is a JWT Assertion Still Needed?
 
-Có thể thiết kế một giao thức **chỉ tin vào mTLS và một kênh header đã được khóa chặt** nếu gateway duy nhất, mTLS identity được kiểm tra tại backend, đường bypass bị chặn, không có bên nào khác được phép phát header và header được tạo lại một cách kiểm soát. Tuy nhiên:
+You can design a protocol **relying solely on mTLS plus tightly locked-down headers** if there is a single gateway class, mTLS identity is checked at the backend, bypass routes are blocked, no other party can emit those headers, and headers are regenerated under strict control. However:
 
-- mTLS chứng thực **peer connection**, không tự nói client bên ngoài là ai.
-- Header truyền danh tính phải gắn với quyết định HMAC đã được gateway thực hiện.
-- Nếu có nhiều hop, forwarding hoặc hàng đợi, signed assertion thường dễ kiểm chứng nguồn gốc/audience/thời hạn hơn header plaintext.
-- Với threat model có proxy/gateway bị compromise, cả mTLS lẫn signed assertion do gateway đó tạo không đủ ngăn việc giả danh; cần hạn chế đặc quyền, phân vùng khóa và giám sát.
+- mTLS authenticates the **peer connection**, not the external client identity.
+- Identity headers must tie back to the HMAC decision performed by the gateway.
+- Across multiple hops, forwarding, or queues, signed assertions verify provenance, audience, and expiration more reliably than plaintext headers.
+- Under a threat model with a compromised proxy/gateway, neither mTLS nor signed assertions created by that gateway suffice to stop impersonation; least privilege, key partitioning, and monitoring are required.
 
-Không có công nghệ duy nhất bảo đảm “trust gateway” trong mọi kiến trúc; điều quan trọng là **chuỗi chứng cứ từ client đến service** không bị đứt.
+No single technology guarantees "gateway trust" across every architecture; what matters is that the **chain of evidence from client to service** remains unbroken.
 
-## 17. Failure mode: gateway không đáng tin hoặc không thể kiểm tra
+## 17. Failure Modes: Gateway Untrusted or Unverifiable
 
-Một thành phần bảo mật phải có **quy tắc fail closed**. Một số ví dụ:
+Security components must enforce **fail-closed rules**. Examples:
 
-| Sự cố | Quy tắc an toàn |
+| Failure | Safety rule |
 | --- | --- |
-| Không có assertion bắt buộc | Từ chối, không tin header client |
-| Chữ ký assertion sai | Từ chối, không thử “guest principal” |
-| Gateway certificate/identity không được phép | Từ chối ngay ở trust boundary |
-| `aud` không khớp service | Từ chối, không tự chuyển aud |
-| `exp` hết hạn hoặc `nbf` ở tương lai ngoài skew | Từ chối |
-| Body hash khác assertion | Từ chối, không cho controller xử lý |
-| Client HMAC signature sai | 401 hoặc lỗi xác thực theo contract |
-| Key client đã REVOKED | Từ chối dù chữ ký đúng |
-| Nonce client đã dùng | Từ chối replay |
-| Auth registry/vault/nonce store không khả dụng | Không chấp nhận request khi thiếu chứng cứ |
-| Backend authorization service mất kết nối | Không mặc định allow; fail closed theo policy |
-| Gateway bị xâm nhập | Thu hồi gateway identity/key, cô lập, điều tra và rotate |
+| Missing required assertion | Reject; never trust client headers |
+| Invalid assertion signature | Reject; never fall back to a "guest principal" |
+| Unauthorized gateway certificate/identity | Reject immediately at the trust boundary |
+| `aud` does not match service | Reject; never dynamically switch audience |
+| `exp` expired or `nbf` in future beyond skew | Reject |
+| Body hash differs from assertion | Reject; never let controller run |
+| Invalid client HMAC signature | 401 or authentication error per contract |
+| Client key REVOKED | Reject even if signature matches |
+| Client nonce already used | Reject replay |
+| Auth registry/vault/nonce store unavailable | Never accept requests lacking proof |
+| Backend authorization service unreachable | Never default-allow; fail closed per policy |
+| Gateway compromised | Revoke gateway identity/keys, isolate, investigate, and rotate |
 
-**HTTP status** nên phản ánh loại lỗi: 401 cho request client không đạt authentication theo API; 403 cho principal hợp lệ nhưng thiếu quyền; 413 cho body lớn; 503 cho phụ trợ xác thực/authorization không khả dụng theo policy. Khi service từ chối assertion nội bộ, backend có thể trả 401/403 cho kết nối gateway rồi gateway ánh xạ an toàn ra public API. Không phơi chi tiết trust-store, certificate SAN hoặc key version nội bộ cho client.
+**HTTP status** should reflect the failure category: 401 for client requests failing API authentication; 403 for valid principals lacking permission; 413 for oversized bodies; 503 for unavailable authn/authz dependencies per policy. When the service rejects an internal assertion, the backend can return 401/403 to the gateway connection, which maps safely to the public API. Never expose trust-store details, certificate SANs, or internal key versions to clients.
 
-Bất kể status nào, **không thực thi nghiệp vụ** khi chứng cứ xác thực/ủy quyền bắt buộc chưa đủ.
+Regardless of status code, **never execute business logic** when required authentication/authorization evidence is missing.
 
-## 18. Kiểm thử Trust gateway từ client đến backend
+## 18. Testing Gateway Trust End-to-End From Client to Backend
 
-Một test chỉ gọi `Mac.doFinal(...)` và thấy HMAC đúng **chưa** kiểm tra trust gateway. Phải thực hiện cả unit, contract, integration, E2E và fault injection.
+A test calling `Mac.doFinal(...)` and seeing a valid HMAC **does not** verify gateway trust. Combine unit, contract, integration, E2E, and fault-injection testing.
 
-### Ma trận test
+### Test Matrix
 
-| ID | Trường hợp | Kỳ vọng |
+| ID | Case | Expectation |
 | --- | --- | --- |
-| GW-01 | Client A ký HMAC đúng, trạng thái ACTIVE, gateway trusted | Request qua gateway; backend xác nhận principal A |
-| GW-02 | Client gửi `X-Authenticated-Client: admin` | Gateway xóa giá trị ngoài; backend không nhận admin |
-| GW-03 | Client gửi `X-Gateway-Assertion` giả | Gateway xóa; backend không dùng assertion client |
-| GW-04 | Gọi trực tiếp backend từ Internet | Không có route hoặc bị từ chối |
-| GW-05 | Pod nội bộ không phải gateway gửi header identity | Bị mTLS/policy từ chối |
-| GW-06 | mTLS gateway hợp lệ nhưng assertion signature sai | Bị từ chối |
-| GW-07 | Assertion ký đúng nhưng `aud` của service khác | Bị từ chối |
-| GW-08 | Assertion hết hạn hoặc `nbf` sai | Bị từ chối |
-| GW-09 | Tráo body sau khi gateway verify | Backend thấy digest mismatch |
-| GW-10 | Đổi method/route nội bộ nhưng giữ assertion | Backend thấy binding mismatch |
-| GW-11 | Assertion `jti` phát lại | Bị từ chối nếu policy yêu cầu anti-replay |
-| GW-12 | Cùng HMAC nonce tới hai gateway | Chỉ request đầu được nhận ở shared nonce store |
-| GW-13 | Key client K3 REVOKED nhưng gateway cache ACTIVE cũ | Bị chặn theo cam kết freshness; không gọi là tức thời nếu TTL chưa đủ |
-| GW-14 | Key client K4 ACTIVE, chữ ký tính bằng K3 | Không fallback secret, HMAC sai |
-| GW-15 | Client A tự ký request tenant B, không có grant | HMAC có thể đúng; authorization phải từ chối |
-| GW-16 | Gateway rewrite `/public` → `/internal` | Canonical contract vẫn đúng, assertion bind target mới |
-| GW-17 | Client giả `X-Original-URI` | Không thay đổi canonical target đáng tin |
-| GW-18 | Hai `X-Key-Id`/hai `X-Tenant-Id` | Từ chối mơ hồ |
-| GW-19 | HTTP/2 → HTTP/1.1 với duplicated signed header | Không có parse disagreement |
-| GW-20 | Body gzip bị thay đổi sau verify | Phát hiện mismatch hoặc xử lý theo hợp đồng rõ |
-| GW-21 | Registry/secret manager/nonce store lỗi | Fail closed, không trả kết quả nghiệp vụ |
-| GW-22 | Gateway signing key rotate | Backend nhận key hợp lệ trong cửa sổ, từ chối key đã revoke |
-| GW-23 | Gateway A cố gọi route chỉ gateway B được phép | Service từ chối dù certificate trust CA |
-| GW-24 | Backend nhận assertion từ gateway nhưng thiếu quyền resource | Authorization từ chối, không đọc dữ liệu trái phép |
-| GW-25 | Cùng resource ID ở hai tenant | Query/backend chỉ dùng effective tenant đã được phép |
-| GW-26 | Request body vượt limit | 413 trước khi buffer không giới hạn |
-| GW-27 | Response lỗi do gateway tạo | Không lộ secret/canonical bytes; status và headers nhất quán |
-| GW-28 | Direct access qua internal load balancer/sidecar/health route | Không bypass trust policy |
-| GW-29 | Gateway mất event revocation trong lúc cache stale | Có cơ chế kiểm tra revision/fail closed đúng cam kết |
-| GW-30 | Header internal trùng, chữ hoa/thường khác nhau | Không bỏ sót header spoofed |
+| GW-01 | Client A signs valid HMAC, status ACTIVE, trusted gateway | Passes gateway; backend confirms principal A |
+| GW-02 | Client sends `X-Authenticated-Client: admin` | Gateway strips external value; backend never receives admin |
+| GW-03 | Client sends forged `X-Gateway-Assertion` | Gateway strips it; backend ignores client assertion |
+| GW-04 | Direct call to backend from Internet | No route or rejected |
+| GW-05 | Internal non-gateway pod sends identity headers | Rejected by mTLS/policy |
+| GW-06 | Valid gateway mTLS but invalid assertion signature | Rejected |
+| GW-07 | Validly signed assertion with `aud` for another service | Rejected |
+| GW-08 | Expired assertion or invalid `nbf` | Rejected |
+| GW-09 | Body swapped after gateway verification | Backend detects digest mismatch |
+| GW-10 | Internal method/route changed while keeping assertion | Backend detects binding mismatch |
+| GW-11 | Assertion `jti` replayed | Rejected if policy mandates anti-replay |
+| GW-12 | Same HMAC nonce sent to two gateways | Only first request accepted in shared nonce store |
+| GW-13 | Client key K3 REVOKED while gateway holds stale ACTIVE cache | Blocked per freshness SLA; never claim instant revocation if TTL lags |
+| GW-14 | Client key K4 ACTIVE, signature computed with K3 | No secret fallback; HMAC fails |
+| GW-15 | Client A signs request targeting tenant B without grant | HMAC may pass; authorization must deny |
+| GW-16 | Gateway rewrites `/public` → `/internal` | Canonical contract holds; assertion binds new target |
+| GW-17 | Client spoofs `X-Original-URI` | Does not alter trusted canonical target |
+| GW-18 | Two `X-Key-Id` / two `X-Tenant-Id` headers | Ambiguous request rejected |
+| GW-19 | HTTP/2 → HTTP/1.1 with duplicated signed headers | No parse disagreement |
+| GW-20 | Gzip body modified after verification | Mismatch detected or handled under explicit contract |
+| GW-21 | Registry/secret manager/nonce store error | Fail closed; no business result returned |
+| GW-22 | Gateway signing key rotates | Backend accepts valid keys in window, rejects revoked keys |
+| GW-23 | Gateway A calls route allowed only for gateway B | Service rejects despite CA-trusted certificate |
+| GW-24 | Backend receives gateway assertion but lacks resource permission | Authorization denies; no unauthorized data read |
+| GW-25 | Same resource ID across two tenants | Query/backend uses only permitted effective tenant |
+| GW-26 | Request body exceeds limit | 413 before unbounded buffering |
+| GW-27 | Error response generated by gateway | No leaked secret/canonical bytes; consistent status and headers |
+| GW-28 | Direct access via internal load balancer/sidecar/health route | Cannot bypass trust policy |
+| GW-29 | Gateway misses revocation event while cache is stale | Revision check or fail closed honors commitment |
+| GW-30 | Duplicate internal headers with mixed casing | No spoofed header slips past |
 
-Với test kiểm soát mạng, không chỉ kiểm tra `403`: xác nhận **backend không có side effect** và không trả dữ liệu tenant khác. Với assertion test, cần thay từng claim một cách độc lập rồi ký lại bằng **key test được cấp đúng phạm vi** hoặc tạo token sai signature để phân biệt lỗi cryptographic và lỗi policy.
+For network-control tests, check more than `403`: confirm **the backend produces zero side effects** and leaks no other tenant's data. For assertion tests, alter one claim at a time and re-sign with an **appropriately scoped test key**, or generate invalid-signature tokens to separate cryptographic errors from policy errors.
 
-### Test kỹ thuật ở backend cho request binding
+### Backend Technical Test for Request Binding
 
-Ví dụ khung JUnit 5:
+JUnit 5 skeleton example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -692,8 +692,8 @@ class GatewayRequestBindingTest {
     void rejectsTamperedMethodEvenWithClaimsPreviouslyVerified() {
         byte[] body = "{\"amount\":100}".getBytes(StandardCharsets.UTF_8);
 
-        // Fixture chỉ được tạo từ trusted assertion verifier
-        // trong application thực; constructor ở test minh họa.
+        // Fixtures must be built only by the trusted assertion verifier
+        // in real apps; constructor here is illustrative for testing.
         VerifiedGatewayAssertion proof = new VerifiedGatewayAssertion(
             "trusted-api-gateway",
             "payment-service",
@@ -720,59 +720,59 @@ class GatewayRequestBindingTest {
 }
 ~~~
 
-Đây là **test khung minh họa điều kiện method-binding**: digest ở fixture cố ý là placeholder, nhưng assertion sẽ bị từ chối trước khi xét digest do method khác. Để kiểm thử body binding độc lập, phải dùng digest thật của body gốc, giữ method/target trùng và chỉ thay body, rồi assert bị từ chối. Phải có test khác xác minh assertion signature/issuer/audience/time/replay trên **token thực** thay vì mock `VerifiedGatewayAssertion`.
+This is a **skeleton test illustrating method binding**: the digest in the fixture is intentionally a placeholder, as the assertion is rejected for method mismatch before inspecting the digest. To test body binding independently, supply the real digest of the original body, keep method/target identical, change only the body, and assert rejection. Separate tests must verify assertion signature, issuer, audience, timestamps, and replay on **real tokens** rather than mocking `VerifiedGatewayAssertion`.
 
-### E2E qua proxy thật
+### E2E Through a Real Proxy
 
-Bộ test quan trọng nhất gọi từ ngoài qua **đúng CDN/ingress/gateway và backend routing** mà production sử dụng. Ghi nhận:
+The most important test suite sends external calls through the **exact CDN/ingress/gateway and backend routing** used in production. Capture:
 
-- External method/target/headers/body bytes dùng để ký;
-- Điểm gateway thực hiện HMAC verify so với điểm rewrite;
-- Peer identity giữa gateway và service;
-- Internal method/target/body mà backend thực tế nhận;
-- Claims assertion đã verify;
-- Principal, owner tenant, effective tenant và authorization outcome;
-- Dữ liệu trước/sau test và mã lỗi public.
+- External method/target/headers/body bytes used for signing;
+- Where the gateway verifies HMAC relative to rewrites;
+- Peer identity between gateway and service;
+- Internal method/target/body actually received by the backend;
+- Verified assertion claims;
+- Principal, owner tenant, effective tenant, and authorization outcome;
+- Before/after test state and public error codes.
 
-Không thu thập shared secret hoặc raw production body khi logging E2E; dùng fixture bảo mật/test data và correlation ID.
+Never collect shared secrets or raw production bodies in E2E logs; use sanitized test fixtures and correlation IDs.
 
-## 19. Observability, incident response và trách nhiệm vận hành
+## 19. Observability, Incident Response, and Operational Accountability
 
-Một hệ thống tin gateway cần có khả năng trả lời:
+A gateway-trusting system must be able to answer:
 
-- Request nào đã vượt qua HMAC ở gateway nào, với credential version nào?
-- Assertion nội bộ do gateway identity nào phát hành, cho audience nào?
-- Backend đã xác minh body digest, target và authorization chưa?
-- Key client hoặc gateway signing key bị revoke lúc nào; node nào vẫn còn cache phiên bản cũ?
-- Có direct-call hoặc workload lạ cố gửi header `X-Authenticated-*` không?
-- Có tỷ lệ tăng đột biến của `SIGNATURE_MISMATCH`, `REPLAY_DETECTED`, `ASSERTION_AUDIENCE_MISMATCH`, `BODY_DIGEST_MISMATCH` không?
+- Which request passed HMAC at which gateway, under which credential version?
+- Which gateway identity minted the internal assertion, and for which audience?
+- Did the backend verify the body digest, target, and authorization?
+- When was a client key or gateway signing key revoked, and which nodes still hold stale caches?
+- Were direct calls or rogue workloads attempting to send `X-Authenticated-*` headers?
+- Are spikes occurring in `SIGNATURE_MISMATCH`, `REPLAY_DETECTED`, `ASSERTION_AUDIENCE_MISMATCH`, or `BODY_DIGEST_MISMATCH`?
 
-Tín hiệu nên tách ở từng hop:
+Separate telemetry per hop:
 
-| Telemetry | Công dụng |
+| Telemetry | Purpose |
 | --- | --- |
-| Gateway HMAC success/failure theo route/region | Nhận biết client sai chữ ký, key rotation hoặc gateway drift |
-| Backend assertion verify failure | Phát hiện forged/replayed/internal-token misuse |
-| mTLS identity unauthorized | Cảnh báo bypass/misconfigured service routing |
-| Canonical path/body binding mismatch | Phát hiện proxy rewrite hoặc request tampering |
-| Key/client disabled và revocation lag | Đánh giá hiệu lực thu hồi |
-| 401/403/413/503 theo tầng | Phân biệt authentication, authorization, resource, dependency |
-| Replay rejection theo credential/gateway | Phát hiện phát lại hoặc retry sai nonce |
-| Tenant access denied / IDOR attempt | Phát hiện thiếu quyền chéo tenant |
+| Gateway HMAC success/failure by route/region | Detects client signature bugs, key rotation issues, or gateway drift |
+| Backend assertion verify failure | Detects forged/replayed/misused internal tokens |
+| Unauthorized mTLS identity | Alerts on bypass or misconfigured service routing |
+| Canonical path/body binding mismatch | Detects proxy rewrites or request tampering |
+| Key/client disabled and revocation lag | Evaluates revocation effectiveness |
+| 401/403/413/503 by layer | Separates authentication, authorization, resource limits, and dependencies |
+| Replay rejections by credential/gateway | Detects replay attacks or non-fresh retries |
+| Tenant access denied / IDOR attempts | Detects cross-tenant unauthorized access attempts |
 
-Không ghi shared secret, toàn bộ HMAC signature, gateway assertion bearer token, raw body nhạy cảm hoặc canonical request chứa dữ liệu cá nhân. Key/tenant ID có thể là dữ liệu nhạy cảm, nên che/giới hạn quyền đọc; tránh biến ID cardinality cao thành metric label phổ biến.
+Never log shared secrets, full HMAC signatures, gateway assertion bearer tokens, sensitive raw bodies, or canonical requests containing personal data. Key/tenant IDs may be sensitive, so mask or restrict log access; avoid turning high-cardinality IDs into common metric labels.
 
-Khi gateway bị compromise, quy trình tối thiểu gồm cô lập workload, thu hồi mTLS/gateway assertion signing keys, đánh giá các assertion có thể đã phát, rotate key liên quan, kiểm tra audit và xác định tenant/resource bị ảnh hưởng. Chỉ rotate client HMAC key là **chưa đủ** nếu kẻ tấn công đang có quyền tạo assertion gateway.
+If a gateway is compromised, minimum response steps include isolating the workload, revoking mTLS and gateway assertion signing keys, assessing potentially minted assertions, rotating affected keys, auditing logs, and identifying impacted tenants/resources. Rotating client HMAC keys alone is **insufficient** if an attacker holds the ability to mint gateway assertions.
 
-## 20. Bài tập phân tích ranh giới tin cậy
+## 20. Trust Boundary Analysis Exercise
 
-Một công ty vận hành:
+A company operates:
 
 ~~~text
 Client --HTTPS--> CDN --> API Gateway --> Spring Boot Payment Service
 ~~~
 
-Gateway xác minh HMAC rồi gửi:
+The gateway verifies HMAC and sends:
 
 ~~~http
 X-Authenticated-Client: partner-a
@@ -780,40 +780,40 @@ X-Authenticated-Tenant: tenant-a
 X-Gateway-Verified: true
 ~~~
 
-Backend chỉ kiểm tra `X-Gateway-Verified=true` và mở toàn bộ endpoint. Mạng nội bộ cho phép nhiều pod gọi trực tiếp Payment Service. Khi CDN thay đổi path `/public/v1/payments` thành `/internal/payments`, nhóm phát triển bật `X-Original-URI` từ request client để “giải quyết lỗi chữ ký”. Nonce được giữ trong RAM của từng gateway; key K3 đã bị revoke ở registry nhưng một region cache ACTIVE trong một phút.
+The backend checks only `X-Gateway-Verified=true` and leaves all endpoints open. The internal network allows multiple pods to call Payment Service directly. When the CDN rewrites `/public/v1/payments` to `/internal/payments`, developers read `X-Original-URI` from the client request to "fix signature errors." Nonces are stored in each gateway's RAM; key K3 was revoked in the registry, yet one region caches ACTIVE for one minute.
 
-Hãy trả lời:
+Answer:
 
-1. Có bao nhiêu ranh giới tin cậy đang bị giả định thay vì được xác minh?
-2. Vì sao header `X-Gateway-Verified=true` không chứng minh request đến từ gateway?
-3. Nếu thêm mTLS, backend còn cần kiểm tra điều gì ngoài certificate trust root?
-4. Cách bảo toàn canonical request khi CDN/gateway rewrite path là gì?
-5. Có nên dùng `X-Original-URI` từ client cho canonical HMAC không?
-6. Request signature đúng cho tenant A có nghĩa đối tác được phép đọc data tenant B không?
-7. Tại sao nonce store riêng mỗi gateway không chống replay xuyên region?
-8. Key K3 bị REVOKED nhưng cache stale: cần biện pháp nào đáp ứng cam kết thu hồi?
-9. Nếu gateway tự xác minh HMAC, có thể ràng buộc method, target và body ở backend bằng cách nào?
-10. Bộ test tối thiểu cần chứng minh điều gì trước khi triển khai production?
+1. How many trust boundaries are being assumed rather than verified?
+2. Why does `X-Gateway-Verified=true` not prove the request came from the gateway?
+3. If mTLS is added, what else must the backend check beyond the certificate trust root?
+4. How should the canonical request be preserved when the CDN/gateway rewrites paths?
+5. Should client-supplied `X-Original-URI` be used for canonical HMAC?
+6. Does a valid signature for tenant A mean the partner may read tenant B's data?
+7. Why do per-gateway in-memory nonce stores fail to prevent cross-region replays?
+8. Key K3 is REVOKED while a cache is stale: what measures satisfy revocation commitments?
+9. If the gateway verifies HMAC itself, how can method, target, and body be bound at the backend?
+10. What must the minimum test suite prove before production deployment?
 
-**Định hướng:** tin gateway phải dựa trên peer identity/network boundary, assertion đã kiểm tra issuer–audience–time–signature và request binding; không dựa trên header tự khai. Canonicalization phải được định nghĩa theo trust contract, tránh original URI do client điều khiển. Replay store phải atomic toàn cụm. Key revocation cần freshness/fail closed theo cam kết. Authorization phải kiểm tra tenant/action/resource độc lập. E2E test phải chứng minh cả phản hồi, context và không có side effect chéo tenant.
+**Guidance:** gateway trust must rely on peer identity/network boundaries, assertions verified for issuer–audience–time–signature, and request binding—never self-declared headers. Canonicalization must follow a trust contract without client-controlled original URIs. Replay stores must be cluster-wide atomic. Key revocation requires bounded freshness or fail-closed enforcement. Authorization must validate tenant/action/resource independently. E2E tests must prove responses, security context, and zero cross-tenant side effects.
 
-## 21. Checklist Trust gateway trước khi đưa vào production
+## 21. Pre-Production Gateway Trust Checklist
 
-- Đã chọn **một mô hình xác minh HMAC rõ ràng**: backend tự verify hoặc gateway verify + assertion tin cậy; các route không được nhập nhằng.
-- Trust boundary từ Internet đến edge, từ gateway đến backend, từ backend đến service khác được mô tả và kiểm thử.
-- Backend không có ingress/direct route cho caller không được phép; network policy, mTLS và service authorization đã hoạt động.
-- Gateway loại bỏ các identity/forwarded/assertion headers do client tự khai trước khi tạo lại thông tin nội bộ.
-- Duplicate signed headers, HTTP version conversion, path/query ambiguity và request smuggling được xử lý theo hợp đồng.
-- Canonical request xác định method, external/internal target, signed headers và body bytes; proxy rewrite được kiểm thử E2E.
-- Credential lookup sử dụng đúng key ID/version, không thử fallback secret; trạng thái key/client/tenant có độ mới được kiểm soát.
-- Timestamp/nonce có chống replay với atomic store chung giữa mọi verifier được phép xử lý cùng credential.
-- Gateway assertion, nếu dùng, có issuer, audience, thời hạn, ID/replay protection và method/target/body binding.
-- Backend xác minh cryptographic assertion và mTLS peer trước khi tạo principal tin cậy; không tin `X-Authenticated-*` thuần văn bản.
-- Gateway identity và assertion signing key được giới hạn quyền, rotate/revoke **tách biệt** khỏi client HMAC secrets.
-- Authorization theo principal/target tenant/action/resource vẫn thực hiện sau authentication; database query scope theo tenant hiệu lực.
-- Error response fail closed khi thiếu registry/vault/replay store hoặc proof; không biến lỗi thành đường bypass.
-- Có unit, contract, integration và E2E tests cho forged headers, direct backend, wrong audience, replay, route/body tamper, key revoke và multi-tenant.
-- Observability theo từng trust boundary; log/metrics an toàn, không chứa HMAC secrets, assertion bearer tokens hoặc raw payload nhạy cảm.
-- Có phương án xử lý sự cố gateway compromise, key revocation, stale cache và certificate compromise.
+- Chosen **one unambiguous HMAC verification model**: backend verifies directly or gateway verifies + trusted assertion; no ambiguous routes.
+- Trust boundaries from Internet to edge, gateway to backend, and backend to downstream services are documented and tested.
+- Backend exposes no ingress/direct routes to unauthorized callers; network policies, mTLS, and service authorization are active.
+- Gateway strips client-declared identity/forwarded/assertion headers before writing internal metadata.
+- Duplicate signed headers, HTTP version translations, path/query ambiguity, and request smuggling are handled per contract.
+- Canonical request specifies method, external/internal target, signed headers, and body bytes; proxy rewrites are E2E tested.
+- Credential lookup uses exact key ID/version without fallback secrets; freshness of key/client/tenant state is controlled.
+- Timestamp/nonce enforce anti-replay using a shared atomic store across all verifiers eligible for that credential.
+- Gateway assertions, if used, carry issuer, audience, expiration, ID/replay protection, and method/target/body binding.
+- Backend verifies cryptographic assertions and mTLS peers before creating a trusted principal; never trusts plain `X-Authenticated-*`.
+- Gateway identity and assertion signing keys are least-privileged and rotated/revoked **separately** from client HMAC secrets.
+- Authorization by principal/target tenant/action/resource still runs after authentication; database queries scope by effective tenant.
+- Error handling fails closed when registry/vault/replay store or proof is missing; errors never become bypass paths.
+- Unit, contract, integration, and E2E tests cover forged headers, direct backend calls, wrong audience, replays, route/body tampering, key revocation, and multi-tenancy.
+- Observability covers every trust boundary; logs and metrics remain safe without HMAC secrets, bearer assertion tokens, or sensitive raw payloads.
+- Incident playbooks cover gateway compromise, key revocation, stale caches, and certificate compromise.
 
-**Trust gateway không phải việc gắn một header “đã xác thực”.** Đây là chuỗi kiểm tra nguồn gốc request, identity của gateway, tính toàn vẹn của các trường đã ký và quyền được thực thi tại backend. Với HMAC request authentication, gateway chỉ đáng tin khi mọi đường vượt qua ranh giới đó đều được xác minh, không thể bị client giả mạo, có khả năng chống replay/thu hồi và không nhầm xác thực với phân quyền.
+**Gateway trust is not attaching an "authenticated" header.** It is an end-to-end chain verifying request origin, gateway identity, integrity of signed fields, and enforcement of backend permissions. In HMAC request authentication, a gateway is trustworthy only when every crossing of that boundary is verified, unforgeable by clients, capable of enforcing anti-replay and revocation, and strictly separates authentication from authorization.

@@ -1,133 +1,133 @@
 # Algorithm identifier
 
-Một cơ sở dữ liệu có thể chứa hàng triệu password hash được tạo ở những thời điểm khác nhau. Một số tài khoản còn dùng bcrypt, tài khoản mới dùng Argon2id, hoặc hệ thống từng sử dụng PBKDF2-HMAC-SHA-256. Khi người dùng đăng nhập, **hệ thống biết phải dùng thuật toán nào để kiểm tra mật khẩu** bằng cách nào? Câu trả lời là **algorithm identifier**: dấu hiệu nhận diện thuật toán gắn với bản ghi xác minh mật khẩu (*password verifier*).
+A database can hold millions of password hashes created at different points in time. Some accounts still use bcrypt, newer accounts use Argon2id, or the system previously used PBKDF2-HMAC-SHA-256. When a user logs in, **how does the system know which algorithm to use to check the password**? The answer is the **algorithm identifier**: the marker identifying the algorithm attached to a password verification record (*password verifier*).
 
-**Algorithm identifier** không phải là mật khẩu, salt, hash hay khóa bí mật. Nó là **metadata** cho biết cách hiểu và xử lý những thành phần còn lại của verifier. Nếu không lưu hoặc diễn giải thông tin này đúng cách, ứng dụng có thể không kiểm tra được hash cũ, không thể nâng cấp an toàn hoặc chấp nhận nhầm một thuật toán yếu ngoài chính sách.
+An **algorithm identifier** is not a password, salt, hash, or secret key. It is **metadata** indicating how to interpret and process the remaining components of the verifier. Without storing or interpreting this information correctly, the application may fail to verify legacy hashes, be unable to upgrade safely, or mistakenly accept a weak out-of-policy algorithm.
 
-Bài học thuộc chương **Định dạng lưu trữ** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Phạm vi module là lưu và xác minh mật khẩu chống dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2, thực hành salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập. Trong bài này, trọng tâm là **tên/định danh thuật toán trong bản ghi**, cách phân tích nó, những ràng buộc bảo mật và quy trình di chuyển giữa các thuật toán.
+This lesson belongs to the **Hash Storage Format** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module scope covers storing and verifying passwords against offline guessing, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, practicing salting, tuning costs, upgrading hashes, and protecting the login flow. In this lesson, the focus is on **the algorithm name/identifier inside a record**, how to parse it, its security constraints, and how to migrate between algorithms.
 
-## 1. Algorithm identifier giải quyết bài toán gì?
+## 1. What problem does the algorithm identifier solve?
 
-Giả sử một người dùng nhập mật khẩu `correct-horse-example`. Để xác minh, máy chủ cần biết phép tính đã dùng khi tạo hash cũ:
+Suppose a user enters the password `correct-horse-example`. To verify it, the server needs to know the computation used when the old hash was created:
 
 ```text
-password_input + thuật toán + phiên bản + salt + cost
+password_input + algorithm + version + salt + cost
                              │
                              ▼
-                     tính lại kết quả
+                     recompute output
                              │
-                  so sánh với hash đã lưu
+                   compare with stored hash
 ```
 
-Nếu chỉ còn một chuỗi byte `hash_value` mà không có thuật toán, phiên bản và tham số đi kèm, hệ thống khó biết phải gọi API nào và dùng dữ liệu ra sao. Ví dụ, PBKDF2-HMAC-SHA-256 với 500.000 vòng, bcrypt cost 12 và Argon2id với `m,t,p` không thể được xác minh bằng cùng một phép băm mặc định.
+If only a `hash_value` byte sequence remains without the accompanying algorithm, version, and parameters, the system cannot tell which API to call or how to use the data. For instance, PBKDF2-HMAC-SHA-256 with 500,000 iterations, bcrypt cost 12, and Argon2id with `m,t,p` cannot be verified using the same default hash function.
 
-**Algorithm identifier** là một phần của hợp đồng lưu trữ: nó cho phép ứng dụng định tuyến bản ghi đến **bộ kiểm tra phù hợp đã được phê duyệt**. Đối với hệ thống lâu năm, đây cũng là điều kiện để tồn tại song song nhiều thế hệ password verifier trong giai đoạn chuyển đổi.
+The **algorithm identifier** is part of the storage contract: it allows the application to route a record to the **appropriate approved verifier**. For long-lived systems, it is also a prerequisite for multiple generations of password verifiers to coexist during a transition period.
 
-### Metadata cần đi kèm algorithm identifier
+### Metadata that must accompany the algorithm identifier
 
-| Trường | Ví dụ minh họa | Ý nghĩa |
+| Field | Illustrative example | Meaning |
 | --- | --- | --- |
-| **Algorithm identifier** | `argon2id`, `bcrypt`, `scrypt`, `pbkdf2-hmac-sha256` | Chọn họ thuật toán và cơ chế xác minh |
-| **Algorithm/format version** | `v=19` ở Argon2id; `2b` ở bcrypt | Chỉ cách diễn giải hoặc biến thể tương thích |
-| **Cost parameters** | `m=65536,t=3,p=1`; bcrypt `12`; PBKDF2 `iterations` | Cung cấp mức công việc đã dùng để tạo hash |
-| **Salt** | Giá trị ngẫu nhiên riêng cho bản ghi | Giúp các verifier độc lập và hạn chế bảng hash tính sẵn |
-| **Hash / derived output** | Byte kết quả được mã hóa để lưu | Dùng làm giá trị kiểm tra mật khẩu |
-| **Format/schema version** (nếu dùng schema riêng) | `format_version=1` | Chỉ cách đọc cấu trúc dữ liệu do ứng dụng định nghĩa |
+| **Algorithm identifier** | `argon2id`, `bcrypt`, `scrypt`, `pbkdf2-hmac-sha256` | Selects the algorithm family and verification mechanism |
+| **Algorithm/format version** | `v=19` in Argon2id; `2b` in bcrypt | Indicates how to interpret or compatible variant |
+| **Cost parameters** | `m=65536,t=3,p=1`; bcrypt `12`; PBKDF2 `iterations` | Supplies the amount of work used to create the hash |
+| **Salt** | Per-record random value | Keeps verifiers independent and hinders precomputed hash tables |
+| **Hash / derived output** | Encoded output bytes for storage | Serves as the password verification value |
+| **Format/schema version** (if using a custom schema) | `format_version=1` | Indicates how to read the application-defined data structure |
 
-**Không đánh đồng các khái niệm:** tên thuật toán, phiên bản thuật toán, phiên bản định dạng và tham số chi phí là những thông tin khác nhau. Tăng `t` của Argon2id không đồng nghĩa thay thuật toán; đổi từ `argon2i` sang `argon2id` thì có thể là thay thuật toán/biến thể; đổi cách đóng gói từ JSON v1 sang JSON v2 là thay **schema**, chưa chắc thay hàm mật mã.
+**Do not conflate concepts:** algorithm name, algorithm version, format version, and cost parameters are distinct pieces of information. Increasing Argon2id's `t` does not mean changing the algorithm; switching from `argon2i` to `argon2id` changes the algorithm/variant; changing packaging from JSON v1 to JSON v2 changes the **schema**, not necessarily the cryptographic function.
 
-## 2. Định danh thuật toán thường nằm ở đâu?
+## 2. Where does the algorithm identifier usually live?
 
-Có hai kiểu lưu trữ phổ biến:
+There are two common storage styles:
 
-1. **Chuỗi verifier tự mô tả:** một cột chứa định dạng do thư viện tạo, bên trong có algorithm identifier, tham số, salt và hash.
-2. **Các trường có cấu trúc:** một trường `algorithm` hoặc `algorithm_id` nằm cạnh các trường `version`, `parameters`, `salt` và `hash` trong cùng bản ghi.
+1. **Self-describing verifier string:** a single column holding a library-generated format that embeds the algorithm identifier, parameters, salt, and hash.
+2. **Structured fields:** an `algorithm` or `algorithm_id` field alongside `version`, `parameters`, `salt`, and `hash` fields in the same record.
 
 ```mermaid
 flowchart TB
-    A[Password verifier trong DB] --> B{Định dạng lưu trữ?}
-    B -->|Chuỗi tự mô tả| C[Đọc prefix / identifier theo định dạng thư viện]
-    B -->|Bản ghi có cấu trúc| D[Đọc algorithm_id và schema_version]
-    C --> E[Kiểm tra allowlist và tham số]
+    A[Password verifier in DB] --> B{Storage format?}
+    B -->|Self-describing string| C[Read prefix / identifier per library format]
+    B -->|Structured record| D[Read algorithm_id and schema_version]
+    C --> E[Check allowlist and parameters]
     D --> E
-    E --> F[Bộ xác minh tương ứng]
-    F --> G[Đúng/sai, sau đó xét rehash]
+    E --> F[Corresponding verifier]
+    F --> G[Match/mismatch, then evaluate rehash]
 ```
 
-Thông thường, **dùng nguyên chuỗi verifier do thư viện password hashing trả về** giúp giảm số lỗi ghép sai salt, cost và thuật toán. Nếu hệ thống phải lưu thành nhiều cột, phải cập nhật cả bộ trong cùng một giao dịch và có quy tắc mã hóa dữ liệu rõ ràng.
+Typically, **using the raw verifier string returned by the password hashing library** reduces mistakes involving mismatched salts, costs, and algorithms. If the system must store across multiple columns, update the entire tuple within a single transaction and maintain clear data encoding rules.
 
-### Không cần giữ algorithm identifier bí mật
+### No need to keep the algorithm identifier secret
 
-Algorithm identifier, salt và cost thường **không phải bí mật**. Thiết kế an toàn phải giả định kẻ tấn công lấy được cả ba cùng password hash và vẫn phải chịu chi phí thử đoán tương ứng. Nhưng **toàn bộ verifier vẫn là dữ liệu nhạy cảm**: không tự động đưa nó ra API, log, báo cáo hoặc analytics chỉ vì metadata là công khai.
+The algorithm identifier, salt, and cost are generally **not secrets**. A secure design must assume an attacker obtains all three alongside the password hash and still has to pay the corresponding guessing cost. However, **the entire verifier remains sensitive data**: do not automatically expose it in APIs, logs, reports, or analytics merely because its metadata is public.
 
-## 3. Đọc định danh trong chuỗi PHC của Argon2id
+## 3. Reading the identifier in an Argon2id PHC string
 
-Một định dạng thường gặp cho Argon2id là chuỗi PHC (*Password Hashing Competition string format*):
+A common format for Argon2id is the PHC string (*Password Hashing Competition string format*):
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<hash-encoded>
   │        │    │                 │                │
-  │        │    │                 │                └─ Hash đã mã hóa để lưu
-  │        │    │                 └─ Salt đã mã hóa để lưu
-  │        │    └─ Tham số memory/time/parallelism
-  │        └─ Phiên bản thuật toán Argon2
+  │        │    │                 │                └─ Encoded hash for storage
+  │        │    │                 └─ Encoded salt for storage
+  │        │    └─ Memory/time/parallelism parameters
+  │        └─ Argon2 algorithm version
   └─ Algorithm identifier
 ```
 
-Các phần `<...>` chỉ là **chỗ giữ chỗ trong tài liệu**, không phải verifier hợp lệ. Thư viện thực tế tạo salt và biểu diễn hash theo đúng định dạng mà nó hỗ trợ.
+The `<...>` parts are **documentation placeholders**, not a valid verifier. Actual libraries generate salts and format hashes according to the exact specification they support.
 
-Ở ví dụ này:
+In this example:
 
-- `argon2id` là **algorithm identifier**, chỉ biến thể Argon2id.
-- `v=19` là **phiên bản Argon2**, không phải cost và không phải phiên bản của ứng dụng.
-- `m=65536` thông thường biểu thị bộ nhớ 65.536 KiB, tức khoảng **64 MiB**.
-- `t=3` và `p=1` là những tham số công việc của Argon2id.
-- Hai phần cuối là salt và kết quả hash đã được mã hóa để lưu; chúng **không phải mật khẩu có thể giải mã**.
+- `argon2id` is the **algorithm identifier**, denoting the Argon2id variant.
+- `v=19` is the **Argon2 version**, not the cost and not an application version.
+- `m=65536` typically denotes 65,536 KiB of memory, or about **64 MiB**.
+- `t=3` and `p=1` are Argon2id's work parameters.
+- The last two parts are the encoded salt and hash output for storage; they are **not a decryptable password**.
 
-**Quan trọng:** `argon2id`, `argon2i` và `argon2d` không phải những chuỗi tên tùy ý có thể thay qua lại. Chúng biểu thị các biến thể khác nhau. Nếu hệ thống chỉ phê duyệt Argon2id cho lưu mật khẩu, không được tự động chấp nhận Argon2i hoặc Argon2d chỉ vì tiền tố giống nhau.
+**Important:** `argon2id`, `argon2i`, and `argon2d` are not interchangeable arbitrary labels. They denote different variants. If a system approves only Argon2id for password storage, it must not automatically accept Argon2i or Argon2d simply because they share a similar prefix.
 
-Không nên tự sửa tiền tố `$argon2i$` thành `$argon2id$` rồi hy vọng thư viện sẽ xác minh hash cũ. Thay đổi định danh không tính lại được hash. Khi cần chuyển đổi, phải **verify bằng thuật toán cũ được phép**, rồi **tạo verifier mới bằng thuật toán hiện hành** từ mật khẩu đã xác minh đúng.
+Do not manually edit the `$argon2i$` prefix to `$argon2id$` and expect the library to verify the old hash. Changing the identifier does not recompute the hash. To migrate, you must **verify using the permitted legacy algorithm**, then **create a new verifier with the current algorithm** from the successfully verified password.
 
-## 4. Đọc định danh trong định dạng bcrypt
+## 4. Reading the identifier in bcrypt format
 
-Verifier bcrypt thường sử dụng một biến thể *modular crypt format*. Ví dụ hình dạng:
+Bcrypt verifiers commonly use a *modular crypt format* variant. Shape example:
 
 ```text
-$2b$12$<22-ký-tự-salt><31-ký-tự-hash>
- │  │   └─────────────────────────────────
+$2b$12$<22-char-salt><31-char-hash>
+ │  │   └─────────────────────────
  │  └─ cost = 12
- └─ Tiền tố biến thể bcrypt: 2b
+ └─ bcrypt variant prefix: 2b
 ```
 
-Chuỗi bcrypt thật thường dài **60 ký tự ASCII** với bố cục được xác định bởi thư viện. Phần `<...>` ở đây không phải chuỗi thật và không thể đưa trực tiếp vào hàm verify.
+A real bcrypt string is typically **60 ASCII characters** long with a layout defined by the library. The `<...>` section here is not a real string and cannot be passed directly to a verify function.
 
-Đừng nhầm:
+Avoid confusion:
 
-- `2b` là **dấu hiệu biến thể/định dạng bcrypt**; nó không có nghĩa “băm hai lần”.
-- `12` là **cost factor**, lượng công việc cốt lõi tăng gần theo `2^cost`.
-- Salt và hash nằm trong phần còn lại theo cách mã hóa riêng của bcrypt.
+- `2b` is a **bcrypt variant/format marker**; it does not mean “hash twice”.
+- `12` is the **cost factor**, where core work scales roughly with `2^cost`.
+- The salt and hash sit in the remainder using bcrypt's own encoding.
 
-Các tiền tố lịch sử như `$2a$` hoặc `$2y$` cũng có thể xuất hiện trong dữ liệu cũ, nhưng khả năng hỗ trợ và ngữ nghĩa tương thích phụ thuộc thư viện và dữ liệu từng được tạo. **Không dùng phép thay chuỗi** để đổi `2a`, `2y` thành `2b`. Chỉ hỗ trợ các biến thể đã kiểm tra tương thích và có chính sách migration rõ ràng.
+Historical prefixes such as `$2a$` or `$2y$` may also appear in legacy data, but support and compatibility semantics depend on the library and how the data was originally created. **Do not use string replacement** to change `2a` or `2y` into `2b`. Support only variants tested for compatibility with an explicit migration policy.
 
-Một đặc điểm khác phải tính khi migration là bcrypt thường có giới hạn đầu vào **72 byte mật khẩu** (không phải 72 ký tự Unicode); cách xử lý đầu vào dài khác nhau giữa thư viện/phiên bản. Algorithm identifier riêng lẻ không mô tả toàn bộ chính sách chuyển UTF-8, chuẩn hóa Unicode hay hành vi cắt/không cắt đầu vào: các quy tắc đó cũng cần được quản lý.
+Another detail to account for during migration is that bcrypt typically has a **72-byte password input limit** (not 72 Unicode characters); handling of longer inputs differs across libraries and versions. The algorithm identifier alone does not capture the full policy for UTF-8 conversion, Unicode normalization, or input truncation/rejection behavior: those rules must also be managed.
 
-## 5. PBKDF2 và scrypt: không giả định một chuỗi chung cho mọi thư viện
+## 5. PBKDF2 and scrypt: do not assume one shared string across all libraries
 
-Với **PBKDF2** và **scrypt**, cần đặc biệt tránh nhầm giữa *tên KDF* với *định dạng verifier*. Không phải mọi thư viện đều tạo một chuỗi tự mô tả giống PHC Argon2id hoặc bcrypt.
+For **PBKDF2** and **scrypt**, be especially careful not to confuse the *KDF name* with the *verifier format*. Not every library emits a self-describing string like Argon2id PHC or bcrypt.
 
-| Họ thuật toán | Identifier gợi ý | Tham số phải giữ | Điều cần kiểm tra |
+| Algorithm family | Suggested identifier | Parameters to retain | Things to check |
 | --- | --- | --- | --- |
-| **PBKDF2-HMAC-SHA-256** | `pbkdf2-hmac-sha256` hoặc `algorithm=pbkdf2` cùng `prf=hmac-sha256` | Iterations, salt, output length, hash, format | PRF và quy tắc mã hóa đầu vào có được xác định đầy đủ không? |
-| **PBKDF2-HMAC-SHA-512** | `pbkdf2-hmac-sha512` hoặc một cặp algorithm/PRF tương đương | Iterations, salt, output length, hash, format | Không nhầm với biến thể HMAC-SHA-256 |
-| **scrypt** | `scrypt` | `N`, `r`, `p`, salt, output length, hash, format | Thư viện có tạo verifier tự mô tả hay chỉ trả byte khóa? |
-| **Argon2id** | `argon2id` trong PHC | `v`, `m`, `t`, `p`, salt và hash | Thư viện có hiểu và kiểm tra phiên bản không? |
-| **bcrypt** | Ví dụ `2b` trong modular crypt | Biến thể, cost, salt và hash | Thư viện có hỗ trợ đúng các biến thể lịch sử không? |
+| **PBKDF2-HMAC-SHA-256** | `pbkdf2-hmac-sha256` or `algorithm=pbkdf2` with `prf=hmac-sha256` | Iterations, salt, output length, hash, format | Are the PRF and input encoding rules fully specified? |
+| **PBKDF2-HMAC-SHA-512** | `pbkdf2-hmac-sha512` or an equivalent algorithm/PRF pair | Iterations, salt, output length, hash, format | Do not confuse with the HMAC-SHA-256 variant |
+| **scrypt** | `scrypt` | `N`, `r`, `p`, salt, output length, hash, format | Does the library emit a self-describing verifier or only raw key bytes? |
+| **Argon2id** | `argon2id` in PHC | `v`, `m`, `t`, `p`, salt, and hash | Does the library understand and validate the version? |
+| **bcrypt** | E.g. `2b` in modular crypt | Variant, cost, salt, and hash | Does the library properly support historical variants? |
 
-**PBKDF2-HMAC-SHA-256 và PBKDF2-HMAC-SHA-512 không phải hai cách viết của cùng một phép tính.** Nếu một bản ghi chỉ ghi `pbkdf2` mà không xác định PRF, hệ thống có thể không đủ metadata để xác minh đúng sau khi thay cấu hình mặc định của thư viện.
+**PBKDF2-HMAC-SHA-256 and PBKDF2-HMAC-SHA-512 are not two ways of writing the same computation.** If a record stores only `pbkdf2` without specifying the PRF, the system may lack the metadata needed to verify correctly after a library default changes.
 
-Tương tự, API `hashlib.scrypt` của Python chỉ trả về **byte khóa dẫn xuất**, không tự đóng gói tất cả metadata thành một password verifier tiêu chuẩn chung. Nếu chọn API cấp thấp đó, ứng dụng phải thiết kế và kiểm thử định dạng lưu trữ riêng hoặc ưu tiên thư viện cấp cao hỗ trợ verifier.
+Similarly, Python's `hashlib.scrypt` API returns only **derived key bytes** and does not automatically package all metadata into a universal standard password verifier. If you choose that low-level API, the application must design and test its own storage format or prefer a high-level library that supports verifiers.
 
-### Ví dụ một schema có cấu trúc
+### Example of a structured schema
 
 ```json
 {
@@ -140,9 +140,9 @@ Tương tự, API `hashlib.scrypt` của Python chỉ trả về **byte khóa d�
 }
 ```
 
-Đây là **mô hình JSON minh họa**, không phải một chuẩn PBKDF2 chung và không phải một verifier thực. `400000` là số ví dụ, **không phải khuyến nghị production**. Cần định nghĩa byte encoding, cách biểu diễn salt/hash (ví dụ Base64 với các quy tắc cố định), giới hạn kích thước, kiểu dữ liệu và cách xác thực schema trước khi triển khai.
+This is an **illustrative JSON model**, not a universal PBKDF2 standard and not a real verifier. `400000` is an example number, **not a production recommendation**. You must define byte encoding, salt/hash representation (such as Base64 with fixed rules), size limits, data types, and schema validation before deployment.
 
-Trong một schema tách `algorithm` và `prf`, ví dụ sau thể hiện cùng ý tưởng:
+In a schema that separates `algorithm` and `prf`, the following example expresses the same idea:
 
 ```json
 {
@@ -156,113 +156,113 @@ Trong một schema tách `algorithm` và `prf`, ví dụ sau thể hiện cùng 
 }
 ```
 
-Cả hai kiểu đều có thể diễn giải được nếu **hợp đồng định dạng** rõ ràng, nhất quán. Ngược lại, chỉ lưu `algorithm=pbkdf2` rồi ngầm dùng “PRF mặc định hôm nay” khiến việc nâng cấp thư viện hoặc chuyển hệ thống trở nên nguy hiểm.
+Both styles are interpretable as long as the **format contract** is clear and consistent. Conversely, storing only `algorithm=pbkdf2` and implicitly relying on “today's default PRF” makes library upgrades or system migrations hazardous.
 
-## 6. Identifier khác phiên bản, cost, salt và mật khẩu như thế nào?
+## 6. How does the identifier differ from version, cost, salt, and password?
 
-Để tránh sai lầm trong kiểm tra và migration, hãy phân biệt bốn loại phiên bản/tham số:
+To avoid mistakes during verification and migration, distinguish four types of versions/parameters:
 
-| Loại thông tin | Ví dụ | Có thể thay riêng trong bản ghi cũ? |
+| Information type | Example | Can it be changed alone in an existing record? |
 | --- | --- | --- |
-| **Algorithm identifier** | `argon2id` thay `bcrypt` | **Không**: phải tạo hash mới bằng thuật toán mới |
-| **Algorithm version / variant** | `v=19` của Argon2, `2b` của bcrypt | **Không**: thay metadata có thể khiến giá trị cũ không hợp lệ |
-| **Work factor / cost** | Argon2id `m,t,p`, bcrypt `cost`, PBKDF2 `iterations` | **Không**: phải rehash từ mật khẩu hợp lệ |
-| **Format/schema version** | `format_version=1` sang `2` | Chỉ được chuyển đổi theo quy tắc biểu diễn có kiểm chứng; không được làm đổi ý nghĩa hash |
-| **Salt / hash bytes** | Salt ngẫu nhiên và kết quả | Không thể thay salt một mình; phải tính lại hash tương ứng |
+| **Algorithm identifier** | `argon2id` replacing `bcrypt` | **No**: must compute a new hash with the new algorithm |
+| **Algorithm version / variant** | Argon2 `v=19`, bcrypt `2b` | **No**: changing metadata can invalidate the old value |
+| **Work factor / cost** | Argon2id `m,t,p`, bcrypt `cost`, PBKDF2 `iterations` | **No**: must rehash from a valid password |
+| **Format/schema version** | `format_version=1` to `2` | Only convertible via vetted representation rules; must not alter hash meaning |
+| **Salt / hash bytes** | Random salt and output | Cannot replace the salt alone; must recompute the corresponding hash |
 
-Một verifier không phải tập hợp các trường có thể chỉnh sửa tùy ý. Nó mô tả **một phép tính lịch sử cụ thể**. Những tham số này cần được khôi phục chính xác mỗi khi xác minh mật khẩu.
+A verifier is not a bag of fields that can be edited arbitrarily. It describes **a specific historical computation**. Those parameters must be restored accurately every time a password is verified.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```text
-Trước khi nâng cấp:
+Before upgrade:
 $argon2id$v=19$m=32768,t=2,p=1$<salt-old>$<hash-old>
 
-Sai: chỉ sửa metadata thành m=65536,t=3,p=1
+Wrong: only editing metadata to m=65536,t=3,p=1
 $argon2id$v=19$m=65536,t=3,p=1$<salt-old>$<hash-old>
 ```
 
-Việc thay metadata mà không tính lại hash có thể làm người dùng nhập đúng mật khẩu vẫn không đăng nhập được. Cách đúng là **verify với thông tin cũ**, sau đó tạo verifier mới bằng mật khẩu vừa được xác minh.
+Editing metadata without recomputing the hash can prevent users who enter the right password from logging in. The right approach is to **verify with the old data**, then generate a new verifier using the newly verified password.
 
-## 7. Algorithm identifier là dữ liệu cần xác thực trước khi sử dụng
+## 7. The algorithm identifier is data that must be validated before use
 
-Dù algorithm identifier không bí mật, bộ phân tích phải coi chuỗi verifier lưu trong DB hoặc nhận từ nguồn bên ngoài là **dữ liệu không mặc nhiên đáng tin**. Một kẻ tấn công đã sửa được bản ghi, một lỗi đồng bộ hoặc một import thiếu kiểm soát có thể tạo giá trị bất thường.
+Although the algorithm identifier is not secret, the parser must treat verifier strings stored in the DB or received from external sources as **untrusted by default**. An attacker who modified a record, a sync bug, or an unchecked import can introduce anomalous values.
 
-Thiết kế an toàn cần hai lớp:
+A safe design requires two layers:
 
-1. **Cho phép đúng những thuật toán/biến thể đã được phê duyệt** (*allowlist*), không tự động nhận mọi identifier mà một thư viện có thể hỗ trợ.
-2. **Kiểm tra giới hạn tài nguyên và định dạng trước khi thực thi** KDF, đặc biệt với tham số có thể yêu cầu rất nhiều CPU/RAM.
+1. **Allow only approved algorithms/variants** (*allowlist*), rather than automatically accepting every identifier a library happens to support.
+2. **Validate resource bounds and format before executing** the KDF, especially for parameters that could demand huge amounts of CPU/RAM.
 
-Ví dụ bảng chính sách:
+Policy table example:
 
-| Trường hợp | Hành vi an toàn |
+| Case | Safe behavior |
 | --- | --- |
-| Identifier hợp lệ, thuật toán hiện hành | Verify bằng API đúng và xét rehash khi cần |
-| Identifier hợp lệ nhưng thuật toán **legacy còn được cho phép đọc** | Verify để hỗ trợ migration, sau đó rehash theo policy mới |
-| Identifier không biết hoặc bị lỗi cấu trúc | Từ chối an toàn, không tự đoán thuật toán |
-| Identifier trỏ đến SHA-256 một vòng không nằm trong policy | Không chấp nhận như verifier mới; chỉ xử lý qua quy trình migration legacy có kiểm soát nếu thực sự có |
-| Cost/`m,t,p`/iterations vượt giới hạn | Không chạy phép hash có khả năng làm cạn tài nguyên; xử lý lỗi/khôi phục theo policy |
-| Client yêu cầu “hãy xác thực bằng `algorithm=none`” | Không tin thuật toán do client chọn; quyết định từ bản ghi máy chủ và allowlist |
+| Valid identifier, current algorithm | Verify with the proper API and evaluate rehash if needed |
+| Valid identifier, **legacy algorithm still allowed for reading** | Verify to support migration, then rehash per new policy |
+| Unknown identifier or malformed structure | Fail closed, do not guess the algorithm |
+| Identifier pointing to single-round SHA-256 outside policy | Do not accept as a new verifier; handle only via a controlled legacy migration workflow if genuinely present |
+| Cost/`m,t,p`/iterations exceed limits | Do not run a hash operation capable of exhausting resources; handle errors/recovery per policy |
+| Client requests “verify using `algorithm=none`” | Never trust client-chosen algorithms; decide from the server record and allowlist |
 
-**Lỗi algorithm confusion/downgrade:** nếu ứng dụng tự động chọn “thuật toán” từ một tham số của client, chấp nhận tên `none`, hoặc mặc định chuyển về một hash nhanh khi parser thất bại, có thể tạo đường bỏ qua hoặc hạ tiêu chuẩn xác thực. Đây là **lỗi ứng dụng**, không phải đặc tính bắt buộc của PHC hay bcrypt.
+**Algorithm confusion/downgrade bug:** if an application automatically chooses the “algorithm” from a client parameter, accepts a name like `none`, or defaults to a fast hash when parsing fails, it can create an authentication bypass or standard-downgrade path. This is an **application bug**, not an inherent property of PHC or bcrypt.
 
-Không suy diễn rằng chỉ đổi identifier của một verifier đúng chuẩn là đủ để vượt qua xác thực. Thông thường **hash sẽ không khớp** nếu chỉ sửa tên thuật toán. Rủi ro thực sự nằm ở parser sai, fallback không an toàn, chọn API nhầm, hoặc quyền ghi verifier quá rộng. Nếu kẻ tấn công đã có quyền tùy ý ghi toàn bộ verifier cho một tài khoản, đó là sự cố nghiêm trọng ngay cả khi algorithm identifier được kiểm tra đúng.
+Do not assume that merely changing the identifier of a properly constructed verifier suffices to bypass authentication. Normally **the hash will not match** if only the algorithm name is altered. The real risk lies in buggy parsers, unsafe fallbacks, picking the wrong API, or overly broad write permissions on verifiers. If an attacker already has arbitrary write access to the entire verifier for an account, that is a critical incident even when the algorithm identifier is checked properly.
 
-### Nguyên tắc fail closed
+### Fail-closed principle
 
 ```text
-Verifier không rõ loại / bị lỗi / vượt giới hạn
-    -> Không xác minh mật khẩu
-    -> Không chuyển sang hash nhanh mặc định
-    -> Không tự ghi lại verifier từ dữ liệu chưa kiểm tra
-    -> Ghi sự kiện kỹ thuật đã khử dữ liệu nhạy cảm
-    -> Xử lý theo quy trình phục hồi/điều tra
+Unknown / malformed / out-of-bounds verifier
+    -> Do not verify password
+    -> Do not fall back to a default fast hash
+    -> Do not rewrite the verifier from unvalidated data
+    -> Log a technical event with sensitive data scrubbed
+    -> Handle via recovery/investigation workflow
 ```
 
-Không ghi nguyên verifier, mật khẩu đầu vào hoặc byte khóa dẫn xuất vào log. Có thể ghi mã lỗi, phiên bản phần mềm hoặc loại lỗi đã chuẩn hóa nếu chính sách giám sát cho phép.
+Never log the full verifier, input password, or derived key bytes. You may log error codes, software versions, or normalized error categories if monitoring policy allows.
 
-## 8. Luồng verify khi có nhiều thuật toán trong DB
+## 8. Verification flow when multiple algorithms coexist in the DB
 
-Một hệ thống chuyển từ bcrypt sang Argon2id có thể tạm thời chứa hai loại verifier. **Định danh được đọc từ bản ghi phía máy chủ**, sau đó đối chiếu danh sách thuật toán được hỗ trợ:
+A system migrating from bcrypt to Argon2id may temporarily hold two verifier types. **The identifier is read from the server-side record**, then checked against the supported algorithm list:
 
 ```mermaid
 flowchart TD
-    A[Người dùng nhập mật khẩu] --> B[Đọc verifier theo tài khoản ở DB]
-    B --> C[Phân tích định danh và kiểm tra giới hạn]
-    C --> D{Thuật toán có trong allowlist?}
-    D -->|Không| E[Từ chối an toàn và ghi nhận lỗi kỹ thuật]
-    D -->|Có| F{Loại verifier}
-    F -->|Argon2id| G[Verify bằng thư viện Argon2id]
-    F -->|bcrypt legacy| H[Verify bằng thư viện bcrypt]
-    G --> I{Khớp?}
+    A[User enters password] --> B[Read verifier by account from DB]
+    B --> C[Parse identifier and check limits]
+    C --> D{Algorithm in allowlist?}
+    D -->|No| E[Fail closed and record technical error]
+    D -->|Yes| F{Verifier type}
+    F -->|Argon2id| G[Verify with Argon2id library]
+    F -->|bcrypt legacy| H[Verify with bcrypt library]
+    G --> I{Match?}
     H --> I
-    I -->|Không| J[Đăng nhập thất bại với lỗi chung]
-    I -->|Có| K{Cần rehash?}
-    K -->|Có| L[Hash mới bằng Argon2id hiện hành và salt mới]
-    L --> M[Cập nhật có điều kiện]
-    K -->|Không| N[Tiếp tục MFA và thiết lập phiên]
+    I -->|No| J[Login fails with generic error]
+    I -->|Yes| K{Needs rehash?}
+    K -->|Yes| L[Hash anew with current Argon2id and new salt]
+    L --> M[Conditional update]
+    K -->|No| N[Proceed to MFA and establish session]
     M --> N
 ```
 
-Thao tác parser, lựa chọn thuật toán và verify phải chạy trong **server** hoặc thành phần xác thực tin cậy. Client không được cung cấp tên thuật toán để buộc server chọn một nhánh tùy ý. Đối với tài khoản không tồn tại hoặc verifier lỗi, ứng dụng cần xử lý thông báo và thời gian phản hồi để hạn chế lộ thông tin trạng thái tài khoản.
+Parsing, algorithm selection, and verification must execute on the **server** or a trusted authentication component. The client must not supply an algorithm name to force the server down an arbitrary branch. For non-existent accounts or malformed verifiers, the application should handle messages and response timing to limit leaking account status.
 
-### Chính sách tạo mới và chính sách đọc legacy là hai việc khác nhau
+### Creation policy and legacy-read policy are two separate things
 
-Không nhất thiết mọi thuật toán có thể **verify** đều được phép **hash mới**. Một chính sách chuyển đổi hợp lý:
+Not every algorithm permitted to **verify** should be permitted to **create new hashes**. A sound transition policy:
 
-| Nhánh xử lý | Thuật toán được dùng |
+| Handling branch | Algorithm used |
 | --- | --- |
-| **Create**: đăng ký và đổi mật khẩu | Chỉ Argon2id với cấu hình hiện hành |
-| **Verify**: tài khoản Argon2id | Argon2id có phiên bản/cost được hỗ trợ |
-| **Verify legacy**: tài khoản bcrypt cũ | Bcrypt chỉ với biến thể và cost legacy được cho phép |
-| **Rehash**: mật khẩu đã xác minh đúng | Tạo verifier Argon2id mới, salt ngẫu nhiên mới |
-| **Unknown identifier** | Từ chối hoặc chuyển qua phục hồi hợp lệ, không fallback |
+| **Create**: registration and password change | Only Argon2id with current configuration |
+| **Verify**: Argon2id accounts | Argon2id with supported version/cost |
+| **Verify legacy**: old bcrypt accounts | Bcrypt only with allowed legacy variant and cost |
+| **Rehash**: successfully verified password | Create new Argon2id verifier, new random salt |
+| **Unknown identifier** | Reject or route through valid recovery, no fallback |
 
-Nói cách khác, việc để **bcrypt trong allowlist đọc legacy** không có nghĩa hệ thống mới được tạo thêm mật khẩu bcrypt. Đây là một bước quan trọng để chấm dứt nợ kỹ thuật thay vì duy trì thuật toán cũ vô thời hạn.
+In other words, keeping **bcrypt in the legacy-read allowlist** does not mean new systems may generate more bcrypt passwords. This is an important step toward retiring technical debt instead of keeping legacy algorithms alive indefinitely.
 
-## 9. Ví dụ Python: nhận diện verifier và chuyển bcrypt sang Argon2id
+## 9. Python example: identifying verifiers and migrating bcrypt to Argon2id
 
-Ví dụ sau dùng `argon2-cffi` và package `bcrypt` để minh họa định tuyến theo **identifier được lưu trong DB**. Bộ kiểm tra chặn verifier quá dài, chỉ chấp nhận một số định dạng đã biết và giới hạn cost trước khi chuyển đến API mật mã. Những ngưỡng được dùng là **giới hạn minh họa dành cho hệ thống thử nghiệm**, không phải khuyến nghị production hoặc cách thay thế kiểm tra đầy đủ của thư viện.
+The following example uses `argon2-cffi` and the `bcrypt` package to illustrate routing based on the **identifier stored in the DB**. The validator rejects overly long verifiers, accepts only known formats, and caps costs before handing off to cryptographic APIs. The thresholds used are **illustrative bounds for a test system**, not production recommendations or a replacement for full library checks.
 
 ```python
 import re
@@ -271,17 +271,17 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from argon2.low_level import Type
 
-# Policy tạo hash MỚI. Đo và điều chỉnh trên hạ tầng thực tế.
+# Policy for creating NEW hashes. Benchmark and tune on real infrastructure.
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB, khoảng 64 MiB
+    memory_cost=65536,  # KiB, approx. 64 MiB
     parallelism=1,
     hash_len=32,
     salt_len=16,
     type=Type.ID,
 )
 
-# Dùng fullmatch để không chấp nhận tiền tố hợp lệ kèm đuôi rác.
+# Use fullmatch so valid prefixes with trailing garbage are rejected.
 ARGON2ID = re.compile(
     r"\$argon2id\$v=19\$m=(\d+),t=(\d+),p=(\d+)"
     r"\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+"
@@ -296,8 +296,8 @@ def classify_stored_verifier(value: str) -> str | None:
     a = ARGON2ID.fullmatch(value)
     if a:
         m, t, p = map(int, a.groups())
-        # Chỉ minh họa giới hạn tài nguyên. Policy thật phải kiểm
-        # tra cả dữ liệu legacy đã lưu và năng lực server.
+        # Illustrative resource bounds only. Real policy must check
+        # both stored legacy data and server capacity.
         if 16384 <= m <= 262144 and 1 <= t <= 10 and 1 <= p <= 4:
             return "argon2id"
         return None
@@ -315,7 +315,7 @@ def verify_and_maybe_rehash(
 ) -> tuple[bool, str | None]:
     kind = classify_stored_verifier(saved_verifier)
     if kind is None:
-        return False, None  # Không fallback sang SHA-256/none.
+        return False, None  # Do not fall back to SHA-256/none.
 
     if kind == "argon2id":
         try:
@@ -325,8 +325,8 @@ def verify_and_maybe_rehash(
         needs_rehash = hasher.check_needs_rehash(saved_verifier)
     else:
         password_bytes = password.encode("utf-8")
-        # Policy minh họa: từ chối đầu vào vượt giới hạn truyền thống
-        # thay vì tự cắt im lặng. Migration dữ liệu lịch sử cần đánh giá riêng.
+        # Illustrative policy: reject inputs exceeding traditional limit
+        # instead of silently truncating. Historical data migration needs separate evaluation.
         if len(password_bytes) > 72:
             return False, None
         try:
@@ -337,13 +337,13 @@ def verify_and_maybe_rehash(
             return False, None
         if not matched:
             return False, None
-        needs_rehash = True  # Không tạo bcrypt mới.
+        needs_rehash = True  # Do not generate new bcrypt hashes.
 
     fresh = hasher.hash(password) if needs_rehash else None
     return True, fresh
 
 
-# Bản ghi lấy từ DB, KHÔNG đọc identifier từ client:
+# Record fetched from DB; DO NOT read identifier from client:
 # old = database.get_password_verifier(user_id)
 # ok, fresh = verify_and_maybe_rehash(password_input, old)
 # if ok and fresh is not None:
@@ -352,114 +352,114 @@ def verify_and_maybe_rehash(
 #     continue_mfa_and_establish_session()
 ```
 
-**Giới hạn và lưu ý khi vận dụng:**
+**Limitations and operational notes:**
 
-- Regex chỉ là **lớp lọc sơ bộ** phục vụ định tuyến, không thay thế parser chuẩn và API verify. Thư viện có thể hỗ trợ những định dạng hợp lệ khác; trong ví dụ, các định dạng đó bị từ chối theo allowlist chủ ý.
-- Các giới hạn `m,t,p` và bcrypt `cost` chỉ minh họa cách chặn yêu cầu tốn tài nguyên hoặc phiên bản không được phê duyệt. Hệ thống có dữ liệu legacy ngoài khoảng này phải có quy trình xử lý tương thích/đặt lại, **không được âm thầm khóa người dùng do thay policy**.
-- Thư viện/phiên bản bcrypt có thể khác nhau về xử lý đầu vào trên 72 byte. Đặc biệt khi di chuyển từ các triển khai từng cắt âm thầm, phải đánh giá quy tắc xác minh cũ và thiết kế chuyển đổi đúng, không sửa dữ liệu lịch sử bằng một quy tắc mới tùy tiện.
-- Không dùng ví dụ này như hệ thống đăng nhập production hoàn chỉnh: còn cần xử lý tên tài khoản không tồn tại, chống quan sát thời gian, giới hạn request, log an toàn, cấu hình cost dựa trên benchmark, MFA và quản lý phiên.
-- Cập nhật hash mới bằng phép **so sánh và thay thế có điều kiện** (*compare-and-swap*) giúp không ghi đè mật khẩu vừa thay ở request song song. Nên triển khai khả năng verify Argon2id trên mọi node trước khi tạo verifier mới.
+- Regex is only a **preliminary screening layer** for routing, not a replacement for standard parsers and verify APIs. Libraries may support other valid formats; in the example, those formats are intentionally rejected by the allowlist.
+- The `m,t,p` and bcrypt `cost` bounds only illustrate how to block resource-heavy requests or unapproved versions. Systems with legacy data outside these ranges must have a compatibility/reset process, **never silently locking out users due to a policy change**.
+- Bcrypt libraries/versions may differ in handling inputs over 72 bytes. Especially when migrating from implementations that silently truncated, evaluate the legacy verification rule and design the transition accurately rather than altering historical data under an arbitrary new rule.
+- Do not use this example as a complete production login system: you still need handling for non-existent usernames, timing-observation defenses, request throttling, safe logging, benchmark-based cost settings, MFA, and session management.
+- Updating the new hash with a **conditional compare-and-swap** avoids overwriting a password just changed in a concurrent request. Deploy Argon2id verification capability across all nodes before creating new verifiers.
 
-Nếu dùng thư viện password hashing cấp cao có khả năng nhận diện và verify đa thuật toán an toàn, hãy ưu tiên các API được duy trì đó. **Đừng tự viết parser mật mã hoặc regex phức tạp trong production chỉ vì một bản ghi có nhiều tên thuật toán.**
+If you use a high-level password hashing library capable of safely identifying and verifying multiple algorithms, prefer those maintained APIs. **Do not write custom cryptographic parsers or complex regexes in production merely because a table holds multiple algorithm names.**
 
-## 10. Các lỗi bảo mật liên quan đến identifier
+## 10. Security bugs related to identifiers
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Bug | Consequence | Remediation |
 | --- | --- | --- |
-| Không lưu algorithm identifier mà phụ thuộc cấu hình hiện tại | Hash cũ không xác minh được sau khi đổi thuật toán | Lưu metadata theo từng verifier |
-| Lấy `algorithm` từ request của client để quyết định verify | Dễ tạo nhánh thuật toán ngoài chính sách hoặc algorithm confusion | Quyết định từ verifier của server và allowlist |
-| Parser thất bại thì thử SHA-256 hoặc một thuật toán nhanh | Tạo đường downgrade hoặc logic không mong muốn | **Fail closed**, không fallback yếu |
-| Chấp nhận `argon2i` như thể đó là `argon2id` | Chọn sai biến thể, đọc sai chính sách | Phân biệt đầy đủ tên thuật toán/biến thể |
-| Chấp nhận mọi chuỗi bắt đầu bằng `$argon2id$` | Có thể bỏ qua cấu trúc/trường rác hoặc cost không hợp lệ | Parse toàn bộ, kiểm tra version, tham số và giới hạn |
-| Chỉ lưu `pbkdf2` mà không lưu PRF | Không biết HMAC-SHA-256 hay HMAC-SHA-512 | Có identifier đầy đủ hoặc trường `prf` rõ ràng |
-| Không giới hạn `iterations` hoặc `m,t,p` từ verifier | Có thể gây CPU/RAM exhaustion | Validate tham số trước khi gọi KDF |
-| Đổi prefix bcrypt `$2a$` sang `$2b$` bằng thay chuỗi | Rủi ro sai tương thích hoặc không xác minh được | Verify bằng implementation/variant cũ được kiểm thử, sau đó rehash |
-| Đổi `algorithm_id` trong DB mà giữ nguyên salt/hash | Verifier không còn mô tả phép tính đã tạo hash | Tính hash mới từ mật khẩu đã xác minh |
-| Trả toàn bộ verifier vì “identifier không bí mật” | Lộ dữ liệu có thể dùng để dò đoán offline | Chỉ cho hệ thống xác thực đọc verifier, bảo vệ backup/log |
-| Tạo hash mới bằng thuật toán legacy trong giai đoạn chuyển đổi | Kéo dài nợ kỹ thuật và làm chậm migration | Tách allowlist verify cũ khỏi policy create mới |
+| Not storing an algorithm identifier and relying on current config | Old hashes fail to verify after changing algorithms | Store metadata per verifier |
+| Taking `algorithm` from the client request to decide verification | Easy to trigger out-of-policy algorithm branches or algorithm confusion | Decide from the server verifier and allowlist |
+| Trying SHA-256 or a fast hash when the parser fails | Creates a downgrade path or unintended logic | **Fail closed**, no weak fallback |
+| Accepting `argon2i` as if it were `argon2id` | Picks the wrong variant, misreads policy | Distinguish full algorithm/variant names |
+| Accepting any string starting with `$argon2id$` | Can overlook garbage structures/fields or invalid costs | Parse completely, validate version, parameters, and limits |
+| Storing only `pbkdf2` without the PRF | Cannot tell HMAC-SHA-256 from HMAC-SHA-512 | Store a full identifier or explicit `prf` field |
+| Not capping `iterations` or `m,t,p` from the verifier | Can cause CPU/RAM exhaustion | Validate parameters before invoking the KDF |
+| Changing bcrypt prefix `$2a$` to `$2b$` via string replacement | Risk of compatibility mismatch or failed verification | Verify with tested legacy implementation/variant, then rehash |
+| Changing `algorithm_id` in DB while keeping salt/hash unchanged | Verifier no longer describes the computation that produced the hash | Compute a new hash from a verified password |
+| Returning the full verifier because “the identifier is not secret” | Leaks data usable for offline guessing | Allow only the auth system to read verifiers; protect backups/logs |
+| Creating new hashes with a legacy algorithm during transition | Prolongs technical debt and slows migration | Separate legacy verify allowlist from new creation policy |
 
-### Lưu ý về quyền truy cập
+### Note on access permissions
 
-Algorithm identifier không phải khóa bí mật, nhưng **khả năng sửa verifier** phải được kiểm soát nghiêm ngặt. Nếu một nhân sự hoặc dịch vụ có thể ghi trực tiếp `algorithm`, salt và hash, họ có thể làm hỏng xác thực hoặc thay toàn bộ verifier bằng một hash của mật khẩu do họ biết. Cần áp dụng phân quyền DB, truy vết thay đổi credential, bảo vệ backup và luồng đổi/đặt lại mật khẩu.
+The algorithm identifier is not a secret key, but **the ability to modify verifiers** must be strictly controlled. If a person or service can directly write `algorithm`, salt, and hash, they can break authentication or replace an entire verifier with a hash of a password they know. Apply DB permissions, credential change auditing, backup protection, and controlled password change/reset flows.
 
-## 11. Di chuyển thuật toán và triển khai nhiều phiên bản
+## 11. Algorithm migration and multi-version rollout
 
-Giả sử một hệ thống đang lưu:
+Suppose a system currently stores:
 
 ```text
-Tài khoản A: $2b$12$...          (bcrypt legacy)
-Tài khoản B: $argon2id$v=19$...  (Argon2id hiện hành)
-Tài khoản C: bản ghi PBKDF2 với PRF/iterations rõ ràng
+Account A: $2b$12$...          (legacy bcrypt)
+Account B: $argon2id$v=19$...  (current Argon2id)
+Account C: PBKDF2 record with explicit PRF/iterations
 ```
 
-Đó là cách mô tả **ba loại bản ghi**, không phải ba chuỗi verifier đầy đủ. Khi tổ chức quyết định chỉ tạo Argon2id:
+This describes **three record types**, not three full verifier strings. When an organization decides to generate only Argon2id:
 
-1. **Thống kê các identifier hiện có** mà hệ thống đang hỗ trợ và xác định các biến thể legacy thật sự cần được xác minh.
-2. **Đảm bảo mọi node có khả năng verify định dạng mới** trước khi bật chính sách tạo hash mới; tránh trường hợp một node tạo hash mà node khác không đọc được.
-3. **Chỉ tạo verifier mới bằng Argon2id** theo policy hiện hành, với salt ngẫu nhiên và tham số benchmark phù hợp.
-4. **Với bản ghi legacy**, verify theo thuật toán/cost cũ đã được cho phép; nếu mật khẩu đúng, tạo verifier Argon2id và cập nhật nguyên bản ghi an toàn.
-5. **Theo dõi tỷ lệ còn legacy**, xử lý các tài khoản không đăng nhập lâu bằng chính sách phục hồi/đặt lại phù hợp trước khi ngừng hỗ trợ.
-6. **Giữ log thay đổi ở mức metadata an toàn**, không ghi mật khẩu hoặc nguyên verifier vào hệ thống giám sát.
+1. **Inventory existing identifiers** supported by the system and determine which legacy variants genuinely need verification support.
+2. **Ensure every node can verify the new format** before enabling the new hash-creation policy; avoid having one node write hashes another node cannot read.
+3. **Create new verifiers using only Argon2id** per current policy, with random salts and benchmarked parameters.
+4. **For legacy records**, verify using the permitted legacy algorithm/cost; if the password is correct, generate an Argon2id verifier and safely update the entire record.
+5. **Track the remaining legacy ratio**, and handle dormant accounts with an appropriate recovery/reset policy before retiring support.
+6. **Keep change logs at a safe metadata level**, without writing passwords or raw verifiers to monitoring systems.
 
 ```mermaid
 flowchart LR
-    A[Verifier legacy có algorithm id cũ] --> B[Verify bằng thuật toán cũ được cho phép]
-    B --> C{Đúng mật khẩu?}
-    C -->|Không| D[Từ chối]
-    C -->|Có| E[Tạo verifier mới bằng Argon2id]
-    E --> F[Lưu salt/cost/identifier/hash mới cùng lúc]
-    F --> G[Không tạo thêm verifier legacy]
+    A[Legacy verifier with old algorithm id] --> B[Verify using permitted legacy algorithm]
+    B --> C{Password correct?}
+    C -->|No| D[Reject]
+    C -->|Yes| E[Create new Argon2id verifier]
+    E --> F[Save new salt/cost/identifier/hash together]
+    F --> G[Stop generating legacy verifiers]
 ```
 
-Việc **rehash** khác với “sửa nhãn thuật toán” ở database: đó là phép tính mật mã mới từ mật khẩu đã được xác minh. Nếu không có mật khẩu gốc hoặc không thể verify hash cũ một cách an toàn, cần quy trình khôi phục có xác thực phù hợp.
+**Rehashing** is different from “editing the algorithm label” in the database: it is a fresh cryptographic computation from a verified password. Without the original password or a way to safely verify the old hash, an appropriately authenticated recovery flow is required.
 
-## 12. Bài tập tình huống
+## 12. Scenario exercises
 
-**Tình huống A — Chỉ lưu `hash` và `salt`.** Một hệ thống đổi từ PBKDF2-HMAC-SHA-256 sang Argon2id, nhưng không ghi tên thuật toán trong bản ghi cũ. **Đánh giá:** không thể tự động biết chắc cách kiểm tra từng bản ghi nếu thiếu hợp đồng dữ liệu hoặc nguồn metadata đáng tin. Cần xác định nguồn gốc trước khi migration; không tự thử mọi thuật toán một cách tùy tiện.
+**Scenario A — Only `hash` and `salt` stored.** A system switched from PBKDF2-HMAC-SHA-256 to Argon2id without recording the algorithm name in old records. **Assessment:** you cannot reliably auto-detect how to verify each record without a data contract or trusted metadata source. Determine provenance before migrating; do not try all algorithms arbitrarily.
 
-**Tình huống B — Client gửi `algorithm=sha256` cùng mật khẩu.** Đội phát triển muốn cho API sử dụng tên thuật toán theo request để tăng tính linh hoạt. **Đánh giá:** không phù hợp. Client chỉ cung cấp dữ liệu xác thực; máy chủ lấy verifier theo tài khoản và lựa chọn thuật toán từ allowlist phía server.
+**Scenario B — Client sends `algorithm=sha256` with the password.** Developers want the API to accept the algorithm name per request for flexibility. **Assessment:** inappropriate. The client provides only authentication credentials; the server retrieves the account's verifier and chooses the algorithm from a server-side allowlist.
 
-**Tình huống C — PBKDF2 ghi `algorithm=pbkdf2` nhưng bỏ `prf`.** Sau khi nâng thư viện, default PRF thay đổi. **Đánh giá:** hash cũ có thể không còn xác minh được. Cần lưu PRF cụ thể hoặc identifier mã hóa cả PRF, cùng iterations, salt và độ dài.
+**Scenario C — PBKDF2 records `algorithm=pbkdf2` but omits `prf`.** After upgrading the library, the default PRF changes. **Assessment:** old hashes may no longer verify. Store the specific PRF or an identifier encoding the PRF, along with iterations, salt, and length.
 
-**Tình huống D — Thay `$2b$12$` bằng `$argon2id$...` trong DB.** Người quản trị kỳ vọng đây là migration từ bcrypt sang Argon2id. **Đánh giá:** không hợp lệ; hai thuật toán khác nhau. Phải verify bcrypt cũ trước rồi tạo Argon2id mới từ mật khẩu đúng.
+**Scenario D — Replacing `$2b$12$` with `$argon2id$...` in the DB.** An administrator expects this to migrate bcrypt to Argon2id. **Assessment:** invalid; they are different algorithms. Verify the legacy bcrypt hash first, then generate a new Argon2id hash from the verified password.
 
-**Tình huống E — Bản ghi giả chứa `m=1000000000`.** Nếu server chạy Argon2id ngay theo tham số chưa kiểm tra, tài nguyên có thể bị cạn kiệt. **Đánh giá:** identifier hợp lệ chưa đủ; phải kiểm tra giới hạn cost, phiên bản, kiểu dữ liệu và kích thước bản ghi trước khi gọi thư viện.
+**Scenario E — Malformed record contains `m=1000000000`.** If the server immediately runs Argon2id with unvalidated parameters, resources may be exhausted. **Assessment:** a valid identifier is not enough; validate cost limits, version, data types, and record size before calling the library.
 
-**Tình huống F — Một vài node chưa biết Argon2id.** Hệ thống bật tạo hash Argon2id nhưng một node chỉ hỗ trợ bcrypt. **Đánh giá:** người dùng có thể đăng nhập thành công ở node mới rồi bị từ chối ở node cũ. Cần rollout khả năng đọc/verify trước, sau đó mới bật ghi định dạng mới.
+**Scenario F — A few nodes do not yet recognize Argon2id.** The system enables Argon2id hash creation while one node supports only bcrypt. **Assessment:** users may succeed logging into a new node and then get rejected on an old node. Roll out read/verify capability first, then enable writing the new format.
 
-**Tình huống G — Hash Argon2i cũ còn trong DB.** Hệ thống hiện hành chỉ muốn Argon2id. **Đánh giá:** không thay identifier Argon2i thành Argon2id. Nếu có quy trình legacy được phê duyệt, verify bằng Argon2i rồi rehash bằng Argon2id; nếu không thể duy trì xác minh cũ, phải xử lý qua luồng đặt lại mật khẩu có kiểm soát.
+**Scenario G — Legacy Argon2i hashes remain in the DB.** The current system wants only Argon2id. **Assessment:** do not rename the Argon2i identifier to Argon2id. If an approved legacy path exists, verify with Argon2i and rehash with Argon2id; if legacy verification cannot be maintained, handle through a controlled password reset flow.
 
-## 13. Bảng kiểm trước khi triển khai
+## 13. Pre-deployment checklist
 
-| Câu hỏi | Kết quả mong đợi |
+| Question | Expected outcome |
 | --- | --- |
-| Có xác định thuật toán cho từng verifier không? | Identifier rõ ràng trong chuỗi chuẩn hoặc trường có cấu trúc |
-| Có phân biệt algorithm, PRF, variant, version và cost không? | Không nhập nhằng `argon2id` với `v=19` hay `pbkdf2` với `hmac-sha256` |
-| Identifier có do server quản lý không? | Không tin tên thuật toán do client yêu cầu |
-| Có allowlist thuật toán/biến thể theo policy không? | Unknown/unsupported bị từ chối an toàn |
-| Parser có yêu cầu khớp toàn bộ định dạng không? | Không chỉ kiểm tra tiền tố, không bỏ qua dữ liệu rác |
-| Có giới hạn tham số trước khi chạy KDF không? | Cost, iterations, `m/t/p`, salt/hash length đều được kiểm tra |
-| Có lưu salt và thông tin xác minh cũ đầy đủ không? | Có thể verify mỗi đời hash theo metadata của chính nó |
-| Có tách quyền **create** khỏi **verify legacy** không? | Không tạo thêm hash cũ chỉ vì còn hỗ trợ verify |
-| Có cập nhật nguyên bộ verifier khi rehash không? | Salt, algorithm, version, cost, hash được cập nhật nhất quán |
-| Có chiến lược rollout nhiều node không? | Tất cả node biết verify mới trước khi bật ghi mới |
-| Có bảo vệ verifier trong DB, backup, log và API không? | Quyền tối thiểu; không để lộ dữ liệu giúp crack offline |
-| Có kiểm thử trường hợp định dạng lỗi/unknown/chi phí cực lớn không? | Fail closed, không fallback, không làm cạn tài nguyên |
+| Is the algorithm identified for every verifier? | Explicit identifier in a standard string or structured field |
+| Are algorithm, PRF, variant, version, and cost distinguished? | Never confuse `argon2id` with `v=19` or `pbkdf2` with `hmac-sha256` |
+| Are identifiers managed by the server? | Never trust an algorithm name requested by the client |
+| Is there a policy-based allowlist of algorithms/variants? | Unknown/unsupported values fail closed |
+| Does the parser require a full format match? | No prefix-only checks, no ignoring trailing garbage |
+| Are parameters bounded before running the KDF? | Cost, iterations, `m/t/p`, and salt/hash lengths are all checked |
+| Are salts and full legacy verification metadata preserved? | Every hash generation can be verified by its own metadata |
+| Is **create** policy separated from **verify legacy** policy? | No new legacy hashes created simply because verification is still supported |
+| Is the entire verifier tuple updated atomically on rehash? | Salt, algorithm, version, cost, and hash are updated consistently |
+| Is there a multi-node rollout strategy? | All nodes can verify the new format before writing new hashes |
+| Are verifiers protected in DB, backups, logs, and APIs? | Least privilege; never expose data enabling offline cracking |
+| Are malformed/unknown/extreme-cost cases tested? | Fail closed, no fallback, no resource exhaustion |
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- **Algorithm identifier cho biết phải dùng thuật toán nào để xác minh verifier đã lưu.** Đây là metadata quan trọng trong hash storage format, không phải mật khẩu hay bí mật.
-- **Argon2id thường mang `argon2id` trong chuỗi PHC; bcrypt dùng tiền tố như `$2b$`.** Các phần đó khác với phiên bản, salt và cost; không chỉnh sửa bằng phép thay chuỗi để “đổi thuật toán”.
-- **PBKDF2 và scrypt phải được lưu theo định dạng có hợp đồng rõ ràng.** Với PBKDF2, cần xác định PRF cụ thể; với scrypt, cần giữ `N,r,p`. Không giả định mọi thư viện có cùng verifier format.
-- **Chỉ định tuyến tới thuật toán được phê duyệt ở phía server.** Parser phải kiểm tra cấu trúc, version, giới hạn cost và identifier trước khi gọi thư viện; unknown phải fail closed.
-- **Có thể verify legacy mà không tạo thêm legacy.** Verify hash cũ bằng thông tin đã lưu, rồi rehash thành định dạng mới từ mật khẩu vừa xác minh đúng.
-- **Identifier không bí mật, nhưng toàn bộ verifier phải được kiểm soát truy cập.** Khi hash và salt bị lấy cắp, đối tượng tấn công có thể thử đoán mật khẩu ngoại tuyến; cần Argon2id/bcrypt/scrypt/PBKDF2 cấu hình phù hợp cùng MFA, rate limiting và quản lý tài khoản an toàn.
+- **The algorithm identifier tells the system which algorithm to use to verify a stored verifier.** It is critical metadata in the hash storage format, not a password or secret.
+- **Argon2id typically carries `argon2id` in a PHC string; bcrypt uses prefixes like `$2b$`.** Those parts are distinct from version, salt, and cost; never use string replacement to “change algorithms”.
+- **PBKDF2 and scrypt must be stored under an explicit format contract.** For PBKDF2, specify the exact PRF; for scrypt, retain `N,r,p`. Never assume every library shares the same verifier format.
+- **Route only to approved algorithms on the server side.** The parser must validate structure, version, cost limits, and identifier before calling the library; unknown values must fail closed.
+- **You can verify legacy hashes without creating new legacy hashes.** Verify the old hash with its stored metadata, then rehash into the new format from the verified password.
+- **Identifiers are not secret, but the entire verifier must be access-controlled.** If hashes and salts are stolen, attackers can guess passwords offline; combine properly configured Argon2id/bcrypt/scrypt/PBKDF2 with MFA, rate limiting, and secure account management.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password hash formats, algorithm migration, work factor, salt, pepper và nâng cấp verifier.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2id, phiên bản thuật toán và tham số `m,t,p`.
-- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): tham số `N,r,p` của scrypt.
-- [RFC 8018 — PKCS #5: Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2, PRF, iterations và salt.
-- [argon2-cffi — API PasswordHasher](https://argon2-cffi.readthedocs.io/): định dạng verifier, `verify` và `check_needs_rehash`.
-- [pyca/bcrypt — Python bcrypt](https://github.com/pyca/bcrypt): tiền tố bcrypt, API `hashpw`, `checkpw` và các thay đổi tương thích của thư viện.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password hash formats, algorithm migration, work factors, salt, pepper, and verifier upgrades.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2id, algorithm versions, and `m,t,p` parameters.
+- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): scrypt `N,r,p` parameters.
+- [RFC 8018 — PKCS #5: Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2, PRF, iterations, and salt.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/): verifier format, `verify`, and `check_needs_rehash`.
+- [pyca/bcrypt — Python bcrypt](https://github.com/pyca/bcrypt): bcrypt prefixes, `hashpw` and `checkpw` APIs, and library compatibility changes.

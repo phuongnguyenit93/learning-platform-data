@@ -1,671 +1,671 @@
-# Vòng đời khóa bảo mật, thu hồi khóa khi mất thiết bị và ranh giới passkey đồng bộ
+# Security Key Lifecycle, Key Revocation on Device Loss, and Synced Passkey Boundaries
 
-Một người dùng đăng ký khóa bảo mật để đăng nhập bằng FIDO2, sau đó làm mất chiếc khóa. Một người khác đăng ký passkey trên điện thoại, rồi nhận thấy passkey cũng sử dụng được trên máy tính bảng nhờ đồng bộ. Trong cả hai tình huống, câu hỏi quan trọng không chỉ là **“làm thế nào đăng nhập lại?”** mà còn là **“bằng chứng xác thực nào còn được dịch vụ chấp nhận, ai có thể dùng bản khóa còn tồn tại và thao tác thu hồi thực sự có hiệu lực ở đâu?”**
+A user registers a security key to sign in with FIDO2, and later loses that key. Another person registers a passkey on their phone, then notices the passkey also works on a tablet thanks to syncing. In both scenarios, the key question is not merely **"how do I log back in?"** but also **"which authentication evidence does the service still accept, who can use remaining key copies, and where does a revocation action actually take effect?"**
 
-Khóa bảo mật và passkey sử dụng mật mã khóa công khai để giảm phụ thuộc vào mật khẩu và chống nhiều hình thức phishing. Tuy nhiên, **đăng ký, sử dụng, thay thế, thất lạc, thu hồi, khôi phục và ngừng sử dụng** đều là những giai đoạn có rủi ro. Đặc biệt, **xóa một passkey khỏi điện thoại**, **xóa một credential khỏi tài khoản dịch vụ**, **thu hồi các phiên đăng nhập** và **chặn tài khoản đồng bộ** là những hành động khác nhau; không được coi chúng tự động thay thế lẫn nhau.
+Security keys and passkeys use public-key cryptography to reduce password reliance and resist many forms of phishing. Yet **registration, usage, replacement, loss, revocation, recovery, and decommissioning** all carry risks. Specifically, **deleting a passkey from a phone**, **removing a credential from a service account**, **revoking active login sessions**, and **locking a sync account** are distinct actions; never treat them as automatically substituting for one another.
 
-Bài thuộc chương **FIDO2, passkey và sinh trắc học** trong module xác thực đa yếu tố. Nội dung là kiến thức an toàn thông tin tổng quát, không gắn với ngôn ngữ lập trình hay nhà cung cấp cụ thể.
+This lesson belongs to the **FIDO2, Passkeys, and Biometrics** chapter in the multi-factor authentication module. The content covers general information security principles, independent of any programming language or vendor.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vòng đời của **authenticator**, **WebAuthn credential** và **phiên đăng nhập**, đồng thời không nhầm ba đối tượng này với nhau.
-2. Giải thích cách passkey/khóa bảo mật dùng **private key để ký** và **public key tại relying party để xác minh**, cùng vai trò của **user presence (UP)** và **user verification (UV)**.
-3. Phân biệt **khóa bảo mật phần cứng**, **passkey gắn thiết bị** và **passkey có thể đồng bộ**, không suy luận chỉ từ hình dạng thiết bị.
-4. Xác định ranh giới khi thu hồi: xóa credential ở dịch vụ, xóa bản khóa ở thiết bị, quản trị tài khoản đồng bộ và thu hồi phiên hiện có.
-5. Lập runbook khi mất thiết bị theo các mức rủi ro: chỉ thất lạc, bị lấy cắp, mất máy đang mở khóa hoặc nghi tài khoản đồng bộ bị chiếm.
-6. Thiết kế quy trình **đăng ký dự phòng, thay thiết bị, khôi phục, quản trị và kiểm toán** tránh tạo đường bypass MFA.
-7. Phân tích tín hiệu **backup eligibility (BE)**, **backup state (BS)**, attestation và signature counter mà không gán cho chúng ý nghĩa vượt quá khả năng.
-8. Xây bài kiểm thử thu hồi có chứng cứ, bao phủ cả những credential đã đồng bộ và các phiên đăng nhập đã được cấp trước đó.
+1. Describe the lifecycles of **authenticator**, **WebAuthn credential**, and **login session**, without confusing the three entities.
+2. Explain how passkeys/security keys use a **private key to sign** and a **public key at the relying party to verify**, along with the roles of **user presence (UP)** and **user verification (UV)**.
+3. Distinguish **hardware security keys**, **device-bound passkeys**, and **syncable passkeys**, without inferring solely from device form factor.
+4. Define revocation boundaries: deleting credentials at the service, deleting key copies on devices, managing sync accounts, and revoking existing sessions.
+5. Build a runbook for device loss across risk tiers: merely misplaced, stolen, lost while unlocked, or suspected sync-account compromise.
+6. Design **backup enrollment, device replacement, recovery, governance, and auditing** workflows avoiding MFA bypass paths.
+7. Analyze **backup eligibility (BE)**, **backup state (BS)**, attestation, and signature counter signals without attributing capabilities beyond what they actually prove.
+8. Construct verifiable revocation tests covering synced credentials and previously issued login sessions.
 
-## 2. Trước hết: “khóa bảo mật” chỉ cái gì?
+## 2. First: What Does "Security Key" Refer To?
 
-Trong thảo luận MFA, từ *khóa* có thể chỉ hai đối tượng:
+In MFA discussions, the word *key* can refer to two things:
 
-- **Thiết bị khóa bảo mật** (*security key/authenticator*): một vật hoặc môi trường cung cấp khả năng xác thực, ví dụ thiết bị FIDO2 cắm USB/NFC hoặc authenticator tích hợp điện thoại.
-- **Khóa mật mã của credential**: cặp **private key/public key** được tạo để xác thực với một dịch vụ nhất định.
+- **Security key device (*security key/authenticator*):** a physical item or environment providing authentication capability, e.g., a USB/NFC FIDO2 device or a phone's built-in authenticator.
+- **Credential cryptographic key:** the **private key/public key** pair generated to authenticate to a given service.
 
-Với WebAuthn, dịch vụ xác thực (*relying party – RP*) thường lưu **credential ID**, **public key**, thông tin liên kết tài khoản và metadata cần thiết. **Private key** được giữ và sử dụng bởi authenticator hoặc hệ sinh thái quản lý passkey tương ứng.
+With WebAuthn, the authenticating service (*relying party – RP*) normally stores the **credential ID**, **public key**, account linkage info, and needed metadata. The **private key** is held and used by the authenticator or corresponding passkey-management ecosystem.
 
 ~~~text
-       Người dùng / authenticator                 Dịch vụ (RP)
-                    |                                 |
-          Tạo credential cho RP                        |
-          private key + public key                      |
-                    |--- public key, credential ID --->|
-                    |                                 | Lưu thông tin đăng ký
-                    |                                 |
-        Khi đăng nhập: ký thử thách                     |
-                    |<------ challenge mới ------------|
-                    |------- assertion có chữ ký ----->|
-                    |                                 | Kiểm tra khóa công khai,
-                    |                                 | challenge, RP, origin,
-                    |                                 | các cờ và chính sách
+       User / authenticator                         Service (RP)
+                |                                        |
+      Create credential for RP                           |
+      private key + public key                           |
+                |--- public key, credential ID --------->|
+                |                                        | Store registration info
+                |                                        |
+    At sign-in: sign challenge                           |
+                |<---------- fresh challenge ------------|
+                |----------- signed assertion ---------->|
+                |                                        | Verify public key,
+                |                                        | challenge, RP, origin,
+                |                                        | flags, and policies
 ~~~
 
-**Lưu ý:** có thể có nhiều credential khác nhau trong **một** authenticator, và một tài khoản dịch vụ có thể đăng ký **nhiều** authenticator. Với passkey được đồng bộ, **cùng một credential** có thể có bản sử dụng được trên nhiều thiết bị. Điều này khác với việc đăng ký nhiều credential độc lập.
+**Note:** multiple distinct credentials can exist inside **one** authenticator, and one service account can register **multiple** authenticators. With synced passkeys, **the same credential** can have usable copies across multiple devices. This differs from registering multiple independent credentials.
 
-### 2.1. Những từ dễ bị nhầm
+### 2.1. Easily Confused Terms
 
-| Thuật ngữ | Ý nghĩa | Không đồng nghĩa với |
+| Term | Meaning | Not Synonymous With |
 | --- | --- | --- |
-| **Authenticator** | Công cụ lưu/dùng credential và tạo bằng chứng | Một tài khoản người dùng |
-| **Credential ID** | Định danh credential để RP tìm đúng public key | Số sê-ri chắc chắn của thiết bị vật lý |
-| **Private key** | Thành phần mật mã cần bảo vệ và dùng ký | Mật khẩu hoặc mã OTP do RP cấp |
-| **Public key** | Thành phần RP dùng xác minh chữ ký | Bí mật phải giấu như private key |
-| **Passkey** | Credential đăng nhập dựa trên công nghệ FIDO/WebAuthn theo hệ sinh thái hỗ trợ | Mặc nhiên là khóa không thể đồng bộ |
-| **UP** | Có sự hiện diện/tương tác theo cơ chế authenticator | Đã xác minh PIN/sinh trắc |
-| **UV** | Authenticator đã xác minh người dùng cục bộ theo cơ chế được hỗ trợ | Thiết bị không có mã độc hoặc người dùng không thể bị lừa |
-| **Session/token** | Quyền truy cập được cấp sau khi xác thực | Credential WebAuthn còn tồn tại |
-| **Thu hồi ở RP** | Không chấp nhận một credential khi xác thực tài khoản đó | Xóa private key ở mọi thiết bị |
+| **Authenticator** | Tool storing/using credentials and creating evidence | A user account |
+| **Credential ID** | Credential identifier for RP to look up right public key | Definitive serial number of a physical device |
+| **Private key** | Cryptographic component to protect and use for signing | Password or OTP issued by RP |
+| **Public key** | Component RP uses to verify signatures | Secret that must be hidden like a private key |
+| **Passkey** | Login credential built on FIDO/WebAuthn in a supporting ecosystem | Automatically non-syncable key |
+| **UP** | Presence/interaction occurred per authenticator mechanism | PIN/biometrics verified |
+| **UV** | Authenticator verified user locally per supported mechanism | Device has no malware or user cannot be tricked |
+| **Session/token** | Access grant issued after authentication | Existing WebAuthn credential |
+| **Revocation at RP** | Refusing to accept a credential when authenticating that account | Deleting private keys across all devices |
 
-## 3. Vòng đời cần quản lý ở ba lớp
+## 3. Lifecycles Must Be Managed at Three Layers
 
-Thực tế có **ba vòng đời liên quan nhưng không trùng nhau**:
+In practice there are **three related yet non-overlapping lifecycles**:
 
-1. **Thiết bị/bộ xác thực:** mua hoặc cấp phát → khởi tạo → sử dụng → đổi chủ/mất/hỏng → xử lý khi ngừng dùng.
-2. **Credential tại dịch vụ:** đăng ký → kích hoạt → dùng → giám sát → thay thế/thu hồi → không còn được chấp nhận.
-3. **Phiên truy cập:** đăng nhập thành công → cấp session/token → sử dụng/step-up → hết hạn hoặc bị thu hồi.
+1. **Device/authenticator:** procure or issue → initialize → use → transfer ownership/lose/damage → decommission.
+2. **Credential at service:** register → activate → use → monitor → replace/revoke → no longer accepted.
+3. **Access session:** login succeeds → issue session/token → use/step-up → expire or revoke.
 
 ~~~text
-Thiết bị / authenticator
-  Cấp phát -> Khởi tạo -> Đang dùng -> Mất/Hỏng/Thay -> Hủy/Trả
-                 |            |
-                 v            v
-Credential ở relying party
-  Tạo & ràng buộc -> Active -> Suspended? -> Revoked/Removed
-                        |
-                        v
-Phiên đăng nhập
+Device / authenticator
+  Provision -> Initialize -> Active -> Lost/Damaged/Replaced -> Destroy/Return
+                  |            |
+                  v            v
+Credential at relying party
+  Create & bind -> Active -> Suspended? -> Revoked/Removed
+                       |
+                       v
+Login session
   Verified -> Session issued -> Active -> Expired/Revoked
 ~~~
 
-**Hệ quả:** thu hồi credential **không tự chứng minh** các session/token được cấp từ trước đã bị chấm dứt. Tương tự, xóa passkey khỏi một thiết bị **không tự chứng minh** RP đã từ chối credential đó hoặc các thiết bị đồng bộ khác cũng đã xóa bản sao.
+**Consequence:** revoking a credential **does not automatically prove** previously issued sessions/tokens were terminated. Likewise, deleting a passkey from one device **does not automatically prove** the RP rejected that credential or that other synced devices deleted their copies.
 
-### 3.1. Bảng phân trách nhiệm
+### 3.1. Responsibility Assignment Table
 
-| Đối tượng | Ai thường quản lý? | Tác vụ chính |
+| Asset | Who Normally Manages It? | Primary Tasks |
 | --- | --- | --- |
-| Tài khoản và WebAuthn credential được phép đăng nhập | RP/dịch vụ | Đăng ký, liên kết, kiểm tra, vô hiệu hóa/loại bỏ credential |
-| Private key gắn phần cứng | Authenticator/thiết bị hoặc đơn vị quản lý thiết bị | Bảo vệ khóa, khóa thiết bị, reset/xử lý vật lý khi thích hợp |
-| Passkey đồng bộ | Authenticator và nhà cung cấp hệ sinh thái đồng bộ | Phân phối/khôi phục bản credential theo cơ chế của nhà cung cấp |
-| Session, refresh token, trusted device state | RP, hệ thống quản lý phiên | Hết hạn, thu hồi, kiểm tra tác vụ nhạy cảm |
-| Thiết bị thuộc tổ chức | Đơn vị quản lý thiết bị/IT | Cấp phát, kiểm kê, báo mất, khóa/xóa quản lý nếu khả dụng |
+| Account and WebAuthn credentials allowed to sign in | RP/service | Register, bind, verify, disable/remove credentials |
+| Hardware-bound private key | Authenticator/device or device management team | Protect key, lock device, reset/dispose physically when appropriate |
+| Synced passkey | Authenticator and sync ecosystem provider | Distribute/recover credential copies per provider mechanisms |
+| Session, refresh token, trusted device state | RP, session management system | Expire, revoke, verify sensitive operations |
+| Organization-owned devices | Device management/IT team | Issue, inventory, report loss, remote lock/wipe if available |
 
-**Không có một thao tác “thu hồi tất cả” chung cho mọi hệ sinh thái.** Runbook cần chỉ rõ từng lớp và điều gì đã được xác minh.
+**There is no universal "revoke all" action across all ecosystems.** Runbooks must specify each layer and what was verified.
 
-## 4. Giai đoạn đăng ký: tạo đúng credential và ràng buộc đúng tài khoản
+## 4. Registration Phase: Creating the Right Credential and Binding the Right Account
 
-Một đăng ký WebAuthn an toàn thường gồm các bước khái niệm:
+Secure WebAuthn registration typically follows these conceptual steps:
 
-1. Người dùng truy cập dịch vụ qua **origin hợp lệ** và đã được xác minh đủ để thêm authenticator mới.
-2. RP phát hành một **challenge ngẫu nhiên, tươi mới**, chỉ dùng cho đăng ký này và gắn với tài khoản/quy trình cụ thể.
-3. Authenticator tạo credential tương ứng với **RP ID** và trả về dữ liệu đăng ký, public key cùng thông tin giao thức.
-4. RP kiểm tra challenge, origin, RP ID và dữ liệu đăng ký theo WebAuthn/policy; xác định yêu cầu **UV** hoặc **attestation** nếu có.
-5. RP lưu **credential ID, public key và metadata cần thiết**, ràng buộc với đúng tài khoản.
-6. Hệ thống thông báo có authenticator mới, lưu audit và cập nhật danh mục phương thức khôi phục.
+1. User visits service via a **valid origin** and is sufficiently authenticated to add a new authenticator.
+2. RP issues a **fresh, random challenge**, used only for this registration and bound to the specific account/workflow.
+3. Authenticator generates a credential matching the **RP ID** and returns registration data, public key, and protocol info.
+4. RP checks challenge, origin, RP ID, and registration data per WebAuthn/policy; checks **UV** or **attestation** requirements if any.
+5. RP stores **credential ID, public key, and required metadata**, bound to the exact account.
+6. System sends new-authenticator alert, logs audit record, and updates backup method inventory.
 
-**Không được thêm credential mới chỉ vì người dùng gửi lên một public key bất kỳ**. Bước enrollment phải kiểm tra đúng giao thức, nguồn yêu cầu và quyền người đăng ký.
+**Never add a new credential solely because a user submitted an arbitrary public key.** Enrollment must verify exact protocol compliance, request origin, and registrant authority.
 
-### 4.1. Thêm khóa mới là một thao tác nhạy cảm
+### 4.1. Adding a New Key Is a Sensitive Operation
 
-Nếu kẻ tấn công đã chiếm một session, họ có thể cố gắng **đăng ký khóa của chính mình**. Vì vậy RP nên cân nhắc:
+If an attacker already hijacked a session, they might try **registering their own key**. Therefore, the RP should consider:
 
-- Xác thực lại/step-up bằng phương thức đủ mạnh trước khi **thêm hoặc thay authenticator**.
-- Ghi rõ **tài khoản, loại thao tác và credential sắp thêm** trong luồng xác nhận.
-- Thông báo tới các kênh đã đăng ký, phát hiện thiết bị/địa điểm bất thường.
-- Giới hạn quyền helpdesk và đường recovery; dùng phê duyệt bổ sung cho tài khoản đặc quyền.
-- Không để cơ chế thêm credential trở thành cách **hạ cấp MFA**.
+- Re-authenticating/stepping up with a sufficiently strong method before **adding or replacing an authenticator**.
+- Clearly stating **account, action type, and credential being added** in confirmation flows.
+- Notifying registered channels, detecting unusual devices/locations.
+- Limiting helpdesk permissions and recovery paths; requiring additional approvals for privileged accounts.
+- Never letting the credential-addition mechanism become a way to **downgrade MFA**.
 
-### 4.2. Đăng ký khóa dự phòng trước khi có sự cố
+### 4.2. Register Backup Keys Before an Incident Happens
 
-Một thiết kế thực tế là cho người dùng đăng ký **ít nhất một phương thức dự phòng mạnh, độc lập ở mức phù hợp**, chẳng hạn:
+A practical design lets users register **at least one strong, suitably independent backup method**, such as:
 
-- Khóa bảo mật phần cứng thứ hai cất ở nơi được bảo vệ.
-- Một passkey hoặc authenticator khác được đăng ký với cùng tài khoản sau xác minh thích hợp.
-- Một quy trình phục hồi được phê duyệt, có kiểm toán, khi không còn bất kỳ authenticator nào.
+- A second hardware security key stored in a protected location.
+- Another passkey or authenticator registered to the same account after proper verification.
+- An approved, audited recovery workflow when no authenticator remains.
 
-**Không mặc định** passkey cùng tài khoản đồng bộ trên ba thiết bị là ba credential độc lập. Nó có thể là **một credential có nhiều bản sử dụng**. Nếu mục tiêu là khả năng dự phòng trước sự cố tài khoản đồng bộ, cần xem **phụ thuộc chung** chứ không chỉ đếm số thiết bị.
+**Do not assume** a passkey on the same account synced across three devices equals three independent credentials. It may be **one credential with multiple usable copies**. If the goal is redundancy against sync-account incidents, look at **shared dependencies** rather than merely counting devices.
 
-## 5. Ba mô hình cần phân biệt: khóa rời, passkey gắn thiết bị, passkey đồng bộ
+## 5. Three Models to Distinguish: Roaming Key, Device-Bound Passkey, Synced Passkey
 
-| Đặc điểm | Khóa bảo mật rời | Credential gắn thiết bị | Passkey đồng bộ |
+| Property | Roaming Security Key | Device-Bound Credential | Synced Passkey |
 | --- | --- | --- | --- |
-| **Ví dụ dạng sử dụng** | USB/NFC/BLE security key | Authenticator nền tảng hoặc phần cứng quản lý | Passkey manager/hệ sinh thái đồng bộ |
-| **Private key** | Thường được bảo vệ tại khóa rời | Được ràng buộc với thiết bị/authenticator tương ứng | Có thể được phân phối/khôi phục theo chính sách nhà cung cấp |
-| **Khi đổi máy** | Có thể tiếp tục dùng khóa rời nếu tương thích | Thường cần đăng ký credential mới hoặc quy trình chuyển theo hỗ trợ | Có thể xuất hiện trên máy mới sau đồng bộ |
-| **Khi mất một thiết bị** | Cần xác định những credential đăng ký trên khóa đó | Thu hồi credential liên quan | Cần đánh giá cả bản sao khác và tài khoản đồng bộ |
-| **Thu hồi riêng một thiết bị** | Thường khả thi bằng thu hồi các credential độc lập đã đăng ký trên khóa | Tùy RP quản lý credential riêng | Không thể mặc định thu hồi riêng một bản copy của cùng credential chỉ từ RP |
-| **Ưu điểm** | Có thể tách vật lý khỏi máy đăng nhập, hỗ trợ kiểm soát vật lý | Có thể gắn với kiểm soát thiết bị rõ ràng | Thuận tiện và phục hồi tốt khi mất máy |
-| **Rủi ro cần xem** | Mất khóa, PIN, backup, quản lý cấp phát | Thiết bị bị chiếm, quyền sử dụng khóa, phục hồi | Tài khoản đồng bộ, thêm thiết bị, khôi phục, nhiều bản khóa |
+| **Usage form example** | USB/NFC/BLE security key | Platform authenticator or managed hardware | Passkey manager / sync ecosystem |
+| **Private key** | Usually protected on the roaming key | Bound to corresponding device/authenticator | Can be distributed/recovered per provider policy |
+| **When changing machines** | Can continue using roaming key if compatible | Usually needs registering new credential or supported transfer flow | Can appear on new machine after sync |
+| **When losing one device** | Identify credentials registered on that key | Revoke affected credential | Assess other copies and sync account as well |
+| **Revoking one device individually** | Usually feasible by revoking independent credentials registered on that key | Depends on RP managing separate credentials | Cannot by default revoke a single copy of the same credential from RP alone |
+| **Advantages** | Physically separable from login machine, supports physical control | Can tie clearly to device controls | Convenient and recovers smoothly on device loss |
+| **Risks to examine** | Key loss, PIN, backup, provisioning governance | Device compromise, key-use permissions, recovery | Sync account, adding devices, recovery, multiple key copies |
 
-Đây là **mô hình phân tích**, không phải phân loại tuyệt đối theo hình thức. Một *platform authenticator* không mặc nhiên đồng bộ; một khóa vật lý không mặc nhiên đáp ứng tất cả chính sách UV; và một passkey có thể đồng bộ không tự đồng nghĩa private key đã lộ ra công khai.
+This is an **analytical model**, not an absolute classification by form factor. A *platform authenticator* does not automatically sync; a physical key does not automatically meet all UV policies; and a syncable passkey does not mean the private key is exposed publicly.
 
-### 5.1. Hai khái niệm dễ trộn lẫn
+### 5.1. Two Concepts Easily Confused
 
-**Passkey đồng bộ:** cùng credential có thể được dùng ở nhiều thiết bị nhờ cơ chế của hệ sinh thái quản lý credential.
+**Synced passkey:** the same credential can be used across multiple devices via the credential ecosystem's mechanism.
 
-**Xác thực liên thiết bị (*cross-device authentication*):** máy tính đang đăng nhập yêu cầu một điện thoại/thiết bị khác **thực hiện xác thực từ xa trong phiên đó**. Cơ chế này có thể sử dụng QR, xác nhận khoảng cách và kết nối bảo vệ theo nền tảng; **không đồng nghĩa** private key được sao chép sang máy tính.
+**Cross-device authentication:** a computer signing in asks a phone/other device to **perform remote authentication for that session**. This mechanism may use QR codes, proximity confirmation, and platform-protected connections; it **is not synonymous** with copying private keys onto the computer.
 
 ~~~text
-A. Đồng bộ credential
- Điện thoại [credential K] <--- nhà cung cấp đồng bộ ---> Máy tính bảng [K]
+A. Credential syncing
+ Phone [credential K] <--- sync provider ---> Tablet [K]
 
-B. Xác thực liên thiết bị
- Máy tính [khởi tạo đăng nhập] <--- luồng xác thực ---> Điện thoại [giữ K và ký]
- Máy tính không nhất thiết nhận bản sao private key
+B. Cross-device authentication
+ Computer [starts login] <--- auth flow ---> Phone [holds K and signs]
+ Computer does not necessarily receive a private key copy
 ~~~
 
-Một user có thể trải nghiệm “dùng passkey từ điện thoại trên máy tính” ở cả hai tình huống, nhưng **ranh giới lưu khóa và thu hồi khác nhau**.
+A user may experience "using a phone passkey on a computer" in both cases, yet **key storage and revocation boundaries differ**.
 
-## 6. Tín hiệu backup eligibility và backup state: dùng đúng ý nghĩa
+## 6. Backup Eligibility and Backup State Signals: Use Meaning Accurately
 
-WebAuthn có các cờ liên quan đến **backup eligibility (BE)** và **backup state (BS)** trong dữ liệu authenticator phù hợp với đặc tả. Về mặt khái niệm:
+WebAuthn includes flags related to **backup eligibility (BE)** and **backup state (BS)** in authenticator data per specification. Conceptually:
 
-- **BE:** credential **có thuộc loại đủ điều kiện được sao lưu/đồng bộ** hay không theo thông tin mà authenticator báo.
-- **BS:** authenticator báo credential **đang ở trạng thái được backup** tại thời điểm được phản ánh.
+- **BE:** whether the credential **belongs to a type eligible to be backed up/synced** per authenticator-reported info.
+- **BS:** whether the authenticator reports the credential **is currently backed up** at the reflected moment.
 
-Những tín hiệu này giúp RP hiểu thêm đặc tính credential, nhưng **không thể xem chúng là danh sách thiết bị đang giữ private key**.
+These signals help the RP understand credential properties better, yet **cannot be treated as a list of devices holding private keys**.
 
-| Quan sát | Có thể gợi ý | Không chứng minh |
+| Observation | May Suggest | Does Not Prove |
+|---|---|---|
+| BE = 0 | Credential reported ineligible for backup under that mechanism | Whole system/device immune to all attacks |
+| BE = 1 | Credential reported capable of backup | Copies actually exist on another device |
+| BS = 1 | Authenticator reports backed-up state | Exact number of copies or which devices hold them |
+| BS = 0 | Not currently reported in backed-up state | Credential will never be backed up |
+
+Valid values and BE/BS relationships must be interpreted per specification; check consistency when processing assertions and never accept arbitrary client-declared data. Systems may apply risk policies based on credential type, yet **these two flags alone are insufficient to confirm "the key sits on exactly one company-managed device."**
+
+### 6.1. What Can Attestation Support?
+
+In contexts requiring authenticator governance, **attestation** can help the RP inspect authenticator attributes or types when valid evidence and trust chains exist. However:
+
+- Attestation is not enabled or supported by default across all browser/device policies.
+- **AAGUID** usually identifies authenticator type/model, **not a unique serial number of each individual device**.
+- Attestation does not prove the account owner is the person holding the device in every session.
+- Collecting device fingerprints/attestation must weigh privacy, availability, and organizational policy.
+
+For policies mandating non-syncable keys or managed devices, one must **combine** allowed authenticator types, suitable attestation mechanisms, device management, and enrollment policies; avoid over-attributing device-control power to a single metadata field.
+
+## 7. During Use: Verify Assertions, Not Just "Sign-In Succeeded"
+
+An RP implementing WebAuthn must verify assertions per protocol and policy, covering core elements:
+
+1. **Credential ID** linked to the account or valid account-resolution process.
+2. **Fresh challenge** issued by RP, matching session/request, unexpired, and never reused.
+3. **RP ID hash** and **origin** matching the permitted service.
+4. **Signature** valid under registered public key, covering exact protected data.
+5. **User presence (UP)** and **user verification (UV)** when required by policy.
+6. Supplemental fields like **user handle**, backup flags, signature counter, and other credential policies when applicable.
+7. Credential state at the RP remains **active/permitted**.
+
+**Do not rewrite cryptographic protocols from scratch just from diagrams.** Production products should use vetted WebAuthn verification libraries implementing conditions per active specs/policies.
+
+### 7.1. Biometrics Unlock Credentials Without Replacing Public Keys
+
+In many passkey deployments, fingerprint/face or PIN is the **local user verification (UV)** mechanism authorizing the authenticator to use the private key. The RP typically checks protocol/UV evidence and **does not need raw fingerprint samples or facial photos** to verify WebAuthn.
+
+Two separate issues:
+
+- **UP** indicates appropriate presence/interaction, not that PIN/biometrics were checked.
+- **UV** indicates the authenticator verified the user locally, yet does not prove the device is malware-free or post-login sessions are unhijacked.
+
+### 7.2. Signature Counters and Synced Passkeys
+
+Some authenticators use a **signature counter** to help detect cloned credentials or inconsistent usage. However, with syncable passkeys or authenticators setting counters to 0/static values, counter values may **not reliably distinguish which device signed**.
+
+Therefore:
+
+- Do not claim "counter did not increment = key definitely stolen."
+- Do not claim "counter increments steadily = definitely only one private key copy."
+- When anomalies occur, combine authentication history, credential attributes, and risk signals.
+- Never use signature counters as a **per-copy revocation mechanism for synced passkeys**.
+
+## 8. Inventory: Which Credentials Does the Account Have?
+
+Security management UIs should let users or authorized admins see:
+
+| Suggested Field | Utility Value | Limitation |
 | --- | --- | --- |
-| BE = 0 | Credential được báo không đủ điều kiện backup theo cơ chế đó | Toàn bộ hệ thống/thiết bị miễn nhiễm mọi tấn công |
-| BE = 1 | Credential được báo có khả năng backup | Đã thực sự tồn tại bản sao trên thiết bị khác |
-| BS = 1 | Authenticator báo trạng thái backup | Có chính xác bao nhiêu bản sao, đang ở thiết bị nào |
-| BS = 0 | Chưa được báo ở trạng thái backup | Credential sẽ không bao giờ được backup |
+| User-chosen friendly name | "Backup key in safe," "Personal phone" | Can be inaccurate or outdated after device swaps |
+| Registration date | Cross-reference with enrollment event | Does not prove where device currently is |
+| Last used date | Helps spot unused credentials | For synced copies, cannot tell which physical copy |
+| Authenticator type/attributes per proper metadata | Match against policy | Does not imply device uniqueness |
+| BE/BS when available | Shows backup/sync signal | Does not list number of copies/devices |
+| Credential status | Active, revoked, removed | Differs from current session status |
+| Backup methods | Prevents lockout on key loss | Recovery paths must remain controlled |
 
-Giá trị hợp lệ và quan hệ giữa BE/BS phải được diễn giải theo đặc tả; kiểm tra cả tính nhất quán khi xử lý assertion, không chấp nhận dữ liệu tùy tiện do client tự khai. Một số hệ thống có thể áp dụng chính sách rủi ro dựa trên loại credential, nhưng **chỉ riêng hai cờ này không đủ để xác nhận “khóa nằm trên đúng một thiết bị do công ty quản lý”**.
+Never need—and never should—display **private keys**. Credential IDs or technical identifiers put into logs/UI must follow personal data and security policies.
 
-### 6.1. Attestation có thể hỗ trợ điều gì?
+### 8.1. Do Not Over-Trust Device Names
 
-Trong những bối cảnh cần quản trị authenticator, **attestation** có thể giúp RP kiểm tra thuộc tính hoặc loại authenticator khi có bằng chứng và chuỗi tin cậy phù hợp. Tuy nhiên:
+A user may name a credential "USB Key A" and later sync it across multiple machines. The display name is merely a **management label**. A sign-in with a synced passkey may not give the RP enough evidence to know **which physical device** used the private key.
 
-- Attestation không mặc nhiên bật hoặc được hỗ trợ theo chính sách của mọi trình duyệt/thiết bị.
-- **AAGUID** thường giúp nhận biết loại/mẫu authenticator, **không phải số sê-ri duy nhất của từng thiết bị**.
-- Attestation không tự chứng minh người chủ tài khoản là người đang cầm thiết bị ở mọi phiên.
-- Việc thu thập dấu vết thiết bị/attestation phải cân nhắc quyền riêng tư, tính sẵn dùng và chính sách tổ chức.
+## 9. Device Loss: Classify the Situation Before Acting
 
-Đối với chính sách bắt buộc khóa không đồng bộ hoặc thiết bị được quản lý, cần **kết hợp** loại authenticator được phép, cơ chế attestation phù hợp, quản lý thiết bị và chính sách enrollment; không gán khả năng kiểm soát thiết bị quá mức cho một trường metadata.
+Not all "lost key" scenarios carry equal risk:
 
-## 7. Trong lúc sử dụng: xác minh assertion, không chỉ thấy “đăng nhập thành công”
+| Situation | Primary Risk | Priority Action |
+|---|---|---|
+| Misplaced roaming security key with PIN/UV | Finder has device, though may not be able to use it | Assess protection level, revoke credential at RP, and replace |
+| Lost roaming key without UV or with weak fallback | Potential key use if needed access exists | Revoke early, check combined/dependent methods |
+| Lost phone that is locked, sync account not suspected exposed | Physical access risk and device-bound credentials | Lock/manage device if possible, assess revocation per threat model |
+| Lost phone while unlocked or suspected compromised | Authenticator and sessions may be abused | Revoke sessions, inventory credentials, revoke/recover urgently |
+| Passkey sync account suspected compromised | Credential copies may exist on other authorized devices | Secure sync account, revoke credentials at affected RPs |
+| Lost one machine in sync ecosystem, other copies safe | Can still sign in from other machines | Check lost machine state and sync permissions, decide whether to revoke credential |
+| Lost all registered authenticators | Risk of losing access or recovery abuse | Approved identity recovery workflow, never skip checks |
 
-Một RP triển khai WebAuthn cần kiểm tra assertion theo giao thức và policy, bao gồm những nội dung cốt lõi:
+**Do not claim absolute safety just because a phone has a passcode**, nor assume anyone finding a machine can immediately use private keys. Evaluation must weigh whether the device is locked or open, UV conditions, key protection, active sessions, and signs of intrusion.
 
-1. **Credential ID** liên kết với tài khoản hoặc quá trình xác định tài khoản đúng.
-2. **Challenge mới** do RP phát hành, đúng phiên/yêu cầu, còn hiệu lực và không bị dùng lại.
-3. **RP ID hash** và **origin** phù hợp với dịch vụ được phép.
-4. **Chữ ký** hợp lệ theo public key đã đăng ký, với đúng dữ liệu được bảo vệ.
-5. **User presence (UP)** và **user verification (UV)** khi chính sách yêu cầu.
-6. Những trường bổ sung như **user handle**, backup flags, signature counter và các chính sách kiểm soát credential khác khi áp dụng.
-7. Trạng thái credential tại RP còn **active/được phép dùng**.
+## 10. Runbook When a Security Key or Passkey Device Is Lost
 
-**Không tự viết lại giao thức mật mã chỉ từ sơ đồ**. Các sản phẩm thực tế nên sử dụng thư viện xác minh WebAuthn được kiểm thử và triển khai các điều kiện theo đặc tả/phiên bản chính sách đang áp dụng.
+### Phase A — Confirm and Scope
 
-### 7.1. Sinh trắc học mở khóa credential nhưng không thay public key
+1. **Identify account, RPs/services, lost device, and timestamp.** For a key used across multiple services, list all affected RPs.
+2. Classify the incident: misplaced with unknown holder, theft, unlocked machine, suspected malware, or suspected sync-account compromise.
+3. Use a **remaining trusted device and channel** to manage accounts; if the lost device is suspected compromised, stop using it to enter new secrets.
+4. Inspect recent login activity, newly added authenticators, and critical account changes.
 
-Trong nhiều triển khai passkey, vân tay/khuôn mặt hoặc PIN là cơ chế **xác minh người dùng cục bộ (UV)** để authenticator cho phép dùng private key. RP thường kiểm tra bằng chứng giao thức/UV, chứ **không cần nhận mẫu vân tay hay ảnh khuôn mặt thô** để xác minh WebAuthn.
+### Phase B — Block Unwanted Authentication Access
 
-Hai vấn đề riêng:
+5. Open sign-in method management at **each RP** and identify the exact affected credential.
+6. **Disable or remove the affected credential** using RP-provided controls. For a roaming key holding credentials across multiple RPs, process **every affected RP**; never assume deleting it on service A revokes access on service B.
+7. If the account has **synced passkeys**, understand that revoking a credential at one RP stops **all copies sharing that credential** from signing in to that RP; yet it does not necessarily delete copies from devices or the sync provider.
+8. When needed, **revoke previously issued sessions/tokens and trusted devices**; audit sensitive operations after the suspected loss time.
+9. If sync-account intrusion is suspected, secure/recover that account itself and audit newly added devices. **Securing the sync account and revoking credentials at RPs are complementary flows.**
 
-- **UP** biểu thị sự hiện diện/tương tác phù hợp, không có nghĩa PIN/sinh trắc đã được kiểm tra.
-- **UV** biểu thị authenticator đã xác minh người dùng cục bộ, nhưng không tự chứng minh thiết bị không có mã độc hoặc phiên sau đăng nhập không bị chiếm.
+### Phase C — Restore Legitimate Access
 
-### 7.2. Signature counter và passkey đồng bộ
+10. Sign in with a **registered backup authenticator**, if present and permitted.
+11. If no authenticators remain, use a **risk-commensurate verified recovery workflow**, rather than relying on an uncontrolled email/support agent to disable MFA.
+12. Create and register **new credentials** after verifying the user. For device-bound, this is usually a new credential; for sync ecosystems, re-check copy management and authorized devices.
+13. Test a legitimate sign-in, confirm the old credential **is no longer accepted by the RP**, and check sessions and account privileges.
+14. Log audit records, incident notifications, and update backup method inventories.
 
-Một số authenticator sử dụng **signature counter** để hỗ trợ phát hiện trường hợp credential được nhân bản hoặc sử dụng không nhất quán. Tuy nhiên, với passkey có thể đồng bộ hoặc những authenticator đặt counter bằng 0/không tăng, giá trị counter có thể **không cho phép phân biệt đáng tin cậy thiết bị nào đã ký**.
+**Distinguish clearly:** "clicked Remove" is not enough proof that all risks are resolved. Verify the **RP rejects the revoked credential**, while reviewing sessions that existed prior to revocation.
 
-Vì vậy:
+### 10.1. Why Not Just Change the Password?
 
-- Không khẳng định “counter không tăng = chắc chắn khóa bị đánh cắp”.
-- Không khẳng định “counter tăng đều = chắc chắn chỉ có một bản private key”.
-- Khi có bất thường, cần kết hợp lịch sử xác thực, thuộc tính credential và tín hiệu rủi ro.
-- Không dùng signature counter làm **cơ chế thu hồi riêng từng bản sao passkey đồng bộ**.
+A FIDO/WebAuthn credential is verified by the RP via **public key**, independent of whether the user just changed their password on the same service. If the old credential remains active, **changing the password does not automatically revoke that credential's login right**. Conversely, revoking the credential alone does not necessarily kill **previously issued sessions**.
 
-## 8. Kiểm kê: tài khoản có những credential nào?
+## 11. Revocation Boundaries: RP Blocks Credentials, Yet Cannot Delete Every Key Copy
 
-Giao diện quản lý bảo mật nên giúp người dùng hoặc quản trị viên được cấp quyền thấy:
-
-| Trường gợi ý | Giá trị sử dụng | Hạn chế |
-| --- | --- | --- |
-| Tên dễ nhận biết do người dùng đặt | “Khóa dự phòng ở két”, “Điện thoại cá nhân” | Có thể sai hoặc chưa được cập nhật khi đổi thiết bị |
-| Ngày đăng ký | Đối chiếu với sự kiện enrollment | Không chứng minh thiết bị hiện ở đâu |
-| Lần sử dụng gần nhất | Hỗ trợ nhận biết credential không dùng | Với bản đồng bộ, không biết chắc bản sao vật lý nào |
-| Loại/đặc tính authenticator theo metadata phù hợp | Đối chiếu policy | Không suy ra tính duy nhất thiết bị |
-| BE/BS khi khả dụng | Biết tín hiệu backup/sync | Không liệt kê số bản sao/thiết bị |
-| Trạng thái credential | Active, revoked, removed | Khác trạng thái session hiện tại |
-| Phương thức dự phòng | Tránh khóa tài khoản khi mất khóa | Cần kiểm soát đường recovery |
-
-Không cần và không nên hiển thị **private key**. Credential ID hoặc các identifier kỹ thuật nếu đưa vào log/UI phải được xử lý theo chính sách dữ liệu cá nhân và bảo mật.
-
-### 8.1. Không tự tin quá mức với tên thiết bị
-
-Người dùng có thể đặt tên “Khóa USB A” rồi sau đó credential lại được đồng bộ sang nhiều máy. Tên hiển thị chỉ là **nhãn quản lý**. Một lượt đăng nhập bởi passkey đồng bộ có thể không cung cấp đủ bằng chứng để RP biết **thiết bị vật lý nào** đã sử dụng private key.
-
-## 9. Mất thiết bị: phân loại tình huống trước khi hành động
-
-Không phải mọi trường hợp “mất khóa” có cùng mức nguy cơ:
-
-| Tình huống | Rủi ro trọng tâm | Hành động ưu tiên |
-| --- | --- | --- |
-| Làm thất lạc khóa bảo mật rời có PIN/UV | Người nhặt có thiết bị nhưng có thể chưa dùng được | Đánh giá mức bảo vệ, thu hồi credential ở RP và thay thế |
-| Mất khóa rời không có UV hoặc fallback yếu | Khả năng dùng khóa nếu có quyền truy cập cần thiết | Thu hồi sớm, kiểm tra phương thức kết hợp/phụ thuộc |
-| Điện thoại mất nhưng đang khóa, không nghi tài khoản sync bị lộ | Rủi ro truy cập vật lý và credential gắn máy | Khóa/quản lý thiết bị nếu khả dụng, đánh giá thu hồi theo threat model |
-| Điện thoại mất khi đang mở khóa hoặc nghi bị chiếm | Authenticator và session có thể bị sử dụng trái phép | Thu hồi phiên, kiểm kê credential, thu hồi/khôi phục theo mức khẩn cấp |
-| Tài khoản đồng bộ passkey bị nghi chiếm | Có thể có bản credential trên thiết bị khác đã được cấp quyền | Bảo vệ tài khoản đồng bộ, thu hồi credential tại các RP bị ảnh hưởng |
-| Mất một máy trong hệ sinh thái đồng bộ, bản sao khác còn an toàn | Có thể vẫn đăng nhập từ máy khác | Kiểm tra tình trạng máy mất và quyền đồng bộ, quyết định có thu hồi credential hay không |
-| Mất tất cả authenticator đã đăng ký | Có nguy cơ mất quyền truy cập hoặc bị lợi dụng recovery | Quy trình khôi phục danh tính được phê duyệt, không bỏ qua kiểm tra |
-
-**Không khẳng định chỉ vì điện thoại còn passcode là an toàn tuyệt đối**, nhưng cũng không mặc định bất kỳ ai nhặt được máy đều sử dụng được private key. Đánh giá phải xét thiết bị đang khóa hay mở, điều kiện UV, bảo vệ khóa, session hiện có và bằng chứng xâm nhập.
-
-## 10. Runbook khi mất khóa bảo mật hoặc thiết bị chứa passkey
-
-### Giai đoạn A — Xác nhận và khoanh vùng
-
-1. **Xác định tài khoản, RP/dịch vụ, thiết bị bị mất và thời điểm**. Với một khóa dùng trên nhiều dịch vụ, lập danh sách các RP liên quan.
-2. Phân loại sự cố: thất lạc chưa rõ ai giữ, trộm cắp, máy đang mở khóa, nghi mã độc hoặc nghi tài khoản đồng bộ bị chiếm.
-3. Dùng **thiết bị và kênh đáng tin còn lại** để quản lý tài khoản; nếu nghi thiết bị mất đã bị kiểm soát, không tiếp tục dùng nó để nhập bí mật mới.
-4. Kiểm tra hoạt động đăng nhập gần đây, authenticator mới được thêm và các thay đổi tài khoản quan trọng.
-
-### Giai đoạn B — Chặn quyền xác thực không mong muốn
-
-5. Vào mục quản lý phương thức đăng nhập tại **từng RP** và xác định chính xác credential liên quan.
-6. **Vô hiệu hóa hoặc loại bỏ credential** bị ảnh hưởng theo chức năng được RP cung cấp. Với khóa rời chứa nhiều credential cho nhiều RP, cần xử lý **mỗi RP có liên quan**; không có giả định một cú xóa ở dịch vụ A sẽ thu hồi quyền tại dịch vụ B.
-7. Nếu tài khoản có **passkey đồng bộ**, hiểu rằng thu hồi credential tại một RP sẽ làm **mọi bản sao dùng chung credential đó** không đăng nhập được vào chính RP này; nhưng không nhất thiết xóa bản sao khỏi thiết bị hoặc nhà cung cấp đồng bộ.
-8. Khi cần, **thu hồi session/token và thiết bị tin cậy** đã cấp trước đó; kiểm tra các tác vụ nhạy cảm sau thời điểm nghi mất.
-9. Nếu nghi tài khoản đồng bộ bị xâm nhập, bảo vệ/khôi phục chính tài khoản đó và kiểm tra thiết bị mới đã được thêm. **Bảo vệ tài khoản đồng bộ và thu hồi credential ở RP là hai luồng bổ sung nhau**.
-
-### Giai đoạn C — Phục hồi truy cập hợp lệ
-
-10. Đăng nhập bằng **authenticator dự phòng đã đăng ký**, nếu có và được phép.
-11. Nếu không còn authenticator, sử dụng **quy trình recovery có xác minh tương ứng mức rủi ro**, không dựa vào một email/hỗ trợ viên thiếu kiểm soát để tắt MFA.
-12. Tạo và đăng ký **credential mới** sau khi xác minh người dùng. Với device-bound, thường là một credential mới; với hệ sinh thái đồng bộ, kiểm tra lại cơ chế quản lý bản sao và thiết bị được phép.
-13. Thử một lượt đăng nhập hợp lệ, xác nhận credential cũ **không còn được RP chấp nhận**, kiểm tra session và quyền tài khoản.
-14. Lưu audit, thông báo sự cố và cập nhật danh sách phương thức dự phòng.
-
-**Cần phân biệt:** “đã bấm Remove” không phải bằng chứng đủ rằng mọi rủi ro đã được xử lý. Phải kiểm tra **RP từ chối credential đã thu hồi**, đồng thời xem xét session tồn tại trước khi thu hồi.
-
-### 10.1. Vì sao không chỉ thay mật khẩu?
-
-Một credential FIDO/WebAuthn được RP xác minh bằng **public key**, không phụ thuộc việc người dùng vừa thay mật khẩu ở cùng dịch vụ. Nếu credential cũ vẫn ở trạng thái active, **đổi mật khẩu không tự thu hồi quyền dùng credential đó**. Ngược lại, chỉ thu hồi credential cũng không nhất thiết hủy **phiên đã được cấp trước đó**.
-
-## 11. Ranh giới thu hồi: RP chặn credential, nhưng không xóa được mọi bản khóa
-
-Đây là khác biệt quan trọng nhất giữa quản lý passkey ở ứng dụng và quản lý thiết bị:
+This is the most important distinction between managing passkeys in applications and managing devices:
 
 ~~~text
-       RP: Dịch vụ A
+       RP: Service A
        ┌─────────────────────────────┐
-       │ Credential ID = C          │
-       │ Public key = P             │
-       │ Trạng thái = REVOKED       │
+       │ Credential ID = C           │
+       │ Public key = P              │
+       │ Status = REVOKED            │
        └─────────────────────────────┘
                   |
-                  | Mọi assertion dùng C không còn
-                  | được dịch vụ A chấp nhận
+                  | Any assertion using C is no longer
+                  | accepted by Service A
                   v
-    Thiết bị 1 [private key C]      Thiết bị 2 [bản đồng bộ C]
-         (có thể vẫn lưu)               (có thể vẫn lưu)
+    Device 1 [private key C]       Device 2 [synced copy C]
+        (may still store)              (may still store)
                   \                       /
-                   \___ Nhà cung cấp sync /
-                        có lifecycle riêng
+                   \___ Sync provider ___/
+                     has its own lifecycle
 ~~~
 
-**Thu hồi ở RP** là một quyết định **không chấp nhận credential** khi xác thực với dịch vụ đó. Nó thường không thể bắt buộc mọi phần mềm, khóa phần cứng hoặc hệ thống đồng bộ **xóa ngay private key** ở tất cả thiết bị.
+**Revocation at the RP** is a decision **not to accept a credential** when authenticating to that service. It generally cannot force all software, hardware keys, or sync systems to **immediately wipe private keys** across all devices.
 
-### 11.1. Khi passkey được đồng bộ, có thể thu hồi riêng một bản sao không?
+### 11.1. When Passkeys Sync, Can One Copy Be Revoked Individually?
 
-Giả sử cùng passkey **C** được đồng bộ sang điện thoại A và máy tính bảng B. Nếu cả hai tạo assertion hợp lệ dựa trên **cùng credential C**, RP thường **không có định danh mật mã riêng của từng bản sao vật lý** để chỉ từ đó nói “từ chối A nhưng tiếp tục tin C trên B”.
+Suppose the same passkey **C** synced to phone A and tablet B. If both generate valid assertions based on **the same credential C**, the RP usually **lacks a distinct cryptographic identifier for each physical copy** to say "reject A yet keep trusting C on B."
 
-Do đó:
+Therefore:
 
-- **Thu hồi C tại RP** → các bản sao C không còn được dùng để đăng nhập vào RP đó.
-- **Xóa C khỏi A** → chưa chứng minh bản sao trên B hay dịch vụ đồng bộ đã bị xóa.
-- **Gỡ A khỏi tài khoản đồng bộ** → không tự đồng nghĩa RP đã thu hồi credential C.
-- **Muốn giữ quyền đăng nhập chỉ trên B** → thường cần đăng ký **credential độc lập mới** theo quy trình phù hợp rồi thu hồi credential C cũ; không giả định có thể “thu hồi một bản C” nếu RP không có cơ chế phân biệt đó.
+- **Revoke C at RP** → no copy of C can sign in to that RP anymore.
+- **Delete C from A** → does not prove copies on B or in the sync service were deleted.
+- **Remove A from sync account** → does not automatically mean the RP revoked credential C.
+- **To keep login access only on B** → usually requires registering a **new independent credential** via an appropriate flow, then revoking old credential C; do not assume you can "revoke one copy of C" if the RP lacks a mechanism to distinguish copies.
 
-Một số nhà cung cấp có khả năng quản lý thiết bị/bản sao ở phía hệ sinh thái của họ, nhưng đây là **quyền quản lý của bên cung cấp**, không phải quyền thu hồi tùy ý mà mọi RP có thể thực hiện qua WebAuthn.
+Some providers offer device/copy management on their ecosystem side, yet that is **provider-side governance**, not arbitrary per-copy revocation any RP can invoke via WebAuthn.
 
-### 11.2. Một khóa vật lý có thể dùng cho nhiều dịch vụ
+### 11.2. One Physical Key Can Serve Multiple Services
 
-Nếu một khóa phần cứng đã đăng ký credential riêng tại ba dịch vụ, việc thu hồi credential tại **dịch vụ A không xóa quyền ở B và C**. Khi khóa mất, cần:
+If a hardware key registered distinct credentials at three services, revoking the credential at **service A does not remove access at B and C**. When the key is lost:
 
-- Liệt kê dịch vụ có credential trên khóa đó nếu có hồ sơ quản lý.
-- Thu hồi hoặc xử lý rủi ro tại **từng dịch vụ** theo chính sách.
-- Kiểm tra riêng các tài khoản/phiên đã hoạt động.
-- Nếu là thiết bị thuộc tổ chức, cập nhật kiểm kê vật lý và trạng thái xử lý/khai báo mất.
+- List services holding credentials on that key if an inventory record exists.
+- Revoke or mitigate risk at **each service** per policy.
+- Check active accounts/sessions separately.
+- If organization-owned, update physical inventory and loss-reporting status.
 
-Đây là lý do nên kiểm kê **quan hệ thiết bị – tài khoản – RP – credential**, không chỉ lưu tên “USB key 01”.
+This is why you should inventory **device – account – RP – credential relationships**, not merely record "USB key 01."
 
-## 12. Xóa passkey ở thiết bị, xóa ở RP và xóa tài khoản đồng bộ
+## 12. Deleting Passkeys on Device, at RP, and Deleting Sync Accounts
 
-| Hành động | Có thể đạt được | Điều **không được mặc định** |
+| Action | What It Can Achieve | What **Must Not Be Assumed** |
 | --- | --- | --- |
-| Xóa passkey khỏi một thiết bị | Gỡ bản lưu/khả năng sử dụng trên thiết bị đó theo cơ chế nhà cung cấp | Mọi bản sync đã bị xóa; RP đã từ chối credential |
-| Xóa passkey khỏi trình quản lý đồng bộ | Xử lý credential trong phạm vi dịch vụ quản lý tương ứng | RP tự xóa public key/credential ID hoặc session |
-| Remove/Revoke credential tại RP | RP ngừng chấp nhận credential đó theo trạng thái thực thi | Private key đã biến mất khỏi mọi thiết bị |
-| Thu hồi session/token | Ngừng quyền sử dụng phiên/token tương ứng | Credential WebAuthn không còn được dùng đăng nhập mới |
-| Khóa tài khoản đồng bộ | Giảm đường phân phối/khôi phục passkey ở hệ sinh thái đó | Mọi RP bên ngoài đã hủy credential và phiên |
-| Remote lock/wipe thiết bị qua MDM khi khả dụng | Giảm rủi ro truy cập một thiết bị bị mất | Có thể xóa mọi thiết bị, bảo đảm xóa thành công khi offline |
+| Delete passkey from one device | Removes local copy/usability on that device per provider mechanism | That all synced copies were deleted; that RP rejects the credential |
+| Delete passkey from sync manager | Handles credential within corresponding manager service scope | That RP automatically deleted public key/credential ID or sessions |
+| Remove/Revoke credential at RP | RP stops accepting that credential per enforcement state | That private key vanished from all devices |
+| Revoke sessions/tokens | Terminates rights to use corresponding sessions/tokens | That WebAuthn credentials can no longer be used for new logins |
+| Lock sync account | Reduces passkey distribution/recovery paths in that ecosystem | That all external RPs canceled credentials and sessions |
+| Remote lock/wipe device via MDM if available | Reduces access risk on a lost device | That all devices can be wiped, or wipe succeeds while offline |
 
-**Lưu ý về thiết bị offline:** lệnh khóa/xóa từ xa có thể chỉ được thực thi khi thiết bị kết nối và đáp ứng điều kiện của nền tảng. Đừng đánh dấu sự cố “đã xử lý xong” chỉ vì quản trị viên đã **gửi lệnh**.
+**Note on offline devices:** remote lock/wipe commands may execute only when the device comes online and meets platform conditions. Never mark an incident "resolved" merely because an admin **queued the command**.
 
-## 13. Bảo vệ tài khoản đồng bộ: một ranh giới tin cậy mới
+## 13. Protecting the Sync Account: A New Trust Boundary
 
-Passkey đồng bộ cải thiện khả năng sử dụng khi mất hoặc thay thiết bị, nhưng thêm **tài khoản và dịch vụ đồng bộ** vào mô hình đe dọa.
+Synced passkeys improve usability upon device loss or replacement, yet add the **sync account and service** to the threat model.
 
-Các câu hỏi trọng tâm:
+Core questions:
 
-1. **Ai có quyền đăng nhập tài khoản đồng bộ?** Có MFA đủ mạnh cho tài khoản đó không?
-2. **Thiết bị mới được thêm như thế nào?** Có xác minh lại, kiểm soát thiết bị và thông báo bất thường không?
-3. **Credential được bảo vệ như thế nào trong quá trình đồng bộ và lưu trữ?** Cơ chế mã hóa, khóa phục hồi và quyền truy cập phụ thuộc nhà cung cấp.
-4. **Khi tài khoản đồng bộ bị chiếm, có thể xuất hiện những bản passkey mới không?** Cần xem cách hệ sinh thái cấp quyền.
-5. **Người dùng có thể xem, thu hồi thiết bị và kiểm tra sự kiện bảo mật không?**
-6. **Đường recovery của tài khoản đồng bộ** có yếu hơn chính passkey dùng ở các RP không?
+1. **Who can sign in to the sync account?** Does that account have sufficiently strong MFA?
+2. **How are new devices added?** Are re-authentication, device controls, and anomaly alerts enforced?
+3. **How are credentials protected during sync and at rest?** Encryption, recovery keys, and access controls depend on the provider.
+4. **If the sync account is compromised, can new passkey copies appear?** Examine how the ecosystem grants access.
+5. **Can users view, revoke devices, and inspect security events?**
+6. **Is the sync account's recovery path** weaker than the passkeys used at RPs themselves?
 
-Không kết luận **“passkey đồng bộ = không an toàn”**. Nhiều mô hình có cơ chế mã hóa và xác minh người dùng mạnh. Nhưng đồng bộ **khác** ràng buộc tuyệt đối với một thiết bị duy nhất; chính sách bảo đảm cần phản ánh điều đó.
+Do not conclude **"synced passkeys = insecure."** Many models use strong encryption and user verification. Yet syncing **differs** from strict binding to a single device; assurance policies must reflect that.
 
-### 13.1. Cùng một bản đồng bộ có thể giữ tính kháng phishing
+### 13.1. Synced Copies Can Retain Phishing Resistance
 
-WebAuthn xác minh chữ ký và các ràng buộc với challenge/RP/origin. Một credential được đồng bộ **vẫn có thể tạo assertion kháng nhiều kiểu phishing** khi giao thức được thực hiện đúng. Khả năng chống phishing **không đồng nghĩa** RP có thể xác định chính xác thiết bị vật lý, và **khả năng đồng bộ không tự xóa** giá trị bảo mật của xác thực mật mã.
+WebAuthn verifies signatures and bindings to challenge/RP/origin. A synced credential **can still generate assertions resisting many phishing types** when the protocol is executed properly. Phishing resistance **does not mean** the RP can pinpoint the physical device, and **sync capability does not automatically erase** the security value of cryptographic authentication.
 
-### 13.2. Quy định thiết bị không đồng bộ cho nhóm rủi ro cao
+### 13.2. Mandating Non-Synced Devices for High-Risk Groups
 
-Một số tổ chức có thể yêu cầu **device-bound authenticator** cho tài khoản hoặc thao tác có rủi ro đặc biệt cao. Khi đó phải có quy trình:
+Some organizations may require **device-bound authenticators** for especially high-risk accounts or operations. That requires processes to:
 
-- Chọn loại authenticator được phép dựa trên bằng chứng và chính sách.
-- Kiểm soát enrollment, thay thế và thất lạc.
-- Dùng attestation/tín hiệu BE/BS **đúng giới hạn** cùng quản lý thiết bị khi cần.
-- Bảo đảm fallback hoặc recovery **không lách yêu cầu** bằng một phương thức yếu hơn.
-- Thực hiện kiểm thử trên đúng loại browser/OS/authenticator được triển khai.
+- Select permitted authenticator types based on evidence and policy.
+- Govern enrollment, replacement, and loss.
+- Use attestation and BE/BS signals **within their true limits** alongside device management when needed.
+- Ensure fallbacks or recovery **do not bypass requirements** via weaker methods.
+- Test against exact deployed browsers/OSes/authenticators.
 
-Không áp dụng máy móc “phải tắt toàn bộ passkey đồng bộ” cho mọi tài khoản; quyết định nên dựa trên mức bảo đảm, khả năng tiếp cận, rủi ro và tính khả thi của tổ chức.
+Never blindly enforce "disable all synced passkeys" for every account; decisions should rest on assurance level, accessibility, risk, and organizational feasibility.
 
-## 14. Thu hồi an toàn phải đi cùng quản lý phiên
+## 14. Safe Revocation Must Pair with Session Management
 
-Một người dùng mất điện thoại đã đăng nhập vào các ứng dụng trước đó. Dù RP từ chối passkey cũ trong **lượt xác thực WebAuthn tiếp theo**, những **session cookie, access token, refresh token hoặc phiên ứng dụng khác** vẫn có thể còn hiệu lực tùy thiết kế.
+A user who lost their phone had already signed in to apps earlier. Even though the RP rejects the old passkey on the **next WebAuthn login**, previously issued **session cookies, access tokens, refresh tokens, or other app sessions** may remain valid depending on design.
 
 ~~~text
-     Trước khi mất thiết bị
+     Before device loss
              |
-        WebAuthn thành công
+        WebAuthn succeeds
              |
-        RP cấp session S
+        RP issues session S
              |
-    Thiết bị bị mất / bị nghi chiếm
+   Device lost / suspected compromised
              |
-         Revoke credential C
+       Revoke credential C
              |
-       C không đăng nhập mới
+     C cannot make new logins
              |
-       NHƯNG session S còn?
+      YET session S remains?
              |
-       Phải kiểm tra/thu hồi riêng
+     Must check/revoke separately
 ~~~
 
-Kiểm soát cần xem:
+Controls to check:
 
-- Dịch vụ có **đăng xuất mọi thiết bị** hoặc thu hồi phiên theo tài khoản/thiết bị không?
-- Refresh tokens có bị thu hồi hoặc rotation state được cập nhật không?
-- Có session hoặc trusted-device cookie nào **bỏ qua bước MFA** ở lần tới không?
-- Có cần khóa tạm thao tác nhạy cảm cho tới khi hoàn thành tái đăng ký không?
-- Những đăng nhập thành công sau thời điểm mất có cần điều tra không?
+- Does the service support **signing out all devices** or revoking sessions per account/device?
+- Are refresh tokens revoked or rotation states updated?
+- Are there any sessions or trusted-device cookies that **skip MFA** on next use?
+- Should sensitive actions be temporarily locked until re-enrollment completes?
+- Should successful logins occurring after the time of loss be investigated?
 
-**Không báo cáo “đã thu hồi quyền truy cập” khi mới chỉ xóa credential nhưng không biết trạng thái phiên.**
+**Never report "access revoked" when only a credential was deleted without knowing session status.**
 
-## 15. Khôi phục khi mất hết khóa: đừng biến fallback thành đường yếu nhất
+## 15. Recovery When All Keys Are Lost: Do Not Turn Fallback Into the Weakest Path
 
-Không phải lúc nào người dùng cũng còn khóa dự phòng. Một quy trình recovery phải cân bằng **khả năng lấy lại tài khoản** và **ngăn kẻ tấn công thay authenticator trái phép**.
+Users will not always have a backup key available. A recovery workflow must balance **account recoverability** and **preventing attackers from swapping authenticators without authorization**.
 
-### 15.1. Các cơ chế cần xem xét
+### 15.1. Mechanisms to Consider
 
-- **Authenticator dự phòng đăng ký trước:** thường là đường ít rủi ro hơn nếu được bảo vệ đúng.
-- **Recovery code:** bí mật khôi phục cần đủ mạnh, bảo quản an toàn, giới hạn lần dùng và thu hồi khi đã sử dụng; không tự mặc định nó là yếu tố sở hữu độc lập.
-- **Xác minh danh tính bổ sung:** có thể cần với tài khoản nhạy cảm, theo phương pháp được tổ chức phê duyệt.
-- **Helpdesk/nhân viên hỗ trợ:** phải có quy trình xác minh yêu cầu, giới hạn thẩm quyền, ghi audit và khả năng giám sát.
-- **Thời gian chờ hoặc thông báo tới kênh cũ:** có thể giúp phát hiện recovery gian lận ở bối cảnh phù hợp, nhưng không thay cho xác minh danh tính.
+- **Pre-registered backup authenticator:** usually lower risk when properly protected.
+- **Recovery codes:** recovery secrets must be sufficiently strong, safely stored, usage-limited, and revoked upon use; do not assume they are an independent possession factor.
+- **Supplemental identity proofing:** may be needed for sensitive accounts under organization-approved methods.
+- **Helpdesk/support staff:** must have request verification procedures, privilege limits, audit logs, and monitoring.
+- **Waiting periods or alerts to old channels:** can help detect fraudulent recovery in suitable contexts, though never replace identity proofing.
 
-Không khôi phục chỉ bằng **một email chưa được bảo vệ** nếu email ấy cũng là đường cho phép xóa tất cả các yếu tố mạnh. Tránh đưa seed, private key, mã dự phòng hoặc thông tin nhạy cảm vào ticket.
+Never recover solely via an **unprotected email** if that email also serves as a path to delete all strong factors. Avoid putting seeds, private keys, backup codes, or sensitive info into support tickets.
 
-### 15.2. Trình tự recovery tham khảo
+### 15.2. Reference Recovery Sequence
 
 ~~~text
- Không còn authenticator hợp lệ
+  No valid authenticator remains
                  |
                  v
-    Tạm dừng yêu cầu rủi ro cao
+     Pause high-risk requests
                  |
                  v
- Xác minh người yêu cầu theo chính sách
+ Verify requester per policy
                  |
-          Đạt yêu cầu?
-           /      \
-         Không      Có
-          |         |
-          v         v
-      Từ chối     Thu hồi credential
-      và ghi log  bị nghi mất/lộ
-                    |
-                    v
-             Đăng ký mới an toàn
-                    |
-                    v
-             Xác minh đăng nhập
-             và phiên sau phục hồi
-                    |
-                    v
-             Thông báo + audit
+         Meets criteria?
+            /      \
+          No        Yes
+          |          |
+          v          v
+       Reject    Revoke credentials
+       and log   suspected lost/exposed
+                     |
+                     v
+            Secure new enrollment
+                     |
+                     v
+            Verify login and
+          post-recovery sessions
+                     |
+                     v
+              Alert + audit
 ~~~
 
-Mức xác minh phải tương xứng với rủi ro; không được coi bước recovery chỉ là “chỉnh một cờ MFA trong database”.
+Verification strength must be commensurate with risk; never treat recovery as merely "flipping an MFA flag in the database."
 
-## 16. Thông báo cho người dùng: chữ “xóa” có thể gây hiểu lầm
+## 16. User Messaging: The Word "Delete" Can Mislead
 
-Trong giao diện quản lý, các nút **“Xóa passkey”**, **“Gỡ thiết bị”**, **“Đăng xuất”** rất dễ bị hiểu như cùng một việc. Nên diễn đạt **đúng phạm vi hiệu lực**.
+In management UIs, buttons like **"Delete passkey," "Remove device,"** and **"Sign out"** are easily misunderstood as doing the exact same thing. Phrase them to reflect **exact scope of effect**.
 
-| Nút thao tác | Thông điệp nên làm rõ |
+| Action Button | Message to Clarify |
 | --- | --- |
-| **Ngừng cho phép dùng passkey này với dịch vụ** | Dịch vụ sẽ không chấp nhận credential này khi đăng nhập mới; các bản lưu trên thiết bị có thể cần xóa riêng |
-| **Xóa bản passkey trên thiết bị** | Đây là thao tác trong phạm vi thiết bị/hệ sinh thái, không thay thế thu hồi tại dịch vụ |
-| **Đăng xuất mọi phiên** | Chấm dứt quyền truy cập phiên theo khả năng hệ thống; không nhất thiết xóa passkey |
-| **Gỡ thiết bị khỏi tài khoản đồng bộ** | Kiểm soát quyền tham gia đồng bộ, không tự báo đã xóa credential khỏi tất cả RP |
-| **Thu hồi thiết bị công ty bị mất** | Có thể bao gồm khóa thiết bị, xử lý kiểm kê, thu hồi credential và session theo từng dịch vụ |
+| **Stop allowing this passkey with service** | Service will no longer accept this credential for new logins; local device copies may need separate deletion |
+| **Delete passkey copy on device** | Operates within device/ecosystem scope; does not replace revocation at the service |
+| **Sign out all sessions** | Terminates session access per system capability; does not necessarily delete passkeys |
+| **Remove device from sync account** | Controls sync participation; does not automatically remove credentials from all RPs |
+| **Revoke lost corporate device** | May include device lock, inventory handling, credential and session revocation across each service |
 
-Giao diện tốt nên:
+Good UIs should:
 
-1. Cho người dùng biết **credential nào** đang bị vô hiệu hóa và **tài khoản nào** chịu tác động.
-2. Cảnh báo nếu đây là **phương thức đăng nhập cuối cùng** và không còn recovery phù hợp.
-3. Giải thích tác động với passkey đồng bộ: **mọi bản sao của credential bị RP thu hồi** sẽ không còn đăng nhập dịch vụ đó.
-4. Đưa hướng dẫn bước tiếp theo để xóa bản lưu không cần thiết ở thiết bị/nhà cung cấp nếu muốn.
-5. Có xác thực lại, thông báo và audit cho tác vụ nhạy cảm, không chỉ một cú chạm từ phiên rủi ro.
+1. Show the user **which credential** is being disabled and **which account** is affected.
+2. Warn if this is the **last sign-in method** and no suitable recovery remains.
+3. Explain the impact on synced passkeys: **all copies of a credential revoked by the RP** will stop logging in to that service.
+4. Provide next-step guidance to remove unwanted copies on devices/providers if desired.
+5. Enforce re-authentication, alerts, and auditing for sensitive actions rather than a single tap from a risky session.
 
-## 17. Ba tình huống thực tế
+## 17. Three Practical Scenarios
 
-### 17.1. Mất khóa USB dùng cho nhiều dịch vụ
+### 17.1. Losing a USB Key Used Across Multiple Services
 
-Một nhân viên có khóa bảo mật USB đã đăng ký tại email công việc, hệ thống VPN và trang quản trị. Họ làm mất khóa trên đường đi làm.
+An employee had a USB security key registered with work email, VPN, and an admin portal. They lost the key on the commute.
 
-**Xử lý đúng:** xác định phạm vi ba RP, đánh giá PIN/UV và nguy cơ thiết bị bị người khác sử dụng, thu hồi credential liên quan ở **từng dịch vụ**, kiểm tra session/trusted devices, dùng khóa dự phòng để đăng ký mới và cập nhật kiểm kê thiết bị.
+**Proper handling:** identify the three-RP scope, evaluate PIN/UV and risk of unauthorized use, revoke related credentials at **each service**, check sessions/trusted devices, use backup key to register new credentials, and update device inventory.
 
-**Sai lầm cần tránh:** xóa khóa khỏi danh sách của hệ thống email rồi kết luận VPN và trang quản trị cũng đã an toàn.
+**Mistake to avoid:** removing the key from the email system's list and concluding VPN and admin portal are safe too.
 
-### 17.2. Mất một điện thoại nhưng passkey còn trên máy tính bảng
+### 17.2. Losing a Phone While Passkey Remains on Tablet
 
-Người dùng có passkey đồng bộ **C** và vẫn dùng được trên máy tính bảng. Điện thoại bị mất, không rõ trạng thái khóa màn hình.
+A user has synced passkey **C** still working on their tablet. The phone is lost, lock state unknown.
 
-Có hai hướng tùy đánh giá rủi ro:
+Two paths depending on risk assessment:
 
-- Nếu chỉ thất lạc máy đã khóa, không có dấu hiệu đồng bộ bị chiếm và chính sách cho phép, đội vận hành có thể tập trung **khóa/gỡ thiết bị mất khỏi hệ sinh thái**, kiểm tra session và giám sát, rồi quyết định có cần thu hồi C ở RP hay không.
-- Nếu có nguy cơ private key hoặc phiên đã bị dùng trái phép, **thu hồi C tại RP**, bảo vệ tài khoản đồng bộ, xử lý session và **đăng ký credential mới** từ thiết bị đáng tin.
+- If merely misplaced while locked, no signs of sync compromise, and policy allows, ops can focus on **locking/removing the lost device from the ecosystem**, checking sessions and monitoring, then deciding whether C needs revocation at the RP.
+- If private key or session misuse is a risk, **revoke C at the RP**, secure the sync account, handle sessions, and **register a new credential** from a trusted device.
 
-**Điểm mấu chốt:** không thể mặc định RP “chặn bản C trên điện thoại mất nhưng vẫn tin cùng C trên máy tính bảng” nếu hai bản cùng dùng một credential và RP không có cơ chế phân biệt được xác minh.
+**Key point:** never assume the RP can "block copy C on the lost phone while trusting the same C on the tablet" if both copies share one credential and the RP has no verified way to tell them apart.
 
-### 17.3. Bị nghi chiếm tài khoản đồng bộ passkey
+### 17.3. Suspected Passkey Sync Account Compromise
 
-Người dùng phát hiện một thiết bị lạ được thêm vào hệ sinh thái đồng bộ và có hoạt động đăng nhập bất thường ở vài dịch vụ.
+A user spots an unfamiliar device added to their sync ecosystem and anomalous login activity across several services.
 
-**Xử lý đúng:** bảo vệ tài khoản đồng bộ từ kênh tin cậy, thu hồi thiết bị/phiên bất thường theo khả năng nhà cung cấp; **tại mỗi RP liên quan** xem lại credential, thu hồi những credential có nguy cơ, đăng ký mới khi cần và thu hồi phiên dịch vụ. Kiểm tra recovery của cả tài khoản đồng bộ lẫn các RP.
+**Proper handling:** secure the sync account from a trusted channel, revoke anomalous devices/sessions per provider capability; **at each affected RP**, review credentials, revoke at-risk credentials, register new ones as needed, and revoke service sessions. Inspect recovery settings on both the sync account and RPs.
 
-**Sai lầm cần tránh:** đổi mật khẩu tài khoản đồng bộ rồi khẳng định mọi passkey đã đồng bộ trước đó không còn sử dụng được tại các RP.
+**Mistake to avoid:** changing the sync account password and claiming previously synced passkeys can no longer be used at RPs.
 
-## 18. Ma trận kiểm thử thu hồi và phục hồi
+## 18. Revocation and Recovery Testing Matrix
 
-Kiểm thử trên **tài khoản, thiết bị và dịch vụ lab được cấp quyền**, không thử xóa hoặc sử dụng credential của người khác.
+Test on **authorized lab accounts, devices, and services**; never try deleting or using someone else's credentials.
 
-| ID | Tình huống kiểm thử | Kết quả cần xác minh |
+| ID | Test Scenario | Outcome to Verify |
 | --- | --- | --- |
-| **T1** | Đăng ký authenticator đầu tiên | Credential được liên kết đúng tài khoản/RP, có challenge và kiểm tra cần thiết |
-| **T2** | Đăng ký authenticator dự phòng | Hai credential độc lập được quản lý riêng khi thiết kế yêu cầu |
-| **T3** | Thử assertion từ credential đã bị RP thu hồi | RP từ chối dù thiết bị vẫn có private key |
-| **T4** | Xóa một bản passkey trên thiết bị đồng bộ | Không suy ra mọi bản đồng bộ/credential ở RP đã bị xóa; kiểm tra hiệu lực thực tế |
-| **T5** | Thu hồi credential được đồng bộ dùng trên hai thiết bị | Cả hai bản sử dụng cùng credential bị RP từ chối |
-| **T6** | Thu hồi credential nhưng giữ session còn hiệu lực trong lab | Xác định rõ session còn hay đã bị thu hồi theo chính sách |
-| **T7** | Thu hồi cả credential và session | Không đăng nhập mới với credential cũ, phiên cũ cũng không tiếp tục truy cập |
-| **T8** | Mất khóa rời có credential tại nhiều RP | Kiểm tra thu hồi từng RP độc lập |
-| **T9** | Account recovery sau khi mất hết authenticator | Người yêu cầu được xác minh đủ mạnh; có audit, thông báo và credential mới |
-| **T10** | Thử thêm passkey mới từ session không đạt step-up | Bị từ chối theo chính sách enrollment |
-| **T11** | Thử passkey với UV thiếu khi policy yêu cầu | RP từ chối assertion không đáp ứng UV |
-| **T12** | BE/BS thay đổi theo hỗ trợ của authenticator lab | RP xử lý nhất quán, không suy diễn bản sao vật lý từ flag |
-| **T13** | Signature counter bằng 0 hoặc không tăng trên credential đồng bộ | Không tự khóa nhầm tài khoản nếu không có bằng chứng/policy hợp lý |
-| **T14** | Lệnh remote wipe gửi tới thiết bị offline | Ghi đúng trạng thái “đã gửi/chưa xác nhận”, không tuyên bố xóa hoàn tất |
-| **T15** | Thử đường recovery chỉ qua email không đáp ứng policy | Không thể bỏ qua cơ chế xác minh cần thiết |
-| **T16** | Cố tái sử dụng phản hồi cho challenge cũ | Verifier từ chối replay theo kiểm tra WebAuthn |
+| **T1** | Register first authenticator | Credential bound to right account/RP, with challenge and needed checks |
+| **T2** | Register backup authenticator | Two independent credentials managed separately when design requires |
+| **T3** | Attempt assertion from credential revoked by RP | RP rejects even though device still holds private key |
+| **T4** | Delete one passkey copy on a synced device | Do not assume all sync copies/RP credential were deleted; verify actual validity |
+| **T5** | Revoke synced credential used across two devices | Both copies using same credential rejected by RP |
+| **T6** | Revoke credential while leaving session active in lab | Clearly verify whether session remains or was revoked per policy |
+| **T7** | Revoke both credential and session | No new logins with old credential, old sessions also lose access |
+| **T8** | Lost roaming key holding credentials at multiple RPs | Verify revocation independently at each RP |
+| **T9** | Account recovery after losing all authenticators | Requester verified strongly enough; audit, alert, and new credential present |
+| **T10** | Attempt adding new passkey from session lacking step-up | Rejected per enrollment policy |
+| **T11** | Attempt passkey missing UV when policy requires it | RP rejects assertion failing UV |
+| **T12** | BE/BS changes per lab authenticator support | RP handles consistently; does not infer physical copies from flags |
+| **T13** | Signature counter equals 0 or non-incrementing on synced credential | Does not falsely lock account without reasonable evidence/policy |
+| **T14** | Remote wipe command sent to offline device | Accurately records "sent/unconfirmed" state; does not claim wipe finished |
+| **T15** | Attempt recovery via email-only failing policy | Cannot bypass required verification mechanisms |
+| **T16** | Attempt reusing response for stale challenge | Verifier rejects replay per WebAuthn checks |
 
-### 18.1. Bằng chứng cần lưu
+### 18.1. Evidence to Retain
 
-- **Change/incident ID**, ngày giờ và phạm vi tài khoản/RP bị ảnh hưởng.
-- **Credential identifier được che hoặc tham chiếu nội bộ an toàn**, trạng thái trước/sau tại RP.
-- Loại authenticator và thuộc tính cần thiết được xác minh, không ghi private key.
-- Trạng thái **session/token** sau thu hồi.
-- Kết quả thử credential cũ tại RP: phải bị từ chối nếu đã revoked.
-- Trạng thái xử lý thiết bị mất và **tài khoản đồng bộ** nếu liên quan.
-- Kết quả khôi phục, người thực hiện/duyệt và thông báo tới chủ tài khoản.
+- **Change/incident ID**, timestamp, and scope of affected accounts/RPs.
+- **Masked credential identifier or safe internal reference**, before/after status at RP.
+- Authenticator type and verified required attributes, without recording private keys.
+- Post-revocation **session/token** status.
+- Test result of old credential at RP: must be rejected if revoked.
+- Handling status of lost device and **sync account** if relevant.
+- Recovery result, executor/approver, and notifications sent to account owner.
 
-Không lưu dữ liệu sinh trắc thô, private key, mã khôi phục hoặc token còn hiệu lực vào hồ sơ sự cố.
+Never store raw biometric data, private keys, recovery codes, or live tokens inside incident records.
 
-## 19. Chính sách vận hành theo mức rủi ro
+## 19. Operational Policies by Risk Level
 
-| Nhóm tài khoản | Hướng quản lý khóa/khôi phục |
+| Account Group | Key / Recovery Management Approach |
 | --- | --- |
-| **Phổ thông** | Ưu tiên trải nghiệm dễ dùng, hỗ trợ nhiều passkey/thiết bị và recovery có bảo vệ |
-| **Có dữ liệu cá nhân/tài chính** | Đăng ký dự phòng, cảnh báo thay authenticator, step-up cho tác vụ nhạy cảm |
-| **Nhân viên tổ chức** | Quản lý vòng đời thiết bị, thu hồi khi nghỉ việc/mất máy, kiểm kê credential và phiên |
-| **Quản trị/đặc quyền cao** | Authenticator mạnh theo policy, kiểm soát enrollment/recovery, bằng chứng về loại thiết bị nếu cần |
-| **Break-glass/khẩn cấp** | Phương án dự phòng quản trị có kiểm toán, bảo vệ vật lý/tổ chức và diễn tập định kỳ |
+| **General** | Prioritize ease of use, support multiple passkeys/devices and protected recovery |
+| **Holding personal/financial data** | Backup enrollment, alerts on authenticator change, step-up for sensitive actions |
+| **Organizational employees** | Device lifecycle management, revocation on offboarding/loss, credential and session inventory |
+| **Admin / high privilege** | Policy-strong authenticators, enrollment/recovery controls, device-type evidence if needed |
+| **Break-glass / emergency** | Audited administrative backup options, physical/org protection, periodic drills |
 
-Không suy ra mức bảo đảm chỉ từ tên “passkey” hoặc “security key”. Chính sách cần nêu **loại authenticator, yêu cầu UV, quản lý bản sao, recovery, kiểm soát phiên và rủi ro chấp nhận được**. Khi cần đối chiếu AAL hoặc tiêu chuẩn riêng, phải dùng **đúng phiên bản yêu cầu áp dụng**, không gán mức chỉ qua một cờ BE/BS.
+Do not infer assurance solely from the word "passkey" or "security key." Policies must specify **authenticator type, UV requirements, copy management, recovery, session controls, and acceptable risk**. When mapping to AAL or specific standards, use the **exact applicable requirement version**, never assigning a level based solely on a BE/BS flag.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **“Đổi mật khẩu sẽ vô hiệu hóa khóa FIDO cũ.”** Không tự động; credential còn active có thể vẫn đăng nhập.
-2. **“Xóa passkey khỏi điện thoại là đã thu hồi ở dịch vụ.”** Không được mặc định.
-3. **“Thu hồi ở RP thì private key đã bị xóa khắp nơi.”** Sai phạm vi; RP chủ yếu kiểm soát chấp nhận credential.
-4. **“Một passkey đồng bộ ở ba thiết bị là ba credential độc lập.”** Có thể chỉ là một credential với nhiều bản sử dụng.
-5. **“RP luôn thu hồi được một bản sync trên một máy.”** Thường không có định danh riêng đủ tin cậy để chặn một bản khi vẫn chấp nhận cùng credential ở máy khác.
-6. **“Cross-device authentication nghĩa là máy tính đã nhận private key.”** Không nhất thiết; có thể điện thoại giữ và sử dụng khóa.
-7. **“BE/BS cho biết chính xác khóa có ở thiết bị nào.”** Các cờ không cung cấp danh sách bản sao.
-8. **“Signature counter đứng yên chứng minh khóa đã bị nhân bản.”** Không đúng với nhiều trường hợp, nhất là credential đồng bộ.
-9. **“Có UP tức là đã xác minh sinh trắc.”** UP không thay UV.
-10. **“Thu hồi credential là đủ, không cần xem session.”** Phiên hiện có có vòng đời riêng.
-11. **“Xóa khóa ở email cũng xóa khóa ở mọi dịch vụ khác.”** RP quản lý trạng thái credential riêng.
-12. **“MFA mạnh cho đăng nhập nên email recovery yếu không đáng ngại.”** Recovery có thể là đường bypass quan trọng.
-13. **“Có attestation nghĩa là biết chính xác người nào đang cầm khóa.”** Attestation không đồng nhất với chứng minh chủ thể tại từng thời điểm.
-14. **“Thiết bị được báo đã wipe nghĩa là chắc chắn xóa thành công.”** Với thiết bị offline hoặc chính sách hạn chế, phải kiểm tra trạng thái thực tế.
+1. **"Changing the password disables old FIDO keys."** Not automatically; active credentials can still sign in.
+2. **"Deleting a passkey from the phone revokes it at the service."** Must not be assumed.
+3. **"Revoking at the RP deletes private keys everywhere."** Wrong scope; the RP primarily controls credential acceptance.
+4. **"A passkey synced across three devices equals three independent credentials."** May be just one credential with multiple usable copies.
+5. **"The RP can always revoke a single synced copy on one machine."** Usually lacks a trustworthy per-copy identifier to block one copy while accepting the same credential elsewhere.
+6. **"Cross-device authentication means the computer received the private key."** Not necessarily; the phone can retain and use the key.
+7. **"BE/BS tell you exactly which devices hold the key."** Flags do not provide a list of copies.
+8. **"A stagnant signature counter proves the key was cloned."** False for many cases, especially synced credentials.
+9. **"Having UP means biometrics were verified."** UP does not replace UV.
+10. **"Revoking the credential is enough, no need to check sessions."** Existing sessions have their own lifecycle.
+11. **"Removing a key on email removes it across all other services."** Each RP manages credential state separately.
+12. **"Login MFA is strong so weak email recovery is harmless."** Recovery can become an important bypass path.
+13. **"Having attestation means knowing exactly who holds the key."** Attestation is not identical to authenticating the holder at every turn.
+14. **"Device marked wiped means wipe definitely succeeded."** For offline devices or restricted policies, verify actual status.
 
-## 21. Bài tập vận dụng
+## 21. Applied Exercises
 
-### Bài 1 — Vẽ vòng đời
+### Exercise 1 — Diagramming Lifecycles
 
-Vẽ ba luồng riêng cho **thiết bị**, **credential** và **phiên**. Xác định bước nào xảy ra khi mất một điện thoại đã đăng nhập, và vì sao chỉ thu hồi một luồng không đủ.
+Draw three separate flows for **device**, **credential**, and **session**. Identify which steps trigger when a logged-in phone is lost, and why revoking only one flow is insufficient.
 
-### Bài 2 — Passkey đồng bộ
+### Exercise 2 — Synced Passkey
 
-Một credential được đồng bộ trên điện thoại A và máy tính bảng B. Điện thoại A bị mất khi đang mở khóa. Hãy nêu:
+One credential is synced across phone A and tablet B. Phone A is lost while unlocked. State:
 
-- Vì sao RP thường không thể chỉ từ WebAuthn xác định bản private key ở A?
-- Điều gì xảy ra khi RP thu hồi credential chung?
-- Cần làm gì với **session**, **tài khoản đồng bộ** và **bản sao còn trên B**?
-- Làm thế nào giữ khả năng đăng nhập hợp lệ bằng credential mới sau khôi phục?
+- Why the RP usually cannot identify phone A's private key copy from WebAuthn alone.
+- What happens when the RP revokes the shared credential.
+- What must be done with **sessions**, **sync account**, and the **remaining copy on B**.
+- How to maintain legitimate sign-in capability with a new credential post-recovery.
 
-### Bài 3 — Khóa rời dùng ở nhiều RP
+### Exercise 3 — Roaming Key Used Across Multiple RPs
 
-Một khóa FIDO được đăng ký ở ba dịch vụ. Hãy thiết kế bảng kiểm kê gồm **RP, tài khoản, credential ID tham chiếu, ngày đăng ký, loại authenticator, trạng thái, quyền quản lý và đường phục hồi**. Lập runbook thu hồi nếu khóa mất.
+A FIDO key is registered at three services. Design an inventory table containing **RP, account, reference credential ID, registration date, authenticator type, status, management authority, and recovery path**. Draft a revocation runbook if the key is lost.
 
-### Bài 4 — Đọc đúng tín hiệu
+### Exercise 4 — Reading Signals Accurately
 
-Cho bốn nhận định:
+Given four statements:
 
-1. “BE=1 nghĩa là chắc chắn private key ở ít nhất hai máy.”
-2. “BS=0 nghĩa là khóa không bao giờ đồng bộ.”
-3. “UV=1 chứng minh authenticator đã xác minh người dùng cục bộ theo cơ chế của nó.”
-4. “Counter bằng 0 chứng minh thiết bị bị đánh cắp.”
+1. "BE=1 means private keys are definitely on at least two machines."
+2. "BS=0 means the key will never sync."
+3. "UV=1 proves the authenticator verified the user locally via its mechanism."
+4. "Counter equals 0 proves the device was stolen."
 
-Hãy xác định nhận định nào phù hợp hơn với ý nghĩa giao thức và phần nào cần bổ sung điều kiện.
+Determine which statement best aligns with protocol semantics and what conditions must be added to the others.
 
-### Bài 5 — Soạn chính sách recovery
+### Exercise 5 — Drafting a Recovery Policy
 
-Thiết kế quy trình cho một tài khoản quản trị bị mất cả hai khóa bảo mật. Nêu **bằng chứng xác minh người yêu cầu, quyền phê duyệt, audit, thời điểm thu hồi, cấp khóa mới, xử lý session và phương án khôi phục khẩn cấp**. Không chọn “gửi một email rồi tắt mọi MFA” làm câu trả lời mặc định.
+Design a workflow for an admin account that lost both security keys. Specify **requester verification evidence, approval authority, audit, revocation timing, issuing new keys, session handling, and emergency recovery options**. Never default to "send an email and disable all MFA."
 
-### Bài 6 — Bản ghi sự cố
+### Exercise 6 — Incident Record
 
-Viết hồ sơ giả định gồm:
+Write a hypothetical incident record containing:
 
-| Trường | Ví dụ nội dung |
+| Field | Example Content |
 | --- | --- |
-| Sự kiện | Mất điện thoại chứa passkey, có phiên công việc |
-| Phạm vi | Hai RP, một tài khoản đồng bộ |
-| Nguy cơ | Thiết bị đang mở khóa hoặc trạng thái chưa rõ |
-| Biện pháp | Thu hồi credential tại RP theo rủi ro, khóa thiết bị, xử lý sync, thu hồi session |
-| Kiểm chứng | Credential cũ bị từ chối; session cũ không truy cập; credential mới hoạt động |
-| Rủi ro còn lại | Những dịch vụ chưa xác định hoặc thiết bị chưa xác nhận wipe |
+| Event | Lost phone containing passkey, active work sessions |
+| Scope | Two RPs, one sync account |
+| Risk | Device unlocked or lock state unknown |
+| Actions | Revoke credentials at RPs per risk, lock device, handle sync, revoke sessions |
+| Verification | Old credentials rejected; old sessions lose access; new credential works |
+| Remaining risk | Unidentified services or device wipe not yet confirmed |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Hỏi:** Khi dùng FIDO2, dịch vụ giữ private key hay public key?
+**Q:** When using FIDO2, does the service hold the private key or public key?
 
-**Đáp:** RP thường lưu **public key** và thông tin liên kết credential. Private key được quản lý bởi authenticator/hệ sinh thái tương ứng; RP kiểm tra assertion bằng public key.
+**A:** The RP typically stores the **public key** and credential binding info. Private keys are managed by the authenticator/corresponding ecosystem; RPs verify assertions with public keys.
 
-**Hỏi:** Xóa passkey khỏi một điện thoại có tự làm các bản đồng bộ khác ngừng hoạt động không?
+**Q:** Does deleting a passkey from one phone automatically stop other synced copies from working?
 
-**Đáp:** Không được mặc định. Điều đó phụ thuộc cơ chế quản lý/đồng bộ. Muốn dịch vụ không chấp nhận credential, cần **thu hồi credential tại RP**.
+**A:** Must not be assumed. That depends on management/sync mechanisms. To stop the service from accepting the credential, **revoke the credential at the RP**.
 
-**Hỏi:** Nếu một passkey có bản trên hai thiết bị, RP có thể luôn khóa riêng một thiết bị mà vẫn giữ nguyên credential không?
+**Q:** If a passkey has copies on two devices, can the RP always block one specific device while keeping the credential intact?
 
-**Đáp:** Không. Khi các bản cùng dùng một credential, RP thường không có bằng chứng riêng để nhận diện và thu hồi từng bản vật lý chỉ từ WebAuthn. Có thể phải tạo credential khác rồi thu hồi credential chung.
+**A:** No. When copies share one credential, the RP usually lacks separate evidence to identify and revoke individual physical copies via WebAuthn alone. You may need to create a new credential and revoke the shared one.
 
-**Hỏi:** Thu hồi WebAuthn credential có tự chấm dứt mọi phiên đăng nhập đã cấp không?
+**Q:** Does revoking a WebAuthn credential automatically terminate all issued login sessions?
 
-**Đáp:** Không chắc. Credential và session có vòng đời riêng. Khi có sự cố, phải kiểm tra và thu hồi session/token theo chính sách.
+**A:** Not necessarily. Credentials and sessions have separate lifecycles. During an incident, check and revoke sessions/tokens per policy.
 
-**Hỏi:** BE và BS có cho biết passkey đang nằm trên chính xác những máy nào không?
+**Q:** Do BE and BS tell you exactly which machines a passkey currently resides on?
 
-**Đáp:** Không. Đây là tín hiệu về khả năng/trạng thái backup của credential theo giao thức, **không phải danh sách thiết bị giữ bản sao**.
+**A:** No. These are protocol signals regarding backup capability/status of the credential, **not a list of copy-holding devices**.
 
-**Hỏi:** Một passkey đồng bộ có còn chống phishing không?
+**Q:** Can a synced passkey still resist phishing?
 
-**Đáp:** Có thể. Khi xác minh WebAuthn đúng, bằng chứng được ràng buộc với RP/origin/challenge. Đồng bộ thay đổi mô hình bảo vệ khóa và recovery, nhưng không tự xóa tính chất ràng buộc với dịch vụ.
+**A:** Potentially yes. When WebAuthn verifies properly, evidence binds to RP/origin/challenge. Syncing changes the key-protection and recovery model, without automatically erasing service binding properties.
 
-**Hỏi:** Khi mất khóa USB đã đăng ký ở nhiều dịch vụ, chỉ cần xóa ở một dịch vụ chứ?
+**Q:** When losing a USB key registered across multiple services, is removing it from one service enough?
 
-**Đáp:** Không. Mỗi RP quản lý những credential nó chấp nhận. Phải kiểm tra và xử lý từng dịch vụ liên quan.
+**A:** No. Each RP manages which credentials it accepts. Check and process every relevant service.
 
-**Hỏi:** Vân tay có phải dữ liệu mà RP cần nhận để kiểm tra passkey không?
+**Q:** Is a fingerprint data that the RP must receive to verify passkeys?
 
-**Đáp:** Thông thường không. Sinh trắc hoặc PIN được authenticator dùng để **user verification** tại chỗ; RP kiểm tra bằng chứng giao thức và yêu cầu UV theo chính sách.
+**A:** Typically no. Biometrics or PINs are used locally by the authenticator for **user verification**; the RP checks protocol evidence and enforces UV requirements per policy.
 
-**Hỏi:** Vì sao recovery có thể làm suy yếu hệ thống dù đăng nhập bằng khóa mạnh?
+**Q:** Why can recovery weaken a system even when login uses strong keys?
 
-**Đáp:** Vì nếu kẻ tấn công thêm authenticator mới hoặc xóa khóa cũ qua một đường phục hồi yếu, họ không cần vượt qua khóa ban đầu. Enrollment/recovery phải có mức kiểm soát tương ứng.
+**A:** Because if an attacker adds a new authenticator or removes old keys via a weak recovery path, they avoid having to defeat the original key. Enrollment/recovery must have commensurate controls.
 
-## 23. Tổng kết
+## 23. Summary
 
-Để vận hành **khóa bảo mật và passkey** an toàn, phải theo dõi **ba đối tượng riêng**: **thiết bị**, **credential** và **phiên truy cập**. Trong đó:
+To operate **security keys and passkeys** safely, track **three distinct entities**: **device**, **credential**, and **access session**. Specifically:
 
-1. **Đăng ký:** tạo credential đúng dịch vụ/tài khoản, xác minh người yêu cầu, bảo vệ thao tác thêm authenticator.
-2. **Sử dụng:** kiểm tra chữ ký, challenge, RP/origin và UP/UV theo chính sách.
-3. **Dự phòng và khôi phục:** có phương thức mạnh đủ dùng khi mất thiết bị, nhưng không tạo đường bypass yếu.
-4. **Thu hồi:** ngừng chấp nhận credential tại **từng RP**, xử lý **session/token** và thiết bị/tài khoản đồng bộ theo phạm vi thực tế.
-5. **Passkey đồng bộ:** cùng credential có thể tồn tại ở nhiều thiết bị; **RP không mặc nhiên quản lý hoặc thu hồi được từng bản sao vật lý**.
-6. **Kiểm chứng:** chỉ tuyên bố hoàn tất khi credential cũ bị từ chối, phiên liên quan được xử lý, quyền truy cập hợp lệ được khôi phục và audit đầy đủ.
+1. **Registration:** create credentials for the right service/account, verify the requester, and protect authenticator-addition operations.
+2. **Usage:** verify signature, challenge, RP/origin, and UP/UV per policy.
+3. **Backup and recovery:** maintain strong usable backup methods on device loss, without creating weak bypass paths.
+4. **Revocation:** stop accepting credentials at **each RP**, handle **sessions/tokens** and devices/sync accounts per actual scope.
+5. **Synced passkeys:** the same credential can exist on multiple devices; **RPs cannot by default manage or revoke individual physical copies**.
+6. **Verification:** declare completion only when old credentials are rejected, related sessions handled, legitimate access restored, and auditing complete.
 
-**Ghi nhớ:** **Thu hồi credential tại dịch vụ không đồng nghĩa xóa private key trên mọi thiết bị; xóa bản passkey trên thiết bị không đồng nghĩa dịch vụ đã chặn đăng nhập; và cả hai đều không tự thu hồi phiên đã cấp.** Với passkey đồng bộ, ranh giới quan trọng là **credential dùng chung – tài khoản đồng bộ – các RP độc lập**. Hiểu rõ ranh giới này là nền tảng để xử lý mất thiết bị và duy trì mức bảo đảm MFA trong toàn bộ vòng đời xác thực.
+**Key takeaway:** **Revoking a credential at a service does not mean deleting private keys across all devices; deleting a passkey copy on a device does not mean the service blocked login; and neither automatically revokes previously issued sessions.** For synced passkeys, the key boundaries are **shared credential – sync account – independent RPs**. Clearly understanding these boundaries is foundational to handling device loss and maintaining MFA assurance throughout the entire authentication lifecycle.

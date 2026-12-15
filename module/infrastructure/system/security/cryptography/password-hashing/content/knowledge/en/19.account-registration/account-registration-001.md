@@ -1,164 +1,164 @@
-# Hash trước khi lưu
+# Hash Before Saving
 
-Khi người dùng nhấn **Đăng ký**, máy chủ nhận được mật khẩu để thiết lập thông tin xác thực cho tài khoản. Nếu ứng dụng đưa mật khẩu dạng rõ vào cơ sở dữ liệu rồi dự định “hash sau”, thì ngay tại thời điểm đó mật khẩu đã có thể lọt vào transaction log, backup, truy vết lỗi hoặc bản sao dữ liệu. **Đúng nguyên tắc là tạo password verifier bằng thuật toán password hashing phù hợp _trước khi_ ghi bản ghi credential vào bất kỳ nơi lưu trữ bền vững nào.**
+When a user clicks **Register**, the server receives the password to establish authentication credentials for the account. If an application inserts the plaintext password into the database intending to “hash later,” then at that very moment the password may already enter transaction logs, backups, error traces, or data replicas. **The proper principle is to generate a password verifier using a suitable password hashing algorithm _before_ writing the credential record to any persistent storage.**
 
-Bài **“Hash trước khi lưu”** thuộc chương **Đăng ký tài khoản** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module hướng tới lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; và thực hành salt, tham số chi phí, nâng cấp hash, bảo vệ luồng đăng nhập. Bài này tập trung vào **quy trình đăng ký**: mật khẩu đi qua những thành phần nào, hash ở đâu, lưu cái gì, tránh rò rỉ ra sao và làm thế nào bảo vệ cả tính đúng đắn lẫn khả năng chịu tải.
+The lesson **“Hash Before Saving”** belongs to the **Account Registration** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module aims at storing and verifying passwords securely against offline guessing; distinguishing password hashing from conventional encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; and practicing salt, cost parameters, hash upgrades, and login flow protection. This lesson focuses on the **registration workflow**: which components the password passes through, where it is hashed, what is stored, how to prevent leakage, and how to protect both correctness and load capacity.
 
-## 1. Nguyên tắc cốt lõi: DB chỉ nhận verifier, không nhận plaintext
+## 1. Core Principle: The DB Only Receives the Verifier, Never Plaintext
 
-Một thiết kế đăng ký cơ bản gồm các bước:
+A basic registration design consists of the following steps:
 
-1. Client thu thập mật khẩu qua giao diện được bảo vệ và gửi yêu cầu **qua HTTPS/TLS** đến máy chủ.
-2. Máy chủ kiểm tra dữ liệu và chính sách mật khẩu theo cách không để lộ mật khẩu trong log.
-3. **Tại phía máy chủ**, thư viện password hashing tạo salt ngẫu nhiên riêng, thực hiện thuật toán có chi phí phù hợp và xuất ra password verifier.
-4. Ứng dụng ghi **verifier** cùng dữ liệu tài khoản cần thiết vào DB; tuyệt đối không ghi mật khẩu rõ.
-5. Hệ thống hoàn tất thủ tục xác minh địa chỉ liên hệ/kích hoạt tài khoản theo chính sách và trả kết quả phù hợp, không phản hồi mật khẩu hoặc hash về client.
+1. The client collects the password through a protected interface and sends the request **over HTTPS/TLS** to the server.
+2. The server validates the data and password policy in a way that does not expose the password in logs.
+3. **On the server side**, the password hashing library generates a unique random salt, executes the algorithm with an appropriate cost, and outputs a password verifier.
+4. The application writes the **verifier** along with necessary account data into the DB; it must never write the plaintext password.
+5. The system completes the contact address verification/account activation procedure according to policy and returns an appropriate result, without returning the password or hash to the client.
 
 ```mermaid
 flowchart TD
-    U[Người dùng nhập mật khẩu] --> T[HTTPS/TLS đến máy chủ]
-    T --> V[Kiểm tra dữ liệu và chính sách]
-    V --> H[Password hasher trên server]
-    H --> S[Thư viện tạo salt ngẫu nhiên]
-    S --> K[Argon2id hoặc password hasher phù hợp]
-    K --> P[Verifier gồm thuật toán, cost, salt, hash]
-    P --> D[(DB: chỉ lưu verifier)]
-    D --> C[Luồng xác nhận tài khoản nếu cần]
-    X[Plaintext password] -. Không ghi .-> L[(DB, log, queue, backup)]
+    U[User enters password] --> T[HTTPS/TLS to server]
+    T --> V[Validate input and policy]
+    V --> H[Password hasher on server]
+    H --> S[Library generates random salt]
+    S --> K[Argon2id or suitable password hasher]
+    K --> P[Verifier including algorithm, cost, salt, hash]
+    P --> D[(DB: store verifier only)]
+    D --> C[Account confirmation flow if needed]
+    X[Plaintext password] -. Do not write .-> L[(DB, logs, queue, backup)]
 ```
 
-Sơ đồ nét đứt ở cuối biểu thị **hành vi phải tránh**. Salt thường không bí mật; chính password verifier vẫn là dữ liệu nhạy cảm vì người lấy được nó có thể thử đoán mật khẩu ngoại tuyến. Không đưa verifier vào API hồ sơ, log ứng dụng hoặc kho phân tích không cần thiết.
+The dashed path at the end represents **behavior to avoid**. The salt is usually not secret; the password verifier itself remains sensitive data because anyone who obtains it can attempt offline password guessing. Do not expose the verifier in profile APIs, application logs, or unnecessary analytics stores.
 
-### Trước và sau khi hash
+### Before and After Hashing
 
-| Thời điểm | Dữ liệu nên tồn tại | Điều phải tránh |
+| Stage | Data That Should Exist | What Must Be Avoided |
 | --- | --- | --- |
-| Client đang nhập | Mật khẩu tạm thời trong form | Gửi qua URL/query string, console log, analytics hoặc công cụ phiên ghi lại input |
-| Request đến server | Mật khẩu trong bộ nhớ cần thiết để xử lý yêu cầu qua kênh TLS | Ghi body chứa mật khẩu vào access log, tracing, crash dump có thể truy cập rộng |
-| Trước thao tác INSERT | Verifier do thư viện tin cậy sinh | Lưu tạm mật khẩu rõ vào bảng staging, object storage, cache hoặc queue |
-| Sau khi INSERT thành công | Bản ghi tài khoản chứa verifier và metadata xác thực | Persist mật khẩu gốc vào DB, audit log, backup hoặc báo cáo |
-| Khi đăng nhập về sau | Lấy verifier đã lưu, dùng API verify của thư viện | Tạo hash mới với salt mới rồi so sánh chuỗi theo cách thủ công |
+| Client entering input | Temporary password in form | Sending via URL/query string, console logs, analytics, or session replay tools recording input |
+| Request arriving at server | Password in memory needed to process the request over the TLS channel | Writing request bodies containing the password to widely accessible access logs, tracing, or crash dumps |
+| Before the INSERT operation | Verifier generated by a trusted library | Temporarily storing the plaintext password in staging tables, object storage, caches, or queues |
+| After INSERT succeeds | Account record containing verifier and authentication metadata | Persisting the original password to DB, audit logs, backups, or reports |
+| On subsequent login | Retrieve stored verifier and use the library's verify API | Computing a new hash with a new salt and comparing strings manually |
 
-**“Hash trước khi lưu” không có nghĩa mật khẩu không bao giờ đi qua bộ nhớ.** Server phải xử lý đầu vào trong thời gian cần thiết, và trong những ngôn ngữ quản lý bộ nhớ như Python không thể cam kết xóa ngay mọi bản sao chuỗi. Mục tiêu là **giảm thời gian tồn tại và ngăn mọi bản sao bền vững hoặc truyền sang thành phần không cần quyền truy cập mật khẩu**.
+**“Hash before saving” does not mean the password never passes through memory.** The server must process the input for as long as needed, and in memory-managed languages like Python it cannot guarantee immediate erasure of every string copy. The goal is to **minimize lifetime and prevent any persistent copy or transfer to components that do not need access to the password**.
 
-## 2. Password hashing khác mã hóa và hash nhanh
+## 2. Password Hashing Differs from Encryption and Fast Hashes
 
-Trong quá trình đăng ký, hệ thống không cần có khả năng đọc lại mật khẩu cũ. Khi đăng nhập, chỉ cần biết mật khẩu vừa nhập **có khớp** verifier đã lưu hay không.
+During registration, the system does not need the ability to read back the old password. During login, it only needs to know whether the newly entered password **matches** the stored verifier.
 
-| Cơ chế | Ví dụ | Có phù hợp lưu mật khẩu không? | Vì sao |
+| Mechanism | Example | Suitable for Storing Passwords? | Why |
 | --- | --- | --- | --- |
-| **Mật khẩu rõ** | `password = "..."` | **Không** | Đọc DB là biết trực tiếp mật khẩu |
-| **Mã hóa hai chiều** | AES-encrypted password | Không nên dùng làm dạng lưu verifier thông thường | Nếu khóa giải mã lộ, mật khẩu có thể bị khôi phục |
-| **Hash nhanh đơn lẻ** | `SHA-256(password)` | **Không** | Tính quá nhanh, thuận lợi cho dò đoán hàng loạt |
-| **Hash nhanh + salt tự ghép** | `SHA-256(salt || password)` | **Không đủ** | Salt không thay thế work factor của password hasher |
-| **Password hashing chuyên dụng** | Argon2id, scrypt, bcrypt, PBKDF2 cấu hình phù hợp | **Có** | Salt và chi phí tính toán/bộ nhớ nâng giá mỗi phép thử offline |
+| **Plaintext password** | `password = "..."` | **No** | Reading the DB directly reveals the password |
+| **Two-way encryption** | AES-encrypted password | Should not be used as standard verifier storage | If the decryption key leaks, passwords can be recovered |
+| **Single fast hash** | `SHA-256(password)` | **No** | Computes too quickly, favoring mass guessing |
+| **Fast hash + manual salt concatenation** | `SHA-256(salt || password)` | **Insufficient** | Salt does not replace the work factor of a password hasher |
+| **Dedicated password hashing** | Properly configured Argon2id, scrypt, bcrypt, PBKDF2 | **Yes** | Salt and compute/memory cost raise the price of every offline guess |
 
-**Argon2id** thường là lựa chọn ưu tiên cho hệ thống mới khi có thư viện và tài nguyên phù hợp. **scrypt** cũng là lựa chọn memory-hard; **bcrypt** có hệ sinh thái lâu đời nhưng cần chú ý giới hạn đầu vào thường **72 byte**; **PBKDF2-HMAC** hữu ích khi có yêu cầu tương thích hoặc chuẩn/tuân thủ đặc thù. Không thể so sánh work factor chỉ bằng số đơn lẻ giữa các thuật toán: Argon2id có `m,t,p`, scrypt có `N,r,p`, bcrypt có cost logarit, PBKDF2 có PRF và iterations.
+**Argon2id** is generally the preferred choice for new systems when suitable libraries and resources are available. **scrypt** is also a memory-hard option; **bcrypt** has a mature ecosystem but requires attention to its common **72-byte** input limit; **PBKDF2-HMAC** is useful when compatibility or specific standards/compliance requirements apply. Work factors cannot be compared by a single number across algorithms: Argon2id has `m,t,p`, scrypt has `N,r,p`, bcrypt has logarithmic cost, and PBKDF2 has PRF and iterations.
 
-Không tự phát minh thuật toán bằng cách nối salt/pepper với mật khẩu rồi hash vài lần. **Ưu tiên API password hashing cấp cao** để thư viện tự sinh salt, tạo định dạng verifier và xử lý xác minh đúng.
+Do not invent custom algorithms by concatenating salt/pepper with the password and hashing several times. **Prefer high-level password hashing APIs** so the library automatically generates the salt, produces the verifier format, and handles verification properly.
 
-## 3. Hash trên server: tại sao không chỉ hash ở trình duyệt?
+## 3. Hashing on the Server: Why Not Hash Only in the Browser?
 
-Một ý tưởng dễ gặp là: “Browser hash mật khẩu trước, rồi chỉ gửi hash lên server; như vậy an toàn hơn.” Điều này **không thay thế** password hashing ở máy chủ.
+A common idea is: “Have the browser hash the password first, and only send the hash to the server; that way it's safer.” This **does not replace** server-side password hashing.
 
-Nếu ứng dụng dùng `SHA-256(password)` ở client làm thông tin đăng nhập mà server lưu/so sánh trực tiếp, thì giá trị hash được gửi **trở thành một dạng mật khẩu tương đương** (*password-equivalent secret*). Ai lấy được giá trị đó có thể dùng nó để đăng nhập theo cùng giao thức, không cần biết plaintext gốc. Nếu server lưu giá trị đó mà không áp dụng password KDF phù hợp, cơ sở dữ liệu vẫn có nguy cơ bị khai thác.
+If an application uses `SHA-256(password)` on the client as the login credential and the server stores or compares it directly, then the submitted hash **becomes a password-equivalent secret**. Anyone who obtains that value can use it to log in under the same protocol without knowing the original plaintext. If the server stores that value without applying a proper password KDF, the database remains vulnerable to exploitation.
 
-Mô hình phù hợp cho ứng dụng thông thường là:
+The appropriate model for typical applications is:
 
 ```text
-Client: người dùng nhập password
+Client: user enters password
   -- HTTPS/TLS -->
 Server: password_hasher.hash(password)
-  --> Verifier đã bao gồm salt/algorithm/cost/hash
+  --> Verifier including salt/algorithm/cost/hash
   --> Database
 ```
 
-HTTPS bảo vệ **đường truyền**, password hashing bảo vệ **dữ liệu lưu khi DB bị lộ**, MFA và rate limiting giúp bảo vệ **luồng xác thực online**. Ba lớp không thay thế nhau. Không đưa mật khẩu vào header do công cụ phân tích tự thu thập, URL, query parameter hay error monitoring.
+HTTPS protects **data in transit**, password hashing protects **stored data if the DB is compromised**, and MFA and rate limiting help protect the **online authentication flow**. The three layers do not replace one another. Do not put passwords in headers automatically collected by analytics tools, URLs, query parameters, or error monitoring.
 
-Có những giao thức xác thực đặc biệt như PAKE có mục tiêu và mô hình khác, nhưng chúng không phải lý do để tự chế client-side SHA-256 thành cơ chế đăng nhập. Nếu sản phẩm cần giao thức tránh gửi mật khẩu rõ đến server ở tầng ứng dụng, đó là một thiết kế giao thức riêng cần được đánh giá đầy đủ, không phải thay thế ngẫu nhiên cho `PasswordHasher.hash()`.
+There are specialized authentication protocols such as PAKE with different goals and models, but they are not a reason to improvise client-side SHA-256 as a login mechanism. If a product needs a protocol that avoids sending plaintext passwords to the server at the application layer, that is a dedicated protocol design requiring full evaluation, not a casual substitute for `PasswordHasher.hash()`.
 
-## 4. Salt được tạo vào thời điểm nào?
+## 4. When Is the Salt Generated?
 
-**Tạo salt mới khi tạo verifier mới**: lúc đăng ký, đổi mật khẩu, đặt lại mật khẩu hoặc rehash theo chính sách. Với Argon2id và nhiều thư viện hiện đại, API cấp cao tự tạo salt từ bộ sinh số ngẫu nhiên mật mã (*CSPRNG*).
+**Generate a new salt whenever creating a new verifier**: during registration, password change, password reset, or policy-driven rehashing. With Argon2id and many modern libraries, high-level APIs automatically generate the salt from a cryptographically secure pseudorandom number generator (*CSPRNG*).
 
-Một chuỗi verifier Argon2id thường có định dạng PHC như sau:
+An Argon2id verifier string typically follows the PHC format:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<hash-encoded>
   │        │    │                 │                │
-  │        │    │                 │                └─ Giá trị hash
-  │        │    │                 └─ Salt riêng
-  │        │    └─ Cost (memory KiB, lượt xử lý, song song)
-  │        └─ Phiên bản Argon2
+  │        │    │                 │                └─ Hash value
+  │        │    │                 └─ Unique salt
+  │        │    └─ Cost (memory KiB, passes, parallelism)
+  │        └─ Argon2 version
   └─ Algorithm identifier
 ```
 
-Đây là **mẫu để đọc cấu trúc**, các chuỗi `<...>` không phải dữ liệu hợp lệ. `m=65536` tương ứng khoảng **64 MiB** bộ nhớ làm việc; ví dụ không phải một bộ tham số bắt buộc cho production. Các tham số cần được lấy từ khuyến nghị an ninh hiện hành và kết quả benchmark.
+This is a **structural template**; the `<...>` placeholders are not valid data. `m=65536` corresponds to roughly **64 MiB** of working memory; the example is not a mandatory production parameter set. Parameters must be derived from current security recommendations and benchmark results.
 
-**Không tự đặt salt theo email, username, timestamp hoặc một chuỗi cấu hình chung.** Salt cần ngẫu nhiên, riêng cho từng phép tạo hash và thường có thể được lưu ngay trong verifier. Salt **không phải pepper**: pepper là bí mật tùy chọn phía máy chủ, có thể được lưu ở kho bí mật tách khỏi DB nếu hệ thống thiết kế cơ chế này.
+**Do not derive the salt from email, username, timestamp, or a shared configuration string.** The salt must be random, unique per hash generation, and can normally be stored directly inside the verifier. Salt **is not pepper**: pepper is an optional server-side secret that can be stored in a secret store separate from the DB if the system designs such a mechanism.
 
-Khi đăng nhập về sau, hệ thống phải **đọc lại salt đã lưu**, không tạo salt mới để thử khớp mật khẩu. Đối với verifier tự mô tả, thư viện sẽ xử lý chính xác việc này.
+During subsequent logins, the system must **read back the stored salt**, not generate a new salt to test password matching. For self-describing verifiers, the library handles this automatically and accurately.
 
-## 5. Quy trình đăng ký chi tiết: đúng thứ tự và tránh lưu tạm
+## 5. Detailed Registration Workflow: Correct Order and Avoiding Temporary Storage
 
-Quy trình an toàn không chỉ có một lệnh `hash()`. Cần thiết kế cả các bước đứng trước và sau nó để mật khẩu không bị đưa tới nơi không cần thiết.
+A secure workflow is not just a single `hash()` call. Both preceding and subsequent steps must be designed so the password is not sent where it does not belong.
 
-### Giai đoạn A — Nhận và kiểm tra yêu cầu
+### Phase A — Receiving and Validating the Request
 
-1. **Bắt buộc HTTPS/TLS** và các cài đặt bảo vệ ứng dụng phù hợp, như HSTS ở web.
-2. **Định nghĩa giới hạn input** cho request và password để chống request cực lớn gây cạn bộ nhớ/tài nguyên, nhưng không đặt giới hạn quá nhỏ làm hỏng khả năng dùng passphrase dài.
-3. **Kiểm tra mật khẩu theo chính sách:** hỗ trợ passphrase dài, kiểm tra mật khẩu phổ biến/bị lộ khi có điều kiện, không ép quy tắc phức tạp thiếu căn cứ và không tự cắt đầu vào.
-4. **Xử lý Unicode/byte nhất quán:** mật khẩu là bí mật đầu vào; nếu có quy tắc chuẩn hóa, nó phải được xác định rõ và áp dụng giống nhau lúc tạo và xác minh. Đừng âm thầm `strip()` hoặc thay đổi hoa/thường của mật khẩu.
-5. **Chuẩn hóa email/username theo policy riêng**, không dùng quy tắc đó cho password. Khóa duy nhất của DB phải bảo vệ trường định danh sau chuẩn hóa phù hợp.
-6. **Giới hạn lạm dụng đăng ký**: rate limiting, abuse detection, giới hạn số tác vụ KDF và bảo vệ endpoint để tránh bị ép thực hiện nhiều phép hashing tốn CPU/RAM.
+1. **Require HTTPS/TLS** and appropriate application protection settings, such as HSTS on the web.
+2. **Define input limits** for requests and passwords to prevent oversized requests from exhausting memory/resources, without setting limits so small that they break long passphrases.
+3. **Validate passwords against policy:** support long passphrases, check against common/compromised passwords when feasible, avoid arbitrary complexity rules, and do not silently truncate input.
+4. **Handle Unicode/bytes consistently:** the password is a secret input; if normalization rules exist, they must be clearly defined and applied identically during creation and verification. Do not silently `strip()` or alter password casing.
+5. **Normalize email/username under a separate policy**, never applying those rules to passwords. Database unique constraints must protect the properly normalized identifier field.
+6. **Limit registration abuse**: rate limiting, abuse detection, limiting concurrent KDF tasks, and protecting the endpoint from being forced to execute excessive CPU/RAM-intensive hashing.
 
-Việc kiểm tra một password có nằm trong danh sách bị lộ cũng cần được triển khai mà **không ghi hoặc truyền toàn bộ mật khẩu sang một dịch vụ thứ ba không được tin cậy**. Đối với giải pháp kiểm tra qua dịch vụ bên ngoài, phải đánh giá riêng cơ chế bảo vệ thông tin và chính sách dữ liệu.
+Checking whether a password appears in a compromised-password list must also be implemented **without logging or transmitting the full password to an untrusted third-party service**. For checks using external services, the information protection mechanism and data policy must be evaluated separately.
 
-### Giai đoạn B — Tạo verifier trong bộ nhớ tiến trình xử lý
+### Phase B — Generating the Verifier in Process Memory
 
-Sau khi yêu cầu đã được đánh giá đủ điều kiện, gọi API password hashing tin cậy. **Không ghi một record tạm với password rõ rồi lên lịch chuyển sang hash.** Nếu cần xử lý không đồng bộ vì KDF nặng, nên dùng worker nội bộ có luồng dữ liệu được kiểm soát hoặc giới hạn worker trong cùng dịch vụ; không đưa plaintext password vào message queue hoặc job store bền vững.
+Once the request is deemed eligible, call the trusted password hashing API. **Do not write a temporary record with the plaintext password and schedule conversion to a hash later.** If asynchronous processing is needed due to heavy KDF work, use internal workers with controlled data flows or bounded worker pools within the same service; do not place plaintext passwords into message queues or persistent job stores.
 
-Một verifier vừa tạo phải bao gồm hoặc liên kết chính xác với:
+A newly generated verifier must contain or accurately bind to:
 
-| Thành phần | Cách xử lý |
+| Component | How to Handle |
 | --- | --- |
-| Algorithm identifier | Do thư viện/policy hiện hành chọn, không do client tùy ý yêu cầu |
-| Phiên bản thuật toán | Giữ nguyên thông tin cần cho verify, ví dụ `v=19` của Argon2 |
-| Work factor | Cost đã thật sự dùng; phải lưu đủ để verify đời sau |
-| Salt | Ngẫu nhiên, sinh cho verifier mới; không bí mật |
-| Hash | Dữ liệu dẫn xuất từ mật khẩu, lưu và kiểm soát truy cập |
+| Algorithm identifier | Selected by the active library/policy, never arbitrarily requested by the client |
+| Algorithm version | Preserve information needed for verification, e.g., Argon2 `v=19` |
+| Work factor | The cost actually used; must be stored completely for future verification |
+| Salt | Random, generated for each new verifier; not secret |
+| Hash | Data derived from the password, stored with access controls |
 
-### Giai đoạn C — Lưu account và credential nhất quán
+### Phase C — Consistently Persisting Account and Credential
 
-Ứng dụng có thể tạo verifier **trước khi mở transaction DB** để tránh giữ transaction/khóa DB trong suốt thời gian KDF tốn tài nguyên. Sau đó thực hiện ghi account, verifier và trạng thái xác minh email trong một giao dịch ngắn, có **UNIQUE constraint** ở định danh cần duy nhất.
+The application can generate the verifier **before opening the DB transaction** to avoid holding a DB transaction/lock throughout the resource-intensive KDF execution. Then insert the account, verifier, and email verification status in a short transaction backed by a **UNIQUE constraint** on the identifier that must be unique.
 
-Nếu hai request đăng ký cùng email cùng lúc, một truy vấn “email đã tồn tại chưa?” trước đó **không đủ** để chống race condition. DB phải thực thi ràng buộc duy nhất; ứng dụng bắt và xử lý lỗi trùng một cách an toàn. Không dùng cách cập nhật tài khoản đã có bằng verifier của request mới, vì điều đó có thể trở thành lỗ hổng chiếm quyền tài khoản.
+If two registration requests for the same email arrive simultaneously, a prior “does email already exist?” query is **insufficient** to prevent a race condition. The DB must enforce the unique constraint; the application catches and safely handles the duplicate error. Do not update an existing account with the verifier from the new request, as that can become an account takeover vulnerability.
 
-Các tác vụ gửi email xác nhận nên sử dụng **ID tài khoản, trạng thái và token thích hợp** thay vì mật khẩu. Token xác nhận/đặt lại cần đủ ngẫu nhiên, có thời hạn và dùng một lần; việc lưu token hoặc bản băm token là một bài toán bảo vệ dữ liệu khác, không được đồng nhất với password verifier.
+Confirmation email tasks should use **account ID, status, and an appropriate token** instead of the password. Confirmation/reset tokens must be sufficiently random, time-limited, and single-use; storing tokens or token hashes is a separate data-protection problem and must not be conflated with the password verifier.
 
 ```mermaid
 flowchart TB
-    A[Request đăng ký qua HTTPS] --> B[Kiểm tra input, mật khẩu và chống abuse]
-    B --> C{Đủ điều kiện xử lý?}
-    C -->|Không| D[Từ chối an toàn, không lưu mật khẩu]
-    C -->|Có| E[Hash trên server tạo verifier]
-    E --> F[Giao dịch DB ngắn: insert account + verifier]
-    F --> G{UNIQUE/transaction thành công?}
-    G -->|Không| H[Xử lý lỗi trùng/DB, không ghi đè credential]
-    G -->|Có| I[Trạng thái pending verification nếu cần]
-    I --> J[Gửi xác nhận bằng cơ chế token riêng]
-    J --> K[Chỉ cấp quyền phiên theo chính sách xác minh]
+    A[Registration request over HTTPS] --> B[Validate input, password, and anti-abuse]
+    B --> C{Eligible to process?}
+    C -->|No| D[Reject safely, do not store password]
+    C -->|Yes| E[Hash on server to create verifier]
+    E --> F[Short DB transaction: insert account + verifier]
+    F --> G{UNIQUE/transaction succeeded?}
+    G -->|No| H[Handle duplicate/DB error, do not overwrite credential]
+    G -->|Yes| I[Pending verification state if needed]
+    I --> J[Send confirmation via separate token mechanism]
+    J --> K[Grant session rights only per verification policy]
 ```
 
-### Giai đoạn D — Phản hồi và kết thúc request
+### Phase D — Responding and Completing the Request
 
-Không gửi lại mật khẩu hoặc verifier trong response. Ứng dụng nên dùng thông báo đăng ký phù hợp để hạn chế tiết lộ việc một địa chỉ email đã có tài khoản; cách thiết kế có thể khác nhau tùy sản phẩm, nhưng không để **lỗi DB trùng khóa** biến thành lỗ hổng gửi mật khẩu mới đè lên credential cũ.
+Do not send the password or verifier back in the response. The application should use an appropriate registration message to limit disclosing whether an email address already has an account; exact UX may vary by product, but never let a **duplicate key DB error** turn into a vulnerability that overwrites an existing credential with a new password.
 
-Sau khi tạo account, hệ thống cần quyết định rõ **có cho đăng nhập trước khi xác minh email hay không**, có cấp session ngay hay chỉ sau khi xác minh. Đây là chính sách danh tính, tách biệt với việc password verifier đã được hash an toàn.
+After creating the account, the system must clearly decide **whether login is allowed before email verification**, and whether to issue a session immediately or only after verification. This is an identity policy decision, separate from ensuring the password verifier is securely hashed.
 
-## 6. Ví dụ Python: hash trên server trước khi ghi DB
+## 6. Python Example: Hashing on the Server Before Writing to DB
 
-Đoạn mã sau sử dụng `argon2-cffi` ở tầng dịch vụ và một interface `repository` tượng trưng cho lớp lưu trữ. Mục tiêu là thể hiện **thứ tự thao tác đúng và ranh giới dữ liệu**, không phải xây một endpoint production đầy đủ.
+The following snippet uses `argon2-cffi` in the service layer and a `repository` interface representing the storage layer. The goal is to demonstrate **correct operation order and data boundaries**, not to build a complete production endpoint.
 
 ```python
 from dataclasses import dataclass
@@ -168,7 +168,7 @@ from argon2.low_level import Type
 
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB = 64 MiB, chỉ là cấu hình minh họa.
+    memory_cost=65536,  # KiB = 64 MiB, illustrative configuration only.
     parallelism=1,
     hash_len=32,
     salt_len=16,
@@ -178,58 +178,58 @@ hasher = PasswordHasher(
 
 @dataclass(frozen=True)
 class RegistrationAccepted:
-    # Kết quả hướng ra API; không mang password/verifier.
+    # API-facing result; carries no password or verifier.
     request_received: bool = True
 
 
 def register_user(
     email: str,
     password: str,
-    repository,  # API minh họa: insert_pending_account(...)
+    repository,  # Illustrative API: insert_pending_account(...)
 ) -> RegistrationAccepted:
     normalized_email = normalize_email_by_policy(email)
     validate_email_format(normalized_email)
     validate_password_policy(password)
 
-    # Được gọi sau rate limiting/kiểm tra abuse của tầng request.
-    # hash() tự sinh salt ngẫu nhiên và trả về chuỗi verifier PHC.
+    # Called after request-layer rate limiting / abuse checks.
+    # hash() generates a random salt and returns a PHC verifier string.
     verifier = hasher.hash(password)
 
     try:
-        # Phải INSERT với UNIQUE constraint bên DB.
-        # Hàm repo tự mở giao dịch ngắn, lưu ONLY password_verifier,
-        # tuyệt đối không có cột hoặc job chứa plaintext password.
+        # Must INSERT with a DB-side UNIQUE constraint.
+        # The repo method opens a short transaction, stores ONLY password_verifier,
+        # and has no column or job containing a plaintext password.
         repository.insert_pending_account(
             email=normalized_email,
             password_verifier=verifier,
         )
     except DuplicateEmailError:
-        # Không được UPDATE password_verifier của tài khoản cũ.
-        # Tầng API quyết định thông điệp chống enumeration.
+        # Must NOT UPDATE the existing account's password_verifier.
+        # The API layer decides the anti-enumeration response.
         pass
 
     return RegistrationAccepted()
 
 
 # normalize_email_by_policy, validate_email_format,
-# validate_password_policy, DuplicateEmailError và repository
-# là các thành phần của ứng dụng, chưa được định nghĩa tại đây.
-# Không ghi exception body chứa request/password vào log.
+# validate_password_policy, DuplicateEmailError, and repository
+# are application components not defined here.
+# Do not log exception bodies containing requests/passwords.
 ```
 
-**Lưu ý khi áp dụng:**
+**Implementation notes:**
 
-- `PasswordHasher.hash()` sinh salt và chuỗi PHC; không cần thêm salt bên ngoài hay tự nối `SHA-256` vào password.
-- `time_cost=3, memory_cost=65536, parallelism=1` chỉ minh họa cách đặt cấu hình; cần benchmark, kiểm tra hướng dẫn hiện hành và kiểm thử tải đồng thời.
-- Tất cả việc kiểm tra email/password trong ví dụ giả định **không log mật khẩu** và không trả nội dung password trong thông báo lỗi.
-- `DuplicateEmailError` là ngoại lệ ứng dụng giả định, phải được ràng buộc với lỗi **unique constraint thật** từ DB. Không bắt mọi lỗi DB rồi coi là trùng email; sự cố hạ tầng cần được ghi nhận và xử lý riêng.
-- Phản hồi chung khi trùng email không đồng nghĩa đăng ký đã tạo một account mới. Sản phẩm cần xử lý xác minh địa chỉ, hạn chế spam và phản hồi có kiểm soát.
-- Mẫu chỉ tập trung vào lưu mật khẩu. Production còn cần bảo vệ CSRF nếu dùng session/cookie theo bối cảnh, abuse control, token xác minh email, luồng kích hoạt account, secret management và quản lý phiên.
+- `PasswordHasher.hash()` generates the salt and PHC string; there is no need to add an external salt or manually prepend `SHA-256` to the password.
+- `time_cost=3, memory_cost=65536, parallelism=1` only illustrates configuration syntax; you must benchmark, consult current guidance, and test under concurrent load.
+- All email/password validation in the example assumes **no password logging** and no password content returned in error messages.
+- `DuplicateEmailError` is a placeholder application exception that must be mapped to a real **unique constraint** error from the DB. Do not catch all DB errors and treat them as duplicate email; infrastructure failures must be recorded and handled separately.
+- A generic response on duplicate email does not mean registration created a new account. The product must handle address verification, spam mitigation, and controlled responses.
+- This pattern focuses solely on password storage. Production also requires CSRF protection if using session/cookie flows as appropriate, abuse controls, email verification tokens, account activation flows, secret management, and session management.
 
-### Ví dụ schema không có cột plaintext
+### Example Schema Without a Plaintext Column
 
 ```sql
--- Ví dụ theo cú pháp PostgreSQL, mang tính minh họa.
+-- Illustrative PostgreSQL syntax.
 CREATE TABLE accounts (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     email_normalized TEXT NOT NULL UNIQUE,
@@ -238,104 +238,104 @@ CREATE TABLE accounts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Trong ứng dụng:
+-- In the application:
 -- INSERT INTO accounts(email_normalized, password_verifier)
 -- VALUES (:normalized_email, :verifier_from_hasher);
--- Parameter binding cần dùng theo driver thực tế.
+-- Use parameter binding according to the actual driver.
 ```
 
-**Không có cột `password`, `raw_password` hoặc `temporary_password`.** Một chuỗi verifier tự mô tả cho phép một thời gian dài hệ thống vẫn đọc được cost/algorithm cũ khi cần nâng cấp, miễn là parser/thư viện và chính sách hỗ trợ chúng. Không trả cột `password_verifier` trong các API xem hồ sơ hoặc xuất dữ liệu không dành cho xác thực.
+**There is no `password`, `raw_password`, or `temporary_password` column.** A self-describing verifier string allows the system to read legacy costs/algorithms over a long period when upgrading, provided parsers/libraries and policies support them. Do not return the `password_verifier` column in profile viewing APIs or non-authentication data exports.
 
-## 7. Tránh rò rỉ mật khẩu trước khi gọi `hash()`
+## 7. Preventing Password Leakage Before Calling `hash()`
 
-Nhiều sự cố không xuất phát từ việc lưu DB chính, mà từ **các hệ thống phụ** đã lưu plaintext trước khi mật khẩu được hash:
+Many incidents originate not from primary DB storage, but from **auxiliary systems** that store plaintext before the password is hashed:
 
-| Đường rò rỉ | Ví dụ lỗi | Cách phòng |
+| Leakage Vector | Failure Example | Prevention |
 | --- | --- | --- |
-| **URL / query parameter** | `POST /signup?password=...` bị lưu vào proxy log và history | Dùng body của request HTTPS, không đặt password vào URL |
-| **Access log / APM / tracing** | Middleware ghi toàn bộ request body | Xóa/che trường nhạy cảm từ tầng thu thập; không dựa vào việc lọc ở bước sau |
-| **Crash/error monitoring** | Exception dump chứa input của form | Sanitize log, giảm quyền truy cập, kiểm tra SDK/auto-capture |
-| **Message queue / background job** | Đưa `password` vào payload bền vững để hash sau | Hash ở đường xử lý tin cậy **trước** nơi lưu bền vững; job chỉ nhận dữ liệu cần thiết |
-| **Cache / session store** | Lưu password để tiếp tục bước xác minh email | Không giữ mật khẩu trong session hoặc cache; dùng account pending và token xác nhận riêng |
-| **Audit log / analytics** | Trường `password` nằm trong event “signup” | Chỉ log event type, account ID hoặc mã trạng thái được phép |
-| **DB staging / backup** | Ghi password vào bảng tạm rồi cập nhật hash | Chỉ ghi verifier; xử lý dữ liệu tạm trong bộ nhớ cần thiết |
-| **Giao diện client** | Trình ghi hành vi phiên quay lại mọi input | Mask input, không gửi mật khẩu tới analytics/telemetry |
-| **Response API** | Trả verifier hoặc toàn bộ model account | Sử dụng DTO/serializer chỉ cho phép các trường công khai |
+| **URL / query parameter** | `POST /signup?password=...` saved in proxy logs and browser history | Use HTTPS request body; never put passwords in URLs |
+| **Access log / APM / tracing** | Middleware logs entire request body | Strip/mask sensitive fields at collection time; do not rely on downstream filtering |
+| **Crash/error monitoring** | Exception dump includes form inputs | Sanitize logs, restrict access, inspect SDK auto-capture settings |
+| **Message queue / background job** | Placing `password` into a persistent payload to hash later | Hash in a trusted processing path **before** persistent storage; jobs only receive necessary data |
+| **Cache / session store** | Saving password to resume after email verification step | Do not hold passwords in sessions or caches; use a pending account and separate confirmation token |
+| **Audit log / analytics** | `password` field included in a “signup” event | Log only permitted event type, account ID, or status codes |
+| **DB staging / backup** | Writing password to a temporary table then updating with hash | Write only the verifier; handle temporary data in memory only as needed |
+| **Client UI** | Session replay recorder captures all inputs | Mask inputs and exclude passwords from analytics/telemetry |
+| **API response** | Returning verifier or entire account model | Use DTOs/serializers that allowlist public fields only |
 
-Những thành phần như proxy, service mesh, WAF và API gateway **có thể quan sát request** tùy cấu hình, nên cần xem chính sách thu thập dữ liệu của cả đường truyền, không chỉ controller tạo tài khoản.
+Components such as proxies, service meshes, WAFs, and API gateways **may inspect requests** depending on configuration, so data collection policies must be reviewed across the entire request path, not just in the account creation controller.
 
-**Đừng thử “bảo vệ” bằng cách ghi bcrypt hash hoặc salt vào log thay cho password**. Verifier bị lộ vẫn hỗ trợ thử đoán ngoại tuyến; log/analytics thường có vòng đời truy cập và sao chép rộng hơn DB xác thực.
+**Do not try to “protect” logs by writing a bcrypt hash or salt instead of the password.** An exposed verifier still enables offline guessing; logs/analytics typically have broader access and replication lifecycles than the authentication DB.
 
-## 8. Khi hash nặng: bảo vệ tính sẵn sàng của hệ thống đăng ký
+## 8. When Hashing Is Expensive: Protecting Registration Availability
 
-Password hashing có work factor cố ý tốn tài nguyên. Một endpoint đăng ký có thể bị lạm dụng để gửi hàng loạt yêu cầu tạo account, khiến máy chủ tính KDF liên tục.
+Password hashing intentionally uses a resource-expensive work factor. A registration endpoint can be abused with mass account creation requests, forcing the server to run KDFs continuously.
 
-Ví dụ giả định, mỗi lần Argon2id cần khoảng **64 MiB vùng nhớ làm việc**. Nếu có **120 phép hash đang chạy cùng lúc**, riêng bộ nhớ làm việc có thể cần gần:
+As an illustrative example, suppose each Argon2id run needs about **64 MiB of working memory**. If **120 hashes run concurrently**, working memory alone could require nearly:
 
 ```text
-120 × 64 MiB = 7.680 MiB = 7,5 GiB
+120 × 64 MiB = 7,680 MiB = 7.5 GiB
 ```
 
-Số này chưa tính overhead của thư viện, application heap, DB connection, runtime và các tiến trình khác. Đây chỉ là **phép tính dung lượng**, không phải kết quả đo hay cam kết về mức dùng RAM thật. Cần benchmark trên instance/container gần production.
+This figure excludes library overhead, application heap, DB connections, runtime, and other processes. This is only a **capacity calculation**, not a measured result or guarantee of actual RAM usage. You must benchmark on near-production instances/containers.
 
-Các biện pháp vận hành:
+Operational controls:
 
-1. **Rate limiting và abuse detection** cho đăng ký, đổi và đặt lại mật khẩu; không chỉ login.
-2. **Giới hạn concurrency của KDF** bằng worker pool/semaphore và hàng đợi có hạn, phù hợp CPU/RAM.
-3. **Kiểm tra request/input sớm**, trước khi dành tài nguyên KDF cho dữ liệu không đủ điều kiện.
-4. **Giới hạn thời gian và kích thước payload**, theo dõi CPU, memory peak, OOM, timeout và p95/p99.
-5. **Benchmark cấu hình hashing** trên máy chủ thực, tính cả tải đồng thời và thời gian giao dịch DB.
-6. **Không hạ cost tùy tiện khi quá tải** vì verifier mới sẽ rẻ hơn để dò đoán offline; điều chỉnh hạ tầng/queue và policy theo quy trình.
+1. **Rate limiting and abuse detection** for registration, password change, and password reset—not just login.
+2. **Bound KDF concurrency** with worker pools/semaphores and bounded queues sized to CPU/RAM.
+3. **Validate requests/inputs early**, before committing KDF resources to ineligible data.
+4. **Enforce timeouts and payload size limits**, monitoring CPU, peak memory, OOMs, timeouts, and p95/p99 latency.
+5. **Benchmark hashing settings** on real servers, accounting for concurrent load and DB transaction times.
+6. **Do not arbitrarily lower cost under overload**, because newly created verifiers become cheaper to guess offline; adjust infrastructure/queues and policies through proper procedures.
 
 ```mermaid
 flowchart LR
-    A[Signup request] --> B[Rate limit + validate trước KDF]
-    B --> C{Có ngân sách tài nguyên?}
-    C -->|Không| D[Từ chối hoặc backpressure có kiểm soát]
-    C -->|Có| E[Bounded password-hash worker]
+    A[Signup request] --> B[Rate limit + validate before KDF]
+    B --> C{Resource budget available?}
+    C -->|No| D[Reject or apply controlled backpressure]
+    C -->|Yes| E[Bounded password-hash worker]
     E --> F[Verifier]
-    F --> G[Transaction DB ngắn]
+    F --> G[Short DB transaction]
 ```
 
-Không dùng một hàng đợi persistent có chứa mật khẩu rõ để cải thiện throughput. Nếu thực sự cần một kiến trúc worker tách biệt, phải đánh giá ranh giới an toàn, truyền thông, thời gian tồn tại bí mật, crash/retry, log và nơi dữ liệu có thể bị persist; cách đơn giản hơn thường là xử lý password trong một thành phần xác thực tin cậy, kiểm soát concurrency.
+Do not use a persistent queue containing plaintext passwords to improve throughput. If a separate worker architecture is genuinely required, you must evaluate trust boundaries, transport security, secret lifetime, crash/retry handling, logging, and anywhere data might be persisted; a simpler approach is usually to handle password hashing inside a trusted authentication component with bounded concurrency.
 
-## 9. Password policy và byte encoding: tránh tạo verifier không nhất quán
+## 9. Password Policy and Byte Encoding: Avoiding Inconsistent Verifiers
 
-Hash xử lý **byte**, không xử lý “ký tự người dùng nhìn thấy” theo một nghĩa duy nhất. Đối với mật khẩu Unicode, các ứng dụng phải thống nhất cách chuyển dữ liệu nhập thành byte giữa **đăng ký, đăng nhập, đổi mật khẩu và đặt lại mật khẩu**.
+Hashes operate on **bytes**, not on “user-visible characters” in a single uniform sense. For Unicode passwords, applications must standardize how input is converted to bytes across **registration, login, password change, and password reset**.
 
 ```text
 "MatKhauViDu"                  -> UTF-8 byte sequence A
 "MậtKhẩuVíDụ"                  -> UTF-8 byte sequence B
-Các chuỗi có hình thức hiển thị giống nhau
-có thể có cách biểu diễn Unicode khác nhau.
+Strings that look identical visually
+can have different Unicode representations.
 ```
 
-Không tự động `lower()`, `strip()` hoặc thay thế ký tự trong password như khi chuẩn hóa email. Nếu chính sách hỗ trợ chuẩn hóa Unicode, phải thiết kế/công bố và áp dụng **giống nhau** ở các đường xử lý, kiểm tra tác động đối với hash legacy trước khi thay đổi quy tắc.
+Do not automatically call `lower()`, `strip()`, or substitute characters in passwords the way you might normalize emails. If a policy supports Unicode normalization, it must be explicitly designed/documented and applied **identically** across all paths, with legacy hash impact checked before changing rules.
 
-Đối với bcrypt, nhiều implementation truyền thống chỉ sử dụng tối đa **72 byte** đầu vào. Không được lặng lẽ cắt một passphrase dài thành 72 byte rồi cho rằng toàn bộ mật khẩu đã được bảo vệ. Argon2id hoặc các API hỗ trợ mật khẩu dài có thể là lựa chọn phù hợp hơn khi thiết kế mới.
+For bcrypt, many traditional implementations only use up to **72 bytes** of input. Do not silently truncate a long passphrase to 72 bytes and assume the entire password is protected. Argon2id or APIs supporting long passwords may be a better choice for new designs.
 
-Mật khẩu được tạo có salt và hash **không đồng nghĩa mật khẩu gốc mạnh**. Một mật khẩu quá phổ biến có thể bị đoán từ những ứng viên đầu trong trường hợp DB bị lộ; ứng dụng nên hỗ trợ passphrase dài, khuyến khích password manager, tránh mật khẩu đã biết bị lộ và sử dụng MFA khi thích hợp.
+A salted and hashed password **does not mean the underlying password is strong**. An overly common password can be guessed among the first candidates if the DB is leaked; applications should support long passphrases, encourage password managers, block known-compromised passwords, and use MFA where appropriate.
 
-## 10. Khi INSERT thất bại hoặc email đã tồn tại
+## 10. When INSERT Fails or Email Already Exists
 
-Một vấn đề dễ bỏ sót: chương trình có thể đã tính hash xong nhưng **DB INSERT thất bại**. Trong tình huống đó, không nên lưu mật khẩu ở nơi khác “để thử lại sau”.
+An easily overlooked scenario: the program may finish computing the hash, only for the **DB INSERT to fail**. In that case, do not store the password elsewhere “to retry later.”
 
-| Tình huống | Hành vi nên làm |
+| Situation | Recommended Behavior |
 | --- | --- |
-| Email đã tồn tại, UNIQUE constraint từ chối | Không cập nhật credential tài khoản cũ; phản hồi phù hợp chống enumeration |
-| DB tạm thời không sẵn sàng | Không persist plaintext vào queue/cache/log; trả lỗi có kiểm soát và giám sát sự cố |
-| Transaction đã commit nhưng email xác nhận lỗi | Giữ account ở trạng thái phù hợp và dùng cơ chế gửi lại token xác nhận riêng |
-| Người dùng gửi trùng request | Dựa vào UNIQUE constraint/luồng idempotency được thiết kế; không tạo nhiều account hoặc ghi đè hash |
-| Hashing thất bại do thiếu tài nguyên | Không tạo account với cột password rỗng hoặc plaintext; từ chối hoặc thực hiện retry có kiểm soát |
-| User đổi mật khẩu trong lúc đăng ký/kích hoạt | Áp dụng trạng thái và phiên bản credential nhất quán, không sử dụng kết quả hash cũ để ghi đè |
+| Email already exists, rejected by UNIQUE constraint | Do not update the existing account's credential; respond appropriately to prevent enumeration |
+| DB temporarily unavailable | Do not persist plaintext in queues/caches/logs; return a controlled error and monitor the incident |
+| Transaction committed, but confirmation email failed | Keep the account in the appropriate state and use a separate confirmation token resend mechanism |
+| User submits duplicate request | Rely on UNIQUE constraint / designed idempotency flow; do not create multiple accounts or overwrite hash |
+| Hashing fails due to resource exhaustion | Do not create an account with an empty or plaintext password column; reject or perform controlled retry |
+| User changes password during registration/activation | Apply consistent credential state and versioning; never let an older hash result overwrite |
 
-Với luồng đăng ký nhiều bước, **không cần giữ mật khẩu chờ xác minh email**. Có thể tạo account pending đã chứa verifier; khi email được xác nhận, chỉ cập nhật trạng thái liên hệ/tài khoản theo policy. Hoặc nếu sản phẩm yêu cầu xác minh địa chỉ trước khi tạo credential, phải dùng một luồng giao thức riêng **không persist mật khẩu** trong thời gian chờ; chẳng hạn xác nhận quyền sở hữu địa chỉ trước, sau đó mới yêu cầu người dùng đặt mật khẩu.
+In multi-step registration flows, **there is no need to hold the password while waiting for email verification**. You can create a pending account already containing the verifier; once the email is confirmed, only update the contact/account status per policy. Alternatively, if the product requires verifying the address before creating credentials, use a separate protocol flow that **never persists the password** during the wait—for example, confirming address ownership first, then prompting the user to set a password.
 
-## 11. Khi đăng nhập sau này: dùng `verify()`, không hash mới rồi so sánh
+## 11. On Future Logins: Use `verify()`, Never Re-Hash and Compare
 
-Mật khẩu đã được hash trước khi lưu **không có nghĩa** đăng nhập chỉ việc chạy `hash(password_input)` rồi so sánh chuỗi mới với chuỗi cũ.
+Hashing passwords before saving **does not mean** login should simply run `hash(password_input)` and compare the new string to the old one.
 
-Mỗi lần gọi hàm hash cấp cao thường sinh **salt mới**, nên hai chuỗi hash của cùng mật khẩu có thể khác nhau. API `verify(stored_verifier, submitted_password)` đọc salt, algorithm và cost từ verifier đã lưu để kiểm tra. Khi verifier đã cũ, có thể rehash **sau khi xác minh đúng**.
+Each high-level hash call typically generates a **new salt**, so two hash strings of the same password will differ. The `verify(stored_verifier, submitted_password)` API reads the salt, algorithm, and cost from the stored verifier to check the candidate. When a verifier is outdated, it can be rehashed **after successful verification**.
 
 ```python
 from argon2 import PasswordHasher
@@ -363,75 +363,75 @@ def verify_login(saved_verifier: str, submitted_password: str):
 #     repo.replace_if_unchanged(user_id, old_verifier, fresh)
 ```
 
-Đoạn code là ví dụ về **hash/verify/rehash**, không phải toàn bộ cơ chế login: còn cần xử lý tài khoản không tồn tại, bảo vệ enumeration, rate limiting, MFA, session, điều kiện cập nhật và lỗi hạ tầng. Nếu sửa tham số cost trong verifier cũ mà không tính lại từ mật khẩu đã xác minh, đăng nhập có thể thất bại.
+This snippet illustrates **hash/verify/rehash**, not a complete login mechanism: you still need handling for nonexistent accounts, enumeration protection, rate limiting, MFA, sessions, conditional updates, and infrastructure errors. If you modify cost parameters inside an old verifier without recomputing from the verified password, login may fail.
 
-## 12. Các lỗi phổ biến khi đăng ký tài khoản
+## 12. Common Mistakes During Account Registration
 
-| Sai lầm | Vì sao nguy hiểm/sai | Cách làm đúng |
+| Mistake | Why Dangerous / Wrong | Correct Practice |
 | --- | --- | --- |
-| INSERT plaintext rồi chạy batch hash sau | Plaintext đã vào WAL, backup hoặc log; batch có thể thất bại | Hash **trước mọi ghi bền vững** |
-| Hash ở client rồi lưu trực tiếp digest client | Digest có thể trở thành bí mật đăng nhập có thể replay; cost yếu | Dùng HTTPS và password hasher phía server |
-| Lưu `SHA-256(password + salt)` | Salt không làm hash nhanh đủ chậm trước dò đoán offline | Dùng password hashing chuyên dụng |
-| Tạo salt bằng email/timestamp hoặc dùng chung salt | Mất đặc tính ngẫu nhiên/độc lập | Để thư viện sinh salt CSPRNG riêng |
-| Hash hai lần hoặc prehash tùy tiện | Có thể tạo lỗi đầu vào và tương thích, không đồng nghĩa an toàn hơn | Dùng API đã được thiết kế/đánh giá |
-| Để middleware log body request đăng ký | Rò rỉ mật khẩu ngoài DB chính | Redact tại nơi thu thập log/tracing |
-| Đưa plaintext vào queue để hash “lúc rảnh” | Queue và bản sao là kho plaintext mới | Không persist password trong job; hash ở thành phần tin cậy |
-| Hạ cost để đăng ký nhanh hơn mà không đánh giá | Các verifier mới dễ bị dò đoán ngoại tuyến hơn | Benchmark và giới hạn tài nguyên, chọn policy có căn cứ |
-| Đăng ký trùng email thì UPDATE hash tài khoản cũ | Cho phép chiếm quyền tài khoản qua signup | UNIQUE constraint, không overwrite credential |
-| Không lưu algorithm/salt/cost với hash | Khó verify hoặc nâng cấp khi thư viện thay đổi | Lưu verifier tự mô tả hoặc bộ metadata nhất quán |
-| Coi bcrypt cho phép vô hạn byte đầu vào | Có nguy cơ cắt đầu vào, bỏ qua hậu tố mật khẩu | Kiểm tra hành vi thư viện hoặc dùng Argon2id |
-| Gửi verifier trả về client để debug | Tạo thêm nơi bị lấy hash để đoán offline | Không trả password verifier trong API |
-| Rehash sau đăng ký bằng cách đổi metadata | Verifier không khớp phép tính đã tạo | Tạo hash mới từ mật khẩu đúng, lưu nguyên bộ |
+| INSERT plaintext then run batch hashing later | Plaintext enters WAL, backups, or logs; batch job may fail | Hash **before any persistent write** |
+| Hash on client then store client digest directly | Digest becomes a replayable login secret; weak cost | Use HTTPS and a server-side password hasher |
+| Store `SHA-256(password + salt)` | Salt does not make a fast hash slow enough against offline guessing | Use dedicated password hashing |
+| Derive salt from email/timestamp or share a global salt | Loses randomness/independence | Let the library generate a unique CSPRNG salt |
+| Hash twice or apply ad-hoc prehashing | Can introduce input bugs and compatibility issues without adding security | Use designed/vetted APIs |
+| Let middleware log signup request bodies | Leaks passwords outside the primary DB | Redact at log/tracing collection points |
+| Put plaintext into a queue to hash “when idle” | Queue and replicas become new plaintext stores | Never persist passwords in jobs; hash inside trusted components |
+| Lower cost to speed up registration without review | New verifiers are easier to guess offline | Benchmark, bound resources, and choose a justified policy |
+| On duplicate email signup, UPDATE old account's hash | Allows account takeover via signup | Enforce UNIQUE constraint; never overwrite credentials |
+| Omit algorithm/salt/cost alongside the hash | Hard to verify or upgrade when libraries change | Store self-describing verifiers or consistent metadata |
+| Assume bcrypt accepts unlimited input bytes | Risks silent truncation, ignoring password suffixes | Check library behavior or use Argon2id |
+| Return verifier to client for debugging | Creates another place hashes can be captured for offline guessing | Never return password verifiers in APIs |
+| Rehash after registration by editing metadata | Verifier no longer matches the computation performed | Compute a new hash from the verified password and store the full set |
 
-## 13. Tình huống áp dụng
+## 13. Applied Scenarios
 
-**Tình huống A — Đăng ký lưu password vào bảng `pending_users`, hash sau khi xác minh email.** Đây là thiết kế không an toàn: plaintext có thể nằm trong DB nhiều ngày và xuất hiện trong backup. **Phương án:** hash ngay khi người dùng gửi mật khẩu, lưu verifier trong bản ghi pending và dùng token xác minh email độc lập.
+**Scenario A — Registration saves passwords into a `pending_users` table and hashes after email verification.** This is an insecure design: plaintext can sit in the DB for days and appear in backups. **Solution:** hash immediately when the user submits the password, store the verifier in the pending record, and use an independent email verification token.
 
-**Tình huống B — Frontend gửi `SHA-256(password)` qua HTTPS; backend lưu digest này.** Hash ở client không thay thế server-side password hashing, và digest trở thành giá trị đăng nhập có thể bị phát lại nếu giao thức chấp nhận nó. **Phương án:** gửi qua HTTPS và tạo verifier bằng Argon2id/scrypt/bcrypt/PBKDF2 phù hợp ở server.
+**Scenario B — Frontend sends `SHA-256(password)` over HTTPS; backend stores this digest.** Client-side hashing does not replace server-side password hashing, and the digest becomes a replayable login value if the protocol accepts it. **Solution:** transmit over HTTPS and generate a verifier using appropriately configured Argon2id/scrypt/bcrypt/PBKDF2 on the server.
 
-**Tình huống C — Hai request đăng ký cùng email đến đồng thời.** Cả hai đều kiểm tra “email chưa tồn tại”, rồi cố INSERT. **Phương án:** ràng buộc UNIQUE trong DB là nguồn quyết định; chỉ một request tạo account. Không cập nhật hash của account cũ từ request thất bại.
+**Scenario C — Two registration requests for the same email arrive concurrently.** Both check “email does not exist yet” and then try to INSERT. **Solution:** the DB UNIQUE constraint is the authoritative arbiter; only one request creates the account. Never update the existing account's hash from the failing request.
 
-**Tình huống D — KDF tốn 64 MiB/req và có đột biến signup.** Một lần hash riêng lẻ ổn nhưng hàng trăm request có thể làm thiếu RAM. **Phương án:** giới hạn concurrency, rate limit, đo p95/p99 và RAM; không bỏ hashing hoặc tự hạ work factor tùy tiện.
+**Scenario D — KDF consumes 64 MiB/req and a signup spike occurs.** Individual hashes work fine, but hundreds of concurrent requests can exhaust RAM. **Solution:** bound concurrency, rate limit, measure p95/p99 and RAM; never skip hashing or arbitrarily drop the work factor.
 
-**Tình huống E — Một người dùng nhập passphrase dài có ký tự Unicode.** Backend áp dụng `strip().lower()` và bcrypt mà không xét byte. **Phương án:** không biến đổi mật khẩu như định danh, quản lý encoding/normalization nhất quán và tránh cắt âm thầm; cân nhắc Argon2id cho luồng mới.
+**Scenario E — A user enters a long passphrase containing Unicode characters.** The backend applies `strip().lower()` and bcrypt without checking byte length. **Solution:** do not transform passwords like identifiers, manage encoding/normalization consistently, and avoid silent truncation; consider Argon2id for new flows.
 
-**Tình huống F — DB commit thành công nhưng gửi email xác minh thất bại.** Phương án sai là lưu mật khẩu rõ để “gửi lại yêu cầu tạo tài khoản”. **Phương án:** giữ account pending có verifier, cho phép gửi lại token xác minh an toàn; không cần truy cập mật khẩu gốc.
+**Scenario F — DB commit succeeds, but sending the verification email fails.** The wrong approach is storing the plaintext password to “resubmit the account creation request.” **Solution:** keep the pending account with its verifier and allow resending verification tokens safely; there is no need to access the original password.
 
-**Tình huống G — Phát hiện rằng request logger đã lưu plaintext trong một thời gian.** Việc đổi code hash đúng không tự xóa được dữ liệu trong log cũ. **Phương án:** đánh giá phạm vi lộ dữ liệu, giảm quyền và thời hạn lưu, xóa theo chính sách, xử lý sự cố và cân nhắc yêu cầu đổi mật khẩu nếu có nguy cơ mật khẩu đã bị tiếp cận.
+**Scenario G — It is discovered that the request logger stored plaintext for a period of time.** Fixing the hashing code does not remove data from historical logs. **Solution:** assess exposure scope, restrict permissions and retention, purge according to policy, execute incident response, and consider requiring password resets if there is risk passwords were accessed.
 
-## 14. Bảng kiểm trước khi triển khai
+## 14. Pre-Deployment Checklist
 
-| Câu hỏi kiểm tra | Kết quả mong đợi |
+| Check Question | Expected Outcome |
 | --- | --- |
-| Mật khẩu có đi qua HTTPS/TLS không? | Có; không dùng URL, query string, analytics |
-| Máy chủ có hash trước thao tác ghi credential vào DB không? | Có; DB chỉ nhận verifier |
-| Có dùng password hasher uy tín, được bảo trì không? | Argon2id ưu tiên khi phù hợp; lựa chọn khác có căn cứ |
-| Salt có mới và ngẫu nhiên cho mỗi verifier không? | Thư viện sinh CSPRNG và lưu kèm verifier |
-| Có lưu algorithm, version, cost, salt, hash đầy đủ không? | Một chuỗi tự mô tả hoặc bộ cột nhất quán |
-| Có kiểm tra mật khẩu mà không tự cắt/biến đổi âm thầm không? | Chính sách rõ ràng về độ dài, Unicode/bytes và passphrase |
-| Có kiểm soát input và abuse **trước khi** chạy KDF không? | Rate limiting, giới hạn request/worker/queue |
-| Có benchmark cost dưới tải thật không? | Có số liệu CPU/RAM, p95/p99, throughput và kế hoạch đánh giá lại |
-| Có ngăn plaintext đi vào log, tracing, queue, cache và backup không? | Có redaction và không persist password |
-| Có UNIQUE constraint và xử lý đăng ký trùng an toàn không? | Không overwrite credential cũ, không để race tạo tài khoản trùng |
-| Có tách xác minh email/token khỏi password verifier không? | Có; không cần lưu mật khẩu để gửi lại email |
-| Có hạn chế quyền đọc verifier và response serialization không? | DB/backup/API/audit chỉ truy cập dữ liệu cần thiết |
-| Có quy trình verify/rehash cho đăng nhập về sau không? | Verify theo salt/cost cũ, rehash sau khi mật khẩu đúng |
-| Có MFA và kiểm soát phiên theo yêu cầu sản phẩm không? | Có lớp bảo vệ online bổ sung, không nhầm với hashing |
+| Do passwords travel over HTTPS/TLS? | Yes; never in URLs, query strings, or analytics |
+| Does the server hash before writing credentials to the DB? | Yes; the DB receives only the verifier |
+| Is a reputable, maintained password hasher used? | Argon2id preferred when suitable; alternatives well-justified |
+| Is the salt fresh and random per verifier? | Library generates via CSPRNG and stores with the verifier |
+| Are algorithm, version, cost, salt, and hash all stored? | A self-describing string or consistent column set |
+| Are passwords validated without silent truncation/mutation? | Clear policy on length, Unicode/bytes, and passphrases |
+| Are inputs validated and abuse controlled **before** running the KDF? | Rate limiting, request/worker/queue bounds |
+| Was the cost benchmarked under realistic load? | CPU/RAM metrics, p95/p99, throughput, and re-evaluation plan |
+| Is plaintext prevented from entering logs, tracing, queues, caches, and backups? | Redaction in place and no password persistence |
+| Are there a UNIQUE constraint and safe duplicate handling? | No overwriting old credentials, no race creating duplicate accounts |
+| Is email/token verification separated from the password verifier? | Yes; no password storage needed to resend emails |
+| Are verifier read permissions and response serialization restricted? | DB/backups/APIs/audits access only necessary data |
+| Is there a verify/rehash process for future logins? | Verify with old salt/cost, rehash after correct password |
+| Are MFA and session controls present per product needs? | Additional online defense layers, distinct from hashing |
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Hash trước khi lưu** nghĩa là password được xử lý bằng **password hasher phía server trước mọi thao tác ghi bền vững**. Không lưu tạm plaintext để batch xử lý về sau.
-- **Chỉ lưu verifier**, gồm thuật toán, phiên bản/tham số, salt và hash. Salt không bí mật, nhưng không nên công khai cả verifier.
-- **HTTPS, password hashing và MFA/rate limiting là các lớp phòng vệ khác nhau.** Hash nhanh hoặc hash ở client đơn thuần không thay thế Argon2id/scrypt/bcrypt/PBKDF2 cấu hình phù hợp trên server.
-- **Không để password rò rỉ ngoài DB.** Middleware log, APM, queue, cache, session và analytics cũng có thể trở thành nơi chứa plaintext nếu cấu hình sai.
-- **Thiết kế an toàn cả khi có lỗi và tải cao.** Rate limit signup, giới hạn concurrency KDF, dùng UNIQUE constraint và không cập nhật account cũ khi đăng ký trùng.
-- **Sau đăng ký, đăng nhập dùng `verify()`.** Không tạo salt mới để so sánh chuỗi hash; khi cần nâng cost/thuật toán, rehash từ mật khẩu đã xác minh đúng.
+- **Hash before saving** means passwords are processed by a **server-side password hasher before any persistent write**. Never temporarily store plaintext for later batch processing.
+- **Store only the verifier**, including algorithm, version/parameters, salt, and hash. Salt is not secret, but the full verifier should not be exposed publicly.
+- **HTTPS, password hashing, and MFA/rate limiting are distinct defense layers.** Fast hashes or client-side hashing alone do not replace properly configured Argon2id/scrypt/bcrypt/PBKDF2 on the server.
+- **Prevent password leaks outside the DB.** Logging middleware, APM, queues, caches, sessions, and analytics can also become plaintext stores if misconfigured.
+- **Design safely for failures and high load.** Rate limit signup, bound KDF concurrency, enforce UNIQUE constraints, and never overwrite existing accounts on duplicate signup.
+- **After registration, login uses `verify()`.** Do not generate a new salt to compare hash strings; when upgrading cost/algorithms, rehash from a verified password.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password hashing, Argon2id, work factor, salt, pepper và nâng cấp verifier.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xây dựng luồng đăng ký/đăng nhập, chính sách mật khẩu, ngăn enumeration và lạm dụng.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): yêu cầu với mật khẩu và password verifier, các biện pháp xác thực bổ sung.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): tham số và cơ sở mật mã của Argon2id.
-- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): API tạo password verifier, xác minh và rehash.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): tránh ghi bí mật, password và dữ liệu xác thực nhạy cảm trong log.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password hashing, Argon2id, work factors, salt, pepper, and upgrading verifiers.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): building registration/login flows, password policies, preventing enumeration and abuse.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): requirements for passwords, password verifiers, and supplemental authenticators.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2id parameters and cryptographic rationale.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): API for generating password verifiers, verifying, and rehashing.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): avoiding logging secrets, passwords, and sensitive authentication data.

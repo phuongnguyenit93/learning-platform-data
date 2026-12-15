@@ -1,116 +1,116 @@
-# Cấu hình database trong Configuration Assurance
+# Database Configuration in Configuration Assurance
 
-## 1. Vì sao cấu hình database là một đối tượng security assurance?
+## 1. Why is database configuration a security assurance subject?
 
-Database thường lưu thông tin tài khoản, giao dịch, dữ liệu cá nhân, cấu hình nghiệp vụ và dữ liệu làm bằng chứng vận hành. Một hệ quản trị cơ sở dữ liệu (DBMS) có thể chạy ổn định nhưng vẫn tồn tại cấu hình làm lộ dữ liệu hoặc cho phép thay đổi trái phép: cổng quản trị mở rộng, tài khoản ứng dụng có quyền quá cao, kết nối không xác minh chứng chỉ, backup không được bảo vệ hay log không đủ để điều tra.
+Databases typically store account information, transactions, personal data, business configurations, and operational evidence data. A database management system (DBMS) can run reliably yet still harbor configurations that expose data or permit unauthorized modifications: overly broad administrative ports, over-privileged application accounts, unverified TLS certificates, unprotected backups, or logs insufficient for investigation.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục đích của **configuration assurance** là **tạo được bằng chứng đáng tin cậy rằng cấu hình database thực tế đáp ứng yêu cầu bảo mật đã phê duyệt**, đồng thời phát hiện, đánh giá và khắc phục sai lệch khi hệ thống thay đổi. Kiểm tra một tham số rồi báo “an toàn” là chưa đủ; cần biết tham số đó áp dụng cho instance nào, tại thời điểm nào, theo phiên bản baseline nào và có bị cơ chế khác ghi đè hay không.
+Within the **SECURITY_SECURITY_ASSURANCE** module, the purpose of **configuration assurance** is to **produce trustworthy evidence that actual database configurations satisfy approved security requirements**, while detecting, evaluating, and remediating drift as the system changes. Checking one parameter and reporting "secure" is insufficient; you must know which instance the parameter applies to, at what timestamp, against which baseline version, and whether another mechanism overrides it.
 
-Ba mục tiêu bảo mật quen thuộc tạo ra các yêu cầu khác nhau:
+Three familiar security objectives generate distinct requirements:
 
-| Mục tiêu | Rủi ro do cấu hình sai | Bằng chứng cần tìm |
+| Objective | Misconfiguration risk | Evidence to look for |
 | --- | --- | --- |
-| **Confidentiality** – bí mật | Người ngoài truy cập database qua public network; tài khoản đọc được bảng nhạy cảm | Đường mạng thực tế, TLS, quyền truy cập, cấu hình mã hóa và kiểm soát backup |
-| **Integrity** – toàn vẹn | Tài khoản ứng dụng sửa schema, thay bảng giao dịch hoặc tắt audit | Quyền DDL/DML, phân tách vai trò, log thay đổi, phê duyệt cấu hình |
-| **Availability** – sẵn sàng | Cạn kết nối, mất backup, replica không thể phục hồi, thao tác quản trị làm ngừng dịch vụ | Cấu hình pool/timeout, backup, kết quả restore, replication/HA và cảnh báo |
+| **Confidentiality** | External actors reach the database via public network; accounts read sensitive tables | Actual network paths, TLS, access privileges, encryption configs, and backup controls |
+| **Integrity** | Application accounts alter schemas, tamper with transaction tables, or disable auditing | DDL/DML privileges, separation of duties, change logs, configuration approvals |
+| **Availability** | Connection exhaustion, lost backups, unrecoverable replicas, admin actions causing outages | Pool/timeout settings, backups, restore results, replication/HA, and alerting |
 
-**Cấu hình an toàn không đồng nghĩa với ứng dụng an toàn.** SQL injection, lỗi kiểm soát truy cập nghiệp vụ hoặc dữ liệu đầu vào độc hại vẫn cần được đánh giá ở các lớp khác. Cấu hình database có thể giảm tác động của những lỗi đó, nhưng không thay thế secure coding, kiểm thử ứng dụng và quản lý lỗ hổng.
+**Secure configuration does not equate to a secure application.** SQL injection, business access-control flaws, or malicious input still require evaluation at other layers. Database configuration can reduce the blast radius of such flaws, yet it does not replace secure coding, application testing, and vulnerability management.
 
-## 2. Xác định phạm vi trước khi đánh giá
+## 2. Defining scope before assessment
 
-Hệ thống có thể chứa nhiều database engine, instance, cluster, schema, tài khoản, replica và bản sao lưu. Để tránh kiểm tra thiếu, hãy lập danh mục tài sản với ít nhất:
+A system may contain multiple database engines, instances, clusters, schemas, accounts, replicas, and backups. To avoid missing items, build an asset inventory covering at least:
 
-- **Định danh tài sản:** instance/cluster ID, database name, môi trường, chủ sở hữu, nhãn dữ liệu và mức độ quan trọng.
-- **Công nghệ:** PostgreSQL, MySQL, Microsoft SQL Server hoặc dịch vụ managed database; phiên bản engine, hệ điều hành và mô hình triển khai.
-- **Đường truy cập:** địa chỉ/endpoint, network segment, cổng lắng nghe, các application client, hệ thống quản trị và đường replication/backup.
-- **Nhận dạng và quyền:** tài khoản ứng dụng, tài khoản con người, vai trò quản trị, tài khoản máy và phương thức xác thực.
-- **Dữ liệu và bản sao:** dữ liệu chính, replica, snapshot, backup, bản xuất dữ liệu, lưu trữ log và hệ thống phân tích dùng dữ liệu sao chép.
-- **Nguồn cấu hình:** file, command-line, parameter group, API cloud, Infrastructure as Code (IaC), startup flag hoặc cấu hình runtime.
+- **Asset identity:** instance/cluster ID, database name, environment, owner, data classification label, and criticality.
+- **Technology:** PostgreSQL, MySQL, Microsoft SQL Server, or managed database service; engine version, OS, and deployment model.
+- **Access paths:** addresses/endpoints, network segments, listening ports, application clients, administrative systems, and replication/backup paths.
+- **Identities and privileges:** application accounts, human accounts, administrative roles, machine accounts, and authentication methods.
+- **Data and copies:** primary data, replicas, snapshots, backups, data exports, log archives, and analytics systems consuming replicated data.
+- **Configuration sources:** files, command-line args, parameter groups, cloud APIs, Infrastructure as Code (IaC), startup flags, or runtime settings.
 
-Phân biệt **self-managed DBMS** và **managed database service**. Với self-managed, tổ chức thường kiểm soát cấu hình DBMS, hệ điều hành, firewall và backup. Với managed database, nhà cung cấp kiểm soát một phần nền tảng; tổ chức vẫn chịu trách nhiệm với các thiết lập có thể thay đổi như network exposure, vai trò, parameter group, mã hóa, log và retention. Không thể xác minh một thiết lập bị nhà cung cấp quản lý bằng cách giả định nó luôn đúng; cần dùng tài liệu trách nhiệm chia sẻ, API và bằng chứng dịch vụ phù hợp.
+Distinguish **self-managed DBMS** from **managed database services**. With self-managed deployments, the organization generally controls DBMS configuration, OS, firewalls, and backups. With managed databases, the provider controls part of the platform; the organization remains responsible for configurable settings such as network exposure, roles, parameter groups, encryption, logging, and retention. You cannot verify a provider-managed setting by assuming it is always right; rely on shared-responsibility documentation, APIs, and appropriate service attestations.
 
-### Mô hình đe dọa tối thiểu
+### Minimal threat model
 
-Hãy đặt câu hỏi theo từng đường tấn công:
+Ask questions along each attack vector:
 
-1. **Từ mạng:** ai có thể kết nối đến port DBMS? Có đường từ Internet, laptop quản trị, CI runner hoặc môi trường staging sang production không?
-2. **Từ danh tính:** nếu lộ mật khẩu ứng dụng, tài khoản đó được đọc/sửa/xóa những gì? Có thể tạo user hoặc chạy lệnh nguy hiểm không?
-3. **Từ kênh truyền:** client có buộc dùng TLS và kiểm tra đúng máy chủ không? Replication, ETL, backup có đi qua kênh bảo vệ không?
-4. **Từ dữ liệu lưu trữ:** disk, snapshot, backup, export và log có cùng mức bảo vệ với database chính không?
-5. **Từ vận hành:** ai có quyền đổi cấu hình, vô hiệu hóa audit, khôi phục snapshot và cấp quyền khẩn cấp?
+1. **Network:** who can connect to the DBMS port? Is there a path from the Internet, admin laptops, CI runners, or staging to production?
+2. **Identity:** if an application password leaks, what can that account read, modify, or delete? Can it create users or execute dangerous commands?
+3. **Transport:** do clients enforce TLS and verify the right server? Do replication, ETL, and backups traverse protected channels?
+4. **Data at rest:** do disks, snapshots, backups, exports, and logs receive the same level of protection as the primary database?
+5. **Operations:** who has permission to change configs, disable auditing, restore snapshots, and grant emergency access?
 
-Các câu trả lời giúp chọn kiểm soát theo rủi ro thay vì sao chép một checklist cho mọi database.
+These answers guide risk-based control selection rather than copying one checklist onto every database.
 
-## 3. Những nhóm cấu hình cần đưa vào security baseline
+## 3. Configuration domains to include in a security baseline
 
-**Configuration baseline** là bộ quy tắc và giá trị được phê duyệt cho một phạm vi tài sản. Bảng sau mô tả các nhóm kiểm soát phổ biến; mức cấu hình cụ thể phải theo DBMS, phiên bản, dữ liệu và yêu cầu nghiệp vụ.
+A **configuration baseline** is an approved set of rules and values for an asset scope. The table below describes common control domains; specific settings depend on DBMS, version, data, and business requirements.
 
-| Nhóm kiểm soát | Yêu cầu điển hình | Dạng bằng chứng |
+| Control domain | Typical requirement | Evidence form |
 | --- | --- | --- |
-| Network exposure | Chỉ các subnet/identity được phép mới truy cập endpoint DB; tránh public access không cần thiết | Security group/firewall, route, DB listener, kiểm thử reachability |
-| Transport security | Bắt buộc TLS phù hợp và xác thực chứng chỉ máy chủ từ client | Server TLS policy, client config, kết quả kết nối, chứng chỉ |
-| Authentication | Định danh riêng, secret được quản lý, cơ chế xác thực được hỗ trợ và hạn chế cơ chế yếu | User/role list, auth method, secret reference, log đăng nhập |
-| Authorization | Quyền tối thiểu; tách owner, app runtime, migration, DBA, audit | Grants, role membership, ownership và thử nghiệm truy cập |
-| Data at rest | Mã hóa disk/tablespace/snapshot/backup theo phương án được phê duyệt | Storage/KMS config, key policy, backup inventory |
-| Audit & logging | Ghi nhận sự kiện quan trọng và bảo vệ khả năng truy vết | DB logs/audit config, log pipeline, kiểm tra sự kiện mẫu |
-| Availability controls | Giới hạn tài nguyên/kết nối, timeout phù hợp, backup và phục hồi khả thi | DB parameters, monitoring, lịch backup, báo cáo restore |
-| Hardening | Tắt chức năng không dùng, quản lý extension/plugin, giới hạn quyền chạy tác vụ | Inventory cấu hình, danh sách extension, thay đổi được duyệt |
-| Change management | Cấu hình có phiên bản, thay đổi được đánh giá, có rollback | Git/CI approvals, ticket thay đổi, audit trail |
+| Network exposure | Only authorized subnets/identities reach the DB endpoint; avoid unnecessary public access | Security groups/firewalls, routes, DB listeners, reachability tests |
+| Transport security | Enforce appropriate TLS and server certificate verification from clients | Server TLS policy, client configs, connection observations, certificates |
+| Authentication | Individual identities, managed secrets, supported auth methods, weak mechanisms disabled | User/role lists, auth methods, secret references, login logs |
+| Authorization | Least privilege; separate owner, app runtime, migration, DBA, and audit roles | Grants, role memberships, ownership, and access tests |
+| Data at rest | Encrypt disks/tablespaces/snapshots/backups per approved design | Storage/KMS config, key policies, backup inventory |
+| Audit & logging | Record critical events and preserve traceability | DB logs/audit configs, log pipelines, sample event checks |
+| Availability controls | Resource/connection limits, appropriate timeouts, viable backups and recovery | DB parameters, monitoring, backup schedules, restore reports |
+| Hardening | Disable unused features, govern extensions/plugins, restrict task execution rights | Config inventory, extension lists, approved changes |
+| Change management | Versioned configs, reviewed changes, rollback capability | Git/CI approvals, change tickets, audit trails |
 
-### 3.1. Network exposure và phân vùng
+### 3.1. Network exposure and segmentation
 
-DBMS nên có **bề mặt truy cập nhỏ nhất** tương thích với luồng dữ liệu thực tế. Ví dụ, database production chỉ nhận lưu lượng từ application subnet và hệ thống quản trị đã được phép; quản trị từ Internet đi trực tiếp vào port database là một thiết kế phải được xem xét chặt chẽ.
+A DBMS should have the **smallest access surface** compatible with actual data flows. For example, a production database accepts traffic only from application subnets and authorized admin systems; direct Internet administrative access to a database port warrants strict scrutiny.
 
-Kiểm tra toàn bộ đường đi: địa chỉ lắng nghe của DBMS, firewall trên host, security group, route, public IP, load balancer/proxy, VPN/zero trust access, peering và quy tắc giữa các mạng. Một security group hạn chế nhưng database được cấp thêm endpoint public qua dịch vụ khác vẫn có thể tạo lối truy cập ngoài dự kiến.
+Inspect the entire path: DBMS listen addresses, host firewalls, security groups, routes, public IPs, load balancers/proxies, VPN/zero-trust access, peering, and inter-network rules. A restrictive security group still creates unintended access paths if the database is assigned a public endpoint via another service.
 
-**Không nên dùng riêng `listen_addresses` hoặc bind address để kết luận mạng đã an toàn**; phải xác minh các lớp network control và reachability thực tế từ nguồn được phép và nguồn không được phép.
+**Never rely on `listen_addresses` or bind addresses alone to conclude network safety**; verify all network control layers and actual reachability from authorized and unauthorized sources.
 
-### 3.2. TLS và xác thực điểm cuối
+### 3.2. TLS and endpoint authentication
 
-TLS bảo vệ dữ liệu khi truyền giữa ứng dụng, database proxy, DBMS và các thành phần trung gian. Cần phân biệt:
+TLS protects data in transit between applications, database proxies, the DBMS, and intermediaries. Distinguish:
 
-- **Server hỗ trợ TLS:** có thể vẫn cho phép client kết nối không mã hóa nếu policy chưa bắt buộc.
-- **Kết nối đang dùng TLS:** cho thấy phiên kết nối được mã hóa, nhưng chưa chắc client đã xác minh đúng hostname/chứng chỉ.
-- **Client xác minh server:** cần trust chain và hostname phù hợp, chẳng hạn cơ chế tương đương PostgreSQL `sslmode=verify-full`.
-- **Client authentication:** có thể dùng password, certificate hoặc token/identity của hệ thống; không tự động có khi bật TLS.
+- **Server supports TLS:** may still permit unencrypted client connections unless policy enforces TLS.
+- **Connection currently uses TLS:** shows the session is encrypted, yet does not guarantee the client verified the hostname/certificate.
+- **Client verifies server:** requires valid trust chain and hostname verification, such as PostgreSQL `sslmode=verify-full` or equivalent.
+- **Client authentication:** may use passwords, certificates, or system tokens/identities; not automatically enabled simply by turning on TLS.
 
-Định nghĩa rõ phiên bản TLS tối thiểu, loại certificate, nơi lưu private key, lịch hết hạn/luân chuyển, hệ thống giám sát certificate và hành vi khi xác minh thất bại. Những kết nối nội bộ như replication, backup và ETL cũng nằm trong phạm vi.
+Explicitly define minimum TLS versions, certificate types, private key storage locations, expiration/rotation schedules, certificate monitoring, and failure behavior. Internal links such as replication, backup, and ETL are also in scope.
 
-### 3.3. Authentication và quản lý secret
+### 3.3. Authentication and secret management
 
-Tách tài khoản ứng dụng, công cụ migration, người vận hành và công cụ monitoring. Ưu tiên identity ngắn hạn hoặc phương thức quản lý secret được nền tảng hỗ trợ; nếu dùng password thì thực thi chính sách tạo, lưu trữ, luân chuyển và thu hồi.
+Separate application, migration tool, human operator, and monitoring accounts. Prefer short-lived identities or platform-supported secret management; if using passwords, enforce creation, storage, rotation, and revocation policies.
 
-Không lưu password trong repository, tài liệu kiểm toán, connection string xuất ra log hoặc bản chụp cấu hình. Cấu hình chỉ nên chứa **tham chiếu đến secret**, chính sách truy cập và cách ứng dụng nhận giá trị khi chạy. Khi đổi auth method, xem xét tương thích driver và khả năng kết nối lại để tránh gián đoạn.
+Do not store passwords in repositories, audit documents, logged connection strings, or config snapshots. Configs should contain only **secret references**, access policies, and how applications obtain values at runtime. When changing auth methods, review driver compatibility and reconnection behavior to prevent outages.
 
-### 3.4. Least privilege và phân tách trách nhiệm
+### 3.4. Least privilege and separation of duties
 
-Ứng dụng chạy nghiệp vụ thường chỉ cần quyền trên một số bảng, view hoặc stored procedure; không cần superuser, quyền tạo user, quyền chỉnh cấu hình hoặc toàn bộ DDL. Tài khoản migration có thể cần DDL trong thời gian triển khai nhưng nên tách khỏi tài khoản runtime. Tài khoản audit chỉ cần quyền xem thông tin phục vụ kiểm tra.
+Runtime business applications typically need permissions on specific tables, views, or stored procedures; they do not need superuser, user creation, configuration change, or full DDL privileges. Migration accounts may need DDL during deployment yet should remain separate from runtime accounts. Audit accounts need only read access to inspect relevant metadata/logs.
 
-Kiểm tra **quyền hiệu lực**, không chỉ quyền gán trực tiếp: membership, role inheritance, ownership, default privileges, quyền ở mức database/schema/table/column và quyền được cấp bởi các role khác. Với database đa thuê (multi-tenant), row-level security hoặc kiểm soát theo tenant cần được đánh giá cùng identity của ứng dụng.
+Inspect **effective privileges**, not only direct grants: memberships, role inheritance, ownership, default privileges, database/schema/table/column privileges, and permissions granted via other roles. In multi-tenant databases, row-level security or tenant-scoped controls must be evaluated alongside application identity.
 
-Những chức năng nhạy cảm như chạy lệnh hệ điều hành, import/export file, extension không đáng tin cậy hoặc truy cập tài nguyên ngoài database phải được giới hạn theo mô hình của từng DBMS.
+Sensitive features such as OS command execution, file import/export, untrusted extensions, or external network access from the database must be restricted per the DBMS security model.
 
-### 3.5. Encryption at rest, bản sao và backup
+### 3.5. Encryption at rest, copies, and backups
 
-Mã hóa dữ liệu lưu trữ có thể nằm ở tầng disk, volume, dịch vụ cloud hoặc ở ứng dụng, tùy DBMS và mô hình triển khai. Chỉ bật TLS không có nghĩa là dữ liệu trên disk được mã hóa. Chỉ mã hóa storage của primary cũng chưa chứng minh **snapshot, replica, backup và bản export** được bảo vệ.
+Encryption at rest may live at the disk, volume, cloud service, or application layer depending on the DBMS and deployment model. Enabling TLS alone does not encrypt data on disk. Encrypting primary storage alone does not prove **snapshots, replicas, backups, and exports** are protected.
 
-Baseline cần mô tả cơ chế mã hóa, phạm vi bảo vệ, quyền quản lý khóa, lịch xoay vòng và cách phục hồi khi khóa không khả dụng. Bằng chứng gồm cấu hình mã hóa thực tế ở đúng tầng, key policy, danh sách backup và kết quả restore trên môi trường thử nghiệm có kiểm soát.
+Baselines must document encryption mechanisms, protection scope, key access permissions, rotation schedules, and recovery procedures if keys become unavailable. Evidence includes actual encryption configs at the right layers, key policies, backup inventories, and controlled restore test results.
 
-### 3.6. Audit, logging và giám sát
+### 3.6. Auditing, logging, and monitoring
 
-Đặt yêu cầu theo sự kiện cần điều tra: đăng nhập thất bại/thành công khi phù hợp, thay đổi user/role/grant, thay đổi schema, truy cập đặc quyền, sửa tham số quan trọng, thất bại replication và thao tác backup/restore. Tùy DBMS, một phần nằm trong DB logs, audit extension, hệ điều hành, cloud control plane và CI/CD.
+Define requirements by events needing investigation: failed/successful logins as appropriate, user/role/grant changes, schema changes, privileged access, critical parameter modifications, replication failures, and backup/restore operations. Depending on the DBMS, events span DB logs, audit extensions, OS logs, cloud control planes, and CI/CD.
 
-Tránh bật ghi toàn bộ SQL statement/parameter một cách máy móc: log có thể chứa secret, token hoặc dữ liệu cá nhân và tạo chi phí/độ trễ lớn. Thiết kế log tối thiểu đáp ứng điều tra, phân quyền đọc, cơ chế chống sửa đổi, đồng bộ thời gian, retention và thử nghiệm thực tế rằng log xuất hiện ở nơi cần đến.
+Avoid mechanically logging all SQL statements/parameters: logs can capture secrets, tokens, or personal data and impose severe cost/latency. Design minimal logs adequate for investigation, read access controls, tamper resistance, time synchronization, retention, and live tests proving events reach their destination.
 
-### 3.7. Giới hạn tài nguyên và khả năng phục hồi
+### 3.7. Resource limits and recoverability
 
-Các tham số connection limit, statement timeout, idle timeout, bộ nhớ, disk growth, replication lag và backup ảnh hưởng trực tiếp đến tính sẵn sàng. Một mức timeout quá ngắn có thể làm hỏng giao dịch hợp lệ; mức quá dài có thể giữ lock hoặc tài nguyên. Cấu hình phải dựa trên profile tải, SLO và kết quả thử nghiệm.
+Connection limits, statement timeouts, idle timeouts, memory, disk growth, replication lag, and backups directly affect availability. Overly short timeouts abort valid transactions; overly long ones hold locks or exhaust resources. Settings must align with load profiles, SLOs, and test results.
 
-Không coi backup được lịch chạy là bằng chứng đủ về khả năng phục hồi. Cần quan sát job hoàn thành, bảo vệ backup, xác định RPO/RTO và thử khôi phục theo kịch bản đại diện.
+Never treat scheduled backup execution as sufficient proof of recoverability. Observe job completion, backup protection, defined RPO/RTO, and representative restore rehearsals.
 
-## 4. Thiết kế baseline đo được
+## 4. Designing a measurable baseline
 
-Mỗi quy tắc nên có ID ổn định, phạm vi, giá trị mong đợi, mức độ ảnh hưởng, cách kiểm tra, nguồn bằng chứng và cách xử lý ngoại lệ. Ví dụ baseline dưới đây là **hồ sơ chính sách minh họa**, không phải cú pháp tiêu chuẩn của một phần mềm kiểm tra:
+Each rule should have a stable ID, scope, expected value, impact severity, verification method, evidence source, and exception handling. The baseline example below is an **illustrative policy profile**, not standard syntax for a specific scanner:
 
 ```yaml
 baseline:
@@ -149,77 +149,77 @@ checks:
     verifyFrom: [backup-inventory, key-policy, restore-report]
 ```
 
-Chính sách có thể yêu cầu **nhiều loại bằng chứng cho cùng một quy tắc**. Ví dụ DB-TLS-01 không thể kết luận PASS chỉ vì `ssl = on`: cần xác minh các chính sách kết nối có hiệu lực và cấu hình của client.
+Policies may require **multiple evidence types for a single rule**. For instance, DB-TLS-01 cannot pass solely on `ssl = on`: effective connection policies and client configurations must be verified.
 
-### Ma trận truy vết mục tiêu → kiểm soát → bằng chứng
+### Traceability matrix: objective → control → evidence
 
-| Mục tiêu bảo mật | Quy tắc | Phương pháp xác minh | Điều kiện chấp nhận |
+| Security objective | Rule | Verification method | Acceptance criteria |
 | --- | --- | --- | --- |
-| Không truy cập DB từ nguồn ngoài phạm vi | DB-NET-01 | Đọc network config và thử kết nối từ nguồn đại diện | Chỉ đường đi được phê duyệt thành công |
-| Không truyền dữ liệu ứng dụng qua kênh thiếu bảo vệ | DB-TLS-01 | Kiểm tra policy, active sessions và cấu hình client | Luồng bắt buộc TLS; client xác minh hostname/cert |
-| Lộ credentials ứng dụng không dẫn đến quyền admin | DB-IAM-01 | Kiểm tra quyền hiệu lực và thử hành động bị cấm | Tài khoản runtime không thể quản trị hoặc DDL ngoài phạm vi |
-| Phát hiện thay đổi quyền trái phép | DB-AUD-01 | Tạo sự kiện thử nghiệm có kiểm soát, tìm trong log tập trung | Sự kiện có thời gian, người thực hiện, tài sản và kết quả |
-| Có thể phục hồi sau sự cố | DB-REC-01 | Kiểm tra backup mã hóa và diễn tập restore | Restore thành công theo RPO/RTO được phê duyệt |
+| No DB access from out-of-scope sources | DB-NET-01 | Read network configs and test connectivity from representative sources | Only approved paths succeed |
+| No application data transmitted over unprotected channels | DB-TLS-01 | Inspect policies, active sessions, and client configs | Flows require TLS; clients verify hostname/cert |
+| Compromised app credentials do not yield admin rights | DB-IAM-01 | Inspect effective privileges and test prohibited actions | Runtime account cannot perform admin or out-of-scope DDL |
+| Detect unauthorized privilege changes | DB-AUD-01 | Trigger controlled test event, locate in central logs | Event includes timestamp, actor, asset, and outcome |
+| Recoverable after an incident | DB-REC-01 | Check encrypted backups and conduct restore rehearsal | Restore succeeds within approved RPO/RTO |
 
-## 5. Ví dụ kỹ thuật với PostgreSQL 16 self-managed
+## 5. Technical example with self-managed PostgreSQL 16
 
-Phần này minh họa cách chuyển yêu cầu bảo mật thành cấu hình và bằng chứng. **Không thực thi nguyên mẫu trên production**: địa chỉ, đường dẫn chứng chỉ, quyền, thiết lập log và quy trình restart/reload phải được điều chỉnh, kiểm thử và phê duyệt cho hệ thống thực tế. Với managed PostgreSQL, các thiết lập tương đương có thể nằm ở service parameter group hoặc provider API, không phải file truy cập trực tiếp.
+This section illustrates translating security requirements into configurations and evidence. **Do not apply samples verbatim in production**: addresses, certificate paths, permissions, log settings, and restart/reload procedures must be tailored, tested, and approved for the real system. On managed PostgreSQL, equivalent settings live in service parameter groups or provider APIs rather than directly accessible files.
 
-### 5.1. Thiết lập server
+### 5.1. Server settings
 
-Ví dụ các tham số trong `postgresql.conf` hoặc hệ thống quản lý cấu hình tương đương:
+Example parameters in `postgresql.conf` or equivalent configuration management:
 
 ```ini
-# Chỉ lắng nghe trên interface nội bộ thuộc DB subnet
+# Listen only on the internal interface within the DB subnet
 listen_addresses = '10.20.0.10'
 
-# Kích hoạt TLS cho những kết nối được cấu hình dùng TLS
+# Enable TLS for connections configured to use TLS
 ssl = on
 ssl_cert_file = '/etc/postgresql/tls/server.crt'
 ssl_key_file = '/etc/postgresql/tls/server.key'
 ssl_min_protocol_version = 'TLSv1.2'
 
-# Các password đặt mới dùng định dạng SCRAM
+# Newly set passwords use SCRAM format
 password_encryption = 'scram-sha-256'
 
-# Log kết nối, nhưng phải kiểm tra volume và privacy trước rollout
+# Log connections, but check volume and privacy before rollout
 log_connections = on
 log_disconnections = on
 ```
 
-Một số điểm dễ hiểu sai:
+Commonly misunderstood points:
 
-- `listen_addresses` chỉ kiểm soát DBMS lắng nghe ở địa chỉ nào; cần thêm firewall/network policy.
-- `ssl = on` cho phép TLS; **không tự buộc tất cả client dùng TLS**.
-- `password_encryption = 'scram-sha-256'` ảnh hưởng cách lưu **mật khẩu được đặt sau đó**; không tự chuyển đổi password hash cũ.
-- `ssl_min_protocol_version = 'TLSv1.2'` là ví dụ tương thích; mức yêu cầu thực tế cần theo quy định và khả năng của client.
-- Thiết lập có thể cần **reload hoặc restart**. Các thay đổi pending restart chưa có hiệu lực cần được báo cáo riêng.
-- Chứng chỉ, private key và quyền file phải được quản lý an toàn; đường dẫn bên trên chỉ là minh họa.
+- `listen_addresses` controls only which interfaces the DBMS binds to; firewall/network policies are still required.
+- `ssl = on` enables TLS; **it does not automatically force all clients to use TLS**.
+- `password_encryption = 'scram-sha-256'` governs how **subsequently set** passwords are stored; it does not automatically rehash old passwords.
+- `ssl_min_protocol_version = 'TLSv1.2'` is a compatibility example; actual minimums depend on regulations and client support.
+- Settings may require a **reload or restart**. Pending-restart changes not yet in effect must be reported separately.
+- Certificates, private keys, and file permissions must be securely managed; the paths above are illustrative only.
 
-### 5.2. Quy tắc xác thực kết nối
+### 5.2. Connection authentication rules
 
-Ví dụ **một đoạn** `pg_hba.conf` dành cho truy cập ứng dụng từ subnet đã được phê duyệt:
+Example **excerpt** of `pg_hba.conf` for application access from an approved subnet:
 
 ```conf
-# Quy tắc truy cập ứng dụng qua TLS, trước các quy tắc từ chối rộng
+# Rule allowing application access over TLS, preceding broad reject rules
 hostssl appdb app_runtime 10.20.5.0/24 scram-sha-256
 
-# Chặn các kết nối TCP/IP khác nếu không có quy tắc được duyệt ở trên
+# Reject other TCP/IP connections unless matched by an approved rule above
 host all all 0.0.0.0/0 reject
 host all all ::0/0 reject
 ```
 
-Trong PostgreSQL, `pg_hba.conf` được áp dụng **theo thứ tự từ trên xuống và chọn dòng khớp đầu tiên**. Các dòng ở ví dụ không bao gồm đầy đủ đường quản trị, monitoring, backup hoặc replication; chúng phải được thiết kế và phê duyệt riêng. Nếu đặt một dòng cho phép quá rộng phía trên, các dòng reject bên dưới không bảo vệ được kết nối đó. Kết nối Unix-domain socket cũng có nhóm quy tắc `local` riêng.
+In PostgreSQL, `pg_hba.conf` is evaluated **top-down, matching the first matching line**. The example omits administrative, monitoring, backup, or replication paths; those must be designed and approved separately. Placing an overly broad allow line above renders the reject lines below ineffective for those connections. Unix-domain sockets also have separate `local` rules.
 
-Ở phía client PostgreSQL, cấu hình tương đương `sslmode=verify-full` với CA tin cậy và hostname phù hợp giúp xác minh chứng chỉ máy chủ. Cấu hình client phải được kiểm tra cùng chuỗi kết nối và thư viện driver thực tế; một số công cụ có mặc định khác nhau.
+On PostgreSQL clients, settings equivalent to `sslmode=verify-full` with a trusted CA and matching hostname enforce server certificate verification. Client configuration must be checked alongside actual connection strings and driver libraries; some tools have differing defaults.
 
-### 5.3. Phân tách vai trò và cấp quyền tối thiểu
+### 5.3. Role separation and least privilege
 
-Ví dụ SQL minh họa cho database `appdb` đã có schema `billing` và bảng `billing.orders`. Các thao tác liên quan schema/table phải chạy trong **đúng database `appdb`**:
+Illustrative SQL for database `appdb` containing schema `billing` and table `billing.orders`. Schema/table grants must execute inside the **exact `appdb` database**:
 
 ```sql
--- Role runtime không có đặc quyền quản trị.
--- Credential được cấp qua quy trình secrets riêng, không hardcode ở đây.
+-- Runtime role with no administrative privileges.
+-- Credentials are provisioned via a separate secrets workflow, never hardcoded here.
 CREATE ROLE app_runtime
   LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
 
@@ -228,14 +228,14 @@ GRANT USAGE ON SCHEMA billing TO app_runtime;
 GRANT SELECT, INSERT ON TABLE billing.orders TO app_runtime;
 ```
 
-Đây là ví dụ quyền **được cấp**, chưa phải bản chứng minh toàn bộ **quyền hiệu lực**: phải kiểm tra role membership, quyền mặc định từ `PUBLIC`, quyền ownership, quyền khác trong schema và quyền mới sau migration. Nếu ứng dụng cần UPDATE, DELETE hoặc sequence permissions, bổ sung có chọn lọc sau khi phân tích chức năng. Tránh dùng quyền siêu người dùng hay `GRANT ALL` để giải quyết lỗi kết nối nhanh.
+This illustrates **granted** permissions, not proof of full **effective privileges**: check role membership, default privileges from `PUBLIC`, object ownership, other schema permissions, and new permissions introduced by migrations. If the application needs UPDATE, DELETE, or sequence permissions, add them selectively after functional analysis. Avoid superuser rights or `GRANT ALL` as a quick fix for connection errors.
 
-### 5.4. Đọc trạng thái thực tế bằng SQL chỉ đọc
+### 5.4. Reading actual state with read-only SQL
 
-Các truy vấn sau phục vụ quan sát, cần tài khoản monitoring có quyền phù hợp:
+These observational queries require an appropriately privileged monitoring account:
 
 ```sql
--- Các tham số hiệu lực; pending_restart=true báo còn thay đổi cần restart.
+-- Effective parameters; pending_restart=true flags changes awaiting restart.
 SELECT name, setting, source, pending_restart
 FROM pg_settings
 WHERE name IN (
@@ -248,73 +248,73 @@ WHERE name IN (
 )
 ORDER BY name;
 
--- Thuộc tính vai trò ứng dụng: chưa thay thế kiểm tra role membership/grants.
+-- Application role attributes: does not replace membership/grant checks.
 SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolreplication
 FROM pg_roles
 WHERE rolname = 'app_runtime';
 
--- Phiên kết nối đang hoạt động có dùng TLS không?
+-- Are active sessions using TLS?
 SELECT a.usename, a.datname, a.client_addr, s.ssl, s.version, s.cipher
 FROM pg_stat_activity AS a
 JOIN pg_stat_ssl AS s USING (pid)
 WHERE a.usename = 'app_runtime';
 
--- Phát hiện dòng pg_hba.conf có lỗi khi parse file hiện tại.
+-- Detect pg_hba.conf lines with parse errors in the current file.
 SELECT line_number, type, auth_method, error
 FROM pg_hba_file_rules
 WHERE error IS NOT NULL;
 ```
 
-Những truy vấn này có giới hạn quan trọng:
+These queries carry important limitations:
 
-- `pg_stat_ssl` mô tả TLS của **phiên đang quan sát**, không chứng minh client đã bật kiểm tra hostname hoặc không có những phiên đã kết thúc từng dùng kết nối không mã hóa.
-- `pg_hba_file_rules` phản ánh nội dung file được parser đọc; file mới sửa chưa chắc đã được **reload thành công**. Cần thêm log reload, kiểm tra kết nối và bằng chứng cấu hình hiệu lực.
-- Danh sách thuộc tính role chưa bao quát các quyền từ role membership, schema/table/column và object owner.
-- Một số thông tin có thể bị giới hạn bởi quyền monitoring; trường hợp không đủ quyền phải ghi **UNKNOWN**, không tự suy luận là PASS.
+- `pg_stat_ssl` describes TLS on **currently observed sessions**; it proves neither that clients verify hostnames nor that closed past sessions avoided unencrypted connections.
+- `pg_hba_file_rules` reflects the parsed file on disk; an edited file may not have been **reloaded successfully**. Supplement with reload logs, connectivity checks, and effective configuration evidence.
+- Role attribute lists do not cover permissions inherited via role memberships, schemas/tables/columns, or object ownership.
+- Some data may be restricted by monitoring privileges; insufficient privileges must record **UNKNOWN**, never inferred as PASS.
 
-### 5.5. Những kiểm soát ngoài file cấu hình PostgreSQL
+### 5.5. Controls outside PostgreSQL configuration files
 
-PostgreSQL self-managed không tự giải quyết toàn bộ yêu cầu mã hóa dữ liệu lưu trữ, snapshot và backup chỉ bằng những tham số vừa nêu. Phải kiểm tra encryption tại tầng disk/cloud, quyền đọc bản sao lưu, backup encryption, retention, khả năng restore, firewall và cơ chế ghi nhận thay đổi từ hệ điều hành/hạ tầng. Với managed database, cần kiểm tra thêm các lựa chọn của provider: public accessibility, parameter group, IAM, KMS key, backup retention, multi-zone/replica và control-plane audit logs.
+Self-managed PostgreSQL does not fulfill all encryption-at-rest, snapshot, and backup requirements through those parameters alone. Verify disk/cloud encryption, backup read permissions, backup encryption, retention, restore capability, firewalls, and OS/infrastructure change logging. For managed databases, also verify provider options: public accessibility, parameter groups, IAM, KMS keys, backup retention, multi-zone/replicas, and control-plane audit logs.
 
-## 6. Phân biệt kiểm tra cấu hình với chứng minh tuân thủ
+## 6. Distinguishing configuration checks from compliance proof
 
-Một chương trình assurance nên kiểm tra các lớp sau theo chuỗi:
+An assurance program should verify these layers in sequence:
 
 ```mermaid
 flowchart TD
-    A["Rủi ro, yêu cầu bảo mật"] --> B["Baseline database đã phê duyệt"]
-    B --> C["Cấu hình mong đợi trong Git/IaC/parameter group"]
-    C --> D["Triển khai có phê duyệt"]
-    D --> E["Quan sát trạng thái database và hạ tầng thực tế"]
-    E --> F{"So sánh với baseline có hiệu lực"}
-    F -->|PASS| G["Lưu bằng chứng và giám sát tiếp"]
-    F -->|FAIL| H["Ghi phát hiện, đánh giá rủi ro, khắc phục"]
-    F -->|UNKNOWN| I["Bổ sung quyền, inventory hoặc dữ liệu quan sát"]
+    A["Risks, security requirements"] --> B["Approved database baseline"]
+    B --> C["Expected config in Git/IaC/parameter group"]
+    C --> D["Approved deployment"]
+    D --> E["Observe actual database and infrastructure state"]
+    E --> F{"Compare against effective baseline"}
+    F -->|PASS| G["Store evidence and monitor continuously"]
+    F -->|FAIL| H["Record finding, assess risk, remediate"]
+    F -->|UNKNOWN| I["Add permissions, inventory, or observation data"]
     H --> E
     I --> E
 ```
 
-| Phương pháp | Có thể kết luận | Chưa thể kết luận |
+| Method | Can conclude | Cannot conclude yet |
 | --- | --- | --- |
-| Review file/IaC | Nội dung mong muốn trong phiên bản đang review | Instance đang chạy đã áp dụng đúng |
-| Query DBMS/runtime | Giá trị hiệu lực ở thời điểm truy vấn | Mọi kết nối trước đây đều an toàn |
-| Review role/grant | Đường cấp quyền quan sát được | Không tồn tại đường truy cập qua ứng dụng hoặc OS |
-| Reachability test | Có/không thể kết nối từ các điểm thử cụ thể | Mọi nguồn trên Internet/nội bộ đều bị chặn |
-| Log test | Sự kiện thử đã tới đích, đúng trường và thời gian | Tất cả sự kiện trong quá khứ đều còn được giữ |
-| Restore rehearsal | Bản backup được chọn có thể phục hồi theo bài thử | Mọi backup luôn phục hồi thành công |
+| File/IaC review | Desired content in the reviewed version | That the running instance applied it properly |
+| DBMS/runtime query | Effective values at query time | That all past connections were secure |
+| Role/grant review | Observable privilege grant paths | That no access paths exist via app or OS |
+| Reachability test | Whether connections succeed/fail from specific test points | That every Internet/internal source is blocked |
+| Log test | Test event reached destination with right fields and timestamp | That all historical events remain intact |
+| Restore rehearsal | Selected backup can recover under the test scenario | That every backup always restores cleanly |
 
-Đối với mỗi phép kiểm, cần định nghĩa rõ **PASS**, **FAIL**, **UNKNOWN** và **EXCEPTION**:
+For each check, clearly define **PASS**, **FAIL**, **UNKNOWN**, and **EXCEPTION**:
 
-- `PASS`: điều kiện áp dụng và bằng chứng đã đủ, giá trị thực tế đáp ứng baseline.
-- `FAIL`: quan sát được điều kiện vi phạm baseline.
-- `UNKNOWN`: chưa có dữ liệu đáng tin cậy, scan lỗi, thiếu quyền hoặc không xác định được phạm vi.
-- `EXCEPTION`: có sai khác nhưng đã được phê duyệt chấp nhận rủi ro theo phạm vi và thời hạn cụ thể; vẫn báo cáo riêng, không tính như PASS.
+- `PASS`: applicability conditions and evidence are sufficient, and actual values satisfy the baseline.
+- `FAIL`: a baseline-violating condition is observed.
+- `UNKNOWN`: reliable data unavailable, scan failed, insufficient permissions, or scope undetermined.
+- `EXCEPTION`: discrepancy exists yet risk acceptance is approved for a specific scope and time period; still reported separately, never counted as PASS.
 
-Một tài sản không được quét do thiếu quyền phải tiếp tục nằm trong tổng tài sản cần đánh giá. Nếu loại nó khỏi mẫu số, dashboard có thể trông rất đẹp nhưng che giấu vùng chưa được bảo vệ.
+An asset unscanned due to missing permissions must remain in the total assets to assess. Dropping it from the denominator makes dashboards look clean while hiding unprotected areas.
 
-## 7. Bằng chứng cho một kết quả kiểm tra database
+## 7. Evidence for a database check result
 
-Hồ sơ bằng chứng tối thiểu nên trả lời được: **kiểm tra gì, trên tài sản nào, vào lúc nào, theo phiên bản chuẩn nào, quan sát được gì và ai xử lý**.
+A minimal evidence record should answer: **what was checked, on which asset, when, against which standard version, what was observed, and who handles it**.
 
 ```json
 {
@@ -332,110 +332,110 @@ Hồ sơ bằng chứng tối thiểu nên trả lời được: **kiểm tra g�
 }
 ```
 
-*Đây là bản ghi giả định để minh họa cấu trúc, không phải bằng chứng từ một hệ thống thật.*
+*This is a hypothetical record to illustrate structure, not evidence from a real system.*
 
-Với quy tắc TLS, bản ghi cần liên kết tới kết quả kiểm tra chính sách server, phiên TLS được quan sát, cấu hình xác thực chứng chỉ của client và phép thử từ luồng ứng dụng liên quan. Một dòng `ssl=on` đơn lẻ không đủ để làm cơ sở đánh giá toàn bộ DB-TLS-01.
+For TLS rules, the record must link to server policy checks, observed TLS sessions, client certificate validation configuration, and tests from relevant application flows. A single `ssl=on` line is insufficient basis to evaluate all of DB-TLS-01.
 
-Để sử dụng trong audit hoặc điều tra, nên bổ sung định danh công cụ thu thập, phiên bản evaluator, hash/checksum của dữ liệu gốc, người hoặc service account thực hiện, timestamp có múi giờ, thời điểm hết hiệu lực của kết quả, đường dẫn kiểm soát truy cập tới bằng chứng và lịch sử thay đổi kết luận. Lưu những gì cần kiểm chứng nhưng **loại bỏ password, token, private key, dữ liệu bảng và thông tin nhạy cảm không cần thiết**.
+For audit or investigation use, add collector identifier, evaluator version, raw data hash/checksum, executing user or service account, timezone-aware timestamp, result expiration time, access-controlled path to evidence, and decision change history. Retain what is needed for verification while **excluding passwords, tokens, private keys, table data, and unnecessary sensitive info**.
 
-## 8. Phát hiện configuration drift và xử lý thay đổi
+## 8. Detecting configuration drift and handling changes
 
-**Configuration drift** xảy ra khi cấu hình thực tế không còn khớp baseline áp dụng hoặc không khớp cấu hình mong đợi đã được duyệt. Một số nguyên nhân điển hình:
+**Configuration drift** occurs when actual configuration no longer matches the applicable baseline or approved desired configuration. Typical causes include:
 
-1. DBA chỉnh tham số trực tiếp để xử lý sự cố rồi quên cập nhật change request.
-2. Cloud console thay đổi public accessibility, security group hoặc backup retention.
-3. Migration script cấp quyền quá rộng hoặc tạo role chưa có trong baseline.
-4. Engine upgrade làm thay đổi default setting hoặc auth compatibility.
-5. Config rollout thất bại; file đã sửa nhưng server chưa reload/restart, dẫn đến giá trị hiệu lực vẫn cũ.
-6. Restore snapshot từ môi trường khác kéo theo cấu hình hoặc role không phù hợp.
+1. A DBA modifies a parameter directly during an incident and forgets to update the change request.
+2. Cloud console edits change public accessibility, security groups, or backup retention.
+3. Migration scripts grant overly broad permissions or create roles absent from the baseline.
+4. Engine upgrades alter default settings or auth compatibility.
+5. Config rollout fails; files updated yet server never reloaded/restarted, leaving old effective values.
+6. Restoring a snapshot from another environment brings over inappropriate configs or roles.
 
-Drift không tự động đồng nghĩa với sự cố an ninh; cần xác nhận tác động, nguồn thay đổi và tính hợp lệ của chấp thuận.
+Drift does not automatically equal a security incident; confirm impact, change source, and approval validity.
 
-### Quy trình xử lý một phát hiện
+### Finding handling workflow
 
-1. **Xác nhận:** so sánh actual với đúng baseline/version đang có hiệu lực; loại trừ lỗi parser, dữ liệu lỗi thời hoặc tài sản ngoài phạm vi.
-2. **Ưu tiên:** dựa trên quyền bị mở rộng, mức nhạy cảm dữ liệu, khả năng khai thác, phạm vi khách hàng và thời gian phơi lộ.
-3. **Giao trách nhiệm:** gắn owner, ticket, hạn xử lý theo mức rủi ro và bằng chứng đầu vào.
-4. **Khắc phục:** sửa qua quy trình quản lý cấu hình, migration hoặc parameter group được duyệt; thử trên môi trường đại diện và chuẩn bị rollback.
-5. **Retest:** kiểm tra lại cấu hình **đang có hiệu lực**, đường truy cập và audit log; ghi bằng chứng sau xử lý.
-6. **Ngăn tái diễn:** điều chỉnh guardrail trong CI/CD, quyền cloud console, policy hoặc cảnh báo.
+1. **Confirm:** compare actual against the exact effective baseline/version; rule out parser bugs, stale data, or out-of-scope assets.
+2. **Prioritize:** weigh broadened privileges, data sensitivity, exploitability, customer scope, and exposure duration.
+3. **Assign accountability:** set owner, ticket, risk-based SLA deadline, and initial evidence.
+4. **Remediate:** fix through approved configuration management, migrations, or parameter groups; test in a representative environment and prepare rollback.
+5. **Retest:** re-verify **effective** configuration, access paths, and audit logs; record post-remediation evidence.
+6. **Prevent recurrence:** adjust CI/CD guardrails, cloud console permissions, policies, or alerts.
 
-**Không được “giải quyết” FAIL chỉ bằng cách sửa baseline để khớp hệ thống đang sai.** Nếu yêu cầu thay đổi thực sự hợp lệ, baseline phiên bản mới phải qua đánh giá rủi ro, kiểm thử và phê duyệt trước.
+**Never "resolve" a FAIL simply by editing the baseline to match a misconfigured system.** If a change request is genuinely valid, the new baseline version must undergo risk assessment, testing, and approval first.
 
-### Quản lý ngoại lệ
+### Exception management
 
-Ngoại lệ cấu hình, chẳng hạn một ứng dụng cũ chưa hỗ trợ phương thức xác thực mới, cần có quy tắc được miễn, danh sách tài sản, lý do, rủi ro còn lại, kiểm soát bù trừ, người phê duyệt, hạn hết hiệu lực và kế hoạch chấm dứt ngoại lệ. Một exception hết hạn phải tự quay lại hàng chờ xử lý và xuất hiện trong báo cáo assurance.
+Configuration exceptions—such as a legacy app unable to support a new authentication method—must specify exempted rule, asset list, justification, residual risk, compensating controls, approver, expiration date, and sunset plan. An expired exception must automatically return to the remediation queue and appear in assurance reports.
 
-## 9. Tình huống: cấu hình TLS cho database thanh toán
+## 9. Scenario: TLS configuration for a payment database
 
-Một hệ thống thanh toán có ứng dụng `payment-api` kết nối PostgreSQL trong private subnet. Tài liệu cấu hình ghi `ssl=on`; báo cáo tự động ban đầu đánh dấu quy tắc DB-TLS-01 là PASS. Trong buổi review, nhóm security phát hiện một client ETL dùng chế độ xác thực chứng chỉ lỏng và một số kết nối legacy có thể đi qua rule cho phép kết nối không TLS.
+A payment system has `payment-api` connecting to PostgreSQL inside a private subnet. Config docs state `ssl=on`; an initial automated report marks DB-TLS-01 as PASS. During review, security discovers an ETL client using loose certificate validation and legacy connections capable of matching a rule permitting non-TLS connections.
 
-**Đánh giá lại bằng chứng:**
+**Re-evaluating evidence:**
 
-1. **Xác định phạm vi:** API, ETL, reporting, backup, replication và các tài khoản dịch vụ kết nối instance.
-2. **Quan sát policy:** đọc quy tắc xác thực kết nối theo thứ tự, tham số TLS, cấu hình proxy và cấu hình bắt buộc TLS của nhà cung cấp nếu có.
-3. **Quan sát runtime:** kiểm tra phiên đang hoạt động, nguồn client và phương thức truyền; đối chiếu với từng ứng dụng. Kiểm tra thêm cấu hình trust store và hostname verification phía client.
-4. **Kết luận:** DB-TLS-01 = FAIL nếu luồng trong phạm vi có thể kết nối không được bảo vệ hoặc không xác minh đúng server; cập nhật phát hiện kèm bằng chứng. Luồng chưa quan sát được phải được ghi UNKNOWN và bổ sung phép thử.
-5. **Khắc phục:** điều chỉnh policy server, cập nhật driver/client, phát hành chứng chỉ phù hợp, thử nghiệm tương thích, rollout theo kế hoạch và xác minh kết nối cũ đã được thay thế.
-6. **Đóng phát hiện:** chỉ khi thu được bằng chứng mới cho cả server policy, client behavior và kiểm thử thực tế; giữ lịch sử FAIL trước đó phục vụ audit.
+1. **Define scope:** API, ETL, reporting, backups, replication, and service accounts connecting to the instance.
+2. **Observe policy:** read connection authentication rules in order, TLS parameters, proxy configs, and provider-enforced TLS settings if any.
+3. **Observe runtime:** inspect active sessions, client sources, and transport methods; map to each application. Also check client trust stores and hostname verification configs.
+4. **Conclude:** DB-TLS-01 = FAIL if in-scope flows can connect unprotected or fail to verify the server properly; update the finding with evidence. Unobserved flows must be marked UNKNOWN with follow-up tests.
+5. **Remediate:** tighten server policy, update drivers/clients, issue appropriate certificates, test compatibility, roll out as planned, and verify legacy connections are replaced.
+6. **Close finding:** only upon collecting fresh evidence for server policy, client behavior, and live testing; preserve prior FAIL history for auditing.
 
-Bài học ở đây là **cấu hình một thành phần chỉ là đầu vào**. Kết luận assurance phải dựa trên chuỗi kết nối thực tế và phạm vi hệ thống hoàn chỉnh.
+The lesson here is that **one component's setting is merely an input**. Assurance conclusions must rest on the actual connection chain and full system scope.
 
-## 10. Tích hợp kiểm tra vào vòng đời phát triển và vận hành
+## 10. Integrating checks into the development and operations lifecycle
 
-| Giai đoạn | Công việc | Kết quả cần lưu |
+| Stage | Activities | Artifacts to retain |
 | --- | --- | --- |
-| Thiết kế | Phân loại dữ liệu, mô hình đe dọa, xác định baseline và owner | Baseline đã duyệt, risk/control mapping |
-| Pull request | Review IaC, DB migration, role grants, parameter changes, secret reference | Diff và kết quả policy check, approval |
-| Trước deploy | Thử cấu hình, driver compatibility, tác động đến backup và rollback | Test report và kế hoạch triển khai |
-| Sau deploy | Query giá trị runtime, kiểm tra permissions, TLS, đường mạng và log mẫu | Snapshot bằng chứng và phiên bản release |
-| Vận hành liên tục | Quét drift, phát hiện quyền mới, log thay đổi, kiểm tra backup | Findings, dashboard coverage, lịch sử xử lý |
-| Định kỳ/sau sự cố | Review ngoại lệ, kiểm thử restore, cập nhật baseline theo phiên bản engine/rủi ro | Biên bản review và quyết định phê duyệt |
+| Design | Data classification, threat model, define baseline and owners | Approved baseline, risk/control mapping |
+| Pull request | Review IaC, DB migrations, role grants, parameter changes, secret references | Diffs and policy check results, approvals |
+| Pre-deploy | Test configs, driver compatibility, backup impact, and rollback | Test reports and deployment plans |
+| Post-deploy | Query runtime values, inspect permissions, TLS, network paths, and sample logs | Evidence snapshots and release versions |
+| Continuous operations | Drift scans, new privilege detection, change logs, backup checks | Findings, coverage dashboards, remediation history |
+| Periodic / post-incident | Review exceptions, restore tests, update baseline for engine versions/risks | Review minutes and approval decisions |
 
-Trong CI/CD, có thể đặt gate cho một số vi phạm quan trọng như cấp quyền superuser cho runtime role hoặc mở public endpoint; các kiểm soát khác cần được đánh giá runtime sau deploy. Gate phải phân biệt FAIL với lỗi thu thập dữ liệu và có cơ chế xử lý khẩn cấp được ghi nhận, để giảm cả bỏ sót bảo mật lẫn gián đoạn vận hành.
+In CI/CD, gates can block critical violations such as granting superuser to runtime roles or opening public endpoints; other controls require runtime evaluation post-deploy. Gates must distinguish FAIL from data collection errors and provide logged emergency bypasses to minimize both security gaps and operational disruptions.
 
-## 11. Đo lường chất lượng configuration assurance
+## 11. Measuring configuration assurance quality
 
-| Chỉ số | Cách hiểu và điều cần lưu ý |
+| Metric | Interpretation and caveats |
 | --- | --- |
-| **Asset coverage** | Số database asset có bằng chứng kiểm tra hợp lệ / tổng database asset trong phạm vi; nêu rõ nguồn inventory |
-| **Rule coverage** | Số cặp asset–rule áp dụng đã đánh giá / tổng cặp asset–rule bắt buộc; bao gồm cả những rule không thể tự động hóa |
-| **Compliance rate** | Số cặp asset–rule đạt PASS / số cặp được đánh giá hợp lệ theo định nghĩa báo cáo; luôn công bố FAIL/UNKNOWN/EXCEPTION riêng |
-| **Mean time to remediate** | Thời gian từ phát hiện đến retest đạt; phân nhóm severity và loại tài sản |
-| **Configuration drift recurrence** | Số phát hiện lặp lại sau khi đã khắc phục, phản ánh chất lượng cơ chế phòng ngừa |
-| **Overdue exceptions** | Số ngoại lệ đã quá hạn hoặc chưa có đánh giá rủi ro mới |
-| **Recovery assurance** | Tỷ lệ diễn tập restore thành công trong phạm vi và chu kỳ yêu cầu; công bố RPO/RTO thực tế |
+| **Asset coverage** | Database assets with valid check evidence / total in-scope database assets; disclose inventory source |
+| **Rule coverage** | Evaluated applicable asset–rule pairs / total mandatory asset–rule pairs; include non-automatable rules |
+| **Compliance rate** | Passing asset–rule pairs / validly evaluated pairs per reporting rules; always disclose FAIL/UNKNOWN/EXCEPTION separately |
+| **Mean time to remediate** | Time from detection to passing retest; segment by severity and asset class |
+| **Configuration drift recurrence** | Findings recurring after remediation, reflecting effectiveness of preventive controls |
+| **Overdue exceptions** | Exceptions past expiration or lacking updated risk reviews |
+| **Recovery assurance** | Share of successful restore rehearsals within required scope and cadence; report actual RPO/RTO |
 
-Không nên tối ưu tỷ lệ PASS bằng cách giảm phạm vi quét. Một chương trình assurance tốt cho thấy rõ **tài sản nào chưa kiểm tra được**, kiểm soát nào có bằng chứng đã hết hạn, và những rủi ro đã được chấp nhận tạm thời.
+Never optimize PASS rates by shrinking scan scope. A sound assurance program makes clear **which assets could not be checked**, which controls have expired evidence, and which risks were temporarily accepted.
 
-## 12. Những lỗi triển khai thường gặp
+## 12. Common implementation mistakes
 
-- **Lấy cấu hình trong Git làm bằng chứng duy nhất:** bỏ qua thay đổi qua DBA console, cloud API và runtime.
-- **Kết luận TLS an toàn chỉ từ `ssl=on`:** không kiểm tra quy tắc bắt buộc TLS và xác thực chứng chỉ từ phía client.
-- **Chỉ kiểm tra role `superuser=false`:** bỏ qua role inheritance, grant, ownership và quyền trên object.
-- **Tưởng backup đã mã hóa vì DB chính có encryption:** bỏ sót export, snapshot, storage replica hoặc key access.
-- **Ghi toàn bộ SQL vào log:** có nguy cơ lộ dữ liệu cá nhân/secret và làm đầy hệ thống log.
-- **Cho phép thay đổi cấu hình trực tiếp không truy vết:** không biết phiên bản baseline nào đang áp dụng và ai phê duyệt.
-- **Đồng nhất scan lỗi với PASS:** che giấu database bị thiếu quyền thu thập hoặc chưa có trong inventory.
-- **Không kiểm tra restore:** dựa vào trạng thái “backup job successful” mà không xác minh bản sao có dùng được.
-- **Áp dụng benchmark máy móc:** bỏ qua DB engine/version, tính năng nghiệp vụ và kiểm thử ảnh hưởng vận hành.
+- **Treating Git configs as sole evidence:** misses edits via DBA console, cloud APIs, and runtime.
+- **Concluding TLS security from `ssl=on` alone:** fails to check TLS-enforcing rules and client certificate verification.
+- **Checking only `superuser=false`:** ignores role inheritance, grants, ownership, and object-level permissions.
+- **Assuming backups are encrypted because primary DB uses encryption:** misses exports, snapshots, storage replicas, or key access.
+- **Logging all SQL statements:** risks exposing personal data/secrets and exhausting log storage.
+- **Permitting untracked direct config changes:** loses visibility into active baseline versions and approvers.
+- **Equating scan errors with PASS:** hides databases lacking collection permissions or missing from inventory.
+- **Skipping restore tests:** relying on "backup job successful" without verifying usability of copies.
+- **Applying benchmarks mechanically:** ignoring DB engine/version, business features, and operational impact testing.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-assessment exercises
 
-1. Một PostgreSQL instance ở private subnet có `ssl=on`, nhưng `pg_hba.conf` còn rule `host ... scram-sha-256` cho subnet ứng dụng. Có đủ bằng chứng để kết luận các kết nối ứng dụng bắt buộc dùng TLS không? Cần kiểm tra thêm điều gì?
-2. Tài khoản `order-api` không có thuộc tính superuser nhưng được thừa hưởng role có quyền `CREATE` trong schema nhạy cảm. Quy tắc least privilege nên kiểm tra theo cách nào?
-3. Cloud parameter group đặt cấu hình audit đúng, nhưng không có sự kiện nào xuất hiện trong log tập trung. Kết quả của quy tắc audit nên là gì và cần thu thập loại bằng chứng nào tiếp?
-4. Database A có kết quả PASS trên 20 quy tắc; database B thuộc phạm vi không thể quét vì thiếu quyền. Dashboard nên hiển thị coverage và compliance ra sao để không gây hiểu sai?
-5. Một sự cố buộc DBA thay đổi connection limit bằng console. Hãy mô tả quy trình phê duyệt khẩn cấp, đối chiếu baseline, hậu kiểm, rollback và bằng chứng cần lưu.
+1. A PostgreSQL instance in a private subnet has `ssl=on`, yet `pg_hba.conf` retains a `host ... scram-sha-256` rule for the application subnet. Is there sufficient evidence to conclude application connections enforce TLS? What else must be checked?
+2. The `order-api` account lacks the superuser attribute yet inherits a role with `CREATE` privileges in a sensitive schema. How should the least-privilege rule evaluate this?
+3. A cloud parameter group sets audit logging properly, yet zero events arrive in centralized logs. What should the audit rule outcome be, and what evidence should be collected next?
+4. Database A passes 20 rules; in-scope database B cannot be scanned due to missing permissions. How should the dashboard present coverage and compliance to avoid misleading readers?
+5. An incident forces a DBA to change connection limits via the console. Describe the emergency approval workflow, baseline reconciliation, post-implementation review, rollback, and evidence to retain.
 
-**Gợi ý cho người học:** mỗi câu trả lời nên chỉ ra rõ yêu cầu bảo mật, tài sản/luồng nằm trong phạm vi, cấu hình có hiệu lực, nguồn bằng chứng, kết quả đánh giá và hành động sau đánh giá.
+**Guidance for learners:** each answer should explicitly identify the security requirement, in-scope assets/flows, effective configuration, evidence sources, evaluation outcome, and post-evaluation actions.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- **NIST SP 800-128 – Guide for Security-Focused Configuration Management of Information Systems:** cách thiết lập, theo dõi và quản lý cấu hình hướng đến an ninh.
-- **NIST SP 800-53 – Configuration Management (CM), Access Control (AC), Identification and Authentication (IA), Audit and Accountability (AU):** họ kiểm soát để truy vết giữa yêu cầu, cấu hình và bằng chứng.
-- **CIS Benchmarks** cho DBMS và phiên bản tương ứng: nguồn tham khảo hardening; cần đánh giá mức áp dụng, ngoại lệ và tác động.
-- **PostgreSQL Documentation** về *Server Configuration*, *Client Authentication*, *SSL Support*, *Database Roles*, *Privileges*, *Monitoring Database Activity* và *Backup and Restore*: tham chiếu để xác minh đúng cú pháp và ngữ nghĩa của phiên bản triển khai.
-- **Tài liệu bảo mật của nhà cung cấp managed database:** tham chiếu riêng cho network access, parameter configuration, encryption, IAM, backup và audit trong mô hình trách nhiệm chia sẻ.
+- **NIST SP 800-128 – Guide for Security-Focused Configuration Management of Information Systems:** establishing, tracking, and managing security-oriented configurations.
+- **NIST SP 800-53 – Configuration Management (CM), Access Control (AC), Identification and Authentication (IA), Audit and Accountability (AU):** control families for tracing requirements, configurations, and evidence.
+- **CIS Benchmarks** for respective DBMSs and versions: hardening reference sources; evaluate applicability, exceptions, and impact.
+- **PostgreSQL Documentation** on *Server Configuration*, *Client Authentication*, *SSL Support*, *Database Roles*, *Privileges*, *Monitoring Database Activity*, and *Backup and Restore*: reference for verifying exact syntax and semantics of the deployed version.
+- **Managed database provider security documentation:** specific references for network access, parameter configuration, encryption, IAM, backups, and auditing under the shared responsibility model.
 
-Cấu hình database chỉ đạt mục tiêu **security assurance** khi tổ chức có thể liên kết từng rủi ro với quy tắc baseline, đo được trạng thái đang chạy, lưu bằng chứng có thể kiểm chứng và chứng minh việc xử lý sai lệch. Điều này biến những giá trị cấu hình rời rạc thành một chương trình bảo đảm bảo mật liên tục trong phát triển và vận hành.
+Database configuration achieves **security assurance** only when an organization can link each risk to a baseline rule, measure running state, store verifiable evidence, and prove drift remediation. This turns isolated configuration values into a continuous security assurance program across development and operations.

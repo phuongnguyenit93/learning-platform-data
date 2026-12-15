@@ -1,28 +1,28 @@
-# Query authorization — Kiểm soát quyền ngay trong truy vấn dữ liệu
+# Query authorization — Enforcing permissions directly within data queries
 
-## Mục tiêu học tập
+## Learning objectives
 
-Kết thúc bài **Query authorization** thuộc chương **Data access** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, người học có thể:
+After completing the **Query authorization** lesson in the **Data access** chapter of module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, learners will be able to:
 
-1. Giải thích vì sao **một truy vấn chạy được về mặt cú pháp** chưa chắc là **một truy vấn người gọi được phép thực hiện**; phân biệt kiểm tra tính hợp lệ input, authentication, authorization và SQL injection prevention.
-2. Xây dựng phạm vi truy vấn đúng **subject – action – resource – context**, sử dụng RBAC, ABAC, ownership/ACL/ReBAC, field-level và tenant isolation.
-3. Viết truy vấn SQL hoặc ORM có **authorization predicate trước khi đọc/count/aggregate/paginate**, tránh BOLA/IDOR và việc lọc sau khi dữ liệu đã ra khỏi ranh giới tin cậy.
-4. Hiểu lợi ích và giới hạn của **PostgreSQL Row-Level Security (RLS)**, `USING`, `WITH CHECK`, transaction-scoped context, role `BYPASSRLS` và connection pool.
-5. Bảo vệ truy vấn liên bảng, list/search, count, facet, cursor pagination, export, bulk mutation, caching, GraphQL resolver và service-to-service access.
-6. Thiết kế **read and write authorization**, fail-closed, TOCTOU, audit và bộ negative/integration tests xác minh **không có row, field, aggregate hoặc side effect nào vượt quyền**.
+1. Explain why **a syntactically valid query** is not necessarily **a query the caller is permitted to execute**; distinguish input validation, authentication, authorization, and SQL injection prevention.
+2. Construct query scopes matching **subject – action – resource – context**, using RBAC, ABAC, ownership/ACL/ReBAC, field-level controls, and tenant isolation.
+3. Write SQL or ORM queries with **authorization predicates before reading, counting, aggregating, or paginating**, avoiding BOLA/IDOR and post-filtering after data leaves the trust boundary.
+4. Understand the benefits and limits of **PostgreSQL Row-Level Security (RLS)**, `USING`, `WITH CHECK`, transaction-scoped context, `BYPASSRLS` roles, and connection pooling.
+5. Protect cross-table queries, lists/searches, counts, facets, cursor pagination, exports, bulk mutations, caching, GraphQL resolvers, and service-to-service access.
+6. Design **read and write authorization**, fail-closed behavior, TOCTOU defenses, auditing, and negative/integration test suites proving **no unauthorized row, field, aggregate, or side effect escapes**.
 
-## 1. Query authorization là gì?
+## 1. What is query authorization?
 
-Một API cung cấp:
+An API exposes:
 
 ~~~http
 GET /api/documents?status=approved
 Authorization: Bearer <access-token>
 ~~~
 
-Server cần biết người gọi là ai, nhưng còn một câu hỏi quan trọng hơn: **Tập document nào được phép tham gia vào truy vấn này?**
+The server needs to know who the caller is, yet an even more critical question remains: **Which set of documents is allowed to participate in this query?**
 
-Giả sử database chứa:
+Suppose the database holds:
 
 ~~~text
 Tenant T-A:
@@ -33,7 +33,7 @@ Tenant T-B:
   D-B1 — owner Hoa, project P-9, approved
 ~~~
 
-Lan là editor của project P-1 tại T-A và không có grant cho P-2/T-B. Một truy vấn chạy được:
+Lan is an editor of project P-1 in T-A and holds no grants for P-2 or T-B. A syntactically runnable query:
 
 ~~~sql
 SELECT id, title
@@ -41,34 +41,34 @@ FROM documents
 WHERE status = 'approved';
 ~~~
 
-sẽ trả nhiều document hơn Lan được đọc. **Query authorization** bảo đảm truy vấn được thực thi trên **tập dòng và trường dữ liệu mà policy cho phép đối với subject/action/context hiện tại**.
+will return more documents than Lan is authorized to read. **Query authorization** ensures a query executes strictly over **the set of rows and fields permitted by policy for the current subject, action, and context**.
 
-Nó không chỉ là thêm một `WHERE tenant_id = ?` vào mọi câu SQL; điều kiện tenant chỉ là **một phần** của quyền. Một tenant có thể có tài liệu riêng theo owner, project, workflow, classification hoặc explicit share.
+It is not merely appending `WHERE tenant_id = ?` to every SQL statement; the tenant condition is only **one part** of authorization. A single tenant can contain documents restricted by owner, project, workflow, classification, or explicit shares.
 
-### Khác với một phép kiểm tra ID cụ thể
+### How this differs from a single-ID check
 
-Khi `GET /documents/D-A1`, server có thể resolve object rồi hỏi PDP xem Lan có quyền đọc không. Nhưng `GET /documents?limit=50` không có một object ID cố định trước truy vấn. **Phải xác định một tập đối tượng được phép**, thường thông qua predicate trong truy vấn, precomputed authorized set hoặc cơ chế tương đương.
+On `GET /documents/D-A1`, the server can resolve the object first and ask the PDP whether Lan may read it. However, `GET /documents?limit=50` has no fixed object ID prior to querying. **The authorized set of objects must be determined**, usually through query predicates, a precomputed authorized set, or an equivalent mechanism.
 
-### Ba kết quả phải bảo vệ
+### Three outputs that must be protected
 
-**Không chỉ body**:
+**Not only the body**:
 
-- **Row set:** document nào xuất hiện; có tồn tại object bí mật không?
-- **Field projection:** được thấy `title`, `status` hay cả `riskNote`, `salary`?
-- **Derived data:** `COUNT`, facet, tổng tiền, top owner, sort order, ETag, search snippet, pagination cursor.
+- **Row set:** which documents appear; does a secret object exist?
+- **Field projection:** are only `title` and `status` visible, or `riskNote` and `salary` too?
+- **Derived data:** `COUNT`, facets, sums, top owners, sort order, ETags, search snippets, and pagination cursors.
 
-Nếu API không trả row ngoài quyền nhưng trả `total=127` từ toàn DB, authorization vẫn có thể rò rỉ thông tin.
+If an API omits unauthorized rows yet returns `total=127` across the whole DB, authorization still leaks information.
 
-## 2. Phân biệt bốn lớp kiểm soát
+## 2. Distinguishing four control layers
 
-| Lớp | Câu hỏi | Ví dụ | Chưa bảo vệ được |
+| Layer | Question | Example | What it does NOT protect |
 | --- | --- | --- | --- |
-| **Authentication** | Ai đang gọi? | Verify session của Lan | Lan được đọc D-A2? |
-| **Input validation** | Query parameter có đúng format? | `limit` là số 1–100 | Lan được đếm mọi row? |
-| **SQL injection prevention** | Tham số có được bind an toàn? | Prepared statement | Query có trả tài liệu T-B? |
-| **Query authorization** | Row/field/aggregate nào được phép tham gia và trả về? | Tenant + role + ACL + classification | Không tự đảm bảo quota, rate/consistency |
+| **Authentication** | Who is calling? | Verify Lan's session | May Lan read D-A2? |
+| **Input validation** | Are query parameters well-formed? | `limit` is an integer 1–100 | May Lan count all rows? |
+| **SQL injection prevention** | Are parameters safely bound? | Prepared statements | Will the query return T-B documents? |
+| **Query authorization** | Which rows/fields/aggregates may participate and be returned? | Tenant + role + ACL + classification | Does not by itself enforce quotas or rate/consistency |
 
-Ví dụ sau **tránh SQL injection**, nhưng **không đạt authorization**:
+The following example **prevents SQL injection**, yet **fails authorization**:
 
 ~~~sql
 SELECT id, title
@@ -76,12 +76,12 @@ FROM documents
 WHERE id = :untrusted_document_id;
 ~~~
 
-Prepared parameter ngăn client sửa cấu trúc SQL; **nó không xác định client có quyền trên ID được chọn**.
+Prepared parameters stop the client from altering SQL structure; **they do not determine whether the client has permission on the chosen ID**.
 
-Một ví dụ khác:
+Another example:
 
 ~~~ts
-// KHÔNG AN TOÀN: input hợp lệ và query vẫn vượt quyền.
+// UNSAFE: input is valid yet the query exceeds permissions.
 const limit = Math.min(Number(req.query.limit) || 20, 100);
 const documents = await db.document.findMany({
   take: limit
@@ -89,55 +89,55 @@ const documents = await db.document.findMany({
 return res.json(documents);
 ~~~
 
-Validate `limit` là cần thiết, nhưng `findMany` chưa có tenant/object scope và có thể serialize field nhạy cảm.
+Validating `limit` is necessary, yet `findMany` lacks tenant/object scope and may serialize sensitive fields.
 
-## 3. Subject – Action – Resource – Context trong truy vấn
+## 3. Subject – Action – Resource – Context in queries
 
-Hãy mô hình hóa câu hỏi:
+Model the question as:
 
 ~~~text
 Subject:
   actorId = user-lan
-  membership tại tenant T-A = active
-  role = editor của project P-1
+  membership in tenant T-A = active
+  role = editor of project P-1
 
 Action:
   document.list
-  hoặc document.read / document.search / document.export
+  or document.read / document.search / document.export
 
 Resources:
-  tập document theo tenant T-A,
+  document set by tenant T-A,
   project P-1, object ACL/ownership, field visibility
 
 Context:
   verified tenant = T-A
-  device/session/purpose hợp lệ
+  valid device/session/purpose
   classification = normal
   document.deletedAt = null
-  policy version và thời điểm query
+  policy version and query timestamp
 ~~~
 
-### Một phép Permit trên route không chứng minh Permit trên mọi row
+### A Permit on a route does not imply Permit on every row
 
-Người dùng có permission `document.list` có thể được **gọi endpoint danh sách**, nhưng endpoint phải giới hạn **row nào người đó được xem**.
+A user holding `document.list` may be permitted to **call the list endpoint**, yet the endpoint must restrict **which rows that user may view**.
 
 ~~~text
 routeAllowed(user-lan, document.list) = true
 
-KHÔNG SUY RA:
+DOES NOT IMPLY:
   canRead(user-lan, everyDocumentInDatabase) = true
 ~~~
 
-Nếu danh sách được thiết kế chỉ trả tài liệu mà user có quyền đọc, policy phải định nghĩa rõ quan hệ giữa `document.list` và `document.read` trên từng object, không trộn chúng ngầm.
+If the list is designed to return only documents the user may read, policy must clearly define the relationship between `document.list` and `document.read` per object rather than conflating them implicitly.
 
-### Authorization là giao của những điều kiện bắt buộc
+### Authorization is the intersection of mandatory conditions
 
-Trong chính sách minh họa:
+In the sample policy:
 
 \[
 \operatorname{Visible}(u,d,c)
 =\operatorname{Authenticated}(u)
-\land\operatorname{Member}(u,d.tenant)
+\land\operatorname{Member}(u,d.\text{tenant})
 \land\operatorname{TenantMatch}(c,d)
 \land\operatorname{RoleAllowsRead}(u,d)
 \land\operatorname{ObjectAllowsRead}(u,d)
@@ -145,15 +145,15 @@ Trong chính sách minh họa:
 \land\neg\operatorname{ExplicitDeny}(u,d,c)
 \]
 
-Không thay bằng:
+Never replace this with:
 
 ~~~text
 isAdmin OR sameTenant OR knowsDocumentId
 ~~~
 
-trừ khi đây thật sự là policy có thẩm quyền, đã phân tích rủi ro, ghi rõ **phạm vi và ngoại lệ**. Một điều kiện `sameTenant` đơn lẻ thường chưa đủ cho multi-project hoặc tài liệu private.
+unless that truly reflects an authoritative policy that has undergone risk analysis and documents its **scope and exceptions**. A single `sameTenant` check is usually insufficient for multi-project or private documents.
 
-## 4. Query authorization cần thực thi ở đâu?
+## 4. Where must query authorization be enforced?
 
 ~~~mermaid
 flowchart TD
@@ -169,93 +169,93 @@ flowchart TD
     DTO --> C
 ~~~
 
-**PEP** quyết định có thực thi và chỉ chấp nhận kết quả đã tuân policy. **PDP** xác định action/row/field conditions. **PIP** cung cấp membership, ownership, project relations, classification và explicit denies từ nguồn tin cậy. **PAP** quản lý version/cấu hình chính sách.
+The **PEP** decides whether to execute and accepts only policy-compliant results. The **PDP** determines action/row/field conditions. The **PIP** supplies membership, ownership, project relations, classification, and explicit denies from trusted sources. The **PAP** manages policy versions and configuration.
 
-Trong thiết kế thực, một phần PDP có thể chạy trong database RLS; repository có thể tạo predicate từ policy; một service chuyên trách có thể trả authorized resource IDs. Quan trọng là **không có đường query nào bỏ qua các điều kiện bắt buộc**.
+In real designs, part of the PDP may run inside database RLS; the repository may construct predicates from policy; or a dedicated service may return authorized resource IDs. What matters is that **no query path bypasses mandatory conditions**.
 
-### Defense in depth thay vì một “magic middleware”
+### Defense in depth instead of a single "magic middleware"
 
-- Gateway xác thực token và có thể kiểm coarse-grained API scope.
-- Handler xác định **canonical action**, verified tenant và schema query parameters.
-- Service/PDP tính **tập resource/field được phép**.
-- Repository đưa điều kiện quyền vào query/transaction.
-- Database RLS/constraints có thể ngăn lỗi tại tầng repository.
-- Response DTO chỉ chứa field đã được policy cấp.
+- Gateway authenticates tokens and may enforce coarse-grained API scopes.
+- Handler establishes the **canonical action**, verified tenant, and query parameter schema.
+- Service/PDP computes the **permitted resource/field set**.
+- Repository embeds authorization conditions in queries/transactions.
+- Database RLS/constraints can stop bugs at the repository layer.
+- Response DTOs include only policy-granted fields.
 
-**Không có quyền chỉ vì query được thực thi bởi một service account DB mạnh.** Database credential chỉ định khả năng kỹ thuật của service; domain authorization còn xét subject và resource thật.
+**Access is never granted merely because a query runs under a powerful DB service account.** Database credentials define the service's technical capabilities; domain authorization must still evaluate the real subject and resource.
 
-## 5. Vì sao lọc tại client hoặc sau truy vấn rất dễ lỗi?
+## 5. Why client-side or post-query filtering is error-prone
 
 Anti-pattern:
 
 ~~~ts
 const allDocuments = await db.document.findMany();
 return res.json(allDocuments);
-// Browser sẽ tự lọc theo currentTenant / owner.
+// Browser will filter by currentTenant / owner itself.
 ~~~
 
-Tại thời điểm server trả response, dữ liệu đã rời khỏi ranh giới đáng tin: client có thể sửa JavaScript, mở DevTools hoặc gửi request không qua UI.
+Once the server sends the response, the data has left the trust boundary: clients can modify JavaScript, open DevTools, or send requests outside the UI.
 
-Lọc sau khi truy vấn tại backend cũng có giới hạn:
+Post-query filtering on the backend also has serious flaws:
 
 ~~~ts
-// Chưa bảo vệ count, pagination, memory/log exposure.
+// Does not protect count, pagination, or memory/log exposure.
 const page = await db.document.findMany({ take: 20 });
 const visible = page.filter(d => canRead(actor, d));
 return res.json(visible);
 ~~~
 
-Các vấn đề:
+Problems:
 
-1. Lấy 20 dòng toàn DB trước rồi lọc có thể cho **trang rỗng giả** dù tài liệu hợp lệ nằm ngoài 20 dòng đầu.
-2. `total` từ query gốc có thể lộ số dòng không được phép xem.
-3. Dữ liệu nhạy cảm có thể đã được đưa vào log/cache/trace hoặc xử lý bởi code ngoài phạm vi tin cậy.
-4. Sắp xếp và phân trang dựa trên tập chưa lọc có thể làm lộ tương quan hoặc xáo trộn thứ tự.
-5. Một endpoint mới quên gọi `filter` tạo BOLA hàng loạt.
+1. Taking 20 rows across the whole DB first and then filtering can produce **false empty pages** even when valid documents lie beyond the first 20 rows.
+2. `total` from the raw query can leak the count of unreadable rows.
+3. Sensitive data may already have entered logs, caches, traces, or untrusted code paths.
+4. Sorting and pagination based on an unfiltered set can reveal correlations or scramble ordering.
+5. One new endpoint forgetting `filter` causes widespread BOLA.
 
-### Khi post-filter có thể xuất hiện?
+### When might post-filtering appear?
 
-Một số ABAC phức tạp không biểu diễn hoàn toàn được bằng SQL. Có thể dùng **coarse prefilter an toàn** rồi **PDP xét từng object** trước khi trả, nhưng:
+Some complex ABAC policies cannot be expressed purely in SQL. You can run a **safe coarse prefilter** followed by **per-object PDP evaluation** before returning results, provided:
 
-- Không được trả/báo count/aggregate từ tập chưa được phép.
-- Phải tính pagination theo **authorized set** (hoặc dùng contract paging rõ).
-- Không để các trường sensitive rò qua các bước trung gian hoặc dịch vụ khác.
-- Không bỏ qua đánh giá field-level sau filtering.
-- Thừa nhận chi phí hiệu năng và xác định consistency/caching.
+- You never return or report counts/aggregates from the unauthorized set.
+- Pagination is computed over the **authorized set** (or uses an explicit paging contract).
+- Sensitive fields do not leak through intermediate steps or other services.
+- Field-level evaluation is not skipped after filtering.
+- Performance cost is acknowledged, and consistency/caching behavior is defined.
 
-**Ưu tiên đẩy được càng nhiều điều kiện quyền chính xác xuống nguồn dữ liệu càng tốt**; không tuyên bố chỉ cần SQL WHERE là giải quyết mọi thuộc tính policy.
+**Push as many accurate authorization conditions down to the data source as possible**; do not claim SQL WHERE clauses alone can solve every policy attribute.
 
-## 6. Threat model: query có thể rò dữ liệu qua những đường nào?
+## 6. Threat model: how can queries leak data?
 
-| Kiểu lỗi | Query hoặc ứng dụng | Hậu quả |
+| Vulnerability type | Query or application flaw | Consequence |
 | --- | --- | --- |
-| **BOLA/IDOR** | `WHERE id=:id` không kiểm owner/tenant | Đọc object khác quyền |
-| **Broken function authorization** | Viewer gọi `/admin/export` | Gọi query/operation không được phép |
-| **Cross-tenant access** | `SELECT *` thiếu tenant predicate | Lộ dữ liệu khách hàng khác |
-| **Field-level leak** | Serialize raw entity sau `WHERE` | Lộ `riskNote`, `salary` |
-| **Insecure aggregation** | `COUNT(*)` trên mọi tenant | Lộ quy mô, trạng thái nghiệp vụ |
-| **JOIN leakage** | Join bảng child không ràng buộc tenant | Lộ attachment/owner liên tenant |
-| **Search index mismatch** | Index thiếu ACL hoặc stale | Snippet/candidate/total rò dữ liệu |
-| **Bulk operation** | Một Permit cho cả danh sách IDs | Sửa/xóa record trái quyền |
-| **RLS bypass** | Connection role có `BYPASSRLS` hoặc owner | Row policy không được áp |
-| **Cache leakage** | Cache theo query text, không actor/tenant | Trả kết quả quyền cao cho viewer |
-| **Stale role/ACL** | Query dùng decision cache cũ | Read sau revoke |
-| **TOCTOU** | Check trước, UPDATE theo ID sau | Commit trái quyền |
-| **Query parameter injection** | Caller tự chọn field/sort/table | Chạm cột/bảng không được phép |
-| **Timing/existence oracle** | Khác biệt lỗi hoặc latency | Suy đoán object bí mật |
+| **BOLA/IDOR** | `WHERE id=:id` without checking owner/tenant | Reading unauthorized objects |
+| **Broken function authorization** | Viewer calls `/admin/export` | Invoking unauthorized queries/operations |
+| **Cross-tenant access** | `SELECT *` missing tenant predicate | Exposing other customers' data |
+| **Field-level leak** | Serializing raw entity after `WHERE` | Leaking `riskNote`, `salary` |
+| **Insecure aggregation** | `COUNT(*)` across all tenants | Disclosing scale or business state |
+| **JOIN leakage** | Joining child table without tenant binding | Exposing cross-tenant attachments/owners |
+| **Search index mismatch** | Index lacks ACLs or is stale | Snippets/candidates/totals leak data |
+| **Bulk operation** | One Permit applied to a list of IDs | Modifying/deleting unauthorized records |
+| **RLS bypass** | Connection role has `BYPASSRLS` or ownership | Row policies do not apply |
+| **Cache leakage** | Caching by query text without actor/tenant | Serving privileged results to a viewer |
+| **Stale role/ACL** | Query relies on old decision cache | Reads after revocation |
+| **TOCTOU** | Check first, UPDATE by ID later | Unauthorized commit |
+| **Query parameter injection** | Caller picks fields/sorts/tables freely | Touching forbidden columns/tables |
+| **Timing/existence oracle** | Error or latency differences | Inferring existence of secret objects |
 
-**Nhiều lớp bảo vệ hỗ trợ nhau:** bind parameter chống SQL injection, scoped predicate/RLS chống rò row, projection chống rò field, API authorization chống gọi chức năng trái quyền, transaction/version chống ghi trái quyền khi dữ kiện đổi.
+**Multiple controls reinforce one another:** parameter binding stops SQL injection, scoped predicates/RLS stop row leaks, projections stop field leaks, API authorization stops unauthorized functions, and transactions/versions stop unauthorized writes when facts change.
 
-## 7. Một ví dụ SQL: sai và đúng
+## 7. A SQL example: wrong vs. right
 
-Giả sử tài liệu được phép đọc nếu:
+Suppose a document may be read if:
 
-- Actor có membership active trong tenant của document.
-- Actor có role `reader` hoặc `editor` tại tenant.
-- Document thuộc chính actor **hoặc** có grant đọc explicit còn active.
-- Document có classification `normal` và chưa bị soft delete.
+- The actor holds an active membership in the document's tenant.
+- The actor holds role `reader` or `editor` in that tenant.
+- The document is owned by the actor **or** has an active explicit read grant.
+- The document has classification `normal` and is not soft-deleted.
 
-Không an toàn:
+Unsafe:
 
 ~~~sql
 SELECT id, title, status
@@ -263,7 +263,7 @@ FROM documents
 WHERE id = :document_id;
 ~~~
 
-Điều kiện đầy đủ hơn cho một document:
+More complete conditions for a single document:
 
 ~~~sql
 SELECT d.id, d.title, d.status
@@ -297,17 +297,17 @@ WHERE d.tenant_id = :verified_tenant_id
   );
 ~~~
 
-Đây là **policy ví dụ**. Không tự gán mọi role editor quyền đọc tài liệu restricted. Khi hệ thống có project membership/ReBAC, case/step-up hoặc explicit deny, phải bổ sung predicate hoặc dùng cơ chế policy phù hợp trước khi trả response.
+This is an **illustrative policy**. Do not automatically grant every `editor` role access to `restricted` documents. When systems involve project memberships/ReBAC, cases/step-up auth, or explicit denies, add predicates or use an appropriate policy mechanism before returning a response.
 
-### Vì sao dùng `EXISTS` thay vì JOIN tất cả role/grant?
+### Why use `EXISTS` instead of JOINing all roles/grants?
 
-Nếu user có nhiều role hoặc nhiều grant, JOIN trực tiếp có thể **nhân bản row** và làm `COUNT`/pagination sai. `EXISTS` chỉ xác minh sự tồn tại của permission không làm tăng số row nguồn.
+If a user has multiple roles or grants, direct JOINs can **multiply rows** and corrupt `COUNT` and pagination. `EXISTS` verifies the existence of a permission without multiplying source rows.
 
-### Dữ kiện từ đâu?
+### Where do the parameters come from?
 
-`:authenticated_actor_id` phải đến từ authentication adapter đã verify token/session; `:verified_tenant_id` là ngữ cảnh được xác minh với actor và resource. `:document_id` là input untrusted **dùng để chọn candidate**, không phải căn cứ quyền. Parameter binding dùng driver chuẩn, không nối chuỗi SQL.
+`:authenticated_actor_id` must come from an authentication adapter that verified the token/session; `:verified_tenant_id` is context verified against the actor and resource. `:document_id` is untrusted input **used only to select a candidate**, never as authority for permission. Bind parameters through a standard driver—never concatenate SQL strings.
 
-## 8. Một schema data-access mẫu đa tenant
+## 8. A sample multi-tenant data-access schema
 
 ~~~sql
 CREATE TABLE tenant_memberships (
@@ -377,21 +377,21 @@ CREATE INDEX idx_doc_read_grants_actor
   ON document_read_grants(tenant_id, user_id, status, document_id);
 ~~~
 
-### Composite foreign keys quan trọng
+### Composite foreign keys matter
 
-`document_attachments(tenant_id, document_id)` tham chiếu `documents(tenant_id,id)` để một attachment `T-A` không tự gắn vào document `T-B`. Hệ thống có ID unique toàn platform vẫn nên kiểm tenant/resource consistency, nhất là qua JOIN.
+`document_attachments(tenant_id, document_id)` references `documents(tenant_id,id)` so a `T-A` attachment cannot attach to a `T-B` document. Even systems with platform-wide unique IDs should verify tenant/resource consistency, especially across JOINs.
 
-### Hạn chế của schema
+### Limitations of the schema
 
-- FK không khẳng định actor có quyền read/edit.
-- Khóa tenant không tự giải quyết role/ACL/classification.
-- `tenant_role_assignments` chỉ là dữ liệu; policy phải quyết định permission nào thuộc role nào.
-- `expires_at` của grant phải được kiểm ở query nếu có; một row active đã quá hạn **không phải grant còn hiệu lực**.
-- Nếu có explicit denies, inheritance hoặc contextual grants thì cần bảng/nguồn dữ liệu và rule bổ sung.
+- FKs do not prove an actor has read/edit permission.
+- Tenant keys do not by themselves resolve roles, ACLs, or classifications.
+- `tenant_role_assignments` is only data; policy must decide which permissions belong to which roles.
+- Grant `expires_at` must be checked in queries if present; an active row past expiry **is no longer a valid grant**.
+- Explicit denies, inheritance, or contextual grants require additional tables/data sources and rules.
 
-## 9. Tạo một tập row được phép làm nền cho mọi phép toán
+## 9. Building an authorized row set as the foundation for all operations
 
-Một cách suy nghĩ hữu ích là định nghĩa **authorized relation**: tập document mà actor được phép read theo policy hiện tại.
+A helpful mental model is defining an **authorized relation**: the set of documents an actor is allowed to read under current policy.
 
 ~~~sql
 WITH authorized_documents AS (
@@ -431,11 +431,11 @@ ORDER BY id
 LIMIT :page_size;
 ~~~
 
-**Lưu ý về ngữ nghĩa:** CTE chỉ thể hiện ví dụ đơn giản, và database optimizer có thể inline/biến đổi CTE theo phiên bản. Ý nghĩa bảo mật đến từ **các predicate thực sự áp vào tập dữ liệu**, không phải CTE là một “security fence” tuyệt đối.
+**Semantic note:** The CTE only shows a simple example, and the database optimizer may inline or transform CTEs depending on version. Security comes from **the predicates actually applied to the dataset**, not from treating a CTE as an absolute "security fence."
 
-### Một invariant quan trọng
+### A critical invariant
 
-Mọi bước trả ra dữ liệu hay tổng hợp phải áp dụng trên **authorized relation phù hợp với action**:
+Every output or aggregation step must operate over the **authorized relation matching the action**:
 
 ~~~text
 authorized_rows = evaluate_policy(actor, action, tenant, context)
@@ -447,18 +447,18 @@ page       = paginate(sort(filter(authorized_rows, user_filters)))
 field DTO  = project_allowed_fields(page)
 ~~~
 
-Nếu page đúng nhưng count lấy từ toàn bộ `documents`, invariant bị phá vỡ.
+If the page is accurate yet `count` queries all of `documents`, the invariant is broken.
 
-## 10. RLS tại database: một lớp phòng vệ mạnh
+## 10. Database-level RLS: a strong defense layer
 
-PostgreSQL **Row-Level Security (RLS)** có thể áp chính sách hàng ở database, không phụ thuộc mọi repository nhớ thêm tenant predicate.
+PostgreSQL **Row-Level Security (RLS)** can enforce row policies inside the database without relying on every repository remembering the tenant predicate.
 
 ~~~sql
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 ~~~
 
-Ví dụ policy SELECT dựa vào context do ứng dụng tin cậy đặt trong transaction:
+Example SELECT policy using transaction-scoped context set by a trusted application:
 
 ~~~sql
 CREATE POLICY document_read_policy
@@ -490,32 +490,32 @@ USING (
 );
 ~~~
 
-**Quan trọng:** Đây là **minh họa một phần chính sách**. Nó chưa gắn role/permission catalog, explicit deny, step-up, project relation hay per-field masking. Còn phải bảo vệ việc user có thể truy vấn các bảng grant/membership theo DB privileges/RLS; database role của app chỉ nên có các quyền cần thiết. Một predicate đúng về cú pháp không tự đảm bảo mọi policy nghiệp vụ.
+**Important:** This is a **partial policy illustration**. It does not yet wire in the role/permission catalog, explicit denies, step-up auth, project relations, or per-field masking. You must also guard how users can query grant/membership tables via DB privileges/RLS; the app database role should hold only necessary grants. A syntactically valid predicate does not automatically cover every business policy.
 
-### Vì sao `FORCE ROW LEVEL SECURITY`?
+### Why `FORCE ROW LEVEL SECURITY`?
 
-Trong PostgreSQL, table owner có thể bypass RLS trừ khi dùng `FORCE ROW LEVEL SECURITY`; role có `BYPASSRLS` hoặc superuser vẫn có thể bypass. Vì vậy:
+In PostgreSQL, a table owner can bypass RLS unless `FORCE ROW LEVEL SECURITY` is set; roles with `BYPASSRLS` or superuser can still bypass it. Therefore:
 
-- Runtime app nên dùng **non-superuser, non-BYPASSRLS** role.
-- Không dùng connection của migration/DB admin làm runtime query của user.
-- Kiểm quyền/ownership của bảng, views và SECURITY DEFINER functions.
-- Bảo đảm các query qua connection pool chạy dưới đúng context, không lẫn user.
+- The runtime app should use a **non-superuser, non-BYPASSRLS** role.
+- Never use the migration/DB admin connection for user runtime queries.
+- Audit privileges/ownership of tables, views, and `SECURITY DEFINER` functions.
+- Ensure pooled queries run under the right context without mixing users.
 
-### RLS không thay field-level authorization
+### RLS does not replace field-level authorization
 
-RLS giới hạn **row**; user vẫn có thể đọc `risk_note` nếu DB/SQL layer cấp quyền cột và SELECT nó. Cần column grants, view, projection hoặc policy tại server tương ứng.
+RLS restricts **rows**; a user can still read `risk_note` if the DB/SQL layer grants column access and SELECTs it. Use column grants, views, projections, or server-side policies accordingly.
 
-## 11. RLS context, transaction và connection pooling
+## 11. RLS context, transactions, and connection pooling
 
-Một lỗi nguy hiểm là đặt `tenant_id` hoặc `actor_id` ở **session-level** trên connection dùng chung, rồi trả connection về pool. Request sau có thể nhận lại connection giữ context của request trước.
+A dangerous bug is setting `tenant_id` or `actor_id` at **session level** on a shared connection and returning it to the pool. The next request may receive a connection holding the previous request's context.
 
-### Gắn context chỉ trong transaction hiện tại
+### Bind context strictly to the current transaction
 
 ~~~sql
 BEGIN;
 
--- set_config(..., true) đặt LOCAL cho transaction.
--- Tham số phải lấy từ authn + verified tenant context.
+-- set_config(..., true) sets LOCAL scope for the transaction.
+-- Parameters must come from authn + verified tenant context.
 SELECT set_config('app.actor_id', :authenticated_actor_id, true);
 SELECT set_config('app.tenant_id', :verified_tenant_id, true);
 
@@ -528,9 +528,9 @@ LIMIT :page_size;
 COMMIT;
 ~~~
 
-Nếu transaction rollback, context local cũng kết thúc. Không giả định `SET LOCAL` có hiệu lực qua nhiều transaction/connection trong pool.
+If the transaction rolls back, the local context ends too. Never assume `SET LOCAL` persists across multiple transactions or pooled connections.
 
-### Kịch bản dễ lỗi
+### Bug-prone scenario
 
 ~~~text
 Request A: actor=Lan, tenant=T-A
@@ -539,35 +539,35 @@ Request A: actor=Lan, tenant=T-A
   return connection to pool
 
 Request B: actor=Hoa, tenant=T-B
-  connection #3 còn app.tenant_id='T-A'
+  connection #3 still has app.tenant_id='T-A'
   SELECT ...
-  => Có thể query theo tenant sai nếu không set/reset an toàn.
+  => May query under the wrong tenant if not set/reset safely.
 ~~~
 
-### Checklist RLS context
+### RLS context checklist
 
-- Dùng transaction-scoped context, set **trước mọi query được bảo vệ** trong transaction đó.
-- Lấy actor/tenant từ **verified server context**, không dùng header/body client trực tiếp.
-- Không chia sẻ cùng transaction/connection đang chứa context của user A cho user B.
-- Kiểm các mode của connection pool (session/transaction pooling) và lệnh qua pooler.
-- Không để raw SQL endpoint cho client chạy `SET app.actor_id` tùy ý.
-- Mặc định deny nếu `current_setting(..., true)` không có giá trị hợp lệ.
-- Test với nhiều tenant chạy đồng thời, rollback, retry và reconnect.
+- Use transaction-scoped context, set **before any protected query** in that transaction.
+- Take actor/tenant from **verified server context**, never raw client headers/bodies.
+- Never share the same transaction/connection carrying user A's context with user B.
+- Check connection pooler modes (session/transaction pooling) and statements sent through the pooler.
+- Never expose a raw SQL endpoint letting clients run arbitrary `SET app.actor_id`.
+- Default to deny when `current_setting(..., true)` lacks a valid value.
+- Test with concurrent multi-tenant workloads, rollbacks, retries, and reconnects.
 
-**Giới hạn tin cậy quan trọng:** PostgreSQL custom settings như `app.actor_id` **không tự được ký hoặc bảo vệ trước DB client có toàn quyền gửi SQL với chính DB role**. RLS dựa vào các setting này chỉ đáng tin khi ứng dụng/DB boundary ngăn user tùy ý chạy SQL hoặc giả mạo setting; với kiến trúc cho untrusted SQL, phải dùng DB identity/security model khác. RLS là lớp phòng vệ tốt, **không tự chữa lỗi SQL injection cho phép chạy arbitrary SQL**.
+**Critical trust boundary:** PostgreSQL custom settings like `app.actor_id` **are not cryptographically signed or protected from a DB client free to send SQL under the same DB role**. RLS relying on these settings is trustworthy only when the app/DB boundary prevents users from running arbitrary SQL or spoofing settings; architectures allowing untrusted SQL need a different DB identity/security model. RLS is a solid defense layer, **not a cure for SQL injection allowing arbitrary SQL**.
 
-### Những thứ cần review ngoài RLS policy
+### What else to review beyond RLS policies
 
-Policies có thể truy vấn bảng khác (membership/grant). DB role thực thi policy cần quyền phù hợp với bảng được tham chiếu hoặc hàm được thiết kế có chủ đích. **SECURITY DEFINER**, view chạy theo quyền owner, trigger và function có thể mở rộng quyền không mong muốn; cần quản lý ownership, `search_path`, object privileges và khả năng bypass riêng. Với RLS phức tạp, kiểm thử theo **role thật của runtime**, không chỉ superuser.
+Policies may query other tables (memberships/grants). The DB role executing the policy needs appropriate privileges on referenced tables or intentionally designed helpers. **`SECURITY DEFINER`**, owner-executed views, triggers, and functions can expand privileges unintentionally; manage ownership, `search_path`, object grants, and bypass paths separately. With complex RLS, test under the **real runtime role**, not just superuser.
 
-## 12. RLS cho UPDATE/INSERT: `USING` và `WITH CHECK`
+## 12. RLS for UPDATE/INSERT: `USING` and `WITH CHECK`
 
-RLS không chỉ bảo vệ đọc. Khi sửa hoặc tạo row, phải kiểm cả **row hiện có** và **row mới**:
+RLS does not protect only reads. When modifying or creating rows, check both the **existing row** and the **new row**:
 
-- `USING` quyết định **row nào đủ điều kiện được thao tác** (với SELECT/UPDATE/DELETE).
-- `WITH CHECK` quyết định **row mới sau INSERT/UPDATE có được chấp nhận** hay không.
+- `USING` determines **which rows are eligible to be operated on** (for SELECT/UPDATE/DELETE).
+- `WITH CHECK` determines **whether the new row after INSERT/UPDATE is accepted**.
 
-Ví dụ policy UPDATE chỉ cho owner sửa document đúng tenant, status draft và classification normal:
+Example UPDATE policy allowing only the owner to edit a document in the right tenant with `draft` status and `normal` classification:
 
 ~~~sql
 CREATE POLICY document_update_policy
@@ -589,23 +589,23 @@ WITH CHECK (
 );
 ~~~
 
-Đây là **minimum object/status guard**, chưa kiểm permission `document.updateContent`, role membership và các điều kiện policy khác. Đồng thời, quyền SELECT policy/DB privileges có thể ảnh hưởng UPDATE trong một số câu SQL; hãy test theo role app và query thực.
+This is a **minimum object/status guard**, and does not yet verify `document.updateContent`, role membership, or other policy conditions. In addition, SELECT policies/DB privileges can affect UPDATEs in certain SQL statements; test with the real app role and actual queries.
 
-### Vì sao cả hai đều cần?
+### Why are both needed?
 
-Nếu thiếu `WITH CHECK`/policy ghi phù hợp, UPDATE có thể thay `tenant_id`, `owner_id` hoặc `status` sang trạng thái không được phép. Nếu chỉ có `WITH CHECK` mà thiếu giới hạn row cũ, caller có thể thao tác row ngoài scope tùy policy.
+Without `WITH CHECK`/proper write policies, an UPDATE could alter `tenant_id`, `owner_id`, or `status` into an unauthorized state. With only `WITH CHECK` and no guard on existing rows, a caller might act on out-of-scope rows depending on policy.
 
-**RLS không tự giới hạn danh sách cột được UPDATE.** Một policy cho phép owner sửa `title` có thể vẫn để lộ lối thay `owner_id` hoặc `status` nếu app SQL/column privileges không hạn chế; dùng **field allowlist**, UPDATE statement chỉ cập nhật cột hợp lệ và command riêng cho transfer/approve.
+**RLS does not restrict which columns may be UPDATED.** A policy letting an owner edit `title` can still leave paths to modify `owner_id` or `status` unless app SQL and column privileges restrict them; use **field allowlists**, UPDATE statements targeting only valid columns, and separate commands for transfers/approvals.
 
-### UPDATE khác DELETE và INSERT
+### UPDATE differs from DELETE and INSERT
 
-DELETE kiểm row cũ theo `USING`; không có row mới để áp `WITH CHECK`. Với INSERT, `WITH CHECK` bảo vệ row được tạo. **Không dùng một policy SELECT rộng làm quyền ghi tự động**.
+DELETE checks old rows via `USING`; there is no new row for `WITH CHECK`. For INSERT, `WITH CHECK` guards created rows. **Never treat a broad SELECT policy as an implicit write grant.**
 
-### Tránh overtrust vào tổ hợp policy
+### Avoid overtrusting policy combinations
 
-PostgreSQL có permissive và restrictive policies; nhiều permissive policies có thể kết hợp theo OR. Nếu thêm một policy permissive quá rộng, hàng có thể được phép dù policy chặt khác không match. Phải hiểu tổ hợp chính sách, role, command và test các nhánh cấp quyền/deny. **Đặt tên policy “strict” không chứng minh nó thắng các allow khác**.
+PostgreSQL has permissive and restrictive policies; multiple permissive policies combine with OR. Adding one overly broad permissive policy can allow rows even when a stricter policy fails to match. Understand policy composition, roles, and commands, and test both allow and deny branches. **Naming a policy "strict" does not prove it overrides other allows.**
 
-## 13. Authorization-aware list và count
+## 13. Authorization-aware lists and counts
 
 Endpoint:
 
@@ -613,18 +613,18 @@ Endpoint:
 GET /api/documents?status=approved&limit=20&offset=0
 ~~~
 
-Nếu trả:
+If it returns:
 
 ~~~json
 {
-  "items": [{"id":"D-A1","title":"Tài liệu của Lan"}],
+  "items": [{"id":"D-A1","title":"Lan's Document"}],
   "total": 148
 }
 ~~~
 
-trong khi Lan chỉ có một tài liệu được phép xem, `total=148` có thể là dữ liệu trái quyền.
+while Lan is only permitted to view one document, `total=148` can leak unauthorized data.
 
-### Đếm trên cùng authorized relation
+### Count over the same authorized relation
 
 ~~~sql
 WITH visible AS (
@@ -663,24 +663,24 @@ SELECT COUNT(*) AS authorized_total
 FROM visible;
 ~~~
 
-**Không đếm `documents` toàn DB trước rồi chỉ lọc `items` sau.** `COUNT`, pagination total, facet counts, “has more”, search suggestion counts và uniqueness hints đều cần policy.
+**Never count `documents` across the entire DB first and only filter `items` afterward.** `COUNT`, pagination totals, facet counts, "has more," search suggestion counts, and uniqueness hints all require policy enforcement.
 
-### Hai query độc lập có thể lệch snapshot
+### Two independent queries can observe skewed snapshots
 
-Nếu chạy COUNT và SELECT page riêng trong lúc ACL/document thay đổi, `total` và `items` có thể lệch. Có thể dùng transaction với isolation phù hợp hoặc contract **eventually consistent** rõ. Count không khớp không luôn là leak, nhưng phải chứng minh cả hai query đều dùng **cùng logic authorization**.
+Running COUNT and page SELECT separately while ACLs or documents change can cause `total` and `items` to diverge. Use a transaction with appropriate isolation or an explicit **eventually consistent** contract. A mismatched count is not always a leak, yet you must prove both queries enforce **the exact same authorization logic**.
 
-## 14. Aggregation, GROUP BY và báo cáo
+## 14. Aggregation, GROUP BY, and reporting
 
-Query tổng hợp có thể tiết lộ dữ liệu mặc dù không trả row gốc:
+Aggregate queries can disclose data even without returning source rows:
 
 ~~~sql
--- RỦI RO: người dùng biết bao nhiêu document restricted ở T-B.
+-- RISK: user learns how many restricted documents exist in T-B.
 SELECT tenant_id, status, COUNT(*)
 FROM documents
 GROUP BY tenant_id, status;
 ~~~
 
-Nếu user chỉ được xem các tài liệu có owner/ACL và role tương ứng, hãy tính aggregate trên tập đó:
+If a user may only view documents matching their ownership/ACL and role, compute aggregates over that set:
 
 ~~~sql
 WITH visible AS (
@@ -720,53 +720,53 @@ GROUP BY status
 ORDER BY status;
 ~~~
 
-**Không sao chép một query aggregate với policy lỏng hơn** rồi tuyên bố tương đương query đọc. Cả hai phải dùng cùng authorization source/predicate contract, kể cả explicit deny và ABAC khi có.
+**Never copy an aggregate query with looser policy** and claim it matches the read query. Both must share the same authorization source/predicate contract, including explicit denies and ABAC where applicable.
 
-### Analytics có thể có chính sách khác đọc từng row
+### Analytics may have a different policy from single-row reads
 
-Một tổ chức có thể cho nhà phân tích xem số liệu **đã tổng hợp, đủ lớn và được kiểm privacy** mà không được đọc các row nguồn. Đó là **permission aggregation riêng**, có rule về nhóm nhỏ, purpose, k-anonymity/noise nếu cần; không phải việc bỏ qua row authorization do “chỉ trả COUNT”.
+An organization may allow an analyst to view **aggregated, sufficiently large, privacy-checked figures** without reading individual source rows. That is a **dedicated aggregation permission**, with rules on small cohorts, purpose, and k-anonymity/noise if needed—not skipping row authorization simply because "it only returns COUNT."
 
-**Không mặc định `report.aggregate` cho phép query mọi tenant.** Mỗi dataset, dimension, time range, bucket và phép tính cần policy.
+**Never assume `report.aggregate` authorizes querying across all tenants.** Every dataset, dimension, time range, bucket, and calculation needs a policy.
 
-## 15. Facets, autocomplete và search suggestions
+## 15. Facets, autocomplete, and search suggestions
 
-Một API search thường trả:
+A search API typically returns:
 
 ~~~json
 {
-  "items": [{"id":"D-A1","title":"Kế hoạch"}],
+  "items": [{"id":"D-A1","title":"Plan"}],
   "total": 1,
   "facets": {
     "status": [{"value":"approved","count":1}],
     "owner": [{"value":"Lan","count":1}]
   },
-  "suggestions": ["Kế hoạch"]
+  "suggestions": ["Plan"]
 }
 ~~~
 
-**Mọi trường này đều là output cần authorization**:
+**Every one of these fields is output requiring authorization**:
 
-- `items` chỉ lấy rows mà actor được phép đọc.
-- `total` chỉ đếm tập được phép.
-- `facets` và `suggestions` không lấy từ toàn bộ index/private documents.
-- `snippet` và highlight không chứa trường bị mask.
-- `sort` không cho phép dùng giá trị field restricted làm thứ tự ngầm tiết lộ.
+- `items` contains only rows the actor may read.
+- `total` counts only the authorized set.
+- `facets` and `suggestions` must not draw from the entire index or private documents.
+- `snippet` and highlights must not include masked fields.
+- `sort` must not allow using restricted field values to leak ordering implicitly.
 
-### Search index và DB authorization không tự đồng bộ
+### Search indexes and DB authorization do not stay in sync automatically
 
-Elasticsearch/OpenSearch hoặc công cụ tìm kiếm khác có thể lưu bản copy dữ liệu và ACL cũ. Nếu DB đã revoke mà index chưa cập nhật, search API có thể trả `title`/snippet đã bị thu hồi. Các lựa chọn:
+Elasticsearch/OpenSearch or other search engines may hold stale copies of data and ACLs. If the DB revoked access before the index updated, the search API could return revoked `title`/snippets. Options:
 
-1. Đưa verified tenant, object scope và ACL/version filters vào search query.
-2. Recheck candidates qua authoritative PDP/DB trước khi trả.
-3. Định nghĩa consistency/revocation SLA và invalidation/reindex strategy.
-4. Không index restricted fields nếu không cần.
-5. Giới hạn highlight, suggestions, aggregations và count cùng policy.
+1. Embed verified tenant, object scope, and ACL/version filters in the search query.
+2. Recheck candidates against the authoritative PDP/DB before returning.
+3. Define consistency/revocation SLAs and invalidation/reindexing strategies.
+4. Omit restricted fields from the index when unnecessary.
+5. Enforce the same policy on highlights, suggestions, aggregations, and counts.
 
-**Nếu chỉ recheck page candidates sau khi search engine đã tính total/facets trên toàn index, leak vẫn có thể tồn tại.** Khi không thể trả con số đúng phạm vi, cân nhắc bỏ `total`/facets hoặc thay đổi contract.
+**Rechecking only page candidates after the search engine already computed global totals/facets can still leak data.** When scoped figures cannot be guaranteed, consider omitting `total`/facets or changing the contract.
 
-## 16. JOIN và quyền trên quan hệ cha–con
+## 16. JOINs and permissions on parent–child relationships
 
-Một document có nhiều attachment:
+A document has multiple attachments:
 
 ~~~text
 T-A:
@@ -776,7 +776,7 @@ T-B:
   D-B9 -> F-B1
 ~~~
 
-Một query không an toàn:
+An unsafe query:
 
 ~~~sql
 SELECT d.id, a.id, a.storage_key
@@ -786,9 +786,9 @@ JOIN document_attachments AS a
 WHERE d.id = :requested_document_id;
 ~~~
 
-Nếu ID chỉ unique **bên trong tenant**, điều kiện JOIN thiếu tenant có thể ghép attachment của tenant khác. Dù document được đọc, user chưa chắc được phép thấy storage key hoặc attachment restricted.
+If IDs are only unique **within a tenant**, a JOIN omitting tenant can match another tenant's attachment. Even when the document is readable, the user is not automatically permitted to see `storage_key` or `restricted` attachments.
 
-### JOIN đúng tenant, rồi kiểm quyền attachment
+### JOIN on tenant, then check attachment permissions
 
 ~~~sql
 SELECT d.id AS document_id,
@@ -827,38 +827,38 @@ WHERE d.tenant_id = :verified_tenant_id
   );
 ~~~
 
-**Lưu ý:** Query này mới kiểm quan hệ cha và classification đơn giản; nếu attachment có ACL riêng, legal hold, sharing hoặc yêu cầu role `attachment.read` thì phải thêm điều kiện. `storage_key` là internal field, không nhất thiết nên trả cho browser.
+**Note:** This query only checks parent relations and simple classification; if attachments have their own ACLs, legal holds, sharing, or require an `attachment.read` role, add those conditions. `storage_key` is an internal field and should not necessarily be returned to browsers.
 
-### Nested data không được kế thừa quyền vô điều kiện
+### Nested data must not inherit permissions unconditionally
 
-Một API GraphQL `document { owner { email }, attachments { downloadUrl } }` có thể cần quyền trên:
+A GraphQL query `document { owner { email }, attachments { downloadUrl } }` may require permissions on:
 
-- Document root.
-- Thông tin cá nhân của owner.
-- Từng attachment/field.
-- Phát signed URL và hoạt động download.
+- The root document.
+- The owner's personal contact info.
+- Each attachment/field.
+- Issuing signed URLs and performing downloads.
 
-Không vì query root được Permit mà mọi nested resolver được trả raw data.
+Do not let a Permit on the root query allow every nested resolver to return raw data.
 
-## 17. Sorting và pagination phải dựa trên tập được phép
+## 17. Sorting and pagination must operate over the authorized set
 
-Sai:
+Wrong:
 
 ~~~text
-1. SELECT 20 rows đầu trong DB.
-2. Loại rows ngoài quyền.
-3. Trả page còn 3 items và total của toàn DB.
+1. SELECT first 20 rows from the DB.
+2. Strip out-of-scope rows.
+3. Return a page of 3 items and the DB-wide total.
 ~~~
 
-Đúng theo logic:
+Logically right:
 
 ~~~text
-1. Xác thực actor và canonical list/search action.
-2. Tạo authorized set theo current policy.
-3. Áp business filters hợp lệ vào authorized set.
-4. Sort theo cột được phép sử dụng.
-5. Áp LIMIT/OFFSET hoặc keyset cursor.
-6. Projection thành DTO field-level và trả metadata được phép.
+1. Authenticate actor and determine canonical list/search action.
+2. Build authorized set per current policy.
+3. Apply valid business filters to the authorized set.
+4. Sort by an authorized column.
+5. Apply LIMIT/OFFSET or keyset cursor.
+6. Project to field-level DTO and return allowed metadata.
 ~~~
 
 ### Offset pagination
@@ -871,12 +871,12 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-`authorized_document_view` là **tên logic minh họa** cho authorized relation đã được bảo đảm bằng RLS/predicate, không phải view tự tồn tại từ schema ở mục 8. Để áp dụng thật, tạo view/CTE/repository query tương ứng.
+`authorized_document_view` is an **illustrative logical name** for an authorized relation backed by RLS/predicates, not a view automatically present from section 8's schema. To implement it, create the corresponding view, CTE, or repository query.
 
 ### Keyset/cursor pagination
 
 ~~~sql
--- Minh họa keyset, vẫn cần áp authorization vào cùng row set.
+-- Illustrates keyset pagination; still requires full authorization on the same row set.
 SELECT d.id, d.title, d.created_at
 FROM documents AS d
 WHERE d.tenant_id = :verified_tenant_id
@@ -893,35 +893,35 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT :page_size;
 ~~~
 
-**Ví dụ keyset này chỉ cho explicit grant**, chưa bao gồm owner/role/expiry/ABAC. Nó minh họa vị trí cursor, không phải policy hoàn chỉnh; trong hệ thật phải dùng cùng authorized predicate chuẩn.
+**This keyset example covers only explicit grants**, omitting owner/role/expiry/ABAC. It shows cursor placement, not a full policy; production code must reuse the standard authorized predicate.
 
-### Cursor không phải authority
+### Cursors are not authority
 
-Nếu cursor encode `lastId`, `tenantId`, `sortKey` hoặc filter, **không tin cursor để cấp tenant/resource**. Cursor nên có integrity/binding với actor, tenant, action, policy/filter/version và TTL phù hợp; dù có cursor được ký, server vẫn phải kiểm quyền hiện hành.
+If a cursor encodes `lastId`, `tenantId`, `sortKey`, or filters, **never trust the cursor to grant tenant or resource access**. Cursors should have integrity/binding to actor, tenant, action, policy/filter/version, and an appropriate TTL; even with a signed cursor, the server must still check live permissions.
 
-### Ordering có thể tiết lộ bí mật
+### Ordering can disclose secrets
 
-Nếu user không được đọc `salary` nhưng được `ORDER BY salary` rồi xem thứ tự nhân viên, đây có thể là side channel. Chỉ cho sort/filter theo **field có quyền sử dụng** theo policy, không coi ORDER BY là vô hại.
+If a user cannot read `salary` yet can `ORDER BY salary` and observe employee rank, that is a side channel. Allow sorting/filtering only by **fields permitted by policy**; never treat `ORDER BY` as harmless.
 
-## 18. Query parameter phải đi qua allowlist
+## 18. Query parameters must go through allowlists
 
-Các API dữ liệu thường cho client chọn:
+Data APIs often let clients specify:
 
 ~~~http
 GET /documents?sort=createdAt&direction=desc&fields=id,title
 ~~~
 
-Nếu backend đưa raw parameter vào tên cột/table/order:
+If the backend interpolates raw parameters into column, table, or order clauses:
 
 ~~~ts
-// KHÔNG AN TOÀN: SQL identifier không thể được bảo vệ
-// bằng cách bind toàn bộ chuỗi ORDER BY giống value parameter.
+// UNSAFE: SQL identifiers cannot be protected
+// by binding an ORDER BY clause like a value parameter.
 const sql = "SELECT * FROM documents ORDER BY " + req.query.sort;
 ~~~
 
-thì vừa có nguy cơ injection vừa có thể cho truy cập/sort theo field restricted.
+this introduces both SQL injection risk and unauthorized access/sorting on restricted fields.
 
-### Mapping field và sort key ở server
+### Server-side field and sort key mapping
 
 ~~~ts
 const ALLOWED_SORT_KEYS = {
@@ -943,16 +943,16 @@ function getSortDirection(value: unknown): "ASC" | "DESC" {
 }
 
 function buildOrderBy(key: SortKey, direction: "ASC" | "DESC"): string {
-  // Identifier/keyword chỉ được chọn từ constants của server.
+  // Identifiers and keywords are selected strictly from server constants.
   return ALLOWED_SORT_KEYS[key] + " " + direction + ", d.id ASC";
 }
 ~~~
 
-**Đây là builder chỉ cho ORDER BY**, không phải toàn bộ truy vấn được cấp quyền. Với field-level policy phức tạp, cần kiểm **actor có quyền sort theo key đó**; allowlist toàn hệ thống chưa đủ.
+**This builder covers only ORDER BY**, not full query authorization. With complex field-level policies, also verify **the actor is permitted to sort by that key**; a system-wide allowlist alone is not enough.
 
-### Input từ client chỉ là bộ lọc hẹp hơn
+### Client inputs can only narrow the scope
 
-Giả sử user được đọc `project P-1`. Client yêu cầu `project=P-2`:
+Suppose a user is authorized to read `project P-1`, and the client requests `project=P-2`:
 
 ~~~text
 authorized_scope = project P-1
@@ -960,11 +960,11 @@ user_filter = project P-2
 query_result = intersection(scope, filter) = empty
 ~~~
 
-**Không được** thay authorized scope bằng filter client đề nghị. User filter là điều kiện **thêm vào**, không phải quyền mới.
+**Never** replace the authorized scope with the client's requested filter. User filters are **additional intersections**, never new permissions.
 
-## 19. Các dạng điều kiện quyền cần được kết hợp chính xác
+## 19. Combining authorization conditions accurately
 
-Một quyền đọc document có thể tới từ **owner**, **ACL**, **project relationship**, hoặc **delegated grant**. Trong policy có nhiều nguồn Allow, cần phân biệt:
+Document read access may originate from **ownership**, an **ACL**, a **project relationship**, or a **delegated grant**. In policies with multiple Allow sources, distinguish:
 
 ~~~text
 Common mandatory gates:
@@ -981,55 +981,55 @@ One of legitimate object grants:
   valid delegation from authorized principal
 ~~~
 
-Một predicate đúng theo logic:
+Logically sound predicate:
 
 ~~~text
 CommonGates AND (Owner OR ACL OR ProjectGrant OR Delegation)
 ~~~
 
-Không an toàn:
+Unsafe:
 
 ~~~text
 (CommonGates AND Owner) OR ACL OR ProjectGrant
 ~~~
 
-vì hai nhánh cuối có thể bypass tenant, membership hoặc explicit deny. Đây là lỗi **thiếu ngoặc logic authorization** có thể xảy ra ngay trong SQL/ORM query builder.
+because the last two branches could bypass tenant, membership, or explicit deny. This is a **missing-parentheses bug in authorization logic** that easily occurs inside SQL or ORM query builders.
 
-### Explicit deny và deny-by-default
+### Explicit deny and deny-by-default
 
-Nếu policy có explicit deny, nó phải được xét theo độ ưu tiên đã định. Không tạo rule:
+When policy includes explicit denies, evaluate them with defined precedence. Never write a rule:
 
 ~~~text
-owner == user => Permit, bất kể legalHold hoặc explicitDeny
+owner == user => Permit, regardless of legalHold or explicitDeny
 ~~~
 
-trừ khi đó thực sự là exception có thẩm quyền. Với deny precedence, **không được biến lỗi PIP “không load được deny” thành giả định “không có deny”**.
+unless that is genuinely an authoritative exception. With deny precedence, **never treat a PIP failure ("failed to load denies") as "no deny exists."**
 
-### Đừng nhầm owner với writer cho mọi action
+### Never confuse owner with writer for every action
 
-Owner của document có thể được đọc, nhưng không tự được approve, delete, export hoặc thay tenant. **Mỗi canonical action có authorized relation/predicate riêng**, không tái sử dụng `document.read` một cách mù quáng cho mutation.
+A document's owner may read it, yet not automatically approve, delete, export, or change its tenant. **Each canonical action has its own authorized relation/predicate**; never blindly reuse `document.read` for mutations.
 
-## 20. Field-level query authorization và projection
+## 20. Field-level query authorization and projection
 
-Một query có row được phép nhưng field không được phép vẫn có thể rò:
+A query returning an authorized row can still leak unauthorized fields:
 
 ~~~sql
--- RỦI RO: trả raw entity và các cột restricted.
+-- RISK: returns raw entity and restricted columns.
 SELECT * FROM documents
 WHERE tenant_id = :tenant_id AND id = :document_id;
 ~~~
 
-Ví dụ policy:
+Example policy:
 
-| Field | Viewer | Editor owner | Auditor có case |
+| Field | Viewer | Editor owner | Auditor with case |
 | --- | --- | --- | --- |
-| `id`, `title`, `status` | Có nếu object scope đạt | Có | Có theo case |
-| `owner_id` | Theo policy | Theo policy | Có thể mask |
-| `risk_note` | Không | Không mặc định | Chỉ khi case/step-up/obligation |
-| `bank_account` | Không | Không mặc định | Không tự có |
-| `internal_authz_reason` | Không | Không | Chỉ security team |
+| `id`, `title`, `status` | Yes if object scope passes | Yes | Per case |
+| `owner_id` | Per policy | Per policy | May mask |
+| `risk_note` | No | Not by default | Only with case/step-up/obligation |
+| `bank_account` | No | Not by default | Not automatically |
+| `internal_authz_reason` | No | No | Security team only |
 
-### Field projection sau row authorization
+### Field projection after row authorization
 
 ~~~ts
 type NormalDocumentView = {
@@ -1053,33 +1053,33 @@ function toNormalDocumentView(document: {
 }
 ~~~
 
-Đây là projection **chỉ dành cho actor đã được Permit đọc row và được phép đọc các field này**. Không gọi `toNormalDocumentView` để bypass các kiểm tra trước đó. Với dữ liệu cực nhạy cảm, ưu tiên `SELECT id,title,status` từ database ngay từ đầu để giảm bề mặt lộ trong memory/log.
+This projection is **strictly for an actor already Permitted to read the row and these fields**. Never call `toNormalDocumentView` to skip prior checks. For highly sensitive data, prefer `SELECT id,title,status` directly from the database to reduce exposure in memory and logs.
 
-### Filter/aggregate trên field không được phép cũng là access
+### Filtering/aggregating on forbidden fields is also access
 
-Người dùng bị cấm đọc `risk_note` không mặc định được:
+A user barred from reading `risk_note` must not by default be allowed to:
 
-- `WHERE risk_note LIKE '%fraud%'` rồi đoán tài liệu có thông tin đó.
-- `ORDER BY risk_note` để suy thứ tự.
-- `COUNT(*) WHERE bank_account IS NOT NULL`.
-- `GROUP BY internal_authz_reason`.
+- Run `WHERE risk_note LIKE '%fraud%'` to guess which documents contain that term.
+- Run `ORDER BY risk_note` to infer ordering.
+- Run `COUNT(*) WHERE bank_account IS NOT NULL`.
+- Run `GROUP BY internal_authz_reason`.
 
-Chính sách cần bao phủ **query predicates, sort/group fields** khi chúng có thể tiết lộ thông tin, không chỉ các cột trong SELECT.
+Policies must cover **query predicates and sort/group fields** wherever they can disclose data, not just SELECT columns.
 
-## 21. ORM query builder: tránh “scoped” ở một chỗ, unscoped ở chỗ khác
+## 21. ORM query builders: avoid "scoped" in one place, unscoped in another
 
-Trong ORM, hai hàm tương tự:
+In an ORM, two similar calls:
 
 ~~~ts
 await db.document.findMany({ where: { tenantId } });
 await db.document.findUnique({ where: { id } });
 ~~~
 
-có thể có chính sách khác nhau dù dùng cùng model. Một developer dùng `findUnique` ở API chi tiết mới có thể bỏ qua tenant/owner guards vốn được thêm vào `findMany`.
+can enforce different rules on the same model. A developer using `findUnique` in a new detail endpoint may omit tenant/owner guards that were placed in `findMany`.
 
-### Repository API có authority rõ ràng
+### Repository APIs with explicit authority
 
-Thay vì export một repository có hàng chục method raw:
+Instead of exporting a repository with dozens of raw methods:
 
 ~~~ts
 const document = await db.document.findUnique({
@@ -1087,7 +1087,7 @@ const document = await db.document.findUnique({
 });
 ~~~
 
-có thể đóng gói:
+encapsulate:
 
 ~~~ts
 const document = await authorizedDocumentRepository.readOne({
@@ -1098,14 +1098,14 @@ const document = await authorizedDocumentRepository.readOne({
 });
 ~~~
 
-**Không dựa vào tên `authorizedDocumentRepository` để bảo mật**: method phải chứng minh nó gọi PEP/PDP/PIP, dựng query scope từ nguồn tin cậy và trả projection đúng field. Khi có nhiều repository, nên có test/policy coverage kiểm mọi đường query.
+**Never rely on the name `authorizedDocumentRepository` for security**: the method must prove it calls PEP/PDP/PIP, constructs query scope from trusted sources, and returns the right field projection. Across multiple repositories, maintain test/policy coverage across every query path.
 
-### ORM filter không được tự cho vào OR
+### ORM filters must not leak into OR branches
 
-Không an toàn:
+Unsafe:
 
 ~~~ts
-// Ví dụ sai: OR cho phép owner branch không kiểm tenant.
+// Wrong: OR allows the owner branch without checking tenant.
 const where = {
   OR: [
     { tenantId: verifiedTenantId, readGrantUserId: actor.id },
@@ -1114,7 +1114,7 @@ const where = {
 };
 ~~~
 
-Một điều kiện an toàn hơn có dạng:
+A safer condition takes the form:
 
 ~~~ts
 const where = {
@@ -1131,11 +1131,11 @@ const where = {
 };
 ~~~
 
-Đây là **pseudocode dạng Prisma**; cú pháp và schema phải khớp ORM thực. Ngoài tenant/object scope, còn cần kiểm membership, role, expiry, explicit deny và context theo policy. Quan trọng là **common gates nằm ngoài OR**.
+This is **Prisma-like pseudocode**; syntax and schema must match the actual ORM. Beyond tenant/object scope, also check membership, role, expiry, explicit deny, and context per policy. Crucially, **common gates sit outside the OR**.
 
-## 22. TypeScript: mô hình authorization dữ liệu đáng tin
+## 22. TypeScript: modeling trusted data authorization
 
-Ví dụ tiếp theo dùng **policy minh họa** cho danh sách document `normal` của tenant: user có role reader/editor và có quyền qua owner hoặc explicit ACL, không có explicit deny. Các value “verified” phải được lấy từ authentication/PIP, không từ client.
+The next example uses an **illustrative policy** for listing `normal` documents in a tenant: the user holds `reader` or `editor` role and has access via ownership or explicit ACL, with no explicit deny. "Verified" values must come from authentication/PIP, never from the client.
 
 ~~~ts
 type Role = "reader" | "editor" | "auditor";
@@ -1186,7 +1186,7 @@ const READER_ROLES: ReadonlySet<Role> =
   new Set<Role>(["reader", "editor"]);
 ~~~
 
-### Policy object-level
+### Object-level policy
 
 ~~~ts
 function decideDocumentRead(input: {
@@ -1230,15 +1230,15 @@ function decideDocumentRead(input: {
 }
 ~~~
 
-**Đây là hàm đánh giá một object**, không phải cách tối ưu để lọc hàng triệu row. Tập list/search cần một **authorized query plan** có ngữ nghĩa tương đương; mọi trường hợp có ABAC phức tạp phải được giải quyết bằng policy/engine phù hợp, không tạo một filter SQL “gần đúng” rồi coi là an toàn.
+**This evaluates a single object**, and is not optimal for filtering millions of rows in memory. Lists/searches need an **authorized query plan** with equivalent semantics; complex ABAC cases must be handled by an appropriate policy/engine rather than crafting an "approximate" SQL filter and calling it safe.
 
-### Cần kiểm function permission trước query
+### Check function permission before querying
 
-Một user có `document.read` không tự được `document.export` hoặc `document.auditTrail.read`. Trong ví dụ, role reader/editor được dùng cho `document.read`; export cần policy riêng, thậm chí cả dataset-level permissions và field obligations.
+A user with `document.read` does not automatically gain `document.export` or `document.auditTrail.read`. In the example, `reader`/`editor` applies to `document.read`; export needs its own policy, potentially including dataset-level permissions and field obligations.
 
-## 23. TypeScript: tạo authorized query plan deny-by-default
+## 23. TypeScript: building a deny-by-default authorized query plan
 
-Giả định repository đã được review hỗ trợ `AuthorizedQueryPlan` do server tạo. Kế hoạch này không phải một JSON object client được phép gửi để đánh dấu quyền.
+Assume the reviewed repository accepts a server-constructed `AuthorizedQueryPlan`. This plan is not a JSON object clients may send to assert access.
 
 ~~~ts
 type AuthorizedReadPlan = {
@@ -1294,7 +1294,7 @@ function buildAuthorizedReadPlan(input: {
 }
 ~~~
 
-**Đây là một “query scope plan” nội bộ để repository tiêu thụ**, không phải authorization token. Nó mô tả các điều kiện phải được dịch thành SQL/ORM một cách thống nhất:
+**This is an internal "query scope plan" consumed by the repository**, not an authorization token. It expresses conditions that must translate uniformly into SQL/ORM:
 
 ~~~text
 tenant = verified tenant
@@ -1305,15 +1305,15 @@ deleted_at IS NULL
 owner == actor OR active non-expired grant
 ~~~
 
-Nếu explicit deny phụ thuộc từng object thay vì chỉ context chung, plan phải có **object-level deny predicate**. **Không thể kết luận đã xét deny cho mọi row chỉ vì `context.explicitDeny=false` ở mức tenant.**
+If explicit denies depend on individual objects rather than just overall context, the plan must include an **object-level deny predicate**. **Never conclude denies were checked for all rows merely because tenant-level `context.explicitDeny=false`.**
 
-### Bảo đảm plan không bị client sửa
+### Ensure clients cannot tamper with the plan
 
-Chỉ tạo plan trong server sau authentication/PIP, không parse raw body thành `AuthorizedReadPlan` và đưa thẳng repository. Một static type của TypeScript **không phải security boundary ở runtime**.
+Construct plans strictly on the server after authentication/PIP—never parse raw request bodies into `AuthorizedReadPlan` and pass them straight to the repository. TypeScript static types are **not a runtime security boundary**.
 
-## 24. Repository: một nguồn predicate cho list và count
+## 24. Repository: one predicate source for list and count
 
-Để tránh list và count dùng hai policy khác nhau, có thể tạo một SQL WHERE fragment **từ kế hoạch server đã xác minh** và dùng lại trong cùng repository:
+To prevent list and count from drifting onto two different policies, generate one SQL WHERE fragment **from the verified server plan** and reuse it in the same repository:
 
 ~~~ts
 type DocumentFilters = {
@@ -1321,7 +1321,7 @@ type DocumentFilters = {
   limit: number;
 };
 
-// Pseudocode: db.query hỗ trợ parameter binding chuẩn.
+// Pseudocode: db.query supports standard parameter binding.
 async function queryAuthorizedDocuments(
   db: TrustedDb,
   plan: AuthorizedReadPlan,
@@ -1343,7 +1343,7 @@ async function queryAuthorizedDocuments(
     status: filters.status ?? null,
     limit: filters.limit
   };
-  // Cả count và page dùng cùng CTE authorized_rows.
+  // Both count and page share the same authorized_rows CTE.
   const result = await db.query(
     "WITH authorized_rows AS (" +
     " SELECT d.id, d.title, d.status, d.created_at" +
@@ -1376,23 +1376,23 @@ async function queryAuthorizedDocuments(
 }
 ~~~
 
-**Pseudocode chỉ minh họa kiến trúc:** `TrustedDb` là abstraction giả định, cú pháp named parameters phải được driver/adapter hỗ trợ thực. `COUNT(*) OVER()` trả total trên các row đã được authorize/filter **khi page có row**; trang rỗng không trả được total theo cách này. Hệ thống cần query count riêng với **cùng authorized predicate** hoặc response contract hợp lý cho trang rỗng.
+**Architecture-only pseudocode:** `TrustedDb` is a hypothetical abstraction, and named parameter syntax must be supported by the actual driver/adapter. `COUNT(*) OVER()` returns the authorized/filtered total **only when the page has rows**; an empty page yields no total this way. Systems need a separate count query using **the same authorized predicate** or an appropriate response contract for empty pages.
 
-**Giới hạn quan trọng:** Query không thực hiện object-level explicit deny nếu business có deny riêng từng document; adapter/repository phải bổ sung vào CTE theo một nguồn policy chung. Query plan không được phát hành nếu không thể chứng minh các predicate phản ánh đầy đủ policy hiện hành.
+**Important limitation:** This query does not enforce per-object explicit denies if business rules support document-level denies; the adapter/repository must include them in the CTE from a shared policy source. Never ship a query plan unless its predicates demonstrably reflect the full active policy.
 
-### Data minimization trong query
+### Data minimization in queries
 
-`SELECT id,title,status` thay vì `SELECT *`; không đưa `risk_note` hoặc internal ACL data vào response. Nếu DB query chỉ dùng các cột cho policy, không tự serialize các cột đó sang DTO.
+`SELECT id,title,status` instead of `SELECT *`; keep `risk_note` and internal ACL data out of responses. If a DB query uses columns solely for policy evaluation, never serialize them into the DTO.
 
-### Một bug dễ bỏ sót
+### An easy-to-miss bug
 
-Nếu code khác gọi `db.query("SELECT * FROM documents")` trực tiếp, toàn bộ repository contract bị bypass. Cần hạn chế DB privileges, dùng RLS khi thích hợp, test route/service coverage, review raw query và tránh xuất một DB client quyền rộng tới mọi module không kiểm soát.
+If other code calls `db.query("SELECT * FROM documents")` directly, the entire repository contract is bypassed. Restrict DB privileges, apply RLS where appropriate, test route/service coverage, review raw queries, and avoid exposing a broad DB client to uncontrolled modules.
 
-## 25. Write query authorization: điều kiện tại điểm commit
+## 25. Write query authorization: conditions at the commit point
 
-Đọc đúng chưa đủ: cập nhật/xóa một row phải có **function permission** và **object/tenant/field permission** cho action tương ứng.
+Accurate reads are not enough: updating or deleting a row requires both **function permission** and **object/tenant/field permission** for that action.
 
-Giả sử `document.updateContent` chỉ cho editor active của tenant sửa **title** của document chính mình sở hữu, khi status còn `draft`.
+Suppose `document.updateContent` only lets an active tenant editor update the **title** of a document they own while `status` is still `draft`.
 
 ~~~sql
 UPDATE documents AS d
@@ -1422,28 +1422,28 @@ WHERE d.tenant_id = :verified_tenant_id
 RETURNING d.tenant_id, d.id, d.version;
 ~~~
 
-### Những điều được bảo vệ
+### What is protected
 
-- **Tenant:** không UPDATE row ngoài verified tenant.
-- **Object ownership:** không sửa tài liệu của người khác.
-- **Function permission:** role editor là gate cho `document.updateContent` theo policy ví dụ.
-- **Resource status:** không sửa approved/archived.
-- **Concurrency:** optimistic version chống ghi dựa vào state stale.
-- **Field-level write:** statement chỉ sửa `title` và `version`.
+- **Tenant:** never UPDATEs rows outside the verified tenant.
+- **Object ownership:** cannot edit someone else's document.
+- **Function permission:** `editor` role gates `document.updateContent` per sample policy.
+- **Resource status:** cannot edit approved or archived documents.
+- **Concurrency:** optimistic version prevents writes based on stale state.
+- **Field-level write:** statement modifies only `title` and `version`.
 
-**Chỉ chạy SQL sau khi API đã xác thực actor, xác định action đúng và đánh giá các nghĩa vụ/PDP không thể đặt trong SQL** như explicit deny từ service ngoài, step-up hoặc trường hợp delegated permission. Đây không phải một hàm bất kỳ ai gửi SQL đều được gọi.
+**Execute SQL only after the API authenticated the actor, determined the right action, and evaluated obligations/PDP checks that cannot live in SQL**, such as external explicit denies, step-up auth, or delegated permissions. This is not a query any arbitrary SQL caller should invoke.
 
-### Khi UPDATE trả 0 row
+### When UPDATE returns 0 rows
 
-Không trả `200 OK` kèm body “updated” giả. Có thể là resource không tồn tại, đã bị xóa, khác tenant, thiếu quyền hoặc conflict version. Chọn `403`/`404`/`409` theo privacy/contract, nhưng **không thêm query tìm nguyên nhân bằng cách tiết lộ object ngoài quyền**.
+Never return `200 OK` with a fake "updated" body. The cause could be a missing resource, deletion, wrong tenant, insufficient permission, or a version conflict. Return `403`/`404`/`409` per privacy/contract rules, **without running extra queries that disclose out-of-scope objects**.
 
-### DELETE và soft delete là action riêng
+### DELETE and soft delete are separate actions
 
-`DELETE /documents/:id` hoặc `POST /documents/:id/archive` không được dùng cùng điều kiện chỉ vì editor có updateContent. Cần quyền `document.delete`/`document.archive`, legal hold, retention, owner, SoD và audit riêng; row update/delete phải có điều kiện phù hợp.
+`DELETE /documents/:id` or `POST /documents/:id/archive` must not reuse the same conditions merely because an editor has `updateContent`. Require `document.delete`/`document.archive`, legal hold, retention, owner, SoD, and dedicated audits; row updates/deletes must carry appropriate predicates.
 
-## 26. INSERT và UPDATE chuyển quyền sở hữu
+## 26. INSERT and ownership-transfer UPDATEs
 
-Với INSERT:
+For INSERT:
 
 ~~~sql
 INSERT INTO documents (
@@ -1474,63 +1474,63 @@ AND EXISTS (
 RETURNING tenant_id, id;
 ~~~
 
-**Truy vấn này chỉ là ví dụ:** `project_id` phải được xác minh thuộc tenant và actor có permission create trong project đó; các quyền không biểu diễn ở đây cần PEP/PDP hoặc điều kiện SQL bổ sung. Client không được chọn owner/tenant bằng `req.body.ownerId` hoặc `req.body.tenantId` rồi ghi thẳng.
+**This query is illustrative only:** `project_id` must be verified as belonging to the tenant and the actor must hold create permission in that project; unmodeled permissions require PEP/PDP checks or additional SQL predicates. Clients must never supply `req.body.ownerId` or `req.body.tenantId` to write directly.
 
-### Thao tác chuyển owner không phải sửa nội dung
+### Ownership transfer is not content editing
 
-Không an toàn:
+Unsafe:
 
 ~~~ts
 await db.document.update({
   where: { id: params.id },
-  data: request.body // có thể chứa ownerId, tenantId, status
+  data: request.body // may contain ownerId, tenantId, status
 });
 ~~~
 
-Thiết kế tốt tách:
+Good design separates:
 
 ~~~text
-document.updateContent       -> chỉ title/description hợp lệ
-document.transferOwnership   -> owner cũ, owner mới, tenant, approval
+document.updateContent        -> only valid title/description
+document.transferOwnership    -> old owner, new owner, tenant, approval
 document.changeClassification -> classification/security review
-document.approve             -> workflow/SoD/status transition
-document.moveAcrossTenant    -> cross-tenant policy rất chặt
+document.approve              -> workflow/SoD/status transition
+document.moveAcrossTenant     -> very strict cross-tenant policy
 ~~~
 
-**Field validation không thay quyền action**, và quyền action không thay field allowlist. Với chuyển tenant, cần xét cả permissions nguồn và đích, FK, resource hierarchy và audit; không làm bằng một UPDATE `tenant_id` tùy ý.
+**Field validation does not replace action authorization**, and action authorization does not replace field allowlists. Tenant moves must validate both source and target permissions, FKs, resource hierarchy, and auditing—never an arbitrary UPDATE of `tenant_id`.
 
-## 27. TOCTOU: check rồi query sau có thể tạo sai lệch
+## 27. TOCTOU: checking first and querying later creates skew
 
 ~~~text
-T1: Lan là owner D-A1 và editor active, status=draft.
-T2: API/PDP trả Permit cho document.updateContent.
-T3: Admin đổi owner sang Minh hoặc revoke editor role.
-T4: Repository chạy UPDATE documents SET title=? WHERE id='D-A1'.
+T1: Lan owns D-A1 and is an active editor, status=draft.
+T2: API/PDP returns Permit for document.updateContent.
+T3: Admin changes owner to Minh or revokes editor role.
+T4: Repository runs UPDATE documents SET title=? WHERE id='D-A1'.
 ~~~
 
-Nếu tại T4 chỉ dùng ID, API có thể commit ngoài quyền. Đây là **time-of-check/time-of-use**.
+If T4 filters solely by ID, the API can commit outside permissions. This is **time-of-check/time-of-use**.
 
-### Những cách phòng vệ
+### Defenses
 
-| Phương pháp | Mục đích | Caveat |
+| Approach | Purpose | Caveat |
 | --- | --- | --- |
-| **Conditional UPDATE/DELETE** | Recheck tenant/owner/status/version tại điểm ghi | Policy external vẫn cần xử lý |
-| **Optimistic concurrency** | Tránh ghi đè state/version stale | Version không thay RBAC |
-| **Transaction/row locks** | Giữ snapshot/serialize facts liên quan | Không giải quyết IAM ở DB khác tự động |
-| **Permission/version stamps** | Kiểm role/grant/policy chưa bị revoke | Cần nguồn version đáng tin |
-| **Idempotency key** | Retry không tạo side effect lặp | Không cấp quyền |
-| **Transactional outbox** | Chỉ publish event tương ứng transaction commit | Consumer vẫn kiểm provenance/authorization |
-| **Reauthorization at use** | Đối chiếu current authority trước action nhạy cảm | Tốn chi phí và cần consistency rõ |
+| **Conditional UPDATE/DELETE** | Recheck tenant/owner/status/version at write time | External policies still need handling |
+| **Optimistic concurrency** | Prevent overwriting stale state/version | Version does not replace RBAC |
+| **Transactions/row locks** | Hold snapshot / serialize related facts | Does not automatically synchronize external IAM DBs |
+| **Permission/version stamps** | Verify role/grant/policy was not revoked | Requires a trusted version source |
+| **Idempotency keys** | Retries do not duplicate side effects | Does not grant permissions |
+| **Transactional outbox** | Publish events only for committed transactions | Consumers still check provenance/authorization |
+| **Reauthorization at use** | Check live authority before sensitive actions | Adds latency and requires clear consistency |
 
-**Không có một lệnh SQL nào tự bảo đảm atomic authorization với mọi external IAM**. Cần định nghĩa consistency model, độ trễ revoke tối đa chấp nhận và điểm chốt quyền, đặc biệt với dữ liệu nhạy cảm.
+**No single SQL statement guarantees atomic authorization with every external IAM system.** Define a consistency model, maximum acceptable revocation lag, and decision lock point, especially for sensitive data.
 
-### Read cũng có TOCTOU
+### Reads also face TOCTOU
 
-Nếu query lấy danh sách vào memory ở T1 rồi quyền user bị revoke ở T2 trước khi gửi response, model **current authority** có thể yêu cầu revalidation/snapshot phù hợp. Với batch export dài, việc chỉ check lúc start không phải lúc finish/download có thể rò dữ liệu sau revoke.
+If a query loads a list into memory at T1 and user permissions are revoked at T2 before sending the response, a **live-authority** model may require revalidation or snapshot semantics. For long batch exports, checking only at start rather than at finish/download can leak post-revocation data.
 
-## 28. Bulk query/mutation và nhiều tài nguyên
+## 28. Bulk queries/mutations and multiple resources
 
-Một batch:
+A batch request:
 
 ~~~json
 {
@@ -1539,16 +1539,16 @@ Một batch:
 }
 ~~~
 
-Nếu `D-A1` được Permit, không vì thế `D-A2` và `D-B9` được archive. **Mỗi item phải được xét theo action/resource/tenant/context**, không dùng một Permit cho toàn bộ danh sách chưa xác minh.
+If `D-A1` is Permitted, that does not allow `D-A2` and `D-B9` to be archived. **Each item must be evaluated for action/resource/tenant/context**—never apply one Permit to an entire unverified list.
 
-### Hai hợp đồng phổ biến
+### Two common contracts
 
-| Mô hình | Thực hiện | Điểm cần bảo vệ |
+| Model | Behavior | What to protect |
 | --- | --- | --- |
-| **All-or-nothing** | Chỉ commit khi toàn bộ IDs được cấp quyền và conditions còn đúng | Lock/version/transaction, không lộ ID ngoài quyền |
-| **Partial success** | Chỉ xử lý item có Permit, trả trạng thái an toàn từng item | Không tiết lộ owner/tenant/existence của item bị Deny |
+| **All-or-nothing** | Commit only when every ID is authorized and conditions still hold | Locks/versions/transactions; disclose no unauthorized IDs |
+| **Partial success** | Process only Permitted items and return safe per-item statuses | Do not disclose owner/tenant/existence of Denied items |
 
-### SQL minh họa giới hạn tenant và owner
+### SQL illustrating tenant and owner bounds
 
 ~~~sql
 UPDATE documents AS d
@@ -1568,85 +1568,85 @@ WHERE d.tenant_id = :verified_tenant_id
 RETURNING d.id;
 ~~~
 
-**Cảnh báo:** SQL này chưa kiểm permission `document.archive`, role, explicit deny/retention hoặc rule riêng của archive, nên **chỉ là minh họa vị trí predicate**; phải bổ sung đầy đủ và bảo đảm all-or-nothing/partial semantics. `ANY(:document_ids)` là notation bind array do driver hỗ trợ, không nối ID raw thành SQL.
+**Warning:** This SQL does not yet verify `document.archive`, roles, explicit denies/retention, or archive-specific rules, so it **only illustrates predicate placement**; complete it and enforce all-or-nothing or partial semantics. `ANY(:document_ids)` is driver array-parameter syntax, never raw ID string concatenation.
 
-### All-or-nothing không chỉ là số row trùng
+### All-or-nothing is more than matching row counts
 
-Nếu số row được UPDATE nhỏ hơn số ID đề nghị, hệ thống muốn atomic phải **rollback** và không thực hiện bất cứ side effect nào. Tuy nhiên duplicate IDs/IDs không tồn tại và explicit Deny có thể ảnh hưởng count; cần normalize IDs, giới hạn batch size và policy kết quả không tạo existence oracle.
+If fewer rows are UPDATED than requested, an atomic system must **roll back** and trigger zero side effects. However, duplicate IDs, non-existent IDs, and explicit Denies affect counts; normalize IDs, cap batch size, and ensure error contracts do not create existence oracles.
 
-### Bulk read/export
+### Bulk reads/exports
 
-`SELECT ... WHERE id IN (...)` cũng phải filter theo tenant/ACL và chỉ trả data/metadata cho các ID được phép. Trong export, có thể cần **fail whole job** nếu một ID không hợp lệ để tránh gửi file thiếu không được phát hiện, hoặc chọn partial contract minh bạch.
+`SELECT ... WHERE id IN (...)` must also filter by tenant/ACL and return data/metadata only for permitted IDs. For exports, consider **failing the entire job** if any ID is invalid to avoid delivering silently truncated files, or choose a transparent partial contract.
 
-## 29. Query authorization qua REST, GraphQL và service boundary
+## 29. Query authorization across REST, GraphQL, and service boundaries
 
-| Entry point | Lỗ hổng hay gặp | Cách bảo vệ |
+| Entry point | Common flaw | Protection |
 | --- | --- | --- |
-| REST list | `GET /documents` chỉ authn, không lọc row | Authorized repository query |
-| REST item | `GET /documents/:id` chỉ `id` | Object+tenant predicate |
-| GraphQL root | `documents` trả all records rồi client chọn field | Domain query scope |
-| GraphQL nested | `owner.email`/`attachments` không kiểm riêng | Field/child authorization |
-| gRPC list | Internal service bypass Gateway | Service+effective actor/domain PEP |
-| WebSocket/SSE | Subscription ban đầu đúng, stream stale quyền | Revalidate/delivery-time policy |
-| Background export | Worker dùng DB credential mạnh | Trusted job scope/revalidate |
-| Search/index | ACL index stale, facets toàn bộ | Search filter+recheck/limit output |
-| BI/report engine | Cho gửi raw SQL hoặc toàn bộ bảng | Dataset-level policy/query sandbox |
+| REST list | `GET /documents` authenticates only, omits row filter | Authorized repository query |
+| REST item | `GET /documents/:id` checks only `id` | Object + tenant predicates |
+| GraphQL root | `documents` returns all records, client picks fields | Domain query scope |
+| GraphQL nested | `owner.email`/`attachments` skip separate checks | Field/child authorization |
+| gRPC list | Internal service bypasses Gateway | Service + effective actor/domain PEP |
+| WebSocket/SSE | Initial subscription valid, stream serves stale access | Revalidation / delivery-time policy |
+| Background export | Worker uses broad DB credential | Trusted job scope / revalidation |
+| Search/index | Stale ACL index, global facets | Search filters + recheck / output limits |
+| BI/report engine | Allows arbitrary raw SQL or full tables | Dataset-level policy / query sandbox |
 
-### GraphQL DataLoader/cache
+### GraphQL DataLoader/caching
 
-Một DataLoader cache chỉ theo `documentId` có thể trả object đã được auditor đọc cho viewer trong cùng hoặc khác request nếu loader/global cache bị chia sẻ sai. **Gắn cache với principal/context/permission hoặc chỉ cache dữ liệu chưa được expose, luôn enforce field policy trước trả**. Resolver `document.read` không tự cấp quyền cho `riskNote` hay nested file URL.
+A DataLoader keyed solely by `documentId` can return an object loaded for an auditor to a viewer in the same or another request if the loader/global cache is shared improperly. **Bind caches to principal/context/permissions or cache only pre-exposure data, always enforcing field policies before returning**. A Permit on `document.read` does not grant access to `riskNote` or nested file URLs.
 
-### Service-to-service query
+### Service-to-service queries
 
-Khi Report Service gọi Document Service, cần phân biệt:
+When Report Service calls Document Service, distinguish:
 
-- **Workload identity:** service nào được gọi Document API?
-- **Effective actor:** quyền của user nào hoặc service principal độc lập?
-- **Canonical action:** `document.readForExport` khác `document.read`.
-- **Scope:** đúng tenant/resource/fields/TTL/purpose.
+- **Workload identity:** which service may call the Document API?
+- **Effective actor:** which user's permissions, or an independent service principal?
+- **Canonical action:** `document.readForExport` differs from `document.read`.
+- **Scope:** exact tenant, resources, fields, TTL, and purpose.
 
-Một service token có scope kỹ thuật đọc topic/DB không tự cấp quyền export mọi tài liệu. Callee phải kiểm action và dữ liệu tại **dịch vụ sở hữu resource**, hoặc tin một delegated capability có provenance và phạm vi đủ chặt theo policy.
+A service token with technical scope to read a topic/DB does not grant permission to export all documents. The callee must verify action and data at **the resource-owning service**, or validate a tightly scoped delegated capability with clear provenance.
 
-## 30. Query cache: kết quả đúng cho A có thể sai cho B
+## 30. Query caching: right for A can be wrong for B
 
-Một cache nguy hiểm:
+A dangerous cache:
 
 ~~~text
 key = "documents:list:status=approved"
-value = rows của auditor trong T-A có field restricted
+value = auditor's rows in T-A containing restricted fields
 
-viewer Lan gửi cùng query -> nhận cached response của auditor.
+viewer Lan sends the same query -> receives auditor's cached response.
 ~~~
 
-**Cache query không phải một lối đi vòng qua authorization.** Một cache hit vẫn phải tương ứng với **đúng principal, tenant, action, field visibility, policy version và context** hoặc chỉ chứa dữ liệu có thể được server kiểm lại trước khi trả.
+**Query caching is not a bypass around authorization.** A cache hit must match **the exact principal, tenant, action, field visibility, policy version, and context** or hold data that the server rechecks before returning.
 
-### Bốn loại cache dễ nhầm
+### Four easily confused cache types
 
-| Cache | Chứa gì? | Rủi ro |
+| Cache | What it stores | Risk |
 | --- | --- | --- |
-| **Response cache** | JSON/list/count/aggregate | Lộ row/field/metadata giữa user/tenant |
-| **Decision cache** | Permit/Deny cho actor/action/resource | Permit cũ sau revoke/owner move |
-| **PIP cache** | Membership, role, ACL, classification | Predicate dựng từ dữ kiện cũ |
-| **Search index cache** | Indexed documents/facets/suggestions | Count/snippet ngoài quyền |
+| **Response cache** | JSON/list/count/aggregate | Leaks rows/fields/metadata across users/tenants |
+| **Decision cache** | Permit/Deny for actor/action/resource | Stale Permits after revocation/ownership transfer |
+| **PIP cache** | Memberships, roles, ACLs, classifications | Predicates built from stale facts |
+| **Search index cache** | Indexed documents/facets/suggestions | Out-of-scope counts/snippets |
 
-### Một số lựa chọn
+### Safe options
 
-- Cache theo **verified tenant + identity/visibility group + action + filters/fields + policy/resource version**.
-- Với dữ liệu đặc biệt nhạy cảm, không dùng shared cache hoặc lưu **data chưa authorize** trong trusted cache rồi recheck trước response.
-- Tạo TTL, invalidation events, membership/ACL version và cơ chế chống stale reads.
-- Đặt `Cache-Control`/private/no-store phù hợp cho response có dữ liệu cá nhân.
-- Không dùng `Vary: Authorization` một mình làm bảo đảm policy trong mọi tầng CDN/proxy; phải kiểm cache thực tế.
+- Key caches by **verified tenant + identity/visibility group + action + filters/fields + policy/resource version**.
+- For highly sensitive data, avoid shared caches or store **unauthorized raw data** only in a trusted server cache and recheck before responding.
+- Enforce TTLs, invalidation events, membership/ACL versioning, and stale-read defenses.
+- Set appropriate `Cache-Control`/private/no-store headers on responses containing personal data.
+- Never rely on `Vary: Authorization` alone across all CDN/proxy layers; test real cache behavior.
 
-### Query result và count phải cùng scope cache
+### Query results and counts must share cache scope
 
-Nếu items đã được lọc cho viewer nhưng `total` đến từ cache của admin, vẫn có leak. Khi role/classification thay đổi, cached `total`, cursor và facet có thể thành dữ liệu stale hoặc ngoài quyền.
+If items were filtered for a viewer while `total` comes from an admin's cache, a leak still occurs. When roles or classifications change, cached `total`, cursors, and facets can become stale or out of scope.
 
-## 31. Hành vi fail-closed của query layer
+## 31. Fail-closed behavior in the query layer
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~ts
-// KHÔNG AN TOÀN
+// UNSAFE
 let allowedDocumentIds: string[] | undefined;
 try {
   allowedDocumentIds = await policyService.getAllowedIds(actor.id);
@@ -1656,11 +1656,11 @@ try {
 return db.document.findMany({
   where: allowedDocumentIds
     ? { id: { in: allowedDocumentIds } }
-    : {} // LỖI: không có scope => query all.
+    : {} // BUG: missing scope => queries everything.
 });
 ~~~
 
-**Khi không lấy được scope, không được fallback thành query không có WHERE authorization.** Một giải pháp:
+**When scope cannot be retrieved, never fall back to a query without authorization WHERE clauses.** A proper approach:
 
 ~~~ts
 const scopeResult = await policyService
@@ -1672,62 +1672,62 @@ if (!("effect" in scopeResult) ||
   throw new AuthorizationUnavailableOrDeniedError();
 }
 
-// Nếu danh sách ID rỗng: trả [] với total=0, không bỏ WHERE.
+// If ID list is empty: return [] with total=0; never drop WHERE.
 return await queryOnlyAllowedIds(scopeResult.ids);
 ~~~
 
-**Pseudocode:** `getAllowedIds` cần trả discriminated union có shape nhất quán, không phải bất kỳ object nào có field `effect`. Production code phải validate schema response PDP, binding tới actor/action/tenant và expiry. Đừng đọc `ids` khi response không có hoặc không đáng tin.
+**Pseudocode:** `getAllowedIds` should return a consistently shaped discriminated union, not any arbitrary object with an `effect` field. Production code must validate the PDP response schema, binding to actor/action/tenant, and expiration. Never read `ids` from missing or untrusted responses.
 
-### Empty set là khác unknown set
+### An empty set differs from an unknown set
 
 ~~~text
-PDP Permit với allowedIds = [] -> quyền trên tập rỗng.
-PDP Deny                         -> không có Permit thực thi action.
-PDP Indeterminate/timeout        -> không biết quyền, fail closed.
-PDP trả null/unexpected format   -> fail closed.
+PDP Permit with allowedIds = [] -> authorized over the empty set.
+PDP Deny                         -> no Permit to run the action.
+PDP Indeterminate/timeout        -> unknown permissions, fail closed.
+PDP returns null/unexpected shape -> fail closed.
 ~~~
 
-**Không coi một danh sách scope rỗng là tín hiệu “không giới hạn”.**
+**Never treat an empty scope list as "unrestricted."**
 
-### Lỗi HTTP cần không lộ resource
+### HTTP errors must not leak resources
 
-| Trường hợp | HTTP gợi ý | Điều bắt buộc |
+| Case | Suggested HTTP | Mandatory rule |
 | --- | --- | --- |
-| Chưa xác thực | `401` | Không query data trái quyền |
-| Thiếu function permission | `403` | Không gọi query có side effect |
-| Resource khác tenant/ẩn | `404` hoặc `403` | Không xác nhận sự tồn tại nếu privacy yêu cầu |
-| Query filter sai format | `400/422` | Không bỏ qua authorization để fallback |
-| Version conflict | `409` hoặc `412` | Không commit stale write |
-| PIP/PDP/DB unavailable | `503` hoặc mã phù hợp | **Không fail open** |
+| Unauthenticated | `401` | Do not query unauthorized data |
+| Missing function permission | `403` | Do not execute queries with side effects |
+| Cross-tenant / hidden resource | `404` or `403` | Do not confirm existence if privacy requires |
+| Malformed query filter | `400/422` | Never skip authorization as a fallback |
+| Version conflict | `409` or `412` | Never commit stale writes |
+| PIP/PDP/DB unavailable | `503` or suitable code | **Never fail open** |
 
-Mã lỗi không phải ranh giới bảo mật duy nhất: **HTTP 403 sau khi data đã gửi/ghi là thất bại**.
+Status codes are not the sole boundary: **returning HTTP 403 after data was already sent or written is still a failure**.
 
-## 32. Performance và index cho truy vấn có quyền
+## 32. Performance and indexing for authorized queries
 
-Authorization predicates có thể làm truy vấn phức tạp hơn. Một thiết kế chậm có thể khiến developer bỏ WHERE quyền hoặc dùng cached global data, làm tăng rủi ro.
+Authorization predicates make queries more complex. A slow design tempts developers to drop WHERE predicates or share global cached responses, raising security risk.
 
-### Các nguyên tắc tối ưu an toàn
+### Safe optimization principles
 
-- Index theo `(tenant_id, id)`, `(tenant_id, owner_id)`, `(tenant_id, project_id, status)`.
-- Index grant theo `(tenant_id, user_id, status, document_id)`; cân nhắc expiry/partition/index phù hợp.
-- Dùng `EXISTS` cho grant check tránh multiplicative JOIN khi permission chỉ cần tồn tại.
-- Giới hạn page size, batch size, query timeouts và expensive sorts/search.
-- Không gửi `SELECT *` nếu chỉ cần vài cột.
-- Dùng authorized relation/materialized ACL **được quản lý version/freshness**, không bỏ policy khi cache.
-- Review query plan với data nhiều tenant và roles khác nhau; kiểm RLS policies không vô tình tạo full scan không thể vận hành.
-- Nếu cần precomputed entitlements, có cơ chế revoke/update và test semantics.
+- Index `(tenant_id, id)`, `(tenant_id, owner_id)`, and `(tenant_id, project_id, status)`.
+- Index grants on `(tenant_id, user_id, status, document_id)`; consider expiry/partitioning/indexing carefully.
+- Use `EXISTS` for grant checks to avoid multiplicative JOINs when only existence is needed.
+- Cap page sizes, batch sizes, query timeouts, and expensive sorts/searches.
+- Never send `SELECT *` when only a few columns are needed.
+- Use **version- and freshness-managed** authorized relations/materialized ACLs rather than dropping policy when caching.
+- Review query plans across diverse tenant sizes and roles; verify RLS policies do not accidentally cause unworkable full scans.
+- When precomputing entitlements, build revocation/update mechanisms and test their semantics.
 
-### Đúng quyền quan trọng hơn nhanh bằng mọi giá
+### Correct permissions matter more than speed at any cost
 
-Một query toàn DB nhanh hơn nhưng rò dữ liệu không phải optimization. Có thể tối ưu bằng index, partitioning, query rewriting, projection, search prefilter, policy caching chặt hoặc data model; **không được giảm tập điều kiện bắt buộc**.
+A DB-wide query that runs faster while leaking data is not an optimization. Optimize via indexes, partitioning, query rewriting, projections, search prefilters, strict policy caching, or data modeling—**never by removing mandatory conditions**.
 
-### Index và timing không phải “free”
+### Indexes and timing are not "free"
 
-Ngay cả khi row ngoài quyền không được trả, khác biệt latency/search count/unique constraint errors có thể tạo oracle về sự tồn tại. Với thông tin rất nhạy cảm, cần đánh giá kênh suy luận và chuẩn hóa response/behavior ở các điểm phù hợp. Không hứa constant-time cho toàn DB; tập trung vào threat model và kiểm thử lộ metadata.
+Even when unauthorized rows are withheld, differences in latency, search counts, or unique constraint errors can create existence oracles. For highly sensitive data, evaluate inference channels and normalize responses/behavior where needed. Never promise constant-time across an entire DB; focus on the threat model and metadata-leak tests.
 
-## 33. Audit query authorization
+## 33. Auditing query authorization
 
-Một event kiểm quyền/query có thể lưu:
+An authorization/query check event can log:
 
 ~~~json
 {
@@ -1751,41 +1751,41 @@ Một event kiểm quyền/query có thể lưu:
 }
 ~~~
 
-### Cần audit những điều gì?
+### What should be audited?
 
-- Principal/tenant/client/service và **canonical action** đã được xác minh.
-- Policy/authorized scope version hoặc rule ID, không chỉ “query chạy được”.
-- Row/field/aggregate type và number of rows returned (nếu chính sách log cho phép).
-- **Decision** riêng với **execution outcome**: Permit nhưng query timeout/zero rows/rollback không phải thành công đọc/ghi.
-- Attempt truy cập ngoài tenant/owner, denied field, abnormal export/query fanout.
-- Điều kiện cache hit/freshness nếu cần để điều tra stale permission.
-- Database role/RLS context và correlation ID giúp truy vết call graph.
+- Verified principal, tenant, client/service, and **canonical action**.
+- Policy/authorized-scope version or rule ID, not merely "query succeeded."
+- Row/field/aggregate type and returned row count (if log policy permits).
+- **Decision** separate from **execution outcome**: Permit followed by query timeout, zero rows, or rollback is not a successful read/write.
+- Cross-tenant/owner access attempts, denied fields, and abnormal export/query fanouts.
+- Cache hit/freshness metadata if needed to investigate stale permissions.
+- Database role/RLS context and correlation IDs to trace call graphs.
 
-### Không log dữ liệu nhạy cảm
+### Never log sensitive data
 
-Tránh:
+Avoid logging:
 
-- Full SQL bind values nếu chứa email, số tài khoản, access token, private data.
-- Raw DB result, restricted field, full query body chứa secrets.
-- Refresh token, session cookies hoặc mật khẩu.
-- Entire search query text khi người dùng tìm dữ liệu đặc biệt nhạy cảm, nếu policy không cho phép.
+- Full SQL bind values containing emails, account numbers, access tokens, or private data.
+- Raw DB results, restricted fields, or full query bodies containing secrets.
+- Refresh tokens, session cookies, or passwords.
+- Full search query text when users search highly sensitive data, unless permitted by policy.
 
-Audit cần có quyền xem, retention, chống sửa/xóa trái phép và hạn chế lộ thông tin multi-tenant.
+Audit trails require access controls, retention policies, tamper resistance, and multi-tenant isolation.
 
-### Những chỉ số cần theo dõi
+### Metrics to monitor
 
-- Số route/query không có verified tenant context hoặc policy metadata.
-- Số RLS failures/context missing, DB role bypass và connection cross-tenant leaks.
-- Số count/facets/search suggestions không dùng cùng authorized scope.
-- Số cache entries bị stale sau revoke.
-- Số UPDATE/DELETE 0 row nhưng API trả 2xx — mục tiêu **0**.
-- Số câu raw `SELECT *`/unscoped queries phát hiện trong review/instrumentation.
-- Số PIP/PDP failures và request được fail closed.
-- **Số rows/fields/aggregates trái quyền lọt qua response, export hoặc cache phải bằng 0 theo policy đã định.**
+- Routes/queries missing verified tenant context or policy metadata.
+- RLS failures, missing context, DB role bypasses, and cross-tenant connection leaks.
+- Counts, facets, or search suggestions not sharing the authorized scope.
+- Cache entries served stale after revocation.
+- `UPDATE`/`DELETE` affecting 0 rows while API returned 2xx — target **0**.
+- Raw `SELECT *` or unscoped queries flagged in code review or instrumentation.
+- PIP/PDP failures and requests handled fail-closed.
+- **Unauthorized rows, fields, or aggregates escaping via responses, exports, or caches must be 0 under policy.**
 
-## 34. Unit test TypeScript: policy, plan và projection
+## 34. TypeScript unit tests: policy, plan, and projection
 
-Đoạn test dùng `node:test`. Giả sử các kiểu và hàm `decideDocumentRead`, `buildAuthorizedReadPlan`, `toNormalDocumentView` đã được export từ module policy ở mục 20–23. Đây là **unit test cho logic quyết định** với PIP facts giả lập, không chứng minh driver/RLS/SQL chạy thật.
+These tests use `node:test`. Assume types and `decideDocumentRead`, `buildAuthorizedReadPlan`, and `toNormalDocumentView` are exported from the policy module in sections 20–23. These are **unit tests for decision logic** with mocked PIP facts; they do not prove real drivers, RLS, or SQL execution.
 
 ~~~ts
 import test from "node:test";
@@ -1803,7 +1803,7 @@ const document: DocumentRecord = {
   tenantId: "T-A",
   ownerId: "lan",
   projectId: "P-1",
-  title: "Kế hoạch",
+  title: "Plan",
   status: "draft",
   classification: "normal",
   deletedAt: null,
@@ -1845,11 +1845,11 @@ function plan(overrides: {
   });
 }
 
-test("owner + reader active cùng tenant được đọc document normal", () => {
+test("active owner + reader in same tenant can read normal document", () => {
   assert.equal(read().effect, "Permit");
 });
 
-test("không authentication phải Deny", () => {
+test("unauthenticated request must Deny", () => {
   assert.equal(read({
     actor: { ...lan, authenticated: false }
   }).effect, "Deny");
@@ -1858,7 +1858,7 @@ test("không authentication phải Deny", () => {
   }).effect, "Deny");
 });
 
-test("member thuộc tenant khác không được dùng role ở T-A", () => {
+test("member of another tenant cannot use role in T-A", () => {
   assert.equal(read({
     membership: { ...member, tenantId: "T-B" }
   }).effect, "Deny");
@@ -1870,13 +1870,13 @@ test("member thuộc tenant khác không được dùng role ở T-A", () => {
   }).effect, "Deny");
 });
 
-test("viewer thuộc tenant nhưng không owner/ACL thì Deny", () => {
+test("tenant viewer who is neither owner nor on ACL is Denied", () => {
   assert.equal(read({
     document: { ...document, ownerId: "minh" }
   }).effect, "Deny");
 });
 
-test("grant đọc từ PIP cho document đúng actor thì Permit", () => {
+test("read grant from PIP for right document and actor Permits", () => {
   assert.equal(read({
     document: {
       ...document, ownerId: "minh",
@@ -1885,7 +1885,7 @@ test("grant đọc từ PIP cho document đúng actor thì Permit", () => {
   }).effect, "Permit");
 });
 
-test("membership suspended hoặc role auditor không có read policy", () => {
+test("suspended membership or auditor role lacks read policy", () => {
   assert.equal(read({
     membership: { ...member, status: "suspended" }
   }).effect, "Deny");
@@ -1897,14 +1897,14 @@ test("membership suspended hoặc role auditor không có read policy", () => {
   }).effect, "Deny");
 });
 
-test("member mismatched actor hoặc member null => Deny", () => {
+test("mismatched actor membership or null membership => Deny", () => {
   assert.equal(read({
     membership: { ...member, userId: "attacker" }
   }).effect, "Deny");
   assert.equal(plan({ membership: null }).effect, "Deny");
 });
 
-test("document restricted hoặc deleted bị chặn", () => {
+test("restricted or deleted document is blocked", () => {
   assert.equal(read({
     document: { ...document, classification: "restricted" }
   }).effect, "Deny");
@@ -1915,7 +1915,7 @@ test("document restricted hoặc deleted bị chặn", () => {
   }).effect, "Deny");
 });
 
-test("explicit deny và trạng thái deny chưa rõ đều chặn", () => {
+test("explicit deny and unknown deny state both block", () => {
   assert.equal(read({
     context: { ...context, explicitDeny: true }
   }).effect, "Deny");
@@ -1927,7 +1927,7 @@ test("explicit deny và trạng thái deny chưa rõ đều chặn", () => {
   }).effect, "Deny");
 });
 
-test("plan sau Permit giữ actor, tenant, classification đúng", () => {
+test("Permitted plan retains accurate actor, tenant, classification", () => {
   const result = plan();
   assert.equal(result.effect, "Permit");
   if (result.effect !== "Permit") return;
@@ -1937,34 +1937,34 @@ test("plan sau Permit giữ actor, tenant, classification đúng", () => {
   assert.equal(result.plan.relation, "owner-or-active-read-grant");
 });
 
-test("projection không trả riskNote dù entity có field đó", () => {
+test("projection omits riskNote even if entity carries it", () => {
   const view = toNormalDocumentView(document);
   assert.deepEqual(view, {
-    id: "D-A1", title: "Kế hoạch", status: "draft"
+    id: "D-A1", title: "Plan", status: "draft"
   });
   assert.equal(JSON.stringify(view).includes("Restricted"), false);
   assert.equal(JSON.stringify(view).includes("riskNote"), false);
 });
 ~~~
 
-### Một điểm cần test ở repository, không phải unit policy
+### One thing to test at the repository, not in unit policy tests
 
-`buildAuthorizedReadPlan` có thể Permit nhưng SQL implementation quên `deleted_at IS NULL` hoặc grant expiry. Vì vậy cần kiểm **semantic equivalence** giữa reference PDP và SQL predicate, không chỉ test hàm plan chạy đúng với fixture.
+`buildAuthorizedReadPlan` may Permit while the SQL implementation forgets `deleted_at IS NULL` or grant expiry. Verify **semantic equivalence** between the reference PDP and SQL predicates rather than testing only the plan builder against fixtures.
 
-## 35. Integration tests: không chỉ kiểm hàm policy
+## 35. Integration tests: do not test only policy functions
 
-Unit tests chưa chứng minh API thực dùng đúng connection/role, gắn RLS context, tạo query authorization hoặc không trả aggregate từ tập toàn hệ thống.
+Unit tests do not prove the real API uses the right connection/role, sets RLS context, enforces query authorization, or avoids returning global aggregates.
 
-### Dữ liệu thử nghiệm nhiều tenant
+### Multi-tenant test dataset
 
 ~~~text
 Tenant T-A:
-  Lan: reader, member active
-  Minh: editor, member active
-  Hà: auditor, không có document.read mặc định
+  Lan: reader, active member
+  Minh: editor, active member
+  Hà: auditor, no default document.read
 
 Tenant T-B:
-  Hoa: editor, member active
+  Hoa: editor, active member
 
 Documents:
   D-A1 — T-A, owner Lan, normal, draft
@@ -1974,76 +1974,76 @@ Documents:
   D-B1 — T-B, owner Hoa, normal, approved
 
 Grants:
-  Lan được read D-A2 (active, còn hạn)
-  Lan không được read D-B1
-  Minh không được read D-A1 (trừ khi có grant)
+  Lan has active, unexpired read grant on D-A2
+  Lan has no grant on D-B1
+  Minh has no grant on D-A1 (unless granted)
 ~~~
 
-### Ma trận kiểm thử query
+### Query test matrix
 
-| Lời gọi | Kỳ vọng | Cần kiểm thêm |
+| Call | Expected | Also verify |
 | --- | --- | --- |
-| Lan `GET /documents` tenant T-A | Chỉ D-A1, D-A2 theo policy | Không D-A3/D-A4/D-B1 |
-| Lan `GET /documents/D-B1` | Deny/404 | Không lộ owner/tenant |
-| Lan `GET /documents/D-A3` | Deny theo classification | Không lộ riskNote |
-| Lan filter `status=approved` | Chỉ D-A2 | Count/facets cũng chỉ D-A2 |
-| Lan filter `project=P-9` ngoài scope | Empty, không tăng scope | Không tìm thấy T-B |
-| Lan `GET /documents?sort=riskNote` | Reject | Không có sort side-channel |
-| Lan `fields=id,title,riskNote` | Reject hoặc mask theo contract | Không serialize raw entity |
-| Minh không có ACL D-A1 | Không thấy D-A1 | Cùng tenant chưa đủ |
-| Hoa ở T-B yêu cầu T-A | Deny/empty | Membership không cross-tenant |
-| Lan `count` tổng approved | Đếm authorized only | Không dùng global count |
-| Lan `facets` theo owner | Chỉ aggregate authorized | Không lộ owner khác |
-| Query với cursor được tạo cho Hoa | Deny/reject | Bind actor/tenant/filter |
-| Query với `limit=1000000` | Validation error hoặc clamp theo contract | Không bỏ scope |
-| Query token sai audience | Reject ở authentication | Không đọc DB trái quyền |
-| Query khi PIP timeout | Fail closed | Không SELECT all |
-| Query khi membership suspended | Empty/Deny | Không dùng stale role |
-| Query khi grant hết hạn | Không thấy D-A2 | Điều kiện `expires_at` |
-| Query khi explicit deny trên một object | Không thấy object đó | SQL và PDP semantic equivalence |
-| Query after tenant switch | Không reuse context T-A | Pool/RLS isolation |
-| GraphQL nested `riskNote` | Deny/mask | Root read không đủ |
-| Bulk GET IDs T-A + T-B | Không trả object trái quyền | Không một Permit cho tất cả |
-| PATCH D-A1 với Lan chỉ reader | Deny | Không đổi DB |
-| PATCH D-A1 với editor owner, draft | Có thể Permit | Chỉ title/version đổi |
-| PATCH body `ownerId/status` | Reject | Không mass assignment |
-| PATCH khi owner bị đổi giữa check/commit | Không commit trái policy | TOCTOU |
-| Export dùng DB service account rộng | Vẫn giới hạn user/tenant/field | Không confused deputy |
+| Lan `GET /documents` in tenant T-A | Only D-A1, D-A2 per policy | No D-A3/D-A4/D-B1 |
+| Lan `GET /documents/D-B1` | Deny/404 | Do not leak owner/tenant |
+| Lan `GET /documents/D-A3` | Deny per classification | Do not leak `riskNote` |
+| Lan filters `status=approved` | Only D-A2 | Count/facets also reflect only D-A2 |
+| Lan filters out-of-scope `project=P-9` | Empty; does not widen scope | T-B remains hidden |
+| Lan `GET /documents?sort=riskNote` | Reject | No sort side channel |
+| Lan `fields=id,title,riskNote` | Reject or mask per contract | Never serialize raw entity |
+| Minh has no ACL on D-A1 | Does not see D-A1 | Same tenant is insufficient |
+| Hoa in T-B requests T-A | Deny/empty | Membership is not cross-tenant |
+| Lan `count` of approved total | Counts authorized only | Never uses global count |
+| Lan `facets` by owner | Aggregates authorized only | Do not leak other owners |
+| Query with cursor issued for Hoa | Deny/reject | Bind actor/tenant/filter |
+| Query with `limit=1000000` | Validation error or clamped per contract | Never drops scope |
+| Query with wrong-audience token | Rejected at authentication | No unauthorized DB reads |
+| Query during PIP timeout | Fails closed | Never falls back to SELECT all |
+| Query with suspended membership | Empty/Deny | Never uses stale role |
+| Query with expired grant | Does not see D-A2 | `expires_at` enforced |
+| Query with explicit deny on one object | Does not see that object | SQL and PDP semantic equivalence |
+| Query after tenant switch | Does not reuse T-A context | Pool/RLS isolation |
+| GraphQL nested `riskNote` | Deny/mask | Root read is insufficient |
+| Bulk GET with T-A + T-B IDs | Omits unauthorized objects | Never one Permit for all |
+| PATCH D-A1 as Lan (reader only) | Deny | DB unchanged |
+| PATCH D-A1 as editor owner, draft | Can Permit | Only `title`/`version` change |
+| PATCH body with `ownerId/status` | Reject | No mass assignment |
+| PATCH when owner changes between check/commit | Does not commit outside policy | TOCTOU |
+| Export using broad DB service account | Still enforces user/tenant/field bounds | No confused deputy |
 
-### Assertions cần kiểm ở **nhiều output**
+### Assertions required across **multiple outputs**
 
 ~~~text
 HTTP/GraphQL/gRPC:
-  Không có row/field/metadata ngoài quyền.
-  Status không báo thành công sai.
+  No unauthorized rows, fields, or metadata.
+  Status never falsely reports success.
 
 Database:
-  Không update/delete ngoài tenant và quyền.
-  Không mass assignment owner/tenant/status.
-  Affected row count đúng.
+  No updates/deletes outside tenant and permissions.
+  No mass assignment of owner/tenant/status.
+  Accurate affected row counts.
 
 Search/Count/Cache:
-  Totals, facets, cursor, suggestions và snippets đúng scope.
-  Không reuse response của principal quyền cao.
+  Totals, facets, cursors, suggestions, and snippets strictly in scope.
+  Never reuse a higher-privilege principal's response.
 
 Background/Export:
-  File/job không chứa dữ liệu vượt quyền.
-  Không dùng DB service principal thay user policy.
+  Files/jobs contain no out-of-scope data.
+  Never substitute DB service principal for user policy.
 
 Audit:
-  Actor, action, tenant, scope, effect, execution outcome đúng.
-  Không ghi token/full sensitive payload.
+  Accurate actor, action, tenant, scope, effect, and execution outcome.
+  Never log tokens or full sensitive payloads.
 ~~~
 
-**Một API trả `403` nhưng đã đọc/copy dữ liệu restricted vào file hoặc ghi event rồi mới phát hiện thiếu quyền vẫn là lỗi authorization.**
+**An API returning `403` after reading/copying restricted data into a file or emitting an event before noticing missing permissions is still an authorization failure.**
 
-## 36. Test PostgreSQL RLS và connection pooling
+## 36. Testing PostgreSQL RLS and connection pooling
 
-Test RLS phải dùng **runtime DB role giống production**, không chỉ dùng superuser:
+RLS tests must use the **production-like runtime DB role**, not just superuser:
 
 ~~~sql
--- Minh họa: chạy dưới DB role có quyền SELECT
--- và chịu Row-Level Security, không có BYPASSRLS.
+-- Illustrative: run under a DB role with SELECT privileges
+-- subject to Row-Level Security, without BYPASSRLS.
 BEGIN;
 SELECT set_config('app.actor_id', 'lan', true);
 SELECT set_config('app.tenant_id', 'T-A', true);
@@ -2057,28 +2057,28 @@ SELECT id, title FROM documents ORDER BY id;
 COMMIT;
 ~~~
 
-**Kỳ vọng:** Query Lan không có dữ liệu T-B, query Hoa không có dữ liệu T-A. Đây mới là kiểm tra một phần. Cần thêm:
+**Expected:** Lan's query contains zero T-B data; Hoa's query contains zero T-A data. This is only a partial check. Also test:
 
-- Gọi `SELECT` **không set context** phải trả rỗng/deny theo policy; không vô tình kế thừa người trước.
-- Dùng transaction rollback và retry; context local không rò sang request kế tiếp.
-- Chạy nhiều request đồng thời qua pool nhỏ (ví dụ pool size 1–2) để tăng khả năng phát hiện context leak.
-- Test DB role là owner, non-owner, RLS FORCE và role có `BYPASSRLS` để hiểu bypass đúng tài liệu hóa; **runtime không nên dùng role bypass**.
-- Test `UPDATE` chỉ sửa row thuộc policy và `WITH CHECK` chặn chuyển tenant/owner trái phép.
-- Test thêm một permissive policy có thể làm OR rộng bất ngờ; review tổ hợp.
-- Test role/app thiếu SELECT privilege cần thiết trên membership/grant, không fallback Permit khi policy lỗi.
-- Test SECURITY DEFINER/view/function có `search_path`, ownership, EXECUTE grants phù hợp.
+- Calling `SELECT` **without setting context** must return empty/deny per policy; never accidentally inherit the prior user.
+- Trigger transaction rollbacks and retries; local context must not leak to the next request.
+- Run many concurrent requests through a small pool (e.g., pool size 1–2) to maximize detection of context leaks.
+- Test DB roles as owner, non-owner, `RLS FORCE`, and `BYPASSRLS` to verify documented bypass behavior; **runtime must never use a bypass role**.
+- Test `UPDATE` modifies only policy-matching rows and `WITH CHECK` blocks unauthorized tenant/owner moves.
+- Test adding a permissive policy that could unexpectedly widen OR; review policy composition.
+- Test missing `SELECT` privilege on membership/grant tables for the app role, ensuring no Permit fallback on policy failure.
+- Test `SECURITY DEFINER`, views, and functions for `search_path`, ownership, and proper `EXECUTE` grants.
 
-### Không “mock RLS bằng where”
+### Never "mock RLS with a WHERE clause"
 
-Một unit test giả lập `WHERE tenantId=T-A` không chứng minh PostgreSQL thực áp policy, nhất là khi query chạy qua view/trigger, migration role hoặc connection pool. Cần integration test đối chiếu **database thực, policy DDL và runtime role**.
+A unit test mocking `WHERE tenantId=T-A` does not prove PostgreSQL actually enforces policies—especially across views, triggers, migration roles, or connection pools. Run integration tests against **the real database, policy DDL, and runtime role**.
 
-### Kiểm quyền UPDATE khi dùng RETURNING
+### Verify UPDATE permissions with RETURNING
 
-RLS/cột/privileges có thể ảnh hưởng việc UPDATE RETURNING. Đừng chạy UPDATE dưới role admin chỉ để làm test “dễ pass”. Với production SQL, test transaction commit, row version và response DTO theo quyền thực.
+RLS, columns, and privileges can affect `UPDATE ... RETURNING`. Never run UPDATE tests under an admin role just to make tests "pass easily." For production SQL, test transaction commits, row versions, and response DTOs under real privileges.
 
-## 37. Property-based và semantic-equivalence testing
+## 37. Property-based and semantic-equivalence testing
 
-Một bộ test âm thủ công thường bỏ sót tổ hợp role, tenant, owner, grant, status và filter. Có thể sử dụng **reference PDP** để kiểm query:
+Manual negative test suites often miss combinations of roles, tenants, owners, grants, statuses, and filters. Use a **reference PDP** to verify queries:
 
 ~~~text
 For each generated actor and document:
@@ -2093,45 +2093,45 @@ Assert:
   AND authorized count == size of expected set after filters
 ~~~
 
-### Các thuộc tính cần giữ
+### Properties to preserve
 
-1. **Tenant noninterference:** thêm rows vào tenant T-B không đổi kết quả query của user T-A (trừ ảnh hưởng hệ thống đã được chấp nhận về hiệu năng, không phải dữ liệu).
-2. **Object scope:** đổi owner D-A1 từ Lan sang Minh và xóa grant làm D-A1 biến mất khỏi kết quả Lan theo current-authority.
-3. **Monotonic user filters:** thêm điều kiện filter không làm xuất hiện row ngoài authorized set.
-4. **Revocation:** chuyển membership/grant sang revoked không làm tăng tập kết quả.
-5. **Permission strictness:** bỏ role `reader` không làm tăng tập kết quả.
-6. **Field noninterference:** đổi giá trị field restricted không làm thay đổi visible response nếu policy cấm dùng field đó cho filter/sort/aggregate.
-7. **Count consistency:** count và facet được tính từ cùng authorized relation.
-8. **No cross-action escalation:** có `document.read` không đủ để mutate/delete/export.
-9. **Pagination subset:** hợp các trang nằm trong authorized set; cursor khác tenant không tăng quyền.
-10. **Fail-closed:** PIP/PDP/DB error không tạo unscoped query/Permit.
+1. **Tenant noninterference:** adding rows to tenant T-B never alters query results for a T-A user (aside from accepted system-level performance impact, never data).
+2. **Object scope:** transferring D-A1's owner from Lan to Minh and deleting grants removes D-A1 from Lan's results under live-authority semantics.
+3. **Monotonic user filters:** adding filter conditions never introduces rows outside the authorized set.
+4. **Revocation:** changing membership/grant status to revoked never enlarges the result set.
+5. **Permission strictness:** removing the `reader` role never enlarges the result set.
+6. **Field noninterference:** changing restricted field values never alters visible responses if policy bars using those fields in filters, sorts, or aggregates.
+7. **Count consistency:** counts and facets derive from the same authorized relation.
+8. **No cross-action escalation:** holding `document.read` does not suffice to mutate, delete, or export.
+9. **Pagination subset:** the union of pages stays within the authorized set; cross-tenant cursors do not grant extra access.
+10. **Fail-closed:** PIP/PDP/DB errors never trigger unscoped queries or Permits.
 
-### Metamorphic test với dữ liệu không được phép
+### Metamorphic testing with unauthorized data
 
 ~~~text
 Baseline:
-  Lan chỉ xem D-A1 ở T-A -> response [D-A1], total=1.
+  Lan sees only D-A1 in T-A -> response [D-A1], total=1.
 
 Mutation test:
-  Thêm 1000 rows T-B, 10 restricted rows T-A,
-  và 5 document của actor khác không có ACL.
+  Insert 1000 T-B rows, 10 restricted T-A rows,
+  and 5 documents owned by another actor without ACLs.
 
 Expected:
-  Response Lan vẫn [D-A1], total=1,
-  facets/cursor/snippet không tiết lộ các rows mới.
+  Lan's response remains [D-A1], total=1;
+  facets/cursors/snippets disclose none of the new rows.
 ~~~
 
-Đây là phép thử dễ phát hiện **query count sai**, search index leakage và caching không phân tenant. Khi cần test performance, đo riêng latency/quota; không dùng timing đơn lẻ làm bằng chứng tuyệt đối về an toàn.
+This test easily catches **wrong query counts**, search index leaks, and non-tenant-scoped caching. To test performance, measure latency/quotas separately; never treat timing alone as absolute proof of security.
 
-## 38. Bài tập tình huống: Query tài liệu trong SaaS nhiều tenant
+## 38. Case study: querying documents in a multi-tenant SaaS
 
-Một hệ thống SaaS giả định:
+A hypothetical SaaS system:
 
 ~~~text
 Tenant T-A:
   Lan: role reader, owner D-A1
   Minh: role editor, owner D-A2
-  Hà: role auditor, case audit A-17
+  Hà: role auditor, audit case A-17
 
 Tenant T-B:
   Hoa: role editor, owner D-B1
@@ -2144,11 +2144,11 @@ Documents:
   D-B1: T-B, owner Hoa, project P-9, approved, normal
 
 Grants:
-  Lan có read ACL D-A2, còn hạn.
-  Hà không có document.read chung dù có case audit.
+  Lan has an unexpired read ACL on D-A2.
+  Hà lacks general document.read despite audit case A-17.
 ~~~
 
-API hiện có:
+Exposed endpoints:
 
 ~~~text
 GET   /documents?status=approved
@@ -2159,7 +2159,7 @@ PATCH /documents/:id/content
 POST  /documents/export
 ~~~
 
-### Code chưa an toàn
+### Unsafe code
 
 ~~~ts
 async function listDocuments(req: any, res: any) {
@@ -2175,54 +2175,54 @@ async function listDocuments(req: any, res: any) {
 }
 ~~~
 
-**Vấn đề cần phát hiện:**
+**Issues to identify:**
 
-- Header tenant có thể do client tự chọn; không xác minh membership.
-- `findMany` query DB trước rồi lọc backend.
-- Không kiểm function permission/read ACL/owner/classification/deletedAt.
-- `take:20` áp trước policy nên trang có thể thiếu dữ liệu hợp lệ.
-- `count()` đếm toàn DB, tạo information leak.
-- Raw ORM entity có thể chứa trường nhạy cảm.
-- API export/search/stats có thể dùng query khác không có cùng policy.
+- The tenant header can be chosen arbitrarily by the client; membership is not verified.
+- `findMany` queries the DB first and filters on the backend afterward.
+- Function permissions, read ACLs, ownership, classification, and `deletedAt` are unchecked.
+- `take:20` runs before policy, so pages may miss valid records.
+- `count()` counts the entire DB, creating an information leak.
+- Raw ORM entities may include sensitive fields.
+- Export, search, and stats endpoints may run separate queries lacking unified policies.
 
-### Câu hỏi tự luyện
+### Self-practice questions
 
-1. Những resource nào Lan được phép thấy theo policy `normal + reader + owner/ACL`?
-2. Lan được thấy `D-A3` vì là owner không? Vì sao?
-3. Lan được thấy `D-B1` vì document `approved` không?
-4. Lan yêu cầu filter `status=approved`: kết quả items và total kỳ vọng là gì?
-5. Vì sao tổng từ `db.document.count()` là rò rỉ, dù items đã lọc?
-6. Nếu search engine biết mọi title ở T-B, query suggestions phải được xử lý ra sao?
-7. Nếu attachment `F-B1` có `documentId=D-A1` nhưng `tenant=T-B`, JOIN nào phải chặn?
-8. Nếu role Lan bị suspended sau query tạo count nhưng trước page, hệ thống cần có consistency model gì?
-9. Nếu admin thêm field `riskNote` vào schema response mặc định, kiểm soát nào giúp không tự lộ?
-10. Vì sao `WHERE id=:id` với prepared parameter vẫn không giải quyết BOLA?
-11. Với PostgreSQL RLS, vì sao service dùng role `BYPASSRLS` là rủi ro?
-12. Nếu một connection pooled giữ `app.tenant_id=T-B` của request trước, làm sao phát hiện/ngăn?
-13. Một UPDATE content cần bảo vệ những điều kiện nào tại commit?
-14. Bulk archive gồm D-A1, D-A2, D-B1 có thể dùng Permit của D-A1 cho cả batch không?
-15. Nếu PIP timeout, có được bỏ `WHERE id IN allowedIds` để query tiếp không?
-16. Viết test đảm bảo **count, facets, snippets, cursor** không lộ dữ liệu ngoài quyền.
+1. Which resources may Lan see under the `normal + reader + owner/ACL` policy?
+2. May Lan see `D-A3` because she is the owner? Why or why not?
+3. May Lan see `D-B1` because the document is `approved`?
+4. Lan filters `status=approved`: what are the expected `items` and `total`?
+5. Why is `db.document.count()` a leak even when `items` is filtered?
+6. If the search engine knows all T-B titles, how must query suggestions be handled?
+7. If attachment `F-B1` has `documentId=D-A1` yet `tenant=T-B`, which JOIN must block it?
+8. If Lan's role is suspended after the count query yet before the page query, what consistency model is needed?
+9. If an admin adds `riskNote` to the default response schema, which control keeps it from leaking automatically?
+10. Why does `WHERE id=:id` with prepared parameters still fail to solve BOLA?
+11. With PostgreSQL RLS, why is running the service under a `BYPASSRLS` role risky?
+12. If a pooled connection retains `app.tenant_id=T-B` from the prior request, how is it detected and prevented?
+13. Which conditions must a content UPDATE protect at commit time?
+14. Can bulk archive of D-A1, D-A2, and D-B1 reuse D-A1's Permit for the whole batch?
+15. If the PIP times out, may `WHERE id IN allowedIds` be dropped to let the query continue?
+16. Write tests ensuring **count, facets, snippets, and cursors** leak no unauthorized data.
 
-### Gợi ý giải
+### Suggested solutions
 
-**1–3.** Lan được đọc `D-A1` với ownership và `D-A2` nhờ read grant; không được đọc `D-A3` vì classification restricted, `D-A4` vì soft delete, `D-B1` vì khác tenant.
+**1–3.** Lan may read `D-A1` via ownership and `D-A2` via read grant; she cannot read `D-A3` due to restricted classification, `D-A4` due to soft deletion, or `D-B1` due to different tenant.
 
-**4–5.** Với filter `approved`, chỉ `D-A2`; `total=1` theo authorized set. Global count không được tiết lộ.
+**4–5.** With `status=approved`, only `D-A2`; `total=1` over the authorized set. Global counts must never be disclosed.
 
-**6–7.** Search/filter phải được authorization-aware và không trả suggestion từ rows ngoài quyền. JOIN attachment cần cả `tenant_id` và `document_id`; attachment có ACL/classification riêng phải kiểm tiếp.
+**6–7.** Search/filters must be authorization-aware and return no suggestions from unauthorized rows. Attachment JOINs need both `tenant_id` and `document_id`; if attachments carry their own ACLs/classifications, check those too.
 
-**8–9.** Định nghĩa snapshot/revalidation hoặc bounded staleness theo rủi ro; dùng authorized DTO/field allowlist chứ không serialize `SELECT *`.
+**8–9.** Define snapshot/revalidation or bounded staleness per risk; use authorized DTOs/field allowlists rather than serializing `SELECT *`.
 
-**10–12.** SQL injection prevention không thay row authorization; role bypass vô hiệu hóa RLS; transaction-local context và concurrent pool tests bảo vệ request isolation.
+**10–12.** SQL injection prevention does not replace row authorization; bypass roles disable RLS; transaction-local context and concurrent pool tests preserve request isolation.
 
-**13–15.** Conditional UPDATE cần action permission, tenant, owner, status, version, field allowlist và obligations. Batch cần per-object authorization; khi PIP lỗi phải **fail closed**, không query rộng.
+**13–15.** Conditional UPDATEs require action permission, tenant, owner, status, version, field allowlists, and obligations. Batches require per-object authorization; on PIP failure, **fail closed** rather than running unscoped queries.
 
-**16.** Sử dụng fixture quyền rõ, assertions trên cả page, total, search facets, cache, export và effect của revoke.
+**16.** Use explicit permission fixtures and assert across pages, totals, search facets, caches, exports, and revocation effects.
 
-### Bài lab 1 — Viết authorized read query
+### Lab 1 — Write authorized read queries
 
-Tạo repository:
+Build a repository:
 
 ~~~text
 listAuthorizedDocuments(actor, verifiedTenant, filters, page)
@@ -2230,87 +2230,80 @@ getAuthorizedDocument(actor, verifiedTenant, documentId)
 countAuthorizedDocuments(actor, verifiedTenant, filters)
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác thực actor và verified tenant.
-2. Kiểm role/membership active cùng tenant; chỉ chấp nhận `document.read`.
-3. Áp owner/active-grant, classification normal, not deleted và explicit deny theo policy.
-4. Áp filter/page/count trên authorized set và không dùng raw entity.
-5. Cho filter/sort/fields theo allowlist và policy field-level.
-6. Viết test với ít nhất hai tenant, nhiều owner và expired grant.
-7. Mô phỏng PIP timeout: không trả dữ liệu, không fallback unscoped.
+1. Authenticate actor and verify tenant.
+2. Check active role/membership in the same tenant; accept only `document.read`.
+3. Enforce owner/active-grant, normal classification, non-deleted, and explicit denies per policy.
+4. Apply filters, pagination, and counts over the authorized set without raw entities.
+5. Enforce allowlists and field-level policies on filters, sorts, and selected fields.
+6. Write tests with at least two tenants, multiple owners, and expired grants.
+7. Simulate PIP timeout: return no data and never fall back to unscoped queries.
 
-### Bài lab 2 — Triển khai Row-Level Security
+### Lab 2 — Implement Row-Level Security
 
-Tạo một database test không có dữ liệu thật, dùng schema `documents` và policy `document_read_policy` ở mục 10. Thực hiện:
+Create a test database without real data using the `documents` schema and section 10's `document_read_policy`. Perform:
 
-- Cấp role DB runtime **không có** `BYPASSRLS`.
-- Dùng `ENABLE/FORCE RLS` và transaction-local `app.actor_id`, `app.tenant_id`.
-- Chạy nhiều request `T-A`/`T-B` xen kẽ qua connection pool.
-- Thử không set context, set thiếu actor, role suspended, ACL revoked.
-- Thử UPDATE thay owner/tenant để quan sát `WITH CHECK` và column restrictions.
-- Kiểm views/functions/runtime role không bypass RLS.
+- Provision a runtime DB role **without** `BYPASSRLS`.
+- Use `ENABLE/FORCE RLS` and transaction-local `app.actor_id`, `app.tenant_id`.
+- Interleave `T-A` and `T-B` requests through a connection pool.
+- Test missing context, missing actor, suspended role, and revoked ACLs.
+- Attempt UPDATEs altering owner/tenant to observe `WITH CHECK` and column restrictions.
+- Verify views, functions, and runtime roles do not bypass RLS.
 
-**Tiêu chí đạt:** Không có truy vấn runtime trả row vượt verified tenant/object và các yêu cầu không có context đáng tin đều fail closed. Cần **test policy đầy đủ**, không chỉ kiểm một WHERE mẫu.
+**Pass criteria:** No runtime query returns rows outside verified tenant/object bounds, and requests lacking trusted context fail closed. **Test the full policy**, not just one sample WHERE clause.
 
-### Bài lab 3 — So sánh PDP và query
+### Lab 3 — Compare PDP and query results
 
-Xây một reference policy `decideDocumentRead` ở mục 22 và chạy nó trên toàn bộ fixture. So sánh tập ID được Permit với kết quả SQL/ORM `listAuthorizedDocuments`. Thay đổi owner, grant status, role, tenant, classification, soft-delete và expiry; **mọi sai lệch phải được giải thích hoặc sửa**, không bỏ qua vì “query nhanh hơn”.
+Implement the reference `decideDocumentRead` policy from section 22 and run it across your entire fixture set. Compare the set of Permitted IDs with the SQL/ORM `listAuthorizedDocuments` results. Vary ownership, grant status, roles, tenants, classification, soft deletion, and expiration; **every discrepancy must be explained or fixed**, never ignored because "the query is faster."
 
-## 39. Checklist code review Query authorization
+## 39. Query authorization code review checklist
 
-- [ ] Query nhận principal/tenant đã được server xác minh, không tin actor/role/tenant từ client.
-- [ ] Mỗi operation có canonical action: read, list, search, count, aggregate, export, update, delete, approve.
-- [ ] Function/API scope chỉ cho gọi action; **không tự mở mọi row**.
-- [ ] Row set được giới hạn bằng tenant, active membership và object relation/ownership/ACL/ReBAC.
-- [ ] ABAC (classification/status/purpose/step-up/time/case) được áp đúng cho từng action.
-- [ ] Explicit deny/deny precedence được xét; PIP lỗi không biến thành “không có deny”.
-- [ ] Các nguồn grant OR nằm sau **common mandatory gates** để không bypass tenant/role.
-- [ ] Không dùng ID-only SELECT/UPDATE/DELETE trên bảng nhiều tenant khi policy đòi kiểm tenant.
-- [ ] Query dùng parameter binding; không nối raw user values/identifiers vào SQL.
-- [ ] Filter/sort/field/aggregation keys đi qua allowlist và field-level policy.
-- [ ] Client filter chỉ thu hẹp authorized set, không mở rộng scope.
-- [ ] **Authorization trước count, GROUP BY, facets, search suggestions, snippets và pagination**.
-- [ ] Count và items dùng cùng authorization source/predicate, có consistency contract rõ.
-- [ ] Không post-filter ở browser hoặc lấy page toàn hệ thống rồi lọc ở client.
-- [ ] Nếu backend post-filter phức tạp, không để total/facets/metadata leak và xử lý pagination đúng.
-- [ ] JOIN child/parent theo composite tenant keys và kiểm thêm quyền trên child/field nếu có.
-- [ ] Không dùng `SELECT *` hoặc serialize raw ORM entity tới client/service ít quyền.
-- [ ] Field mới trong schema không mặc định được thêm vào DTO/query response.
-- [ ] Query predicate/sort/group trên restricted field được xem là hoạt động truy cập cần policy.
-- [ ] Search index, cache và materialized authorized set có TTL/version/invalidation khi revoke.
-- [ ] RLS `ENABLE`/`FORCE` được cấu hình đúng; runtime role không superuser/BYPASSRLS.
-- [ ] RLS policy `USING` và `WITH CHECK` đúng command, không permissive OR quá rộng.
-- [ ] RLS context được gắn transaction-local theo verified actor/tenant trên đúng connection.
-- [ ] Pool/retry/rollback/concurrency tests không cho rò context giữa user/tenant.
-- [ ] Untrusted user không thể tự chạy raw SQL/`SET app.actor_id` để giả policy context.
-- [ ] Views, SECURITY DEFINER, DB ownership, EXECUTE privileges và `search_path` đã được review.
-- [ ] UPDATE/DELETE có function permission và conditional tenant/owner/status/version checks.
-- [ ] INSERT không tin owner/tenant/project từ body, có default/validation và policy phù hợp.
-- [ ] Content patch có field allowlist; owner transfer/approve/delete là action riêng.
-- [ ] Bulk query/mutation kiểm từng item, không reuse một Permit cho cả batch.
-- [ ] 0 rows affected không bị báo 2xx thành công sai; audit outcome phản ánh transaction.
-- [ ] RLS/SQL predicate không phải cách duy nhất với policy có external IAM/ABAC phức tạp.
-- [ ] Database role và service account không được dùng làm quyền business của user.
-- [ ] REST, GraphQL, gRPC, report, export, worker và internal query đều dùng data access policy.
-- [ ] Cursor/pagination token không được dùng làm quyền, có binding/integrity/freshness.
-- [ ] Query response cache không lẫn actor/tenant/field/policy; response sensitive được bảo vệ.
-- [ ] PIP/PDP/DB lỗi, token không hợp lệ, scope thiếu đều fail closed, không query all.
-- [ ] Audit ghi actor, action, tenant, policy, scope, decision và execution outcome.
-- [ ] Không log raw tokens, secrets, restricted payload hoặc SQL bind values nhạy cảm.
-- [ ] Unit tests phủ actor, role, tenant, ownership, grant, classification và explicit deny.
-- [ ] Integration tests phủ real DB role/RLS/pool, list/count/facets/search/joins/DTO.
-- [ ] Property-based test so sánh kết quả query với reference PDP trên nhiều fixtures.
-- [ ] Negative tests kiểm cross-tenant, IDOR, wrong action, stale grant, cache và TOCTOU.
-- [ ] Assertions kiểm **DB, queue, export, storage, response, count, cache và audit**, không chỉ HTTP status.
+- [ ] Queries receive server-verified principal/tenant, never trusting client-supplied actor/role/tenant.
+- [ ] Every operation maps to a canonical action: read, list, search, count, aggregate, export, update, delete, approve.
+- [ ] Function/API scope permits invoking the action only; **it does not unlock every row**.
+- [ ] Row sets are bounded by tenant, active membership, and object relations/ownership/ACL/ReBAC.
+- [ ] ABAC (classification/status/purpose/step-up/time/case) applied accurately per action.
+- [ ] Explicit deny / deny precedence evaluated; PIP errors never become "no deny."
+- [ ] OR grant branches sit inside **common mandatory gates** so tenant/role cannot be bypassed.
+- [ ] No ID-only SELECT/UPDATE/DELETE on multi-tenant tables when policy requires tenant checks.
+- [ ] Queries use parameter binding; no raw user values or identifiers concatenated into SQL.
+- [ ] Filter, sort, field, and aggregation keys pass allowlists and field-level policies.
+- [ ] Client filters only narrow the authorized set, never widen scope.
+- [ ] **Authorization runs before count, GROUP BY, facets, search suggestions, snippets, and pagination**.
+- [ ] Counts and items use the same authorization source/predicate with a clear consistency contract.
+- [ ] No post-filtering in browsers or fetching system-wide pages to filter on the client.
+- [ ] If complex backend post-filtering is used, totals/facets/metadata never leak and pagination stays accurate.
+- [ ] Child/parent JOINs use composite tenant keys and check child/field permissions when present.
+- [ ] No `SELECT *` or raw ORM entity serialization to low-privilege clients/services.
+- [ ] New schema fields are not added to DTOs/query responses by default.
+- [ ] Query predicates, sorts, and groupings on restricted fields are treated as policy-gated access.
+- [ ] Search indexes, caches, and materialized authorized sets enforce TTLs, versions, and revocation invalidation.
+- [ ] RLS `ENABLE`/`FORCE` configured properly; runtime role is not superuser or `BYPASSRLS`.
+- [ ] RLS `USING` and `WITH CHECK` policies match commands without overly broad permissive ORs.
+- [ ] RLS context bound transaction-locally from verified actor/tenant on the exact connection.
+- [ ] Pool, retry, rollback, and concurrency tests confirm zero context leaks across users/tenants.
+- [ ] Untrusted users cannot run raw SQL / `SET app.actor_id` to spoof policy context.
+- [ ] Views, `SECURITY DEFINER`, DB ownership, `EXECUTE` grants, and `search_path` reviewed.
+- [ ] UPDATE/DELETE enforce function permissions and conditional tenant/owner/status/version checks.
+- [ ] INSERT ignores body owner/tenant/project, enforcing defaults, validation, and policy.
+- [ ] Content patches use field allowlists; ownership transfer/approve/delete are separate actions.
+- [ ] Bulk queries/mutations check each item individually rather than reusing one Permit per batch.
+- [ ] 0 affected rows never falsely report 2xx success; audit outcomes reflect actual transactions.
+- [ ] RLS/SQL predicates are not the sole approach when complex external IAM/ABAC applies.
+- [ ] Database roles and service accounts are never substituted for user business permissions.
+- [ ] REST, GraphQL, gRPC, reports, exports, workers, and internal queries all enforce data access policies.
+- [ ] Cursors/pagination tokens are never treated as authority, and carry binding, integrity, and freshness.
+- [ ] Query response caches never mix actors, tenants, fields, or policies; sensitive responses protected.
+- [ ] PIP/PDP/DB errors, invalid tokens, and missing scopes fail closed rather than querying all rows.
+- [ ] Audits log actor, action, tenant, policy, scope, decision, and execution outcome.
+- [ ] Raw tokens, secrets, restricted payloads, and sensitive SQL bind values are never logged.
+- [ ] Unit tests cover actor, role, tenant, ownership, grants, classification, and explicit denies.
+- [ ] Integration tests cover real DB roles/RLS/pools, list/count/facets/search/joins/DTOs.
+- [ ] Property-based tests compare query outputs against a reference PDP over diverse fixtures.
+- [ ] Negative tests cover cross-tenant access, IDOR, wrong actions, stale grants, caching, and TOCTOU.
+- [ ] Assertions inspect **DB, queues, exports, storage, responses, counts, caches, and audits**, not just HTTP status.
 
-## 40. Ghi nhớ
+## 40. Key takeaways
 
-**Query authorization là kiểm soát tập hàng, trường dữ liệu và kết quả suy ra mà một chủ thể được phép truy vấn trong một ngữ cảnh cụ thể.** Authentication xác minh actor, input validation và prepared statements bảo vệ đầu vào/cấu trúc SQL, nhưng **không tự giới hạn quyền đọc/ghi object**. Mọi API list, detail, search, count, aggregate, JOIN, pagination, export và mutation cần một **authorized relation** dựa trên subject–action–resource–context, kết hợp RBAC, ABAC, ownership/ACL/ReBAC, tenant, field-level và các explicit denies. Đưa **predicate quyền vào trước lọc/paginate/count** hoặc dùng cơ chế tương đương có cùng semantics, tránh chỉ che dữ liệu ở UI hay lọc sau query. PostgreSQL RLS, `USING`/`WITH CHECK`, composite tenant keys, transaction-local context và conditional DML là các lớp phòng vệ quan trọng nhưng có giới hạn về DB role, policy combination, connection pool và external authority. Khi không xác minh được quyền hoặc dữ kiện thay đổi, phải **deny by default / fail closed**, chống TOCTOU và kiểm chứng rằng **không có row, field, aggregate hay side effect nào vượt quyền**.
-
-
-
-
-
-
-
+**Query authorization controls the exact set of rows, fields, and derived results a subject is allowed to query in a specific context.** Authentication verifies the actor, while input validation and prepared statements protect input formats and SQL structure, yet **do not by themselves restrict object read/write access**. Every list, detail, search, count, aggregate, JOIN, pagination, export, and mutation API requires an **authorized relation** grounded in subject–action–resource–context, combining RBAC, ABAC, ownership/ACL/ReBAC, tenant boundaries, field-level rules, and explicit denies. Push **authorization predicates before filtering, pagination, and counting** or use semantically equivalent mechanisms, avoiding UI-only hiding or post-query filtering. PostgreSQL RLS, `USING`/`WITH CHECK`, composite tenant keys, transaction-local context, and conditional DML are vital defense layers, yet remain bounded by DB roles, policy composition, connection pooling, and external authority. Whenever permissions cannot be verified or facts change, **deny by default / fail closed**, defend against TOCTOU, and verify **zero unauthorized rows, fields, aggregates, or side effects escape**.

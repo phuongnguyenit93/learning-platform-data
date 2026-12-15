@@ -1,150 +1,150 @@
-# Request signing — Ký request để xác thực nguồn gửi và bảo vệ tính toàn vẹn API
+# Request signing — Signing requests to authenticate the sender and protect API integrity
 
-> **Chương:** Authentication trong API  
-> **Chủ đề:** Request signing  
-> **Phạm vi:** Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này trình bày cách ký request HTTP bằng HMAC hoặc chữ ký bất đối xứng để xác minh nguồn gửi và phát hiện nội dung bị thay đổi; đồng thời giải thích canonicalization, body digest, timestamp, nonce, replay protection, quản lý khóa và ranh giới giữa authentication với authorization.
+> **Chapter:** API Authentication  
+> **Topic:** Request signing  
+> **Scope:** Lesson in the SECURITY_AUTHENTICATION_FUNDAMENTALS module covering identity verification principles from credentials, passwords, MFA, passkeys, and certificates through tokens, sessions, identity federation, and account recovery. This lesson presents how to sign HTTP requests using HMAC or asymmetric signatures to verify the sender and detect tampering; it also explains canonicalization, body digests, timestamps, nonces, replay protection, key management, and the boundary between authentication and authorization.
 
-## 1. Request signing là gì?
+## 1. What is request signing?
 
-**Request signing (ký request)** là cơ chế dùng khóa mật mã để tạo bằng chứng gắn với nội dung của một request. Server xác minh chữ ký để kiểm tra request được tạo bởi bên kiểm soát khóa tương ứng và các thành phần đã ký không bị thay đổi trên đường truyền.
+**Request signing** is a mechanism that uses cryptographic keys to generate proof bound to the contents of a request. The server verifies the signature to check that the request was created by a party controlling the corresponding key and that the signed components were not altered in transit.
 
-Ví dụ, dịch vụ order cần gửi lệnh cập nhật trạng thái đơn hàng tới fulfillment API. Client ký method, đường dẫn, một số header quan trọng, digest của body và thông tin thời gian/nonce. Server tái tạo đúng biểu diễn đã thỏa thuận rồi xác minh chữ ký. Nếu body hoặc path bị thay đổi sau khi ký, chữ ký không còn khớp.
+For example, an order service needs to send an order status update command to a fulfillment API. The client signs the method, path, critical headers, body digest, and timestamp/nonce metadata. The server reconstructs the exact agreed representation and verifies the signature. If the body or path was altered after signing, the signature no longer matches.
 
-Request signing thường được dùng trong:
-- API giữa các service hoặc workload;
-- webhook từ nhà cung cấp tới hệ thống nội bộ;
-- API tài chính hoặc hệ thống cần bảo vệ tính toàn vẹn request;
-- thiết bị hoặc agent gửi dữ liệu tới backend;
-- giao thức tích hợp cần xác minh nguồn gửi ngoài TLS.
+Request signing is commonly used in:
+- service-to-service or workload APIs;
+- webhooks sent from providers to internal systems;
+- financial APIs or systems requiring request integrity protection;
+- devices or agents transmitting data to backends;
+- integration protocols needing sender verification beyond TLS.
 
-Ký request không tự mã hóa nội dung. Nó cũng không tự cấp quyền cho mọi hành động. Sau khi chữ ký hợp lệ, server vẫn phải xác định principal, kiểm tra trạng thái key/client, authorization, tenant và business rules.
+Signing a request does not encrypt its contents. Nor does it grant permission for every action. Even after a valid signature is verified, the server must still identify the principal, check key/client status, enforce authorization, verify tenant boundaries, and apply business rules.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích mục tiêu và giới hạn của request signing.
-2. Phân biệt HMAC với chữ ký số bất đối xứng.
-3. Xác định những thành phần HTTP cần được ký.
-4. Thiết kế canonical request có biểu diễn byte nhất quán.
-5. Ràng buộc body bằng digest và bảo vệ header quan trọng.
-6. Chống replay bằng timestamp, nonce và lưu trạng thái đã dùng.
-7. Quản lý key ID, secret, public key, rotation và revocation.
-8. Xử lý proxy, header trùng, URL normalization và body transformation.
-9. Phân biệt request authentication với authorization, TLS và OAuth.
-10. Kiểm thử request signing trước sửa đổi, replay và lỗi canonicalization.
+1. Explain the goals and limitations of request signing.
+2. Distinguish HMAC from asymmetric digital signatures.
+3. Identify which HTTP components need to be signed.
+4. Design a canonical request with a consistent byte representation.
+5. Bind the body using a digest and protect critical headers.
+6. Prevent replay using timestamps, nonces, and consumed-state storage.
+7. Manage key IDs, secrets, public keys, rotation, and revocation.
+8. Handle proxies, duplicate headers, URL normalization, and body transformations.
+9. Distinguish request authentication from authorization, TLS, and OAuth.
+10. Test request signing against tampering, replay, and canonicalization bugs.
 
-## 2. Request signing giải quyết vấn đề gì?
+## 2. What problems does request signing solve?
 
-TLS bảo vệ kết nối giữa hai đầu TLS, nhưng request có thể đi qua nhiều proxy, gateway, queue hoặc hệ thống trung gian. Một số API cần bằng chứng mật mã gắn trực tiếp với request để:
-- xác minh client đang kiểm soát khóa đã đăng ký;
-- phát hiện method, URI, header hoặc body bị thay đổi;
-- xác định request thuộc key/client nào;
-- phát hiện request cũ bị gửi lại;
-- hỗ trợ xác minh webhook mà không cần tin IP nguồn;
-- bảo vệ thông điệp khi được lưu chuyển qua hạ tầng trung gian theo protocol.
+TLS protects the connection between two TLS endpoints, but a request may traverse multiple proxies, gateways, queues, or intermediaries. Some APIs need cryptographic proof attached directly to the request to:
+- verify the client controls a registered key;
+- detect modifications to method, URI, headers, or body;
+- identify which key/client a request belongs to;
+- detect replayed older requests;
+- verify webhooks without relying on source IP addresses;
+- protect messages transported through intermediate infrastructure per protocol.
 
-Ví dụ, webhook provider gửi event tới merchant. Merchant không nên chỉ tin request vì nó đến từ IP đã biết hoặc chứa một header tên X-Provider. Provider có thể ký body và timestamp bằng secret đã chia sẻ. Merchant xác minh chữ ký trên raw body theo quy tắc provider công bố.
+For instance, a webhook provider sends an event to a merchant. The merchant should not trust the request merely because it arrived from a known IP or carries a header named `X-Provider`. The provider can sign the body and timestamp with a shared secret. The merchant verifies the signature over the raw body according to the provider's published specification.
 
-Request signing đặc biệt hữu ích khi client và server cần xác minh tính toàn vẹn ở lớp ứng dụng. Tuy nhiên, nó chỉ bảo vệ những thành phần thực sự nằm trong signature input. Nếu client ký body nhưng không ký path hoặc method, attacker có thể thử chuyển request đã ký sang endpoint khác nếu server không có kiểm soát bổ sung.
+Request signing is particularly useful when client and server need application-layer integrity verification. However, it protects only the components actually included in the signature input. If a client signs the body without signing path or method, an attacker could attempt to replay the signed request against a different endpoint unless additional server checks exist.
 
-## 3. Authentication, integrity và authorization
+## 3. Authentication, integrity, and authorization
 
-Ba mục tiêu cần tách biệt:
+Three goals must remain distinct:
 
-| Mục tiêu | Câu hỏi | Cơ chế |
+| Goal | Question | Mechanism |
 | --- | --- | --- |
-| **Authentication** | Ai đang gửi request hoặc kiểm soát key? | HMAC hoặc chữ ký số hợp lệ gắn với key đã đăng ký |
-| **Integrity** | Nội dung đã ký có bị thay đổi không? | Xác minh MAC/chữ ký trên canonical request |
-| **Authorization** | Principal có được phép thực hiện action trên resource này không? | Scope, role, policy, tenant và business rules |
+| **Authentication** | Who sent the request or controls the key? | Valid HMAC or digital signature bound to a registered key |
+| **Integrity** | Was the signed content modified? | Verifying MAC/signature over the canonical request |
+| **Authorization** | Is the principal permitted to perform the action on this resource? | Scope, role, policy, tenant, and business rules |
 
-Một chữ ký hợp lệ không có nghĩa request được phép. Client có thể sở hữu key hợp lệ nhưng chỉ được đọc inventory; chữ ký trên request xóa inventory vẫn phải bị authorization từ chối.
+A valid signature does not mean the request is permitted. A client may hold a valid key authorized only to read inventory; a signed request to delete inventory must still be rejected by authorization.
 
-Tương tự, chữ ký không chứng minh request an toàn về mặt nghiệp vụ. Server vẫn phải kiểm tra số tiền, trạng thái đơn hàng, ownership và các ràng buộc domain.
+Similarly, a signature does not prove the request is valid under business logic. The server must still validate amounts, order states, ownership, and domain constraints.
 
-## 4. HMAC và chữ ký bất đối xứng
+## 4. HMAC and asymmetric signatures
 
-Có hai nhóm cơ chế phổ biến.
+Two main families of mechanisms exist.
 
-| Cơ chế | Khóa ký | Khóa xác minh | Đặc điểm |
+| Mechanism | Signing key | Verification key | Characteristics |
 | --- | --- | --- | --- |
-| **HMAC** | Shared secret | Cùng shared secret | Hai bên có cùng khả năng tạo và xác minh MAC |
-| **Digital signature** | Private key | Public key | Chỉ bên giữ private key ký; nhiều verifier có thể xác minh bằng public key |
+| **HMAC** | Shared secret | Same shared secret | Both parties can both create and verify MACs |
+| **Digital signature** | Private key | Public key | Only the private-key holder signs; multiple verifiers can verify using the public key |
 
 ### HMAC
 
-HMAC kết hợp secret key với hash function để tạo message authentication code. Ví dụ:
+HMAC combines a secret key with a hash function to produce a message authentication code. Example:
 
 ~~~text
 signature = HMAC-SHA-256(secretKey, canonicalRequest)
 ~~~
 
-Server tính lại HMAC với cùng secret rồi so sánh bằng phép so sánh constant-time phù hợp. Không dùng hash thuần như SHA-256(secret || message) thay cho HMAC; HMAC được thiết kế cho mục đích message authentication.
+The server recomputes the HMAC using the same secret and compares it via an appropriate constant-time comparison. Never use a raw hash such as `SHA-256(secret || message)` in place of HMAC; HMAC is specifically constructed for message authentication.
 
-Ưu điểm:
-- nhanh và dễ triển khai;
-- phù hợp giữa hai hệ thống có kênh phân phối secret an toàn;
-- không cần PKI hoặc certificate cho từng client.
+Strengths:
+- fast and straightforward to implement;
+- fits two systems with a secure secret distribution channel;
+- avoids per-client PKI or certificates.
 
-Giới hạn:
-- cả signer và verifier đều giữ secret có khả năng tạo chữ ký;
-- nếu nhiều service cùng biết một secret, không thể phân biệt service nào đã tạo một MAC;
-- secret bị lộ có thể cho phép giả mạo request cho tới khi key bị revoke/rotate.
+Limitations:
+- both signer and verifier hold the secret capable of producing signatures;
+- if multiple services share a secret, you cannot distinguish which service produced a MAC;
+- secret leakage allows request forgery until the key is revoked/rotated.
 
-### Chữ ký bất đối xứng
+### Asymmetric signatures
 
-Client ký bằng private key; server xác minh bằng public key. Ví dụ có thể dùng Ed25519 hoặc thuật toán chữ ký được hệ thống và tiêu chuẩn chấp nhận.
+The client signs with a private key; the server verifies with a public key. For example, Ed25519 or another signature algorithm approved by the system and standards may be used.
 
-Ưu điểm:
-- verifier không cần giữ private signing key;
-- có thể phân phối public key tới nhiều resource server;
-- dễ tách vai trò phát hành và xác minh.
+Strengths:
+- verifiers do not need to hold private signing keys;
+- public keys can be distributed to multiple resource servers;
+- cleanly separates issuing/signing and verifying roles.
 
-Giới hạn:
-- cần quản trị private key, public key, algorithm và key rotation;
-- chi phí tính toán và kích thước chữ ký có thể cao hơn HMAC;
-- chữ ký hợp lệ vẫn không chứng minh private key chưa bị lạm dụng bởi malware trong workload.
+Limitations:
+- requires managing private keys, public keys, algorithms, and key rotation;
+- computational cost and signature size may be higher than HMAC;
+- a valid signature still does not prove the private key has not been misused by malware inside the workload.
 
-Chọn thuật toán theo profile được hỗ trợ và thư viện đã được kiểm chứng. Không cho client tự chọn thuật toán tùy ý trong mỗi request.
+Choose algorithms according to supported profiles and vetted libraries. Never allow the client to arbitrarily select the algorithm per request.
 
-## 5. Chọn mô hình khóa theo trust boundary
+## 5. Choosing a key model based on trust boundaries
 
-HMAC phù hợp khi hai bên có thể bảo vệ shared secret và việc cả hai bên đều có khả năng ký là chấp nhận được. Chữ ký bất đối xứng phù hợp khi nhiều server cần xác minh nhưng không nên có quyền tạo chữ ký.
+HMAC fits when both parties can protect a shared secret and mutual signing capability is acceptable. Asymmetric signatures fit when multiple servers must verify requests without having the ability to forge signatures.
 
-Ví dụ:
+Examples:
 
-| Mô hình | Gợi ý |
+| Model | Recommendation |
 | --- | --- |
-| Một client gọi một API nội bộ | HMAC với secret riêng cho client, nếu secret storage được bảo vệ |
-| Nhiều API gateway cần xác minh cùng signer | Chữ ký bất đối xứng có thể giảm phân phối private key |
-| Webhook provider gửi event | Theo cơ chế signing chính thức của provider; thường HMAC hoặc public-key signature |
-| Nhiều tenant/client độc lập | Key riêng cho từng client/tenant, mapping rõ trong registry |
-| Workload trên cloud | Cân nhắc workload identity và key ngắn hạn/thay vì secret tĩnh |
+| Single client calling an internal API | HMAC with a per-client secret, if secret storage is protected |
+| Multiple API gateways verifying the same signer | Asymmetric signatures can reduce private key distribution |
+| Webhook provider delivering events | Follow provider's official signing mechanism; typically HMAC or public-key signature |
+| Multiple independent tenants/clients | Dedicated key per client/tenant, explicitly mapped in a registry |
+| Cloud workloads | Consider workload identity and short-lived keys instead of static secrets |
 
-Không dùng chung một HMAC secret cho mọi client. Nếu key dùng chung, một client bị compromise có thể ký request dưới danh tính của client khác nếu server không có binding riêng.
+Never share a single HMAC secret across all clients. If a shared key is used, compromising one client enables signing requests as another client unless the server enforces separate bindings.
 
-## 6. Xác định signature input
+## 6. Defining signature inputs
 
-Chữ ký chỉ bảo vệ các thành phần nằm trong dữ liệu được ký. Một request signing contract cần định nghĩa rõ:
+A signature protects only the elements included in the signed data. A request signing contract must explicitly define:
 - HTTP method;
 - authority/host;
-- path và query;
+- path and query;
 - body digest;
-- các header có ý nghĩa bảo mật hoặc nghiệp vụ;
-- thời điểm tạo và thời điểm hết hạn;
-- nonce hoặc request identifier;
+- security- or business-relevant headers;
+- creation timestamp and expiration time;
+- nonce or request identifier;
 - key identifier;
-- algorithm/profile được cấu hình.
+- configured algorithm/profile.
 
-Không cần ký mọi header. Hãy chọn các thành phần có ảnh hưởng tới cách server định tuyến, diễn giải hoặc thực thi request. Nhưng các thành phần quan trọng như method, target URI và body thường phải được ràng buộc.
+You do not need to sign every header. Select the components that affect how the server routes, interprets, or executes the request. Critical components such as method, target URI, and body normally must be bound.
 
-Ví dụ, nếu chữ ký chỉ bao gồm body, attacker có thể thử gửi body đó tới endpoint khác. Nếu chỉ ký path mà không ký query, các tham số lọc, tenant hoặc transaction có thể bị thay đổi. Nếu không ký Content-Type, cùng bytes có thể bị diễn giải khác bởi middleware.
+For instance, if the signature covers only the body, an attacker can try sending that body to another endpoint. If only the path is signed without the query, filter, tenant, or transaction parameters can be altered. If `Content-Type` is unsigned, the same bytes may be interpreted differently by middleware.
 
-## 7. Canonical request: biểu diễn duy nhất để ký
+## 7. Canonical request: a single representation to sign
 
-**Canonical request** là biểu diễn chuẩn hóa của các thành phần request mà client và server cùng dùng để tạo và xác minh chữ ký. Hai bên phải tạo ra cùng một chuỗi byte cho cùng request hợp lệ.
+A **canonical request** is the normalized representation of request components that both client and server use to generate and verify signatures. Both sides must produce the exact same byte sequence for any valid request.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ~~~text
 HTTP-METHOD
@@ -160,144 +160,144 @@ NONCE
 KEY-ID
 ~~~
 
-Một hợp đồng canonicalization phải quy định:
-- encoding, thường là UTF-8 cho các trường văn bản;
-- cách viết method;
-- cách parse và chuẩn hóa authority/port;
-- path có percent-encoding được xử lý ra sao;
-- query parameter được sắp xếp hay giữ nguyên thứ tự;
-- duplicate parameter/header bị từ chối hay có quy tắc cụ thể;
-- whitespace được chuẩn hóa như thế nào;
-- header name có được lowercase không;
-- body digest tính trên bytes nào;
-- newline và dấu phân cách;
-- giá trị rỗng và trường thiếu được biểu diễn ra sao.
+A canonicalization contract must specify:
+- character encoding, typically UTF-8 for text fields;
+- method casing;
+- authority/port parsing and normalization;
+- how percent-encoding in paths is handled;
+- whether query parameters are sorted or order-preserved;
+- whether duplicate parameters/headers are rejected or merged by explicit rule;
+- how whitespace is normalized;
+- whether header names are lowercased;
+- which bytes the body digest is computed over;
+- newlines and delimiters;
+- how empty values and missing fields are represented.
 
-Không tự nghĩ ra canonicalization riêng một cách tùy tiện. Nếu client và server xử lý URI khác nhau, cùng một request có thể tạo canonical request khác nhau hoặc attacker khai thác parser discrepancy.
+Never invent custom canonicalization rules ad hoc. If client and server process URIs differently, identical requests can produce different canonical strings, or attackers can exploit parser discrepancies.
 
-## 8. Method, authority, path và query
+## 8. Method, authority, path, and query
 
 ### Method
 
-HTTP method cần được ký vì GET, POST, PUT, PATCH và DELETE có semantics khác nhau. Không để proxy hoặc middleware đổi method sau khi signature được xác minh mà không có cơ chế bảo toàn binding.
+The HTTP method must be signed because GET, POST, PUT, PATCH, and DELETE carry different semantics. Do not let proxies or middleware alter the method after signature verification without preserving the binding.
 
 ### Authority/Host
 
-Ký authority giúp ràng buộc request với host/resource server dự kiến. Phải xác định authority được lấy từ request line, HTTP/2 :authority, Host header hay external host đã cấu hình sau proxy. Client không được tự khai một giá trị rồi server tin mà không kiểm tra.
+Signing the authority binds the request to the intended host/resource server. You must define whether authority comes from the request line, HTTP/2 `:authority`, the `Host` header, or an external host configured behind proxies. Clients must not be allowed to self-assert a value that the server trusts unchecked.
 
-### Path và query
+### Path and query
 
-Path/query có thể bị biến đổi bởi:
+Paths and queries can be transformed by:
 - percent-encoding;
-- slash lặp;
-- dot-segment;
+- repeated slashes;
+- dot segments;
 - Unicode;
-- query parameter trùng;
-- thứ tự parameter;
-- dấu + và %20;
-- proxy rewrite;
-- trailing slash.
+- duplicate query parameters;
+- parameter ordering;
+- `+` vs. `%20`;
+- proxy rewrites;
+- trailing slashes.
 
-Contract cần chọn một biểu diễn duy nhất. Cách an toàn thường là dùng URL parser và quy tắc canonicalization đã được chuẩn hóa, từ chối dạng mơ hồ và xác minh trên cùng representation mà router thực sự dùng.
+The contract must pick a single representation. A safe approach is to use a standardized URL parser and canonicalization rules, reject ambiguous forms, and verify against the same representation that the router actually executes.
 
-## 9. Ký body bằng content digest
+## 9. Signing the body with a content digest
 
-Body có thể chứa dữ liệu quyết định như số tiền, người nhận, trạng thái đơn hàng hoặc payload webhook. Nếu body không được ràng buộc, attacker có thể thay đổi dữ liệu sau khi client ký các header khác.
+The body may carry decisive data such as monetary amounts, recipients, order states, or webhook payloads. If the body is unbound, an attacker can alter payload data after the client signs the headers.
 
-Một cách phổ biến là tính digest của raw body bytes:
+A common approach computes a digest over the raw body bytes:
 
 ~~~text
 contentDigest = SHA-256(rawBodyBytes)
 ~~~
 
-Digest được đưa vào canonical request hoặc được ký như một component riêng. Server tính lại digest từ body nhận được và so sánh.
+The digest is included in the canonical request or signed as a separate component. The server recomputes the digest from the received body and compares.
 
-Cần xác định:
-- digest tính trước hay sau content decoding;
-- có ký compressed bytes hay decoded representation;
-- charset và serialization;
-- streaming/chunked request được xử lý ra sao;
-- body rỗng được biểu diễn như thế nào;
-- giới hạn kích thước và xử lý request quá lớn.
+You must specify:
+- whether the digest is computed before or after content decoding;
+- whether compressed bytes or the decoded representation is signed;
+- charset and serialization;
+- how streaming/chunked requests are handled;
+- how an empty body is represented;
+- size limits and handling of oversized requests.
 
-Nếu proxy giải nén hoặc biến đổi body trước khi verifier chạy, digest có thể không khớp. Cần đặt verification tại boundary phù hợp hoặc thiết kế contract để cả hai phía dùng cùng bytes.
+If a proxy decompresses or transforms the body before the verifier runs, the digest will fail to match. Place verification at the appropriate boundary or design the contract so both parties operate on identical bytes.
 
-## 10. Ký các header quan trọng
+## 10. Signing critical headers
 
-Một số header có thể ảnh hưởng đến cách request được xử lý:
-- Content-Type;
-- Content-Digest;
-- Idempotency-Key;
-- X-Tenant-ID nếu được dùng trong routing và authorization;
-- header version hoặc transaction identifier;
-- các header ứng dụng có ý nghĩa bảo mật.
+Certain headers influence how a request is processed:
+- `Content-Type`;
+- `Content-Digest`;
+- `Idempotency-Key`;
+- `X-Tenant-ID` if used in routing and authorization;
+- version headers or transaction identifiers;
+- security-significant application headers.
 
-Không ký header chỉ vì nó tồn tại. Chọn component theo threat model và đảm bảo server dùng chính giá trị đã ký khi thực thi.
+Do not sign a header merely because it is present. Choose components per threat model and ensure the server uses the exact signed values during execution.
 
-Nếu tenant được lấy từ header, header đó cần được ký và vẫn phải được kiểm tra với membership/resource ownership. Chữ ký chỉ chứng minh client đã gửi giá trị đó; nó không chứng minh client được phép truy cập tenant đó.
+If tenant is taken from a header, that header must be signed and still checked against membership/resource ownership. A signature proves only that the client sent that value; it does not prove the client is authorized to access that tenant.
 
-### Duplicate header
+### Duplicate headers
 
-HTTP có thể có nhiều cách xử lý header trùng tùy server/proxy. Nếu signer ký một giá trị nhưng gateway gộp hoặc backend chọn giá trị khác, signature verification và business logic có thể nhìn thấy dữ liệu khác nhau.
+HTTP servers and proxies handle duplicate headers in varying ways. If the signer signs one value while the gateway merges them or the backend selects another, signature verification and business logic see different inputs.
 
-Đối với header nhạy cảm:
-- từ chối duplicate nếu contract không định nghĩa cách xử lý;
-- chuẩn hóa một lần tại ingress;
-- dùng cùng representation cho verifier và application;
-- kiểm thử qua toàn bộ proxy chain.
+For sensitive headers:
+- reject duplicates if the contract does not define handling rules;
+- normalize once at ingress;
+- feed the same representation to both verifier and application;
+- test across the full proxy chain.
 
-## 11. Timestamp và giới hạn tuổi request
+## 11. Timestamps and request age limits
 
-Timestamp giúp giới hạn thời gian một chữ ký có thể được replay. Client ký thời điểm tạo request; server kiểm tra request nằm trong cửa sổ thời gian được phép.
+Timestamps limit how long a signature may be replayed. The client signs the creation time; the server checks that the request falls within the permitted time window.
 
-Ví dụ:
-- created: thời điểm tạo request;
-- expires: thời điểm request signature hết hiệu lực;
-- max age: giới hạn do server cấu hình.
+Examples:
+- `created`: time when the request was generated;
+- `expires`: time when the request signature expires;
+- `max age`: server-configured maximum lifetime.
 
-Server cần:
-- dùng clock đồng bộ và xử lý clock skew có giới hạn;
-- từ chối timestamp quá cũ;
-- từ chối expiry đã qua;
-- giới hạn maximum lifetime;
-- không tin thời gian do client gửi ngoài phạm vi policy;
-- ghi nhận drift để vận hành.
+The server must:
+- use a synchronized clock with bounded clock skew;
+- reject overly old timestamps;
+- reject expired timestamps;
+- cap maximum lifetime;
+- ignore client-supplied times outside policy bounds;
+- log clock drift for operations.
 
-Timestamp một mình không chống replay. Attacker có thể gửi lại cùng request nhiều lần trong cửa sổ timestamp còn hợp lệ. Cần nonce hoặc cơ chế chống xử lý trùng.
+Timestamps alone do not prevent replay. An attacker can replay the same request multiple times within the valid timestamp window. You still need nonces or duplicate-execution defenses.
 
-## 12. Nonce và replay protection
+## 12. Nonces and replay protection
 
-**Replay attack** là việc attacker gửi lại một request đã ký hợp lệ. Chữ ký vẫn đúng vì nội dung không đổi; do đó verifier cần biết request đã được chấp nhận trước đó hay chưa.
+A **replay attack** occurs when an attacker re-sends an already validly signed request. Because the content is unchanged, the signature remains mathematically valid; therefore, the verifier must track whether the request was already accepted.
 
-Nonce là giá trị duy nhất cho từng request hoặc signing attempt. Client tạo nonce đủ ngẫu nhiên hoặc dùng request identifier duy nhất theo protocol, rồi đưa nonce vào signature input.
+A nonce is a unique value per request or signing attempt. The client generates a sufficiently random nonce or unique request identifier per protocol and includes it in the signature input.
 
-Server:
-1. xác minh chữ ký;
-2. kiểm tra timestamp/expiry;
-3. kiểm tra nonce chưa được sử dụng;
-4. ghi nhận nonce bằng thao tác atomic;
-5. chỉ tiếp tục xử lý khi nonce được tiêu thụ thành công.
+The server:
+1. verifies the signature;
+2. checks timestamp/expiry;
+3. checks that the nonce has not been used;
+4. records the nonce via an atomic operation;
+5. continues processing only if the nonce was consumed successfully.
 
-Nonce store cần có TTL tương ứng với cửa sổ chấp nhận request. Trong hệ thống nhiều instance, store phải dùng chung hoặc có cơ chế chống replay phân tán. Nếu mỗi instance có cache riêng, attacker có thể gửi cùng request tới hai instance khác nhau.
+The nonce store needs a TTL covering the request acceptance window. In multi-instance systems, the store must be shared or use distributed replay protection. If each instance maintains only a local cache, an attacker can replay the same request to two different instances.
 
-Không lưu nonce trước khi xác minh chữ ký nếu điều đó cho phép attacker gửi request giả để làm đầy cache hoặc chiếm nonce hợp lệ. Tuy nhiên, bước consume phải nguyên tử để hai request đồng thời không cùng vượt qua.
+Do not persist nonces before verifying the signature if doing so allows attackers to flood the cache or pre-claim valid nonces with forged requests. However, the consume step must be atomic so two concurrent requests cannot both succeed.
 
-## 13. Nonce, idempotency key và request ID khác nhau
+## 13. Nonce, idempotency key, and request ID are different
 
-| Giá trị | Mục đích | Hành vi khi retry |
+| Value | Purpose | Behavior on retry |
 | --- | --- | --- |
-| **Nonce** | Chống replay của cùng một signed request | Nonce đã dùng bị từ chối |
-| **Idempotency key** | Nhận diện cùng một thao tác nghiệp vụ khi client retry | Có thể trả lại kết quả đã lưu |
-| **Request ID** | Correlation/trace một lần gửi | Có thể dùng cho logging; không tự chống replay |
-| **Transaction ID** | Định danh đối tượng nghiệp vụ | Có thể tồn tại lâu và có nhiều request hợp lệ |
+| **Nonce** | Prevents replay of the same signed request | Previously used nonce is rejected |
+| **Idempotency key** | Identifies the same business operation on client retry | May return the stored result |
+| **Request ID** | Correlation/tracing for a single transmission | Used for logging; does not prevent replay |
+| **Transaction ID** | Identifies a business entity | May be long-lived with multiple valid requests |
 
-Một retry hợp lệ có thể cần nonce mới nhưng giữ nguyên idempotency key. Server nhận nonce mới, xác minh chữ ký, rồi dùng idempotency key để trả kết quả nghiệp vụ đã lưu thay vì thực hiện side effect lần hai.
+A valid retry may require a fresh nonce while keeping the same idempotency key. The server accepts the new nonce, verifies the signature, and then uses the idempotency key to return the stored business result instead of executing side effects a second time.
 
-Không dùng idempotency key thay nonce nếu protocol yêu cầu mỗi request signature chỉ được chấp nhận một lần. Cũng không dùng timestamp làm request ID.
+Do not substitute an idempotency key for a nonce if the protocol requires each request signature to be accepted only once. Nor should a timestamp be used as a request ID.
 
 ## 14. HMAC request signing flow
 
-Một flow HMAC khái niệm:
+Conceptual HMAC flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -319,11 +319,11 @@ sequenceDiagram
     S-->>C: API response
 ~~~
 
-Client và server phải dùng cùng canonicalization contract, key version, hash algorithm và encoding. Server cần lấy key từ registry theo key ID; không để client gửi secret hoặc public key tùy ý rồi verifier tin nó.
+Client and server must share the exact canonicalization contract, key version, hash algorithm, and encoding. The server must retrieve keys from its registry by key ID; never let the client send an arbitrary secret or public key and have the verifier trust it.
 
-## 15. Header signing minh họa
+## 15. Illustrative signing headers
 
-Một custom protocol có thể truyền thông tin như sau:
+A custom protocol might carry signing metadata as follows:
 
 ~~~http
 POST /v1/orders/ord-42/confirm?source=mobile HTTP/1.1
@@ -339,200 +339,200 @@ X-Signature: <base64url-signature>
 {"orderId":"ord-42","decision":"confirm"}
 ~~~
 
-Đây là ví dụ minh họa một protocol riêng, không phải cú pháp chuẩn bắt buộc. Contract phải định nghĩa chính xác:
-- trường nào được ký;
-- cách tính Content-Digest;
+This illustrates a custom protocol structure, not a mandatory standard syntax. The contract must specify precisely:
+- which fields are signed;
+- how `Content-Digest` is computed;
 - canonical request bytes;
-- algorithm và key ID;
+- algorithm and key ID;
 - timestamp window;
-- nonce store và replay behavior;
+- nonce store and replay behavior;
 - response/error semantics;
-- key rotation và revocation.
+- key rotation and revocation.
 
-Không chỉ thêm một header X-Signature rồi coi request đã an toàn. Nếu verifier và client không có specification đầy đủ, mỗi implementation có thể hiểu khác nhau.
+Simply adding an `X-Signature` header does not make a request secure. Without a complete specification shared by verifier and client, implementations will diverge.
 
-## 16. HTTP Message Signatures và chuẩn hóa giao thức
+## 16. HTTP Message Signatures and protocol standardization
 
-Nếu cần interoperable HTTP signing, cân nhắc dùng chuẩn **HTTP Message Signatures (RFC 9421)** cùng thư viện phù hợp. Chuẩn này định nghĩa cách chọn và biểu diễn các message component được ký, cùng signature parameters như key identifier, creation/expiry và nonce.
+When interoperable HTTP signing is needed, consider using **HTTP Message Signatures (RFC 9421)** with a suitable library. This standard defines how to select and represent signed message components alongside signature parameters such as key identifier, creation/expiry times, and nonce.
 
-Body digest có thể được biểu diễn bằng cơ chế digest riêng theo chuẩn tương ứng; cần kiểm tra đúng profile đang triển khai và thứ tự xử lý. Không tự giả định rằng ký một số header đã tự động bảo vệ body.
+Body digests can be represented using the corresponding digest specification; verify your deployed profile and processing order. Never assume signing a handful of headers automatically protects the body.
 
-Lợi ích của chuẩn:
-- giảm khác biệt canonicalization giữa client và server;
-- có mô hình component/parameter rõ;
-- dễ tích hợp nhiều implementation hơn;
-- có cơ sở để review và kiểm thử.
+Benefits of a standard:
+- reduces canonicalization discrepancies between client and server;
+- provides an explicit component/parameter model;
+- improves interoperability across implementations;
+- establishes a solid baseline for review and testing.
 
-Dù dùng chuẩn, triển khai vẫn phải chọn component đúng, quản lý key, chống replay, xác minh identity và authorization. Chuẩn hóa chữ ký không thay thế threat model.
+Even when adopting a standard, implementations must select the right components, manage keys, prevent replay, and enforce identity verification and authorization. Signature standardization does not replace threat modeling.
 
-## 17. HMAC verification an toàn
+## 17. Secure HMAC verification
 
-Khi server xác minh HMAC:
-- resolve key ID từ registry tin cậy;
-- kiểm tra key active, đúng client và đúng environment;
-- dựng canonical request từ request thực tế;
-- tính lại body digest;
-- tính HMAC với thuật toán được cấu hình;
-- so sánh bằng constant-time comparison;
-- kiểm tra timestamp, expiry và nonce;
-- chỉ sau đó gắn request với principal và chạy authorization.
+When the server verifies an HMAC:
+- resolve the key ID from a trusted registry;
+- verify the key is active, matches the client, and matches the environment;
+- construct the canonical request from the actual received request;
+- recompute the body digest;
+- compute the HMAC using the configured algorithm;
+- compare using constant-time comparison;
+- verify timestamp, expiry, and nonce;
+- only then bind the request to the principal and execute authorization.
 
-Không dùng string equality thông thường nếu nó có thể tạo timing leak về MAC. Dùng primitive constant-time của thư viện mật mã.
+Never use standard string equality if it can leak timing information about the MAC. Use constant-time comparison primitives from your cryptography library.
 
-Không chấp nhận algorithm do request tự khai mà không kiểm tra allowlist. Key ID chỉ là selector, không phải bằng chứng xác thực; server phải map nó tới key đã đăng ký và policy.
+Never accept a request-declared algorithm without checking an allowlist. Key ID is merely a selector, not authentication proof; the server must map it to a registered key and policy.
 
-## 18. Chữ ký bất đối xứng và public-key verification
+## 18. Asymmetric signatures and public-key verification
 
-Với chữ ký số:
-- client tạo canonical request;
-- ký bằng private key;
-- gửi key ID và signature;
-- server lấy public key từ registry/JWKS/PKI tin cậy;
-- xác minh chữ ký và các request constraints.
+For digital signatures:
+- client constructs the canonical request;
+- signs using its private key;
+- sends key ID and signature;
+- server fetches the public key from a trusted registry/JWKS/PKI;
+- verifies the signature and request constraints.
 
-Public key không cần bí mật, nhưng nguồn và mapping của nó phải tin cậy. Không tải public key từ URL do request cung cấp. Khi key rotate, server có thể chấp nhận public key cũ trong overlap window ngắn để không làm gián đoạn request hợp lệ, rồi thu hồi theo lịch.
+Public keys need not be confidential, yet their source and mapping must be trusted. Never download public keys from URLs supplied by the request. During key rotation, the server can accept the old public key across a brief overlap window to avoid disrupting valid requests, then retire it on schedule.
 
-Chữ ký bất đối xứng giúp verifier không thể tự tạo chữ ký client. Nhưng nếu server có thể sửa request trước khi xác minh hoặc application dùng giá trị khác với giá trị đã ký, integrity vẫn bị phá vỡ ở tầng xử lý.
+Asymmetric signatures prevent verifiers from forging client signatures. However, if a server modifies the request prior to verification or the application acts on different values than those signed, integrity is still broken at the processing layer.
 
-## 19. Key ID, key registry và vòng đời khóa
+## 19. Key ID, key registry, and key lifecycle
 
-Key ID là định danh công khai dùng để tìm key record. Nó không phải secret.
+A key ID is a public identifier used to locate a key record. It is not a secret.
 
-Key registry nên lưu:
-- key ID và client/principal;
-- loại key (HMAC, public key, certificate);
-- algorithm được phép;
-- môi trường, tenant và audience/scope liên quan;
-- thời điểm tạo, activate, expiry và revoke;
-- trạng thái active/disabled/compromised;
-- owner và contact;
-- version và rotation metadata.
+A key registry should store:
+- key ID and client/principal;
+- key type (HMAC, public key, certificate);
+- permitted algorithms;
+- environment, tenant, and associated audience/scopes;
+- creation, activation, expiration, and revocation timestamps;
+- status (active/disabled/compromised);
+- owner and contact;
+- version and rotation metadata.
 
 Key lifecycle:
-1. tạo key bằng CSPRNG hoặc hệ thống key management;
-2. đăng ký public key hoặc phân phối secret qua secure channel;
-3. xác minh client possession khi enrollment nếu cần;
-4. activate sau approval;
-5. monitor usage và expiry;
-6. rotate theo lịch hoặc khi có dấu hiệu compromise;
-7. revoke key cũ;
-8. lưu audit metadata theo retention, không lưu secret plaintext trong log.
+1. generate key via CSPRNG or key management system;
+2. register public key or distribute secret via a secure channel;
+3. verify client possession at enrollment if required;
+4. activate after approval;
+5. monitor usage and expiration;
+6. rotate on schedule or upon signs of compromise;
+7. revoke old keys;
+8. retain audit metadata per retention policy without logging plaintext secrets.
 
-Mỗi client nên có key riêng. Không dùng một key chung cho nhiều tenant, service hoặc môi trường có trust boundary khác nhau.
+Each client should have its own key. Never reuse one key across tenants, services, or environments with distinct trust boundaries.
 
-## 20. Secret storage và private-key protection
+## 20. Secret storage and private-key protection
 
-Với HMAC:
-- lưu secret trong secret manager/HSM hoặc hệ thống quản lý secret phù hợp;
-- chỉ workload cần thiết mới được đọc;
-- không bake secret vào image, source, CI log hoặc config public;
-- không gửi secret qua query string;
-- giới hạn memory lifetime và access;
-- rotate và revoke có kế hoạch.
+For HMAC:
+- store secrets in a secret manager, HSM, or appropriate secret system;
+- grant read access only to workloads that require it;
+- never bake secrets into images, source code, CI logs, or public configs;
+- never pass secrets in query strings;
+- limit memory lifetime and access;
+- maintain planned rotation and revocation.
 
-Với private key:
-- ưu tiên HSM, KMS hoặc key store có access control;
-- nếu có thể, dùng non-exportable key;
-- phân quyền ký riêng với quyền quản trị key;
+For private keys:
+- prefer HSM, KMS, or access-controlled key stores;
+- use non-exportable keys where possible;
+- separate signing permissions from key administration permissions;
 - audit signing operations;
-- bảo vệ backup và recovery;
-- rotate khi key có nguy cơ bị lộ.
+- protect backups and recovery procedures;
+- rotate if key exposure is suspected.
 
-Nếu attacker chiếm được process đang có quyền gọi HSM/KMS, họ có thể yêu cầu ký dù private key không export được. Non-exportable key giảm một số rủi ro nhưng không thay thế bảo vệ workload.
+If an attacker compromises a process authorized to call the HSM/KMS, they can request signatures even if the private key is non-exportable. Non-exportable keys mitigate certain risks but do not replace workload security.
 
-## 21. Rotation, overlap và revocation
+## 21. Rotation, overlap, and revocation
 
-Key rotation cần tránh cả gián đoạn và cửa sổ dùng key cũ quá dài.
+Key rotation must avoid both service disruption and overly long old-key acceptance windows.
 
-Một quy trình:
-1. tạo key version mới;
-2. đăng ký key mới ở verifier;
-3. phân phối/cho phép signer dùng key mới;
-4. xác minh request mới dùng key mới;
-5. theo dõi key cũ còn traffic hay không;
-6. ngừng signer dùng key cũ;
-7. revoke key cũ sau overlap window;
-8. xử lý cache và replica;
-9. audit kết quả.
+Procedure:
+1. create a new key version;
+2. register the new key with the verifier;
+3. distribute/enable the new key on the signer;
+4. confirm new requests succeed using the new key;
+5. monitor whether any traffic still uses the old key;
+6. stop the signer from using the old key;
+7. revoke the old key after the overlap window;
+8. account for caches and replicas;
+9. audit the outcome.
 
-Nếu key bị compromise, không nhất thiết chờ overlap window. Cần revoke khẩn cấp, vô hiệu request mới dùng key đó, xác định request đã được ký trong khoảng rủi ro và rotate credential phụ thuộc.
+If a key is compromised, do not necessarily wait out the overlap window. Execute emergency revocation, reject new requests using that key, identify requests signed during the exposure window, and rotate dependent credentials.
 
-Server phải kiểm tra trạng thái key ở nguồn authoritative hoặc cache có freshness phù hợp. Nếu key đã revoke nhưng instance khác còn cache active quá lâu, attacker vẫn có thể ký request tới instance đó.
+Servers must check key status against an authoritative source or a cache with tight freshness bounds. If a key is revoked while another instance holds a long-lived active cache, an attacker can still sign requests against that instance.
 
-## 22. Proxy, gateway và canonicalization boundary
+## 22. Proxies, gateways, and canonicalization boundaries
 
-Request thường đi qua CDN, load balancer, API gateway, service mesh hoặc reverse proxy. Các thành phần có thể:
-- rewrite path;
-- thay Host/authority;
-- thêm hoặc gộp header;
-- giải nén body;
-- chuẩn hóa query;
-- chuyển HTTP/2 sang HTTP/1.1;
-- loại bỏ header không nhận diện.
+Requests frequently pass through CDNs, load balancers, API gateways, service meshes, or reverse proxies. Intermediaries may:
+- rewrite paths;
+- alter Host/authority;
+- add or merge headers;
+- decompress bodies;
+- normalize queries;
+- translate HTTP/2 to HTTP/1.1;
+- strip unrecognized headers.
 
-Cần quyết định nơi verify:
-- **At edge:** verifier nhìn thấy request gần với request client gửi, nhưng cần tin cậy ingress và truyền identity đã xác minh downstream.
-- **At application:** app có thể kiểm tra đúng logic nghiệp vụ, nhưng phải biết proxy đã biến đổi request ra sao.
-- **At both:** edge xác minh signature; app nhận assertion nội bộ được bảo vệ và vẫn thực hiện authorization.
+You must decide where to verify:
+- **At the edge:** the verifier sees the request closest to what the client sent, but you must trust ingress and propagate verified identity downstream.
+- **At the application:** the app inspects exact business inputs, but must account for how proxies transformed the request.
+- **At both:** the edge verifies the signature; the app receives a protected internal assertion and still enforces authorization.
 
-Không để gateway xác minh canonical request theo một representation rồi backend thực thi representation khác. Đây là nguồn gốc của signature bypass và request smuggling/canonicalization mismatch.
+Never let a gateway verify a canonical request under one representation while the backend executes another. That is a root cause of signature bypass and request smuggling/canonicalization mismatches.
 
 ### Forwarded headers
 
-Chỉ tin Forwarded, X-Forwarded-Host, X-Forwarded-Proto hoặc client certificate metadata từ proxy được cấu hình tin cậy. Proxy phải xóa giá trị do client gửi trước khi thêm giá trị của nó. Nếu không, attacker có thể tác động authority hoặc external URI mà server đưa vào canonical request.
+Trust `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, or client certificate metadata only from explicitly trusted proxies. The proxy must strip client-sent values before injecting its own. Otherwise, an attacker can manipulate the authority or external URI that the server incorporates into the canonical request.
 
-## 23. Replay, duplicate delivery và xử lý nghiệp vụ
+## 23. Replay, duplicate delivery, and business processing
 
-Chữ ký hợp lệ có thể được replay nếu attacker lấy được request trước khi hết hạn. Ngoài timestamp/nonce, các thao tác có side effect cần idempotency và state transition.
+A valid signature can be replayed if an attacker captures the request before expiration. Beyond timestamps/nonces, operations with side effects require idempotency and state transition checks.
 
-Ví dụ:
-- nonce N1 được dùng cho lần gửi đầu;
-- server xác minh và consume N1;
-- response bị mất;
-- client retry cùng nghiệp vụ với nonce N2 mới nhưng cùng idempotency key K;
-- server xác minh N2 rồi trả lại kết quả đã lưu cho K, không thực hiện thanh toán lần hai.
+Example:
+- nonce N1 is used on the first transmission;
+- the server verifies and consumes N1;
+- the response is lost;
+- the client retries the same business operation with a new nonce N2 and the same idempotency key K;
+- the server verifies N2 and returns the stored outcome for K without charging twice.
 
-Với request đọc không có side effect, replay vẫn có thể gây lộ dữ liệu hoặc tải hệ thống; vẫn cần timestamp/nonce và authorization.
+For read-only requests without side effects, replay can still leak data or exhaust resources; timestamps/nonces and authorization remain necessary.
 
-Nonce consume và idempotency record cần atomic hoặc có workflow reconciliation. Nếu hai instance cùng nhận một nonce, chỉ một instance được chấp nhận. Nếu idempotency key được dùng ở nhiều endpoint hoặc principal, scope key cần bao gồm principal, operation và resource.
+Nonce consumption and idempotency records must be atomic or backed by reconciliation workflows. If two instances receive the same nonce simultaneously, only one may accept it. If idempotency keys span multiple endpoints or principals, scope the key by principal, operation, and resource.
 
-## 24. Request signing không thay thế TLS, OAuth hoặc mTLS
+## 24. Request signing does not replace TLS, OAuth, or mTLS
 
-| Cơ chế | Bảo vệ chính | Giới hạn |
+| Mechanism | Primary protection | Limitations |
 | --- | --- | --- |
-| TLS | Confidentiality và integrity của kết nối; xác thực server | Không tự gắn application request với client key ở mọi hop |
-| mTLS | Xác thực peer bằng certificate trong TLS | Không tự mô tả quyền action/resource |
-| OAuth access token | Quyền được AS cấp cho client/user và resource | Bearer token có thể bị replay nếu bị đánh cắp |
-| HMAC request signing | Xác minh bên kiểm soát shared secret và integrity của component đã ký | Verifier cũng có thể ký; không mã hóa; cần chống replay |
-| Asymmetric request signature | Xác minh signer bằng public key và integrity của component đã ký | Cần quản lý private key, freshness và authorization |
+| TLS | Connection confidentiality and integrity; server authentication | Does not bind application requests to a client key across all hops |
+| mTLS | Peer authentication via certificate in TLS | Does not describe action/resource permissions |
+| OAuth access token | Permissions granted by AS to client/user and resource | Bearer tokens can be replayed if stolen |
+| HMAC request signing | Verifies holder of shared secret and integrity of signed components | Verifier can also sign; does not encrypt; requires replay protection |
+| Asymmetric request signature | Verifies signer via public key and integrity of signed components | Requires private key management, freshness, and authorization |
 
-Có thể kết hợp:
-- TLS để bảo vệ kênh;
-- OAuth để cấp scope/audience;
-- request signing để ràng buộc nội dung request;
-- mTLS để xác thực workload peer;
-- authorization ở resource server để kiểm tra action/resource.
+They can be combined:
+- TLS to protect the transport channel;
+- OAuth to convey scopes/audiences;
+- request signing to bind request contents;
+- mTLS to authenticate workload peers;
+- resource-server authorization to check actions/resources.
 
-Tránh chồng nhiều cơ chế mà không xác định trách nhiệm. Mỗi lớp cần có threat model và failure behavior rõ.
+Avoid stacking mechanisms without clear responsibilities. Each layer needs a defined threat model and failure behavior.
 
 ## 25. Webhook signing
 
-Webhook là một trường hợp request signing phổ biến. Provider gửi HTTP request tới endpoint subscriber khi có event.
+Webhooks are a widespread request-signing use case. The provider sends HTTP requests to a subscriber endpoint when events occur.
 
-Subscriber nên:
-- lấy raw body bytes đúng như provider ký;
-- xác minh signature theo tài liệu provider;
-- kiểm tra timestamp và replay window nếu provider hỗ trợ;
-- kiểm tra event ID đã xử lý để chống duplicate;
-- xác minh event type và account/tenant binding;
-- xử lý event bất đồng bộ sau khi xác minh;
-- không tin payload chỉ vì TLS thành công hoặc source IP khớp.
+Subscribers should:
+- capture the exact raw body bytes as signed by the provider;
+- verify the signature per the provider's documentation;
+- verify timestamps and replay windows where supported by the provider;
+- track processed event IDs to prevent duplicate handling;
+- verify event type and account/tenant bindings;
+- process events asynchronously after verification;
+- never trust payloads solely because TLS succeeded or the source IP matched.
 
-Không parse JSON rồi serialize lại trước khi xác minh nếu provider ký raw body. Whitespace, thứ tự field và encoding có thể khác dù JSON semantics giống nhau.
+Never parse JSON and re-serialize it before verifying if the provider signs raw body bytes. Whitespace, field order, and encoding can change even when JSON semantics remain identical.
 
-Webhook delivery thường retry. Một event hợp lệ có thể được gửi nhiều lần; subscriber cần idempotent processing. Chống replay ở lớp signature và chống xử lý nghiệp vụ trùng là hai việc khác nhau.
+Webhook deliveries often retry. A legitimate event may arrive multiple times; subscribers need idempotent processing. Replay protection at the signature layer and business-level deduplication are distinct concerns.
 
-## 26. Pseudocode tạo và xác minh HMAC signature
+## 26. Pseudocode for creating and verifying HMAC signatures
 
 Client pseudocode:
 
@@ -593,154 +593,154 @@ VerifiedRequest verify(HttpRequest request) {
 }
 ~~~
 
-Đây là pseudocode khái niệm, không phải thư viện production. Thứ tự kiểm tra, exception, body streaming, nonce atomicity, algorithm/key binding và authorization cần được thiết kế theo protocol cụ thể. Sau verify, server vẫn phải kiểm tra quyền trên resource/action.
+This is conceptual pseudocode, not a production library. Verification order, exception handling, body streaming, nonce atomicity, algorithm/key binding, and authorization must be designed per protocol. After verification, the server must still verify resource/action permissions.
 
-## 27. Các lỗi triển khai thường gặp
+## 27. Common implementation mistakes
 
-| Lỗi | Hậu quả | Kiểm soát |
+| Mistake | Consequence | Control |
 | --- | --- | --- |
-| Chỉ ký body | Request có thể bị chuyển sang method/path khác | Ký method, target và body digest |
-| Không ký query | Tham số tenant/filter/transaction bị đổi | Canonicalize và ký query theo contract |
-| Không ký Content-Type | Cùng body có thể bị diễn giải khác | Ký Content-Type khi ảnh hưởng semantics |
-| Canonicalization khác nhau | Client ký một representation, server xác minh representation khác | Specification và test vector chung |
-| Hash JSON đã parse/serialize lại | Digest thay đổi do whitespace/order/encoding | Ký raw bytes hoặc canonical payload được đặc tả |
-| Timestamp không có nonce | Request có thể replay trong cửa sổ timestamp | Nonce store hoặc replay-resistant protocol |
-| Nonce cache local từng instance | Replay tới instance khác có thể thành công | Shared atomic nonce store |
-| So sánh MAC không constant-time | Có thể lộ thông tin qua timing | Constant-time comparison |
-| Client tự chọn algorithm | Algorithm confusion/downgrade | Algorithm allowlist gắn với key record |
-| Key dùng chung nhiều client | Compromise lan sang nhiều identity | Key riêng cho từng client/tenant |
-| Key ID bị coi là secret | Thiết kế sai và lộ metadata không cần thiết | Key ID chỉ là selector, secret/key mới cần bảo vệ |
-| Proxy rewrite sau verify | Backend thực thi request khác request đã ký | Verify đúng boundary hoặc giữ signed representation |
-| Duplicate header không được xử lý | Gateway/backend hiểu giá trị khác nhau | Reject ambiguity và test proxy chain |
-| Không kiểm tra key status | Key revoked vẫn được chấp nhận ở cache cũ | Authoritative status/freshness SLA |
-| Signature hợp lệ được coi là authorization | Client ký được action ngoài quyền | PDP/PEP kiểm tra scope và resource |
-| Không có idempotency | Retry có thể tạo side effect trùng | Idempotency key và kết quả lưu bền vững |
+| Signing body only | Request can be redirected to another method/path | Sign method, target, and body digest |
+| Omitting query from signature | Tenant/filter/transaction parameters modified | Canonicalize and sign query per contract |
+| Omitting Content-Type | Same body interpreted differently | Sign Content-Type when it affects semantics |
+| Divergent canonicalization | Client signs one representation, server verifies another | Shared specification and test vectors |
+| Hashing re-serialized JSON | Digest breaks due to whitespace/order/encoding | Sign raw bytes or specified canonical payload |
+| Timestamp without nonce | Request can be replayed inside timestamp window | Nonce store or replay-resistant protocol |
+| Per-instance local nonce cache | Replays to another instance succeed | Shared atomic nonce store |
+| Non-constant-time MAC comparison | Can leak MAC information via timing | Constant-time comparison |
+| Client chooses algorithm | Algorithm confusion/downgrade | Algorithm allowlist bound to key record |
+| Shared key across clients | Compromise spreads across identities | Separate keys per client/tenant |
+| Treating Key ID as secret | Flawed design and unnecessary metadata leakage | Key ID is only a selector; protect secrets/keys |
+| Proxy rewrites after verify | Backend executes a different request than signed | Verify at proper boundary or preserve signed representation |
+| Unhandled duplicate headers | Gateway and backend read different values | Reject ambiguity and test proxy chain |
+| Ignoring key status | Revoked keys accepted by stale caches | Authoritative status/freshness SLA |
+| Treating valid signature as authorization | Client can sign unauthorized actions | PDP/PEP checks scopes and resources |
+| Missing idempotency | Retries cause duplicate side effects | Idempotency key and durable result storage |
 
-## 28. Logging, monitoring và incident response
+## 28. Logging, monitoring, and incident response
 
-Có thể ghi:
-- key ID và client identity reference;
-- thuật toán/profile;
-- kết quả signature verification;
-- timestamp age và clock skew;
-- replay/nonce rejection;
-- body digest mismatch;
-- canonicalization failure reason;
+What to log:
+- key ID and client identity reference;
+- algorithm/profile;
+- signature verification outcome;
+- timestamp age and clock skew;
+- replay/nonce rejections;
+- body digest mismatches;
+- canonicalization failure reasons;
 - request/correlation ID;
-- resource/action/tenant và authorization result;
-- key rotation/revocation event.
+- resource/action/tenant and authorization result;
+- key rotation/revocation events.
 
-Không log:
-- HMAC secret;
-- private key;
-- raw bearer token;
-- raw signed request nếu chứa dữ liệu nhạy cảm;
-- secret trong header/body;
-- full signature nếu không cần và có thể tạo rủi ro correlation.
+Never log:
+- HMAC secrets;
+- private keys;
+- raw bearer tokens;
+- raw signed requests containing sensitive data;
+- secrets inside headers/bodies;
+- full signatures unnecessarily where they create correlation risk.
 
 Metrics:
-- signature valid/invalid;
-- unknown/revoked key;
-- timestamp expired/future;
-- nonce replay;
-- body digest mismatch;
-- per-client request rate;
+- valid/invalid signatures;
+- unknown/revoked keys;
+- expired/future timestamps;
+- nonce replays;
+- body digest mismatches;
+- per-client request rates;
 - key rotation lag;
 - verification latency;
-- authorization denial sau signature valid.
+- authorization denials following valid signatures.
 
-Khi nghi key compromise:
-1. disable/revoke key;
-2. ngăn verifier cache key cũ quá SLA;
-3. phát hành key mới qua kênh an toàn;
-4. xác định request đã được ký trong cửa sổ compromise;
-5. kiểm tra action/resource và side effect;
-6. revoke session/token liên quan nếu có;
-7. thông báo owner và lưu evidence;
-8. kiểm tra secret manager, CI/CD, logs và workload runtime.
+When key compromise is suspected:
+1. disable/revoke the key;
+2. ensure verifiers do not cache the old key beyond SLA;
+3. issue a new key over a secure channel;
+4. identify requests signed during the compromise window;
+5. inspect actions/resources and side effects;
+6. revoke related sessions/tokens if any;
+7. notify owners and preserve evidence;
+8. audit secret managers, CI/CD, logs, and workload runtimes.
 
-Không rotate key mà không điều tra phạm vi truy cập của key cũ.
+Never rotate a key without investigating the scope of access performed with the old key.
 
-## 29. Kiểm thử request signing
+## 29. Testing request signing
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Request đúng method/path/body/key | Signature hợp lệ; tiếp tục authorization. |
-| Method thay đổi sau khi ký | Từ chối. |
-| Path thay đổi | Từ chối. |
-| Query parameter thay đổi | Từ chối nếu query nằm trong signature input. |
-| Authority/host thay đổi | Từ chối theo contract. |
-| Body byte thay đổi một ký tự | Digest/signature mismatch. |
-| Content-Type thay đổi | Từ chối nếu header được ký. |
-| Header tenant hoặc idempotency bị thay đổi | Từ chối nếu component được ký. |
-| Signature bị sửa | Từ chối. |
-| Key ID không tồn tại | Từ chối. |
-| Key đã revoked | Từ chối trên mọi instance theo SLA. |
-| Algorithm không nằm trong allowlist | Từ chối. |
-| Timestamp quá cũ | Từ chối. |
-| Timestamp ở tương lai vượt skew | Từ chối. |
-| Expiry đã qua hoặc lifetime quá dài | Từ chối. |
-| Nonce đã dùng | Từ chối replay. |
-| Hai request cùng nonce tới hai instance | Chỉ một request được chấp nhận. |
-| Retry nghiệp vụ với nonce mới và idempotency key cũ | Trả kết quả đã lưu, không lặp side effect. |
-| Raw body khác do whitespace | Xử lý theo contract raw bytes/canonical payload đã định nghĩa. |
-| Duplicate security header | Từ chối nếu protocol không cho phép. |
-| Proxy rewrite path/host | Không làm verifier và backend hiểu hai request khác nhau. |
-| HTTP/2 chuyển HTTP/1.1 | Canonicalization vẫn nhất quán theo contract. |
-| Compressed body | Digest tính đúng ở representation đã quy định. |
-| HMAC comparison | Dùng constant-time primitive. |
-| Client có key hợp lệ nhưng scope thiếu | Signature pass, authorization deny. |
-| Token hợp lệ nhưng request signature sai | Từ chối nếu endpoint yêu cầu cả hai. |
-| Webhook event được gửi lặp | Signature hợp lệ nhưng business processing idempotent. |
-| Log review | Không có secret/private key/token hoặc dữ liệu nhạy cảm không cần thiết. |
+| Request with valid method/path/body/key | Valid signature; proceed to authorization. |
+| Method altered after signing | Rejected. |
+| Path altered | Rejected. |
+| Query parameter altered | Rejected when query is in signature input. |
+| Authority/host altered | Rejected per contract. |
+| Single byte modified in body | Digest/signature mismatch. |
+| Content-Type altered | Rejected if header is signed. |
+| Tenant or idempotency header altered | Rejected if component is signed. |
+| Tampered signature | Rejected. |
+| Nonexistent Key ID | Rejected. |
+| Revoked key | Rejected across all instances within SLA. |
+| Algorithm outside allowlist | Rejected. |
+| Timestamp too old | Rejected. |
+| Timestamp in future beyond skew | Rejected. |
+| Expired signature or excessive lifetime | Rejected. |
+| Already-used nonce | Replay rejected. |
+| Two requests with same nonce sent to two instances | Only one request accepted. |
+| Business retry with new nonce and old idempotency key | Returns stored result; no duplicate side effects. |
+| Raw body differs by whitespace | Handled per defined raw-bytes/canonical-payload contract. |
+| Duplicate security header | Rejected if disallowed by protocol. |
+| Proxy rewrites path/host | Does not cause verifier and backend to see different requests. |
+| HTTP/2 translated to HTTP/1.1 | Canonicalization stays consistent per contract. |
+| Compressed body | Digest computed on the specified representation. |
+| HMAC comparison | Uses constant-time primitive. |
+| Client holds valid key but lacks scope | Signature passes, authorization denies. |
+| Valid token with invalid request signature | Rejected when endpoint requires both. |
+| Duplicate webhook delivery | Signature valid, business processing idempotent. |
+| Log review | No secrets, private keys, tokens, or unnecessary sensitive data. |
 
-## 30. Bài tập tình huống
+## 30. Case study exercise
 
-Một đối tác gửi request POST để xác nhận thanh toán. Client ký HMAC trên JSON body nhưng không ký method, path, query hoặc timestamp. API gateway xác minh HMAC rồi chuyển request tới backend. Một middleware có thể rewrite path dựa trên header X-Original-URL. Nonce không được lưu; request timeout thì client gửi lại cùng request. Secret HMAC được dùng chung cho staging và production.
+A partner sends a `POST` request to confirm a payment. The client computes an HMAC over the JSON body without signing the method, path, query, or timestamp. The API gateway verifies the HMAC and forwards the request to the backend. A middleware component may rewrite the path based on an `X-Original-URL` header. Nonces are not stored; on request timeouts, the client resends the exact same request. The HMAC secret is shared between staging and production.
 
-**Yêu cầu phân tích:**
+**Analysis questions:**
 
-1. Những thành phần nào có thể bị thay đổi mà chữ ký vẫn hợp lệ?
-2. Vì sao ký body riêng chưa đủ để ràng buộc request?
-3. Cần thiết kế canonical request gồm những component nào?
-4. Timestamp và nonce ngăn replay ra sao?
-5. Làm thế nào xử lý retry hợp lệ mà không thanh toán hai lần?
-6. Vì sao dùng chung secret giữa staging và production nguy hiểm?
-7. Gateway và backend cần thống nhất representation như thế nào?
-8. Chữ ký hợp lệ có đồng nghĩa thanh toán được phép không?
-9. Nếu secret bị lộ, cần revoke và điều tra những gì?
+1. Which components can be modified while the signature remains valid?
+2. Why is signing the body alone insufficient to bind a request?
+3. Which components should be included in the canonical request?
+4. How do timestamps and nonces prevent replay?
+5. How can valid retries be handled without charging twice?
+6. Why is sharing secrets between staging and production dangerous?
+7. How must gateway and backend align their request representations?
+8. Does a valid signature mean the payment is authorized?
+9. If the secret leaks, what must be revoked and investigated?
 
-**Hướng phân tích:** Body-only HMAC không ràng buộc method, target URI, authority hoặc các header có ảnh hưởng. Ký method, authority, path/query, content digest, content type, timestamp, expiry, nonce và các component nghiệp vụ quan trọng. Nonce cần được consume atomically trong shared store. Retry dùng nonce mới nhưng idempotency key ổn định; backend trả kết quả đã lưu. Tách key theo environment/client. Gateway và backend phải dùng cùng canonical representation, không để rewrite sau verify làm thay đổi request. Sau signature verification vẫn kiểm tra principal, tenant, scope, trạng thái thanh toán và business rules. Khi key compromise, revoke, rotate, kiểm tra request/side effect và lưu audit.
+**Analysis guide:** Body-only HMAC does not bind method, target URI, authority, or influential headers. Sign method, authority, path/query, content digest, content type, timestamp, expiry, nonce, and critical business components. Nonces must be consumed atomically in a shared store. Retries use a fresh nonce with a stable idempotency key; the backend returns the stored outcome. Separate keys by environment and client. Gateway and backend must operate on the same canonical representation without post-verification rewrites altering the executed request. After signature verification, still check principal, tenant, scope, payment state, and business rules. Upon key compromise, revoke, rotate, audit requests/side effects, and retain logs.
 
-## 31. Checklist review
+## 31. Review checklist
 
-- [ ] Request signing có threat model và mục tiêu rõ: authentication, integrity hay cả hai.
-- [ ] HMAC và asymmetric signature được chọn theo trust boundary.
-- [ ] Key riêng theo client, tenant và environment.
-- [ ] Key ID chỉ là selector; key material được bảo vệ riêng.
-- [ ] Signature input bao gồm method, authority/target, path/query và body digest phù hợp.
-- [ ] Header ảnh hưởng security/business được ký và dùng đúng giá trị đã ký.
-- [ ] Canonicalization specification định nghĩa encoding, delimiter, ordering và duplicate handling.
-- [ ] Body digest tính trên đúng byte representation đã thỏa thuận.
-- [ ] Timestamp, expiry và maximum lifetime được kiểm tra.
-- [ ] Nonce được consume atomically và chia sẻ giữa các verifier.
-- [ ] Idempotency được tách khỏi nonce/replay protection.
-- [ ] HMAC dùng HMAC construction chuẩn, không dùng hash nối secret tự chế.
-- [ ] MAC comparison dùng constant-time primitive.
-- [ ] Algorithm được allowlist và gắn với key record.
-- [ ] Key storage, rotation, overlap và revocation có quy trình.
-- [ ] Proxy/gateway không tạo khác biệt giữa signed request và executed request.
-- [ ] Duplicate header, path/query normalization và HTTP version translation được kiểm thử.
-- [ ] TLS vẫn được dùng để bảo vệ confidentiality và transport.
-- [ ] Authorization kiểm tra principal, scope, tenant, resource và business rule sau signature verification.
-- [ ] Webhook duplicate delivery được xử lý idempotently.
-- [ ] Logs/metrics không chứa secret, private key hoặc token.
-- [ ] Có test sửa method/path/query/body/header, replay, race, key revoke và proxy mismatch.
+- [ ] Request signing has a clear threat model and goal: authentication, integrity, or both.
+- [ ] HMAC vs. asymmetric signatures chosen according to trust boundaries.
+- [ ] Separate keys per client, tenant, and environment.
+- [ ] Key ID is only a selector; key material is protected separately.
+- [ ] Signature input includes method, authority/target, path/query, and appropriate body digest.
+- [ ] Security/business-relevant headers are signed and consumed using the exact signed values.
+- [ ] Canonicalization specification defines encoding, delimiters, ordering, and duplicate handling.
+- [ ] Body digest is computed over the exact agreed byte representation.
+- [ ] Timestamp, expiry, and maximum lifetime are enforced.
+- [ ] Nonces are atomically consumed and shared across verifiers.
+- [ ] Idempotency is separated from nonce/replay protection.
+- [ ] HMAC uses standard HMAC construction, never ad-hoc secret-concatenated hashes.
+- [ ] MAC comparisons use constant-time primitives.
+- [ ] Algorithms are allowlisted and bound to key records.
+- [ ] Key storage, rotation, overlap, and revocation procedures exist.
+- [ ] Proxies/gateways introduce no discrepancy between the signed request and executed request.
+- [ ] Duplicate headers, path/query normalization, and HTTP version translation are tested.
+- [ ] TLS remains enforced to protect confidentiality and transport.
+- [ ] Authorization verifies principal, scope, tenant, resource, and business rules after signature verification.
+- [ ] Duplicate webhook deliveries are processed idempotently.
+- [ ] Logs/metrics contain no secrets, private keys, or tokens.
+- [ ] Tests cover tampered method/path/query/body/headers, replay, race conditions, key revocation, and proxy mismatches.
 
-## 32. Ghi nhớ
+## 32. Key takeaways
 
-**Request signing tạo bằng chứng mật mã gắn với những thành phần HTTP đã được ký, giúp server xác minh nguồn gửi kiểm soát key và phát hiện request bị thay đổi.** HMAC dùng shared secret; chữ ký bất đối xứng dùng private key để ký và public key để xác minh. Thiết kế an toàn cần canonical request thống nhất, body digest, key ID và key lifecycle, timestamp/expiry, nonce chống replay, constant-time verification và xử lý proxy nhất quán.
+**Request signing creates cryptographic proof bound to the signed HTTP components, enabling the server to verify the key-holding sender and detect request tampering.** HMAC uses a shared secret; asymmetric signatures use a private key for signing and a public key for verification. Secure design requires consistent canonical requests, body digests, key IDs and lifecycles, timestamps/expiries, replay-preventing nonces, constant-time verification, and consistent proxy handling.
 
-Chữ ký hợp lệ không tự mã hóa request, không ngăn replay nếu thiếu freshness/nonce và không cấp quyền cho action. Sau khi xác minh chữ ký, server vẫn phải kiểm tra authorization trên principal, tenant, resource và business rules.
+A valid signature does not automatically encrypt requests, prevent replay without freshness/nonces, or authorize actions. After verifying a signature, the server must still enforce authorization across principal, tenant, resource, and business rules.
 
-Khi review, hãy hỏi: **Client đã ký chính xác method, target, header và body nào? Server có dựng cùng byte representation không? Request cũ có thể replay không? Key thuộc client nào và đã bị revoke chưa? Proxy có thay đổi request sau verify không? Chữ ký hợp lệ có đang bị nhầm với quyền thực hiện nghiệp vụ không?**
+When reviewing, ask: **Which exact method, target, headers, and body did the client sign? Does the server reconstruct the identical byte representation? Can old requests be replayed? Which client owns the key and has it been revoked? Could a proxy alter the request after verification? Is a valid signature being mistaken for business authorization?**

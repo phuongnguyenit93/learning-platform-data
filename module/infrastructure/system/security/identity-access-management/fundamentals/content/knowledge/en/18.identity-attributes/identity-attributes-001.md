@@ -1,12 +1,12 @@
 # Stable subject identifier
 
-## 1. Mục tiêu: giữ đúng chủ thể khi thông tin thay đổi
+## 1. Goal: keeping the right subject when information changes
 
-Trong IAM, **subject** là chủ thể mà hệ thống cần nhận diện để gắn quyền, phiên đăng nhập, tài nguyên và lịch sử hoạt động. Chủ thể có thể là tài khoản người dùng hoặc danh tính của một workload. Bài này tập trung vào tài khoản người dùng; nguyên tắc định danh cũng áp dụng cho service account nếu hệ thống định nghĩa rõ phạm vi của nó.
+In IAM, a **subject** is the principal that a system needs to identify in order to attach permissions, login sessions, resources, and activity history. A subject can be a user account or a workload identity. This lesson focuses on user accounts; identification principles also apply to service accounts if the system clearly defines their scope.
 
-**Stable subject identifier** là mã định danh giữ nguyên cho cùng một chủ thể trong phạm vi đã xác định. Email, tên hiển thị, phương thức xác thực và vai trò có thể đổi, nhưng những thay đổi ấy không làm tài khoản trở thành một chủ thể khác.
+A **stable subject identifier** is an identifier that remains unchanged for the same subject within a defined scope. Email addresses, display names, authentication methods, and roles can change, but those changes do not turn the account into a different subject.
 
-Ví dụ, một nền tảng học tập có người dùng:
+For example, a learning platform has a user:
 
 ```text
 subject_id   = 71e8c059-69cd-4b52-a185-efcb08693ed0
@@ -14,7 +14,7 @@ display_name = Nguyễn An
 email        = an.nguyen@example.com
 ```
 
-Sau khi người dùng đổi email:
+After the user changes their email:
 
 ```text
 subject_id   = 71e8c059-69cd-4b52-a185-efcb08693ed0
@@ -22,127 +22,127 @@ display_name = Nguyễn An
 email        = an@example.org
 ```
 
-Các khóa học đã mua, bài làm, bình luận và bản ghi kiểm toán vẫn liên quan đến cùng `subject_id`. Nếu ứng dụng dùng email làm khóa chủ sở hữu, thao tác đổi địa chỉ có thể làm dữ liệu trông như bị mất hoặc tạo ra cơ hội nhận nhầm tài khoản.
+Purchased courses, submissions, comments, and audit records remain associated with the same `subject_id`. If the application used email as the owner key, changing the address could make data appear lost or create opportunities for misidentifying the account.
 
-Sau bài này, người học cần giải thích được tính ổn định và phạm vi duy nhất của mã định danh, thiết kế ánh xạ danh tính bên ngoài vào tài khoản nội bộ, đồng thời phân biệt việc biết mã chủ thể với việc có quyền truy cập tài nguyên.
+After this lesson, learners should be able to explain the stability and uniqueness scope of an identifier, design mappings from external identities to internal accounts, and distinguish between knowing a subject identifier and having permission to access a resource.
 
-## 2. Chủ thể, tài khoản, thông tin đăng nhập và thuộc tính
+## 2. Subject, account, credentials, and attributes
 
-Một con người có thể có nhiều tài khoản độc lập: tài khoản cá nhân, tài khoản công ty hoặc tài khoản quản trị. Vì vậy, cần nói rõ mã đang định danh **tài khoản nào**, thay vì giả định một mã luôn đại diện cho một con người trên mọi hệ thống.
+One person can have multiple independent accounts: a personal account, a corporate account, or an administrative account. Therefore, it is necessary to specify **which account** an identifier identifies, rather than assuming one identifier always represents one person across all systems.
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question it answers | Example |
 | --- | --- | --- |
-| Subject identifier | Đây là chủ thể nào trong phạm vi này? | UUID của tài khoản nội bộ |
-| Login identifier | Người dùng nhập gì để tìm tài khoản khi đăng nhập? | Email, username |
-| Credential | Người dùng chứng minh quyền kiểm soát tài khoản bằng gì? | Mật khẩu, passkey |
-| Profile attribute | Hệ thống mô tả chủ thể như thế nào? | Tên hiển thị, ngôn ngữ |
-| Authorization attribute | Chính sách xét điều kiện cấp quyền từ đâu? | Membership, role, department |
-| Session identifier | Đây là phiên hoạt động nào? | Mã phiên được tạo sau đăng nhập |
-| External identity key | Nhà cung cấp bên ngoài xác nhận danh tính nào? | Cặp issuer và subject của OIDC |
+| Subject identifier | Which subject is this within this scope? | UUID of the internal account |
+| Login identifier | What does the user enter to look up the account at login? | Email, username |
+| Credential | What does the user prove account control with? | Password, passkey |
+| Profile attribute | How does the system describe the subject? | Display name, language |
+| Authorization attribute | Where do policies evaluate permission-granting conditions from? | Membership, role, department |
+| Session identifier | Which active session is this? | Session ID generated after login |
+| External identity key | Which identity does an external provider confirm? | OIDC issuer and subject pair |
 
-Một tài khoản có thể thay mật khẩu nhiều lần, thêm passkey rồi xóa phương thức cũ. Những việc này thay **cách xác thực**, không nhất thiết thay chủ thể.
+An account can change its password multiple times, add a passkey, and then delete an old method. These actions change **how authentication occurs**, not necessarily the subject.
 
-Tương tự, nhân viên chuyển phòng ban hoặc bị gỡ quyền quản trị vẫn là tài khoản cũ. Các thuộc tính phân quyền phải được cập nhật và đánh giá lại; mã định danh ổn định không làm quyền cũ tự động còn hiệu lực.
+Similarly, an employee who changes departments or has administrative permissions removed is still the same account. Authorization attributes must be updated and re-evaluated; a stable identifier does not automatically keep old permissions valid.
 
-Không dùng số định danh quốc gia hoặc mã nhân sự làm khóa tài khoản chỉ để tạo cảm giác “chắc chắn”. Chúng thuộc những miền dữ liệu khác, có yêu cầu bảo vệ và quy trình quản lý riêng; việc đưa chúng vào mọi URL, log và khóa ngoại sẽ mở rộng sự phụ thuộc không cần thiết.
+Do not use national ID numbers or HR employee IDs as account keys merely for a sense of "certainty." They belong to different data domains with separate protection requirements and management workflows; embedding them into every URL, log, and foreign key creates unnecessary dependencies.
 
-## 3. Những thuộc tính cần có trong thiết kế
+## 3. Properties needed in the design
 
-Một hợp đồng định danh nên mô tả ít nhất năm điều:
+An identifier contract should describe at least five things:
 
-1. **Phạm vi duy nhất:** mã duy nhất trong một ứng dụng, một tenant hay toàn bộ miền danh tính?
-2. **Tính bất biến:** những sự kiện nào được phép xảy ra mà mã vẫn giữ nguyên?
-3. **Không cấp lại:** sau khi tài khoản kết thúc, mã cũ có bị dùng cho chủ thể khác không?
-4. **Nguồn cấp mã:** thành phần nào được phép tạo và thành phần nào chỉ được tham chiếu?
-5. **Quy tắc so sánh:** có phân biệt chữ hoa, chữ thường, khoảng trắng hoặc biểu diễn chuỗi không?
+1. **Uniqueness scope:** Is the identifier unique within a single application, a single tenant, or the entire identity domain?
+2. **Immutability:** Which events are allowed to occur while the identifier stays unchanged?
+3. **Non-reassignment:** After an account ends, can the old identifier be reused for another subject?
+4. **Issuing authority:** Which component is allowed to generate it, and which components may only reference it?
+5. **Comparison rules:** Is comparison case-sensitive, whitespace-sensitive, or sensitive to string representation?
 
-Một lựa chọn cho nền tảng học tập là:
+One option for the learning platform is:
 
 ```text
-Phạm vi:
-  subject_id duy nhất trong miền tài khoản của nền tảng.
+Scope:
+  subject_id is unique within the platform's account domain.
 
-Cấp mã:
-  dịch vụ tài khoản cấp mã khi tạo tài khoản;
-  ứng dụng khách không chọn mã để nhận quyền.
+Issuance:
+  the account service issues the identifier upon account creation;
+  client applications do not choose an identifier to gain access.
 
-Bất biến:
-  đổi email, tên, mật khẩu, MFA hoặc role không đổi subject_id.
+Immutability:
+  changing email, name, password, MFA, or role does not change subject_id.
 
-Kết thúc:
-  tài khoản đã xóa không làm subject_id trở lại kho mã khả dụng.
+Termination:
+  a deleted account does not return subject_id to the pool of available identifiers.
 
-So sánh:
-  subject_id nội bộ được xử lý theo kiểu UUID;
-  định danh bên ngoài được so sánh theo hợp đồng của giao thức.
+Comparison:
+  internal subject_id is handled as a UUID type;
+  external identifiers are compared according to the protocol contract.
 ```
 
-“Ổn định” luôn gắn với một phạm vi và vòng đời cụ thể. Một mã của tài khoản nội bộ không có nghĩa nó phải giống mã mà đối tác nhìn thấy, hay phải giống mã đăng nhập từ mọi nhà cung cấp.
+"Stable" is always tied to a specific scope and lifecycle. An internal account identifier does not mean it must match the identifier seen by partners, or match the login identifier from every provider.
 
-Tính duy nhất và tính ổn định là hai yêu cầu khác nhau. Một chuỗi mới ngẫu nhiên ở mỗi lần đăng nhập có thể rất khó trùng nhưng không ổn định. Ngược lại, một username không đổi trong thời gian dài vẫn có thể được cấp lại sau khi người dùng nghỉ việc.
+Uniqueness and stability are two different requirements. A new random string on every login may be very unlikely to collide, but it is not stable. Conversely, a username that stays unchanged for a long time can still be reassigned after a user leaves an organization.
 
-## 4. Vì sao email và username thường không phù hợp làm khóa chủ thể?
+## 4. Why email and username are usually unsuitable as subject keys
 
-Xét tình huống sau:
+Consider the following scenario:
 
 ```text
-Ngày 1:
-  Lan dùng lan@example.com và sở hữu báo cáo R.
+Day 1:
+  Lan uses lan@example.com and owns report R.
 
-Ngày 30:
-  Lan đổi sang lan.private@example.org.
+Day 30:
+  Lan switches to lan.private@example.org.
 
-Ngày 60:
-  tổ chức cấp lan@example.com cho một nhân viên khác.
+Day 60:
+  the organization assigns lan@example.com to another employee.
 
-Thiết kế sai:
+Flawed design:
   report.owner = "lan@example.com"
 
-Hậu quả:
-  nhân viên mới có thể bị nhận là chủ báo cáo cũ.
+Consequence:
+  the new employee may be recognized as the owner of the old report.
 ```
 
-Vấn đề là **tái cấp một thuộc tính**, không nhất thiết là lỗi xác minh email. Nhân viên mới có thể chứng minh họ kiểm soát hộp thư hiện tại một cách hoàn toàn hợp lệ.
+The problem is **reassignment of an attribute**, not necessarily an email verification bug. The new employee can prove they control the current mailbox in a completely valid way.
 
-Username cũng có thể được đổi để sửa tên, đồng bộ quy tắc đặt tên hoặc phục vụ tái tổ chức. Số điện thoại có thể thay đổi chủ sử dụng. Tên hiển thị không có yêu cầu duy nhất ngay từ đầu.
+Usernames can also be changed to correct spelling, align naming conventions, or support reorganization. Phone numbers can change owners. Display names have no uniqueness requirement to begin with.
 
-Trong thiết kế đề xuất, tài nguyên lưu:
+In the recommended design, the resource stores:
 
 ```text
 report.owner_subject_id = 71e8c059-69cd-4b52-a185-efcb08693ed0
 ```
 
-Email chỉ là thuộc tính liên hệ và có thể là một cách tìm tài khoản trong luồng đăng nhập. Thay email không đổi khóa chủ sở hữu.
+Email is only a contact attribute and may serve as one way to look up an account in the login flow. Changing an email does not change the ownership key.
 
-Một email có cờ `verified` chứng minh điều gì còn phụ thuộc quy trình xác minh. Nó không tự chứng minh rằng tài khoản ở hai hệ thống thuộc cùng một người, cũng không đủ để tự động hợp nhất quyền truy cập.
+What a `verified` email flag proves depends on the verification process. It does not prove by itself that accounts in two systems belong to the same person, nor is it sufficient to automatically merge access permissions.
 
-Không khắc phục vấn đề bằng cách băm email:
+Do not fix the issue by hashing the email:
 
 ```text
 subject_id = SHA-256(email)
 ```
 
-Email đổi thì giá trị băm đổi. Email được cấp lại thì giá trị băm lặp lại. Hàm băm không bổ sung một hợp đồng về vòng đời mà đầu vào vốn không có; với tập email đoán được, nó cũng không tạo ra bảo đảm ẩn danh.
+When the email changes, the hash value changes. When the email is reassigned, the hash value repeats. A hash function does not add a lifecycle contract that the input lacks; for a guessable set of emails, it does not provide an anonymity guarantee either.
 
-## 5. Định danh nội bộ và danh tính bên ngoài
+## 5. Internal identifiers and external identities
 
-Khi hỗ trợ SSO, ứng dụng nên tách hai lớp:
+When supporting SSO, an application should separate two layers:
 
 ```mermaid
 flowchart LR
-    A["Danh tính từ IdP A"] --> M["Bảng ánh xạ có kiểm soát"]
-    B["Danh tính từ IdP B"] --> M
-    M --> S["subject_id nội bộ"]
-    S --> P["Hồ sơ"]
-    S --> T["Membership theo tenant"]
-    S --> R["Tài nguyên và kiểm toán"]
+    A["Identity from IdP A"] --> M["Controlled mapping table"]
+    B["Identity from IdP B"] --> M
+    M --> S["Internal subject_id"]
+    S --> P["Profile"]
+    S --> T["Per-tenant membership"]
+    S --> R["Resources and audit"]
 ```
 
-Sơ đồ thể hiện một thiết kế ứng dụng: nhiều phương thức đăng nhập có thể dẫn đến cùng một tài khoản nếu chúng đã được liên kết hợp lệ. Không suy ra rằng cứ xuất hiện hai email giống nhau thì phải tạo hai cạnh ánh xạ.
+The diagram illustrates an application design: multiple login methods can lead to the same account if they have been validly linked. Do not infer that two identical emails automatically justify creating two mapping edges.
 
-Trong OpenID Connect, khóa định danh dùng cặp `(iss, sub)`; `sub` có phạm vi trong issuer và phân biệt chữ hoa, chữ thường. Không dùng riêng `sub` để nhận diện qua nhiều issuer. [OpenID Connect Core, §2 và §5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OpenID Connect, the identifier key uses the `(iss, sub)` pair; `sub` is scoped to the issuer and is case-sensitive. Do not use `sub` alone to identify across multiple issuers. [OpenID Connect Core, §2 and §5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Ví dụ ứng dụng:
+Application example:
 
 ```text
 iss = https://login.alpha.example
@@ -152,21 +152,21 @@ iss = https://login.beta.example
 sub = 7391
 ```
 
-Hai khóa khác nhau dù chuỗi `sub` giống nhau. Trong mô hình của bài, chúng ánh xạ tới hai `subject_id` khác nhau trừ khi quy trình liên kết tài khoản đã xác nhận một quan hệ khác.
+These are two different keys even though the `sub` string is the same. In this lesson's model, they map to two different `subject_id` values unless an account-linking workflow has confirmed another relationship.
 
-Đừng tạo khóa bằng phép nối không có cấu trúc:
+Do not construct keys via unstructured concatenation:
 
 ```text
 issuer + ":" + sub
 ```
 
-Các ký tự phân cách có thể xuất hiện trong thành phần. Dùng hai cột, một đối tượng khóa có hai trường hoặc một định dạng tuần tự hóa không nhập nhằng.
+Delimiters can appear inside the components. Use two columns, a two-field key object, or an unambiguous serialization format.
 
-Tên kết nối do ứng dụng đặt, chẳng hạn `corporate-sso`, là cấu hình vận hành. Nó không tự thay thế issuer được tin cậy trong quá trình xác thực.
+A connection name configured by the application, such as `corporate-sso`, is an operational configuration. It does not replace the trusted issuer during authentication.
 
-## 6. Nhận diện chỉ xảy ra sau khi xác thực nguồn danh tính
+## 6. Identification happens only after verifying the identity source
 
-Một bản JSON chứa `iss` và `sub` không đủ để xác thực người dùng. Bất kỳ ai cũng có thể tự gửi:
+A JSON object containing `iss` and `sub` is not enough to authenticate a user. Anyone can send:
 
 ```json
 {
@@ -175,26 +175,26 @@ Một bản JSON chứa `iss` và `sub` không đủ để xác thực người 
 }
 ```
 
-Ứng dụng chỉ dùng khóa bên ngoài sau khi tầng xác thực đã hoàn tất kiểm tra cần thiết theo giao thức và cấu hình triển khai: nguồn phát hành được tin cậy, chữ ký, đối tượng nhận token, thời hạn và các ràng buộc của luồng đăng nhập như nonce khi áp dụng.
+The application only uses the external key after the authentication layer has completed the checks required by the protocol and deployment configuration: trusted issuer, signature, token audience, validity period, and login-flow bindings such as nonce when applicable.
 
-Đây là ranh giới thiết kế giữa **xác thực chứng cứ** và **tra cứu tài khoản**:
+This is the design boundary between **credential verification** and **account lookup**:
 
 ```text
-Chứng cứ nhận từ trình duyệt
-    -> tầng xác thực kiểm tra
-    -> danh tính đã được xác nhận
-    -> tra cứu ánh xạ
-    -> kiểm tra trạng thái tài khoản
-    -> đánh giá tenant và quyền trên tài nguyên
+Evidence received from browser
+    -> authentication layer verifies
+    -> confirmed identity
+    -> mapping lookup
+    -> account state check
+    -> tenant and resource permission evaluation
 ```
 
-Không lấy `subject_id` trong request body rồi coi đó là người đang đăng nhập. Với endpoint chỉnh hồ sơ của chính mình, actor được lấy từ security context do server thiết lập. Mã tài khoản mà client gửi, nếu endpoint có nhận, chỉ là đối tượng yêu cầu tác động và phải được kiểm tra quyền riêng.
+Do not take `subject_id` from the request body and treat it as the logged-in user. For an endpoint that edits one's own profile, the actor is taken from the server-established security context. Any account ID sent by the client, if accepted by the endpoint, is only the target of the requested operation and must be authorized separately.
 
-Cũng không giả định mọi access token có định dạng JWT hoặc dùng ID token để gọi mọi API. Kiểu token, đối tượng nhận và cách kiểm tra thuộc hợp đồng của hệ thống xác thực; bài này minh họa việc xử lý danh tính sau ranh giới đó.
+Nor should one assume every access token uses JWT format or use an ID token to call every API. Token types, audiences, and verification rules belong to the authentication system's contract; this lesson illustrates identity handling behind that boundary.
 
-## 7. Mô hình dữ liệu minh họa
+## 7. Illustrative data model
 
-Ví dụ PostgreSQL dưới đây chọn `subject_id` duy nhất toàn ứng dụng. Một chủ thể có thể tham gia nhiều tenant. Đây là quyết định thiết kế của ví dụ, không phải yêu cầu bắt buộc của mọi hệ thống IAM.
+The PostgreSQL example below chooses a globally unique `subject_id` across the application. One subject can belong to multiple tenants. This is a design decision for the example, not a mandatory requirement for every IAM system.
 
 ```sql
 CREATE TABLE iam_subject (
@@ -249,48 +249,48 @@ CREATE TABLE learning_submission (
 );
 ```
 
-Các điểm cần hiểu từ mô hình:
+Key points to understand from the model:
 
-- `subject_profile` tách khỏi danh tính cốt lõi để thay đổi hồ sơ không kéo theo thay khóa.
-- Một khóa bên ngoài chỉ có một hàng ánh xạ. Không cho cùng `(issuer, external_subject)` âm thầm trỏ tới hai tài khoản.
-- `binding_state` cho phép thu hồi phương thức đăng nhập mà vẫn giữ lịch sử ánh xạ.
-- `tenant_membership` biểu diễn quan hệ của tài khoản với tenant; tài khoản tồn tại không có nghĩa nó là thành viên mọi tenant.
-- Khóa ngoại của bài làm kiểm tra membership có bản ghi tồn tại, **không kiểm tra** membership đang hoạt động hoặc người gọi có quyền. Tầng phân quyền vẫn phải kiểm tra điều kiện đó.
+- `subject_profile` is separated from core identity so profile changes do not entail key changes.
+- One external key has only one mapping row. Do not allow the same `(issuer, external_subject)` to silently point to two accounts.
+- `binding_state` allows revoking a login method while preserving mapping history.
+- `tenant_membership` represents an account's relationship to a tenant; an account's existence does not mean it is a member of every tenant.
+- The submission's foreign key checks that a membership record exists; it **does not check** whether the membership is active or whether the caller has permission. The authorization layer must still evaluate those conditions.
 
-Collation `"C"` trong ví dụ nhằm giữ cách so sánh định danh ngoài theo chuỗi chính xác. Không tự lowercase, trim, URL-decode hoặc bỏ dấu gạch chéo cuối issuer để “gom dữ liệu”. Những thao tác ấy có thể biến hai khóa khác nhau thành một. Tầng xác thực phải đối chiếu issuer theo hợp đồng giao thức; tầng lưu trữ cần giữ cùng ý nghĩa so sánh.
+The `"C"` collation in the example preserves exact byte/string comparison for external identifiers. Do not automatically lowercase, trim, URL-decode, or strip trailing slashes from issuers to "clean up data." Such transformations can collapse two distinct keys into one. The authentication layer must match the issuer per the protocol contract; the storage layer must preserve the same comparison semantics.
 
-Ví dụ không ràng buộc `contact_email` duy nhất vì nó chỉ là thông tin liên hệ. Nếu sản phẩm dùng email làm login identifier duy nhất trong một tenant, hãy thiết kế bảng và quy trình riêng cho login identifier, gồm xác minh, trạng thái, phạm vi duy nhất và xử lý đổi địa chỉ. Không dùng yêu cầu đó để thay thế khóa tài khoản.
+The example does not enforce uniqueness on `contact_email` because it is only contact information. If a product uses email as a unique login identifier within a tenant, design a dedicated table and workflow for login identifiers, covering verification, status, uniqueness scope, and address changes. Do not use that requirement to replace the account key.
 
-DDL này chưa có cơ chế cấm mọi câu lệnh `DELETE` hoặc thay `subject_id`. Muốn thực thi bất biến trong vận hành, cần giới hạn quyền ghi, cung cấp API quản trị phù hợp và bổ sung cơ chế bảo vệ ở database khi cần. Một lời cam kết trong tên cột không tự ngăn được người có quyền SQL đổi dữ liệu.
+This DDL does not yet include a mechanism to forbid all `DELETE` statements or `subject_id` updates. To enforce immutability operationally, restrict write privileges, provide appropriate administrative APIs, and add database-level protections where needed. A promise implied in a column name does not stop someone with SQL privileges from altering data.
 
-## 8. Cấp mã: định dạng là một phần nhỏ của hợp đồng
+## 8. Identifier issuance: format is a small part of the contract
 
-Mã có thể là số tuần tự, UUID hoặc chuỗi do dịch vụ danh tính cấp. Điều cốt lõi là quy tắc sinh, phạm vi duy nhất, chính sách không cấp lại và cách tất cả thành phần sử dụng mã.
+Identifiers can be sequential numbers, UUIDs, or strings issued by an identity service. What matters most is the generation rule, uniqueness scope, non-reassignment policy, and how all components use the identifier.
 
-UUID có thể thuận tiện khi nhiều thành phần cần tạo mã; chọn biến thể phải xét đặc tính sinh mã và lưu trữ. Dù chọn UUID, vẫn cần ràng buộc duy nhất. Định dạng khó đoán không thay kiểm tra quyền. [RFC 9562, §6.7, §6.9 và §8](https://www.rfc-editor.org/rfc/rfc9562.html#section-6.7).
+UUIDs can be convenient when multiple components need to generate identifiers; choosing a variant requires considering generation and storage characteristics. Even when choosing UUIDs, a uniqueness constraint is still needed. An unguessable format does not replace authorization checks. [RFC 9562, §6.7, §6.9, and §8](https://www.rfc-editor.org/rfc/rfc9562.html#section-6.7).
 
-Trong ví dụ Java, có thể cấp mã nội bộ bằng:
+In a Java example, an internal identifier can be issued with:
 
 ```java
 UUID subjectId = UUID.randomUUID();
 ```
 
-`UUID.randomUUID()` tạo UUID phiên bản 4 bằng bộ sinh số ngẫu nhiên giả có tính chất mật mã theo hợp đồng API Java. [Java SE 17 — UUID.randomUUID()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/UUID.html#randomUUID()).
+`UUID.randomUUID()` generates a version 4 UUID using a cryptographically strong pseudo-random number generator per the Java API contract. [Java SE 17 — UUID.randomUUID()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/UUID.html#randomUUID()).
 
-Đừng tạo lại mã ở mỗi lần đăng nhập:
+Do not regenerate the identifier on every login:
 
 ```java
-// Sai nếu chạy cho mọi lần đăng nhập của tài khoản đã tồn tại.
+// Wrong if executed on every login of an existing account.
 UUID currentUserId = UUID.randomUUID();
 ```
 
-Cần phân biệt “cấp mã khi tạo tài khoản” với “tra cứu mã khi người dùng quay lại”. Trường hợp đăng nhập lại phải lấy tài khoản đã được ánh xạ, không tạo một subject mới chỉ vì có phiên mới.
+Distinguish between "issuing an identifier when creating an account" and "looking up the identifier when the user returns." A repeat login must retrieve the already-mapped account, not create a new subject just because there is a new session.
 
-Mã số tuần tự cũng có thể ổn định nếu hệ thống quản lý đúng vòng đời. Tuy nhiên, để lộ mã số thường dễ đoán không được trở thành cách vượt quyền. Ngược lại, không thể dùng xác suất đoán UUID thấp để kết luận một endpoint đã an toàn.
+Sequential numeric IDs can also be stable if the system manages the lifecycle properly. However, exposing predictable numeric IDs must not become a way to bypass authorization. Conversely, a low probability of guessing a UUID cannot be used to conclude that an endpoint is secure.
 
-## 9. Ví dụ Java: ánh xạ đúng issuer và giữ nguyên tài khoản
+## 9. Java example: mapping the right issuer and preserving the account
 
-Chương trình sau chỉ minh họa lớp tra cứu danh tính trong bộ nhớ. Nó dùng Java 17 trở lên, không có thư viện ngoài. Các giá trị đầu vào trong `main` là fixture minh họa cho danh tính **đã được tầng xác thực xác nhận**; chương trình không kiểm tra token.
+The following program illustrates only an in-memory identity lookup layer. It uses Java 17 or later with no external libraries. The input values in `main` are illustrative fixtures for identities **already confirmed by the authentication layer**; the program does not verify tokens.
 
 ```java
 import java.util.Map;
@@ -398,7 +398,7 @@ public class StableSubjectDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Email changed, same subject: true
@@ -407,29 +407,29 @@ Alpha resolves to An: true
 Disabled account rejected
 ```
 
-`record ExternalKey` giữ hai thành phần riêng, nên `Map` phân biệt issuer bằng quy tắc so sánh chuỗi của Java. Hàm `withEmail` giữ nguyên `id`. Hàm `resolve` từ chối binding bị thu hồi và tài khoản không hoạt động.
+`record ExternalKey` keeps the two components separate, so `Map` distinguishes issuers using Java's string comparison rules. The `withEmail` method preserves `id`. The `resolve` method rejects revoked bindings and inactive accounts.
 
-Tên biến `verifiedIdentity` không phải một biện pháp bảo vệ: bất kỳ mã Java nào có quyền gọi hàm vẫn có thể tự dựng `ExternalKey`. Khi tích hợp thực tế, adapter lấy dữ liệu từ security context đã kiểm tra; không ánh xạ request body tùy ý vào tham số này.
+The parameter name `verifiedIdentity` is not a security control: any Java code permitted to call the method can still construct an `ExternalKey`. In real integration, the adapter pulls data from a verified security context; it does not map an arbitrary request body onto this parameter.
 
-Chương trình cũng chưa thực hiện phân quyền trên bài làm hoặc tenant. Kết quả `resolve` trả lời “tài khoản nào đang được nhận diện”; tầng tiếp theo còn phải trả lời “tài khoản đó có được thực hiện hành động này trong tenant này hay không”.
+The program also does not perform authorization on submissions or tenants. The result of `resolve` answers "which account is being identified"; the next layer still has to answer "is that account allowed to perform this action in this tenant?"
 
-## 10. Định danh ổn định trong phân quyền và sở hữu tài nguyên
+## 10. Stable identifiers in authorization and resource ownership
 
-Giả sử An muốn đọc bài làm `submission-42`. Điều kiện nhận diện là một phần của quyết định, nhưng chưa đủ.
+Suppose An wants to read submission `submission-42`. Identification is part of the decision, but it is not enough.
 
-Một quy tắc cho thao tác đọc bài của chính mình có thể là:
+A rule for reading one's own submission could be:
 
 ```text
-allow khi:
-  subject đang ACTIVE
-  AND membership của subject trong tenant đang ACTIVE
-  AND tenant của tài nguyên khớp tenant đã được phép chọn
-  AND owner_subject_id của tài nguyên bằng subject_id của actor
+allow when:
+  subject is ACTIVE
+  AND subject's membership in the tenant is ACTIVE
+  AND the resource's tenant matches the authorized selected tenant
+  AND the resource's owner_subject_id equals the actor's subject_id
 ```
 
-Đây chỉ là nhánh “chính chủ”. Vai trò giảng viên được đọc bài của lớp cần quy tắc riêng gắn với lớp, tenant và hành động được phép.
+This is only the "owner" branch. An instructor role allowed to read class submissions needs a separate rule tied to the class, tenant, and permitted action.
 
-Một mẫu truy vấn thu hẹp dữ liệu:
+A data-scoping query pattern:
 
 ```sql
 SELECT s.submission_id, s.answer_text
@@ -446,133 +446,133 @@ WHERE s.submission_id = :submission_id
   AND p.lifecycle_state = 'ACTIVE';
 ```
 
-`:actor_subject_id` đến từ danh tính đã giải quyết trên server. `:authorized_tenant_id` là tenant đã được kiểm tra cho actor và request. Tham số hóa truy vấn là điều kiện cần để xử lý đầu vào SQL, nhưng không tự biến tenant do client gửi thành tenant đã được phép truy cập.
+`:actor_subject_id` comes from the server-resolved identity. `:authorized_tenant_id` is the tenant verified for the actor and request. Parameterizing queries is necessary for handling SQL input, but it does not turn a client-supplied tenant into an authorized tenant.
 
-Nếu dùng mã subject chỉ duy nhất trong từng tenant, khóa logic phải gồm cả tenant. Khi đó, bỏ `tenant_id` khỏi khóa cache, khóa ngoại hoặc điều kiện truy vấn có thể làm một tài khoản bị nhận nhầm thành tài khoản trùng mã ở tenant khác.
+If using a subject identifier that is only unique per tenant, the logical key must include the tenant. In that case, omitting `tenant_id` from a cache key, foreign key, or query predicate can cause an account to be confused with an account sharing the same ID in another tenant.
 
-Không lấy vai trò từ cách mã được đặt:
+Do not infer roles from how an identifier is named:
 
 ```text
 admin_001
 teacher_002
 ```
 
-Tiền tố có thể hỗ trợ hiển thị loại tài nguyên theo quy ước nội bộ, nhưng quyền phải đến từ dữ liệu và chính sách có thẩm quyền. Đổi role không nên đòi đổi subject identifier.
+Prefixes may help display resource kinds by internal convention, but permissions must come from authoritative data and policies. Changing a role should not require changing a subject identifier.
 
-## 11. Vòng đời: khóa tài khoản, xóa và quay lại
+## 11. Lifecycle: locking, deleting, and returning
 
-Tính ổn định phải được giải thích cho các tình huống vòng đời cụ thể.
+Stability must be explained for specific lifecycle scenarios.
 
-| Sự kiện | Cách xử lý trong thiết kế ví dụ | Tác động cần xem xét |
+| Event | Handling in the example design | Impact to consider |
 | --- | --- | --- |
-| Đổi tên hoặc email | Giữ subject, cập nhật hồ sơ | Không thay khóa sở hữu |
-| Đổi mật khẩu hoặc thêm passkey | Giữ subject | Cập nhật credential và phiên theo chính sách |
-| Thu hồi một SSO binding | Giữ subject, đánh dấu binding thu hồi | Không cho đăng nhập bằng binding đó |
-| Khóa tài khoản | Giữ subject, chuyển trạng thái | Chặn truy cập và xử lý phiên còn hiệu lực |
-| Rời một tenant | Giữ subject, cập nhật membership | Gỡ quyền thuộc tenant đó |
-| Xóa tài khoản | Kết thúc vòng đời, không cấp mã cũ cho người khác | Xử lý dữ liệu cá nhân và quan hệ còn lưu |
-| Tạo tài khoản mới sau xóa | Cấp subject mới | Không tự thừa kế quyền từ tài khoản cũ |
-| Khôi phục tài khoản theo quy trình | Có thể khôi phục cùng subject nếu chính sách cho phép | Xác minh đây là phục hồi tài khoản cũ |
+| Changing name or email | Keep subject, update profile | Do not change ownership keys |
+| Changing password or adding passkey | Keep subject | Update credentials and sessions per policy |
+| Revoking an SSO binding | Keep subject, mark binding revoked | Disallow login using that binding |
+| Disabling an account | Keep subject, transition state | Block access and handle active sessions |
+| Leaving a tenant | Keep subject, update membership | Remove permissions belonging to that tenant |
+| Deleting an account | End lifecycle, do not reassign old ID to another person | Handle personal data and remaining references |
+| Creating a new account after deletion | Issue a new subject | Do not automatically inherit permissions from the old account |
+| Recovering an account per workflow | May restore the same subject if policy permits | Verify this is recovery of the old account |
 
-Cần phân biệt “tạo mới” với “khôi phục”. Một người quay lại bằng email cũ không đủ để kết luận được quyền phục hồi tài khoản đã kết thúc.
+"Creating a new account" must be distinguished from "recovery." Someone returning with an old email is not enough to conclude they have the right to restore a terminated account.
 
-Trong mô hình SQL, hàng `iam_subject` có thể đóng vai trò tombstone sau khi dữ liệu hồ sơ được xử lý theo chính sách lưu giữ. Tombstone tối thiểu giúp bảo vệ quy tắc không cấp lại và duy trì tính toàn vẹn tham chiếu. Thiết kế thực tế phải cân nhắc dữ liệu nào còn cần giữ và ai được truy cập.
+In the SQL model, the `iam_subject` row can act as a tombstone after profile data is processed per retention policy. A minimal tombstone helps protect the non-reassignment rule and preserve referential integrity. Real designs must consider what data still needs to be retained and who can access it.
 
-Không cấp lại mã không đồng nghĩa phải giữ toàn bộ hồ sơ cá nhân mãi mãi. Ngược lại, xóa hồ sơ không có nghĩa được phép cấp mã cũ cho người khác. Hai quyết định này phục vụ hai mục đích khác nhau.
+Not reassigning identifiers does not mean keeping all personal profile data forever. Conversely, deleting profile data does not mean the old identifier may be assigned to someone else. Those two decisions serve different purposes.
 
-Với `external_identity`, thiết kế ví dụ giữ hàng ở trạng thái `REVOKED` để tránh tái gắn tự động vào tài khoản mới. Nếu cần thay quan hệ ánh xạ, phải có thao tác quản trị riêng với bằng chứng, kiểm tra xung đột và dấu vết kiểm toán.
+For `external_identity`, the example design keeps rows in the `REVOKED` state to prevent automatic re-attachment to a new account. If a mapping needs to change, there must be a dedicated administrative operation with evidence, conflict checks, and an audit trail.
 
-## 12. Liên kết và hợp nhất tài khoản
+## 12. Account linking and merging
 
-Một subject có thể có nhiều binding sau quy trình liên kết:
+One subject can have multiple bindings after a linking workflow:
 
 ```text
 (login.alpha.example, alpha-7391) -> subject S
 (login.beta.example, beta-8520)   -> subject S
 ```
 
-Quy trình liên kết nên xác nhận quyền kiểm soát cả tài khoản hiện tại lẫn danh tính mới ở mức phù hợp với rủi ro, kiểm tra binding mới chưa gắn với tài khoản khác, rồi ghi thay đổi trong transaction.
+The linking workflow should confirm control of both the existing account and the new identity at a level commensurate with risk, verify the new binding is not already attached to another account, and then record the change within a transaction.
 
-Các bước ứng dụng có thể thực hiện:
+Steps an application can perform:
 
-1. Yêu cầu người dùng đang ở phiên hợp lệ của tài khoản đích; yêu cầu xác thực lại nếu thao tác cần.
-2. Thực hiện luồng xác thực với nhà cung cấp cần liên kết và ràng buộc kết quả với yêu cầu liên kết ban đầu.
-3. Kiểm tra quy tắc tổ chức: nhà cung cấp này có được phép liên kết vào loại tài khoản hoặc tenant đó không?
-4. Tạo binding nếu chưa tồn tại; nếu đã trỏ tới chính tài khoản này thì xử lý như kết quả lặp hợp lệ.
-5. Nếu binding trỏ tới subject khác, báo xung đột và chuyển sang quy trình xử lý tài khoản trùng đã được thiết kế.
-6. Ghi kiểm toán về actor, tài khoản đích, nguồn liên kết và kết quả; thông báo theo chính sách sản phẩm.
+1. Require the user to have a valid session for the target account; require re-authentication if the operation calls for it.
+2. Execute the authentication flow with the provider to be linked and bind the result to the initial linking request.
+3. Check organizational rules: is this provider allowed to link to that account type or tenant?
+4. Create the binding if it does not exist; if it already points to this same account, handle it as a valid idempotent outcome.
+5. If the binding points to a different subject, report a conflict and route to a designed duplicate-account resolution workflow.
+6. Write an audit record of the actor, target account, linking source, and outcome; send notifications per product policy.
 
-Không sửa binding đang thuộc tài khoản khác bằng câu lệnh tiện lợi như:
+Do not overwrite a binding belonging to another account with a convenient statement like:
 
 ```sql
--- Nguy hiểm trong luồng tự động liên kết tài khoản.
+-- Dangerous in an automatic account-linking flow.
 ON CONFLICT (issuer, external_subject)
 DO UPDATE SET subject_id = EXCLUDED.subject_id;
 ```
 
-Câu lệnh ấy có thể biến xung đột danh tính thành chuyển quyền đăng nhập. Trong luồng tạo mới, xung đột phải được đọc lại và kiểm tra; không mặc định “bản ghi gửi đến sau thắng”.
+That statement can turn an identity conflict into a transfer of login access. In a creation flow, conflicts must be re-read and checked; do not default to "last write wins."
 
-Hai yêu cầu đăng nhập lần đầu cũng có thể chạy đồng thời. Transaction tạo subject và binding phải có cách xử lý ràng buộc duy nhất: một transaction thắng, transaction còn lại rollback việc tạo dư rồi đọc binding hợp lệ. Không để mỗi request tạo một tài khoản khác nhau rồi tùy ý chọn một cái.
+Two first-time login requests can also run concurrently. The transaction that creates the subject and binding must handle uniqueness constraints: one transaction wins, and the other rolls back the extra creation and reads the valid binding. Do not let each request create a different account and arbitrarily pick one.
 
-**Hợp nhất hai tài khoản** phức tạp hơn liên kết một phương thức đăng nhập. Cần quyết định tài khoản nào tiếp tục tồn tại, chuyển tài nguyên nào, xử lý quyền xung đột và lưu lịch sử của tài khoản kết thúc. Không viết lại log quá khứ để làm như hai tài khoản chưa từng độc lập.
+**Merging two accounts** is more complex than linking a login method. It requires deciding which account continues to exist, which resources migrate, how conflicting permissions are handled, and preserving history of the terminated account. Do not rewrite past logs to make it look as though two accounts were never independent.
 
-## 13. Chuyển nhà cung cấp danh tính và tích hợp cấp phát
+## 13. Identity provider migration and provisioning integration
 
-Khi đổi IdP, subject bên ngoài có thể thay đổi. Hệ thống nên bảo toàn tài khoản nội bộ bằng một kế hoạch migration có chứng cứ:
-
-```text
-Trước:
-  binding từ IdP cũ -> subject nội bộ S
-
-Trong migration:
-  xác minh và bổ sung binding từ IdP mới -> S
-
-Sau:
-  xác nhận đăng nhập mới hoạt động;
-  thu hồi binding cũ theo kế hoạch.
-```
-
-Không giả định email giống nhau là đủ để tạo hàng ánh xạ mới cho mọi tài khoản. Cần nguồn đối chiếu có thẩm quyền, kiểm tra duy nhất, xử lý tài khoản trùng, ngoại lệ và khả năng quay lại khi migration lỗi.
-
-Thay hostname hoặc đường dẫn issuer cũng phải được xem là thay đổi trong hợp đồng danh tính, không chỉ là sửa một URL trong database. Không áp dụng `replace` hàng loạt lên issuer để làm khóa cũ và mới trông giống nhau.
-
-Trong SCIM, `id` do service provider cấp là mã ổn định và không cấp lại; `externalId` do provisioning client quản lý. Hai trường có vai trò khác nhau. [RFC 7643, §3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
-
-Từ sự phân biệt đó, thiết kế tích hợp nên lưu rõ nguồn provisioning và mã mà nguồn đó dùng để đối chiếu. Không mặc định SCIM `id`, HR employee ID, OIDC `sub` và `subject_id` nội bộ là cùng một giá trị. Muốn đồng nhất chúng cần hợp đồng rõ ràng và kiểm chứng qua vòng đời tạo, cập nhật, khóa và phục hồi.
-
-## 14. Tính riêng tư và phạm vi công bố định danh
-
-Mã ổn định giúp liên kết dữ liệu đúng người, nhưng cũng có thể giúp các bên nối lịch sử hoạt động nếu cùng một mã được công bố rộng rãi.
-
-OIDC có kiểu `public` và `pairwise`. Pairwise hỗ trợ tách định danh theo sector, nên các client thuộc cùng sector có thể nhận cùng mã. [OpenID Connect Core, §8 và §8.1](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes).
-
-Đối với thiết kế ứng dụng của bài, hệ quả là không cần gửi subject nội bộ toàn cục cho mọi đối tác. Có thể tạo một lớp mã công bố theo phạm vi đối tác và ánh xạ có kiểm soát về subject nội bộ.
-
-Tuy nhiên, việc đổi `client_id`, sector hoặc cấu hình IdP cần được đánh giá về tác động nhận diện. Nếu một binding thay đổi thì phải xử lý bằng quy trình chuyển đổi; không tự động hợp nhất danh tính dựa trên email để “sửa” sự gián đoạn.
-
-Một mã ngẫu nhiên không mang tên người dùng vẫn có thể liên quan đến dữ liệu cá nhân khi tổ chức có bảng ánh xạ. Chỉ dùng mã thay tên không đủ để kết luận dữ liệu đã ẩn danh.
-
-Với log vận hành, có thể ghi mã nội bộ cần thiết cho truy vết và hạn chế người đọc. Không đưa toàn bộ token, credential hoặc mọi thuộc tính hồ sơ vào log chỉ để nhận diện chủ thể. Trong metric, đặt subject identifier làm nhãn cho mọi sự kiện còn có thể tạo số lượng chuỗi thời gian rất lớn.
-
-## 15. Phiên, cache và kiểm toán
-
-Một subject có thể có nhiều phiên cùng lúc. Mỗi lần đăng nhập tạo phiên mới không nên tạo subject mới; ngược lại, khóa tài khoản không được bị vô hiệu hóa bởi cache chỉ nhớ “subject đã tồn tại”.
-
-Ví dụ phân tách:
+When changing IdPs, external subjects may change. The system should preserve internal accounts with an evidence-backed migration plan:
 
 ```text
-subject_id      = S
-session_id      = phiên trên trình duyệt A
-session_id      = phiên trên điện thoại B
-membership     = S thuộc tenant T với trạng thái hiện tại
-credential     = một hoặc nhiều phương thức xác thực của S
+Before:
+  binding from old IdP -> internal subject S
+
+During migration:
+  verify and add binding from new IdP -> S
+
+After:
+  confirm new logins work;
+  revoke old binding according to plan.
 ```
 
-Nếu hệ thống cache kết quả ánh xạ `(issuer, sub) -> S`, cần xác định cách cache nhận biết binding bị thu hồi. Nếu cache quyết định phân quyền, phải xét tenant, hành động, tài nguyên, phiên bản chính sách và các trạng thái có thể thay đổi. Chỉ có subject identifier ổn định không làm quyết định cũ luôn đúng.
+Do not assume matching emails are enough to create new mapping rows for all accounts. An authoritative matching source, uniqueness checks, handling of duplicate accounts, exceptions, and a rollback path when migration fails are required.
 
-Cách kiểm tra trạng thái có thể là truy vấn dữ liệu hiện hành, cache có cơ chế invalidation, hoặc chiến lược token và thu hồi đã thiết kế. Chọn cách nào cần gắn với thời gian có hiệu lực mong muốn khi khóa tài khoản hoặc gỡ quyền.
+Changing the issuer hostname or path must also be treated as a change in the identity contract, not just editing a URL in the database. Do not run a bulk `replace` on issuer values to make old and new keys look identical.
 
-Một bản ghi kiểm toán minh họa:
+In SCIM, `id` assigned by the service provider is stable and not reassigned; `externalId` is managed by the provisioning client. The two fields have different roles. [RFC 7643, §3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+
+From that distinction, integration designs should explicitly store the provisioning source and the identifier that source uses for correlation. Do not assume by default that SCIM `id`, HR employee ID, OIDC `sub`, and internal `subject_id` are the same value. Aligning them requires an explicit contract and verification across creation, update, disable, and recovery lifecycles.
+
+## 14. Privacy and identifier disclosure scope
+
+Stable identifiers help link data to the right person, but they can also allow parties to correlate activity history if the same identifier is widely exposed.
+
+OIDC has `public` and `pairwise` subject types. Pairwise supports separating identifiers by sector, so clients in the same sector can receive the same identifier. [OpenID Connect Core, §8 and §8.1](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes).
+
+For this lesson's application design, the takeaway is that a global internal subject does not need to be sent to every partner. A partner-scoped exposed identifier layer can be maintained with a controlled mapping back to the internal subject.
+
+However, changing `client_id`, sector, or IdP configuration must be evaluated for identification impact. If a binding changes, it must be handled via a migration workflow; do not automatically merge identities based on email to "fix" the disruption.
+
+A random identifier that does not contain a person's name can still be linked to personal data when the organization holds a mapping table. Replacing names with IDs alone is not enough to conclude data is anonymous.
+
+For operational logs, the internal identifier needed for tracing can be recorded with restricted reader access. Do not put entire tokens, credentials, or all profile attributes into logs just to identify the subject. In metrics, using a subject identifier as a label on every event can also cause high-cardinality time-series explosion.
+
+## 15. Sessions, caching, and auditing
+
+One subject can have multiple concurrent sessions. Each login creating a new session should not create a new subject; conversely, disabling an account must not be bypassed by a cache that only remembers "subject existed."
+
+Separation example:
+
+```text
+subject_id     = S
+session_id     = session on browser A
+session_id     = session on phone B
+membership     = S belongs to tenant T with current state
+credential     = one or more authentication methods of S
+```
+
+If the system caches the mapping `(issuer, sub) -> S`, it must define how the cache detects revoked bindings. If caching authorization decisions, it must account for tenant, action, resource, policy version, and mutable state. Having a stable subject identifier alone does not keep old decisions valid.
+
+Status checks can use current-data queries, cache invalidation, or a designed token and revocation strategy. Which option is chosen must align with the desired enforcement latency when locking accounts or removing permissions.
+
+An illustrative audit record:
 
 ```json
 {
@@ -586,70 +586,70 @@ Một bản ghi kiểm toán minh họa:
 }
 ```
 
-Đây là ví dụ cấu trúc sự kiện, không phải bản ghi truy cập có thật. Hệ thống thực tế còn cần correlation ID và ngữ cảnh chính sách thích hợp để giải thích quyết định.
+This is an example event structure, not a real access log. Real systems also need a correlation ID and appropriate policy context to explain the decision.
 
-Khi admin thao tác thay người dùng, tách actor thực sự và subject bị tác động. Nếu mọi thao tác đều ghi người được hỗ trợ như actor, lịch sử sẽ che mất ai đã thực hiện thay đổi.
+When an admin acts on behalf of a user, separate the actual actor and the affected subject. If all actions record the assisted user as the actor, history will obscure who actually made the change.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-| Thiết kế dễ gây lỗi | Vấn đề | Cách xử lý trong mô hình đề xuất |
+| Error-prone design | Problem | Handling in the recommended model |
 | --- | --- | --- |
-| Lưu email làm owner của tài nguyên | Email đổi hoặc được cấp lại | Lưu khóa subject ổn định |
-| Dùng riêng `sub` qua nhiều IdP | Va chạm giữa các issuer | Dùng khóa có cấu trúc `(issuer, sub)` |
-| Lowercase mọi định danh ngoài | Làm mất phân biệt của khóa | Giữ quy tắc so sánh theo hợp đồng |
-| Sinh subject mới ở mỗi login | Tài khoản và dữ liệu bị phân mảnh | Tra cứu binding trước luồng tạo mới |
-| Tự liên kết vì email giống nhau | Nhận nhầm hoặc chuyển quyền tài khoản | Có quy trình xác nhận và xử lý xung đột |
-| Chấp nhận subject từ client làm actor | Giả mạo danh tính request | Lấy actor từ security context |
-| UUID khó đoán nên bỏ kiểm tra quyền | Lộ mã là lộ tài nguyên | Kiểm tra hành động, tenant và quan hệ |
-| Cache quyền chỉ theo subject | Bỏ qua tenant và thay đổi quyền | Thiết kế cache theo ngữ cảnh quyết định |
-| Xóa rồi cấp lại mã cho người mới | Gắn nhầm dữ liệu và lịch sử cũ | Không tái sử dụng mã |
-| Đồng bộ mọi ID về cùng một chuỗi | Nhầm miền cấp phát và vòng đời | Duy trì ánh xạ có nguồn gốc rõ ràng |
+| Storing email as resource owner | Email changes or is reassigned | Store a stable subject key |
+| Using `sub` alone across multiple IdPs | Collisions across issuers | Use structured key `(issuer, sub)` |
+| Lowercasing all external identifiers | Loses key distinction | Follow protocol-contract comparison rules |
+| Generating a new subject on every login | Account and data fragmentation | Look up binding before creation flow |
+| Auto-linking on matching email | Misidentification or account takeover | Use verified linking and conflict handling |
+| Accepting subject from client as actor | Request identity spoofing | Derive actor from security context |
+| Skipping permission checks due to unguessable UUIDs | Leaking ID exposes resource | Check action, tenant, and relationship |
+| Caching permissions by subject only | Ignores tenant and permission changes | Key cache by full decision context |
+| Deleting and reassigning ID to a new person | Attaches old data and history wrongly | Never reuse identifiers |
+| Forcing all IDs to the same string | Confuses issuing domains and lifecycles | Maintain mappings with clear provenance |
 
-## 17. Tình huống tự luyện
+## 17. Practice scenarios
 
-### Tình huống A: đổi email
+### Scenario A: email change
 
-Một người đổi `mai@company.example` thành `mai@example.org`. Bảng mua khóa học vẫn lưu `buyer_subject_id = S1`.
+A person changes `mai@company.example` to `mai@example.org`. The course purchases table still stores `buyer_subject_id = S1`.
 
-**Kết quả mong muốn:** cùng một tài khoản vẫn đọc được lịch sử mua hợp lệ. Quy trình đổi email cập nhật thuộc tính và xác minh địa chỉ theo chính sách; không tạo subject mới hay chuyển khóa ngoại của toàn bộ giao dịch.
+**Expected outcome:** the same account can still read its valid purchase history. The email-change workflow updates the attribute and verifies the address per policy; it does not create a new subject or rewrite foreign keys across all transactions.
 
-### Tình huống B: email được tái cấp
+### Scenario B: email reassignment
 
-Sau khi tài khoản S1 kết thúc, tổ chức cấp địa chỉ email cũ cho người khác. Người mới đăng nhập qua IdP với khóa ngoài mới.
+After account S1 terminates, the organization assigns the old email address to someone else. The new person signs in via an IdP with a new external key.
 
-**Kết quả mong muốn:** không tự nhận quyền của S1. Nếu tạo tài khoản mới thì nhận S2. Muốn phục hồi hoặc chuyển dữ liệu phải có quy trình riêng; kiểm soát hộp thư hiện tại không tự chứng minh quyền với tài khoản cũ.
+**Expected outcome:** do not automatically inherit S1's permissions. If creating a new account, assign S2. Any account recovery or data transfer must go through a dedicated workflow; controlling the current mailbox does not by itself prove authority over the old account.
 
-### Tình huống C: hai issuer trả cùng subject
+### Scenario C: two issuers return the same subject
 
 ```text
 https://idp-one.example, sub = 900
 https://idp-two.example, sub = 900
 ```
 
-**Kết quả mong muốn:** tra cứu hai khóa khác nhau. Một bản ghi chỉ lưu `external_subject = 900` không đủ làm khóa cho môi trường này.
+**Expected outcome:** look up two distinct keys. A record storing only `external_subject = 900` is insufficient as a key in this environment.
 
-### Tình huống D: người dùng rời tenant
+### Scenario D: user leaves a tenant
 
-Subject S1 vẫn hoạt động trong tenant A nhưng đã rời tenant B.
+Subject S1 remains active in tenant A but has left tenant B.
 
-**Kết quả mong muốn:** S1 không dùng trạng thái tài khoản toàn cục để tiếp tục truy cập B. Phải xét membership và quyền trong tenant của tài nguyên, kể cả khi token hoặc phiên được tạo trước thời điểm rời.
+**Expected outcome:** S1 cannot use global account status to continue accessing B. Membership and permissions in the resource's tenant must be evaluated, even if the token or session was created before departure.
 
-### Tình huống E: liên kết bị xung đột
+### Scenario E: conflicting link
 
-Người dùng đang ở tài khoản S1 muốn liên kết một danh tính ngoài hiện trỏ tới S2.
+A user signed into account S1 wants to link an external identity that currently points to S2.
 
-**Kết quả mong muốn:** báo xung đột có kiểm soát. Không sửa đích binding thành S1. Nếu sản phẩm hỗ trợ hợp nhất, thực hiện quy trình hợp nhất được xác nhận và kiểm toán riêng.
+**Expected outcome:** report a controlled conflict. Do not overwrite the binding target to S1. If the product supports merging, run a separately verified and audited merge workflow.
 
-### Tình huống F: tài khoản bị khóa nhưng mã không đổi
+### Scenario F: account disabled while identifier stays unchanged
 
-Một tài khoản đang có phiên đăng nhập bị chuyển sang `DISABLED`.
+An account with an active login session is transitioned to `DISABLED`.
 
-**Kết quả mong muốn:** mã vẫn định danh đúng tài khoản trong lịch sử, còn các request tiếp theo chịu cơ chế kiểm tra trạng thái và thu hồi đã thiết kế. Tính ổn định của mã không phải lý do duy trì quyền truy cập.
+**Expected outcome:** the identifier still identifies the right account in history, while subsequent requests are subject to designed state checks and revocation mechanisms. Identifier stability is not a reason to maintain access.
 
-## 18. Điểm cần ghi nhớ khi áp dụng
+## 18. Key takeaways for application
 
-Một subject identifier tốt giúp toàn hệ thống cùng tham chiếu đúng một chủ thể dù hồ sơ, phương thức xác thực và quyền thay đổi. Hợp đồng về phạm vi và vòng đời quan trọng hơn việc chọn một chuỗi trông giống mã định danh.
+A good subject identifier enables the entire system to refer to the exact same principal even as profile data, authentication methods, and permissions change. The contract for scope and lifecycle matters more than picking a string that looks like an identifier.
 
-Khi thiết kế một tính năng IAM, hãy chỉ ra rõ nơi cấp mã, nơi xác thực chứng cứ, nơi ánh xạ tài khoản và nơi quyết định quyền. Tài nguyên tham chiếu subject ổn định; danh tính ngoài có namespace; thuộc tính có thể đổi; việc liên kết tài khoản cần chứng cứ; khóa và xóa tài khoản phải có hiệu lực trên truy cập hiện tại.
+When designing an IAM feature, clearly specify where identifiers are issued, where evidence is verified, where accounts are mapped, and where permissions are decided. Resources reference stable subjects; external identities are namespaced; attributes can change; account linking requires evidence; locking and deleting accounts must take effect on current access.
 
-Các mô hình SQL, chương trình Java và tình huống trong bài là ví dụ thiết kế để luyện cách phân tách trách nhiệm. Khi đưa vào hệ thống thực tế, cần cụ thể hóa quy trình cấp phát, bảo vệ bất biến dữ liệu, xử lý đồng thời và cập nhật trạng thái theo yêu cầu của sản phẩm.
+The SQL models, Java programs, and scenarios in this lesson are design examples to practice separating responsibilities. When implementing in a real system, specify provisioning workflows, data immutability protections, concurrency handling, and state updates according to product requirements.

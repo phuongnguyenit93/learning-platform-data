@@ -1,116 +1,116 @@
-# Zero Trust và identity
+# Zero Trust and Identity
 
-> **Chương:** Zero Trust IAM  
-> **Chủ đề:** Zero Trust và identity  
-> **Phạm vi học tập:** Quản lý vòng đời danh tính trong Identity and Access Management (IAM), từ xác minh và tạo tài khoản đến cấp, rà soát và thu hồi quyền theo mô hình **Joiner–Mover–Leaver (JML)**. Bài học kết nối IdP, SSO, SCIM, RBAC/ABAC, danh tính máy, kiểm toán và xử lý quyền truy cập tồn dư.
+> **Chapter:** Zero Trust IAM  
+> **Topic:** Zero Trust and Identity  
+> **Learning Scope:** Identity lifecycle management in Identity and Access Management (IAM), from verification and account creation to granting, reviewing, and revoking permissions under the **Joiner–Mover–Leaver (JML)** model. This lesson connects IdP, SSO, SCIM, RBAC/ABAC, machine identities, auditing, and handling residual access.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **danh tính là đầu vào trung tâm của quyết định truy cập Zero Trust** nhưng một lần đăng nhập thành công không đủ để tin cậy mọi hành động tiếp theo.
-2. Phân biệt xác minh danh tính, xác thực, cấp phát tài khoản, phân quyền, thực thi chính sách và kiểm toán; chỉ ra vai trò của IdP, SSO, SCIM, ứng dụng và hệ thống quản lý vòng đời.
-3. Thiết kế các quyết định truy cập phụ thuộc **chủ thể, tài nguyên, hành động và ngữ cảnh**, kết hợp RBAC và ABAC với nguyên tắc quyền tối thiểu.
-4. Áp dụng Zero Trust vào các tình huống Joiner, Mover, Leaver và danh tính của workload/tài khoản dịch vụ.
-5. Nhận diện và đo lường những khoảng trống như tài khoản mồ côi, token còn hiệu lực, quyền cũ sau chuyển bộ phận và tài khoản dịch vụ dùng bí mật dài hạn.
+1. Explain why **identity is a central input to a Zero Trust access decision** yet a single successful login is not sufficient to trust all subsequent actions.
+2. Distinguish between identity proofing, authentication, account provisioning, authorization, policy enforcement, and auditing; identify the roles of the IdP, SSO, SCIM, applications, and lifecycle management systems.
+3. Design access decisions that depend on **subject, resource, action, and context**, combining RBAC and ABAC with the principle of least privilege.
+4. Apply Zero Trust to Joiner, Mover, and Leaver scenarios as well as workload/service account identities.
+5. Identify and measure gaps such as orphaned accounts, still-valid tokens, stale permissions after department transfers, and service accounts using long-lived secrets.
 
-## 2. Zero Trust đặt ra câu hỏi gì với một danh tính?
+## 2. What Questions Does Zero Trust Ask of an Identity?
 
-Trong cách tiếp cận dựa trên ranh giới mạng, một hệ thống có thể xem người dùng trong VPN hoặc mạng nội bộ là tương đối đáng tin. **Zero Trust** loại bỏ sự tin cậy ngầm dựa trên vị trí mạng hoặc việc đã đăng nhập trước đó. Mỗi yêu cầu truy cập tài nguyên cần được đánh giá theo chính sách với các tín hiệu phù hợp.
+In a network-perimeter approach, a system might treat users inside a VPN or internal network as relatively trustworthy. **Zero Trust** eliminates implicit trust based on network location or having previously signed in. Every resource access request must be evaluated against policy using appropriate signals.
 
-Ba nguyên tắc triển khai thường dùng:
+Three commonly used implementation principles:
 
-- **Xác minh rõ ràng:** sử dụng bằng chứng về danh tính, mức bảo đảm xác thực, trạng thái tài khoản, thiết bị, rủi ro và tài nguyên cần truy cập.
-- **Cấp quyền tối thiểu:** cho phép đúng hành động trên đúng tài nguyên, trong khoảng thời gian cần thiết; phân tách những nhiệm vụ xung đột.
-- **Giả định có thể bị xâm nhập:** một tài khoản, phiên hoặc thiết bị đã được xác thực vẫn có thể bị đánh cắp hoặc thay đổi rủi ro; hệ thống phải giới hạn phạm vi tác động và phát hiện bất thường.
+- **Verify explicitly:** use evidence about identity, authentication assurance level, account status, device, risk, and the resource being accessed.
+- **Least privilege access:** allow the right action on the right resource for the required duration; separate conflicting duties.
+- **Assume breach:** an already authenticated account, session, or device can still be compromised or experience a change in risk; the system must limit the blast radius and detect anomalies.
 
-Ví dụ, nhân viên An đăng nhập thành công qua SSO bằng MFA. Khi An mở ứng dụng tài chính, việc SSO xác nhận “đây là An” **không tự động** trả lời “An được xem hóa đơn của công ty B” hoặc “An được duyệt chuyển khoản”. API tài chính vẫn phải kiểm tra quyền hiện tại, tenant, mức nhạy cảm và ngữ cảnh của yêu cầu.
+For example, employee An successfully signs in via SSO with MFA. When An opens the finance application, the fact that SSO confirmed "this is An" **does not automatically** answer "is An allowed to view company B's invoices" or "is An allowed to approve transfers." The finance API must still check current permissions, tenant, sensitivity level, and request context.
 
-Một cách mô hình hóa quyết định:
+One way to model a decision:
 
 **Decision = Policy(subject, resource, action, context)**
 
-Trong đó:
+Where:
 
-| Thành phần | Câu hỏi phải trả lời | Ví dụ thuộc tính |
+| Component | Question to Answer | Example Attributes |
 |---|---|---|
-| **Subject – chủ thể** | Ai hoặc workload nào đang gọi? | ID ổn định, loại danh tính, trạng thái active, nhóm/vai trò, phương thức xác thực, người/nhóm chịu trách nhiệm |
-| **Resource – tài nguyên** | Đang truy cập dữ liệu/dịch vụ nào? | Invoice ID, tenant, chủ sở hữu, phân loại dữ liệu, môi trường production |
-| **Action – hành động** | Được phép thao tác gì? | read, create, approve, export, delete, assume-role |
-| **Context – ngữ cảnh** | Yêu cầu đang diễn ra trong điều kiện nào? | Độ tin cậy thiết bị, thời điểm, rủi ro phiên, nguồn mạng, vị trí nếu hợp pháp và cần thiết, kết quả xác thực tăng cường |
+| **Subject** | Who or which workload is calling? | Stable ID, identity type, active status, groups/roles, authentication method, accountable person/team |
+| **Resource** | Which data or service is being accessed? | Invoice ID, tenant, owner, data classification, production environment |
+| **Action** | Which operation is permitted? | read, create, approve, export, delete, assume-role |
+| **Context** | Under what conditions is the request occurring? | Device trust, time, session risk, network source, location if lawful and necessary, step-up authentication result |
 
-**Điểm cốt lõi:** “Đã xác thực” là một tín hiệu cho phép *xem xét* quyền truy cập; nó không phải giấy phép truy cập mọi tài nguyên. Chính sách có thể trả về **allow**, **deny**, hoặc yêu cầu **step-up authentication** hay một quy trình phê duyệt bổ sung. Mặc định từ chối khi thiếu bằng chứng quan trọng.
+**Key point:** "Authenticated" is a signal that allows *evaluating* access; it is not a license to access every resource. Policy can return **allow**, **deny**, or require **step-up authentication** or an additional approval workflow. Default to deny when critical evidence is missing.
 
-## 3. Những khái niệm IAM cần phân biệt
+## 3. IAM Concepts to Distinguish
 
-| Khái niệm | Công việc chính | Không nên nhầm với |
+| Concept | Primary Responsibility | Should Not Be Confused With |
 |---|---|---|
-| **Identity proofing** – xác minh danh tính | Xác nhận một người/chủ thể thực sự là đối tượng được khai báo, ở mức phù hợp với rủi ro | Đăng nhập hằng ngày |
-| **Identity lifecycle** – vòng đời danh tính | Tạo, cập nhật, khóa, thu hồi và chấm dứt danh tính khi quan hệ/ vai trò thay đổi | Chỉ tạo user một lần |
-| **Authentication (AuthN)** – xác thực | Kiểm tra bằng chứng rằng bên đang yêu cầu là chủ thể đã khai báo | Quyền đọc/sửa một tài nguyên |
-| **Authorization (AuthZ)** – phân quyền | Quyết định hành động cụ thể có được phép với tài nguyên cụ thể hay không | Thành công của SSO |
-| **Provisioning / deprovisioning** | Đồng bộ tài khoản, thuộc tính, nhóm và trạng thái tới ứng dụng đích | Kiểm tra quyền ngay khi API chạy |
-| **Session/token management** | Phát hành, giới hạn, làm mới và chấm dứt phiên hoặc token | Việc hủy tài khoản trong cơ sở dữ liệu |
-| **Access review / attestation** | Chủ sở hữu nghiệp vụ xác nhận quyền hiện tại còn hợp lý | Thay thế thực thi chính sách thời gian chạy |
-| **Audit / monitoring** | Ghi nhận và phát hiện sự kiện truy cập, thay đổi quyền, sai lệch trạng thái | Cơ chế ngăn chặn truy cập trực tiếp |
+| **Identity proofing** | Confirming a person/subject truly is the claimed entity, at a level commensurate with risk | Daily sign-in |
+| **Identity lifecycle** | Creating, updating, suspending, revoking, and terminating identities as relationships/roles change | Creating a user only once |
+| **Authentication (AuthN)** | Verifying evidence that the requester is the claimed subject | Permission to read/modify a resource |
+| **Authorization (AuthZ)** | Deciding whether a specific action is permitted on a specific resource | SSO success |
+| **Provisioning / deprovisioning** | Synchronizing accounts, attributes, groups, and status to target applications | Checking permissions at API runtime |
+| **Session/token management** | Issuing, scoping, refreshing, and terminating sessions or tokens | Deleting an account in a database |
+| **Access review / attestation** | Business owners confirming that current permissions remain justified | Replacing runtime policy enforcement |
+| **Audit / monitoring** | Recording and detecting access events, permission changes, and state drift | A mechanism that directly blocks access |
 
-Một tổ chức có thể có một **Identity Provider (IdP)** xác thực tập trung, **Single Sign-On (SSO)** cho nhiều ứng dụng, **SCIM** để cấp phát tài khoản, nhưng vẫn chưa đạt mục tiêu Zero Trust nếu mỗi API bỏ qua kiểm tra quyền tài nguyên, hoặc người rời công ty vẫn sử dụng được refresh token cũ.
+An organization can have a centralized authenticating **Identity Provider (IdP)**, **Single Sign-On (SSO)** across many applications, and **SCIM** for account provisioning, yet still fail to meet Zero Trust goals if each API skips resource-level permission checks or if a departing employee can still use an old refresh token.
 
-### Luồng kiến trúc tham chiếu
+### Reference Architecture Flow
 
 ~~~mermaid
 flowchart LR
-    HR["Nguồn nhân sự / hợp đồng"] -->|"Sự kiện Joiner–Mover–Leaver"| LC["Lifecycle orchestration"]
-    LC -->|"Tạo, đổi, khóa danh tính"| IDP["IdP / Directory"]
-    LC -->|"SCIM hoặc API provisioning"| APP["Tài khoản ứng dụng"]
-    S["Người dùng / workload"] -->|"SSO hoặc token phù hợp"| PEP["Ứng dụng / API gateway / PEP"]
+    HR["HR / Contract Source"] -->|"Joiner–Mover–Leaver events"| LC["Lifecycle orchestration"]
+    LC -->|"Create, update, disable identity"| IDP["IdP / Directory"]
+    LC -->|"SCIM or provisioning API"| APP["Application accounts"]
+    S["User / workload"] -->|"SSO or appropriate token"| PEP["Application / API gateway / PEP"]
     PEP -->|"Subject + Resource + Action + Context"| PDP{"Policy decision / PDP"}
-    IDP -->|"Trạng thái và thuộc tính đã tin cậy"| PDP
-    CTX["Thiết bị, phiên, độ nhạy, rủi ro"] --> PDP
+    IDP -->|"Trusted status and attributes"| PDP
+    CTX["Device, session, sensitivity, risk"] --> PDP
     PDP -->|"Allow / Deny / Step-up"| PEP
-    PEP -->|"Chỉ khi được cho phép"| DATA["Tài nguyên"]
-    LC --> LOG["Nhật ký / kiểm toán"]
+    PEP -->|"Only when permitted"| DATA["Resource"]
+    LC --> LOG["Logs / Audit"]
     PEP --> LOG
     PDP --> LOG
 ~~~
 
-**Đọc sơ đồ theo hai đường khác nhau:**
+**Read the diagram along two distinct paths:**
 
-1. **Đường quản lý vòng đời (control plane):** nguồn nhân sự và quy trình phê duyệt tạo sự kiện; hệ thống IAM cập nhật danh tính, nhóm, trạng thái và tài khoản ở ứng dụng.
-2. **Đường xử lý truy cập (data plane):** người dùng/workload gửi yêu cầu; **Policy Enforcement Point (PEP)** chặn yêu cầu và thi hành kết quả từ **Policy Decision Point (PDP)**. PDP sử dụng chính sách, thuộc tính và tín hiệu tin cậy. Trong mô hình NIST SP 800-207 còn có thành phần **Policy Administrator (PA)** hỗ trợ thiết lập hoặc chấm dứt đường kết nối theo quyết định chính sách; cách phân tách cụ thể phụ thuộc kiến trúc triển khai.
+1. **Lifecycle management path (control plane):** HR sources and approval workflows generate events; the IAM system updates identities, groups, status, and accounts in applications.
+2. **Access handling path (data plane):** the user/workload sends a request; the **Policy Enforcement Point (PEP)** intercepts the request and enforces the result from the **Policy Decision Point (PDP)**. The PDP uses policies, attributes, and trust signals. In the NIST SP 800-207 model, there is also a **Policy Administrator (PA)** component that helps establish or terminate the communication path according to policy decisions; the exact separation depends on the deployment architecture.
 
-Sơ đồ chỉ mô tả trách nhiệm logic. PEP có thể nằm trong API, service mesh, proxy hoặc ứng dụng; nhiều tổ chức triển khai cả kiểm tra ở gateway và kiểm tra quyền đối tượng ngay trong dịch vụ. **Gateway xác thực token không thay thế kiểm tra quyền theo từng bản ghi/tenant tại backend.**
+The diagram only illustrates logical responsibilities. A PEP may reside in an API, service mesh, proxy, or application; many organizations deploy both gateway checks and object-level permission checks inside the service itself. **Token validation at the gateway does not replace per-record/per-tenant authorization checks in the backend.**
 
-## 4. Mối quan hệ giữa IdP, SSO, SCIM và chính sách Zero Trust
+## 4. Relationship Between IdP, SSO, SCIM, and Zero Trust Policies
 
-### 4.1. IdP và SSO: xác thực tập trung, tín hiệu có giới hạn
+### 4.1. IdP and SSO: Centralized Authentication, Bounded Signals
 
-IdP quản lý danh tính, phiên xác thực và các thuộc tính được cấu hình. Với **OpenID Connect (OIDC)**, ứng dụng có thể nhận ID token để biết về phiên xác thực; với **OAuth 2.0**, access token được cấp cho việc truy cập các API theo audience/scope; **SAML** thường truyền assertion cho đăng nhập liên kết. Chọn giao thức theo nhu cầu và mô hình tin cậy của ứng dụng.
+The IdP manages identities, authentication sessions, and configured attributes. With **OpenID Connect (OIDC)**, an application can receive an ID token to learn about the authentication event; with **OAuth 2.0**, an access token is issued for accessing APIs according to audience/scope; **SAML** typically conveys assertions for federated sign-in. Choose the protocol based on the application's requirements and trust model.
 
-Ở phía dịch vụ, cần xác thực **chữ ký hoặc cơ chế xác minh token, issuer, audience, thời hạn, các ràng buộc liên quan** và kiểm tra chính sách AuthZ. Không lấy tên người dùng hay vai trò do client tự gửi làm nguồn sự thật.
+On the service side, it is necessary to validate **the signature or token verification mechanism, issuer, audience, expiration, and relevant constraints**, and evaluate the AuthZ policy. Do not treat a username or role sent directly by the client as a source of truth.
 
-Ngay cả khi SSO đã hoàn tất, quyết định truy cập phải xem xét:
+Even when SSO has succeeded, the access decision must consider:
 
-- **Trạng thái hiện tại:** tài khoản đang active, bị khóa, bị hạn chế hoặc đã chấm dứt?
-- **Mức bảo đảm phiên:** người dùng vừa xác thực bằng phương thức nào, có cần MFA chống phishing/step-up cho hành động nhạy cảm?
-- **Quyền và phạm vi:** vai trò có áp dụng cho tài nguyên và tenant hiện tại không?
-- **Rủi ro thay đổi:** thiết bị mất tuân thủ, phiên có dấu hiệu bị chiếm quyền, tài khoản bị thu hồi hoặc nhiệm vụ đã chuyển?
+- **Current status:** is the account active, suspended, restricted, or terminated?
+- **Session assurance level:** what method did the user just authenticate with, and is phishing-resistant MFA/step-up required for sensitive actions?
+- **Permissions and scope:** does the role apply to the current resource and tenant?
+- **Changing risk:** has the device fallen out of compliance, does the session show signs of hijacking, has the account been revoked, or has the duty changed?
 
-**Lưu ý về token:** access token tự chứa (ví dụ JWT) đã phát hành có thể còn được chấp nhận đến khi hết hạn nếu dịch vụ chỉ xác minh chữ ký và thời gian. Việc khóa user ở IdP **không bảo đảm mọi token lập tức vô hiệu** ở tất cả hệ thống. Giảm khoảng hở bằng token có thời hạn phù hợp, thu hồi refresh token/phiên, kiểm tra trạng thái khi cần, introspection hoặc cơ chế truyền sự kiện thay đổi quyền nơi nền tảng hỗ trợ. Phải hiểu giới hạn thực tế của từng ứng dụng.
+**Note on tokens:** an already issued self-contained access token (e.g., JWT) can still be accepted until it expires if the service only verifies its signature and expiration. Disabling a user at the IdP **does not guarantee that every token is immediately invalidated** across all systems. Reduce this exposure window through appropriate token lifetimes, revoking refresh tokens/sessions, checking current status when needed, introspection, or mechanisms that propagate permission-change events where supported by the platform. You must understand the real limits of each application.
 
-### 4.2. SCIM: đồng bộ vòng đời, không phải máy ra quyết định truy cập
+### 4.2. SCIM: Lifecycle Synchronization, Not an Access Decision Engine
 
-**System for Cross-domain Identity Management (SCIM)** là giao thức/định dạng tiêu chuẩn hỗ trợ quản lý user và group giữa hệ thống nguồn và ứng dụng đích. Luồng thường gặp: hệ thống IAM tạo user, cập nhật thuộc tính bộ phận, thêm/xóa group, đặt tài khoản inactive khi nhân viên rời đi.
+**System for Cross-domain Identity Management (SCIM)** is a standard protocol/format supporting user and group management between a source system and target applications. A common flow: the IAM system creates a user, updates department attributes, adds/removes groups, and sets the account inactive when an employee departs.
 
-SCIM xử lý việc **đồng bộ tài khoản và thuộc tính**, còn cho phép một request API cụ thể là trách nhiệm của hệ thống thực thi chính sách. Đồng bộ có thể trễ hoặc thất bại; do đó sự kiện Leaver cần được giám sát đến khi các hệ thống đích xác nhận đã thu hồi, đồng thời ưu tiên những biện pháp chặn truy cập có hiệu lực nhanh tại đường xác thực/truy cập.
+SCIM handles **account and attribute synchronization**, whereas permitting a specific API request is the responsibility of the policy enforcement system. Synchronization can be delayed or fail; therefore, a Leaver event must be monitored until target systems confirm revocation, while prioritizing fast-acting access blocks on the authentication/access path.
 
-### 4.3. RBAC, ABAC và chính sách kết hợp
+### 4.3. RBAC, ABAC, and Combined Policies
 
-- **RBAC (Role-Based Access Control):** gán quyền theo vai trò như support_agent, finance_analyst, finance_approver. Dễ kiểm toán các nhóm nghiệp vụ lớn nhưng dễ tạo “role explosion” nếu biến mọi điều kiện chi tiết thành vai trò riêng.
-- **ABAC (Attribute-Based Access Control):** quyết định dựa trên thuộc tính chủ thể, tài nguyên, hành động và ngữ cảnh như cùng tenant, dữ liệu thuộc vùng được phép, thiết bị đạt yêu cầu, giới hạn giờ hỗ trợ.
-- **Kết hợp RBAC + ABAC:** vai trò định nghĩa năng lực cơ bản, thuộc tính giới hạn phạm vi từng yêu cầu. Khi cần kiểm soát quan hệ chủ sở hữu/thành viên cụ thể, có thể bổ sung kiểm tra quan hệ giữa subject và resource.
+- **RBAC (Role-Based Access Control):** assigns permissions by roles such as support_agent, finance_analyst, finance_approver. Easy to audit across broad business groups, but prone to "role explosion" if every fine-grained condition is turned into a separate role.
+- **ABAC (Attribute-Based Access Control):** decides based on subject, resource, action, and context attributes such as same tenant, data within an allowed region, compliant device, or support hours restrictions.
+- **Combining RBAC + ABAC:** roles define baseline capabilities, while attributes constrain the scope of each request. When specific owner/member relationships need to be enforced, relationship checks between subject and resource can be added.
 
-Ví dụ một chính sách **mô tả**, không phải cấu hình có thể triển khai trực tiếp:
+Example of a **descriptive** policy, not a configuration to deploy directly:
 
 ~~~yaml
 policy_id: finance.invoice.read
@@ -126,126 +126,126 @@ requires:
 default: deny
 ~~~
 
-Dù người dùng thuộc vai trò finance_analyst, hệ thống vẫn từ chối hóa đơn của tenant khác hoặc thiết bị không đáp ứng yêu cầu. Trường “mức rủi ro 30” chỉ minh họa chính sách nội bộ; không có một ngưỡng phổ quát cho mọi tổ chức. Các hành động **approve_payment** hoặc **export_bulk** cần chính sách riêng và có thể thêm kiểm tra phân tách nhiệm vụ, phê duyệt hoặc xác thực tăng cường.
+Even if the user has the finance_analyst role, the system still denies invoices belonging to another tenant or requests from a non-compliant device. The field "risk score 30" only illustrates an internal policy; there is no universal threshold for all organizations. Actions such as **approve_payment** or **export_bulk** require dedicated policies and may add separation of duties, approval, or step-up authentication checks.
 
-## 5. Zero Trust trong vòng đời Joiner–Mover–Leaver
+## 5. Zero Trust Across the Joiner–Mover–Leaver Lifecycle
 
-Điểm gắn kết quan trọng là **quyết định truy cập hôm nay phải phản ánh vai trò và quan hệ hiện tại**, thay vì tin vào quyền đã được cấp trong quá khứ.
+The key unifying principle is that **today's access decision must reflect current roles and relationships**, rather than trusting permissions granted in the past.
 
-| Giai đoạn | Sự kiện khởi phát | Xử lý danh tính và quyền | Kiểm soát Zero Trust cần giữ |
+| Stage | Triggering Event | Identity and Access Handling | Zero Trust Controls to Maintain |
 |---|---|---|---|
-| **Joiner** – gia nhập | Hồ sơ nhân sự/hợp đồng hợp lệ; quản lý xác nhận vai trò, ngày bắt đầu | Xác minh danh tính theo rủi ro; tạo danh tính duy nhất; đăng ký MFA; cấp nhóm/quyền chuẩn qua workflow/SCIM | Không cấp quyền nhạy cảm chỉ vì user tồn tại; kiểm tra vai trò, thiết bị, tenant và thời điểm hiệu lực khi truy cập |
-| **Mover** – chuyển vai trò | Đổi nhóm, vị trí, dự án, mức trách nhiệm hoặc vùng dữ liệu | Tính lại quyền cần có; thu hồi quyền không còn phù hợp; phê duyệt quyền mới và xử lý ngoại lệ có hạn | Không mặc định cộng dồn quyền cũ và mới; buộc phiên/token/chính sách phản ánh thay đổi |
-| **Leaver** – rời đi | Kết thúc hợp đồng, nghỉ việc, chấm dứt cộng tác hoặc sự kiện khẩn | Khóa danh tính, ngăn đăng nhập mới, thu hồi phiên/refresh token, gỡ nhóm, vô hiệu hóa tài khoản ứng dụng, thu hồi khóa và quyền được ủy quyền | Chặn truy cập còn tồn dư; xác nhận trạng thái trên từng ứng dụng, xử lý offline/đồng bộ lỗi, giữ log theo chính sách |
+| **Joiner** | Valid HR/contract record; manager confirms role and start date | Risk-appropriate identity proofing; create unique identity; enroll MFA; provision standard groups/permissions via workflow/SCIM | Do not grant sensitive access solely because the user exists; check role, device, tenant, and effective time upon access |
+| **Mover** | Change in group, position, project, responsibility level, or data region | Recompute required permissions; revoke no-longer-appropriate permissions; approve new permissions and handle time-bound exceptions | Do not accumulate old and new permissions by default; force sessions/tokens/policies to reflect the change |
+| **Leaver** | End of contract, resignation, end of collaboration, or emergency termination | Disable identity, block new sign-ins, revoke sessions/refresh tokens, remove groups, disable app accounts, revoke keys and delegated rights | Block residual access; confirm status on each application, handle offline/failed syncs, retain logs per policy |
 
-### 5.1. Joiner: chứng minh và gắn quyền với mục đích công việc
+### 5.1. Joiner: Proofing and Binding Permissions to Job Purpose
 
-Một nhân viên mới của bộ phận hỗ trợ khách hàng cần quyền xem ticket được phân công. Workflow mẫu:
+A new customer support employee needs permission to view assigned tickets. Sample workflow:
 
-1. Nguồn nhân sự đáng tin cậy tạo sự kiện onboarding, liên kết một **subject ID ổn định** với người mới; hạn chế dựa vào email vì email có thể đổi hoặc tái sử dụng.
-2. Hệ thống IAM xác minh/đối chiếu danh tính ở mức phù hợp, tạo user tại IdP, đăng ký phương thức xác thực mạnh và gắn người quản lý.
-3. Quyền chuẩn được gán dựa trên thuộc tính được quản trị (phòng ban, vai trò, loại nhân sự, tenant). SCIM hoặc API đồng bộ tài khoản đến ứng dụng ticket.
-4. Khi mở ticket, API vẫn kiểm tra nhân viên đang active, ticket thuộc tenant cho phép và người dùng có quan hệ phù hợp với ticket đó. Tồn tại tài khoản không đủ để vượt qua các kiểm tra này.
-5. Quyền production admin, truy cập dữ liệu đặc biệt hoặc xuất hàng loạt được cấp theo yêu cầu riêng, có người phê duyệt, lý do và thời hạn.
+1. A trusted HR source generates an onboarding event, binding a **stable subject ID** to the new hire; avoid relying on email because email addresses can change or be reused.
+2. The IAM system verifies/reconciles identity at the appropriate level, creates the user in the IdP, enrolls strong authentication methods, and assigns a manager.
+3. Baseline permissions are assigned based on governed attributes (department, role, worker type, tenant). SCIM or an API provisions the account to the ticketing application.
+4. When opening a ticket, the API still checks that the employee is active, the ticket belongs to an allowed tenant, and the user has an appropriate relationship to that ticket. Account existence is not sufficient to bypass these checks.
+5. Production admin permissions, special data access, or bulk exports are granted via separate requests with an approver, justification, and expiration.
 
-### 5.2. Mover: giảm quyền cũ trước khi tạo quyền chồng chéo
+### 5.2. Mover: Removing Old Permissions Before Creating Overlap
 
-Nhân viên Bình chuyển từ **Support** sang **Finance**. Nếu chỉ thêm nhóm Finance mà không xóa Support, Bình có thể giữ quyền xem dữ liệu khách hàng lẫn quyền duyệt giao dịch, dẫn tới quyền vượt nhu cầu và xung đột nhiệm vụ.
+Employee Binh transfers from **Support** to **Finance**. If only the Finance group is added without removing Support, Binh could retain both customer data viewing rights and transaction approval rights, leading to excess permissions and separation-of-duties conflicts.
 
-Quy trình hợp lý:
+Sound process:
 
-1. Nhận sự kiện chuyển vai trò có ngày hiệu lực và chủ sở hữu phê duyệt.
-2. Tính **desired entitlements** cho vai trò mới từ nguồn thuộc tính đáng tin; so sánh với **actual entitlements** ở IdP và từng ứng dụng.
-3. Xóa quyền không còn cần thiết, xử lý quyền đặc biệt bằng cơ chế thời hạn và phê duyệt; thiết kế thứ tự cắt/chuyển giao để không tạo khoảng gián đoạn nghiệp vụ không kiểm soát.
-4. Cập nhật nhóm và thuộc tính, truyền sự kiện thay đổi quyền, xử lý các phiên/token có thể chứa claim vai trò cũ.
-5. Rà soát sau thay đổi: xác nhận Bình không xem được ticket nhạy cảm trước đây và chỉ thực hiện hành động tài chính thuộc phạm vi được cấp.
+1. Receive a role-transfer event with an effective date and approving owner.
+2. Compute **desired entitlements** for the new role from trusted attribute sources; compare against **actual entitlements** in the IdP and each application.
+3. Remove permissions no longer needed and handle special permissions using expiration and approvals; sequence cutover/handover to avoid uncontrolled business disruption.
+4. Update groups and attributes, propagate permission-change events, and handle sessions/tokens that may carry old role claims.
+5. Post-change verification: confirm Binh cannot view prior sensitive tickets and can only perform financial actions within the granted scope.
 
-**Bẫy phổ biến:** một access token cũ vẫn chứa claim Support; dịch vụ kiểm tra claim này đơn thuần có thể tiếp tục cho phép đến khi token hết hạn. Khi cần thu hồi nhanh, dịch vụ phải dùng trạng thái quyền hiện tại hoặc cơ chế vô hiệu hóa token/phiên phù hợp. Tránh đặt toàn bộ tính đúng của Mover lên đồng bộ SCIM vốn có thể chạy bất đồng bộ.
+**Common pitfall:** an old access token still contains the Support claim; a service that merely checks this claim may continue allowing access until the token expires. When rapid revocation is needed, the service must use current permission state or an appropriate token/session invalidation mechanism. Avoid relying solely on SCIM synchronization—which may run asynchronously—for Mover correctness.
 
-### 5.3. Leaver: đóng cả đường vào lẫn các quyền tồn dư
+### 5.3. Leaver: Closing Both Entry Paths and Residual Access
 
-Khi người dùng nghỉ việc, chỉ đặt trạng thái inactive ở IdP là chưa đủ để chứng minh đã chặn toàn bộ truy cập:
+When a user leaves the company, simply setting status to inactive in the IdP is not enough to prove all access is blocked:
 
-- **Đăng nhập/phiên:** từ chối đăng nhập mới, kết thúc phiên IdP và phiên ứng dụng, thu hồi refresh token/ủy quyền phù hợp.
-- **Tài khoản đích:** vô hiệu hóa/gỡ quyền qua SCIM/API, kiểm tra ứng dụng không tích hợp và tài khoản cục bộ.
-- **Chứng thực khác:** thu hồi hoặc quay vòng API key, SSH key, PAT, secret, chứng chỉ hoặc token còn do người dùng sở hữu; chuyển quyền sở hữu automation đúng quy trình.
-- **Quyền gián tiếp:** xóa nhóm, role, chia sẻ trực tiếp, delegation, quyền truy cập kho mã, cloud account, tài khoản break-glass không còn được ủy quyền.
-- **Xác nhận và đối soát:** kiểm tra kết quả theo từng hệ thống, cảnh báo deprovision thất bại và theo dõi cho đến khi được xử lý.
+- **Sign-in/sessions:** reject new sign-ins, terminate IdP sessions and application sessions, and revoke refresh tokens/relevant authorizations.
+- **Target accounts:** disable/remove permissions via SCIM/API, and check non-integrated applications and local accounts.
+- **Other credentials:** revoke or rotate API keys, SSH keys, PATs, secrets, certificates, or tokens still held by the user; transfer ownership of valid automations through proper process.
+- **Indirect permissions:** remove groups, roles, direct shares, delegations, code repository access, cloud accounts, and no-longer-authorized break-glass access.
+- **Confirmation and reconciliation:** verify outcomes per system, alert on failed deprovisioning, and track until resolved.
 
-**Tài khoản và dữ liệu không nhất thiết phải xóa ngay:** lịch sử audit, hồ sơ nghiệp vụ, sở hữu tài liệu và yêu cầu lưu trữ có thể cần được bảo toàn. Phân biệt rõ **chặn truy cập**, **thu hồi quyền**, **chuyển sở hữu** và **xóa dữ liệu** theo chính sách của tổ chức.
+**Accounts and data do not necessarily have to be deleted immediately:** audit history, business records, document ownership, and retention requirements may need to be preserved. Clearly distinguish **blocking access**, **revoking permissions**, **transferring ownership**, and **deleting data** according to organizational policy.
 
-## 6. Ra quyết định và thực thi quyền truy cập theo từng yêu cầu
+## 6. Per-Request Access Decision and Enforcement
 
-Giả sử ứng dụng có endpoint đọc hóa đơn:
+Suppose an application has an endpoint for reading invoices:
 
 ~~~http
 GET /api/invoices/inv-2048
 Authorization: Bearer <access-token>
 ~~~
 
-Backend thực hiện chuỗi kiểm tra:
+The backend executes a sequence of checks:
 
-1. Xác thực token hợp lệ cho **API này** (issuer, audience, thời hạn và ràng buộc liên quan).
-2. Xác định subject ID; tra cứu trạng thái danh tính hiện tại khi mức rủi ro/kiến trúc yêu cầu.
-3. Tải thuộc tính hóa đơn từ nguồn tin cậy, bao gồm tenant, mức nhạy cảm và quan hệ với người gọi. **Không tin tenant_id hoặc resource owner do client tùy ý khai báo.**
-4. Kiểm tra hành động invoice.read, chính sách RBAC/ABAC và điều kiện phiên/thiết bị. Ghi nhận policy decision.
-5. Chỉ trả dữ liệu khi được cho phép; nếu không, trả mã lỗi phù hợp, tránh tiết lộ chi tiết tài nguyên nhạy cảm.
+1. Validate that the token is valid for **this API** (issuer, audience, expiration, and relevant constraints).
+2. Identify the subject ID; look up current identity state when required by risk or architecture.
+3. Load invoice attributes from a trusted source, including tenant, sensitivity level, and relationship to the caller. **Do not trust a tenant_id or resource owner arbitrarily declared by the client.**
+4. Check the invoice.read action, RBAC/ABAC policy, and session/device conditions. Record the policy decision.
+5. Return data only when permitted; otherwise, return an appropriate error code without leaking sensitive resource details.
 
-Bảng quyết định ví dụ:
+Example decision table:
 
-| Tình huống | Xác thực | Quyền/ngữ cảnh | Kết quả |
+| Scenario | Authentication | Permissions/Context | Outcome |
 |---|---|---|---|
-| An active, MFA mạnh, finance_analyst, đúng tenant, thiết bị hợp lệ | Hợp lệ | Đủ yêu cầu invoice.read | **Allow** |
-| An đăng nhập hợp lệ nhưng hóa đơn thuộc tenant khác | Hợp lệ | Sai phạm vi tài nguyên | **Deny** |
-| Bình vừa chuyển khỏi Support, token cũ còn claim Support | Token chưa hết hạn | Trạng thái quyền hiện tại không còn Support | **Deny** khi chính sách dùng trạng thái mới |
-| Quản trị viên yêu cầu xuất dữ liệu lớn, phiên không đủ mức xác thực | Hợp lệ | Thiếu yêu cầu cho hành động nhạy cảm | **Step-up** hoặc **Deny**, theo chính sách |
-| User đã nghỉ việc nhưng vẫn gửi request qua token còn hạn | Có thể hợp lệ về mặt chữ ký | Danh tính bị vô hiệu hóa | **Deny** nếu có cơ chế đánh giá trạng thái/thu hồi đủ nhanh |
+| An active, strong MFA, finance_analyst, matching tenant, compliant device | Valid | Meets invoice.read requirements | **Allow** |
+| An signed in validly, but invoice belongs to another tenant | Valid | Wrong resource scope | **Deny** |
+| Binh just moved out of Support, old token still has Support claim | Token not yet expired | Current permission state no longer includes Support | **Deny** when policy uses current state |
+| Administrator requests large data export, session lacks required auth level | Valid | Missing assurance for sensitive action | **Step-up** or **Deny**, per policy |
+| Leaver user still sends request with an unexpired token | May be valid by signature | Identity is disabled | **Deny** if status/revocation evaluation is fast enough |
 
-**“Liên tục xác minh”** là khả năng đánh giá lại khi yêu cầu, rủi ro hoặc quyền thay đổi; không nhất thiết phải bắt người dùng nhập MFA ở mỗi API call. Có thể dùng phiên ngắn phù hợp, sự kiện thu hồi, xác thực tăng cường theo rủi ro, cache chính sách có thời hạn giới hạn và kiểm tra lại ở thao tác nhạy cảm. Cần thiết kế cả khi nguồn thuộc tính/PDP không khả dụng: xác định hành động nào phải **fail closed**, hành động nào có thể dùng quyết định đã cache theo hạn chặt chẽ; tuyệt đối tránh “PDP lỗi thì mặc định allow”.
+**"Continuous verification"** is the ability to re-evaluate when requests, risks, or permissions change; it does not necessarily require prompting the user for MFA on every API call. It can use appropriately short sessions, revocation events, risk-based step-up authentication, bounded-lifetime policy caches, and re-checks on sensitive operations. Design must also cover when the attribute source/PDP is unavailable: define which actions must **fail closed** and which may use tightly bounded cached decisions; strictly avoid "if PDP errors, default allow."
 
-### Chống lỗi phân quyền tại tầng đối tượng
+### Preventing Object-Level Authorization Flaws
 
-Hai API có cùng vai trò user vẫn có thể yêu cầu quyết định khác nhau:
+Two APIs for the same user role can still require different decisions:
 
-- GET /invoices/inv-2048: quyền đọc hóa đơn cụ thể.
-- POST /invoices/inv-2048/approve: quyền duyệt hóa đơn cụ thể, có thể cần người duyệt khác người tạo.
+- GET /invoices/inv-2048: permission to read a specific invoice.
+- POST /invoices/inv-2048/approve: permission to approve a specific invoice, potentially requiring an approver different from the creator.
 
-Vì thế cần kiểm soát quyền ở cấp **hành động và tài nguyên thực tế**, phòng lỗi broken object-level authorization (BOLA/IDOR), thay vì chỉ kiểm tra “có role finance” ở cổng API.
+Therefore, permissions must be enforced at the **actual action and resource** level to prevent broken object-level authorization (BOLA/IDOR), rather than only checking "has finance role" at the API gateway.
 
-## 7. Danh tính máy, tài khoản dịch vụ và quyền không gắn người
+## 7. Machine Identities, Service Accounts, and Non-Human Permissions
 
-Zero Trust áp dụng cho **workload, service account, CI/CD pipeline, job nền và API client** như với người dùng, nhưng bằng chứng danh tính khác nhau. Service A gọi Service B không trở nên tin cậy chỉ vì chúng cùng VPC/Kubernetes cluster.
+Zero Trust applies to **workloads, service accounts, CI/CD pipelines, background jobs, and API clients** just as it does to human users, though the identity evidence differs. Service A calling Service B does not become trustworthy simply because they share the same VPC or Kubernetes cluster.
 
-Mỗi workload nên có:
+Each workload should have:
 
-- **Danh tính riêng và chủ sở hữu rõ ràng:** tên, mục đích, môi trường, hệ thống chịu trách nhiệm, ngày rà soát; tránh dùng tài khoản chung của con người cho automation.
-- **Chứng thực phù hợp:** ưu tiên workload identity/federation, token ngắn hạn hoặc mTLS/chứng chỉ được quản lý; giới hạn và luân chuyển secret tĩnh nếu chưa thể loại bỏ.
-- **Quyền hẹp:** chỉ một nhóm API, audience, scope, tài nguyên và môi trường cần thiết; tách staging với production và hạn chế quyền ghi.
-- **Vòng đời độc lập:** tự động ngừng/thu hồi khi dịch vụ ngừng chạy, dự án đóng hoặc chủ sở hữu thay đổi; kiểm tra các quyền tồn dư của bot và integration.
-- **Quan sát được:** log service principal, workload source, quyền sử dụng và dấu hiệu lạm dụng; cảnh báo key cũ hoặc quyền chưa từng dùng.
+- **Dedicated identity and clear owner:** name, purpose, environment, accountable system/team, review date; avoid using shared human accounts for automation.
+- **Appropriate authentication:** prefer workload identity/federation, short-lived tokens, or managed mTLS/certificates; scope and rotate static secrets if they cannot yet be eliminated.
+- **Narrow permissions:** only the necessary set of APIs, audiences, scopes, resources, and environments; separate staging from production and restrict write permissions.
+- **Independent lifecycle:** automatically disable/revoke when the service is decommissioned, the project closes, or the owner changes; check residual permissions of bots and integrations.
+- **Observability:** log service principal, workload source, permissions used, and signs of abuse; alert on stale keys or unused permissions.
 
-Ví dụ: một job đối soát chỉ cần đọc hóa đơn của tenant được chỉ định. Nếu job có khóa quản trị toàn hệ thống lưu trong biến môi trường và không hết hạn, Zero Trust chưa được thực thi dù các nhân viên đều dùng MFA.
+Example: a reconciliation job only needs to read invoices for a designated tenant. If the job holds a system-wide admin key stored in an environment variable with no expiration, Zero Trust is not being enforced even if all employees use MFA.
 
-### Khi nào “mạng nội bộ” vẫn có ích?
+### When Is an "Internal Network" Still Useful?
 
-Phân đoạn mạng, service mesh và mTLS làm giảm bề mặt tấn công và hỗ trợ xác thực workload, nhưng **không thay thế** chính sách quyền ở tầng nghiệp vụ. Kết hợp cả hai để hạn chế đường đi của kẻ tấn công khi một danh tính hoặc workload bị chiếm quyền.
+Network segmentation, service meshes, and mTLS reduce the attack surface and support workload authentication, but **do not replace** business-layer authorization policies. Combine both to limit an attacker's path if an identity or workload is compromised.
 
-## 8. Kiểm toán và các tín hiệu để phát hiện khoảng trống
+## 8. Auditing and Signals for Detecting Gaps
 
-Log cần cho phép tái dựng **ai hoặc dịch vụ nào**, **đã yêu cầu hành động gì**, **trên tài nguyên nào**, **dựa vào chính sách nào**, **vào thời điểm nào** và **kết quả ra sao**, đồng thời hạn chế thông tin cá nhân/bí mật được ghi nhận.
+Logs must make it possible to reconstruct **who or which service**, **requested what action**, **on which resource**, **based on which policy**, **at what time**, and **with what outcome**, while minimizing the recording of personal data/secrets.
 
-Các nhóm sự kiện quan trọng:
+Important event categories:
 
-| Nhóm | Sự kiện nên ghi |
+| Category | Events to Record |
 |---|---|
-| Vòng đời | Joiner/Mover/Leaver; nguồn yêu cầu; người duyệt; ngày hiệu lực; cập nhật trạng thái |
-| Provisioning | Tạo/sửa/khóa user; thêm/xóa group; ứng dụng đích xác nhận; lỗi và retry |
-| Xác thực/phiên | MFA, đăng nhập bất thường, khóa tài khoản, cấp và thu hồi phiên/token phù hợp |
-| Phân quyền | Quyết định allow/deny/step-up đối với hành động nhạy cảm; policy ID/version, lý do đủ mức để điều tra |
-| Quyền đặc biệt | Elevation/JIT, phê duyệt, thời hạn hết quyền, quyền không sử dụng |
-| Workload identity | Tạo/đổi credential, giả mạo hoặc sử dụng bất thường, thay đổi owner, thu hồi integration |
+| Lifecycle | Joiner/Mover/Leaver; request source; approver; effective date; status updates |
+| Provisioning | User create/modify/disable; group add/remove; target app confirmation; errors and retries |
+| AuthN/Sessions | MFA, anomalous logins, account lockouts, session/token issuance and revocation as appropriate |
+| Authorization | Allow/deny/step-up decisions for sensitive actions; policy ID/version, sufficient reason for investigation |
+| Privileged Access | Elevation/JIT, approvals, expiration deadlines, unused permissions |
+| Workload Identity | Credential creation/rotation, spoofing or anomalous use, owner changes, integration revocation |
 
-Ví dụ cấu trúc sự kiện kiểm toán **mang tính minh họa**:
+**Illustrative** audit event structure:
 
 ~~~json
 {
@@ -263,85 +263,85 @@ Ví dụ cấu trúc sự kiện kiểm toán **mang tính minh họa**:
 }
 ~~~
 
-Không log access token, mật khẩu, secret hoặc toàn bộ tài liệu/hồ sơ nhạy cảm. Cần bảo vệ tính toàn vẹn, phân quyền người đọc log, đồng bộ thời gian và có thời hạn lưu trữ thích hợp.
+Do not log access tokens, passwords, secrets, or full sensitive documents/records. Protect log integrity, restrict who can read logs, synchronize clocks, and enforce an appropriate retention period.
 
-Những chỉ số nên theo dõi theo SLA/rủi ro của tổ chức:
+Metrics to track according to the organization's SLAs/risk:
 
-- **Thời gian thu hồi thực tế:** từ sự kiện Leaver/Mover đến khi truy cập bị chặn ở các hệ thống quan trọng; đo cả p95/p99 và trường hợp vượt SLA.
-- **Độ lệch quyền:** chênh lệch giữa desired entitlements và actual entitlements; tài khoản mồ côi, quyền trực tiếp ngoài chuẩn, nhóm không chủ sở hữu.
-- **Độ phủ:** tỷ lệ ứng dụng tích hợp SSO/provisioning, tỷ lệ quyền nhạy cảm có kiểm tra ở cấp API/tài nguyên, tỷ lệ tài khoản dịch vụ có owner.
-- **Chất lượng rà soát:** số quyền bị thu hồi qua access review, ngoại lệ quá hạn, quyền đặc biệt không có ngày kết thúc.
-- **Khả năng phát hiện:** số lần deny do quyền cũ, truy cập sau offboarding, credential dùng sau thu hồi, sự kiện thất bại đồng bộ chưa được xử lý.
+- **Actual revocation latency:** from a Leaver/Mover event until access is blocked across critical systems; measure p95/p99 as well as SLA breaches.
+- **Entitlement drift:** discrepancy between desired entitlements and actual entitlements; orphaned accounts, non-standard direct permissions, ownerless groups.
+- **Coverage:** percentage of applications integrated with SSO/provisioning, percentage of sensitive permissions enforced at the API/resource level, percentage of service accounts with an owner.
+- **Review quality:** number of permissions revoked through access reviews, overdue exceptions, privileged access without an end date.
+- **Detection capability:** count of denies due to stale permissions, post-offboarding access attempts, credential use after revocation, and unresolved synchronization failures.
 
-Không đánh giá thành công chỉ bằng “100% nhân viên có SSO”. Mục tiêu phải gắn với **quyền thực tế**, thời gian chặn truy cập và khả năng chứng minh hệ thống đang thi hành đúng chính sách.
+Do not measure success solely by "100% of employees have SSO." Goals must tie to **effective permissions**, access-blocking latency, and the ability to prove the system is enforcing policy correctly.
 
-## 9. Sai lầm thường gặp và cách xử lý
+## 9. Common Pitfalls and Mitigations
 
-| Sai lầm | Hệ quả | Kiểm soát phù hợp |
+| Pitfall | Consequence | Appropriate Control |
 |---|---|---|
-| “Có VPN hoặc SSO thì tin cậy” | Di chuyển ngang và truy cập quá phạm vi khi tài khoản bị chiếm | PEP/PDP kiểm tra action, resource, context; phân đoạn mạng |
-| Chỉ kiểm tra role có trong JWT | Quyền vẫn còn sau Mover/Leaver đến lúc token hết hạn | Giới hạn token, cập nhật/thu hồi phiên, kiểm tra quyền hiện tại ở nơi nhạy cảm |
-| Gắn thêm quyền khi chuyển bộ phận | Tích lũy quyền cũ, xung đột nhiệm vụ | Reconcile desired–actual, thu hồi role cũ, thời hạn quyền và access review |
-| Cho phép tenant do client truyền quyết định phạm vi | BOLA/IDOR và lộ dữ liệu chéo tenant | Lấy thuộc tính tài nguyên từ backend tin cậy, kiểm tra object-level |
-| SCIM báo lỗi nhưng workflow đánh dấu đã xong | Tài khoản còn sống ở ứng dụng đích | Retry có kiểm soát, theo dõi xác nhận, cảnh báo và đối soát định kỳ |
-| Dùng một API key admin cho nhiều job | Không quy trách nhiệm, khó thu hồi, phạm vi lộ lớn | Danh tính workload riêng, đặc quyền hẹp, credential ngắn hạn |
-| PDP không phản hồi thì cho qua | Mất lớp chặn trong thời điểm lỗi | Thiết kế fail closed cho tác vụ nhạy cảm, cache quyết định có hạn |
-| Ghi token vào log để debug | Rò rỉ credential trong hệ thống log | Redact, dùng subject ID/correlation ID, giới hạn quyền xem log |
+| "On VPN or SSO means trusted" | Lateral movement and over-scoped access when an account is compromised | PEP/PDP checks action, resource, context; network segmentation |
+| Checking only roles inside a JWT | Permissions persist after Mover/Leaver until token expiration | Shorten token lifetimes, update/revoke sessions, check current permissions at sensitive points |
+| Adding new permissions upon department transfer | Accumulation of old rights, separation-of-duties conflicts | Reconcile desired–actual, revoke old roles, time-bound access and access reviews |
+| Letting client-supplied tenant determine scope | BOLA/IDOR and cross-tenant data exposure | Fetch resource attributes from trusted backend, perform object-level checks |
+| SCIM errors out but workflow marks complete | Account remains active in the target application | Controlled retries, confirmation tracking, alerts, and periodic reconciliation |
+| Sharing one admin API key across multiple jobs | No accountability, hard to revoke, large exposure scope | Dedicated workload identities, narrow privileges, short-lived credentials |
+| Allowing access when PDP does not respond | Loss of enforcement layer during outages | Design fail closed for sensitive tasks, bounded decision caching |
+| Writing tokens to logs for debugging | Credential leakage in logging systems | Redact, use subject ID/correlation ID, restrict log read permissions |
 
-## 10. Gợi ý triển khai từng bước
+## 10. Step-by-Step Implementation Guidance
 
-1. **Kiểm kê danh tính và điểm ra quyết định:** người dùng, khách ngoài, service principal, ứng dụng, API, tài nguyên nhạy cảm, nơi có local account và secret dài hạn.
-2. **Chuẩn hóa nguồn danh tính:** xác định hệ thống nguồn tin cậy cho trạng thái nhân sự, hợp đồng, vai trò và tenant; dùng ID ổn định và owner rõ ràng.
-3. **Định nghĩa quyền theo nghiệp vụ:** lập danh mục action/resource, role nền tảng, thuộc tính ABAC, chính sách deny-by-default và quy tắc phân tách nhiệm vụ.
-4. **Tự động hóa JML:** tích hợp IdP/SSO/SCIM hoặc API, quy trình phê duyệt và reconciliation; xử lý lỗi và thu hồi khẩn cấp bằng đường chặn phù hợp.
-5. **Đưa kiểm tra quyền vào đường xử lý:** PEP tại gateway/dịch vụ, PDP/policy module, kiểm tra tenant và object-level, step-up cho hoạt động rủi ro.
-6. **Bảo vệ phiên và workload:** cấu hình token lifetime, revoke, credential rotation, danh tính máy riêng và logging.
-7. **Kiểm thử và đo lường:** mô phỏng chuyển vai trò, nghỉ việc, token cũ, thiết bị không tuân thủ, cross-tenant access và lỗi đồng bộ; giám sát thời gian thu hồi và độ lệch quyền.
+1. **Inventory identities and decision points:** employees, external guests, service principals, applications, APIs, sensitive resources, locations with local accounts and long-lived secrets.
+2. **Standardize identity sources:** establish authoritative systems for employment/contract status, roles, and tenants; use stable IDs and clear owners.
+3. **Define business-aligned permissions:** catalog actions/resources, baseline roles, ABAC attributes, deny-by-default policies, and separation-of-duties rules.
+4. **Automate JML:** integrate IdP/SSO/SCIM or APIs, approval workflows, and reconciliation; handle failures and emergency revocation via appropriate blocking paths.
+5. **Embed permission checks into the request path:** PEPs at gateways/services, PDP/policy modules, tenant and object-level checks, step-up for risky operations.
+6. **Protect sessions and workloads:** configure token lifetimes, revocation, credential rotation, dedicated machine identities, and logging.
+7. **Test and measure:** simulate role transfers, departures, stale tokens, non-compliant devices, cross-tenant access, and sync failures; monitor revocation latency and entitlement drift.
 
-### Checklist kiểm tra thiết kế
+### Design Review Checklist
 
-- [ ] Có nguồn xác thực trạng thái active/inactive và chủ sở hữu danh tính đáng tin cậy.
-- [ ] Quyền được xác định trên **subject + action + resource + context**, có deny mặc định.
-- [ ] Backend kiểm tra tenant và quyền ở cấp đối tượng, không tin thuộc tính tùy ý từ client.
-- [ ] Joiner cấp quyền tối thiểu; Mover gỡ quyền cũ; Leaver chặn cả phiên và tài khoản đích.
-- [ ] Có cách giảm rủi ro token/claim cũ khi trạng thái hoặc vai trò thay đổi.
-- [ ] SCIM/provisioning có xác nhận kết quả, retry, cảnh báo và reconciliation.
-- [ ] Workload/service account có owner, quyền hẹp và credential được quản lý theo vòng đời.
-- [ ] Audit đủ đối soát sự kiện và quyết định mà không lưu credential nhạy cảm.
-- [ ] Có kiểm thử deny/fail-closed, quyền chéo tenant và kịch bản mất kết nối đến thành phần chính sách.
+- [ ] A trusted authoritative source exists for active/inactive status and identity ownership.
+- [ ] Permissions are evaluated over **subject + action + resource + context**, with default deny.
+- [ ] Backend checks tenant and permissions at the object level, never trusting arbitrary client attributes.
+- [ ] Joiner grants least privilege; Mover removes old rights; Leaver blocks both sessions and target accounts.
+- [ ] Mitigations exist for stale token/claim risk when status or roles change.
+- [ ] SCIM/provisioning includes outcome confirmation, retries, alerting, and reconciliation.
+- [ ] Workloads/service accounts have owners, narrow permissions, and lifecycle-managed credentials.
+- [ ] Audits sufficiently correlate events and decisions without storing sensitive credentials.
+- [ ] Tests cover deny/fail-closed behavior, cross-tenant access, and loss of connectivity to policy components.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-**Bối cảnh:** Công ty dùng IdP và SSO để đăng nhập ứng dụng CRM, kế toán và kho dữ liệu. Nhân viên Chi chuyển từ Sales sang Finance lúc 09:00. SCIM cập nhật quyền kế toán lúc 09:02 nhưng CRM cập nhật chậm đến 10:00. Access token CRM được cấp lúc 08:55, hết hạn 10:55. Lúc 09:30, Chi vẫn truy vấn được danh sách khách hàng cũ trên API CRM.
+**Context:** A company uses an IdP and SSO to sign in to CRM, accounting, and a data warehouse. Employee Chi transfers from Sales to Finance at 09:00. SCIM updates accounting permissions at 09:02, but CRM synchronization lags until 10:00. A CRM access token was issued at 08:55 and expires at 10:55. At 09:30, Chi can still query the old customer list on the CRM API.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao SSO và SCIM vẫn chưa bảo vệ được yêu cầu lúc 09:30?
-2. Phải sửa ở tầng vòng đời và tầng xử lý request như thế nào?
-3. Nên ghi sự kiện nào để chứng minh quyền Sales đã bị thu hồi đầy đủ?
+1. Why did SSO and SCIM fail to protect the request at 09:30?
+2. How must this be fixed at the lifecycle layer and the request-handling layer?
+3. Which events should be logged to prove Sales permissions were fully revoked?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. Quyền và token cũ còn hiệu lực ở ứng dụng đích; SSO chỉ xác thực, còn SCIM là luồng đồng bộ có độ trễ. API có thể đang dựa vào claim cũ hoặc tài khoản chưa cập nhật.
-2. Cập nhật quyền đích có xác nhận và cơ chế chặn truy cập ngay khi vai trò đổi; tùy kiến trúc, thu hồi phiên/refresh token, rút ngắn tuổi token hoặc kiểm tra quyền hiện tại ở API. Kiểm tra từng tài nguyên và tenant theo chính sách mới; điều tra SCIM lỗi/chậm và đặt SLA cho đường thu hồi.
-3. Ghi sự kiện Mover, thời gian hiệu lực, desired/actual role, lệnh và xác nhận thu hồi tại CRM, tình trạng phiên/token, các quyết định deny/allow sau 09:00 và kết quả kiểm thử quyền cũ.
+1. Old permissions and the token were still valid in the target application; SSO only authenticates, while SCIM is a synchronization flow with latency. The API may be relying on old claims or an un-updated account.
+2. Update target permissions with confirmation and an immediate access-blocking mechanism when roles change; depending on architecture, revoke sessions/refresh tokens, shorten token lifetime, or check current permissions at the API. Enforce per-resource and per-tenant checks under the new policy; investigate SCIM errors/delays and set SLAs for the revocation path.
+3. Log the Mover event, effective time, desired/actual roles, revocation command and confirmation at CRM, session/token status, deny/allow decisions after 09:00, and test results for old permissions.
 
-**Mở rộng:** Nếu Chi từng tạo một API key cá nhân cho integration, quy trình Mover/Leaver phải tìm và xử lý key đó thế nào để không gián đoạn một workflow hợp lệ? Phân biệt thu hồi key cá nhân với chuyển workflow sang danh tính workload do nhóm sở hữu.
+**Extension:** If Chi previously created a personal API key for an integration, how must the Mover/Leaver process find and handle that key without disrupting a legitimate workflow? Distinguish between revoking personal keys and migrating the workflow to a team-owned workload identity.
 
-## 12. Thuật ngữ và nguồn đọc tiếp
+## 12. Glossary and Further Reading
 
-| Từ khóa | Ghi nhớ |
+| Term | Key Takeaway |
 |---|---|
-| **Zero Trust Architecture (ZTA)** | Kiến trúc ra quyết định theo chính sách và tín hiệu, không tin cậy ngầm theo vị trí mạng |
-| **IdP / Directory** | Nơi quản lý danh tính, bằng chứng đăng nhập, nhóm và thuộc tính |
-| **SSO / OIDC / SAML** | Cơ chế đăng nhập liên kết; không thay thế kiểm tra quyền tài nguyên |
-| **OAuth 2.0 access token** | Chứng thực được cấp cho truy cập API theo giới hạn phù hợp; phải xác minh và kiểm tra quyền |
-| **SCIM** | Chuẩn hỗ trợ provision/deprovision và đồng bộ user/group |
-| **RBAC / ABAC** | Phân quyền theo vai trò / thuộc tính |
-| **PEP / PDP / PA** | Thành phần thực thi / ra quyết định / quản trị việc thiết lập đường truy cập trong kiến trúc chính sách |
-| **JML** | Joiner, Mover, Leaver: vòng đời gắn với quan hệ và vai trò của chủ thể |
-| **Residual access** | Quyền hoặc phiên tồn dư dù không còn nhu cầu/ủy quyền hợp lệ |
+| **Zero Trust Architecture (ZTA)** | Architecture making decisions based on policy and signals, without implicit trust by network location |
+| **IdP / Directory** | System managing identities, login credentials, groups, and attributes |
+| **SSO / OIDC / SAML** | Federated sign-in mechanisms; do not replace resource permission checks |
+| **OAuth 2.0 access token** | Credential issued for API access within appropriate limits; must be validated and authorized |
+| **SCIM** | Standard supporting provisioning/deprovisioning and user/group synchronization |
+| **RBAC / ABAC** | Role-based / attribute-based access control |
+| **PEP / PDP / PA** | Enforcement / decision / access-path administration components in a policy architecture |
+| **JML** | Joiner, Mover, Leaver: lifecycle tied to the subject's relationship and role |
+| **Residual access** | Permissions or sessions remaining usable despite no longer having valid need/authorization |
 
-Tài liệu tham khảo để đào sâu khái niệm: **NIST SP 800-207 (Zero Trust Architecture)**; **NIST SP 800-63 (Digital Identity Guidelines)**; **RFC 7643/7644 (SCIM)**; các đặc tả **OpenID Connect Core**, **OAuth 2.0**, và hướng dẫn **OWASP API Security** về lỗi phân quyền ở mức đối tượng.
+References for deeper study: **NIST SP 800-207 (Zero Trust Architecture)**; **NIST SP 800-63 (Digital Identity Guidelines)**; **RFC 7643/7644 (SCIM)**; the **OpenID Connect Core** and **OAuth 2.0** specifications; and **OWASP API Security** guidance on object-level authorization flaws.
 
-**Ý chính cần nhớ:** Zero Trust biến danh tính thành một phần của *quyết định truy cập có điều kiện và có thể thay đổi*. Một thiết kế IAM tốt phải đồng thời đảm bảo biết chủ thể là ai, chủ thể hiện được phép làm gì, cách thu hồi kịp thời khi vai trò thay đổi, và bằng chứng kiểm toán về kết quả thực thi.
+**Key takeaway:** Zero Trust turns identity into part of a *conditional and mutable access decision*. A sound IAM design must simultaneously ensure knowing who the subject is, what the subject is currently allowed to do, how to revoke promptly when roles change, and audit evidence of enforcement outcomes.

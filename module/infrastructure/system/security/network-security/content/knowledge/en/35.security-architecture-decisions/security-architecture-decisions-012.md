@@ -1,52 +1,52 @@
-# Khả năng rollback cấu hình mạng — Thiết kế đường lui an toàn cho kiến trúc bảo mật
+# Network Configuration Rollbackability — Designing Safe Retreat Paths for Security Architecture
 
-Hãy hình dung một đội vận hành đang cập nhật firewall để cho phép dịch vụ thanh toán truy cập cơ sở dữ liệu qua TCP/5432. Sau khi triển khai, lưu lượng hợp lệ đi qua, nhưng một vùng mạng khách cũng bất ngờ truy cập được database. Đội vận hành nhấn **Rollback** trên công cụ quản lý policy và nhận thông báo “success”. Tuy nhiên, một firewall trong cặp HA chưa đồng bộ; phiên TCP tạo trước khi rule bị thu hồi vẫn còn trong session table; đồng thời cấu hình NAT đã được một workflow khác cập nhật sau bản snapshot. Kết nối trái quyền vẫn có thể tồn tại dù phiên bản policy hiển thị đã trở lại như cũ.
+Imagine an operations team updating a firewall to allow a payment service to access a database over TCP/5432. Post-deployment, valid traffic passes, yet a guest network zone suddenly reaches the database too. Operations hits **Rollback** in the policy manager and gets a “success” message. However, one firewall in the HA pair failed to sync; TCP sessions opened before rule revocation linger in the session table; and NAT configs were updated by another workflow after that snapshot. Unauthorized connections can persist even though the policy version looks reverted.
 
-Trong một tình huống khác, kỹ sư đổi default route trên router biên rồi mất luôn kết nối quản trị. Bản sao cấu hình có sẵn nhưng chỉ truy cập được qua chính đường mạng vừa bị hỏng. **Có backup không đồng nghĩa có khả năng rollback.**
+In another scenario, an engineer alters the default route on an edge router and loses management connectivity entirely. A config backup exists yet is reachable only over the very network path just broken. **Having a backup does not equal having rollbackability.**
 
-**Khả năng rollback cấu hình mạng (network configuration rollbackability)** là thuộc tính thiết kế thể hiện việc tổ chức có thể **phát hiện, ra quyết định và quay lại một trạng thái mạng đã được chấp nhận về chức năng và bảo mật** sau một thay đổi không đạt yêu cầu, với **thời gian, độ gián đoạn, độ mất dữ liệu và rủi ro lan rộng** nằm trong mức được phê duyệt. Khái niệm này rộng hơn nút “Revert” của một công cụ cấu hình.
+**Network configuration rollbackability** is a design property demonstrating that an organization can **detect, decide, and return to an acceptable functional and security network state** after an unsatisfactory change, keeping **duration, disruption, data loss, and blast radius** within approved limits. The concept extends far beyond an “Undo/Revert” button in a configuration tool.
 
-Bài học thuộc chương **Quyết định kiến trúc bảo mật mạng**, module **SECURITY_NETWORK_SECURITY**. Nội dung kết nối phân đoạn mạng, firewall, routing, VPN, IDS/IPS, DNS, xác thực kết nối, cloud network, Kubernetes, network telemetry và incident response nhằm xây dựng kiến trúc **an toàn khi thay đổi và có thể phục hồi**.
+This lesson belongs to the **Network Security Architecture Decisions** chapter of the **SECURITY_NETWORK_SECURITY** module. It connects segmentation, firewalls, routing, VPNs, IDS/IPS, DNS, connection authentication, cloud networking, Kubernetes, network telemetry, and incident response to build an architecture **safe to change and capable of recovery**.
 
-> **Nguyên tắc:** Một rollback chỉ thành công khi **trạng thái cấu hình và trạng thái thực tế** được xác minh đủ để đáp ứng **business positive tests, security negative tests, operational health và auditability**. Không được đồng nhất “cấu hình cũ đã được nạp” với “toàn bộ traffic và quyền truy cập đã trở về đúng”.
+> **Principle:** A rollback succeeds only when **configuration state and live runtime state** are verified to satisfy **business positive tests, security negative tests, operational health, and auditability**. Never equate “the old config loaded” with “all traffic and access rights returned to normal.”
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **backup, revert, rollback, roll-forward, failover, restore và disaster recovery**.
-2. Xác định **rollback target, recovery objective, blast radius, rollback trigger, precondition, verification gate** ngay khi thiết kế kiến trúc.
-3. Mô hình hóa sự khác nhau giữa **desired/candidate/running/saved config**, **RIB/FIB**, **connection state**, **NAT state** và **business behavior**.
-4. Đánh giá các cơ chế **candidate + commit, commit-confirmed/timed revert, configuration checkpoints, versioned Git/IaC, device backup và out-of-band rescue**.
-5. Phân tích rollback cho **firewall/ACL, NAT, BGP/OSPF/static routes, VPN, DNS, HA, cloud routing/security groups, Kubernetes NetworkPolicy và service mesh**.
-6. Nhận diện rủi ro từ **partial deployment, concurrent changes, policy drift, immutable artifacts, key rotation, TTL/caches, session persistence và distributed convergence**.
-7. Thiết kế **canary, phased deployment, stop conditions, verification và rollback runbook** có người chịu trách nhiệm.
-8. Xây dựng phương pháp thử rollback an toàn tại lab/staging, gồm **positive và negative controls**, telemetry và fault injection có giới hạn.
-9. Viết **Architecture Decision Record (ADR)** so sánh phương án theo rủi ro, chi phí và khả năng phục hồi.
-10. Đánh giá **readiness, độ tin cậy phục hồi, thời gian rollback, residual exposure** bằng các chỉ số rõ định nghĩa.
+1. Distinguish **backup, revert, rollback, roll-forward, failover, restore, and disaster recovery**.
+2. Define **rollback target, recovery objective, blast radius, rollback trigger, preconditions, and verification gates** during architectural design.
+3. Model differences across **desired/candidate/running/saved configs**, **RIB/FIB**, **connection state**, **NAT state**, and **business behavior**.
+4. Evaluate **candidate + commit, commit-confirmed/timed revert, config checkpoints, versioned Git/IaC, device backups, and out-of-band rescue** mechanisms.
+5. Analyze rollback across **firewalls/ACLs, NAT, BGP/OSPF/static routes, VPNs, DNS, HA, cloud routing/security groups, Kubernetes NetworkPolicy, and service mesh**.
+6. Spot risks from **partial deployments, concurrent changes, policy drift, immutable artifacts, key rotations, TTLs/caches, session persistence, and distributed convergence**.
+7. Design **canary, phased deployment, stop conditions, verification, and owned rollback runbooks**.
+8. Build safe lab/staging rollback tests combining **positive and negative controls**, telemetry, and scoped fault injection.
+9. Author an **Architecture Decision Record (ADR)** comparing options by risk, cost, and recoverability.
+10. Measure **readiness, recovery reliability, rollback duration, and residual exposure** with clearly defined metrics.
 
-## 2. Tại sao rollbackability là một quyết định kiến trúc?
+## 2. Why Is Rollbackability an Architectural Decision?
 
-Trong một hệ thống mạng đơn giản, đổi một rule rồi đổi lại có vẻ đủ. Trong mạng doanh nghiệp, một yêu cầu nhỏ có thể tạo các thay đổi liên quan:
+In a simple network, toggling one rule back and forth may look sufficient. In enterprise networks, one small request triggers linked changes across:
 
-- Policy firewall ở đường ingress và egress.
-- Address/service objects, ACLs, groups và application identities.
-- SNAT/DNAT, NAT exemptions, session table.
-- VRFs, route maps, static routes, BGP announcements và FIB/hardware programming.
-- DNS records/cache, certificate validation, VPN tunnels và remote access routes.
-- Load balancer, cloud security group/NACL, peering, gateway.
-- CNI datapath, Kubernetes NetworkPolicy, service mesh authorization và mTLS.
-- Logging, monitoring, emergency exceptions, HA synchronization.
+- Ingress and egress firewall policies.
+- Address/service objects, ACLs, groups, and application identities.
+- SNAT/DNAT, NAT exemptions, and session tables.
+- VRFs, route maps, static routes, BGP announcements, and FIB/hardware programming.
+- DNS records/caches, certificate checks, VPN tunnels, and remote-access routes.
+- Load balancers, cloud security groups/NACLs, peering, and gateways.
+- CNI datapaths, Kubernetes NetworkPolicies, service mesh authz, and mTLS.
+- Logging, monitoring, emergency exceptions, and HA synchronization.
 
-**Một thiết bị có thể rollback trong một giây, nhưng toàn bộ hệ thống có thể cần lâu hơn để đạt trạng thái chấp nhận được.** Phải tính năng lực phục hồi ở cấp **end-to-end service path**, không chỉ ở một thiết bị.
+**One device may roll back in a second while the full system takes far longer to reach an acceptable state.** Recoverability must be engineered at the **end-to-end service path** level, not one device in isolation.
 
-### 2.1. Sơ đồ phụ thuộc
+### 2.1. Dependency Diagram
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng / người dùng"] --> DNS["DNS / discovery"]
+    APP["Applications / users"] --> DNS["DNS / discovery"]
     APP --> IAM["Identity / TLS trust"]
-    APP --> PATH["Đường mạng thực"]
+    APP --> PATH["Actual network path"]
     PATH --> R["RIB / FIB / VRF / VPN"]
     PATH --> FW["Firewall policy & session table"]
     PATH --> NAT["SNAT / DNAT / mappings"]
@@ -60,115 +60,115 @@ flowchart TD
     HEALTH["Business + security verification"] -.-> APP
 ~~~
 
-Mỗi mũi tên là một **phụ thuộc cần xác nhận** khi rollback. Mô hình không giả định mọi sản phẩm xử lý NAT, policy và route theo thứ tự giống nhau.
+Every arrow is a **dependency needing verification** on rollback. This model does not assume every vendor processes NAT, policy, and routing in the exact same order.
 
-### 2.2. Giá trị bảo mật
+### 2.2. Security Value
 
-Rollbackability không chỉ phục vụ availability. Một thay đổi có thể:
+Rollbackability does not serve availability alone. A change can:
 
-- Vô tình mở Internet → database hoặc management plane.
-- Bypass IDS/IPS/WAF vì thay route/traffic steering.
-- Làm quyền truy cập giữa tenant/subnet rộng hơn thiết kế.
-- Tắt log hoặc đẩy flow sang đường không được giám sát.
-- Mất phân quyền remote access hoặc mTLS identity boundary.
-- Xóa hoặc kéo dài một emergency exception sai.
+- Accidentally expose Internet → database or management plane.
+- Bypass IDS/IPS/WAF by shifting routes/traffic steering.
+- Widen inter-tenant/inter-subnet access beyond design.
+- Disable logging or steer flows onto unmonitored paths.
+- Break remote-access permissions or mTLS identity boundaries.
+- Delete or wrongly extend an emergency exception.
 
-**Rollback phục hồi khả năng phòng vệ** là yêu cầu quan trọng ngang khôi phục kết nối. Nếu rollback lại tạo một policy yếu hơn, cần chọn **safe rollback target** hoặc **compensating control**, không mặc nhiên khôi phục snapshot cũ.
+**Rolling back to restore defensive posture** matters just as much as restoring connectivity. If rolling back restores a weaker policy, choose a **safe rollback target** or **compensating control** instead of blindly restoring an old snapshot.
 
-## 3. Thuật ngữ: rollback không phải restore hay failover
+## 3. Terminology: Rollback Is Neither Restore nor Failover
 
-| Thuật ngữ | Ý nghĩa | Bẫy cần tránh |
+| Term | Meaning | Pitfall to avoid |
 |---|---|---|
-| **Config backup** | Bản sao trạng thái cấu hình tại một mốc | File có thể không đủ/cũ/không restore được |
-| **Checkpoint/snapshot** | Điểm lưu trạng thái có thể quay lại theo cơ chế nền tảng | Có thể không bao phủ sessions/other devices |
-| **Revert** | Hoàn tác một tập thay đổi/cấu hình | Không chắc đảo tất cả tác động vật lý/bên ngoài |
-| **Rollback** | Đưa hệ thống về trạng thái chấp nhận được sau thay đổi lỗi | Có thể gồm nhiều bước và verification |
-| **Roll-forward** | Triển khai một sửa đổi mới thay vì quay về phiên bản trước | Cần rủi ro/approval và tests riêng |
-| **Failover** | Chuyển traffic/role sang node/đường dự phòng | Nếu config sai sync cả cluster, failover không giúp |
-| **Restore** | Nạp dữ liệu/config từ một bản lưu | Không đảm bảo hiệu ứng policy/routing đã hội tụ |
-| **Disaster recovery (DR)** | Khôi phục khi hạ tầng/failure domain lớn bị mất | Thường cần phương án thay thế toàn hệ thống |
-| **Compensating control** | Biện pháp giảm nguy cơ khi chưa rollback trực tiếp được | Phải có owner, hạn dùng và theo dõi |
-| **Last-known-good** | Trạng thái đã được kiểm chứng tại một mốc | Không mặc định là trạng thái an toàn cho nhu cầu hiện tại |
+| **Config backup** | Copy of configuration state at a point in time | File may be incomplete, stale, or unrestorable |
+| **Checkpoint/snapshot** | Platform-saved state point for restoration | May exclude live sessions or peer devices |
+| **Revert** | Undo a specific set of config edits | May fail to reverse all physical/external effects |
+| **Rollback** | Return the system to an acceptable state after a flawed change | Often spans multiple steps and verification gates |
+| **Roll-forward** | Deploy a new corrective edit instead of reverting | Requires separate risk review, approval, and tests |
+| **Failover** | Shift traffic/role to backup node/path | Useless if the bad config synced across the HA cluster |
+| **Restore** | Load data/config from a stored copy | Does not guarantee policy/routing effects converged |
+| **Disaster recovery (DR)** | Recover when major infra/failure domains are lost | Usually requires whole-system alternate plans |
+| **Compensating control** | Temporary mitigation when direct rollback is unsafe/blocked | Needs owner, expiration, and monitoring |
+| **Last-known-good** | State verified at a past milestone | Not automatically safe for current threats/needs |
 
-### 3.1. Mục tiêu không nhất thiết là byte-for-byte giống trước
+### 3.1. Target State Is Not Necessarily Byte-for-Byte Identical
 
-Nếu sau T0 đã có một sửa lỗi bảo mật hợp lệ (change B), rồi change A làm hỏng route, **khôi phục snapshot T0** có thể xóa cả sửa lỗi bảo mật B. Khi đó, rollback phù hợp là **revert phần sai của A** trên state có B, không phải reset toàn bộ môi trường về T0.
+If a valid security fix (Change B) landed after T0, and then Change A broke routing, **restoring snapshot T0** wipes out security fix B. The proper rollback **reverts the flawed portion of A** atop state containing B—not resetting everything back to T0.
 
 ~~~text
 T0: baseline policy version P0
-T1: Change B = vá quyền quản trị → P1
-T2: Change A = sai route → P2
-T3: Phát hiện lỗi do A
+T1: Change B = patch admin privilege -> P1
+T2: Change A = broken route -> P2
+T3: Fault caused by A detected
 
-Mục tiêu:
-  Quay về P1 + route phù hợp, GIỮ bản vá B.
+Goal:
+  Return to P1 + valid route, PRESERVING patch B.
 
-Không mặc định:
-  Restore P0 và vô tình mở lại lỗ hổng trước đó.
+Do NOT default to:
+  Restoring P0 and accidentally reopening the old flaw.
 ~~~
 
-### 3.2. Ba loại trạng thái phải xét
+### 3.2. Three State Layers to Inspect
 
-1. **Configuration state:** rules, routes, objects, certificates, VRF, BGP policy, IAM policy.
-2. **Runtime state:** RIB/FIB, conntrack, NAT sessions, VPN/HA state, caches, controller convergence.
-3. **Observed behavior:** application SLO, reachability, denied paths, authentication và telemetry.
+1. **Configuration state:** rules, routes, objects, certificates, VRFs, BGP policies, IAM policies.
+2. **Runtime state:** RIB/FIB, conntrack, NAT sessions, VPN/HA states, caches, controller convergence.
+3. **Observed behavior:** application SLOs, reachability, denied paths, authentication, and telemetry.
 
-Một thao tác có thể thay đổi (1) nhưng (2) và (3) chưa khôi phục. Báo cáo rollback phải ghi rõ lớp nào đã được xác minh.
+An action may fix (1) while leaving (2) and (3) unrecovered. Rollback reports must state explicitly which layers were verified.
 
-## 4. Định nghĩa “rollback thành công” bằng các bất biến
+## 4. Defining a “Successful Rollback” via Invariants
 
-### 4.1. Bất biến bảo mật và nghiệp vụ
+### 4.1. Security and Business Invariants
 
-Ví dụ hệ thống Orders:
+Example Orders system:
 
 ~~~text
-Bất biến nghiệp vụ:
-  A1. Orders API tới PostgreSQL TCP/5432 hoạt động.
-  A2. DNS/IdP/telemetry/backup paths còn hoạt động.
-  A3. Dịch vụ đáp ứng tiêu chí latency/error được chủ sở hữu đặt.
+Business invariants:
+  A1. Orders API reaches PostgreSQL TCP/5432.
+  A2. DNS/IdP/telemetry/backup paths stay operational.
+  A3. Service meets owner-defined latency/error criteria.
 
-Bất biến bảo mật:
-  S1. Internet không kết nối trực tiếp DB.
-  S2. Guest/untrusted workloads không tới DB TCP/5432.
-  S3. Management plane chỉ được truy cập qua bastion + AAA phù hợp.
-  S4. Traffic không bypass lớp security inspection bắt buộc.
-  S5. IPv4 và IPv6 đều có policy phù hợp.
-  S6. Mọi emergency exceptions có owner/expiry/audit.
+Security invariants:
+  S1. Internet cannot connect directly to DB.
+  S2. Guest/untrusted workloads cannot reach DB TCP/5432.
+  S3. Management plane reachable only via bastion + proper AAA.
+  S4. Traffic never bypasses mandatory security inspection.
+  S5. Both IPv4 and IPv6 enforce matching policies.
+  S6. All emergency exceptions have owners/expiry/audits.
 ~~~
 
-Mỗi bất biến cần **nguồn kiểm tra, owner và bằng chứng**. Một kiểm tra `curl 200` không thể thay cho những bất biến khác.
+Each invariant needs a **verification source, owner, and evidence**. A `curl 200` check cannot substitute for the remaining invariants.
 
-### 4.2. Positive và negative gates
+### 4.2. Positive and Negative Gates
 
-| Gate | Trả lời | Bằng chứng |
+| Gate | Answers | Evidence |
 |---|---|---|
-| **Positive business** | Luồng được phép vẫn vận hành? | App health, DB connection, DNS, transaction trace |
-| **Negative security** | Luồng không có quyền vẫn bị từ chối? | Enforcement verdict + healthy destination control |
-| **Control-plane** | Policies, routing adjacencies, advertised prefixes đúng? | Config ID, RIB, BGP/OSPF state |
-| **Data-plane** | Gói thực đi qua đường và NAT đúng? | FIB, flow logs, NAT translations, packet counters |
-| **Operational** | HA, monitoring, OOB, capacity khỏe? | Device health, syslog heartbeat, SLO |
-| **Forensic/audit** | Thay đổi và quyết định truy vết được? | Change log, approvals, integrity and timestamps |
+| **Positive business** | Do permitted flows still operate? | App health, DB connections, DNS, transaction traces |
+| **Negative security** | Are unentitled flows still denied? | Enforcement verdict + healthy target positive control |
+| **Control-plane** | Are policies, routing adjacencies, and prefixes accurate? | Config IDs, RIB, BGP/OSPF state |
+| **Data-plane** | Do real packets traverse right paths and NAT? | FIB, flow logs, NAT translations, packet counters |
+| **Operational** | Are HA, monitoring, OOB, and capacity healthy? | Device health, syslog heartbeats, SLOs |
+| **Forensic/audit** | Are changes and decisions traceable? | Change logs, approvals, integrity and timestamps |
 
-**Một negative test timeout** chưa chứng minh firewall chặn: server down, DNS sai hoặc route blackhole đều có thể timeout. Phải so với **positive control từ nguồn được phép** và **log quyết định tại enforcement point**.
+**A timed-out negative test** does not prove firewall blocking: a down server, broken DNS, or blackholed route all time out too. Compare against a **positive control from an authorized source** and **enforcement-point decision logs**.
 
-## 5. Rollback objectives: định lượng trước khi thay đổi
+## 5. Rollback Objectives: Quantify Before Changing
 
-Không có ngưỡng duy nhất cho mọi hệ thống. Các mục tiêu nên do owner chốt theo mức quan trọng:
+No single threshold fits every system. Owners should lock targets by criticality:
 
-| Mục tiêu | Nội dung | Ví dụ định nghĩa tốt |
+| Objective | Contents | Good definition example |
 |---|---|---|
-| **Target rollback state** | Phiên bản/policy/behavior sẽ quay về | “P1 + route R7; giữ mitigation M2” |
-| **Maximum acceptable rollback duration** | Từ trigger đến khi **verified recovered** | Một giới hạn tính theo business SLO |
-| **Blast radius** | Assets/zones/tenants/regions có thể ảnh hưởng | Một VRF/region trước, không global |
-| **Detection deadline** | Khi nào thấy rollback trigger | Theo telemetry/review intervals |
-| **Rollback execution owner** | Ai thực thi và điều phối | Network lead + IC/approval |
-| **Independent verification** | Ai xác minh security/business gates | SRE/app owner và security reviewer |
-| **OOB viability** | Đường vào khi in-band network hỏng | Console/management độc lập đã được kiểm tra |
-| **Exception policy** | Compensating controls và hạn dùng | Owner/expiry/monitoring rõ |
+| **Target rollback state** | Version/policy/behavior to restore | “P1 + route R7; retain mitigation M2” |
+| **Max acceptable rollback duration** | From trigger to **verified recovered** | Bounded by business SLO |
+| **Blast radius** | Assets/zones/tenants/regions impacted | One VRF/region first, not global |
+| **Detection deadline** | When rollback triggers become visible | Tied to telemetry/review intervals |
+| **Rollback execution owner** | Who executes and coordinates | Network lead + IC/approver |
+| **Independent verification** | Who verifies security/business gates | SRE/app owner and security reviewer |
+| **OOB viability** | Entry path if in-band networking breaks | Tested independent console/management |
+| **Exception policy** | Compensating controls and expiry | Explicit owner/expiry/monitoring |
 
-### 5.1. Thời gian phục hồi tổng hợp
+### 5.1. End-to-End Recovery Time
 
-Một mô hình tư duy:
+Mental model:
 
 \[
 T_{\text{verified rollback}} =
@@ -179,70 +179,70 @@ T_{\text{converge}} +
 T_{\text{validate}}
 \]
 
-Các thành phần có thể chồng lấn, và **không phải công thức SLA chuẩn**. Nó nhắc rằng một rollback command chạy vài giây không chứng minh **routing convergence, HA sync, session recovery và business verification** đều hoàn thành.
+Phases can overlap, and this is **not a formal SLA formula**. It reminds teams that a 2-second rollback command does not mean **routing convergence, HA sync, session recovery, and business verification** finished.
 
-### 5.2. RTO/RPO có liên hệ nhưng không thay mọi tiêu chí
+### 5.2. RTO/RPO Relate Yet Do Not Cover Everything
 
-- **RTO (Recovery Time Objective)** liên quan thời gian phục hồi dịch vụ sau gián đoạn.
-- **RPO (Recovery Point Objective)** liên quan mức mất dữ liệu có thể chấp nhận, không trực tiếp đo tính đúng của ACL/routing.
-- Network rollback cần thêm **security exposure duration**, policy integrity, route propagation và authenticated access checks.
+- **RTO (Recovery Time Objective)** tracks service restoration duration after disruption.
+- **RPO (Recovery Point Objective)** tracks tolerable data loss, not ACL/routing accuracy directly.
+- Network rollback adds **security exposure duration**, policy integrity, route propagation, and authenticated access checks.
 
-Khi ứng dụng có dữ liệu trạng thái, rollback mạng có thể khiến **retries, duplicate requests hoặc replication lag**; cần phối hợp application/database owners để bảo vệ tính toàn vẹn, không tự sửa payload hoặc database.
+For stateful apps, network rollbacks can trigger **retries, duplicate requests, or replication lag**; coordinate with app/database owners to protect integrity rather than altering payloads or DBs unilaterally.
 
-## 6. Mô hình threat/risk khi rollback thất bại
+## 6. Threat/Risk Model When Rollback Fails
 
-### 6.1. Failure tree
+### 6.1. Failure Tree
 
 ~~~mermaid
 flowchart TD
-    BAD["Rollback không đạt trạng thái an toàn"] --> C["Config không quay về đúng"]
-    BAD --> R["Runtime state chưa khôi phục"]
-    BAD --> V["Không có khả năng xác minh"]
-    C --> C1["Backup lỗi / snapshot cũ"]
-    C --> C2["Partial commit / concurrent changes"]
-    C --> C3["Controller reapply desired state sai"]
-    R --> R1["RIB/FIB chưa hội tụ"]
-    R --> R2["NAT/session/cache vẫn cũ"]
-    R --> R3["HA nodes không đồng nhất"]
-    V --> V1["Sensor/clock/source identity thiếu"]
-    V --> V2["Không có negative tests"]
-    V --> V3["Management/OOB đã mất"]
+    BAD["Rollback fails to reach safe state"] --> C["Config fails to revert properly"]
+    BAD --> R["Runtime state unrecovered"]
+    BAD --> V["Unable to verify"]
+    C --> C1["Broken backup / stale snapshot"]
+    C --> C2["Partial commit / concurrent edits"]
+    C --> C3["Controller reapplies bad desired state"]
+    R --> R1["RIB/FIB unconverged"]
+    R --> R2["Stale NAT/sessions/caches"]
+    R --> R3["HA nodes out of sync"]
+    V --> V1["Missing sensors/clocks/source IDs"]
+    V --> V2["Missing negative tests"]
+    V --> V3["Management/OOB lost"]
 ~~~
 
-### 6.2. Vấn đề không hiển nhiên
+### 6.2. Non-Obvious Traps
 
-- **File backup có nhưng secrets không thể restore** vì được quản lý ngoài thiết bị.
-- **Candidate config đã revert** nhưng session table vẫn giữ luồng có quyền trước đó.
-- **BGP policy trở lại** nhưng route advertisement chưa hội tụ trên peers.
-- **Cloud API thành công** nhưng route/SG updates có độ trễ áp dụng theo vùng.
-- **Kubernetes policy được rollback** nhưng CNI datapath vẫn lệch do lỗi controller.
-- **Certificate cũ** không còn trust hoặc đã bị revoke; rollback TLS trust có thể tạo lỗ hổng.
-- **NAT pool cũ** không còn được gán hoặc endpoint IP đã chuyển chủ.
-- **GitOps reconciler** tự áp lại phiên bản lỗi ngay sau sửa thủ công.
-- **Route management** bị mất và không có OOB để thực hiện restore.
-- **Restore snapshot trước đó** làm mất những emergency mitigation hợp lệ mới hơn.
+- **Backups exist yet secrets fail to restore** because they live off-device.
+- **Candidate config reverts** yet session tables preserve prior permitted flows.
+- **BGP policy reverts** yet peer route advertisements lag convergence.
+- **Cloud API succeeds** yet regional route/SG updates propagate asynchronously.
+- **Kubernetes policy reverts** yet CNI datapath drifts from a controller bug.
+- **Old certificates** lost trust or were revoked; reverting TLS trust opens holes.
+- **Old NAT pools** are unassigned or reassigned to new owners.
+- **GitOps reconcilers** overwrite manual emergency fixes immediately.
+- **Management routes** break with no OOB path to execute restores.
+- **Restoring old snapshots** wipes newer legitimate emergency mitigations.
 
-Thiết kế rollback phải xét toàn bộ failure modes liên quan thay đổi, thay vì chỉ giả định thiết bị “hỗ trợ undo”.
+Rollback designs must cover all change-linked failure modes rather than assuming devices “support undo.”
 
-## 7. Kiến trúc baseline: version, ownership và safe checkpoints
+## 7. Baseline Architecture: Versioning, Ownership, and Safe Checkpoints
 
-### 7.1. Source of truth không phải telemetry source
+### 7.1. Source of Truth Differs from Telemetry Source
 
-| Thành phần | Có gì | Giới hạn |
+| Component | Holds | Limitations |
 |---|---|---|
-| **Source of truth (Git/IaC/CMDB)** | Desired policy, topology, owner, dependency | Có thể lệch running state |
-| **Device config/version** | Candidate/running/committed/startup | Không chắc dataplane hiện thực đúng |
-| **Controller state** | Các resources/policies đang được reconciliation | Có thể reapply lỗi hoặc trễ |
-| **Network telemetry** | Forwarding/session/flow behavior | Có thể sampled, thiếu vantage/identity |
-| **Application telemetry** | Thực tế user/business transaction | Không tự chứng minh network deny |
-| **Audit trail** | Ai thay gì lúc nào theo logs | Không đầy đủ nếu collector outage/clock skew |
+| **Source of truth (Git/IaC/CMDB)** | Desired policy, topology, owners, dependencies | Can drift from running state |
+| **Device config/version** | Candidate/running/committed/startup | Does not guarantee dataplane realization |
+| **Controller state** | Resources/policies under reconciliation | Can reapply bad state or lag |
+| **Network telemetry** | Forwarding/session/flow behavior | Can be sampled, missing vantage/identity |
+| **Application telemetry** | Real user/business transactions | Does not prove network denies alone |
+| **Audit trail** | Who changed what when per logs | Incomplete on collector outages/clock skew |
 
-Một phiên bản được gọi **last-known-good** chỉ khi đã có **security/business verification phù hợp tại mốc đó**, không chỉ là commit cuối cùng deploy thành công.
+A version earns **last-known-good** status only when **appropriate security/business verification passed at that checkpoint**—not merely because a deploy succeeded.
 
-### 7.2. Checkpoint bao gồm những gì?
+### 7.2. What Belongs in a Checkpoint?
 
 ~~~yaml
-# PSEUDO-CHECKPOINT: metadata cho thiết kế, KHÔNG PHẢI manifest thiết bị.
+# PSEUDO-CHECKPOINT: design metadata, NOT a real device manifest.
 checkpointId: "NET-ARCH-LAB-012-C18"
 environment: "approved-lab"
 approvedBy: "change-authority"
@@ -274,129 +274,129 @@ limitations:
   - "Runtime sessions and external DNS caches are not part of checkpoint"
 ~~~
 
-**Đây là mẫu mô tả**, không phải schema thực thi, và một field dạng `actualSha256Digests: recorded...` không phải digest thật. Khi lưu artifact thực tế, phải tính hash từ đúng bytes và hạn chế truy cập.
+**This is a descriptive sample**, not an executable schema, and placeholder strings like `actualSha256Digests: recorded...` are not real digests. Compute real hashes from exact artifact bytes and restrict access.
 
-### 7.3. Backup/restoration readiness
+### 7.3. Backup/Restoration Readiness
 
-Một kế hoạch đạt yêu cầu phải trả lời:
+An adequate plan answers:
 
-1. Backup chứa **cả rule objects, NAT maps, route policy, identity references, certificates và secrets dependencies** hay chỉ một phần?
-2. Nó có phù hợp **OS/firmware/cluster mode/version** đang chạy?
-3. Các khóa/credentials bị rotate hoặc revoke sau backup sẽ xử lý thế nào?
-4. Restore là atomic hay cần nhiều lệnh, có khả năng chỉ hoàn thành một phần?
-5. Backup được **mã hóa và RBAC**, có kiểm tra integrity/digest và audit?
-6. Đã diễn tập restore trong **lab/staging** thay vì chỉ nhìn file tồn tại?
-7. Có thể thực hiện restore khi **IdP, VPN, DNS, routing hoặc management network đang lỗi** không?
+1. Does the backup capture **rule objects, NAT maps, route policies, identity refs, certs, and secret dependencies**, or only subsets?
+2. Does it match active **OS/firmware/cluster modes/versions**?
+3. How are keys/credentials rotated or revoked post-backup handled?
+4. Is restore atomic or multi-step with partial-completion risks?
+5. Are backups **encrypted under RBAC**, digest-verified, and audited?
+6. Have restores been rehearsed in **lab/staging** rather than merely checking file existence?
+7. Can restores run while **IdP, VPN, DNS, routing, or management nets are down**?
 
-Không đưa backup raw của firewall/router vào ticket công khai vì có thể chứa passwords, PSKs, private keys, address maps và chi tiết hạ tầng.
+Never paste raw firewall/router backups into open tickets—they often hold passwords, PSKs, private keys, address maps, and infra internals.
 
-## 8. Cơ chế rollback: những lựa chọn kiến trúc phổ biến
+## 8. Rollback Mechanisms: Common Architectural Options
 
-### 8.1. Candidate configuration và commit transaction
+### 8.1. Candidate Configurations and Commit Transactions
 
-Một số hệ thống cho phép chỉnh **candidate configuration** trước khi commit. Mô hình này giúp:
+Some platforms support editing a **candidate configuration** prior to committing:
 
-- Review diff trước khi policy ảnh hưởng traffic.
-- Validate syntax và một số constraints trước apply.
-- Lưu transaction/commit history và rollback tới revision.
-- Giảm nguy cơ những thao tác rời rạc bị nhìn thấy như trạng thái trung gian.
+- Inspect diffs before policy hits live traffic.
+- Validate syntax and constraints pre-apply.
+- Store transaction/commit history to roll back by revision.
+- Prevent intermediate half-edited states from exposing traffic.
 
-Nhưng **candidate/commit không luôn là transaction nguyên tử end-to-end**: có thể có nhiều devices, controllers, line cards, policy engines và external systems; một commit thành công chưa chắc mọi dataplane nodes đã nhận cùng phiên bản.
+Yet **candidate/commit is rarely an end-to-end atomic transaction**: multiple appliances, controllers, line cards, policy engines, and external systems may lag behind or diverge even after one commit reports success.
 
-### 8.2. Commit-confirmed hoặc timed revert
+### 8.2. Commit-Confirmed or Timed Revert
 
-Trên những nền tảng hỗ trợ, một commit có thể đi kèm cơ chế **tự động revert nếu không được xác nhận trong khoảng thời gian giới hạn**:
+Where supported, commits can carry an **auto-revert timer if unconfirmed within a bounded window**:
 
 ~~~mermaid
 flowchart TD
-    C["Reviewed candidate"] --> S["Commit with revert timer (nếu hỗ trợ)"]
+    C["Reviewed candidate"] --> S["Commit with revert timer (if supported)"]
     S --> A["Check management/OOB"]
     A --> T["Business + security + dataplane tests"]
     T --> G{"Acceptance gates PASS?"}
-    G -->|"Có"| OK["Confirm commit đúng window"]
-    G -->|"Không / mất kết nối"| RB["Automatic/manual revert theo platform"]
+    G -->|"Yes"| OK["Confirm commit within window"]
+    G -->|"No / lost connectivity"| RB["Automatic/manual revert per platform"]
     RB --> V["Verify runtime, HA, routing, flows"]
     OK --> E["Archive version and evidence"]
 ~~~
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Không phải mọi hãng/router/firewall/controller có commit-confirmed.
-- Timer và semantics khi failover/reboot/HA sync khác nhau theo sản phẩm và version.
-- Revert cấu hình **không rollback các side effects**: BGP convergence, DNS caches, NAT sessions, revocation, external API calls.
-- Nếu người vận hành **confirm quá sớm**, timed revert không giúp khi một negative security test sau đó mới phát hiện lỗi.
-- Commit-confirmed **không thay thế out-of-band access**, backups và validation.
+- Not every router/firewall/controller offers commit-confirmed.
+- Timer and failover/reboot/HA-sync semantics vary across products and versions.
+- Config revert **never undoes side effects**: BGP convergence, DNS caches, NAT sessions, revocations, external API calls.
+- If operators **confirm too early**, timed revert fails to catch negative security defects spotted later.
+- Commit-confirmed **never replaces out-of-band access**, backups, or validation.
 
-Không đưa một chuỗi lệnh vendor-specific như thể hoạt động được trên mọi OS. Trước khi dùng, phải đọc tài liệu phiên bản thực và thực hành trong lab có permission.
+Never assume a vendor-specific CLI sequence works universally. Read exact OS-version docs and practice in authorized labs first.
 
-### 8.3. Snapshot và restore
+### 8.3. Snapshots and Restores
 
-Snapshot phù hợp khi:
+Snapshots work well when:
 
-- Platform có cơ chế export/import đủ thành phần và version.
-- Phạm vi thay đổi độc lập, có thể restore đúng dependency set.
-- Có thể kiểm tra integrity và restore compatibility.
-- Phương án phục hồi không lệ thuộc vào service đang có nguy cơ hỏng.
+- The platform exports/imports complete components and versions cleanly.
+- Change scope is self-contained with restorable dependencies.
+- Integrity and restore compatibility can be verified.
+- Recovery does not depend on the very service at risk of failing.
 
-Tuy nhiên snapshot quá cũ có thể **xóa security fixes** hoặc secrets rotations hợp lệ mới hơn. Restore có thể cần **targeted merge** thay vì overwrite toàn bộ.
+Stale snapshots, however, can **erase newer security patches** or valid secret rotations. Restores may require **targeted merges** rather than blind full overwrites.
 
-### 8.4. Git revert / IaC rollback
+### 8.4. Git Revert / IaC Rollback
 
-Với mô hình infrastructure as code:
+Under infrastructure as code:
 
-1. Mọi desired-state change nằm trong version control.
-2. Pull request có review và policy checks.
-3. Pipeline triển khai version được phê duyệt, ghi artifact ID.
-4. Rollback có thể là revert commit, deploy phiên bản trước hoặc patch mới.
-5. **Reconciliation** phải đưa runtime về trạng thái mới, không chỉ đổi Git.
+1. All desired-state changes live in version control.
+2. Pull requests enforce peer review and policy checks.
+3. Pipelines deploy approved versions, logging artifact IDs.
+4. Rollbacks revert commits, redeploy prior versions, or ship corrective patches.
+5. **Reconciliation** must drive runtime to the target state—not just update Git.
 
-**Không đồng nhất `git revert` với network rollback**. Git chỉ sửa versioned source; thiết bị và controllers vẫn có thể ở phiên bản cũ, lỗi, drift hoặc đang offline.
+**Never equate `git revert` with network rollback.** Git edits only versioned source; devices and controllers can remain stale, broken, drifted, or offline.
 
-### 8.5. Manual rescue / out-of-band
+### 8.5. Manual Rescue / Out-of-Band
 
-Với mạng quan trọng, cần phương án **không phụ thuộc đường điều khiển đang thay**:
+For critical networks, keep a path **independent of the control path being changed**:
 
-- Console access, out-of-band management network hoặc remote hands theo quy trình.
-- Break-glass identity được bảo vệ, có audit và scope.
-- Local recovery artifact và danh sách bước tối thiểu được diễn tập.
-- Kênh liên lạc thứ hai giữa change authority và implementer.
-- Power/reboot/failover chỉ khi được phép; không tự thực hiện thao tác có thể xóa volatile evidence.
+- Console servers, out-of-band management networks, or vetted remote hands.
+- Protected, audited, scoped break-glass identities.
+- Rehearsed local recovery artifacts and minimal step checklists.
+- Secondary comms channel between change authority and implementer.
+- Power/reboot/failover only when authorized; avoid actions wiping volatile evidence.
 
-**OOB path phải được kiểm tra thực**, chứ không chỉ đánh dấu có thiết bị console server trong inventory.
+**OOB paths must be live-tested**, not merely listed as a console server row in an inventory.
 
-### 8.6. Khi rollback không an toàn: roll-forward hoặc compensating control
+### 8.6. When Rollback Is Unsafe: Roll-Forward or Compensating Controls
 
-Có những tình huống rollback một phần mềm/certificate có thể **mở lại lỗ hổng vừa được vá**, hoặc IP/NAT resource cũ không còn hợp lệ. Khi đó:
+Sometimes reverting software/certs **reopens a patched vulnerability**, or old IP/NAT pools are gone. In those cases:
 
-- Có thể cần **roll-forward** bằng cấu hình mới được review và test.
-- Dùng **temporary narrow deny/segmentation** để giảm exposure trong lúc phục hồi.
-- Không reset secrets/trust bundles về bản đã bị revoke/compromise.
-- Có incident authority, owner, expiry và evidence cho giải pháp tạm.
-- Theo dõi residual risk, không gọi mọi service healthy là an toàn hoàn toàn.
+- **Roll-forward** with a reviewed, tested corrective configuration.
+- Apply **temporary narrow denies/segmentation** to cap exposure during recovery.
+- Never restore revoked or compromised secrets/trust bundles.
+- Require incident authority, owner, expiration, and evidence for temporary mitigations.
+- Track residual risk—never call an exposed service “fully safe” merely because health checks pass.
 
-## 9. Thiết kế out-of-band và đường quản trị cứu hộ
+## 9. Designing Out-of-Band and Rescue Management Paths
 
-### 9.1. Vấn đề tự khóa
+### 9.1. The Lockout Problem
 
-Nếu operator quản trị router qua chính VPN/VRF/default route đang thay, việc deploy có thể cắt phiên. Nếu cùng một IdP, DNS hoặc firewall kiểm soát cả production và rescue path, **đường cứu hộ có thể cùng chịu lỗi**.
+If an operator manages a router over the exact VPN/VRF/default route being edited, deployment can sever their own session. If one IdP, DNS, or firewall guards both production and rescue paths, **the rescue path shares the same fault**.
 
-Thiết kế OOB phù hợp cần xét:
+Sound OOB design examines:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| **Connectivity** | Đường console/management có độc lập với routing/ACL đang sửa? |
-| **Identity** | Khi IdP chính lỗi, có break-glass được bảo vệ và audit? |
-| **Power/location** | Khi site/link chính mất, console/management có điện và lối vào? |
-| **Authorization** | Ai được sử dụng, phê duyệt và kết thúc phiên? |
-| **Recovery artifact** | Có thể truy cập backup/version/recovery instruction khi site offline? |
-| **Testing** | Đã thử OOB có kiểm soát gần đây theo lịch? |
-| **Privacy** | Admin credentials/logs được bảo vệ, không mở management public? |
+| **Connectivity** | Are console/management links independent of edited routes/ACLs? |
+| **Identity** | If the primary IdP fails, is break-glass protected and audited? |
+| **Power/location** | If primary site/circuits fail, do consoles/OOB keep power and reachability? |
+| **Authorization** | Who may invoke, approve, and terminate rescue sessions? |
+| **Recovery artifacts** | Are backups/versions/runbooks accessible while sites are offline? |
+| **Testing** | Was OOB safely tested on schedule recently? |
+| **Privacy** | Are admin credentials/logs protected without exposing management publicly? |
 
-### 9.2. Tránh xây đường cứu hộ thành cửa hậu
+### 9.2. Never Turn Rescue Paths into Backdoors
 
-Một OOB path không nên là public SSH không MFA, shared password phổ biến hoặc tài khoản không được giám sát. Nó cần **least privilege, credential management, privileged access logging, break-glass review và định kỳ thử/rotate**.
+An OOB path must never be public SSH without MFA, a shared common password, or an unmonitored account. Enforce **least privilege, credential vaulting, privileged session logging, break-glass reviews, and periodic tests/rotations**.
 
-### 9.3. Mô hình failure domain
+### 9.3. Failure-Domain Model
 
 ~~~mermaid
 flowchart LR
@@ -405,153 +405,153 @@ flowchart LR
     IN --> EDGE["Edge router / firewall"]
     OOB --> EDGE
     EDGE --> PROD["Production services"]
-    SAFE["Recovery artifact & approval"] -.-> OOB
+    SAFE["Recovery artifacts & approvals"] -.-> OOB
 ~~~
 
-**“Độc lập” là mục tiêu tương đối**; nếu cả OOB và in-band dùng một cloud account hoặc một physical link, hãy ghi rõ common-mode failure. Mọi thiết kế có giới hạn chi phí và vận hành cần được đưa vào ADR.
+**“Independence” is relative**; if OOB and in-band share a cloud account or physical conduit, document the common-mode failure. Cost and operational bounds belong in the ADR.
 
-## 10. Firewall/ACL rollback: policy đúng chưa đủ, sessions phải đúng
+## 10. Firewall/ACL Rollback: Reverting Policy Is Not Enough, Sessions Matter
 
-### 10.1. Những gì phải quay lại
+### 10.1. What Must Revert
 
-| Yếu tố | Khi revert cấu hình | Xác minh sau rollback |
+| Factor | On config revert | Post-rollback verification |
 |---|---|---|
-| Rule order/actions | Được đưa về revision phù hợp | Effective match/deny/allow |
-| Address/service objects | Có thể ảnh hưởng nhiều policy | Dependencies và expanded scope |
-| Zones/interfaces | Có thể khác do route/interface change | Source/destination zone thực |
-| User/dynamic tags | Dữ liệu đồng bộ ngoài firewall có thể trễ | Identity membership, tag resolution |
-| Security profiles | IPS/App-ID/TLS inspection có còn áp? | Inspection path và logs |
-| Stateful sessions | Có thể **còn tồn tại** sau rule revert | Session lifecycle/revocation policy |
-| NAT/route association | Có thể là change riêng | 5-tuple trước/sau NAT, return path |
-| HA policy sync | Nodes có thể nhận phiên bản khác nhau | Per-node applied config version |
+| Rule order/actions | Returned to target revision | Effective match/deny/allow |
+| Address/service objects | Can impact multiple policies | Dependencies and expanded scope |
+| Zones/interfaces | Can shift with route/interface edits | Actual source/destination zones |
+| User/dynamic tags | External sync sources may lag | Identity membership, tag resolution |
+| Security profiles | Are IPS/App-ID/TLS checks still active? | Inspection paths and logs |
+| Stateful sessions | Can **linger** after rule revert | Session lifecycle/revocation policies |
+| NAT/route ties | Often separate edits | Pre/post-NAT 5-tuples, return paths |
+| HA policy sync | Nodes may hold differing versions | Per-node applied config versions |
 
-### 10.2. Statefulness và quyền truy cập đã được cấp
+### 10.2. Statefulness and Already-Granted Access
 
-Một số firewall cho phép **existing established sessions** tiếp tục khi thay policy; một số khác reevaluate hoặc có cách xóa sessions. Không có một hành vi chung cho mọi vendor.
+Some firewalls let **existing established sessions** continue across rule changes; others re-evaluate or purge matching sessions. Vendor behavior varies widely.
 
-Vì vậy khi rollback một **overly permissive allow**, cần:
+When rolling back an **overly permissive allow**, always:
 
-1. Xác minh rule mới đã hết hiệu lực tại đúng dataplane.
-2. Đánh giá **existing sessions** đã được tạo trong khoảng policy lỗi.
-3. Theo quy trình được phê duyệt, quyết định có cần kết thúc những sessions rủi ro hay không.
-4. Không xóa toàn bộ session table mù quáng vì có thể gây outage lớn.
-5. Positive control: legitimate flows vẫn hoạt động.
-6. Negative control: unauthorized new flows và các phiên cũ liên quan không còn quyền ngoài ý định.
+1. Verify the corrected rule is active on the real dataplane.
+2. Inspect **existing sessions** opened during the exposed window.
+3. Under approved procedures, decide whether risky active sessions must be terminated.
+4. Never wipe the entire session table blindly and trigger a massive outage.
+5. Positive control: legitimate flows stay healthy.
+6. Negative control: unauthorized new flows and targeted stale sessions stay blocked.
 
-**Một successful deny với kết nối mới không chứng minh mọi established connection trái quyền đã bị xử lý.**
+**Blocking new connections does not prove pre-existing unauthorized connections were closed.**
 
-### 10.3. Shadowing và additivity
+### 10.3. Shadowing and Additivity
 
-Khi revert một rule hẹp, **một rule allow rộng khác** vẫn có thể cho traffic qua. Reviewer cần kiểm effective policy với các quy tắc:
+Reverting one narrow rule may still leave **another broad allow rule** permitting traffic. Reviewers must inspect effective policies considering:
 
-- Firewall/ACL ordering và first-match/last-match theo platform.
-- Overlapping objects, dynamic groups, profile attachments.
-- Host/zone policies và cloud security groups có thể là các layers cộng dồn/khác semantics.
-- Kubernetes NetworkPolicy chuẩn có **additive allow**, không có explicit deny theo priority.
+- Platform firewall/ACL ordering and first-match/last-match semantics.
+- Overlapping objects, dynamic groups, and profile attachments.
+- Host/zone policies and cloud security groups acting as additive or distinct layers.
+- Standard Kubernetes NetworkPolicy's **additive allow** model lacking priority-based explicit denies.
 
-Không kết luận quyền đã đóng chỉ từ việc rule mang tên “temporary allow” đã bị xóa.
+Never conclude access is closed simply because a rule named “temporary allow” was deleted.
 
-## 11. NAT rollback: bản dịch địa chỉ và phiên hoạt động
+## 11. NAT Rollback: Address Translations and Active Sessions
 
-### 11.1. Vì sao NAT khó hơn thay một object?
+### 11.1. Why NAT Is Harder Than Reverting One Object
 
-SNAT/DNAT/PAT có thể ảnh hưởng:
+SNAT/DNAT/PAT affects:
 
-- Những IP public đang được cấp và route về.
-- Connection mappings, source ports, port exhaustion và session timeout.
-- Firewall policy evaluation order trên từng nền tảng.
-- VPN traffic selectors/NAT exemptions và cloud egress.
-- Partner allowlists dựa trên public source IP.
-- Log correlation giữa source workload và translated address.
+- Allocated public IPs and inbound return routing.
+- Connection mappings, source ports, port exhaustion, and session timers.
+- Platform-specific firewall policy evaluation order (pre-NAT vs. post-NAT).
+- VPN traffic selectors, NAT exemptions, and cloud egress.
+- Partner allowlists tied to public source IPs.
+- Log attribution linking source workloads to translated addresses.
 
-Ví dụ lab:
+Lab example:
 
 ~~~text
 Before NAT:
-  10.20.1.7:51123 → 198.51.100.20:443
+  10.20.1.7:51123 -> 198.51.100.20:443
 After SNAT:
-  203.0.113.50:62010 → 198.51.100.20:443
+  203.0.113.50:62010 -> 198.51.100.20:443
 
 Rollback policy:
-  Restore IP/pool rule?                     Có thể
-  Restore active NAT mappings tự động?      Không chắc
-  Partner firewall đã cập nhật allowlist?  Phụ thuộc
-  Established application sessions?        Phụ thuộc
+  Restore IP/pool rule?                     Possible
+  Auto-restore active NAT mappings?         Uncertain
+  Partner firewall allowlist updated?       Depends
+  Established application sessions?         Depends
 ~~~
 
-Địa chỉ là ví dụ thuộc dải dành cho tài liệu, không phải mục tiêu hoạt động thật.
+Addresses are documentation examples, not real operational targets.
 
-### 11.2. Khi NAT pool bị thay
+### 11.2. When NAT Pools Change
 
-Một rollback an toàn cần:
+Safe rollback requires:
 
-1. Xác minh địa chỉ/pool cũ **vẫn thuộc quyền và vẫn được route**.
-2. Ghi thời điểm, mappings và active sessions đang chịu ảnh hưởng.
-3. Xem upstream firewall/partner allowlists có thay đổi tương ứng không.
-4. Ước lượng connection churn, retries, API idempotency và application impact.
-5. Xác minh logging attribution trước/sau NAT vẫn hoạt động.
-6. Test cả IPv4, IPv6/NAT64 nếu kiến trúc áp dụng.
+1. Confirming old addresses/pools **remain owned and properly routed**.
+2. Recording timestamps, mappings, and impacted active sessions.
+3. Checking whether upstream firewalls or partner allowlists changed concurrently.
+4. Estimating connection churn, retries, API idempotency, and app impact.
+5. Verifying pre/post-NAT log attribution still correlates.
+6. Testing IPv4 and IPv6/NAT64 where applicable.
 
-**Không khôi phục một public IP đã được thu hồi/cấp cho tenant khác** chỉ vì nó nằm trong bản backup.
+**Never restore a public IP already released or reassigned to another tenant** simply because it sits in an old backup.
 
-## 12. Routing rollback: không chỉ trả lại prefix
+## 12. Routing Rollback: More Than Putting Prefixes Back
 
-### 12.1. RIB, FIB và hội tụ
+### 12.1. RIB, FIB, and Convergence
 
-Router có **control-plane state** (neighbor sessions, routing protocols, RIB) và **data-plane state** (FIB/kernel/ASIC forwarding, ACL offload). Sau khi revert route/policy:
+Routers hold **control-plane state** (neighbor sessions, routing protocols, RIB) and **data-plane state** (FIB/kernel/ASIC forwarding, ACL offload). After reverting routes/policies:
 
-- BGP/OSPF có thể cần thời gian hội tụ theo topology/timers.
-- Peers/upstream có thể chưa nhận lại advertisements.
-- PBR/ECMP/VRF có thể giữ đường đi không mong muốn.
-- ASIC/hardware route programming có thể khác trạng thái control plane.
-- Stateful firewall có thể drop traffic nếu đường đi/về trở nên bất đối xứng.
-- Route leak hoặc default-route blackhole có thể tiếp tục gây tác động.
+- BGP/OSPF need time to converge per topology and timers.
+- Peers/upstreams may lag re-accepting advertisements.
+- PBR/ECMP/VRFs can preserve unintended paths.
+- ASIC/hardware route programming can diverge from control-plane state.
+- Stateful firewalls can drop traffic if forward/return paths become asymmetric.
+- Route leaks or default-route blackholes can linger.
 
-### 12.2. BGP: những gì cần so
+### 12.2. BGP: What to Compare
 
-| Yếu tố | Before/baseline | Sau rollback |
+| Element | Before/baseline | Post-rollback |
 |---|---|---|
-| Neighbor state | Đúng peers/roles | Không chỉ Established, còn reachability |
-| Prefix import/export | Allowlist theo policy | Không quảng bá/nhận prefixes ngoài scope |
-| Route preference | Intended path/communities | Selected paths và backup paths đúng |
-| Default route | Đường và VRF đúng | Management/traffic không bị blackhole |
-| RIB/FIB | Prefix present và installed | Data plane test thực từ nguồn đại diện |
-| BFD/convergence | Health và timing expected | Không có route flapping bất thường |
-| ISP/provider | Expected filtering/propagation | Có xác nhận nếu change liên quan upstream |
+| Neighbor state | Exact peers/roles | Not just Established—verify reachability |
+| Prefix import/export | Policy allowlists | No out-of-scope prefixes advertised/accepted |
+| Route preference | Intended paths/communities | Active and backup paths match design |
+| Default route | Exact path and VRF | Management/traffic not blackholed |
+| RIB/FIB | Prefix present and installed | Real data-plane tests from representative sources |
+| BFD/convergence | Expected health and timings | No abnormal route flapping |
+| ISP/provider | Expected filtering/propagation | Confirmed if change touched upstreams |
 
-**RPKI origin validation** có thể giảm nguy cơ origin prefix bất hợp lệ ở Internet edge theo triển khai, nhưng **không chứng minh toàn bộ AS-path an toàn** và không thay route-policy rollback tests.
+**RPKI origin validation** curbs invalid prefix origins at the Internet edge where deployed, yet **does not validate full AS-paths** or replace route-policy rollback tests.
 
-### 12.3. OSPF/IGP và route redistribution
+### 12.3. OSPF/IGP and Route Redistribution
 
-Khi revert changes về costs, areas, summaries hoặc redistribution:
+When reverting cost, area, summary, or redistribution edits:
 
-- Xác minh adjacencies và link-state database.
-- Kiểm tra prefix leak giữa VRFs/areas.
-- Đánh giá loops, blackholes và failover path.
-- Đảm bảo **return path** qua stateful controls hợp lệ.
-- Theo dõi overload/route churn, không lấy “OSPF Full” làm chỉ số ứng dụng khỏe.
+- Verify adjacencies and link-state databases.
+- Check for prefix leaks across VRFs/areas.
+- Check loops, blackholes, and failover paths.
+- Ensure **return paths** cross valid stateful controls.
+- Watch overload/route churn—never treat “OSPF Full” as proof of healthy apps.
 
-### 12.4. Quyết định rollback hay giữ tạm route an toàn
+### 12.4. Roll Back or Hold a Temporary Safe Route?
 
-Nếu route cũ đi qua một firewall đã bị compromise hoặc dead link, rollback nguyên trạng có thể tạo rủi ro cao. Có thể dùng **safe route alternative** đã được owner phê duyệt, giữ security inspection và test; ghi đây là **roll-forward/compensating action**, không gọi “đã trở về baseline”.
+If the old route crossed a compromised firewall or dead circuit, reverting verbatim creates severe risk. Use an owner-approved **safe route alternative** preserving security inspection and testing—documenting it as a **roll-forward/compensating action**, never claiming “back to baseline.”
 
-## 13. HA, cluster và multi-device rollback
+## 13. HA, Cluster, and Multi-Device Rollback
 
-### 13.1. HA không đồng nghĩa “còn bản cấu hình dự phòng”
+### 13.1. HA Does Not Mean “We Have a Spare Copy of the Good Config”
 
-Trong một cặp firewall active/standby, policy sai có thể **được đồng bộ ngay sang standby**. Khi failover, traffic tiếp tục đi qua **cùng policy sai**. Vì vậy:
+In active/standby firewall pairs, flawed policies **sync immediately to standby**. On failover, traffic hits **the exact same flawed policy**. Therefore:
 
-- Kiểm tra roles và health của tất cả nodes.
-- Xác định policy/config sync semantics theo vendor.
-- Lưu version và backup **ngoài cluster**.
-- Ghi session/state synchronization behavior, nhất là khi rollback deny.
-- Tránh ép failover production nếu không có maintenance window và safety review.
+- Check roles and health across all nodes.
+- Understand vendor policy/config sync semantics.
+- Store versions and backups **outside the cluster**.
+- Document session/state sync behavior, especially when rolling back denies.
+- Avoid forcing production failovers outside maintenance windows and safety reviews.
 
-Một rollout thực sự có thể chỉ hỗ trợ **atomic policy update cả cluster**, không có canary trên một node. Khi đó cần tests preflight sâu hơn và timed recovery/OOB độc lập.
+Some platforms only support **cluster-wide atomic policy pushes**, preventing single-node canaries; compensate with deeper preflight validation and independent timed recovery/OOB.
 
-### 13.2. Multi-device partial commit
+### 13.2. Multi-Device Partial Commit
 
-Giả sử thay đổi được phân phối:
+Suppose a distributed rollout hits:
 
 ~~~text
 Change A:
@@ -561,27 +561,27 @@ Change A:
   Cloud Gateway G1: NAT update   PENDING
 ~~~
 
-Đây là **partial success**; trạng thái mạng nằm giữa hai thiết kế, có thể **mở một đường bất thường hoặc tạo blackhole**.
+This is **partial success**; the network sits stranded between two designs, potentially **opening an abnormal path or creating a blackhole**.
 
-Một kiến trúc tốt cần:
+Sound architectures enforce:
 
-1. **Dependency graph** và thứ tự triển khai đã review.
-2. Per-device/region **transaction/version status**.
-3. Cơ chế **idempotent operations**, retry có giới hạn và kiểm tra state trước khi gửi lại.
-4. Hành động phục hồi khi một bước fail, có thể rollback subset hoặc roll-forward.
-5. Gating bảo mật giữa các bước, không để broad allow tạm tồn tại quá lâu.
-6. Khả năng stop rollout và giữ telemetry khi control plane mất liên lạc.
+1. Reviewed **dependency graphs** and rollout ordering.
+2. Per-device/region **transaction/version tracking**.
+3. **Idempotent operations**, bounded retries, and state checks before re-applying.
+4. Failure-step recovery via subset rollback or roll-forward.
+5. Security gating between steps so broad temporary allows never linger.
+6. Rollout halt switches and preserved telemetry if control planes lose contact.
 
-### 13.3. Không phải mọi platform có distributed transaction
+### 13.3. Not Every Platform Has Distributed Transactions
 
-“Two-phase commit” hoặc atomic commit là khả năng cụ thể ở một số controllers/định dạng tài nguyên. **Đừng giả định** tất cả firewall/cloud/Kubernetes/network OS hỗ trợ **atomic transaction xuyên nhà sản xuất**. Khi không có atomicity:
+“Two-phase commit” or atomic commits exist only in specific controllers/resource types. **Never assume** firewalls, clouds, Kubernetes, and network OSes share **cross-vendor atomic transactions**. Without atomicity:
 
-- Chia thành **phases có kiểm chứng**.
-- Chọn thứ tự “không tạo exposure mới” nếu khả thi.
-- Chấp nhận một khoảng giảm availability chỉ khi owner phê duyệt và có kế hoạch.
-- Theo dõi state từng thiết bị và **reconcile sau lỗi**.
+- Break rollouts into **verifiable phases**.
+- Order steps to **avoid new security exposures** where possible.
+- Accept brief availability dips only with owner sign-off and plans.
+- Track per-device state and **reconcile after faults**.
 
-### 13.4. Ví dụ thứ tự cho migration
+### 13.4. Example Migration Ordering
 
 ~~~mermaid
 flowchart TD
@@ -595,105 +595,105 @@ flowchart TD
     W --> A["Audit final desired/effective state"]
 ~~~
 
-Trong nhiều hạ tầng, **provision trước, steer sau, decommission cuối** giảm rủi ro. Nhưng nếu old path có exposure nghiêm trọng hoặc tài nguyên quá hạn, trình tự phải được thay đổi theo incident risk assessment.
+Across many infrastructures, **provision first, steer second, decommission last** cuts risk. Yet if the old path holds severe exposure or expiring leases, adapt order to incident risk assessment.
 
-## 14. Cloud networking: rollback giữa nhiều control planes
+## 14. Cloud Networking: Rolling Back Across Multiple Control Planes
 
-### 14.1. Những tài nguyên thường liên quan
+### 14.1. Commonly Involved Resources
 
-| Thành phần | Thay đổi | Điểm đặc biệt khi rollback |
+| Component | Change | Rollback nuance |
 |---|---|---|
-| **Security groups / NSG** | Quyền ingress/egress gắn interface/resource | Multiple attachments, statefulness và policy semantics |
-| **Network ACLs** | Luật theo subnet, có thể stateless trên một số clouds | Return traffic/ephemeral ports cần xét |
-| **Route tables** | VPC/VNet route/next hop/peering | Per-subnet attachment, convergence |
-| **NAT gateway / public IP** | Source translation và outbound identity | Allocated IP/ports, partner allowlists |
-| **Transit/peering gateway** | Liên kết networks/tenants | Route propagation và shared blast radius |
-| **Private endpoints** | Thay public path bằng private route/DNS | Split DNS, service identity, ownership |
-| **LB/WAF/CDN** | Entry point, backends và inspection | Origin bypass, cache/connection draining |
-| **Cloud firewall service** | Centralized effective policy | Multi-region propagation và precedence |
-| **IAM/API roles** | Ai có quyền cập nhật network controls | Break-glass, scoped automation, audit |
+| **Security groups / NSGs** | Interface/workload ingress/egress | Multiple attachments, statefulness, policy semantics |
+| **Network ACLs** | Subnet rules, stateless on some clouds | Return traffic and ephemeral ports |
+| **Route tables** | VPC/VNet routes/next hops/peering | Per-subnet associations, convergence |
+| **NAT gateways / public IPs** | Source translation and outbound identity | Allocated IPs/ports, partner allowlists |
+| **Transit/peering gateways** | Inter-network/tenant links | Route propagation and shared blast radius |
+| **Private endpoints** | Private routing/DNS replacing public | Split DNS, service identity, ownership |
+| **LB/WAF/CDN** | Entry points, backends, inspection | Origin bypass, caching/connection draining |
+| **Cloud firewall services** | Centralized effective policies | Multi-region propagation and precedence |
+| **IAM/API roles** | Who alters network controls | Break-glass, scoped automation, auditing |
 
-### 14.2. Eventual consistency và applied state
+### 14.2. Eventual Consistency and Applied State
 
-Một cloud API trả kết quả thành công có thể chỉ cho biết request được nhận; một số thay đổi cần thời gian propagate tới network dataplane hoặc các vùng. Vì vậy rollback cần:
+A cloud API returning success may only acknowledge receipt; propagation to network dataplanes or regions takes time. Rollbacks must:
 
-- Ghi **request ID, resource ID, phiên bản desired state**.
-- Đọc lại **effective attachments/routes/policies**, không chỉ response code.
-- Test luồng từ **đúng subnet/region/tenant** đại diện.
-- Đo propagation và cloud audit/flow logs, nhận diện log ingest delay.
-- Theo dõi **new/existing connection semantics** của tài nguyên cụ thể.
+- Record **request IDs, resource IDs, and desired-state versions**.
+- Read back **effective attachments/routes/policies**, not just API HTTP status.
+- Test flows from **representative subnets/regions/tenants**.
+- Measure propagation and cloud audit/flow logs, accounting for ingest lag.
+- Track **new vs. existing connection semantics** per resource type.
 
-Không thiết lập một thời gian hội tụ “mặc định 30 giây” cho mọi cloud provider; phải xác định từ tài liệu nền tảng và thử nghiệm phù hợp.
+Never hardcode a “default 30-second convergence” across cloud vendors; verify against platform docs and empirical testing.
 
-### 14.3. Không rollback một số nhận dạng đã bị thu hồi
+### 14.3. Never Roll Back Revoked Identities or Reassigned Resources
 
-Ví dụ rollback một stack cũ có thể cố tạo lại:
+Rolling back an old stack might attempt recreating:
 
-- Public IP đã bị release/reassign.
-- IAM role hoặc service account credential đã bị revoke.
-- Certificate hết hạn hoặc private key bị lộ.
-- Private endpoint/peering không còn được provider cho phép.
+- Public IPs already released/reassigned.
+- Revoked IAM roles or service account credentials.
+- Expired certificates or compromised private keys.
+- Disallowed private endpoints/peering links.
 
-Khi đó rollback nguyên trạng **không khả thi hoặc không an toàn**; cần phương án khôi phục thay thế đã được kiến trúc sẵn.
+In such cases, verbatim rollback is **impossible or unsafe**; switch to pre-architected recovery targets.
 
-## 15. Kubernetes và CNI: Git revert chưa chứng minh dataplane
+## 15. Kubernetes and CNI: `git revert` Does Not Prove the Dataplane
 
-### 15.1. Đối tượng nào tạo đường mạng?
+### 15.1. Which Objects Shape Network Paths?
 
-Trong Kubernetes/network security:
+In Kubernetes/network security:
 
-- **NetworkPolicy** chọn Pods và quy định allowed ingress/egress theo chuẩn.
-- **Services/EndpointSlices** giúp chọn backend, service routing có thể thay đổi.
-- **Ingress/Gateway/mesh proxy** quyết định TLS termination/HTTP routes.
-- **CNI/dataplane** thực thi flow, có thể dùng iptables/nftables/eBPF.
-- **Cloud LB/SG/NACL/routes** vẫn là các lớp khác ngoài Pod policies.
-- **HostNetwork/node traffic** và nhiều NICs có thể có semantics khác Pod traffic.
+- **NetworkPolicies** select Pods and define standard allowed ingress/egress.
+- **Services/EndpointSlices** select backends; service routing can shift.
+- **Ingress/Gateway/mesh proxies** control TLS termination/HTTP routes.
+- **CNI/dataplanes** enforce flows via iptables/nftables/eBPF.
+- **Cloud LBs/SGs/NACLs/routes** remain separate layers outside Pod policies.
+- **HostNetwork/node traffic** and multi-NIC pods carry distinct semantics.
 
-**Rollback NetworkPolicy manifest** mới là một bước; phải xác minh CNI thực thi trên nodes/Pod identities, và các allow policies khác có thể **cộng dồn cho cùng Pod**.
+**Rolling back a NetworkPolicy manifest** is just step one; verify CNI enforcement across nodes/Pod identities, and remember other policies can **additively permit the same Pod**.
 
-### 15.2. Kubernetes NetworkPolicy standard không có explicit deny ưu tiên
+### 15.2. Standard Kubernetes NetworkPolicy Lacks Priority Explicit Denies
 
-NetworkPolicy chuẩn thường có mô hình:
+Standard NetworkPolicy semantics:
 
-- Một Pod được cô lập theo hướng ingress/egress khi các policies liên quan áp dụng.
-- Các policy allowed flows **cộng dồn (union)**.
-- Không có explicit deny rule/priority trong API NetworkPolicy chuẩn; CNI mở rộng có thể có semantics khác.
+- A Pod is isolated in ingress/egress once applicable policies select it.
+- Permitted policy flows **union additively**.
+- Standard NetworkPolicy APIs lack explicit deny rules/priorities; CNI extensions may differ.
 
-Do vậy khi rollback một allow policy rộng, cần enumerate **mọi policy còn chọn Pod**, cùng selectors/namespace labels và flow verdict. Việc xóa một YAML policy không đủ nếu một allow-all policy khác vẫn tồn tại.
+When rolling back a broad allow policy, enumerate **every policy selecting the Pod**, including selectors/namespace labels and flow verdicts. Deleting one YAML file accomplishes nothing if another allow-all policy remains.
 
-### 15.3. GitOps/controller drift
+### 15.3. GitOps/Controller Drift
 
-Một sự cố thường gặp:
+A classic failure:
 
 ~~~text
-Git desired state:            Version K7 (policy mới an toàn)
-Cluster actual state:         Version K6 (policy cũ còn hiệu lực)
-Human emergency patch:        Version K6a (deny tạm)
-GitOps auto reconcile:        Re-applies K7 hoặc K6 tuỳ commit
+Git desired state:            Version K7 (new safe policy)
+Cluster actual state:         Version K6 (old policy still active)
+Human emergency patch:        Version K6a (temporary deny)
+GitOps auto reconcile:        Re-applies K7 or K6 depending on commits
 
-Nếu không phối hợp controller:
-  Manual rollback có thể bị overwrite.
+Without controller coordination:
+  Manual rollbacks get overwritten.
 ~~~
 
-Giải pháp kiến trúc: **một source of truth có quy trình emergency override**, owner/controller visibility, revision pinning, rollout pause/unpause đúng quyền và sau đó reconcile. Không nên tắt toàn bộ GitOps controller vô thời hạn; cần phương án quản trị ngoại lệ.
+Architectural fix: **single source of truth with an emergency-override workflow**, owner/controller visibility, revision pinning, properly authorized rollout pause/unpause, and subsequent reconciliation. Never leave GitOps controllers disabled indefinitely; build governed exception paths.
 
-### 15.4. Rollback CNI upgrade khác rollback policy
+### 15.4. Rolling Back CNI Upgrades Differs from Policy Rollbacks
 
-Nếu thay đổi gồm **CNI binary/datapath upgrade**, restore một NetworkPolicy YAML có thể không sửa được lỗi kernel/eBPF map/iptables path. Phải đánh giá:
+If a change includes a **CNI binary/datapath upgrade**, reverting a NetworkPolicy YAML will not fix kernel/eBPF map/iptables bugs. Evaluate:
 
-- Compatibility giữa CNI version, Kubernetes/OS/kernel và node pool.
-- Rollout theo node groups/canary, khả năng drain/rollback an toàn.
-- Workload reschedule, address/IPAM, DNS/Service routing.
-- Bảo toàn reachability của control-plane/etcd/observability.
-- Positive/negative test từ **nodes khác nhau**, IPv4/IPv6 khi áp dụng.
+- Compatibility across CNI version, Kubernetes/OS/kernel, and node pools.
+- Node-group/canary rollouts and safe node draining/rollback.
+- Workload rescheduling, IPAM addressing, DNS/Service routing.
+- Preserving reachability for control-plane/etcd/observability.
+- Positive/negative tests across **distinct nodes**, including IPv4/IPv6 where used.
 
-Không thao tác privileged Pods, sửa kernel settings hoặc xóa dataplane state trực tiếp trong production nếu chưa có runbook/quyền.
+Never tweak privileged Pods, kernel parameters, or raw dataplane state directly in production without approved runbooks and authority.
 
-## 16. Service mesh, mTLS và policy rollback
+## 16. Service Mesh, mTLS, and Policy Rollback
 
-### 16.1. Các lớp thường gặp
+### 16.1. Common Layers
 
-Một flow có thể đi qua:
+A flow may traverse:
 
 ~~~mermaid
 flowchart LR
@@ -707,119 +707,119 @@ flowchart LR
     CFG -.-> GW
 ~~~
 
-Rollback có thể ảnh hưởng:
+Rollbacks can affect:
 
-- DestinationRule/traffic policy, retry, circuit breaker, outlier detection.
-- mTLS mode/peer authentication và certificate distribution.
-- Authorization policies theo workload identity/namespace/trust domain.
-- Egress gateway và service routing.
-- Certificate trust bundle/CA rotation và key material.
+- DestinationRules/traffic policies, retries, circuit breakers, outlier detection.
+- mTLS modes/peer authentication and certificate distribution.
+- Authorization policies by workload identity/namespace/trust domain.
+- Egress gateways and service routing.
+- Trust bundles/CA rotations and key material.
 
-### 16.2. Tại sao mTLS rollback cần thận trọng?
+### 16.2. Why mTLS Rollback Requires Caution
 
-Nếu một CA/certificate đã bị **revoke hoặc nghi compromise**, rollback trust store để “cho kết nối hoạt động lại” có thể **khôi phục lòng tin với credential không an toàn**. Cần phối hợp PKI/IAM:
+If a CA/certificate was **revoked or suspected compromised**, rolling back trust stores to “get connections working again” **restores trust in unsafe credentials**. Coordinate with PKI/IAM:
 
-1. Kiểm tra root/intermediate/leaf trust và credential lifecycle.
-2. Xác minh danh tính service cần được cho phép, không chỉ TLS handshake.
-3. Có kế hoạch chuyển trust an toàn và hiệu lực certificates còn lại.
-4. Tránh áp broad `PERMISSIVE` hoặc bỏ authorization chỉ để giảm lỗi.
-5. Test handshake và policy từ both trusted/untrusted workloads.
+1. Inspect root/intermediate/leaf trust and credential lifecycles.
+2. Verify permitted service identities, not merely TLS handshakes.
+3. Plan clean trust transitions and remaining cert validity.
+4. Avoid blanket `PERMISSIVE` modes or stripping authorization just to silence errors.
+5. Test handshakes and policies from both trusted and untrusted workloads.
 
-**Độ khỏe TLS kết nối không thay thế application authorization.** Mesh mTLS xác thực peer workload không mặc định cấp quyền đọc dữ liệu ở layer nghiệp vụ.
+**Healthy TLS connectivity never replaces application authorization.** Mesh mTLS authenticates peer workloads without granting business-layer data rights.
 
-### 16.3. “Rollback traffic split” và retries
+### 16.3. “Rolling Back Traffic Splits” and Retries
 
-Canary routing trong mesh/gateway có thể rollback bằng cách đưa traffic về upstream cũ, nhưng:
+Canary splits in meshes/gateways can shift weight back to old upstreams, yet:
 
-- Connection pooling/HTTP2/QUIC có thể tiếp tục dùng phiên đang tồn tại.
-- Retries/timeout/circuit breaking có thể khuếch đại tải.
-- Một subset requests có thể vẫn đi qua backend mới do stickiness/session state.
-- Origin/DB schema có thể đã đổi không tương thích với version cũ.
+- Connection pooling/HTTP2/QUIC keeps reusing established connections.
+- Retries/timeouts/circuit breaking can amplify load.
+- Sticky sessions keep routing subsets to the new backend.
+- Origin/DB schemas may already have migrated incompatibly with older code.
 
-**Rollback mạng không thể thay cho ứng dụng rollback** nếu các dependency đã tiến hóa không tương thích.
+**Network rollbacks cannot replace application rollbacks** once dependencies evolve incompatibly.
 
-## 17. DNS rollback: TTL, cache và split-horizon
+## 17. DNS Rollback: TTLs, Caches, and Split-Horizon
 
-### 17.1. DNS không có nút “hoàn tác mọi client cache”
+### 17.1. DNS Has No “Flush Every Client Cache” Button
 
-Đổi một A/AAAA/CNAME/SRV/HTTPS record về giá trị cũ có thể làm authoritative DNS đúng, nhưng:
+Reverting an A/AAAA/CNAME/SRV/HTTPS record fixes authoritative DNS, yet:
 
-- Recursive resolver giữ bản ghi cũ trong cache tới TTL.
-- Application/browser/OS có DNS cache riêng.
-- Một số CDNs dùng geo/weighted responses, khác view.
-- DNS64/NAT64 và split-horizon có thể trả endpoint khác theo mạng.
-- Negative caching (NXDOMAIN/NODATA) có thể trì hoãn phục hồi.
+- Recursive resolvers cache old records until TTL expires.
+- Applications/browsers/OSes maintain local DNS caches.
+- CDNs may serve geo/weighted views differing by region.
+- DNS64/NAT64 and split-horizon return network-specific endpoints.
+- Negative caching (NXDOMAIN/NODATA) can delay recovery.
 
-### 17.2. DNS rollback cần plan riêng
+### 17.2. DNS Rollback Needs Its Own Plan
 
-| Bước | Mục tiêu |
+| Step | Goal |
 |---|---|
-| Thu snapshot zone và current TTL | Biết records, alias chain và phiên bản |
-| Kiểm quyền authoritative DNS | Tránh sửa nhầm account/zone |
-| Đánh giá TTL/cache window | Ước lượng propagation/residual requests |
-| Cân nhắc old/new backends đồng thời | Giảm lỗi khi clients chưa update |
-| Xác minh từ multiple resolvers/views | Tránh suy global từ một query |
-| Test application/certificate identity | IP đúng không đủ khi TLS/SNI sai |
-| Ghi historical answers và changes | Có provenance khi postmortem |
+| Snapshot zones and current TTLs | Know records, alias chains, and versions |
+| Verify authoritative DNS permissions | Avoid editing wrong account/zone |
+| Estimate TTL/cache windows | Forecast propagation and residual requests |
+| Consider running old/new backends concurrently | Cut failures while clients hold stale IPs |
+| Query from multiple resolvers/views | Avoid assuming global state from one lookup |
+| Verify app/certificate identity | Right IP fails if TLS/SNI mismatches |
+| Log historical answers and edits | Preserve provenance for postmortems |
 
-**Không làm DNS cutover mà không biết HTTPS/SVCB/AAAA và TLS certificate coverage**, vì một số clients có thể tiếp tục dùng địa chỉ/certificate khác.
+**Never execute DNS cutovers blind to HTTPS/SVCB/AAAA records and TLS cert coverage**, as some clients may stick to alternate addresses/certificates.
 
-### 17.3. Ví dụ split-horizon
+### 17.3. Split-Horizon Example
 
 ~~~text
 Internal view:
-  db.example.test → 10.30.8.15
+  db.example.test -> 10.30.8.15
 External view:
-  db.example.test → NXDOMAIN
+  db.example.test -> NXDOMAIN
 
-Nếu rollback nhầm external/public zone thành:
-  db.example.test → 203.0.113.22
+If an external/public zone mistakenly rolls back to:
+  db.example.test -> 203.0.113.22
 
-thì có thể tiết lộ endpoint hoặc tạo đường truy cập không dự định.
-Đừng chỉ test từ internal resolver.
+it can expose endpoints or open unintended access paths.
+Never test solely from an internal resolver.
 ~~~
 
-## 18. VPN/remote access rollback
+## 18. VPN / Remote-Access Rollback
 
-### 18.1. Các state liên quan
+### 18.1. Related States
 
 - IKE/IPsec phase states, proposals, rekey/session lifetimes.
-- Peer identity/certificates/PSKs và cryptographic policy.
-- Traffic selectors, route-based VPN tunnels, split/full tunnel.
-- AAA/MFA/ZTNA policy, device posture, active sessions.
-- DNS resolvers/routing được đẩy tới clients.
-- NAT-T, MTU/MSS, DPD, route return paths.
+- Peer identities/certs/PSKs and cryptographic policies.
+- Traffic selectors, route-based tunnels, split/full tunnels.
+- AAA/MFA/ZTNA policies, device posture, active sessions.
+- DNS resolvers/routes pushed to clients.
+- NAT-T, MTU/MSS, DPD, return routing paths.
 
-### 18.2. Nguy cơ tự cắt quyền điều tra
+### 18.2. Risk of Severing Your Own Investigation Access
 
-Nếu operator đang kết nối quản trị thông qua VPN cần rollback, phiên có thể bị ngắt trước khi sửa xong. Cần **OOB/bastion độc lập**, quyền khẩn hợp lệ và đảm bảo đường quay lại.
+If an operator administers systems over the exact VPN being rolled back, their session can drop mid-fix. Maintain **independent OOB/bastions**, valid emergency rights, and guaranteed return paths.
 
-### 18.3. Rollback không tái cấp quyền cho credential xấu
+### 18.3. Rollback Must Not Re-Authorize Bad Credentials
 
-Nếu thay đổi mới nhất đã **revoke tài khoản bị compromise**, không được restore toàn bộ policy/version cũ làm account đó hoạt động trở lại. Chọn safe target có revocation intact và test **active sessions**, không chỉ login mới.
+If the latest change **revoked a compromised account**, never restore a full old policy/version that reactivates it. Pick a safe target keeping revocations intact and test **active sessions**, not just new logins.
 
-### 18.4. Test cả hai hướng
+### 18.4. Test Both Directions
 
 | Positive | Negative |
 |---|---|
-| User có quyền truy cập đúng ứng dụng | Disabled/revoked account không còn quyền |
-| DNS/Split tunnel theo policy | Unapproved subnet không reachable |
-| mTLS/IdP trust đúng | Weak TLS/old VPN credentials không được chấp nhận |
-| Session monitoring hoạt động | Direct management bypass bị chặn |
+| Entitled user reaches exact app | Disabled/revoked account has zero access |
+| DNS/split tunnel follows policy | Unapproved subnets stay unreachable |
+| mTLS/IdP trust valid | Weak TLS/old VPN credentials rejected |
+| Session monitoring active | Direct management bypasses blocked |
 
-## 19. Thứ tự rollback nhiều thành phần: thiết kế từ dependency graph
+## 19. Multi-Component Rollback Order: Design from the Dependency Graph
 
-Không có một thứ tự đúng cho mọi network. Thứ tự phải xuất phát từ:
+No single sequence fits every network. Derive order from:
 
-- **Đường network hiện tại** (forward/return, NAT, VRF).
-- **Lớp enforcement** (firewall, security group, CNI, mesh, WAF).
+- **Current network paths** (forward/return, NAT, VRF).
+- **Enforcement layers** (firewalls, security groups, CNI, mesh, WAF).
 - **Identity/trust** (PKI, VPN, IdP, certs).
-- **Các hệ thống đã đổi cùng thời điểm** (DNS, load balancer, service).
-- **Rủi ro tạm thời** trong mỗi trạng thái trung gian.
+- **Concurrently changed systems** (DNS, load balancers, services).
+- **Transient risks** across intermediate states.
 
-### 19.1. Dependency graph trước rollback
+### 19.1. Pre-Rollback Dependency Graph
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -833,19 +833,19 @@ flowchart TD
     H -.-> RT
 ~~~
 
-Sơ đồ mang tính minh họa. Nếu route cũ bypass firewall hoặc nguồn nhận dạng bị compromise, thứ tự phải thay đổi theo **risk assessment**. Thứ tự khôi phục không phải cứ “router trước firewall” hay ngược lại.
+Illustrative only. If the old route bypassed a firewall or identity sources were compromised, re-order per **risk assessment**. Recovery order is never blindly “router before firewall” or vice versa.
 
-### 19.2. An toàn ở các trạng thái trung gian
+### 19.2. Safety in Intermediate States
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
-1. Mở firewall allow-all để “đảm bảo network path”.
-2. Khôi phục routing.
-3. Đóng lại policy ở bước cuối.
+1. Open firewall allow-all to “ensure the network path.”
+2. Restore routing.
+3. Re-close policy at the end.
 
-Nếu bước 2 thất bại hoặc kéo dài, allow-all có thể tồn tại. Thay vào đó, cần **policy tối thiểu được phê duyệt từ đầu**, kiểm tra luồng canary trước khi steer traffic và có timeout/expiry cho ngoại lệ (khi khả thi).
+If step 2 stalls or fails, allow-all lingers exposed. Instead, apply **minimal pre-approved policies from the start**, verify canary flows before steering traffic, and enforce timeouts/expirations on waivers where feasible.
 
-### 19.3. Rollback plan là một state machine
+### 19.3. Rollback Plan as a State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -865,103 +865,103 @@ stateDiagram-v2
     Stable --> [*]
 ~~~
 
-**Transition nào cũng phải có owner**. Khi chưa có xác nhận trạng thái, không “đánh dấu completed” chỉ vì nút rollback đã được nhấn.
+**Every transition needs an owner.** Without verified runtime state, never mark “completed” just because rollback was clicked.
 
-## 20. Canary, staged rollout và giảm blast radius
+## 20. Canary, Staged Rollouts, and Shrinking Blast Radius
 
-### 20.1. Canary là một quyết định phân vùng rủi ro
+### 20.1. Canary Is a Risk-Partitioning Decision
 
-Một canary có thể dựa trên:
+Canary units may scope by:
 
-| Đơn vị canary | Phù hợp với | Giới hạn |
+| Canary unit | Suited for | Limits |
 |---|---|---|
-| **Một lab/staging device** | Kiểm tra syntax/candidate/version | Không tái hiện hết production traffic |
-| **Một subnet/VRF** | Segmentation, route policy | Shared object/route có thể ảnh hưởng toàn mạng |
-| **Một site/region** | Cloud/hybrid rollout | Cross-region dependencies và data flows |
-| **Một source identity/group** | Firewall allowlist, access policy | NAT/identity tag có thể biến động |
-| **Một prefix hẹp** | Controlled BGP steering | Route export/aggregation có thể có tác động rộng |
-| **Một node pool** | CNI/cluster networking updates | Service rescheduling có thể ảnh hưởng nodes khác |
-| **Một ứng dụng hoặc request cohort** | LB/mesh routing | Shared state, session stickiness |
+| **One lab/staging device** | Checking syntax/candidate/versions | Does not replicate full production traffic |
+| **One subnet/VRF** | Segmentation, route policies | Shared objects/routes can still leak network-wide |
+| **One site/region** | Cloud/hybrid rollouts | Cross-region dependencies and data flows |
+| **One source identity/group** | Firewall allowlists, access policies | NAT/identity tags can shift dynamically |
+| **One narrow prefix** | Controlled BGP steering | Route exports/aggregation can spread widely |
+| **One node pool** | CNI/cluster networking updates | Pod rescheduling affects other nodes |
+| **One app or request cohort** | LB/mesh routing | Shared state, session stickiness |
 
-### 20.2. Điều kiện cho phép mở rộng
+### 20.2. Gates Allowing Wave Expansion
 
-Trước khi đưa thay đổi lên thêm vùng:
+Before expanding to more scopes:
 
-1. **Đúng desired/effective version** trên canary, không có drift.
-2. Cả **business positive** và **security negative** tests đạt.
-3. RIB/FIB, NAT, connection state, HA và route failover khỏe.
-4. Log pipeline/IDS/IPS/WAF và time sync có coverage.
-5. Các chỉ số lỗi/latency/packet drop nằm trong gate đã duyệt.
-6. **Rollback window và OOB path** vẫn khả dụng cho wave kế tiếp.
-7. Có người chịu trách nhiệm phê duyệt mở rộng hoặc một automated policy gate đã tiền phê duyệt.
+1. **Exact desired/effective version** on canary, zero drift.
+2. Both **business positive** and **security negative** tests pass.
+3. RIB/FIB, NAT, connection states, HA, and route failover are healthy.
+4. Log pipelines/IDS/IPS/WAF and time sync show full coverage.
+5. Error/latency/packet-drop metrics stay inside approved gates.
+6. **Rollback windows and OOB paths** remain viable for the next wave.
+7. Accountable human sign-off or pre-approved automated policy gates clear.
 
-### 20.3. Không thể canary?
+### 20.3. When You Cannot Canary
 
-Một default route duy nhất ở shared edge hoặc thay trust bundle toàn hệ thống có thể không chia nhỏ được. Giải pháp thay thế:
+A single default route at a shared edge or a global trust-bundle swap cannot easily split. Compensate with:
 
-- Làm **dry-run/policy simulation** với known traffic matrix.
-- Diễn tập rollback ở lab tương thích version.
-- Chọn maintenance window, giảm concurrent changes.
-- Chuẩn bị **timed rollback/OOB/console** độc lập.
-- Có người giám sát SLO và security controls thời gian thực.
-- Đưa quyết định có rủi ro không thể kiểm chứng vào ADR/approver.
+- **Dry-runs/policy simulations** against known traffic matrices.
+- Rollback rehearsals in version-matched labs.
+- Maintenance windows with zero overlapping changes.
+- Independent **timed rollback/OOB/consoles**.
+- Real-time monitoring of SLOs and security controls.
+- Recording unverifiable residual risks in ADRs/approver sign-offs.
 
-**Không cố tuyên bố canary** nếu kỹ thuật dùng vẫn làm thay đổi toàn mạng.
+**Never claim a canary** if the change still mutates the whole network at once.
 
-## 21. Thiết kế rollback triggers và stop conditions
+## 21. Designing Rollback Triggers and Stop Conditions
 
-### 21.1. Trigger phải đo được
+### 21.1. Triggers Must Be Measurable
 
-| Trigger | Quan sát | Phản ứng |
+| Trigger | Observation | Response |
 |---|---|---|
-| **Unauthorized path opened** | Untrusted segment có thể vào DB | Dừng rollout, revert/contain theo incident authority |
-| **Management path lost** | SSH/API tới thiết bị không còn khả dụng | OOB/timed revert, không gửi blind commands |
-| **BGP prefix leak** | Prefix ngoài export policy được advertise | Withdraw/revert theo routing runbook |
-| **Route blackhole/loop** | FIB mismatch, packet drops, app timeout | Dừng steer/rollback path |
-| **Security inspection bypass** | Flows qua path không có required sensor | Revert routing/policy hoặc đặt control bù trừ |
-| **TLS identity failure** | Hostname/chain/mTLS rejects tăng | Chuyển về trusted service path, không tắt verification |
-| **NAT pool exhaustion** | New connections thất bại, port usage cao | Revert translation plan nếu pool cũ còn hợp lệ |
-| **HA node drift** | Config/roles không đồng bộ | Ngừng expand, khôi phục cluster integrity |
-| **Application SLO regression** | Error budget bị vượt theo ngưỡng owner | Rollback/canary stop |
-| **Telemetry blind spot** | SIEM/flow collector ngừng ingest | Không được sign off security acceptance |
-| **Out-of-scope effect** | Tenant/subnet khác bị đổi reachability | Stop và đánh giá blast radius |
-| **Loss of emergency stop** | Operator không liên lạc được với owner/safety | Dừng triển khai theo runbook |
+| **Unauthorized path opened** | Untrusted segment reaches DB | Halt rollout, revert/contain under incident authority |
+| **Management path lost** | SSH/API to appliance unreachable | OOB/timed revert; send zero blind commands |
+| **BGP prefix leak** | Prefix outside export policy advertised | Withdraw/revert per routing runbook |
+| **Route blackhole/loop** | FIB mismatch, packet drops, app timeouts | Halt steering/rollback path |
+| **Security inspection bypass** | Flows take path missing required sensors | Revert routing/policy or place compensating controls |
+| **TLS identity failure** | Hostname/chain/mTLS rejects spike | Revert to trusted service path; never disable verification |
+| **NAT pool exhaustion** | New connections fail, high port usage | Revert translation plan if old pool stays valid |
+| **HA node drift** | Configs/roles out of sync | Stop expansion, restore cluster integrity |
+| **App SLO regression** | Error budget breached past owner thresholds | Rollback/canary stop |
+| **Telemetry blind spot** | SIEM/flow collectors stop ingesting | Block security acceptance sign-off |
+| **Out-of-scope effect** | Unrelated tenant/subnet reachability shifts | Stop and assess blast radius |
+| **Loss of emergency stop** | Operator loses contact with owner/safety lead | Halt deployment per runbook |
 
-**Threshold định lượng** phải do service/security owners thiết lập trước: tài liệu không tự đặt con số latency/packet loss chung cho mọi hệ thống.
+**Quantitative thresholds** must be set upfront by service/security owners—never invent generic latency/loss figures across all systems.
 
-### 21.2. Trigger an ninh có thể ưu tiên hơn SLO
+### 21.2. Security Triggers Can Override Healthy SLOs
 
-Nếu app healthy nhưng Internet→DB mở ngoài ý định, không được đánh dấu change “thành công”. Cần containment/rollback theo delegated authority ngay cả khi business metrics đang đẹp.
+If apps return green 200s while Internet→DB opens unintentionally, never mark the change “successful.” Trigger containment/rollback under delegated authority despite rosy business charts.
 
-Ngược lại, nếu một rule deny xuất hiện trong log nhưng business service vẫn unreachable vì DNS outage độc lập, chỉ revert firewall có thể **không giải quyết lỗi**. Correlation phải dựa trên evidence, không chạy rollback mù theo alert.
+Conversely, if firewall logs show valid denies while business apps fail due to an unrelated DNS outage, reverting firewalls **will not fix the outage**. Correlate evidence rather than blindly hitting rollback on every alert.
 
-### 21.3. Emergency authority và pause
+### 21.3. Emergency Authority and Pause
 
-Runbook phải phân biệt:
+Runbooks must separate:
 
-- **Pause rollout:** dừng các bước tiếp theo, giữ state hiện tại để triage.
-- **Rollback/revert:** thực hiện thay đổi nhằm khôi phục.
-- **Contain:** giảm active harm bằng control hẹp trong lúc chưa biết root cause.
-- **Escalate to incident:** phối hợp SOC/NOC/SRE/IAM/Legal khi có compromise/ảnh hưởng dữ liệu.
+- **Pause rollout:** halt subsequent waves, hold state for triage.
+- **Rollback/revert:** execute changes to restore safe state.
+- **Contain:** stop active harm via narrow controls while root cause is unknown.
+- **Escalate to incident:** engage SOC/NOC/SRE/IAM/Legal on active breaches or data impact.
 
-Không có một “rollback button” thay thế quyết định phù hợp với **security, safety, data integrity và business continuity**.
+No single “rollback button” replaces judgment balancing **security, safety, data integrity, and business continuity**.
 
-## 22. Quy trình mẫu: rollback trong cửa sổ thay đổi
+## 22. Sample Procedure: Rollback Inside a Change Window
 
 ### 22.1. Preflight
 
-- Confirm asset IDs, topology, firmware/version, owner và môi trường.
-- Thu **checkpoint verified**, git/commit IDs, RIB/FIB/HA/NAT snapshots phù hợp.
-- Xác minh **OOB và backup** với người chịu trách nhiệm cụ thể.
-- Đo baseline SLO, security denies, cloud/CNI flow coverage.
-- Review dependency graph và concurrent changes.
-- Chuẩn bị **rollback targets**, trigger thresholds, change window.
-- Định nghĩa rõ **ai thực thi và ai xác nhận security/business gates**.
+- Confirm asset IDs, topology, firmware/versions, owners, and environment.
+- Capture **verified checkpoints**, Git/commit IDs, and RIB/FIB/HA/NAT snapshots.
+- Verify **OOB and backups** with named accountable responders.
+- Baseline SLOs, security denies, and cloud/CNI flow coverage.
+- Review dependency graphs and concurrent changes.
+- Stage **rollback targets**, trigger thresholds, and change windows.
+- Clarify **who executes and who signs off on security/business gates**.
 
-### 22.2. Deploy có kiểm soát
+### 22.2. Controlled Deployment
 
 ~~~text
-T0:    Approved change bắt đầu
+T0:    Approved change starts
 T+1:   Apply candidate / canary / scoped route/policy
 T+2:   Check in-band & OOB management
 T+4:   Check device/config applied versions, HA sync
@@ -971,36 +971,36 @@ T+10:  Monitor convergence, sessions, DNS/TLS dependencies
 T+12:  Decision: confirm, expand, pause, revert, or compensate
 T+20:  Reconcile versions, audit evidence, ongoing monitoring
 
-Mốc thời gian chỉ là VÍ DỤ cho lab, không phải SLA hay
-thời điểm commit-confirmed hợp lệ trên mọi vendor.
+Timestamps are LAB EXAMPLES ONLY, not SLAs or universal
+commit-confirmed timers across vendors.
 ~~~
 
-### 22.3. Khi trigger xuất hiện
+### 22.3. When a Trigger Fires
 
-1. Ghi **time/source of signal**, scope, owner và current applied state.
-2. Thông báo change authority/IC, dừng rollout tiếp theo.
-3. Phân loại **rollback safe?** theo existing security fixes, secrets/certs, shared state, resource ownership.
-4. Chọn **targeted revert**, roll-forward hoặc compensating control được phê duyệt.
-5. Dùng OOB/timed revert khi cần, không thao tác mù.
-6. Ghi per-component applied/reverted version và state convergence.
-7. Chạy **positive/negative tests**, kiểm established sessions, HA/route/NAT/telemetry.
-8. Chỉ đóng khi verification và ownership sign-off đạt.
+1. Log **signal time/source**, scope, owner, and live applied state.
+2. Notify change authority/IC and freeze further rollout waves.
+3. Assess **is rollback safe?** considering newer security fixes, secrets/certs, shared states, and resource ownership.
+4. Pick **targeted revert**, roll-forward, or approved compensating controls.
+5. Use OOB/timed revert if needed—never issue blind commands.
+6. Record per-component applied/reverted versions and state convergence.
+7. Run **positive/negative tests**, verify established sessions, HA/routing/NAT/telemetry.
+8. Close only once verification and ownership sign-offs complete.
 
-### 22.4. Khi rollback cũng thất bại
+### 22.4. When Rollback Itself Fails
 
-Không nên:
+Never:
 
-- Reset mọi firewall/session tables không có impact review.
-- Revert toàn bộ Git repository làm mất những security changes độc lập.
-- Disable IDS/IPS hoặc TLS verification để ép service healthy.
-- Tiếp tục repeat apply/revert vô hạn khi control plane không nhận.
-- Hủy logs/PCAP “cho sạch”.
+- Wipe all firewall/session tables without impact assessment.
+- Revert entire Git repos and erase unrelated security fixes.
+- Disable IDS/IPS or TLS verification to force green health checks.
+- Loop apply/revert commands endlessly when control planes reject updates.
+- Purge logs/PCAPs “to clean up.”
 
-Thay vào đó, chuyển **incident response**, giữ evidence, xác định last verified safe state và dùng **recovery path có delegated authority**.
+Instead, escalate to **incident response**, preserve evidence, pinpoint the last verified safe state, and execute a **recovery path under delegated authority**.
 
-## 23. Thử nghiệm rollback trong lab: hai tình huống đối chứng
+## 23. Lab Rollback Testing: Two Controlled Scenarios
 
-### 23.1. Lab topology
+### 23.1. Lab Topology
 
 ~~~mermaid
 flowchart LR
@@ -1014,253 +1014,253 @@ flowchart LR
     SIEM -.-> R
 ~~~
 
-**Lab phải do tổ chức sở hữu hoặc được phê duyệt**. Không thử làm mất route trên production, không gửi probes tới public IP/CDN/third-party không thuộc quyền.
+**Labs must be org-owned or explicitly authorized.** Never induce production route outages or probe third-party/public targets outside authority.
 
-### 23.2. Test A — Revert firewall allow quá rộng
+### 23.2. Test A — Reverting an Overbroad Firewall Allow
 
 1. Baseline: A→D TCP/5432 ALLOW, U→D TCP/5432 DENY.
-2. Trong **lab**, tạo một candidate thay đổi khiến U được allow ngoài ý định.
-3. Verification trước confirm phát hiện negative test fail.
-4. Kích hoạt revert theo cơ chế platform lab.
-5. Đọc lại effective policy; test **new connections** từ A/U.
-6. Nếu có established sessions tạo trong policy lỗi, kiểm việc xử lý theo vendor semantics.
-7. So logs/HA nodes để xác nhận không có allow path khác còn tồn tại.
+2. In **lab**, stage a candidate edit unintentionally allowing U.
+3. Pre-confirm verification catches the negative test failing.
+4. Trigger revert via lab platform mechanism.
+5. Read back effective policy; test **new connections** from A/U.
+6. If established sessions opened during the exposed window, inspect handling per vendor semantics.
+7. Audit logs/HA nodes to confirm no residual allow path persists.
 
-**PASS** khi A vẫn truy cập hợp lệ, U bị từ chối tại đúng enforcement point và không còn phiên trái quyền theo tiêu chí đã phê duyệt. “Policy version cũ đã hiện” là **chưa đủ**.
+**PASS** when A connects legitimately, U blocks at the exact enforcement point, and no unauthorized sessions survive per approved rules. “Old policy version displayed” is **insufficient**.
 
-### 23.3. Test B — Revert route change gây mất quản trị
+### 23.3. Test B — Reverting a Route Change That Cut Management Access
 
-1. Baseline: admin quản trị router qua đường test, OOB có thể dùng độc lập.
-2. Lab tạo candidate route làm mất in-band management, theo một kịch bản an toàn đã duyệt.
-3. Xác minh timeout qua in-band nhưng OOB hoạt động.
-4. Dùng timed revert/console restore đã test trong lab.
-5. Xác minh RIB/FIB, return path, application và security inspection.
-6. Ghi route convergence, thời gian đến restored health và các sessions bị ảnh hưởng.
+1. Baseline: admin manages router over test path; OOB works independently.
+2. Lab stages a candidate route severing in-band management under an approved safe plan.
+3. Verify in-band times out while OOB connects cleanly.
+4. Trigger lab-tested timed revert/console restore.
+5. Verify RIB/FIB, return paths, apps, and security inspection.
+6. Log convergence time, recovery duration, and impacted sessions.
 
-**PASS** khi OOB vẫn hoạt động và toàn bộ acceptance gates phục hồi. Không thực hiện fault injection này lên router production nếu không có thiết kế/safety approval riêng.
+**PASS** when OOB holds and all acceptance gates recover. Never inject this fault on production routers without dedicated safety design and sign-off.
 
-### 23.4. Cách dùng synthetic tests khi không được phép tạo outage
+### 23.4. Synthetic Checks When Outages Are Prohibited
 
-Có thể kiểm năng lực bằng:
+Validate readiness safely via:
 
-- Tạo **config diff lỗi giả định** rồi chạy semantic policy lint/policy simulation.
-- Dùng **containerized/router emulator hoặc virtual lab** tương thích chức năng.
-- Replay firewall/flow logs synthetic để kiểm rule/alert/rollback decision.
-- Diễn tập tabletop OOB loss và concurrent changes.
-- Test backup restore trong staging nhưng không ép production failover.
+- Staging **hypothetical flawed config diffs** through semantic policy linters/simulators.
+- Running **containerized/emulated routers or virtual labs** matching production features.
+- Replaying synthetic firewall/flow logs to test rules/alerts/rollback triggers.
+- Tabletop drills on OOB loss and concurrent edits.
+- Testing backup restores in staging without forcing live production failovers.
 
-Synthetic tests kiểm **logic và thao tác**, không bảo đảm performance/data-plane equivalence với thiết bị thật. Báo cáo phải ghi rõ phần nào đã thực nghiệm, phần nào chỉ tabletop.
+Synthetic checks validate **logic and procedures**, not full hardware/data-plane parity. Reports must separate live experiments from tabletop exercises.
 
-## 24. Ma trận kiểm thử rollbackability theo tầng
+## 24. Layered Rollbackability Test Matrix
 
-Các test là **mẫu chọn lựa**, không bắt buộc tất cả trên mỗi change. Mỗi test cần owner, scope, expected result, evidence pointer và các preconditions cụ thể.
+These cases form a **selectable template**, not mandatory on every minor edit. Each case needs an owner, scope, expected outcome, evidence pointer, and preconditions.
 
-| ID | Kiểm thử | Kết quả mong muốn | Evidence |
+| ID | Test | Expected result | Evidence |
 |---|---|---|---|
-| P01 | Backup của thiết bị được lưu | Đúng version, hash và quyền đọc | Backup register |
-| N01 | Backup bị thiếu secret dependency | Preflight báo không đủ để restore | Restore drill report |
-| P02 | OOB management từ kênh độc lập | Có thể vào theo RBAC và audit | Console login audit |
-| N02 | In-band route bị mất trong lab | Timed revert/OOB hoạt động | Management/rollback timeline |
-| P03 | Commit-confirmed được mô phỏng theo vendor | Unconfirmed config revert theo expectation | Commit history |
-| N03 | Timer hết hạn nhưng external state còn | Không gọi service recovered ngay | Flow/RIB/app checks |
-| P04 | Restore policy hẹp A→DB | A được phép | Firewall verdict + DB health |
-| N04 | Untrusted U→DB sau rollback | Bị deny tại đúng rule | Deny log + positive control |
-| N05 | Old established allow sessions | Được đánh giá/revoke theo policy | Session inspection |
-| N06 | Rule overlap vẫn allow dù revert rule | Detect effective policy gap | Policy evaluation |
-| P05 | NAT pool cũ còn hợp lệ | Translation/reachability đúng | NAT allocation/log |
-| N07 | Public IP cũ đã được reassigned | Reject unsafe rollback target | Resource ownership |
-| P06 | BGP import/export restored | Prefix đúng, không leak | RIB/advertised routes |
-| N08 | RIB đúng nhưng FIB sai | Không sign off | Data-plane probes |
-| N09 | Reverse path bị lệch qua firewall stateful | Detect asymmetry | Bidirectional flow logs |
-| P07 | VPN legitimate user tới app | ALLOW đúng entitlement | VPN/IdP/app logs |
-| N10 | Revoked VPN credential sau rollback | Vẫn bị từ chối | Active-session revocation test |
-| P08 | DNS rollback trả record đúng từng view | Resolver/app tests PASS | DNS logs/answers |
-| N11 | DNS cache còn stale answer | Monitoring/overlap plan xử lý | Multiple resolvers/app views |
-| P09 | HA pair consistent version | Config/role/health đúng | Per-node evidence |
-| N12 | HA standby có cùng bad policy | Failover không được coi rollback | HA sync/snapshot |
-| P10 | Cloud SG/route applied version | Data-plane path đúng region | Cloud audit/flow logs |
-| N13 | API success nhưng chưa propagated | Chờ gating/không sign off | Effective state/readbacks |
-| P11 | K8s NetworkPolicy revert | Trusted flow ALLOW | CNI verdict |
-| N14 | Một allow policy khác còn mở đường | Detect additive union | All policies + negative probe |
-| N15 | GitOps overwrite manual rollback | Phát hiện drift/reconciliation conflict | Controller audit |
-| P12 | Service mesh mTLS trusted peers | Handshake and auth PASS | Proxy/application logs |
-| N16 | Old compromised CA được rollback | Reject insecure trust restoration | PKI policy check |
-| P13 | Canary rollout rollback | Old safe path restored | SLO/flow/path evidence |
-| N17 | Route steer rollback nhưng sessions sticky | Ghi residual state/monitor | LB/session logs |
-| P14 | Multi-device changes rollback đầy đủ | Versions and data-plane converge | Per-component audit |
-| N18 | Partial rollback trên một firewall | Không close; escalate/reconcile | Cross-device diff |
-| N19 | Concurrent Change B bị snapshot xóa | Reject blind full restore | Git/change graph |
-| P15 | Negative test trong monitoring window | Unauthorized path blocked | Policy verdict |
-| N20 | DB down làm test U timeout | Không coi deny PASS | Healthy DB control |
-| N21 | IPv4 PASS nhưng IPv6 bypass | Gap được phát hiện | Dual-stack probes/logs |
-| N22 | Security inspection path bị bypass | Rollback không được sign off | Sensor path validation |
-| P16 | Evidence thời điểm có timezone | Correlation đúng mốc | UTC/raw offsets |
-| N23 | SIEM không ingest sau rollback | Acceptance fail cho security audit | Collector heartbeat |
-| P17 | Emergency exception hết hạn | Review/removal theo policy | TTL/audit |
-| N24 | Rollback làm lộ management plane | Trigger containment/stop | Independent access test |
-| P18 | Post-rollback service SLO | Owner xác nhận recovered | Health dashboards |
-| N25 | Traffic tới tenant ngoài scope | Stop and investigate blast radius | Scope/tenant flow audit |
-| N26 | “Success” chỉ dựa vào CLI status | Gate fail nếu chưa runtime validation | Test/gate status |
+| P01 | Device backup stored | Right version, hash, read ACL | Backup register |
+| N01 | Backup missing secret dependency | Preflight flags insufficient for restore | Restore drill report |
+| P02 | OOB management via independent path | Accessible under RBAC and audited | Console login audit |
+| N02 | In-band route lost in lab | Timed revert/OOB succeeds | Management/rollback timeline |
+| P03 | Vendor commit-confirmed simulated | Unconfirmed edit reverts as expected | Commit history |
+| N03 | Timer expires while external state lingers | Not prematurely marked recovered | Flow/RIB/app checks |
+| P04 | Narrow A→DB policy restored | A allowed | Firewall verdict + DB health |
+| N04 | Untrusted U→DB post-rollback | Denied by exact rule | Deny log + positive control |
+| P05 | Old established allow sessions | Evaluated/revoked per policy | Session inspection |
+| N06 | Overlapping rule keeps allowing after revert | Effective policy gap caught | Policy evaluation |
+| P05 (NAT) | Old NAT pool remains valid | Translation/reachability intact | NAT allocation/logs |
+| N07 | Old public IP reassigned | Unsafe rollback target rejected | Resource ownership |
+| P06 | BGP import/export restored | Exact prefixes, zero leaks | RIB/advertised routes |
+| N08 | RIB matches yet FIB wrong | Withhold sign-off | Data-plane probes |
+| N09 | Return path splits across stateful firewall | Asymmetry caught | Bidirectional flow logs |
+| P07 | Valid VPN user reaches app | Allowed per entitlements | VPN/IdP/app logs |
+| N10 | Revoked VPN credential post-rollback | Remains denied | Active-session revocation test |
+| P08 | DNS rollback returns per-view records | Resolver/app tests PASS | DNS logs/answers |
+| N11 | DNS cache holds stale answers | Overlap/monitoring plan handles | Multi-resolver/app views |
+| P09 | HA pair holds consistent version | Configs/roles/health aligned | Per-node evidence |
+| N12 | HA standby synced bad policy | Failover never substitutes for rollback | HA sync/snapshots |
+| P10 | Cloud SG/route applied version | Dataplane matches region | Cloud audit/flow logs |
+| N13 | API succeeds before propagation finishes | Gated; withhold sign-off | Effective state/readbacks |
+| P11 | K8s NetworkPolicy reverted | Trusted flow ALLOWED | CNI verdict |
+| N14 | Another allow policy keeps path open | Additive union caught | All policies + negative probe |
+| N15 | GitOps overwrites manual emergency rollback | Drift/reconciliation conflict caught | Controller audit |
+| P12 | Service mesh mTLS trusted peers | Handshake and auth PASS | Proxy/app logs |
+| N16 | Compromised old CA restored | Insecure trust restoration blocked | PKI policy check |
+| P13 | Canary rollout rolled back | Old safe path restored | SLO/flow/path evidence |
+| N17 | Route steering reverted yet sticky sessions linger | Residual state logged/monitored | LB/session logs |
+| P14 | Multi-device edits fully reverted | Versions and dataplane converge | Per-component audit |
+| N18 | Partial rollback on one firewall | Hold open; escalate/reconcile | Cross-device diff |
+| N19 | Concurrent Change B wiped by snapshot | Blind full restore rejected | Git/change graph |
+| P15 | Negative test inside monitoring window | Unauthorized path blocked | Policy verdict |
+| N20 | DB down causes U timeout | Never marked PASS deny | Healthy DB control |
+| N21 | IPv4 PASS while IPv6 bypasses | Gap caught | Dual-stack probes/logs |
+| N22 | Inspection path bypassed | Rollback sign-off blocked | Sensor path validation |
+| P16 | Evidence timestamps carry timezone | Accurate timeline correlation | UTC/raw offsets |
+| N23 | SIEM stops ingesting post-rollback | Security audit gate fails | Collector heartbeat |
+| P17 | Emergency exception expires | Reviewed/removed per policy | TTL/audit |
+| N24 | Rollback exposes management plane | Trigger containment/stop | Independent access test |
+| P18 | Post-rollback service SLO | Owner confirms recovery | Health dashboards |
+| N25 | Traffic hits out-of-scope tenant | Halt and assess blast radius | Scope/tenant flow audit |
+| N26 | “Success” based solely on CLI exit code | Gate fails without runtime validation | Test/gate status |
 
-**44 kịch bản trong ma trận**: 18 positive (P01–P18) và 26 negative (N01–N26). Kịch bản phải được **chọn và giới hạn** theo sản phẩm/rủi ro; không thử cố ý làm mất kết nối production chỉ vì có một dòng trong bảng.
+**44 scenarios in matrix** (note: P05 appears twice for NAT and firewall checks in the source numbering): positive cases (P01–P18) and negative cases (N01–N26). Scenarios must be **selected and scoped** to products and risks—never break production solely to check off a row.
 
-### 24.1. Không đánh giá rollback từ một tín hiệu
+### 24.1. Never Judge Rollback from One Signal
 
-Ví dụ firewall policy rollback và client U bị TCP timeout:
+Example: firewall policy rolls back and client U hits a TCP timeout:
 
-- U có route tới DB thật không?
-- DB đang listening/healthy, client A có nối thành công không?
-- Firewall thật sự nhận và **deny** packet hay một router đã blackhole?
-- U có IPv6/VPN/peering path thay thế không?
-- Có established sessions trước policy rollback không?
+- Does U truly have a route to the DB?
+- Is the DB listening/healthy, and can client A connect?
+- Did the firewall actually receive and **deny** packets, or did an upstream router blackhole them?
+- Does U have an alternate IPv6/VPN/peering path?
+- Were sessions already established before rollback?
 
-Chỉ khi evidence trả lời đủ những câu hỏi liên quan mới khẳng định **security invariant** được khôi phục.
+Only when evidence answers every relevant question can you confirm **security invariants** are restored.
 
-## 25. ADR — ghi lại quyết định lựa chọn cơ chế rollback
+## 25. ADR — Recording the Choice of Rollback Mechanism
 
-**Architecture Decision Record (ADR)** cần làm rõ **bối cảnh, lựa chọn, tiêu chí, hệ quả và cách xác minh**. Không chỉ ghi “dùng công cụ X vì team quen”.
+An **Architecture Decision Record (ADR)** must clarify **context, options, criteria, consequences, and verification**—never just “use tool X because the team knows it.”
 
-### 25.1. Mẫu ADR đầy đủ
+### 25.1. Complete ADR Template
 
 ~~~markdown
-# ADR-NET-012: Chiến lược rollback cho edge firewall và router
+# ADR-NET-012: Rollback Strategy for Edge Firewalls and Routers
 
 ## Status
 Proposed / Accepted / Superseded
 
 ## Context
-- Production có 2 edge routers, firewall HA, các private routes
-  và policy được triển khai qua controller.
-- Route/PBR thay đổi có thể cắt đường quản trị in-band.
-- Mọi thay đổi phải giữ network access của business flows được phép
-  và duy trì deny đối với guest/Internet -> DB.
-- Có cloud/Kubernetes dependencies nhưng không có atomic commit chung.
+- Production runs 2 edge routers, an HA firewall pair, private routes,
+  and controller-deployed policies.
+- Route/PBR edits can sever in-band management paths.
+- All changes must preserve permitted business flows while maintaining
+  denies from guest/Internet -> DB.
+- Cloud/Kubernetes dependencies exist with no shared atomic commit.
 
-## Decision drivers
+## Decision Drivers
 - Security invariants, blast radius, verified recovery time.
-- OOB availability và independent access.
+- OOB availability and independent access.
 - Per-device/version traceability, HA consistency.
 - Partial failure handling, concurrent changes.
 - Operating cost, operator training, vendor/version support.
 
 ## Options
-A. Manual config backup + command-by-command revert.
+A. Manual config backups + command-by-command revert.
 B. Native candidate/commit-confirmed + independent OOB.
-C. Versioned IaC/GitOps + staged rollout + policy tests + OOB.
-D. Full snapshot restore toàn cụm.
+C. Versioned IaC/GitOps + staged rollouts + policy tests + OOB.
+D. Cluster-wide full snapshot restore.
 
 ## Decision
-Chọn B + C khi thiết bị hỗ trợ đã được kiểm chứng,
-kèm A như recovery fallback trong lab và OOB.
-Không chọn D như mặc định do nguy cơ xóa changes hợp lệ mới.
+Adopt B + C where verified supported by devices,
+with A as lab-tested recovery fallback and OOB.
+Reject D as default due to risk of erasing newer valid changes.
 
 ## Consequences
-Pros: auditability, rollback trigger rõ, staged verification.
-Cons: tăng complexity và yêu cầu bảo trì pipeline/OOB,
-      cần diễn tập và quan sát per-device effective state.
+Pros: auditability, clear rollback triggers, staged verification.
+Cons: added complexity and pipeline/OOB upkeep;
+      requires drills and per-device effective-state checks.
 
-## Failure modes and residual risk
-- HA sync sai, controller reapply desired state.
-- Existing sessions/route convergence không revert tức thì.
-- DNS caches và external partner NAT allowlists.
+## Failure Modes and Residual Risk
+- HA sync faults; controllers reapplying desired state.
+- Existing sessions and route convergence do not revert instantly.
+- DNS caches and external partner NAT allowlists.
 
 ## Verification
-- Test restore in staging; test loss-of-inband scenario in lab.
-- Critical business positive và security negative controls.
-- Cloud/Kubernetes path và HA version verification.
+- Staging restore drills; lab loss-of-inband tests.
+- Critical business positive and security negative controls.
+- Cloud/Kubernetes path and HA version verification.
 
-## Owners / date / review trigger
+## Owners / Date / Review Trigger
 Architect, SOC, NOC, SRE, security approver.
-Review khi vendor/firmware thay, topology đổi hoặc xảy ra incident.
+Review on vendor/firmware shifts, topology edits, or incidents.
 ~~~
 
-Đây là **mẫu Markdown có nội dung giả định**, không phải quyết định đã được phê duyệt trong bất kỳ tổ chức nào.
+This is a **hypothetical Markdown template**, not an approved decision in any organization.
 
-### 25.2. So sánh lựa chọn theo tiêu chí
+### 25.2. Comparing Options by Criteria
 
-| Tiêu chí | Manual revert | Native commit-confirmed | Versioned IaC + gated rollout | Snapshot restore |
+| Criterion | Manual revert | Native commit-confirmed | Versioned IaC + gated rollout | Snapshot restore |
 |---|---|---|---|---|
-| **Auditability** | Phụ thuộc thao tác/logs | Commit history theo platform | Cao nếu protected repository/pipeline | Snapshot history theo platform |
-| **Mất in-band connection** | Cần OOB/manual access | Có thể tự revert sau timeout | Vẫn cần OOB nếu control path hỏng | Cần recovery channel |
-| **Multi-device consistency** | Khó khi nhiều thiết bị | Không luôn atomic cross-device | Cần orchestration/per-component state | Có thể overwrite nhiều dependency |
-| **Semantic policy tests** | Thường ngoài công cụ | Cần bổ sung | Dễ tích hợp vào pipeline | Cần bổ sung |
-| **Concurrent changes** | Dễ rollback nhầm | Platform-specific conflict handling | Git diff/rebase/reconcile rõ hơn | Có nguy cơ xóa changes mới |
-| **Data-plane/session state** | Không tự xử lý | Không tự xử lý | Không tự xử lý | Không tự xử lý |
-| **Tốc độ thao tác** | Tùy nhân sự | Có thể nhanh khi hỗ trợ | Nhanh nếu pipeline mature | Có thể nhanh nhưng risk cao |
-| **Chi phí vận hành** | Training/on-call | Vendor feature/training | CI/CD, policy model, controllers | Storage/restore drills |
-| **Tính di động** | Cần thay CLI theo hãng | Vendor-dependent | IaC abstractions vẫn cần provider specifics | Snapshot thường vendor/version-bound |
-| **Security recovery evidence** | Cần thiết kế riêng | Có config history | Có thể gắn test artifacts | Cần chứng minh sau restore |
+| **Auditability** | Depends on discipline/logs | Platform commit history | High if repo/pipeline protected | Platform snapshot history |
+| **In-band link loss** | Needs OOB/manual access | Auto-reverts after timeout | Still needs OOB if control path breaks | Needs recovery channel |
+| **Multi-device consistency** | Hard across many appliances | Rarely atomic cross-device | Needs orchestration/per-node state | Can overwrite linked dependencies |
+| **Semantic policy tests** | Usually external to tool | Must supplement | Easy to gate in pipeline | Must supplement |
+| **Concurrent changes** | Prone to wrong-edit reverts | Platform-specific conflicts | Clearer Git diff/rebase/reconcile | Risks erasing newer edits |
+| **Data-plane/session state** | Not handled automatically | Not handled automatically | Not handled automatically | Not handled automatically |
+| **Execution speed** | Depends on staff | Fast where supported | Fast with mature pipelines | Fast yet high risk |
+| **Operational cost** | Training/on-call | Vendor feature/training | CI/CD, policy models, controllers | Storage/restore drills |
+| **Portability** | Vendor-specific CLI | Vendor-dependent | IaC abstractions still vendor-tied | Snapshots vendor/version-bound |
+| **Security recovery evidence** | Must build separately | Config history exists | Can bind test artifacts | Requires post-restore verification |
 
-**Không có một phương án thắng trong mọi môi trường.** Với edge quan trọng, các cơ chế thường phải **bổ sung nhau**; vendor-native features giảm lỗi config, GitOps cung cấp review/audit, OOB xử lý khi mạng quản trị đã hỏng và runtime tests chứng minh kết quả.
+**No single winner fits all environments.** At critical edges, mechanisms **complement one another**: vendor features prevent local syntax lockouts, GitOps brings reviews/audits, OOB rescues broken admin networks, and runtime tests prove actual state.
 
-### 25.3. Decision scoring chỉ là hỗ trợ
+### 25.3. Scoring Is Only an Aid
 
-Có thể chấm từng lựa chọn trên các trục **security recovery**, **operational reliability**, **time to verify**, **multi-system coordination**, **cost**. Nhưng nếu phương án không đáp ứng tiêu chí tối thiểu **“không thể khôi phục khi mất in-band management”**, không được chọn chỉ vì điểm tổng cao.
+You can score options on **security recovery**, **operational reliability**, **time to verify**, **multi-system coordination**, and **cost**. Yet any option failing the minimum mandate **“recoverable when in-band management drops”** must be rejected regardless of high total score.
 
-Nên tách:
+Separate:
 
-- **Non-negotiable safety gates:** không khôi phục credential bị lộ, có authorization, có security tests, management rescue khả thi.
-- **Weighted trade-offs:** chi phí, thời gian, công cụ hiện có, maintainability.
-- **Known residual risks:** drift, external dependencies và session handling.
+- **Non-negotiable safety gates:** never restore compromised credentials, require authorization, enforce security tests, keep management rescue viable.
+- **Weighted trade-offs:** cost, speed, existing tooling, maintainability.
+- **Known residual risks:** drift, external dependencies, session lifecycles.
 
-## 26. Mức trưởng thành của rollback architecture
+## 26. Rollback Architecture Maturity Levels
 
-| Cấp độ | Đặc điểm | Rủi ro còn tồn tại | Bước cải tiến tiếp |
+| Level | Characteristics | Remaining risks | Next improvement |
 |---|---|---|---|
-| **0 — Ad hoc** | Operator ghi nhớ lệnh ngược; backup không đều | Revert sai, không biết trạng thái | Inventory, versioned backups |
-| **1 — Documented** | Change ticket và rollback steps có owner | Chưa chứng minh restore hoạt động | Restore drill, OOB test |
-| **2 — Repeatable** | Checkpoints, consistent approvals, pre/post tests | Dependency coverage chưa đủ | Policy simulation, canary |
-| **3 — Controlled** | Candidate/commit features, semantic review, gates | Multi-device and runtime gaps | Per-component reconciliation, state tests |
-| **4 — Resilient** | OOB, rollback orchestration, evidence-rich monitoring, drills | External/common-mode failures | Chaos/tabletop, continuous risk review |
+| **0 — Ad hoc** | Operators recall inverse commands; irregular backups | Wrong reverts, unknown live state | Inventory, versioned backups |
+| **1 — Documented** | Change tickets and rollback steps have owners | Untested restores | Restore drills, OOB tests |
+| **2 — Repeatable** | Checkpoints, consistent approvals, pre/post checks | Weak dependency coverage | Policy simulation, canaries |
+| **3 — Controlled** | Candidate/commits, semantic reviews, gates | Multi-device and runtime gaps | Per-component reconciliation, state tests |
+| **4 — Resilient** | OOB, rollback orchestration, evidence-rich monitoring, drills | External/common-mode faults | Chaos/tabletops, continuous risk reviews |
 
-Đây là **khung trưởng thành tự xây dựng cho bài học**, không phải điểm số chứng nhận hay tiêu chuẩn chính thức. Một tổ chức có thể có các mức khác nhau ở từng vùng mạng.
+This is an **educational maturity rubric**, not a formal certification score. One organization may sit at different levels across network zones.
 
-### 26.1. Câu hỏi chấm readiness
+### 26.1. Readiness Self-Check Questions
 
-1. Biết **cấu hình nào đang thực thi** trên mỗi router/firewall/node?
-2. Có bản snapshot/desired state **được hash và kiểm quyền**?
-3. Có thể khôi phục nếu route/AAA/VPN chính lỗi?
-4. Có thể revert **một change** mà không xóa changes hợp lệ khác?
-5. Có negative tests cho trust boundaries quan trọng?
-6. Có visibility về **sessions/HA convergence/RIB/FIB/route paths**?
-7. Có runbook khi **automation/commit-confirmed không hoạt động**?
-8. Đã diễn tập restore ở lab tương ứng firmware/architecture?
-9. Có audit ai approve/execute/verify rollback?
-10. Có close-out cho emergency exception/temporary remediation?
+1. Do you know **which config is live** on every router/firewall/node?
+2. Are desired-state snapshots **hashed and access-controlled**?
+3. Can you recover if primary routes/AAA/VPN fail?
+4. Can you revert **one change** without wiping other valid edits?
+5. Do negative tests cover critical trust boundaries?
+6. Do you have visibility into **sessions/HA convergence/RIB/FIB/paths**?
+7. Do runbooks exist if **automation/commit-confirmed fails**?
+8. Have restores been rehearsed in firmware/architecture-matched labs?
+9. Is there an audit trail of who approved/executed/verified rollbacks?
+10. Do emergency exceptions/temporary mitigations have formal close-out?
 
-Một câu trả lời “chúng tôi có file backup” chỉ đạt một phần rất nhỏ của readiness.
+Answering “we have backup files” satisfies only a tiny slice of readiness.
 
-## 27. Các chỉ số đo độ tin cậy của rollback
+## 27. Metrics Measuring Rollback Reliability
 
-### 27.1. Nhóm chỉ số cần theo dõi
+### 27.1. Metrics to Track
 
-| Metric | Định nghĩa gợi ý | Diễn giải cẩn trọng |
+| Metric | Suggested definition | Interpret carefully |
 |---|---|---|
-| **Rollback readiness coverage** | % critical devices/paths có tested restore + OOB + gates | Định nghĩa “tested” và mẫu số rõ |
-| **Verified rollback success rate** | % tình huống rollback đạt all acceptance criteria | Không tính CLI success thay business/security |
-| **Time to verified recovery** | Từ trigger tới security + business sign-off | Bao gồm convergence và validation |
-| **Time to contain exposure** | Từ phát hiện unauthorized reachability tới khi chặn có evidence | Khác service recovery time |
-| **Rollback trigger detection latency** | Từ failure onset tới alert/decision | Onset có thể khó xác định |
-| **Out-of-band recovery availability** | % drill OOB thành công theo scope | Không bảo đảm ở mọi disaster |
-| **Backup restore pass rate** | % versioned artifacts restore đúng trong lab | Snapshot existence không đủ |
-| **Policy invariant coverage** | % critical boundaries có negative tests | Không có test không nghĩa đang an toàn |
-| **Concurrent-change reconciliation rate** | % rollback không ghi đè changes hợp lệ | Cần version/change ancestry rõ |
-| **Post-rollback drift count** | Desired/effective mismatches sau recovery | Phân biệt intentional exception |
-| **Residual exposure duration** | Thời gian trust boundary sai còn tồn tại | Có thể tiếp tục sau config revert |
-| **Repeat failure rate** | Sự cố cùng nguyên nhân tái phát | Cần action tracking đến validation |
+| **Rollback readiness coverage** | % critical devices/paths with tested restores + OOB + gates | Define “tested” and denominator cleanly |
+| **Verified rollback success rate** | % rollbacks passing all acceptance criteria | Never count CLI success as business/security pass |
+| **Time to verified recovery** | Trigger to security + business sign-off | Includes convergence and validation |
+| **Time to contain exposure** | Discovery of bad reachability to evidenced block | Distinct from service recovery time |
+| **Rollback trigger detection latency** | Failure onset to alert/decision | True onset may be hard to pinpoint |
+| **Out-of-band recovery availability** | % OOB drills passing within scope | Does not guarantee every disaster scenario |
+| **Backup restore pass rate** | % versioned artifacts restoring cleanly in lab | Snapshot existence alone is insufficient |
+| **Policy invariant coverage** | % critical boundaries covered by negative tests | Missing tests do not imply safety |
+| **Concurrent-change reconciliation rate** | % rollbacks preserving unrelated valid edits | Requires clear version/change ancestry |
+| **Post-rollback drift count** | Desired/effective mismatches post-recovery | Separate intentional exceptions |
+| **Residual exposure duration** | How long bad trust boundaries stayed open | Can persist even after config revert |
+| **Repeat failure rate** | Incidents recurring from identical root causes | Track actions through re-validation |
 
-### 27.2. Đừng thưởng cho ít rollback một cách tuyệt đối
+### 27.2. Never Reward “Zero Rollbacks” Blindly
 
-Nếu KPI là “0 rollback” hoặc “deploy không phải revert”, đội có thể:
+If KPIs demand “0 rollbacks” or “deploy without reverting,” teams may:
 
-- Bỏ qua negative tests để không phát hiện lỗi.
-- Gọi roll-forward chưa kiểm chứng là completed.
-- Cố duy trì policy không an toàn vì sợ bị ghi nhận failure.
-- Không diễn tập đường rollback thực tế.
+- Skip negative tests to avoid spotting bugs.
+- Call unverified roll-forwards “completed.”
+- Leave unsafe policies live to hide failure counts.
+- Avoid practicing real rollback paths.
 
-Đánh giá tốt phải cân bằng **change failure rate, time-to-recover, customer impact, security regression và evidence quality**. Một rollback sớm, đúng và giới hạn blast radius có thể là dấu hiệu **kiến trúc đang hoạt động đúng**.
+Balanced metrics weigh **change failure rates, time-to-recover, customer impact, security regressions, and evidence quality**. An early, clean, blast-radius-contained rollback signals a **healthy architecture working as intended**.
 
-### 27.3. Tính thời gian theo các mốc rõ
+### 27.3. Timestamping Clear Recovery Milestones
 
 ~~~text
 T0 = change begins
@@ -1269,131 +1269,131 @@ T2 = rollback trigger confirmed / decision made
 T3 = revert/compensating action applied
 T4 = data-plane convergence verified
 T5 = business + security gates signed off
-T6 = incident/change closure (có thể trễ hơn nhiều)
+T6 = incident/change closure (often much later)
 
-Detection latency = T1 - actual onset (nếu biết)
+Detection latency = T1 - actual onset (if known)
 Decision latency  = T2 - T1
 Execution time    = T3 - T2
 Convergence time  = T4 - T3
 Verification time = T5 - T4
-Verified rollback duration = T5 - T2 (nếu định nghĩa từ trigger)
+Verified rollback duration = T5 - T2 (if measured from trigger)
 
-Các mốc là ví dụ; clock offsets và ingest delay cần được ghi.
+Milestones are illustrative; record clock offsets and ingest lag.
 ~~~
 
-**T5 quan trọng hơn T3** cho đánh giá khả năng phục hồi thực tế.
+**T5 matters far more than T3** for real recovery assurance.
 
-## 28. Threat model: 28 nguyên nhân rollback mất an toàn
+## 28. Threat Model: 28 Causes of Unsafe Rollbacks
 
-| ID | Rủi ro | Hậu quả | Thiết kế giảm thiểu |
+| ID | Risk | Consequence | Design mitigation |
 |---|---|---|---|
-| RB01 | **Backup không tồn tại** | Không có điểm quay lại | Automated backups + monitoring |
-| RB02 | **Backup có nhưng không restore được** | Recovery thất bại khi cấp bách | Version-specific restore drills |
-| RB03 | **Backup chứa plaintext secrets** | Rò rỉ credentials/topology | Encryption/RBAC/audit |
-| RB04 | **Mất in-band management** | Không thao tác revert | Independent OOB / timed revert |
-| RB05 | **OOB phụ thuộc cùng IdP/VPN** | Common-mode failure | Break-glass and independence review |
-| RB06 | **Confirm commit quá sớm** | Mất timed rollback trước khi test | Business+security gates before confirm |
-| RB07 | **Partial commit nhiều thiết bị** | Blackhole/exposure | Per-device state and recovery graph |
-| RB08 | **Concurrent changes** | Revert xóa fix hợp lệ | Targeted diff/reconcile |
-| RB09 | **GitOps reapply bad config** | Manual emergency revert bị overwrite | Controlled reconciliation |
-| RB10 | **HA sync sai / cả hai đều sai** | Failover không có tác dụng | Independent checkpoint and node checks |
-| RB11 | **Sessions cũ còn mở** | Quyền trái phép còn tồn tại | Existing-flow validation and scoped revoke |
-| RB12 | **NAT mappings tồn tại** | Source attribution/connectivity khác | State monitoring and mapping analysis |
-| RB13 | **Old public IP bị reassigned** | Rollback ngoài quyền/resource | Ownership checks, alternative design |
-| RB14 | **BGP chưa hội tụ** | Prefix leak/blackhole | RIB/FIB/peer verification |
-| RB15 | **Route return asymmetry** | Firewall stateful drop | Bidirectional path analysis |
-| RB16 | **DNS caches chưa hết TTL** | Some clients vẫn tới backend sai | Dual-backend/TTL/runout plan |
-| RB17 | **Old CA/credential compromised** | Khôi phục quyền attacker | Safe new trust state |
-| RB18 | **Policy rộng khác còn tồn tại** | Deleting rule không deny | Effective policy/union analysis |
-| RB19 | **IPv6 bị bỏ qua** | Bypass security invariant | Dual-stack scope/tests |
-| RB20 | **Inspection path bị bypass** | Mất IDS/IPS/WAF coverage | End-to-end path verification |
-| RB21 | **Cloud propagation delay** | API success nhưng rule chưa active | Effective state + flow test |
-| RB22 | **CNI dataplane drift** | Manifest rollback không enforce | CNI verdict/node coverage |
-| RB23 | **Mesh retries/session stickiness** | Traffic vẫn dùng old/new backend | Proxy/session monitoring |
-| RB24 | **Negative test chỉ có timeout** | Tưởng deny PASS | Healthy destination and enforcement verdict |
-| RB25 | **Sensor pipeline outage** | Không thể chứng minh restoration | Heartbeat and independent telemetry |
-| RB26 | **Emergency bypass quên gỡ** | Cửa hậu dài hạn | Owner, expiry, cleanup audit |
-| RB27 | **Rollback test trên production thiếu safety** | Gây outage hoặc mất dữ liệu | Staging/tabletop/approved window |
-| RB28 | **Đóng change khi CLI success** | Không phát hiện exposure còn sót | Independent sign-off, runtime gates |
+| RB01 | **Backup missing** | Zero fallback point | Automated backups + monitoring |
+| RB02 | **Backup unrestorable** | Recovery fails in crisis | Version-matched restore drills |
+| RB03 | **Backup leaks plaintext secrets** | Credential/topology exposure | Encryption/RBAC/audits |
+| RB04 | **In-band management lost** | Cannot run revert | Independent OOB / timed revert |
+| RB05 | **OOB shares IdP/VPN** | Common-mode failure | Break-glass and independence reviews |
+| RB06 | **Commit confirmed too early** | Timed rollback lost pre-test | Business+security gates before confirm |
+| RB07 | **Multi-device partial commit** | Blackholes/exposures | Per-device state and recovery graphs |
+| RB08 | **Concurrent changes** | Revert erases valid fixes | Targeted diff/reconciliation |
+| RB09 | **GitOps reapplies bad config** | Manual emergency revert overwritten | Controlled reconciliation |
+| RB10 | **Bad HA sync / both nodes flawed** | Failover fails to help | Independent checkpoints and node checks |
+| RB11 | **Old sessions stay open** | Unauthorized access persists | Existing-flow checks and scoped revocation |
+| RB12 | **NAT mappings linger** | Mismatched attribution/flows | State monitoring and mapping analysis |
+| RB13 | **Old public IP reassigned** | Rollback hits wrong owner | Ownership checks, alternate targets |
+| RB14 | **BGP unconverged** | Prefix leaks/blackholes | RIB/FIB/peer verification |
+| RB15 | **Asymmetric return routes** | Stateful firewall drops | Bidirectional path analysis |
+| RB16 | **DNS caches hold old TTL** | Clients hit wrong backend | Dual-backend/TTL/drain plans |
+| RB17 | **Compromised old CA/cred restored** | Re-grants attacker access | Safe new trust states |
+| RB18 | **Broad policy still allows** | Deleting one rule fails to deny | Effective policy/union analysis |
+| RB19 | **IPv6 overlooked** | Security invariant bypassed | Dual-stack scope/tests |
+| RB20 | **Inspection path bypassed** | IDS/IPS/WAF coverage lost | End-to-end path verification |
+| RB21 | **Cloud propagation lag** | API green while rule inactive | Effective state + flow tests |
+| RB22 | **CNI dataplane drift** | Manifest rollback unenforced | CNI verdicts/node coverage |
+| RB23 | **Mesh retries/sticky sessions** | Traffic sticks to wrong backend | Proxy/session monitoring |
+| RB24 | **Negative test only checks timeout** | False PASS on deny | Healthy target + enforcement verdict |
+| RB25 | **Sensor pipeline outage** | Cannot prove restoration | Heartbeats and independent telemetry |
+| RB26 | **Emergency bypass left active** | Long-term backdoor | Owners, expiry, cleanup audits |
+| RB27 | **Unsafe rollback test in prod** | Causes outage or data loss | Staging/tabletop/approved windows |
+| RB28 | **Closing change on CLI success** | Residual exposure missed | Independent sign-off, runtime gates |
 
-### 28.1. Các rủi ro cần phân loại theo mức
+### 28.1. Rate Risks by Context
 
-Hậu quả của RB04 (mất OOB) ở lab thường là trì hoãn, nhưng trên critical OT/safety infrastructure có thể rất nghiêm trọng. RB17 (khôi phục trust đã compromise) có thể duy trì unauthorized access dù dịch vụ khỏe. **Rủi ro phải được lượng giá theo tài sản và context**, không chấm cố định bằng mã ID.
+RB04 (lost OOB) in a lab causes minor delay, whereas in critical OT/safety infrastructure it can be severe. RB17 (restoring compromised trust) sustains unauthorized access even while services look healthy. **Score risks by asset and context**, never statically by ID.
 
-### 28.2. Phân biệt sự cố mới và lỗi rollback
+### 28.2. Distinguish New Incidents from Rollback Faults
 
-Nếu trong lúc rollback xảy ra một lỗi DNS độc lập, có thể phải mở incident phụ hoặc hợp nhất theo governance. Không ép tất cả các lỗi cùng time window thành hậu quả của rollback nếu thiếu evidence. Timeline, change logs, approved actions và cross-source telemetry giúp quy nguyên nhân.
+If an independent DNS outage hits mid-rollback, open a separate incident or merge per governance. Never blame every fault in the same window on rollback without evidence. Timelines, change logs, approved actions, and cross-source telemetry establish causality.
 
-## 29. Troubleshooting: rollback xong nhưng hệ thống vẫn bất thường
+## 29. Troubleshooting: Rollback Done, Yet System Still Misbehaves
 
-| Triệu chứng | Giả thuyết cần phân biệt | Hành động quan sát an toàn |
+| Symptom | Hypotheses to separate | Safe observational check |
 |---|---|---|
-| Git đã revert nhưng flows vẫn sai | Controller chưa reconcile, apply failed, policy layer khác | Desired vs actual vs effective versions |
-| Firewall rule cũ đã phục hồi nhưng U vẫn vào DB | Existing session, allow khác, bypass path | Session/flow verdict + enumerate rules |
-| New sessions bị deny nhưng old session vẫn sống | Stateful policy semantics | Scoped session lifecycle review |
-| BGP neighbor Established nhưng traffic timeout | Prefix không đúng, FIB chưa hội tụ, route return sai | RIB/FIB, import/export, bidirectional flows |
-| Route đã revert nhưng management SSH không vào được | AAA/VRF/source ACL/session/PBR vẫn lỗi | OOB console, audit, route get |
-| HA active OK nhưng failover gây outage | Standby config stale/same bad config, capacity thiếu | Per-node versions, HA health |
-| NAT pool restore nhưng partner API thất bại | IP old invalid, partner allowlist, existing sessions | Resource ownership, NAT/flow + partner logs |
-| DNS authoritative đúng nhưng một vùng vẫn lỗi | Resolver cache, split DNS, AAAA/HTTPS record | Multi-view DNS/app logs, TTL |
-| TLS handshake lỗi sau rollback trust | CA đã revoke/expired, SAN mismatch, clock skew | Safe PKI validation, no insecure mode |
-| VPN user vào được nhưng app không | Selectors/route/DNS/IdP/AuthZ mismatch | VPN gateway/app logs, approved flow tests |
-| Cloud SG API trả success nhưng public exposure còn | Propagation, other SG/NACL/route, direct origin | Effective attachments and external controlled tests |
-| CNI NetworkPolicy đã revert, Pod vẫn reachable | Additive allow, hostNetwork, wrong selector, CNI failure | All policies + CNI verdict |
-| Service mesh rollback mà requests vẫn tới canary | Sticky connections, retries, gateway state | Proxy/route and request ID logs |
-| Route khôi phục nhưng IDS không thấy traffic | Path bypass, tunnel, sensor outage | Flow path and collector heartbeat |
-| App trả 200 nhưng DB có truy cập trái quyền | Missing security negative tests | DB/ACL policy, identity/app audit |
-| Rollback làm mất một security fix gần đây | Snapshot cũ, concurrent change not merged | Version ancestry and change graph |
-| Recovery kéo dài bất thường | Convergence, auto-reapply, stale sessions, dependencies | Timeline by component and health |
-| Tất cả logs im lặng | Monitoring outage hoặc không có traffic | Independent heartbeat and known-good control |
-| PCAP không thấy response | Wrong interface/filter, asymmetric route, packet drops | Capture scope, counters, logs |
-| Một region recovered, region khác chưa | Per-region policy propagation/route attachments | Region-specific effective tests |
+| Git reverted yet flows stay wrong | Controller lagged, apply failed, another policy layer | Desired vs. actual vs. effective versions |
+| Old firewall rule back yet U reaches DB | Existing session, another allow, bypass path | Session/flow verdicts + enumerate rules |
+| New sessions denied yet old session lives | Stateful policy semantics | Scoped session-lifecycle inspection |
+| BGP Established yet traffic times out | Wrong prefixes, unconverged FIB, wrong return route | RIB/FIB, import/export, bidirectional flows |
+| Route reverted yet management SSH fails | AAA/VRF/source ACL/session/PBR still broken | OOB console, audits, `route get` |
+| Active HA works yet failover breaks | Stale/flawed standby config, lacking capacity | Per-node versions, HA health |
+| NAT pool restored yet partner API fails | Invalid old IP, partner allowlist, live sessions | Resource ownership, NAT/flow + partner logs |
+| Authoritative DNS right yet one region fails | Resolver cache, split DNS, AAAA/HTTPS records | Multi-view DNS/app logs, TTLs |
+| TLS handshake fails after trust rollback | Revoked/expired CA, SAN mismatch, clock skew | Safe PKI checks, no insecure mode |
+| VPN connects yet apps fail | Selectors/routes/DNS/IdP/AuthZ mismatch | VPN gateway/app logs, approved flow tests |
+| Cloud SG API succeeds yet public exposure stays | Propagation, other SG/NACL/route, direct origin | Effective attachments and controlled external probes |
+| CNI NetworkPolicy reverted yet Pod reachable | Additive allow, `hostNetwork`, wrong selector, CNI bug | All policies + CNI verdicts |
+| Mesh rolled back yet requests hit canary | Sticky connections, retries, gateway state | Proxy/route and request ID logs |
+| Route restored yet IDS sees zero traffic | Bypass path, tunnel, dead sensor | Flow paths and collector heartbeats |
+| App returns 200 yet DB sees unauthorized hits | Missing security negative tests | DB/ACL policies, identity/app audits |
+| Rollback wiped recent security fix | Stale snapshot, unmerged concurrent change | Version ancestry and change graphs |
+| Recovery drags unusually long | Convergence, auto-reapply, stale sessions, dependencies | Per-component timelines and health |
+| All logs go silent | Monitoring outage or zero traffic | Independent heartbeats and known-good controls |
+| PCAP shows zero replies | Wrong interface/filter, asymmetric route, drops | Capture scope, counters, logs |
+| One region recovers, another lags | Per-region policy propagation/route attachments | Region-specific effective tests |
 
-### 29.1. Chẩn đoán theo đúng lớp
+### 29.1. Layer-by-Layer Diagnosis
 
 ~~~mermaid
 flowchart TD
     START["Rollback command reported success"] --> D{"Desired/running versions match target?"}
-    D -->|"Không"| CFG["Reconcile controller/device versions"]
-    D -->|"Có"| P{"Dataplane path + sessions correct?"}
-    P -->|"Không"| FLOW["Inspect RIB/FIB/NAT/HA/session/CNI"]
-    P -->|"Có"| S{"Business + security gates PASS?"}
-    S -->|"Không"| DEP["Check DNS/TLS/IAM/app/alternate paths"]
-    S -->|"Có"| AUD{"Telemetry & audit healthy?"}
-    AUD -->|"Không"| LOG["Restore observability / independent verification"]
-    AUD -->|"Có"| DONE["Verified recovery with sign-off"]
+    D -->|"No"| CFG["Reconcile controller/device versions"]
+    D -->|"Yes"| P{"Dataplane path + sessions correct?"}
+    P -->|"No"| FLOW["Inspect RIB/FIB/NAT/HA/session/CNI"]
+    P -->|"Yes"| S{"Business + security gates PASS?"}
+    S -->|"No"| DEP["Check DNS/TLS/IAM/app/alternate paths"]
+    S -->|"Yes"| AUD{"Telemetry & audit healthy?"}
+    AUD -->|"No"| LOG["Restore observability / independent verification"]
+    AUD -->|"Yes"| DONE["Verified recovery with sign-off"]
     CFG --> P
     FLOW --> S
     DEP --> AUD
 ~~~
 
-Không biến sơ đồ thành vòng lặp tự động vô hạn: mỗi lần retry cần xác minh state, giới hạn thời gian và người chịu trách nhiệm; khi có active harm phải chuyển incident response.
+Never turn this diagram into an infinite blind retry loop: verify state per iteration, cap duration, keep clear owners, and escalate to incident response whenever active harm appears.
 
-## 30. Lệnh chỉ đọc hỗ trợ xác minh trong lab
+## 30. Read-Only Commands for Lab Verification
 
-Không có một lệnh chung trên mọi router/firewall. Cisco, Junos, FortiOS, PAN-OS, VyOS, FRRouting, cloud và CNI đều có CLI/API/policy semantics riêng. Chỉ sử dụng **show/get/list/describe** tương ứng theo tài liệu phiên bản thực và quyền của bạn; không áp lệnh cấu hình chỉ để kiểm chứng.
+No single CLI fits all routers/firewalls. Cisco, Junos, FortiOS, PAN-OS, VyOS, FRRouting, clouds, and CNIs differ in CLI/API/policy semantics. Run only **show/get/list/describe** commands matching your exact OS docs and authorization; never run config-mutating commands just to check state.
 
-### 30.1. Linux: routing, source path và interface status
+### 30.1. Linux: Routing, Source Paths, and Interface Status
 
 ~~~bash
-# Chỉ đọc trạng thái host Linux thuộc quyền.
+# Read-only inspection on an authorized Linux host.
 ip -br address
 ip -4 route show
 ip -6 route show
 ip rule show
 ip -s link show
 
-# Route decision của chính Linux host, không đại diện mọi router upstream.
+# Local host routing decision; does not represent upstream routers.
 ip -4 route get 198.51.100.20
 ip -6 route get 2001:db8:20::20
 
-# Read-only TCP sockets; không làm thay đổi connections.
+# Read-only TCP sockets; does not alter connections.
 ss -tan
 ~~~
 
-**Không suy route table trên host là toàn bộ đường end-to-end** nếu có VRF, container namespace, PBR, tunnels hoặc stateful firewall ở giữa.
+**Never treat a host's route table as the full end-to-end path** when VRFs, container namespaces, PBR, tunnels, or stateful firewalls sit in between.
 
-### 30.2. Windows: network snapshot read-only
+### 30.2. Windows: Read-Only Network Snapshot
 
 ~~~powershell
 Get-NetIPConfiguration
@@ -1403,12 +1403,12 @@ Get-NetTCPConnection | Select-Object LocalAddress, LocalPort, RemoteAddress, Rem
 Get-Date -Format o
 ~~~
 
-Output có thể chứa IP nội bộ, DNS và active sessions; áp data classification và không đưa nguyên văn vào kênh public.
+Outputs may include internal IPs, DNS, and active sessions; apply data classification and never paste verbatim into public channels.
 
-### 30.3. Kubernetes API state
+### 30.3. Kubernetes API State
 
 ~~~bash
-# Chỉ trên cluster/namespace lab hoặc tài sản được ủy quyền.
+# Only on authorized lab clusters/namespaces.
 kubectl config current-context
 kubectl get networkpolicy -n orders
 kubectl get pods -n orders -o wide
@@ -1417,11 +1417,11 @@ kubectl get endpointslices -n orders
 kubectl get events -n orders --sort-by=.lastTimestamp
 ~~~
 
-Các lệnh này giúp đọc **API state**; không chứng minh CNI đã enforce hoặc Pod traffic thực sự đi qua đâu. Khi cần xác minh policy deny, cần **CNI flow verdict và một known-good positive control** trong phạm vi thử nghiệm.
+These inspect **API state**, not whether the CNI enforces it or where Pod packets flow. Confirming denies requires **CNI flow verdicts and a known-good positive control** within authorized test scope.
 
-### 30.4. Firewall/router từ các sản phẩm khác nhau
+### 30.4. Multi-Vendor Firewalls/Routers
 
-Một runbook nên ghi **loại trạng thái phải đọc**, thay vì giả định command chung:
+Runbooks should list **required state categories** rather than assuming universal commands:
 
 ~~~text
 Device-specific read-only inventory:
@@ -1438,27 +1438,27 @@ Actual commands:
   Must be selected and approved for vendor + OS version.
 ~~~
 
-**Ngay cả các lệnh “show” có thể in secrets hoặc dữ liệu nhạy cảm** nếu toàn bộ config được hiển thị. Ưu tiên hạn chế fields và access scope.
+**Even “show” commands can print secrets or sensitive data** if dumping full configs. Prefer scoped fields and restricted access.
 
-### 30.5. Không nhầm debug với sửa lỗi
+### 30.5. Never Confuse Debugging with Production Repairs
 
-Trong bài học này không cần:
+In this lesson, avoid:
 
-- Thay route mặc định trên production.
-- Clear toàn bộ firewall sessions hoặc BGP neighbors.
-- Reboot HA node để “thử rollback”.
-- Tắt TLS certificate verification, IPS hoặc MFA.
-- Export plaintext full running config lên chat.
-- Flush DNS caches toàn tổ chức khi chưa có impact approval.
-- Xóa CNI/eBPF dataplane state thủ công.
+- Altering production default routes.
+- Clearing all firewall sessions or BGP neighbors.
+- Rebooting HA nodes to “test rollback.”
+- Disabling TLS cert validation, IPS, or MFA.
+- Pasting full plaintext running configs into chats.
+- Flushing org-wide DNS caches without impact sign-off.
+- Manually deleting CNI/eBPF dataplane state.
 
-Các thao tác đó có thể biến validation thành sự cố thứ hai. Nếu bắt buộc, phải có **runbook vendor-specific, quyền và change/incident approval** riêng.
+Such actions turn validation into a second outage. When unavoidable, require **vendor-specific runbooks, authority, and change/incident approvals**.
 
-## 31. Tình huống thực tế mô phỏng: rollback firewall và route không đồng bộ
+## 31. Simulated Realistic Scenario: Desynchronized Firewall and Route Rollback
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Hệ thống Orders chạy qua hai vùng:
+The Orders system spans two zones:
 
 ~~~mermaid
 flowchart LR
@@ -1473,177 +1473,177 @@ flowchart LR
     SOC -.-> RT
 ~~~
 
-Yêu cầu hợp lệ: **Orders API** tới DB TCP/5432, guest/untrusted zone bị chặn. Thay đổi C12 gồm:
+Valid requirement: **Orders API** reaches DB TCP/5432; guest/untrusted zones blocked. Change C12 includes:
 
-1. Firewall object group cho phép một source list mới.
-2. Một static/PBR route thay path tới data zone.
-3. NAT exemption mới cho flow trong VPN service.
+1. A firewall object group adding a new source list.
+2. A static/PBR route shifting the path toward the data zone.
+3. A new NAT exemption for VPN service flows.
 
-Các bước được triển khai qua ba công cụ khác nhau; không có distributed transaction chung.
+Steps deploy via three separate tools with no shared distributed transaction.
 
-### 31.2. Timeline giả định
+### 31.2. Hypothetical Timeline
 
-| Thời gian tương đối | Sự kiện | Nhận định |
+| Relative time | Event | Assessment |
 |---|---|---|
-| T-30m | Backup/config versions, OOB và baseline test hoàn tất | Đã có recovery preconditions |
-| T0 | Firewall object group deploy | Một nhóm source ngoài ý định cũng được allow |
-| T+2m | Route steering sang path mới | API kết nối được DB, nhưng security inspection bypass |
-| T+4m | NAT exemption apply ở một gateway; gateway còn lại pending | Partial commit |
-| T+6m | Negative test từ untrusted zone tới DB **thành công** | Security invariant fail |
-| T+7m | IC/change authority dừng mở rộng rollout | Đúng response |
-| T+8m | Workflow Git revert object group | Desired state thay; runtime chưa nhất quán |
-| T+10m | HA active/standby nhận khác effective rules; old session còn | Chưa thể sign off |
-| T+13m | Targeted reconcile route/NAT/firewall với approver | Khôi phục theo dependency graph |
-| T+18m | Business positive và security negative tests PASS | Service + policy recovery |
-| T+22m | SIEM/HA/RIB/FIB/flow monitoring xác nhận | Verified rollback |
+| T-30m | Backups/config versions, OOB, and baseline tests done | Recovery preconditions met |
+| T0 | Firewall object group deploys | Unintended source group also allowed |
+| T+2m | Route steers traffic onto new path | API reaches DB yet bypasses security inspection |
+| T+4m | NAT exemption applies on one gateway; peer pending | Partial commit |
+| T+6m | Negative test from untrusted zone to DB **succeeds** | Security invariant fails |
+| T+7m | IC/change authority halts rollout expansion | Proper response |
+| T+8m | Git workflow reverts object group | Desired state reverts; runtime stays inconsistent |
+| T+10m | Active/standby HA hold mismatched effective rules; old sessions live | Cannot sign off |
+| T+13m | Targeted reconciliation of route/NAT/firewall with approvers | Recovers along dependency graph |
+| T+18m | Business positive and security negative tests PASS | Service + policy recovered |
+| T+22m | SIEM/HA/RIB/FIB/flow monitoring confirmed | Verified rollback |
 
-Đây là **kịch bản hư cấu**, thời gian chỉ để học phân tích; không có ngưỡng SLA mặc định.
+This is a **fictional scenario** with illustrative timings for analysis; no default SLA is implied.
 
-### 31.3. Ba thất bại cần tách
+### 31.3. Three Failures to Separate
 
-1. **Policy exposure:** object group mới rộng hơn approval, untrusted source được phép.
-2. **Data-plane bypass:** route mới bỏ qua inspection path mong muốn.
-3. **Partial state:** NAT và HA/candidate versions không đồng nhất khi revert.
+1. **Policy exposure:** new object group exceeded approval, admitting untrusted sources.
+2. **Data-plane bypass:** new route skipped intended inspection.
+3. **Partial state:** NAT and HA/candidate versions diverged during revert.
 
-Một Git revert có thể sửa (1) trên desired state nhưng **không tự sửa (2), (3)**. Nếu chỉ nhìn control plane, đội vận hành có thể tuyên bố “đã rollback” quá sớm.
+A Git revert fixes (1) in desired state yet **does not automatically fix (2) or (3)**. Checking only the control plane leads teams to declare “rolled back” prematurely.
 
-### 31.4. Kế hoạch ứng phó hợp lý
+### 31.4. Sound Response Plan
 
-- **Stop rollout**, bảo toàn before/after config snapshots, event timestamps và source/NAT logs.
-- Contain unauthorized DB path trong phạm vi cần thiết và có rollback/incident authority.
-- Xác định safe target giữ nguyên các security fixes hợp lệ khác.
-- Kiểm OOB và per-device effective version, HA state.
-- Targeted revert route steer/policy/NAT theo dependency graph, kiểm cả return path.
-- Xem xét established sessions tạo khi policy quá rộng và xử lý theo platform/approval.
-- Chạy positive control (Orders API→DB, DNS, auth, monitoring) và negative controls (guest/Internet→DB, IPv6, alternate route).
-- Chỉ sign off khi business SLO, security denials, sensors và audit đều có evidence.
+- **Stop rollout**, preserve before/after config snapshots, event timestamps, and source/NAT logs.
+- Contain unauthorized DB paths within required scope under rollback/incident authority.
+- Pick a safe target preserving unrelated valid security patches.
+- Verify OOB and per-device effective versions and HA state.
+- Run targeted reverts of route steering/policy/NAT along the dependency graph, checking return paths.
+- Review established sessions created during exposure and handle per platform/approval.
+- Run positive controls (Orders API→DB, DNS, auth, monitoring) and negative controls (guest/Internet→DB, IPv6, alternate routes).
+- Sign off only once business SLOs, security denies, sensors, and audits all provide evidence.
 
-### 31.5. Không suy dữ liệu đã bị lấy
+### 31.5. Never Assume Data Was Exfiltrated—Nor Ignore It
 
-Một unauthorized connection được phép chứng minh **exposure/unauthorized reachability**, không tự chứng minh data exfiltration. Nếu có chứng cứ truy cập database, phối hợp application/DB audit, SOC và privacy/legal theo incident response; không đợi rollback xong mới xử lý dữ liệu nhạy cảm.
+An unauthorized permitted connection proves **exposure/unauthorized reachability**, not automatically data exfiltration. If evidence shows DB access occurred, engage app/DB audits, SOC, and privacy/legal under incident response—never wait until rollback finishes to address sensitive data exposure.
 
-## 32. Bài tập so sánh hai kiến trúc rollback
+## 32. Exercise: Comparing Two Rollback Architectures
 
-### Kiến trúc A — Backup thủ công và SSH
+### Architecture A — Manual Backups and SSH
 
-- Một bản backup hằng tuần trong kho nội bộ.
-- Không có commit-confirmed/timed revert.
-- Management plane truy cập qua cùng default route.
-- Rollback thực hiện từng thiết bị, không ghi version linkage.
-- Có app smoke test nhưng không có security negative tests.
+- Weekly backup stored on an internal share.
+- No commit-confirmed/timed revert.
+- Management plane shares the same default route.
+- Rollback runs per device with no version linkage.
+- Has app smoke tests, zero security negative tests.
 
-### Kiến trúc B — Revisions, gates và OOB
+### Architecture B — Revisions, Gates, and OOB
 
-- Versioned desired state, per-device checkpoints, restore drill.
-- Candidate/timed revert nơi platform hỗ trợ.
-- Independent OOB có MFA/break-glass và audit.
-- Canaries/phased rollout, per-device effective-state checks.
-- Positive business và negative security tests.
-- Reconcile concurrent changes, expiry emergency policies.
+- Versioned desired state, per-device checkpoints, restore drills.
+- Candidate/timed revert where platform supports.
+- Independent OOB with MFA/break-glass and auditing.
+- Canaries/phased rollouts, per-device effective-state checks.
+- Positive business and negative security tests.
+- Reconciles concurrent edits, expires emergency policies.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Kiến trúc nào có **rollbackability** tốt hơn và vì sao không thể chỉ dựa vào số phút chạy lệnh?
-2. Nếu backup tuần trước đã chứa một certificate bị revoke, có nên restore nguyên trạng?
-3. Mạng có single router và không thể canary: nên bổ sung những kiểm soát nào?
-4. Nếu Git đã revert nhưng controller tự áp lại phiên bản lỗi, thiếu control nào?
-5. Nếu HA standby đã sync bad config, failover giúp gì?
-6. Nếu rule mới bị xóa nhưng established sessions vẫn truy cập được DB, test còn thiếu gì?
-7. Khi DNS đã rollback nhưng clients còn cache, recovery plan cần gì?
-8. Một IP NAT cũ đã bị release, vì sao rollback pool cũ không an toàn?
-9. Nên lưu những mốc nào để tính **verified recovery time**?
-10. Hãy viết một đoạn ADR chọn phương án phù hợp với edge service của một doanh nghiệp vừa, nêu trade-offs và residual risk.
+1. Which architecture has stronger **rollbackability**, and why can't you measure it solely by command execution minutes?
+2. If last week's backup holds a revoked certificate, should you restore it verbatim?
+3. A network has a single router and cannot canary: what compensating controls should be added?
+4. If Git reverted yet a controller reapplies the bad version, which control is missing?
+5. If HA standby synced the bad config, what does failover accomplish?
+6. If the bad rule was deleted yet established sessions keep reaching the DB, what test was missing?
+7. When DNS rolled back yet clients hold caches, what must the recovery plan cover?
+8. An old NAT IP was released; why is rolling back the old pool unsafe?
+9. Which timestamps should be logged to compute **verified recovery time**?
+10. Draft a short ADR picking a rollback strategy for a mid-sized enterprise's edge services, listing trade-offs and residual risks.
 
-**Gợi ý:** Kiến trúc B thường dễ kiểm soát hơn vì có **đường cứu hộ, versioned recovery target và verification gates**. Nhưng vẫn có thể thất bại khi cloud/controller external state khác hoặc OOB cùng failure domain. Một quyết định tốt cần ghi **rủi ro còn lại**, không tuyên bố “đã có hệ thống rollback tự động nên chắc chắn an toàn”.
+**Hint:** Architecture B is far easier to control due to **rescue paths, versioned recovery targets, and verification gates**. Still, it can fail when cloud/controller external state drifts or OOB shares a failure domain. Sound decisions log **residual risks** rather than claiming “automated rollback guarantees safety.”
 
-## 33. Checklist ra quyết định và vận hành rollback
+## 33. Rollback Decision and Operations Checklist
 
-### 33.1. Thiết kế kiến trúc trước khi có sự cố
+### 33.1. Pre-Incident Architecture Design
 
-- [ ] Có sơ đồ topology, trust boundaries, critical flows, owners và dependencies.
-- [ ] Đã định nghĩa **safe rollback target**, không mặc định “snapshot cũ nhất”.
-- [ ] Phân biệt desired/candidate/running/committed, RIB/FIB và actual data-plane state.
-- [ ] Có versioned config, encrypted backups, hashes và restore compatibility check.
-- [ ] Backup đã được **thử restore** trên môi trường phù hợp, không chỉ lưu trữ.
-- [ ] Có independent management/OOB path hoạt động khi route/VPN chính hỏng.
-- [ ] Break-glass access có RBAC, audit, credential protection và quy trình đóng.
-- [ ] Có phương án khi commit-confirmed/timed revert **không được vendor hỗ trợ**.
-- [ ] Có per-device/region/state audit cho HA và multi-device deployments.
-- [ ] Đã mô tả common-mode failures giữa in-band và out-of-band.
-- [ ] Có Git/IaC desired state và cơ chế reconcile emergency/manual changes.
-- [ ] Có kế hoạch tránh snapshot restore xóa các security fixes hợp lệ mới hơn.
-- [ ] Có phương án **roll-forward/compensating controls** nếu rollback unsafe.
-- [ ] Thiết kế security gates cho IPv4/IPv6, VPN/peering, alt routes và management.
-- [ ] Có ownership và review chu kỳ cho emergency exception/temporary policy.
-- [ ] ADR ghi các phương án, trade-offs, rủi ro tồn dư và acceptance criteria.
+- [ ] Topology, trust boundaries, critical flows, owners, and dependencies mapped.
+- [ ] Defined **safe rollback targets**, never defaulting blindly to “oldest snapshot.”
+- [ ] Distinguished desired/candidate/running/committed, RIB/FIB, and real data-plane states.
+- [ ] Versioned configs, encrypted backups, hashes, and restore compatibility checks exist.
+- [ ] Backups **tested via restore drills** in matching environments, not merely stored.
+- [ ] Independent management/OOB path works when primary routes/VPN break.
+- [ ] Break-glass access enforces RBAC, auditing, credential protection, and close-out workflows.
+- [ ] Plan exists when commit-confirmed/timed revert **is unsupported by vendors**.
+- [ ] Per-device/region/state audits cover HA and multi-device deployments.
+- [ ] Documented common-mode failures across in-band and out-of-band paths.
+- [ ] Git/IaC desired state pairs with reconciliation for emergency/manual edits.
+- [ ] Plan prevents snapshot restores from wiping newer valid security patches.
+- [ ] **Roll-forward/compensating controls** ready if direct rollback is unsafe.
+- [ ] Security gates cover IPv4/IPv6, VPN/peering, alternate routes, and management.
+- [ ] Ownership and review cycles exist for emergency exceptions/temporary policies.
+- [ ] ADR records options, trade-offs, residual risks, and acceptance criteria.
 
-### 33.2. Trước khi áp change có khả năng phải rollback
+### 33.2. Before Deploying a Potentially Rollback-Needing Change
 
-- [ ] Change ID, affected assets, blast radius, approval và implementation owner rõ.
-- [ ] Xác định source/destination identity, NAT, routing, firewall zones/objects.
-- [ ] Xác định các thành phần **không rollback nguyên tử** cùng thiết bị.
-- [ ] Kiểm per-device versions, HA health, controller sync, route neighbor states.
-- [ ] Snapshot/config artifacts có thể truy cập qua recovery path nếu mất in-band.
-- [ ] Đã ghi concurrent changes, dependency graph, route return path và commit windows.
-- [ ] Có baseline SLO/app health và critical business positive tests.
-- [ ] Có negative tests cho unauthorized segments/identities/IPv6 paths.
-- [ ] Có telemetry/counters/flow logs, log pipeline heartbeat và time sync.
-- [ ] Có rollback triggers dựa trên **security/availability/observability**.
-- [ ] Có canary/phased rollout hoặc cách bù trừ khi không thể canary.
-- [ ] Có người chịu trách nhiệm ra quyết định pause/revert/roll-forward.
-- [ ] Đã thử OOB và emergency stop procedure trong lịch/phạm vi được phép.
-- [ ] Không yêu cầu tool/trust bypass, privileged access hoặc exploit ngoài scope.
+- [ ] Change ID, affected assets, blast radius, approver, and implementer clear.
+- [ ] Mapped source/destination identities, NAT, routing, firewall zones/objects.
+- [ ] Flagged components that **do not roll back atomically** with devices.
+- [ ] Verified per-device versions, HA health, controller sync, and neighbor states.
+- [ ] Snapshots/config artifacts reachable via recovery paths if in-band breaks.
+- [ ] Recorded concurrent edits, dependency graph, return paths, and commit windows.
+- [ ] Baselined SLO/app health and critical business positive tests.
+- [ ] Prepared negative tests for unauthorized segments/identities/IPv6 paths.
+- [ ] Confirmed telemetry/counters/flow logs, pipeline heartbeats, and time sync.
+- [ ] Defined rollback triggers across **security/availability/observability**.
+- [ ] Planned canary/phased rollout or compensating safeguards if un-canaryable.
+- [ ] Designated who holds pause/revert/roll-forward authority.
+- [ ] Tested OOB and emergency stop procedures within authorized schedule/scope.
+- [ ] Requires zero out-of-scope tools/trust bypasses, excess privileges, or exploits.
 
-### 33.3. Khi rollback đang diễn ra
+### 33.3. During Rollback Execution
 
-- [ ] Dừng rollout tiếp theo, ghi quyết định và thời điểm trigger.
-- [ ] Xác định safe target theo **changes hợp lệ gần nhất**, không dùng snapshot mù.
-- [ ] Nếu có active harm, phối hợp containment và incident command.
-- [ ] Phân biệt **config revert** với **runtime/session convergence**.
-- [ ] Áp hành động theo dependency graph và vendor-specific approved runbook.
-- [ ] Khi mất in-band, dùng OOB/timed revert thay vì gửi lệnh mù.
-- [ ] Ghi applied versions và transaction status theo từng device/region/node.
-- [ ] Giám sát HA roles, policy sync, BGP/OSPF, RIB/FIB, NAT và session tables.
-- [ ] Không reset toàn bộ sessions/routers/PKI trust nếu chưa đánh giá impact.
-- [ ] Đảm bảo controller/GitOps không ghi đè rescue changes sai thời điểm.
-- [ ] Giữ identity revocations và security fixes phải tồn tại sau rollback.
-- [ ] Kiểm DNS TTL/cache, TLS trust, external partner allowlists và cloud resource ownership.
-- [ ] Có health checks và khả năng dừng khi xuất hiện failures ngoài dự kiến.
-- [ ] Bảo toàn evidence, config diffs, audit logs và action timeline.
+- [ ] Halt further rollout waves; log decision and trigger timestamp.
+- [ ] Identify safe target preserving **recent valid edits**, avoiding blind snapshots.
+- [ ] If active harm exists, coordinate containment and incident command.
+- [ ] Separate **config revert** from **runtime/session convergence**.
+- [ ] Execute steps along dependency graph using vendor-approved runbooks.
+- [ ] On in-band loss, use OOB/timed revert instead of blind commands.
+- [ ] Record applied versions and transaction statuses per device/region/node.
+- [ ] Monitor HA roles, policy sync, BGP/OSPF, RIB/FIB, NAT, and session tables.
+- [ ] Never wipe all sessions/routers/PKI trust without impact review.
+- [ ] Ensure controllers/GitOps do not overwrite rescue edits prematurely.
+- [ ] Preserve identity revocations and security fixes meant to survive rollback.
+- [ ] Check DNS TTL/caches, TLS trust, external partner allowlists, and cloud resource ownership.
+- [ ] Keep health checks and stop triggers ready for unexpected failures.
+- [ ] Preserve evidence, config diffs, audit logs, and action timelines.
 
-### 33.4. Sau rollback — xác minh mới là kết thúc
+### 33.4. Post-Rollback — Verification Marks Completion
 
-- [ ] Đúng **effective config version**, không chỉ CLI báo success.
-- [ ] Per-node HA đồng nhất và routing dataplane đã hội tụ theo tiêu chí.
-- [ ] NAT session/translation có source/destination hợp lệ, không còn stale exposure.
+- [ ] Exact **effective config version** verified, not just CLI success.
+- [ ] Per-node HA aligned and routing dataplane converged per criteria.
+- [ ] NAT sessions/translations show valid sources/destinations with zero stale exposure.
 - [ ] Business positive tests PASS: app/API/DB, DNS, identity, telemetry.
-- [ ] Security negative tests PASS tại **đúng enforcement point**, có healthy control.
-- [ ] Unauthorized existing sessions được đánh giá hoặc chấm dứt theo policy.
-- [ ] IPv4 và IPv6, alternate VPN/peering, management paths không bypass security.
-- [ ] TLS/mTLS verification và access-control boundaries không bị giảm để “phục hồi”.
-- [ ] Cloud/Kubernetes/service mesh actual state được kiểm, controller drift đã reconcile.
-- [ ] SLO/error rate, packet loss/latency, route stability trong monitoring window.
-- [ ] Evidence có actor/time/commit IDs, per-component applied states và integrity digests.
-- [ ] Emergency exceptions có owner/expiry; rollback không làm mất security fixes khác.
-- [ ] Business owner, security reviewer và incident/change authority sign off.
-- [ ] Ghi những limits, untested regions và accepted residual risks với người chịu trách nhiệm.
-- [ ] Post-incident review có root cause/contributing factors, action item và replay test.
+- [ ] Security negative tests PASS at **exact enforcement points** with healthy controls.
+- [ ] Unauthorized existing sessions evaluated or terminated per policy.
+- [ ] IPv4 and IPv6, alternate VPN/peering, and management paths show zero bypasses.
+- [ ] TLS/mTLS validation and access boundaries remain unweakened during “recovery.”
+- [ ] Cloud/Kubernetes/mesh actual states checked; controller drift reconciled.
+- [ ] SLO/error rates, packet loss/latency, and route stability hold through watch window.
+- [ ] Evidence includes actor/time/commit IDs, per-component applied states, and integrity digests.
+- [ ] Emergency exceptions carry owners/expiry; rollback preserved unrelated security fixes.
+- [ ] Business owner, security reviewer, and incident/change authority sign off.
+- [ ] Recorded limits, untested regions, and accepted residual risks with owners.
+- [ ] Post-incident review captures root/contributing causes, action items, and replay tests.
 
-## 34. Những câu cần hỏi trong buổi review kiến trúc
+## 34. Key Questions for Architecture Reviews
 
-Nếu chỉ có vài phút cho một cuộc thảo luận về rollbackability, ưu tiên những câu sau:
+With only minutes in a rollbackability review, prioritize asking:
 
-1. **“Nếu cấu hình này làm mất luôn đường quản trị thì ai và bằng đường nào có thể cứu?”**
-2. **“Trạng thái nào là trạng thái an toàn để trở về, và có security fix nào không được mất?”**
-3. **“Nếu chỉ một trong năm thiết bị áp thành công thì hệ thống nằm ở trạng thái gì?”**
-4. **“Controller, HA, DNS caches, NAT sessions và route convergence sẽ hành xử thế nào sau revert?”**
-5. **“Làm sao chứng minh luồng bị cấm đã bị chặn mà không nhầm timeout với firewall deny?”**
-6. **“Nếu rollback không khả thi, có phương án roll-forward hoặc compensating control an toàn không?”**
-7. **“Đã thực sự thử khôi phục ở lab nào tương thích với phiên bản production?”**
-8. **“Điểm kết thúc là command success, service SLO, hay security + business sign-off?”**
-9. **“Ai là người ra quyết định và ai xác minh độc lập khi có sự cố?”**
-10. **“Phần nào của plan còn là giả định chưa từng được kiểm tra?”**
+1. **“If this edit severs management connectivity, who rescues it and over which path?”**
+2. **“Which state is a safe target to return to, and which security fixes must not be lost?”**
+3. **“If one out of five appliances succeeds and four fail, what state is the network in?”**
+4. **“How will controllers, HA, DNS caches, NAT sessions, and route convergence behave after revert?”**
+5. **“How do we prove forbidden traffic is blocked without mistaking timeouts for firewall denies?”**
+6. **“If rollback is unsafe, is there a tested roll-forward or compensating control?”**
+7. **“Has recovery actually been rehearsed in a lab matching production versions?”**
+8. **“Does completion mean CLI success, service SLO, or security + business sign-off?”**
+9. **“Who decides and who independently verifies during an incident?”**
+10. **“Which parts of the plan remain untested assumptions?”**
 
-Nếu không thể trả lời, ADR nên ghi **design gap** và ưu tiên xử lý trước thay đổi có blast radius lớn.
+If these cannot be answered, the ADR must log a **design gap** and resolve it prior to high-blast-radius changes.
 
-**Ghi nhớ:** **Khả năng rollback cấu hình mạng là năng lực phục hồi kiến trúc được thiết kế trước, đo bằng trạng thái đã được xác minh sau thay đổi — không phải sự tồn tại của backup, câu lệnh revert hay một nút Undo.** Cần **safe target, versioned restore, đường OOB, phân tích phụ thuộc nhiều thiết bị, kiểm soát session/NAT/routing/HA và các cloud/Kubernetes/DNS/PKI dependencies**, cùng **canary, rollback triggers, positive business và negative security tests, audit và diễn tập thường xuyên**. Nếu quay về trạng thái cũ làm mở lại lỗ hổng, hãy chọn **roll-forward hoặc compensating control có phê duyệt** thay vì đánh đổi an toàn để đạt “rollback success”.
+**Takeaway:** **network configuration rollbackability is a pre-engineered architectural recovery capability measured by verified post-change state—not merely having backups, revert commands, or an Undo button.** It requires **safe targets, versioned restores, OOB paths, multi-device dependency analysis, control over sessions/NAT/routing/HA plus cloud/Kubernetes/DNS/PKI dependencies**, paired with **canaries, rollback triggers, positive business and negative security tests, audits, and regular drills**. Whenever returning to an old state reopens a vulnerability, pick **approved roll-forward or compensating controls** rather than trading safety for “rollback success.”

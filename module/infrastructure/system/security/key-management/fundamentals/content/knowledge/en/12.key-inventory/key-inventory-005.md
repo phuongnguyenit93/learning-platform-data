@@ -1,48 +1,48 @@
 # Algorithm
 
-## 1. Algorithm trong Key inventory là gì?
+## 1. What Is Algorithm in a Key Inventory?
 
-Trong **Key inventory (danh mục kiểm kê khóa mật mã)**, **Algorithm** là thông tin cho biết **khóa được tạo ra hoặc được phép dùng theo thuật toán mật mã nào**, cùng các tham số và giới hạn liên quan. Đây là thuộc tính cốt lõi để xác định một key có đang đáp ứng chính sách bảo mật, tương thích với hệ thống sử dụng và có thể được thay thế an toàn hay không.
+In a **Key inventory**, **Algorithm** specifies **which cryptographic algorithm a key was generated for or is permitted to use**, along with associated parameters and constraints. It is a core attribute for verifying whether a key complies with security policies, remains compatible with consuming systems, and can be safely migrated or replaced.
 
-Ví dụ, hai bản ghi chỉ ghi `algorithm: AES` đều chưa đủ thông tin để đánh giá:
+For example, two records listing only `algorithm: AES` both lack enough detail to evaluate:
 
-- Khóa thứ nhất có thể là **AES-256** dùng **GCM** với nonce 96 bit và authentication tag 128 bit.
-- Khóa thứ hai có thể là **AES-128** đang bị dùng trong **ECB** hoặc **CBC** không có cơ chế xác thực toàn vẹn.
+- The first key might be **AES-256** used in **GCM** with a 96-bit nonce and 128-bit authentication tag.
+- The second key might be **AES-128** used in **ECB** or unauthenticated **CBC** without integrity protection.
 
-Cả hai đều liên quan đến AES, nhưng **mức rủi ro, định dạng dữ liệu và phương án di trú khác hẳn nhau**. Một inventory đáng tin cậy vì thế phải thể hiện được **algorithm family, primitive/operation, parameters, allowed usage và key version**, không chỉ một tên chung.
+Both involve AES, yet their **risk profile, data format, and migration plan differ drastically**. A reliable inventory must therefore capture **algorithm family, primitive/operation, parameters, allowed usage, and key version**, not just a generic name.
 
-Tương tự, chỉ ghi `RSA` không nói rõ khóa dùng **RSA-PSS để ký**, **RSA-OAEP để mã hóa/bao bọc**, hay đang bị sử dụng một sơ đồ không còn phù hợp. Với elliptic curve, `Ed25519` dùng **chữ ký**, còn `X25519` dùng **thỏa thuận khóa**; không thể thay thế cho nhau chỉ vì tên gần giống.
+Similarly, recording only `RSA` fails to distinguish **RSA-PSS for signing**, **RSA-OAEP for encryption/wrapping**, or an unsuitable legacy scheme. With elliptic curves, `Ed25519` is for **digital signatures**, whereas `X25519` is for **key agreement**; they are not interchangeable merely because their names look alike.
 
-Bài thuộc chương **Key inventory** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. Mục tiêu tổng thể là hiểu vòng đời khóa từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy**, kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, phân quyền và kiểm toán. Trong vòng đời đó, thông tin Algorithm là “nhãn kỹ thuật có thể kiểm chứng” giúp tìm đúng khóa, thực thi đúng chính sách, tránh nhầm loại thao tác và lập kế hoạch **crypto agility** khi thuật toán cần được nâng cấp.
+This lesson belongs to the **Key inventory** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module. The overarching goal is understanding the key lifecycle from **creation, provisioning, storage, usage, and rotation to revocation and destruction**, uniting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, authorization, and auditing. Across that lifecycle, Algorithm metadata acts as a "verifiable technical label" enabling accurate key lookup, policy enforcement, misuse prevention, and **crypto agility** planning when algorithms must be upgraded.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **key algorithm**, **operation algorithm**, **cipher suite** và **protocol algorithm identifier**.
-2. Thiết kế metadata algorithm đủ cho AES-GCM, HMAC, RSA, Ed25519, ECDSA, X25519, KEM và KDF.
-3. Giải thích vì sao phải lưu **key size, curve, mode, padding, hash, tag, nonce policy, provider và mục đích** khi cần.
-4. Kiểm tra tính nhất quán giữa key inventory, API KMS/HSM, ứng dụng Java và ciphertext/signature đã phát hành.
-5. Xây dựng **algorithm allowlist**, đánh giá thuật toán cũ/yếu và thay đổi thuật toán có kiểm soát.
-6. Phân biệt **key rotation** với **algorithm migration** và xác định hậu quả đối với dữ liệu lịch sử.
-7. Đọc ví dụ Java 17+ về việc chọn ciphersuite từ **metadata được tin cậy**, tránh nhận thuật toán tùy ý từ request.
+1. Distinguish **key algorithm**, **operation algorithm**, **cipher suite**, and **protocol algorithm identifier**.
+2. Design algorithm metadata covering AES-GCM, HMAC, RSA, Ed25519, ECDSA, X25519, KEM, and KDFs.
+3. Explain why **key size, curve, mode, padding, hash, tag, nonce policy, provider, and purpose** must be tracked where needed.
+4. Check consistency across the key inventory, KMS/HSM APIs, Java applications, and emitted ciphertexts/signatures.
+5. Build an **algorithm allowlist**, assess weak/legacy algorithms, and execute controlled algorithm migrations.
+6. Distinguish **key rotation** from **algorithm migration** and determine their impact on historical data.
+7. Read a Java 17+ example selecting cipher suites from **trusted metadata** instead of accepting arbitrary algorithms from requests.
 
-## 2. Một tên thuật toán không phải toàn bộ mô tả mật mã
+## 2. A Single Algorithm Name Is Not a Complete Cryptographic Description
 
-Khi kiểm kê, cần phân biệt ít nhất bốn tầng:
+When inventorying, distinguish at least four layers:
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Examples |
 | --- | --- | --- |
-| **Key type / key algorithm** | Đây là vật liệu khóa loại nào? | AES symmetric key, HMAC secret, RSA keypair, Ed25519 keypair, X25519 keypair, ML-KEM keypair. |
-| **Cryptographic primitive / operation** | Khóa được dùng để làm gì? | Encrypt/decrypt, sign/verify, wrap/unwrap, encapsulate/decapsulate, MAC, derive. |
-| **Algorithm suite + parameters** | Cơ chế chính xác và tham số nào được dùng? | AES-256-GCM, RSA-PSS với hash/MGF/salt policy, ECDSA với curve/hash, HPKE KEM/KDF/AEAD suite. |
-| **Protocol/profile identifier** | Trên wire hoặc trong SDK, ciphersuite được gọi tên thế nào? | `AES/GCM/NoPadding` trong JCA; một algorithm enum của KMS; `alg` của JOSE; HPKE suite ID. |
+| **Key type / key algorithm** | What kind of key material is this? | AES symmetric key, HMAC secret, RSA keypair, Ed25519 keypair, X25519 keypair, ML-KEM keypair. |
+| **Cryptographic primitive / operation** | What operation is the key used for? | Encrypt/decrypt, sign/verify, wrap/unwrap, encapsulate/decapsulate, MAC, derive. |
+| **Algorithm suite + parameters** | Which exact scheme and parameters apply? | AES-256-GCM, RSA-PSS with hash/MGF/salt policy, ECDSA with curve/hash, HPKE KEM/KDF/AEAD suite. |
+| **Protocol/profile identifier** | How is the suite named on the wire or in an SDK? | `AES/GCM/NoPadding` in JCA; a KMS algorithm enum; JOSE `alg`; HPKE suite ID. |
 
-Một trường `algorithm: RSA` chỉ mô tả **họ khóa**. Để xác minh một chữ ký RSA-PSS, verifier còn cần cơ chế padding, hash, MGF và cấu hình salt phù hợp. Để giải mã RSA-OAEP, decryptor lại cần tham số OAEP tương ứng.
+A field `algorithm: RSA` describes only the **key family**. To verify an RSA-PSS signature, a verifier also needs the padding, hash, MGF, and salt configuration. To decrypt RSA-OAEP, a decryptor needs the matching OAEP parameters.
 
-**Không thể suy ra an toàn chỉ từ tên thư viện.** `Cipher.getInstance("AES")` có thể phụ thuộc provider hoặc biến thể mặc định, không mô tả rõ mode/padding. Trong production, ứng dụng phải **chỉ định tường minh** phép toán đã được phê duyệt.
+**Security cannot be inferred from library defaults alone.** `Cipher.getInstance("AES")` can depend on the provider or default mode/padding without explicitly documenting them. In production, applications must **explicitly specify** approved transformations.
 
-### 2.1. Phân biệt algorithm của key và algorithm của dữ liệu
+### 2.1. Distinguishing Key Algorithm from Data-Layer Algorithm
 
-Giả sử `customer-data-kek:v4` là khóa AES 256 bit trong KMS. Key này có thể được cấp phép cho một số thao tác wrap/unwrap hay encrypt/decrypt theo API của provider. Ciphertext cụ thể còn cần ghi:
+Suppose `customer-data-kek:v4` is a 256-bit AES key in a KMS. The key may be permitted for specific wrap/unwrap or encrypt/decrypt calls per provider APIs. A concrete ciphertext still needs to capture:
 
 ```text
 key reference: customer-data-kek / v4
@@ -58,112 +58,112 @@ per-envelope usage:
   AAD/context: ...
 ```
 
-Nếu chỉ biết key là AES-256, **chưa biết** một bản ciphertext được tạo bằng AES-GCM, AES-KW, AES-KWP hay một sơ đồ khác. Do đó inventory có thể mô tả **allowed algorithms ở cấp khóa**, nhưng mỗi ciphertext/signature/envelope vẫn phải mang hoặc tra cứu được **algorithm suite và tham số cụ thể của lần sử dụng**.
+Knowing only that the key is AES-256 **does not tell you** whether a ciphertext used AES-GCM, AES-KW, AES-KWP, or another scheme. Thus, the inventory describes **key-level allowed algorithms**, while each ciphertext, signature, or envelope must still carry or reference its **exact per-usage algorithm suite and parameters**.
 
-### 2.2. Algorithm identifier, key ID và key version khác nhau
+### 2.2. Algorithm Identifier, Key ID, and Key Version Differ
 
-- **Algorithm ID** xác định quy tắc mật mã, ví dụ `AES-256-GCM` hay `Ed25519`.
-- **Key ID** xác định đối tượng khóa cụ thể, ví dụ `billing/prod/data-key`.
-- **Key version** xác định thế hệ vật liệu của khóa, ví dụ `v4`.
-- **Provider key reference** là định danh tài nguyên thực trong một KMS/HSM; cú pháp phụ thuộc nhà cung cấp.
-- **Ciphertext format version** là version của cách đóng gói dữ liệu, có thể thay đổi dù thuật toán và key vẫn giữ nguyên.
+- **Algorithm ID** defines cryptographic rules, e.g., `AES-256-GCM` or `Ed25519`.
+- **Key ID** identifies a specific key object, e.g., `billing/prod/data-key`.
+- **Key version** identifies the generation of key material, e.g., `v4`.
+- **Provider key reference** is the actual resource identifier inside a KMS/HSM; syntax varies by vendor.
+- **Ciphertext format version** versions the data-packaging layout, which can change even if algorithm and key stay constant.
 
-Ví dụ hai khóa `billing/prod/enc:v4` và `billing/prod/enc:v5` có thể cùng thuật toán AES-256-GCM nhưng **vật liệu khóa khác nhau**. Ngược lại, chuyển từ AES-GCM sang một suite khác có thể cần **key mới, định dạng mới và hỗ trợ giải mã lịch sử**, không chỉ tăng số version.
+For instance, `billing/prod/enc:v4` and `billing/prod/enc:v5` may share `AES-256-GCM` while holding **different key material**. Conversely, migrating from AES-GCM to another suite likely requires **new keys, a new format, and historical decryption support**, not just incrementing a version counter.
 
-## 3. Bảng thuật toán cần nhận diện trong Key inventory
+## 3. Algorithm Table for Key Inventory
 
-Một inventory lớn có thể chứa nhiều họ mật mã. Mục tiêu là phân loại **đúng vai trò của khóa**, chứ không đưa mọi thuật toán vào một danh sách không có ngữ cảnh.
+An enterprise inventory spans many cryptographic families. The goal is classifying **each key's exact role**, rather than dumping every algorithm into a context-free list.
 
-| Họ / thuật toán | Loại khóa | Mục đích điển hình | Metadata cần làm rõ |
+| Family / Algorithm | Key Type | Typical Purpose | Metadata to Clarify |
 | --- | --- | --- | --- |
 | **AES-GCM** | Secret symmetric key | AEAD encrypt/decrypt | Key bits, nonce strategy, tag length, AAD policy, usage. |
 | **AES-KW / AES-KWP** | Secret symmetric KEK | Wrap/unwrap key material | Key bits, wrapping format, provider, purpose. |
 | **HMAC-SHA256 / HMAC-SHA384** | Shared secret | MAC generate/verify | MAC hash, key strength, tag-length policy, version. |
 | **RSA-PSS** | RSA private/public pair | Digital sign/verify | Modulus bits, hash, MGF, salt length, key usage. |
-| **RSA-OAEP** | RSA private/public pair | Asymmetric encryption / key transport trong phạm vi cho phép | Modulus bits, OAEP hash, MGF, label policy. |
+| **RSA-OAEP** | RSA private/public pair | Asymmetric encryption / key transport within permitted scope | Modulus bits, OAEP hash, MGF, label policy. |
 | **ECDSA** | EC private/public pair | Digital sign/verify | Named curve, hash, signature encoding, canonical policy. |
 | **Ed25519 / Ed448** | EdDSA private/public pair | Digital sign/verify | Exact variant/profile, key ID, public key format. |
-| **X25519 / X448** | Key-agreement pair | ECDH / DHKEM trong giao thức phù hợp | Curve, ephemeral/static use, protocol/KDF. |
-| **ML-KEM** | Encapsulation/decapsulation keypair | Thiết lập shared secret hậu lượng tử | Parameter set, KEM version, provider, ciphertext format. |
-| **HKDF** | Dẫn xuất từ một secret đầu vào | Derive subkeys | Hash, salt/info/domain separation, source key reference. |
-| **Argon2id / scrypt** | Password hoặc secret có entropy thấp làm input | Password hashing hoặc password-based KDF | Version, memory/time/parallelism, salt, output usage. |
-| **SHA-256 / SHA-3** | **Không có key** khi dùng như hash thuần | Hash dữ liệu, digest, thành phần KDF/signature | Digest algorithm, purpose; không tự biến thành key. |
+| **X25519 / X448** | Key-agreement pair | ECDH / DHKEM in appropriate protocols | Curve, ephemeral/static use, protocol/KDF. |
+| **ML-KEM** | Encapsulation/decapsulation keypair | Post-quantum shared secret establishment | Parameter set, KEM version, provider, ciphertext format. |
+| **HKDF** | Derives from an input secret | Derive subkeys | Hash, salt/info/domain separation, source key reference. |
+| **Argon2id / scrypt** | Password or low-entropy secret as input | Password hashing or password-based KDF | Version, memory/time/parallelism, salt, output usage. |
+| **SHA-256 / SHA-3** | **Keyless** when used as a plain hash | Data hashing, digests, KDF/signature building blocks | Digest algorithm, purpose; does not become a key by itself. |
 
-**Không phải mọi dòng đều là “key algorithm” theo nghĩa chặt.** SHA-256 thuần không cần khóa; HKDF là thuật toán dẫn xuất; Argon2id phục vụ đầu vào password. Các thuật toán này có thể là **metadata của một quy trình tạo/định dạng key**, chứ không nhất thiết là loại vật liệu khóa độc lập trong key inventory.
+**Not every row is a "key algorithm" in the strict sense.** Plain SHA-256 uses no key; HKDF is a derivation algorithm; Argon2id targets password inputs. These algorithms appear as **metadata of a key-creation or data-formatting workflow**, rather than standalone key material types inside the key inventory.
 
-### 3.1. Đối xứng: AES không nói đủ mode
+### 3.1. Symmetric: AES Alone Does Not Specify Mode
 
-Khi dùng AES, inventory nên cho thấy:
+For AES, the inventory should show:
 
-- **Key length** (ví dụ 128 hoặc 256 bit theo chính sách).
-- **Purpose**: data encryption, key wrapping, hoặc một công dụng được duyệt.
-- **Permitted operation**: Encrypt, Decrypt, Wrap, Unwrap; phân quyền theo service/tenant.
-- **Mode / authenticated encryption**: ví dụ GCM, các mode khác theo chuẩn/đặc tả.
-- **Nonce/IV policy**: cơ chế bảo đảm **không lặp nonce với cùng key** khi dùng AES-GCM.
-- **Tag length và AAD**: theo profile đã thống nhất.
+- **Key length** (e.g., 128 or 256 bits per policy).
+- **Purpose**: data encryption, key wrapping, or another approved use.
+- **Permitted operations**: Encrypt, Decrypt, Wrap, Unwrap; scoped by service/tenant.
+- **Mode / authenticated encryption**: e.g., GCM or other standardized/specified modes.
+- **Nonce/IV policy**: mechanism guaranteeing **no nonce reuse under the same key** with AES-GCM.
+- **Tag length and AAD**: per agreed profile.
 - **Key lifecycle**: active for encrypt, decrypt-only, disabled, pending destruction, destroyed.
 
-Ví dụ `AES-256-GCM` có thể dùng nonce **96 bit** và tag **128 bit** trong một profile thông dụng, nhưng inventory phải ghi **policy đang áp dụng** và ciphertext phải cung cấp nonce cần thiết để giải mã. **Không dùng lại nonce trong cùng AES-GCM key**; vi phạm có thể phá hủy cả tính bí mật và tính toàn vẹn.
+For example, `AES-256-GCM` commonly uses a **96-bit** nonce and **128-bit** tag, yet the inventory must explicitly record **the enforced policy** and ciphertexts must supply the nonce required for decryption. **Never reuse a nonce under the same AES-GCM key**; doing so can destroy both confidentiality and integrity.
 
-**Không đánh đồng “AES-256” với việc toàn bộ hệ thống an toàn.** Key bị lộ, nonce bị lặp, AAD không được ràng buộc hoặc IAM quá rộng vẫn là rủi ro.
+**Never equate "AES-256" with whole-system security.** Exposed keys, repeated nonces, unbound AAD, or overly broad IAM remain critical vulnerabilities.
 
-### 3.2. Bất đối xứng: RSA và EC cần tham số bổ sung
+### 3.2. Asymmetric: RSA and EC Require Additional Parameters
 
-Với RSA, metadata thường gồm:
+For RSA, metadata typically includes:
 
 - Modulus size, key usage, public/private nature.
-- **RSA-PSS** hay **RSA-OAEP**; không dùng tên `RSA` làm toàn bộ cipher/signature algorithm.
-- Hash/MGF/salt policy hoặc OAEP parameters.
-- Provider, key encoding/reference, certificate chain nếu phù hợp.
-- Cryptoperiod và chính sách thuật toán mới so với dữ liệu cũ.
+- **RSA-PSS** vs. **RSA-OAEP**; never use bare `RSA` as the complete cipher/signature algorithm.
+- Hash/MGF/salt policies or OAEP parameters.
+- Provider, key encoding/reference, certificate chain where relevant.
+- Cryptoperiod and policies distinguishing new algorithms from legacy data.
 
-Với ECDSA, cần **curve** (ví dụ một named curve được duyệt), hash và **signature encoding**. Dạng ASN.1 DER và raw `r||s` không mặc nhiên tương thích. Hệ thống JWT/JOSE có thể có quy tắc encoding khác API chữ ký Java truyền thống.
+For ECDSA, record **curve** (e.g., an approved named curve), hash, and **signature encoding**. ASN.1 DER and raw `r||s` are not implicitly compatible; JWT/JOSE formats differ in encoding from traditional Java signature APIs.
 
-Với EdDSA, phân biệt `Ed25519`, `Ed448` và các biến thể prehash/context nếu giao thức sử dụng. Không tự gọi `Ed25519` trên dữ liệu đã hash rồi coi như Ed25519ph. Với X25519, mục đích là key agreement, **không phải chữ ký Ed25519**.
+For EdDSA, distinguish `Ed25519`, `Ed448`, and prehash/context variants if used by protocols. Never invoke raw `Ed25519` over prehashed data and treat it as Ed25519ph. For X25519, the purpose is key agreement, **not Ed25519 signatures**.
 
-### 3.3. KEM và hậu lượng tử
+### 3.3. KEM and Post-Quantum Cryptography
 
-Key inventory của hệ thống dùng **KEM** nên ghi:
+A key inventory for systems using **KEM** should record:
 
-- `keyType: kem-keypair` và các quyền `Encapsulate`, `Decapsulate` phù hợp.
-- Thuật toán/parameter set, ví dụ **ML-KEM-768** khi đã được phê duyệt, hoặc **DHKEM** với curve cụ thể.
-- Định dạng public key, private key và encapsulation ciphertext.
-- **KDF/key schedule/AEAD ciphersuite** ở tầng protocol, không chỉ tên KEM.
-- Có phải **hybrid classical + post-quantum** và cách kết hợp theo chuẩn đã chọn.
-- Mục đích, trạng thái, version và dữ liệu lịch sử còn phụ thuộc private decapsulation key.
+- `keyType: kem-keypair` and appropriate `Encapsulate`/`Decapsulate` permissions.
+- Algorithm/parameter set, e.g., **ML-KEM-768** where approved, or **DHKEM** with a specific curve.
+- Public key, private key, and encapsulation ciphertext formats.
+- Protocol-level **KDF/key schedule/AEAD ciphersuite**, not just the KEM name.
+- Whether it is **hybrid classical + post-quantum** and how secrets are combined per standard.
+- Purpose, state, version, and historical data still relying on the private decapsulation key.
 
-Một key `ML-KEM` không tự biểu diễn đầy đủ `HPKE`. Trong một giao thức hybrid, còn cần metadata cho thuật toán cổ điển, thuật toán hậu lượng tử, combiner và chính sách chống downgrade.
+An `ML-KEM` key alone does not completely specify `HPKE`. Hybrid protocols require metadata covering classical algorithm, post-quantum algorithm, combiner, and anti-downgrade rules.
 
-## 4. Algorithm inventory nên chứa những field nào?
+## 4. Which Fields Belong in an Algorithm Inventory?
 
-Không có một schema duy nhất cho mọi KMS, nhưng một bản ghi quản trị thường cần ít nhất các nhóm sau:
+No single schema fits every KMS, yet governance records typically require at least these groups:
 
-| Nhóm | Field gợi ý | Vì sao cần? |
+| Group | Suggested Fields | Why Needed? |
 | --- | --- | --- |
-| **Định danh** | `keyId`, `version`, `provider`, `providerResourceId` | Phân biệt khóa logic và vật liệu thực trong KMS/HSM. |
-| **Thuật toán** | `algorithmFamily`, `keyAlgorithm`, `algorithmSuite`, `parameters` | Biết chính xác loại khóa, ciphersuite và ràng buộc. |
-| **Loại vật liệu** | `keyClass`, `keySizeBits`, `curve`, `origin`, `exportability` | Đánh giá phạm vi bảo vệ và tương thích. |
-| **Mục đích** | `purpose`, `allowedOperations`, `allowedSuites` | Ngăn dùng một key sai mục đích. |
-| **Chủ thể** | `owner`, `service`, `environment`, `tenantScope` | Phân quyền, điều tra và quản lý blast radius. |
-| **Vòng đời** | `createdAt`, `activatedAt`, `rotateBy`, `state`, `destroyAfter` | Đánh giá cryptoperiod và kế hoạch hủy. |
-| **Chính sách** | `policyId`, `policyVersion`, `complianceProfile`, `approvalRef` | Biết khóa đáp ứng chuẩn nào và do ai phê duyệt. |
-| **Phụ thuộc** | `dataReferences`, `envelopeVersions`, `consumerCount`, `backupDependencies` | Tránh hủy hoặc migration gây mất dữ liệu. |
-| **Quan sát** | `lastUsedAt`, `lastOperation`, `findings`, `auditRefs` | Tìm khóa không dùng, bất thường và sai policy. |
+| **Identity** | `keyId`, `version`, `provider`, `providerResourceId` | Separate logical keys from physical material in KMS/HSM. |
+| **Algorithm** | `algorithmFamily`, `keyAlgorithm`, `algorithmSuite`, `parameters` | Capture exact key type, cipher suite, and constraints. |
+| **Material** | `keyClass`, `keySizeBits`, `curve`, `origin`, `exportability` | Evaluate protection boundaries and compatibility. |
+| **Purpose** | `purpose`, `allowedOperations`, `allowedSuites` | Prevent cross-purpose key misuse. |
+| **Ownership** | `owner`, `service`, `environment`, `tenantScope` | Govern permissions, forensics, and blast radius. |
+| **Lifecycle** | `createdAt`, `activatedAt`, `rotateBy`, `state`, `destroyAfter` | Manage cryptoperiods and destruction plans. |
+| **Policy** | `policyId`, `policyVersion`, `complianceProfile`, `approvalRef` | Track applicable standards and approvers. |
+| **Dependencies** | `dataReferences`, `envelopeVersions`, `consumerCount`, `backupDependencies` | Prevent data loss on destruction or migration. |
+| **Observation** | `lastUsedAt`, `lastOperation`, `findings`, `auditRefs` | Spot idle keys, anomalies, and policy violations. |
 
-**Key inventory không phải nơi lưu private key, raw DEK/KEK, seed, password, pepper hoặc session token.** Chỉ lưu **tham chiếu, metadata và bằng chứng** cần cho quản trị. Nếu có public key/chứng chỉ, cân nhắc lưu fingerprint/định danh và vị trí nguồn tin cậy theo chính sách.
+**A key inventory is not a place to store private keys, raw DEKs/KEKs, seeds, passwords, peppers, or session tokens.** Store only **references, metadata, and evidence** needed for governance. For public keys/certificates, consider storing fingerprints/identifiers and trusted source locations per policy.
 
-### 4.1. Tách “declared” và “observed” để tránh tự tin sai
+### 4.1. Separate "Declared" from "Observed" to Avoid False Confidence
 
-Một bản ghi có thể khai báo `allowedSuites: [AES-256-GCM]` nhưng log thực tế cho thấy còn sử dụng AES-CBC ở một service cũ. Inventory nên có hai loại bằng chứng:
+A record might declare `allowedSuites: [AES-256-GCM]`, while live logs reveal an older service still calling AES-CBC. Maintain two evidence tracks:
 
-- **Declared/configured**: KMS metadata, key policy, tài liệu thiết kế, mô tả artifact.
-- **Observed/validated**: kết quả dò cấu hình, telemetry, usage log, test vector hoặc kiểm chứng ứng dụng.
+- **Declared/configured**: KMS metadata, key policies, design docs, artifact descriptions.
+- **Observed/validated**: config scans, telemetry, usage logs, test vectors, or app verification.
 
-Nếu hai nguồn mâu thuẫn, không tự chọn giá trị đẹp hơn; ghi **mismatch finding**, owner và hành động xử lý. Cơ chế inventory hữu ích khi có khả năng phát hiện thực tế **không trùng với dự định**.
+When two sources conflict, never quietly pick the nicer value; raise a **mismatch finding** with an owner and remediation task. An inventory earns its keep when it surfaces gaps where reality **diverges from intent**.
 
-### 4.2. Không lấy tên thuật toán từ input chưa xác thực làm policy
+### 4.2. Never Treat Unauthenticated Input Algorithm Names as Policy
 
-Nếu request gửi:
+If a request sends:
 
 ```json
 {
@@ -173,13 +173,13 @@ Nếu request gửi:
 }
 ```
 
-thì backend không được vì tên `algorithm` trong request mà tự chạy chế độ mới, đặc biệt nếu policy chỉ cho AES-GCM. Metadata từ đối tác/ciphertext **có thể hỗ trợ định tuyến**, nhưng phải được đối chiếu với **algorithm allowlist, key registry, tenant/issuer và format version được xác thực**.
+the backend must never execute a new mode solely because `algorithm` appeared in the request—especially when policy permits only AES-GCM. Partner/ciphertext metadata **can assist routing**, yet must be validated against the **algorithm allowlist, key registry, authenticated tenant/issuer, and format version**.
 
-**Thuật toán phải được chọn từ cấu hình tin cậy**, không phải thương lượng theo sở thích của bên gửi hay cho phép downgrade mà không kiểm tra.
+**Algorithms must be chosen from trusted configuration**, never negotiated at a sender's whim or downgraded without strict checks.
 
-## 5. Mẫu inventory cho khóa AES-GCM trong KMS
+## 5. Sample Inventory for an AES-GCM Key in KMS
 
-Ví dụ YAML sau là **schema minh họa** cho một bản ghi key version; nó **không phải API thực tế** của cloud KMS nào.
+The following YAML is an **illustrative schema** for a key-version record; it is **not a live API** for any cloud KMS.
 
 ```yaml
 keyId: billing/prod/invoice-data-kek
@@ -213,19 +213,19 @@ policyId: key-policy-billing-v2
 dependencyInventoryRef: inv-billing-kek-v4
 ```
 
-Giải thích:
+Explanation:
 
-1. **`keyAlgorithm: AES`** xác định vật liệu khóa.
-2. **`allowedSuites`** cụ thể hóa cách dùng được phép; một key có thể cần policy riêng cho thao tác wrap thay vì AEAD trực tiếp.
-3. **`noncePolicy`** ràng buộc việc sử dụng AES-GCM; không có nghĩa KMS nào cũng tự bảo đảm nonce uniqueness cho ứng dụng.
-4. **`usagePurpose`** nêu khóa bảo vệ DEK trong envelope encryption; không đồng nghĩa trực tiếp mã hóa toàn bộ hóa đơn.
-5. **`providerResourceId`** là tham chiếu tới khóa; không chứa material.
-6. **`state`** ở đây là trạng thái nghiệp vụ do tổ chức định nghĩa, cần mapping sang state thật của KMS.
-7. **`dependencyInventoryRef`** dẫn đến danh sách những ciphertext/wrapped DEK còn phụ thuộc version, đặc biệt quan trọng trước khi destroy.
+1. **`keyAlgorithm: AES`** identifies the key material.
+2. **`allowedSuites`** specifies permitted modes/suites; wrapping keys may require dedicated wrap suites rather than direct AEAD.
+3. **`noncePolicy`** governs AES-GCM usage; not every KMS automatically enforces per-app nonce uniqueness.
+4. **`usagePurpose`** clarifies the key protects DEKs in envelope encryption rather than directly encrypting entire invoices.
+5. **`providerResourceId`** references the key without embedding material.
+6. **`state`** reflects an organizationally defined lifecycle state mapped accurately to native KMS states.
+7. **`dependencyInventoryRef`** links to dependent ciphertexts/wrapped DEKs—critical before destruction.
 
-Nếu KMS dùng cơ chế wrap chuyên dụng, bản ghi tương ứng phải có **allowed wrapping suite đúng thực tế**; không đưa AES-GCM vào metadata chỉ vì key có độ dài 256 bit.
+If the KMS uses a specialized wrap mechanism, record the **actual allowed wrapping suite**; never write AES-GCM into metadata merely because the key is 256 bits long.
 
-### 5.1. Mẫu inventory cho khóa Ed25519
+### 5.1. Sample Inventory for an Ed25519 Key
 
 ```yaml
 keyId: auth/prod/jwt-signing
@@ -249,13 +249,13 @@ previousVersionPolicy: verify-only-while-required
 policyId: signature-policy-v4
 ```
 
-`Verify` có thể được thực hiện ngoài KMS bằng public key đã công bố. `Sign` phải giới hạn cho identity service với quyền tối thiểu; không cho verifier quyền ký chỉ vì nó được phép đọc public key. Bản ghi **không chứa private key**.
+`Verify` can run outside the KMS using published public keys. `Sign` must remain restricted to the identity service with least privilege; never grant `Sign` to a verifier just because it reads the public key. The record **contains no private key**.
 
-Tại tầng JWT, header `alg` và `kid` phải khớp chính sách của issuer/JWKS đáng tin cậy; không được chọn thuật toán từ header chưa xác thực rồi tự mở rộng allowlist.
+At the JWT layer, `alg` and `kid` headers must match trusted issuer/JWKS policy; never trust unverified headers to expand the algorithm allowlist.
 
-### 5.2. Khi nhiều thuật toán đi qua một envelope
+### 5.2. When Multiple Algorithms Span an Envelope
 
-Một bản ghi dữ liệu có thể cần metadata rộng hơn bản ghi key inventory:
+A data record often needs broader metadata than a key inventory record:
 
 ```json
 {
@@ -271,124 +271,124 @@ Một bản ghi dữ liệu có thể cần metadata rộng hơn bản ghi key i
 }
 ```
 
-Các phần trong `<...>` chỉ là placeholder, không phải dữ liệu mã hóa hợp lệ. Một **envelope** mô tả **cách mã hóa dữ liệu cụ thể**; key inventory mô tả **khả năng, chính sách và vòng đời khóa**. Hai nguồn phải liên kết được nhưng không phải cùng một đối tượng.
+Angle-bracket fields are placeholders, not valid ciphertexts. An **envelope** describes **how specific data was encrypted**; the key inventory describes **key capabilities, policies, and lifecycles**. Both must link cleanly, yet remain separate objects.
 
-## 6. Algorithm policy và lựa chọn thuật toán được phép
+## 6. Algorithm Policy and Selecting Approved Algorithms
 
-Tổ chức cần có **algorithm policy** xác định thuật toán/suite được phép cho từng mục đích, môi trường và mức nhạy cảm. Inventory phải trả lời được **những khóa nào không phù hợp với policy hiện tại**.
+Organizations need an **algorithm policy** defining permitted algorithms/suites per purpose, environment, and sensitivity tier. The inventory must reveal **which keys violate current policy**.
 
-Một bảng đánh giá khái niệm:
+Conceptual evaluation table:
 
-| Mục đích | Ví dụ loại suite có thể chấp nhận theo policy | Điều cần tránh hoặc đánh giá riêng |
+| Purpose | Example Acceptable Suite Types | What to Avoid or Assess Separately |
 | --- | --- | --- |
-| Mã hóa dữ liệu có xác thực | AES-GCM theo profile và nonce policy phù hợp | ECB; CBC không có cơ chế xác thực; nonce GCM tái sử dụng. |
-| Key wrapping | AES-KW/KWP hoặc KMS wrapping suite được phê duyệt | Tự ghép mode/padding không có contract. |
-| Chữ ký số | Ed25519, RSA-PSS hoặc ECDSA với tham số đã duyệt | `RSA`/`EC` không rõ padding/hash/curve; thuật toán yếu ngoài policy. |
-| MAC | HMAC-SHA256 hoặc MAC chuẩn phù hợp | `SHA256(secret || message)` tự chế. |
-| Password hashing | Argon2id hoặc password KDF được phê duyệt | SHA-256(password) trực tiếp, HKDF(password) trực tiếp. |
-| Key agreement / KEM | Curve/KEM và key schedule theo protocol phê duyệt | Dùng Ed25519 như X25519; tự nối secret hybrid tùy ý. |
-| KDF cho secret entropy cao | HKDF theo context/domain separation | Dùng cùng derived key cho nhiều mục đích không tách miền. |
+| Authenticated data encryption | AES-GCM with compliant profile and nonce policy | ECB; unauthenticated CBC; reused GCM nonces. |
+| Key wrapping | AES-KW/KWP or approved KMS wrapping suite | Ad-hoc modes/padding lacking a clear contract. |
+| Digital signatures | Ed25519, RSA-PSS, or ECDSA with approved parameters | Bare `RSA`/`EC` lacking padding/hash/curve; deprecated algorithms. |
+| MAC | HMAC-SHA256 or standard MACs | Homemade `SHA256(secret || message)`. |
+| Password hashing | Argon2id or approved password KDF | Direct `SHA-256(password)`, direct `HKDF(password)`. |
+| Key agreement / KEM | Approved curves/KEMs and protocol key schedules | Using Ed25519 as X25519; ad-hoc hybrid secret concatenation. |
+| KDF for high-entropy secrets | HKDF with context/domain separation | Reusing one derived key across unrelated domains. |
 
-Danh sách là **ví dụ về các họ kỹ thuật**, không phải một chứng nhận rằng mọi cấu hình của thuật toán trên đều đạt yêu cầu mọi tổ chức. Hệ thống có thể bị ràng buộc bởi chính sách ngành, chứng nhận FIPS, yêu cầu lưu trữ lâu dài, SDK, HSM hoặc giao thức.
+This list gives **examples of technical families**, not a blanket certification that every configuration satisfies every organization. Systems may face sector rules, FIPS validation requirements, long-term archival demands, or SDK/HSM/protocol constraints.
 
-### 6.1. Chấp nhận có điều kiện và dùng cũ để giải mã
+### 6.1. Conditional Acceptance and Legacy Decryption
 
-Một policy thực tế có thể phân biệt:
+A practical policy distinguishes:
 
-- **Allowed for new operations**: được phép tạo ciphertext/chữ ký mới.
-- **Allowed for legacy read/verify**: chỉ giải mã/xác minh dữ liệu lịch sử trong thời gian chuyển tiếp.
-- **Deprecated**: cần kế hoạch di trú có hạn.
-- **Prohibited**: không được dùng theo policy hiện hành.
-- **Unknown/unverified**: chưa đủ metadata, phải điều tra chứ không tự coi an toàn.
+- **Allowed for new operations**: permitted to generate new ciphertexts/signatures.
+- **Allowed for legacy read/verify**: restricted to reading/verifying historical data during migration windows.
+- **Deprecated**: requires a time-bound migration plan.
+- **Prohibited**: disallowed under current policy.
+- **Unknown/unverified**: insufficient metadata; investigate rather than assuming safety.
 
 ```mermaid
 flowchart TD
-    A["Key inventory record"] --> B["Chuẩn hóa algorithm và params"]
-    B --> C["Xác định purpose, tenant, environment"]
-    C --> D{"Khớp allowlist cho new use?"}
-    D -- Có --> E["Cho phép theo IAM/key state"]
-    D -- Không --> F{"Được legacy-read có điều kiện?"}
-    F -- Có --> G["Chỉ read/verify + migration plan"]
-    F -- Không --> H["Block + finding + owner"]
+    A["Key inventory record"] --> B["Normalize algorithm and params"]
+    B --> C["Identify purpose, tenant, environment"]
+    C --> D{"Matches new-use allowlist?"}
+    D -- Yes --> E["Allow per IAM/key state"]
+    D -- No --> F{"Conditionally allowed for legacy read?"}
+    F -- Yes --> G["Read/verify only + migration plan"]
+    F -- No --> H["Block + finding + owner"]
 ```
 
-**Deprecated không đồng nghĩa đã bị phá mã**, và **legacy read** không phải giấy phép tiếp tục encrypt/sign mới mãi mãi. Cần đánh giá rủi ro thực tế, nghĩa vụ dữ liệu lịch sử và thời hạn hoàn tất migration.
+**Deprecated does not always mean cryptographically broken**, and **legacy read** is not a license to keep encrypting/signing new data indefinitely. Weigh real risk, historical retention needs, and migration deadlines.
 
-### 6.2. FIPS, tiêu chuẩn và provider không thể thay nhau
+### 6.2. FIPS, Standards, and Providers Are Not Interchangeable
 
-Nếu chính sách yêu cầu cryptography được triển khai trong **cryptographic module được xác nhận theo tiêu chuẩn áp dụng**, thì ghi tên `AES-256` vào inventory **không chứng minh** module, cấu hình và chế độ hoạt động đã đạt yêu cầu.
+If policy requires cryptography inside a **validated cryptographic module**, writing `AES-256` in an inventory **does not prove** the module, configuration, and operating mode comply.
 
-Cần kiểm tra **provider/module**, chứng nhận và phạm vi, algorithm implementation, operational mode, cấu hình và những quyền sử dụng thực tế. Một thư viện Java hoặc HSM hỗ trợ thuật toán không mặc nhiên có nghĩa mọi hoạt động của hệ thống đã tuân thủ FIPS.
+You must verify the **provider/module**, validation certificate and scope, algorithm implementation, operational mode, settings, and runtime usage. A Java library or HSM supporting an algorithm does not automatically render every call FIPS-compliant.
 
-Inventory có thể gắn `complianceProfile`, `validationEvidenceRef` và ngày kiểm tra, nhưng không nên lưu tuyên bố chung chung kiểu `fipsCompliant: true` thiếu chứng cứ/ngữ cảnh.
+Inventory records may track `complianceProfile`, `validationEvidenceRef`, and inspection dates, yet should avoid unsubstantiated flags like `fipsCompliant: true` without context and proof.
 
-## 7. Thu thập và chuẩn hóa Algorithm từ nhiều hệ thống
+## 7. Collecting and Normalizing Algorithms Across Systems
 
-Trong doanh nghiệp, inventory có thể lấy metadata từ:
+In enterprises, inventories pull metadata from:
 
-- **Cloud KMS**: loại khóa, key spec, permitted operations, origin, version/rotation, trạng thái, audit.
-- **HSM**: key object attributes, mechanism IDs, exportability, partitions, token/slot identity.
-- **Secret manager**: secret metadata/version; **không tự suy ra** nội dung secret là một khóa AES hay MAC nếu không có bằng chứng.
-- **PKI/CA/certificate stores**: public key algorithm, curve/modulus, signature algorithm, certificate validity/key usage.
-- **Application config/Java**: thuật toán khai báo, transformation, provider, runtime usage.
-- **Ciphertext/envelope metadata**: algorithm suite, key ID/version, format và nonce/tag parameters.
-- **Source control/dependency inventory**: thư viện crypto đang dùng, cấu hình tạo khóa và deprecated APIs.
-- **Audit/telemetry**: các thuật toán được quan sát thực tế trong Encrypt/Decrypt/Sign/Verify/Wrap/Decapsulate.
+- **Cloud KMS**: key types, key specs, permitted operations, origins, versions/rotations, states, audits.
+- **HSM**: key object attributes, mechanism IDs, exportability, partitions, token/slot identities.
+- **Secret manager**: secret metadata/versions; **never guess** a secret is an AES or MAC key without evidence.
+- **PKI/CA & cert stores**: public key algorithms, curves/moduli, signature algorithms, certificate validity/key usage.
+- **Application config / Java**: declared algorithms, transformations, providers, runtime usage.
+- **Ciphertext/envelope metadata**: algorithm suites, key IDs/versions, formats, nonce/tag parameters.
+- **Source control / dependency inventory**: crypto libraries, key-generation code, deprecated APIs.
+- **Audit/telemetry**: algorithms observed during Encrypt/Decrypt/Sign/Verify/Wrap/Decapsulate.
 
-**Không đọc raw private key hoặc xuất secret để “làm inventory”.** Thu thập metadata qua API quản trị có quyền chỉ-đọc và quyền hạn tối thiểu; ghi sự không chắc chắn nếu provider không trả đầy đủ.
+**Never read raw private keys or export secrets to "build an inventory."** Collect metadata through least-privilege read-only management APIs, and flag uncertainty whenever providers withhold details.
 
-### 7.1. Tạo canonical algorithm ID
+### 7.1. Creating Canonical Algorithm IDs
 
-Cùng một thuật toán có thể có nhiều tên theo API:
+The same algorithm often carries different names across APIs:
 
-| Hệ thống / lớp | Biểu diễn ví dụ | Ý nghĩa cần chuẩn hóa |
+| System / Layer | Example Representation | Normalization Requirement |
 | --- | --- | --- |
-| Java JCA | `AES/GCM/NoPadding` | Cipher transformation; chưa mô tả key bits, nonce/tag policy. |
+| Java JCA | `AES/GCM/NoPadding` | Cipher transformation; omits key bits, nonce/tag policy. |
 | Java JCA | `HmacSHA256` | MAC implementation name. |
-| Java JCA | `RSASSA-PSS` | Signature algorithm; còn phải cấu hình các PSS parameters. |
-| Java JCA | `Ed25519` | Chữ ký Ed25519 cụ thể. |
-| JOSE/JWS | `alg: EdDSA` trong các profile hỗ trợ | Header algorithm; còn cần key type/curve và issuer policy. |
-| KMS/HSM | Provider-specific algorithm enum/ID | Phải mapping sang canonical suite có lưu provider ID gốc. |
-| Crypto policy | `AES-256-GCM` | Định danh suite chuẩn hóa theo chính sách nội bộ. |
+| Java JCA | `RSASSA-PSS` | Signature algorithm; still requires PSS parameters. |
+| Java JCA | `Ed25519` | Specific Ed25519 signature algorithm. |
+| JOSE/JWS | `alg: EdDSA` in supported profiles | Header algorithm; also needs key type/curve and issuer policy. |
+| KMS/HSM | Provider-specific algorithm enum/ID | Map to canonical suite while preserving original provider ID. |
+| Crypto policy | `AES-256-GCM` | Canonical suite identifier per internal policy. |
 
-Một inventory tốt giữ **cả tên gốc của provider lẫn tên chuẩn hóa**, cùng bảng mapping có **phiên bản**. Không dùng cách so sánh string không phân biệt hoa/thường hoặc cắt prefix tùy ý để suy ra hai thuật toán tương đương.
+A solid inventory retains **both original provider names and canonical names**, backed by a **versioned mapping table**. Never rely on case-insensitive string matching or arbitrary prefix stripping to equate algorithms.
 
-Ví dụ, một application có thể báo `AES` vì `SecretKey.getAlgorithm()` chỉ trả họ khóa. Đó là **dữ liệu thiếu**, không phải bằng chứng mode là GCM.
+For example, an app might report `AES` because `SecretKey.getAlgorithm()` returns only the key family. That is **incomplete data**, not proof the mode is GCM.
 
-### 7.2. Không tự điền default tham số chưa quan sát
+### 7.2. Never Backfill Unobserved Parameters with Defaults
 
-Nếu không biết padding của một khóa RSA hoặc tag length của bản ghi AES-GCM, inventory nên ghi **UNKNOWN** và tạo finding. Tự điền `SHA-256` hoặc `tag=128` cho đẹp có thể làm đội kiểm toán tin nhầm.
+If RSA padding or an AES-GCM record's tag length is unknown, mark it **UNKNOWN** and open a finding. Filling in `SHA-256` or `tag=128` to tidy up tables can mislead auditors.
 
-Nên lưu `source`, `observedAt`, `confidence` hoặc `evidenceRef` cho mỗi kết luận quan trọng. Khi cấu hình từ KMS khác với code thực tế, đánh dấu **mismatch** để owner xác minh.
+Store `source`, `observedAt`, `confidence`, or `evidenceRef` for key assertions. When KMS configuration disagrees with live code, flag a **mismatch** for the owner to verify.
 
-### 7.3. Theo dõi drift và thay đổi
+### 7.3. Tracking Drift and Changes
 
-Thu thập theo lịch hoặc sự kiện để phát hiện:
+Collect on schedules or events to detect:
 
-- Key mới tạo với thuật toán ngoài allowlist.
-- Provider đổi default, ứng dụng chuyển transformation hoặc SDK update.
-- Quyền `Encrypt`/`Sign` bị mở rộng sang key đang legacy-only.
-- Khóa đã retired nhưng vẫn phát sinh thao tác mới.
-- Phiên bản ciphertext xuất hiện mà decoder cũ không hỗ trợ.
-- Owner/team thay đổi, key không còn người phụ trách.
-- Lần dùng cuối không còn phù hợp với retirement/destruction plan.
+- Newly created keys using algorithms outside the allowlist.
+- Provider default shifts, app transformation changes, or SDK upgrades.
+- `Encrypt`/`Sign` permissions expanded onto legacy-only keys.
+- Retired keys still generating new operations.
+- New ciphertext formats emitted before legacy decoders support them.
+- Owner/team changes leaving keys unowned.
+- Last-used timestamps conflicting with retirement/destruction plans.
 
-Không đồng nhất **không thấy event gần đây** với **key chắc chắn không được dùng**: log có thể thiếu, job chạy hiếm, dữ liệu lưu trữ lạnh hoặc consumer ngoại tuyến.
+Never equate **no recent events** with **key definitively unused**: logs may be incomplete, batch jobs infrequent, cold archives dormant, or consumers offline.
 
-## 8. Ví dụ Java 17: ràng buộc thuật toán với key inventory
+## 8. Java 17 Example: Binding Algorithms to Key Inventory
 
-Java Cryptography Architecture (JCA) có nhiều thuật toán và provider, nên một ứng dụng cần **quy tắc lựa chọn ciphersuite** thay vì dùng trực tiếp string do request cung cấp.
+Because JCA offers many algorithms and providers, applications need **deterministic cipher-suite selection rules** rather than passing request strings directly.
 
-Ví dụ sau chỉ minh họa AES-256-GCM. Nó:
+The example below illustrates AES-256-GCM only. It:
 
-1. Định nghĩa bản ghi **trusted inventory** với key ID, version, purpose, algorithm và suite.
-2. Chỉ cho phép cấu hình `AES/GCM/NoPadding` đúng policy.
-3. Sinh key bằng CSPRNG/provider qua `KeyGenerator` cho demo.
-4. Tạo nonce mới cho thao tác encrypt.
-5. Dùng **AAD** để bảo vệ sự ràng buộc giữa dữ liệu và metadata.
-6. Giải mã với **đúng suite, key/version và AAD**, từ chối khi ciphertext/tag bị sửa.
+1. Defines a **trusted inventory** record with key ID, version, purpose, algorithm, and suite.
+2. Permits only the policy-approved `AES/GCM/NoPadding` configuration.
+3. Generates a key via CSPRNG/`KeyGenerator` for demo execution.
+4. Generates a fresh nonce per encrypt operation.
+5. Uses **AAD** to bind data to trusted metadata.
+6. Decrypts using the **exact suite, key/version, and AAD**, rejecting tampered ciphertexts/tags.
 
-**Production:** thay key sinh trong tiến trình bằng key reference và API/provider KMS/HSM phù hợp. Không xuất key chỉ để lấy tên thuật toán.
+**Production:** replace the in-process generated key with a key reference and appropriate KMS/HSM API/provider. Never export keys merely to inspect algorithm names.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -432,9 +432,9 @@ public final class AlgorithmInventoryDemo {
                 || !"AES".equals(key.getAlgorithm())) {
             throw new SecurityException("Key policy mismatch");
         }
-        // getAlgorithm() chỉ cho biết họ khóa, KHÔNG chứng minh
-        // key size, mode, storage, owner hoặc chính sách KMS.
-        // Metadata phải lấy từ trusted registry/provider.
+        // getAlgorithm() reveals only the key family; it does NOT prove
+        // key size, mode, storage, owner, or KMS policy.
+        // Metadata must come from a trusted registry/provider.
     }
 
     static byte[] aad(KeyMetadata m) {
@@ -449,7 +449,7 @@ public final class AlgorithmInventoryDemo {
         checkPolicy(metadata, key);
 
         byte[] nonce = new byte[12];
-        RNG.nextBytes(nonce); // Demo: nonce 96-bit ngẫu nhiên.
+        RNG.nextBytes(nonce); // Demo: random 96-bit nonce.
 
         Cipher cipher = Cipher.getInstance(TRANSFORMATION);
         cipher.init(Cipher.ENCRYPT_MODE, key,
@@ -466,8 +466,8 @@ public final class AlgorithmInventoryDemo {
     static byte[] decrypt(
         KeyMetadata metadata, SecretKey key, EncryptedRecord data
     ) throws Exception {
-        // Demo dùng cùng metadata. Production cần policy decrypt
-        // riêng cho các version đã RETIRED, không check enabledForEncrypt.
+        // Demo reuses the same metadata. Production needs a separate decrypt
+        // policy for RETIRED versions without checking enabledForEncrypt.
         checkPolicy(metadata, key);
 
         if (!metadata.keyId().equals(data.keyId())
@@ -483,7 +483,7 @@ public final class AlgorithmInventoryDemo {
                 new GCMParameterSpec(128, data.nonce()));
         cipher.updateAAD(aad(metadata));
         return cipher.doFinal(data.ciphertextAndTag());
-        // AEAD tag sai → authentication failure, không nhận plaintext.
+        // Invalid AEAD tag -> authentication failure; plaintext not returned.
     }
 
     public static void main(String[] args) throws Exception {
@@ -507,53 +507,53 @@ public final class AlgorithmInventoryDemo {
 }
 ```
 
-### 8.1. Hạn chế quan trọng của ví dụ
+### 8.1. Important Limitations of the Example
 
-Ví dụ phù hợp cho **minh họa cách ràng buộc algorithm** chứ chưa phải module encryption production:
+The example **illustrates algorithm binding**, not a production encryption module:
 
-- **Nonce AES-GCM:** dùng ngẫu nhiên 96 bit có giới hạn xác suất va chạm; hệ thống khối lượng lớn phải có **nonce strategy và usage bounds** phù hợp, tránh reuse dưới cùng key.
-- **Key size:** `key.getAlgorithm()` không chứng minh key là 256 bit. `getEncoded()` có thể trả `null` cho key non-exportable, nên **không** export key chỉ để đo kích thước. Hãy tin vào nguồn metadata/provisioning đã xác minh.
-- **Encrypt/decrypt policy:** ví dụ tái sử dụng `enabledForEncrypt`, trong production phải tách **EncryptAllowed** và **DecryptLegacyAllowed** vì khóa retired có thể chỉ phục vụ dữ liệu cũ.
-- **Trusted metadata:** bản ghi `KeyMetadata` trong code được tạo nội bộ; production phải được nạp từ **registry/KMS đáng tin cậy**, không parse từ request rồi coi là sự thật.
-- **AAD serialization:** chuỗi `v1|...` chỉ phục vụ demo. Nếu metadata có ký tự `|` hoặc giá trị tự do, cần encoding không mơ hồ (length-prefix/canonical format) và format version rõ ràng.
-- **Nonce storage/validation:** nonce phải đi cùng ciphertext; AEAD tag phải được kiểm tra trước khi dùng plaintext.
-- **Resource safety:** cần giới hạn kích thước payload, xử lý lỗi, tránh log plaintext/secret, kiểm tra concurrency và provider.
-- **KMS/HSM:** thuật toán trong key policy và phép toán thực tế có thể thuộc API khác JCA; cần adapter được kiểm thử.
-- **Rotation:** ví dụ chỉ có v4; phiên bản thật cần giải mã dữ liệu v3 theo policy và kế hoạch rewrap/reencrypt.
+- **AES-GCM nonces:** random 96-bit nonces carry probabilistic collision bounds; high-volume systems need appropriate **nonce strategies and usage bounds** to avoid reuse under one key.
+- **Key size:** `key.getAlgorithm()` does not prove a key is 256 bits. `getEncoded()` may return `null` on non-exportable keys, so **never** export keys just to measure length. Trust verified provisioning metadata.
+- **Encrypt/decrypt policy:** the demo reuses `enabledForEncrypt`; production must separate `EncryptAllowed` from `DecryptLegacyAllowed` because retired keys still decrypt legacy records.
+- **Trusted metadata:** `KeyMetadata` is constructed internally here; production must load it from a **trusted registry/KMS**, never trust values parsed from requests.
+- **AAD serialization:** `v1|...` is purely for illustration. If metadata can contain `|` or free-form values, use unambiguous encoding (length-prefixed/canonical) and explicit format versioning.
+- **Nonce storage/validation:** nonces must travel with ciphertexts; AEAD tags must be verified prior to using plaintext.
+- **Resource safety:** bound payload sizes, handle errors cleanly, never log plaintext/secrets, and verify concurrency and provider behavior.
+- **KMS/HSM:** KMS key policies and provider operations may live outside JCA; build tested adapters.
+- **Rotation:** this demo shows only v4; real systems must decrypt v3 data per policy and support rewrap/re-encrypt plans.
 
-### 8.2. Vì sao không dùng algorithm từ payload?
+### 8.2. Why Never Take the Algorithm from the Payload?
 
-Mẫu sai:
+Bad pattern:
 
 ```java
-// KHÔNG LÀM: request tự quyết định transformation.
+// DO NOT DO THIS: request dictates transformation.
 Cipher cipher = Cipher.getInstance(request.algorithm());
 cipher.init(Cipher.DECRYPT_MODE, key);
 ```
 
-Đầu vào không đáng tin cậy có thể yêu cầu chế độ không nằm trong policy, làm luồng giải mã không khớp, mở đường downgrade hoặc xử lý thiếu AEAD authentication. Thiết kế tốt chọn suite từ **allowlist đã cấu hình và mapping key/version tin cậy**, rồi so khớp envelope metadata đã ràng buộc.
+Untrusted input can specify unapproved modes, mismatch decryption flows, invite downgrade attacks, or bypass AEAD authentication. Good designs select suites from a **configured allowlist and trusted key/version mapping**, then validate bound envelope metadata against them.
 
-## 9. KMS/HSM, IAM và kiểm toán algorithm
+## 9. KMS/HSM, IAM, and Algorithm Auditing
 
-KMS/HSM không chỉ giữ secret mà còn có thể giới hạn **loại key và loại thao tác**. Tuy nhiên, không phải provider nào cũng cung cấp cùng tập thuật toán hoặc tham số, và một quyền API không tự đảm bảo mọi metadata ở tầng ứng dụng là đúng.
+A KMS/HSM both stores secrets and restricts **key types and operations**. However, providers vary in supported algorithms/parameters, and an API permission does not ensure app-layer metadata is accurate.
 
-### 9.1. Phân quyền theo key purpose và operation
+### 9.1. Permissions by Key Purpose and Operation
 
-| Vai trò | Quyền phù hợp | Không nên có mặc định |
+| Role | Appropriate Permissions | Should Not Hold by Default |
 | --- | --- | --- |
-| **Key creator / provisioning service** | Tạo khóa với thuật toán trong policy và môi trường cho phép | Tạo mọi thuật toán, cấp quyền cho mình không cần phê duyệt. |
-| **Encrypt service** | `Encrypt`/`Wrap` đúng key/tenant/suite | `Decrypt` mọi tài nguyên, `Sign`, export private key. |
-| **Decrypt service** | `Decrypt`/`Unwrap` đúng tài nguyên được phép | Tự đổi algorithm allowlist hoặc key policy. |
-| **Signing service** | `Sign` trên private signing key của mục đích cụ thể | Tùy ý thay JWKS hoặc revoke tin cậy. |
-| **Verifier** | Đọc public key/JWKS đáng tin cậy, thực thi verify | Private key hoặc quyền ký. |
-| **Security/key admin** | Duyệt thuật toán, tạo/rotate/disable theo quy trình | Tự ý đọc dữ liệu nghiệp vụ và cấp grant ngoài policy. |
-| **Auditor** | Đọc metadata, findings, usage và change history | Xuất key material hoặc thay policy. |
+| **Key creator / provisioning service** | Create keys using policy-approved algorithms and environments | Create any algorithm, or self-grant permissions unapproved. |
+| **Encrypt service** | `Encrypt`/`Wrap` on exact key/tenant/suite | Blanket `Decrypt`, `Sign`, private key export. |
+| **Decrypt service** | `Decrypt`/`Unwrap` on authorized resources | Alter algorithm allowlists or key policies. |
+| **Signing service** | `Sign` on purpose-specific private signing key | Arbitrarily alter JWKS or revoke trust. |
+| **Verifier** | Read trusted public keys/JWKS, execute verify | Private keys or signing rights. |
+| **Security/key admin** | Approve algorithms, create/rotate/disable per workflow | Read business plaintext or grant outside policy. |
+| **Auditor** | Read metadata, findings, usage, and change history | Export key material or alter policies. |
 
-**Mục đích khóa phải ràng buộc với IAM và operation**, không chỉ một field mô tả. Ví dụ private signing key trong HSM không thể xuất vẫn có thể bị lạm dụng nếu danh tính có quyền `Sign` quá rộng hoặc nội dung cần ký không được kiểm soát.
+**Key purpose must bind to IAM and operations**, not sit as a descriptive text field. For example, a non-exportable private signing key in an HSM can still be abused if an identity holds overly broad `Sign` rights or signed payloads go unchecked.
 
-### 9.2. Các trường audit quan trọng
+### 9.2. Essential Audit Fields
 
-Một event sử dụng hoặc thay đổi thuật toán nên ghi:
+An algorithm usage or change event should record:
 
 ```yaml
 event: crypto.operation
@@ -568,84 +568,84 @@ result: success
 request_id: req-0412
 ```
 
-Đây là **mẫu schema**, không phải log mặc định của nhà cung cấp.
+This is a **sample schema**, not a universal vendor default log format.
 
-Không đưa vào audit: plaintext, raw DEK/KEK, signing private key, shared secret, token đầy đủ, dữ liệu nhạy cảm hoặc các bản sao key material. Chỉ ghi metadata đủ điều tra, kèm giới hạn retention và quyền đọc log.
+Exclude from audits: plaintext, raw DEKs/KEKs, private signing keys, shared secrets, full tokens, sensitive payloads, or key material copies. Log only metadata sufficient for investigation, with strict retention and log access controls.
 
-### 9.3. Các cảnh báo hữu ích
+### 9.3. Useful Alerts
 
-- Tạo key với **algorithm outside allowlist**.
-- Khóa production không có **owner, purpose, key bits/curve** hoặc thiếu nguồn metadata tin cậy.
-- Key `RETIRE_FOR_NEW_USE` nhưng vẫn có `Encrypt`/`Sign` mới.
-- Dùng KMS key/certificate có thuật toán không khớp ứng dụng.
-- Verifier nhận JWT `alg` hoặc `kid` ngoài issuer/keyset được duyệt.
-- Envelope chứa format/suite không khớp key version.
-- Nonce reuse indicator hoặc tăng AEAD authentication failure.
-- Key sắp hết cryptoperiod hoặc provider có thông báo ngừng hỗ trợ algorithm.
-- Bản ghi tồn tại nhưng không xác định được **ciphertext dependencies**.
+- Key created with an **algorithm outside the allowlist**.
+- Production key lacking **owner, purpose, key bits/curve**, or trusted metadata source.
+- Key in `RETIRE_FOR_NEW_USE` receiving new `Encrypt`/`Sign` calls.
+- Mismatch between KMS key/certificate algorithm and application expectations.
+- Verifier receiving JWT `alg` or `kid` outside approved issuer/keysets.
+- Envelope format/suite mismatched with key version.
+- Nonce reuse indicators or spikes in AEAD authentication failures.
+- Keys nearing cryptoperiod expiration or provider algorithm deprecation notices.
+- Active key records lacking identified **ciphertext dependencies**.
 
-## 10. Algorithm và key lifecycle
+## 10. Algorithm and Key Lifecycle
 
-Ở từng giai đoạn, metadata thuật toán phải phục vụ một quyết định cụ thể.
+At every stage, algorithm metadata must drive concrete decisions.
 
-| Giai đoạn | Cần làm với algorithm inventory |
+| Stage | Required Actions for Algorithm Inventory |
 | --- | --- |
-| **Generate** | Chọn thuật toán, key type/size/curve, provider và entropy theo policy. |
-| **Register / provision** | Gắn key ID, version, purpose, allowed suites và owner. |
-| **Store / protect** | Xác định exportability, HSM/KMS boundary, wrap/encrypt policy. |
-| **Use** | Kiểm soát operation đúng thuật toán, key state và context; ghi audit. |
-| **Rotate** | Thay vật liệu khóa theo cryptoperiod, duy trì metadata version. |
-| **Migrate algorithm** | Tạo suite/key/format mới, chuyển bên gửi và dữ liệu cũ có kiểm chứng. |
-| **Disable / revoke** | Chặn thao tác hoặc thay trust; giữ khả năng lịch sử theo policy. |
-| **Destroy** | Kiểm kê ciphertext/backup/DEK/chữ ký còn phụ thuộc, xác nhận phạm vi hủy. |
+| **Generate** | Select algorithm, key type/size/curve, provider, and entropy per policy. |
+| **Register / provision** | Attach key ID, version, purpose, allowed suites, and owner. |
+| **Store / protect** | Define exportability, HSM/KMS boundary, and wrap/encrypt policies. |
+| **Use** | Enforce algorithm, key state, and context per operation; log audits. |
+| **Rotate** | Replace key material on cryptoperiod while preserving version metadata. |
+| **Migrate algorithm** | Provision new suite/key/format, transition senders and legacy data with verification. |
+| **Disable / revoke** | Block operations or revoke trust; preserve historical paths per policy. |
+| **Destroy** | Inventory dependent ciphertexts/backups/DEKs/signatures; verify destruction scope. |
 
-### 10.1. Rotation cùng thuật toán
+### 10.1. Rotation Under the Same Algorithm
 
-Ví dụ `AES-256-GCM v3 → AES-256-GCM v4`:
+Example: `AES-256-GCM v3 → AES-256-GCM v4`:
 
-- **Thuật toán giữ nguyên**, vật liệu key thay đổi.
-- Bản ghi mới dùng v4.
-- Bản ghi cũ có thể còn cần v3 để decrypt/unwrap.
-- Có thể rewrap DEK sang v4 hoặc re-encrypt tùy kiến trúc, không tự động xảy ra khi đổi alias.
-- KMS/HSM policy và audit phải phản ánh version mới và quyền của version cũ.
+- **Algorithm stays the same**, key material changes.
+- New records use v4.
+- Old records may still require v3 to decrypt/unwrap.
+- DEKs may be rewrapped under v4 or re-encrypted depending on architecture—never assuming an alias update migrates data automatically.
+- KMS/HSM policies and audits must reflect both the new version and legacy permissions.
 
-### 10.2. Algorithm migration
+### 10.2. Algorithm Migration
 
-Ví dụ một hệ thống cũ đang dùng **AES-CBC không xác thực** và cần chuyển dữ liệu mới sang **AES-GCM**:
+Suppose a legacy system uses **unauthenticated AES-CBC** and needs new data moved to **AES-GCM**:
 
-1. Khảo sát bản ghi cũ: key ID/version, IV, padding, nội dung, khả năng phát hiện sửa đổi.
-2. Đánh giá rủi ro khi **giải mã dữ liệu cũ không có xác thực toàn vẹn**, không tự cho rằng dữ liệu cũ đã không bị can thiệp.
-3. Tạo key mới và định dạng **AES-GCM** đã được phê duyệt, kèm nonce policy, tag length và AAD.
-4. Chuyển luồng encrypt mới sang suite mới; **không cho client tự lựa chọn CBC** khi gửi dữ liệu mới.
-5. Migration dữ liệu cũ qua đường có quyền, xác minh nghiệp vụ, mã hóa lại bằng suite mới.
-6. Đối chiếu data counts, checksum/ngữ cảnh, restore test và yêu cầu backup.
-7. Hạn chế/deprecate CBC decrypt legacy sau khi hết phụ thuộc.
-8. Chỉ destroy key cũ khi retention, rollback/DR và kiểm toán đã được xử lý.
+1. Survey legacy records: key IDs/versions, IVs, padding, contents, tamper-detection gaps.
+2. Assess risks of **decrypting unauthenticated legacy data**; never assume old ciphertexts were untampered.
+3. Provision new keys and an approved **AES-GCM** format with explicit nonce policy, tag length, and AAD.
+4. Cut over new encryption flows to the new suite; **forbid clients from selecting CBC** on new writes.
+5. Migrate historical data via authorized pipelines, validate business records, and re-encrypt under the new suite.
+6. Reconcile record counts, checksums/context, restore tests, and backup coverage.
+7. Restrict/deprecate legacy CBC decryption once dependencies clear.
+8. Destroy old keys only after retention, rollback/DR, and audits are resolved.
 
-**Algorithm migration không đơn giản là đổi string `algorithm` trong metadata**: ciphertext có mode, padding, tag/nonce và tính chất bảo mật riêng.
+**Algorithm migration is never just changing an `algorithm` string in metadata**: ciphertexts embed specific modes, padding, tags/nonces, and security guarantees.
 
-### 10.3. Chuyển chữ ký số hoặc KEM
+### 10.3. Migrating Digital Signatures or KEMs
 
-Với **RSA-PSS → Ed25519** hoặc **một KEM cổ điển → ML-KEM/hybrid**, migration còn cần:
+For **RSA-PSS → Ed25519** or **classical KEM → ML-KEM/hybrid**, migration also requires:
 
-- Kiểm tra khả năng của tất cả **signer/verifier** hoặc **encapsulator/decapsulator**.
-- Xác thực trust anchor, public key distribution, JWKS/certificate formats và cache.
-- Giao thức ràng buộc thuật toán, key type và version để tránh downgrade.
-- Cửa sổ hỗ trợ xác minh **chữ ký lịch sử** hoặc giải mã **ciphertext lịch sử**.
-- Kế hoạch xử lý khi một phần client/đối tác chưa hỗ trợ suite mới.
-- Đánh giá tiêu chuẩn, chứng nhận và hiệu năng của provider/HSM.
+- Checking capabilities of all **signers/verifiers** or **encapsulators/decapsulators**.
+- Validating trust anchors, public key distribution, JWKS/certificate formats, and caching.
+- Protocol binding of algorithm, key type, and version to defeat downgrade attacks.
+- Transition windows supporting **historical signature verification** or **historical ciphertext decryption**.
+- Handling clients or partners not yet supporting the new suite.
+- Evaluating standards compliance, certifications, and HSM/provider performance.
 
-Nếu chỉ chuyển private signing key sang Ed25519 nhưng verifier cũ không hỗ trợ EdDSA, chữ ký mới sẽ bị từ chối. Nếu hủy private KEM key cũ quá sớm, bản ghi cũ có thể không còn decapsulate được.
+Switching a private signing key to Ed25519 while old verifiers lack EdDSA support will cause new signatures to fail verification. Destroying old private KEM keys prematurely can make historical records un-decapsulatable.
 
-## 11. Ví dụ thuật toán và encryption envelope
+## 11. Algorithm and Encryption Envelope Example
 
-Một kiến trúc envelope encryption thường có:
+A typical envelope encryption flow includes:
 
 ```mermaid
 flowchart TD
-    C["Dữ liệu cần bảo vệ"] --> D["DEK ngẫu nhiên + AEAD suite"]
+    C["Data to protect"] --> D["Random DEK + AEAD suite"]
     D --> CT["Ciphertext + nonce + tag"]
-    K["KEK trong KMS/HSM"] --> W["Wrap DEK qua suite được duyệt"]
+    K["KEK in KMS/HSM"] --> W["Wrap DEK via approved suite"]
     D --> W
     W --> WD["Wrapped DEK + key version"]
     WD --> ENV["Envelope metadata"]
@@ -653,121 +653,121 @@ flowchart TD
     INV["Key inventory: key ID/version, algorithm/usage"] --> ENV
 ```
 
-**Điểm đáng ghi vào inventory:**
+**Key points to track in inventory:**
 
-- **DEK:** mã hóa nội dung, thường là symmetric AES key; chứa key ID/format và mode theo thiết kế.
-- **KEK:** bảo vệ DEK, thuật toán wrap/unwrap có thể khác thuật toán mã hóa nội dung.
-- **Ciphertext:** lưu nonce/AAD/tag/suite và reference tới key version.
-- **KMS key:** được cấp quyền Encrypt/Decrypt/Wrap/Unwrap theo provider.
-- **Backup/DR:** phải khôi phục được cả ciphertext, wrapped DEK và key version còn hoạt động.
+- **DEK:** encrypts content, typically symmetric AES; tracks key ID/format and mode per design.
+- **KEK:** protects DEKs; wrapping/unwrapping algorithm may differ from content encryption.
+- **Ciphertext:** stores nonce/AAD/tag/suite and key version reference.
+- **KMS key:** granted Encrypt/Decrypt/Wrap/Unwrap per provider.
+- **Backup/DR:** must retain ability to restore ciphertexts, wrapped DEKs, and active/legacy key versions together.
 
-**Đừng ghi `algorithm: AES-256` cho cả DEK và KEK rồi bỏ qua việc chúng dùng các operation khác nhau.** Một inventory cần thể hiện đủ để phát hiện key-misuse, lập kế hoạch rewrap hoặc re-encrypt và tính blast radius nếu key bị compromise.
+**Never record `algorithm: AES-256` for both DEK and KEK while ignoring that they execute distinct operations.** The inventory must capture enough detail to catch key misuse, plan rewraps or re-encrypts, and calculate blast radius upon compromise.
 
-## 12. Case study: rà soát Key inventory trước crypto-agility
+## 12. Case Study: Reviewing Key Inventory Before Crypto-Agility
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Công ty có ba dịch vụ:
+A company operates three services:
 
-- `billing-api` mã hóa hóa đơn bằng AES-GCM, DEK được KMS bao bọc.
-- `auth-service` ký JWT bằng RSA-PSS và công bố public key qua JWKS.
-- `device-gateway` có ứng dụng cũ dùng RSA-OAEP để bảo vệ khóa phiên của thiết bị.
+- `billing-api` encrypts invoices with AES-GCM, DEKs wrapped by KMS.
+- `auth-service` signs JWTs with RSA-PSS and publishes public keys via JWKS.
+- `device-gateway` runs a legacy app using RSA-OAEP to protect device session keys.
 
-Báo cáo inventory ban đầu:
+Initial inventory report:
 
-| Key ID | Algorithm khai báo | Purpose khai báo | Vấn đề |
+| Key ID | Declared Algorithm | Declared Purpose | Issue |
 | --- | --- | --- | --- |
-| `billing/prod/kek` | AES | encrypt | Không rõ wrap mode, key bits và các version cũ. |
-| `auth/prod/jwt-sign` | RSA | sign | Không rõ RSA-PSS hash, MGF, modulus, JWKS/`kid`. |
-| `gateway/prod/legacy-key` | RSA | decrypt | Không rõ OAEP params, thiết bị còn phụ thuộc và backup. |
+| `billing/prod/kek` | AES | encrypt | Unclear wrap mode, key bits, and old versions. |
+| `auth/prod/jwt-sign` | RSA | sign | Unclear RSA-PSS hash, MGF, modulus, JWKS/`kid`. |
+| `gateway/prod/legacy-key` | RSA | decrypt | Unclear OAEP params, dependent devices, and backups. |
 
-**Chỉ nhìn ba dòng này chưa thể chứng minh hệ thống đáp ứng policy** hoặc lên kế hoạch hủy key cũ.
+**These three rows alone cannot prove policy compliance** or guide safe retirement of old keys.
 
-### 12.2. Inventory cải thiện
+### 12.2. Improved Inventory
 
-Sau khi thu thập KMS metadata, application config, ciphertext format và verifier policy:
+After collecting KMS metadata, app configs, ciphertext formats, and verifier policies:
 
-| Key/version | Key algorithm + params | Allowed operation/suite | Dependency |
+| Key / Version | Key Algorithm + Params | Allowed Operation / Suite | Dependencies |
 | --- | --- | --- | --- |
-| `billing/prod/kek:v4` | AES-256 | Wrap/Unwrap bằng suite provider phê duyệt | Wrapped DEK live + backup theo version. |
-| `auth/prod/jwt-sign:v6` | RSA keypair, modulus và PSS params theo hồ sơ | Sign JWT bằng suite RSA-PSS đã phê duyệt; verify qua JWKS | Access tokens chưa hết hạn, ứng dụng verifier. |
-| `gateway/prod/legacy-key:v2` | RSA keypair, OAEP params theo thiết bị | Decrypt legacy-only | Thiết bị offline và archive cũ. |
+| `billing/prod/kek:v4` | AES-256 | Wrap/Unwrap using provider-approved suite | Live wrapped DEKs + backups per version. |
+| `auth/prod/jwt-sign:v6` | RSA keypair, modulus and PSS params per profile | Sign JWT with approved RSA-PSS suite; verify via JWKS | Unexpired access tokens, verifier apps. |
+| `gateway/prod/legacy-key:v2` | RSA keypair, device-specific OAEP params | Legacy-only Decrypt | Offline devices and historical archives. |
 
-Từ inventory này, đội kỹ thuật có thể:
+With this inventory, engineering can:
 
-1. Xác định khóa nào cần **algorithm/parameter review**.
-2. Giao owner và thời hạn xử lý cho thuật toán thiếu thông số.
-3. Đóng quyền **encrypt mới** với phiên bản legacy khi có kế hoạch.
-4. Lập thử nghiệm hỗ trợ algorithm mới trên consumer/verifier.
-5. Giữ decryption/verification cũ trong thời gian hợp lệ, tránh mất dữ liệu.
-6. Đối chiếu backup và trạng thái KMS trước khi lên lịch destroy.
-7. Ghi findings và kết quả remediation để audit.
+1. Identify keys requiring **algorithm/parameter review**.
+2. Assign owners and deadlines for under-specified algorithms.
+3. Close **new encryption** privileges on legacy versions per schedule.
+4. Test new-algorithm support across consumers/verifiers.
+5. Maintain legacy decryption/verification for required retention windows without data loss.
+6. Reconcile backups and KMS state before scheduling destruction.
+7. Document findings and remediation outcomes for audits.
 
-### 12.3. Sai lầm có thể xảy ra
+### 12.3. Pitfall to Avoid
 
-Giả sử đội kỹ thuật chỉ đổi `algorithm=RSA` thành `algorithm=Ed25519` cho key cũ trong database inventory. **Không có gì về key material thật thay đổi**: RSA public/private key không biến thành Ed25519. Verifier sẽ dùng sai thuật toán; key registry và chữ ký lịch sử mất tương thích.
+Suppose the team simply edits `algorithm=RSA` to `algorithm=Ed25519` on an existing key row in the inventory database. **Nothing changes in the actual key material**: an RSA keypair does not turn into Ed25519. Verifiers will apply the wrong algorithm, breaking the registry and historical signatures.
 
-Tương tự, đổi tên `AES-CBC` thành `AES-GCM` trên ciphertext không tạo ra authentication tag hay nonce policy đúng. Crypto agility đòi hỏi **phát hành vật liệu/định dạng mới và migration có kiểm chứng**, không phải chỉnh metadata cho đẹp.
+Likewise, renaming `AES-CBC` to `AES-GCM` on stored metadata does not conjure authentication tags or proper nonces. True crypto agility requires **generating new key material/formats and executing verified migrations**, not cosmetic metadata edits.
 
-## 13. Các lỗi thường gặp khi quản lý Algorithm
+## 13. Common Mistakes When Managing Algorithms
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ lưu `algorithm: AES` | Không biết mode/padding/tag/nonce. | Lưu key type và suite/params riêng. |
-| Chỉ lưu `RSA` | Dùng sai padding/hash hoặc operation. | Xác định RSA-PSS, RSA-OAEP, modulus và params. |
-| Đổi tên thuật toán trong inventory để “nâng cấp” | Không đổi key material/ciphertext thật. | Migration có key, format, runtime tests. |
-| Nhầm `Ed25519` với `X25519` | Sai vai trò chữ ký/thỏa thuận khóa. | Phân loại theo key purpose và algorithm. |
-| Lấy `Cipher.getInstance("AES")` mặc định | Có thể chọn mode không được phê duyệt. | Dùng transformation tường minh và allowlist. |
-| Tin `alg` từ JWT hoặc request | Algorithm confusion và downgrade. | Bind issuer/key type/alg với trusted config. |
-| Chỉ quản lý thuật toán mới, bỏ dữ liệu cũ | Destroy key làm mất decrypt/verify lịch sử. | Mapping version → ciphertext/backup/consumer. |
-| Coi key size lớn luôn đồng nghĩa an toàn | Mode, nonce, key custody và IAM vẫn có thể sai. | Đánh giá cả suite và operational controls. |
-| Tự điền default cho field UNKNOWN | Inventory báo sai tuân thủ. | Lưu unknown/finding và nguồn bằng chứng. |
-| Không theo dõi provider/SDK support | Migration thất bại trên hệ thống cũ. | Compatibility matrix và integration tests. |
-| Coi KMS hỗ trợ AES là hỗ trợ mọi AES mode | API/provider có giới hạn khác nhau. | Kiểm tra key spec, permissions và algorithm enum. |
-| Ghi raw private key vào inventory | Tăng bề mặt rò rỉ secret. | Chỉ lưu reference/metadata và hạn chế truy cập. |
-| Dùng DEK như HMAC secret hoặc signing key | Trộn mục đích, mở rộng ảnh hưởng compromise. | Phân tách key purpose, derivation đúng domain. |
-| Cho verifier quyền `Sign` | Vi phạm nguyên tắc đặc quyền tối thiểu. | Chỉ public key/verify theo trust policy. |
-| Lưu `fipsCompliant=true` thiếu bằng chứng | Tuyên bố tuân thủ không kiểm chứng được. | Lưu module/provider/profile và evidence. |
+| Storing only `algorithm: AES` | Mode, padding, tag, and nonce remain unknown. | Store key type and suite/params separately. |
+| Storing only `RSA` | Wrong padding/hash or wrong operation. | Specify RSA-PSS, RSA-OAEP, modulus, and params. |
+| Editing algorithm string in inventory to "upgrade" | Actual key material/ciphertexts stay unchanged. | Perform real migration with keys, formats, runtime tests. |
+| Confusing `Ed25519` with `X25519` | Mixes signing and key agreement roles. | Classify explicitly by key purpose and algorithm. |
+| Using default `Cipher.getInstance("AES")` | May pick unapproved mode/padding. | Use explicit transformations and allowlists. |
+| Trusting `alg` from JWTs or requests | Algorithm confusion and downgrade attacks. | Bind issuer/key type/alg to trusted configs. |
+| Tracking only new algorithms, ignoring legacy data | Key destruction breaks historical decrypt/verify. | Map versions → ciphertexts/backups/consumers. |
+| Assuming larger key size always equals secure | Mode, nonce, custody, and IAM can still fail. | Evaluate entire suite and operational controls. |
+| Backfilling UNKNOWN fields with defaults | Inventory falsely reports compliance. | Keep unknown/findings alongside evidence sources. |
+| Ignoring provider/SDK compatibility | Migrations fail on legacy systems. | Build compatibility matrices and integration tests. |
+| Assuming AES support in KMS means all modes | APIs and providers vary in support. | Verify key specs, permissions, and algorithm enums. |
+| Storing raw private keys in inventory | Expands secret leakage surface. | Store only references/metadata with strict access control. |
+| Reusing a DEK as an HMAC secret or signing key | Mixes purposes; widens compromise impact. | Separate keys by purpose with proper domain derivation. |
+| Granting verifiers `Sign` access | Violates least privilege. | Share only public keys/verify under trust policy. |
+| Setting `fipsCompliant=true` without proof | Unverifiable compliance claims. | Track module/provider/profile and validation evidence. |
 
-## 14. Ma trận kiểm thử và kiểm tra inventory
+## 14. Inventory Testing and Verification Matrix
 
-| Nhóm | Tình huống | Kỳ vọng |
+| Category | Scenario | Expected Outcome |
 | --- | --- | --- |
-| **Required fields** | Key thiếu algorithm/purpose/owner | Gắn finding, không mặc định compliant. |
-| **Normalization** | JCA/KMS dùng tên khác cho cùng suite | Mapping chuẩn hóa có evidence và version. |
-| **Wrong operation** | Dùng signing key để decrypt | Chặn theo key type/purpose/IAM. |
-| **Wrong mode** | AES key dùng ECB hoặc CBC ngoài allowlist | Chặn new use. |
-| **AEAD parameters** | GCM nonce bị tái sử dụng/length sai | Theo dõi và từ chối theo policy; không cho reuse. |
-| **RSA parameters** | RSA-PSS hash/MGF/salt không khớp | Verify fail hoặc bị từ chối trước khi dùng. |
-| **Curve/type mismatch** | Ed25519 key bị dùng như X25519 | Từ chối. |
-| **Header confusion** | JWT yêu cầu `alg=none` hoặc khác allowlist | Từ chối, không dùng request điều khiển policy. |
-| **Key version** | Ciphertext v3 được thử bằng key v4 | Chọn đúng version, không thử hàng loạt thiếu kiểm soát. |
-| **Legacy decrypt** | Key retired vẫn cần đọc archive | Chỉ decrypt/verify theo policy, không new encrypt/sign. |
-| **Algorithm migration** | Chuyển CBC → GCM | Có nonce/tag/AAD, format version, migration và restore tests. |
-| **Provider mismatch** | KMS/HSM không hỗ trợ suite dự kiến | Phát hiện trước cutover, không fallback âm thầm. |
-| **Unknown metadata** | Thiếu padding hoặc curve | Không bịa default; tạo finding và owner. |
-| **Inventory freshness** | Key policy đổi ngoài quy trình | Detect drift, audit, cảnh báo. |
-| **Crypto-erasure** | Destroy KEK còn wrapped DEK trong backup | Chặn destruction, kiểm kê và restore-test. |
-| **Signing compromise** | Private key bị lộ nhưng verifier vẫn tin public key | Xử lý revocation/trust, không chỉ rotate. |
-| **Exportability** | Key non-exportable được yêu cầu dump để kiểm kê | Từ chối; dùng metadata provider. |
+| **Required fields** | Key lacks algorithm/purpose/owner | Raise finding; never default to compliant. |
+| **Normalization** | JCA/KMS use different names for the same suite | Versioned canonical mapping with evidence. |
+| **Wrong operation** | Signing key used to decrypt | Blocked by key type/purpose/IAM. |
+| **Wrong mode** | AES key used in ECB or disallowed CBC | Block new usage. |
+| **AEAD parameters** | GCM nonce reused or wrong length | Monitored and rejected per policy; forbid reuse. |
+| **RSA parameters** | RSA-PSS hash/MGF/salt mismatch | Verification fails or blocked prior to use. |
+| **Curve/type mismatch** | Ed25519 key used as X25519 | Rejected. |
+| **Header confusion** | JWT requests `alg=none` or non-allowlisted alg | Rejected; requests never control policy. |
+| **Key version** | Ciphertext v3 decrypted using key v4 | Resolve exact version; avoid blind trial decryption. |
+| **Legacy decrypt** | Retired key still needed to read archives | Decrypt/verify only per policy; block new encrypt/sign. |
+| **Algorithm migration** | Migrating CBC → GCM | Explicit nonce/tag/AAD, format version, migration & restore tests. |
+| **Provider mismatch** | KMS/HSM lacks target suite | Caught prior to cutover; never silently fall back. |
+| **Unknown metadata** | Missing padding or curve | Never fabricate defaults; open finding with owner. |
+| **Inventory freshness** | Key policy modified out of band | Detect drift, audit, alert. |
+| **Crypto-erasure** | Destroying KEK with wrapped DEKs in backups | Block destruction; inventory and restore-test first. |
+| **Signing compromise** | Private key leaked while verifier trusts public key | Execute revocation/trust update, not just rotation. |
+| **Exportability** | Non-exportable key requested for inventory dump | Denied; query provider metadata APIs. |
 
-## 15. Checklist xây dựng field Algorithm trong production
+## 15. Production Checklist for the Algorithm Field
 
-1. **Định nghĩa:** `Algorithm` đang mô tả key algorithm, operation suite hay profile giao thức? Có tách các khái niệm không?
-2. **Loại khóa:** key symmetric, asymmetric, MAC, KEM hay đầu ra KDF? Hash thuần có bị ghi nhầm thành key không?
-3. **Tham số:** có ghi key size/curve/mode/padding/hash/MGF/tag/nonce/KDF context tùy trường hợp?
-4. **Purpose:** key chỉ được Encrypt/Decrypt/Wrap/Sign/Verify/Encaps/Decaps theo mục đích nào?
-5. **Định danh:** key ID, version, provider reference và format version có thể liên kết tới bản ghi ciphertext/signature không?
-6. **Nguồn metadata:** field được xác minh từ KMS/HSM, code, certificate hay runtime logs? Độ tin cậy/độ mới ra sao?
-7. **Allowlist:** có chính sách cho new use và legacy read/verify, phân biệt deprecated/prohibited/unknown?
-8. **IAM:** quyền thực tế có tương thích algorithm, operation và tenant không?
-9. **Provider:** JDK/JCA/KMS/HSM/SDK và thiết bị cũ có hỗ trợ đúng suite, encoding và parameters?
-10. **Rotation:** có tách thay vật liệu cùng thuật toán khỏi di trú thuật toán khác?
-11. **Migration:** ciphertext/signatures/wrapped DEK/backup/DR có chiến lược tương thích và restore test?
-12. **Crypto agility:** có kế hoạch chuyển thuật toán khi tiêu chuẩn, rủi ro hoặc yêu cầu hậu lượng tử thay đổi?
-13. **Bảo vệ key:** inventory có vô tình chứa raw secret, DEK, pepper hoặc private key không?
-14. **Kiểm toán:** có thể truy vấn key ngoài policy, last use, owner, findings và thay đổi cấu hình?
-15. **Destruction:** trước khi hủy có thể chứng minh mọi dependency của thuật toán/key version đã được xử lý?
-16. **Kiểm thử:** đã chạy negative tests cho algorithm confusion, wrong key type/params, downgrade và unknown suite?
+1. **Definition:** Does `Algorithm` distinguish key algorithm, operation suite, and protocol profile?
+2. **Key type:** Is it symmetric, asymmetric, MAC, KEM, or KDF output? Are plain hashes prevented from being misrecorded as keys?
+3. **Parameters:** Are key size/curve/mode/padding/hash/MGF/tag/nonce/KDF context captured where relevant?
+4. **Purpose:** Are Encrypt/Decrypt/Wrap/Sign/Verify/Encaps/Decaps scoped strictly to the key's purpose?
+5. **Identifiers:** Do key ID, version, provider reference, and format version link cleanly to ciphertext/signature records?
+6. **Metadata source:** Are fields verified from KMS/HSM, code, certificates, or runtime telemetry, with recorded confidence/freshness?
+7. **Allowlist:** Does policy separate new operations from legacy read/verify, and distinguish deprecated/prohibited/unknown?
+8. **IAM:** Do effective permissions align with algorithm, operation, and tenant?
+9. **Provider:** Do JDK/JCA/KMS/HSM/SDKs and legacy devices support the exact suite, encoding, and parameters?
+10. **Rotation:** Is material rotation within one algorithm clearly separated from migrating to a new algorithm?
+11. **Migration:** Do ciphertexts, signatures, wrapped DEKs, and backups/DR have compatibility plans and restore tests?
+12. **Crypto agility:** Is there a plan to swap algorithms as standards, threats, or post-quantum requirements evolve?
+13. **Key protection:** Is the inventory guaranteed free of raw secrets, DEKs, peppers, or private keys?
+14. **Auditing:** Can you query out-of-policy keys, last use, owners, findings, and configuration changes?
+15. **Destruction:** Before destroying keys, can you prove all algorithm/key-version dependencies are resolved?
+16. **Testing:** Have negative tests run for algorithm confusion, wrong key type/params, downgrade, and unknown suites?
 
-**Ghi nhớ:** Trong **Key inventory**, trường **Algorithm** không nên chỉ là một chuỗi như `AES`, `RSA` hay `EC`. Nó phải đi cùng **key type, purpose, operation suite, tham số, key ID/version, provider và bằng chứng sử dụng thực tế**. Inventory càng chính xác, hệ thống càng có khả năng **chặn dùng sai khóa, kiểm soát IAM, lên kế hoạch rotation và crypto agility, giữ khả năng decrypt/verify lịch sử, xử lý compromise và hủy key an toàn**. Thuật toán mạnh chỉ thực sự có giá trị khi được triển khai và quản lý đúng trong toàn bộ vòng đời khóa.
+**Takeaway:** In a **Key inventory**, **Algorithm** must never be a bare string like `AES`, `RSA`, or `EC`. It belongs alongside **key type, purpose, operation suite, parameters, key ID/version, provider, and observed usage evidence**. The more accurate your inventory, the better your system can **block key misuse, tighten IAM, plan rotations and crypto agility, preserve historical decrypt/verify paths, contain compromises, and safely destroy keys**. Strong algorithms deliver value only when implemented and governed properly throughout the entire key lifecycle.

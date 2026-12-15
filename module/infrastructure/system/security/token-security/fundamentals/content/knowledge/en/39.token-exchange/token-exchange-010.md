@@ -1,38 +1,38 @@
-# Expiration token mới
+# New Token Expiration
 
-Trong **Token Exchange**, authorization server nhận một token hiện có và phát hành một token khác phù hợp với dịch vụ, tài nguyên hoặc phạm vi quyền cần truy cập. Token được phát hành có thời hạn riêng. Thời điểm hết hạn của token mới quyết định resource server còn được phép chấp nhận token đó hay không, đồng thời giới hạn khoảng thời gian mà quyền được ủy quyền có thể tiếp tục được sử dụng.
+In **Token Exchange**, an authorization server receives an existing token and issues a different token tailored to the target service, resource, or permission scope. The issued token has its own lifetime. The expiration time of the new token determines whether a resource server is still permitted to accept it, while bounding the window during which delegated authority can continue to be exercised.
 
-Điểm cần nắm vững là token mới có danh tính, audience, scope và thời hạn do authorization server quyết định theo chính sách phát hành. Không thể suy ra thời hạn của nó chỉ bằng cách nhìn vào loại token hoặc trường `exp` của token đầu vào. RFC 8693 định nghĩa giao thức trao đổi token, còn thời hạn cụ thể được authorization server áp dụng theo chính sách và ngữ cảnh cấp quyền.
+A core takeaway is that the new token's identity, audience, scope, and lifetime are decided by the authorization server according to issuance policy. You cannot infer its lifetime merely by looking at the token type or the `exp` field of the input token. RFC 8693 defines the token exchange protocol, while concrete lifetimes are enforced by the authorization server based on policy and authorization context.
 
-## 1. Token mới có vòng đời riêng
+## 1. The new token has its own lifecycle
 
-Một yêu cầu Token Exchange thường có các thành phần sau:
+A Token Exchange request typically contains:
 
-- `subject_token`: token đại diện cho chủ thể mà quyền truy cập đang được yêu cầu, chẳng hạn người dùng đã đăng nhập.
-- `actor_token`: token tùy chọn đại diện cho tác nhân đang thực hiện hành động thay mặt chủ thể, chẳng hạn API gateway hoặc một service.
-- `audience` hoặc `resource`: xác định dịch vụ hay tài nguyên đích mà token mới hướng tới.
-- `scope`: các quyền mà client đề nghị được cấp cho token mới.
-- `requested_token_type`: loại token mà client muốn nhận, ví dụ access token.
+- `subject_token`: token representing the subject for whom access is requested, such as a logged-in user.
+- `actor_token`: optional token representing the actor performing the action on behalf of the subject, such as an API gateway or service.
+- `audience` or `resource`: identifies the target service or resource the new token is aimed at.
+- `scope`: permissions the client requests for the new token.
+- `requested_token_type`: type of token the client wants to receive, e.g., access token.
 
-Authorization server kiểm tra token đầu vào, danh tính client, quan hệ ủy quyền và chính sách dành cho tài nguyên đích. Nếu yêu cầu hợp lệ, server phát hành token mới. Token mới có thể là JWT hoặc opaque token; nó có thể chứa tập claim và quyền hẹp hơn token đầu vào.
+The authorization server validates the input token, client identity, delegation relationship, and policy for the target resource. If the request is valid, the server issues a new token. The new token may be a JWT or an opaque token; it may carry a narrower set of claims and permissions than the input token.
 
-Ví dụ: người dùng đăng nhập và nhận access token dành cho API gateway. Gateway cần gọi Inventory API. Gateway gửi token người dùng trong yêu cầu exchange, chỉ định Inventory API làm audience và yêu cầu scope `inventory.read`. Authorization server có thể cấp một access token mới chỉ dùng cho Inventory API và chỉ có quyền đọc tồn kho.
+For example: a user logs in and receives an access token for the API gateway. The Gateway needs to call the Inventory API. The Gateway submits the user token in an exchange request, specifies Inventory API as the audience, and requests scope `inventory.read`. The authorization server can issue a new access token usable only at the Inventory API and carrying only inventory-read permission.
 
-Token mới bắt đầu vòng đời của chính nó tại thời điểm phát hành. Nó có thời hạn do authorization server đặt ra. Việc token đầu vào còn hiệu lực là điều kiện để authorization server xem xét yêu cầu exchange; điều đó không tự động quyết định toàn bộ thời hạn của token mới.
+The new token begins its own lifecycle at the moment of issuance. Its lifetime is set by the authorization server. The input token still being valid is a prerequisite for the authorization server to consider the exchange request; it does not automatically dictate the entire lifetime of the new token.
 
-## 2. Phân biệt `expires_in`, `exp` và trạng thái introspection
+## 2. Distinguishing `expires_in`, `exp`, and introspection status
 
-Ba thông tin thường xuất hiện khi làm việc với thời hạn token có ý nghĩa khác nhau:
+Three pieces of information commonly encountered when working with token lifetimes have different meanings:
 
-| Thông tin | Nằm ở đâu | Ý nghĩa |
+| Information | Where it appears | Meaning |
 |---|---|---|
-| `expires_in` | Token response | Thời lượng sống của token, tính bằng giây theo thời điểm authorization server tạo response. |
-| `exp` | Claim của JWT | Thời điểm hết hạn tuyệt đối, biểu diễn bằng NumericDate (số giây tính từ Unix Epoch). |
-| `active` | Introspection response | Cho biết opaque token có đang được authorization server xem là hoạt động hay không. Token hết hạn thường được trả về với `active: false`. |
+| `expires_in` | Token response | Lifetime duration of the token, in seconds relative to when the authorization server generated the response. |
+| `exp` | JWT claim | Absolute expiration timestamp, represented as a NumericDate (seconds since Unix Epoch). |
+| `active` | Introspection response | Indicates whether an opaque token is currently considered active by the authorization server. Expired tokens are typically returned with `active: false`. |
 
-### `expires_in`: thời lượng sống được trả về
+### `expires_in`: returned lifetime duration
 
-Ví dụ response của một lần exchange:
+Example response of an exchange:
 
 ```json
 {
@@ -44,13 +44,13 @@ Ví dụ response của một lần exchange:
 }
 ```
 
-Giá trị `expires_in: 300` cho biết token có thời lượng sống 300 giây, tức khoảng 5 phút tính từ lúc authorization server tạo response. Thời gian truyền response qua mạng cũng tiêu tốn một phần thời hạn này. Client không nên cộng đủ 300 giây kể từ lúc nhận response rồi mặc định token vẫn còn hiệu lực đến thời điểm đó.
+A value of `expires_in: 300` indicates the token has a lifetime of 300 seconds—roughly 5 minutes from when the authorization server created the response. Network transit time also consumes a portion of this window. Clients should not simply add a full 300 seconds from the moment they receive the response and assume the token remains valid until that instant.
 
-`expires_in` là thông tin hữu ích để client lập lịch gọi lại dịch vụ hoặc chuẩn bị exchange tiếp theo. Đây không phải claim nằm bên trong mọi loại token và cũng không phải một timestamp tuyệt đối.
+`expires_in` is useful for clients scheduling service calls or preparing the next exchange. It is not a claim embedded inside every token type, nor is it an absolute timestamp.
 
-### `exp`: thời điểm hết hạn của JWT
+### `exp`: JWT expiration timestamp
 
-Với JWT, payload có thể chứa claim `exp`:
+With a JWT, the payload may contain the `exp` claim:
 
 ```json
 {
@@ -66,28 +66,28 @@ Với JWT, payload có thể chứa claim `exp`:
 }
 ```
 
-Các giá trị thời gian trong ví dụ chỉ nhằm minh họa định dạng NumericDate. `iat` là thời điểm phát hành; `exp` là thời điểm hết hạn. Theo quy tắc JWT, nếu token có `exp`, thời điểm hiện tại phải nằm trước `exp` để token được chấp nhận. Resource server có thể cho phép một khoảng sai lệch đồng hồ nhỏ, có giới hạn, nhưng không nên dùng khoảng dung sai lớn để kéo dài đáng kể thời hạn token.
+Timestamps in the example only illustrate the NumericDate format. `iat` is the issued-at time; `exp` is the expiration time. Under JWT rules, if a token contains `exp`, the current time must precede `exp` for the token to be accepted. Resource servers may allow a small, bounded clock skew tolerance, but must never use a large leeway that substantially extends the token's lifetime.
 
-Không được nhầm `iat` với `exp`: token được phát hành lúc nào không cho biết nó sống bao lâu nếu không có thời điểm hết hạn hoặc chính sách thời hạn tương ứng. Với JWT access token tuân theo profile RFC 9068, claim `exp` là bắt buộc. Với các loại JWT nói chung, cần kiểm tra profile và hợp đồng phát hành đang áp dụng.
+Never confuse `iat` with `exp`: knowing when a token was issued does not tell you how long it lives without an expiration timestamp or corresponding lifetime policy. For JWT access tokens adhering to the RFC 9068 profile, the `exp` claim is mandatory. For JWTs in general, inspect the applicable profile and issuance contract.
 
-### Opaque token: kiểm tra trạng thái từ authorization server
+### Opaque tokens: checking status with the authorization server
 
-Opaque token thường là chuỗi ngẫu nhiên, không chứa payload JWT để resource server tự giải mã. Resource server hoặc gateway có thể gọi endpoint introspection theo RFC 7662. Authorization server trả về `active` và có thể trả thêm `exp`, `scope`, `aud`, `client_id` hoặc thông tin liên quan.
+Opaque tokens are typically random strings containing no JWT payload for a resource server to decode itself. Resource servers or gateways can call the introspection endpoint per RFC 7662. The authorization server returns `active` and may also return `exp`, `scope`, `aud`, `client_id`, or related metadata.
 
-Nếu `active` là `false`, resource server phải từ chối token. Nếu response có `exp`, hệ thống cũng cần tôn trọng thời điểm đó. Nếu không có `exp`, resource server dựa vào trạng thái do authorization server quản lý và hợp đồng introspection; không được tự coi token là vô thời hạn.
+If `active` is `false`, the resource server must reject the token. If the response includes `exp`, the system should also respect that timestamp. If `exp` is absent, the resource server relies on authorization-server-managed status and the introspection contract; never treat the token as immortal.
 
-## 3. Authorization server quyết định thời hạn token mới như thế nào?
+## 3. How does the authorization server determine the new token's lifetime?
 
-RFC 8693 mô tả cách gửi yêu cầu và trả kết quả Token Exchange. Giao thức không bắt buộc mọi authorization server phải dùng cùng một công thức tính thời hạn token mới. Trong thực tế, chính sách phát hành có thể xét nhiều yếu tố:
+RFC 8693 describes how to send a Token Exchange request and return results. The protocol does not force every authorization server to use the exact same formula to compute the new token's lifetime. In practice, issuance policies may evaluate multiple factors:
 
-1. **Thời hạn tối đa của loại token:** access token nội bộ cho một service có thể chỉ sống vài phút, trong khi token dùng cho một phiên tương tác có chính sách khác.
-2. **Audience hoặc resource đích:** token dành cho một API cụ thể thường có thời hạn và quyền phù hợp với mức độ rủi ro của API đó.
-3. **Scope được cấp:** quyền nhạy cảm hoặc có khả năng gây tác động lớn có thể đi kèm thời hạn ngắn hơn.
-4. **Thời hạn của subject token và actor token:** nếu chính sách yêu cầu quyền được ủy quyền không kéo dài quá token nguồn, thời hạn token mới phải bị giới hạn bởi thời điểm hết hạn còn lại của các token liên quan.
-5. **Phiên đăng nhập và grant:** token mới cần tôn trọng thời hạn phiên, trạng thái đăng nhập, sự đồng ý và giới hạn ủy quyền có liên quan.
-6. **Ngữ cảnh bảo mật:** mức độ tin cậy của client, phương thức xác thực, rủi ro của yêu cầu và yêu cầu vận hành của tài nguyên đích có thể ảnh hưởng đến TTL.
+1. **Maximum lifetime per token type:** an internal service access token might live only a few minutes, whereas a token for an interactive session follows a different policy.
+2. **Target audience or resource:** a token for a specific API typically has a lifetime and permissions aligned with that API's risk profile.
+3. **Granted scope:** sensitive or high-impact permissions may carry shorter lifetimes.
+4. **Lifetimes of subject token and actor token:** if policy requires delegated authority not to outlive source tokens, the new token's lifetime must be capped by the remaining validity of the relevant tokens.
+5. **Login session and grant:** the new token must respect session expiration, login state, consent, and relevant delegation bounds.
+6. **Security context:** client trust level, authentication method, request risk, and operational requirements of the target resource can all affect TTL.
 
-Một chính sách thường dùng là lấy giới hạn sớm nhất trong các mốc áp dụng:
+A commonly used policy takes the earliest applicable bound:
 
 ```text
 new_exp = min(
@@ -99,66 +99,66 @@ new_exp = min(
 )
 ```
 
-Đây là **mẫu chính sách khuyến nghị**, không phải công thức bắt buộc được RFC 8693 quy định cho mọi hệ thống. Chỉ đưa các mốc thực sự áp dụng vào phép tính. Chẳng hạn, nếu không có `actor_token` thì không có `actor_token_exp` để xét. Với opaque token, authorization server cần tra trạng thái và thời hạn trong dữ liệu quản lý hoặc introspection thay vì cố giải mã token.
+This is a **recommended policy pattern**, not a mandatory formula prescribed by RFC 8693 for all systems. Include only bounds that actually apply in the calculation. For instance, if no `actor_token` is used, there is no `actor_token_exp` to evaluate. With opaque tokens, the authorization server must look up state and expiration in management data or introspection rather than attempting to decode the token.
 
-Điều quan trọng là không được coi một thời hạn không biết là thời hạn vô hạn. Nếu authorization server không xác định được token nguồn còn hiệu lực hay grant còn hợp lệ, nó phải xử lý theo chính sách xác minh và từ chối khi không đủ căn cứ cấp quyền.
+Crucially, never treat an unknown expiration as an infinite lifetime. If the authorization server cannot confirm whether the source token or grant remains valid, it must follow verification policy and deny when authorization grounds are insufficient.
 
-### Token mới có thể sống lâu hơn token nguồn không?
+### Can the new token outlive the source token?
 
-Không có quy tắc chung rằng `exp` của token mới luôn phải bằng `exp` của `subject_token`. Token Exchange tạo một token mới và thời hạn của nó do authorization server quyết định. Một số hệ thống có thể cho phép token mới tồn tại sau thời điểm token nguồn hết hạn, nếu có grant hoặc phiên độc lập còn hiệu lực và chính sách cho phép.
+There is no universal rule that the new token's `exp` must always equal `subject_token`'s `exp`. Token Exchange creates a new token, and its lifetime is decided by the authorization server. Some systems may permit the new token to persist past the source token's expiration if an independent valid grant or session remains active and policy permits it.
 
-Tuy vậy, nếu token mới đại diện cho quyền được ủy quyền từ token nguồn, để token mới sống lâu hơn token nguồn có thể làm quyền tiếp tục tồn tại sau khi thông tin xác thực ban đầu đã hết hạn. Đây là một quyết định bảo mật có chủ đích, cần được ràng buộc bằng grant, phiên và chính sách rõ ràng. Với mô hình on-behalf-of thông thường, nên giới hạn token mới trong thời hạn quyền ủy quyền còn hiệu lực, thường là không vượt quá mốc hết hạn sớm nhất của các thông tin xác thực và phiên liên quan.
+However, if the new token represents authority delegated from the source token, allowing the new token to outlive the source token lets privileges persist after the original credential has expired. That is a deliberate security decision that must be bound by explicit grants, sessions, and policies. In typical on-behalf-of models, keep the new token within the validity window of the delegated authority—generally not exceeding the earliest expiration among the related credentials and session.
 
-### Client có thể yêu cầu TTL bằng tham số chuẩn không?
+### Can clients request a TTL via a standard parameter?
 
-RFC 8693 có `requested_token_type` để chỉ định **loại token** mong muốn. Tham số này không có nghĩa là yêu cầu thời hạn sống. RFC 8693 cũng không định nghĩa một tham số chuẩn chung để client tùy ý đặt `expires_in` cho token mới. Nhà cung cấp có thể hỗ trợ extension riêng, nhưng client chỉ được sử dụng khi tài liệu của authorization server xác nhận rõ.
+RFC 8693 provides `requested_token_type` to specify the desired **token type**. That parameter does not request a lifetime. RFC 8693 also does not define a universal standard parameter for clients to arbitrarily set `expires_in` on the new token. Providers may support proprietary extensions, but clients should use them only when explicitly documented by the authorization server.
 
-Các tham số `audience`, `resource` và `scope` giới hạn đích đến hoặc quyền được cấp; bản thân chúng không đặt TTL. Client phải đọc `expires_in` trong response hoặc tuân theo cơ chế thời hạn mà nhà cung cấp công bố.
+The `audience`, `resource`, and `scope` parameters restrict the target or granted permissions; they do not set TTL themselves. Clients must read `expires_in` from the response or follow the lifetime mechanism published by the provider.
 
-## 4. Ví dụ tính thời hạn trong một lần exchange
+## 4. Example of calculating lifetime in an exchange
 
-Giả sử gateway nhận access token của người dùng và yêu cầu token mới cho Inventory API. Chính sách của Inventory API giới hạn token mới tối đa 5 phút.
+Suppose the gateway receives a user's access token and requests a new token for the Inventory API. Inventory API policy caps new tokens at 5 minutes maximum.
 
-| Mốc | Thời điểm |
+| Milestone | Timestamp |
 |---|---:|
-| Gateway gửi yêu cầu exchange | 14:10:00 |
-| Subject token hết hạn | 14:12:00 |
-| TTL tối đa của token Inventory | 5 phút |
-| Thời điểm hết hạn theo TTL tối đa | 14:15:00 |
-| Thời điểm hết hạn token mới theo chính sách giới hạn bởi subject token | 14:12:00 |
+| Gateway sends exchange request | 14:10:00 |
+| Subject token expires | 14:12:00 |
+| Maximum TTL of Inventory token | 5 minutes |
+| Expiration per maximum TTL | 14:15:00 |
+| New token expiration under policy bounded by subject token | 14:12:00 |
 
-Trong ví dụ này, subject token chỉ còn 2 phút. Nếu chính sách yêu cầu token mới không vượt quá thời hạn subject token, authorization server chỉ cấp token mới sống tối đa khoảng 2 phút và trả `expires_in` xấp xỉ 120 giây. Client không được giả định token mới sẽ luôn sống đủ 5 phút chỉ vì TTL tối đa của Inventory API là 5 phút.
+In this example, the subject token has only 2 minutes remaining. If policy requires the new token not to exceed the subject token's lifetime, the authorization server issues a new token living at most roughly 2 minutes and returns `expires_in` around 120 seconds. Clients must never assume a new token will always live the full 5 minutes merely because the Inventory API's max TTL is 5 minutes.
 
-Nếu subject token còn hiệu lực đến 14:30:00 và các giới hạn khác đều cho phép, chính sách trên có thể cấp token mới hết hạn lúc 14:15:00, tương ứng TTL 5 phút. Hai lần exchange có cùng audience và scope nhưng có thể nhận `expires_in` khác nhau vì thời hạn của phiên hoặc token nguồn khác nhau.
+If the subject token remains valid until 14:30:00 and all other constraints permit, the policy above can issue a new token expiring at 14:15:00, corresponding to a 5-minute TTL. Two exchanges with identical audience and scope may receive different `expires_in` values because their underlying session or source token lifetimes differ.
 
-## 5. Dòng đời token mới trong hệ thống
+## 5. Lifecycle of the new token in the system
 
-Quy trình từ lúc exchange đến khi token hết hạn có thể mô tả như sau:
+The flow from exchange until token expiration can be illustrated as follows:
 
 ```mermaid
 sequenceDiagram
-    participant C as Client hoặc Gateway
+    participant C as Client or Gateway
     participant AS as Authorization Server
     participant RS as Resource Server
     C->>AS: Token Exchange request
-    AS->>AS: Kiểm tra subject, actor, client, grant và policy
-    AS->>AS: Tính thời hạn token mới
-    AS-->>C: Token mới + expires_in
-    C->>RS: Gọi API bằng token mới
-    RS->>RS: Xác minh chữ ký hoặc introspection, audience, scope, exp
-    RS-->>C: Chấp nhận nếu token còn hiệu lực
-    Note over C,RS: Khi token hết hạn, request tiếp theo bị từ chối
-    C->>AS: Exchange lại nếu quyền nguồn vẫn hợp lệ
-    AS-->>C: Token mới với thời hạn được tính lại
+    AS->>AS: Verify subject, actor, client, grant, and policy
+    AS->>AS: Calculate new token lifetime
+    AS-->>C: New token + expires_in
+    C->>RS: Call API with new token
+    RS->>RS: Verify signature or introspection, audience, scope, exp
+    RS-->>C: Accept if token is still valid
+    Note over C,RS: Once token expires, subsequent requests are rejected
+    C->>AS: Re-exchange if source authority remains valid
+    AS-->>C: New token with recalculated lifetime
 ```
 
-Resource server phải tự xác minh token theo loại token và profile đã thống nhất. Với JWT, việc xác minh không dừng ở kiểm tra chữ ký: cần kiểm tra issuer, audience, thời hạn, thời điểm bắt đầu hiệu lực nếu có, loại token và quyền cần thiết. Với opaque token, cần kiểm tra trạng thái qua introspection hoặc cơ chế tin cậy tương đương.
+The resource server must independently verify the token according to the agreed token type and profile. For JWTs, verification does not stop at signature validation: check issuer, audience, expiration, not-before if present, token type, and required permissions. For opaque tokens, check status via introspection or an equivalent trusted mechanism.
 
-Khi token hết hạn, resource server từ chối request được xác thực bằng token đó. Client có thể thực hiện một lần exchange mới nếu `subject_token`, `actor_token` và grant liên quan vẫn hợp lệ. Nếu token nguồn đã hết hạn hoặc bị thu hồi, client phải dùng luồng gia hạn hoặc xác thực lại được authorization server cho phép. Token Exchange không tự động làm mới token nguồn và cũng không bảo đảm response luôn có refresh token.
+When the token expires, the resource server rejects requests authenticated with it. The client may perform a new exchange if `subject_token`, `actor_token`, and the underlying grant remain valid. If the source token has expired or been revoked, the client must use a renewal or re-authentication flow permitted by the authorization server. Token Exchange does not automatically refresh source tokens and does not guarantee a refresh token in the response.
 
-## 6. Token Exchange qua nhiều service
+## 6. Token Exchange across multiple services
 
-Trong kiến trúc nhiều service, một token có thể được đổi qua nhiều chặng:
+In a multi-service architecture, a token may be exchanged across several hops:
 
 ```mermaid
 flowchart LR
@@ -167,94 +167,94 @@ flowchart LR
     I -->|Exchange: aud Warehouse| W[Warehouse token]
 ```
 
-Mỗi lần exchange tạo một token có mục đích sử dụng cụ thể. Gateway token có thể chỉ dành cho gateway; Inventory token chỉ dành cho Inventory API; token dành cho Warehouse chỉ có quyền cần thiết tại Warehouse. Khi chuyển qua chặng tiếp theo, service nên yêu cầu audience và scope hẹp nhất có thể.
+Each exchange produces a token with a specific usage purpose. The Gateway token may be intended only for the gateway; the Inventory token only for the Inventory API; the Warehouse token carries only permissions needed at Warehouse. When moving to the next hop, services should request the narrowest possible audience and scope.
 
-Nếu chính sách ràng buộc thời hạn theo chuỗi ủy quyền, mỗi chặng phải tiếp tục tôn trọng thời hạn còn lại của phiên và các token nguồn liên quan. Không nên để mỗi service tự đặt TTL dài hơn mà không xét quyền mà nó nhận được từ chặng trước. Việc phát hành token mới không phải lý do để kéo dài vô hạn một phiên người dùng.
+If policy binds lifetimes across the delegation chain, every hop must continue respecting the remaining lifetime of the session and relevant source tokens. Avoid letting each service set a longer TTL independently without considering the authority received from the prior hop. Issuing a new token is never a reason to extend a user session indefinitely.
 
-Thiết kế tốt thường có các đặc điểm sau:
+Well-designed flows typically exhibit these traits:
 
-- Token chỉ dành cho đúng audience/resource cần gọi.
-- Scope của token mới bằng hoặc hẹp hơn quyền được phép ủy quyền.
-- TTL ngắn theo mức độ nhạy cảm và thời gian cần thiết để hoàn thành công việc.
-- Authorization server kiểm tra trạng thái token nguồn tại thời điểm exchange.
-- Service không chuyển tiếp token rộng quyền cho mọi dịch vụ downstream khi có thể exchange token chuyên biệt.
+- Tokens target only the exact audience/resource being called.
+- The new token's scope is equal to or narrower than the authority permitted for delegation.
+- Short TTLs aligned with sensitivity and the time needed to complete the work.
+- The authorization server verifies source token status at exchange time.
+- Services do not forward broad-privilege tokens to every downstream service when specialized tokens can be exchanged.
 
-## 7. Hết hạn, thu hồi và hết phiên là ba trạng thái khác nhau
+## 7. Expiration, revocation, and session termination are three distinct states
 
-| Trạng thái | Điều gì xảy ra | Cách xử lý |
+| State | What happens | How to handle |
 |---|---|---|
-| Hết hạn (`expired`) | Thời điểm hiện tại đã đạt hoặc vượt quá thời hạn token. | Từ chối token; xin token mới qua luồng được cấp phép. |
-| Bị thu hồi (`revoked`) | Authorization server vô hiệu hóa token trước thời điểm hết hạn, ví dụ khi phát hiện rủi ro hoặc người dùng đăng xuất. | Kiểm tra trạng thái qua introspection, danh sách thu hồi hoặc cơ chế cập nhật trạng thái phù hợp. |
-| Phiên hoặc grant hết hiệu lực | Điều kiện nền tảng cho quyền ủy quyền không còn hợp lệ, dù token có thể chưa đến `exp`. | Không cấp token mới; vô hiệu hóa hoặc từ chối token theo chính sách phiên/grant. |
+| Expired (`expired`) | Current time has reached or passed the token's expiration. | Reject token; request a new token via an authorized flow. |
+| Revoked (`revoked`) | Authorization server invalidates the token before its expiration, e.g., upon risk detection or user logout. | Check status via introspection, revocation lists, or appropriate state-update mechanisms. |
+| Session or grant terminated | Underlying conditions for delegated authority are no longer valid, even though the token may not have reached `exp`. | Do not issue new tokens; invalidate or reject tokens per session/grant policy. |
 
-Với opaque token, introspection có thể phản ánh trạng thái thu hồi tương đối trực tiếp. Với JWT được xác minh hoàn toàn tại resource server, chữ ký hợp lệ và `exp` còn ở tương lai không tự chứng minh token chưa bị thu hồi. Nếu cần thu hồi sớm, hệ thống phải có cơ chế bổ sung như introspection, denylist, sự kiện thu hồi hoặc TTL ngắn để giới hạn khoảng thời gian rủi ro.
+With opaque tokens, introspection can reflect revocation status relatively directly. With JWTs verified entirely at the resource server, a valid signature and future `exp` do not prove the token has not been revoked. If early revocation is required, the system needs supplementary mechanisms such as introspection, denylists, revocation events, or short TTLs to bound the exposure window.
 
-Cache kết quả introspection giúp giảm tải authorization server nhưng tạo độ trễ khi token bị thu hồi. Thời gian cache không nên dài hơn thời hạn còn lại của token và cần phù hợp với yêu cầu phản ứng khi thu hồi. Với API có rủi ro cao, cần cân nhắc cache ngắn hoặc kiểm tra trạng thái thường xuyên hơn.
+Caching introspection results reduces load on the authorization server but introduces delay when tokens are revoked. Cache duration should never exceed the token's remaining lifetime and must meet revocation response requirements. For high-risk APIs, consider shorter caches or more frequent status checks.
 
-## 8. Lập lịch sử dụng và đổi token an toàn
+## 8. Scheduling safe token usage and exchange
 
-Client nên quản lý thời hạn token mới ngay khi nhận response:
+Clients should manage the new token's lifetime immediately upon receiving the response:
 
-1. Đọc `expires_in` nếu authorization server cung cấp và lưu thời điểm hết hạn dự kiến theo đồng hồ đáng tin cậy.
-2. Trừ một khoảng an toàn nhỏ để bù thời gian mạng, độ trễ xử lý và sai lệch đồng hồ; không đợi đến đúng giây hết hạn mới bắt đầu exchange.
-3. Dùng token mới cho đúng audience và scope đã được cấp.
-4. Khi nhận lỗi do token hết hạn, chỉ exchange lại nếu token nguồn và grant còn hiệu lực; tránh vòng lặp retry vô hạn.
-5. Xóa token khỏi bộ nhớ hoặc kho lưu trữ khi không còn cần dùng; không ghi access token, subject token hay actor token vào log.
+1. Read `expires_in` if provided by the authorization server and record the expected expiration timestamp using a reliable clock.
+2. Subtract a small safety margin to account for network transit, processing latency, and clock skew; do not wait until the exact expiration second to start exchanging.
+3. Use the new token only for its granted audience and scope.
+4. When receiving an expired-token error, re-exchange only if the source token and grant remain valid; avoid infinite retry loops.
+5. Clear tokens from memory or storage when no longer needed; never log access tokens, subject tokens, or actor tokens.
 
-Đối với JWT, resource server phải kiểm tra `exp` trên mỗi lần xác thực theo profile đã chọn. Có thể cho phép clock skew nhỏ, được cấu hình thống nhất giữa các service. Khoảng dung sai phải đủ để xử lý chênh lệch đồng hồ thực tế và không được biến token đã hết hạn từ lâu thành token hợp lệ.
+For JWTs, resource servers must check `exp` on every validation per the chosen profile. A small, uniformly configured clock skew across services may be permitted. Leeway must be sufficient for real-world clock drift without turning long-expired tokens into valid ones.
 
-Đối với opaque token, resource server dựa vào introspection. Nếu introspection trả `active: false`, phải từ chối. Nếu authorization server cung cấp `exp`, hệ thống có thể dùng nó để giới hạn cache và lập lịch, nhưng `active` vẫn là tín hiệu trạng thái quan trọng.
+For opaque tokens, resource servers rely on introspection. If introspection returns `active: false`, reject. If the authorization server supplies `exp`, systems may use it to cap caching and scheduling, though `active` remains the primary status signal.
 
-Không nên coi `expires_in` là thời gian tính từ lúc client đọc xong response. Authorization server tạo response trước khi response đến client; vì vậy thời gian truyền mạng làm thời hạn thực còn lại ngắn hơn. Client có thể áp dụng biên an toàn, hoặc sử dụng thời gian server được cung cấp theo hợp đồng triển khai, để tránh gửi token sát thời điểm hết hạn.
+Do not treat `expires_in` as starting from the moment the client finishes reading the response. The authorization server creates the response before it reaches the client; network transit reduces the remaining effective lifetime. Clients can apply a safety buffer, or use server timestamps supplied per deployment contract, to avoid sending tokens right at expiration.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cấp token mới với TTL dài mặc định cho mọi audience | Token bị lộ có thể bị lạm dụng trong thời gian dài. | Đặt TTL theo tài nguyên, scope và rủi ro; dùng thời hạn ngắn khi phù hợp. |
-| Cho rằng token mới luôn có cùng `exp` với subject token | Client và service hiểu sai thời hạn thực tế. | Dùng `expires_in`, `exp` hoặc introspection của chính token mới. |
-| Cho rằng token mới luôn sống đủ TTL tối đa của service | Bỏ qua thời hạn còn lại của subject token, actor token hoặc phiên. | Áp dụng các giới hạn ủy quyền có liên quan khi tính TTL. |
-| Chỉ kiểm tra chữ ký JWT | Token có thể đúng chữ ký nhưng sai audience hoặc đã hết hạn. | Kiểm tra issuer, audience, thời hạn, loại token và scope. |
-| Giả định opaque token không có `exp` là vô thời hạn | Token có thể được chấp nhận sai sau khi hết hạn. | Dựa vào introspection và trạng thái do authorization server quản lý. |
-| Đợi token hết hạn mới bắt đầu exchange | Request có thể thất bại giữa lúc tải hoặc xử lý công việc. | Lập lịch đổi sớm với biên an toàn hợp lý. |
-| Retry exchange liên tục khi subject token hết hạn | Tạo tải không cần thiết và che giấu lỗi xác thực. | Dừng retry; chuyển sang luồng refresh hoặc đăng nhập được cho phép. |
-| Dùng clock skew quá lớn | Token hết hạn vẫn được chấp nhận lâu hơn dự kiến. | Đồng bộ đồng hồ và đặt dung sai nhỏ, có giới hạn. |
-| Cho rằng exchange luôn trả refresh token | Client xây dựng quy trình gia hạn không tồn tại. | Chỉ dùng refresh token nếu response thực sự cấp và chính sách cho phép. |
+| Issuing new tokens with a long default TTL for every audience | Leaked tokens can be abused for an extended period. | Set TTL based on resource, scope, and risk; use short lifetimes where appropriate. |
+| Assuming the new token always shares `exp` with the subject token | Clients and services misunderstand real lifetimes. | Use `expires_in`, `exp`, or introspection of the new token itself. |
+| Assuming the new token always lives the service's full max TTL | Ignores remaining lifetime of subject token, actor token, or session. | Apply all relevant authorization bounds when computing TTL. |
+| Checking only JWT signatures | Tokens can have valid signatures yet wrong audience or be expired. | Check issuer, audience, lifetime, token type, and scope. |
+| Assuming an opaque token without `exp` never expires | Tokens may be wrongly accepted after expiration. | Rely on introspection and authorization-server-managed status. |
+| Waiting until expiration to trigger exchange | Requests may fail mid-flight or under load. | Schedule proactive renewal with a sensible safety margin. |
+| Retrying exchange repeatedly when the subject token is expired | Generates unnecessary load and masks auth errors. | Stop retrying; transition to permitted refresh or login flows. |
+| Using excessive clock skew leeway | Expired tokens stay accepted longer than intended. | Synchronize clocks and configure a small, bounded tolerance. |
+| Assuming exchange always returns a refresh token | Clients build renewal flows that do not exist. | Use a refresh token only if the response actually issues one and policy permits. |
 
-## 10. Checklist khi triển khai
+## 10. Implementation checklist
 
 **Authorization server**
 
-- Xác minh subject token và actor token (nếu có) còn hợp lệ tại thời điểm exchange.
-- Kiểm tra client, grant, audience/resource và scope trước khi phát hành.
-- Áp dụng TTL tối đa theo loại token và tài nguyên đích.
-- Ràng buộc thời hạn token mới với thời hạn phiên, grant và token nguồn khi mô hình ủy quyền yêu cầu.
-- Trả `expires_in` chính xác khi có thể và bảo đảm các claim thời gian phản ánh cùng chính sách.
-- Có cách xử lý thu hồi hoặc thay đổi trạng thái phiên trước khi token hết hạn tự nhiên.
+- Verify subject token and actor token (if present) are still valid at exchange time.
+- Check client, grant, audience/resource, and scope before issuance.
+- Enforce maximum TTL per token type and target resource.
+- Bound the new token's lifetime by session, grant, and source token lifetimes when required by the delegation model.
+- Return accurate `expires_in` when possible and ensure time claims reflect the same policy.
+- Provide a way to handle revocation or session state changes prior to natural expiration.
 
-**Client hoặc gateway**
+**Client or gateway**
 
-- Đọc thời hạn của token mới từ response và quản lý thời gian sử dụng còn lại.
-- Không tự tăng TTL hoặc tự sửa claim thời gian.
-- Không dùng token mới cho audience hay scope khác với mục đích được cấp.
-- Exchange lại bằng thông tin xác thực còn hiệu lực; xử lý yêu cầu đăng nhập lại khi quyền nguồn không còn.
-- Bảo vệ token khỏi log, URL, mã nguồn và nơi lưu trữ không an toàn.
+- Read the new token's lifetime from the response and track remaining usable time.
+- Never inflate TTL or edit time claims yourself.
+- Never use the new token for a different audience or scope than granted.
+- Re-exchange using still-valid credentials; handle re-authentication requirements when source authority is gone.
+- Protect tokens from logs, URLs, source code, and insecure storage.
 
 **Resource server**
 
-- Xác minh token theo đúng profile JWT hoặc opaque token đã thống nhất.
-- Kiểm tra thời hạn và các điều kiện xác thực khác trước khi xử lý request.
-- Từ chối token hết hạn, bị thu hồi hoặc không còn gắn với phiên/grant hợp lệ theo chính sách.
-- Đặt cache introspection phù hợp với TTL và yêu cầu thu hồi.
+- Validate tokens per the agreed JWT or opaque token profile.
+- Check expiration and other validation criteria before processing requests.
+- Reject expired, revoked, or session/grant-invalidated tokens per policy.
+- Configure introspection caching aligned with TTL and revocation requirements.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Thời hạn của token mới là một phần của quyết định ủy quyền khi Token Exchange. Authorization server phát hành token cho một mục đích cụ thể và áp dụng TTL theo chính sách, thông tin xác thực nguồn, actor, phiên, grant và mức độ rủi ro. Client phải quản lý thời hạn được trả về; resource server phải xác minh thời hạn của chính token đang được sử dụng. Khi token hết hạn, hệ thống chỉ được cấp token tiếp theo nếu quyền và thông tin xác thực nền tảng vẫn còn hợp lệ.
+The lifetime of a new token is an integral part of the authorization decision during Token Exchange. The authorization server issues a token for a specific purpose and enforces a TTL based on policy, source credentials, actor, session, grant, and risk level. Clients must manage the returned lifetime; resource servers must verify the lifetime of the exact token being presented. Once a token expires, the system may issue a subsequent token only if the underlying authority and credentials remain valid.
 
-## Tài liệu tham khảo
+## Reference standards
 
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): định nghĩa yêu cầu và response của Token Exchange, subject token, actor token và issued token.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): định nghĩa token response và ý nghĩa của `expires_in`.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa claim `exp`, `iat` và NumericDate.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): định nghĩa cách truy vấn trạng thái token, bao gồm `active`.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): quy định profile JWT dành cho access token, trong đó có claim thời hạn.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): defines Token Exchange requests and responses, subject tokens, actor tokens, and issued tokens.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): defines token responses and the meaning of `expires_in`.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): defines `exp`, `iat`, and NumericDate.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): defines how to query token status, including `active`.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): specifies the JWT profile for access tokens, including lifetime claims.

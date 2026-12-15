@@ -1,111 +1,111 @@
-# Create operation trong SCIM provisioning: tạo tài khoản và nhóm có kiểm soát
+# Create Operation in SCIM Provisioning: Controlled Account and Group Creation
 
-## 1. Create operation giải quyết bài toán gì?
+## 1. What Problem Does the Create Operation Solve?
 
-Trong **System for Cross-domain Identity Management (SCIM)**, **Create operation** là thao tác yêu cầu **Service Provider (SP)** tạo một resource mới, phổ biến nhất là **User** hoặc **Group**, thông qua giao thức HTTP. Trong SCIM 2.0, client gửi **POST** đến endpoint của collection, chẳng hạn **/Users** hoặc **/Groups**, kèm biểu diễn resource theo schema tương ứng.
+In **System for Cross-domain Identity Management (SCIM)**, the **Create operation** asks a **Service Provider (SP)** to create a new resource, most commonly a **User** or **Group**, over HTTP. In SCIM 2.0, the client sends **POST** to the collection endpoint, such as **/Users** or **/Groups**, with a resource representation conforming to the corresponding schema.
 
-Ví dụ, phòng nhân sự xác nhận một nhân viên mới sẽ làm việc tại tổ chức. Hệ thống quản trị vòng đời danh tính **Identity and Access Management (IAM)** xác định những ứng dụng nhân viên cần có tài khoản. Một connector SCIM sẽ gửi yêu cầu **POST /Users** đến ứng dụng đích để tạo user với tên đăng nhập, định danh nguồn và những thuộc tính cần thiết. Sau khi nhận phản hồi, IAM phải **liên kết ID resource mà ứng dụng tạo ra với danh tính nội bộ và đọc lại trạng thái thực tế**, không chỉ dựa vào việc đã gửi request.
+For example, HR confirms a new employee will join the organization. The **Identity and Access Management (IAM)** lifecycle governance system determines which applications the employee needs accounts in. A SCIM connector sends a **POST /Users** request to the target application to create the user with username, source identifier, and required attributes. After receiving the response, IAM must **link the application-assigned resource ID to the internal identity and read back the actual state**, rather than relying solely on having sent the request.
 
-Create operation nằm trong quá trình **provisioning**, nhưng không đồng nghĩa toàn bộ onboarding đã hoàn tất:
+The Create operation sits inside **provisioning**, yet does not mean entire onboarding is complete:
 
-- **Đăng ký danh tính (identity enrollment)**: xác minh chủ thể và liên kết với nguồn có thẩm quyền.
-- **SCIM Create**: tạo resource User/Group trong hệ thống đích.
-- **Authenticator enrollment**: đăng ký phương tiện xác thực như passkey hoặc MFA nếu cần.
-- **SSO**: cấu hình và kiểm chứng luồng đăng nhập từ Identity Provider (IdP).
-- **Authorization**: xác định role, entitlement và quyền truy cập thực tế theo **RBAC/ABAC**.
-- **Reconciliation**: xác nhận account, membership và quyền tại đích đúng với trạng thái mong muốn.
+- **Identity enrollment**: verifying the subject and linking to an authoritative source.
+- **SCIM Create**: creating User/Group resources in the target system.
+- **Authenticator enrollment**: registering authentication factors such as passkeys or MFA when required.
+- **SSO**: configuring and verifying the sign-in flow from the Identity Provider (IdP).
+- **Authorization**: determining roles, entitlements, and actual access under **RBAC/ABAC**.
+- **Reconciliation**: confirming target account, memberships, and permissions match the desired state.
 
-Trong mô hình **Joiner–Mover–Leaver (JML)**, Create thường xuất hiện ở **Joiner**. Với **Mover**, một chuyển đổi vai trò có thể đòi tạo account trên ứng dụng mới, nhưng cũng phải thu hồi quyền không còn hợp lệ. Với **Leaver**, mục tiêu thường là deactivate/thu hồi chứ **không tạo lại account**.
+In the **Joiner–Mover–Leaver (JML)** model, Create typically appears in **Joiner**. For **Mover**, a role change may require creating an account in a new app while also revoking invalid old permissions. For **Leaver**, the goal is deactivation/revocation, **not recreating accounts**.
 
-## 2. Đặc tả và đối tượng tham gia
+## 2. Specification and Participants
 
-Hai tài liệu nền tảng cho SCIM 2.0 là **RFC 7643** (Core Schema) và **RFC 7644** (Protocol). RFC 7643 mô tả resource/attribute; RFC 7644 quy định cách thao tác với resource qua HTTP, gồm Create, Read, Update, Delete, Search và các khả năng khác.
+The two foundational documents for SCIM 2.0 are **RFC 7643** (Core Schema) and **RFC 7644** (Protocol). RFC 7643 describes resources/attributes; RFC 7644 specifies how to operate on resources over HTTP, including Create, Read, Update, Delete, Search, and other capabilities.
 
-| Thành phần | Trách nhiệm trong Create |
+| Component | Responsibility in Create |
 | --- | --- |
-| **HRIS / nguồn bảo trợ** | Xác nhận nhân viên/đối tác, quan hệ làm việc, ngày hiệu lực và thuộc tính nghiệp vụ |
-| **IAM/IGA** | Tính trạng thái account mong muốn, chọn ứng dụng đích, kiểm tra phê duyệt, lưu liên kết identity–account |
-| **SCIM Client** | Tạo request đúng schema, xác thực với endpoint, xử lý kết quả và lỗi |
-| **SCIM Service Provider** | Kiểm tra request/quyền/schema, gán ID resource, lưu resource và trả kết quả |
-| **IdP** | Quản lý đăng nhập, authenticator, SSO và chính sách xác thực nếu kiến trúc dùng IdP tập trung |
-| **Ứng dụng đích** | Ánh xạ SCIM User/Group sang account, role hoặc quyền nội bộ; thực thi kiểm soát tài nguyên |
-| **Resource Server / policy engine** | Quyết định quyền hiệu lực khi có yêu cầu truy cập, không chỉ dựa vào resource vừa tạo |
+| **HRIS / sponsor source** | Confirms employee/partner, employment relationship, effective date, and business attributes |
+| **IAM/IGA** | Computes desired account state, selects target apps, checks approvals, stores identity–account links |
+| **SCIM Client** | Builds schema-valid requests, authenticates to endpoints, handles outcomes and errors |
+| **SCIM Service Provider** | Validates request/permissions/schema, assigns resource ID, persists resource, returns outcome |
+| **IdP** | Manages login, authenticators, SSO, and authentication policies when centralized IdP is used |
+| **Target application** | Maps SCIM User/Group to internal accounts, roles, or permissions; enforces resource controls |
+| **Resource Server / policy engine** | Decides effective permissions on access requests, not merely from the newly created resource |
 
-**SCIM Client** và **OAuth Client** không phải khái niệm đồng nhất trong mọi kiến trúc. Một connector SCIM có thể dùng access token, mTLS hoặc phương thức được nhà cung cấp hỗ trợ để gọi API quản trị; đó là **ủy quyền cho hoạt động provisioning**. Đừng nhầm credential của connector với token SSO dùng cho người dùng cuối.
+**SCIM Client** and **OAuth Client** are not identical concepts across every architecture. A SCIM connector may use an access token, mTLS, or a provider-supported method to call the management API; that represents **authorization for provisioning operations**. Never confuse connector credentials with end-user SSO tokens.
 
-## 3. Create khác các thao tác SCIM khác ở đâu?
+## 3. How Create Differs from Other SCIM Operations
 
-| Thao tác | HTTP thường dùng | Mục đích | Tình huống IAM |
+| Operation | Typical HTTP | Purpose | IAM Scenario |
 | --- | --- | --- | --- |
-| **Create** | **POST /Users**, **POST /Groups** | Tạo resource mới | Joiner cần account hoặc nhóm mới |
-| **Read** | **GET /Users/{id}**, **GET /Groups/{id}** | Lấy resource đã có | Kiểm tra trạng thái sau Create |
-| **Search** | GET collection với **filter** hoặc truy vấn được hỗ trợ | Tìm resource theo điều kiện | Phòng tránh tạo trùng, reconciliation |
-| **Replace** | **PUT /Users/{id}** | Thay biểu diễn resource theo quy tắc giao thức | Đồng bộ lại các thuộc tính thích hợp |
-| **Partial Update** | **PATCH /Users/{id}**, **PATCH /Groups/{id}** | Điều chỉnh thuộc tính hoặc membership | Mover, khóa account, cập nhật nhóm |
-| **Delete** | **DELETE /Users/{id}** | Yêu cầu xóa resource | Xử lý tùy chính sách và khả năng ứng dụng |
+| **Create** | **POST /Users**, **POST /Groups** | Create a new resource | Joiner needs a new account or group |
+| **Read** | **GET /Users/{id}**, **GET /Groups/{id}** | Retrieve an existing resource | Check state after Create |
+| **Search** | GET collection with **filter** or supported query | Find resources matching criteria | Prevent duplicates, reconciliation |
+| **Replace** | **PUT /Users/{id}** | Replace resource representation per protocol rules | Resync appropriate attributes |
+| **Partial Update** | **PATCH /Users/{id}**, **PATCH /Groups/{id}** | Adjust attributes or memberships | Mover, lock account, update groups |
+| **Delete** | **DELETE /Users/{id}** | Request resource deletion | Handled per app policy and capabilities |
 
-**Không dùng POST /Users mỗi lần muốn cập nhật một thuộc tính.** Nếu account đã tồn tại, quá trình thông thường là **liên kết đúng account ID rồi dùng Update/PATCH khi cần**. Gửi lại Create mù quáng có thể tạo user trùng hoặc gây lỗi **409 Conflict**.
+**Do not call POST /Users every time you want to update an attribute.** If an account already exists, the standard flow is to **correlate the exact account ID and then use Update/PATCH as needed**. Blindly re-sending Create can produce duplicate users or trigger **409 Conflict** errors.
 
-SCIM không định nghĩa rằng một **DELETE** phải được dùng cho mọi nhân viên nghỉ việc. Nhiều quy trình Leaver sử dụng **active=false**, thu hồi quyền và giữ lại bản ghi vì yêu cầu lịch sử/kiểm toán; hiệu quả thực tế cần được kiểm chứng tại ứng dụng.
+SCIM does not dictate that **DELETE** must be used for every departing employee. Many Leaver workflows use **active=false**, revoke permissions, and retain records for history/auditing; actual effectiveness must be verified in the application.
 
-## 4. Đường đi của một yêu cầu Create
+## 4. Lifecycle Path of a Create Request
 
 ~~~mermaid
 flowchart TD
-    H["HRIS / Nguồn bảo trợ<br/>Sự kiện Joiner được xác nhận"] --> I["IAM/IGA: xác minh identity,<br/>organization và ngày hiệu lực"]
-    I --> P["Tính target account + thuộc tính<br/>theo chính sách, phê duyệt"]
-    P --> Q{"Đã có account liên kết / trùng?"}
-    Q -->|"Có, liên kết đã xác minh"| U["Không Create lại<br/>đối soát hoặc Update"]
-    Q -->|"Không"| C["SCIM Client gửi POST /Users"]
-    C --> S["SCIM Service Provider<br/>kiểm tra schema, quyền, uniqueness"]
-    S --> R{"Create thành công?"}
-    R -->|"201 Created"| L["Lưu server id, Location, version<br/>và mapping identity–account"]
-    R -->|"409/4xx/5xx"| E["Phân loại lỗi, retry/điều tra<br/>không tạo trùng"]
-    L --> V["GET/readback + kiểm tra state<br/>và quyền tại ứng dụng"]
-    V --> D{"Khớp expected state?"}
-    D -->|"Có"| A["Ghi audit và cập nhật trạng thái Joiner"]
-    D -->|"Không"| E
-    E --> X["Exception có owner, deadline<br/>và kế hoạch khắc phục"]
+    H["HRIS / Sponsor Source<br/>Confirmed Joiner event"] --> I["IAM/IGA: verify identity,<br/>organization, and effective date"]
+    I --> P["Compute target account + attributes<br/>per policy and approvals"]
+    P --> Q{"Linked / duplicate account exists?"}
+    Q -->|"Yes, verified link"| U["Do not re-Create<br/>reconcile or Update"]
+    Q -->|"No"| C["SCIM Client sends POST /Users"]
+    C --> S["SCIM Service Provider<br/>validates schema, authz, uniqueness"]
+    S --> R{"Create succeeded?"}
+    R -->|"201 Created"| L["Save server id, Location, version,<br/>and identity–account mapping"]
+    R -->|"409/4xx/5xx"| E["Classify error, retry/investigate<br/>avoid duplicates"]
+    L --> V["GET/readback + verify state<br/>and permissions in app"]
+    V --> D{"Matches expected state?"}
+    D -->|"Yes"| A["Write audit and update Joiner status"]
+    D -->|"No"| E
+    E --> X["Exception with owner, deadline,<br/>and remediation plan"]
 ~~~
 
-Sơ đồ mô tả trách nhiệm logic. Trong triển khai thật, sự kiện HR, tạo account, đồng bộ nhóm và phê duyệt quyền có thể chạy **bất đồng bộ**. Không vì connector trả kết quả thành công ở một bước mà bỏ qua các bước kiểm chứng tiếp theo.
+The diagram illustrates logical responsibilities. In real deployments, HR events, account creation, group sync, and permission approvals may execute **asynchronously**. Never skip subsequent verification steps simply because the connector returned success at one step.
 
-## 5. Kiểm tra khả năng SCIM của hệ thống đích trước khi tạo
+## 5. Checking Target SCIM Capabilities Before Creating
 
-Không nên cho rằng mọi sản phẩm tuyên bố “hỗ trợ SCIM” đều có cùng thuộc tính, nhóm, cách mapping và hành vi account.
+Never assume every product claiming “SCIM support” has identical attributes, groups, mappings, and account behaviors.
 
-Các endpoint khám phá chuẩn cần quan tâm khi ứng dụng triển khai:
+Standard discovery endpoints to inspect when implemented by the app:
 
-| Endpoint | Thông tin cần xác định |
+| Endpoint | Information to Determine |
 | --- | --- |
-| **/ServiceProviderConfig** | Những khả năng như filter, patch, bulk, ETag, authentication schemes có được công bố và hỗ trợ không |
-| **/ResourceTypes** | Resource type nào tồn tại, endpoint và schema/extension liên quan |
-| **/Schemas** | Thuộc tính, kiểu dữ liệu, yêu cầu bắt buộc, mutability, uniqueness, canonical values |
-| **/Users** | Có hỗ trợ Create User với các thuộc tính cần thiết không |
-| **/Groups** | Có hỗ trợ Create Group và cập nhật membership theo quy tắc ứng dụng không |
+| **/ServiceProviderConfig** | Whether capabilities such as filter, patch, bulk, ETag, and authentication schemes are advertised and supported |
+| **/ResourceTypes** | Which resource types exist, endpoints, and associated schemas/extensions |
+| **/Schemas** | Attributes, data types, required flags, mutability, uniqueness, canonical values |
+| **/Users** | Whether User Create is supported with required attributes |
+| **/Groups** | Whether Group Create and membership updates are supported per app rules |
 
-Đặc biệt cần kiểm tra **cấu trúc extension, trường bắt buộc bổ sung, cách ánh xạ userName, quy tắc duy nhất, khả năng lọc và giới hạn quota/rate limit**. Nếu endpoint discovery không có hoặc tài liệu sản phẩm khác chuẩn, phải xác nhận contract tích hợp và ghi nhận giới hạn thay vì tự suy đoán.
+In particular, inspect **extension structures, extra required fields, userName mapping, uniqueness rules, filter support, and quota/rate limits**. If discovery endpoints are absent or product docs diverge from the standard, confirm the integration contract and record limits rather than guessing.
 
-**Bulk operation** là khả năng riêng, không mặc nhiên được mọi SP hỗ trợ. Dù SP có hỗ trợ bulk, không nên giả định một loạt Create trên nhiều target hoặc bên trong bulk là giao dịch nguyên tử có rollback tự động.
+**Bulk operations** are a separate capability and are not automatically supported by every SP. Even when an SP supports bulk, do not assume a series of Creates across targets or inside a bulk call forms an atomic transaction with automatic rollback.
 
-## 6. Điều kiện nghiệp vụ trước POST /Users
+## 6. Business Preconditions Before POST /Users
 
-Một Create User an toàn nên được đặt sau các cổng kiểm soát:
+A safe User Create should sit behind control gates:
 
-1. **Identity đã được xác minh:** nguồn nhân sự/bảo trợ đáng tin, liên kết đúng person/worker/employment với identity, không gộp nhầm theo email.
-2. **Quan hệ làm việc hợp lệ:** sự kiện đã duyệt, không phải bản nháp/hợp đồng bị hủy; ngày bắt đầu và thời hạn được hiểu theo múi giờ/nguồn.
-3. **Ứng dụng được yêu cầu:** role, loại lao động, organization hoặc phê duyệt xác định app thuộc danh sách cần provision.
-4. **Chưa có account đã liên kết:** tra cứu bảng mapping identity–targetAccount và xác minh những ứng viên trùng.
-5. **Định danh đầu vào rõ ràng:** userName theo hợp đồng SP; externalId ổn định của nguồn provisioning; tránh dùng tên hiển thị làm khóa duy nhất.
-6. **Trạng thái kích hoạt phù hợp:** tạo trước ngày bắt đầu có thể cần trạng thái chưa cho đăng nhập, nếu sản phẩm và chính sách hỗ trợ.
-7. **Tài khoản của connector có quyền tối thiểu:** chỉ được tạo resource trong phạm vi tenant/organization được ủy quyền.
-8. **Quy trình xử lý lỗi đã có:** biết cách đọc lại khi request timeout, kiểm tra xung đột và ghi audit.
+1. **Verified identity:** trusted HR/sponsor source, accurate person/worker/employment linkage to identity, no blind merging by email.
+2. **Valid employment relationship:** approved event, not a draft or cancelled contract; start date and end date interpreted per timezone/source.
+3. **Application required:** role, worker type, organization, or approval confirms the app is in scope to provision.
+4. **No existing linked account:** check identity–targetAccount mapping table and investigate duplicate candidates.
+5. **Clear input identifiers:** userName per SP contract; stable externalId from provisioning source; avoid display name as unique key.
+6. **Appropriate activation state:** pre-start creation may require a non-login-permitted state if supported by product and policy.
+7. **Least-privilege connector account:** permitted to create resources only within authorized tenants/organizations.
+8. **Error-handling workflow in place:** knows how to read back after timeouts, check conflicts, and log audits.
 
-**Tạo user thành công không tự chứng minh người đó đã hoàn tất MFA, SSO, phê duyệt role hoặc có quyền truy cập tài nguyên.** Đây là các cổng nghiệm thu riêng.
+**Successful user creation does not prove the person completed MFA, SSO, role approvals, or holds resource access.** Those are separate acceptance gates.
 
-## 7. POST /Users: yêu cầu tạo User theo SCIM 2.0
+## 7. POST /Users: SCIM 2.0 User Creation Request
 
-Một request minh họa tới endpoint giả định:
+An illustrative request to a hypothetical endpoint:
 
 ~~~http
 POST /scim/v2/Users HTTP/1.1
@@ -137,21 +137,21 @@ Accept: application/scim+json
 }
 ~~~
 
-**Toàn bộ giá trị là minh họa**, địa chỉ thuộc miền ví dụ và token chỉ là placeholder; không dán bearer token thật vào tài liệu, shell history hoặc ticket. Endpoint thực tế do **base URL** và cách triển khai của SP quyết định; phần **/scim/v2** trong ví dụ không phải một tiền tố bắt buộc của mọi nhà cung cấp.
+**All values are illustrative**, addresses use an example domain, and the token is merely a placeholder; never paste real bearer tokens into docs, shell history, or tickets. The actual endpoint depends on the SP's **base URL** and implementation; **/scim/v2** in the example is not a mandatory prefix across all providers.
 
-Giải thích:
+Explanation:
 
-- **schemas**: chứa URI của core User schema; nếu có extension, khai báo schema extension tương ứng.
-- **externalId**: ID do provisioning client cung cấp để liên kết với bản ghi nguồn; không thay thế ID do SP cấp.
-- **userName**: định danh đăng nhập/định danh user theo quy tắc uniqueness của SP.
-- **name, displayName, emails**: các thuộc tính người dùng theo core schema, có thể tùy chọn hoặc có yêu cầu riêng.
-- **active: false**: ví dụ tạo account ở trạng thái chưa hoạt động theo SCIM; phải kiểm chứng mapping thật của SP và mọi đường đăng nhập.
+- **schemas**: contains the core User schema URI; if extensions are included, declare corresponding extension schemas.
+- **externalId**: ID provided by the provisioning client to link with source records; does not replace the SP-assigned ID.
+- **userName**: login/user identifier governed by SP uniqueness rules.
+- **name, displayName, emails**: core schema user attributes, optional or subject to custom requirements.
+- **active: false**: example of creating an account in an inactive state under SCIM; verify actual SP mapping and all sign-in paths.
 
-**Không gửi trường id như thể client được chọn ID do SP quản lý**, và không gửi các trường meta do server quản trị làm dữ liệu đầu vào cần lưu. Server gán ID, thời điểm tạo và metadata phù hợp.
+**Do not send an id field as if the client chooses the SP-managed ID**, and do not send server-managed meta fields as input data to persist. The server assigns the ID, creation timestamp, and appropriate metadata.
 
-## 8. Phản hồi thành công: 201 Created, id và Location
+## 8. Success Response: 201 Created, id, and Location
 
-Khi tạo resource thành công theo SCIM Create, SP thông thường phản hồi **HTTP 201 Created**, cung cấp vị trí resource và biểu diễn resource vừa tạo theo quy tắc SCIM.
+When resource creation succeeds under SCIM Create, the SP typically replies with **HTTP 201 Created**, providing the resource location and representation per SCIM rules.
 
 ~~~http
 HTTP/1.1 201 Created
@@ -176,50 +176,50 @@ Location: https://saas.example.invalid/scim/v2/Users/8f9e2c1d
 }
 ~~~
 
-Những điểm phải lưu lại:
+Items to persist:
 
-1. **HTTP status** và ID giao dịch để đối soát.
-2. **id** do SP cấp; đây là khóa chính để truy cập resource theo endpoint sau này.
-3. **externalId** từ client; dùng để liên kết với identity và nguồn nghiệp vụ khi được quản trị đúng.
-4. **Location/meta.location** nếu SP cung cấp theo contract, tránh ghép URL sai hoặc tin nhầm một host ngoài danh sách cho phép.
-5. **Trạng thái và thuộc tính thực tế** được SP trả về, không mặc định giống hoàn toàn request.
-6. **ETag/meta.version** khi SP có hỗ trợ, có thể phục vụ kiểm soát cập nhật đồng thời sau Create.
+1. **HTTP status** and transaction ID for reconciliation.
+2. **id** assigned by the SP; this is the primary key for accessing the resource via endpoints later.
+3. **externalId** from the client; used to link to the identity and business source when properly governed.
+4. **Location/meta.location** when supplied per contract, avoiding malformed URLs or trusting an unapproved host.
+5. **Actual status and attributes** returned by the SP, rather than assuming an exact match to the request.
+6. **ETag/meta.version** when supported by the SP, to assist concurrency control after Create.
 
-**Không phải mọi trường tùy chọn đều được SP lưu hoặc trả y nguyên.** SP có thể chuẩn hóa, áp dụng default, bỏ qua thuộc tính không được hỗ trợ theo quy tắc của nó hoặc từ chối request; cần kiểm tra kết quả thực tế.
+**Not all optional fields are stored or returned verbatim by the SP.** The SP may normalize, apply defaults, drop unsupported attributes per its rules, or reject the request; inspect actual results.
 
-### Ý nghĩa của 201 Created
+### Meaning of 201 Created
 
-201 xác nhận SP báo đã tạo resource. Nó **chưa chứng minh**:
+201 confirms the SP reported creating the resource. It **does not prove**:
 
-- Người dùng đã đăng nhập thành công qua SSO;
-- MFA đã được đăng ký;
-- Group membership/role đã được đồng bộ đúng;
-- Quyền ở API hoặc tài nguyên đã có hiệu lực;
-- Account chưa tồn tại qua một định danh khác trước đó;
-- Tất cả hệ thống hạ nguồn đã cập nhật nếu SP có xử lý bất đồng bộ nội bộ.
+- The user has signed in successfully via SSO;
+- MFA is enrolled;
+- Group memberships/roles are properly synced;
+- API or resource permissions are active;
+- An account did not already exist under another identifier;
+- All downstream systems are updated if the SP processes internals asynchronously.
 
-Vì vậy, cần **readback/reconciliation** theo yêu cầu nghiệp vụ của Joiner.
+Therefore, **readback/reconciliation** is required per Joiner business requirements.
 
-## 9. id, externalId, userName và email: vai trò khác nhau
+## 9. id, externalId, userName, and email: Different Roles
 
-| Trường | Ai quản lý chủ yếu? | Có nên dùng liên kết account? | Lưu ý |
+| Field | Primary Controller | Use for Account Linking? | Notes |
 | --- | --- | --- | --- |
-| **id** | SP cấp và quản lý | Có, cho đối tượng tại SP đó | Bảo toàn cùng namespace/tenant và endpoint |
-| **externalId** | Provisioning client cấp | Có, khi contract xác định nguồn và phạm vi | Không giả định duy nhất toàn cầu giữa nhiều client/tenant |
-| **userName** | Client cung cấp; SP kiểm tra theo schema/uniqueness | Có thể hỗ trợ tra cứu, nhưng không thay proofing | Có thể đổi theo chính sách, quy tắc canonicalization riêng |
-| **emails** | HR/IdP/IAM hoặc người quản trị theo authority | Chỉ là tín hiệu phụ | Email có thể đổi, tái sử dụng hoặc thuộc alias |
-| **displayName** | Nguồn profile có thẩm quyền | Không dùng làm khóa | Không duy nhất, dễ thay đổi |
-| **employeeNumber** trong enterprise extension | Thường từ HR | Hữu ích theo mapping và policy | Không phải mọi ứng dụng hỗ trợ enterprise extension |
+| **id** | Assigned and managed by SP | Yes, for the object at that SP | Preserve within same namespace/tenant and endpoint |
+| **externalId** | Supplied by provisioning client | Yes, when contract defines source and scope | Do not assume global uniqueness across clients/tenants |
+| **userName** | Client-supplied; SP validates per schema/uniqueness | Can aid lookup, does not replace proofing | Mutable per policy, custom canonicalization rules |
+| **emails** | HR/IdP/IAM or admin per authority | Secondary signal only | Emails can change, be recycled, or be aliases |
+| **displayName** | Authoritative profile source | Never use as key | Non-unique, easily changed |
+| **employeeNumber** in enterprise extension | Typically from HR | Useful per mapping and policy | Not every application supports enterprise extension |
 
-Một tổ chức có thể có nhiều SCIM Client kết nối tới cùng SP hoặc nhiều tenant. **externalId** là giá trị do client cấp với phạm vi do contract quy định; không mặc nhiên duy nhất trên mọi tổ chức. Khi lưu mapping nên dùng khóa kết hợp như **sourceSystem, sourceObjectId, targetSystem, targetTenant và serverId**.
+An organization may have multiple SCIM Clients connecting to the same SP or multiple tenants. **externalId** is a client-supplied value scoped by contract; it is not automatically unique across all organizations. When storing mappings, use a composite key such as **sourceSystem, sourceObjectId, targetSystem, targetTenant, and serverId**.
 
-Trong core schema, **userName** có yêu cầu tính duy nhất theo phạm vi SP quản lý. Nhưng việc SP so sánh hoa/thường, email alias hoặc canonicalization cần đọc schema và cấu hình thực tế; không tự hạ chữ thường mọi trường nếu nguồn không quy định.
+In the core schema, **userName** carries a uniqueness requirement within SP scope. However, whether the SP applies case sensitivity, email aliases, or canonicalization requires reading actual schemas and configuration; never blindly lowercase fields unless specified by the source.
 
-## 10. Dùng Enterprise User extension khi cần
+## 10. Using the Enterprise User Extension When Needed
 
-RFC 7643 có **Enterprise User extension** để biểu diễn các thuộc tính liên quan tổ chức, ví dụ employeeNumber, department, costCenter hoặc manager. Chỉ gửi khi SP hỗ trợ và có quyền xử lý dữ liệu đó.
+RFC 7643 defines the **Enterprise User extension** for organizational attributes such as employeeNumber, department, costCenter, or manager. Send them only when supported by the SP and authorized to process that data.
 
-Ví dụ payload User có extension:
+Example User payload with extension:
 
 ~~~json
 {
@@ -238,13 +238,13 @@ Ví dụ payload User có extension:
 }
 ~~~
 
-Không lấy dữ liệu từ HR rồi đẩy toàn bộ sang ứng dụng. Một SP quản lý ticket không nhất thiết cần cost center hay tên người quản lý. Dùng **data minimization**, nguồn có thẩm quyền theo từng thuộc tính và chính sách xử lý dữ liệu cá nhân. Một custom extension chỉ được dùng khi **schema URI, kiểu dữ liệu và mapping** đã thống nhất với SP; không tự gán nghĩa cho trường chưa hỗ trợ.
+Do not dump all HR data into every application. A ticketing SP does not necessarily need cost center or manager names. Apply **data minimization**, per-attribute authoritative sources, and personal data handling policies. Custom extensions should only be used once **schema URIs, data types, and mappings** are agreed with the SP; never assign ad-hoc meanings to unsupported fields.
 
-Nếu cần quản lý **organization/tenant**, phải phân biệt **pháp nhân, department, tenant và Group**. Việc gán department không tự động chứng minh quyền truy cập dữ liệu tenant tương ứng.
+When managing **organizations/tenants**, distinguish **legal entity, department, tenant, and Group**. Assigning a department does not automatically prove permission to access that tenant's data.
 
-## 11. POST /Groups: tạo nhóm SCIM
+## 11. POST /Groups: Creating SCIM Groups
 
-Ngoài User, SCIM thường hỗ trợ resource **Group** để quản lý nhóm và membership. Create Group gửi **POST /Groups** với core Group schema.
+Beyond Users, SCIM commonly supports the **Group** resource to manage groups and memberships. Create Group sends **POST /Groups** using the core Group schema.
 
 ~~~http
 POST /scim/v2/Groups HTTP/1.1
@@ -267,82 +267,82 @@ Content-Type: application/scim+json
 }
 ~~~
 
-**value** trong một mục **members** phải tham chiếu đúng **SCIM User id do SP quản lý**, không dùng workerId hoặc email tùy ý. Tùy khả năng SP, có thể tạo Group rỗng trước rồi cập nhật membership qua PATCH, thay vì gộp mọi việc vào một Create.
+**value** inside a **members** entry must reference the exact **SP-managed SCIM User id**, never an arbitrary workerId or email. Depending on SP capabilities, you can create an empty Group first and update memberships via PATCH rather than combining everything into one Create.
 
-**User.groups** thường là thuộc tính phản ánh membership do SP quản lý và có ngữ nghĩa **readOnly** theo core User schema; không nên giả định ghi thẳng danh sách groups khi POST /Users sẽ tự tạo membership. Thực tế provisioning nhóm cần theo contract của **Group.members** và sản phẩm đích.
+**User.groups** normally reflects SP-managed membership and has **readOnly** semantics in the core User schema; never assume passing a groups list directly during POST /Users creates memberships. Real group provisioning must follow **Group.members** and target product contracts.
 
-Không phải ứng dụng nào cũng có Group hoặc ánh xạ Group sang role giống nhau. Create Group thành công chỉ chứng minh resource nhóm được tạo; phải xác minh **member, role mapping và quyền hiệu lực** tại ứng dụng.
+Not every app has Groups or maps Groups to roles identically. Successful Create Group only proves the group resource was created; verify **members, role mappings, and effective permissions** in the app.
 
-### Trình tự tạo user và nhóm
+### Ordering User and Group Creation
 
-Nếu nhóm có members:
+When a group has members:
 
-1. Bảo đảm các User liên quan đã tồn tại ở SP và có **server id** hợp lệ.
-2. Kiểm tra nhóm mục tiêu đã tồn tại hay chưa, tránh tạo trùng.
-3. Tạo hoặc cập nhật nhóm theo quyền được duyệt.
-4. Đọc lại danh sách thành viên và quyền ứng dụng.
+1. Ensure referenced Users already exist at the SP with valid **server ids**.
+2. Check whether the target group already exists to avoid duplicates.
+3. Create or update the group per approved permissions.
+4. Read back the member list and application permissions.
 
-Các bước riêng lẻ có thể thành công một phần; **không có cam kết giao dịch nguyên tử trên mọi resource và mọi ứng dụng** chỉ vì dùng SCIM.
+Individual steps may partially succeed; **SCIM offers no atomic transaction guarantee across multiple resources and applications**.
 
-## 12. SCIM Create và các trạng thái tài khoản
+## 12. SCIM Create and Account States
 
-Nhiều doanh nghiệp cần tạo account **trước ngày nhân viên chính thức bắt đầu** để chuẩn bị onboarding. Thuộc tính **active** trong core User có thể biểu diễn trạng thái quản trị hoạt động của user. Ví dụ **active: false** thường được dùng cho account chưa được phép hoạt động.
+Many enterprises need to create accounts **before an employee's official start date** to prepare onboarding. The **active** attribute in core User represents administrative user status. For example, **active: false** is often used for accounts not yet allowed to operate.
 
-Tuy nhiên, **ý nghĩa thực tế của active do SP áp dụng theo cách triển khai**. Cần kiểm tra:
+However, **actual enforcement of active depends on SP implementation**. Verify:
 
-- Có chặn cả local login và SSO login không?
-- Có chặn token/session đã tồn tại không?
-- Có vô hiệu API key, PAT hoặc quyền dịch vụ không?
-- Có ảnh hưởng license, billing hoặc việc cấp app tự động không?
-- Có cần thao tác bổ sung tại IdP hoặc ứng dụng để khóa đường truy cập khác không?
+- Does it block both local login and SSO login?
+- Does it block existing tokens/sessions?
+- Does it disable API keys, PATs, or service permissions?
+- Does it affect licensing, billing, or automatic app assignments?
+- Are extra steps needed in the IdP or app to lock other access paths?
 
-**Không dùng active=false như một bảo đảm phổ quát rằng mọi đường đăng nhập đã đóng.** Khi Joiner chưa đến ngày vào làm, trạng thái và chính sách ứng dụng phải bảo đảm quyền không kích hoạt sớm. Khi Leaver, cần thu hồi thêm các credential/phiên liên quan theo mức rủi ro.
+**Do not treat active=false as a universal guarantee that all login paths are closed.** For pre-start Joiners, app status and policies must ensure permissions do not activate early. For Leavers, revoke related credentials/sessions based on risk.
 
-Ví dụ với ngày bắt đầu dạng date-only 01/12/2026 tại Việt Nam, một hệ thống phải xác định cụ thể **thời điểm nào** được bật account theo timezone và lịch làm việc; không tự suy một mốc UTC tùy ý.
+For instance, with a date-only start date 01/12/2026 in Vietnam, a system must define the exact **timestamp** for enabling the account per timezone and work schedule, rather than picking an arbitrary UTC boundary.
 
-## 13. Quyền của SCIM Client: bảo vệ endpoint tạo tài khoản
+## 13. SCIM Client Permissions: Protecting Account Creation Endpoints
 
-Create là thao tác quản trị nhạy cảm: một connector cấu hình sai có thể tạo hàng loạt account hoặc cấp nhầm user vào tenant.
+Create is a sensitive administrative operation: a misconfigured connector can mass-create accounts or provision users into the wrong tenant.
 
-Những kiểm soát cần áp dụng:
+Controls to apply:
 
-| Kiểm soát | Mục tiêu |
+| Control | Goal |
 | --- | --- |
-| **HTTPS/TLS** | Bảo vệ đường truyền request và token |
-| **Credential connector được quản lý** | Không nhúng bearer token hoặc client secret trong tài liệu, log, mã nguồn |
-| **Least privilege cho connector** | Chỉ được tạo/sửa những resource/tenant thật sự được phân công |
-| **Client authentication/authorization theo SP** | Mỗi request phải được kiểm tra quyền; không mặc định có quyền admin toàn hệ thống |
-| **Phân tách môi trường** | Không dùng token và endpoint production cho test/dev |
-| **Allowlist endpoint và kiểm tra Location** | Không gửi token tới host ngoài hợp đồng tích hợp |
-| **Giới hạn tốc độ và quota** | Tránh tạo hàng loạt ngoài ý muốn và xử lý lỗi kiểm soát |
-| **Kiểm toán** | Gắn actor, source event, identity, client, target tenant và kết quả |
-| **Bảo vệ PII** | Chỉ truyền thuộc tính cần thiết, không gửi credential người dùng không cần |
+| **HTTPS/TLS** | Protects requests and tokens in transit |
+| **Managed connector credentials** | Never embed bearer tokens or client secrets in docs, logs, or source code |
+| **Connector least privilege** | Permitted to create/edit only explicitly assigned resources/tenants |
+| **SP-enforced client authn/authz** | Every request checked for permission; no global system admin by default |
+| **Environment isolation** | Never use production tokens/endpoints for test/dev |
+| **Endpoint allowlist and Location validation** | Never send tokens to hosts outside the integration contract |
+| **Rate limits and quotas** | Prevents accidental mass creation and enforces controlled error handling |
+| **Auditing** | Binds actor, source event, identity, client, target tenant, and outcome |
+| **PII protection** | Transmits only needed attributes; omits unnecessary user credentials |
 
-Với token OAuth được cấp cho connector, **scope của token connector** chỉ giới hạn thao tác API quản trị được phép, không thể thay thế kiểm tra **tenant, target user và policy** tại Service Provider. Tránh dùng một credential có quyền vô hạn cho tất cả môi trường/khách hàng.
+With an OAuth token issued to a connector, **connector token scopes** only limit allowed management API operations and cannot replace **tenant, target user, and policy** checks at the Service Provider. Avoid using a single unbounded credential across all environments or customers.
 
-## 14. SCIM Create có idempotent không?
+## 14. Is SCIM Create Idempotent?
 
-**Không nên coi POST Create là thao tác idempotent mặc định.** Nếu gửi cùng một POST hai lần, kết quả có thể là:
+**Never assume POST Create is idempotent by default.** Sending the same POST twice can result in:
 
-- SP tạo resource ở lần đầu, lần hai trả **409 Conflict** do trùng userName/unique attribute;
-- SP tạo hai resource nếu dữ liệu cho phép và thiếu kiểm soát dedup;
-- Request đầu đã được xử lý nhưng **client bị timeout trước khi nhận response**; lần retry tạo trùng hoặc lại lỗi.
+- SP creating the resource on the first attempt and returning **409 Conflict** on the second due to userName/unique attribute collision;
+- SP creating two resources if data permits and deduplication is absent;
+- The first request succeeding while **the client times out before receiving the response**; the retry creates a duplicate or errors out.
 
-Không được xử lý **timeout** bằng kết luận “chắc chắn chưa tạo”. Đó là trạng thái **không rõ kết quả**.
+Never treat a **timeout** as “definitely not created.” It is an **unknown outcome** state.
 
-### Chiến lược chống tạo trùng
+### Deduplication Strategy
 
-1. Gán một **identity/account correlation key** ổn định theo source và tenant trước khi POST.
-2. Trước khi Create, kiểm tra bảng liên kết **IAM identity → target SCIM id** đã lưu.
-3. Khi có khả năng filter/search, tra cứu ứng viên dựa trên **externalId** hoặc **userName** theo contract; xác minh các thuộc tính và nguồn trước khi quyết định.
-4. Dùng cơ chế **single-flight/lock hoặc hàng đợi có kiểm soát** để hai event cùng identity không gửi Create đồng thời.
-5. Sau timeout, **đọc lại/tìm resource** trước khi retry; nếu chưa thể xác minh, giữ trạng thái pending/unknown.
-6. Khi nhận 409, không tự coi là thành công; xác định resource xung đột có đúng identity hay không.
-7. Lưu **SCIM server id** sau khi thành công; những lần đồng bộ tiếp theo dùng id đó để Update/Read.
+1. Assign a stable **identity/account correlation key** per source and tenant before POST.
+2. Before Create, query the stored **IAM identity → target SCIM id** link table.
+3. When filter/search is supported, look up candidates via **externalId** or **userName** per contract; verify attributes and source before deciding.
+4. Use **single-flight/locking or controlled queues** so two events for the same identity do not dispatch Create concurrently.
+5. After timeout, **read back/search for the resource** before retrying; if unverifiable, retain pending/unknown state.
+6. Upon receiving 409, do not assume success; verify whether the conflicting resource belongs to the right identity.
+7. Persist the **SCIM server id** on success; subsequent syncs use that id for Update/Read.
 
-### Ví dụ tra cứu ứng viên
+### Candidate Lookup Example
 
-Nếu SP công bố hỗ trợ filter, một cách tra cứu có thể là:
+If the SP advertises filter support, one lookup method is:
 
 ~~~http
 GET /scim/v2/Users?filter=externalId%20eq%20%22hris-employment-2026-018%22 HTTP/1.1
@@ -351,13 +351,13 @@ Authorization: Bearer CONNECTOR_TOKEN_PLACEHOLDER
 Accept: application/scim+json
 ~~~
 
-Response của một truy vấn danh sách SCIM thường dùng **ListResponse** schema và các trường **Resources, totalResults, startIndex, itemsPerPage** theo giao thức. Cần xử lý phân trang, mapping, quyền tìm kiếm và tính nhất quán của nguồn. Nếu có **0 kết quả** nhưng connector không đủ quyền đọc hoặc dữ liệu còn trễ, không vội kết luận account không tồn tại.
+List query responses normally follow the **ListResponse** schema and fields **Resources, totalResults, startIndex, itemsPerPage** per protocol. Handle pagination, mappings, search permissions, and source consistency. If **0 results** return yet the connector lacks read permission or data lags, do not rush to conclude no account exists.
 
-**Không được tự động gộp hai tài khoản chỉ vì email trùng nhau.** Nếu nhiều ứng viên hoặc dữ liệu xung đột, chuyển sang xử lý ngoại lệ có xác minh danh tính.
+**Never auto-merge two accounts simply because emails match.** If multiple candidates or conflicting data exist, escalate to identity-verified exception handling.
 
-## 15. Mã giả orchestration Create an toàn
+## 15. Pseudocode for Safe Create Orchestration
 
-Mã giả sau chỉ minh họa trách nhiệm; không phải SDK SCIM của một nhà cung cấp:
+The pseudocode below illustrates responsibilities only; it is not a vendor SCIM SDK:
 
 ~~~text
 provisionJoiner(targetSystem, joinerEvent):
@@ -395,24 +395,24 @@ provisionJoiner(targetSystem, joinerEvent):
         return classifyAndAssignException(response, key)
 ~~~
 
-Trong hệ thống thực, bước khóa và liên kết phải xử lý **cập nhật cạnh tranh giữa nhiều worker**, phân vùng tenant, transaction của cơ sở dữ liệu IAM, sự kiện đến trễ và retry. Nếu chưa có đủ dữ liệu để xác định account đã được tạo, **không ghi trạng thái COMPLETED** chỉ vì không thấy lỗi.
+In real systems, locking and linking must handle **concurrent updates across multiple workers**, tenant partitioning, IAM database transactions, delayed events, and retries. Without enough data to confirm creation, **never record COMPLETED** merely because no error was seen.
 
-## 16. Lỗi thường gặp khi Create
+## 16. Common Errors During Create
 
-SCIM sử dụng mã HTTP và **SCIM Error** để mô tả lỗi. Các trường hợp ví dụ:
+SCIM uses HTTP codes and **SCIM Error** objects to describe errors. Example cases:
 
-| Trường hợp | HTTP thường gặp | Cách xử lý |
+| Case | Common HTTP | Handling |
 | --- | --- | --- |
-| Payload JSON không hợp lệ / thiếu trường bắt buộc | **400 Bad Request** | Sửa schema, kiểu dữ liệu, thuộc tính yêu cầu |
-| Scope/token connector không hợp lệ hoặc thiếu xác thực | **401 Unauthorized** | Kiểm tra credential và cơ chế xác thực |
-| Connector không có quyền tạo user/tenant | **403 Forbidden** | Xác minh phân quyền, không tự nâng quyền |
-| Endpoint hoặc tài nguyên tham chiếu không tồn tại | **404 Not Found** | Kiểm tra base URL, ResourceType, member references |
-| Trùng userName/unique attribute | **409 Conflict** | Tra cứu resource xung đột, tránh tạo trùng/gộp nhầm |
-| Vượt giới hạn request | **429 Too Many Requests** nếu SP dùng | Áp dụng backoff và Retry-After nếu cung cấp |
-| Lỗi tạm thời của SP | **5xx** | Retry có kiểm soát sau khi xác minh trạng thái, tránh duplicate |
-| Timeout/mất kết nối sau khi gửi POST | Không rõ kết quả | Tìm/readback resource trước khi quyết định retry |
+| Invalid JSON payload / missing required field | **400 Bad Request** | Fix schema, data types, required attributes |
+| Invalid/missing connector scope/token | **401 Unauthorized** | Check credentials and auth mechanism |
+| Connector lacks user/tenant create permission | **403 Forbidden** | Verify authorization; do not self-escalate |
+| Endpoint or referenced resource missing | **404 Not Found** | Check base URL, ResourceType, member references |
+| Duplicate userName/unique attribute | **409 Conflict** | Look up conflicting resource; avoid duplicate/wrong merge |
+| Request rate exceeded | **429 Too Many Requests** if used by SP | Apply backoff and honor Retry-After if supplied |
+| Transient SP error | **5xx** | Bounded retry after checking state; prevent duplicates |
+| Timeout/connection loss after POST | Unknown outcome | Search/readback resource before deciding retry |
 
-Ví dụ SCIM Error minh họa cho xung đột duy nhất:
+Illustrative SCIM Error for uniqueness conflict:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -428,157 +428,157 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Không phải mọi SP cung cấp thông điệp lỗi chi tiết giống nhau. Một số tình huống lỗi mapping và account state có thể chỉ xuất hiện khi readback hoặc trong log ứng dụng. **Không chuyển mọi 409 thành success**: nếu resource xung đột thuộc người khác, đây có thể là sự cố liên kết danh tính cần ngăn cấp quyền.
+Not all SPs provide identical error detail messages. Some mapping and account-state errors may only surface during readback or in application logs. **Never turn every 409 into success**: if the conflicting resource belongs to someone else, it may be an identity collision requiring blocked provisioning.
 
-### Xử lý lỗi theo loại
+### Error Handling by Category
 
-- **Lỗi đầu vào hoặc quyền (4xx):** thường cần sửa dữ liệu, policy hoặc phê duyệt; retry nguyên request không giải quyết nguyên nhân.
-- **Lỗi tạm thời (429/5xx):** retry với backoff, kiểm tra quota, trạng thái đích và giới hạn số lần.
-- **Kết quả không xác định (timeout):** ưu tiên reconciliation trước khi retry vì POST không idempotent.
-- **Xung đột định danh (409):** xác minh account chủ sở hữu, tenant và externalId, không auto-link theo email.
+- **Input or permission errors (4xx):** typically require fixing data, policy, or approvals; retrying the identical request will not fix the root cause.
+- **Transient errors (429/5xx):** retry with backoff, respecting quotas, target status, and retry limits.
+- **Indeterminate outcomes (timeout):** prioritize reconciliation before retrying because POST is non-idempotent.
+- **Identity conflicts (409):** verify owning account, tenant, and externalId; never auto-link by email.
 
-## 17. Create thành công một phần và tính nhất quán cuối cùng
+## 17. Partial Create Success and Eventual Consistency
 
-Quá trình onboarding có thể phải tạo account trên nhiều ứng dụng: kho tài liệu, hệ thống báo cáo, công cụ mã nguồn và hệ thống hỗ trợ khách hàng. Mỗi ứng dụng có API hoặc connector riêng.
+Onboarding may require creating accounts across multiple apps: document repo, reporting tool, source-code platform, and customer support system. Each app has its own API or connector.
 
-Giả sử ba request Create diễn ra:
+Suppose these Create requests occur:
 
-| Ứng dụng | Kết quả | Ý nghĩa |
+| Application | Result | Meaning |
 | --- | --- | --- |
-| IdP | Account đã tạo | Có danh tính đăng nhập trung tâm |
-| Kho tài liệu | SCIM 201 và đọc lại PASS | Account tồn tại đúng ở ứng dụng |
-| Công cụ báo cáo | Timeout, chưa xác minh trạng thái | Không được tự kết luận thành công hay thất bại |
-| Công cụ mã nguồn | 409 do userName trùng | Phải điều tra tài khoản đích có đúng người không |
+| IdP | Account created | Central sign-in identity exists |
+| Document repository | SCIM 201 and readback PASS | Account accurately exists in app |
+| Reporting tool | Timeout, state unverified | Cannot conclude success or failure |
+| Source-code platform | 409 due to duplicate userName | Must investigate whether target account belongs to the right person |
 
-Tình huống này là **PARTIAL/NEEDS_RECONCILIATION**, không phải Joiner hoàn tất. IAM nên theo dõi **trạng thái từng target, mã lỗi, số lần thử, owner, thời hạn và bằng chứng**.
+This state is **PARTIAL/NEEDS_RECONCILIATION**, not a completed Joiner. IAM should track **per-target status, error code, attempt count, owner, deadline, and evidence**.
 
-Một số SP có hệ thống nội bộ **đồng bộ bất đồng bộ**: response 201 phản ánh đã tạo resource SCIM, nhưng license, group mapping hoặc quyền trong ứng dụng có thể chưa có hiệu lực ngay. Vì thế, cần quy định **cổng nghiệm thu tài khoản** và **cổng nghiệm thu quyền** riêng; readback có thể cần retry theo SLA.
+Some SPs run internal **asynchronous synchronization**: a 201 response indicates SCIM resource creation, yet licenses, group mappings, or app permissions may not take effect immediately. Therefore, define separate **account acceptance gates** and **permission acceptance gates**; readback may require SLA-bound retries.
 
-**SCIM Create không cung cấp giao dịch phân tán nguyên tử trên nhiều ứng dụng.** Nếu một target thất bại, phải quyết định tiếp tục, khắc phục hoặc rollback theo quy trình đã duyệt; không tự xóa các tài khoản đã tạo nếu điều đó làm mất dữ liệu hợp lệ hoặc ảnh hưởng audit.
+**SCIM Create provides no atomic distributed transaction across multiple apps.** If one target fails, decide whether to proceed, remediate, or roll back under approved procedures; never automatically delete already-created accounts if doing so destroys valid data or harms auditability.
 
-## 18. Create trong Joiner–Mover–Leaver
+## 18. Create in Joiner–Mover–Leaver
 
-### 18.1. Joiner: cấp mới có xác minh
+### 18.1. Joiner: Verified New Provisioning
 
-**Joiner** xác nhận người mới, trạng thái lao động, organization và thời điểm hiệu lực. IAM tính app/role cần dùng, tạo hoặc liên kết account đúng người, đồng bộ nhóm/quyền và kiểm chứng.
+**Joiner** confirms a new person, employment status, organization, and effective timestamp. IAM computes needed apps/roles, creates or links the right person's account, syncs groups/permissions, and verifies.
 
-Một ca Joiner nên tách:
+A Joiner case should separate:
 
-1. **Identity verified** — biết chắc ai là chủ thể và căn cứ nhân sự.
-2. **Account created** — SP đã trả id hợp lệ và đọc lại đúng resource.
-3. **Access provisioned** — các group/role/entitlement bắt buộc được áp dụng.
-4. **Authentication ready** — SSO/MFA phù hợp đã được cấu hình và kiểm tra theo tiêu chí.
-5. **Joiner completed** — các cổng bắt buộc được nghiệm thu và có audit.
+1. **Identity verified** — subject and HR basis are confirmed.
+2. **Account created** — SP returned a valid id and readback matched the resource.
+3. **Access provisioned** — mandatory groups/roles/entitlements applied.
+4. **Authentication ready** — appropriate SSO/MFA configured and verified against criteria.
+5. **Joiner completed** — mandatory gates passed and audited.
 
-Chỉ đóng ca ở trạng thái phù hợp với **bằng chứng**; không gộp tất cả thành một giá trị response 201.
+Only close the case at a state backed by **evidence**; never collapse everything into a single 201 response.
 
-### 18.2. Mover: tạo target mới, thu hồi target/quyền cũ
+### 18.2. Mover: Create New Targets, Revoke Old Targets/Permissions
 
-Khi nhân viên chuyển tổ chức, vai trò hoặc dự án, IAM có thể phải Create User trên một ứng dụng mới nếu chưa có account. Đồng thời cần:
+When an employee shifts organizations, roles, or projects, IAM may need to Create a User in a new app if no account exists yet. At the same time:
 
-- Kiểm tra app cũ có cần giữ hay không theo quan hệ làm việc còn hiệu lực.
-- Thu hồi role/nhóm/ACL cũ, tránh **privilege accumulation**.
-- Không tạo duplicate nếu user đã tồn tại do phân công khác.
-- Cập nhật các thuộc tính source theo phiên bản và mốc hiệu lực chính xác.
-- Đối soát session/token nếu quyền cũ cần bị vô hiệu ngay.
+- Check whether old apps must remain per still-valid employment relationships.
+- Revoke obsolete roles/groups/ACLs to prevent **privilege accumulation**.
+- Avoid creating duplicates if the user already has an account from another assignment.
+- Update source attributes using accurate versions and effective timestamps.
+- Reconcile sessions/tokens if old permissions must expire immediately.
 
-**Không giải quyết mọi Mover bằng POST Create.** Nếu cùng account tiếp tục được dùng, PATCH/PUT và entitlement review mới là hướng đi thông thường.
+**Do not solve every Mover with POST Create.** When the same account continues in use, PATCH/PUT and entitlement reviews are the standard path.
 
-### 18.3. Leaver: chặn khả năng tồn dư
+### 18.3. Leaver: Block Residual Access
 
-Khi quan hệ làm việc kết thúc, quy trình thường dùng **deactivation, deprovisioning và token/session revocation**, không phải Create. Cần đối soát account SCIM, local login, PAT, API key và quyền đã cấp trước đó.
+When employment ends, workflows typically execute **deactivation, deprovisioning, and token/session revocation**, not Create. Reconcile SCIM accounts, local logins, PATs, API keys, and previously granted permissions.
 
-Nếu Leaver đến khi một job Create đang chờ retry, **không được để retry cũ tạo lại account đang phải vô hiệu**. Hệ thống phải kiểm tra sự kiện HR mới nhất, version và trạng thái mục tiêu trước mọi lần xử lý.
+If a Leaver arrives while a Create job awaits retry, **never let the stale retry recreate an account that must be disabled**. Systems must check the latest HR event, version, and target state before every execution.
 
-## 19. Tránh race condition: Joiner bị hủy sau khi gửi Create
+## 19. Preventing Race Conditions: Joiner Cancelled After Create Dispatched
 
-Ví dụ:
+Example:
 
-- 08:00: HRIS tạo sự kiện Joiner dự kiến bắt đầu ngày 01/12.
-- 08:01: IAM gửi POST /Users tới SaaS.
-- 08:02: HRIS gửi sự kiện hủy tuyển dụng, IAM đánh dấu CANCELLED.
-- 08:03: Connector nhận lại response 201 hoặc retry vì timeout trước đó.
+- 08:00: HRIS creates a Joiner event scheduled to start 01/12.
+- 08:01: IAM sends POST /Users to SaaS.
+- 08:02: HRIS emits a hire-cancellation event; IAM marks it CANCELLED.
+- 08:03: Connector receives delayed 201 response or retries from a prior timeout.
 
-Nếu connector chỉ nhìn **sự kiện cũ** và phản hồi 201, nó có thể ghi nhận tài khoản “ready” dù Joiner đã bị hủy. Thiết kế an toàn cần:
+If the connector only inspects the **stale event** and 201 response, it may mark the account “ready” even though the Joiner was cancelled. Safe design requires:
 
-1. Gắn mỗi job Create với **sourceEventId, sourceVersion và effectiveAt**.
-2. Trước khi thực thi hoặc retry, đối chiếu trạng thái nhân sự mới nhất.
-3. Khi response đến muộn, đọc lại **trạng thái mục tiêu hiện hành**, không chỉ “request đầu đã thành công”.
-4. Nếu account đã được tạo nhưng không còn căn cứ, đưa vào **quy trình deprovisioning** có kiểm toán.
-5. Phối hợp cấp nhóm/quyền sao cho tài khoản bị hủy không tiếp tục được cấp quyền ở bước sau.
-6. Bảo đảm các event Mover/Leaver đến sau có thể **vượt ưu tiên** các job Create đã lỗi thời.
+1. Tagging each Create job with **sourceEventId, sourceVersion, and effectiveAt**.
+2. Checking the latest HR state before executing or retrying.
+3. When a late response arrives, reading the **current target state**, not just “the initial request succeeded.”
+4. If the account was created without remaining justification, routing it into an audited **deprovisioning workflow**.
+5. Coordinating group/permission grants so cancelled accounts never receive privileges in later steps.
+6. Ensuring subsequent Mover/Leaver events can **supersede** obsolete Create jobs.
 
-Không có một trình tự tuyệt đối đúng cho mọi hệ thống; điều cần bảo đảm là **trạng thái mong muốn dựa trên dữ liệu có thẩm quyền mới nhất** và có cơ chế đối soát cuối cùng.
+No single ordering holds universally across all systems; what matters is guaranteeing **desired state derives from the latest authoritative data** with final reconciliation.
 
-## 20. Create, SSO và MFA là các kiểm soát riêng
+## 20. Create, SSO, and MFA Are Separate Controls
 
-SCIM và giao thức xác thực liên quan nhưng khác mục đích:
+SCIM and authentication protocols are related yet serve distinct purposes:
 
-| Thành phần | Trả lời câu hỏi | Create có bao phủ không? |
+| Component | Question Answered | Covered by Create? |
 | --- | --- | --- |
-| **SCIM Create** | Có resource User/Group trong SP chưa? | Chính là đối tượng của operation |
-| **IdP/SSO** | Người dùng đăng nhập bằng nhà cung cấp nào, assertion hợp lệ không? | Không tự chứng minh |
-| **Authenticator/MFA** | Phương thức chứng thực đã binding đúng người, đủ bảo đảm chưa? | Không tự đăng ký chỉ bằng POST /Users |
-| **RBAC** | Role được cấp có đúng theo công việc không? | Chỉ khi có mapping/provisioning riêng và đã kiểm chứng |
-| **ABAC** | Điều kiện trạng thái, project, tenant, thời gian có đáp ứng không? | Không chỉ dựa vào resource User |
-| **Token/session revocation** | Phiên/token cũ còn được chấp nhận không? | Không phải tác dụng chung của Create |
-| **Audit/reconciliation** | Tài khoản và quyền thực tế đúng mục tiêu chưa? | Phải triển khai thêm |
+| **SCIM Create** | Does a User/Group resource exist in the SP? | Direct object of the operation |
+| **IdP/SSO** | Which provider does the user sign in with, and is the assertion valid? | Not proven automatically |
+| **Authenticator/MFA** | Is the authentication factor bound to the right person with sufficient assurance? | Not enrolled via POST /Users |
+| **RBAC** | Are granted roles aligned with job duties? | Only with separate mapping/provisioning and verification |
+| **ABAC** | Are status, project, tenant, and time conditions satisfied? | Cannot rely solely on User resource |
+| **Token/session revocation** | Are old sessions/tokens still accepted? | Not a general effect of Create |
+| **Audit/reconciliation** | Do actual account and permissions match target? | Must be implemented separately |
 
-Không nên gửi mật khẩu dùng chung hoặc seed MFA trong request Create cho nhân viên. SCIM core có thuộc tính password với ngữ nghĩa đặc biệt trong một số triển khai, nhưng **không mặc định cần truyền password** và không nên dùng nó để bỏ qua chính sách IdP/SSO hoặc quy trình enrollment an toàn.
+Do not send shared passwords or MFA seeds in Create requests for employees. SCIM core has a password attribute with special semantics in some implementations, but **it does not generally need to be transmitted** and must not bypass IdP/SSO policies or secure enrollment flows.
 
-Một User vừa được tạo trong SaaS có thể vẫn chưa truy cập được do chờ invitation, license, MFA hoặc SSO mapping. Ngược lại, User bị đặt inactive có thể vẫn còn session/token theo hành vi SP. Cần kiểm thử sản phẩm thật.
+A newly created SaaS User may still lack access due to pending invitation, license, MFA, or SSO mapping. Conversely, an inactive User may retain active sessions/tokens depending on SP behavior. Test the actual product.
 
-## 21. Create và quyền theo RBAC/ABAC
+## 21. Create and RBAC/ABAC Permissions
 
-Tài khoản mới có thể được gán vào nhóm tạo ra quyền ở ứng dụng. Nhưng **membership nhóm không tự đồng nghĩa có mọi entitlement tương ứng trong mọi hệ thống**.
+A new account can be placed in a group that produces app permissions. Yet **group membership does not automatically equate to holding every corresponding entitlement in all systems**.
 
-Ví dụ:
+Example:
 
-| Điều kiện | Giá trị |
+| Condition | Value |
 | --- | --- |
-| Identity | Linh, nhân viên phòng Kỹ thuật |
-| SCIM User | Đã được tạo trong hệ thống quản lý mã nguồn |
+| Identity | Linh, Engineering employee |
+| SCIM User | Created in source-code management system |
 | SCIM Group | atlas-analysts |
 | RBAC role | RepositoryReader |
 | ABAC condition | projectId = Atlas, employmentStatus = ACTIVE |
-| API/resource | Repository thuộc dự án Atlas |
+| API/resource | Repository belonging to project Atlas |
 
-Chỉ nên cho phép **READ** nếu ứng dụng thực sự áp dụng role, project membership còn hiệu lực và tài nguyên đúng dự án. Một account được tạo qua SCIM không tự có quyền **WRITE**, **ADMIN** hoặc đọc repository khác.
+Allow **READ** only if the application enforces the role, project membership is active, and the resource matches the project. A SCIM-created account does not automatically receive **WRITE**, **ADMIN**, or access to other repositories.
 
-Với ứng dụng đa tenant, phải xác minh **account được tạo trong tenant đúng** và membership được cấp đúng organization. Đường dẫn tenant hoặc organization từ request do client gửi không phải bằng chứng người dùng được phép dùng dữ liệu của tenant đó.
+For multi-tenant apps, verify **the account was created in the right tenant** and memberships apply to the right organization. A tenant or organization path supplied in a client request is not proof that the user is allowed to access that tenant's data.
 
-Khi group được tạo theo SCIM, mapping sang role là **quy ước của ứng dụng**, không phải bảo đảm chung của RFC 7644. Cần tài liệu mapping, phê duyệt và kiểm thử hiệu lực quyền.
+When groups are created via SCIM, mapping to roles is an **application convention**, not a universal guarantee of RFC 7644. Document mappings, obtain approvals, and test effective permissions.
 
-## 22. Account reconciliation sau Create
+## 22. Account Reconciliation After Create
 
-**Reconciliation** là so sánh trạng thái **expected** do IAM tính từ nguồn có thẩm quyền với trạng thái **observed** ở SP/ứng dụng.
+**Reconciliation** compares the **expected** state IAM computes from authoritative sources against the **observed** state at the SP/application.
 
-| Thuộc tính | Expected | Observed cần lấy tại target |
+| Attribute | Expected | Observed Needed from Target |
 | --- | --- | --- |
-| Identity/account link | identityId ↔ target account | SCIM server id/externalId liên kết đúng |
-| UserName | Quy tắc đăng nhập đã duyệt | userName được SP lưu |
-| Account status | active false trước ngày bắt đầu | Trạng thái SCIM và khả năng login thực tế |
-| Organization/project | Thuộc phạm vi được phép | Tenant/membership ở ứng dụng |
-| Group/role | Chỉ nhóm/role công việc cần | Danh sách group và entitlement hiện hành |
-| SSO/MFA | Chính sách xác thực được áp dụng | Kết quả đăng nhập/test theo cổng nghiệm thu |
-| Quyền hiệu lực | Đọc/ghi đúng tài nguyên | Authorization ở API hoặc kiểm tra quyền tại đích |
+| Identity/account link | identityId ↔ target account | Properly linked SCIM server id/externalId |
+| UserName | Approved login convention | userName stored by SP |
+| Account status | active false before start date | SCIM status and actual login capability |
+| Organization/project | Within permitted scope | Tenant/membership in application |
+| Groups/roles | Only job-required groups/roles | Current group and entitlement lists |
+| SSO/MFA | Enforced auth policy | Login/test outcome per acceptance gate |
+| Effective permissions | Read/write exact resources | API authorization or target permission check |
 
-Cần phân biệt **unknown** với **false**. Nếu connector không đọc được danh sách nhóm do thiếu quyền hoặc API lỗi, không được kết luận user không có nhóm. Nếu target phản hồi 201 nhưng một truy vấn readback tạm thời chưa thấy resource, cần xét độ trễ nhất quán trước khi tạo lại.
+Distinguish **unknown** from **false**. If a connector cannot read groups due to missing permissions or API errors, never conclude the user belongs to zero groups. If the target returned 201 yet immediate readback briefly misses the resource, account for eventual consistency delay before recreating.
 
-### Những sai lệch thường gặp
+### Common Discrepancies
 
-- Tài khoản Create thành công nhưng **không liên kết được identity**: nguy cơ orphan account.
-- **userName trùng** với người khác: nguy cơ mapping nhầm và lộ dữ liệu.
-- Account tồn tại ở **tenant khác**: nguy cơ sai phạm vi.
-- Nhóm được provision nhưng **role ứng dụng không khớp**: nguy cơ thiếu/thừa quyền.
-- Có **local account cũ** ngoài SCIM: không tự bị xóa khi Create account mới.
-- Account mới đã bật dù **ngày bắt đầu chưa tới**: vi phạm lịch kích hoạt.
+- Account Create succeeded, yet **identity link failed**: orphan account risk.
+- **Duplicate userName** with another person: mis-mapping and data exposure risk.
+- Account created in **wrong tenant**: scope violation risk.
+- Group provisioned yet **app role mismatched**: missing/excess permission risk.
+- **Legacy local account** exists outside SCIM: not auto-removed when creating a new account.
+- New account enabled before **start date arrived**: activation schedule violation.
 
-## 23. Audit và quan sát hoạt động Create
+## 23. Auditing and Observing Create Operations
 
-Một lệnh Create cần được truy vết từ nguồn HR đến resource đã tạo, nhưng **không ghi bí mật**.
+A Create command should be traceable from the HR source to the created resource, **without logging secrets**.
 
-Ví dụ audit record minh họa:
+Illustrative audit record:
 
 ~~~json
 {
@@ -601,113 +601,113 @@ Ví dụ audit record minh họa:
 }
 ~~~
 
-Ở ví dụ này, **accountReadback = VERIFIED** không đồng nghĩa **accessReconciliation = VERIFIED**. Hệ thống chưa được đánh dấu toàn bộ Joiner hoàn tất nếu những quyền bắt buộc còn ở trạng thái chờ.
+In this example, **accountReadback = VERIFIED** does not equal **accessReconciliation = VERIFIED**. The system must not mark the entire Joiner complete if mandatory permissions remain pending.
 
-Những trường nên theo dõi:
+Fields to track:
 
-- **Source event/version**: biết quyết định HR nào kích hoạt Create.
-- **Identity/target references**: biết tài khoản thuộc chủ thể và tenant nào.
-- **Operation/status/latency**: theo dõi số lần gọi, lỗi 4xx/5xx, timeout.
-- **Correlation ID**: nối log IAM, connector và SP mà không ghi token.
-- **Account mapping**: lưu server id, externalId và thời điểm xác minh.
-- **Readback và entitlement status**: phân biệt resource đã tạo với quyền đã có hiệu lực.
-- **Exception/owner/deadline**: giao xử lý những trường hợp chưa xác minh hoặc xung đột.
+- **Source event/version**: identifies which HR decision triggered Create.
+- **Identity/target references**: identifies which subject and tenant own the account.
+- **Operation/status/latency**: monitors call counts, 4xx/5xx errors, timeouts.
+- **Correlation ID**: links IAM, connector, and SP logs without logging tokens.
+- **Account mapping**: stores server id, externalId, and verification timestamp.
+- **Readback and entitlement status**: separates resource creation from active permissions.
+- **Exception/owner/deadline**: assigns unverified or conflicted cases for resolution.
 
-Không lưu nguyên connector bearer token, access token, password, client secret, TOTP seed hoặc private key trong log. Thông tin userName/email, organization và vai trò cũng có thể nhạy cảm; áp dụng tối thiểu hóa và phân quyền xem báo cáo.
+Never store raw connector bearer tokens, access tokens, passwords, client secrets, TOTP seeds, or private keys in logs. UserName/email, organization, and role data can also be sensitive; apply minimization and restrict report viewing permissions.
 
-## 24. Kiểm thử Create operation trong môi trường được phép
+## 24. Testing the Create Operation in Authorized Environments
 
-Một bộ kiểm thử không nên chỉ xác nhận HTTP 201. Cần có ca đúng, ca sai và xử lý lỗi:
+A test suite must verify more than HTTP 201. Include positive cases, negative cases, and error handling:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Create User hợp lệ với thuộc tính tối thiểu bắt buộc | HTTP 201, resource id hợp lệ, đọc lại đúng identity |
-| Create User có Enterprise extension được hỗ trợ | SP lưu/chuẩn hóa đúng thuộc tính được phép |
-| userName trùng một resource đã tồn tại | Bị xử lý theo uniqueness, không tạo tài khoản cho người khác |
-| Gửi lại cùng event | Không sinh account trùng nhờ correlation/reconciliation |
-| Timeout sau khi POST được gửi | Trạng thái UNKNOWN cho đến khi kiểm tra target, không retry mù |
-| Request thiếu schema hoặc sai kiểu dữ liệu | Bị từ chối bằng phản hồi phù hợp, không tạo resource sai |
-| Connector không có quyền tenant | Bị từ chối, không tăng quyền để thử lại |
-| Create Group tham chiếu User không hợp lệ | Không cấp membership sai; kiểm tra lỗi theo SP |
-| Create thành công nhưng quyền chưa có hiệu lực | Case ở trạng thái PARTIAL/PENDING |
-| HR hủy Joiner sau khi Create | Deprovision account đã tạo, ngăn retry lỗi thời |
-| Mover sang ứng dụng mới | Create target mới, thu hồi quyền ở target cũ đúng chính sách |
-| Leaver của một người có nhiều employment | Không thu hồi nhầm quyền còn hợp lệ |
-| Account mới có local login ngoài SSO | Đường đăng nhập được kiểm kê và bảo vệ theo chính sách |
+| Valid Create User with minimum required attributes | HTTP 201, valid resource id, readback matches identity |
+| Create User with supported Enterprise extension | SP persists/normalizes permitted attributes accurately |
+| userName collides with existing resource | Handled per uniqueness; does not create account for another person |
+| Replay identical event | No duplicate account created thanks to correlation/reconciliation |
+| Timeout after POST sent | Status UNKNOWN until target is checked; no blind retry |
+| Request missing schema or invalid data type | Rejected with appropriate error; no malformed resource created |
+| Connector lacks tenant permission | Rejected; does not escalate privileges to retry |
+| Create Group referencing invalid User | No wrong membership granted; SP error inspected |
+| Create succeeds yet permissions not active | Case remains PARTIAL/PENDING |
+| HR cancels Joiner after Create | Deprovision created account; block stale retries |
+| Mover to new application | Create new target; revoke old target access per policy |
+| Leaver for person with multiple employments | Does not erroneously revoke still-valid permissions |
+| New account has local login outside SSO | Login path inventoried and protected per policy |
 
-Kiểm thử nên dùng **danh tính, tenant và tài nguyên kiểm thử được ủy quyền**. Không cần dùng dữ liệu HR thật hoặc credential production để chứng minh schema và status code.
+Tests should use **authorized test identities, tenants, and resources**. Production HR data or live credentials are unnecessary to prove schemas and status codes.
 
-## 25. Tình huống thực hành: Joiner tạo tài khoản nhưng bị lỗi xung đột
+## 25. Practical Scenario: Joiner Account Creation Hits a Conflict Error
 
-**Bối cảnh:** Nhân viên mới tên An bắt đầu làm vào ngày 01/12. HRIS đã duyệt bản ghi **employment-501**; IAM cần tạo account trong công cụ báo cáo. SCIM client chuẩn bị **externalId = employment-501**, **userName = an.nguyen@example.invalid**.
+**Context:** New hire An starts on 01/12. HRIS approved record **employment-501**; IAM needs an account in the reporting tool. The SCIM client prepares **externalId = employment-501**, **userName = an.nguyen@example.invalid**.
 
-### Diễn biến
+### Sequence of Events
 
-1. IAM đã xác minh người và quan hệ HR, xác định account chưa có trong bảng liên kết nội bộ.
-2. Connector gửi POST /Users tới SaaS; mạng timeout nên không nhận phản hồi.
-3. Hệ thống job định retry cùng request.
-4. Trước khi retry, connector tra cứu theo externalId nếu filter được hỗ trợ, thấy một User mới có server id **u-501**.
-5. Connector đối chiếu thêm nguồn và thuộc tính, xác nhận đây là account do request trước tạo thành công.
-6. IAM lưu liên kết **identityId → u-501**, không gửi Create lần nữa, đọc lại trạng thái và tiếp tục provisioning nhóm/quyền.
+1. IAM verifies the person and HR relationship, confirming no account exists in the internal link table.
+2. Connector sends POST /Users to SaaS; network times out before a response returns.
+3. Job system prepares to retry the exact request.
+4. Before retrying, the connector searches by externalId if filtering is supported and finds a new User with server id **u-501**.
+5. Connector cross-checks source and attributes, confirming it is the account created by the prior request.
+6. IAM stores link **identityId → u-501**, skips re-sending Create, reads back state, and proceeds with group/permission provisioning.
 
-**Kết quả đúng:** không có duplicate account; audit ghi rõ lần POST đầu có kết quả không xác định ở phía client, nhưng sau đó resource đã được xác minh tại SP.
+**Correct outcome:** no duplicate account; audit records that the initial POST had an indeterminate client outcome, followed by target resource verification at the SP.
 
-### Biến thể A — Tìm thấy account khác người
+### Variant A — Found Account Belongs to Someone Else
 
-Nếu userName trùng với một account cũ nhưng **externalId không khớp**, không được auto-link. Cần xác minh tài khoản thuộc ai, tenant nào, có phải account cũ được tái sử dụng hay không. Chuyển sang ngoại lệ có owner thay vì cấp quyền của An cho một account chưa xác minh.
+If userName collides with an existing account yet **externalId does not match**, never auto-link. Verify who owns the account, which tenant it is in, and whether it is a recycled old account. Route to an owned exception rather than granting An's permissions to an unverified account.
 
-### Biến thể B — HR hủy tuyển dụng
+### Variant B — HR Cancels the Hire
 
-Nếu HR hủy Joiner ngay sau khi resource đã tạo, IAM cần chặn bước cấp nhóm/role tiếp theo và deprovision account theo chính sách. Không coi 201 là lý do tiếp tục kích hoạt.
+If HR cancels the Joiner right after the resource was created, IAM must block subsequent group/role assignment steps and deprovision the account per policy. Never treat 201 as grounds to continue activation.
 
-### Biến thể C — Account có rồi nhưng login chưa được
+### Variant C — Account Exists, Cannot Sign In
 
-Nếu SCIM tạo User thành công nhưng người dùng chưa đăng ký MFA, chưa được mời vào tenant hoặc chưa có role, phải giữ ca ở **technical provisioning partial** theo tiêu chí nghiệm thu. Tạo lại account bằng POST không giải quyết đúng nguyên nhân.
+If SCIM creates the User successfully yet the user has not enrolled MFA, has not been invited to the tenant, or lacks roles, keep the case in **technical provisioning partial** per acceptance criteria. Recreating the account via POST will not fix the root cause.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** POST /Users trả 201 có chứng minh Joiner đã hoàn tất chưa?
+**Question 1:** Does POST /Users returning 201 prove Joiner is complete?
 
-**Trả lời:** Chưa. Cần kiểm tra account ID, trạng thái, quyền, SSO/MFA và những hạng mục bắt buộc khác tại hệ thống đích.
+**Answer:** No. Check account ID, status, permissions, SSO/MFA, and other mandatory items in the target system.
 
-**Câu 2:** Vì sao timeout sau POST nguy hiểm nếu retry mù?
+**Question 2:** Why is a blind retry dangerous after a POST timeout?
 
-**Trả lời:** Vì request đầu có thể đã tạo resource; retry có thể tạo duplicate hoặc 409. Cần tìm/readback account trước.
+**Answer:** Because the initial request may have created the resource; retrying can produce duplicates or 409. Search/readback the account first.
 
-**Câu 3:** Có thể dùng email làm khóa duy nhất để tự gộp account không?
+**Question 3:** Can email be used as the sole unique key to auto-merge accounts?
 
-**Trả lời:** Không. Email có thể thay đổi hoặc tái sử dụng. Cần server id, externalId và bằng chứng liên kết đáng tin.
+**Answer:** No. Emails can change or be recycled. Use server id, externalId, and trusted correlation evidence.
 
-**Câu 4:** Khi Create Group, members.value thường tham chiếu gì?
+**Question 4:** During Create Group, what does members.value typically reference?
 
-**Trả lời:** SCIM resource id của User/Group được SP quản lý trong phạm vi phù hợp, không phải workerId tùy ý từ HR.
+**Answer:** The SP-managed SCIM resource id of the User/Group in the appropriate scope, not an arbitrary HR workerId.
 
-**Câu 5:** Nếu active=false, mọi access token đã phát hành có bị thu hồi không?
+**Question 5:** If active=false, are all previously issued access tokens revoked?
 
-**Trả lời:** Không mặc nhiên. Cần kiểm chứng hành vi SP và cơ chế thu hồi session/token ở resource server.
+**Answer:** Not by default. Verify SP behavior and session/token revocation mechanisms at the resource server.
 
-## 26. Checklist triển khai SCIM Create operation
+## 26. SCIM Create Operation Implementation Checklist
 
-| Câu hỏi | Điều kiện cần có |
+| Question | Required Condition |
 | --- | --- |
-| Nguồn Joiner và danh tính đã xác minh? | Source, employmentId, identityId và thời điểm hiệu lực hợp lệ |
-| Target có hỗ trợ SCIM User/Group Create? | ResourceTypes/Schemas/ServiceProviderConfig hoặc contract được duyệt |
-| Schema và thuộc tính bắt buộc đúng? | Core/Enterprise extension, type, mutability, uniqueness |
-| Connector được bảo vệ? | TLS, token/secret quản lý an toàn, tenant scope và least privilege |
-| ID nguồn và ID đích đã phân biệt? | externalId từ client, id do SP cấp, mapping có namespace |
-| Có tránh tạo trùng account? | Lookup trước Create, lock/idempotency orchestration, xử lý 409 |
-| Khi timeout có xác minh trước retry? | Search/readback, trạng thái UNKNOWN có owner |
-| Response Create được kiểm tra? | 201, id, Location/meta, trạng thái và dữ liệu thực tế |
-| Group và membership có đúng? | Đúng SCIM id, không gửi field readOnly để tạo membership |
-| Có bảo vệ ngày bắt đầu và trạng thái account? | active/mốc kích hoạt và kiểm tra login thực tế |
-| Có cấp role/entitlement đúng nhiệm vụ? | RBAC/ABAC, approval, group mapping tại app |
-| SSO/MFA có được kiểm chứng riêng? | Không coi Create thành công là authentication ready |
-| Có chống event cũ và race condition? | SourceVersion, effectiveAt, cancel, Mover/Leaver priority |
-| Tài khoản dịch vụ được xử lý phù hợp? | Workload source/owner riêng, không tự gán HR record |
-| Có audit và reconciliation? | Target account readback, effective access, exception owner |
+| Are Joiner source and identity verified? | Valid source, employmentId, identityId, and effective timestamp |
+| Does target support SCIM User/Group Create? | Approved ResourceTypes/Schemas/ServiceProviderConfig or contract |
+| Are schema and required attributes right? | Core/Enterprise extension, types, mutability, uniqueness |
+| Is the connector protected? | TLS, securely managed token/secret, tenant scope, least privilege |
+| Are source ID and target ID distinguished? | Client externalId, SP-assigned id, namespaced mapping |
+| Are duplicate accounts prevented? | Pre-Create lookup, lock/idempotent orchestration, 409 handling |
+| On timeout, is verification run before retry? | Search/readback, owned UNKNOWN status |
+| Is the Create response inspected? | 201, id, Location/meta, actual status and data |
+| Are Groups and memberships accurate? | Right SCIM ids; never write readOnly fields to build memberships |
+| Are start date and account status protected? | active/activation schedule and real login testing |
+| Are job-appropriate roles/entitlements granted? | RBAC/ABAC, approvals, app group mapping |
+| Are SSO/MFA verified separately? | Never equate Create success with authentication readiness |
+| Are stale events and race conditions blocked? | SourceVersion, effectiveAt, cancel handling, Mover/Leaver priority |
+| Are service accounts handled properly? | Separate workload source/owner; never auto-bind HR records |
+| Are auditing and reconciliation present? | Target account readback, effective access, exception owner |
 
-## 27. Tổng kết
+## 27. Summary
 
-**Create operation** trong **SCIM 2.0** sử dụng **POST** tới collection như **/Users** hoặc **/Groups** để tạo một resource tại Service Provider, với **schema hợp lệ**, định danh rõ ràng và quyền connector phù hợp. Khi thành công, SP trả **201 Created** và thông tin resource mới, trong đó **id do SP cấp** và **externalId do client quản lý** phục vụ việc liên kết danh tính xuyên hệ thống.
+The **Create operation** in **SCIM 2.0** sends **POST** to collections like **/Users** or **/Groups** to create a resource at a Service Provider, using a **valid schema**, clear identifiers, and appropriate connector permissions. On success, the SP returns **201 Created** and details of the new resource, where the **SP-assigned id** and **client-managed externalId** support cross-system identity correlation.
 
-Trong vòng đời **Joiner–Mover–Leaver**, SCIM Create chỉ là **một bước của provisioning**. Để tránh tài khoản trùng, sai chủ thể hoặc quyền quá rộng, cần kiểm tra nguồn **HRIS/đối tác**, identity correlation, tenant, tính duy nhất, xử lý retry không idempotent và đọc lại kết quả. **IdP/SSO/MFA** quản lý xác thực; **SCIM** quản lý resource User/Group theo khả năng; **RBAC/ABAC và ứng dụng đích** thực thi quyền; còn **workload identity** có vòng đời riêng. Chỉ khi account, membership, session/token và entitlement được đối soát theo các tiêu chí bắt buộc thì tổ chức mới giảm được **quyền truy cập tồn dư** và có bằng chứng kiểm toán đáng tin cậy.
+Across the **Joiner–Mover–Leaver** lifecycle, SCIM Create is only **one step of provisioning**. To prevent duplicate accounts, wrong subjects, or excessive permissions, validate **HRIS/partner** sources, identity correlation, tenants, uniqueness, non-idempotent retries, and result readbacks. **IdP/SSO/MFA** manage authentication; **SCIM** manages User/Group resources within supported capabilities; **RBAC/ABAC and target applications** enforce permissions; and **workload identities** follow separate lifecycles. Only when accounts, memberships, sessions/tokens, and entitlements are reconciled against mandatory criteria can an organization reduce **residual access** and maintain trustworthy audit evidence.

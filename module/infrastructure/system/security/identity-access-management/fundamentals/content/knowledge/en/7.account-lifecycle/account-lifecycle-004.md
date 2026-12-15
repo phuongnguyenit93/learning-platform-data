@@ -1,24 +1,24 @@
-# Thay đổi thuộc tính tài khoản trong vòng đời IAM
+# Account attribute changes in the IAM lifecycle
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Thay đổi thuộc tính tài khoản (account attribute change) là việc cập nhật những dữ liệu mô tả một tài khoản hoặc danh tính: tên hiển thị, email, phòng ban, người quản lý, địa điểm làm việc, loại hợp đồng hay các nhãn phục vụ kiểm soát truy cập. Trong quản lý danh tính và quyền truy cập (IAM), một thay đổi dữ liệu có thể đồng thời làm thay đổi cách đăng nhập, cách khôi phục tài khoản và quyền sử dụng tài nguyên.
+An account attribute change is the updating of data describing an account or identity: display name, email, department, manager, work location, contract type, or labels used for access control. In identity and access management (IAM), a single data change can simultaneously alter sign-in methods, account recovery paths, and resource access permissions.
 
-Bài học thuộc chương **Account lifecycle** của nền tảng IAM. Nội dung tập trung vào giai đoạn tài khoản đang tồn tại nhưng thông tin thay đổi, đặc biệt là tình huống nhân sự chuyển vị trí hoặc đơn vị. Đây thường được gọi là phần **mover** trong chu trình joiner–mover–leaver: gia nhập, thay đổi công việc và rời tổ chức.
+This lesson belongs to the **Account lifecycle** chapter of the IAM platform. It focuses on the phase where an account exists and its information changes, especially when personnel change roles or units. This is commonly referred to as the **mover** part of the joiner–mover–leaver cycle: joining, changing jobs, and leaving the organization.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại thuộc tính theo mức độ ảnh hưởng tới xác thực, phân quyền và vận hành.
-- Xác định nguồn dữ liệu có thẩm quyền và chủ thể được phép thay đổi từng thuộc tính.
-- Thiết kế luồng cập nhật có kiểm tra quyền, xác minh, kiểm toán và xử lý đồng bộ thất bại.
-- Giải thích vì sao sửa hồ sơ chưa chắc đã làm thay đổi quyền đang được sử dụng trong phiên hoặc token.
-- Xử lý chuyển phòng ban mà không để quyền cũ tích lũy ngoài nhu cầu công việc.
+- Classify attributes by their impact on authentication, authorization, and operations.
+- Identify authoritative data sources and principals allowed to modify each attribute.
+- Design an update flow with permission checks, verification, auditing, and handling of sync failures.
+- Explain why editing a profile does not necessarily change permissions currently used in a session or token.
+- Handle department transfers without allowing old privileges to accumulate beyond business needs.
 
-## 1. Thuộc tính thay đổi, danh tính vẫn cần được nhận diện ổn định
+## 1. Attributes change, yet the identity must remain stably recognizable
 
-Một nhân viên có thể đổi họ tên, email hoặc phòng ban nhiều lần. Hệ thống vẫn phải nhận biết đây là cùng một danh tính để bảo toàn lịch sử kiểm toán, quyền sở hữu dữ liệu và liên kết tài khoản.
+An employee may change their full name, email, or department multiple times. The system must still recognize this as the same identity to preserve audit history, data ownership, and account links.
 
-Ví dụ một bản ghi danh tính được IAM quản lý:
+Example of an IAM-managed identity record:
 
 ```json
 {
@@ -33,53 +33,53 @@ Ví dụ một bản ghi danh tính được IAM quản lý:
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `identityId` là mã nội bộ ổn định, không đổi theo tên hoặc email và không được tái sử dụng cho người khác.
-- `departmentCode`, `managerId` và `employmentType` có thể thay đổi theo nghiệp vụ.
-- `accountStatus` biểu diễn trạng thái vòng đời. Trường này cần luồng chuyển trạng thái riêng; cập nhật phòng ban không tự đưa tài khoản bị khóa trở lại hoạt động.
-- `identityRevision` là số phiên bản của bản ghi IAM, giúp phát hiện cập nhật đồng thời và phân biệt trạng thái mới với trạng thái cũ.
+- `identityId` is a stable internal identifier that does not change with name or email and is never reused for another person.
+- `departmentCode`, `managerId`, and `employmentType` can change according to business operations.
+- `accountStatus` represents lifecycle status. This field requires a dedicated state transition flow; updating a department does not automatically bring a locked account back to active.
+- `identityRevision` is the version number of the IAM record, used to detect concurrent updates and distinguish newer states from older ones.
 
-Không dùng email làm khóa định danh duy nhất xuyên suốt các ứng dụng. Email có thể đổi, có bí danh, hoặc được cấp lại sau khi người cũ rời tổ chức. Nếu một ứng dụng liên kết tài khoản chỉ dựa trên email, người nhận địa chỉ được tái cấp có thể bị gắn nhầm với dữ liệu của người trước.
+Do not use email as the sole unique identifier across applications. Emails can change, have aliases, or be reassigned after a former employee leaves the organization. If an application links accounts solely by email, the recipient of a recycled address could be mistakenly linked to the previous person's data.
 
-Trong liên kết danh tính OIDC, cặp issuer và subject thường là căn cứ liên kết danh tính bên ngoài. Việc đổi email không phải bằng chứng để tự chuyển liên kết đó sang một người khác. Nếu nhà cung cấp hoặc cơ chế liên kết thay đổi, cần một quy trình liên kết lại có kiểm soát.
+In OIDC identity federation, the issuer and subject pair is typically the basis for linking external identities. An email change is not evidence to automatically transfer that link to another person. If the provider or linking mechanism changes, a controlled relinking process is required.
 
-## 2. Không phải thuộc tính nào cũng có cùng mức rủi ro
+## 2. Not every attribute carries the same level of risk
 
-Tên trường không đủ để xác định mức rủi ro. Cần xem toàn bộ các hệ thống đang sử dụng trường đó. Một nhãn vốn chỉ để hiển thị có thể trở thành thuộc tính nhạy cảm khi được đưa vào chính sách cấp quyền.
+A field name alone is insufficient to determine risk level. All systems using that field must be examined. A label originally meant only for display can become a sensitive attribute once incorporated into an authorization policy.
 
-| Nhóm thuộc tính | Ví dụ | Ảnh hưởng cần xem xét | Kiểm soát thường cần |
+| Attribute group | Examples | Impacts to consider | Controls typically needed |
 |---|---|---|---|
-| Hồ sơ hiển thị | Tên hiển thị, cách xưng hô | Giao diện, tìm kiếm, nhận diện người dùng | Kiểm tra quyền sửa, định dạng và nội dung đầu vào |
-| Đăng nhập và liên hệ | Tên đăng nhập, email, số điện thoại | Đăng nhập, thông báo, khôi phục tài khoản | Kiểm tra tính duy nhất theo phạm vi, xác minh kênh mới, xác thực bổ sung khi cần |
-| Tổ chức và công việc | Phòng ban, chức danh, người quản lý, loại hợp đồng | Quyền suy ra, phạm vi dữ liệu, luồng phê duyệt | Nguồn có thẩm quyền, đối chiếu chính sách, thời điểm hiệu lực |
-| Đầu vào phân quyền | Nhóm nghiệp vụ, nhãn vùng dữ liệu, mức tin cậy | RBAC, ABAC, quyền truy cập dữ liệu | Hạn chế bên được ghi, phê duyệt phù hợp, cập nhật điểm thực thi quyền |
-| Trạng thái và đặc quyền | Trạng thái khóa, quyền quản trị, ngoại lệ đặc quyền | Khả năng sử dụng tài khoản, quyền quản lý hệ thống | Quy trình chuyên biệt, kiểm soát phân tách nhiệm vụ, kiểm toán chặt chẽ |
+| Display profile | Display name, salutation | UI, search, user recognition | Edit permission checks, format and input validation |
+| Sign-in and contact | Username, email, phone number | Sign-in, notifications, account recovery | Scoped uniqueness checks, new channel verification, step-up authentication when needed |
+| Organization and job | Department, title, manager, contract type | Derived permissions, data scope, approval flows | Authoritative source, policy alignment, effective time |
+| Authorization inputs | Business groups, data region labels, trust level | RBAC, ABAC, data access rights | Restricting writers, proper approvals, updating policy enforcement points |
+| Status and privileges | Lock status, admin rights, privilege exceptions | Account usability, system administration rights | Specialized workflows, separation-of-duties controls, strict auditing |
 
-Mật khẩu, khóa truy cập, thông tin đăng ký MFA và thông tin xác thực của workload là đối tượng bảo mật riêng. Chúng không nên được sửa qua API cập nhật hồ sơ chung. Ví dụ, đổi số điện thoại liên hệ không mặc nhiên thay đổi yếu tố MFA đang đăng ký; nếu cùng một số phục vụ cả hai mục đích, hệ thống phải xử lý rõ cả hai tác động.
+Passwords, passkeys, MFA enrollments, and workload credentials are separate security objects. They should not be modified through a general profile update API. For example, changing a contact phone number does not implicitly change an enrolled MFA factor; if the same number serves both purposes, the system must explicitly handle both impacts.
 
-Một câu hỏi thiết kế hữu ích là: **Nếu kẻ tấn công sửa được trường này, họ có thể đăng nhập, khôi phục tài khoản hoặc được cấp quyền nhiều hơn không?** Nếu có, đây là đầu vào bảo mật cần bảo vệ tương ứng.
+A useful design question is: **If an attacker modifies this field, can they sign in, recover the account, or gain more permissions?** If yes, it is a security input that must be protected accordingly.
 
-## 3. Xác định nguồn có thẩm quyền cho từng thuộc tính
+## 3. Identifying authoritative sources for each attribute
 
-Không nên coi một hệ thống là nguồn có thẩm quyền cho mọi dữ liệu. Hệ thống nhân sự có thể quản lý phòng ban, nhưng thường không quyết định người dùng đã xác minh địa chỉ email khôi phục hay chưa. Từng thuộc tính cần có chủ sở hữu nghiệp vụ và đường cập nhật rõ ràng.
+No single system should be treated as the authoritative source for all data. The HR system may manage department membership, but it typically does not determine whether a user has verified a recovery email address. Each attribute needs a clear business owner and update path.
 
-| Thuộc tính | Nguồn có thẩm quyền trong ví dụ | Bên có thể khởi tạo thay đổi | Điều kiện ghi nhận |
+| Attribute | Authoritative source in example | Party able to initiate change | Recording condition |
 |---|---|---|---|
-| Tên hiển thị tùy chọn | Cổng hồ sơ người dùng | Chủ tài khoản | Chính sách cho phép tự sửa |
-| Phòng ban, người quản lý | Hệ thống nhân sự | Nhân sự hoặc luồng chuyển vị trí được phê duyệt | Sự kiện hợp lệ, đúng thời điểm hiệu lực |
-| Email đăng nhập do công ty cấp | Hệ thống danh bạ hoặc quản trị danh tính | Quy trình cấp địa chỉ đã được tổ chức quy định | Không xung đột và có căn cứ về quyền sở hữu địa chỉ |
-| Email khôi phục cá nhân | Dịch vụ khôi phục tài khoản | Chủ tài khoản sau xác thực phù hợp | Xác minh địa chỉ mới, áp dụng chính sách chống chiếm đoạt |
-| Nhãn phục vụ phân quyền | Chủ dữ liệu hoặc bộ phận IAM theo chính sách | Quy trình được kiểm soát | Đúng thẩm quyền, có phê duyệt khi cần |
-| Ngoại lệ quyền quản trị | Hệ thống quản lý đặc quyền | Người được ủy quyền và bên phê duyệt | Có lý do, phạm vi và thời hạn |
+| Optional display name | User profile portal | Account owner | Policy allows self-editing |
+| Department, manager | HR system | HR or approved transfer flow | Valid event, correct effective time |
+| Company-issued login email | Directory or identity governance system | Organization-defined address provisioning workflow | No conflict and valid basis for address ownership |
+| Personal recovery email | Account recovery service | Account owner after appropriate authentication | New address verified, anti-takeover policy applied |
+| Authorization labels | Data owner or IAM team per policy | Controlled workflow | Proper authority, with approval when needed |
+| Admin privilege exceptions | Privileged access management system | Authorized requester and approver | Valid reason, scope, and expiration |
 
-Đây là cách phân công minh họa. Mỗi tổ chức phải công bố hợp đồng dữ liệu của chính mình: ai sở hữu trường nào, ai được gửi yêu cầu, ai được duyệt và hệ thống nào thực thi.
+This is an illustrative assignment. Each organization must publish its own data contract: who owns which field, who may submit requests, who approves, and which system enforces.
 
-### 3.1. Phân biệt quyền gửi dữ liệu với quyền quyết định dữ liệu
+### 3.1. Distinguish data submission permission from data decision authority
 
-Một connector có quyền đồng bộ hồ sơ không đồng nghĩa được quyền sửa mọi trường. Nếu connector của hệ thống nhân sự được gửi `displayName` và `departmentCode`, dịch vụ IAM vẫn phải từ chối một trường ngoài phạm vi như `isAdmin`.
+A connector authorized to sync profile data does not mean it is authorized to modify every field. If the HR connector is allowed to send `displayName` and `departmentCode`, the IAM service must still reject an out-of-scope field such as `isAdmin`.
 
-API cần dùng danh sách trường được phép theo từng loại tác nhân. Không gán trực tiếp toàn bộ JSON đầu vào vào đối tượng tài khoản. Kiểu gán hàng loạt thiếu kiểm soát có thể cho phép người dùng chèn thêm các trường như:
+APIs must enforce an allowlist of permitted fields per actor type. Never bind the entire raw input JSON directly onto the account object. Uncontrolled mass assignment can allow users to inject fields such as:
 
 ```json
 {
@@ -90,11 +90,11 @@ API cần dùng danh sách trường được phép theo từng loại tác nhâ
 }
 ```
 
-Nếu endpoint chỉ cho phép tự sửa tên hiển thị, yêu cầu chứa các trường quản trị phải bị từ chối theo hợp đồng API. Giao diện ẩn trường không phải là kiểm soát quyền; máy chủ phải kiểm tra cả tài khoản đích và từng thuộc tính được yêu cầu thay đổi.
+If an endpoint only permits self-editing the display name, a request containing administrative fields must be rejected per the API contract. Hiding fields in the UI is not an access control; the server must check both the target account and every requested attribute.
 
-### 3.2. Phân biệt dữ liệu đã xác minh và dữ liệu đang chờ xác minh
+### 3.2. Distinguish verified data from pending verification data
 
-Với email hoặc số điện thoại nhạy cảm, cần biểu diễn được trạng thái chờ xác minh. Ví dụ:
+For sensitive emails or phone numbers, represent a pending-verification state. Example:
 
 ```text
 primaryEmail = an.nguyen@example.org
@@ -102,150 +102,150 @@ pendingEmail = an.new@example.org
 pendingEmailState = AWAITING_VERIFICATION
 ```
 
-Trong thời gian chờ, địa chỉ mới chưa được sử dụng như một kênh khôi phục đã tin cậy. Khi xác minh hoàn tất và các kiểm tra cần thiết đều đạt, hệ thống mới chuyển giá trị chính thức. Mã hoặc liên kết xác minh phải có thời hạn, dùng một lần và ràng buộc với đúng yêu cầu thay đổi, tài khoản cùng địa chỉ mới.
+While pending, the new address must not be used as a trusted recovery channel. Only when verification completes and required checks pass does the system promote the official value. Verification codes or links must be time-limited, single-use, and bound to the exact change request, account, and new address.
 
-Đối với địa chỉ do tổ chức quản lý, bằng chứng có thể đến từ quy trình quản trị hoặc danh bạ đáng tin cậy thay vì một luồng tự xác minh qua hộp thư. Cần lựa chọn rõ cơ chế, không coi việc nhập một chuỗi email là đủ chứng minh quyền sở hữu.
+For organization-managed addresses, proof may come from an administrative process or trusted directory rather than a mailbox self-verification flow. Clearly choose the mechanism; never treat entering an email string as sufficient proof of ownership.
 
-## 4. Luồng cập nhật thuộc tính có kiểm soát
+## 4. Controlled attribute update flow
 
-Một luồng đầy đủ thường gồm các bước sau:
+A complete flow typically comprises the following steps:
 
-1. **Tiếp nhận yêu cầu:** Xác định tác nhân, tài khoản đích, các trường cần đổi, lý do và thời điểm hiệu lực. Dùng định danh ổn định để chọn tài khoản đích.
-2. **Kiểm tra thẩm quyền:** Xác nhận tác nhân được sửa đúng tài khoản, đúng phạm vi tổ chức hoặc tenant và đúng các trường được gửi.
-3. **Kiểm tra dữ liệu:** Chuẩn hóa theo hợp đồng, kiểm tra định dạng, tham chiếu phòng ban hoặc người quản lý, tính duy nhất và phiên bản hiện tại.
-4. **Đánh giá tác động:** Xác định thay đổi có ảnh hưởng tới đăng nhập, MFA, khôi phục, quyền suy ra, phạm vi dữ liệu, phiên, token và các ứng dụng phụ thuộc hay không.
-5. **Xác minh hoặc phê duyệt:** Thực hiện xác thực lại, MFA, xác minh kênh liên hệ hoặc phê duyệt nghiệp vụ tương ứng với rủi ro. Không bắt mọi thay đổi nhỏ đi qua cùng một quy trình nặng.
-6. **Ghi nhận thay đổi hợp lệ:** Lưu bản ghi cùng phiên bản mới và thông tin kiểm toán. Nếu cần phát sự kiện, bảo đảm thay đổi không bị mất khỏi hàng đợi xử lý.
-7. **Áp dụng tác động:** Đồng bộ các ứng dụng, tính lại quyền suy ra, thu hồi quyền không còn hợp lệ và xử lý phiên hoặc token theo chính sách.
-8. **Theo dõi kết quả:** Phân biệt dữ liệu đã được ghi với việc các hệ thống đích đã áp dụng thành công. Thông báo phù hợp cho chủ tài khoản hoặc người vận hành.
+1. **Receive request:** Identify the actor, target account, fields to change, reason, and effective time. Use a stable identifier to select the target account.
+2. **Check authority:** Confirm the actor may modify that account, within the right organization or tenant, and only the submitted fields.
+3. **Validate data:** Normalize per contract, validate format, department or manager references, uniqueness, and current version.
+4. **Assess impact:** Determine whether the change affects sign-in, MFA, recovery, derived permissions, data scope, sessions, tokens, and dependent applications.
+5. **Verify or approve:** Perform re-authentication, MFA, contact channel verification, or business approval commensurate with risk. Do not force every minor change through the same heavy workflow.
+6. **Commit valid change:** Save the record with a new version and audit information. If events must be emitted, ensure changes are not lost from the processing queue.
+7. **Apply effects:** Sync target applications, recompute derived permissions, revoke no-longer-valid permissions, and handle sessions or tokens per policy.
+8. **Track outcomes:** Distinguish data recorded from target systems having successfully applied it. Notify the account owner or operators appropriately.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu thay đổi thuộc tính] --> B[Kiểm tra tác nhân và quyền trên từng trường]
-    B --> C[Kiểm tra dữ liệu và phiên bản]
-    C --> D[Đánh giá tác động bảo mật]
-    D --> E{Cần xác minh hoặc phê duyệt?}
-    E -->|Có| F[Hoàn tất kiểm soát bổ sung]
-    E -->|Không| G[Ghi thay đổi và sự kiện trong outbox]
+    A[Attribute change request] --> B[Check actor and per-field permissions]
+    B --> C[Validate data and version]
+    C --> D[Assess security impact]
+    D --> E{Verification or approval needed?}
+    E -->|Yes| F[Complete additional controls]
+    E -->|No| G[Commit change and event in outbox]
     F --> G
-    G --> H[Tính lại quyền và đồng bộ hệ thống đích]
-    H --> I[Áp dụng chính sách phiên và token]
-    I --> J[Theo dõi hội tụ và lưu dấu vết]
+    G --> H[Recompute permissions and sync targets]
+    H --> I[Apply session and token policy]
+    I --> J[Monitor convergence and store audit trail]
 ```
 
-Sơ đồ thể hiện đường đi thành công. Nếu quyền sửa, xác minh hoặc phê duyệt không đạt, yêu cầu dừng trước khi thay đổi có hiệu lực. Không được ghi thuộc tính đang chờ duyệt vào nơi mà bộ máy cấp quyền coi là dữ liệu đã tin cậy.
+The diagram shows the happy path. If edit permissions, verification, or approval fail, the request stops before the change takes effect. Pending-approval attributes must never be written where the authorization engine treats them as trusted data.
 
-Nếu quy trình kéo dài, cần kiểm tra lại những điều kiện có thể đã đổi trước khi cam kết, chẳng hạn phiên bản bản ghi, trạng thái tài khoản và thẩm quyền của người phê duyệt. Phê duyệt không phải giấy phép để ghi một trạng thái đã lỗi thời.
+If the workflow spans time, re-check conditions that may have changed before committing, such as record version, account status, and approver authority. Approval is not a license to write a stale state.
 
-## 5. Chuyển phòng ban: cập nhật dữ liệu phải đi cùng điều chỉnh quyền
+## 5. Department transfer: data updates must accompany permission adjustments
 
-Giả sử An đang ở bộ phận Kinh doanh và được chuyển sang Hỗ trợ khách hàng. Trước khi chuyển, An có:
+Suppose An is in Sales and transfers to Customer Support. Before the transfer, An has:
 
-- Quyền dùng CRM do nhóm Kinh doanh cấp.
-- Quyền xem cơ hội bán hàng của khu vực phụ trách.
-- Quyền đọc tài liệu nội bộ dành cho mọi nhân viên.
-- Một ngoại lệ có thời hạn để hỗ trợ báo cáo doanh thu.
+- CRM access granted by the Sales group.
+- Read access to sales opportunities in an assigned region.
+- Access to internal documents for all employees.
+- A time-limited exception to assist with revenue reporting.
 
-Nếu IAM chỉ đổi `departmentCode` từ `SALES` sang `SUPPORT` và bổ sung nhóm Hỗ trợ, tài khoản có thể giữ cả quyền cũ lẫn quyền mới. Sau nhiều lần chuyển vị trí, quyền tích lũy vượt xa nhu cầu thực tế.
+If IAM only changes `departmentCode` from `SALES` to `SUPPORT` and adds the Support group, the account may retain both old and new permissions. After several role changes, accumulated privileges far exceed actual needs.
 
-### 5.1. Tính lại quyền theo nguồn cấp
+### 5.1. Recompute permissions by grant source
 
-Với RBAC, thuộc tính công việc có thể được dùng để quyết định người dùng thuộc vai trò hoặc nhóm nào. Điều đó không có nghĩa mọi chức danh đều tự động tương ứng với một vai trò đặc quyền.
+With RBAC, job attributes can determine which roles or groups a user belongs to. That does not mean every job title automatically maps to a privileged role.
 
-Có thể biểu diễn quyền suy ra như sau:
+Derived permissions can be expressed as:
 
 ```text
-D_cũ = quyền suy ra từ thuộc tính cũ theo chính sách
-D_mới = quyền suy ra từ thuộc tính mới theo chính sách
+D_old = permissions derived from old attributes per policy
+D_new = permissions derived from new attributes per policy
 
-Cần thu hồi từ nguồn suy ra này = D_cũ - D_mới
-Cần bổ sung từ nguồn suy ra này = D_mới - D_cũ
+To revoke from this derived source = D_old - D_new
+To add from this derived source    = D_new - D_old
 ```
 
-Phép so sánh trên chỉ áp dụng cho cùng nguồn cấp quyền đang được tính lại. Hệ thống cần lưu được quyền đến từ nhóm nào, chính sách nào hoặc ngoại lệ nào. Một quyền có thể đồng thời được cấp từ nhiều nguồn; gỡ quyền từ nhóm Kinh doanh không chắc đã chấm dứt quyền hiệu lực nếu một nhóm khác vẫn cấp quyền đó.
+This comparison applies only to the same grant source being recomputed. The system must track which group, policy, or exception granted each permission. A single permission can be granted from multiple sources simultaneously; removing it from the Sales group may not terminate effective access if another group still grants it.
 
-Vì vậy, sau khi điều chỉnh cần kiểm tra cả **quyền hiệu lực**. Các ngoại lệ và quyền cấp trực tiếp phải được rà soát lại theo ngữ cảnh công việc mới. Không giữ chúng vô thời hạn chỉ vì chúng không nằm trong nhóm tự động.
+Therefore, after adjustments, check **effective permissions**. Exceptions and direct grants must be re-reviewed against the new job context. Do not retain them indefinitely simply because they sit outside automated groups.
 
-Quyền quản trị hoặc quyền đặc biệt thường cần phê duyệt riêng. Việc đổi chức danh thành “quản lý” không nên tự cấp quyền quản trị hệ thống.
+Administrative or special permissions usually require separate approval. Changing a job title to "manager" should not automatically grant system administration privileges.
 
-### 5.2. Thuộc tính trong ABAC cũng là dữ liệu bảo mật
+### 5.2. Attributes in ABAC are also security data
 
-Với ABAC, quyết định truy cập có thể phụ thuộc trực tiếp vào thuộc tính:
+With ABAC, access decisions can depend directly on attributes:
 
 ```text
-Cho phép đọc hồ sơ khi:
-  tài khoản đang hoạt động
-  VÀ departmentCode = SUPPORT
-  VÀ vùng được giao của người dùng chứa vùng của hồ sơ
-  VÀ hành động thuộc phạm vi hỗ trợ được phép
+Allow reading record when:
+  account is active
+  AND departmentCode = SUPPORT
+  AND user's assigned region contains record's region
+  AND action is within permitted support scope
 ```
 
-Khi một trong các thuộc tính thay đổi, kết quả cấp quyền có thể thay đổi ngay ở lần đánh giá tiếp theo — nhưng chỉ nếu điểm đánh giá sử dụng dữ liệu đủ mới. Nếu hệ thống lấy `departmentCode` từ token phát hành trước đó, nó vẫn có thể ra quyết định theo giá trị cũ.
+When one of these attributes changes, authorization outcomes can change immediately on the next evaluation—but only if the evaluation point uses sufficiently fresh data. If the system reads `departmentCode` from a previously issued token, it may still decide using the old value.
 
-Không cho người dùng tự sửa thuộc tính đang được ABAC tin cậy để cấp quyền. Cũng cần định nghĩa cách xử lý khi thuộc tính quan trọng bị thiếu hoặc nguồn dữ liệu quá cũ; không diễn giải “không có phòng ban” thành “được truy cập mọi phòng ban”.
+Do not let users self-edit attributes trusted by ABAC to grant permissions. Also define how to handle missing critical attributes or stale data sources; never interpret "no department" as "access to all departments."
 
-### 5.3. Chọn thứ tự thu hồi và cấp mới theo rủi ro
+### 5.3. Sequence revocation and new grants by risk
 
-Một thay đổi trong cơ sở dữ liệu IAM không tạo ra giao dịch nguyên tử trên tất cả ứng dụng đích. Có thể xảy ra khoảng thời gian một ứng dụng đã đổi quyền còn ứng dụng khác chưa đổi.
+A change in the IAM database does not create an atomic transaction across all target applications. There can be a window where one application has updated permissions while another has not.
 
-Với quyền nhạy cảm hoặc quyền xung đột về phân tách nhiệm vụ, cần ưu tiên chấm dứt quyền cũ trước khi cấp quyền mới có thể tạo xung đột. Nếu hệ thống đích chưa thu hồi được, quy trình có thể tạm dừng cấp mới hoặc chặn truy cập nhạy cảm bằng cơ chế mà kiến trúc thực sự hỗ trợ.
+For sensitive permissions or separation-of-duties conflicts, prioritize terminating old permissions before granting new ones that could create conflicts. If a target system has not revoked yet, the workflow may pause new grants or block sensitive access via mechanisms the architecture genuinely supports.
 
-Với thay đổi ít rủi ro, tổ chức có thể chấp nhận một khoảng đồng bộ được đo lường. Quyết định này cần có giới hạn rõ: những ứng dụng nào được phép chậm, tối đa bao lâu, và khi vượt giới hạn thì ai xử lý.
+For low-risk changes, the organization may accept a measured sync window. This decision needs clear boundaries: which applications are permitted lag, maximum duration, and who handles exceeded limits.
 
-Không dùng thao tác “xóa toàn bộ quyền rồi cấp lại” như một giải pháp mặc định. Cách đó có thể xóa quyền hợp lệ không thuộc phạm vi thay đổi, làm mất dấu vết nguồn cấp và tạo gián đoạn ngoài dự kiến.
+Do not use "strip all permissions and re-grant" as a default approach. That can wipe valid permissions outside the change scope, erase grant-source audit trails, and cause unexpected outages.
 
-## 6. Email, số điện thoại và thay đổi kênh khôi phục
+## 6. Email, phone number, and recovery channel changes
 
-Một thay đổi email có thể chỉ phục vụ thông báo, nhưng cũng có thể thay đổi tên đăng nhập hoặc nơi nhận liên kết khôi phục. Cần biết chính xác địa chỉ đó đang được sử dụng vào những mục đích nào.
+An email change may only affect notifications, or it may change a login username or where recovery links are sent. Know the exact purposes that address currently serves.
 
-Ví dụ luồng đổi email khôi phục do người dùng tự yêu cầu:
+Example self-service recovery email change flow:
 
-1. Người dùng đăng nhập và thực hiện xác thực lại phù hợp với độ nhạy của thao tác.
-2. Máy chủ kiểm tra quyền trên tài khoản, giới hạn tần suất và tạo yêu cầu đang chờ.
-3. Hệ thống xác minh quyền kiểm soát địa chỉ mới bằng bằng chứng phù hợp.
-4. Khi xác minh đạt, máy chủ kiểm tra lại yêu cầu chưa hết hạn, chưa bị hủy và vẫn là yêu cầu hiện hành.
-5. Hệ thống chuyển địa chỉ chính thức, ghi nhận kiểm toán và xử lý các yêu cầu khôi phục cũ theo chính sách.
-6. Thông báo thay đổi được gửi qua các kênh tin cậy phù hợp, có thể gồm kênh cũ để giúp phát hiện chiếm đoạt tài khoản.
+1. The user signs in and performs re-authentication appropriate to the operation's sensitivity.
+2. The server verifies account permissions, rate limits, and creates a pending request.
+3. The system verifies control of the new address using appropriate proof.
+4. Once verified, the server re-checks that the request has not expired, was not canceled, and remains the current request.
+5. The system promotes the official address, logs an audit record, and handles prior recovery requests per policy.
+6. Change notifications are sent via appropriate trusted channels, potentially including the old channel to help detect account takeover.
 
-Không ghi đè địa chỉ hiện hành ngay khi người dùng nhập địa chỉ mới rồi mới bắt đầu xác minh. Cũng không tự đánh dấu email đã xác minh chỉ vì tài khoản gửi yêu cầu đang có một phiên đăng nhập.
+Do not overwrite the active address immediately when the user enters a new address before verification starts. Also do not mark an email verified merely because the requesting account has an active login session.
 
-Xác minh địa chỉ mới chứng minh khả năng kiểm soát kênh đó tại thời điểm xác minh. Nó không tự chứng minh người thực hiện là chủ tài khoản hợp lệ; vì vậy vẫn cần kiểm soát phiên, xác thực lại và quyền thay đổi.
+Verifying the new address proves control over that channel at verification time. It does not prove the actor is the legitimate account owner; therefore session controls, re-authentication, and edit permissions are still required.
 
-Nếu người dùng mất kênh cũ, sử dụng quy trình khôi phục được thiết kế riêng. Không để nhân viên hỗ trợ bỏ qua xác minh chỉ dựa trên tên, chức danh hoặc một email yêu cầu thay đổi. Với tài khoản có MFA, việc thay đổi yếu tố hoặc số điện thoại dùng cho MFA phải đi qua quy trình quản lý yếu tố xác thực tương ứng.
+If a user loses access to their old channel, use a dedicated recovery flow. Do not allow support agents to bypass verification based solely on name, title, or an email requesting a change. For accounts with MFA, changing an MFA factor or phone number used for MFA must go through the corresponding authentication factor management workflow.
 
-## 7. Phiên, token và SSO có thể tiếp tục mang dữ liệu cũ
+## 7. Sessions, tokens, and SSO may continue carrying stale data
 
-Giả sử lúc 08:00 người dùng nhận access token có thông tin phòng ban là `SALES`. Lúc 09:00, IAM cập nhật sang `SUPPORT`. Token đã được phát hành vẫn chứa giá trị cũ cho đến khi hết hạn hoặc bị hệ thống tài nguyên từ chối bằng cơ chế có hỗ trợ.
+Suppose at 08:00 a user receives an access token with department `SALES`. At 09:00, IAM updates it to `SUPPORT`. The issued token still contains the old value until it expires or is rejected by the resource system via a supported mechanism.
 
-Một hệ thống chỉ kiểm tra chữ ký và thời hạn của JWT có thể tiếp tục chấp nhận token đó. Sửa hồ sơ ở Identity Provider (IdP) không tự sửa nội dung JWT đã ký.
+A system that only verifies JWT signature and expiration may keep accepting that token. Editing a profile at the Identity Provider (IdP) does not automatically alter already-signed JWT contents.
 
-| Thành phần | Tác động có thể gặp sau thay đổi | Cách xử lý cần thiết kế |
+| Component | Possible impact after change | Handling to design |
 |---|---|---|
-| Phiên tại IdP | Vẫn tồn tại dù thuộc tính đã đổi | Đánh giá có cần xác thực lại hoặc kết thúc phiên hay không |
-| Phiên tại từng ứng dụng SSO | Có thể lưu thông tin và quyền riêng | Cơ chế cập nhật hoặc kết thúc phiên tại chính ứng dụng đó |
-| Access token đã phát hành | Chứa claims cũ hoặc vẫn được chấp nhận | Thời hạn phù hợp; kiểm tra quyền hiện hành, phiên bản hoặc thu hồi nếu kiến trúc hỗ trợ |
-| Refresh token | Có thể tiếp tục lấy access token mới | Áp dụng chính sách thu hồi hoặc đánh giá lại khi phát token mới |
-| Bộ nhớ đệm phân quyền | Có thể giữ quyền hoặc thuộc tính cũ | Vô hiệu hóa, đánh phiên bản hoặc giới hạn độ cũ theo yêu cầu |
+| IdP session | Still exists despite changed attributes | Evaluate whether re-authentication or session termination is needed |
+| Per-app SSO sessions | May cache separate info and permissions | Mechanism to refresh or terminate sessions in that specific app |
+| Issued access tokens | Contain stale claims or remain accepted | Appropriate lifetime; check current permissions, version, or revoke if architecture supports |
+| Refresh tokens | Can continue obtaining new access tokens | Apply revocation policy or re-evaluate when issuing new tokens |
+| Authorization caches | May hold stale permissions or attributes | Invalidate, version, or bound staleness per requirements |
 
-Khi access token mới được cấp, dịch vụ phát token cần lấy dữ liệu theo hợp đồng cập nhật đã thiết kế. Không mặc định refresh sẽ luôn nạp lại mọi thuộc tính từ nguồn gốc.
+When a new access token is issued, the token service must fetch data per the designed refresh contract. Do not assume refresh always reloads every attribute from the authoritative source.
 
-Introspection cũng chỉ hữu ích nếu máy chủ ủy quyền và dịch vụ tài nguyên thực sự phối hợp cập nhật, kiểm tra trạng thái cần thiết. Việc tồn tại một endpoint introspection không bảo đảm các quyền hoặc claims luôn phản ánh dữ liệu mới nhất.
+Introspection is likewise only useful if the authorization server and resource server genuinely coordinate updates and required state checks. The mere existence of an introspection endpoint does not guarantee permissions or claims always reflect the latest data.
 
-OIDC ID token phục vụ cung cấp thông tin xác thực cho ứng dụng khách. Không dùng nó như một bản ghi quyền hiện hành cho mọi yêu cầu đến API. Dịch vụ tài nguyên cần mô hình xác thực và phân quyền phù hợp với access token cùng dữ liệu chính sách của mình.
+OIDC ID tokens provide authentication information to the client application. Do not use them as a live permission record for every API request. Resource servers need an authentication and authorization model suited to access tokens and their policy data.
 
-Với thay đổi tên hiển thị, cập nhật ở lần tải hồ sơ tiếp theo có thể là đủ. Với thay đổi làm mất quyền truy cập dữ liệu nhạy cảm, yêu cầu có thể là ngăn quyền cũ có hiệu lực trong một khoảng thời gian rất ngắn. Để đạt yêu cầu đó phải kiểm soát các điểm thực thi thực tế; đăng xuất một phiên ở cổng IAM không mặc nhiên kết thúc mọi phiên SSO hoặc vô hiệu mọi access token.
+For a display name change, updating on the next profile load may suffice. For a change removing sensitive data access, the requirement may be to prevent old permissions from taking effect within a very short window. Achieving that requires controlling actual enforcement points; logging out one session on the IAM portal does not implicitly terminate every SSO session or invalidate every access token.
 
-## 8. Đồng bộ thay đổi trong hệ thống phân tán
+## 8. Syncing changes in distributed systems
 
-Một hệ thống IAM thường liên kết nhân sự, danh bạ, IdP, SaaS và ứng dụng nội bộ. Sự kiện có thể tới trễ, tới lặp hoặc tới sai thứ tự. Thiết kế cập nhật cần chịu được các tình huống này.
+An IAM system typically connects HR, directories, IdPs, SaaS, and internal apps. Events may arrive late, duplicated, or out of order. Update designs must tolerate these situations.
 
-### 8.1. Ghi thay đổi và ý định phát sự kiện cùng nhau
+### 8.1. Record changes and event emission intent together
 
-Nếu lưu bản ghi trước rồi tiến trình dừng trước khi gửi sự kiện, các hệ thống đích có thể không biết có thay đổi. Nếu phát sự kiện trước rồi giao dịch lưu thất bại, hệ thống đích có thể áp dụng một trạng thái chưa từng được cam kết.
+If a record is saved first and the process crashes before emitting an event, target systems may not learn of the change. If an event is emitted first and the save transaction fails, target systems may apply a state that was never committed.
 
-Một cách giải quyết là **transactional outbox**: trong cùng giao dịch tại kho IAM, lưu thay đổi hợp lệ và một bản ghi sự kiện chờ phát. Tiến trình riêng chuyển sự kiện đến hệ thống nhận và có thể thử lại. Cách này tránh mất ý định phát sự kiện, nhưng không tạo ra giao dịch nguyên tử trên toàn bộ các ứng dụng.
+One solution is the **transactional outbox**: within the same transaction in the IAM store, save the valid change and a pending outbox event record. A separate process forwards events to receiving systems and can retry. This prevents losing event emission intent, though it does not create an atomic transaction across all applications.
 
-Ví dụ sự kiện do kho danh tính trung tâm phát sau khi cam kết:
+Example event emitted by the central identity store after commit:
 
 ```json
 {
@@ -259,123 +259,123 @@ Ví dụ sự kiện do kho danh tính trung tâm phát sau khi cam kết:
 }
 ```
 
-Sự kiện ví dụ chỉ báo có thay đổi. Consumer lấy trạng thái hiện hành từ kho có thẩm quyền qua kênh được bảo vệ, rồi cập nhật phần dữ liệu mà nó chịu trách nhiệm. Không cần phát toàn bộ hồ sơ, email khôi phục hoặc dữ liệu cá nhân không liên quan cho mọi consumer.
+The example event merely signals a change. Consumers fetch current state from the authoritative store over a protected channel and update the portion of data they are responsible for. There is no need to broadcast full profiles, recovery emails, or unrelated personal data to every consumer.
 
-Trong ví dụ này, `identityRevision` được kho IAM trung tâm cấp cho cùng một luồng phiên bản của danh tính. Không so sánh trực tiếp số phiên bản từ hai hệ thống nguồn độc lập nếu chúng không có cùng quy ước thứ tự.
+In this example, `identityRevision` is assigned by the central IAM store for a single identity version stream. Do not directly compare version numbers from two independent source systems if they do not share an ordering convention.
 
-### 8.2. Chống áp dụng trùng và quay lui dữ liệu
+### 8.2. Preventing duplicate application and data rollback
 
-Consumer cần xử lý được các nguyên tắc sau:
+Consumers must handle the following principles:
 
-- **Áp dụng lặp vẫn an toàn:** Nhận lại một sự kiện không được cấp thêm quyền trùng hoặc tạo lại tài khoản.
-- **Không ghi đè bằng trạng thái cũ:** Nếu bản đích đã áp dụng revision 58, sự kiện revision 57 không được đưa dữ liệu trở về trạng thái trước đó.
-- **Giữ được thứ tự trên cùng danh tính:** Kiểm tra phiên bản và ghi nhận kết quả cần có bảo vệ đồng thời, để hai worker không cùng kiểm tra rồi ghi ngược thứ tự.
-- **Phân biệt đã nhận và đã áp dụng:** Không đánh dấu hoàn tất khi mới nhận sự kiện mà thao tác ở hệ thống đích chưa thành công.
-- **Có cách phục hồi:** Thử lại lỗi tạm thời, đưa lỗi kéo dài vào danh sách xử lý và có đối soát định kỳ giữa trạng thái mong muốn với trạng thái thực tế.
+- **Safe on redelivery:** Receiving the same event again must not grant duplicate permissions or recreate accounts.
+- **No overwriting with stale state:** If the target has already applied revision 58, a revision 57 event must not revert data to an earlier state.
+- **Per-identity ordering:** Version checks and result recording require concurrency protection so two workers do not read concurrently and write out of order.
+- **Distinguish received from applied:** Do not mark complete upon merely receiving an event when target operations have not succeeded.
+- **Recovery paths:** Retry transient errors, route persistent errors to a remediation queue, and run periodic reconciliation between desired state and actual state.
 
-Nếu consumer lấy được revision mới hơn sự kiện đang xử lý, nó có thể đồng bộ thẳng tới trạng thái mới nhất theo hợp đồng của hệ thống. Nếu nguồn đọc trả về trạng thái cũ hơn revision sự kiện, không coi việc đọc đó là bằng chứng đã đồng bộ xong.
+If a consumer fetches a revision newer than the event being processed, it may sync directly to the latest state per system contract. If the read source returns a state older than the event revision, do not treat that read as proof that syncing is done.
 
-Cần thiết kế cả khoảng hở giữa cập nhật hệ thống đích và lưu tiến độ tại consumer. Nếu tiến trình dừng ở giữa, lần xử lý lại phải nhận biết hoặc áp dụng lại an toàn. Chỉ lưu `eventId` trong một bảng không tự làm thao tác ở dịch vụ bên ngoài trở nên nguyên tử.
+Also design for the gap between updating the target system and saving consumer progress. If the process stops in between, retries must recognize or safely reapply the update. Simply storing `eventId` in a table does not make external service operations atomic.
 
-### 8.3. Thay đổi có hiệu lực trong tương lai
+### 8.3. Future-dated changes
 
-Một quyết định chuyển đơn vị có thể được nhập hôm nay nhưng bắt đầu từ tuần sau. Cần phân biệt:
+A transfer decision may be entered today but start next week. Distinguish:
 
-- Thời điểm người vận hành gửi yêu cầu.
-- Thời điểm yêu cầu được phê duyệt và ghi nhận.
-- Thời điểm thay đổi được phép có hiệu lực.
-- Thời điểm từng hệ thống đích thực sự áp dụng.
+- When the operator submits the request.
+- When the request is approved and recorded.
+- When the change is allowed to take effect.
+- When each target system actually applies it.
 
-Không cấp quyền của vị trí mới ngay khi nhận yêu cầu nếu thời điểm hiệu lực chưa tới. Cần quy định múi giờ, cách xử lý yêu cầu bị hủy hoặc thay thế, và cách đối soát nếu tiến trình xử lý thời điểm hiệu lực bị gián đoạn.
+Do not grant the new role's permissions upon receiving the request if the effective time has not arrived. Define timezones, handling for canceled or superseded requests, and reconciliation if the effective-time processor is interrupted.
 
-## 9. Cập nhật đồng thời và xử lý thay đổi sai
+## 9. Concurrent updates and handling erroneous changes
 
-Hai người vận hành có thể cùng mở hồ sơ revision 57. Người thứ nhất sửa phòng ban; người thứ hai sửa người quản lý từ màn hình cũ. Nếu mỗi yêu cầu gửi lại toàn bộ hồ sơ và máy chủ ghi đè không kiểm tra, thay đổi đầu tiên có thể bị mất.
+Two operators may open profile revision 57 simultaneously. The first edits department; the second edits manager from the stale screen. If each request submits the entire profile and the server overwrites unchecked, the first change may be lost.
 
-Một cách xử lý là optimistic concurrency control: yêu cầu gửi kèm phiên bản đã đọc; máy chủ chỉ ghi nếu phiên bản vẫn khớp. Nếu không khớp, trả về xung đột để bên gửi tải lại và quyết định thay đổi trên dữ liệu hiện hành.
+One approach is optimistic concurrency control: the request includes the read version; the server writes only if the version still matches. On mismatch, return a conflict so the sender reloads and decides changes against current data.
 
 ```text
-Yêu cầu: cập nhật managerId, kỳ vọng identityRevision = 57
-Bản ghi hiện tại: identityRevision = 58
-Kết quả: từ chối cập nhật theo dữ liệu cũ; yêu cầu đọc lại
+Request: update managerId, expected identityRevision = 57
+Current record: identityRevision = 58
+Result: reject update based on stale data; require re-read
 ```
 
-Việc chỉ gửi các trường cần đổi làm giảm nguy cơ ghi đè vô tình, nhưng không thay thế kiểm tra quan hệ nghiệp vụ. Phòng ban và người quản lý có thể cần được kiểm tra như một tập thay đổi thống nhất.
+Sending only changed fields reduces accidental overwrites, but does not replace business-relationship validation. Department and manager may need validation as a cohesive change set.
 
-Khi phát hiện thay đổi sai, không khôi phục mù toàn bộ ảnh chụp cũ. Giả sử sau một lần chuyển phòng ban nhầm, tài khoản đã bị khóa do sự cố bảo mật. Khôi phục cả bản ghi cũ có thể vô tình đưa tài khoản về `ACTIVE`.
+When an erroneous change is discovered, do not blindly restore an entire old snapshot. Suppose after a wrong department transfer, the account was locked due to a security incident. Restoring the whole old record could accidentally revert the account to `ACTIVE`.
 
-Cách phục hồi phù hợp thường là một **thay đổi bù** có kiểm soát: xác định các thuộc tính cần sửa dựa trên trạng thái hiện tại, phê duyệt nếu cần, ghi revision mới và điều chỉnh quyền tương ứng. Lịch sử thay đổi cũ vẫn được giữ để phục vụ điều tra.
+The right recovery is usually a controlled **compensating change**: determine attributes to fix based on current state, obtain approval if needed, write a new revision, and adjust permissions accordingly. Old change history remains preserved for investigation.
 
-## 10. Kiểm toán, quan sát và bảo vệ dữ liệu
+## 10. Auditing, observability, and data protection
 
-Một bản ghi kiểm toán hữu ích cần trả lời được:
+A useful audit record should answer:
 
-- Ai yêu cầu, ai phê duyệt và thành phần nào thực thi thay đổi?
-- Tài khoản nào bị tác động, ở phạm vi tổ chức hoặc tenant nào?
-- Những trường nào đổi, giá trị trước và sau cần lưu ở mức nào?
-- Thay đổi dựa trên lý do, yêu cầu nghiệp vụ hoặc sự kiện nguồn nào?
-- Khi nào yêu cầu được gửi, có hiệu lực và được từng hệ thống áp dụng?
-- Kết quả thành công, bị từ chối hay còn hệ thống chưa đồng bộ?
+- Who requested, who approved, and which component executed the change?
+- Which account was affected, and in which organization or tenant scope?
+- Which fields changed, and at what detail level should before/after values be stored?
+- What reason, business request, or source event justified the change?
+- When was the request submitted, when did it take effect, and when did each system apply it?
+- Was the outcome successful, rejected, or are some systems still unsynced?
 
-Không ghi mật khẩu, mã OTP, liên kết khôi phục còn hiệu lực hoặc token xác minh vào log. Giá trị trước và sau có thể chứa dữ liệu cá nhân; chỉ lưu phần cần thiết trong kho kiểm toán được bảo vệ, với quyền đọc và thời gian lưu phù hợp. Không sao chép toàn bộ thông tin nhạy cảm vào log vận hành phổ thông.
+Never log passwords, OTP codes, active recovery links, or verification tokens. Before and after values may contain personal data; store only what is necessary in a protected audit store with appropriate read access and retention. Never copy full sensitive details into general operational logs.
 
-Những tín hiệu vận hành đáng theo dõi gồm:
+Operational signals worth monitoring include:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Thời gian từ lúc thay đổi có hiệu lực tới lúc các hệ thống đích áp dụng | Đo khoảng dữ liệu và quyền có thể còn cũ |
-| Số thay đổi có bước thu hồi quyền đang thất bại | Phát hiện rủi ro giữ quyền không còn hợp lệ |
-| Sai lệch giữa quyền mong muốn và quyền thực tế | Phát hiện bỏ sót sự kiện, thay đổi thủ công hoặc lỗi mapping |
-| Yêu cầu sửa trường nhạy cảm bị từ chối | Phát hiện lỗi tích hợp hoặc hành vi vượt quyền |
-| Tần suất thay đổi email, điện thoại hoặc yêu cầu xác minh | Hỗ trợ phát hiện hành vi bất thường |
+| Time from effective change to target application | Measures the window where data and permissions may remain stale |
+| Number of changes with failing permission revocation | Detects risk of retaining invalid permissions |
+| Drift between desired and actual permissions | Detects missed events, manual edits, or mapping bugs |
+| Rejected requests to modify sensitive fields | Detects integration bugs or privilege escalation attempts |
+| Frequency of email, phone, or verification changes | Helps detect anomalous behavior |
 
-Không coi `profileUpdated = true` là bằng chứng hoàn tất việc đổi quyền trên toàn hệ thống. Giao diện vận hành nên thể hiện rõ thay đổi đã ghi, bước xác minh còn chờ và những hệ thống chưa áp dụng xong, đặc biệt khi việc thu hồi quyền đang thất bại.
+Do not treat `profileUpdated = true` as proof that permission changes completed system-wide. Operational UIs should clearly show recorded changes, pending verification steps, and systems not yet applied—especially when permission revocation is failing.
 
-## 11. Tình huống minh họa từ đầu đến cuối
+## 11. End-to-end illustrative scenario
 
-Công ty chuyển An từ Kinh doanh sang Hỗ trợ lúc 09:00 theo múi giờ đã quy định. Nhân sự là nguồn có thẩm quyền cho phòng ban và người quản lý. IAM quản lý quyền suy ra; CRM và hệ thống hỗ trợ có phiên riêng.
+The company transfers An from Sales to Support at 09:00 in the specified timezone. HR is authoritative for department and manager. IAM manages derived permissions; CRM and the support system maintain separate sessions.
 
-**Trước thời điểm hiệu lực:** Yêu cầu được phê duyệt và lưu ở trạng thái chờ. IAM tính trước tác động: gỡ quyền bán hàng theo nguồn cấp từ phòng ban cũ, bổ sung quyền hỗ trợ và yêu cầu rà soát ngoại lệ báo cáo doanh thu. Chưa cấp quyền vị trí mới.
+**Before effective time:** The request is approved and stored as pending. IAM precomputes impact: remove sales permissions derived from the old department, add support permissions, and require review of the revenue-reporting exception. Do not grant new role permissions yet.
 
-**Tại thời điểm hiệu lực:** IAM kiểm tra yêu cầu vẫn hợp lệ, áp dụng thuộc tính mới với revision mới và tạo sự kiện trong outbox. Luồng điều chỉnh quyền thu hồi những quyền cũ cần chấm dứt, rồi cấp quyền mới theo chính sách phân tách nhiệm vụ.
+**At effective time:** IAM confirms the request remains valid, applies new attributes with a new revision, and creates an outbox event. The permission adjustment flow revokes old permissions requiring termination, then grants new permissions per separation-of-duties policy.
 
-**Khi đồng bộ:** Hệ thống hỗ trợ cập nhật thành công, nhưng CRM tạm thời không phản hồi. IAM ghi nhận CRM chưa thu hồi xong, tiếp tục thử lại và cảnh báo nếu vượt giới hạn vận hành. Nếu CRM có cơ chế chặn truy cập được hỗ trợ, quy trình có thể sử dụng cơ chế đó cho rủi ro nhạy cảm. Không báo hoàn tất thu hồi quyền CRM chỉ vì một yêu cầu mạng đã được gửi đi.
+**During sync:** The support system updates successfully, but CRM temporarily fails to respond. IAM marks CRM revocation incomplete, keeps retrying, and alerts if operational thresholds are exceeded. If CRM has a supported access-blocking mechanism, the workflow may use it for sensitive risk. Never report CRM revocation complete merely because a network request was sent.
 
-**Với phiên đang mở:** Access token và phiên CRM cũ được xử lý theo cơ chế đã triển khai. Nếu CRM chỉ chấp nhận JWT đến hết hạn, khoảng tồn tại quyền cũ phải được tính vào mục tiêu thu hồi; muốn rút ngắn khoảng đó cần bổ sung kiểm tra quyền hoặc cơ chế từ chối token phù hợp.
+**For open sessions:** Old CRM sessions and access tokens are handled per deployed mechanisms. If CRM only validates JWTs until expiration, the window where old permissions persist must be factored into revocation objectives; shortening that window requires adding permission checks or an appropriate token-rejection mechanism.
 
-**Sau khi hệ thống đích phục hồi:** Consumer đồng bộ trạng thái mong muốn, xác nhận quyền hiệu lực và cập nhật kết quả. Đối soát kiểm tra rằng An có quyền hỗ trợ cần thiết, không còn quyền bán hàng ngoài ngoại lệ còn hợp lệ, và ngoại lệ đó đã được phê duyệt lại hoặc chấm dứt.
+**After target recovery:** Consumers sync desired state, verify effective permissions, and update results. Reconciliation confirms An has necessary support permissions, no longer has sales permissions beyond valid exceptions, and that exception was re-approved or terminated.
 
-Tình huống cho thấy một thay đổi `departmentCode` chỉ là điểm khởi đầu. Hoàn tất thay đổi đòi hỏi đồng bộ dữ liệu, điều chỉnh quyền, xử lý trạng thái phiên và có bằng chứng về kết quả ở những nơi thực thi truy cập.
+The scenario illustrates that a `departmentCode` change is only the starting point. Completing the change requires data synchronization, permission adjustment, session-state handling, and evidence of results at access enforcement points.
 
-## 12. Áp dụng nguyên tắc tương tự cho danh tính workload
+## 12. Applying the same principles to workload identities
 
-Workload cũng có thuộc tính có thể thay đổi: nhóm sở hữu dịch vụ, môi trường triển khai, ứng dụng liên kết hoặc vùng dữ liệu được phép truy cập. Ví dụ chuyển một dịch vụ sang nhóm vận hành khác phải cập nhật người chịu trách nhiệm và quy trình phê duyệt, đồng thời rà soát quyền của service account.
+Workloads also have mutable attributes: owning service team, deployment environment, linked applications, or permitted data regions. For example, transferring a service to another operations team must update the accountable person and approval workflows, while reviewing the service account's permissions.
 
-Nguồn có thẩm quyền có thể là nền tảng triển khai hoặc danh mục dịch vụ. Không tin một nhãn do chính workload tự gửi để tự cấp quyền sản xuất. Việc đổi nhãn `environment` từ `test` sang `production` phải dựa trên bằng chứng triển khai hoặc quy trình quản trị được tin cậy.
+The authoritative source may be a deployment platform or service catalog. Do not trust a label sent by the workload itself to self-grant production permissions. Changing an `environment` label from `test` to `production` must rely on deployment proof or a trusted governance workflow.
 
-Đổi chủ sở hữu không tự chuyển giao an toàn mọi thông tin xác thực. Nếu người cũ từng nắm giữ bí mật hoặc có quyền quản trị liên quan, cần đánh giá việc thu hồi quyền và xoay vòng thông tin xác thực bằng quy trình chuyên biệt. Thuộc tính mô tả và vòng đời credential có liên quan, nhưng không thể thay thế cho nhau.
+Changing owners does not safely transfer all credentials. If the former owner held secrets or administrative access, evaluate revoking permissions and rotating credentials through a dedicated workflow. Descriptive attributes and credential lifecycles are related, but cannot substitute for one another.
 
-## 13. Những lỗi thiết kế cần nhận ra
+## 13. Design mistakes to recognize
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng email làm khóa liên kết tài khoản lâu dài | Đổi hoặc cấp lại email dẫn tới liên kết nhầm | Dùng định danh ổn định và quản lý liên kết có kiểm soát |
-| Cho tự sửa mọi trường hồ sơ | Người dùng sửa thuộc tính để vượt quyền | Kiểm tra quyền trên từng trường tại máy chủ |
-| Chỉ thêm quyền khi đổi phòng ban | Quyền cũ tích lũy sau nhiều lần chuyển vị trí | Tính lại theo nguồn cấp và kiểm tra quyền hiệu lực |
-| Ghi email mới thành kênh tin cậy trước khi xác minh | Có thể chuyển hướng khôi phục tài khoản | Tách giá trị chờ xác minh khỏi giá trị có hiệu lực |
-| Cho rằng JWT tự đổi khi hồ sơ đổi | API tiếp tục sử dụng dữ liệu phân quyền cũ | Thiết kế độ mới của quyền, token và bộ nhớ đệm |
-| Xử lý sự kiện không có bảo vệ phiên bản | Sự kiện chậm làm dữ liệu quay về trạng thái cũ | Phiên bản cùng luồng, cập nhật có điều kiện và đối soát |
-| Khôi phục toàn bộ ảnh chụp để sửa một trường | Ghi đè thay đổi hợp lệ, có thể mở lại tài khoản bị khóa | Tạo thay đổi bù trên trạng thái hiện hành |
-| Báo hoàn tất sau khi chỉ ghi vào IAM | Hệ thống đích có thể vẫn giữ quyền cũ | Theo dõi kết quả áp dụng và lỗi thu hồi riêng |
+| Using email as a long-term account linking key | Email changes or reassignments cause mislinking | Use stable identifiers and controlled link management |
+| Allowing self-editing of all profile fields | Users edit attributes to escalate privileges | Enforce server-side per-field permissions |
+| Only adding permissions on department change | Old permissions accumulate across role moves | Recompute by grant source and check effective permissions |
+| Saving new email as trusted before verification | Can redirect account recovery | Separate pending-verification values from active values |
+| Assuming JWTs auto-update when profiles change | APIs keep using stale authorization data | Design freshness for permissions, tokens, and caches |
+| Processing events without version protection | Delayed events roll data back to older states | Same-stream versioning, conditional updates, and reconciliation |
+| Restoring full snapshots to fix one field | Overwrites valid changes, may reopen locked accounts | Create compensating changes against current state |
+| Reporting complete after writing only to IAM | Target systems may still retain old permissions | Track application results and revocation failures separately |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Nếu người dùng tự sửa phòng ban trong cổng hồ sơ và ABAC tin vào trường đó, điều gì có thể xảy ra? Kiểm soát nên đặt ở đâu?
-2. Vì sao đã xóa người dùng khỏi một nhóm vẫn chưa đủ chứng minh họ mất quyền truy cập một tài nguyên?
-3. Cần làm gì khi người dùng đổi email khôi phục nhưng chưa xác minh địa chỉ mới?
-4. Điều gì xảy ra nếu sự kiện revision 57 đến sau revision 58? Nếu hai consumer cùng cập nhật một tài khoản thì cần thêm kiểm soát gì?
-5. Vì sao kết thúc phiên tại IdP chưa chắc đã chấm dứt quyền đang được dùng trong một ứng dụng SSO?
-6. Khi nguồn nhân sự thay đổi phòng ban nhưng CRM chưa thu hồi quyền cũ, trạng thái vận hành nên thể hiện điều gì?
-7. Nếu một tài khoản đã bị khóa, quá trình sửa lại thuộc tính sai cần tránh thao tác nào?
+1. If a user self-edits their department in the profile portal and ABAC trusts that field, what could happen? Where should controls be placed?
+2. Why is removing a user from a group insufficient proof that they lost access to a resource?
+3. What must be done when a user changes their recovery email but has not verified the new address yet?
+4. What happens if a revision 57 event arrives after revision 58? If two consumers update the same account concurrently, what extra control is needed?
+5. Why does terminating an IdP session not necessarily end permissions currently in use within an SSO application?
+6. When HR changes a department but CRM has not yet revoked old permissions, what should operational status show?
+7. If an account is already locked, which action must be avoided when correcting a wrong attribute?
 
-Bạn đã nắm được bài khi có thể lần theo một thay đổi từ **nguồn dữ liệu có thẩm quyền → xác minh và phê duyệt → ghi nhận có phiên bản → điều chỉnh quyền → xử lý phiên/token → xác nhận ở hệ thống đích**, đồng thời chỉ ra nơi dữ liệu cũ hoặc quyền cũ vẫn có thể tồn tại.
+You have mastered this lesson when you can trace a change from **authoritative data source → verification and approval → versioned recording → permission adjustment → session/token handling → target system confirmation**, while pinpointing where stale data or stale permissions can still persist.

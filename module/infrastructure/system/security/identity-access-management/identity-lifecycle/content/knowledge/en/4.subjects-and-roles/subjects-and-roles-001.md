@@ -1,60 +1,60 @@
-# Identity subject: chủ thể trong mô hình IAM
+# Identity Subject: The Subject in the IAM Model
 
-Trong **Identity and Access Management (IAM)**, *identity subject* (chủ thể danh tính) là thực thể có danh tính được hệ thống nhận diện và có thể yêu cầu một hành động đối với tài nguyên được bảo vệ. Chủ thể có thể là một cá nhân, một ứng dụng, một dịch vụ hoặc một workload. Khi một yêu cầu được xử lý, IAM cần xác định **ai đang thực hiện hành động**, chủ thể đã được xác thực ra sao, quyền nào đang có hiệu lực và liệu yêu cầu có phù hợp với chính sách hay không.
+In **Identity and Access Management (IAM)**, an *identity subject* is an entity whose identity is recognized by the system and that can request an action on a protected resource. A subject can be an individual, an application, a service, or a workload. When a request is processed, IAM needs to determine **who is performing the action**, how the subject has been authenticated, which permissions are currently in effect, and whether the request complies with policy.
 
-Đây là một khái niệm trọng tâm của chương **Chủ thể và vai trò** trong quản lý vòng đời danh tính. Với mô hình **Joiner–Mover–Leaver (JML)**, mỗi thay đổi về quan hệ, nhiệm vụ hoặc trạng thái của chủ thể có thể dẫn đến thay đổi tài khoản và quyền truy cập. Nhận diện sai chủ thể hoặc nhầm chủ thể với vai trò dễ khiến quyền cũ tiếp tục tồn tại sau khi nhân sự chuyển vị trí hoặc nghỉ việc.
+This is a core concept of the **Subjects and Roles** chapter in identity lifecycle management. Under the **Joiner–Mover–Leaver (JML)** model, each change in a subject's relationship, duties, or status can lead to changes in accounts and access permissions. Misidentifying a subject or confusing a subject with a role easily allows old permissions to persist after personnel transfer positions or leave the organization.
 
-## 1. Identity subject khác gì với identity, account và role?
+## 1. How Does an Identity Subject Differ from Identity, Account, and Role?
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| Subject (chủ thể) | Thực thể nào yêu cầu thao tác? | Nhân viên Mai; dịch vụ đồng bộ báo cáo |
-| Identity (danh tính) | Hệ thống mô tả và phân biệt thực thể đó bằng cách nào? | Hồ sơ nhân viên với mã gốc; workload identity |
-| Principal | Đại diện kỹ thuật của chủ thể trong ngữ cảnh bảo mật cụ thể | Principal được xác thực trong phiên API |
-| Account | Chủ thể dùng tài khoản nào tại hệ thống? | Tài khoản IdP, tài khoản ứng dụng |
-| Role | Chủ thể được giao chức năng hoặc tập quyền nào? | `support-agent`, `billing-reviewer` |
-| Entitlement / permission | Hành động cụ thể nào được cho phép? | Xem ticket, phê duyệt hóa đơn dưới ngưỡng |
-| Resource | Đối tượng nào bị tác động? | Ticket, hóa đơn, cơ sở dữ liệu |
+| Subject | Which entity is requesting the operation? | Employee Mai; report synchronization service |
+| Identity | How does the system describe and distinguish that entity? | Employee profile with source ID; workload identity |
+| Principal | Technical representation of the subject in a specific security context | Authenticated principal in an API session |
+| Account | Which account does the subject use in a system? | IdP account, application account |
+| Role | Which function or set of permissions is assigned to the subject? | `support-agent`, `billing-reviewer` |
+| Entitlement / permission | Which specific action is allowed? | View ticket, approve invoice below threshold |
+| Resource | Which object is affected? | Ticket, invoice, database |
 
-Một **chủ thể không đồng nghĩa với một tài khoản**, vì một con người có thể có nhiều tài khoản; một tài khoản chia sẻ (nếu tồn tại) lại không đủ để xác định cá nhân đã thực hiện thao tác. Một **vai trò không phải chủ thể**: vai trò mô tả quyền hoặc trách nhiệm được gán cho chủ thể. Đồng thời, thuật ngữ `principal` tùy nền tảng có thể chỉ đối tượng kỹ thuật đại diện cho danh tính trong một phiên xác thực; không nhất thiết có quan hệ một-một với người thật.
+A **subject is not synonymous with an account**, because one person can have multiple accounts; a shared account (if it exists) is insufficient to identify the individual who performed an operation. A **role is not a subject**: a role describes permissions or responsibilities assigned to a subject. At the same time, depending on the platform, the term `principal` may refer to the technical object representing an identity within an authentication session; it does not necessarily have a one-to-one relationship with a real person.
 
-Ví dụ: Mai đăng nhập bằng tài khoản `mai@company.example`, được xác thực bởi Identity Provider (IdP), nhận vai trò `support-agent`, sau đó yêu cầu xem ticket `T-1024`. Mai là **human subject**, tài khoản là phương tiện đăng nhập, vai trò là một đầu vào cho phân quyền, còn ticket là tài nguyên được truy cập.
+For example: Mai logs in with the account `mai@company.example`, is authenticated by the Identity Provider (IdP), receives the role `support-agent`, and then requests to view ticket `T-1024`. Mai is the **human subject**, the account is the login mechanism, the role is an input for authorization, and the ticket is the accessed resource.
 
-## 2. Những loại chủ thể phổ biến
+## 2. Common Types of Subjects
 
-### 2.1 Human subject
+### 2.1 Human Subject
 
-Gồm nhân viên, thực tập sinh, nhà thầu, đối tác và người dùng ngoài tổ chức. Vòng đời của chủ thể thường dựa trên nguồn có thẩm quyền như HR hoặc hệ thống quản lý đối tác. IAM cần liên kết người thật với danh tính gốc và các tài khoản liên quan, kể cả tài khoản đặc quyền hoặc tài khoản trên ứng dụng cũ.
+Includes employees, interns, contractors, partners, and external users. The subject's lifecycle is usually based on an authoritative source such as HR or a partner management system. IAM needs to link the real person with the source identity and related accounts, including privileged accounts or accounts on legacy applications.
 
-Các sự kiện điển hình gồm: bắt đầu làm việc (**Joiner**), chuyển bộ phận hoặc thay nhiệm vụ (**Mover**), hết hợp đồng hoặc nghỉ việc (**Leaver**). Các sự kiện này có thể thay đổi điều kiện được truy cập mà không làm thay đổi định danh gốc.
+Typical events include: starting work (**Joiner**), transferring departments or changing duties (**Mover**), and contract expiration or termination (**Leaver**). These events can change access eligibility without changing the underlying identifier.
 
-### 2.2 Service và workload subject
+### 2.2 Service and Workload Subject
 
-Gồm ứng dụng, tác vụ tự động, dịch vụ backend, container hoặc workload cần gọi API. Chúng nên có **danh tính phi con người** riêng, chủ sở hữu chịu trách nhiệm, phạm vi quyền tối thiểu và phương thức xác thực thích hợp như workload federation hoặc chứng thư ngắn hạn khi nền tảng hỗ trợ.
+Includes applications, automated jobs, backend services, containers, or workloads that need to call APIs. They should have their own **non-human identity**, an accountable owner, least-privilege scope, and an appropriate authentication method such as workload federation or short-lived certificates when supported by the platform.
 
-Ví dụ: dịch vụ tạo báo cáo hằng đêm chỉ được đọc một tập dữ liệu xác định. Không nên dùng tài khoản cá nhân của nhân viên để chạy tác vụ lâu dài hoặc cấp quyền quản trị cho toàn bộ hệ thống. Khi workload bị ngừng, chuyển chủ sở hữu hoặc đổi chức năng, credential và quyền liên quan phải được rà soát và thu hồi.
+For example: a nightly report generation service should only read a defined dataset. You should not use an employee's personal account to run a long-lived job or grant system-wide administrative permissions. When a workload is decommissioned, changes ownership, or changes function, related credentials and permissions must be reviewed and revoked.
 
-### 2.3 Chủ thể bên ngoài và chủ thể được ủy quyền
+### 2.3 External and Delegated Subjects
 
-Nhà thầu hoặc đối tác có thể được xác thực qua IdP liên kết (federation) nhưng vẫn chịu chính sách truy cập tài nguyên của tổ chức cung cấp dịch vụ. Người dùng đăng nhập qua một IdP bên ngoài **không đương nhiên được cấp quyền nội bộ**.
+Contractors or partners may be authenticated through a federated IdP yet remain subject to the resource access policies of the service-providing organization. A user logging in through an external IdP **is not automatically granted internal permissions**.
 
-Trong mô hình ủy quyền, cần phân biệt **chủ thể thực hiện** với **chủ thể được đại diện**. Ví dụ một ứng dụng gọi API thay mặt người dùng: hệ thống có thể cần biết cả người dùng và ứng dụng đang gọi để kiểm tra phạm vi ủy quyền, thay vì coi mọi yêu cầu đều do cùng một chủ thể.
+In a delegation model, it is necessary to distinguish the **acting subject** from the **represented subject**. For example, when an application calls an API on behalf of a user: the system may need to know both the user and the calling application to check the authorization scope, rather than treating every request as coming from the same subject.
 
-## 3. Một yêu cầu truy cập được đánh giá như thế nào?
+## 3. How Is an Access Request Evaluated?
 
-Quyết định phân quyền thường dựa trên ít nhất bốn yếu tố: **subject**, **resource**, **action** và **context**. Vai trò và thuộc tính là dữ liệu hỗ trợ quyết định chứ không thay thế việc xác thực danh tính.
+An authorization decision typically relies on at least four elements: **subject**, **resource**, **action**, and **context**. Roles and attributes are supporting inputs for the decision, not a substitute for identity authentication.
 
 ```mermaid
 flowchart LR
-    S[Subject: người dùng hoặc workload] --> A[Xác thực qua IdP hoặc cơ chế phù hợp]
-    A --> R[Yêu cầu resource và action]
-    R --> P[Kiểm tra RBAC / ABAC và trạng thái vòng đời]
-    P --> D{Cho phép?}
-    D -->|Có| ALLOW[Thực thi và ghi kiểm toán]
-    D -->|Không| DENY[Từ chối và ghi lý do phù hợp]
+    S[Subject: user or workload] --> A[Authenticate via IdP or appropriate mechanism]
+    A --> R[Request resource and action]
+    R --> P[Evaluate RBAC / ABAC and lifecycle state]
+    P --> D{Allow?}
+    D -->|Yes| ALLOW[Execute and record audit log]
+    D -->|No| DENY[Deny and record appropriate reason]
 ```
 
-Một chính sách minh họa bằng giả mã:
+An illustrative policy in pseudocode:
 
 ```text
 ALLOW read_ticket IF
@@ -67,98 +67,98 @@ ALLOW read_ticket IF
 ELSE DENY
 ```
 
-Đây là **giả mã**, không phải cú pháp chuẩn của một sản phẩm IAM. Chính sách thực tế cần quy định rõ nguồn của mỗi thuộc tính, cách xử lý dữ liệu thiếu hoặc lỗi thời, mức độ tin cậy phiên và cơ chế thực thi tại ứng dụng.
+This is **pseudocode**, not the standard syntax of a specific IAM product. A real-world policy must clearly specify the source of each attribute, how to handle missing or stale data, session assurance level, and the enforcement mechanism at the application.
 
-**RBAC (Role-Based Access Control)** dùng vai trò để tổ chức các quyền thường gặp, chẳng hạn vai trò `support-agent` được phép đọc ticket. **ABAC (Attribute-Based Access Control)** bổ sung điều kiện dựa trên thuộc tính của chủ thể, tài nguyên và môi trường, chẳng hạn chỉ được xem ticket của nhóm đang phụ trách. Hai cơ chế có thể được phối hợp để hạn chế quyền theo nhu cầu thực tế.
+**RBAC (Role-Based Access Control)** uses roles to organize common permissions, for example the `support-agent` role is allowed to read tickets. **ABAC (Attribute-Based Access Control)** adds conditions based on attributes of the subject, resource, and environment, such as only viewing tickets belonging to the assigned team. The two mechanisms can be combined to restrict permissions according to actual need.
 
-## 4. Subject, xác thực và cấp phát tài khoản
+## 4. Subject, Authentication, and Account Provisioning
 
-Các thành phần IAM có trách nhiệm khác nhau:
+IAM components have distinct responsibilities:
 
-| Thành phần | Liên quan đến subject như thế nào? | Điểm cần kiểm tra |
+| Component | How It Relates to the Subject | What to Verify |
 | --- | --- | --- |
-| Nguồn có thẩm quyền | Khởi tạo và cập nhật sự thật nghiệp vụ về chủ thể | Quan hệ, ngày hiệu lực, trạng thái và người quản lý |
-| IdP | Xác thực và phát hành thông tin danh tính cho phiên đăng nhập | Mã chủ thể ổn định, xác thực mạnh, trạng thái tài khoản |
-| SSO | Cho phép chủ thể đăng nhập các ứng dụng được liên kết | Phiên còn hiệu lực không có nghĩa mọi quyền còn hiệu lực |
-| SCIM / provisioning connector | Đồng bộ tài khoản hoặc nhóm đến ứng dụng đích | Tạo, cập nhật, vô hiệu hóa có thực sự thành công? |
-| Ứng dụng / API | Thực thi quyền trên tài nguyên cụ thể | Kiểm tra vai trò, thuộc tính và ngữ cảnh hiện tại |
-| Hệ thống audit | Lưu dấu vết hành động và quyết định | Chủ thể nào, tài khoản/phiên nào, thời điểm và kết quả nào? |
+| Authoritative source | Initiates and updates business facts about the subject | Relationship, effective date, status, and manager |
+| IdP | Authenticates and issues identity information for a login session | Stable subject identifier, strong authentication, account status |
+| SSO | Allows the subject to log in to connected applications | An active session does not mean all permissions remain valid |
+| SCIM / provisioning connector | Synchronizes accounts or groups to the target application | Did create, update, and disable actually succeed? |
+| Application / API | Enforces permissions on specific resources | Check roles, attributes, and current context |
+| Audit system | Records action and decision trails | Which subject, which account/session, when, and what outcome? |
 
-Ví dụ, IdP xác thực Mai qua SSO; ứng dụng CRM nhận thông tin danh tính của Mai nhưng vẫn phải kiểm tra liệu Mai được đọc hồ sơ khách hàng cụ thể hay không. SCIM có thể giúp cập nhật hoặc vô hiệu hóa tài khoản CRM, song **việc thay đổi tài khoản qua SCIM không đảm bảo mọi token, phiên hoặc quyền cục bộ đều mất hiệu lực ngay lập tức**.
+For example, the IdP authenticates Mai via SSO; the CRM application receives Mai's identity information but must still check whether Mai is allowed to read a specific customer record. SCIM can help update or disable the CRM account, yet **changing an account via SCIM does not guarantee that all tokens, sessions, or local permissions are invalidated immediately**.
 
-Khi dùng token, cần phân biệt các định danh có ý nghĩa khác nhau như `sub` (subject trong ngữ cảnh nhà phát hành token), `iss` (issuer), `aud` (audience) và scope/role nếu có. **Không nên giả định `sub` là mã nhân viên toàn cục**: giá trị subject cần được diễn giải trong phạm vi issuer và cơ chế định danh cụ thể. Ứng dụng phải xác minh chữ ký, issuer, audience, hạn dùng và các điều kiện xác thực liên quan theo giao thức áp dụng trước khi tin cậy claims.
+When using tokens, distinguish identifiers with different meanings such as `sub` (subject within the token issuer's context), `iss` (issuer), `aud` (audience), and scope/role if present. **Do not assume `sub` is a global employee ID**: the subject value must be interpreted within the scope of the specific issuer and identification scheme. Applications must verify signature, issuer, audience, expiration, and relevant authentication conditions according to the applicable protocol before trusting claims.
 
-## 5. Vòng đời của subject theo Joiner–Mover–Leaver
+## 5. Lifecycle of a Subject under Joiner–Mover–Leaver
 
-### Joiner: chủ thể mới xuất hiện
+### Joiner: A New Subject Appears
 
-1. Xác minh người hoặc workload từ nguồn có thẩm quyền và chống tạo trùng identity.
-2. Gán mã định danh ổn định, xác định loại subject và chủ sở hữu/chịu trách nhiệm.
-3. Tạo tài khoản cần thiết, đăng ký phương thức xác thực phù hợp.
-4. Cấp quyền theo nhiệm vụ khởi đầu, tránh sao chép toàn bộ quyền của một tài khoản có sẵn.
-5. Đọc lại trạng thái provisioning và ghi nhận căn cứ cấp quyền.
+1. Verify the person or workload from an authoritative source and prevent duplicate identity creation.
+2. Assign a stable identifier, specify the subject type, and assign an accountable owner.
+3. Create necessary accounts and enroll appropriate authentication methods.
+4. Grant permissions according to initial duties; avoid cloning all permissions from an existing account.
+5. Read back provisioning state and record the justification for granting access.
 
-**Ví dụ:** một nhà thầu có hợp đồng ba tháng chỉ được cấp quyền vào dự án cụ thể, bắt đầu theo ngày hợp đồng và có ngày hết hạn rõ ràng.
+**Example:** a contractor with a three-month contract is only granted access to a specific project, starting on the contract start date and with an explicit expiration date.
 
-### Mover: cùng chủ thể, thay trách nhiệm
+### Mover: Same Subject, Changed Responsibilities
 
-Khi nhân viên chuyển từ bộ phận tài chính sang hỗ trợ khách hàng, **human identity có thể giữ nguyên**, nhưng role, thuộc tính bộ phận và quyền tại ứng dụng phải đổi. Quy trình Mover cần so sánh quyền cũ/quyền mới, thu hồi quyền không còn cần, cấp quyền mới theo phê duyệt và xử lý các quyền tạm thời hoặc phiên cũ.
+When an employee transfers from finance to customer support, the **human identity may stay the same**, but roles, department attributes, and application permissions must change. The Mover process must compare old and new permissions, revoke permissions no longer needed, grant new permissions upon approval, and handle temporary permissions or existing sessions.
 
-Nguy cơ phổ biến là **tích lũy đặc quyền**: tài khoản vẫn giữ quyền từ nhiều vị trí từng đảm nhiệm. Điều này đặc biệt nguy hiểm với tài khoản đặc quyền, tài khoản cục bộ và hệ thống không đồng bộ trực tiếp với IdP.
+A common risk is **privilege accumulation**: an account retains permissions from multiple previously held positions. This is especially dangerous for privileged accounts, local accounts, and systems not directly synchronized with the IdP.
 
-### Leaver: chủ thể mất căn cứ truy cập
+### Leaver: Subject Loses Basis for Access
 
-Khi hợp đồng hoặc quan hệ làm việc kết thúc, tổ chức cần ngăn chủ thể tiếp tục truy cập tại đúng thời điểm theo chính sách, đồng thời xử lý:
+When a contract or employment relationship ends, the organization must prevent the subject from continuing access at the exact policy-defined time, while addressing:
 
-- Tài khoản IdP và tài khoản ứng dụng; nhóm, quyền cục bộ và vai trò đặc quyền.
-- Phiên đăng nhập, refresh token, khóa API cá nhân và chứng thực còn tồn tại.
-- Quyền đối với tài nguyên chia sẻ, quyền sở hữu dữ liệu và công việc bàn giao.
-- Tài khoản mồ côi hoặc lỗi deprovisioning, bằng chứng thu hồi thành công.
+- IdP accounts and application accounts; groups, local permissions, and privileged roles.
+- Login sessions, refresh tokens, personal API keys, and remaining credentials.
+- Access to shared resources, data ownership, and handover tasks.
+- Orphaned accounts or deprovisioning failures, and evidence of successful revocation.
 
-Đối với token không hỗ trợ thu hồi ngay, phải tính đến thời gian sống của token và cơ chế kiểm tra quyền ở ứng dụng. Đánh dấu subject là `terminated` trong hệ thống nguồn **chưa đủ để khẳng định quyền ở mọi đích đã hết hiệu lực**.
+For tokens that do not support immediate revocation, account for token lifetime and application-level permission checks. Marking a subject as `terminated` in the source system **is not enough to claim that permissions at every target have expired**.
 
-## 6. Quản lý chủ thể trong tình huống đặc biệt
+## 6. Managing Subjects in Special Situations
 
-### Tài khoản đặc quyền
+### Privileged Accounts
 
-Một người có thể dùng tài khoản thông thường và tài khoản quản trị riêng. Hai tài khoản cần liên kết được về cùng người chịu trách nhiệm, đồng thời quản lý xác thực mạnh, phạm vi thao tác, thời gian cấp quyền và kiểm toán. Tài khoản đặc quyền tạm thời nên có thời điểm hết hạn và cơ chế thu hồi được kiểm chứng.
+One person may use a regular account and a separate administrative account. Both accounts must be linkable to the same accountable person, while enforcing strong authentication, operation scope, grant duration, and auditing. Temporary privileged accounts should have an expiration time and a verified revocation mechanism.
 
-### Tài khoản dùng chung
+### Shared Accounts
 
-Tài khoản dùng chung làm giảm khả năng quy trách nhiệm cho một cá nhân. Nếu hệ thống cũ buộc phải sử dụng, cần có biện pháp kiểm soát và truy vết bổ sung như vault, cấp phát phiên có định danh cá nhân, ghi audit và quy trình xoay vòng bí mật; ưu tiên thay bằng tài khoản riêng khi khả thi.
+Shared accounts reduce the ability to hold an individual accountable. If a legacy system requires using one, additional controls and traceability are needed such as a vault, individually identified session issuance, audit logging, and secret rotation procedures; prefer replacing them with individual accounts whenever feasible.
 
-### Nhân sự quay lại hoặc thay đổi quan hệ
+### Returning Personnel or Relationship Changes
 
-Một người nghỉ việc rồi quay lại với email khác không nên mặc nhiên bị coi là người khác. Cần xác minh danh tính, quyết định liên kết hồ sơ theo chính sách, tránh khôi phục quyền cũ ngoài ý muốn và chỉ cấp lại quyền phù hợp với vị trí mới.
+A person who leaves and returns with a different email should not automatically be treated as a different person. Verify identity, decide on profile linking per policy, avoid unintentionally restoring old permissions, and only grant permissions appropriate for the new position.
 
-### Workload chuyển chủ sở hữu
+### Workload Ownership Transfer
 
-Workload có thể tiếp tục hoạt động dù người tạo ra nó đã nghỉ. Service subject phải có owner đang hoạt động và quy trình chuyển giao rõ ràng; xoay credential hoặc thay quyền khi owner, mục đích hoặc môi trường triển khai thay đổi.
+A workload can continue running even after the person who created it has left. A service subject must have an active owner and a clear handover process; rotate credentials or adjust permissions when the owner, purpose, or deployment environment changes.
 
-## 7. Kiểm toán và chỉ số để phát hiện quyền tồn dư
+## 7. Auditing and Metrics to Detect Residual Permissions
 
-Nhật ký quyết định truy cập nên hỗ trợ trả lời: **subject nào, được xác thực theo phương thức nào, dùng tài khoản hoặc phiên nào, yêu cầu hành động gì trên tài nguyên nào, vì sao được cho phép hoặc bị từ chối, và quyết định có hiệu lực lúc nào?**
+Access decision logs should help answer: **which subject, authenticated by which method, using which account or session, requested what action on which resource, why was it allowed or denied, and when did the decision take effect?**
 
-Khi cần quy trách nhiệm, có thể liên kết `personId` hoặc `workloadId` với `accountId`, ID phiên và sự kiện nghiệp vụ, nhưng phải hạn chế thu thập dữ liệu cá nhân không cần thiết, không ghi token thô, mật khẩu hoặc khóa bí mật vào log.
+When accountability is needed, `personId` or `workloadId` can be correlated with `accountId`, session ID, and business events, while minimizing unnecessary personal data collection and never logging raw tokens, passwords, or secret keys.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số tài khoản không gắn được với subject hoặc chủ sở hữu hợp lệ.
-- Tỷ lệ subject vừa chuyển vai trò nhưng vẫn có entitlement từ vai trò trước.
-- Thời gian từ sự kiện Leaver đến khi từng ứng dụng đích thực sự chặn truy cập.
-- Số quyền tạm thời quá hạn, tài khoản đặc quyền không được rà soát.
-- Tỷ lệ lỗi đồng bộ SCIM/provisioning và thời gian khắc phục.
+- Number of accounts not linked to a valid subject or owner.
+- Percentage of subjects who recently changed roles yet still retain entitlements from their previous role.
+- Time from a Leaver event until each target application actually blocks access.
+- Number of overdue temporary permissions and unreviewed privileged accounts.
+- SCIM/provisioning synchronization failure rate and remediation time.
 
-## 8. Tình huống tự kiểm tra
+## 8. Self-Check Scenarios
 
-**Tình huống A:** Nhân viên nghỉ việc, tài khoản IdP đã khóa nhưng ứng dụng cũ vẫn còn tài khoản đăng nhập riêng. Đã hoàn tất Leaver chưa? **Chưa.** Cần kiểm chứng quyền thực tế trên ứng dụng cũ và xử lý tài khoản còn tồn dư.
+**Scenario A:** An employee leaves, their IdP account is locked, but a legacy application still has an independent login account. Is Leaver complete? **No.** Actual access on the legacy application must be verified and the remaining account handled.
 
-**Tình huống B:** Hai người dùng cùng một vai trò `support-agent`, nhưng mỗi người thuộc nhóm khách hàng khác nhau. Có nên cho cả hai xem mọi ticket? **Không.** RBAC cung cấp vai trò cơ bản, còn ABAC hoặc các kiểm tra theo phạm vi tài nguyên giới hạn dữ liệu theo nhóm phụ trách.
+**Scenario B:** Two users share the same `support-agent` role, but each belongs to a different customer team. Should both be allowed to view every ticket? **No.** RBAC provides the base role, while ABAC or resource-scoped checks restrict data to the assigned team.
 
-**Tình huống C:** Một service gọi API thay mặt người dùng. Cần kiểm tra danh tính nào? **Tùy mô hình ủy quyền**, thường phải xác định cả ứng dụng gọi và người dùng được đại diện, rồi kiểm tra phạm vi hành động phù hợp. Không suy ra quyền của người dùng chỉ từ quyền của service.
+**Scenario C:** A service calls an API on behalf of a user. Which identity must be checked? **Depending on the delegation model**, it is usually necessary to identify both the calling application and the represented user, then check the appropriate action scope. Do not infer user permissions solely from the service's permissions.
 
-**Tình huống D:** Nhân viên chuyển bộ phận, quyền cũ đã bị gỡ trên IdP nhưng quyền cục bộ ở hệ thống đích chưa đổi. Vì sao vẫn có rủi ro? **Bộ thực thi chính sách ở hệ thống đích có thể còn công nhận quyền cũ**; cần đối soát trạng thái và khả năng tiếp tục truy cập.
+**Scenario D:** An employee transfers departments; old permissions are removed on the IdP, but local permissions in the target system remain unchanged. Why is there still a risk? **The policy enforcement point in the target system may still recognize the old permissions**; state and continued access capability must be reconciled.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Identity subject** là thực thể đang yêu cầu truy cập; **identity** là hồ sơ dùng để nhận diện thực thể; **account** là tài khoản ở hệ thống cụ thể; **role/entitlement** mô tả quyền; **resource/action/context** quyết định quyền ấy có được sử dụng trong yêu cầu thực tế hay không. Quản lý subject hiệu quả kết nối dữ liệu có thẩm quyền với **Joiner–Mover–Leaver**, **IdP/SSO**, **SCIM**, **RBAC/ABAC**, tài khoản dịch vụ và kiểm toán, nhằm cấp đúng quyền và thu hồi quyền tồn dư khi ngữ cảnh thay đổi.
+An **identity subject** is the entity requesting access; an **identity** is the profile used to identify the entity; an **account** is an account in a specific system; a **role/entitlement** describes permissions; **resource/action/context** determine whether that permission may be used in an actual request. Effective subject management connects authoritative data with **Joiner–Mover–Leaver**, **IdP/SSO**, **SCIM**, **RBAC/ABAC**, service accounts, and auditing to grant the right access and revoke residual permissions when context changes.

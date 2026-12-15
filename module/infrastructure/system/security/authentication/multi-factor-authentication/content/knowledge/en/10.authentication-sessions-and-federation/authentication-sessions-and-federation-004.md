@@ -1,174 +1,174 @@
-# Đổi định danh phiên sau khi hoàn thành MFA hoặc nâng mức xác thực
+# Rotating Session Identifiers After MFA or Step-Up Authentication
 
-Một người mở trang đăng nhập và được cấp một **phiên tạm** trước khi nhập mật khẩu. Sau khi mật khẩu đúng, họ vẫn phải xác minh yếu tố thứ hai. Khi MFA hoàn tất, hệ thống có thể **nâng phiên lên trạng thái đã xác thực đầy đủ**. Nếu vẫn giữ nguyên **định danh phiên (session ID)** đã tồn tại trước khi xác thực, một kẻ tấn công từng biết hoặc cố định ID đó có thể có cơ hội sử dụng trạng thái xác thực mới của nạn nhân.
+Someone opens a login page and receives a **temporary session** before entering a password. After the password is correct, they still have to verify a second factor. When MFA completes, the system may **elevate the session to a fully authenticated state**. If it keeps the same **session identifier (session ID)** that existed prior to authentication, an attacker who previously knew or fixed that ID may gain an opportunity to use the victim's new authenticated state.
 
-Biện pháp trọng tâm là **đổi định danh phiên khi ranh giới tin cậy thay đổi** (*session ID regeneration/rotation on authentication or privilege elevation*): phát hành một định danh mới, gắn mức xác thực đã được kiểm chứng với phiên mới và khiến định danh cũ **không còn sử dụng được để hưởng quyền mới**. Cần thực hiện việc này khi hoàn tất đăng nhập MFA và khi một phiên được **nâng mức xác thực (step-up)**, chứ không chỉ tạo lại cookie một cách hình thức.
+The core control is **rotating the session identifier when trust boundaries change** (*session ID regeneration/rotation on authentication or privilege elevation*): issuing a new identifier, binding the verified authentication level to the new session, and making the old identifier **no longer usable to enjoy the new privileges**. This must be done upon completing MFA login and when a session undergoes **step-up authentication**, rather than merely regenerating a cookie superficially.
 
-Bài thuộc chương **Phiên xác thực và liên kết định danh** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION** với mục tiêu *hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan*. Kiến thức là **an toàn thông tin tổng quát**, không phụ thuộc ngôn ngữ lập trình, framework, máy chủ web hay nền tảng đăng nhập cụ thể.
+This lesson belongs to the **Authentication Sessions and Identity Federation** chapter of module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION** with the goal of *understanding the nature of multi-factor authentication and related factors*. The knowledge is **general information security**, independent of any specific programming language, framework, web server, or login platform.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **session ID**, trạng thái phiên và bằng chứng MFA.
-2. Giải thích cơ chế **session fixation**, vì sao xác thực thành công không tự loại bỏ nguy cơ đó.
-3. Thiết kế luồng **trước xác thực → chờ MFA → đã MFA → step-up** với định danh và quyền tương ứng.
-4. Xác định cách **tạo phiên mới, vô hiệu phiên cũ, chuyển trạng thái hợp lệ** và xử lý các yêu cầu đồng thời.
-5. Phân biệt luân chuyển **cookie phiên**, **access token**, **refresh token**, và phiên riêng của **Identity Provider (IdP)** với **Relying Party/Service Provider (RP/SP)**.
-6. Viết checklist kiểm thử bảo đảm rằng ID cũ không thể tiếp tục sử dụng sau khi hoàn tất MFA hoặc nâng mức xác thực.
+1. Distinguish between **session ID**, session state, and MFA evidence.
+2. Explain the **session fixation** mechanism and why successful authentication does not automatically eliminate that risk.
+3. Design the **pre-auth → MFA pending → MFA completed → step-up** flow with corresponding identifiers and privileges.
+4. Determine how to **create a new session, invalidate the old session, transition valid state**, and handle concurrent requests.
+5. Distinguish rotating **session cookies**, **access tokens**, **refresh tokens**, and separate sessions of the **Identity Provider (IdP)** vs. **Relying Party/Service Provider (RP/SP)**.
+6. Write a testing checklist ensuring that old IDs can no longer be used after completing MFA or elevating authentication level.
 
-## 1. Session ID là gì và khác gì với kết quả MFA?
+## 1. What Is a Session ID and How Does It Differ from an MFA Result?
 
-**Session (phiên)** là ngữ cảnh do dịch vụ quản lý để liên kết các yêu cầu liên tiếp với một chủ thể, tình trạng xác thực và quyền truy cập. Một trình duyệt có thể giữ cookie chứa **session ID**, còn server dùng ID đó để truy xuất dữ liệu phiên.
+A **session** is a service-managed context associating consecutive requests with a principal, authentication state, and access permissions. A browser may hold a cookie containing a **session ID**, while the server uses that ID to retrieve session data.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ~~~text
-Cookie của trình duyệt:
-  __Host-session=<GIÁ_TRỊ_NGẪU_NHIÊN_KHÔNG_PHẢI_VÍ_DỤ_THẬT>
+Browser cookie:
+  __Host-session=<RANDOM_VALUE_NOT_A_REAL_EXAMPLE>
 
-Dữ liệu phiên trên server:
-  session_id: <định danh bí mật, không hiển thị/log>
+Server-side session data:
+  session_id: <secret identifier, never displayed/logged>
   account_id: user-example
   auth_state: primary_verified
-  assurance: chưa hoàn tất yêu cầu MFA
-  authenticated_at: <thời điểm, nếu có>
-  expires_at: <mốc hết hạn>
+  assurance: MFA requirement not yet completed
+  authenticated_at: <timestamp, if any>
+  expires_at: <expiration timestamp>
 ~~~
 
-**Session ID là một bearer secret trong nhiều kiến trúc:** ai nắm được giá trị hợp lệ có thể gửi yêu cầu gắn với phiên đó, trừ khi có các lớp ràng buộc hoặc bảo vệ bổ sung. Vì vậy ID phải **khó đoán, không bị lộ, được truyền và lưu an toàn**.
+**A session ID is a bearer secret in many architectures:** anyone holding the valid value can send requests attached to that session, unless additional binding or protection layers exist. Therefore, the ID must be **unguessable, unexposed, and securely transmitted and stored**.
 
-**MFA success** lại là **một sự kiện/bằng chứng** cho biết các yêu cầu xác thực đã được đáp ứng. Kết quả này không tự động thay thế ID đang giữ trong cookie hoặc token. Ứng dụng phải **cập nhật ranh giới phiên đúng cách**.
+**MFA success**, by contrast, is **an event/evidence** indicating that authentication requirements were met. That result does not automatically replace the ID held in a cookie or token. The application must **update session boundaries properly**.
 
-### Ba loại dữ liệu không được đánh đồng
+### Three Data Types That Must Not Be Equated
 
-| Thành phần | Chức năng | Sai lầm thường gặp |
+| Component | Function | Common mistake |
 | --- | --- | --- |
-| **Session ID** | Chỉ tới một phiên hoặc đại diện quyền sử dụng phiên | Dùng nguyên ID trước và sau khi nâng quyền |
-| **Trạng thái xác thực** | Cho biết đã kiểm chứng những yếu tố nào, khi nào, mức bảo đảm gì | Tin cờ **mfa=true** do client gửi |
-| **Bằng chứng MFA** | OTP hợp lệ, assertion WebAuthn, kết quả xác thực qua IdP... | Xem bằng chứng một lần như quyền vĩnh viễn hoặc dùng cho phiên khác |
+| **Session ID** | Points to a session or represents authority to use the session | Keeping the same ID before and after privilege elevation |
+| **Authentication state** | Indicates which factors were verified, when, and at what assurance level | Trusting an **mfa=true** flag sent by the client |
+| **MFA evidence** | Valid OTP, WebAuthn assertion, federated authentication result from IdP... | Treating single-use evidence as permanent authority or using it for another session |
 
-Việc đổi session ID giải quyết **một nguy cơ về tiếp quản phiên khi thay đổi quyền**; nó không thay thế việc **kiểm chính xác bằng chứng MFA**.
+Rotating the session ID addresses **a risk of session takeover across privilege changes**; it does not replace **accurately verifying MFA evidence**.
 
-## 2. Vì sao cần đổi ID: cơ chế session fixation
+## 2. Why Rotate the ID: The Session Fixation Mechanism
 
-**Session fixation** xảy ra khi kẻ tấn công khiến nạn nhân sử dụng một session ID mà kẻ tấn công **đã biết hoặc kiểm soát được trước khi nạn nhân xác thực**. Nếu dịch vụ tiếp tục dùng ID đó sau khi đăng nhập thành công, kẻ tấn công có thể gửi lại ID và hưởng trạng thái đăng nhập của nạn nhân.
+**Session fixation** occurs when an attacker forces or tricks a victim into using a session ID that the attacker **already knew or controlled before the victim authenticated**. If the service keeps using that ID after successful login, the attacker can resubmit the ID and inherit the victim's logged-in state.
 
 ~~~mermaid
 sequenceDiagram
-    participant T as Kẻ tấn công
-    participant U as Nạn nhân
-    participant S as Dịch vụ
-    T->>S: Có/biết một session ID trước xác thực
-    T-->>U: Khiến trình duyệt dùng ID đã biết
-    U->>S: Nhập thông tin đăng nhập và hoàn tất MFA
-    alt Dịch vụ KHÔNG đổi ID
-        S->>S: Nâng quyền ngay trên ID cũ
-        T->>S: Gửi lại ID đã biết
-        S-->>T: Có nguy cơ truy cập như nạn nhân
-    else Dịch vụ đổi ID đúng cách
-        S->>S: Phát hành ID mới, vô hiệu ID cũ
-        S-->>U: Cookie phiên mới
-        T->>S: Thử lại ID cũ
-        S-->>T: Từ chối
+    participant T as Attacker
+    participant U as Victim
+    participant S as Service
+    T->>S: Obtains/knows a pre-auth session ID
+    T-->>U: Causes browser to use the known ID
+    U->>S: Enters login credentials and completes MFA
+    alt Service does NOT rotate ID
+        S->>S: Elevates privileges directly on the old ID
+        T->>S: Submits the known ID
+        S-->>T: Risk of gaining access as the victim
+    else Service rotates ID properly
+        S->>S: Issues new ID, invalidates old ID
+        S-->>U: New session cookie
+        T->>S: Retries old ID
+        S-->>T: Rejected
     end
 ~~~
 
-Điểm quan trọng: kẻ tấn công trong mô hình này **không cần tự vượt qua MFA** nếu dịch vụ biến **ID đã biết từ trước** thành chìa khóa truy cập phiên đã được MFA của nạn nhân.
+Key takeaway: the attacker in this model **does not need to bypass MFA themselves** if the service turns the **previously known ID** into the key to the victim's MFA-authenticated session.
 
-### Fixation khác hijacking
+### Fixation vs. Hijacking
 
-- **Session fixation:** kẻ tấn công biết/đặt được ID **trước khi** người dùng đăng nhập hoặc nâng quyền; dịch vụ giữ nguyên ID ở ranh giới bảo mật.
-- **Session hijacking:** kẻ tấn công đánh cắp hoặc lạm dụng một **ID/token đã xác thực** qua XSS, thiết bị bị chiếm, log, proxy hoặc đường khác.
+- **Session fixation:** the attacker knows/sets the ID **before** the user logs in or elevates privileges; the service keeps the same ID across the security boundary.
+- **Session hijacking:** the attacker steals or abuses an **already authenticated ID/token** via XSS, compromised device, logs, proxy, or another vector.
 
-**Đổi ID sau MFA giúp chống fixation nhưng không ngăn mọi dạng hijacking.** Nếu ID mới tiếp tục bị lộ, vẫn cần cookie security, phòng chống XSS, bảo vệ thiết bị, giới hạn phiên và thu hồi token.
+**Rotating the ID after MFA mitigates fixation but does not prevent all forms of hijacking.** If the new ID is subsequently leaked, cookie security, XSS prevention, device protection, session limits, and token revocation are still required.
 
-## 3. Những thời điểm tạo ranh giới tin cậy mới
+## 3. Moments Requiring a New Trust Boundary
 
-Không chỉ khi đăng nhập lần đầu, **mọi thay đổi quan trọng về mức xác thực hoặc quyền** đều đáng được đánh giá để thay session ID.
+Not only at initial login—**every significant change in authentication level or privilege** warrants evaluating whether to rotate the session ID.
 
-| Chuyển trạng thái | Ví dụ | Yêu cầu quản lý phiên |
+| State transition | Example | Session management requirement |
 | --- | --- | --- |
-| Chưa đăng nhập → đã đăng nhập | Đăng nhập hoàn chỉnh một bước | Phát hành ID mới thay vì nâng ID khách |
-| Đã qua mật khẩu → hoàn tất MFA | Mật khẩu đúng, sau đó TOTP hoặc FIDO | Phát hành ID phiên MFA mới; ID chờ MFA không được dùng quyền cao |
-| Phiên thường → đã step-up | Xác minh thêm khi mở bảng quản trị | Luân chuyển ID hoặc tạo phiên/quyền tăng cường riêng có ràng buộc chặt |
-| Đổi vai trò/đặc quyền | Trở thành quản trị viên, truy cập tài nguyên nhạy cảm | Cập nhật phiên và đổi ID khi mức quyền thay đổi; kiểm authorization |
-| Khôi phục tài khoản | Hoàn tất quy trình recovery | Thu hồi/luân chuyển phiên theo chính sách, kiểm các phiên cũ |
-| Đổi thông tin xác thực | Đổi mật khẩu, thêm/xóa MFA | Đánh giá thu hồi các phiên liên quan; bảo vệ lần xác thực tiếp theo |
-| Tái xác thực sau rủi ro | Phiên cũ bị nghi ngờ, người dùng chứng minh lại | Không tiếp tục tin ID/ngữ cảnh cũ vô điều kiện |
+| Unauthenticated → authenticated | Complete single-step sign-in | Issue a new ID rather than elevating a guest ID |
+| Passed password → completed MFA | Valid password, then TOTP or FIDO | Issue a new MFA session ID; pre-MFA ID must hold no high privileges |
+| Normal session → stepped-up | Additional verification when opening admin panel | Rotate ID or create tightly bound elevated session/capability |
+| Role/privilege change | Becoming an administrator, accessing sensitive resources | Update session and rotate ID when privilege level changes; check authorization |
+| Account recovery | Completing recovery process | Revoke/rotate sessions per policy; inspect old sessions |
+| Credential change | Changing password, adding/removing MFA | Evaluate revoking related sessions; protect subsequent authentication |
+| Risk-triggered reauthentication | Old session suspected, user re-proves identity | Stop trusting old ID/context unconditionally |
 
-**Khác biệt cần giữ:** sau khi người dùng hoàn tất **MFA để đăng nhập**, thông thường phải cắt ranh giới giữa **phiên chưa đầy đủ xác thực** và **phiên đầy đủ**. Với **step-up**, có thể tạo phiên mới mang mức bảo đảm cao hơn hoặc dùng **bằng chứng/phạm vi tăng cường riêng được gắn chặt với phiên/hành động**; không được để **ID cũ đã biết** tự kế thừa quyền cao.
+**Distinction to maintain:** after the user completes **MFA for login**, you generally must cut a clean boundary between the **partially authenticated session** and the **full session**. For **step-up**, you can either create a new session carrying higher assurance or use **separate elevated evidence/scope tightly bound to the session/action**; never allow a **previously known old ID** to automatically inherit elevated privileges.
 
-## 4. Mô hình trạng thái phiên nhiều bước
+## 4. Multi-Step Session State Model
 
-Một luồng đăng nhập nhiều bước nên quản lý trạng thái tường minh:
+A multi-step sign-in flow should manage state explicitly:
 
 ~~~mermaid
 flowchart TD
-    A[anonymous / pre-auth] --> B{Yếu tố ban đầu hợp lệ?}
-    B -- Không --> X[Giữ trạng thái thấp hoặc từ chối]
-    B -- Có --> C[primary_verified / mfa_pending]
-    C --> D{MFA hợp lệ, đúng challenge?}
-    D -- Không --> Y[Không cấp quyền đầy đủ]
-    D -- Có --> E[Đổi session ID, kết thúc ID trước MFA]
+    A[anonymous / pre-auth] --> B{Initial factor valid?}
+    B -- No --> X[Keep low state or reject]
+    B -- Yes --> C[primary_verified / mfa_pending]
+    C --> D{MFA valid, matching challenge?}
+    D -- No --> Y[Do not grant full privileges]
+    D -- Yes --> E[Rotate session ID, terminate pre-MFA ID]
     E --> F[authenticated / mfa_completed]
-    F --> G{Hành động đòi mức cao hơn?}
-    G -- Không --> H[Truy cập theo quyền hiện có]
-    G -- Có --> I[Step-up challenge]
-    I --> J{Đủ mức bảo đảm mới?}
-    J -- Không --> H
-    J -- Có --> K[Luân chuyển ranh giới phiên và quyền]
+    F --> G{Action needs higher level?}
+    G -- No --> H[Access per current permissions]
+    G -- Yes --> I[Step-up challenge]
+    I --> J{Meets new assurance level?}
+    J -- No --> H
+    J -- Yes --> K[Rotate session and privilege boundary]
     K --> L[elevated / scoped and time-limited]
 ~~~
 
-### Trạng thái thấp không đồng nghĩa phiên tự do
+### Low State Does Not Mean Free-For-All Session
 
-Ở trạng thái **mfa_pending**, ứng dụng có thể cần lưu ID tạm để:
+In the **mfa_pending** state, the application may need a temporary ID to:
 
-- Biết tài khoản đang hoàn tất xác minh.
-- Gắn challenge MFA với đúng lần đăng nhập.
-- Đếm số lần thử, timeout và xử lý hủy.
-- Hỗ trợ người dùng chọn phương thức MFA đã đăng ký.
+- Know which account is completing verification.
+- Bind the MFA challenge to the exact login attempt.
+- Count attempts, enforce timeouts, and handle cancellation.
+- Let the user choose among registered MFA methods.
 
-Nhưng nó **không được**:
+However, it **must not**:
 
-- Truy cập dữ liệu chỉ dành cho tài khoản đã xác thực đầy đủ.
-- Thay yếu tố bảo mật hoặc số/email khôi phục theo đường tắt.
-- Phát token API có quyền đầy đủ.
-- Tự đặt **mfa_completed** từ một tham số do trình duyệt gửi.
+- Access data reserved for fully authenticated accounts.
+- Change security factors or recovery phone/email via a shortcut.
+- Issue full-privilege API tokens.
+- Self-set **mfa_completed** from a browser-supplied parameter.
 
-**Chính server** xác minh các điều kiện và quyết định trạng thái. Nếu MFA thất bại/hết hạn, không có sự kiện nào được phép tự nâng quyền.
+**The server itself** verifies conditions and determines state. If MFA fails/expires, no event may automatically elevate privileges.
 
-## 5. Quy trình luân chuyển ID đúng ở thời điểm MFA thành công
+## 5. Proper ID Rotation Flow at MFA Success
 
-Một thiết kế server-side có thể triển khai các bước sau:
+A server-side design can implement the following steps:
 
-1. **Đọc và xác minh phiên trước MFA:** ID hiện tại tồn tại, chưa bị thu hồi, thuộc đúng ngữ cảnh đăng nhập và chỉ có quyền phù hợp.
-2. **Xác minh challenge MFA:** đúng tài khoản, phương thức đã đăng ký, còn thời hạn, đúng phiên/mục đích và chưa dùng lại.
-3. **Tạo ID mới:** sử dụng bộ sinh ngẫu nhiên an toàn mật mã, đủ entropy và không tái sử dụng ID cũ.
-4. **Tạo phiên sau MFA:** gắn đúng tài khoản, thời điểm xác thực, phương thức/mức bảo đảm và chính sách phiên.
-5. **Vô hiệu ID cũ:** chuyển phiên cũ sang **revoked/consumed** hoặc xóa hiệu lực của nó để không thể sử dụng sau điểm cắt quyền.
-6. **Hoàn tất chuyển trạng thái nhất quán:** chống yêu cầu đồng thời khiến cả ID cũ và mới được nâng quyền ngoài ý muốn.
-7. **Gửi cookie/token mới qua kênh bảo vệ:** chỉ sau khi server có trạng thái phiên tương ứng.
-8. **Kiểm quyền từng yêu cầu:** không mặc định có cookie là được mọi quyền; tài nguyên phải đánh giá mức xác thực và authorization.
+1. **Read and verify pre-MFA session:** current ID exists, is unrevoked, belongs to the right login context, and holds only appropriate permissions.
+2. **Verify MFA challenge:** right account, registered method, unexpired, right session/purpose, and not replayed.
+3. **Generate new ID:** use a cryptographically secure random generator with sufficient entropy, never reusing old IDs.
+4. **Create post-MFA session:** bind exact account, authentication timestamp, verified methods/assurance, and session policy.
+5. **Invalidate old ID:** transition old session to **revoked/consumed** or remove its validity so it cannot be used past the privilege cutover.
+6. **Complete state transition atomically/consistently:** prevent concurrent requests from getting both old and new IDs unintentionally elevated.
+7. **Send new cookie/token over protected channel:** only after the server holds the corresponding session state.
+8. **Check permissions per request:** never assume having a cookie grants all permissions; resources must evaluate authentication level and authorization.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Trình duyệt
-    participant S as Dịch vụ
-    participant DB as Kho phiên
-    U->>S: Nộp bằng chứng MFA với ID cũ
-    S->>DB: Đọc trạng thái pre-MFA và challenge
-    S->>S: Xác minh bằng chứng đúng tài khoản/phiên
-    S->>S: Sinh ID mới khó đoán
-    S->>DB: Tạo phiên MFA mới và vô hiệu ID cũ
-    DB-->>S: Xác nhận trạng thái nhất quán
-    S-->>U: Set-Cookie chứa ID mới
-    U->>S: Yêu cầu tiếp theo dùng ID mới
-    S-->>U: Quyền theo trạng thái MFA và policy
+    participant U as Browser
+    participant S as Service
+    participant DB as Session Store
+    U->>S: Submit MFA evidence with old ID
+    S->>DB: Read pre-MFA state and challenge
+    S->>S: Verify evidence for right account/session
+    S->>S: Generate unguessable new ID
+    S->>DB: Create new MFA session and invalidate old ID
+    DB-->>S: Confirm consistent state
+    S-->>U: Set-Cookie with new ID
+    U->>S: Next request uses new ID
+    S-->>U: Access per MFA state and policy
 ~~~
 
-**Ràng buộc cốt lõi:** sau điểm thành công, một request dùng **ID cũ** phải **không thể nhận mức MFA mới**. Đổi giá trị cookie trong trình duyệt mà vẫn giữ **ID cũ hợp lệ với quyền nâng cao** ở server là **không đạt mục tiêu**.
+**Core constraint:** past the success point, a request using the **old ID** must **never receive the new MFA level**. Changing the cookie value in the browser while keeping the **old ID valid with elevated privileges** on the server **fails the objective**.
 
-### Mẫu logic ở mức thuật toán
+### Algorithmic Logic Pattern
 
 ~~~text
 verifyMfaAndRotate(oldSessionId, mfaResponse):
@@ -197,96 +197,96 @@ verifyMfaAndRotate(oldSessionId, mfaResponse):
     return success
 ~~~
 
-Đây là **pseudocode ngôn ngữ trung lập**, không phải ví dụ mã chạy được. Trong kiến trúc thực, cách bảo đảm tính nhất quán phụ thuộc session store, transaction, locking và hạ tầng phân tán. Cần xử lý **lỗi hoặc retry** để không cấp quyền cao khi bước chuyển trạng thái chưa hoàn tất.
+This is **language-neutral pseudocode**, not runnable example code. In real architectures, ensuring consistency depends on the session store, transactions, locking, and distributed infrastructure. **Errors or retries** must be handled so elevated privileges are not granted if the state transition fails to complete.
 
-## 6. Không “nâng cấp tại chỗ” một ID đã có quyền sử dụng từ trước
+## 6. Do Not "Upgrade in Place" an ID Already Usable Beforehand
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
 ~~~text
-Trước MFA:
+Before MFA:
     session_id = SID_A
     authenticated = false
     mfa_pending = true
 
-Sau MFA:
-    session_id = SID_A     <-- ID không thay đổi
+After MFA:
+    session_id = SID_A     <-- ID unchanged
     authenticated = true
     mfa_completed = true
 ~~~
 
-Nếu **SID_A** đã bị kẻ tấn công biết hoặc cố định, họ có thể dùng nó sau khi nạn nhân hoàn tất MFA. Điểm nguy hiểm không nằm ở việc server lưu boolean; nó nằm ở **định danh mang quyền mới vẫn giống định danh trước ranh giới xác thực**.
+If **SID_A** was already known or fixed by an attacker, they can use it after the victim completes MFA. The danger is not that the server stores a boolean; it lies in **the identifier carrying new privileges being identical to the identifier before the authentication boundary**.
 
-Cách đúng về nguyên tắc:
+The principled approach:
 
 ~~~text
-Trước MFA:
-    SID_A -> session mức thấp
+Before MFA:
+    SID_A -> low-privilege session
 
-Sau MFA thành công:
-    SID_B -> session đã đáp ứng MFA
-    SID_A -> revoked / không còn quyền sử dụng
+After MFA succeeds:
+    SID_B -> MFA-satisfied session
+    SID_A -> revoked / no longer usable
 
-Các yêu cầu mới:
-    chỉ SID_B có trạng thái MFA mới
+New requests:
+    only SID_B carries the new MFA state
 ~~~
 
-**Không sửa ID bằng quy luật dự đoán được**, ví dụ nối thêm chữ **mfa** vào ID cũ. ID mới phải là giá trị ngẫu nhiên độc lập, đủ khó đoán.
+**Do not modify IDs by predictable rules**, such as appending **mfa** to the old ID. The new ID must be an independent, sufficiently unguessable random value.
 
-### Đổi ID vào thời điểm nào?
+### When to Rotate the ID?
 
-- Nếu luồng có **mật khẩu → MFA**, có thể đổi ID khi vượt ranh giới đầu tiên và **đổi tiếp khi MFA hoàn tất**; không nên để ID tiền xác thực trở thành ID có quyền đầy đủ.
-- Nếu luồng dùng **passkey xác minh đầy đủ ngay ở bước đăng nhập**, tạo phiên đã xác thực với ID mới sau khi WebAuthn được kiểm chứng.
-- Nếu ứng dụng đăng nhập qua IdP, phiên ứng dụng **vẫn cần được phát hành/đổi tại chính ứng dụng** sau khi kiểm chứng kết quả liên kết định danh.
+- If the flow has **password → MFA**, you can rotate the ID upon crossing the first boundary and **rotate again when MFA completes**; never let a pre-auth ID become a fully privileged ID.
+- If the flow uses a **passkey performing full verification right at login**, create the authenticated session with a new ID after WebAuthn verification succeeds.
+- If an application logs in via an IdP, the application session **must still be issued/rotated at the application itself** after verifying the federated identity result.
 
-Mốc chính là **thay đổi quyền hoặc mức bảo đảm**, không phải số màn hình người dùng đã nhìn thấy.
+The key trigger is **a change in privileges or assurance level**, not the number of screens the user saw.
 
-## 7. Step-up: nâng mức bảo đảm trong một phiên đã đăng nhập
+## 7. Step-Up: Elevating Assurance Within an Existing Logged-In Session
 
-**Step-up authentication** khác đăng nhập ban đầu. Ví dụ: người dùng có phiên thường để xem hồ sơ, nhưng mở trang quản trị hoặc đổi MFA đòi xác thực mới/mạnh hơn.
+**Step-up authentication** differs from initial login. For instance, a user has a regular session to view a profile, yet opening the admin page or changing MFA requires fresher/stronger authentication.
 
-Hai cách quản lý phổ biến:
+Two common management patterns:
 
-**Phương án A — Luân chuyển phiên hiện tại:** sau step-up thành công, phát hành **ID mới**, vô hiệu ID cũ và lưu mức bảo đảm cao hơn với thời hạn/phạm vi cụ thể.
+**Option A — Rotate the current session:** upon successful step-up, issue a **new ID**, invalidate the old ID, and store the higher assurance level with a specific expiration/scope.
 
-**Phương án B — Giữ phiên nền nhưng tạo một bằng chứng/quyền tăng cường riêng:** quyền tăng cường được ràng buộc với **tài khoản, phiên hiện hành, hành động, thời hạn và yêu cầu xác thực** bằng cơ chế server kiểm soát; session ID cũ không tự được nâng quyền. Phương án này thường phức tạp hơn và phải kiểm soát nguy cơ chia sẻ/chiếm bằng chứng quyền mới.
+**Option B — Keep the baseline session while creating separate elevated evidence/capability:** the elevated capability is bound to the **account, active session, action, expiration, and authentication requirements** via server-controlled mechanisms; the old session ID is not itself elevated. This option is often more complex and must guard against sharing/stealing the new capability token.
 
-Trong bài này, nếu hệ thống **chọn nâng chính session** thì nguyên tắc quan trọng là **luân chuyển định danh khi nâng mức xác thực**.
+In this lesson, if a system **chooses to elevate the session itself**, the critical rule is **rotating the identifier upon elevating authentication level**.
 
-| Thuộc tính | Phiên thường | Phiên/khả năng sau step-up |
+| Attribute | Regular session | Post-step-up session/capability |
 | --- | --- | --- |
-| Danh tính | Đã xác minh đủ cho thao tác thường | Cùng danh tính, **mức bảo đảm mới** |
-| Session ID | ID mức thường | ID mới nếu nâng session |
-| Phạm vi | Tài nguyên thông thường | Chỉ thao tác/nhóm quyền được phê duyệt |
-| Thời hạn | Theo chính sách session bình thường | Có thể ngắn hơn và yêu cầu chứng minh mới |
-| Bằng chứng | Thời điểm và phương thức đăng nhập ban đầu | Thêm **auth_time, phương thức, assurance, purpose** phù hợp |
-| Khi hết step-up | Quyền nâng cao hết hiệu lực | Cần **hạ cấp/đổi trạng thái an toàn**, có thể luân chuyển lại |
+| Identity | Verified enough for routine ops | Same identity, **new assurance level** |
+| Session ID | Regular-level ID | New ID if elevating the session |
+| Scope | Normal resources | Only approved operations/permission groups |
+| Lifetime | Per normal session policy | Potentially shorter and requiring fresh proof |
+| Evidence | Initial login timestamp and method | Adds appropriate **auth_time, method, assurance, purpose** |
+| When step-up expires | Elevated privileges expire | Must **downgrade/transition state safely**, potentially rotating again |
 
-### Đừng duy trì quyền tăng cường mãi mãi
+### Do Not Keep Elevated Privileges Forever
 
-Nếu một phiên có thời hạn đăng nhập kéo dài, không nên để **step-up một lần** tự mở mọi hành động nhạy cảm về sau. Cần tính tới **độ mới**, phạm vi, hành động và biến động rủi ro. Nếu quyền giảm sau khi step-up hết hạn, phải chắc chắn client không còn dùng ID/token cũ để lấy quyền cao.
+If a login session has a long lifetime, **one step-up** must not automatically unlock every future sensitive operation. **Freshness**, scope, action, and risk shifts must be accounted for. If privileges drop after step-up expires, ensure the client cannot still use old IDs/tokens to claim high privileges.
 
-**Một bước step-up bằng MFA không tự đồng nghĩa người dùng đã phê duyệt một giao dịch cụ thể.** Thay người nhận, chuyển tiền hoặc cấp quyền cần **authorization và transaction binding** riêng khi chính sách yêu cầu.
+**An MFA step-up does not automatically mean the user approved a specific transaction.** Changing recipients, transferring funds, or granting roles requires separate **authorization and transaction binding** when policy demands.
 
-## 8. Tạo session ID an toàn
+## 8. Generating Secure Session IDs
 
-Dù luân chuyển đúng thời điểm, ID mới vẫn phải khó đoán.
+Even if rotated at the right moment, the new ID must still be unguessable.
 
-Các yêu cầu:
+Requirements:
 
-- Sinh bằng **cryptographically secure random number generator (CSPRNG)**.
-- Có entropy đủ lớn; thực hành phổ biến là **ít nhất 128 bit ngẫu nhiên chất lượng cao** cho ID dạng bearer, với mức cụ thể theo kiến trúc/chính sách.
-- Không chứa mật khẩu, OTP, email, user ID, vai trò, thời gian hoặc giá trị có thể suy ra.
-- Không tái sử dụng ID của phiên trước đó.
-- Không truyền ID trong URL/query string vì dễ rò qua history, referrer và log.
-- Không ghi **giá trị session ID/token thô** vào application logs, tracing, ticket hoặc analytics.
-- Hỗ trợ thu hồi và hết hạn phía server; bảo vệ session store khỏi truy cập trái phép.
+- Generated by a **cryptographically secure random number generator (CSPRNG)**.
+- Sufficient entropy; common practice is **at least 128 bits of high-quality randomness** for bearer-style IDs, with exact levels per architecture/policy.
+- Must not contain passwords, OTPs, emails, user IDs, roles, timestamps, or inferable values.
+- Never reuse IDs from prior sessions.
+- Never pass IDs in URLs/query strings where they easily leak via history, referrers, and logs.
+- Never write **raw session ID/token values** into application logs, tracing, tickets, or analytics.
+- Support server-side revocation and expiration; protect the session store from unauthorized access.
 
-**Session ID không nên mang thông tin cần giải mã để xác định quyền.** Kiến trúc dùng JWT hoặc token có chữ ký có các quy tắc riêng về xác minh, hiệu lực và thu hồi; **chữ ký của token không thay thế việc luân chuyển quyền khi tăng mức xác thực**.
+**Session IDs should not carry data needing decryption to determine permissions.** Architectures using JWTs or signed tokens have their own rules for verification, validity, and revocation; **token signatures do not replace privilege rotation when increasing authentication level**.
 
-### ID mới không cần liên quan hình thức tới ID cũ
+### New IDs Need Not Relate Syntactically to Old IDs
 
-Tránh kiểu:
+Avoid patterns like:
 
 ~~~text
 SID_A + "-mfa"
@@ -295,436 +295,436 @@ SID_A + timestamp
 base64(userId + authLevel)
 ~~~
 
-Các cách này dễ tạo quan hệ dự đoán hoặc lộ thông tin. Cần một **định danh mới độc lập** được server kiểm soát.
+These easily create predictable relationships or leak information. A server-controlled **independent new identifier** is required.
 
-## 9. Bảo vệ cookie phiên sau khi luân chuyển
+## 9. Protecting Session Cookies After Rotation
 
-Trong hệ thống web dùng cookie, ID mới nên được cấp qua **Set-Cookie** với các thuộc tính bảo vệ phù hợp.
+In cookie-based web systems, the new ID should be issued via **Set-Cookie** with appropriate protective attributes.
 
-Ví dụ về cấu hình khái niệm:
+Conceptual configuration example:
 
 ~~~http
-Set-Cookie: __Host-session=<SESSION_ID_MỚI>; Path=/; Secure; HttpOnly; SameSite=Lax
+Set-Cookie: __Host-session=<NEW_SESSION_ID>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Những thuộc tính thường quan trọng:
+Typically important attributes:
 
-| Thuộc tính/biện pháp | Mục đích |
+| Attribute/control | Purpose |
 | --- | --- |
-| **Secure** | Chỉ gửi cookie qua kết nối HTTPS phù hợp |
-| **HttpOnly** | Hạn chế JavaScript đọc cookie qua giao diện thông thường |
-| **SameSite** | Giảm một số tình huống gửi cookie xuyên site |
-| **Path** | Xác định phạm vi path; với tiền tố **__Host-** phải là **/** |
-| **Không đặt Domain** với tiền tố **__Host-** | Ràng buộc cookie vào host hiện tại theo quy tắc prefix |
-| **Max-Age/Expires** | Hỗ trợ thời hạn cookie; **không thay** thời hạn session phía server |
-| **CSRF protection** | Chống yêu cầu thay đổi trạng thái không mong muốn |
-| **HTTPS/HSTS và chính sách nội dung** | Giảm nguy cơ lộ/chiếm phiên qua kênh và ứng dụng |
+| **Secure** | Only sends cookie over appropriate HTTPS connections |
+| **HttpOnly** | Restricts JavaScript from reading the cookie via standard interfaces |
+| **SameSite** | Reduces certain cross-site cookie transmission scenarios |
+| **Path** | Defines path scope; with the **__Host-** prefix it must be **/** |
+| **Omit Domain** with **__Host-** prefix | Binds cookie to current host per prefix rules |
+| **Max-Age/Expires** | Assists cookie lifetime; **does not replace** server-side session expiration |
+| **CSRF protection** | Prevents unwanted state-changing requests |
+| **HTTPS/HSTS and content policies** | Reduces channel and application session exposure/hijacking risks |
 
-**SameSite không tự giải quyết mọi CSRF**. Nên dùng biện pháp CSRF phù hợp như token chống CSRF, kiểm tra nguồn yêu cầu, ràng buộc thao tác và chính sách endpoint. **HttpOnly cũng không loại bỏ XSS**: mã độc chạy trên origin hợp lệ có thể gửi các yêu cầu với cookie của người dùng dù không trực tiếp đọc được ID.
+**SameSite does not automatically solve all CSRF.** Appropriate CSRF controls such as anti-CSRF tokens, origin checks, action bindings, and endpoint policies are needed. **HttpOnly also does not eliminate XSS**: malicious script running on a valid origin can send requests carrying the user's cookie even without directly reading the ID.
 
-### Đồng bộ cookie và CSRF sau khi đổi ID
+### Synchronizing Cookies and CSRF After ID Rotation
 
-Nếu token CSRF hoặc các giá trị bảo vệ khác có liên kết với phiên cũ, chúng cần được **cấp mới hoặc cập nhật an toàn** sau khi luân chuyển. Nếu không, trình duyệt có thể gặp lỗi không mong đợi hoặc hệ thống có thể giữ liên kết bảo mật cũ theo cách không phù hợp.
+If CSRF tokens or other protective values are tied to the old session, they must be **reissued or securely updated** after rotation. Otherwise, the browser may encounter unexpected errors or the system may retain stale security bindings inappropriately.
 
-Không được khắc phục lỗi CSRF sau rotation bằng cách **tạm tắt kiểm tra CSRF** cho các endpoint nhạy cảm.
+Never fix post-rotation CSRF errors by **temporarily disabling CSRF checks** on sensitive endpoints.
 
-## 10. Cắt quyền ID cũ phải có hiệu lực ở server
+## 10. Cutting Off Old ID Privileges Must Take Effect on the Server
 
-Việc gửi **cookie mới** không tự làm ID cũ mất hiệu lực. Nếu kho phiên vẫn nhận ID cũ và trả **trạng thái mới đã nâng quyền**, session fixation vẫn tồn tại.
+Sending a **new cookie** does not automatically invalidate the old ID. If the session store still accepts the old ID and returns the **newly elevated state**, session fixation remains.
 
-Phải xác định **điểm cắt chuyển (cutover)**:
+A clear **cutover point** must be established:
 
-- ID cũ bị thu hồi hoặc bị giới hạn **không thể truy cập tài nguyên sau xác thực**.
-- ID mới có dữ liệu xác thực/assurance tương ứng.
-- Bằng chứng MFA/challenge không thể được tái sử dụng.
-- Hệ thống phân tán không được để các node khác nhau chấp nhận hai trạng thái mâu thuẫn.
-- Khi cutover lỗi, không được xuất hiện trạng thái **“cả ID cũ và mới đều có quyền nâng cao”**.
+- The old ID is revoked or restricted so it **cannot access post-authentication resources**.
+- The new ID holds the corresponding authentication/assurance data.
+- MFA evidence/challenges cannot be reused.
+- Distributed systems must not allow different nodes to accept conflicting states.
+- If cutover fails, a state where **"both old and new IDs have elevated privileges"** must never arise.
 
-### Xử lý nhiều request chạy song song
+### Handling Concurrent In-Flight Requests
 
-Trong lúc người dùng xác thực, trình duyệt có thể vẫn có:
+While the user authenticates, the browser may still have:
 
-- Một tab gửi request bằng ID cũ.
-- Một request nền đang đợi xử lý.
-- Một thao tác MFA được gửi lặp do mạng lỗi.
-- Một tab khác vẫn giữ giao diện pre-MFA.
+- Another tab sending requests with the old ID.
+- A background request awaiting processing.
+- A duplicate MFA submission caused by network errors.
+- Another tab still showing the pre-MFA interface.
 
-Các yêu cầu này **không được tự thừa kế mức MFA mới** chỉ vì chúng tới sau về thời gian. Mỗi request phải được đánh giá theo **ID và trạng thái hợp lệ tại lúc kiểm tra quyền**, và hành động nhạy cảm cần **kiểm lại trước khi commit**.
+These requests **must not automatically inherit the new MFA level** merely because they arrive later in time. Every request must be evaluated by the **ID and valid state at permission-check time**, and sensitive actions must **re-verify before commit**.
 
-Một số request cũ có thể trả **401/403 hoặc yêu cầu tải lại trang** sau rotation. Đây thường là hành vi chấp nhận được, miễn ứng dụng không tạo vòng lặp đăng nhập vô tận hoặc làm mất dữ liệu người dùng không cần thiết.
+Some old requests may return **401/403 or require a page reload** after rotation. This is generally acceptable behavior, provided the application does not cause an infinite login loop or unnecessarily lose user data.
 
-### Không xoay ID trong mỗi request
+### Do Not Rotate IDs on Every Single Request
 
-Luân chuyển trên **ranh giới bảo mật** khác với liên tục đổi ID cho mọi thao tác. Đổi quá thường xuyên có thể gây **race condition, hỏng nhiều tab và lỗi phiên** mà không mang lại lợi ích tương xứng. Cần có chính sách rõ cho **login, step-up, renewal và revocation**.
+Rotating at **security boundaries** differs from constantly changing IDs on every operation. Rotating too frequently can cause **race conditions, multi-tab breakage, and session errors** without commensurate benefit. Clear policies are needed for **login, step-up, renewal, and revocation**.
 
-## 11. Chuyển dữ liệu phiên: giữ gì, bỏ gì?
+## 11. Migrating Session Data: What to Keep, What to Drop?
 
-Một phiên pre-auth đôi khi chứa dữ liệu tiện ích như ngôn ngữ, giỏ hàng hoặc thông báo điều hướng. Không nên **sao chép toàn bộ object phiên cũ** sang phiên đã xác thực nếu trong đó có trạng thái không đáng tin.
+A pre-auth session sometimes holds convenience data like language, shopping cart, or navigation notices. You should not **blindly copy the entire old session object** to the authenticated session if it contains untrusted state.
 
-| Loại dữ liệu | Hướng xử lý khi đổi ID |
+| Data type | Handling upon ID rotation |
 | --- | --- |
-| Tùy chọn giao diện hợp lệ | Có thể chuyển bằng danh sách cho phép |
-| Giỏ hàng/nháp thông thường | Chuyển khi được kiểm tra quyền và tính toàn vẹn |
-| Challenge MFA cũ | **Không chuyển thành quyền hoặc challenge còn dùng** |
-| Trạng thái **mfa_pending** | Thay bằng kết quả xác thực đã kiểm chứng |
-| Cờ **isAdmin** do client cung cấp | **Không tin/không sao chép** |
-| Dữ liệu tài khoản đã xác minh | Lấy từ nguồn tin cậy, ràng buộc vào đúng principal |
-| Token CSRF liên kết phiên cũ | Cấp mới hoặc làm mới theo thiết kế |
-| Pending action nhạy cảm | Giữ liên kết có kiểm tra; không tự động thực thi |
-| Dữ liệu bị nghi thao túng | Loại bỏ hoặc kiểm chứng lại |
+| Valid UI preferences | May migrate via an allowlist |
+| Ordinary cart/drafts | Migrate after verifying permissions and integrity |
+| Old MFA challenge | **Do not carry over as privilege or reusable challenge** |
+| **mfa_pending** state | Replace with verified authentication result |
+| Client-supplied **isAdmin** flag | **Do not trust/do not copy** |
+| Verified account data | Fetch from trusted source, bind to exact principal |
+| Old-session-bound CSRF token | Reissue or refresh per design |
+| Sensitive pending action | Keep verifiable link; do not auto-execute |
+| Suspected tampered data | Discard or re-verify |
 
-**Quyền sau MFA phải được xây từ kết quả xác minh phía server và chính sách hiện tại**, không phải từ các trường ngẫu nhiên người dùng đã có trong phiên thấp.
+**Post-MFA privileges must be built from server-side verification outcomes and current policy**, not from arbitrary fields carried over in a lower-privilege session.
 
-### Không tự gắn thao tác nhạy cảm vào đăng nhập mới
+### Do Not Auto-Attach Sensitive Actions to a New Login
 
-Một pending transaction có thể tồn tại trong tab trước xác thực. Sau MFA thành công, vẫn cần **xác nhận đúng nội dung và phân quyền** trước khi thực thi; không được xem việc hoàn tất đăng nhập là đồng ý ngầm với thao tác đó.
+A pending transaction might exist in a pre-auth tab. After MFA succeeds, you still need **confirmation of exact contents and authorization** before execution; completing login must never be treated as implicit consent to that operation.
 
-## 12. Xử lý lỗi giữa lúc luân chuyển
+## 12. Handling Errors Mid-Rotation
 
-Có nhiều lỗi thực tế:
+Many real-world failures can occur:
 
-- MFA thành công nhưng lưu phiên mới thất bại.
-- Server lưu phiên mới nhưng phản hồi Set-Cookie không tới trình duyệt.
-- Một yêu cầu retry dùng lại challenge đã tiêu thụ.
-- Một node ứng dụng chưa nhận trạng thái thu hồi của phiên cũ.
-- Trình duyệt chặn cookie do cấu hình SameSite/Domain/Path không phù hợp.
+- MFA succeeds, yet saving the new session fails.
+- Server saves the new session, yet the Set-Cookie response never reaches the browser.
+- A retry request reuses an already-consumed challenge.
+- An application node has not yet received the old session's revocation status.
+- The browser blocks the cookie due to mismatched SameSite/Domain/Path settings.
 
-### Chính sách xử lý nên an toàn theo mặc định
+### Fail-Safe Handling Policy
 
-- **Không nâng quyền ID cũ để “giúp đăng nhập khỏi lỗi”.**
-- Nếu không thể phát hành phiên mới nhất quán, **không cấp quyền cao**; có thể yêu cầu người dùng bắt đầu xác thực lại.
-- Nếu cookie mới thất lạc, ứng dụng có thể phải đăng nhập lại. Đây là bất tiện nhưng an toàn hơn cho phép ID cũ thành phiên đã MFA.
-- Khi retry, không tạo hàng loạt phiên cao quyền không quản lý; dùng trạng thái challenge và giao dịch an toàn để phân biệt hoàn tất và dùng lại trái phép.
-- Không vô hiệu hóa CSRF hoặc MFA chỉ để tránh lỗi sau rotation.
-- Có thông báo lỗi có ý nghĩa mà **không làm lộ session ID/challenge/secret**.
+- **Never elevate the old ID to "help login avoid errors."**
+- If a new session cannot be issued consistently, **do not grant high privileges**; prompt the user to restart authentication.
+- If the new cookie is lost, the user may have to sign in again. That inconvenience is safer than letting the old ID become an MFA-authenticated session.
+- On retries, avoid spawning unmanaged high-privilege sessions; use challenge state and safe transactions to distinguish completion from unauthorized reuse.
+- Never disable CSRF or MFA just to avoid post-rotation errors.
+- Provide meaningful error messages **without leaking session IDs/challenges/secrets**.
 
-### Cân bằng tính sẵn sàng với tính an toàn
+### Balancing Availability and Security
 
-Không phải mọi hệ thống có một giao dịch database bao phủ cookie và session store. Vì vậy thiết kế cần xử lý khả năng **server đã commit nhưng client không nhận được cookie**. Cách phục hồi phải dựa trên **xác thực lại hoặc cơ chế khôi phục được kiểm chứng**, không “mở lại” quyền của ID cũ đã bị lộ.
+Not every system has a single database transaction spanning cookies and the session store. Designs must therefore account for **server committed while client missed the cookie**. Recovery must rely on **reauthentication or verified recovery mechanisms**, never "reopening" privileges on an exposed old ID.
 
-## 13. Session cookie, access token và refresh token là các lớp khác nhau
+## 13. Session Cookies, Access Tokens, and Refresh Tokens Are Different Layers
 
-Không phải hệ thống nào cũng dùng session store kèm cookie opaque. Một số API dùng **access token** hoặc **JWT**, đồng thời có **refresh token**.
+Not every system uses a session store with opaque cookies. Some APIs use **access tokens** or **JWTs**, alongside **refresh tokens**.
 
-| Loại | Đặc điểm | Khi MFA/step-up thành công |
+| Type | Characteristics | When MFA/step-up succeeds |
 | --- | --- | --- |
-| **Opaque server-side session ID** | ID tra cứu dữ liệu ở server | Tạo ID mới; thu hồi ID cũ và chuyển assurance an toàn |
-| **Access token có trạng thái** | Có thể tra cứu/introspect hoặc thu hồi | Cấp token mới với quyền/mức bảo đảm được xác minh; vô hiệu token cũ khi cần |
-| **Self-contained JWT access token** | Chứa claims được ký, có thể được resource server chấp nhận độc lập | Cấp token mới; cần thiết kế riêng để token cũ **không thể sử dụng quyền mới** và xử lý thu hồi/độ trễ hiệu lực |
-| **Refresh token** | Dùng để xin access token mới | Cân nhắc rotation, token family, revocation và binding theo chính sách |
-| **OIDC ID token** | Chứng minh một sự kiện xác thực cho client theo giao thức | **Không phải** access token để gọi API hay cookie phiên ứng dụng |
+| **Opaque server-side session ID** | ID looking up data on server | Create new ID; revoke old ID and transition assurance safely |
+| **Stateful access token** | Can be looked up/introspected or revoked | Issue new token with verified scopes/assurance; invalidate old token when needed |
+| **Self-contained JWT access token** | Holds signed claims, independently accepted by resource servers | Issue new token; design explicitly so old token **cannot use new privileges** and handle revocation/propagation delay |
+| **Refresh token** | Used to request new access tokens | Consider rotation, token family, revocation, and binding per policy |
+| **OIDC ID token** | Proves an authentication event to client per protocol | **Not** an access token for calling APIs or an app session cookie |
 
-### Điểm khó của JWT tự chứa
+### Challenges with Self-Contained JWTs
 
-Nếu một access token cũ còn hạn và resource server chấp nhận nó **không cần tra trạng thái**, việc đổi token ở client **không thu hồi được token cũ ngay lập tức**. Cần lựa chọn phù hợp như:
+If an old access token remains unexpired and resource servers accept it **without state lookup**, swapping tokens on the client **does not revoke the old token immediately**. Appropriate choices include:
 
-- Thời hạn access token ngắn.
-- Denylist hoặc kiểm trạng thái/session version cho tài nguyên quan trọng.
-- Token introspection/kiến trúc có trạng thái.
-- Thu hồi refresh token và token family.
-- Phân biệt rõ **scope/assurance cũ** và **scope/assurance sau step-up** ở mỗi resource server.
+- Short access token lifetimes.
+- Denylists or checking state/session versions for critical resources.
+- Token introspection/stateful architectures.
+- Revoking refresh tokens and token families.
+- Clearly separating **pre-step-up scopes/assurance** from **post-step-up scopes/assurance** at every resource server.
 
-**Không chỉ sửa claim trong một JWT đã phát hành**; phải tạo token mới được ký đúng và điều chỉnh chính sách chấp nhận token cũ. Trong mọi trường hợp, **token trước step-up không được tự trở thành token sau step-up**.
+**Do not merely edit claims in an already-issued JWT**; issue a properly signed new token and adjust acceptance policies for old tokens. Under no circumstances may a **pre-step-up token automatically act as a post-step-up token**.
 
-### Tránh đánh đồng token rotation với phishing resistance
+### Avoid Equating Token Rotation with Phishing Resistance
 
-Luân chuyển token và session ID giúp quản lý **vòng đời quyền truy cập**. Nó không biến một phương thức OTP nhập tay thành **phishing-resistant MFA**, và cũng không giải quyết hoàn toàn việc chiếm token mới sau khi được cấp.
+Rotating tokens and session IDs manages the **lifecycle of access authority**. It does not turn a manually typed OTP into **phishing-resistant MFA**, nor does it completely solve theft of the newly issued token.
 
-## 14. SSO/federation: phiên của IdP khác phiên của ứng dụng
+## 14. SSO/Federation: IdP Sessions Differ from Application Sessions
 
-Trong đăng nhập liên kết định danh (*federation*), người dùng có thể xác thực tại **Identity Provider (IdP)** rồi truy cập nhiều ứng dụng (**Relying Parties/Service Providers**). Cần phân biệt **ít nhất hai ranh giới phiên**:
+In **federated identity**, a user may authenticate at an **Identity Provider (IdP)** and access multiple applications (**Relying Parties/Service Providers**). You must distinguish **at least two session boundaries**:
 
 ~~~mermaid
 flowchart LR
-    U[Trình duyệt người dùng] --> IDP[Identity Provider]
-    IDP -->|Kết quả xác thực được kiểm chứng| RP1[Ứng dụng RP A]
-    IDP -->|Kết quả xác thực được kiểm chứng| RP2[Ứng dụng RP B]
-    RP1 --> S1[Phiên ứng dụng A]
-    RP2 --> S2[Phiên ứng dụng B]
+    U[User Browser] --> IDP[Identity Provider]
+    IDP -->|Verified auth result| RP1[RP App A]
+    IDP -->|Verified auth result| RP2[RP App B]
+    RP1 --> S1[App A Session]
+    RP2 --> S2[App B Session]
 ~~~
 
-- **Phiên IdP:** quyết định khi nào người dùng cần xác thực lại tại nhà cung cấp danh tính.
-- **Phiên RP/SP:** quyết định người dùng đang có quyền sử dụng ứng dụng cụ thể nào, dựa trên kết quả liên kết định danh được kiểm chứng.
+- **IdP session:** determines when the user needs to reauthenticate at the identity provider.
+- **RP/SP session:** determines whether the user is currently authorized to use a specific application, based on verified federated results.
 
-**IdP đã đổi session ID không có nghĩa cookie ứng dụng RP cũng được đổi.** Khi RP nhận kết quả MFA/step-up đạt chính sách, RP vẫn phải **tự phát hành/luân chuyển ranh giới phiên của mình** nếu quyền phiên tăng.
+**The IdP rotating its session ID does not mean the RP application cookie was rotated.** When the RP receives a policy-compliant MFA/step-up result, the RP must still **issue/rotate its own session boundary** if session privileges increase.
 
-### Ví dụ SSO
+### SSO Example
 
-1. Người dùng vào ứng dụng quản trị **RP A** với phiên mức thường.
-2. RP A yêu cầu step-up tại IdP.
-3. IdP xác minh người dùng bằng phương thức phù hợp và gửi kết quả qua giao thức liên kết định danh.
-4. RP A **kiểm chứng kết quả, độ mới và mức bảo đảm**.
-5. RP A phát hành **session ID mới** hoặc khả năng tăng cường được ràng buộc chặt; ID ứng dụng mức thường không được nhận quyền mới.
-6. RP A tiếp tục kiểm authorization và thời hạn step-up theo tài nguyên của nó.
+1. User enters admin app **RP A** with a regular-level session.
+2. RP A requests step-up at the IdP.
+3. IdP verifies the user with an appropriate method and sends the result via the federation protocol.
+4. RP A **verifies the result, freshness, and assurance level**.
+5. RP A issues a **new session ID** or tightly bound elevated capability; the regular-level app ID must not receive the new privileges.
+6. RP A continues checking authorization and step-up duration per its resources.
 
-**Đi qua trang IdP hoặc thấy màn hình MFA không phải bằng chứng server-side.** RP phải xác minh **response/token hợp lệ và đáp ứng đúng yêu cầu**.
+**Visiting the IdP page or seeing an MFA screen is not server-side proof.** The RP must verify a **valid response/token meeting the exact requirements**.
 
-## 15. Với OpenID Connect, kiểm độ mới và mức xác thực thế nào?
+## 15. With OpenID Connect, How to Check Freshness and Auth Level?
 
-Trong **OpenID Connect (OIDC)**, RP có thể yêu cầu xác thực lại hoặc mức xác thực phù hợp thông qua những tham số/chính sách như:
+In **OpenID Connect (OIDC)**, an RP can request reauthentication or an appropriate auth level via parameters/policies such as:
 
-- **max_age:** yêu cầu giới hạn tuổi của lần xác thực trước; khi dùng cần kiểm **auth_time** theo quy tắc OIDC.
-- **prompt=login:** yêu cầu IdP thực hiện xác thực lại tương tác, không có nghĩa tự bảo đảm một phương thức MFA cụ thể.
-- **acr_values:** các giá trị mức xác thực được yêu cầu, **phụ thuộc hợp đồng và cấu hình giữa RP–IdP**.
-- **acr:** thông tin ngữ cảnh/mức xác thực theo ý nghĩa IdP và chính sách.
-- **amr:** các phương thức xác thực được sử dụng, khi có; không tự suy ra mọi yêu cầu bảo đảm chỉ từ một chuỗi claim.
-- **auth_time:** thời điểm IdP xác thực người dùng theo giao thức.
+- **max_age:** requests a maximum age for prior authentication; when used, check **auth_time** per OIDC rules.
+- **prompt=login:** requests the IdP to perform interactive reauthentication; does not by itself guarantee a specific MFA method.
+- **acr_values:** requested authentication context values, **dependent on the RP–IdP contract and configuration**.
+- **acr:** authentication context/level info per IdP semantics and policy.
+- **amr:** authentication methods used, when present; do not infer every assurance requirement solely from a claim string.
+- **auth_time:** time the IdP authenticated the user per protocol.
 
-### Những kiểm tra RP không được bỏ qua
+### Checks the RP Must Not Skip
 
-1. Kiểm **ID token** hợp lệ: chữ ký, issuer, audience, thời hạn và những quy tắc giao thức liên quan.
-2. Kiểm **state/nonce** và **PKCE** theo loại luồng và vai trò tương ứng, để giảm nhầm luồng, CSRF và lạm dụng mã ủy quyền.
-3. Kiểm **auth_time** thực sự đáp ứng độ mới RP yêu cầu, không chỉ tin **“đã quay lại từ trang IdP”**.
-4. Kiểm **acr/amr** theo **ngữ nghĩa, cấu hình và cam kết** của IdP, không tự coi mọi giá trị là mức MFA tương đương.
-5. Ánh xạ kết quả vào **assurance của phiên RP** theo chính sách server.
-6. **Luân chuyển session ID của RP** khi nâng mức và thu hồi quyền sử dụng ID cũ theo thiết kế.
+1. Verify valid **ID token**: signature, issuer, audience, expiration, and relevant protocol rules.
+2. Verify **state/nonce** and **PKCE** per flow type and respective role to mitigate flow mix-ups, CSRF, and authorization code abuse.
+3. Verify **auth_time** truly meets RP freshness requirements, rather than trusting **"just came back from IdP page."**
+4. Verify **acr/amr** against IdP **semantics, configuration, and commitments**, without treating arbitrary values as equivalent MFA levels.
+5. Map the result into the **RP session's assurance** per server policy.
+6. **Rotate the RP's session ID** upon elevation and revoke use of the old ID by design.
 
-**acr_values là yêu cầu hoặc ưu tiên được gửi đi, không tự chứng minh IdP đã thực hiện đúng.** RP phải kiểm kết quả thực nhận và thỏa thuận mức bảo đảm. Một phiên SSO còn hoạt động ở IdP cũng không đồng nghĩa vừa có MFA đủ mới cho thao tác nhạy cảm tại RP.
+**acr_values is an outgoing request or preference, not proof the IdP complied.** The RP must inspect the actual returned result and assurance agreement. An active SSO session at the IdP also does not mean fresh MFA just occurred for a sensitive operation at the RP.
 
-### Không dùng ID token như access token
+### Do Not Use an ID Token as an Access Token
 
-ID token phục vụ **đăng nhập/định danh client theo OIDC**; access token có audience, scope và quy tắc sử dụng khác. Cần quản lý riêng access token, refresh token và phiên nội bộ RP. Một ID token mới không tự thu hồi mọi cookie/token cũ của ứng dụng.
+ID tokens serve **client login/identification per OIDC**; access tokens have different audiences, scopes, and usage rules. Manage access tokens, refresh tokens, and internal RP sessions separately. A new ID token does not automatically revoke all old application cookies/tokens.
 
-## 16. Với SAML, kiểm kết quả xác thực và phiên SP
+## 16. With SAML, Verifying Auth Results and SP Sessions
 
-Trong mô hình **SAML**, Service Provider (SP) có thể yêu cầu IdP xác thực và nhận **SAML Response/Assertion** đã được kiểm chứng.
+In the **SAML** model, a Service Provider (SP) can request IdP authentication and receive a verified **SAML Response/Assertion**.
 
-Những kiểm soát liên quan:
+Relevant controls:
 
-- Kiểm chữ ký và **issuer** theo cấu hình tin cậy.
-- Kiểm **audience, recipient/destination, thời hạn** và các điều kiện assertion.
-- Kiểm **InResponseTo** hoặc ràng buộc yêu cầu khi phù hợp luồng.
-- Kiểm **AuthnContext** (ví dụ AuthnContextClassRef) theo ngữ nghĩa/chính sách IdP–SP để đánh giá mức xác thực.
-- Xử lý **SessionIndex/SessionNotOnOrAfter** và cơ chế logout theo thiết kế, **không đánh đồng** chúng với vòng đời cookie nội bộ SP.
-- Sau khi chấp nhận kết quả đúng, **SP quản lý lại session ID riêng** theo ranh giới bảo mật mới.
+- Verify signature and **issuer** per trust configuration.
+- Verify **audience, recipient/destination, expiration**, and assertion conditions.
+- Verify **InResponseTo** or request binding when applicable to the flow.
+- Verify **AuthnContext** (e.g., AuthnContextClassRef) per IdP–SP semantics/policy to assess authentication level.
+- Handle **SessionIndex/SessionNotOnOrAfter** and logout mechanisms per design, **without equating** them to the SP's internal cookie lifecycle.
+- After accepting a valid result, the **SP re-manages its own session ID** along the new security boundary.
 
-**SAML assertion thành công không đồng nghĩa ứng dụng đã luân chuyển session cookie.** SP phải tự thực thi chính sách nâng mức và thu hồi ID cũ.
+**A successful SAML assertion does not mean the application rotated its session cookie.** The SP must enforce elevation policy and revoke the old ID itself.
 
-### Liên kết định danh cần đúng chủ thể
+### Federated Identity Must Match the Exact Subject
 
-Nếu một response hợp lệ của tài khoản X bị ghép nhầm với session của tài khoản Y, hệ thống có thể tạo **session confusion/account switching**. RP/SP phải ràng buộc kết quả federated login với **đúng yêu cầu, đúng tài khoản và đúng phiên**, không chỉ kiểm chữ ký rồi ghi đè danh tính tùy tiện.
+If a valid response for Account X is mistakenly bound to Account Y's session, the system can create **session confusion/account switching**. The RP/SP must bind federated login results to the **right request, right account, and right session**, rather than checking the signature and blindly overwriting identity.
 
-## 17. Logout và thu hồi phiên trong hệ sinh thái SSO
+## 17. Logout and Session Revocation in an SSO Ecosystem
 
-Một người dùng có thể đăng xuất khỏi ứng dụng A, trong khi phiên IdP vẫn còn, hoặc đăng xuất khỏi IdP nhưng một ứng dụng RP đã cấp phiên riêng vẫn chưa kết thúc. Điều này phụ thuộc giao thức, cấu hình và khả năng **single logout/back-channel logout** của từng hệ thống.
+A user can log out of App A while the IdP session persists, or log out of the IdP while an RP app that issued its own session remains open. This depends on protocols, configuration, and each system's **single logout/back-channel logout** support.
 
-Vì vậy:
+Therefore:
 
-- Đổi session ID sau MFA của **một ứng dụng** không tự cập nhật tất cả ứng dụng khác.
-- Thu hồi phiên ứng dụng **không tự thu hồi** access token do IdP/authorization server khác đã cấp, trừ khi có cơ chế phối hợp.
-- Thu hồi phiên IdP **không mặc nhiên vô hiệu** mọi session RP đang sống nếu chưa có giao thức/chính sách liên kết.
-- Khi có sự cố, cần xác định **toàn bộ session và token liên quan** cần thu hồi, không chỉ xóa một cookie trên trình duyệt.
-- Kiểm tra hiện thực logout theo cách nó **thực sự hoạt động**, không chỉ dựa vào nút “Đăng xuất khỏi tất cả”.
+- Rotating the session ID after MFA in **one application** does not automatically update all other applications.
+- Revoking an app session **does not automatically revoke** access tokens issued by another IdP/authorization server unless coordinated mechanisms exist.
+- Revoking an IdP session **does not inherently invalidate** all live RP sessions without federated logout/policy mechanisms.
+- During incidents, identify **all related sessions and tokens** needing revocation, rather than merely clearing one browser cookie.
+- Test logout implementations by how they **actually behave**, not just by clicking a "Log out everywhere" button.
 
-**Rotation và revocation là biện pháp tại từng ranh giới tin cậy.** Federation bổ sung nhiều ranh giới, không thay thế trách nhiệm quản lý phiên của ứng dụng.
+**Rotation and revocation are controls at each trust boundary.** Federation adds multiple boundaries rather than replacing the application's session management responsibilities.
 
-## 18. Logging và giám sát quá trình đổi phiên
+## 18. Logging and Monitoring Session Rotation
 
-Nhật ký cần chứng minh **lần nâng mức xác thực đã tạo ranh giới phiên mới**, nhưng không được biến log thành nguồn lộ session ID.
+Logs must prove **the authentication elevation created a new session boundary**, without turning logs into a session ID leak.
 
-### Dữ liệu nên có
+### Data to Include
 
-- **event_id/correlation_id** độc lập, không phải bearer session ID.
-- Tài khoản và ứng dụng được bảo vệ theo quyền riêng tư.
-- **Loại sự kiện:** login_completed, mfa_completed, step_up_completed, session_rotated, old_session_revoked.
-- Mức/phương thức xác thực được kiểm chứng và thời điểm.
-- Kết quả **rotation/revocation** cùng mã lý do không nhạy cảm.
-- Session generation/version hoặc **định danh kiểm toán không dùng làm credential**, được kiểm soát truy cập.
-- Trạng thái bất thường: thử dùng ID cũ sau rotation, challenge lặp, lỗi chuyển trạng thái.
+- Independent **event_id/correlation_id**, never the bearer session ID.
+- Privacy-protected account and application identifiers.
+- **Event types:** login_completed, mfa_completed, step_up_completed, session_rotated, old_session_revoked.
+- Verified authentication level/method and timestamp.
+- **Rotation/revocation** outcome with non-sensitive reason codes.
+- Session generation/version or **non-credential audit identifier**, access-controlled.
+- Anomalous states: attempts to use old ID post-rotation, repeated challenges, state transition failures.
 
-### Tuyệt đối không ghi
+### Strictly Never Log
 
-- Session ID hoặc cookie thô.
-- Access token, refresh token, ID token nguyên bản.
-- Mật khẩu, OTP, seed TOTP, private key, recovery code.
-- Dữ liệu xác thực bí mật trong URL, exception hoặc HTTP header.
-- Toàn bộ payload SSO nếu không có lý do và biện pháp bảo vệ tương xứng.
+- Raw session IDs or cookies.
+- Raw access tokens, refresh tokens, ID tokens.
+- Passwords, OTPs, TOTP seeds, private keys, recovery codes.
+- Secret authentication data in URLs, exceptions, or HTTP headers.
+- Full SSO payloads without valid justification and commensurate protection.
 
-### Tín hiệu cần theo dõi
+### Signals to Monitor
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| ID cũ còn truy cập tài nguyên sau MFA | **Lỗi nghiêm trọng** về ranh giới phiên hoặc revocation |
-| Nhiều phiên cao quyền xuất hiện từ một challenge | Race condition hoặc lạm dụng retry |
-| Session rotation thất bại nhưng API vẫn trả thành công | Không nhất quán quyền |
-| Step-up của tài khoản A dùng cho phiên B | Nhầm chủ thể/phiên |
-| Mức assurance do client tự nâng | Lỗi tin dữ liệu phía client |
-| IdP báo xác thực cũ nhưng RP vẫn nâng quyền | Sai kiểm độ mới/claims |
-| Nhiều lần dùng ID đã revoked | Có thể do tab cũ hoặc hành vi tấn công, cần điều tra ngữ cảnh |
-| Tỷ lệ lỗi cookie sau rotation tăng | Vấn đề thuộc tính cookie, CORS/redirect hoặc race |
+| Old ID still accesses resources post-MFA | **Critical bug** in session boundary or revocation |
+| Multiple high-privilege sessions spawn from one challenge | Race condition or retry abuse |
+| Session rotation fails yet API returns success | Privilege inconsistency |
+| Account A's step-up applied to session B | Subject/session mix-up |
+| Assurance level elevated by client | Client-data trust flaw |
+| IdP reports stale auth yet RP still elevates | Freshness/claim validation flaw |
+| Repeated use of revoked IDs | Could be stale tabs or attack behavior; investigate context |
+| Spike in post-rotation cookie errors | Cookie attribute, CORS/redirect, or race issue |
 
-**Không xem mọi yêu cầu cũ sau rotation là gian lận:** tab và request chạy dở có thể gây thử lại hợp lệ. Nhưng **không vì vậy mà tái cấp quyền cao cho ID cũ**.
+**Do not treat every post-rotation old request as fraud:** stale tabs and in-flight requests can cause legitimate retries. Yet **never re-grant elevated privileges to the old ID for convenience**.
 
-## 19. Ma trận kiểm thử: trọng tâm là ID cũ phải hết giá trị
+## 19. Testing Matrix: Focus on Invalidating the Old ID
 
-Kiểm thử bằng **tài khoản và môi trường được phép**. Không thử chiếm phiên của người dùng thật hoặc công khai giá trị session token.
+Test using **authorized accounts and environments**. Never try hijacking real users' sessions or exposing session token values.
 
-| Test case | Kết quả bắt buộc |
+| Test case | Mandatory result |
 | --- | --- |
-| Phiên khách trước đăng nhập, sau đăng nhập hoàn chỉnh | ID mới khác ID trước xác thực |
-| Mật khẩu đúng nhưng chưa MFA | Không có quyền MFA hoàn chỉnh |
-| MFA thất bại | Không cấp quyền cao, không có ID MFA hợp lệ |
-| MFA thành công | Phát hành ID mới có assurance phù hợp |
-| ID pre-MFA được dùng sau MFA thành công | **Không truy cập được tài nguyên sau MFA** |
-| ID đã revoked được gửi trong request khác | Bị từ chối/giới hạn theo chính sách |
-| Đưa cookie pre-auth cố định vào trình duyệt thử | Không thể thừa hưởng phiên sau MFA của nạn nhân thử nghiệm |
-| Hai lần submit cùng challenge MFA | Không tạo hai phiên quyền cao trái chính sách |
-| Challenge MFA thuộc phiên A dùng ở phiên B | Từ chối |
-| Step-up từ phiên thường | Quyền tăng cường chỉ dùng với ID mới hoặc cơ chế scoped được ràng buộc |
-| ID cũ trước step-up gọi API quyền cao | Từ chối |
-| Step-up hết hạn | Quyền cao hết hiệu lực; không dùng ID/claim cũ vượt chính sách |
-| Nhiều tab còn giữ request cũ | Không nâng quyền request cũ; UX có xử lý reload phù hợp |
-| Cookie mới không được client nhận | Không tự nâng quyền ID cũ để khôi phục tiện lợi |
-| Phiên mới được lưu nhưng phiên cũ chưa bị thu hồi | Test FAIL; cần thiết kế cutover nhất quán |
-| Cập nhật cookie nhưng token API cũ còn hạn | Token cũ không nhận quyền mới; chính sách thu hồi rõ |
-| OIDC step-up trả kết quả auth_time quá cũ | RP không tăng assurance |
-| OIDC/SAML response cho tài khoản khác | Không ghép nhầm danh tính/session |
-| IdP có MFA nhưng RP không đổi ID khi nâng phiên | Test FAIL nếu RP đang nâng quyền cùng ID |
-| ID token được đưa vào API như access token | Không được chấp nhận sai mục đích |
-| CSRF token cũ sau session rotation | Không được phá chính sách CSRF; cơ chế renewal hoạt động |
-| Log/trace chứa session ID hoặc bearer token thô | Test bảo mật FAIL |
-| Logout/revoke sau khi nghi chiếm phiên | Các ID/token thuộc phạm vi yêu cầu không còn hiệu lực |
+| Guest session before login, after complete login | New ID differs from pre-auth ID |
+| Password correct, MFA incomplete | No full-MFA privileges |
+| MFA fails | No high privileges granted, no valid MFA ID |
+| MFA succeeds | Issues new ID with matching assurance |
+| Pre-MFA ID used after MFA succeeds | **Cannot access post-MFA resources** |
+| Revoked ID sent in another request | Rejected/restricted per policy |
+| Inject fixed pre-auth cookie into test browser | Cannot inherit test victim's post-MFA session |
+| Submit same MFA challenge twice | Does not create two unauthorized high-privilege sessions |
+| MFA challenge of session A used in session B | Rejected |
+| Step-up from normal session | Elevated rights only usable with new ID or tightly bound scoped mechanism |
+| Old pre-step-up ID calls high-privilege API | Rejected |
+| Step-up expires | High privileges expire; old ID/claims cannot bypass policy |
+| Multiple tabs still holding old requests | Old requests are not elevated; UX handles reload appropriately |
+| Client misses new cookie | Never auto-elevate old ID for convenience recovery |
+| New session saved while old session unrevoked | Test FAILS; consistent cutover design needed |
+| Cookie updated while old API token remains valid | Old token receives no new privileges; clear revocation policy |
+| OIDC step-up returns `auth_time` too old | RP does not raise assurance |
+| OIDC/SAML response for another account | Does not misbind identity/session |
+| IdP did MFA yet RP elevates same ID | Test FAILS if RP elevates on the same ID |
+| ID token passed to API as access token | Rejected for wrong purpose |
+| Old CSRF token after session rotation | Must not break CSRF policy; renewal mechanism works |
+| Logs/traces contain raw session ID or bearer token | Security test FAILS |
+| Logout/revoke after suspected session theft | Targeted IDs/tokens are no longer valid |
 
-**Kiểm thử server-side thay vì chỉ quan sát giao diện.** Chụp hai ID dưới dạng **biến của môi trường test**, không đưa ra log, và gọi endpoint thử nghiệm để chứng minh ID cũ **bị từ chối thật**.
+**Test server-side instead of merely observing the UI.** Capture both IDs as **test-environment variables**, keep them out of logs, and call test endpoints to prove the old ID **is truly rejected**.
 
-### Một tiêu chí kết luận quan trọng
+### A Crucial Pass Criterion
 
-Đừng chỉ chứng minh **SID_A khác SID_B**. Phải chứng minh thêm:
+Do not merely prove **SID_A differs from SID_B**. You must also prove:
 
-1. **SID_A không còn quyền sử dụng ranh giới mới.**
-2. **SID_B chỉ được cấp sau khi xác minh đúng MFA/step-up.**
-3. **SID_B có mức bảo đảm, principal và thời hạn đúng chính sách.**
-4. **Không có đường fallback/token khác biến SID_A thành phiên cao quyền.**
+1. **SID_A can no longer access the new boundary.**
+2. **SID_B is only issued after verifying proper MFA/step-up.**
+3. **SID_B carries policy-compliant assurance, principal, and lifetime.**
+4. **No fallback path/other token turns SID_A into a high-privilege session.**
 
-## 20. Các tình huống phân tích thực tế
+## 20. Real-World Analysis Scenarios
 
-### Tình huống A — Cookie trước đăng nhập không đổi sau MFA
+### Scenario A — Pre-Login Cookie Unchanged After MFA
 
-Trang đăng nhập cấp cookie **SID_A**. Người dùng nhập mật khẩu và mã OTP đúng, nhưng server chỉ sửa **mfa_completed=true** trên cùng ID.
+A login page issues cookie **SID_A**. The user enters valid password and OTP code, yet the server only flips **mfa_completed=true** on the same ID.
 
-**Phân tích:** nguy cơ session fixation nếu ID đã bị biết hoặc cố định từ trước. Cần phát hành ID mới, vô hiệu ID cũ và kiểm server thực sự từ chối cookie cũ.
+**Analysis:** session fixation risk if the ID was previously known or fixed. Must issue a new ID, invalidate the old ID, and verify the server actually rejects the old cookie.
 
-### Tình huống B — Step-up vào trang quản trị nhưng giữ quyền trên ID cũ
+### Scenario B — Step-Up into Admin Page Keeping Privileges on Old ID
 
-Người dùng có phiên thường; sau khi xác minh thêm khóa FIDO, hệ thống gán **isAdmin=true** cho object phiên đang dùng.
+A user has a normal session; after verifying a FIDO key, the system assigns **isAdmin=true** to the active session object.
 
-**Phân tích:** đổi ID tại ranh giới nâng mức hoặc dùng scoped elevated capability được ràng buộc chặt; luôn kiểm authorization. Xác thực mạnh **không tự trao vai trò quản trị**, chỉ làm mới/nâng mức bằng chứng về người dùng.
+**Analysis:** rotate the ID at the elevation boundary or use a tightly bound scoped elevated capability; always check authorization. Strong authentication **does not itself grant admin roles**, it only refreshes/elevates evidence about the user.
 
-### Tình huống C — Hai tab cùng mở
+### Scenario C — Two Open Tabs
 
-Tab A vừa hoàn tất MFA và nhận cookie mới. Tab B đã gửi một request bằng cookie cũ.
+Tab A just completed MFA and received a new cookie. Tab B already sent a request with the old cookie.
 
-**Phân tích:** request cũ có thể thất bại hợp lệ. Server không cấp quyền MFA cho nó; client có thể tải lại hoặc gửi lại thao tác thông thường dưới ID mới sau khi kiểm CSRF và tránh thực thi lặp.
+**Analysis:** the old request may legitimately fail. The server grants it no MFA privileges; the client can reload or resubmit normal operations under the new ID after checking CSRF and avoiding duplicate execution.
 
-### Tình huống D — Session ID mới nhưng ID cũ vẫn tồn tại
+### Scenario D — New Session ID While Old ID Persists
 
-Dịch vụ sinh **SID_B** và đưa vào trình duyệt, nhưng kho phiên vẫn chấp nhận **SID_A** với quyền sau MFA.
+The service generates **SID_B** and sends it to the browser, yet the session store still accepts **SID_A** with post-MFA privileges.
 
-**Phân tích:** chỉ đổi cookie không đủ. Cần thu hồi ID cũ, kiểm nhất quán ở các node và xác minh request từ ID cũ thật sự bị giới hạn.
+**Analysis:** swapping cookies alone is insufficient. Must revoke the old ID, verify multi-node consistency, and verify requests using the old ID are genuinely restricted.
 
-### Tình huống E — Access token JWT cũ vẫn còn hạn
+### Scenario E — Old JWT Access Token Still Unexpired
 
-Sau step-up, RP cấp JWT mới có claim mức bảo đảm cao. JWT cũ vẫn được một API chấp nhận.
+After step-up, the RP issues a new JWT with high assurance claims. The old JWT is still accepted by an API.
 
-**Phân tích:** token cũ **không được hưởng quyền cao** chỉ vì cùng user; cần kiểm claims/authorization và cân nhắc revocation/expiration thích hợp. Nếu policy yêu cầu thu hồi tức thì, JWT độc lập không tra trạng thái có thể không đáp ứng nếu thiếu lớp kiểm soát bổ sung.
+**Analysis:** the old token **must not enjoy high privileges** merely because it shares the user; check claims/authorization and consider appropriate revocation/expiration. If policy requires immediate revocation, standalone stateless JWTs may fail unless additional controls exist.
 
-### Tình huống F — IdP xác minh MFA nhưng RP vẫn nâng cùng cookie
+### Scenario F — IdP Verifies MFA Yet RP Elevates Same Cookie
 
-Ứng dụng quản trị chuyển người dùng tới IdP. IdP hoàn tất MFA rồi đưa người dùng về ứng dụng, nhưng RP chỉ thay cờ phiên thành **assurance=high**.
+An admin app redirects the user to the IdP. The IdP completes MFA and returns the user to the app, yet the RP only sets the session flag to **assurance=high**.
 
-**Phân tích:** RP phải kiểm kết quả federation và phát hành ranh giới phiên mới của chính nó. IdP không tự xử lý session fixation trong RP.
+**Analysis:** the RP must verify the federated result and issue its own new session boundary. The IdP does not automatically solve session fixation inside the RP.
 
-### Tình huống G — MFA thành công nhưng cookie mới thất lạc
+### Scenario G — MFA Succeeds Yet New Cookie Is Lost
 
-Server thu hồi phiên cũ, lưu phiên mới và trả Set-Cookie, nhưng kết nối bị ngắt.
+The server revokes the old session, saves the new session, and returns Set-Cookie, yet the connection drops.
 
-**Phân tích:** có thể cần người dùng xác thực lại. Không mở lại ID cũ với quyền cao để chữa lỗi; xử lý theo recovery/session renewal an toàn.
+**Analysis:** the user may need to reauthenticate. Never reopen the old ID with high privileges to fix the error; handle via secure recovery/session renewal.
 
-### Tình huống H — Log chẩn đoán có nguyên token
+### Scenario H — Diagnostic Logs Contain Full Tokens
 
-Trong quá trình điều tra lỗi rotation, nhóm vận hành bật ghi toàn bộ HTTP Cookie và Authorization header.
+While debugging rotation issues, ops enables logging full HTTP Cookie and Authorization headers.
 
-**Phân tích:** đây là nguy cơ lộ phiên đang hoạt động. Cần loại bearer secrets khỏi log ở nơi thu thập, giới hạn truy cập và xử lý các token bị lộ theo quy trình ứng phó.
+**Analysis:** this leaks active sessions. Must strip bearer secrets from logs at collection, restrict access, and handle exposed tokens via incident response procedures.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-**Bài 1.** Vì sao một trang web phải đổi session ID khi người dùng từ trạng thái **mfa_pending** chuyển sang **mfa_completed**? So sánh session fixation và session hijacking.
+**Exercise 1.** Why must a website rotate the session ID when a user transitions from **mfa_pending** to **mfa_completed**? Compare session fixation and session hijacking.
 
-**Bài 2.** Server đã gửi cookie SID_B sau MFA nhưng SID_A vẫn tra được session **mfa_completed**. Thiết kế có đạt không? Vì sao?
+**Exercise 2.** The server sent cookie SID_B after MFA, yet SID_A still resolves to an **mfa_completed** session. Is the design compliant? Why?
 
-**Bài 3.** Hãy viết sơ đồ trạng thái cho **anonymous → password_verified → mfa_pending → fully_authenticated** và xác định thời điểm đổi ID.
+**Exercise 3.** Draw the state diagram for **anonymous → password_verified → mfa_pending → fully_authenticated** and identify when IDs rotate.
 
-**Bài 4.** Một challenge OTP của phiên A được gửi kèm ID phiên B. Server phải kiểm ràng buộc nào và trả kết quả gì?
+**Exercise 4.** An OTP challenge for session A is submitted alongside session ID B. What bindings must the server check and what should it return?
 
-**Bài 5.** Phiên thường được step-up để sửa thông tin bảo mật. Hãy xác định các trường **account, assurance, auth_time, purpose, expiry** cần lưu ở trạng thái mới.
+**Exercise 5.** A regular session is stepped up to edit security info. Identify the **account, assurance, auth_time, purpose, expiry** fields that must be stored in the new state.
 
-**Bài 6.** Sau đổi ID, một tab cũ trả 401. Có nên tự cho phép lại ID cũ để tránh người dùng khó chịu không? Đề xuất cách xử lý nhiều tab.
+**Exercise 6.** After ID rotation, an old tab returns 401. Should the old ID be re-allowed to avoid annoying the user? Propose how to handle multiple tabs.
 
-**Bài 7.** Giải thích vì sao thuộc tính **HttpOnly** không đủ chống mọi XSS, và vì sao **SameSite** không thay thế CSRF protection.
+**Exercise 7.** Explain why the **HttpOnly** attribute is insufficient against all XSS, and why **SameSite** does not replace CSRF protection.
 
-**Bài 8.** Một ứng dụng dùng JWT tự chứa, access token cũ còn hạn 30 phút. Những giới hạn nào cản trở thu hồi ngay lập tức? Hãy đề xuất lớp giải pháp.
+**Exercise 8.** An application uses self-contained JWTs, and an old access token has 30 minutes left. What limits block immediate revocation? Propose a layered solution.
 
-**Bài 9.** Ứng dụng dùng OIDC: IdP cho biết **auth_time** cũ hơn mức RP yêu cầu. RP có được tăng assurance chỉ vì đã nhận ID token hợp lệ không?
+**Exercise 9.** An app uses OIDC: the IdP reports an **auth_time** older than the RP's requirement. May the RP raise assurance simply because it received a valid ID token?
 
-**Bài 10.** Phân biệt **phiên IdP**, **phiên RP** và **SAML/OIDC assertion/token**. Cơ quan nào chịu trách nhiệm đổi session cookie của ứng dụng khi nó nâng mức quyền?
+**Exercise 10.** Distinguish **IdP session**, **RP session**, and **SAML/OIDC assertion/token**. Which party is responsible for rotating the app's session cookie when elevating privileges?
 
-**Bài 11.** Một lớp debug log đầy đủ request header sau MFA. Nó có thể vô hiệu hóa lợi ích rotation theo cách nào và cần khắc phục ở đâu?
+**Exercise 11.** A debug layer logs full request headers post-MFA. How can it nullify the benefit of rotation, and where must it be fixed?
 
-**Bài 12.** Thiết kế ma trận kiểm thử có **ID trước MFA, ID sau MFA, ID trước step-up, ID sau step-up**. Nêu những API mà ID cũ không bao giờ được phép truy cập sau khi quyền tăng.
+**Exercise 12.** Design a testing matrix with **pre-MFA ID, post-MFA ID, pre-step-up ID, post-step-up ID**. List APIs that old IDs must never access after privilege elevation.
 
-### Định hướng đáp án
+### Answer Guidelines
 
-- Session fixation là **lạm dụng một ID đã biết từ trước khi chủ tài khoản xác thực**. Đổi ID tại ranh giới bảo mật làm ID đó không còn được hưởng quyền mới.
-- **Đổi cookie mà không vô hiệu ID cũ phía server** là chưa đủ.
-- Trạng thái MFA/assurance phải do **server kiểm chứng**; không nhận cờ client tự gửi.
-- Luân chuyển session khi step-up cần xét **thời hạn, phạm vi, tài khoản và các yêu cầu đồng thời**.
-- Trong federation, **RP tự quản lý phiên RP** dù IdP đã xác thực mạnh.
-- JWT hoặc access token cũ chỉ mất quyền theo **thời hạn, trạng thái thu hồi và chính sách resource server**, không tự vì cookie RP mới được phát hành.
+- Session fixation is **abusing an ID known prior to the account owner's authentication**. Rotating the ID at security boundaries stops that ID from inheriting new privileges.
+- **Rotating the cookie without invalidating the old ID server-side** is insufficient.
+- MFA/assurance status must be **server-verified**; never accept client-sent flags.
+- Session rotation on step-up must account for **lifetime, scope, account, and concurrent requests**.
+- In federation, **the RP manages RP sessions itself** even when the IdP performed strong authentication.
+- Old JWTs or access tokens only lose privileges according to **lifetime, revocation status, and resource-server policy**, never automatically because a new RP cookie was issued.
 
-## 22. Checklist kiểm tra luân chuyển phiên khi MFA/step-up
+## 22. MFA/Step-Up Session Rotation Checklist
 
-- [ ] Session ID trước xác thực, sau xác thực và sau step-up được quản lý theo **ranh giới quyền** rõ ràng.
-- [ ] Không giữ nguyên ID pre-auth khi nó trở thành phiên đã xác thực đầy đủ.
-- [ ] Khi MFA hoàn tất, server **phát hành ID mới ngẫu nhiên, độc lập**, đủ entropy.
-- [ ] ID trước MFA bị **thu hồi hoặc tuyệt đối không được dùng quyền sau MFA**.
-- [ ] Khi nâng mức xác thực của chính phiên, ID được đổi hoặc dùng scoped capability an toàn không làm ID cũ hưởng quyền.
-- [ ] MFA challenge được gắn đúng tài khoản, phiên, mục đích và chỉ được sử dụng hợp lệ một lần.
-- [ ] Trạng thái assurance/phương thức/auth_time được kiểm và lưu **phía server**.
-- [ ] Không chấp nhận **mfa=true** hoặc **isAdmin=true** từ client như bằng chứng.
-- [ ] Chuyển trạng thái phiên nhất quán; không tồn tại hai ID cùng quyền cao ngoài chính sách.
-- [ ] Request chạy dở, nhiều tab và retries không làm ID cũ được nâng quyền.
-- [ ] Session cookie được bảo vệ bằng HTTPS/Secure/HttpOnly/SameSite và cấu hình phạm vi phù hợp.
-- [ ] Token CSRF được làm mới hoặc chuyển đổi an toàn; không tắt CSRF sau rotation.
-- [ ] Không đặt session ID trong URL, query string, local log, ticket hay analytics.
-- [ ] Không tự động sao chép cờ quyền hoặc dữ liệu pre-auth không đáng tin sang phiên mới.
-- [ ] Có hạn sử dụng, inactivity timeout và **độ mới của step-up** theo policy.
-- [ ] Có khả năng hạ cấp hoặc thu hồi quyền cao khi step-up hết hiệu lực.
-- [ ] Nếu dùng access/refresh tokens hoặc JWT, xác định rõ vòng đời và khả năng thu hồi token cũ.
-- [ ] Nếu dùng OIDC/SAML, RP/SP kiểm response/claims và **luân chuyển phiên ứng dụng của chính mình**.
-- [ ] Có xử lý lỗi Set-Cookie, session store, cache phân tán và nhiều node an toàn.
-- [ ] Kiểm thử **ID cũ thực sự bị từ chối**, không chỉ kiểm hai ID khác nhau.
-- [ ] Log sự kiện rotation/revocation đủ điều tra nhưng không lưu bearer tokens thô.
-- [ ] Không xem rotation là biện pháp thay thế MFA chống phishing, XSS protection, quản lý token hoặc authorization.
+- [ ] Pre-auth, post-auth, and post-step-up session IDs are managed along clear **privilege boundaries**.
+- [ ] Pre-auth IDs are never retained when becoming fully authenticated sessions.
+- [ ] Upon MFA completion, the server **issues an independent, random new ID** with sufficient entropy.
+- [ ] Pre-MFA IDs are **revoked or strictly barred from post-MFA privileges**.
+- [ ] When elevating the session itself, the ID is rotated or a secure scoped capability prevents the old ID from gaining privileges.
+- [ ] MFA challenges bind to the exact account, session, and purpose, and are validly usable only once.
+- [ ] Assurance/method/auth_time state is verified and stored **server-side**.
+- [ ] Never accepts **mfa=true** or **isAdmin=true** from the client as evidence.
+- [ ] Session state transitions are consistent; two IDs never hold high privileges outside policy.
+- [ ] In-flight requests, multiple tabs, and retries do not elevate old IDs.
+- [ ] Session cookies are protected with HTTPS/Secure/HttpOnly/SameSite and appropriate scope settings.
+- [ ] CSRF tokens are renewed or transitioned securely; CSRF is never disabled post-rotation.
+- [ ] Session IDs are never placed in URLs, query strings, local logs, tickets, or analytics.
+- [ ] Privilege flags or untrusted pre-auth data are never blindly copied into the new session.
+- [ ] Expiration, inactivity timeout, and **step-up freshness** exist per policy.
+- [ ] Capable of downgrading or revoking high privileges when step-up expires.
+- [ ] When using access/refresh tokens or JWTs, lifecycles and revocation of old tokens are clearly defined.
+- [ ] When using OIDC/SAML, RP/SP verifies responses/claims and **rotates its own application session**.
+- [ ] Safely handles Set-Cookie failures, session store errors, distributed caches, and multi-node deployments.
+- [ ] Tests verify **old IDs are actually rejected**, not just that two IDs differ.
+- [ ] Rotation/revocation event logs support investigation without storing raw bearer tokens.
+- [ ] Rotation is not treated as a substitute for phishing-resistant MFA, XSS protection, token management, or authorization.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Khi hoàn thành MFA hoặc nâng mức xác thực, ranh giới tin cậy của phiên thay đổi.** Nếu vẫn dùng một session ID được phát hành trước ranh giới đó, ứng dụng có thể để ID đã bị kẻ tấn công biết từ trước **thừa hưởng quyền sau xác thực**. Luân chuyển định danh phiên là biện pháp quan trọng để ngăn **session fixation**.
+**When MFA completes or authentication level rises, the session's trust boundary changes.** Continuing to use a session ID issued before that boundary risks letting an ID previously known to an attacker **inherit post-authentication privileges**. Rotating session identifiers is a vital defense against **session fixation**.
 
-Một thiết kế đạt yêu cầu phải thực hiện **cả hai việc**:
+A compliant design must do **both**:
 
-1. **Phát hành một ID mới độc lập**, lưu mức bảo đảm đã xác minh đúng tài khoản và phiên.
-2. **Vô hiệu hoặc loại bỏ quyền của ID cũ** theo cách server thật sự cưỡng chế, kể cả trong các yêu cầu chạy đồng thời.
+1. **Issue an independent new ID**, storing verified assurance for the right account and session.
+2. **Invalidate or strip privileges from the old ID** in a truly server-enforced manner, including across concurrent requests.
 
-Ở hệ thống nhiều bước, bước **chờ MFA** không bao giờ được xem là hoàn tất đăng nhập. Ở luồng **step-up**, quyền tăng cường phải có phạm vi và thời hạn. Trong **SSO/federation**, xác thực mạnh của IdP không tự xoay cookie ở RP; mỗi ứng dụng phải quản lý ranh giới phiên của mình.
+In multi-step systems, the **MFA pending** stage must never count as completed login. In **step-up** flows, elevated privileges must be scoped and time-limited. In **SSO/federation**, strong IdP authentication does not automatically rotate RP cookies; each application must manage its own session boundaries.
 
-**Thông điệp cần nhớ:** *Đổi session ID không chỉ là đổi giá trị cookie. Đó là một cuộc chuyển giao quyền được xác minh, có điểm cắt rõ ràng: ID cũ không còn mở được cửa của mức xác thực mới.*
+**Key takeaway:** *Rotating a session ID is not merely swapping a cookie value. It is a verified transfer of authority with a hard cutover: the old ID can no longer open the door to the new authentication level.*
 
-### Tài liệu định hướng đọc thêm
+### Further Reading
 
-- **OWASP Session Management Cheat Sheet:** quản lý session ID, chống session fixation, renewal và thuộc tính cookie.
-- **OWASP Authentication Cheat Sheet:** reauthentication, MFA và xử lý sự kiện có rủi ro.
-- **NIST Digital Identity Guidelines (SP 800-63B):** authentication assurance, session management, thời hạn và tái xác thực.
-- **OpenID Connect Core:** ID token, auth_time, acr/amr, max_age, prompt và xác minh kết quả xác thực.
-- **OASIS SAML 2.0:** Assertion, AuthnContext, SessionIndex và liên kết phiên ứng dụng.
+- **OWASP Session Management Cheat Sheet:** session ID management, preventing session fixation, renewal, and cookie attributes.
+- **OWASP Authentication Cheat Sheet:** reauthentication, MFA, and handling risky events.
+- **NIST Digital Identity Guidelines (SP 800-63B):** authentication assurance, session management, lifetimes, and reauthentication.
+- **OpenID Connect Core:** ID token, auth_time, acr/amr, max_age, prompt, and validating authentication results.
+- **OASIS SAML 2.0:** Assertion, AuthnContext, SessionIndex, and application session correlation.
 
-Khi triển khai vào hệ thống thật, cần đối chiếu **phiên bản tiêu chuẩn hiện hành, kiến trúc session/token cụ thể và yêu cầu bảo đảm của tổ chức**. Bài học cung cấp nguyên tắc và kiểm thử tham khảo, không phải một cấu hình có thể áp dụng nguyên vẹn cho mọi dịch vụ.
+When deploying to production systems, consult **current applicable standard versions, specific session/token architectures, and organizational assurance requirements**. This lesson provides reference principles and tests, not a turnkey configuration applicable verbatim to every service.

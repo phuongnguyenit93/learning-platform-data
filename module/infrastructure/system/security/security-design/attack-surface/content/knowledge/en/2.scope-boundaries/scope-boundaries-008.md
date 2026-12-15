@@ -1,280 +1,280 @@
-# Ranh giới bên thứ ba (Third-party boundary)
+# Third-party boundary
 
-Một hệ thống hiện đại hiếm khi hoạt động độc lập. Ứng dụng có thể dùng dịch vụ đăng nhập của nhà cung cấp, gửi email qua nền tảng SaaS, lưu tệp trên cloud, nhận thanh toán qua API đối tác, lấy thư viện từ kho package và triển khai bằng dịch vụ CI/CD bên ngoài. Mỗi kết nối như vậy tạo ra một ranh giới giữa tổ chức và một bên khác. Ranh giới này có thể đưa dữ liệu, danh tính, mã hoặc quyền vận hành ra khỏi phạm vi kiểm soát trực tiếp của tổ chức.
+A modern system rarely operates in isolation. An application may use a vendor login service, send emails through a SaaS platform, store files in the cloud, accept payments via a partner API, pull libraries from package registries, and deploy via an external CI/CD service. Each such connection creates a boundary between the organization and another party. That boundary can move data, identities, code, or operational control outside the organization's direct span of control.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, ranh giới bên thứ ba là một phần của bề mặt tấn công cần được kiểm kê và quản lý. Mục tiêu là xác định tổ chức đang tin cậy ai, tin cậy điều gì, dữ liệu và quyền nào đi qua kết nối, thành phần nào nằm ngoài phạm vi quản trị trực tiếp, và một sự cố ở bên ngoài có thể ảnh hưởng tới hệ thống nội bộ theo đường nào. Việc này giúp xác định phạm vi gia cố, kiểm thử có thẩm quyền và theo dõi thay đổi.
+In module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, the third-party boundary is part of the attack surface that must be inventoried and governed. The goal is to determine whom the organization trusts, what it trusts them with, which data and permissions cross the connection, which components lie outside direct administrative control, and how an external incident can impact internal systems. This clarifies hardening scope, authorized testing scope, and change tracking.
 
-## 1. Ranh giới bên thứ ba là gì?
+## 1. What is a third-party boundary?
 
-**Bên thứ ba (third party)** là tổ chức, nhà cung cấp, đối tác hoặc dịch vụ bên ngoài tổ chức đang vận hành hệ thống được xem xét. Bên thứ ba có thể cung cấp sản phẩm, hạ tầng, phần mềm, nhân lực, dữ liệu hoặc khả năng tích hợp.
+A **third party** is an organization, vendor, partner, or service outside the organization operating the system under review. A third party may supply products, infrastructure, software, personnel, data, or integration capabilities.
 
-**Ranh giới bên thứ ba (third-party boundary)** là điểm hoặc vùng mà dữ liệu, danh tính, yêu cầu, mã, cấu hình hay trách nhiệm vận hành đi qua giữa hệ thống của tổ chức và một bên thứ ba. Ranh giới có thể được thể hiện bằng API, kết nối mạng, tài khoản liên kết, tenant SaaS, kho package, pipeline triển khai, hợp đồng dịch vụ hoặc quy trình hỗ trợ.
+A **third-party boundary** is the point or zone where data, identities, requests, code, configurations, or operational responsibilities cross between the organization's system and a third party. The boundary may manifest through APIs, network connections, federated accounts, SaaS tenants, package registries, deployment pipelines, service contracts, or support workflows.
 
-Ranh giới này không nhất thiết trùng với ranh giới mạng. Một dịch vụ SaaS có thể được truy cập qua HTTPS nhưng vẫn nhận quyền đọc thư, tệp hoặc hồ sơ nhân viên thông qua OAuth. Một nhà cung cấp hỗ trợ có thể không kết nối trực tiếp vào mạng nhưng lại có tài khoản quản trị từ xa. Một thư viện phần mềm có thể được tải vào lúc build, sau đó chạy với quyền của ứng dụng trong production. Cả ba trường hợp đều tạo ra sự phụ thuộc và đường tác động tới hệ thống.
+This boundary does not necessarily align with network boundaries. A SaaS service may be accessed over HTTPS yet receive OAuth permissions to read mail, files, or employee profiles. A support vendor may not connect directly to the network yet hold remote administrative accounts. A software library may be pulled at build time and subsequently run with application privileges in production. All three cases create dependencies and impact paths into the system.
 
-Một số thuật ngữ cần phân biệt:
+Terms to distinguish:
 
-| Khái niệm | Ý nghĩa trong quản lý bề mặt tấn công |
+| Concept | Meaning in attack surface management |
 |---|---|
-| Bên thứ ba | Đơn vị bên ngoài trực tiếp cung cấp hoặc vận hành dịch vụ mà tổ chức sử dụng |
-| Bên thứ tư (fourth party) | Nhà cung cấp hoặc phụ thuộc mà bên thứ ba sử dụng để cung cấp dịch vụ cho tổ chức |
-| Tích hợp | Cơ chế kỹ thuật hoặc quy trình kết nối hai bên, như API, SSO, webhook, VPN hoặc đồng bộ tệp |
-| Ranh giới tin cậy | Điểm mà dữ liệu, danh tính hoặc quyền đi qua giữa hai miền có mức tin cậy khác nhau |
-| Phạm vi trách nhiệm | Những hoạt động, thành phần và kiểm soát do mỗi bên chịu trách nhiệm thực hiện |
+| Third party | External entity directly providing or operating a service used by the organization |
+| Fourth party | Vendor or dependency relied upon by the third party to deliver service to the organization |
+| Integration | Technical mechanism or process connecting two parties, such as API, SSO, webhook, VPN, or file sync |
+| Trust boundary | Point where data, identities, or permissions cross between two domains with differing trust levels |
+| Scope of responsibility | Activities, components, and controls each party is responsible for executing |
 
-Không nên coi việc ký hợp đồng hoặc sử dụng một nhà cung cấp nổi tiếng là bằng chứng rằng mọi thành phần kết nối đều an toàn. Rủi ro phụ thuộc vào dữ liệu được chia sẻ, quyền được cấp, mức kết nối, cấu hình thực tế, cách vận hành và khả năng ứng phó khi có sự cố.
+Do not treat signing a contract or using a well-known vendor as proof that every connected component is secure. Risk depends on shared data, granted permissions, connectivity level, actual configuration, operational practices, and incident response capabilities.
 
-## 2. Những loại ranh giới bên thứ ba thường gặp
+## 2. Common types of third-party boundaries
 
-Khi lập bản đồ, hãy tìm cả nhà cung cấp nhìn thấy rõ trong kiến trúc lẫn phụ thuộc xuất hiện trong quy trình phát triển, vận hành và hỗ trợ.
+When mapping, look for both vendors visible in architecture diagrams and dependencies appearing in development, operations, and support workflows.
 
-| Loại phụ thuộc | Ví dụ về ranh giới | Rủi ro cần xem xét |
+| Dependency type | Boundary examples | Risks to evaluate |
 |---|---|---|
-| Hạ tầng cloud và hosting | Tài khoản cloud, tenant, vùng lưu trữ, managed database, CDN | Cấu hình chia sẻ tài nguyên, quyền quản trị, vị trí dữ liệu, khả năng truy cập và phụ thuộc vào mặt phẳng điều khiển của nhà cung cấp |
-| SaaS và dịch vụ nghiệp vụ | CRM, hệ thống ticket, email, phân tích, lưu trữ tài liệu | Quyền OAuth, dữ liệu đồng bộ, tài khoản quản trị, liên kết giữa các tenant và việc lưu giữ dữ liệu |
-| Danh tính và xác thực | Identity provider, SSO, MFA, dịch vụ xác minh danh tính | Khả năng đăng nhập, ánh xạ nhóm và vai trò, vòng đời tài khoản, token và quy trình khôi phục |
-| API và đối tác dữ liệu | Cổng thanh toán, vận chuyển, tra cứu, trao đổi dữ liệu | Xác thực hai chiều, quyền API, kiểm tra dữ liệu, phát lại sự kiện, giới hạn tốc độ và tính sẵn sàng |
-| Phần mềm và chuỗi cung ứng | Thư viện, package registry, container image, công cụ build, plugin | Mã độc hoặc thành phần bị xâm nhập, dependency không được kiểm soát, artifact không xác minh được nguồn gốc |
-| Vận hành và hỗ trợ | Nhà thầu quản trị, dịch vụ giám sát, hỗ trợ từ xa, trung tâm vận hành | Tài khoản đặc quyền, thiết bị của nhà thầu, truy cập kéo dài, phiên hỗ trợ và hoạt động khó truy vết |
-| Thiết bị và kết nối vật lý | Thiết bị IoT, hệ thống tại địa điểm đối tác, kết nối site-to-site | Mạng nối thông, firmware, tài khoản mặc định, quản lý bản vá và quyền truy cập vật lý |
-| Dữ liệu và nội dung | Nhà cung cấp dữ liệu, mô hình AI bên ngoài, dịch vụ xử lý tệp | Dữ liệu nhạy cảm bị gửi đi, dữ liệu đầu vào không đáng tin, thời hạn lưu trữ và quyền tái sử dụng dữ liệu |
+| Cloud infrastructure and hosting | Cloud accounts, tenants, storage regions, managed databases, CDN | Resource sharing configs, admin privileges, data residency, reachability, and reliance on vendor control planes |
+| SaaS and business services | CRM, ticketing systems, email, analytics, document storage | OAuth permissions, synced data, admin accounts, cross-tenant links, and data retention |
+| Identity and authentication | Identity providers, SSO, MFA, identity verification services | Login capabilities, group/role mapping, account lifecycles, tokens, and recovery flows |
+| APIs and data partners | Payment gateways, shipping, lookups, data exchange | Mutual authentication, API permissions, data validation, event replay, rate limits, and availability |
+| Software and supply chain | Libraries, package registries, container images, build tools, plugins | Malicious code or compromised components, uncontrolled dependencies, unverified artifact provenance |
+| Operations and support | Managed admin contractors, monitoring services, remote support, operations centers | Privileged accounts, contractor devices, standing access, support sessions, and untraceable actions |
+| Devices and physical links | IoT devices, on-premises partner systems, site-to-site links | Flat bridged networks, firmware, default credentials, patch management, and physical access |
+| Data and content | Data providers, external AI models, file-processing services | Sensitive data exfiltration/exposure, untrusted input data, retention duration, and data reuse rights |
 
-Một nhà cung cấp có thể xuất hiện trong nhiều nhóm. Ví dụ, nền tảng cloud vừa là nơi lưu trữ dữ liệu, vừa cung cấp IAM, logging, key management và pipeline. Hãy ghi nhận từng quan hệ và quyền cụ thể thay vì chỉ lưu tên nhà cung cấp ở một danh sách tổng quát.
+A single vendor may appear across multiple categories. For example, a cloud platform hosts data while also providing IAM, logging, key management, and pipelines. Record each specific relationship and permission rather than merely storing the vendor name in a generic list.
 
-## 3. Xác định phạm vi và mức độ tin cậy
+## 3. Defining scope and trust levels
 
-Không nên đánh giá một nhà cung cấp bằng một nhãn duy nhất như “được tin cậy”. Mức tin cậy phải gắn với mục đích, dữ liệu, quyền và kết nối cụ thể. Một dịch vụ có thể được phép nhận địa chỉ email để gửi thông báo nhưng không cần quyền đọc toàn bộ hộp thư hoặc truy cập hệ thống quản trị.
+Do not evaluate a vendor with a single blanket label like "trusted." Trust must be tied to a specific purpose, dataset, permission set, and connection. A service may be permitted to receive an email address to send notifications without needing permission to read entire mailboxes or access administrative systems.
 
-### 3.1. Xác định ranh giới của từng quan hệ
+### 3.1. Defining the boundary of each relationship
 
-Với mỗi nhà cung cấp hoặc đối tác, xác định:
+For each vendor or partner, identify:
 
-- Dịch vụ nào được sử dụng, trong môi trường nào và cho mục đích nghiệp vụ gì.
-- Thành phần nào thuộc tổ chức và thành phần nào do nhà cung cấp vận hành.
-- Ai khởi tạo kết nối, kết nối theo chiều nào và có được duy trì thường trực không.
-- Dữ liệu nào được gửi, nhận, lưu trữ hoặc xử lý; dữ liệu có nhạy cảm hay có yêu cầu lưu trú không.
-- Danh tính, token, khóa API hoặc chứng thư nào được trao đổi hay sử dụng.
-- Quyền của nhà cung cấp và quyền tổ chức cấp cho tích hợp là gì.
-- Nhà cung cấp phụ thuộc vào bên thứ tư nào có thể ảnh hưởng tới dịch vụ.
-- Ai chịu trách nhiệm cấu hình, vá lỗi, giám sát, sao lưu, điều tra và thông báo sự cố.
+- Which service is used, in which environment, and for what business purpose.
+- Which components belong to the organization and which are operated by the vendor.
+- Who initiates the connection, in what direction, and whether it persists continuously.
+- Which data is sent, received, stored, or processed; whether it is sensitive or subject to residency rules.
+- Which identities, tokens, API keys, or certificates are exchanged or used.
+- What permissions the vendor holds and what permissions the organization grants to the integration.
+- Which fourth parties the vendor relies on that could affect the service.
+- Who handles configuration, patching, monitoring, backups, investigation, and incident notification.
 
-Phạm vi cần phản ánh cả môi trường không phải production nếu môi trường đó có dữ liệu thật, secrets, kết nối nội bộ hoặc đường triển khai lên production. Một tenant thử nghiệm có thể trở thành đường vào đáng kể nếu nó dùng chung danh tính, khóa hoặc pipeline với môi trường thật.
+Scope must also cover non-production environments if those environments contain real data, secrets, internal links, or deployment paths to production. A test tenant can become a significant entry point if it shares identities, keys, or pipelines with production.
 
-### 3.2. Phân loại dữ liệu và quyền
+### 3.2. Classifying data and permissions
 
-Đánh giá dữ liệu và quyền riêng biệt. Một tích hợp có thể chỉ xử lý dữ liệu ít nhạy cảm nhưng lại có quyền gọi thao tác quản trị; một tích hợp khác có quyền đọc dữ liệu nhạy cảm nhưng không thể thay đổi hệ thống.
+Assess data and permissions separately. One integration may process low-sensitivity data yet hold permissions to call administrative operations; another integration may hold read access to sensitive data without ability to alter the system.
 
-| Khía cạnh | Câu hỏi kiểm tra |
+| Aspect | Verification questions |
 |---|---|
-| Dữ liệu đầu vào | Tổ chức gửi loại dữ liệu nào cho nhà cung cấp? Có trường nào không cần thiết không? |
-| Dữ liệu đầu ra | Dịch vụ trả về dữ liệu, sự kiện hay chỉ trạng thái? Có thể chứa nội dung do người dùng kiểm soát không? |
-| Quyền truy cập | Tích hợp được đọc, ghi, xóa, quản trị hoặc tạo danh tính ở phạm vi nào? |
-| Thông tin xác thực | Token có thời hạn không? Có thể giới hạn audience, scope, nguồn gọi và môi trường không? |
-| Tính toàn vẹn | Làm sao xác minh nguồn gửi, chữ ký, phiên bản và tính toàn vẹn của dữ liệu hoặc artifact? |
-| Lưu giữ và xóa | Dữ liệu tồn tại bao lâu, bản sao lưu được xử lý thế nào và việc xóa được xác nhận ra sao? |
-| Truy vết | Có log đủ để xác định ai đã truy cập, thao tác gì và vào thời điểm nào không? |
+| Inbound/outbound data sent | Which data types does the organization send to the vendor? Are any fields unnecessary? |
+| Returned data | Does the service return data, events, or only status? Could it contain user-controlled content? |
+| Access permissions | To what extent can the integration read, write, delete, administer, or create identities? |
+| Credentials | Do tokens expire? Can audience, scope, caller origin, and environment be restricted? |
+| Integrity | How are origin, signatures, versions, and integrity of data or artifacts verified? |
+| Retention and deletion | How long is data retained, how are backups handled, and how is deletion confirmed? |
+| Traceability | Are logs sufficient to identify who accessed what, performed which action, and when? |
 
-Hãy áp dụng nguyên tắc tối thiểu: chỉ chia sẻ dữ liệu cần thiết và chỉ cấp quyền cần thiết cho mục đích đã xác định. Quyền rộng hoặc kéo dài phải có lý do, người phê duyệt, thời hạn và biện pháp giám sát.
+Apply least privilege: share only necessary data and grant only permissions needed for the defined purpose. Broad or standing permissions require justification, an approver, expiration, and monitoring controls.
 
-### 3.3. Phân biệt trách nhiệm của hai bên
+### 3.3. Distinguishing responsibilities of both parties
 
-Việc nhà cung cấp vận hành một dịch vụ không có nghĩa là họ chịu trách nhiệm cho mọi cấu hình và cách sử dụng dịch vụ đó. Với mỗi thành phần, cần làm rõ ai chịu trách nhiệm:
+A vendor operating a service does not mean they are responsible for every configuration and usage pattern. For each component, clarify who is accountable for:
 
-- Bảo vệ hạ tầng vật lý và lớp nền tảng.
-- Cấu hình tenant, mạng, quyền và chính sách chia sẻ.
-- Quản lý tài khoản, MFA, token và khóa.
-- Bảo vệ dữ liệu trong quá trình truyền, xử lý và lưu trữ.
-- Cập nhật phần mềm, thư viện, image và thiết bị.
-- Thu thập log, cảnh báo và điều tra hoạt động bất thường.
-- Sao lưu, khôi phục, thông báo sự cố và hỗ trợ ứng phó.
+- Protecting physical infrastructure and platform layers.
+- Configuring tenants, networking, permissions, and sharing policies.
+- Managing accounts, MFA, tokens, and keys.
+- Protecting data in transit, in processing, and at rest.
+- Updating software, libraries, images, and devices.
+- Collecting logs, alerting, and investigating anomalous activity.
+- Backups, recovery, incident notification, and response support.
 
-Ma trận trách nhiệm cần được đối chiếu với hợp đồng, tài liệu dịch vụ và cấu hình đang triển khai. Nếu một hoạt động không có bên chịu trách nhiệm rõ ràng, đó là khoảng trống cần xử lý.
+Reconcile the responsibility matrix against contracts, service documentation, and deployed configurations. If an activity lacks a clear responsible party, that is a gap requiring resolution.
 
-## 4. Lập bản đồ kết nối và đường tác động
+## 4. Mapping connections and impact paths
 
-Danh mục nhà cung cấp chỉ trả lời “đang dùng ai”. Bản đồ ranh giới cần trả lời thêm “kết nối bằng cách nào”, “điều gì đi qua” và “sự cố ở bên ngoài có thể lan tới đâu”.
+A vendor catalog only answers "who are we using?". A boundary map must also answer "how do we connect?", "what crosses over?", and "how far can an external incident spread?".
 
-Với mỗi quan hệ, mô tả:
+For each relationship, describe:
 
-1. **Nguồn và đích:** hệ thống, tenant, tài khoản hoặc dịch vụ nào khởi tạo và nhận kết nối.
-2. **Kênh:** API, HTTPS, webhook, VPN, SSO, đồng bộ tệp, package hoặc thao tác hỗ trợ.
-3. **Danh tính:** người dùng, service account, workload identity, token hoặc chứng thư được dùng.
-4. **Dữ liệu:** loại dữ liệu và chiều truyền.
-5. **Quyền:** hành động mà bên nhận có thể thực hiện.
-6. **Ranh giới:** nơi dữ liệu hoặc quyền đi từ miền này sang miền khác.
-7. **Kiểm soát:** xác thực, phân quyền, mã hóa, xác minh tính toàn vẹn, logging và giới hạn tác động.
-8. **Chủ sở hữu:** nhóm chịu trách nhiệm và cách liên hệ khi có thay đổi hoặc sự cố.
+1. **Source and destination:** which system, tenant, account, or service initiates and receives the connection.
+2. **Channel:** API, HTTPS, webhook, VPN, SSO, file sync, package, or support action.
+3. **Identity:** users, service accounts, workload identities, tokens, or certificates used.
+4. **Data:** data types and transmission direction.
+5. **Permissions:** actions the receiving party can execute.
+6. **Boundary:** where data or permissions cross from one domain to another.
+7. **Controls:** authentication, authorization, encryption, integrity verification, logging, and impact limits.
+8. **Owner:** accountable team and contacts for changes or incidents.
 
-Sơ đồ khái niệm sau minh họa một dịch vụ đặt hàng sử dụng nhiều nhà cung cấp:
+The following conceptual diagram illustrates an ordering service using multiple vendors:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> APP["Ứng dụng đặt hàng"]
-    APP -->|"API, dữ liệu đơn hàng"| PAY["Nhà cung cấp thanh toán"]
-    APP -->|"Địa chỉ giao hàng"| SHIP["Đối tác vận chuyển"]
-    APP -->|"Email thông báo"| MAIL["Dịch vụ email SaaS"]
-    IDP["Identity provider"] -->|"Danh tính và xác thực"| APP
-    CI["Dịch vụ CI/CD"] -->|"Artifact và triển khai"| APP
-    PAY -->|"Webhook trạng thái"| APP
+    U["User"] --> APP["Order application"]
+    APP -->|"API, order data"| PAY["Payment provider"]
+    APP -->|"Shipping address"| SHIP["Shipping partner"]
+    APP -->|"Notification email"| MAIL["SaaS email service"]
+    IDP["Identity provider"] -->|"Identity and authentication"| APP
+    CI["CI/CD service"] -->|"Artifacts and deployment"| APP
+    PAY -->|"Status webhook"| APP
     classDef org fill:#eaf2ff,stroke:#4776b8,color:#16365c
     classDef vendor fill:#fff4e5,stroke:#b7791f,color:#553300
     class U,APP org
     class PAY,SHIP,MAIL,IDP,CI vendor
 ```
 
-Trong triển khai thực tế, mỗi mũi tên cần có chủ sở hữu, giao thức, dữ liệu, danh tính, quyền và kiểm soát tương ứng. Đừng giả định rằng một kết nối chỉ truyền dữ liệu theo một chiều: webhook, callback hoặc đồng bộ hai chiều có thể tạo đường vào bổ sung.
+In actual implementation, every arrow needs its corresponding owner, protocol, data, identity, permissions, and controls. Do not assume a connection only transmits data one way: webhooks, callbacks, or two-way sync can create additional entry paths.
 
-### Ví dụ: webhook từ nhà cung cấp thanh toán
+### Example: webhook from a payment provider
 
-Ứng dụng gửi yêu cầu tạo giao dịch tới cổng thanh toán. Sau đó, nhà cung cấp gọi webhook để thông báo giao dịch hoàn tất. Ranh giới nằm ở cả yêu cầu gửi đi và callback gửi về.
+The application sends a request to create a transaction at the payment gateway. Later, the provider calls a webhook to report completion. Boundaries lie on both the outbound request and the inbound callback.
 
-Những câu hỏi cần xác minh gồm:
+Questions to verify include:
 
-- Ứng dụng xác minh chứng thư hoặc danh tính của dịch vụ đích như thế nào?
-- Webhook được xác thực bằng chữ ký hoặc cơ chế phù hợp nào?
-- Ứng dụng có kiểm tra thời điểm, mã giao dịch và tính duy nhất để hạn chế phát lại hoặc xử lý lặp không?
-- Dữ liệu callback có được kiểm tra cấu trúc và đối chiếu với giao dịch đã tạo không?
-- Webhook chỉ có thể cập nhật trạng thái thanh toán hay còn có quyền thực hiện thao tác khác?
-- Secrets dùng để xác minh webhook được lưu, xoay vòng và thu hồi ra sao?
-- Log có đủ thông tin để điều tra mà không ghi lộ dữ liệu thanh toán hoặc secrets không?
+- How does the application verify the target service's certificate or identity?
+- Which signature or appropriate mechanism authenticates the webhook?
+- Does the application check timestamp, transaction ID, and uniqueness to curb replay or duplicate processing?
+- Is callback payload structure validated and reconciled against the created transaction?
+- Can the webhook only update payment status, or does it hold rights to perform other actions?
+- How are secrets used to verify webhooks stored, rotated, and revoked?
+- Do logs retain enough details to investigate without exposing payment data or secrets?
 
-Nếu callback được xử lý với quyền rộng, dữ liệu từ bên ngoài có thể tác động tới nhiều thành phần hơn chức năng thanh toán. Thu hẹp quyền của bộ xử lý, giới hạn dữ liệu và tách luồng xử lý giúp giới hạn tác động khi ranh giới bị lạm dụng.
+If callbacks run with broad permissions, external data can impact more components than the payment function. Narrowing handler permissions, constraining data, and isolating processing flows limits impact if the boundary is abused.
 
-## 5. Đánh giá rủi ro và ưu tiên kiểm soát
+## 5. Assessing risk and prioritizing controls
 
-Mức độ quan trọng của một ranh giới phụ thuộc vào khả năng tiếp cận, dữ liệu, quyền, mức kết nối và khả năng phát hiện hoặc cô lập. Có thể dùng các yếu tố sau để đánh giá:
+The criticality of a boundary depends on reachability, data, permissions, connectivity level, and ability to detect or contain. Use the following factors to assess:
 
-| Yếu tố | Dấu hiệu cần chú ý |
+| Factor | Indicators to watch |
 |---|---|
-| Mức phơi bày | Kết nối công khai, webhook nhận từ Internet, VPN liên tổ chức hoặc cổng hỗ trợ từ xa |
-| Độ nhạy dữ liệu | Dữ liệu cá nhân, bí mật kinh doanh, thông tin xác thực hoặc dữ liệu tài chính được chia sẻ |
-| Mức đặc quyền | Nhà cung cấp có thể quản trị tenant, truy cập dữ liệu rộng hoặc triển khai mã |
-| Mức phụ thuộc | Dịch vụ là thành phần thiết yếu, có nhiều hệ thống phụ thuộc hoặc có bên thứ tư chưa rõ |
-| Khả năng kiểm soát | Thiếu MFA, phân quyền chi tiết, xác minh chữ ký, giới hạn mạng hoặc log |
-| Khả năng phục hồi | Khó thu hồi quyền, chuyển nhà cung cấp, khôi phục dữ liệu hoặc duy trì hoạt động khi dịch vụ ngừng |
-| Tính minh bạch | Không rõ vị trí xử lý dữ liệu, lịch sử thay đổi, trách nhiệm hoặc quy trình thông báo sự cố |
+| Exposure | Public connections, Internet-facing webhooks, cross-org VPNs, or remote support portals |
+| Data sensitivity | Shared personal data, trade secrets, credentials, or financial data |
+| Privilege level | Vendor can administer tenants, access broad data, or deploy code |
+| Dependency level | Service is essential, relied upon by many systems, or involves unclear fourth parties |
+| Controllability | Missing MFA, granular authorization, signature verification, network limits, or logs |
+| Resilience | Difficult to revoke access, switch vendors, restore data, or sustain operations during outages |
+| Transparency | Unclear data processing location, change history, accountability, or incident notice workflow |
 
-Không nên chỉ dựa vào chứng nhận hoặc bảng câu hỏi do nhà cung cấp cung cấp. Chúng là nguồn bằng chứng hữu ích nhưng cần đối chiếu với phạm vi dịch vụ thực tế, cấu hình tích hợp và yêu cầu của tổ chức. Một chứng nhận ở cấp công ty không tự động chứng minh rằng tenant của tổ chức đã được cấu hình đúng.
+Do not rely solely on vendor-provided certifications or questionnaires. They are useful evidence sources but must be reconciled against actual service scope, integration configuration, and organizational requirements. A company-wide certification does not automatically prove the organization's tenant is configured securely.
 
-Ví dụ, có thể ưu tiên xử lý như sau:
+For example, remediation can be prioritized as follows:
 
-| Tình huống | Vì sao cần ưu tiên | Hướng xử lý |
+| Scenario | Why prioritize | Remediation direction |
 |---|---|---|
-| Công cụ hỗ trợ bên ngoài có quyền quản trị production thường trực | Quyền cao và có đường truy cập trực tiếp tới hệ thống trọng yếu | Chuyển sang truy cập theo yêu cầu, MFA, phê duyệt, thời hạn ngắn và ghi log phiên |
-| SaaS có quyền OAuth đọc toàn bộ thư và tệp dù chỉ cần gửi thông báo | Phạm vi dữ liệu và quyền vượt quá mục đích | Thu hẹp scope, loại bỏ quyền không dùng, rà soát token và dữ liệu đã đồng bộ |
-| Webhook đối tác không xác minh chữ ký | Nguồn dữ liệu không được xác thực đáng tin cậy | Xác minh nguồn, chữ ký và tính mới của sự kiện; kiểm tra dữ liệu và giới hạn chức năng |
-| Pipeline phụ thuộc package không ghim phiên bản hoặc nguồn | Thành phần bên ngoài có thể thay đổi mà không được kiểm soát | Ghim phiên bản, kiểm tra nguồn và tính toàn vẹn, rà soát dependency và xác minh artifact |
-| Nhà cung cấp phụ thuộc bên thứ tư chưa được làm rõ | Có thể tồn tại thêm nơi xử lý dữ liệu hoặc điểm truy cập | Yêu cầu làm rõ chuỗi phụ thuộc, phạm vi dữ liệu và trách nhiệm liên quan |
+| External support tool holds standing production admin rights | High privileges with direct path to critical systems | Switch to on-demand access, MFA, approvals, short lifetimes, and session logging |
+| SaaS holds OAuth permission to read all mail and files when only sending notifications | Data and permission scope exceeds purpose | Narrow scopes, remove unused rights, review tokens and already-synced data |
+| Partner webhook lacks signature verification | Data origin is not reliably authenticated | Verify origin, signatures, and event freshness; validate input and constrain actions |
+| Pipeline depends on unpinned package versions or sources | External components can change uncontrollably | Pin versions, verify source and integrity, audit dependencies, and verify artifacts |
+| Vendor relies on unclarified fourth parties | Additional data processing locations or access points may exist | Require clarification on dependency chain, data scope, and related responsibilities |
 
-Việc đánh giá nên ghi rõ bằng chứng và độ tin cậy của kết luận. Nếu chưa biết nhà cung cấp lưu dữ liệu ở đâu hoặc có bên thứ tư nào tham gia, hãy ghi nhận đó là khoảng trống thông tin và xác định người chịu trách nhiệm làm rõ.
+Assessments should explicitly state evidence and conclusion confidence. If it is unknown where a vendor stores data or which fourth parties participate, record that as an information gap and assign an owner to clarify.
 
-## 6. Kiểm soát ranh giới bên thứ ba
+## 6. Third-party boundary controls
 
-Các kiểm soát nên được áp dụng theo mục đích và khả năng của từng tích hợp:
+Apply controls matched to each integration's purpose and capabilities:
 
-### Danh tính và quyền truy cập
+### Identity and access
 
-- Dùng tài khoản hoặc workload identity riêng cho từng tích hợp; tránh chia sẻ tài khoản giữa nhiều nhà cung cấp.
-- Bật MFA cho truy cập tương tác và đặc quyền khi dịch vụ hỗ trợ.
-- Cấp quyền tối thiểu, giới hạn theo tài nguyên và hành động, tách quyền đọc với quyền ghi.
-- Dùng token có thời hạn và scope giới hạn; ưu tiên cơ chế cấp quyền ngắn hạn khi khả thi.
-- Rà soát người dùng, nhóm, ứng dụng OAuth, service account và khóa theo lịch.
-- Thu hồi ngay quyền, token và chứng thư khi quan hệ hoặc nhu cầu truy cập kết thúc.
+- Use dedicated accounts or workload identities per integration; avoid sharing accounts across vendors.
+- Enable MFA for interactive and privileged access where supported.
+- Grant least privilege scoped by resource and action, separating read from write permissions.
+- Use expiring tokens with restricted scopes; prefer short-lived credentials when feasible.
+- Review users, groups, OAuth apps, service accounts, and keys on schedule.
+- Immediately revoke permissions, tokens, and certificates when the relationship or access need ends.
 
-### Mạng và kết nối
+### Networking and connectivity
 
-- Chỉ cho phép nguồn, đích, cổng và giao thức cần thiết.
-- Tách kết nối của nhà cung cấp khỏi vùng quản trị hoặc dữ liệu nhạy cảm khi có thể.
-- Dùng kênh mã hóa và xác thực đầu cuối phù hợp; xác minh danh tính máy chủ hoặc hai phía theo yêu cầu.
-- Tránh kết nối mạng rộng chỉ vì một tích hợp cần truy cập một dịch vụ cụ thể.
-- Theo dõi thay đổi địa chỉ, chứng thư, endpoint và cấu hình kết nối.
+- Allow only necessary sources, destinations, ports, and protocols.
+- Isolate vendor connections from administrative or sensitive data zones where possible.
+- Use encrypted channels and appropriate end-to-end authentication; verify server or mutual identity as required.
+- Avoid broad network connectivity merely because an integration needs one specific service.
+- Monitor changes to addresses, certificates, endpoints, and connection configurations.
 
-### Dữ liệu và API
+### Data and APIs
 
-- Chỉ gửi trường dữ liệu cần thiết cho mục đích đã phê duyệt.
-- Xác thực cấu trúc, kích thước, định dạng và nguồn của dữ liệu nhận vào.
-- Xác minh chữ ký hoặc cơ chế xác thực của webhook; xử lý sự kiện lặp và phát lại an toàn.
-- Giới hạn tốc độ, số lượng và phạm vi thao tác của API.
-- Quy định thời hạn lưu giữ, vị trí xử lý, sao lưu và xóa dữ liệu.
-- Không ghi token, khóa, mật khẩu hoặc dữ liệu nhạy cảm không cần thiết vào log.
+- Send only data fields needed for the approved purpose.
+- Validate structure, size, format, and origin of inbound data.
+- Verify webhook signatures or authentication mechanisms; handle duplicate and replayed events safely.
+- Limit API rate, volume, and operation scope.
+- Define retention periods, processing locations, backups, and data deletion.
+- Avoid logging tokens, keys, passwords, or unnecessary sensitive data.
 
-### Phần mềm và chuỗi cung ứng
+### Software and supply chain
 
-- Kiểm soát nguồn package, dependency, container image và plugin được sử dụng.
-- Ghim phiên bản phù hợp, rà soát lỗ hổng và cập nhật theo quy trình.
-- Xác minh chữ ký, checksum, provenance hoặc bằng chứng nguồn gốc artifact khi có hỗ trợ.
-- Giới hạn quyền của runner và pipeline; không để mã hoặc dependency không tin cậy truy cập secrets triển khai.
-- Duy trì danh mục thành phần phần mềm và theo dõi thông báo ảnh hưởng từ nhà cung cấp.
+- Control sources for packages, dependencies, container images, and plugins.
+- Pin versions appropriately, scan for vulnerabilities, and update via controlled workflows.
+- Verify artifact signatures, checksums, provenance, or origin attestations when supported.
+- Restrict runner and pipeline permissions; keep untrusted code or dependencies away from deployment secrets.
+- Maintain software component inventories and monitor vendor security advisories.
 
-### Giám sát và ứng phó
+### Monitoring and response
 
-- Thu thập log xác thực, cấp quyền, thay đổi cấu hình, truy cập dữ liệu và thao tác quản trị liên quan.
-- Gắn hoạt động với nhà cung cấp, danh tính, tích hợp và chủ sở hữu cụ thể.
-- Đặt cảnh báo cho quyền mới, token bất thường, truy cập ngoài lịch hoặc thay đổi endpoint.
-- Thống nhất kênh liên hệ, thời hạn thông báo, cách bảo toàn bằng chứng và trách nhiệm phối hợp khi xảy ra sự cố.
-- Chuẩn bị khả năng vô hiệu hóa tích hợp, thu hồi thông tin xác thực hoặc chuyển sang phương án dự phòng.
+- Collect authentication, privilege grant, config change, data access, and relevant admin logs.
+- Tie activities to specific vendors, identities, integrations, and owners.
+- Alert on new permissions, anomalous tokens, off-schedule access, or endpoint changes.
+- Agree on contact channels, notification SLAs, evidence preservation, and joint response duties for incidents.
+- Prepare capabilities to disable the integration, revoke credentials, or fail over to fallback plans.
 
-## 7. Quản lý vòng đời nhà cung cấp và tích hợp
+## 7. Vendor and integration lifecycle management
 
-Ranh giới bên thứ ba cần được kiểm soát từ lúc đề xuất sử dụng đến khi chấm dứt. Quy trình nên gắn với thay đổi kỹ thuật và trách nhiệm nghiệp vụ.
+Third-party boundaries must be governed from initial proposal through termination. Tie workflows to technical changes and business accountability.
 
-| Giai đoạn | Việc cần thực hiện | Bằng chứng cần lưu |
+| Stage | Required actions | Evidence to retain |
 |---|---|---|
-| Trước khi sử dụng | Xác định mục đích, dữ liệu, quyền, phụ thuộc, yêu cầu pháp lý và mức quan trọng | Đánh giá nhà cung cấp, phê duyệt nghiệp vụ và bảo mật |
-| Thiết kế tích hợp | Xác định luồng dữ liệu, ranh giới, danh tính, quyền và kiểm soát | Sơ đồ luồng, cấu hình dự kiến, ma trận trách nhiệm |
-| Kích hoạt | Cấu hình tenant, secrets, mạng, scope và log; kiểm tra bằng tài khoản thử phù hợp | Biên bản kiểm tra, danh sách quyền, chủ sở hữu |
-| Vận hành | Theo dõi truy cập, thay đổi dịch vụ, sự cố và quyền; rà soát định kỳ | Nhật ký, cảnh báo, đánh giá lại và ngoại lệ |
-| Thay đổi | Đánh giá lại khi thêm dữ liệu, quyền, endpoint, bên thứ tư hoặc môi trường | Hồ sơ thay đổi và kết quả phê duyệt |
-| Chấm dứt | Thu hồi tài khoản, token, khóa, VPN, quyền OAuth; xử lý dữ liệu và bản sao | Xác nhận thu hồi, xác nhận xóa hoặc phương án lưu trữ hợp lệ |
+| Before onboarding | Define purpose, data, permissions, dependencies, legal rules, and criticality | Vendor assessment, business and security approvals |
+| Integration design | Define data flows, boundaries, identities, permissions, and controls | Flow diagrams, planned config, responsibility matrix |
+| Activation | Configure tenant, secrets, network, scopes, and logs; test with suitable test accounts | Test records, permission lists, owners |
+| Operations | Monitor access, service changes, incidents, and permissions; periodic reviews | Logs, alerts, re-evaluations, and exceptions |
+| Changes | Reassess when adding data, permissions, endpoints, fourth parties, or environments | Change records and approval outcomes |
+| Termination | Revoke accounts, tokens, keys, VPNs, OAuth grants; handle data and copies | Revocation confirmation, deletion confirmation, or valid archival plan |
 
-Chấm dứt hợp đồng không tự động đóng mọi đường truy cập. Token có thể còn hiệu lực, tài khoản nhà thầu có thể chưa bị khóa, webhook vẫn có thể gọi endpoint, và dữ liệu có thể còn trong bản sao lưu. Vì vậy, cần có danh sách kỹ thuật để kiểm tra và xác nhận từng loại kết nối đã được xử lý.
+Terminating a contract does not automatically close every access path. Tokens may remain valid, contractor accounts may stay unlocked, webhooks may still call endpoints, and data may linger in backups. Maintain a technical checklist to verify each connection type has been closed.
 
-## 8. Theo dõi thay đổi và kiểm thử có phạm vi
+## 8. Tracking changes and scoped testing
 
-Ranh giới bên thứ ba có thể thay đổi khi nhà cung cấp cập nhật API, chuyển vùng xử lý dữ liệu, thay đổi chứng thư, bổ sung bên thứ tư hoặc điều chỉnh quyền mặc định. Tổ chức cần có cách phát hiện và đánh giá những thay đổi đó.
+Third-party boundaries can shift when vendors update APIs, migrate data processing regions, rotate certificates, add fourth parties, or alter default permissions. Organizations need ways to detect and evaluate those changes.
 
-Nên theo dõi:
+Monitor:
 
-- Nhà cung cấp, dịch vụ, tenant, endpoint và chủ sở hữu mới.
-- Thay đổi scope OAuth, role IAM, tài khoản dịch vụ, khóa và chứng thư.
-- Thay đổi luồng dữ liệu, loại dữ liệu, vị trí xử lý hoặc thời hạn lưu giữ.
-- Thay đổi kết nối mạng, webhook, package registry và pipeline.
-- Thông báo sự cố, lỗ hổng, ngừng dịch vụ và thay đổi trong chuỗi phụ thuộc.
-- Ngoại lệ bảo mật, quyền truy cập quá hạn và tích hợp không còn chủ sở hữu.
+- New vendors, services, tenants, endpoints, and owners.
+- Changes to OAuth scopes, IAM roles, service accounts, keys, and certificates.
+- Changes to data flows, data types, processing locations, or retention periods.
+- Changes to network links, webhooks, package registries, and pipelines.
+- Incident notices, vulnerabilities, service outages, and dependency-chain updates.
+- Security exceptions, overdue access grants, and unowned integrations.
 
-Kiểm thử cần nằm trong phạm vi được tổ chức và bên liên quan cho phép. Xác minh cấu hình tenant, kiểm tra quyền tích hợp, thử webhook trong môi trường phù hợp hoặc đánh giá khả năng thu hồi token là những cách kiểm tra có thể lên kế hoạch rõ ràng. Không tự ý quét, khai thác hoặc thử xâm nhập hạ tầng của nhà cung cấp hay khách hàng khác khi chưa có ủy quyền và phạm vi cụ thể.
+Testing must stay within scope authorized by the organization and relevant parties. Verifying tenant configuration, checking integration permissions, testing webhooks in appropriate environments, or evaluating token revocation are clearly plannable checks. Do not scan, exploit, or penetration test vendor infrastructure or other customers without explicit authorization and scope.
 
-Sau kiểm thử, ghi lại mục tiêu, môi trường, thời điểm, phương pháp, kết quả, bằng chứng và hành động khắc phục. Nếu một kiểm soát phụ thuộc vào nhà cung cấp và tổ chức không thể tự xác minh, hãy ghi rõ bằng chứng nhận được, giới hạn của nó và trách nhiệm theo dõi tiếp.
+After testing, record targets, environment, timestamp, methodology, results, evidence, and remediation actions. If a control depends on a vendor and cannot be independently verified, explicitly document the evidence received, its limitations, and ongoing tracking accountability.
 
-## 9. Ví dụ thực tế: tích hợp dịch vụ phân tích SaaS
+## 9. Practical example: integrating a SaaS analytics service
 
-Một ứng dụng web muốn gửi sự kiện sử dụng tới dịch vụ phân tích SaaS. Nhóm phát triển tạo một tích hợp để gửi mã người dùng, tên trang và một số thuộc tính sự kiện. Dịch vụ SaaS yêu cầu quyền đọc hồ sơ người dùng để bổ sung thông tin.
+A web application wants to send usage events to a SaaS analytics service. The engineering team builds an integration sending user IDs, page names, and several event attributes. The SaaS service requests permission to read user profiles to enrich information.
 
-Khi rà soát ranh giới, nhóm nhận thấy mục tiêu chỉ cần thống kê hành vi tổng hợp nhưng scope được yêu cầu cho phép đọc nhiều trường hồ sơ. Đây là dấu hiệu quyền vượt quá mục đích. Nhóm lập bản đồ:
+Upon reviewing the boundary, the team finds the goal only requires aggregate behavioral metrics while the requested scope allows reading numerous profile fields. This signals excessive permissions relative to purpose. The team maps it out:
 
-| Thành phần | Dữ liệu hoặc quyền | Câu hỏi kiểm soát |
+| Component | Data or permission | Control question |
 |---|---|---|
-| Ứng dụng web | Sự kiện sử dụng và mã định danh | Có thể loại bỏ hoặc giả danh hóa định danh trực tiếp không? |
-| SDK phân tích | Thu thập và gửi sự kiện | Có gửi dữ liệu nhạy cảm vô tình qua thuộc tính sự kiện không? |
-| Tenant SaaS | Nhận và lưu sự kiện | Ai có quyền quản trị, dữ liệu lưu ở đâu và bao lâu? |
-| OAuth integration | Scope đọc hồ sơ | Có thể bỏ scope không cần thiết và dùng token giới hạn hơn không? |
-| Nhà cung cấp phụ trợ | Hạ tầng và dịch vụ xử lý của SaaS | Có thông tin về bên thứ tư và cách họ xử lý dữ liệu không? |
+| Web application | Usage events and identifiers | Can direct identifiers be stripped or pseudonymized? |
+| Analytics SDK | Collects and sends events | Could sensitive data accidentally leak through event attributes? |
+| SaaS tenant | Receives and stores events | Who holds admin rights, where is data stored, and for how long? |
+| OAuth integration | Profile read scope | Can unnecessary scopes be dropped and narrower tokens used? |
+| Supporting providers | SaaS infrastructure and processing services | Is information available on fourth parties and how they handle data? |
 
-Nhóm sau đó thu hẹp dữ liệu gửi, bỏ scope đọc hồ sơ, giới hạn quyền quản trị tenant, thiết lập thời hạn lưu dữ liệu, bật log truy cập và ghi nhận đầu mối thông báo sự cố. Nhóm kiểm tra lại rằng báo cáo phân tích vẫn đáp ứng mục đích nghiệp vụ. Danh mục tích hợp được cập nhật với chủ sở hữu, dữ liệu, quyền và ngày rà soát tiếp theo.
+The team then narrows the transmitted payload, removes the profile read scope, restricts tenant admin rights, sets a data retention limit, enables access logs, and records incident notification contacts. They verify that analytics reports still meet business goals. The integration catalog is updated with owner, data, permissions, and next review date.
 
-Ví dụ này cho thấy ranh giới bên thứ ba cần được đánh giá theo cấu hình tích hợp thực tế. Chỉ ghi “đã dùng nhà cung cấp SaaS được phê duyệt” sẽ bỏ sót dữ liệu, quyền và đường tác động được tạo ra bởi chính cấu hình của tổ chức.
+This example demonstrates that third-party boundaries must be assessed against actual integration configuration. Recording only "uses an approved SaaS vendor" overlooks data, permissions, and impact paths created by the organization's own configuration.
 
-## 10. Danh sách tự kiểm tra
+## 10. Self-check list
 
-Trước khi coi một ranh giới bên thứ ba đã được quản lý, hãy kiểm tra:
+Before considering a third-party boundary managed, check:
 
-1. Đã xác định đúng nhà cung cấp, dịch vụ, tenant, chủ sở hữu và mục đích sử dụng chưa?
-2. Đã biết dữ liệu nào đi qua ranh giới, theo chiều nào và được lưu trong bao lâu chưa?
-3. Đã xác định danh tính, token, khóa, scope và quyền mà tích hợp sử dụng chưa?
-4. Đã làm rõ thành phần nào do tổ chức, nhà cung cấp và bên thứ tư chịu trách nhiệm chưa?
-5. Đã có kiểm soát cho xác thực, phân quyền, mạng, dữ liệu, logging và ứng phó chưa?
-6. Đã có quy trình rà soát thay đổi và thu hồi quyền khi kết thúc quan hệ chưa?
-7. Phạm vi kiểm thử đã được ủy quyền, ghi nhận và giới hạn rõ ràng chưa?
-8. Có bằng chứng đủ mới để xác nhận cấu hình hiện tại phù hợp với mục đích không?
+1. Are the exact vendor, service, tenant, owner, and intended purpose identified?
+2. Is it clear which data crosses the boundary, in which direction, and how long it is retained?
+3. Are the identities, tokens, keys, scopes, and permissions used by the integration identified?
+4. Is it clear which components are owned by the organization, the vendor, and fourth parties?
+5. Are controls in place for authentication, authorization, networking, data, logging, and response?
+6. Are processes in place to review changes and revoke access when the relationship ends?
+7. Is testing scope authorized, documented, and clearly bounded?
+8. Is there sufficiently fresh evidence confirming current configuration fits its purpose?
 
-Nếu chưa trả lời được, hãy ghi rõ khoảng trống, tác động tiềm tàng, người phụ trách và thời hạn xử lý. Bản đồ ranh giới bên thứ ba tốt phải cho thấy tổ chức đang phụ thuộc vào ai, tin cậy điều gì, đường nào nối tới tài sản quan trọng và cách giới hạn tác động khi một bên hoặc một tích hợp gặp sự cố.
+If any question remains unanswered, document the gap, potential impact, responsible owner, and remediation deadline. A strong third-party boundary map shows whom the organization depends on, what it trusts, which paths connect to critical assets, and how to limit blast radius if a party or integration fails.

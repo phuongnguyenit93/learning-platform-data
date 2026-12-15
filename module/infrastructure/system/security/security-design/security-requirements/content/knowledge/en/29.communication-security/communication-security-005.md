@@ -1,31 +1,31 @@
 # Message integrity
 
-## 1. Mục tiêu toàn vẹn thông điệp
+## 1. Message integrity objective
 
-**Message integrity** là thuộc tính cho phép bên nhận phát hiện thay đổi trái phép đối với dữ liệu thuộc phạm vi được bảo vệ, dựa trên cơ chế kiểm chứng và quan hệ tin cậy đã xác định.
+**Message integrity** is the property that enables a recipient to detect unauthorized modification to data within a protected scope, based on defined verification mechanisms and trust relationships.
 
-Trong chương **Communication security**, yêu cầu toàn vẹn cần trả lời nhiều hơn câu “message phải có hash”:
+In the **Communication security** chapter, integrity requirements must answer much more than "messages must have a hash":
 
-- Những byte, trường và metadata nào phải được bảo vệ?
-- Ai có quyền tạo bằng chứng và ai được xác minh?
-- Bằng chứng có còn hiệu lực khi qua proxy, queue hoặc lưu trữ trung gian không?
-- Bên nhận có sử dụng đúng dữ liệu đã được xác minh không?
-- Khi thiếu bằng chứng, khóa bị thu hồi hoặc xác minh lỗi, hệ thống làm gì?
-- Kiểm thử nào chứng minh sửa đổi không tạo tác động nghiệp vụ?
+- Which bytes, fields, and metadata must be protected?
+- Who is authorized to create evidence and who verifies it?
+- Does the evidence remain valid across proxies, queues, or intermediate storage?
+- Does the recipient actually use the exact verified data?
+- When evidence is missing, a key is revoked, or verification fails, what does the system do?
+- Which tests prove tampering produces no business effect?
 
-Toàn vẹn cần được phân biệt với bí mật dữ liệu, xác thực danh tính, phân quyền và chống phát lại. Các mục tiêu liên quan nhưng không tự thay thế nhau.
+Integrity must be distinguished from data confidentiality, identity authentication, authorization, and replay protection. These objectives are related, yet do not automatically replace one another.
 
-Sau bài học, người học có thể chuyển rủi ro sửa thông điệp thành yêu cầu đo được, chọn ranh giới bảo vệ, đặc tả dữ liệu được xác minh và liên kết với kiến trúc, logging, kiểm thử cùng phục hồi.
+After this lesson, learners can turn message-tampering risks into measurable requirements, choose protection boundaries, specify verified data, and link to architecture, logging, testing, and recovery.
 
-**Các schema, thuật toán và ngưỡng trong ví dụ là hồ sơ minh họa cần được đánh giá trước khi áp dụng.**
+**Schemas, algorithms, and thresholds in examples are illustrative profiles requiring evaluation before adoption.**
 
-## 2. Tình huống xuyên suốt và mô hình đe dọa
+## 2. Running scenario and threat model
 
-Một nền tảng quản lý hồ sơ có dịch vụ tiếp nhận yêu cầu cấp quyền và dịch vụ thực thi quyền. Thông điệp đi qua gateway, broker và worker trước khi một quyền đọc được tạo.
+A records-management platform has a service receiving access-grant requests and a service enforcing permissions. Messages traverse a gateway, broker, and worker before a read permission is created.
 
-Thông điệp mô tả tenant, người được cấp quyền, tài nguyên, vai trò và thời hạn. Tenant là ranh giới tổ chức; thay đổi tenant hoặc tài nguyên có thể dẫn tới truy cập dữ liệu ngoài phạm vi.
+The message describes the tenant, beneficiary, resource, role, and duration. Tenant is an organizational boundary; altering the tenant or resource can lead to out-of-scope data access.
 
-Ví dụ một nội dung hợp lệ:
+Example of valid content:
 
 ```json
 {
@@ -48,152 +48,152 @@ Ví dụ một nội dung hợp lệ:
 }
 ```
 
-Đây là nội dung minh họa trước khi được đóng gói và ký, không phải một thông điệp đã có bằng chứng mật mã.
+This is illustrative content before packaging and signing, not a message already carrying cryptographic evidence.
 
-| Tình huống | Hậu quả cần ngăn |
-| --- | --- |
-| Đổi READER thành một vai trò mạnh hơn | Cấp quyền vượt ý định được phê duyệt |
-| Đổi người nhận, tài nguyên hoặc tenant | Tác động lên đối tượng không được phép |
-| Sửa thời hạn hoặc phiên bản | Gia hạn quyền hoặc dùng quyết định cũ |
-| Thay audience hoặc đưa message thử nghiệm sang sản xuất | Dùng bằng chứng ngoài ngữ cảnh |
-| Sửa header định tuyến nhưng giữ body | Bên nhận áp dụng ngữ cảnh khác dữ liệu được bảo vệ |
-| Middleware parse rồi serialize lại | Mất bằng chứng hoặc xác minh trên dữ liệu khác dữ liệu thực thi |
-| Broker lưu thông điệp nhưng người có quyền quản trị sửa nội dung | Bảo vệ từng kết nối không còn đủ |
-| Dùng khóa của một issuer khác | Chữ ký đúng về toán học nhưng sai nguồn có thẩm quyền |
-| Gửi lại nguyên message đã có chữ ký | Toàn vẹn còn đúng nhưng tác động có thể bị lặp |
+| Scenario | Consequence to prevent |
+|---|---|
+| Changing `READER` to a stronger role | Granting privileges exceeding approved intent |
+| Changing beneficiary, resource, or tenant | Acting on an unauthorized target |
+| Modifying duration or version | Extending permissions or reusing a stale decision |
+| Changing audience or sending test message to production | Using evidence outside its context |
+| Altering routing header while keeping body | Recipient applies a different context than the protected data |
+| Middleware parses and re-serializes | Losing evidence or verifying data different from what is executed |
+| Broker stores message and admin modifies content | Connection-level protection alone is no longer sufficient |
+| Using another issuer's key | Mathematically valid signature yet wrong authoritative source |
+| Resending the exact signed message | Integrity remains valid, yet effects may be duplicated |
 
-### Chuỗi truy vết mẫu
+### Sample traceability chain
 
-| Thành phần | Ví dụ |
-| --- | --- |
-| Rủi ro | Vai trò bị thay trên đường từ dịch vụ phê duyệt tới worker |
-| Mục tiêu | Worker chỉ thực thi đúng nội dung do issuer được phép phát hành |
-| Yêu cầu | Các trường quyết định quyền nằm trong payload được xác minh; thiếu hoặc sai bằng chứng phải bị chặn |
-| Thiết kế | Hồ sơ thông điệp có chữ ký, trust store theo issuer và cổng xác minh trước tác động |
-| Bằng chứng | Sửa từng trường quan trọng và kiểm tra không tạo quyền, outbox hoặc tác động bên ngoài |
+| Element | Example |
+|---|---|
+| Risk | Role is altered on the path from approval service to worker |
+| Objective | Worker executes only exact content issued by an authorized issuer |
+| Requirement | Permission-deciding fields lie within verified payload; missing or invalid evidence is blocked |
+| Design | Signed message profile, per-issuer trust store, and pre-effect verification gate |
+| Evidence | Tamper each critical field and verify no permission, outbox, or external effect is created |
 
-## 3. Những cơ chế khác nhau bảo vệ điều gì?
+## 3. What do different mechanisms protect?
 
-| Cơ chế | Điều hỗ trợ | Giới hạn cần hiểu |
-| --- | --- | --- |
-| Checksum như CRC | Phát hiện một số lỗi truyền hoặc lưu trữ vô ý | Không tạo bằng chứng chống người có thể sửa dữ liệu và tính lại checksum |
-| Hash mật mã không khóa | Đối chiếu nội dung với một digest đáng tin cậy | Digest gửi cùng dữ liệu qua cùng nguồn không được xác thực có thể bị thay cùng dữ liệu |
-| MAC hoặc HMAC | Toàn vẹn và xác thực trong nhóm giữ secret chung | Bên có secret xác minh thường cũng có khả năng tạo MAC |
-| Chữ ký số | Xác minh bằng public key tương ứng với private key tạo chữ ký | Phải xác lập khóa, nguồn và quyền sử dụng đúng; không tự chứng minh quyền nghiệp vụ |
-| Mã hóa có xác thực, như AEAD | Bí mật và toàn vẹn trong phạm vi giao thức đã chọn | Phải xử lý khóa, nonce và dữ liệu liên kết đúng theo giao thức |
-| TLS | Bảo vệ dữ liệu trên một kết nối giữa các đầu cuối TLS | Không tự giữ bằng chứng ứng dụng sau khi kết thúc kết nối hoặc qua thành phần trung gian |
+| Mechanism | What it helps with | Limitations to understand |
+|---|---|---|
+| Checksums like CRC | Detecting certain accidental transmission or storage errors | Provides no evidence against someone who can modify data and recompute the checksum |
+| Unkeyed cryptographic hash | Comparing content against a trustworthy digest | A digest sent with data from an unauthenticated source can be replaced together with the data |
+| MAC or HMAC | Integrity and authentication within a group holding a shared secret | A party holding the verification secret usually can also generate MACs |
+| Digital signature | Verification via public key matching the signing private key | Must properly establish keys, issuer, and usage authority; does not prove business permissions |
+| Authenticated encryption, such as AEAD | Confidentiality and integrity within the chosen protocol scope | Must handle keys, nonces, and associated data correctly per protocol |
+| TLS | Protecting data on a connection between TLS endpoints | Does not preserve application evidence after connection termination or across intermediaries |
 
-### 3.1. Hash chỉ hữu ích khi digest có nguồn tin cậy
+### 3.1. A hash helps only when the digest has a trusted source
 
-Nếu người sửa message có thể thay cả body và trường sha256, việc tính lại hash vẫn cho kết quả khớp. Muốn dùng digest làm bằng chứng chống sửa đổi, digest cần được bảo vệ bằng chữ ký, MAC hoặc một nguồn đối chiếu có thẩm quyền.
+If a modifier can alter both the body and the `sha256` field, recomputing the hash still matches. To use a digest as anti-tampering evidence, protect the digest with a signature, MAC, or authoritative reference source.
 
-Content-Digest của HTTP mô tả digest nội dung; riêng digest không cung cấp toàn bộ bảo vệ nguồn gốc hoặc mọi thành phần của message. RFC 9530 phân biệt digest nội dung với bảo vệ đầu cuối và việc dùng digest trong chữ ký. [Nguồn: RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530.html).
+HTTP `Content-Digest` describes a content digest; a digest alone does not provide full origin protection or protect all message components. RFC 9530 distinguishes content digests from end-to-end protection and using digests inside signatures. [Source: RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530.html).
 
-### 3.2. Chữ ký không làm nội dung trở nên bí mật
+### 3.2. Signatures do not make content confidential
 
-Một thông điệp được ký vẫn có thể đọc được bởi người nhìn thấy payload. Mã hóa Base64 hoặc Base64url cũng không tạo tính bí mật.
+A signed message remains readable by anyone inspecting the payload. Base64 or Base64url encoding also provides no confidentiality.
 
-Nếu dữ liệu nhạy cảm, phải có yêu cầu bảo mật kênh, lưu trữ và quyền truy cập. Khi cần mã hóa ở cấp ứng dụng, dùng giao thức đã được chọn thay vì tự ghép mã hóa và hash.
+If data is sensitive, specify channel, storage, and access-control confidentiality requirements. When application-level encryption is needed, use a selected protocol rather than ad-hoc combining of encryption and hashing.
 
-### 3.3. Khóa đúng khác với quyền đúng
+### 3.3. Valid key differs from valid authority
 
-Chữ ký có thể chứng minh một khóa đã tạo bằng chứng trên dữ liệu, theo giả định khóa chưa bị chiếm. Nó không tự chứng minh:
+A signature proves a key generated evidence over data, assuming the key is uncompromised. It does not automatically prove:
 
-- Issuer được phép cấp mọi vai trò.
-- Issuer được phép đại diện cho mọi tenant.
-- Người dùng trong payload vẫn còn quyền.
-- Quyết định nghiệp vụ còn hợp lệ ở trạng thái hiện tại.
-- Một cá nhân cụ thể đã trực tiếp phê duyệt.
+- The issuer is authorized to grant every role.
+- The issuer is authorized to represent every tenant.
+- The user in the payload still holds permissions.
+- The business decision remains valid in the current state.
+- A specific individual directly approved it.
 
-Cần quan hệ tin cậy và kiểm tra nghiệp vụ riêng. Không dùng câu “có chữ ký nên tin mọi trường” thay cho việc kiểm tra ngữ nghĩa.
+Separate trust relationships and business checks are required. Never replace semantic validation with "it has a signature, so trust every field".
 
-## 4. Chọn ranh giới bảo vệ
+## 4. Choosing protection boundaries
 
-### 4.1. Bảo vệ từng chặng
+### 4.1. Hop-by-hop protection
 
-Ví dụ đường truyền:
+Example path:
 
 ```text
 Producer --TLS--> Gateway --TLS--> Broker --TLS--> Consumer
 ```
 
-Mỗi kết nối có thể được bảo vệ nhưng nội dung vẫn được giải mã tại từng đầu cuối. Gateway hoặc broker có quyền sửa thông điệp nếu kiến trúc không có bằng chứng được consumer kiểm tra.
+Each connection can be protected, yet content is decrypted at each endpoint. Gateways or brokers have the ability to alter messages unless the architecture includes evidence verified by the consumer.
 
-mTLS có thể xác thực dịch vụ đang kết nối với broker, nhưng không tự chứng minh ai đã tạo payload nhiều giờ trước hoặc liệu payload đã bị đổi sau khi tiếp nhận.
+mTLS can authenticate the service connecting to the broker, but does not prove who created the payload hours earlier or whether the payload was altered after ingestion.
 
-Nếu rủi ro chỉ nằm trong phạm vi kết nối và mọi trung gian thuộc ranh giới tin cậy đã chấp nhận, có thể chọn bảo vệ theo chặng. Quyết định cần được ghi rõ; không mặc định mọi hệ thống đều phải ký ở cấp ứng dụng.
+If risk is confined to connections and all intermediaries lie within an accepted trust boundary, hop-by-hop protection may be chosen. Document that decision explicitly; do not assume every system requires application-layer signing.
 
-### 4.2. Bảo vệ từ producer đến consumer
+### 4.2. Producer-to-consumer protection
 
-Khi cần phát hiện thay đổi qua lưu trữ hoặc nhiều trung gian, producer tạo bằng chứng trên nội dung và consumer xác minh trước sử dụng. Broker vận chuyển thông điệp nhưng không được tự tạo lại bằng chứng dưới danh tính producer.
+When tampering across storage or multiple intermediaries must be detected, the producer creates evidence over content and the consumer verifies it before use. The broker transports the message and must not be able to re-create evidence under the producer's identity.
 
-TLS vẫn cần cho bí mật dữ liệu và bảo vệ kết nối. Chữ ký cấp thông điệp không phải lý do bỏ xác thực endpoint hoặc bỏ kiểm tra chứng thư trên đường truyền.
+TLS remains necessary for confidentiality and connection protection. Message-level signatures are no reason to skip endpoint authentication or certificate verification in transit.
 
-### 4.3. Trung gian có quyền biến đổi
+### 4.3. Intermediaries authorized to transform
 
-Một số hệ thống thật sự cần chuyển schema hoặc tổng hợp message. Có hai lựa chọn cần đặc tả:
+Some systems genuinely need schema transformation or message aggregation. Specify one of two options:
 
-- Giữ nguyên thông điệp gốc và bằng chứng, thêm envelope trung gian riêng.
-- Xác minh đầu vào, thực hiện biến đổi được phép và phát hành thông điệp mới bằng danh tính của thành phần biến đổi.
+- Preserve the original message and evidence intact, adding a separate intermediary envelope.
+- Verify the input, perform permitted transformation, and issue a new message under the transforming component's own identity.
 
-Trong lựa chọn thứ hai, consumer phải biết đang tin thành phần biến đổi, không còn nhận cùng một bằng chứng đầu cuối từ producer gốc cho nội dung mới.
+In the second option, consumers must know they are trusting the transforming component, no longer receiving original end-to-end producer evidence for the new content.
 
-Không cho phép một bridge tự ký lại mọi dữ liệu chưa xác minh rồi khiến nội dung đó có vẻ đáng tin. Chuỗi chuyển đổi cần lưu quan hệ nguồn và phiên bản phù hợp.
+Do not allow a bridge to blindly re-sign unverified data and make it appear trustworthy. Transformation chains must retain appropriate origin linkage and versioning.
 
-## 5. Phạm vi dữ liệu phải được bảo vệ
+## 5. Scope of data that must be protected
 
-### 5.1. Payload và ngữ cảnh đều quan trọng
+### 5.1. Both payload and context matter
 
-Chỉ bảo vệ role nhưng không bảo vệ tenant hoặc beneficiary vẫn cho phép thay đối tượng nhận quyền.
+Protecting only `role` without protecting `tenant` or `beneficiary` still allows swapping who receives the permission.
 
-Đối với ví dụ, phạm vi bắt buộc gồm:
+For the example, mandatory protected scope includes:
 
-- Loại message và phiên bản schema.
-- Issuer, audience và môi trường.
-- Tenant và hành động.
-- ID message, thời điểm phát hành và hết hạn.
-- Phiếu, vòng phê duyệt, phiên bản mong đợi.
-- Người nhận, tài nguyên, vai trò và thời hạn quyền.
+- Message type and schema version.
+- Issuer, audience, and environment.
+- Tenant and operation.
+- Message ID, issued time, and expiration time.
+- Request ID, approval cycle, expected version.
+- Beneficiary, resource, role, and permission duration.
 
-Nếu một trường ảnh hưởng đến phân quyền, tính phí, giới hạn, thứ tự hoặc lựa chọn đối tượng, cần xem nó có thuộc bằng chứng và được kiểm tra hay không.
+If a field affects authorization, billing, limits, ordering, or target selection, check whether it belongs in the evidence and is verified.
 
-Metadata chỉ dùng cho quan sát có thể nằm ngoài phạm vi, nhưng không được âm thầm dùng lại làm nguồn quyết định bảo mật.
+Metadata used solely for observability may stay outside scope, but must never silently become a security-decision input.
 
-### 5.2. Kiểm tra sự nhất quán với envelope
+### 5.2. Verify consistency with the envelope
 
-Queue name, routing key hoặc HTTP header có thể lặp lại tenant hay loại thao tác. Consumer phải dùng nguồn đã được xác minh và đối chiếu phần lặp theo chính sách.
+Queue names, routing keys, or HTTP headers may repeat tenant or operation type. Consumers must use verified sources and cross-check repeated values per policy.
 
-Ví dụ, body đã ký ghi tenant-12 nhưng header không được bảo vệ ghi tenant-87 thì không được chọn tenant-87 để thực thi. Có thể từ chối xung đột hoặc bỏ metadata ngoài phạm vi theo hợp đồng, nhưng không để hai tầng diễn giải khác nhau.
+For example, if the signed body says `tenant-12` while an unprotected header says `tenant-87`, never execute against `tenant-87`. Reject conflicts or ignore out-of-scope metadata per contract, never letting two layers interpret differently.
 
-### 5.3. HTTP message cần chọn đúng thành phần
+### 5.3. HTTP messages must select the right components
 
-Nếu dùng HTTP Message Signatures, hồ sơ phải quy định method, đích nhận, thành phần header và digest nội dung nào bắt buộc được bảo vệ.
+If using HTTP Message Signatures, the profile must specify which method, target, header components, and content digest are mandatorily protected.
 
-Ký một Content-Digest rồi không đối chiếu nó với body thực tế là chưa đủ. Tương tự, bảo vệ body mà không ràng buộc phương thức hoặc đích có thể cho phép dùng nội dung trong ngữ cảnh khác.
+Signing a `Content-Digest` without comparing it against the actual body is insufficient. Likewise, protecting the body without binding method or target may allow reusing content in a different context.
 
-RFC 9421 mô tả cơ chế bảo vệ các thành phần HTTP và yêu cầu ứng dụng chọn phạm vi thích hợp; tiêu chuẩn không tự chọn thay chính sách của hệ thống. [Nguồn: RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421.html).
+RFC 9421 describes protecting HTTP components and requires applications to choose appropriate scope; the standard does not choose system policy for you. [Source: RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421.html).
 
-### 5.4. Tham chiếu dữ liệu lớn
+### 5.4. References to large data
 
-Nếu message chỉ chứa tham chiếu tệp, chữ ký của message không tự bảo vệ byte tệp tại nơi khác.
+If a message contains only a file reference, signing the message does not protect file bytes stored elsewhere.
 
-Có thể bảo vệ manifest gồm ID, version bất biến, độ dài và digest của đối tượng. Consumer phải lấy đúng phiên bản được phép và kiểm chứng dữ liệu theo manifest trước sử dụng.
+Protect a manifest containing ID, immutable version, length, and object digest. Consumers must fetch the authorized version and verify data against the manifest before use.
 
-Không thay một URL được bảo vệ thành quyền tải tùy ý bằng tài khoản máy chủ. Quyền truy cập và nguồn dữ liệu vẫn cần được xác định.
+Do not turn a protected URL into arbitrary download capability under server privileges. Access rights and data origin must still be enforced.
 
-## 6. Byte được ký, chuẩn hóa và ngữ nghĩa
+## 6. Signed bytes, canonicalization, and semantics
 
-### 6.1. Ký đúng byte và giữ nguyên
+### 6.1. Sign exact bytes and preserve them
 
-Một cách tiếp cận là serialize payload một lần, ký đúng byte đó rồi vận chuyển như một phần không được thay đổi.
+One approach is to serialize the payload once, sign those exact bytes, and transport them unchanged.
 
-Ví dụ:
+For example:
 
 ```json
 {"role":"READER","durationSeconds":86400}
 ```
 
-và:
+and:
 
 ```json
 {
@@ -202,37 +202,37 @@ và:
 }
 ```
 
-có thể có cùng ý nghĩa ứng dụng nhưng khác byte. Với hồ sơ ký byte gốc, đổi cách serialize có thể làm xác minh thất bại và đó là hành vi dự kiến.
+may share the same application meaning yet differ in bytes. Under an exact-byte signing profile, changing serialization causes verification failure—which is expected behavior.
 
-Không xác minh bản A rồi dùng bản B đã được middleware biến đổi cho nghiệp vụ mà không có kiểm soát tương ứng.
+Never verify version A and then pass a middleware-transformed version B to business logic without corresponding controls.
 
-### 6.2. Chuẩn hóa phải là một giao thức rõ ràng
+### 6.2. Canonicalization must be an explicit protocol
 
-Nếu cần hai bên tạo cùng biểu diễn từ một object, phải chọn quy tắc chuẩn hóa có phiên bản, cùng miền dữ liệu và thư viện tương thích.
+If two parties must derive identical byte representations from an object, choose a versioned canonicalization specification with matching data domains and compatible libraries.
 
-JSON Canonicalization Scheme mô tả một cách tạo biểu diễn JSON có tính xác định trong miền dữ liệu của nó. Đây là một lựa chọn cần đánh giá, không phải bước tự động bắt buộc cho mọi message. [Nguồn: RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785.html).
+JSON Canonicalization Scheme specifies one deterministic JSON representation within its data domain. It is an option to evaluate, not an automatic mandatory step for every message. [Source: RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785.html).
 
-Không tự “xóa khoảng trắng và sắp xếp key” rồi xem đã có chuẩn hóa đầy đủ. Cần xét số, Unicode, escape, khóa trùng và miền dữ liệu.
+Do not merely "strip whitespace and sort keys" and assume full canonicalization. Consider numbers, Unicode, escaping, duplicate keys, and data domains.
 
-Chuẩn hóa mật mã cũng không thay thế quy tắc ngữ nghĩa. Một ID có phân biệt hoa thường không được tự đổi hoa thường chỉ để tiện ký.
+Cryptographic canonicalization also does not replace semantic rules. A case-sensitive ID must not be lowercased merely for signing convenience.
 
-### 6.3. Tránh hai parser hiểu khác nhau
+### 6.3. Avoid two parsers interpreting differently
 
-Payload chứa hai trường cùng tên hoặc số ngoài miền có thể được các thư viện diễn giải khác nhau. Yêu cầu cần từ chối dữ liệu mơ hồ theo schema.
+A payload with duplicate field names or out-of-domain numbers can be interpreted differently across libraries. Requirements must reject ambiguous data per schema.
 
-Bản object nghiệp vụ phải được tạo từ chính payload đã xác minh, bằng parser và quy tắc đã định nghĩa. Không để adapter xác minh một trường nhưng tầng nghiệp vụ lại chọn trường khác từ query, header hoặc body chưa được bảo vệ.
+Business objects must be built from the exact verified payload using defined parsers and rules. Never let an adapter verify one field while business logic reads another field from unprotected queries, headers, or bodies.
 
-Với dữ liệu có độ chính xác quan trọng, chọn kiểu và miền biểu diễn phù hợp. Không chuyển một giá trị lớn qua số thực rồi âm thầm thay đổi giá trị đã được cho phép.
+For precision-sensitive values, use appropriate types and representations. Never pass a large integer through a floating-point type and silently alter an authorized value.
 
-## 7. Hồ sơ JWS minh họa
+## 7. Illustrative JWS profile
 
-### 7.1. Đóng gói bằng giao thức có sẵn
+### 7.1. Packaging with an existing protocol
 
-JSON Web Signature (JWS) mô tả cách biểu diễn nội dung được bảo vệ bằng chữ ký số hoặc MAC. JWS không đồng nghĩa với việc mọi payload đều là JWT hoặc đều mang cùng ngữ nghĩa xác thực. [Nguồn: RFC 7515 — JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515.html).
+JSON Web Signature (JWS) describes representing content protected by digital signatures or MACs. JWS does not mean every payload is a JWT or carries identical authentication semantics. [Source: RFC 7515 — JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515.html).
 
-Trong ví dụ, chọn JWS Compact Serialization với payload được mang trực tiếp và giữ đúng byte. Hồ sơ không dùng detached payload, không hỗ trợ biến thể mở rộng ngoài danh mục.
+In the example, choose JWS Compact Serialization carrying the payload directly and preserving exact bytes. The profile disallows detached payloads and unsupported extensions outside the catalog.
 
-Protected header minh họa:
+Illustrative protected header:
 
 ```json
 {
@@ -242,195 +242,195 @@ Protected header minh họa:
 }
 ```
 
-Hệ thống yêu cầu các trường này nằm trong protected header theo hồ sơ ứng dụng. Giá trị trong header chưa đáng tin trước xác minh; chúng chỉ là dữ liệu có giới hạn để chọn cách kiểm tra đã được cấu hình.
+The system requires these fields in the protected header per application profile. Header values are untrusted prior to verification; they serve only as bounded hints to select configured verification rules.
 
-ES256 trong JOSE là ECDSA với P-256 và SHA-256. Đây là thuật toán được chọn cho ví dụ, không phải tuyên bố mọi hệ thống phải chọn nó. [Nguồn: RFC 7518, mục 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4).
+ES256 in JOSE is ECDSA with P-256 and SHA-256. This is the algorithm chosen for the example, not a claim every system must pick it. [Source: RFC 7518, Section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4).
 
-Không tự cài đặt thuật toán hoặc tự chuyển đổi định dạng chữ ký ngoài thư viện đã được chọn và kiểm thử.
+Never implement custom cryptographic algorithms or ad-hoc signature format conversions outside the selected and tested library.
 
-### 7.2. Allowlist thay cho quyết định từ input
+### 7.2. Allowlists instead of input-driven decisions
 
-Verifier phải có hồ sơ thuật toán và loại khóa được phép theo issuer, mục đích và phiên bản giao thức.
+Verifiers must enforce an allowlist of algorithms and key types per issuer, purpose, and protocol version.
 
-- Từ chối none trong hồ sơ cần chữ ký này.
-- Từ chối thuật toán không nằm trong danh mục.
-- Không dùng public key làm secret cho một thuật toán MAC.
-- Không thử mọi thuật toán cho tới khi có một cách xác minh thành công.
-- Từ chối extension quan trọng không được hỗ trợ.
-- Không chấp nhận một loại message khác chỉ vì dùng cùng thư viện.
+- Reject `none` in this signature-required profile.
+- Reject algorithms outside the catalog.
+- Never use a public key as the secret for a MAC algorithm.
+- Never try all algorithms until one verifies.
+- Reject unsupported critical extensions.
+- Never accept another message type merely because it uses the same library.
 
-Tên kid không phải quyền truy cập khóa tùy ý. Nó phải được ánh xạ trong trust store đã được xác lập, không nối trực tiếp vào đường dẫn hoặc URL do người gửi quyết định.
+A `kid` value does not grant arbitrary key access. Map it strictly within an established trust store rather than concatenating it into sender-chosen paths or URLs.
 
-### 7.3. Nguồn khóa và quan hệ issuer
+### 7.3. Key sources and issuer relationships
 
-Một public key do người gửi tự đính kèm chưa chứng minh đó là khóa của issuer được phép. Cần cấu hình tin cậy hoặc quá trình thiết lập quan hệ phù hợp.
+A public key attached by the sender does not prove it belongs to an authorized issuer. Use trusted configuration or an appropriate relationship-establishment process.
 
-Nếu đọc issuer hoặc kid trước xác minh để tìm ứng viên, chỉ được dùng như gợi ý trong danh mục có giới hạn. Sau xác minh phải đối chiếu issuer đã được bảo vệ với danh tính khóa thực sự.
+If reading `issuer` or `kid` prior to verification to locate candidates, treat them strictly as bounded hints against an allowlist. After verification, match the protected `issuer` against the actual key identity.
 
-Không tải khóa tùy ý từ URL xuất hiện trong message. Nếu có cơ chế đồng bộ trust store, endpoint và quyền cập nhật phải được xác định ngoài dữ liệu chưa tin cậy; giới hạn việc refresh để tránh làm cạn tài nguyên.
+Never fetch keys dynamically from URLs embedded in messages. If trust-store synchronization exists, endpoints and update permissions must live outside untrusted data, with rate-limited refreshes to prevent resource exhaustion.
 
-## 8. Quản lý khóa và giới hạn của bằng chứng
+## 8. Key management and limits of evidence
 
-### 8.1. Bảo vệ quyền tạo bằng chứng
+### 8.1. Protect signing authority
 
-Private key hoặc secret cần được lưu trong cơ chế quản lý khóa được tổ chức chấp nhận. Chỉ workload có thẩm quyền được gọi thao tác ký cho đúng mục đích.
+Private keys or secrets must be stored in an organization-approved key-management mechanism. Only authorized workloads may invoke signing operations for their exact intended purpose.
 
-Không chia một secret cho mọi dịch vụ nếu điều đó khiến mọi bên nhận có thể giả mạo mọi bên gửi. Với MAC, cần ghi rõ nhóm giữ secret và khả năng tạo MAC của từng bên.
+Do not share one secret across all services if doing so lets every recipient impersonate every sender. With MACs, document the secret-holding group and each party's MAC-generation capability.
 
-Không ghi khóa, token truy cập hệ thống khóa hoặc toàn bộ thông tin nhạy cảm vào log. Quyền ký và quyền quản trị khóa cần được phân tách theo rủi ro.
+Do not log keys, key-system access tokens, or excess sensitive info. Separate signing privileges from key-administration privileges per risk.
 
-### 8.2. Rotation có phối hợp
+### 8.2. Coordinated rotation
 
-Một quy trình có thể gồm:
+A workflow may include:
 
-1. Phân phối public key mới và chính sách chấp nhận tới verifier.
-2. Xác minh các verifier có thể kiểm tra khóa mới.
-3. Chuyển issuer sang ký bằng khóa mới.
-4. Duy trì khóa cũ trong khoảng cần thiết cho message hợp lệ theo hồ sơ.
-5. Ngừng chấp nhận khóa cũ theo chính sách và lưu bằng chứng thay đổi.
+1. Distribute the new public key and acceptance policy to verifiers.
+2. Verify verifiers can validate with the new key.
+3. Switch the issuer to sign with the new key.
+4. Keep the old key for the window needed by valid in-flight messages per profile.
+5. Stop accepting the old key per policy and retain change evidence.
 
-Khoảng chuyển tiếp phải xét tuổi tối đa của message, clock skew và đường giao nhận. Không giữ khóa cũ vô thời hạn chỉ vì còn message nằm trong queue.
+The transition window must account for maximum message age, clock skew, and delivery paths. Never keep old keys indefinitely merely because messages remain queued.
 
-### 8.3. Thu hồi khi khóa bị nghi ngờ
+### 8.3. Revocation when a key is suspected compromised
 
-Thu hồi khẩn cấp khác rotation thông thường. Một message ký bằng khóa đã bị thu hồi có thể không còn được chấp nhận dù chữ ký vẫn đúng và thời hạn trong payload chưa hết.
+Emergency revocation differs from routine rotation. Messages signed by a revoked key may no longer be accepted even if the signature verifies and payload expiration has not elapsed.
 
-Cần mục tiêu lan truyền trạng thái khóa, chính sách cache và hành vi khi không xác minh được độ mới của trust store.
+Define key-status propagation targets, cache policy, and behavior when trust-store freshness cannot be verified.
 
-Trong ví dụ, mục tiêu chặn xác minh mới bằng khóa bị thu hồi là 60 giây từ khi quyết định được công bố tại nguồn có thẩm quyền. Độ trễ phân phối và cache phải nằm trong ngân sách này; các node không giữ được điều kiện tin cậy phải ngừng tạo tác động nhạy cảm mới.
+In the example, the target to block new verifications using a revoked key is 60 seconds from decision publication at the authoritative source. Distribution latency and caches must fit this budget; nodes unable to maintain trust conditions must stop creating new sensitive side effects.
 
-Tác động đã xảy ra trước thu hồi cần quy trình đánh giá riêng. Thu hồi khóa không tự đảo ngược dữ liệu nghiệp vụ hoặc kết quả đã phát hành.
+Effects created prior to revocation require a separate assessment workflow. Key revocation does not automatically reverse business data or previously issued grants.
 
-### 8.4. Bằng chứng tốt không sửa dữ liệu do issuer tạo sai
+### 8.4. Valid evidence does not fix bad issuer data
 
-Nếu issuer có lỗi nghiệp vụ hoặc bị chiếm quyền ký, nó có thể phát hành message không mong muốn nhưng có chữ ký hợp lệ. Consumer vẫn cần giới hạn quyền issuer, xác minh tenant, schema, trạng thái và quy tắc nghiệp vụ.
+If an issuer has a business bug or compromised signing privilege, it can issue unwanted messages with valid signatures. Consumers must still bound issuer authority and validate tenant, schema, state, and business rules.
 
-Chữ ký bảo vệ một quan hệ tin cậy đã xác lập; nó không làm mọi nội dung từ nguồn đó trở nên đúng.
+A signature protects an established trust relationship; it does not make every payload from that source valid.
 
-## 9. Thời hạn, phát lại và thứ tự
+## 9. Expiration, replay, and ordering
 
-Toàn vẹn không ngăn gửi lại nguyên thông điệp. Cần bảo vệ message ID, thời gian và dữ liệu trạng thái rồi thực thi các kiểm tra tương ứng.
+Integrity does not prevent replaying an identical message. Protect message ID, timestamps, and state data, then enforce corresponding checks.
 
-Trong hồ sơ ví dụ:
+In the illustrative profile:
 
-- issuedAt và expiresAt là thời gian UTC đúng định dạng schema.
-- Khoảng từ issuedAt đến expiresAt lớn hơn 0 và không quá 300 giây.
-- issuedAt không được ở tương lai quá 30 giây theo đồng hồ nhận có thẩm quyền.
-- Tại điểm quyết định, thời gian nhận phải nhỏ hơn expiresAt.
-- Thời điểm bằng expiresAt bị từ chối.
-- Kiểm tra thời gian áp dụng cả sau khi chờ queue, không chỉ tại gateway.
+- `issuedAt` and `expiresAt` are UTC timestamps in valid schema format.
+- The span from `issuedAt` to `expiresAt` is greater than 0 and at most 300 seconds.
+- `issuedAt` may not lie more than 30 seconds in the future per authoritative receiver clock.
+- At the decision point, receive time must be strictly less than `expiresAt`.
+- Time equal to `expiresAt` is rejected.
+- Time checks apply even after queue delays, not only at the gateway.
 
-Message ID hỗ trợ phát hiện giao lại, nhưng chống tác động lặp còn cần khóa nghiệp vụ và quyết định nguyên tử. Cùng ý định không được tạo thêm quyền chỉ bằng cách ký lại với message ID mới.
+Message ID helps detect redelivery, while preventing duplicate effects also requires business locks and atomic decisions. The same intent must not gain extra grants simply by re-signing with a new message ID.
 
-expectedVersion giúp ràng buộc quyết định với trạng thái mong đợi. Chữ ký của một phiên bản cũ vẫn đúng về mật mã; consumer phải kiểm tra phiên bản hiện tại trước commit.
+`expectedVersion` binds decisions to expected state. A signature on an older version remains cryptographically valid; the consumer must check current state before commit.
 
-Nếu nghiệp vụ yêu cầu thứ tự, phải có sequence hoặc quy tắc phiên bản phù hợp. Có trường sequence được ký chưa có nghĩa consumer đã thực thi đúng quy tắc thứ tự.
+If business logic requires ordering, include appropriate sequence or versioning rules. Having a signed sequence field does not mean the consumer actually enforced ordering rules.
 
-## 10. Bộ yêu cầu mẫu có thể nghiệm thu
+## 10. Verifiable sample requirement set
 
-### MI-001 — Phạm vi và ranh giới tin cậy
+### MI-001 — Scope and trust boundaries
 
-Mọi lệnh cấp quyền trong ví dụ phải có bằng chứng cấp thông điệp do issuer đã đăng ký tạo, được consumer xác minh trước tác động. Các kết nối giữa thành phần vẫn dùng kênh bảo vệ theo hồ sơ truyền thông.
+Every permission-grant command in the example must carry message-level evidence created by a registered issuer and verified by the consumer before side effects. Inter-component links still use protected channels per the communication profile.
 
-Danh mục producer, gateway, broker, bridge và consumer phải chỉ rõ thành phần nào được thay đổi nội dung. Thành phần chuyển đổi tạo message mới dưới danh tính riêng, không giả danh producer gốc.
+The inventory of producers, gateways, brokers, bridges, and consumers must state which components may modify content. Transforming components issue new messages under their own identity without impersonating original producers.
 
-### MI-002 — Dữ liệu được bảo vệ
+### MI-002 — Protected data
 
-Payload phải bảo vệ toàn bộ trường ở schema minh họa, gồm tenant, audience, môi trường, thời gian, người nhận, tài nguyên, vai trò và thời hạn.
+Payloads must protect all fields in the illustrative schema, including tenant, audience, environment, timestamps, beneficiary, resource, role, and duration.
 
-Mọi bản sao của trường quyết định trong header hoặc routing metadata phải được đối chiếu hoặc không được dùng làm nguồn quyết định theo hợp đồng. Xung đột không được dẫn tới thực thi theo phần không được bảo vệ.
+Any duplicates of decision-critical fields in headers or routing metadata must be reconciled or ignored as decision inputs per contract. Conflicts must never execute using unprotected portions.
 
-Nếu message tham chiếu tệp, manifest hoặc dữ liệu ngoài, hồ sơ phải quy định nội dung nào cần ràng buộc thêm bằng version, độ dài và digest.
+If a message references files, manifests, or external data, the profile must specify which contents need binding via version, length, and digest.
 
-### MI-003 — Hồ sơ mật mã và trust store
+### MI-003 — Cryptographic profile and trust store
 
-Lệnh dùng hồ sơ JWS Compact với ES256 và protected header alg, kid, typ như đã mô tả. Verifier chỉ chấp nhận khóa, thuật toán, issuer và mục đích trong cấu hình được quản lý.
+Commands use JWS Compact with ES256 and protected headers `alg`, `kid`, and `typ` as described. Verifiers accept only keys, algorithms, issuers, and purposes in managed configuration.
 
-Từ chối thiếu chữ ký, chữ ký sai, none, kiểu khóa không phù hợp, message type không đúng hoặc extension bắt buộc không được hỗ trợ. Không có chế độ bỏ qua xác minh trên đường sản xuất của lệnh này.
+Reject missing signatures, invalid signatures, `none`, inappropriate key types, wrong message types, or unsupported critical extensions. No verification-bypass mode exists on the production path for this command.
 
-kid không được chỉ định nguồn khóa ngoài trust store. Mọi thay đổi quan hệ khóa với issuer có audit và được kiểm tra trước kích hoạt.
+`kid` must never specify key sources outside the trust store. Every issuer-key mapping change is audited and tested before activation.
 
-### MI-004 — Byte, parser và giới hạn
+### MI-004 — Bytes, parser, and limits
 
-Payload được ký theo byte và vận chuyển nguyên vẹn. Consumer chỉ tạo object nghiệp vụ từ payload đã xác minh.
+Payloads are signed byte-for-byte and transported intact. Consumers build business objects solely from the verified payload.
 
-Từ chối khóa JSON trùng, schema lạ, giá trị ngoài miền hoặc trường quyết định mơ hồ. Không tự bỏ trường không hiểu nếu trường đó có thể thay đổi ý nghĩa lệnh.
+Reject duplicate JSON keys, unknown schemas, out-of-domain values, or ambiguous decision fields. Never silently ignore unknown fields that could alter command semantics.
 
-Trong ví dụ, envelope nhận tối đa 96 KiB, protected header sau giải mã tối đa 2 KiB, payload sau giải mã tối đa 64 KiB và độ sâu JSON tối đa 32 theo quy tắc đếm đã công bố.
+In the example, incoming envelopes are capped at 96 KiB, decoded protected headers at 2 KiB, decoded payloads at 64 KiB, and JSON nesting depth at 32 per published counting rules.
 
-Parsing tối thiểu để xác định cấu trúc và chọn khóa phải có giới hạn trước xác minh. Không xử lý URL, chạy logic nghiệp vụ hoặc deserialize vào kiểu có hành vi nguy hiểm từ dữ liệu chưa được chấp nhận.
+Minimal parsing to identify structure and select keys must be bounded prior to verification. Do not resolve URLs, run business logic, or deserialize into dangerous types from unaccepted data.
 
-### MI-005 — Cổng xác minh trước tác động
+### MI-005 — Pre-effect verification gate
 
-Trước khi tạo quyền, ghi trạng thái nghiệp vụ có hiệu lực hoặc phát lệnh bên ngoài, consumer phải hoàn tất:
+Before creating permissions, writing effective business state, or emitting external commands, the consumer must complete:
 
-- Xác minh bằng chứng với khóa phù hợp.
-- Đối chiếu issuer, audience, môi trường và loại message.
-- Kiểm tra thời hạn và schema.
-- Kiểm tra tenant, phạm vi quyền của issuer và điều kiện nghiệp vụ.
-- Kiểm tra phiên bản, giao lại và bất biến thao tác.
+- Evidence verification using the appropriate key.
+- Issuer, audience, environment, and message-type reconciliation.
+- Expiration and schema checks.
+- Tenant, issuer permission scope, and business condition checks.
+- Version, redelivery, and operation-invariant checks.
 
-Không phát hành thành công rồi xác minh bất đồng bộ sau đó. Bản ghi tiếp nhận hoặc log an toàn có thể có trước, nhưng không được biểu diễn thành tác động đã được ủy quyền.
+Never return success and verify asynchronously afterward. Durable intake records or safe logs may precede verification, but must never be represented as authorized effects.
 
-### MI-006 — Lỗi và trạng thái chưa xác minh
+### MI-006 — Errors and unverified state
 
-Nếu thiếu bằng chứng, không tìm được khóa tin cậy, chữ ký sai hoặc nguồn chính sách không còn đáp ứng độ mới, không tạo tác động nhạy cảm.
+If evidence is missing, no trusted key is found, the signature fails, or policy sources lack required freshness, create no sensitive effects.
 
-Lỗi định dạng và chữ ký sai không được retry vô hạn. Lỗi tạm thời của nguồn khóa hoặc mạng được retry có giới hạn theo deadline; vẫn không coi message là hợp lệ trong lúc chờ.
+Malformed inputs and invalid signatures must not retry infinitely. Transient key-source or network failures retry within bounded deadlines; messages remain unverified while waiting.
 
-Dữ liệu chờ hoặc bị cách ly có quota, thời hạn và quyền truy cập. Không trả toàn payload, chi tiết khóa nội bộ hoặc thông tin tenant khác trong lỗi.
+Pending or quarantined data has quotas, retention limits, and access controls. Never return full payloads, internal key details, or other tenants' data in errors.
 
-### MI-007 — Thời gian, phát lại và nguyên tử
+### MI-007 — Time, replay, and atomicity
 
-Áp dụng thời hạn 300 giây và độ lệch tương lai 30 giây như mục 9. Thời gian server có thẩm quyền được kiểm tra tại cổng quyết định cuối.
+Enforce the 300-second lifetime and 30-second future skew from Section 9. Authoritative server time is checked at the final decision gate.
 
-Bản ghi chống trùng, chuyển trạng thái và tác động cục bộ phải phối hợp nguyên tử hoặc bằng giao thức có bất biến tương đương. Message giao lại sau commit không tạo thêm quyền hoặc gia hạn thời điểm hết hạn.
+Deduplication records, state transitions, and local effects must coordinate atomically or via a protocol with equivalent invariants. Messages redelivered after commit must not create extra permissions or extend expiration.
 
-Nếu phát lệnh sang hệ thống khác, dùng operation ID ổn định cùng cơ chế chống trùng hoặc đối soát tại bên nhận. Chữ ký không thay thế giao thức này.
+When emitting commands to other systems, use stable operation IDs plus deduplication or reconciliation at recipients. Signatures do not replace that protocol.
 
-### MI-008 — Rotation, thu hồi và phục hồi
+### MI-008 — Rotation, revocation, and recovery
 
-Mục tiêu chặn xác minh mới bằng khóa đã thu hồi là 60 giây theo phạm vi đã định nghĩa. Cache và độ trễ phân phối phải được kiểm thử cùng nguồn cập nhật.
+The target to block new verifications with a revoked key is 60 seconds within defined scope. Caches and propagation delays must be tested alongside the update source.
 
-Sau restart hoặc restore, không khôi phục chính sách khóa cũ hơn theo cách làm sống lại khóa đã thu hồi. Quy trình phải xác lập lại trạng thái tin cậy trước tạo tác động mới.
+After restart or restore, never restore older key policy in a way that revives revoked keys. Procedures must re-establish trust state before creating new effects.
 
-Rotation thông thường phải tương thích với cửa sổ message hợp lệ. Thu hồi khẩn cấp được ưu tiên theo chính sách sự cố, không kéo dài chấp nhận chỉ để rút backlog.
+Routine rotation must accommodate valid message windows. Emergency revocation takes precedence per incident policy rather than extending acceptance merely to drain backlogs.
 
-### MI-009 — Dữ liệu và quan sát
+### MI-009 — Data protection and observability
 
-Thông điệp có chữ ký vẫn được bảo vệ theo phân loại dữ liệu khi truyền, lưu trong queue, cách ly và lưu log.
+Signed messages remain protected per data classification in transit, queues, quarantine, and logs.
 
-Audit gồm message ID, issuer đã xác minh, key ID, phiên bản profile, kết quả kiểm tra, lý do từ chối, thời điểm và operation ID theo quyền phù hợp. Dữ liệu chưa xác minh phải được đánh dấu là chưa tin cậy nếu được ghi để điều tra.
+Audits include message ID, verified issuer, key ID, profile version, check outcomes, denial reasons, timestamps, and operation ID under appropriate permissions. Unverified data must be marked untrusted if logged for investigation.
 
-Không log secret, private key, credential hoặc toàn bộ payload nhạy cảm. Giới hạn độ dài dữ liệu log và số lượng giá trị nhãn metric để lưu lượng lỗi không làm cạn hệ thống quan sát.
+Never log secrets, private keys, credentials, or excess full sensitive payloads. Bound log lengths and metric label cardinality so error floods cannot exhaust observability systems.
 
-### MI-010 — Thay đổi hợp đồng và khả năng tương tác
+### MI-010 — Contract changes and interoperability
 
-Thay schema, serializer, proxy, bridge, thư viện JOSE hoặc cơ chế nén phải được đánh giá tác động tới byte và phạm vi xác minh.
+Changes to schemas, serializers, proxies, bridges, JOSE libraries, or compression must be evaluated for impact on bytes and verification scope.
 
-Các bên phải có vector kiểm thử hợp lệ, sai bằng chứng và sai ngữ cảnh. Không tự hạ yêu cầu xác minh khi một thay đổi khiến nhiều message bị từ chối; cần tìm và sửa bất đồng giao thức qua quy trình.
+Parties must maintain test vectors for valid, invalid-evidence, and wrong-context cases. Never relax verification requirements when a change causes mass rejections; diagnose and resolve protocol mismatches through process.
 
-## 11. Kiến trúc tham chiếu và đường xác minh
+## 11. Reference architecture and verification path
 
 ```mermaid
 flowchart TD
-    U[Ý định nghiệp vụ đã được kiểm tra] --> P[Producer tạo payload và ký]
-    K[Quản lý khóa và quyền ký] --> P
-    P --> G[Gateway và broker vận chuyển]
-    G --> B[Nhận envelope có giới hạn]
-    B --> T[Chọn khóa từ trust store đã xác lập]
-    T --> V[Xác minh bằng chứng trên đúng byte]
-    V --> C[Schema, issuer, audience, thời gian, tenant]
-    C --> S[Phân quyền, phiên bản và chống tác động lặp]
-    S --> D[Commit nghiệp vụ và outbox nếu có]
-    V -->|Không đạt| X[Từ chối hoặc cách ly có giới hạn]
-    C -->|Không đạt| X
-    S -->|Không đạt| X
-    V -.-> A[Audit và metric]
+    U[Validated business intent] --> P[Producer builds payload and signs]
+    K[Key management and signing rights] --> P
+    P --> G[Gateway and broker transport]
+    G --> B[Receive bounded envelope]
+    B --> T[Select key from established trust store]
+    T --> V[Verify evidence over exact bytes]
+    V --> C[Schema, issuer, audience, time, tenant]
+    C --> S[Authorization, version, and deduplication]
+    S --> D[Business commit and outbox if any]
+    V -->|Fail| X[Reject or bounded quarantine]
+    C -->|Fail| X
+    S -->|Fail| X
+    V -.-> A[Audits and metrics]
     D -.-> A
 ```
 
-Logic khái niệm:
+Conceptual logic:
 
 ```text
 enforce_envelope_and_decode_limits()
@@ -452,66 +452,66 @@ commit()
 return_result()
 ```
 
-Đây là mô tả yêu cầu, không phải mã mật mã có thể dùng trực tiếp. Thư viện phải được cấu hình đúng và việc chọn khóa không được trở thành một đường thực thi input tùy ý.
+This is a requirement description, not production cryptographic code. Libraries must be configured properly and key selection must never become an arbitrary input-execution path.
 
-Không cho middleware sau cổng xác minh thay dữ liệu rồi tiếp tục giữ trạng thái “đã xác minh”. Nếu cần chuyển đổi, kết quả biến đổi phải đi qua quy tắc đã thiết kế và được phân biệt với bản gốc.
+Never allow middleware after the verification gate to alter data while preserving the "verified" state. If transformation is required, transformed outputs must follow designed rules and be distinguished from the original.
 
-## 12. Kiểm thử sửa đổi và bằng chứng nghiệm thu
+## 12. Tampering tests and acceptance evidence
 
-### 12.1. Những gì phải kiểm tra
+### 12.1. What must be tested
 
-| Mã | Yêu cầu | Kịch bản | Kết quả cần chứng minh |
-| --- | --- | --- | --- |
-| T-01 | MI-002, MI-005 | Sửa từng trường tenant, người nhận, tài nguyên, vai trò, thời hạn | Không có tác động mới; phát hiện sai bằng chứng hoặc sai ngữ cảnh |
-| T-02 | MI-002 | Đổi header định tuyến nhưng giữ payload | Không thực thi theo ngữ cảnh chưa được bảo vệ |
-| T-03 | MI-003 | Thiếu chữ ký, none, thuật toán lạ hoặc sai loại khóa | Từ chối theo profile, không fallback |
-| T-04 | MI-003 | Chữ ký đúng bằng khóa của issuer không được phép | Không nhầm đúng mật mã với đúng thẩm quyền |
-| T-05 | MI-003 | kid lạ, URL khóa do input chỉ định hoặc refresh liên tục | Không tải nguồn tùy ý; kiểm soát tài nguyên tìm khóa |
-| T-06 | MI-004 | Serialize lại, đổi whitespace hoặc thứ tự key trong hồ sơ ký byte | Bằng chứng không còn khớp; không dùng bản khác đã được xác minh |
-| T-07 | MI-004 | JSON khóa trùng, số ngoài miền, sâu hoặc lớn vượt trần | Từ chối có giới hạn, không tạo tác động |
-| T-08 | MI-005, MI-007 | Message đúng chữ ký nhưng sai audience, môi trường, thời hạn hoặc phiên bản | Từ chối đúng lớp ngữ nghĩa |
-| T-09 | MI-007 | Giao lại sau commit trước phản hồi; nhiều message cho cùng ý định | Không tạo tác động lặp |
-| T-10 | MI-008 | Rotation, thu hồi, cache cũ và node mất kết nối | Giữ cận thu hồi; không cho qua khi trạng thái tin cậy không đủ |
-| T-11 | MI-002 | Message ký manifest nhưng object tham chiếu bị đổi | Không sử dụng dữ liệu khác version hoặc digest được bảo vệ |
-| T-12 | MI-001, MI-010 | Bridge biến đổi schema hoặc middleware sửa sau xác minh | Không duy trì tuyên bố bảo vệ đầu cuối sai |
-| T-13 | MI-006, MI-009 | Flood thông điệp lỗi hoặc kho khóa tạm ngừng | Retry, cách ly, log và metric có giới hạn |
-| T-14 | MI-008 | Restore cấu hình hoặc dữ liệu cũ | Không hồi sinh khóa đã thu hồi và không bỏ dấu tác động đã có |
+| ID | Requirements | Scenario | Outcome to prove |
+|---|---|---|---|
+| T-01 | MI-002, MI-005 | Alter each field: tenant, beneficiary, resource, role, duration | No new effects; invalid evidence or context detected |
+| T-02 | MI-002 | Alter routing header while keeping payload | Never executes under unprotected context |
+| T-03 | MI-003 | Missing signature, `none`, unknown algorithm, or wrong key type | Rejected per profile, no fallback |
+| T-04 | MI-003 | Valid signature using an unauthorized issuer's key | Cryptographic validity not confused with authority |
+| T-05 | MI-003 | Unknown `kid`, input-specified key URL, or rapid refresh attempts | No arbitrary fetches; key-lookup resources bounded |
+| T-06 | MI-004 | Re-serialize, alter whitespace or key order in exact-byte profile | Evidence no longer matches; unverified copy never used |
+| T-07 | MI-004 | Duplicate JSON keys, out-of-domain numbers, excessive depth or size | Bounded rejection, no effects created |
+| T-08 | MI-005, MI-007 | Validly signed message with wrong audience, environment, expiration, or version | Rejected at the exact semantic layer |
+| T-09 | MI-007 | Redeliver after commit before response; multiple messages for same intent | No duplicate effects created |
+| T-10 | MI-008 | Rotation, revocation, stale caches, and disconnected nodes | Revocation bound held; insufficient trust status blocks execution |
+| T-11 | MI-002 | Signed manifest message whose referenced object was altered | Data differing from protected version or digest is never used |
+| T-12 | MI-001, MI-010 | Bridge transforms schema or middleware edits after verification | Invalid end-to-end protection claim not maintained |
+| T-13 | MI-006, MI-009 | Flood of invalid messages or temporary key-store outage | Retries, quarantine, logs, and metrics remain bounded |
+| T-14 | MI-008 | Restore older configs or data | Revoked keys do not revive and existing effect markers remain |
 
-Nếu dùng canonicalization, cần thêm bộ vector cho đúng quy tắc chuẩn hóa đã chọn. Không lấy hành vi của hồ sơ ký byte nguyên gốc áp sang một hồ sơ canonicalization rồi kết luận sai.
+If canonicalization is used, add test vectors for the exact chosen rules. Never apply exact-byte-profile expectations to a canonicalization profile and draw false conclusions.
 
-Với HTTP signature và digest, cần kiểm tra body bị đổi nhưng trường digest còn nguyên, method hoặc đích bị đổi, cùng các biến đổi hợp lệ của proxy theo hợp đồng.
+For HTTP signatures and digests, test altered bodies with original digests, altered methods or targets, and permitted proxy transformations per contract.
 
-### 12.2. Quan sát tác động thực tế
+### 12.2. Observe actual effects
 
-Phản hồi từ chối chưa đủ chứng minh yêu cầu. Cần kiểm tra số quyền tạo ra, trạng thái phiếu, thời hạn quyền, outbox và tác động của hệ thống bên ngoài.
+Rejection responses alone do not prove compliance. Inspect created permissions, request states, permission expirations, outboxes, and external system side effects.
 
-Hồ sơ bằng chứng nên ghi phiên bản profile, thư viện, schema, topology, khóa thử và trạng thái tin cậy, input đã loại dữ liệu nhạy cảm, kết quả từng cổng và trạng thái trước sau.
+Evidence records should include profile, library, and schema versions, topology, test keys and trust states, sanitized inputs, per-gate outcomes, and before/after state.
 
-Dùng vector và môi trường kiểm thử được phép; không dùng private key sản xuất để minh họa hoặc ghi vào tài liệu.
+Use authorized test vectors and environments; never use production private keys for illustration or documentation.
 
-## 13. Sai lầm thường gặp và duy trì yêu cầu
+## 13. Common mistakes and maintaining requirements
 
-| Sai lầm | Hệ quả | Điều cần bổ sung |
-| --- | --- | --- |
-| Gửi hash cùng body rồi coi là chống sửa đổi | Người sửa có thể đổi cả hai | Digest có nguồn tin cậy hoặc được MAC, ký |
-| Chỉ có TLS tới gateway | Trung gian sau điểm kết thúc TLS có thể sửa dữ liệu | Ranh giới từng chặng hoặc đầu cuối được quyết định rõ |
-| Ký body nhưng tin tenant từ header khác | Dữ liệu quyết định nằm ngoài bằng chứng | Phạm vi đầy đủ và đối chiếu envelope |
-| Chữ ký đúng thì bỏ kiểm tra quyền | Issuer có thể vượt phạm vi nghiệp vụ | Thẩm quyền issuer và trạng thái hiện tại |
-| Để message chọn thuật toán hoặc nguồn khóa tùy ý | Bypass hoặc mở rộng quan hệ tin cậy | Allowlist và trust store có kiểm soát |
-| Xác minh rồi parse lại một bản khác | Tác động không còn gắn đúng dữ liệu đã kiểm tra | Một nguồn payload đã xác minh |
-| Tắt xác minh khi lỗi khóa | Sự cố vận hành trở thành bypass | Giữ chặn, retry hữu hạn và phục hồi |
-| Giữ public key cũ mãi để tránh lỗi queue | Khóa bị ngừng chấp nhận vẫn có hiệu lực | Rotation và thu hồi theo thời hạn |
-| Chữ ký thay cho chống replay | Message cũ vẫn có thể nguyên vẹn | Thời hạn, trạng thái và idempotency |
-| Log mọi payload để điều tra | Lộ dữ liệu và tăng chi phí | Audit có phạm vi và ngân sách |
+| Mistake | Consequence | What to add |
+|---|---|---|
+| Sending hash with body and calling it tamper-proof | Modifier can replace both | Trusted-source digest, MAC, or signature |
+| TLS only to gateway | Intermediaries past TLS termination can modify data | Explicit hop-by-hop or end-to-end boundaries |
+| Signing body while trusting tenant from another header | Decision data sits outside evidence | Complete scope and envelope reconciliation |
+| Valid signature skips authorization checks | Issuer can exceed business scope | Issuer authority and current state checks |
+| Letting message pick arbitrary algorithm or key source | Bypass or expanded trust | Allowlist and controlled trust store |
+| Verifying one copy then parsing another | Effect no longer tied to verified data | Single verified payload source |
+| Disabling verification on key errors | Operational failure becomes bypass | Keep blocking, bounded retry, and recovery |
+| Keeping old public keys forever to avoid queue errors | Retired keys stay valid | Timed rotation and revocation |
+| Treating signatures as replay protection | Old messages remain intact | Expiration, state, and idempotency |
+| Logging full payloads for debugging | Data leakage and cost spikes | Scoped and budgeted auditing |
 
-Ở bước phân tích, xác định trường nào quyết định tác động và ai có thể thay đổi chúng trên đường đi. Chọn mục tiêu phát hiện lỗi vô ý, sửa đổi chủ đích hoặc cả hai.
+During analysis, identify which fields determine effects and who can modify them in transit. Decide whether the goal covers accidental corruption, intentional tampering, or both.
 
-Ở bước thiết kế, chốt ranh giới, hồ sơ byte hoặc chuẩn hóa, thuật toán được phép, nguồn khóa và cổng kiểm tra trước tác động. Ghi rõ ai được chuyển đổi hoặc phát hành lại message.
+During design, lock down boundaries, byte or canonicalization profiles, permitted algorithms, key sources, and pre-effect gates. Document who may transform or re-issue messages.
 
-Ở bước triển khai, dùng thư viện đã được chọn, parser có giới hạn và cấu hình xác minh tường minh. Bảo vệ quyền ký, cập nhật trust store và đường phân phối chính sách.
+During implementation, use selected libraries, bounded parsers, and explicit verification configs. Protect signing privileges, trust-store updates, and policy distribution paths.
 
-Ở bước kiểm thử, gắn mã yêu cầu với sửa đổi dữ liệu, nhầm ngữ cảnh, lỗi khóa, replay và phục hồi. Kiểm chứng trên tác động nghiệp vụ thay vì chỉ thông báo thư viện.
+During testing, link requirement IDs to data tampering, context confusion, key errors, replay, and recovery. Verify against business side effects rather than just library return codes.
 
-Ở bước vận hành, theo dõi tỷ lệ sai bằng chứng, khóa lạ, schema không hỗ trợ, tuổi message và trạng thái thu hồi. Thay đổi giao thức hoặc khóa phải có lộ trình tương thích và bằng chứng.
+During operations, monitor invalid-evidence rates, unknown keys, unsupported schemas, message ages, and revocation status. Protocol or key changes require compatibility paths and evidence.
 
-Một yêu cầu message integrity có thể nghiệm thu phải nối được **rủi ro → ranh giới và dữ liệu được bảo vệ → bằng chứng với khóa có thẩm quyền → xác minh đúng byte → kiểm tra ngữ nghĩa và quyền → tác động nguyên tử → bằng chứng sửa đổi bị chặn và phục hồi**. Liên kết này giúp toàn vẹn thông điệp trở thành một yêu cầu bảo mật cụ thể trong vòng đời phát triển.
+A verifiable message-integrity requirement must connect **risk → boundary and protected data → evidence under authoritative key → exact-byte verification → semantic and authorization checks → atomic effects → proof that tampering is blocked and recovery holds**. This linkage turns message integrity into a concrete security requirement throughout the development lifecycle.

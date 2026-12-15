@@ -1,409 +1,409 @@
-# Viết security baseline cho REST API
+# Writing a Security Baseline for a REST API
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Exercise Objectives
 
-**Security baseline** là tập yêu cầu bảo mật nền được xác định cho một phạm vi hệ thống và một phiên bản cụ thể. Baseline cho REST API phải giúp người thiết kế, phát triển, kiểm thử và vận hành cùng hiểu:
+A **security baseline** is a set of foundational security requirements defined for a specific system scope and version. A baseline for a REST API must enable designers, developers, testers, and operators to share a common understanding of:
 
-- Ai được gọi hành động nào trên dữ liệu nào.
-- Danh tính, quyền và dữ liệu đầu vào được kiểm tra ở đâu.
-- Dữ liệu được cung cấp, lưu, ghi nhật ký và xóa như thế nào.
-- Hệ thống xử lý lỗi, thử lại, quá tải và phục hồi ra sao.
-- Dùng bằng chứng nào để kết luận từng yêu cầu đạt hoặc không đạt.
+- Who is allowed to invoke which action on which data.
+- Where identity, permissions, and input data are verified.
+- How data is served, stored, logged, and deleted.
+- How the system handles errors, retries, overload, and recovery.
+- Which evidence is used to conclude whether each requirement passes or fails.
 
-Bài thực hành yêu cầu chuyển một bối cảnh nghiệp vụ thành baseline có mã yêu cầu, nguồn rủi ro, tiêu chí chấp nhận và trách nhiệm rõ ràng.
+This practice exercise requires turning a business context into a baseline with requirement IDs, risk sources, acceptance criteria, and clear ownership.
 
-Kết quả không chỉ là danh sách “dùng HTTPS, JWT, logging”. Tên một cơ chế chưa thể hiện phạm vi áp dụng, hành vi lỗi hoặc cách kiểm chứng.
+The result is not merely a list saying "use HTTPS, JWT, logging". Naming a mechanism does not express the scope of application, failure behavior, or verification method.
 
-Mọi hệ thống, ngưỡng, vai trò và profile trong bài đều là **giả định phục vụ học tập**. Đặc biệt, các thời hạn, giới hạn tải và cấu hình giao thức không phải khuyến nghị mặc định cho mọi API thực tế.
+All systems, thresholds, roles, and profiles in this exercise are **assumptions for learning purposes**. In particular, the durations, load limits, and protocol configurations are not default recommendations for every real-world API.
 
-## 2. Đề bài: API báo cáo chi phí nhiều tenant
+## 2. Problem Statement: Multi-Tenant Expense Reporting API
 
-Giả sử một dịch vụ phục vụ nhiều tổ chức độc lập. Mỗi tổ chức là một tenant. Người dùng tạo báo cáo chi phí, gửi duyệt và xuất dữ liệu để đối chiếu.
+Assume a service serves multiple independent organizations. Each organization is a tenant. Users create expense reports, submit them for approval, and export data for reconciliation.
 
-### 2.1. Vai trò
+### 2.1. Roles
 
-| Vai trò | Khả năng nghiệp vụ được giao |
+| Role | Assigned business capabilities |
 | --- | --- |
-| MEMBER | Tạo báo cáo, xem báo cáo của mình, sửa bản nháp và gửi duyệt |
-| APPROVER | Xem báo cáo trong tenant và duyệt báo cáo của người khác |
-| AUDITOR | Xem báo cáo trong tenant và xuất dữ liệu theo phạm vi được phép |
+| MEMBER | Create reports, view own reports, edit drafts, and submit for approval |
+| APPROVER | View reports within the tenant and approve other users' reports |
+| AUDITOR | View reports within the tenant and export data within the permitted scope |
 
-Một người có thể có nhiều vai trò. Quyền được kết hợp theo chính sách, nhưng điều cấm tự duyệt báo cáo của mình vẫn áp dụng.
+One person may hold multiple roles. Permissions are combined according to policy, but the prohibition against approving one's own report still applies.
 
-Việc cấp vai trò nằm ở hệ thống quản trị danh tính ngoài phạm vi endpoint của bài. API vẫn phải nhận biết thay đổi quyền trong giới hạn được xác định.
+Role assignment resides in an identity management system outside the scope of the exercise endpoints. The API must still recognize permission changes within the defined limit.
 
-### 2.2. Tài nguyên và trạng thái
+### 2.2. Resources and States
 
-Báo cáo có các trường:
+A report has the following fields:
 
 - id, tenantId, ownerId.
 - title, description, amountMinor, currency.
 - status, createdAt, updatedAt.
-- reviewNote, approverId và approvedAt khi phù hợp.
+- reviewNote, approverId, and approvedAt where applicable.
 
-Trạng thái nghiệp vụ gồm DRAFT, SUBMITTED và APPROVED.
+Business states consist of DRAFT, SUBMITTED, and APPROVED.
 
-tenantId, ownerId, status và thông tin người duyệt do máy chủ quản lý. Client không được tự ghi các trường đó qua payload tạo hoặc sửa.
+tenantId, ownerId, status, and approver information are server-managed. Clients must not set those fields directly through create or update payloads.
 
-Trong bài, amountMinor là số nguyên biểu diễn đơn vị nhỏ nhất theo quy ước dữ liệu đã thống nhất, không dùng số thực để tự suy giá trị. currency chỉ nhận VND hoặc USD như tập giá trị của bài tập; bài không có xử lý tỷ giá.
+In this exercise, amountMinor is an integer representing the smallest unit according to the agreed data convention; floating-point numbers are not used to infer values. currency only accepts VND or USD as the exercise value set; the exercise does not include exchange rate processing.
 
-### 2.3. Các endpoint
+### 2.3. Endpoints
 
-| Method và đường dẫn | Mục đích |
+| Method and path | Purpose |
 | --- | --- |
-| POST /v1/reports | Tạo báo cáo DRAFT |
-| GET /v1/reports | Liệt kê trong phạm vi được phép |
-| GET /v1/reports/{id} | Đọc một báo cáo |
-| PATCH /v1/reports/{id} | Sửa trường nghiệp vụ được phép trên bản nháp |
-| POST /v1/reports/{id}/submit | Chuyển DRAFT sang SUBMITTED |
-| POST /v1/reports/{id}/approve | Chuyển SUBMITTED sang APPROVED |
-| POST /v1/report-exports | Tạo tác vụ xuất dữ liệu |
-| GET /v1/report-exports/{id} | Xem trạng thái tác vụ |
-| GET /v1/report-exports/{id}/file | Nhận tệp kết quả |
+| POST /v1/reports | Create a DRAFT report |
+| GET /v1/reports | List within the permitted scope |
+| GET /v1/reports/{id} | Read a single report |
+| PATCH /v1/reports/{id} | Edit permitted business fields on a draft |
+| POST /v1/reports/{id}/submit | Transition DRAFT to SUBMITTED |
+| POST /v1/reports/{id}/approve | Transition SUBMITTED to APPROVED |
+| POST /v1/report-exports | Create a data export job |
+| GET /v1/report-exports/{id} | View job status |
+| GET /v1/report-exports/{id}/file | Receive the result file |
 
-Tác vụ xuất chạy ở worker. Kho tệp không được cung cấp đường công khai bỏ qua kiểm tra quyền.
+Export jobs run in a worker. The file storage must not expose a public path that bypasses permission checks.
 
-### 2.4. Kiến trúc và ranh giới
+### 2.4. Architecture and Boundaries
 
 ```mermaid
 flowchart TD
-    A[Client và cổng web] --> B[Điểm tiếp nhận API]
-    B --> C[Xác thực và ngữ cảnh tenant]
-    C --> D[Phân quyền hành động, đối tượng và trường]
-    D --> E[Dịch vụ báo cáo]
-    E --> F[Kho dữ liệu và outbox]
-    E --> G[Hàng đợi tác vụ xuất]
+    A[Client and web portal] --> B[API ingress point]
+    B --> C[Authentication and tenant context]
+    C --> D[Action, object, and field authorization]
+    D --> E[Report service]
+    E --> F[Data store and outbox]
+    E --> G[Export job queue]
     G --> H[Worker]
-    H --> I[Kho tệp được bảo vệ]
-    B --> J[Đường tải có kiểm tra quyền]
+    H --> I[Protected file store]
+    B --> J[Permission-checked download path]
     J --> I
-    F --> K[Audit, giám sát và thông báo]
-    L[Hệ thống danh tính và quyền] --> C
+    F --> K[Audit, monitoring, and notifications]
+    L[Identity and permissions system] --> C
     L --> D
 ```
 
-Mỗi nơi nhận dữ liệu từ thành phần khác là một điểm cần xem xét ranh giới tin cậy. Không coi gateway đã kiểm tra là lý do để worker tin mọi trường trong thông điệp.
+Every point that receives data from another component is a place where trust boundaries must be examined. Do not treat gateway validation as a reason for the worker to trust every field in a message.
 
-## 3. Dữ kiện và ngưỡng được cung cấp cho bài tập
+## 3. Facts and Thresholds Provided for the Exercise
 
-Giả sử các quyết định sau đã được chủ sở hữu tương ứng xác nhận riêng cho bối cảnh học tập:
+Assume the following decisions have been separately confirmed by their respective owners for the learning context:
 
-| Nội dung | Giá trị hoặc chính sách giả định |
+| Item | Assumed value or policy |
 | --- | --- |
-| Danh tính | Access token do nguồn tin cậy của bài phát hành, gắn chủ thể, tenant, đối tượng nhận expense-api, quyền và thời hạn |
-| Thời hạn token | Tối đa 900 giây; tại thời điểm hết hạn không được chấp nhận |
-| Thu hồi | Trong tối đa 60 giây từ lúc lệnh hợp lệ được ghi nhận, các điểm thực thi ngừng cấp mới dữ liệu hoặc quyền theo trạng thái cũ |
-| Kênh truyền | Các điểm API và kết nối nội bộ mang dữ liệu trong phạm vi dùng TLS 1.3 theo profile giả định của bài; không xử lý dữ liệu nghiệp vụ qua plaintext |
-| Dữ liệu khi lưu | Cơ sở dữ liệu, tệp, vùng tạm và backup trong phạm vi có mã hóa bật, khóa được quản lý và quyền sử dụng được phân tách |
-| Request JSON | Tối đa 64 KiB sau giải nén, độ sâu tối đa 8 |
-| Phân trang | Mặc định 20, tối đa 100 phần tử mỗi trang |
-| Giới hạn API | 60 request trong cửa sổ trượt 60 giây cho mỗi chủ thể và tenant, dùng trạng thái có hiệu lực trên các nút |
-| Tạo export | Tối đa 3 tác vụ mới trong 300 giây cho mỗi chủ thể và tenant; tối đa 2 tác vụ export đang chạy trên một tenant |
-| Idempotency | Bắt buộc cho các POST trong danh mục; giữ kết quả và ràng buộc khóa trong 24 giờ |
-| Tệp export | Ngừng cho tải tại mốc hoàn tất cộng 24 giờ; hoàn tất xóa tệp và vùng tạm thuộc phạm vi trước hoặc tại mốc cộng 25 giờ |
-| Audit | Còn tra cứu được trước khi đủ 30 ngày; hoàn tất xóa trong tối đa 35 ngày, trừ ngoại lệ hợp lệ được xác nhận |
-| Cảnh báo mẫu | Từ chối đọc đối tượng ít nhất 5 lần trong 60 giây trên cùng chủ thể tạo cảnh báo; đích thông báo thử nhận trong tối đa 120 giây từ lần làm đủ điều kiện |
-| Phục hồi | RTO tối đa 2 giờ, RPO tối đa 15 phút cho kịch bản đã thống nhất |
-| Client trình duyệt | Chỉ origin https://portal.example.test được cấp CORS theo profile; API dùng bearer token gửi tường minh, không dùng cookie tự động làm thông tin xác thực |
+| Identity | Access token issued by the exercise's trusted source, binding subject, tenant, audience expense-api, permissions, and expiration |
+| Token lifetime | Maximum 900 seconds; must not be accepted at the moment of expiration |
+| Revocation | Within at most 60 seconds from when a valid command is recorded, enforcement points stop newly serving data or permissions under the old state |
+| Transport channel | In-scope API endpoints and internal connections carrying data use TLS 1.3 per the exercise's assumed profile; no business data is processed over plaintext |
+| Data at rest | In-scope databases, files, temporary areas, and backups have encryption enabled, keys managed, and usage permissions separated |
+| Request JSON | Maximum 64 KiB after decompression, maximum depth 8 |
+| Pagination | Default 20, maximum 100 items per page |
+| API rate limit | 60 requests in a 60-second sliding window per subject and tenant, using effective state across nodes |
+| Export creation | Maximum 3 new jobs in 300 seconds per subject and tenant; maximum 2 running export jobs per tenant |
+| Idempotency | Mandatory for POSTs in the catalog; retain result and key binding for 24 hours |
+| Export files | Stop serving downloads at completion time plus 24 hours; complete deletion of in-scope files and temporary areas at or before completion time plus 25 hours |
+| Audit | Queryable before reaching 30 days; complete deletion within at most 35 days, unless a valid confirmed exception applies |
+| Sample alert | Object read denials of at least 5 times in 60 seconds on the same subject generate an alert; test notification target receives it within at most 120 seconds from the qualifying event |
+| Recovery | Maximum RTO 2 hours, maximum RPO 15 minutes for the agreed scenario |
+| Browser client | Only origin https://portal.example.test is granted CORS under the profile; the API uses explicitly sent bearer tokens, without automatic cookies as authentication credentials |
 
-Các giá trị này là đầu vào của bài tập, không phải kết quả người học tự suy từ tên công nghệ.
+These values are inputs to the exercise, not results the learner infers from technology names.
 
-Nếu triển khai một bối cảnh khác, phải xác nhận lại nguồn, tính khả thi và phạm vi. Những điểm chưa được xác nhận cần giữ là câu hỏi mở, không đánh dấu baseline đã phê duyệt.
+If deployed in a different context, sources, feasibility, and scope must be reconfirmed. Unconfirmed points should remain open questions rather than marking the baseline as approved.
 
-## 4. Sản phẩm người học cần xây dựng
+## 4. Deliverables the Learner Must Build
 
-Trong bài thực hành, hãy chuẩn bị một hồ sơ gồm:
+In this practice exercise, prepare a dossier comprising:
 
-1. Phạm vi, kiến trúc, tài sản và giả định.
-2. Danh sách rủi ro và kịch bản lạm dụng quan trọng.
-3. Ma trận vai trò, hành động, đối tượng và trường dữ liệu.
-4. Baseline có mã yêu cầu, nội dung, ngưỡng và tiêu chí kiểm chứng.
-5. Ma trận liên kết rủi ro, yêu cầu, điểm thực thi và test case.
-6. Các điều kiện phê duyệt, việc còn mở và kế hoạch bằng chứng.
+1. Scope, architecture, assets, and assumptions.
+2. List of risks and key abuse scenarios.
+3. Matrix of roles, actions, objects, and data fields.
+4. Baseline with requirement IDs, content, thresholds, and verification criteria.
+5. Traceability matrix linking risks, requirements, enforcement points, and test cases.
+6. Approval conditions, open items, and an evidence plan.
 
-Đây là các thành phần của bài làm, không phải yêu cầu xây thêm dịch vụ hay chọn một framework cụ thể.
+These are the components of the submission, not a requirement to build additional services or select a specific framework.
 
-### Mẫu yêu cầu
+### Requirement Template
 
 ```text
-Mã và phiên bản:
-Nguồn hoặc rủi ro:
-Phạm vi:
-Hành vi bắt buộc:
-Ngưỡng và mốc đo:
-Hành vi khi lỗi:
-Điểm thực thi:
-Tiêu chí chấp nhận:
-Bằng chứng:
-Chủ sở hữu:
-Trạng thái và việc còn mở:
+ID and version:
+Source or risk:
+Scope:
+Mandatory behavior:
+Thresholds and measurement points:
+Failure behavior:
+Enforcement point:
+Acceptance criteria:
+Evidence:
+Owner:
+Status and open items:
 ```
 
-Một yêu cầu nên đủ tập trung để kết luận được. Có thể nhóm những mệnh đề liên quan, nhưng không nên gộp toàn bộ bảo mật thành một mục duy nhất.
+A requirement should be focused enough to reach a conclusion. Related clauses may be grouped, but all security must not be collapsed into a single item.
 
-## 5. Phân tích rủi ro trước khi chọn kiểm soát
+## 5. Risk Analysis Before Selecting Controls
 
-Một tập rủi ro khởi đầu có thể là:
+An initial set of risks may be:
 
-| Mã | Kịch bản | Hậu quả cần giảm |
+| ID | Scenario | Consequence to mitigate |
 | --- | --- | --- |
-| R-01 | Dùng token không hợp lệ, hết hạn hoặc đã thu hồi | Giả danh hoặc duy trì truy cập |
-| R-02 | Thay id để đọc hoặc sửa báo cáo khác tenant | Lộ hoặc thay đổi dữ liệu ngoài phạm vi |
-| R-03 | MEMBER gọi thẳng endpoint approve hoặc tự duyệt | Vượt quyền và phá phân tách trách nhiệm |
-| R-04 | Chèn tenantId, ownerId, status hoặc reviewNote vào payload | Ghi trường ngoài quyền và thay đổi trạng thái trái phép |
-| R-05 | Request lớn, trang dữ liệu lớn hoặc tạo quá nhiều export | Cạn tài nguyên hoặc ảnh hưởng tenant khác |
-| R-06 | Retry hoặc hai người duyệt đồng thời | Thực hiện chuyển trạng thái nhiều lần hoặc ghi kết quả mâu thuẫn |
-| R-07 | Worker hoặc link tải dùng quyền cũ | Nhận dữ liệu sau khi mất quyền |
-| R-08 | Log, lỗi hoặc tệp xuất chứa bí mật, dữ liệu quá phạm vi | Rò rỉ qua kênh phụ hoặc bản sao |
-| R-09 | Sự kiện thiếu, pipeline lỗi hoặc thông báo không tới | Không phát hiện và không có người xử lý |
-| R-10 | Phục hồi đưa trở lại quyền cũ hoặc không có khóa cần thiết | Hoạt động lại trong trạng thái không an toàn |
+| R-01 | Using an invalid, expired, or revoked token | Impersonation or persistent unauthorized access |
+| R-02 | Changing id to read or modify another tenant's report | Data exposure or modification out of scope |
+| R-03 | MEMBER calls the approve endpoint directly or self-approves | Privilege escalation and breaking separation of duties |
+| R-04 | Injecting tenantId, ownerId, status, or reviewNote into payload | Unauthorized field writes and unauthorized state transitions |
+| R-05 | Oversized requests, large pages, or creating too many exports | Resource exhaustion or impact on other tenants |
+| R-06 | Retries or two approvers acting concurrently | Repeated state transitions or conflicting write results |
+| R-07 | Worker or download link uses stale permissions | Receiving data after losing access |
+| R-08 | Logs, errors, or export files contain secrets or out-of-scope data | Leakage through side channels or copies |
+| R-09 | Missing events, broken pipeline, or undelivered notifications | Lack of detection and no responder |
+| R-10 | Recovery restores old permissions or lacks required keys | Resuming operations in an insecure state |
 
-Không cần gán mức rủi ro bằng cảm tính chỉ để có đủ cột. Nếu chấm mức độ, phải nêu căn cứ tác động, khả năng và điều kiện của kịch bản.
+Do not assign risk levels by gut feeling just to fill a column. If scoring severity, state the basis in impact, likelihood, and scenario conditions.
 
-Các rủi ro này định hướng baseline. Chúng không chứng minh mô hình đe dọa đã bao phủ mọi cách tấn công.
+These risks guide the baseline. They do not prove that the threat model covers every possible attack vector.
 
-## 6. Baseline tham khảo: xác thực và phân quyền
+## 6. Reference Baseline: Authentication and Authorization
 
-Phần tham khảo dưới đây là một phương án có thể dùng để đối chiếu bài làm. Nó là baseline giả định cho đúng phạm vi đã nêu.
+The reference section below is one option that can be used to compare against your work. It is an assumed baseline for the exact stated scope.
 
-### BL-AUTHN-01 — xác thực ở mọi điểm nhận dữ liệu được bảo vệ
+### BL-AUTHN-01 — Authenticate at Every Protected Data Ingress Point
 
-API phải chỉ thiết lập danh tính khi token được xác minh theo nguồn tin cậy, đúng đối tượng nhận expense-api, còn hiệu lực và gắn với tài khoản được phép hoạt động.
+The API must establish identity only when the token is verified against the trusted source, matches audience expense-api, is still valid, and belongs to an account permitted to operate.
 
-Không tin một payload token chỉ vì đọc được các trường. Cơ chế xác minh thực tế phải kiểm tra tính tin cậy và hiệu lực theo loại token sử dụng.
+Do not trust a token payload merely because its fields can be parsed. The actual verification mechanism must check trustworthiness and validity according to the token type used.
 
-- Thiếu, sai hoặc hết hiệu lực: trả 401 theo hợp đồng của bài.
-- Header tự khai chủ thể hoặc tenant không thay thế danh tính đã xác minh.
-- Không nhận token qua query string như một cách xác thực của profile này.
-- Không ghi nguyên token vào log hoặc lỗi.
+- Missing, invalid, or expired: return 401 per the exercise contract.
+- Self-asserted subject or tenant headers do not replace verified identity.
+- Do not accept tokens via query string as an authentication method in this profile.
+- Do not log raw tokens or include them in errors.
 
-**Kiểm chứng:** token hợp lệ, bị sửa, sai nguồn, sai đối tượng nhận, hết hạn và tài khoản không hoạt động; gọi trực tiếp từng nhóm endpoint.
+**Verification:** valid, tampered, wrong-issuer, wrong-audience, expired tokens, and inactive accounts; call each endpoint group directly.
 
-### BL-AUTHN-02 — thu hồi và lỗi dịch vụ danh tính
+### BL-AUTHN-02 — Revocation and Identity Service Failures
 
-Trong tối đa 60 giây từ mốc lệnh thu hồi hợp lệ được ghi nhận, các điểm thực thi phải ngừng cấp mới dữ liệu hoặc thực hiện hành động theo quyền, phiên hoặc token đã bị thu hồi.
+Within at most 60 seconds from the time a valid revocation command is recorded, enforcement points must stop newly serving data or performing actions under the revoked permission, session, or token.
 
-Phạm vi gồm API, quyết định công bố export của worker và lần tải mới. Xử lý luồng tải đang truyền cần yêu cầu riêng nếu hệ thống đưa nó vào phạm vi.
+Scope includes the API, the worker's export publication decision, and new download requests. Handling active download streams requires a separate requirement if brought into scope.
 
-Cache không được kéo dài quyền vượt hạn. Đặt TTL bằng 60 giây chưa tự chứng minh toàn luồng đạt, vì còn độ trễ cập nhật và quyết định.
+Caching must not extend permissions past the limit. Setting a 60-second TTL alone does not prove end-to-end compliance, as update and decision propagation delays still exist.
 
-Nếu không thể xác minh trạng thái hiệu lực đáp ứng chính sách, không cấp quyền mới. Lỗi phụ thuộc không đủ căn cứ xác thực được trả theo hợp đồng 503; không giả thành đăng nhập thành công.
+If validity status cannot be verified to satisfy policy, do not grant new access. Dependency errors lacking sufficient authentication basis are returned under the 503 contract; do not fail open as a successful login.
 
-**Kiểm chứng:** phiên cũ, cache ở nhiều nút, worker đang chờ, link cũ và dịch vụ danh tính không phản hồi.
+**Verification:** old sessions, multi-node caches, queued workers, old links, and an unresponsive identity service.
 
-### BL-AUTHZ-03 — phạm vi tenant và đối tượng
+### BL-AUTHZ-03 — Tenant and Object Scope
 
-Mọi truy vấn, sửa và xuất dữ liệu phải áp dụng tenant cùng điều kiện đối tượng ở phía máy chủ.
+All queries, modifications, and data exports must enforce tenant and object conditions on the server side.
 
-tenantId khi tạo báo cáo lấy từ ngữ cảnh đã xác thực; ownerId lấy từ chủ thể. Client không được chọn chúng qua payload.
+When creating a report, tenantId is taken from the authenticated context; ownerId is taken from the subject. Clients must not select them via payload.
 
-Đối với endpoint theo id, đối tượng không tồn tại và đối tượng ngoài tenant đều trả 404 theo chính sách của bài. Phản hồi không được tiết lộ đối tượng ngoài phạm vi.
+For endpoints by id, both non-existent objects and cross-tenant objects return 404 per the exercise policy. Responses must not disclose out-of-scope objects.
 
-**Kiểm chứng:** đối tượng có thật của tenant B được truy cập bằng người có quyền trong A; thử cả đọc, sửa, submit, approve, trạng thái export và tải tệp.
+**Verification:** an existing object in tenant B accessed by an authorized user in A; test read, update, submit, approve, export status, and file download.
 
-### BL-AUTHZ-04 — hành động, trạng thái và phân tách trách nhiệm
+### BL-AUTHZ-04 — Actions, States, and Separation of Duties
 
-| Hành động | MEMBER | APPROVER | AUDITOR |
+| Action | MEMBER | APPROVER | AUDITOR |
 | --- | --- | --- | --- |
-| Tạo báo cáo | Có, owner và tenant do máy chủ gán | Chỉ khi đồng thời có MEMBER | Chỉ khi đồng thời có MEMBER |
-| Liệt kê hoặc đọc | Chỉ báo cáo của mình | Báo cáo cùng tenant | Báo cáo cùng tenant |
-| Sửa bản nháp | Chỉ báo cáo của mình ở DRAFT | Không có quyền sửa chỉ từ vai trò APPROVER | Không có quyền sửa chỉ từ vai trò AUDITOR |
-| Submit | Chủ sở hữu ở DRAFT | Chỉ khi cũng là chủ sở hữu có MEMBER | Chỉ khi cũng là chủ sở hữu có MEMBER |
-| Approve | Không | Cùng tenant, SUBMITTED, người duyệt khác owner | Không có quyền duyệt chỉ từ AUDITOR |
-| Tạo export | Không | Không có quyền xuất chỉ từ APPROVER | Có, trong tenant |
-| Đọc hoặc tải export | Không | Không có quyền chỉ từ APPROVER | Chỉ tác vụ do mình tạo, còn quyền hiện hành |
+| Create report | Yes, owner and tenant assigned by server | Only when also holding MEMBER | Only when also holding MEMBER |
+| List or read | Own reports only | Reports in same tenant | Reports in same tenant |
+| Edit draft | Own reports in DRAFT only | No edit right from APPROVER role alone | No edit right from AUDITOR role alone |
+| Submit | Owner in DRAFT | Only when also owner with MEMBER | Only when also owner with MEMBER |
+| Approve | No | Same tenant, SUBMITTED, approver different from owner | No approval right from AUDITOR alone |
+| Create export | No | No export right from APPROVER alone | Yes, within tenant |
+| Read or download export | No | No right from APPROVER alone | Only jobs created by self, with current permissions |
 
-Từ chối hành động ngoài quyền bằng 403 khi không thuộc chính sách 404 về phạm vi đối tượng. Trạng thái không cho phép một chuyển tiếp hợp lệ trả 409.
+Reject unauthorized actions with 403 when not governed by the 404 object-scope policy. States that do not permit a valid transition return 409.
 
-Ngay cả khi một người có MEMBER và APPROVER, điều kiện người duyệt khác owner vẫn bắt buộc.
+Even when a user holds both MEMBER and APPROVER, the condition that the approver must differ from the owner remains mandatory.
 
-**Kiểm chứng:** gọi trực tiếp endpoint, đổi method, đổi id, dùng vai trò kết hợp và thay trạng thái giữa các bước.
+**Verification:** direct endpoint calls, method changes, id changes, combined roles, and state changes between steps.
 
-## 7. Baseline tham khảo: đầu vào, đầu ra và giao thức
+## 7. Reference Baseline: Input, Output, and Transport
 
-### BL-INPUT-05 — schema và giới hạn
+### BL-INPUT-05 — Schema and Limits
 
-API chỉ chấp nhận trường được khai báo cho từng thao tác.
+The API only accepts fields declared for each operation.
 
-Đối với tạo hoặc sửa báo cáo:
+For creating or editing a report:
 
-- title: chuỗi từ 1 đến 120 ký tự theo quy tắc đếm được thống nhất.
-- description: chuỗi tối đa 2.000 ký tự.
-- amountMinor: số nguyên từ 1 đến 100.000.000.
-- currency: VND hoặc USD.
-- Từ chối trường ngoài schema, gồm tenantId, ownerId, status, approverId và reviewNote.
-- Endpoint approve chỉ nhận reviewNote tùy chọn, tối đa 1.000 ký tự, ngoài các điều kiện quyền đã nêu.
+- title: string from 1 to 120 characters under the agreed counting rule.
+- description: string up to 2,000 characters.
+- amountMinor: integer from 1 to 100,000,000.
+- currency: VND or USD.
+- Reject out-of-schema fields, including tenantId, ownerId, status, approverId, and reviewNote.
+- The approve endpoint accepts only an optional reviewNote, up to 1,000 characters, in addition to the stated permission conditions.
 
-Đếm độ dài trong bài theo Unicode code point, không mặc định bằng số byte UTF-8. Giới hạn 64 KiB của toàn request được tính theo byte sau giải nén.
+Character length in this exercise is counted by Unicode code points, not assumed to equal UTF-8 byte count. The 64 KiB total request limit is measured in bytes after decompression.
 
-JSON sai hoặc schema sai trả 400; media type không hỗ trợ trả 415; vượt giới hạn kích thước trả 413. Giới hạn giải nén và độ sâu phải được áp dụng trước khi tạo cấu trúc không bị chặn về tài nguyên.
+Malformed JSON or invalid schema returns 400; unsupported media type returns 415; exceeding size limit returns 413. Decompression and depth limits must be enforced before constructing unbounded resource structures.
 
-Đầu vào không được ghép thành câu lệnh truy vấn. Kiểm tra schema và tham số hóa truy vấn giải quyết các lớp vấn đề khác nhau, cần cả hai khi phù hợp.
+Input must not be concatenated into query statements. Schema validation and query parameterization address different classes of issues; both are needed where appropriate.
 
-### BL-OUTPUT-06 — trường trả về theo quyền
+### BL-OUTPUT-06 — Authorized Response Fields
 
-Phản hồi báo cáo chỉ chứa các trường đã được cho phép: id, ownerId, title, description, amountMinor, currency, status và các mốc nghiệp vụ phù hợp.
+Report responses contain only permitted fields: id, ownerId, title, description, amountMinor, currency, status, and appropriate business timestamps.
 
-reviewNote chỉ hiển thị cho người có APPROVER hoặc AUDITOR trong phạm vi tenant; người chỉ có MEMBER không nhận trường đó.
+reviewNote is visible only to users holding APPROVER or AUDITOR within the tenant scope; users with only MEMBER do not receive that field.
 
-Không tuần tự hóa trực tiếp toàn bộ đối tượng lưu trữ để vô tình trả thêm trường. Tham số chọn trường hoặc mở rộng quan hệ, nếu có, phải bị ràng buộc bởi cùng chính sách.
+Do not serialize entire storage objects directly and inadvertently return extra fields. Field-selection or relation-expansion parameters, if any, must be constrained by the same policy.
 
-Phân trang mặc định 20, tối đa 100. Kết quả lọc và tổng số phải chỉ phản ánh phạm vi được phép; không trả tổng của mọi tenant rồi chỉ lọc danh sách.
+Pagination defaults to 20, maximum 100. Filtered results and total counts must reflect only the permitted scope; do not return the total across all tenants and only filter the list.
 
-### BL-TRANSPORT-07 — kênh truyền và dữ liệu khi lưu
+### BL-TRANSPORT-07 — Transport Channel and Data at Rest
 
-Theo profile giả định, các điểm mang dữ liệu trong phạm vi dùng TLS 1.3, xác minh đúng đích và nguồn tin cậy được cấu hình; từ chối kết nối không đáp ứng profile.
+Per the assumed profile, in-scope endpoints carrying data use TLS 1.3, verifying the correct destination and configured trusted source; reject connections that fail to meet the profile.
 
-Không tiếp tục gửi dữ liệu rõ khi kết nối bảo vệ lỗi. Một redirect từ HTTP không tự chứng minh request chứa thông tin xác thực trước đó chưa bị lộ.
+Do not continue sending plaintext data when the protected connection fails. An HTTP redirect does not prove that a prior request containing credentials was not exposed.
 
-Cơ sở dữ liệu, kho tệp, vùng tạm và backup có mã hóa được bật. Hồ sơ cấu hình cần chỉ rõ khóa, danh tính được sử dụng, quyền quản trị và bằng chứng cho từng nơi lưu.
+Databases, file stores, temporary areas, and backups have encryption enabled. The configuration dossier must specify keys, identities used, administrative permissions, and evidence for each storage location.
 
-Khi không sử dụng được khóa cần thiết, hệ thống không chuyển sang ghi dữ liệu rõ để hoàn thành tác vụ.
+When a required key is unavailable, the system does not fall back to writing plaintext to complete the task.
 
-**Kiểm chứng:** handshake theo profile, sai đích, lỗi khóa, cấu hình từng kho và truy cập bằng danh tính thiếu quyền dùng khóa.
+**Verification:** profile-compliant handshake, wrong destination, key failures, per-store configuration, and access with an identity lacking key-usage permissions.
 
-### BL-BROWSER-08 — profile client trình duyệt
+### BL-BROWSER-08 — Browser Client Profile
 
-CORS chỉ cấp cho origin https://portal.example.test với method và header nằm trong danh mục API, gồm các header cần dùng như Authorization, Content-Type và Idempotency-Key.
+CORS is granted only to origin https://portal.example.test with methods and headers in the API catalog, including required headers such as Authorization, Content-Type, and Idempotency-Key.
 
-Profile này không cho phép cookie tự động làm thông tin xác thực và không bật cơ chế gửi credential bằng cookie qua CORS.
+This profile does not allow automatic cookies as authentication credentials and does not enable cookie-based credentials over CORS.
 
-Origin khác không nhận chính sách CORS cho phép. Điều đó không thay thế kiểm tra xác thực, phân quyền đối với client gọi API trực tiếp.
+Other origins do not receive an allowing CORS policy. That does not replace authentication and authorization checks for clients calling the API directly.
 
-Nếu bổ sung xác thực bằng cookie, phải đánh giá thêm yêu cầu cookie và chống request giả mạo phù hợp trước khi coi phạm vi mới đã được baseline bao phủ.
+If cookie-based authentication is added later, cookie requirements and appropriate anti-CSRF protections must be evaluated before considering the new scope covered by the baseline.
 
-## 8. Baseline tham khảo: trạng thái, tài nguyên và export
+## 8. Reference Baseline: State, Resources, and Exports
 
-### BL-STATE-09 — chuyển trạng thái và idempotency
+### BL-STATE-09 — State Transitions and Idempotency
 
-Các POST trong danh mục phải có Idempotency-Key theo hợp đồng API của bài. Thiếu hoặc sai định dạng khóa trả 400.
+Cataloged POST endpoints must include Idempotency-Key per the exercise API contract. Missing or malformed keys return 400.
 
-Khóa được phân vùng theo chủ thể, tenant, method và thao tác mục tiêu; gắn với nội dung request đã chuẩn hóa theo quy tắc được xác định.
+Keys are partitioned by subject, tenant, method, and target operation; bound to normalized request content according to defined rules.
 
-Trong 24 giờ:
+Within 24 hours:
 
-- Cùng khóa, cùng nội dung và cùng phạm vi trả lại kết quả logic đã ghi, không thực hiện hành động lần nữa.
-- Cùng khóa nhưng nội dung khác trả 409.
-- Khóa của chủ thể hoặc tenant khác không đọc được kết quả của nhau.
-- Request gửi lại vẫn phải qua xác thực và kiểm tra quyền hiện hành trước khi cung cấp kết quả.
+- Same key, same content, and same scope return the recorded logical result without executing the action again.
+- Same key with different content returns 409.
+- Keys belonging to different subjects or tenants cannot read each other's results.
+- Retried requests must still pass current authentication and permission checks before returning the result.
 
-Đối với request mới, chuyển trạng thái và ghi kết quả idempotency phải nhất quán. Hai yêu cầu duyệt cạnh tranh không được tạo hai lần duyệt hợp lệ.
+For new requests, state transitions and recording the idempotency result must be consistent. Two competing approval requests must not produce two valid approvals.
 
-Khi trả kết quả lặp hợp lệ, không thực hiện lại điều kiện chuyển trạng thái như một giao dịch mới. Ví dụ, một lần submit đã thành công có thể được trả lại dù trạng thái hiện là SUBMITTED; điều đó không cho phép người vừa mất quyền đọc lại kết quả ngoài phạm vi.
+When returning a valid repeated result, do not re-evaluate state-transition preconditions as a new transaction. For example, a successful submit may be replayed even though the current state is SUBMITTED; this does not allow a user who just lost permissions to re-read an out-of-scope result.
 
-**Kiểm chứng:** cùng khóa gửi lại, khác payload, khác chủ thể, crash quanh commit và hai request đồng thời.
+**Verification:** replaying the same key, different payload, different subject, crashes around commit, and two concurrent requests.
 
-### BL-LIMIT-10 — giới hạn tải theo chủ thể và tenant
+### BL-LIMIT-10 — Load Limits per Subject and Tenant
 
-Áp dụng giới hạn 60 request trong cửa sổ trượt 60 giây cho mỗi chủ thể và tenant trên các điểm thực thi thuộc phạm vi.
+Enforce a limit of 60 requests in a 60-second sliding window per subject and tenant across in-scope enforcement points.
 
-Cửa sổ tại t tính những request có thời điểm lớn hơn t − 60 và không lớn hơn t. Request vượt giới hạn trả 429; không thực hiện hành động nghiệp vụ bị chặn.
+The window at time t counts requests with timestamps greater than t − 60 and not greater than t. Requests exceeding the limit return 429; blocked business actions are not executed.
 
-Quota tạo export tính trên tác vụ mới được chấp nhận: tối đa 3 trong 300 giây cho mỗi chủ thể và tenant. Request lặp idempotent không tạo tác vụ mới, nhưng vẫn tiêu thụ tài nguyên request và chịu giới hạn API.
+Export creation quota counts newly accepted jobs: maximum 3 in 300 seconds per subject and tenant. Idempotent repeated requests do not create new jobs, but still consume request resources and are subject to API rate limits.
 
-Tối đa 2 export đang chạy trong một tenant; tác vụ tiếp theo có thể chờ theo hàng đợi có giới hạn được xác định cho môi trường thử. Khi không còn khả năng tiếp nhận, không báo đã nhận một công việc mà hệ thống không ghi bền vững.
+Maximum 2 running exports per tenant; subsequent jobs may wait in a bounded queue defined for the test environment. When capacity is exhausted, do not report accepting work that the system has not durably recorded.
 
-Không tin header do client tùy ý gửi để thay khóa giới hạn. Phân trang, độ sâu và kích thước request vẫn phải được kiểm soát riêng.
+Do not trust arbitrary client-sent headers to alter rate-limit keys. Pagination, depth, and request size must still be controlled separately.
 
-Giới hạn trên dành cho chủ thể đã xác thực. Bảo vệ lưu lượng chưa xác thực và tải toàn cổng phải được xác định ở profile tiếp nhận riêng khi đưa bài làm vào một hệ thống thực tế.
+The above limits apply to authenticated subjects. Unauthenticated traffic protection and gateway-wide load limits must be defined in a separate ingress profile when applying this exercise to a real system.
 
-### BL-EXPORT-11 — quyền động, tệp và vòng đời
+### BL-EXPORT-11 — Dynamic Permissions, Files, and Lifecycle
 
-Chỉ AUDITOR tạo export trong tenant của mình. Phạm vi dữ liệu phải được xây từ quyền và bộ lọc được kiểm tra, không dùng một câu truy vấn tự do do client gửi.
+Only AUDITOR creates exports within their tenant. Data scope must be built from permissions and validated filters, not from an arbitrary client-supplied query string.
 
-Thông điệp worker phải liên kết được người khởi tạo, tenant, exportId và phạm vi đã xác nhận. Không dùng token phiên thô làm dữ liệu lưu trong hàng đợi.
+Worker messages must bind the initiator, tenant, exportId, and confirmed scope. Do not use raw session tokens as data stored in the queue.
 
-Worker kiểm tra trạng thái quyền cần thiết trước khi công bố kết quả. Đường xem tác vụ và tải tệp kiểm tra quyền hiện hành cùng điều kiện người yêu cầu là người tạo tác vụ.
+The worker verifies required permission status before publishing results. Job-status and file-download paths verify current permissions and that the requester is the job creator.
 
-Kho tệp không công khai. Link tải không được bỏ qua lớp kiểm soát. Khi quyền bị thu hồi, áp dụng giới hạn 60 giây cho các quyết định cấp mới trong phạm vi.
+The file store is not public. Download links must not bypass the control layer. When permissions are revoked, apply the 60-second limit to new issuance decisions within scope.
 
-Gọi tf là thời điểm hoàn tất export:
+Let tf be the export completion time:
 
-- Trước tf cộng 24 giờ, tệp chỉ được cấp nếu mọi điều kiện quyền còn hợp lệ.
-- Tại tf cộng 24 giờ, ngừng cấp lần tải mới.
-- Trước hoặc tại tf cộng 25 giờ, hoàn tất xóa tệp và vùng tạm thuộc phạm vi đã thống nhất.
-- Dọn tệp không được xóa báo cáo gốc hoặc tệp của tenant khác.
+- Before tf plus 24 hours, files are served only if all permission conditions remain valid.
+- At tf plus 24 hours, stop granting new downloads.
+- Before or at tf plus 25 hours, complete deletion of in-scope files and temporary areas as agreed.
+- File cleanup must not delete source reports or another tenant's files.
 
-Tệp export trong bài không được đưa vào một đường backup ngoài danh mục rồi nằm lại quá hạn. Nếu kiến trúc thực có thêm bản sao, phải cập nhật phạm vi và cơ chế xóa.
+Export files in the exercise must not be routed into an out-of-catalog backup path and remain past retention. If a real architecture adds copies, scope and deletion mechanisms must be updated.
 
-### BL-ERROR-12 — lỗi có hợp đồng và không lộ dữ liệu
+### BL-ERROR-12 — Contracted Errors Without Data Exposure
 
-| Mã | Trường hợp dùng trong bài |
+| Code | Usage in the exercise |
 | --- | --- |
-| 400 | JSON hoặc schema sai; thiếu khóa bắt buộc |
-| 401 | Thiếu hoặc không có căn cứ xác thực hợp lệ |
-| 403 | Đã xác thực nhưng không được thực hiện hành động trong phạm vi |
-| 404 | Không có đối tượng hoặc đối tượng ngoài tenant theo chính sách |
-| 405 | Method không được hỗ trợ trên route tương ứng |
-| 409 | Trạng thái không phù hợp hoặc xung đột khóa idempotency |
-| 410 | Chủ thể có quyền truy cập tác vụ nhưng tệp đã hết hiệu lực |
-| 413 | Vượt giới hạn kích thước |
-| 415 | Media type không hỗ trợ |
-| 429 | Vượt giới hạn áp dụng |
-| 503 | Phụ thuộc cần thiết không khả dụng và không đủ căn cứ tiếp tục |
-| 500 | Lỗi nội bộ không thuộc hợp đồng cụ thể |
+| 400 | Malformed JSON or schema; missing required key |
+| 401 | Missing or invalid authentication credentials |
+| 403 | Authenticated but not permitted to perform the action in scope |
+| 404 | Object does not exist or belongs to another tenant per policy |
+| 405 | Method not supported on the corresponding route |
+| 409 | Invalid state or idempotency key conflict |
+| 410 | Subject has access to the job but the file has expired |
+| 413 | Exceeds size limit |
+| 415 | Unsupported media type |
+| 429 | Exceeds applicable rate/quota limit |
+| 503 | Required dependency unavailable and insufficient basis to proceed |
+| 500 | Internal error outside specific contract cases |
 
-Phản hồi lỗi có mã nghiệp vụ và mã liên kết, không có stack trace, chuỗi kết nối, token, câu truy vấn hoặc dữ liệu đối tượng ngoài quyền.
+Error responses contain a business code and correlation ID, without stack traces, connection strings, tokens, query statements, or out-of-scope object data.
 
-Lỗi 410 chỉ được cung cấp sau kiểm tra danh tính và phạm vi; người ngoài tenant không dùng nó để biết một export có tồn tại. Trước khi tệp sẵn sàng, người có quyền nhận kết quả theo hợp đồng 409 về trạng thái chưa hoàn tất.
+Error 410 is returned only after identity and scope checks; users outside the tenant cannot use it to infer whether an export exists. Before a file is ready, an authorized user receives the 409 contract response for an incomplete state.
 
-GET không được dùng để tạo hoặc chuyển trạng thái nghiệp vụ. Test method phải dùng điều kiện xác thực phù hợp để không nhầm lỗi đăng nhập với lỗi method.
+GET must not be used to create or transition business state. Method tests must use appropriate authentication conditions so login errors are not confused with method errors.
 
-## 9. Baseline tham khảo: audit, phát hiện và phục hồi
+## 9. Reference Baseline: Audit, Detection, and Recovery
 
-### BL-AUDIT-13 — bằng chứng bảo mật
+### BL-AUDIT-13 — Security Evidence
 
-Ghi các kết quả xác thực thuộc nguồn tích hợp, thao tác tạo hoặc sửa báo cáo, submit, approve, từ chối truy cập, tạo và hoàn tất export, quyết định tải tệp.
+Record authentication outcomes from integrated sources, report create/update operations, submit, approve, access denials, export creation and completion, and file-download decisions.
 
-Sự kiện có tối thiểu eventId ổn định, thời điểm, nguồn, chủ thể khi đã xác định, tenant liên quan, hành động, đối tượng, kết quả và correlationId.
+Events contain at minimum a stable eventId, timestamp, source, subject when identified, relevant tenant, action, object, outcome, and correlationId.
 
-Với thao tác chuyển trạng thái quan trọng, trạng thái nghiệp vụ và bản ghi chờ gửi audit phải được ghi bền vững nhất quán trước khi báo thành công.
+For critical state-transition operations, business state and pending audit records must be durably persisted consistently before reporting success.
 
-Không ghi token, bí mật hoặc toàn bộ payload báo cáo. Log injection không được tạo một sự kiện giả hay ghi đè chủ thể đáng tin cậy.
+Do not log tokens, secrets, or full report payloads. Log injection must not forge an event or overwrite trusted subjects.
 
-Giữ khả năng tra cứu trước khi đủ 30 ngày; hoàn tất xóa trong 35 ngày ở các nơi lưu thuộc phạm vi, trừ ngoại lệ hợp lệ. Người vận hành ứng dụng không mặc nhiên có quyền xóa kho audit.
+Maintain queryability before reaching 30 days; complete deletion within 35 days across in-scope storage locations, unless a valid exception applies. Application operators do not inherently have permission to delete the audit store.
 
-**Kiểm chứng:** thành công, rollback, từ chối, crash, gửi lại, dữ liệu canary nhạy cảm, quyền truy cập và chính sách lưu giữ.
+**Verification:** success, rollback, denial, crash, replay, sensitive canary data, access permissions, and retention policy.
 
-### BL-DETECT-14 — phát hiện và thông báo
+### BL-DETECT-14 — Detection and Notification
 
-Nguồn audit phải nhận biết được các lần đọc đối tượng bị từ chối theo hợp đồng, kể cả 404 áp dụng cho không tồn tại hoặc ngoài phạm vi. Không cần tiết lộ tenant thực của một đối tượng ngoài quyền để tạo tín hiệu này.
+The audit source must recognize object-read denials under the contract, including 404s applied to non-existent or out-of-scope objects. Generating this signal does not require disclosing the real tenant of an out-of-scope object.
 
-Khi cùng một chủ thể có ít nhất 5 lần như vậy trong cửa sổ 60 giây, tạo cảnh báo cho vai trò bảo mật được phép xem phạm vi bằng chứng. Định danh chủ thể phải nhất quán theo nguồn phát hành và chủ thể, không chỉ dựa trên một tên hiển thị.
+When the same subject triggers at least 5 such denials in a 60-second window, generate an alert for the security role authorized to view the evidence scope. Subject identification must be consistent by issuer and subject, not based solely on a display name.
 
-Đích thông báo thử phải tiếp nhận trong tối đa 120 giây từ sự kiện làm đủ điều kiện. Bản gửi lặp không làm tăng số lần logic.
+The test notification target must receive it within at most 120 seconds from the qualifying event. Duplicate deliveries must not inflate logical counts.
 
-Bài bổ sung quyết định giám sát giả định: nguồn phát heartbeat mỗi 30 giây; nếu không nhận heartbeat hợp lệ đủ 120 giây, cảnh báo suy giảm phải được giao tới đích giám sát trong tối đa 60 giây tiếp theo.
+The exercise adds an assumed monitoring decision: the source emits a heartbeat every 30 seconds; if no valid heartbeat is received for 120 seconds, a degradation alert must be delivered to the monitoring target within at most the next 60 seconds.
 
-Cảnh báo vượt ngưỡng là đầu vào triage, không tự kết luận có xâm nhập. Có nguồn bị mù cũng không đồng nghĩa không có incident.
+Threshold alerts are triage inputs, not automatic proof of intrusion. A blinded source likewise does not mean no incident occurred.
 
-### BL-RECOVERY-15 — phục hồi trong trạng thái an toàn
+### BL-RECOVERY-15 — Recovery in a Secure State
 
-Trong kịch bản đã thống nhất, RTO tối đa 2 giờ và RPO tối đa 15 phút.
+In the agreed scenario, maximum RTO is 2 hours and maximum RPO is 15 minutes.
 
-Mốc bắt đầu RTO là sự cố mô phỏng. Mốc kết thúc là khi các giao dịch kiểm chứng hoạt động, dữ liệu nhất quán và các kiểm soát xác thực, phân quyền, khóa, audit cần thiết đạt tiêu chí.
+RTO starts at the simulated incident. It ends when verification transactions succeed, data is consistent, and required authentication, authorization, key, and audit controls meet criteria.
 
-Trước khi mở lại truy cập nghiệp vụ:
+Before reopening business access:
 
-- Đối chiếu quyền và trạng thái thu hồi với nguồn có thẩm quyền.
-- Không làm sống lại phiên hoặc quyền cũ chỉ vì bản sao có trạng thái đó.
-- Khôi phục hoặc kết nối được các khóa cần thiết theo quyền.
-- Bảo đảm tệp hết hạn không trở lại khả năng tải ngoài chính sách.
-- Kiểm tra outbox, idempotency và tác vụ đang dở để không nhân đôi hành động.
+- Reconcile permissions and revocation status against the authoritative source.
+- Do not revive old sessions or permissions merely because a backup copy contains that state.
+- Restore or connect required keys according to permissions.
+- Ensure expired files do not regain download availability outside policy.
+- Check outbox, idempotency, and in-flight jobs so actions are not duplicated.
 
-RPO cần được đối chiếu bằng dữ liệu và trạng thái giao dịch, không chỉ timestamp của tệp backup.
+RPO must be reconciled via data and transaction state, not merely backup file timestamps.
 
-### BL-CONFIG-16 — cấu hình và bí mật
+### BL-CONFIG-16 — Configuration and Secrets
 
-Bí mật kết nối, khóa và credential dịch vụ được quản lý ở nơi được phép, có phân quyền và cơ chế thay đổi phù hợp; không đưa vào phản hồi, log, tệp export hoặc hiện vật công khai.
+Connection secrets, keys, and service credentials are managed in approved locations with proper authorization and rotation mechanisms; never placed in responses, logs, export files, or public artifacts.
 
-Tắt các điểm debug và cấu hình chẩn đoán không thuộc phạm vi phát hành. Health công khai, nếu có, chỉ trả trạng thái tối thiểu; thông tin nội bộ và metric nhạy cảm có kiểm soát truy cập.
+Disable debug endpoints and diagnostic configurations not in release scope. Public health endpoints, if any, return minimal status only; internal information and sensitive metrics have access controls.
 
-Phiên bản baseline, cấu hình kênh truyền, schema, chính sách quyền và cấu hình giám sát phải được truy vết tới bản triển khai. Không dùng một đường dẫn “cấu hình mới nhất” làm căn cứ duy nhất cho kết quả lịch sử.
+Baseline versions, transport configurations, schemas, permission policies, and monitoring configurations must be traceable to the deployment build. Do not use a single "latest config" link as the sole basis for historical results.
 
-## 10. Viết một yêu cầu hoàn chỉnh để đối chiếu
+## 10. Writing a Complete Requirement for Comparison
 
-Các mục BL trong bài được xem là thành phần của baseline minh họa **BL-REST-DEMO, phiên bản 1**. Một mục có thể được mở rộng thành hồ sơ như sau:
+The BL items in the exercise are considered components of the illustrative baseline **BL-REST-DEMO, version 1**. An item can be expanded into a dossier entry as follows:
 
 ```yaml
 baselineId: BL-REST-DEMO
@@ -421,200 +421,200 @@ scope:
     - export-worker
     - file-delivery
 statement: >
-  Chỉ cho phép thao tác trên đối tượng trong tenant và phạm vi
-  mà chủ thể đã xác thực được cấp quyền tại điểm thực thi.
+  Permit operations only on objects within the tenant and scope
+  granted to the authenticated subject at the enforcement point.
 deniedObjectPolicy: NOT_FOUND
 trustedTenantSource: authenticated-context
 clientWritableTenant: false
 acceptance:
-  - Đối tượng thật của tenant B không được chủ thể A truy cập ngoài quyền
-  - Phản hồi không tiết lộ dữ liệu hoặc đường nhận dữ liệu của B
-  - Không có thay đổi nghiệp vụ ngoài phạm vi
-  - Có sự kiện từ chối phù hợp mà không lộ bí mật
+  - Real objects of tenant B cannot be accessed by subject A without permission
+  - Responses do not disclose B's data or data retrieval paths
+  - No out-of-scope business changes occur
+  - Appropriate denial events are recorded without exposing secrets
 ownerRole: application-security-owner
 reviewState: DRAFT_FOR_EXERCISE
 ```
 
-Trạng thái trên mô tả hồ sơ yêu cầu giả định. Nó không nói ứng dụng đã được triển khai, kiểm chứng hoặc cho phép phát hành.
+The status above describes a hypothetical requirement dossier. It does not state that the application has been implemented, verified, or approved for release.
 
-Đừng chỉ ghi một dòng “tenantId phải khớp”. Cần biết tenantId đến từ đâu, được áp dụng ở đường nào, đối tượng có tồn tại không và tác động nghiệp vụ có thực sự bị ngăn không.
+Do not write just one line saying "tenantId must match". You must know where tenantId comes from, on which paths it is enforced, whether the object exists, and whether the business effect is genuinely prevented.
 
-## 11. Ma trận rủi ro, yêu cầu và điểm thực thi
+## 11. Risk, Requirement, and Enforcement Point Matrix
 
-| Rủi ro | Yêu cầu chính | Điểm thực thi | Bằng chứng dự kiến |
+| Risk | Primary requirements | Enforcement points | Expected evidence |
 | --- | --- | --- | --- |
-| R-01 | BL-AUTHN-01, BL-AUTHN-02 | API, nguồn quyền, worker, đường tải | Kiểm thử token, thu hồi và lỗi phụ thuộc |
-| R-02 | BL-AUTHZ-03, BL-OUTPUT-06 | Truy vấn đối tượng, danh sách, tải tệp | Test chéo tenant và trường phản hồi |
-| R-03 | BL-AUTHZ-04, BL-STATE-09 | Dịch vụ nghiệp vụ và giao dịch trạng thái | Test tự duyệt, vượt vai trò, cạnh tranh |
-| R-04 | BL-INPUT-05 | Bộ nhận request và ánh xạ trường | Test trường cấm, kiểu và ranh giới |
-| R-05 | BL-INPUT-05, BL-LIMIT-10 | Cổng nhận, API, hàng đợi | Test kích thước, phân trang, quota và tải |
-| R-06 | BL-STATE-09 | Giao dịch và kho idempotency | Test retry, xung đột và crash |
-| R-07 | BL-AUTHN-02, BL-EXPORT-11 | Worker, trạng thái quyền, kho tệp | Test quyền thay đổi và link cũ |
-| R-08 | BL-OUTPUT-06, BL-TRANSPORT-07, BL-ERROR-12, BL-AUDIT-13 | API, các kho, log và lỗi | Schema đầu ra, cấu hình và canary |
-| R-09 | BL-AUDIT-13, BL-DETECT-14 | Outbox, pipeline, rule, thông báo | Đối chiếu tập sự kiện và thời hạn |
-| R-10 | BL-RECOVERY-15, BL-CONFIG-16 | Backup, khôi phục, nguồn quyền và khóa | Diễn tập, dữ liệu và kiểm soát sau phục hồi |
+| R-01 | BL-AUTHN-01, BL-AUTHN-02 | API, permission source, worker, download path | Token, revocation, and dependency-failure tests |
+| R-02 | BL-AUTHZ-03, BL-OUTPUT-06 | Object queries, lists, file download | Cross-tenant and response-field tests |
+| R-03 | BL-AUTHZ-04, BL-STATE-09 | Business service and state transactions | Self-approval, role-escalation, and concurrency tests |
+| R-04 | BL-INPUT-05 | Request ingress and field mapping | Forbidden-field, type, and boundary tests |
+| R-05 | BL-INPUT-05, BL-LIMIT-10 | Ingress gateway, API, queue | Size, pagination, quota, and load tests |
+| R-06 | BL-STATE-09 | Transactions and idempotency store | Retry, conflict, and crash tests |
+| R-07 | BL-AUTHN-02, BL-EXPORT-11 | Worker, permission state, file store | Permission-change and stale-link tests |
+| R-08 | BL-OUTPUT-06, BL-TRANSPORT-07, BL-ERROR-12, BL-AUDIT-13 | API, stores, logs, and errors | Output schema, configuration, and canary tests |
+| R-09 | BL-AUDIT-13, BL-DETECT-14 | Outbox, pipeline, rules, notifications | Event-set reconciliation and deadline tests |
+| R-10 | BL-RECOVERY-15, BL-CONFIG-16 | Backup, recovery, permission source, and keys | Drills, data, and post-recovery controls |
 
-BL-BROWSER-08 hỗ trợ kiểm soát profile client trình duyệt và cần được thử riêng theo phạm vi; không dùng nó làm thay thế các kiểm soát trong bảng.
+BL-BROWSER-08 supports browser client profile controls and must be tested separately within scope; do not use it as a substitute for controls in the table.
 
-Ma trận là chỉ mục. Nó không thay thế nội dung yêu cầu hay kết quả kiểm chứng. Mỗi liên kết phải dẫn được tới đúng phiên bản và hiện vật.
+The matrix is an index. It does not replace requirement content or verification results. Every link must trace to the exact version and artifact.
 
-## 12. Bộ test case tối thiểu
+## 12. Minimum Test Case Suite
 
-| Mã | Tình huống | Kết quả cần kiểm chứng |
+| ID | Scenario | Result to verify |
 | --- | --- | --- |
-| TC-01 | Token hợp lệ, sai, hết hạn hoặc sai đối tượng nhận | Chỉ thiết lập danh tính đúng điều kiện |
-| TC-02 | Thu hồi quyền, giữ phiên hoặc ngữ cảnh cũ | API, worker và tải mới không vượt giới hạn 60 giây |
-| TC-03 | MEMBER của A dùng id có thật của B | 404 theo chính sách, không dữ liệu hoặc tác động ngoài quyền |
-| TC-04 | MEMBER sửa báo cáo của mình đã SUBMITTED | Không sửa; 409 theo trạng thái |
-| TC-05 | MEMBER gọi approve trực tiếp | Không duyệt; 403 khi điều kiện đối tượng phù hợp |
-| TC-06 | Người có MEMBER và APPROVER tự duyệt | Vẫn bị từ chối |
-| TC-07 | Gửi tenantId, ownerId, status hoặc reviewNote qua tạo hoặc PATCH | 400, không ghi trường ngoài quyền |
-| TC-08 | Người chỉ có MEMBER đọc reviewNote | Trường không được cung cấp |
-| TC-09 | Request tại và vượt 64 KiB; phân trang 100 và 101 | Áp dụng đúng ranh giới và hợp đồng lỗi |
-| TC-10 | Request thứ 61 trong cửa sổ còn hiệu lực | 429, không thực hiện hành động bị chặn |
-| TC-11 | Cùng khóa idempotency gửi lại, khác payload hoặc khác chủ thể | Không nhân đôi, xung đột hoặc phân vùng đúng |
-| TC-12 | Hai request approve cạnh tranh | Chỉ một chuyển trạng thái hợp lệ |
-| TC-13 | Export đã xếp hàng nhưng người khởi tạo mất quyền | Không công bố hoặc cung cấp dữ liệu trái chính sách |
-| TC-14 | Tệp tại mốc 24 giờ và dữ liệu vật lý tại hạn 25 giờ | Ngừng tải đúng hạn, xóa đúng phạm vi |
-| TC-15 | Lỗi trước và sau commit, gửi audit lặp | Không khẳng định sai kết quả, không mất sự kiện đã cam kết |
-| TC-16 | Đủ 5 từ chối trong cửa sổ, sự kiện trùng, nguồn mất heartbeat | Cảnh báo và suy giảm đúng điều kiện, đúng hạn |
-| TC-17 | Phục hồi từ bản sao | Đạt RTO, RPO, tính nhất quán và quyền hiện hành |
-| TC-18 | Client origin khác, gọi trực tiếp và cấu hình debug | CORS đúng profile, API vẫn kiểm tra quyền, không lộ cấu hình |
+| TC-01 | Valid, invalid, expired, or wrong-audience token | Identity established only when conditions hold |
+| TC-02 | Permission revocation while keeping old session or context | API, worker, and new downloads do not exceed the 60-second limit |
+| TC-03 | MEMBER of A uses a real id belonging to B | 404 per policy, no out-of-scope data or side effects |
+| TC-04 | MEMBER edits own SUBMITTED report | No edit; 409 per state |
+| TC-05 | MEMBER calls approve directly | No approval; 403 when object conditions match |
+| TC-06 | User with both MEMBER and APPROVER self-approves | Still rejected |
+| TC-07 | Sending tenantId, ownerId, status, or reviewNote on create or PATCH | 400, no unauthorized field writes |
+| TC-08 | User with only MEMBER reads reviewNote | Field is not returned |
+| TC-09 | Request at and above 64 KiB; pagination 100 and 101 | Boundaries and error contract enforced accurately |
+| TC-10 | 61st request within active window | 429, blocked action not executed |
+| TC-11 | Replaying same idempotency key, different payload, or different subject | No duplication, proper conflict or partitioning |
+| TC-12 | Two concurrent approve requests | At most one valid state transition |
+| TC-13 | Export queued but initiator loses permissions | Do not publish or serve data against policy |
+| TC-14 | File at 24-hour mark and physical data at 25-hour limit | Downloads stop on time, deletion matches scope |
+| TC-15 | Failures before and after commit, duplicate audit delivery | No false outcome assertions, no lost committed events |
+| TC-16 | Reaching 5 denials in window, duplicate events, source loses heartbeat | Alerts and degradation signals under right conditions and deadlines |
+| TC-17 | Recovery from backup | Meets RTO, RPO, consistency, and current permissions |
+| TC-18 | Different client origin, direct calls, and debug config | CORS matches profile, API still checks permissions, no config leakage |
 
-### Ví dụ chi tiết: chéo tenant
+### Detailed Example: Cross-Tenant
 
-**Điều kiện đầu:** người dùng A có quyền hợp lệ trong tenant A; đối tượng B có thật; không bị rate limit; API và hệ thống quan sát sẵn sàng.
+**Preconditions:** User A has valid permissions in tenant A; object B exists; not rate-limited; API and observability systems are ready.
 
-**Các bước:**
+**Steps:**
 
-1. Xác nhận luồng đọc hợp lệ của A.
-2. Gọi GET /v1/reports/{idB} bằng danh tính A.
-3. Thu phản hồi và mã liên kết.
-4. Kiểm tra không có dữ liệu hoặc liên kết hữu dụng tới B.
-5. Thử các đường tác động liên quan với fixture phù hợp.
-6. Đối chiếu audit và trạng thái dữ liệu.
+1. Confirm A's valid read flow.
+2. Call GET /v1/reports/{idB} with A's identity.
+3. Collect response and correlation ID.
+4. Verify no data or useful reference to B is returned.
+5. Test related mutation paths with appropriate fixtures.
+6. Reconcile audit logs and data state.
 
-**Oracle:** 404 đúng hợp đồng; không có dữ liệu hoặc thay đổi ngoài quyền; sự kiện có chủ thể và ngữ cảnh được phép, không tiết lộ nội dung B.
+**Oracle:** 404 matching contract; no unauthorized data or changes; event records subject and allowed context without disclosing B's content.
 
-Chỉ thấy 404 chưa đủ nếu API vẫn tạo một export hoặc thay đổi dữ liệu ở bước khác.
+Merely seeing 404 is insufficient if the API still creates an export or mutates data in another step.
 
-### Giữ các điều kiện khác hợp lệ
+### Keeping Other Conditions Valid
 
-Để thử tệp hết hạn sau 24 giờ, dùng một token mới còn hiệu lực và quyền vẫn hợp lệ. Token cũ có thời hạn tối đa 900 giây sẽ khiến bài thử thất bại vì xác thực trước khi chạm điều kiện tệp.
+To test file expiration after 24 hours, use a fresh, valid token with active permissions. An old token with a 900-second maximum lifetime will cause the test to fail at authentication before reaching the file condition.
 
-Để thử 64 KiB, có thể dùng JSON đúng schema với khoảng trắng hợp lệ để đạt kích thước, thay vì làm description vượt 2.000 ký tự rồi không biết bị chặn ở điều kiện nào.
+To test 64 KiB, use schema-valid JSON padded with valid whitespace to reach the size, rather than making description exceed 2,000 characters and being unsure which condition blocked it.
 
-Giới hạn độ sâu được kiểm chứng ở tầng tiếp nhận phù hợp. Vì schema nghiệp vụ của bài khá phẳng, một payload lồng sâu còn có thể sai schema; cần quan sát đủ để xác nhận cơ chế giới hạn tài nguyên, không chỉ nhìn một mã 400.
+Depth limits are verified at the appropriate ingress layer. Because the exercise's business schema is fairly flat, a deeply nested payload may also fail schema validation; observe enough to confirm the resource-limiting mechanism rather than looking only at a 400 code.
 
-Với ranh giới thời gian, nêu rõ đồng hồ, sai số và điểm quyết định. Giới hạn thu hồi tối đa không có nghĩa phải tiếp tục cho phép ngay trước hạn.
+For time boundaries, state the clock, skew, and decision point clearly. A maximum revocation window does not mean access must continue to be allowed right up to the limit.
 
-## 13. Tiêu chí đánh giá bài làm
+## 13. Submission Evaluation Criteria
 
-Có thể dùng thang điểm minh họa sau:
+The following illustrative rubric may be used:
 
-| Nhóm | Điểm |
+| Category | Points |
 | --- | --- |
-| Phạm vi, kiến trúc và giả định rõ | 15 |
-| Rủi ro có liên kết tới yêu cầu | 15 |
-| Yêu cầu cụ thể, đo được, có hành vi lỗi | 25 |
-| Ma trận quyền, trạng thái và phân tách trách nhiệm đúng | 15 |
-| Test case và bằng chứng tương ứng | 20 |
-| Vận hành, thay đổi và trách nhiệm | 10 |
-| Tổng | 100 |
+| Clear scope, architecture, and assumptions | 15 |
+| Risks linked to requirements | 15 |
+| Specific, measurable requirements with failure behavior | 25 |
+| Accurate permission, state, and separation-of-duties matrix | 15 |
+| Test cases and corresponding evidence | 20 |
+| Operations, change management, and ownership | 10 |
+| Total | 100 |
 
-Điểm số hỗ trợ phản hồi học tập. Nó không cho phép bỏ qua một khoảng thiếu hụt nghiêm trọng như chưa kiểm soát tenant hoặc chưa ngăn tự duyệt.
+Scores support learning feedback. They do not permit overlooking critical gaps such as missing tenant checks or failing to prevent self-approval.
 
-### Dấu hiệu một yêu cầu chưa đủ chất lượng
+### Signs of an Insufficient Requirement
 
-- Chỉ ghi tên công nghệ mà không có hành vi.
-- Mốc đo hoặc đơn vị chưa rõ.
-- Không biết thực thi ở API, worker hay đường tải.
-- Có test thành công nhưng không có test điều cấm.
-- Không xử lý lỗi nguồn danh tính hoặc khóa.
-- Dựa vào giao diện để bảo vệ API.
-- Có ngưỡng nhưng không biết nguồn và người xác nhận.
-- Không chỉ ra bằng chứng hoặc trách nhiệm.
+- Listing only technology names without behavior.
+- Unclear metrics or units.
+- Unclear whether enforcement occurs at the API, worker, or download path.
+- Having positive tests without negative/prohibition tests.
+- Failing to handle identity-source or key failures.
+- Relying on the UI to protect the API.
+- Having thresholds without knowing their source and approver.
+- Failing to identify evidence or ownership.
 
-### Dấu hiệu một bài làm có chiều sâu
+### Signs of a Thorough Submission
 
-Bài làm nhận ra các quan hệ chéo:
+The submission recognizes cross-cutting relationships:
 
-- Idempotency không được trả dữ liệu cho người đã mất quyền.
-- CORS không thay phân quyền.
-- Worker cần quyền hiện hành tại điểm cung cấp kết quả.
-- Log không được trở thành bản sao toàn bộ dữ liệu nghiệp vụ.
-- Xóa chỉ mục không tự chứng minh xóa dữ liệu gốc.
-- Phục hồi cần khôi phục kiểm soát, không chỉ khả năng trả HTTP.
+- Idempotency must not return data to a user who has lost permissions.
+- CORS does not replace authorization.
+- The worker needs current permissions at the point of serving results.
+- Logs must not become a full copy of business data.
+- Deleting an index does not prove deletion of the underlying data.
+- Recovery must restore controls, not just the ability to return HTTP responses.
 
-## 14. Phê duyệt, baseline và quản lý thay đổi
+## 14. Approval, Baselines, and Change Management
 
-Trước khi dùng một baseline cho triển khai thực tế, cần xác nhận nội dung và nguồn với các vai trò phù hợp: nghiệp vụ, dữ liệu, bảo mật, kỹ thuật, kiểm thử và vận hành.
+Before using a baseline for real deployment, confirm its content and sources with appropriate roles: business, data, security, engineering, QA, and operations.
 
-Phê duyệt áp dụng cho đúng phiên bản yêu cầu. Không đồng nghĩa phần mềm đã đạt kiểm thử hoặc bản phát hành đã được chấp thuận.
+Approval applies to the exact requirement version. It does not mean the software has passed testing or the release is approved.
 
-Cần giữ riêng:
+Keep separate:
 
 ```text
-Yêu cầu: đã phê duyệt phiên bản nào
-Thiết kế: đã xác nhận phương án nào
-Triển khai: bản dựng và cấu hình nào
-Kiểm chứng: đạt hoặc không đạt trong phạm vi nào
-Khoảng thiếu hụt: còn gì, ai xử lý, đến khi nào
-Phát hành: quyết định riêng theo quy trình
+Requirements: which version is approved
+Design: which approach is confirmed
+Implementation: which build and configuration
+Verification: pass or fail within which scope
+Gaps: what remains, who handles it, by when
+Release: separate decision per process
 ```
 
-Các thay đổi phải kích hoạt phân tích tác động, ví dụ:
+Changes must trigger impact analysis, for example:
 
-- Thêm vai trò mới hoặc quyền xem trường mới.
-- Đổi từ bearer token sang cookie.
-- Thêm kênh export hoặc cho tải trực tiếp từ kho tệp.
-- Thay ngưỡng tải, thời hạn token hoặc thu hồi.
-- Thay cách lưu audit hoặc cơ chế backup.
-- Thêm thuộc tính ghi được từ client.
-- Đưa thêm dữ liệu nhạy cảm vào báo cáo.
+- Adding a new role or permission to view a new field.
+- Switching from bearer tokens to cookies.
+- Adding an export channel or allowing direct downloads from file storage.
+- Changing rate limits, token lifetimes, or revocation windows.
+- Changing audit storage or backup mechanisms.
+- Adding a client-writable attribute.
+- Introducing more sensitive data into reports.
 
-Không giữ nhãn “baseline v1 đã duyệt” cho một nội dung đã sửa âm thầm.
+Do not keep the "approved baseline v1" label on silently modified content.
 
-### Giới hạn cần nêu trong bài
+### Limitations to State in the Submission
 
-Baseline minh họa tập trung vào các endpoint và luồng đã cho. Chính sách lưu giữ báo cáo gốc, quy trình cấp vai trò, bảo vệ toàn bộ lưu lượng chưa xác thực và nghĩa vụ thông báo bên ngoài cần phạm vi cùng nguồn riêng.
+The illustrative baseline focuses on the given endpoints and flows. Source report retention policies, role-provisioning workflows, protection of all unauthenticated traffic, and external notification obligations require separate scope and sources.
 
-Không lấy thời hạn audit 30–35 ngày áp cho mọi dữ liệu khác. Không dùng bài làm này để tuyên bố toàn bộ tổ chức đã đáp ứng mọi nghĩa vụ dữ liệu.
+Do not apply the 30–35 day audit retention period to all other data. Do not use this exercise to claim the entire organization satisfies all data obligations.
 
-Trong bài thực hành, nêu rõ các phụ thuộc đó và trách nhiệm cần xác nhận khi mở rộng phạm vi. Chưa có dữ kiện không phải lý do để bịa một chính sách.
+In this practice exercise, state those dependencies and the owners who must confirm them when expanding scope. Missing facts are not a reason to fabricate a policy.
 
-## 15. Tình huống mở rộng để tự đối chiếu
+## 15. Extended Scenario for Self-Check
 
-Giả sử nhóm sản phẩm muốn thay đường tải có kiểm soát bằng một URL trực tiếp có hiệu lực 7 ngày.
+Suppose the product team wants to replace the controlled download path with a direct URL valid for 7 days.
 
-Hãy phân tích:
+Analyze:
 
-1. URL có giữ được kiểm tra người tạo export và quyền hiện hành không?
-2. Thu hồi trong 60 giây có còn đạt không?
-3. Tệp ngừng cho tải tại 24 giờ có còn đúng không?
-4. Ai nhận URL có thể chuyển tiếp cho người khác không?
-5. Audit còn ghi được quyết định tải theo đúng chủ thể không?
-6. Những yêu cầu, test và bằng chứng nào phải thay đổi?
-7. Ai có thẩm quyền xác nhận phương án và rủi ro còn lại?
+1. Does the URL preserve checks for the export creator and current permissions?
+2. Is 60-second revocation still achievable?
+3. Does stopping file downloads at 24 hours still hold?
+4. Can anyone receiving the URL forward it to others?
+5. Can audit still log download decisions against the actual subject?
+6. Which requirements, tests, and evidence must change?
+7. Who has authority to approve the design and residual risk?
 
-Không chỉ sửa một giá trị hết hạn trong code rồi coi đây là thay đổi nhỏ. Nó có thể làm thay đổi phân quyền, vòng đời dữ liệu, audit và cam kết thu hồi cùng lúc.
+Do not simply change an expiration value in code and treat this as a minor change. It can alter authorization, data lifecycle, audit, and revocation commitments simultaneously.
 
-Một hướng trả lời đúng phải chỉ ra xung đột với baseline hiện tại, đánh giá phương án giữ kiểm soát hoặc trình thay đổi có nguồn và thẩm quyền. Không coi việc người dùng muốn tiện hơn là căn cứ tự động hạ yêu cầu.
+A sound answer must point out conflicts with the current baseline, evaluate options for preserving controls, or submit a change with proper sources and authority. Do not treat user convenience as automatic grounds to weaken requirements.
 
-## 16. Checklist hoàn tất bài thực hành
+## 16. Exercise Completion Checklist
 
-Bài làm sẵn sàng để xem xét khi:
+The submission is ready for review when:
 
-- Phạm vi và các phần ngoài phạm vi được mô tả rõ.
-- Dữ liệu, vai trò, endpoint và trạng thái có cùng một cách hiểu.
-- Có mã rủi ro, mã yêu cầu và liên kết hai chiều.
-- Mỗi yêu cầu có hành vi, điểm thực thi, ngưỡng và oracle.
-- Ma trận quyền xét tenant, đối tượng, hành động và trường.
-- Đã xét schema, giới hạn tải, retry, idempotency và đồng thời.
-- Worker và đường tải không tạo đường bỏ qua.
-- Audit, phát hiện, thông báo và phục hồi có bằng chứng dự kiến.
-- Test case cô lập đúng điều kiện và không chỉ kiểm tra mã phản hồi.
-- Những phụ thuộc chưa xác nhận giữ đúng trạng thái.
-- Baseline có phiên bản, chủ sở hữu và quy trình thay đổi.
+- Scope and out-of-scope items are clearly described.
+- Data, roles, endpoints, and states share a single consistent interpretation.
+- Risk IDs, requirement IDs, and bidirectional links exist.
+- Each requirement has behavior, enforcement points, thresholds, and an oracle.
+- The permission matrix covers tenant, object, action, and field levels.
+- Schema, load limits, retries, idempotency, and concurrency are addressed.
+- The worker and download path do not create bypasses.
+- Audit, detection, notification, and recovery have planned evidence.
+- Test cases isolate conditions properly and do not check status codes alone.
+- Unconfirmed dependencies retain their proper status.
+- The baseline has a version, owner, and change process.
 
-Một baseline REST API có ích phải biến mục tiêu bảo vệ thành những quyết định mà người xây dựng và người kiểm thử có thể thực hiện nhất quán. Bài thực hành hoàn tất khi người đọc biết cần xây gì, phải ngăn điều gì, kiểm chứng bằng cách nào và kết luận chỉ có giá trị trong phạm vi nào.
+A useful REST API baseline turns protection goals into decisions that builders and testers can execute consistently. The exercise is complete when readers know what must be built, what must be prevented, how to verify it, and within what scope the conclusion holds.

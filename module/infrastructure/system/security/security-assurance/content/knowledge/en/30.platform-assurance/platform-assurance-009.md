@@ -1,212 +1,212 @@
-# Platform monitoring: Giám sát nền tảng để bảo đảm an toàn liên tục
+# Platform Monitoring: Monitoring Platforms for Continuous Security Assurance
 
-## 1. Platform monitoring là gì?
+## 1. What Is Platform Monitoring?
 
-**Platform monitoring** là hoạt động quan sát có hệ thống tình trạng, cấu hình, hành vi và các sự kiện của nền tảng đang phục vụ ứng dụng. Phạm vi có thể trải từ máy chủ, máy ảo, hệ điều hành, container runtime, Kubernetes, cloud control plane, mạng, lưu trữ, IAM, CI/CD đến hệ thống thu thập log và cảnh báo.
+**Platform monitoring** is the systematic observation of the health, configuration, behavior, and events of the platform serving applications. Its scope can span hosts, virtual machines, operating systems, container runtimes, Kubernetes, cloud control planes, networking, storage, IAM, CI/CD, and log collection and alerting systems.
 
-Trong chương **Platform assurance** của module **SECURITY_SECURITY_ASSURANCE**, giám sát là một nguồn đầu vào cho **security assurance liên tục**: tổ chức phải có căn cứ để đánh giá rằng các yêu cầu bảo mật và security controls được thực thi, phát hiện khi chúng bị vô hiệu hóa hoặc sai lệch, rồi xác minh việc khắc phục.
+In the **Platform assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, monitoring serves as an input to **continuous security assurance**: the organization must have grounds to evaluate that security requirements and controls are enforced, detect when they are disabled or drift, and verify remediation.
 
-Ví dụ, một cluster production có baseline yêu cầu mọi thay đổi quyền quản trị Kubernetes đều được ghi nhận. Chỉ thấy cấu hình audit logging trong repository là chưa đủ. Cần kiểm chứng log thực sự phát sinh tại API server, được chuyển đến nơi lưu trữ an toàn, đủ trường dữ liệu để điều tra và có cơ chế phát hiện khi luồng log ngừng hoạt động.
+For example, a production cluster has a baseline requiring every Kubernetes administrative privilege change to be logged. Seeing audit logging config in a repository alone is insufficient. You must verify logs are actually generated at the API server, shipped to secure storage, carry enough fields to investigate, and trigger alerts if the log stream stops.
 
-Một chương trình platform monitoring hữu ích trả lời được năm câu hỏi:
+A useful platform monitoring program answers five questions:
 
-1. **Quan sát cái gì?** Những tài sản, control và đường truy cập nào quan trọng đối với rủi ro bảo mật?
-2. **Đo bằng gì?** Nguồn log, metric, trace, audit event hoặc trạng thái cấu hình nào phản ánh trực tiếp yêu cầu?
-3. **Tin được đến đâu?** Dữ liệu có đủ phạm vi, mới, đúng thời gian, nguyên vẹn và được thu thập bằng quyền phù hợp không?
-4. **Phản ứng ra sao?** Phát hiện nào phải cảnh báo, ai nhận, ưu tiên và điều tra theo runbook nào?
-5. **Chứng minh bằng gì?** Có lưu được bằng chứng về trạng thái, phát hiện, quyết định xử lý và kết quả kiểm tra lại không?
+1. **What to observe?** Which assets, controls, and access paths matter for security risk?
+2. **How to measure?** Which logs, metrics, traces, audit events, or configuration states directly reflect the requirement?
+3. **How trustworthy is it?** Is data complete in scope, fresh, accurately timestamped, intact, and collected with appropriate permissions?
+4. **How to respond?** Which findings must alert, who receives them, and under what prioritization and runbooks are they investigated?
+5. **How to prove it?** Can evidence of state, findings, treatment decisions, and retest results be preserved?
 
-**Monitoring không tự động đồng nghĩa với assurance.** Dashboard có màu xanh có thể chỉ phản ánh các thành phần đã được cấu hình gửi dữ liệu. Những node không có agent, account chưa bật audit hoặc pipeline đã ngừng chuyển sự kiện vẫn có thể đang gặp rủi ro mà dashboard không hiển thị.
+**Monitoring does not automatically equal assurance.** A green dashboard may reflect only components already configured to ship data. Agentless nodes, accounts with auditing disabled, or pipelines that stopped forwarding events can still harbor risk invisible to the dashboard.
 
-## 2. Phân biệt monitoring, observability, detection và assurance
+## 2. Distinguishing Monitoring, Observability, Detection, and Assurance
 
-| Khái niệm | Vai trò chính | Ví dụ | Giới hạn |
+| Concept | Primary Role | Example | Limitation |
 | --- | --- | --- | --- |
-| **Monitoring** | Theo dõi tín hiệu đã chọn và phát hiện điều kiện bất thường | Alert khi node mất heartbeat hoặc IAM policy thay đổi | Không tự chứng minh tất cả các nguồn đã được theo dõi |
-| **Observability** | Hiểu trạng thái/hành vi hệ thống thông qua telemetry | Dùng log, metric và trace để xác định chuỗi lỗi | Có dữ liệu không có nghĩa đã có quy tắc bảo mật phù hợp |
-| **Security detection** | Nhận diện dấu hiệu xâm phạm hoặc vi phạm control | Cảnh báo workload đặc quyền xuất hiện ngoài allowlist | Phát hiện vẫn có false positive và false negative |
-| **Audit logging** | Ghi lại sự kiện phục vụ kiểm tra và truy vết | Người gọi API, hành động, đối tượng, kết quả | Bật audit chưa chứng minh dữ liệu đã được chuyển và lưu an toàn |
-| **Security assurance** | Đánh giá có bằng chứng mức đáp ứng yêu cầu bảo mật | Đối chiếu baseline, kết quả test, coverage, finding, retest | Kết luận luôn gắn với phạm vi và thời điểm đánh giá |
+| **Monitoring** | Tracks selected signals and detects abnormal conditions | Alert when a node loses heartbeat or an IAM policy changes | Does not prove all sources are monitored |
+| **Observability** | Understands system state/behavior via telemetry | Uses logs, metrics, and traces to pinpoint failure chains | Having data does not mean suitable security rules exist |
+| **Security detection** | Identifies indicators of compromise or control violations | Alerts when a privileged workload spawns outside allowlist | Detections still incur false positives and false negatives |
+| **Audit logging** | Records events for inspection and traceability | API caller, action, target object, outcome | Enabling auditing does not prove events arrived and are stored securely |
+| **Security assurance** | Evaluates with evidence how well security requirements are met | Reconciles baselines, test results, coverage, findings, retests | Conclusions always bind to evaluated scope and timestamp |
 
-Monitoring hỗ trợ cả **an toàn** (security) lẫn **độ tin cậy vận hành** (reliability). Ví dụ, CPU tăng đột biến có thể do tải hợp lệ, lỗi lập trình hoặc một hành vi bất thường; tín hiệu này tự nó chưa đủ để kết luận có tấn công. Ngược lại, thay đổi quyền trên một role nhạy cảm có thể không làm CPU hay latency tăng nhưng lại là sự kiện bảo mật quan trọng.
+Monitoring supports both **security** and **operational reliability**. For example, a CPU spike may stem from legitimate load, a code bug, or anomalous behavior; that signal alone does not prove an attack. Conversely, privilege changes on a sensitive role may leave CPU and latency unchanged yet represent a critical security event.
 
-Do đó, cần xây dựng hai lớp logic liên kết: **health monitoring** để biết nền tảng còn hoạt động và có khả năng quan sát; **security monitoring** để nhận biết sự kiện liên quan đến yêu cầu, quyền, thay đổi cấu hình và hành vi vượt phạm vi cho phép.
+Therefore, build two linked logical layers: **health monitoring** to know the platform is running and observable; **security monitoring** to surface events tied to requirements, privileges, configuration changes, and out-of-bounds behavior.
 
-## 3. Xác định phạm vi tài sản và ranh giới giám sát
+## 3. Defining Asset Scope and Monitoring Boundaries
 
-Trước khi thiết lập alert, cần có **inventory** của đối tượng đáng lẽ phải được quan sát:
+Before building alerts, establish an **inventory** of what ought to be observed:
 
-- **Cloud và hạ tầng:** organization/account/subscription/project, region, VPC/VNet, firewall, load balancer, VM, disk, KMS/key service và storage.
-- **Nền tảng container:** cluster, control plane, node pool, node, namespace, workload, image digest, service account, admission policy và network policy.
-- **Danh tính:** human admin, root/break-glass identity, workload identity, automation, external principal và quan hệ federation.
-- **Đường triển khai:** repository, CI/CD runner, artifact registry, IaC pipeline, deployment controller, quyền phê duyệt và change ticket.
-- **Luồng dữ liệu:** DB, queue, secret manager, backup, snapshot, hệ thống tổng hợp log và các đường kết nối giữa môi trường.
-- **Hệ thống monitoring:** collectors, agents, pipelines, message queues, SIEM, metric store, rule engine, alert router và kho bằng chứng.
+- **Cloud and infrastructure:** organization/account/subscription/project, regions, VPC/VNets, firewalls, load balancers, VMs, disks, KMS/key services, and storage.
+- **Container platforms:** clusters, control planes, node pools, nodes, namespaces, workloads, image digests, service accounts, admission policies, and network policies.
+- **Identities:** human admins, root/break-glass identities, workload identities, automation, external principals, and federation relationships.
+- **Delivery paths:** repositories, CI/CD runners, artifact registries, IaC pipelines, deployment controllers, approval rights, and change tickets.
+- **Data flows:** DBs, queues, secret managers, backups, snapshots, log aggregation systems, and cross-environment connections.
+- **Monitoring infrastructure:** collectors, agents, pipelines, message queues, SIEM, metric stores, rule engines, alert routers, and evidence stores.
 
-Mỗi tài sản nên có **asset ID ổn định**, môi trường, chủ sở hữu, mức độ quan trọng, phiên bản công nghệ, nguồn inventory và các monitoring controls áp dụng. Danh mục phải được đối chiếu giữa cloud API, CMDB/service catalog, orchestration API và nguồn triển khai: một máy ảo xuất hiện trong cloud nhưng chưa có agent vẫn phải được đưa vào mẫu số coverage.
+Each asset should carry a **stable asset ID**, environment, owner, criticality, technology version, inventory source, and applicable monitoring controls. Reconcile the inventory across cloud APIs, CMDB/service catalogs, orchestration APIs, and deployment sources: a VM visible in the cloud without an agent must still sit in the coverage denominator.
 
-### Ranh giới trách nhiệm
+### Responsibility Boundaries
 
-Với hệ thống self-managed, nhóm vận hành có thể kiểm soát OS, audit agent, Kubernetes API server và log pipeline. Với managed Kubernetes hoặc PaaS, nhà cung cấp có thể vận hành một phần control plane; khách hàng phải xác định **loại log và quyền cấu hình mà dịch vụ thực sự cung cấp**, trách nhiệm kích hoạt log, nơi lưu, retention và phạm vi bằng chứng của provider.
+In self-managed systems, operations can control the OS, audit agents, Kubernetes API server, and log pipelines. In managed Kubernetes or PaaS, the provider operates part of the control plane; customers must determine **which log types and configuration options the service actually exposes**, who enables logs, storage locations, retention, and provider evidence scope.
 
-Đánh giá cần chỉ rõ:
+Assessments must state clearly:
 
-1. Control nằm dưới quyền cấu hình của ai?
-2. Nhóm có thể đọc trạng thái nào trực tiếp qua API?
-3. Phần nào phải dựa trên tài liệu, báo cáo bảo đảm hoặc cam kết dịch vụ của nhà cung cấp?
-4. Nếu nguồn quan sát không tồn tại, kết luận nào là hợp lệ và điểm mù nào phải ghi vào risk register?
+1. Who holds configuration authority over the control?
+2. Which states can the team read directly via API?
+3. Which parts rely on provider documentation, assurance reports, or service commitments?
+4. If an observation source does not exist, what conclusion is valid and what blind spots enter the risk register?
 
-Không nên tự đánh dấu PASS cho những control chưa có bằng chứng chỉ vì nền tảng được cung cấp dưới dạng dịch vụ quản lý.
+Never mark unverified controls PASS simply because the platform is delivered as a managed service.
 
-## 4. Từ rủi ro đến tín hiệu giám sát
+## 4. From Risk to Monitoring Signals
 
-Giám sát có ích khi bắt đầu bằng **rủi ro và mục tiêu bảo mật**, sau đó xác định tín hiệu phù hợp với mỗi quyết định cần đưa ra.
+Monitoring works best when starting from **risks and security objectives**, then choosing signals matched to each decision needed.
 
-| Rủi ro / mục tiêu | Control kỳ vọng | Tín hiệu cần quan sát | Bằng chứng đánh giá |
+| Risk / Objective | Expected Control | Signals to Observe | Assessment Evidence |
 | --- | --- | --- | --- |
-| Tài khoản không được duyệt thay quyền production | Chỉ identity được cấp phép mới sửa IAM/RBAC | Audit event thay policy, role, group hoặc binding | Event gốc + identity + phê duyệt + policy trước/sau |
-| Workload có thể tăng quyền lên host | Admission và runtime security context giới hạn đặc quyền | Pod creation/admission decision, PodSpec thực tế, runtime event | Policy, phép thử từ chối, danh sách Pod đang chạy |
-| Dữ liệu thoát ra mạng không được phép | Egress policy, segmentation và kiểm soát identity | Network flow, DNS/proxy event, policy changes | Rule hiệu lực, traffic test, flow record với phạm vi rõ |
-| Artifact production bị thay ngoài pipeline | Deploy theo release đã duyệt | Image digest runtime khác release digest; registry/deploy change | Release record, runtime inventory, thay đổi và approver |
-| Secret hoặc khóa bị đọc trái phép | IAM least privilege và logging truy cập nhạy cảm | API event truy cập secret/key, token issuance, bất thường identity | Quyền hiệu lực, event source và context |
-| Mất khả năng truy vết thay đổi | Audit/logging pipeline hoạt động và được bảo vệ | Collector heartbeat, ingestion delay, dropped events, config changes | Health checks, thử sinh sự kiện, kiểm tra log tại đích |
-| Mất khả năng phục hồi | Backup được bảo vệ và kiểm tra restore | Backup failures, snapshot status, restore test, storage capacity | Report restore, RPO/RTO thực tế, quyền truy xuất backup |
+| Unapproved account alters production rights | Only authorized identities modify IAM/RBAC | Audit events modifying policies, roles, groups, or bindings | Raw event + identity + approval + before/after policy |
+| Workload escalates privileges to host | Admission and runtime security contexts constrain privileges | Pod creation/admission decisions, actual PodSpec, runtime events | Policies, denial tests, running Pod list |
+| Data exfiltrated over unauthorized network | Egress policies, segmentation, and identity controls | Network flows, DNS/proxy events, policy changes | Effective rules, traffic tests, scoped flow records |
+| Production artifact swapped outside pipeline | Deploy only approved releases | Runtime image digest differs from release digest; registry/deploy changes | Release record, runtime inventory, changes, and approver |
+| Secrets or keys read unlawfully | Least-privilege IAM and sensitive-access logging | Secret/key access API events, token issuance, identity anomalies | Effective permissions, event source, and context |
+| Loss of change traceability | Audit/logging pipeline active and protected | Collector heartbeats, ingestion lag, dropped events, config changes | Health checks, test-event generation, destination log verification |
+| Loss of recoverability | Backups protected and restore-tested | Backup failures, snapshot status, restore tests, storage capacity | Restore reports, actual RPO/RTO, backup access permissions |
 
-Chẳng hạn, yêu cầu **“mọi thay đổi quyền quản trị cluster đều được audit”** nên được định nghĩa thành những điều kiện có thể kiểm tra: loại sự kiện cần ghi, cluster áp dụng, nguồn phát sinh, trường dữ liệu bắt buộc, nơi lưu, khoảng trễ cho phép, retention và phép thử kiểm chứng. Chỉ đo số lượng log hoặc tổng byte ingest không thể bảo đảm yêu cầu đó.
+For instance, the requirement **“all cluster admin privilege changes are audited”** should translate into testable criteria: event types to record, target clusters, origin sources, mandatory fields, storage destination, allowable lag, retention, and verification tests. Counting total log lines or ingested bytes alone never verifies that requirement.
 
-### Chuỗi truy vết assurance
+### Assurance Traceability Chain
 
 ```text
-Rủi ro / mục tiêu bảo mật
-    -> Control và baseline đã phê duyệt
-    -> Đối tượng, nguồn tín hiệu và luật đánh giá
-    -> Bằng chứng về cấu hình + bằng chứng hoạt động
+Risk / security objective
+    -> Approved control and baseline
+    -> Targets, signal sources, and evaluation rules
+    -> Configuration evidence + operational evidence
     -> PASS / FAIL / UNKNOWN / EXCEPTION
-    -> Phát hiện, khắc phục, retest
+    -> Detection, remediation, retest
 ```
 
-Một detection rule có thể gắn với nhiều controls; một control cũng có thể cần nhiều nguồn tín hiệu khác nhau. Ví dụ, việc xác thực rằng NetworkPolicy chặn egress cần **đọc policy hiện tại**, **xác minh CNI hỗ trợ enforcement** và **thực hiện phép thử kết nối từ nguồn đại diện**. Chỉ nhìn thấy NetworkPolicy object hoặc flow log riêng lẻ chưa đủ.
+One detection rule may support multiple controls; one control may require multiple independent signal sources. For example, verifying that NetworkPolicy blocks egress requires **reading active policies**, **verifying CNI enforcement support**, and **testing connections from representative sources**. Looking at a NetworkPolicy object or flow logs alone is not enough.
 
-## 5. Các loại telemetry trên nền tảng
+## 5. Types of Platform Telemetry
 
-### 5.1. Logs và audit events
+### 5.1. Logs and Audit Events
 
-Logs thường ghi sự kiện hoặc thông điệp theo thời gian: đăng nhập, thay quyền, deploy, thay đổi firewall, thông báo lỗi, hoạt động đọc secret, sự kiện của container runtime và thao tác trên control plane.
+Logs typically capture time-ordered events or messages: logins, privilege changes, deployments, firewall edits, error messages, secret reads, container runtime events, and control-plane operations.
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-- **Ai:** user/service principal, workload identity, role, session hoặc service account.
-- **Làm gì:** action/API verb, loại thay đổi, kết quả được phép hay từ chối.
-- **Ở đâu:** account/project/cluster/namespace/resource, nguồn kết nối và destination.
-- **Khi nào:** thời điểm phát sinh và thời điểm hệ thống nhận log, timezone.
-- **Ngữ cảnh:** correlation/request ID, release, policy version, source IP khi được phép thu thập.
+- **Who:** user/service principal, workload identity, role, session, or service account.
+- **What:** action/API verb, change type, allowed or denied outcome.
+- **Where:** account/project/cluster/namespace/resource, connection source, and destination.
+- **When:** event generation timestamp, system ingest timestamp, and timezone.
+- **Context:** correlation/request ID, release, policy version, and source IP where collection is permitted.
 
-Khả năng ghi chi tiết phụ thuộc loại log. Ví dụ, Kubernetes audit log có thể được cấu hình ở nhiều mức chi tiết; ghi toàn bộ request/response bodies một cách máy móc có nguy cơ thu thập secret và dữ liệu nhạy cảm. Cần chọn mức đủ phục vụ mục tiêu kiểm soát, lọc dữ liệu nhạy cảm và đánh giá chi phí lưu trữ.
+Granularity depends on log type. For example, Kubernetes audit logs can be tuned across verbosity levels; blindly capturing full request/response bodies risks collecting secrets and sensitive data. Select verbosity sufficient for control goals, redact sensitive fields, and evaluate storage cost.
 
 ### 5.2. Metrics
 
-Metrics là các phép đo định lượng theo thời gian: CPU, bộ nhớ, disk, network throughput, số phiên, tỷ lệ lỗi, độ trễ, số collector không hoạt động, độ trễ ingest và lượng dữ liệu bị bỏ.
+Metrics are quantitative time-series measurements: CPU, memory, disk, network throughput, active sessions, error rates, latency, offline collectors, ingest lag, and dropped data counts.
 
-Metrics phù hợp với health, xu hướng, capacity và giám sát **sự hiện diện của telemetry**. Một metric như `up=1` của exporter cho biết mục tiêu scrape đang được quan sát ở phạm vi thiết lập, không chứng minh bản thân các security controls đều đạt.
+Metrics suit health, trends, capacity, and monitoring **telemetry presence**. A metric such as `up=1` on an exporter confirms the scrape target is reachable within configured bounds, not that security controls pass.
 
-Khi xây metrics, cần chú ý cardinality: nhãn chứa user ID, token, request ID hoặc đường dẫn duy nhất có thể gây nổ số series, tăng chi phí và vô tình lộ thông tin nhạy cảm.
+When designing metrics, watch cardinality: labels containing user IDs, tokens, request IDs, or unique paths can explode series counts, inflate costs, and leak sensitive details.
 
 ### 5.3. Traces
 
-Traces liên kết các bước xử lý của một request qua nhiều service, hữu ích khi điều tra chuỗi gọi, latency và các lỗi phân tán. Tuy nhiên, traces không mặc nhiên bao gồm mọi quyết định IAM hoặc hoạt động control plane. Sampling có thể bỏ qua request liên quan; việc ghi header và payload thô có thể làm lộ token hoặc dữ liệu cá nhân. Trace phù hợp để bổ sung ngữ cảnh cho security investigation, không nên là nguồn duy nhất xác nhận một sự kiện bảo mật bắt buộc.
+Traces link processing steps of a request across services, helping investigate call chains, latency, and distributed failures. However, traces do not automatically capture every IAM decision or control-plane action. Sampling may drop relevant requests; recording raw headers and payloads can expose tokens or personal data. Traces complement security investigations with context and should not serve as the sole confirmation of mandatory security events.
 
-### 5.4. Configuration snapshots và control-state evidence
+### 5.4. Configuration Snapshots and Control-State Evidence
 
-Nhiều trạng thái bảo mật phải được lấy **trực tiếp từ API cấu hình**: IAM bindings, cloud security groups, audit policy, admission settings, TLS policy, encryption settings, backup retention, effective RBAC và image digest runtime.
+Many security states must be read **directly from configuration APIs**: IAM bindings, cloud security groups, audit policies, admission settings, TLS policies, encryption settings, backup retention, effective RBAC, and runtime image digests.
 
-Snapshot cho biết trạng thái ở thời điểm đọc; event log giúp truy vết thay đổi giữa các lần chụp. Kết hợp cả hai cho kết luận đáng tin cậy hơn. **Không có sự kiện thay đổi** không chứng minh cấu hình đã đúng nếu logging không được bao phủ hoặc bị gián đoạn.
+Snapshots capture state at read time; event logs trace changes between snapshots. Combining both yields higher confidence. **Absence of change events** does not prove configuration compliance if logging lacked coverage or suffered outages.
 
-## 6. Kiến trúc hệ thống monitoring có khả năng kiểm chứng
+## 6. Architecture of a Verifiable Monitoring System
 
 ```mermaid
 flowchart LR
-    A["Cloud / API audit"] --> E["Collector và chuẩn hóa"]
+    A["Cloud / API audit"] --> E["Collectors and normalization"]
     B["Node / runtime signals"] --> E
-    C["Kubernetes / workload"] --> E
+    C["Kubernetes / workloads"] --> E
     D["CI/CD, IAM, network"] --> E
-    E --> F["Queue / transport có kiểm soát"]
-    F --> G["Kho log, metric, trace"]
-    G --> H["Detection và correlation"]
+    E --> F["Controlled queue / transport"]
+    F --> G["Log, metric, trace stores"]
+    G --> H["Detection and correlation"]
     H --> I["Alert routing / on-call"]
-    I --> J["Investigation và remediation"]
+    I --> J["Investigation and remediation"]
     G --> K["Assurance evaluator / evidence store"]
     J --> K
-    L["Asset inventory và baseline"] --> H
+    L["Asset inventory and baseline"] --> H
     L --> K
-    M["Telemetry health / watchdog độc lập"] --> E
+    M["Independent telemetry health / watchdog"] --> E
     M --> K
 ```
 
-Mỗi tầng phải có người sở hữu, quyền truy cập, mức độ bảo vệ và tiêu chí kiểm tra:
+Every layer must have an owner, access controls, protection levels, and verification criteria:
 
-| Tầng | Rủi ro mất bằng chứng | Biện pháp cần xem xét |
+| Layer | Evidence-Loss Risk | Measures to Consider |
 | --- | --- | --- |
-| Nguồn phát sinh | Audit bị tắt hoặc policy bỏ qua event quan trọng | Kiểm tra cấu hình hiệu lực, quyền sửa và event test |
-| Collector/agent | Agent bị gỡ, hết quyền, crash hoặc không có trên tài sản mới | Inventory reconciliation, heartbeat, health alert |
-| Transport | Lỗi mạng, queue đầy, retry thất bại, bị loại bỏ log | Buffering, delivery metrics, dead-letter, dropped-event monitoring |
-| Normalize/parse | Thay schema khiến rule không nhận ra sự kiện | Schema validation, parser tests, theo dõi sự kiện không parse được |
-| Store | Retention thiếu, truy cập trái phép, xóa/sửa dữ liệu | RBAC, mã hóa, backup, integrity controls, retention test |
-| Detection | Rule lỗi, bị disable, whitelist quá rộng | Versioned rules, positive/negative tests, change approval |
-| Alert | Sai routing, on-call không nhận, bị suppression quá lâu | Test delivery, escalation, monitoring mute/silence lifecycle |
-| Evidence | Không truy vết được quy tắc và nguồn gốc dữ liệu | Asset ID, timestamps, baseline version, hash/reference và audit trail |
+| Event source | Auditing disabled or policy drops critical events | Check effective config, edit permissions, and test events |
+| Collector/agent | Agent removed, loses permissions, crashes, or missing on new assets | Inventory reconciliation, heartbeats, health alerts |
+| Transport | Network errors, full queues, failed retries, dropped logs | Buffering, delivery metrics, dead-letter queues, dropped-event monitoring |
+| Normalize/parse | Schema shifts prevent rules from matching events | Schema validation, parser tests, unparsed-event tracking |
+| Store | Insufficient retention, unauthorized access, deletion/tampering | RBAC, encryption, backups, integrity controls, retention tests |
+| Detection | Broken/disabled rules, overly broad allowlists | Versioned rules, positive/negative tests, change approvals |
+| Alerting | Misrouting, missed on-call delivery, overly long silences | Delivery tests, escalation, mute/silence lifecycle tracking |
+| Evidence | Untraceable rules or data provenance | Asset IDs, timestamps, baseline versions, hashes/refs, and audit trails |
 
-### Bảo vệ chính hệ thống monitoring
+### Protecting the Monitoring System Itself
 
-Nếu cùng một tài khoản vừa có quyền thay IAM production vừa có quyền xóa log production, kẻ tấn công chiếm được tài khoản đó có thể gây hại và che giấu dấu vết. Tùy kiến trúc, nên tách quyền quản trị tài nguyên khỏi quyền sửa/xóa kho bằng chứng, sử dụng log sink độc lập, quyền ghi có giới hạn và lưu trữ bất biến theo chính sách.
+If the same account can both modify production IAM and delete production logs, an attacker compromising that account can cause harm and erase tracks. Depending on architecture, separate resource-administration rights from evidence-store edit/delete rights, use independent log sinks, narrow write permissions, and apply immutable storage per policy.
 
-**“Immutable” không có nghĩa bằng chứng tuyệt đối không thể mất.** Vẫn phải xem xét quyền thay retention, quyền quản trị nhà cung cấp, khóa mã hóa, replication, thay đổi thời gian, lỗi pipeline và khả năng khôi phục. Những bảo đảm về integrity phải mô tả điều kiện giả định và quyền của đối tượng có thể can thiệp.
+**“Immutable” does not mean evidence can never be lost.** Retention edits, provider admin access, encryption keys, replication, clock skew, pipeline faults, and recovery capabilities must still be examined. Integrity assurances must state assumed conditions and which actors could intervene.
 
-## 7. Data quality: thu thập được chưa đủ, phải đánh giá độ tin cậy
+## 7. Data Quality: Collection Alone Is Not Enough—Assess Reliability
 
-Security monitoring chỉ có giá trị nếu dữ liệu đủ tốt để đưa ra kết luận.
+Security monitoring is valuable only when data is reliable enough to support conclusions.
 
-### 7.1. Completeness và coverage
+### 7.1. Completeness and Coverage
 
-Phân biệt:
+Distinguish:
 
-- **Asset coverage:** bao nhiêu tài sản trong phạm vi đang có hệ thống thu thập phù hợp?
-- **Control coverage:** bao nhiêu cặp tài sản–quy tắc được hỗ trợ bằng các nguồn tín hiệu bắt buộc?
-- **Event coverage:** loại sự kiện nào thực sự được thu thập, với mức chi tiết nào?
-- **Time coverage:** trong khoảng thời gian đánh giá, có đoạn bị mất log hoặc gap ingestion nào không?
+- **Asset coverage:** how many in-scope assets have required collectors operational?
+- **Control coverage:** how many asset–rule pairs are backed by mandatory signal sources?
+- **Event coverage:** which event types are actually collected, and at what detail level?
+- **Time coverage:** within the assessment window, were there log-loss intervals or ingestion gaps?
 
-Ví dụ, 90/100 node có agent là **90% agent coverage**; không thể gọi đó là 100% platform monitoring chỉ vì 90 node đang gửi telemetry liên tục. Mười node còn lại phải được ghi rõ để xử lý.
+For example, 90/100 nodes running agents is **90% agent coverage**; it cannot be called 100% platform monitoring simply because those 90 nodes stream continuously. The remaining 10 nodes must be explicitly flagged for action.
 
-### 7.2. Freshness và timestamps
+### 7.2. Freshness and Timestamps
 
-Cần lưu cả **event time** (thời điểm sự kiện xảy ra) và **ingest time** (thời điểm hệ thống nhận được). Độ trễ có thể xảy ra do buffer, mạng, gửi lại dữ liệu hoặc xử lý batch. Đồng bộ thời gian hỗ trợ tương quan, nhưng đồng hồ của nguồn vẫn có thể lệch hoặc event đến không đúng thứ tự.
+Store both **event time** (when the event occurred) and **ingest time** (when the system received it). Delays stem from buffering, networking, retries, or batching. Time synchronization aids correlation, though source clocks can still drift or events arrive out of order.
 
-Một cuộc điều tra cần biết “sự kiện đã xảy ra khi nào?” và “hệ thống biết sự kiện đó khi nào?”. Hai thời điểm khác nhau ảnh hưởng trực tiếp đến cách đo detection latency và đánh giá khoảng phơi lộ.
+Investigations must answer “when did the event occur?” and “when did the system learn of it?” Both timestamps directly affect detection latency metrics and exposure-window calculations.
 
-### 7.3. Accuracy và schema
+### 7.3. Accuracy and Schemas
 
-Đảm bảo các trường định danh có thể liên kết giữa hệ thống: account, cluster, namespace, resource UID, principal, request/correlation ID. Việc đổi tên label hoặc schema sau nâng cấp có thể khiến rule bỏ sót sự kiện. Cần quản lý phiên bản parser, kiểm thử với sự kiện mẫu và báo lỗi khi tỷ lệ parse thất bại vượt ngưỡng.
+Ensure identifier fields join cleanly across systems: account, cluster, namespace, resource UID, principal, request/correlation ID. Renaming labels or schemas during upgrades can silently blind detection rules. Version parsers, test against sample events, and alert when parse-failure rates exceed thresholds.
 
-### 7.4. Confidentiality và retention
+### 7.4. Confidentiality and Retention
 
-Log, trace và bằng chứng có thể chứa IP, tài khoản, tên nội bộ, thông tin định danh và dữ liệu khách hàng. Chỉ ghi những trường cần cho mục tiêu kiểm soát; thực hiện masking hoặc redaction khi thích hợp, phân quyền người xem, quy định retention và thủ tục xóa an toàn. Không ghi password, access token, private key hay payload chứa dữ liệu bí mật chỉ để tạo bằng chứng monitoring.
+Logs, traces, and evidence can hold IPs, accounts, internal names, identifiers, and customer data. Record only fields needed for control goals; mask or redact where appropriate, restrict viewer access, enforce retention, and define secure deletion. Never log passwords, access tokens, private keys, or secret payloads just to generate monitoring evidence.
 
-## 8. Xây dựng monitoring baseline và điều kiện chấp nhận
+## 8. Building a Monitoring Baseline and Acceptance Criteria
 
-Một **monitoring baseline** mô tả những tài sản phải được giám sát, nguồn dữ liệu cần thiết, yêu cầu sức khỏe pipeline, detection rules và tiêu chí bằng chứng. Baseline phải có phiên bản, phạm vi, owner và phê duyệt, giống các baseline bảo mật khác.
+A **monitoring baseline** specifies which assets must be monitored, required data sources, pipeline health rules, detection rules, and evidence criteria. Like any security baseline, it requires versioning, scope, an owner, and approval.
 
-| Rule ID | Yêu cầu kiểm soát | Điều kiện cần xác minh | Tần suất gợi ý |
+| Rule ID | Control Requirement | Verification Criteria | Suggested Cadence |
 | --- | --- | --- | --- |
-| MON-01 | Mọi cluster production thuộc inventory có cloud/Kubernetes audit theo phạm vi | Cấu hình audit + thử sinh sự kiện + dữ liệu tại sink | Sau thay đổi, định kỳ |
-| MON-02 | Các node production thuộc phạm vi đều gửi health/runtime signals | Inventory đối chiếu collector/agent + sample mới | Liên tục, đối soát định kỳ |
-| MON-03 | Thay đổi quyền đặc quyền có thể phát hiện và truy vết | Audit events + rule + alert delivery test | Khi thay đổi policy/rule |
-| MON-04 | Bất thường về container privilege được nhận diện | Admission/runtime event + PodSpec actual state | Khi deploy, runtime |
-| MON-05 | Mất telemetry phải tạo cảnh báo riêng | Heartbeat, ingestion delay, log pipeline health | Liên tục |
-| MON-06 | Bằng chứng được bảo vệ và truy xuất theo retention | Access control, integrity controls, retrieval test | Định kỳ, sau thay đổi |
-| MON-07 | Phát hiện quan trọng có owner, runbook và retest | Alert route, on-call test, ticket/finding history | Định kỳ và sau incident |
+| MON-01 | Every inventoried production cluster has cloud/Kubernetes auditing per scope | Audit config + test event generation + destination sink data | Post-change, periodic |
+| MON-02 | In-scope production nodes emit health/runtime signals | Inventory reconciled with collectors/agents + fresh samples | Continuous, periodic audit |
+| MON-03 | Privileged permission changes are detectable and traceable | Audit events + rules + alert delivery test | On policy/rule changes |
+| MON-04 | Container privilege anomalies are detected | Admission/runtime events + actual PodSpecs | On deploy, runtime |
+| MON-05 | Telemetry loss triggers dedicated alerts | Heartbeats, ingestion lag, log pipeline health | Continuous |
+| MON-06 | Evidence is protected and retrievable within retention | Access controls, integrity controls, retrieval tests | Periodic, post-change |
+| MON-07 | Critical findings have owners, runbooks, and retests | Alert routes, on-call tests, ticket/finding history | Periodic and post-incident |
 
-Tần suất và ngưỡng phải được xác định theo mức rủi ro, lượng sự kiện, thời gian trễ và khả năng vận hành của tổ chức. Bảng này là **ví dụ thiết kế**, không quy định chung cho mọi ngành hoặc mọi nền tảng.
+Frequencies and thresholds must reflect risk, event volume, latency, and organizational capacity. This table is a **design example**, not a universal mandate across every industry or platform.
 
-Ví dụ một định dạng YAML **mang tính khái niệm**, không phải policy dùng trực tiếp cho Prometheus, SIEM hay cloud:
+Example **conceptual** YAML format (not a direct config for Prometheus, SIEM, or cloud tools):
 
 ```yaml
 baseline:
@@ -247,115 +247,115 @@ checks:
     outcomeOnMissingData: UNKNOWN
 ```
 
-Các khóa `requiredEvidence` và `outcomeOnMissingData` chỉ biểu đạt **quy ước của một hệ thống assurance giả định**. Để vận hành thật cần evaluator xác định cách đọc dữ liệu, ngữ nghĩa PASS/FAIL/UNKNOWN, mốc thời gian đánh giá, ngoại lệ và cách đối soát inventory.
+Keys such as `requiredEvidence` and `outcomeOnMissingData` express only **conventions of a hypothetical assurance system**. Operationalizing them requires an evaluator defining data queries, PASS/FAIL/UNKNOWN semantics, evaluation windows, exceptions, and inventory reconciliation.
 
-## 9. Tín hiệu cụ thể trên Kubernetes và cloud
+## 9. Specific Signals on Kubernetes and Cloud
 
-### 9.1. Kubernetes control plane
+### 9.1. Kubernetes Control Plane
 
-Đối với Kubernetes, các sự kiện cần quan sát theo rủi ro gồm:
+In Kubernetes, risk-prioritized events to observe include:
 
-- Thay đổi `RoleBinding`, `ClusterRoleBinding`, `Role`, `ClusterRole` hoặc quyền sửa policy.
-- Tạo hoặc cập nhật `Pod`/workload có quyền nhạy cảm: `privileged`, `hostPath`, `hostNetwork`, `hostPID`, capabilities.
-- Thay đổi admission policy, namespace security labels, webhook configuration hoặc các exemptions liên quan.
-- Thao tác đọc/ghi tài nguyên nhạy cảm như Secret và các thay đổi service account/binding.
-- Thay đổi node, workload image, network policy, storage hoặc các thành phần logging.
+- Changes to `RoleBinding`, `ClusterRoleBinding`, `Role`, `ClusterRole`, or policy-editing privileges.
+- Creation or updates of Pods/workloads with sensitive rights: `privileged`, `hostPath`, `hostNetwork`, `hostPID`, capabilities.
+- Changes to admission policies, namespace security labels, webhook configs, or related exemptions.
+- Reads/writes to sensitive resources like Secrets and changes to service accounts/bindings.
+- Changes to nodes, workload images, network policies, storage, or logging components.
 
-**Kubernetes Events không thay thế Kubernetes audit logs.** Events phục vụ ghi nhận nhiều tình huống vận hành, nhưng không cung cấp đầy đủ lịch sử các API calls. Muốn kết luận về thao tác trên control plane, phải xác nhận cấu hình và nguồn audit phù hợp. Trong managed Kubernetes, khả năng bật, xem và định tuyến audit có thể phụ thuộc dịch vụ.
+**Kubernetes Events do not replace Kubernetes audit logs.** Events record operational conditions but lack complete API call histories. Conclusions about control-plane operations require verifying proper audit configs and sources. In managed Kubernetes, enabling, reading, and routing audit logs may depend on the service tier.
 
-### 9.2. Node và container runtime
+### 9.2. Nodes and Container Runtimes
 
-Ở node cần giám sát tình trạng hệ điều hành, phiên bản kernel, agent heartbeat, những thao tác quản trị nhạy cảm, thay đổi file hệ thống và sự kiện runtime phù hợp mô hình đe dọa. Một container bị restart liên tục có thể là lỗi ứng dụng hoặc dấu hiệu cần điều tra; không tự động là sự cố xâm nhập.
+On nodes, monitor OS state, kernel version, agent heartbeats, sensitive admin actions, filesystem changes, and runtime events matching the threat model. A crash-looping container may be an application bug or an investigation clue; it is not automatically an intrusion.
 
-Nếu cần runtime detection sâu hơn, có thể dùng cơ chế giám sát syscall/tiến trình/file/network theo khả năng hệ thống. Tuy nhiên phải đánh giá quyền cần cấp cho agent, mức độ ảnh hưởng hiệu năng và độ bao phủ thực tế của nó. Công cụ an ninh chạy đặc quyền cũng là tài sản cần hardening, quản lý update và audit.
+When deeper runtime detection is required, monitor syscalls/processes/files/networking as supported by the system. Evaluate privileges granted to the agent, performance overhead, and actual coverage. Privileged security tooling is itself an asset needing hardening, patching, and auditing.
 
-### 9.3. IAM, cloud management và hạ tầng
+### 9.3. IAM, Cloud Management, and Infrastructure
 
-Các sự kiện có mức ưu tiên cao thường liên quan:
+High-priority events typically involve:
 
-- Cấp hoặc mở rộng role, thay đổi trust policy, service account impersonation, tạo credential dài hạn.
-- Thay đổi firewall/network access, mở public endpoint, cấp quyền trên storage bucket hoặc encryption key.
-- Tắt audit log, giảm retention, sửa log sink, thay khả năng ghi log của service.
-- Thay đổi backup policy, snapshot access, quyền khôi phục hoặc thao tác phá hủy dữ liệu.
-- Bất thường của identity đặc quyền và phiên đăng nhập theo policy đã được phê duyệt.
+- Granting or widening roles, editing trust policies, service account impersonation, creating long-lived credentials.
+- Modifying firewall/network access, opening public endpoints, granting access on storage buckets or encryption keys.
+- Disabling audit logs, shortening retention, editing log sinks, altering service logging capabilities.
+- Modifying backup policies, snapshot access, restore rights, or destructive data operations.
+- Anomalies in privileged identities and login sessions relative to approved policies.
 
-Tên dịch vụ, sự kiện, mức độ ghi log mặc định và giới hạn thông tin khác nhau theo AWS, Azure và Google Cloud. Không được giả định rằng mỗi provider tự ghi lại mọi loại hành động hoặc lưu log vô thời hạn. Cần xem đúng tài liệu dịch vụ, kiểm tra quyền cấu hình, kết quả log thực tế và chu kỳ lưu.
+Service names, event schemas, default logging levels, and detail limits vary across AWS, Azure, and Google Cloud. Never assume every provider logs every action by default or retains logs indefinitely. Check exact service documentation, configuration permissions, actual logs, and retention schedules.
 
-## 10. Ví dụ kiểm tra giám sát bằng công cụ chỉ đọc
+## 10. Read-Only Monitoring Verification Example
 
-Giả sử nhóm platform cần xác nhận namespace `payments` trên một cluster production đang được quan sát và các workload của namespace có thông tin runtime. Các lệnh sau chỉ đọc, dành cho tài khoản có quyền phù hợp:
+Suppose a platform team needs to confirm the `payments` namespace on a production cluster is monitored and its workloads report runtime data. The following commands are read-only for accounts with appropriate permissions:
 
 ```bash
-# Xác nhận đang kết nối đúng cluster context.
+# Confirm connection to the right cluster context.
 kubectl config current-context
 
-# Danh sách node và trạng thái ở thời điểm truy vấn.
+# Node list and status at query time.
 kubectl get nodes -o wide
 
-# Workloads thực tế, kể cả trạng thái và vị trí node.
+# Actual workloads, including status and node placement.
 kubectl get pods -n payments -o wide
 
-# Sự kiện vận hành hiện còn được API cung cấp.
+# Operational events currently still exposed by the API.
 kubectl get events -n payments --sort-by=.lastTimestamp
 
-# Tham chiếu policy và quyền trong namespace.
+# Reference policies and permissions in the namespace.
 kubectl get rolebindings -n payments -o yaml
 kubectl get networkpolicies -n payments -o yaml
 ```
 
-**Giới hạn:** những kết quả này không tự chứng minh Kubernetes API audit đang bật, log đã đến kho tập trung, agent trên node đang hoạt động hoặc traffic thực tế bị NetworkPolicy chặn. Cần kết hợp nguồn quan sát về collector, audit sink, thời gian ingest, inventory và các bài thử cho phép/từ chối phù hợp.
+**Limitations:** these outputs do not prove Kubernetes API auditing is enabled, logs reached central storage, node agents are active, or real traffic is blocked by NetworkPolicy. Combine them with collector status, audit sink verification, ingest timestamps, inventory, and appropriate allow/deny tests.
 
-Khi cần kiểm tra audit, nên thực hiện sự kiện thử nghiệm được phê duyệt trên môi trường thử hoặc tài nguyên thử có kiểm soát, rồi truy tìm **cùng một event/correlation ID** từ nguồn đến nơi lưu cuối. Không tạo thao tác phá hủy hay thay đổi quyền production chỉ để kích hoạt một detection rule.
+To test auditing, trigger an approved test event in a test environment or controlled test resource, then trace **the exact same event/correlation ID** from source to final store. Never perform destructive actions or alter production permissions solely to fire a detection rule.
 
-## 11. Giám sát sức khỏe của chính telemetry pipeline
+## 11. Monitoring the Health of the Telemetry Pipeline Itself
 
-Một vấn đề nghiêm trọng là **monitoring có thể thất bại một cách im lặng**. Ví dụ, collector trên 50 node ngừng gửi log nhưng SIEM vẫn hiển thị bình thường vì 200 node khác tiếp tục hoạt động. Vì vậy cần giám sát riêng khả năng quan sát.
+A critical risk is that **monitoring can fail silently**. For instance, collectors on 50 nodes stop shipping logs while the SIEM still looks healthy because 200 other nodes keep reporting. Observability itself must be monitored separately.
 
-Những signal quan trọng:
+Key health signals:
 
-- **Collector heartbeat:** tần suất check-in, phiên bản agent và tài sản nguồn.
-- **Expected source coverage:** số nguồn phải có dữ liệu theo inventory, không chỉ số nguồn đã xuất hiện.
-- **Ingestion lag:** khoảng cách từ event time đến ingest time theo nguồn và loại event.
-- **Delivery failure:** retry, queue lag, dropped events, dead-letter count hoặc permission denied.
-- **Parser health:** số event bị loại, không map được schema hoặc thiếu trường bắt buộc.
-- **Detection health:** trạng thái rule, lỗi truy vấn, lịch chạy cuối và thời điểm thực thi thành công.
-- **Alert delivery:** thông báo đến đúng kênh/on-call, test escalation và tình trạng mute/suppression.
-- **Evidence retrieval:** đọc lại bản ghi lưu trữ theo thời hạn và khả năng kiểm tra tính toàn vẹn.
+- **Collector heartbeats:** check-in cadence, agent versions, and source assets.
+- **Expected source coverage:** sources required per inventory, not merely sources seen recently.
+- **Ingestion lag:** delta between event time and ingest time by source and event type.
+- **Delivery failures:** retries, queue backlog, dropped events, dead-letter counts, or permission-denied errors.
+- **Parser health:** rejected events, schema-mapping failures, or missing mandatory fields.
+- **Detection health:** rule status, query errors, last run time, and last successful execution.
+- **Alert delivery:** notifications reaching the right channels/on-call, escalation tests, and mute/suppression states.
+- **Evidence retrieval:** querying historical records within retention and checking integrity.
 
-### Ví dụ Prometheus cho health của metric exporter
+### Prometheus Examples for Metric Exporter Health
 
-Đây là **hai biểu thức minh họa** trong PromQL:
+Here are **two illustrative expressions** in PromQL:
 
 ```promql
-# Target vẫn tồn tại trong scrape configuration nhưng đang scrape thất bại.
+# Target still exists in scrape config yet scraping is failing.
 up{job="node-exporter"} == 0
 
-# Không còn bất kỳ chuỗi "up" nào của job này trong 10 phút.
+# No "up" time series at all for this job over 10 minutes.
 absent_over_time(up{job="node-exporter"}[10m])
 ```
 
-Biểu thức thứ hai chỉ phát hiện trường hợp **toàn bộ job không có mẫu**, không xác định được một node bị mất khi vẫn còn nhiều node khác. Biểu thức thứ nhất cũng có thể bỏ sót một node bị gỡ khỏi service discovery vì target không còn xuất hiện. Vì vậy, muốn phát hiện **mất coverage theo từng node**, phải đối chiếu từ hệ thống monitoring với danh sách node kỳ vọng độc lập.
+The second expression detects only when the **entire job has zero samples**, missing a single dropped node while other nodes stay up. The first expression can also miss a node removed from service discovery because its target disappears. Therefore, detecting **per-node coverage loss** requires reconciling monitoring against an independent expected node list.
 
-Các biểu thức này theo dõi **metric scrape**, không chứng minh log/audit pipeline đã đủ hoặc policy bảo mật đạt yêu cầu. Hơn nữa, nếu chính Prometheus hoặc alert router ngừng hoạt động, chúng có thể không gửi được cảnh báo. Với control quan trọng, nên bổ sung phép kiểm từ ngoài hệ thống hoặc watchdog độc lập.
+These expressions track **metric scrapes**, not log/audit pipeline completeness or security-policy compliance. Furthermore, if Prometheus or the alert router itself goes down, alerts may never fire. For critical controls, add external health checks or an independent watchdog.
 
-## 12. Thiết kế detection rule và cảnh báo có ý nghĩa
+## 12. Designing Meaningful Detection Rules and Alerts
 
-Một detection rule cần có:
+A detection rule should define:
 
-1. **Use case và rủi ro:** tại sao hành vi cần được phát hiện?
-2. **Event source và schema:** sự kiện đến từ đâu, trường nào là bắt buộc?
-3. **Scope:** account/cluster/workload/identity nào được áp dụng, có ngoại lệ được phê duyệt không?
-4. **Logic:** điều kiện tạo alert, tương quan với inventory, baseline, lịch thay đổi và role.
-5. **Severity và response:** mức độ ưu tiên theo tác động, owner, runbook, thời hạn phản hồi.
-6. **Evidence:** raw event reference, rule version, thời gian, context và kết quả phân tích.
-7. **Test:** trường hợp phải phát hiện, trường hợp không được phát hiện và tình huống nguồn dữ liệu mất.
+1. **Use case and risk:** why does this behavior need detection?
+2. **Event source and schema:** where do events originate, and which fields are mandatory?
+3. **Scope:** which accounts/clusters/workloads/identities apply, and any approved exceptions?
+4. **Logic:** alert trigger conditions correlated with inventory, baselines, change calendars, and roles.
+5. **Severity and response:** impact-based priority, owner, runbook, response SLA.
+6. **Evidence:** raw event reference, rule version, timestamp, context, and analysis outcome.
+7. **Testing:** cases that must trigger, cases that must not trigger, and missing-data handling.
 
-Ví dụ một rule kiểm tra thay đổi quyền nhạy cảm trên cluster production (đây là **pseudocode minh họa**, không phải cấu hình có thể đưa trực tiếp vào SIEM):
+Example rule detecting out-of-process privilege changes on a production cluster (**illustrative pseudocode**, not a drop-in SIEM config):
 
 ```yaml
 rule:
   id: DET-PLAT-PRIV-01
-  description: "Phát hiện thay đổi quyền đặc quyền ngoài quy trình"
+  description: "Detect out-of-process privileged permission changes"
   scope:
     environment: production
     resourceKinds: [ClusterRoleBinding, ClusterRole]
@@ -379,39 +379,39 @@ rule:
     notify: Telemetry Platform
 ```
 
-Trong triển khai thật, cần định nghĩa rõ “completed”, cách phân biệt `request` với kết quả API, cách liên kết approval có thể thay đổi theo thời gian và cơ chế tránh báo trùng khi log được gửi lại. Một change ticket tồn tại cũng không bảo đảm thay đổi phù hợp; phải kiểm tra người phê duyệt, phạm vi và thời hạn được phép.
+In real implementations, define “completed” precisely, distinguish `request` from API outcome, correlate approvals across time windows, and deduplicate replayed logs. Even an existing change ticket does not automatically validate a change; check approver, scope, and approved time window.
 
-### Chọn severity có ngữ cảnh
+### Choosing Context-Aware Severity
 
-Không nên mặc định mọi hành động `patch` trên `ClusterRoleBinding` đều là tấn công. Nếu được phê duyệt, thực thi đúng pipeline và nằm trong maintenance window, sự kiện có thể cần được ghi nhận mà không phải báo động khẩn cấp. Ngược lại, việc mở quyền cho principal ngoài tổ chức hoặc vô hiệu hóa logging cần có mức ưu tiên cao hơn.
+Do not treat every `patch` on a `ClusterRoleBinding` as an attack. If approved, executed by the proper pipeline, and inside a maintenance window, the event may warrant logging rather than an emergency page. Conversely, granting permissions to an external principal or disabling logging deserves higher priority.
 
-**Tuning alert** phải có bằng chứng về lý do và quyền phê duyệt; whitelist vĩnh viễn theo tên user hoặc namespace có thể che giấu lạm dụng thực tế. Hãy dùng điều kiện ngoại lệ cụ thể, có thời hạn và tái đánh giá.
+**Alert tuning** requires documented rationale and approval; permanent allowlists by username or namespace can mask real abuse. Use specific, time-bounded exception criteria and reassess periodically.
 
-## 13. Kiểm thử detection và xác nhận end-to-end
+## 13. Testing Detections and End-to-End Verification
 
-Viết rule và nhận thấy nó “enabled” chưa chứng minh rule hoạt động. Một quy trình kiểm thử có kiểm soát nên gồm:
+Writing a rule and seeing it “enabled” does not prove it works. A controlled test workflow should cover:
 
-| Kịch bản | Mục tiêu | Kết quả cần quan sát |
+| Scenario | Objective | Observed Outcome Required |
 | --- | --- | --- |
-| Positive test | Tạo một sự kiện được phép để mô phỏng tình huống vi phạm | Log đến sink, rule khớp và alert đến owner |
-| Negative test | Tạo hành vi hợp lệ không vi phạm baseline | Không tạo cảnh báo sai hoặc cảnh báo được phân loại phù hợp |
-| Missing telemetry test | Giả lập mất nguồn dữ liệu trong môi trường test | Pipeline health alert và trạng thái UNKNOWN |
-| Parser/schema test | Sự kiện mẫu đổi trường/phiên bản | Phát hiện parse error hoặc tương thích schema |
-| Delay/replay test | Log đến muộn hoặc được gửi lại | Có khả năng tương quan, deduplicate hoặc nêu giới hạn |
-| Suppression/approval test | Thay đổi đã duyệt hoặc ngoại lệ có hạn | Ghi nhận sự kiện nhưng xử lý theo policy, không bị che hoàn toàn |
-| Retrieval test | Truy xuất event cũ theo retention | Bản ghi có thể đọc, truy vết và kiểm tra integrity |
+| Positive test | Generate an authorized event simulating a violation | Log reaches sink, rule matches, alert reaches owner |
+| Negative test | Generate compliant activity matching baseline | No false alert, or alert properly categorized |
+| Missing telemetry test | Simulate source loss in a test environment | Pipeline health alert and UNKNOWN state |
+| Parser/schema test | Sample event changes fields/version | Parse errors detected or schema compatibility verified |
+| Delay/replay test | Delayed or replayed logs | Correlates, deduplicates, or documents limits |
+| Suppression/approval test | Approved change or time-bounded exception | Event logged and handled per policy without blind hiding |
+| Retrieval test | Query historical events within retention | Records readable, traceable, and integrity-checked |
 
-Đo **detection latency** từ lúc sự kiện xảy ra đến lúc alert có thể hành động, khi cả hai timestamp đủ tin cậy. Phân biệt độ trễ ingest, thời gian xử lý rule và độ trễ định tuyến. Một alert nhanh không có ích nếu thiếu context để người trực xác nhận hoặc không bao giờ đến đúng nơi.
+Measure **detection latency** from event time to actionable alert time when both timestamps are trustworthy. Separate ingest lag, rule evaluation time, and routing delay. A fast alert is useless if it lacks context for on-call triage or never reaches the right responder.
 
-Để tránh tác động production, có thể sử dụng staging, sandbox, synthetic events hoặc tài nguyên thử được cho phép; ghi rõ điều gì đã kiểm thử thực sự và điều gì mới chỉ mô phỏng. Không suy rộng kết quả test staging thành bảo đảm tuyệt đối cho production.
+To avoid impacting production, use staging, sandboxes, synthetic events, or authorized test resources, documenting what was live-tested versus simulated. Never extrapolate staging test results into an absolute production guarantee.
 
-## 14. Chuyển monitoring thành bằng chứng security assurance
+## 14. Turning Monitoring into Security Assurance Evidence
 
-Mỗi kết quả nên liên kết:
+Each result should link:
 
-`Baseline phiên bản X + tài sản Y + control Z + dữ liệu quan sát + phương pháp đánh giá + thời gian → kết luận`
+`Baseline version X + asset Y + control Z + observed data + evaluation method + timestamp → conclusion`
 
-Một bản ghi minh họa (giả định, không phải kết quả quét thực tế):
+Illustrative record (synthetic, not a live scan output):
 
 ```json
 {
@@ -434,130 +434,130 @@ Một bản ghi minh họa (giả định, không phải kết quả quét thự
 }
 ```
 
-Để phục vụ audit, thông thường phải bổ sung quyền của collector, tool/evaluator version, policy revision, correlation ID, nguồn thời gian, truy vấn được sử dụng, hash hoặc liên kết tới bằng chứng gốc, người đánh giá và hạn sử dụng của kết quả.
+For audit readiness, typically include collector permissions, tool/evaluator version, policy revision, correlation ID, time source, exact queries, hashes or links to raw evidence, assessor, and result validity period.
 
-### Đánh giá kết quả đúng ngữ nghĩa
+### Interpreting Statuses Accurately
 
-| Trạng thái | Khi nào dùng |
+| Status | When Used |
 | --- | --- |
-| **PASS** | Control áp dụng và có bằng chứng đủ mới, đủ phạm vi, đáng tin cậy rằng yêu cầu đạt |
-| **FAIL** | Có bằng chứng xác nhận một điều kiện bắt buộc không đạt |
-| **UNKNOWN** | Không đủ quyền, không có dữ liệu, pipeline lỗi hoặc thiếu khả năng chứng minh |
-| **EXCEPTION** | Sai khác đã được chấp thuận chấp nhận rủi ro theo phạm vi và thời hạn |
-| **NOT_APPLICABLE** | Điều kiện baseline xác nhận control không áp dụng cho tài sản này |
+| **PASS** | Control applies and fresh, full-scope, reliable evidence confirms the requirement is met |
+| **FAIL** | Evidence confirms a mandatory condition failed |
+| **UNKNOWN** | Insufficient permissions, missing data, broken pipeline, or inability to prove |
+| **EXCEPTION** | Deviation covered by risk acceptance within explicit scope and expiration |
+| **NOT_APPLICABLE** | Baseline conditions confirm the control does not apply to this asset |
 
-Một ví dụ về khác biệt: **không nhận được audit event tại sink** có thể là FAIL nếu có bằng chứng rằng event thử đã phát sinh và thời gian chờ đã vượt ngưỡng; nhưng một truy vấn thất bại vì thiếu quyền chỉ nên là **UNKNOWN** cho phép thử đó. Cần lưu rõ nguyên nhân để không biến mất telemetry thành một kết luận sai.
+An illustrative distinction: **an audit event missing at the sink** is FAIL if evidence shows the test event was emitted at the source and the wait window elapsed; a query failing due to missing permissions is **UNKNOWN** for that check. Record the exact cause so telemetry gaps never silently turn into wrong verdicts.
 
-**Không được gộp EXCEPTION hoặc UNKNOWN vào PASS.** Nếu bị thiếu dữ liệu trong một phần thời gian, kết luận phải ghi rõ khoảng trống, không viết “tuân thủ liên tục” chỉ từ những khoảng đã quan sát được.
+**Never roll EXCEPTION or UNKNOWN into PASS.** If data is missing for part of a period, disclose the gap explicitly rather than claiming “continuous compliance” from observed intervals alone.
 
-## 15. Đo lường hiệu quả monitoring
+## 15. Measuring Monitoring Effectiveness
 
-| Chỉ số | Gợi ý định nghĩa | Lưu ý khi diễn giải |
+| Metric | Suggested Definition | Interpretation Caveat |
 | --- | --- | --- |
-| **Asset monitoring coverage** | Tài sản thuộc phạm vi có nguồn tín hiệu bắt buộc và sample hợp lệ / tổng tài sản thuộc phạm vi | Tài sản bị thiếu vẫn phải nằm trong mẫu số |
-| **Control evidence coverage** | Cặp tài sản–control có bộ bằng chứng yêu cầu / tổng cặp bắt buộc | Có telemetry chưa đủ nghĩa là control PASS |
-| **Telemetry freshness** | Tuổi của sự kiện/mẫu mới nhất, tính theo nguồn | Mỗi loại event có chu kỳ phát sinh khác nhau; thiếu sự kiện có thể hợp lệ |
-| **Ingestion delay** | Chênh lệch giữa ingest time và event time | Phải xử lý clock skew, gửi batch và late arrivals |
-| **Detection latency** | Thời gian từ sự kiện có ý nghĩa đến khi alert sẵn sàng xử lý | Nêu rõ điểm bắt đầu/kết thúc và coverage |
-| **Alert precision** | Tỷ lệ alert được xác nhận hữu ích trên tập đã review | Cần quy trình xác nhận và sampling nhất quán |
-| **Detection test pass rate** | Số kịch bản test đạt / tổng kịch bản bắt buộc | Test ở staging không tự bảo đảm production |
-| **Missing source duration** | Thời gian telemetry source không còn kiểm chứng được | Phân loại theo tài sản và severity |
-| **Mean time to verified remediation** | Từ finding đến retest chứng minh đã khắc phục | Đóng ticket không đồng nghĩa đã đạt control |
-| **Evidence retrieval success** | Tỷ lệ phép thử truy xuất bằng chứng đúng yêu cầu retention | Nên kiểm tra cả quyền và integrity |
+| **Asset monitoring coverage** | In-scope assets with required signal sources and valid samples / total in-scope assets | Missing assets stay in the denominator |
+| **Control evidence coverage** | Asset–control pairs with required evidence sets / total mandatory pairs | Having telemetry does not equal control PASS |
+| **Telemetry freshness** | Age of newest event/sample, per source | Event cadence varies; absence of events may be legitimate |
+| **Ingestion delay** | Delta between ingest time and event time | Account for clock skew, batching, and late arrivals |
+| **Detection latency** | Time from meaningful event to actionable alert | Specify start/end points and coverage |
+| **Alert precision** | Share of confirmed useful alerts in reviewed set | Requires consistent validation and sampling |
+| **Detection test pass rate** | Passing test scenarios / total mandatory scenarios | Staging tests do not guarantee production |
+| **Missing source duration** | Duration a telemetry source could not be verified | Stratify by asset and severity |
+| **Mean time to verified remediation** | From finding to retest proving fix | Closing a ticket does not prove control compliance |
+| **Evidence retrieval success** | Share of retention evidence retrieval checks passing | Check both access permissions and integrity |
 
-Ví dụ: hệ thống có 120 node trong inventory nhưng chỉ 108 node gửi heartbeat đủ mới. Coverage là **108/120 = 90%** theo tiêu chí đã định; không thể chỉ đếm 108 node mà hệ thống đang thấy rồi báo 100%. Với 12 node còn lại, cần hiển thị owner, nguyên nhân, thời gian thiếu tín hiệu và kế hoạch xử lý.
+Example: inventory lists 120 nodes, yet only 108 send sufficiently fresh heartbeats. Coverage is **108/120 = 90%** against defined criteria; never count only the 108 visible nodes and report 100%. For the remaining 12 nodes, list owners, causes, outage duration, and remediation plans.
 
-**Security outcomes** không thể suy ra chỉ từ số alert. Alert giảm có thể do hệ thống an toàn hơn, do tuning tốt hơn hoặc do pipeline bị tắt. Để hiểu xu hướng, phải đối chiếu cùng độ bao phủ, chất lượng dữ liệu, thay đổi rule và kết quả diễn tập.
+**Security outcomes** cannot be inferred from alert volume alone. Fewer alerts may reflect a safer system, better tuning, or a broken pipeline. Interpret trends alongside coverage, data quality, rule changes, and drill outcomes.
 
-## 16. Quy trình xử lý phát hiện và quản lý ngoại lệ
+## 16. Finding Handling and Exception Management Workflow
 
-Khi monitoring tạo một finding, quá trình security assurance nên nối từ **phát hiện** đến **quyết định có thể kiểm chứng**:
+When monitoring raises a finding, security assurance should connect **detection** to a **verifiable decision**:
 
-1. **Triage:** kiểm tra asset, baseline, rule, nguồn dữ liệu, timestamp, mức nhạy cảm và độ tin cậy.
-2. **Xác nhận:** phân biệt vi phạm thực, thay đổi được duyệt, lỗi parser, cảnh báo trùng hoặc dữ liệu thiếu.
-3. **Phân loại rủi ro:** quyền có thể bị lạm dụng, dữ liệu bị ảnh hưởng, phạm vi phơi lộ, khả năng phục hồi và mức độ khẩn cấp.
-4. **Giao owner và hành động:** mở ticket/incident, quy định SLA, phối hợp platform, security, ứng dụng và bên cung cấp khi cần.
-5. **Khắc phục:** sửa qua change process, triển khai có kiểm soát và đánh giá tác động vận hành; xử lý các phiên, tài sản hoặc dữ liệu đã bị ảnh hưởng nếu có.
-6. **Retest:** kiểm tra **trạng thái thực tế** và đường telemetry từ đầu đến cuối; xác nhận alert/detection đã trở lại bình thường.
-7. **Lưu dấu vết:** bằng chứng trước/sau, người quyết định, thời gian, root cause và hành động ngăn tái diễn.
+1. **Triage:** verify asset, baseline, rule, data source, timestamp, sensitivity, and reliability.
+2. **Confirm:** separate real violations from approved changes, parser bugs, duplicates, or missing data.
+3. **Classify risk:** potentially abused permissions, impacted data, exposure scope, recoverability, and urgency.
+4. **Assign owner and act:** open ticket/incident, set SLA, coordinate platform, security, apps, and vendors as needed.
+5. **Remediate:** fix through change control, deploy safely, and assess operational impact; address any affected sessions, assets, or data.
+6. **Retest:** check **actual state** and end-to-end telemetry; confirm alerts/detections work again.
+7. **Record trail:** before/after evidence, decision-maker, timestamp, root cause, and recurrence prevention.
 
-Không nên xóa raw event hoặc đóng finding chỉ vì trạng thái hiện tại đã xanh. Lịch sử thất bại có ý nghĩa để xác định khoảng thời gian rủi ro tồn tại. Nếu cần chấp nhận rủi ro tạm thời, ngoại lệ phải có rule, tài sản/phạm vi, lý do, risk owner, kiểm soát bù trừ, phê duyệt và ngày hết hạn.
+Never delete raw events or close a finding simply because current status turned green. Failure history matters for bounding the risk exposure window. When temporary risk acceptance is needed, exceptions require rule, asset/scope, justification, risk owner, compensating controls, approval, and expiration date.
 
-**Auto-remediation** có thể giảm thời gian phơi lộ nhưng cũng có thể gây downtime. Những phản ứng như cô lập node, thu hồi quyền hoặc hủy workload cần điều kiện kích hoạt an toàn, kiểm thử rollback và quyền phê duyệt phù hợp với mức rủi ro.
+**Auto-remediation** can shrink exposure windows yet risk downtime. Actions such as isolating nodes, revoking rights, or killing workloads need safe triggers, tested rollbacks, and approvals commensurate with risk.
 
-## 17. Tình huống thực tế: mất log audit nhưng dashboard vẫn xanh
+## 17. Real-World Scenario: Audit Logs Lost While Dashboard Stays Green
 
-Một cluster Kubernetes production triển khai dịch vụ thanh toán và gửi audit logs về nền tảng logging tập trung. Baseline `PLATFORM-MONITORING-PROD@1.0.0` yêu cầu thay đổi IAM/RBAC có thể được truy vết. Một đợt nâng cấp làm thay đổi quyền ghi của log collector. Kể từ đó, logs mới bị từ chối ở nơi nhận, nhưng metric CPU/node health vẫn hoạt động nên dashboard vận hành tổng thể tiếp tục xanh.
+A production Kubernetes cluster runs payment services and ships audit logs to a centralized logging platform. Baseline `PLATFORM-MONITORING-PROD@1.0.0` requires IAM/RBAC changes to be traceable. An upgrade alters the log collector's write permissions. Thereafter, new logs are rejected at the destination, while CPU/node health metrics stay alive so the overall ops dashboard remains green.
 
-### Diễn biến và bằng chứng cần tìm
+### Progression and Evidence to Gather
 
-| Bước | Hành động | Bằng chứng |
+| Step | Action | Evidence |
 | --- | --- | --- |
-| 1. Phát hiện | So sánh thời gian event mới nhất theo cluster với kỳ vọng; kiểm tra pipeline errors | Last-seen, delivery failures, quyền log sink |
-| 2. Phân định phạm vi | Xác định cluster, loại log và khoảng thời gian bị ảnh hưởng; đối chiếu inventory | Source list, event time, ingest time, gaps |
-| 3. Xác minh nguyên nhân | Kiểm tra policy sink, collector revision và logs lỗi gửi | Change diff, error logs, collector config |
-| 4. Đánh giá rủi ro | Xác định không thể truy vết những thay đổi RBAC nào, giới hạn điều tra | Audit coverage timeline, related API/config snapshots |
-| 5. Khắc phục | Khôi phục quyền ghi tối thiểu cho collector qua quy trình được duyệt | Ticket, policy diff, triển khai |
-| 6. Retest | Tạo sự kiện thử được phê duyệt; đối chiếu event tại nguồn và đích, test alert | Event ID, source-to-sink correlation, alert receipt |
-| 7. Phòng ngừa | Thêm pipeline heartbeat, ingestion-lag alert và retrieval test | Rule version, test record, owner và lịch kiểm thử |
+| 1. Detect | Compare latest event timestamp per cluster against expectation; inspect pipeline errors | Last-seen timestamps, delivery failures, log sink permissions |
+| 2. Scope | Identify affected clusters, log types, and timeframe; reconcile inventory | Source list, event time, ingest time, gaps |
+| 3. Verify root cause | Inspect sink policy, collector revision, and shipping error logs | Change diff, error logs, collector config |
+| 4. Assess risk | Recognize inability to trace RBAC changes and resulting investigation limits | Audit coverage timeline, related API/config snapshots |
+| 5. Remediate | Restore least-privilege write rights for collector via approved change process | Ticket, policy diff, deployment |
+| 6. Retest | Generate an approved test event; reconcile event at source and sink, test alert | Event ID, source-to-sink correlation, alert receipt |
+| 7. Prevent | Add pipeline heartbeats, ingestion-lag alerts, and retrieval tests | Rule version, test records, owner, and test schedule |
 
-Trong thời gian mất log, nhóm vẫn có thể dùng IaC, snapshot API hoặc nguồn độc lập để đánh giá một số thay đổi cấu hình. Nhưng **không được kết luận rằng đã không có sự kiện trái phép chỉ vì không tìm thấy log**; phải ghi khoảng trống evidence và áp dụng đánh giá rủi ro tương ứng.
+During the log outage, teams can use IaC, API snapshots, or independent sources to inspect certain configuration changes. However, **never conclude no unauthorized events occurred simply because no logs were found**; record the evidence gap and apply corresponding risk analysis.
 
-Sau khi sửa, chỉ khi luồng dữ liệu và cảnh báo đã được xác minh end-to-end mới có thể kết luận control giám sát được phục hồi. Một phép thử thành công hiện tại **không khôi phục được những sự kiện quá khứ chưa từng được lưu**.
+Post-fix, only once data flow and alerting are verified end-to-end can the monitoring control be marked restored. A passing test today **does not recover past events that were never stored**.
 
-## 18. Tích hợp platform monitoring vào SDLC và vận hành
+## 18. Integrating Platform Monitoring into SDLC and Operations
 
-| Giai đoạn | Hoạt động giám sát/assurance | Đầu ra cần lưu |
+| Stage | Monitoring / Assurance Activity | Artifacts to Retain |
 | --- | --- | --- |
-| Thiết kế | Threat modeling, xác định telemetry/control coverage, retention, alert routing | Monitoring baseline, sơ đồ nguồn dữ liệu, RACI |
-| Build/PR | Review log schema, instrumentation, detection-as-code, quyền collector | Rule diff, test results, approval |
-| Trước deploy | Kiểm thử collector, rule, parser, pipeline và rollback trong môi trường đại diện | Test report và release decision |
-| Sau deploy | Kiểm tra health, đối soát inventory, thử event end-to-end với scope phù hợp | Snapshot, synthetic test, baseline comparison |
-| Vận hành | Phát hiện drift, signal loss, lỗ hổng/identity changes, triage alerts | Findings, incident tickets, remediation status |
-| Định kỳ | Access review hệ thống monitoring, retention/retrieval test, cập nhật rule | Audit log, review decisions, test record |
-| Sau sự cố | Correlate evidence, kiểm tra điểm mù, bổ sung use case và bài thử | Incident timeline, root cause, verified improvements |
+| Design | Threat modeling, telemetry/control coverage definition, retention, alert routing | Monitoring baseline, data-source diagram, RACI |
+| Build/PR | Review log schemas, instrumentation, detection-as-code, collector rights | Rule diffs, test results, approvals |
+| Pre-deploy | Test collectors, rules, parsers, pipelines, and rollback in representative env | Test reports and release decisions |
+| Post-deploy | Check health, reconcile inventory, run scoped end-to-end test events | Snapshots, synthetic tests, baseline comparisons |
+| Operations | Detect drift, signal loss, vulnerability/identity changes, triage alerts | Findings, incident tickets, remediation status |
+| Periodic | Review monitoring access, retention/retrieval tests, rule updates | Audit logs, review decisions, test records |
+| Post-incident | Correlate evidence, check blind spots, add use cases and tests | Incident timeline, root cause, verified fixes |
 
-Nên phân tách trách nhiệm: **platform owners** vận hành telemetry collection, **security detection team** thiết kế use cases và xác thực rule, **service owners** chịu trách nhiệm sửa asset bị phát hiện, **audit/assurance owners** đánh giá bằng chứng và phạm vi kết luận. Tên nhóm có thể khác, nhưng phải xác định rõ ai có quyền phê duyệt baseline và ngoại lệ.
+Separate responsibilities clearly: **platform owners** run telemetry collection, **security detection teams** design use cases and validate rules, **service owners** fix flagged assets, and **audit/assurance owners** evaluate evidence and conclusion scope. Team names vary, yet authority to approve baselines and exceptions must be explicit.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Pitfalls
 
-1. **Có dashboard nhưng không có inventory:** asset mới chưa được onboard không tạo alert vì monitoring chưa từng biết nó tồn tại.
-2. **Đếm số log thay cho coverage:** tổng ingest cao có thể che một nguồn quan trọng hoàn toàn mất dữ liệu.
-3. **Nhầm health metrics với security evidence:** node `Ready` không chứng minh quyền IAM, network policy hay audit log đúng.
-4. **Bật logging rồi không thử nhận tại đích:** log bị từ chối bởi quyền sink, lỗi parser hoặc queue đã đầy.
-5. **Tin vào alert rule mà không test:** rule bị lỗi schema, không có dữ liệu, threshold sai hoặc route mất người nhận.
-6. **Không giám sát monitoring system:** hỏng collector/SIEM/alert router có thể biến vi phạm thành khoảng im lặng.
-7. **Coi “không có sự kiện đáng ngờ” là an toàn:** không có bằng chứng có thể là thiếu quan sát, sự kiện chưa xảy ra hoặc nguồn không tạo log.
-8. **Lấy log làm bằng chứng duy nhất cho cấu hình hiệu lực:** phải kiểm tra API/runtime state và các control bị áp dụng/ghi đè.
-9. **Lưu quá nhiều dữ liệu nhạy cảm:** tokens, secret hoặc payload khách hàng xuất hiện trong log/trace.
-10. **Đặt suppression không thời hạn:** che mất sự kiện thật sau một lần tuning giảm false positive.
-11. **Đóng finding khi đã sửa cấu hình:** chưa retest event nguồn–đích hoặc chưa xác nhận các dữ liệu/khoảng thời gian bị ảnh hưởng.
-12. **Bỏ qua event time và ingest time:** điều tra sai trình tự hoặc đánh giá sai detection latency.
-13. **Dùng một ngưỡng cho mọi môi trường:** sản xuất có yêu cầu khác staging; cần mức độ rủi ro và SLO rõ.
-14. **Không cập nhật baseline khi công nghệ thay đổi:** nâng cấp cloud/Kubernetes, đổi log schema hay pipeline khiến rule cũ mất hiệu lực.
+1. **Dashboards without inventory:** newly provisioned assets never alert because monitoring never knew they existed.
+2. **Counting log volume instead of coverage:** high total ingest can hide complete data loss from a critical source.
+3. **Confusing health metrics with security evidence:** a `Ready` node does not prove IAM permissions, network policies, or audit logs are right.
+4. **Enabling logging without testing destination receipt:** logs get rejected by sink permissions, parser errors, or full queues.
+5. **Trusting untested alert rules:** rules break due to schema bugs, missing fields, wrong thresholds, or broken routing.
+6. **Not monitoring the monitoring system:** a failed collector/SIEM/alert router turns violations into silent blind spots.
+7. **Treating “no suspicious events” as secure:** absence of evidence may mean missing visibility, unoccurred events, or unlogged sources.
+8. **Using logs as sole proof of effective config:** inspect API/runtime state and active/overridden controls directly.
+9. **Storing excessive sensitive data:** tokens, secrets, or customer payloads leak into logs/traces.
+10. **Setting indefinite suppressions:** hides real incidents after a one-off false-positive tuning change.
+11. **Closing findings on config edits:** skips end-to-end source–destination event retesting or affected-window review.
+12. **Ignoring event time vs. ingest time:** distorts investigation timelines and detection latency metrics.
+13. **Using one threshold across all environments:** production differs from staging; set explicit risk tiers and SLOs.
+14. **Failing to update baselines as technology changes:** cloud/Kubernetes upgrades, schema shifts, or pipeline changes break legacy rules.
 
-## 20. Bài tập thực hành và câu hỏi tự đánh giá
+## 20. Hands-On Exercises and Self-Check Questions
 
-1. Một hệ thống có 80 cluster production nhưng SIEM chỉ nhận được log từ 72 cluster. Hãy tính coverage, mô tả trạng thái của 8 cluster còn lại và đề xuất cách tìm nguyên nhân.
-2. Một rule cảnh báo thay đổi `ClusterRoleBinding` đã bật nhưng không tạo alert suốt ba tháng. Những bằng chứng nào cần thu thập để phân biệt “không có vi phạm” với “rule không hoạt động”?
-3. Một node bị xóa khỏi service discovery nên không còn xuất hiện trong biểu thức `up == 0`. Vì sao đây là lỗ hổng monitoring coverage? Thiết kế phép đối soát inventory như thế nào?
-4. Một alert cho biết có Pod đặc quyền được triển khai. Hãy liên kết audit event, admission policy, PodSpec runtime, change approval và quyền service account để đánh giá tác động.
-5. Collector gửi logs tới SIEM nhưng ingest bị trễ 30 phút do queue quá tải. Tác động đến detection latency, bằng chứng kiểm toán và hành động vận hành là gì?
-6. Nhóm muốn lưu toàn bộ HTTP headers và SQL statements để điều tra nhanh hơn. Những rủi ro bảo mật và quyền riêng tư cần kiểm soát là gì? Có cách thu thập ít dữ liệu hơn mà vẫn đạt mục tiêu không?
-7. Một sự cố làm audit logs mất trong hai giờ. Sau khi fix, event test hoạt động. Nhóm nên ghi kết luận assurance như thế nào cho hai giờ bị mất, và cần retest điều gì?
-8. Hãy thiết kế ba kịch bản positive, negative và missing-source test cho monitoring control yêu cầu phát hiện thay đổi IAM đặc quyền.
+1. A system has 80 production clusters, yet SIEM receives logs from only 72. Calculate coverage, classify the state of the remaining 8 clusters, and propose how to pinpoint causes.
+2. An alert rule for `ClusterRoleBinding` changes has been enabled for three months without firing. What evidence differentiates “no violations occurred” from “the rule is broken”?
+3. A node disappears from service discovery and therefore no longer triggers `up == 0`. Why is this a monitoring coverage gap? Design an inventory reconciliation check.
+4. An alert reports a privileged Pod deployed. Connect audit events, admission policy, runtime PodSpec, change approval, and service account permissions to assess impact.
+5. Collectors ship logs to SIEM with a 30-minute ingest lag due to queue saturation. What is the impact on detection latency, audit evidence, and operational actions?
+6. A team wants to store full HTTP headers and SQL statements to speed investigations. What security and privacy risks must be controlled, and how can less data still meet the goal?
+7. An incident causes a two-hour audit log outage. After fixing, test events succeed. How should the team state the assurance conclusion for those two hours, and what needs retesting?
+8. Design three scenarios—positive, negative, and missing-source tests—for a monitoring control requiring detection of privileged IAM changes.
 
-Một bài trả lời tốt phải liên kết được **mục tiêu bảo mật → asset và control → tín hiệu cần có → trạng thái thực tế → bằng chứng → kết luận có giới hạn → xử lý/retest**. Nếu một nguồn dữ liệu không đủ, hãy nêu rõ nó chưa chứng minh được điều gì.
+A strong answer connects **security objective → asset and control → required signals → actual state → evidence → scoped conclusion → remediation/retest**. Whenever a data source is insufficient, state explicitly what it fails to prove.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- **NIST SP 800-53**, đặc biệt các nhóm **AU** (Audit and Accountability), **SI** (System and Information Integrity), **CM** (Configuration Management), **AC** (Access Control) và **IR** (Incident Response): tham khảo mục tiêu kiểm soát, logging, giám sát và xử lý.
-- **NIST SP 800-137 – Information Security Continuous Monitoring (ISCM) for Federal Information Systems and Organizations**: khung tư duy về giám sát bảo mật liên tục có liên hệ với quản trị rủi ro.
-- **NIST SP 800-61 – Computer Security Incident Handling Guide** và các tài liệu kế tiếp của NIST về incident response: tham khảo tích hợp phát hiện với phân tích, ứng phó và cải tiến sau sự cố.
-- **Kubernetes Documentation – Auditing, Events, RBAC, Pod Security Standards, Network Policies**: xác nhận nguồn dữ liệu và ngữ nghĩa kiểm soát của cluster.
-- **OpenTelemetry Documentation**: khái niệm logs, metrics, traces, context propagation và telemetry pipelines.
-- **Prometheus Documentation – Querying, Alerting và Service Discovery**: tìm hiểu ngữ nghĩa của `up`, `absent_over_time` và giới hạn cảnh báo khi nguồn dữ liệu biến mất.
-- **Cloud provider security logging documentation** của AWS, Microsoft Azure và Google Cloud: xác minh loại audit, coverage, cấu hình retention, quyền truy cập và shared responsibility theo dịch vụ thực tế.
-- **OWASP Logging Cheat Sheet**: tham khảo cách chọn dữ liệu log có ích cho an ninh và hạn chế ghi thông tin nhạy cảm.
+- **NIST SP 800-53**, especially families **AU** (Audit and Accountability), **SI** (System and Information Integrity), **CM** (Configuration Management), **AC** (Access Control), and **IR** (Incident Response): control objectives, logging, monitoring, and response.
+- **NIST SP 800-137 – Information Security Continuous Monitoring (ISCM) for Federal Information Systems and Organizations**: continuous security monitoring framework linked to risk management.
+- **NIST SP 800-61 – Computer Security Incident Handling Guide** and subsequent NIST incident-response publications: integrating detection with analysis, response, and post-incident improvement.
+- **Kubernetes Documentation – Auditing, Events, RBAC, Pod Security Standards, Network Policies**: verifying cluster data sources and control semantics.
+- **OpenTelemetry Documentation**: concepts of logs, metrics, traces, context propagation, and telemetry pipelines.
+- **Prometheus Documentation – Querying, Alerting, and Service Discovery**: semantics of `up`, `absent_over_time`, and alerting limits when sources vanish.
+- **Cloud provider security logging documentation** (AWS, Microsoft Azure, Google Cloud): verifying audit types, coverage, retention settings, access rights, and service-specific shared responsibility.
+- **OWASP Logging Cheat Sheet**: selecting security-useful log data while minimizing sensitive-data exposure.
 
-Giám sát nền tảng tạo giá trị cho **security assurance** khi tổ chức có thể chứng minh **đúng đối tượng được giám sát, dữ liệu còn đáng tin, control được đánh giá theo baseline và phát hiện được xử lý đến khi kiểm tra lại thành công**. Một hệ thống monitoring tốt phải nhìn thấy cả các vi phạm lẫn sự suy giảm khả năng quan sát của chính nó.
+Platform monitoring delivers value to **security assurance** when an organization can prove **the right targets are monitored, data remains trustworthy, controls are evaluated against baselines, and findings are tracked through successful retests**. A sound monitoring system sees both security violations and degradation of its own visibility.

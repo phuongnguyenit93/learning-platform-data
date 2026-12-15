@@ -1,299 +1,299 @@
 # Break-glass cluster access
 
-Một cụm Kubernetes có thể vẫn chạy ứng dụng nhưng đội vận hành không còn đăng nhập được để quản trị. Nguyên nhân có thể là IdP ngừng hoạt động, cổng PAM không cấp phiên, một ClusterRoleBinding bị thay đổi hoặc đường mạng tới API server gặp sự cố.
+A Kubernetes cluster may keep running applications while the operations team can no longer log in to administer it. Causes may include an IdP outage, the PAM gateway failing to issue sessions, an altered ClusterRoleBinding, or network-path failure to the API server.
 
-Trong những tình huống đó, việc có sẵn một kubeconfig quyền cao chưa đủ. Người trực còn phải lấy được credential, tới đúng endpoint, xác minh máy chủ, được xác thực, có quyền sửa lỗi và giữ được bằng chứng về những gì đã làm.
+In those situations, merely having a high-privilege kubeconfig on hand is not enough. The on-call engineer must also retrieve the credential, reach the right endpoint, verify the server, authenticate, hold permissions to fix the issue, and preserve evidence of what was done.
 
-Break-glass cluster access là năng lực truy cập khẩn cấp được chuẩn bị để phục hồi quyền kiểm soát cụm khi đường quản trị thông thường không hoạt động hoặc không còn đáng tin. Trong Privileged Access Management (PAM), năng lực này cần có điều kiện kích hoạt, người chịu trách nhiệm, phương tiện truy cập được bảo quản, quyền phù hợp với nhiệm vụ và quy trình kết thúc có kiểm chứng.
+Break-glass cluster access is an emergency access capability prepared to restore cluster control when normal administrative paths fail or are no longer trustworthy. In Privileged Access Management (PAM), this capability requires activation conditions, accountable persons, safeguarded access media, task-appropriate permissions, and a verifiable closure workflow.
 
-Bài học sử dụng mô hình trung lập về nền tảng. Một số chi tiết áp dụng riêng cho cụm dùng kubeadm được đánh dấu rõ; không coi chúng là cấu hình mặc định của mọi dịch vụ Kubernetes.
+This lesson uses a platform-neutral model. Certain details specific to kubeadm-managed clusters are marked clearly; do not treat them as default configurations across every Kubernetes service.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt mất đường truy cập với hỏng control plane hoặc hỏng ứng dụng.
-- Thiết kế đường khẩn cấp đủ độc lập với SSO, PAM, vault và mạng đang được dự phòng.
-- Chọn danh tính và phạm vi quyền phục hồi theo đúng loại sự cố.
-- Hiểu giới hạn thu hồi của credential, binding và nhóm đặc biệt.
-- Thực hiện một phiên khẩn cấp có kiểm soát từ kích hoạt đến đóng quyền.
-- Diễn tập cả việc vào được cụm, sửa được lỗi và khôi phục trạng thái bảo quản.
+- Distinguish loss of access paths from control-plane failures or application failures.
+- Design emergency paths sufficiently independent of the SSO, PAM, vault, and network being backed up.
+- Choose recovery identities and permission scopes matching the exact incident type.
+- Understand revocation limits of credentials, bindings, and special groups.
+- Execute a controlled emergency session from activation through permission closure.
+- Rehearse entering the cluster, fixing the fault, and restoring custody state.
 
-## 2. Phân biệt các loại sự cố
+## 2. Distinguishing incident types
 
-Không nên bắt đầu mọi sự cố bằng cách tìm một credential mạnh hơn. Trước hết cần xác định lớp đang gặp vấn đề.
+Do not start every incident by hunting for a stronger credential. First identify which layer has the problem.
 
-| Lớp gặp sự cố | Ví dụ | Credential khác có thể giúp gì? |
+| Failing layer | Example | Can another credential help? |
 | --- | --- | --- |
-| Kết nối | Không tới được endpoint riêng của API server | Chỉ có ích nếu có đường mạng thay thế được phép |
-| Tin cậy TLS | Chứng thư máy chủ không được xác minh hoặc endpoint sai | Cần sửa đúng thông tin tin cậy; không chỉ đổi user |
-| Xác thực | SSO không cấp được token hoặc token không được chấp nhận | Có thể dùng cơ chế xác thực dự phòng đã được cấu hình |
-| Phân quyền | Principal hợp lệ nhưng thiếu quyền phục hồi | Cần đường quyền hiệu lực ở đúng phạm vi |
-| Admission | Thay đổi bị policy hoặc webhook từ chối | Cần quy trình phục hồi đúng kiểm soát đang chặn |
-| Control plane | API server hoặc thành phần lưu trạng thái không phục vụ được | Có thể cần phục hồi hạ tầng hoặc hỗ trợ nền tảng |
-| Ứng dụng | Một workload lỗi trong khi API vẫn hoạt động | Thường dùng quyền vận hành phù hợp, chưa chắc cần break-glass |
+| Connectivity | Cannot reach private API server endpoint | Useful only if an authorized alternate network path exists |
+| TLS trust | Server certificate unverified or wrong endpoint | Must fix trust data properly; not just switch users |
+| Authentication | SSO cannot issue tokens or tokens are rejected | A pre-configured fallback authentication mechanism may help |
+| Authorization | Valid principal lacks recovery permissions | Effective permission path in the right scope is needed |
+| Admission | Changes rejected by policies or webhooks | Recovery workflow for the exact blocking control is needed |
+| Control plane | API server or state store cannot serve requests | Infrastructure recovery or platform support may be needed |
+| Application | One workload fails while API remains healthy | Usually needs appropriate operational permissions, not necessarily break-glass |
 
-Một lỗi thường biểu hiện qua nhiều thành phần. Ví dụ, gateway xác thực ngừng hoạt động có thể khiến request không tới API server, dù API server vẫn khỏe.
+One fault often manifests across multiple components. For example, an authenticating gateway outage can stop requests from reaching the API server even though the API server is healthy.
 
-Mã lỗi là manh mối, không phải kết luận đầy đủ. Một phản hồi Forbidden có thể cần phân tích sâu hơn về authorization hoặc admission. Timeout có thể do mạng, endpoint hoặc dịch vụ phía sau.
+Error codes are clues, not complete conclusions. A `Forbidden` response may need deeper analysis of authorization or admission. Timeouts may stem from network, endpoints, or backend services.
 
-### 2.1. Giới hạn của break-glass
+### 2.1. Limits of break-glass
 
-Credential khẩn cấp không làm API server đang ngừng hoạt động trở lại. Nó cũng không tự khôi phục dữ liệu ứng dụng đã mất.
+An emergency credential does not bring a down API server back up. Nor does it automatically restore lost application data.
 
-Nếu quy trình cần truy cập host control plane, backup hoặc hạ tầng cloud, đó là các đặc quyền riêng phải được thiết kế và cấp rõ ràng. Không suy ra quyền truy cập những hệ thống đó chỉ từ việc có nhiệm vụ quản trị Kubernetes.
+If the workflow requires accessing control-plane hosts, backups, or cloud infrastructure, those are separate privileges that must be explicitly designed and granted. Do not infer access to those systems merely from having Kubernetes administration duties.
 
-## 3. Định nghĩa điều kiện kích hoạt
+## 3. Defining activation conditions
 
-Điều kiện kích hoạt cần gắn với một nhiệm vụ phục hồi cụ thể:
+Activation conditions must tie to a concrete recovery task:
 
-> Đường đăng nhập quản trị thông thường không dùng được hoặc bị nghi không đáng tin; cần thay đổi khẩn cấp trong phạm vi được giao để phục hồi quyền kiểm soát cụm.
+> The normal administrative login path is unavailable or suspected untrustworthy; emergency changes within assigned scope are needed to restore cluster control.
 
-Một quyết định kích hoạt nên ghi được:
+An activation decision should capture:
 
-- Cụm và môi trường bị ảnh hưởng.
-- Đường truy cập nào thất bại hoặc không còn đáng tin.
-- Mục tiêu phục hồi.
-- Người cho phép, người thực hiện và người giám sát theo chính sách.
-- Phạm vi thay đổi và thời điểm cần đánh giá lại.
-- Kênh ghi nhận nếu hệ thống ticket hoặc phê duyệt chính đang mất.
+- Affected cluster and environment.
+- Which access path failed or lost trust.
+- Recovery objective.
+- Authorizer, executor, and observer per policy.
+- Change scope and time to re-evaluate.
+- Recording channel if the primary ticketing or approval system is down.
 
-Break-glass không phải lựa chọn mặc định khi một kỹ sư quên xin quyền, một pipeline gặp lỗi Forbidden hoặc một nhóm muốn triển khai nhanh hơn.
+Break-glass is not a fallback when an engineer forgot to request permissions, a pipeline hits a `Forbidden` error, or a team wants to deploy faster.
 
-Nếu IdP bị nghi xâm nhập, email hoặc phê duyệt qua chính IdP đó có thể chưa đủ tin cậy. Cần kênh xác minh thay thế đã được chuẩn bị, không tự chọn một tài khoản chat bất kỳ làm căn cứ cấp quyền.
+If the IdP is suspected compromised, emails or approvals through that very IdP may not be trustworthy enough. Pre-prepared alternate verification channels are needed rather than arbitrarily picking a chat account as authorization proof.
 
-### 3.1. Không dùng quyền khẩn cấp để mở rộng nhiệm vụ
+### 3.1. Do not use emergency permissions to expand the task
 
-Một phiên được cho phép sửa đường phân quyền không mặc nhiên được đọc Secret của mọi ứng dụng hay thực hiện thay đổi khác đang chờ.
+A session permitted to fix authorization paths does not implicitly allow reading every application's Secrets or performing other pending changes.
 
-Khi mục tiêu thay đổi, phải đánh giá lại phạm vi và ghi lý do. Giữ rõ ranh giới này giúp người thực hiện tập trung phục hồi và giúp hậu kiểm phân biệt hành động cần thiết với hoạt động ngoài nhiệm vụ.
+When objectives change, re-evaluate scope and record reasons. Maintaining this boundary keeps operators focused on recovery and helps post-reviews distinguish necessary actions from out-of-task activity.
 
-## 4. Vẽ chuỗi phụ thuộc của đường truy cập
+## 4. Mapping the access-path dependency chain
 
-Một đường quản trị bình thường có thể là:
+A normal administrative path might look like:
 
 ```text
-Người quản trị
+Administrator
      |
      v
 SSO / IdP
      |
      v
-PAM và phê duyệt
+PAM and approval
      |
      v
-Proxy hoặc mạng truy cập quản trị
+Proxy or management access network
      |
      v
-API server: xác thực → phân quyền → admission
+API server: authentication → authorization → admission
      |
      v
-Tài nguyên cần phục hồi
+Resources needing recovery
 ```
 
-Đường khẩn cấp cần được đánh giá theo những thành phần dự kiến có thể hỏng. Không nhất thiết phải độc lập với mọi thứ, nhưng phải độc lập đủ cho từng kịch bản đã công bố.
+Emergency paths must be evaluated against components expected to fail. They do not need to be independent of everything, yet must be independent enough for every published scenario.
 
-### 4.1. Những vòng phụ thuộc thường gặp
+### 4.1. Common dependency loops
 
-| Thiết kế dự kiến | Vòng phụ thuộc cần phát hiện |
+| Intended design | Dependency loop to catch |
 | --- | --- |
-| Credential dự phòng nằm trong vault | Vault chỉ đăng nhập được bằng SSO đang lỗi |
-| Dùng bastion thay cho gateway chính | Bastion vẫn cần cùng IdP hoặc cùng đường mạng bị mất |
-| Cấp chứng thư ngắn hạn khi khẩn cấp | Dịch vụ ký cần quyền vào chính cluster đang bị khóa |
-| Khôi phục bằng GitOps | Controller hoặc repository phụ thuộc vào hệ thống đang lỗi |
-| Đọc runbook trong wiki | Wiki yêu cầu SSO không còn hoạt động |
-| Nhận mã xác thực qua một thiết bị | Chỉ một người giữ thiết bị và người đó không liên hệ được |
-| Gửi cảnh báo sử dụng tài khoản khẩn cấp | Cảnh báo chỉ tới tenant hoặc hệ thống liên lạc đang mất |
+| Fallback credentials stored in vault | Vault logs in only via the failing SSO |
+| Using bastion instead of primary gateway | Bastion still needs the same IdP or lost network path |
+| Issuing short-lived certs in emergencies | Signing service needs permissions on the very locked-out cluster |
+| Recovering via GitOps | Controller or repository depends on the failing system |
+| Reading runbook in wiki | Wiki requires the non-working SSO |
+| Receiving MFA codes on one device | Only one person holds the device and is unreachable |
+| Sending emergency-account usage alerts | Alerts go only to the down tenant or messaging system |
 
-Ví dụ một chuỗi không đạt mục tiêu:
+Example of a design failing the objective:
 
 ```text
-Muốn sửa RBAC
-  → cần lấy credential khẩn cấp
-    → cần truy cập vault
-      → cần Pod vault đang chạy trong cluster
-        → cần sửa cấu hình truy cập cluster
+Need to fix RBAC
+  → need to fetch emergency credential
+    → need to access vault
+      → need vault Pod running inside cluster
+        → need to fix cluster access config
 ```
 
-Vấn đề nằm ở khả năng phục hồi, không phải ở việc vault có đủ an toàn trong vận hành bình thường hay không.
+The issue lies in recoverability, not whether the vault is secure enough in routine operations.
 
-### 4.2. Độc lập về endpoint và tin cậy
+### 4.2. Endpoint and trust independence
 
-Nếu đường khẩn cấp đi thẳng tới API server thay vì qua proxy, cần chuẩn bị:
+If the emergency path goes directly to the API server instead of through a proxy, prepare:
 
-- Endpoint chính xác và đường mạng được phép.
-- Cơ chế xác minh chứng thư máy chủ.
-- Firewall hoặc quy tắc truy cập tương ứng.
-- Khả năng xác thực trực tiếp được API server hỗ trợ.
-- Thiết bị quản trị và công cụ cần thiết.
+- Exact endpoint and permitted network path.
+- Server certificate verification mechanism.
+- Corresponding firewall or access rules.
+- Direct authentication capability supported by the API server.
+- Required management devices and tools.
 
-Không để endpoint khẩn cấp mở rộng không kiểm soát chỉ để giảm phụ thuộc. Tính khả dụng và giới hạn nguồn truy cập cần được thiết kế cùng nhau.
+Do not leave emergency endpoints broadly exposed without controls just to reduce dependencies. Availability and source-access limits must be designed together.
 
-Không thêm tùy chọn bỏ kiểm tra TLS vào runbook như cách chữa mọi lỗi kết nối. Làm vậy có thể khiến người trực gửi credential cho một endpoint không được xác minh.
+Do not add flags skipping TLS verification to runbooks as a fix-all for connection errors. Doing so can cause on-call engineers to send credentials to an unverified endpoint.
 
-## 5. Chọn danh tính phục hồi
+## 5. Choosing recovery identities
 
-### 5.1. Danh tính dự phòng vẫn đi qua RBAC
+### 5.1. Fallback identities still going through RBAC
 
-Một principal có thể được xác thực độc lập với đường SSO chính nhưng nhận quyền bằng binding thông thường.
+A principal can authenticate independently of the primary SSO path yet receive permissions via ordinary bindings.
 
-Ưu điểm của thiết kế này là có thể quản lý quyền theo phạm vi và gỡ đường cấp quyền phù hợp. Tuy nhiên, nếu chính binding hoặc role phục hồi đã bị xóa, principal có thể xác thực thành công mà vẫn không sửa được lỗi.
+An advantage of this design is scoping permissions and removing grant paths cleanly. However, if the recovery binding or role itself was deleted, the principal may authenticate successfully yet still fail to fix the fault.
 
-Cần kiểm tra đúng tình huống. “Đăng nhập được khi IdP mất” khác với “khôi phục được khi toàn bộ binding quản trị liên quan bị thay đổi”.
+Test the exact scenario. "Able to log in when IdP is down" differs from "able to recover when all relevant admin bindings were altered."
 
-### 5.2. Nhóm đặc biệt không tương đương một binding thông thường
+### 5.2. Special groups are not equivalent to ordinary bindings
 
-Kubernetes cảnh báo rằng `system:masters` vượt kiểm tra RBAC; gỡ RoleBinding hoặc ClusterRoleBinding không thu hồi được đặc quyền của thành viên nhóm này. Vì vậy, không coi đây là một nhóm quản trị thông thường có thể kết thúc chỉ bằng xóa grant. [Thực hành RBAC Kubernetes](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Kubernetes warns that `system:masters` bypasses RBAC checks; removing a RoleBinding or ClusterRoleBinding does not revoke privileges of members of this group. Therefore, do not treat this as an ordinary admin group whose access can end simply by deleting a grant. [Kubernetes RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Nếu sử dụng khả năng này cho phục hồi cuối cùng, phải hiểu mức độ nhạy cảm của credential và kế hoạch xử lý khi lộ. Một người có thể truy cập credential đó có thể vượt qua đường cấp quyền mà PAM đang quản lý thông thường.
+If this capability is used for last-resort recovery, understand the credential's sensitivity and the plan for handling compromise. Anyone accessing that credential can bypass grant paths normally governed by PAM.
 
-Khả năng vượt authorization không có nghĩa mọi lớp khác cũng tự bị bỏ qua. Vẫn phải đánh giá kết nối, xác thực, admission và khả năng hoạt động của control plane.
+Bypassing authorization does not mean all other layers are skipped. Connectivity, authentication, admission, and control-plane health still must be evaluated.
 
-### 5.3. Ví dụ riêng cho kubeadm
+### 5.3. kubeadm-specific example
 
-Tài liệu kubeadm phân biệt `admin.conf` dùng nhóm `kubeadm:cluster-admins` được gắn quyền quản trị với `super-admin.conf` dùng nhóm `system:masters` cho khả năng phục hồi đặc biệt. Những file này cần được bảo vệ và không chia sẻ như cấu hình vận hành thông thường. [Tài liệu tạo cụm bằng kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/).
+kubeadm documentation distinguishes `admin.conf`, which uses the `kubeadm:cluster-admins` group bound to administrative privileges, from `super-admin.conf`, which uses the `system:masters` group for special recovery capability. These files must be protected and never shared as routine operational configs. [kubeadm cluster creation documentation](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/).
 
-Đây là ví dụ về một phương thức bootstrap cụ thể. Cụm được tạo bằng phiên bản, công cụ hoặc dịch vụ khác có thể có cấu trúc khác. Phải kiểm tra principal và cơ chế thực tế, không suy quyền chỉ từ tên file.
+This is an example for one specific bootstrap method. Clusters created by other versions, tools, or services may differ in structure. Inspect actual principals and mechanisms rather than inferring permissions solely from filenames.
 
-Không phân phát file quản trị bootstrap cho toàn bộ đội để làm phương án dự phòng. Việc tạo nhiều bản sao làm tăng nơi cần bảo vệ và khó biết ai có thể sử dụng credential.
+Do not distribute bootstrap admin files across the whole team as a backup plan. Creating multiple copies multiplies places requiring protection and obscures who can use the credential.
 
-### 5.4. Cụm được quản lý bởi nhà cung cấp
+### 5.4. Provider-managed clusters
 
-Một dịch vụ managed Kubernetes có thể cung cấp đường quản lý truy cập, khôi phục mapping hoặc hỗ trợ riêng qua control plane cloud.
+A managed Kubernetes service may offer access management, mapping recovery, or dedicated support via the cloud control plane.
 
-Cần xác định quyền Kubernetes nào tổ chức tự kiểm soát và quyền nào thuộc nhà cung cấp. Không mặc định có thể đăng nhập host control plane hoặc lấy file kubeadm trên một dịch vụ managed.
+Identify which Kubernetes permissions the organization controls and which belong to the provider. Do not assume you can log into control-plane hosts or fetch kubeadm files on a managed service.
 
-Quyền cloud cho phép thay đường truy cập cluster cũng là đặc quyền. Nó cần danh tính, bảo quản credential, điều kiện kích hoạt và audit riêng; không để nó trở thành đường vòng ngoài PAM.
+Cloud permissions capable of altering cluster access paths are also privileged. They require dedicated identities, credential custody, activation conditions, and audits; do not let them become an out-of-band bypass around PAM.
 
-## 6. Credential và vòng đời phục hồi
+## 6. Recovery credentials and lifecycle
 
-### 6.1. Credential được chuẩn bị sẵn
+### 6.1. Pre-staged credentials
 
-Một credential dự phòng có sẵn giảm phụ thuộc vào hệ thống cấp phát lúc sự cố, nhưng tạo khả năng truy cập tồn tại trước khi cần dùng.
+A pre-staged fallback credential reduces dependence on issuance systems during incidents, yet creates standing access capability before it is needed.
 
-Cần quản lý:
+Manage:
 
-- Thời hạn và trạng thái sử dụng được.
-- Bên giữ và bên được nhận.
-- Số lượng bản sao.
-- Nơi lưu, phương tiện giải mã và nhật ký mở.
-- Kế hoạch cập nhật khi đổi CA, endpoint hoặc cơ chế xác thực.
-- Phương án khi credential hoặc phương tiện bảo quản bị nghi lộ.
+- Expiration and usability status.
+- Custodians and authorized recipients.
+- Copy count.
+- Storage location, decryption media, and access logs.
+- Update plans when changing CA, endpoints, or authentication mechanisms.
+- Plans when credentials or custody media are suspected compromised.
 
-Không để credential hết hạn mà không có cảnh báo. Đồng thời, không kéo dài mọi credential vô hạn chỉ để giảm công việc gia hạn.
+Do not let credentials expire without alerts. At the same time, do not extend all credentials indefinitely just to reduce renewal work.
 
-### 6.2. Credential được cấp khi kích hoạt
+### 6.2. Credentials issued upon activation
 
-Một dịch vụ cấp credential ngắn hạn có thể giảm thời gian credential tồn tại. Nhưng dịch vụ đó phải còn khả dụng trong mô hình lỗi đang dự phòng.
+A service issuing short-lived credentials can shorten credential lifetimes. However, that service must remain available under the failure model being backed up.
 
-Cần phân tích danh tính người yêu cầu, quyền ký hoặc cấp credential, nguồn phê duyệt và nơi lưu khóa. Nếu thành phần cấp phát cần chính đường IAM hoặc API đang hỏng, nó có thể không cung cấp được khả năng phục hồi mong muốn.
+Analyze requester identity, signing or issuance permissions, approval sources, and key storage. If the issuing component depends on the very IAM or API path that is down, it may fail to deliver the intended recovery capability.
 
-Không chuyển khóa riêng CA xuống máy người trực để họ tự cấp credential tùy ý. Khả năng phát hành danh tính có thể có tác động lớn hơn một credential phục hồi được giới hạn từ trước.
+Do not hand CA private keys down to on-call engineers' laptops so they can mint arbitrary credentials. Identity-issuance capability can carry a larger blast radius than a pre-scoped recovery credential.
 
-### 6.3. Giới hạn thu hồi chứng thư client
+### 6.3. Client certificate revocation limits
 
-Tài liệu Kubernetes nêu cơ chế xác thực bằng chứng thư client X.509 không hỗ trợ thu hồi riêng lẻ chứng thư theo cách một số hệ thống kỳ vọng; chứng thư đã cấp còn hiệu lực tới khi hết hạn trong cơ chế được mô tả. Phải thiết kế vòng đời và ứng phó theo đặc tính đó. [Xác thực Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#x509-client-certificates).
+Kubernetes documentation states that X.509 client certificate authentication does not support individual certificate revocation the way some systems expect; issued certificates remain valid until expiration in the described mechanism. Design lifecycles and responses around that property. [Kubernetes Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#x509-client-certificates).
 
-Gỡ quyền của một principal đi qua RBAC và làm credential không còn xác thực được là hai việc khác nhau. Với credential dùng nhóm đặc biệt vượt RBAC, giới hạn này càng cần được tính từ lúc thiết kế.
+Removing permissions of a principal passing through RBAC and making a credential unable to authenticate are two distinct things. For credentials using a special group bypassing RBAC, this limit must be factored in from design time.
 
-Cấp một chứng thư mới không tự làm chứng thư cũ mất tác dụng. Nếu cần thay đổi miền tin cậy để xử lý credential bị lộ, phải đánh giá tác động tới các client hợp lệ và thực hiện theo quy trình phục hồi PKI phù hợp; không xoay CA một cách tùy tiện.
+Issuing a new certificate does not automatically invalidate an old one. If the trust domain must change to address a compromised credential, evaluate impact on legitimate clients and follow proper PKI recovery workflows; never rotate CAs casually.
 
-### 6.4. Kubeconfig không phải bản thân quyền
+### 6.4. Kubeconfig is not the permission itself
 
-Kubeconfig có thể chứa dữ liệu credential, tham chiếu file hoặc gọi plugin lấy credential.
+A kubeconfig can embed credential data, reference files, or invoke credential plugins.
 
-Một file được gọi là “offline emergency config” nhưng còn dùng plugin cần SSO vẫn phụ thuộc vào SSO. Một file không chứa token thô cũng có thể cho phép truy cập nếu nó tham chiếu private key có sẵn.
+A file labeled "offline emergency config" that still invokes a plugin needing SSO remains dependent on SSO. A file without raw tokens can also grant access if it references an existing private key.
 
-Kiểm kê cơ chế đằng sau file và những phụ thuộc liên quan. Không in toàn bộ kubeconfig có secret vào ticket để chứng minh đã chuẩn bị.
+Inventory the underlying mechanism and related dependencies. Do not print full kubeconfigs containing secrets into tickets just to prove readiness.
 
-### 6.5. MFA và sự thật của đường xác thực
+### 6.5. MFA and reality of the authentication path
 
-Một cơ chế xác thực client trực tiếp không nhất thiết có bước MFA tương tác cho từng request.
+A direct client authentication mechanism does not necessarily include an interactive MFA step per request.
 
-Nếu tổ chức yêu cầu kiểm soát nhiều yếu tố hoặc hai người tham gia, phải xác định chúng được thực thi ở đâu: lúc lấy credential, mở thiết bị, qua cổng độc lập hay qua cơ chế mà nền tảng hỗ trợ. Không ghi rằng API server đã thực thi MFA chỉ vì file được cất trong vault có MFA.
+If policy requires multi-factor or two-person controls, identify where they are enforced: retrieving the credential, unlocking a device, through an independent gateway, or via platform-supported mechanisms. Do not write that the API server enforces MFA just because the file sits inside an MFA-protected vault.
 
-Cơ chế checkout giảm rủi ro lấy credential, nhưng cần đánh giá khả năng credential được sao chép và dùng ngoài cổng sau khi đã nhận.
+Checkout controls reduce credential-retrieval risk, yet evaluate the risk of credentials being copied and reused outside the gateway afterward.
 
-## 7. Bảo quản và bàn giao
+## 7. Custody and handover
 
-Một phương án bảo quản có thể dùng kho độc lập, vật mang được mã hóa hoặc cơ chế niêm phong phù hợp. Mục tiêu là vừa bảo mật vừa sử dụng được trong điều kiện đã dự kiến.
+A custody approach can use an isolated vault, encrypted media, or suitable sealing mechanisms. The aim is balancing security with usability under expected incident conditions.
 
-Các câu hỏi cần trả lời gồm:
+Questions to answer include:
 
-- Ai có thể mở và ai có thể biết việc mở?
-- Khi người giữ chính vắng mặt, ai có thể thay thế?
-- Bản dự phòng có cùng rủi ro địa điểm hoặc thiết bị với bản chính không?
-- Phương tiện giải mã có bị lưu cùng dữ liệu theo cách mất kiểm soát không?
-- Làm sao kiểm kê mà không làm lộ nội dung?
-- Sau sử dụng, credential được đưa về trạng thái bảo quản nào?
+- Who can open it and who is notified of the opening?
+- When primary holders are unavailable, who can substitute?
+- Do backups share location or device risks with primary systems?
+- Is decryption material stored alongside the data in an uncontrolled way?
+- How is inventory audited without exposing contents?
+- After use, to what custody state is the credential returned?
 
-### 7.1. Dual control phải có hiệu lực tại lúc sử dụng
+### 7.1. Dual control must take effect at usage time
 
-Nếu cần hai bên phối hợp, cơ chế phải thực sự ngăn một người tự lấy toàn bộ khả năng truy cập theo thiết kế.
+If two parties must coordinate, the mechanism must actually prevent one person from obtaining full access capability alone per design.
 
-Hai chữ ký được bổ sung sau sự cố không chứng minh có dual control lúc mở credential. Hai phần thông tin nằm trong cùng một kho mà một người mở được cũng không tạo ra sự tách biệt mong muốn.
+Two signatures added after an incident do not prove dual control when opening the credential. Two pieces of data in the same vault unlockable by one person also fail to achieve the desired separation.
 
-Cần định nghĩa trước tình huống không liên hệ được người thứ hai. Nếu có đường khẩn cấp đặc biệt, nó phải có thẩm quyền, phạm vi và hậu kiểm rõ ràng, không được tạo ngẫu hứng trong lúc áp lực cao.
+Pre-define scenarios where the second person is unreachable. If a special emergency bypass exists, it needs explicit authority, scope, and post-review, never improvised under high pressure.
 
-### 7.2. Truy vết người cầm credential chung
+### 7.2. Tracing holders of shared credentials
 
-Nếu phương án cuối cùng dùng một principal được bảo quản chung, ghi rõ người checkout, người sử dụng, thời điểm và hồ sơ sự cố.
+If a last-resort approach uses a shared custodied principal, record who checked it out, who used it, timestamps, and the incident record.
 
-Hạn chế sử dụng đồng thời nếu điều đó làm mất khả năng phân biệt thao tác. Khi bàn giao ca trực, ghi trạng thái phiên và người tiếp nhận.
+Restrict concurrent usage if that obscures attribution of actions. During shift handovers, record session state and the incoming holder.
 
-Audit chỉ có một username chung không tự chứng minh người nào đã thao tác. Cần chuỗi bằng chứng bổ sung đáng tin từ nhận credential tới phiên sử dụng.
+Audits showing only a shared username do not prove which individual acted. A trusted supplementary evidence chain from credential receipt to usage session is required.
 
-## 8. Runbook kích hoạt và xác minh
+## 8. Activation and verification runbook
 
-Một runbook hữu ích cần truy cập được khi những hệ thống dự kiến gặp lỗi không hoạt động. Không đặt bản duy nhất trong wiki chỉ mở được qua SSO đang được dự phòng.
+A useful runbook must stay accessible when systems expected to fail are down. Do not keep the sole copy inside a wiki accessible only through the SSO being backed up.
 
-### 8.1. Nội dung chuẩn bị từ trước
+### 8.1. Pre-staged contents
 
-| Nhóm thông tin | Nội dung cần có |
+| Information group | Required contents |
 | --- | --- |
-| Đích | Định danh cluster, môi trường, endpoint và chủ sở hữu |
-| Mô hình lỗi | Tình huống nào phương án chịu được và phụ thuộc nào vẫn còn |
-| Danh tính | Principal phục hồi, cơ chế xác thực và đường nhận quyền |
-| Credential | Vị trí bảo quản theo mã kiểm kê, thời hạn và người giữ |
-| Thiết bị | Máy quản trị, công cụ, cấu hình mạng và yêu cầu tin cậy |
-| Phê duyệt | Người có thẩm quyền, kênh chính và kênh thay thế |
-| Nhiệm vụ | Những thao tác phục hồi được phép và giới hạn |
-| Bằng chứng | Cách ghi bàn giao, phiên, thay đổi và kết quả |
-| Kết thúc | Xử lý quyền, credential, kết nối và cấu hình tồn dư |
-| Nhánh thất bại | Khi không tới API hoặc không đủ quyền thì chuyển sang đâu |
+| Target | Cluster identifier, environment, endpoint, and owner |
+| Failure model | Which scenarios the design withstands and which dependencies remain |
+| Identity | Recovery principal, authentication mechanism, and permission path |
+| Credential | Custody location by inventory ID, expiration, and holders |
+| Device | Admin workstation, tools, network config, and trust requirements |
+| Approval | Authorized persons, primary channel, and alternate channel |
+| Task | Permitted recovery operations and limits |
+| Evidence | How handovers, sessions, changes, and outcomes are logged |
+| Closure | Handling residual permissions, credentials, connections, and configs |
+| Failure branch | Where to escalate if API is unreachable or permissions are insufficient |
 
-Runbook không chứa secret thô chỉ để dễ sử dụng. Nó cần hướng dẫn tới phương tiện bảo quản đúng mà người được ủy quyền có thể nhận trong điều kiện sự cố.
+Runbooks should not contain raw secrets just for convenience. They must point to the proper custody medium retrievable by authorized personnel under incident conditions.
 
-### 8.2. Bước 1: ghi tình huống và giao người
+### 8.2. Step 1: log the situation and assign people
 
-Xác nhận mục tiêu, đích và lý do dùng break-glass. Chỉ định người thực hiện cùng vai trò giám sát hoặc phê duyệt theo mức tác động.
+Confirm objective, target, and reason for break-glass. Assign executor along with observer or approver roles proportional to impact.
 
-Nếu chưa biết đầy đủ nguyên nhân, ghi giả thuyết hiện tại và giới hạn hành động. Tránh quyết định mơ hồ như “vào bằng tài khoản mạnh nhất rồi kiểm tra sau”.
+If root cause is not yet fully known, record the current hypothesis and constrain actions. Avoid vague decisions like "log in with the strongest account and figure it out later."
 
-### 8.3. Bước 2: chuẩn bị thiết bị và nhận credential
+### 8.3. Step 2: prepare device and retrieve credential
 
-Dùng thiết bị đủ tin cậy. Nếu nghi máy trạm hoặc IdP bị xâm nhập, không tự động tái sử dụng cùng môi trường đó để cầm credential phục hồi.
+Use a sufficiently trusted device. If workstation or IdP compromise is suspected, do not automatically reuse that same environment to handle recovery credentials.
 
-Kiểm tra tình trạng phương tiện bảo quản, thời hạn credential và thông tin cluster. Nếu niêm phong có dấu hiệu bất thường hoặc có bản sao không được kiểm kê, chuyển sang nhánh nghi lộ credential.
+Check custody-medium integrity, credential expiration, and cluster details. If seals look tampered with or uninventoried copies appear, switch to the suspected-compromise branch.
 
-Ghi việc bàn giao bằng mã nhận diện phương tiện, không ghi password, token hoặc private key.
+Record handover using medium identifiers, never passwords, tokens, or private keys.
 
-### 8.4. Bước 3: xác minh đúng đích
+### 8.4. Step 3: verify the right target
 
-Trước thao tác có tác động:
+Before impactful actions:
 
-- Xác nhận kubeconfig và context đang dùng.
-- Xác minh endpoint và tin cậy máy chủ theo cấu hình đã chuẩn bị.
-- Xác nhận danh tính được API nhận diện bằng cơ chế hỗ trợ.
-- Xác nhận cluster và phạm vi tài nguyên.
-- Kiểm tra khả năng audit và ghi nhận trạng thái hiện tại.
-- Đối chiếu quyền cần cho thay đổi dự kiến.
+- Confirm kubeconfig and active context.
+- Verify endpoint and server trust against pre-staged configuration.
+- Confirm the identity recognized by the API via supported mechanisms.
+- Confirm target cluster and resource scope.
+- Check audit capability and record current state.
+- Cross-check permissions needed for planned changes.
 
-Tên context phía client không tự là định danh đáng tin của cluster. Một context mang tên production vẫn có thể trỏ sai endpoint nếu file bị sửa.
+Client-side context names are not trusted cluster identifiers. A context named `production` can still point to the wrong endpoint if the file was altered.
 
-### 8.5. Ví dụ kiểm tra trên môi trường học tập
+### 8.5. Example verification in a learning environment
 
-Các lệnh dưới đây chỉ mô tả kiểm tra, không phải quy trình cấp hoặc phá bỏ quyền:
+The commands below describe read-only verification only, not a workflow to grant or tear down privileges:
 
 ```bash
 kubectl --kubeconfig=./emergency-lab.config --context=lab-recovery config current-context
@@ -302,316 +302,315 @@ kubectl --kubeconfig=./emergency-lab.config --context=lab-recovery auth can-i pa
 kubectl --kubeconfig=./emergency-lab.config --context=lab-recovery get clusterrolebinding lab-recovery-target -o yaml
 ```
 
-Đối tượng `lab-recovery-target` phải là đối tượng thử nghiệm đã được chuẩn bị; không suy ra một binding có tên tương tự tồn tại trên cụm thật.
+The object `lab-recovery-target` must be a prepared test object; do not assume a binding with a similar name exists on a real cluster.
 
-`can-i` kiểm tra khả năng authorization theo request. Kết quả cho phép chưa chứng minh admission sẽ chấp nhận một bản sửa cụ thể hoặc mọi bước của tác vụ sẽ thành công. [Tham chiếu kiểm tra quyền](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`can-i` tests authorization capability per request. An allow result does not prove admission will accept a specific edit or that every task step will succeed. [Permission check reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Không in nội dung credential thô để xác nhận danh tính. Đọc nhãn user trong kubeconfig cũng không thay thế xác minh principal mà API thực sự nhận diện.
+Do not print raw credentials to confirm identity. Reading user labels in kubeconfig also does not replace verifying the principal the API actually recognizes.
 
-## 9. Thực hiện thay đổi phục hồi
+## 9. Performing recovery changes
 
-### 9.1. Đọc trạng thái trước, sửa phần cần thiết
+### 9.1. Read state first, fix only what is needed
 
-Thu thập cấu hình và bằng chứng liên quan trong phạm vi được giao. Đối chiếu với nguồn cấu hình được quản trị và đáng tin trong tình huống hiện tại.
+Collect relevant configuration and evidence within assigned scope. Compare against governed configurations trusted in the current situation.
 
-Một manifest nhận qua kênh không xác thực không trở thành bản phục hồi an toàn chỉ vì có người gọi nó là “bản cuối cùng còn chạy”.
+A manifest received through an unverified channel does not become a safe recovery artifact just because someone calls it "the last working version."
 
-Ví dụ, nếu một binding của nhóm trực bị xóa, có thể cần khôi phục đúng binding đó. Không nhất thiết phải cấp quyền quản trị cho mọi thành viên hoặc mọi ServiceAccount để vượt lỗi.
+For example, if an on-call group's binding was deleted, restoring that exact binding may suffice. There is no need to grant admin to every member or every ServiceAccount to bypass the error.
 
-### 9.2. Phân biệt thay đổi khẩn cấp và nguồn khai báo
+### 9.2. Distinguishing emergency changes from declarative sources
 
-Trong cụm quản lý bằng GitOps, thay đổi trực tiếp có thể bị hoàn nguyên. Ngược lại, một cấu hình sai trong repository có thể liên tục được áp dụng lại.
+In GitOps-managed clusters, direct changes may be reverted. Conversely, a broken configuration in the repository can be repeatedly reapplied.
 
-Runbook cần xác định cách phối hợp với controller và người quản lý nguồn cấu hình:
+Runbooks must define coordination with controllers and config owners:
 
-1. Xác định đối tượng có được reconcile từ nguồn ngoài không.
-2. Ghi thay đổi khẩn cấp và lý do.
-3. Thực hiện biện pháp kiểm soát reconcile phù hợp nếu cần và đã được phép.
-4. Sửa nguồn mong muốn để trạng thái đúng được duy trì.
-5. Khôi phục hoạt động tự động và kiểm tra chênh lệch.
+1. Identify whether the object is reconciled from an external source.
+2. Record the emergency change and rationale.
+3. Apply appropriate reconcile controls if needed and authorized.
+4. Fix the desired source so the right state persists.
+5. Restore automation and check for drift.
 
-Không tắt toàn bộ tự động hóa của cluster chỉ vì một đối tượng đang được reconcile. Mọi tạm dừng cần phạm vi và điều kiện kết thúc.
+Do not turn off all cluster automation just because one object is being reconciled. Every pause needs scope and an end condition.
 
-### 9.3. Khi admission chặn thao tác
+### 9.3. When admission blocks operations
 
-Authorization là một bước trong chuỗi xử lý request, còn admission áp dụng sau đó. Một credential có quyền authorization rất cao không bảo đảm mọi thay đổi đều vượt qua policy hoặc webhook. [Mô hình authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
+Authorization is one step in request processing, while admission applies afterward. A credential with high authorization does not guarantee every change clears policies or webhooks. [Authorization model](https://kubernetes.io/docs/reference/access-authn-authz/authorization/).
 
-Nếu sự cố nằm ở admission, cần nhánh phục hồi được thiết kế cho chính lớp đó. Xác định policy hay webhook nào đang chặn, hành động nào cần sửa và quyền nào thực sự đủ.
+If the fault lies in admission, follow a recovery branch designed for that exact layer. Identify which policy or webhook blocks, which action needs fixing, and which permissions are truly sufficient.
 
-Không mặc định xóa mọi webhook, nới toàn bộ Pod security hoặc tắt audit để “mở đường”. Những thay đổi đó có thể tạo thêm rủi ro và ảnh hưởng nhiều workload không liên quan.
+Do not by default delete all webhooks, relax all Pod security, or disable auditing to "clear the path." Those changes introduce additional risk and affect unrelated workloads.
 
-### 9.4. Khi API server không phục vụ
+### 9.4. When the API server is unavailable
 
-Nếu lỗi nằm ở control plane hoặc nơi lưu trạng thái, việc gửi lại cùng request bằng credential khác có thể không có ích.
+If the fault lies in the control plane or state store, retrying the same request with another credential may not help.
 
-Với cụm tự quản lý, cần chuyển sang runbook hạ tầng, host hoặc phục hồi trạng thái tương ứng, có thẩm quyền riêng. Với dịch vụ managed, có thể cần thao tác control plane cloud hoặc hỗ trợ của nhà cung cấp theo thiết kế.
+For self-managed clusters, switch to infrastructure, host, or state-recovery runbooks with separate authority. For managed services, cloud control-plane actions or provider support may be required per design.
 
-Bài học này không cung cấp một lệnh chung để sửa trực tiếp dữ liệu điều khiển. Can thiệp vào trạng thái nền tảng cần quy trình riêng, vì sai thao tác có thể làm hỏng tính nhất quán hoặc mất dữ liệu.
+This lesson does not provide a generic command to directly edit control-plane data. Intervening in platform state needs dedicated workflows, because mistakes can corrupt consistency or cause data loss.
 
-### 9.5. Xác nhận phục hồi bằng đường bình thường
+### 9.5. Confirming recovery via the normal path
 
-Sau thay đổi, kiểm tra một lần đăng nhập mới qua đường vận hành thông thường và thực hiện một nhiệm vụ đại diện được phép.
+After changes, test a fresh login through the normal operational path and run a representative permitted task.
 
-Một phiên cũ còn tồn tại không chứng minh lần đăng nhập mới đã hoạt động. Ngược lại, đăng nhập thành công nhưng không có quyền cần thiết vẫn chưa đạt mục tiêu.
+An existing old session does not prove new logins work. Conversely, succeeding at login without necessary permissions has not met the objective.
 
-Nếu nền tảng có độ trễ đồng bộ hoặc áp dụng cấu hình, ghi nhận và kiểm tra theo hành vi thực tế. Không liên tục mở rộng quyền chỉ vì chưa chờ đúng thời điểm kiểm tra.
+If the platform has sync or config-propagation latency, record and test according to actual behavior. Do not keep expanding permissions just because you did not wait for the right check window.
 
-## 10. Bằng chứng và giám sát
+## 10. Evidence and monitoring
 
-Mục tiêu là nối được toàn bộ chuỗi:
+The goal is linking the entire chain:
 
 ```text
-Sự cố và thẩm quyền
+Incident and authority
         |
         v
-Người nhận credential
+Credential recipient
         |
         v
-Danh tính / phiên tới API
+Identity / session to API
         |
         v
-Đối tượng và thay đổi thực tế
+Actual objects and changes
         |
         v
-Kết quả phục hồi
+Recovery outcome
         |
         v
-Thu hồi, bàn giao và hậu kiểm
+Revocation, handover, and post-review
 ```
 
-### 10.1. Những gì cần ghi
+### 10.1. What to record
 
-| Nhóm | Ví dụ bằng chứng |
+| Group | Example evidence |
 | --- | --- |
-| Kích hoạt | Lý do, cluster, phạm vi, người cho phép |
-| Bàn giao | Người nhận, thời điểm, mã phương tiện |
-| Xác thực | Principal, kết quả, nguồn truy cập phù hợp |
-| Hoạt động | Verb, loại tài nguyên, namespace, tên đối tượng, kết quả |
-| Thay đổi | Tham chiếu cấu hình trước và sau được bảo vệ |
-| Quyền phát sinh | Binding, principal, credential hoặc trust được tạo |
-| Kết thúc | Thời điểm dừng, quyền bị gỡ, credential được xử lý |
-| Hậu kiểm | Hành động ngoài dự kiến, khoảng trống bằng chứng, việc cần sửa |
+| Activation | Reason, cluster, scope, authorizer |
+| Handover | Recipient, timestamp, medium identifier |
+| Authentication | Principal, outcome, matching access source |
+| Activity | Verb, resource kind, namespace, object name, outcome |
+| Changes | Protected pre-change and post-change config references |
+| Spawned privileges | Created bindings, principals, credentials, or trusts |
+| Closure | Stop timestamp, removed permissions, handled credentials |
+| Post-review | Unexpected actions, evidence gaps, items to fix |
 
-Không sao chép nguyên Secret, token hoặc private key vào hồ sơ. Khi nội dung thay đổi chứa dữ liệu nhạy cảm, lưu theo phạm vi truy cập phù hợp và dùng tham chiếu thay cho phát tán rộng.
+Do not copy raw Secrets, tokens, or private keys into records. When change payloads contain sensitive data, store them under suitable access scopes and use references rather than broad distribution.
 
-### 10.2. Audit API có phạm vi cụ thể
+### 10.2. API audits have specific scope
 
-Audit API không mặc định ghi mọi lệnh bên trong container hoặc mọi thao tác ở host. Mức ghi metadata cũng khác với mức ghi nội dung request hay response. Cần chọn policy phù hợp và biết dữ liệu nhạy cảm nào có thể xuất hiện trong bản ghi. [Audit Kubernetes](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+The API audit does not by default record every command inside containers or every host action. Metadata level also differs from request or response body levels. Choose suitable policies and know which sensitive data may appear in logs. [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-Nếu phiên khẩn cấp có bước vào host hoặc hệ thống cloud, cần bằng chứng tại những lớp đó. Một audit event tạo Pod không tự cho biết toàn bộ hoạt động xảy ra sau đó trong Pod.
+If an emergency session involves host or cloud steps, evidence is needed at those layers as well. An audit event for creating a Pod does not reveal all subsequent activity inside that Pod.
 
-### 10.3. Đừng để người quản trị tự xóa toàn bộ bằng chứng
+### 10.3. Do not let administrators erase all evidence
 
-Đánh giá quyền của principal khẩn cấp đối với collector, cấu hình audit, kho lưu, khóa mã hóa và hệ thống quản trị đích.
+Evaluate the emergency principal's permissions over collectors, audit configs, storage repositories, encryption keys, and target admin systems.
 
-Một nơi lưu ngoài cluster có thể giúp giảm phụ thuộc, nhưng không tự độc lập nếu cùng principal còn có quyền cloud để xóa nó. Cần mô tả mức tách biệt thực tế thay vì chỉ vẽ hai hộp khác nhau.
+Off-cluster storage reduces dependency, yet is not truly independent if the same principal holds cloud permissions to delete it. Describe actual separation rather than merely drawing two separate boxes.
 
-Theo dõi việc sử dụng credential khẩn cấp, thay đổi credential, phương tiện xác thực mới và các thay đổi làm giảm audit. Cảnh báo cần đến được người có trách nhiệm trong chính tình huống đường chính đang lỗi.
+Monitor emergency credential usage, credential edits, new authentication media, and audit-weakening changes. Alerts must reach accountable persons even when primary channels are failing.
 
-### 10.4. Khi mất audit
+### 10.4. When auditing fails
 
-Runbook cần có hành vi được định nghĩa trước: thao tác nào phải chờ, thao tác nào có thể tiếp tục trong phạm vi được phép và cách ghi bằng chứng tạm thời.
+Runbooks need pre-defined behavior: which operations must wait, which may proceed within authorized scope, and how temporary evidence is recorded.
 
-Có thể cần người giám sát hoặc bản ghi bổ sung được bảo vệ. Nhưng bản ghi bổ sung không tự thay thế hoàn toàn bằng chứng tại nền tảng.
+An observer or protected supplemental log may be needed. However, supplemental records do not fully substitute for platform-native evidence.
 
-Khi đường audit được phục hồi, đối chiếu khoảng thời gian bị thiếu và những thay đổi đã thực hiện. Không đánh dấu bằng chứng đầy đủ nếu chỉ có ghi chép một phía mà chưa xác minh được.
+When the audit path recovers, reconcile the missing interval and applied changes. Do not mark evidence complete with only one-sided unverified notes.
 
-## 11. Kết thúc phiên khẩn cấp
+## 11. Closing an emergency session
 
-Kết thúc không chỉ là đóng terminal. Cần khôi phục cả quyền và trạng thái bảo quản.
+Closure is not just closing a terminal. Both permissions and custody state must be restored.
 
-### 11.1. Kiểm kê mọi khả năng đã phát sinh
+### 11.1. Inventory all spawned capabilities
 
-Trong phiên có thể đã tạo hoặc thay đổi:
+During the session, items created or modified may include:
 
-- Role, binding và nhóm nhận quyền.
-- ServiceAccount hoặc credential liên quan.
-- Chứng thư hay trust xác thực.
-- Workload dùng danh tính khác.
-- Job hoặc controller tiếp tục chạy.
-- Kết nối tương tác và luồng theo dõi.
-- File credential, cache hoặc bản sao cấu hình trên thiết bị.
-- Bản sao dữ liệu được lấy phục vụ điều tra.
+- Roles, bindings, and privileged groups.
+- ServiceAccounts or related credentials.
+- Certificates or authentication trusts.
+- Workloads using different identities.
+- Continuing Jobs or controllers.
+- Interactive connections and watch streams.
+- Credential files, caches, or config copies on devices.
+- Data copies extracted for investigation.
 
-Việc thu hồi principal ban đầu không tự thu hồi mọi khả năng mới đã được tạo.
+Revoking the initial principal does not automatically revoke all newly created capabilities.
 
-### 11.2. Thu hồi theo đúng đường quyền
+### 11.2. Revoke along the exact permission path
 
-Nếu principal được cấp qua RBAC, xử lý grant ở nguồn quản lý đúng và kiểm tra các đường còn lại. Quyền từ nhóm hoặc binding khác có thể vẫn tồn tại.
+If the principal receives permissions via RBAC, handle the grant at the proper management source and check remaining paths. Permissions from groups or other bindings may still persist.
 
-Nếu credential có khả năng vượt RBAC, không báo cáo đã thu hồi chỉ vì xóa ClusterRoleBinding. Phải thực hiện kế hoạch xử lý credential và miền tin cậy phù hợp với thiết kế.
+If the credential can bypass RBAC, do not report revocation solely from deleting a ClusterRoleBinding. Execute the credential and trust-domain handling plan matching the design.
 
-Ghi rõ những giới hạn kỹ thuật còn tồn tại, chẳng hạn credential cũ vẫn có thể xác thực tới khi hết hạn. Giới hạn cần được quản lý và theo dõi, không che bằng một trạng thái “đã đóng”.
+Explicitly document remaining technical limits, such as old credentials remaining valid for authentication until expiration. Limits must be managed and monitored rather than hidden behind a "closed" status.
 
-### 11.3. Phiên dài hạn và tác vụ đã chạy
+### 11.3. Long-lived sessions and running tasks
 
-Một request mới bị từ chối không chứng minh kết nối đã mở hoặc job đã được tạo cũng chấm dứt.
+A new denied request does not prove open connections or created jobs have terminated.
 
-Cần xử lý phiên tương tác, luồng đang theo dõi và tiến trình còn hoạt động theo cơ chế nền tảng hỗ trợ. Đánh giá tác động trước khi dừng những tác vụ có thể đang phục hồi hệ thống.
+Handle interactive sessions, active watches, and running processes using platform-supported mechanisms. Assess impact before stopping tasks that may be actively recovering the system.
 
-### 11.4. Luân chuyển và bàn giao
+### 11.4. Rotation and handover
 
-Password hoặc token tĩnh đã được tiết lộ có thể cần thay theo quy trình. Với chứng thư client, cấp bản mới không làm bản cũ tự mất hiệu lực. Phương tiện xác thực phần cứng cũng không nhất thiết phải thay sau mỗi lần dùng hợp lệ; cần xử lý theo việc mất, nghi lộ hoặc thay người giữ.
+Revealed passwords or static tokens may need rotation per procedure. For client certificates, issuing a new one does not automatically invalidate the old one. Hardware authenticators also need not be replaced after every legitimate use; handle them upon loss, suspected compromise, or custodian change.
 
-Sau xử lý:
+After handling:
 
-1. Cập nhật bản bảo quản và kiểm kê.
-2. Hạn chế hoặc dọn bản sao cục bộ theo chính sách.
-3. Kiểm tra đường khẩn cấp vẫn sử dụng được bằng phương thức phù hợp.
-4. Đưa phương tiện về trạng thái bảo quản.
-5. Xác nhận người chịu trách nhiệm cho những giới hạn hoặc việc còn lại.
+1. Update custody records and inventory.
+2. Restrict or clean local copies per policy.
+3. Verify the emergency path remains usable via appropriate methods.
+4. Return media to custodied state.
+5. Confirm owners for remaining limits or follow-up items.
 
-Không kết thúc sự cố với một bản niêm phong chứa credential đã hết tác dụng.
+Do not close an incident with a sealed package holding an unusable expired credential.
 
-### 11.5. Quyền tồn dư và cấu hình cuối cùng
+### 11.5. Residual permissions and final configuration
 
-Đối chiếu trạng thái cuối với thay đổi được phép. Đặc biệt tìm principal mới, binding rộng, key ngoài kiểm kê, ngoại lệ policy hoặc cấu hình GitOps có thể tái tạo đường truy cập.
+Compare the final state against permitted changes. Look specifically for new principals, broad bindings, uninventoried keys, policy exemptions, or GitOps configs that could recreate access paths.
 
-Khôi phục trạng thái audit và tự động hóa đã tạm thay đổi. Chứng minh đường bình thường hoạt động và đường khẩn cấp đã quay lại mục đích dự phòng.
+Restore temporarily altered auditing and automation states. Prove normal paths work and the emergency path has returned to standby status.
 
-## 12. Hai tình huống minh họa
+## 12. Two illustrative scenarios
 
-### 12.1. IdP mất nhưng API server còn hoạt động
+### 12.1. IdP outage while API server stays healthy
 
-Một cluster sử dụng SSO qua IdP doanh nghiệp. IdP ngừng cấp token mới; đội trực không đăng nhập được qua PAM.
+A cluster uses SSO via an enterprise IdP. The IdP stops issuing new tokens; the on-call team cannot log in through PAM.
 
-Đường dự phòng đã chuẩn bị có cơ chế xác thực độc lập, binding phục hồi còn nguyên, endpoint và mạng truy cập khả dụng. Credential được bảo quản ngoài vòng phụ thuộc IdP.
+The prepared backup path has an independent authentication mechanism, intact recovery bindings, and reachable endpoint and network. Credentials are custodied outside the IdP dependency loop.
 
-Người trực thực hiện:
+On-call actions:
 
-1. Xác nhận đây là lỗi đường danh tính, không phải API ngừng hoạt động.
-2. Kích hoạt và nhận credential theo thẩm quyền.
-3. Vào đúng cluster, kiểm tra principal và quyền.
-4. Thực hiện nhiệm vụ vận hành khẩn cấp được duyệt hoặc hỗ trợ phục hồi đường truy cập.
-5. Xác nhận đăng nhập mới qua đường bình thường khi IdP được phục hồi.
-6. Đóng quyền, xử lý credential và đối chiếu audit.
+1. Confirm this is an identity-path outage, not an API outage.
+2. Activate and retrieve the credential per authority.
+3. Access the right cluster, verify principal and permissions.
+4. Perform approved emergency operational tasks or help restore access paths.
+5. Verify fresh login via the normal path once the IdP recovers.
+6. Close permissions, handle credentials, and reconcile audits.
 
-Không cần mặc định sửa RBAC nếu RBAC không có vấn đề. Cũng không tạo tài khoản quản trị thường trực mới cho cả đội chỉ để chờ IdP hoạt động lại.
+Do not edit RBAC by default if RBAC has no issue. Nor create standing admin accounts for the whole team just while waiting for the IdP to return.
 
-### 12.2. Binding quản trị bị thay đổi sai
+### 12.2. Admin binding erroneously altered
 
-Trong một cluster tự quản lý, thay đổi cấu hình làm nhóm quản trị mất quyền sửa RBAC. Xác thực vẫn thành công nhưng thao tác cần thiết bị từ chối.
+In a self-managed cluster, a configuration change strips the admin group of RBAC-editing permissions. Authentication succeeds, yet needed operations are denied.
 
-Một principal dự phòng dùng cùng binding đã bị xóa không giải quyết được tình huống. Phương án phải có khả năng phục hồi quyền ở lớp thích hợp đã được chuẩn bị từ trước.
+A backup principal relying on the same deleted binding fails to solve this case. The plan must include pre-prepared recovery capability at the appropriate layer.
 
-Đội trực:
+On-call actions:
 
-1. Xác định binding hoặc nguồn cấu hình gây mất quyền.
-2. Dùng đường phục hồi được phép cho tình huống RBAC.
-3. Khôi phục cấu hình cụ thể từ nguồn đáng tin.
-4. Đồng bộ nguồn GitOps nếu có.
-5. Kiểm tra người quản trị đăng nhập mới và có đúng quyền.
-6. Kết thúc đường phục hồi theo đặc tính credential đã dùng.
-7. Điều tra vì sao thay đổi có thể làm mất đường quản trị.
+1. Identify the binding or configuration source causing permission loss.
+2. Use the authorized recovery path for RBAC-loss scenarios.
+3. Restore the specific configuration from a trusted source.
+4. Sync GitOps sources if applicable.
+5. Verify administrators can log in anew and hold exact permissions.
+6. Close the recovery path per properties of the credential used.
+7. Investigate how the change could strip administrative paths.
 
-Điểm khác biệt giữa hai tình huống là lớp lỗi và khả năng phục hồi cần thiết. Một credential độc lập với IdP chưa chắc độc lập với lỗi RBAC.
+The difference between the two scenarios lies in the failing layer and required recovery capability. A credential independent of the IdP is not necessarily independent of RBAC failures.
 
-## 13. Diễn tập theo mô hình lỗi
+## 13. Rehearsing by failure model
 
-Một bài diễn tập cần nêu giả định: thành phần nào không dùng được, thành phần nào còn hoạt động và nhiệm vụ nào phải hoàn thành.
+A drill must state assumptions: which components are unavailable, which remain healthy, and which task must be completed.
 
-### 13.1. Các lớp kiểm chứng
+### 13.1. Verification layers
 
-| Lớp | Kết quả cần chứng minh |
+| Layer | Outcome to prove |
 | --- | --- |
-| Con người | Liên hệ được người có thẩm quyền và người giữ dự phòng |
-| Tài liệu | Runbook còn đúng và truy cập được khi hệ thống chính mất |
-| Phương tiện | Mở đúng bản bảo quản mà không làm lộ credential |
-| Mạng và TLS | Tới đúng API endpoint, xác minh máy chủ đúng cách |
-| Xác thực | Principal dự phòng được chấp nhận theo cơ chế thiết kế |
-| Quyền | Thực hiện được hành động phục hồi đại diện |
-| Bằng chứng | Có cảnh báo và audit nối được với người thực hiện |
-| Kết thúc | Xử lý quyền, credential và trạng thái bảo quản đầy đủ |
+| People | Authorized approvers and backup holders are reachable |
+| Documentation | Runbooks remain accurate and accessible when primary systems fail |
+| Media | Correct custodied copy opens without leaking credentials |
+| Network and TLS | Reaches the right API endpoint, verifies server properly |
+| Authentication | Backup principal accepted per designed mechanism |
+| Authorization | Representative recovery action succeeds |
+| Evidence | Alerts fire and audits link to the actor |
+| Closure | Permissions, credentials, and custody state fully handled |
 
-### 13.2. Bộ tình huống cần cân nhắc
+### 13.2. Scenario suite to consider
 
-- IdP không dùng được nhưng control plane khỏe.
-- PAM hoặc vault chính không truy cập được.
-- Người giữ chính vắng mặt hoặc phương tiện xác thực chính mất.
-- Endpoint, CA hoặc thời hạn credential đã thay đổi.
-- Binding quản trị bị xóa trong môi trường thử nghiệm.
-- Admission chặn thay đổi cần thiết.
-- API server không phục vụ để kiểm tra nhánh chuyển cấp.
-- Kênh audit hoặc cảnh báo chính không hoạt động.
-- GitOps tạo lại cấu hình sai.
-- Một credential cũ bị thử dùng sau khi đóng sự cố.
+- IdP unavailable while control plane is healthy.
+- Primary PAM or vault unreachable.
+- Primary custodian unavailable or primary authenticator lost.
+- Endpoint, CA, or credential expiration changed.
+- Admin binding deleted in a test environment.
+- Admission blocking required changes.
+- API server unavailable to test escalation branches.
+- Primary audit or alert channel down.
+- GitOps reapplying broken configuration.
+- Old credential tested after incident closure.
 
-Mỗi tình huống có thể cần cách thử khác nhau. Không nhất thiết phải gây lỗi thật cho toàn bộ production để kiểm tra khả năng chịu đựng.
+Each scenario may require a different test method. You do not have to break all of production to test resilience.
 
-### 13.3. Đo cả khả năng phục hồi và chất lượng kiểm soát
+### 13.3. Measure both recovery ability and control quality
 
-Ghi thời gian nhận phương tiện, tới API, xác minh quyền, thực hiện hành động thử và đóng quyền.
+Measure time to retrieve media, reach the API, verify permissions, execute the test action, and close permissions.
 
-Đồng thời ghi thao tác ngoài runbook, secret xuất hiện nhầm trong bản ghi, phụ thuộc bất ngờ và quyền tồn dư. Truy cập nhanh nhưng sai cluster hoặc không đóng được quyền không phải một bài diễn tập đạt mục tiêu.
+Also record off-runbook actions, unintended secrets in logs, unexpected dependencies, and residual permissions. Fast access to the wrong cluster or inability to close permissions is not a successful drill.
 
-Lịch diễn tập cần phù hợp rủi ro và mức thay đổi. Kiểm tra lại sau những thay đổi ảnh hưởng IdP, PAM, endpoint, CA, phiên bản, người giữ, mạng hoặc hệ thống quản trị cấu hình.
+Drill schedules must match risk and change rates. Retest after changes affecting IdP, PAM, endpoints, CA, versions, custodians, networks, or configuration management systems.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to avoid
 
-### 14.1. Dùng một file admin cho mọi người
+### 14.1. Giving one admin file to everyone
 
-Nhiều bản sao làm tăng khả năng lộ credential và giảm khả năng quy trách nhiệm. Người dùng thường ngày cần danh tính riêng; file phục hồi được quản trị theo mục đích riêng.
+Multiple copies increase credential-leak risk and weaken accountability. Routine users need individual identities; recovery files are governed for dedicated purposes.
 
-### 14.2. Cấp quyền khi cần nhưng thành phần cấp quyền đang hỏng
+### 14.2. Granting JIT access when the granting component is broken
 
-Một phương án JIT phải có điểm khởi đầu khả dụng. Nếu mọi thao tác cấp credential đều cần chính API hoặc IdP đang mất, chưa có đường phục hồi cho mô hình lỗi đó.
+A JIT design must have a working starting point. If every credential issuance needs the very API or IdP currently down, no recovery path exists for that failure model.
 
-### 14.3. Chỉ diễn tập đăng nhập
+### 14.3. Rehearsing only login
 
-Đăng nhập được nhưng không sửa được quyền hoặc cấu hình mục tiêu vẫn chưa đủ. Phải thử một hành động phục hồi đại diện trong phạm vi được phép.
+Being able to log in without being able to fix target permissions or configs is insufficient. Test a representative recovery action within authorized scope.
 
-### 14.4. Bỏ TLS, admission hoặc audit để đơn giản hóa
+### 14.4. Dropping TLS, admission, or audits for simplicity
 
-Đó là những thay đổi có phạm vi và rủi ro riêng. Chỉ xử lý lớp thực sự gặp lỗi bằng nhánh được thiết kế, không coi khẩn cấp là quyền tắt mọi kiểm soát.
+Those changes carry separate scope and risk. Handle only the actually failing layer via designed branches; do not treat emergencies as permission to turn off all controls.
 
-### 14.5. Xóa binding rồi kết luận credential đã bị vô hiệu
+### 14.5. Deleting a binding and concluding the credential is invalidated
 
-Binding, cơ chế xác thực và nhóm đặc biệt có hành vi khác nhau. Cần chứng minh những khả năng nào đã mất và những khả năng nào còn tồn tại.
+Bindings, authentication mechanisms, and special groups behave differently. Prove which capabilities are lost and which remain.
 
-### 14.6. Tạo chứng thư mới rồi quên bản cũ
+### 14.6. Minting a new certificate and forgetting the old one
 
-Cần hiểu hiệu lực của credential cũ và các bản sao. Luân chuyển chỉ đạt mục tiêu khi trạng thái sau thay đổi được xác minh theo cơ chế thực tế.
+Understand the validity of old certificates and copies. Rotation succeeds only when post-change state is verified against actual mechanisms.
 
-### 14.7. Bản bảo quản lỗi thời
+### 14.7. Stale custody records
 
-Runbook đúng nhưng endpoint cũ, credential hết hạn hoặc người giữ đã nghỉ vẫn có thể làm phương án thất bại. Kiểm kê và cập nhật là hoạt động thường xuyên của năng lực phục hồi.
+Accurate runbooks paired with stale endpoints, expired credentials, or departed custodians still fail. Inventory and updates are continuous operations of recovery readiness.
 
-## 15. Bài tập áp dụng
+## 15. Applied exercise
 
-Bạn quản lý hai cluster: một cụm tự quản lý và một cụm managed. Cả hai dùng cùng IdP, cùng PAM và một vault nằm trong cụm tự quản lý.
+You manage two clusters: one self-managed cluster and one managed cluster. Both share the same IdP, the same PAM, and a vault running inside the self-managed cluster.
 
-Hãy thiết kế cho hai tình huống:
+Design for two scenarios:
 
-- IdP không cấp được token mới.
-- Một thay đổi RBAC làm đội platform mất quyền sửa binding trên cụm tự quản lý.
+- The IdP fails to issue new tokens.
+- An RBAC change causes the platform team to lose binding-editing permissions on the self-managed cluster.
 
-Với từng tình huống, trả lời:
+For each scenario, answer:
 
-1. Những thành phần nào được giả định còn hoạt động?
-2. Đường dự phòng có vòng phụ thuộc nào?
-3. Principal nào được dùng và nhận quyền qua cơ chế nào?
-4. Credential được cấp trước hay khi kích hoạt, và vì sao?
-5. Có giới hạn thu hồi nào cần quản lý?
-6. Người trực nhận phương tiện, xác minh đích và thực hiện thay đổi thế nào?
-7. Bằng chứng nào liên kết được toàn bộ phiên?
-8. Đóng quyền và khôi phục phương tiện bảo quản ra sao?
-9. Diễn tập an toàn nào chứng minh phương án?
+1. Which components are assumed still operational?
+2. Which dependency loops exist in the fallback path?
+3. Which principal is used and through which mechanism does it receive permissions?
+4. Is the credential pre-staged or issued at activation, and why?
+5. Which revocation limits require management?
+6. How does on-call retrieve media, verify the target, and apply changes?
+7. Which evidence links the entire session?
+8. How are permissions closed and custody media restored?
+9. Which safe drill proves the design?
 
-Một đáp án tốt phân biệt rõ cụm managed với cụm tự quản lý và không giả định cùng một file kubeconfig giải quyết mọi lớp lỗi.
+A good answer clearly distinguishes the managed cluster from the self-managed cluster and does not assume one kubeconfig file solves every failure layer.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion criteria
 
-Break-glass cluster access đạt mục tiêu khi tổ chức chứng minh được:
+Break-glass cluster access meets its objective when an organization can demonstrate:
 
-- Điều kiện kích hoạt, mục tiêu và thẩm quyền rõ ràng.
-- Đường truy cập chịu được những lỗi mà nó được thiết kế để dự phòng.
-- Endpoint, tin cậy máy chủ, mạng và thiết bị đã được chuẩn bị.
-- Principal có quyền thực tế để thực hiện nhiệm vụ phục hồi.
-- Credential, khóa cấp phát và phương tiện xác thực được bảo quản theo vòng đời.
-- Những giới hạn của binding, nhóm đặc biệt và thu hồi credential được hiểu đúng.
-- Hoạt động có bằng chứng từ kích hoạt đến kết thúc.
-- Quyền, phiên, credential và thay đổi tồn dư được kiểm tra sau sử dụng.
-- Runbook và bản bảo quản được cập nhật, diễn tập theo rủi ro.
+- Clear activation conditions, objectives, and authority.
+- Access paths withstanding the failures they are designed to back up.
+- Prepared endpoints, server trust, networking, and devices.
+- Principals holding real permissions to perform recovery tasks.
+- Credentials, issuing keys, and authenticators custodied according to lifecycle.
+- Accurate understanding of limits of bindings, special groups, and credential revocation.
+- Operations backed by evidence from activation to closure.
+- Residual permissions, sessions, credentials, and changes checked after use.
+- Runbooks and custody records kept current and rehearsed per risk.
 
-Truy cập khẩn cấp vào cluster là một đường phục hồi có quản trị. Nó cần đủ mạnh để sửa lỗi đã dự kiến, đủ độc lập để không thất bại cùng đường chính và đủ rõ ràng để người dùng không giữ đặc quyền ngoài nhiệm vụ sau khi hệ thống đã hoạt động trở lại.
-
+Emergency cluster access is a governed recovery path. It must be strong enough to fix anticipated faults, independent enough not to fail alongside the primary path, and clear enough that users do not retain out-of-task privileges once the system is operating again.

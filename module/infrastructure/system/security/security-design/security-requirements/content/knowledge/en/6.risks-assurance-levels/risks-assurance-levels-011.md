@@ -1,510 +1,510 @@
-# Chấp nhận hoặc chuyển giao rủi ro
+# Accepting or Transferring Risk
 
-## 1. Vị trí của quyết định trong thiết kế yêu cầu bảo mật
+## 1. Role of Decisions in Security Requirements Design
 
-Sau khi xác định tài sản, mô hình đe dọa, khả năng xảy ra và mức tác động, tổ chức phải quyết định cách xử lý rủi ro. Không phải mọi rủi ro đều có thể được loại bỏ hoàn toàn, nhưng mọi quyết định quan trọng cần có phạm vi, người có thẩm quyền và căn cứ.
+After identifying assets, threat models, likelihood, and impact, an organization must decide how to treat each risk. Not every risk can be eliminated completely, yet every major decision requires scope, proper authority, and rationale.
 
-Hai phương án thường được sử dụng là:
+Two commonly used options are:
 
-- **Chấp nhận rủi ro — risk acceptance:** quyết định có hiểu biết rằng tổ chức sẽ tiếp tục hoạt động với phần rủi ro còn lại trong điều kiện đã xác định.
-- **Chuyển giao rủi ro — risk transfer:** phân bổ cho bên khác một phần hậu quả hoặc trách nhiệm xử lý thông qua cơ chế được thỏa thuận, trong khi vẫn xác định rõ phần rủi ro tổ chức giữ lại.
+- **Risk acceptance:** an informed decision that the organization will continue operating with the remaining risk under defined conditions.
+- **Risk transfer:** allocating part of consequences or handling duties to another party through agreed mechanisms, while clearly identifying the portion of risk the organization retains.
 
-Trong thiết kế yêu cầu bảo mật, quyết định này phải dẫn đến các yêu cầu có thể thực hiện và kiểm chứng. Một chữ ký chấp thuận hoặc một hợp đồng với nhà cung cấp chưa chứng minh rằng dữ liệu được bảo vệ đúng, quyền được thu hồi hay hệ thống có thể phục hồi.
+In security requirements design, these decisions must lead to implementable, verifiable requirements. A signed approval or a vendor contract does not by itself prove data is protected, permissions are revoked, or the system can recover.
 
-Chuỗi cần có là:
+The needed chain is:
 
-**Kịch bản rủi ro → lựa chọn xử lý → điều kiện và trách nhiệm → yêu cầu bảo mật → bằng chứng → quyết định về rủi ro còn lại.**
+**Risk scenario -> treatment choice -> conditions and accountability -> security requirements -> evidence -> residual risk decision.**
 
-Bài học giúp bạn phân biệt hai phương án, biết khi nào cần xem xét chúng, ghi nhận quyết định và liên kết với yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi. Các tình huống, thời hạn và mục tiêu trong bài là giả định để minh họa phương pháp.
+This lesson helps you distinguish the two options, know when to consider them, document decisions, and link them to requirements for authentication, authorization, data, logging, and recovery. Scenarios, deadlines, and targets in this lesson are hypothetical to illustrate the methodology.
 
-## 2. Phân biệt các phương án xử lý rủi ro
+## 2. Distinguishing Risk Treatment Options
 
-| Phương án | Ý nghĩa | Ví dụ |
+| Option | Meaning | Example |
 |---|---|---|
-| Tránh | Dừng hoặc thay đổi hoạt động tạo ra kịch bản | Không triển khai một chức năng xuất dữ liệu chưa có nhu cầu nghiệp vụ rõ ràng |
-| Giảm | Thay đổi thiết kế hoặc vận hành để giảm khả năng xảy ra hoặc hậu quả | Kiểm tra quyền theo đối tượng, giảm dữ liệu thu thập, kiểm thử phục hồi |
-| Chấp nhận | Tiếp tục với rủi ro đã được mô tả, đánh giá và quyết định đúng thẩm quyền | Chấp nhận tạm thời phần rủi ro còn lại khi dùng quy trình kiểm tra thủ công có giới hạn |
-| Chuyển giao hoặc chia sẻ một phần | Phân bổ nghĩa vụ xử lý hoặc một phần hậu quả cho bên khác | Thuê dịch vụ vận hành sao lưu với cam kết, trách nhiệm và bằng chứng cụ thể |
+| Avoid | Stop or change the activity creating the scenario | Hold launching a data export feature lacking a clear business need |
+| Reduce | Alter design or operations to lower likelihood or consequences | Object-level authz, data minimization, recovery testing |
+| Accept | Continue with risk described, assessed, and decided under proper authority | Temporarily accept remaining risk when using a bounded manual check process |
+| Transfer or partially share | Allocate execution duties or part of consequences to another party | Hire a managed backup service with concrete commitments, duties, and evidence |
 
-Các phương án có thể kết hợp. Một hệ thống có thể giảm rủi ro bằng phân quyền, chuyển một phần công việc phục hồi cho nhà cung cấp và chấp nhận phần rủi ro tồn dư sau khi kiểm chứng.
+Options can combine. A system can reduce risk via authorization, transfer part of recovery operations to a vendor, and accept verified residual risk.
 
-### 2.1. Phân biệt rủi ro hiện tại, mục tiêu và tồn dư
+### 2.1. Distinguishing Current, Target, and Residual Risk
 
-- **Rủi ro hiện tại:** được đánh giá với kiểm soát đang hoạt động và bằng chứng hiện có.
-- **Rủi ro mục tiêu:** dự kiến sau khi hoàn thành biện pháp đã đề xuất.
-- **Rủi ro tồn dư đã xác minh:** được đánh giá sau triển khai và kiểm chứng, kèm giả định và giới hạn.
+- **Current risk:** assessed with currently operating controls and available evidence.
+- **Target risk:** expected after completing proposed measures.
+- **Verified residual risk:** assessed post-implementation and verification, with assumptions and limits.
 
-Không dùng mức mục tiêu làm căn cứ nói rằng rủi ro hiện tại đã được chấp nhận ở mức thấp hơn. Nếu nhà cung cấp chưa được tích hợp hoặc chưa thử phục hồi, hiệu quả dự kiến vẫn là giả định.
+Do not use target levels as grounds to claim current risk is already accepted at a lower level. If a vendor is not yet integrated or recovery untested, projected effectiveness remains an assumption.
 
-### 2.2. Quyết định xử lý khác với kết quả đáp ứng yêu cầu
+### 2.2. Treatment Decisions Differ from Requirement Compliance Results
 
-Giả sử yêu cầu quy định thu hồi quyền trong 15 phút nhưng hệ thống thực tế cần 4 giờ. Một cấp có thẩm quyền có thể phải xem xét ngoại lệ theo chính sách, nhưng quyết định đó không đổi kết quả kỹ thuật thành “đáp ứng 15 phút”.
+Suppose a requirement mandates revoking permissions within 15 minutes while the real system takes 4 hours. An authority might review an exception under policy, yet that decision does not change the technical result into "meets 15 minutes."
 
-Cần ghi riêng:
+Record separately:
 
-1. Yêu cầu hiện hành và sai lệch.
-2. Rủi ro do sai lệch.
-3. Quyết định xử lý hoặc ngoại lệ.
-4. Điều kiện, thời hạn và kế hoạch khắc phục.
+1. Active requirement and deviation.
+2. Risk resulting from the deviation.
+3. Treatment or exception decision.
+4. Conditions, duration, and remediation plan.
 
-Quyết định nội bộ không tự loại bỏ nghĩa vụ bắt buộc mà tổ chức phải tuân thủ.
+Internal decisions do not automatically waive mandatory obligations the organization must comply with.
 
-## 3. Chấp nhận rủi ro có điều kiện
+## 3. Conditional Risk Acceptance
 
-### 3.1. Chấp nhận là một quyết định chủ động
+### 3.1. Acceptance Is an Active Decision
 
-Chấp nhận rủi ro cần dựa trên việc hiểu kịch bản, hậu quả, kiểm soát và các phần chưa biết. Những tình huống sau chưa đủ để coi là đã chấp nhận:
+Risk acceptance must rest on understanding scenarios, consequences, controls, and unknowns. The following situations do not count as accepted:
 
-- Không ai xử lý đầu việc.
-- Hạn khắc phục đã qua nhưng không có quyết định.
-- Nhóm triển khai nói rằng sửa lỗi quá tốn thời gian.
-- Không ghi nhận sự cố nên mặc định rủi ro thấp.
-- Có người đồng ý trong trao đổi nhưng không rõ phạm vi và thẩm quyền.
+- Nobody working the task.
+- Remediation deadline passed with no decision.
+- Engineering saying fixing the bug takes too long.
+- No incidents recorded so risk assumed low.
+- Someone agreeing in chat without clear scope and authority.
 
-Quyết định cần đến trước khi hoạt động trong điều kiện được chấp nhận có hiệu lực. Một phê duyệt sau sự kiện không tự sửa được khoảng thời gian trước đó không có quyết định phù hợp.
+Decisions must precede operating under accepted conditions. Post-incident approval does not retroactively fix the prior period operated without a valid decision.
 
-### 3.2. Những căn cứ cần có
+### 3.2. Required Rationale Elements
 
-| Nội dung | Câu hỏi cần trả lời |
+| Item | Questions to Answer |
 |---|---|
-| Kịch bản | Điều gì có thể xảy ra, trên tài sản và đường đi nào? |
-| Hậu quả | Ai bị ảnh hưởng, ở mức nào, có thể khắc phục được không? |
-| Khả năng xảy ra | Đánh giá trong khoảng thời gian nào, dựa vào bằng chứng gì? |
-| Kiểm soát hiện có | Biện pháp nào đang thực sự hoạt động? |
-| Bất định | Điều gì chưa biết và ảnh hưởng đến quyết định ra sao? |
-| Phương án khác | Có thể tránh, giảm hoặc chuyển một phần không? |
-| Lợi ích và chi phí | Vì sao tiếp tục trong phạm vi này là lựa chọn được đề xuất? |
-| Thẩm quyền | Ai được quyền quyết định đối với hậu quả và mức rủi ro này? |
-| Điều kiện | Phải duy trì giới hạn, giám sát và biện pháp nào? |
-| Hiệu lực | Bắt đầu, hết hạn hoặc rà soát khi nào, sự kiện nào làm mất hiệu lực? |
+| Scenario | What could happen, on which assets and paths? |
+| Consequences | Who is affected, how severely, and can it be remediated? |
+| Likelihood | Assessed over what timeframe, backed by what evidence? |
+| Existing controls | Which measures are genuinely operating? |
+| Uncertainty | What is unknown and how does it affect the decision? |
+| Alternatives | Can it be avoided, reduced, or partially transferred? |
+| Benefits and costs | Why is proceeding within this scope the proposed choice? |
+| Authority | Who holds authority to decide on this consequence and risk level? |
+| Conditions | Which limits, monitoring, and measures must be maintained? |
+| Validity | When does it start, expire, or review; what events invalidate it? |
 
-Không phải mọi bất định đều phải được loại bỏ trước quyết định. Tuy nhiên, bất định quan trọng cần được trình bày và giới hạn phù hợp, thay vì che bằng một điểm số chính xác giả tạo.
+Not all uncertainty must vanish before deciding. However, material uncertainties must be disclosed and bounded appropriately rather than masked behind a falsely precise score.
 
-### 3.3. Khi nào có thể xem xét?
+### 3.3. When Can Acceptance Be Considered?
 
-Có thể xem xét chấp nhận khi:
+Acceptance can be considered when:
 
-- Rủi ro nằm trong phạm vi thẩm quyền và tiêu chí chấp nhận đã định nghĩa.
-- Yêu cầu bắt buộc và kiểm soát nền liên quan đã được đáp ứng hoặc xử lý theo cơ chế hợp lệ.
-- Các phương án khác đã được cân nhắc.
-- Phần hậu quả còn lại được người quyết định hiểu rõ.
-- Có nguồn lực duy trì điều kiện, theo dõi và phản ứng.
-- Có thời hạn hoặc cơ chế rà soát phù hợp với loại quyết định.
+- Risk sits within defined decision authority and acceptance criteria.
+- Mandatory requirements and relevant baseline controls are met or handled under valid governance.
+- Other options have been weighed.
+- Remaining consequences are clearly understood by the decision-maker.
+- Resources exist to uphold conditions, monitor, and respond.
+- Expiration or review mechanisms match the decision type.
 
-Một quyết định tạm thời nên có ngày hết hiệu lực và đầu việc kết thúc. Với quyết định dài hạn, vẫn cần chu kỳ rà soát và sự kiện kích hoạt đánh giá lại.
+Temporary decisions need an expiration date and closure tasks. Long-term decisions still require review cycles and reassessment triggers.
 
-### 3.4. Khi nào cần dừng để đánh giá lại?
+### 3.4. When Must Operations Pause for Reassessment?
 
-Những dấu hiệu cần xem xét lại gồm:
+Warning signs requiring review include:
 
-- Không rõ dữ liệu, người dùng hoặc phạm vi ảnh hưởng.
-- Hậu quả vượt thẩm quyền người được đề nghị phê duyệt.
-- Kiểm soát bù đắp chưa được triển khai hoặc không có người thực hiện.
-- Có điểm yếu đang bị khai thác nhưng đánh giá vẫn dựa trên giả định cũ.
-- Không có khả năng phát hiện điều kiện chấp nhận bị vi phạm.
-- Quyết định không có giới hạn và liên tục được gia hạn mà không thay đổi kế hoạch.
-- Một bên gọi sai lệch là “đã chấp nhận” để đánh dấu yêu cầu đã đạt.
+- Unclear data, users, or impact scope.
+- Consequences exceeding the proposed approver's authority.
+- Compensating controls undeployed or unstaffed.
+- Vulnerability being actively exploited while assessments rely on old assumptions.
+- Inability to detect breaches of acceptance conditions.
+- Unbounded decisions renewed repeatedly without changing plans.
+- Someone calling a deviation "accepted" to mark a requirement passed.
 
-Việc thiếu căn cứ không tự làm rủi ro thấp đi. Có thể cần thu hẹp chức năng hoặc tạm dừng đường tạo rủi ro trong khi bổ sung bằng chứng.
+Lack of rationale does not lower risk. Narrowing features or pausing risk-creating paths may be necessary while gathering evidence.
 
-### 3.5. Nội dung một hồ sơ chấp nhận
+### 3.5. Contents of an Acceptance Record
 
-Một hồ sơ hữu ích cần ghi:
+A useful record should state:
 
-- Mã rủi ro và mô tả kịch bản.
-- Tài sản, phiên bản, môi trường và phạm vi người dùng.
-- Likelihood, impact, độ tin cậy và căn cứ.
-- Yêu cầu hoặc sai lệch liên quan.
-- Biện pháp hiện có và bằng chứng.
-- Phương án đã cân nhắc, lý do đề xuất chấp nhận.
-- Điều kiện, giới hạn và chỉ báo phải theo dõi.
-- Chủ sở hữu rủi ro, người thực hiện và người có thẩm quyền phê duyệt.
-- Thời điểm hiệu lực, hết hạn hoặc lịch rà soát.
-- Kế hoạch xử lý khi hết hạn hoặc điều kiện không còn đúng.
+- Risk ID and scenario description.
+- Assets, version, environment, and user scope.
+- Likelihood, impact, confidence, and rationale.
+- Related requirements or deviations.
+- Existing controls and evidence.
+- Alternatives considered and rationale for proposing acceptance.
+- Conditions, limits, and indicators to monitor.
+- Risk owner, implementers, and approving authority.
+- Effective date, expiration, or review schedule.
+- Action plan upon expiry or broken conditions.
 
-Không ghi mật khẩu, token, khóa bí mật hoặc dữ liệu khách hàng đầy đủ vào hồ sơ quyết định. Hồ sơ cũng cần được kiểm soát truy cập vì có thể mô tả điểm yếu của hệ thống.
+Do not place passwords, tokens, secret keys, or full customer data into decision records. Records also need access control since they may describe system weaknesses.
 
-## 4. Chuyển giao rủi ro: xác định chính xác phần được chuyển
+## 4. Risk Transfer: Defining Precisely What Moves
 
-### 4.1. Chuyển giao không có nghĩa toàn bộ rủi ro biến mất
+### 4.1. Transferring Does Not Mean All Risk Vanishes
 
-Một thỏa thuận có thể phân bổ nghĩa vụ vận hành, trách nhiệm khắc phục hoặc một phần tổn thất kinh tế. Những hậu quả khác như gián đoạn nghiệp vụ, mất lòng tin hoặc dữ liệu đã bị tiết lộ có thể vẫn do tổ chức chịu.
+An agreement can allocate operational duties, remediation responsibilities, or part of economic loss. Other consequences like business disruption, lost trust, or disclosed data may still fall on the organization.
 
-Cần phân biệt ba việc:
+Distinguish three things:
 
-| Việc | Ý nghĩa |
+| Action | Meaning |
 |---|---|
-| Giao công việc | Bên khác thực hiện sao lưu, giám sát hoặc xử lý yêu cầu |
-| Thỏa thuận trách nhiệm | Các bên thống nhất nghĩa vụ, giới hạn và cơ chế xử lý khi không đáp ứng |
-| Chuyển một phần hậu quả | Một phần chi phí hoặc hậu quả được phân bổ theo cơ chế thực tế có hiệu lực |
+| Delegating tasks | Another party performs backups, monitoring, or request handling |
+| Responsibility agreement | Parties agree on duties, limits, and handling when unmet |
+| Transferring part of consequences | Part of costs or consequences allocated via an active, effective mechanism |
 
-Thuê ngoài một công việc không tự chứng minh đã chuyển được rủi ro. Phải xác định điều kiện, phạm vi, giới hạn và khả năng bên nhận thực hiện cam kết.
+Outsourcing a task does not prove risk was transferred. Determine conditions, scope, limits, and the receiving party's ability to fulfill commitments.
 
-### 4.2. Các cơ chế thường được xem xét
+### 4.2. Commonly Considered Mechanisms
 
-- **Dịch vụ quản lý:** nhà cung cấp vận hành một phần hạ tầng hoặc quy trình với yêu cầu cụ thể.
-- **Thỏa thuận trách nhiệm trong hợp đồng:** quy định nghĩa vụ bảo vệ, khắc phục và xử lý hậu quả theo bối cảnh.
-- **Bảo hiểm phù hợp:** có thể phân bổ một phần tổn thất kinh tế thuộc phạm vi được bảo vệ, với điều kiện và giới hạn cụ thể.
-- **Thỏa thuận giữa các bên cùng cung cấp dịch vụ:** chia trách nhiệm theo từng ranh giới và đầu ra.
+- **Managed services:** vendor operates part of infrastructure or workflows under explicit requirements.
+- **Contractual responsibility agreements:** define protection, remediation, and consequence-handling duties by context.
+- **Appropriate insurance:** can allocate part of economic loss within covered scope, subject to concrete terms and exclusions.
+- **Joint-delivery agreements:** split duties across explicit boundaries and deliverables.
 
-Không suy ra mức bảo vệ từ tên gói dịch vụ hoặc tên loại bảo hiểm. Các điều kiện thực tế, phần loại trừ, giới hạn, thủ tục và khả năng đáp ứng cần được những người có chuyên môn phù hợp xem xét trong quy trình của tổ chức.
+Never infer protection levels from service tier names or policy titles. Actual terms, exclusions, caps, claims procedures, and responsiveness must be reviewed by qualified specialists under organizational governance.
 
-### 4.3. Những rủi ro vẫn có thể giữ lại hoặc phát sinh thêm
+### 4.3. Risks That Can Remain or Newly Arise
 
-| Phần rủi ro | Ví dụ |
+| Risk Portion | Example |
 |---|---|
-| Trách nhiệm cấu hình của khách hàng | Kho dữ liệu bị mở do quyền do chính tổ chức đặt sai |
-| Hậu quả không thể thu hồi | Dữ liệu đã bị sao chép ra ngoài |
-| Phụ thuộc nhà cung cấp | Sự cố chung, thiếu năng lực hoặc không thể hỗ trợ đúng lúc |
-| Tập trung | Hệ thống chính và mọi bản sao cùng phụ thuộc một miền sự cố |
-| Khóa chặt dịch vụ | Khó xuất dữ liệu, thay nhà cung cấp hoặc phục hồi sang đích khác |
-| Phát hiện và phối hợp | Hai bên không có cùng mốc thời gian, log hoặc đầu mối |
-| Phạm vi không được bảo vệ | Loại sự cố hoặc phần thiệt hại nằm ngoài điều kiện đã thỏa thuận |
+| Customer configuration duties | Data store left public due to permissions misconfigured by the organization itself |
+| Irrevocable consequences | Data already copied externally |
+| Vendor dependencies | Shared outages, capacity shortfalls, or inability to support on time |
+| Concentration | Primary system and all copies depend on a single failure domain |
+| Vendor lock-in | Hard to export data, switch vendors, or restore to alternate targets |
+| Detection and coordination | Two sides lack aligned timestamps, logs, or contacts |
+| Uncovered scope | Incident types or loss portions outside agreed conditions |
 
-Một khoản giảm phí dịch vụ không tự tương đương chi phí sự cố thực tế. Một cam kết thời gian cũng cần được kiểm chứng trong luồng nghiệp vụ đầy đủ.
+Service-fee credits do not equate to real incident costs. Time commitments also need verification across the full business flow.
 
-### 4.4. Trách nhiệm nội bộ vẫn phải rõ
+### 4.4. Internal Accountability Must Stay Clear
 
-Tổ chức vẫn cần chủ sở hữu tài sản và chủ sở hữu rủi ro nội bộ để xác nhận mục đích, nhu cầu bảo vệ, điều kiện sử dụng và mức rủi ro còn lại.
+The organization still needs internal asset owners and risk owners to confirm purpose, protection needs, usage conditions, and residual risk.
 
-Nhà cung cấp có thể là bên thực hiện kiểm soát, nhưng không tự trở thành người có thẩm quyền chấp nhận mọi hậu quả thay cho tổ chức. Bảng trách nhiệm cần chỉ ra phần nhà cung cấp thực hiện, phần tổ chức thực hiện và phần cần phối hợp.
+A vendor may serve as control implementer, yet does not become authorized to accept all consequences on the organization's behalf. Responsibility matrices must separate vendor-executed parts, organization-executed parts, and joint coordination parts.
 
-## 5. Chọn phương án và chuẩn bị quyết định
+## 5. Choosing Options and Preparing Decisions
 
-### 5.1. So sánh theo kịch bản
+### 5.1. Comparing by Scenario
 
-| Câu hỏi | Khi xem xét chấp nhận | Khi xem xét chuyển giao |
+| Question | When Considering Acceptance | When Considering Transfer |
 |---|---|---|
-| Mục đích | Vì sao tiếp tục với rủi ro còn lại? | Phần nghĩa vụ hoặc hậu quả nào cần bên khác nhận? |
-| Căn cứ chính | Rủi ro trong giới hạn thẩm quyền, điều kiện và bằng chứng đủ rõ | Khả năng thực hiện, phạm vi thỏa thuận và bằng chứng của bên nhận |
-| Kiểm soát vẫn cần | Điều kiện bảo vệ, giám sát và phản ứng | Kiểm soát tại ranh giới và phần trách nhiệm tổ chức giữ lại |
-| Điều cần theo dõi | Điều kiện chấp nhận, thời hạn và thay đổi rủi ro | Hiệu quả dịch vụ, thay đổi điều khoản, phụ thuộc và khả năng thoát |
-| Khi kết thúc | Đóng, xử lý tiếp hoặc phê duyệt lại | Bàn giao, xuất dữ liệu, thu hồi quyền và xử lý bản sao |
+| Purpose | Why proceed with residual risk? | Which duties or consequences should another party take? |
+| Key basis | Risk within authority bounds, clear conditions and evidence | Execution capability, agreement scope, and receiving party's evidence |
+| Controls still needed | Protection, monitoring, and response conditions | Boundary controls and retained internal duties |
+| What to monitor | Acceptance conditions, deadlines, and risk shifts | Service effectiveness, term changes, dependencies, and exit readiness |
+| Upon termination | Close, remediate further, or re-approve | Handoff, data export, permission revocation, and copy disposal |
 
-Có thể chọn phương án kết hợp. Ví dụ, nhà cung cấp quản lý sao lưu, tổ chức kiểm thử phục hồi đầu cuối và cấp có thẩm quyền xem xét rủi ro tập trung còn lại.
+Combined approaches work. For example, a vendor manages backups, the organization tests end-to-end recovery, and proper authority reviews remaining concentration risk.
 
-### 5.2. Trình tự thực hiện
+### 5.2. Execution Sequence
 
-1. Mô tả kịch bản, tài sản, khoảng đánh giá và hậu quả.
-2. Đánh giá likelihood, impact và bất định với kiểm soát hiện tại.
-3. Xác định những yêu cầu không được tùy ý bỏ qua.
-4. So sánh tránh, giảm, chấp nhận và chuyển một phần.
-5. Đặc tả điều kiện, trách nhiệm, thời gian và bằng chứng.
-6. Thực hiện phần chuẩn bị, kiểm chứng cần thiết.
-7. Đưa hồ sơ đến người có thẩm quyền quyết định.
-8. Theo dõi hiệu lực và đánh giá lại khi điều kiện thay đổi.
+1. Describe scenario, assets, assessment horizon, and consequences.
+2. Assess likelihood, impact, and uncertainty under existing controls.
+3. Identify non-waivable requirements.
+4. Compare avoid, reduce, accept, and partial transfer.
+5. Specify conditions, accountability, timing, and evidence.
+6. Complete prerequisite preparation and verification.
+7. Route record to proper decision authority.
+8. Monitor effectiveness and re-assess when conditions change.
 
-Việc phê duyệt một đề xuất chuyển giao có thể phụ thuộc hoàn tất kiểm chứng nhà cung cấp, hợp đồng hoặc khả năng phục hồi. Phải phân biệt đề xuất, cam kết đã hình thành, kiểm soát đã hoạt động và mức rủi ro tồn dư đã được xác minh.
+Approving a transfer proposal may depend on finishing vendor verification, contract finalization, or recovery testing. Distinguish proposals, signed commitments, active controls, and verified residual risk.
 
-## 6. Tình huống A: chấp nhận tạm thời một phần rủi ro
+## 6. Scenario A: Temporarily Accepting Part of a Risk
 
-### 6.1. Bối cảnh
+### 6.1. Context
 
-Một hệ thống xử lý đơn hàng tạo tệp chẩn đoán để hỗ trợ vận hành. Phạm vi **DIAG-011** chỉ cho phép các trường kỹ thuật đã duyệt, không chứa thông tin khách hàng, token, mật khẩu hoặc khóa bí mật.
+An order processing system generates diagnostic files to aid operations. Scope **DIAG-011** permits only approved technical fields, excluding customer details, tokens, passwords, or secret keys.
 
-Tệp được lưu tối đa 24 giờ trong kho riêng và chỉ nhóm hỗ trợ được phê duyệt truy cập. Kiểm soát truy cập, cấu trúc dữ liệu đầu ra và thời hạn đã được xác minh trong tình huống giả định.
+Files are retained at most 24 hours in a private store accessible only to the approved support group. Access controls, output schema, and retention limits are verified in this hypothetical scenario.
 
-Nhóm dự định bổ sung kiểm tra tổng hợp tự động về quyền kho. Trong 14 ngày chuyển tiếp, họ đề xuất kiểm tra thủ công mỗi 24 giờ.
+The team plans to add automated store-permission integrity checks. During a 14-day transition, they propose manual checks every 24 hours.
 
-Kịch bản **R-ACC-011**:
+Scenario **R-ACC-011**:
 
-> Một thay đổi quyền sai tại kho chẩn đoán không được phát hiện kịp do bỏ sót kiểm tra thủ công, làm thông tin chẩn đoán nội bộ bị truy cập ngoài nhóm được phép.
+> A misconfigured permission change on the diagnostic store goes undetected on time due to a missed manual check, allowing internal diagnostic info to be accessed outside the permitted group.
 
-Rủi ro được đề xuất chấp nhận là phần còn lại liên quan đến quy trình thủ công trong phạm vi này. Không bao gồm việc đưa dữ liệu khách hàng hoặc bí mật vào tệp, mở truy cập công khai hay bỏ kiểm soát xác thực.
+Risk proposed for acceptance is the remaining portion tied to the manual process within this scope. It excludes putting customer data or secrets into files, opening public access, or dropping authentication controls.
 
-### 6.2. Điều kiện đề xuất
+### 6.2. Proposed Conditions
 
-- Chỉ áp dụng cho DIAG-011 trong môi trường và phiên bản được ghi nhận.
-- Dữ liệu đầu ra tuân theo danh sách trường cho phép đã kiểm chứng.
-- Quyền đọc giới hạn ở nhóm hỗ trợ, có danh tính và dấu vết.
-- Tệp tự hết vòng đời trong tối đa 24 giờ.
-- Có người trực và người thay thế thực hiện kiểm tra mỗi 24 giờ.
-- Quá hạn kiểm tra phải ngừng tạo tệp mới cho đến khi điều kiện được khôi phục.
-- Phát hiện dữ liệu ngoài phạm vi hoặc quyền không phù hợp phải kích hoạt xử lý sự cố và đánh giá lại quyết định.
-- Sau 14 ngày, cơ chế tạm thời hết hiệu lực; cần kiểm chứng phương án thay thế hoặc ngừng phần chức năng tạo tệp.
+- Applies strictly to DIAG-011 in the recorded environment and version.
+- Output data obeys the verified field allowlist.
+- Read access limited to support group, with identity and audit trails.
+- Files auto-expire within at most 24 hours.
+- Primary and backup operators perform checks every 24 hours.
+- Overdue checks must halt creating new files until conditions restore.
+- Detecting out-of-scope data or improper rights must trigger incident response and decision reassessment.
+- After 14 days, temporary arrangement expires; verify automated checks or stop generating files.
 
-Các con số là lựa chọn minh họa. Tính phù hợp phải được xác nhận từ tác động thực tế, khả năng vận hành và thẩm quyền quyết định.
+Numbers are illustrative choices. Suitability must be confirmed by actual impact, operational capacity, and decision authority.
 
-### 6.3. Mẫu hồ sơ đề xuất
+### 6.3. Proposal Record Template
 
 ```text
-Mã rủi ro: R-ACC-011
-Trạng thái: Chờ quyết định theo thẩm quyền
-Phạm vi: Kho chẩn đoán DIAG-011 của bản phát hành đã nêu
-Kịch bản: Bỏ sót kiểm tra quyền thủ công dẫn đến truy cập ngoài nhóm
-Phương án: Chấp nhận có điều kiện trong 14 ngày
-Kiểm soát bắt buộc:
-    Danh sách trường đầu ra; xác thực và phân quyền;
-    thời hạn tệp 24 giờ; kiểm tra quyền mỗi 24 giờ;
-    log thay đổi quyền; cơ chế dừng tạo tệp khi quá hạn.
-Bằng chứng:
-    Kết quả kiểm chứng đầu ra và quyền;
-    cấu hình thời hạn; phân công trực;
-    thử nghiệm quá hạn và dừng chức năng.
-Chủ sở hữu rủi ro: Vai trò có thẩm quyền với nghiệp vụ liên quan
-Kết thúc:
-    Kiểm chứng cơ chế kiểm tra tự động hoặc ngừng tạo tệp;
-    không tự gia hạn quyết định.
+Risk ID: R-ACC-011
+Status: Pending decision per authority
+Scope: DIAG-011 diagnostic store for stated release
+Scenario: Missed manual permission check leads to out-of-group access
+Option: Conditional acceptance for 14 days
+Mandatory controls:
+    Output field allowlist; authentication and authorization;
+    24-hour file TTL; 24-hour permission check;
+    permission-change logs; halt file generation when overdue.
+Evidence:
+    Output and permission verification results;
+    TTL configuration; on-call assignment;
+    overdue and feature-halt test.
+Risk owner: Authorized role for relevant business function
+Closure:
+    Verify automated check mechanism or stop generating files;
+    do not auto-renew decision.
 ```
 
-Hồ sơ còn cần đánh giá likelihood, impact, bất định và người phê duyệt thực tế. Một mẫu điền sẵn chưa thay thế được các căn cứ đó.
+Records also require likelihood, impact, uncertainty, and real approver assessments. A pre-filled template does not replace those bases.
 
-## 7. Tình huống B: chuyển một phần trách nhiệm phục hồi
+## 7. Scenario B: Transferring Part of Recovery Responsibility
 
-### 7.1. Bối cảnh và mục tiêu
+### 7.1. Context and Objectives
 
-Cùng hệ thống sử dụng nhà cung cấp quản lý sao lưu. Kịch bản **R-TRF-011**:
+The same system uses a managed backup provider. Scenario **R-TRF-011**:
 
-> Khi hạ tầng chính gặp sự cố, tổ chức không thể khôi phục dữ liệu đơn hàng và nghiệp vụ trong giới hạn đã chấp nhận.
+> When primary infrastructure fails, the organization cannot restore order data and business operations within accepted limits.
 
-Tổ chức đề xuất:
+The organization proposes:
 
-- Giao nhà cung cấp thực hiện công việc sao lưu, theo dõi và hỗ trợ phục hồi trong phạm vi thỏa thuận.
-- Thỏa thuận cách xử lý khi dịch vụ không đáp ứng, với điều kiện và giới hạn được xác định.
-- Giữ trách nhiệm nội bộ về mục tiêu nghiệp vụ, quyền truy cập, cấu hình ứng dụng, khóa theo phân công, kiểm chứng đầu cuối và quyết định tồn dư.
+- Assigning the vendor to perform backups, error monitoring, and recovery support within agreed scope.
+- Agreeing on handling when service misses targets, with defined terms and caps.
+- Retaining internal accountability for business targets, access permissions, app configs, assigned keys, end-to-end verification, and residual decisions.
 
-Giao công việc có thể giúp giảm rủi ro nếu bên nhận thực hiện tốt. Phần hậu quả kinh tế được phân bổ phải được xác định riêng từ thỏa thuận thực tế; không suy ra từ việc đã thuê dịch vụ.
+Delegating tasks can reduce risk if the provider executes well. Allocated financial consequences must be determined separately from actual terms—never inferred simply from hiring a service.
 
-### 7.2. Mục tiêu phục hồi cần đo được
+### 7.2. Measurable Recovery Objectives
 
-Tình huống chọn:
+Scenario chooses:
 
-- **RPO không quá 15 phút:** mức lùi dữ liệu tối đa được chấp nhận.
-- **RTO không quá 4 giờ:** thời gian từ khi sự cố làm nghiệp vụ không đáp ứng đến lúc nghiệp vụ đã chọn hoạt động và qua kiểm tra chấp nhận.
+- **RPO at most 15 minutes:** maximum acceptable data rollback window.
+- **RTO at most 4 hours:** time from an outage making business unresponsive until chosen functions run and pass acceptance checks.
 
-Một ngân sách thời gian minh họa nếu các bước diễn ra tuần tự:
+An illustrative sequential time budget:
 
-| Chặng | Giới hạn |
+| Phase | Limit |
 |---|---|
-| Phát hiện, xác định và gửi yêu cầu hợp lệ | 15 phút |
-| Nhà cung cấp thực hiện phần phục hồi đã thỏa thuận từ lúc nhận yêu cầu hợp lệ | 3 giờ |
-| Tổ chức cấu hình phần còn lại, kiểm tra dữ liệu và mở nghiệp vụ | 45 phút |
-| Tổng | 4 giờ |
+| Detect, diagnose, and submit valid request | 15 minutes |
+| Vendor executes agreed recovery from receipt of valid request | 3 hours |
+| Organization configures remainder, checks data, and reopens business | 45 minutes |
+| Total | 4 hours |
 
-Ngân sách này cần được thử bằng thực tế. Nếu thiếu thời gian điều phối, giải mã, dựng phụ thuộc hoặc kiểm tra, mục tiêu có thể không đạt dù nhà cung cấp hoàn thành phần việc riêng.
+This budget must be tested in reality. Missing coordination time, decryption, dependency startup, or verification can blow targets even when the vendor finishes its own step.
 
-Cam kết “khôi phục trong 3 giờ” của nhà cung cấp không tự chứng minh RTO 4 giờ của dịch vụ. Cần cố định mốc bắt đầu, đầu ra và điều kiện ở từng chặng.
+A vendor commitment to "restore in 3 hours" does not prove a 4-hour service RTO. Fix start points, outputs, and conditions for every phase.
 
-### 7.3. Phân công trách nhiệm
+### 7.3. Responsibility Allocation
 
-| Hoạt động | Trách nhiệm tổ chức | Trách nhiệm nhà cung cấp |
+| Activity | Organization Responsibility | Vendor Responsibility |
 |---|---|---|
-| Xác định RPO, RTO và dữ liệu trong phạm vi | Chủ sở hữu nghiệp vụ phê duyệt | Xác nhận khả năng đáp ứng phần được giao |
-| Xác thực và quyền truy cập dịch vụ | Phê duyệt danh tính, phạm vi và thu hồi theo phần quản lý | Thực thi và ghi dấu vết phần dịch vụ phụ trách |
-| Sao lưu và theo dõi lỗi | Theo dõi kết quả, xử lý các cấu hình thuộc trách nhiệm nội bộ | Thực hiện, phát hiện lỗi và thông báo theo cam kết |
-| Bảo vệ dữ liệu và khóa | Thực hiện phần quản lý khóa, quyền hoặc cấu hình đã phân công | Thực hiện phần lưu trữ, truy cập và bảo vệ đã phân công |
-| Phục hồi hạ tầng hoặc dữ liệu | Gửi yêu cầu, phối hợp và cung cấp điều kiện cần thiết | Thực hiện phần phục hồi được mô tả |
-| Xác nhận nghiệp vụ hoạt động | Kiểm tra tính toàn vẹn, quyền hiện hành và nghiệp vụ | Cung cấp kết quả, log và hỗ trợ |
-| Kết thúc dịch vụ | Xác nhận chuyển giao và thu hồi quyền | Xuất dữ liệu, xử lý bản sao và cung cấp bằng chứng theo thỏa thuận |
+| Define RPO, RTO, and in-scope data | Business owner approves | Confirms ability to meet delegated portion |
+| Service auth and access permissions | Approves identities, scope, and revocation for managed parts | Enforces and logs vendor-managed service parts |
+| Backups and error monitoring | Monitors results, handles internally owned configs | Executes, detects failures, and notifies per commitments |
+| Protecting data and keys | Performs assigned key, permission, or config duties | Performs assigned storage, access, and protection duties |
+| Infrastructure or data recovery | Submits requests, coordinates, supplies needed conditions | Executes described recovery portion |
+| Confirming business operation | Verifies integrity, current permissions, and business flow | Supplies results, logs, and support |
+| Service termination | Confirms handoff and revokes permissions | Exports data, handles copies, and supplies evidence per agreement |
 
-Mỗi đầu ra phải có đầu mối và mốc thời gian. Một hàng có hai bên tham gia cần tách rõ phần việc, tránh ghi chung “cùng chịu trách nhiệm” mà không ai chủ trì.
+Every deliverable needs a contact and timestamp. Rows involving both parties must split subtasks clearly rather than writing "jointly responsible" with nobody leading.
 
-### 7.4. Căn cứ trước khi kết luận phương án có hiệu quả
+### 7.4. Basis Before Concluding the Option Is Effective
 
-Cần có bằng chứng phù hợp về:
+Appropriate evidence is required for:
 
-- Dữ liệu và bản sao thực sự nằm trong phạm vi dịch vụ.
-- Quyền truy cập, xác thực và cơ chế thu hồi.
-- Khả năng phát hiện, thông báo lỗi và phối hợp.
-- Phục hồi có dữ liệu kiểm tra và mốc đo rõ ràng.
-- Tính toàn vẹn cùng quyền hiện hành sau phục hồi.
-- Khả năng xuất dữ liệu hoặc chuyển sang đích thay thế.
-- Phần rủi ro chưa được xử lý, đặc biệt phụ thuộc và tập trung.
+- Data and copies truly covered in service scope.
+- Access permissions, authentication, and revocation mechanisms.
+- Failure detection, notification, and coordination capabilities.
+- Recovery with test data and clear measurement timestamps.
+- Post-restore integrity and current permissions.
+- Ability to export data or migrate to alternate targets.
+- Unaddressed risk portions, especially dependencies and concentration.
 
-Báo cáo của nhà cung cấp cần được đối chiếu phạm vi, thời kỳ, dịch vụ và phần trách nhiệm của khách hàng. Không dùng một tài liệu chung để kết luận cấu hình cụ thể của tổ chức đã đúng.
+Vendor reports must be reconciled for scope, period, services, and customer duties. Never use one generic document to conclude your organization's specific setup is sound.
 
-## 8. Chuyển quyết định thành yêu cầu bảo mật
+## 8. Translating Decisions into Security Requirements
 
-Một yêu cầu có ích phải nói rõ hành vi, điều kiện, thời hạn, người thực hiện và cách kiểm chứng. Hai câu “rủi ro đã được chấp nhận” và “nhà cung cấp chịu trách nhiệm” chưa đáp ứng điều đó.
+Useful requirements state behaviors, conditions, deadlines, implementers, and verification methods. Saying "risk accepted" and "vendor responsible" falls short.
 
-### 8.1. Yêu cầu cho chấp nhận tạm thời
+### 8.1. Requirements for Temporary Acceptance
 
-| Mã | Yêu cầu | Kiểm chứng |
+| ID | Requirement | Verification |
 |---|---|---|
-| RA-DATA-01 | DIAG-011 chỉ được tạo từ danh sách trường kỹ thuật được phê duyệt. Trường mới không tự xuất hiện trong tệp; không có dữ liệu khách hàng hoặc bí mật hoạt động. | Dùng dữ liệu giả định và giá trị đánh dấu trong trường nguồn, nhánh lỗi; kiểm tra tệp và log thực tế. |
-| RA-ACCESS-01 | Mọi lần đọc tệp phải xác minh danh tính và tư cách thành viên nhóm hỗ trợ phía máy chủ. Kho không cho truy cập công khai hoặc qua đường trực tiếp vượt quyền. | Thử chưa xác thực, ngoài nhóm, đường tải cũ và đường truy cập kho. |
-| RA-REVIEW-01 | Kiểm tra quyền đầu tiên phải hoàn tất trước khi bắt đầu cơ chế tạm thời; mỗi kết quả chỉ có hiệu lực tối đa 24 giờ. Quá hạn, hệ thống phải từ chối tạo tệp mới cho đến khi có kết quả hợp lệ. | Mô phỏng mốc quá hạn và kiểm tra việc dừng, khôi phục; đối chiếu danh tính người kiểm tra và nội dung kết quả. |
-| RA-EXPIRY-01 | Quyết định tạm thời hết hiệu lực sau 14 ngày kể từ mốc được phê duyệt. Hệ thống không được tiếp tục tạo tệp theo cơ chế tạm thời sau mốc đó nếu chưa có quyết định mới hợp lệ. | Thử trước và sau mốc hiệu lực; kiểm tra mọi tác vụ tạo, kể cả tác vụ chờ. |
-| RA-LOG-01 | Thay đổi quyền, kết quả rà soát, truy cập bị từ chối và việc dừng chức năng phải có sự kiện chứa danh tính, thời điểm, đối tượng, hành động, kết quả và mã quyết định. Log không chứa tệp chẩn đoán gốc. | Sinh từng loại sự kiện, đối chiếu đủ trường và kiểm tra quyền bảo vệ log. |
+| RA-DATA-01 | DIAG-011 may generate only from an approved technical field list. New fields never auto-appear in files; no customer data or operational secrets allowed. | Use synthetic data and marker values in source fields and error branches; inspect actual files and logs. |
+| RA-ACCESS-01 | Every file read must verify identity and support-group membership server-side. Store allows no public access or unauthorized direct path. | Test unauthenticated, out-of-group, legacy download paths, and direct store access. |
+| RA-REVIEW-01 | Initial permission check must finish before starting temporary mechanism; each result stays valid at most 24 hours. Past due, system denies creating new files until valid check completes. | Simulate overdue deadline and test halt/resume; reconcile reviewer identity and result contents. |
+| RA-EXPIRY-01 | Temporary decision expires after 14 days from approved timestamp. System must stop creating files under temporary mechanism past that point without a valid new decision. | Test before and after validity mark; check all creation tasks, including queued jobs. |
+| RA-LOG-01 | Permission changes, review results, denied accesses, and feature halts must log events with identity, timestamp, object, action, outcome, and decision ID. Logs exclude raw diagnostic files. | Generate each event type, check field completeness, and verify log protection rights. |
 
-### 8.2. Yêu cầu cho phần trách nhiệm được giao
+### 8.2. Requirements for Delegated Responsibility
 
-| Mã | Yêu cầu | Kiểm chứng |
+| ID | Requirement | Verification |
 |---|---|---|
-| RT-IDENTITY-01 | Nhân sự hỗ trợ truy cập bằng danh tính có thể truy vết, với xác thực đa yếu tố cho quyền quản trị theo chính sách tình huống. Danh tính dịch vụ có phạm vi riêng; quyền tạm thời phải có thời hạn và cơ chế thu hồi. | Thử thiếu điều kiện xác thực, ngoài phạm vi, sau hết hạn và sau thu hồi; kiểm tra cả phiên đã tồn tại. |
-| RT-DATA-01 | Dữ liệu truyền, lưu và sao lưu phải được bảo vệ theo hồ sơ thiết kế đã duyệt, xác định rõ quyền dùng khóa, quyền quản trị, cấu hình và trách nhiệm từng bên. | Đối chiếu cấu hình, thử danh tính không có quyền đọc hoặc giải mã và kiểm tra các bản sao thuộc phạm vi. |
-| RT-RECOVERY-01 | Phương án phải đạt RPO 15 phút và RTO 4 giờ trong kịch bản đã duyệt, được kiểm chứng theo quý và sau thay đổi lớn ảnh hưởng phục hồi. | Đo từ sự cố đến nghiệp vụ, đối chiếu tính đầy đủ dữ liệu, quyền hiện hành và phụ thuộc; không chỉ kiểm tra tệp sao lưu tồn tại. |
-| RT-EVIDENCE-01 | Kết quả sao lưu, lỗi, yêu cầu hỗ trợ và phục hồi phải có mã liên kết, thời điểm, trạng thái và đầu mối. Mỗi lần kiểm chứng phải gắn với phiên bản dịch vụ, cấu hình và phạm vi. | Đối chiếu sự kiện giữa hai bên, kiểm tra trường hợp thiếu hoặc chậm bằng chứng và quy trình xử lý. |
-| RT-EXIT-01 | Trước sử dụng, phải có kế hoạch chuyển dịch vụ nêu định dạng xuất, dữ liệu và cấu hình cần bàn giao, thời hạn, quyền truy cập và xử lý bản sao còn lại. Kế hoạch phải được kiểm chứng bằng một lần xuất và đọc lại có kiểm soát. | Đối chiếu dữ liệu, tính toàn vẹn, khả năng sử dụng tại đích thử và bằng chứng thu hồi hoặc xử lý theo phạm vi. |
+| RT-IDENTITY-01 | Support staff access via traceable identities with MFA for admin rights per scenario policy. Service identities hold dedicated scope; temporary rights require expiration and revocation mechanisms. | Test missing auth conditions, out-of-scope access, post-expiry, and post-revocation; check existing sessions too. |
+| RT-DATA-01 | Data in transit, at rest, and in backups must be protected per approved design profile, clearly defining key usage, admin rights, configs, and each party's duties. | Reconcile configs, test identities lacking read or decrypt rights, and inspect in-scope copies. |
+| RT-RECOVERY-01 | Option must meet 15-minute RPO and 4-hour RTO in approved scenarios, verified quarterly and after major recovery-impacting changes. | Measure from outage to business readiness, checking data completeness, current permissions, and dependencies—not merely backup file existence. |
+| RT-EVIDENCE-01 | Backup outcomes, failures, support requests, and recoveries must carry correlation IDs, timestamps, statuses, and contacts. Each verification ties to service version, config, and scope. | Reconcile events between both parties, test missing or delayed evidence cases and handling workflows. |
+| RT-EXIT-01 | Prior to use, maintain a transition plan specifying export formats, data and configs to hand off, deadlines, access rights, and handling leftover copies. Plan must be verified via controlled export and read-back. | Reconcile data, integrity, usability at test destination, and scoped revocation or disposal evidence. |
 
-Các yêu cầu này cần được gắn vào tài liệu thiết kế, trách nhiệm vận hành và thỏa thuận phù hợp. Một tiêu chí xuất hiện trong hồ sơ mua sắm nhưng không được thực thi và kiểm chứng vẫn có thể để lại khoảng trống.
+These requirements must attach to design docs, operational duties, and appropriate agreements. A criterion sitting in procurement paperwork yet unenforced and unverified still leaves gaps.
 
-## 9. Bằng chứng và mức đảm bảo cho quyết định
+## 9. Evidence and Assurance Levels for Decisions
 
-### 9.1. Chấp thuận không thay thế bằng chứng
+### 9.1. Approval Does Not Replace Evidence
 
-Cần kiểm tra ít nhất ba lớp:
+Verify at least three layers:
 
-1. **Tính đúng của quyết định:** phạm vi, thẩm quyền, điều kiện và thời hạn có rõ không?
-2. **Tính hiện hữu của kiểm soát:** các biện pháp được dùng làm căn cứ đã hoạt động chưa?
-3. **Hiệu quả trong kịch bản:** chúng có xử lý đường rủi ro và hậu quả đã mô tả không?
+1. **Decision validity:** are scope, authority, conditions, and duration clear?
+2. **Control existence:** are the measures relied upon actually operating?
+3. **Scenario effectiveness:** do they address the described risk path and consequences?
 
-Với R-ACC-011, một văn bản có chữ ký chưa chứng minh kiểm tra thủ công được thực hiện đúng hạn. Với R-TRF-011, hợp đồng chưa chứng minh dữ liệu có thể phục hồi trong 4 giờ.
+For R-ACC-011, a signed document does not prove manual checks happen on time. For R-TRF-011, a contract does not prove data restores within 4 hours.
 
-### 9.2. Chọn độ sâu kiểm chứng theo hậu quả và bất định
+### 9.2. Selecting Verification Depth by Consequence and Uncertainty
 
-Những phần có hậu quả nghiêm trọng, dữ liệu nhạy cảm, nhiều ranh giới hoặc nhiều giả định cần bằng chứng sâu hơn. Có thể bổ sung:
+Areas with severe consequences, sensitive data, multiple boundaries, or many assumptions need deeper evidence. Add:
 
-- Xem xét mô hình đe dọa và tính đầy đủ của phạm vi.
-- Kiểm thử trường hợp từ chối, lỗi, quá hạn và đường thay thế.
-- Kiểm tra tác vụ đang chờ, quyền cũ và bộ nhớ đệm.
-- Diễn tập phối hợp hai bên và phục hồi đầu cuối.
-- Xem xét độc lập với người tạo cấu hình hoặc triển khai.
-- Đánh giá các khác biệt giữa môi trường thử và sản xuất.
+- Threat model and scope completeness reviews.
+- Negative tests for denials, errors, expirations, and alternate paths.
+- Checks on queued jobs, stale permissions, and caches.
+- Joint two-party drills and end-to-end recovery exercises.
+- Reviews independent of config authors or implementers.
+- Evaluations of test vs. production environment differences.
 
-Nếu dùng tên low, medium hoặc high assurance, cần định nghĩa hồ sơ bằng chứng tương ứng trong tổ chức. Không suy ra mức đảm bảo chỉ từ điểm rủi ro hoặc tên nhà cung cấp.
+If using low, medium, or high assurance names, define matching organizational evidence profiles. Never infer assurance level merely from risk scores or vendor names.
 
-### 9.3. Bảng truy vết cho hai tình huống
+### 9.3. Traceability Table for Both Scenarios
 
-| Kịch bản | Điều kiện hoặc trách nhiệm | Yêu cầu | Bằng chứng và giới hạn cần ghi |
+| Scenario | Condition or Responsibility | Requirements | Evidence and Limitations to Record |
 |---|---|---|---|
-| R-ACC-011 | Chỉ dùng dữ liệu chẩn đoán đã giới hạn | RA-DATA-01 | Nội dung đầu ra, nhánh lỗi và cấu trúc nguồn; giới hạn của việc phát hiện nội dung tự do |
-| R-ACC-011 | Duy trì kiểm tra mỗi 24 giờ | RA-REVIEW-01, RA-LOG-01 | Kết quả kiểm tra, người thực hiện, thử quá hạn và log; phạm vi kiểm tra thủ công |
-| R-ACC-011 | Không tiếp tục sau 14 ngày nếu thiếu quyết định mới | RA-EXPIRY-01 | Mốc hiệu lực, cấu hình và thử tác vụ chờ; phụ thuộc đồng hồ và nguồn quyết định |
-| R-TRF-011 | Nhà cung cấp chỉ có quyền được giao | RT-IDENTITY-01, RT-DATA-01 | Chính sách, kiểm thử truy cập và log; phần hạ tầng không thể quan sát trực tiếp |
-| R-TRF-011 | Đạt mục tiêu phục hồi nghiệp vụ | RT-RECOVERY-01 | Diễn tập, mốc đo, dữ liệu và quyền sau phục hồi; kịch bản sự cố đã thử |
-| R-TRF-011 | Có khả năng chuyển dịch vụ | RT-EXIT-01 | Kết quả xuất, đọc lại và kiểm tra tính đầy đủ; điều kiện tại đích thay thế |
+| R-ACC-011 | Use only restricted diagnostic data | RA-DATA-01 | Output content, error branches, and source schema; limits of free-text content detection |
+| R-ACC-011 | Maintain 24-hour checks | RA-REVIEW-01, RA-LOG-01 | Check results, performer, overdue tests, and logs; scope of manual inspection |
+| R-ACC-011 | Stop after 14 days lacking new decision | RA-EXPIRY-01 | Validity timestamps, configs, and queued job tests; clock and decision-source dependencies |
+| R-TRF-011 | Vendor holds only granted permissions | RT-IDENTITY-01, RT-DATA-01 | Policies, access tests, and logs; directly unobservable infrastructure layers |
+| R-TRF-011 | Meet business recovery targets | RT-RECOVERY-01 | Drills, timestamps, post-restore data and permissions; tested incident scenarios |
+| R-TRF-011 | Maintain service portability | RT-EXIT-01 | Export, read-back, and completeness check results; conditions at alternate target |
 
-Bằng chứng cần có phiên bản, môi trường, dữ liệu kiểm thử, người thực hiện, kết quả và thời điểm. Một lần thử không đại diện cho mọi loại sự cố; giới hạn đó phải đi vào đánh giá tồn dư.
+Evidence needs version, environment, test data, performer, result, and timestamp. One test does not represent all incident types; that limit belongs in the residual assessment.
 
-### 9.4. Đánh giá phần rủi ro còn lại
+### 9.4. Assessing Remaining Risk
 
-Sau triển khai và kiểm chứng, cập nhật:
+Post-implementation and verification, update:
 
-- Kịch bản nào được giảm hoặc tránh.
-- Phần trách nhiệm nào đã được phân bổ và dựa vào căn cứ gì.
-- Hậu quả nào tổ chức vẫn chịu.
-- Giả định, giới hạn và bất định còn lại.
-- Likelihood và impact sau xử lý, với lý do thay đổi.
-- Cấp có thẩm quyền cần quyết định tiếp.
+- Which scenarios were reduced or avoided.
+- Which responsibilities were allocated and on what basis.
+- Which consequences the organization still bears.
+- Remaining assumptions, limits, and uncertainties.
+- Post-treatment likelihood and impact, with reasons for changes.
+- Proper authority needed for next decisions.
 
-Không tự hạ cả likelihood và impact vì “đã có hợp đồng”. Nếu dịch vụ vận hành tốt hơn, có thể có căn cứ giảm khả năng thất bại. Nếu có cơ chế phân bổ tổn thất, cần đánh giá đúng phần hậu quả được phân bổ. Hai lập luận này khác nhau.
+Never lower both likelihood and impact just because "there is a contract." Better-run services may justify lowering failure likelihood. Loss-allocation mechanisms require assessing the exact allocated consequence portion. These two arguments differ.
 
-Bảo vệ dữ liệu, tính sẵn sàng nghiệp vụ và tổn thất kinh tế cũng có thể thay đổi khác nhau. Không dùng một con số tổng để che phần hậu quả chưa được xử lý.
+Data protection, business availability, and economic loss can also shift differently. Do not let one aggregate number hide unaddressed consequences.
 
-## 10. Theo dõi, hết hạn và thay đổi quyết định
+## 10. Tracking, Expiration, and Decision Changes
 
-### 10.1. Trạng thái quyết định phải rõ
+### 10.1. Decision Statuses Must Be Clear
 
-Một luồng quản lý minh họa:
+An illustrative management flow:
 
-**Đề xuất → bổ sung căn cứ → quyết định → có hiệu lực → theo dõi → đóng hoặc đánh giá lại.**
+**Proposed -> supplement rationale -> decided -> active -> monitored -> closed or reassess.**
 
-Cần phân biệt:
+Distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Đề xuất | Chưa được phép dựa vào quyết định để hoạt động |
-| Có hiệu lực | Đã được phê duyệt, điều kiện bắt đầu đã đáp ứng |
-| Cần đánh giá lại | Có thay đổi hoặc thiếu bằng chứng ảnh hưởng căn cứ |
-| Hết hiệu lực | Đã qua thời hạn hoặc điều kiện hiệu lực không còn |
-| Đóng | Đã kết thúc phạm vi hoặc hoàn tất phương án thay thế với bằng chứng |
+| Proposed | Not yet permitted to operate based on the decision |
+| Active | Approved and activation prerequisites satisfied |
+| Needs reassessment | Changes or missing evidence impact rationale |
+| Expired | Passed duration or validity conditions no longer hold |
+| Closed | Scope ended or alternative executed with evidence |
 
-Tổ chức có thể dùng tên trạng thái khác, nhưng cần biết ai cập nhật và hệ thống phản ứng thế nào.
+Organizations may use different status names, yet must know who updates them and how systems react.
 
-### 10.2. Tín hiệu kích hoạt đánh giá lại
+### 10.2. Reassessment Trigger Signals
 
-Với chấp nhận rủi ro:
+For risk acceptance:
 
-- Dữ liệu, người nhận hoặc môi trường vượt phạm vi.
-- Kiểm soát bù đắp không hoạt động.
-- Quá hạn rà soát hoặc thiếu người thực hiện.
-- Có sự cố, bằng chứng khai thác hoặc tác động mới.
-- Kế hoạch khắc phục không còn khả thi.
-- Thẩm quyền hoặc người chịu trách nhiệm thay đổi.
+- Data, recipients, or environment exceed scope.
+- Compensating controls stop working.
+- Overdue reviews or missing operators.
+- Incidents, exploitation evidence, or new impacts.
+- Remediation plan no longer feasible.
+- Authority or accountable owner changes.
 
-Với chuyển giao:
+For transfer:
 
-- Nhà cung cấp thay đổi dịch vụ, cấu hình, nhà thầu phụ hoặc vị trí xử lý liên quan.
-- Cam kết, điều kiện hoặc phạm vi bảo vệ thay đổi.
-- Dịch vụ không đáp ứng hoặc bằng chứng không được cung cấp.
-- Kết quả phục hồi, xuất dữ liệu hoặc kiểm tra quyền có sai lệch.
-- Mức tập trung hoặc phụ thuộc tăng lên.
-- Tổ chức thay đổi mục tiêu nghiệp vụ hoặc loại dữ liệu.
+- Vendor alters relevant services, configs, sub-processors, or processing locations.
+- Commitments, terms, or protection scopes change.
+- Service misses targets or fails to supply evidence.
+- Recovery, data export, or permission check results show discrepancies.
+- Concentration or dependency levels increase.
+- Organization changes business goals or data types.
 
-Không nên đợi hết chu kỳ nếu điều kiện quan trọng đã không còn đúng.
+Do not wait for scheduled cycles when critical conditions break.
 
-### 10.3. Hành động khi quá hạn hoặc vi phạm điều kiện
+### 10.3. Actions on Overdue or Breached Conditions
 
-Cần đặc tả trước hành động tương xứng:
+Pre-specify proportionate actions:
 
-1. Ghi sự kiện và thông báo đầu mối có trách nhiệm.
-2. Ngừng mở rộng phạm vi rủi ro hoặc dừng chức năng liên quan theo thiết kế.
-3. Duy trì các kiểm soát nền và xử lý dữ liệu còn tồn tại.
-4. Đánh giá có cần kích hoạt quy trình sự cố không.
-5. Chọn khắc phục, kết thúc, phương án thay thế hoặc quyết định mới đúng thẩm quyền.
-6. Lưu căn cứ và kết quả.
+1. Log event and notify accountable contact.
+2. Halt expanding risk scope or stop related feature per design.
+3. Maintain baseline controls and handle remaining data.
+4. Assess whether incident response needs activation.
+5. Choose remediation, retirement, alternative, or new properly authorized decision.
+6. Store rationale and outcomes.
 
-Trong tình huống A, dừng tạo tệp chẩn đoán mới không đồng nghĩa dừng nghiệp vụ xử lý đơn hàng. Hành động kết thúc phải đúng phạm vi, đồng thời không tạo thêm gián đoạn ngoài kế hoạch.
+In Scenario A, halting new diagnostic file creation does not mean halting order-processing business operations. Termination actions must stay properly scoped without causing unintended outages.
 
-Gia hạn cần là một quyết định mới với căn cứ cập nhật. Không chỉ đổi ngày để giữ trạng thái “có hiệu lực”.
+Renewals require new decisions with updated rationale. Never just change dates to keep "active" status.
 
-### 10.4. Chỉ số phục vụ theo dõi
+### 10.4. Metrics Supporting Monitoring
 
-| Chỉ số | Cách diễn giải đúng |
+| Metric | Proper Interpretation |
 |---|---|
-| Quyết định sắp hết hạn hoặc đã quá hạn | Cần chủ sở hữu và hành động cụ thể |
-| Điều kiện chấp nhận chưa được xác minh | Phân biệt chưa có bằng chứng với đã phát hiện vi phạm |
-| Sai lệch cam kết dịch vụ | Ghi phạm vi, mốc thời gian và tác động nghiệp vụ thực tế |
-| Thời gian thu hồi quyền nhà cung cấp | Đo từ mốc đã định nghĩa đến lúc quyền thực sự mất hiệu lực |
-| Kết quả phục hồi và chuyển dịch vụ | Nêu kịch bản, dữ liệu và giới hạn đã kiểm tra |
-| Đầu việc khắc phục quá hạn | Gắn với quyết định và mức rủi ro hiện tại |
+| Decisions nearing or past expiry | Requires owner and concrete action |
+| Unverified acceptance conditions | Distinguish missing evidence from detected breach |
+| Service commitment deviations | Record scope, timestamps, and real business impact |
+| Vendor permission revocation time | Measured from defined mark until rights truly lose effect |
+| Recovery and service-portability results | State tested scenarios, data, and limits |
+| Overdue remediation items | Link to active decision and current risk level |
 
-Không dùng số lượng quyết định đã ký làm thước đo duy nhất cho hiệu quả quản trị rủi ro. Việc duy trì đúng điều kiện và xử lý sai lệch mới giúp quyết định còn giá trị.
+Do not use signed decision count as the sole measure of risk governance effectiveness. Maintaining conditions and resolving deviations are what keep decisions valid.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 |---|---|---|
-| Không xử lý thì coi là chấp nhận | Không có người chịu trách nhiệm hay giới hạn | Ghi quyết định chủ động, có căn cứ và thẩm quyền |
-| Nhóm kỹ thuật tự chấp nhận hậu quả kinh doanh | Quyết định vượt phạm vi được giao | Đưa đến đúng chủ sở hữu và cấp có thẩm quyền |
-| Chấp thuận đồng nghĩa yêu cầu đã đạt | Báo cáo kỹ thuật sai thực tế | Ghi riêng kết quả đáp ứng, ngoại lệ và quyết định |
-| Chấp nhận mục tiêu thay cho rủi ro hiện tại | Đánh giá dựa trên kiểm soát chưa hoạt động | Tách hiện tại, mục tiêu và tồn dư đã xác minh |
-| Hết hạn nhưng tự gia hạn | Cơ chế tạm thời trở thành lâu dài không kiểm soát | Quyết định lại với căn cứ cập nhật và phương án kết thúc |
-| Thuê ngoài là chuyển toàn bộ rủi ro | Bỏ sót cấu hình, phụ thuộc và hậu quả giữ lại | Chỉ rõ phần việc, nghĩa vụ, hậu quả và giới hạn |
-| Có cam kết dịch vụ là chắc chắn phục hồi được | Thiếu kiểm chứng nghiệp vụ đầu cuối | Đo toàn bộ RTO, RPO và kiểm tra phụ thuộc |
-| Giảm phí dịch vụ bằng toàn bộ thiệt hại | Ước lượng sai phần hậu quả được phân bổ | Đánh giá cơ chế thực tế và tổn thất còn lại |
-| Bảo hiểm thay cho kiểm soát bảo mật | Sự cố và hậu quả vẫn xảy ra | Duy trì yêu cầu bảo vệ và xem đúng phạm vi phân bổ tổn thất |
-| Bằng chứng nhà cung cấp áp dụng cho mọi cấu hình | Kết luận không đúng phạm vi | Đối chiếu dịch vụ, thời kỳ và trách nhiệm khách hàng |
-| Không có kế hoạch thoát | Khó đổi bên cung cấp hoặc khôi phục độc lập | Đặc tả xuất dữ liệu, kiểm tra và bàn giao trước sử dụng |
-| Hai bên cùng chịu trách nhiệm nhưng không có đầu mối | Sự cố bị chậm xử lý | Tách đầu ra, người chủ trì và mốc thời gian |
-| Chỉ theo dõi đến ngày ký | Điều kiện thực tế thay đổi nhưng quyết định vẫn được dùng | Giám sát hiệu lực và đánh giá lại theo sự kiện |
+| Unhandled means accepted | No owner or limits exist | Record active decision with rationale and authority |
+| Engineering self-accepts business losses | Decisions exceed delegated scope | Route to right owner and authority level |
+| Approval equals requirement met | Technical reporting misstates reality | Record compliance, exceptions, and decisions separately |
+| Accepting target instead of current risk | Assesses unlaunched controls | Separate current, target, and verified residual |
+| Expired yet auto-renewed | Temporary workaround turns unreviewed permanent | Re-decide with updated rationale and exit plan |
+| Outsourcing transfers all risk | Misses configs, dependencies, and retained losses | Specify tasks, duties, consequences, and limits |
+| Service SLA guarantees recovery | Lacks end-to-end business verification | Measure full RTO, RPO, and check dependencies |
+| Fee credits equal full damages | Misestimates allocated loss portion | Evaluate real mechanism and retained losses |
+| Insurance replaces security controls | Incidents and consequences still hit | Maintain protection requirements and verify coverage scope |
+| Vendor evidence covers all configs | Conclusions exceed scope | Reconcile services, periods, and customer duties |
+| No exit plan | Hard to switch vendors or restore independently | Specify export, testing, and handoff before use |
+| Jointly responsible with no lead | Slow incident response | Split deliverables, leads, and timelines |
+| Tracking stops on signing day | Reality shifts while old decision stays used | Monitor validity and reassess on triggers |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một ứng dụng lưu dữ liệu khách hàng và sử dụng dịch vụ quản lý sao lưu. Có hai đề xuất:
+An app stores customer data and uses a managed backup service. Two proposals exist:
 
-1. Trong 10 ngày, dùng kiểm tra thủ công quyền truy cập bản xuất thay cho một cơ chế kiểm tra tự động chưa hoàn tất.
-2. Giao nhà cung cấp phục hồi dữ liệu khi hạ tầng chính gặp sự cố, với mục tiêu dịch vụ được công bố trong tài liệu đề xuất.
+1. For 10 days, manually check export access permissions instead of an unfinished automated check.
+2. Delegate data recovery upon primary outage to a vendor, citing service targets advertised in a proposal brochure.
 
-Thực hiện:
+Tasks:
 
-1. Viết kịch bản rủi ro cho từng đề xuất, gồm tài sản, đường xảy ra, hậu quả và phạm vi.
-2. Ghi likelihood, impact, căn cứ và những điều chưa biết.
-3. Xác định yêu cầu bắt buộc nào vẫn phải đáp ứng.
-4. Với đề xuất thứ nhất, viết điều kiện chấp nhận, người có thẩm quyền, mốc hết hiệu lực và hành động khi quá hạn.
-5. Với đề xuất thứ hai, tách phần việc nhà cung cấp nhận, phần hậu quả được phân bổ và phần tổ chức giữ lại.
-6. Viết yêu cầu về danh tính, phân quyền, log và phục hồi có cách đo rõ ràng.
-7. Lập kế hoạch bằng chứng, gồm một trường hợp hợp lệ, một trường hợp trái quyền, một trường hợp lỗi và một trường hợp hết hạn.
-8. Đề xuất cách chuyển dịch vụ hoặc kết thúc cơ chế tạm thời.
+1. Write a risk scenario for each proposal, with assets, occurrence path, consequences, and scope.
+2. Record likelihood, impact, rationale, and unknowns.
+3. Identify mandatory requirements that still must be met.
+4. For proposal one, write acceptance conditions, authority, expiry mark, and overdue actions.
+5. For proposal two, separate vendor-assumed tasks, allocated consequences, and organization-retained portions.
+6. Write measurable requirements for identity, authorization, logs, and recovery.
+7. Plan evidence covering valid, unauthorized, error, and expired cases.
+8. Propose how to transition the service or retire the temporary mechanism.
 
-Câu hỏi tự đối chiếu:
+Self-check questions:
 
-- Quyết định đang chấp nhận rủi ro thực tế hay chỉ một mục tiêu dự kiến?
-- Có đang dùng phê duyệt để thay cho bằng chứng yêu cầu đã đạt?
-- Nhà cung cấp nhận phần hậu quả nào, căn cứ ở đâu?
-- Khi nhà cung cấp không đáp ứng, tổ chức còn phải làm gì?
-- Quyết định còn hiệu lực khi dữ liệu, người nhận hoặc kiến trúc thay đổi không?
-- Có thể kết thúc phương án mà vẫn bảo vệ dữ liệu và duy trì nghiệp vụ trong giới hạn đã chọn không?
+- Is the decision accepting real risk or merely a projected target?
+- Is approval substituting for evidence that requirements passed?
+- Which consequences does the vendor actually cover, and where is the basis?
+- When the vendor fails to meet targets, what must the organization still do?
+- Does the decision remain valid if data, recipients, or architecture change?
+- Can the arrangement end while still protecting data and sustaining business within chosen bounds?
 
-Chấp nhận và chuyển giao rủi ro đều cần giới hạn rõ ràng. Khi quyết định được gắn với yêu cầu, trách nhiệm, bằng chứng và cơ chế kết thúc, nhóm phát triển mới có cơ sở để triển khai và kiểm chứng phương án trong suốt vòng đời hệ thống.
+Both risk acceptance and transfer require clear boundaries. Only when decisions tie to requirements, accountability, evidence, and exit mechanisms can development teams implement and verify options across the system lifecycle.

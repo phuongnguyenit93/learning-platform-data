@@ -1,23 +1,23 @@
-# Column name allowlist: kiểm soát tên cột trong SQL cấu trúc động
+# Column Name Allowlist: Controlling Column Names in Dynamic SQL Structure
 
-> **Chương:** SQL cấu trúc động  
-> **Bài học:** Column name allowlist  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — phòng chống injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Module bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài này đi sâu vào trường hợp **tên cột SQL phải được chọn động**.
+> **Chapter:** Dynamic SQL Structure  
+> **Lesson:** Column name allowlist  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — preventing injection when untrusted data is interpreted as commands, queries, or executable syntax. The module covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defenses. This lesson dives into the case where **SQL column names must be selected dynamically**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **tên cột là thành phần cú pháp SQL** và thường không thể thay bằng bind parameter như một giá trị trong `WHERE`.
-2. Nhận diện vị trí người dùng có thể chi phối tên cột: `ORDER BY`, `SELECT`, `GROUP BY`, `UPDATE SET`, tìm kiếm theo trường và báo cáo động.
-3. Thiết kế **column name allowlist** ánh xạ khóa nghiệp vụ công khai sang identifier hoặc biểu thức SQL cố định do server kiểm soát.
-4. Kết hợp allowlist cấu trúc với **prepared statement** cho giá trị, validation, kiểm tra phân quyền và giới hạn tài nguyên.
-5. Viết kiểm thử chứng minh input không thể thay đổi cấu trúc SQL ngoài những lựa chọn đã khai báo, đồng thời các chức năng hợp lệ vẫn hoạt động.
-6. Phân biệt allowlist tên cột với escape/quote identifier, regex ký tự và các kiểm soát bảo mật khác.
+1. Explain why **column names are part of SQL syntax** and generally cannot be replaced with bind parameters like a value in `WHERE`.
+2. Identify places where users can influence column names: `ORDER BY`, `SELECT`, `GROUP BY`, `UPDATE SET`, field-based search, and dynamic reports.
+3. Design a **column name allowlist** mapping public business keys to fixed, server-controlled SQL identifiers or expressions.
+4. Combine structural allowlists with **prepared statements** for values, validation, authorization checks, and resource limits.
+5. Write tests proving inputs cannot alter SQL structure beyond declared choices while valid functionality continues to work.
+6. Distinguish column name allowlists from identifier escaping/quoting, character regexes, and other security controls.
 
-## 1. Vấn đề: SQL có phần cấu trúc và phần giá trị
+## 1. The Problem: SQL Has Structure Parts and Value Parts
 
-Xét chức năng liệt kê đơn hàng của một tenant, được phép sắp xếp theo ngày tạo hoặc tổng tiền:
+Consider a feature that lists a tenant's orders, allowing sorting by creation date or total amount:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -26,18 +26,18 @@ WHERE tenant_id = ?
 ORDER BY created_at DESC;
 ```
 
-Trong câu truy vấn này có hai nhóm khác nhau:
+This query has two distinct categories:
 
-- **Dữ liệu:** `tenant_id` là giá trị của điều kiện lọc. Giá trị có thể được truyền bằng placeholder `?` hoặc cú pháp tương ứng của driver.
-- **Cú pháp SQL:** `orders`, `tenant_id`, `created_at`, `DESC`, `ORDER BY` là những thành phần quyết định DB thực hiện truy vấn nào và theo thứ tự nào.
+- **Data:** `tenant_id` is a filter condition value. The value can be passed via a `?` placeholder or the driver's equivalent syntax.
+- **SQL syntax:** `orders`, `tenant_id`, `created_at`, `DESC`, `ORDER BY` are the components that determine which query the DB executes and in what order.
 
-Một API có thể cần người dùng chọn `sort=created` hoặc `sort=total`. Nếu lấy nguyên chuỗi `sort` từ request rồi nối vào `ORDER BY`, ứng dụng đã trao cho người dùng quyền ảnh hưởng tới **cấu trúc của lệnh SQL**, vượt quá ý nghĩa “chọn một trong hai kiểu sắp xếp”.
+An API may need users to choose `sort=created` or `sort=total`. If you take the raw `sort` string from the request and concatenate it into `ORDER BY`, the application grants the user control over **the structure of the SQL statement**, going beyond "choosing one of two sort modes".
 
-**Column name allowlist** giải quyết đúng tình huống này: từ một **khóa được phép** do client chọn, server tự quyết định **tên cột SQL thực sự**.
+A **column name allowlist** solves this exact situation: from an **allowed key** chosen by the client, the server itself decides the **actual SQL column name**.
 
-## 2. Tại sao không bind tên cột bằng placeholder?
+## 2. Why Not Bind Column Names With Placeholders?
 
-Prepared statement có thể bind các **giá trị**:
+Prepared statements can bind **values**:
 
 ```sql
 SELECT id, display_name
@@ -45,7 +45,7 @@ FROM customers
 WHERE email = ?;
 ```
 
-Nhưng với nhiều DBMS/driver, câu sau **không có nghĩa** “sắp xếp theo tên cột được gửi ở tham số”:
+However, across many DBMSs/drivers, the following statement **does not mean** "sort by the column name sent in the parameter":
 
 ```sql
 SELECT id, display_name
@@ -53,34 +53,34 @@ FROM customers
 ORDER BY ?;
 ```
 
-Placeholder tại đây đại diện cho **một biểu thức giá trị**, không phải tên cột được parser thay vào cấu trúc SQL. Tùy DBMS, câu truy vấn có thể bị từ chối hoặc đánh giá theo một giá trị hằng cho tất cả hàng, làm kết quả không được sắp xếp theo trường mong muốn.
+Here, the placeholder represents **a value expression**, not a column name substituted into SQL syntax by the parser. Depending on the DBMS, the query may be rejected or evaluated against a constant value for every row, leaving results unsorted by the intended field.
 
-Tương tự, không dùng `?` hoặc `$1` để thay tên bảng, identifier cột, keyword `ASC`/`DESC` hoặc một mảnh cú pháp tùy ý. Driver không phải “macro thay text”; nó có ranh giới **query structure vs. bound values**.
+Similarly, do not use `?` or `$1` to replace table names, column identifiers, `ASC`/`DESC` keywords, or arbitrary syntax fragments. A driver is not a "text-replacement macro"; it enforces a boundary of **query structure vs. bound values**.
 
-| Thành phần | Bản chất | Cách phòng vệ phù hợp |
+| Component | Nature | Appropriate Defense |
 |---|---|---|
-| `WHERE email = ?` | Giá trị so sánh | Bind parameter |
-| `WHERE tenant_id = ?` | Giá trị định danh tenant | Bind parameter + kiểm tra quyền |
-| `LIMIT ?` hoặc `OFFSET ?` (khi DBMS/driver hỗ trợ) | Giá trị số | Kiểm tra kiểu, giới hạn, bind |
-| `ORDER BY created_at` | Identifier cột | Chọn cột từ allowlist server |
-| `SELECT display_name, created_at` | Danh sách cột | Ánh xạ từng trường được phép; hạn chế lộ dữ liệu |
-| `UPDATE customers SET display_name = ?` | Tên cột và giá trị | Allowlist tên cột, bind giá trị |
-| `ORDER BY ... ASC` | Keyword hướng sắp xếp | Enum `asc/desc` ánh xạ sang hằng `ASC/DESC` |
-| `GROUP BY ...` | Cấu trúc nhóm | Allowlist tên trường/biểu thức nhóm |
-| Tên bảng, schema hoặc alias | Identifier/quan hệ dữ liệu | Danh sách cố định hoặc query builder đáng tin; phân quyền theo ngữ cảnh |
+| `WHERE email = ?` | Comparison value | Bind parameter |
+| `WHERE tenant_id = ?` | Tenant identifier value | Bind parameter + authorization check |
+| `LIMIT ?` or `OFFSET ?` (when DBMS/driver supports it) | Numeric value | Type check, bounds, bind |
+| `ORDER BY created_at` | Column identifier | Select column from server allowlist |
+| `SELECT display_name, created_at` | Column list | Map each allowed field; limit data exposure |
+| `UPDATE customers SET display_name = ?` | Column name and value | Allowlist column name, bind value |
+| `ORDER BY ... ASC` | Sort direction keyword | Enum `asc/desc` mapped to constant `ASC/DESC` |
+| `GROUP BY ...` | Grouping structure | Allowlist grouping field/expression names |
+| Table, schema, or alias name | Identifier / data relation | Fixed list or trusted query builder; context-aware authorization |
 
-**Không thể bind identifier** là lý do cần allowlist, không phải lý do để quay về nối chuỗi tùy ý.
+**The inability to bind identifiers** is the reason an allowlist is needed—not a reason to fall back to arbitrary string concatenation.
 
-## 3. Ví dụ lỗ hổng: ghép tên cột từ URL
+## 3. Vulnerability Example: Concatenating Column Names From a URL
 
-Một API Node.js có chức năng sắp xếp kết quả:
+A Node.js API provides result sorting:
 
 ```http
 GET /api/customers?sort=created&direction=desc HTTP/1.1
 Host: example.test
 ```
 
-Cách viết dễ mắc lỗi:
+Error-prone implementation:
 
 ```javascript
 app.get("/api/customers", async (req, res) => {
@@ -94,27 +94,27 @@ app.get("/api/customers", async (req, res) => {
 });
 ```
 
-Dù `tenant_id` đã được bind bằng `$1`, hai trường `sort` và `direction` vẫn đang được nối vào SQL dưới dạng text. Người gửi request có thể chọn một chuỗi không phải tên cột đơn lẻ, ví dụ một biểu thức hay một đoạn cú pháp SQL. Khi DB parser nhận câu truy vấn hoàn chỉnh, hai giá trị ấy có thể bị diễn giải như **cấu trúc**, không phải dữ liệu.
+Even though `tenant_id` is bound with `$1`, both `sort` and `direction` are concatenated into SQL as text. A requester can supply a string that is not a single column name—for instance, an expression or a fragment of SQL syntax. When the DB parser receives the complete query, those two values can be interpreted as **structure**, not data.
 
-Đây là SQL injection tại **vị trí identifier/keyword động**. Bảo vệ một phần `WHERE` không tự bảo vệ các vị trí khác.
+This is SQL injection at a **dynamic identifier/keyword position**. Protecting part of `WHERE` does not automatically protect other positions.
 
-Một “bản vá” chỉ kiểm tra `sort` gồm chữ, số, dấu gạch dưới vẫn chưa mô tả **cột nào thực sự được phép truy vấn**. Ví dụ `password_hash` có thể là identifier đúng cú pháp, nhưng tuyệt đối không phải một cột được client lựa chọn trong chức năng danh sách khách hàng.
+A "patch" that only checks that `sort` consists of letters, numbers, and underscores still fails to express **which columns are actually allowed to be queried**. For example, `password_hash` can be a syntactically valid identifier, yet it must never be a client-selectable column in a customer listing endpoint.
 
-## 4. Giải pháp chuẩn: ánh xạ khóa công khai sang cột cố định
+## 4. Standard Solution: Map Public Keys to Fixed Columns
 
-Trước hết xác định hợp đồng API:
+First define the API contract:
 
-| Khóa client | Cột DB được phép | Ý nghĩa nghiệp vụ |
+| Client Key | Allowed DB Column | Business Meaning |
 |---|---|---|
-| `name` | `display_name` | Sắp xếp theo tên hiển thị |
-| `created` | `created_at` | Sắp xếp theo thời gian tạo |
-| `total` | `total_amount` | Sắp xếp theo tổng tiền |
-| `direction=asc` | `ASC` | Tăng dần |
-| `direction=desc` | `DESC` | Giảm dần |
+| `name` | `display_name` | Sort by display name |
+| `created` | `created_at` | Sort by creation time |
+| `total` | `total_amount` | Sort by total amount |
+| `direction=asc` | `ASC` | Ascending |
+| `direction=desc` | `DESC` | Descending |
 
-Tên trong request **không cần trùng** tên cột trong DB. Việc tách hai lớp này vừa giúp bảo mật, vừa cho phép đổi schema mà không phá hợp đồng API.
+The name in the request **does not need to match** the column name in the DB. Separating these two layers both improves security and lets you change the schema without breaking the API contract.
 
-### 4.1. Ví dụ Node.js + PostgreSQL
+### 4.1. Node.js + PostgreSQL Example
 
 ```javascript
 const SORT_COLUMNS = Object.freeze({
@@ -153,24 +153,24 @@ async function listOrders(db, tenantId, query) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `query.sort` và `query.direction` chỉ dùng làm **khóa tra cứu**.
-2. SQL chỉ nhận `column` và `direction` được lấy từ **hằng số do server định nghĩa**.
-3. `tenantId` và giới hạn số bản ghi được bind như **giá trị**.
-4. `id ASC` là tiêu chí phụ để phân trang/sắp xếp ổn định khi hai hàng trùng khóa chính.
+1. `query.sort` and `query.direction` are used solely as **lookup keys**.
+2. The SQL receives only `column` and `direction` taken from **server-defined constants**.
+3. `tenantId` and the row limit are bound as **values**.
+4. `id ASC` acts as a secondary tie-breaker for stable pagination/ordering when two rows share the primary key value.
 
-Hệ thống thật cần xác thực/ủy quyền `tenantId` từ phiên đăng nhập đáng tin, không cho caller tự đặt tenant. Đối với ví dụ này, `display_name` là cột của bảng `orders` theo một **schema giả định**; triển khai thực tế phải chỉ dùng những cột tồn tại trong bảng đích hoặc biểu thức đã kiểm soát.
+A real system must authenticate/authorize `tenantId` from a trusted login session rather than letting the caller specify a tenant. For this example, `display_name` is a column on `orders` under a **hypothetical schema**; real implementations must only use columns that exist in the target table or controlled expressions.
 
-### 4.2. Vì sao phải kiểm tra khóa của chính object?
+### 4.2. Why Check Own Keys of the Object?
 
-JavaScript object có thể có các thuộc tính kế thừa trên prototype. Kiểu kiểm tra `if (key in SORT_COLUMNS)` có thể nhận cả những tên không được khai báo trực tiếp trong mapping. Dùng `Object.prototype.hasOwnProperty.call` hoặc `Map` giúp kiểm tra **đúng các lựa chọn đã cấu hình**, tránh đọc các thuộc tính ngoài hợp đồng.
+JavaScript objects can carry inherited properties on their prototype. Checks like `if (key in SORT_COLUMNS)` can match names not directly declared in the mapping. Using `Object.prototype.hasOwnProperty.call` or a `Map` checks **strictly the configured choices**, avoiding reading properties outside the contract.
 
-Đừng xem `Object.freeze` tự nó là cơ chế chống injection; nó chỉ giúp ngăn sửa các giá trị cấp đầu của object đó trong một số tình huống. Ranh giới quan trọng là **input không được trở thành SQL text tùy ý**.
+Do not treat `Object.freeze` by itself as an anti-injection mechanism; it only helps prevent mutating top-level values of that object in certain situations. The critical boundary is that **input must never become arbitrary SQL text**.
 
-## 5. Python: cách làm an toàn với sqlite3
+## 5. Python: Safe Approach With sqlite3
 
-Ví dụ danh sách sản phẩm, hỗ trợ sort theo `name` hoặc `newest`, hướng tăng/giảm:
+Example product listing supporting sorting by `name` or `newest`, ascending or descending:
 
 ```python
 SORT_COLUMNS = {
@@ -200,29 +200,29 @@ def list_products(conn, tenant_id, sort_key, direction, limit=50):
     return conn.execute(sql, (tenant_id, limit)).fetchall()
 ```
 
-Chuỗi `f"ORDER BY {column} {order}"` trong ví dụ không đưa giá trị input thô vào SQL: `column` và `order` là **các hằng số được chọn từ mapping nội bộ**. Điều này khác căn bản với `f"ORDER BY {sort_key} {direction}"`.
+The string `f"ORDER BY {column} {order}"` in this example does not insert raw input values into SQL: `column` and `order` are **constants selected from internal mappings**. This is fundamentally different from `f"ORDER BY {sort_key} {direction}"`.
 
-Cũng cần chú ý: `sqlite3` cho phép bind các giá trị bằng `?`, nhưng **không** dùng `?` để đại diện cho tên cột. Với các driver khác, cú pháp placeholder và khả năng hỗ trợ `LIMIT` có thể khác; nên đối chiếu tài liệu của driver đang dùng.
+Also note: `sqlite3` allows binding values with `?`, but **not** using `?` to represent a column name. With other drivers, placeholder syntax and `LIMIT` binding support may vary; consult the documentation of the driver in use.
 
-### Khi nào nên dùng truy vấn cố định?
+### When Should You Use Fixed Queries?
 
-Nếu chỉ có hai cách sort và query ít phức tạp, có thể viết **hai câu SQL riêng biệt**, chọn câu phù hợp bằng nhánh điều kiện. Cách này tránh sinh SQL động và dễ review hơn. Allowlist là phương án cho trường hợp cần cấu trúc động thực sự, không phải yêu cầu phải ghép câu SQL ở mọi chức năng.
+If there are only two sort options and the query is simple, you can write **two separate SQL statements** and select the right one with a conditional branch. This avoids generating dynamic SQL and is easier to review. Allowlists are for cases that genuinely require dynamic structure—not a mandate to assemble SQL strings in every feature.
 
-## 6. Identifier quoting và allowlist: không phải một
+## 6. Identifier Quoting and Allowlists Are Not the Same Thing
 
-Một số thư viện cung cấp API quote identifier đúng cú pháp DBMS, chẳng hạn `sql.Identifier` của Psycopg (PostgreSQL), hoặc phương thức tương đương trong query builder. Identifier quoting bảo đảm ký tự bên trong được **biểu diễn như một identifier** thay vì phá vỡ cú pháp.
+Some libraries provide APIs to quote identifiers according to DBMS syntax, such as Psycopg's `sql.Identifier` (PostgreSQL), or equivalent methods in query builders. Identifier quoting ensures characters inside are **represented as an identifier** instead of breaking syntax.
 
-Tuy nhiên, câu hỏi **“cột có đúng cú pháp identifier không?”** khác với **“client có được phép chọn cột đó không?”**
+However, the question **"is the column syntactically a valid identifier?"** is different from **"is the client allowed to select that column?"**
 
-Ví dụ một schema có cột `email`, `internal_note`, `password_hash`:
+For example, suppose a schema has columns `email`, `internal_note`, and `password_hash`:
 
-- Một thư viện có thể quote được cả ba cột.
-- Nhưng API danh sách khách hàng chỉ nên cho client chọn `email` hoặc một cột khác **được công bố**.
-- Nếu ứng dụng tự động quote **bất kỳ** tên cột nào người gửi yêu cầu, có thể tránh phá vỡ cú pháp nhưng vẫn để client thực hiện truy vấn trái hợp đồng, thăm dò cột nhạy cảm hoặc gây truy vấn tốn chi phí.
+- A library can quote all three columns.
+- Yet a customer listing API should only allow clients to select `email` or other **published** columns.
+- If an application automatically quotes **any** column name requested by the sender, it may prevent syntax breakage while still letting clients run queries outside the contract, probe sensitive columns, or trigger expensive queries.
 
-Quy tắc: **allowlist để quyết định quyền chọn cấu trúc; identifier quoting để biểu diễn cấu trúc đó đúng cú pháp**. Hai bước bổ sung cho nhau.
+Rule: **allowlists decide structural authorization; identifier quoting represents that structure with valid syntax**. The two steps complement each other.
 
-### Psycopg 3: identifier được chọn từ allowlist
+### Psycopg 3: Identifier Selected From an Allowlist
 
 ```python
 from psycopg import sql
@@ -247,23 +247,23 @@ def list_customers(cur, tenant_id, sort_key, direction):
         "SELECT id, display_name FROM customers "
         "WHERE tenant_id = %s ORDER BY {} {} LIMIT %s"
     ).format(
-        sql.Identifier(column),  # Identifier: cột được phép.
-        order                   # SQL keyword từ mapping hằng.
+        sql.Identifier(column),  # Identifier: allowed column.
+        order                   # SQL keyword from constant mapping.
     )
 
     cur.execute(statement, (tenant_id, 100))
     return cur.fetchall()
 ```
 
-Trong ví dụ, `sql.Identifier` quote identifier theo quy tắc PostgreSQL; `sql.SQL("ASC")`/`sql.SQL("DESC")` là các keyword **được tạo sẵn trong code**, không phải text client. `tenant_id` và `LIMIT` được bind bằng `%s` theo cơ chế driver.
+In this example, `sql.Identifier` quotes identifiers per PostgreSQL rules; `sql.SQL("ASC")`/`sql.SQL("DESC")` are **pre-built in code**, not client text. `tenant_id` and `LIMIT` are bound with `%s` via the driver's mechanism.
 
-Cần phân biệt API `sql.SQL(...)` với `sql.Identifier(...)` và `sql.Literal(...)`. Không đặt trực tiếp input người dùng vào `sql.SQL(input)`: nó biểu diễn **một fragment SQL**, không phải bộ lọc cấu trúc an toàn.
+Distinguish `sql.SQL(...)` from `sql.Identifier(...)` and `sql.Literal(...)`. Never pass user input directly to `sql.SQL(input)`: it represents **a SQL fragment**, not a safe structural filter.
 
-## 7. Column allowlist trong ORDER BY: nhiều hơn một cột
+## 7. Column Allowlists in `ORDER BY`: More Than One Column
 
-### 7.1. Cho chọn nhiều tiêu chí sort
+### 7.1. Allowing Multiple Sort Criteria
 
-Một API có thể cho client gửi:
+An API may allow the client to send:
 
 ```json
 {
@@ -274,29 +274,29 @@ Một API có thể cho client gửi:
 }
 ```
 
-Không nối các field/direction raw thành SQL. Thay vào đó:
+Do not concatenate raw field/direction strings into SQL. Instead:
 
-1. Xác minh `sort` là mảng với số phần tử bị giới hạn, ví dụ 1–3.
-2. Mỗi phần tử phải là object có đúng các trường mong đợi.
-3. Mỗi `field` thuộc allowlist **của chính endpoint**.
-4. Mỗi `direction` thuộc enum `asc/desc`.
-5. Chuyển từng cặp thành fragment **từ hằng số server**.
-6. Thêm tiêu chí phụ xác định thứ tự duy nhất khi phân trang, ví dụ `id ASC`.
-7. Giới hạn số tiêu chí và độ phức tạp để tránh truy vấn tốn chi phí.
+1. Verify `sort` is an array with a bounded number of elements, e.g., 1–3.
+2. Each element must be an object with exactly the expected fields.
+3. Each `field` belongs to **that endpoint's** allowlist.
+4. Each `direction` belongs to the `asc/desc` enum.
+5. Convert each pair into a fragment **from server constants**.
+6. Append a deterministic secondary criterion to break ties during pagination, e.g., `id ASC`.
+7. Cap the number of criteria and complexity to avoid expensive queries.
 
-Với cùng field lặp lại nhiều lần, policy có thể từ chối hoặc loại trùng theo một quy tắc rõ. Đừng dùng `sort.join(",")` trực tiếp trên dữ liệu bên ngoài.
+If the same field is repeated multiple times, policy can either reject or deduplicate according to an explicit rule. Never call `sort.join(",")` directly on external data.
 
-### 7.2. NULLS FIRST/LAST, collation và biểu thức sort
+### 7.2. `NULLS FIRST`/`LAST`, Collation, and Sort Expressions
 
-Trong PostgreSQL, `NULLS FIRST`/`NULLS LAST` và `COLLATE` cũng là cấu trúc truy vấn; nếu API cho phép lựa chọn, hãy map từ enum sang hằng SQL được định nghĩa sẵn.
+In PostgreSQL, `NULLS FIRST`/`NULLS LAST` and `COLLATE` are also query structure; if the API allows choosing them, map from an enum to predefined SQL constants.
 
-Một cột hiển thị trong UI có thể cần biểu thức cố định, ví dụ:
+A UI display column might require a fixed expression, for example:
 
 ```sql
 ORDER BY LOWER(display_name) ASC
 ```
 
-Lúc này mapping không nhất thiết là **một identifier**; có thể là **một lựa chọn sort expression cố định, được audit**:
+Here the mapping does not have to be **a single identifier**; it can be **a fixed, audited sort expression choice**:
 
 ```python
 SORT_EXPRESSIONS = {
@@ -305,24 +305,24 @@ SORT_EXPRESSIONS = {
 }
 ```
 
-Tuy nhiên, không được lấy một biểu thức từ client rồi coi nó như “tên cột”. Một biểu thức SQL được định nghĩa trong code cần được review, có giới hạn hiệu năng và nếu có thể nên xây bằng AST/query builder thay vì chuỗi tự do.
+However, never take an expression from the client and treat it as a "column name". A code-defined SQL expression must be reviewed, bounded in performance cost, and ideally constructed via AST/query builder rather than free-form strings.
 
-### 7.3. Phân trang ổn định
+### 7.3. Stable Pagination
 
-Nếu nhiều bản ghi trùng `created_at`, chỉ `ORDER BY created_at DESC` có thể khiến thứ tự giữa các bản ghi trùng không ổn định. Khi dùng `LIMIT`/`OFFSET` hoặc keyset pagination, nên có tie-breaker xác định như `id`, và bảo đảm index, chiều sort và logic cursor phù hợp. Đây là **tính đúng đắn và ổn định của kết quả**, không phải bản thân phòng chống SQLi, nhưng ảnh hưởng chất lượng API sau khi sửa lỗ hổng.
+If multiple records share the same `created_at`, `ORDER BY created_at DESC` alone can leave the order among tied records unstable. When using `LIMIT`/`OFFSET` or keyset pagination, include a deterministic tie-breaker such as `id`, and ensure indexes, sort directions, and cursor logic align. This concerns **correctness and stability of results**, not SQLi prevention itself, though it affects API quality after fixing the vulnerability.
 
-## 8. Dynamic SELECT: tên cột cũng là ranh giới dữ liệu
+## 8. Dynamic `SELECT`: Column Names Are Also a Data Boundary
 
-Một endpoint export cho phép chọn trường:
+An export endpoint allows selecting fields:
 
 ```http
 GET /api/customers/export?fields=id,name,created HTTP/1.1
 Host: example.test
 ```
 
-Nếu ghép nguyên chuỗi `fields` vào `SELECT`, client có thể chi phối cấu trúc truy vấn. Ngay cả khi escape/quote identifier đúng, client vẫn có thể chọn cột **không được phép xuất** nếu không có allowlist.
+If the raw `fields` string is concatenated into `SELECT`, the client can influence query structure. Even if identifiers are properly escaped/quoted, the client can still select columns **not permitted for export** without an allowlist.
 
-Ví dụ Node.js + PostgreSQL:
+Node.js + PostgreSQL example:
 
 ```javascript
 const EXPORT_COLUMNS = Object.freeze({
@@ -352,22 +352,22 @@ function buildExportSql(fields) {
   const sql = "SELECT " + selected.join(", ") +
               " FROM customers WHERE tenant_id = $1";
 
-  return sql;  // Gọi db.query(sql, [authorizedTenantId]).
+  return sql;  // Call db.query(sql, [authorizedTenantId]).
 }
 ```
 
-`selected` chỉ chứa tên cột từ danh sách nội bộ. Nhưng bảo mật dữ liệu còn yêu cầu:
+`selected` only contains column names from an internal list. Yet data security further requires:
 
-- Allowlist phải được **thu hẹp theo vai trò/quyền** nếu các vai trò có quyền export khác nhau.
-- Không lộ cột nội bộ hoặc PII chỉ vì schema DB có cột đó.
-- Chỉ sử dụng `authorizedTenantId` từ nguồn tin cậy, bind điều kiện tenant.
-- Xem xét giới hạn số dòng, phân trang, quy tắc export và rủi ro **CSV/formula injection** khi dữ liệu được xuất vào spreadsheet. Đây là rủi ro output sink **khác SQLi** và cần biện pháp theo định dạng.
+- The allowlist must be **narrowed by role/permission** if different roles have different export rights.
+- Never expose internal columns or PII merely because the DB schema contains those columns.
+- Only use `authorizedTenantId` from a trusted source, binding the tenant condition.
+- Consider row limits, pagination, export rules, and **CSV/formula injection** risks when exporting data into spreadsheets. That is a different output sink **distinct from SQLi** and requires format-specific mitigations.
 
-**Không dùng `SELECT *` như cách tránh thiết kế allowlist** khi chức năng cần hạn chế dữ liệu lộ ra. Nó có thể xuất thêm trường sau thay đổi schema và gây rủi ro quyền riêng tư.
+**Do not use `SELECT *` to avoid designing an allowlist** when a feature must restrict exposed data. It can leak newly added fields after schema changes and create privacy risks.
 
-## 9. Dynamic UPDATE: chỉ cho sửa cột có quyền chỉnh sửa
+## 9. Dynamic `UPDATE`: Only Allow Modifying Editable Columns
 
-Một API PATCH có thể nhận object các trường cần thay đổi:
+A `PATCH` API may receive an object of fields to update:
 
 ```json
 {
@@ -376,9 +376,9 @@ Một API PATCH có thể nhận object các trường cần thay đổi:
 }
 ```
 
-Lỗi thường gặp: lặp qua toàn bộ key từ body và tạo tên cột SQL động, khiến client có thể yêu cầu cập nhật `is_admin`, `tenant_id` hoặc trường không thuộc quyền thao tác. Đây có thể là **mass assignment**, và nếu ghép key thô thì còn có **SQL injection** tại vị trí tên cột.
+Common mistake: iterating over all keys from the body and generating SQL column names dynamically, allowing clients to request updates to `is_admin`, `tenant_id`, or unauthorized fields. This can cause **mass assignment**, and if keys are concatenated raw, also **SQL injection** at the column name position.
 
-Ví dụ mô hình xử lý theo allowlist:
+Allowlist-based handling pattern:
 
 ```javascript
 const EDITABLE_COLUMNS = Object.freeze({
@@ -408,7 +408,7 @@ function buildProfileUpdate(changes, profileId, tenantId) {
     if (typeof value !== "string" || value.length > 100) {
       throw new Error("Invalid field value");
     }
-    // Thực tế cần validator riêng cho displayName và timezone.
+    // In practice, dedicated validators are needed for displayName and timezone.
     values.push(value);
     assignments.push(
       EDITABLE_COLUMNS[key] + " = $" + values.length
@@ -429,19 +429,19 @@ function buildProfileUpdate(changes, profileId, tenantId) {
 }
 ```
 
-Tính an toàn về cấu trúc của ví dụ nằm ở chỗ:
+The structural safety of this example relies on:
 
-- Key từ client chỉ được tra trong `EDITABLE_COLUMNS`.
-- Phần `SET` được tạo từ hằng số và placeholder `$1`, `$2`...
-- Mọi **giá trị cập nhật** đều được bind.
-- Điều kiện `WHERE` nhận ID/tenant từ caller đã được validate/authorize, không từ raw SQL.
-- Các cột nhạy cảm không nằm trong danh sách cho phép nên không thể được cập nhật qua API này.
+- Client keys are only looked up in `EDITABLE_COLUMNS`.
+- The `SET` clause is built from constants and `$1`, `$2`, ... placeholders.
+- All **update values** are bound.
+- The `WHERE` clause receives validated/authorized ID/tenant from the caller, never raw SQL.
+- Sensitive columns are absent from the allowed list and cannot be updated via this API.
 
-Đối với triển khai thực tế, phải thêm **schema validation theo từng field**, kiểm tra chủ sở hữu bản ghi, xử lý tính đồng thời/phiên bản dữ liệu và tách chính sách chỉnh sửa của từng vai trò. Một cột có tên hợp lệ không đồng nghĩa caller có quyền sửa nó.
+In a real implementation, you must add **per-field schema validation**, record ownership checks, concurrency/versioning handling, and per-role edit policies. A syntactically valid column name does not imply the caller is authorized to modify it.
 
-## 10. Dynamic WHERE/GROUP BY/HAVING: tên cột và toán tử đều cần kiểm soát
+## 10. Dynamic `WHERE`/`GROUP BY`/`HAVING`: Both Column Names and Operators Must Be Controlled
 
-Không chỉ `ORDER BY` mới có identifier động. Một bộ lọc báo cáo có thể nhận:
+`ORDER BY` is not the only place with dynamic identifiers. A report filter may receive:
 
 ```json
 {
@@ -451,14 +451,14 @@ Không chỉ `ORDER BY` mới có identifier động. Một bộ lọc báo cáo
 }
 ```
 
-Thay vì dựng truy vấn từ text raw, ứng dụng nên ánh xạ:
+Instead of assembling a query from raw text, the application should map:
 
-- `field="total"` → cột `total_amount` từ **allowlist field**.
-- `operator="gte"` → toán tử `>=` từ **allowlist operator**.
-- `value=1000` → **tham số bind**, kèm kiểm tra kiểu và giới hạn.
-- `groupBy`, nếu có, → danh sách biểu thức nhóm được phép, giới hạn số phần tử.
+- `field="total"` → column `total_amount` from the **field allowlist**.
+- `operator="gte"` → operator `>=` from the **operator allowlist**.
+- `value=1000` → **bind parameter**, with type and range checks.
+- `groupBy`, if present, → allowed grouping expression list, bounded in item count.
 
-Ví dụ Python `sqlite3`:
+Python `sqlite3` example:
 
 ```python
 FILTER_COLUMNS = {
@@ -487,66 +487,66 @@ def filter_orders(conn, tenant_id, field, operator, value):
     return conn.execute(sql, (tenant_id, value)).fetchall()
 ```
 
-Trong hệ thống thật, mỗi field có thể cần loại giá trị khác nhau (số nguyên, tiền tệ cố định, timestamp), enum toán tử khác nhau và giới hạn riêng. Đừng chỉ dùng **một validator số chung** cho tất cả các loại field.
+In real systems, each field may require different value types (integers, fixed-point currency, timestamps), different operator enums, and separate bounds. Do not rely on **a single generic numeric validator** for all field types.
 
-Với `GROUP BY`/`HAVING`, còn phải kiểm tra tính đúng đắn của phép tổng hợp, quyền xem các chỉ số và chi phí query. Allowlist cấu trúc không tự ngăn truy vấn nặng, nên cần giới hạn độ phức tạp, thời gian và số bản ghi trả về.
+With `GROUP BY`/`HAVING`, you must also verify aggregation correctness, permissions to view metrics, and query cost. A structural allowlist does not automatically prevent expensive queries, so bound complexity, execution time, and returned row counts.
 
-## 11. Allowlist phải gắn với ngữ cảnh: không có “mọi cột trong database”
+## 11. Allowlists Must Be Context-Bound: There Is No "All Columns in the Database"
 
-Một sai lầm thiết kế là truy vấn metadata DB để lấy **tất cả tên cột hợp lệ**, rồi coi mọi tên có thật đều được phép cho bất kỳ API nào. Điều đó chỉ xác minh tên tồn tại, **không chứng minh quyền chọn cột**.
+A design flaw is querying DB metadata to fetch **all valid column names** and treating every real column as allowed for any API. That only verifies the name exists—it **does not prove permission to choose the column**.
 
-Mỗi endpoint/use case cần allowlist riêng:
+Each endpoint/use case needs its own allowlist:
 
-| Use case | Ví dụ các cột được phép | Không nên tự động cho phép |
+| Use Case | Example Allowed Columns | Should Not Be Automatically Allowed |
 |---|---|---|
-| Danh sách khách hàng | `display_name`, `created_at` | `password_hash`, `internal_note` |
-| Báo cáo bán hàng | `total_amount`, `created_at` | Cột hệ thống không liên quan |
-| Cập nhật hồ sơ cá nhân | `display_name`, `timezone` | `role`, `tenant_id`, `is_admin` |
-| Export công khai | Trường được công bố theo loại export | PII và cột nội bộ |
-| Search theo trường | Trường được lập index và cho phép tìm | Expression tùy ý, cột bảo mật hoặc rất tốn chi phí |
+| Customer list | `display_name`, `created_at` | `password_hash`, `internal_note` |
+| Sales report | `total_amount`, `created_at` | Unrelated system columns |
+| Profile update | `display_name`, `timezone` | `role`, `tenant_id`, `is_admin` |
+| Public export | Fields published per export type | PII and internal columns |
+| Field-based search | Indexed, searchable fields | Arbitrary expressions, security-sensitive or very costly columns |
 
-Có thể có **nhiều lớp chính sách**: allowlist theo endpoint, theo tenant gói dịch vụ, theo vai trò và theo cấu hình feature flag. Chính sách cuối cùng phải là giao cắt những quyền thực sự được cho phép.
+There may be **multiple policy layers**: allowlists by endpoint, tenant service tier, role, and feature flag configuration. The effective policy must be the intersection of what is genuinely permitted.
 
-Không để tên bảng, schema hay tenant ID do client kiểm soát trực tiếp quyết định vùng dữ liệu. Nếu hệ thống multi-tenant dùng schema hoặc table riêng, cần ánh xạ tenant đã xác thực sang identifier do server quản lý và kiểm soát cấu trúc/quote thích hợp. Điều kiện `tenant_id` được bind khi dùng shared table; tên schema động cần chính sách riêng.
+Never let a client-controlled table name, schema, or tenant ID directly determine the data scope. If a multi-tenant system uses separate schemas or tables, map the authenticated tenant to a server-managed identifier and enforce appropriate structure/quoting. A `tenant_id` condition is bound when using shared tables; dynamic schema names require a dedicated policy.
 
-## 12. Những cách “phòng vệ” không đủ
+## 12. Insufficient "Defenses"
 
-### 12.1. Chỉ cấm dấu cách, dấu nháy hoặc dấu chấm phẩy
+### 12.1. Only Blocking Spaces, Quotes, or Semicolons
 
-Một tên cột như `internal_note` không có ký tự đặc biệt nhưng vẫn có thể ngoài quyền của API. Blacklist ký tự có thể bỏ sót SQL expression không mong muốn hoặc phá chức năng hợp lệ.
+A column name like `internal_note` contains no special characters yet may still be outside the API's authorization scope. Character blocklists can miss unwanted SQL expressions or break legitimate functionality.
 
-### 12.2. Chỉ dùng regex cho identifier
+### 12.2. Using Only a Regex for Identifiers
 
-Regex `^[A-Za-z_][A-Za-z0-9_]*$` kiểm tra một dạng cú pháp, không quyết định **đó có phải cột được phép** hay không. Regex có thể là kiểm tra bổ sung khi API bắt buộc hỗ trợ tên nội bộ do admin quản lý, nhưng **không thay allowlist theo nghiệp vụ**.
+The regex `^[A-Za-z_][A-Za-z0-9_]*$` checks a syntactic shape; it does not decide **whether that column is allowed**. A regex may be an additional check when an API must support internal admin-managed names, but **it never replaces a business allowlist**.
 
-### 12.3. Quote identifier tùy ý từ client
+### 12.3. Quoting Arbitrary Identifiers From the Client
 
-Quote đúng giúp identifier không làm thoát cú pháp, nhưng có thể vẫn tạo truy vấn tới cột không được quyền dùng. **Identifier quoting ≠ authorization hoặc allowlist**.
+Proper quoting stops an identifier from breaking out of syntax, yet can still construct a query targeting an unauthorized column. **Identifier quoting ≠ authorization or allowlist**.
 
-### 12.4. Cố dùng placeholder thay identifier
+### 12.4. Trying to Use Placeholders Instead of Identifiers
 
-`ORDER BY ?` có thể không sắp xếp theo cột như mong muốn. Không làm việc đó rồi kết luận query đã an toàn và đúng nghiệp vụ. Chọn cấu trúc từ server.
+`ORDER BY ?` may fail to sort by the intended column. Do not do that and conclude the query is safe and functionally correct. Choose structure on the server.
 
-### 12.5. Chỉ tham số hóa WHERE
+### 12.5. Parameterizing Only `WHERE`
 
-`WHERE tenant_id = $1` là tốt, nhưng phần `ORDER BY`, `GROUP BY`, `SELECT` hoặc `UPDATE SET` vẫn có thể nguy hiểm nếu ghép raw input.
+`WHERE tenant_id = $1` is good, but `ORDER BY`, `GROUP BY`, `SELECT`, or `UPDATE SET` remains dangerous if raw input is concatenated.
 
-### 12.6. Dùng ORM nhưng vẫn truyền raw order string
+### 12.6. Using an ORM While Still Passing Raw Order Strings
 
-Một ORM có thể có API query builder an toàn và API raw/literal/unsafe. Cần xem đúng cách truyền cột và thứ tự trong ORM, không mặc định “ORM có sẵn là chống mọi SQLi”.
+An ORM may offer safe query-builder APIs alongside raw/literal/unsafe APIs. Verify how columns and ordering are passed in your ORM rather than assuming "having an ORM prevents all SQLi".
 
-### 12.7. Dùng chung allowlist quá rộng
+### 12.7. Sharing an Overly Broad Allowlist
 
-Allowlist “mọi cột trong bảng” có thể làm lộ trường nhạy cảm qua SELECT/export hay cho phép UPDATE trái quyền. Thiết kế theo tính năng, role và schema cụ thể.
+An "all columns in the table" allowlist can expose sensitive fields via `SELECT`/export or allow unauthorized `UPDATE`s. Design per feature, role, and specific schema.
 
-## 13. ORM và query builder: ưu tiên đối tượng cấu trúc
+## 13. ORMs and Query Builders: Prefer Structural Objects
 
-Một số ORM cho phép tham chiếu cột qua đối tượng model/metadata thay vì tạo chuỗi SQL. Ví dụ với SQLAlchemy 2.x, server có thể ánh xạ key API sang **column expression** do code định nghĩa:
+Some ORMs let you reference columns via model/metadata objects instead of building SQL strings. For example, with SQLAlchemy 2.x, the server can map API keys to **code-defined column expressions**:
 
 ```python
 from sqlalchemy import select, asc, desc
 
-# Giả sử Customer là model ORM đã định nghĩa trước.
+# Assumes Customer is a predefined ORM model.
 SORT_FIELDS = {
     "name": Customer.display_name,
     "created": Customer.created_at,
@@ -572,15 +572,15 @@ def build_customer_query(tenant_id, sort_key, direction):
     )
 ```
 
-Đây là ví dụ khái niệm; model `Customer` phải được định nghĩa trong dự án. Query builder tạo AST/biểu thức SQL từ **đối tượng cột được server chọn**, còn giá trị trong điều kiện được driver/ORM truyền qua cơ chế phù hợp.
+This is a conceptual example; the `Customer` model must be defined in the project. The query builder constructs an AST/SQL expression from **server-selected column objects**, while condition values are passed by the driver/ORM through the appropriate mechanism.
 
-Cần tránh `text(sort_key)`, raw SQL hoặc `getattr(Model, user_input)` mà không có allowlist: đó có thể là cách mở rộng ngoài ý định các attribute hoặc expression được truy vấn.
+Avoid `text(sort_key)`, raw SQL, or `getattr(Model, user_input)` without an allowlist: those can unintentionally expose arbitrary attributes or expressions to queries.
 
-**Rủi ro vẫn còn ngoài SQLi:** chọn cột có dữ liệu nhạy cảm, index kém, chi phí truy vấn lớn hoặc phạm vi tenant sai. ORM giúp biểu diễn cấu trúc an toàn; chính sách quyền vẫn do ứng dụng quyết định.
+**Risks remain beyond SQLi:** choosing columns with sensitive data, poor indexing, high query cost, or wrong tenant scope. ORMs help represent structure safely; permission policies are still enforced by the application.
 
-## 14. Stored procedure và dynamic SQL trong database
+## 14. Stored Procedures and Dynamic SQL Inside the Database
 
-SQL cấu trúc động không chỉ được tạo trong application code. Một stored procedure có thể nhận `sortColumn` hoặc `fieldName` rồi dựng SQL động bên trong:
+Dynamic SQL structure is not built solely in application code. A stored procedure might accept `sortColumn` or `fieldName` and assemble dynamic SQL internally:
 
 ```text
 Application (bind input) -> Stored procedure
@@ -592,45 +592,45 @@ Application (bind input) -> Stored procedure
                           Database executes
 ```
 
-Nếu procedure ghép trực tiếp tên cột người dùng vào dynamic SQL, nguy cơ vẫn tồn tại **bên trong DB**, mặc dù phía application đã bind tham số cho lời gọi procedure.
+If the procedure concatenates a user-supplied column name directly into dynamic SQL, the risk still exists **inside the DB**, even though the application bound the parameters to the procedure call.
 
-Khi thay đổi stored procedure:
+When modifying stored procedures:
 
-1. Quy định chính xác các trường được hỗ trợ; map key công khai sang tên cột cố định **bên trong procedure hoặc ở lớp đáng tin**.
-2. Dùng cơ chế bind parameter của DBMS cho **giá trị** trong dynamic SQL (ví dụ các API thực thi với tham số).
-3. Quote identifier bằng cơ chế DBMS khi thật sự cần sinh tên identifier, nhưng không bỏ qua allowlist.
-4. Giới hạn quyền của procedure và tài khoản gọi, bảo đảm không mở ra schema/bảng ngoài phạm vi.
-5. Kiểm thử bằng chính DBMS/version và quyền đang dùng; API dynamic SQL khác nhau giữa PostgreSQL, SQL Server, Oracle, MySQL...
+1. Specify the exact supported fields; map public keys to fixed column names **inside the procedure or in a trusted layer**.
+2. Use the DBMS's bind parameter mechanism for **values** inside dynamic SQL (e.g., parameterized execution APIs).
+3. Quote identifiers using the DBMS mechanism when generating identifier names is truly necessary, without skipping the allowlist.
+4. Restrict privileges of the procedure and calling account, ensuring out-of-scope schemas/tables are inaccessible.
+5. Test with the exact DBMS/version and privileges used in production; dynamic SQL APIs differ across PostgreSQL, SQL Server, Oracle, MySQL, etc.
 
-**Không đồng nhất “gọi stored procedure bằng prepared statement” với “mọi truy vấn bên trong procedure đều an toàn”.** Cần review tận sink SQL cuối cùng.
+**Do not equate "calling a stored procedure with a prepared statement" with "every query inside the procedure is safe".** Review all the way to the final SQL sink.
 
-## 15. Kiểm thử column name allowlist
+## 15. Testing Column Name Allowlists
 
-Kiểm thử phải chứng minh **chỉ các cấu trúc được server khai báo** có thể đi vào SQL. Cần cả unit test mapping, integration test DB/ORM và kiểm thử quyền/data exposure.
+Tests must prove **only server-declared structures** can enter SQL. Both mapping unit tests, DB/ORM integration tests, and authorization/data-exposure tests are needed.
 
-### 15.1. Bộ ca kiểm thử nền tảng
+### 15.1. Baseline Test Matrix
 
-| Đầu vào | Kết quả kỳ vọng |
+| Input | Expected Result |
 |---|---|
-| `sort=name` | Chọn `display_name` và trả dữ liệu sắp xếp đúng |
-| `sort=created` | Chọn `created_at` đúng |
-| `sort=total` nếu không thuộc endpoint hiện tại | Từ chối theo policy endpoint |
-| `sort=password_hash` | Từ chối dù cột tồn tại |
-| `sort=name DESC` | Từ chối vì không phải một key đã khai báo |
-| `sort=name;...` | Từ chối vì không phải một key đã khai báo |
-| `sort=__proto__` hoặc `constructor` | Không lấy nhầm thuộc tính kế thừa từ object mapping |
-| `direction=asc` và `direction=desc` | Chỉ tạo keyword `ASC` hoặc `DESC` cố định |
-| `direction` ngoài enum | Từ chối, không nối raw value |
-| `fields=[id,name]` | Chỉ xuất cột được phép |
-| `fields=[id,internal_note]` | Từ chối cột không được phép xuất |
-| `PATCH` với `role` hoặc `tenantId` không được sửa | Từ chối, không tạo mệnh đề `SET` cho trường ngoài quyền |
-| `WHERE` với tên chứa dấu nháy | Giá trị được bind, không làm thay đổi cú pháp |
-| Tenant ID hợp lệ nhưng caller không có quyền | Không truy cập dữ liệu tenant khác |
-| Trường sort hợp lệ nhưng truy vấn tốn thời gian | Có giới hạn kết quả, timeout và đánh giá index phù hợp |
+| `sort=name` | Selects `display_name` and returns properly sorted data |
+| `sort=created` | Selects `created_at` properly |
+| `sort=total` when not part of the current endpoint | Rejected per endpoint policy |
+| `sort=password_hash` | Rejected even though the column exists |
+| `sort=name DESC` | Rejected because it is not a declared key |
+| `sort=name;...` | Rejected because it is not a declared key |
+| `sort=__proto__` or `constructor` | Does not accidentally match inherited prototype properties from mapping object |
+| `direction=asc` and `direction=desc` | Produces only fixed `ASC` or `DESC` keywords |
+| Out-of-enum `direction` | Rejected, raw value never concatenated |
+| `fields=[id,name]` | Exports only allowed columns |
+| `fields=[id,internal_note]` | Rejects disallowed export column |
+| `PATCH` with uneditable `role` or `tenantId` | Rejected, does not generate a `SET` clause for unauthorized fields |
+| `WHERE` with a name containing quotes | Value is bound, does not alter syntax |
+| Valid tenant ID that the caller lacks access to | Does not access another tenant's data |
+| Valid sort field causing an expensive query | Bounded results, timeout, and appropriate index evaluation |
 
-Ký hiệu `sort=name;...` là ví dụ kiểm tra một chuỗi **không có trong allowlist**; không cần thử những thao tác phá hoại trên cơ sở dữ liệu thật. Hãy sử dụng môi trường được cấp phép và dữ liệu thử nghiệm.
+The notation `sort=name;...` illustrates testing a string **not in the allowlist**; there is no need to run destructive actions against real databases. Use authorized environments and test data.
 
-### 15.2. Unit test cho mapping (Node.js)
+### 15.2. Unit Tests for the Mapping (Node.js)
 
 ```javascript
 const assert = require("node:assert/strict");
@@ -664,27 +664,27 @@ for (const bad of [
 }
 ```
 
-Test này chỉ chứng minh **mapping chọn đúng giá trị**. Cần thêm integration test cho query thật để đảm bảo mọi caller sử dụng mapping, các giá trị `WHERE` được bind và chỉ đúng cột được phép xuất/sắp xếp.
+This test only proves **the mapping selects the right value**. Add integration tests against real queries to ensure every caller uses the mapping, `WHERE` values are bound, and only permitted columns are exported/sorted.
 
-### 15.3. Kiểm thử cấu trúc query và kết quả
+### 15.3. Testing Query Structure and Results
 
-Khi test ở tầng repository, xác minh:
+When testing at the repository layer, verify:
 
-- SQL được tạo **không chứa chuỗi input thô** ở vị trí identifier; chỉ chứa tên cột cố định.
-- Giá trị nhạy cảm/đa ký tự được truyền qua mảng bind, không được nối vào query text.
-- Sắp xếp có kết quả đúng và ổn định khi giá trị trùng nhau, dùng tie-breaker phù hợp.
-- Query không để lộ cột ngoài policy, kể cả trong export và JSON response.
-- Các đường gọi khác như batch, admin API hoặc webhook không bỏ qua allowlist.
-- Việc đổi schema cột không tạo lỗi âm thầm hoặc làm mapping trỏ sai dữ liệu.
-- Có kiểm tra ảnh hưởng đến hiệu năng của sắp xếp/lọc theo cột được phép; index và giới hạn trang phù hợp.
+- Generated SQL **contains no raw input strings** in identifier positions; only fixed column names appear.
+- Sensitive/multi-character values are passed through the bind array, never concatenated into query text.
+- Sorting yields accurate and deterministic results on tied values using an appropriate tie-breaker.
+- Queries do not leak columns outside policy, including in exports and JSON responses.
+- Alternate call paths such as batch jobs, admin APIs, or webhooks do not bypass the allowlist.
+- Column schema changes do not cause silent failures or make mappings point to wrong data.
+- Performance impact of sorting/filtering on allowed columns is checked; indexes and page limits are appropriate.
 
-Không nên chỉ kiểm tra một regex “column có dạng chữ/số” rồi gọi là đã chống SQL injection.
+Do not rely on testing a single "alphanumeric column" regex and declaring SQL injection prevented.
 
-## 16. Case study: API báo cáo theo trường do người dùng chọn
+## 16. Case Study: User-Selectable Reporting API
 
-### Bối cảnh
+### Context
 
-Một trang quản trị hiển thị đơn hàng, có bộ lọc theo tổng tiền, sắp xếp theo ngày và cho chọn những cột xuất trong CSV. Client gửi:
+An admin page displays orders, supports filtering by total amount, sorting by date, and choosing columns to export as CSV. The client sends:
 
 ```json
 {
@@ -694,54 +694,54 @@ Một trang quản trị hiển thị đơn hàng, có bộ lọc theo tổng ti
 }
 ```
 
-### Thiết kế ban đầu có vấn đề
+### Flawed Initial Design
 
-Backend nối `filter.field`, `sort.field` và từng giá trị trong `columns` trực tiếp vào SQL. Tham số `filter.value` được bind, nhưng **identifier động vẫn do client điều khiển**. Người gọi có thể yêu cầu trường không nằm trong hợp đồng hoặc đưa đoạn biểu thức ngoài ý định vào nơi DB parser hiểu là cú pháp.
+The backend concatenates `filter.field`, `sort.field`, and each item in `columns` directly into SQL. The `filter.value` parameter is bound, yet **dynamic identifiers remain client-controlled**. Callers can request fields outside the contract or supply unintended expression fragments where the DB parser treats them as syntax.
 
-### Thiết kế an toàn hơn
+### Safer Design
 
-- Tách ba allowlist **theo vai trò**: `FILTER_FIELDS`, `SORT_FIELDS` và `EXPORT_FIELDS`. Một cột có thể hợp lệ để lọc nhưng không được phép xuất.
-- `filter.op` được map từ enum `eq/gte/lte` sang toán tử hằng; validate kiểu/giới hạn của `filter.value`, rồi bind giá trị.
-- `sort.field` chỉ được chuyển thành một cột/expression có sẵn; `direction` thành `ASC` hoặc `DESC`.
-- `columns` được kiểm tra danh sách field hợp lệ, giới hạn số lượng và chống lặp; cấu trúc SELECT chỉ lấy các cột đã chọn và được phép.
-- Luôn ràng buộc `tenant_id` hoặc quyền đối tượng theo danh tính xác thực, bind giá trị.
-- Định nghĩa số trang/giới hạn kết quả và cách sắp xếp khi có giá trị bằng nhau.
-- Khi xuất CSV, xử lý nội dung ô theo chính sách output (bao gồm rủi ro formula injection nếu dữ liệu có thể bị spreadsheet diễn giải), đây là một **sink khác** với SQL.
+- Separate three **role-scoped** allowlists: `FILTER_FIELDS`, `SORT_FIELDS`, and `EXPORT_FIELDS`. A column may be valid to filter on yet disallowed for export.
+- `filter.op` maps from an `eq/gte/lte` enum to constant operators; validate type/bounds of `filter.value`, then bind the value.
+- `sort.field` converts only into an existing column/expression; `direction` into `ASC` or `DESC`.
+- `columns` is validated for allowed field names, count limits, and uniqueness; the `SELECT` structure takes only the selected permitted columns.
+- Always enforce `tenant_id` or object permissions from the authenticated identity, binding the value.
+- Define page sizes/result limits and tie-breaking order on equal values.
+- When exporting CSV, handle cell content according to output policy (including formula injection risks if data may be interpreted by spreadsheets), which is a **separate sink** from SQL.
 
-**Tổng kết tình huống:** một endpoint có thể có nhiều **vị trí cấu trúc SQL động khác nhau**. Không thể chỉ bảo vệ field sort mà quên projection, filter operator hoặc UPDATE. Mỗi vị trí phải có hợp đồng và mapping cụ thể.
+**Case Summary:** a single endpoint can contain several **distinct dynamic SQL structure positions**. You cannot secure only the sort field while forgetting projection, filter operators, or `UPDATE`. Every position requires an explicit contract and mapping.
 
-## 17. Liên hệ các kiểu injection và ranh giới tin cậy
+## 17. Relation to Other Injection Types and Trust Boundaries
 
-Column name allowlist là một ví dụ rất rõ của nguyên lý chung: **dữ liệu không đáng tin không được trở thành cú pháp điều khiển interpreter**.
+Column name allowlists are a clear example of a general principle: **untrusted data must not become syntax controlling an interpreter**.
 
-- **SQL injection:** tên cột/tên bảng/operator/keyword do client ảnh hưởng cần allowlist cấu trúc; các giá trị trong `WHERE`/`UPDATE` phải bind.
-- **NoSQL injection:** không để client tự định nghĩa toán tử hoặc pipeline tùy ý; dùng schema/DSL và dựng cấu trúc filter ở server.
-- **OS command injection:** chọn executable/operation từ allowlist, truyền giá trị qua argv thay vì ghép lệnh shell.
-- **LDAP/XPath injection:** giữ filter/expression do ứng dụng quyết định; escape hoặc bind giá trị theo grammar tương ứng.
-- **Template injection và XSS:** template source và HTML markup là cấu trúc được parser đánh giá; dữ liệu xuất phải encode/sanitize theo ngữ cảnh.
-- **Prompt injection:** văn bản không tin cậy không được cấp quyền quyết định công cụ hoặc chính sách; action/schema được kiểm tra phía server.
+- **SQL injection:** client-influenced column names/table names/operators/keywords need structural allowlists; values in `WHERE`/`UPDATE` must be bound.
+- **NoSQL injection:** do not let clients define arbitrary operators or pipelines; use schemas/DSLs and build filter structures on the server.
+- **OS command injection:** pick executables/operations from an allowlist and pass values via `argv` rather than concatenating shell commands.
+- **LDAP/XPath injection:** keep filters/expressions controlled by the application; escape or bind values according to the respective grammar.
+- **Template injection and XSS:** template source and HTML markup are structure evaluated by a parser; output data must be contextually encoded/sanitized.
+- **Prompt injection:** untrusted text must not be granted authority to choose tools or policies; actions/schemas are enforced in server code.
 
-Một allowlist tên cột **không** thay parameterization, output encoding hay kiểm soát quyền ở các sink khác. Đây là một lớp bảo vệ **cấu trúc SQL động** có phạm vi rõ ràng.
+A column name allowlist **does not** replace parameterization, output encoding, or authorization at other sinks. It is a **dynamic SQL structure** defense with a well-defined scope.
 
-## 18. Checklist review và triển khai
+## 18. Review and Implementation Checklist
 
-- [ ] Tất cả vị trí có cột động đã được tìm: `ORDER BY`, `SELECT`, `UPDATE SET`, `WHERE`, `GROUP BY`, `HAVING` và các truy vấn báo cáo.
-- [ ] Request chỉ được chọn **khóa nghiệp vụ**, không được truyền nguyên mảnh SQL.
-- [ ] Mỗi khóa được map sang **identifier/biểu thức cố định** do server định nghĩa và đã review.
-- [ ] Mapping được giới hạn **theo endpoint, thao tác và quyền**, không tự cho phép mọi cột trong schema.
-- [ ] Không dựa duy nhất vào regex tên identifier, blacklist ký tự hoặc quote identifier.
-- [ ] Các giá trị dữ liệu vẫn được **bind parameter**; identifier động không bị thay bằng placeholder sai ngữ nghĩa.
-- [ ] Các keyword `ASC/DESC`, operator, collation, `NULLS FIRST/LAST` nếu động đều được chọn từ enum/hằng.
-- [ ] Với nhiều trường sort/projection, có giới hạn số phần tử, chống trùng và quy tắc tie-breaker.
-- [ ] Có validation theo kiểu/độ dài/giới hạn và kiểm soát tài nguyên truy vấn.
-- [ ] Kiểm tra quyền tenant/record, cột được xuất và trường được cập nhật; không nhầm allowlist với authorization.
-- [ ] ORM/query builder không nhận raw text từ client; stored procedure và job nền được review ở sink thực sự.
-- [ ] Có test cho giá trị hợp lệ, khóa lạ, cột nhạy cảm, key thuộc prototype, direction lạ và dữ liệu có ký tự đặc biệt.
-- [ ] Integration test xác minh câu SQL thực tế, bind values, kết quả và giới hạn quyền.
-- [ ] Khi schema thay đổi, mapping/test được cập nhật có chủ đích và đo ảnh hưởng tới index/performance.
+- [ ] All positions with dynamic columns have been identified: `ORDER BY`, `SELECT`, `UPDATE SET`, `WHERE`, `GROUP BY`, `HAVING`, and reporting queries.
+- [ ] Requests may only choose **business keys**, never supply raw SQL fragments.
+- [ ] Each key maps to a **fixed identifier/expression** defined and reviewed on the server.
+- [ ] Mappings are restricted **by endpoint, operation, and authorization**, never automatically allowing every column in the schema.
+- [ ] Not relying solely on identifier name regexes, character blocklists, or identifier quoting.
+- [ ] Data values remain **bound via parameters**; dynamic identifiers are not replaced by semantically invalid placeholders.
+- [ ] Dynamic `ASC/DESC` keywords, operators, collations, and `NULLS FIRST/LAST` are chosen from enums/constants.
+- [ ] Multiple sort/projection fields have item-count limits, duplicate checks, and tie-breaker rules.
+- [ ] Type/length/bounds validation and query resource controls are in place.
+- [ ] Tenant/record permissions, exportable columns, and updatable fields are enforced; allowlists are not confused with authorization.
+- [ ] ORMs/query builders do not receive raw client text; stored procedures and background jobs are reviewed at the actual SQL sink.
+- [ ] Tests cover valid values, unknown keys, sensitive columns, prototype keys, invalid directions, and special-character data.
+- [ ] Integration tests verify the actual SQL statement, bound values, results, and privilege boundaries.
+- [ ] When schemas change, mappings/tests are intentionally updated and index/performance impact is measured.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Column name allowlist** là cơ chế giới hạn những **tên cột hoặc biểu thức truy vấn** mà phía ngoài có thể lựa chọn trong SQL cấu trúc động. Vì tên cột thuộc cú pháp SQL, nhiều prepared statement **không thể bind tên cột bằng placeholder** như một giá trị. Giải pháp là **ánh xạ khóa nghiệp vụ do client gửi sang cấu trúc SQL cố định của server**, còn mọi giá trị dữ liệu được **bind parameter**.
+A **column name allowlist** restricts which **column names or query expressions** external callers can select in dynamic SQL structure. Because column names belong to SQL syntax, many prepared statements **cannot bind column names with placeholders** like values. The solution is to **map client-supplied business keys to fixed server SQL structures**, while all data values use **parameter binding**.
 
-Một tên cột đúng cú pháp hoặc tồn tại trong database **chưa chắc được phép sử dụng**. Phải kiểm soát cột theo endpoint, chức năng và quyền người dùng; đồng thời kiểm thử các vị trí `SELECT`, `ORDER BY`, `WHERE`, `UPDATE` và stored procedure thực tế. Ranh giới an toàn được tạo bởi ba việc đi cùng nhau: **chỉ cho chọn cấu trúc đã định, truyền giá trị tách khỏi cú pháp và kiểm tra quyền truy cập tài nguyên**.
+A column name that is syntactically valid or exists in the database **is not necessarily permitted for use**. Columns must be controlled per endpoint, feature, and user role; meanwhile, test `SELECT`, `ORDER BY`, `WHERE`, `UPDATE`, and real stored procedures. The security boundary is formed by three things working together: **allowing selection only from predefined structures, passing values separately from syntax, and enforcing resource authorization**.

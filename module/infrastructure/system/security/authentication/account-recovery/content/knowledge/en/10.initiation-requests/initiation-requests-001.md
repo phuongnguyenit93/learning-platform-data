@@ -1,43 +1,43 @@
-# Recovery request payload: dữ liệu yêu cầu khởi tạo khôi phục tài khoản
+# Recovery request payload: account recovery initiation request data
 
-Payload khởi tạo khôi phục là dữ liệu mà ứng dụng gửi khi người dùng chọn “Quên mật khẩu”, “Mất MFA”, “Không còn passkey” hoặc một tình huống mất quyền truy cập khác. Đây là điểm tiếp nhận một yêu cầu, chưa phải bằng chứng người gửi sở hữu tài khoản.
+The recovery initiation payload is the data sent by an application when a user selects “Forgot password”, “Lost MFA”, “No longer have passkey”, or another loss-of-access scenario. It is the intake point for a request, not proof that the sender owns the account.
 
-Thiết kế payload cần giúp máy chủ xác định người dùng đang yêu cầu điều gì, đồng thời không tạo ra quyền thay đổi thông tin xác thực chỉ từ dữ liệu do người gọi tự khai. Một payload nhỏ nhưng có ranh giới rõ thường dễ bảo vệ hơn một biểu mẫu chứa nhiều cờ như `skipMfa`, `verified` hoặc địa chỉ tùy ý để nhận mã.
+The payload design needs to help the server determine what the user is requesting, while not creating authority to modify credentials solely from caller-asserted data. A small payload with clear boundaries is usually easier to defend than a form containing many flags such as `skipMfa`, `verified`, or an arbitrary address to receive a code.
 
-Bài học này tập trung vào hợp đồng của API khởi tạo trong luồng khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực. Các ví dụ là một thiết kế minh họa; tên trường, giới hạn và cách chia endpoint cần được điều chỉnh theo sản phẩm.
+This lesson focuses on the initiation API contract in recovery flows for passwords, MFA, passkeys, or authentication devices. The examples represent an illustrative design; field names, limits, and endpoint splits should be adjusted to fit the product.
 
-## 1. Payload khởi tạo được phép quyết định điều gì?
+## 1. What is the initiation payload allowed to decide?
 
-Yêu cầu khởi tạo có thể cung cấp:
+An initiation request may provide:
 
-- Định danh người dùng muốn khôi phục.
-- Mục đích khôi phục mà người dùng đang đề nghị.
-- Ngôn ngữ giao diện hoặc lựa chọn điều hướng nằm trong danh sách được hỗ trợ.
-- Thông tin kỹ thuật phục vụ gửi lại yêu cầu một cách an toàn, nếu API hỗ trợ.
+- The identifier of the user who wants to recover access.
+- The recovery purpose that the user is proposing.
+- The interface language or a navigation choice from a supported list.
+- Technical information to support safely resending a request, if supported by the API.
 
-Nó không tự quyết định:
+It does not unilaterally decide:
 
-- Người gửi là chủ tài khoản hợp pháp.
-- Kênh nào được tin cậy để nhận token.
-- Có thể bỏ qua MFA hoặc thay passkey hay không.
-- Bằng chứng đã đủ để thay mật khẩu.
-- Tài khoản phải bị khóa, session phải bị thu hồi hoặc yếu tố cũ phải bị xóa.
+- That the sender is the legitimate account owner.
+- Which channel is trusted to receive a token.
+- Whether MFA can be bypassed or a passkey can be replaced.
+- That evidence is sufficient to change a password.
+- That the account must be locked, sessions must be revoked, or old factors must be removed.
 
-Có thể diễn đạt ranh giới này như sau:
+This boundary can be expressed as follows:
 
 ```text
-Payload khởi tạo
-    -> đề nghị bắt đầu một quy trình
+Initiation payload
+    -> proposes starting a workflow
 
-Bằng chứng được kiểm tra + chính sách phía máy chủ
-    -> quyết định có cấp quyền khôi phục cụ thể hay không
+Verified evidence + server-side policy
+    -> decides whether to grant a specific recovery privilege
 ```
 
-Biết email của người khác là đủ để gửi một yêu cầu khởi tạo giả. Vì vậy, endpoint này phải được thiết kế với giả định người gọi có thể là kẻ tấn công và mọi trường do máy khách gửi đều có thể bị sửa.
+Knowing someone else's email is enough to send a spoofed initiation request. Therefore, this endpoint must be designed assuming the caller may be an attacker and every field sent by the client can be modified.
 
-## 2. Một hợp đồng API minh họa
+## 2. An illustrative API contract
 
-Giả sử sản phẩm hỗ trợ khởi tạo recovery bằng địa chỉ email của tài khoản:
+Suppose a product supports initiating recovery using the account's email address:
 
 ```http
 POST /v1/account-recovery/requests
@@ -57,23 +57,23 @@ Idempotency-Key: c10d40e1-8cfe-4f47-866d-4c32d1706d10
 }
 ```
 
-Trong ví dụ này, body không chứa mật khẩu mới, mã OTP, token khôi phục hoặc email mới để nhận liên kết. Các dữ liệu đó thuộc những quyết định và giai đoạn khác.
+In this example, the body does not contain a new password, OTP code, recovery token, or new email address to receive the link. That data belongs to different decisions and stages.
 
-| Trường | Bắt buộc trong ví dụ | Ý nghĩa | Ranh giới cần giữ |
+| Field | Required in example | Meaning | Boundary to preserve |
 | --- | --- | --- | --- |
-| `identifier` | Có | Đối tượng chỉ cách tìm tài khoản được đề nghị khôi phục | Không phải bằng chứng sở hữu |
-| `identifier.type` | Có | Loại định danh được endpoint chấp nhận | Chỉ nhận các giá trị đã hỗ trợ |
-| `identifier.value` | Có | Giá trị người dùng nhập | Kiểm tra kiểu, độ dài và xử lý theo quy tắc định danh của hệ thống |
-| `purpose` | Có | Mục đích người dùng yêu cầu | Không phải quyền đã được phê duyệt |
-| `locale` | Không | Ngôn ngữ thông điệp hoặc giao diện | Không làm thay đổi chính sách bảo mật |
-| `returnTo` | Không | Tên một điểm quay lại do máy chủ định nghĩa | Không phải URL tùy ý |
-| Header `Idempotency-Key` | Không, nếu API cho phép bỏ qua | Giúp nhận diện việc truyền lại cùng một thao tác khởi tạo | Không xác thực người dùng, không cấp quyền xem tài khoản |
+| `identifier` | Yes | Object specifying how to look up the account proposed for recovery | Not proof of ownership |
+| `identifier.type` | Yes | Identifier type accepted by the endpoint | Only accept supported values |
+| `identifier.value` | Yes | Value entered by the user | Validate type, length, and process according to the system's identifier rules |
+| `purpose` | Yes | Purpose requested by the user | Not an already-approved privilege |
+| `locale` | No | Language for messages or interface | Must not alter security policy |
+| `returnTo` | No | Name of a server-defined return point | Not an arbitrary URL |
+| Header `Idempotency-Key` | No, if the API allows omitting it | Helps identify retransmission of the same initiation operation | Does not authenticate the user, does not grant permission to view the account |
 
-Một sản phẩm có thể tách endpoint theo mục đích và bỏ trường `purpose`. Sản phẩm khác có thể hỗ trợ tên đăng nhập hoặc một định danh khác. Điều quan trọng là hợp đồng phải cụ thể, thay vì nhận mọi chuỗi rồi tự suy đoán một cách khó kiểm soát.
+A product may split endpoints by purpose and omit the `purpose` field. Another product may support a username or another identifier. What matters is that the contract is explicit, rather than accepting arbitrary strings and guessing in a hard-to-control way.
 
-### 2.1. Mục đích là yêu cầu của người dùng
+### 2.1. Purpose is the user's request
 
-Danh sách mục đích minh họa:
+Illustrative list of purposes:
 
 ```text
 PASSWORD_RESET
@@ -82,21 +82,21 @@ PASSKEY_RECOVERY
 DEVICE_LOSS_RECOVERY
 ```
 
-`DEVICE_LOSS_RECOVERY` có thể cần hỏi thêm ở bước sau vì mất một thiết bị chưa cho biết những phương tiện nào còn sử dụng được. Nó không có nghĩa máy chủ được phép xóa mọi yếu tố của tài khoản.
+`DEVICE_LOSS_RECOVERY` may require asking follow-up questions in a later step because losing one device does not indicate which factors remain usable. It does not mean the server is allowed to remove all factors from the account.
 
-Nếu tài khoản không có đường khôi phục phù hợp với mục đích được đề nghị, backend phải xử lý theo chính sách. Không tự chuyển sang một con đường yếu hơn chỉ để đáp ứng yêu cầu.
+If the account does not have a recovery path matching the proposed purpose, the backend must handle it according to policy. Do not automatically fall back to a weaker path just to satisfy the request.
 
-### 2.2. Kênh gửi phải do máy chủ lựa chọn theo cấu hình tin cậy
+### 2.2. The delivery channel must be selected by the server from trusted configuration
 
-Nếu email đang nhập là định danh để tìm tài khoản, điều đó chưa có nghĩa mọi địa chỉ trong body đều được phép nhận token.
+If the email being entered is the identifier used to look up the account, that does not mean any address in the body is permitted to receive a token.
 
-Máy chủ cần tra cứu tài khoản và các kênh recovery đã được gắn với tài khoản theo chính sách. Nếu địa chỉ đăng nhập đồng thời là kênh khôi phục hợp lệ, quan hệ đó đến từ dữ liệu và quy trình đăng ký phía máy chủ.
+The server needs to look up the account and the recovery channels already bound to the account under policy. If the sign-in address is also a valid recovery channel, that relationship comes from server-side data and registration workflows.
 
-Các trường như `sendTo`, `newRecoveryEmail` hoặc `destinationPhone` không nên được thêm vào endpoint khởi tạo rồi dùng trực tiếp làm nơi nhận bí mật. Việc thiết lập một kênh mới cần quy trình chứng minh quan hệ với tài khoản; chỉ nhận được mã tại kênh mới không đủ.
+Fields such as `sendTo`, `newRecoveryEmail`, or `destinationPhone` should not be added to the initiation endpoint and used directly as secret destinations. Establishing a new channel requires a workflow that proves its relationship to the account; merely receiving a code at the new channel is not enough.
 
-## 3. Schema giúp giới hạn hình dạng, không thay thế chính sách
+## 3. Schema limits shape, not policy
 
-Schema dưới đây minh họa một hợp đồng đóng: trường không được định nghĩa sẽ bị từ chối. Giới hạn 320 ký tự là lựa chọn của ví dụ ứng dụng, không phải tuyên bố về mọi địa chỉ email hợp lệ hoặc mọi hệ thống email.
+The schema below illustrates a closed contract: undefined fields will be rejected. The 320-character limit is a choice of this application example, not a claim about every valid email address or every email system.
 
 ```json
 {
@@ -141,22 +141,22 @@ Schema dưới đây minh họa một hợp đồng đóng: trường không đ�
 }
 ```
 
-Schema này chưa kiểm tra đầy đủ cú pháp email, chưa chứng minh email có tồn tại và chưa xác định tài khoản có được khôi phục hay không. Đó là những lớp kiểm tra khác nhau.
+This schema does not yet fully validate email syntax, does not prove the email exists, and does not determine whether the account is eligible for recovery. Those are separate validation layers.
 
-### 3.1. Kiểm tra trước khi tra cứu tài khoản
+### 3.1. Validation before account lookup
 
-Các quy tắc hình dạng nên được áp dụng độc lập với việc tài khoản có tồn tại:
+Shape rules should be applied independently of whether the account exists:
 
-- Chỉ nhận phương thức HTTP và kiểu nội dung đã công bố.
-- Giới hạn kích thước body trước khi phân tích toàn bộ JSON; xét cả dữ liệu sau giải nén nếu có hỗ trợ nén.
-- Từ chối JSON không hợp lệ, cấu trúc lồng quá sâu và kiểu dữ liệu không đúng.
-- Có chính sách rõ với khóa JSON trùng tên để tránh các thành phần hiểu cùng một body theo hai cách.
-- Kiểm tra trường bắt buộc, enum và độ dài chuỗi.
-- Từ chối các trường ngoài hợp đồng khi sử dụng mô hình schema đóng.
+- Accept only published HTTP methods and content types.
+- Limit body size before parsing the entire JSON; account for decompressed data if compression is supported.
+- Reject invalid JSON, overly deep nesting, and incorrect data types.
+- Have a clear policy for duplicate JSON keys to prevent components from interpreting the same body in two different ways.
+- Validate required fields, enums, and string lengths.
+- Reject out-of-contract fields when using a closed schema model.
 
-`null`, chuỗi rỗng, mảng hoặc một object đặt ở vị trí `identifier.value` không được âm thầm ép thành một giá trị để tra cứu.
+`null`, an empty string, an array, or an object placed in `identifier.value` must not be silently coerced into a value for lookup.
 
-Ví dụ sau phải bị từ chối vì sai kiểu, thay vì được ghép vào một truy vấn:
+The following example must be rejected for a type mismatch, rather than being interpolated into a query:
 
 ```json
 {
@@ -168,71 +168,71 @@ Ví dụ sau phải bị từ chối vì sai kiểu, thay vì được ghép và
 }
 ```
 
-Kiểm tra schema không thay thế truy vấn tham số hóa hoặc cách sử dụng API cơ sở dữ liệu an toàn. Hai lớp bảo vệ giải quyết các vấn đề liên quan nhưng khác nhau.
+Schema validation does not replace parameterized queries or safe database API usage. These two layers of defense address related but distinct problems.
 
-### 3.2. Không chuẩn hóa email bằng các quy tắc tùy tiện
+### 3.2. Do not normalize emails with arbitrary rules
 
-Chuẩn hóa phải thống nhất với quy tắc định danh đã dùng khi tạo và cập nhật tài khoản.
+Normalization must be consistent with the identifier rules used when creating and updating accounts.
 
-Không tự xóa dấu chấm, bỏ phần sau dấu cộng hoặc chuyển mọi biến thể địa chỉ thành cùng một tài khoản chỉ vì một nhà cung cấp email có hành vi như vậy. Cũng không nên tự chuyển toàn bộ địa chỉ sang chữ thường nếu hệ thống chưa định nghĩa cách đối chiếu tương ứng.
+Do not arbitrarily strip dots, drop everything after a plus sign, or fold all address variants into the same account simply because one email provider behaves that way. Nor should you automatically lowercase the entire address if the system has not defined corresponding matching rules.
 
-Một giá trị không được hợp nhất sai sang tài khoản khác. Nếu sản phẩm cho phép một thao tác xử lý khoảng trắng hoặc Unicode, thao tác đó cần được quy định nhất quán tại các điểm đăng ký, đăng nhập và khôi phục.
+A value must not be mistakenly merged into a different account. If the product allows whitespace trimming or Unicode processing, that operation must be specified consistently across registration, sign-in, and recovery.
 
-Mục tiêu là có một biểu diễn định danh phù hợp với hệ thống, không phải đoán người dùng muốn nói đến tài khoản nào bằng các biến đổi quá rộng.
+The goal is a canonical identifier representation consistent with the system, not guessing which account the user meant via overly broad transformations.
 
-## 4. Những trường không nên nhận từ máy khách
+## 4. Fields that should not be accepted from the client
 
-Các cờ đặc quyền thường xuất hiện khi đội phát triển muốn dùng chung một DTO cho nhiều bước. Điều này dễ dẫn tới việc dữ liệu không tin cậy tác động trực tiếp đến trạng thái bảo mật.
+Privileged flags often appear when development teams want to reuse a single DTO across multiple steps. This easily leads to untrusted data directly affecting security state.
 
-| Trường nguy hiểm nếu được tin trực tiếp | Vì sao không phù hợp với payload khởi tạo |
+| Field that is dangerous if trusted directly | Why it does not belong in the initiation payload |
 | --- | --- |
-| `verified: true` | Người gọi không thể tự chứng nhận bằng chứng của mình |
-| `skipMfa: true` | Biến mô tả khó khăn thành quyền bỏ qua chính sách |
-| `accountId` dùng thay cho tài khoản đã được máy chủ đối chiếu | Có thể làm các thành phần xử lý hai tài khoản khác nhau nếu không ràng buộc đúng |
-| `role`, `isAdmin`, `assuranceLevel` | Thuộc quyết định quyền hạn và mức xác thực phía máy chủ |
-| `token`, `otp`, `newPassword` | Thuộc bước kiểm tra hoặc chốt thay đổi, không cần cho yêu cầu khởi tạo trong hợp đồng này |
-| `sendTo`, `newRecoveryEmail` | Có thể chuyển bí mật đến kênh do kẻ tấn công kiểm soát |
-| `baseUrl`, `callbackUrl` tùy ý | Có thể làm liên kết hoặc điều hướng trỏ đến nơi không đáng tin cậy |
-| `clientIp`, `trustedDevice: true` | Không phải bằng chứng về nguồn mạng hay độ tin cậy của thiết bị |
-| `tokenTtl`, `maxAttempts` | Cho phép người gọi tự đặt thời hạn hoặc giới hạn bảo vệ |
+| `verified: true` | The caller cannot self-attest their own evidence |
+| `skipMfa: true` | Turns a description of difficulty into permission to bypass policy |
+| `accountId` used instead of a server-resolved account | Can cause components to operate on two different accounts if not properly bound |
+| `role`, `isAdmin`, `assuranceLevel` | Belongs to server-side authorization and authentication assurance decisions |
+| `token`, `otp`, `newPassword` | Belongs to verification or commit-change steps, unnecessary for initiation in this contract |
+| `sendTo`, `newRecoveryEmail` | Can redirect secrets to an attacker-controlled channel |
+| Arbitrary `baseUrl`, `callbackUrl` | Can make links or redirects point to untrusted destinations |
+| `clientIp`, `trustedDevice: true` | Not proof of network origin or device trust |
+| `tokenTtl`, `maxAttempts` | Allows the caller to set their own expiration or protection limits |
 
-Không phải mọi API đều cấm sử dụng định danh nội bộ. Vấn đề là không để hai trường định danh mâu thuẫn hoặc cho một mã tài khoản tự khai đóng vai trò chứng minh thẩm quyền. Với endpoint công khai trong ví dụ này, không cần nhận `accountId`.
+Not every API forbids using internal identifiers. The issue is preventing two identifier fields from conflicting or allowing a self-asserted account ID to act as proof of authority. For the public endpoint in this example, accepting `accountId` is unnecessary.
 
-Không đưa trực tiếp DTO khởi tạo vào một hàm cập nhật entity tài khoản. Hãy ánh xạ rõ các trường được sử dụng; trường không có trong hợp đồng không được trở thành thuộc tính có thể gán hàng loạt.
+Do not pass the initiation DTO directly into an account entity update function. Explicitly map the fields being used; fields outside the contract must not become mass-assignable properties.
 
-### 4.1. Không dùng trường mô tả sự cố như bằng chứng
+### 4.1. Do not use incident description fields as evidence
 
-Nếu giao diện hỏi “Bạn đã mất những gì?”, câu trả lời có thể giúp chọn hướng dẫn. Nhưng các giá trị như `lostMfa` hoặc `lostAllDevices` chỉ là lời khai của người gọi.
+If the interface asks “What did you lose?”, the answer can help select guidance. However, values such as `lostMfa` or `lostAllDevices` are merely caller assertions.
 
-Chúng không chứng minh rằng yếu tố cũ đã mất, cũng không cho phép hạ yêu cầu recovery. Máy chủ vẫn phải xác định chính sách và bằng chứng cho hành động được đề nghị.
+They do not prove that the old factor was lost, nor do they allow lowering recovery requirements. The server must still determine the policy and evidence required for the proposed action.
 
-### 4.2. Không dùng địa chỉ do người gọi cung cấp để dựng liên kết bí mật
+### 4.2. Do not use caller-supplied addresses to construct secret links
 
-Liên kết recovery nên được dựng từ origin và đường dẫn đã cấu hình đáng tin cậy. Không lấy nguyên `Host`, header chuyển tiếp hoặc `baseUrl` tùy ý của yêu cầu để làm nơi chứa token trong thông điệp gửi cho người dùng.
+Recovery links should be constructed from a configured, trusted origin and path. Do not take the raw `Host`, forwarding headers, or an arbitrary `baseUrl` from the request to serve as the container for a token in messages sent to the user.
 
-Nếu có hệ thống proxy phía trước, chỉ tin thông tin chuyển tiếp từ proxy đã được cấu hình tin cậy. Một header mang tên `X-Forwarded-Host` không tự trở thành đáng tin cậy chỉ vì nó có mặt.
+If there is a proxy in front, trust forwarding information only from proxies explicitly configured as trusted. A header named `X-Forwarded-Host` does not become trustworthy merely by being present.
 
-`returnTo` trong ví dụ là enum để máy chủ ánh xạ đến các điểm nội bộ được cho phép. Nó không được biến thành một URL tùy ý sau khi token đã được kiểm tra.
+`returnTo` in the example is an enum for the server to map to allowed internal destinations. It must not be turned into an arbitrary URL after the token has been verified.
 
-## 5. Ranh giới tenant và ngữ cảnh thực thi
+## 5. Tenant boundaries and execution context
 
-Trong hệ thống nhiều tổ chức, cùng một địa chỉ email có thể liên quan đến nhiều tài khoản hoặc chính sách khác nhau.
+In a multi-tenant system, the same email address may be associated with multiple accounts or different policies.
 
-Nếu API cần tenant, phải định nghĩa nguồn tenant rõ ràng: domain ứng dụng được ánh xạ tin cậy, ngữ cảnh tổ chức đã xác lập hoặc một định danh công khai được đối chiếu theo quy tắc cụ thể. Không để body tự khai `tenantId` rồi được xem như bằng chứng người gọi có quyền trong tenant đó.
+If the API requires a tenant, a clear tenant source must be defined: a trusted-mapped application domain, an established organizational context, or a public identifier resolved by explicit rules. Do not let the body self-assert `tenantId` and treat it as proof that the caller has permissions in that tenant.
 
-Các điểm cần ràng buộc gồm:
+Points that must be bound include:
 
-- Tra cứu định danh trong đúng phạm vi tenant.
-- Áp dụng chính sách recovery của đúng tenant và loại tài khoản.
-- Gắn token, giao dịch và quyền về sau với cùng phạm vi đó.
-- Không cho việc đổi đường dẫn, header hoặc một trường body làm chuyển giao dịch sang tổ chức khác.
-- Không tiết lộ sự tồn tại của tài khoản qua phản hồi khác nhau giữa các nhánh tra cứu.
+- Looking up the identifier within the exact tenant scope.
+- Applying the recovery policy of the exact tenant and account type.
+- Binding subsequent tokens, transactions, and privileges to that same scope.
+- Preventing changes to a path, header, or body field from shifting the transaction to another organization.
+- Not disclosing account existence via differing responses across lookup branches.
 
-Một session đang có, nếu được phép dùng làm ngữ cảnh bổ sung, phải được kiểm tra phía máy chủ. Nó không biến mọi yêu cầu recovery gửi từ trình duyệt đó thành yêu cầu có đủ quyền. Có session và vừa xác thực lại bằng một phương tiện thích hợp là hai điều khác nhau.
+An existing session, if permitted as supplementary context, must be verified server-side. It does not turn every recovery request sent from that browser into a fully authorized request. Having a session and having recently re-authenticated with an appropriate factor are two different things.
 
-## 6. Phản hồi công khai không được xác nhận tài khoản tồn tại
+## 6. Public responses must not confirm account existence
 
-Một phản hồi minh họa cho yêu cầu hợp lệ về hình dạng:
+An illustrative response for a syntactically valid request:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -242,100 +242,100 @@ Content-Type: application/json
 
 ```json
 {
-  "message": "Nếu thông tin phù hợp với một tài khoản có thể khôi phục, hướng dẫn sẽ được gửi qua kênh đã đăng ký.",
+  "message": "If the information matches a recoverable account, instructions will be sent via the registered channel.",
   "receiptId": "rcpt-opaque-example"
 }
 ```
 
-Trong hợp đồng này, `202` có nghĩa hệ thống đã tiếp nhận yêu cầu để xử lý, không có nghĩa đã tìm thấy tài khoản, đã gửi email hoặc đã cấp quyền recovery.
+In this contract, `202` means the system has accepted the request for processing; it does not mean an account was found, an email was sent, or recovery privilege was granted.
 
-`receiptId` là mã tiếp nhận mờ dùng cho tương quan vận hành. Nó không phải token recovery và không tự cấp quyền xem tiến độ của một tài khoản. Nếu sản phẩm không cần mã tiếp nhận công khai, có thể bỏ trường này để giảm bề mặt xử lý.
+`receiptId` is an opaque intake receipt used for operational correlation. It is not a recovery token and does not itself grant permission to view the progress of an account. If the product does not need a public receipt ID, this field can be omitted to reduce the processing surface.
 
-Cần giữ phản hồi công khai phù hợp giữa các trường hợp:
+Public responses must remain consistent across cases:
 
-- Định danh không khớp tài khoản nào.
-- Tài khoản tồn tại nhưng không hỗ trợ mục đích được đề nghị.
-- Yêu cầu đã được hợp nhất với một yêu cầu trước.
-- Kênh hợp lệ đang chịu giới hạn gửi.
-- Hệ thống đã tiếp nhận yêu cầu nhưng tác vụ gửi sẽ được quyết định ở bước xử lý sau.
+- The identifier matches no account.
+- The account exists but does not support the proposed purpose.
+- The request was coalesced with a previous request.
+- A valid channel is currently rate-limited for sending.
+- The system accepted the request, but the dispatch task will be decided in a later processing step.
 
-Không trả lại email khôi phục bị che một phần, trạng thái MFA, số passkey hoặc loại tài khoản chỉ vì người gọi biết địa chỉ đăng nhập. Những thông tin đó vẫn có thể hỗ trợ dò tài khoản và lập kế hoạch tấn công.
+Do not return a partially masked recovery email, MFA status, passkey count, or account type merely because the caller knows the sign-in address. That information can still aid account enumeration and attack planning.
 
-### 6.1. Lỗi cú pháp khác lỗi liên quan đến tài khoản
+### 6.1. Syntax errors differ from account-related errors
 
-| Tình huống | Phản hồi có thể dùng trong thiết kế này | Điều kiện để không tạo kênh dò |
+| Scenario | Response usable in this design | Condition to avoid creating an enumeration oracle |
 | --- | --- | --- |
-| JSON hỏng hoặc thiếu trường bắt buộc | Lỗi đầu vào, chẳng hạn `400` | Áp dụng cùng quy tắc trước khi xét tài khoản |
-| Body vượt giới hạn | Từ chối theo hợp đồng, chẳng hạn `413` | Không phụ thuộc định danh có tồn tại |
-| Kiểu nội dung không được hỗ trợ | Từ chối theo hợp đồng, chẳng hạn `415` | Kiểm tra ở lớp tiếp nhận |
-| Nguồn gửi vượt giới hạn chung | Giới hạn yêu cầu, có thể là `429` | Tiêu chí công khai không được dựa riêng vào việc có tài khoản |
-| Định danh hợp lệ nhưng không tìm thấy tài khoản | Phản hồi tiếp nhận chung | Không xác nhận kết quả tra cứu |
-| Chính sách tài khoản không cho phép recovery đó | Phản hồi tiếp nhận chung | Không tiết lộ cấu hình tài khoản |
-| Hệ thống tiếp nhận không thể lưu yêu cầu | Lỗi dịch vụ chung | Không chỉ bộc lộ trên nhánh tài khoản tồn tại |
+| Malformed JSON or missing required fields | Input error, such as `400` | Apply the same rules before evaluating the account |
+| Body exceeds limit | Reject per contract, such as `413` | Independent of whether the identifier exists |
+| Unsupported content type | Reject per contract, such as `415` | Checked at the intake layer |
+| Sender exceeds global rate limit | Request throttling, potentially `429` | Public criteria must not depend specifically on account existence |
+| Valid identifier but account not found | Generic intake response | Do not confirm lookup result |
+| Account policy disallows that recovery | Generic intake response | Do not disclose account configuration |
+| Intake system cannot persist the request | Generic service error | Do not expose only on the existing-account branch |
 
-Mã trạng thái cụ thể cần thống nhất với hợp đồng API. Không phải mọi lỗi đều phải được che thành thành công; điều cần tránh là biến kết quả tra cứu tài khoản hoặc cấu hình bảo mật thành một khác biệt mà người ngoài quan sát được.
+Specific status codes must align with the API contract. Not every error has to be masked as success; what must be avoided is turning an account lookup result or security configuration into an externally observable difference.
 
-### 6.2. Nội dung giống nhau chưa đủ
+### 6.2. Identical content is not enough
 
-Thời gian phản hồi, kích thước body, header, bước xác minh bổ sung hoặc hành vi retry có thể làm lộ khác biệt giữa các nhánh.
+Response timing, body size, headers, additional verification steps, or retry behavior can reveal differences between branches.
 
-Một hướng thiết kế là tiếp nhận yêu cầu theo đường xử lý chung và thực hiện tra cứu, chọn chính sách, gửi thông điệp ở phía bất đồng bộ. Cần đánh giá cả hành vi thực tế; chỉ thêm một khoảng chờ ngẫu nhiên không bảo đảm loại bỏ khác biệt có thể quan sát qua nhiều lần thử.
+One design approach is to accept the request along a common processing path and perform lookup, policy selection, and message dispatch asynchronously. Actual behavior must still be evaluated; simply adding a random delay does not guarantee eliminating observable differences across multiple attempts.
 
-## 7. Chống lạm dụng và gửi lại yêu cầu
+## 7. Abuse prevention and request retries
 
-### 7.1. Giới hạn theo nhiều phạm vi
+### 7.1. Multi-scope rate limiting
 
-Endpoint công khai có thể bị dùng để gửi thư hàng loạt, quấy rối một tài khoản, dò định danh hoặc làm đầy hàng đợi.
+A public endpoint can be abused to send bulk emails, harass an account, enumerate identifiers, or flood queues.
 
-Nên xét ngân sách theo nguồn gửi, định danh đích, tenant, phạm vi hệ thống và tài nguyên gửi. IP không đại diện chắc chắn cho một người: nhiều người có thể dùng chung một mạng, còn kẻ tấn công có thể thay đổi nguồn.
+Budgets should be considered across sender source, target identifier, tenant, system scope, and sending resources. IP does not reliably represent a single person: many users may share a network, while an attacker can rotate sources.
 
-Giới hạn theo định danh có thể áp dụng với mọi định danh đã chuẩn hóa mà không cần xác nhận tài khoản tồn tại. Nếu giới hạn phụ thuộc dữ liệu tài khoản, kết quả đó không nên trở thành một phản hồi công khai khác biệt.
+Per-identifier limits can be applied to any normalized identifier without confirming account existence. If a limit depends on account data, that outcome should not become a distinct public response.
 
-Một CAPTCHA hoặc bước chống bot có thể hỗ trợ quản lý lạm dụng, nhưng không chứng minh quyền sở hữu tài khoản. Hoàn thành bước đó không làm giảm yêu cầu bằng chứng ở giai đoạn recovery.
+A CAPTCHA or anti-bot step can assist abuse management, but it does not prove account ownership. Completing that step does not reduce the evidence requirements in the recovery stage.
 
-### 7.2. Idempotency không phải quyền xác thực
+### 7.2. Idempotency is not authentication authority
 
-Người dùng có thể bấm hai lần hoặc ứng dụng có thể truyền lại vì mất phản hồi. Nếu hỗ trợ `Idempotency-Key`, máy chủ cần xác định:
+A user may double-click, or an app may retransmit after losing a response. If `Idempotency-Key` is supported, the server must define:
 
-- Phạm vi mà khóa có ý nghĩa, chẳng hạn ứng dụng và ngữ cảnh gửi đã được xác định.
-- Thời gian lưu kết quả tiếp nhận.
-- Cách ràng buộc khóa với nội dung yêu cầu đã chuẩn hóa, tenant và mục đích.
-- Hành vi khi cùng khóa được gửi với nội dung khác.
-- Cách tránh cho một khóa đoán được trở thành công cụ đọc yêu cầu của người khác.
+- The scope within which the key has meaning, such as an established application and submission context.
+- The retention period for the intake result.
+- How the key is bound to the normalized request content, tenant, and purpose.
+- Behavior when the same key is sent with different content.
+- How to prevent a predictable key from becoming a tool to read someone else's request.
 
-Với cùng khóa và cùng thao tác trong phạm vi hợp lệ, có thể trả lại kết quả tiếp nhận trước đó thay vì tạo thêm thông báo. Nếu khóa bị dùng với nội dung khác, có thể trả lỗi hợp đồng theo quy tắc độc lập với sự tồn tại tài khoản.
+With the same key and the same operation within a valid scope, the previous intake result can be returned instead of generating additional notifications. If a key is reused with different content, a contract error can be returned under rules independent of account existence.
 
-Khóa do máy khách gửi là dữ liệu không tin cậy. Cần giới hạn kích thước và không đưa nguyên giá trị vào log không được bảo vệ. Hợp nhất yêu cầu vì idempotency cũng khác việc cấm người dùng bắt đầu một yêu cầu mới sau khi yêu cầu cũ hết hạn.
+Client-sent keys are untrusted data. Size must be bounded and raw values must not be written to unprotected logs. Coalescing requests via idempotency is also distinct from forbidding a user from starting a new request after an old one expires.
 
-### 7.3. Không để khởi tạo trở thành công cụ vô hiệu hóa recovery
+### 7.3. Do not let initiation become a tool to invalidate recovery
 
-Một thiết kế cứ nhận yêu cầu mới là hủy token cũ có thể bị lạm dụng: kẻ tấn công gửi liên tục để liên kết của người dùng thật luôn mất hiệu lực.
+A design that invalidates old tokens whenever a new request arrives can be abused: an attacker sends requests continuously so the legitimate user's link is always invalidated.
 
-Chính sách phát hành lại cần xét đồng thời giới hạn số bí mật còn hiệu lực, khả năng dùng lại, việc hợp nhất thông báo và nguy cơ gây gián đoạn. Không có quy tắc đơn giản rằng mọi lần khởi tạo đều phải tạo token mới hoặc đều phải hủy toàn bộ token trước.
+Reissuance policy must consider the limit on active secrets, reusability, notification coalescing, and disruption risk together. There is no simple rule that every initiation must create a new token or must revoke all prior tokens.
 
-Tương tự, chỉ gửi một yêu cầu chưa được xác minh không nên tự khóa tài khoản, xóa MFA, đăng xuất mọi thiết bị hoặc thay kênh khôi phục. Đó là các tác động bảo mật cần căn cứ và quyền phù hợp.
+Similarly, merely submitting an unverified request should not automatically lock an account, remove MFA, sign out all devices, or change recovery channels. Those are security-impacting actions requiring proper justification and authority.
 
-## 8. Tách payload công khai khỏi lệnh xử lý nội bộ
+## 8. Separating public payload from internal processing commands
 
-Một thiết kế minh họa có thể chia thành hai giai đoạn:
+An illustrative design can be split into two stages:
 
 ```mermaid
 flowchart TD
-    A["Nhận payload công khai"] --> B["Kiểm tra cấu trúc và giới hạn tiếp nhận"]
-    B --> C["Chuẩn hóa theo hợp đồng và ràng buộc ngữ cảnh"]
-    C --> D["Ghi yêu cầu cùng công việc xử lý một cách bền vững"]
-    D --> E["Trả phản hồi tiếp nhận chung"]
-    D --> F["Xử lý bất đồng bộ"]
-    F --> G["Tra cứu đúng phạm vi, chọn chính sách"]
-    G --> H{"Có đường xử lý được phép?"}
-    H -->|"Không"| I["Kết thúc nội bộ, không tiết lộ tài khoản"]
-    H -->|"Có"| J["Tạo giao dịch hoặc thử thách theo chính sách"]
-    J --> K["Gửi qua kênh đã đăng ký và ghi nhận kết quả"]
+    A["Receive public payload"] --> B["Validate structure and intake limits"]
+    B --> C["Normalize per contract and bind context"]
+    C --> D["Persist request and processing job durably"]
+    D --> E["Return generic intake response"]
+    D --> F["Asynchronous processing"]
+    F --> G["Scoped lookup, select policy"]
+    G --> H{"Is a permitted path available?"}
+    H -->|"No"| I["Finish internally, do not disclose account"]
+    H -->|"Yes"| J["Create transaction or challenge per policy"]
+    J --> K["Send via registered channel and record outcome"]
 ```
 
-Việc dùng hàng đợi không tự bảo đảm an toàn. Cần bảo vệ dữ liệu trong hàng đợi, kiểm soát quyền của bên xử lý và có cơ chế phục hồi khi gửi hoặc ghi trạng thái bị lỗi.
+Using a queue does not automatically guarantee safety. Data in the queue must be protected, processor permissions controlled, and recovery mechanisms provided when dispatch or state persistence fails.
 
-Mã giả sau chỉ thể hiện thứ tự trách nhiệm, không phải mã triển khai hoàn chỉnh:
+The following pseudocode shows only the order of responsibilities, not complete implementation code:
 
 ```text
 initiateRecovery(httpRequest):
@@ -374,32 +374,32 @@ processIntake(intake):
     recordInternalOutcomeWithoutSecrets(transaction)
 ```
 
-Thông tin tài khoản, kênh gửi, thời hạn token, số lần thử và quyền sau xác minh đến từ máy chủ. Chúng không được sao chép từ các trường đặc quyền do người gọi thêm vào body.
+Account details, delivery channel, token TTL, attempt limits, and post-verification privileges come from the server. They are never copied from privileged fields added by the caller to the body.
 
-`createOrReuseDurableIntake` cần có hợp đồng nhất quán giữa việc lưu yêu cầu và lập lịch xử lý, chẳng hạn một cơ chế ghi công việc bền vững cùng giao dịch dữ liệu phù hợp. Nếu chưa tiếp nhận được một cách bền vững, không nên trả một kết quả khiến người gọi tin rằng yêu cầu đã được lưu.
+`createOrReuseDurableIntake` needs a consistent contract between saving the request and scheduling processing, such as a durable job-recording mechanism paired with an appropriate data transaction. If durable intake has not yet succeeded, a result must not be returned that leads the caller to believe the request was saved.
 
-Ngược lại, hệ thống đã nhận bền vững nhưng gửi thông điệp thất bại có thể cần retry nội bộ. Không thay đổi thông điệp công khai để tiết lộ rằng chỉ một địa chỉ cụ thể mới đi đến bước gửi.
+Conversely, if the system persisted the request durably but message dispatch fails, internal retries may be required. Do not alter the public message to reveal that only a specific address reached the dispatch step.
 
-## 9. Dữ liệu nhạy cảm, log và thời hạn lưu
+## 9. Sensitive data, logs, and retention
 
-Email hoặc tên đăng nhập là dữ liệu có thể nhận diện người dùng. Một body không chứa mật khẩu vẫn không nên được ghi nguyên vẹn vào mọi log ứng dụng, proxy hoặc công cụ phân tích.
+An email or username is data that can identify a user. Even a body without a password should not be logged verbatim into every application log, proxy log, or analytics tool.
 
-Nên phân biệt các mục đích lưu:
+Storage purposes should be separated:
 
-| Nơi dùng dữ liệu | Dữ liệu cần thiết | Điểm cần bảo vệ |
+| Where data is used | Necessary data | What needs protection |
 | --- | --- | --- |
-| Xử lý yêu cầu | Định danh và mục đích đủ để tra cứu đúng phạm vi | Quyền đọc, truyền, lưu và thời hạn tồn tại |
-| Chống lạm dụng | Thông tin để tính ngân sách theo nguồn hoặc đích | Không biến dữ liệu giới hạn thành một kho định danh công khai |
-| Truy vết vận hành | Mã tiếp nhận, thời điểm, loại sự kiện, kết quả nội bộ được kiểm soát | Không đưa bí mật hoặc chi tiết tài khoản vào log công khai |
-| Phân tích sản phẩm | Số lượng, lỗi hình dạng, độ trễ, tỷ lệ gửi lại theo nhóm phù hợp | Giảm dữ liệu cá nhân và hạn chế khả năng liên kết không cần thiết |
+| Request processing | Identifier and purpose sufficient for scoped lookup | Read access, transit, storage, and retention lifetime |
+| Abuse prevention | Information to compute budgets by source or destination | Do not turn rate-limit data into a public identifier store |
+| Operational tracing | Receipt ID, timestamp, event type, controlled internal outcome | Do not put secrets or account details in public logs |
+| Product analytics | Counts, shape errors, latency, retry rates by appropriate cohorts | Minimize personal data and restrict unnecessary linkability |
 
-Nếu cần một khóa đối chiếu định danh cho giới hạn hoặc số liệu, một phép băm thông thường không tự ẩn được email vì không gian địa chỉ có thể bị đoán. Có thể cân nhắc phép biến đổi có khóa trong mô hình phù hợp, bảo vệ khóa và quản lý thời hạn; kết quả vẫn cần được coi là dữ liệu có thể liên kết.
+If a lookup key for identifiers is needed for rate limiting or metrics, a plain hash does not inherently hide emails because the address space can be guessed. A keyed transformation may be considered in an appropriate model, with key protection and lifetime management; the result must still be treated as linkable data.
 
-Không đưa email, OTP hoặc token bí mật vào URL công khai của yêu cầu khởi tạo. Các giá trị trong URL dễ xuất hiện ở nhiều lớp log và lịch sử hơn dự kiến. Token được gửi trong một liên kết recovery ở bước sau còn cần các biện pháp bảo vệ riêng cho luồng đó.
+Do not put emails, OTPs, or secret tokens in the public URL of an initiation request. Values in URLs appear in more log layers and histories than expected. Tokens sent in a recovery link at a later step also require protections specific to that flow.
 
-## 10. Ví dụ đối chiếu payload đúng và payload vượt quyền
+## 10. Comparing valid payloads and over-privileged payloads
 
-### 10.1. Đề nghị đặt lại mật khẩu
+### 10.1. Password reset request
 
 ```json
 {
@@ -411,9 +411,9 @@ Không đưa email, OTP hoặc token bí mật vào URL công khai của yêu c�
 }
 ```
 
-Payload thể hiện một đề nghị. Máy chủ tự xác định tài khoản có phù hợp không, chọn chính sách và kênh gửi đã đăng ký. Không gỡ MFA chỉ vì mục đích là đặt lại mật khẩu.
+The payload expresses a proposal. The server independently determines whether the account is eligible, selects the policy, and chooses the registered delivery channel. MFA is not removed simply because the purpose is a password reset.
 
-### 10.2. Cố chuyển bí mật đến email mới
+### 10.2. Attempting to redirect secrets to a new email
 
 ```json
 {
@@ -427,37 +427,37 @@ Payload thể hiện một đề nghị. Máy chủ tự xác định tài kho�
 }
 ```
 
-Theo hợp đồng đóng của ví dụ, yêu cầu bị từ chối vì có trường ngoài schema. Quan trọng hơn, backend không được đọc lén các trường đó qua một đường xử lý khác rồi gửi token hoặc bỏ MFA.
+Under the closed contract of the example, the request is rejected because it contains out-of-schema fields. More importantly, the backend must not quietly read those fields through another processing path and send tokens or skip MFA.
 
-Nếu sản phẩm có quy trình thay kênh khi mất mọi phương tiện, quy trình ấy phải được thiết kế và cấp quyền riêng. Không giải quyết tình huống khó bằng cách tin địa chỉ mới trong payload khởi tạo.
+If a product has a channel-replacement flow when all factors are lost, that flow must be designed and authorized separately. Do not solve difficult scenarios by trusting a new address in the initiation payload.
 
-### 10.3. Cùng yêu cầu được gửi lại sau lỗi mạng
+### 10.3. Same request retried after a network error
 
-Ứng dụng gửi lại cùng body và cùng `Idempotency-Key` trong phạm vi còn hiệu lực. Máy chủ có thể trả lại kết quả tiếp nhận cũ. Người dùng không nên nhận nhiều thư chỉ vì ứng dụng truyền lại cùng một thao tác.
+The application resends the same body and the same `Idempotency-Key` within the valid scope. The server can return the previous intake result. The user should not receive multiple emails simply because the application retransmitted the same operation.
 
-Nếu backend đã tiếp nhận nhưng client không nhận phản hồi, việc gửi lại không nên tạo tác động bảo mật mới ngoài hợp đồng. Nếu người dùng thực sự muốn phát hành lại hướng dẫn, đó cần được phân biệt với retry truyền tải.
+If the backend accepted the request but the client did not receive the response, retrying should not create new security effects outside the contract. If the user genuinely wants instructions reissued, that needs to be distinguished from a transport retry.
 
-### 10.4. Yêu cầu mất mọi thiết bị
+### 10.4. All-devices-lost request
 
-Người gọi chọn `DEVICE_LOSS_RECOVERY`. Máy chủ có thể bắt đầu một đường hướng dẫn phù hợp, nhưng chưa biết người đó còn email, mã khôi phục, khóa bảo mật hoặc thiết bị khác hay không.
+The caller selects `DEVICE_LOSS_RECOVERY`. The server can start an appropriate guidance path, but it does not yet know whether the person still has email, recovery codes, a security key, or another device.
 
-Không suy ra rằng mọi yếu tố đều được phép thay thế. Những bước sau phải thu thập và kiểm tra bằng chứng, rồi cấp quyền theo phạm vi được chấp thuận. Tài khoản chỉ nên thay đổi trạng thái bảo mật khi có quyết định đủ căn cứ.
+Do not infer that all factors are permitted to be replaced. Subsequent steps must collect and verify evidence, then grant privileges within the approved scope. An account should only change security state when there is a sufficiently substantiated decision.
 
-## 11. Tiêu chí để đánh giá một hợp đồng payload
+## 11. Criteria for evaluating a payload contract
 
-Một đặc tả khởi tạo đủ rõ cần trả lời được các câu hỏi sau:
+A sufficiently clear initiation specification needs to answer the following questions:
 
-| Câu hỏi | Kết quả thiết kế cần xác định |
+| Question | Design outcome to define |
 | --- | --- |
-| Endpoint nhận loại định danh nào? | Có allowlist, quy tắc đối chiếu và giới hạn rõ |
-| Mục đích có phải quyền đã được cấp không? | Chỉ là đề nghị; backend quyết định chính sách |
-| Ai chọn kênh và nơi gửi token? | Máy chủ dựa trên quan hệ tin cậy đã được thiết lập |
-| Trường ngoài hợp đồng được xử lý ra sao? | Có quy tắc nhất quán, không gán hàng loạt vào tài khoản |
-| Tenant và ngữ cảnh đến từ đâu? | Có nguồn và quy tắc ràng buộc đáng tin cậy |
-| Người ngoài quan sát được điều gì? | Không xác nhận tài khoản hoặc cấu hình recovery qua body, mã lỗi hay hành vi đặc thù |
-| Retry có tạo thêm tác động không? | Phân biệt truyền lại, yêu cầu mới và phát hành lại thông điệp |
-| Yêu cầu giả có thể khóa tài khoản không? | Không có tác động nhạy cảm chỉ từ lời khai chưa được xác minh |
-| Log, hàng đợi và số liệu lưu gì? | Dữ liệu tối thiểu, quyền truy cập phù hợp và thời hạn được xác định |
-| Tiếp nhận thành công bảo đảm điều gì? | Đã nhận theo hợp đồng, chưa khẳng định gửi thành công hoặc sở hữu tài khoản |
+| Which identifier types does the endpoint accept? | Clear allowlist, matching rules, and limits |
+| Is the purpose an already-granted privilege? | Only a proposal; backend decides policy |
+| Who chooses the channel and token destination? | Server, based on established trust relationships |
+| How are out-of-contract fields handled? | Consistent rules, no mass assignment onto accounts |
+| Where do tenant and context come from? | Trusted sources and binding rules |
+| What can an outsider observe? | No confirmation of account or recovery configuration via body, error codes, or distinctive behavior |
+| Do retries create additional effects? | Distinguish retransmission, new requests, and message reissuance |
+| Can a spoofed request lock the account? | No sensitive side effects from unverified assertions alone |
+| What do logs, queues, and metrics store? | Minimal data, appropriate access controls, and defined retention |
+| What does successful intake guarantee? | Accepted per contract; does not assert successful delivery or account ownership |
 
-Một payload khởi tạo tốt giúp máy chủ tiếp nhận đúng ý định mà vẫn giữ các quyết định quan trọng ở phía có thẩm quyền. Từ bước này đến lúc thay mật khẩu, MFA hoặc passkey phải còn một chuỗi kiểm tra bằng chứng, chính sách và trạng thái; không có trường do máy khách tự khai nào được phép thay thế chuỗi đó.
+A good initiation payload helps the server capture intent accurately while keeping critical decisions on the authoritative side. From this step until changing a password, MFA, or passkey, there must remain a chain of evidence, policy, and state checks; no client-asserted field is allowed to bypass that chain.

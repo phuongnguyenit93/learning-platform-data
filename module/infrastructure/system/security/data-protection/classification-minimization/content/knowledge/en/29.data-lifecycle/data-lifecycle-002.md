@@ -1,205 +1,205 @@
-# Collect data – Thu thập dữ liệu có mục đích, tối thiểu và kiểm soát được
+# Collect data – Purposeful, Minimal, and Controllable Data Collection
 
-**Collect data (thu thập dữ liệu)** là giai đoạn dữ liệu được ghi nhận lần đầu từ người dùng, thiết bị, quy trình nghiệp vụ, hệ thống nội bộ hoặc nguồn bên ngoài để phục vụ một mục đích đã xác định. Dữ liệu có thể đến qua biểu mẫu, HTTP API, sự kiện, file upload, log, cảm biến, đối tác, đồng bộ hệ thống hoặc kết quả suy diễn. **Thu thập không chỉ là ghi vào database**: việc nhận, quan sát, ghi tạm, đưa vào queue, gửi tới bộ xử lý hoặc giữ trong telemetry đều có thể tạo ra hoạt động xử lý dữ liệu cần được quản trị.
+**Collect data** is the stage where data is first captured from users, devices, business processes, internal systems, or external sources to serve a defined purpose. Data may arrive via forms, HTTP APIs, events, file uploads, logs, sensors, partners, system synchronization, or inference results. **Collection is not limited to writing to a database**: receiving, observing, buffering temporarily, enqueueing, sending to a processor, or keeping in telemetry can all constitute data processing activities requiring governance.
 
-Ví dụ, để gửi thông báo trạng thái đơn hàng, hệ thống có thể chỉ cần **mã đơn, kênh liên lạc đã được cho phép và tham chiếu người nhận**. Nếu cùng biểu mẫu yêu cầu ảnh giấy tờ, địa chỉ thường trú, nghề nghiệp, danh sách người thân và quyền truy cập vị trí liên tục mà không gắn được với chức năng cụ thể, việc bật encryption at rest sau đó **không làm các trường thu thập thừa trở nên cần thiết**.
+For example, to send order status notifications, a system may only need **the order ID, an approved communication channel, and a recipient reference**. If the same form demands identity document photos, permanent residential addresses, occupations, lists of relatives, and continuous location access without tying them to a specific function, enabling encryption at rest afterward **does not make the surplus collected fields necessary**.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, thuộc chương **Data lifecycle**, bài **Collect data** kết nối giai đoạn nhận dữ liệu với **kiểm kê, phân loại nhạy cảm, xác định mục đích và phạm vi chia sẻ, masking, hạn chế thu thập, retention, xóa, log, bản sao và dữ liệu kiểm thử**. Điểm xuất phát của data protection là **chọn đúng dữ liệu cần thu và đúng ranh giới xử lý**, không phải chỉ bảo vệ dữ liệu sau khi đã sao chép khắp hệ thống.
+In module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, under chapter **Data lifecycle**, the **Collect data** lesson connects the data intake stage with **inventory, sensitivity classification, defining purpose and sharing scope, masking, collection limitation, retention, deletion, logs, copies, and test data**. The starting point of data protection is **selecting the right data to collect and the right processing boundaries**, rather than only protecting data after it has been copied across the system.
 
-> **Nguyên tắc cốt lõi:** không thu một thuộc tính chỉ vì “có thể hữu ích trong tương lai”. Mỗi dữ liệu nhận vào phải có **mục đích cụ thể, nhu cầu cần thiết, nguồn phù hợp, người chịu trách nhiệm, quy tắc truy cập và vòng đời**. Nếu thiếu điều kiện bắt buộc để xử lý, hệ thống phải **từ chối, không lưu hoặc đưa vào vùng xử lý tạm có kiểm soát**, không âm thầm coi dữ liệu không rõ nguồn là hợp lệ.
+> **Core Principle:** Never collect an attribute just because it "might be useful in the future." Every piece of incoming data must have a **specific purpose, genuine necessity, appropriate source, accountable owner, access rules, and lifecycle**. If mandatory conditions for processing are missing, the system must **reject, refrain from storing, or place into a controlled temporary staging zone**, rather than silently treating unclear-origin data as valid.
 
-## 1. Collect data nằm ở đâu trong vòng đời dữ liệu?
+## 1. Where does Collect data sit in the data lifecycle?
 
-Một vòng đời dữ liệu điển hình gồm: **xác định nhu cầu → thu thập → phân loại và ghi nhận metadata → sử dụng → lưu giữ → chia sẻ → hiệu chỉnh → lưu trữ dài hạn hoặc xóa**. Các bước có thể lặp lại; một dữ liệu được nhận vào qua API hôm nay có thể được sao chép vào search index hoặc analytics vào ngày mai. Mỗi bước làm phát sinh rủi ro và quyền riêng.
+A typical data lifecycle includes: **identifying need → collecting → classifying and recording metadata → using → retaining → sharing → correcting → long-term archiving or deleting**. Steps can repeat; data received via an API today may be copied into a search index or analytics tomorrow. Each step introduces distinct risks and permissions.
 
 ~~~mermaid
 flowchart LR
-    PURPOSE["Xác định purpose, necessity, owner"] --> COLLECT["Thu thập có kiểm soát"]
-    COLLECT --> VALIDATE["Xác minh nguồn, schema, chất lượng"]
-    VALIDATE --> LABEL["Gắn category/label, provenance"]
-    LABEL --> STORE["Lưu tối thiểu theo purpose"]
-    STORE --> USE["Sử dụng có phân quyền"]
-    USE --> SHARE["Chia sẻ đúng recipient và scope"]
-    STORE --> RETAIN["Retention và hold review"]
+    PURPOSE["Define purpose, necessity, owner"] --> COLLECT["Controlled collection"]
+    COLLECT --> VALIDATE["Verify source, schema, quality"]
+    VALIDATE --> LABEL["Attach category/label, provenance"]
+    LABEL --> STORE["Store minimally per purpose"]
+    STORE --> USE["Access-controlled use"]
+    USE --> SHARE["Share per recipient and scope"]
+    STORE --> RETAIN["Retention and hold review"]
     SHARE --> RETAIN
-    RETAIN --> DISPOSE["Disposition và đối soát bản sao"]
-    USE --> CORRECT["Correction và quality feedback"]
+    RETAIN --> DISPOSE["Disposition and copy reconciliation"]
+    USE --> CORRECT["Correction and quality feedback"]
     CORRECT --> STORE
 ~~~
 
-**Collect data** gồm cả quyết định **không thu**. Nếu người dùng chỉ cần xem thông tin chung, một giao diện có thể không cần tạo tài khoản. Nếu đã có thông tin xác thực về tình trạng giao hàng ở một dịch vụ có thẩm quyền, không nhất thiết hỏi lại người dùng rồi tạo thêm một bản copy.
+**Collect data** also encompasses the decision **not to collect**. If a user only needs to view general information, an interface may not need account creation. If verified delivery status already exists in an authoritative service, there is no need to ask the user again and create another copy.
 
-### Phân biệt các động từ
+### Distinguishing the verbs
 
-| Hành động | Ý nghĩa | Ví dụ |
+| Action | Meaning | Example |
 | --- | --- | --- |
-| **Observe/receive** | Hệ thống nhìn thấy hoặc nhận bytes, có thể chưa được chấp nhận | Reverse proxy đọc request có số liên hệ. |
-| **Collect** | Chủ động nhận dữ liệu để phục vụ xử lý | API nhận contactRef nhằm gửi thông báo. |
-| **Validate** | Kiểm tra schema, nguồn, tính đúng và quyền cần thiết | Xác thực tenant, kiểu dữ liệu và mục đích. |
-| **Record/store** | Ghi dữ liệu vào nơi tồn tại sau request | Ghi địa chỉ giao hàng có thời hạn. |
-| **Derive/infer** | Tạo thuộc tính mới từ dữ liệu đã có | Dự đoán mức độ ưu tiên ticket từ nội dung. |
-| **Use/process** | Thực hiện thao tác nghiệp vụ trên dữ liệu | Gửi thông báo giao hàng. |
-| **Share/disclose** | Đưa dữ liệu cho người nhận/hệ thống khác | Gửi trường cần thiết tới đơn vị giao nhận. |
-| **Retain/dispose** | Giữ theo chính sách hoặc xử lý xóa khi đủ điều kiện | Xóa bản staging sau khi xử lý upload. |
+| **Observe/receive** | System sees or receives bytes, possibly before acceptance | Reverse proxy reads a request containing a contact number. |
+| **Collect** | Actively receives data to support processing | API accepts contactRef to send a notification. |
+| **Validate** | Checks schema, source, accuracy, and required permissions | Authenticates tenant, data types, and purpose. |
+| **Record/store** | Persists data beyond the request | Records delivery address with an expiration limit. |
+| **Derive/infer** | Creates a new attribute from existing data | Predicts ticket priority from its content. |
+| **Use/process** | Performs business operations on data | Sends a delivery notification. |
+| **Share/disclose** | Transfers data to another recipient/system | Sends required fields to the delivery carrier. |
+| **Retain/dispose** | Keeps per policy or deletes when eligible | Deletes staging copy after upload processing. |
 
-Nhận request rồi trả lỗi vẫn có thể để lại thông tin trong **access log, trace, WAF log hoặc queue lỗi**. Do đó “chưa INSERT vào bảng” **không đủ** để khẳng định chưa có dữ liệu phát sinh.
+Receiving a request and returning an error can still leave information in **access logs, traces, WAF logs, or error queues**. Therefore, "did not INSERT into a table" is **not enough** to claim no data was generated.
 
-## 2. Vì sao thu thập là điểm kiểm soát quan trọng nhất?
+## 2. Why is collection the most important control point?
 
-Một field không được thu sẽ không phải quản lý ở database, backup, export, AI pipeline, vendor, search index hoặc log của ứng dụng. Ngược lại, sau khi đã thu, dữ liệu có thể được nhân bản theo luồng nghiệp vụ và khó xác định đầy đủ nơi cần correction/deletion.
+A field that is never collected does not have to be managed in databases, backups, exports, AI pipelines, vendors, search indexes, or application logs. Conversely, once collected, data can be replicated across business flows and become difficult to locate completely for correction/deletion.
 
-| Quyết định lúc thu | Hệ quả về sau |
+| Decision at collection time | Downstream consequence |
 | --- | --- |
-| Không hỏi thông tin không cần | Giảm tập dữ liệu phải phân loại, bảo vệ và xóa. |
-| Dùng reference/relay thay plaintext | Giảm số service có quyền đọc dữ liệu gốc. |
-| Không ghi toàn bộ request body | Giảm bản copy trong log, trace và error monitoring. |
-| Định nghĩa purpose cụ thể | Giúp kiểm tra reuse và chia sẻ ngoài mục đích. |
-| Chỉ lấy subset dữ liệu từ partner | Giảm phạm vi trách nhiệm và nguy cơ third-party data. |
-| Gắn source/policy/version ngay tại ingress | Có thể truy vết nơi phát sinh, hiệu chỉnh và retention. |
-| Gắn retention trigger theo record class | Tránh giữ dữ liệu “cho tiện” không có điểm kết thúc. |
-| Xử lý unknown field theo allowlist | Tránh lộ dữ liệu mới sau schema changes. |
+| Do not ask for unnecessary info | Reduces the dataset that must be classified, protected, and deleted. |
+| Use references/relays instead of plaintext | Reduces the number of services permitted to read original data. |
+| Do not log full request bodies | Reduces copies in logs, traces, and error monitoring. |
+| Define specific purpose | Helps check reuse and out-of-purpose sharing. |
+| Take only a subset of partner data | Reduces liability scope and third-party data risk. |
+| Attach source/policy/version at ingress | Enables tracing origination, correction, and retention. |
+| Attach retention trigger by record class | Avoids keeping data "for convenience" with no end point. |
+| Handle unknown fields via allowlist | Prevents leaking new data after schema changes. |
 
-**Data minimization** không chỉ là tối thiểu hóa kích thước payload. Nó còn bao gồm **số chủ thể**, số lần lấy mẫu, tần suất thu, độ chính xác, thời gian theo dõi, số nguồn, độ chi tiết, số bản sao và thời hạn.
+**Data minimization** is not just minimizing payload size. It also includes **number of subjects**, sample count, collection frequency, precision, tracking duration, number of sources, granularity, number of copies, and duration.
 
-## 3. Khung quyết định trước khi mở thêm một trường thu thập
+## 3. Decision framework before adding a collection field
 
-Trước mỗi field, đưa ra một **collection decision** có thể review:
+Before each field, produce a reviewable **collection decision**:
 
-1. **Purpose:** mục đích đã được chấp thuận là gì, người dùng nhận được giá trị nào?
-2. **Necessity:** có thực sự cần field này để hoàn thành tác vụ đó không?
-3. **Less intrusive alternative:** có thể dùng reference, aggregate, token hoặc dữ liệu sẵn có từ SoR thay không?
-4. **Data class:** category/label, mức nhạy cảm, liệu có dữ liệu liên quan bên thứ ba hoặc trẻ em không?
-5. **Source/provenance:** ai cung cấp, có đáng tin, trực tiếp hay gián tiếp?
-6. **Lawful processing conditions:** căn cứ và nghĩa vụ nào áp dụng, ai đã review? Không tự suy mọi trường đều dựa trên consent.
-7. **Transparency/choice:** có cần thông báo hoặc cơ chế lựa chọn/withdrawal theo bối cảnh áp dụng?
-8. **Action/recipient:** service nào dùng, ai được truy cập hoặc chia sẻ?
-9. **Retention:** giữ trong bao lâu theo trigger, có cần bản tạm hay lịch xóa?
-10. **Evidence:** policyRef, owner, schema version, test và tiêu chí chứng minh dữ liệu không thừa.
+1. **Purpose:** what is the approved purpose, and what value does the user receive?
+2. **Necessity:** is this field genuinely necessary to complete that task?
+3. **Less intrusive alternative:** can a reference, aggregate, token, or existing data from SoR be used instead?
+4. **Data class:** category/label, sensitivity level, whether third-party or children's data is involved?
+5. **Source/provenance:** who provides it, is it trustworthy, direct or indirect?
+6. **Lawful processing conditions:** which basis and obligations apply, and who reviewed them? Do not assume all fields rely on consent.
+7. **Transparency/choice:** is a notice or choice/withdrawal mechanism needed for the applicable context?
+8. **Action/recipient:** which service uses it, and who can access or share it?
+9. **Retention:** kept for how long per trigger, are temp copies or deletion schedules needed?
+10. **Evidence:** policyRef, owner, schema version, tests, and criteria proving no surplus data.
 
-### Kết quả quyết định
+### Decision outcomes
 
-| Kết quả | Khi nào |
+| Outcome | When |
 | --- | --- |
-| **COLLECT_REQUIRED** | Field trực tiếp cần cho nhiệm vụ đã duyệt, không có cách ít xâm phạm hơn hợp lý. |
-| **COLLECT_OPTIONAL** | Chức năng bổ sung rõ ràng; từ chối không chặn dịch vụ chính khi không có lý do phù hợp. |
-| **DERIVE_MINIMAL_VALUE** | Chỉ cần trạng thái/tổng hợp thay vì raw input. |
-| **USE_EXISTING_REFERENCE** | SoR đã có thông tin; truy cập qua action API hoặc scoped reference. |
-| **DO_NOT_COLLECT** | Không chứng minh được nhu cầu hoặc mục đích không phù hợp. |
-| **PENDING_REVIEW** | Thiếu xác định nguồn, category, căn cứ xử lý hoặc handling plan. |
+| **COLLECT_REQUIRED** | Field is directly necessary for an approved task, with no reasonable less-intrusive alternative. |
+| **COLLECT_OPTIONAL** | Clear supplementary feature; declining does not block core service without valid reason. |
+| **DERIVE_MINIMAL_VALUE** | Only status/aggregate is needed instead of raw input. |
+| **USE_EXISTING_REFERENCE** | SoR already holds the info; access via action API or scoped reference. |
+| **DO_NOT_COLLECT** | Cannot justify necessity or purpose is inappropriate. |
+| **PENDING_REVIEW** | Missing source definition, category, processing basis, or handling plan. |
 
-Không dùng câu “sẽ dùng cho mục đích cải thiện dịch vụ” như một **giấy phép vô hạn** để thu mọi thứ. Cần cụ thể hóa thành dữ liệu nào, xử lý nào, kết quả nào và tiêu chí nào chứng minh giá trị.
+Do not use the phrase "will be used to improve the service" as an **unlimited license** to collect everything. Specify which data, which processing, which outcome, and which criteria prove value.
 
-## 4. Data inventory cho giai đoạn thu thập
+## 4. Data inventory for the collection stage
 
-Một inventory tốt không chỉ liệt kê tên bảng sau khi dữ liệu đã được lưu, mà còn ghi **điểm nhập (ingress) và những bản tạm có thể phát sinh**.
+A good inventory does not only list table names after data is stored, but also records **ingress points and temporary copies that may arise**.
 
-| Asset/field | Nguồn | Purpose minh họa | Category/label | Quyết định |
+| Asset/field | Source | Illustrative purpose | Category/label | Decision |
 | --- | --- | --- | --- | --- |
-| orderRef | Order service SoR | Tra cứu giao hàng | Transaction / INTERNAL | Dùng reference. |
-| deliveryStatus | Order service SoR | Hiển thị tiến độ | Transaction / INTERNAL | Đọc theo scope; không hỏi lại người dùng. |
-| customerPhone | Customer contact SoR | Thông báo giao hàng | Contact / CONFIDENTIAL | Ưu tiên contact relay/token. |
-| deliveryAddress | Người đặt hoặc SoR | Giao hàng | Location/contact / CONFIDENTIAL | Chỉ thu độ chi tiết cần giao, theo thời điểm. |
-| identityDocument | Tài liệu người dùng | Xác minh tác vụ cụ thể | ID / RESTRICTED | Chỉ khi bắt buộc và có workflow riêng. |
-| supportMessage | Người dùng | Giải quyết ticket | Unstructured / cần kiểm tra nội dung | Giới hạn độ dài, hướng dẫn không nhập thông tin thừa. |
-| rawRequestBody | API gateway | Debug thông thường | Có thể chứa mọi category | Không log raw; dùng metadata lỗi. |
-| devicePreciseLocation | Thiết bị | Hiển thị điểm nhận gần | Precise location / nhạy cảm | Ưu tiên vị trí gần đúng, lấy khi cần và không lưu nếu không cần. |
-| analyticsEvent | Ứng dụng | Hiểu lỗi chức năng | Telemetry / đánh giá category | Chỉ sự kiện/thuộc tính allowlisted. |
-| uploadFile | Người dùng/đối tác | Đính kèm chứng cứ hỗ trợ | UNKNOWN cho tới khi kiểm tra | Private staging, scan và phân loại trước khi phát hành. |
+| orderRef | Order service SoR | Look up delivery | Transaction / INTERNAL | Use reference. |
+| deliveryStatus | Order service SoR | Display progress | Transaction / INTERNAL | Read by scope; do not re-ask user. |
+| customerPhone | Customer contact SoR | Delivery notification | Contact / CONFIDENTIAL | Prefer contact relay/token. |
+| deliveryAddress | Orderer or SoR | Deliver order | Location/contact / CONFIDENTIAL | Collect only granularity needed for delivery, at time needed. |
+| identityDocument | User document | Verify specific task | ID / RESTRICTED | Only when mandatory and in a dedicated workflow. |
+| supportMessage | User | Resolve ticket | Unstructured / content inspection needed | Limit length, guide against entering surplus info. |
+| rawRequestBody | API gateway | General debugging | May contain any category | Do not log raw; use error metadata. |
+| devicePreciseLocation | Device | Show nearby pickup points | Precise location / sensitive | Prefer approximate location, capture on demand, do not store unless needed. |
+| analyticsEvent | Application | Understand functional errors | Telemetry / evaluate category | Only allowlisted events/attributes. |
+| uploadFile | User/partner | Support evidence attachment | UNKNOWN until inspected | Private staging, scan, and classify before release. |
 
-**Label minh họa** trong bảng không phải một chuẩn áp dụng tự động. Doanh nghiệp phải dùng **label vocabulary và handling policy được duyệt**, đồng thời xác định loại thông tin theo nội dung thật, không chỉ theo tên field.
+**Illustrative labels** in the table are not an automatically applicable standard. The enterprise must use its **approved label vocabulary and handling policy**, and classify based on actual content, not merely field names.
 
-### Không quên các trường ẩn
+### Do not forget hidden fields
 
-Cookie identifiers, IP, user-agent, device tokens, file name, EXIF, object path, geotags, request headers, tracing baggage, CRM custom fields và nội dung tự do cũng có thể là dữ liệu liên kết tới cá nhân. Cần đưa chúng vào inventory với **nguồn, mục đích và vòng đời**, không loại khỏi scope chỉ vì không xuất hiện trong DTO chính.
+Cookie identifiers, IP addresses, user-agents, device tokens, file names, EXIF data, object paths, geotags, request headers, tracing baggage, CRM custom fields, and free-text content can also be data linked to individuals. Include them in the inventory with **source, purpose, and lifecycle**, rather than excluding them from scope just because they do not appear in the primary DTO.
 
-## 5. Data minimization theo sáu chiều
+## 5. Data minimization across six dimensions
 
-| Chiều giảm thiểu | Câu hỏi kiểm tra | Ví dụ |
+| Minimization dimension | Check question | Example |
 | --- | --- | --- |
-| **Field set** | Có cần đủ mọi cột? | Chỉ cần deliveryStatus, không cần cả customerProfile. |
-| **Granularity/precision** | Có cần chi tiết đến mức này? | Quận/khu vực thay GPS chính xác khi chỉ tìm vùng phục vụ. |
-| **Population** | Có cần mọi khách hàng? | Chỉ cohort được duyệt cho một nghiên cứu cụ thể. |
-| **Frequency** | Có cần đo liên tục? | Lấy vị trí một lần khi người dùng mở tính năng tìm điểm nhận, không theo dõi nền. |
-| **Duration** | Có cần giữ sau khi tác vụ hoàn tất? | Không lưu raw OCR text nếu đã tạo trạng thái xác minh đủ dùng. |
-| **Recipients/copies** | Bao nhiêu service thực sự cần giá trị? | Contact relay thay cấp plaintext cho mỗi microservice. |
+| **Field set** | Are all columns needed? | Only deliveryStatus needed, not full customerProfile. |
+| **Granularity/precision** | Is this level of detail needed? | District/region instead of exact GPS when finding service areas. |
+| **Population** | Are all customers needed? | Only the approved cohort for a specific study. |
+| **Frequency** | Is continuous measurement needed? | Fetch location once when user opens pickup finder, not background tracking. |
+| **Duration** | Must it be kept after task completion? | Do not store raw OCR text if a verified status suffices. |
+| **Recipients/copies** | How many services truly need the value? | Contact relay instead of giving plaintext to every microservice. |
 
-### Một bài toán thiết kế cụ thể
+### A concrete design problem
 
-Hệ thống muốn hiển thị **“địa điểm nhận hàng gần tôi”**. Phương án thu GPS chính xác mỗi 5 giây và giữ lịch sử 90 ngày có thể vượt nhu cầu. Một thiết kế ít thu hơn có thể **xin quyền vị trí khi người dùng chọn tính năng**, dùng tọa độ trong phiên hoặc khu vực ước lượng để tính danh sách gần nhất, **không ghi raw location vào analytics** nếu không cần.
+A system wants to display **"nearest pickup points"**. Collecting exact GPS every 5 seconds and keeping 90 days of history exceeds the need. A lower-collection design can **request location permission when the user selects the feature**, use session-only coordinates or an approximate area to compute the nearest list, and **not write raw location into analytics** if unnecessary.
 
-Kết quả tối thiểu không có nghĩa chất lượng luôn thấp. Hãy đánh giá **độ chính xác thực sự cần cho chức năng** và tính toán gần nguồn/thiết bị khi có thể.
+A minimal outcome does not mean quality must be low. Evaluate the **actual accuracy needed for the function** and compute near the source/device when possible.
 
-## 6. Xác định purpose, điều kiện xử lý và trách nhiệm
+## 6. Defining purpose, processing conditions, and accountability
 
-**Purpose** mô tả việc dữ liệu được sử dụng để làm gì. **Lawful basis/điều kiện pháp lý áp dụng** là câu hỏi khác, được xác định theo loại thông tin, bối cảnh, vai trò tổ chức và pháp luật liên quan. Không dùng một cờ consent làm sự thay thế cho toàn bộ phân tích pháp lý.
+**Purpose** describes what data is used for. **Lawful basis/applicable legal conditions** is a separate question, determined by information type, context, organizational role, and relevant law. Do not use a single consent flag as a substitute for full legal analysis.
 
-| Mục đích | Dữ liệu cần xét | Thiết kế ranh giới |
+| Purpose | Data to evaluate | Boundary design |
 | --- | --- | --- |
-| **ORDER_FULFILLMENT** | Địa chỉ giao hàng và contact channel | Chỉ giao theo đơn đang hoạt động; giới hạn đối tác giao nhận. |
-| **SUPPORT_CASE_RESOLUTION** | TicketRef, issueType, thông tin liên quan | Agent được giao, free text được nhắc tránh PII không cần. |
-| **ACCOUNT_SECURITY** | Tín hiệu xác thực/hoạt động cần thiết | Dữ liệu riêng với marketing và reporting; phân quyền hẹp. |
-| **BILLING_RECORDKEEPING** | Hồ sơ giao dịch theo nghĩa vụ | Retention theo record class; không mặc định mở cho analytics. |
-| **PRODUCT_ANALYTICS** | Event/metric được duyệt | Không dùng request body/raw profile nếu aggregate đủ. |
-| **MARKETING_COMMUNICATION** | Kênh liên hệ và preference theo điều kiện áp dụng | Ranh giới mục đích riêng, không reuse contact cho delivery vô hạn. |
-| **INCIDENT_INVESTIGATION** | Evidence cụ thể, có thời hạn và thẩm quyền | Scoped access và audit; không bật full telemetry vĩnh viễn. |
+| **ORDER_FULFILLMENT** | Delivery address and contact channel | Only active order deliveries; restrict to delivery partner. |
+| **SUPPORT_CASE_RESOLUTION** | TicketRef, issueType, relevant info | Assigned agent; free text reminded to avoid unnecessary PII. |
+| **ACCOUNT_SECURITY** | Necessary auth/activity signals | Separate data from marketing and reporting; narrow permissions. |
+| **BILLING_RECORDKEEPING** | Transaction records per obligation | Retention by record class; not open to analytics by default. |
+| **PRODUCT_ANALYTICS** | Approved events/metrics | Do not use request body/raw profile if aggregate suffices. |
+| **MARKETING_COMMUNICATION** | Contact channel and preference per applicable rules | Separate purpose boundary; do not reuse delivery contact indefinitely. |
+| **INCIDENT_INVESTIGATION** | Specific evidence, time-bounded and authorized | Scoped access and audit; do not enable permanent full telemetry. |
 
-### Cách lưu bằng chứng quyết định
+### How to store decision evidence
 
-Thay vì chỉ lưu chuỗi “user accepted”, cần record **policyRef, purposeRef, thông báo/phiên bản phù hợp, nguồn lựa chọn, thời điểm và phạm vi** khi pháp luật/chính sách yêu cầu. Dữ liệu quyết định này cũng cần được tối thiểu hóa và bảo vệ; không tạo kho lựa chọn chứa toàn bộ raw payload.
+Instead of storing only a string "user accepted", record **policyRef, purposeRef, applicable notice/version, choice source, timestamp, and scope** when required by law/policy. This decision data also needs minimization and protection; do not create a preference store containing the entire raw payload.
 
-**Không áp dụng một khẳng định pháp lý cứng cho mọi quốc gia.** Nếu hệ thống nhiều vùng hoặc đối tượng thuộc trường hợp đặc biệt, cần review quy định áp dụng trước khi mở rộng collection.
+**Do not apply one rigid legal assertion across all countries.** If a system spans multiple regions or special subjects, review applicable regulations before expanding collection.
 
-## 7. Thu thập trực tiếp khác thu thập gián tiếp
+## 7. Direct collection vs indirect collection
 
-| Nguồn | Ví dụ | Các câu hỏi bổ sung |
+| Source | Examples | Additional questions |
 | --- | --- | --- |
-| **Trực tiếp từ người dùng** | Form địa chỉ, upload chứng cứ, support message | Người dùng có hiểu purpose, field và hệ quả nếu không cung cấp? |
-| **Từ thiết bị/browser** | Vị trí, telemetry, identifier | Quyền thiết bị, tần suất, dữ liệu thu ở nền, cơ chế tắt. |
-| **Từ hệ thống nội bộ** | Order status, CRM accountRef | Đúng SoR? Có đang tạo bản copy thừa? |
-| **Từ đối tác** | Delivery update, payment status | Quyền chia sẻ của đối tác, purpose, tenant, field scope, provenance. |
-| **Từ nguồn công khai** | Dữ liệu doanh nghiệp/địa điểm công khai | Công khai không đồng nghĩa được tự do kết hợp/phân tích mọi mục đích. |
-| **Suy diễn bằng mô hình** | Ticket priority, risk score | Dữ liệu đầu vào, độ tin cậy, provenance, tác động và thời hạn sử dụng của kết quả. |
+| **Directly from user** | Address form, evidence upload, support message | Does the user understand the purpose, fields, and consequences of not providing? |
+| **From device/browser** | Location, telemetry, identifiers | Device permissions, frequency, background collection, opt-out mechanism. |
+| **From internal systems** | Order status, CRM accountRef | Right SoR? Are we creating redundant copies? |
+| **From partners** | Delivery updates, payment status | Partner's authority to share, purpose, tenant, field scope, provenance. |
+| **From public sources** | Public business/location data | Public does not mean free to combine/profile for any purpose. |
+| **Inferred by models** | Ticket priority, risk score | Input data, reliability, provenance, impact, and result lifespan. |
 
 ### Data provenance
 
-Một contact channel do khách tự cập nhật khác với số điện thoại từ đối tác đã cũ. Khi thu gián tiếp, phải biết **nguồn, thời điểm quan sát, căn cứ chia sẻ, phép biến đổi, version và mức tin cậy**, để thực hiện correction và đánh giá khả năng sử dụng.
+A contact channel updated by the customer differs from an outdated phone number from a partner. With indirect collection, you must know **source, observation time, sharing basis, transformations, version, and trust level** to handle corrections and evaluate usability.
 
-Không tự hợp nhất hai nguồn vì có cùng tên hoặc gần giống email; cần **identity resolution** và xử lý sai lệch phù hợp, tránh ghi nhầm dữ liệu cá nhân của người này sang hồ sơ người khác.
+Do not automatically merge two sources because names match or emails look similar; proper **identity resolution** and mismatch handling are needed to avoid wrongly writing one person's personal data onto another's record.
 
-## 8. Thiết kế biểu mẫu theo nguyên tắc privacy by design
+## 8. Designing forms following privacy by design
 
-Giao diện là ranh giới đầu tiên giữa người dùng và hệ thống. Câu hỏi trong form nên xuất hiện **đúng thời điểm cần thông tin**, thay vì tạo hồ sơ dài ngay ở lần đầu truy cập.
+The UI is the first boundary between the user and the system. Questions in a form should appear **right when the information is needed**, rather than building a long profile on the first visit.
 
-### Những cách làm nên ưu tiên
+### Practices to prioritize
 
-- **Progressive disclosure:** chỉ hiển thị field khi người dùng chọn chức năng cần đến nó.
-- **Contextual explanation:** giải thích ngắn vì sao cần trường và nó được dùng cho tác vụ nào.
-- **Truly optional fields:** đánh dấu tùy chọn đúng thực tế; không để mặc định “optional” nhưng API lại từ chối nếu bỏ trống.
-- **Data type minimization:** không dùng free-text cho mọi thứ nếu enum/yes-no có thể đáp ứng.
-- **Safe defaults:** không bật mặc định việc chia sẻ rộng, gửi marketing hoặc thu vị trí nền khi không có cơ sở phù hợp.
-- **Separate purposes:** không gộp nhiều mục đích độc lập vào một ô chọn khiến người dùng không thể phân biệt.
-- **User correction:** cho xem và sửa thông tin trước khi gửi nếu phù hợp, tránh phải lưu nhiều bản lỗi.
-- **Avoid unnecessary repetition:** nếu đã có contactRef qua service phù hợp, không bắt người dùng nhập lại plaintext.
+- **Progressive disclosure:** only show fields when the user selects a feature requiring them.
+- **Contextual explanation:** briefly explain why the field is needed and which task it serves.
+- **Truly optional fields:** mark optional accurately; do not label "optional" while the API rejects blanks.
+- **Data type minimization:** do not use free text for everything if enum/yes-no suffices.
+- **Safe defaults:** do not enable broad sharing, marketing emails, or background location by default without an appropriate basis.
+- **Separate purposes:** do not bundle multiple independent purposes into one checkbox preventing user distinction.
+- **User correction:** allow reviewing and editing info before submitting when appropriate, avoiding storing multiple erroneous copies.
+- **Avoid unnecessary repetition:** if a verified contactRef exists via an appropriate service, do not force re-entering plaintext.
 
-### Ví dụ form giao hàng
+### Delivery form example
 
-| Trường đề xuất | Quyết định | Lý do |
+| Proposed field | Decision | Rationale |
 | --- | --- | --- |
-| orderRef | Từ context server, không cần người dùng gõ | Tránh nhập nhầm và phân quyền theo object. |
-| deliveryAddress | Thu khi cần địa chỉ cụ thể | Cần cho giao hàng tới điểm nhận. |
-| preferredTimeWindow | Tùy chọn nếu dịch vụ hỗ trợ | Giúp lịch giao nhưng không bắt buộc mọi trường hợp. |
-| contactChannelRef | Dùng contact reference đã xác thực | Tránh nhân bản số điện thoại. |
-| identityDocumentScan | Không có trên form mặc định | Chỉ đưa vào workflow riêng nếu có lý do phù hợp. |
-| marketingPreferences | Tách khỏi hoàn tất đơn | Không dùng hoàn thành đơn để ép mục đích khác. |
-| backgroundGPS | Không thu mặc định | Không cần liên tục để giao một đơn. |
+| orderRef | From server context, user need not type | Avoids typos and enforces object-level authorization. |
+| deliveryAddress | Collect when specific address needed | Needed for doorstep delivery. |
+| preferredTimeWindow | Optional if service supports it | Aids scheduling but not mandatory in all cases. |
+| contactChannelRef | Use authenticated contact reference | Avoids duplicating phone numbers. |
+| identityDocumentScan | Absent on default form | Only enter dedicated workflow if justified. |
+| marketingPreferences | Separated from order completion | Do not use order fulfillment to coerce another purpose. |
+| backgroundGPS | Not collected by default | Continuous tracking unnecessary to deliver one order. |
 
-Một helper text “vui lòng không nhập số giấy tờ hoặc thông tin nhạy cảm không liên quan” có thể giảm dữ liệu thừa trong supportMessage; nhưng **không đủ thay cho lọc/giới hạn phía server**.
+Helper text like "please do not enter ID numbers or unrelated sensitive info" can reduce surplus data in supportMessage; however, it is **not sufficient to replace server-side filtering/limits**.
 
-## 9. API ingress: allowlist và chống over-collection
+## 9. API ingress: allowlist and preventing over-collection
 
-Trong HTTP API, một lỗi phổ biến là nhận JSON bất kỳ rồi bind trực tiếp vào entity chứa nhiều thuộc tính nội bộ. Điều này vừa tạo nguy cơ **mass assignment** vừa cho phép client đưa thêm PII/secret mà hệ thống không kiểm soát được.
+In HTTP APIs, a common flaw is accepting arbitrary JSON and binding it directly into an entity containing internal attributes. This both creates **mass assignment** risk and allows clients to inject unmonitored PII/secrets.
 
-### Request xấu về thiết kế
+### Poorly designed request
 
 ~~~json
 {
@@ -214,9 +214,9 @@ Trong HTTP API, một lỗi phổ biến là nhận JSON bất kỳ rồi bind t
 }
 ~~~
 
-Không dùng field client-provided isVerified, tenantRef hoặc internalRiskScore làm bằng chứng quyền. Chúng phải được lấy từ hệ thống có thẩm quyền nếu nghiệp vụ thực sự cần.
+Do not use client-provided isVerified, tenantRef, or internalRiskScore as proof of authority. They must come from authoritative systems if actually needed by the business.
 
-### Contract an toàn hơn
+### Safer contract
 
 ~~~json
 {
@@ -229,74 +229,74 @@ Không dùng field client-provided isVerified, tenantRef hoặc internalRiskScor
 }
 ~~~
 
-OrderRef và tenant được suy từ **authenticated route/resource context**, không tùy tiện từ body. Để tránh thu thêm dữ liệu qua unknown JSON paths, backend áp dụng **allowlist fields, strict deserialization hoặc validation rule**. Unknown field có thể dẫn tới 4xx, không silently persist vào một JSON blob “để tiện phân tích”.
+OrderRef and tenant are derived from **authenticated route/resource context**, not arbitrarily from the body. To avoid collecting extra data via unknown JSON paths, the backend enforces **field allowlists, strict deserialization, or validation rules**. Unknown fields can result in 4xx errors rather than silently persisting into a JSON blob "for easy analysis."
 
-**Chỉ ẩn input trên UI không phải bảo vệ collection.** API, SDK, mobile client, webhook và các endpoint cũ vẫn có thể gửi field; ràng buộc phải thực thi ở server/ingress gateway.
+**Hiding inputs on the UI is not collection protection.** APIs, SDKs, mobile clients, webhooks, and legacy endpoints can still send fields; constraints must be enforced at the server/ingress gateway.
 
-## 10. Input validation khác kiểm tra tính cần thiết và quyền xử lý
+## 10. Input validation differs from necessity and authorization checks
 
-Một số điện thoại có regex hợp lệ **không chứng minh hệ thống cần thu nó**. Một email đúng định dạng có thể thuộc người khác. Một tập file upload có MIME đúng vẫn có thể chứa giấy tờ ngoài mục đích.
+A phone number matching a valid regex **does not prove the system needs to collect it**. A well-formatted email may belong to someone else. An uploaded file with a valid MIME type can still contain out-of-purpose documents.
 
-| Loại kiểm tra | Câu hỏi | Ví dụ |
+| Check type | Question | Example |
 | --- | --- | --- |
-| **Structural validation** | Dữ liệu đúng kiểu/schema/độ dài? | Enum hợp lệ, không vượt kích thước request. |
-| **Business validation** | Dữ liệu phù hợp trạng thái quy trình? | Chỉ đổi địa chỉ khi đơn chưa giao. |
-| **Authorization** | Principal có quyền submit đối với resource? | Chỉ chủ đơn hoặc agent được phân công. |
-| **Purpose/necessity** | Field có được phép thu cho tác vụ? | Không nhận ID document trong form bình luận. |
-| **Provenance/trust** | Ai đưa dữ liệu, nguồn có đáng tin? | Payment status chỉ từ provider được xác thực. |
-| **Classification/handling** | Nếu phát hiện dữ liệu nhạy cảm, xử lý ra sao? | File UNKNOWN vào private staging. |
-| **Quality/freshness** | Giá trị có còn hợp thời và đủ chính xác? | Contact được xác minh ở thời điểm phù hợp. |
+| **Structural validation** | Correct data type/schema/length? | Valid enum, within request size limits. |
+| **Business validation** | Fits workflow state? | Only change address before delivery. |
+| **Authorization** | Does principal have permission to submit for resource? | Only order owner or assigned agent. |
+| **Purpose/necessity** | Is field permitted for collection in this task? | Reject ID document in comment form. |
+| **Provenance/trust** | Who provided data, is source trusted? | Payment status only from authenticated provider. |
+| **Classification/handling** | If sensitive data detected, how to handle? | UNKNOWN file to private staging. |
+| **Quality/freshness** | Is value timely and accurate enough? | Contact verified at an appropriate time. |
 
-### Quy tắc xác thực
+### Validation rules
 
-1. **Reject unknown fields** với contract có cấu trúc chặt hoặc quarantine dữ liệu chưa rõ khi có yêu cầu nghiệp vụ chính đáng.
-2. **Limit string lengths, list counts, request size, upload size, nesting depth** để giảm over-collection và DoS.
-3. **Normalize có kiểm soát** (Unicode, timezone, whitespace) nhưng không thay đổi ý nghĩa nghiệp vụ tùy tiện.
-4. **Không ghi raw request body khi validation failed**; log reasonCode, field path hợp lệ và requestRef cần thiết.
-5. **Không tự tin dữ liệu “đã validated = không nhạy cảm”**; validation khác phân loại.
-6. **Không mặc định sửa nội dung lạ thành giá trị trống rồi coi hợp lệ**, vì dễ che giấu sai lệch hoặc bỏ sót input quan trọng.
+1. **Reject unknown fields** with strict structural contracts or quarantine unclear data when legitimately required by business.
+2. **Limit string lengths, list counts, request size, upload size, nesting depth** to reduce over-collection and DoS.
+3. **Controlled normalization** (Unicode, timezone, whitespace) without arbitrarily altering business meaning.
+4. **Do not log raw request bodies on validation failure**; log reasonCode, valid field path, and necessary requestRef.
+5. **Do not assume "validated = non-sensitive"**; validation differs from classification.
+6. **Do not silently turn strange contents into empty values and treat as valid**, as this easily masks errors or drops important inputs.
 
-## 11. Classification và labeling ngay khi dữ liệu đi vào
+## 11. Classification and labeling right when data enters
 
-Nhãn từ nguồn có thể giúp routing, nhưng **nhãn do client tự gửi không phải thông tin đáng tin**. Hệ thống cần kết hợp schema/field category, nguồn đã xác minh và content inspection khi phù hợp.
+Source labels can assist routing, but **client-supplied labels are not trustworthy information**. Systems need to combine schema/field category, verified source, and content inspection when appropriate.
 
-### Ví dụ
+### Examples
 
-| Dữ liệu nhận | Initial handling | Điều kiện phát hành |
+| Incoming data | Initial handling | Release conditions |
 | --- | --- | --- |
-| orderRef từ route đã được xác thực | Transaction metadata | Kiểm tra quyền order trước khi dùng. |
-| contactPhone ở API workflow hợp lệ | Contact/CONFIDENTIAL theo registry | Chỉ người/service cần dùng, áp masking hoặc relay. |
-| supportMessage chứa text tự do | Unstructured/PENDING_REVIEW theo policy | Quét dữ liệu thừa/secret và tối thiểu hóa log. |
-| PDF scan giấy tờ | RESTRICTED hoặc UNKNOWN_REVIEW theo chính sách | Private staging, scan, purpose/owner xác minh. |
-| Analytics event mới | UNKNOWN field scope | Không publish vào shared analytics trước review. |
-| Partner status message | Business event + provenance | Xác minh chữ ký/identity/tenant và event schema. |
+| orderRef from authenticated route | Transaction metadata | Check order permissions before use. |
+| contactPhone in valid API workflow | Contact/CONFIDENTIAL per registry | Only needed users/services, apply masking or relay. |
+| supportMessage containing free text | Unstructured/PENDING_REVIEW per policy | Scan for surplus data/secrets and minimize logs. |
+| Scanned PDF document | RESTRICTED or UNKNOWN_REVIEW per policy | Private staging, scan, verified purpose/owner. |
+| New analytics event | UNKNOWN field scope | Do not publish to shared analytics before review. |
+| Partner status message | Business event + provenance | Verify signature/identity/tenant and event schema. |
 
-**Unknown không tự là PUBLIC.** Với một hệ thống dùng nhiều phiên bản label vocabulary, consumer không hiểu nhãn mới phải áp handling an toàn hoặc chặn đến khi tương thích.
+**Unknown does not default to PUBLIC.** In a system using multiple label vocabulary versions, a consumer not understanding a new label must apply safe handling or block until compatible.
 
-### Label version và correction
+### Label versions and correction
 
-Khi dữ liệu được phân loại lại hoặc phát hiện thông tin nhạy cảm trong free text, cần chuyển thay đổi tới **quyền truy cập, masking, copy lineage và retention review**. Không tự hạ nhãn vì một scanner không phát hiện pattern.
+When data is reclassified or sensitive info is discovered in free text, propagate changes to **access rights, masking, copy lineage, and retention review**. Do not automatically downgrade a label just because a scanner found no pattern match.
 
-## 12. Thu thập qua file upload và nội dung phi cấu trúc
+## 12. Collection via file uploads and unstructured content
 
-File upload có thể chứa lượng thông tin vượt xa những gì form hiển thị: PDF embedded text/annotations, ảnh EXIF/GPS, OCR text, metadata tên tác giả, tài liệu đính kèm bên trong ZIP hoặc dữ liệu nhạy cảm xuất hiện trong comment.
+Uploaded files can hold far more information than forms display: embedded PDF text/annotations, photo EXIF/GPS, OCR text, author name metadata, attachments inside ZIPs, or sensitive data in comments.
 
-### Quy trình an toàn
+### Safe process
 
-1. Người gửi xác thực và có **quyền upload** cho đúng resource/purpose.
-2. Giới hạn **file type, size, số file, nesting depth** theo policy.
-3. Dùng **private staging**; không công bố object/read link trước kiểm tra phù hợp.
-4. Kiểm tra file signature/MIME, malware nếu cần, content category/label và hỗ trợ định dạng.
-5. Nếu scan không đọc được (encrypted archive, unsupported), **UNKNOWN/REVIEW**, không coi sạch.
-6. Chỉ phát hành file/derived preview khi đủ điều kiện; không dùng scan PASS của version cũ.
-7. Xử lý OCR, thumbnails, temp, queue và logs như **bản sao có lineage, quyền và retention**.
-8. Dọn upload bỏ dở/orphaned multipart theo lifecycle.
+1. Sender is authenticated and has **upload permission** for the right resource/purpose.
+2. Limit **file type, size, file count, nesting depth** per policy.
+3. Use **private staging**; do not publish object/read links before appropriate checks.
+4. Inspect file signature/MIME, malware if needed, content category/label, and format support.
+5. If scan cannot read it (encrypted archive, unsupported), mark **UNKNOWN/REVIEW**, not clean.
+6. Release file/derived preview only when conditions pass; do not use an old version's PASS scan.
+7. Treat OCR, thumbnails, temp files, queues, and logs as **copies with lineage, permissions, and retention**.
+8. Clean up abandoned/orphaned multipart uploads per lifecycle.
 
-**Hệ thống không nhất thiết cần giữ tài liệu gốc sau khi đã hoàn thành một bước xác minh**. Nếu nghiệp vụ chỉ cần kết quả xác minh và pháp lý không yêu cầu giữ ảnh, hãy đánh giá **không lưu lâu raw image/OCR** và bảo vệ dấu vết quyết định ở dạng tối thiểu.
+**The system does not necessarily need to keep original documents after completing a verification step.** If the business only needs the verification result and law does not require keeping the image, evaluate **not retaining raw images/OCR long-term** and protecting decision traces in minimal form.
 
-## 13. Thu thập qua event, queue và CDC
+## 13. Collection via events, queues, and CDC
 
-Dữ liệu không chỉ vào hệ thống qua biểu mẫu. **Event-driven architecture** có thể vô tình biến một sự kiện nhỏ thành bản sao của toàn bộ entity:
+Data does not only enter through forms. **Event-driven architecture** can inadvertently turn a small event into a copy of the entire entity:
 
 ~~~json
 {
@@ -312,7 +312,7 @@ Dữ liệu không chỉ vào hệ thống qua biểu mẫu. **Event-driven arch
 }
 ~~~
 
-Nếu consumer chỉ cần biết trạng thái giao, payload tối thiểu hơn:
+If consumers only need to know delivery status, a more minimal payload:
 
 ~~~json
 {
@@ -326,32 +326,32 @@ Nếu consumer chỉ cần biết trạng thái giao, payload tối thiểu hơn
 }
 ~~~
 
-Giá trị ví dụ không liên quan người thật. Event cần **source identity, tenant binding hoặc cơ chế routing tin cậy, purpose và schema version** ở nơi phù hợp; không tin payload không xác thực. Một event hợp lệ khi phát có thể bị xử lý lại sau khi quyền hoặc trạng thái dữ liệu thay đổi, cần thiết kế retry/replay/retention.
+Example values do not relate to real people. Events need **source identity, tenant binding or trusted routing mechanism, purpose, and schema version** where appropriate; do not trust unauthenticated payloads. An event valid when emitted may be reprocessed after permissions or data state change, requiring retry/replay/retention design.
 
-### CDC và data lake ingestion
+### CDC and data lake ingestion
 
-Change Data Capture có thể nhân bản cả bảng, gồm trường mới và data labels không được truyền đủ. Nếu analytics chỉ cần số lượng đơn theo trạng thái, **không đồng bộ raw contact/ID documents vào data lake**. Dùng field allowlist, source views, event minimization và policy kiểm soát schema drift.
+Change Data Capture can replicate entire tables, including new fields and inadequately propagated data labels. If analytics only needs order counts by status, **do not sync raw contacts/ID documents to the data lake**. Use field allowlists, source views, event minimization, and schema drift governance policies.
 
-Dead-letter queue (DLQ), replay buffer và tracing cần kiểm soát **TTL, thông tin trong payload và quyền đọc**, vì chúng có thể giữ bản event raw dù consumer chính đã ngừng xử lý.
+Dead-letter queues (DLQ), replay buffers, and tracing need controls on **TTL, payload content, and read permissions**, as they can retain raw event copies even after primary consumers stop processing.
 
-## 14. Thu thập telemetry, logs và dữ liệu hành vi
+## 14. Collecting telemetry, logs, and behavioral data
 
-Telemetry phục vụ quan sát hệ thống có thể tạo một kho riêng gồm userRef, IP, request path, deviceId, hành vi click, sessionRef, query strings và error stack traces.
+Telemetry for system observability can create a separate store containing userRef, IP, request path, deviceId, click behavior, sessionRef, query strings, and error stack traces.
 
-### Thiết kế event có ý thức về minimization
+### Minimization-aware event design
 
-| Trường | Câu hỏi trước khi thu | Phương án |
+| Field | Question before collecting | Approach |
 | --- | --- | --- |
-| fullUrl | Query có chứa access token hoặc PII không? | Ghi route template, loại query string. |
-| requestBody/responseBody | Có thật cần cho quan sát chung? | Không log raw; dùng status, duration, errorCode. |
-| userRef | Có cần phân tích theo cá nhân? | Scoped pseudonym hoặc chỉ aggregate khi đủ. |
-| preciseLocation | Có phục vụ telemetry không? | Không thu; dùng region mức đủ nếu được duyệt. |
-| deviceId | Có thật cần nhận diện thiết bị dài hạn? | Session-scoped token hoặc bỏ. |
-| eventName | Có cần mọi thao tác click? | Allowlist các sự kiện phục vụ mục tiêu cụ thể. |
-| errorMessage | Có chứa input người dùng/secret? | Structured code, scrub và review SDK. |
-| traceBaggage | Có chèn user email/phone không? | Chỉ correlationRef không có payload. |
+| fullUrl | Does query contain access tokens or PII? | Log route template, strip query strings. |
+| requestBody/responseBody | Truly needed for general observability? | Do not log raw; use status, duration, errorCode. |
+| userRef | Need individual-level analysis? | Scoped pseudonym or aggregate only when sufficient. |
+| preciseLocation | Does it serve telemetry? | Do not collect; use sufficient region if approved. |
+| deviceId | Truly need long-term device identification? | Session-scoped token or omit. |
+| eventName | Need every single click? | Allowlist events serving specific goals. |
+| errorMessage | Contains user input/secrets? | Structured code, scrub, and review SDKs. |
+| traceBaggage | Injects user email/phone? | Only correlationRef without payload. |
 
-### Ví dụ structured log
+### Structured log example
 
 ~~~json
 {
@@ -364,90 +364,90 @@ Telemetry phục vụ quan sát hệ thống có thể tạo một kho riêng g�
 }
 ~~~
 
-Không log địa chỉ hoặc cả body để giải thích lỗi. **Ngay cả correlationRef cũng có thể liên kết gián tiếp**; đặt quyền và retention phù hợp. Nếu dùng dịch vụ observability bên ngoài, đó là **recipient** có scope và trách nhiệm xử lý riêng.
+Do not log the address or full body to explain the error. **Even correlationRef can be indirectly linkable**; set appropriate permissions and retention. If using an external observability service, it is a **recipient** with its own scope and processing obligations.
 
-### Sampling khác thu toàn bộ rồi lọc
+### Sampling differs from collecting all then filtering
 
-Giảm sampling rate ở collector có thể giảm bản được lưu, nhưng nếu agent/SDK đã gửi toàn bộ raw event tới bên thứ ba trước khi sampling thì rủi ro vẫn phát sinh. Ưu tiên **lọc và tối thiểu hóa tại nguồn/thiết bị hoặc trusted ingress**, trước khi egress.
+Reducing sampling rate at the collector reduces stored copies, but if the agent/SDK already sent the full raw event to a third party before sampling, risk still arises. Prioritize **filtering and minimizing at source/device or trusted ingress**, before egress.
 
-## 15. Thu thập dữ liệu của người khác và dữ liệu không mong muốn
+## 15. Collecting others' data and unsolicited data
 
-Người dùng có thể gửi dữ liệu về **người thân, đồng nghiệp, người nhận hàng hoặc bên thứ ba**, hoặc dán thông tin nhạy cảm vào free text dù ứng dụng không hỏi.
+Users may submit data about **relatives, colleagues, shipment recipients, or third parties**, or paste sensitive information into free text even when the app did not ask.
 
-### Một số biện pháp
+### Some measures
 
-- Chỉ yêu cầu thông tin người nhận **thực sự cần để thực hiện dịch vụ**; tránh hỏi thuộc tính cá nhân không liên quan.
-- Với chức năng mời thành viên, ưu tiên **invitation reference/luồng người được mời tự cung cấp dữ liệu** khi phù hợp.
-- Không tự tạo hồ sơ chi tiết về một người chỉ vì có số điện thoại trong ghi chú.
-- Xem xét thông báo, thẩm quyền cung cấp và điều kiện xử lý phù hợp với trường hợp dữ liệu bên thứ ba.
-- Với free text, có hướng dẫn không gửi secrets/ID không cần, quét/giới hạn và quy trình xử lý thông tin bị gửi nhầm.
-- Nếu nhận dữ liệu ngoài schema và mục đích, **không âm thầm tái sử dụng cho analytics hoặc AI training**.
+- Only ask for recipient info **genuinely needed to perform the service**; avoid asking unrelated personal attributes.
+- For member invitation features, prefer **invitation references/flows where invitees supply their own data** when appropriate.
+- Do not automatically build detailed profiles of a person just because a phone number appeared in a note.
+- Review notices, submission authority, and processing conditions appropriate for third-party data cases.
+- For free text, provide guidance against sending unnecessary secrets/IDs, scan/limit, and establish procedures for handling mistakenly sent info.
+- If out-of-schema/out-of-purpose data arrives, **do not silently reuse it for analytics or AI training**.
 
-Không phải thông tin bên thứ ba nào cũng được phép xóa ngay nếu thuộc hồ sơ nghiệp vụ đang phải giữ; cần xét **record class, nghĩa vụ và phạm vi**. Tuy nhiên không lấy khả năng có nghĩa vụ giữ làm lý do thu tràn lan.
+Not all third-party information can be deleted immediately if it belongs to a business record that must be kept; evaluate **record class, obligations, and scope**. However, do not use potential retention obligations as an excuse for broad over-collection.
 
-## 16. Minh bạch với người cung cấp dữ liệu ngay tại điểm thu
+## 16. Transparency with data providers right at collection point
 
-Người cung cấp nên hiểu **đang đưa loại thông tin nào cho ai, mục đích nào, có bắt buộc hay không, hệ quả nếu không cung cấp và có lựa chọn nào** theo bối cảnh quy định áp dụng. Minh bạch không chỉ là một liên kết chính sách dài ở cuối trang.
+Providers should understand **what types of information they are giving to whom, for what purpose, whether mandatory, consequences of not providing, and available choices** per applicable regulatory context. Transparency is not just a long policy link at the bottom of a page.
 
-### Thiết kế thông báo theo ngữ cảnh
+### Designing contextual notices
 
-| Thành phần | Ví dụ trong form hỗ trợ | Mục tiêu |
+| Component | Example in support form | Goal |
 | --- | --- | --- |
-| **Mục đích cụ thể** | “Thông tin này được dùng để xử lý yêu cầu hỗ trợ mã T-204.” | Người dùng biết tác vụ. |
-| **Lý do cần trường** | “Mã đơn giúp kiểm tra đúng giao dịch liên quan.” | Giải thích necessity. |
-| **Trường bắt buộc/tùy chọn** | “Đính kèm ảnh chỉ khi cần minh họa lỗi.” | Tránh thu file không cần. |
-| **Cảnh báo free text** | “Không nhập mật khẩu hoặc giấy tờ không liên quan.” | Giảm thông tin gửi nhầm. |
-| **Recipient** | “Một số dữ liệu cần thiết có thể được chuyển cho đơn vị giao nhận được chỉ định.” | Tránh chia sẻ ngoài mong đợi. |
-| **Retention/rights information** | Tham chiếu thông tin lưu giữ và cách thực hiện quyền theo quy định | Tạo đường tìm hiểu và yêu cầu có thẩm quyền. |
-| **Choice/preferences** | Chọn kênh liên hệ nếu dịch vụ hỗ trợ | Tránh thu hoặc dùng kênh không cần. |
+| **Specific purpose** | "This information is used to handle support request T-204." | User knows the task. |
+| **Why field is needed** | "Order ID helps verify the exact related transaction." | Explains necessity. |
+| **Mandatory/optional fields** | "Attach image only if needed to illustrate the error." | Avoids unnecessary file collection. |
+| **Free text warning** | "Do not enter passwords or unrelated documents." | Reduces accidentally sent info. |
+| **Recipient** | "Necessary data may be transferred to the designated delivery carrier." | Prevents unexpected sharing. |
+| **Retention/rights information** | Reference to retention details and how to exercise rights per rules | Creates a path to learn and make valid requests. |
+| **Choice/preferences** | Select contact channel if supported by service | Avoids collecting or using unneeded channels. |
 
-**Đừng tạo màn hình thông báo mơ hồ** “chúng tôi có thể dùng mọi thông tin để cải thiện trải nghiệm” rồi lấy đó làm bằng chứng cho mục đích khác. Một thông báo tốt dùng **ngôn ngữ phù hợp chức năng, lượng dữ liệu và người nhận**.
+**Do not create vague notice screens** like "we may use all information to improve experience" and treat them as evidence for other purposes. A good notice uses **language aligned with the function, data volume, and recipients**.
 
-### Hệ quả của lựa chọn
+### Consequences of choice
 
-Nếu trường thật sự tùy chọn, người dùng bỏ trống phải vẫn hoàn thành chức năng nền tảng. Nếu bắt buộc vì chức năng không thể chạy thiếu dữ liệu (ví dụ cần địa chỉ cụ thể cho giao tận nơi), giải thích đúng điều kiện đó. Không gắn tùy chọn marketing như trường bắt buộc cho một tác vụ giao hàng trừ khi có căn cứ riêng phù hợp.
+If a field is truly optional, leaving it blank must still allow completing the core function. If mandatory because the function cannot run without it (e.g., needing a specific address for home delivery), explain that exact condition. Do not attach marketing options as mandatory fields for a delivery task unless there is a separate appropriate basis.
 
-## 17. Consent, preference và withdrawal không phải một cờ duy nhất
+## 17. Consent, preferences, and withdrawal are not a single flag
 
-Trong một số hoạt động, **consent** có thể là cơ sở/điều kiện phù hợp; ở hoạt động khác, tổ chức có thể sử dụng một căn cứ khác theo khuôn khổ áp dụng. **Không nên thiết kế mọi luồng dữ liệu phụ thuộc một boolean consent=true**, cũng không suy người dùng có consent thì được thu vô hạn.
+In some activities, **consent** may be an appropriate basis/condition; in others, the organization may rely on another basis under the applicable framework. **Do not design every data flow around a single boolean consent=true**, nor assume user consent permits unlimited collection.
 
-| Thành phần | Ví dụ | Yêu cầu thiết kế |
+| Component | Example | Design requirement |
 | --- | --- | --- |
-| **Purpose-specific choice** | Nhận thông báo khuyến mại | Tách khỏi thông báo giao dịch cần thiết. |
-| **Notice/version reference** | Người dùng được cung cấp thông tin nào khi quyết định? | Ghi version/effective time khi cần. |
-| **Decision provenance** | Web form, app setting hay API do chủ thể có thẩm quyền? | Xác thực nguồn; chống giả mạo choice. |
-| **Effective scope** | Kênh email hay push, loại chiến dịch | Không coi một lựa chọn là cho mọi kênh. |
-| **Withdrawal/restriction** | Tắt tiếp thị cho các luồng phụ thuộc lựa chọn đó | Dừng thu mới và xử lý dữ liệu/bản sao phù hợp policy. |
-| **Retention exception** | Hồ sơ giao dịch vẫn phải giữ theo nghĩa vụ độc lập | Phân tách mục đích/căn cứ, không xóa trái nghĩa vụ. |
+| **Purpose-specific choice** | Receive promotional alerts | Separate from essential transactional notifications. |
+| **Notice/version reference** | What info was shown when user decided? | Record version/effective time when needed. |
+| **Decision provenance** | Web form, app settings, or authorized API? | Authenticate source; prevent choice spoofing. |
+| **Effective scope** | Email or push channel, campaign type | Do not treat one choice as covering all channels. |
+| **Withdrawal/restriction** | Turn off marketing for flows relying on that choice | Stop new collection and handle data/copies per policy. |
+| **Retention exception** | Transaction records still kept under independent obligation | Separate purposes/bases; do not delete against obligations. |
 
-**Rút một lựa chọn không nhất thiết xóa mọi hồ sơ ở mọi mục đích**, nhưng thường phải làm cho hệ thống đánh giá lại hoạt động thu thập và sử dụng tiếp theo thuộc lựa chọn đó. Cần phân biệt **dừng collection, dừng use, thu hồi chia sẻ và disposition**, không gộp thành một thao tác cơ sở dữ liệu.
+**Withdrawing a choice does not necessarily delete every record across all purposes**, but typically requires the system to re-evaluate subsequent collection and use tied to that choice. Distinguish **stopping collection, stopping use, revoking sharing, and disposition**, rather than collapsing them into one database operation.
 
-Không lấy việc người dùng tiếp tục lướt trang làm bằng chứng chung rằng mọi dạng tracking/thu thập đều có cơ sở hợp lệ; yêu cầu cụ thể phụ thuộc khuôn khổ áp dụng và thiết kế lựa chọn đã được review.
+Do not treat continued page browsing as general proof that all forms of tracking/collection have a valid basis; specific requirements depend on the applicable framework and reviewed choice design.
 
-## 18. Provenance, trust level, freshness và correction
+## 18. Provenance, trust level, freshness, and correction
 
-Khi một dữ liệu được thu, cần biết **nó đến từ đâu và khi nào**, để đánh giá có thể dùng cho quyết định nào. Một field đúng định dạng nhưng **sai nguồn hoặc đã cũ** có thể gây thiệt hại.
+When data is collected, it is necessary to know **where it came from and when**, to assess which decisions it can inform. A well-formatted field from the **wrong source or stale** can cause harm.
 
-### Những thuộc tính provenance đáng ghi
+### Provenance attributes worth recording
 
-- **sourceType và sourceRef:** user, authenticated partner, verified SoR, device, import, inference.
-- **collectionEventRef:** lần nhận cụ thể, không nhất thiết log raw request.
-- **observedAt và effectiveAt:** thời điểm nhận và thời điểm giá trị có hiệu lực (nếu có).
-- **schemaVersion và sourceRevision:** hợp đồng/cập nhật nào tạo dữ liệu.
-- **transformationRef:** đã normalize, mask, derive hoặc OCR như thế nào.
-- **confidence/verificationState:** có được xác nhận, chưa xác minh hay do model dự đoán.
-- **purposeRef/dataCategoryRef:** vì sao nhận và thuộc nhóm nào.
-- **correctionAuthorityRef:** nơi có thẩm quyền sửa hoặc bác bỏ giá trị.
+- **sourceType and sourceRef:** user, authenticated partner, verified SoR, device, import, inference.
+- **collectionEventRef:** specific receipt event, without necessarily logging raw requests.
+- **observedAt and effectiveAt:** receipt time and when the value takes effect (if applicable).
+- **schemaVersion and sourceRevision:** which contract/update produced the data.
+- **transformationRef:** how it was normalized, masked, derived, or OCR'd.
+- **confidence/verificationState:** confirmed, unverified, or model-predicted.
+- **purposeRef/dataCategoryRef:** why received and which category it belongs to.
+- **correctionAuthorityRef:** where authority lies to correct or refute the value.
 
-### Hai nguồn xung đột
+### Two conflicting sources
 
-Ví dụ khách hàng cập nhật địa chỉ ở account service nhưng một integration partner gửi lại địa chỉ giao hàng đã cũ. Không nên chọn theo “bản đến cuối” nếu dữ liệu có **validity window và source authority khác nhau**. Cần mô hình **SoR, expectedRevision, event time và conflict resolution** theo nghiệp vụ.
+For example, a customer updates their address in the account service, but an integration partner resends an older delivery address. Do not pick "last write wins" when data has **different validity windows and source authorities**. A model of **SoR, expectedRevision, event time, and business conflict resolution** is needed.
 
-### Tránh over-collection vì muốn đối soát
+### Avoid over-collection for reconciliation
 
-Không cần lưu toàn bộ lịch sử thô của mọi địa chỉ chỉ để biết địa chỉ giao đơn hiện hành. Có thể giữ **current value, sourceRevision và audit metadata tối thiểu** trong khi phiên bản phục vụ nghĩa vụ lưu riêng được quản lý theo record class.
+You do not need to store the entire raw history of every address just to know the current delivery address. You can keep **current value, sourceRevision, and minimal audit metadata** while versions required for specific retention obligations are governed separately by record class.
 
-## 19. Kiến trúc tham chiếu: collection gateway có policy
+## 19. Reference architecture: policy-driven collection gateway
 
 ~~~mermaid
 flowchart TD
@@ -456,7 +456,7 @@ flowchart TD
     POLICY["Approved collection policy registry"] --> SCOPE
     SRC["SoR, provenance, category and label registry"] --> SCOPE
     SCOPE --> DEC{"ACCEPT / REJECT / REVIEW"}
-    DEC -->|REJECT| STOP["Không ghi payload; audit metadata tối thiểu"]
+    DEC -->|REJECT| STOP["Do not store payload; minimal audit metadata"]
     DEC -->|REVIEW| STAGING["Private limited staging, owner & TTL"]
     STAGING --> SCAN["Scan/verify unknown content"]
     SCAN --> RECHECK["Re-evaluate source, purpose, classification"]
@@ -471,21 +471,21 @@ flowchart TD
     STORE --> AUDIT["Metadata-only audit & metrics"]
 ~~~
 
-### Những bảo đảm cần triển khai
+### Guarantees to implement
 
-1. **Không có đường bypass** cho mobile API cũ, import file, webhook hoặc worker nền.
-2. **Policy registry có version và owner**, không sử dụng rule chưa phê duyệt.
-3. **Tenant, principal, purpose, label và source authority** đến từ nguồn đáng tin.
-4. **REVIEW staging không phải nơi dùng dữ liệu như production**; có hạn lưu, quyền và cleanup.
-5. **Không log raw payload** ở các nút REJECT/SCAN/exception.
-6. **ACCEPT không đồng nghĩa cấp quyền xuất/chia sẻ**, các hành động đó có policy riêng.
-7. **Copy lineage và retention** bắt đầu từ khi dữ liệu được ghi, không đợi cuối dự án.
+1. **No bypass paths** for legacy mobile APIs, file imports, webhooks, or background workers.
+2. **Policy registry has versions and owners**; do not use unapproved rules.
+3. **Tenant, principal, purpose, label, and source authority** come from trusted sources.
+4. **REVIEW staging is not for production data usage**; has retention limits, permissions, and cleanup.
+5. **Do not log raw payloads** at REJECT/SCAN/exception nodes.
+6. **ACCEPT does not grant export/sharing permissions**; those actions have their own policies.
+7. **Copy lineage and retention** start when data is written, not at the end of the project.
 
-Nếu file rất lớn hoặc event stream tốc độ cao, có thể phân luồng kiểm tra bất đồng bộ; tuy nhiên **đầu ra rủi ro cao không được phát hành trước khi kiểm tra cần thiết hoàn tất**.
+For very large files or high-speed event streams, inspection can be split asynchronously; however, **high-risk outputs must not be released before necessary checks complete**.
 
-## 20. Policy-as-data: ràng buộc trường và vòng đời ngay khi thu
+## 20. Policy-as-data: binding fields and lifecycle at collection
 
-YAML sau là **mô hình phục vụ thiết kế học thuật**, không phải định dạng chuẩn của Spring Boot, cloud IAM hoặc policy engine cụ thể. Tên policyRef và approvalState phải được đối chiếu hệ thống quản trị thật.
+The following YAML is an **academic design model**, not a standard format of Spring Boot, cloud IAM, or a specific policy engine. PolicyRef names and approvalStates must map to a real governance system.
 
 ~~~yaml
 collectionPolicy:
@@ -583,15 +583,15 @@ collectionPolicy:
     - unexpected_sensitive_content
 ~~~
 
-### Đánh giá policy theo action
+### Evaluating policy by action
 
-Một form giao hàng có thể thu địa chỉ để giao tới nhà, nhưng **không cần ảnh giấy tờ**. Khi người dùng chọn pickup point thay vì home delivery, một số trường địa chỉ thậm chí có thể không còn bắt buộc. **Rule có điều kiện** cần phản ánh lựa chọn nghiệp vụ, không biến mọi field thành required vì UI hiện chung một DTO.
+A delivery form may collect an address for home delivery, yet **does not need an ID photo**. When the user selects a pickup point instead of home delivery, some address fields may not even be mandatory. **Conditional rules** should reflect business choices rather than making every field required because the UI shares one DTO.
 
-**Trường DO_NOT_COLLECT vẫn nên có trong quyết định policy** để tránh producer hoặc integration vô tình thêm nó rồi được backend bỏ qua âm thầm trong khi middleware đã log. Nếu backend loại field mà gateway/log đã lưu raw, cần sửa cả đường ingress phía trước.
+**DO_NOT_COLLECT fields should still appear in policy decisions** to avoid producers or integrations accidentally adding them and having the backend silently ignore them while middleware already logged them. If the backend drops fields that the gateway/logs already stored raw, fix the upstream ingress path as well.
 
-## 21. Contract của một sự kiện collection đã được chấp nhận
+## 21. Contract of an accepted collection event
 
-Khi ingress xử lý thành công, hệ thống có thể cần **metadata về lần thu** để tracing policy và correction. Không nhất thiết cần lưu toàn bộ payload hai lần.
+When ingress succeeds, the system may need **metadata about the collection** for policy tracing and correction. Storing the full payload twice is not necessarily required.
 
 ~~~json
 {
@@ -612,9 +612,9 @@ Khi ingress xử lý thành công, hệ thống có thể cần **metadata về 
 }
 ~~~
 
-Đây là metadata minh họa; reference không phải bí mật nhưng vẫn có thể liên kết tới cá nhân. Quyền đọc, thời hạn và cơ chế chia sẻ của **collection ledger** cần được quản lý riêng. Không đưa đầy đủ địa chỉ, số điện thoại hoặc access token vào evidence để chứng minh API đã nhận dữ liệu.
+This is illustrative metadata; references are not secrets but can still be linkable to individuals. Read permissions, retention, and sharing rules of the **collection ledger** must be governed separately. Do not put full addresses, phone numbers, or access tokens into evidence to prove the API received data.
 
-### Quyết định không chấp nhận
+### Rejection decision
 
 ~~~json
 {
@@ -628,9 +628,9 @@ Khi ingress xử lý thành công, hệ thống có thể cần **metadata về 
 }
 ~~~
 
-**payloadStored=false** chỉ được ghi khi kiểm tra không có bản raw nào trong staging, error pipeline hoặc logging nằm ngoài chính sách. Không đặt cờ thành công theo mong muốn trong khi reverse proxy vẫn ghi request body.
+**payloadStored=false** may only be recorded after verifying no raw copy exists in staging, error pipelines, or out-of-policy logs. Do not set a wishful success flag while the reverse proxy still records request bodies.
 
-## 22. Mã giả: kiểm tra necessity và policy trước khi lưu
+## 22. Pseudocode: checking necessity and policy before saving
 
 ~~~text
 function collectDeliveryInstruction(request, principal, orderRef):
@@ -691,20 +691,20 @@ function collectDeliveryInstruction(request, principal, orderRef):
     return approvedMinimalResponse(result)
 ~~~
 
-### Điều cần thiết kế kỹ hơn ở production
+### Details to refine in production
 
-- **Xác thực/purpose trước xử lý sâu payload** nhưng vẫn đặt giới hạn kích thước và rate limit ngay ở ingress.
-- **Input normalization và lưu theo revision/transaction** để giảm nguy cơ ghi đè correction mới.
-- Nếu label service unavailable, không tự gán mức ít nhạy cảm rồi công bố; có **review/fail-safe** theo loại dữ liệu.
-- **Không giữ raw request** trong exception/error handler/observability để điều tra lỗi.
-- **Không coi policyRef client gửi là policy active**; phải lấy từ registry.
-- **Copy/retention registration failure** cần transaction, outbox hoặc cơ chế compensation rõ để không tạo bản dữ liệu mồ côi.
+- **Authenticate/check purpose before deep payload parsing** while enforcing size and rate limits right at ingress.
+- **Normalize inputs and store by revision/transaction** to reduce risk of overwriting newer corrections.
+- If the label service is unavailable, do not auto-assign a low sensitivity level and publish; apply **review/fail-safe** per data type.
+- **Do not keep raw requests** in exception/error handlers/observability to investigate failures.
+- **Do not treat a client-sent policyRef as the active policy**; fetch from the registry.
+- **Copy/retention registration failures** need transactions, outbox, or clear compensation mechanisms to avoid orphaned data copies.
 
-## 23. Spring Boot: DTO allowlist và validation cho collection
+## 23. Spring Boot: DTO allowlist and validation for collection
 
-Trong ứng dụng Java/Spring Boot, nên dùng **request DTO dành riêng cho chức năng**, không deserialize trực tiếp request vào JPA entity chứa cả các trường hệ thống.
+In Java/Spring Boot applications, use **function-specific request DTOs**, rather than deserializing requests directly into JPA entities containing system fields.
 
-### Ví dụ record DTO
+### Record DTO example
 
 ~~~java
 import jakarta.validation.Valid;
@@ -749,33 +749,33 @@ public class DeliveryController {
             @PathVariable String orderRef,
             @Valid @RequestBody DeliveryAddressRequest request
     ) {
-        // Service phải lấy authenticated principal từ security context,
-        // xác minh tenant, ownership, workflow, purpose, collection policy,
-        // xử lý bản copy, lưu tối thiểu và audit metadata.
+        // Service must extract authenticated principal from security context,
+        // verify tenant, ownership, workflow, purpose, collection policy,
+        // handle copies, store minimally, and audit metadata.
         service.updateAuthorizedAddress(orderRef, request);
         return ResponseEntity.noContent().build();
     }
 }
 ~~~
 
-### Cấu hình xử lý unknown JSON fields
+### Configuring unknown JSON field handling
 
 ~~~yaml
-# Cấu hình ví dụ cho Jackson trong Spring Boot.
-# Phải xác minh phiên bản framework và ObjectMapper đang dùng thực tế.
+# Example configuration for Jackson in Spring Boot.
+# Must verify actual framework version and ObjectMapper in use.
 spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
 ~~~
 
-**Chú ý:** các annotation @NotBlank, @Size, @Valid chỉ kiểm tra một số điều kiện về dữ liệu. Chúng **không chứng minh purpose, legal processing conditions, tenant, classification hoặc retention**, và cũng không kiểm tra record còn được phép cập nhật. Cấu hình fail-on-unknown-properties phải được kiểm chứng bằng integration tests, vì global ObjectMapper, message converters hoặc endpoint khác có thể có cấu hình khác.
+**Note:** annotations like @NotBlank, @Size, @Valid only check certain data conditions. They **do not prove purpose, legal processing conditions, tenant, classification, or retention**, nor check whether the record is still updatable. The fail-on-unknown-properties config must be verified via integration tests, as global ObjectMappers, message converters, or other endpoints may have different settings.
 
-Không log DTO nguyên vẹn trong controller hoặc aspect. Cũng cần giới hạn **body size, rate, nesting và content types ở gateway**, trước khi request trở thành chuỗi/bộ đệm rất lớn.
+Do not log the intact DTO in controllers or aspects. Also limit **body size, rate, nesting, and content types at the gateway**, before the request becomes a huge string/buffer.
 
-### Test đầu vào thừa
+### Testing surplus input
 
-Gửi:
+Send:
 
 ~~~json
 {
@@ -788,11 +788,11 @@ Gửi:
 }
 ~~~
 
-Kết quả mong đợi là **reject có kiểm soát** và không có dữ liệu identityDocument trong database, raw logs, traces hoặc dead-letter. Chỉ kiểm tra response 4xx **chưa đủ** nếu middleware đã lưu request body.
+Expected result is **controlled rejection** with no identityDocument data in databases, raw logs, traces, or dead-letter queues. Checking only for a 4xx response is **insufficient** if middleware already saved the request body.
 
-## 24. SQL: schema tối thiểu và metadata lineage
+## 24. SQL: minimal schema and lineage metadata
 
-Ví dụ PostgreSQL sau minh họa ràng buộc một bảng phục vụ giao hàng, **không thêm hàng loạt thuộc tính khách hàng vào cùng bảng**. Đây là schema dạy học; chọn kiểu/constraint theo workflow thực tế và policy retention đã được duyệt.
+The following PostgreSQL example illustrates constraining a table serving delivery, **without adding bulk customer attributes to the same table**. This is a teaching schema; choose types/constraints per real workflows and approved retention policies.
 
 ~~~sql
 CREATE TABLE delivery_instruction (
@@ -816,7 +816,7 @@ CREATE TABLE delivery_instruction (
       CHECK (char_length(region_code) BETWEEN 1 AND 32)
 );
 
--- Metadata riêng cho event thu thập, không chứa địa chỉ đầy đủ.
+-- Separate metadata for collection event, without full address.
 CREATE TABLE data_collection_evidence (
     collection_event_ref  text PRIMARY KEY,
     resource_ref          text NOT NULL,
@@ -829,72 +829,72 @@ CREATE TABLE data_collection_evidence (
 );
 ~~~
 
-**Đây không phải giải pháp đầy đủ về quyền:** cả hai bảng vẫn cần IAM, tenant isolation, encryption, audit, backup và lifecycle. Với dữ liệu nhạy cảm, có thể dùng scoped access views, field encryption hoặc contact/address service thay việc nhân bản nội dung sang nhiều microservices.
+**This is not a complete authorization solution:** both tables still require IAM, tenant isolation, encryption, audit, backup, and lifecycle. For sensitive data, scoped access views, field encryption, or a contact/address service can be used instead of duplicating content across microservices.
 
-### Vì sao không lưu toàn bộ body trong JSONB?
+### Why not store the entire body in JSONB?
 
-Một cột extra_payload JSONB có thể trông linh hoạt, nhưng nếu mặc định lưu mọi key chưa biết thì **schema allowlist bị vô hiệu hóa**. Chỉ dùng trường mở rộng khi có danh mục field, purpose, classification và retention rõ; unknown keys phải được xử lý theo policy, không mặc định giữ mãi.
+An extra_payload JSONB column may look flexible, but if it stores every unknown key by default, **the schema allowlist is defeated**. Only use extensible fields when there is a clear field catalog, purpose, classification, and retention; unknown keys must be handled per policy, not kept forever by default.
 
-### Tránh ghi lại cùng dữ liệu ở audit
+### Avoid re-recording the same data in audit
 
-Evidence chỉ nên ghi **eventRef, policyRef, resultCode và những tham chiếu cần thiết**. Không tạo beforeRequestJson và afterRequestJson đầy đủ để audit mọi thay đổi địa chỉ nếu một audit có phạm vi/retention hẹp hơn đã đủ.
+Evidence should only record **eventRef, policyRef, resultCode, and necessary references**. Do not create full beforeRequestJson and afterRequestJson to audit every address change if a narrower-scoped/retained audit suffices.
 
-## 25. Progressive collection và chỉ thu đúng thời điểm
+## 25. Progressive collection and collecting just in time
 
-**Progressive collection** có nghĩa chỉ yêu cầu thêm thông tin khi một tác vụ thực sự cần, thay vì thu hết ở bước đăng ký.
+**Progressive collection** means asking for additional information only when a task actually requires it, rather than collecting everything at registration.
 
-| Giai đoạn | Nhu cầu thực tế | Quyết định thu |
+| Stage | Actual need | Collection decision |
 | --- | --- | --- |
-| Người dùng xem danh mục | Không cần account profile | Không thu tên/địa chỉ để xem sản phẩm chung. |
-| Người dùng thêm vào giỏ | Cần sản phẩm, số lượng và session hợp lệ | Chỉ session/cartRef, không cần số giấy tờ. |
-| Người dùng chọn giao tại nhà | Cần địa chỉ giao hàng | Thu address ở checkout, không ở lúc duyệt hàng. |
-| Người dùng chọn điểm nhận | Có thể không cần địa chỉ nhà | Dùng pickupPointRef. |
-| Giao hàng cần liên hệ | Cần kênh thông báo | Contact relay hoặc reference có thẩm quyền. |
-| Phát sinh yêu cầu xác minh đặc biệt | Chỉ khi workflow hợp lệ yêu cầu | Quy trình upload nhạy cảm riêng, không bật cho tất cả khách. |
-| Chăm sóc sau bán | Cần ticketRef và issue details vừa đủ | Không lấy lịch sử dữ liệu không liên quan. |
+| User browses catalog | No account profile needed | Do not collect name/address to browse general products. |
+| User adds to cart | Need product, quantity, and valid session | Only session/cartRef, no ID document number. |
+| User chooses home delivery | Need delivery address | Collect address at checkout, not during browsing. |
+| User chooses pickup point | May not need home address | Use pickupPointRef. |
+| Delivery needs contact | Need notification channel | Contact relay or authoritative reference. |
+| Special verification arises | Only when valid workflow requires | Dedicated sensitive upload process, not enabled for all customers. |
+| After-sales support | Need ticketRef and sufficient issue details | Do not pull unrelated data history. |
 
-### Đừng nhầm optional với collect now, maybe use later
+### Do not confuse optional with collect now, maybe use later
 
-Nếu một field tùy chọn không được dùng vào bất kỳ chức năng đã duyệt nào, không nên mở ô cho nhập tự do chỉ để “có thêm dữ liệu”. Việc cung cấp tự nguyện không tự biến một mục đích chưa xác định thành hợp lệ.
+If an optional field is not used in any approved function, do not open a free-input field just to "have more data." Voluntary submission does not turn an undefined purpose into a valid one.
 
-## 26. Multi-tenant collection và bảo vệ object-level ownership
+## 26. Multi-tenant collection and protecting object-level ownership
 
-Một lỗi nguy hiểm là để người dùng gửi tenantId hoặc accountId tùy ý, rồi backend lưu payload vào resource của tenant được khai. Điều này có thể làm **trộn dữ liệu giữa các khách hàng/tổ chức**, đồng thời gây lộ khi các luồng downstream hoạt động.
+A dangerous bug is letting users send an arbitrary tenantId or accountId, and having the backend store the payload onto the declared tenant's resource. This can **mix data between customers/organizations** and cause leaks when downstream flows run.
 
-### Điều kiện bắt buộc trước khi nhận vào SoR
+### Mandatory conditions before accepting into SoR
 
-1. Xác thực principal/workload và tenant binding từ nguồn đáng tin.
-2. Kiểm tra **object ownership/assignment** cho orderRef, ticketRef hoặc accountRef.
-3. Xác minh role, action và purpose phù hợp với workflow.
-4. Xác định **source authority** nếu một partner cập nhật thay cho người dùng.
-5. Không dùng tenantRef, role, isVerified hoặc sensitivityLabel do client tự khai làm quyền.
-6. Kiểm tra **row scope** ngay ở ingress, không chỉ ở UI/GET API.
-7. Tách key/secret/workload scopes phù hợp giữa tenants, environments và vendor routes.
+1. Authenticate principal/workload and tenant binding from trusted sources.
+2. Check **object ownership/assignment** for orderRef, ticketRef, or accountRef.
+3. Verify role, action, and purpose fit the workflow.
+4. Identify **source authority** if a partner updates on behalf of a user.
+5. Do not use client-declared tenantRef, role, isVerified, or sensitivityLabel as authority.
+6. Enforce **row scope** right at ingress, not only in UI/GET APIs.
+7. Separate key/secret/workload scopes appropriately across tenants, environments, and vendor routes.
 
 ### Case
 
-Nếu agent tenant A POST dữ liệu vào /orders/ORD-B/address, backend **không nên lưu địa chỉ vào ORD-B** chỉ vì body đúng schema. Trước khi xử lý nội dung nhạy cảm hoặc ghi bản sao, cần xác thực quyền với order SoR. Response lỗi không được tiết lộ chi tiết về đơn thuộc tenant khác.
+If a tenant A agent POSTs data to /orders/ORD-B/address, the backend **must not store the address onto ORD-B** merely because the body matches the schema. Before processing sensitive content or writing copies, verify permissions against the order SoR. Error responses must not disclose details about orders belonging to another tenant.
 
-**Tenant isolation không đồng nghĩa purpose limitation**: một nhân viên trong đúng tenant vẫn có thể không được thu dữ liệu để dùng cho mục đích riêng hoặc xuất cho đối tác chưa duyệt.
+**Tenant isolation does not mean purpose limitation:** an employee in the right tenant still may not collect data for personal purposes or export to an unapproved partner.
 
-## 27. Thu thập từ đối tác và nhà cung cấp bên ngoài
+## 27. Collecting from partners and external providers
 
-Dữ liệu nhận từ external APIs, webhooks, data brokers, payment providers hoặc logistics partners vẫn cần **data inventory và mục đích được duyệt**; không coi bên gửi được tin cậy chỉ vì có hợp đồng.
+Data received from external APIs, webhooks, data brokers, payment providers, or logistics partners still needs **data inventory and approved purpose**; do not treat the sender as trusted merely because a contract exists.
 
-| Câu hỏi | Ví dụ cần kiểm tra |
+| Question | Example to verify |
 | --- | --- |
-| **Identity/source authentication** | Webhook signature, mTLS hoặc credential theo hợp đồng và cấu hình. |
-| **Data necessity** | Partner cần gửi orderStatus thay vì full recipient profile? |
-| **Subject/tenant scope** | Event có thuộc đơn hàng mà partner được xử lý không? |
-| **Purpose/recipient authority** | Dữ liệu được chia sẻ cho tác vụ nào, có dùng lại cho analytics không? |
-| **Schema/version** | Field mới, nested PII hoặc thay đổi ý nghĩa field có bị phát hiện? |
-| **Replay/idempotency** | Một event cũ có ghi đè correction hiện tại không? |
-| **Freshness** | Status đã xảy ra khi nào, hiệu lực và thứ tự sự kiện? |
-| **Handling/retention** | Bên nhận giữ bản nào, có log/backup/test copy không? |
-| **Cross-border/context-specific requirements** | Vùng xử lý và điều kiện theo quy định áp dụng đã được review chưa? |
-| **Incident/correction path** | Khi partner phát hiện dữ liệu sai hoặc thu hồi quyền, cập nhật sao? |
+| **Identity/source authentication** | Webhook signature, mTLS, or credentials per contract and configuration. |
+| **Data necessity** | Should partner send orderStatus instead of full recipient profile? |
+| **Subject/tenant scope** | Does the event belong to an order the partner is authorized to handle? |
+| **Purpose/recipient authority** | For which task was data shared; is it reused for analytics? |
+| **Schema/version** | Are new fields, nested PII, or semantic field changes detected? |
+| **Replay/idempotency** | Can an old event overwrite a current correction? |
+| **Freshness** | When did status occur, validity, and event ordering? |
+| **Handling/retention** | What copies does recipient keep; are there log/backup/test copies? |
+| **Cross-border/context-specific requirements** | Have processing regions and applicable regulatory conditions been reviewed? |
+| **Incident/correction path** | When partner discovers wrong data or withdraws rights, how is it updated? |
 
-### Webhook payload tối thiểu
+### Minimal webhook payload
 
 ~~~json
 {
@@ -907,161 +907,161 @@ Dữ liệu nhận từ external APIs, webhooks, data brokers, payment providers
 }
 ~~~
 
-Nếu support-service chỉ cần status và shipmentRef, không nhận full recipient address, phone, identity document hoặc toàn bộ route history. **Chữ ký webhook chứng minh nguồn/thông điệp theo cơ chế phù hợp, không chứng minh payload đã tối thiểu**.
+If support-service only needs status and shipmentRef, do not accept full recipient address, phone, identity document, or full route history. **A webhook signature proves source/message per the applicable mechanism, not that the payload is minimal.**
 
-### Khi vendor gửi dữ liệu thừa
+### When a vendor sends surplus data
 
-Không giữ các trường không được duyệt “để tiện debug”, không chuyển chúng sang data lake. Có thể reject event, yêu cầu partner sửa contract, hoặc xử lý trường thừa theo một vùng kiểm soát tạm nếu cần bảo toàn quy trình và có thẩm quyền; các hành động phải có trạng thái, owner, retention và bằng chứng.
+Do not keep unapproved fields "for easy debugging" or forward them to the data lake. You can reject the event, ask the partner to fix the contract, or handle surplus fields in a temporary controlled zone if preserving the process is necessary and authorized; actions must have state, owner, retention, and evidence.
 
-## 28. Collection staging, bản sao tạm và xóa sau thu thập
+## 28. Collection staging, temporary copies, and post-collection deletion
 
-Thu thập đôi khi cần staging để quét file, giải nén, làm sạch hoặc kiểm tra nguồn. **Staging là nơi đang giữ dữ liệu**, không phải vùng “ngoài inventory”.
+Collection sometimes needs staging to scan files, decompress, clean, or verify sources. **Staging is a data-holding location**, not a zone "outside inventory".
 
-| Nơi tạo bản tạm | Rủi ro | Thiết kế |
+| Temporary copy location | Risk | Design |
 | --- | --- | --- |
-| Upload bucket | File chưa scan bị đọc hoặc public | Private staging, version binding và publish gate. |
-| Proxy/request buffer | Raw body vào error traces | Giới hạn buffer, không debug dump và cleanup. |
-| ETL import table | Lưu toàn bộ source dù chỉ dùng vài cột | Trích xuất subset, staging có owner/TTL. |
-| Queue/DLQ | Raw event được giữ lại khi lỗi | Reference-only payload, retention và consumer access control. |
-| OCR intermediate output | Full text chứa ID/secret | Chỉ giữ khi cần, có nhãn/ACL và xóa sau xử lý phù hợp. |
-| Cache/search index | Bản dẫn xuất tồn tại lâu hơn SoR | Lineage, propagation và query-time ACL. |
-| Temporary exports | CSV/JSON dễ tải ngoài policy | No direct download, short retention và audit. |
-| Development/test fixtures | Production data copy ngoài mục đích | Synthetic hoặc static masking được phê duyệt trước egress. |
+| Upload bucket | Unscanned files read or public | Private staging, version binding, and publish gate. |
+| Proxy/request buffer | Raw body enters error traces | Limit buffers, no debug dumps, and cleanup. |
+| ETL import table | Stores entire source though few columns needed | Extract subset, staging with owner/TTL. |
+| Queue/DLQ | Raw events retained on error | Reference-only payload, retention, and consumer access control. |
+| OCR intermediate output | Full text contains IDs/secrets | Keep only when needed, labeled/ACLs, delete promptly after processing. |
+| Cache/search index | Derived copy outlives SoR | Lineage, propagation, and query-time ACLs. |
+| Temporary exports | CSV/JSON easily downloaded outside policy | No direct download, short retention, and audit. |
+| Development/test fixtures | Out-of-purpose production data copy | Synthetic or static masking approved before egress. |
 
-### Ví dụ hai thời hạn khác nhau
+### Example of two different retention periods
 
-File gốc có thể phải được giữ theo **record class của hồ sơ hỗ trợ**, trong khi **temporary OCR artifact** chỉ được giữ đến khi xử lý hoàn tất và đủ điều kiện xóa. Không dùng retention của file gốc để giữ mọi bản dẫn xuất lâu bằng nhau.
+The original file may need retention per the **support record class**, while **temporary OCR artifacts** are kept only until processing finishes and deletion criteria are met. Do not use the original file's retention to keep all derived copies equally long.
 
-**Ngày thu dữ liệu không phải luôn là retention trigger.** Có thể là ngày hợp đồng kết thúc, ticket được giải quyết, đơn hoàn tất hoặc một sự kiện được phê duyệt. Không tự đổi trigger mỗi lần đọc lại/sao chép dữ liệu.
+**Collection date is not always the retention trigger.** It could be contract end date, ticket resolution, order completion, or an approved event. Do not reset the trigger on every read/copy.
 
-## 29. Security controls ở điểm thu
+## 29. Security controls at the collection point
 
-Mã hóa là cần thiết ở nhiều luồng, nhưng **thu thập an toàn** còn đòi hỏi giới hạn quyền và hành vi tại ingress.
+Encryption is necessary in many flows, but **secure collection** also demands restricting permissions and behavior at ingress.
 
-| Ranh giới | Kiểm soát |
+| Boundary | Control |
 | --- | --- |
-| **Network ingress** | TLS, xác thực endpoint, rate limit, payload size, timeout và anti-abuse. |
-| **Authentication** | Principal/workload identity có hiệu lực, không tin role tự khai. |
-| **Authorization** | Tenant/resource/action/purpose check trước persist. |
-| **Data contract** | Strict schema, allowlist và version compatibility. |
-| **Content inspection** | Quét file/free text theo policy, trạng thái UNKNOWN rõ. |
-| **Data minimization** | Drop fields, derive minimal value, scoped projection. |
-| **Storage** | Mã hóa khi lưu, phân quyền nơi nhận, key scope và retention. |
-| **Observability** | Metadata-only logs/traces, không ghi request/response raw. |
-| **Copy management** | Lineage cho backup/index/exports/partners/test. |
-| **Error path** | Không giữ raw payload vô hạn, không phát phản hồi lộ dữ liệu. |
+| **Network ingress** | TLS, endpoint authentication, rate limits, payload size, timeouts, and anti-abuse. |
+| **Authentication** | Active principal/workload identity, do not trust self-declared roles. |
+| **Authorization** | Tenant/resource/action/purpose check before persistence. |
+| **Data contract** | Strict schema, allowlist, and version compatibility. |
+| **Content inspection** | Scan files/free text per policy, explicit UNKNOWN state. |
+| **Data minimization** | Drop fields, derive minimal values, scoped projection. |
+| **Storage** | Encrypt at rest, recipient access control, key scope, and retention. |
+| **Observability** | Metadata-only logs/traces, do not record raw requests/responses. |
+| **Copy management** | Lineage for backups/indexes/exports/partners/tests. |
+| **Error path** | Do not retain raw payloads indefinitely, do not emit data-leaking responses. |
 
-### Encryption at rest không hợp thức hóa dữ liệu thừa
+### Encryption at rest does not legitimize surplus data
 
-Nếu không có nhu cầu thu identityDocument, việc nhận và mã hóa nó bằng AES-256 **không biến quyết định thu thành hợp lý**. Cần loại đường thu từ form/API. Nếu thông tin chỉ cần sử dụng qua trusted contact service, ưu tiên reference/relay thay copy plaintext sang mỗi dịch vụ.
+If there is no need to collect identityDocument, receiving it and encrypting it with AES-256 **does not make the collection decision reasonable**. Remove the collection path from forms/APIs. If info only needs to be used via a trusted contact service, prefer references/relays over copying plaintext to every service.
 
-### Security và privacy cùng bắt đầu từ contract
+### Security and privacy both begin at the contract
 
-Một contract API nhỏ giúp giảm cả **attack surface** (mass assignment, oversized payload, secret logging) và **privacy risk** (thu quá nhiều PII), nhưng vẫn cần runtime enforcement, test và review khi schema đổi.
+A small API contract reduces both **attack surface** (mass assignment, oversized payloads, secret logging) and **privacy risk** (collecting excessive PII), but still requires runtime enforcement, tests, and review when schemas change.
 
-## 30. Data quality và correction ngay sau thu thập
+## 30. Data quality and correction right after collection
 
-**Chất lượng dữ liệu không đồng nghĩa thu nhiều thuộc tính hơn.** Thu thập vừa đủ nhưng đúng nguồn/đúng trạng thái có thể tốt hơn hồ sơ rất chi tiết nhưng cũ hoặc sai.
+**Data quality does not mean collecting more attributes.** Collecting just enough from the right source/state can beat a very detailed but stale or inaccurate profile.
 
-### Nhóm chỉ số chất lượng
+### Quality metrics group
 
-| Chiều | Ý nghĩa | Cách ứng dụng |
+| Dimension | Meaning | Application |
 | --- | --- | --- |
-| **Validity** | Đúng kiểu, format và business rule | Địa chỉ chỉ khi đơn cần giao tới nhà. |
-| **Accuracy** | Phản ánh thực tế phù hợp nhu cầu | Dùng nguồn có thẩm quyền, xác minh khi cần. |
-| **Freshness** | Còn đủ mới để dùng | Status theo event revision, tránh bản partner cũ. |
-| **Completeness for purpose** | Có đủ field bắt buộc cho task | Không ép thu field không liên quan để đạt “100% profile”. |
-| **Consistency** | Không mâu thuẫn giữa SoR và bản copy | Source revision, conflict resolution. |
-| **Traceability** | Có thể xác định nguồn và phiên bản | Provenance metadata và policyRef. |
+| **Validity** | Correct type, format, and business rules | Address only when order needs home delivery. |
+| **Accuracy** | Reflects reality fitting the need | Use authoritative source, verify when needed. |
+| **Freshness** | Timely enough to use | Status by event revision, avoid stale partner copies. |
+| **Completeness for purpose** | Has required fields for the task | Do not force unrelated fields to achieve "100% profile". |
+| **Consistency** | No contradiction between SoR and copies | Source revision, conflict resolution. |
+| **Traceability** | Can identify source and version | Provenance metadata and policyRef. |
 
-### Correction không cần giữ mọi bản lỗi
+### Correction does not require keeping every erroneous copy
 
-Nếu người dùng sửa địa chỉ, cần xác minh họ được phép sửa order, áp quy tắc version/transaction và đối soát các bản sao cần thiết. **Không giữ vĩnh viễn mọi request địa chỉ sai trong log**; lịch sử cần lưu phục vụ nghĩa vụ cụ thể có thể được quản lý riêng với quyền/retention hẹp.
+If a user edits an address, verify they are permitted to edit the order, apply version/transaction rules, and reconcile necessary copies. **Do not keep every erroneous address request forever in logs**; history required for specific obligations can be managed separately with narrow permissions/retention.
 
-### Inferred data và model output
+### Inferred data and model outputs
 
-Một **risk score, priority label hoặc AI summary** là dữ liệu mới được tạo từ input, có thể ảnh hưởng quyết định với cá nhân. Nó cần **source model/version, mục đích, đánh giá độ tin cậy, quyền truy cập và lifecycle**. Không coi output do máy sinh là “không phải dữ liệu cá nhân” chỉ vì không có tên trực tiếp.
+A **risk score, priority label, or AI summary** is new data created from inputs and can affect decisions on individuals. It needs **source model/version, purpose, reliability assessment, access control, and lifecycle**. Do not treat machine-generated outputs as "not personal data" merely because direct names are absent.
 
-## 31. Thu thập từ thiết bị, cảm biến và tín hiệu thời gian thực
+## 31. Collecting from devices, sensors, and real-time signals
 
-Thu thập từ thiết bị có thể khác biểu mẫu: dữ liệu được phát liên tục mà người dùng không chủ động gửi từng lần. Cần đặc biệt xét **tần suất, độ chính xác, điều kiện bật, tắt, bộ nhớ đệm và việc thu ở nền**.
+Device collection differs from forms: data is emitted continuously without explicit user submission each time. Pay special attention to **frequency, precision, enable/disable conditions, buffering, and background collection**.
 
-| Use case | Phương án quá rộng | Phương án cần đánh giá |
+| Use case | Overbroad approach | Approach to evaluate |
 | --- | --- | --- |
-| Tìm điểm nhận hàng gần nhất | Thu GPS liên tục nhiều ngày | Lấy khu vực/vị trí khi người dùng kích hoạt, xử lý ngắn hạn. |
-| Kiểm tra thiết bị có kết nối không | Gửi mọi thông tin device fingerprint | Chỉ trạng thái kết nối và deviceRef cần thiết. |
-| Chẩn đoán lỗi ứng dụng | Ghi đầy đủ màn hình, touch events, text người dùng | Structured error code, phiên bản app, metric và tối thiểu hóa session trace. |
-| Cải thiện tốc độ tải | Thu toàn bộ hành vi và user profile | Aggregate latency theo route/device class nếu đủ. |
-| Cảnh báo bất thường | Thu mọi location và activity raw | Xác định tín hiệu thực sự phân biệt sự cố, giới hạn thời gian. |
+| Find nearest pickup point | Collect continuous GPS for days | Fetch area/location when user triggers, short-term processing. |
+| Check device connectivity | Send full device fingerprint | Only connection status and necessary deviceRef. |
+| Diagnose app errors | Record full screen, touch events, user text | Structured error codes, app version, metrics, and minimized session trace. |
+| Improve load speed | Collect all behavior and user profile | Aggregate latency by route/device class if sufficient. |
+| Anomaly alerting | Collect all raw location and activity | Identify signals that actually distinguish incidents, time-bounded. |
 
 ### Edge processing
 
-Khi phù hợp, **xử lý ở thiết bị** để chỉ gửi kết quả đủ dùng về server: ví dụ “ở trong vùng phục vụ” thay GPS chính xác. Nhưng edge processing không tự loại mọi rủi ro: app vẫn có thể gửi raw event qua telemetry khác, cache vị trí trên thiết bị hoặc dùng SDK bên thứ ba có quyền thu riêng.
+When appropriate, **process on the device** to send only usable results to the server: e.g., "inside service area" instead of exact GPS. Yet edge processing does not eliminate all risks: the app could still send raw events via other telemetry, cache location on-device, or use third-party SDKs with separate collection rights.
 
-### Sampling, aggregation và frequency controls
+### Sampling, aggregation, and frequency controls
 
-- Chỉ thu khi người dùng bật chức năng hoặc khi có sự kiện nghiệp vụ phù hợp.
-- Giới hạn tần suất theo nhu cầu, không dùng polling quá cao chỉ vì hạ tầng cho phép.
-- Không lưu sensor history dài hơn nhu cầu nếu chỉ cần trạng thái hiện hành.
-- Với dữ liệu truyền liên tục, enforce **sampling/redaction ở producer hoặc trusted collector** trước khi gửi sang analytics/vendor.
-- Khi offline queue cần giữ data, có encrypted storage, TTL và cơ chế xóa theo quyền/hủy tác vụ.
+- Collect only when the user enables the feature or an appropriate business event occurs.
+- Limit frequency to need; avoid excessive polling merely because infrastructure allows it.
+- Do not store sensor history longer than needed if only current state matters.
+- For streaming data, enforce **sampling/redaction at producer or trusted collector** before sending to analytics/vendors.
+- When offline queues must hold data, use encrypted storage, TTL, and deletion mechanisms on permission revocation/task cancellation.
 
-Một thiết bị có thể phát ra deviceId ổn định và metadata đủ để theo dõi lâu dài dù người dùng không đăng nhập; không tự coi dữ liệu sensor là “vô danh” khi có khả năng liên kết.
+A device can emit a stable deviceId and metadata sufficient for long-term tracking even when the user is logged out; do not assume sensor data is "anonymous" when linkability exists.
 
-## 32. Thu thập dữ liệu làm đầu vào AI, LLM và RAG
+## 32. Collecting data as inputs to AI, LLMs, and RAG
 
-Một hệ thống có AI có thể nhận thêm **prompt, attachment, search query, tool input, chat history, retrieved documents, model feedback và traces**. Chúng là dữ liệu thu thập và xử lý cần áp cùng chính sách purpose và minimization.
+An AI-enabled system may receive additional **prompts, attachments, search queries, tool inputs, chat history, retrieved documents, model feedback, and traces**. These constitute collected and processed data subject to the same purpose and minimization policies.
 
-### Các câu hỏi trước khi nhận prompt hoặc tài liệu
+### Questions before accepting prompts or documents
 
-1. Người dùng đang yêu cầu công việc gì, **mức dữ liệu tối thiểu** để hoàn thành là gì?
-2. Prompt có chứa PII, secret, dữ liệu bên thứ ba hoặc tài liệu nhạy cảm không?
-3. Có thể **rút gọn, redaction, mask hoặc thay identifier bằng reference** trước khi gửi tới model/provider?
-4. Provider/tool là **recipient** nào, có được duyệt cho category/purpose/region tương ứng không?
-5. API/log/tracing của ứng dụng có lưu toàn bộ prompt và output không? Có thể chỉ lưu metadata/error code không?
-6. RAG retriever có enforce ACL của từng document theo người dùng, tenant và purpose không?
-7. Có tạo **embedding/vector index/cache** từ nội dung gốc không, và lifecycle của chúng là gì?
-8. Có dùng dữ liệu làm evaluation/training/analytics khác mục đích ban đầu không?
-9. Khi người dùng correction/deletion hoặc tài liệu bị thu hồi quyền, **dữ liệu dẫn xuất** được xử lý ra sao?
+1. What job is the user requesting, and what is the **minimum data level** to complete it?
+2. Does the prompt contain PII, secrets, third-party data, or sensitive documents?
+3. Can we **condense, redact, mask, or replace identifiers with references** before sending to the model/provider?
+4. Which **recipient** is the provider/tool, and is it approved for that category/purpose/region?
+5. Do application APIs/logs/traces store full prompts and outputs? Can only metadata/error codes be stored?
+6. Does the RAG retriever enforce per-document ACLs by user, tenant, and purpose?
+7. Are **embeddings/vector indexes/caches** created from source content, and what is their lifecycle?
+8. Is data used for evaluation/training/analytics outside the original purpose?
+9. When users correct/delete or a document has rights revoked, how are **derived data** handled?
 
-### Minh họa
+### Illustration
 
-Không gửi cả **customerProfile, 200 ticket gần nhất, lịch sử thanh toán và file định danh** để AI tạo một câu trả lời về trạng thái giao hàng. Ứng dụng có thể chỉ cần **orderRef, trạng thái, ETA có thẩm quyền và ngôn ngữ yêu cầu**, rồi áp chính sách với response.
+Do not send the entire **customerProfile, 200 latest tickets, payment history, and ID files** for AI to draft an answer to "where is my order?" The application may only need **orderRef, status, authoritative ETA, and requested language**, then apply policy to the response.
 
-**Dùng một API AI không đồng nghĩa được phép nhập mọi dữ liệu vào prompt.** Prompt templates, input filtering, tool permissions, logs, vendor retention và data lineage phải được review theo mục đích.
+**Using an AI API does not mean permission to feed any data into prompts.** Prompt templates, input filtering, tool permissions, logs, vendor retention, and data lineage must be reviewed per purpose.
 
-### Đừng tự ghi toàn bộ chat để “huấn luyện sau”
+### Do not record all chats just to "train later"
 
-Nếu một chat support được thu để giải quyết ticket, việc dùng lịch sử cho model evaluation hoặc training là **một mục đích có thể cần điều kiện và review riêng**. Không lặng lẽ mở rộng bảng dữ liệu hoặc bật lưu prompt dài hạn chỉ vì có tính năng AI.
+If a support chat is collected to resolve a ticket, using history for model evaluation or training is **a separate purpose that may require separate conditions and review**. Do not quietly expand database tables or turn on long-term prompt retention just because an AI feature exists.
 
-## 33. Metrics: chứng minh tổ chức đã giảm thu thập
+## 33. Metrics: proving the organization has reduced collection
 
-Một chương trình collection minimization cần đo **những dữ liệu đã không còn thu** và khả năng đáp ứng nghiệp vụ, chứ không chỉ đếm trường trong schema.
+A collection minimization program needs to measure **what data is no longer collected** and business fulfillment capability, not just count fields in schemas.
 
-| Metric | Cách đọc | Dấu hiệu cần xem xét |
+| Metric | How to read | Sign requiring review |
 | --- | --- | --- |
-| **Field necessity coverage** | Tỷ lệ field có purpose, owner, necessity decision | Field mới thiếu chứng minh nhu cầu. |
-| **Over-collection findings** | Số field/row/payload ngoài allowlist được phát hiện | SDK hoặc API cũ gửi thêm PII. |
-| **Rejected unknown field rate** | Tỷ lệ request có key ngoài schema | Drift, tích hợp sai contract hoặc lạm dụng. |
-| **Raw sensitive fields collected** | Số loại trường plaintext được nhận/lưu | Tăng không tương xứng với tính năng. |
-| **Reference/relay adoption** | Tỷ lệ luồng dùng reference/action thay raw PII | Thấp dù đã có API thay thế. |
-| **Purpose/owner coverage** | Dữ liệu có mục đích và owner được duyệt | Có asset mồ côi trong telemetry/staging. |
-| **Label/scan UNKNOWN** | Tỷ lệ input chưa đủ dữ kiện phân loại | File types mới, scanner failure, metadata thiếu. |
-| **Input quality by purpose** | Đủ dữ liệu đúng để hoàn thành tác vụ | Validation quá nghiêm hoặc form quá ít dữ liệu. |
-| **Source freshness conflicts** | Event cũ, revision conflict, sai nguồn | Partner sync không đáng tin, cần correction workflow. |
-| **Raw request logging incidents** | Dữ liệu thừa lọt vào log/trace/DLQ | Middleware hoặc debug config có vấn đề. |
-| **Staging age** | Thời gian raw upload/import tồn tại | Cleanup lỗi, retention không rõ. |
-| **Collection frequency per purpose** | Tần suất lấy dữ liệu sensor/telemetry | Polling quá mức hoặc background SDK thu nhiều. |
-| **Unapproved recipients/copies** | Số bản nhập/xuất không có policy | Analytics, vendor, backup/test drift. |
-| **Choice/withdrawal propagation** | Quyết định liên quan có đến các collector không | App vẫn thu mục đích đã bị vô hiệu hóa. |
-| **Retention trigger registration** | Tỷ lệ records/copies có policy/triggerRef phù hợp | Dữ liệu sẽ không có điều kiện hết hạn rõ. |
-| **Sensitive data in AI prompts** | Tỷ lệ prompt chứa dữ liệu ngoài scope theo phép kiểm được duyệt | Tool hoặc user copy nhầm profile. |
+| **Field necessity coverage** | Share of fields with purpose, owner, necessity decision | New fields lacking justification of need. |
+| **Over-collection findings** | Count of fields/rows/payloads outside allowlist detected | SDKs or legacy APIs sending extra PII. |
+| **Rejected unknown field rate** | Rate of requests with keys outside schema | Drift, misconfigured integration, or abuse. |
+| **Raw sensitive fields collected** | Types of plaintext fields received/stored | Growth disproportionate to features. |
+| **Reference/relay adoption** | Share of flows using references/actions over raw PII | Low despite replacement APIs existing. |
+| **Purpose/owner coverage** | Data with approved purpose and owner | Orphan assets in telemetry/staging. |
+| **Label/scan UNKNOWN** | Rate of inputs lacking classification evidence | New file types, scanner failure, missing metadata. |
+| **Input quality by purpose** | Enough accurate data to complete task | Over-strict validation or under-specified forms. |
+| **Source freshness conflicts** | Stale events, revision conflicts, wrong source | Unreliable partner sync, correction workflow needed. |
+| **Raw request logging incidents** | Surplus data leaking into logs/traces/DLQs | Middleware or debug config issues. |
+| **Staging age** | How long raw uploads/imports persist | Broken cleanup, unclear retention. |
+| **Collection frequency per purpose** | Polling/collection frequency of sensor/telemetry data | Excessive polling or heavy background SDK collection. |
+| **Unapproved recipients/copies** | Count of unpolicied ingests/exports | Analytics, vendor, backup/test drift. |
+| **Choice/withdrawal propagation** | Do relevant decisions reach collectors? | App still collects for disabled purposes. |
+| **Retention trigger registration** | Share of records/copies with proper policy/triggerRef | Data will lack clear expiration conditions. |
+| **Sensitive data in AI prompts** | Share of prompts containing out-of-scope data per approved check | Tool or user pasting wrong profiles. |
 
-### Đừng đo “thu càng nhiều thì dữ liệu càng tốt”
+### Do not measure "the more data collected, the better"
 
-Ví dụ, **form completion rate** tăng nhưng ứng dụng cũng thu thêm 12 field không cần thì không thể coi đó là thành công về tối thiểu hóa. Nên theo dõi song song **tính hoàn thành nghiệp vụ, số field và bản sao nhạy cảm, tỷ lệ lỗi, trải nghiệm người dùng và rủi ro**.
+For example, if **form completion rate** rises while the app also collects 12 unnecessary fields, that cannot be deemed minimization success. Track **business completion, count of sensitive fields and copies, error rates, user experience, and risk** together.
 
-### Ví dụ collection audit
+### Collection audit example
 
 ~~~json
 {
@@ -1079,62 +1079,62 @@ Ví dụ, **form completion rate** tăng nhưng ứng dụng cũng thu thêm 12 
 }
 ~~~
 
-Không biến trạng thái rawPayloadLogged=false thành sự thật bằng cách chỉ ghi nó vào log. Cần **kiểm tra thực tế proxy, app, trace exporter, error reporter và DLQ** với dữ liệu synthetic để xác minh.
+Do not turn rawPayloadLogged=false into truth merely by writing it to logs. **Actually inspect proxies, apps, trace exporters, error reporters, and DLQs** with synthetic data to verify.
 
-## 34. Ma trận kiểm thử collection từ contract tới end-to-end
+## 34. Collection test matrix from contract to end-to-end
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Form checkout không cần số giấy tờ | Không có input/endpoint nhận ID document ngoài workflow hợp lệ. |
-| Client gửi field PII mới ngoài DTO | Request bị từ chối/kiểm soát, không persisted/raw logged. |
-| SDK cũ gửi field đã bị bỏ | Compatibility xử lý theo policy, không âm thầm thu lại. |
-| Thay tên field trong nested JSON | Unknown path bị phát hiện, không auto-keep. |
-| User bỏ trường tùy chọn | Tác vụ chính vẫn thành công khi không cần field đó. |
-| Chọn pickup thay home delivery | Không yêu cầu địa chỉ nhà không cần thiết. |
-| Người dùng chọn home delivery nhưng thiếu địa chỉ cần | Validation trả lỗi đủ dùng mà không log raw body. |
-| User thuộc tenant A cập nhật order B | DENY, không lưu dữ liệu chéo tenant hoặc tiết lộ existence. |
-| Role có quyền đọc nhưng không có quyền update | Không được thu/ghi update chỉ từ READ permission. |
-| Client tự gửi purposeRef mới | Server không coi như approved purpose. |
-| Source label=PUBLIC nhưng file chứa dữ liệu nhạy cảm | Trusted classification/inspection không hạ nhãn theo client. |
-| Free text chứa password hoặc PII không liên quan | Handling theo rule, không đưa raw vào analytics/log. |
-| Upload file multipart chưa hoàn tất | Chỉ private staging, không publish/read qua link. |
-| Upload định dạng không quét được | UNKNOWN/REVIEW, không coi absence of finding là sạch. |
-| File upload bị thay version sau scan | Không dùng scan result của version cũ. |
-| Partner gửi extra customerProfile | Reject hoặc loại theo quyết định đã duyệt, không copy raw đi tiếp. |
-| Webhook bị replay nhiều lần | Idempotency/source revision xử lý, không thêm bản sao không cần. |
-| Event đến sai thứ tự | Không ghi đè giá trị có authority/revision mới hơn. |
-| CDC schema có cột RESTRICTED mới | Field allowlist chặn raw pipeline chưa được duyệt. |
-| App thêm device telemetry mới | Có purpose, frequency, precision và người nhận được review. |
-| Người dùng tắt một lựa chọn phụ thuộc consent | Luồng thu mới thuộc mục đích đó dừng theo policy phù hợp. |
-| Request validation thất bại | Không còn payload trong app log, WAF/debug report/DLQ không được duyệt. |
-| KMS/label registry unavailable | Không tự gán label thấp hoặc xuất raw khi thiếu dữ kiện. |
-| AI tool nhận chỉ order status | Prompt không chứa full profile/ticket history ngoài nhu cầu. |
-| Dữ liệu đầu vào được đưa sang vendor mới | Đánh giá recipient/purpose trước egress. |
-| Raw import staging bị crash | Có cleanup/retention và không thành bản vô chủ. |
-| Restore snapshot cũ | Correction/deletion/revocation/ACL hiện hành được kiểm tra trước phục vụ. |
-| Trường không cần đã bị bỏ khỏi form | Server/API/legacy routes cũng ngừng nhận/lưu field đó. |
-| Source correction sau lần thu | Quy trình cập nhật bản dẫn xuất cần thiết, không giữ giá trị lỗi ngoài nghĩa vụ. |
-| CI/e2e test có lỗi | Screenshot/artifacts không giữ raw production data; dùng synthetic fixtures. |
+| Checkout form needs no ID number | No input/endpoint accepts ID document outside valid workflow. |
+| Client sends new PII field outside DTO | Request rejected/controlled, not persisted/raw logged. |
+| Old SDK sends removed field | Compatibility handled per policy, not silently re-collected. |
+| Field renamed in nested JSON | Unknown path detected, not auto-kept. |
+| User skips optional field | Core task succeeds without that field. |
+| Pickup chosen over home delivery | Unnecessary home address not required. |
+| User chooses home delivery missing required address | Validation returns sufficient error without logging raw body. |
+| Tenant A user updates order B | DENY, no cross-tenant data saved or existence leaked. |
+| Read-only role attempts update | Cannot collect/write updates from READ permission alone. |
+| Client self-sends new purposeRef | Server does not treat as approved purpose. |
+| Source label=PUBLIC but file contains sensitive data | Trusted classification/inspection does not downgrade per client. |
+| Free text contains password or unrelated PII | Handled per rule, raw not sent to analytics/logs. |
+| Multipart file upload incomplete | Private staging only, no public publish/read links. |
+| Unscannable upload format | UNKNOWN/REVIEW, absence of finding not treated as clean. |
+| Uploaded file version swapped after scan | Old version's scan result not used. |
+| Partner sends extra customerProfile | Rejected or stripped per approved decision, raw not forwarded. |
+| Webhook replayed multiple times | Idempotency/source revision handles without adding needless copies. |
+| Out-of-order event arrives | Does not overwrite newer authoritative/revision value. |
+| CDC schema gains new RESTRICTED column | Field allowlist blocks unapproved raw pipeline. |
+| App adds new device telemetry | Purpose, frequency, precision, and recipients reviewed. |
+| User disables consent-dependent option | New collection under that purpose stops per applicable policy. |
+| Request validation fails | No payload left in app logs, WAF/debug reports/unapproved DLQs. |
+| KMS/label registry unavailable | Does not auto-assign low label or export raw lacking evidence. |
+| AI tool receives only order status | Prompt lacks full profile/ticket history beyond need. |
+| Input data sent to new vendor | Recipient/purpose evaluated before egress. |
+| Raw import staging crashes | Has cleanup/retention and does not become orphaned. |
+| Old snapshot restored | Current correction/deletion/revocation/ACLs checked before serving. |
+| Unneeded field removed from form | Server/API/legacy routes also stop accepting/storing it. |
+| Source correction after collection | Process updates needed derived copies, not keeping stale error values beyond obligations. |
+| CI/e2e test fails | Screenshots/artifacts do not retain raw prod data; synthetic fixtures used. |
 
-### Thiết kế test với dữ liệu giả
+### Designing tests with synthetic data
 
-Dùng **synthetic contact, địa chỉ giả, orderRef và token không dùng được**, tạo request vượt size, payload nhiều cấp nested, file có metadata giả và webhook sai revision. Kiểm thử **từng ranh giới**: gateway, controller, service, database, event bus, observability, export, index, backup và bên nhận. Không cần đưa dữ liệu cá nhân thật vào file public hoặc test sandbox để chứng minh bộ chặn hoạt động.
+Use **synthetic contacts, fake addresses, orderRefs, and unusable tokens**; construct oversized requests, deeply nested payloads, files with fake metadata, and wrong-revision webhooks. Test **every boundary**: gateway, controller, service, database, event bus, observability, export, index, backup, and recipients. Real personal data is unnecessary in public files or test sandboxes to prove blockers work.
 
-### Regression test khi thêm trường
+### Regression tests when adding fields
 
-Mỗi field mới nên làm **data contract test thất bại mặc định** cho tới khi có:
+Every new field should make a **data contract test fail by default** until:
 
-1. Mục đích và necessity được review.
-2. Category/label và hướng xử lý được xác định.
-3. Input validation, RBAC/ABAC và source authority được bổ sung.
-4. Log/telemetry behavior được xác minh.
-5. Retention/copy lineage và recipient impacts được đánh giá.
+1. Purpose and necessity are reviewed.
+2. Category/label and handling approach are defined.
+3. Input validation, RBAC/ABAC, and source authority are added.
+4. Log/telemetry behavior is verified.
+5. Retention/copy lineage and recipient impacts are evaluated.
 
-Việc thêm cột database **không phải bằng chứng đã được phép thu** field đó từ mọi API.
+Adding a database column is **not proof of permission to collect** that field from every API.
 
-## 35. Bài tập tình huống: làm lại luồng thu thập dữ liệu đơn hàng
+## 35. Case exercise: redesigning the order data collection flow
 
-Một nền tảng bán hàng chuẩn bị triển khai chức năng **“Giao hàng nhanh và hỗ trợ chủ động”**. Nhóm sản phẩm đề xuất một biểu mẫu và pipeline thống nhất:
+An e-commerce platform is preparing to launch **"Express Delivery & Proactive Support"**. The product team proposes a unified form and pipeline:
 
 ~~~text
 web/mobile checkout form:
@@ -1177,116 +1177,116 @@ compliance:
   policy for direct marketing is separate from order fulfillment
 ~~~
 
-Nhóm phát triển nói rằng “mọi thứ đều được mã hóa khi lưu”, nên việc thu nhiều field sẽ an toàn. Data owner yêu cầu **giảm dữ liệu thu ngay từ nguồn** mà không phá vỡ giao hàng, hỗ trợ, bảo mật và yêu cầu giữ hồ sơ hợp lệ.
+The development team argues "everything is encrypted at rest," so collecting many fields is safe. The data owner demands **reducing collected data right at the source** without breaking delivery, support, security, and valid record-keeping requirements.
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập **purpose–field matrix** cho checkout, delivery, support, analytics, marketing và AI.
-2. Xác định field nào **không thu**, field nào chỉ thu đúng thời điểm, field nào dùng reference/relay.
-3. Thiết kế lại **form theo progressive disclosure** và phân biệt required/optional.
-4. Đề xuất **API DTO, server-side allowlist và quyền theo tenant/resource**; chỉ ra lỗi mass assignment.
-5. Giảm payload **ORDER_CREATED event** và dữ liệu carrier thực nhận.
-6. Thiết kế **file upload staging, classification và scan gate**.
-7. Xử lý dữ liệu **free text, GPS, logs/telemetry, debug_audit và AI prompt**.
-8. Gắn **provenance, purposeRef, label, policy version, retention trigger và copy lineage**.
-9. Đề xuất **quyền của người dùng, correction, lựa chọn marketing và đường xử lý yêu cầu hợp lệ**.
-10. Xây **test matrix/metrics** cho business success lẫn minimization, không dùng production data trong QA.
+1. Build a **purpose–field matrix** for checkout, delivery, support, analytics, marketing, and AI.
+2. Identify which fields **not to collect**, which to collect just in time, and which to use references/relays.
+3. Redesign the **form using progressive disclosure** and distinguish required/optional.
+4. Propose **API DTO, server-side allowlist, and tenant/resource permissions**; point out mass assignment bugs.
+5. Minimize the **ORDER_CREATED event** payload and data the carrier actually receives.
+6. Design **file upload staging, classification, and scan gate**.
+7. Handle **free text, GPS, logs/telemetry, debug_audit, and AI prompts**.
+8. Attach **provenance, purposeRef, label, policy version, retention trigger, and copy lineage**.
+9. Propose **user rights, correction, marketing choices, and valid request handling paths**.
+10. Build a **test matrix/metrics** for both business success and minimization, without production data in QA.
 
-## 36. Hướng giải tham khảo cho bài tập
+## 36. Reference solution guide for the exercise
 
-### Bước 1 – Thiết kế lại quyết định thu
+### Step 1 – Redesign collection decisions
 
-| Field | Quyết định gợi ý | Lý do |
+| Field | Suggested decision | Rationale |
 | --- | --- | --- |
-| fullName | Chỉ khi cần để thực hiện giao/đối soát theo chính sách | Không thu cho chức năng xem danh mục. |
-| email/phone | Contact channel theo mục đích, ưu tiên trusted contactRef/relay | Giảm bản plaintext ở mọi service. |
-| dateOfBirth | Không thu trên checkout mặc định | Không phục vụ phần lớn luồng giao hàng. |
-| identityDocument | Không thu mặc định; workflow riêng nếu cần | Dữ liệu nhạy cảm cao, handling và retention đặc thù. |
-| residentialAddress | Không thu nếu khác mục đích giao và không cần thiết | Tránh giữ thêm địa chỉ thường trú. |
-| deliveryAddress | Chỉ thu khi chọn giao tới địa chỉ cụ thể | Nhu cầu đúng thời điểm, precision vừa đủ. |
-| exactGPS | Không lấy liên tục; xem thiết kế on-demand | Không cần cho nhiều trường hợp giao hàng. |
-| preferredTimeWindow | Optional nếu logistics có hỗ trợ | Không bắt buộc cho mọi đơn. |
-| marketingPreference | Tách thành luồng mục đích riêng | Không gộp với fulfillment. |
-| freeTextNote | Giới hạn và hướng dẫn, xem xét enum khi phù hợp | Tránh người dùng dán PII/secret ngoài nhiệm vụ. |
+| fullName | Only when needed for delivery/reconciliation per policy | Not collected for catalog browsing. |
+| email/phone | Contact channel per purpose, prefer trusted contactRef/relay | Reduces plaintext copies across services. |
+| dateOfBirth | Do not collect on default checkout | Does not serve most delivery flows. |
+| identityDocument | Do not collect by default; separate workflow if needed | High-sensitivity data, specialized handling and retention. |
+| residentialAddress | Do not collect if distinct from delivery and unnecessary | Avoids keeping extra permanent addresses. |
+| deliveryAddress | Collect only when choosing delivery to specific address | Just-in-time need, sufficient precision. |
+| exactGPS | Do not capture continuously; evaluate on-demand design | Unnecessary for many delivery cases. |
+| preferredTimeWindow | Optional if logistics supports it | Not mandatory for all orders. |
+| marketingPreference | Separate into distinct purpose flow | Do not bundle with fulfillment. |
+| freeTextNote | Limit and guide, consider enums where appropriate | Prevents users pasting out-of-task PII/secrets. |
 
-### Bước 2 – Sửa giao diện và API
+### Step 2 – Fix UI and API
 
-Form chỉ hỏi dữ liệu theo delivery mode. Server lấy orderRef, tenant và account authorization từ nguồn tin cậy; không bind trực tiếp vào CustomerEntity. DTO riêng với field allowlist và size limits; validation và source/provenance check trước lưu. Unknown fields bị reject hoặc được xử lý theo policy, **không ghi cả raw JSON vào debug_audit**.
+The form asks for data strictly by delivery mode. The server resolves orderRef, tenant, and account authorization from trusted sources; do not bind directly into CustomerEntity. Use dedicated DTOs with field allowlists and size limits; validate and check source/provenance before saving. Unknown fields are rejected or handled per policy, **without writing raw JSON into debug_audit**.
 
-### Bước 3 – Thu gọn event và đối tác
+### Step 3 – Shrink events and partner sharing
 
-ORDER_CREATED phát **eventRef, orderRef, trạng thái, source revision**, không full profile. Carrier chỉ nhận những giá trị cần thực hiện nhiệm vụ/relay; recipient và assignment phải được xác minh. Không truyền identityDocument hoặc toàn lịch sử mua hàng. Data lake nhận metric/aggregate hoặc dữ liệu đã được giảm phạm vi theo purpose được duyệt, không toàn bộ event mãi mãi.
+ORDER_CREATED emits **eventRef, orderRef, status, source revision**, not full profile. Carriers receive only values needed to perform tasks/relays; recipients and assignments must be verified. Do not send identityDocument or full purchase history. The data lake receives metrics/aggregates or scoped reduced data per approved purpose, not all events forever.
 
-### Bước 4 – Giới hạn bản upload và AI
+### Step 4 – Limit uploads and AI
 
-Document upload vào private staging, kiểm tra đúng object version/format/classification rồi mới publish. OCR và previews có lineage/retention riêng. Để AI trả lời trạng thái đơn, dùng **order status và ETA có thẩm quyền**, không đưa mọi ticket/địa chỉ/giấy tờ vào prompt. Logs và traces chỉ chứa metadata đủ điều tra.
+Document uploads go to private staging, verify exact object version/format/classification before publishing. OCR and previews have separate lineage/retention. For AI to answer order status, use **authoritative order status and ETA**, without feeding all tickets/addresses/documents into prompts. Logs and traces contain only sufficient diagnostic metadata.
 
-### Bước 5 – Chuyển tiếp vào vòng đời
+### Step 5 – Connect to lifecycle
 
-Gắn policyRef và provenance với SoR; tạo retention theo **record class, purpose, trigger và hold**. Raw staging, temporary OCR, QA fixtures và export có vòng đời riêng. Khi cần correction/deletion, dùng lineage để xem các bản sao có thể liên kết và nghĩa vụ áp dụng; không tuyên bố xóa thành công chỉ vì đã xóa bảng chính.
+Bind policyRef and provenance to SoR; create retention by **record class, purpose, trigger, and holds**. Raw staging, temporary OCR, QA fixtures, and exports have separate lifecycles. When correction/deletion is needed, use lineage to examine linkable copies and applicable obligations; do not claim deletion succeeded just because the main table was deleted.
 
-### Bước 6 – Bằng chứng
+### Step 6 – Evidence
 
-Kiểm thử ẩn/bỏ field ở UI **và backend**, cross-tenant, event minimality, webhook replay, upload scan gate, unknown labels, logging và AI input. Đo **số field nhạy cảm đã loại, raw exports giảm, tỷ lệ contact relay, schema drift, staging age, correctness của giao hàng và các bản sao có owner/retention**.
+Test hiding/removing fields in UI **and backend**, cross-tenant, event minimality, webhook replay, upload scan gate, unknown labels, logging, and AI inputs. Measure **removed sensitive fields, reduced raw exports, contact relay adoption, schema drift, staging age, delivery correctness, and copies with owner/retention**.
 
-## 37. Sai lầm phổ biến khi thu thập dữ liệu
+## 37. Common mistakes when collecting data
 
-| Sai lầm | Vì sao chưa đủ hoặc gây rủi ro | Cách cải thiện |
+| Mistake | Why insufficient or risky | Improvement |
 | --- | --- | --- |
-| Thu mọi field vì “có thể hữu ích sau” | Không có purpose/necessity, tăng bản sao và retention burden | Data minimization decision trước schema. |
-| Đã mã hóa database nên được phép thu thêm | Encryption không chứng minh nhu cầu | Bỏ field không cần ngay ở form/API. |
-| Chỉ xóa field khỏi UI | Client cũ hoặc API vẫn nhận/lưu | Server-side allowlist và contract tests. |
-| Bind request trực tiếp vào entity | Mass assignment/thu field nội bộ | DTO riêng theo action và strict validation. |
-| Optional nhưng thực tế bắt buộc | Người dùng không có lựa chọn đúng | Phân biệt required theo workflow. |
-| Dùng một consent checkbox cho mọi mục đích | Mơ hồ và khó xử lý withdrawal | Purpose-specific, version và legal review. |
-| Đã lấy qua đối tác thì mặc nhiên được reuse | Source share scope có thể khác consumer purpose | Partner contract, necessity và provenance. |
-| Client gửi label PUBLIC thì tin ngay | Người gửi có thể khai sai hoặc hạ sensitivity | Trusted classification registry/inspection. |
-| Dữ liệu đúng regex thì đủ điều kiện thu | Validation không chứng minh necessity/authorization | Policy + business context + source authority. |
-| Thu GPS luôn bật để nâng trải nghiệm | Tần suất/precision vượt nhu cầu | On-demand, edge processing và không lưu raw nếu không cần. |
-| Log raw request để debug | Tạo PII/secrets trong observability | Structured metadata log, không payload. |
-| Bỏ qua dữ liệu trong URL/headers | Access logs và tracing vẫn thu | Route templates, scrub headers/query. |
-| Gửi full entity trong event | Mỗi consumer thành bản sao hồ sơ | Minimal event + scoped lookup/action API. |
-| CDC mọi bảng sang data lake | Field nhạy cảm mới đi ngoài mục đích | Allowlist views, schema drift gate, aggregate. |
-| Upload file public rồi mới scan | Data có thể lộ trước kiểm tra | Private staging, publish gate theo version. |
-| Scanner không đọc được thì báo CLEAN | Unknown content có thể chứa dữ liệu nhạy cảm | UNKNOWN/REVIEW và coverage evidence. |
-| QA clone production để có data thực | Thêm kho PII ngoài nhiệm vụ | Synthetic hoặc static masking được duyệt trước egress. |
-| AI cần full hồ sơ để “hiểu ngữ cảnh” | Prompt và vendor nhận nhiều PII | Context minimality, retrieval ACL và recipient review. |
-| Thu lại thông tin đã có ở SoR | Tạo inconsistency và thêm copy | Reference/relay/scoped read, chỉ bổ sung khi cần. |
-| Partner status cập nhật theo arrival time | Event cũ có thể ghi đè trạng thái mới | Event time, source authority, revision/idempotency. |
-| Một schema mới tự được thu vì đã deploy | Thiếu data owner/purpose/retention | Approval + field contract regression. |
-| Dữ liệu “chưa lưu DB” là chưa thu | Proxy buffer, DLQ, log và temp có thể giữ raw | Inventory tất cả ingress/staging/copies. |
-| Retention luôn tính từ lúc nhận | Một số record cần trigger nghiệp vụ khác | Record class + trigger policy được duyệt. |
-| Xóa SoR là đã xóa hết | Backup, export, partner, index, test có thể còn | Copy lineage và disposition verification. |
-| Data quality càng cao khi profile càng đầy đủ | Có thể thu field không liên quan | Completeness for purpose, không completeness vô hạn. |
-| Reject request nhưng ghi nguyên lỗi có payload | Thông tin thừa vào log/error tracker | Reason code và evidence không có raw payload. |
+| Collecting every field because "useful later" | Lacks purpose/necessity, increases copy and retention burden | Data minimization decision before schema. |
+| Database is encrypted so collecting extra is fine | Encryption does not prove necessity | Drop unneeded fields at form/API. |
+| Only removing fields from UI | Old clients or APIs still accept/store | Server-side allowlist and contract tests. |
+| Binding requests directly to entities | Mass assignment/collecting internal fields | Action-specific DTOs and strict validation. |
+| Optional in label but mandatory in practice | Users have no genuine choice | Distinguish required per workflow. |
+| Using one consent checkbox for all purposes | Ambiguous and hard to handle withdrawal | Purpose-specific, versioned, and legal review. |
+| Received via partner so reuse is allowed | Source share scope may differ from consumer purpose | Partner contract, necessity, and provenance. |
+| Trusting client-sent label PUBLIC | Sender may misstate or downgrade sensitivity | Trusted classification registry/inspection. |
+| Data matching regex qualifies for collection | Validation does not prove necessity/authorization | Policy + business context + source authority. |
+| Collecting always-on GPS to enhance UX | Frequency/precision exceed need | On-demand, edge processing, do not store raw if unneeded. |
+| Logging raw requests for debugging | Creates PII/secrets in observability | Structured metadata logs, no payload. |
+| Ignoring data in URLs/headers | Access logs and tracing still capture | Route templates, scrub headers/queries. |
+| Sending full entity in events | Every consumer becomes a dossier copy | Minimal events + scoped lookup/action APIs. |
+| CDC every table to data lake | New sensitive fields go out of purpose | Allowlist views, schema drift gate, aggregates. |
+| Uploading files publicly before scanning | Data may leak before checks | Private staging, version-bound publish gate. |
+| Unreadable file marked CLEAN by scanner | Unknown content may hide sensitive data | UNKNOWN/REVIEW and coverage evidence. |
+| QA cloning production for real data | Creates out-of-scope PII store | Synthetic or static masking approved before egress. |
+| AI needs full profile to "understand context" | Prompts and vendors receive excessive PII | Context minimality, retrieval ACLs, and recipient review. |
+| Re-collecting info already in SoR | Creates inconsistency and extra copies | Reference/relay/scoped read; supplement only when needed. |
+| Updating partner status by arrival time | Old event can overwrite newer status | Event time, source authority, revision/idempotency. |
+| New schema auto-collected upon deploy | Missing data owner/purpose/retention | Approval + field contract regression. |
+| "Not in DB yet" means not collected | Proxy buffers, DLQs, logs, and temps can hold raw | Inventory all ingress/staging/copies. |
+| Retention always calculated from receipt | Some records need different business triggers | Approved record class + trigger policy. |
+| Deleting SoR deletes everything | Backups, exports, partners, indexes, tests may remain | Copy lineage and disposition verification. |
+| Higher data quality means fuller profile | Can collect irrelevant fields | Completeness for purpose, not infinite completeness. |
+| Rejecting request while logging error with payload | Surplus info enters logs/error trackers | Reason codes and evidence without raw payload. |
 
-## 38. Checklist tự đánh giá
+## 38. Self-assessment checklist
 
-- Tôi có thể giải thích **collect data khác record/store/use/share** và vì sao proxy/log cũng có thể tạo bản thu?
-- Với từng field, tôi biết **purpose, necessity, source authority, owner, label, recipient và retention**?
-- Tôi đã kiểm tra có thể **không thu, dùng reference/relay, derive/aggregate hoặc giảm precision/frequency**?
-- Tôi biết phân biệt **purpose với lawful basis/điều kiện pháp lý**, không gộp vào một boolean consent?
-- Người dùng được thông báo phù hợp về **dữ liệu bắt buộc/tùy chọn, mục đích, người nhận và lựa chọn**?
-- Form sử dụng **progressive disclosure**, không thu toàn bộ profile lúc bắt đầu?
-- API có **DTO allowlist, strict unknown-field policy, size/depth limits và validation**?
-- Backend không tin **tenantRef, role, isVerified, dataLabel hay purposeRef do client tự khai**?
-- Có **object-level authorization** trước khi ghi dữ liệu cho order/ticket cụ thể?
-- Classification và label revision được ghi theo nguồn tin cậy, UNKNOWN không tự trở thành PUBLIC?
-- File upload đi qua **private staging, version-aware scanning và publish gate**?
-- Event, webhook và CDC có **payload tối thiểu, idempotency, revision, schema drift tests**?
-- Telemetry/logs không thu **request body, secret, query strings và GPS** khi không cần?
-- Dữ liệu từ bên thứ ba có **contract, source verification, purpose và provenance** rõ?
-- Thu thập trên thiết bị có xem **tần suất, độ chính xác, on-demand và offline queues**?
-- Input AI/LLM/RAG có **purpose/recipient/field scope**, không tự ghi toàn bộ prompt hoặc tài liệu?
-- Có ngăn **raw PII sang vendors, analytics và test**, ưu tiên synthetic hoặc masked copy được duyệt?
-- Staging/DLQ/cache/index/log/backup có **lineage, owner, classification, quyền và lifecycle**?
-- Collection event ghi **policyRef/sourceRevision/purposeRef/retentionRef** mà không tạo bản raw thứ hai?
-- Có correction path cho giá trị sai/cũ, không lấy bản ghi “đến cuối” làm chân lý tuyệt đối?
-- Retention dùng **trigger của record class**, không tự reset theo mọi lần sao chép hoặc truy cập?
-- Có quy trình xử lý **withdrawal/choice/correction/deletion** theo điều kiện áp dụng và nghĩa vụ khác?
-- Khi source hoặc schema thay đổi, có **review/contract tests** trước khi mở field mới?
-- Test bao phủ **cross-tenant, unknown fields, hidden logs, unsupported files, replay, CI artifacts, restore và AI inputs**?
-- Metrics đo được **giảm raw fields và copies, tăng reference/relay**, trong khi nghiệp vụ vẫn hoạt động đúng?
-- Tôi có thể chứng minh rằng **thu đúng dữ liệu tối thiểu ngay tại nguồn** giúp giảm nhu cầu masking, encryption, DLP, retention và xử lý xóa về sau mà không bỏ qua các biện pháp bảo vệ còn cần thiết?
+- Can I explain **how collect data differs from record/store/use/share** and why proxies/logs can also create collected copies?
+- For each field, do I know its **purpose, necessity, source authority, owner, label, recipient, and retention**?
+- Have I checked whether we can **not collect, use reference/relay, derive/aggregate, or reduce precision/frequency**?
+- Can I distinguish **purpose from lawful basis/legal conditions**, without collapsing into a single consent boolean?
+- Are users appropriately informed of **mandatory/optional data, purpose, recipients, and choices**?
+- Do forms use **progressive disclosure**, avoiding collecting full profiles upfront?
+- Do APIs have **DTO allowlists, strict unknown-field policies, size/depth limits, and validation**?
+- Does the backend avoid trusting **client-declared tenantRef, role, isVerified, dataLabel, or purposeRef**?
+- Is **object-level authorization** enforced before writing data for a specific order/ticket?
+- Are classification and label revisions recorded from trusted sources, without UNKNOWN becoming PUBLIC?
+- Do file uploads go through **private staging, version-aware scanning, and publish gates**?
+- Do events, webhooks, and CDC have **minimal payloads, idempotency, revisions, and schema drift tests**?
+- Do telemetry/logs avoid collecting **request bodies, secrets, query strings, and GPS** unnecessarily?
+- Does third-party data have clear **contracts, source verification, purpose, and provenance**?
+- Does device collection consider **frequency, precision, on-demand triggers, and offline queues**?
+- Do AI/LLM/RAG inputs have **purpose/recipient/field scope**, avoiding auto-recording full prompts or documents?
+- Are **raw PII blocked from vendors, analytics, and tests**, prioritizing synthetic or approved masked copies?
+- Do staging/DLQs/caches/indexes/logs/backups have **lineage, owners, classification, permissions, and lifecycles**?
+- Do collection events record **policyRef/sourceRevision/purposeRef/retentionRef** without creating a second raw copy?
+- Is there a correction path for erroneous/stale values, without treating "last arrival" as absolute truth?
+- Does retention use **record class triggers**, without resetting on every copy or access?
+- Are there processes for **withdrawal/choice/correction/deletion** per applicable conditions and other obligations?
+- When sources or schemas change, are **reviews/contract tests** run before opening new fields?
+- Do tests cover **cross-tenant, unknown fields, hidden logs, unsupported files, replay, CI artifacts, restores, and AI inputs**?
+- Do metrics measure **reduced raw fields and copies, increased reference/relay adoption**, while business flows keep working?
+- Can I prove that **collecting only the minimum right data at the source** reduces the burden of masking, encryption, DLP, retention, and deletion later without skipping necessary safeguards?
 
-**Kết quả học tập mong đợi:** người học có thể thiết kế hoạt động **Collect data** từ quyết định mục đích và nhu cầu tối thiểu, xây dựng biểu mẫu/API/event/partner/file ingress có chính sách, kiểm chứng nguồn và quyền theo tenant/resource, phân loại và gắn provenance cho dữ liệu đã nhận, bảo vệ raw staging/logs/bản sao, sử dụng reference/relay/aggregate thay plaintext khi phù hợp, gắn retention và correction ngay từ đầu, đồng thời xây dựng test và metrics để chứng minh rằng chỉ dữ liệu **cần thiết, đúng nguồn, đúng mục đích, đúng thời điểm và đúng phạm vi** được thu thập.
+**Expected learning outcome:** learners can design **Collect data** operations starting from purpose and minimal necessity decisions, build policy-enforced forms/APIs/events/partner/file ingress, verify source and permissions by tenant/resource, classify and attach provenance to received data, protect raw staging/logs/copies, use references/relays/aggregates instead of plaintext when appropriate, attach retention and correction from the outset, and build tests and metrics proving that only data that is **necessary, properly sourced, purposeful, timely, and within scope** is collected.

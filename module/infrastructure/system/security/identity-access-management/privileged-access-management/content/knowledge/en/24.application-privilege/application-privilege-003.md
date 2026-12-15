@@ -1,123 +1,123 @@
 # Privileged function
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương Application privilege của module Privileged Access Management (PAM), **privileged function** là chức năng ứng dụng có thể tạo tác động nhạy cảm hoặc sử dụng quyền vượt quá hoạt động thông thường. Ví dụ gồm cấp quyền quản trị, thay đổi quan hệ tin cậy, xuất dữ liệu trên diện rộng, vô hiệu hóa một cơ chế bảo vệ hoặc điều khiển credential của tài khoản dịch vụ.
+In the Application privilege chapter of the Privileged Access Management (PAM) module, a **privileged function** is an application function that can create sensitive impact or use permissions beyond normal operations. Examples include granting administrative permissions, changing trust relationships, exporting data at scale, disabling a protective mechanism, or controlling service account credentials.
 
-Kiểm soát tài khoản đăng nhập chưa đủ để kiểm soát những chức năng này. Người dùng có thể đăng nhập bằng tài khoản hợp lệ nhưng gọi một thao tác không thuộc thẩm quyền. Ngược lại, một API chạy dưới service account có quyền kỹ thuật rộng có thể bị lợi dụng để thực hiện yêu cầu mà người gọi không được phép thực hiện.
+Controlling login accounts is insufficient to control these functions. Users can log in with valid accounts yet invoke an operation outside their authority. Conversely, an API running under a service account with broad technical permissions can be abused to execute requests the caller is not permitted to perform.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện chức năng đặc quyền theo tác động thực tế thay vì tên màn hình.
-- Mô hình hóa người gọi, hành động, tài nguyên, phạm vi và điều kiện.
-- Thiết kế kiểm tra quyền ở phía máy chủ và tại thời điểm thực thi.
-- Gắn JIT, giới hạn thao tác, phê duyệt và bằng chứng với một yêu cầu cụ thể.
-- Xử lý các đường gọi API, tác vụ nền, chạy lại và lỗi thực thi.
-- Xây dựng các tình huống kiểm thử cho phép, từ chối và vượt phạm vi.
+- Identify privileged functions by actual impact rather than screen names.
+- Model caller, action, resource, scope, and conditions.
+- Design server-side authorization checks and execution-time checks.
+- Bind JIT, operation limits, approvals, and evidence to a specific request.
+- Handle API call paths, background tasks, retries, and execution errors.
+- Build test cases for allow, deny, and out-of-scope scenarios.
 
-Bài học dùng ví dụ và mã giả để diễn giải thiết kế. Các tên hàm, thuộc tính và policy không phải API hay cấu hình của một sản phẩm cụ thể.
+This lesson uses examples and pseudocode to explain design. Function names, attributes, and policies are not APIs or configurations of a specific product.
 
-## 1. Privileged function là gì?
+## 1. What is a privileged function?
 
-Một chức năng được xem là đặc quyền khi việc sử dụng sai có thể làm thay đổi đáng kể quyền truy cập, trạng thái bảo vệ, dữ liệu nhạy cảm hoặc khả năng vận hành của hệ thống.
+A function is considered privileged when misuse can significantly alter access permissions, protective posture, sensitive data, or system operability.
 
-Ví dụ:
+Examples:
 
-| Chức năng | Tác động cần kiểm soát |
+| Function | Impact needing control |
 |---|---|
-| Cấp role quản trị | Tạo khả năng thực hiện các hành động đặc quyền tiếp theo |
-| Thay đổi policy truy cập | Mở rộng hoặc thu hẹp quyền trên tài nguyên |
-| Xuất dữ liệu nhiều người dùng hoặc nhiều tenant | Tăng phạm vi dữ liệu được tập hợp và đưa ra ngoài |
-| Thay đổi đích cấp phát credential | Chuyển quyền nhận hoặc sử dụng bí mật sang chủ thể khác |
-| Vô hiệu hóa audit hoặc cảnh báo | Giảm khả năng phát hiện và điều tra |
-| Chạy tác vụ bảo trì trên production | Thay đổi trạng thái hệ thống với phạm vi ảnh hưởng lớn |
-| Dùng chức năng hỗ trợ dưới danh tính người khác | Tạo hành động có thể bị hiểu nhầm về nguồn gốc |
-| Thay đổi cấu hình định danh hoặc quan hệ tin cậy | Thay đổi ai có thể xác thực hoặc nhận quyền |
+| Grant administrative role | Creates the ability to perform subsequent privileged actions |
+| Modify access policy | Expands or narrows permissions on resources |
+| Export data across many users or tenants | Increases the scope of data aggregated and sent outside |
+| Change credential issuance destination | Transfers ability to receive or use secrets to another principal |
+| Disable auditing or alerts | Reduces detection and investigation capability |
+| Run maintenance tasks on production | Changes system state with a large blast radius |
+| Use support feature under another's identity | Creates actions that may be misattributed as to origin |
+| Modify identity configuration or trust relationships | Changes who can authenticate or receive permissions |
 
-Không phải mọi chức năng đặc quyền đều mang tên “admin”. Một nút “Export all”, một API hỗ trợ hoặc một job sửa dữ liệu cũng có thể đặc quyền dù nằm trong ứng dụng thông thường.
+Not every privileged function carries the name "admin." An "Export all" button, a support API, or a data-repair job can also be privileged even when located in an ordinary application.
 
-### 1.1. Đặc quyền được xác định theo tác động và phạm vi
+### 1.1. Privilege is determined by impact and scope
 
-Cùng một loại thao tác có thể có mức nhạy cảm khác nhau:
+The same type of operation can carry different sensitivity levels:
 
-- Xem báo cáo của chính người dùng khác với xem báo cáo toàn tổ chức.
-- Cập nhật cấu hình cá nhân khác với cập nhật cấu hình xác thực toàn hệ thống.
-- Chạy lại một job thử nghiệm khác với chạy lại tác vụ thay đổi production.
-- Khóa một tài khoản theo thẩm quyền khác với vô hiệu hóa toàn bộ cơ chế đăng nhập.
+- Viewing a user's own report differs from viewing an organization-wide report.
+- Updating personal preferences differs from updating system-wide authentication configuration.
+- Re-running a test job differs from re-running a task that modifies production.
+- Locking a single account within authority differs from disabling the entire login mechanism.
 
-Vì vậy, không chỉ hỏi “đây có phải thao tác ghi không?”. Cần hỏi nó tác động tới ai, tài nguyên nào, quy mô bao nhiêu và có mở thêm khả năng truy cập nào không.
+Therefore, do not ask only "is this a write operation?" Ask who it affects, which resources, at what scale, and whether it opens additional access capabilities.
 
-### 1.2. Chức năng đặc quyền không đồng nghĩa với endpoint nội bộ
+### 1.2. Privileged function does not equate to internal endpoint
 
-Một endpoint ở mạng nội bộ vẫn cần kiểm tra quyền. Một chức năng được ẩn khỏi giao diện cũng chưa được bảo vệ nếu người gọi có thể gửi yêu cầu trực tiếp.
+An endpoint on an internal network still requires authorization checks. A function hidden from the UI is not yet protected if callers can send requests directly.
 
-Tương tự, việc yêu cầu người dùng đi qua một cổng PAM hoặc được cấp phiên quản trị không thay thế kiểm tra quyền của chính ứng dụng. Ứng dụng phải xác định phiên đó được phép thực hiện chức năng nào trên tài nguyên nào.
+Similarly, requiring users to go through a PAM portal or obtain an administrative session does not replace the application's own permission checks. The application must verify which functions that session is allowed to perform on which resources.
 
-## 2. Phân biệt tài khoản đặc quyền, quyền và chức năng đặc quyền
+## 2. Distinguishing privileged accounts, permissions, and privileged functions
 
-Ba khái niệm này liên quan nhưng không đồng nhất.
+These three concepts are related but not identical.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| Tài khoản hoặc định danh | Ai đang hành động? | Người vận hành, service account |
-| Permission | Được phép thực hiện hành động nào? | Có quyền đề nghị thay đổi role trong một phạm vi |
-| Privileged function | Ứng dụng thực hiện nghiệp vụ nhạy cảm nào? | Gán một role cho một tài khoản đích |
+| Account or identity | Who is acting? | Operator, service account |
+| Permission | Which action is permitted? | Permitted to propose role changes within a scope |
+| Privileged function | Which sensitive business operation does the app perform? | Assigning a role to a target account |
 
-Một người có role vận hành chưa chắc được phép thực hiện mọi chức năng trên mọi tenant. Một service account của ứng dụng có quyền ghi cơ sở dữ liệu cũng không có nghĩa mọi người dùng gọi ứng dụng được phép yêu cầu nó ghi tùy ý.
+Someone with an operations role is not necessarily allowed to run every function across every tenant. An application service account with database write permissions does not mean every user calling the application may ask it to write arbitrarily.
 
-### 2.1. Quyền kỹ thuật của backend không phải thẩm quyền của người gọi
+### 2.1. The backend's technical permission is not the caller's authority
 
-Giả sử backend có quyền cập nhật bảng gán role. API nhận một yêu cầu gán role từ người dùng.
+Suppose the backend has permission to update the role-assignment table. The API receives a role-assignment request from a user.
 
-Nếu backend chỉ kiểm tra mình có thể ghi cơ sở dữ liệu rồi thực hiện, nó đã bỏ qua câu hỏi quan trọng: người gọi có được cấp role đó cho đối tượng đó không?
+If the backend only checks that it can write to the database and proceeds, it skips the critical question: is the caller allowed to grant that role to that target?
 
-Backend đang thực hiện hành động thay mặt một chủ thể khác. Nó phải kiểm tra thẩm quyền của người gọi trước khi sử dụng quyền kỹ thuật của mình.
+The backend is acting on behalf of another principal. It must verify the caller's authority before using its own technical permissions.
 
-### 2.2. Tách danh tính ban đầu và danh tính thực thi
+### 2.2. Separating initial identity and execution identity
 
-Một luồng đặc quyền có thể có:
+A privileged flow may involve:
 
-- Người yêu cầu ban đầu.
-- Người phê duyệt.
-- Workload hoặc dịch vụ thực thi.
-- Tài khoản kỹ thuật tại hệ thống đích.
+- Original requester.
+- Approver.
+- Executing workload or service.
+- Technical account at the target system.
 
-Bằng chứng cần giữ được quan hệ giữa các danh tính này. Nếu mọi sự kiện chỉ ghi “service-admin đã cập nhật”, việc điều tra sẽ không biết ai yêu cầu, ai duyệt và người đó được phép tới đâu.
+Evidence must preserve the relationships among these identities. If every event only logs "service-admin updated," investigations will not know who requested, who approved, and how far that person was permitted to go.
 
-Không nên giả mạo log để biến hành động của backend thành hành động trực tiếp của người dùng. Hãy ghi rõ hành động được thực hiện bởi dịch vụ, thay mặt người yêu cầu nào, qua quyết định và workflow nào.
+Do not forge logs to make backend actions appear as direct user actions. Clearly record that the action was performed by the service, on behalf of which requester, through which decision and workflow.
 
-## 3. Lập danh mục chức năng đặc quyền
+## 3. Inventorying privileged functions
 
-Muốn kiểm soát phải biết các chức năng tồn tại ở đâu. Danh mục cần bao phủ cả giao diện lẫn đường gọi không có giao diện:
+To control them, you must know where the functions exist. The inventory must cover both UI and non-UI call paths:
 
-- Trang quản trị và chức năng hỗ trợ.
-- API công khai, API nội bộ và API cho tích hợp.
-- Tác vụ theo lịch và hàng đợi.
-- Công cụ dòng lệnh hoặc script vận hành.
-- Luồng import, chạy lại, sửa lỗi và phục hồi.
-- Chức năng quản lý chính các quyền của ứng dụng.
+- Admin pages and support functions.
+- Public APIs, internal APIs, and integration APIs.
+- Scheduled tasks and queues.
+- Command-line tools or operational scripts.
+- Import, replay, fix, and recovery flows.
+- Functions that manage the application's own permissions.
 
-### 3.1. Thông tin cần ghi nhận
+### 3.1. Information to record
 
-Với từng chức năng, cần mô tả:
+For each function, describe:
 
-1. Tên hành động và mục đích.
-2. Chủ thể nào có thể yêu cầu.
-3. Tài nguyên và phạm vi chịu tác động.
-4. Danh tính thực thi tại hệ thống đích.
-5. Điều kiện cấp quyền và các ràng buộc nghiệp vụ.
-6. Yêu cầu xác thực tăng cường, phê duyệt hoặc JIT khi áp dụng.
-7. Bằng chứng trước, trong và sau khi thực hiện.
-8. Hành vi khi bị từ chối, lỗi hoặc thực thi một phần.
-9. Owner chịu trách nhiệm về chức năng.
-10. Các đường gọi tương đương cần cùng được kiểm soát.
+1. Action name and purpose.
+2. Which principals may request it.
+3. Affected resources and scope.
+4. Execution identity at the target system.
+5. Authorization conditions and business constraints.
+6. Enhanced authentication, approval, or JIT requirements where applicable.
+7. Evidence before, during, and after execution.
+8. Behavior on denial, error, or partial execution.
+9. Owner accountable for the function.
+10. Equivalent call paths that must be controlled together.
 
-### 3.2. Ví dụ mô tả một chức năng
+### 3.2. Example description of a function
 
 ~~~yaml
 privileged_function:
   id: role-assignment.change
-  purpose: Thay doi role cua mot tai khoan trong pham vi duoc duyet
+  purpose: Change an account role within an approved scope
   application_owner: identity-operations
   request_channels:
     - admin-ui
@@ -130,162 +130,162 @@ privileged_function:
     server_side_authorization: required
     trusted_resource_lookup: required
     prevent_out_of_scope_assignment: required
-    approval: Theo policy cua hanh dong va muc rui ro
+    approval: Per policy for the action and risk level
     durable_audit: required
   execution:
     service_identity: role-management-service
     outcome_tracking: required
 ~~~
 
-Đây là tài liệu mô tả ý định kiểm soát, không phải một policy đã được máy chủ thực thi. Mỗi yêu cầu trong đó phải được ánh xạ tới cơ chế thực tế và có cách kiểm chứng.
+This is a document describing control intent, not a policy enforced by a server. Every requirement in it must be mapped to an actual mechanism and have a way to be verified.
 
-## 4. Mô hình một quyết định cấp quyền
+## 4. Modeling an authorization decision
 
-Một quyết định nên xem ít nhất các thành phần sau:
+A decision should evaluate at least the following components:
 
-> Chủ thể + hành động + tài nguyên + phạm vi + điều kiện hiện tại.
+> Principal + action + resource + scope + current conditions.
 
-Ví dụ:
+Example:
 
-- Chủ thể: người vận hành đã được xác thực.
-- Hành động: gán role được phê duyệt.
-- Tài nguyên: tài khoản đích và role đích.
-- Phạm vi: tenant mà người vận hành được giao quản lý.
-- Điều kiện: quyền còn hiệu lực, phê duyệt khớp yêu cầu và không vi phạm quy tắc phân tách nhiệm vụ.
+- Principal: authenticated operator.
+- Action: assign approved role.
+- Resource: target account and target role.
+- Scope: tenant the operator is assigned to manage.
+- Conditions: permission is active, approval matches request, and separation-of-duties rules are not violated.
 
-### 4.1. Cấp quyền ở mức chức năng và mức đối tượng
+### 4.1. Authorization at the function level and object level
 
-Hai loại kiểm tra thường cần cùng tồn tại:
+Two types of checks usually need to coexist:
 
-**Mức chức năng:** người gọi có được sử dụng thao tác gán role hay không?
+**Function level:** is the caller allowed to use the role-assignment operation?
 
-**Mức đối tượng:** người gọi có được gán role cụ thể này cho tài khoản cụ thể này trong tenant cụ thể này hay không?
+**Object level:** is the caller allowed to assign this specific role to this specific account in this specific tenant?
 
-Chỉ kiểm tra mức chức năng dễ tạo lỗi vượt phạm vi. Ví dụ, người vận hành được gán role trong tenant A nhưng thay ID tài khoản đích để tác động tenant B.
+Checking only the function level easily creates out-of-scope flaws. For example, an operator is allowed to assign roles in tenant A, but swaps the target account ID to affect tenant B.
 
-Máy chủ phải lấy thông tin tài nguyên từ nguồn đáng tin cậy và kiểm tra quan hệ phạm vi. Không tin rằng một trường tenant trong request tự chứng minh đối tượng thuộc tenant đó.
+The server must retrieve resource information from a trusted source and verify scope relationships. Do not trust that a tenant field in the request proves the object belongs to that tenant.
 
-### 4.2. RBAC, ABAC và quy tắc nghiệp vụ
+### 4.2. RBAC, ABAC, and business rules
 
-Role có thể xác định nhóm chức năng được phép sử dụng. Thuộc tính có thể giới hạn theo môi trường, tenant, trạng thái tài nguyên hoặc phiên làm việc. Quy tắc nghiệp vụ kiểm soát những tổ hợp không được chấp nhận.
+Roles can determine the group of functions allowed. Attributes can restrict by environment, tenant, resource state, or session. Business rules control unacceptable combinations.
 
-Ví dụ:
+Examples:
 
-- Role cho phép tiếp cận chức năng quản lý quyền.
-- Thuộc tính giới hạn người vận hành trong tenant được giao.
-- Quy tắc chặn tự cấp role cao hơn phạm vi được phép.
-- Một thay đổi nhạy cảm cần người duyệt độc lập.
-- Quyền JIT phải còn hiệu lực tại thời điểm cần kiểm tra.
+- Role permits access to permission management functions.
+- Attributes restrict the operator to the assigned tenant.
+- Rule blocks self-granting roles higher than permitted scope.
+- Sensitive changes require an independent approver.
+- JIT permissions must still be valid at the time checking is required.
 
-Không có một mô hình duy nhất phù hợp mọi ứng dụng. Điều cần bảo đảm là các điều kiện phải rõ, được thực thi phía máy chủ và không thể bị người gọi tự sửa để mở quyền.
+There is no single model that fits every application. What must be ensured is that conditions are clear, enforced server-side, and cannot be altered by callers to open permissions.
 
-### 4.3. Xác thực mạnh không thay thế permission
+### 4.3. Strong authentication does not replace permissions
 
-Xác thực tăng cường có thể làm giảm nguy cơ một phiên bị sử dụng trái phép. Nó không tự cho phép người dùng thực hiện một chức năng ngoài thẩm quyền.
+Enhanced authentication can reduce the risk of a session being used unauthorized. It does not by itself allow a user to execute a function outside their authority.
 
-Một người đã vượt qua bước xác thực bổ sung vẫn có thể bị từ chối vì tài nguyên nằm ngoài phạm vi, role không được phép cấp hoặc phê duyệt không khớp.
+Someone who passes an additional authentication step may still be denied because the resource is out of scope, the role is not allowed to be granted, or the approval does not match.
 
-## 5. Đặt điểm kiểm soát tại phía máy chủ
+## 5. Placing control points on the server side
 
-Giao diện có thể ẩn hoặc khóa nút để hướng dẫn trải nghiệm. Quyết định bảo mật phải nằm ở thành phần có quyền kiểm soát hành động thực tế.
+The UI can hide or disable buttons to guide experience. Security decisions must reside in the component with control over the actual action.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu từ UI, API hoặc tác vụ] --> B[Xác thực và xác định chủ thể]
-    B --> C[Đọc tài nguyên từ nguồn tin cậy]
-    C --> D[Kiểm tra quyền và ràng buộc]
-    D --> E{Đủ điều kiện?}
-    E -->|Không| F[Từ chối và ghi sự kiện phù hợp]
-    E -->|Có| G[Kiểm tra phê duyệt và trạng thái hiện tại]
-    G --> H[Thực hiện qua dịch vụ đặc quyền]
-    H --> I[Ghi nhận kết quả và bằng chứng]
+    A[Request from UI, API, or task] --> B[Authenticate and identify principal]
+    B --> C[Load resource from trusted source]
+    C --> D[Check permissions and constraints]
+    D --> E{Eligible?}
+    E -->|No| F[Deny and record appropriate event]
+    E -->|Yes| G[Check approval and current state]
+    G --> H[Execute via privileged service]
+    H --> I[Record outcome and evidence]
 ~~~
 
-Sơ đồ thể hiện các trách nhiệm logic. Trong triển khai thực tế, một số bước cần nằm trong transaction hoặc được điều phối qua workflow để tránh sai lệch giữa kiểm tra và thực thi.
+The diagram shows logical responsibilities. In actual implementation, some steps need to reside within a transaction or be orchestrated via a workflow to avoid divergence between checking and execution.
 
-### 5.1. Mọi đường vào phải đi qua kiểm soát tương đương
+### 5.1. Every entry point must pass through equivalent controls
 
-Nếu UI kiểm tra quyền nhưng API không kiểm tra, người dùng có thể bỏ qua giao diện. Nếu API chính kiểm tra nhưng endpoint chạy lại tác vụ không kiểm tra, rủi ro vẫn tồn tại.
+If the UI checks permissions but the API does not, users can bypass the UI. If the main API checks but the task-retry endpoint does not, the risk remains.
 
-Có thể gom logic vào một lớp dịch vụ hoặc điểm thực thi policy chung. Tuy nhiên, “dùng chung middleware” chưa chứng minh mọi hành động đã được bảo vệ: vẫn cần kiểm tra các đường gọi trực tiếp, phiên bản API cũ và tác vụ nền.
+Logic can be consolidated into a service layer or shared policy enforcement point. However, "shared middleware" does not prove every action is protected: direct call paths, legacy API versions, and background tasks still need checking.
 
-### 5.2. Mặc định từ chối khi không đủ căn cứ
+### 5.2. Deny by default when grounds are insufficient
 
-Chức năng đặc quyền không nên được cho phép chỉ vì dịch vụ policy lỗi, thiếu thuộc tính hoặc không đọc được trạng thái phê duyệt.
+A privileged function should not be permitted merely because the policy service fails, attributes are missing, or approval state cannot be read.
 
-Hành vi cần được thiết kế rõ. Nếu không thể xác nhận điều kiện bắt buộc, yêu cầu phải dừng thay vì tự suy ra quyền từ một giá trị mặc định rộng.
+Behavior must be explicitly designed. If required conditions cannot be confirmed, the request must stop rather than deriving permission from a broad default.
 
-Với nhu cầu vận hành khẩn cấp, dùng quy trình ngoại lệ hoặc break-glass đã được ủy quyền trước, có phạm vi, thời hạn và bằng chứng. Không biến sự cố của hệ thống kiểm soát thành quyền quản trị tự động.
+For emergency operational needs, use pre-authorized exception or break-glass workflows with scope, duration, and evidence. Do not turn a control-system outage into automatic administrative permission.
 
-### 5.3. Dữ liệu do người gọi gửi không phải bằng chứng thẩm quyền
+### 5.3. Caller-submitted data is not proof of authority
 
-Các trường như role hiện tại, tenant, trạng thái phê duyệt hoặc cờ “isAdmin” không thể được tin chỉ vì xuất hiện trong request.
+Fields such as current role, tenant, approval status, or an "isAdmin" flag cannot be trusted merely because they appear in the request.
 
-Máy chủ phải xác định nguồn tin cậy cho từng thuộc tính. Định danh phiên có thể đến từ cơ chế xác thực được kiểm chứng; trạng thái tài nguyên từ kho dữ liệu có thẩm quyền; phê duyệt từ workflow kiểm soát.
+The server must determine the trusted source for each attribute. Session identity may come from a verified authentication mechanism; resource state from an authoritative datastore; approvals from a controlled workflow.
 
-Một lý do do người dùng nhập có ích để giải thích yêu cầu nhưng không tự tạo quyền thực hiện.
+A user-entered justification is useful to explain a request, but does not by itself create authority to execute.
 
-## 6. Phê duyệt phải gắn với đúng hành động
+## 6. Approvals must bind to the exact action
 
-Phê duyệt có ích khi nó ràng buộc một quyết định cụ thể. Một ticket có chữ “approved” nhưng không xác định đối tượng và thay đổi thì quá yếu.
+Approval is useful when it binds a specific decision. A ticket marked "approved" without identifying the target and change is too weak.
 
-Thông tin cần liên kết có thể gồm:
+Information to link may include:
 
-- Người yêu cầu và người phê duyệt.
-- Loại hành động.
-- Tài nguyên và tenant.
-- Nội dung thay đổi.
-- Phiên bản hoặc trạng thái liên quan.
-- Thời hạn hiệu lực.
-- Quy tắc số lần sử dụng.
-- Điều kiện thu hồi hoặc hủy.
+- Requester and approver.
+- Action type.
+- Resource and tenant.
+- Change content.
+- Relevant version or state.
+- Validity duration.
+- Usage count rules.
+- Revocation or cancellation conditions.
 
-### 6.1. Không cho phép thay payload sau khi duyệt
+### 6.1. Disallow altering payload after approval
 
-Giả sử yêu cầu được duyệt để cấp role vận hành hạn chế cho tài khoản A. Nếu người gọi có thể đổi payload thành role quản trị hoặc tài khoản B nhưng giữ nguyên approval ID, phê duyệt đã mất ý nghĩa.
+Suppose a request is approved to grant a restricted operations role to account A. If the caller can change the payload to an administrative role or account B while keeping the same approval ID, the approval loses meaning.
 
-Hệ thống phải kiểm tra nội dung thực thi khớp với nội dung được chấp thuận. Có thể dùng bản ghi yêu cầu bất biến và tham chiếu phiên bản, hoặc cơ chế ràng buộc tương đương được thiết kế phù hợp.
+The system must verify executed content matches approved content. Immutable request records and version references, or an appropriately designed equivalent binding mechanism, can be used.
 
-Nếu dùng dấu vân tay nội dung, cần xử lý biểu diễn dữ liệu và các trường được ràng buộc nhất quán. Việc chỉ tạo một chuỗi hash không tự giải quyết lỗi bỏ sót trường hoặc diễn giải payload khác nhau.
+If using content fingerprints, data representation and bound fields must be handled consistently. Simply generating a hash string does not by itself resolve omitted fields or differing payload interpretations.
 
-### 6.2. Phân tách nhiệm vụ cần kiểm tra ở máy chủ
+### 6.2. Separation of duties must be checked on the server
 
-Nếu policy yêu cầu người duyệt độc lập với người yêu cầu, hệ thống phải kiểm tra điều đó từ định danh đáng tin cậy.
+If policy requires the approver to be independent of the requester, the system must verify this from trusted identities.
 
-Không chỉ dựa vào giao diện ẩn nút “Approve” của chính người yêu cầu. API phê duyệt, tác vụ tự động và đường chạy lại cũng phải giữ ràng buộc tương ứng.
+Do not rely solely on the UI hiding the "Approve" button from the requester. Approval APIs, automated tasks, and replay paths must also preserve corresponding constraints.
 
-Việc một người có nhiều tài khoản cũng có thể ảnh hưởng ý nghĩa phân tách nhiệm vụ. Mô hình kiểm soát cần xác định mức danh tính được dùng, thay vì chỉ so hai chuỗi tên tài khoản khi điều đó không đáp ứng yêu cầu tổ chức.
+One person having multiple accounts can also affect the meaning of separation of duties. The control model must determine the identity level used, rather than merely comparing two account-name strings when that does not meet organizational requirements.
 
-### 6.3. Phê duyệt không thay thế kiểm tra trạng thái hiện tại
+### 6.3. Approval does not replace current-state checks
 
-Giữa lúc duyệt và thực thi, tài nguyên có thể đổi tenant, role có thể đổi nội dung hoặc quyền JIT có thể hết hạn.
+Between approval and execution, the resource may change tenants, the role may change contents, or JIT permissions may expire.
 
-Do đó, cần kiểm tra lại các điều kiện hiện tại mà policy yêu cầu. Một quyết định cũ không nên được tái sử dụng vô hạn cho trạng thái mới.
+Therefore, current conditions required by policy must be re-checked. An old decision should not be reused indefinitely for a new state.
 
-## 7. Kiểm soát khoảng cách giữa kiểm tra và thực thi
+## 7. Controlling the gap between check and execution
 
-Một lỗi khó thấy xảy ra khi kiểm tra hợp lệ ở thời điểm đầu nhưng trạng thái đã đổi trước khi ghi thay đổi.
+A subtle flaw occurs when checks are valid initially, but state changes before the change is written.
 
-Ví dụ:
+Example:
 
-1. Backend đọc tài khoản đích thuộc tenant A.
-2. Backend xác nhận người gọi quản lý tenant A.
-3. Một thay đổi đồng thời chuyển đối tượng sang phạm vi khác.
-4. Backend tiếp tục cập nhật mà không phát hiện trạng thái đã đổi.
+1. Backend reads target account belonging to tenant A.
+2. Backend confirms caller manages tenant A.
+3. A concurrent change moves the object to another scope.
+4. Backend proceeds with the update without detecting the changed state.
 
-Cần thiết kế tính nhất quán phù hợp với kho dữ liệu và luồng xử lý. Có thể sử dụng kiểm tra phiên bản, thao tác có điều kiện hoặc transaction theo khả năng nền tảng.
+Consistency must be designed appropriately for the datastore and processing flow. Version checks, conditional operations, or transactions can be used according to platform capabilities.
 
-### 7.1. Kiểm tra lại ràng buộc ngay tại điểm thay đổi
+### 7.1. Re-check constraints right at the point of change
 
-Đối với thay đổi trong cùng kho dữ liệu, các ràng buộc quan trọng nên được xác nhận nhất quán với thao tác cập nhật.
+For changes in the same datastore, critical constraints should be confirmed consistently with the update operation.
 
-Nếu trạng thái không còn khớp với phiên bản đã được kiểm tra hoặc phê duyệt, dừng và yêu cầu đánh giá lại. Không tự động chuyển một phê duyệt cho trạng thái cũ sang trạng thái mới.
+If state no longer matches the checked or approved version, stop and require re-evaluation. Do not automatically carry an approval for an old state forward to a new state.
 
-Không phải mọi thuộc tính đều nằm trong một transaction. Nếu quyết định phụ thuộc dịch vụ khác, cần xác định rõ thời hạn, mức nhất quán và rủi ro còn lại thay vì tuyên bố toàn bộ luồng là nguyên tử.
+Not all attributes reside within one transaction. If a decision depends on another service, clearly define timeouts, consistency levels, and residual risks instead of claiming the entire flow is atomic.
 
-### 7.2. Mã giả cho chức năng gán role
+### 7.2. Pseudocode for a role-assignment function
 
-Đoạn dưới mô tả các trách nhiệm; không phải mã triển khai hoàn chỉnh:
+The snippet below describes responsibilities; it is not complete implementation code:
 
 ~~~text
 function changeRole(request, authenticatedContext):
@@ -328,317 +328,317 @@ function changeRole(request, authenticatedContext):
     returnSafeResult(result)
 ~~~
 
-Trong một hệ thống cụ thể, cần bổ sung quản lý lỗi, retry, idempotency, giới hạn tài nguyên và bảo vệ dữ liệu. Nếu hành động nằm ở hệ thống bên ngoài, không thể giả định thao tác ngoại vi được rollback chỉ vì transaction cục bộ thất bại.
+In a concrete system, error management, retries, idempotency, resource limits, and data protection must be added. If the action resides in an external system, it cannot be assumed that external operations roll back merely because a local transaction fails.
 
-## 8. Idempotency, retry và thực thi một phần
+## 8. Idempotency, retries, and partial execution
 
-Người dùng có thể bấm lại khi không thấy phản hồi. Client có thể retry sau timeout. Hàng đợi có thể giao lại thông điệp. Chức năng đặc quyền phải xác định cách xử lý các lần gọi này.
+Users may click again when they see no response. Clients may retry after timeouts. Queues may redeliver messages. Privileged functions must define how these calls are handled.
 
-### 8.1. Một khóa idempotency cần gắn với đúng yêu cầu
+### 8.1. An idempotency key must bind to the exact request
 
-Không nên coi cùng một khóa là đủ để cho qua một payload khác.
+The same key should not be treated as sufficient to pass a different payload through.
 
-Hệ thống cần xác định phạm vi của khóa, chẳng hạn theo chủ thể, tenant, loại hành động và nội dung đã được ràng buộc. Nếu khóa cũ được dùng với nội dung khác, cần từ chối hoặc xử lý theo quy tắc rõ ràng.
+The system must define the key's scope, such as by principal, tenant, action type, and bound content. If an old key is used with different content, reject or handle according to explicit rules.
 
-Kết quả cũ cũng không được trả cho một người gọi không có quyền xem. Cơ chế tránh thực thi lặp không thay thế authorization đối với dữ liệu phản hồi.
+Old results must also not be returned to a caller lacking permission to view them. Duplicate-execution prevention does not replace authorization for response data.
 
-### 8.2. Khi thao tác đã xảy ra nhưng phản hồi bị mất
+### 8.2. When the operation occurred but the response was lost
 
-Giả sử hệ thống đích đã nhận thay đổi, nhưng backend mất kết nối trước khi lưu kết quả.
+Suppose the target system accepted the change, but the backend lost connection before saving the result.
 
-Không nên tự ghi “FAILED” như thể chắc chắn chưa có tác động, rồi thực hiện lại mù quáng. Cần có trạng thái thể hiện chưa xác định kết quả, tham chiếu tương quan và bước đối soát.
+Do not automatically record "FAILED" as if certainly no impact occurred, and then blindly retry. There must be a status representing unknown outcome, correlation references, and a reconciliation step.
 
-Nếu API đích hỗ trợ idempotency hoặc tra cứu kết quả theo mã yêu cầu, có thể dùng các cơ chế đó. Nếu không, workflow phải có cách xác minh trạng thái và xử lý thủ công khi cần.
+If the target API supports idempotency or outcome lookup by request ID, those mechanisms can be used. Otherwise, the workflow must have a way to verify state and handle manually when needed.
 
-### 8.3. Audit cần phân biệt ý định và kết quả
+### 8.3. Auditing must distinguish intent from outcome
 
-Một sự kiện “đã yêu cầu thực hiện” không chứng minh thay đổi thành công. Có thể cần các trạng thái:
+A "requested execution" event does not prove the change succeeded. Statuses may be needed:
 
 - Requested.
-- Authorized hoặc denied.
-- Approved nếu quy trình yêu cầu.
+- Authorized or denied.
+- Approved if required by workflow.
 - Execution started.
 - Succeeded.
-- Failed trước khi có tác động.
+- Failed before impact.
 - Partially completed.
-- Outcome unknown, cần đối soát.
-- Compensated hoặc remediated khi có xử lý tiếp theo.
+- Outcome unknown, reconciliation needed.
+- Compensated or remediated when follow-up handling occurs.
 
-Tên trạng thái tùy hệ thống, nhưng ý nghĩa phải rõ. Không nên gộp mọi lỗi kết nối thành một kết luận nghiệp vụ chắc chắn.
+Status names depend on the system, but their meanings must be clear. Do not collapse all connection errors into a single definitive business conclusion.
 
-## 9. Chức năng đặc quyền chạy qua tác vụ nền
+## 9. Privileged functions running via background tasks
 
-Một chức năng được yêu cầu qua UI có thể thực thi vài phút sau trong worker. Nếu chỉ kiểm tra ở lúc enqueue, các điều kiện có thể đã thay đổi khi job chạy.
+A function requested via the UI may execute several minutes later in a worker. If checked only at enqueue time, conditions may have changed by the time the job runs.
 
-Cần xác định policy yêu cầu kiểm tra lại những gì tại thời điểm thực thi:
+Determine what policy requires re-checking at execution time:
 
-- Quyền của người yêu cầu còn hiệu lực hay không.
-- Phê duyệt còn hiệu lực và đúng nội dung không.
-- Tài nguyên còn thuộc phạm vi đã được duyệt không.
-- Chức năng có bị hủy hoặc chuyển sang trạng thái không cho phép không.
-- Quyền JIT có cần còn hiệu lực tại lúc thực hiện không.
-- Dịch vụ thực thi có đúng quyền tối thiểu cho tác vụ không.
+- Whether the requester's permissions are still active.
+- Whether the approval is still valid and matches the content.
+- Whether the resource still belongs to the approved scope.
+- Whether the function was canceled or moved to a disallowed state.
+- Whether JIT permissions must still be active at execution time.
+- Whether the execution service has exact least privilege for the task.
 
-Nếu thiết kế sử dụng một ủy quyền đã được phát hành, phải xác định rõ phạm vi, thời hạn, điều kiện thu hồi và ý nghĩa của việc quyền người yêu cầu thay đổi. Không mặc nhiên coi ủy quyền là vĩnh viễn.
+If the design uses an issued authorization, clearly define its scope, duration, revocation conditions, and the effect of changes to the requester's permissions. Do not implicitly treat authorization as permanent.
 
-### 9.1. Thông điệp hàng đợi không tự tạo thẩm quyền
+### 9.1. Queue messages do not self-create authority
 
-Một thông điệp ghi “approved=true” chỉ đáng tin nếu nguồn phát, nội dung và quan hệ với hồ sơ phê duyệt được bảo vệ phù hợp.
+A message stating "approved=true" is only trustworthy if its origin, content, and relationship to the approval record are appropriately protected.
 
-Worker không nên thực hiện mọi payload chỉ vì nó tới từ queue nội bộ. Nó cần xác minh ngữ cảnh và ràng buộc được yêu cầu, đồng thời không cho phép payload chọn tùy ý tài khoản thực thi đặc quyền hơn.
+Workers should not execute arbitrary payloads merely because they arrive from an internal queue. They must verify context and required constraints, and disallow payloads from arbitrarily choosing a more privileged execution account.
 
-### 9.2. Giữ dấu vết người yêu cầu ban đầu
+### 9.2. Preserve trace of the original requester
 
-Bản ghi job cần liên kết tới yêu cầu ban đầu, actor, quyết định phê duyệt và tài nguyên đích. Dịch vụ thực thi vẫn được ghi là bên thực thi kỹ thuật.
+The job record must link to the original request, actor, approval decision, and target resource. The execution service is still recorded as the technical executor.
 
-Không đưa credential của người dùng hoặc token đặc quyền dài hạn vào thông điệp chỉ để giữ ngữ cảnh. Dữ liệu truy nguyên và cơ chế ủy quyền cần được thiết kế riêng.
+Do not place user credentials or long-lived privileged tokens inside messages merely to preserve context. Traceability data and authorization mechanisms must be designed separately.
 
-## 10. Kết hợp với PAM, JIT và giới hạn thao tác
+## 10. Combining with PAM, JIT, and operation limits
 
-PAM có thể hỗ trợ quản lý credential, kiểm soát phiên hoặc cấp đặc quyền theo yêu cầu. Ứng dụng vẫn cần mô hình hóa quyền của từng chức năng.
+PAM can support credential management, session control, or on-demand privilege elevation. Applications still need to model permissions for each function.
 
-### 10.1. JIT giới hạn thời gian, không tự giới hạn hành động
+### 10.1. JIT limits time, not automatically actions
 
-Một người được cấp role tạm thời có thể vẫn có quyền quá rộng trong khoảng hiệu lực. Cần kết hợp:
+Someone granted a temporary role may still hold overly broad permissions during its active window. Combine:
 
-- Chức năng nào được phép.
-- Tài nguyên nào nằm trong phạm vi.
-- Điều kiện xác thực hoặc phê duyệt nào cần đáp ứng.
-- Khi nào quyền bắt đầu và kết thúc.
-- Cách xử lý phiên hoặc job đã khởi tạo.
+- Which functions are allowed.
+- Which resources are in scope.
+- Which authentication or approval conditions must be satisfied.
+- When permissions start and end.
+- How already-initiated sessions or jobs are handled.
 
-Hết hạn role không luôn đồng nghĩa mọi token, phiên hoặc job đã phát hành bị dừng ngay. Hành vi cần được xác minh theo cơ chế thực tế.
+Role expiration does not always mean every issued token, session, or job is immediately stopped. Behavior must be verified against actual mechanisms.
 
-### 10.2. Giới hạn chức năng thay vì mở shell toàn quyền
+### 10.2. Restrict functions instead of opening a full shell
 
-Nếu nhu cầu là “khởi động lại một dịch vụ đã chỉ định”, nên xem khả năng cung cấp đúng thao tác đó qua giao diện kiểm soát thay vì mặc định cấp phiên quản trị toàn máy.
+If the need is "restart a designated service," consider providing that exact operation via a controlled interface instead of granting a machine-wide administrative session by default.
 
-Tuy nhiên, một wrapper chỉ có vài nút chưa chắc là giới hạn thực sự. Nếu người gọi sửa được đường dẫn lệnh, script, tham số nguy hiểm hoặc cấu hình thực thi, quyền có thể mở rộng ngoài ý định.
+However, a wrapper with only a few buttons is not necessarily a real limit. If callers can alter command paths, scripts, dangerous parameters, or execution configuration, permissions can expand beyond intent.
 
-Cần bảo vệ cả định nghĩa chức năng, nguồn mã, tham số và tài khoản kỹ thuật phía sau. Giới hạn thao tác chỉ có ý nghĩa khi các đường ảnh hưởng khác cũng được xem xét.
+Protect function definitions, code sources, parameters, and backend technical accounts. Operation limits are only meaningful when other impact paths are also examined.
 
-### 10.3. Break-glass là một luồng có trách nhiệm
+### 10.3. Break-glass is an accountable flow
 
-Trong tình huống khẩn cấp, có thể cần đường xử lý đặc biệt. Luồng đó phải được xác định trước về thẩm quyền, phạm vi, thời hạn và hậu kiểm.
+In emergencies, a special handling path may be needed. That flow must be pre-defined in authority, scope, duration, and post-review.
 
-Không nên dùng một cờ do client gửi để bỏ qua toàn bộ authorization. Cũng không nên giữ quyền khẩn cấp như quyền thường trực sau khi tình huống đã kết thúc.
+Do not use a client-sent flag to bypass all authorization. Nor should emergency permissions be retained as standing permissions after the situation has ended.
 
-## 11. Bằng chứng và giám sát
+## 11. Evidence and monitoring
 
-Với chức năng đặc quyền, audit cần giúp trả lời:
+For privileged functions, auditing must help answer:
 
-> Ai yêu cầu, ai phê duyệt, ai thực thi, làm gì, trên tài nguyên nào, dựa trên quyết định nào và kết quả thực tế ra sao?
+> Who requested, who approved, who executed, did what, on which resource, based on which decision, and what was the actual outcome?
 
-### 11.1. Trường dữ liệu cần cân nhắc
+### 11.1. Data fields to consider
 
-| Nhóm | Nội dung minh họa |
+| Group | Illustrative content |
 |---|---|
-| Tương quan | Request ID, workflow ID, job ID |
-| Chủ thể | Actor ban đầu, dịch vụ thực thi, tài khoản đích |
-| Phạm vi | Tenant, môi trường, tài nguyên |
-| Hành động | Function ID và loại thay đổi |
-| Quyết định | Cho phép hoặc từ chối, tham chiếu policy hoặc phiên bản |
-| Phê duyệt | Approval ID, người duyệt, phạm vi được duyệt |
-| Thực thi | Thời điểm, trạng thái, mã tương quan hệ thống đích |
-| Thay đổi | Tham chiếu trước và sau với dữ liệu đã được bảo vệ |
-| Kết quả | Thành công, lỗi, một phần hoặc chưa xác định |
+| Correlation | Request ID, workflow ID, job ID |
+| Principal | Initial actor, execution service, target account |
+| Scope | Tenant, environment, resource |
+| Action | Function ID and change type |
+| Decision | Allow or deny, policy reference or version |
+| Approval | Approval ID, approver, approved scope |
+| Execution | Timestamp, status, target system correlation ID |
+| Change | Before and after references with protected data |
+| Outcome | Success, error, partial, or unknown |
 
-Không phải mọi sự kiện cần lưu toàn bộ payload. Chọn dữ liệu đủ để điều tra và kiểm toán nhưng tránh lưu secret hoặc nội dung nhạy cảm không cần thiết.
+Not every event needs to store the full payload. Select data sufficient for investigation and auditing while avoiding storing secrets or unnecessary sensitive content.
 
-### 11.2. Lưu bằng chứng phải phù hợp với việc thực thi
+### 11.2. Evidence persistence must align with execution
 
-Nếu policy bắt buộc có bằng chứng bền vững trước hoặc cùng thay đổi, không thực hiện hành động rồi bỏ qua lỗi ghi audit.
+If policy requires durable evidence before or alongside the change, do not execute the action and ignore audit write failures.
 
-Với thay đổi cục bộ, có thể thiết kế bản ghi sự kiện hoặc outbox bền vững cùng transaction, rồi chuyển tới nơi lưu tập trung. Cần kiểm soát cả việc chuyển tiếp và cảnh báo khi bị tồn đọng.
+For local changes, durable event records or an outbox can be designed within the same transaction, then forwarded to centralized storage. Both forwarding and backlog alerts must be controlled.
 
-Với hệ thống bên ngoài, cần workflow ghi ý định, theo dõi kết quả và đối soát. Không tuyên bố tính nguyên tử giữa hai hệ thống nếu chưa có cơ chế bảo đảm tương ứng.
+For external systems, workflows are needed to record intent, track results, and reconcile. Do not claim atomicity between two systems without a corresponding guarantee mechanism.
 
-### 11.3. Ghi hình phiên chưa đủ cho mọi đường gọi
+### 11.3. Session recording is insufficient for all call paths
 
-Session recording có thể cung cấp ngữ cảnh cho thao tác tương tác. API, automation và job nền có thể không xuất hiện trong một phiên được ghi hình.
+Session recording can provide context for interactive operations. APIs, automation, and background jobs may not appear in a recorded session.
 
-Vì vậy, bằng chứng ở mức chức năng và thay đổi vẫn cần thiết. Một đoạn video cũng có thể không thể hiện rõ ID tài nguyên, policy áp dụng hay kết quả cuối cùng ở hệ thống đích.
+Therefore, function-level and change-level evidence remains necessary. A video clip also may not clearly reveal resource IDs, applied policies, or final outcomes on the target system.
 
-### 11.4. Tín hiệu cần điều tra
+### 11.4. Signals to investigate
 
-Một số tín hiệu hữu ích:
+Some useful signals:
 
-- Nhiều lần gọi chức năng ngoài phạm vi.
-- Tăng đột ngột số lượng đối tượng bị thay đổi.
-- Dùng phê duyệt hết hạn hoặc không khớp nội dung.
-- Thay đổi quyền ngay sau khi nhận JIT.
-- Thực thi qua đường gọi ít được dùng hoặc endpoint cũ.
-- Xuất dữ liệu vượt kích thước hay phạm vi dự kiến.
-- Có tác động tại hệ thống đích nhưng thiếu workflow tương ứng.
+- Multiple invocations of functions outside scope.
+- Sudden spike in the number of modified objects.
+- Use of expired approvals or content mismatches.
+- Permission changes immediately after receiving JIT.
+- Execution via rarely used call paths or legacy endpoints.
+- Data exports exceeding expected size or scope.
+- Impact on the target system lacking a corresponding workflow.
 
-Các tín hiệu cần được đánh giá theo bối cảnh; một bất thường không tự chứng minh hành vi xấu. Điều quan trọng là có đủ dữ liệu để xác minh và hành động.
+Signals must be evaluated in context; an anomaly does not by itself prove malicious behavior. What matters is having sufficient data to verify and act.
 
-## 12. Tình huống xuyên suốt: API gán role vượt tenant
+## 12. End-to-end scenario: cross-tenant role assignment API
 
-### Bối cảnh
+### Context
 
-Một ứng dụng quản trị có nút gán role. UI chỉ hiển thị các tài khoản trong tenant của người vận hành. Backend dùng một service account có khả năng cập nhật role trên nhiều tenant.
+An administrative application has a role-assignment button. The UI only displays accounts within the operator's tenant. The backend uses a service account capable of updating roles across multiple tenants.
 
-API kiểm tra người dùng có role “operator”, nhưng không xác minh tài khoản đích thuộc phạm vi họ quản lý.
+The API checks that the user has the "operator" role, but does not verify that the target account belongs to the scope they manage.
 
-### Vấn đề
+### Problem
 
-Người vận hành có thể gửi trực tiếp ID của một tài khoản thuộc tenant khác. Nếu backend làm theo, quyền kỹ thuật của nó đã bị dùng vượt thẩm quyền người gọi.
+The operator can directly send the ID of an account belonging to another tenant. If the backend obeys, its technical permissions have been used beyond the caller's authority.
 
-Ẩn tài khoản tenant khác trên giao diện không giải quyết được lỗi. Bật xác thực tăng cường cũng không thay thế kiểm tra phạm vi đối tượng.
+Hiding other tenants' accounts in the UI does not fix the flaw. Enabling enhanced authentication also does not replace object-scope checks.
 
-### Thiết kế điều chỉnh
+### Adjusted design
 
-1. Xác định actor từ ngữ cảnh xác thực đã được kiểm chứng.
-2. Nạp tài khoản và role đích từ nguồn dữ liệu có thẩm quyền.
-3. Kiểm tra actor được thực hiện loại hành động này.
-4. Kiểm tra tài khoản, role và tenant đều thuộc phạm vi được phép.
-5. Áp dụng quy tắc chặn tự tăng quyền hoặc gán role ngoài giới hạn.
-6. Kiểm tra phê duyệt khi policy yêu cầu, ràng buộc đúng nội dung.
-7. Xử lý thay đổi đồng thời bằng cơ chế nhất quán phù hợp.
-8. Thực hiện và lưu bằng chứng actor, executor, đích và kết quả.
-9. Bảo đảm API chạy lại và job nền áp dụng kiểm soát tương đương.
+1. Identify the actor from verified authentication context.
+2. Load the target account and role from authoritative data sources.
+3. Check that the actor is permitted to perform this type of action.
+4. Check that the account, role, and tenant all fall within permitted scope.
+5. Apply rules blocking self-elevation or out-of-bounds role grants.
+6. Check approvals when required by policy, bound to exact content.
+7. Handle concurrent changes with an appropriate consistency mechanism.
+8. Execute and store evidence of actor, executor, target, and outcome.
+9. Ensure replay APIs and background jobs apply equivalent controls.
 
-### Giảm quyền của backend
+### Reducing backend permissions
 
-Song song với kiểm tra ứng dụng, nên xem có thể thu hẹp quyền của service account thực thi theo tenant hoặc chức năng hay không.
+Alongside application checks, evaluate whether the executing service account's permissions can be narrowed by tenant or function.
 
-Nếu backend buộc phải giữ quyền rộng, cần quản lý rủi ro đó rõ ràng. Authorization ở ứng dụng trở thành một ranh giới quan trọng nhưng không phải lý do bỏ qua least privilege của tài khoản kỹ thuật.
+If the backend must retain broad permissions, manage that risk explicitly. Application authorization becomes a critical boundary, though not a reason to skip least privilege for technical accounts.
 
-## 13. Kiểm thử privileged function
+## 13. Testing privileged functions
 
-Kiểm thử cần đi qua API hoặc điểm thực thi thực tế, không chỉ kiểm tra nút có xuất hiện trên UI.
+Tests must go through the API or actual execution points, not just check whether a button appears in the UI.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Actor đúng quyền, đúng đích, đủ điều kiện | Thực hiện đúng thay đổi được phép |
-| Actor thiếu quyền chức năng | Từ chối, không có tác động |
-| Actor đúng chức năng nhưng đích ngoài tenant | Từ chối, không có tác động |
-| Payload xin role cao hơn phạm vi được duyệt | Từ chối |
-| Approval ID đúng nhưng payload đã đổi | Từ chối |
-| Phê duyệt hết hạn hoặc bị thu hồi | Từ chối theo policy |
-| Người yêu cầu tự duyệt khi bị cấm | Từ chối |
-| Trạng thái hoặc phiên bản đối tượng thay đổi | Dừng hoặc đánh giá lại theo thiết kế |
-| Gọi trực tiếp API bỏ qua UI | Vẫn chịu cùng kiểm soát |
-| Job chạy sau khi điều kiện bắt buộc hết hiệu lực | Xử lý theo policy thực thi đã xác định |
-| Gửi lại cùng yêu cầu | Không gây tác động lặp ngoài thiết kế |
-| Dùng lại khóa cũ với payload khác | Không thực thi như thể đã được duyệt |
-| Hệ thống policy hoặc audit bắt buộc không khả dụng | Không tự động mở quyền |
-| Timeout sau khi hệ thống đích có thể đã thay đổi | Có trạng thái và cơ chế đối soát |
+| Actor with proper permission, target, and conditions | Executes exact permitted change |
+| Actor lacking function permission | Denied, no impact |
+| Actor with function permission, target outside tenant | Denied, no impact |
+| Payload requests role higher than approved scope | Denied |
+| Valid approval ID but payload altered | Denied |
+| Approval expired or revoked | Denied per policy |
+| Requester self-approves when prohibited | Denied |
+| Object state or version changed | Stops or re-evaluates per design |
+| Direct API call bypassing UI | Still subject to same controls |
+| Job runs after required conditions expire | Handled per defined execution policy |
+| Resend same request | Does not cause unintended duplicate impact |
+| Reuse old key with different payload | Does not execute as if approved |
+| Required policy or audit system unavailable | Does not automatically open permission |
+| Timeout after target system may have changed | Has status and reconciliation mechanism |
 
-### 13.1. Kiểm tra tác động, không chỉ mã phản hồi
+### 13.1. Check impact, not just response codes
 
-Một phản hồi từ chối chưa đủ nếu thay đổi đã xảy ra trước khi lỗi được trả về. Cần xác minh trạng thái đích, job liên quan và bằng chứng.
+A denial response is insufficient if the change already occurred before the error was returned. Target state, related jobs, and evidence must be verified.
 
-Ngược lại, một phản hồi thành công chưa đủ nếu tác vụ chỉ mới được đưa vào queue. Phản hồi và trạng thái giao diện cần phân biệt tiếp nhận với hoàn tất.
+Conversely, a success response is insufficient if the task was only placed in a queue. Responses and UI states must distinguish acceptance from completion.
 
-### 13.2. Kiểm thử trong môi trường phù hợp
+### 13.2. Test in an appropriate environment
 
-Dùng tài khoản, tenant và dữ liệu mô phỏng để thử các ranh giới. Không chạy hành động phá hủy trên production chỉ nhằm chứng minh chức năng bị chặn.
+Use simulated accounts, tenants, and data to test boundaries. Do not run destructive actions in production merely to prove a function is blocked.
 
-Bằng chứng kiểm thử cần ghi đúng actor và ngữ cảnh. Nếu test dùng credential quản trị toàn hệ thống, kết quả không chứng minh quyền của người vận hành hạn chế.
+Test evidence must record the exact actor and context. If tests use system-wide administrative credentials, the results do not prove permissions of a restricted operator.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-### Chỉ kiểm tra đăng nhập
+### Checking only login
 
-Đăng nhập hợp lệ không trả lời người đó được làm gì trên đối tượng nào. Cần authorization cho chức năng và tài nguyên.
+Valid login does not answer what that person may do on which object. Authorization is required for functions and resources.
 
-### Chỉ kiểm tra role tổng quát
+### Checking only a general role
 
-Một role có thể quá rộng hoặc không thể hiện tenant, môi trường và loại thay đổi. Cần bổ sung ràng buộc phù hợp với chức năng.
+A role may be too broad or fail to express tenant, environment, and change type. Constraints matching the function must be added.
 
-### Tin vào tenant hoặc cờ admin từ request
+### Trusting tenant or admin flags from the request
 
-Đó là dữ liệu do người gọi kiểm soát. Máy chủ phải xác định thuộc tính thẩm quyền từ nguồn đáng tin cậy.
+That is caller-controlled data. The server must determine authority attributes from trusted sources.
 
-### Duyệt một ticket nhưng cho sửa yêu cầu sau đó
+### Approving a ticket yet allowing subsequent request edits
 
-Phê duyệt phải gắn với nội dung và phạm vi thực thi. Nếu thay đổi nội dung quan trọng, cần quy trình đánh giá lại.
+Approvals must bind to execution content and scope. If significant content changes, a re-evaluation process is required.
 
-### Kiểm tra ở API nhưng bỏ qua worker
+### Checking at the API while skipping workers
 
-Tác vụ nền vẫn là đường thực thi đặc quyền. Phải thiết kế rõ ngữ cảnh, thời hạn và điều kiện được kiểm tra tại lúc chạy.
+Background tasks remain privileged execution paths. Context, expiration, and conditions checked at runtime must be clearly designed.
 
-### Cho mọi thao tác chạy dưới một tài khoản toàn quyền
+### Running all operations under one all-privileged account
 
-Làm tăng tác động khi logic ứng dụng hoặc một đường gọi bị lỗi. Cần đánh giá tách danh tính thực thi và thu hẹp permission theo chức năng.
+Increases impact when application logic or a call path has a bug. Evaluate separating execution identities and narrowing permissions by function.
 
-### Ghi “thành công” khi chỉ mới gửi lệnh
+### Logging "success" when merely sending a command
 
-Cần phân biệt yêu cầu được tiếp nhận, lệnh được gửi và trạng thái đích đã được xác minh.
+Distinguish request acceptance, command dispatch, and verified target state.
 
-### Lưu toàn bộ request vào audit
+### Saving the entire request to audit
 
-Payload có thể chứa secret hoặc dữ liệu nhạy cảm. Chỉ ghi các trường cần thiết với cơ chế bảo vệ phù hợp.
+Payloads may contain secrets or sensitive data. Log only necessary fields with appropriate protection mechanisms.
 
-## 15. Bài tập thực hành
+## 15. Practical exercise
 
-Một ứng dụng hỗ trợ có ba chức năng:
+A support application has three functions:
 
-- Mở khóa một tài khoản thuộc phạm vi được giao.
-- Xuất danh sách tài khoản của một tenant.
-- Gán role vận hành cho người dùng khác.
+- Unlock an account within assigned scope.
+- Export the account list of a tenant.
+- Assign an operations role to another user.
 
-Backend dùng một service account có quyền trên nhiều tenant. UI ẩn các nút theo role; API hiện chỉ yêu cầu đăng nhập.
+The backend uses a service account with permissions across multiple tenants. The UI hides buttons by role; the API currently only requires login.
 
-Hãy thiết kế trên mô hình giả lập:
+Design on a simulated model:
 
-1. Lập danh mục ba chức năng với actor, action, resource và scope.
-2. Chỉ ra những kiểm tra bắt buộc phải thực hiện phía máy chủ.
-3. Xác định chức năng hoặc trường hợp nào cần phê duyệt theo policy giả định của bạn.
-4. Nêu cách ràng buộc phê duyệt với payload.
-5. Thiết kế dữ liệu audit để truy nguyên người yêu cầu và dịch vụ thực thi.
-6. Nêu cách xử lý export chạy nền khi quyền hoặc phạm vi thay đổi.
-7. Viết ba tình huống kiểm thử vượt tenant và thay payload.
-8. Xác định cách xử lý khi timeout khiến kết quả chưa rõ.
+1. Inventory the three functions with actor, action, resource, and scope.
+2. Indicate mandatory checks that must be performed server-side.
+3. Identify which functions or cases require approval under your assumed policy.
+4. State how to bind approvals to payloads.
+5. Design audit data to trace the requester and execution service.
+6. State how to handle background exports when permissions or scope change.
+7. Write three test cases for cross-tenant access and payload modification.
+8. Define how to handle timeouts that leave outcomes unclear.
 
-### Gợi ý đánh giá
+### Evaluation hints
 
-Một phương án tốt không chỉ thêm kiểm tra “isOperator”. Nó phải phân biệt loại chức năng, tài nguyên đích và phạm vi của actor.
+A good solution does not just add an "isOperator" check. It must distinguish function type, target resource, and actor scope.
 
-Với export, cần kiểm soát phạm vi dữ liệu, nơi nhận kết quả và quyền tải kết quả. Người không được xem dữ liệu không nên lấy được một file đã tạo chỉ bằng cách biết ID job.
+For export, control data scope, result destination, and download permissions. Someone not permitted to view data should not obtain a generated file merely by knowing the job ID.
 
-Với gán role, cần kiểm tra actor được cấp role nào, cho ai và có bị quy tắc phân tách nhiệm vụ giới hạn không.
+For role assignment, check which role the actor may grant, to whom, and whether separation-of-duties rules restrict it.
 
-Với tác vụ nền, mô tả rõ thẩm quyền được kiểm tra lúc yêu cầu và lúc thực thi. Với kết quả chưa rõ, có trạng thái đối soát thay vì tự động thực hiện lại không giới hạn.
+For background tasks, clearly describe authority checked at request time and execution time. For unclear outcomes, provide reconciliation states instead of unlimited automatic retries.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Vì sao ẩn nút quản trị không bảo vệ đủ một chức năng đặc quyền?**
+**1. Why does hiding an admin button not sufficiently protect a privileged function?**
 
-Vì người gọi có thể đi trực tiếp qua API hoặc đường khác. Quyết định phải được thực thi phía máy chủ tại điểm kiểm soát hành động.
+Because callers can go directly through APIs or other paths. Decisions must be enforced server-side at the action checkpoint.
 
-**2. Một người đã qua xác thực tăng cường có được gọi mọi chức năng đặc quyền không?**
+**2. Can someone who passed enhanced authentication invoke any privileged function?**
 
-Không. Vẫn phải kiểm tra quyền chức năng, phạm vi tài nguyên và các điều kiện liên quan.
+No. Function permissions, resource scope, and related conditions must still be checked.
 
-**3. Vì sao cần ghi cả actor và executor?**
+**3. Why must both actor and executor be recorded?**
 
-Actor giải thích ai yêu cầu; executor giải thích thành phần nào thực hiện hành động kỹ thuật. Giữ cả hai giúp truy nguyên mà không làm sai nguồn gốc.
+Actor explains who requested; executor explains which component performed the technical action. Keeping both enables traceability without misrepresenting origin.
 
-**4. Phê duyệt hợp lệ có thể được dùng cho payload khác không?**
+**4. Can a valid approval be used for a different payload?**
 
-Không được coi là hợp lệ cho nội dung khác nếu chưa có cơ chế chấp thuận tương ứng. Phê duyệt phải ràng buộc với hành động, đích và phạm vi được duyệt.
+It must not be treated as valid for other content without corresponding approval mechanisms. Approvals must bind to the approved action, target, and scope.
 
-**5. Kiểm tra quyền lúc enqueue đã đủ cho mọi job chưa?**
+**5. Is checking permissions at enqueue time sufficient for all jobs?**
 
-Chưa thể kết luận. Cần xác định những điều kiện phải còn đúng khi thực thi, cách ủy quyền và cách xử lý khi điều kiện thay đổi.
+Not conclusively. Conditions that must remain true at execution time, delegation methods, and handling when conditions change must be defined.
 
-**6. Vì sao timeout không luôn đồng nghĩa thao tác chưa xảy ra?**
+**6. Why does a timeout not always mean the operation did not occur?**
 
-Hệ thống đích có thể đã áp dụng thay đổi trước khi phản hồi bị mất. Cần đối soát hoặc cơ chế idempotency phù hợp.
+The target system may have applied the change before the response was lost. Reconciliation or appropriate idempotency mechanisms are needed.
 
-**7. Session recording có thay thế audit ở mức chức năng không?**
+**7. Does session recording replace function-level auditing?**
 
-Không. Các đường API và automation cần bằng chứng riêng; ghi hình cũng không luôn thể hiện policy, tài nguyên và kết quả cuối cùng.
+No. API paths and automation need separate evidence; recordings also do not always reveal policies, resources, and final outcomes.
 
-**8. Nếu backend có quyền rộng thì ứng dụng có thể bỏ kiểm tra người gọi không?**
+**8. If the backend has broad permissions, can the application skip checking the caller?**
 
-Không. Backend phải bảo đảm việc sử dụng quyền kỹ thuật nằm trong thẩm quyền của người yêu cầu và các ràng buộc của chức năng.
+No. The backend must ensure technical permissions are used within the requester's authority and function constraints.
 
-## 17. Điểm cần ghi nhớ
+## 17. Key takeaways
 
-Privileged function là một điểm sử dụng quyền cần được kiểm soát theo tác động, tài nguyên và phạm vi. Tên role, màn hình quản trị hay phiên đăng nhập chỉ cung cấp một phần ngữ cảnh.
+A privileged function is a point of privilege usage that must be controlled by impact, resource, and scope. Role names, admin screens, or login sessions provide only part of the context.
 
-Một thiết kế đáng tin cậy giữ được sự liên kết giữa người yêu cầu, quyết định cấp quyền, phê duyệt, thực thi và kết quả thực tế. Kiểm soát phải theo chức năng qua mọi đường gọi, bao gồm API, tác vụ nền, chạy lại và xử lý khẩn cấp.
+A reliable design preserves linkage among requester, authorization decision, approval, execution, and actual outcome. Controls must follow the function across every call path, including APIs, background tasks, retries, and emergency handling.

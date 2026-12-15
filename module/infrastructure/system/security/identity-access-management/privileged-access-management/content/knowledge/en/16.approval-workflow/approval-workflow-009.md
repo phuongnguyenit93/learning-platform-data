@@ -1,201 +1,201 @@
-# Reject và lý do
+# Reject and Reasons
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một approval workflow của Privileged Access Management (PAM), **Reject** là quyết định không chấp nhận một yêu cầu truy cập đặc quyền cụ thể. Quyết định này cần ngăn yêu cầu đó tiếp tục tạo quyền, đồng thời giải thích đủ để người xin hiểu việc cần làm tiếp theo và để tổ chức kiểm tra lại căn cứ.
+In a Privileged Access Management (PAM) approval workflow, **Reject** is the decision not to accept a specific privileged access request. This decision must stop that request from continuing to privilege issuance, while explaining enough for the requester to know what to do next and for the organization to audit the basis.
 
-Một nút Reject không có lý do dễ biến thành điểm nghẽn khó xử lý. Một lý do quá chi tiết lại có thể làm lộ thông tin nhạy cảm hoặc tạo thêm nơi chứa secret. Thiết kế tốt phải kiểm soát cả tác động của quyết định và cách lưu, hiển thị, sử dụng lý do.
+A Reject button without a reason easily becomes a frustrating bottleneck. An overly detailed reason, however, can leak sensitive data or create another place holding secrets. Good design controls both the decision's effect and how reasons are stored, shown, and used.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt từ chối với yêu cầu bổ sung thông tin, hết hạn, hủy yêu cầu và lỗi kỹ thuật.
-- Thiết kế reason code cùng lời giải thích có ích, có giới hạn dữ liệu.
-- Xác định ai được từ chối và quyết định áp dụng cho phiên bản yêu cầu nào.
-- Xử lý cạnh tranh giữa Reject, Approve, sửa yêu cầu và cấp quyền.
-- Tạo bằng chứng kiểm toán và quy trình gửi lại yêu cầu mà không tái sử dụng approval cũ.
+- Distinguish rejection from requesting more information, expiration, cancellation, and technical failure.
+- Design reason codes alongside helpful, data-minimized explanations.
+- Determine who may reject and which request revision the decision targets.
+- Handle concurrency across Reject, Approve, request edits, and provisioning.
+- Generate audit evidence and resubmission workflows without reusing old approvals.
 
-## 1. Từ chối điều gì trong PAM?
+## 1. What Is Being Rejected in PAM?
 
-Một yêu cầu PAM thường xác định người xin, tài sản, vai trò, thao tác, thời hạn và căn cứ nghiệp vụ. Reject phải gắn với đúng phạm vi đó, không chỉ với tên người dùng hoặc một mã ticket chung.
+A PAM request typically specifies requester, assets, role, actions, duration, and business basis. Reject must bind to that exact scope, not merely a username or generic ticket ID.
 
-Ví dụ, Lan xin quyền quản trị toàn bộ cụm staging trong hai giờ để khởi động lại một dịch vụ. Chủ tài sản từ chối vì phạm vi vượt nhu cầu. Quyết định hợp lý có thể là:
+For example, Lan requests administrative privileges across the entire staging cluster for two hours to restart one service. The asset owner rejects because scope exceeds need. A reasonable decision might be:
 
-> Yêu cầu này xin quyền quản trị toàn cụm, trong khi công việc mô tả chỉ cần kiểm tra và khởi động lại một dịch vụ. Hãy tạo yêu cầu mới với vai trò vận hành giới hạn trên dịch vụ được chỉ định và thời hạn phù hợp cửa sổ thay đổi.
+> This request asks for cluster-wide administrative privileges, whereas the described task only needs checking and restarting one service. Please submit a new request with the scoped operator role on the designated service and a duration matching the change window.
 
-Người duyệt đang từ chối **yêu cầu hiện tại**. Họ không khẳng định Lan không bao giờ được truy cập staging, cũng không tự cấp một vai trò thay thế bằng lời nhận xét.
+The approver is rejecting the **current request**. They are neither declaring Lan can never access staging nor granting an alternative role via comment text.
 
-Một quyết định từ chối có ba đầu ra cần nhất quán:
+A rejection decision has three outputs that must stay consistent:
 
-1. **Trạng thái xử lý:** yêu cầu không còn đủ điều kiện đi tiếp tới cấp quyền theo luồng đó.
-2. **Giải thích:** có mã lý do và thông tin phù hợp với đối tượng đọc.
-3. **Bằng chứng:** biết ai quyết định, theo thẩm quyền nào, với phiên bản yêu cầu và chính sách nào.
+1. **Processing state:** the request is no longer eligible to proceed to provisioning in that flow.
+2. **Explanation:** carries a reason code and details appropriate for the audience.
+3. **Evidence:** shows who decided, under what authority, and for which request version and policy.
 
-## 2. Reject không đồng nghĩa với mọi trường hợp không cấp quyền
+## 2. Reject Is Not Equivalent to Every Non-Grant Outcome
 
-| Kết quả | Bản chất | Hành động tiếp theo thường gặp |
+| Outcome | Nature | Typical next step |
 |---|---|---|
-| REJECTED | Một người có thẩm quyền ra quyết định không chấp thuận | Xem lý do; khắc phục và gửi yêu cầu mới nếu phù hợp |
-| POLICY_DENIED | Hệ thống xác định điều kiện hoặc chính sách không cho phép | Xử lý điều kiện nền hoặc đi theo quy trình ngoại lệ được phép |
-| NEEDS_INFORMATION | Chưa đủ dữ liệu để quyết định; chưa có quyền được cấp | Bổ sung thông tin theo quy tắc phiên bản |
-| EXPIRED | Yêu cầu hoặc thời hạn chờ đã hết | Gửi yêu cầu cho cửa sổ mới và đánh giá lại |
-| CANCELLED | Người có quyền hủy yêu cầu không muốn tiếp tục | Kết thúc yêu cầu; không coi là một lần bị từ chối |
-| TECHNICAL_FAILURE | Có lỗi khi đánh giá, lưu quyết định hoặc tích hợp hệ thống | Sửa lỗi, kiểm tra trạng thái thực tế và thử lại có kiểm soát |
+| REJECTED | An authorized party decided not to accept | Review reason; remediate and submit new request if appropriate |
+| POLICY_DENIED | System determined conditions or policy disallow it | Address baseline condition or follow permitted exception flow |
+| NEEDS_INFORMATION | Insufficient data to decide; no privilege granted | Supplement info per versioning rules |
+| EXPIRED | Request or wait window timed out | Submit request for a new window and re-evaluate |
+| CANCELLED | Authorized party cancelled and does not wish to proceed | End request; do not treat as a rejection |
+| TECHNICAL_FAILURE | Error occurred evaluating, saving decision, or integrating | Fix error, check real state, and retry safely |
 
-Tên trạng thái tùy sản phẩm; sự phân biệt về ý nghĩa mới là điều cần giữ.
+State names vary by product; semantic distinctions are what must be preserved.
 
-Một API kiểm tra ticket bị timeout không chứng minh ticket không hợp lệ. Không ghi “bị từ chối do ticket sai” khi hệ thống chỉ biết “chưa xác minh được ticket”.
+A ticket-lookup API timeout does not prove the ticket is invalid. Never record "rejected due to invalid ticket" when the system only knows "ticket could not be verified".
 
-Nếu chính sách yêu cầu không được cấp quyền khi thiếu bằng chứng bắt buộc, hệ thống vẫn có thể giữ hoặc chặn yêu cầu. Lý do phải mô tả đúng dữ kiện: không thể xác minh điều kiện, thay vì bịa ra kết luận về người xin.
+If policy blocks provisioning when mandatory evidence is missing, the system can still hold or block the request. Reasons must state the actual fact—unable to verify condition—rather than fabricating conclusions about the requester.
 
-### Khi nên yêu cầu bổ sung thay vì từ chối
+### When to Request Clarification Instead of Rejecting
 
-Nếu thông tin mô tả thiếu một dữ kiện có thể bổ sung mà không đổi bản chất phạm vi, trạng thái cần bổ sung có thể phù hợp hơn Reject. Tuy nhiên:
+If missing information can be supplied without changing privilege scope, a needs-information state may fit better than Reject. However:
 
-- Không cấp quyền trong lúc chờ bổ sung.
-- Định nghĩa rõ trường nào có thể bổ sung và trường nào làm thay đổi phạm vi quyền.
-- Không để người dùng sửa tài sản, vai trò hoặc thời hạn mà vẫn giữ approval cho phiên bản cũ.
-- Có hạn chờ để yêu cầu không nằm vô thời hạn.
+- Grant no privileges while waiting.
+- Define clearly which fields can be supplemented and which alter privilege scope.
+- Never let users edit assets, roles, or durations while keeping an old version's approval.
+- Enforce a wait deadline so requests do not linger indefinitely.
 
-Nếu hệ thống không hỗ trợ trạng thái bổ sung, có thể từ chối yêu cầu hiện tại và hướng dẫn gửi lại. Phải nói rõ cách làm này để người dùng không hiểu nhầm là bị cấm truy cập vĩnh viễn.
+If the system lacks a clarification state, rejecting the current request with guidance to resubmit works—provided messaging makes clear it is not a permanent ban.
 
-## 3. Các nhóm lý do từ chối hữu ích
+## 3. Useful Rejection Reason Categories
 
-Một taxonomy lý do nên đủ ổn định để báo cáo, nhưng không quá chi tiết đến mức người duyệt chọn ngẫu nhiên. Tách **reason code** dùng cho máy và **lời giải thích** dùng cho người.
+A reason taxonomy should be stable enough for reporting without being so granular that approvers pick randomly. Separate machine-oriented **reason codes** from human-oriented **explanations**.
 
-| Reason code minh họa | Tình huống | Hướng xử lý có thể cung cấp |
+| Illustrative reason code | Scenario | Guidance that can be provided |
 |---|---|---|
-| SCOPE_EXCEEDS_TASK | Vai trò hoặc số tài sản vượt nhu cầu công việc | Thu hẹp vai trò, hành động và tập đích |
-| BUSINESS_CONTEXT_INSUFFICIENT | Chưa có căn cứ nghiệp vụ đủ để chấp thuận | Bổ sung thông tin công việc qua quy trình phù hợp |
-| CHANGE_WINDOW_MISMATCH | Thời gian xin không phù hợp cửa sổ thay đổi đã xác minh | Chọn đúng cửa sổ hoặc cập nhật phê chuẩn nghiệp vụ |
-| REQUESTER_NOT_ELIGIBLE | Người xin không thuộc đối tượng được phép yêu cầu quyền này | Liên hệ đầu mối quản lý quyền, không tự thêm nhóm |
-| SEGREGATION_OF_DUTIES_CONFLICT | Có xung đột nhiệm vụ theo chính sách | Chọn người thực hiện hoặc luồng được phép khác |
-| DUPLICATE_REQUEST | Đã có yêu cầu tương đương đang được xử lý | Theo dõi yêu cầu hiện hữu nếu được quyền xem |
-| SECURITY_REVIEW_REQUIRED | Cần chuyển sang quy trình xem xét bảo mật | Dùng kênh hỗ trợ được chỉ định |
-| OTHER | Trường hợp chưa có mã phù hợp | Bắt buộc mô tả đủ căn cứ, có kiểm soát dữ liệu |
+| SCOPE_EXCEEDS_TASK | Role or asset count exceeds task need | Narrow role, actions, and target set |
+| BUSINESS_CONTEXT_INSUFFICIENT | Insufficient business basis to approve | Supply work details via proper process |
+| CHANGE_WINDOW_MISMATCH | Requested time does not match verified change window | Pick matching window or update business approval |
+| REQUESTER_NOT_ELIGIBLE | Requester is ineligible to request this privilege | Contact access-management lead; do not self-add groups |
+| SEGREGATION_OF_DUTIES_CONFLICT | Policy separation-of-duties conflict exists | Choose another operator or permitted flow |
+| DUPLICATE_REQUEST | Equivalent request already in progress | Track existing request if authorized to view |
+| SECURITY_REVIEW_REQUIRED | Needs routing to security review workflow | Use designated support channel |
+| OTHER | Uncategorized case | Require sufficient explanation with data controls |
 
-Các mã trên là ví dụ thiết kế, không phải danh sách bắt buộc của một nền tảng.
+These codes are design examples, not a mandatory list for any platform.
 
-### Giữ ý nghĩa mã lý do
+### Preserve Reason Code Integrity
 
-Không dùng một mã như `SECURITY_REVIEW_REQUIRED` chỉ vì người duyệt không muốn dành thời gian đọc. Mã lý do phải phản ánh căn cứ thực tế.
+Do not pick a code like `SECURITY_REVIEW_REQUIRED` simply because an approver did not want to read the request. Reason codes must reflect real grounds.
 
-Không chọn `DUPLICATE_REQUEST` nếu hai yêu cầu khác tài sản hoặc thời hạn. Người xin cũng không nên được tự xem mọi yêu cầu của người khác chỉ để kiểm tra trùng.
+Do not pick `DUPLICATE_REQUEST` when two requests differ in assets or windows. Requesters also must not browse everyone else's requests just to check for duplicates.
 
-Mã `OTHER` cần được theo dõi. Nếu một loại lý do lặp lại nhiều, có thể bổ sung taxonomy qua quản trị chính sách thay vì để dữ liệu phân tích phụ thuộc hoàn toàn vào văn bản tự do.
+Monitor `OTHER` usage. If a reason recurs frequently, expand the taxonomy through policy governance rather than letting analytics rely solely on free text.
 
-### Một yêu cầu có nhiều vấn đề
+### One Request with Multiple Issues
 
-Có thể lưu một mã chính và các mã phụ, hoặc một tập lý do theo schema của hệ thống. Cần phân biệt:
+Store one primary code plus secondary codes, or an array of reasons per system schema. Distinguish:
 
-- Vấn đề đã được xác minh.
-- Điểm chưa có đủ dữ liệu.
-- Gợi ý khắc phục không phải điều kiện chắc chắn để lần sau được duyệt.
+- Verified issues.
+- Items lacking sufficient data.
+- Remediation tips that do not guarantee future approval.
 
-Không hứa “sửa đúng một trường này sẽ được cấp quyền” khi những điều kiện khác vẫn phải được đánh giá lại.
+Never promise "fix just this one field and access will be granted" when remaining conditions still require re-evaluation.
 
-## 4. Viết lý do rõ ràng, có thể xử lý
+## 4. Writing Clear, Actionable Reasons
 
-Một lời giải thích tốt thường có ba phần:
+A good explanation typically has three parts:
 
-1. **Quan sát:** thuộc tính nào của yêu cầu không phù hợp.
-2. **Căn cứ:** yêu cầu hoặc chính sách nào liên quan, ở mức được phép công bố.
-3. **Bước tiếp theo:** người xin cần làm gì hoặc liên hệ đâu.
+1. **Observation:** which request attribute does not fit.
+2. **Basis:** which requirement or policy applies, at a disclosable level.
+3. **Next step:** what the requester should do or whom to contact.
 
-### Ví dụ so sánh
+### Comparison Examples
 
-| Lời giải thích yếu | Lời giải thích có ích hơn |
+| Weak explanation | More useful explanation |
 |---|---|
-| “Không được.” | “Vai trò được xin cho phép quản trị cả cụm, vượt phạm vi restart một dịch vụ được mô tả. Hãy gửi yêu cầu với vai trò vận hành giới hạn.” |
-| “Sai giờ.” | “Khoảng truy cập được xin không nằm trong cửa sổ thay đổi đã được xác minh. Hãy chọn cửa sổ phù hợp hoặc cập nhật phê chuẩn công việc trước khi gửi lại.” |
-| “Thiếu ticket.” | “Chưa có tham chiếu công việc có thể xác minh cho yêu cầu này. Hãy bổ sung qua biểu mẫu được chỉ định; không dán dữ liệu nhạy cảm vào phần lý do.” |
-| “Bạn không đáng tin.” | “Danh tính hiện chưa đáp ứng điều kiện yêu cầu loại quyền này. Liên hệ đầu mối quản lý quyền để kiểm tra điều kiện.” |
+| "No." | "Requested role grants cluster-wide admin, exceeding the described single-service restart task. Submit a request with the scoped operator role." |
+| "Wrong time." | "Requested access falls outside the verified change window. Select an aligned window or update work approval before resubmitting." |
+| "Missing ticket." | "No verifiable work reference was provided for this request. Add one via the designated field; do not paste sensitive data into the reason box." |
+| "You aren't trusted." | "Your identity does not currently meet eligibility criteria for this privilege type. Contact the access-management lead to check eligibility." |
 
-Ngôn ngữ nên tập trung vào yêu cầu và điều kiện kiểm soát. Không suy đoán động cơ, nhận xét cá nhân hoặc ghi kết luận điều tra chưa được xác minh.
+Language should focus on the request and control criteria. Avoid speculating on motives, making personal remarks, or recording unverified investigative conclusions.
 
-### Đủ cụ thể nhưng không làm lộ điều nhạy cảm
+### Specific Enough Without Exposing Sensitive Details
 
-Một lời giải thích công khai không nên tiết lộ:
+Public-facing explanations must avoid revealing:
 
-- Credential, token, cookie hoặc đường dẫn chứa secret.
-- Danh sách tài sản mà người xin không được biết.
-- Thông tin cá nhân không cần thiết của người khác.
-- Chi tiết phát hiện gian lận, chỉ dấu điều tra hoặc ngưỡng bảo mật có thể hỗ trợ né tránh.
-- Toàn bộ nội dung incident hoặc ticket có dữ liệu nhạy cảm.
+- Credentials, tokens, cookies, or URLs carrying secrets.
+- Asset lists the requester is unauthorized to know.
+- Unnecessary personal data of other individuals.
+- Fraud-detection internals, investigation indicators, or thresholds enabling evasion.
+- Full contents of incidents or tickets holding sensitive data.
 
-Với tình huống cần điều tra, người xin có thể nhận thông báo “Yêu cầu cần được xem xét qua kênh hỗ trợ bảo mật”, còn căn cứ chi tiết chỉ nằm trong hồ sơ nội bộ được phân quyền.
+For cases under investigation, the requester may see "Request requires review via the security support channel", while detailed grounds stay inside access-controlled internal records.
 
-Thông báo thiếu chi tiết vì lý do bảo mật vẫn cần một kênh xử lý rõ ràng. Không để người dùng đoán phải gửi lại bao nhiêu lần hoặc liên hệ ngẫu nhiên với nhiều approver.
+Messages omitting detail for security reasons still require a clear resolution channel. Do not leave users guessing how many times to resubmit or pinging random approvers.
 
-## 5. Tách thông báo cho người xin và ghi chú hạn chế
+## 5. Separating Requester Messages from Restricted Notes
 
-Một mô hình có thể lưu các trường sau:
+A model might store:
 
 ```yaml
-# Mô hình dữ liệu minh họa.
+# Illustrative data model.
 decision: REJECT
 reason_code: SCOPE_EXCEEDS_TASK
 requester_message: >
-  Vai trò được xin vượt phạm vi công việc mô tả.
-  Hãy gửi yêu cầu mới với vai trò vận hành giới hạn.
+  Requested role exceeds the described task scope.
+  Please submit a new request with a scoped operator role.
 restricted_note_ref: review-note-example-21
 policy_reference: pam-scope-example-v4
 ```
 
-`requester_message` chỉ chứa nội dung được phép hiển thị cho người xin. `restricted_note_ref` trỏ tới ghi chú nội bộ nếu thật sự cần; không phải mọi lần từ chối đều phải có ghi chú bí mật.
+`requester_message` holds only content cleared for the requester. `restricted_note_ref` points to an internal note when truly needed; not every rejection requires a secret note.
 
-Việc tách hai trường chỉ có ý nghĩa nếu API, giao diện, chức năng export, email và hệ thống tìm kiếm cùng thực thi phân quyền. Ẩn một ô trên màn hình nhưng trả nguyên ghi chú nội bộ trong JSON vẫn là lộ dữ liệu.
+Separating these fields only works if APIs, UI, exports, emails, and search all enforce authorization. Hiding an input box on screen while returning internal notes in JSON still leaks data.
 
-Người có quyền xem quyết định cũng không mặc nhiên có quyền xem mọi hồ sơ điều tra liên quan. Cần kiểm tra quyền trên từng tài nguyên được tham chiếu.
+Permission to view decisions does not imply permission to read all linked investigation files. Enforce access controls per referenced object.
 
-### Văn bản lý do là dữ liệu không đáng tin
+### Treat Reason Text as Untrusted Input
 
-Người duyệt hợp lệ vẫn có thể nhập nhầm nội dung nguy hiểm hoặc tài khoản của họ có thể bị lạm dụng. Với văn bản tự do, cần:
+Authorized approvers can still accidentally enter dangerous content or have their accounts abused. For free text:
 
-- Giới hạn độ dài và kiểm tra định dạng.
-- Hiển thị như văn bản được escape; chỉ hỗ trợ markup nếu có xử lý an toàn.
-- Không cho nội dung tạo thêm dòng log hoặc giả cấu trúc sự kiện.
-- Không chạy lệnh, gọi URL hoặc thực thi template dựa trên lý do.
-- Tránh tự động mở rộng link preview khiến dịch vụ truy cập URL tùy ý.
-- Có cách xử lý dữ liệu nhạy cảm bị dán nhầm theo quy trình quản trị dữ liệu.
+- Enforce length limits and format validation.
+- Render as escaped text; support markup only with safe sanitization.
+- Prevent newline injection creating fake log lines or structured events.
+- Never execute commands, fetch URLs, or evaluate templates from reason text.
+- Avoid auto-expanding link previews causing the service to hit arbitrary URLs.
+- Maintain data-governance procedures for handling accidentally pasted sensitive data.
 
-Không cần cho phép tải file chứa bằng chứng ở mọi màn hình Reject. Nếu có tài liệu đính kèm, dùng kho có kiểm soát truy cập, quét theo khả năng của hệ thống và quản lý vòng đời thay vì nhét vào log.
+Do not allow file uploads on every Reject screen unnecessarily. If attachments exist, store them in access-controlled repositories, scan as supported, and manage lifecycles rather than dumping them into logs.
 
-## 6. Ai được Reject, và được Reject lúc nào?
+## 6. Who May Reject, and When?
 
-Thẩm quyền từ chối phải được kiểm tra phía máy chủ cho **yêu cầu cụ thể**. Việc một người là approver cho staging không cho họ quyền sửa trạng thái mọi yêu cầu production.
+Rejection authority must be checked server-side for the **specific request**. Being an approver for staging grants no authority to alter states on production requests.
 
-Các kiểm tra thường gồm:
+Typical checks include:
 
-- Danh tính người ra quyết định còn hoạt động.
-- Có thẩm quyền với tài sản, loại quyền và bước duyệt hiện tại.
-- Không vi phạm quy tắc độc lập hoặc xung đột nhiệm vụ cần áp dụng.
-- Ủy quyền còn hiệu lực và đúng phạm vi, nếu sử dụng.
-- Yêu cầu còn ở trạng thái nhận quyết định.
-- Phiên bản đang được duyệt trùng với phiên bản hiện hành.
+- Decision maker's identity is active.
+- Holds authority for the assets, privilege type, and current approval step.
+- Violates no applicable independence or separation-of-duties rules.
+- Delegation is active and in-scope, if used.
+- Request is currently in a state accepting decisions.
+- Version being acted on matches current version.
 
-Nếu người dùng không có thẩm quyền, hệ thống từ chối thao tác ghi quyết định. Không tạo một quyết định Reject có hiệu lực rồi mới kiểm tra quyền sau.
+If the caller lacks authority, reject the API action itself. Never record a valid Reject decision and check permissions afterward.
 
-### Phân biệt từ chối yêu cầu và từ chối thao tác API
+### Distinguish Rejecting a Request from Rejecting an API Call
 
-Một HTTP 403 khi người không có quyền bấm Reject là kết quả kiểm soát quyền của API. Nó không có nghĩa yêu cầu PAM của người xin đã bị Reject.
+An HTTP 403 when an unauthorized user clicks Reject is an API access-control denial. It does not mean the requester's PAM request became `REJECTED`.
 
-Tương tự, HTTP 409 do phiên bản cũ nghĩa là quyết định chưa được chấp nhận trên phiên bản hiện tại. Giao diện cần nói rõ kết quả thay vì hiển thị thành công vì người dùng đã bấm nút.
+Similarly, an HTTP 409 due to a stale version means the decision was not accepted against the current version. UI must report accurately rather than showing success just because a button was clicked.
 
-### Tác động trong luồng nhiều người duyệt
+### Impact in Multi-Approver Workflows
 
-Chính sách phải xác định rõ một Reject có kết thúc toàn bộ yêu cầu không. Ví dụ, một luồng có thể yêu cầu đồng thuận của hai bên và chỉ cần một quyết định từ chối hợp lệ để kết thúc.
+Policy must define whether one Reject terminates the entire request. For instance, a flow may require two-party consensus where a single valid rejection ends the request.
 
-Không mặc định hai Approve sẽ “thắng” một Reject bằng cách đếm đa số. Nếu tổ chức có cơ chế xem xét lại hoặc chuyển cấp, cơ chế đó phải được mô hình hóa riêng với thẩm quyền và bằng chứng tương ứng.
+Never assume two Approves "outvote" one Reject via majority count. If an organization has a reconsideration or escalation process, model it explicitly with corresponding authority and evidence.
 
-Màn hình cần cho biết người duyệt đang kết thúc yêu cầu hay chỉ từ chối phần trách nhiệm của mình. Trạng thái mơ hồ dễ khiến các bên hiểu khác nhau về khả năng cấp quyền.
+UI should clarify whether the approver is ending the request or only declining their responsibility. Ambiguous states cause parties to disagree on whether provisioning can happen.
 
-## 7. Ràng buộc quyết định với đúng phiên bản
+## 7. Binding Decisions to the Exact Version
 
-Giả sử yêu cầu `req-example-307` ở phiên bản 2 xin vai trò quản trị toàn cụm. Lan sửa thành phiên bản 3, chỉ xin vai trò restart dịch vụ. Một approver vẫn mở màn hình phiên bản 2 rồi bấm Reject.
+Suppose request `req-example-307` at version 2 asks for cluster-wide admin. Lan edits it to version 3, asking only for service restart. An approver still viewing version 2 clicks Reject.
 
-Máy chủ không nên áp quyết định đó lên phiên bản 3 mà không kiểm tra. Người duyệt phải được xem lại phạm vi đang thực sự được quyết định.
+The server must not blindly apply that decision to version 3. The approver should review the scope actually awaiting decision.
 
-Dữ liệu gửi lên có thể gồm:
+Submitted payloads might include:
 
 ```json
 {
@@ -203,132 +203,132 @@ Dữ liệu gửi lên có thể gồm:
   "expected_request_version": 2,
   "decision": "REJECT",
   "reason_code": "SCOPE_EXCEEDS_TASK",
-  "requester_message": "Vai trò xin vượt phạm vi công việc được mô tả.",
+  "requester_message": "Requested role exceeds the described task scope.",
   "idempotency_key": "decision-example-f80c"
 }
 ```
 
-Đây là payload minh họa. Danh tính approver, thẩm quyền, thời gian quyết định và trạng thái yêu cầu phải được máy chủ xác định; không tin các giá trị tương đương do trình duyệt tự khai.
+This is an illustrative payload. Approver identity, authority, decision timestamp, and request state must be determined server-side; never trust client-supplied equivalents.
 
-Nếu phiên bản không còn khớp, API trả kết quả xung đột và yêu cầu tải lại. Không được âm thầm đổi `expected_request_version` để làm quyết định cũ thành hợp lệ.
+If the version no longer matches, the API returns a conflict and prompts a reload. Never silently rewrite `expected_request_version` to make a stale decision succeed.
 
-### Không xóa lịch sử khi người dùng gửi lại
+### Do Not Erase History on Resubmission
 
-Một yêu cầu mới có thể tham chiếu yêu cầu bị từ chối để người duyệt hiểu phần đã khắc phục. Tuy nhiên:
+A new request may reference a rejected one so reviewers understand what changed. However:
 
-- Quyết định cũ vẫn gắn với phạm vi cũ.
-- Yêu cầu mới phải được đánh giá điều kiện và phê duyệt lại.
-- Approval đã có trước Reject không được sao chép sang phạm vi mới như một quyền còn hiệu lực.
-- Tham chiếu không được làm lộ yêu cầu cũ cho người không có quyền xem.
+- Old decisions remain bound to old scope.
+- New requests must undergo condition evaluation and re-approval.
+- Prior approvals before a rejection must not copy over to the new scope as valid authority.
+- References must not expose prior requests to unauthorized viewers.
 
-Nếu nền tảng hỗ trợ mở lại cùng một request, cần tạo một phiên bản hoặc vòng xét duyệt mới với lịch sử rõ ràng. Không ghi đè `REJECTED` thành `APPROVED` rồi xóa dấu vết về lý do cũ.
+If the platform supports reopening the same request, create a new version or review round with explicit history. Never overwrite `REJECTED` with `APPROVED` and delete traces of the old reasoning.
 
-## 8. Trạng thái và cạnh tranh giữa các quyết định
+## 8. States and Concurrency Between Decisions
 
-Một mô hình minh họa cho quyết định thủ công có thể là:
+An illustrative manual-decision state model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_APPROVAL
-    PENDING_APPROVAL --> REJECTED: Reject hợp lệ
-    PENDING_APPROVAL --> APPROVED: Đủ quyết định hợp lệ
-    PENDING_APPROVAL --> NEEDS_INFORMATION: Cần bổ sung
-    PENDING_APPROVAL --> EXPIRED: Hết hạn
-    PENDING_APPROVAL --> CANCELLED: Hủy hợp lệ
-    NEEDS_INFORMATION --> PENDING_APPROVAL: Phiên bản đã cập nhật
-    APPROVED --> PROVISIONING: Kiểm tra lại trước cấp
-    PROVISIONING --> ACTIVE: Cấp quyền thành công
-    ACTIVE --> REVOKING: Thu hồi
-    REVOKING --> CLOSED: Xác nhận hoàn tất
+    PENDING_APPROVAL --> REJECTED: Valid Reject
+    PENDING_APPROVAL --> APPROVED: Sufficient valid decisions
+    PENDING_APPROVAL --> NEEDS_INFORMATION: Needs clarification
+    PENDING_APPROVAL --> EXPIRED: Expired
+    PENDING_APPROVAL --> CANCELLED: Valid cancel
+    NEEDS_INFORMATION --> PENDING_APPROVAL: Updated revision
+    APPROVED --> PROVISIONING: Re-verify before grant
+    PROVISIONING --> ACTIVE: Provisioning succeeded
+    ACTIVE --> REVOKING: Revoke
+    REVOKING --> CLOSED: Completion confirmed
     REJECTED --> [*]
 ```
 
-Trong mô hình này, `REJECTED` là trạng thái kết thúc của vòng xét duyệt hiện tại. Nếu công việc tiếp tục, người xin tạo yêu cầu hoặc vòng xét duyệt mới theo quy trình.
+In this model, `REJECTED` terminates the current review round. If work continues, the requester creates a new request or review round per workflow.
 
-### Approve và Reject đến gần như đồng thời
+### Approve and Reject Arriving Almost Simultaneously
 
-Không dùng thời gian do trình duyệt gửi để quyết định ai “bấm trước”. Cần một cơ chế xử lý nhất quán phía máy chủ, chẳng hạn giao dịch với kiểm tra trạng thái và phiên bản.
+Never use browser timestamps to decide who "clicked first". Server-side consistency is required, such as database transactions checking state and version.
 
-Nếu Reject hợp lệ đã được ghi nhận và yêu cầu chuyển sang `REJECTED`, một Approve đến sau không được làm yêu cầu sống lại. Ngược lại, nếu yêu cầu đã chuyển sang trạng thái không còn nhận quyết định, endpoint Reject phải báo xung đột hoặc trạng thái hiện tại; không báo đã từ chối thành công khi tác động đó không xảy ra.
+If a valid Reject is recorded and transitions to `REJECTED`, a subsequent Approve must never resurrect the request. Conversely, if the request already left a decision-accepting state, the Reject endpoint must report conflict or current state—never pretend rejection succeeded when it had no effect.
 
-Nếu cần cho phép rút phê duyệt sau khi `APPROVED`, hãy thiết kế hành động **withdraw/revoke approval** riêng. Với quyền đã cấp, cần luồng thu hồi; không cố biểu diễn mọi việc bằng một nút Reject.
+If withdrawing an approval after `APPROVED` is needed, design a separate **withdraw/revoke approval** action. For already-provisioned access, use a revocation flow rather than overloading a Reject button for everything.
 
-### Ghi quyết định và trạng thái phải nhất quán
+### Decision Recording and State Transitions Must Be Consistent
 
-Một lỗi nguy hiểm là lưu dòng “Rejected by B” nhưng vẫn để yêu cầu đủ điều kiện cấp quyền. Cần bảo đảm việc ghi quyết định và chuyển trạng thái liên quan có tính nhất quán trong kho dữ liệu có thẩm quyền.
+A dangerous bug is saving "Rejected by B" while leaving the request eligible for provisioning. Ensure decision persistence and state transitions are consistent in the authoritative data store.
 
-Nếu phát sự kiện hoặc thông báo qua hệ thống khác, có thể dùng cơ chế gửi tin bền vững cùng thay đổi trạng thái. Không dựa vào một email đã gửi để chứng minh trạng thái dữ liệu đã được cập nhật.
+If emitting events or notifications to external systems, use durable messaging tied to the state change (such as an outbox pattern). Never rely on a sent email as proof that state updated.
 
-### Retry không được tạo quyết định khác
+### Retries Must Not Create Divergent Decisions
 
-Khóa idempotency có thể giúp xử lý người dùng bấm lại sau khi mất mạng. Cùng khóa và cùng nội dung phải trả về kết quả đã ghi; cùng khóa nhưng nội dung khác cần bị phát hiện là xung đột.
+Idempotency keys handle users clicking again after network drops. Same key with same payload returns the recorded result; same key with different payload must trigger conflict detection.
 
-Idempotency không thay thế kiểm tra quyền hoặc phiên bản. Một khóa mới cũng không cho phép ghi quyết định trên yêu cầu đã kết thúc.
+Idempotency does not replace authorization or version checks. A fresh key likewise cannot record a decision on an already-terminated request.
 
-## 9. Reject có ngăn quyền thật sự được cấp không?
+## 9. Does Reject Truly Prevent Provisioning?
 
-Một hệ thống an toàn phải kiểm tra trạng thái có thẩm quyền ở đường cấp quyền. Chỉ vô hiệu nút trên giao diện hoặc xóa mục khỏi hàng đợi không đủ.
+A secure system checks authoritative state along the provisioning path. Disabling a UI button or clearing a queue item is insufficient.
 
-### Trước khi cấp
+### Before Provisioning
 
-Credential broker hoặc bộ cấp IAM cần xác nhận yêu cầu còn hợp lệ, đủ phê chuẩn, đúng phiên bản, trong thời hạn và chưa bị hủy hoặc thu hồi phê chuẩn theo mô hình. Sau Reject, không phát credential hoặc tạo grant dựa trên bản cache approval đã cũ.
+Credential brokers or IAM provisioners must verify the request remains valid, sufficiently approved, at the right version, within timeframe, and neither cancelled nor withdrawn per model. After Reject, never issue credentials or create grants from stale approval caches.
 
-Khoảng cách giữa kiểm tra và thao tác với hệ thống đích cũng phải được xử lý. Không có một giao dịch cơ sở dữ liệu cục bộ nào tự động bao trùm mọi thay đổi IAM trên một hệ thống độc lập.
+The gap between checking and acting on targets must also be addressed. No local workflow database transaction automatically wraps IAM updates on independent target systems.
 
-Thiết kế thực tế cần phối hợp trạng thái, kiểm tra trước khi thực thi, tương quan tác vụ cấp quyền và đối soát. Nếu có quyền đã được tạo trong một cuộc đua hoặc lỗi tích hợp, phải phát hiện và thu hồi, thay vì chỉ sửa trạng thái giao diện.
+Practical designs coordinate state, pre-execution checks, correlated provisioning jobs, and reconciliation. If access was created during a race or integration glitch, detect and revoke it rather than just patching UI status.
 
-### Khi quyền đã tồn tại
+### When Privileges Already Exist
 
-Reject thường dành cho một yêu cầu chưa được cấp quyền. Nếu phát hiện vấn đề sau khi quyền đã có hiệu lực, cần hành động thu hồi phù hợp:
+Reject normally applies before provisioning. If an issue surfaces after access is active, execute appropriate revocation:
 
-1. Ngừng khả năng mở phiên hoặc nhận credential mới từ grant liên quan.
-2. Đóng hoặc vô hiệu các phiên theo chính sách và khả năng tích hợp.
-3. Gỡ quyền JIT và vô hiệu token hoặc phiên đích nếu hỗ trợ.
-4. Kiểm chứng kết quả tại đích.
-5. Ghi phần còn tồn đọng và cảnh báo nếu chưa hoàn tất.
+1. Block opening new sessions or retrieving new credentials from the related grant.
+2. Close or invalidate sessions per policy and integration capability.
+3. Remove JIT privileges and revoke target tokens or sessions where supported.
+4. Verify outcomes at the target.
+5. Record remaining cleanup and alert if incomplete.
 
-Đổi mật khẩu không luôn làm mọi token hoặc cookie đã phát hành mất hiệu lực. Đóng phiên PAM cũng không chứng minh quyền ở đích đã được gỡ.
+Rotating a password does not always invalidate issued tokens or cookies. Closing a PAM session likewise does not prove target permissions were removed.
 
-### Không thu hồi nhầm quyền độc lập
+### Do Not Accidentally Revoke Unrelated Privileges
 
-Lan có thể có một grant chỉ đọc hợp lệ từ yêu cầu khác, trong khi yêu cầu mới xin quản trị bị từ chối. Từ chối yêu cầu mới không mặc nhiên là lý do thu hồi mọi quyền của Lan.
+Lan may hold a valid read-only grant from another request while a new admin request is rejected. Rejecting the new request is not automatically grounds to revoke all of Lan's access.
 
-Nếu có căn cứ tài khoản bị chiếm quyền, quy trình ứng phó sự cố có thể yêu cầu phạm vi thu hồi lớn hơn. Hành động đó cần căn cứ và liên kết sự cố riêng, không suy ra chỉ từ một Reject vì sai cửa sổ bảo trì.
+If account compromise is suspected, incident response may require broader revocation. That action needs its own basis and incident linkage, not inference from a Reject caused by a wrong maintenance window.
 
-## 10. Thông báo, gửi lại và xem xét lại
+## 10. Notifications, Resubmission, and Reconsideration
 
-### Thông báo tối thiểu cần gì?
+### Minimum Notification Content
 
-Người xin nên biết mã yêu cầu, kết quả, thời điểm, lý do được phép hiển thị và bước tiếp theo. Không gửi secret, ghi chú nội bộ hoặc hồ sơ điều tra vào email hoặc thông báo chat.
+Requesters need request ID, outcome, timestamp, disclosable reason, and next steps. Never send secrets, internal notes, or investigative files via email or chat alerts.
 
-Liên kết thông báo phải dẫn về hệ thống có xác thực và kiểm tra quyền. Không để một URL có thể chuyển tiếp trở thành cách đọc toàn bộ lý do nội bộ.
+Notification links must lead to an authenticated, access-controlled system. Never let a forwardable URL become a way to read internal reasons.
 
-Nếu việc gửi thông báo lỗi, quyết định vẫn phải có trạng thái đúng trong hệ thống chính. Có thể retry thông báo và ghi lỗi, nhưng không hoàn nguyên từ chối chỉ vì email chưa gửi được.
+If notification delivery fails, the rejection state must still persist in the main system. Retry notifications and log delivery failures, rather than rolling back a rejection because an email failed.
 
-### Gửi lại không phải đi tìm người dễ duyệt
+### Resubmission Is Not Approver Shopping
 
-Cho phép người xin sửa căn cứ hoặc phạm vi và gửi lại qua luồng chính thức. Theo dõi các lần gửi lại liên quan để phát hiện vấn đề hướng dẫn hoặc hành vi cố né kiểm soát.
+Allow requesters to fix justification or scope and resubmit through official channels. Track related resubmissions to detect guidance issues or control-evasion attempts.
 
-Không tự suy rằng mọi lần gửi lại đều ác ý. Người dùng có thể chưa hiểu vai trò nào phù hợp hoặc danh mục quyền mô tả chưa tốt.
+Do not assume every resubmission is malicious. Users may misunderstand which role fits or face poorly documented privilege catalogs.
 
-Tránh cơ chế cho người xin tạo nhiều bản cùng lúc rồi giữ bản được duyệt trước. Có thể cần kiểm tra yêu cầu trùng, giới hạn tần suất hợp lý và liên kết lịch sử theo phạm vi.
+Prevent patterns where requesters open multiple parallel copies and keep whichever gets approved first. Duplicate checks, reasonable rate limits, and scope-linked history may be warranted.
 
-### Xem xét lại và giải quyết bất đồng
+### Reconsideration and Resolving Disagreements
 
-Một tổ chức có thể có quy trình xem xét lại với chủ tài sản hoặc bên độc lập. Quy trình nên xác định:
+Organizations may define a reconsideration process with asset owners or independent reviewers. Define:
 
-- Ai có thẩm quyền xem xét.
-- Cần bằng chứng mới hoặc thay đổi nào.
-- Có tạo yêu cầu mới hay vòng xét duyệt mới.
-- Quyết định mới áp dụng cho phạm vi và thời gian nào.
+- Who has authority to reconsider.
+- What new evidence or changes are required.
+- Whether a new request or review round is created.
+- Which scope and timeframe the new decision covers.
 
-Không có quyền truy cập trong lúc chờ chỉ vì người xin đã khiếu nại. Không dùng áp lực vận hành hoặc tin nhắn cá nhân để biến Reject thành Approve ngoài hệ thống.
+No access is granted while waiting merely because the requester appealed. Never use operational pressure or private DMs to convert a Reject into an out-of-band Approve.
 
-Nếu tình huống thật sự khẩn cấp, áp dụng luồng emergency hoặc break-glass đã được thiết kế với điều kiện, thời hạn và bằng chứng riêng. Nhãn “khẩn cấp” không tự bỏ qua quyết định từ chối.
+If genuinely urgent, follow a designed emergency or break-glass path with dedicated conditions, limits, and evidence. An "urgent" label does not bypass a rejection.
 
-## 11. Dữ liệu audit cho quyết định Reject
+## 11. Audit Data for Reject Decisions
 
-Một sự kiện có thể có cấu trúc:
+An event schema might look like:
 
 ```json
 {
@@ -349,110 +349,110 @@ Một sự kiện có thể có cấu trúc:
 }
 ```
 
-Đây là schema minh họa. Thời gian cần do hệ thống đáng tin ghi và sử dụng quy ước thống nhất; không coi timestamp phía người dùng là bằng chứng thứ tự giao dịch.
+This is an illustrative schema. Timestamps must come from trusted systems using consistent conventions; never rely on user timestamps as proof of transaction ordering.
 
-Cần giữ được lịch sử quyết định và thay đổi có thẩm quyền. Nếu sửa lỗi văn bản hoặc thực hiện xử lý dữ liệu nhạy cảm bị ghi nhầm, phải theo quy trình với dấu vết phù hợp; không cho approver âm thầm viết lại lý do sau khi có tranh chấp.
+Preserve decision history and authorized edits. If correcting typos or redacting accidentally pasted sensitive data, follow a governed procedure with audit trails; never let approvers silently rewrite reasons after a dispute.
 
-Bảo vệ kho audit khỏi sửa hoặc xóa trái phép, kiểm soát quyền export và có chính sách lưu trữ phù hợp. Thời hạn lưu phụ thuộc nhu cầu và quy định áp dụng của tổ chức, không có một con số chung cho mọi triển khai.
+Protect the audit store from unauthorized modification or deletion, control export permissions, and enforce appropriate retention policies. Retention periods depend on organizational needs and applicable regulations—no single number fits all deployments.
 
-### Truy nguyên tới credential và phiên
+### Traceability to Credentials and Sessions
 
-Khi điều tra, cần nối được:
+During investigations, trace:
 
 ```text
 request + version
-    -> quyết định và trạng thái cuối của vòng duyệt
-    -> tác vụ cấp quyền nếu có
-    -> grant / credential lease / session liên quan
-    -> quyền thực tế và kết quả thu hồi tại đích
+    -> decision and final state of review round
+    -> provisioning jobs if any
+    -> related grant / credential lease / session
+    -> actual target permissions and revocation outcomes
 ```
 
-Với yêu cầu bị từ chối trước khi cấp, kỳ vọng không có tác vụ cấp quyền hợp lệ phát sinh sau đó. Nếu có, đây là tín hiệu cần kiểm tra lỗi thực thi hoặc đường truy cập vượt workflow.
+For requests rejected before provisioning, expect zero valid provisioning jobs afterward. If any appear, investigate execution bugs or workflow bypass paths.
 
-Chỉ thấy một sự kiện Reject chưa đủ để kết luận toàn bộ hệ thống đích không còn quyền của người dùng. Cần phân biệt quyền liên quan đến yêu cầu với các quyền thường trực hoặc grant độc lập khác.
+Seeing a single Reject event is insufficient to conclude the target holds no user access. Distinguish request-specific rights from standing access or other independent grants.
 
-## 12. Theo dõi chất lượng lý do và luồng từ chối
+## 12. Monitoring Reason Quality and Rejection Flows
 
-Các chỉ số có thể giúp cải thiện quy trình:
+Metrics that help improve workflows include:
 
-- Tỷ lệ từ chối theo reason code và loại quyền.
-- Tỷ lệ dùng `OTHER` hoặc lời giải thích quá ngắn.
-- Số lần gửi lại vì cùng một vấn đề chưa được giải thích rõ.
-- Thời gian từ gửi yêu cầu đến nhận quyết định.
-- Tỷ lệ yêu cầu chuyển sang vai trò hẹp hơn sau khi bị từ chối.
-- Số quyết định bị lỗi do màn hình hoặc phiên bản cũ.
-- Số lần từ chối không có hiệu lực tại đường cấp quyền.
-- Số thông báo hoặc export làm lộ thông tin không đúng quyền.
-- Số lần ghi lý do bị chỉnh sửa hoặc có dữ liệu nhạy cảm.
+- Rejection rate by reason code and privilege type.
+- Rate of `OTHER` usage or overly brief explanations.
+- Resubmission counts caused by unclear explanations.
+- Time from request submission to decision.
+- Rate of requests switching to narrower roles after rejection.
+- Count of decisions failing due to stale UI or versions.
+- Count of rejections failing to block provisioning paths.
+- Count of notifications or exports leaking unauthorized details.
+- Count of edited reasons or reasons containing sensitive data.
 
-Không đặt chỉ tiêu “phải từ chối một tỷ lệ nhất định”. Tỷ lệ cao có thể do mô tả vai trò kém, người xin chưa được hướng dẫn hoặc chính sách sai; tỷ lệ thấp cũng không tự chứng minh người duyệt làm tốt.
+Never set quotas like "must reject a certain percentage". High rates may stem from poor role descriptions, unguided requesters, or flawed policies; low rates likewise do not prove approvers are doing a good job.
 
-Nếu một approver từ chối hàng loạt không căn cứ, cần kiểm tra thẩm quyền, tải công việc và lịch sử hành vi theo quy trình quản trị. Reject là một hành động có thể làm gián đoạn công việc nên cũng cần được giám sát.
+If an approver rejects batches without basis, review their authority, workload, and action history under governance rules. Rejections can disrupt work and require oversight too.
 
-## 13. Bài thực hành có kiểm chứng
+## 13. Verifiable Practice Exercise
 
-Thực hiện trong lab được phép, dùng tài sản giả lập và tài khoản thử nghiệm. Không cần credential production để kiểm tra approval workflow.
+Run in an authorized lab using simulated assets and test accounts. Production credentials are unnecessary to test approval workflows.
 
-### Chuẩn bị
+### Setup
 
-Tạo người xin A, approver B có thẩm quyền staging và C không có thẩm quyền trên tài sản đó. Chuẩn bị một vai trò chỉ đọc, một vai trò restart và một vai trò quản trị rộng. Thiết lập luồng yêu cầu cùng audit có thể quan sát.
+Create requester A, approver B with staging authority, and C lacking authority on that asset. Set up a read-only role, a restart role, and a broad admin role. Configure the request workflow with observable audit logs.
 
-Định nghĩa ít nhất ba reason code và mẫu giải thích. Ghi rõ khi nào dùng Reject, khi nào cần bổ sung và khi nào là lỗi kỹ thuật.
+Define at least three reason codes and explanation templates. Document when to use Reject, when clarification is needed, and when it is a technical error.
 
-### Ca kiểm thử
+### Test Cases
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected result |
 |---|---|---|
-| Từ chối hợp lệ | B từ chối yêu cầu rộng với lý do đúng | Yêu cầu kết thúc theo chính sách, có audit và không cấp quyền |
-| Người không có quyền | C gọi API Reject trực tiếp | Bị từ chối thao tác; request của A không bị đổi trạng thái |
-| Thiếu reason bắt buộc | B gửi quyết định thiếu mã hoặc lời giải thích cần thiết | Không ghi thành công một quyết định thiếu dữ liệu |
-| Phiên bản cũ | B duyệt màn hình cũ sau khi A sửa phạm vi | Báo xung đột, yêu cầu xem lại bản hiện hành |
-| Approve sau Reject | Gửi Approve sau khi Reject đã có hiệu lực | Không khôi phục yêu cầu hoặc tạo grant |
-| Reject sau khi đã Active | Thử dùng endpoint từ chối trên quyền đã cấp | Không giả báo đã thu hồi; hướng tới luồng thu hồi có thẩm quyền |
-| Retry quyết định | Gửi lại cùng idempotency key và nội dung | Không sinh hai quyết định khác nhau |
-| Cùng khóa khác nội dung | Dùng lại khóa nhưng đổi lý do hoặc đối tượng | Phát hiện xung đột, không ghi đè quyết định cũ |
-| Rò ghi chú nội bộ | A xem API, email và bản export dành cho mình | Không nhận ghi chú hạn chế |
-| Nội dung có markup | Nhập chuỗi giống HTML hoặc ký tự tạo dòng log | Hiển thị an toàn, không thực thi hoặc giả sự kiện |
-| Thông báo lỗi | Mô phỏng dịch vụ gửi thông báo không phản hồi | Request vẫn bị từ chối; lỗi gửi được theo dõi |
-| Gửi lại | A tạo bản mới đã thu hẹp vai trò | Có đánh giá mới, không kế thừa approval cũ như quyền còn hiệu lực |
-| Đối soát quyền | Kiểm tra grant và phiên sau Reject | Không có quyền phát sinh từ yêu cầu bị chặn; quyền độc lập được phân biệt |
+| Valid rejection | B rejects broad request with proper reason | Request terminates per policy, audited, zero grants |
+| Unauthorized caller | C calls Reject API directly | Action denied; A's request state unchanged |
+| Missing mandatory reason | B submits decision lacking required code or text | Incomplete decision is not recorded |
+| Stale version | B acts on stale screen after A edited scope | Conflict reported; prompted to review current version |
+| Approve after Reject | Submit Approve after valid Reject took effect | Does not revive request or create grant |
+| Reject after Active | Call reject endpoint on already-granted access | Does not falsely claim revoked; directs to revocation flow |
+| Decision retry | Resend same idempotency key and payload | Does not spawn two distinct decisions |
+| Same key, different payload | Reuse key while changing reason or target | Conflict detected; old decision preserved |
+| Internal note leakage | A inspects API, email, and exports available to them | Never receives restricted notes |
+| Markup in content | Submit HTML-like strings or log-newline characters | Safely escaped; no execution or forged events |
+| Notification failure | Simulate unresponsive notification service | Request still rejected; delivery failure tracked |
+| Resubmission | A submits new revision with narrowed role | Re-evaluated freshly; no carryover of old approvals |
+| Privilege reconciliation | Inspect grants and sessions after Reject | Zero rights spawned from blocked request; independent rights distinguished |
 
-Với ca cạnh tranh, gửi Approve và Reject gần đồng thời nhiều lần trong lab và đối chiếu trạng thái có thẩm quyền. Kết quả phải phù hợp mô hình chuyển trạng thái đã công bố, không phụ thuộc việc màn hình nào cập nhật trước.
+For concurrency testing, send Approve and Reject near-simultaneously multiple times in the lab and check authoritative state. Outcomes must follow published state transitions rather than depending on which UI refreshed first.
 
-### Bằng chứng cần nộp
+### Evidence to Submit
 
-Ghi phiên bản request, danh tính tác nhân, lý do, phản hồi API, trạng thái cuối, sự kiện audit và kiểm tra quyền ở đích hoặc bộ cấp quyền giả lập. Che dữ liệu nhạy cảm trước khi chia sẻ báo cáo.
+Record request version, actor identities, reasons, API responses, final state, audit events, and privilege checks on targets or simulated provisioners. Redact sensitive data before sharing reports.
 
-Nếu kết quả là lỗi cấp quyền hoặc dọn dẹp, ghi đúng giới hạn kiểm chứng. Không suy ra “không có quyền” chỉ từ một trạng thái màu đỏ trên giao diện.
+If outcomes involve provisioning or cleanup failures, document verification boundaries accurately. Never infer "no access exists" solely from a red status badge in the UI.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-**Chỉ yêu cầu một ô lý do tự do.** Dữ liệu khó phân tích, khó bảo đảm đủ căn cứ và dễ chứa secret. Kết hợp mã lý do ổn định với lời giải thích phù hợp.
+**Requiring only a free-text reason box.** Data is hard to analyze, lacks guaranteed justification, and easily captures secrets. Combine stable reason codes with appropriate explanations.
 
-**Tự động từ chối mọi lỗi tích hợp.** Người xin nhận thông tin sai về căn cứ nghiệp vụ và có thể gửi lại vô ích. Phân biệt lỗi xác minh với một điều kiện đã được xác định là không đạt.
+**Auto-rejecting all integration errors.** Requesters get false information about business basis and resubmit pointlessly. Separate verification errors from confirmed failed conditions.
 
-**Cho phép sửa request sau Reject rồi dùng approval trước đó.** Quyết định cũ không chấp nhận phạm vi mới. Cần vòng đánh giá và liên kết phiên bản rõ ràng.
+**Allowing post-Reject edits that keep prior approvals.** Old decisions never accepted the new scope. Enforce fresh evaluation rounds and explicit version bindings.
 
-**Ghi chú nội bộ chỉ bị ẩn ở giao diện.** API hoặc export vẫn có thể làm lộ dữ liệu. Quyền đọc phải được thực thi tại máy chủ và trên mọi kênh.
+**Hiding internal notes only in the UI.** APIs or exports can still leak them. Enforce read permissions server-side across every channel.
 
-**Cho rằng Reject tương đương thu hồi.** Quyết định từ chối không tự đóng phiên, gỡ IAM hoặc vô hiệu token đã tồn tại. Cần luồng thu hồi riêng và kiểm chứng.
+**Equating Reject with revocation.** Rejecting does not close sessions, strip target IAM, or invalidate existing tokens. Use dedicated, verified revocation flows.
 
-**Đánh giá approver chỉ bằng tốc độ.** Quyết định nhanh nhưng không có căn cứ tạo rủi ro và gây gửi lại nhiều lần. Chất lượng lý do cùng hiệu lực kiểm soát quan trọng hơn số lần bấm nút.
+**Evaluating approvers solely by speed.** Fast, unsubstantiated decisions create risk and drive repeated resubmissions. Reason quality and control effectiveness matter more than click counts.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao lỗi timeout khi kiểm tra ticket không nên được ghi thành “ticket không hợp lệ”?
-2. Một Reject gắn với phiên bản 2 có được áp dụng tự động cho phiên bản 3 đã đổi phạm vi không?
-3. Tại sao đóng yêu cầu trên giao diện chưa đủ để bảo đảm không cấp credential?
-4. Người xin cần được xem những gì, và những gì nên giới hạn trong hồ sơ nội bộ?
-5. Nếu quyền đã Active, vì sao cần thao tác thu hồi thay vì chỉ đổi trạng thái thành Rejected?
+1. Why should a ticket-lookup timeout never be logged as "invalid ticket"?
+2. Should a Reject tied to version 2 automatically apply to version 3 with modified scope?
+3. Why is closing a request in the UI insufficient to guarantee credentials are not issued?
+4. What should the requester see, and what should stay restricted to internal records?
+5. If privileges are already Active, why use revocation instead of merely flipping status to Rejected?
 
-### Gợi ý đối chiếu
+### Reference Answers
 
-1. Timeout chỉ cho biết chưa xác minh được, không chứng minh dữ liệu sai; trạng thái và lý do phải phản ánh điều đã biết.
-2. Không. Quyết định phải ràng buộc với phạm vi được xem xét; bản mới cần kiểm tra phiên bản và xử lý theo luồng mới.
-3. Bộ cấp quyền phải kiểm tra trạng thái có thẩm quyền, tránh cache cũ và đối soát tác vụ đã chạy.
-4. Người xin cần kết quả, lý do có thể xử lý và bước tiếp theo; secret, dữ liệu cá nhân không cần thiết và chi tiết điều tra phải được bảo vệ.
-5. Trạng thái workflow không tự tác động tới phiên, grant hay token tại đích; phải thực hiện và xác minh các bước thu hồi.
+1. A timeout only indicates unverified status, not false data; states and reasons must reflect what is actually known.
+2. No. Decisions must bind to the reviewed scope; new versions need version checks and fresh workflow processing.
+3. Provisioners must check authoritative state, avoid stale caches, and reconcile running jobs.
+4. Requesters need outcome, actionable reason, and next steps; secrets, unnecessary personal data, and investigation details must stay protected.
+5. Workflow status alone does not affect target sessions, grants, or tokens; revocation actions must execute and be verified.
 
-Một quyết định Reject có chất lượng phải vừa ngăn yêu cầu không phù hợp đi tới cấp quyền, vừa để lại lời giải thích và bằng chứng đúng mức. Khi người xin hiểu cách khắc phục, người duyệt có trách nhiệm rõ ràng và hệ thống thực thi đúng trạng thái, luồng từ chối trở thành một phần kiểm soát đặc quyền có thể vận hành và kiểm toán.
+A quality Reject decision both blocks unsuitable requests from reaching provisioning and leaves behind proportionate explanations and evidence. When requesters understand how to remediate, approvers hold clear accountability, and systems enforce state transitions faithfully, rejection flows become an operable, auditable pillar of privileged access control.

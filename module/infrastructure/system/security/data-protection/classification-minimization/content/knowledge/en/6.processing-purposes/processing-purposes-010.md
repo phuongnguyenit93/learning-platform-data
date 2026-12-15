@@ -1,212 +1,212 @@
 # Purpose change review
 
-## 1. Purpose change review là gì?
+## 1. What is purpose change review?
 
-**Purpose change review** là quá trình đánh giá có cấu trúc trước khi dữ liệu đã được thu thập hoặc sử dụng cho **mục đích A** được đề xuất xử lý tiếp cho **mục đích B**. Câu hỏi trung tâm là: *Việc sử dụng mới có phù hợp, có căn cứ và được phép không; cần giới hạn dữ liệu, người nhận, thời gian và quyền truy cập như thế nào?*
+**Purpose change review** is a structured evaluation performed before data already collected or used for **purpose A** is proposed for further processing under **purpose B**. The central question is: *Is the new usage appropriate, justified, and permitted; and how must data, recipients, duration, and access permissions be bounded?*
 
-Ví dụ, hệ thống thương mại điện tử thu thập email để gửi xác nhận đơn hàng. Một nhóm khác muốn dùng danh sách email đó để quảng cáo sản phẩm. Dù cả hai hoạt động đều dùng cùng trường `email` và cùng công ty, **thông báo giao dịch** và **tiếp thị** là hai mục đích khác nhau. Quyết định thay đổi phải được xem xét riêng; việc dữ liệu đã có sẵn hoặc được mã hóa không tự tạo ra quyền tái sử dụng.
+For example, an e-commerce system collects emails to send order confirmations. Another team wants to use that email list for product advertising. Even though both activities use the same `email` field within the same company, **transactional notifications** and **marketing** are distinct purposes. The change decision must be reviewed separately; existing availability or encryption of data does not create reuse rights.
 
-Trong module bảo vệ dữ liệu và tối thiểu hóa, mục đích là cầu nối giữa:
+In the data protection and minimization module, purpose bridges:
 
-- **Inventory và classification:** dữ liệu nào đã tồn tại, ở đâu, độ nhạy cảm ra sao?
-- **Data map:** luồng dữ liệu nào đang hoạt động, ai nhận và có chuyển tiếp không?
-- **Minimization:** mục đích mới thật sự cần những trường, bản ghi, độ chính xác và thời gian lưu nào?
-- **Biện pháp bảo vệ:** ai được phép đọc, có cần masking, tổng hợp, mã hóa, tách quyền hay hạn chế xuất?
-- **Retention và deletion:** khi mục đích mới kết thúc, bản sao và dữ liệu phái sinh được xử lý thế nào?
+- **Inventory and classification:** what data exists, where is it, and how sensitive is it?
+- **Data map:** which flows are active, who receives data, and is there onward transfer?
+- **Minimization:** which fields, records, precision, and retention duration does the new purpose genuinely need?
+- **Safeguards:** who may read it, and are masking, aggregation, encryption, privilege separation, or export limits needed?
+- **Retention and deletion:** when the new purpose ends, how are copies and derived data handled?
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-1. Nhận diện thay đổi mục đích xử lý và phân biệt với thay đổi kỹ thuật không làm đổi mục đích.
-2. Viết được mô tả **mục đích hiện tại** và **mục đích đề xuất** đủ cụ thể để kiểm chứng.
-3. Đánh giá mối liên hệ giữa hai mục đích, kỳ vọng của chủ thể, loại dữ liệu, tác động và biện pháp bảo vệ.
-4. Xác định điều kiện về cơ sở xử lý, thông tin cho chủ thể, quyền và sự lựa chọn áp dụng trong từng bối cảnh.
-5. Lập hồ sơ quyết định: chấp thuận, chấp thuận có điều kiện, yêu cầu bổ sung hoặc từ chối.
-6. Ánh xạ quyết định vào API, ETL, data contracts, quyền truy cập, log, môi trường thử nghiệm và vòng đời xóa.
+1. Recognize processing purpose changes and distinguish them from technical changes that do not alter purpose.
+2. Write descriptions of the **current purpose** and **proposed purpose** concrete enough to verify.
+3. Evaluate the relationship between both purposes, subject expectations, data categories, impacts, and safeguards.
+4. Determine conditions regarding processing basis, subject disclosures, rights, and choices applicable in each context.
+5. Document decisions: approved, approved with conditions, needs clarification, or rejected.
+6. Map decisions into APIs, ETL, data contracts, access controls, logs, test environments, and deletion lifecycles.
 
-**Giới hạn:** bài trình bày phương pháp kiểm soát và ví dụ kỹ thuật. Kết luận pháp lý phụ thuộc khu vực tài phán, loại dữ liệu, quan hệ giữa các bên và quy định áp dụng; không có một phép tính hoặc mẫu “đạt chuẩn” tự động hợp pháp hóa mọi cách dùng dữ liệu.
+**Limitation:** this lesson presents control methods and technical examples. Legal conclusions depend on jurisdiction, data types, party relationships, and applicable rules; no single formula or template "passes compliance" to automatically legalize any data use.
 
-## 2. Xác định purpose baseline trước khi đánh giá thay đổi
+## 2. Establishing the purpose baseline before reviewing changes
 
-Để biết mục đích có thay đổi hay không, trước tiên cần ghi lại **mục đích đã được phê duyệt** tại thời điểm thu thập và những lần xử lý tiếp theo. Một câu quá rộng như “phục vụ kinh doanh” hoặc “cải thiện trải nghiệm” không đủ để kiểm tra giới hạn sử dụng.
+To know whether purpose changed, first record the **approved purpose** at collection time and subsequent processing steps. Broad statements like "for business" or "improve experience" are insufficient to check usage limits.
 
-Một purpose record tốt cần có:
+A good purpose record includes:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| **Purpose ID** | Mục đích được định danh thế nào? | `order_transaction_notice` |
-| **Kết quả cần đạt** | Tác vụ nghiệp vụ cụ thể là gì? | Gửi xác nhận và cập nhật trạng thái đơn |
-| **Nguồn dữ liệu** | Dữ liệu được thu từ đâu, khi nào và trong ngữ cảnh nào? | Email người mua cung cấp trong checkout |
-| **Loại và mức nhạy cảm** | Trường nào, nhãn nào, có định danh trực tiếp/gián tiếp không? | `email: Restricted`, `order_id: Confidential` |
-| **Chủ thể liên quan** | Dữ liệu của ai? | Người mua/người nhận hàng |
-| **Căn cứ/chính sách** | Hoạt động được phép theo cơ sở và thông báo nào? | Tham chiếu hồ sơ xử lý và chính sách hiện hành |
-| **Phạm vi xử lý** | Những dịch vụ, nhóm và hành động nào được phê duyệt? | Notification Service gửi thông báo giao dịch |
-| **Bên nhận** | Bên nào nhận được dữ liệu, có bên nhận tiếp theo không? | Email provider theo phạm vi hợp đồng |
-| **Địa điểm/luồng** | Dữ liệu được lưu và truyền tới đâu? | Database → queue → provider |
-| **Vòng đời** | Trường nào giữ đến khi nào và theo sự kiện nào? | Theo chính sách lưu giữ email giao dịch |
-| **Quyền của chủ thể** | Có cơ chế xem, sửa, lựa chọn, hạn chế hoặc xóa phù hợp không? | Kênh cập nhật địa chỉ và xử lý yêu cầu |
-| **Chứng cứ** | Ai duyệt, phiên bản nào, thời điểm nào? | Review record có version và owner |
+| **Purpose ID** | How is the purpose identified? | `order_transaction_notice` |
+| **Desired outcome** | What is the specific business task? | Send order confirmations and status updates |
+| **Data source** | Where, when, and in what context was data collected? | Buyer-provided email during checkout |
+| **Category and sensitivity** | Which fields, labels, direct/indirect identifiers? | `email: Restricted`, `order_id: Confidential` |
+| **Affected subjects** | Whose data is it? | Buyers / order recipients |
+| **Basis / policy** | Under what basis and notice is the activity permitted? | Reference processing record and current policy |
+| **Processing scope** | Which services, teams, and actions are approved? | Notification Service sends transaction notices |
+| **Recipients** | Who receives the data, and are there onward recipients? | Email provider within contract scope |
+| **Locations / flows** | Where is data stored and transmitted? | Database → queue → provider |
+| **Lifecycle** | Which fields are kept until when and upon what event? | Per transactional email retention policy |
+| **Subject rights** | Are mechanisms available to view, edit, choose, restrict, or delete? | Address update channel and request handling |
+| **Evidence** | Who approved, which version, when? | Review record with version and owner |
 
-Một dataset thường được dùng cho **nhiều mục đích hợp lệ**, nhưng phải khai báo từng mục đích riêng và ghi ranh giới của từng luồng. Không biến danh sách mục đích thành quyền truy cập chung cho mọi ứng dụng.
+One dataset often serves **multiple valid purposes**, yet each must be declared separately with boundaries for each flow. Do not turn a purpose list into blanket access for every application.
 
-### 2.1. Cách viết mục đích đủ cụ thể
+### 2.1. Writing sufficiently specific purposes
 
-| Mô tả mơ hồ | Mô tả cụ thể hơn |
+| Vague description | More concrete description |
 |---|---|
-| “Phân tích người dùng” | Tính số đơn và doanh thu theo tháng, vùng, trên dữ liệu tổng hợp |
-| “Cải thiện dịch vụ” | Đo độ trễ API và tỷ lệ lỗi mà không thu thập request body chứa dữ liệu cá nhân |
-| “Chăm sóc khách hàng” | Cho nhân viên có quyền xem trạng thái một đơn để xử lý yêu cầu từ chủ đơn |
-| “Phòng chống gian lận” | Phát hiện yêu cầu thanh toán bất thường bằng các trường giao dịch đã xác định, trong thời hạn điều tra có kiểm soát |
-| “Huấn luyện AI” | Đánh giá một mô hình phân loại phiếu hỗ trợ trên dữ liệu đã được loại bỏ thông tin nhận dạng theo phương pháp được phê duyệt |
+| "User analytics" | Calculate order count and revenue by month and region on aggregated data |
+| "Improve service" | Measure API latency and error rates without collecting request bodies containing personal data |
+| "Customer care" | Allow authorized staff to view an order's status to handle inquiries from the order owner |
+| "Fraud prevention" | Detect anomalous payment requests using defined transaction fields within a controlled investigation window |
+| "Train AI" | Evaluate a support-ticket classification model on data stripped of identifiers via an approved method |
 
-Mô tả cụ thể giúp đối chiếu **nhu cầu trường dữ liệu**, bên nhận, tác động và tiêu chí kết thúc sử dụng.
+Concrete descriptions enable cross-checking **field necessity**, recipients, impact, and termination criteria.
 
-## 3. Những tín hiệu kích hoạt purpose change review
+## 3. Signals that trigger a purpose change review
 
-Không chỉ sản phẩm mới mới tạo ra mục đích mới. Một thay đổi schema hoặc một đường xuất dữ liệu cũng có thể mở rộng phạm vi xử lý.
+New products are not the only source of new purposes. A schema change or a data export path can also expand processing scope.
 
-| Tình huống | Cần hỏi gì? | Ví dụ |
+| Situation | What to ask? | Example |
 |---|---|---|
-| **Thêm mục đích nghiệp vụ** | Hoạt động mới nhằm đạt kết quả khác mục đích cũ không? | Email giao dịch → quảng cáo |
-| **Tái sử dụng dữ liệu cho AI/ML** | Mục đích huấn luyện/suy luận có nằm trong phạm vi đã thông báo và đánh giá không? | Ticket hỗ trợ → dữ liệu huấn luyện chatbot |
-| **Đối tượng nhận mới** | Bên nhận dùng dữ liệu thay mặt hay tự quyết mục đích? | Chia sẻ lịch sử đơn cho đối tác |
-| **Mở rộng dữ liệu/phạm vi** | Có thêm trường, bản ghi, thời kỳ, người dùng hoặc nhóm nhạy cảm không? | Từ thống kê tháng → lịch sử từng khách hàng |
-| **Thay đổi kết quả hoặc quyết định** | Dữ liệu dùng để dự đoán, xếp hạng, loại trừ hay tác động đến người dùng không? | Từ báo cáo doanh thu → chấm điểm rủi ro cá nhân |
-| **Kéo dài lưu giữ** | Dữ liệu giữ lâu hơn để làm gì? | Giữ log 2 năm để khai thác hành vi |
-| **Ghép dữ liệu nguồn khác** | Việc nối có làm tăng khả năng nhận dạng hay tạo suy luận mới không? | Nối hành vi mua với hồ sơ bên ngoài |
-| **Chuyển tiếp/đưa sang môi trường khác** | Đích mới có sử dụng dữ liệu cho mục đích khác không? | Export production sang sandbox của nhà cung cấp |
-| **Thay đổi cách dùng cùng trường** | Cách dùng mới có ngoài kỳ vọng ban đầu không? | Số điện thoại giao hàng → tạo tệp tiếp thị |
+| **Adding a business purpose** | Does the new activity aim for a different outcome than the old purpose? | Transactional email → advertising |
+| **Reusing data for AI/ML** | Does training/inference fit within disclosed and assessed scope? | Support tickets → chatbot training data |
+| **New recipient party** | Does the recipient process on behalf of or set its own purpose? | Sharing order history with a partner |
+| **Expanding data/scope** | Are fields, records, history length, users, or sensitive groups added? | Monthly stats → per-customer history |
+| **Changing outcomes or decisions** | Is data used to predict, rank, exclude, or affect users? | Revenue report → personal risk scoring |
+| **Extending retention** | Why is data kept longer? | Keep logs 2 years to mine behavior |
+| **Joining external sources** | Does joining increase identifiability or create new inferences? | Joining purchase habits with external profiles |
+| **Forwarding / changing environment** | Does the new sink use data for another purpose? | Export production to vendor sandbox |
+| **Changing use of same field** | Does the new use fall outside initial expectations? | Delivery phone number → marketing list |
 
-Một thay đổi thuần kỹ thuật, chẳng hạn chuyển database sang máy chủ khác nhưng giữ nguyên mục đích, trường, người truy cập và thời hạn, **có thể không phải thay đổi mục đích**. Tuy nhiên, nó vẫn phải được đánh giá theo quy trình thay đổi vị trí, nhà cung cấp, bảo mật và luồng dữ liệu nếu phát sinh rủi ro mới.
+A purely technical change—such as migrating a database to another server while keeping purpose, fields, accessors, and duration unchanged—**might not be a purpose change**. Still, it must undergo location, vendor, security, and data-flow reviews if new risks arise.
 
-Nếu chưa chắc mục đích có thay đổi, ghi trạng thái `needs_review` và thu thập thêm thông tin; không tự coi mọi mục đích mới là “cải thiện dịch vụ” để bỏ qua đánh giá.
+If unsure whether purpose changed, set `needs_review` and gather info; never label every new purpose "improve service" to skip evaluation.
 
-## 4. Luồng đánh giá từ đề xuất đến quyết định
+## 4. Assessment workflow from proposal to decision
 
-### Bước 1: Đăng ký yêu cầu và khóa phạm vi
+### Step 1: Register request and lock scope
 
-Người đề xuất ghi rõ:
+The proposer documents:
 
-- **Mục đích mới:** hành động, kết quả, nhóm người bị tác động và tiêu chí hoàn thành.
-- **Nguồn:** dataset/field, nguồn gốc thu thập, phiên bản thông báo/chính sách có liên quan.
-- **Thao tác:** đọc, lưu, so khớp, nối, xuất, dự đoán, chia sẻ, huấn luyện, xóa.
-- **Bên nhận:** dịch vụ, nhân viên, nhóm, nhà cung cấp và bên nhận tiếp theo.
-- **Địa điểm:** nơi xử lý, lưu, backup, log, cache, hệ thống phân tích và dữ liệu thử nghiệm.
-- **Phạm vi:** số lượng/loại bản ghi, độ chi tiết, thời gian lịch sử và lịch chạy.
-- **Thời hạn:** mục đích bắt đầu/kết thúc khi nào, retention nào được đề xuất.
-- **Phương án thay thế:** có thể sử dụng dữ liệu tổng hợp, giả lập hoặc thu thập mới với thông tin phù hợp không?
+- **New purpose:** actions, outputs, affected groups, and completion criteria.
+- **Sources:** datasets/fields, collection origin, relevant notice/policy versions.
+- **Operations:** read, store, match, join, export, predict, share, train, delete.
+- **Recipients:** services, staff, teams, vendors, and onward recipients.
+- **Locations:** processing, storage, backups, logs, caches, analytics, and test data.
+- **Scope:** record count/types, granularity, historical depth, and run schedule.
+- **Duration:** when purpose starts/ends, proposed retention.
+- **Alternatives:** can synthetic data, fake data, or fresh collection with proper notices work?
 
-**Điều kiện trước đánh giá:** cấm dùng luồng production mới khi yêu cầu còn chưa được quyết định. Một bản nháp hợp đồng hoặc ticket không tương đương phê duyệt.
+**Pre-assessment gate:** prohibit launching new production flows while the request remains undecided. A draft contract or ticket does not equal approval.
 
-### Bước 2: Khôi phục ngữ cảnh mục đích ban đầu
+### Step 2: Reconstruct original purpose context
 
-Đọc purpose record, inventory, data map, hợp đồng và những thông tin đã cung cấp cho chủ thể. Xác định:
+Read the purpose record, inventory, data map, contracts, and disclosures given to subjects. Determine:
 
-- Dữ liệu được cung cấp trong hoàn cảnh nào?
-- Điều gì người cung cấp dữ liệu có thể kỳ vọng về cách xử lý tiếp?
-- Dữ liệu được thu trực tiếp hay nhận từ bên thứ ba với ràng buộc gì?
-- Có lựa chọn hoặc hạn chế của chủ thể, ví dụ lựa chọn nhận quảng cáo, hay không?
-- Chính sách truy cập và retention hiện tại có cho phép kéo dài hoặc chia sẻ như đề xuất không?
+- Under what circumstances was data provided?
+- What could data providers reasonably expect regarding further processing?
+- Was data collected directly or received from a third party with constraints?
+- Are there subject choices or restrictions, such as marketing opt-ins?
+- Do current access and retention policies allow the proposed extension or sharing?
 
-Nếu không tìm thấy căn cứ hoặc mô tả mục đích ban đầu, đó là **khoảng trống cần xử lý**, không phải sự cho phép mặc định.
+Failing to find original purpose descriptions or bases is a **gap to resolve**, not default permission.
 
-### Bước 3: Đánh giá khả năng phù hợp và các điều kiện áp dụng
+### Step 3: Evaluate suitability and applicable conditions
 
-Xem xét quan hệ giữa mục đích cũ và mới, bối cảnh thu thập, loại dữ liệu, tác động đến chủ thể và các biện pháp bảo vệ dự kiến. **Không kết luận chỉ bằng tên chức năng hay việc cùng một công ty xử lý.**
+Examine the link between old and new purposes, collection context, data categories, impact on subjects, and planned safeguards. **Do not conclude solely from feature names or same-company processing.**
 
-Sau đó, tách câu hỏi về tính phù hợp của mục đích khỏi câu hỏi về **cơ sở được phép xử lý**. Một hoạt động có vẻ liên quan vẫn có thể cần điều kiện, thông tin, lựa chọn, đánh giá hoặc căn cứ riêng theo quy định áp dụng. Ngược lại, có tình huống quy định cho phép xử lý tiếp theo theo điều kiện cụ thể; người đánh giá phải căn cứ vào bối cảnh thực tế.
+Next, separate purpose compatibility from **authorization basis to process**. Even a seemingly related activity may require distinct conditions, notices, choices, assessments, or bases under applicable rules. Conversely, regulations may permit specific further processing under strict conditions; reviewers must ground decisions in actual context.
 
-### Bước 4: Phân tích rủi ro và mức nhạy cảm của đầu ra
+### Step 4: Analyze risks and output sensitivity
 
-Đánh giá dữ liệu gốc và **dữ liệu phái sinh sau khi nối, lọc, suy luận hoặc chấm điểm**:
+Assess both source data and **derived data after joining, filtering, inferring, or scoring**:
 
-- Có danh tính trực tiếp/gián tiếp, thông tin tài chính, vị trí cụ thể, bí mật, dữ liệu cần bảo vệ đặc biệt?
-- Có thể suy ra hành vi hoặc trạng thái cá nhân từ dữ liệu kết hợp?
-- Có quyết định tự động hoặc xử lý có thể tác động đáng kể đến cá nhân?
-- Ai có thể xem dữ liệu bản rõ, xuất hàng loạt, tải xuống hoặc nối với dữ liệu khác?
-- Có vùng hạ tầng, nhà cung cấp hoặc thời hạn xử lý mới?
-- Có rủi ro do lưu trữ lâu hơn, dùng dữ liệu cũ hoặc chất lượng dữ liệu không phù hợp mục đích?
+- Are there direct/indirect identifiers, financial details, exact location, secrets, or specially protected data?
+- Can personal behavior or status be inferred from combined data?
+- Is there automated decision-making or processing that significantly impacts individuals?
+- Who can view plaintext, bulk-export, download, or join with other data?
+- Are there new infrastructure regions, vendors, or processing durations?
+- Are there risks from longer retention, stale data, or poor fitness-for-purpose?
 
-Khi độ rủi ro cao, có thể cần **đánh giá tác động chuyên sâu** theo chính sách tổ chức và nghĩa vụ áp dụng. Không áp dụng kết luận pháp lý một cách tự động chỉ từ số lượng trường hoặc một thang điểm tùy ý.
+When risk is high, an **in-depth impact assessment** may be needed per policy and applicable duties. Do not automate legal conclusions merely from field counts or arbitrary scores.
 
-### Bước 5: Chứng minh tính cần thiết và tối thiểu hóa
+### Step 5: Justify necessity and minimize
 
-Với từng trường, yêu cầu câu giải thích có thể kiểm chứng: *“Để thực hiện X, hệ thống cần trường Y với độ chính xác Z trong thời gian T.”*
+For every field, require a verifiable statement: *"To accomplish X, the system needs field Y at precision Z for duration T."*
 
-Nếu không giải thích được, không đưa trường vào mục đích mới. Xem các phương án:
+If unjustifiable, omit the field from the new purpose. Consider options:
 
-1. **Không xử lý:** mục đích mới không yêu cầu dữ liệu cá nhân.
-2. **Tổng hợp:** chỉ cần số đếm, trung bình, tổng tiền theo nhóm phù hợp.
-3. **Giảm độ chi tiết:** dùng nhóm tuổi hoặc vùng rộng thay vì ngày sinh/địa chỉ cụ thể.
-4. **Giả lập hoặc dữ liệu tổng hợp:** đặc biệt với kiểm thử và phát triển mô hình.
-5. **Masking hoặc tokenization:** chỉ cung cấp phần người nhận được phép dùng, đánh giá khả năng nối lại.
-6. **Thu thập mới một cách phù hợp:** khi mục đích mới cần dữ liệu khác với phạm vi ban đầu.
-7. **Giới hạn bản ghi:** chỉ các đơn đang xử lý, tenant phù hợp hoặc khoảng thời gian thật sự cần.
+1. **No processing:** the new purpose does not need personal data.
+2. **Aggregation:** only counts, averages, totals by suitable buckets are needed.
+3. **Granularity reduction:** use age brackets or broad regions instead of exact birthdates/addresses.
+4. **Fake or synthetic data:** especially for testing and model development.
+5. **Masking or tokenization:** provide only parts recipients are allowed to use; assess linkability.
+6. **Fresh purpose-built collection:** when the new purpose needs data outside initial scope.
+7. **Record limits:** only active orders, relevant tenants, or truly required timeframes.
 
-Pseudonymization, hashing hoặc encryption **không tự làm dữ liệu trở thành vô danh** hay tự hợp thức hóa mục đích mới. Phải đánh giá khả năng tái nhận dạng và việc còn giữ khóa hoặc bảng ánh xạ.
+Pseudonymization, hashing, or encryption **do not automatically render data anonymous** or validate a new purpose. Evaluate re-identification risk and retention of keys or mapping tables.
 
-### Bước 6: Đánh giá bên nhận, luồng và vòng đời
+### Step 6: Evaluate recipients, flows, and lifecycle
 
-Dùng data map xác định đường đi **source → transform → destination → onward recipient**. Tại mỗi vị trí, ghi:
+Use the data map to trace **source → transform → destination → onward recipient**. At each hop, record:
 
-- Nhãn nhạy cảm của dữ liệu đầu ra.
-- Bên nhận, owner, mục đích và phân quyền.
-- Khả năng ghi log, cache, queue, staging, backup, export.
-- Khu vực/vị trí xử lý và các nghĩa vụ chuyển dữ liệu liên quan.
-- Trigger xóa, thời hạn và trách nhiệm xác nhận xử lý.
-- Ảnh hưởng lên quyền, lựa chọn và yêu cầu của chủ thể.
+- Sensitivity label of output data.
+- Recipients, owner, purpose, and access permissions.
+- Potential writing to logs, caches, queues, staging, backups, exports.
+- Processing regions/locations and related data-transfer duties.
+- Deletion triggers, durations, and confirmation duties.
+- Impact on subject rights, choices, and requests.
 
-Nếu bên nhận có thể dùng dữ liệu cho mục đích độc lập hoặc chuyển tiếp, cần đánh giá rõ hoạt động đó; không gọi chung là “nhà cung cấp đã ký hợp đồng” rồi bỏ qua.
+If recipients can use data for independent purposes or forward it, evaluate that activity explicitly; do not dismiss it as "contracted vendor."
 
-### Bước 7: Quyết định, thực thi và giám sát
+### Step 7: Decide, enforce, and monitor
 
-Kết quả có thể là:
+Outcomes may be:
 
-| Kết quả | Khi nào sử dụng | Việc cần làm |
+| Outcome | When to use | Required actions |
 |---|---|---|
-| **Approved** | Căn cứ và kiểm soát đã đủ, phạm vi được xác định | Cập nhật purpose register, policy, quyền và data map |
-| **Approved with conditions** | Chỉ cho phép sau khi loại trường, giới hạn bên nhận hoặc hoàn thành điều kiện cụ thể | Ghi điều kiện, owner, bằng chứng và chỉ mở luồng khi điều kiện đã đạt |
-| **Needs clarification** | Thiếu căn cứ, thông tin bên nhận, đánh giá rủi ro hoặc retention | Chặn triển khai luồng mới, thu thập bằng chứng |
-| **Requires separate authorization/process** | Mục đích mới phải đi qua cơ chế thông tin/chấp thuận/căn cứ riêng tùy trường hợp | Thực hiện cơ chế áp dụng trước khi dùng dữ liệu |
-| **Rejected** | Không có mục đích cần thiết, vượt phạm vi cho phép hoặc rủi ro không được xử lý | Không triển khai, thu hồi cấu hình/đường xuất thử nghiệm |
+| **Approved** | Bases and controls suffice; scope is defined | Update purpose register, policies, permissions, and data map |
+| **Approved with conditions** | Permitted only after dropping fields, limiting recipients, or meeting concrete conditions | Record conditions, owner, evidence, and open flow only once conditions are met |
+| **Needs clarification** | Missing basis, recipient details, risk assessment, or retention | Block new flow deployment; gather evidence |
+| **Requires separate authorization/process** | New purpose must pass separate notice/consent/basis mechanism depending on case | Complete applicable mechanism before using data |
+| **Rejected** | Lacks necessary purpose, exceeds permitted scope, or unmitigated risk | Do not deploy; revoke trial configs/export paths |
 
-Một quyết định “Approved with conditions” chỉ có hiệu lực khi **điều kiện đã được thực hiện và xác minh**. Không ghi “được duyệt” cho luồng đã triển khai khi mục đích hoặc phạm vi đang chờ xem xét.
+An "Approved with conditions" decision takes effect only once **conditions are implemented and verified**. Never mark a live flow "approved" while purpose or scope remains pending review.
 
-## 5. Khung đánh giá tính phù hợp giữa mục đích cũ và mới
+## 5. Framework for assessing alignment between old and new purposes
 
-Một khung phân tích thường xét các yếu tố dưới đây. Đây là **các câu hỏi để lập luận**, không phải thuật toán tính điểm hoặc kết luận pháp lý tự động.
+An analytical framework typically checks the factors below. These are **questions for structured reasoning**, not a scoring algorithm or automated legal verdict.
 
-| Yếu tố | Câu hỏi chính | Ví dụ ít rủi ro hơn | Ví dụ đáng lo ngại hơn |
+| Factor | Core question | Lower-risk example | Higher-concern example |
 |---|---|---|---|
-| **Mối liên hệ mục đích** | Mục đích mới gần mục đích thu thập đến đâu? | Đo số lần gửi thông báo thất bại nhằm vận hành chính thông báo đó | Dùng danh sách email giao dịch cho quảng cáo bên thứ ba |
-| **Ngữ cảnh và kỳ vọng** | Người cung cấp dữ liệu có thể hợp lý kỳ vọng hoạt động mới không? | Kiểm tra trạng thái đơn khi người mua yêu cầu hỗ trợ | Phân tích chi tiết hành vi mua để tạo hồ sơ ngoài ngữ cảnh mua hàng |
-| **Loại và độ nhạy cảm** | Dữ liệu có trực tiếp/gián tiếp định danh hoặc nhạy cảm không? | Chỉ số tổng hợp đủ lớn, đã đánh giá suy luận | Gửi địa chỉ, số điện thoại, lịch sử chi tiết |
-| **Hậu quả đối với chủ thể** | Có gây bất lợi, giám sát, phân biệt, mất quyền kiểm soát hoặc ảnh hưởng khác không? | Thống kê lỗi hệ thống không gắn cá nhân | Chấm điểm cá nhân làm thay đổi quyền sử dụng dịch vụ |
-| **Biện pháp bảo vệ** | Có giảm trường, tách mục đích, giới hạn truy cập, mã hóa, masking, retention không? | Chỉ dữ liệu cần, giới hạn thời gian, không export | Bên nhận có quyền tải toàn bộ và dùng tiếp tùy ý |
-| **Điều kiện/căn cứ xử lý** | Mục đích mới có đáp ứng các yêu cầu áp dụng không? | Hồ sơ căn cứ và giới hạn đã được đánh giá | Dựa hoàn toàn vào việc “trước đây đã thu thập” |
-| **Thông tin và lựa chọn** | Có phải cập nhật thông báo hoặc thực hiện lựa chọn/đồng ý thích hợp không? | Đã hoàn thành quy trình thông tin tương ứng | Bỏ qua lựa chọn liên hệ hoặc cam kết ban đầu |
-| **Vòng đời** | Có phát sinh lưu giữ dài hơn hoặc bản sao mới không? | Tập trung gian ngắn hạn, có quy tắc xóa | Giữ dữ liệu vô thời hạn để “dùng sau” |
+| **Purpose link** | How close is the new purpose to collection? | Measure failed notification rates to keep those notifications working | Use transactional email list for third-party ads |
+| **Context and expectations** | Could data providers reasonably expect the new activity? | Check order status when buyer contacts support | Profile detailed buying behavior outside shopping context |
+| **Type and sensitivity** | Is data directly/indirectly identifying or sensitive? | Sufficiently large aggregate metrics, inference-checked | Send addresses, phone numbers, detailed histories |
+| **Consequences for subjects** | Does it cause harm, surveillance, discrimination, loss of control, or other impacts? | De-personalized system error stats | Personal scoring altering service access |
+| **Safeguards** | Are fields trimmed, purposes separated, access limited, encrypted, masked, retained briefly? | Needed data only, time-bounded, no exports | Recipient can download all and reuse freely |
+| **Processing conditions/bases** | Does the new purpose satisfy applicable requirements? | Evaluated basis and limits documented | Relying solely on "we collected it before" |
+| **Notices and choices** | Must notices be updated or appropriate choices/consents executed? | Corresponding notice workflow completed | Ignoring contact preferences or original commitments |
+| **Lifecycle** | Does it introduce longer retention or new copies? | Short-lived intermediate sets with deletion rules | Keep data indefinitely to "use later" |
 
-Hãy ghi **lập luận cho từng yếu tố**, có nguồn bằng chứng và phản biện khi cần. Một trường hợp dùng ít cột hơn vẫn có thể là thay đổi mục đích đáng kể nếu đầu ra tạo tác động mới. Một hoạt động kỹ thuật gần mục đích cũ vẫn có thể thiếu điều kiện pháp lý hoặc biện pháp bảo vệ cần thiết.
+Document **reasoning for each factor**, citing evidence and counterarguments where needed. A case using fewer columns can still represent a major purpose change if outputs create new impacts. A technical activity close to the old purpose may still lack necessary legal conditions or safeguards.
 
-### 5.1. Ba tình huống dễ nhầm
+### 5.1. Three easily confused scenarios
 
-**Tình huống A: Theo dõi lỗi của dịch vụ gửi email**
+**Scenario A: Monitoring email delivery service errors**
 
-Mục đích cũ: gửi email xác nhận đơn. Mục đích mới được mô tả: thống kê lỗi gửi để bảo đảm thông báo hoạt động. Có quan hệ chức năng tương đối gần, nhưng **không có lý do để log toàn bộ địa chỉ và nội dung email** nếu tỷ lệ thành công và mã lỗi là đủ. Thay đổi có thể được xem xét như hoạt động hỗ trợ vận hành, vẫn phải cập nhật luồng log và retention.
+Old purpose: send order confirmation emails. Described new purpose: count send errors to ensure notifications work. Functionally close, yet **there is no reason to log full addresses and email contents** when success rates and error codes suffice. The change may be treated as operational support, still requiring updated log flows and retention.
 
-**Tình huống B: Sử dụng email đơn hàng cho tiếp thị**
+**Scenario B: Using order emails for marketing**
 
-Mục đích cũ: hoàn tất giao dịch và gửi thông báo đơn. Mục đích mới: mời mua sản phẩm. Không thể suy luận quyền tái sử dụng từ trạng thái “có email”. Phải xem căn cứ xử lý, phạm vi lựa chọn nhận marketing, thông tin đã cung cấp, bên nhận mới và quy trình cập nhật khi người dùng thay đổi lựa chọn. Nếu thiếu điều kiện, **không chạy chiến dịch**.
+Old purpose: complete transactions and send order notices. New purpose: promote products. Reuse rights cannot be inferred from "having the email." Check processing basis, marketing opt-in scope, disclosures provided, new recipients, and preference-update workflows. If conditions are missing, **do not run the campaign**.
 
-**Tình huống C: Dùng dữ liệu ticket hỗ trợ để huấn luyện trợ lý AI**
+**Scenario C: Using support ticket data to train an AI assistant**
 
-Mục đích cũ: giải quyết sự cố cụ thể của khách hàng. Mục đích mới: tạo một bộ dữ liệu huấn luyện dài hạn, có thể phục vụ nhiều sản phẩm. Cần đánh giá riêng mục đích mới, thông tin nhạy cảm trong hội thoại, khả năng mô hình ghi nhớ/tiết lộ, nhà cung cấp, thời gian lưu và quy trình xóa. Có thể ưu tiên **dữ liệu giả lập hoặc tài liệu đã được biên tập và kiểm chứng**, thay vì đưa toàn bộ ticket thô sang pipeline.
+Old purpose: resolve a specific customer issue. New purpose: build a long-term training dataset potentially serving multiple products. Separately evaluate the new purpose, sensitive details in conversations, model memorization/leakage potential, vendors, retention, and deletion workflows. Prefer **synthetic data or edited, verified documents** over feeding full raw tickets into the pipeline.
 
-## 6. Hồ sơ đánh giá thay đổi mục đích
+## 6. Purpose change review record
 
-Hồ sơ phải đủ cụ thể để người triển khai và người kiểm toán hiểu **đã chấp thuận điều gì**, không chỉ thấy một ô `approved: true`.
+Records must be concrete enough for implementers and auditors to tell **what was approved**, beyond seeing `approved: true`.
 
-Ví dụ metadata YAML phục vụ tài liệu học tập:
+Educational YAML metadata example:
 
 ~~~yaml
 review_id: pcr-2026-014
@@ -214,11 +214,11 @@ requested_by: analytics-team
 owner: order-platform-team
 old_purpose:
   id: order_fulfillment
-  description: Xử lý và hoàn thành đơn hàng
+  description: Process and fulfill orders
   evidence_ref: policies/purpose/order-fulfillment
 new_purpose:
   id: monthly_revenue_reporting
-  description: Báo cáo doanh thu theo tháng và vùng đủ rộng
+  description: Monthly revenue reporting by sufficiently broad region
   intended_users: [finance_analysts]
 source:
   datasets: [commerce.orders, commerce.customers]
@@ -253,13 +253,13 @@ decision:
   effective_at: null
 ~~~
 
-Trong ví dụ, `needs_clarification` nghĩa là **chưa được phép mở luồng mới**. Trường `customer_id` có thể dùng tạm trong pipeline để tính số khách hàng duy nhất nhưng cần chứng minh tính cần thiết, quyền và retention; không mặc định bỏ qua đánh giá vì mã này không phải tên hoặc email.
+In this example, `needs_clarification` means **the new flow may not open yet**. `customer_id` might be used temporarily in the pipeline to count unique customers, yet requires proving necessity, access rights, and retention; never skip review merely because an ID is not a name or email.
 
-Hồ sơ thực tế nên thêm phiên bản, ngày rà soát tiếp theo, thẩm quyền quyết định, kiểm tra điều kiện khi go-live và liên kết tới data contract hoặc policy enforcement. Không ghi dữ liệu cá nhân thật vào hồ sơ phê duyệt.
+Real records should include version, next review date, decision authority, go-live gate checks, and links to data contracts or policy enforcement. Do not write real personal data into approval records.
 
-## 7. Ví dụ xuyên suốt: từ xử lý đơn hàng sang phân tích và marketing
+## 7. End-to-end example: from order fulfillment to analytics and marketing
 
-Giả sử hệ thống nguồn có:
+Suppose the source system contains:
 
 ~~~text
 customers(
@@ -275,25 +275,25 @@ payment_methods(
 )
 ~~~
 
-Mục đích hiện tại gồm **xử lý đơn**, **thông báo giao dịch** và **thanh toán**. Hai nhóm đề xuất thay đổi:
+Current purposes cover **order processing**, **transaction alerts**, and **payments**. Two teams propose changes:
 
-- Nhóm BI muốn tính doanh thu theo tháng, vùng.
-- Nhóm marketing muốn xuất danh sách email của khách hàng “đã mua nhiều lần” cho nhà cung cấp chiến dịch.
+- BI wants monthly revenue by region.
+- Marketing wants to export email lists of "repeat buyers" to a campaign provider.
 
-### 7.1. Phân tích đề xuất của BI
+### 7.1. Analyzing the BI proposal
 
-Đầu ra mong muốn có thể chỉ là:
+The desired output may simply be:
 
-| Trường đầu ra | Lý do | Có cần dữ liệu gốc định danh ở đầu ra không? |
+| Output field | Reason | Need raw identifying data in output? |
 |---|---|---|
-| `month` | Nhóm thời gian | Không |
-| `region` | Nhóm khu vực đủ rộng | Không |
-| `order_count` | Đo số đơn | Không |
-| `revenue_total` | Tổng doanh thu | Không |
+| `month` | Time bucket | No |
+| `region` | Broad regional bucket | No |
+| `order_count` | Order count | No |
+| `revenue_total` | Revenue sum | No |
 
-Không cần đưa `email`, `phone`, `birth_date` hoặc `payment_token` vào warehouse báo cáo. Nếu ETL đang nối dữ liệu người dùng để xác định vùng, nên xem xét liệu `orders.delivery_region` đã đủ. Nếu cần nối, giới hạn thời gian tồn tại và quyền của tập trung gian.
+Do not send `email`, `phone`, `birth_date`, or `payment_token` to the reporting warehouse. If ETL joins user tables to determine region, check whether `orders.delivery_region` already suffices. If joins are needed, limit lifespan and permissions of intermediate sets.
 
-Ví dụ truy vấn báo cáo trên **view đã được cho phép và được giảm trường**:
+Example reporting query over an **authorized, field-reduced view**:
 
 ~~~sql
 SELECT
@@ -305,58 +305,58 @@ FROM authorized_order_reporting_source
 GROUP BY DATE_TRUNC('month', placed_at), delivery_region;
 ~~~
 
-`authorized_order_reporting_source` là view nguồn giả định đã được kiểm soát mục đích, quyền và phạm vi. Báo cáo còn cần kiểm tra **nhóm nhỏ, truy vấn chênh lệch và khả năng kết hợp với nguồn khác**; việc tổng hợp không tự chứng minh dữ liệu đã hoàn toàn vô danh.
+`authorized_order_reporting_source` is a hypothetical source view governed by purpose, permissions, and scope. Reports must also check **small groups, differencing queries, and joinability with external sources**; aggregation alone does not prove complete anonymity.
 
-**Quyết định có thể có:** yêu cầu hoàn tất đánh giá mục đích/căn cứ, giới hạn schema, bảo vệ dữ liệu trung gian và thử nghiệm rủi ro suy luận trước khi bật pipeline.
+**Possible decision:** require completing purpose/basis evaluation, schema limits, intermediate-data protections, and inference-risk testing before enabling the pipeline.
 
-### 7.2. Phân tích đề xuất của marketing
+### 7.2. Analyzing the marketing proposal
 
-Marketing dự kiến cần `email` và danh sách khách hàng đã mua nhiều lần. Câu hỏi cần làm rõ gồm:
+Marketing expects `email` and repeat-buyer lists. Open questions include:
 
-- Có căn cứ/điều kiện nào cho phép dùng email và lịch sử mua để gửi hoặc cá nhân hóa quảng cáo?
-- `marketing_opt_in` đại diện cho phạm vi gì, lúc nào có hiệu lực, có thể thay đổi/thu hồi ra sao?
-- Tại thời điểm tạo danh sách, khách hàng có còn thuộc tập được phép liên hệ không?
-- Nhà cung cấp chiến dịch có được dùng email cho mục đích của họ hay chuyển tiếp không?
-- Có cần truyền lịch sử giao dịch chi tiết, hay chỉ cần phân nhóm đã được phê duyệt?
-- Có thể thực hiện lựa chọn và gửi thông báo ngay tại hệ thống nguồn để giảm chia sẻ?
-- Bản xuất, log của chiến dịch và bản sao phía nhà cung cấp được xử lý khi kết thúc thế nào?
+- What basis/conditions permit using emails and purchase history to send or personalize ads?
+- What scope does `marketing_opt_in` represent, when did it take effect, and how is it changed/withdrawn?
+- At list generation time, are customers still eligible to be contacted?
+- May the campaign provider use emails for its own purposes or forward them?
+- Must detailed transaction history be transmitted, or only an approved segment flag?
+- Can selection and sending occur at the source system to reduce sharing?
+- How are exports, campaign logs, and vendor copies handled upon completion?
 
-Nếu thiếu bằng chứng về phạm vi sử dụng phù hợp, trạng thái phải là **chờ đánh giá hoặc từ chối**. Không dùng `marketing_opt_in = true` như căn cứ tự động cho mọi chiến dịch hoặc đối tác; ý nghĩa của thuộc tính và quyền xử lý cần được xác minh theo thông tin đã cung cấp và quy định áp dụng.
+Without evidence of appropriate usage scope, status must be **pending review or rejected**. Never treat `marketing_opt_in = true` as automatic basis for all campaigns or partners; attribute semantics and processing authority must be verified against disclosures and applicable rules.
 
-### 7.3. So sánh quyết định
+### 7.3. Decision comparison
 
-| Tiêu chí | Báo cáo doanh thu BI | Chiến dịch marketing |
+| Criterion | BI revenue reporting | Marketing campaign |
 |---|---|---|
-| Mục đích mới | Thống kê vận hành/tài chính | Liên hệ hoặc định hướng hành vi mua |
-| Dữ liệu tối thiểu | Tháng, vùng, số đơn, tổng doanh thu | Thông tin liên hệ đủ điều kiện, phân nhóm nếu được phép |
-| Định danh trực tiếp ở đầu ra | Không cần | Có thể cần để liên hệ |
-| Bên nhận | Warehouse và người dùng BI | Hệ thống chiến dịch, nhà cung cấp và bên nhận tiếp theo |
-| Rủi ro chính | Tái nhận dạng từ nhóm nhỏ/dữ liệu trung gian | Sử dụng ngoài kỳ vọng, chia sẻ ngoài phạm vi |
-| Điều kiện bảo vệ | Projection, tổng hợp, giới hạn truy vấn/retention | Kiểm tra phạm vi cho phép, lựa chọn liên hệ, tối thiểu hóa và xóa tại đích |
-| Kết luận ban đầu | Cần hoàn tất đánh giá và kiểm soát | Không mở luồng khi chưa xác định đủ điều kiện |
+| New purpose | Operational/financial statistics | Contact or influence purchasing behavior |
+| Minimum data | Month, region, order count, total revenue | Eligible contact info, segment if permitted |
+| Direct identifiers in output | Unneeded | May be needed to contact |
+| Recipients | Warehouse and BI users | Campaign systems, vendors, onward recipients |
+| Primary risks | Re-identification from small groups/intermediate data | Out-of-expectation use, out-of-scope sharing |
+| Protection conditions | Projection, aggregation, query/retention limits | Verify permitted scope, contact preferences, minimization, deletion at sink |
+| Initial conclusion | Complete assessment and controls needed | Block flow until sufficient conditions are established |
 
-Không có câu trả lời mặc định “BI được, marketing không được” cho mọi tổ chức. Sự khác biệt là **các câu hỏi, biện pháp và bằng chứng bắt buộc phải xem xét**.
+There is no universal "BI yes, marketing no" answer for every organization. The difference lies in **the mandatory questions, measures, and evidence to examine**.
 
-## 8. Thiết kế data flow để ngăn sử dụng sai mục đích
+## 8. Designing data flows to prevent off-purpose use
 
-Một kiến trúc nên phân biệt **dữ liệu được thu**, **quyền theo mục đích** và **dữ liệu được xuất**.
+An architecture should separate **collected data**, **purpose-based permissions**, and **exported data**.
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu<br/>có classification"] --> B["Purpose registry<br/>mục đích đang được phép"]
+    A["Data source<br/>with classification"] --> B["Purpose registry<br/>currently permitted purposes"]
     B --> C["Policy gate<br/>identity + purpose + scope"]
-    C --> D["Projection / masking<br/>chỉ trường được duyệt"]
-    D --> E["Bên nhận được duyệt"]
-    E --> F["Retention / deletion<br/>theo flow"]
-    G["Purpose change request"] --> H{"Review + quyết định"}
-    H -->|"Đủ điều kiện"| B
-    H -->|"Chưa đủ / từ chối"| I["Giữ chặn luồng mới"]
-    E --> J["Audit metadata<br/>không chứa plaintext"]
+    C --> D["Projection / masking<br/>approved fields only"]
+    D --> E["Approved recipients"]
+    E --> F["Retention / deletion<br/>per flow"]
+    G["Purpose change request"] --> H{"Review + decision"}
+    H -->|"Eligible"| B
+    H -->|"Insufficient / denied"| I["Keep new flow blocked"]
+    E --> J["Audit metadata<br/>no plaintext"]
 ~~~
 
-**Review không thay thế enforcement.** Ngay cả khi mục đích mới được chấp thuận, hệ thống phải giới hạn dữ liệu tại các đường truy cập: API, view, data pipeline, job chạy nền, export và người dùng trực tiếp.
+**Review does not replace enforcement.** Even when a new purpose is approved, systems must constrain data across access paths: APIs, views, data pipelines, background jobs, exports, and direct users.
 
-### 8.1. Giả mã kiểm soát purpose tại điểm truy cập
+### 8.1. Pseudocode for purpose control at access points
 
 ~~~text
 function exportDataForPurpose(actor, purposeId, datasetId, requestedScope):
@@ -381,11 +381,11 @@ function exportDataForPurpose(actor, purposeId, datasetId, requestedScope):
     sendOnlyToApprovedRecipient(output, decision.recipientId)
 ~~~
 
-Đây là **giả mã mô tả hành vi**, không phải sản phẩm policy engine. Trong triển khai thật, kiểm tra danh tính, phạm vi bản ghi, tenant và quyền xuất phải thực hiện trên nguồn dữ liệu tin cậy. Không nhận `purposeId` do client tự khai rồi coi đó là bằng chứng được phép dùng dữ liệu; phải đối chiếu với danh tính dịch vụ, tác vụ và quyết định hiện hành.
+This is **behavioral pseudocode**, not a policy engine product. In real deployments, identity, record scope, tenancy, and export permissions must be checked against trusted sources. Never accept a client-supplied `purposeId` as proof of permission; cross-check against service identity, task, and active decisions.
 
-### 8.2. Data contract theo mục đích
+### 8.2. Purpose-scoped data contracts
 
-Một data contract cho warehouse doanh thu có thể ghi:
+A data contract for a revenue warehouse might state:
 
 ~~~yaml
 contract_id: orders-monthly-revenue-v2
@@ -419,133 +419,133 @@ change_control:
     - extended_retention
 ~~~
 
-Một contract chỉ là cam kết ở dạng dữ liệu; cần **kiểm tra schema, policy và quyền thật** để không truyền thêm trường khi nguồn thay đổi hoặc khi công cụ BI tự dùng `SELECT *`.
+A contract is only a data agreement; **real schema, policy, and permission checks** are needed so source changes or `SELECT *` in BI tools do not leak extra columns.
 
-### 8.3. Thực thi phân tách purpose
+### 8.3. Enforcing purpose separation
 
-Các lựa chọn bổ trợ:
+Complementary options:
 
-- **View hoặc schema chuyên biệt** cho từng mục đích, thay vì cấp bảng đầy đủ cho nhiều dịch vụ.
-- **RBAC/ABAC** kết hợp danh tính, mục đích, nhiệm vụ, tenant, thời gian và mức nhạy cảm.
-- **Allowlist outbound fields** theo từng data contract/recipient.
-- **Purpose tags** trong data catalog và lineage; kiểm tra khi pipeline đổi input/output.
-- **Audit metadata** ghi actor, purpose, resource, hành động và quyết định; tránh log bản rõ.
-- **Quy trình thu hồi** quyền, job, token truy cập và bản sao khi mục đích hết hiệu lực.
+- **Dedicated views or schemas** per purpose, instead of exposing full tables to multiple services.
+- **RBAC/ABAC** combining identity, purpose, task, tenant, time, and sensitivity.
+- **Outbound field allowlists** per data contract/recipient.
+- **Purpose tags** in data catalogs and lineage; check when pipelines change inputs/outputs.
+- **Audit metadata** recording actor, purpose, resource, action, and decision; avoid logging plaintext.
+- **Revocation workflows** for permissions, jobs, access tokens, and copies when a purpose expires.
 
-Không thay thế kiểm soát theo mục đích bằng “đã mã hóa” hay “chỉ dịch vụ nội bộ truy cập”. Dịch vụ có khóa giải mã vẫn có thể sử dụng bản rõ sai mục đích.
+Do not substitute "encrypted" or "internal services only" for purpose-based controls. A service holding decryption keys can still misuse plaintext out of purpose.
 
-## 9. Retention và deletion khi mục đích thay đổi
+## 9. Retention and deletion when purposes change
 
-Một thay đổi mục đích dễ dẫn đến hiện tượng **purpose creep**: dữ liệu tiếp tục được giữ “phòng khi cần” dù mục đích trước đã kết thúc. Đánh giá phải lập kế hoạch vòng đời cụ thể cho từng loại dữ liệu và từng vị trí.
+A purpose change easily causes **purpose creep**: data continues sitting around "just in case" even after the prior purpose ended. Reviews must plan lifecycles concretely per data category and location.
 
-Ví dụ cùng dữ liệu email:
+Example with the same email data:
 
-| Luồng/mục đích | Dữ liệu cần | Sự kiện kết thúc tham khảo | Câu hỏi khi xóa |
+| Flow / purpose | Data needed | Reference end event | Deletion questions |
 |---|---|---|---|
-| Xử lý đơn hàng | Thông tin liên hệ giao dịch cần thiết | Hoàn tất mục đích và các nghĩa vụ liên quan | Có còn căn cứ lưu cho hỗ trợ/tranh chấp không? |
-| Thông báo giao dịch | Email, mã sự kiện cần gửi | Hoàn thành tác vụ và nghĩa vụ lưu liên quan | Queue, retry, log/provider còn bản sao không? |
-| Chiến dịch đã được phép | Liên hệ và thuộc tính chọn lọc theo phạm vi | Kết thúc chiến dịch, thay đổi lựa chọn hoặc thời hạn chính sách | Danh sách export/nhà cung cấp có xử lý yêu cầu không? |
-| Báo cáo doanh thu | Chỉ số tháng/vùng | Theo chính sách báo cáo/tài chính | Bảng trung gian có còn định danh hoặc khóa nối không? |
+| Order processing | Necessary transactional contact info | Completion of purpose and related obligations | Does a retention basis remain for support/disputes? |
+| Transactional alerts | Email, event ID to send | Task completion and related retention duties | Do queues, retries, logs/providers still hold copies? |
+| Approved campaign | Contact and selective attributes per scope | Campaign end, preference change, or policy expiration | Do export lists/vendors handle requests? |
+| Revenue report | Monthly/regional metrics | Per reporting/financial policy | Do intermediate tables retain identifiers or join keys? |
 
-Quy tắc cần phân biệt **mục đích cũ vẫn tiếp tục**, **mục đích mới được phép** và **mục đích đã hết**. Nếu mục đích cũ kết thúc nhưng có một mục đích khác còn căn cứ để giữ một phần dữ liệu, chỉ giữ **phần cần thiết** theo chính sách đó; không mặc định giữ mọi bản sao.
+Rules must distinguish **continuing old purpose**, **permitted new purpose**, and **expired purpose**. If the old purpose ends while another valid purpose keeps part of the data, retain **only the needed portion** under that policy—do not keep every copy by default.
 
-Quy trình đề xuất:
+Suggested process:
 
-1. Xác định mọi bản ghi, trường, dữ liệu phái sinh và bản sao bị ảnh hưởng.
-2. Liên kết mỗi vị trí/bản sao với những mục đích còn đang có hiệu lực.
-3. Với các mục đích hết hiệu lực, xử lý xóa, ẩn, ngừng truy cập hoặc chuyển trạng thái theo nghĩa vụ và chính sách.
-4. Kiểm soát warehouse, search index, cache, queue, log, export, dữ liệu kiểm thử và đối tác.
-5. Với backup không hỗ trợ xóa từng bản ghi tức thời, dùng chính sách vòng đời và **tái áp yêu cầu xóa khi phục hồi**.
-6. Lưu chứng cứ hoàn thành, ngoại lệ được phê duyệt, owner và điểm rà soát.
+1. Identify all affected records, fields, derived data, and copies.
+2. Link each location/copy to currently valid purposes.
+3. For expired purposes, delete, suppress, disable access, or transition status per policy and obligations.
+4. Check warehouses, search indexes, caches, queues, logs, exports, test data, and partners.
+5. For backups lacking immediate per-record deletion, apply lifecycle rules and **re-apply deletion upon restore**.
+6. Store completion evidence, approved exceptions, owners, and review checkpoints.
 
-**Không thể chứng minh mọi dữ liệu đã được xóa chỉ bằng việc xóa bảng nguồn hoặc hủy một khóa dùng chung.** Phải xem xét bản rõ, khóa dự phòng, tập dữ liệu phái sinh và bản sao ở bên nhận.
+**Full deletion cannot be proven solely by deleting from a source table or destroying a shared key.** Inspect plaintext, backup keys, derived datasets, and recipient copies.
 
-## 10. Các đường rò rỉ mục đích dễ bị quên
+## 10. Easily overlooked purpose-leak paths
 
-### 10.1. Log và monitoring
+### 10.1. Logs and monitoring
 
-Nhóm sản phẩm muốn nghiên cứu hành vi người dùng từ log lỗi. Nếu log chứa email, địa chỉ hoặc request body được ghi để chẩn đoán sự cố, việc chuyển sang phân tích hành vi có thể là **mục đích khác**. Nên xác định xem metadata không định danh có đủ không, giảm log ngay từ nguồn và đánh giá lại retention trước khi dùng.
+Product wants to study user behavior from error logs. If logs hold emails, addresses, or request bodies captured for troubleshooting, pivoting to behavioral analytics can be a **different purpose**. Check whether non-identifying metadata suffices, trim logs at the source, and re-assess retention before use.
 
-### 10.2. Data warehouse và data lake
+### 10.2. Data warehouses and data lakes
 
-ETL thường xuất nguyên bảng để “dễ phân tích về sau”. Đó là dấu hiệu scope không gắn với mục đích cụ thể. Khi mở báo cáo mới, phải so lại trường cần, bản ghi, quyền BI, lịch sử dữ liệu và nguy cơ nối nguồn; không suy ra mọi use case analytics đã được phê duyệt chỉ vì dữ liệu có trong warehouse.
+ETL often dumps raw tables to "make future analysis easy." That signals scope unbound to a concrete purpose. When opening a new report, re-verify required fields, records, BI rights, data history, and source-join risks; never assume all analytics use cases are approved just because data sits in the warehouse.
 
-### 10.3. Bản sao thử nghiệm và staging
+### 10.3. Test and staging copies
 
-Chuyển dữ liệu production sang staging để phát triển tính năng có thể tạo ra **người nhận, môi trường và mục đích mới**. Ưu tiên dữ liệu tổng hợp/giả lập. Nếu cần dữ liệu thật trong tình huống được phê duyệt, phải ghi phạm vi, người có quyền, biện pháp giảm nhạy cảm, retention và xóa.
+Copying production to staging for feature development can introduce **new recipients, environments, and purposes**. Prefer synthetic/fake data. Where real data is needed in approved cases, record scope, authorized users, sensitivity reductions, retention, and deletion.
 
-### 10.4. Nhà cung cấp và bên nhận tiếp theo
+### 10.4. Vendors and onward recipients
 
-Một đối tác ban đầu chỉ xử lý thông báo giao dịch nhưng sau đó muốn dùng dữ liệu để đo hiệu quả quảng cáo hoặc đào tạo mô hình riêng. Đó là sự thay đổi phải được đánh giá tại **bên nhận**, kể cả khi doanh nghiệp nguồn không đổi một dòng code. Cần kiểm tra quyền sử dụng tiếp, hợp đồng, nhà thầu phụ, vị trí xử lý, cơ chế chấm dứt và xóa.
+A partner initially handling transactional alerts may later want data to measure ad effectiveness or train proprietary models. That change must be evaluated at the **recipient**, even if the source company changed zero lines of code. Check onward-use rights, contracts, subcontractors, processing locations, termination, and deletion mechanisms.
 
-### 10.5. AI/ML và dữ liệu phái sinh
+### 10.5. AI/ML and derived data
 
-Mô hình học từ dữ liệu có thể tạo ra artifact, embedding, chỉ mục, tập huấn luyện và log suy luận. **Xóa dòng dữ liệu nguồn không tự đảm bảo mọi ảnh hưởng của dữ liệu đó đã biến mất khỏi các artifact.** Vì vậy kế hoạch purpose change cần ghi công nghệ, loại dữ liệu được dùng, quyền truy cập, các bản sao, phương thức kiểm soát/xóa và giới hạn kỹ thuật cần đánh giá.
+Models trained on data can produce artifacts, embeddings, indexes, training sets, and inference logs. **Deleting a source row does not guarantee all influence of that data disappears from artifacts.** Purpose change plans must document technology, data types used, access rights, copies, control/deletion methods, and technical limits to assess.
 
-## 11. Chứng cứ và vai trò trong quy trình phê duyệt
+## 11. Evidence and roles in the approval workflow
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 |---|---|
-| **Người đề xuất** | Mô tả mục đích, lý do cần dữ liệu, trường/bản ghi, kết quả và phương án thay thế |
-| **Data owner** | Xác nhận mục đích hiện hành, chất lượng dữ liệu, phạm vi sử dụng và owner của dữ liệu |
-| **Product/business owner** | Xác nhận nhu cầu thực, tác động nghiệp vụ và cách giải thích cho người dùng |
-| **Security/engineering** | Đánh giá phân quyền, mã hóa, masking, logging, export, data flow và khả năng kiểm soát |
-| **Privacy/legal/compliance** | Đánh giá điều kiện/căn cứ áp dụng, thông tin tới chủ thể, nghĩa vụ, hợp đồng và rủi ro |
-| **Data platform/vendor owner** | Xác nhận vị trí, ETL, nhà cung cấp, retention và cơ chế xóa/thu hồi ở đích |
-| **Người phê duyệt được ủy quyền** | Ghi quyết định, điều kiện, hiệu lực, trách nhiệm và lịch rà soát |
+| **Requester** | Describe purpose, data rationale, fields/records, outcomes, and alternatives |
+| **Data owner** | Confirm active purpose, data quality, usage scope, and data ownership |
+| **Product / business owner** | Confirm real need, business impact, and how users are informed |
+| **Security / engineering** | Assess authorization, encryption, masking, logging, exports, data flows, and enforceability |
+| **Privacy / legal / compliance** | Assess applicable conditions/bases, subject disclosures, duties, contracts, and risks |
+| **Data platform / vendor owner** | Confirm locations, ETL, vendors, retention, and sink deletion/revocation mechanisms |
+| **Authorized approver** | Record decision, conditions, effective dates, accountability, and review schedule |
 
-Một người có thể giữ nhiều vai trò trong tổ chức nhỏ, nhưng **trách nhiệm phải được xác định**, nhất là khi dữ liệu nhạy cảm được mở rộng phạm vi hoặc xử lý bởi bên khác.
+One person may hold multiple roles in smaller organizations, yet **accountability must be clear**, especially when sensitive data expands in scope or goes to external processors.
 
-Tài liệu tối thiểu để truy vết quyết định:
+Minimum documentation for decision traceability:
 
-- Đề xuất trước/sau và mục đích hiện hành có nguồn chứng cứ.
-- Tập trường, phạm vi bản ghi, nhãn và kết quả biến đổi.
-- Ma trận yếu tố đánh giá, các điểm chưa chắc chắn và kết luận.
-- Cơ sở/chính sách áp dụng và việc thông tin/cơ chế lựa chọn đã được thực hiện nếu cần.
-- Data map cập nhật: nguồn, đích, bên nhận và onward transfer.
-- Retention, deletion, kiểm soát kỹ thuật, kết quả thử nghiệm.
-- Quyết định, owner, ngày hiệu lực, điều kiện trước go-live, phiên bản và lần rà soát sau.
+- Before/after proposal and active purpose with source evidence.
+- Field set, record scope, labels, and transformation outputs.
+- Matrix of assessed factors, uncertainties, and conclusions.
+- Applicable basis/policy and confirmation of disclosures/choice mechanisms where needed.
+- Updated data map: sources, sinks, recipients, and onward transfers.
+- Retention, deletion, technical controls, and test results.
+- Decision, owner, effective date, pre-go-live conditions, version, and next review date.
 
-## 12. Kiểm thử purpose change review trong quy trình triển khai
+## 12. Testing purpose change review in deployment workflows
 
-Không nên chỉ có tài liệu phê duyệt mà không có biện pháp phát hiện khi triển khai khác tài liệu.
+Do not rely on approval docs without mechanisms catching drift during deployment.
 
-| Ca kiểm tra | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Request mục đích mới đang `needs_clarification` | Không cấp quyền truy cập hoặc mở export |
-| Pipeline BI thêm `email` vào schema nguồn | Không tự phát cột mới sang đích do allowlist |
-| Tài khoản không có quyền báo cáo tài chính yêu cầu export | Bị từ chối và ghi audit metadata |
-| Người dùng khác tenant truy cập báo cáo chi tiết | Bị giới hạn theo tenant và quyền |
-| Nhà cung cấp đổi đích xử lý hoặc chuyển tiếp | Trigger rà soát lại mục đích/bên nhận/rủi ro |
-| Chỉ số tổng hợp có nhóm rất nhỏ | Bị rà soát hoặc giới hạn đầu ra theo chính sách |
-| Log exception xuất hiện số điện thoại/địa chỉ | Phát hiện rò rỉ và loại bỏ tại nguồn ghi |
-| Mục đích mới hết thời hạn | Thu hồi quyền/job, xử lý bản sao và ghi nhận kết quả |
-| Dữ liệu đã xóa được phục hồi từ backup | Kích hoạt lại quy tắc xóa trước khi tái sử dụng |
-| Thay đổi lựa chọn liên hệ | Loại khỏi luồng liên hệ không còn đủ điều kiện |
-| Reviewer chưa hoàn tất điều kiện trước triển khai | Deployment/release gate giữ trạng thái chưa được phép |
+| New-purpose request stays `needs_clarification` | Access rights and exports remain disabled |
+| BI pipeline source adds `email` column | Allowlist blocks auto-forwarding new column to sink |
+| Account lacking financial-report role requests export | Denied and audit metadata recorded |
+| User from another tenant accesses detailed report | Restricted by tenant and permissions |
+| Vendor changes processing sink or forwards data | Triggers re-assessment of purpose/recipients/risk |
+| Aggregated metric contains very small group | Reviewed or output suppressed per policy |
+| Exception log emits phone number or address | Leak detected and stripped at logging source |
+| New purpose reaches expiration | Permissions/jobs revoked, copies handled, outcome logged |
+| Deleted data restored from backup | Re-triggers deletion rules prior to reuse |
+| Contact preference changes | Excluded from ineligible contact flows |
+| Reviewer conditions incomplete pre-deployment | Deployment/release gate keeps unapproved state |
 
-Cơ chế thực thi có thể là policy engine, quy trình review và kiểm tra cấu hình, test contract, hoặc nhiều lớp kết hợp. Tự động hóa có thể ngăn vi phạm đã định nghĩa nhưng **không thay thế đánh giá ngữ cảnh và căn cứ xử lý**.
+Enforcement may combine policy engines, review gates, configuration checks, contract tests, or layered controls. Automation catches defined violations, yet **does not replace contextual and basis assessment**.
 
-## 13. Sai lầm phổ biến
+## 13. Common mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| “Dữ liệu đã tồn tại nên được dùng lại” | Mục đích mở rộng không được đánh giá | Tạo request và xét phạm vi mới trước khi xử lý |
-| Mô tả mục đích “cải thiện dịch vụ” quá rộng | Không thể kiểm tra tính cần thiết | Viết kết quả, trường, người nhận, thời gian cụ thể |
-| Đồng nhất tính tương thích với tính hợp pháp | Bỏ sót điều kiện riêng cho hoạt động mới | Đánh giá cả bối cảnh mục đích và cơ sở/điều kiện áp dụng |
-| Chỉ xem dữ liệu đầu vào | Bỏ sót thông tin suy luận từ join, profile hoặc mô hình | Phân loại lại đầu ra và dữ liệu phái sinh |
-| Hash/mã hóa rồi tự coi là vô danh | Dữ liệu vẫn có thể truy ngược hoặc nối lại | Đánh giá khả năng tái nhận dạng và quyền khóa |
-| Quyết định “approved” nhưng không giới hạn trường | Pipeline có thể xuất `SELECT *` | Projection/allowlist và data contract |
-| Không xem log/queue/backup và dữ liệu thử nghiệm | Có bản sao ngoài mục đích mới | Data map đến từng đích, retention riêng |
-| Không tính đến bên nhận tiếp theo | Đối tác dùng dữ liệu ngoài phạm vi | Review thỏa thuận, nhà thầu phụ và onward transfer |
-| Không cập nhật thông tin hoặc lựa chọn khi cần | Chủ thể không biết hoặc không kiểm soát hoạt động mới | Quy trình thông tin/quyền phù hợp với từng trường hợp |
-| Tự động gộp các mục đích sau khi duyệt | Quyền truy cập lan rộng, khó ngừng một mục đích | Purpose ID riêng, phạm vi quyền và retention riêng |
-| Xóa primary rồi đóng ticket | Warehouse, cache, export và đối tác còn dữ liệu | Propagate deletion, kiểm chứng và kiểm soát restore |
-| Không tái đánh giá khi schema hoặc use case đổi | Mục đích cũ bị mở rộng âm thầm | Trigger review và phát hiện schema drift |
+| "Data already exists so we can reuse it" | Purpose expansion goes unassessed | Submit request and evaluate new scope before processing |
+| Writing "improve service" as an overbroad purpose | Impossible to test necessity | State concrete outcomes, fields, recipients, and durations |
+| Equating compatibility with lawfulness | Skips distinct conditions for new activity | Evaluate both purpose context and applicable bases/conditions |
+| Checking only input data | Misses inferences from joins, profiles, or models | Re-classify outputs and derived data |
+| Hashing/encrypting and assuming anonymity | Data remains traceable or joinable | Assess re-identification risk and key access |
+| Decision marked "approved" without field limits | Pipelines may run `SELECT *` | Projections/allowlists and data contracts |
+| Ignoring logs/queues/backups and test data | Copies persist outside the new purpose | Map data to every sink; assign distinct retention |
+| Ignoring onward recipients | Partners use data out of scope | Review agreements, subcontractors, and onward transfers |
+| Failing to update notices or choices when needed | Subjects lack awareness or control over new activity | Run appropriate disclosure/rights workflow per case |
+| Merging purposes post-approval | Access rights sprawl; hard to shut down one purpose | Separate purpose IDs, permission scopes, and retention |
+| Deleting primary and closing ticket | Warehouse, caches, exports, and partners retain data | Propagate deletion, verify, and control restores |
+| Failing to re-evaluate when schema or use case changes | Old purpose expands silently | Review triggers and schema drift detection |
 
-## 14. Bài thực hành: đánh giá ba đề xuất xử lý tiếp
+## 14. Practical exercise: evaluating three further-processing proposals
 
-Một nền tảng lưu:
+A platform stores:
 
 ~~~text
 customer_profiles(
@@ -560,48 +560,47 @@ support_tickets(
 )
 ~~~
 
-Các mục đích hiện tại đã được khai báo: xử lý đơn và giao hàng; thông báo giao dịch; giải quyết phiếu hỗ trợ. Nhóm sản phẩm đưa ra ba đề xuất:
+Current declared purposes: order processing and delivery; transactional notifications; resolving support tickets. Product submits three proposals:
 
-1. **Báo cáo:** tính tổng doanh thu theo tháng và vùng để lập kế hoạch tồn kho.
-2. **Tiếp thị:** xuất email và lịch sử mua hàng cho một đối tác xây chiến dịch cá nhân hóa.
-3. **AI hỗ trợ:** dùng nguyên văn `support_tickets.message_body` và email để huấn luyện trợ lý trả lời tự động.
+1. **Reporting:** sum monthly revenue by region for inventory planning.
+2. **Marketing:** export emails and purchase history to a partner building personalized campaigns.
+3. **Support AI:** use verbatim `support_tickets.message_body` and email to train an auto-reply assistant.
 
-### Yêu cầu
+### Requirements
 
-- Với mỗi đề xuất, viết một mục đích cụ thể và chỉ rõ khác biệt so với mục đích hiện tại.
-- Liệt kê dữ liệu cần và có thể bỏ, giảm độ chi tiết hoặc thay thế bằng dữ liệu giả/tổng hợp.
-- Xác định loại dữ liệu nhạy cảm và rủi ro sau khi JOIN, phân nhóm hoặc xây mô hình.
-- Xác định bên nhận, vùng xử lý cần xác minh, dữ liệu phái sinh, backup/log và thời hạn đề xuất.
-- Phân tích quan hệ mục đích ban đầu/mới, kỳ vọng, tác động, điều kiện/căn cứ và lựa chọn của chủ thể.
-- Đưa ra một trong các quyết định: `approved`, `approved_with_conditions`, `needs_clarification` hoặc `rejected`. Mỗi quyết định phải có **lập luận và bằng chứng cần thu thập**.
-- Đề xuất ít nhất ba kiểm soát có thể kiểm chứng trong code/pipeline và cơ chế xóa khi hết mục đích.
+- For each proposal, write a specific purpose and highlight differences from current purposes.
+- List required fields and fields that can be omitted, coarsened, or replaced by fake/synthetic data.
+- Identify sensitive data types and risks after JOINs, segmentation, or modeling.
+- Identify recipients, processing regions to verify, derived data, backups/logs, and proposed retention.
+- Analyze old/new purpose alignment, expectations, impacts, conditions/bases, and subject choices.
+- Issue one decision: `approved`, `approved_with_conditions`, `needs_clarification`, or `rejected`. Each decision must include **reasoning and evidence to gather**.
+- Propose at least three verifiable controls in code/pipelines and deletion mechanisms upon purpose completion.
 
-### Gợi ý đánh giá
+### Assessment guide
 
-**Đề xuất 1 – báo cáo doanh thu:** có thể giới hạn đầu ra ở tháng, vùng, số đơn và doanh thu. Không cần email, số điện thoại, ngày sinh, địa chỉ chi tiết hoặc văn bản ticket. Nếu pipeline cần dùng `customer_id` để tổng hợp, đánh giá phần trung gian và xóa sau khi xử lý; kiểm tra nguy cơ nhóm nhỏ. Quyết định phù hợp có thể là **chờ làm rõ hoặc duyệt có điều kiện**, phụ thuộc kết quả đánh giá căn cứ, mục đích và rủi ro.
+**Proposal 1 – revenue reporting:** output can be limited to month, region, order count, and revenue. Email, phone, birthdate, detailed address, and ticket text are unneeded. If the pipeline uses `customer_id` temporarily to aggregate, assess intermediate exposure and delete post-processing; check small-group risks. A suitable decision may be **needs clarification or approved with conditions**, depending on basis, purpose, and risk assessments.
 
-**Đề xuất 2 – tiếp thị:** đây là use case khác với giao dịch; cần làm rõ phạm vi lựa chọn liên hệ, căn cứ xử lý, dữ liệu dùng để phân nhóm, bên nhận/nhà thầu phụ và quyền sử dụng tiếp. Không gửi toàn bộ lịch sử mua hàng mặc định. Nếu thiếu điều kiện xử lý, **chưa cho phép export**. Không suy ra `marketing_opt_in` bao phủ mọi hoạt động chỉ từ tên cột.
+**Proposal 2 – marketing:** a distinct use case from transactions; clarify contact-preference scope, processing basis, segmentation fields, recipients/subcontractors, and onward-use rights. Do not send full purchase history by default. Without sufficient processing conditions, **block export**. Never infer `marketing_opt_in` covers every activity from the column name alone.
 
-**Đề xuất 3 – AI hỗ trợ:** văn bản ticket có thể chứa thông tin nhạy cảm không có trong schema. Huấn luyện mô hình làm phát sinh tập train, embedding, checkpoint/artifact và nhà cung cấp mới; việc xóa/phục hồi cần đánh giá trước. Có thể thử **kịch bản giả lập, văn bản đã biên tập và dữ liệu tổng hợp** trước khi dùng dữ liệu thật. Yêu cầu đánh giá riêng về mục đích, sự cần thiết, an toàn và quyền của chủ thể.
+**Proposal 3 – support AI:** ticket text can hold sensitive info absent from the schema. Model training spawns training sets, embeddings, checkpoints/artifacts, and new vendors; deletion/recovery must be assessed upfront. Trial **synthetic scenarios, redacted text, and synthetic data** before touching real data. Require separate review of purpose, necessity, security, and subject rights.
 
-Bài đạt yêu cầu khi người học có thể chỉ ra: *mục đích cũ/mới, ranh giới được phép, loại/trường dữ liệu, rủi ro, bên nhận, quyết định có điều kiện, biện pháp thực thi và vòng đời kết thúc*. Chỉ trả lời “mục đích mới có lợi cho doanh nghiệp” là chưa đủ.
+Submissions succeed when learners identify: *old/new purpose, permitted boundaries, data categories/fields, risks, recipients, conditional decision, enforcement measures, and termination lifecycle*. Answering only "the new purpose benefits the business" is insufficient.
 
-## 15. Checklist trước khi cho phép mục đích mới
+## 15. Pre-approval checklist for a new purpose
 
-- [ ] Mục đích ban đầu có hồ sơ và nguồn bằng chứng rõ ràng.
-- [ ] Mục đích mới được mô tả cụ thể, xác định được kết quả và ngày/điều kiện kết thúc.
-- [ ] Đã đánh giá mức độ liên hệ giữa hai mục đích, bối cảnh và kỳ vọng ban đầu.
-- [ ] Đã đánh giá cơ sở/điều kiện xử lý, thông tin và lựa chọn áp dụng.
-- [ ] Có danh sách field, bản ghi, loại dữ liệu và nhãn cho nguồn lẫn đầu ra.
-- [ ] Tính cần thiết của mỗi trường đã được chứng minh; đã xem xét phương án giảm dữ liệu.
-- [ ] Có đánh giá về khả năng nối dữ liệu, suy luận, nhóm nhỏ và dữ liệu phái sinh.
-- [ ] Data map bao phủ bên nhận, nhà thầu phụ, vùng xử lý, log, staging, backup và export.
-- [ ] Quyền theo tác vụ, mục đích, vai trò, tenant và bản ghi được kiểm soát.
-- [ ] Data contract, schema allowlist và chính sách export đã được cập nhật.
-- [ ] Có retention, deletion và cơ chế thu hồi khi mục đích kết thúc.
-- [ ] Điều kiện phải hoàn tất trước khi mở luồng được theo dõi và xác minh.
-- [ ] Có reviewer, owner, quyết định, version, ngày hiệu lực và lịch rà soát.
-- [ ] Khi thay schema, người nhận, mục đích, thời gian lưu hoặc phương pháp xử lý sẽ đánh giá lại.
+- [ ] Original purpose has clear records and source evidence.
+- [ ] New purpose is concretely described with defined outputs and end date/conditions.
+- [ ] Degree of relationship between purposes, context, and initial expectations was evaluated.
+- [ ] Processing basis/conditions, disclosures, and applicable choices were assessed.
+- [ ] Lists of fields, records, data types, and labels exist for both source and outputs.
+- [ ] Necessity of every field was justified; data-reduction options were examined.
+- [ ] Joinability, inference, small groups, and derived data risks were evaluated.
+- [ ] Data map covers recipients, subcontractors, processing regions, logs, staging, backups, and exports.
+- [ ] Permissions by action, purpose, role, tenant, and record are enforced.
+- [ ] Data contracts, schema allowlists, and export policies are updated.
+- [ ] Retention, deletion, and revocation mechanisms exist upon purpose completion.
+- [ ] Pre-launch conditions are tracked and verified.
+- [ ] Reviewer, owner, decision, version, effective date, and review schedule exist.
+- [ ] Changes to schemas, recipients, purposes, retention, or processing methods trigger re-evaluation.
 
-**Điểm cần ghi nhớ:** Purpose change review bảo đảm dữ liệu đã thu thập **không tự động trở thành nguồn dùng cho bất kỳ mục đích mới nào**. Quy trình tốt bắt đầu từ mục đích rõ ràng, đối chiếu ngữ cảnh/căn cứ, chứng minh tính cần thiết, giới hạn bên nhận và kiểm soát kỹ thuật, rồi duy trì retention và xóa đến tận bản sao cuối cùng.
-
+**Point to remember:** Purpose change review ensures collected data **does not automatically become a free-for-all source for any new purpose**. Sound workflows start from a clear purpose, cross-check context/bases, prove necessity, constrain recipients and technical controls, and maintain retention and deletion down to the very last copy.

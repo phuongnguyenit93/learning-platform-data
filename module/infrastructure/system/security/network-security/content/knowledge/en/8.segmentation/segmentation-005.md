@@ -1,207 +1,207 @@
-# Security zone
+# Security Zones
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** Segmentation  
-> **Chủ đề:** Security zone — thiết kế và bảo vệ các vùng mạng theo mức độ phơi lộ, chức năng, độ nhạy tài sản và ranh giới kiểm soát truy cập.
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** Segmentation  
+> **Topic:** Security zones — designing and protecting network zones by exposure level, function, asset sensitivity, and access-control boundaries.
 
-Một hệ thống mạng an toàn cần phân biệt các khu vực có vai trò khác nhau: Internet, mạng khách, máy trạm, dịch vụ công khai, backend, dữ liệu, hạ tầng quản trị, VPN, mạng giám sát và tài nguyên đám mây. **Security zone** là cách tổ chức các tài sản và luồng truy cập thành vùng có chính sách bảo vệ nhất quán, để một sự cố ở vùng này không dễ lan sang vùng khác.
+A secure network must distinguish areas with different roles: the Internet, guest networks, workstations, public-facing services, backends, data stores, management infrastructure, VPNs, monitoring networks, and cloud resources. A **security zone** is a way to organize assets and access flows into regions with consistent protection policies so that an incident in one zone cannot easily spread to another.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích security zone, trust boundary và sự khác nhau giữa **phân vùng logic**, **subnet/VLAN** và **chính sách phân đoạn được thực thi**.
-2. Phân loại vùng theo chức năng, độ phơi lộ và rủi ro, từ DMZ, người dùng, Wi-Fi khách, ứng dụng, dữ liệu đến quản trị, VPN và cloud.
-3. Vẽ sơ đồ lưu lượng giữa các vùng, xác định điểm thực thi firewall/ACL, microsegmentation, identity-aware access và giám sát.
-4. Xây dựng ma trận **zone-to-zone**, quy tắc least privilege, default deny, kiểm soát đường đi ngược và ngoại lệ.
-5. Thiết kế đường truy cập an toàn cho dịch vụ public, ứng dụng nội bộ, database và control plane; nhận ra rủi ro di chuyển ngang.
-6. Kiểm thử đường đi thực tế và phân tích log, route, NAT, DNS, IDS/IPS để xác định chính sách nào cho phép hoặc chặn lưu lượng.
+1. Explain security zones, trust boundaries, and the differences between **logical zoning**, **subnets/VLANs**, and **enforced segmentation policies**.
+2. Classify zones by function, exposure, and risk—from DMZ, users, guest Wi-Fi, applications, and data to management, VPN, and cloud.
+3. Diagram inter-zone traffic flows and identify firewall/ACL enforcement points, microsegmentation, identity-aware access, and monitoring.
+4. Build a **zone-to-zone** matrix, least-privilege rules, default deny, return-path controls, and exception governance.
+5. Design secure access paths for public services, internal apps, databases, and the control plane; recognize lateral movement risks.
+6. Test actual paths and analyze logs, routes, NAT, DNS, and IDS/IPS to determine which policy permits or blocks traffic.
 
-## 1. Security zone là gì?
+## 1. What Is a Security Zone?
 
-**Security zone** là một nhóm tài sản hoặc điểm kết nối được áp dụng chính sách bảo vệ mạng tương đồng, dựa trên đặc điểm nghiệp vụ, yêu cầu an toàn và rủi ro. Một zone có thể gồm một hay nhiều subnet, VLAN, workload, network interface hoặc tập tài nguyên được quản lý; cũng có thể chỉ gồm một nhóm workload nhỏ khi dùng microsegmentation.
+A **security zone** is a group of assets or connection points governed by similar network protection policies based on business characteristics, security requirements, and risk. A zone may contain one or more subnets, VLANs, workloads, network interfaces, or managed resource sets; it can also consist of a small workload group when using microsegmentation.
 
-Ví dụ:
+Examples:
 
-- **Internet/Untrusted:** nguồn truy cập ngoài phạm vi quản lý trực tiếp.
-- **DMZ/Public services:** reverse proxy hoặc cổng dịch vụ nhận kết nối từ Internet.
-- **User:** laptop và thiết bị nhân viên được quản lý.
-- **Application:** API/backend xử lý nghiệp vụ.
-- **Data:** cơ sở dữ liệu, kho lưu trữ dữ liệu nhạy cảm.
-- **Management:** bastion, thiết bị/quản trị hệ thống và giao diện control plane.
-- **Guest:** thiết bị khách hoặc thiết bị chưa được xác minh.
-- **Monitoring:** collector, logging, IDS/IPS, SIEM.
+- **Internet/Untrusted:** access sources outside direct administrative control.
+- **DMZ/Public services:** reverse proxies or service gateways receiving Internet connections.
+- **User:** managed employee laptops and endpoints.
+- **Application:** business-processing APIs and backends.
+- **Data:** databases and sensitive data repositories.
+- **Management:** bastions, system/network administration devices, and control plane interfaces.
+- **Guest:** visitor devices or unverified endpoints.
+- **Monitoring:** collectors, logging, IDS/IPS, SIEM.
 
-Đường ranh giới giữa hai zone là nơi các quy tắc truy cập cần được xác định và thực thi. Quy tắc có thể dựa trên địa chỉ, cổng, giao thức, danh tính, ngữ cảnh thiết bị hoặc yêu cầu ứng dụng, tùy khả năng của điểm kiểm soát.
+The boundary between two zones is where access rules must be defined and enforced. Rules can evaluate addresses, ports, protocols, identity, device context, or application criteria depending on the capabilities of the control point.
 
-**Ba khái niệm cần phân biệt:**
+**Concepts to distinguish:**
 
-| Khái niệm | Trả lời câu hỏi | Lưu ý |
+| Concept | Question Answered | Notes |
 |---|---|---|
-| **Security zone** | Tài sản nào có cùng vai trò/rủi ro và chính sách? | Là mô hình chính sách và phạm vi quản trị |
-| **Subnet / VLAN / VPC subnet** | Địa chỉ hoặc lưu lượng L2/L3 được tổ chức ra sao? | Là cấu trúc mạng; có thể được dùng để hiện thực zone nhưng tự nó chưa bảo đảm phân đoạn |
-| **Trust boundary** | Ở đâu dữ liệu/danh tính/quyền phải được xác minh lại? | Có thể đi qua zone hoặc tồn tại ngay trong cùng zone |
-| **Segmentation control** | Cơ chế nào thực sự chặn/cho phép đường truy cập? | Firewall, ACL, security group, network policy, identity-aware gateway... |
+| **Security zone** | Which assets share a role/risk profile and policy? | A policy and governance model |
+| **Subnet / VLAN / VPC subnet** | How are addressing or L2/L3 flows structured? | Network structure; can implement a zone but does not guarantee segmentation by itself |
+| **Trust boundary** | Where must data/identity/permissions be re-verified? | Can cross zones or exist within the same zone |
+| **Segmentation control** | Which mechanism actually blocks/permits access paths? | Firewalls, ACLs, security groups, network policies, identity-aware gateways... |
 
-**Chỉ đặt máy chủ vào VLAN khác chưa chứng minh đã bảo vệ được zone.** Nếu định tuyến giữa VLAN tự do và không có rule giới hạn, các máy chủ vẫn có thể kết nối với nhau. Ngược lại, microsegmentation có thể tách workload trong cùng subnet khi có điểm thực thi chính sách phù hợp.
+**Merely placing servers in different VLANs does not prove the zone is protected.** If inter-VLAN routing is open without restrictive rules, servers can still connect to each other. Conversely, microsegmentation can separate workloads in the same subnet when an appropriate policy enforcement point exists.
 
-### Mục đích bảo mật
+### Security Objectives
 
-- **Giảm bề mặt tấn công:** Một máy khách không cần kết nối trực tiếp tới database, bộ quản trị hoặc thiết bị mạng.
-- **Hạn chế di chuyển ngang:** Khi một endpoint bị chiếm, quyền truy cập từ đó đến các zone khác vẫn bị giới hạn.
-- **Cô lập dịch vụ public:** Lưu lượng Internet chỉ đến những điểm vào cần thiết, không đi thẳng vào vùng dữ liệu/quản trị.
-- **Tập trung quan sát:** Các điểm chuyển vùng là nơi hữu ích để đặt log, firewall, IDS/IPS và đo lưu lượng.
-- **Áp chính sách nhất quán:** Giảm rule đơn lẻ khó quản lý và gắn đường mạng với tài sản, mục đích, người sở hữu.
+- **Reduce attack surface:** A client does not need direct connections to databases, management engines, or network gear.
+- **Limit lateral movement:** When an endpoint is compromised, its access to other zones remains constrained.
+- **Isolate public services:** Internet traffic reaches only required entry points and cannot go directly to data or management zones.
+- **Centralize visibility:** Zone transitions are practical places to deploy logging, firewalls, IDS/IPS, and flow measurement.
+- **Enforce consistent policy:** Reduces hard-to-manage one-off rules and ties network paths to assets, purposes, and owners.
 
-Không zone nào mặc nhiên “an toàn tuyệt đối”. Một máy chủ bên trong zone được bảo vệ vẫn có thể bị lạm dụng; cần xác thực, phân quyền và giám sát ngay cả khi các hệ thống ở gần nhau.
+No zone is inherently "completely safe." A server inside a protected zone can still be abused; authentication, authorization, and monitoring remain necessary even between closely placed systems.
 
-## 2. Nguyên tắc thiết kế zone
+## 2. Zone Design Principles
 
-### 2.1 Phân nhóm theo chức năng và rủi ro
+### 2.1 Group by Function and Risk
 
-Bắt đầu bằng danh mục **tài sản và luồng dữ liệu**: hệ thống nhận lưu lượng công khai, backend, database, hệ thống danh tính, DNS, dịch vụ cloud, thiết bị quản trị, Wi-Fi và đối tác. Xác định mỗi tài sản phục vụ ai, dữ liệu quan trọng đến đâu, ai quản lý và điều gì xảy ra nếu tài sản bị chiếm.
+Start with an inventory of **assets and data flows**: systems accepting public traffic, backends, databases, identity systems, DNS, cloud services, management appliances, Wi-Fi, and partners. Determine whom each asset serves, how critical its data is, who administers it, and what happens if it is compromised.
 
-Không nên xếp mọi hệ thống có cùng mức nhạy cảm vào một zone nếu chúng có **vai trò và quyền kết nối rất khác nhau**. Ví dụ, một máy chủ ứng dụng cần nhận request từ gateway và gọi database, trong khi database nên chỉ chấp nhận các luồng từ ứng dụng được phê duyệt. Chúng cần hai zone dù đều quan trọng.
+Do not place systems with the same sensitivity level in one zone if they have **very different roles and connectivity permissions**. For example, an application server needs to receive requests from a gateway and call a database, whereas the database should only accept flows from approved applications. They need separate zones even though both are critical.
 
-### 2.2 Least privilege và kiểm soát hai chiều
+### 2.2 Least Privilege and Bidirectional Control
 
-**Least privilege** ở mạng nghĩa là cho phép chính xác luồng cần thiết: nguồn nào, đích nào, cổng/giao thức nào, theo hướng nào, cho mục đích gì. Chính sách ở ứng dụng và IAM tiếp tục giới hạn hành động được phép.
+**Least privilege** at the network level means permitting only the exact required flows: which source, which destination, which port/protocol, in which direction, and for what purpose. Application and IAM policies further restrict permitted actions.
 
-Với zone nhạy cảm, mô hình phổ biến là **default deny** cho những kết nối mới xuyên ranh giới, rồi mở từng luồng đã được duyệt. Tuy nhiên phải tính đến hạ tầng nền như DNS, NTP, xác thực, giám sát, sao lưu, health check và xử lý sự cố. Default deny là **quyết định trong phạm vi chính sách cụ thể**, không phải lệnh tự động chặn mọi gói trong cả mạng.
+For sensitive zones, a common pattern is **default deny** for new cross-boundary connections, then opening each approved flow. However, account for underlying infrastructure such as DNS, NTP, authentication, monitoring, backups, health checks, and incident response. Default deny is a **decision within a specific policy scope**, not a command that blindly drops every packet across the entire network.
 
-### 2.3 Đặt điểm thực thi ở đường đi thật
+### 2.3 Place Enforcement Points on the Actual Path
 
-Một rule chỉ có tác dụng nếu luồng đi qua **policy enforcement point (PEP)**. Các đường đi khác như route nội bộ, L2 adjacency, kết nối private, VPN, peering, overlay hay cloud transit có thể bỏ qua firewall dự định nếu kiến trúc không kiểm tra cẩn thận.
+A rule only works if flows traverse the **policy enforcement point (PEP)**. Alternative paths such as internal routes, Layer 2 adjacency, private links, VPNs, peering, overlays, or cloud transit can bypass an intended firewall if the architecture is not carefully audited.
 
-Trong cùng zone có thể có **east-west traffic** không qua firewall biên. Khi đó, cân nhắc firewall phân tán, host firewall, security group hoặc network policy để giới hạn giao tiếp giữa workload.
+Within a single zone, **east–west traffic** can occur without touching a perimeter firewall. Consider distributed firewalls, host firewalls, security groups, or network policies to restrict workload-to-workload communication.
 
-### 2.4 Danh tính và ngữ cảnh vẫn quan trọng
+### 2.4 Identity and Context Still Matter
 
-Zone mô tả một phần **vị trí mạng**, không chứng minh người dùng hoặc workload được phép thực hiện thao tác. Một người có VPN vào user zone không tự có quyền tới admin zone; một dịch vụ được firewall cho phép đến database vẫn phải xác thực và phân quyền trong database. Zero Trust nhấn mạnh việc kiểm tra danh tính, quyền và ngữ cảnh đối với từng tài nguyên.
+A zone partially describes **network location**, not proof that a user or workload is authorized for an operation. Someone on VPN inside the user zone does not automatically have rights in the admin zone; a service permitted by a firewall to reach a database must still authenticate and be authorized within the database. Zero Trust emphasizes verifying identity, permissions, and context for each resource.
 
-## 3. Phân loại security zone thường gặp
+## 3. Common Security Zone Classifications
 
-| Zone | Tài sản ví dụ | Đối tượng truy cập chính | Nguy cơ nổi bật |
+| Zone | Example Assets | Primary Access Subjects | Key Risks |
 |---|---|---|---|
-| **External / Internet** | Client công khai, hệ thống ngoài tổ chức | Không được coi là danh tính nội bộ | Lưu lượng thù địch, giả mạo, quét dịch vụ, DDoS |
-| **DMZ / Public ingress** | Reverse proxy, WAF, public load balancer | Internet → dịch vụ công khai cần thiết | Thành phần phơi lộ bị chiếm làm bàn đạp |
-| **User / Corporate** | Laptop, desktop, ứng dụng nhân viên | Người dùng đã xác thực và thiết bị quản lý | Phishing, mã độc, thiết bị bị chiếm |
-| **Guest / BYOD** | Wi-Fi khách, thiết bị chưa được quản lý | Internet giới hạn; thường không vào tài nguyên nội bộ | Thiết bị không đáng tin, khó xác minh trạng thái |
-| **Application** | API, backend, worker, message processor | Gateway và dịch vụ được cấp quyền | Lateral movement, quyền service quá rộng |
-| **Data** | Database, data warehouse, kho bí mật | Ứng dụng/bộ phận xử lý có thẩm quyền | Rò rỉ, sửa/xóa dữ liệu, ransomware |
-| **Management** | Bastion, hypervisor, thiết bị mạng, cloud control plane | Quản trị viên được xác thực mạnh | Chiếm quyền điều khiển diện rộng |
-| **Identity / Shared services** | DNS, NTP, IdP, PKI, directory | Nhiều zone phụ thuộc dịch vụ nền | Chuyển hướng, giả mạo, đứt xác thực |
-| **Security monitoring** | SIEM, log collector, sensor, NDR/IDS | Agent/sensor gửi telemetry, SOC phân tích | Lộ topology, xóa/sửa log, mất tín hiệu |
-| **Partner / Third party** | Kết nối nhà cung cấp/đối tác | Chỉ dịch vụ cụ thể theo hợp đồng | Quyền đối tác mở rộng ra mạng nội bộ |
-| **OT / IoT** | Thiết bị nhà máy, cảm biến, camera, printer | Gateway và hệ thống điều khiển cần thiết | Phần mềm cũ, khó vá, yêu cầu sẵn sàng cao |
-| **Cloud workloads** | VPC/VNet, subnet, pod, managed service | Workload và private endpoint được phép | Peering/transit, IAM và egress sai phạm vi |
+| **External / Internet** | Public clients, external systems | Not treated as internal identities | Hostile traffic, spoofing, scanning, DDoS |
+| **DMZ / Public ingress** | Reverse proxy, WAF, public load balancer | Internet → needed public services | Exposed components compromised as pivot points |
+| **User / Corporate** | Laptops, desktops, employee apps | Authenticated users and managed devices | Phishing, malware, endpoint compromise |
+| **Guest / BYOD** | Guest Wi-Fi, unmanaged devices | Restricted Internet; normally barred from internal assets | Untrusted devices, hard-to-verify posture |
+| **Application** | APIs, backends, workers, message processors | Authorized gateways and services | Lateral movement, overly broad service permissions |
+| **Data** | Databases, data warehouses, secret stores | Authorized applications/processing tiers | Data exfiltration, tampering/deletion, ransomware |
+| **Management** | Bastions, hypervisors, network gear, cloud control plane | Strongly authenticated administrators | Broad control takeover |
+| **Identity / Shared services** | DNS, NTP, IdP, PKI, directory | Multiple zones depend on baseline services | Redirection, spoofing, auth disruption |
+| **Security monitoring** | SIEM, log collectors, sensors, NDR/IDS | Agents/sensors sending telemetry, SOC analysts | Topology exposure, log tampering, blind spots |
+| **Partner / Third party** | Vendor/partner interconnects | Specific contracted services only | Partner access expanding into internal network |
+| **OT / IoT** | Factory equipment, sensors, cameras, printers | Required gateways and control systems | Legacy software, hard to patch, high availability needs |
+| **Cloud workloads** | VPC/VNet, subnets, pods, managed services | Permitted workloads and private endpoints | Over-scoped peering/transit, IAM, and egress |
 
-Đây là **nhóm mẫu**, không phải danh mục bắt buộc hay thứ bậc tin cậy cố định. Có thể tách thành nhiều zone con, ví dụ production và staging, mạng thanh toán, dữ liệu cá nhân, hệ thống sao lưu, quản trị mạng và quản trị ứng dụng. Tên zone cần đi kèm định nghĩa, owner và rule rõ ràng.
+These are **reference groups**, not a mandatory catalog or fixed trust hierarchy. Subzones can be created—for example, production vs. staging, payment networks, personal data, backup systems, network admin, and application admin. Zone names must come with clear definitions, owners, and rules.
 
-### Độ tin cậy không nên là “số tầng” tuyến tính
+### Trust Should Not Be a Linear "Tier Number"
 
-Có thể xem DMZ bị phơi lộ hơn backend, nhưng không nên suy ra rằng mọi kết nối từ “vùng trong” sang “vùng ngoài” đều an toàn hoặc mọi hệ thống trong data zone đều tin tưởng lẫn nhau. Chẳng hạn một backend xử lý nội dung do người dùng gửi lên có thể cần mức cô lập riêng dù vẫn nằm ở tầng ứng dụng.
+While a DMZ is more exposed than a backend, never assume all connections from an "inner zone" to an "outer zone" are safe or that systems inside the data zone inherently trust each other. For example, a backend processing user-uploaded files may need separate isolation even while sitting in the application tier.
 
-Thay vì một thứ hạng đơn giản, hãy ghi **chính sách kết nối cụ thể giữa các cặp zone** và kiểm tra **danh tính/tài nguyên** tại các điểm xử lý yêu cầu.
+Instead of a simple numerical rank, document **specific connectivity policies per zone pair** and verify **identity/resources** at request-handling points.
 
-## 4. Sơ đồ kiến trúc mẫu: vùng mạng và trust boundary
+## 4. Reference Architecture Diagram: Zones and Trust Boundaries
 
-Xét một ứng dụng web nội bộ có endpoint công khai và một hệ thống quản trị riêng:
+Consider an internal web application with a public endpoint and a dedicated management system:
 
 ```mermaid
 flowchart TD
     EXT["Internet / Untrusted"]
-    GUEST["Wi-Fi khách"]
-    USERS["Nhân viên / Thiết bị quản lý"]
+    GUEST["Guest Wi-Fi"]
+    USERS["Employees / Managed Devices"]
     VPN["VPN / ZTNA"]
-    subgraph DMZ["Zone DMZ / Public ingress"]
-        WAF["WAF / Reverse proxy / Load balancer"]
+    subgraph DMZ["DMZ / Public Ingress Zone"]
+        WAF["WAF / Reverse Proxy / Load Balancer"]
     end
-    subgraph APP["Zone ứng dụng"]
+    subgraph APP["Application Zone"]
         API["Application API"]
-        JOB["Background worker"]
+        JOB["Background Worker"]
     end
-    subgraph DATA["Zone dữ liệu"]
+    subgraph DATA["Data Zone"]
         DB[("Database")]
     end
-    subgraph MGMT["Zone quản trị"]
+    subgraph MGMT["Management Zone"]
         BASTION["Bastion + MFA"]
-        CTRL["Management / Control plane"]
+        CTRL["Management / Control Plane"]
     end
-    subgraph SHARED["Zone dịch vụ nền"]
+    subgraph SHARED["Shared Services Zone"]
         DNS["Internal DNS / IdP / NTP"]
     end
-    subgraph SEC["Zone giám sát"]
+    subgraph SEC["Monitoring Zone"]
         MON["Collector / SIEM / IDS"]
     end
 
-    EXT -->|"HTTPS 443 qua firewall"| WAF
-    WAF -->|"HTTPS tới endpoint được duyệt"| API
-    API -->|"DB port cần thiết"| DB
-    API -->|"Luồng nghiệp vụ"| JOB
-    USERS -->|"Xác thực + chính sách truy cập"| VPN
-    VPN -->|"Chỉ tài nguyên được cấp"| API
-    GUEST -->|"Internet có kiểm soát"| EXT
-    BASTION -->|"Admin đã xác thực"| CTRL
-    CTRL -->|"Quản trị có giới hạn"| API
-    CTRL -->|"Quản trị có giới hạn"| DB
+    EXT -->|"HTTPS 443 via firewall"| WAF
+    WAF -->|"HTTPS to approved endpoints"| API
+    API -->|"Required DB port"| DB
+    API -->|"Business flow"| JOB
+    USERS -->|"Auth + access policy"| VPN
+    VPN -->|"Only granted resources"| API
+    GUEST -->|"Controlled Internet"| EXT
+    BASTION -->|"Authenticated Admin"| CTRL
+    CTRL -->|"Restricted admin"| API
+    CTRL -->|"Restricted admin"| DB
     API -.->|"DNS / Identity / Time"| DNS
     WAF -.->|"Audit / Telemetry"| MON
     API -.->|"Audit / Telemetry"| MON
     DB -.->|"Audit / Telemetry"| MON
 ```
 
-Sơ đồ mô tả **các luồng được cho phép theo chức năng**, không phải tất cả luồng thực tế. Cần bổ sung route, gateway, interface, CIDR, thiết bị thực thi, vùng cloud/overlay và chính sách chiều về khi triển khai. Liên kết từ Wi-Fi khách ra Internet **không hàm ý** khách được đi ngược vào DMZ, ứng dụng hoặc mạng nhân viên.
+The diagram shows **functionally permitted flows**, not every physical flow. Implementation requires adding routes, gateways, interfaces, CIDRs, enforcement appliances, cloud/overlay regions, and return-path policies. The link from Guest Wi-Fi to the Internet **does not imply** guests can pivot back into the DMZ, applications, or employee network.
 
-### Gắn điểm thực thi và câu hỏi kiểm soát
+### Mapping Enforcement Points and Control Questions
 
-| Ranh giới | Điểm thực thi thường gặp | Câu hỏi cần trả lời |
+| Boundary | Common Enforcement Points | Questions to Answer |
 |---|---|---|
-| Internet → DMZ | Edge firewall, WAF, DDoS protection | Chỉ dịch vụ/cổng public nào được nhận kết nối mới? |
-| DMZ → App | Internal firewall, service mesh / host firewall | Reverse proxy có thể gọi đúng backend, endpoint và port cần thiết không? |
-| App → Data | Segmentation firewall, security group, NetworkPolicy | Chỉ workload có danh tính/nhiệm vụ phù hợp được truy cập DB? |
-| User/VPN → App | NAC, VPN/ZTNA, identity-aware gateway | Danh tính người dùng, thiết bị và tài nguyên được cho phép ra sao? |
-| Management → Workloads | Bastion, PAM, IAM/RBAC, audit | Ai có quyền quản trị, thao tác nào, trong phiên nào? |
-| Các zone → Shared services | Firewall, DNS policy, IdP access policy | Cần dịch vụ nền nào; tránh mở truy cập hai chiều không cần thiết? |
-| Các zone → Monitoring | Egress policy, auth collector, audit | Sensor có chỉ được gửi telemetry cần thiết; ai đọc/xóa log? |
+| Internet → DMZ | Edge firewall, WAF, DDoS protection | Which exact public services/ports may receive new connections? |
+| DMZ → App | Internal firewall, service mesh / host firewall | Can the reverse proxy call only the exact needed backend, endpoint, and port? |
+| App → Data | Segmentation firewall, security group, NetworkPolicy | Can only workloads with the right identity/role reach the DB? |
+| User/VPN → App | NAC, VPN/ZTNA, identity-aware gateway | How are user identity, device posture, and allowed resources enforced? |
+| Management → Workloads | Bastion, PAM, IAM/RBAC, audit | Who has admin rights, for which operations, in which sessions? |
+| Zones → Shared services | Firewall, DNS policy, IdP access policy | Which baseline services are needed without opening unneeded two-way access? |
+| Zones → Monitoring | Egress policy, auth collector, audit | Can sensors send only needed telemetry; who can read/delete logs? |
 
-## 5. Ma trận zone-to-zone: từ kiến trúc đến rule
+## 5. Zone-to-Zone Matrix: From Architecture to Rules
 
-Một **zone matrix** diễn đạt chính sách theo cặp vùng nguồn–đích trước khi chuyển thành ACL, firewall rule hay cloud policy. Đừng viết rule trước khi biết ứng dụng thực sự cần luồng gì.
+A **zone matrix** expresses policy by source–destination zone pairs before translating into ACLs, firewall rules, or cloud policies. Never write rules before knowing what flows the application actually requires.
 
-Giả định lab có các mạng sau (địa chỉ dùng cho minh họa trong tổ chức):
+Suppose the lab has these networks (illustrative internal organizational addresses):
 
-| Zone | Subnet giả định | Tài sản chính |
+| Zone | Hypothetical Subnet | Key Assets |
 |---|---|---|
-| Guest | `10.10.10.0/24` | Wi-Fi khách |
-| User | `10.10.20.0/24` | Laptop nhân viên |
+| Guest | `10.10.10.0/24` | Guest Wi-Fi |
+| User | `10.10.20.0/24` | Employee laptops |
 | DMZ | `10.10.30.0/24` | Reverse proxy `10.10.30.10` |
 | App | `10.10.40.0/24` | API `10.10.40.20` |
 | Data | `10.10.50.0/24` | DB `10.10.50.30` |
 | Management | `10.10.60.0/24` | Bastion `10.10.60.10` |
 | Shared DNS | `10.10.70.0/24` | Resolver `10.10.70.53` |
 
-**Yêu cầu nghiệp vụ:** Người dùng ngoài Internet truy cập website qua DMZ; reverse proxy chuyển request tới API; API gọi DB trên TCP 5432; nhân viên quản trị vào bastion qua kênh quản trị có MFA; các zone cần được phân giải DNS từ resolver được quản lý.
+**Business requirements:** External Internet users access the website via DMZ; the reverse proxy forwards requests to the API; the API calls the DB on TCP 5432; administrators enter the bastion via an MFA-protected management channel; zones resolve DNS from the managed resolver.
 
-| Nguồn | Đích | Dịch vụ / điều kiện | Quyết định chính sách |
+| Source | Destination | Service / Conditions | Policy Decision |
 |---|---|---|---|
-| Internet | Reverse proxy trong DMZ | TCP 443, đúng public endpoint | **ALLOW** kết nối; WAF/TLS kiểm tra bổ sung |
-| Internet | App, Data, Management | Mọi kết nối trực tiếp | **DENY** |
-| Guest | User, App, Data, Management | Mọi kết nối mới | **DENY** |
-| Guest | Internet | Qua egress được duyệt | **ALLOW có kiểm soát** |
-| DMZ reverse proxy | App API | TCP 443 đến đúng endpoint | **ALLOW** |
-| DMZ | Data | Mọi kết nối mới | **DENY** |
-| App API | Database | TCP 5432, đúng nguồn/đích | **ALLOW**; DB vẫn xác thực |
-| Các App khác | Database | Không có nhu cầu được cấp | **DENY** |
-| User/VPN | App API | Qua cổng truy cập danh tính | **ALLOW theo policy**; API kiểm tra role |
-| User/VPN | Management | Trừ kênh admin có thẩm quyền | **DENY** |
-| Admin qua bastion | API/quản trị thiết bị | Đúng nguồn, giao thức, role và MFA | **ALLOW có audit** |
-| Zone được cấp | Shared DNS | UDP/TCP 53 đến resolver được quản lý | **ALLOW** |
-| Mọi zone | Đường khác chưa cấp phép vào Data/Management | Không có rule | **DEFAULT DENY** |
+| Internet | Reverse proxy in DMZ | TCP 443, exact public endpoint | **ALLOW** connection; WAF/TLS inspect further |
+| Internet | App, Data, Management | Any direct connection | **DENY** |
+| Guest | User, App, Data, Management | Any new connection | **DENY** |
+| Guest | Internet | Via approved egress | **Controlled ALLOW** |
+| DMZ reverse proxy | App API | TCP 443 to exact endpoint | **ALLOW** |
+| DMZ | Data | Any new connection | **DENY** |
+| App API | Database | TCP 5432, exact source/destination | **ALLOW**; DB still authenticates |
+| Other Apps | Database | No granted need | **DENY** |
+| User/VPN | App API | Via identity access gateway | **Policy ALLOW**; API verifies roles |
+| User/VPN | Management | Except authorized admin channel | **DENY** |
+| Admin via bastion | API/device management | Exact source, protocol, role, and MFA | **Audited ALLOW** |
+| Permitted zones | Shared DNS | UDP/TCP 53 to managed resolver | **ALLOW** |
+| Any zone | Unapproved paths to Data/Management | No rule | **DEFAULT DENY** |
 
-**Nguyên tắc đọc ma trận:** Hàng `ALLOW` chỉ thể hiện được phép đưa kết nối qua ranh giới tương ứng; dịch vụ đích vẫn kiểm tra authentication, authorization và TLS. Hàng `DENY` diễn đạt những kết nối không có nhu cầu. Rule nên mô tả cả **source identity/asset** khi điểm thực thi có hỗ trợ, tránh dùng toàn bộ CIDR nếu chỉ một máy cần kết nối.
+**How to read the matrix:** `ALLOW` rows mean connections are permitted to cross that boundary; the target service still enforces authentication, authorization, and TLS. `DENY` rows express unnecessary connections. Rules should specify **source identity/asset** where supported by the enforcement point, avoiding entire CIDRs when only one host needs access.
 
-### Mô tả chính sách trung lập với nhà cung cấp
+### Vendor-Neutral Policy Expression
 
 ```yaml
 policyId: zone-app-to-reporting-db
@@ -214,235 +214,235 @@ toAsset: reporting-db
 protocol: tcp
 destinationPort: 5432
 decision: allow
-reason: "Reporting API cần kết nối dữ liệu"
+reason: "Reporting API needs data access"
 approval: "CHG-EXAMPLE-204"
 reviewBy: "2027-02-28"
 logging:
   connectionDecision: true
 ```
 
-Đây là **mẫu tài liệu**, không phải YAML chuẩn chạy trực tiếp trên mọi thiết bị. Hệ thực thi có thể chỉ hỗ trợ CIDR/port; các điều kiện như `fromWorkload`, `reviewBy` hoặc `approval` cần giải pháp policy management và identity integration bổ sung.
+This is a **documentation template**, not valid YAML to run directly on every appliance. Enforcement platforms may support only CIDR/port; conditions such as `fromWorkload`, `reviewBy`, or `approval` require supplementary policy management and identity integration tools.
 
-## 6. Các công nghệ hiện thực security zone
+## 6. Technologies Implementing Security Zones
 
-| Công nghệ | Vai trò | Điều không nên mặc định |
+| Technology | Role | What Not to Assume |
 |---|---|---|
-| **VLAN / subnet** | Tổ chức broadcast domain và địa chỉ; thuận tiện đặt boundary | VLAN tách riêng không tự chặn luồng L3 nếu inter-VLAN routing mở |
-| **VRF / routing domain** | Tách bảng định tuyến, kiểm soát việc route giữa các miền | Route isolation không thay thế kiểm tra quyền ở endpoint |
-| **Router ACL** | Lọc theo IP, giao thức, port theo khả năng thiết bị | ACL stateless có thể cần rule chiều về; không hiểu quyền ứng dụng |
-| **Stateful firewall** | Kiểm soát phiên, zone pair, NAT, inspection, logging | Rule ALLOW không cấp quyền admin hoặc thay thế TLS |
-| **NGFW / IDS / IPS** | Phân loại ứng dụng và phát hiện/chặn mẫu tấn công | Mã hóa, QUIC/ECH, throughput và cấu hình ảnh hưởng khả năng quan sát |
-| **Host firewall / distributed firewall** | Giới hạn lưu lượng giữa máy/workload kể cả cùng subnet | Cần quản lý policy nhất quán và bảo vệ agent/host |
-| **802.1X / NAC / RADIUS** | Xác thực điểm truy cập có dây/Wi-Fi, gán role/VLAN/dACL | MAC allowlist không phải xác thực thiết bị mạnh |
-| **VPN / ZTNA / identity-aware proxy** | Cấp đường truy cập theo user, device, app, context | Vào VPN không tương đương được truy cập toàn mạng |
-| **Cloud security group / NACL** | Lọc luồng ở NIC hoặc subnet tùy nền tảng | SG và NACL có ngữ nghĩa stateful/stateless khác nhau |
-| **Kubernetes NetworkPolicy** | Hạn chế pod ingress/egress khi CNI hỗ trợ | Không thay thế Kubernetes RBAC, service auth hoặc cloud IAM |
-| **Service mesh / mTLS / API gateway** | Xác thực workload và thực thi policy ở tầng dịch vụ | mTLS chứng thực service, không luôn bảo đảm quyền end user |
-| **DNS policy** | Phân giải tên riêng, chặn tên có rủi ro theo chính sách | DNS trả IP không cấp quyền kết nối; DoH và cache cần được xét |
+| **VLAN / subnet** | Organizes broadcast domains and addressing; convenient boundary anchor | Separate VLANs do not block L3 flows if inter-VLAN routing is open |
+| **VRF / routing domain** | Separates routing tables, controls routing across domains | Route isolation does not replace endpoint permission checks |
+| **Router ACL** | Filters by IP, protocol, port per device capability | Stateless ACLs may require return rules; unaware of app permissions |
+| **Stateful firewall** | Controls sessions, zone pairs, NAT, inspection, logging | ALLOW rules do not grant admin rights or replace TLS |
+| **NGFW / IDS / IPS** | Classifies applications and detects/blocks attack patterns | Encryption, QUIC/ECH, throughput, and placement affect visibility |
+| **Host firewall / distributed firewall** | Restricts traffic between hosts/workloads even in the same subnet | Requires consistent policy management and agent/host protection |
+| **802.1X / NAC / RADIUS** | Authenticates wired/Wi-Fi access points, assigns roles/VLANs/dACLs | MAC allowlisting is not strong device authentication |
+| **VPN / ZTNA / identity-aware proxy** | Grants access paths by user, device, app, context | Entering the VPN does not equal whole-network access |
+| **Cloud security group / NACL** | Filters flows at NIC or subnet depending on platform | SGs and NACLs have differing stateful/stateless semantics |
+| **Kubernetes NetworkPolicy** | Restricts pod ingress/egress when supported by CNI | Does not replace Kubernetes RBAC, service auth, or cloud IAM |
+| **Service mesh / mTLS / API gateway** | Authenticates workloads and enforces service-layer policies | mTLS authenticates the service, not necessarily end-user permissions |
+| **DNS policy** | Resolves internal names, blocks risky names per policy | DNS returning an IP does not grant connection rights; consider DoH and caches |
 
-**Chọn công nghệ theo đường lưu lượng thật và yêu cầu quản lý**. Ví dụ, hai pod cùng node có thể không đi qua firewall biên; hai VPC có thể có đường peering riêng; máy trạm có thể kết nối mạng khác khi roaming; giao thức UDP và IPv6 có thể chịu rule khác TCP/IPv4. Mọi đường cần được inventory và thử nghiệm.
+**Choose technology based on actual traffic paths and governance needs.** For example, two pods on the same node might bypass a perimeter firewall; two VPCs might have separate peering; workstations might join other networks while roaming; UDP and IPv6 might hit different rules than TCP/IPv4. Every path must be inventoried and tested.
 
-### Lưu lượng north-south và east-west
+### North–South and East–West Traffic
 
-- **North-south:** vào/ra môi trường, ví dụ Internet → DMZ hoặc data center → Internet. Tường lửa biên thường có tác dụng rõ.
-- **East-west:** giữa ứng dụng, máy chủ, workload và zone nội bộ. Nếu cho phép quá rộng, kẻ tấn công có thể di chuyển ngang sau khi một máy bị chiếm.
+- **North–south:** entering/leaving the environment, e.g., Internet → DMZ or data center → Internet. Perimeter firewalls have clear impact here.
+- **East–west:** between internal applications, servers, workloads, and zones. If overly permissive, attackers can move laterally after compromising one host.
 
-**Microsegmentation** thu nhỏ vùng tin cậy đến từng workload hoặc nhóm ứng dụng, giúp hạn chế east-west. Nó vẫn cần phân loại tài sản, chính sách có owner và khả năng quan sát; một “zero trust” được gắn nhãn nhưng không có thực thi/kiểm thử không tạo ra ranh giới thực.
+**Microsegmentation** shrinks trust domains down to individual workloads or application groups, helping constrain east–west traffic. It still requires asset classification, rule ownership, and observability; labeling something "zero trust" without enforcement and testing creates no real boundary.
 
-## 7. DMZ: cô lập dịch vụ hướng Internet
+## 7. DMZ: Isolating Internet-Facing Services
 
-**DMZ (demilitarized zone)** là vùng đặt các thành phần cần tiếp nhận hoặc xử lý lưu lượng từ mạng ít tin cậy, ví dụ public reverse proxy, WAF hoặc mail gateway. Mục tiêu là hạn chế việc một dịch vụ public bị xâm phạm dẫn đến truy cập trực tiếp các vùng quan trọng.
+A **DMZ (demilitarized zone)** hosts components that receive or process traffic from less-trusted networks, such as public reverse proxies, WAFs, or mail gateways. The goal is to prevent a compromise of a public service from yielding direct access to critical zones.
 
-### Mô hình chuẩn cho ứng dụng web
+### Standard Web Application Model
 
 ```text
 Internet
    |
-   | HTTPS 443 đến địa chỉ public
+   | HTTPS 443 to public address
    v
-[Edge Firewall / DDoS protection]
+[Edge Firewall / DDoS Protection]
    |
    v
 [DMZ: WAF + Reverse Proxy]
    |
-   | HTTPS / mTLS tới đúng backend
+   | HTTPS / mTLS to exact backend
    v
 [Application Zone: API]
    |
-   | Cổng DB được cấp phép
+   | Approved DB port
    v
 [Data Zone: Database]
 
-Bị chặn trực tiếp:
+Directly blocked:
   Internet  -X-> Data / Management
   DMZ       -X-> Database
   Guest     -X-> Application / Management
 ```
 
-Kiến trúc có thể dùng load balancer managed service và cloud-native WAF, không nhất thiết cần máy vật lý riêng cho DMZ. Điều cốt lõi là **đường đi bắt buộc qua điểm thực thi có quyền phù hợp**, không tạo đường tắt từ public endpoint đến DB/control plane.
+The architecture can use managed load balancers and cloud-native WAFs rather than requiring physical DMZ hardware. The core requirement is **mandatory traversal through properly scoped enforcement points**, with no shortcuts from public endpoints to DBs or the control plane.
 
-### Những sai lầm dễ gặp ở DMZ
+### Common DMZ Mistakes
 
-1. Đặt reverse proxy trong DMZ nhưng cho phép `DMZ → Internal Any/Any`.
-2. Gắn quyền cloud IAM hoặc secret quản trị rộng cho service public.
-3. Bỏ qua xác thực giữa reverse proxy và backend vì “đều nằm trong nội bộ”.
-4. Cho phép server trong DMZ trực tiếp mở phiên quản trị tới tất cả server.
-5. Chỉ kiểm soát inbound, để DMZ outbound tùy ý tới Internet và các subnet khác.
-6. Cho Internet truy cập một public IP có NAT trực tiếp về backend hoặc control plane mà không đi qua policy dự kiến.
+1. Placing a reverse proxy in the DMZ while permitting `DMZ → Internal Any/Any`.
+2. Attaching broad cloud IAM permissions or admin secrets to a public-facing service.
+3. Skipping authentication between the reverse proxy and backend because "both are internal."
+4. Allowing DMZ servers to open administrative sessions directly to all servers.
+5. Controlling only inbound traffic while leaving DMZ outbound wide open to the Internet and other subnets.
+6. Exposing a public IP with direct NAT to a backend or control plane, bypassing intended policies.
 
-Đặt kiểm soát ở cả **inbound, outbound và east-west** phù hợp với chức năng; cùng với vá lỗi, hardening, authn/authz, TLS và log theo ngữ cảnh.
+Place controls on **inbound, outbound, and east–west** flows appropriate to function—alongside patching, hardening, authn/authz, TLS, and contextual logging.
 
-## 8. User, guest, Wi-Fi, VPN và management zone
+## 8. User, Guest, Wi-Fi, VPN, and Management Zones
 
-### User và guest có mức tin cậy khác nhau
+### Users and Guests Have Different Trust Levels
 
-Máy nhân viên đã được quản lý có thể được cấp truy cập ứng dụng nội bộ theo vai trò. Thiết bị khách/BYOD không được xác minh nên thường chỉ được kết nối Internet qua kênh giới hạn. Có thể dùng:
+Managed employee devices can access internal applications by role. Unverified guest/BYOD devices should typically connect only to the Internet via a restricted channel. Tools include:
 
-- **802.1X/EAP/RADIUS** để xác thực người dùng/thiết bị trước khi cấp VLAN hoặc role.
-- **NAC posture** để kiểm tra trạng thái thiết bị khi nền tảng hỗ trợ.
-- **Guest isolation**, hạn chế giao tiếp client-to-client và chặn tới hạ tầng nội bộ.
-- **ACL/firewall theo zone** để áp dụng ranh giới dù SSID hoặc VLAN đã tách.
+- **802.1X/EAP/RADIUS** to authenticate users/devices before assigning VLANs or roles.
+- **NAC posture** to check device health where supported by the platform.
+- **Guest isolation**, limiting client-to-client talk and blocking internal infrastructure.
+- **Zone-based ACLs/firewalls** to enforce boundaries even after SSID or VLAN separation.
 
-**MAC address** có thể bị giả mạo hoặc thay đổi qua randomization; MAC allowlist chỉ là lớp bổ trợ, không phải căn cứ duy nhất để cho thiết bị vào management zone.
+**MAC addresses** can be spoofed or randomized; MAC allowlists are only a supplementary control, never sole grounds to admit a device into the management zone.
 
-### VPN là đường truy cập, không phải quyền quản trị
+### VPN Is an Access Path, Not Administrative Authority
 
-Một tài khoản VPN hợp lệ có thể cần truy cập reporting app nhưng không nên mặc nhiên kết nối được server dữ liệu hoặc thiết bị mạng. Với **split tunneling**, cần hiểu những route nào đi qua VPN và nơi DNS được phân giải; với **full tunnel**, vẫn cần giới hạn truy cập theo ứng dụng/role. Kiểm tra các trường hợp DNS nội bộ, DoH, route và policy VPN để tránh lộ tên nội bộ hoặc tạo đường truy cập sai.
+A valid VPN account may need access to a reporting app but should never implicitly reach database servers or network gear. With **split tunneling**, know which routes traverse the VPN and where DNS resolves; with **full tunnel**, still restrict access by application/role. Check internal DNS, DoH, routes, and VPN policies to avoid leaking internal names or creating unintended access paths.
 
-### Management zone cần bảo vệ đặc biệt
+### Management Zones Need Special Protection
 
-Zone quản trị có thể chứa giao diện hypervisor, switch/router, firewall, Kubernetes API, bastion, hệ thống cấp quyền và control plane cloud. Một tài khoản ở đây thường ảnh hưởng đến nhiều hệ thống.
+The management zone can contain hypervisor UIs, switches/routers, firewalls, the Kubernetes API, bastions, authorization systems, and the cloud control plane. One account here often impacts many systems.
 
-Thiết kế phổ biến: chỉ cho kết nối từ **bastion/identity-aware gateway**, bắt buộc xác thực mạnh, phân quyền theo thao tác, ghi audit phiên và giới hạn thời gian/nguồn truy cập. Tách **management plane** khỏi **data plane**; không dùng tài khoản/SSH key quản trị chung trên mọi host khi có thể hạn chế theo vai trò.
+Common design: allow connections only from a **bastion/identity-aware gateway**, require strong authentication, authorize per operation, record session audits, and restrict time/source access. Separate the **management plane** from the **data plane**; do not reuse shared admin accounts/SSH keys across all hosts when role scoping is possible.
 
-## 9. Zone trong cloud và hybrid network
+## 9. Zones in Cloud and Hybrid Networks
 
-Cloud có nhiều cách tạo và bảo vệ zone: **VPC/VNet, subnet, route table, security group, network ACL, private endpoint, workload identity, cloud firewall** và nền tảng quản lý chính sách. Những thành phần này không tự tạo security zone an toàn nếu route/peer/transit được mở và IAM quá rộng.
+Clouds offer many ways to build and protect zones: **VPCs/VNets, subnets, route tables, security groups, network ACLs, private endpoints, workload identities, cloud firewalls**, and policy management platforms. These primitives do not create secure zones automatically if routes/peering/transit are open and IAM is overly broad.
 
-| Tình huống | Rủi ro thiết kế | Kiểm soát nên kiểm tra |
+| Scenario | Design Risk | Controls to Inspect |
 |---|---|---|
-| VPC A peering VPC B | Đường mới cho workload truy cập subnet không dự kiến | Route, SG/NACL, firewall, identity và luồng được duyệt |
-| Transit gateway / hub-spoke | Một hub có thể nối nhiều mạng tưởng như độc lập | Route segmentation, policy giữa spoke, log |
-| Public load balancer tới private backend | Chính sách backend quá rộng hoặc public endpoint bypass | Listener, target group, SG/firewall, WAF, TLS |
-| Private endpoint tới dịch vụ managed | Đường “private” bị hiểu nhầm là tự có quyền | IAM, endpoint policy, resource policy, DNS/route |
-| Kubernetes nhiều namespace | Coi namespace như network isolation mặc định | CNI hỗ trợ NetworkPolicy, default deny và chính sách pod-to-pod |
-| Hybrid VPN / dedicated link | VPC có route tới management hoặc data center rộng | Prefix/route advertisement, firewall zone, DNS forwarding |
-| Multi-account/subscription | IAM/role và resource sharing vượt môi trường | Guardrails, identity boundary, log control plane, policy ownership |
+| VPC A peering VPC B | New path letting workloads reach unintended subnets | Routes, SG/NACL, firewalls, identity, and approved flows |
+| Transit gateway / hub-spoke | A hub can interconnect seemingly independent networks | Route segmentation, inter-spoke policies, logs |
+| Public load balancer to private backend | Overly broad backend policy or public endpoint bypass | Listeners, target groups, SGs/firewalls, WAF, TLS |
+| Private endpoint to managed service | "Private" path mistaken for automatic authorization | IAM, endpoint policies, resource policies, DNS/routes |
+| Multi-namespace Kubernetes | Treating namespaces as default network isolation | CNI supporting NetworkPolicy, default deny, pod-to-pod policies |
+| Hybrid VPN / dedicated link | VPC has broad routes into management or data center | Prefix/route advertisements, firewall zones, DNS forwarding |
+| Multi-account/subscription | IAM/roles and resource sharing crossing environments | Guardrails, identity boundaries, control-plane logs, policy ownership |
 
-Trong Kubernetes, một NetworkPolicy chỉ có hiệu lực khi plugin mạng hỗ trợ thực thi các trường yêu cầu. Sự vắng mặt policy không đồng nghĩa đã chặn pod-to-pod. Ngoài ra, rule ingress/egress là các điều kiện độc lập; một luồng có thể cần được cho phép ở **cả phía gửi và phía nhận** tùy policy áp dụng.
+In Kubernetes, a NetworkPolicy only takes effect when the network plugin enforces the required fields. Absence of policy does not mean pod-to-pod traffic is blocked. Additionally, ingress and egress rules are evaluated independently; a flow may need permission on **both the sending and receiving sides** depending on active policies.
 
-### Cloud không thay thế threat modeling
+### Cloud Does Not Replace Threat Modeling
 
-Khi mô hình hóa mối đe dọa, vẽ cả **cloud control plane** và các dịch vụ API quản trị. Nhiều sai sót có thể không bắt nguồn từ đường L3/L4: một workload có quyền IAM tạo role hoặc đọc secret rộng vẫn gây tác động lớn dù nó nằm trong private subnet. Cần phối hợp security zone với RBAC/IAM, quản lý danh tính workload và audit.
+When threat modeling, map both the **cloud control plane** and management API services. Many weaknesses do not originate from L3/L4 paths: a workload with IAM permission to create roles or read broad secrets still poses major risk even inside a private subnet. Combine security zones with RBAC/IAM, workload identity management, and auditing.
 
-## 10. Dịch vụ nền và lưu lượng thường bị bỏ sót
+## 10. Baseline Services and Frequently Overlooked Flows
 
-Bản thiết kế default deny có thể làm gián đoạn hệ thống nếu bỏ quên các dịch vụ nền:
+A default-deny design can break systems if baseline services are forgotten:
 
-| Phụ thuộc | Vì sao cần | Hướng kiểm soát |
+| Dependency | Why Needed | Control Approach |
 |---|---|---|
-| **DNS** | Phân giải tên dịch vụ nội bộ/công cộng | Chỉ tới resolver được duyệt; xét UDP/TCP 53, split DNS, DoH/DoT |
-| **Time sync / NTP** | Đồng hồ cho TLS, token, log và ứng dụng | Chỉ tới nguồn thời gian được quản lý |
-| **IdP / Directory / PKI** | Đăng nhập, xác minh chứng chỉ, cấp/kiểm tra token | Luồng xác thực tối thiểu, chính sách danh tính |
-| **Monitoring / Log collector** | Điều tra và phát hiện IDS/IPS | Hướng gửi một chiều khi phù hợp; phân quyền collector |
-| **Backup / Restore** | Phục hồi sự cố và dữ liệu | Quyền tối thiểu, đường restore riêng, hạn chế rủi ro lan truyền |
-| **Update / Artifact registry** | Cập nhật phần mềm/container image | Proxy hoặc egress allowlist được quản lý |
-| **Health check / Load balancer** | Kiểm tra dịch vụ có sẵn sàng không | Chỉ mở từ probe chính thức tới endpoint sức khỏe |
-| **Service discovery / message broker** | Ứng dụng giao tiếp với dịch vụ phụ thuộc | Giới hạn theo đúng workload, port và danh tính |
+| **DNS** | Resolve internal/public service names | Only to approved resolvers; consider UDP/TCP 53, split DNS, DoH/DoT |
+| **Time sync / NTP** | Clocks for TLS, tokens, logs, and apps | Only to managed time sources |
+| **IdP / Directory / PKI** | Sign-in, certificate verification, token issuance/checks | Minimal auth flows, identity policies |
+| **Monitoring / Log collector** | Investigation and IDS/IPS detection | One-way push where appropriate; collector access controls |
+| **Backup / Restore** | Incident and data recovery | Least privilege, separate restore path, limit propagation risk |
+| **Update / Artifact registry** | Software/container image updates | Managed proxy or egress allowlist |
+| **Health check / Load balancer** | Verify backend readiness | Open only from official probes to health endpoints |
+| **Service discovery / message broker** | Applications communicating with dependent services | Restrict to exact workloads, ports, and identities |
 
-Ví dụ, DNS qua UDP 53 có thể hoạt động nhưng một số truy vấn hợp lệ cần TCP 53; chặn TCP sẽ tạo lỗi khó đoán. Tương tự, chỉ kiểm soát IPv4 có thể bỏ qua luồng IPv6. Thiết kế zone phải xem cả IPv4, IPv6, overlay, NAT và các cơ chế khám phá dịch vụ.
+For instance, DNS over UDP 53 may work while certain valid queries require TCP 53; blocking TCP creates unpredictable failures. Likewise, filtering only IPv4 leaves IPv6 flows open. Zone designs must examine IPv4, IPv6, overlays, NAT, and service discovery mechanisms.
 
-## 11. Mối đe dọa và sai sót thường gặp
+## 11. Common Threats and Mistakes
 
-Security zone nhằm giảm khả năng xảy ra và tác động của các chuỗi tấn công. Có thể dùng STRIDE và attack path để suy luận ở từng boundary.
+Security zones aim to reduce the likelihood and impact of attack chains. Use STRIDE and attack-path analysis at each boundary.
 
-| Rủi ro | Giả định hoặc sai sót | Hệ quả có thể có | Biện pháp |
+| Risk | Assumption or Mistake | Potential Consequence | Mitigation |
 |---|---|---|---|
-| **Lateral movement** | User zone được phép kết nối tới toàn bộ server zone | Một endpoint bị chiếm mở rộng đường tấn công | Least privilege, kiểm soát east-west, endpoint protection |
-| **Vượt zone qua route/peering** | Tin rằng subnet/VPC khác nhau là tự cô lập | Luồng đi ngoài PEP được thiết kế | Kiểm toán route, peering, tunnel, overlay, log đường đi |
-| **DMZ thành bàn đạp** | DMZ được đi tới Data/Management quá rộng | Service public bị chiếm gây lan truyền | Chặn DMZ → DB/Admin mặc định, chỉ mở backend cần thiết |
-| **Giả mạo IP/thiết bị** | Coi IP/MAC là danh tính mạnh | Cấp nhầm quyền vào zone | 802.1X, service identity, xác thực tại đích |
-| **Lạm dụng tài khoản VPN** | VPN member được coi tương đương admin | Truy cập management/control plane | Access theo user/device/resource, MFA, PAM |
-| **Sửa chính sách trái phép** | Quyền quản trị firewall/cloud quá rộng | Tắt ranh giới hoặc mở đường backdoor | IAM/RBAC, separation of duties, audit, change control |
-| **DNS/hệ thống nền bị chiếm** | Resolver, IdP không được bảo vệ riêng | Chuyển hướng, gián đoạn, đánh cắp danh tính | Zone/shared-services riêng, TLS, DNS bảo mật, quyền tối thiểu |
-| **Điểm mù IDS/IPS** | Chỉ giám sát ở biên Internet | Không thấy east-west bất thường | Sensor/flow logs theo boundary, audit service/identity |
-| **Rule tồn đọng** | Không có owner, expiry, kiểm thử | Policy mở rộng theo thời gian | Rule lifecycle, tự động rà soát, recertification |
-| **Phân đoạn quá thô** | Mọi ứng dụng dùng một server zone lớn | Hệ thống trong zone tin nhau quá mức | Tách zone con hoặc microsegmentation |
+| **Lateral movement** | User zone allowed to reach the entire server zone | One compromised endpoint widens attack paths | Least privilege, east–west controls, endpoint protection |
+| **Zone bypass via route/peering** | Believing separate subnets/VPCs isolate automatically | Flows bypass the intended PEP | Audit routes, peering, tunnels, overlays, path logs |
+| **DMZ used as pivot** | DMZ broadly allowed into Data/Management | Compromised public service spreads deeper | Block DMZ → DB/Admin by default, open only needed backends |
+| **IP/device spoofing** | Treating IP/MAC as strong identity | Erroneous access granted into zones | 802.1X, service identity, destination authentication |
+| **VPN account abuse** | Treating VPN membership as admin privilege | Access to management/control plane | Per-user/device/resource access, MFA, PAM |
+| **Unauthorized policy edits** | Overly broad firewall/cloud admin permissions | Disabling boundaries or opening backdoors | IAM/RBAC, separation of duties, audits, change control |
+| **Compromised DNS/baseline systems** | Resolvers, IdPs left unprotected | Traffic redirection, outages, identity theft | Dedicated shared-services zone, TLS, DNS security, least privilege |
+| **IDS/IPS blind spots** | Monitoring only at Internet perimeter | Misses anomalous east–west traffic | Boundary sensors/flow logs, service/identity audits |
+| **Rule creep** | No owners, expirations, or testing | Policies silently expand over time | Rule lifecycle, automated reviews, recertification |
+| **Overly coarse zoning** | All apps placed in one huge server zone | Systems inside the zone over-trust each other | Sub-zones or microsegmentation |
 
-**Không đánh đồng việc đi tới được cổng với leo thang quyền.** Một đường mạng mới có thể làm tăng rủi ro, nhưng để kết luận Elevation of Privilege cần bằng chứng rằng tác nhân thực hiện được thao tác ngoài quyền được cấp. Vì vậy threat model nên mô tả cả đường mạng và kiểm soát authorization.
+**Do not equate reaching a port with privilege escalation.** A new network path increases risk, but concluding Elevation of Privilege requires evidence that the actor can perform unauthorized actions. Therefore, threat models should document both network paths and authorization controls.
 
-### STRIDE nhìn từ ranh giới zone
+### STRIDE Viewed from Zone Boundaries
 
-- **Spoofing:** giả mạo danh tính máy/dịch vụ hoặc địa chỉ nguồn để đi qua policy quá dựa vào IP.
-- **Tampering:** thay route/firewall rule, DNS hoặc cấu hình proxy làm lệch đường đi.
-- **Repudiation:** thiếu log quyết định cho phép/chặn, không xác định ai đổi rule.
-- **Information Disclosure:** zone người dùng/khách đọc được dữ liệu hoặc telemetry nội bộ.
-- **Denial of Service:** chặn nhầm dịch vụ nền hoặc bị flood ở cửa ngõ.
-- **Elevation of Privilege:** dùng đường mạng sai phạm vi cùng lỗ hổng phân quyền để điều khiển admin API/DB/control plane.
+- **Spoofing:** forging host/service identities or source addresses to slip past IP-reliant policies.
+- **Tampering:** altering routes/firewall rules, DNS, or proxy configs to divert paths.
+- **Repudiation:** lacking allow/deny decision logs or failing to track who modified rules.
+- **Information Disclosure:** user/guest zones reading internal data or telemetry.
+- **Denial of Service:** accidentally blocking baseline services or flooding gateways.
+- **Elevation of Privilege:** combining an over-permissive network path with authorization flaws to control admin APIs/DBs/control planes.
 
-## 12. Giám sát và phát hiện xâm nhập giữa các zone
+## 12. Monitoring and Intrusion Detection Across Zones
 
-Phân đoạn có hiệu quả khi có khả năng kiểm chứng **đường nào thật sự đi qua** và **rule nào ra quyết định**. Thu thập phù hợp từ firewall, ACL, DNS, VPN/ZTNA, NAC/RADIUS, cloud flow logs, IDS/IPS, service mesh và audit ứng dụng.
+Segmentation is effective when you can verify **which paths traffic actually takes** and **which rule made the decision**. Collect relevant telemetry from firewalls, ACLs, DNS, VPN/ZTNA, NAC/RADIUS, cloud flow logs, IDS/IPS, service meshes, and application audits.
 
-### Trường dữ liệu quan trọng
+### Important Telemetry Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Timestamp, device, interface/zone | Biết lưu lượng được quan sát ở đâu, lúc nào |
-| Source/destination IP, port, protocol, direction | Ghép luồng với zone và dịch vụ |
-| NAT translation, routing context, IPv4/IPv6 | Xác định tên/địa chỉ thật ở điểm thực thi |
-| Source/destination zone, rule ID, action, policy version | Truy ra quyết định allow/deny |
-| User/device/workload identity khi có | Không đánh đồng nhiều principal chung IP |
-| Session ID, bytes, duration, connection state | Phân biệt luồng mới, luồng tồn tại và bất thường |
-| Correlation ID với proxy/app/IAM | Kiểm tra liệu truy cập mạng có dẫn đến thao tác nghiệp vụ |
+| Timestamp, device, interface/zone | Know where and when traffic was observed |
+| Source/destination IP, port, protocol, direction | Map flows to zones and services |
+| NAT translation, routing context, IPv4/IPv6 | Identify true names/addresses at the enforcement point |
+| Source/destination zone, rule ID, action, policy version | Trace allow/deny decisions |
+| User/device/workload identity where available | Avoid conflating multiple principals behind one IP |
+| Session ID, bytes, duration, connection state | Distinguish new flows, existing flows, and anomalies |
+| Correlation ID with proxy/app/IAM | Verify whether network access led to business operations |
 
-Không ghi token, password hoặc secret thô trong log. Bảo vệ telemetry vì chính nó có thể tiết lộ sơ đồ mạng, địa chỉ máy chủ và hành vi người dùng.
+Never log raw tokens, passwords, or secrets. Protect telemetry itself, as it reveals network topology, server addresses, and user behavior.
 
-### Phát hiện nên gắn với zone matrix
+### Detections Should Align with the Zone Matrix
 
-Các cảnh báo gợi ý:
+Suggested alerts:
 
-- Guest zone có kết nối **được chấp nhận** tới App/Data/Management, trái với ma trận.
-- Workload không thuộc nhóm được cấp truy cập DB liên tục thử TCP 5432 tới Data zone.
-- Máy nhân viên phát sinh nhiều kết nối mới tới cổng quản trị trong các vùng không được cấp.
-- DMZ bắt đầu liên lạc tới control plane hoặc nhiều subnet nội bộ chưa nằm trong danh sách phụ thuộc.
-- Một rule firewall hoặc cloud security group mở rộng từ nguồn hẹp thành `0.0.0.0/0` hay `::/0` ở dịch vụ nhạy cảm.
-- Lượng `DENY` đột biến ngay sau deploy: có thể là quét mạng hoặc **ứng dụng hợp lệ thiếu rule**.
-- Một boundary không còn gửi log hoặc flow record; việc “không thấy alert” có thể do sensor/collector hỏng.
+- Guest zone achieves **accepted** connections to App/Data/Management, violating the matrix.
+- Non-DB-authorized workloads repeatedly probing TCP 5432 in the Data zone.
+- Employee machines initiating many new connections to admin ports in unauthorized zones.
+- DMZ communicating with the control plane or unlisted internal subnets.
+- A firewall rule or cloud security group expanding from a narrow source to `0.0.0.0/0` or `::/0` on a sensitive service.
+- Sudden `DENY` spikes right after deployment: could be scanning or a **legitimate app missing a rule**.
+- A boundary stops sending logs or flow records; "no alerts" may mean a broken sensor/collector.
 
-Bất thường chỉ là tín hiệu điều tra, chưa chứng minh mã độc. Đối chiếu lịch triển khai, change ticket, lưu lượng hợp lệ, danh tính workload, ứng dụng và quyền của tài sản.
+Anomalies are investigation leads, not proof of malware. Correlate with deployment schedules, change tickets, legitimate traffic, workload identities, applications, and asset permissions.
 
-## 13. Quy trình thiết kế và triển khai security zone
+## 13. Security Zone Design and Deployment Process
 
-### Bước 1 — Kiểm kê tài sản và người sở hữu
+### Step 1 — Inventory Assets and Owners
 
-Liệt kê host, ứng dụng, container, subnet, VLAN, VPC/VNet, data classification, IAM principal, thiết bị Wi-Fi, VPN, DNS và các điểm vào. Gắn owner, môi trường production/staging, mức quan trọng và yêu cầu uptime. Không trộn môi trường thử nghiệm và production chỉ vì chúng dùng chung địa chỉ hoặc cùng nhóm vận hành.
+List hosts, applications, containers, subnets, VLANs, VPCs/VNets, data classifications, IAM principals, Wi-Fi gear, VPNs, DNS, and entry points. Assign owners, production/staging environments, criticality, and uptime needs. Do not mix test and production merely because they share addresses or operations teams.
 
-### Bước 2 — Vẽ các luồng cần thiết
+### Step 2 — Diagram Required Flows
 
-Dùng sơ đồ data flow: `source → PEP → destination`, xác định **mục đích nghiệp vụ**, protocol/port, TLS/mTLS, identity, DNS, thời điểm thực thi, kênh quản trị và phụ thuộc. Luồng đang tồn tại không tự chứng minh được phê duyệt.
+Use data flow diagrams: `source → PEP → destination`, recording **business purpose**, protocol/port, TLS/mTLS, identity, DNS, timing, management channels, and dependencies. Existing traffic does not prove approval.
 
-### Bước 3 — Nhóm thành các zone phù hợp
+### Step 3 — Group into Suitable Zones
 
-Gắn tài sản vào vùng theo vai trò, rủi ro và yêu cầu bảo vệ. Xác định nơi cần tách thêm (DB dữ liệu nhạy cảm, management, payment service, backup) và các đường không được phép. Chọn mức phân đoạn có thể quản trị, tránh quá nhiều zone mà thiếu owner và chính sách.
+Assign assets to zones by role, risk, and protection needs. Identify areas needing extra separation (sensitive DBs, management, payment services, backups) and prohibited paths. Choose manageable granularity—avoid creating dozens of zones lacking owners and policies.
 
-### Bước 4 — Lập ma trận zone-to-zone
+### Step 4 — Build the Zone-to-Zone Matrix
 
-Với mỗi cặp vùng, quyết định **ALLOW cụ thể** hay **DENY** cho kết nối mới. Chỉ rõ nguồn, đích, cổng/giao thức, danh tính/ngữ cảnh nếu hệ thống hỗ trợ. Nêu default action, rule precedence và việc stateful/stateless tác động return traffic thế nào.
+For each zone pair, decide **specific ALLOW** or **DENY** for new connections. Specify source, destination, port/protocol, and identity/context if supported. State default actions, rule precedence, and how stateful/stateless handling affects return traffic.
 
-### Bước 5 — Thiết kế PEP và đường đi
+### Step 5 — Design PEPs and Paths
 
-Kiểm tra routing/VRF, L2 path, NAT, peering, transit, private endpoint, VPN, host firewall và cloud network policy. Đảm bảo không có đường bypass PEP; xác định ai quản lý rule và log.
+Inspect routing/VRFs, L2 paths, NAT, peering, transit, private endpoints, VPNs, host firewalls, and cloud network policies. Ensure no paths bypass PEPs; define who manages rules and logs.
 
-### Bước 6 — Thử nghiệm và triển khai theo giai đoạn
+### Step 6 — Test and Roll Out in Phases
 
-Chạy thử trong lab/staging, dùng quan sát trước khi bật deny diện rộng khi phù hợp, triển khai canary với log đầy đủ và phương án rollback. Kiểm tra cả luồng được phép, luồng bị chặn, tác động đến DNS/NTP/identity, IPv6, dịch vụ dự phòng, timeout và phiên cũ.
+Test in lab/staging, use observation modes before broad deny where suitable, and deploy canary rollouts with full logging and rollback plans. Check permitted flows, blocked flows, DNS/NTP/identity impacts, IPv6, backup services, timeouts, and stale sessions.
 
-### Bước 7 — Theo dõi và rà soát
+### Step 7 — Monitor and Review
 
-Đối chiếu flow log và ma trận, xử lý ngoại lệ có thời hạn, gỡ rule không còn dùng và rà soát khi ứng dụng đổi endpoint, thêm cloud peer, chuyển VPN hoặc mở dịch vụ mới. Duy trì **version, ticket, owner, lý do, ngày rà soát** cho rule.
+Compare flow logs against the matrix, track time-bound exceptions, remove unused rules, and re-verify when apps change endpoints, add cloud peers, shift VPNs, or launch services. Maintain **version, ticket, owner, rationale, and review date** for rules.
 
-### Mẫu nhật ký chính sách
+### Policy Log Template
 
 ```yaml
 ruleId: SEG-APP-DATA-015
@@ -453,28 +453,28 @@ toAsset: reporting-db
 service: tcp/5432
 decision: allow
 owner: platform-team
-businessReason: "Reporting API cần truy cập dữ liệu"
+businessReason: "Reporting API requires data access"
 ticket: "CHG-DEMO-015"
 expiresOrReviewAt: "2027-02-28"
 logDecision: true
-rollbackPlan: "Khôi phục version policy trước đã xác minh"
+rollbackPlan: "Restore previously verified policy version"
 ```
 
-Mẫu này dành cho tài liệu nghiệp vụ, chưa phải file cấu hình chuẩn của bất kỳ firewall hay cloud provider nào.
+This template is for operational documentation, not a standard config file for any specific firewall or cloud provider.
 
-## 14. Thực hành: kiểm tra ba ranh giới quan trọng
+## 14. Practice: Testing Three Critical Boundaries
 
-### Bối cảnh lab
+### Lab Context
 
-Giả định một tổ chức có các zone và subnet tại mục 5. Thêm một máy `10.10.20.25` (nhân viên), một thiết bị khách `10.10.10.25`, một máy reverse proxy `10.10.30.10`, API `10.10.40.20` và database `10.10.50.30`. Tất cả là **dữ liệu minh họa dùng trong môi trường được phép**.
+Suppose an organization has the zones and subnets from Section 5. Add an employee host `10.10.20.25`, a guest device `10.10.10.25`, a reverse proxy `10.10.30.10`, an API `10.10.40.20`, and a database `10.10.50.30`. All are **illustrative data for an authorized test environment**.
 
-**Nhiệm vụ 1:** Cho Internet vào reverse proxy TCP 443; chặn Internet truy cập trực tiếp API và DB.
+**Task 1:** Allow Internet to reverse proxy TCP 443; block direct Internet access to API and DB.
 
-**Nhiệm vụ 2:** Cho reverse proxy gọi API TCP 443 và chỉ API gọi DB TCP 5432; chặn máy User/Guest gọi DB trực tiếp.
+**Task 2:** Allow reverse proxy to call API TCP 443 and only API to call DB TCP 5432; block User/Guest machines from calling DB directly.
 
-**Nhiệm vụ 3:** Bảo đảm người dùng không trở thành admin chỉ vì có đường mạng/VPN; kiểm tra authorization ở ứng dụng và tại management plane.
+**Task 3:** Ensure users do not gain admin privileges merely by having a network/VPN path; check authorization in the application and at the management plane.
 
-### Các bất biến bảo mật cần giữ
+### Security Invariants to Preserve
 
 ```gherkin
 Feature: Security zone boundaries are enforced
@@ -510,98 +510,97 @@ Feature: Security zone boundaries are enforced
     And protected state remains unchanged
 ```
 
-### Ghi bằng chứng kiểm thử
+### Recording Test Evidence
 
-| Ca thử | Kết quả mạng kỳ vọng | Bằng chứng cần thu |
+| Test Case | Expected Network Result | Evidence to Collect |
 |---|---|---|
-| Internet → reverse proxy 443 | ALLOW | Kết nối TLS, rule ID, log reverse proxy |
-| Internet → DB 5432 | DENY | Firewall deny hoặc không có route, không có DB session |
-| DMZ → API 443 | ALLOW đúng nguồn | Rule match, TLS/mTLS, log API |
-| Guest → Management | DENY | Zone/ACL decision, không tạo phiên |
-| App không được cấp → Data | DENY | Log policy, DB từ chối/không nhận kết nối |
-| Viewer → admin API | DENY ở authorization | `403` hoặc mã tương ứng, audit, trạng thái không đổi |
+| Internet → reverse proxy 443 | ALLOW | TLS handshake, rule ID, reverse proxy log |
+| Internet → DB 5432 | DENY | Firewall deny or no route, no DB session |
+| DMZ → API 443 | Source-restricted ALLOW | Rule match, TLS/mTLS, API log |
+| Guest → Management | DENY | Zone/ACL decision, no session created |
+| Unapproved App → Data | DENY | Policy log, DB rejects/receives no connection |
+| Viewer → admin API | DENY at authorization | `403` or equivalent code, audit, unchanged state |
 
-Không chỉ dựa vào việc một công cụ kiểm tra kết nối báo timeout: timeout còn có thể do thiếu route, host tắt hoặc firewall drop. **Xác định điểm từ chối thực tế** bằng route, policy hit và log phía đích. Với tình huống `403`, lưu lượng có thể đã qua mạng thành công nhưng bị ứng dụng từ chối đúng theo quyền.
+Do not rely solely on a connectivity probe timing out: timeouts can also stem from missing routes, powered-off hosts, or firewall drops. **Pinpoint the actual rejection point** via routes, policy hits, and destination logs. In a `403` case, traffic successfully traversed the network and was properly rejected by application permissions.
 
-### Kiểm tra đường đi trong lab
+### Inspecting Paths in the Lab
 
-Các lệnh dưới đây chỉ nhằm quan sát trên host được phép:
+The commands below are strictly for observation on authorized hosts:
 
 ```bash
-# Kiểm tra địa chỉ và route ở Linux
+# Check addresses and routes on Linux
 ip address
 ip route
 
-# Kiểm tra DNS nội bộ có trả đúng endpoint đang được cấp không
+# Check whether internal DNS returns the expected assigned endpoint
 getent hosts reporting-db.internal.example
 
-# Kiểm tra một endpoint HTTPS trong lab (thay bằng tên được phép)
+# Test an HTTPS endpoint in the lab (substitute an authorized name)
 curl -v https://reporting.internal.example/
 ```
 
-Kết quả DNS thành công không chứng minh policy giữa APP và DATA đã đúng. `curl -v` không thể xác minh toàn bộ zone matrix; nên kết hợp log từ điểm thực thi chính sách và kiểm tra với các danh tính/network zone riêng biệt.
+Successful DNS resolution does not prove the APP-to-DATA policy is correct. `curl -v` cannot verify the entire zone matrix; combine it with enforcement-point logs and tests from separate identities/network zones.
 
-## 15. Chẩn đoán khi security zone gây lỗi hoặc bị vượt qua
+## 15. Diagnosing Broken or Bypassed Security Zones
 
-| Triệu chứng | Giả thuyết | Hướng kiểm tra |
+| Symptom | Hypothesis | Check Direction |
 |---|---|---|
-| Client phân giải tên được nhưng không kết nối API | Route, firewall/ACL, policy source/zone sai | Tìm route, rule, interface, NAT và log session |
-| App kết nối được API nhưng không tới DB | Luồng APP → DATA chưa cho phép hoặc DB auth lỗi | Phân biệt TCP timeout/refused với lỗi xác thực DB |
-| Chỉ một phần user VPN lỗi | Role, posture, route, split DNS hoặc policy nhóm khác | So sánh identity, VPN profile, DNS resolver và route |
-| Guest truy cập được host nội bộ | Chưa thực thi guest isolation hoặc đường bypass | Kiểm tra VLAN, routing, ACL, VPN/overlay và host firewall |
-| Vừa deploy firewall rule thì nhiều kết nối vẫn tồn tại | Stateful session được giữ từ trước | Xem session table, chính sách reevaluate và timeout |
-| Một ứng dụng cloud vượt qua firewall trung tâm | Peering/private endpoint/route ngoài PEP | Kiểm tra route table, SG/NACL và flow logs |
-| Chỉ IPv6 đi qua khi IPv4 bị chặn | Policy IPv6 thiếu hoặc route khác | Kiểm tra DNS AAAA, IPv6 ACL/firewall, policy dual-stack |
-| IDS không thấy lưu lượng east-west | Sensor chỉ ở biên, TLS/overlay hoặc SPAN không đúng | Kiểm tra điểm thu flow, service mesh, cloud log và agent |
-| Firewall log ALLOW nhưng API trả `403` | Network policy đã cho qua; ứng dụng từ chối quyền | Xem authentication/authorization, không mở rộng firewall |
-| Hết TTL DNS và IP đổi làm rule FQDN lỗi | Cơ chế đồng bộ IP/FQDN theo vendor khác nhau | Kiểm tra resolver, TTL, policy FQDN object, CDN |
-| Có `DENY` bất thường sau khi tách zone | Thiếu dependency nền hoặc môi trường mới | Xác minh owner, luồng DNS/NTP/IdP/log, change ticket |
+| Client resolves DNS but cannot connect to API | Wrong route, firewall/ACL, or source/zone policy | Inspect routes, rules, interfaces, NAT, and session logs |
+| App connects to API but not DB | APP → DATA flow unpermitted or DB auth failure | Distinguish TCP timeout/refused from DB auth error |
+| Only some VPN users fail | Different role, posture, route, split DNS, or group policy | Compare identity, VPN profile, DNS resolver, and routes |
+| Guest reaches internal host | Guest isolation unenforced or bypass path exists | Check VLANs, routing, ACLs, VPN/overlays, and host firewalls |
+| Existing connections persist right after rule deploy | Stateful sessions retained from earlier | Check session table, re-evaluation policy, and timeouts |
+| Cloud app bypasses central firewall | Peering/private endpoint/route outside PEP | Check route tables, SGs/NACLs, and flow logs |
+| Only IPv6 passes while IPv4 is blocked | Missing IPv6 policy or different route | Check AAAA records, IPv6 ACLs/firewalls, dual-stack parity |
+| IDS misses east–west traffic | Sensor only at perimeter, TLS/overlay, or bad SPAN | Check flow collection, service mesh, cloud logs, and agents |
+| Firewall logs ALLOW, yet API returns `403` | Network policy passed; app denied permission | Check authentication/authorization; do not widen firewall |
+| DNS TTL expires and IP change breaks FQDN rules | Vendor-specific IP/FQDN sync mechanisms | Check resolver, TTL, FQDN policy objects, CDN |
+| Unexpected `DENY` after zone split | Missing baseline dependency or new environment | Verify owner, DNS/NTP/IdP/log flows, change tickets |
 
-Một kỹ thuật triage hiệu quả là lần theo **hostname → DNS → IP → route → PEP/rule → TCP/UDP → TLS → authentication/authorization → ứng dụng**. Lưu thông tin source zone, destination zone, protocol, thời điểm, identity, rule ID và policy version để không sửa sai lớp kiểm soát.
+An effective triage sequence traces **hostname → DNS → IP → route → PEP/rule → TCP/UDP → TLS → authentication/authorization → application**. Record source zone, destination zone, protocol, timestamp, identity, rule ID, and policy version so you never modify the wrong control layer.
 
-## 16. Câu hỏi ôn tập có định hướng
+## 16. Guided Review Questions
 
-1. **VLAN và security zone có giống nhau không?**  
-   Không. VLAN tách broadcast domain ở L2; security zone định nghĩa nhóm tài sản cùng chính sách. VLAN có thể giúp xây zone nhưng cần ACL/firewall hoặc điểm thực thi để hạn chế kết nối xuyên vùng.
+1. **Are VLANs and security zones the same thing?**  
+   No. VLANs split Layer 2 broadcast domains; security zones define asset groups sharing policies. VLANs can help build zones, but ACLs/firewalls or enforcement points are needed to restrict cross-zone connections.
 
-2. **Nếu database và backend ở hai subnet, database có an toàn hơn ngay không?**  
-   Chưa đủ. Nếu các subnet có thể định tuyến tự do, cần thêm policy chỉ cho đúng nguồn/đích/cổng và quyền database.
+2. **If database and backend sit in two subnets, is the database immediately safer?**  
+   Not enough. If subnets route freely, add policies allowing only exact sources/destinations/ports plus database authorization.
 
-3. **Vì sao không nên cho DMZ trực tiếp truy cập tất cả hệ thống nội bộ?**  
-   Thành phần public có nguy cơ bị tấn công; quyền kết nối rộng biến nó thành bàn đạp sang Data hoặc Management.
+3. **Why shouldn't the DMZ directly access all internal systems?**  
+   Public components face higher attack risk; broad connectivity turns them into pivots into Data or Management.
 
-4. **User có VPN vào mạng nội bộ có được quyền quản trị không?**  
-   Không. VPN là kênh truy cập; quyền phải xác thực và kiểm tra ở cổng dịch vụ và ứng dụng/control plane.
+4. **Does a user on VPN inside the internal network gain administrative rights?**  
+   No. VPN is a transport channel; permissions must be authenticated and checked at service gateways and apps/control plane.
 
-5. **Khi đã dùng security group trên cloud, có cần IAM không?**  
-   Có. Security group giới hạn lưu lượng, còn IAM xác định workload/user có thể thực hiện hành động trên tài nguyên nào.
+5. **When using cloud security groups, is IAM still needed?**  
+   Yes. Security groups restrict network flows, whereas IAM determines which actions a workload/user can perform on resources.
 
-6. **Log deny tăng sau rollout có chứng minh chính sách đang tốt không?**  
-   Chưa chắc. Có thể là lưu lượng độc hại, nhưng cũng có thể chặn nhầm DNS, IdP, health check hoặc phụ thuộc nghiệp vụ.
+6. **Does an increase in deny logs after rollout prove the policy is working well?**  
+   Not necessarily. It may be malicious traffic, or it may be accidentally blocking DNS, IdP, health checks, or business dependencies.
 
-7. **Vì sao cần microsegmentation trong một zone ứng dụng lớn?**  
-   Các workload có nhu cầu khác nhau; thu hẹp east-west giảm tác động khi một workload bị xâm phạm.
+7. **Why is microsegmentation needed inside a large application zone?**  
+   Workloads have distinct needs; narrowing east–west paths reduces impact if one workload is compromised.
 
-8. **Điểm thực thi có quan trọng hơn tên zone không?**  
-   Chính sách không phát huy tác dụng nếu luồng có thể đi đường khác mà không qua PEP. Cần kiểm tra route, overlay, peer và host policy.
+8. **Is the enforcement point more important than the zone name?**  
+   Policies have no effect if flows take an alternate path bypassing the PEP. Inspect routes, overlays, peers, and host policies.
 
-## 17. Checklist thiết kế security zone
+## 17. Security Zone Design Checklist
 
-- [ ] Có danh mục tài sản, owner, môi trường, độ nhạy dữ liệu và yêu cầu kinh doanh của mỗi luồng.
-- [ ] Zone được định nghĩa theo chức năng/rủi ro và có tiêu chí rõ; không chỉ dựa vào tên VLAN/subnet.
-- [ ] Đã tách public ingress, user/guest, application, data, management và shared services theo nhu cầu.
-- [ ] Sơ đồ có cả north-south, east-west, đường VPN, cloud peering, private endpoint và overlay.
-- [ ] Zone matrix mô tả kết nối mới được phép; ranh giới nhạy cảm có default deny phù hợp.
-- [ ] Mỗi rule có nguồn, đích, giao thức, cổng, danh tính khi hỗ trợ, owner và lý do nghiệp vụ.
-- [ ] Đã xét IPv4/IPv6, NAT, return traffic, DNS, NTP, IdP, backup và monitoring.
-- [ ] Đã xác minh mọi luồng đi qua PEP thực sự; không có route phụ bỏ qua policy.
-- [ ] Quản trị và control plane yêu cầu danh tính mạnh, MFA/RBAC/PAM, audit phù hợp.
-- [ ] Firewall/SG/NetworkPolicy được phối hợp với xác thực và phân quyền của dịch vụ.
-- [ ] Có kiểm thử positive/negative, giám sát allow/deny, IDS/IPS và khả năng rollback.
-- [ ] Thay đổi rule có ticket, version, owner, ngày review; ngoại lệ được thu hẹp và gỡ khi hết nhu cầu.
+- [ ] Asset inventory includes owners, environments, data sensitivity, and business justification for every flow.
+- [ ] Zones are defined by function/risk with clear criteria, not merely VLAN/subnet names.
+- [ ] Public ingress, user/guest, application, data, management, and shared services are separated as needed.
+- [ ] Diagrams cover north–south, east–west, VPN, cloud peering, private endpoints, and overlays.
+- [ ] Zone matrix defines permitted new connections; sensitive boundaries apply appropriate default deny.
+- [ ] Every rule specifies source, destination, protocol, port, identity where supported, owner, and business reason.
+- [ ] IPv4/IPv6, NAT, return traffic, DNS, NTP, IdP, backups, and monitoring are accounted for.
+- [ ] Every flow is verified to traverse actual PEPs; no side routes bypass policy.
+- [ ] Management and control plane require strong identity, MFA/RBAC/PAM, and proper auditing.
+- [ ] Firewalls/SGs/NetworkPolicies work alongside service authentication and authorization.
+- [ ] Positive/negative tests, allow/deny monitoring, IDS/IPS, and rollback plans are in place.
 
-## Kết luận
+## Conclusion
 
-**Security zone** là đơn vị thiết kế chính sách giúp phân đoạn những tài sản có vai trò và rủi ro khác nhau. Hiệu quả của phân đoạn không nằm ở số lượng VLAN hay subnet, mà nằm ở **những đường kết nối được cấp chính xác, điểm thực thi không bị bỏ qua, danh tính được kiểm tra và khả năng phát hiện vi phạm**. Kết hợp zone matrix, firewall/ACL, NAC/Wi-Fi, VPN/ZTNA, DNS, IDS/IPS, IAM/RBAC và giám sát tạo ra kiến trúc mạng có khả năng giới hạn tác động khi một thiết bị hoặc dịch vụ bị xâm phạm.
+A **security zone** is a policy-design unit that separates assets with differing roles and risks. Segmentation effectiveness lies not in the count of VLANs or subnets, but in **precisely scoped permitted paths, unbypassable enforcement points, verified identities, and violation detection**. Combining a zone matrix, firewalls/ACLs, NAC/Wi-Fi, VPN/ZTNA, DNS, IDS/IPS, IAM/RBAC, and monitoring produces a network architecture capable of containing impact when a device or service is compromised.
 
-**Tài liệu đọc thêm:** NIST SP 800-207 (*Zero Trust Architecture*), NIST SP 800-41 Rev. 1 (*Guidelines on Firewalls and Firewall Policy*), NIST SP 800-125B (*Secure Virtual Network Configuration for Virtual Machine Protection*), NIST SP 800-82 (*Guide to Operational Technology Security*), CIS Controls về Network Infrastructure Management và Network Monitoring and Defense. Cần kiểm tra cú pháp, hành vi firewall/security group, khả năng NetworkPolicy, route/NAT và hỗ trợ identity theo từng nền tảng đang triển khai.
+**Further Reading:** NIST SP 800-207 (*Zero Trust Architecture*), NIST SP 800-41 Rev. 1 (*Guidelines on Firewalls and Firewall Policy*), NIST SP 800-125B (*Secure Virtual Network Configuration for Virtual Machine Protection*), NIST SP 800-82 (*Guide to Operational Technology Security*), and CIS Controls on Network Infrastructure Management and Network Monitoring and Defense. Check firewall/security group syntax and behavior, NetworkPolicy capabilities, routing/NAT, and identity support for each deployed platform.

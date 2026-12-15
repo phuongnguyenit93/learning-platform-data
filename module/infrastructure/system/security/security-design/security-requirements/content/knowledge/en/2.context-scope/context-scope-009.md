@@ -1,79 +1,79 @@
-# Xác định dữ liệu xử lý
+# Identifying Data Processed
 
-## 1. Vì sao phải xác định dữ liệu trước khi viết yêu cầu bảo mật?
+## 1. Why Must Data Be Identified Before Writing Security Requirements?
 
-Yêu cầu “bảo vệ dữ liệu người dùng” chưa cho biết dữ liệu nào đi vào hệ thống, được sử dụng vào việc gì, xuất hiện ở đâu và bên nào có thể nhận được. Nếu chỉ nhìn các bảng trong cơ sở dữ liệu, nhóm có thể bỏ sót token trong bộ nhớ, bài nộp trong kho tệp, nội dung lỗi trong log hoặc bảng điểm đã được xuất ra ngoài.
+The requirement “protect user data” does not tell you which data enters the system, what it is used for, where it appears, or which parties may receive it. Looking solely at database tables can cause a team to miss tokens in memory, submissions in the file store, error details in logs, or gradebooks exported externally.
 
-**Xác định dữ liệu xử lý** là làm rõ các nhóm dữ liệu mà hệ thống tiếp nhận, tạo ra, đọc, biến đổi, lưu, truyền, chia sẻ và loại bỏ trong một phạm vi nghiệp vụ xác định. Kết quả là một bản mô tả đủ rõ về dữ liệu và luồng xử lý để quyết định cần bảo vệ điều gì, ở đâu và bằng cách xác minh nào.
+**Identifying data processed** means clarifying the data categories that the system ingests, generates, reads, transforms, stores, transmits, shares, and disposes of within a defined business scope. The output is a sufficiently clear description of data and processing flows to decide what must be protected, where, and by what verification.
 
-Trong thiết kế yêu cầu bảo mật, công việc này giúp trả lời:
+In security requirements design, this work helps answer:
 
-- Hệ thống thực sự cần những dữ liệu nào để thực hiện chức năng?
-- Dữ liệu do ai hoặc thành phần nào cung cấp, với mức tin cậy nào?
-- Dữ liệu thuộc về đối tượng, lớp, tổ chức hay tenant nào?
-- Dữ liệu có thể bị lộ, sửa sai hoặc mất ở những điểm nào?
-- Có bản sao, dữ liệu phát sinh hoặc đầu ra nào chưa được tính đến không?
-- Yêu cầu xác thực, phân quyền, bảo vệ dữ liệu, logging và phục hồi phải áp dụng đến đâu?
+- Which data does the system genuinely need to perform its functions?
+- Who or which component supplies the data, with what level of trust?
+- Which object, class, organization, or tenant does the data belong to?
+- At which points can data be exposed, altered incorrectly, or lost?
+- Are there any copies, derived data, or outputs not yet accounted for?
+- How far must requirements for authentication, authorization, data protection, logging, and recovery apply?
 
-Bài này dùng một nền tảng học tập phục vụ nhiều trường làm ví dụ. Hệ thống cho phép học viên nộp bài, giảng viên nhập điểm và người có quyền xuất báo cáo lớp. Mỗi trường là một **tenant**, tức một phạm vi dữ liệu và quyền quản trị cần được phân tách theo quy tắc nghiệp vụ. Các chính sách cụ thể trong ví dụ là giả định học tập, không phải mô tả của một sản phẩm đang vận hành.
+This lesson uses a learning platform serving multiple schools as an example. Students submit assignments, instructors enter grades, and authorized users export class reports. Each school is a **tenant**—a data and administrative-permission scope that must be separated according to business rules. Specific policies in the example are learning assumptions, not a description of an operating product.
 
-## 2. “Dữ liệu xử lý” rộng hơn “dữ liệu đã lưu”
+## 2. “Data Processed” Is Broader Than “Data Stored”
 
-### 2.1. Nhận diện dữ liệu qua các hành động xử lý
+### 2.1. Identifying Data Through Processing Actions
 
-Một giá trị được tiếp nhận và sử dụng trong vài giây vẫn nằm trong phạm vi xử lý dù không được lưu lâu dài. Chẳng hạn, mật khẩu nhập khi đăng nhập, token gửi cùng yêu cầu và nội dung tệp được đọc để kiểm tra định dạng đều cần được xem xét.
+A value received and used for a few seconds still falls within processing scope even if not persisted long-term. For instance, passwords entered at login, tokens sent with requests, and file contents read to validate formats all need examination.
 
-| Hành động | Ví dụ | Câu hỏi bảo mật |
+| Action | Example | Security Questions |
 | --- | --- | --- |
-| Thu nhận | Nhận thông tin hồ sơ, bài nộp hoặc dữ liệu đồng bộ | Có thực sự cần từng trường không; nguồn có thể giả mạo hay gửi nội dung bất thường không? |
-| Đọc và sử dụng | Đọc điểm để hiển thị hoặc tính kết quả | Ai được đọc, trong phạm vi nào, để thực hiện mục đích gì? |
-| Tạo mới | Tạo mã phiên, mã công việc xuất hoặc bản ghi audit | Dữ liệu mới có thể trao quyền truy cập hoặc tiết lộ quan hệ nào không? |
-| Biến đổi và suy ra | Tính điểm trung bình, trạng thái đạt hoặc thống kê lớp | Kết quả mới có nhạy cảm không; cần bảo vệ tính chính xác thế nào? |
-| Lưu và sao chép | Ghi cơ sở dữ liệu, bộ nhớ đệm, bản sao lưu | Bản sao nào tồn tại, ai có quyền đọc hoặc sửa? |
-| Truyền và chia sẻ | Trả API, gửi thông báo, tạo tệp xuất | Bên nhận nào được phép nhận những trường nào? |
-| Xóa hoặc làm hết khả năng sử dụng | Xóa tệp tạm, vô hiệu hóa token, dọn bản sao hết hạn | Tác động đến dữ liệu chính, bản sao và khả năng phục hồi ra sao? |
+| Ingestion | Receiving profile info, submissions, or synced data | Is every field truly necessary; can sources spoof or send abnormal content? |
+| Reading and use | Reading grades for display or computing results | Who may read, within what scope, and for what purpose? |
+| Generation | Creating session IDs, export job IDs, or audit records | Can newly created data grant access or disclose relationships? |
+| Transformation and derivation | Computing averages, pass status, or class statistics | Is the derived result sensitive; how must its accuracy be protected? |
+| Storage and copying | Writing to databases, caches, backups | Which copies exist, who has read or write permission? |
+| Transmission and sharing | Returning API responses, sending notifications, creating exports | Which recipients are permitted to receive which fields? |
+| Deletion or invalidation | Deleting temp files, invalidating tokens, purging expired copies | What is the impact on primary data, copies, and recovery capability? |
 
-Không lưu mật khẩu dạng rõ vào cơ sở dữ liệu không có nghĩa là mật khẩu không còn cần bảo vệ. Nó vẫn có thể bị đưa vào log, thông báo lỗi hoặc dấu vết chẩn đoán nếu luồng xử lý không được kiểm soát.
+Not storing plaintext passwords in the database does not mean passwords no longer need protection. They can still enter logs, error messages, or diagnostic traces if processing flows are uncontrolled.
 
-### 2.2. Dữ liệu nội dung, metadata và dữ liệu dẫn xuất
+### 2.2. Content Data, Metadata, and Derived Data
 
-**Dữ liệu nội dung** là phần người dùng hoặc nghiệp vụ trực tiếp quan tâm, như bài nộp và điểm. **Metadata — siêu dữ liệu —** mô tả nội dung hoặc sự kiện, như tên tệp, thời điểm nộp, người tạo, mã trường và địa chỉ truy cập. **Dữ liệu dẫn xuất** được tạo bằng xử lý dữ liệu khác, như xếp loại hoặc thống kê hoàn thành.
+**Content data** is what users or business directly care about, such as submissions and grades. **Metadata** describes content or events, such as filenames, submission timestamps, creators, school IDs, and access URLs. **Derived data** is created by processing other data, such as letter grades or completion statistics.
 
-Cả ba đều có thể cần bảo vệ. Tên tệp có thể chứa tên người học; đường dẫn có thể để lộ mã lớp; thời điểm truy cập có thể mô tả hành vi sử dụng. Một thống kê tổng hợp cũng chưa chắc không tiết lộ thông tin cá nhân nếu nhóm quá nhỏ hoặc có thể kết hợp với dữ liệu khác.
+All three may require protection. Filenames can contain learner names; paths can reveal class IDs; access timestamps can reveal usage behavior. Aggregated statistics are also not guaranteed to avoid disclosing personal information if groups are too small or can be combined with other data.
 
-Do đó, không nên gắn nhãn “chỉ là metadata” hoặc “đã tổng hợp” rồi mặc định cho phép công khai. Cần xem nội dung, khả năng liên kết và bối cảnh sử dụng thực tế.
+Therefore, do not label something “just metadata” or “already aggregated” and allow public exposure by default. Examine content, linkability, and actual usage context.
 
-### 2.3. Dữ liệu công khai vẫn có thuộc tính cần bảo vệ
+### 2.3. Public Data Still Has Attributes Needing Protection
 
-Không phải mọi dữ liệu đều cần giữ bí mật. Mô tả khóa học được công bố công khai có thể được nhiều người đọc. Tuy nhiên, việc sửa trái phép mô tả hoặc gắn địa chỉ tải giả mạo vẫn có thể gây hại.
+Not all data needs confidentiality. Publicly published course descriptions may be read by many people. However, unauthorized modification of descriptions or attaching forged download addresses can still cause harm.
 
-Ba thuộc tính cần đánh giá là:
+Three attributes requiring evaluation are:
 
-- **Bí mật:** ai được biết dữ liệu và ở mức chi tiết nào.
-- **Toàn vẹn:** ai được tạo, thay đổi hoặc xóa, theo quy tắc nào.
-- **Sẵn sàng:** khi nào dữ liệu phải sử dụng được và có thể phục hồi đến mức nào.
+- **Confidentiality:** who may know the data and at what level of detail.
+- **Integrity:** who may create, modify, or delete it, and under what rules.
+- **Availability:** when data must be usable and to what extent it can be recovered.
 
-Mức ưu tiên phải gắn với hậu quả nghiệp vụ. Không nên dùng một nhãn chung “nhạy cảm” để thay thế toàn bộ phân tích.
+Priority must tie to business consequences. A generic label “sensitive” should not replace full analysis.
 
-## 3. Chọn mức chi tiết phù hợp cho kiểm kê
+## 3. Choosing the Right Level of Detail for the Inventory
 
-### 3.1. Đi từ nhóm dữ liệu đến trường có ý nghĩa bảo mật
+### 3.1. Moving from Data Groups to Security-Significant Fields
 
-Có thể bắt đầu với các nhóm như hồ sơ, bài nộp, bảng điểm, phiên đăng nhập và audit. Sau đó phân rã đến những trường làm thay đổi quyền, mức tiết lộ, tính toàn vẹn hoặc cách lưu giữ.
+You can start with groups like profiles, submissions, gradebooks, login sessions, and audit records. Then decompose down to fields that change permissions, disclosure levels, integrity, or retention rules.
 
-Ví dụ, “hồ sơ học viên” có thể gồm tên hiển thị, email, mã học viên, mã trường và trạng thái tài khoản. Email có thể được dùng làm địa chỉ gửi thông báo; mã trường ảnh hưởng phạm vi dữ liệu; trạng thái tài khoản ảnh hưởng việc cho phép truy cập. Nếu gộp tất cả thành một nhãn “profile”, các nghĩa vụ này dễ bị bỏ sót.
+For example, a “student profile” might include display name, email, student ID, school ID, and account status. Email may serve as a notification destination; school ID governs data scope; account status affects access allowance. Merging all of them under a single “profile” label makes it easy to miss those obligations.
 
-Ngược lại, không nhất thiết tạo một dòng kiểm kê riêng cho mọi cột có cùng nguồn, mục đích, quyền truy cập và vòng đời. Mức chi tiết tốt là mức giúp viết được yêu cầu nhất quán và kiểm tra được các khác biệt có ý nghĩa.
+Conversely, there is no need for a separate inventory row for every column sharing the same source, purpose, access permissions, and lifecycle. A good level of detail enables writing consistent requirements and testing meaningful differences.
 
-### 3.2. Phân biệt loại dữ liệu với bản ghi thực tế
+### 3.2. Distinguishing Data Types from Real Records
 
-Kiểm kê thường mô tả **loại dữ liệu và quan hệ**, không cần tập hợp dữ liệu thật của người dùng vào tài liệu phân tích. Ví dụ, có thể dùng mã học viên giả và một địa chỉ thử để minh họa cấu trúc phản hồi.
+An inventory usually describes **data types and relationships**, without gathering real user data into analysis documents. For example, dummy student IDs and a test address can illustrate a response structure.
 
 ```json
 {
   "schoolId": "school-demo-a",
   "studentId": "student-demo-01",
-  "displayName": "Hoc vien minh hoa",
+  "displayName": "Demo student",
   "email": "student@example.test",
   "classId": "class-demo-01",
   "score": 8.0,
@@ -81,287 +81,287 @@ Kiểm kê thường mô tả **loại dữ liệu và quan hệ**, không cần
 }
 ```
 
-Các giá trị trên chỉ là dữ liệu minh họa. Điểm cần phân tích là từng trường có vai trò gì: `schoolId` giới hạn tenant, `studentId` liên kết hồ sơ, `score` là kết quả học tập, còn `published` ảnh hưởng việc được công bố. Giá trị do bên gọi gửi lên không tự trở thành bằng chứng về tenant hoặc quyền của bên gọi.
+The values above are illustrative data only. What matters in analysis is each field's role: `schoolId` bounds the tenant, `studentId` links the profile, `score` is an academic result, and `published` affects publication eligibility. Values sent by a caller do not automatically prove the caller's tenant or permissions.
 
-### 3.3. Tên trường không quyết định cách bảo vệ
+### 3.3. Field Names Do Not Determine Protection Methods
 
-Một trường tên `id` có thể chỉ là định danh, nhưng cũng có thể cho phép tìm và liên kết các hồ sơ. Một chuỗi trong trường `url` có thể là đường dẫn công khai hoặc là đường dẫn tạm thời mà người sở hữu có thể dùng để tải dữ liệu riêng.
+A field named `id` might be just an identifier, or it might allow looking up and linking profiles. A string in a `url` field might be a public path or a temporary bearer path someone can use to download private data.
 
-Cần xác định ý nghĩa và cách sử dụng thay vì chỉ tìm từ khóa như `password` hay `secret`. Dữ liệu mang khả năng truy cập, dù được đặt một tên rất thông thường, vẫn có thể phải được bảo vệ như thông tin bí mật.
+Identify meaning and usage rather than only searching keywords like `password` or `secret`. Data carrying access capability, even under an ordinary name, may still require protection like secret information.
 
-## 4. Lập danh sách dữ liệu cho một luồng học tập
+## 4. Building a Data List for a Learning Flow
 
-Xét ba chức năng: nộp bài, chấm điểm và xuất báo cáo lớp. Một bảng nhận diện ban đầu có thể như sau:
+Consider three functions: submitting work, grading, and exporting class reports. An initial identification table might look like:
 
-| Mã | Nhóm dữ liệu | Trường hoặc thành phần tiêu biểu | Nguồn và mục đích | Thuộc tính đáng chú ý |
+| ID | Data Group | Representative Fields or Components | Source and Purpose | Notable Attributes |
 | --- | --- | --- | --- | --- |
-| D-01 | Ngữ cảnh danh tính và quyền | Mã chủ thể, trường, quan hệ lớp, vai trò | Nguồn danh tính được chấp nhận và dữ liệu quyền phía máy chủ; xác định ai được làm gì | Toàn vẹn quan trọng vì thay đổi sai có thể tạo quyền ngoài ý muốn. |
-| D-02 | Hồ sơ liên hệ | Tên hiển thị, email, mã học viên | Người dùng hoặc tích hợp được phép; hiển thị và liên hệ | Bí mật theo phạm vi sử dụng, toàn vẹn để tránh gửi nhầm người. |
-| D-03 | Bài nộp và metadata | Nội dung tệp, tên tệp, người nộp, lớp, thời điểm | Học viên nộp bài; giảng viên đọc và đánh giá | Quyền đọc, chống sửa trái phép, khả năng tiếp nhận trước hạn. |
-| D-04 | Điểm và nhận xét | Giá trị điểm, nhận xét, trạng thái công bố, người sửa | Giảng viên có quyền; lưu và công bố kết quả | Bí mật trước và sau công bố theo quy tắc; toàn vẹn và truy vết sửa. |
-| D-05 | Công việc và tệp xuất | Người yêu cầu, tenant, bộ lọc, trạng thái, nội dung báo cáo | Tạo từ yêu cầu xuất đã được kiểm tra | Có thể tập hợp lượng dữ liệu lớn; cần kiểm soát đọc và tải. |
-| D-06 | Thông tin phiên và bí mật kỹ thuật | Token, thông tin xác thực dịch vụ, khóa liên quan | Cơ chế xác thực và cấu hình vận hành | Có thể cấp khả năng truy cập; không được tùy tiện đưa vào log hoặc tệp xuất. |
-| D-07 | Audit và dữ liệu chẩn đoán | Chủ thể, hành động, đối tượng, thời điểm, kết quả | Phát sinh trong xử lý; truy vết và chẩn đoán | Toàn vẹn, quyền đọc, giới hạn dữ liệu bí mật hoặc dữ liệu học tập không cần thiết. |
-| D-08 | Bản sao và dữ liệu phục hồi | Bản sao cơ sở dữ liệu, tệp, cấu hình và phụ thuộc cần thiết | Sao lưu để khôi phục | Bí mật, toàn vẹn bản sao và khả năng phục hồi sử dụng được. |
+| D-01 | Identity and authorization context | Principal ID, school, class membership, roles | Accepted identity source and server-side permission data; determines who may do what | Integrity is critical since wrong changes can grant unintended access. |
+| D-02 | Contact profile | Display name, email, student ID | Authorized users or integrations; display and contact | Confidentiality per usage scope; integrity to avoid sending to wrong person. |
+| D-03 | Submissions and metadata | File content, filename, submitter, class, timestamp | Student submits work; instructor reads and evaluates | Read permissions, unauthorized edit prevention, intake availability before deadline. |
+| D-04 | Grades and feedback | Score value, comments, publication status, editor | Authorized instructor; store and publish results | Confidentiality before and after publication per rules; integrity and edit traceability. |
+| D-05 | Export jobs and files | Requester, tenant, filters, status, report contents | Generated from validated export requests | Can aggregate large data volumes; needs read and download control. |
+| D-06 | Session info and technical secrets | Tokens, service credentials, related keys | Authentication mechanisms and operational configs | Can grant access capability; must not arbitrarily enter logs or exports. |
+| D-07 | Audit and diagnostic data | Principal, action, object, timestamp, outcome | Generated during processing; traceability and diagnostics | Integrity, read permissions, excluding unnecessary secrets or learning data. |
+| D-08 | Copies and recovery data | Database backups, files, configs, and required dependencies | Backups for restoration | Confidentiality, backup integrity, and usable recoverability. |
 
-Bảng này là điểm xuất phát, chưa phải danh mục đủ cho mọi nền tảng học tập. Nếu thêm diễn đàn, thanh toán hoặc tích hợp phân tích, cần xác định dữ liệu của những chức năng đó riêng, thay vì xem như đã nằm trong nhóm hồ sơ chung.
+This table is a starting point, not an exhaustive catalog for every learning platform. If adding forums, payments, or analytics integrations, identify those functions' data separately rather than assuming they fit inside the general profile group.
 
-## 5. Mô tả một mục dữ liệu đủ để ra quyết định
+## 5. Describing a Data Item Sufficiently to Make Decisions
 
-Danh mục dữ liệu cần nối được giá trị nghiệp vụ với nơi xử lý và trách nhiệm bảo vệ. Có thể dùng các trường sau:
+The data catalog should connect business value with processing locations and protection responsibilities. These fields can be used:
 
-| Thông tin | Câu hỏi cần trả lời |
+| Information | Question to Answer |
 | --- | --- |
-| Mã, tên và mô tả | Dữ liệu nào, ý nghĩa từng trường quan trọng là gì? |
-| Mục đích | Chức năng cần dữ liệu để làm gì; có trường nào không phục vụ mục đích đó không? |
-| Nguồn và độ tin cậy | Ai cung cấp; phần nào được xác minh; phần nào vẫn do bên ngoài kiểm soát? |
-| Đối tượng và phạm vi | Dữ liệu nói về ai, thuộc trường/lớp nào và liên kết với tài nguyên nào? |
-| Bên chịu trách nhiệm | Ai quyết định nhu cầu nghiệp vụ và ai vận hành thành phần xử lý? |
-| Hành động xử lý | Đọc, tạo, sửa, tính toán, chia sẻ, xuất hay xóa? |
-| Nơi xuất hiện | API, bộ nhớ, cơ sở dữ liệu, kho tệp, chỉ mục, log, hàng đợi và bản sao nào? |
-| Bên sử dụng và bên nhận | Người dùng, dịch vụ nội bộ, người vận hành hoặc nhà cung cấp nào được tiếp cận? |
-| Mức bảo vệ | Tác động khi bị lộ, sửa sai hoặc mất; quyền và điều kiện áp dụng. |
-| Vòng đời | Mốc tạo, cập nhật, hết giá trị sử dụng, lưu giữ, xóa và phục hồi. |
-| Dữ liệu dẫn xuất | Kết quả hoặc bản sao nào được tạo từ mục dữ liệu này? |
-| Giả định và điểm chưa rõ | Quyết định nào còn cần người có trách nhiệm xác nhận? |
+| ID, name, and description | What data is it, and what is the meaning of each important field? |
+| Purpose | What does the function need the data for; are any fields unnecessary for that purpose? |
+| Source and trustworthiness | Who supplies it; which parts are verified; which parts remain externally controlled? |
+| Subject and scope | Who is the data about, which school/class does it belong to, and which resource does it link to? |
+| Responsible parties | Who decides business need and who operates processing components? |
+| Processing actions | Read, create, modify, compute, share, export, or delete? |
+| Locations appearing | Which APIs, memory, databases, file stores, indexes, logs, queues, and copies? |
+| Users and recipients | Which users, internal services, operators, or providers have access? |
+| Protection level | Impact if exposed, corrupted, or lost; applicable permissions and conditions. |
+| Lifecycle | Creation, update, expiration of usefulness, retention, deletion, and recovery milestones. |
+| Derived data | Which outputs or copies are created from this data item? |
+| Assumptions and open items | Which decisions still need confirmation by responsible owners? |
 
-Ví dụ với một bản báo cáo lớp:
+Example with a class report:
 
 ```text
-Mã: D-05
-Tên: Công việc xuất và tệp bảng điểm lớp
+ID: D-05
+Name: Class gradebook export job and file
 
-Mục đích:
-Cung cấp báo cáo cho người có quyền xuất đối với lớp được yêu cầu.
+Purpose:
+Provide a report to users authorized to export the requested class.
 
-Nguồn:
-Yêu cầu xuất từ người dùng; danh tính và quyền được máy chủ xác minh;
-nội dung lấy từ dữ liệu điểm và hồ sơ trong phạm vi đã cho phép.
+Source:
+Export request from user; identity and permissions verified server-side;
+content pulled from grade and profile data within authorized scope.
 
-Thành phần dữ liệu:
-- Mã công việc, người yêu cầu, tenant, lớp, bộ lọc.
-- Thời điểm tạo, trạng thái xử lý, định danh tệp kết quả.
-- Tệp chứa mã học viên, tên hiển thị và điểm theo mẫu báo cáo.
+Data components:
+- Job ID, requester, tenant, class, filters.
+- Creation timestamp, processing status, result file identifier.
+- File containing student ID, display name, and grade per report template.
 
-Nơi xuất hiện:
-Bản ghi công việc, hàng đợi xử lý, bộ nhớ tiến trình,
-kho tệp xuất và phản hồi tải về.
+Locations appearing:
+Job record, processing queue, process memory,
+export file store, and download responses.
 
-Bên sử dụng:
-Tiến trình tạo báo cáo và người được phép tải kết quả.
+Users:
+Report generation process and principals authorized to download results.
 
-Điểm bảo vệ:
-Không đọc chéo tenant; không đưa email vào mẫu báo cáo nếu không cần;
-không ghi nội dung tệp hoặc token tải vào log.
+Protection points:
+Do not read cross-tenant; exclude email from report template if unnecessary;
+do not log file contents or download tokens.
 
-Dữ liệu liên quan:
-D-01 để đánh giá quyền; D-02 và D-04 để tạo nội dung;
-D-07 để ghi dấu vết với các trường cần thiết.
+Related data:
+D-01 for permission evaluation; D-02 and D-04 to build content;
+D-07 to record trail with required fields.
 
-Quyết định vòng đời cần chốt:
-Thời gian có thể tải, thời gian tồn tại tệp tạm,
-chính sách bản sao và xử lý khi quyền bị thu hồi.
+Lifecycle decisions to lock:
+Downloadable duration, temporary file lifetime,
+copy policy, and handling when permissions are revoked.
 ```
 
-Việc ghi điểm chưa rõ giúp ngăn một giả định bị cài ngầm vào thiết kế. Trước khi nghiệm thu yêu cầu liên quan, các giá trị và hành vi còn mở phải được bên chịu trách nhiệm xác nhận. “Lưu đến khi không cần nữa” không đủ để lập lịch dọn dữ liệu hoặc kiểm tra kết quả.
+Recording open items prevents assumptions from being silently baked into design. Before accepting related requirements, open values and behaviors must be confirmed by accountable parties. “Retain until no longer needed” is insufficient to schedule data cleanup or verify outcomes.
 
-## 6. Theo dõi luồng và nguồn gốc dữ liệu
+## 6. Tracking Data Flows and Data Lineage
 
-### 6.1. Luồng dữ liệu chỉ ra nơi nghĩa vụ bảo vệ phải tiếp tục
+### 6.1. Data Flows Show Where Protection Obligations Must Continue
 
-Một tệp báo cáo không xuất hiện độc lập: nó là kết quả của việc kết hợp dữ liệu và lựa chọn phạm vi. Sơ đồ sau minh họa luồng chính:
+A report file does not appear independently: it results from combining data and selecting scope. The following diagram illustrates the primary flow:
 
 ```mermaid
 flowchart LR
-    U[Người yêu cầu xuất]
-    API[API xuất báo cáo]
-    AUTH[D-01: Ngữ cảnh danh tính và quyền]
-    PROFILE[(D-02: Hồ sơ)]
-    GRADE[(D-04: Điểm)]
-    Q[D-05: Công việc trong hàng đợi]
-    JOB[Tiến trình tạo báo cáo]
-    FILE[(D-05: Tệp xuất)]
-    AUDIT[(D-07: Audit giới hạn trường dữ liệu)]
-    U -->|Lớp và bộ lọc được đề nghị| API
-    AUTH -->|Căn cứ xác định phạm vi| API
-    API -->|Công việc có người yêu cầu và tenant| Q
+    U[Export requester]
+    API[Report export API]
+    AUTH[D-01: Identity and permission context]
+    PROFILE[(D-02: Profiles)]
+    GRADE[(D-04: Grades)]
+    Q[D-05: Queued job]
+    JOB[Report generation process]
+    FILE[(D-05: Export file)]
+    AUDIT[(D-07: Field-limited audit)]
+    U -->|Proposed class and filters| API
+    AUTH -->|Basis for scope determination| API
+    API -->|Job with requester and tenant| Q
     Q --> JOB
-    AUTH -->|Kiểm tra quyền theo chính sách thực thi| JOB
-    PROFILE -->|Các trường cần cho báo cáo| JOB
-    GRADE -->|Điểm thuộc phạm vi được phép| JOB
+    AUTH -->|Permission check per execution policy| JOB
+    PROFILE -->|Fields needed for report| JOB
+    GRADE -->|Grades within authorized scope| JOB
     JOB --> FILE
-    API -->|Sự kiện tiếp nhận| AUDIT
-    JOB -->|Sự kiện xử lý và kết quả| AUDIT
-    FILE -->|Tải qua cơ chế kiểm soát quyền| U
+    API -->|Intake event| AUDIT
+    JOB -->|Processing and outcome events| AUDIT
+    FILE -->|Download via permission-controlled mechanism| U
 ```
 
-Sơ đồ ở mức khái niệm, chưa mô tả giao thức, mọi phản hồi hoặc mọi bản sao. Nó giúp nhìn thấy ba điểm: đầu vào do người dùng đề nghị phải được kiểm tra; việc chuyển sang tiến trình nền không làm mất phạm vi quyền; nội dung báo cáo và dữ liệu audit có mục đích khác nhau nên không cần chứa cùng một tập trường.
+The diagram is conceptual, not depicting protocols, every response, or every copy. It highlights three points: user-proposed inputs must be checked; moving to a background process does not erase permission scope; report contents and audit data serve different purposes and thus need not hold the same field set.
 
-### 6.2. Ghi nhận đầu vào, biến đổi và đầu ra
+### 6.2. Recording Inputs, Transformations, and Outputs
 
-**Data lineage — nguồn gốc và đường biến đổi dữ liệu —** cho biết một kết quả đến từ nguồn nào và đã đi qua những phép xử lý nào. Không cần bắt đầu bằng một công cụ phức tạp; một bảng liên kết rõ ràng đã có ích.
+**Data lineage** shows which source a result came from and which transformations it passed through. You do not need to start with a complex tool; a clear traceability table already helps.
 
-| Đầu vào | Phép xử lý | Đầu ra | Nghĩa vụ phát sinh |
+| Input | Processing Step | Output | Resulting Obligations |
 | --- | --- | --- | --- |
-| Điểm thành phần và quy tắc tính | Tính điểm tổng kết | Điểm tổng kết, trạng thái đạt | Xác định phiên bản quy tắc và bảo vệ tính chính xác của kết quả. |
-| Hồ sơ và điểm trong lớp | Chọn trường, lọc dòng, tạo tệp | Báo cáo lớp | Giữ đúng phạm vi quyền; hạn chế dữ liệu không cần cho mẫu báo cáo. |
-| Yêu cầu và kết quả thao tác | Chọn thông tin truy vết | Bản ghi audit | Giữ đủ người, hành động, đối tượng, thời điểm; loại bỏ bí mật không cần thiết. |
-| Dữ liệu chính và tệp liên quan | Sao chép theo cơ chế sao lưu | Bản sao phục hồi | Kiểm soát quyền với bản sao và các phụ thuộc để khôi phục. |
+| Component scores and calculation rules | Compute final grade | Final grade, pass status | Identify rule version and protect result accuracy. |
+| Profiles and grades in class | Select fields, filter rows, generate file | Class report | Preserve permission scope; minimize data unnecessary for report template. |
+| Request and operation outcome | Select traceability info | Audit record | Keep sufficient actor, action, object, timestamp; strip unnecessary secrets. |
+| Primary data and related files | Copy per backup mechanism | Recovery copy | Control permissions on copies and dependencies needed to restore. |
 
-Nếu dữ liệu gốc bị sửa, cần làm rõ đầu ra nào phải cập nhật, đầu ra nào giữ như một bản chụp tại thời điểm tạo và cách người sử dụng nhận biết khác biệt đó. Đây vừa là vấn đề nghiệp vụ vừa là yêu cầu toàn vẹn thông tin.
+If source data is modified, clarify which outputs must update, which remain a point-in-time snapshot, and how users tell the difference. This is both a business issue and an information integrity requirement.
 
-### 6.3. Định dạng mới không tự làm giảm mức bảo vệ
+### 6.3. A New Format Does Not Automatically Lower Protection Needs
 
-Chuyển bảng điểm thành CSV, nén thành tệp hoặc đổi tên cột không loại bỏ nội dung nhạy cảm. Mã hóa dữ liệu bảo vệ những thuộc tính nhất định trong điều kiện quản lý khóa phù hợp, nhưng người được giải mã vẫn nhận được dữ liệu gốc.
+Converting a gradebook to CSV, compressing it into an archive, or renaming columns does not remove sensitive content. Encrypting data protects specific properties under appropriate key management, yet whoever holds decryption capability still receives the original data.
 
-Tương tự, thay tên học viên bằng một mã khác không tự bảo đảm dữ liệu không thể liên kết lại với người. Nếu vẫn còn bảng ánh xạ, định danh ổn định hoặc các thuộc tính đủ để suy ra danh tính, khả năng liên kết phải tiếp tục được đánh giá. Băm một định danh cũng không tự động biến toàn bộ tập dữ liệu thành dữ liệu không thể nhận diện.
+Similarly, replacing student names with another ID does not guarantee data cannot be re-linked to people. If mapping tables, stable identifiers, or attributes sufficient to infer identity remain, linkability must continue to be assessed. Hashing an identifier also does not automatically turn an entire dataset into unidentifiable data.
 
-Mức bảo vệ của đầu ra phải được quyết định theo nội dung và cách sử dụng của đầu ra đó. Muốn giảm mức bảo vệ sau một phép biến đổi, cần có căn cứ và cách xác minh phù hợp, thay vì chỉ dựa vào việc dữ liệu đã “được xử lý”.
+An output's protection level must be decided by the output's content and usage. Reducing protection after a transformation requires justification and verification rather than relying solely on the data having been “processed.”
 
-## 7. Theo dõi vòng đời và các bản sao
+## 7. Tracking Lifecycle and Copies
 
-### 7.1. Dữ liệu ở ba trạng thái xử lý
+### 7.1. Data in Three Processing States
 
-- **Trên đường truyền:** yêu cầu API, kết nối giữa dịch vụ, đồng bộ tệp và gửi dữ liệu ra ngoài.
-- **Đang được sử dụng:** dữ liệu trong bộ nhớ tiến trình, bộ đệm, thao tác tính toán hoặc tạo báo cáo.
-- **Được lưu trữ:** cơ sở dữ liệu, kho tệp, log, bộ nhớ đệm có lưu giữ, bản sao và chỉ mục.
+- **In transit:** API requests, inter-service connections, file syncs, and outbound transmissions.
+- **In use:** data in process memory, buffers, calculations, or report generation.
+- **At rest:** databases, file stores, logs, persistent caches, backups, and indexes.
 
-Cùng một dữ liệu có thể đồng thời tồn tại ở nhiều trạng thái. Bảo vệ đường truyền không thay thế quyền đọc bản sao lưu; mã hóa kho lưu trữ không quyết định người dùng nào được tải tệp qua API.
+The same data can exist simultaneously across multiple states. Protecting transit does not replace backup read permissions; encrypting storage does not decide which user may download a file via the API.
 
-### 7.2. Những vị trí thường bị bỏ sót
+### 7.2. Commonly Overlooked Locations
 
-| Vị trí | Ví dụ dữ liệu xuất hiện | Điều cần làm rõ |
+| Location | Examples of Appearing Data | What Must Be Clarified |
 | --- | --- | --- |
-| Bộ nhớ đệm | Kết quả truy vấn điểm hoặc hồ sơ | Khóa và phạm vi cache có phản ánh tenant, quyền và thời điểm hết hiệu lực không? |
-| Hàng đợi và vùng thông điệp lỗi | Tham số công việc, đôi khi có cả nội dung đầu vào | Có cần chứa dữ liệu đầy đủ không; ai đọc được; giữ và gửi lại bao lâu? |
-| Log, trace và báo cáo lỗi | Tham số, tiêu đề, nội dung phản hồi, ngữ cảnh xử lý | Trường nào được ghi; bí mật và dữ liệu học tập nào phải bị loại bỏ? |
-| Tệp tạm và thư mục xử lý | Bài nộp đang kiểm tra hoặc báo cáo chưa hoàn tất | Quyền truy cập, giới hạn tồn tại và việc dọn sau lỗi hoặc hủy công việc. |
-| Chỉ mục tìm kiếm | Bản sao của tên, nội dung hoặc metadata | Quyền tìm kiếm có nhất quán với quyền đọc dữ liệu gốc không? |
-| Kho phân tích | Dữ liệu sự kiện, thống kê và tập dữ liệu đã biến đổi | Mục đích, mức chi tiết, bên nhận và khả năng liên kết lại. |
-| Bản sao lưu và môi trường phục hồi | Dữ liệu cũ cùng cấu hình liên quan | Ai truy cập, khôi phục ở đâu và điều gì xảy ra với dữ liệu đã bị xóa hoặc thu hồi quyền? |
-| Máy người nhận | Tệp tải xuống | Ranh giới trách nhiệm và quy tắc sử dụng sau khi dữ liệu rời hệ thống. |
+| Cache | Grade or profile query results | Do cache keys and scope reflect tenant, permissions, and expiration? |
+| Queues and dead-letter regions | Job parameters, sometimes full input payloads | Does it need full data; who can read it; how long retained and retried? |
+| Logs, traces, and error reports | Parameters, headers, response bodies, execution context | Which fields are logged; which secrets and learning data must be stripped? |
+| Temporary files and work dirs | Submissions under inspection or incomplete reports | Access permissions, lifetime limits, and cleanup after error or job cancellation. |
+| Search indexes | Copies of names, contents, or metadata | Do search permissions align consistently with primary data read permissions? |
+| Analytics stores | Event data, statistics, and transformed datasets | Purpose, granularity, recipients, and re-linkability. |
+| Backups and recovery environments | Historical data and related configurations | Who accesses, where restored, and what happens to deleted or revoked-access data? |
+| Recipient devices | Downloaded files | Responsibility boundary and usage rules after data leaves the system. |
 
-Xóa một bản ghi chính chưa chứng minh mọi bản sao đều biến mất. Ngược lại, không phải bản sao lưu nào cũng hỗ trợ sửa từng bản ghi giống cơ sở dữ liệu đang hoạt động. Yêu cầu vòng đời cần mô tả đúng khả năng lưu trữ và quy trình, gồm giới hạn truy cập, lịch hết hạn và cách xử lý khi phục hồi.
+Deleting a primary record does not prove every copy has vanished. Conversely, not every backup supports editing individual records like a live database. Lifecycle requirements must accurately reflect storage capabilities and procedures, including access limits, expiration schedules, and recovery handling.
 
-Cũng không nên cam kết rằng hệ thống có thể thu hồi chắc chắn mọi bản tải đã được người nhận lưu trên thiết bị riêng nếu thiết kế không có khả năng đó. Hãy xác định ranh giới kiểm soát thực tế và quyết định có cho xuất dữ liệu hay không, với mức chi tiết nào.
+One should also not promise that the system can reliably revoke every download a recipient saved on a private device if the design lacks that capability. Define actual control boundaries and decide whether to permit exports and at what granularity.
 
-## 8. Đánh giá mức bảo vệ và nhu cầu sử dụng
+## 8. Assessing Protection Level and Usage Need
 
-### 8.1. Tách mức nhạy cảm khỏi độ tin cậy của nguồn
+### 8.1. Separating Sensitivity from Source Trustworthiness
 
-Một bài nộp có thể rất cần giữ bí mật nhưng vẫn là đầu vào do học viên kiểm soát. Một kết quả xác thực có thể đến từ nguồn được chấp nhận nhưng chỉ được dùng sau các bước kiểm tra của giao thức. “Nhạy cảm” và “đáng tin” không phải cùng một trục đánh giá.
+A submission may require high confidentiality while still being student-controlled input. An authentication result may come from an accepted issuer yet only be usable after protocol verification checks. “Sensitive” and “trusted” are not the same evaluation axis.
 
-Với mỗi nhóm dữ liệu, cần đặt riêng hai câu hỏi:
+For each data group, ask two separate questions:
 
-1. Nếu bên không được phép biết, sửa hoặc làm mất dữ liệu, hậu quả là gì?
-2. Khi sử dụng dữ liệu để đưa ra quyết định, hệ thống đã xác minh được phần nào và còn phải kiểm tra phần nào?
+1. If an unauthorized party learns, alters, or destroys the data, what is the consequence?
+2. When using the data to make decisions, which parts has the system verified and which still need checking?
 
-Ví dụ, mã trường nhận trong JSON có thể giúp người dùng chọn ngữ cảnh làm việc, nhưng không chứng minh họ có quyền trong trường đó. Quyền phải dựa trên danh tính và quan hệ được hệ thống chấp nhận, không chỉ trên một giá trị đầu vào.
+For example, a school ID received in JSON may help a user pick a workspace context, yet does not prove they have permissions in that school. Permissions must rest on identity and relationships accepted by the system, not solely on an input value.
 
-### 8.2. Dùng nhãn phân loại để thống nhất hành vi
+### 8.2. Using Classification Labels to Align Behavior
 
-Một tổ chức có thể định nghĩa các nhãn như công khai, nội bộ, hạn chế và bí mật truy cập. Tên và số lượng mức không có một khuôn duy nhất. Điều quan trọng là mỗi nhãn phải gắn với quy tắc sử dụng cụ thể.
+An organization might define labels such as public, internal, restricted, and access secrets. Names and tier counts have no single mold. What matters is tying each label to concrete usage rules.
 
-| Nhãn minh họa | Ví dụ trong bối cảnh học tập | Quyết định cần cụ thể hóa |
+| Illustrative Label | Example in Learning Context | Decisions Needing Concretization |
 | --- | --- | --- |
-| Công khai | Mô tả khóa học đã được duyệt công bố | Ai được sửa, cách duyệt thay đổi và khả năng phục hồi nội dung đúng. |
-| Nội bộ theo phạm vi | Danh sách công việc vận hành không chứa nội dung học tập | Những nhóm nào được đọc; có được gửi sang công cụ bên ngoài không. |
-| Hạn chế | Hồ sơ, bài nộp, điểm và báo cáo lớp | Quyền theo người, lớp, tenant; trường dữ liệu được trả; lưu giữ và chia sẻ. |
-| Bí mật truy cập | Token và khóa kỹ thuật | Nơi được phép tồn tại, chủ thể được sử dụng, cách thu hồi và loại bỏ khỏi log. |
+| Public | Approved published course description | Who may edit, how changes are approved, and ability to restore accurate content. |
+| Scoped internal | Operational job list containing no learning content | Which groups may read; whether sending to external tools is permitted. |
+| Restricted | Profiles, submissions, grades, and class reports | Permissions by person, class, tenant; returned fields; retention and sharing. |
+| Access secrets | Tokens and technical keys | Permitted storage locations, authorized principals, revocation, and log exclusion. |
 
-Không nên suy ra rằng mọi người trong tổ chức đều được đọc dữ liệu gắn nhãn nội bộ, hoặc mọi người có vai trò giảng viên đều được đọc dữ liệu hạn chế. Nhãn hỗ trợ chính sách; quyết định quyền vẫn cần phạm vi cụ thể.
+One should not infer that everyone in the organization may read data labeled internal, or everyone with an instructor role may read restricted data. Labels support policies; authorization decisions still require specific scope.
 
-### 8.3. Xác định dữ liệu không cần xử lý
+### 8.3. Identifying Unnecessary Data
 
-Một câu hỏi hữu ích cho từng trường là: “Nếu bỏ trường này khỏi luồng, chức năng có còn đạt mục đích không?”.
+A useful question for each field is: “If we drop this field from the flow, does the function still achieve its purpose?”
 
-Trong ví dụ xuất báo cáo, nếu mẫu chỉ cần mã học viên, tên và điểm thì email không cần đi vào tệp. Để gửi thông báo “báo cáo đã sẵn sàng”, nhà cung cấp gửi tin có thể chỉ cần địa chỉ nhận, mã mẫu và nội dung thông báo; không nhất thiết cần điểm hoặc toàn bộ báo cáo.
+In the report export example, if the template needs only student ID, name, and grade, email need not enter the file. To send a “report ready” notification, the messaging provider may need only recipient address, template ID, and notice text; it does not necessarily need grades or the full report.
 
-Giảm dữ liệu có thể được áp dụng ở nhiều điểm:
+Data minimization can apply at many points:
 
-- Không yêu cầu người dùng cung cấp trường không cần cho chức năng.
-- Không đưa toàn bộ hồ sơ vào hàng đợi nếu công việc chỉ cần định danh và phạm vi đã kiểm tra.
-- Chỉ chọn các trường cần dùng khi tạo phản hồi hoặc tệp xuất.
-- Chỉ ghi thông tin phục vụ truy vết và chẩn đoán, không sao chép nguyên yêu cầu vào log.
-- Không tạo bản sao lâu dài chỉ vì thuận tiện trong giai đoạn phát triển.
+- Do not ask users for fields unnecessary for the function.
+- Do not push entire profiles into a queue when the job only needs validated identifiers and scope.
+- Select only needed fields when constructing responses or export files.
+- Log only information needed for traceability and diagnostics, rather than copying raw requests into logs.
+- Do not create long-lived copies merely for convenience during development.
 
-Giảm dữ liệu không đồng nghĩa xóa hết ngữ cảnh. Công việc nền vẫn cần đủ thông tin để xác định người yêu cầu, tenant, mục đích và quyền thực thi theo chính sách. Audit vẫn cần đủ bằng chứng cho những hành động đã được xác định là cần truy vết.
+Data minimization does not mean stripping away all context. Background jobs still need enough info to determine requester, tenant, purpose, and execution permissions per policy. Audit logs still need sufficient evidence for actions identified as requiring traceability.
 
-## 9. Quy trình xác định dữ liệu xử lý
+## 9. Process for Identifying Data Processed
 
-Có thể thực hiện theo bảy bước sau cho mỗi chức năng hoặc nhóm chức năng liên quan.
+The following seven steps can be performed for each function or related function group.
 
-1. **Chốt phạm vi và mục đích.** Nêu hành động nghiệp vụ, thành phần nằm trong phạm vi, bên gửi và bên nhận. Tách nhu cầu thực tế khỏi dữ liệu chỉ được dự đoán là có thể hữu ích.
-2. **Liệt kê đầu vào và nguồn.** Gồm nội dung yêu cầu, tệp, tiêu đề quan trọng, ngữ cảnh danh tính, dữ liệu đồng bộ và các giá trị từ cấu hình liên quan.
-3. **Liệt kê dữ liệu đọc, tạo và suy ra.** Không chỉ ghi trường người dùng nhập; bổ sung trạng thái, mã công việc, kết quả tính toán, audit và thông tin xác thực phát sinh.
-4. **Theo dõi các nơi xuất hiện.** Đi từ giao diện hoặc API qua xử lý, lưu trữ, cache, hàng đợi, log, đầu ra, bản sao lưu và phục hồi. Ghi rõ những nơi chưa xác nhận.
-5. **Đánh giá tác động và nhu cầu tối thiểu.** Xác định hậu quả khi dữ liệu bị lộ, sửa sai hoặc mất; loại bỏ các trường và bản sao không cần cho mục đích đã chọn.
-6. **Làm rõ quyền và vòng đời.** Ai được thực hiện hành động nào, trong tenant hoặc đối tượng nào; dữ liệu tồn tại đến khi nào và xử lý ra sao khi quyền hoặc nghiệp vụ thay đổi.
-7. **Liên kết với rủi ro, yêu cầu và bằng chứng.** Mỗi điểm bảo vệ quan trọng cần có hành vi mong đợi, nơi thực hiện và cách xác minh.
+1. **Lock scope and purpose.** State business actions, in-scope components, senders, and recipients. Separate actual needs from data merely guessed to be useful later.
+2. **List inputs and sources.** Include request payloads, files, critical headers, identity context, synced data, and relevant configuration values.
+3. **List data read, generated, and inferred.** Do not record only user-entered fields; add statuses, job IDs, computed results, audit records, and generated credentials.
+4. **Trace locations appearing.** Follow from UI or API through processing, storage, caches, queues, logs, outputs, backups, and recovery. Mark unconfirmed locations clearly.
+5. **Assess impact and minimum necessity.** Determine consequences of disclosure, corruption, or loss; remove fields and copies unneeded for the chosen purpose.
+6. **Clarify permissions and lifecycle.** Who may perform which action, within which tenant or object; how long data persists and how it is handled when permissions or business change.
+7. **Link to risks, requirements, and evidence.** Each key protection point needs expected behavior, enforcement location, and verification method.
 
-Trong một dự án, nhóm có thể đối chiếu mô tả nghiệp vụ với hợp đồng API, biểu mẫu, mô hình lưu trữ, cấu hình ghi log và luồng tích hợp để tìm khác biệt giữa thiết kế dự định và xử lý thực tế. Người phụ trách nghiệp vụ xác nhận mục đích; phát triển làm rõ đường đi; vận hành làm rõ bản sao và phục hồi; kiểm thử xác định cách quan sát đầu ra.
+In a project, the team can cross-check business descriptions against API contracts, forms, storage models, logging configs, and integration flows to spot gaps between intended design and actual processing. Business owners confirm purpose; developers clarify paths; operations clarifies copies and recovery; testers define how outputs are observed.
 
-Không nên xem danh mục là ảnh chụp không bao giờ đổi. Thêm một trường vào phản hồi, bật tính năng ghi trace hoặc gửi báo cáo sang nhà cung cấp mới đều có thể làm thay đổi phạm vi dữ liệu xử lý dù giao diện chính gần như không đổi.
+Do not treat the inventory as a static snapshot that never changes. Adding a response field, enabling trace logging, or sending reports to a new vendor can all change processed data scope even when the main UI barely changes.
 
-## 10. Chuyển kết quả kiểm kê thành yêu cầu bảo mật
+## 10. Turning Inventory Results into Security Requirements
 
-Có thể bắt đầu bằng mẫu:
+You can start with a template:
 
-> Trong **[luồng và điều kiện]**, hệ thống phải **[hành vi bảo vệ]** đối với **[nhóm hoặc trường dữ liệu]** tại **[điểm xử lý]**; kết quả được xác minh bằng **[bằng chứng]**.
+> During **[flow and conditions]**, the system shall **[protective behavior]** for **[data group or field]** at **[processing point]**; the outcome is verified by **[evidence]**.
 
-Để thấy giá trị của kiểm kê, hãy nối từng yêu cầu với đúng dữ liệu và rủi ro:
+To see the inventory's value, bind each requirement to the exact data and risk:
 
-| Dữ liệu và rủi ro | Yêu cầu minh họa | Bằng chứng xác minh |
+| Data and Risk | Illustrative Requirement | Verification Evidence |
 | --- | --- | --- |
-| D-01, D-04: Người gọi tự chọn tenant khác | **SR-DATA-01:** Với mỗi yêu cầu đọc hoặc sửa điểm, hệ thống phải kiểm tra quyền trên tài nguyên đích trong tenant tương ứng; nếu không có quyền thì từ chối, không trả nội dung điểm và không thay đổi điểm. | Hai tenant có dữ liệu riêng; thử thay mã tenant và mã bản ghi ở các đường đọc, sửa trong phạm vi. |
-| D-02, D-04, D-05: Báo cáo chứa trường không cần thiết | **SR-EXPORT-01:** Mẫu báo cáo lớp trong ví dụ chỉ được chứa mã học viên, tên hiển thị và điểm của tập học viên được phép; không được chứa email hoặc thông tin xác thực. | Tạo dữ liệu thử có email và các giá trị nhận diện; kiểm tra cấu trúc và nội dung tệp xuất. |
-| D-03: Nội dung bài nộp được sử dụng như mã | **SR-SUBMISSION-01:** Khi hiển thị tên tệp và ghi chú bài nộp, hệ thống phải xử lý chúng như dữ liệu theo chức năng hiển thị đã cho phép, không tự thực thi chúng như mã trong trình duyệt người xem. | Dùng dữ liệu thử phù hợp với ngữ cảnh hiển thị; quan sát đầu ra và hành vi trình duyệt. |
-| D-06, D-07: Bí mật bị sao chép sang log | **SR-LOG-01:** Luồng đăng nhập và tạo báo cáo phải loại bỏ mật khẩu, token truy cập nguyên giá trị và đường dẫn tải mang quyền truy cập khỏi log ứng dụng trước khi gửi tới nơi lưu log. | Kiểm tra đầu ra log ở nhánh thành công, lỗi và xử lý thử lại bằng dữ liệu thử có dấu nhận diện. |
-| D-05: Tệp xuất còn tải được quá thời gian cho phép | **SR-EXPIRY-01:** Theo giả định ví dụ, mọi đường tải do nền tảng cấp cho tệp báo cáo tạm phải hết hiệu lực không muộn hơn 24 giờ kể từ lúc tạo tệp thành công; hết thời gian thì không được cung cấp nội dung. | Kiểm tra trước và tại mốc hết hiệu lực trên các đường tải trong phạm vi, với cách kiểm soát thời gian phù hợp. |
-| D-04, D-08: Phục hồi làm sai quan hệ dữ liệu | **SR-RESTORE-01:** Dữ liệu điểm phục hồi phải giữ đúng liên kết học viên, lớp và tenant của điểm phục hồi được chọn trước khi mở lại quyền sử dụng nghiệp vụ. | Diễn tập với dữ liệu đã biết; đối soát quan hệ và kết quả truy cập sau phục hồi. |
-| D-07: Không đủ bằng chứng sửa điểm | **SR-AUDIT-01:** Mỗi lần sửa điểm thành công phải có bản ghi audit liên kết chủ thể thực hiện, tenant, đối tượng, hành động, thời điểm và kết quả, theo cơ chế bảo vệ audit đã đặc tả. | Sửa điểm qua các đường được phép rồi đối chiếu giao dịch với bản ghi audit tương ứng. |
+| D-01, D-04: Caller picks another tenant | **SR-DATA-01:** For every request to read or edit grades, the system shall check permissions on the target resource within the corresponding tenant; if unauthorized, deny, return no grade content, and leave grades unchanged. | Two tenants with separate data; try swapping tenant IDs and record IDs across in-scope read and edit paths. |
+| D-02, D-04, D-05: Report contains unnecessary fields | **SR-EXPORT-01:** The class report template in the example shall contain only student ID, display name, and grade for authorized students; it shall not contain emails or credentials. | Create test data with emails and canary values; inspect structure and contents of generated export files. |
+| D-03: Submission content executed as code | **SR-SUBMISSION-01:** When displaying submission filenames and notes, the system shall treat them as data per permitted display functionality and not execute them as code in viewers' browsers. | Use test inputs appropriate for the display context; observe output and browser behavior. |
+| D-06, D-07: Secrets copied to logs | **SR-LOG-01:** Login and report generation flows shall strip passwords, raw access tokens, and bearer download paths from application logs before sending to log storage. | Inspect log output on success, error, and retry branches using test data containing canary markers. |
+| D-05: Export file remains downloadable past allowed time | **SR-EXPIRY-01:** Under example assumptions, every download path issued by the platform for temporary report files shall expire no later than 24 hours after successful creation; after expiration, no content shall be served. | Test before and at the expiration boundary across in-scope download paths with controlled time handling. |
+| D-04, D-08: Recovery corrupts data relationships | **SR-RESTORE-01:** Restored grade data shall preserve exact student, class, and tenant bindings of the selected recovery point before reopening business access. | Drill with known data; reconcile relationships and post-recovery access results. |
+| D-07: Insufficient evidence of grade edits | **SR-AUDIT-01:** Each successful grade edit shall produce an audit record linking acting principal, tenant, object, action, timestamp, and outcome per specified audit protection mechanisms. | Edit grades via permitted paths and reconcile transactions with corresponding audit records. |
 
-Giới hạn 24 giờ ở đây chỉ là giả định nghiệp vụ cho ví dụ. Một hệ thống thực tế phải chọn giới hạn theo nhu cầu và rủi ro được chấp thuận. Hết hiệu lực tải cũng chưa đồng nghĩa đã xóa mọi bản sao; yêu cầu xóa tệp tạm và quản lý bản sao phải được đặc tả riêng.
+The 24-hour limit here is solely a business assumption for the example. Real systems must choose limits based on business needs and accepted risk. Download expiration also does not mean all copies are deleted; temporary file deletion and copy management requirements must be specified separately.
 
-Các yêu cầu trên có thể được phân rã tiếp để gắn với thành phần và tiêu chí chấp nhận cụ thể. Một kiểm thử đơn lẻ cung cấp bằng chứng trong phạm vi đã kiểm tra, không tự chứng minh toàn bộ hệ thống đã bảo vệ mọi loại dữ liệu.
+These requirements can be decomposed further to attach to specific components and acceptance criteria. A single test provides evidence within tested scope, not proof that the entire system protects every data type.
 
-Ví dụ tiêu chí chấp nhận cho tệp xuất:
+Example acceptance criteria for export files:
 
 ```gherkin
-Feature: Giới hạn dữ liệu trong báo cáo lớp
+Feature: Data restriction in class reports
 
-  Scenario: Xuất báo cáo theo mẫu đã được phê duyệt
-    Given người yêu cầu có quyền xuất báo cáo của lớp A
-    And lớp A có hồ sơ học viên gồm mã, tên, email và điểm
-    When hệ thống tạo tệp báo cáo lớp A
-    Then tệp chỉ chứa mã học viên, tên hiển thị và điểm theo mẫu
-    And không có cột email hoặc thông tin xác thực
-    And không có dữ liệu của lớp hoặc tenant ngoài phạm vi được phép
+  Scenario: Export report using approved template
+    Given the requester has permission to export reports for class A
+    And class A has student profiles with ID, name, email, and grade
+    When the system generates the report file for class A
+    Then the file contains only student ID, display name, and grade per template
+    And no email column or credentials are present
+    And no data from classes or tenants outside authorized scope appears
 ```
 
-Mô tả này là đặc tả hành vi kiểm thử. Khi triển khai cần xác định định dạng tệp, dữ liệu thử, tập bản ghi mong đợi và cách đối chiếu, thay vì chỉ kiểm tra rằng có một tệp được tạo ra.
+This description is a behavioral test specification. Implementation requires specifying file format, test data, expected record sets, and reconciliation methods rather than merely checking that some file was created.
 
-## 11. Các nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-| Nhầm lẫn | Điều bị bỏ sót | Cách làm rõ |
+| Misconception | What Is Missed | How to Clarify |
 | --- | --- | --- |
-| “Dữ liệu xử lý là các bảng trong database.” | Tệp, bộ nhớ, hàng đợi, log, bản xuất và bên nhận ngoài hệ thống. | Đi theo hành động và vòng đời, không chỉ cấu trúc lưu trữ chính. |
-| “Không lưu lâu nên không cần bảo vệ.” | Bí mật có thể lộ ngay trong đường truyền, xử lý hoặc log lỗi. | Xác định dữ liệu tại thời điểm được tiếp nhận và sử dụng. |
-| “Đã lưu trong hệ thống nên có thể tin.” | Dữ liệu có thể bắt nguồn từ người dùng hoặc tích hợp không được phép quyết định quyền. | Theo dõi nguồn và điều kiện xác minh của từng trường. |
-| “Đã mã hóa hoặc đổi mã nên hết nhạy cảm.” | Dữ liệu vẫn có thể giải mã, liên kết hoặc tiết lộ qua cách sử dụng. | Đánh giá nội dung đầu ra, bên nhận và khả năng liên kết thực tế. |
-| “Chỉ gửi metadata ra ngoài.” | Metadata có thể chứa định danh, quan hệ hoặc khả năng tải dữ liệu. | Kiểm kê nội dung cụ thể của metadata và mục đích gửi. |
-| “Xóa bản ghi chính là xong.” | Cache, chỉ mục, tệp xuất và bản sao lưu có vòng đời khác nhau. | Ghi rõ xử lý các bản sao và điều kiện phục hồi. |
-| “Ghi càng nhiều log càng an toàn.” | Tạo thêm nơi chứa bí mật và dữ liệu học tập mà không chắc tăng giá trị truy vết. | Chỉ rõ sự kiện, trường dữ liệu được ghi, quyền đọc và lưu giữ. |
+| “Data processed means database tables.” | Files, memory, queues, logs, exports, and external recipients. | Follow actions and lifecycle, not just primary storage schemas. |
+| “Not persisted long-term so no protection needed.” | Secrets can leak immediately in transit, processing, or error logs. | Identify data at the moment it is ingested and used. |
+| “Already stored in the system so it can be trusted.” | Data may originate from users or integrations not authorized to decide permissions. | Track provenance and validation conditions for each field. |
+| “Encrypted or tokenized so no longer sensitive.” | Data can still be decrypted, linked, or exposed through usage. | Assess output content, recipients, and actual linkability. |
+| “Only sending metadata externally.” | Metadata can contain identifiers, relationships, or data-download capabilities. | Inventory specific metadata contents and sending purposes. |
+| “Deleting the primary record finishes the job.” | Caches, indexes, export files, and backups have different lifecycles. | Specify handling of copies and recovery conditions. |
+| “Logging more makes things safer.” | Creates extra places storing secrets and learning data without necessarily adding audit value. | Specify events, logged fields, read permissions, and retention. |
 
-## 12. Kết quả đầu ra cần đạt
+## 12. Target Outputs to Achieve
 
-Một bản xác định dữ liệu xử lý có thể dùng để viết yêu cầu khi nhóm đã làm rõ:
+A data-processed specification is ready for writing requirements when the team has clarified:
 
-1. Phạm vi chức năng và mục đích của từng nhóm dữ liệu.
-2. Những trường có ý nghĩa về danh tính, quyền, mức tiết lộ và toàn vẹn.
-3. Nguồn, dữ liệu dẫn xuất, bên sử dụng và bên nhận.
-4. Các nơi dữ liệu tồn tại, gồm cả bản sao và dữ liệu vận hành.
-5. Quyền, vòng đời, trách nhiệm và những quyết định còn cần xác nhận.
-6. Đường liên kết từ dữ liệu và rủi ro đến yêu cầu, kiến trúc và bằng chứng kiểm chứng.
+1. Functional scope and purpose of each data group.
+2. Fields significant for identity, permissions, disclosure level, and integrity.
+3. Sources, derived data, users, and recipients.
+4. Locations where data exists, including copies and operational data.
+5. Permissions, lifecycles, responsibilities, and decisions still needing confirmation.
+6. Traceability links from data and risks to requirements, architecture, and verification evidence.
 
-Xác định dữ liệu xử lý giúp chuyển câu “cần bảo vệ dữ liệu” thành các nghĩa vụ cụ thể: **bảo vệ trường nào, ở điểm nào, trước hành vi nào, cho chủ thể nào và đến thời điểm nào**. Khi theo dõi được dữ liệu từ nguồn tới đầu ra và bản sao, nhóm có cơ sở để đặc tả bảo mật xuyên suốt vòng đời phát triển thay vì chỉ bổ sung kiểm soát ở cơ sở dữ liệu chính.
+Identifying data processed turns “we need to protect data” into concrete obligations: **protect which fields, at which points, against which actions, for which principals, and until when**. When data can be traced from source to outputs and copies, the team has a solid basis for specifying security across the entire development lifecycle rather than merely adding controls at the primary database.

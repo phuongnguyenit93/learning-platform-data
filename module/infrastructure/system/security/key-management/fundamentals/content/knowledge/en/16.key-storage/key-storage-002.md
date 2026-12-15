@@ -1,43 +1,43 @@
-# In-memory key: Quản lý khóa mật mã trong bộ nhớ an toàn
+# In-Memory Keys: Securely Managing Cryptographic Keys in Memory
 
-Một dịch vụ Java nhận dữ liệu khách hàng, gọi KMS để mở khóa một **DEK (Data Encryption Key)**, rồi dùng **AES-GCM** giải mã trong JVM. Đội phát triển tự tin rằng KEK được giữ trong HSM và database chỉ chứa ciphertext cùng wrapped DEK. Tuy nhiên, trong một đợt điều tra lỗi, hệ thống tự ghi **heap dump** và tải dump lên một kho dùng chung. Dump có thể chứa **DEK bản rõ, đối tượng SecretKey, plaintext hoặc dữ liệu trung gian**. Về mặt lưu trữ trên đĩa, chính sách key wrapping được thiết kế đúng; về mặt **in-memory key management**, bí mật vẫn có nguy cơ bị lộ.
+A Java service receives customer data, calls KMS to unwrap a **DEK (Data Encryption Key)**, and decrypts it in the JVM using **AES-GCM**. The development team is confident because the KEK resides in an HSM and the database holds only ciphertext and wrapped DEKs. However, during an incident investigation, the system automatically captures a **heap dump** and uploads it to a shared repository. That dump may contain **plaintext DEKs, SecretKey objects, plaintext data, or intermediate values**. On disk, the key-wrapping policy was designed properly; regarding **in-memory key management**, secrets are still at risk of exposure.
 
-**In-memory key** là key material hoặc đối tượng đại diện cho khóa đang hiện diện trong **không gian nhớ của tiến trình hay môi trường thực thi** để phục vụ các phép toán mật mã. Nó có thể là byte array của AES/HMAC, private-key object, một key được dẫn xuất từ HKDF, key handle của provider, hoặc bản sao tạm thời do thư viện/JVM/native code tạo ra. **Key handle không nhất thiết chứa raw key bytes**: một handle tới khóa non-exportable trong HSM có thể chỉ là tham chiếu. Vì vậy, trước khi nói “khóa nằm trong bộ nhớ”, phải phân biệt **raw material**, **object chứa material** và **tham chiếu tới material nằm ở ranh giới khác**.
+An **in-memory key** is key material or an object representing a key that resides in **the memory space of a process or execution environment** to perform cryptographic operations. It may be an AES/HMAC byte array, a private-key object, a key derived via HKDF, a provider key handle, or a temporary copy created by a library, the JVM, or native code. **A key handle does not necessarily contain raw key bytes**: a handle to a non-exportable key in an HSM may be only a reference. Therefore, before saying "the key is in memory," you must distinguish **raw material**, **objects containing material**, and **references to material residing across another boundary**.
 
-Trong chương **Key storage** thuộc mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài này kết nối bảo vệ key material trong RAM với vòng đời **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy**; đồng thời liên hệ KMS/HSM, envelope encryption, AES-GCM, chữ ký số, HMAC, KDF, kiểm soát truy cập và kiểm toán. Một ứng dụng được thiết kế tốt không chỉ hỏi **khóa được mã hóa ở đâu khi nghỉ**, mà còn hỏi **plaintext key ở đâu, do ai nắm giữ, sống bao lâu, có thể bị sao chép/ghi ra đâu và điều gì xảy ra khi quyền bị thu hồi**.
+Within the **Key storage** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this lesson connects protecting key material in RAM to the lifecycle of **generation, provisioning, storage, usage, rotation, revocation, and destruction**, while linking KMS/HSM, envelope encryption, AES-GCM, digital signatures, HMAC, KDF, access control, and auditing. A well-designed application asks not only **where keys are encrypted at rest**, but also **where plaintext keys exist, who holds them, how long they live, where they can be copied or written, and what happens when permissions are revoked**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **plaintext key bytes trong RAM**, **SecretKey/PrivateKey object**, **provider key handle**, **wrapped DEK** và **key ID**.
-2. Mô tả đường đi của DEK từ KMS/HSM tới một crypto operation và xác định mọi nơi có thể giữ bản sao material.
-3. Phân tích giới hạn của **zeroization bằng Arrays.fill**, garbage collection, Destroyable, direct buffer và các kỹ thuật khóa trang bộ nhớ.
-4. Xây dựng giới hạn **scope, lifetime, TTL, cache size, đồng thời, tenant và key version** cho material trong RAM.
-5. Thiết kế quy trình **load → authorize → use → release** và xử lý lỗi, KMS outage, rotation/revocation mà không vô tình giữ khóa quá lâu.
-6. Viết ví dụ **Java 17** dùng AES-GCM và secret ngắn hạn, có AAD/nonce, close/expiry, không log bí mật và kiểm thử thao tác trái phép.
-7. Đề xuất kiểm soát **heap dump, core dump, swap, snapshot, telemetry, crash report, container/host access**, cùng audit và incident response.
+1. Distinguish **plaintext key bytes in RAM**, **SecretKey/PrivateKey objects**, **provider key handles**, **wrapped DEKs**, and **key IDs**.
+2. Trace the path of a DEK from KMS/HSM to a cryptographic operation and identify every place that might retain a copy of the material.
+3. Analyze the limitations of **zeroization with Arrays.fill**, garbage collection, Destroyable, direct buffers, and memory page-locking techniques.
+4. Establish limits on **scope, lifetime, TTL, cache size, concurrency, tenant, and key version** for in-memory material.
+5. Design a **load → authorize → use → release** flow and handle errors, KMS outages, and rotation/revocation without inadvertently retaining keys too long.
+6. Write a **Java 17** example using AES-GCM and short-lived secrets with AAD/nonces, close/expiry handling, no secret logging, and negative tests for unauthorized operations.
+7. Propose controls for **heap dumps, core dumps, swap, snapshots, telemetry, crash reports, and container/host access**, alongside auditing and incident response.
 
-## 2. Định nghĩa chính xác: Thứ gì đang ở trong RAM?
+## 2. Exact Definitions: What Is Actually in RAM?
 
-### 2.1. Ba dạng dễ bị nhầm
+### 2.1. Three Forms Easily Confused
 
-| Dạng | Ví dụ | Khóa có thật sự nằm trong tiến trình? | Ý nghĩa bảo mật |
+| Form | Example | Is the Key Actually Inside the Process? | Security Implication |
 |---|---|---|---|
-| **Raw key bytes** | byte[] gồm 32 byte AES-256, HMAC secret bytes | **Có**, trong ít nhất một vùng nhớ của tiến trình | Có thể bị copy, dump, serialize và dùng offline |
-| **Key object chứa material** | SecretKeySpec, một số implementation của SecretKey/PrivateKey | **Có thể có**, tùy provider | Object có thể giữ bản sao, không mặc nhiên zeroizable |
-| **Opaque/non-exportable handle** | Provider token liên kết HSM partition hoặc KMS resource | **Không nhất thiết**; có thể chỉ là ID/handle | Giảm raw-key exposure nhưng caller vẫn có thể lạm dụng quyền crypto |
+| **Raw key bytes** | `byte[]` of 32 AES-256 bytes, HMAC secret bytes | **Yes**, in at least one process memory region | Can be copied, dumped, serialized, and used offline |
+| **Key object holding material** | SecretKeySpec, some implementations of SecretKey/PrivateKey | **Possibly**, depending on the provider | Object may keep copies and is not inherently zeroizable |
+| **Opaque/non-exportable handle** | Provider token referencing an HSM partition or KMS resource | **Not necessarily**; may just be an ID/handle | Reduces raw-key exposure, though callers can still abuse crypto permissions |
 
-Thêm hai đối tượng cần phân biệt:
+Two more items must be distinguished:
 
-- **Wrapped/encrypted key:** DEK được bọc dưới KEK, lưu ở database hoặc storage. Nó không phải plaintext DEK. Tuy nhiên muốn mở bằng KMS cần **Unwrap/Decrypt authorization**, và output có thể trở thành raw key trong RAM.
-- **Key identifier và metadata:** key ID, version, owner, purpose, state, provider path; chúng thường không phải secret, nhưng phải có **tính toàn vẹn, phạm vi tenant và khả năng resolve đúng version**.
+- **Wrapped/encrypted key:** a DEK wrapped under a KEK, stored in a database or storage. It is not a plaintext DEK. However, unwrapping it via KMS requires **Unwrap/Decrypt authorization**, and the output may become a raw key in RAM.
+- **Key identifier and metadata:** key ID, version, owner, purpose, state, provider path; these are usually not secrets, yet they require **integrity, tenant scoping, and exact version resolution**.
 
-**Một biến đặt tên aesKey không chứng minh key material nằm trong vùng an toàn**, và một Java object implementing SecretKey không chứng minh khóa non-exportable. Thuộc tính quan trọng là **đường đi thực tế của bytes và hợp đồng provider**.
+**A variable named `aesKey` does not prove key material sits in a secure region**, and a Java object implementing `SecretKey` does not prove the key is non-exportable. What matters is the **actual path of the bytes and the provider contract**.
 
-### 2.2. Dữ liệu nào dễ xuất hiện cạnh khóa?
+### 2.2. What Data Commonly Appears Alongside Keys?
 
-Một phép giải mã có thể đưa vào memory:
+A decryption operation can bring into memory:
 
 ~~~text
 Ciphertext + nonce + tag + AAD
@@ -52,95 +52,95 @@ Wrapped DEK -- KMS Decrypt/Unwrap --> Plaintext DEK
                                    Plaintext
 ~~~
 
-Ngoài plaintext DEK, **plaintext, AAD chứa metadata nhạy cảm, PRK/OKM dẫn xuất, MAC state, nonce counter, token hoặc private-key intermediate** cũng có thể xuất hiện trong heap/native memory. **Bảo vệ raw key không thay thế chính sách bảo vệ plaintext**.
+Beyond the plaintext DEK, **plaintext data, AAD containing sensitive metadata, derived PRK/OKM, MAC state, nonce counters, tokens, or private-key intermediates** may also appear in heap or native memory. **Protecting raw keys does not replace a plaintext protection policy.**
 
-### 2.3. Nơi một key có thể hiện diện
+### 2.3. Where a Key Can Exist
 
-| Khu vực | Ví dụ | Rủi ro |
+| Area | Example | Risk |
 |---|---|---|
-| **Java heap** | byte[], SecretKeySpec, cache object, một số provider objects | Heap dump, debugging, serialization, GC không xóa theo lịch |
-| **Thread stack** | Local reference, primitive state, temporary arrays | Stack/native dump hoặc instrumentation; tuổi thọ không hoàn toàn do source code quyết định |
-| **Native memory** | JCA/JCE native provider, OpenSSL/PKCS#11 bridge, direct buffer | Core dump, lỗi native, quản lý giải phóng ngoài GC |
-| **CPU registers/cache** | Intermediate secrets khi phép toán chạy | Không thể kiểm soát trực tiếp bằng Arrays.fill; phụ thuộc nền tảng |
-| **OS memory management** | Swap, hibernation, paging, compressed memory | Secret có thể bị ghi xuống storage hoặc snapshot |
-| **VM/container snapshot** | Memory capture, live migration, core dump | Bản sao có thể tồn tại ngoài host đang chạy |
-| **Debug/observability** | Java Flight Recorder, profiler, heap dump, APM breadcrumbs | Secret có thể đi tới hạ tầng telemetry hoặc support |
-| **Remote component** | Crypto sidecar, secret agent, HSM firmware, remote KMS | Ranh giới tin cậy khác; cần đánh giá provider và network |
+| **Java heap** | `byte[]`, SecretKeySpec, cache objects, some provider objects | Heap dumps, debugging, serialization, GC not wiping on schedule |
+| **Thread stack** | Local references, primitive state, temporary arrays | Stack/native dumps or instrumentation; lifetime not fully controlled by source code |
+| **Native memory** | JCA/JCE native providers, OpenSSL/PKCS#11 bridges, direct buffers | Core dumps, native bugs, allocation lifecycle outside GC |
+| **CPU registers/cache** | Intermediate secrets during execution | Cannot be cleared directly with `Arrays.fill`; platform-dependent |
+| **OS memory management** | Swap, hibernation, paging, compressed memory | Secrets may be written to storage or snapshots |
+| **VM/container snapshots** | Memory captures, live migration, core dumps | Copies may persist outside the running host |
+| **Debug/observability** | Java Flight Recorder, profilers, heap dumps, APM breadcrumbs | Secrets may reach telemetry or support infrastructure |
+| **Remote components** | Crypto sidecars, secret agents, HSM firmware, remote KMS | Different trust boundaries; evaluate provider and network |
 
-**Java heap, direct buffer và native memory không tạo ra ba mức “an toàn mặc định”.** Off-heap có thể giảm một số kiểu copy/GC pressure, nhưng **không tự chống memory dump, process compromise hay copy bởi native library**.
+**Java heap, direct buffers, and native memory do not automatically form three tiers of "default safety."** Off-heap storage may reduce some copying or GC pressure, yet **does not inherently stop memory dumps, process compromise, or copies made by native libraries**.
 
-## 3. Threat model cho khóa nằm trong bộ nhớ
+## 3. Threat Model for In-Memory Keys
 
-Không có một biện pháp duy nhất bảo vệ được mọi loại đối thủ. Cần phân biệt **kẻ tấn công có quyền gì**:
+No single control defends against every adversary. Distinguish **what privileges the attacker has**:
 
-| Kẻ tấn công/khả năng | Có thể làm gì? | Biện pháp thường hữu ích | Giới hạn |
+| Adversary / Capability | What Can They Do? | Typically Useful Controls | Limitations |
 |---|---|---|---|
-| Chỉ đọc **database ciphertext** | Lấy wrapped DEK, envelope metadata | KEK trong KMS/HSM, IAM, authenticated envelope | Nếu có Decrypt API quá rộng, vẫn có thể lấy plaintext |
-| Đọc **file/backup** của ứng dụng | Lấy key file, dump, cấu hình, token | Không lưu plaintext key, disk/backup ACL, dump controls | Disk encryption không tự chặn process đã unlock |
-| Có quyền **đọc heap/core dump** | Tìm key bytes, plaintext, session token | Giảm lifetime, khóa quyền dump, giới hạn snapshot | Best-effort wipe không chắc loại tất cả bản sao |
-| Có quyền chạy mã trong **JVM** | Gọi crypto API, copy object, lấy key handles | Least privilege, sandbox/process isolation, kiểm soát dependency | Nếu tiến trình được cấp key bytes, RCE có thể lấy hoặc lạm dụng chúng |
-| Có quyền **KMS Decrypt/Sign** | Dùng khóa theo quyền mà không biết raw material | IAM per principal/key/tenant/purpose, audit, limits | Non-exportable vẫn có thể thành decrypt/sign oracle |
-| Kiểm soát **host/kernel/hypervisor** | Đọc memory, snapshot và điều khiển tiến trình | Host hardening, isolation, confidential computing khi phù hợp | Cần xem provider/threat model; không bảo đảm tuyệt đối |
-| Có quyền **đổi metadata/alias** | Chọn sai key version/tenant hoặc policy | Authenticated metadata, key registry, signed change/audit | AEAD tag không thay thế authorization trước lookup |
+| Read-only access to **database ciphertext** | Obtain wrapped DEKs, envelope metadata | KEK in KMS/HSM, IAM, authenticated envelopes | Overly broad Decrypt APIs may still expose plaintext |
+| Read application **files/backups** | Obtain key files, dumps, configs, tokens | Avoid storing plaintext keys, disk/backup ACLs, dump controls | Disk encryption alone does not block an already-unlocked process |
+| Permission to **read heap/core dumps** | Find key bytes, plaintext, session tokens | Shorten lifetimes, restrict dump permissions, limit snapshots | Best-effort wiping may not remove every copy |
+| Code execution inside the **JVM** | Call crypto APIs, copy objects, grab key handles | Least privilege, sandbox/process isolation, dependency control | If the process receives key bytes, RCE can extract or abuse them |
+| Permission for **KMS Decrypt/Sign** | Use keys per grant without knowing raw material | IAM per principal/key/tenant/purpose, auditing, limits | Non-exportable keys can still become decrypt/sign oracles |
+| Control over **host/kernel/hypervisor** | Read memory, take snapshots, control processes | Host hardening, isolation, confidential computing where suitable | Depends on provider/threat model; not absolute protection |
+| Permission to **alter metadata/aliases** | Select wrong key version/tenant or policy | Authenticated metadata, key registry, signed changes/audits | AEAD tags do not replace pre-lookup authorization |
 
-Như vậy, **giữ DEK trong RAM thật ngắn** giảm thời gian phơi lộ nhưng **không thể bảo đảm chống lại một attacker đang thực thi mã trong chính tiến trình đúng lúc DEK được dùng**. Với mức nhạy cảm cao, một lựa chọn khác là **không xuất key material**, đưa operation vào HSM/KMS hoặc crypto service có ranh giới tin cậy mạnh hơn, chấp nhận trade-off về latency, throughput, tính năng và độ sẵn sàng.
+Thus, **keeping DEKs in RAM very briefly** reduces exposure time, yet **cannot protect against an attacker executing code inside the exact same process while the DEK is in use**. For high-sensitivity needs, an alternative is **never exporting key material**, keeping operations inside an HSM/KMS or a crypto service with a stronger trust boundary, trading off latency, throughput, features, and availability.
 
-## 4. Vòng đời cụ thể của một in-memory key
+## 4. Concrete Lifecycle of an In-Memory Key
 
 ~~~mermaid
 flowchart TD
-    A["Key material sinh hoặc được unwrap"] --> B["Authorize principal, tenant, purpose, key version"]
-    B --> C["Đưa material vào crypto boundary được chấp thuận"]
-    C --> D["Giới hạn owner, TTL, số bản sao, cache/lease"]
-    D --> E["Encrypt/Decrypt/Sign/MAC/DeriveKey theo policy"]
-    E --> F{"Còn operation hợp lệ trong lifetime?"}
-    F -->|"Có"| E
-    F -->|"Không"| G["Ngừng cho truy cập mới, đóng lease"]
-    G --> H["Cleanup best effort + drop references"]
-    H --> I["Audit usage, expiry, result và lifecycle state"]
+    A["Key material generated or unwrapped"] --> B["Authorize principal, tenant, purpose, key version"]
+    B --> C["Place material into approved crypto boundary"]
+    C --> D["Bound owner, TTL, copy count, cache/lease"]
+    D --> E["Encrypt/Decrypt/Sign/MAC/DeriveKey per policy"]
+    E --> F{"Valid operations remaining within lifetime?"}
+    F -->|"Yes"| E
+    F -->|"No"| G["Stop new access, close lease"]
+    G --> H["Best-effort cleanup + drop references"]
+    H --> I["Audit usage, expiry, result, and lifecycle state"]
 ~~~
 
-### 4.1. Acquire: Sinh hoặc lấy khóa
+### 4.1. Acquire: Generating or Obtaining a Key
 
-Các phương án thường gặp:
+Common approaches:
 
-1. **KeyGenerator trong JVM:** provider tạo secret AES/HMAC để local crypto, có thể trả SecretKey object trong process. Cần kiểm tra provider, thuật toán, key size, nguồn CSPRNG và khả năng xuất.
-2. **KMS GenerateDataKey hoặc Decrypt/Unwrap:** KMS giữ KEK, trả plaintext DEK cho caller được phép và bản wrapped DEK để lưu. **Phải coi output plaintext là secret** từ thời điểm nhận tới khi kết thúc.
-3. **PKCS#11/HSM Key handle:** operation được thực thi bằng handle; có thể không có raw private/secret key trong JVM. Cần phân biệt handle lifetime với lifetime của material ở HSM.
-4. **HKDF từ root secret:** process hoặc provider có thể có **IKM/PRK/OKM**. Nếu root/PRK có mặt trong RAM, phạm vi ảnh hưởng có thể lớn hơn một DEK đơn lẻ.
-5. **TLS/key agreement:** ephemeral private key và session traffic secret do giao thức/tầng TLS quản lý; ứng dụng không nên tự đọc hoặc persist nếu không cần.
+1. **KeyGenerator in the JVM:** provider generates an AES/HMAC secret for local crypto, possibly returning a `SecretKey` object in-process. Verify provider, algorithm, key size, CSPRNG source, and exportability.
+2. **KMS GenerateDataKey or Decrypt/Unwrap:** KMS holds the KEK, returns a plaintext DEK to authorized callers and a wrapped DEK for storage. **Treat the plaintext output as a secret** from receipt until disposal.
+3. **PKCS#11/HSM Key handle:** operations execute via a handle; raw private/secret keys need not enter the JVM. Distinguish handle lifetime from the material's lifetime in the HSM.
+4. **HKDF from a root secret:** the process or provider may hold **IKM/PRK/OKM**. If root/PRK sits in RAM, the blast radius can exceed a single DEK.
+5. **TLS/key agreement:** ephemeral private keys and session traffic secrets are managed by the TLS stack; applications should not read or persist them unnecessarily.
 
-**Không dùng java.util.Random, ThreadLocalRandom, timestamp hoặc seed cố định để sinh cryptographic key.** Với Java, ưu tiên API JCA/JCE và provider được tổ chức chấp thuận; với KMS/HSM, làm đúng contract của provider.
+**Never use `java.util.Random`, `ThreadLocalRandom`, timestamps, or fixed seeds to generate cryptographic keys.** In Java, prefer JCA/JCE APIs and organization-approved providers; with KMS/HSM, follow the provider's contract.
 
-### 4.2. Use: Phạm vi tối thiểu
+### 4.2. Use: Minimal Scope
 
-Lý tưởng là raw DEK chỉ xuất hiện trong một **vùng xử lý dữ liệu đã được ủy quyền**, không trả DEK qua API nghiệp vụ, không cho controller/web layer serialize nó và không lưu nó vào đối tượng session người dùng. Tách:
+Ideally, a raw DEK appears only within an **authorized data-processing boundary**, never returned by business APIs, serialized by controller/web layers, or saved in user session objects. Separate:
 
-- **Authorization layer:** xác thực caller, tenant, resource, purpose và trạng thái khóa.
-- **Key resolution layer:** resolve key ID/version qua registry đáng tin, không theo alias động cho dữ liệu cũ.
-- **Crypto layer:** nhận/unwrap key và thực hiện thuật toán được phép.
-- **Audit layer:** ghi actor/keyRef/version/operation/outcome, **không ghi secret**.
+- **Authorization layer:** verify caller, tenant, resource, purpose, and key state.
+- **Key resolution layer:** resolve key ID/version through a trusted registry, not dynamic aliases for historical data.
+- **Crypto layer:** accept/unwrap the key and execute approved algorithms.
+- **Audit layer:** record actor/keyRef/version/operation/outcome, **never logging secrets**.
 
-**Tính toàn vẹn và phân quyền** phải được kiểm tra trước khi sử dụng material. Nếu một tenant có thể đưa keyId của tenant khác vào request và service dùng KMS role đủ rộng để Decrypt, đó là lỗi *confused deputy*; TTL thấp không sửa lỗi này.
+**Integrity and authorization** must be verified before using key material. If one tenant can submit another tenant's `keyId` in a request and the service uses an overly broad KMS role to Decrypt, that is a *confused deputy* bug; a short TTL does not fix it.
 
-### 4.3. Release: Hết tham chiếu khác với xóa byte
+### 4.3. Release: Dropping References Differs from Wiping Bytes
 
-Trong ngôn ngữ quản lý bộ nhớ, **giải phóng reference, zeroization, garbage collection và crypto-erasure là bốn khái niệm khác nhau**:
+In memory-managed languages, **releasing references, zeroization, garbage collection, and crypto-erasure are four different concepts**:
 
-| Hành động | Điều thường đạt được | Điều không bảo đảm |
+| Action | What It Usually Achieves | What It Does Not Guarantee |
 |---|---|---|
-| Gán tham chiếu bằng null / kết thúc scope | Đối tượng có thể được GC khi không còn tham chiếu | Byte key được xóa ngay |
-| **Arrays.fill(byte[], 0)** | Ghi đè chính mảng do code giữ ở thời điểm gọi | Các bản copy do SecretKeySpec/Cipher/provider, snapshot, dump cũ |
-| Gọi **Destroyable.destroy()** nếu implementation hỗ trợ | Có thể kích hoạt quy trình destroy theo provider contract | Mọi implementation xóa sạch bộ nhớ hoặc ngăn mọi copy |
-| **GC / System.gc()** | JVM có thể thu hồi object theo chính sách runtime | Thời điểm, zeroization và xóa các vùng nhớ cũ |
-| **KMS Disable/DestroyKey** | Thay đổi khả năng dùng material trong ranh giới KMS | Xóa DEK/private key đã export, cache JVM hoặc backup ngoài phạm vi |
-| Kết thúc process / restart container | Xóa quyền truy cập sống tới bộ nhớ process trong điều kiện vận hành | Xóa swap, core dump, snapshot và copied secrets đã tồn tại |
+| Setting reference to `null` / leaving scope | Object becomes eligible for GC when unreachable | Immediate erasure of key bytes |
+| **`Arrays.fill(byte[], 0)`** | Overwrites the exact array held by code at call time | Copies made by `SecretKeySpec`/`Cipher`/providers, snapshots, old dumps |
+| Calling **`Destroyable.destroy()`** if supported | May trigger destruction per provider contract | That every implementation wipes memory or prevents copies |
+| **GC / `System.gc()`** | JVM may reclaim objects per runtime policy | Timing, zeroization, or erasure of old memory regions |
+| **KMS Disable/DestroyKey** | Changes usability of material inside KMS boundary | Erasing already-exported DEKs, JVM caches, or out-of-scope backups |
+| Terminating process / restarting container | Removes live access to process memory operationally | Erasing swap, core dumps, snapshots, or previously copied secrets |
 
-**Không quảng cáo “secure memory wipe” tuyệt đối trong Java thuần chỉ nhờ finally + Arrays.fill.** Việc làm sạch có ích để giảm lifetime của buffer gốc, nhưng phải kết hợp hạn chế bản sao, kiểm soát dump/host, provider semantics và quyền truy cập.
+**Do not advertise absolute "secure memory wipe" in pure Java based solely on `finally` + `Arrays.fill`.** Clearing helps reduce the original buffer's lifetime, yet must be paired with minimizing copies, dump/host controls, provider semantics, and access controls.
 
-## 5. Java/JCA: SecretKey, SecretKeySpec và provider handles
+## 5. Java/JCA: SecretKey, SecretKeySpec, and Provider Handles
 
-### 5.1. SecretKey không có nghĩa tự xóa được
+### 5.1. SecretKey Does Not Imply Self-Zeroizing
 
 ~~~java
 import javax.crypto.KeyGenerator;
@@ -149,12 +149,12 @@ import javax.crypto.SecretKey;
 KeyGenerator generator = KeyGenerator.getInstance("AES");
 generator.init(256);
 SecretKey key = generator.generateKey();
-// Dùng qua Cipher theo provider và policy.
+// Use via Cipher according to provider and policy.
 ~~~
 
-Ở đây ứng dụng cầm **một Java SecretKey object**. Một số provider có thể lưu bytes trong JVM; số khác trả handle tới phần cứng/crypto module. **Không được suy từ class/interface rằng key non-exportable hoặc hỗ trợ destroy**. Đặc biệt, đừng gọi **getEncoded()** chỉ để xem khóa có “an toàn” không: với provider non-exportable nó có thể trả null, còn với khóa có thể xuất thì thao tác đó tạo **thêm bản sao key bytes**.
+Here the application holds **a Java `SecretKey` object**. Some providers store bytes inside the JVM; others return a handle to a hardware/crypto module. **Never infer from the class/interface that a key is non-exportable or supports `destroy`**. In particular, do not call **`getEncoded()`** just to check whether a key is "safe": with non-exportable providers it may return `null`, while for exportable keys it creates **yet another copy of key bytes**.
 
-### 5.2. SecretKeySpec sao chép bytes
+### 5.2. SecretKeySpec Copies Bytes
 
 ~~~java
 import java.security.SecureRandom;
@@ -165,49 +165,49 @@ byte[] rawDek = new byte[32];
 new SecureRandom().nextBytes(rawDek);
 try {
     SecretKeySpec key = new SecretKeySpec(rawDek, "AES");
-    // SecretKeySpec giữ một bản sao của vùng bytes được truyền vào.
-    // Những phép toán với key có thể tạo bản copy khác ở provider.
+    // SecretKeySpec keeps an internal copy of the passed byte array.
+    // Operations using the key may create additional copies in the provider.
 } finally {
     Arrays.fill(rawDek, (byte) 0);
 }
 ~~~
 
-**Arrays.fill(rawDek, 0)** giúp xử lý mảng gốc, nhưng **không xóa bản copy trong SecretKeySpec**. Do đó không thể nói key đã bị hủy hoàn toàn chỉ vì rawDek trở thành toàn byte 0. Để giảm rủi ro, ưu tiên **key handle/crypto provider hỗ trợ vòng đời rõ ràng**, thời gian giữ object ngắn và không lan truyền đối tượng chứa secret qua nhiều lớp ứng dụng.
+**`Arrays.fill(rawDek, 0)`** clears the original array, yet **does not erase the internal copy inside `SecretKeySpec`**. Thus you cannot claim the key is completely destroyed simply because `rawDek` is all zero bytes. To reduce risk, prefer **key handles/crypto providers with explicit lifecycles**, keep object lifetimes short, and avoid passing secret-holding objects across multiple application layers.
 
-### 5.3. Heap, off-heap và native code
+### 5.3. Heap, Off-Heap, and Native Code
 
-- **Heap object:** dễ quản lý logic nhưng chịu rủi ro heap dumps và copy do API/JVM.
-- **Direct ByteBuffer/off-heap:** có thể tránh một số bản copy và cho phép ghi đè buffer do ứng dụng kiểm soát, nhưng **không tự có mlock/zeroization**, và provider có thể sao chép vào vùng khác.
-- **Native secure allocator:** có thể hỗ trợ locked pages, explicit zeroization hoặc page protections trên một nền tảng cụ thể, nhưng cần đánh giá thư viện, quyền OS, giới hạn bộ nhớ và JNI lifecycle.
-- **HSM/KMS handle:** giúp material không đi qua memory ứng dụng trong những operation được provider hỗ trợ; bản thân **handle/session credential** vẫn là capability phải bảo vệ.
+- **Heap objects:** easy logic management, but exposed to heap dumps and API/JVM copying.
+- **Direct ByteBuffer/off-heap:** may avoid some copies and allow application-controlled buffer overwriting, yet **lacks automatic `mlock`/zeroization**, and providers may copy bytes elsewhere.
+- **Native secure allocators:** may support locked pages, explicit zeroization, or page protections on specific platforms, though libraries, OS privileges, memory limits, and JNI lifecycles must be evaluated.
+- **HSM/KMS handles:** keep material out of application memory for provider-supported operations; the **handle/session credential itself** remains a capability that must be protected.
 
-**Mã hóa secret ngay trong RAM bằng một key khác nằm cùng tiến trình** có thể giảm một số kiểu exposure khi không dùng, nhưng không phải giải pháp tuyệt đối trước RCE/process compromise: chương trình vẫn phải có cách mở secret và đối thủ có thể lợi dụng thao tác đó. Nếu dùng mô hình này, phải xác định rõ threat model và vị trí master/unwrap key.
+**Encrypting a secret in RAM using another key located in the same process** may reduce some passive exposures when idle, but is not an absolute defense against RCE/process compromise: the program still has a way to unlock the secret, and an adversary can leverage that mechanism. If used, explicitly define the threat model and where the master/unwrapping key lives.
 
-## 6. KMS/HSM và envelope encryption: Plaintext DEK xuất hiện khi nào?
+## 6. KMS/HSM and Envelope Encryption: When Does a Plaintext DEK Appear?
 
 ~~~mermaid
 sequenceDiagram
     participant App as Java crypto service
-    participant KMS as KMS/HSM giữ KEK
+    participant KMS as KMS/HSM holding KEK
     participant DB as Database/Object storage
-    App->>KMS: GenerateDataKey / Unwrap theo keyId và policy
-    KMS-->>App: Plaintext DEK (nhạy cảm) + wrapped DEK
-    App->>App: AES-GCM Encrypt/Decrypt dùng DEK trong RAM
+    App->>KMS: GenerateDataKey / Unwrap per keyId and policy
+    KMS-->>App: Plaintext DEK (sensitive) + wrapped DEK
+    App->>App: AES-GCM Encrypt/Decrypt using DEK in RAM
     App->>DB: Ciphertext, nonce, tag, wrapped DEK, keyRef
-    Note over App: Chấm dứt lease/cache và cleanup best effort
-    Note over KMS: KEK không cần xuất dạng bản rõ tới App
-    App->>DB: Đọc bản ghi lịch sử
+    Note over App: End lease/cache and perform best-effort cleanup
+    Note over KMS: KEK need not be exported in plaintext to App
+    App->>DB: Read historical record
     DB-->>App: Envelope, wrapped DEK, keyId/version
-    App->>KMS: Unwrap với đúng key/version/context và IAM
-    KMS-->>App: Plaintext DEK theo policy
-    App->>App: Verify GCM tag trước khi dùng plaintext
+    App->>KMS: Unwrap with exact key/version/context and IAM
+    KMS-->>App: Plaintext DEK per policy
+    App->>App: Verify GCM tag before using plaintext
 ~~~
 
-Đây là **một pattern kiến trúc**, không phải hợp đồng của mọi nhà cung cấp: có sản phẩm cho caller nhận plaintext DEK, có sản phẩm cho phép thực hiện mã hóa trong module mà không xuất DEK, và một số KMS không có API GenerateDataKey. Phải kiểm tra **đúng API, nơi key material hiện diện, phiên bản khóa, điều kiện xuất và backup/recovery** của provider.
+This is **an architectural pattern**, not every vendor's contract: some products return a plaintext DEK to callers, some perform encryption inside the module without exporting the DEK, and some KMS offerings have no `GenerateDataKey` API. You must verify **exact APIs, where key material resides, key versioning, export conditions, and provider backup/recovery**.
 
-### 6.1. Tại sao wrapped DEK có thể lưu cạnh ciphertext?
+### 6.1. Why Can Wrapped DEKs Sit Beside Ciphertext?
 
-DEK được wrap dưới KEK độc lập; database có thể giữ:
+The DEK is wrapped under an independent KEK; the database may hold:
 
 ~~~json
 {
@@ -225,55 +225,55 @@ DEK được wrap dưới KEK độc lập; database có thể giữ:
 }
 ~~~
 
-Các trường trong dấu ngoặc nhọn là **placeholder**, không phải giá trị khóa hay bản mã thật. **Wrapped DEK là ciphertext của khóa**, không phải DEK bản rõ. Mức an toàn phụ thuộc vào KEK, cách wrap, IAM/Unwrap permission, metadata integrity, tenant isolation và khả năng bảo vệ plaintext DEK khi trả về ứng dụng.
+Bracketed fields are **placeholders**, not real key values or ciphertexts. **Wrapped DEK is key ciphertext**, not a plaintext DEK. Security depends on the KEK, wrapping mechanism, IAM/Unwrap permissions, metadata integrity, tenant isolation, and protection of the plaintext DEK once returned to the application.
 
-### 6.2. Key ID/version, AAD và quyền truy cập
+### 6.2. Key ID/Version, AAD, and Access Permissions
 
-Một schema AAD có thể ràng buộc **tenant, record, algorithm, content key ID/version**, nhưng AAD **không thay thế IAM**. Ngay cả khi tag GCM phát hiện metadata bị sửa, ứng dụng vẫn phải **kiểm tra quyền đối với record/tenant trước khi yêu cầu KMS Unwrap**.
+An AAD schema can bind **tenant, record, algorithm, and content key ID/version**, yet AAD **does not replace IAM**. Even though the GCM tag detects modified metadata, the application must still **verify permissions for the record/tenant prior to requesting KMS Unwrap**.
 
-Nếu **wrapping key version** được đưa vào content AAD, việc **rewrap DEK từ KEK-v3 sang v4** mà chỉ sửa version có thể làm **GCM tag không khớp**. Vì vậy thiết kế phải tách rõ metadata của **content encryption** và metadata của **key wrapping**, cùng cách bảo vệ integrity của mỗi lớp.
+If the **wrapping key version** is included in content AAD, **rewrapping a DEK from KEK-v3 to v4** by merely changing the version field can cause **GCM tag mismatches**. Designs must cleanly separate **content encryption** metadata from **key wrapping** metadata, along with how each layer's integrity is protected.
 
-### 6.3. KEK không có mặt trong JVM vẫn chưa đủ
+### 6.3. Keeping the KEK Out of the JVM Is Still Not Enough
 
-Giữ KEK non-exportable trong HSM có lợi vì **blast radius của host compromise** có thể bị giới hạn ở những DEK mà workload đã được phép unwrap và những API còn hoạt động. Nhưng ứng dụng vẫn có khả năng bị lạm dụng làm **decryption oracle** nếu KMS Decrypt grants quá rộng; local DEK còn tồn tại có thể tiếp tục giải mã offline. Cần giới hạn:
+Keeping the KEK non-exportable inside an HSM is beneficial because the **blast radius of host compromise** can be bounded to DEKs the workload is authorized to unwrap and APIs still active. Still, the application can be abused as a **decryption oracle** if KMS Decrypt grants are overly broad; local surviving DEKs can continue decrypting offline. You must constrain:
 
-1. IAM theo **workload identity, key ID/version, tenant, purpose và context**.
-2. Số lượng DEK một workload có thể unwrap theo scope và rate limits nếu phù hợp.
-3. Key cache TTL/size và nơi raw DEK được phép đi tới.
-4. Application-level authorization đối với record, không chỉ KMS key permission.
-5. Audit KMS Unwrap và các operation local có metadata phù hợp, không ghi key bytes.
+1. IAM by **workload identity, key ID/version, tenant, purpose, and context**.
+2. Number of DEKs a workload can unwrap within scope and rate limits where appropriate.
+3. Key cache TTL/size and where raw DEKs are allowed to flow.
+4. Application-level authorization on records, not just KMS key permissions.
+5. Auditing of KMS Unwrap and local operations with proper metadata, without logging key bytes.
 
-## 7. Key caching: Tối ưu hiệu năng nhưng không kéo dài rủi ro vô hạn
+## 7. Key Caching: Optimizing Performance Without Extending Risk Indefinitely
 
-Giải mã bằng một DEK qua KMS cho mọi request có thể tốn latency, chi phí và phụ thuộc mạng. Một số ứng dụng cache **plaintext DEK** hoặc đối tượng SecretKey để tái sử dụng khi dữ liệu cần đọc nhiều lần. **Cache không sai tuyệt đối**, nhưng nó là một **storage location chứa secret**, phải được quản trị như key material, không phải cache nghiệp vụ thông thường.
+Calling KMS to unwrap a DEK on every request can incur latency, cost, and network dependencies. Some applications cache **plaintext DEKs** or `SecretKey` objects for reuse across frequent reads. **Caching is not inherently wrong**, yet a cache is a **storage location holding secrets** and must be governed as key material, not as an ordinary business cache.
 
-### 7.1. Chọn mô hình sử dụng
+### 7.1. Choosing a Usage Model
 
-| Mô hình | Ưu điểm | Nhược điểm |
+| Model | Advantages | Disadvantages |
 |---|---|---|
-| **Không cache DEK bản rõ** | Lifetime ngắn, ít material đồng thời trong RAM | Tăng KMS unwrap calls, latency/chi phí, KMS outage làm đọc khó |
-| **Cache DEK theo request/batch nhỏ** | Giảm unwrap khi xử lý nhiều phần cùng key | Exposure trong thời gian batch; cần cleanup khi request kết thúc |
-| **Cache DEK có TTL và giới hạn số phần tử** | Hiệu năng tốt hơn cho hot data | Plaintext key ở RAM lâu hơn; cần tenant/key-version isolation |
-| **Crypto service/HSM thực hiện operation** | Không cần trả raw secret cho business JVM khi được hỗ trợ | API limitations, throughput, latency, cost và HA |
-| **Cache wrapped DEK/metadata** | Không giữ raw DEK trực tiếp | Mỗi lần sử dụng vẫn cần unwrap; scope và integrity của metadata phải đúng |
+| **No plaintext DEK caching** | Short lifetime, minimal concurrent material in RAM | Increases KMS unwrap calls, latency/cost; KMS outage blocks reads |
+| **Per-request/small-batch DEK cache** | Reduces unwraps when processing multiple parts with one key | Exposure over batch duration; requires cleanup at request end |
+| **Bounded TTL & capacity DEK cache** | Better performance for hot data | Plaintext keys stay in RAM longer; requires tenant/key-version isolation |
+| **Crypto service/HSM performs operations** | Avoids sending raw secrets to business JVM when supported | API limits, throughput, latency, cost, and HA considerations |
+| **Cache wrapped DEKs/metadata** | Does not hold raw DEKs directly | Still requires unwrap per use; metadata scope and integrity must hold |
 
-**Đừng tối ưu cache chỉ bằng hit rate.** Nên đánh giá **số raw key đang tồn tại**, lifetime lớn nhất, tổng tenant/key versions trong một process, hiệu quả revoke, tỷ lệ miss và chi phí recovery.
+**Do not optimize caches solely by hit rate.** Evaluate **the count of live raw keys**, maximum lifetime, total tenants/key versions per process, revocation effectiveness, miss rates, and recovery cost.
 
-### 7.2. Cache key phải được key bởi những trường nào?
+### 7.2. Which Fields Must Key the Cache?
 
-Một lỗi nghiêm trọng là cache theo **key alias** hoặc **tenantId đơn lẻ**:
+A severe bug is keying a cache by **key alias** or **`tenantId` alone**:
 
 ~~~text
-SAI:
+WRONG:
 cache["current-data-key"] = plaintext DEK
 
-KẾT QUẢ:
-  alias chuyển sang version mới
-  cache vẫn giữ DEK version cũ
-  encryption có thể dùng sai version hoặc metadata
+RESULT:
+  alias switches to a new version
+  cache still holds old DEK version
+  encryption may use the wrong version or metadata
 ~~~
 
-Khóa cache nên có scope không nhập nhằng, ví dụ:
+Cache keys should have an unambiguous scope, for example:
 
 ~~~text
 CacheKey(
@@ -287,71 +287,71 @@ CacheKey(
 )
 ~~~
 
-**Không dùng fingerprint của secret raw key làm public cache ID** nếu chưa có đánh giá bảo mật; có thể dùng **record ID của wrapped DEK**, phiên bản và những metadata đã được xác thực. Không dùng cùng một DEK được unwrap cho tenant khác chỉ vì hai bên có alias trùng tên.
+**Do not use a fingerprint of the raw secret key as a public cache ID** without a security review; use the **wrapped DEK's record ID**, version, and verified metadata instead. Never serve a DEK unwrapped for one tenant to another merely because both share an alias name.
 
-### 7.3. TTL, capacity và lease
+### 7.3. TTL, Capacity, and Leases
 
-Một cache policy cần quy định:
+A cache policy should specify:
 
-- **TTL tối đa** tính theo thời gian từ khi unwrap/sinh hoặc từ khi cấp lease, không kéo dài vô hạn chỉ vì có lượt đọc.
-- **Maximum entries/bytes** và số DEK plaintext đồng thời trên một JVM/host.
-- **Không chia sẻ vượt phạm vi tenant**, environment, purpose và key version.
-- **Eviction/cleanup** best effort; xóa reference không đủ chứng minh bytes đã bị xóa khỏi heap.
-- **Concurrency:** close/evict không được chạy xen giữa thao tác mã hóa đang sử dụng buffer mutable theo cách gây lỗi hoặc mất an toàn.
-- **In-flight operation:** khi key bị revoked phải định nghĩa liệu request đã bắt đầu được hoàn tất hay buộc dừng.
-- **KMS outage:** không tự tăng TTL vô hạn hoặc chuyển sang khóa hardcode; mức chấp nhận stale lease phải được quyết định trước.
-- **Observability:** metric về số lease/cache entries/expired/denied không được chứa key bytes.
+- **Maximum TTL** measured from unwrap/creation or lease issuance, never extended indefinitely just because reads occur.
+- **Maximum entries/bytes** and concurrent plaintext DEKs per JVM/host.
+- **No sharing across tenants**, environments, purposes, or key versions.
+- **Best-effort eviction/cleanup**; removing references does not prove bytes were wiped from heap.
+- **Concurrency:** close/evict must not race with ongoing cryptographic operations using a mutable buffer in unsafe ways.
+- **In-flight operations:** when a key is revoked, define whether started requests complete or fail immediately.
+- **KMS outages:** never extend TTLs indefinitely or fall back to hardcoded keys; acceptable stale-lease tolerances must be pre-approved.
+- **Observability:** metrics for lease/cache counts/expirations/denials must never include key bytes.
 
-### 7.4. Khi nào cache sai mục tiêu?
+### 7.4. When Is Caching Misaligned with the Goal?
 
-Đối với **private signing key non-exportable**, việc tạo local PEM cache có thể phá chính sách sử dụng HSM. Nếu KMS/HSM hỗ trợ Sign bằng key handle, **cache handle/session (theo contract) khác hoàn toàn cache raw private key**.
+For **non-exportable private signing keys**, creating a local PEM cache violates HSM usage policy. If the KMS/HSM supports `Sign` via a key handle, **caching a handle/session (per contract) is fundamentally different from caching a raw private key**.
 
-Đối với **KDF root** bảo vệ mọi tenant, cache root trong mỗi microservice mở rộng rất lớn blast radius. Có thể tốt hơn khi giữ root tại một provider và chỉ trả **derived key có phạm vi hẹp**, hoặc thực hiện derivation trong crypto boundary.
+For a **KDF root** protecting all tenants, caching the root in every microservice massively expands blast radius. It may be better to keep the root inside a provider and return only **narrowly scoped derived keys**, or perform derivation within a crypto boundary.
 
-Đối với **AES-GCM**, cache DEK đồng nghĩa nhiều operation với cùng key. Phải quản lý **nonce uniqueness trên toàn bộ các instance cùng DEK** và giới hạn số encrypt, không chỉ đặt TTL cho cache.
+For **AES-GCM**, caching a DEK implies multiple operations under one key. You must manage **nonce uniqueness across all instances sharing that DEK** and enforce encryption count limits, not merely a cache TTL.
 
-## 8. Memory hygiene: Giảm số bản sao và xử lý lifetime
+## 8. Memory Hygiene: Minimizing Copies and Managing Lifetimes
 
-### 8.1. Các quy tắc thực hành trong Java
+### 8.1. Practical Rules in Java
 
-1. **Không nhét raw key vào String** nếu có thể tránh: String immutable và vòng đời không dễ kiểm soát.
-2. **Không đưa key vào log/toString/JSON/metrics**: đặc biệt tránh Base64(keyBytes) trong error/debug.
-3. **Không gọi getEncoded tùy tiện** trên SecretKey/PrivateKey vì có thể tạo thêm bản sao raw material.
-4. **Tránh generic cache/object graph giữ tham chiếu lâu dài**: session attributes, singleton, request logger, tracing context.
-5. **Dùng try/finally hoặc try-with-resources** khi sở hữu buffer mutable; zeroize best effort và drop references.
-6. **Không giả định byte[] là immutable**: nếu truyền mảng qua nhiều hàm, caller có thể sửa hoặc giữ bản sao; cần ownership rõ ràng và tránh sharing.
-7. **Không xem Destroyable là lời bảo đảm chung**: kiểm tra provider implementation và behavior được tài liệu hóa.
-8. **Tách public metadata khỏi material**: log key ID/version, owner, purpose, operation thay vì raw key.
-9. **Kiểm tra thư viện crypto/JNI**: một provider có thể sao chép key trong Cipher/Mac state và native allocations.
-10. **Thử chính sách crash/dump** trong vận hành, không chỉ kiểm tra source code có Arrays.fill.
+1. **Never put raw keys in `String`** if avoidable: `String` is immutable and its lifetime is hard to control.
+2. **Never put keys in logs/`toString`/JSON/metrics**: specifically avoid `Base64(keyBytes)` in error/debug output.
+3. **Do not call `getEncoded()` unnecessarily** on `SecretKey`/`PrivateKey`, as it may create extra raw material copies.
+4. **Avoid generic caches/object graphs retaining long-lived references**: session attributes, singletons, request loggers, tracing contexts.
+5. **Use `try/finally` or `try-with-resources`** when owning mutable buffers; perform best-effort zeroization and drop references.
+6. **Do not assume `byte[]` is immutable**: passing arrays across methods lets callers mutate or retain copies; enforce clear ownership and avoid sharing.
+7. **Do not treat `Destroyable` as a universal guarantee**: check the provider implementation and documented behavior.
+8. **Separate public metadata from material**: log key ID/version, owner, purpose, and operation rather than raw keys.
+9. **Inspect crypto/JNI libraries**: providers may copy keys inside `Cipher`/`Mac` state and native allocations.
+10. **Test crash/dump policies** in operations, rather than merely checking source code for `Arrays.fill`.
 
-### 8.2. Tại sao zeroization trong managed runtime khó?
+### 8.2. Why Is Zeroization Hard in Managed Runtimes?
 
-GC, JIT optimizer, copy-on-write, allocation và native boundary khiến ứng dụng **không sở hữu mọi vị trí lưu key bytes**. Ví dụ:
+GC, JIT optimizers, copy-on-write, allocation, and native boundaries mean the application **does not own every location holding key bytes**. For example:
 
 ~~~java
 byte[] secret = getPlaintextDekFromApprovedProvider();
 byte[] copy = secret.clone();
 try {
-    // Crypto operation dùng secret hoặc copy.
+    // Crypto operation uses secret or copy.
 } finally {
     java.util.Arrays.fill(secret, (byte) 0);
 }
-// Biến copy vẫn giữ bản key bytes nếu chưa được wipe.
+// Variable copy still holds key bytes if not wiped.
 ~~~
 
-Ngay cả khi code xóa cả hai mảng, provider có thể có thêm bản sao. Vì thế:
+Even if code wipes both arrays, the provider may hold additional copies. Therefore:
 
-- **Giảm số lần materialization/copy** trước, thay vì chỉ tăng số lần gọi wipe.
-- **Giới hạn thời gian material sống** và bề mặt truy cập.
-- **Dùng provider có security contract rõ** nếu cần bảo đảm mạnh hơn Java thuần.
-- **Không tuyên bố cryptographic erasure của memory** từ việc gọi một phương thức trên Java object.
+- **Reduce materialization/copy counts** first, rather than merely adding more wipe calls.
+- **Limit material lifetime** and access surface.
+- **Use providers with clear security contracts** when stronger guarantees than pure Java are required.
+- **Do not claim cryptographic erasure of memory** from calling a method on a Java object.
 
-**Zeroization best effort vẫn hữu ích:** nó giảm khả năng tìm secret trong buffer gốc về sau và có thể được dùng như một defense-in-depth. Điểm cần tránh là nâng nó thành bằng chứng mọi bản sao đã biến mất.
+**Best-effort zeroization remains useful:** it reduces the chance of finding secrets in the original buffer later and serves as defense-in-depth. What to avoid is presenting it as proof that every copy has vanished.
 
-### 8.3. Không sao chép key khi chuyển giữa các tầng
+### 8.3. Do Not Copy Keys Across Architectural Layers
 
-Một API thiết kế kém:
+A poorly designed API:
 
 ~~~text
 Controller
@@ -362,156 +362,156 @@ Controller
    -> audit interceptor
 ~~~
 
-Ở đây key material có thể đi qua nhiều object/loggers không cần thiết. Một thiết kế tốt hơn:
+Here key material may pass through unnecessary objects and loggers. A better design:
 
 ~~~text
-Controller (không nhận DEK)
+Controller (never receives DEK)
    -> Business authorization
    -> CryptoService.performAuthorizedOperation(keyRef, recordRef, input)
-        -> KMS/KeyStore acquire bên trong crypto boundary
-        -> Cipher/Mac/Sign trong phạm vi được phép
-        -> cleanup best effort
-   -> Controller nhận ciphertext/plaintext theo quyền
+        -> KMS/KeyStore acquire inside crypto boundary
+        -> Cipher/Mac/Sign within authorized scope
+        -> best-effort cleanup
+   -> Controller receives ciphertext/plaintext per authorization
 ~~~
 
-Nếu ứng dụng cần trả plaintext cho caller, **plaintext vẫn nhạy cảm** và cần quyền/ngữ cảnh, TLS, logging policy và response handling riêng. Crypto boundary chỉ giúp giảm phạm vi xuất raw key, không loại bỏ mọi rủi ro dữ liệu.
+If the application must return plaintext to a caller, **plaintext remains sensitive** and requires its own permissions/context, TLS, logging policy, and response handling. A crypto boundary narrows raw-key exposure; it does not eliminate all data risks.
 
-## 9. Hệ điều hành, container và quan sát hệ thống
+## 9. Operating Systems, Containers, and System Observability
 
-### 9.1. Heap dump/core dump
+### 9.1. Heap Dumps / Core Dumps
 
-Heap dump là một công cụ debug mạnh, đồng thời có thể chứa **DEK, HMAC secret, private-key object, token, plaintext**, tùy tiến trình và thời điểm. Một số nguồn tạo dump:
+Heap dumps are powerful debugging tools, yet they may contain **DEKs, HMAC secrets, private-key objects, tokens, and plaintext**, depending on the process and timing. Sources of dumps include:
 
-- Công cụ quản trị JVM/profiler/debugger có quyền attach.
-- Tự động tạo dump khi **OutOfMemoryError** hoặc process crash.
-- APM/support agent hoặc Java diagnostic command.
-- Snapshot VM hoặc core dump của OS.
-- Phương thức thu thập memory dành cho incident response.
+- JVM administration tools, profilers, and debuggers with attach privileges.
+- Automatic dumps on **`OutOfMemoryError`** or process crashes.
+- APM/support agents or Java diagnostic commands.
+- VM snapshots or OS core dumps.
+- Memory acquisition tools used for incident response.
 
-Không bật các cơ chế này trên hệ thống giữ raw secret mà không có **đánh giá rủi ro, quyền thu thập, nơi ghi, mã hóa, retention, audit và quy trình xử lý**. Khi cần dump để điều tra, coi dump là **tài sản có độ nhạy cao**, giới hạn người xem và không upload lên ticket công khai.
+Do not enable these mechanisms on systems holding raw secrets without **risk assessment, collection authorization, storage location controls, encryption, retention, auditing, and handling procedures**. When a dump is needed for investigation, treat it as a **high-sensitivity asset**, restrict viewers, and never upload it to public tickets.
 
-**Không nên xử lý rủi ro bằng cách tự động xóa mọi log/dump đang liên quan đến sự cố trước khi có điều tra có thẩm quyền**. Cần cân bằng bảo toàn chứng cứ và bảo vệ bí mật, đồng thời rotate material nếu có nguy cơ bị lộ.
+**Do not mitigate risk by automatically deleting all logs/dumps related to an incident prior to an authorized investigation.** Balance evidence preservation with secret protection, while rotating material if exposure is possible.
 
-### 9.2. Swap, hibernation, snapshot và core files
+### 9.2. Swap, Hibernation, Snapshots, and Core Files
 
-Nội dung RAM có thể bị OS đưa xuống **swap**, **hibernation image**, **VM snapshot** hoặc bản sao memory khi live migration. Các kiểm soát cần xét:
+RAM contents can be written by the OS to **swap**, **hibernation images**, **VM snapshots**, or memory copies during live migration. Controls to evaluate:
 
-- Mã hóa và ACL với swap/hibernation/snapshot theo khả năng nền tảng.
-- Không cấp quyền đọc dump/snapshot rộng hơn quyền đọc khóa.
-- Kiểm soát backup, retention và export của VM/container images có memory.
-- Quản lý crash report và thư mục lưu core files.
-- Khi có yêu cầu assurance cao, đánh giá **memory locking** hoặc cơ chế confidential computing/secure enclave theo sản phẩm và threat model.
+- Encryption and ACLs for swap/hibernation/snapshots per platform capabilities.
+- Never grant read permissions on dumps/snapshots more broadly than key read permissions.
+- Control backups, retention, and exports of VM/container images containing memory.
+- Manage crash reports and core file directories.
+- Where high assurance is required, evaluate **memory locking** or confidential computing/secure enclaves per product and threat model.
 
-**mlock hoặc lock-pages chỉ giảm nguy cơ paging một vùng nhớ cụ thể**, không tự chống RCE, hypervisor compromise, heap copy hoặc debug dump. Trong Java, rất khó bảo đảm mọi vùng chứa key đều được khóa; đừng coi lock-pages là biện pháp hoàn chỉnh.
+**`mlock` or page locking only lowers the paging risk for a specific memory region**; it does not stop RCE, hypervisor compromise, heap copies, or debug dumps. In Java, locking every region holding keys is very difficult; do not treat page locking as a complete control.
 
-### 9.3. Container isolation và host compromise
+### 9.3. Container Isolation and Host Compromise
 
-Container không tự tạo một ranh giới mật mã ngang HSM. Nếu workload bị RCE hoặc node bị truy cập đặc quyền, in-memory key có thể bị đọc hoặc thao tác từ tiến trình. Cần:
+Containers do not automatically create a cryptographic boundary equivalent to an HSM. If a workload suffers RCE or a node faces privileged access, in-memory keys can be read or manipulated from the process. You should:
 
-1. Chạy workload **non-root**, quyền OS tối thiểu và filesystem/network policy phù hợp.
-2. Hạn chế **ptrace, process debugging, privileged containers, hostPID, volume mounts** và quyền truy cập runtime.
-3. Bảo vệ **service-account credentials** dùng gọi KMS; một attacker có token hợp lệ có thể yêu cầu cấp thêm DEK.
-4. Tách **tenant/workload rủi ro khác nhau** khi cần; không cache DEK của mọi tenant trong một singleton không có scope.
-5. Kiểm soát **CI/CD, dependency và images** để giảm đường RCE/supply chain.
-6. Giám sát KMS usage bất thường và thao tác xuất/unwrap, nhưng không ghi raw key.
+1. Run workloads **non-root**, with minimal OS privileges and appropriate filesystem/network policies.
+2. Restrict **`ptrace`, process debugging, privileged containers, `hostPID`, volume mounts**, and runtime access.
+3. Protect **service-account credentials** used to call KMS; an attacker holding a valid token can request additional DEKs.
+4. Separate **tenants/workloads of differing risk** where needed; never cache DEKs for all tenants in an unscoped singleton.
+5. Control **CI/CD, dependencies, and images** to reduce RCE/supply-chain paths.
+6. Monitor anomalous KMS usage and export/unwrap calls, without logging raw keys.
 
-**Memory encryption trên host hoặc máy ảo nếu có** chỉ giải quyết những threat cụ thể theo kiến trúc; không có công nghệ nào tự bảo đảm rằng một ứng dụng độc hại đã được cấp quyền Encrypt/Decrypt không thể lạm dụng key handle.
+**Host or VM memory encryption, where available**, addresses only specific architectural threats; no technology prevents a malicious application already granted Encrypt/Decrypt permissions from abusing a key handle.
 
-## 10. Tác động tới các loại khóa khác nhau
+## 10. Impact Across Different Key Types
 
-### 10.1. AES-GCM DEK
+### 10.1. AES-GCM DEKs
 
-DEK raw trong JVM thường được dùng nhiều lần để Encrypt/Decrypt. **Nonce AES-GCM cần không trùng với cùng DEK**, kể cả khi có nhiều replica, restart, retry, snapshot hoặc reactivation. Một nonce 96 bit ngẫu nhiên từ CSPRNG có **xác suất collision**, không bảo đảm zero collision nếu số lần gọi quá lớn.
+Raw DEKs in the JVM are often reused across multiple Encrypt/Decrypt calls. **AES-GCM nonces must never repeat under the same DEK**, including across replicas, restarts, retries, snapshots, or reactivation. A random 96-bit nonce from a CSPRNG carries a **collision probability**—it does not guarantee zero collisions if invocation counts grow too large.
 
-Khi cache DEK cùng key version, **không được reset nonce counter** sau restart nếu dùng nonce cấu trúc, không tự cấp lại cùng prefix/counter cho nhiều instance. Nếu dùng nonce ngẫu nhiên, phải có **invocation limit** và kế hoạch rotate theo thiết kế/khuyến nghị phù hợp.
+When caching a DEK with a key version, **never reset a nonce counter** after restart if using structured nonces, and never assign the same prefix/counter to multiple instances. If using random nonces, enforce **invocation limits** and rotation plans per appropriate standards/recommendations.
 
-### 10.2. HMAC key
+### 10.2. HMAC Keys
 
-HMAC cần secret cả để GenerateMac lẫn VerifyMac. Đưa HMAC key vào RAM của nhiều service làm tăng số nơi có khả năng tạo MAC hợp lệ. Nếu một người hoặc service biết HMAC key, họ có thể **tạo tag**; HMAC không cho non-repudiation như chữ ký số bất đối xứng. Cần hạn chế purpose, phân phối secret, key version và anti-replay ở tầng giao thức.
+HMAC requires the secret for both `GenerateMac` and `VerifyMac`. Placing an HMAC key into the RAM of multiple services increases the number of places capable of forging valid MACs. Anyone or any service knowing the HMAC key can **generate tags**; HMAC does not provide non-repudiation like asymmetric digital signatures. Constrain purpose, secret distribution, key versioning, and protocol-level anti-replay.
 
-Khi rotate HMAC key, verifier có thể cần chấp nhận tag cũ trong một khoảng theo policy, nhưng phải xác định **expiry, key ID/version và ngày dừng dùng key cũ**. Không dùng một HMAC key dài hạn làm secret “chung cho mọi dịch vụ”.
+When rotating an HMAC key, verifiers may need to accept the old tag briefly per policy, yet must define **expiry, key ID/version, and a cutoff date for the old key**. Never use one long-lived HMAC key as a "shared secret for all services."
 
-### 10.3. Private signing key
+### 10.3. Private Signing Keys
 
-Một private key dùng **Ed25519, ECDSA hoặc RSA-PSS** trong JVM có thể là đối tượng chứa key material hoặc provider key handle. Với key ký có giá trị cao, ưu tiên **Sign trong HSM/KMS** khi đáp ứng thuật toán và yêu cầu vận hành, tránh serialize key ra PEM để “cache hiệu năng”.
+An **Ed25519, ECDSA, or RSA-PSS** private key in the JVM may be an object holding key material or a provider key handle. For high-value signing keys, prefer **`Sign` inside an HSM/KMS** when algorithms and operational requirements allow, avoiding serializing keys to PEM for "performance caching."
 
-Thu hồi quyền Sign ở KMS **không vô hiệu hóa private key đã được xuất**. Nếu raw private key bị lộ, cần rotate/revoke trust/JWKS/certificate theo giao thức, đánh giá chữ ký và token có thể bị giả. Một chữ ký lịch sử vẫn có thể **Verify toán học** bằng public key cũ; việc **chấp nhận** nó phụ thuộc trạng thái trust và thời điểm.
+Revoking `Sign` permission in KMS **does not invalidate an already-exported private key**. If raw private material leaks, rotate/revoke trust/JWKS/certificates per protocol and assess signatures and tokens that may have been forged. Historical signatures can still **verify mathematically** under the old public key; **accepting** them depends on trust state and timestamps.
 
-### 10.4. HKDF root, PRK và derived keys
+### 10.4. HKDF Roots, PRKs, and Derived Keys
 
-HKDF có thể dẫn xuất nhiều derived keys từ **IKM/root** và thông tin salt/info. Đưa root hoặc PRK vào process làm tăng phạm vi hậu quả hơn so với chỉ đưa một derived key cho **tenant + purpose** cụ thể. Một thay đổi nhãn info không sửa được việc **root secret bị lộ**. Nếu root còn tồn tại, một derived key có thể được tái tạo; xóa OKM cached không bảo đảm crypto-erasure.
+HKDF can derive many subkeys from **IKM/root** plus salt and info. Putting the root or PRK into a process expands the blast radius compared to providing only a derived key scoped to a specific **tenant + purpose**. Changing an `info` label does not fix a **compromised root secret**. As long as the root exists, any derived key can be recomputed; clearing cached OKM does not guarantee crypto-erasure.
 
-### 10.5. TLS, ECDH và session secrets
+### 10.5. TLS, ECDH, and Session Secrets
 
-Giao thức TLS/KeyAgreement có thể tạo ephemeral private keys và traffic secrets. Khi session secret đã được thiết lập, vô hiệu hóa long-term signing/key agreement credential **không nhất thiết kết thúc mọi phiên đã có**. Khả năng tiếp tục sử dụng phụ thuộc giao thức, session resumption, TTL và cách quản lý phiên. Không tự lấy TLS traffic secret từ provider chỉ để đưa vào application cache.
+TLS/KeyAgreement protocols establish ephemeral private keys and traffic secrets. Once session secrets are established, revoking long-term signing/key-agreement credentials **does not necessarily terminate all existing sessions**. Continued usability depends on the protocol, session resumption, TTLs, and session management. Never extract TLS traffic secrets from a provider merely to place them in an application cache.
 
-### 10.6. Passwords và password-derived keys
+### 10.6. Passwords and Password-Derived Keys
 
-Password do con người chọn thường entropy thấp; không biến nó thành key mạnh chỉ vì dùng **SHA-256** hoặc HKDF. Khi cần lưu password verifier, dùng password hashing theo policy (ví dụ **Argon2id**, scrypt hoặc PBKDF2 phù hợp), lưu salt/tham số và bảo vệ pepper riêng nếu dùng. Password có thể đi qua RAM khi xác thực; giảm lifetime/plaintext logging vẫn quan trọng, nhưng nó là bài toán khác với lưu raw AES-256 DEK được sinh từ CSPRNG.
+Human-chosen passwords typically have low entropy; **SHA-256** or HKDF does not turn one into a strong cryptographic key. When storing password verifiers, use policy-approved password hashing (such as **Argon2id**, scrypt, or appropriate PBKDF2), store salts/parameters, and protect peppers separately if used. Passwords pass through RAM during authentication; minimizing lifetime and plaintext logging still matters, though it is a different problem from storing CSPRNG-generated raw AES-256 DEKs.
 
-## 11. Rotation và revocation: DEK đã vào RAM thì sao?
+## 11. Rotation and Revocation: What If the DEK Is Already in RAM?
 
-### 11.1. KMS key state không điều khiển local bytes
+### 11.1. KMS Key State Does Not Control Local Bytes
 
-Giả sử KMS KEK-v3 đã chuyển sang **SUSPENDED**:
+Suppose KMS KEK-v3 transitions to **SUSPENDED**:
 
 ~~~text
-T1: App unwrap DEK-v7 qua KEK-v3, lưu DEK-v7 trong RAM
-T2: Security suspend KEK-v3 ở KMS
-T3: App vẫn có DEK-v7, Cipher.doFinal có thể chạy offline
+T1: App unwraps DEK-v7 via KEK-v3, stores DEK-v7 in RAM
+T2: Security suspends KEK-v3 in KMS
+T3: App still holds DEK-v7; Cipher.doFinal can run offline
 ~~~
 
-Vì vậy **suspend KEK không đủ để chặn DEK cached**. Cần quyết định ranh giới:
+Thus, **suspending a KEK is insufficient to stop cached DEKs**. You must define boundary controls:
 
-- **Key-use lease:** kiểm tra trạng thái/expiry ở crypto gateway và định nghĩa thời gian tối đa có thể stale.
-- **Local cache invalidation:** thông báo rotation/revocation tới instance theo key version và xử lý race.
-- **Workload/session control:** thu hồi quyền điều khiển process, terminate instance hoặc cô lập ứng dụng nếu sự cố nghiêm trọng.
-- **Provider enforcement:** với key non-exportable, chặn Sign/Decrypt ngay tại nơi key material tồn tại.
-- **Audit:** ghi mốc sự kiện, operation có thể đã hoàn thành sau suspend và những phiên chưa nhận state.
+- **Key-use leases:** check state/expiry at a crypto gateway and bound maximum allowable staleness.
+- **Local cache invalidation:** propagate rotation/revocation signals to instances by key version and handle races.
+- **Workload/session controls:** revoke process privileges, terminate instances, or isolate applications in severe incidents.
+- **Provider enforcement:** for non-exportable keys, block `Sign`/`Decrypt` directly where the key material resides.
+- **Auditing:** record event timestamps, operations that may have completed post-suspension, and instances not yet updated.
 
-### 11.2. KEK rotation không tự đổi DEK
+### 11.2. KEK Rotation Does Not Change the DEK Automatically
 
 ~~~text
 Payload = AES-GCM(DEK-7, plaintext, nonce, AAD)
 WrappedDEK-old = Wrap(KEK-v3, DEK-7)
 
-Khi KEK rotation:
+On KEK rotation:
 WrappedDEK-new = Wrap(KEK-v4, DEK-7)
-Payload có thể giữ nguyên nếu content AAD và protocol cho phép.
+Payload may remain unchanged if content AAD and protocol allow.
 
-Nếu DEK-7 bị lộ:
-Tạo DEK-8, re-encrypt dữ liệu bị ảnh hưởng và điều tra.
+If DEK-7 is exposed:
+Create DEK-8, re-encrypt affected data, and investigate.
 ~~~
 
-Nếu **DEK-7 đã bị lộ**, rewrap bằng KEK-v4 không khiến DEK-7 trở lại bí mật. Nếu **KEK-v3 lộ**, phải khoanh vùng tập wrapped DEKs và nguy cơ ciphertext, chứ không chỉ đổi alias. Với KMS/HSM, cần xem chính sách **retire/destroy**, trạng thái backup và khả năng mở dữ liệu lịch sử.
+If **DEK-7 was exposed**, rewrapping it under KEK-v4 does not make DEK-7 secret again. If **KEK-v3 was exposed**, scope all affected wrapped DEKs and ciphertext risks rather than merely changing an alias. With KMS/HSM, verify **retire/destroy** policies, backup state, and historical readability.
 
-### 11.3. Chính sách khi KMS bị outage
+### 11.3. Policy During a KMS Outage
 
-Không nên tự chuyển từ KMS sang **hardcoded plaintext key** hoặc tự lưu KEK raw trên disk để “duy trì availability”. Cần thiết kế trước:
+Never fail over from KMS to a **hardcoded plaintext key** or store a raw KEK on disk "to maintain availability." Design in advance:
 
-- **Có chấp nhận read/decrypt trong thời gian cache lease hợp lệ không?** Nếu có, giới hạn rõ TTL và loại dữ liệu.
-- **Có cho Encrypt mới không?** Tùy khả năng cấp nonce, key state và policy; không mặc định continue mãi.
-- **Khi cache expired:** fail closed hoặc đường DR được phê duyệt, không âm thầm kéo dài TTL.
-- **Làm sao recovery:** region/provider failover, secure backup, owner/quorum, key ID/version và restore tests.
+- **Are reads/decrypts allowed within an active, valid cache lease?** If so, strictly cap TTL and eligible data types.
+- **Are new Encrypts allowed?** Depends on nonce provisioning, key state, and policy; do not assume indefinite continuation.
+- **When cache expires:** fail closed or follow an approved DR path—never silently extend TTLs.
+- **How recovery works:** region/provider failover, secure backups, owner/quorum, key IDs/versions, and restore drills.
 
-Đối với dữ liệu nhạy cảm, **availability** phải được cân bằng với rủi ro giữ plaintext key trong memory. Mục tiêu RTO/RPO và security policy cần thống nhất trước khi xảy ra sự cố.
+For sensitive data, **availability** must be weighed against the risk of keeping plaintext keys in memory. RTO/RPO targets and security policies must be agreed upon before an incident occurs.
 
-## 12. Java 17: Demo một DEK lease ngắn hạn cho AES-GCM
+## 12. Java 17: Demo of a Short-Lived DEK Lease for AES-GCM
 
-Ví dụ sau mô hình hóa **một raw DEK được sở hữu bởi một lease**, có TTL, tenant, key ID/version và phương thức close. Ứng dụng không trả key bytes ra caller, chỉ cung cấp **Encrypt/Decrypt** trên dữ liệu được cho phép. Đây là mô hình học thuật với key material sinh từ **SecureRandom trong JVM** để có thể chạy độc lập, **không phải một KMS/HSM integration**.
+The following example models **a raw DEK owned by a lease**, with a TTL, tenant, key ID/version, and a `close` method. The application never returns key bytes to callers, offering only **Encrypt/Decrypt** on authorized data. This is an educational model with key material generated from **`SecureRandom` inside the JVM** so it runs standalone—**it is not a KMS/HSM integration**.
 
-Các nguyên tắc được minh họa:
+Principles demonstrated:
 
-- **Nguồn key:** 32 byte từ SecureRandom cho AES-256, không dùng java.util.Random.
-- **Ownership:** tạo một bản sao private trong lease, xóa best effort buffer gốc ngay khi bàn giao.
-- **Scope:** lease chỉ phục vụ một tenant và một key ID/version bất biến.
-- **Lifetime:** chỉ được gọi operation trước hạn TTL và trước khi close.
-- **Thread safety:** synchronized ngăn close xen vào phần code dùng key bytes trong chính lease.
-- **Crypto:** AES/GCM/NoPadding, nonce 96 bit mới cho mỗi lần Encrypt, tag 128 bit và AAD có length-prefix.
-- **Envelope:** nonce, ciphertext và metadata được sao chép phòng việc caller sửa buffer ngoài ý muốn.
-- **Denial/tamper:** chặn sai tenant, từ chối ciphertext sai authentication tag, và chặn dùng sau close.
+- **Key source:** 32 bytes from `SecureRandom` for AES-256, never `java.util.Random`.
+- **Ownership:** takes a private copy inside the lease and performs best-effort wiping on the source buffer immediately upon handoff.
+- **Scope:** the lease serves only one tenant and one immutable key ID/version.
+- **Lifetime:** operations are permitted only before TTL expiration and before `close`.
+- **Thread safety:** `synchronized` prevents `close` from interleaving with code reading the mutable key buffer within that lease.
+- **Crypto:** `AES/GCM/NoPadding`, fresh 96-bit nonce per Encrypt, 128-bit tag, and length-prefixed AAD.
+- **Envelope:** nonces, ciphertexts, and metadata are defensively copied to prevent unintended caller mutation.
+- **Denial/tamper:** blocks wrong tenants, rejects ciphertexts with invalid authentication tags, and blocks use after close.
 
-**Giới hạn quan trọng:** code sẽ tạo **SecretKeySpec từ byte[] trong lease**; SecretKeySpec và provider **có thể tạo bản sao** mà close không xóa được. TTL trong ví dụ được **kiểm tra khi có request**, không phải một cơ chế tự động xóa khi không có request. Không dùng chính class này làm kho khóa production mà không có kiến trúc provider, policy và đánh giá đầy đủ.
+**Important limitations:** the code constructs a **`SecretKeySpec` from `byte[]` inside the lease**; `SecretKeySpec` and providers **may create copies** that `close` cannot wipe. TTL in this demo is **checked upon requests**, not via an automatic background wipe when idle. Do not use this class as a production key store without full provider architecture, policies, and security review.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -533,7 +533,7 @@ public final class InMemoryKeyLifecycleDemo {
     private static final int TAG_BITS = 128;
     private static final String ALGORITHM = "AES-256-GCM";
 
-    // Envelope chỉ chứa metadata và ciphertext, KHÔNG chứa raw DEK.
+    // Envelope holds only metadata and ciphertext, NEVER the raw DEK.
     record Envelope(
             String tenantId,
             String recordId,
@@ -569,7 +569,7 @@ public final class InMemoryKeyLifecycleDemo {
         out.write(value);
     }
 
-    // Canonical AAD: 1 format version + độ dài từng UTF-8 field.
+    // Canonical AAD: 1 format version + length of each UTF-8 field.
     private static byte[] aad(
             String tenantId, String recordId, String keyId,
             int keyVersion) throws Exception {
@@ -646,7 +646,7 @@ public final class InMemoryKeyLifecycleDemo {
             byte[] nonce = new byte[NONCE_BYTES];
             RNG.nextBytes(nonce);
 
-            // SecretKeySpec và Cipher có thể copy material.
+            // SecretKeySpec and Cipher may copy the material.
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(
                     Cipher.ENCRYPT_MODE,
@@ -690,14 +690,14 @@ public final class InMemoryKeyLifecycleDemo {
             cipher.updateAAD(aad(
                     envelope.tenantId(), envelope.recordId(),
                     envelope.keyId(), envelope.keyVersion()));
-            // doFinal xác minh tag trước khi trả plaintext.
+            // doFinal verifies the tag before returning plaintext.
             return cipher.doFinal(ciphertextWithTag);
         }
 
         @Override
         public synchronized void close() {
             if (!closed) {
-                // Chỉ xóa mảng sở hữu; KHÔNG bảo đảm xóa JCA copies.
+                // Clears only the owned array; DOES NOT guarantee wiping JCA copies.
                 Arrays.fill(material, (byte) 0);
                 closed = true;
             }
@@ -715,7 +715,7 @@ public final class InMemoryKeyLifecycleDemo {
             lease = new DekLease(
                     raw, "customer-dek-v1", 1,
                     "tenant-42", Duration.ofSeconds(30));
-            // Mảng raw ban đầu không còn cần sau khi lease nhận copy.
+            // Original raw array is no longer needed once lease clones it.
             Arrays.fill(raw, (byte) 0);
 
             try (DekLease active = lease) {
@@ -740,7 +740,7 @@ public final class InMemoryKeyLifecycleDemo {
                 }
 
                 byte[] tamperedBytes = encrypted.ciphertextWithTag();
-                tamperedBytes[0] ^= 1; // Chỉ là ciphertext demo.
+                tamperedBytes[0] ^= 1; // Demo ciphertext only.
                 Envelope tampered = new Envelope(
                         encrypted.tenantId(), encrypted.recordId(),
                         encrypted.keyId(), encrypted.keyVersion(),
@@ -766,19 +766,19 @@ public final class InMemoryKeyLifecycleDemo {
             Arrays.fill(raw, (byte) 0);
             Arrays.fill(input, (byte) 0);
         }
-        // Không in key/DEK hoặc plaintext dữ liệu thật.
+        // Never print keys/DEKs or real plaintext data.
     }
 }
 ~~~
 
-Lưu thành **InMemoryKeyLifecycleDemo.java**, sau đó dùng JDK 17+:
+Save as **InMemoryKeyLifecycleDemo.java**, then run with JDK 17+:
 
 ~~~bash
 javac InMemoryKeyLifecycleDemo.java
 java InMemoryKeyLifecycleDemo
 ~~~
 
-Kết quả logic kỳ vọng:
+Expected logical output:
 
 ~~~text
 Round-trip verified: true
@@ -787,307 +787,307 @@ Tampered ciphertext rejected
 Use after close denied
 ~~~
 
-### 12.1. Vì sao thiết kế dùng lease?
+### 12.1. Why Use a Lease Design?
 
-Một **lease** mô tả quyền sở hữu object và thời hạn code **được phép dùng key material**. Dùng try-with-resources làm cho thời điểm close rõ trong source code; synchronized giảm một kiểu race giữa close và operation **trên cùng một lease**. Nếu caller cố tiếp tục dùng sau close, phương thức phải từ chối thay vì lặng lẽ mã hóa bằng buffer đã bị ghi đè.
+A **lease** models object ownership and the time window during which code **is permitted to use key material**. Using `try-with-resources` makes the close point explicit in source code; `synchronized` prevents races between `close` and operations **on the same lease**. If a caller attempts to reuse it after `close`, methods must reject the call rather than silently encrypting with a zero-filled buffer.
 
-Tuy nhiên lease chỉ kiểm soát **đối tượng này**. Nó không ngăn các nguồn khác giữ bản sao material, không thay thế **KMS IAM**, không bảo đảm GC/JIT/native cleanup, và không tự thu hồi một DEK đã được lưu trong object khác. Production thường cần thêm **provider key handle**, scope từ authenticated identity, cache eviction, monitoring và state checks.
+However, a lease controls **only this object**. It does not prevent other components from retaining copies, does not replace **KMS IAM**, does not guarantee GC/JIT/native cleanup, and does not revoke a DEK copied into another object. Production typically requires **provider key handles**, scopes derived from authenticated identities, cache eviction, monitoring, and state checks.
 
-### 12.2. Các giới hạn kỹ thuật cần nhận diện
+### 12.2. Technical Limitations to Recognize
 
-1. **Không có KMS/HSM:** key raw được sinh trong JVM, không đáp ứng yêu cầu non-exportable của mọi hệ thống.
-2. **Không bảo đảm zeroization tuyệt đối:** SecretKeySpec/Cipher có thể giữ bytes ở các bản sao ngoài mảng material.
-3. **TTL chỉ được kiểm tra khi sử dụng:** nếu không có operation tiếp, object còn sống sẽ giữ material cho đến close/GC; production cần lifecycle quản trị thực.
-4. **Không kiểm soát nonce toàn cụm:** mỗi encryption dùng random nonce 96 bit; production phải giới hạn số lần mã hóa với cùng DEK, theo dõi cross-instance/restart hoặc dùng chiến lược uniqueness được thiết kế.
-5. **Không có IAM thật:** callerTenant được truyền vào bởi demo; trong ứng dụng phải lấy tenant từ danh tính/authorization đáng tin.
-6. **Không có key state/cryptoperiod từ registry:** việc suspended/retired/compromised cần được kiểm tra trước từng operation theo contract và threat model.
-7. **Không có wrapping/backup:** Envelope trong demo không chứa wrapped DEK. Bản demo không được lưu làm dữ liệu production vì **không có đường giải mã sau khi lease bị hủy**.
-8. **Không có multi-region/cache invalidation:** một lease chỉ đại diện một object trong một JVM.
-9. **Plaintext trong byte[] cũng nhạy cảm:** việc cleanup byte[] đầu vào của demo không chứng minh mọi bản sao String/provider đã biến mất.
-10. **Thời hạn nanoTime phục vụ elapsed time:** không dùng nanoTime làm audit timestamp hoặc thay thế cryptoperiod/revocation theo thời gian tuyệt đối của control plane.
-11. **Ciphertext bị sửa chỉ là test AEAD:** lỗi AEADBadTagException không chứng minh key ID/tenant đã được phân quyền trước KMS unwrap.
-12. **Không có security QA/provider assurance:** phải đánh giá JVM/OS, key generation, KMS policy, host isolation, logging, backup và khôi phục.
+1. **No KMS/HSM:** the raw key is generated inside the JVM, failing non-exportability requirements of many systems.
+2. **No absolute zeroization guarantee:** `SecretKeySpec`/`Cipher` may retain bytes in copies outside `material`.
+3. **TTL checked only on use:** without subsequent calls, a live object retains material until `close`/GC; production requires active lifecycle governance.
+4. **No cluster-wide nonce control:** each encryption uses a random 96-bit nonce; production must cap encryption counts per DEK, coordinate across instances/restarts, or use a designed uniqueness strategy.
+5. **No real IAM:** `callerTenant` is passed directly in the demo; applications must obtain tenant identity from trusted authentication/authorization.
+6. **No key state/cryptoperiod from a registry:** suspended/retired/compromised state must be checked prior to operations per contract and threat model.
+7. **No wrapping/backup:** the demo's `Envelope` omits a wrapped DEK. This demo must never store production data because **there is no decryption path once the lease closes**.
+8. **No multi-region/cache invalidation:** a lease represents a single object in one JVM.
+9. **Plaintext in `byte[]` is also sensitive:** wiping the input `byte[]` in the demo does not prove every `String` or provider copy vanished.
+10. **`nanoTime` duration measures elapsed time:** never use `nanoTime` as an audit timestamp or a substitute for control-plane absolute cryptoperiod/revocation clocks.
+11. **Modified ciphertext tests only AEAD:** `AEADBadTagException` does not prove key ID/tenant authorization occurred before KMS unwrap.
+12. **No security QA/provider assurance:** you must evaluate JVM/OS, key generation, KMS policies, host isolation, logging, backups, and recovery.
 
-Điểm quan trọng nhất của code không phải là thuật toán AES-GCM (đã có trong JCA), mà là **giới hạn nơi lưu raw key, quyền dùng, vòng đời object và điều kiện thất bại**. Một code sample không thể tự bảo đảm chống kẻ tấn công có quyền đọc/điều khiển toàn bộ tiến trình.
+The most important takeaway is not the AES-GCM algorithm (already built into JCA), but **bounding where raw keys live, who may use them, object lifetimes, and failure modes**. A code sample cannot protect against an attacker with permissions to read or control the entire process.
 
-## 13. Kiểm thử in-memory key đúng cách
+## 13. Testing In-Memory Keys Properly
 
-### 13.1. Contract tests cho key lifecycle
+### 13.1. Contract Tests for Key Lifecycle
 
-| Test case | Kết quả mong đợi | Giới hạn |
+| Test Case | Expected Result | Limitation |
 |---|---|---|
-| Chỉ key đúng tenant/purpose được dùng | **ALLOW/DENY** đúng policy | Tenant phải đến từ identity đáng tin, không do HTTP body tự khai |
-| Key có version sai so với envelope | **DENY** trước crypto operation | Key registry phải có reference không nhập nhằng |
-| Dùng key sau khi lease close | **DENY** bằng lỗi rõ ràng | Không chứng minh mọi bản sao key đã bị wipe |
-| Dùng sau TTL | **DENY** khi kiểm tra lifetime | Nếu không gọi gì, object có thể còn ở RAM đến cleanup |
-| Close đồng thời với operation | Không mất an toàn trạng thái/đọc key bị wipe giữa chừng | Chỉ bảo vệ scope synchronization đã thiết kế |
-| AES-GCM ciphertext hoặc AAD bị sửa | **Authentication failure** | AEAD không thay thế IAM và anti-replay |
-| Gọi Encrypt với nonce strategy sai | Test/config phải phát hiện sai phạm theo thiết kế | Không thể chứng minh uniqueness bằng vài nghìn mẫu ngẫu nhiên |
-| Key suspended ở KMS | Operation KMS bị từ chối theo provider contract | Local cached DEK có thể vẫn hoạt động |
-| KMS outage khi chưa có DEK | Fail closed hoặc đường DR có phê duyệt | Không fallback sang static key hay cache vô hạn |
-| Cache đạt capacity/TTL | Evict/deny theo policy; không kéo dài secret vô hạn | Eviction không có nghĩa mọi copy biến mất |
-| Request từ tenant khác có key ID hợp lệ | **DENY**, tránh key confusion | Service-role có quyền rộng vẫn cần tenant/resource checks |
-| Log thành công và lỗi | Chỉ metadata/operation/outcome, không secret | Cần kiểm tra cả structured logging, traces và exception |
+| Only key matching tenant/purpose is used | **ALLOW/DENY** per policy | Tenant must come from trusted identity, not self-declared HTTP bodies |
+| Key version mismatches envelope | **DENY** before crypto operation | Key registry must hold unambiguous references |
+| Using key after lease close | **DENY** with explicit error | Does not prove all key copies were wiped |
+| Using key after TTL | **DENY** on lifetime check | If idle, object may remain in RAM until cleanup |
+| Concurrent close during operation | No unsafe state or mid-wipe key read | Protects only the designed synchronization scope |
+| Modified AES-GCM ciphertext or AAD | **Authentication failure** | AEAD does not replace IAM or anti-replay |
+| Calling Encrypt with wrong nonce strategy | Test/config must catch policy violations | Uniqueness cannot be proven with a few thousand random samples |
+| Key suspended in KMS | KMS operation denied per provider contract | Locally cached DEKs may continue operating |
+| KMS outage without cached DEK | Fail closed or approved DR path | No fallback to static keys or infinite cache |
+| Cache hits capacity/TTL | Evict/deny per policy; never extend secrets indefinitely | Eviction does not mean all copies vanished |
+| Request from another tenant with valid key ID | **DENY**, preventing key confusion | Broad service roles still require tenant/resource checks |
+| Success and failure logs | Metadata/operation/outcome only, no secrets | Inspect structured logging, traces, and exceptions |
 
-Các test nên có cả **positive path** cho workload hợp lệ và **negative path** cho principal/tenant/version sai. Nếu tất cả request đều bị từ chối thì an ninh nghiệp vụ và availability cũng chưa đạt.
+Tests should cover both **positive paths** for valid workloads and **negative paths** for wrong principals/tenants/versions. If every request is denied, business security and availability also fail.
 
-### 13.2. Kiểm thử memory hygiene không được tạo lộ bí mật
+### 13.2. Testing Memory Hygiene Without Creating Secret Exposure
 
-Không nên lấy **heap dump của production** rồi tìm chuỗi key thật bằng cách gửi dữ liệu đến dịch vụ phân tích bên ngoài. Một bài kiểm thử có thể dùng **khóa tổng hợp hoàn toàn không liên quan production** trong môi trường cô lập, đo thời gian giữ reference, kiểm tra redaction và tính năng dump theo quyền, sau đó xóa dữ liệu test theo policy.
+Never capture a **production heap dump** and scan it for real key strings by sending it to an external analysis tool. Tests can use **synthetic keys completely unrelated to production** in an isolated environment, measure reference retention, verify redaction and dump permissions, and purge test data per policy.
 
-Có thể kiểm tra:
+Checks to run:
 
-1. **Source/API scan:** không có key.getEncoded hoặc Base64(rawKey) trong đường logging/serialization không cần thiết.
-2. **Test với sample secret giả:** không xuất hiện trong structured logs, traces, audit payload và error reporting.
-3. **Cache tests:** TTL, max size, tenant boundaries, eviction, restart, disabled/rotated versions.
-4. **Dump policy tests:** runtime user có quyền tạo/đọc heap/core dump không, dump được đưa đi đâu, TTL và access review.
-5. **Failure paths:** exception từ Cipher/KMS không bỏ qua finally/close, không đưa plaintext/key vào message.
-6. **Concurrency:** nhiều thread cùng yêu cầu key, close/evict/race không cho phép use-after-close hoặc ghi đè không nhất quán.
-7. **Provider behavior:** có cần import/export raw key không, handle có sống qua session restart không, Destroyable có tác dụng đúng contract không.
+1. **Source/API scans:** no `key.getEncoded()` or `Base64(rawKey)` in unnecessary logging/serialization paths.
+2. **Synthetic secret tests:** confirm dummy secrets never appear in structured logs, traces, audit payloads, or error reports.
+3. **Cache tests:** TTL, max size, tenant boundaries, eviction, restarts, disabled/rotated versions.
+4. **Dump policy tests:** verify whether runtime users can trigger/read heap/core dumps, where dumps go, TTLs, and access reviews.
+5. **Failure paths:** exceptions from `Cipher`/KMS never bypass `finally`/`close` and never embed plaintext/keys in messages.
+6. **Concurrency:** multiple threads requesting keys and close/evict races never allow use-after-close or inconsistent overwrites.
+7. **Provider behavior:** verify whether raw key import/export is required, whether handles survive session restarts, and whether `Destroyable` behaves per contract.
 
-**Không coi việc không tìm thấy key bytes trong một heap dump nhỏ là bằng chứng không có khóa ở đâu cả.** Khóa có thể ở native memory, vào RAM tại thời điểm khác, hoặc nằm trong một process/region khác. Ngược lại, tìm thấy raw key trong môi trường test là dấu hiệu cần phân tích đường đi và ownership của material.
+**Finding no key bytes in a small heap dump does not prove keys are absent everywhere.** Keys may live in native memory, enter RAM at a different moment, or reside in another process/region. Conversely, finding a raw key in a test environment signals a need to trace material flow and ownership.
 
-### 13.3. Chaos/recovery tests
+### 13.3. Chaos/Recovery Tests
 
-Các kịch bản đáng kiểm tra trong môi trường được kiểm soát:
+Scenarios worth testing in a controlled environment:
 
-- **KMS latency/timeout:** hệ thống giới hạn retry, không tạo credential fallback yếu.
-- **Key version rotated:** ciphertext cũ vẫn resolve đúng DEK/KEK theo policy; key mới không ghi đè cache của key cũ.
-- **KMS key disabled:** unwrap mới bị deny; local DEK lease đã cấp được xử lý theo cửa sổ revocation đã chấp nhận.
-- **Pod/process restart:** không phụ thuộc vào static key trong memory không backup; khởi động từ approved key source.
-- **VM snapshot/restore:** không làm quay lùi nonce counter với cùng DEK và không âm thầm tái sử dụng session key quá hạn.
-- **Multi-region propagation:** stale event không được kích hoạt lại key đã suspended/revoked.
-- **Memory pressure/OOM:** dump và logs được bảo vệ, không vô ý gửi secret qua support tools.
-- **DR restore:** key ID/version, wrapped DEK, encryption context và quyền truy cập phù hợp để khôi phục dữ liệu lịch sử.
+- **KMS latency/timeouts:** the system bounds retries and never creates weak fallback credentials.
+- **Rotated key versions:** legacy ciphertexts resolve the right DEK/KEK per policy; new keys do not overwrite old key caches.
+- **Disabled KMS keys:** new unwraps are denied; previously issued local DEK leases are handled within an accepted revocation window.
+- **Pod/process restarts:** no reliance on unbacked static keys in memory; startups pull from approved key sources.
+- **VM snapshots/restores:** never roll back a nonce counter under the same DEK or silently reuse expired session keys.
+- **Multi-region propagation:** stale events must never reactivate suspended/revoked keys.
+- **Memory pressure/OOM:** dumps and logs remain protected, never inadvertently sent via support tools.
+- **DR restore:** key IDs/versions, wrapped DEKs, encryption contexts, and access permissions suffice to recover historical data.
 
-Đối với hệ thống dùng AES-GCM, kiểm tra **nonce uniqueness** có tính quan trọng tương đương bảo vệ DEK trong RAM. Một khóa không bị lộ nhưng nonce bị lặp lại cùng key vẫn có thể gây mất bí mật và toàn vẹn dữ liệu.
+For AES-GCM systems, testing **nonce uniqueness** is just as important as protecting DEKs in RAM. An unexposed key whose nonce is repeated under the same key can still cause confidentiality and integrity loss.
 
-## 14. Audit và monitoring: Không biến quan sát thành nguồn rò rỉ
+## 14. Auditing and Monitoring: Do Not Turn Observability into a Leak Vector
 
-Một đội an ninh cần biết **khóa nào được dùng bởi ai, ở đâu, để làm gì và trạng thái ra sao**. Điều đó **không** đòi hỏi ghi nội dung key vào log.
+Security teams need to know **which key was used by whom, where, for what purpose, and in what state**. That **does not** require writing key contents into logs.
 
-| Sự kiện | Metadata nên có | Không nên ghi |
+| Event | Recommended Metadata | Never Log |
 |---|---|---|
-| **KMS GenerateDataKey/Unwrap** | principal, key ID/version, tenant/purpose, time, success/failure | Raw DEK hoặc response plaintext |
-| **Local crypto operation** | key reference, caller context, operation, ciphertext record reference, outcome | Plaintext/key bytes, full credential |
-| **Cache insert/evict/expire** | cache entry reference đã che PII, key version, TTL tier, reason, count | Key/nonce series ở dạng nhạy cảm |
-| **Key rotation/suspend** | actor, policy revision, effective time, affected references | Raw KEK, exported private key |
-| **Heap/core dump request** | actor, host/process ref, justification, destination, access review | Memory contents trong audit message |
-| **Break-glass/migration** | approvals, scope, expiry, ticket và outcome | Secret được khôi phục |
-| **Error/AEAD failure** | request ID, operation, generic failure class | Token, plaintext, material hoặc nội dung lỗi chứa secret |
+| **KMS GenerateDataKey/Unwrap** | principal, key ID/version, tenant/purpose, time, success/failure | Raw DEK or plaintext response |
+| **Local crypto operation** | key reference, caller context, operation, ciphertext record reference, outcome | Plaintext/key bytes, full credentials |
+| **Cache insert/evict/expire** | PII-masked cache entry reference, key version, TTL tier, reason, count | Sensitive key/nonce series |
+| **Key rotation/suspension** | actor, policy revision, effective time, affected references | Raw KEK, exported private key |
+| **Heap/core dump request** | actor, host/process ref, justification, destination, access review | Memory contents inside audit messages |
+| **Break-glass/migration** | approvals, scope, expiry, ticket, and outcome | Recovered secrets |
+| **Error/AEAD failure** | request ID, operation, generic failure class | Tokens, plaintext, key material, or error text containing secrets |
 
-**Key ID thường không phải bí mật**, nhưng có thể chứa tenant/account/environment hoặc thông tin cá nhân. Nên giới hạn truy cập log, dùng retention và metadata masking khi cần. Một audit record phải đủ để **truy vết** nhưng không được làm tăng blast radius bằng việc nhân bản secret.
+**Key IDs are usually not secrets**, yet they can reveal tenant/account/environment details or personal information. Restrict log access, apply retention, and mask metadata when needed. An audit record must suffice for **traceability** without increasing blast radius by duplicating secrets.
 
-### 14.1. Các chỉ số vận hành hữu ích
+### 14.1. Useful Operational Metrics
 
-- **Số plaintext DEK leases/cache entries đang sống** theo workload, không công bố raw material.
-- **Phân bố TTL/cache age**, lần vượt hạn, số eviction và cache hit/miss.
-- **Số KMS Unwrap calls** và tỷ lệ denied theo principal/tenant/purpose.
-- **Key version/cryptoperiod** đang được sử dụng so với inventory.
-- **Số heap/core dumps** được tạo, người có quyền đọc, thời hạn lưu và nơi lưu.
-- **Phát hiện key export hoặc secret logging** không được phê duyệt.
-- **Tần suất key errors/AEADBadTagException** bất thường để điều tra, không tiết lộ ciphertext/secret.
-- **Thời gian thu hồi quyền sau sự cố**, propagation lag và stale lease còn mở.
-- **Số workload có quyền Decrypt hoặc Sign quá rộng** và tiến độ sửa quyền.
+- **Active plaintext DEK leases/cache entries** per workload, without exposing raw material.
+- **TTL/cache age distribution**, expirations, eviction counts, and cache hits/misses.
+- **KMS Unwrap call counts** and denial rates by principal/tenant/purpose.
+- **Key versions/cryptoperiods** in active use compared to inventory.
+- **Heap/core dumps generated**, authorized readers, retention periods, and storage locations.
+- **Detection of unapproved key exports or secret logging**.
+- **Abnormal rates of key errors/`AEADBadTagException`** for investigation, without exposing ciphertexts/secrets.
+- **Time to revoke access after incidents**, propagation lag, and lingering stale leases.
+- **Count of workloads with overly broad Decrypt or Sign grants** and remediation progress.
 
-Không suy ra một hệ thống “an toàn 100%” chỉ vì metric **zero leaked keys**; không có log lộ bí mật không chứng minh **mọi memory dump/native copy** đều sạch.
+Do not conclude a system is "100% secure" merely from a metric showing **zero leaked keys**; zero secret-leak log hits do not prove **every memory dump or native copy** is clean.
 
-## 15. Ứng phó sự cố khi in-memory key có thể đã lộ
+## 15. Incident Response When an In-Memory Key May Have Been Exposed
 
-### 15.1. Sự cố minh họa: Heap dump bị truy cập sai quyền
+### 15.1. Illustrative Incident: Unauthorized Access to a Heap Dump
 
-Giả sử một pod xử lý hồ sơ khách hàng bị OOM. Heap dump được tạo tự động, chứa đối tượng liên quan DEK, và một tài khoản ngoài nhóm vận hành được phép đọc file dump. **Không được tự kết luận có ai đã lấy DEK chỉ vì dump tồn tại**, nhưng phải xem đây là một **đường exposure đáng điều tra**.
+Suppose a pod processing customer records encounters an OOM. A heap dump is generated automatically, containing DEK-related objects, and an account outside the operations team is permitted to read the dump file. **Do not automatically assume someone extracted a DEK merely because the dump exists**, yet treat it as an **exposure path requiring investigation**.
 
 Runbook:
 
-1. **Phát hiện và bảo toàn chứng cứ có kiểm soát:** xác định dump path, storage, principal đọc được, mốc tạo, retention và access logs.
-2. **Cô lập:** gỡ quyền đọc trái phép, ngăn dump mới xuất hiện ở kho không phù hợp, kiểm soát kênh phân phối/copy.
-3. **Khoanh vùng key material:** process nào đã xử lý **key IDs/versions, tenants và datasets** gì tại thời điểm dump; inventory và KMS audit có coverage tới đâu?
-4. **Đánh giá khả năng lộ:** liệu raw DEK, plaintext, private key hay bearer token có thể đã nằm trong memory và những ai có quyền tiếp cận?
-5. **Quyết định mitigation:** revoke credential, terminate workload hoặc session, thay phiên bản key, re-encrypt dữ liệu nếu raw DEK thực sự có nguy cơ bị lộ.
-6. **Với private signing key:** nếu private material có thể bị copy, xem xét rotate/revoke public-key trust/JWKS/certificate, token/session impact.
-7. **Với root/KEK:** rà các nhánh derived/wrapped DEK phụ thuộc; chỉ rewrap không sửa được một DEK đã lộ.
-8. **Khôi phục:** dùng KMS/HSM được chấp thuận, kiểm tra dữ liệu lịch sử và backup trước khi destroy material cũ.
-9. **Hậu kiểm:** cập nhật dump policy, host IAM, secret lifecycle, cache TTL, observability và detection; lưu audit mà không đưa raw key vào ticket.
+1. **Detect and preserve evidence safely:** identify dump path, storage, readable principals, creation time, retention, and access logs.
+2. **Contain:** remove unauthorized read access, stop new dumps from landing in improper stores, and control copy/distribution channels.
+3. **Scope key material:** identify which **key IDs/versions, tenants, and datasets** the process handled at dump time; verify inventory and KMS audit coverage.
+4. **Assess exposure likelihood:** could raw DEKs, plaintext, private keys, or bearer tokens have been in memory, and who had access?
+5. **Decide mitigations:** revoke credentials, terminate workloads or sessions, rotate key versions, and re-encrypt data if raw DEKs face genuine exposure risk.
+6. **For private signing keys:** if private material may have been copied, evaluate rotating/revoking public-key trust/JWKS/certificates and token/session impact.
+7. **For root/KEK:** trace dependent derived/wrapped DEK branches; rewrapping alone does not fix an exposed DEK.
+8. **Recover:** use approved KMS/HSM mechanisms; verify historical data and backups before destroying old material.
+9. **Post-incident review:** update dump policies, host IAM, secret lifecycles, cache TTLs, observability, and detection; archive audit findings without pasting raw keys into tickets.
 
-### 15.2. Bảng quyết định theo loại secret có thể bị lộ
+### 15.2. Decision Table by Potentially Exposed Secret Type
 
-| Material | Nếu bị lộ thì ảnh hưởng chính | Hướng xử lý |
+| Material | Primary Impact if Exposed | Remediation Direction |
 |---|---|---|
-| **Plaintext DEK** | Ciphertext dùng DEK đó có thể bị giải mã nếu đối thủ có bản mã | Thay DEK, đánh giá re-encrypt và phạm vi dữ liệu |
-| **KEK/root key** | Có thể ảnh hưởng nhiều wrapped/derived keys | Thay root/KEK, rà nhánh, unwrap/migrate theo đường được phê duyệt |
-| **Private signing key** | Có thể giả mạo chữ ký offline | Rotate/revoke trust, xử lý certificate/JWKS/session và chữ ký liên quan |
-| **HMAC secret** | Có thể tạo MAC hợp lệ | Rotate secret, giới hạn grace period, anti-replay |
-| **KDF IKM/PRK** | Có thể dẫn xuất các derived keys tương ứng | Thay root/PRK khi cần và các nhánh bị ảnh hưởng |
-| **Plaintext nghiệp vụ** | Dữ liệu đã bị tiếp cận ngoài quyền | Ứng phó dữ liệu, không chỉ rotation key |
-| **KMS/HSM session token hoặc key handle** | Có thể gọi API khi token còn hiệu lực | Revoke session/credential và IAM, điều tra operation logs |
+| **Plaintext DEK** | Ciphertexts under that DEK can be decrypted if adversary holds them | Replace DEK, evaluate re-encryption and affected data scope |
+| **KEK/root key** | May compromise many wrapped/derived keys | Replace root/KEK, trace branches, unwrap/migrate via approved path |
+| **Private signing key** | Signatures can be forged offline | Rotate/revoke trust, handle certificates/JWKS/sessions and related signatures |
+| **HMAC secret** | Valid MACs can be forged | Rotate secret, tighten grace period, enforce anti-replay |
+| **KDF IKM/PRK** | Corresponding derived keys can be recomputed | Replace root/PRK as needed along with affected branches |
+| **Business plaintext** | Data accessed without authorization | Data breach response, not merely key rotation |
+| **KMS/HSM session token or key handle** | APIs callable while token remains valid | Revoke session/credential and IAM, audit operation logs |
 
-### 15.3. Đừng xóa khóa vội vì một memory alert
+### 15.3. Do Not Rashly Delete Keys Over a Memory Alert
 
-Một cảnh báo không rõ nguyên nhân có thể cần **suspend/limit key use**, nhưng **DestroyKey** thường là hành động khó đảo ngược, có thể làm mất dữ liệu mã hóa và khả năng khôi phục. Trước khi destroy:
+An unverified alert may justify **suspending/limiting key usage**, yet **`DestroyKey` is often hard to reverse** and can cause permanent loss of encrypted data and recoverability. Before destroying:
 
-- Xác minh key material nào thực sự bị ảnh hưởng.
-- Kiểm tra ciphertext, wrapped DEK và archive đang cần phiên bản khóa nào.
-- Xác định vùng/backup/escrow còn material hay không.
-- Quyết định rewrap, re-encrypt, revoke trust và migration theo loại khóa.
-- Thử restore/verification được kiểm soát và ghi phê duyệt.
+- Verify which key material was actually affected.
+- Check which ciphertexts, wrapped DEKs, and archives still depend on that key version.
+- Determine whether regions/backups/escrow hold material.
+- Decide rewrap, re-encrypt, trust revocation, and migration steps by key type.
+- Run controlled restore/verification tests and record approvals.
 
-**Một vòng đời khóa an toàn phải bảo vệ cả confidentiality và availability**. Đánh giá in-memory exposure không phải lý do bỏ qua quyền và recovery runbook.
+**A secure key lifecycle must protect both confidentiality and availability.** Assessing in-memory exposure is never a reason to bypass authorization and recovery runbooks.
 
-## 16. Case study: Customer Data Service và cache DEK trên nhiều node
+## 16. Case Study: Customer Data Service and Multi-Node DEK Caching
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một nền tảng Java có:
+A Java platform runs:
 
-- **Customer Data Service** chạy nhiều pod, mã hóa hồ sơ bằng **AES-256-GCM**.
-- **KMS** giữ KEK-v3 và có API mở wrapped DEK.
-- **Database** giữ ciphertext, nonce, tag, wrapped DEK, key ID/version và record metadata.
-- **Key inventory** ghi owner, tenant, purpose, state và dữ liệu phụ thuộc.
-- **Security team** chịu trách nhiệm IAM, audit và key rotation.
+- **Customer Data Service** across multiple pods, encrypting records with **AES-256-GCM**.
+- **KMS** holding KEK-v3 with an API to unwrap wrapped DEKs.
+- **Database** storing ciphertexts, nonces, tags, wrapped DEKs, key IDs/versions, and record metadata.
+- **Key inventory** tracking owners, tenants, purposes, states, and data dependencies.
+- **Security team** responsible for IAM, auditing, and key rotation.
 
-Đội phát triển muốn tăng throughput bằng cách giữ plaintext DEK trong cache JVM **trong nhiều giờ**, dùng chung cho nhiều request và tenants, đồng thời bật heap dump tự động khi memory pressure tăng.
+The development team wants higher throughput by caching plaintext DEKs in JVM memory **for many hours**, shared across requests and tenants, while enabling automatic heap dumps on memory pressure.
 
-### 16.2. Những rủi ro phải phát hiện
+### 16.2. Risks to Identify
 
-1. **Cache nhiều tenant:** một lỗi lookup có thể trả DEK sai tenant, gây key confusion và vượt ranh giới dữ liệu.
-2. **TTL không giới hạn theo key version:** key cũ tiếp tục được dùng sau rotation, làm ciphertext metadata sai hoặc giữ exposure lâu.
-3. **KMS grant quá rộng:** service bị lạm dụng để unwrap DEK của tenant khác dù KEK non-exportable.
-4. **AES-GCM nonce collision:** nhiều pod có thể encrypt với cùng DEK nhưng mỗi pod không theo dõi tổng số lần dùng/nonce.
-5. **Suspend không chặn cache:** KMS từ chối Unwrap mới, nhưng plaintext DEK vẫn nằm trong JVM.
-6. **Heap dump:** memory data có thể được upload/backup sang nơi người không được phép đọc.
-7. **Crash/failover:** process restart mất DEK cache; nếu database chỉ có ciphertext mà thiếu wrapped DEK/keyRef thì không restore được.
-8. **KMS outage:** tăng TTL vô hạn và fail-open có thể phá chính sách bảo mật.
+1. **Multi-tenant cache:** a lookup bug can return the wrong tenant's DEK, causing key confusion and crossing data boundaries.
+2. **Unbounded TTL by key version:** old keys keep being used after rotation, corrupting ciphertext metadata or prolonging exposure.
+3. **Overly broad KMS grant:** the service can be abused to unwrap another tenant's DEKs despite a non-exportable KEK.
+4. **AES-GCM nonce collisions:** multiple pods may encrypt under one DEK without tracking cumulative invocations/nonces.
+5. **Suspension does not stop caches:** KMS denies new Unwraps, yet plaintext DEKs persist inside the JVM.
+6. **Heap dumps:** memory contents could be uploaded/backed up where unauthorized readers access them.
+7. **Crash/failover:** process restarts lose the DEK cache; if the DB holds ciphertext without wrapped DEK/`keyRef`, restores fail.
+8. **KMS outage:** extending TTLs indefinitely and failing open can violate security policy.
 
-### 16.3. Thiết kế có kiểm soát
+### 16.3. Controlled Design
 
 ~~~mermaid
 flowchart TD
     R["Request: identity + tenant + record"] --> A["Authorize resource/tenant"]
-    A --> V["Resolve immutable keyId/version từ envelope"]
-    V --> C{"Lease DEK hợp lệ đúng scope?"}
-    C -->|"Có"| X["Crypto operation trong boundary"]
-    C -->|"Không"| K["KMS Unwrap với IAM và encryption context"]
-    K --> L["Lease TTL/capacity giới hạn, audit"]
+    A --> V["Resolve immutable keyId/version from envelope"]
+    V --> C{"Valid DEK lease for exact scope?"}
+    C -->|"Yes"| X["Crypto operation inside boundary"]
+    C -->|"No"| K["KMS Unwrap with IAM and encryption context"]
+    K --> L["Bounded TTL/capacity lease, audit"]
     L --> X
-    X --> G["AES-GCM tag/AAD verification hoặc Encrypt nonce mới"]
-    G --> Z["Cleanup/evict theo lifetime"]
-    Z --> O["Audit metadata và metrics an toàn"]
+    X --> G["AES-GCM tag/AAD verify or Encrypt fresh nonce"]
+    G --> Z["Cleanup/evict per lifetime"]
+    Z --> O["Audit metadata and safe metrics"]
 ~~~
 
-**Phương án triển khai:**
+**Implementation approach:**
 
-1. **Giữ KEK ở KMS/HSM**; ứng dụng chỉ được Unwrap đúng tenant/record theo IAM và authorization.
-2. **Scope key cache** bởi key ID/version, tenant, purpose và wrapped DEK reference; không dùng alias chung hoặc global DEK cho mọi tenant.
-3. **Giới hạn TTL/capacity** và cleanup best effort, xử lý không đồng bộ eviction/crypto theo thiết kế thread-safe.
-4. **Đặt nonce policy riêng**: đảm bảo uniqueness với cùng DEK trên toàn cụm và rotation/usage limits.
-5. **Giới hạn heap/core dump và telemetry**, bảo vệ artifact debug như dữ liệu có độ nhạy cao.
-6. **Ghi keyRef thực tế trong envelope**, lưu wrapped DEK đủ để phục hồi, phân tách content AAD với wrapping metadata.
-7. **Giảm KMS grants** theo workload, owner, tenant và purpose; rà direct API bypass/metadata giả mạo.
-8. **Khi rotate KEK**, xử lý rewrap/decrypt history; khi DEK bị lộ, đánh giá re-encrypt.
-9. **Test failure/revocation** ở provider thật và cache behavior trong nhiều replica/region.
-10. **Audit** operation/key version/lease events, giữ log không chứa key material/plaintext.
+1. **Keep the KEK in KMS/HSM**; applications unwrap only for the right tenant/record per IAM and authorization.
+2. **Scope cache keys** by key ID/version, tenant, purpose, and wrapped DEK reference; never use shared aliases or one global DEK across tenants.
+3. **Cap TTL/capacity** with best-effort cleanup, handling concurrent eviction and crypto in a thread-safe manner.
+4. **Establish an explicit nonce policy:** ensure uniqueness under a shared DEK cluster-wide along with rotation/usage limits.
+5. **Restrict heap/core dumps and telemetry**, protecting diagnostic artifacts as high-sensitivity data.
+6. **Persist the actual `keyRef` in envelopes**, store sufficient wrapped DEKs for recovery, and separate content AAD from wrapping metadata.
+7. **Minimize KMS grants** by workload, owner, tenant, and purpose; check for direct API bypass or forged metadata.
+8. **On KEK rotation**, handle rewrapping/legacy decryption; on DEK exposure, evaluate re-encryption.
+9. **Test failure/revocation** against real providers and multi-replica/multi-region cache behavior.
+10. **Audit** operations/key versions/lease events, keeping logs free of key material/plaintext.
 
-### 16.4. Kết quả mong đợi
+### 16.4. Expected Outcome
 
-Thiết kế cho phép **cân bằng latency và exposure** theo threat model, giảm số DEK sống đồng thời trong JVM, có khả năng xác định key version cho dữ liệu cũ và xử lý sự cố có phạm vi. Tuy nhiên, không thể bảo đảm rằng **RCE trong một process đang cầm plaintext DEK** không đọc được DEK. Nếu yêu cầu ngăn điều đó, cần thay đổi **ranh giới xử lý phép toán** hoặc môi trường bảo vệ, không chỉ tinh chỉnh TTL.
+This design **balances latency and exposure** per the threat model, reduces concurrent live DEKs in the JVM, resolves exact key versions for historical data, and enables scoped incident handling. However, it cannot guarantee that **RCE inside a process holding a plaintext DEK** will fail to read that DEK. Preventing that requires changing the **operation execution boundary** or protection environment, not merely tuning TTLs.
 
-## 17. Sai lầm phổ biến
+## 17. Common Mistakes
 
-| Ngộ nhận/lỗi | Vì sao nguy hiểm | Hướng xử lý |
+| Misconception / Bug | Why It Is Dangerous | Remediation |
 |---|---|---|
-| **DEK ở RAM nên không phải “stored”** | RAM, swap, dump và snapshot đều có exposure | Có memory policy riêng, inventory raw key locations |
-| **GC sẽ xóa key ngay khi scope kết thúc** | Không bảo đảm thời điểm/overwrite | Lifetime/cleanup best effort, giảm copies, dump controls |
-| **Arrays.fill xóa mọi bản SecretKeySpec** | SecretKeySpec đã tạo bản sao | Không overclaim wipe, dùng provider contract phù hợp |
-| **getEncoded chỉ để debug** | Có thể xuất thêm raw key bytes | Không export material nếu không thật cần và được phép |
-| **Direct buffer luôn an toàn hơn heap** | Native/off-heap vẫn dump/copy được | Threat-model và kiểm soát provider/native lifecycle |
-| **Mật khẩu keystore nằm trong env là không thể lộ** | Env/process/config dump có thể lộ secret | Secret distribution, IAM/host controls, không log |
-| **KMS giữ KEK nên app không có secret** | KMS có thể trả plaintext DEK | Inventory data-key flow và lease |
-| **Disable KEK sẽ ngừng mọi decrypt** | DEK cached vẫn dùng offline | Cache invalidation, workload/session controls |
-| **Cache theo alias current-key** | Rotate alias có thể trỏ version khác | Immutable key ID/version và correct cache scope |
-| **Cache shared across tenant để tăng hit rate** | Cross-tenant key reuse/lookup confusion | Tenant/purpose isolation |
-| **Dùng cùng nonce GCM sau restart** | Phá AEAD confidentiality/integrity | Uniqueness strategy và invocation limits |
-| **Plaintext DEK được log Base64 thì vẫn “encoded”** | Encoding không phải encryption | Không log hoặc serialize key |
-| **Decrypt KMS role được cấp cho mọi microservice** | KMS trở thành decryption oracle | Least privilege theo principal/key/tenant/context |
-| **Mã hóa key trong RAM bằng key nằm cùng JVM là đủ** | Process compromise có thể lấy/đòi unwrap | Ranh giới tin cậy mạnh hơn nếu cần |
-| **Heap dump có thể upload vào ticket công khai** | Phát tán material/plaintext ngoài quyền | Secure diagnostic artifacts và incident handling |
-| **Xóa DEK cache là crypto-erasure dữ liệu** | Bản khác/KEK/root có thể mở hoặc dẫn xuất lại | Xem mọi đường recovery, backup và copies |
-| **KMS timeout thì fallback sang static key** | Bypass security controls, khóa yếu/dùng chung | DR được phê duyệt hoặc fail closed |
-| **Rewrap một DEK đã lộ là đủ** | Attacker vẫn có raw DEK | Thay DEK, đánh giá re-encrypt |
+| **DEK is only in RAM so it is not "stored"** | RAM, swap, dumps, and snapshots all carry exposure | Define a memory policy; inventory raw key locations |
+| **GC immediately wipes keys on scope exit** | No guarantees on timing or overwriting | Bounded lifetimes/best-effort cleanup, fewer copies, dump controls |
+| **`Arrays.fill` wipes all `SecretKeySpec` copies** | `SecretKeySpec` makes an internal copy | Avoid overclaiming wipes; use proper provider contracts |
+| **Calling `getEncoded` just for debugging** | Exports additional raw key bytes | Never export material unless strictly needed and permitted |
+| **Direct buffers are always safer than heap** | Native/off-heap memory can still be dumped/copied | Threat-model and govern provider/native lifecycles |
+| **Keystore password in env vars cannot leak** | Env/process/config dumps can expose secrets | Secret distribution, IAM/host controls, no logging |
+| **KMS holds KEK so the app holds no secrets** | KMS may still return plaintext DEKs | Inventory data-key flows and leases |
+| **Disabling KEK stops all decryption** | Cached DEKs still work offline | Cache invalidation, workload/session controls |
+| **Caching under alias `current-key`** | Alias rotation can point to a different version | Immutable key ID/version and proper cache scope |
+| **Sharing caches across tenants to boost hit rate** | Cross-tenant key reuse/lookup confusion | Tenant/purpose isolation |
+| **Reusing the same GCM nonce after restart** | Breaks AEAD confidentiality/integrity | Uniqueness strategy and invocation limits |
+| **Logging Base64 plaintext DEK is "encoded"** | Encoding is not encryption | Never log or serialize keys |
+| **Granting KMS Decrypt role to every microservice** | Turns KMS into a decryption oracle | Least privilege per principal/key/tenant/context |
+| **Encrypting in-RAM keys with another in-JVM key suffices** | Process compromise can extract or trigger unwrap | Stronger trust boundaries if required |
+| **Uploading heap dumps to public tickets** | Spreads key material/plaintext outside authorized scopes | Secure diagnostic artifacts and incident handling |
+| **Clearing DEK cache achieves crypto-erasure** | Other copies/KEKs/roots can still decrypt or re-derive | Account for all recovery paths, backups, and copies |
+| **On KMS timeout, fall back to a static key** | Bypasses security controls with weak/shared keys | Approved DR path or fail closed |
+| **Rewrapping an exposed DEK is enough** | Adversary still possesses the raw DEK | Replace DEK, evaluate re-encryption |
 
-## 18. Checklist thiết kế In-memory key trước production
+## 18. Pre-Production Design Checklist for In-Memory Keys
 
-1. **Data flow:** biết raw DEK/KEK/HMAC/private key/IKM/PRK/OKM đi qua những process/thread/native boundaries nào?
-2. **Provider:** phân biệt raw key object với opaque/non-exportable key handle, có bằng chứng export restrictions đúng provider?
-3. **Generation:** dùng CSPRNG và API key generation được chấp thuận, không seed thời gian hoặc static secret?
-4. **Authorization:** caller, tenant, record, purpose, key state và key version được kiểm tra từ nguồn đáng tin trước operation?
-5. **Boundary:** raw key chỉ có mặt trong crypto service/layer được phép, không đi qua DTO/JSON/controller/log?
-6. **Lifetime:** mọi raw key có TTL/scope rõ, ownership, try/finally/close và cleanup best effort?
-7. **Copies:** không dùng getEncoded/Base64/String tùy tiện; biết SecretKeySpec/provider/native có thể tạo bản sao?
-8. **Caching:** cache có max entries/bytes, TTL, tenant/key-version scope, eviction và fail behavior?
-9. **Concurrency:** close/evict/race và in-flight operations đã được định nghĩa, test phù hợp?
-10. **AES-GCM:** nonce unique với cùng DEK trên nhiều replica/restart và có usage/rotation limits?
-11. **AAD:** tenant/record/content metadata được xác thực; không dùng AAD thay IAM; rewrap key version có kế hoạch?
-12. **KMS/HSM:** KEK/private keys non-exportable khi policy yêu cầu, grants ít quyền và audit được kiểm tra?
-13. **Rotation:** phân biệt rewrap KEK, re-encrypt DEK, signing/HMAC/KDF root rotation và phụ thuộc dữ liệu cũ?
-14. **Revocation:** KMS suspend/disable không được giả định xóa plaintext DEK cached hay session keys đã cấp?
-15. **Dump controls:** heap/core dump, crash report, profiler, APM và hỗ trợ kỹ thuật có quyền/retention an toàn?
-16. **OS/host:** swap, snapshots, privileged containers, debugging và remote support được kiểm soát theo threat model?
-17. **Backup/DR:** wrapped DEK, key ID/version, KEK continuity và restore testing không phụ thuộc cache RAM?
-18. **Error handling:** không đưa key/plaintext vào exception; KMS outage không tự fail-open hoặc tăng TTL vô hạn?
-19. **Audit:** ghi principal/keyRef/operation/outcome và lease metrics mà không ghi raw material?
-20. **Incident response:** có cách khoanh vùng keys từng ở trong dump/process và quyết định revoke/rotate/re-encrypt?
-21. **Independent verification:** negative tests, cache/expiry/revocation tests và data-plane provider checks được thực hiện?
-22. **Assurance claims:** không nói “secure zeroization” tuyệt đối khi chỉ dùng Java Arrays.fill hoặc GC?
+1. **Data flow:** do you know which process/thread/native boundaries raw DEK/KEK/HMAC/private keys/IKM/PRK/OKM traverse?
+2. **Providers:** distinguish raw key objects from opaque/non-exportable key handles, with evidence of provider export restrictions?
+3. **Generation:** use approved CSPRNGs and key-generation APIs, never time seeds or static secrets?
+4. **Authorization:** are caller, tenant, record, purpose, key state, and key version verified from trusted sources before operations?
+5. **Boundaries:** do raw keys stay strictly inside authorized crypto services/layers, never entering DTOs/JSON/controllers/logs?
+6. **Lifetimes:** does every raw key have an explicit TTL/scope, ownership, `try/finally/close`, and best-effort cleanup?
+7. **Copies:** avoid arbitrary `getEncoded`/Base64/`String`; recognize `SecretKeySpec`/providers/native code can retain copies?
+8. **Caching:** do caches enforce max entries/bytes, TTL, tenant/key-version scoping, eviction, and failure behavior?
+9. **Concurrency:** are close/evict/races and in-flight operations well-defined and properly tested?
+10. **AES-GCM:** are nonces unique under the same DEK across replicas/restarts with usage/rotation limits?
+11. **AAD:** is tenant/record/content metadata authenticated without substituting AAD for IAM, and is key-version rewrap planned?
+12. **KMS/HSM:** are KEKs/private keys non-exportable per policy, with minimal grants and audited operations?
+13. **Rotation:** distinguish KEK rewrap, DEK re-encrypt, signing/HMAC/KDF root rotation, and legacy data dependencies?
+14. **Revocation:** avoid assuming KMS suspend/disable erases cached plaintext DEKs or already-issued session keys?
+15. **Dump controls:** do heap/core dumps, crash reports, profilers, APMs, and support workflows enforce safe permissions/retention?
+16. **OS/host:** are swap, snapshots, privileged containers, debugging, and remote support controlled per threat model?
+17. **Backup/DR:** do wrapped DEKs, key IDs/versions, KEK continuity, and restore drills avoid relying on RAM caches?
+18. **Error handling:** keep keys/plaintext out of exceptions; never fail open or extend TTLs indefinitely on KMS outages?
+19. **Auditing:** record principal/keyRef/operation/outcome and lease metrics without logging raw material?
+20. **Incident response:** able to scope keys present in a dump/process and decide revoke/rotate/re-encrypt?
+21. **Independent verification:** execute negative tests, cache/expiry/revocation tests, and data-plane provider checks?
+22. **Assurance claims:** avoid claiming absolute "secure zeroization" when relying solely on Java `Arrays.fill` or GC?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** DEK chỉ được dùng trong RAM thì có hoàn toàn tránh rủi ro lưu trữ bí mật không?
+**Question 1.** Does keeping a DEK strictly in RAM completely avoid secret-storage risks?
 
-**Trả lời:** **Không.** Key bytes có thể xuất hiện trong heap, native memory, dumps, swap, snapshots hoặc bản sao do provider tạo ra. Cần memory policy và giới hạn quyền/lifetime.
+**Answer:** **No.** Key bytes can appear in heap, native memory, dumps, swap, snapshots, or provider-created copies. A memory policy and permission/lifetime limits are required.
 
-**Câu 2.** SecretKeySpec được tạo từ rawDek rồi rawDek được Arrays.fill bằng 0. SecretKeySpec có chắc đã mất key bytes?
+**Question 2.** A `SecretKeySpec` is built from `rawDek` and then `rawDek` is wiped with `Arrays.fill(0)`. Is `SecretKeySpec` guaranteed to have lost its key bytes?
 
-**Trả lời:** **Không.** SecretKeySpec tạo bản sao bytes. Việc wipe mảng gốc không xóa các bản sao trong object/provider.
+**Answer:** **No.** `SecretKeySpec` creates a copy of the bytes. Wiping the original array does not erase copies inside the object or provider.
 
-**Câu 3.** Một HSM trả key handle non-exportable cho JVM có giống KMS trả plaintext DEK không?
+**Question 3.** Is an HSM returning a non-exportable key handle to the JVM the same as KMS returning a plaintext DEK?
 
-**Trả lời:** **Không.** Handle có thể không chứa raw material; plaintext DEK là key bytes trong JVM. Cả hai vẫn cần kiểm soát quyền sử dụng.
+**Answer:** **No.** A handle need not contain raw material; a plaintext DEK places key bytes inside the JVM. Both still require usage permission controls.
 
-**Câu 4.** Tại sao không gọi SecretKey.getEncoded() chỉ để xác nhận key có đúng 32 byte?
+**Question 4.** Why avoid calling `SecretKey.getEncoded()` merely to verify a key is 32 bytes?
 
-**Trả lời:** Có thể tạo một bản sao raw key và gây exposure. Với key non-exportable, phương thức có thể không trả raw bytes; nên xác minh key type/size và provider attributes qua contract được phép.
+**Answer:** It can create another raw key copy and cause exposure. For non-exportable keys, it may not return raw bytes; verify key type/size and provider attributes via approved contracts instead.
 
-**Câu 5.** Khi KMS suspend KEK, DEK đã unwrap và cache trong JVM có tự bị vô hiệu không?
+**Question 5.** When KMS suspends a KEK, is an unwrapped DEK cached in the JVM automatically invalidated?
 
-**Trả lời:** **Không.** JVM có thể dùng DEK offline. Cần giới hạn lease/cache, quyền điều khiển workload, invalidation và điều kiện thực thi cụ thể.
+**Answer:** **No.** The JVM can continue using the DEK offline. Lease/cache limits, workload controls, invalidation, and explicit execution policies are required.
 
-**Câu 6.** Direct ByteBuffer hoặc memory locking có bảo đảm chống mọi loại memory dump hoặc RCE không?
+**Question 6.** Do direct `ByteBuffer`s or memory locking guarantee protection against all memory dumps or RCE?
 
-**Trả lời:** **Không.** Chúng có thể giảm một số đường rò tùy nền tảng, không ngăn mọi bản sao trong process/native provider hoặc kẻ tấn công điều khiển tiến trình.
+**Answer:** **No.** They may narrow certain leak paths depending on the platform, yet cannot block all copies in the process/native provider or an attacker controlling the process.
 
-**Câu 7.** AES-GCM nonce 96 bit được SecureRandom sinh có đảm bảo không bao giờ trùng trên mọi pod cùng dùng DEK không?
+**Question 7.** Does a 96-bit AES-GCM nonce generated by `SecureRandom` guarantee zero collisions across all pods sharing a DEK?
 
-**Trả lời:** **Không.** Đây là chiến lược theo xác suất. Cần phân tích collision risk, giới hạn invocation hoặc dùng cơ chế uniqueness cấu trúc phù hợp với toàn cụm.
+**Answer:** **No.** It is a probabilistic strategy. You must analyze collision risk, enforce invocation limits, or use a cluster-wide structured uniqueness mechanism.
 
-**Câu 8.** Tại sao key cache theo alias **current-key** có thể gây lỗi sau rotation?
+**Question 8.** Why can keying a cache by the **`current-key`** alias cause failures after rotation?
 
-**Trả lời:** Alias có thể đổi sang material/version mới trong khi cache còn key cũ. Cần immutable key ID/version và tenant/purpose scope.
+**Answer:** The alias may switch to new material/version while the cache still serves the old key. Use immutable key IDs/versions and tenant/purpose scoping.
 
-**Câu 9.** KMS Unwrap đã có IAM, vậy ứng dụng có cần kiểm tra quyền truy cập record trước đó không?
+**Question 9.** Since KMS Unwrap already enforces IAM, does the application still need to check record access permissions beforehand?
 
-**Trả lời:** **Có.** Một KMS principal có quyền unwrap rộng vẫn có thể bị ứng dụng lợi dụng làm confused deputy nếu tenant/record không được kiểm tra.
+**Answer:** **Yes.** A KMS principal with broad unwrap permissions can still be exploited by the application as a confused deputy if tenant/record authorization is skipped.
 
-**Câu 10.** Nếu plaintext DEK đã lộ qua heap dump, chỉ rewrap bằng KEK mới có đủ không?
+**Question 10.** If a plaintext DEK is exposed via a heap dump, is simply rewrapping it with a new KEK enough?
 
-**Trả lời:** **Không.** Đối thủ sở hữu DEK vẫn có thể giải mã ciphertext dùng DEK đó. Cần đánh giá thay DEK, re-encrypt và phạm vi dữ liệu ảnh hưởng.
+**Answer:** **No.** An adversary holding the DEK can still decrypt ciphertexts encrypted under that DEK. Evaluate replacing the DEK, re-encrypting, and assessing impacted data.
 
-**Câu 11.** Trong Java, try-with-resources và Arrays.fill có phải bằng chứng tất cả key bytes đã được xóa khỏi process không?
+**Question 11.** In Java, are `try-with-resources` and `Arrays.fill` proof that all key bytes have been removed from the process?
 
-**Trả lời:** **Không.** Đó là cleanup best effort của object/buffer do code sở hữu; không bảo đảm với JIT, GC, Cipher, SecretKeySpec hoặc native copies.
+**Answer:** **No.** They are best-effort cleanup on code-owned objects/buffers; they make no guarantees regarding JIT, GC, `Cipher`, `SecretKeySpec`, or native copies.
 
-**Câu 12.** Nếu xóa key cache khi ứng dụng tắt, có thể chắc chắn khôi phục toàn bộ ciphertext mà không cần KMS/backup không?
+**Question 12.** If key caches are cleared at shutdown, can all ciphertexts definitely be recovered without KMS/backups?
 
-**Trả lời:** **Không.** Ciphertext cần đúng material/version. Với envelope encryption, phải có wrapped DEK, KEK/KMS access và metadata/backup hợp lệ; cache RAM không phải nguồn khôi phục lâu dài.
+**Answer:** **No.** Ciphertext requires exact key material/versions. In envelope encryption, valid wrapped DEKs, KEK/KMS access, and metadata/backups are required; RAM caches are never durable recovery sources.
 
-**Điểm cốt lõi:** **In-memory key** là một giai đoạn tồn tại thực tế của key material, không phải vùng an toàn mặc định. Thiết kế tốt phải xác định **raw key hiện diện ở đâu, quyền dùng, tenant/version, lifetime, số bản sao, cache, nonce và failure mode**; giảm exposure bằng **KMS/HSM/non-exportable handle khi phù hợp**, dọn buffer best effort, bảo vệ **heap/core dump, swap, host, telemetry** và có **audit, rotation, revocation, incident response**. Trong Java, **giảm việc đưa raw key vào process và giảm thời gian tồn tại** thường quan trọng hơn việc tuyên bố một lời hứa zeroization mà JVM/provider không thể bảo đảm.
+**Core takeaway:** **In-memory keys** represent a real stage of key material existence, not a safe zone by default. Sound design defines **where raw keys reside, usage permissions, tenant/version scoping, lifetimes, copy counts, caching, nonces, and failure modes**; reduces exposure with **KMS/HSM/non-exportable handles where suitable**, cleans buffers on a best-effort basis, protects **heap/core dumps, swap, hosts, and telemetry**, and maintains **auditing, rotation, revocation, and incident response**. In Java, **avoiding bringing raw keys into the process and shortening their lifetime** is usually far more important than making zeroization promises that the JVM and providers cannot guarantee.

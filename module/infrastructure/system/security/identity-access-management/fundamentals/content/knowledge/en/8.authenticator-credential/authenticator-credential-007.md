@@ -1,168 +1,168 @@
-# One-time password
+# One-Time Password
 
-**One-time password (OTP)** là mã xác thực được thiết kế để chỉ được chấp nhận một lần trong phạm vi sử dụng đã quy định. Khác với mật khẩu dài hạn mà người dùng thường ghi nhớ, OTP có giá trị ngắn hạn hoặc gắn với một trạng thái thay đổi, chẳng hạn bộ đếm.
+A **one-time password (OTP)** is an authentication code designed to be accepted only once within a specified scope of use. Unlike long-lived passwords that users typically memorize, an OTP is short-lived or tied to a changing state, such as a counter.
 
-Một mã gồm sáu chữ số chưa tự trở thành OTP an toàn. Hệ thống còn phải kiểm tra mã cho đúng chủ thể, đúng lần xác thực, đúng điều kiện hiệu lực và bảo đảm một lần sử dụng thành công không thể được phát lại.
+A six-digit code does not automatically become a secure OTP. The system must also verify the code for the right subject, the right authentication attempt, valid timing/state conditions, and guarantee that a successful use cannot be replayed.
 
-Trong IAM, OTP thường xuất hiện ở bước xác thực bổ sung, xác nhận thay đổi nhạy cảm hoặc phục hồi tài khoản. Bài này tập trung vào cách OTP hoạt động và những điều kiện cần để ứng dụng thực sự thực thi ý nghĩa “một lần”.
+In IAM, OTPs commonly appear in additional authentication steps, sensitive change confirmations, or account recovery. This article focuses on how OTP works and the conditions required for an application to genuinely enforce "one-time" semantics.
 
-## 1. Phân biệt mã OTP với bí mật tạo mã
+## 1. Distinguishing an OTP Code from the Code-Generation Secret
 
-Một hệ thống OTP thường có ít nhất ba loại dữ liệu khác nhau:
+An OTP system typically involves at least three distinct kinds of data:
 
-| Thành phần | Ý nghĩa | Hệ quả nếu bị lộ |
+| Component | Meaning | Consequence if Compromised |
 | --- | --- | --- |
-| Bí mật dài hạn, thường gọi là seed hoặc khóa K | Dữ liệu dùng để sinh và kiểm tra một chuỗi OTP | Có thể cho phép tạo nhiều mã về sau |
-| Mã OTP đang hiển thị | Đầu ra ngắn hạn mà người dùng nhập | Có thể bị sử dụng trong thời gian hoặc trạng thái còn hợp lệ |
-| Bản ghi liên kết | Cho biết authenticator gắn với tài khoản nào và đang ở trạng thái nào | Sửa sai liên kết có thể làm mã của kẻ tấn công được chấp nhận cho tài khoản khác |
+| Long-lived secret, often called seed or key K | Data used to generate and verify a sequence of OTPs | Can allow generating many future codes |
+| Currently displayed OTP code | Short-lived output entered by the user | Can be used while still within its valid time or state |
+| Binding record | Indicates which authenticator is bound to which account and its current state | Altering the binding improperly can cause an attacker's code to be accepted for another account |
 
-Ví dụ, ứng dụng tạo mã trên điện thoại của Linh giữ một seed được đăng ký với tài khoản của Linh. Số đang hiển thị trên màn hình chỉ là một đầu ra của seed đó.
+For example, the code-generator app on Lan's phone holds a seed registered to Lan's account. The number currently displayed on screen is merely one output of that seed.
 
-Mã hết hạn không có nghĩa seed hết giá trị. Nếu ảnh QR đăng ký hoặc bản sao seed bị đánh cắp, kẻ tấn công có thể tiếp tục tạo mã mới. Thay đổi mã theo thời gian không chữa được việc bí mật gốc đã bị lộ.
+An expired code does not mean the seed has lost value. If the enrollment QR image or a copy of the seed is stolen, an attacker can continue generating new codes. Changing codes over time does not cure exposure of the underlying secret.
 
-Cũng cần phân biệt **authenticator** với **authenticator output**. Ứng dụng hoặc thiết bị cùng bí mật mà nó kiểm soát tham gia vào cơ chế xác thực; OTP người dùng nhìn thấy là đầu ra được cung cấp trong lần xác thực.
+You must also distinguish the **authenticator** from the **authenticator output**. The app or device together with the secret it controls participates in the authentication mechanism; the OTP the user sees is the output supplied during an authentication attempt.
 
-## 2. HOTP: thay đổi theo bộ đếm
+## 2. HOTP: Changing by Counter
 
-HOTP là cơ chế OTP dựa trên HMAC và một bộ đếm. Hai phía cùng biết khóa bí mật K và có trạng thái bộ đếm tương thích.
+HOTP is an OTP mechanism based on HMAC and a counter. Both sides share secret key K and maintain compatible counter states.
 
-Biểu diễn khái niệm:
+Conceptual representation:
 
 ```text
-K = khóa bí mật dùng chung
-C = bộ đếm
-d = số chữ số của mã
+K = shared secret key
+C = counter
+d = number of digits in the code
 
 hmacValue = HMAC-SHA-1(K, encodeCounter(C))
 binaryValue = dynamicTruncate(hmacValue)
-otp = decimal(binaryValue mod 10^d), đệm số 0 bên trái đủ d chữ số
+otp = decimal(binaryValue mod 10^d), left-padded with 0s to d digits
 ```
 
-Cách mã hóa bộ đếm, dynamic truncation và các yêu cầu đồng bộ được mô tả trong [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226.html). Không thay các bước đó bằng việc nối chuỗi seed với counter rồi hash tùy ý.
+Counter encoding, dynamic truncation, and synchronization requirements are specified in [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226.html). Do not replace those steps by concatenating the seed with a counter and hashing arbitrarily.
 
-Ở phía thiết bị, một sự kiện tạo mã làm tiến bộ đếm. Máy chủ chấp nhận mã ở trạng thái phù hợp rồi tiến trạng thái của mình. Nếu người dùng bấm tạo mã nhiều lần mà chưa đăng nhập, hai phía có thể bị lệch.
+On the device side, a code-generation event advances the counter. The server accepts a code at a matching state and then advances its own state. If the user taps generate multiple times without logging in, the two sides can drift out of sync.
 
-Ví dụ do bài học xây dựng:
+Lesson-constructed example:
 
 ```text
-Máy chủ đang chờ counter 120.
-Người dùng đã tạo mã ở counter 120 và 121 nhưng không gửi.
-Mã được nhập thuộc counter 122.
+Server is expecting counter 120.
+User generated codes at counters 120 and 121 without submitting them.
+Submitted code belongs to counter 122.
 
-Nếu chính sách cho phép tìm trong các counter phù hợp:
-    máy chủ tìm thấy counter 122;
-    sau khi chấp nhận, counter kế tiếp là 123.
+If policy permits searching within an allowed counter window:
+    server locates counter 122;
+    after acceptance, the next expected counter is 123.
 ```
 
-Cửa sổ tìm kiếm hỗ trợ khả năng sử dụng, nhưng càng nhiều counter được thử thì càng có nhiều mã ứng viên được chấp nhận. Cần giới hạn cửa sổ, số lần thử và quy trình đồng bộ lại.
+A look-ahead window helps usability, yet the more counters tried, the more candidate codes will be accepted. The window size, attempt limits, and resynchronization process must be bounded.
 
-Một điểm khác với TOTP: HOTP không tự hết giá trị chỉ vì đã qua 30 giây. Hiệu lực phụ thuộc trạng thái counter và các giới hạn bổ sung của ứng dụng. Không áp dụng suy luận về thời gian của TOTP cho mọi HOTP.
+One difference from TOTP: HOTP does not automatically expire just because 30 seconds have passed. Validity depends on counter state and additional application limits. Do not apply TOTP time reasoning to every HOTP implementation.
 
-## 3. TOTP: thay bộ đếm bằng bước thời gian
+## 3. TOTP: Replacing the Counter with Time Steps
 
-TOTP sử dụng giá trị thay đổi được tính từ thời gian:
+TOTP uses a changing value calculated from time:
 
 ```text
 T = floor((unixTime - T0) / X)
 TOTP(K, unixTime) = HOTP(K, T)
 ```
 
-Trong đó, X là độ dài bước thời gian và T0 là mốc bắt đầu. Hai phía phải thống nhất khóa, thuật toán, số chữ số và tham số thời gian. [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html) mô tả cơ chế này, với bước mặc định 30 giây và khả năng sử dụng các biến thể HMAC được quy định.
+Where X is the time-step duration and T0 is the starting epoch. Both sides must agree on the key, algorithm, digit count, and time parameters. [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html) describes this mechanism, with a default 30-second step and support for specified HMAC variants.
 
-Ví dụ số học, chưa phải kết quả sinh mã:
+Arithmetic example only, not actual code generation output:
 
 ```text
 T0 = 0
-X = 30 giây
+X = 30 seconds
 
 unixTime = 1710 → T = 57
 unixTime = 1739 → T = 57
 unixTime = 1740 → T = 58
 ```
 
-Với cùng khóa và cấu hình, hai thời điểm nằm trong cùng bước tạo cùng một OTP. Vì vậy, bấm nút nhiều lần trong cùng bước không tạo các bằng chứng độc lập.
+With the same key and settings, two timestamps in the same step produce the same OTP. Thus, tapping a button multiple times in the same step does not create independent proofs.
 
-Máy chủ dùng thời gian của mình để xác minh. Không cho client tự gửi thời gian rồi dùng giá trị ấy làm nguồn quyết định, vì client có thể lựa chọn thời điểm có lợi cho việc dùng lại mã.
+The server uses its own clock for verification. Do not let the client send its own timestamp and use that as the authoritative source, because a client could pick a timestamp advantageous for reusing a code.
 
-TOTP không phụ thuộc múi giờ hiển thị của điện thoại như một lịch địa phương. Nó dựa trên thời gian Unix và các tham số chung. Tuy nhiên, đồng hồ hệ thống sai vẫn có thể làm hai phía tính bước khác nhau.
+TOTP does not depend on the phone's display time zone as a local calendar. It relies on Unix time and shared parameters. However, an incorrect system clock can still cause the two sides to calculate different steps.
 
-## 4. So sánh các cơ chế thường được gọi chung là OTP
+## 4. Comparing Mechanisms Often Grouped Together as OTP
 
-| Cơ chế | Giá trị thay đổi dựa trên | Máy chủ cần quản lý | Điểm cần chú ý |
+| Mechanism | Changing Value Based On | Server Must Manage | Points to Watch |
 | --- | --- | --- | --- |
-| HOTP | Counter | Khóa, counter và trạng thái đồng bộ | Tiến counter nguyên tử sau khi chấp nhận |
-| TOTP | Bước thời gian | Khóa, cấu hình và trạng thái chống phát lại | Cửa sổ thời gian và mã đã dùng |
-| Mã ngẫu nhiên gửi qua kênh khác | Một challenge do máy chủ tạo | Challenge, verifier của mã, hạn dùng, số lần thử | Kênh nhận mã và liên kết với lần xác thực |
-| Mã phục hồi dùng một lần | Một phần tử trong tập mã đã cấp | Trạng thái mã còn dùng được | Tiêu thụ nguyên tử và bảo vệ quá trình cấp lại |
+| HOTP | Counter | Key, counter, and sync state | Atomically advance counter upon acceptance |
+| TOTP | Time step | Key, configuration, and anti-replay state | Time window and already-used codes |
+| Random code sent over another channel | Server-generated challenge | Challenge, code verifier, expiration, attempt count | Delivery channel and binding to the attempt |
+| One-time recovery codes | Element from an issued code set | Remaining usable code state | Atomic consumption and protecting re-issuance |
 
-Một mã sáu chữ số gửi bằng SMS không mặc nhiên là TOTP. Máy chủ có thể tạo mã ngẫu nhiên rồi gửi cho người dùng, thay vì hai phía cùng tính mã từ seed.
+A six-digit code sent by SMS is not inherently TOTP. The server can generate a random code and send it to the user, rather than both sides computing the code from a seed.
 
-Tương tự, mã gửi qua email có thể phục vụ xác nhận địa chỉ hoặc phục hồi, nhưng tính chất của nó còn phụ thuộc quyền kiểm soát email và luồng sử dụng. Không đánh đồng việc nhận được mã với mọi mức bảo đảm của một authenticator OTP.
+Similarly, a code sent by email can serve address confirmation or recovery, yet its properties depend on email control and usage flow. Do not equate receiving a code with all assurance properties of an OTP authenticator.
 
-Trong cách phân loại của NIST, OTP authenticator và xác thực qua kênh ngoài là các cơ chế khác nhau. Khi đánh giá yêu cầu bảo đảm, cần đối chiếu đúng cơ chế thay vì chỉ nhìn hình thức mã số trên màn hình.
+In NIST's classification, OTP authenticators and out-of-band authentication are distinct mechanisms. When evaluating assurance requirements, match against the actual mechanism rather than just the appearance of digits on a screen.
 
-## 5. Cửa sổ chấp nhận và đồng hồ lệch
+## 5. Acceptance Windows and Clock Skew
 
-Điện thoại và máy chủ có thể không đổi bước đúng cùng lúc. Để tránh người dùng vừa nhập xong mã thì bị từ chối vì chuyển bước, ứng dụng có thể chấp nhận một số bước lân cận.
+The phone and server might not switch steps at the exact same instant. To prevent rejecting a user who finishes typing just as the step rolls over, an application may accept a few adjacent steps.
 
-Ví dụ cấu hình riêng của bài học:
+Lesson-specific configuration example:
 
 ```text
-step máy chủ = 57
+server step = 57
 window = 1
 
-Các step được xét:
+Steps evaluated:
     56, 57, 58
 ```
 
-Điều này không phải yêu cầu bắt buộc phải chấp nhận cả quá khứ lẫn tương lai. Hệ thống cần chọn cửa sổ phù hợp với yêu cầu và khả năng vận hành của mình.
+This is not a mandate to accept both past and future steps. The system must pick a window appropriate to its requirements and operational capabilities.
 
-Có ba hệ quả cần hiểu:
+Three consequences must be understood:
 
-- Mã hiển thị trong 30 giây có thể được máy chủ chấp nhận trong khoảng rộng hơn do cửa sổ.
-- Cửa sổ càng rộng thì càng có nhiều mã ứng viên cho một lần đoán.
-- Một mã đã được sử dụng thành công không được chấp nhận lại chỉ vì vẫn nằm trong cửa sổ.
+- A code displayed for 30 seconds may be accepted by the server over a wider span due to the window.
+- The wider the window, the more candidate codes succeed on a single guess.
+- A code already used successfully must not be accepted again simply because it is still inside the window.
 
-Không xử lý sự cố lệch đồng hồ bằng cách mở rộng cửa sổ không giới hạn. Cần kiểm tra đồng bộ thời gian, tham số đăng ký, độ dài mã và thuật toán. Việc máy chủ trong một cụm lệch giờ khác nhau cũng có thể tạo hành vi khó dự đoán.
+Do not fix clock-skew incidents by widening the window indefinitely. Check time synchronization, enrollment parameters, code length, and algorithms. Servers inside a cluster having mismatched clocks can also produce unpredictable behavior.
 
-Nếu cho phép ghi nhận độ lệch theo credential, dữ liệu này phải có giới hạn và được cập nhật qua quá trình xác minh đáng tin. Không để một request chưa xác thực tự thay độ lệch của tài khoản.
+If per-credential clock drift tracking is permitted, that data must be bounded and updated only through trustworthy verification. Do not let an unauthenticated request alter an account's skew offset.
 
-## 6. “Hết hạn” và “đã dùng” là hai điều kiện khác nhau
+## 6. "Expired" and "Already Used" Are Two Different Conditions
 
-Giả sử mã `004219` đang có hiệu lực và được Linh sử dụng thành công lúc 10:00:05. Mã vẫn còn nằm trong bước thời gian ở 10:00:10.
+Suppose code `004219` is valid and Lan uses it successfully at 10:00:05. The code is still inside the same time step at 10:00:10.
 
-Nếu máy chủ chỉ tính TOTP hiện tại và so sánh, nó có thể chấp nhận lại cùng mã. Đó là lỗi chống phát lại. [RFC 6238, mục 5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2) yêu cầu không chấp nhận lần sử dụng tiếp theo của OTP sau lần xác minh thành công đầu tiên.
+If the server simply computes the current TOTP and compares, it could accept the same code again. That is a replay-protection bug. [RFC 6238, Section 5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2) requires rejecting subsequent uses of an OTP after the first successful verification.
 
-Một thiết kế có thể ghi lại bước đã được chấp nhận của từng credential. Ví dụ:
+One design records the accepted step per credential. For example:
 
 ```text
 credentialId = cred-totp-demo-7
 acceptedStep = 57
 ```
 
-Nếu dùng `lastAcceptedStep`, máy chủ chỉ chấp nhận bước lớn hơn giá trị đã ghi. Thiết kế này đơn giản nhưng cũng từ chối một bước cũ hơn chưa từng dùng nếu bước mới hơn đã được chấp nhận trước; cần hiểu rõ hệ quả đó khi cho phép cửa sổ.
+Using `lastAcceptedStep`, the server only accepts steps strictly greater than the recorded value. This design is simple, though it also rejects an unused earlier step if a newer step was accepted first; understand that consequence when permitting a window.
 
-Một thiết kế khác có thể theo dõi tập các bước đã dùng còn liên quan trong cửa sổ và bảo đảm duy nhất theo `credentialId + step`. Trạng thái này cần được giữ đủ lâu để một bước đã tiêu thụ không trở thành hợp lệ trở lại.
+Another design tracks the set of used steps still relevant within the window and enforces uniqueness on `credentialId + step`. That state must be retained long enough that a consumed step cannot become valid again.
 
-Đừng lưu vĩnh viễn mỗi chuỗi sáu chữ số như một giá trị cấm dùng trên toàn hệ thống. Những chuỗi số có thể lặp lại ở thời điểm khác hoặc ở credential khác. Trạng thái chống phát lại phải phản ánh cơ chế và phạm vi của credential.
+Do not permanently store every six-digit string in a system-wide blocklist. Digit sequences can legitimately recur at another time or on another credential. Anti-replay state must reflect the mechanism and credential scope.
 
-### Hai request đồng thời
+### Two Concurrent Requests
 
-Hai request có thể cùng đọc “step 57 chưa dùng”, cùng kiểm tra đúng mã và cùng được chấp nhận. Cách xử lý “đọc rồi ghi” thông thường không bảo đảm tính một lần.
+Two requests can simultaneously read "step 57 unused," both verify the right code, and both get accepted. Standard "read-then-write" handling does not guarantee single use.
 
-Việc kiểm tra trạng thái và ghi nhận tiêu thụ cần có tính nguyên tử, chẳng hạn:
+Checking state and recording consumption must be atomic, such as:
 
-- Giao dịch có khóa bản ghi phù hợp.
-- Cập nhật có điều kiện theo phiên bản hoặc step trước đó.
-- Ràng buộc duy nhất cho lần tiêu thụ tại một kho dùng chung.
+- A transaction with appropriate record locking.
+- A conditional update keyed on version or previous step.
+- A uniqueness constraint for consumption in a shared store.
 
-Trong hệ thống nhiều instance, lưu trạng thái này trong bộ nhớ riêng của từng instance sẽ không tạo được tính duy nhất toàn cụm.
+In multi-instance systems, keeping this state in each instance's local memory will not achieve cluster-wide uniqueness.
 
-## 7. Gắn OTP với đúng lần xác thực
+## 7. Binding OTP to the Right Authentication Attempt
 
-OTP không được biến thành một API “nhập user ID và mã là nâng quyền cho bất kỳ phiên nào”. Ứng dụng cần quản lý một lần xác thực hoặc challenge có ngữ cảnh rõ ràng.
+OTP must not turn into an API saying "supply a user ID and code to elevate any session." The application needs to manage an authentication attempt or challenge with clear context.
 
-Ví dụ metadata do bài học định nghĩa:
+Example metadata defined for this lesson:
 
 ```json
 {
@@ -176,21 +176,21 @@ Ví dụ metadata do bài học định nghĩa:
 }
 ```
 
-Không có seed hay mã OTP trong metadata minh họa này. `PrimaryAuthenticationSatisfied` là trạng thái máy chủ quản lý, không phải cờ do client tự khai.
+Neither the seed nor the OTP code appears in this illustrative metadata. `PrimaryAuthenticationSatisfied` is server-managed state, not a client-asserted flag.
 
-Khi nhận mã, máy chủ xác minh rằng attempt:
+When receiving a code, the server verifies that the attempt:
 
-1. Thuộc đúng luồng và chủ thể đã được xác định.
-2. Được ràng buộc với client hoặc phiên tạm theo thiết kế.
-3. Chưa hết hạn và chưa hoàn tất.
-4. Đang yêu cầu đúng mục đích và credential.
-5. Còn ngân sách thử theo chính sách.
+1. Belongs to the right flow and identified subject.
+2. Is bound to the client or temporary session as designed.
+3. Has not expired and has not already completed.
+4. Requests the right purpose and credential.
+5. Still has remaining attempt budget under policy.
 
-TOTP thông thường không ký trực tiếp nội dung giao dịch. Dù máy chủ gắn một attempt với “duyệt hóa đơn”, mã TOTP bản thân nó không chứng minh người dùng đã nhìn thấy đúng số tiền và người nhận. Yêu cầu xác nhận giao dịch cụ thể cần cơ chế ràng buộc nội dung phù hợp.
+Ordinary TOTP does not directly sign transaction contents. Even if the server ties an attempt to "approve invoice," the TOTP code itself does not prove the user saw the exact amount and recipient. Specific transaction confirmation requires an appropriate content-binding mechanism.
 
-### Mã giả xác minh
+### Verification Pseudocode
 
-Đây là mã giả về điều phối trạng thái; phần OTP phải sử dụng triển khai thuật toán phù hợp:
+This is pseudocode for state orchestration; the OTP portion must use a proper algorithm implementation:
 
 ```text
 verifyTotp(attemptId, submittedCode, temporaryClientContext):
@@ -233,150 +233,150 @@ verifyTotp(attemptId, submittedCode, temporaryClientContext):
     return authenticationResult
 ```
 
-Đoạn này chọn phương án `lastAcceptedStep`. `LastAcceptedStep` có giá trị ban đầu được định nghĩa rõ khi đăng ký; không lấy từ request.
+This snippet chooses the `lastAcceptedStep` approach. `LastAcceptedStep` has a clearly defined initial value upon registration; it is never taken from the request.
 
-Ngân sách thử được ghi trước phần giao dịch quyết định kết quả để các lần kiểm tra thất bại vẫn bị tính. Nếu triển khai bằng giao dịch khác, việc rollback khi mã sai không được vô tình khôi phục số lần thử.
+Attempt budget is recorded before the outcome transaction so failed checks still count. If implemented in another transaction, rolling back on a wrong code must not inadvertently restore the attempt count.
 
-Phần tạo kết quả và đánh dấu hoàn tất cũng cần được điều phối nhất quán. Nếu một request gửi lại do mất phản hồi mạng, có thể xử lý tính lặp của cùng attempt theo contract riêng; không giải quyết bằng cách chấp nhận mã lần nữa để tạo một phiên mới.
+Creating the result and marking completion must also be coordinated consistently. If a request is retried due to lost network responses, idempotency for the same attempt can be handled via a dedicated contract; do not solve it by accepting the code a second time to create a new session.
 
-## 8. Mã ngắn cần giới hạn số lần thử
+## 8. Short Codes Require Attempt Limits
 
-Sáu chữ số tạo khoảng một triệu khả năng, không phải không gian đủ lớn để bỏ qua chống đoán trực tuyến.
+Six digits provide roughly one million possibilities—not a large enough space to skip online guessing protection.
 
-Minh họa toán học đơn giản, coi các mã phân bố gần đều:
+Simple mathematical illustration, assuming nearly uniform code distribution:
 
 ```text
-d = 6 chữ số
-n = số mã ứng viên có thể được chấp nhận trong một lần thử
+d = 6 digits
+n = number of candidate codes accepted on a single attempt
 
-Xác suất đoán đúng một lần xấp xỉ:
+Approximate single-guess probability:
     n / 10^d
 
-Với cửa sổ có 3 step ứng viên:
-    xấp xỉ 3 / 1.000.000
+With a window of 3 candidate steps:
+    approximately 3 / 1,000,000
 ```
 
-Đây là mô hình gần đúng để hiểu tác động của độ dài và cửa sổ, không phải bảo đảm an toàn của một triển khai. Số lần thử, nhiều tài khoản, cửa sổ thay đổi và các luồng phụ đều ảnh hưởng kết quả.
+This is an approximate model for understanding length and window impact, not a security guarantee for an implementation. Attempt counts, multiple accounts, changing windows, and side flows all affect the outcome.
 
-Giới hạn cần xét tài khoản, credential, attempt và các nguồn tấn công liên quan. Chỉ giới hạn theo IP dễ bị vượt qua bởi nhiều nguồn. Chỉ giới hạn theo attempt dễ bị vượt qua nếu kẻ tấn công tạo attempt mới không hạn chế.
+Limits must consider the account, credential, attempt, and relevant attack sources. Limiting solely by IP is easily bypassed across multiple sources. Limiting solely by attempt is easily bypassed if an attacker can create unlimited new attempts.
 
-Các giá trị như “tối đa 5 lần thử” trong một thiết kế là tham số chính sách cần được chọn và kiểm chứng, không phải quy tắc chung của mọi hệ thống.
+Values like "maximum 5 attempts" in a design are policy parameters to choose and validate, not universal rules for every system.
 
-Cần cân bằng với nguy cơ gây từ chối dịch vụ: khóa vĩnh viễn một tài khoản chỉ bằng cách gửi nhiều mã sai có thể cho phép người ngoài làm người dùng hợp lệ mất quyền truy cập. Có thể kết hợp khoảng chờ, hạn mức nhiều tầng và bước xác minh phục hồi phù hợp.
+Balance this against denial-of-service risk: permanently locking an account simply by sending wrong codes lets outsiders lock out legitimate users. Combine backoff delays, tiered quotas, and appropriate recovery verification steps.
 
-Với mã do máy chủ gửi qua kênh ngoài, việc bấm “gửi lại” cũng cần giới hạn. Thiết kế phải quy định mã cũ có bị vô hiệu hóa hay không và không tự làm mới toàn bộ ngân sách tấn công sau mỗi lần gửi.
+For codes sent by the server over external channels, clicking "resend" must also be rate-limited. The design must define whether the old code is invalidated and must not reset the entire attack budget on every resend.
 
-## 9. Đăng ký, lưu trữ và thay thế seed
+## 9. Enrolling, Storing, and Rotating Seeds
 
-### 9.1. Đăng ký đúng tài khoản
+### 9.1. Enrolling to the Right Account
 
-Seed phải được tạo bằng nguồn ngẫu nhiên mật mã phù hợp, không suy ra từ email, số điện thoại, user ID hoặc thời gian tạo tài khoản.
+Seeds must be generated with an appropriate cryptographic random source, never derived from email, phone number, user ID, or account creation time.
 
-Một quy trình đăng ký minh họa:
+Illustrative enrollment flow:
 
-1. Xác minh quyền thêm authenticator cho tài khoản hiện tại.
-2. Tạo seed riêng và bản ghi ở trạng thái chờ.
-3. Truyền thông tin đăng ký qua kênh được bảo vệ.
-4. Yêu cầu chứng minh đã thiết lập được bộ tạo mã.
-5. Kích hoạt credential sau khi kiểm tra thành công.
-6. Ghi sự kiện và thông báo theo chính sách.
+1. Verify authority to add an authenticator to the current account.
+2. Create a unique seed and a record in pending state.
+3. Transmit enrollment information over a protected channel.
+4. Require proving that the code generator has been configured.
+5. Activate the credential after successful verification.
+6. Log the event and notify according to policy.
 
-Không đánh dấu “MFA đã bật” ngay khi hiển thị QR. Người dùng có thể chưa quét được, quét nhầm ứng dụng hoặc bỏ dở quy trình.
+Do not mark "MFA enabled" as soon as the QR code is shown. The user might fail to scan it, scan it into the wrong app, or abandon the flow.
 
-Nếu mã xác nhận đăng ký đã được dùng để hoàn tất một quyết định xác thực, trạng thái chống dùng lại cần được thiết kế nhất quán; không vô tình chấp nhận lại mã đó ở một luồng khác có cùng phạm vi.
+If the enrollment confirmation code is also used to satisfy an authentication decision, anti-replay state must be designed consistently; do not accidentally accept that same code again in another flow with the same scope.
 
-### 9.2. Bảo vệ seed khác với bảo vệ mật khẩu
+### 9.2. Protecting Seeds Differs from Protecting Passwords
 
-Máy chủ HOTP/TOTP dùng chung bí mật cần sử dụng khóa để tính giá trị kiểm tra. Chỉ lưu hash một chiều của seed rồi bỏ seed sẽ không đáp ứng cách xác minh đó.
+A shared-secret HOTP/TOTP server needs the key to compute verification values. Storing only a one-way hash of the seed and discarding the seed will break that verification model.
 
-Seed thường cần được mã hóa hoặc quản lý bằng hệ thống bảo vệ bí mật, với quyền giải mã hay sử dụng giới hạn. Khóa bảo vệ seed phải được quản lý riêng.
+Seeds typically need encryption or management via a secrets-protection system with restricted decryption or usage permissions. Keys protecting seeds must be managed separately.
 
-Ngược lại, với mã ngẫu nhiên ngắn hạn do máy chủ phát hành, có thể lưu dữ liệu xác minh thay cho mã gốc. Nhưng hash thông thường của sáu chữ số vẫn có không gian đoán nhỏ nếu dữ liệu bị lộ; cần lựa chọn cơ chế bảo vệ phù hợp, kể cả khóa bảo vệ riêng khi thiết kế sử dụng nó.
+Conversely, for short-lived random codes issued by the server, verification data can be stored instead of the raw code. However, a plain hash of six digits still has a small guessing space if leaked; select an appropriate protection mechanism, including a dedicated protection key when the design uses one.
 
-Phân biệt seed và mã ngắn hạn, cùng yêu cầu hạn dùng, giới hạn thử và không ghi mã vào log, được thảo luận trong [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+The distinction between seeds and short-lived codes, along with expiration, attempt limits, and keeping codes out of logs, is discussed in the [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
 
-### 9.3. Mất thiết bị và phục hồi
+### 9.3. Device Loss and Recovery
 
-Đổi hoặc xóa seed không giống đổi số đang hiển thị. Nếu seed bị lộ, cần thu hồi credential cũ và đăng ký seed mới qua một quy trình được phép.
+Rotating or deleting a seed is not the same as changing the currently displayed number. If a seed is exposed, revoke the old credential and enroll a new seed through an authorized process.
 
-Không cho người gọi bỏ MFA chỉ vì khai “đã mất điện thoại”. Mã phục hồi, authenticator dự phòng hoặc quy trình hỗ trợ đều phải có cơ chế xác minh và kiểm toán riêng.
+Do not let callers disable MFA merely by claiming "I lost my phone." Recovery codes, backup authenticators, or support procedures must each have dedicated verification and auditing.
 
-Một mã phục hồi dùng một lần cần được tiêu thụ nguyên tử giống nguyên tắc đối với OTP. Nó có thể có thiết kế và độ dài khác mã sáu chữ số hiển thị trên ứng dụng.
+A one-time recovery code must be consumed atomically on the same principle as an OTP. It can have a different design and length from the six-digit code displayed in an app.
 
-Khi thu hồi OTP authenticator, cần xem xét các phiên hoặc token đã được cấp trước đó. Thu hồi seed không tự làm mọi phiên đang tồn tại biến mất.
+When revoking an OTP authenticator, review previously issued sessions or tokens. Revoking a seed does not automatically make existing sessions vanish.
 
-## 10. OTP, MFA và khả năng chống phishing
+## 10. OTP, MFA, and Phishing Resistance
 
-Một ứng dụng tạo TOTP thông thường thể hiện quyền kiểm soát bí mật trên thiết bị hoặc môi trường lưu trữ. Khi kết hợp đúng với mật khẩu, hệ thống có thể sử dụng hai loại yếu tố.
+A typical TOTP-generating app demonstrates control of a secret on the device or storage environment. When properly combined with a password, the system can employ two factor categories.
 
-Tuy nhiên, hai mã OTP liên tiếp từ cùng một seed không tạo thành MFA. Hai bản sao ứng dụng chứa cùng seed cũng không tự là hai yếu tố độc lập.
+However, two consecutive OTP codes from the same seed do not form MFA. Two copies of an app holding the same seed are likewise not two independent factors.
 
-OTP nhập thủ công có thể bị chuyển tiếp theo thời gian thực. Một trang giả yêu cầu Linh nhập mật khẩu và OTP, sau đó chuyển ngay các dữ liệu đó sang dịch vụ thật trước khi mã bị dùng hoặc hết hạn.
+Manually entered OTPs can be relayed in real time. A fake page asks Lan for her password and OTP, then immediately forwards them to the real service before the code is consumed or expires.
 
 ```text
-Linh → trang giả: mật khẩu + OTP hiện tại
-Trang giả → dịch vụ thật: dữ liệu vừa thu được
-Dịch vụ thật → kẻ tấn công: kết quả đăng nhập nếu kiểm tra thành công
+Lan → fake site: password + current OTP
+Fake site → real service: captured data
+Real service → attacker: login result if verification succeeds
 ```
 
-Chống phát lại ngăn mã đã tiêu thụ được dùng lần nữa, nhưng không bảo đảm người sử dụng đầu tiên là bên hợp lệ. Kẻ tấn công có thể sử dụng mã trước người dùng.
+Replay protection prevents an already-consumed code from being reused, but it does not guarantee the first party to use it is legitimate. An attacker can use the code ahead of the user.
 
-[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) xác định xác thực OTP không có tính chống phishing. Với yêu cầu chống phishing, cần lựa chọn phương thức có cơ chế ràng buộc phù hợp với bên xác minh, chẳng hạn triển khai xác thực khóa công khai đáp ứng các điều kiện liên quan.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) classifies OTP authentication as not phishing-resistant. When phishing resistance is required, choose a method with appropriate verifier binding, such as a public-key authentication implementation meeting the relevant criteria.
 
-TOTP offline cũng không đồng nghĩa mọi bản sao seed đều nằm trong một thiết bị duy nhất. Khả năng sao lưu, xuất hoặc đồng bộ phụ thuộc ứng dụng. Cần đưa điều đó vào đánh giá rủi ro, thay vì mặc định “có điện thoại” luôn chứng minh một yếu tố không thể sao chép.
+Offline TOTP also does not mean every copy of the seed sits on a single device. Backup, export, or sync capabilities depend on the app. Include that in risk assessments instead of assuming "has a phone" always proves an uncopyable factor.
 
-## 11. Những chi tiết triển khai dễ bị bỏ sót
+## 11. Implementation Details Easily Missed
 
-### Giữ số 0 ở đầu
+### Preserving Leading Zeros
 
-Mã `004219` là chuỗi sáu chữ số. Chuyển thành số nguyên `4219` rồi so sánh tùy ý có thể tạo khác biệt giữa các tầng xử lý.
+Code `004219` is a six-digit string. Converting it to integer `4219` and comparing arbitrarily can introduce discrepancies across processing layers.
 
-Nên kiểm tra đúng định dạng cấu hình và giữ mã dưới dạng chuỗi phù hợp. Nếu giao diện cho phép khoảng trắng để dễ đọc, quy tắc chuẩn hóa phải được định nghĩa rõ trước khi gửi hoặc xác minh.
+Validate against the configured format and keep the code as an appropriate string. If the UI permits spaces for readability, normalization rules must be clearly defined before submission or verification.
 
-### Không tự bịa thuật toán OTP
+### Do Not Invent Your Own OTP Algorithm
 
-Dùng `hash(userId + currentMinute)`, lấy sáu ký tự cuối hoặc dùng bộ sinh ngẫu nhiên không phù hợp sẽ không tạo ra HOTP/TOTP đúng. Thư viện còn phải xử lý đúng cấu hình, độ dài, biểu diễn counter và trường hợp biên.
+Using `hash(userId + currentMinute)`, taking the last six characters, or using an unsuitable random generator will not produce proper HOTP/TOTP. Libraries must also handle configurations, lengths, counter encodings, and edge cases correctly.
 
-### Không tin cờ MFA do client gửi
+### Do Not Trust Client-Sent MFA Flags
 
-`mfaVerified=true`, `mfaAt` hoặc `credentialId` trong request body không phải bằng chứng đã xác thực. Kết quả MFA phải do máy chủ thiết lập và ràng buộc với đúng ngữ cảnh.
+`mfaVerified=true`, `mfaAt`, or `credentialId` in a request body are not proof of authentication. MFA results must be established by the server and bound to the right context.
 
-### Không ghi seed và mã vào log
+### Do Not Log Seeds or Codes
 
-Cần kiểm tra cả request logging, trace, công cụ phân tích lỗi, analytics và ảnh chụp màn hình hỗ trợ. Log một mã còn hiệu lực có thể làm lộ dữ liệu đủ cho tấn công tức thời; log seed tạo rủi ro dài hạn.
+Inspect request logging, traces, error trackers, analytics, and support screenshots. Logging a still-valid code can expose data enough for an immediate attack; logging a seed creates long-term risk.
 
-Audit có thể ghi credential ID, attempt ID, thời điểm, kết quả và loại lỗi nội bộ phù hợp. Không cần ghi giá trị mã để đếm lỗi xác thực.
+Audit logs can record credential ID, attempt ID, timestamp, outcome, and appropriate internal error categories. There is no need to log the code value to count authentication failures.
 
-### Không nhầm TTL của kho dữ liệu với kiểm tra hiệu lực
+### Do Not Confuse Data Store TTL with Validity Checks
 
-Một challenge có thể vẫn tồn tại trong kho dù đã qua thời điểm hết hạn vì cơ chế dọn dữ liệu chưa chạy. Verifier cần kiểm tra `expiresAt` và trạng thái, không chỉ kiểm tra bản ghi còn tồn tại.
+A challenge may remain in storage past its expiration time because cleanup has not run yet. The verifier must check `expiresAt` and state, not merely that the record still exists.
 
-### Không mở rộng quyền quá mức sau OTP
+### Do Not Over-Grant Privileges After OTP
 
-Sau khi hoàn tất OTP cho một lần đăng nhập hoặc một thao tác nhạy cảm, ứng dụng phải ghi nhận đúng mục đích và độ mới của xác thực. Không biến kết quả ấy thành quyền quản trị toàn hệ thống hay quyền truy cập mọi tenant.
+After completing OTP for a login or sensitive operation, the application must record the exact purpose and authentication freshness. Do not turn that result into system-wide admin privileges or access across all tenants.
 
-## 12. Ví dụ vận hành và các tình huống cần chứng minh
+## 12. Operational Example and Scenarios to Verify
 
-Giả sử ứng dụng dùng mật khẩu và TOTP để đăng nhập. Cấu hình minh họa là mã sáu chữ số, bước 30 giây và cửa sổ chấp nhận có giới hạn. Các mã xuất hiện dưới đây chỉ là ví dụ, không được sinh từ một seed thực tế trong bài.
+Suppose an application uses password and TOTP for login. The illustrative configuration uses six-digit codes, a 30-second step, and a bounded acceptance window. Codes shown below are examples only, not generated from an actual seed in this lesson.
 
-| Tình huống | Hành vi cần có |
+| Scenario | Required Behavior |
 | --- | --- |
-| Mã đúng, đúng tài khoản, attempt còn hiệu lực | Hoàn tất đúng attempt và tiêu thụ step |
-| Mã đúng nhưng tài khoản đã bị khóa | Từ chối |
-| Mã đúng của credential khác | Không được dùng cho tài khoản hoặc credential đang yêu cầu |
-| Mã đã dùng nhưng vẫn còn trong cửa sổ | Từ chối phát lại |
-| Hai request dùng cùng mã đồng thời | Tối đa một lần hoàn tất xác thực mới |
-| Mã ở bước ngoài cửa sổ | Từ chối, không tự tăng cửa sổ |
-| Mã có số 0 đầu | Được xử lý đúng nếu còn lại đều hợp lệ |
-| Mã thiếu chữ số hoặc có ký tự không được chấp nhận | Từ chối theo contract định dạng |
-| Tạo nhiều attempt mới để đoán mã | Vẫn chịu ngân sách thử ở cấp chủ thể hoặc credential |
-| Seed ở trạng thái chờ hoặc đã thu hồi | Không được dùng như credential đang hoạt động |
-| Kho seed hoặc trạng thái chống phát lại không truy cập được | Không mặc định cho qua MFA |
-| Phản hồi thành công bị mất trên mạng | Xử lý gửi lại theo trạng thái attempt, không chấp nhận OTP lần hai để tạo thêm kết quả |
-| Đồng hồ một instance lệch lớn | Phát hiện và xử lý vận hành, không chấp nhận tùy ý |
-| Người dùng khai mất điện thoại | Đi qua quy trình phục hồi, không bỏ MFA trực tiếp |
-| OTP được hoàn tất cho tenant Alpha | Không tự cấp quyền quản trị tại tenant Beta |
+| Valid code, right account, attempt active | Complete the exact attempt and consume the step |
+| Valid code but account locked | Reject |
+| Valid code from another credential | Must not work for the requested account or credential |
+| Already-used code still within the window | Reject replay |
+| Two concurrent requests with the same code | At most one new authentication completion |
+| Code from a step outside the window | Reject; do not widen the window automatically |
+| Code with leading zeros | Handled properly if otherwise valid |
+| Code missing digits or containing invalid characters | Reject per format contract |
+| Creating many new attempts to guess codes | Still subject to subject- or credential-level attempt budget |
+| Seed in pending or revoked state | Must not be used as an active credential |
+| Seed store or anti-replay state unreachable | Do not fail open past MFA |
+| Success response lost on network | Handle retry via attempt state; do not accept the OTP twice to create another result |
+| One instance's clock drifts significantly | Detect and handle operationally; do not accept arbitrarily |
+| User claims lost phone | Go through recovery workflow; do not drop MFA directly |
+| OTP completed for tenant Alpha | Does not grant admin rights in tenant Beta |
 
-Kiểm thử thuật toán bằng các test vector chính thức là một phần của việc xác nhận thư viện và cấu hình. Kiểm thử ứng dụng còn cần các ca về trạng thái, request đồng thời, giới hạn thử, liên kết attempt và phục hồi.
+Testing the algorithm with official test vectors is part of validating the library and configuration. Application testing also requires cases for state, concurrent requests, attempt limits, attempt binding, and recovery.
 
-OTP có thể giảm rủi ro chỉ dựa vào mật khẩu, nhưng hiệu quả phụ thuộc cả vòng đời seed, tính một lần tại verifier và đường xử lý sau xác thực. Khi thiết kế IAM, cần xem OTP như một cơ chế có trạng thái và ngữ cảnh, không chỉ là phép so sánh hai chuỗi số.
+OTP can reduce password-only risk, yet effectiveness depends on seed lifecycle, single-use enforcement at the verifier, and post-authentication handling. When designing IAM, treat OTP as a stateful, context-bound mechanism, not just comparing two digit strings.

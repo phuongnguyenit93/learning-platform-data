@@ -1,360 +1,360 @@
-# Credential activation
+# Credential Activation
 
-## 1. Credential activation là gì?
+## 1. What Is Credential Activation?
 
-**Credential activation** là quy trình chuyển một credential từ trạng thái được tạo hoặc cấp phát nhưng chưa được phép dùng sang trạng thái hoạt động để xác thực một principal. Activation xác nhận rằng credential đã được thiết lập đúng với tài khoản dự kiến, người dùng hoặc thiết bị có quyền kiểm soát authenticator và các điều kiện bảo mật bắt buộc đã hoàn tất.
+**Credential activation** is the process of transitioning a credential from a created or issued state—where it is not yet permitted for use—into an active state for authenticating a principal. Activation confirms that the credential has been configured for the intended account, that the user or device controls the authenticator, and that all mandatory security preconditions have been met.
 
-Credential có thể là password, passkey, security key, authenticator TOTP, thiết bị push, client certificate hoặc khóa của workload. Cách activation khác nhau theo loại credential, nhưng đều cần trả lời ba câu hỏi: credential được gắn với principal nào, ai có thể hoàn tất activation và hệ thống dựa vào bằng chứng nào để tin credential đó.
+A credential can be a password, passkey, security key, TOTP authenticator, push device, client certificate, or workload key. Activation mechanisms vary by credential type, but each must answer three questions: which principal is the credential bound to, who is allowed to complete activation, and what evidence does the system rely on to trust that credential.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, credential activation là bước nối identity proofing, account lifecycle, authentication factor, passkey, certificate, session và recovery. Tạo một bản ghi credential trong database chưa có nghĩa credential đã an toàn để sử dụng. Nếu activation link bị đánh cắp, người khác có thể đăng ký authenticator của họ vào tài khoản nạn nhân và chiếm quyền kiểm soát tài khoản ngay từ đầu.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, credential activation bridges identity proofing, account lifecycle, authentication factors, passkeys, certificates, sessions, and recovery. Creating a credential record in the database does not mean the credential is safe to use. If an activation link is stolen, someone else could register their own authenticator onto the victim's account and seize control of the account from the very start.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt credential issuance, enrollment, activation và authentication.
-- Thiết kế activation ceremony gắn credential với đúng principal.
-- Bảo vệ activation token, challenge, QR code và kênh phân phối.
-- Áp dụng activation phù hợp cho password, passkey, MFA, certificate và thiết bị.
-- Xác minh proof of possession và các điều kiện enrollment.
-- Quản lý trạng thái pending, active, suspended, revoked và expired.
-- Xử lý activation thất bại, retry, recovery và thông báo bảo mật.
-- Kiểm thử replay, account binding, phishing, race condition và credential takeover.
+- Distinguish credential issuance, enrollment, activation, and authentication.
+- Design an activation ceremony that binds a credential to the right principal.
+- Protect activation tokens, challenges, QR codes, and delivery channels.
+- Apply appropriate activation flows for passwords, passkeys, MFA, certificates, and devices.
+- Verify proof of possession and enrollment preconditions.
+- Manage pending, active, suspended, revoked, and expired states.
+- Handle failed activations, retries, recovery, and security notifications.
+- Test for replay, account binding flaws, phishing, race conditions, and credential takeover.
 
-## 2. Credential lifecycle và vị trí của activation
+## 2. The Credential Lifecycle and Where Activation Fits
 
-Credential lifecycle quản lý credential từ lúc được tạo tới khi hết hạn hoặc bị thu hồi. Activation là một giai đoạn trong vòng đời đó.
+The credential lifecycle manages a credential from creation until expiration or revocation. Activation is one phase within that lifecycle.
 
-| Giai đoạn | Ý nghĩa | Ví dụ |
+| Phase | Meaning | Example |
 | --- | --- | --- |
-| **Provisioning / issuance** | Tạo hoặc phân phối credential hay thông tin để đăng ký credential | Tạo invitation, phát hành certificate request hoặc tạo enrollment record |
-| **Enrollment** | Thu thập public key, verifier hoặc thông tin authenticator cần quản lý | Đăng ký passkey, TOTP seed hoặc public certificate |
-| **Activation** | Xác minh binding và điều kiện cần thiết rồi cho phép credential được sử dụng | Xác nhận passkey vừa đăng ký, kích hoạt token phần cứng |
-| **Authentication** | Dùng credential active để chứng minh quyền kiểm soát | Ký WebAuthn assertion, nhập password hoặc tạo TOTP |
-| **Rotation / replacement** | Thay credential cũ bằng credential mới | Đổi certificate hoặc thêm passkey mới |
-| **Suspension** | Tạm ngừng credential khi có nghi ngờ hoặc yêu cầu quản trị | Tạm khóa security key bị thất lạc |
-| **Revocation / deletion** | Thu hồi quyền sử dụng credential | Xóa passkey, thu hồi certificate |
-| **Expiration** | Credential hết hạn theo policy | Certificate hết hạn, activation code hết TTL |
+| **Provisioning / issuance** | Creating or distributing a credential or the information needed to enroll one | Generating an invitation, issuing a certificate request, or creating an enrollment record |
+| **Enrollment** | Collecting the public key, verifier, or authenticator details to manage | Registering a passkey, TOTP seed, or public certificate |
+| **Activation** | Verifying binding and prerequisites, then enabling the credential for use | Confirming a newly registered passkey, activating a hardware token |
+| **Authentication** | Using an active credential to prove control | Signing a WebAuthn assertion, entering a password, or generating a TOTP code |
+| **Rotation / replacement** | Replacing an old credential with a new one | Replacing a certificate or adding a new passkey |
+| **Suspension** | Temporarily halting a credential upon suspicion or administrative request | Temporarily locking a misplaced security key |
+| **Revocation / deletion** | Revoking permission to use the credential | Removing a passkey, revoking a certificate |
+| **Expiration** | Credential expires according to policy | Certificate expiration, activation code TTL expiration |
 
-Các hệ thống có thể gộp enrollment và activation trong một giao dịch. Dù triển khai gộp, cần giữ rõ các điều kiện logic: dữ liệu credential đã được nhận, binding đã được xác minh và trạng thái active chỉ được ghi khi toàn bộ bước bắt buộc thành công.
+Systems may combine enrollment and activation into a single transaction. Even when combined, keep the logical conditions distinct: credential material has been received, binding has been verified, and the active state is persisted only when all mandatory steps succeed.
 
-### 2.1. Issuance không phải activation
+### 2.1. Issuance Is Not Activation
 
-Ví dụ, hệ thống tạo một invitation token cho nhân viên mới. Token đó chỉ cho phép bắt đầu quy trình enrollment trong một thời hạn. Nó chưa phải password, passkey hoặc credential đăng nhập chính thức. Tương tự, một certificate request được tạo chưa có nghĩa certificate đã được cấp, tin cậy và cài đặt trên đúng thiết bị.
+For example, a system generates an invitation token for a new hire. That token only permits starting the enrollment flow within a time window. It is not yet a password, passkey, or official login credential. Similarly, generating a certificate request does not mean the certificate has been issued, trusted, and installed on the intended device.
 
-Không cấp quyền truy cập chỉ vì credential record đã được tạo. Backend phải kiểm tra trạng thái active và policy của credential khi xác thực.
+Do not grant access merely because a credential record exists. The backend must enforce the credential's active state and policy during authentication.
 
-### 2.2. Activation không phải authentication thường xuyên
+### 2.2. Activation Is Not Ongoing Authentication
 
-Activation là thiết lập hoặc mở khóa một credential cho việc sử dụng về sau. Authentication là sử dụng credential active trong một lần đăng nhập hoặc giao dịch. Người dùng có thể hoàn tất activation passkey hôm nay rồi dùng passkey đó nhiều lần sau này.
+Activation sets up or unlocks a credential for future use. Authentication uses an active credential during a login or transaction. A user can complete passkey activation today and use that passkey many times afterward.
 
-Một lần activation thành công không tự chứng minh mọi lần đăng nhập sau này là hợp lệ. Mỗi authentication vẫn cần challenge, signature/verifier check, session policy và authorization.
+One successful activation does not automatically prove all subsequent logins are valid. Every authentication still requires a challenge, signature/verifier verification, session policy, and authorization.
 
-## 3. Trust binding: gắn credential với đúng principal
+## 3. Trust Binding: Tying a Credential to the Right Principal
 
-Rủi ro cốt lõi của activation là credential hợp lệ nhưng được gắn vào sai tài khoản. Một attacker có thể chiếm activation link của người khác, thay đổi recipient, hoặc lợi dụng lỗi race condition để đăng ký authenticator vào principal không thuộc quyền kiểm soát của họ.
+The core risk of activation is binding a valid credential to the wrong account. An attacker could hijack another person's activation link, alter the recipient, or exploit a race condition to register an authenticator onto a principal they do not control.
 
-Một activation flow phải ràng buộc:
+An activation flow must bind:
 
-- **Principal:** subject/account đã được xác định từ nguồn tin cậy.
-- **Credential type:** loại authenticator được phép đăng ký.
-- **Enrollment transaction:** mã giao dịch duy nhất và trạng thái server-side.
-- **Initiator:** người hoặc hệ thống yêu cầu activation.
-- **Proof of control:** bằng chứng người thực hiện kiểm soát authenticator hoặc kênh được phê duyệt.
-- **Policy:** yêu cầu identity proofing, reauthentication, MFA hoặc approval.
-- **Expiry:** thời hạn hoàn tất.
-- **Context:** tenant, issuer, relying party, device hoặc môi trường phù hợp.
+- **Principal:** the subject/account resolved from a trusted source.
+- **Credential type:** the allowed authenticator type for registration.
+- **Enrollment transaction:** a unique transaction ID and server-side state.
+- **Initiator:** the person or system requesting activation.
+- **Proof of control:** evidence that the actor controls the authenticator or approved channel.
+- **Policy:** requirements for identity proofing, reauthentication, MFA, or approval.
+- **Expiry:** completion deadline.
+- **Context:** the appropriate tenant, issuer, relying party, device, or environment.
 
-Không nhận subject ID, email, tenant ID hoặc credential owner do browser tự gửi rồi tin chúng. Server phải lấy principal từ invitation transaction đã được tạo và phê duyệt trước đó.
+Do not accept and trust a subject ID, email, tenant ID, or credential owner submitted by the browser. The server must retrieve the principal from the previously created and approved invitation transaction.
 
 ~~~mermaid
 flowchart TD
-    A[Request tạo credential] --> B[Resolve principal từ nguồn tin cậy]
-    B --> C[Tạo enrollment transaction]
-    C --> D[Phân phối challenge / activation token]
-    D --> E[Người dùng chứng minh quyền kiểm soát]
-    E --> F[Validate authenticator và binding]
-    F --> G{Policy và proof đạt?}
-    G -- Không --> H[Giữ pending hoặc hủy transaction]
-    G -- Có --> I[Consume challenge atomically]
-    I --> J[Đặt credential active]
-    J --> K[Audit và notification]
+    A[Request to create credential] --> B[Resolve principal from trusted source]
+    B --> C[Create enrollment transaction]
+    C --> D[Distribute challenge / activation token]
+    D --> E[User proves control]
+    E --> F[Validate authenticator and binding]
+    F --> G{Policy and proof satisfied?}
+    G -- No --> H[Keep pending or cancel transaction]
+    G -- Yes --> I[Consume challenge atomically]
+    I --> J[Mark credential active]
+    J --> K[Audit and notification]
 ~~~
 
-### 3.1. Binding với tài khoản và tenant
+### 3.1. Account and Tenant Binding
 
-Trong hệ thống đa tenant, credential cần được gắn với đúng principal trong đúng tenant. Cùng một email có thể xuất hiện ở nhiều tổ chức; không dùng email làm căn cứ duy nhất để chọn account.
+In multi-tenant systems, credentials must be bound to the right principal within the right tenant. The same email address may appear across multiple organizations; do not use email as the sole identifier to select an account.
 
-Với federated identity, mapping cần dựa trên issuer và subject theo hợp đồng. Với account nội bộ, dùng internal subject ID ổn định. Nếu một credential được chia sẻ giữa nhiều tài khoản hoặc nhiều người, phải có mô hình ownership và policy riêng; không tạo binding ngầm dựa trên thiết bị đang đăng nhập.
+For federated identities, mapping must rely on issuer and subject per contract. For internal accounts, use a stable internal subject ID. If a credential is shared across multiple accounts or users, establish an explicit ownership model and policy; do not create implicit bindings based on the currently logged-in device.
 
-### 3.2. Reauthentication trước khi thêm credential
+### 3.2. Reauthentication Before Adding a Credential
 
-Thêm password reset method, passkey hoặc MFA mới có thể làm thay đổi cách lấy lại tài khoản. Vì vậy, người đang đăng nhập cần chứng minh quyền kiểm soát account hiện tại trước khi đăng ký credential bổ sung.
+Adding a password reset method, passkey, or new MFA factor can change how an account is recovered. Therefore, an already signed-in user must prove control over the current account before enrolling an additional credential.
 
-Với hành động rủi ro cao, policy có thể yêu cầu:
-- Reauthentication bằng credential hiện có.
-- Step-up bằng MFA hoặc phương thức chống phishing.
-- Xác minh qua kênh độc lập đã được đăng ký trước.
-- Approval của administrator hoặc sponsor.
-- Notification tới các kênh hiện có sau khi activation.
+For high-risk actions, policy may require:
+- Reauthentication with an existing credential.
+- Step-up with MFA or a phishing-resistant method.
+- Verification via an independent, previously registered channel.
+- Administrator or sponsor approval.
+- Notification to existing channels after activation.
 
-Không để một session yếu hoặc vừa recovery tự thêm authenticator mạnh rồi lập tức loại bỏ mọi credential cũ mà không có kiểm soát.
+Do not allow a weak or freshly recovered session to add a strong authenticator and immediately remove all previous credentials without controls.
 
-## 4. Activation ceremony
+## 4. Activation Ceremony
 
-**Activation ceremony** là chuỗi bước mà người dùng, client, authenticator và server thực hiện để thiết lập credential. Một ceremony tốt cần dễ hiểu, có thể xác minh và không dựa vào bí mật dùng chung hoặc thao tác ngoài luồng không được ràng buộc.
+An **activation ceremony** is the sequence of steps executed by the user, client, authenticator, and server to establish a credential. A well-designed ceremony is clear, verifiable, and does not rely on shared secrets or out-of-band actions that lack binding.
 
-Các bước khái quát:
+General steps:
 
-1. Xác định principal và kiểm tra trạng thái account.
-2. Kiểm tra người yêu cầu có quyền kích hoạt credential.
-3. Tạo enrollment transaction và challenge ngẫu nhiên.
-4. Phân phối thông tin activation qua kênh được policy chấp nhận.
-5. Người dùng thực hiện thao tác trên authenticator.
-6. Server kiểm tra proof, challenge, origin/issuer hoặc dữ liệu tương ứng.
-7. Kiểm tra credential chưa bị đăng ký cho principal khác nếu policy yêu cầu uniqueness.
-8. Consume transaction một lần và ghi credential ở trạng thái active.
-9. Gửi thông báo và lưu audit event.
-10. Hủy các activation token, challenge và dữ liệu tạm không còn cần thiết.
+1. Identify the principal and check account status.
+2. Verify that the requester is authorized to activate the credential.
+3. Create an enrollment transaction and random challenge.
+4. Distribute activation details over a policy-approved channel.
+5. The user performs the action on the authenticator.
+6. The server validates the proof, challenge, origin/issuer, or corresponding data.
+7. Verify the credential is not already registered to another principal if policy requires uniqueness.
+8. Consume the transaction once and record the credential in the active state.
+9. Send notifications and persist an audit event.
+10. Invalidate activation tokens, challenges, and temporary data no longer needed.
 
-### 4.1. Activation token
+### 4.1. Activation Tokens
 
-Activation token là credential tạm thời cho phép tiếp tục enrollment. Nó cần được bảo vệ tương tự một bearer secret:
+An activation token is a temporary credential permitting continuation of enrollment. It must be protected like a bearer secret:
 
-- Sinh bằng cryptographically secure random generator.
-- Có entropy đủ cao và không thể đoán theo user ID hoặc timestamp.
-- Có thời hạn ngắn và mục đích giới hạn.
-- Gắn với principal, loại credential và enrollment transaction.
-- Chỉ dùng một lần; thao tác tiêu thụ phải nguyên tử.
-- Lưu hash/HMAC ở server nếu phù hợp, không lưu token thô không cần thiết.
-- Không ghi token vào application log, analytics, referrer hoặc crash report.
-- Có thể revoke khi người dùng báo lộ link hoặc yêu cầu tạo link mới.
+- Generated via a cryptographically secure random generator.
+- High entropy and unpredictable from user ID or timestamp.
+- Short-lived with a restricted purpose.
+- Bound to the principal, credential type, and enrollment transaction.
+- Single-use; consumption must be atomic.
+- Store a hash/HMAC server-side where appropriate; avoid storing raw tokens unnecessarily.
+- Never log tokens in application logs, analytics, referrers, or crash reports.
+- Revocable when a user reports a leaked link or requests a new link.
 
-Token trong URL có thể xuất hiện trong browser history, proxy log hoặc referrer. Dùng HTTPS, đặt Referrer-Policy phù hợp, tránh tải tài nguyên bên thứ ba trên trang activation và đổi token thành trạng thái server-side ngay khi xác nhận hợp lệ. Không để token tồn tại trong URL sau khi transaction đã được tạo nếu có thể tránh.
+Tokens in URLs can leak into browser history, proxy logs, or `Referer` headers. Use HTTPS, set an appropriate `Referrer-Policy`, avoid loading third-party resources on the activation page, and exchange the token for server-side state as soon as it is validated. Avoid keeping the token in the URL once the transaction is established whenever possible.
 
-### 4.2. One-time và race condition
+### 4.2. One-Time Use and Race Conditions
 
-Hai request đồng thời có thể cùng kiểm tra một activation token trước khi một request tiêu thụ nó. Nếu kiểm tra và cập nhật không nguyên tử, cùng một token có thể kích hoạt hai credential hoặc tạo hai principal.
+Two concurrent requests could validate the same activation token before either consumes it. If check and update are not atomic, the same token could activate two credentials or create two principals.
 
-Dùng transaction/conditional update để chỉ một request chuyển enrollment từ pending sang consumed/active. Các request lặp sau đó phải bị từ chối hoặc trả trạng thái đã hoàn tất mà không lặp side effect.
+Use a database transaction or conditional update so only one request transitions the enrollment from pending to consumed/active. Subsequent duplicate requests must be rejected or return the already-completed state without repeating side effects.
 
-### 4.3. Kênh phân phối
+### 4.3. Distribution Channels
 
-Kênh gửi activation phụ thuộc mức assurance và loại account:
+The activation delivery channel depends on the assurance level and account type:
 
-| Kênh | Có thể phù hợp khi | Giới hạn |
+| Channel | Appropriate When | Limitations |
 | --- | --- | --- |
-| **Email đã xác minh** | Onboarding ít hoặc trung bình rủi ro, recipient binding rõ | Mailbox có thể bị chiếm hoặc chuyển tiếp |
-| **SMS/voice** | Xác nhận quyền truy cập số điện thoại trong flow được phép | SIM swap, tái cấp số và interception |
-| **In-person handoff** | Credential phần cứng hoặc môi trường đặc quyền | Cần xác minh người nhận và audit bàn giao |
-| **Administrator/sponsor workflow** | Nhân viên, contractor hoặc thiết bị được tổ chức quản lý | Insider risk và phê duyệt nhầm |
-| **Existing authenticated session** | Người dùng đang xác thực đủ mạnh để thêm credential | Session có thể bị chiếm; cần reauthentication/step-up |
-| **Device management channel** | Certificate hoặc workload/device credential | Phải bảo vệ enrollment agent và management plane |
+| **Verified email** | Low- or medium-risk onboarding with clear recipient binding | Mailbox may be compromised or forwarded |
+| **SMS/voice** | Confirming phone number access in permitted flows | SIM swap, number recycling, and interception |
+| **In-person handoff** | Hardware credentials or privileged environments | Requires recipient verification and handoff audit |
+| **Administrator/sponsor workflow** | Employees, contractors, or organization-managed devices | Insider risk and mistaken approval |
+| **Existing authenticated session** | User already strongly authenticated adding a credential | Session may be hijacked; requires reauthentication/step-up |
+| **Device management channel** | Certificates or workload/device credentials | Enrollment agent and management plane must be protected |
 
-Không dùng cùng một kênh yếu để vừa tạo account, vừa xác nhận danh tính, vừa kích hoạt credential đặc quyền nếu threat model yêu cầu bằng chứng độc lập.
+Do not use the same weak channel to create an account, confirm identity, and activate a privileged credential if the threat model requires independent evidence.
 
-## 5. Password activation
+## 5. Password Activation
 
-Password activation thường cho phép người dùng đặt password đầu tiên hoặc thay password tạm thời bằng secret do chính họ chọn.
+Password activation typically allows users to set an initial password or replace a temporary password with a secret of their own choosing.
 
-Quy trình có thể:
+A typical workflow:
 
-1. Xác minh activation transaction và principal.
-2. Kiểm tra người dùng chưa bị khóa hoặc transaction đã hết hạn.
-3. Thu nhận password qua TLS.
-4. Kiểm tra chính sách password và danh sách password phổ biến/đã lộ.
-5. Hash bằng password hashing scheme phù hợp, có salt riêng và cost được cấu hình.
-6. Lưu credential verifier và đánh dấu credential active trong cùng giao dịch logic.
-7. Hủy activation token.
-8. Gửi thông báo rằng password đã được thiết lập.
+1. Verify the enrollment/activation transaction and principal.
+2. Check that the user is not locked and the transaction has not expired.
+3. Receive the password over TLS.
+4. Check the password policy and blocklists of common/breached passwords.
+5. Hash using an appropriate password hashing scheme with a unique salt and configured cost factors.
+6. Store the credential verifier and mark the credential active in the same logical transaction.
+7. Invalidate the activation token.
+8. Send a notification that the password has been set.
 
-Không lưu password dạng plaintext, không mã hóa có thể giải ngược để tiện hỗ trợ và không dùng hash nhanh như SHA-256 đơn lẻ làm password storage. Dùng password hashing chuyên dụng như Argon2id, scrypt hoặc bcrypt theo khuyến nghị hiện hành và khả năng nền tảng; tham số cần được benchmark và cập nhật.
+Never store passwords in plaintext, never use reversible encryption for support convenience, and never use a fast standalone hash like SHA-256 for password storage. Use dedicated password hashing such as Argon2id, scrypt, or bcrypt per current recommendations and platform capabilities; parameters should be benchmarked and updated over time.
 
-### 5.1. Password tạm thời
+### 5.1. Temporary Passwords
 
-Nếu tổ chức cấp password tạm thời, password đó phải có thời hạn ngắn, được phân phối qua kênh bảo vệ và buộc thay đổi theo policy. Tuy nhiên, password tạm thời vẫn là một secret có thể bị đánh cắp; không gửi chung password và username qua cùng một kênh không bảo vệ.
+If an organization issues a temporary password, it must have a short lifetime, be distributed over a protected channel, and require replacement per policy. However, a temporary password is still a stealable secret; do not send the password and username together over the same unprotected channel.
 
-Không dùng password mẫu như ngày sinh, mã nhân viên hoặc tên công ty. Tốt hơn là cho người dùng tự thiết lập password qua activation transaction được bảo vệ, hoặc ưu tiên passkey nếu phù hợp.
+Avoid predictable patterns like dates of birth, employee IDs, or company names. It is better to let users set their own password through a protected activation transaction, or prefer passkeys when appropriate.
 
-### 5.2. Password activation không chứng minh danh tính mạnh
+### 5.2. Password Activation Does Not Strongly Prove Identity
 
-Người đặt được password chứng minh họ có quyền truy cập activation flow tại thời điểm đó. Nếu activation flow dựa vào email yếu hoặc invitation bị chuyển tiếp, password mới có thể được gắn vào account sai người. Identity proofing và account binding cần được giải quyết trước hoặc trong ceremony theo risk policy.
+Someone who sets a password proves they had access to the activation flow at that moment. If the activation flow relies on a weak email or a forwarded invitation, the new password may be bound to the wrong person's account. Identity proofing and account binding must be addressed before or during the ceremony per risk policy.
 
-## 6. Passkey và WebAuthn activation
+## 6. Passkey and WebAuthn Activation
 
-Passkey enrollment tạo một cặp khóa: private key nằm trong authenticator và public key được relying party lưu. Activation hoàn tất khi server xác minh registration response và lưu credential gắn với đúng account.
+Passkey enrollment generates a key pair: the private key resides in the authenticator, and the public key is stored by the relying party. Activation completes when the server verifies the registration response and saves the credential bound to the correct account.
 
-Một flow WebAuthn cơ bản:
+A basic WebAuthn flow:
 
-1. Người dùng đã đăng nhập hoặc hoàn tất onboarding proofing.
-2. Server tạo challenge ngẫu nhiên, gắn với principal và transaction.
-3. Client gọi WebAuthn credential creation với RP ID, user identity và các tùy chọn được policy cho phép.
-4. Authenticator tạo credential key pair và trả attestation/registration response.
-5. Server xác minh challenge, origin, RP ID hash, type, credential ID và chữ ký/attestation theo policy.
-6. Server lưu public key, credential ID và metadata cần thiết; không nhận hoặc lưu private key.
-7. Server tiêu thụ challenge và chuyển credential sang active.
+1. The user is already signed in or has completed onboarding proofing.
+2. The server generates a random challenge bound to the principal and transaction.
+3. The client invokes WebAuthn credential creation with the RP ID, user identity, and policy-permitted options.
+4. The authenticator generates a credential key pair and returns an attestation/registration response.
+5. The server verifies the challenge, origin, RP ID hash, type, credential ID, and signature/attestation per policy.
+6. The server stores the public key, credential ID, and required metadata; it never receives or stores the private key.
+7. The server consumes the challenge and transitions the credential to active.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Authenticator
     participant S as Relying Party Server
-    U->>B: Chọn thêm passkey
-    B->>S: Yêu cầu registration options
+    U->>B: Choose to add passkey
+    B->>S: Request registration options
     S-->>B: Challenge + RP/user options
     B->>A: WebAuthn create()
-    A->>A: Tạo key pair và user verification
+    A->>A: Generate key pair and user verification
     A-->>B: Attestation / credential response
-    B->>S: Gửi registration response
-    S->>S: Verify challenge, origin, RP ID và response
-    S->>S: Lưu public key + credential ID
-    S-->>B: Activation thành công
+    B->>S: Submit registration response
+    S->>S: Verify challenge, origin, RP ID, and response
+    S->>S: Store public key + credential ID
+    S-->>B: Activation succeeded
 ~~~
 
-### 6.1. Kiểm tra registration response
+### 6.1. Validating the Registration Response
 
-Server cần xác minh theo WebAuthn:
-- Challenge khớp và chưa được sử dụng.
-- Origin thuộc allowlist chính xác của RP.
-- RP ID hash khớp RP ID dự kiến.
-- Type và client data đúng loại ceremony.
-- Credential ID không bị collision hoặc gắn với account khác theo policy.
-- Attestation được xử lý theo trust policy; không mặc định mọi attestation phải được tin hoặc mọi authenticator đều có cùng assurance.
-- User verification đáp ứng yêu cầu nếu policy yêu cầu.
-- Thuật toán và key type nằm trong allowlist.
-- Enrollment transaction vẫn pending và gắn với đúng principal.
+The server must verify per WebAuthn:
+- The challenge matches and has not been used.
+- The origin is in the RP's exact allowlist.
+- The RP ID hash matches the expected RP ID.
+- The type and client data match the ceremony type.
+- The credential ID does not collide or belong to another account per policy.
+- Attestation is evaluated per trust policy; do not assume all attestations must be trusted or all authenticators provide the same assurance.
+- User verification satisfies requirements if policy requires it.
+- The algorithm and key type are in the allowlist.
+- The enrollment transaction is still pending and bound to the right principal.
 
-Không tự xác minh WebAuthn bằng cách chỉ đọc JSON phía client. Dùng thư viện server-side được duy trì và tuân thủ đặc tả.
+Do not implement WebAuthn verification by merely reading client-side JSON. Use a maintained, specification-compliant server-side library.
 
-### 6.2. Attestation và user verification
+### 6.2. Attestation and User Verification
 
-Attestation có thể cung cấp thông tin về authenticator model hoặc nguồn gốc theo format và trust metadata. Tùy sản phẩm, RP có thể dùng attestation để áp dụng policy thiết bị. Nhiều dịch vụ consumer không cần nhận diện model cụ thể và có thể chấp nhận none attestation.
+Attestation can provide details about the authenticator model or provenance depending on format and trust metadata. Depending on the product, an RP can use attestation to enforce device policies. Many consumer services do not need to identify specific models and may accept `none` attestation.
 
-User verification là bước authenticator xác minh người dùng cục bộ, ví dụ PIN hoặc biometrics trên thiết bị. Nó khác user presence và khác identity proofing. RP phải kiểm tra cờ tương ứng trong authenticator data nếu policy yêu cầu UV.
+User verification (UV) is the step where the authenticator locally verifies the user, such as via device PIN or biometrics. It differs from user presence and from identity proofing. The RP must check the corresponding flag in authenticator data if policy requires UV.
 
-### 6.3. Passkey đồng bộ và thiết bị
+### 6.3. Synced and Device-Bound Passkeys
 
-Passkey có thể được đồng bộ qua hệ sinh thái nhà cung cấp hoặc gắn với thiết bị/security key. Mô hình đồng bộ tăng tiện dụng nhưng tổ chức cần hiểu recovery, account ecosystem và khả năng đồng bộ của credential. Không giả định mọi passkey đều là hardware-bound hoặc có cùng mức bảo đảm.
+Passkeys may be synced across a provider ecosystem or bound to a specific device/security key. Synced models improve usability, but organizations must understand credential recovery, ecosystem accounts, and sync behavior. Do not assume all passkeys are hardware-bound or carry identical assurance.
 
-Nếu dữ liệu nhạy cảm yêu cầu authenticator phần cứng được quản lý, cần policy xác định attestation/managed device và quy trình cấp phát phù hợp. Không suy ra thuộc tính đó chỉ từ việc giao diện hiển thị biểu tượng passkey.
+If sensitive data requires a managed hardware authenticator, policy must enforce attestation/managed device verification and an appropriate issuance process. Do not infer that property just because the UI shows a passkey icon.
 
-## 7. MFA và authenticator activation
+## 7. MFA and Authenticator Activation
 
-MFA enrollment có thể bao gồm TOTP, push authenticator, security key, SMS hoặc phương thức khác. Activation cần chứng minh người dùng kiểm soát phương thức mới và gắn nó với đúng account.
+MFA enrollment may include TOTP, push authenticators, security keys, SMS, or other methods. Activation must prove the user controls the new method and bind it to the right account.
 
-### 7.1. TOTP activation
+### 7.1. TOTP Activation
 
-Với TOTP:
-1. Server tạo secret ngẫu nhiên cho account và enrollment transaction.
-2. Hiển thị QR code/otpauth URI qua kênh TLS trong session đã được xác minh.
-3. Người dùng quét bằng authenticator app.
-4. Người dùng nhập mã hiện tại.
-5. Server kiểm tra mã với secret và time window cho phép.
-6. Nếu đúng, server kích hoạt factor và lưu secret được mã hóa bảo vệ.
-7. QR/secret enrollment bị xóa khỏi trạng thái hiển thị và không ghi log.
+For TOTP:
+1. The server generates a random secret for the account and enrollment transaction.
+2. Display the QR code/`otpauth` URI over TLS in a verified session.
+3. The user scans it with an authenticator app.
+4. The user enters the current code.
+5. The server checks the code against the secret and allowed time window.
+6. If valid, the server activates the factor and stores the encrypted secret.
+7. The enrollment QR/secret is removed from display state and never logged.
 
-Không đánh dấu TOTP active ngay khi hiển thị QR. Người dùng có thể chưa quét hoặc đã quét nhầm. Yêu cầu proof bằng mã hợp lệ trước khi kích hoạt.
+Do not mark TOTP active merely upon displaying the QR code. The user might not have scanned it or may have scanned it incorrectly. Require proof via a valid code before activation.
 
-Secret TOTP cần được bảo vệ vì server phải có khả năng tính mã để xác minh. Mã hóa khi lưu, quản lý khóa tách biệt, hạn chế quyền đọc và không ghi secret vào log. Không dùng password hashing một chiều cho secret mà server cần đọc lại để xác minh.
+The TOTP secret must be protected because the server needs to compute codes to verify them. Encrypt at rest, separate key management, restrict read access, and never log the secret. Do not apply one-way password hashing to a secret that the server must read back for verification.
 
-### 7.2. Push authenticator activation
+### 7.2. Push Authenticator Activation
 
-Push enrollment có thể yêu cầu cài app, liên kết thiết bị và xác nhận mã ghép nối. Activation cần ràng buộc device registration với account và transaction. Mã ghép nối phải ngẫu nhiên, TTL ngắn, one-time và không cho phép một thiết bị đăng ký vào account khác chỉ bằng cách biết mã.
+Push enrollment may require installing an app, linking a device, and confirming a pairing code. Activation must bind device registration to the account and transaction. Pairing codes must be random, short-TTL, single-use, and must not allow an attacker to enroll a device onto another account merely by knowing a code.
 
-Sau activation, thông báo push cần hiển thị thông tin đủ để người dùng nhận ra request. Number matching hoặc challenge rõ ràng giúp giảm MFA fatigue và push bombing. Push approval không tự chống phishing nếu người dùng bị dụ chấp thuận.
+After activation, push notifications must display sufficient context for the user to recognize the request. Number matching or explicit challenges help mitigate MFA fatigue and push bombing. Push approval does not inherently resist phishing if a user is tricked into approving.
 
-### 7.3. Security key
+### 7.3. Security Keys
 
-Security key FIDO2/WebAuthn thường được đăng ký qua ceremony passkey/security key. Nếu tổ chức cấp key vật lý, cần ghi nhận bàn giao, serial/asset reference nếu phù hợp, người nhận và trạng thái. Serial number không phải credential và không thay thế cryptographic proof.
+FIDO2/WebAuthn security keys are typically enrolled through the passkey/security key ceremony. If the organization issues physical keys, record the handoff, serial/asset reference if applicable, recipient, and status. A serial number is not a credential and does not replace cryptographic proof.
 
-Nếu yêu cầu nhiều yếu tố hoặc backup factor, activation phải xác minh từng factor riêng. Không coi việc thêm số điện thoại làm recovery channel là đã kích hoạt MFA mạnh.
+If multiple factors or backup factors are required, activation must verify each factor separately. Do not treat adding a phone number as a recovery channel as equivalent to activating strong MFA.
 
-### 7.4. Recovery codes
+### 7.4. Recovery Codes
 
-Recovery code là credential dự phòng. Khi phát hành:
-- Sinh mã có entropy đủ cao.
-- Chỉ hiển thị một lần sau khi xác thực.
-- Lưu verifier/hash phù hợp để kiểm tra; không lưu plaintext.
-- Mỗi mã chỉ dùng một lần và tiêu thụ nguyên tử.
-- Cảnh báo người dùng cất giữ an toàn.
-- Cho phép tạo bộ mã mới và thu hồi bộ cũ qua quy trình reauthentication.
-- Audit sự kiện phát hành và sử dụng nhưng không log giá trị mã.
+Recovery codes are backup credentials. When issuing them:
+- Generate codes with sufficient entropy.
+- Display them only once after authentication.
+- Store an appropriate verifier/hash for checking; do not store plaintext.
+- Make each code single-use and consume atomically.
+- Warn the user to store them safely.
+- Allow generating a new set and revoking the old set via a reauthentication flow.
+- Audit issuance and usage events without logging the code values.
 
-## 8. Certificate và device credential activation
+## 8. Certificate and Device Credential Activation
 
-Certificate-based authentication thường có bước tạo key pair, gửi Certificate Signing Request (CSR), xác minh requester, cấp certificate và cài đặt certificate trên thiết bị/workload.
+Certificate-based authentication typically involves generating a key pair, submitting a Certificate Signing Request (CSR), verifying the requester, issuing the certificate, and installing it on the device/workload.
 
-Một quy trình có thể:
+A typical process:
 
-1. Xác định principal hoặc device/workload identity từ nguồn quản lý.
-2. Tạo key pair trong TPM, secure enclave, HSM hoặc keystore phù hợp.
-3. Tạo CSR chứa public key và subject/SAN theo policy.
-4. Registration Authority kiểm tra requester, device posture, tenant và quyền yêu cầu.
-5. CA cấp certificate với subject, SAN, key usage, extended key usage và validity phù hợp.
-6. Certificate được cài vào keystore; private key không rời vùng bảo vệ nếu kiến trúc hỗ trợ.
-7. Client thực hiện handshake hoặc proof-of-possession.
-8. Server/PKI ghi trạng thái active và mapping certificate tới principal.
+1. Identify the principal or device/workload identity from a managed source.
+2. Generate the key pair in a TPM, secure enclave, HSM, or appropriate keystore.
+3. Generate a CSR containing the public key and subject/SAN per policy.
+4. The Registration Authority verifies the requester, device posture, tenant, and issuance authorization.
+5. The CA issues a certificate with appropriate subject, SAN, key usage, extended key usage, and validity.
+6. The certificate is installed into the keystore; the private key does not leave the protected boundary if architecture supports it.
+7. The client performs a handshake or proof-of-possession.
+8. The server/PKI records the active status and maps the certificate to the principal.
 
-### 8.1. Không nhầm certificate với private key
+### 8.1. Do Not Confuse the Certificate with the Private Key
 
-Certificate chứa public key và thông tin được CA ký. Private key là bí mật dùng để chứng minh quyền kiểm soát. Activation phải xác nhận thiết bị giữ private key tương ứng, không chỉ nhận được file certificate.
+A certificate contains the public key and CA-signed metadata. The private key is the secret used to prove control. Activation must confirm the device holds the corresponding private key, not merely that it received the certificate file.
 
-Không gửi private key qua email hoặc ticket. Nếu private key được tạo trên thiết bị, ưu tiên key không xuất được khi threat model yêu cầu. CSR chỉ mang public key và dữ liệu yêu cầu; CA cần kiểm tra subject/SAN và quyền cấp.
+Do not send private keys over email or tickets. If the private key is generated on the device, prefer non-exportable keys when the threat model demands it. A CSR carries only the public key and requested attributes; the CA must validate subject/SAN and issuance authorization.
 
-### 8.2. Device binding
+### 8.2. Device Binding
 
-Với device credential, cần xác định credential gắn với:
-- Người dùng cụ thể.
-- Thiết bị được quản lý.
-- Workload/service.
-- Một tenant hoặc môi trường cụ thể.
+For device credentials, specify what the credential binds to:
+- A specific user.
+- A managed device.
+- A workload/service.
+- A specific tenant or environment.
 
-Không tự động chuyển certificate của một thiết bị sang thiết bị khác. Khi thiết bị bị mất, thay thế hoặc retire, cần revoke certificate và thu hồi session/credential liên quan theo policy.
+Do not automatically transfer a certificate from one device to another. When a device is lost, replaced, or retired, revoke the certificate and associated sessions/credentials per policy.
 
-## 9. State machine và activation status
+## 9. State Machine and Activation Status
 
-Một state model giúp tránh sử dụng credential chưa được xác minh.
+A state model helps prevent the use of unverified credentials.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Pending
-    Pending --> Active: Proof và policy đạt
-    Pending --> Expired: Hết TTL
-    Pending --> Revoked: Hủy enrollment
-    Active --> Suspended: Rủi ro / tạm khóa
-    Suspended --> Active: Review và re-enable
-    Active --> Revoked: Thu hồi
-    Active --> Expired: Hết hạn
+    Pending --> Active: Proof and policy satisfied
+    Pending --> Expired: TTL expired
+    Pending --> Revoked: Enrollment cancelled
+    Active --> Suspended: Risk / temporary lock
+    Suspended --> Active: Reviewed and re-enabled
+    Active --> Revoked: Revoked
+    Active --> Expired: Expired
     Expired --> [*]
     Revoked --> [*]
 ~~~
 
-| Trạng thái | Ý nghĩa | Có được dùng để xác thực? |
+| State | Meaning | Usable for Authentication? |
 | --- | --- | --- |
-| **Pending** | Đã tạo enrollment nhưng chưa hoàn tất proof | Không |
-| **Active** | Activation thành công, policy cho phép | Có, theo policy |
-| **Suspended** | Tạm ngừng do rủi ro, quản trị hoặc người dùng yêu cầu | Không |
-| **Expired** | Hết thời hạn credential hoặc enrollment | Không |
-| **Revoked** | Đã thu hồi vĩnh viễn hoặc cần đăng ký lại | Không |
-| **Compromised** | Có dấu hiệu lộ/mất quyền kiểm soát | Không; cần incident/recovery |
+| **Pending** | Enrollment created but proof not yet completed | No |
+| **Active** | Activation succeeded, permitted by policy | Yes, per policy |
+| **Suspended** | Temporarily halted due to risk, admin, or user request | No |
+| **Expired** | Credential or enrollment validity period elapsed | No |
+| **Revoked** | Permanently revoked or requires re-enrollment | No |
+| **Compromised** | Signs of exposure or loss of control | No; requires incident/recovery |
 
-Không cho phép chuyển từ pending sang active chỉ dựa trên client flag. State transition phải do server quyết định sau khi kiểm tra proof. Với credential có thể phục hồi, việc re-enable cần quy trình xác minh và audit rõ ràng.
+Do not allow transitioning from pending to active based solely on a client flag. State transitions must be decided server-side after proof verification. For recoverable credentials, re-enabling requires a clear verification and audit process.
 
-## 10. Activation failure, retry và idempotency
+## 10. Activation Failures, Retries, and Idempotency
 
-Activation có thể thất bại do người dùng nhập sai OTP, browser đóng, authenticator không hỗ trợ, CA từ chối CSR, mạng gián đoạn hoặc token hết hạn.
+Activation may fail because a user enters a wrong OTP, closes the browser, uses an unsupported authenticator, the CA rejects a CSR, the network drops, or a token expires.
 
-Thiết kế cần:
-- Mỗi enrollment có transaction ID duy nhất.
-- Retry không tạo nhiều credential active ngoài ý muốn.
-- Giới hạn số lần thử và tốc độ gửi challenge.
-- Phân biệt lỗi tạm thời với lỗi vĩnh viễn.
-- Không tiết lộ secret hoặc lý do nhạy cảm trong thông báo.
-- Cho phép hủy và tạo enrollment mới sau khi kiểm tra principal.
-- Tiêu thụ token/challenge atomically.
-- Có cleanup cho enrollment pending hết hạn.
-- Audit failure reason bằng reason code an toàn.
+Design requirements:
+- Assign every enrollment a unique transaction ID.
+- Retries must not unintentionally create multiple active credentials.
+- Rate-limit attempts and challenge issuance.
+- Distinguish transient errors from permanent errors.
+- Do not leak secrets or sensitive details in error messages.
+- Allow cancelling and creating a new enrollment after verifying the principal.
+- Consume tokens/challenges atomically.
+- Clean up expired pending enrollments.
+- Audit failure reasons using safe reason codes.
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ~~~text
 function activateCredential(request):
@@ -378,182 +378,182 @@ function activateCredential(request):
     notifyPrincipal(tx.principalId)
 ~~~
 
-Pseudocode chỉ mô tả nguyên tắc. Production cần xử lý concurrency, rollback, outbox/notification delivery, key management và thư viện kiểm chứng theo từng giao thức.
+This pseudocode illustrates concepts only. Production implementations must handle concurrency, rollbacks, outbox/notification delivery, key management, and protocol-specific verification libraries.
 
-### 10.1. Partial failure
+### 10.1. Partial Failures
 
-Nếu credential đã được lưu active nhưng gửi notification thất bại, không nên tạo credential thứ hai khi retry. Dùng transactional outbox hoặc trạng thái notification riêng để retry gửi thông báo mà không lặp activation.
+If a credential has been persisted as active but sending the notification fails, do not create a second credential on retry. Use a transactional outbox or separate notification state to retry delivery without repeating activation.
 
-Nếu enrollment thất bại sau khi CA đã cấp certificate nhưng trước khi thiết bị cài đặt, cần quy trình revoke/cleanup hoặc tiếp tục transaction theo trạng thái. Không để certificate mồ côi tồn tại vô thời hạn.
+If enrollment fails after the CA issues a certificate but before the device installs it, implement a revocation/cleanup workflow or state-tracked resumption. Do not leave orphaned certificates active indefinitely.
 
-## 11. Activation và account recovery
+## 11. Activation and Account Recovery
 
-Activation và recovery có quan hệ chặt chẽ vì credential mới có thể trở thành con đường duy nhất để lấy lại tài khoản.
+Activation and recovery are closely linked because a new credential can become the sole path to regain access to an account.
 
-Các nguyên tắc:
-- Yêu cầu bằng chứng đủ mạnh trước khi thêm credential recovery.
-- Thông báo qua kênh đã đăng ký trước đó khi có credential mới.
-- Có thể áp dụng delay hoặc giới hạn hành động nhạy cảm sau activation tùy rủi ro.
-- Không cho phép email/phone vừa thêm trong session đáng ngờ làm bằng chứng duy nhất cho recovery.
-- Cho phép người dùng báo cáo credential được thêm trái phép.
-- Thu hồi credential mới và session liên quan khi xác định activation gian lận.
-- Lưu lịch sử credential để điều tra và tránh tái sử dụng identifier sai cách.
+Principles:
+- Require sufficiently strong evidence before adding a recovery credential.
+- Notify previously registered channels when a new credential is added.
+- Apply a delay or restrict sensitive actions after activation depending on risk.
+- Do not allow an email/phone newly added in a suspicious session to serve as sole recovery proof.
+- Allow users to report unauthorized credential additions.
+- Revoke newly added credentials and associated sessions when fraudulent activation is confirmed.
+- Retain credential history for investigation and to prevent improper identifier reuse.
 
-Nếu người dùng mất toàn bộ credential, recovery cần quy trình identity proofing phù hợp. Không bypass activation policy chỉ vì support agent muốn giúp người dùng đăng nhập nhanh.
+If a user loses all credentials, recovery requires an appropriate identity proofing workflow. Never bypass activation policy merely because a support agent wants to help a user log in quickly.
 
-## 12. Notification và audit
+## 12. Notifications and Audit
 
-Sau khi credential được kích hoạt, người dùng nên được thông báo về loại credential, thời điểm và thiết bị/đặc điểm đủ nhận diện mà không tiết lộ bí mật.
+After a credential is activated, the user should be notified of the credential type, timestamp, and enough identifying device/characteristic details without exposing secrets.
 
-Notification có thể bao gồm:
-- Credential type vừa được thêm.
-- Tên thiết bị hoặc label do người dùng đặt.
-- Thời điểm và vị trí ước lượng nếu policy cho phép, kèm lưu ý rằng vị trí có thể không chính xác.
-- Hướng dẫn nếu người dùng không thực hiện.
-- Cách revoke credential hoặc liên hệ support qua domain chính thức.
+Notifications may include:
+- The credential type just added.
+- Device name or user-assigned label.
+- Timestamp and approximate location if policy allows, noting that location may be imprecise.
+- Instructions if the user did not perform the action.
+- How to revoke the credential or contact support via the official domain.
 
-Không gửi private key, TOTP seed, recovery code hoặc activation token trong notification. Tránh link hành động nhạy cảm không được bảo vệ; nếu có nút revoke, cần xác thực lại và kiểm tra anti-CSRF.
+Never include private keys, TOTP seeds, recovery codes, or activation tokens in notifications. Avoid unprotected sensitive action links; if a revoke button is provided, require reauthentication and anti-CSRF checks.
 
-Audit event nên ghi:
-- Principal reference và credential ID nội bộ.
-- Loại credential và enrollment transaction ID.
-- Nguồn yêu cầu, issuer/tenant/device context phù hợp.
-- Thời điểm tạo, kích hoạt hoặc thất bại.
-- Phương thức proof và policy decision.
-- Actor/service đã thực hiện.
-- Kết quả và reason code.
+Audit events should record:
+- Principal reference and internal credential ID.
+- Credential type and enrollment transaction ID.
+- Request source and appropriate issuer/tenant/device context.
+- Creation, activation, or failure timestamps.
+- Proof method and policy decision.
+- Actor/service that performed the action.
+- Outcome and reason code.
 
-Không log password, activation token, private key, TOTP seed, recovery code, full certificate private material hoặc session cookie. Dùng masking, access control và retention phù hợp.
+Never log passwords, activation tokens, private keys, TOTP seeds, recovery codes, full certificate private material, or session cookies. Apply appropriate masking, access controls, and retention.
 
-## 13. Threat model cho credential activation
+## 13. Threat Model for Credential Activation
 
-| Mối đe dọa | Cách xảy ra | Kiểm soát |
+| Threat | How It Happens | Controls |
 | --- | --- | --- |
-| **Activation link theft** | Attacker lấy link qua email, browser history hoặc log | TTL ngắn, one-time, referrer policy và transaction binding |
-| **Wrong-account binding** | Credential của attacker được gắn vào principal nạn nhân | Principal server-side, reauthentication và proofing |
-| **Activation replay** | Dùng lại token/challenge đã tiêu thụ | Atomic consume, nonce và expiry |
-| **Phishing** | Người dùng bị dụ nhập secret hoặc hoàn tất ceremony trên domain giả | Passkey origin binding, domain rõ và training |
-| **MFA fatigue** | Người dùng chấp thuận push enrollment/request không chủ động | Number matching, rate limit và hiển thị context |
-| **QR/seed leakage** | TOTP QR hoặc secret bị chụp/lưu trong log | TLS, short-lived enrollment, no-store và redaction |
-| **Credential collision** | Credential ID/key bị gắn vào nhiều principal trái policy | Uniqueness check và transaction |
-| **Race condition** | Nhiều request đồng thời kích hoạt cùng transaction | Database transaction và conditional state transition |
-| **Device substitution** | Certificate/token được cài lên thiết bị khác | Device binding, key attestation/management theo policy |
-| **Insider activation** | Admin kích hoạt credential cho người không đúng | Separation of duties, approval và audit |
-| **Recovery takeover** | Credential mới tạo ra đường recovery yếu | Re-proofing, notification và delay/step-up |
-| **Stale pending enrollment** | Enrollment cũ vẫn có thể hoàn tất sau khi account thay đổi | TTL, revoke pending transaction và state check |
+| **Activation link theft** | Attacker obtains link via email, browser history, or logs | Short TTL, one-time use, referrer policy, and transaction binding |
+| **Wrong-account binding** | Attacker's credential bound to victim's principal | Server-side principal, reauthentication, and proofing |
+| **Activation replay** | Reusing an already consumed token/challenge | Atomic consume, nonce, and expiry |
+| **Phishing** | User tricked into entering secret or completing ceremony on fake domain | Passkey origin binding, clear domain, and training |
+| **MFA fatigue** | User approves unsolicited push enrollment/request | Number matching, rate limits, and context display |
+| **QR/seed leakage** | TOTP QR or secret photographed or logged | TLS, short-lived enrollment, no-store, and redaction |
+| **Credential collision** | Credential ID/key bound to multiple principals against policy | Uniqueness checks and transactions |
+| **Race condition** | Concurrent requests activate the same transaction | Database transactions and conditional state transitions |
+| **Device substitution** | Certificate/token installed on a different device | Device binding, key attestation/management per policy |
+| **Insider activation** | Admin activates a credential for the wrong person | Separation of duties, approval, and audit |
+| **Recovery takeover** | New credential creates a weak recovery path | Re-proofing, notifications, and delay/step-up |
+| **Stale pending enrollment** | Old enrollment can still complete after account changes | TTL, revoking pending transactions, and state checks |
 
-## 14. Ví dụ: kích hoạt passkey cho nhân viên mới
+## 14. Example: New Employee Passkey Activation
 
-Một nhân viên mới đã được HR xác nhận và account đã được tạo ở trạng thái scheduled. Tới ngày bắt đầu, người dùng mở invitation để thiết lập passkey.
+A new employee has been verified by HR and their account has been created in a scheduled state. On their start date, the user opens the invitation to set up a passkey.
 
 Flow:
 
-1. Identity platform kiểm tra joiner transaction vẫn hợp lệ, đúng principal và đã tới start date.
-2. Người dùng hoàn tất bước xác minh onboarding theo policy.
-3. Server tạo WebAuthn challenge, gắn với subject ID, RP ID và enrollment transaction.
-4. Browser gọi authenticator để tạo passkey.
-5. Authenticator tạo private key trong môi trường bảo vệ và trả public credential data.
-6. Server xác minh challenge, origin, RP ID hash, credential ID và user verification.
-7. Server kiểm tra credential chưa được gắn với principal khác theo uniqueness policy.
-8. Transaction được tiêu thụ một lần; passkey chuyển sang active.
-9. Account được kích hoạt nếu các điều kiện khác như start date, approval và MFA policy đều đạt.
-10. Người dùng nhận thông báo passkey đã được thêm và có thể dùng nó cho lần đăng nhập tiếp theo.
+1. The identity platform verifies the joiner transaction is still valid, matches the principal, and has reached the start date.
+2. The user completes the onboarding verification step per policy.
+3. The server creates a WebAuthn challenge bound to the subject ID, RP ID, and enrollment transaction.
+4. The browser invokes the authenticator to create a passkey.
+5. The authenticator generates the private key in a protected environment and returns public credential data.
+6. The server verifies the challenge, origin, RP ID hash, credential ID, and user verification.
+7. The server checks that the credential is not bound to another principal per uniqueness policy.
+8. The transaction is consumed once; the passkey transitions to active.
+9. The account is activated if other conditions such as start date, approval, and MFA policy are satisfied.
+10. The user receives a notification that the passkey was added and can use it for the next login.
 
-Nếu browser đóng sau khi authenticator tạo key nhưng trước khi server nhận response, enrollment có thể ở pending hoặc failed. Người dùng có thể bắt đầu transaction mới; không được tự suy ra credential active chỉ vì thiết bị đã hiển thị thành công.
+If the browser closes after the authenticator generates the key but before the server receives the response, the enrollment may remain pending or failed. The user can start a new transaction; never infer a credential is active merely because the device showed success.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Nhân viên
+    participant U as Employee
     participant W as Browser
     participant RP as Identity Service
     participant A as Authenticator
-    U->>W: Mở invitation
-    W->>RP: Xác nhận enrollment transaction
-    RP->>RP: Kiểm tra principal, start date và policy
+    U->>W: Open invitation
+    W->>RP: Confirm enrollment transaction
+    RP->>RP: Check principal, start date, and policy
     RP-->>W: WebAuthn challenge + RP options
-    W->>A: Tạo passkey
+    W->>A: Create passkey
     A-->>W: Public credential response
-    W->>RP: Gửi registration response
-    RP->>RP: Verify origin, RP ID, challenge và UV
-    RP->>RP: Consume transaction và lưu public key
+    W->>RP: Submit registration response
+    RP->>RP: Verify origin, RP ID, challenge, and UV
+    RP->>RP: Consume transaction and store public key
     RP-->>W: Credential active
-    RP-->>U: Thông báo bảo mật
+    RP-->>U: Security notification
 ~~~
 
-## 15. Kiểm thử credential activation
+## 15. Testing Credential Activation
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Activation token hợp lệ, đúng principal | Cho phép tiếp tục enrollment |
-| Token hết hạn | Từ chối và yêu cầu transaction mới |
-| Token đã sử dụng | Không kích hoạt lần hai |
-| Token bị sửa hoặc đoán | Từ chối, rate limit và audit |
-| Token của principal A dùng trong session B | Từ chối |
-| Tenant hoặc credential type không khớp | Từ chối |
-| Hai request activation đồng thời | Chỉ một transaction hoàn tất |
-| Passkey challenge sai | Từ chối registration |
-| WebAuthn origin/RP ID sai | Từ chối |
-| Credential ID đã gắn account khác | Từ chối hoặc review theo policy |
-| User verification bắt buộc nhưng không có | Không active |
-| TOTP code sai hoặc hết time window | Không active |
-| TOTP secret đã hiển thị nhưng chưa xác nhận | Vẫn pending |
-| Certificate không có proof of possession | Không active |
-| Certificate hết hạn hoặc issuer không tin | Từ chối |
-| Notification thất bại sau activation | Retry notification, không tạo credential trùng |
-| Account bị suspend trong lúc enrollment | Từ chối activation |
-| Invitation bị revoke | Transaction pending không thể hoàn tất |
-| Recovery sau credential activation | Áp dụng proofing và policy riêng |
-| Audit event | Không chứa password, token, seed hoặc private key |
+| Valid activation token, matching principal | Allowed to proceed with enrollment |
+| Expired token | Rejected and requires a new transaction |
+| Already used token | Does not activate a second time |
+| Modified or guessed token | Rejected, rate-limited, and audited |
+| Principal A's token used in B's session | Rejected |
+| Mismatched tenant or credential type | Rejected |
+| Two concurrent activation requests | Only one transaction completes |
+| Wrong passkey challenge | Registration rejected |
+| Wrong WebAuthn origin/RP ID | Rejected |
+| Credential ID already bound to another account | Rejected or reviewed per policy |
+| Required user verification missing | Not activated |
+| Invalid or expired TOTP code | Not activated |
+| TOTP secret displayed but unconfirmed | Remains pending |
+| Certificate without proof of possession | Not activated |
+| Expired certificate or untrusted issuer | Rejected |
+| Notification fails after activation | Retry notification without creating duplicate credential |
+| Account suspended during enrollment | Activation rejected |
+| Invitation revoked | Pending transaction cannot complete |
+| Recovery after credential activation | Separate proofing and policy enforced |
+| Audit event | Contains no password, token, seed, or private key |
 
-## 16. Checklist review
+## 16. Review Checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of Good Design |
 | --- | --- |
-| Principal được xác định từ nguồn tin cậy? | Không nhận owner từ client |
-| Activation có transaction riêng? | ID, TTL, trạng thái và purpose rõ |
-| Token/challenge có entropy cao? | CSPRNG, expiry và one-time |
-| Kênh phân phối có phù hợp rủi ro? | Recipient binding và bằng chứng độc lập khi cần |
-| Có reauthentication trước khi thêm credential? | Session hiện tại đáp ứng policy |
-| Proof of possession được kiểm tra? | Passkey assertion/registration, TOTP code hoặc certificate proof |
-| WebAuthn được xác minh đầy đủ? | Challenge, origin, RP ID, signature và UV theo policy |
-| Private key có được bảo vệ? | Không gửi hoặc lưu ở server nếu key thuộc authenticator |
-| TOTP seed có được bảo vệ? | Mã hóa, key management và redaction log |
-| Credential state có rõ? | Pending không được dùng; active chỉ sau proof |
-| Chống replay và race? | Atomic consume, uniqueness và transaction |
-| Failure/retry có idempotent? | Không tạo credential trùng |
-| Recovery có được đánh giá? | Credential mới không trở thành bypass |
-| Có notification và audit? | Người dùng được cảnh báo, log không chứa secret |
-| Có revoke/cleanup? | Pending hết hạn và credential compromise được xử lý |
-| Có test negative cases? | Wrong principal, wrong origin, expired, replay và concurrent request |
+| Is the principal resolved from a trusted source? | Owner is not accepted from the client |
+| Does activation have its own transaction? | Clear ID, TTL, state, and purpose |
+| Do tokens/challenges have high entropy? | CSPRNG, expiry, and single-use |
+| Is the delivery channel aligned with risk? | Recipient binding and independent proof when needed |
+| Is reauthentication required before adding credentials? | Current session meets policy |
+| Is proof of possession verified? | Passkey assertion/registration, TOTP code, or certificate proof |
+| Is WebAuthn fully validated? | Challenge, origin, RP ID, signature, and UV per policy |
+| Are private keys protected? | Never sent to or stored on server when key belongs to authenticator |
+| Are TOTP seeds protected? | Encrypted, key management, and log redaction |
+| Are credential states explicit? | Pending is unusable; active only after proof |
+| Are replay and race conditions prevented? | Atomic consume, uniqueness, and transactions |
+| Are failures/retries idempotent? | No duplicate credentials created |
+| Is recovery impact evaluated? | New credentials do not become a bypass |
+| Are notifications and audits in place? | User alerted; logs contain no secrets |
+| Is revocation/cleanup supported? | Expired pending and compromised credentials handled |
+| Are negative cases tested? | Wrong principal, wrong origin, expired, replay, and concurrent requests |
 
-### Tình huống tự kiểm tra
+### Self-Check Scenarios
 
-**Tình huống 1:** Server đã tạo bản ghi passkey pending. Có thể cho phép đăng nhập bằng credential đó chưa?
+**Scenario 1:** The server has created a pending passkey record. Can login with that credential be allowed yet?
 
-**Trả lời:** Chưa. Server phải xác minh registration response, challenge, origin, RP ID và các điều kiện policy rồi mới chuyển sang active.
+**Answer:** No. The server must verify the registration response, challenge, origin, RP ID, and policy conditions before transitioning it to active.
 
-**Tình huống 2:** Người dùng quét QR TOTP nhưng chưa nhập mã xác nhận. Factor có nên active không?
+**Scenario 2:** A user scans a TOTP QR code but has not entered a verification code. Should the factor become active?
 
-**Trả lời:** Không. QR chỉ phân phối secret; server cần xác minh mã hợp lệ để chứng minh authenticator đã được thiết lập đúng.
+**Answer:** No. The QR code only distributes the secret; the server must verify a valid code to prove the authenticator was configured properly.
 
-**Tình huống 3:** Activation link của nhân viên A được mở trong session của nhân viên B. Có thể kích hoạt credential cho A không?
+**Scenario 3:** Employee A's activation link is opened in Employee B's session. Can the credential be activated for A?
 
-**Trả lời:** Chỉ khi transaction và proofing policy xác minh đúng người nhận; không dựa vào session B hoặc dữ liệu principal do browser gửi. Nếu không chứng minh được binding, phải từ chối.
+**Answer:** Only if the transaction and proofing policy verify the right recipient; do not rely on B's session or browser-submitted principal data. If binding cannot be proven, reject it.
 
-**Tình huống 4:** Certificate đã được CA ký nhưng private key không nằm trên thiết bị dự kiến. Credential có active không?
+**Scenario 4:** A certificate has been signed by the CA, but the private key is not on the intended device. Is the credential active?
 
-**Trả lời:** Không nên. Certificate issuance chưa chứng minh thiết bị giữ private key tương ứng; cần proof of possession và device binding.
+**Answer:** It should not be. Certificate issuance alone does not prove the device holds the corresponding private key; proof of possession and device binding are required.
 
-**Tình huống 5:** Hai request cùng gửi activation token gần như đồng thời. Cả hai có thể active credential không?
+**Scenario 5:** Two requests submit the same activation token almost simultaneously. Can both activate credentials?
 
-**Trả lời:** Không. State transition và consume token phải nguyên tử; chỉ một request được hoàn tất.
+**Answer:** No. State transitions and token consumption must be atomic; only one request may complete.
 
-**Tình huống 6:** Notification gửi email thất bại sau khi credential đã active. Có nên rollback rồi tạo credential khác khi retry không?
+**Scenario 6:** Email notification fails after the credential becomes active. Should we roll back and create a different credential on retry?
 
-**Trả lời:** Không mặc nhiên. Activation và notification cần trạng thái riêng; retry notification không được lặp việc tạo credential.
+**Answer:** Not by default. Activation and notification need separate states; retrying notification must not repeat credential creation.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Credential activation là bước xác minh và mở trạng thái sử dụng của credential sau khi nó được cấp hoặc enrollment.** Nó phải gắn credential với đúng principal, kiểm tra proof of control, bảo vệ activation token/challenge và chỉ chuyển sang active sau khi server xác minh toàn bộ điều kiện.
+**Credential activation is the step that verifies and opens a credential for use after issuance or enrollment.** It must bind the credential to the right principal, verify proof of control, protect activation tokens/challenges, and transition to active only after the server verifies all conditions.
 
-Mỗi loại credential có ceremony riêng: password cần thiết lập verifier an toàn; passkey cần WebAuthn registration validation; TOTP cần xác nhận mã; certificate cần proof of possession và trust chain; thiết bị cần binding với owner. Dùng trạng thái rõ ràng, one-time transaction, idempotency, recovery, notification và audit để ngăn credential bị kích hoạt nhầm hoặc bị chiếm quyền ngay từ bước đầu.
+Each credential type has its own ceremony: passwords require setting a secure verifier; passkeys require WebAuthn registration validation; TOTP requires code confirmation; certificates require proof of possession and a trust chain; devices require owner binding. Use explicit states, one-time transactions, idempotency, recovery controls, notifications, and auditing to prevent credentials from being activated erroneously or hijacked from the start.

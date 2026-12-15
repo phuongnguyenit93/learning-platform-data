@@ -1,66 +1,66 @@
-# Static và dynamic address: thiết kế, cấp phát và bảo vệ địa chỉ IP
+# Static and Dynamic Addressing: Designing, Allocating, and Securing IP Addresses
 
-Một máy chủ cơ sở dữ liệu thường cần địa chỉ dễ dự đoán để cấu hình giám sát và chính sách mạng. Trong khi đó, hàng trăm laptop, điện thoại hoặc thiết bị khách có thể vào và rời mạng mỗi ngày, không phù hợp để quản trị IP thủ công. **Static addressing** (gán địa chỉ tĩnh) và **dynamic addressing** (cấp phát địa chỉ động) là hai cách giải quyết các nhu cầu này, với những đánh đổi khác nhau về quản trị, khả năng mở rộng, tính sẵn sàng và bảo mật.
+A database server typically requires a predictable address for configuring monitoring and network policies. Meanwhile, hundreds of laptops, phones, or guest devices may join and leave the network daily, making manual IP administration impractical. **Static addressing** and **dynamic addressing** are two ways to meet these needs, each with distinct trade-offs in administration, scalability, availability, and security.
 
-Trong chương **DHCP và IP management** của module **SECURITY_NETWORK_SECURITY**, lựa chọn cách cấp địa chỉ không chỉ là thao tác cấu hình máy tính. Nó ảnh hưởng trực tiếp đến phân đoạn VLAN/subnet, firewall và security group, truy cập qua VPN, bảo vệ DNS, nhận diện thiết bị, giám sát IDS/IPS và quản lý mạng Wi-Fi/cloud. Một địa chỉ được cấp đúng **không có nghĩa thiết bị đã được xác thực**; một địa chỉ thay đổi **không có nghĩa thiết bị đã đổi danh tính**.
+In the **DHCP and IP management** chapter of the **SECURITY_NETWORK_SECURITY** module, choosing how addresses are assigned is not merely a host-configuration step. It directly impacts VLAN/subnet segmentation, firewalls and security groups, VPN access, DNS protection, device identification, IDS/IPS monitoring, and Wi-Fi/cloud network operations. Receiving a valid address **does not mean the device is authenticated**; an address change **does not mean the device changed identity**.
 
-Bài học giải thích cách gán IP tĩnh, DHCPv4, DHCP reservation, IPv6 SLAAC/DHCPv6 và những vấn đề an ninh liên quan. Sau khi học, bạn có thể:
+This lesson explains static IP assignment, DHCPv4, DHCP reservations, IPv6 SLAAC/DHCPv6, and related security issues. After studying it, you will be able to:
 
-- Phân biệt **IP static**, **IP dynamic**, **DHCP reservation** và **IP cố định ở lớp hạ tầng cloud**.
-- Đọc cấu hình địa chỉ, prefix/subnet, default gateway, DNS resolver và lease; hiểu tại sao thiếu một trường có thể khiến máy không truy cập được mạng.
-- Trình bày DHCPv4 DORA, thời hạn thuê địa chỉ, gia hạn, relay và cấp phát trên nhiều VLAN.
-- Phân biệt gán địa chỉ IPv6 thủ công, SLAAC, DHCPv6, Router Advertisement và địa chỉ link-local.
-- Thiết kế IP plan/IPAM có thể mở rộng và truy vết địa chỉ theo thời gian.
-- Nhận diện DHCP rogue server, cấp phát nhầm mạng, IP conflict, DNS/DHCP mismatch và áp dụng phòng vệ lớp 2 phù hợp.
-- Chẩn đoán lỗi bằng bảng kiểm chứng, thông tin lease, log DHCP, packet capture và kiểm tra route/firewall.
+- Distinguish **static IP**, **dynamic IP**, **DHCP reservation**, and **cloud infrastructure-layer fixed IP**.
+- Interpret address configuration, prefix/subnet, default gateway, DNS resolver, and lease parameters; understand why missing one field can break network access.
+- Explain DHCPv4 DORA, lease duration, renewal, relay, and allocation across multiple VLANs.
+- Differentiate manual IPv6 assignment, SLAAC, DHCPv6, Router Advertisements, and link-local addresses.
+- Design a scalable IP plan/IPAM and trace addresses over time.
+- Identify rogue DHCP servers, wrong-network allocations, IP conflicts, and DNS/DHCP mismatches, and apply appropriate Layer-2 defenses.
+- Diagnose faults using verification tables, lease data, DHCP logs, packet captures, and route/firewall checks.
 
-## 1. Static và dynamic address là gì?
+## 1. What Are Static and Dynamic Addresses?
 
-**Static IP address** là địa chỉ được cấu hình cố định theo một cơ chế quản trị. Trong mô hình phổ biến nhất, quản trị viên đặt trực tiếp địa chỉ và prefix trên một interface, cùng gateway/DNS cần thiết. Địa chỉ duy trì cho tới khi cấu hình được thay đổi, interface/tài nguyên bị thay hoặc có yếu tố hạ tầng khác tác động.
+A **static IP address** is an address configured persistently through an administrative mechanism. In the most common model, an administrator configures the address and prefix directly on an interface, along with the necessary gateway/DNS. The address persists until the configuration is modified, the interface/resource is replaced, or another infrastructure factor intervenes.
 
-**Dynamic IP address** là địa chỉ được chọn/cấp qua một cơ chế tự động, thường **DHCPv4** cho IPv4, hoặc **SLAAC/DHCPv6** cho IPv6. Địa chỉ động có thể được giữ qua nhiều lần kết nối/renew, nhưng không nên coi là vĩnh viễn nếu không có ràng buộc quản trị rõ ràng.
+A **dynamic IP address** is an address selected/assigned via an automated mechanism—typically **DHCPv4** for IPv4, or **SLAAC/DHCPv6** for IPv6. A dynamic address may be retained across multiple connections/renewals, but should not be treated as permanent without explicit administrative guarantees.
 
-**DHCP reservation** là trường hợp quan trọng ở giữa: client vẫn sử dụng DHCP để lấy cấu hình, nhưng server được đặt chính sách cố gắng cấp một địa chỉ cụ thể cho client được nhận dạng phù hợp. Kết quả là địa chỉ tương đối ổn định trong phạm vi reservation, còn cơ chế nhận cấu hình vẫn là DHCP.
+A **DHCP reservation** is an important middle ground: the client still uses DHCP to retrieve configuration, while the server enforces a policy attempting to assign a specific address to a suitably identified client. As a result, the address remains relatively stable within the reservation scope while the delivery mechanism stays DHCP.
 
-| Tiêu chí | Static cấu hình trên host | Dynamic qua DHCP | DHCP reservation |
+| Criterion | Static Configured on Host | Dynamic via DHCP | DHCP Reservation |
 |---|---|---|---|
-| Nguồn địa chỉ | Quản trị trên thiết bị/OS/IaC | DHCP server chọn theo scope/pool và chính sách | DHCP server ánh xạ định danh client tới địa chỉ dự kiến |
-| Địa chỉ có thể thay đổi? | Khi sửa cấu hình/tài nguyên hoặc điều kiện nền tảng | Có; lease không phải cam kết vĩnh viễn | Thường ổn định khi reservation và nhận diện client còn đúng |
-| Gateway/DNS | Thường cấu hình riêng hoặc kết hợp cơ chế khác | Có thể được phát qua DHCP options | Vẫn nhận qua DHCP options |
-| Thêm hàng trăm thiết bị | Tốn công, dễ cấu hình trùng | Phù hợp tự động hóa | Cần quản lý reservation cho từng thiết bị |
-| Thay đổi DNS/gateway toàn mạng | Cập nhật từng host hoặc qua quản lý cấu hình | Điều chỉnh server, client nhận cấu hình mới theo quá trình renew | Tương tự DHCP động |
-| Điều tra IP theo thời gian | Phải giữ inventory thay đổi | Cần log lease, thời gian và định danh client | Cần reservation và log lease/nhận diện |
-| Rủi ro nổi bật | IP conflict, stale config, lỗi thao tác | Rogue DHCP, pool cạn, lease/relay lỗi | Định danh client đổi, reservation sai hoặc trùng |
+| Address source | Administered on device/OS/IaC | DHCP server selects from scope/pool per policy | DHCP server maps client identifier to expected address |
+| Can the address change? | When config/resource or platform conditions change | Yes; a lease is not a permanent commitment | Usually stable while reservation and client recognition remain valid |
+| Gateway/DNS | Usually configured separately or via another mechanism | Can be distributed via DHCP options | Still received via DHCP options |
+| Adding hundreds of devices | Labor-intensive, prone to duplicate configs | Well suited to automation | Requires managing a reservation per device |
+| Network-wide DNS/gateway change | Update each host or via configuration management | Adjust server; clients receive updates during renewal | Same as dynamic DHCP |
+| Historical IP investigation | Requires maintaining a change inventory | Requires lease logs, timestamps, and client identifiers | Requires reservation records and lease/identity logs |
+| Key risks | IP conflict, stale config, human error | Rogue DHCP, pool exhaustion, lease/relay faults | Client identifier changes, wrong or duplicate reservation |
 
-Không có lựa chọn “an toàn tuyệt đối” chỉ bằng cách cố định IP. Bảo mật phụ thuộc **ai được cấp quyền vào mạng, địa chỉ có được kiểm chứng không, lưu lượng nào được phép và hệ thống được giám sát thế nào**.
+There is no "absolute security" achieved merely by fixing IPs. Security depends on **who is authorized onto the network, whether addresses are verified, which traffic is permitted, and how systems are monitored**.
 
-### 1.1. Static/dynamic không đồng nghĩa public/private
+### 1.1. Static/Dynamic Does Not Equal Public/Private
 
-Hai trục sau **độc lập**:
+These two axes are **independent**:
 
-1. Địa chỉ **static hay dynamic** nói về cách cấp phát và mức ổn định.
-2. Địa chỉ **public hay private** nói về phạm vi định tuyến/khả năng dùng trên Internet theo kế hoạch đánh địa chỉ.
+1. **Static vs. dynamic** describes how an address is allocated and how stable it is.
+2. **Public vs. private** describes routing scope and Internet reachability under an addressing plan.
 
-Một laptop có thể nhận địa chỉ private `10.20.10.55` qua DHCP. Một máy chủ có thể dùng địa chỉ private `10.20.40.10` được gán tĩnh. Địa chỉ public của router cũng có thể do ISP cấp động hoặc cấp cố định.
+A laptop can receive private address `10.20.10.55` via DHCP. A server can use statically assigned private address `10.20.40.10`. A router's public address can likewise be assigned dynamically or statically by an ISP.
 
-Việc có IP public không tự bảo đảm host có thể nhận kết nối từ mọi nơi; ingress firewall, NAT, routing, nhà cung cấp và cấu hình dịch vụ vẫn ảnh hưởng. Ngược lại, một địa chỉ private có thể được các mạng khác truy cập qua VPN, peering hoặc kết nối riêng nếu routing/policy cho phép.
+Having a public IP does not guarantee a host can accept connections from everywhere; ingress firewalls, NAT, routing, providers, and service configuration all apply. Conversely, a private address can be reached by external networks over VPN, peering, or private links if routing/policy permits.
 
-### 1.2. IP không phải danh tính người dùng
+### 1.2. An IP Is Not a User Identity
 
-Một máy có thể:
+A machine can:
 
-- Nhận IP mới khi lease thay đổi, di chuyển sang VLAN khác hoặc đổi giao diện.
-- Dùng nhiều địa chỉ IPv6 trên cùng interface.
-- Chia sẻ IP public với nhiều máy sau NAT.
-- Dùng địa chỉ giả/mạo ở những môi trường không có biện pháp chống spoofing.
+- Receive a new IP when its lease changes, when moving to another VLAN, or when switching interfaces.
+- Use multiple IPv6 addresses on the same interface.
+- Share a public IP with many hosts behind NAT.
+- Use spoofed addresses in environments lacking anti-spoofing controls.
 
-Vì vậy, **IP-based allowlist** hữu ích để giới hạn nguồn mạng, nhưng không thay xác thực thiết bị/người dùng, chứng chỉ mTLS, IAM hay quyền ứng dụng.
+Therefore, **IP-based allowlists** are useful to restrict network sources, but do not replace device/user authentication, mTLS certificates, IAM, or application authorization.
 
-## 2. Một cấu hình IP dùng được cần những gì?
+## 2. What Does a Working IP Configuration Require?
 
-Với IPv4, ba thành phần nền tảng thường gặp là **địa chỉ**, **subnet mask/prefix** và **default gateway**. DNS resolver giúp biến tên miền thành địa chỉ, nhưng không quyết định liệu host có đường IP tới đích hay không.
+For IPv4, the three common foundational elements are **address**, **subnet mask/prefix**, and **default gateway**. A DNS resolver translates domain names into addresses, but does not determine whether a host has an IP path to the destination.
 
-Ví dụ mạng nhân viên:
+Example employee network:
 
 ```text
 VLAN:             10 (CORP)
@@ -69,179 +69,179 @@ Host IPv4:        10.20.10.55
 Subnet mask:      255.255.255.0
 Default gateway:  10.20.10.1
 DNS resolver:     10.20.40.53
-Search domain:    corp.example.test (nếu chính sách cần)
+Search domain:    corp.example.test (if policy requires)
 ```
 
-Trong ví dụ `/24`, 24 bit đầu là prefix mạng, tương đương mask `255.255.255.0`. Trong subnet IPv4 thông thường này:
+In this `/24` example, the first 24 bits form the network prefix, equivalent to mask `255.255.255.0`. In this typical IPv4 subnet:
 
-- `10.20.10.0`: địa chỉ mạng.
-- `10.20.10.1`: gateway được chọn theo thiết kế, không phải quy tắc bắt buộc gateway luôn là `.1`.
-- `10.20.10.55`: địa chỉ host.
+- `10.20.10.0`: network address.
+- `10.20.10.1`: gateway chosen by design—not a mandatory rule that gateways must always be `.1`.
+- `10.20.10.55`: host address.
 - `10.20.10.255`: broadcast address.
 
-Các subnet `/31`, `/32` và nhiều cấu trúc đặc biệt có cách dùng khác, nên không áp máy móc quy tắc “hai địa chỉ luôn bị trừ” cho mọi prefix. Quan trọng là dùng đúng thiết kế subnet và khả năng hệ điều hành/router.
+`/31`, `/32`, and several special subnet structures follow different rules, so do not mechanically apply the "subtract two addresses" rule to every prefix. What matters is following the subnet design and OS/router capabilities.
 
-### 2.1. Host quyết định local hay remote như thế nào?
+### 2.1. How Does a Host Decide Local vs. Remote?
 
-Giả sử `10.20.10.55/24` gửi packet tới:
+Suppose `10.20.10.55/24` sends packets to:
 
-| Đích | Cách chọn đường ở mô hình thông thường |
+| Destination | Path Selection in Typical Model |
 |---|---|
-| `10.20.10.80` | Thuộc cùng prefix: tìm MAC của đích bằng ARP và gửi trong VLAN tương ứng. |
-| `10.20.40.53` | Ngoài prefix: dùng route qua gateway `10.20.10.1` hoặc tuyến cụ thể hơn. |
-| `198.51.100.20` | Đi qua default route nếu không có route cụ thể hơn. |
+| `10.20.10.80` | Within same prefix: resolve destination MAC via ARP and send inside the corresponding VLAN. |
+| `10.20.40.53` | Outside prefix: route via gateway `10.20.10.1` or a more specific route. |
+| `198.51.100.20` | Sent via default route if no more specific route exists. |
 
-Nếu đặt sai mask `/16` thay vì `/24`, host có thể tưởng `10.20.40.53` nằm trên cùng link và cố ARP trực tiếp, khiến DNS “không chạy” dù tên DNS không có vấn đề. Nếu đặt sai gateway, host có thể liên lạc cùng subnet nhưng không ra subnet khác.
+If an incorrect `/16` mask is configured instead of `/24`, the host may assume `10.20.40.53` is on-link and try ARPing directly, making DNS appear "broken" even though the DNS name itself has no issue. If the wrong gateway is configured, the host may communicate within its subnet but fail to reach other subnets.
 
-**Địa chỉ IP chỉ là một phần của đường kết nối**. Vẫn cần VLAN/trunk, ARP/NDP, route, firewall, listener và dịch vụ đích.
+**An IP address is only one piece of connectivity.** VLANs/trunks, ARP/NDP, routes, firewalls, listeners, and target services are still required.
 
-### 2.2. Điều gì xảy ra khi hai thiết bị dùng cùng IP?
+### 2.2. What Happens When Two Devices Use the Same IP?
 
-**IP address conflict** xảy ra khi hai thiết bị đang hoạt động trên một miền mạng dùng cùng một địa chỉ mà không có cơ chế chia sẻ địa chỉ hợp lệ. ARP cache/neighbor state có thể thay đổi bất thường, kết nối bị chập chờn, log quy sai tài sản và một số dịch vụ mất khả năng tiếp cận.
+An **IP address conflict** occurs when two active devices in the same network domain use the same address without a valid address-sharing mechanism. ARP caches/neighbor states may fluctuate abnormally, connectivity becomes intermittent, logs misattribute assets, and services become unreachable.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Gán IP static trùng với pool DHCP.
-- Sao chép cấu hình VM hoặc image chứa IP cứng.
-- Hai DHCP server cấp cùng địa chỉ do thiết kế pool/failover sai.
-- Reservation trùng hoặc định danh client bị thay đổi.
-- Thiết bị chuyển sang VLAN/subnet khác nhưng còn cấu hình cũ.
+- Assigning a static IP that overlaps the DHCP pool.
+- Cloning VM configurations or images containing hardcoded IPs.
+- Two DHCP servers issuing the same address due to flawed pool/failover design.
+- Duplicate reservations or changed client identifiers.
+- A device moving to another VLAN/subnet while retaining an old configuration.
 
-Cần xử lý xung đột tại **nguồn cấp phát và inventory**, không chỉ xóa ARP cache rồi coi như đã giải quyết tận gốc.
+Conflicts must be resolved at the **allocation source and inventory**, not merely by flushing ARP caches and assuming the root cause is fixed.
 
-## 3. Chọn static hay dynamic cho từng loại tài sản
+## 3. Choosing Static vs. Dynamic by Asset Type
 
-Không nhất thiết “server phải static” hoặc “client phải dynamic” trong mọi nền tảng. Một số dịch vụ cloud có **private IP cố định do control plane quản lý**, còn máy ảo bên trong nhận cấu hình tự động; một số ứng dụng server tìm nhau bằng DNS/service discovery nên không cần hardcode IP tại OS.
+It is not a universal rule that "servers must be static" or "clients must be dynamic" across all platforms. Some cloud services have **fixed private IPs managed by the control plane** while the guest OS receives configuration automatically; some server applications discover each other via DNS/service discovery and do not require hardcoded OS-level IPs.
 
-| Tài sản | Cách làm thường phù hợp | Lý do/ngoại lệ |
+| Asset | Commonly Suitable Approach | Rationale / Exceptions |
 |---|---|---|
-| Laptop, điện thoại nhân viên | DHCPv4; IPv6 SLAAC/DHCPv6 theo mạng | Tự phục vụ khi vào/ra mạng, chuyển vị trí, nhận DNS/gateway mới. |
-| Wi-Fi khách | Dynamic, scope riêng theo VLAN/SSID | Thiết bị thay đổi nhanh, cần giới hạn lease/pool phù hợp mật độ. |
-| Camera, máy in, IoT | DHCP reservation hoặc static có IPAM | Muốn địa chỉ dự đoán được nhưng vẫn quản lý tập trung; xét MAC randomization và thay NIC. |
-| DNS resolver/DHCP server/router/gateway | Địa chỉ được kiểm soát chặt, thường cố định | Phải ổn định cho các dependency; có thể dùng VIP/HA thay vì một IP duy nhất. |
-| Database nội bộ | IP ổn định/reservation theo thiết kế hoặc endpoint do nền tảng quản lý | Client nên dùng tên dịch vụ; không cố định IP một instance nếu có failover. |
-| Pod/container workload | Dynamic theo orchestrator/CNI | Pod IP có thể tái sử dụng; dùng Service/DNS và policy theo identity/label. |
-| Cloud VM/ENI | Cơ chế IP do cloud control plane quản lý, có thể cố định private IP | Cần phân biệt IP gắn tài nguyên, guest OS DHCP và cấu hình bằng IaC. |
-| WAN/ISP router | Static hoặc dynamic theo hợp đồng và khả năng ISP | VPN/site-to-site, DNS động hoặc failover có yêu cầu khác nhau. |
+| Employee laptops, phones | DHCPv4; IPv6 SLAAC/DHCPv6 per network | Self-service on join/leave, roaming, receiving updated DNS/gateway. |
+| Guest Wi-Fi | Dynamic, dedicated scope per VLAN/SSID | Rapid device turnover; requires lease/pool sizing matched to density. |
+| Cameras, printers, IoT | DHCP reservation or static backed by IPAM | Predictable address while centrally managed; account for MAC randomization and NIC swaps. |
+| DNS resolvers/DHCP servers/routers/gateways | Strictly controlled, usually fixed addresses | Must be stable for dependencies; VIP/HA may be used instead of a single IP. |
+| Internal databases | Stable IP/reservation by design or platform-managed endpoint | Clients should use service names; avoid pinning an instance IP if failover occurs. |
+| Pod/container workloads | Dynamic via orchestrator/CNI | Pod IPs are recyclable; use Services/DNS and identity/label-based policies. |
+| Cloud VMs/ENIs | Cloud control plane manages IPs; private IP can be pinned | Distinguish resource-attached IP, guest OS DHCP, and IaC configuration. |
+| WAN/ISP routers | Static or dynamic per contract and ISP capability | Site-to-site VPN, dynamic DNS, or failover impose different requirements. |
 
-### 3.1. Quy tắc thực hành
+### 3.1. Practical Guideline
 
-**Ưu tiên cấp động** khi cần quản trị nhiều endpoint, thay đổi mạng thường xuyên và không có yêu cầu gắn IP cứng ở giao diện. **Ưu tiên địa chỉ có tính ổn định được quản lý** (static hoặc reservation/endpoint ảo) khi một hạ tầng quan trọng thật sự phụ thuộc vào IP. Dù chọn loại nào, phải có IPAM, DNS/service discovery, theo dõi thay đổi và chính sách phân đoạn tương ứng.
+**Prefer dynamic assignment** when managing many endpoints, handling frequent network changes, and having no requirement to hardcode an IP on the interface. **Prefer managed address stability** (static, reservation, or virtual endpoint) when critical infrastructure genuinely depends on IP reachability. Either way, IPAM, DNS/service discovery, change tracking, and matching segmentation policies are required.
 
-## 4. DHCPv4: địa chỉ động được cấp như thế nào?
+## 4. DHCPv4: How Are Dynamic Addresses Assigned?
 
-**Dynamic Host Configuration Protocol for IPv4 (DHCPv4)** cho phép một client nhận địa chỉ IPv4 cùng các tham số mạng, từ một DHCP server hoặc qua DHCP relay. Quy trình thường được mô tả bằng **DORA**: Discover → Offer → Request → Acknowledgment.
+**Dynamic Host Configuration Protocol for IPv4 (DHCPv4)** allows a client to obtain an IPv4 address and network parameters from a DHCP server or through a DHCP relay. The flow is commonly described as **DORA**: Discover → Offer → Request → Acknowledgment.
 
 ```mermaid
 sequenceDiagram
     participant C as DHCP Client
-    participant R as DHCP Relay (nếu khác subnet)
+    participant R as DHCP Relay (if different subnet)
     participant S as DHCP Server
     C->>R: DHCPDISCOVER
-    R->>S: Chuyển tiếp DISCOVER (thông tin relay)
-    S-->>R: DHCPOFFER (địa chỉ và options)
-    R-->>C: Chuyển OFFER
-    C->>R: DHCPREQUEST (chọn đề nghị)
-    R->>S: Chuyển REQUEST
-    S-->>R: DHCPACK (xác nhận lease)
-    R-->>C: Chuyển ACK
-    Note over C,S: Nếu cùng broadcast domain, client có thể trao đổi trực tiếp với server
+    R->>S: Forward DISCOVER (relay info)
+    S-->>R: DHCPOFFER (address and options)
+    R-->>C: Forward OFFER
+    C->>R: DHCPREQUEST (select offer)
+    R->>S: Forward REQUEST
+    S-->>R: DHCPACK (confirm lease)
+    R-->>C: Forward ACK
+    Note over C,S: If on the same broadcast domain, client can exchange directly with server
 ```
 
-### 4.1. Bốn bước DORA
+### 4.1. The Four DORA Steps
 
-1. **DHCPDISCOVER:** Client chưa có cấu hình hợp lệ có thể phát broadcast để tìm DHCP server. Ở mạng IPv4 thông thường, packet ban đầu có thể dùng source IP `0.0.0.0`, destination `255.255.255.255`, UDP source port `68` và destination port `67`.
-2. **DHCPOFFER:** Một hoặc nhiều DHCP server có thể đề nghị địa chỉ trong scope cùng lease/options phù hợp với mạng của client.
-3. **DHCPREQUEST:** Client chọn một đề nghị và thông báo yêu cầu địa chỉ/server tương ứng; cách phát broadcast/unicast tùy trạng thái client và quy tắc giao thức.
-4. **DHCPACK:** Server xác nhận lease cùng tham số áp dụng. Một số tình huống server có thể trả **DHCPNAK** để từ chối một yêu cầu không hợp lệ, khiến client khởi động lại quá trình tìm cấu hình.
+1. **DHCPDISCOVER:** A client without a valid configuration may broadcast to locate a DHCP server. In typical IPv4 networks, initial packets use source IP `0.0.0.0`, destination `255.255.255.255`, UDP source port `68`, and destination port `67`.
+2. **DHCPOFFER:** One or more DHCP servers may offer an address from a scope along with lease/options suitable for the client's network.
+3. **DHCPREQUEST:** The client chooses an offer and signals its request for the corresponding address/server; broadcast vs. unicast depends on client state and protocol rules.
+4. **DHCPACK:** The server confirms the lease and applicable parameters. In some cases, the server returns **DHCPNAK** to reject an invalid request, prompting the client to restart configuration discovery.
 
-Đây là mô hình cấp mới điển hình; **gia hạn lease không phải lúc nào cũng lặp nguyên DORA**. Client có thể gửi DHCPREQUEST tới server đang cấp lease hoặc broadcast lại khi cần rebind.
+This is the typical initial-allocation model; **lease renewals do not always repeat the full DORA sequence**. Clients can send DHCPREQUEST directly to the issuing server or broadcast again when rebinding.
 
-### 4.2. Những DHCP options thường ảnh hưởng kết nối
+### 4.2. DHCP Options That Commonly Affect Connectivity
 
-| Option DHCPv4 | Ý nghĩa | Ví dụ |
+| DHCPv4 Option | Meaning | Example |
 |---|---|---|
 | `1` | Subnet Mask | `255.255.255.0` |
-| `3` | Router(s) / default gateway được đề xuất | `10.20.10.1` |
+| `3` | Router(s) / proposed default gateway | `10.20.10.1` |
 | `6` | DNS Server(s) | `10.20.40.53`, `10.20.40.54` |
 | `15` | Domain Name | `corp.example.test` |
-| `51` | IP Address Lease Time | `86400` giây |
+| `51` | IP Address Lease Time | `86400` seconds |
 | `53` | DHCP Message Type | Discover, Offer, Request, ACK... |
-| `54` | DHCP Server Identifier | Định danh server trong trao đổi DHCP |
-| `58`, `59` | Renewal (T1) và Rebinding (T2) Time | Bộ đếm liên quan gia hạn/rebind |
-| `82` | Relay Agent Information (khi relay/trust domain hỗ trợ) | Thông tin đường/cổng relay để thực thi policy cấp phát |
+| `54` | DHCP Server Identifier | Server identifier in DHCP exchange |
+| `58`, `59` | Renewal (T1) and Rebinding (T2) Time | Timers related to renewal/rebind |
+| `82` | Relay Agent Information (when relay/trust domain supports) | Relay path/port info to enforce allocation policy |
 
-Các giá trị trong bảng minh họa; **DHCP option 82** không nhất thiết được dùng trong mọi mạng và phải được xử lý theo trust boundary của switch/relay/server. Nhiều vendor còn hỗ trợ options chuyên biệt; client chỉ sử dụng chúng khi tính năng và cấu hình phù hợp.
+Values in the table are illustrative; **DHCP option 82** is not used in every network and must respect switch/relay/server trust boundaries. Many vendors also support specialized options; clients only apply them when features and configurations align.
 
-### 4.3. Scope, pool và địa chỉ excluded
+### 4.3. Scopes, Pools, and Excluded Addresses
 
-Giả sử VLAN 10 dùng `10.20.10.0/24`:
+Suppose VLAN 10 uses `10.20.10.0/24`:
 
 ```text
 Network:         10.20.10.0/24
 Gateway:         10.20.10.1
-Infrastructure:  10.20.10.2 - 10.20.10.30 (không cấp động)
+Infrastructure:  10.20.10.2 - 10.20.10.30 (not dynamically assigned)
 DHCP pool:       10.20.10.50 - 10.20.10.220
-Reservations:    theo danh sách quản lý, tránh đè pool hoặc theo cách server hỗ trợ
+Reservations:    per managed list, avoiding pool overlap or per server capability
 DHCP options:    router 10.20.10.1, DNS 10.20.40.53
 ```
 
-Không chọn các địa chỉ đang được dùng tĩnh làm pool dynamic, trừ khi có thiết kế kiểm soát rõ. Khi dùng reservation nằm trong pool, hành vi bảo đảm không cấp trùng **phụ thuộc tính năng và cấu hình của DHCP server**; cần kiểm chứng trước triển khai.
+Do not include statically used addresses inside the dynamic pool unless under an explicit, controlled design. When placing reservations inside a pool, duplicate-prevention behavior **depends on the DHCP server's features and configuration**; verify before deployment.
 
-## 5. Lease: địa chỉ động không phải địa chỉ thay đổi mỗi lần truy cập
+## 5. Leases: Dynamic Addresses Do Not Change on Every Access
 
-**DHCP lease** là quyền sử dụng địa chỉ được server cấp cho client trong một khoảng thời gian. Một client có thể giữ cùng một địa chỉ qua nhiều lần gia hạn. Cũng có trường hợp khi máy chuyển mạng, server đổi pool, lease hết hạn hoặc client identity thay đổi, máy được cấp địa chỉ mới.
+A **DHCP lease** is the right granted by a server allowing a client to use an address for a period of time. A client may retain the same address across many renewals. Conversely, when a host switches networks, the server modifies pools, the lease expires, or the client identity changes, it may receive a new address.
 
-### 5.1. Vòng đời lease thường gặp
+### 5.1. Common Lease Lifecycle
 
 ```text
-Nhận DHCPACK -> dùng địa chỉ trong lease
+Receive DHCPACK -> use address within lease
        |
-       | T1: thử RENEW với server đã cấp lease
+       | T1: attempt RENEW with issuing server
        v
-Nếu renew không thành công và tới T2:
-       | REBIND với các DHCP server có thể tiếp cận
+If renewal fails and T2 is reached:
+       | REBIND with reachable DHCP servers
        v
-Nếu hết hạn mà không có lease hợp lệ:
-       | Client ngừng dùng địa chỉ hết hạn và tìm cấu hình mới
+If expired without a valid lease:
+       | Client stops using expired address and seeks new configuration
 ```
 
-Với DHCPv4, các mốc thường thấy nếu không có giá trị override phù hợp là **T1 khoảng 50%** và **T2 khoảng 87,5%** tổng lease. Đây là mặc định/thực hành giao thức phổ biến, **không phải hằng số bắt buộc** ở mọi lease/client; phải xem options và hành vi thiết bị thực tế.
+In DHCPv4, typical milestones if no override is provided are **T1 around 50%** and **T2 around 87.5%** of total lease duration. These are common protocol defaults/practices, **not mandatory constants** for every lease/client; inspect actual options and device behavior.
 
-Ví dụ lease một ngày:
+One-day lease example:
 
-- Client nhận địa chỉ `10.20.10.55` với lease `24 giờ`.
-- Khi tới mốc T1 phù hợp, client có thể thử renew bằng DHCPREQUEST.
-- Nếu server không phản hồi và đến T2, client có thể rebind.
-- Nếu lease hết hạn mà không được gia hạn, client phải xử lý theo trạng thái protocol, không được mặc nhiên tiếp tục dùng IP hết hạn như thể hợp lệ.
+- Client receives `10.20.10.55` with a `24-hour` lease.
+- At the appropriate T1 milestone, the client attempts renewal via DHCPREQUEST.
+- If the server does not respond and T2 arrives, the client may rebind.
+- If the lease expires unrenewed, the client must follow protocol state rules rather than assuming it can keep using the expired IP as valid.
 
-### 5.2. Khi không tìm được DHCP server
+### 5.2. When No DHCP Server Is Reachable
 
-Tùy hệ điều hành và cấu hình, client có thể:
+Depending on OS and configuration, a client may:
 
-- Tiếp tục dùng lease **còn hiệu lực** trong giới hạn và trạng thái cho phép.
-- Retry qua các khoảng chờ để tìm DHCP server.
-- Dùng **IPv4 link-local** trong `169.254.0.0/16` theo khả năng triển khai, thường được gọi là APIPA trong một số môi trường Windows.
-- Không nhận được cấu hình IPv4 dùng được, gây trạng thái “connected nhưng không có Internet”.
+- Continue using a **still-valid** lease within permitted bounds and states.
+- Retry at backoff intervals to locate a DHCP server.
+- Fall back to **IPv4 link-local** in `169.254.0.0/16` per implementation capabilities, often termed APIPA in some Windows environments.
+- Fail to obtain a usable IPv4 configuration, producing a "connected, no Internet" state.
 
-IPv4 link-local không tương đương địa chỉ trong subnet doanh nghiệp. Nó không có default router thông thường để giao tiếp Internet và không khắc phục được lỗi DHCP tại gateway. **Không phải mọi client đều tự chọn APIPA** sau một khoảng thời gian giống nhau.
+IPv4 link-local is not equivalent to an enterprise subnet address. It has no normal default router for Internet communication and does not bypass DHCP failures at the gateway. **Not all clients select APIPA** after the same timeout interval.
 
-### 5.3. Thời hạn lease nên dài hay ngắn?
+### 5.3. Should Lease Durations Be Long or Short?
 
-| Môi trường | Xu hướng lựa chọn | Lưu ý |
+| Environment | Typical Preference | Notes |
 |---|---|---|
-| Văn phòng ổn định | Lease tương đối dài | Giảm traffic renew; cần quản lý khi di chuyển/tái cấp máy. |
-| Wi-Fi khách hoặc sự kiện đông người | Có thể dùng lease ngắn hơn để tái sử dụng IP | Quá ngắn làm tăng tải DHCP và nguy cơ gián đoạn khi server lỗi. |
-| IoT cố định | Reservation hoặc lease phù hợp độ ổn định thiết bị | Chú ý MAC randomization/hardware replacement. |
-| Hạ tầng có failover/scope thay đổi | Điều chỉnh lease theo kế hoạch di chuyển | TTL DNS và lease IP là **hai cơ chế riêng**. |
+| Stable office | Relatively long lease | Reduces renewal traffic; manage moves/device re-issuance. |
+| Guest Wi-Fi or high-density events | Shorter leases to recycle IPs | Too short increases DHCP load and outage sensitivity if server fails. |
+| Fixed IoT | Reservation or lease suited to device stability | Watch for MAC randomization / hardware replacement. |
+| Infrastructure undergoing failover/scope change | Adjust lease according to migration plan | DNS TTL and IP lease are **two separate mechanisms**. |
 
-Chọn lease bằng dữ liệu thực tế: số lượng client đồng thời, tốc độ thay thiết bị, thời gian ở lại mạng, năng lực server, khả năng failover và mục tiêu kiểm toán.
+Choose lease times using empirical metrics: peak concurrent clients, device turnover rate, dwell time, server capacity, failover capability, and audit goals.
 
-## 6. DHCP reservation khác static IP trên thiết bị
+## 6. DHCP Reservations Differ from Static IPs on Devices
 
-Một máy in có thể được đặt `10.20.30.20` theo hai cách:
+A printer can be assigned `10.20.30.20` in two ways:
 
-**Phương án A — Static trên máy in:**
+**Option A — Static on the printer:**
 
 ```text
 IP             10.20.30.20/24
@@ -250,42 +250,42 @@ DNS            10.20.40.53
 Address mode   Manual/static
 ```
 
-**Phương án B — Reservation tại DHCP server:**
+**Option B — Reservation on the DHCP server:**
 
 ```text
-Client identifier / MAC theo cách nhận diện được hỗ trợ
+Client identifier / MAC per supported identification method
        -> Reserved IPv4 10.20.30.20
 Client mode: DHCP
-       -> DHCPACK trả IP và các options phù hợp
+       -> DHCPACK returns IP and appropriate options
 ```
 
-Với reservation, việc đổi DNS/gateway trên DHCP server có thể được client nhận qua các lần cấu hình/renew theo quy trình DHCP, giảm rủi ro dữ liệu cũ trên từng thiết bị. Nhưng nếu client đổi MAC, bật **MAC randomization**, thay NIC, clone VM hoặc đổi client identifier thì server có thể xem đó là client khác.
+With a reservation, changing DNS/gateway on the DHCP server propagates to the client during subsequent configurations/renewals per the DHCP workflow, reducing stale per-device settings. However, if the client changes MAC, enables **MAC randomization**, replaces its NIC, clones a VM, or alters its client identifier, the server may treat it as a different client.
 
-**Không được xem MAC address là bằng chứng danh tính bảo mật.** MAC có thể thay đổi hoặc bị giả mạo. Nếu policy cấp IP dựa vào MAC, cần bổ sung 802.1X/NAC, kiểm soát port, inventory và các biện pháp anti-spoofing phù hợp.
+**Never treat a MAC address as cryptographic or security proof of identity.** MACs can change or be spoofed. If IP-allocation policy relies on MACs, pair it with 802.1X/NAC, port controls, inventory, and appropriate anti-spoofing measures.
 
-### 6.1. Reservation không phải phân quyền mạng
+### 6.1. A Reservation Is Not Network Authorization
 
-Một router chỉ cho `10.20.30.20` được vào server quản trị có thể bị ảnh hưởng nếu IP/MAC không được ràng buộc hoặc endpoint bị chiếm quyền. IP reservation giúp vận hành ổn định, nhưng không thay host firewall, TLS/mTLS, tài khoản và vai trò ứng dụng.
+A router rule permitting only `10.20.30.20` into a management server can be undermined if IP/MAC bindings are not enforced or the endpoint is compromised. IP reservations aid operational stability, but do not replace host firewalls, TLS/mTLS, accounts, and application roles.
 
-### 6.2. Thay đổi IP theo quản lý tập trung
+### 6.2. Centrally Managed IP Changes
 
-Khi chuyển máy in sang VLAN mới, phải xem đồng thời:
+When moving a printer to a new VLAN, inspect all of the following together:
 
-1. DHCP scope và reservation trong VLAN mới.
-2. Switch port/SSID đúng VLAN, trunk và DHCP relay.
-3. Default gateway, subnet mask và DNS được client nhận.
-4. DNS `A`/`PTR`, máy chủ in, monitoring và firewall allowlist có thể đang dùng IP cũ.
-5. IPAM/history, lease cũ và khả năng địa chỉ cũ được tái cấp cho thiết bị khác.
+1. DHCP scope and reservation in the new VLAN.
+2. Correct switch port/SSID VLAN, trunking, and DHCP relay.
+3. Default gateway, subnet mask, and DNS received by the client.
+4. DNS `A`/`PTR` records, print servers, monitoring, and firewall allowlists that may still reference the old IP.
+5. IPAM/history, old leases, and the possibility that the old IP is re-allocated to another device.
 
-Một IP cố định bị “quên” trong firewall rule có thể tạo lỗi khó phát hiện khi tài sản đã chuyển vị trí.
+A "forgotten" fixed IP in a firewall rule can create hard-to-spot gaps after an asset moves.
 
-## 7. Đặt IP static: cấu hình và kiểm chứng
+## 7. Configuring Static IPs: Setup and Verification
 
-Với hệ thống cần IP tĩnh, **không chỉ điền địa chỉ IP**. Quản trị viên phải bảo đảm address/prefix/gateway/DNS đúng thiết kế, không trùng DHCP pool hay thiết bị khác và được ghi nhận trong IPAM.
+For systems requiring static IPs, **do not enter just the IP address**. Administrators must ensure the address/prefix/gateway/DNS match the design, do not overlap the DHCP pool or other devices, and are recorded in IPAM.
 
-### 7.1. Ví dụ cấu hình mô tả cho Linux dùng Netplan
+### 7.1. Descriptive Linux Configuration Example Using Netplan
 
-Đoạn YAML sau **chỉ minh họa** cho một hệ thống dùng Netplan và renderer tương thích. Tên interface `enp1s0` cần kiểm tra trên máy thật; không áp trực tiếp vào production khi chưa có kênh quản trị dự phòng và kế hoạch rollback.
+The following YAML is **illustrative only** for a system running Netplan and a compatible renderer. Verify the interface name `enp1s0` on the actual machine; do not apply directly to production without an out-of-band management channel and rollback plan.
 
 ```yaml
 network:
@@ -306,39 +306,39 @@ network:
           - corp.example.test
 ```
 
-Lưu ý:
+Notes:
 
-- Không phải mọi Linux distro dùng Netplan; có nơi dùng NetworkManager, systemd-networkd, ifupdown hoặc cơ chế khác.
-- `dhcp4: false` chỉ nói không dùng DHCPv4 cho interface ở ví dụ này; IPv6 có cơ chế riêng, có thể tiếp tục nhận RA/SLAAC nếu chưa được cấu hình.
-- Các IP/gateway/DNS là ví dụ giả định, cần thay bằng network plan đã phê duyệt.
-- Trong thực tế nên dùng cơ chế kiểm tra cấu hình và rollback an toàn của công cụ quản lý mạng đang sử dụng.
+- Not all Linux distributions use Netplan; some use NetworkManager, systemd-networkd, ifupdown, or other mechanisms.
+- `dhcp4: false` only disables DHCPv4 for this interface in this example; IPv6 operates independently and may continue accepting RA/SLAAC if unconfigured.
+- All IPs/gateways/DNS here are hypothetical examples and must be replaced with an approved network plan.
+- In practice, use the syntax-validation and safe-rollback mechanisms of your network management tool.
 
-### 7.2. Lệnh quan sát an toàn trên Linux
+### 7.2. Safe Read-Only Observation Commands on Linux
 
 ```bash
-# Danh sách interface và địa chỉ.
+# List interfaces and addresses.
 ip -br address
 
-# Route và default gateway được hệ điều hành sử dụng.
+# Active routes and default gateway used by the OS.
 ip route
 ip -6 route
 
-# IPv4 ARP và IPv6 Neighbor Discovery cache.
+# IPv4 ARP and IPv6 Neighbor Discovery cache.
 ip neigh show
 
-# Resolver config nhìn từ môi trường hiện tại.
+# Resolver config as seen in the current environment.
 cat /etc/resolv.conf
 
-# Nếu có systemd-resolved.
+# If systemd-resolved is present.
 resolvectl status
 
-# Trên các máy có NetworkManager.
+# On hosts running NetworkManager.
 nmcli device show
 ```
 
-Một lệnh quan sát không nhất thiết cho toàn bộ cấu hình. Ví dụ `/etc/resolv.conf` có thể trỏ đến local stub resolver; upstream thực sự nằm trong cấu hình `systemd-resolved` hoặc dịch vụ riêng.
+A single inspection command may not show the complete picture. For example, `/etc/resolv.conf` may point to a local stub resolver while actual upstream servers reside in `systemd-resolved` or another service's config.
 
-### 7.3. Windows: đọc địa chỉ, DHCP và gateway
+### 7.3. Windows: Reading Addresses, DHCP, and Gateways
 
 ```powershell
 Get-NetIPConfiguration
@@ -348,11 +348,11 @@ Get-DnsClientServerAddress
 ipconfig /all
 ```
 
-Trong `ipconfig /all`, cần kiểm tra adapter nào đang hoạt động, `DHCP Enabled`, `IPv4 Address`, subnet mask, default gateway, DHCP server, lease obtained/expires và DNS servers khi các trường ấy có sẵn. Một máy có VPN/virtual adapters có thể có nhiều giao diện; không nên đọc nhầm IP của interface không tham gia đường đi đang điều tra.
+In `ipconfig /all`, verify which adapter is active, `DHCP Enabled`, `IPv4 Address`, subnet mask, default gateway, DHCP server, lease obtained/expires, and DNS servers where populated. Machines with VPNs or virtual adapters have multiple interfaces; avoid reading the IP of an interface unrelated to the path under investigation.
 
-## 8. DHCP relay: cấp IP động qua nhiều VLAN/subnet
+## 8. DHCP Relay: Assigning Dynamic IPs Across Multiple VLANs/Subnets
 
-DHCPv4 Discover ban đầu thường dùng broadcast trong subnet local. **Router không chuyển tiếp broadcast lớp 2 như một packet IP thông thường**. Khi DHCP server đặt ở subnet khác, có thể sử dụng **DHCP relay** trên router, switch lớp 3, firewall hoặc thiết bị hỗ trợ.
+An initial DHCPv4 Discover normally broadcasts within the local subnet. **Routers do not forward Layer-2 broadcasts like ordinary IP packets**. When the DHCP server resides on a different subnet, a **DHCP relay** can be configured on a router, Layer-3 switch, firewall, or supporting appliance.
 
 ```text
 VLAN 10: 10.20.10.0/24
@@ -370,311 +370,311 @@ VLAN 20: 10.20.20.0/24
                           DHCP server 10.20.40.5
 ```
 
-Relay chuyển thông điệp giữa client và server, cung cấp thông tin về **mạng nguồn của client** để server chọn scope phù hợp. Với DHCPv4, trường `giaddr` (gateway IP address) thường liên quan đến cách relay cho server biết mạng/cổng trả lời. Các triển khai nâng cao có thể dùng option 82.
+The relay forwards messages between client and server, supplying information about the **client's source network** so the server can select the proper scope. In DHCPv4, the `giaddr` (gateway IP address) field indicates the network/interface for the server's reply. Advanced deployments may use Option 82.
 
-### 8.1. Vì sao scope đúng nhưng client vẫn nhận IP sai?
+### 8.1. Why Might a Client Receive the Wrong IP Even When the Scope Is Correct?
 
-Các khả năng gồm:
+Possibilities include:
 
-- Client thực tế cắm ở **VLAN khác** với VLAN mong muốn.
-- Relay/SVI cấu hình sai interface hoặc thông tin chuyển tiếp.
-- DHCP server chọn scope không đúng theo relay/điều kiện policy.
-- Có **rogue DHCP server** cùng broadcast domain.
-- DHCP reservation hoặc client identifier dẫn đến assignment không mong muốn.
+- The client is actually connected to a **different VLAN** than intended.
+- The relay/SVI is configured on the wrong interface or with wrong forwarding details.
+- The DHCP server selects the wrong scope based on relay/policy conditions.
+- A **rogue DHCP server** exists on the same broadcast domain.
+- A DHCP reservation or client identifier produces an unexpected assignment.
 
-Để khắc phục, xác nhận **VLAN thực của client, Discover/Offer nhìn từ hai phía, server identifier và scope đã chọn**, rồi mới sửa cấu hình.
+To resolve, confirm the **client's true VLAN, Discover/Offer seen on both ends, server identifier, and selected scope** before editing configurations.
 
-### 8.2. Firewall cho DHCP relay
+### 8.2. Firewalls for DHCP Relay
 
-Kết nối DHCP qua relay có thể có đặc điểm source/destination khác gói broadcast ban đầu. Policy cần cho phép đúng traffic **giữa relay và server** theo giao thức/port/đường đi mà thiết bị thực tế sử dụng. Không mở UDP `67/68` từ mọi nguồn đến toàn mạng chỉ để khắc phục timeout.
+Relayed DHCP traffic can have different source/destination characteristics than initial broadcast packets. Policies must permit exact traffic **between the relay and server** using the protocol, ports, and paths actually used by the devices. Never open UDP `67/68` from all sources to the entire network just to fix timeouts.
 
-Đặc biệt, client ở VLAN 20 (guest) không cần quyền trực tiếp vào subnet server ngoài những dịch vụ được phê duyệt, chỉ vì DHCP server tập trung đặt ở VLAN 40. Relay và firewall phải duy trì ranh giới bảo mật.
+In particular, clients in VLAN 20 (guest) do not need direct access to the server subnet beyond approved services merely because the centralized DHCP server sits in VLAN 40. Relays and firewalls must preserve security boundaries.
 
-## 9. IPv6: static, SLAAC và DHCPv6
+## 9. IPv6: Static, SLAAC, and DHCPv6
 
-IPv6 có nhiều cách hình thành địa chỉ hơn mô hình “DHCP hoặc tự nhập IPv4”. Một interface có thể đồng thời có **link-local address**, một hoặc nhiều global/ULA addresses, địa chỉ tạm cho quyền riêng tư và địa chỉ do DHCPv6/SLAAC cấp.
+IPv6 supports more ways of forming addresses than IPv4's "DHCP or manual entry" model. A single interface can hold a **link-local address**, one or more global/ULA addresses, temporary privacy addresses, and addresses assigned by DHCPv6/SLAAC simultaneously.
 
-### 9.1. Link-local IPv6 và Neighbor Discovery
+### 9.1. Link-Local IPv6 and Neighbor Discovery
 
-Địa chỉ link-local IPv6 thuộc `fe80::/10` được dùng trong giao tiếp trên link và các chức năng nền như Neighbor Discovery. Nó **không được router chuyển tiếp qua nhiều link như địa chỉ global**. Một địa chỉ IPv6 link-local có thể tồn tại ngay cả khi host chưa có global IPv6 để truy cập mạng khác.
+IPv6 link-local addresses in `fe80::/10` are used for on-link communication and foundational functions such as Neighbor Discovery. They are **not forwarded by routers across links like global addresses**. A link-local IPv6 address exists even when a host has no global IPv6 address for reaching external networks.
 
-IPv6 dùng **ICMPv6 Neighbor Discovery (NDP)** cho nhiều chức năng mà IPv4 dùng ARP cùng các cơ chế khác. Chặn toàn bộ ICMPv6 là lỗi phổ biến có thể gây hỏng Neighbor Solicitation/Advertisement, Router Advertisement và Path MTU Discovery.
+IPv6 uses **ICMPv6 Neighbor Discovery (NDP)** for many functions that IPv4 handles with ARP and separate protocols. Blocking all ICMPv6 is a common mistake that breaks Neighbor Solicitation/Advertisement, Router Advertisements, and Path MTU Discovery.
 
-### 9.2. SLAAC và Router Advertisement
+### 9.2. SLAAC and Router Advertisements
 
-**Stateless Address Autoconfiguration (SLAAC)** cho phép host tạo địa chỉ IPv6 dựa trên prefix và thông tin nhận từ **Router Advertisement (RA)**, cùng cơ chế tạo interface identifier được OS hỗ trợ. RA cũng có thể cung cấp thông tin default router; những thuộc tính DNS có thể được quảng bá qua RA options khi hỗ trợ.
+**Stateless Address Autoconfiguration (SLAAC)** allows hosts to generate IPv6 addresses from prefixes and parameters received in **Router Advertisements (RA)** combined with an OS-supported interface-identifier mechanism. RAs also supply default router information, and DNS attributes can be advertised via RA options when supported.
 
 ```text
 IPv6 Router
    |
    |  Router Advertisement:
    |  Prefix = 2001:db8:20:10::/64
-   |  Default router lifetime và flags phù hợp
+   |  Default router lifetime and appropriate flags
    v
 Host:
-   Link-local:  fe80::.../64 (trên link)
+   Link-local:  fe80::.../64 (on-link)
    Global:      2001:db8:20:10::<interface-id>
-   Default router qua RA nếu cấu hình/nhận được hợp lệ
+   Default router learned via RA if validly configured/received
 ```
 
-Prefix `2001:db8::/32` ở đây chỉ phục vụ tài liệu. Host có thể dùng **stable privacy** hoặc **temporary IPv6 addresses**, không mặc định lấy MAC tạo EUI-64. Việc thay đổi IPv6 temporary address là tính năng thiết kế quyền riêng tư, không nhất thiết là dấu hiệu tấn công.
+The `2001:db8::/32` prefix here is strictly for documentation. Hosts may generate **stable privacy** or **temporary IPv6 addresses** rather than defaulting to MAC-derived EUI-64. Rotating temporary IPv6 addresses is a privacy feature, not necessarily an indicator of attack.
 
-### 9.3. DHCPv6 stateful và stateless
+### 9.3. Stateful and Stateless DHCPv6
 
-**DHCPv6** sử dụng cơ chế và message types khác DHCPv4; không có mô hình DORA y hệt. Các trao đổi thường gặp có thể gồm `SOLICIT`, `ADVERTISE`, `REQUEST`, `REPLY` hoặc quy trình nhanh theo năng lực hỗ trợ.
+**DHCPv6** uses different mechanisms and message types from DHCPv4; it does not mirror DORA identically. Typical exchanges include `SOLICIT`, `ADVERTISE`, `REQUEST`, `REPLY`, or rapid-commit flows where supported.
 
-Hai mô hình sử dụng thường gặp:
+Two common usage models:
 
-- **Stateful DHCPv6:** DHCPv6 cấp địa chỉ IPv6 và/hoặc thông tin khác theo phương thức phù hợp.
-- **Stateless DHCPv6:** host tự hình thành địa chỉ qua SLAAC nhưng lấy một số cấu hình bổ sung, ví dụ DNS resolver, qua DHCPv6.
+- **Stateful DHCPv6:** DHCPv6 assigns IPv6 addresses and/or other information via the appropriate exchange.
+- **Stateless DHCPv6:** hosts self-form addresses via SLAAC while obtaining supplemental parameters, such as DNS resolvers, via DHCPv6.
 
-**Điểm đặc biệt:** Default router IPv6 thông thường được học qua **Router Advertisement**, không phải qua DHCPv6 như DHCPv4 option router. Các cờ `M` và `O` trong RA có thể hướng dẫn host sử dụng DHCPv6, nhưng hành vi cụ thể tùy hệ điều hành và chính sách; không áp chúng như công tắc bảo đảm mọi client sẽ có cách cấu hình giống nhau.
+**Key distinction:** IPv6 default routers are normally learned through **Router Advertisements**, not through DHCPv6 akin to DHCPv4's router option. The `M` and `O` flags in RAs guide hosts on using DHCPv6, but exact behavior varies by OS and policy; do not treat them as guaranteed switches forcing identical configuration across every client.
 
-| Cơ chế | Địa chỉ | Default gateway | DNS và cấu hình bổ sung |
+| Mechanism | Address | Default Gateway | DNS and Supplemental Config |
 |---|---|---|---|
-| IPv6 static | Cấu hình thủ công/management system | Route thủ công hoặc học theo RA tùy thiết kế | Cấu hình riêng hoặc học bằng cơ chế khác |
-| SLAAC | Host tạo địa chỉ từ prefix/RA | RA | RA RDNSS hoặc nguồn khác nếu hỗ trợ |
-| DHCPv6 stateful | Server cấp IPv6 và thông tin theo yêu cầu | Thường vẫn từ RA | DHCPv6 options phù hợp |
-| SLAAC + stateless DHCPv6 | SLAAC tạo địa chỉ | RA | DHCPv6 cung cấp thông số khác như DNS |
+| IPv6 static | Manual/management system config | Manual route or learned via RA per design | Configured separately or via another mechanism |
+| SLAAC | Host generates address from prefix/RA | RA | RA RDNSS or another source if supported |
+| Stateful DHCPv6 | Server assigns IPv6 and requested info | Typically still from RA | Appropriate DHCPv6 options |
+| SLAAC + stateless DHCPv6 | SLAAC creates address | RA | DHCPv6 provides parameters such as DNS |
 
-DHCPv6 thường dùng **UDP 546 ở client** và **UDP 547 ở server/relay**, kèm cơ chế multicast/relay tương ứng; không giả định broadcast IPv4 tồn tại trên IPv6.
+DHCPv6 typically uses **UDP 546 on the client** and **UDP 547 on the server/relay** alongside corresponding multicast/relay mechanisms; do not assume IPv4-style broadcast exists in IPv6.
 
-### 9.4. Duplicate Address Detection và những giới hạn
+### 9.4. Duplicate Address Detection and Limitations
 
-IPv6 sử dụng cơ chế **Duplicate Address Detection (DAD)** để kiểm tra một địa chỉ dự kiến trên link có bị xung đột hay không theo protocol. Tuy nhiên DAD không phải hệ thống xác thực thiết bị; một host có thể nhận thông tin RA hoặc NDP giả trong môi trường lớp 2 thiếu phòng vệ.
+IPv6 uses **Duplicate Address Detection (DAD)** to check whether a candidate address is already in use on the link per protocol rules. However, DAD is not a device authentication system; a host can still receive spoofed RA or NDP messages on a Layer-2 segment lacking defenses.
 
-RA Guard, DHCPv6 Guard và các cơ chế kiểm soát tại switch có thể giúp giảm một số nguy cơ, nhưng cần cấu hình phù hợp với IPv6 extension headers/đặc điểm nền tảng và không coi chúng là biện pháp duy nhất.
+RA Guard, DHCPv6 Guard, and switch controls help mitigate certain threats, but must be configured with attention to IPv6 extension headers and platform specifics rather than treated as standalone defenses.
 
-## 10. IP Address Management (IPAM): quản lý toàn bộ vòng đời địa chỉ
+## 10. IP Address Management (IPAM): Managing the Full Address Lifecycle
 
-**IPAM** là tập quy trình/công cụ quản lý không gian địa chỉ, subnet, phân bổ, reservation, trạng thái sử dụng, quan hệ với tài sản và lịch sử thay đổi. Một spreadsheet chỉ ghi “IP này của máy A” có thể không đủ khi mạng dùng DHCP, NAT, IPv6 privacy addresses và workload cloud tự động tạo/xóa.
+**IPAM** is the set of processes/tools for managing address space, subnets, allocations, reservations, usage state, asset linkages, and change history. A spreadsheet saying "this IP belongs to machine A" becomes inadequate when networks use DHCP, NAT, IPv6 privacy addresses, and dynamically created/destroyed cloud workloads.
 
-### 10.1. Dữ liệu IPAM tối thiểu
+### 10.1. Minimum IPAM Data
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| Network/prefix | `10.20.10.0/24` | Tránh chồng lấn, hỗ trợ route/ACL và capacity planning. |
-| VLAN/VRF/VPC/zone | `VLAN10-CORP` | Biết địa chỉ thuộc ranh giới mạng nào. |
-| Allocation type | `static`, `dynamic`, `reservation`, `cloud-managed` | Xác định chủ thể cấp và vòng đời. |
-| IP/lease interval | `10.20.10.55`, thời gian lease | Biết ai giữ IP ở **thời điểm cụ thể**. |
-| Owner/asset ID | `laptop-asset-042` | Truy vết thiết bị và người chịu trách nhiệm. |
-| Client ID/MAC/DUID (khi cần) | Giá trị có kiểm soát truy cập | Đối chiếu DHCP và hiện tượng thiết bị đổi định danh. |
-| Gateway/DNS/scope | `10.20.10.1`, `10.20.40.53` | Điều tra lỗi cấu hình. |
-| Lifecycle | `reserved`, `assigned`, `available`, `retired` | Không tái sử dụng trước khi thu hồi/quyết định hợp lệ. |
-| Change history | Ai/điều gì/khi nào/ticket | Audit, rollback và quản trị cấu hình. |
+| Network/prefix | `10.20.10.0/24` | Avoid overlaps; support routing/ACLs and capacity planning. |
+| VLAN/VRF/VPC/zone | `VLAN10-CORP` | Identify which network boundary the address belongs to. |
+| Allocation type | `static`, `dynamic`, `reservation`, `cloud-managed` | Identify issuing authority and lifecycle. |
+| IP/lease interval | `10.20.10.55`, lease window | Know who held the IP at a **specific point in time**. |
+| Owner/asset ID | `laptop-asset-042` | Trace device and responsible party. |
+| Client ID/MAC/DUID (as needed) | Access-controlled value | Correlate DHCP and handle identifier changes. |
+| Gateway/DNS/scope | `10.20.10.1`, `10.20.40.53` | Diagnose configuration errors. |
+| Lifecycle | `reserved`, `assigned`, `available`, `retired` | Prevent reuse prior to valid reclamation/decision. |
+| Change history | Who/what/when/ticket | Auditing, rollback, and configuration governance. |
 
-Tùy yêu cầu quyền riêng tư, không phải tất cả trường định danh cần lưu vô thời hạn. Nên giới hạn quyền xem MAC/user/IP history theo chính sách dữ liệu của tổ chức.
+Depending on privacy requirements, not every identifier field should be stored indefinitely. Restrict read access to MAC/user/IP histories according to organizational data policy.
 
-### 10.2. Tại sao log lease theo thời gian quan trọng?
+### 10.2. Why Timestamped Lease Logs Matter
 
-Một firewall log lúc `09:30` ghi source `10.20.20.88`. Nếu DHCP pool dynamic có tái cấp địa chỉ, tại `17:00` IP này có thể thuộc thiết bị khác. Muốn điều tra sự kiện, cần đối chiếu:
+A firewall log at `09:30` records source `10.20.20.88`. If a dynamic DHCP pool reuses addresses, by `17:00` that IP may belong to another device. Investigating the event requires checking:
 
-1. Timestamp có timezone và sai số đồng hồ.
-2. DHCP lease tại **thời điểm sự kiện**, không chỉ lease hiện tại.
-3. VLAN/SSID, switch port hoặc AP và thông tin NAC/VPN.
-4. NAT translation log nếu chỉ còn public IP/port.
-5. Danh tính người dùng/thiết bị từ nguồn đáng tin cậy.
+1. Timestamps with timezones and clock skew accounted for.
+2. The DHCP lease **at the time of the event**, not just the current lease.
+3. VLAN/SSID, switch port or AP, and NAC/VPN records.
+4. NAT translation logs if only a public IP/port is logged.
+5. User/device identity from authoritative sources.
 
-**Không quy kết một người dùng chỉ dựa trên IP hiện tại.** NAT, IP reuse, randomized MAC và thiết bị dùng chung đều có thể làm sai mối liên hệ.
+**Never attribute a user solely from a current IP.** NAT, IP reuse, randomized MACs, and shared devices can all invalidate naive attribution.
 
-### 10.3. Capacity planning cho pool
+### 10.3. Pool Capacity Planning
 
-Nếu một VLAN khách có pool 180 địa chỉ, còn 250 thiết bị có thể kết nối đồng thời, việc DHCP hết IP là rủi ro thiết kế. Dùng các số đo:
+If a guest VLAN has a 180-address pool while 250 devices may connect concurrently, DHCP exhaustion is a design flaw. Track:
 
-- Số thiết bị đồng thời cực đại, không chỉ số lượng thiết bị đăng ký.
-- Số lease chưa hết hạn, reservation, excluded addresses và khoảng dự phòng.
-- Tốc độ khách đến/rời mạng, lease duration, MAC randomization.
-- Khả năng thêm subnet hoặc thay đổi subnet/VLAN và hậu quả tới các thiết bị.
+- Peak concurrent devices, not merely registered device count.
+- Unexpired leases, reservations, excluded addresses, and headroom.
+- Guest arrival/departure churn, lease duration, and MAC randomization.
+- Feasibility of adding subnets or re-architecting VLANs/subnets and client impact.
 
-**Rút ngắn lease** có thể giúp tái sử dụng IP khi khách rời mạng, nhưng không tạo thêm địa chỉ cho những thiết bị đang hoạt động cùng lúc. Nếu nhu cầu đồng thời vượt capacity, cần thiết kế lại prefix/pool hoặc phân đoạn.
+**Shortening leases** helps recycle IPs once guests leave, but does not create additional addresses for devices active at the same time. If concurrent demand exceeds capacity, redesign the prefix/pool or segmentation.
 
-## 11. DHCP, DNS và firewall phải nhất quán
+## 11. DHCP, DNS, and Firewalls Must Remain Consistent
 
-### 11.1. Địa chỉ cấp đúng nhưng DNS sai
+### 11.1. Correct Address Assigned but Wrong DNS
 
-Client có thể được cấp:
+A client might receive:
 
 ```text
 IP:       10.20.10.55/24
 Gateway:  10.20.10.1
-DNS:      192.0.2.53   (chỉ là địa chỉ ví dụ, không truy cập được ở lab này)
+DNS:      192.0.2.53   (illustrative address only; unreachable in this lab)
 ```
 
-Máy có thể ping gateway hoặc kết nối bằng IP, nhưng không resolve tên dịch vụ. Nguyên nhân nằm ở **DHCP option DNS**, đường route/firewall tới resolver, hoặc cấu hình resolver chứ không nhất thiết do “không có Internet”.
+The machine can ping the gateway or connect by IP, yet cannot resolve service names. The cause lies in the **DHCP DNS option**, routing/firewall paths to the resolver, or resolver settings—not necessarily "no Internet."
 
-Khi chuyển mạng hoặc VPN, split DNS và search domain có thể thay đổi; cần xác định resolver hiệu lực mà ứng dụng thật sự dùng.
+When switching networks or connecting to a VPN, split DNS and search domains can change; verify which effective resolver the application actually queries.
 
-### 11.2. DHCP và Dynamic DNS (DDNS)
+### 11.2. DHCP and Dynamic DNS (DDNS)
 
-Trong một số mạng, DHCP server hoặc client cập nhật bản ghi DNS theo chính sách, ví dụ:
+In some networks, the DHCP server or client updates DNS records per policy, for example:
 
 ```text
 host-042.corp.example.test  ->  10.20.10.55
 ```
 
-**DDNS** hữu ích khi IP thay đổi nhưng tên thiết bị cần ổn định. Tuy nhiên cập nhật record phải được xác thực/ủy quyền, giới hạn zone và theo dõi stale records. Một client không tin cậy không nên có quyền tùy ý ghi đè hostname của máy quan trọng.
+**DDNS** helps keep hostnames stable while IPs change. However, record updates must be authenticated/authorized, restricted by zone, and monitored for stale entries. Untrusted clients must not be permitted to arbitrarily overwrite hostnames of critical machines.
 
-DNS TTL và DHCP lease duration có mục đích khác nhau; giảm TTL DNS không làm địa chỉ DHCP tự renew, còn lease mới không tự bảo đảm DNS record đã được cập nhật.
+DNS TTL and DHCP lease duration serve different purposes; lowering DNS TTL does not force DHCP renewal, and obtaining a new lease does not guarantee the DNS record has updated.
 
-### 11.3. Chính sách firewall theo IP và việc tái cấp
+### 11.3. IP-Based Firewall Policies and Address Reuse
 
-Một rule `10.20.10.55 → database:5432 ALLOW` có thể vô tình cấp quyền cho thiết bị khác nếu IP được cấp động về sau. Với môi trường nhạy cảm:
+A rule `10.20.10.55 → database:5432 ALLOW` can inadvertently grant access to another device if the IP is later reassigned dynamically. For sensitive environments:
 
-- Ưu tiên chính sách theo **identity/workload security group** nếu nền tảng hỗ trợ.
-- Hạn chế nguồn ở đúng subnet/segment và xác thực ứng dụng.
-- Theo dõi IPAM/lease và cập nhật policy khi tài sản thay đổi.
-- Không coi DHCP reservation là cơ chế chống giả mạo địa chỉ.
+- Prefer policies based on **identity/workload security groups** where supported by the platform.
+- Restrict sources to the appropriate subnet/segment and enforce application authentication.
+- Monitor IPAM/leases and update policies when assets change.
+- Do not treat DHCP reservations as an anti-spoofing control.
 
-## 12. Rủi ro bảo mật khi cấp địa chỉ tự động
+## 12. Security Risks in Automated Address Allocation
 
-### 12.1. Rogue DHCP server
+### 12.1. Rogue DHCP Server
 
-Một thiết bị không được phép có thể gửi DHCPOFFER trong cùng broadcast domain, dẫn client nhận cấu hình sai, chẳng hạn gateway hoặc DNS resolver do kẻ tấn công kiểm soát. Hậu quả có thể là ngắt kết nối, thay đổi đường truy cập hoặc tạo điều kiện theo dõi/chuyển hướng traffic.
+An unauthorized device can send DHCPOFFER on the same broadcast domain, causing clients to adopt rogue settings such as an attacker-controlled gateway or DNS resolver. Consequences include outages, altered traffic paths, or opportunities for traffic interception/redirection.
 
-**Phòng vệ:** DHCP snooping, kiểm soát cổng tin cậy, 802.1X/NAC, phân đoạn khách/IoT, giám sát DHCPOFFER bất thường, bảo vệ quyền cấu hình switch/AP. Không chỉ dựa vào tên DHCP server do packet tự khai.
+**Mitigations:** DHCP snooping, trusted port controls, 802.1X/NAC, guest/IoT segmentation, monitoring anomalous DHCPOFFERs, and protecting switch/AP admin privileges. Do not rely solely on the server name self-reported in packets.
 
-### 12.2. DHCP starvation và pool exhaustion
+### 12.2. DHCP Starvation and Pool Exhaustion
 
-Một lượng lớn yêu cầu địa chỉ hoặc nhiều client identifiers có thể làm pool cạn, khiến thiết bị hợp lệ không lấy được IP. Nhưng **pool exhaustion cũng có thể là sự cố vận hành** do mạng khách tăng đột biến, reservation sai hoặc lease quá dài.
+A high volume of address requests or spoofed client identifiers can deplete a pool, preventing legitimate devices from obtaining IPs. Yet **pool exhaustion can also be an operational incident** caused by guest spikes, wrong reservations, or overly long leases.
 
-Biện pháp giảm rủi ro gồm port security/rate limiting theo khả năng switch, DHCP snooping, kiểm soát thiết bị gia nhập mạng, giám sát utilization và capacity planning. Điều tra cần phân biệt lưu lượng tấn công với đỉnh nhu cầu hợp lệ.
+Mitigations include port security/rate limiting per switch capability, DHCP snooping, network admission control, utilization monitoring, and capacity planning. Investigations must separate attack traffic from legitimate demand peaks.
 
-### 12.3. DHCP snooping và trust boundary
+### 12.3. DHCP Snooping and Trust Boundaries
 
-**DHCP snooping** trên switch hỗ trợ có thể đánh dấu:
+**DHCP snooping** on supporting switches designates:
 
-- **Untrusted ports:** thường là cổng nối client, hạn chế hoặc chặn thông điệp DHCP server không mong muốn.
-- **Trusted ports:** thường là uplink về DHCP server/relay được phép, có thể chấp nhận thông điệp DHCP server.
+- **Untrusted ports:** typically client-facing ports, restricting or dropping unexpected DHCP server messages.
+- **Trusted ports:** typically uplinks toward authorized DHCP servers/relays, permitted to forward DHCP server messages.
 
-Switch có thể tạo **binding table** liên hệ địa chỉ IP–MAC–port–VLAN–lease. Bảng này hữu ích cho các tính năng như Dynamic ARP Inspection (DAI) hoặc IP Source Guard khi được hỗ trợ.
+The switch can construct a **binding table** mapping IP–MAC–port–VLAN–lease. This table supports features such as Dynamic ARP Inspection (DAI) or IP Source Guard where supported.
 
-**Cấu hình trusted port sai** có thể làm DHCP ngừng hoạt động hoặc để rogue server phát offer. Không bật toàn bộ cổng là trusted chỉ để “sửa” lỗi mạng. Trên trunk, relay và topology phức tạp, phải kiểm tra hành vi cụ thể của nền tảng.
+**Misconfiguring trusted ports** can break DHCP or allow rogue servers to send offers. Never mark all ports trusted simply to "fix" network outages. Across trunks, relays, and complex topologies, verify exact platform behavior.
 
-### 12.4. ARP spoofing, IP spoofing và thiết bị đặt static
+### 12.4. ARP Spoofing, IP Spoofing, and Statically Configured Devices
 
-DHCP snooping chỉ quan sát các trao đổi DHCP thuộc phạm vi hỗ trợ; nó **không tự ngăn mọi hành vi giả mạo IP**. Một host có thể tự cấu hình IP static hoặc phát ARP giả, tùy biện pháp lớp 2 đang triển khai.
+DHCP snooping only inspects supported DHCP exchanges; it **does not prevent all IP spoofing**. A host can still statically configure an IP or emit spoofed ARPs depending on Layer-2 defenses deployed.
 
-Cần kết hợp:
+Combine it with:
 
-- **Dynamic ARP Inspection:** dùng binding hoặc cơ chế xác thực phù hợp để phát hiện ARP bất thường.
-- **IP Source Guard:** kiểm tra nguồn IP/MAC/port theo khả năng switch.
-- **802.1X/NAC:** xác thực việc thiết bị/người dùng được gia nhập mạng và có thể gán VLAN động.
-- **Host firewall, segmentation và identity-aware policy:** hạn chế lưu lượng ngay cả khi địa chỉ được cấp hợp lệ.
-- **Logging/SIEM/NDR:** phát hiện IP/MAC churn, rogue offers, lỗi DHCP, vi phạm policy và các sự kiện liên quan.
+- **Dynamic ARP Inspection:** validates ARP using bindings or suitable authentication to detect abnormal ARP.
+- **IP Source Guard:** checks source IP/MAC/port per switch capabilities.
+- **802.1X/NAC:** authenticates device/user admission and can dynamically assign VLANs.
+- **Host firewalls, segmentation, and identity-aware policies:** constrain traffic even when addresses are validly assigned.
+- **Logging/SIEM/NDR:** detect IP/MAC churn, rogue offers, DHCP errors, policy violations, and related events.
 
-Một thiết bị đặt IP tĩnh có thể **không có DHCP snooping binding**. Khi sử dụng DAI/IP Source Guard, cần cơ chế khai báo tĩnh/ngoại lệ được kiểm soát cho các thiết bị hợp lệ, tránh khóa nhầm máy in, router hoặc IoT.
+A statically configured device may **lack a DHCP snooping binding**. When enabling DAI/IP Source Guard, configure controlled static bindings/exceptions for legitimate static assets to avoid locking out printers, routers, or IoT devices.
 
-### 12.5. IPv6 RA và rogue DHCPv6
+### 12.5. IPv6 RA and Rogue DHCPv6
 
-Trên mạng dual-stack, kiểm soát DHCPv4 không giải quyết hoàn toàn IPv6. Một thiết bị có thể phát **Router Advertisement không được phép**, làm host học default router hoặc prefix sai. Ngoài ra có nguy cơ DHCPv6 server/relay không được ủy quyền.
+On dual-stack networks, DHCPv4 controls do not cover IPv6. A device can emit **unauthorized Router Advertisements**, causing hosts to learn incorrect default routers or prefixes. Unauthorized DHCPv6 servers/relays pose additional risk.
 
-Biện pháp thích hợp có thể gồm **RA Guard, DHCPv6 Guard, kiểm soát port, NAC, IPv6 firewall và giám sát NDP**, phù hợp khả năng switch và topology. Không vô hiệu hóa toàn bộ ICMPv6 vì RA/NDP/PMTU là thành phần nền của mạng IPv6.
+Appropriate controls include **RA Guard, DHCPv6 Guard, port controls, NAC, IPv6 firewalls, and NDP monitoring**, matched to switch capability and topology. Never disable all ICMPv6, as RA/NDP/PMTU are foundational to IPv6.
 
-## 13. Static/dynamic trong mô hình phân đoạn và hạ tầng cloud
+## 13. Static/Dynamic Addressing in Segmented and Cloud Architectures
 
-Ví dụ thiết kế mạng doanh nghiệp:
+Example enterprise network design:
 
-| Vùng | Subnet | Thiết bị | Cơ chế địa chỉ | Kiểm soát liên quan |
+| Zone | Subnet | Devices | Addressing Mechanism | Related Controls |
 |---|---|---|---|---|
-| VLAN 10 CORP | `10.20.10.0/24` | Laptop nhân viên | DHCP scope, lease theo nhu cầu | 802.1X, DHCP snooping, firewall tới ứng dụng nội bộ. |
-| VLAN 20 GUEST | `10.20.20.0/24` | Khách Wi-Fi | DHCP scope riêng, capacity đủ | Guest isolation, deny guest → corp/server, DNS policy. |
-| VLAN 30 IOT | `10.20.30.0/24` | Camera/máy in | Reservation hoặc static có IPAM | Chặn IoT → mạng nhạy cảm, NAC/DAI phù hợp. |
-| VLAN 40 SERVER | `10.20.40.0/24` | API/DB/DNS/DHCP | Địa chỉ ổn định theo vai trò hoặc service endpoint | Firewall, TLS/mTLS, authN/authZ, monitoring. |
-| VLAN 50 MGMT | `10.20.50.0/24` | Switch/router/firewall | Thường static/địa chỉ quản lý cố định | Chỉ từ VPN/bastion được phép, logging quản trị. |
+| VLAN 10 CORP | `10.20.10.0/24` | Employee laptops | DHCP scope, lease per need | 802.1X, DHCP snooping, firewall to internal apps. |
+| VLAN 20 GUEST | `10.20.20.0/24` | Guest Wi-Fi | Dedicated DHCP scope, adequate capacity | Guest isolation, deny guest → corp/server, DNS policy. |
+| VLAN 30 IOT | `10.20.30.0/24` | Cameras/printers | Reservation or IPAM-backed static | Block IoT → sensitive networks, suitable NAC/DAI. |
+| VLAN 40 SERVER | `10.20.40.0/24` | API/DB/DNS/DHCP | Role-based stable address or service endpoint | Firewall, TLS/mTLS, authN/authZ, monitoring. |
+| VLAN 50 MGMT | `10.20.50.0/24` | Switches/routers/firewalls | Usually static/fixed management addresses | Only from authorized VPN/bastion, admin logging. |
 
-### 13.1. Phân đoạn khác với phân bổ IP
+### 13.1. Segmentation Differs from Address Allocation
 
-Việc tạo `VLAN 20` và một DHCP scope `10.20.20.0/24` **không tự chặn khách truy cập server**. Khi có routing giữa VLAN, cần ACL/firewall đúng điểm giao cắt; khi các host cùng VLAN cần tách nhau, có thể cần port/client isolation, host firewall hoặc microsegmentation.
+Creating `VLAN 20` and DHCP scope `10.20.20.0/24` **does not automatically block guests from accessing servers**. When inter-VLAN routing exists, enforce ACLs/firewalls at choke points; when hosts in the same VLAN must be separated, apply port/client isolation, host firewalls, or microsegmentation.
 
-Địa chỉ tĩnh của database cũng không biến database thành “private”. Tính riêng tư phải xét subnet/route, public exposure, security group, host firewall, xác thực và quyền truy cập.
+A database's static address likewise does not make the database "private." Privacy depends on subnet/routing, public exposure, security groups, host firewalls, authentication, and authorization.
 
-### 13.2. DHCP trong cloud và container
+### 13.2. DHCP in Cloud and Containers
 
-Cloud platform thường có **control plane gán private IP cho network interface**. Guest OS có thể nhận cấu hình bằng DHCP hoặc cơ chế tự động do nền tảng cung cấp. Do đó:
+Cloud platforms typically have a **control plane assigning private IPs to network interfaces**. The guest OS may obtain configuration via DHCP or platform-provided automation. Consequently:
 
-- Một private IP có thể được **giữ ổn định tại cloud ENI** trong khi trong VM, interface hiển thị đang dùng DHCP.
-- Public IP có thể động hoặc gắn với đối tượng IP tĩnh/reserved của cloud theo dịch vụ.
-- Không nên đặt IP thủ công trong guest OS trái với cơ chế được cloud hỗ trợ; có thể gây mất kết nối và lệch cấu hình.
-- Trong Kubernetes, Pod IP thường do CNI quản lý, có thể đổi/tái sử dụng; ứng dụng nên dùng Service/DNS và policy theo workload.
+- A private IP can be **held fixed on the cloud ENI** while the guest VM interface shows DHCP enabled.
+- Public IPs may be ephemeral or bound to cloud static/reserved IP objects depending on the service.
+- Avoid setting IPs manually inside the guest OS contrary to cloud-supported mechanisms, which can cause connectivity loss and config drift.
+- In Kubernetes, Pod IPs are managed by the CNI and can rotate/be reused; applications should rely on Services/DNS and workload-based policies.
 
-Không giả định một địa chỉ thuộc DHCP pool truyền thống chỉ vì VM có trường `DHCP Enabled: Yes`. Cần hiểu **ai có thẩm quyền cấp IP ở tầng hạ tầng**.
+Do not assume an address comes from a traditional DHCP pool merely because a VM reports `DHCP Enabled: Yes`. Determine **which entity holds IP allocation authority at the infrastructure layer**.
 
-### 13.3. VPN và remote users
+### 13.3. VPNs and Remote Users
 
-VPN có thể cấp các địa chỉ tunnel từ một pool riêng, không giống IP của Wi-Fi/LAN; một user còn có thể đi qua NAT và dùng nhiều thiết bị. Khi thiết kế access policy và log, phải phân biệt:
+VPNs may allocate tunnel addresses from dedicated pools distinct from Wi-Fi/LAN IPs; users may also traverse NAT and connect from multiple devices. When designing access policies and logging, distinguish:
 
-1. Public IP trước VPN.
-2. Tunnel/client IP được cấp trong phiên.
-3. Inner source IP sau khi giải mã tunnel.
-4. Danh tính người dùng/thiết bị được VPN xác thực.
+1. Pre-VPN public IP.
+2. Tunnel/client IP assigned for the session.
+3. Inner source IP after tunnel decryption.
+4. User/device identity authenticated by the VPN.
 
-Một `10.x.x.x` trong log backend chưa đủ để quy kết người dùng nếu không có VPN session/NAT/lease mapping đúng thời gian.
+A `10.x.x.x` address in a backend log is insufficient to attribute a user without time-aligned VPN session/NAT/lease mappings.
 
-## 14. Troubleshooting static và dynamic address
+## 14. Troubleshooting Static and Dynamic Addressing
 
-### 14.1. Quy trình chẩn đoán theo lớp
+### 14.1. Layered Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Client không truy cập được dịch vụ"] --> B{"Link và VLAN/SSID đúng?"}
-    B -- Không --> C["Kiểm tra port/AP, authentication, trunk, L2"]
-    B -- Có --> D{"Có địa chỉ IP và prefix hợp lệ?"}
-    D -- Không --> E["DHCP DORA/relay/scope hoặc cấu hình static"]
-    D -- Có --> F{"Gateway/route phù hợp?"}
-    F -- Không --> G["Kiểm tra mask/prefix, gateway, RA, route"]
-    F -- Có --> H{"DNS resolver hoạt động?"}
-    H -- Không --> I["DHCP DNS options, resolver path, split DNS"]
-    H -- Có --> J{"Transport/TLS/app hoạt động?"}
-    J -- Không --> K["Firewall, NAT, listener, cert, auth, logs"]
-    J -- Có --> L["Kiểm tra tính ổn định và ghi nhận kết quả"]
+    A["Client cannot reach service"] --> B{"Link and VLAN/SSID correct?"}
+    B -- No --> C["Check port/AP, authentication, trunk, L2"]
+    B -- Yes --> D{"Valid IP and prefix present?"}
+    D -- No --> E["DHCP DORA/relay/scope or static config"]
+    D -- Yes --> F{"Gateway/route appropriate?"}
+    F -- No --> G["Check mask/prefix, gateway, RA, routes"]
+    F -- Yes --> H{"DNS resolver working?"}
+    H -- No --> I["DHCP DNS options, resolver path, split DNS"]
+    H -- Yes --> J{"Transport/TLS/app working?"}
+    J -- No --> K["Firewall, NAT, listener, cert, auth, logs"]
+    J -- Yes --> L["Verify stability and document findings"]
 ```
 
-### 14.2. Bảng triệu chứng
+### 14.2. Symptom Matrix
 
-| Triệu chứng | Khả năng cần kiểm tra | Bằng chứng |
+| Symptom | Possibilities to Check | Evidence |
 |---|---|---|
-Máy có `169.254.x.x` | DHCP không nhận được cấu hình IPv4 hợp lệ; client fallback link-local | Discover/Offer, VLAN, DHCP relay, server, scope, cổng và log. |
-| IP đúng subnet nhưng không tới gateway | Sai VLAN/mask, ARP, gateway lỗi, L2 policy | MAC/ARP table, port VLAN, route, interface counters. |
-| Nhận IP `10.20.20.x` thay vì `10.20.10.x` | Gán nhầm VLAN, relay/scope sai, rogue DHCP | DHCP server identifier, port, offer, IPAM. |
-| Hai máy lúc được lúc không với cùng IP | IP conflict, ARP flapping, address reuse | ARP/neighbor, DHCP leases, IPAM và MAC theo thời gian. |
-| Lease không renew được | Server không phản hồi, route/relay lỗi, policy chặn hoặc timeout | Log DHCPREQUEST/ACK/NAK, T1/T2 và packet tương ứng. |
-| IP mới được cấp, hostname vẫn trỏ IP cũ | DNS/DDNS/cache không đồng bộ | A/PTR, negative/positive cache, DNS update log, lease. |
-| Truy cập bằng IP được nhưng tên miền lỗi | DNS resolver hoặc policy | DHCP option 6, route/firewall tới resolver, DNS RCODE. |
-| Chỉ IPv6 hỏng | RA/SLAAC/DHCPv6/NDP/firewall IPv6 | RA, prefix, default route, DAD, ICMPv6, UDP 546/547. |
-| DHCP pool cạn dù ít thiết bị online | Lease dài, nhiều client IDs, reservation/excluded sai hoặc lưu lượng bất thường | Pool utilization, lease history, MAC/ID churn, thời điểm khách ra/vào. |
-| Cloud VM hiện DHCP nhưng cần IP ổn định | Control plane đã gắn fixed private IP hoặc IP bị thay khi thay ENI | Cloud interface metadata, IaC, network assignments. |
+| Host has `169.254.x.x` | Failed to receive valid IPv4 DHCP config; client fell back to link-local | Discover/Offer, VLAN, DHCP relay, server, scope, port, and logs. |
+| IP in right subnet but cannot reach gateway | Wrong VLAN/mask, ARP, broken gateway, L2 policy | MAC/ARP tables, port VLAN, routes, interface counters. |
+| Received `10.20.20.x` instead of `10.20.10.x` | Wrong VLAN assignment, faulty relay/scope, rogue DHCP | DHCP server identifier, port, offers, IPAM. |
+| Two hosts work intermittently on same IP | IP conflict, ARP flapping, address reuse | ARP/neighbor tables, DHCP leases, IPAM, and MACs over time. |
+| Lease fails to renew | Server unresponsive, broken route/relay, blocked by policy, or timeout | DHCPREQUEST/ACK/NAK logs, T1/T2, and matching packets. |
+| New IP assigned, hostname still points to old IP | DNS/DDNS/cache out of sync | A/PTR records, negative/positive cache, DNS update logs, leases. |
+| IP connectivity works, domain names fail | DNS resolver or policy issue | DHCP option 6, route/firewall to resolver, DNS RCODE. |
+| Only IPv6 broken | RA/SLAAC/DHCPv6/NDP/IPv6 firewall | RAs, prefixes, default route, DAD, ICMPv6, UDP 546/547. |
+| DHCP pool exhausted despite few online devices | Long leases, many client IDs, wrong reservations/exclusions, or anomalous traffic | Pool utilization, lease history, MAC/ID churn, client join/leave times. |
+| Cloud VM shows DHCP but needs stable IP | Control plane fixed the private IP or IP changed upon ENI swap | Cloud interface metadata, IaC, network assignments. |
 
-### 14.3. Quan sát DHCPv4 bằng packet capture
+### 14.3. Observing DHCPv4 via Packet Capture
 
-Trên một Linux host hoặc sensor có quyền, ví dụ:
+On an authorized Linux host or sensor, for example:
 
 ```bash
-# Ghi lại trao đổi DHCPv4 trên interface phù hợp.
+# Record DHCPv4 exchanges on the appropriate interface.
 sudo tcpdump -ni eth0 -e -vv '(udp port 67 or udp port 68)'
 
-# Lưu vào PCAP trong một khoảng thời gian ngắn phục vụ điều tra.
+# Save to PCAP for a brief window for investigation.
 sudo tcpdump -ni eth0 -s 0 -w dhcp-debug.pcap \
   '(udp port 67 or udp port 68)'
 ```
 
-`eth0` chỉ là interface minh họa. Tại client, có thể thấy Discover/Request và Offer/ACK nếu lưu lượng đi qua vị trí capture; tại server qua relay, nguồn/đích và thông tin relay có thể khác. Bắt sai interface hoặc bị VLAN/offload/capture filter ảnh hưởng **không chứng minh server không hề gửi Offer**.
+`eth0` is illustrative only. On a client, Discover/Request and Offer/ACK appear if traffic passes the capture point; on a server behind a relay, source/destination addresses and relay metadata differ. Capturing on the wrong interface or hitting VLAN/offload/capture-filter effects **does not prove the server never sent an Offer**.
 
-Wireshark có thể dùng filter `bootp` để quan sát DHCPv4 trong các phiên bản/dissector phổ biến, đồng thời xem Transaction ID (`xid`), `chaddr`, message type, offered address (`yiaddr`), server identifier, lease time, router/DNS options và relay `giaddr` khi có.
+Wireshark can filter with `bootp` to inspect DHCPv4 in common versions/dissectors, checking Transaction ID (`xid`), `chaddr`, message type, offered address (`yiaddr`), server identifier, lease time, router/DNS options, and relay `giaddr` if present.
 
-### 14.4. Kiểm tra DHCPv6 và Router Advertisement
+### 14.4. Inspecting DHCPv6 and Router Advertisements
 
 ```bash
-# Quan sát DHCPv6 (UDP 546/547) và ICMPv6 liên quan IPv6.
+# Observe DHCPv6 (UDP 546/547) and IPv6-related ICMPv6.
 sudo tcpdump -ni eth0 '(udp port 546 or udp port 547 or icmp6)'
 
-# Địa chỉ và route IPv6 hiện có.
+# Current IPv6 addresses and routes.
 ip -6 address show
 ip -6 route show
 ```
 
-Khi chẩn đoán IPv6, phân biệt **link-local**, **global/ULA**, địa chỉ temporary, trạng thái DAD và default route từ RA. Có một địa chỉ IPv6 không đủ để kết luận máy có đường đến Internet IPv6.
+When diagnosing IPv6, distinguish **link-local**, **global/ULA**, temporary addresses, DAD status, and default routes from RA. Having an IPv6 address does not prove the host has IPv6 Internet reachability.
 
-### 14.5. Lệnh kiểm tra trên Windows
+### 14.5. Windows Inspection Commands
 
 ```powershell
 ipconfig /all
@@ -685,63 +685,63 @@ Get-NetRoute
 Get-DnsClientServerAddress
 ```
 
-Trong quá trình điều tra có thể phải renew lease, nhưng **release/renew có thể làm mất kết nối tạm thời**. Chỉ thực hiện trên interface và hệ thống được phép, tránh chạy từ xa trên server quan trọng khi không có kênh dự phòng.
+During investigation a lease renewal may be required, but **release/renew can drop connectivity temporarily**. Perform this only on authorized interfaces and systems, avoiding remote execution on critical servers lacking a fallback channel.
 
-## 15. Các tình huống thực tế cần phân biệt
+## 15. Real-World Scenarios to Distinguish
 
-### Tình huống A — Máy nhân viên vào VLAN khách
+### Scenario A — Employee Machine Lands in Guest VLAN
 
-**Dấu hiệu:** Laptop có IP `10.20.20.80`, gateway `10.20.20.1`, trong khi chính sách yêu cầu thuộc VLAN 10.
+**Symptom:** Laptop gets IP `10.20.20.80`, gateway `10.20.20.1`, while policy specifies VLAN 10.
 
-**Giả thuyết:** Port access hoặc SSID/RADIUS gán VLAN 20, DHCP relay gửi từ subnet guest hoặc client kết nối nhầm SSID.
+**Hypothesis:** Access port or SSID/RADIUS assigned VLAN 20, DHCP relay forwarded from the guest subnet, or the client connected to the wrong SSID.
 
-**Kiểm chứng:** Xác nhận port/SSID, trạng thái 802.1X/NAC, thông tin VLAN của switch/AP, DHCP transaction và server identifier. Không sửa scope guest để cấp IP của corporate cho client đang ở guest VLAN.
+**Verification:** Confirm port/SSID, 802.1X/NAC state, switch/AP VLAN info, DHCP transaction, and server identifier. Never alter the guest scope to hand out corporate IPs to a client sitting in the guest VLAN.
 
-### Tình huống B — Máy in static xung đột với pool DHCP
+### Scenario B — Static Printer Collides with DHCP Pool
 
-**Dấu hiệu:** Máy in `10.20.30.20` lúc được lúc mất; DHCP server có lease cùng IP cho laptop.
+**Symptom:** Printer `10.20.30.20` is intermittently reachable; the DHCP server shows an active lease for the same IP to a laptop.
 
-**Nguyên nhân khả dĩ:** IP máy in được nhập trực tiếp nhưng không excluded/reserved đúng trên DHCP server.
+**Likely cause:** Printer IP was entered manually without being properly excluded/reserved on the DHCP server.
 
-**Khắc phục:** Kiểm kê IPAM, phân định quyền sở hữu IP, chỉnh pool/exclusion/reservation, đảm bảo không còn client khác giữ lease trùng và xác minh ARP sau khi sửa.
+**Remediation:** Audit IPAM, establish IP ownership, fix pool/exclusion/reservation ranges, ensure no other client holds a conflicting lease, and verify ARP afterward.
 
-### Tình huống C — DHCP server chạy tốt nhưng một VLAN không nhận địa chỉ
+### Scenario C — DHCP Server Running Properly Yet One VLAN Gets No Addresses
 
-**Dấu hiệu:** VLAN 10 nhận IP bình thường, VLAN 20 toàn bộ client không có IPv4 hữu ích.
+**Symptom:** VLAN 10 receives IPs normally, while all clients in VLAN 20 lack usable IPv4.
 
-**Giả thuyết:** VLAN 20 thiếu trên trunk, SVI/relay sai, scope VLAN 20 hết IP hoặc ACL chặn relay–server.
+**Hypothesis:** VLAN 20 missing on trunk, wrong SVI/relay, VLAN 20 scope exhausted, or ACL blocking relay–server traffic.
 
-**Kiểm chứng:** Tìm Discover ở phía client, message forwarded ở phía relay, Offer/ACK ở phía server; xem scope và log, route/policy theo đúng đường. Không mặc định server chết chỉ vì một VLAN lỗi.
+**Verification:** Trace Discover at the client, forwarded messages at the relay, and Offer/ACK at the server; check scopes, logs, and routes/policies along the path. Do not assume the server is down simply because one VLAN fails.
 
-### Tình huống D — Sau thay NIC, thiết bị không nhận reservation cũ
+### Scenario D — Device Loses Old Reservation After NIC Replacement
 
-**Dấu hiệu:** Camera dùng DHCP từng có IP `10.20.30.20`, thay NIC hoặc đổi MAC thì nhận IP khác.
+**Symptom:** A camera using DHCP previously held `10.20.30.20`; after a NIC swap or MAC change, it gets a different IP.
 
-**Giải thích:** Reservation có thể gắn với MAC/client identifier cũ. Cần cập nhật nhận diện thiết bị có kiểm soát, thu hồi lease/reservation không còn dùng, bảo đảm policy/monitoring theo asset không trỏ vào client khác.
+**Explanation:** The reservation was bound to the old MAC/client identifier. Update device identification under change control, reclaim unused leases/reservations, and verify asset-based policies/monitoring do not point to another client.
 
-### Tình huống E — Người dùng mới không lấy được IPv4 trong sự kiện
+### Scenario E — New Users Cannot Get IPv4 During an Event
 
-**Dấu hiệu:** Pool Wi-Fi guest đạt 100% utilization, thiết bị mới timeout khi DHCP.
+**Symptom:** Guest Wi-Fi pool reaches 100% utilization; new devices time out on DHCP.
 
-**Kiểm chứng:** Đếm client đồng thời, lease active/expired, số pool usable, excluded/reserved và lịch dùng; phân biệt nhu cầu hợp lệ với DHCP starvation. Nếu nhiều client thực sự cùng hoạt động, **giảm lease duration không giải quyết hết thiếu capacity**; phải có kế hoạch mở rộng hoặc phân đoạn.
+**Verification:** Count concurrent clients, active/expired leases, usable pool size, excluded/reserved IPs, and usage logs; distinguish legitimate demand from DHCP starvation. If many clients are genuinely active concurrently, **reducing lease duration will not solve insufficient capacity**; expand prefixes or segment further.
 
-### Tình huống F — Cloud VM có IP “static” nhưng OS báo DHCP
+### Scenario F — Cloud VM Has "Static" IP Yet OS Reports DHCP
 
-**Dấu hiệu:** Console cloud cho biết private IP của ENI được gán cố định, trong guest OS `DHCP Enabled: Yes`.
+**Symptom:** Cloud console shows the ENI's private IP is fixed, while inside the guest OS `DHCP Enabled: Yes`.
 
-**Giải thích:** Control plane có thể giữ quyền cấp IP ổn định cho interface trong khi guest nhận cấu hình tự động. Không nên đổi OS sang manual chỉ để đạt chữ “static”. Cần kiểm chứng hạ tầng, lifecycle của ENI/VM và cơ chế cloud được hỗ trợ.
+**Explanation:** The control plane pins a stable IP to the interface while the guest acquires settings automatically. Do not force the OS to manual mode just to make it say "static." Verify platform behavior, ENI/VM lifecycle, and supported cloud mechanisms.
 
-### Tình huống G — IPv6 có địa chỉ nhưng không truy cập được mạng khác
+### Scenario G — IPv6 Address Present Yet External Networks Unreachable
 
-**Dấu hiệu:** Host có `fe80::...` nhưng không có global/ULA route hoặc default router phù hợp.
+**Symptom:** Host has `fe80::...` but no global/ULA route or valid default router.
 
-**Giả thuyết:** RA không đến host, prefix không được quảng bá, IPv6 firewall chặn ICMPv6 hoặc cấu hình DHCPv6 bị hiểu nhầm là có gateway.
+**Hypothesis:** RAs not reaching host, prefix not advertised, IPv6 firewall blocking ICMPv6, or DHCPv6 misassumed to supply the gateway.
 
-**Kiểm chứng:** Quan sát RA, prefix, default route, NDP/DAD, DHCPv6 khi cần. DHCPv6 không thay thế nguồn thông tin default router thông thường từ RA.
+**Verification:** Inspect RAs, prefixes, default routes, NDP/DAD, and DHCPv6 as needed. DHCPv6 does not replace RA as the usual source of default router information.
 
-## 16. Bài thực hành kiểm chứng một thiết kế cấp phát
+## 16. Lab Exercise: Verifying an Allocation Design
 
-**Bối cảnh:** Lab có hai VLAN:
+**Context:** Lab with two VLANs:
 
 ```text
 VLAN 10 CORP:      10.20.10.0/24
@@ -750,103 +750,103 @@ VLAN 10 CORP:      10.20.10.0/24
 
 VLAN 30 IOT:       10.20.30.0/24
    Gateway:        10.20.30.1
-   Printer:        10.20.30.20 (reservation hoặc static)
+   Printer:        10.20.30.20 (reservation or static)
 
 Central DHCP:      10.20.40.5
 Internal DNS:      10.20.40.53
 ```
 
-### 16.1. Các bước thực hiện trong môi trường được phép
+### 16.1. Steps in an Authorized Environment
 
-1. Tạo bảng IPAM cho hai subnet, gateway, pool/excluded range và địa chỉ máy in.
-2. Xác minh switch port/SSID và trunk mang đúng VLAN; kiểm tra relay tới DHCP server nếu khác subnet.
-3. Đặt một client VLAN 10 ở chế độ DHCPv4 và xem thông tin IP, prefix, gateway, DNS, lease.
-4. Đọc DHCP log và/hoặc capture để xác minh DORA tương ứng với client, server identifier và scope đã chọn.
-5. Kiểm tra máy in VLAN 30 nhận đúng `10.20.30.20` theo cơ chế đã thiết kế; xác minh địa chỉ không bị cấp lại cho client khác.
-6. Từ client VLAN 10, kiểm tra gateway và DNS; sau đó thử kết nối một dịch vụ đã được chính sách cho phép.
-7. Kiểm tra một luồng **không được phép** từ VLAN 30 tới hệ thống nhạy cảm trong phạm vi lab, đối chiếu firewall log; không suy ra phân đoạn an toàn chỉ từ VLAN ID khác.
-8. Mô phỏng một sự cố **có kiểm soát** (ví dụ tạm bỏ relay trong lab có rollback), quan sát triệu chứng và phục hồi; không thực hiện trên mạng đang phục vụ người dùng thật.
-9. Ghi kết quả, phiên bản cấu hình và bằng chứng; sau đó trả lab về trạng thái hoạt động bình thường.
+1. Build an IPAM table for both subnets, gateways, pool/excluded ranges, and the printer address.
+2. Verify switch ports/SSIDs and trunks carry the proper VLANs; verify relay to DHCP server if across subnets.
+3. Set a VLAN 10 client to DHCPv4 and inspect IP, prefix, gateway, DNS, and lease details.
+4. Inspect DHCP logs and/or captures to confirm DORA matches the client, server identifier, and selected scope.
+5. Verify the VLAN 30 printer receives `10.20.30.20` per the chosen mechanism; confirm the address is not reassigned to another client.
+6. From the VLAN 10 client, test gateway and DNS reachability, then test an authorized service connection.
+7. Test an **unauthorized** flow from VLAN 30 toward a sensitive system within lab scope and inspect firewall logs; do not infer security isolation solely from different VLAN IDs.
+8. Simulate a **controlled failure** (e.g., temporarily removing relay config in a lab with rollback), observe symptoms, and restore; never run on a network serving real users.
+9. Record outcomes, configuration versions, and evidence; then return the lab to normal operation.
 
-### 16.2. Ma trận kết quả cần ghi nhận
+### 16.2. Verification Matrix to Record
 
-| Kiểm tra | Kỳ vọng | Bằng chứng |
+| Check | Expectation | Evidence |
 |---|---|---|
-| Laptop VLAN 10 nhận DHCP | IPv4 `10.20.10.50–220`, prefix `/24`, gateway đúng | Lease client, log ACK và scope. |
-| Máy in VLAN 30 dùng IP ổn định | `10.20.30.20`, không có thiết bị trùng | IPAM, reservation/static config, ARP/lease. |
-| Client có thể dùng DNS nội bộ | Truy vấn được tên lab hợp lệ | Resolver settings, DNS log/response. |
-| Guest/IoT không vào vùng nhạy cảm | Bị từ chối theo policy | Firewall log, điểm quan sát và kết quả test. |
-| Khi relay lỗi trong lab | Client mới khó nhận DHCP, có log phù hợp | Capture trước/sau relay và quá trình khôi phục. |
-| Sau phục hồi | Cấp phát bình thường, không trùng IP | Client lease và tình trạng pool. |
+| VLAN 10 laptop receives DHCP | IPv4 `10.20.10.50–220`, `/24` prefix, valid gateway | Client lease, ACK log, and scope. |
+| VLAN 30 printer uses stable IP | `10.20.30.20`, no duplicate device | IPAM, reservation/static config, ARP/lease. |
+| Client can use internal DNS | Valid lab names resolve | Resolver settings, DNS logs/responses. |
+| Guest/IoT blocked from sensitive zones | Denied per policy | Firewall logs, observation point, and test results. |
+| During lab relay fault | New clients struggle to get DHCP, appropriate logs appear | Captures before/after relay and recovery steps. |
+| Post-recovery | Normal allocation resumes, no IP conflicts | Client leases and pool state. |
 
-**Lưu ý:** Một client đã có lease còn hiệu lực vẫn có thể hoạt động khi DHCP server tạm mất. Muốn kiểm thử tình huống client mới, dùng thiết bị/lease thử nghiệm riêng, không làm gián đoạn địa chỉ của máy quản trị.
+**Note:** A client holding an unexpired lease can continue functioning during a temporary DHCP server outage. To test new-client behavior, use a dedicated test device/lease without disrupting administrative hosts.
 
-## 17. Bài tập ôn tập có hướng dẫn
+## 17. Guided Review Exercises
 
-### Bài 1. Static có an toàn hơn dynamic không?
+### Exercise 1. Is Static Safer Than Dynamic?
 
-Một tổ chức đặt IP static cho tất cả laptop và tuyên bố thiết bị lạ sẽ không thể vào mạng vì “không có DHCP”. Bạn đánh giá thế nào?
+An organization configures static IPs on all laptops and claims rogue devices cannot join the network because "there is no DHCP." How do you assess this claim?
 
-**Gợi ý:** IP static không xác thực thiết bị. Đối tượng không tin cậy vẫn có thể đặt IP thủ công nếu vào được lớp 2. Cần 802.1X/NAC, segmentation, host/firewall policy, chống spoofing và kiểm soát truy cập ứng dụng.
+**Hint:** Static IPs do not authenticate devices. An untrusted actor can still configure an IP manually if granted Layer-2 access. You need 802.1X/NAC, segmentation, host/firewall policies, anti-spoofing, and application access control.
 
-### Bài 2. Phân biệt DHCP reservation với static IP
+### Exercise 2. Comparing DHCP Reservation vs. Static IP
 
-Một máy in cần giữ IP `10.20.30.20`; doanh nghiệp thường xuyên thay DNS resolver. Nêu lợi ích và rủi ro của reservation.
+A printer needs to keep IP `10.20.30.20`, while the enterprise frequently changes DNS resolvers. State the benefits and risks of a reservation.
 
-**Gợi ý:** Reservation giúp DHCP vẫn cung cấp gateway/DNS mới qua lease, tập trung IP plan. Rủi ro gồm phụ thuộc DHCP, client identity/MAC đổi, server reservation sai; không coi MAC là danh tính đáng tin.
+**Hint:** Reservations let DHCP deliver updated gateway/DNS options via leases while centralizing the IP plan. Risks include DHCP dependency, client identity/MAC changes, and server reservation errors; do not treat MACs as trusted identity.
 
-### Bài 3. DORA và renewal
+### Exercise 3. DORA and Renewal
 
-Client đã có DHCP lease 24 giờ và tới thời điểm gia hạn. Nó có phải luôn gửi DHCPDISCOVER, chờ OFFER, rồi mới REQUEST không?
+A client holds a 24-hour DHCP lease and reaches its renewal window. Must it always send DHCPDISCOVER, wait for OFFER, and then send REQUEST?
 
-**Gợi ý:** Không. Trong trạng thái renew/rebind, DHCPREQUEST có thể được sử dụng mà không lặp lại nguyên DORA; khi gia hạn thất bại hoặc lease hết, hành vi đổi theo trạng thái protocol.
+**Hint:** No. In renew/rebind states, DHCPREQUEST can be used without repeating full DORA; when renewal fails or the lease expires, behavior changes according to protocol state.
 
-### Bài 4. IPv6 default gateway lấy từ đâu?
+### Exercise 4. Where Does the IPv6 Default Gateway Come From?
 
-Một client nhận IPv6 qua DHCPv6 nhưng không có default route. Có phải DHCPv6 server quên gửi “option 3 giống DHCPv4”?
+A client receives an IPv6 address via DHCPv6 but has no default route. Did the DHCPv6 server forget to send "option 3 like DHCPv4"?
 
-**Gợi ý:** Không. IPv6 default router thông thường được học từ RA; kiểm tra RA, ICMPv6, route, prefix và sự hỗ trợ của hệ điều hành.
+**Hint:** No. IPv6 default routers are typically learned from RAs; check RAs, ICMPv6, routes, prefixes, and OS support.
 
-### Bài 5. Phân biệt DHCP lỗi với DNS lỗi
+### Exercise 5. Distinguishing DHCP Failure from DNS Failure
 
-Máy nhận `10.20.10.55/24`, gateway `10.20.10.1`; truy cập bằng IP được nhưng không tìm thấy `api.corp.example.test`. Bắt đầu ở đâu?
+A host receives `10.20.10.55/24`, gateway `10.20.10.1`; it reaches servers by IP but cannot resolve `api.corp.example.test`. Where do you start?
 
-**Gợi ý:** Xem resolver trong DHCP options, route tới DNS server, split DNS, DNS response và cache. Việc có IP hợp lệ chứng minh bước cấp địa chỉ đã tương đối thành công, không chứng minh DNS hoạt động.
+**Hint:** Check resolvers in DHCP options, route to the DNS server, split DNS, DNS responses, and caches. Receiving a valid IP confirms address allocation mostly succeeded, not that DNS works.
 
-### Bài 6. IP conflict trong mạng máy in
+### Exercise 6. IP Conflict in a Printer Network
 
-DHCP pool bao gồm `.20`, máy in được cấu hình static `.20`. Sau đó DHCP server cấp `.20` cho laptop. Điều gì nên thay đổi?
+The DHCP pool includes `.20`, and a printer is statically configured with `.20`. Later the DHCP server assigns `.20` to a laptop. What should change?
 
-**Gợi ý:** Tách/loại địa chỉ máy in khỏi pool hoặc dùng reservation theo cách server hỗ trợ, sửa inventory, kiểm tra lease/xung đột và xác nhận không còn host khác dùng IP đó.
+**Hint:** Remove/exclude the printer's address from the pool or use a server-supported reservation, fix inventory, inspect leases/conflicts, and verify no other host still uses that IP.
 
-### Bài 7. Tại sao điều tra chỉ bằng IP là nguy hiểm?
+### Exercise 7. Why Investigating Solely by Current IP Is Dangerous
 
-Firewall log lúc 08:00 thấy `10.20.20.88` truy cập hệ thống. Đến 18:00, IP đó thuộc laptop khác. Có thể dùng thông tin 18:00 để kết luận ai phát traffic lúc 08:00 không?
+Firewall logs at 08:00 show `10.20.20.88` accessing a system. By 18:00, that IP belongs to another laptop. Can 18:00 data prove who generated traffic at 08:00?
 
-**Gợi ý:** Không. Cần DHCP lease history tại 08:00, MAC/client ID, switch/AP/NAC/VPN identity, NAT mapping và timestamp chính xác. IP có thể được tái cấp.
+**Hint:** No. You need DHCP lease history at 08:00, MAC/client ID, switch/AP/NAC/VPN identity, NAT mappings, and accurate timestamps. IPs get re-allocated.
 
-### Bài 8. Tại sao rút ngắn lease không luôn chữa hết pool exhaustion?
+### Exercise 8. Why Shortening Leases Does Not Always Fix Pool Exhaustion
 
-Pool Wi-Fi có 150 IP usable nhưng 220 thiết bị cùng online. Nếu giảm lease từ 24 giờ còn 1 giờ có đủ không?
+A Wi-Fi pool has 150 usable IPs while 220 devices are online simultaneously. Will shortening the lease from 24 hours to 1 hour suffice?
 
-**Gợi ý:** Không, nếu 220 thiết bị cần IP đồng thời. Thời hạn lease giúp tái sử dụng IP của thiết bị rời mạng; muốn phục vụ nhiều thiết bị đang hoạt động, phải tăng capacity hoặc phân vùng.
+**Hint:** No, if 220 devices need IPs at the same time. Shorter leases only recycle IPs of departed devices faster; serving more concurrent active devices requires increasing capacity or partitioning.
 
-## 18. Checklist cấp phát IP an toàn, ổn định
+## 18. Checklist for Secure, Reliable IP Allocation
 
-- [ ] Có bảng subnet/prefix, VLAN/VRF/VPC, gateway, DNS, owner và scope trong IPAM.
-- [ ] Đã chọn rõ static, dynamic, reservation hoặc cloud-managed IP theo vòng đời tài sản.
-- [ ] Không có static IP trùng DHCP pool hoặc lease/reservation khác trong cùng miền mạng.
-- [ ] DHCPv4 server có scope, excluded/reserved range, lease time và các options đúng nghiệp vụ.
-- [ ] DHCP relay, routing và ACL/firewall giữa relay–server được cấu hình theo datapath thật.
-- [ ] Switch/AP gán đúng VLAN/SSID; DHCP snooping và trusted port được kiểm chứng, không làm hỏng DHCP hợp lệ.
-- [ ] Có phòng vệ rogue DHCP, pool exhaustion và spoofing; thiết bị IP tĩnh được xử lý đúng với DAI/IP Source Guard.
-- [ ] DHCPv6/SLAAC, RA, NDP và ICMPv6 được đánh giá riêng với DHCPv4; không áp mô hình IPv4 máy móc sang IPv6.
-- [ ] DNS/DDNS/private zones nhất quán với IPAM, reservation và thay đổi lease/tài sản.
-- [ ] Các IP allowlist quan trọng có cơ chế quản lý thay đổi; không thay authN/authZ bằng “IP cố định”.
-- [ ] Cloud ENI/VM, Pod/CNI và VPN tunnel IP được quản lý theo khả năng control plane, không ép cấu hình host trái thiết kế.
-- [ ] Có lịch sử lease, NAT/identity mapping theo thời gian, đồng bộ timestamp, bảo vệ log và retention hợp lý.
-- [ ] Giám sát DHCP availability, pool utilization, renew failures, rogue offers, IP conflicts và địa chỉ không còn dùng.
-- [ ] Đã kiểm thử cả cấu hình hợp lệ và sự cố có kiểm soát; có rollback khi thay DHCP/relay/network settings.
-- [ ] Có quy trình thu hồi IP, reservation, DNS record và firewall rule khi tài sản di chuyển hoặc ngừng hoạt động.
+- [ ] Maintain subnet/prefix, VLAN/VRF/VPC, gateway, DNS, owner, and scope records in IPAM.
+- [ ] Explicitly choose static, dynamic, reservation, or cloud-managed IPs according to asset lifecycle.
+- [ ] Ensure no static IP overlaps DHCP pools or other leases/reservations within the same network domain.
+- [ ] Configure DHCPv4 servers with accurate scopes, excluded/reserved ranges, lease times, and business options.
+- [ ] Align DHCP relays, routing, and relay–server ACLs/firewalls with actual datapaths.
+- [ ] Verify switch/AP VLAN/SSID mappings; validate DHCP snooping and trusted ports without breaking legitimate DHCP.
+- [ ] Enforce rogue DHCP, pool exhaustion, and spoofing defenses; handle static-IP devices properly under DAI/IP Source Guard.
+- [ ] Evaluate DHCPv6/SLAAC, RA, NDP, and ICMPv6 separately from DHCPv4; never apply IPv4 assumptions mechanically to IPv6.
+- [ ] Keep DNS/DDNS/private zones consistent with IPAM, reservations, and lease/asset changes.
+- [ ] Place critical IP allowlists under change control; never substitute "fixed IP" for authN/authZ.
+- [ ] Manage cloud ENI/VM, Pod/CNI, and VPN tunnel IPs via their control planes rather than forcing contradictory host settings.
+- [ ] Retain lease history and time-aligned NAT/identity mappings with synchronized timestamps, log protection, and proper retention.
+- [ ] Monitor DHCP availability, pool utilization, renewal failures, rogue offers, IP conflicts, and stale addresses.
+- [ ] Test both valid configurations and controlled faults; maintain rollback plans when altering DHCP/relay/network settings.
+- [ ] Enforce a reclamation workflow for IPs, reservations, DNS records, and firewall rules when assets move or retire.
 
-**Ghi nhớ:** Static và dynamic address là **lựa chọn quản trị địa chỉ**, không phải cơ chế chứng thực danh tính. Một mạng an toàn cần cấp đúng địa chỉ cho đúng tài sản, quản lý lease/reservation và lịch sử IP bằng IPAM, bảo vệ DHCP/RA trên mạng truy cập, kết hợp phân đoạn/firewall với DNS và xác thực ở tầng ứng dụng. Khi đó, cơ chế cấp phát IP vừa hỗ trợ khả năng mở rộng vừa cung cấp thông tin đáng tin cậy hơn cho vận hành và điều tra sự cố.
+**Takeaway:** Static and dynamic addressing are **address-administration choices**, not identity-authentication mechanisms. A secure network requires assigning the right address to the right asset, managing leases/reservations and IP history in IPAM, protecting DHCP/RA on access networks, and combining segmentation/firewalls with DNS and application-layer authentication. Done properly, IP addressing supports both scalability and trustworthy operational and incident-investigation data.

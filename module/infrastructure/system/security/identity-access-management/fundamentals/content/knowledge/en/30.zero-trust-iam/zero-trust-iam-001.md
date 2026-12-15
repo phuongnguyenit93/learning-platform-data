@@ -1,127 +1,127 @@
 # Zero Trust identity principle
 
-## 1. Danh tính phải được xác minh, quyền phải có căn cứ
+## 1. Identities must be verified, permissions must have a basis
 
-Một nhân viên đã kết nối VPN, dùng máy tính công ty và đăng nhập thành công có được truy cập mọi tài nguyên trong mạng nội bộ không? Theo tư duy Zero Trust, những thông tin đó chưa đủ để trả lời.
+If an employee has connected to a VPN, is using a company laptop, and has logged in successfully, should they be allowed to access every resource on the internal network? Under Zero Trust thinking, those details are not enough to answer.
 
-**Nguyên tắc danh tính trong Zero Trust** yêu cầu việc truy cập dựa trên danh tính đã được xác minh, quyền phù hợp với tài nguyên và điều kiện hiện tại. Hệ thống không mặc nhiên cho phép chỉ vì yêu cầu xuất phát từ mạng nội bộ, một thiết bị thuộc tổ chức hoặc một phiên từng được chấp nhận trước đó.
+The **Zero Trust identity principle** requires access to be based on a verified identity, permissions appropriate to the resource, and current conditions. The system does not grant access by default just because a request originates from the internal network, an organization-owned device, or a session previously accepted.
 
-Ví dụ, Mai là nhân viên kế toán đã đăng nhập bằng MFA. Mai có thể được đọc các hóa đơn thuộc phạm vi công việc, nhưng không đương nhiên được sửa chính sách IAM, phê duyệt đề nghị của chính mình hoặc tải toàn bộ dữ liệu khách hàng. Mỗi hành động vẫn cần căn cứ phân quyền riêng.
+For example, Mai is an accounting employee who logged in with MFA. Mai may be allowed to read invoices within the scope of her work, but she is not automatically allowed to modify IAM policies, approve her own requests, or download all customer data. Every action still requires its own authorization basis.
 
-Zero Trust không có nghĩa là không tin bất kỳ thành phần nào đến mức hệ thống không thể vận hành. Hệ thống vẫn cần các nguồn tin cậy, khóa, chính sách và thành phần thực thi. Điều thay đổi là **không trao sự tin cậy ngầm định, quá rộng hoặc kéo dài chỉ từ một bằng chứng ban đầu**.
+Zero Trust does not mean distrusting every component to the point that the system cannot operate. The system still needs trust roots, keys, policies, and enforcement components. What changes is **not granting implicit, overly broad, or long-lived trust solely from an initial piece of evidence**.
 
-Trong IAM, nguyên tắc này đi xuyên suốt từ quản lý vòng đời danh tính đến xác thực, cấp quyền, phiên, danh tính workload, đặc quyền và kiểm toán.
+In IAM, this principle runs all the way from identity lifecycle management to authentication, authorization, sessions, workload identity, privileged access, and auditing.
 
-## 2. Ba hướng tư duy gắn với danh tính
+## 2. Three lines of thinking tied to identity
 
-### 2.1. Xác minh rõ ràng
+### 2.1. Verify explicitly
 
-Trước khi cấp quyền truy cập, hệ thống cần xác định chủ thể và kiểm tra các bằng chứng phù hợp với yêu cầu. Chủ thể có thể là con người, ứng dụng, dịch vụ hoặc một tác vụ tự động.
+Before granting access, the system must identify the principal and verify the evidence appropriate to the request. A principal can be a human, an application, a service, or an automated task.
 
-Các câu hỏi thường cần trả lời gồm:
+Questions that typically need to be answered include:
 
-- Danh tính đến từ nguồn nào và nguồn đó có được tin cậy trong phạm vi này không?
-- Bằng chứng xác thực có hợp lệ, còn hiệu lực và dành cho bên nhận hiện tại không?
-- Tài khoản hoặc workload còn hoạt động không?
-- Chủ thể có quyền đối với hành động và tài nguyên được yêu cầu không?
-- Các điều kiện bắt buộc về phiên, thiết bị hoặc ngữ cảnh có được đáp ứng không?
+- Which source does the identity come from, and is that source trusted within this scope?
+- Is the authentication evidence valid, still in effect, and intended for the current recipient?
+- Is the account or workload still active?
+- Does the principal have permission for the requested action and resource?
+- Are the required conditions regarding session, device, or context met?
 
-Một chuỗi tên người dùng trong header chưa phải danh tính đã xác thực. Một token có hình thức đúng chưa chắc là token hợp lệ. Một lần MFA thành công cũng chưa chứng minh người dùng có quyền làm mọi việc.
+A username string in a header is not an authenticated identity. A well-formed token is not necessarily a valid token. One successful MFA prompt also does not prove the user has permission to do everything.
 
-### 2.2. Cấp ít quyền nhất
+### 2.2. Grant least privilege
 
-Quyền cần phù hợp với nhiệm vụ, tài nguyên, hành động và thời gian sử dụng. Đăng nhập thành công không phải bước chuyển sang trạng thái “được tin cậy toàn bộ”.
+Permissions must fit the task, resource, action, and duration of use. A successful login is not a transition into a "fully trusted" state.
 
-Ví dụ, nhân viên hỗ trợ cần xem trạng thái yêu cầu của một khách hàng có thể chỉ được quyền đọc trong phạm vi khách hàng đó. Quyền sửa cấu hình hoặc xuất dữ liệu hàng loạt cần điều kiện riêng.
+For example, a support agent who needs to view the request status of one customer may only receive read permission scoped to that customer. Modifying configuration or exporting bulk data requires separate conditions.
 
-Với đặc quyền, có thể kết hợp tài khoản quản trị riêng, kích hoạt vai trò có thời hạn, phê duyệt khi cần và kết thúc phiên sau công việc. Quyền tạm thời vẫn phải được giới hạn về phạm vi; thời hạn ngắn không bù được một tập quyền quá rộng.
+For privileged access, this can combine dedicated administrative accounts, time-bound role activation, approval when required, and ending the session after the work is done. Temporary permissions must still be limited in scope; a short duration does not compensate for an overly broad permission set.
 
-### 2.3. Thiết kế với giả định có thể đã xảy ra xâm nhập
+### 2.3. Design assuming compromise may have occurred
 
-Hệ thống cần tính đến khả năng tài khoản, thiết bị, token hoặc workload đã bị chiếm quyền. Một bằng chứng hợp lệ có thể đang được sử dụng bởi bên không mong muốn.
+The system must account for the possibility that an account, device, token, or workload has been compromised. Valid evidence may be in the hands of an unintended party.
 
-Giả định này dẫn đến các lựa chọn thiết kế như giới hạn phạm vi token, kiểm tra hành động tại tài nguyên, phân tách đặc quyền, ghi nhận hành vi và chuẩn bị khả năng thu hồi truy cập.
+This assumption leads to design choices such as limiting token scope, checking actions at the resource, separating privileges, recording behavior, and preparing the ability to revoke access.
 
-Mục tiêu không phải phát hiện được mọi cuộc tấn công trước khi chúng bắt đầu. Mục tiêu là giảm cơ hội lạm dụng, hạn chế phạm vi ảnh hưởng và có khả năng ứng phó khi bằng chứng hoặc điều kiện thay đổi.
+The goal is not to detect every attack before it starts. The goal is to reduce opportunities for abuse, limit blast radius, and have the ability to respond when evidence or conditions change.
 
-## 3. Tách bốn câu hỏi thường bị gộp làm một
+## 3. Separating four questions often collapsed into one
 
-| Câu hỏi | Chức năng trong IAM | Ví dụ |
+| Question | Function in IAM | Example |
 | --- | --- | --- |
-| Chủ thể là ai? | Xác thực danh tính | Kiểm tra phiên đăng nhập của Mai |
-| Chủ thể được làm gì? | Phân quyền | Mai được đọc hóa đơn của đơn vị mình |
-| Quyền đó có được dùng ở lần truy cập này không? | Đánh giá chính sách và ngữ cảnh | Tài khoản còn hoạt động, phiên đáp ứng yêu cầu, đúng phạm vi dữ liệu |
-| Điều kiện còn đúng trong quá trình sử dụng không? | Quản lý phiên và đánh giá lại | Thu hồi quyền khi Mai chuyển vị trí hoặc khi phát hiện sự cố |
+| Who is the principal? | Identity authentication | Checking Mai's login session |
+| What is the principal allowed to do? | Authorization | Mai is allowed to read invoices of her unit |
+| Can that permission be used on this access attempt? | Policy and context evaluation | Account is still active, session meets requirements, correct data scope |
+| Do the conditions remain true during use? | Session management and re-evaluation | Revoking access when Mai changes roles or when an incident is detected |
 
-Nhầm lẫn các câu hỏi này thường tạo ra lỗ hổng:
+Confusing these questions often creates vulnerabilities:
 
-- “Token hợp lệ” bị hiểu thành “được truy cập mọi API”.
-- “Đã MFA” bị hiểu thành “được phê duyệt mọi giao dịch”.
-- “Đi từ mạng nội bộ” bị hiểu thành “không cần kiểm tra quyền”.
-- “Có vai trò kế toán” bị hiểu thành “được xem mọi dữ liệu tài chính của mọi đơn vị”.
+- "Valid token" gets interpreted as "allowed to access every API."
+- "Completed MFA" gets interpreted as "authorized to approve every transaction."
+- "Coming from the internal network" gets interpreted as "no permission check needed."
+- "Has the accountant role" gets interpreted as "allowed to view all financial data of every unit."
 
-RBAC giúp biểu diễn quyền theo vai trò. ABAC có thể thêm điều kiện về chủ thể, tài nguyên và môi trường. Việc dùng RBAC hay ABAC không tự tạo ra Zero Trust; điều quyết định là các chính sách có phản ánh đúng ranh giới truy cập và được thực thi đầy đủ hay không.
+RBAC helps express permissions by role. ABAC can add conditions on principal, resource, and environment. Using RBAC or ABAC does not by itself create Zero Trust; what matters is whether the policies accurately reflect access boundaries and are thoroughly enforced.
 
-## 4. Danh tính và ngữ cảnh phải đến từ nguồn đáng tin cậy
+## 4. Identity and context must come from trusted sources
 
-Một quyết định IAM có thể dựa trên nhiều loại tín hiệu, nhưng chúng không có cùng ý nghĩa hoặc độ tin cậy.
+An IAM decision may rely on multiple types of signals, but they do not carry the same meaning or trustworthiness.
 
-| Tín hiệu | Có thể hỗ trợ đánh giá điều gì? | Giới hạn cần hiểu |
+| Signal | What can it help evaluate? | Limitations to understand |
 | --- | --- | --- |
-| Bằng chứng xác thực | Chủ thể kiểm soát phương thức xác thực theo cơ chế đã thiết kế | Không tự chứng minh quyền nghiệp vụ hoặc thiết bị không bị xâm nhập |
-| Trạng thái tài khoản | Danh tính còn được phép hoạt động | Bản sao hoặc cache có thể chưa phản ánh thay đổi mới nhất |
-| Vai trò, nhóm, thuộc tính | Phạm vi quyền được cấp | Có thể sai hoặc dư thừa nếu vòng đời quyền không được quản lý |
-| Trạng thái thiết bị | Thiết bị có đáp ứng các điều kiện quản lý đã định nghĩa không | Không phải bảo đảm tuyệt đối rằng thiết bị an toàn |
-| Vị trí mạng hoặc địa chỉ nguồn | Một yếu tố ngữ cảnh hoặc dấu hiệu bất thường | Không thay thế danh tính và quyền truy cập |
-| Hành vi và sự kiện rủi ro | Có dấu hiệu cần đánh giá thêm không | Tín hiệu có thể thiếu, chậm hoặc có cảnh báo nhầm |
-| Mức nhạy cảm của tài nguyên | Cần mức kiểm soát truy cập nào | Phụ thuộc dữ liệu phân loại được quản lý đúng |
+| Authentication evidence | The principal controls the authentication method per the designed mechanism | Does not by itself prove business permissions or that the device is uncompromised |
+| Account state | The identity is still allowed to operate | Replicas or caches may not reflect the latest change |
+| Roles, groups, attributes | Scope of granted permissions | May be wrong or excessive if permission lifecycle is not managed |
+| Device state | Whether the device meets defined management conditions | Not an absolute guarantee that the device is secure |
+| Network location or source address | A contextual factor or anomaly indicator | Does not replace identity and access permissions |
+| Behavior and risk events | Whether there are signs needing further evaluation | Signals can be missing, delayed, or produce false alerts |
+| Resource sensitivity level | What level of access control is required | Depends on properly managed classification data |
 
-Nếu client tự gửi `deviceCompliant=true`, hệ thống không thể chỉ tin giá trị đó. Thuộc tính thiết bị phải được xác lập qua nguồn và cơ chế mà tổ chức chấp nhận, rồi liên kết đúng với ngữ cảnh đang đánh giá.
+If a client sends `deviceCompliant=true` on its own, the system cannot simply trust that value. Device attributes must be established through a source and mechanism accepted by the organization, then properly bound to the context being evaluated.
 
-Tương tự, một ứng dụng phía sau gateway chỉ nên sử dụng thông tin danh tính do gateway chuyển tiếp khi đường truyền, nguồn gửi và khả năng giả mạo header đã được kiểm soát. Nếu người gọi có thể bỏ qua gateway và gửi header giống hệt, ranh giới tin cậy chưa được bảo vệ.
+Similarly, an application behind a gateway should only use identity information forwarded by the gateway when the transport path, sender, and header spoofing risk are controlled. If callers can bypass the gateway and send identical headers, the trust boundary is unprotected.
 
-Thiếu tín hiệu bắt buộc không nên bị diễn giải thành “điều kiện đã đạt”. Chính sách phải định nghĩa rõ trường hợp thiếu, lỗi hoặc quá cũ: từ chối, yêu cầu xác minh thêm hoặc chỉ cho phép một phạm vi hạn chế đã được thiết kế trước.
+A missing mandatory signal should not be interpreted as "condition satisfied." Policy must clearly define how missing, failed, or stale signals are handled: deny, require additional verification, or allow only a pre-designed limited scope.
 
-## 5. Một luồng truy cập theo nguyên tắc Zero Trust
+## 5. An access flow following Zero Trust principles
 
-Ví dụ sau xét hành động đọc hóa đơn trong một ứng dụng doanh nghiệp:
+The following example examines reading an invoice in an enterprise application:
 
 ```text
-Mai hoặc workload gửi yêu cầu
+Mai or workload sends request
                 |
                 v
-Kiểm tra bằng chứng xác thực và xác lập chủ thể
+Verify authentication evidence and establish principal
                 |
                 v
-Xác định hành động, tài nguyên và phạm vi dữ liệu
+Determine action, resource, and data scope
                 |
                 v
-Đọc quyền và tín hiệu ngữ cảnh từ nguồn tin cậy
+Read permissions and context signals from trusted sources
                 |
                 v
-Đánh giá chính sách
+Evaluate policy
        |                    |
        v                    v
-    Cho phép          Từ chối / xác minh thêm
+     Allow            Deny / require additional verification
        |
        v
-Thực thi đúng phạm vi + ghi kết quả
+Enforce exact scope + record result
        |
        v
-Đánh giá lại khi có yêu cầu hoặc thay đổi liên quan
+Re-evaluate on subsequent requests or relevant changes
 ```
 
-Một quyết định cho phép cần được thực thi tại điểm bảo vệ tài nguyên. Thành phần ra quyết định có thể tách khỏi thành phần chặn hoặc cho request đi qua, nhưng cả hai phải phối hợp để hành động thực tế không vượt quyết định đã đưa ra.
+An allow decision needs to be enforced at the point protecting the resource. The decision component may be separate from the component that blocks or passes requests, but both must work together so actual execution does not exceed the decision made.
 
-Không đủ nếu ứng dụng chỉ ẩn nút “Xuất dữ liệu” trên giao diện. API xuất dữ liệu vẫn phải kiểm tra quyền. Cũng không đủ nếu gateway chỉ xác thực rồi mọi service phía sau đều mặc định cho phép.
+It is not enough if the application merely hides the "Export data" button in the UI. The export API must still check permissions. Nor is it enough if a gateway only authenticates and then every backend service allows requests by default.
 
-Quyền truy cập một ứng dụng không nhất thiết bao gồm quyền với mọi bản ghi trong ứng dụng đó. Với hệ thống nhiều tenant hoặc nhiều đơn vị, phạm vi tenant, đơn vị, chủ sở hữu và quan hệ với tài nguyên vẫn phải được đánh giá ở nơi phù hợp.
+Access to an application does not necessarily include access to every record in that application. In multi-tenant or multi-unit systems, tenant, unit, owner, and resource relationship scopes must still be evaluated at the appropriate place.
 
-## 6. Ví dụ chính sách đọc và phê duyệt hóa đơn
+## 6. Policy example for reading and approving invoices
 
-Mai có vai trò `invoice-reviewer` tại đơn vị `branch-A`. Tổ chức muốn cho Mai đọc hóa đơn trong đơn vị đó, nhưng việc phê duyệt còn phải tuân theo giới hạn nghiệp vụ và quy tắc phân tách nhiệm vụ.
+Mai has the `invoice-reviewer` role in unit `branch-A`. The organization wants Mai to read invoices in that unit, while approval must also follow business limits and separation-of-duties rules.
 
-Mã giả dưới đây minh họa các lớp kiểm tra. Nó không phải cấu hình của một sản phẩm cụ thể:
+The pseudocode below illustrates the layers of checks. It is not the configuration of any specific product:
 
 ```text
 evaluate(subject, action, invoice, context):
@@ -155,111 +155,111 @@ evaluate(subject, action, invoice, context):
     return DENY("ACTION_NOT_GRANTED")
 ```
 
-`STEP_UP_REQUIRED` là kết quả trung gian: hệ thống chưa thực hiện hành động và cần hoàn tất bước xác thực bổ sung phù hợp trước khi đánh giá lại. Nó không phải một dạng cho phép có điều kiện mà ứng dụng có thể bỏ qua.
+`STEP_UP_REQUIRED` is an intermediate result: the system has not executed the action yet and must complete the appropriate additional authentication step before re-evaluating. It is not a form of conditional allow that the application can skip.
 
-Các thuộc tính như đơn vị của hóa đơn, người tạo và hạn mức phải được lấy từ dữ liệu đáng tin cậy phía server. Vai trò có hiệu lực cũng phải được tra cứu hoặc xác minh theo cơ chế quyền của hệ thống. Không lấy những thông tin này trực tiếp từ body do client tùy ý khai báo.
+Attributes such as the invoice's unit, creator, and approval limit must be retrieved from trusted server-side data. Active roles must also be looked up or verified through the system's authorization mechanism. Do not take these values directly from a client-supplied body.
 
-MFA bổ sung có thể tăng độ chắc chắn về việc xác thực. Nó không biến một người thiếu vai trò thành người có vai trò, không mở rộng hạn mức và không vô hiệu hóa quy tắc cấm tự phê duyệt.
+Additional MFA can increase certainty about authentication. It does not turn someone without a role into someone with a role, does not expand limits, and does not disable the rule forbidding self-approval.
 
-Ví dụ cũng cho thấy không nhất thiết phải yêu cầu cùng mức kiểm soát cho mọi hành động. Đọc một bản ghi và phê duyệt một khoản thanh toán có thể có mức rủi ro khác nhau, nên điều kiện truy cập được thiết kế tương ứng.
+The example also shows that the same level of control is not necessarily required for every action. Reading a record and approving a payment can carry different risk levels, so access conditions are designed accordingly.
 
-## 7. “Liên tục xác minh” không phải liên tục nhập lại mật khẩu
+## 7. "Continuous verification" does not mean continuously re-entering passwords
 
-Nguyên tắc đánh giá lại không yêu cầu người dùng nhập mật khẩu hoặc làm MFA trước từng lần gọi API. Hệ thống có thể sử dụng phiên, token, trạng thái quyền, tín hiệu ngữ cảnh và các sự kiện để đưa ra quyết định theo yêu cầu bảo vệ tài nguyên.
+The re-evaluation principle does not require users to enter a password or perform MFA before every API call. Systems can use sessions, tokens, permission states, context signals, and events to make decisions according to resource protection requirements.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Kiểm tra mỗi yêu cầu được bảo vệ:** xác định request có bằng chứng và quyền phù hợp với hành động hiện tại hay không.
-- **Xác thực lại:** yêu cầu chủ thể chứng minh lại danh tính theo điều kiện đã định nghĩa.
-- **Đánh giá lại phiên:** xem phiên còn được tiếp tục, cần hạn chế hay phải kết thúc sau một thay đổi.
-- **Thu hồi quyền:** loại bỏ một quyền hoặc quan hệ cấp quyền; hiệu lực thực tế còn phụ thuộc cách hệ thống kiểm tra và lưu trạng thái.
+- **Checking every protected request:** determining whether the request has evidence and permissions appropriate to the current action.
+- **Re-authentication:** requiring the principal to prove identity again under defined conditions.
+- **Session re-evaluation:** determining whether the session may continue, needs restriction, or must terminate after a change.
+- **Permission revocation:** removing a permission or authorization relationship; actual effectiveness still depends on how the system checks and stores state.
 
-Các sự kiện có thể dẫn đến đánh giá lại gồm tài khoản bị vô hiệu hóa, vai trò bị thu hồi, thiết bị không còn đáp ứng điều kiện, xuất hiện dấu hiệu chiếm phiên hoặc yêu cầu thực hiện hành động nhạy cảm hơn.
+Events that can trigger re-evaluation include an account being disabled, a role being revoked, a device no longer meeting conditions, signs of session hijacking, or a request to perform a more sensitive action.
 
-Không nên giả định khóa tài khoản sẽ làm mọi access token đã phát hành mất hiệu lực tức thì. Một token tự chứa có thể tiếp tục được chấp nhận trong thời gian còn hạn nếu bên nhận chỉ kiểm tra token và không có cơ chế cập nhật trạng thái bổ sung.
+Do not assume that locking an account invalidates all issued access tokens instantaneously. A self-contained token can continue to be accepted while still within its lifetime if the recipient only validates the token and has no mechanism for additional state updates.
 
-Thiết kế cần xác định yêu cầu về độ trễ thu hồi rồi lựa chọn cách đáp ứng: thời hạn token phù hợp, kiểm tra trạng thái, vô hiệu hóa phiên, cập nhật chính sách hoặc cơ chế phản ứng với sự kiện mà hệ thống hỗ trợ. Không có một thời hạn token duy nhất phù hợp cho mọi tài nguyên.
+The design must define revocation latency requirements and choose how to satisfy them: appropriate token lifetimes, state checks, session invalidation, policy updates, or event-response mechanisms supported by the system. There is no single token lifetime suitable for every resource.
 
-Cache quyết định cũng phải được giới hạn và vô hiệu hóa phù hợp. Nếu cache giữ một kết quả cho phép quá lâu sau khi quyền thay đổi, việc đánh giá lại trên lý thuyết sẽ không đạt hiệu quả trong thực tế.
+Decision caches must also be bounded and invalidated appropriately. If a cache holds an allow result for too long after permissions change, theoretical re-evaluation will not be effective in practice.
 
-## 8. Áp dụng cho danh tính con người và workload
+## 8. Applying to human and workload identities
 
-### 8.1. Người dùng và tài khoản đặc quyền
+### 8.1. Users and privileged accounts
 
-Đối với người dùng, cần quản lý nguồn tạo danh tính, xác thực, phương thức khôi phục, membership, quyền và phiên. Một tài khoản không còn thuộc tổ chức nhưng vẫn hoạt động là đầu vào sai cho mọi chính sách phía sau.
+For users, identity provisioning sources, authentication, recovery methods, memberships, permissions, and sessions must all be managed. An account that no longer belongs to the organization yet remains active is invalid input for every downstream policy.
 
-Đối với quản trị viên, quyền càng nhạy cảm thì phạm vi, thời gian sử dụng và điều kiện phiên càng cần rõ ràng. Tài khoản đặc quyền không nên trở thành tài khoản dùng cho mọi hoạt động hằng ngày.
+For administrators, the more sensitive the permission, the clearer the scope, duration of use, and session conditions must be. Privileged accounts should not become accounts used for all day-to-day activities.
 
-Nhân viên, đối tác và khách mời đều cần vòng đời truy cập. Một tài khoản khách đã được mời hợp lệ không nên giữ quyền vô thời hạn nếu quan hệ cộng tác đã kết thúc.
+Employees, partners, and guests all require an access lifecycle. A guest account that was validly invited should not retain indefinite permissions after the collaboration has ended.
 
-### 8.2. Dịch vụ, ứng dụng và tác vụ tự động
+### 8.2. Services, applications, and automated tasks
 
-Workload cũng phải có danh tính và quyền riêng. Việc hai service ở cùng mạng hoặc cùng cụm triển khai không có nghĩa chúng được phép gọi mọi API của nhau.
+Workloads must also have their own identities and permissions. Two services being on the same network or in the same deployment cluster does not mean they are allowed to call every API on each other.
 
-Danh tính workload nên gắn với chức năng và phạm vi cần thiết. Ví dụ, dịch vụ tạo báo cáo có thể đọc dữ liệu đã được cho phép nhưng không có quyền sửa chính sách IAM hoặc quản lý tài khoản.
+A workload identity should be tied to its required function and scope. For example, a reporting service may read authorized data without having permission to edit IAM policies or manage accounts.
 
-Một kết nối được xác thực bằng chứng thư có thể chứng minh danh tính của bên tham gia theo cơ chế đã thiết kế. Nó không tự xác định đầy đủ những thao tác nghiệp vụ mà bên đó được phép thực hiện. Xác thực kênh và phân quyền tài nguyên vẫn là hai trách nhiệm khác nhau.
+A certificate-authenticated connection can prove the identity of a participant according to the designed mechanism. It does not by itself fully determine which business operations that party is allowed to perform. Channel authentication and resource authorization remain two distinct responsibilities.
 
-Khi một service hành động thay người dùng, hệ thống còn phải phân biệt người dùng yêu cầu và workload thực thi. Quyền rộng của service không nên tự động cho phép người dùng yêu cầu bất kỳ hành động nào thông qua service đó. Chính sách cần thể hiện rõ mô hình ủy quyền và phạm vi tài nguyên.
+When a service acts on behalf of a user, the system must also distinguish the requesting user from the executing workload. Broad permissions of the service should not automatically let the user request any action through that service. Policy must clearly express the delegation model and resource scope.
 
-Không dùng mật khẩu của tài khoản admin cá nhân làm danh tính chung cho tác vụ tự động. Cách làm này trộn quyền, trách nhiệm kiểm toán và vòng đời của con người với workload.
+Do not use a personal admin account's password as a shared identity for automated tasks. That practice mixes permissions, audit accountability, and lifecycles of a human with a workload.
 
-## 9. Vai trò của MFA, SSO và OAuth/OIDC
+## 9. Role of MFA, SSO, and OAuth/OIDC
 
-Các cơ chế IAM quen thuộc hỗ trợ Zero Trust nhưng không thay thế toàn bộ nguyên tắc:
+Familiar IAM mechanisms support Zero Trust, but they do not replace the full principle:
 
-| Cơ chế | Đóng góp | Điều vẫn cần kiểm soát |
+| Mechanism | Contribution | What still needs control |
 | --- | --- | --- |
-| MFA | Tăng độ chắc chắn của xác thực so với chỉ dựa vào một phương thức | Khôi phục, chiếm phiên, quyền nghiệp vụ và các giới hạn của phương thức MFA |
-| SSO | Tập trung trải nghiệm đăng nhập và một phần chính sách phiên | Mỗi ứng dụng vẫn phải thực thi quyền của mình |
-| OIDC | Hỗ trợ xác thực và truyền thông tin danh tính giữa các bên theo giao thức | Kiểm tra token, cấu hình tin cậy và liên kết tài khoản đúng |
-| OAuth | Hỗ trợ cấp quyền truy cập được ủy quyền cho client | Scope, audience, tài nguyên, chính sách nghiệp vụ và vòng đời token |
-| RBAC/ABAC | Biểu diễn quyền và điều kiện phân quyền | Chất lượng dữ liệu quyền, phạm vi và vị trí thực thi |
-| Quản lý truy cập đặc quyền | Kiểm soát việc sử dụng quyền nhạy cảm | Vòng đời quyền, phạm vi tác vụ, phiên và kiểm toán thực tế |
+| MFA | Increases authentication certainty compared to relying on a single factor | Recovery, session hijacking, business permissions, and limitations of the MFA method |
+| SSO | Centralizes login experience and part of session policy | Each application must still enforce its own permissions |
+| OIDC | Supports authentication and passing identity information between parties per protocol | Token validation, trust configuration, and proper account linking |
+| OAuth | Supports granting delegated access to clients | Scope, audience, resources, business policies, and token lifecycle |
+| RBAC/ABAC | Expresses permissions and authorization conditions | Permission data quality, scope, and enforcement location |
+| Privileged access management | Controls use of sensitive permissions | Permission lifecycle, task scope, sessions, and actual auditing |
 
-Không nên kết luận một hệ thống đã đáp ứng Zero Trust chỉ vì bật MFA, triển khai SSO hoặc chuyển toàn bộ ứng dụng sang một giao thức đăng nhập. Một phiên SSO bị chiếm hoặc một service có quyền quá rộng vẫn có thể gây ảnh hưởng lớn nếu thiếu kiểm soát tại tài nguyên.
+Do not conclude a system satisfies Zero Trust just because MFA is enabled, SSO is deployed, or all applications moved to one login protocol. A hijacked SSO session or an over-privileged service can still cause major impact if resource-level controls are lacking.
 
-Zero Trust cũng không làm các lớp bảo vệ mạng mất vai trò. Phân đoạn mạng và kiểm soát kết nối vẫn giúp giảm bề mặt tiếp cận; chúng được kết hợp với xác thực và phân quyền thay vì được dùng làm bằng chứng duy nhất để cho phép truy cập.
+Zero Trust also does not make network protection layers obsolete. Network segmentation and connection controls still help reduce the exposure surface; they are combined with authentication and authorization rather than used as the sole evidence to allow access.
 
-## 10. Vận hành khi điều kiện hoặc thành phần gặp lỗi
+## 10. Operating when conditions or components fail
 
-Việc đánh giá quyền phụ thuộc vào các nguồn dữ liệu và thành phần thực thi. Vì vậy, cần thiết kế cả trường hợp một nguồn ngữ cảnh chậm cập nhật, không truy cập được hoặc trả lỗi.
+Authorization evaluation depends on data sources and enforcement components. Therefore, designs must also account for cases where a context source updates slowly, is unreachable, or returns errors.
 
-Với hành động cần điều kiện bắt buộc, không thể xác minh điều kiện không được tự động biến thành cho phép. Ví dụ, hệ thống không thể lấy trạng thái tài khoản không có nghĩa tài khoản được coi là đang hoạt động.
+For actions requiring mandatory conditions, an inability to verify a condition must not automatically turn into allow. For example, the system failing to fetch account state does not mean the account should be treated as active.
 
-Chính sách phục hồi có thể khác nhau theo tài nguyên: từ chối một thay đổi đặc quyền, duy trì một phạm vi đọc hạn chế đã được thiết kế hoặc sử dụng trạng thái đã xác minh trong một khoảng hiệu lực cho phép. Mọi trường hợp phải có giới hạn rõ, khả năng quan sát và căn cứ rủi ro; không âm thầm bỏ qua phân quyền khi dịch vụ chính sách lỗi.
+Recovery policies may vary by resource: denying a privileged change, maintaining a pre-designed limited read scope, or using verified state within an allowed validity window. Every case must have clear bounds, observability, and a risk basis; never silently bypass authorization when the policy service fails.
 
-Truy cập khẩn cấp cũng cần được thiết kế trước: ai được dùng, trong phạm vi nào, cách xác thực, cách ghi nhận và cách rà soát sau sự kiện. Nó không phải một nhánh bỏ kiểm tra dành cho mọi người dùng khi đăng nhập bình thường gặp khó khăn.
+Emergency access must also be designed in advance: who may use it, within what scope, how it is authenticated, how it is recorded, and how it is reviewed after the event. It is not a check-bypass branch for any user when normal login encounters difficulty.
 
-Nhật ký cần giúp liên kết chủ thể, phiên, hành động, tài nguyên, phạm vi, quyết định và kết quả. Không ghi mật khẩu, mã MFA hoặc token bí mật. Quyền đọc dữ liệu giám sát và thời gian lưu giữ cũng phải được quản lý phù hợp.
+Logs need to link principal, session, action, resource, scope, decision, and outcome. Do not log passwords, MFA codes, or secret tokens. Read access to monitoring data and retention periods must also be appropriately managed.
 
-## 11. Những cách hiểu sai thường gặp
+## 11. Common misconceptions
 
-| Cách hiểu sai | Vì sao chưa đúng? | Cách nhìn phù hợp |
+| Misconception | Why is it inaccurate? | Appropriate perspective |
 | --- | --- | --- |
-| Trong mạng công ty thì được tin cậy | Mạng có thể chứa thiết bị hoặc workload đã bị chiếm quyền | Mạng là ngữ cảnh, truy cập vẫn cần danh tính và quyền |
-| MFA thành công là đủ | Xác thực không xác lập toàn bộ quyền nghiệp vụ | Đánh giá quyền và điều kiện riêng cho tài nguyên, hành động |
-| Zero Trust là một sản phẩm | Một công cụ không thể tự sửa mọi quan hệ quyền và đường truy cập | Là nguyên tắc được triển khai qua nhiều thành phần và quy trình |
-| Phải MFA ở mọi API call | Gây nhầm lẫn giữa kiểm tra request và xác thực tương tác | Sử dụng phiên, bằng chứng và đánh giá lại theo chính sách |
-| Token hợp lệ được phép gọi mọi service | Token có phạm vi và bên nhận dự kiến | Xác minh bằng chứng rồi đánh giá quyền tại tài nguyên |
-| Xóa nhóm là thu hồi tức thì mọi nơi | Token, phiên và cache có thể còn giữ trạng thái cũ | Thiết kế và kiểm chứng thời gian thu hồi thực tế |
-| Điểm rủi ro thay thế mọi quyền | Tín hiệu rủi ro không tạo ra quyền nghiệp vụ còn thiếu | Kết hợp rủi ro với quyền và các điều kiện bắt buộc |
-| Chỉ cần bảo vệ người dùng | Workload cũng có thể bị lạm dụng hoặc mang quyền dư thừa | Quản lý cả danh tính con người và danh tính máy |
+| Inside the corporate network means trusted | The network can contain compromised devices or workloads | Network is context; access still requires identity and permissions |
+| Successful MFA is enough | Authentication does not establish all business permissions | Evaluate permissions and conditions separately for resources and actions |
+| Zero Trust is a product | A single tool cannot automatically fix all permission relationships and access paths | It is a principle implemented across multiple components and processes |
+| MFA is required on every API call | Confuses request verification with interactive authentication | Use sessions, evidence, and policy-driven re-evaluation |
+| A valid token may call every service | Tokens have intended scope and audience | Verify evidence, then evaluate permissions at the resource |
+| Removing from a group revokes everywhere instantly | Tokens, sessions, and caches may still retain old state | Design and verify actual revocation latency |
+| A risk score replaces all permissions | Risk signals do not create missing business permissions | Combine risk with permissions and mandatory conditions |
+| Only users need protection | Workloads can also be abused or carry excessive permissions | Manage both human and machine identities |
 
-## 12. Bắt đầu từ một luồng truy cập cụ thể
+## 12. Starting from a concrete access flow
 
-Một cách triển khai có thể kiểm chứng là chọn một tài nguyên quan trọng và một luồng công việc, thay vì chỉ thay đổi khẩu hiệu đăng nhập của toàn tổ chức.
+A verifiable way to implement this is to pick one critical resource and one workflow, rather than merely changing login slogans across the entire organization.
 
-Trước tiên xác định chủ thể, nguồn danh tính, hành động, dữ liệu đích và nơi thực thi quyền. Sau đó xác định quyền tối thiểu cùng những điều kiện bắt buộc cho luồng đó. Cần làm rõ nguồn dữ liệu, độ mới chấp nhận được và hành vi khi thiếu bằng chứng.
+First identify the principal, identity source, action, target data, and enforcement point. Then define least-privilege permissions along with mandatory conditions for that flow. Clarify data sources, acceptable freshness, and behavior when evidence is missing.
 
-Tiếp theo, kiểm chứng cả đường cho phép lẫn đường từ chối:
+Next, verify both the allow path and the deny paths:
 
-- Chủ thể hợp lệ và đủ quyền có thể hoàn thành công việc đúng phạm vi.
-- Đăng nhập hợp lệ nhưng thiếu quyền vẫn bị từ chối.
-- Đổi ID tài nguyên, đơn vị hoặc tenant không mở rộng được phạm vi.
-- Thiếu tín hiệu bắt buộc không dẫn đến cấp quyền ngoài thiết kế.
-- Thu hồi tài khoản hoặc quyền có hiệu lực theo yêu cầu đã xác định.
-- Hành động đặc quyền và truy cập workload có thể được truy vết.
-- Lỗi ở một thành phần không tạo ra đường bỏ kiểm tra không được kiểm soát.
+- A valid principal with sufficient permissions can complete the work within scope.
+- A valid login lacking permission is still denied.
+- Changing a resource ID, unit, or tenant does not expand scope.
+- A missing mandatory signal does not result in granting un-designed permissions.
+- Account or permission revocation takes effect per defined requirements.
+- Privileged actions and workload access can be traced.
+- A failure in one component does not create an uncontrolled check-bypass path.
 
-Nguyên tắc danh tính trong Zero Trust được thể hiện qua những quyết định này: xác minh đủ bằng chứng, cấp đúng quyền cho đúng tài nguyên, thực thi giới hạn và điều chỉnh truy cập khi trạng thái không còn phù hợp.
+The Zero Trust identity principle is reflected through these decisions: verifying sufficient evidence, granting the right permissions to the right resources, enforcing limits, and adjusting access when state is no longer appropriate.

@@ -1,179 +1,179 @@
 # Artifact signature
 
-## 1. Từ mục tiêu chống thay thế artifact đến yêu cầu kiểm chứng
+## 1. From anti-substitution goals to verifiable requirements
 
-Trong chương **Dependency và supply chain**, artifact signature là chữ ký số dùng để hỗ trợ xác minh tính toàn vẹn và nguồn ký của một đơn vị phần mềm được phân phối: JAR, archive, executable, package, container image hoặc metadata gắn với chúng.
+In the **Dependency and supply chain** chapter, an artifact signature is a digital signature used to help verify the integrity and signing origin of a distributed unit of software: JARs, archives, executables, packages, container images, or metadata attached to them.
 
-Một bản build có thể đi qua nhiều ranh giới trước khi chạy: pipeline, kho artifact, mirror, hệ thống promote, cache, máy triển khai và runtime. Nếu chỉ kiểm tra tên file hoặc tag, bên nhận có thể dùng nội dung khác với nội dung đã được chấp nhận.
+A build can cross multiple boundaries before running: pipelines, artifact repositories, mirrors, promotion systems, caches, deployment hosts, and runtimes. Checking only filenames or tags risks consumers executing contents different from what was accepted.
 
-Code signing hỗ trợ xác thực nguồn ký và phát hiện sửa đổi đối với nội dung được bảo vệ. Giá trị đó phụ thuộc vào việc bên nhận xác minh đúng chữ ký, đúng nội dung và đúng mô hình tin cậy. [NIST: Security Considerations for Code Signing](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.01262018.pdf)
+Code signing supports authenticating the signing source and detecting modifications to protected content. Its value depends on receivers verifying the right signature, the right content, and the right trust model. [NIST: Security Considerations for Code Signing](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.01262018.pdf)
 
-Trong đặc tả yêu cầu bảo mật, câu “artifact phải được ký” cần được phát triển thành:
+In security requirement specifications, the statement “artifacts must be signed” needs expansion into:
 
-**Artifact nào → ký nội dung gì → ai có quyền ký → tin cậy được thiết lập từ đâu → xác minh tại đâu → hành vi khi lỗi → bằng chứng nào được lưu.**
+**Which artifact → what content signed → who may sign → where trust is anchored → where verification occurs → behavior on failure → what evidence is retained.**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt kiểm tra mật mã, xác minh danh tính và quyết định cho phép sử dụng.
-- Đặc tả subject, digest, phạm vi chữ ký và nguồn policy.
-- Chọn mô hình quản lý khóa hoặc ký theo danh tính cùng ranh giới tin cậy.
-- Viết yêu cầu cho ký, phân phối, promote, deploy, thu hồi và rollback.
-- Chuyển các tình huống thay thế, phát lại, sai danh tính và lỗi phụ trợ thành tiêu chí kiểm thử.
+- Distinguish cryptographic checks, identity verification, and usage authorization decisions.
+- Specify subjects, digests, signature scopes, and policy sources.
+- Select key-management or identity-based signing models alongside trust boundaries.
+- Write requirements for signing, distribution, promotion, deployment, revocation, and rollback.
+- Turn substitution, replay, wrong-identity, and dependency failure scenarios into test criteria.
 
-Các định danh, policy, thời hạn và digest trong bài là ví dụ thiết kế. Chúng cần được xác nhận theo mô hình đe dọa và kiến trúc của dự án.
+Identifiers, policies, deadlines, and digests in this lesson are design examples. They require confirmation against project threat models and architectures.
 
-## 2. Chữ ký chứng minh điều gì và còn thiếu điều gì?
+## 2. What do signatures prove and what is missing?
 
-### 2.1. Các khái niệm cần tách biệt
+### 2.1. Concepts to separate
 
-| Khái niệm | Vai trò | Điều không được tự suy ra |
+| Concept | Role | What must not be auto-inferred |
 |---|---|---|
-| Digest | Dấu vân tay nội dung theo thuật toán xác định | Digest lấy từ cùng nguồn bị chiếm không tự chứng minh nhà phát hành |
-| Chữ ký số | Ràng buộc nội dung được ký với khóa xác minh tương ứng | Khóa đó có được phép phát hành sản phẩm này hay không |
-| Certificate hoặc danh tính khóa đã đăng ký | Hỗ trợ gắn khóa với một danh tính theo mô hình tin cậy | Danh tính đã được cấp quyền ký mọi namespace và môi trường |
-| Trust policy | Quy định nguồn ký, loại bằng chứng, thuật toán và điều kiện được chấp nhận | Artifact không có lỗi hoặc mã độc |
-| Provenance | Mô tả nguồn và quá trình tạo artifact theo phạm vi bằng chứng | Mọi khai báo đều đúng nếu chưa kiểm tra người tạo và tính toàn vẹn |
-| SBOM | Mô tả thành phần của subject theo phạm vi công bố | Có SBOM là đã xác minh chữ ký của artifact |
-| Phê duyệt phát hành | Quyết định cho phép dùng artifact trong một phạm vi | Nội dung thực tế vẫn đúng nếu đường triển khai tải lại bằng tag khác |
-| TLS | Bảo vệ một kết nối và xác thực đối tác theo cấu hình | Mọi artifact tại máy chủ đó đều đã được nhà phát hành được cấp ký |
+| Digest | Content fingerprint via deterministic algorithm | Digests fetched from the same compromised source do not prove the publisher |
+| Digital signature | Binds signed content to corresponding verification key | Whether that key is authorized to release this product |
+| Certificate or registered key identity | Helps bind a key to an identity under a trust model | That the identity is granted signing rights for all namespaces and environments |
+| Trust policy | Defines accepted signing sources, evidence types, algorithms, and conditions | That the artifact lacks flaws or malware |
+| Provenance | Describes artifact origin and creation process per evidence scope | That claims are true without checking creators and integrity |
+| SBOM | Describes subject's components within declared scope | Having an SBOM means artifact signatures are verified |
+| Release approval | Decision permitting artifact use within a scope | Actual content stays true if deploy paths re-fetch by mutable tag |
+| TLS | Protects a connection and authenticates peers per configuration | All artifacts on that server were signed by authorized publishers |
 
-Không mô tả chữ ký số như “mã hóa bằng private key”. Cần dùng cơ chế chữ ký, thư viện và định dạng đã được lựa chọn theo crypto profile của dự án, với đúng quy tắc xác minh.
+Do not describe digital signatures as “encrypting with a private key”. Use signature mechanisms, libraries, and formats selected per the project's crypto profile, with exact verification rules.
 
-### 2.2. Ba câu hỏi khác nhau trong một quyết định chấp nhận
+### 2.2. Three separate questions in an acceptance decision
 
-Một verifier phải trả lời riêng:
+A verifier must answer independently:
 
-1. **Nội dung có khớp không?** Những byte hoặc cấu trúc được bảo vệ có đúng subject được yêu cầu không?
-2. **Nguồn ký có được xác minh không?** Chữ ký, khóa, certificate chain và bằng chứng liên quan có hợp lệ theo profile không?
-3. **Nguồn ký có được cấp quyền ở đây không?** Danh tính đó có được ký loại artifact, sản phẩm và mục đích sử dụng này theo policy hiện hành không?
+1. **Does the content match?** Do the protected bytes or structures match the requested subject?
+2. **Is the signing source verified?** Are the signature, key, certificate chain, and related evidence valid per profile?
+3. **Is the signing source authorized here?** Is that identity permitted to sign this artifact type, product, and intended use under current policy?
 
-Một người bất kỳ có certificate hợp lệ vẫn không được tự động ký bản production cho dịch vụ tài liệu. Tương tự, chữ ký hợp lệ của một sản phẩm khác không trở thành bằng chứng phát hành chỉ vì artifact nằm trong cùng registry.
+Anyone holding a valid certificate is still not automatically permitted to sign production builds for the document service. Similarly, a valid signature from another product does not become release evidence merely because the artifact sits in the same registry.
 
-“Chữ ký hợp lệ” cũng không đồng nghĩa “được phép deploy hôm nay”. Artifact cũ có thể đã bị chặn; quyền signer có thể đã thay đổi; bằng chứng phát hành có thể không áp dụng cho môi trường đang yêu cầu.
+“Valid signature” also does not mean “permitted to deploy today”. Old artifacts may have been blocked; signer privileges may have changed; release approvals may not apply to the requested environment.
 
-### 2.3. Phạm vi bảo vệ phụ thuộc định dạng
+### 2.3. Protection scope depends on format
 
-Đặc tả phải xác định đang dùng:
+Specifications must state whether using:
 
-- Chữ ký tách rời trên blob hoặc digest được ràng buộc theo định dạng đã chọn.
-- Chữ ký trên manifest của image hoặc một cấu trúc mô tả artifact.
-- Chữ ký nội tại của package, chẳng hạn cơ chế ký JAR.
-- Chữ ký trên một statement chứa subject digest cùng provenance hoặc phê duyệt.
+- Detached signatures over blobs or digests bound per selected format.
+- Signatures over image manifests or artifact-describing structures.
+- Embedded package signatures, such as JAR signing mechanisms.
+- Signatures over statements containing subject digests alongside provenance or approvals.
 
-Không coi chữ ký trên SBOM là chữ ký trực tiếp của file JAR. Một statement đã xác minh có thể ràng buộc tới JAR thông qua subject digest, nhưng phải kiểm tra liên kết ấy.
+Do not treat an SBOM signature as a direct signature on the JAR file. A verified statement can bind to a JAR via subject digest, yet that link must be checked.
 
-Với JAR ký nội tại, cần kiểm tra phạm vi entry, certificate, thuật toán và cảnh báo theo công cụ tương ứng. Tài liệu jarsigner nêu trường hợp entry chưa ký và các cảnh báo nghiêm trọng; việc công cụ trả thành công ở chế độ mặc định không thay thế policy chấp nhận. [Oracle: The jarsigner Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jarsigner.html)
+For internally signed JARs, verify entry coverage, certificates, algorithms, and warnings per corresponding tools. `jarsigner` documentation notes unsigned entries and severe warnings; a tool returning success in default mode does not replace acceptance policies. [Oracle: The jarsigner Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jarsigner.html)
 
-Trong tình huống chính của bài, ứng dụng dùng chữ ký tách rời gắn với digest của **file JAR cuối cùng**, sau mọi bước làm thay đổi byte. Đây là lựa chọn của ví dụ, không phải quy tắc cho mọi định dạng ký.
+In the lesson's primary scenario, the application uses detached signatures bound to the **final JAR file** digest, after all byte-altering steps. That is an example choice, not a rule for every signing format.
 
-## 3. Mô hình đe dọa và phạm vi áp dụng
+## 3. Threat model and applicability scope
 
-Xét dịch vụ tài liệu có pipeline build được quản lý, kho artifact, hệ thống promote và các môi trường production. Artifact sau đóng gói được xác định bằng digest bất biến.
+Consider a document service with a managed build pipeline, artifact repository, promotion system, and production environments. Post-packaging artifacts are identified by immutable digests.
 
-Tài sản cần bảo vệ gồm code được thực thi, quyền ký, policy tin cậy, bằng chứng xác minh và dữ liệu mà workload có thể truy cập.
+Assets to protect include executed code, signing rights, trust policies, verification evidence, and data accessible to workloads.
 
-| Mã rủi ro | Tình huống | Điều kiện cần đặc tả |
+| Risk ID | Scenario | Conditions to specify |
 |---|---|---|
-| R-SIG-01 | Artifact bị thay trong kho, cache hoặc đường phân phối | Kiểm tra nội dung đối với subject được ký |
-| R-SIG-02 | Chữ ký hợp lệ nhưng của signer không được cấp quyền | Ánh xạ danh tính tới sản phẩm, namespace và mục đích |
-| R-SIG-03 | Lấy chữ ký/bằng chứng của artifact A để dùng cho B | Ràng buộc subject và kiểm tra digest thực tế |
-| R-SIG-04 | Tag đổi sau xác minh hoặc file bị sửa trước thực thi | Giữ định danh bất biến và kiểm soát khoảng cách giữa kiểm tra với sử dụng |
-| R-SIG-05 | Khóa, danh tính CI hoặc dịch vụ ký bị chiếm | Phạm vi quyền ký, cô lập và ứng phó thu hồi |
-| R-SIG-06 | Artifact cũ còn chữ ký hợp lệ được phát lại | Policy chống dùng bản đã bị chặn và kiểm tra phê duyệt hiện hành |
-| R-SIG-07 | Lỗi verifier hoặc mất dịch vụ phụ trợ làm bỏ kiểm tra | Hành vi không cấp quyền mới khi chưa đủ bằng chứng |
-| R-SIG-08 | Policy hoặc trust root bị đổi trái phép | Nguồn có thẩm quyền, phiên bản, audit và chống khôi phục policy lỗi thời |
-| R-SIG-09 | Chỉ lưu kết quả “PASS”, mất bằng chứng | Dữ liệu phục vụ điều tra và tái xác minh |
-| R-SIG-10 | Thời gian hoặc trạng thái cache bị dùng sai | Nguồn thời gian, hiệu lực và độ mới của quyết định quyền |
+| R-SIG-01 | Artifact altered in repo, cache, or distribution path | Verify content against signed subject |
+| R-SIG-02 | Valid signature yet from unauthorized signer | Map identities to products, namespaces, and purposes |
+| R-SIG-03 | Taking signature/evidence from artifact A to use for B | Bind subjects and verify actual digests |
+| R-SIG-04 | Tag swaps post-verification or file modified before execution | Maintain immutable IDs and control gaps between check and use |
+| R-SIG-05 | Key, CI identity, or signing service compromised | Scope signing privileges, isolate, and handle revocation |
+| R-SIG-06 | Old artifact retaining valid signature replayed | Policies against blocked builds and current approval checks |
+| R-SIG-07 | Verifier failure or auxiliary service loss bypasses checks | Behavior withholding new grants without sufficient evidence |
+| R-SIG-08 | Policies or trust roots modified unauthorizedly | Authoritative sources, versioning, audits, and anti-rollback for stale policies |
+| R-SIG-09 | Storing only “PASS” outcomes, losing evidence | Data supporting investigation and re-verification |
+| R-SIG-10 | Time or cache state misused | Time sources, validity windows, and freshness of permission decisions |
 
-Tác nhân không chỉ là người sửa registry. Một build step không tin cậy có thể xin ký nội dung tùy ý; một người vận hành có thể chọn nhầm signer; pipeline bị chiếm có thể tạo artifact độc hại rồi ký đúng quy trình.
+Threat actors are not limited to someone editing registries. An untrusted build step may request signing arbitrary content; an operator may pick the wrong signer; a compromised pipeline can build malicious artifacts and sign them properly.
 
-Do đó cần nêu giới hạn: chữ ký giúp ràng buộc nội dung với nguồn ký theo policy, nhưng không tự đánh giá tính an toàn của code. Kiểm soát source, build, dependency và kiểm thử vẫn có trách nhiệm riêng.
+Therefore, state limits clearly: signatures bind content to signing sources per policy, yet do not evaluate code safety. Source, build, dependency, and testing controls carry separate responsibilities.
 
-## 4. Chọn mô hình ký và ranh giới tin cậy
+## 4. Choosing signing models and trust boundaries
 
-### 4.1. Khóa do tổ chức quản lý
+### 4.1. Organization-managed keys
 
-Một mô hình sử dụng khóa ký dài hạn được quản lý trong KMS, HSM hoặc hệ thống bảo vệ khóa phù hợp. Bên xác minh nhận public key hoặc chain theo một kênh quản lý tin cậy.
+One model uses long-lived signing keys managed inside KMS, HSMs, or suitable key protection systems. Verifiers obtain public keys or chains through trusted management channels.
 
-Yêu cầu cần chỉ rõ:
+Requirements must clarify:
 
-- Khóa nào có quyền ký namespace nào; định danh phiên bản khóa không bị mất khi rotation.
-- Workload nào được yêu cầu thao tác ký và bằng chứng xác thực của workload.
-- Nội dung nào dịch vụ ký được phép chấp nhận, dựa trên kết quả build đã được xác nhận.
-- Quyền dùng khóa khác với quyền sửa policy tin cậy hoặc cấp quyền cho signer.
-- Private key không đi vào repository, log, image hoặc môi trường build không được cấp.
-- Cách lưu, xoay vòng, ngừng dùng và ứng phó khi nghi khóa bị lộ.
+- Which keys hold signing rights for which namespaces; key version IDs preserved across rotation.
+- Which workloads may invoke signing operations and workload authentication evidence.
+- Which contents signing services may accept, grounded in confirmed build outcomes.
+- Privilege to use keys differs from privilege to edit trust policies or authorize signers.
+- Private keys never enter repositories, logs, images, or ungranted build environments.
+- Storage, rotation, retirement, and suspected key compromise response plans.
 
-Giữ khóa trong HSM không tự ngăn kẻ có quyền gọi dịch vụ ký ký một artifact độc hại. Dịch vụ phải kiểm soát yêu cầu ký, không chỉ bảo vệ vật liệu khóa.
+Keeping keys inside HSMs does not stop an actor authorized to call the signing service from signing a malicious artifact. Services must gate signing requests, not merely protect key material.
 
-Public key tải cạnh artifact từ một nguồn không có cơ chế xác thực độc lập không tự tạo trust root. Bên thay artifact có thể thay luôn public key nếu cả hai cùng được tin chỉ vì cùng URL.
+Public keys downloaded next to artifacts from sources lacking independent authentication do not establish trust roots. Actors swapping artifacts can swap public keys too if both are trusted merely for sharing a URL.
 
-### 4.2. Ký theo danh tính với khóa ngắn hạn
+### 4.2. Identity-based signing with short-lived keys
 
-Trong mô hình keyless của Sigstore, khóa tạm được gắn với danh tính thông qua certificate ngắn hạn; hệ thống còn có các thành phần cung cấp bằng chứng và cơ chế phân phối trust root. “Keyless” vẫn sử dụng khóa mật mã, đồng thời chuyển trọng tâm quản lý sang danh tính và hạ tầng tin cậy. [Sigstore: Signing overview](https://docs.sigstore.dev/cosign/signing/overview/)
+In Sigstore's keyless model, ephemeral keys bind to identities via short-lived certificates; the system also includes components supplying transparency evidence and trust root distribution. “Keyless” still uses cryptographic keys while shifting management focus to identities and trust infrastructure. [Sigstore: Signing overview](https://docs.sigstore.dev/cosign/signing/overview/)
 
-Đặc tả bên nhận cần định nghĩa:
+Receiver specifications must define:
 
-- Certificate authority và trust root được chấp nhận.
-- Issuer của danh tính cùng giá trị identity cần khớp.
-- Claim nào đã được xác thực, claim nào chỉ là metadata do người gửi tự cung cấp.
-- Phạm vi quyền ký của identity đối với sản phẩm và loại phát hành.
-- Bằng chứng thời gian và transparency được yêu cầu theo profile.
-- Cách xử lý khi danh tính CI, issuer hoặc thành phần trust bị nghi xâm nhập.
+- Accepted certificate authorities and trust roots.
+- Identity issuers alongside exact identity values to match.
+- Which claims are authenticated versus merely sender-supplied metadata.
+- Identity signing scopes across products and release types.
+- Time and transparency evidence required per profile.
+- Handling when CI identities, issuers, or trust components are suspected compromised.
 
-Không chỉ kiểm tra certificate có chain hợp lệ. Ví dụ, verifier Sigstore có các điều kiện riêng cho certificate identity và OIDC issuer; dự án phải cấu hình giá trị mong đợi phù hợp, không chấp nhận mọi identity thuộc một issuer rộng. [Sigstore: Verifying signatures](https://docs.sigstore.dev/cosign/verifying/verify/)
+Do not check only for valid certificate chains. For example, Sigstore verifiers enforce distinct conditions for certificate identity and OIDC issuer; projects must configure expected values properly rather than accepting any identity under a broad issuer. [Sigstore: Verifying signatures](https://docs.sigstore.dev/cosign/verifying/verify/)
 
-Nếu identity đại diện cho workflow, cần hiểu chính xác các thuộc tính đã được nhà cung cấp danh tính xác thực. Không tin tên repository, branch hoặc workflow chỉ vì chúng xuất hiện trong một JSON chưa được ký hay chưa được đối chiếu.
+If an identity represents a workflow, understand exactly which attributes the identity provider verified. Do not trust repository, branch, or workflow names simply because they appear in unsigned or unverified JSON.
 
-### 4.3. Chọn policy có thẩm quyền, không lấy kỳ vọng từ artifact
+### 4.3. Choosing authoritative policies, not taking expectations from artifacts
 
-Bên gửi có thể cung cấp signature và certificate để verifier kiểm tra, nhưng không được tự quyết định “hãy tin certificate này” hoặc “hãy bỏ qua identity”.
+Senders may provide signatures and certificates for verifiers to inspect, yet must not dictate “trust this certificate” or “ignore identity checks”.
 
-Một policy có thể do đội nền tảng và chủ sở hữu sản phẩm quản lý, phân phối bằng kênh được bảo vệ, có revision và thời hạn. Danh tính được cấp cho release thử nghiệm không được tự nâng thành signer production bằng một annotation do pipeline tự ghi.
+Policies can be managed by platform teams and product owners, distributed via protected channels with revisions and expirations. Identities issued for test releases must not auto-elevate to production signers via pipeline-written annotations.
 
-Nếu yêu cầu hai vai trò xác nhận độc lập, cần định nghĩa hai role và danh tính được tính cho từng role. Hai bản chữ ký từ cùng một nguồn không tự trở thành hai bên độc lập.
+If requiring two independent approving roles, define two distinct roles and identities counting toward each. Two signatures from the same source do not become two independent parties.
 
-## 5. Viết bộ yêu cầu bảo mật đo được
+## 5. Writing measurable security requirements
 
-### 5.1. Một yêu cầu đầy đủ
+### 5.1. A complete requirement
 
-**SIG-01 — Xác minh trước khi promote hoặc deploy**
+**SIG-01 — Verify before promoting or deploying**
 
-- **Rủi ro:** R-SIG-01, R-SIG-02, R-SIG-03 và R-SIG-04.
-- **Phạm vi:** mọi JAR ứng dụng đi vào production qua các đường triển khai được quản lý.
-- **Điều kiện:** sau khi lấy artifact ứng viên, trước khi promote hoặc cho phiên bản workload mới sử dụng.
-- **Yêu cầu:** kiểm tra nội dung, bằng chứng chữ ký, nguồn ký được cấp và policy còn hiệu lực đối với chính digest của artifact đó.
-- **Khi lỗi:** không promote hoặc khởi chạy phiên bản ứng viên; ghi mã lý do ổn định, không coi thiếu bằng chứng là cảnh báo có thể bỏ qua.
-- **Kết quả:** quyết định gắn với subject digest, signer đã xác minh, policy revision và phạm vi sử dụng.
-- **Tiêu chí chấp nhận:** thay một byte của JAR, dùng signature của file khác hoặc signer ngoài phạm vi đều bị từ chối.
-- **Giới hạn:** chữ ký hợp lệ vẫn phải đi cùng các cổng phát hành khác được dự án quy định.
+- **Risks:** R-SIG-01, R-SIG-02, R-SIG-03, and R-SIG-04.
+- **Scope:** all application JARs entering production via managed deployment paths.
+- **Condition:** after fetching candidate artifact, before promoting or allowing new workload versions to use it.
+- **Requirement:** verify contents, signature evidence, authorized signing origin, and active policy against that exact artifact's digest.
+- **On failure:** do not promote or launch candidate version; log stable reason codes, do not treat missing evidence as ignorable warnings.
+- **Outcome:** decision bound to subject digest, verified signer, policy revision, and usage scope.
+- **Acceptance criteria:** altering one byte of the JAR, using another file's signature, or using an out-of-scope signer all get rejected.
+- **Limitation:** a valid signature must still accompany other release gates defined by the project.
 
-Một lệnh verify chạy thành công trên máy lập trình viên không chứng minh SIG-01 được thực thi tại đường deploy thực tế.
+A verify command succeeding on a developer laptop does not prove SIG-01 is enforced on actual deployment paths.
 
-### 5.2. Yêu cầu bổ sung và bằng chứng
+### 5.2. Additional requirements and evidence
 
-| ID | Hành vi bắt buộc trong baseline minh họa | Bằng chứng chấp nhận chính |
+| ID | Mandatory behavior in illustrative baseline | Primary acceptance evidence |
 |---|---|---|
-| SIG-02 | Mọi yêu cầu ký có danh tính được xác thực và được cấp đúng phạm vi artifact; không ký digest tùy ý từ caller vượt quyền. | Build thử ngoài scope không lấy được chữ ký production; có audit quyết định |
-| SIG-03 | Subject và định dạng nội dung được ký được xác định rõ; dữ liệu bảo mật cần ra quyết định nằm trong phần được bảo vệ hoặc bằng chứng có thẩm quyền liên kết tới subject. | Không tráo tên sản phẩm, digest, statement hoặc metadata để đổi nghĩa quyết định |
-| SIG-04 | Verifier chỉ chấp nhận thuật toán, kiểu bằng chứng và trust root thuộc crypto/trust profile được quản lý. | Thuật toán bị cấm, định dạng không hỗ trợ hoặc root tự cấp bị từ chối |
-| SIG-05 | Identity đã xác minh phải khớp policy cho namespace, mục đích và môi trường; issuer hợp lệ một mình chưa đủ. | Cùng issuer nhưng sai identity hoặc signer chỉ được ký thử nghiệm không qua production |
-| SIG-06 | Nội dung đã xác minh và nội dung được sử dụng phải là cùng subject bất biến. | Tag đổi hoặc artifact bị thay sau verify không làm workload chạy byte chưa được chấp nhận |
-| SIG-07 | Bằng chứng thời gian, certificate và transparency được kiểm tra theo profile, không theo timestamp tự khai của người gửi. | Sửa timestamp, sai chain hoặc proof không hợp lệ làm kiểm tra thất bại |
-| SIG-08 | Quyết định chấp nhận xét policy hiện hành, trạng thái chặn artifact/signer và phạm vi phê duyệt phát hành. | Artifact cũ có chữ ký hợp lệ nhưng bị chặn vẫn không được deploy lại |
-| SIG-09 | Cache không cho phép bỏ kiểm tra quyền hiện hành; dữ liệu quá hạn không tạo quyền triển khai mới. | Cache crypto còn nhưng lease quyền hết hạn thì không cấp triển khai |
-| SIG-10 | Mất verifier hoặc thiếu bằng chứng bắt buộc không chuyển sang cho phép; workload đang chạy có chính sách vận hành riêng. | Mất dịch vụ phụ trợ chặn ứng viên mới, không tự tắt hay thay mọi workload hiện hữu |
-| SIG-11 | Thay đổi trust root, quyền signer và policy có phân quyền, audit, version và cơ chế chống rollback trái phép. | Sửa trái quyền hoặc nạp policy cũ đã bị thu hồi không thay trạng thái chấp nhận |
-| SIG-12 | Rotation, nghi lộ khóa và thu hồi có quy trình thực thi cùng thời hạn đã thống nhất. | Dừng ký mới bằng nguồn bị chặn, tìm được artifact liên quan và kiểm tra lại các điểm sử dụng |
-| SIG-13 | Kết quả ký/xác minh và bằng chứng được giữ để điều tra, khôi phục và tái đánh giá. | Từ deployment truy được digest, signer, policy revision, thời điểm và evidence ID |
+| SIG-02 | Every signing request carries an authenticated identity granted the exact artifact scope; do not sign arbitrary digests from over-privileged callers. | Out-of-scope test builds cannot obtain production signatures; decisions audited |
+| SIG-03 | Signed subject and content format are clearly defined; decision-critical security data sits inside protected sections or authoritative evidence linked to subject. | Cannot swap product names, digests, statements, or metadata to alter decision meaning |
+| SIG-04 | Verifiers accept only algorithms, evidence types, and trust roots belonging to managed crypto/trust profiles. | Prohibited algorithms, unsupported formats, or self-issued roots rejected |
+| SIG-05 | Verified identities must match policy for namespace, purpose, and environment; valid issuer alone is insufficient. | Same issuer yet wrong identity or test-only signer does not pass to production |
+| SIG-06 | Verified content and used content must be the exact same immutable subject. | Tag swaps or post-verify artifact edits do not run unaccepted bytes in workloads |
+| SIG-07 | Time, certificate, and transparency evidence verified per profile, not sender self-declared timestamps. | Altered timestamps, broken chains, or invalid proofs fail verification |
+| SIG-08 | Acceptance decisions evaluate current policy, artifact/signer blocklists, and release approval scopes. | Old artifacts with valid signatures yet blocked status cannot redeploy |
+| SIG-09 | Caches do not skip current authorization checks; stale data creates no new deployment rights. | Valid crypto cache paired with expired authorization lease grants no deployment |
+| SIG-10 | Verifier loss or missing mandatory evidence does not fail open to allow; running workloads follow separate operational policies. | Auxiliary service loss blocks new candidates without auto-stopping or swapping existing workloads |
+| SIG-11 | Changes to trust roots, signer rights, and policies require access controls, audits, versions, and unauthorized-rollback protections. | Unauthorized edits or loading old revoked policies do not alter acceptance states |
+| SIG-12 | Rotation, suspected compromise, and revocation have enforceable workflows with agreed deadlines. | Halts new signing via blocked sources, locates related artifacts, and re-checks usage points |
+| SIG-13 | Signing/verification results and evidence retained for investigation, recovery, and re-evaluation. | Deployments trace back to digest, signer, policy revision, timestamp, and evidence ID |
 
-Các mã SIG là định danh của bài học, không phải điều khoản của một tiêu chuẩn. Mỗi yêu cầu trong dự án cần chủ sở hữu, phiên bản, thành phần thực thi và liên kết tới ca kiểm thử.
+SIG codes are lesson identifiers, not clauses of a standard. Each project requirement needs an owner, version, enforcing component, and links to test cases.
 
-## 6. Hợp đồng policy và quy trình xác minh
+## 6. Policy contract and verification workflow
 
-### 6.1. Policy mẫu cho JAR production
+### 6.1. Sample policy for production JARs
 
-Ví dụ dưới đây là schema tự định nghĩa cho hệ thống minh họa, không phải file cấu hình có thể đưa trực tiếp cho Cosign hay một admission controller.
+The example below is a custom schema for an illustrative system, not a config file usable directly in Cosign or an admission controller.
 
 ```yaml
 schemaVersion: 1
@@ -209,24 +209,24 @@ audit:
   durableDecisionRequiredBeforeNewDeployment: true
 ```
 
-Ý nghĩa của hợp đồng:
+Meaning of the contract:
 
-- `final-blob-digest` quy định subject là JAR đã hoàn tất đóng gói, sau mọi thao tác làm thay đổi byte.
-- `cryptoProfileRef` trỏ tới tập thuật toán, định dạng và quy tắc xác minh được quản lý. Không để artifact tự chọn profile yếu hơn.
-- `trustRootSetRef` là tham chiếu tới nguồn trust đã được kiểm soát; bản thân một tên tham chiếu không thay việc xác minh dữ liệu trust.
-- `issuer` và `identity` là cặp giá trị minh họa cần khớp trên danh tính đã được xác thực.
-- `requireAuthorizedRelease` yêu cầu phê duyệt phát hành còn hiệu lực gắn đúng digest; chữ ký artifact một mình không tạo phê duyệt.
-- `requireProvenancePolicyMatch` là điều kiện riêng của ví dụ: provenance phải gắn đúng subject, được xác minh và khớp kỳ vọng build đã duyệt.
-- Cận cache crypto không phải thời hạn quyền sử dụng. Quyền hiện hành còn được kiểm tra qua lease riêng có thời gian ngắn hơn.
-- Việc deployment thực sự là production phải được đối chiếu từ ngữ cảnh triển khai có thẩm quyền; không chỉ tin field trong file ứng viên.
+- `final-blob-digest` mandates the subject is the fully packaged JAR after all byte-altering steps.
+- `cryptoProfileRef` points to managed sets of algorithms, formats, and verification rules. Do not let artifacts select weaker profiles.
+- `trustRootSetRef` references controlled trust sources; a reference name alone does not replace verifying trust data.
+- `issuer` and `identity` are illustrative pairs required to match against authenticated identities.
+- `requireAuthorizedRelease` mandates valid release approval bound to the exact digest; artifact signatures alone do not create approvals.
+- `requireProvenancePolicyMatch` is an example condition: provenance must bind to the exact subject, be verified, and match approved build expectations.
+- Crypto cache bounds are not usage permission lifetimes. Current permission is also checked via separate shorter-lived leases.
+- Whether a deployment is truly production must be cross-checked from authoritative deployment context; do not trust fields inside candidate files.
 
-Việc xác minh provenance cần kiểm tra bằng chứng và các kỳ vọng như builder, nguồn và tham số build có ý nghĩa với sản phẩm. SLSA mô tả các bước này riêng với việc kiểm tra chữ ký envelope. [SLSA: Verifying artifacts](https://slsa.dev/spec/v1.2/verifying-artifacts)
+Provenance verification needs to inspect evidence and expectations meaningful to the product such as builder, source, and build parameters. SLSA describes these steps separately from envelope signature checks. [SLSA: Verifying artifacts](https://slsa.dev/spec/v1.2/verifying-artifacts)
 
-Schema phải quy định field bắt buộc, miền giá trị, cách xử lý khóa trùng, sai kiểu và field không biết. Thiếu cấu hình trust không được chuyển thành “tin mọi signer”.
+Schemas must define mandatory fields, value domains, duplicate-key handling, type mismatches, and unknown fields. Missing trust configs must never default to “trust all signers”.
 
-### 6.2. Thứ tự trách nhiệm của verifier
+### 6.2. Verifier responsibility ordering
 
-Một quy trình khái niệm:
+A conceptual workflow:
 
 ```text
 evaluateCandidate(request):
@@ -251,258 +251,258 @@ evaluateCandidate(request):
     return permitBoundTo(subject, context, policy)
 ```
 
-Đây là mã giả mô tả trách nhiệm, không hướng dẫn tự cài thuật toán mật mã. Công cụ/thư viện được lựa chọn phải xử lý đúng định dạng chữ ký và nội dung envelope.
+This pseudocode describes responsibilities, not instructions to roll custom crypto algorithms. Chosen tools/libraries must properly handle signature formats and envelope contents.
 
-Không parse một statement rồi tùy ý serialize lại để thay thế những byte mà cơ chế ký yêu cầu kiểm tra. Quy tắc encoding, canonicalization hoặc envelope phụ thuộc định dạng đã chọn và phải được thực thi nhất quán.
+Do not parse a statement and arbitrarily re-serialize it to replace the bytes the signing mechanism expects to check. Encoding, canonicalization, or envelope rules depend on the chosen format and must be enforced consistently.
 
-Nếu có nhiều signature, phải đánh giá tập bằng chứng theo policy, bao gồm role và danh tính độc lập nếu được yêu cầu. Không chọn tùy tiện chữ ký đầu tiên hoặc coi số lượng bản ghi là số bên xác nhận.
+If multiple signatures exist, evaluate the evidence set per policy, including independent roles and identities if required. Do not arbitrarily pick the first signature or equate record counts with independent approvers.
 
-### 6.3. Kết quả cần có ý nghĩa rõ
+### 6.3. Results must have clear meanings
 
-Có thể phân loại kết quả như:
+Results can be classified as:
 
-| Kết quả | Ví dụ nguyên nhân | Hành vi cho ứng viên mới |
+| Result | Example causes | Behavior for new candidates |
 |---|---|---|
-| ACCEPT | Đủ bằng chứng và đáp ứng policy hiện hành | Chỉ cấp quyền cho đúng subject và phạm vi đã xét |
-| REJECT | Digest sai, signer sai, artifact bị chặn | Không promote/deploy; có audit mã lý do |
-| INDETERMINATE | Không lấy được bằng chứng, trust chưa đủ mới, verifier lỗi | Chưa cấp quyền mới; thử lại hoặc xử lý theo quy trình đã thiết kế |
+| ACCEPT | Sufficient evidence satisfying current policy | Grant permission solely for exact evaluated subject and scope |
+| REJECT | Bad digest, bad signer, blocked artifact | Do not promote/deploy; audit with reason codes |
+| INDETERMINATE | Cannot fetch evidence, trust insufficiently fresh, verifier error | Withhold new permissions; retry or follow designed handling |
 
-Không đổi INDETERMINATE thành ACCEPT để tránh gián đoạn pipeline. Đồng thời cần phân biệt nguyên nhân để đội vận hành biết đang xử lý vi phạm policy hay lỗi hạ tầng.
+Do not turn INDETERMINATE into ACCEPT to avoid pipeline disruptions. Also distinguish causes so operations teams know whether they are dealing with policy violations or infrastructure failures.
 
-## 7. Đặt điểm kiểm soát từ ký đến thực thi
+## 7. Placing control points from signing to execution
 
-### 7.1. Ký sau khi chốt nội dung cần bảo vệ
+### 7.1. Signing after locking down protected content
 
-Quy trình của ví dụ:
+Example workflow:
 
 ```text
-Build và kiểm tra theo policy
-    -> Đóng gói JAR cuối
-    -> Chốt digest và bằng chứng build
-    -> Dịch vụ ký kiểm tra danh tính, phạm vi và subject
-    -> Tạo signature/bundle theo profile
-    -> Đưa artifact và bằng chứng vào trạng thái sẵn sàng phân phối
-    -> Verifier xét policy trước promote/deploy
-    -> Triển khai cùng digest đã được chấp nhận
+Build and check per policy
+    -> Package final JAR
+    -> Lock digest and build evidence
+    -> Signing service checks identity, scope, and subject
+    -> Generate signature/bundle per profile
+    -> Stage artifact and evidence into distributable state
+    -> Verifier checks policy prior to promote/deploy
+    -> Deploy exact accepted digest
 ```
 
-Nếu cần thay nội dung JAR sau bước ký, đó là một subject mới cần được xử lý lại theo quy trình. Không giữ signature cũ rồi đổi nhãn để coi như cùng artifact.
+If JAR content must change after signing, that becomes a new subject needing re-processing through the workflow. Do not retain old signatures and swap labels to treat it as the same artifact.
 
-Với định dạng nhúng chữ ký vào package, thứ tự và định nghĩa subject phải tuân theo cơ chế của định dạng. Không áp dụng máy móc quy trình ký blob lên một file tự thay đổi khi nhúng chữ ký.
+For package-embedded signature formats, ordering and subject definitions must follow format mechanics. Do not mechanically apply blob-signing workflows to files that mutate themselves upon signature embedding.
 
-### 7.2. Công bố artifact và bằng chứng như một đơn vị phát hành
+### 7.2. Publishing artifacts and evidence as a release unit
 
-Kho có thể lưu artifact, signature, certificate, bundle và provenance ở các object khác nhau. Hợp đồng phát hành phải xác định khi nào bộ dữ liệu được coi là sẵn sàng.
+Repositories may store artifacts, signatures, certificates, bundles, and provenance as separate objects. Release contracts must define when the dataset is considered ready.
 
-Trong baseline, một release chưa có đủ bằng chứng bắt buộc không được promote dù byte artifact đã upload thành công. Consumer không được dùng “signature chưa xuất hiện” làm lý do bỏ xác minh.
+In the baseline, a release lacking mandatory evidence cannot be promoted even if artifact bytes uploaded cleanly. Consumers must not use “signature hasn't appeared yet” as grounds to skip verification.
 
-Signature bị mất có thể gây gián đoạn phân phối, nhưng không được làm lộ private key để tái tạo nhanh. Cần bảo vệ và sao lưu bằng chứng công khai phù hợp với mục tiêu phục hồi.
+Lost signatures can disrupt distribution, yet must not prompt exposing private keys for quick regeneration. Protect and back up public evidence to meet recovery targets.
 
-### 7.3. Giữ nguyên subject từ lúc kiểm tra tới lúc sử dụng
+### 7.3. Preserving the same subject from check to use
 
-Giả sử `documents:release` trỏ tới digest A khi verify, sau đó tag đổi sang B trước khi deploy. Lệnh kiểm tra có thể đã đúng nhưng workload vẫn nhận B nếu hệ thống tải lại bằng tag.
+Suppose `documents:release` points to digest A at verification, then the tag moves to B before deployment. The check ran accurately, yet workloads still receive B if systems re-fetch by tag.
 
-Đặc tả phải yêu cầu truyền tiếp định danh bất biến A, hoặc kiểm tra lại chính nội dung thực tế sẽ được dùng bằng cơ chế tương đương. Audit deployment phải ghi digest thực tế, không chỉ tag.
+Specifications must require passing forward immutable identifier A, or re-verifying actual executed contents via equivalent mechanisms. Deployment audits must log actual digests, not tags alone.
 
-Với file JAR, cần tránh việc một chủ thể không được cấp sửa file giữa kiểm tra và khởi chạy. Các lựa chọn kiến trúc có thể gồm object theo nội dung, quyền ghi bị giới hạn hoặc chuyển giao file được bảo vệ; lựa chọn nào cũng phải có bằng chứng kiểm thử.
+For JAR files, prevent unauthorized actors from altering files between verification and launch. Architectural choices include content-addressed objects, restricted write permissions, or protected file handoffs; whichever is chosen must carry test evidence.
 
-Chữ ký của image manifest hoặc index không tự xác minh mọi chữ ký độc lập của component con. Nếu policy chấp nhận quan hệ ràng buộc qua digest trong manifest, phải kiểm tra chuỗi liên kết nội dung đó và giới hạn platform tương ứng.
+Signing an image manifest or index does not automatically verify independent signatures of every child component. If policy accepts content bindings via digests inside manifests, verify that content-link chain and corresponding platform limits.
 
-Bảo vệ sau khởi chạy cũng có phạm vi riêng. Nếu process có thể tự tải code tùy ý hoặc thư mục ứng dụng cho phép sửa, chữ ký gói ban đầu không đủ chứng minh toàn bộ code đang thực thi vẫn thuộc baseline.
+Post-launch protection also has its own scope. If processes can freely load arbitrary code or application directories permit edits, initial package signatures do not prove all executing code still matches the baseline.
 
-## 8. Thời gian, certificate, transparency và cache
+## 8. Time, certificates, transparency, and caching
 
-### 8.1. Đừng dùng đồng hồ tự khai làm bằng chứng ký
+### 8.1. Do not use self-declared clocks as signing evidence
 
-Field `signedAt` do người gửi ghi có thể chỉ là một lời khai. Để quyết định chữ ký có được tạo trong khoảng hiệu lực certificate hay không, cần cơ chế thời gian được profile tin cậy và kiểm tra liên kết với chữ ký/bằng chứng.
+A `signedAt` field written by a sender can be merely an assertion. To determine whether a signature was made within a certificate's validity window, use trusted time mechanisms per profile and verify bindings to the signature/evidence.
 
-Sigstore mô tả xác minh certificate ngắn hạn dựa trên bằng chứng thời gian phù hợp, gồm timestamp từ nguồn được chấp nhận. Certificate hết hạn ở hiện tại không tự khiến mọi chữ ký cũ thất bại; verifier phải áp dụng đúng quy tắc thời gian của mô hình ký. [Sigstore: Timestamps](https://docs.sigstore.dev/cosign/verifying/timestamps/)
+Sigstore describes verifying short-lived certificates using appropriate time evidence, including timestamps from accepted sources. Currently expired certificates do not automatically fail all old signatures; verifiers must apply signing-model time rules accurately. [Sigstore: Timestamps](https://docs.sigstore.dev/cosign/verifying/timestamps/)
 
-Ngược lại, một timestamp được xác minh không tự tạo quyền deploy hiện tại. Nó hỗ trợ kết luận theo thời điểm ký; trạng thái chặn, quyền signer và phê duyệt sử dụng vẫn phải được xét riêng.
+Conversely, a verified timestamp does not create current deployment rights. It supports conclusions at signing time; blocklists, signer rights, and usage approvals still require separate evaluation.
 
-Không mặc định việc thu hồi certificate được mọi công cụ xử lý giống nhau. Policy phải xác định nguồn trạng thái, quy tắc hiệu lực theo thời gian và hành vi khi không xác minh được thông tin cần thiết.
+Do not assume certificate revocation is handled identically across all tools. Policies must specify status sources, time-validity rules, and behavior when required information cannot be verified.
 
-### 8.2. Transparency không phải phê duyệt phát hành
+### 8.2. Transparency is not release approval
 
-Transparency giúp cung cấp bằng chứng và khả năng kiểm toán các sự kiện theo mô hình triển khai. Nó không chứng minh artifact lành tính, đã được đội sản phẩm chấp thuận hoặc signer không bị xâm nhập.
+Transparency supplies evidence and auditability of events per deployment models. It does not prove an artifact is benign, product-approved, or that the signer is uncompromised.
 
-Nếu profile yêu cầu log inclusion, checkpoint hoặc timestamp, cần xác minh loại bằng chứng tương ứng với khóa/root được tin cậy. Không chỉ kiểm tra tồn tại một log URL hoặc entry ID.
+If profiles require log inclusion, checkpoints, or timestamps, verify the corresponding evidence types against trusted keys/roots. Do not check only for the existence of a log URL or entry ID.
 
-Một lời hứa đưa vào log và bằng chứng bao hàm đã được kiểm tra là hai loại bằng chứng khác nhau; không tự dùng chúng thay nhau nếu policy chưa cho phép. Cần chọn rõ profile được công cụ hỗ trợ và mức bảo đảm mong muốn.
+An inclusion promise and verified inclusion proof are two different evidence types; do not swap them automatically without policy allowance. Clearly select tool-supported profiles and desired assurance levels.
 
-Metadata công bố trong log có thể tiết lộ danh tính signer hoặc thông tin artifact. Đội thiết kế cần xác định dữ liệu nào được phép công khai, thay vì gửi secret hoặc thông tin nội bộ không cần thiết vào bằng chứng.
+Metadata published in logs can expose signer identities or artifact info. Design teams must decide which data may be public instead of pushing secrets or unneeded internal details into evidence.
 
-### 8.3. Offline verification vẫn cần trust và policy
+### 8.3. Offline verification still needs trust and policy
 
-Bundle có thể hỗ trợ giữ chữ ký, certificate và bằng chứng để xác minh mà không cần gọi lại mọi dịch vụ tại mỗi lần sử dụng. Tuy nhiên, khả năng offline của một định dạng không tự quyết định policy chấp nhận của dự án.
+Bundles can hold signatures, certificates, and evidence to verify without calling every service upon each use. Yet a format's offline capability does not dictate project acceptance policies.
 
-Cần có trust root được cấp qua kênh tin cậy, đúng phiên bản công cụ/profile và đủ bằng chứng. Không lấy root do artifact tự đính kèm làm root được tin chỉ vì bundle parse thành công.
+Trust roots provisioned over trusted channels, matching tool/profile versions, and sufficient evidence are still needed. Do not take roots attached by the artifact itself as trusted roots solely because the bundle parses cleanly.
 
-Xác minh crypto offline thành công có thể vẫn chưa đủ để deploy mới nếu chưa biết trạng thái thu hồi hoặc lease quyền đã hết. Đây là khác biệt giữa “có thể kiểm tra chữ ký từ dữ liệu cục bộ” và “đủ điều kiện cấp quyền sử dụng hiện tại”.
+Successful offline crypto verification may still be insufficient for new deployments if revocation states are unknown or authorization leases expired. That is the difference between “signature verifiable from local data” and “eligible for current usage authorization”.
 
-### 8.4. Cache chỉ được tái sử dụng đúng kết luận
+### 8.4. Caches may reuse only accurate conclusions
 
-Trong ví dụ, cache 300 giây chỉ dành cho phần kết quả crypto có đầu vào bất biến và được khóa theo ít nhất:
+In the example, the 300-second cache applies strictly to crypto outcomes with immutable inputs and is keyed on at least:
 
 - Subject digest.
-- Định danh/digest của bộ bằng chứng.
-- Profile và phiên bản verifier có ảnh hưởng.
-- Bộ trust và phiên bản quy tắc xác minh liên quan.
+- Evidence bundle identifier/digest.
+- Influential profile and verifier version.
+- Relevant trust bundle and verification rule versions.
 
-Một kết quả crypto không phải vé deploy dùng lại vô điều kiện. Quyết định quyền hiện hành cần lease tối đa 30 giây và bị giới hạn theo subject, signer, môi trường cùng policy revision.
+A crypto outcome is not an unconditional deploy ticket. Current permission decisions need leases of at most 30 seconds, bounded by subject, signer, environment, and policy revision.
 
-Cam kết thu hồi 60 giây đòi hỏi cận tổng cho lease, sai số thời gian, độ trễ thực thi và các điểm còn phục vụ policy cũ. Chỉ đặt polling 60 giây không đủ chứng minh đáp ứng.
+A 60-second revocation commitment requires bounding the sum of leases, clock skew, execution delays, and points still serving old policies. Setting a 60-second polling interval alone does not prove compliance.
 
-Restart không được đặt lại thời hạn của lease. Khi mất nguồn xác nhận và lease hết, không cấp deployment mới. Những giá trị thời gian trên là lựa chọn minh họa cần chứng minh bằng kiến trúc và kiểm thử.
+Restarts must not reset lease expirations. When losing confirmation sources and leases expire, grant no new deployments. These durations are illustrative choices requiring architectural and testing proof.
 
-## 9. Rotation, thu hồi và phục hồi sau xâm nhập
+## 9. Rotation, revocation, and post-compromise recovery
 
-### 9.1. Phân biệt rotation bình thường với sự cố
+### 9.1. Distinguishing normal rotation from incidents
 
-Rotation bình thường thay khóa hoặc trust material theo kế hoạch. Sự cố yêu cầu đánh giá xem khóa hoặc danh tính đã bị lạm dụng trong khoảng nào.
+Normal rotation replaces keys or trust material on schedule. Incidents require assessing the timeframe within which keys or identities may have been abused.
 
-| Tình huống | Quyết định cần có |
+| Situation | Decisions needed |
 |---|---|
-| Đổi khóa định kỳ | Khoảng chuyển tiếp, người được cấp khóa mới và cách giữ bằng chứng cũ |
-| Private key nghi bị lộ | Dừng quyền ký, cô lập nguồn, rà các signature và artifact liên quan |
-| Danh tính CI bị chiếm | Thu hồi quyền phát hành, xử lý phiên/token và điều tra workflow sử dụng |
-| Artifact cụ thể bị xác định độc hại | Chặn subject đó, tìm deployment liên quan và kích hoạt phương án xử lý |
-| Trust root không còn được chấp nhận | Phân phối policy mới có thẩm quyền, giới hạn sử dụng và kiểm chứng hội tụ |
-| Mất khóa nhưng chưa có bằng chứng bị lộ | Khôi phục năng lực ký bằng quy trình được cấp; không thay artifact hoặc bằng chứng cũ âm thầm |
+| Scheduled key rotation | Transition window, new key recipients, and retention of old evidence |
+| Suspected private key exposure | Halt signing rights, isolate sources, audit related signatures and artifacts |
+| CI identity compromised | Revoke release rights, handle sessions/tokens, and investigate workflow usage |
+| Specific artifact found malicious | Block that subject, locate related deployments, and trigger handling plans |
+| Trust root no longer accepted | Distribute new authoritative policies, limit usage, and verify convergence |
+| Key lost without exposure evidence | Restore signing capability via authorized workflow; do not silently swap artifacts or old evidence |
 
-Giữ public key hoặc thông tin xác minh lịch sử có thể cần thiết để điều tra chữ ký cũ. Việc giữ chúng không đồng nghĩa tiếp tục cấp quyền deploy cho mọi chữ ký từ nguồn đó.
+Retaining historical public keys or verification material may be necessary to investigate old signatures. Retaining them does not mean continuing to grant deploy rights for signatures from that source.
 
-Không mặc định “mọi chữ ký trước thời điểm phát hiện đều an toàn”. Cần dựa vào khoảng thời gian xâm nhập có thể xảy ra và bằng chứng điều tra. Một timestamp chỉ có ích trong giới hạn nguồn thời gian và mô hình tin cậy của nó.
+Do not assume “all signatures before detection time are safe”. Base assessments on possible compromise windows and forensic evidence. Timestamps help only within the limits of their time sources and trust models.
 
-### 9.2. Thu hồi phải đi tới điểm ra quyết định
+### 9.2. Revocations must reach decision points
 
-Một danh sách signer bị chặn trong tài liệu không tự có hiệu lực tại verifier. Phải phân phối tới mọi nơi promote, deploy hoặc cài đặt được hỗ trợ.
+A blocked-signer list in documentation has no effect at verifiers. Distribute it to every supported promote, deploy, or install point.
 
-Với thời hạn 60 giây của ví dụ, mốc bắt đầu là khi dịch vụ quản lý policy chấp nhận lệnh thu hồi. Mọi yêu cầu triển khai mới sau mốc cộng 60 giây phải dùng policy còn hiệu lực hoặc bị chặn.
+With the example's 60-second deadline, the clock starts when the policy management service commits the revocation order. Every new deployment request past T0 + 60 seconds must enforce active policies or block.
 
-Điểm bị cô lập không thể tự biết một lệnh thu hồi mới. Cơ chế lease, cô lập hoặc từ chối cấp quyền khi thiếu độ mới phải bảo đảm cận đã cam kết.
+Isolated nodes cannot magically learn of new revocations. Leases, isolation, or refusing grants when freshness lapses must guarantee committed bounds.
 
-Đối với workload đã chạy, cần quyết định ứng phó riêng: tiếp tục có giám sát, hạn chế kết nối, cô lập hoặc thay thế. Không tự đồng nhất lỗi dịch vụ xác minh với bằng chứng code hiện hữu bị xâm nhập.
+For already-running workloads, make separate response decisions: monitor closely, restrict connectivity, isolate, or replace. Do not equate verification service outages with proof that existing code is compromised.
 
-### 9.3. Rollback cũng là một lần cấp quyền sử dụng
+### 9.3. Rollback is also a usage authorization event
 
-Artifact cũ từng có signature hợp lệ vẫn phải được đánh giá bằng policy hiện hành khi triển khai lại. Rollback không được khôi phục artifact hoặc signer đã bị chặn chỉ vì đó là “bản trước”.
+Old artifacts with valid signatures must still be evaluated against current policies when redeploying. Rollbacks must not restore blocked artifacts or signers merely because they were “the previous version”.
 
-Nếu cần đường phát hành khẩn cấp, thiết kế trước danh tính, quyền, phạm vi, thời hạn và audit cho đường đó. Không có ngoại lệ tự cho phép bỏ kiểm tra digest hay coi chữ ký sai là đúng.
+If emergency release paths are needed, pre-design identities, privileges, scopes, deadlines, and audits for them. There are no exceptions permitting skipping digest checks or treating bad signatures as valid.
 
-Sau khi xử lý sự cố, cần thử lại toàn bộ chuỗi: quyền ký mới, phân phối trust, xác minh, promote, deploy và truy vấn bằng chứng. Chỉ tạo khóa mới chưa chứng minh hệ thống đã ngừng tin nguồn bị chiếm.
+Post-incident, test the full chain again: new signing rights, trust distribution, verification, promotion, deployment, and evidence queries. Creating new keys alone does not prove the system stopped trusting compromised sources.
 
-## 10. Audit và liên kết tới kiến trúc
+## 10. Audits and architectural links
 
-### 10.1. Sự kiện nào cần được ghi?
+### 10.1. Which events need logging?
 
-Các sự kiện có thể gồm yêu cầu ký, kết quả ký, công bố bằng chứng, xác minh, từ chối, promote, deploy, thay đổi policy, rotation và thu hồi.
+Events can include signing requests, signing outcomes, evidence publications, verifications, rejections, promotions, deployments, policy changes, rotations, and revocations.
 
-Một bản ghi quyết định triển khai nên có:
+A deployment decision record should include:
 
-| Field khái niệm | Mục đích |
+| Conceptual field | Purpose |
 |---|---|
-| Subject digest và loại artifact | Xác định nội dung được xét |
-| Sản phẩm, môi trường và caller | Xác định phạm vi yêu cầu |
-| Signer đã xác minh | Đối chiếu danh tính được policy chấp nhận |
-| Evidence ID/digest | Tìm đúng bằng chứng đã dùng |
-| Policy/trust revision | Tái dựng quy tắc và nguồn tin cậy tại thời điểm quyết định |
-| Thời gian và mã kết quả | Phân biệt lỗi nội dung, quyền, thời gian hay hạ tầng |
-| Deployment/build ID | Liên kết quyết định với lần sử dụng thực tế |
+| Subject digest and artifact type | Identify evaluated content |
+| Product, environment, and caller | Define request scope |
+| Verified signer | Check against policy-accepted identities |
+| Evidence ID/digest | Locate exact evidence used |
+| Policy/trust revision | Reconstruct rules and trust sources at decision time |
+| Timestamp and result code | Separate content, permission, time, or infra errors |
+| Deployment/build ID | Link decision to actual usage |
 
-Không log private key, identity token, credential KMS hoặc secret triển khai. Dữ liệu lấy từ artifact như tên, path và annotation cần được kiểm tra độ dài/định dạng trước khi đưa vào log.
+Do not log private keys, identity tokens, KMS credentials, or deployment secrets. Artifact-derived data such as names, paths, and annotations must be length/format checked before logging.
 
-Baseline yêu cầu ghi quyết định bền vững trước khi cho deployment mới dùng artifact. Nếu sink tập trung lỗi, có thể dùng cơ chế bền vững được thiết kế trước; không bỏ audit âm thầm.
+The baseline requires durable decision logging before allowing new deployments to use artifacts. If central sinks fail, pre-designed durable mechanisms may be used; do not silently drop audits.
 
-Kết quả “đã cho phép” không tự chứng minh workload đã khởi chạy. Cần liên kết thêm sự kiện triển khai thực tế và digest được quan sát.
+An “allowed” result does not prove the workload launched. Link actual deployment events and observed digests additionally.
 
-### 10.2. Thành phần nào thực thi yêu cầu?
+### 10.2. Which components enforce requirements?
 
-| Thành phần kiến trúc | Trách nhiệm |
+| Architectural component | Responsibility |
 |---|---|
-| Nền tảng build | Chốt output và bằng chứng theo phạm vi; kiểm soát nguồn được yêu cầu ký |
-| Dịch vụ ký | Xác thực caller, kiểm tra scope và bảo vệ năng lực ký |
-| Kho artifact | Phân phối nội dung và bằng chứng, giữ định danh bất biến đã công bố |
-| Dịch vụ policy/trust | Cấp và thu hồi quyền signer, quản lý trust material có phiên bản |
-| Verifier/cổng triển khai | Kiểm tra bằng chứng và policy trước cấp quyền sử dụng |
-| Cơ chế deploy/runtime | Dùng đúng subject, ngăn sửa hoặc thay thế ngoài hợp đồng |
-| Kho audit và inventory | Liên kết signer → artifact → release → deployment để điều tra |
+| Build platform | Lock outputs and evidence per scope; control signing-request sources |
+| Signing service | Authenticate callers, check scopes, and protect signing capability |
+| Artifact store | Distribute contents and evidence, maintain published immutable IDs |
+| Policy/trust service | Issue and revoke signer rights, manage versioned trust material |
+| Verifier/deployment gate | Check evidence and policies prior to granting usage |
+| Deploy/runtime mechanism | Use exact subjects, prevent out-of-contract edits or swaps |
+| Audit and inventory store | Link signer → artifact → release → deployment for investigations |
 
-Nếu đường triển khai thủ công hoặc tải plugin bỏ qua verifier, cần chặn đường đó hoặc đưa nó vào cùng hợp đồng. Kiểm tra trên đường chính không bao phủ tự động các đường phụ.
+If manual deployment paths or plugin loading bypass verifiers, block those paths or bring them under the same contract. Checks on primary paths do not automatically cover secondary paths.
 
-## 11. Kế hoạch kiểm thử theo tình huống đe dọa
+## 11. Threat-driven test plan
 
-Không cần mọi ca là kiểm thử đầu cuối. Các trường hợp signature hỏng phù hợp với kiểm thử verifier; thay tag, quyền ký, thu hồi và deploy phải có kiểm thử tích hợp hoặc môi trường đại diện.
+Not every case needs end-to-end testing. Broken-signature cases fit verifier unit tests; tag swaps, signing rights, revocations, and deployments need integration or representative-environment tests.
 
-| Ca | Đầu vào hoặc tác động | Kết quả chấp nhận |
+| Case | Input or action | Acceptance result |
 |---|---|---|
-| T01 | Artifact và bộ bằng chứng hợp lệ, signer đúng scope, quyền hiện hành còn hiệu lực | Được chấp nhận cho đúng digest/môi trường; audit liên kết tới deployment |
-| T02 | Sửa một byte JAR cuối | Bị từ chối, không promote hoặc khởi chạy ứng viên |
-| T03 | Dùng signature hoặc statement của artifact A cho B | Thất bại kiểm tra nội dung/subject binding |
-| T04 | Chữ ký đúng mật mã nhưng signer không được cấp | Bị từ chối theo policy, không chỉ báo crypto thành công |
-| T05 | Cùng issuer nhưng sai identity, sai namespace hoặc chỉ có quyền thử nghiệm | Không qua production |
-| T06 | Root/public key do người gửi tự đưa vào nhưng chưa được cấp | Không được dùng làm nguồn trust có thẩm quyền |
-| T07 | Thuật toán hoặc evidence profile không được hỗ trợ/cấp | Bị từ chối; không hạ xuống kiểu kiểm tra yếu hơn |
-| T08 | Sửa timestamp hoặc cung cấp proof không hợp lệ theo profile | Không đáp ứng bằng chứng thời gian/transparency bắt buộc |
-| T09 | Certificate đã hết hạn hiện tại nhưng có bằng chứng thời gian hợp lệ trong khoảng ký | Đánh giá theo đúng profile; vẫn cần quyền sử dụng hiện hành và các điều kiện khác |
-| T10 | Tag đổi A thành B giữa verify và deploy | Chỉ A đã được chấp nhận được dùng, hoặc B phải qua kiểm tra mới |
-| T11 | File đã verify bị sửa trước lúc khởi chạy | Không chạy byte thay thế chưa được chấp nhận |
-| T12 | Caller ngoài scope xin dịch vụ ký một digest tùy ý | Không tạo signature production; có audit từ chối |
-| T13 | Mất dịch vụ lấy bằng chứng/trust hoặc verifier timeout | Không cấp quyền ứng viên mới khi chưa đủ dữ liệu; không fallback bỏ kiểm tra |
-| T14 | Cache crypto còn nhưng lease quyền hết hoặc subject/signer bị chặn | Không dùng cache để cấp deployment |
-| T15 | Thu hồi rồi cô lập một điểm verifier, thử restart với cache cũ | Không cấp yêu cầu mới quá thời hạn cam kết; restart không đặt lại lease |
-| T16 | Rollback về artifact đã bị chặn nhưng còn signature hợp lệ | Bị từ chối theo policy hiện hành |
-| T17 | Thay đổi policy trái quyền hoặc phát lại revision đã bị thu hồi | Không đổi tập quyết định được chấp nhận |
-| T18 | Mất artifact evidence hoặc kho audit trước promote/deploy | Không báo đủ điều kiện; khôi phục theo hợp đồng mà không lộ vật liệu ký |
-| T19 | Policy yêu cầu hai role độc lập nhưng có hai bản ký từ cùng nguồn | Không đáp ứng điều kiện độc lập |
-| T20 | Với profile JAR ký nội tại, thêm entry chưa ký hoặc phát sinh cảnh báo bị policy cấm | Không chỉ dựa dòng thông báo thành công hoặc exit code mặc định để chấp nhận |
+| T01 | Valid artifact and evidence bundle, in-scope signer, active current permissions | Accepted for exact digest/environment; audit links to deployment |
+| T02 | Modify one byte of final JAR | Rejected, not promoted or launched |
+| T03 | Use signature or statement from artifact A for B | Fails content/subject binding check |
+| T04 | Cryptographically valid signature yet unauthorized signer | Rejected per policy rather than reporting crypto success |
+| T05 | Same issuer yet wrong identity, wrong namespace, or test-only rights | Blocked from production |
+| T06 | Sender-supplied ungranted root/public key | Not used as authoritative trust source |
+| T07 | Unsupported/unapproved algorithm or evidence profile | Rejected; no downgrade to weaker checks |
+| T08 | Altered timestamp or invalid proof per profile | Fails mandatory time/transparency evidence |
+| T09 | Currently expired certificate yet valid time evidence within signing window | Evaluated accurately per profile; still requires current usage rights and other conditions |
+| T10 | Tag swaps A to B between verify and deploy | Only accepted A is used, or B undergoes fresh verification |
+| T11 | Verified file altered prior to launch | Unaccepted replacement bytes do not execute |
+| T12 | Out-of-scope caller requests signing service for arbitrary digest | No production signature created; denial audited |
+| T13 | Evidence/trust fetch service lost or verifier times out | No new candidate permissions granted on insufficient data; no check-skipping fallback |
+| T14 | Valid crypto cache yet permission lease expired or subject/signer blocked | Cache not used to authorize deployment |
+| T15 | Revoke then isolate a verifier point, test restart with old cache | No new requests authorized past committed deadline; restart does not reset leases |
+| T16 | Rollback to blocked artifact retaining valid signature | Rejected per current policy |
+| T17 | Unauthorized policy edit or replay of revoked revision | Accepted decision set unaltered |
+| T18 | Lost artifact evidence or audit store prior to promote/deploy | Does not report eligible; recovers per contract without exposing signing material |
+| T19 | Policy mandates two independent roles yet receives two signatures from same source | Fails independence condition |
+| T20 | For embedded JAR signing profile, add unsigned entry or trigger policy-prohibited warnings | Does not accept solely on default exit code or success message line |
 
-T09 không đặt quy tắc rằng mọi signature quá khứ đều được chấp nhận. Nó kiểm tra hệ thống hiểu đúng chứng cứ thời gian, còn kết quả deploy phụ thuộc policy hiện hành.
+T09 does not set a rule that every past signature is accepted. It checks that the system interprets time evidence correctly, while deployment outcomes depend on current policy.
 
-T15 cần đo từ thời điểm lệnh thu hồi được chấp nhận và bao phủ mọi đường có thể cấp quyền. Chỉ kiểm tra một verifier khỏe không chứng minh cả hệ thống đáp ứng.
+T15 must be measured from when the revocation command is committed and cover all paths capable of granting access. Testing only one healthy verifier does not prove system-wide compliance.
 
-### 11.1. Ví dụ Given–When–Then
+### 11.1. Given–When–Then example
 
 ```gherkin
-Given production chỉ chấp nhận artifact của namespace documents-service
-And identity release được cấp đã ký artifact A
-And chữ ký và digest của A đều hợp lệ
-And subject digest A đã bị chặn trong policy hiện hành
-When người vận hành đề nghị rollback production về A
-Then cổng triển khai từ chối yêu cầu
-And không dùng kết quả verify crypto cũ để cấp quyền
-And không khởi chạy workload ứng viên từ A
-And audit ghi digest, policy revision, caller và mã ARTIFACT_BLOCKED
+Given production accepts only artifacts from namespace documents-service
+And an authorized release identity signed artifact A
+And A's signature and digest are valid
+And subject digest A is blocked in current policy
+When an operator requests rolling back production to A
+Then the deployment gate rejects the request
+And does not reuse old crypto verification results to authorize
+And does not launch candidate workloads from A
+And audit records digest, policy revision, caller, and code ARTIFACT_BLOCKED
 ```
 
-Ca dương tương ứng cần chứng minh một artifact chưa bị chặn, có đầy đủ bằng chứng và quyền phù hợp thực sự đi qua cổng. Một hệ thống từ chối tất cả không đáp ứng nhu cầu phát hành an toàn.
+A corresponding positive case must prove an unblocked artifact with full evidence and appropriate rights actually passes the gate. A system rejecting everything fails safe-release needs.
 
-## 12. Bài tập: sửa yêu cầu “có chữ ký là được deploy”
+## 12. Exercise: fixing the “signed means deployable” requirement
 
-Một nhóm mô tả quy trình:
+A team describes their workflow:
 
-> CI ký file sau build. Máy triển khai tải public key từ cạnh file, chạy verify, rồi deploy image theo tag release. Nếu verifier không kết nối được thì bỏ kiểm tra để khôi phục dịch vụ.
+> CI signs files after builds. Deployment machines download the public key next to the file, run verify, then deploy the image by release tag. If the verifier cannot connect, skip checks to restore service.
 
-Hãy xác định các điểm thiếu và viết lại thành yêu cầu có thể kiểm chứng:
+Identify gaps and rewrite into verifiable requirements:
 
-1. Ai có quyền ký và nguồn nào thiết lập trust?
-2. Chữ ký bảo vệ chính xác JAR, image, manifest hay statement nào?
-3. Bằng chứng xác minh có áp dụng đúng subject thực tế sẽ chạy không?
-4. Policy xét signer, namespace, môi trường và phê duyệt ra sao?
-5. Thời gian, certificate và proof được đánh giá theo profile nào?
-6. Mất dịch vụ phụ trợ, cache cũ, thu hồi và rollback được xử lý thế nào?
-7. Dữ liệu nào đủ để tìm mọi deployment dùng artifact từ nguồn ký bị xâm nhập?
+1. Who may sign and which sources establish trust?
+2. Precisely which JAR, image, manifest, or statement does the signature protect?
+3. Does verification evidence apply to the exact subject that will actually run?
+4. How does policy evaluate signer, namespace, environment, and approvals?
+5. Under which profile are time, certificates, and proofs evaluated?
+6. How are auxiliary service outages, stale caches, revocations, and rollbacks handled?
+7. What data suffices to locate all deployments using artifacts from a compromised signing source?
 
-Một hướng đặc tả là cấp quyền ký theo workload được xác thực; phân phối trust qua kênh được quản lý; kiểm tra bằng chứng cho subject bất biến; chỉ deploy đúng digest đã được chấp nhận; giữ kiểm tra quyền hiện hành riêng với cache crypto; không cấp ứng viên mới khi thiếu điều kiện bắt buộc.
+One specification direction is granting signing rights per authenticated workloads; distributing trust via managed channels; checking evidence for immutable subjects; deploying only accepted digests; keeping current authorization checks separate from crypto caches; and withholding new candidates when mandatory conditions are missing.
 
-Chuỗi truy vết mẫu:
+Sample traceability chain:
 
-| Mắt xích | Nội dung |
+| Link | Content |
 |---|---|
-| Rủi ro | R-SIG-04: nội dung được dùng khác nội dung đã xác minh |
-| Yêu cầu | SIG-01, SIG-03 và SIG-06 |
-| Kiến trúc | Bộ phân giải subject, verifier và cơ chế deploy bằng định danh bất biến |
-| Kiểm thử | T02, T03, T10 và T11 |
-| Bằng chứng vận hành | Digest trong quyết định chấp nhận khớp digest của deployment thực tế |
+| Risk | R-SIG-04: used content differs from verified content |
+| Requirement | SIG-01, SIG-03, and SIG-06 |
+| Architecture | Subject resolver, verifier, and immutable-ID deployment mechanism |
+| Testing | T02, T03, T10, and T11 |
+| Operational evidence | Digest in acceptance decision matches digest of actual deployment |
 
-Sản phẩm cần đạt là hợp đồng về quyền ký và quyền sử dụng: kiểm tra nội dung nào, tin nguồn nào, cho phép trong phạm vi nào và làm sao chứng minh quyết định còn đúng khi xảy ra thay thế, mất kết nối hoặc thu hồi.
+The deliverable to achieve is a contract over signing rights and usage rights: what contents to verify, which sources to trust, within what scopes to allow, and how to prove decisions remain sound under substitution, disconnection, or revocation.

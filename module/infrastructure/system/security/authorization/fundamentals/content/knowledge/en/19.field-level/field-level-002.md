@@ -1,25 +1,25 @@
-# Read field permission: Quyền đọc đến từng trường dữ liệu
+# Read field permission: read authorization down to individual data fields
 
-Một người dùng có quyền xem **bản ghi khách hàng** không đồng nghĩa được xem **mọi trường** của bản ghi đó. Nhân viên chăm sóc khách hàng có thể cần tên và số điện thoại để liên hệ, nhưng không cần số giấy tờ định danh, đánh giá rủi ro nội bộ hay thông tin lương. Nếu API trả nguyên bản ghi sau khi kiểm tra `customer:read`, người dùng có thể nhận dữ liệu nhạy cảm mà chính sách chưa từng cấp quyền.
+A user having permission to view a **customer record** does not mean they may view **every field** of that record. A customer support agent may need a name and phone number to make contact, but does not need an identity document number, internal risk assessment, or salary information. If the API returns the entire record after checking `customer:read`, the user may receive sensitive data that policy never granted.
 
-**Read field permission** (quyền đọc trường dữ liệu) xác định **chủ thể nào, trong hành động và ngữ cảnh nào, được phép nhận giá trị của trường nào trên một đối tượng cụ thể**. Đây là một lớp bảo vệ bổ sung cho object-level authorization: kiểm tra có được truy cập **đối tượng** trước, sau đó quyết định được tiết lộ **trường** nào. Quyền đọc trường phải được thực thi tại **server**, không chỉ ẩn cột trên giao diện.
+**Read field permission** determines **which subject, under which action and context, is permitted to receive the value of which field on a specific object**. It is an additional protection layer on top of object-level authorization: check access to **the object** first, then decide which **fields** may be disclosed. Read field permissions must be enforced on the **server**, not merely by hiding columns in the UI.
 
-Bài thuộc chương **Field-level** trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, học phân quyền theo **subject – action – resource – context**, phân biệt xác thực và cấp quyền, thực hành RBAC/ABAC, quyền cấp đối tượng và tenant, quản lý chính sách, thực thi tại server, kiểm toán và kiểm thử lỗ hổng truy cập. Trọng tâm bài là **đọc dữ liệu**; quyền sửa trường là một hành động riêng và không được suy ra từ quyền đọc.
+This lesson belongs to the **Field-level** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, covering authorization by **subject – action – resource – context**, distinguishing authentication from authorization, practicing RBAC/ABAC, object- and tenant-level permissions, policy management, server-side enforcement, auditing, and testing access control vulnerabilities. The lesson focuses on **reading data**; editing fields is a separate action and must not be inferred from read permission.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **quyền đọc bản ghi** với **quyền đọc một trường cụ thể**, và tách hai quyền này khỏi quyền sửa/xuất dữ liệu.
-2. Thiết kế ma trận field permission dựa trên role, quan hệ với đối tượng, tenant, phân loại dữ liệu và session context.
-3. Chọn cách phản hồi **ẩn trường, từ chối yêu cầu hoặc che một phần giá trị** phù hợp hợp đồng API.
-4. Viết **allowlist/projection** tại server để không phát tán trường nhạy cảm qua REST, GraphQL, danh sách, export hoặc API lồng nhau.
-5. Xử lý dữ liệu dẫn xuất, mối quan hệ giữa các đối tượng, cache, tìm kiếm, sắp xếp và side channel có thể lộ trường bị cấm.
-6. Xây dựng kiểm thử âm tính, audit và quy trình thay đổi schema/policy nhằm phát hiện và ngăn broken object property level authorization.
+1. Distinguish **record read permission** from **specific field read permission**, and separate both from data edit/export permissions.
+2. Design a field permission matrix based on role, relationship to the object, tenant, data classification, and session context.
+3. Choose how to respond—**omitting fields, rejecting the request, or partially masking values**—in alignment with the API contract.
+4. Write server-side **allowlists/projections** so sensitive fields are not leaked via REST, GraphQL, lists, exports, or nested APIs.
+5. Handle derived data, inter-object relationships, caching, search, sorting, and side channels that could expose forbidden fields.
+6. Build negative tests, audits, and schema/policy change processes to detect and prevent broken object property level authorization.
 
-## 2. Định nghĩa chính xác “quyền đọc trường”
+## 2. Exact definition of "read field permission"
 
-Giả sử cơ sở dữ liệu lưu đối tượng khách hàng:
+Suppose the database stores a customer object:
 
 ```json
 {
@@ -31,12 +31,12 @@ Giả sử cơ sở dữ liệu lưu đối tượng khách hàng:
   "phone": "0900000000",
   "nationalId": "000000000000",
   "creditLimit": 100000000,
-  "internalRiskNote": "Cần kiểm tra bổ sung",
+  "internalRiskNote": "Requires additional review",
   "version": 8
 }
 ```
 
-Đây là **dữ liệu lưu trữ**, không phải JSON mà API được tự do trả. Một nhân viên có quyền `customer:read` có thể chỉ được xem:
+This is **stored data**, not JSON that the API may return freely. An employee with `customer:read` might only be allowed to see:
 
 ```json
 {
@@ -46,108 +46,108 @@ Giả sử cơ sở dữ liệu lưu đối tượng khách hàng:
 }
 ```
 
-Các trường `nationalId`, `creditLimit`, `internalRiskNote` không xuất hiện vì không đủ quyền. Bản ghi tồn tại, subject được phép đọc một phần, nhưng **không có quyền đối với từng field khác**.
+The fields `nationalId`, `creditLimit`, and `internalRiskNote` are omitted due to insufficient permission. The record exists and the subject is allowed a partial read, but **lacks permission for the other individual fields**.
 
-| Cấp kiểm tra | Câu hỏi | Ví dụ |
+| Check level | Question | Example |
 |---|---|---|
-| **Function-level** | Có được gọi chức năng/API này không? | Có permission `customer:read` |
-| **Object-level** | Có được đọc bản ghi C42 không? | C42 cùng tenant, thuộc nhóm được phân công |
-| **Field-level** | Trong C42, những trường nào được tiết lộ? | Cho `displayName`, không cho `nationalId` |
-| **Context-level** | Điều kiện hiện tại có đủ cho trường nhạy cảm không? | MFA gần đây, clearance, mục đích sử dụng |
+| **Function-level** | Is calling this function/API allowed? | Has `customer:read` permission |
+| **Object-level** | Is reading record C42 allowed? | C42 is in the same tenant and assigned team |
+| **Field-level** | Within C42, which fields may be disclosed? | Allow `displayName`, disallow `nationalId` |
+| **Context-level** | Do current conditions satisfy sensitive field requirements? | Recent MFA, clearance, purpose of use |
 
-Kết luận: **`customer:read` không phải `customer:read:*`**. Một role có quyền đọc khách hàng có thể chỉ được đọc nhóm trường cơ bản. Quyền trên một trường cũng không tạo quyền trên bản ghi khác, tài nguyên khác hoặc tenant khác.
+Conclusion: **`customer:read` is not `customer:read:*`**. A role with permission to read customers might only be allowed to read basic fields. Permission on one field also does not grant permission on other records, other resources, or other tenants.
 
-### “Đọc field” không chỉ là nhìn thấy trên màn hình
+### "Reading a field" is not just seeing it on screen
 
-Rò rỉ có thể xảy ra ở bất cứ nơi nào giá trị trường xuất hiện hoặc được suy ra: response JSON, GraphQL nested resolver, CSV/PDF, thông báo lỗi, cache, search index, log, webhook, subscription, analytics, dữ liệu tải trước (prefetch), count, filter hoặc thứ tự sắp xếp. Nếu người dùng không được đọc `creditLimit` mà API cho lọc `creditLimit > 1000000`, kết quả lọc cũng có thể làm lộ thông tin dù không hiển thị số cụ thể.
+Leaks can happen anywhere a field value appears or can be inferred: JSON responses, GraphQL nested resolvers, CSV/PDF exports, error messages, caches, search indexes, logs, webhooks, subscriptions, analytics, prefetched data, counts, filters, or sort orders. If a user is not allowed to read `creditLimit` yet the API allows filtering `creditLimit > 1000000`, filter results can still expose information even without displaying the exact number.
 
-## 3. RBAC và ABAC cho quyền đọc từng field
+## 3. RBAC and ABAC for per-field read permission
 
-RBAC có thể xác định nhóm trường được xem theo vai trò; ABAC bổ sung thuộc tính chủ thể, đối tượng và ngữ cảnh. Ví dụ quy tắc minh họa của hệ thống CRM:
+RBAC can define field groups viewable per role; ABAC adds subject, object, and context attributes. Illustrative CRM system rules:
 
-| Trường | `viewer` | `sales` | `finance` | `compliance` |
+| Field | `viewer` | `sales` | `finance` | `compliance` |
 |---|---|---|---|---|
-| `id`, `displayName` | Có, nếu đủ quyền object | Có | Có | Có |
-| `email`, `phone` | Không mặc định | Có nếu được phân công | Có nếu phục vụ nghiệp vụ đã duyệt | Có theo policy |
-| `creditLimit` | Không | Không | Có nếu đúng tenant và nhiệm vụ | Có nếu policy riêng cấp |
-| `nationalId` | Không | Không | Không mặc định | Có điều kiện clearance/MFA/mục đích |
-| `internalRiskNote` | Không | Không | Không | Có theo chính sách phân loại và quyền nghiệp vụ |
+| `id`, `displayName` | Yes, if object access suffices | Yes | Yes | Yes |
+| `email`, `phone` | No by default | Yes if assigned | Yes if serving approved workflow | Yes per policy |
+| `creditLimit` | No | No | Yes if matching tenant and assignment | Yes if granted by separate policy |
+| `nationalId` | No | No | No by default | Conditional on clearance/MFA/purpose |
+| `internalRiskNote` | No | No | No | Yes per classification policy and business permission |
 
-Đây là **ma trận giả định để học**, không phải chuẩn phân quyền cho mọi ngành. Quyền thực tế phụ thuộc vào tổ chức và yêu cầu pháp lý. Khi role cho phép một trường, các điều kiện khác vẫn phải đúng:
+This is a **hypothetical matrix for learning**, not an authorization standard for every industry. Actual permissions depend on organizational and regulatory requirements. Even when a role permits a field, other conditions must still hold:
 
 ```text
-Permit read(customer.email) khi:
-  session/identity của subject hợp lệ
-  AND subject có quyền đọc customer này
+Permit read(customer.email) when:
+  subject's session/identity is valid
+  AND subject has permission to read this customer
   AND customer.tenantId == verifiedActiveTenantId
-  AND subject có role sales/compliance theo policy trong tenant
-  AND quan hệ phân công đối với customer thỏa (nếu cần)
-  AND không có policy Deny ưu tiên hay lỗi attribute bắt buộc
+  AND subject has sales/compliance role per tenant policy
+  AND assignment relationship to customer holds (if required)
+  AND no overriding Deny policy or missing mandatory attribute error
 ```
 
-Riêng field `nationalId` có thể đòi role `compliance`, clearance, lý do nghiệp vụ được phê duyệt và bằng chứng MFA đủ mới. **MFA không thay thế permission.** Một `viewer` vừa hoàn tất MFA vẫn không tự có quyền đọc trường đó.
+Specifically, `nationalId` may require the `compliance` role, clearance, an approved business justification, and sufficiently fresh MFA evidence. **MFA does not replace permission.** A `viewer` who just completed MFA still does not automatically gain permission to read that field.
 
-### Mô hình quyết định theo ngũ bộ
+### Five-tuple decision model
 
-Ở mức field, biểu diễn một yêu cầu như:
+At the field level, represent a request as:
 
 ```text
-subject  = user Alice với role, tenant membership, clearance
+subject  = user Alice with role, tenant membership, clearance
 action   = customer:read_field
-resource = customer C42 (canonical ID, tenant, owner, phân loại)
-field    = nationalId (tên chuẩn và phân loại field)
+resource = customer C42 (canonical ID, tenant, owner, classification)
+field    = nationalId (canonical name and field classification)
 context  = active tenant, session assurance, purpose, policy version
 ```
 
-Về mặt mô hình, có thể coi `field` là một thuộc tính của resource hoặc **sub-resource**. Cách mô tả nào cũng được nếu thực thi nhất quán. Chính sách cần xét **đúng field trên đúng object**: được đọc `email` của C42 không đồng nghĩa được đọc `email` của C99 khi C99 không nằm trong scope.
+In modeling terms, `field` can be treated as a resource attribute or a **sub-resource**. Either representation works if enforced consistently. Policy must evaluate **the exact field on the exact object**: being allowed to read C42's `email` does not mean being allowed to read C99's `email` when C99 is out of scope.
 
-## 4. Nguồn thuộc tính và ranh giới tin cậy
+## 4. Attribute sources and trust boundaries
 
-**PEP (Policy Enforcement Point)** tại server chặn việc tiết lộ dữ liệu; **PDP (Policy Decision Point)** đánh giá quyền; **PIP (Policy Information Point)** cung cấp thuộc tính tin cậy; **PAP (Policy Administration Point)** quản lý ma trận quyền, schema field và phiên bản policy.
+The **PEP (Policy Enforcement Point)** on the server blocks unauthorized disclosure; the **PDP (Policy Decision Point)** evaluates permissions; the **PIP (Policy Information Point)** supplies trusted attributes; and the **PAP (Policy Administration Point)** manages permission matrices, field schemas, and policy versions.
 
-| Thuộc tính | Nguồn được xem là có thẩm quyền | Không được dùng để tự cấp quyền |
+| Attribute | Authoritative source | Must not be used to self-grant |
 |---|---|---|
-| `subject.id`, session | Middleware/IdP đã xác minh token và phiên | `userId` trong body |
-| Role, tenant membership, clearance | Entitlement/identity service đã xác minh | `X-Role: compliance` do client gửi |
-| `customer.tenantId`, owner, team, status | Database/resource service hiện hành | `tenantId`, `ownerId` do client nhập |
-| Field classification | Registry phân loại dữ liệu do server quản lý | Nhãn `public` do client tự đặt |
-| MFA event, purpose/approval | Session/step-up service, workflow đã phê duyệt | `mfa=true` hoặc `purpose=auditing` chưa kiểm chứng |
-| Clock/thời hạn | Server và dịch vụ thời gian phù hợp | Timestamp client gửi để vượt hạn |
+| `subject.id`, session | Middleware/IdP with verified token and session | `userId` in request body |
+| Role, tenant membership, clearance | Verified entitlement/identity service | Client-sent `X-Role: compliance` |
+| `customer.tenantId`, owner, team, status | Current database/resource service | Client-entered `tenantId`, `ownerId` |
+| Field classification | Server-managed data classification registry | Self-declared `public` label from client |
+| MFA event, purpose/approval | Session/step-up service, approved workflow | Unverified `mfa=true` or `purpose=auditing` |
+| Clock/expiration | Server and appropriate time service | Client-sent timestamp to bypass expiration |
 
-Client **được chọn những field muốn lấy**, nhưng lựa chọn ấy chỉ là **yêu cầu**, không phải quyền. Ví dụ:
+The client **may choose which fields it wants to fetch**, but that selection is only a **request**, not an entitlement. For example:
 
 ```http
 GET /api/customers/C42?fields=id,displayName,nationalId
 X-Role: compliance
 ```
 
-Server phải parse tên field theo allowlist, kiểm tra quyền từ nguồn tin cậy và chỉ trả dữ liệu được phép. Header `X-Role` không tự bổ sung vai trò. Nếu PIP timeout hoặc không xác định được membership/tenant/classification bắt buộc, không được chuyển sang mặc định mở quyền.
+The server must parse field names against an allowlist, check permissions from trusted sources, and return only authorized data. The `X-Role` header does not grant roles on its own. If the PIP times out or cannot determine mandatory membership/tenant/classification, it must not fall back to open access by default.
 
-## 5. Thiết kế schema và field permission catalog
+## 5. Designing schemas and the field permission catalog
 
-Để tránh việc mỗi controller tự chọn một tập trường, nên khai báo danh mục trường có thể trả ra API:
+To avoid each controller picking an ad-hoc set of fields, declare a catalog of fields eligible for API exposure:
 
-| Metadata của field | Ví dụ | Mục đích |
+| Field metadata | Example | Purpose |
 |---|---|---|
-| `fieldKey` | `customer.nationalId` | Định danh ổn định, độc lập tên cột database |
-| `classification` | `sensitive-pii` | Quyết định clearance hoặc trường hợp sử dụng |
-| `readPermission` / policy | `customer:read_national_id` | Phạm vi quyền nghiệp vụ |
-| `allowedRoles` | `compliance` trong tenant | RBAC, không bỏ qua object-level |
-| `contextRequirements` | MFA mới, purpose đã duyệt | ABAC và session assurance |
-| `representation` | `omit` hoặc `masked` | Cách thể hiện khi thiếu quyền |
-| `owner` / policy version | Nhóm dữ liệu và version | Rà soát thay đổi và audit |
+| `fieldKey` | `customer.nationalId` | Stable identifier, decoupled from DB column name |
+| `classification` | `sensitive-pii` | Determines clearance or use-case requirements |
+| `readPermission` / policy | `customer:read_national_id` | Business permission scope |
+| `allowedRoles` | `compliance` within tenant | RBAC, without bypassing object-level |
+| `contextRequirements` | Fresh MFA, approved purpose | ABAC and session assurance |
+| `representation` | `omit` or `masked` | Presentation when permission is lacking |
+| `owner` / policy version | Data team and version | Change review and auditing |
 
-**Không tự đưa tất cả cột database vào API.** Các cột như `passwordHash`, `apiKeySecret`, `resetToken` hoặc khóa nội bộ nên **không có mặt** trong public response model/registry, kể cả với người dùng có role `admin`. Field-level authorization không có nghĩa mọi bí mật đều có thể mở bằng role.
+**Do not expose all database columns in the API automatically.** Columns like `passwordHash`, `apiKeySecret`, `resetToken`, or internal keys should be **absent** from public response models/registries, even for users with an `admin` role. Field-level authorization does not mean every secret can be opened via a role.
 
-### Khi thêm field mới
+### When adding a new field
 
-Giả sử đội sản phẩm bổ sung `customer.bankAccount`. Nếu serializer dùng `{...customer}`, field mới có thể xuất hiện ngay trong mọi response. Cách an toàn là **deny by default đối với field mới**: chỉ trả khi field đã được thêm vào public field registry, được phân loại, cấp policy, kiểm thử và phê duyệt. Thay đổi schema lưu trữ **không tự cấp quyền đọc API**.
+Suppose the product team adds `customer.bankAccount`. If the serializer uses `{...customer}`, the new field could immediately appear in every response. The safe approach is **deny by default for new fields**: return it only after it is added to the public field registry, classified, assigned a policy, tested, and approved. Storage schema changes **do not automatically grant API read permission**.
 
-Các API khác phiên bản hoặc ứng dụng di động cũ có thể cần hợp đồng response nhất quán, nhưng không thể vì tương thích mà tự mở trường bí mật. Nếu một field bị hạ cấp từ công khai thành nhạy cảm, phải xem xét cache đã tạo, log, bản xuất và những client nhận dữ liệu từ trước.
+Different API versions or legacy mobile apps may need a consistent response contract, but backward compatibility cannot justify automatically exposing secret fields. If a field is reclassified from public to sensitive, you must review existing caches, logs, exports, and clients that previously received the data.
 
-## 6. Từ quyền trên object đến phép chiếu field an toàn
+## 6. From object permission to safe field projection
 
-Luồng lý tưởng là **xác thực → nhận diện action → resolve object → quyết định quyền object → quyết định field → chiếu dữ liệu → phản hồi**.
+The ideal flow is **authenticate → identify action → resolve object → decide object permission → decide fields → project data → respond**.
 
 ```mermaid
 sequenceDiagram
@@ -157,59 +157,59 @@ sequenceDiagram
     participant I as PIP + resource store
     participant D as PDP
     C->>E: GET /customers/C42?fields=id,name,nationalId
-    E->>E: Xác thực, action=customer:read
-    E->>I: Resolve C42 theo tenant đã xác minh
-    I-->>E: Metadata + record từ nguồn tin cậy
+    E->>E: Authenticate, action=customer:read
+    E->>I: Resolve C42 within verified tenant
+    I-->>E: Metadata + record from trusted source
     E->>D: CanReadObject(subject, C42, context)?
     D-->>E: Permit / Deny / Indeterminate
-    alt Không có Permit trên object
-        E-->>C: Từ chối, không tiết lộ field
-    else Permit trên object
-        E->>D: CanReadField(subject, C42, từng field)?
-        D-->>E: Tập field được phép / lỗi
+    alt No Permit on object
+        E-->>C: Deny, disclose no fields
+    else Permit on object
+        E->>D: CanReadField(subject, C42, each field)?
+        D-->>E: Permitted field set / error
         E->>E: Static allowlist + safe projection
-        E-->>C: Chỉ các field được phép
+        E-->>C: Only permitted fields
     end
 ```
 
-Chú ý ba điểm:
+Note three points:
 
-1. Quyền `customer:read` ở route là cần thiết nhưng **không đủ**; phải có kiểm tra object và field.
-2. Phép chiếu dữ liệu phải xảy ra **trước khi kết quả được serialize hoặc gửi qua mạng**. Không trả tất cả trường rồi dựa vào frontend ẩn đi.
-3. Bất cứ lỗi PDP/PIP nào làm không thể chứng minh quyền cho trường nhạy cảm đều phải **fail closed**; nếu thiếu điều kiện cần cho object, dừng toàn bộ response object.
+1. Route-level `customer:read` permission is necessary but **insufficient**; object and field checks are required.
+2. Data projection must happen **before the result is serialized or sent over the network**. Never return all fields and rely on the frontend to hide them.
+3. Any PDP/PIP failure that prevents proving permission for a sensitive field must **fail closed**; if mandatory object conditions are missing, halt the entire object response.
 
-### Chọn chỗ thực thi projection
+### Choosing where to enforce projection
 
-- **Ở tầng truy vấn (query projection):** chỉ chọn cột server đã cho phép. Giảm số dữ liệu nhạy cảm vào bộ nhớ và log. Cần field policy trước khi xây câu truy vấn.
-- **Ở tầng serializer có allowlist:** từ resource đã tải, chỉ dựng DTO theo tập trường hợp lệ. Dễ áp quy tắc từng trường nhưng dữ liệu nhạy cảm có thể đã vào bộ nhớ service.
-- **Ở BFF/GraphQL resolver:** vẫn cần chính sách tập trung và kiểm tra server. BFF không thể tự tin rằng downstream trả dữ liệu đã được lọc nếu hợp đồng giữa hai service không xác nhận điều đó.
+- **At the query layer (query projection):** select only server-authorized columns. Reduces sensitive data entering memory and logs. Requires field policy before constructing the query.
+- **At an allowlist serializer layer:** from a loaded resource, construct the DTO using only valid fields. Easy to apply per-field rules, though sensitive data may already be in service memory.
+- **At BFF/GraphQL resolvers:** still requires centralized policy and server checks. A BFF cannot assume downstream returned pre-filtered data unless the contract between the two services guarantees it.
 
-Có thể kết hợp các lớp, nhưng **không có lớp nào được “bỏ qua” vì nghĩ lớp khác đã xử lý**. Nếu database dùng row-level security, điều đó giúp giới hạn **hàng**, không tự hạn chế **cột** hoặc trường JSON lồng nhau.
+Layers may be combined, but **no layer may be "skipped" on the assumption another layer handled it**. If the database uses row-level security, that restricts **rows**, not automatically **columns** or nested JSON fields.
 
-## 7. Định nghĩa hành vi API khi field bị từ chối
+## 7. Defining API behavior when a field is denied
 
-Có ba cách trình bày kết quả phổ biến, mỗi cách cần hợp đồng rõ ràng:
+There are three common ways to present results, each requiring a clear contract:
 
-| Cách | Ví dụ | Ưu điểm | Lưu ý |
+| Approach | Example | Advantages | Caveats |
 |---|---|---|---|
-| **Omit** (bỏ trường) | `{"id":"C42","displayName":"An"}` | Không gửi giá trị cấm | Client phân biệt trường không có với `null` |
-| **Deny cả yêu cầu** | `403` hoặc mã lỗi thống nhất | Hợp khi client **chỉ định rõ** trường bắt buộc và phải nhận đủ | Không tiết lộ lý do chi tiết làm lộ tên/trạng thái field |
-| **Mask/redact** | `"phone":"***123"` | Hữu ích khi nghiệp vụ được phép biết một phần | Masking cũng là **tiết lộ dữ liệu** và cần policy riêng |
+| **Omit** (drop field) | `{"id":"C42","displayName":"An"}` | Does not send forbidden values | Client distinguishes missing field from `null` |
+| **Deny entire request** | `403` or unified error code | Fits when client **explicitly requests** mandatory fields and must receive all of them | Do not leak detailed reasons revealing field names/status |
+| **Mask/redact** | `"phone":"***123"` | Useful when business needs partial visibility | Masking is also **data disclosure** and needs its own policy |
 
-Không coi `"nationalId": null` tương đương field bị ẩn: `null` có thể nghĩa là dữ liệu thật chưa được nhập; dùng `null` để che quyền có thể gây mơ hồ hoặc lộ trạng thái thông qua so sánh. Các giá trị như `"***"` hay bốn chữ số cuối **vẫn là thông tin**; chỉ được trả khi chính sách cấp quyền cho *dạng dữ liệu đã che*, không coi là giải pháp tự động an toàn.
+Do not treat `"nationalId": null` as equivalent to a hidden field: `null` can mean real data has not been entered; using `null` to mask authorization can cause ambiguity or leak state through comparison. Values such as `"***"` or the last four digits **are still information**; return them only when policy authorizes the *masked form*, never as an automatically safe workaround.
 
-Một hợp đồng REST có thể quy định: **mặc định trả tập field an toàn**, còn khi client chỉ định field không được phép thì từ chối chung; cách khác là trả giao của requested fields và allowed fields. Chọn một phương án và kiểm thử nhất quán; đừng để controller A omit, controller B trả raw data và controller C thay bằng `null` không kiểm soát.
+A REST contract may specify: **by default return a safe field set**, and when the client explicitly specifies an unauthorized field, reject globally; another approach is returning the intersection of requested fields and allowed fields. Pick one approach and test it consistently; never let controller A omit, controller B return raw data, and controller C substitute `null` inconsistently.
 
-## 8. Ví dụ TypeScript: Kiểm tra object và từng field trước khi trả DTO
+## 8. TypeScript example: checking object and each field before returning DTO
 
-Ví dụ dùng CRM đa tenant. Để minh họa rõ, endpoint chấp nhận một danh sách trường yêu cầu. Chính sách ở đây là **strict explicit selection**: nếu client yêu cầu bất cứ field không đủ quyền, server từ chối toàn bộ yêu cầu với lý do chung; nếu client không chọn field, chỉ trả tập mặc định an toàn. Không tiết lộ dữ liệu trường bị cấm trong response.
+This example uses a multi-tenant CRM. For clarity, the endpoint accepts a requested field list. The policy here is **strict explicit selection**: if the client requests any unauthorized field, the server rejects the whole request with a generic reason; if the client selects no fields, only the safe default set is returned. Forbidden field data is never disclosed in the response.
 
 ```ts
 type Role = "viewer" | "sales" | "finance" | "compliance";
 
 type Customer = {
   id: string;
-  tenantId: string;  // DB, không lấy từ body
+  tenantId: string;  // DB, never from request body
   ownerId: string;
   assignedSalesId: string;
   classification: "normal" | "restricted";
@@ -229,12 +229,12 @@ type Subject = {
   memberTenants: string[];
   rolesByTenant: Record<string, Role[]>;
   clearance: "standard" | "restricted";
-  mfaVerifiedAtMs?: number; // từ session đã xác minh
+  mfaVerifiedAtMs?: number; // from verified session
 };
 
 type ReadContext = { sessionValid: boolean; nowMs: number };
 
-// Chỉ các field công khai qua API mới được khai báo tại đây.
+// Only fields exposed via API are declared here.
 const API_FIELDS = [
   "id", "displayName", "email", "phone",
   "creditLimit", "nationalId", "internalRiskNote",
@@ -270,7 +270,7 @@ function canReadObject(s: Subject, c: Customer, ctx: ReadContext): boolean {
   if (c.tenantId !== s.activeTenantId) return false;
   const roles = s.rolesByTenant[s.activeTenantId];
   if (!Array.isArray(roles) || roles.length === 0) return false;
-  // Giả định nghiệp vụ: owner hoặc sales được phân công hoặc compliance.
+  // Business assumption: owner, assigned sales, or compliance.
   return c.ownerId === s.id ||
     c.assignedSalesId === s.id ||
     roles.includes("compliance");
@@ -286,7 +286,7 @@ function isRecentMfa(s: Subject, nowMs: number): boolean {
 function canReadField(
   s: Subject, c: Customer, field: ApiField, ctx: ReadContext,
 ): boolean {
-  // Bắt buộc gọi sau khi object-level đã được cấp Permit.
+  // Must be called after object-level Permit.
   const roles = s.rolesByTenant[s.activeTenantId];
   if (!Array.isArray(roles)) return false;
   if (field === "id" || field === "displayName") return true;
@@ -308,10 +308,10 @@ function canReadField(
     return roles.includes("compliance") &&
       s.clearance === "restricted";
   }
-  return false; // Field chưa có policy: deny by default
+  return false; // Field without policy: deny by default
 }
 
-// Getter do server định nghĩa, không lấy key tùy ý từ request.
+// Server-defined getters, never reading arbitrary keys from request.
 const FIELD_GETTERS: Record<ApiField, (c: Customer) => string | number> = {
   id: c => c.id,
   displayName: c => c.displayName,
@@ -326,8 +326,8 @@ function createCustomerView(
   subject: Subject, customer: Customer,
   requestedFields: unknown, ctx: ReadContext,
 ): Result {
-  // Trong ứng dụng thật: validate nguồn identity, resource, session
-  // và schema trước khi tạo các object kiểu Subject/Customer/ReadContext.
+  // In a real app: validate identity, resource, session sources
+  // and schemas before constructing Subject/Customer/ReadContext objects.
   if (!canReadObject(subject, customer, ctx))
     return { kind: "rejected", reason: "not_authorized" };
 
@@ -340,7 +340,7 @@ function createCustomerView(
     return { kind: "rejected", reason: "field_not_authorized" };
   }
 
-  // Chỉ build response từ getter đã được kiểm tra.
+  // Build response solely from checked getters.
   const data: Record<string, string | number> = {};
   for (const field of selection.fields) {
     data[field] = FIELD_GETTERS[field](customer);
@@ -349,20 +349,20 @@ function createCustomerView(
 }
 ```
 
-**Điều mã làm đúng:** kiểm tra quyền **trên object trước**, chỉ cho field tên nằm trong registry, xét role/tenant/clearance/MFA từ server, không serialize toàn bộ `Customer`. Field không được khai báo hoặc không có `Permit` sẽ không xuất hiện trong response thành công.
+**What the code does right:** checks permissions **on the object first**, allows only registered field names, evaluates server-side role/tenant/clearance/MFA, and never serializes the entire `Customer`. Undeclared fields or fields without `Permit` will not appear in successful responses.
 
-**Giới hạn học tập:** kiểu TypeScript không tự đảm bảo dữ liệu network/DB đã qua kiểm chứng. Ứng dụng thật cần validate kiểu và tính đầy đủ của `Subject`, `Customer`, session và thuộc tính nguồn tại runtime; nếu thiếu `tenantId` hoặc classification bắt buộc thì chặn, không coi là giá trị mặc định thuận lợi. Ví dụ `finance` ở đây chỉ có quyền object nếu subject đồng thời là owner/sales được giao hoặc có role compliance; một hệ thống thực tế có thể dùng ACL riêng để cấp phạm vi object cho finance. Đó là quyết định nghiệp vụ cần thể hiện trong policy, không nên mở rộng object permission chỉ để một test field permission trả `true`.
+**Learning limitations:** TypeScript types do not guarantee that network/DB data has been verified. Real applications must validate types and completeness of `Subject`, `Customer`, session, and source attributes at runtime; if mandatory `tenantId` or classification is missing, block instead of defaulting favorably. In this example, `finance` has object access only if the subject is also the owner, assigned sales, or holds the compliance role; a real system might use a separate ACL to grant object scope to finance. That is a business decision to express in policy—do not widen object permissions solely to make a field-permission test return `true`.
 
-Mã ví dụ cố ý phân biệt **nhóm field mặc định** với **danh sách field client chọn**. Policy của sản phẩm có thể chọn bỏ qua field không được phép thay vì từ chối cả request, nhưng không được đưa giá trị field trái quyền vào response. Chỉ cho phép field đọc **không tự cấp** quyền `customer:update_field` hoặc `customer:export`.
+The sample code intentionally distinguishes **the default field group** from **the client-selected field list**. Product policy may choose to omit unauthorized fields instead of rejecting the entire request, but must never include unauthorized field values in the response. Granting field read permission **does not automatically grant** `customer:update_field` or `customer:export`.
 
-## 9. Query projection: Chỉ đọc những cột được cấp quyền
+## 9. Query projection: reading only authorized columns
 
-Trong ví dụ trước, API đã tải cả `nationalId` và `internalRiskNote` vào bộ nhớ rồi lọc khi tạo DTO. Cách đó có thể đúng về mặt phản hồi nhưng tăng nguy cơ dữ liệu bị ghi log hoặc lộ qua exception/telemetry. Với dữ liệu rất nhạy cảm, nên thực hiện **field-level projection ngay tại database hoặc resource service** sau khi tính được quyền.
+In the previous example, the API loaded both `nationalId` and `internalRiskNote` into memory and filtered them when building the DTO. While correct for the response, this increases the risk of data being logged or leaked via exceptions/telemetry. For highly sensitive data, perform **field-level projection right at the database or resource service** after computing permissions.
 
-### Truy vấn tối thiểu cho trường cơ bản
+### Minimal query for basic fields
 
 ```sql
--- Các tham số subject/tenant lấy từ identity đã xác minh.
+-- Subject/tenant parameters come from verified identity.
 SELECT c.id, c.display_name
 FROM customers c
 WHERE c.id = :customerId
@@ -380,20 +380,20 @@ WHERE c.id = :customerId
   );
 ```
 
-Đây là một **mẫu policy object-level**, chưa tự thể hiện role/permission và mọi điều kiện ABAC. Cần bổ sung các điều kiện quyền từ PDP hoặc dùng truy vấn đã được chứng minh tương đương với policy. Chỉ vì row được tìm thấy không có nghĩa mọi field đã được cấp quyền.
+This is an **object-level policy pattern** and does not yet express roles/permissions or all ABAC conditions. Permission conditions from the PDP must be added, or a query proven equivalent to the policy must be used. Just because a row is found does not mean every field is granted.
 
-### Không nối tên cột tùy ý từ request
+### Never concatenate arbitrary column names from the request
 
-Mẫu sai:
+Incorrect pattern:
 
 ```ts
-// SAI: fields do client gửi, SQL identifier không phải bind parameter.
+// WRONG: fields come from client; SQL identifiers are not bind parameters.
 const sql = "SELECT " + req.query.fields + " FROM customers WHERE id = ?";
 ```
 
-Ngay cả khi escape tham số `customerId`, cách ghép chuỗi tên cột như trên vẫn làm client điều khiển SQL và có thể đọc cột chưa được phép, gây lỗi injection. Tham số bind bảo vệ **giá trị dữ liệu**, nhưng hầu hết driver không thể dùng bind parameter thay cho **SQL identifier**.
+Even with `customerId` parameterized, concatenating column names lets the client control SQL and potentially read unauthorized columns, causing injection flaws. Bind parameters protect **data values**, whereas most drivers cannot use bind parameters in place of **SQL identifiers**.
 
-Để chọn động, map **chỉ các field đã được policy cấp** sang tên cột **hằng số do server định nghĩa**:
+To select dynamically, map **only policy-granted fields** to **server-defined constant column names**:
 
 ```ts
 const COLUMN_MAP = {
@@ -406,23 +406,23 @@ const COLUMN_MAP = {
   internalRiskNote: "c.internal_risk_note",
 } as const;
 
-// authorizedFields phải được PEP/PDP tính trước cho đúng subject + resource.
+// authorizedFields must be computed beforehand by PEP/PDP for the exact subject + resource.
 function buildColumnList(authorizedFields: readonly ApiField[]): string {
   return authorizedFields.map(field => COLUMN_MAP[field]).join(", ");
 }
 ```
 
-Hàm trên **không tự cấp quyền**; nó chỉ chuyển tên field **đã được cho phép** thành fragment SQL an toàn từ allowlist. Query hoàn chỉnh vẫn cần `WHERE` bảo vệ object/tenant, parameter binding cho giá trị, và tránh sử dụng `SELECT *` trong serializer hoặc export. Nếu quyền field phụ thuộc vào **dữ liệu của từng row**, phải kiểm tra theo từng row/nhóm row tương đương, không chỉ quyết định một lần dựa trên row đầu.
+The function above **does not grant permissions on its own**; it only translates **already permitted** field names into safe SQL fragments from an allowlist. The complete query still needs `WHERE` clauses protecting object/tenant, parameter binding for values, and avoidance of `SELECT *` in serializers or exports. If field permissions depend on **per-row data**, checks must be performed per row or equivalent row group, never decided once based on the first row.
 
-### Column-level security và database view
+### Column-level security and database views
 
-Database view hoặc quyền cấp cột của hệ quản trị có thể giúp giảm quyền truy cập của service. Nhưng nếu ứng dụng truy cập DB bằng một tài khoản kỹ thuật chung, DB có thể không biết **user và tenant thực**. Khi đó ứng dụng vẫn phải truyền/áp ngữ cảnh đã xác minh và thực thi PEP/PDP phù hợp. **Row-level security (RLS)** bảo vệ hàng; **column-level grants/views** có thể bảo vệ cột; hai cơ chế giải quyết hai cấp khác nhau.
+Database views or DBMS column-level grants can reduce service access privileges. However, if the application accesses the DB with a shared technical account, the DB may not know the **actual user and tenant**. In that case, the application must still pass/apply verified context and enforce the appropriate PEP/PDP. **Row-level security (RLS)** protects rows; **column-level grants/views** can protect columns; the two mechanisms address two different levels.
 
-## 10. REST, GraphQL và dữ liệu lồng nhau
+## 10. REST, GraphQL, and nested data
 
-### 10.1. REST: Không có endpoint nào được trả “raw entity”
+### 10.1. REST: No endpoint may return a "raw entity"
 
-Các endpoint sau đều có thể tiết lộ một customer:
+All of the following endpoints can expose a customer:
 
 ```http
 GET /customers/C42
@@ -432,13 +432,13 @@ GET /orders/O77/customer
 GET /customers/C42/activities
 ```
 
-Nếu một endpoint trả DTO đã lọc nhưng endpoint khác trả toàn bộ object ORM, hệ thống vẫn có lỗ hổng. Nên có **serializer/projection dùng chung** theo tài nguyên và field policy, đồng thời chỉ rõ action và ngữ cảnh của từng đường vào.
+If one endpoint returns a filtered DTO while another returns the full ORM object, the system remains vulnerable. Share **common serializers/projections** per resource and field policy, and specify the action and context for each entry point.
 
-Ví dụ order API trả đối tượng `customer` lồng bên trong không có nghĩa người gọi được xem mọi field customer. Phải kiểm tra quyền trên **customer object** và **field customer được đính kèm**, không suy ra từ `order:read`.
+For instance, an order API returning a nested `customer` object does not mean the caller may view every customer field. Permissions must be checked on the **customer object** and **attached customer fields**, not inferred from `order:read`.
 
-### 10.2. GraphQL: Field resolver là một bề mặt phân quyền
+### 10.2. GraphQL: Field resolvers are an authorization surface
 
-GraphQL cho phép client chọn trường:
+GraphQL lets clients select fields:
 
 ```graphql
 query CustomerDetails {
@@ -451,10 +451,10 @@ query CustomerDetails {
 }
 ```
 
-GraphQL schema khai báo trường **không đồng nghĩa** mọi caller được đọc trường. Cần kiểm soát ở resolver/policy layer dùng ngữ cảnh phiên và **object cha** tương ứng:
+A GraphQL schema declaring a field **does not mean** every caller may read it. Controls are needed at the resolver/policy layer using session context and the corresponding **parent object**:
 
 ```ts
-// Pseudocode resolver: parent phải là customer đã resolve từ nguồn tin cậy.
+// Resolver pseudocode: parent must be a customer resolved from a trusted source.
 const resolvers = {
   Customer: {
     nationalId: async (parent: Customer, _args: unknown, ctx: ApiContext) => {
@@ -462,7 +462,7 @@ const resolvers = {
       const allowedField = allowedObject &&
         canReadField(ctx.subject, parent, "nationalId", ctx.readContext);
       if (!allowedField) {
-        throw new ForbiddenFieldError(); // xử lý lỗi theo GraphQL contract
+        throw new ForbiddenFieldError(); // Handle error per GraphQL contract
       }
       return parent.nationalId;
     },
@@ -470,62 +470,62 @@ const resolvers = {
 };
 ```
 
-Đoạn mã chỉ minh họa; các kiểu `ApiContext` và `ForbiddenFieldError` thuộc framework/app cụ thể. Với GraphQL, phải hiểu **null bubbling**: nếu resolver của trường non-null ném lỗi, lỗi có thể lan lên object cha hoặc cả query. Chọn nullable/non-null schema và cách xử lý lỗi có chủ đích; không để fallback resolver tự trả trường raw khi resolver bảo mật bị lỗi.
+This snippet is illustrative; `ApiContext` and `ForbiddenFieldError` depend on the specific framework/app. In GraphQL, understand **null bubbling**: if a non-null field's resolver throws an error, the error may bubble up to the parent object or the whole query. Choose nullable/non-null schemas and error handling deliberately; never let a fallback resolver return the raw field when a security resolver errors.
 
-Những đường cần kiểm tra thêm:
+Additional paths to check:
 
-- **Alias:** cùng field được yêu cầu dưới tên khác; không được bỏ qua kiểm tra vì alias không khớp tên field.
-- **Fragments/nested relations:** field xuất hiện trong fragment hoặc object con vẫn cần quyền.
-- **Dataloader/cache:** không dùng dữ liệu `Customer` chưa lọc từ request của admin làm kết quả dùng lại cho viewer; cache theo identity/tenant/policy hoặc cache data với enforcement tại chỗ trả.
-- **GraphQL introspection:** việc biết tên field trong schema khác với quyền lấy **giá trị**. Tắt introspection không thể thay thế field-level authorization.
-- **Subscriptions:** sự kiện đẩy về sau cần xét quyền còn hiệu lực và field scope tại thời điểm phát, không tự dùng quyền của lúc đăng ký suốt thời gian dài.
+- **Aliases:** the same field requested under another name; never skip checks because the alias does not match the field name.
+- **Fragments/nested relations:** fields appearing in fragments or child objects still require permission.
+- **DataLoader/caching:** never reuse unfiltered `Customer` data from an admin's request for a viewer; cache by identity/tenant/policy or cache data with enforcement at the return boundary.
+- **GraphQL introspection:** knowing a field's name in the schema differs from having permission to retrieve its **value**. Disabling introspection cannot replace field-level authorization.
+- **Subscriptions:** events pushed later must check active permissions and field scope at delivery time, rather than assuming subscription-time permissions remain valid indefinitely.
 
-### 10.3. REST sparse fieldset và GraphQL selection đều là dữ liệu chưa tin cậy
+### 10.3. REST sparse fieldsets and GraphQL selections are untrusted data
 
-Client có thể yêu cầu `?fields[]=nationalId` hoặc thêm fragment; server phải diễn giải theo **canonical field key**. Không chỉ kiểm tra chuỗi đầu tiên, không chấp nhận cách viết alias hoặc field path như `customer.nationalId` đi vòng qua registry. Với field lồng nhau, nên biểu diễn đường dẫn theo schema chuẩn, ví dụ `customer.contact.email`, và áp policy trên **mọi resource boundary** trong đường dẫn.
+Clients can request `?fields[]=nationalId` or add fragments; the server must interpret them into **canonical field keys**. Do not check only the first string, and do not allow aliases or field paths such as `customer.nationalId` to bypass the registry. For nested fields, represent paths using a canonical schema, e.g., `customer.contact.email`, and enforce policy at **every resource boundary** along the path.
 
-## 11. Side channel: Không trả giá trị vẫn có thể lộ thông tin
+## 11. Side channels: leaking information without returning values
 
-Hạn chế response field chưa đủ nếu API dùng field ấy theo cách người gọi có thể quan sát.
+Restricting response fields is insufficient if the API uses those fields in ways observable by the caller.
 
-| Kênh lộ | Ví dụ | Nguyên tắc bảo vệ |
+| Leak channel | Example | Protection principle |
 |---|---|---|
-| **Filter** | `?creditLimit_gt=100000000` | Không cho filter trường nhạy cảm nếu policy không cấp quyền suy diễn phù hợp |
-| **Sort** | `?sort=nationalId` | Không cho xếp thứ tự theo field bị hạn chế nếu thứ tự làm lộ thông tin |
-| **Aggregate/count** | `count(customers where riskScore=high)` | Quyền trên aggregate hoặc cơ chế bảo vệ suy diễn riêng |
-| **Error** | “nationalId của C42 không tồn tại” | Không tiết lộ trạng thái của field ngoài quyền |
-| **Validation** | API phản hồi khác nhau theo giá trị field bí mật | Chỉ trả lý do ở mức an toàn; tránh dùng field bí mật để xác nhận đoán giá trị |
-| **Cache / ETag** | Viewer thấy cache bản admin hoặc ETag phản ánh dữ liệu cấm | Cache response theo permission/view, xác định version hợp lệ |
-| **Log/telemetry** | Log cả record JSON trước khi lọc | Log metadata tối thiểu; tránh serialize dữ liệu nhạy cảm |
-| **Export/Webhook** | CSV hoặc event chứa field không có quyền | Cùng chính sách field-level cho mọi sink |
+| **Filter** | `?creditLimit_gt=100000000` | Disallow filtering on sensitive fields unless policy grants appropriate inference permission |
+| **Sort** | `?sort=nationalId` | Disallow sorting by restricted fields if order reveals information |
+| **Aggregate/count** | `count(customers where riskScore=high)` | Require aggregate permission or dedicated inference protection |
+| **Error** | "nationalId of C42 does not exist" | Do not reveal status of unauthorized fields |
+| **Validation** | API responds differently depending on secret field value | Return only safe reasons; avoid using secret fields as value-guessing oracles |
+| **Cache / ETag** | Viewer sees cached admin version or ETag reflects forbidden data | Cache responses per permission/view, generate valid validators |
+| **Log/telemetry** | Logging full record JSON before filtering | Log minimal metadata; avoid serializing sensitive data |
+| **Export/Webhook** | CSV or event contains unauthorized field | Same field-level policy across all sinks |
 
-### Filter theo trường bí mật có thể là một “oracle”
+### Filtering on a secret field can act as an "oracle"
 
-Giả sử `nationalId` bị ẩn, nhưng API cho tìm `GET /customers?nationalId=...` và trả `0` hay `1`. Người dùng có thể thử nhiều giá trị để xác định số định danh của một người. **Read field permission cần bao phủ quyền truy vấn/dẫn xuất**, không chỉ payload. Có thể thiết kế `customer:search_by_national_id` riêng cho vai trò nghiệp vụ được phép, có giới hạn tần suất, audit và response tối thiểu; không tự dùng quyền `customer:read` để mở tìm kiếm mọi trường.
+Suppose `nationalId` is hidden, yet the API allows searching `GET /customers?nationalId=...` and returns `0` or `1`. A user can probe multiple values to determine someone's national ID. **Read field permission must cover query/derived capabilities**, not just payload projection. A dedicated `customer:search_by_national_id` action can be designed for authorized business roles with rate limits, auditing, and minimal responses; never reuse `customer:read` to open search across every field.
 
-### Dữ liệu dẫn xuất vẫn là dữ liệu có nguồn gốc từ trường
+### Derived data still originates from the underlying field
 
-Nếu field `salary` bị cấm đọc, `salaryBand` hoặc `isHighIncome` có thể tiết lộ một phần. Trường dẫn xuất cần **phân loại và policy riêng**, tùy mức tiết lộ và mục đích. Việc chỉ biến một số nhạy cảm thành boolean không chứng minh nó an toàn để công khai.
+If reading `salary` is forbidden, `salaryBand` or `isHighIncome` may disclose partial information. Derived fields require **separate classification and policy**, depending on disclosure level and purpose. Simply converting a sensitive number into a boolean does not prove it is safe to expose.
 
-Với dữ liệu tổng hợp, số liệu có thể cho phép suy ra thông tin của cá nhân trong nhóm rất nhỏ. Cần chính sách aggregate phù hợp, chẳng hạn giới hạn loại truy vấn, kích thước nhóm, điều kiện lọc hoặc cơ chế bảo vệ riêng. Không mặc định `count` là vô hại.
+With aggregated data, metrics can allow inferring information about individuals in very small groups. Appropriate aggregate policies are needed, such as restricting query types, group sizes, filter conditions, or adding dedicated protections. Never assume `count` is harmless.
 
-## 12. Cache, phân trang và dữ liệu thời gian thực
+## 12. Caching, pagination, and real-time data
 
-### Cache theo “dạng nhìn thấy” chứ không chỉ ID
+### Cache by "visible view", not just ID
 
-Đừng cache JSON đầy đủ cho `customer:C42` rồi trả lại nguyên cache cho mọi người dùng. Hai người đọc cùng C42 có thể có field permissions khác nhau; thậm chí một người có thể bị thu hồi quyền hoặc chuyển tenant.
+Do not cache full JSON for `customer:C42` and serve that cache directly to every user. Two readers of the same C42 may have different field permissions; one user might even have permissions revoked or change tenants.
 
-Các chiến lược:
+Strategies:
 
-1. **Cache dữ liệu nội bộ với kiểm soát nghiêm ngặt**, sau đó luôn dùng serializer field-level ở mỗi request được phép.
-2. **Cache response đã lọc** với key chứa subject/role/tenant, phiên bản policy và các yếu tố ảnh hưởng tới quyết định; TTL và invalidation phù hợp.
-3. **Không cache response nhạy cảm ở nơi công khai**, đặt Cache-Control hoặc cơ chế bảo vệ đúng cho trình duyệt/CDN/proxy, cân nhắc response khác nhau theo authorization.
+1. **Cache internal data with strict controls**, then always run the field-level serializer on every permitted request.
+2. **Cache filtered responses** with keys including subject/role/tenant, policy version, and factors affecting the decision; use appropriate TTL and invalidation.
+3. **Never cache sensitive responses publicly**; configure `Cache-Control` or proper protections for browsers/CDNs/proxies, accounting for responses varying by authorization.
 
-Không chỉ dựa vào `Vary: Authorization` như giải pháp duy nhất: cấu hình cache phía CDN/proxy và chính sách auth phải được kiểm chứng. ETag hoặc 304 cũng cần tương thích với quyền hiện hành; không dùng 304 của bản admin để cho viewer tái sử dụng response đầy đủ.
+Do not rely on `Vary: Authorization` as the sole safeguard: CDN/proxy cache configurations and auth policies must be verified. ETags or 304 responses must also respect current permissions; never use an admin version's 304 to let a viewer reuse a full response.
 
-### Danh sách có các hàng mang quyền field khác nhau
+### Lists with rows having different field permissions
 
-Giả sử Alice được đọc `email` của C42 nhưng không được đọc `email` của C43. Trong API `GET /customers`, response phải áp policy **cho từng hàng**, hoặc một query đã được chứng minh tương đương với policy. Không lấy quyết định field của hàng đầu rồi dùng cho mọi hàng.
+Suppose Alice may read `email` for C42 but not for C43. In `GET /customers`, the response must apply policy **per row**, or use a query proven equivalent to the policy. Never evaluate field decisions on the first row and reuse them for all rows.
 
 ```json
 {
@@ -536,65 +536,65 @@ Giả sử Alice được đọc `email` của C42 nhưng không được đọc
 }
 ```
 
-Ví dụ này dùng **omit** cho field không được phép và chỉ giả định C42/C43 đều đủ quyền object-level. Nếu client yêu cầu rõ `email` trong mọi hàng, API cần quyết định chính sách **all-or-nothing** hay **per-row omission** và tài liệu hóa. Đừng để phân trang 1 áp field filter còn phân trang 2 dùng serializer raw.
+This example uses **omit** for unauthorized fields and assumes both C42 and C43 pass object-level permission. If the client explicitly requests `email` across all rows, the API must decide between an **all-or-nothing** or **per-row omission** policy and document it. Never let page 1 apply a field filter while page 2 uses a raw serializer.
 
-### Quyền thay đổi trong khi stream hoặc subscription
+### Permissions changing during streams or subscriptions
 
-Với streaming response, CSV hoặc WebSocket, role/ACL và classification có thể thay đổi trong lúc dữ liệu được tạo. Cần một mô hình nhất quán rõ ràng: snapshot đã được cấp quyền theo policy, kiểm tra lại theo chunk, hoặc hủy stream khi không thể đảm bảo quyền còn hiệu lực. Không tự suy diễn rằng `Permit` lúc mở kết nối có hiệu lực mãi mãi.
+For streaming responses, CSVs, or WebSockets, roles/ACLs and classifications can change while data is generated. A clear consistency model is required: an authorized snapshot under policy, re-checking per chunk, or terminating the stream when active permissions can no longer be guaranteed. Never assume a `Permit` at connection open remains valid forever.
 
-## 13. Tách read, write, export, mask và reveal permission
+## 13. Separating read, write, export, mask, and reveal permissions
 
-**Field read permission** khác với:
+**Field read permission** differs from:
 
-| Hành động | Ý nghĩa | Vì sao không được suy ra từ read? |
+| Action | Meaning | Why it cannot be inferred from read |
 |---|---|---|
-| `customer:read_field` | Nhận giá trị field được phép | Chỉ tiết lộ thông tin |
-| `customer:update_field` | Sửa giá trị field | Người xem được email không mặc nhiên được thay email |
-| `customer:export_field` | Đưa field vào file tải hàng loạt | Export tăng phạm vi sao chép và tồn tại của dữ liệu |
-| `customer:reveal_sensitive` | Xem dạng đầy đủ thay vì giá trị đã che | Quyền xem `***1234` không là quyền xem toàn bộ số |
-| `customer:search_by_field` | Dùng field làm điều kiện tra cứu | Có thể tiết lộ thông tin gián tiếp qua kết quả |
-| `customer:share_field` | Cho chủ thể khác truy cập trường | Thay đổi ACL, rủi ro khác với thao tác xem |
+| `customer:read_field` | Receive permitted field value | Only discloses information |
+| `customer:update_field` | Modify field value | Viewing an email does not implicitly allow changing it |
+| `customer:export_field` | Include field in bulk download | Export expands copying scope and persistence of data |
+| `customer:reveal_sensitive` | View full form instead of masked value | Permission to see `***1234` is not permission to see the full number |
+| `customer:search_by_field` | Use field as a lookup condition | Can disclose information indirectly through results |
+| `customer:share_field` | Grant another subject access to the field | Changes ACLs; different risk from viewing |
 
-**Mass assignment** cũng liên quan: một endpoint có quyền `customer:update` không được nhận `{"nationalId":"...","tenantId":"..." }` rồi ghi hết nếu không có write policy cho các field đó. Đây là ranh giới riêng nhưng phải phù hợp với quyền đọc để tránh lộ dữ liệu sau khi thao túng trường.
+**Mass assignment** is also related: an endpoint authorized for `customer:update` must not accept `{"nationalId":"...","tenantId":"..." }` and write everything without a write policy for those fields. This is a separate boundary, yet it must align with read permissions to avoid exposing data after manipulating fields.
 
-Nếu API có cơ chế **masking**, hãy định nghĩa một representation hợp lệ, ví dụ `phoneLast4`, với permission riêng. Masking không tự làm dữ liệu vô hại: số cuối tài khoản, số điện thoại hay tiền lương theo khoảng vẫn có thể nhạy cảm và cần phân loại chính xác.
+If the API supports **masking**, define a valid representation, such as `phoneLast4`, with its own permission. Masking does not automatically render data harmless: trailing digits of account numbers, phone numbers, or salary bands can still be sensitive and require accurate classification.
 
-## 14. Ma trận kiểm thử quyền đọc field
+## 14. Read field permission test matrix
 
-Thiết lập tenant `alpha` và `beta`. Alice là sales trong `alpha`, được phân công chăm sóc C42, không được phân công C43. Bob là finance của `alpha`, có ACL đọc C43. Chi là compliance của `alpha`, có clearance restricted. D9 là dữ liệu thuộc `beta`. Chính sách của ví dụ TypeScript: object phải đúng tenant và ACL/quan hệ; field `nationalId` cần compliance, clearance restricted và MFA trong 5 phút.
+Set up tenants `alpha` and `beta`. Alice is sales in `alpha`, assigned to C42, not assigned to C43. Bob is finance in `alpha`, with read ACL on C43. Chi is compliance in `alpha`, with `restricted` clearance. D9 belongs to `beta`. Policy from the TypeScript example: object must match tenant and ACL/relationship; `nationalId` requires compliance, restricted clearance, and MFA within 5 minutes.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| F01 | Alice yêu cầu `id,displayName` trên C42 | Cho phép đúng hai trường |
-| F02 | Alice yêu cầu `email` trên C42 | Cho phép nếu role sales và được phân công |
-| F03 | Alice yêu cầu `nationalId` trên C42 | Không xuất giá trị; strict API từ chối |
-| F04 | Alice yêu cầu bất kỳ field nào của C43 không thuộc quyền object | Từ chối trước field-level |
-| F05 | Bob finance có object ACL trên C43 và yêu cầu `creditLimit` | Cho phép nếu đủ các điều kiện field |
-| F06 | Bob yêu cầu `internalRiskNote` dù là finance | Từ chối |
-| F07 | Chi compliance, đúng tenant/ACL, clearance restricted, MFA mới | Cho phép `nationalId` khi policy đầy đủ |
-| F08 | Chi có role compliance nhưng MFA cũ hoặc không có | Từ chối `nationalId` |
-| F09 | Chi có MFA mới nhưng clearance standard | Từ chối `nationalId` |
-| F10 | Alice có quyền trên C42 ở `alpha`, thử ID thuộc `beta` | Không trả bất kỳ field nào |
-| F11 | Client gửi `X-Role: compliance` và `mfa=true` | Không thay đổi quyết định |
-| F12 | Client yêu cầu field chưa có trong registry | Trả lỗi field selection; không trả raw property |
-| F13 | Database thêm cột `bankAccount` nhưng serializer chưa có policy | Không xuất cột mới |
-| F14 | `GET /customers` có C42, C43 với các quyền khác nhau | Áp projection riêng từng record |
-| F15 | GraphQL dùng alias/fragment để yêu cầu `nationalId` | Vẫn bị field policy từ chối |
-| F16 | GraphQL nested `order.customer.nationalId` | Đánh giá lại quyền trên customer và field |
-| F17 | Client dùng `?sort=nationalId` hoặc `?nationalId=...` | Không tạo side channel nếu chưa có quyền tìm kiếm/sort phù hợp |
-| F18 | Export hoặc webhook được gọi qua đường riêng | Không xuất field bị hạn chế |
-| F19 | Cache trước đó chứa response cho compliance, sau đó viewer đọc C42 | Viewer không nhận các field nhạy cảm |
-| F20 | Role/clearance bị thu hồi, cache còn tồn tại | Quyết định tuân thủ độ mới đã cam kết |
-| F21 | PIP trả thiếu `tenantId`/classification hoặc sai schema | Fail closed; không mặc định field public |
-| F22 | Request danh sách trường trùng, rỗng, quá dài hoặc sai kiểu | Chuẩn hóa hoặc từ chối theo hợp đồng |
-| F23 | Response `403` chứa giá trị field bí mật trong error/trace | Test phát hiện; không lộ dữ liệu |
-| F24 | Một trường dẫn xuất `salaryBand` được phép không rõ ràng | Phải có policy riêng trước khi tiết lộ |
-| F25 | Phiên hết hạn hoặc MFA timestamp nằm trong tương lai | Không cấp quyền field nhạy cảm |
+| F01 | Alice requests `id,displayName` on C42 | Permits only those two fields |
+| F02 | Alice requests `email` on C42 | Permits if sales role and assigned |
+| F03 | Alice requests `nationalId` on C42 | Does not output value; strict API rejects |
+| F04 | Alice requests any field on C43 without object permission | Denied before field-level |
+| F05 | Bob (finance) has object ACL on C43 and requests `creditLimit` | Permits if field conditions hold |
+| F06 | Bob requests `internalRiskNote` despite finance role | Denied |
+| F07 | Chi (compliance), valid tenant/ACL, restricted clearance, fresh MFA | Permits `nationalId` when full policy holds |
+| F08 | Chi has compliance role but stale or missing MFA | Denies `nationalId` |
+| F09 | Chi has fresh MFA but standard clearance | Denies `nationalId` |
+| F10 | Alice has permission on C42 in `alpha`, tries an ID in `beta` | Returns no fields |
+| F11 | Client sends `X-Role: compliance` and `mfa=true` | Does not alter decision |
+| F12 | Client requests field not in registry | Returns field selection error; no raw property |
+| F13 | Database adds `bankAccount` column before serializer policy exists | Does not expose new column |
+| F14 | `GET /customers` includes C42 and C43 with different permissions | Applies projection per record |
+| F15 | GraphQL uses alias/fragment to request `nationalId` | Still denied by field policy |
+| F16 | GraphQL nested `order.customer.nationalId` | Re-evaluates permission on customer and field |
+| F17 | Client uses `?sort=nationalId` or `?nationalId=...` | No side channel without appropriate search/sort permission |
+| F18 | Export or webhook invoked via separate path | Does not output restricted fields |
+| F19 | Cache previously held compliance response, then viewer reads C42 | Viewer does not receive sensitive fields |
+| F20 | Role/clearance revoked while cache still exists | Decision obeys committed freshness |
+| F21 | PIP returns missing `tenantId`/classification or invalid schema | Fail closed; do not default field to public |
+| F22 | Request has duplicate, empty, overlong, or mistyped field list | Normalized or rejected per contract |
+| F23 | `403` response contains secret field value in error/trace | Test detects; no data leak |
+| F24 | Derived field `salaryBand` has unclear permission | Must have explicit policy before disclosure |
+| F25 | Expired session or MFA timestamp in the future | Does not grant sensitive field permission |
 
-### Unit test minh họa cho hàm tạo DTO
+### Illustrative unit tests for the DTO builder
 
 ```ts
-// Giả định import các hàm/kiểu ở mục 8 và expect của Jest/Vitest.
+// Assumes importing functions/types from section 8 and Jest/Vitest expect.
 const NOW = 1_800_000_000_000;
 const customer: Customer = {
   id: "C42", tenantId: "alpha", ownerId: "owner-1",
@@ -638,31 +638,31 @@ expect(createCustomerView({ ...chi, mfaVerifiedAtMs: NOW - 10 * 60_000 },
   customer, ["nationalId"], ctx).kind).toBe("rejected");
 ```
 
-Các test ở đây xác minh logic field selection và object-level đối với dữ liệu giả. Chúng **không chứng minh** route HTTP thật đã dùng serializer, PIP có dữ liệu đúng, hay truy vấn database chỉ đọc các cột an toàn. Integration test phải mở response thật, so sánh **đúng tập key** và **giá trị** (không chỉ status code), thử list/GraphQL/export/cache và khẳng định log/error không chứa field bị cấm.
+These tests verify field-selection and object-level logic against mock data. They **do not prove** that real HTTP routes use the serializer, that the PIP has accurate data, or that database queries read only safe columns. Integration tests must inspect real responses, compare **the exact set of keys** and **values** (not just status codes), test lists/GraphQL/exports/caches, and assert that logs/errors do not contain forbidden fields.
 
-### Kiểm tra thứ tự ưu tiên khi lỗi
+### Checking error precedence order
 
-Nếu subject không được đọc C42, API nên từ chối object trước khi tiết lộ field nào tồn tại. Nếu PIP không cung cấp được tenant hoặc resource classification bắt buộc, không tự xếp trường vào mức công khai; dùng trạng thái không thể đánh giá được và PEP chặn. Không trả `200` với dữ liệu thô khi serializer bị exception.
+If a subject is not allowed to read C42, the API should deny the object before revealing which fields exist. If the PIP cannot supply mandatory tenant or resource classification, do not classify fields as public; return an indeterminate state and have the PEP block. Never return `200` with raw data when the serializer throws an exception.
 
-## 15. Audit, vận hành và vòng đời policy field
+## 15. Auditing, operations, and field policy lifecycle
 
-Audit cho field-level nên cung cấp bằng chứng *ai được tiết lộ nhóm trường nào* mà không tự trở thành một kho chứa dữ liệu bí mật:
+Field-level auditing should provide evidence of *who was disclosed which field groups* without becoming a repository of secret data itself:
 
-- Subject/tenant đã xác minh, action, canonical resource type/ID và request correlation ID.
-- Danh sách **tên field hoặc nhóm phân loại** được yêu cầu/cho phép/từ chối, ở mức cần thiết theo chính sách lưu log.
-- Decision `Permit/Deny/Indeterminate`, reason code và policy version.
-- Nguồn attribute cần thiết, độ mới của role/ACL/session khi liên quan; không lưu toàn bộ identity token.
-- Endpoint/serializer, kết quả thực thi và định dạng phản hồi (REST, GraphQL, export) để hỗ trợ điều tra.
+- Verified subject/tenant, action, canonical resource type/ID, and request correlation ID.
+- List of **field names or classification groups** requested/permitted/denied, at the level required by logging policy.
+- Decision `Permit/Deny/Indeterminate`, reason code, and policy version.
+- Required attribute sources and freshness of role/ACL/session where relevant; do not store full identity tokens.
+- Endpoint/serializer, enforcement outcome, and response format (REST, GraphQL, export) to aid investigation.
 
-Không đưa **giá trị** `nationalId`, email, ghi chú rủi ro, token hay payload nguyên bản vào audit. Với trường rất nhạy cảm, cân nhắc chỉ ghi **nhóm trường** hoặc mã policy thay vì danh sách tên cụ thể nếu việc ghi tên cũng không cần thiết.
+Never place `nationalId` **values**, emails, risk notes, tokens, or raw payloads into audits. For highly sensitive fields, consider logging only **field groups** or policy codes rather than specific field names if logging names is unnecessary.
 
-Khi thay đổi role, schema hoặc phân loại, cần xem xét **toàn bộ đường sử dụng field**: API chi tiết, list, search, sort, aggregate, GraphQL, export, webhook, event, cache và log. Policy mới phải đi kèm test từ chối với role/tenant/record khác nhau. Không tự diễn giải wildcard `read:*` là cho phép mọi field mới nếu điều đó làm mở rộng quyền ngoài ý định.
+When roles, schemas, or classifications change, review **every path using the field**: detail APIs, lists, search, sorting, aggregates, GraphQL, exports, webhooks, events, caches, and logs. New policies must include denial tests across different roles, tenants, and records. Do not interpret a wildcard `read:*` as permitting every new field if that expands permissions unintendedly.
 
-Đối với khả năng vận hành, theo dõi những tín hiệu như số request bị chặn do field không có quyền, sai schema, thiếu attribute, lỗi PIP/PDP, mismatch policy version, rò rỉ trong contract test và cache hit bất thường. Việc tăng lỗi sau khi thay đổi schema nên được điều tra, không “khắc phục” bằng cách bỏ bước projection.
+For operability, monitor signals such as requests blocked due to unauthorized fields, invalid schemas, missing attributes, PIP/PDP errors, policy version mismatches, leaks caught by contract tests, and abnormal cache hits. Increases in errors after schema changes should be investigated rather than "fixed" by bypassing the projection step.
 
-## 16. Bài tập tình huống: API nhân sự và trường lương
+## 16. Scenario exercise: HR API and salary fields
 
-Một nền tảng HR đa tenant có endpoint `GET /employees/:id`. Các trường lưu trữ:
+A multi-tenant HR platform exposes `GET /employees/:id`. Stored fields:
 
 ```json
 {
@@ -677,40 +677,40 @@ Một nền tảng HR đa tenant có endpoint `GET /employees/:id`. Các trườ
 }
 ```
 
-Policy dự kiến:
+Intended policy:
 
-- `employee:read` cho phép manager đọc nhân viên thuộc phạm vi quản lý trong đúng tenant.
-- `name` và `department` có thể được xem khi đủ quyền object-level.
-- `salary` cần permission `employee:read_salary`, đúng trách nhiệm và session assurance theo policy.
-- `bankAccount` cần chính sách bảo vệ riêng, không mặc nhiên trả chỉ vì có quyền `employee:read`.
-- `performanceNote` chỉ được đọc bởi nhóm được chỉ định và không được tự động xuất trong `GET /employees`.
+- `employee:read` lets a manager read employees within their management scope in the right tenant.
+- `name` and `department` can be viewed when object-level permission suffices.
+- `salary` requires `employee:read_salary` permission, proper responsibility, and session assurance per policy.
+- `bankAccount` requires its own protection policy and is not returned by default just for having `employee:read`.
+- `performanceNote` may be read only by designated groups and must not be automatically emitted in `GET /employees`.
 
-Các request xuất hiện:
+Incoming requests:
 
-1. Manager M7 đọc E42 với `fields=name,department,salary` nhưng không có quyền `read_salary`.
-2. Manager M7 thử `?sort=salary` và `?salary_gt=40000000` trên danh sách nhân viên.
-3. Alice thuộc tenant `south` biết ID E42 và thử `GET /employees/E42`.
-4. GraphQL query lấy `team { employees { bankAccount } }` mà root `team` đã được cấp quyền.
-5. Một developer bổ sung `taxIdentifier` vào entity rồi đổi serializer thành `{...employee}`.
-6. Hệ thống cache response của nhân viên HR có quyền xem salary, sau đó trả cho manager không có quyền salary.
+1. Manager M7 reads E42 with `fields=name,department,salary` without `read_salary` permission.
+2. Manager M7 tries `?sort=salary` and `?salary_gt=40000000` on the employee list.
+3. Alice in tenant `south` knows ID E42 and tries `GET /employees/E42`.
+4. A GraphQL query fetches `team { employees { bankAccount } }` where root `team` is authorized.
+5. A developer adds `taxIdentifier` to the entity and changes the serializer to `{...employee}`.
+6. The system caches an HR employee's response who has salary view permission, then serves it to a manager lacking salary permission.
 
-**Yêu cầu:** Với mỗi tình huống, xác định lớp bảo vệ cần có, phản hồi an toàn, cách kiểm thử ở HTTP/database/cache và những thay đổi policy/schema cần thực hiện.
+**Task:** For each scenario, identify the required protection layer, safe response, how to test at HTTP/database/cache layers, and necessary policy/schema changes.
 
-**Gợi ý:** Object-level trước field-level; không có quyền salary thì không được tiết lộ giá trị ngay cả qua sort/filter; cross-tenant không có quyền trên record; resolver lồng phải kiểm tra quyền employee và field; field mới mặc định không có trong public DTO; cache response phải tách quyền hoặc được lọc lại trước khi trả. Bất cứ field nào bị che/mask đều cần policy riêng cho lượng thông tin còn được tiết lộ.
+**Hints:** Object-level before field-level; without salary permission, never reveal values even via sort/filter; cross-tenant has no record permission; nested resolvers must check employee and field permissions; new fields are excluded from public DTOs by default; cached responses must be separated by permissions or re-filtered before returning. Any masked field requires its own policy governing how much information remains disclosed.
 
-## 17. Checklist triển khai và ghi nhớ
+## 17. Implementation checklist and key takeaways
 
-Trước khi phát hành một API trả dữ liệu, hãy kiểm tra:
+Before releasing a data-returning API, verify:
 
-1. **Xác thực**, permission endpoint, **object-level** và **field-level** đều được thực thi tại server theo đúng subject, action, resource, context và tenant.
-2. Mỗi field trả ra nằm trong **schema public/allowlist** có phân loại, chủ sở hữu policy và quyền đọc được phê duyệt.
-3. Đọc field và sửa/export/search/share field là **các hành động khác nhau**; không dùng một quyền `read` rộng để suy ra mọi hành vi.
-4. Response DTO chỉ dựng từ các getter/cột đã được cấp phép; không dùng `SELECT *`/`{...entity}` để gửi dữ liệu thô.
-5. Các đường REST, list, nested, GraphQL, subscription, export, webhook và event có cùng ranh giới dữ liệu.
-6. Trường dẫn xuất, sort, filter, count, masking và message lỗi không biến thành kênh đọc gián tiếp trái quyền.
-7. Cache và dữ liệu truy vấn được phân biệt theo tenant, quyền, phiên bản policy hoặc lọc lại trên mỗi request.
-8. Thiếu attribute, timeout PIP/PDP, schema sai hay field chưa định nghĩa dẫn tới **default deny/fail closed**, không trả dữ liệu rộng hơn.
-9. Có test âm tính với khác role, object, tenant, clearance, MFA, field mới và đường truy cập phụ; kiểm tra **nội dung response**, không chỉ mã HTTP.
-10. Log/audit đủ truy vết quyết định nhưng không chứa giá trị nhạy cảm bị từ chối.
+1. **Authentication**, endpoint permissions, **object-level**, and **field-level** are all enforced on the server for the exact subject, action, resource, context, and tenant.
+2. Every returned field is in a **public schema/allowlist** with classification, policy owner, and approved read permissions.
+3. Reading a field and editing/exporting/searching/sharing it are **distinct actions**; do not use a broad `read` permission to imply every behavior.
+4. Response DTOs are built only from permitted getters/columns; never use `SELECT *`/`{...entity}` to send raw data.
+5. REST, list, nested, GraphQL, subscription, export, webhook, and event paths share the same data boundaries.
+6. Derived fields, sorting, filtering, counts, masking, and error messages do not become indirect unauthorized read channels.
+7. Caches and query data are segregated by tenant, permissions, and policy version, or re-filtered per request.
+8. Missing attributes, PIP/PDP timeouts, invalid schemas, or undefined fields result in **default deny/fail closed**, never returning broader data.
+9. Negative tests exist across roles, objects, tenants, clearances, MFA, new fields, and secondary paths; verify **response contents**, not just HTTP codes.
+10. Logs/audits provide enough traceability for decisions without containing denied sensitive values.
 
-**Ghi nhớ:** **Read field permission** là quyết định *được xem trường nào* trên **đúng đối tượng** đã được cho phép. RBAC có thể cấp nhóm quyền, ABAC bổ sung tenant, quan hệ, phân loại và ngữ cảnh; PEP thực thi server-side, PDP đánh giá, PIP cung cấp dữ kiện và PAP quản lý chính sách. Chỉ phép chiếu allowlist với quy tắc mặc định từ chối, được kiểm tra xuyên mọi API và đường dữ liệu, mới giúp ngăn việc lộ trường nhạy cảm dù quyền xem đối tượng ban đầu hợp lệ.
+**Key takeaway:** **Read field permission** decides *which fields may be viewed* on the **exact object** already authorized. RBAC can grant permission groups, while ABAC adds tenant, relationship, classification, and context; PEP enforces server-side, PDP evaluates, PIP supplies facts, and PAP manages policies. Only allowlist projections with default-deny rules, verified across every API and data path, can prevent sensitive field exposure even when initial object access is valid.

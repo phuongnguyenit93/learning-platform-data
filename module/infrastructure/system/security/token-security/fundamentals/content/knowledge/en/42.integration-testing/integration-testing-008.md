@@ -1,71 +1,71 @@
-# Test TLS
+# Testing TLS
 
-TLS bảo vệ đường truyền giữa client, Authorization Server, Resource Server và các dịch vụ nội bộ. Trong hệ thống token security, một access token có thể được ký và kiểm tra đúng nhưng vẫn bị lộ nếu client gửi nó qua kết nối không an toàn, hoặc bị kẻ trung gian giả mạo máy chủ để đánh cắp. Vì vậy, kiểm thử tích hợp cần xác minh cả **kênh TLS** lẫn **hành vi xác thực token ở tầng HTTP**.
+TLS protects transport between clients, the Authorization Server, the Resource Server, and internal services. In token security systems, an access token may be properly signed and validated yet still be exposed if a client sends it over an insecure connection, or if an intermediary impersonates a server to steal it. Therefore, integration testing must verify both the **TLS channel** and **HTTP-layer token authentication behavior**.
 
-Bài học thuộc chương **Integration testing** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung tập trung vào cách dựng môi trường TLS kiểm thử, xác minh chứng thư máy chủ, hostname, phiên bản TLS, mutual TLS (mTLS), OAuth 2.0 Token Endpoint, Resource Server và access token được ràng buộc với chứng thư client.
+This lesson belongs to the **Integration testing** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It focuses on setting up a TLS test environment, verifying server certificates, hostnames, TLS versions, mutual TLS (mTLS), the OAuth 2.0 Token Endpoint, the Resource Server, and client-certificate-bound access tokens.
 
-## 1. TLS bảo vệ điều gì trong luồng token?
+## 1. What Does TLS Protect in Token Flows?
 
-TLS thiết lập một kênh mã hóa và xác thực peer theo cấu hình tin cậy. Với HTTPS thông thường, client xác minh chứng thư máy chủ và hostname; server chứng minh mình nắm private key tương ứng. Với mTLS, server cũng yêu cầu và xác minh chứng thư client trong quá trình bắt tay TLS.
+TLS establishes an encrypted channel and authenticates peers per trust configuration. With standard HTTPS, the client verifies the server certificate and hostname; the server proves possession of the corresponding private key. With mTLS, the server also requests and verifies the client certificate during the TLS handshake.
 
-Một luồng OAuth/OIDC thường có nhiều kết nối độc lập:
+An OAuth/OIDC flow often involves multiple independent connections:
 
 ~~~mermaid
 flowchart LR
     C["Web / Mobile Client"] -->|"HTTPS + TLS"| AS["Authorization Server"]
     C -->|"HTTPS + Bearer Access Token"| RS["Resource Server"]
     RS -->|"HTTPS + client authentication"| AS
-    RS -->|"TLS hoặc mTLS"| DB["Internal Service / Data API"]
-    AS -->|"TLS hoặc mTLS"| KMS["Key / Certificate Service"]
+    RS -->|"TLS or mTLS"| DB["Internal Service / Data API"]
+    AS -->|"TLS or mTLS"| KMS["Key / Certificate Service"]
 ~~~
 
-Mỗi kết nối cần được kiểm thử theo vai trò riêng:
+Each connection must be tested for its specific role:
 
-| Kết nối | Điều cần xác minh |
+| Connection | What to Verify |
 | --- | --- |
-| Client → Token Endpoint | Client xác minh đúng chứng thư máy chủ và hostname; token, authorization code, client secret không đi qua HTTP |
-| Client → Resource Server | Access token chỉ được gửi qua HTTPS; API không chấp nhận request nhạy cảm qua kênh plaintext |
-| Resource Server → Introspection Endpoint | Kết nối TLS được xác minh; thông tin xác thực của Resource Server được bảo vệ |
-| Service → Service | Chứng thư peer, trust chain và quyền của workload được kiểm tra; nếu dùng mTLS thì client certificate được xác minh |
-| Resource Server → JWKS/metadata endpoint của Authorization Server | Kết nối đến đúng issuer đã cấu hình; không tin URL hoặc khóa do token không đáng tin tự chỉ định |
+| Client → Token Endpoint | Client verifies the server certificate and hostname properly; tokens, authorization codes, and client secrets never travel over plain HTTP |
+| Client → Resource Server | Access tokens are sent only over HTTPS; the API rejects sensitive requests over plaintext channels |
+| Resource Server → Introspection Endpoint | TLS connection is verified; Resource Server credentials are protected |
+| Service → Service | Peer certificates, trust chains, and workload permissions are verified; if using mTLS, client certificates are verified |
+| Resource Server → Authorization Server JWKS/metadata endpoint | Connects to the exact configured issuer; never trusts URLs or keys self-specified by untrusted tokens |
 
-TLS **không thay thế** xác minh access token. TLS xác thực và bảo vệ kênh; Resource Server vẫn phải kiểm tra chữ ký hoặc introspection, issuer, audience, thời hạn, loại token, scope và quyền truy cập tài nguyên.
+TLS **does not replace** access token verification. TLS authenticates and protects the channel; the Resource Server must still verify signatures or introspection, issuer, audience, expiration, token type, scopes, and resource permissions.
 
-## 2. Các thành phần của một bài kiểm thử TLS
+## 2. Components of a TLS Test
 
-Một bộ test hữu ích nên tạo được các chứng thư có đặc tính khác nhau:
+A useful test suite should generate certificates with varying properties:
 
-- **Root CA test:** CA gốc riêng cho môi trường test, được import có chủ đích vào trust store của client.
-- **Intermediate CA:** dùng để kiểm tra server gửi đủ certificate chain và client xây dựng được chuỗi tin cậy.
-- **Server certificate:** có SAN đúng hostname mà test client sử dụng, thời hạn còn hiệu lực và Extended Key Usage phù hợp cho server authentication.
-- **Client certificate:** dùng trong mTLS, có EKU phù hợp cho client authentication và được CA mà server tin cậy ký.
-- **Untrusted certificate:** chứng thư được ký bởi CA khác để kiểm tra trường hợp không tin cậy.
-- **Expired certificate:** chứng thư hết hạn để xác minh quá trình bắt tay bị từ chối.
-- **Wrong-hostname certificate:** chứng thư có SAN không khớp hostname của request.
+- **Root test CA:** a test-only root CA intentionally imported into the client's trust store.
+- **Intermediate CA:** used to verify the server sends the complete certificate chain and the client builds the trust chain.
+- **Server certificate:** carries a SAN matching the hostname used by the test client, a valid lifetime, and Extended Key Usage suitable for server authentication.
+- **Client certificate:** used in mTLS, carries EKU suitable for client authentication, and is signed by a CA trusted by the server.
+- **Untrusted certificate:** signed by a different CA to test untrusted scenarios.
+- **Expired certificate:** expired to verify handshakes are rejected.
+- **Wrong-hostname certificate:** carries a SAN that does not match the request hostname.
 
-Không dùng chứng thư production, private key thật hoặc token người dùng thật trong test. Nên tạo CA và key pair dùng riêng cho test, có thể dựng bằng fixture của build hoặc test PKI nội bộ. Private key test phải được giới hạn quyền truy cập và không commit nhầm vào artifact phát hành.
+Never use production certificates, real private keys, or real user tokens in tests. Generate test-only CAs and key pairs, such as via build fixtures or an internal test PKI. Test private keys must have restricted access permissions and must never be accidentally committed into release artifacts.
 
-Các điều kiện nên được kiểm tra riêng:
+Conditions that should be tested individually:
 
-| Điều kiện | Kết quả mong đợi |
+| Condition | Expected Result |
 | --- | --- |
-| Chứng thư máy chủ hợp lệ, chain tin cậy, SAN khớp | TLS handshake thành công |
-| CA ký chứng thư không nằm trong trust store | Client từ chối handshake |
-| SAN không khớp hostname | Client từ chối handshake |
-| Chứng thư hết hạn hoặc chưa đến thời điểm hiệu lực | Handshake bị từ chối |
-| Server thiếu intermediate certificate cần thiết | Client không xây dựng được trust chain và từ chối |
-| Chứng thư thiếu EKU phù hợp | Bị từ chối theo chính sách xác minh |
-| Chứng thư được xoay vòng sang CA mới đã được tin cậy | Kết nối thành công trong giai đoạn chuyển đổi |
+| Valid server certificate, trusted chain, matching SAN | TLS handshake succeeds |
+| Signing CA not in trust store | Client rejects handshake |
+| SAN does not match hostname | Client rejects handshake |
+| Expired or not-yet-valid certificate | Handshake rejected |
+| Server omits required intermediate certificate | Client fails to build trust chain and rejects |
+| Certificate lacks appropriate EKU | Rejected per verification policy |
+| Certificate rotated to a newly trusted CA | Connection succeeds during transition period |
 
-## 3. Kiểm thử HTTPS server certificate và hostname
+## 3. Testing HTTPS Server Certificates and Hostnames
 
-Client phải xác minh được hai điều khác nhau: chứng thư được ký bởi CA tin cậy và chứng thư đại diện cho đúng hostname trong URL. Chỉ kiểm tra chữ ký chứng thư mà bỏ qua hostname vẫn có thể cho phép kết nối đến một máy chủ giả mạo.
+Clients must verify two distinct things: the certificate is signed by a trusted CA and the certificate represents the exact hostname in the URL. Checking only the certificate signature while skipping hostname verification still permits connections to an imposter server.
 
-Ví dụ, test gọi `https://localhost:8443` thì chứng thư server cần có SAN `DNS:localhost`. Nếu gọi bằng địa chỉ IP `https://127.0.0.1:8443` thì chứng thư phải có SAN kiểu IP tương ứng; SAN DNS không tự khớp với địa chỉ IP.
+For example, if tests call `https://localhost:8443`, the server certificate needs SAN `DNS:localhost`. If calling by IP address `https://127.0.0.1:8443`, the certificate must carry an IP-type SAN; a DNS SAN does not automatically match an IP address.
 
-### Tạo HttpClient dùng trust store kiểm thử
+### Creating an HttpClient Using a Test Trust Store
 
-Ví dụ Java dưới đây tạo client tin cậy CA test. Test có thể truyền thêm client key store khi cần mTLS:
+The Java example below builds a client trusting the test CA. Tests can also pass a client key store when mTLS is needed:
 
 ~~~java
 static SSLContext createSslContext(
@@ -106,11 +106,11 @@ static HttpClient httpsClient(SSLContext sslContext) {
 }
 ~~~
 
-Các import cần thiết gồm `javax.net.ssl.*`, `java.security.*`, `java.security.KeyStore` và `java.net.http.*`. Trong test thực tế, đọc trust store và key store từ fixture được tạo riêng cho test, kiểm soát mật khẩu và đóng stream sau khi đọc.
+Required imports include `javax.net.ssl.*`, `java.security.*`, `java.security.KeyStore`, and `java.net.http.*`. In real tests, load trust stores and key stores from test-dedicated fixtures, manage passwords safely, and close streams after reading.
 
-Java HttpClient thực hiện hostname verification theo mặc định. Giữ nguyên hành vi đó; không cấu hình trust manager chấp nhận mọi chứng thư, không tắt endpoint identification và không dùng hostname verifier luôn trả về `true`. Một test cần kiểm tra hostname sai phải tạo chứng thư sai SAN và dùng URL có hostname tương ứng, rồi xác nhận handshake thất bại.
+Java `HttpClient` performs hostname verification by default. Keep that behavior intact; never configure a trust-all trust manager, never disable endpoint identification, and never use a hostname verifier that always returns `true`. A test checking wrong hostnames must generate a certificate with a mismatched SAN, use a URL with the corresponding hostname, and verify the handshake fails.
 
-### Ví dụ test chứng thư không được tin cậy
+### Example Test for an Untrusted Certificate
 
 ~~~java
 @Test
@@ -138,15 +138,15 @@ void rejectsServerCertificateSignedByUnknownCa() throws Exception {
 }
 ~~~
 
-`trustStoreContainingOnlyExpectedTestCa()` là fixture chứa đúng CA mà test cho phép. Server trong trường hợp này phải dùng chứng thư được ký bởi CA khác. Helper `hasCause` duyệt chuỗi cause vì JDK có thể bọc lỗi handshake bên trong `IOException`. Test hostname sai và chứng thư hết hạn cũng nên được kiểm tra tương tự bằng fixture tương ứng.
+`trustStoreContainingOnlyExpectedTestCa()` is a fixture containing only the CA permitted by the test. In this case, the server must present a certificate signed by a different CA. The `hasCause` helper walks the cause chain because the JDK may wrap handshake errors inside `IOException`. Wrong-hostname and expired-certificate tests should be written similarly with matching fixtures.
 
-Lỗi TLS xảy ra trước khi HTTP request được xử lý. Vì vậy, test negative TLS nên kiểm tra lỗi kết nối/handshake, không mong đợi HTTP `401` hay `403` từ ứng dụng.
+TLS errors occur before an HTTP request is processed. Therefore, negative TLS tests should assert connection/handshake errors rather than expecting HTTP `401` or `403` from the application.
 
-## 4. Kiểm thử phiên bản TLS và cấu hình cipher
+## 4. Testing TLS Versions and Cipher Configuration
 
-Chính sách triển khai nên ưu tiên TLS 1.3 và chỉ cho phép TLS 1.2 khi còn nhu cầu tương thích với cấu hình cipher an toàn. TLS 1.0 và TLS 1.1 đã lỗi thời và không nên được chấp nhận. Cần kiểm tra cấu hình thực tế của server và các client quan trọng thay vì chỉ nhìn file cấu hình.
+Deployment policies should prefer TLS 1.3 and allow TLS 1.2 only with secure cipher suites when compatibility is still required. TLS 1.0 and TLS 1.1 are deprecated and must not be accepted. Inspect the actual runtime configuration of the server and critical clients rather than relying solely on configuration files.
 
-Với Java HttpClient, có thể giới hạn protocol của client trong một test:
+With Java `HttpClient`, you can restrict the client's protocols in a test:
 
 ~~~java
 static HttpClient clientWithProtocols(
@@ -163,7 +163,7 @@ static HttpClient clientWithProtocols(
 }
 ~~~
 
-Sau request HTTPS thành công, kiểm tra protocol đã thương lượng:
+After a successful HTTPS request, inspect the negotiated protocol:
 
 ~~~java
 HttpResponse<Void> response = client.send(
@@ -181,60 +181,60 @@ assertTrue(
 );
 ~~~
 
-Test trên xác minh kết nối đã thương lượng một trong các phiên bản được cho phép. Để kiểm tra server từ chối protocol cũ, dùng client test được cấu hình chỉ hỗ trợ protocol đó và xác nhận handshake thất bại. Tuy nhiên, một số JDK vô hiệu hóa protocol cũ ở cấp runtime trước khi request được gửi; khi đó cần ghi nhận đây là giới hạn của client test và kiểm tra policy server bằng một TLS test client phù hợp trong môi trường tích hợp.
+The test above verifies that the connection negotiated one of the permitted versions. To test that the server rejects legacy protocols, use a test client configured to support only that legacy protocol and confirm the handshake fails. However, some JDKs disable legacy protocols at runtime before sending requests; in that case, note the test client limitation and verify the server policy using a suitable TLS test client in the integration environment.
 
-Không nên hard-code một danh sách cipher chung cho mọi JDK và mọi phiên bản TLS. Danh sách cipher hợp lệ phụ thuộc runtime, provider, TLS version và chính sách triển khai. Hãy xác minh cấu hình được triển khai, loại bỏ cipher yếu theo baseline bảo mật đang áp dụng và kiểm thử handshake với các cipher được phép.
+Avoid hardcoding a single cipher list across all JDKs and TLS versions. Valid cipher lists depend on the runtime, provider, TLS version, and deployment policy. Verify the deployed configuration, remove weak ciphers per the active security baseline, and test handshakes with permitted ciphers.
 
-## 5. Kiểm thử mutual TLS (mTLS)
+## 5. Testing Mutual TLS (mTLS)
 
-Trong mTLS, client gửi chứng thư của mình trong TLS handshake và server xác minh chain, thời hạn, EKU, chính sách thu hồi và danh tính theo cấu hình. mTLS thường được dùng cho service-to-service hoặc client authentication tại OAuth Token Endpoint.
+In mTLS, the client presents its certificate during the TLS handshake, and the server verifies the chain, expiration, EKU, revocation policy, and identity per configuration. mTLS is commonly used for service-to-service communication or client authentication at the OAuth Token Endpoint.
 
-Ba tình huống tối thiểu:
+Three minimum scenarios:
 
-1. Client có chứng thư được CA tin cậy ký và còn hiệu lực: handshake thành công.
-2. Client không gửi chứng thư trong khi server yêu cầu mTLS: handshake bị từ chối.
-3. Client gửi chứng thư không tin cậy, hết hạn hoặc sai EKU: handshake bị từ chối.
+1. Client presents a valid certificate signed by a trusted CA: handshake succeeds.
+2. Client sends no certificate when the server requires mTLS: handshake is rejected.
+3. Client sends an untrusted, expired, or wrong-EKU certificate: handshake is rejected.
 
-Với server test yêu cầu client certificate, cấu hình tương đương `need client authentication` phải được bật trong listener TLS. Tùy server framework, tên cấu hình có thể là `needClientAuth` hoặc `client-auth=need`. Hãy xác nhận đúng listener/port được bảo vệ, vì một server có thể vô tình chỉ bật mTLS trên một connector mà endpoint nhạy cảm lại chạy trên connector khác.
+For test servers requiring client certificates, the equivalent of `need client authentication` must be enabled on the TLS listener. Depending on the server framework, the setting may be named `needClientAuth` or `client-auth=need`. Verify the exact listener/port being protected, because a server can accidentally enable mTLS on one connector while serving sensitive endpoints on another.
 
-Test mTLS cần bao gồm cả request hợp lệ và các trường hợp không có client cert:
+mTLS tests must cover both valid requests and missing-client-cert cases:
 
-| Client certificate | TLS handshake | Kết quả ở tầng ứng dụng |
+| Client Certificate | TLS Handshake | Application-Layer Outcome |
 | --- | --- | --- |
-| Chứng thư tin cậy, còn hạn | Thành công | Tiếp tục xác minh token và authorization |
-| Không gửi chứng thư, server yêu cầu mTLS | Thất bại | Không có HTTP response từ ứng dụng |
-| Chứng thư do CA lạ ký | Thất bại | Không có HTTP response từ ứng dụng |
-| Chứng thư hết hạn | Thất bại | Không có HTTP response từ ứng dụng |
-| Chứng thư hợp lệ nhưng client không có quyền nghiệp vụ | Thành công | Bị từ chối theo chính sách authorization |
+| Trusted, valid certificate | Succeeds | Proceeds to token verification and authorization |
+| No certificate sent, server requires mTLS | Fails | No HTTP response from application |
+| Certificate signed by unknown CA | Fails | No HTTP response from application |
+| Expired certificate | Fails | No HTTP response from application |
+| Valid certificate, but client lacks business permissions | Succeeds | Rejected per authorization policy |
 
-**mTLS xác thực client ở tầng kết nối, không tự cấp mọi quyền nghiệp vụ.** Một service có chứng thư hợp lệ vẫn cần được phân quyền để gọi API, tenant và hành động tương ứng.
+**mTLS authenticates the client at the connection layer; it does not automatically grant all business permissions.** A service with a valid certificate must still be authorized to call the corresponding API, tenant, and action.
 
-## 6. Kiểm thử OAuth 2.0 với certificate-bound access token
+## 6. Testing OAuth 2.0 with Certificate-Bound Access Tokens
 
-RFC 8705 mô tả OAuth 2.0 Mutual-TLS Client Authentication và certificate-bound access token. Với access token được ràng buộc chứng thư, Authorization Server đưa thumbprint của client certificate vào claim `cnf.x5t#S256`. Resource Server phải xác minh chứng thư client thực sự dùng trên kết nối TLS tương ứng khớp thumbprint đó.
+RFC 8705 describes OAuth 2.0 Mutual-TLS Client Authentication and certificate-bound access tokens. For certificate-bound access tokens, the Authorization Server puts the client certificate's thumbprint in the `cnf.x5t#S256` claim. The Resource Server must verify that the client certificate actually used on the corresponding TLS connection matches that thumbprint.
 
-Đây là khác biệt quan trọng:
+This is a critical distinction:
 
-- **Chỉ dùng mTLS:** kết nối được xác thực bằng client certificate; access token vẫn có thể là bearer token thông thường nếu không được ràng buộc.
-- **Certificate-bound access token:** token còn gắn với chứng thư cụ thể. Kẻ lấy được token nhưng không có private key tương ứng không thể sử dụng token thành công qua kết nối khác.
+- **mTLS alone:** the connection is authenticated with a client certificate; the access token can still act as a regular bearer token if unbound.
+- **Certificate-bound access token:** the token is also bound to a specific certificate. An attacker who steals the token without possessing the corresponding private key cannot use it successfully over another connection.
 
 Test matrix:
 
-| Access token | Chứng thư client của kết nối | Kết quả mong đợi |
+| Access Token | Connection Client Certificate | Expected Result |
 | --- | --- | --- |
-| Token ràng buộc cert A | Cert A hợp lệ | Có thể tiếp tục kiểm tra scope/authorization |
-| Token ràng buộc cert A | Cert B hợp lệ nhưng khác thumbprint | Từ chối token |
-| Token ràng buộc cert A | Không có client certificate | Handshake bị từ chối nếu listener yêu cầu mTLS; nếu không, token binding vẫn phải thất bại |
-| Token không có ràng buộc cert | Cert A hợp lệ | Áp dụng chính sách bearer token thông thường |
-| Token ràng buộc cert A | Cert A hết hạn/không tin cậy | TLS handshake thất bại |
+| Token bound to cert A | Valid cert A | Proceeds to scope/authorization checks |
+| Token bound to cert A | Valid cert B with different thumbprint | Token rejected |
+| Token bound to cert A | No client certificate | Handshake rejected if listener requires mTLS; otherwise token binding must still fail |
+| Unbound token | Valid cert A | Standard bearer token policy applies |
+| Token bound to cert A | Expired/untrusted cert A | TLS handshake fails |
 
-Không chỉ so sánh subject hoặc serial number của certificate; cần tính thumbprint theo thuật toán và encoding mà RFC 8705 quy định. Kiểm tra phải gắn với chứng thư đã được xác minh trong chính kết nối TLS xử lý request.
+Do not compare only the certificate subject or serial number; compute the thumbprint using the algorithm and encoding specified in RFC 8705. The check must bind to the verified certificate from the exact TLS connection handling the request.
 
-Nếu TLS kết thúc tại reverse proxy hoặc load balancer, Resource Server có thể không trực tiếp nhìn thấy TLS client certificate. Khi đó phải thiết kế cơ chế truyền danh tính certificate từ proxy đến ứng dụng một cách tin cậy: proxy xóa mọi header client tự gửi có thể giả mạo thông tin certificate, chỉ proxy được phép mới thêm metadata đã xác minh, và đường proxy → ứng dụng cũng phải được bảo vệ. Integration test phải gửi header giả từ client để chứng minh ứng dụng không tin dữ liệu đó.
+If TLS terminates at a reverse proxy or load balancer, the Resource Server may not see the TLS client certificate directly. In that case, design a trusted mechanism to forward certificate identity from proxy to application: the proxy must strip any client-supplied headers that could spoof certificate info, only the authorized proxy may attach verified metadata, and the proxy → application hop must also be protected. Integration tests must send forged client headers to prove the application does not trust them.
 
-## 7. Tích hợp TLS với Token Endpoint và Resource Server
+## 7. Integrating TLS with the Token Endpoint and Resource Server
 
-Một bài test end-to-end nên xác minh client có thể lấy token qua HTTPS và dùng access token trên HTTPS API:
+An end-to-end test should verify the client can fetch a token over HTTPS and use the access token against an HTTPS API:
 
 ~~~mermaid
 sequenceDiagram
@@ -244,114 +244,114 @@ sequenceDiagram
     Client->>AS: HTTPS /oauth/token
     AS-->>Client: access_token + expires_in
     Client->>API: HTTPS + Authorization: Bearer
-    API->>API: TLS đã bảo vệ kênh; xác minh token và quyền
-    API-->>Client: 200 hoặc lỗi authorization
+    API->>API: TLS protects channel; verify token and permissions
+    API-->>Client: 200 or authorization error
 ~~~
 
-Các trường hợp cần kiểm thử:
+Scenarios to test:
 
-- Token Endpoint chỉ phục vụ qua HTTPS trên môi trường production-like; request plaintext không được xử lý như một luồng cấp token bình thường.
-- Client xác minh CA và hostname của Authorization Server trước khi gửi client secret, authorization code hoặc refresh token.
-- Resource Server chỉ nhận access token trên kết nối TLS theo chính sách triển khai.
-- Resource Server gọi introspection/JWKS/metadata qua endpoint tin cậy và kiểm tra TLS của peer.
-- Redirect, proxy hoặc gateway không làm lộ Authorization header, token body, client secret hay authorization code sang origin khác.
-- Khi chứng thư server hết hạn hoặc CA bị loại khỏi trust store, request thất bại ở tầng TLS và không có token được phát hành/trả về.
+- The Token Endpoint serves only over HTTPS in production-like environments; plaintext requests are not handled as normal token issuance flows.
+- The client verifies the Authorization Server's CA and hostname before sending client secrets, authorization codes, or refresh tokens.
+- The Resource Server accepts access tokens only over TLS connections per deployment policy.
+- The Resource Server calls introspection/JWKS/metadata over trusted endpoints and verifies peer TLS.
+- Redirects, proxies, or gateways do not leak Authorization headers, token bodies, client secrets, or authorization codes to other origins.
+- When a server certificate expires or a CA is removed from the trust store, requests fail at the TLS layer and no tokens are issued or returned.
 
-Không dựa vào redirect từ HTTP sang HTTPS để bảo vệ thông tin xác thực. Client có thể đã gửi dữ liệu nhạy cảm qua HTTP trước khi nhận redirect; một số client còn xử lý redirect theo cách làm mất hoặc chuyển header. Hãy cấu hình endpoint nhạy cảm chỉ nhận HTTPS và kiểm tra hành vi plaintext rõ ràng.
+Do not rely on HTTP-to-HTTPS redirects to protect credentials. A client may already have sent sensitive data over HTTP before receiving the redirect; some clients also handle redirects by dropping or forwarding headers unexpectedly. Configure sensitive endpoints to accept HTTPS only and explicitly test plaintext behavior.
 
-## 8. Phân biệt lỗi TLS, lỗi token và lỗi quyền
+## 8. Distinguishing TLS Errors, Token Errors, and Permission Errors
 
-Ba lớp lỗi có biểu hiện khác nhau:
+Three error layers behave differently:
 
-| Lớp | Ví dụ | Kết quả thường thấy |
+| Layer | Examples | Typical Observed Result |
 | --- | --- | --- |
-| TLS transport | CA không tin cậy, SAN sai, cert hết hạn, mTLS thiếu client cert | Handshake/connect thất bại; không có HTTP status |
-| Token authentication | Kết nối TLS hợp lệ nhưng access token sai chữ ký, issuer, audience, hết hạn hoặc bị thu hồi | HTTP `401 Unauthorized` với Bearer challenge phù hợp |
-| Authorization | Token hợp lệ nhưng thiếu scope, role hoặc quyền trên tài nguyên | HTTP `403 Forbidden`; có thể kèm `insufficient_scope` |
+| TLS transport | Untrusted CA, wrong SAN, expired cert, missing mTLS client cert | Handshake/connect failure; no HTTP status |
+| Token authentication | Valid TLS connection, but access token has bad signature, wrong issuer, wrong audience, expired, or revoked | HTTP `401 Unauthorized` with appropriate Bearer challenge |
+| Authorization | Valid token, but missing scope, role, or resource permission | HTTP `403 Forbidden`; possibly with `insufficient_scope` |
 
-Một integration test tốt phải chứng minh các lớp này độc lập. Ví dụ:
+A good integration test proves these layers are independent. For example:
 
-1. Dùng CA không tin cậy để chứng minh TLS client từ chối trước khi request đến API.
-2. Dùng TLS hợp lệ nhưng bearer token giả để chứng minh API trả `401`.
-3. Dùng TLS hợp lệ và access token đúng nhưng thiếu scope để chứng minh API trả `403`.
-4. Dùng TLS hợp lệ và token đúng scope để chứng minh endpoint thành công.
+1. Use an untrusted CA to prove the TLS client rejects before any request reaches the API.
+2. Use valid TLS with a fake bearer token to prove the API returns `401`.
+3. Use valid TLS and a valid access token lacking scope to prove the API returns `403`.
+4. Use valid TLS and a token with sufficient scope to prove the endpoint succeeds.
 
-Không biến mọi lỗi thành `401`. Nếu handshake thất bại thì ứng dụng chưa nhận HTTP request; nếu TLS thành công nhưng token không hợp lệ thì đó mới là lỗi xác thực token.
+Do not collapse every error into `401`. If the handshake fails, the application never received an HTTP request; if TLS succeeds yet the token is invalid, that is a token authentication failure.
 
-## 9. Kiểm thử certificate rotation và thu hồi
+## 9. Testing Certificate Rotation and Revocation
 
-Chứng thư có vòng đời: phát hành, triển khai, gia hạn, xoay vòng, thu hồi và loại bỏ trust anchor. Test tích hợp nên kiểm tra quá trình chuyển đổi thay vì chỉ kiểm tra một chứng thư cố định:
+Certificates have a lifecycle: issuance, deployment, renewal, rotation, revocation, and trust anchor removal. Integration tests should test transitions rather than checking only a static certificate:
 
-- **Gia hạn bình thường:** chứng thư mới cùng CA được tin cậy có thể được sử dụng trước khi chứng thư cũ hết hạn.
-- **Chuyển CA:** trust store chứa CA cũ và CA mới trong thời gian overlap; server chuyển sang certificate mới; client vẫn kết nối được. Sau khi mọi peer đã chuyển đổi, CA cũ mới được loại bỏ.
-- **Chứng thư bị thu hồi:** kiểm tra hành vi theo chính sách CRL/OCSP hoặc cơ chế revocation của platform. Không giả định mọi TLS stack đều tự kiểm tra thu hồi nếu chưa bật và xác minh cấu hình đó.
-- **Reload trust store:** thay đổi CA được cập nhật vào process đang chạy theo cơ chế triển khai thực tế; không giả định file trust store đổi là connection pool đã dùng trust store mới.
-- **Connection pooling:** kiểm tra kết nối TLS cũ được đóng/refresh đúng thời điểm để chứng thư mới và chính sách mới có hiệu lực.
+- **Normal renewal:** a new certificate from the same trusted CA can be deployed before the old certificate expires.
+- **CA migration:** the trust store holds both the old CA and new CA during overlap; the server switches to the new certificate; clients still connect. Only after all peers migrate is the old CA removed.
+- **Revoked certificate:** test behavior per CRL/OCSP policy or platform revocation mechanism. Do not assume every TLS stack automatically checks revocation unless that configuration is enabled and verified.
+- **Trust store reload:** CA updates take effect in running processes per the actual deployment mechanism; do not assume modifying a trust store file updates existing connection pools automatically.
+- **Connection pooling:** verify old TLS connections are closed/refreshed in time so new certificates and policies take effect.
 
-Với access token certificate-bound, rotation certificate có thể làm token cũ không còn khớp thumbprint. Client cần xin token mới gắn với certificate mới theo chính sách Authorization Server; test không nên mong token cũ tự động chuyển sang certificate mới.
+With certificate-bound access tokens, certificate rotation can cause old tokens to no longer match the thumbprint. Clients must request new tokens bound to the new certificate per Authorization Server policy; tests should not expect old tokens to transfer automatically to the new certificate.
 
-## 10. Thiết kế test suite và quản lý fixture
+## 10. Test Suite Design and Fixture Management
 
-Nên chia suite theo mục tiêu để dễ tìm nguyên nhân khi thất bại:
+Split suites by goal to isolate failure causes quickly:
 
-| Nhóm | Phạm vi | Ví dụ |
+| Group | Scope | Examples |
 | --- | --- | --- |
-| Server TLS tests | CA, chain, SAN, expiry, protocol, cipher | Trust CA đúng, sai hostname, cert hết hạn |
-| mTLS tests | Client certificate và yêu cầu xác thực hai chiều | Cert đúng, thiếu cert, CA lạ, cert hết hạn |
-| OAuth transport tests | HTTPS Token Endpoint, Resource Server, introspection | Không gửi secret/token qua HTTP |
-| Token binding tests | RFC 8705 certificate-bound token | Cert đúng thumbprint và cert khác thumbprint |
-| Authorization tests | Scope/role sau TLS và token validation | 401 token invalid, 403 thiếu quyền |
-| Rotation tests | Thay cert, CA và trust store | Overlap CA, chuyển certificate, thu hồi |
+| Server TLS tests | CA, chain, SAN, expiry, protocol, cipher | Trusted CA succeeds, wrong hostname, expired cert |
+| mTLS tests | Client certificates and mutual authentication requirement | Valid cert, missing cert, unknown CA, expired cert |
+| OAuth transport tests | HTTPS Token Endpoint, Resource Server, introspection | No secrets/tokens sent over HTTP |
+| Token binding tests | RFC 8705 certificate-bound tokens | Matching thumbprint cert and mismatched thumbprint cert |
+| Authorization tests | Scope/role after TLS and token validation | 401 invalid token, 403 insufficient permissions |
+| Rotation tests | Replacing certs, CAs, and trust stores | CA overlap, cert switch, revocation |
 
-Fixture nên có tên theo mục đích, chẳng hạn `server-valid-localhost.p12`, `server-wrong-san.p12`, `client-valid.p12` và `client-untrusted.p12`. Không đặt password trong repository nếu fixture có thể tạo động; nếu buộc phải dùng fixture đã sinh sẵn, chỉ dùng mật khẩu test không có giá trị ngoài môi trường kiểm thử.
+Name fixtures by purpose, such as `server-valid-localhost.p12`, `server-wrong-san.p12`, `client-valid.p12`, and `client-untrusted.p12`. Do not store passwords in the repository if fixtures can be generated dynamically; if pre-generated fixtures are unavoidable, use test-only passwords with zero value outside the test environment.
 
-Một số nguyên tắc:
+Principles:
 
-- Không dùng trust-all TrustManager hoặc tắt hostname verification để “cho test chạy”.
-- Không dùng chứng thư production hay chia sẻ private key giữa môi trường.
-- Không log PEM private key, password, access token hoặc refresh token.
-- Kiểm tra đồng hồ test khi tạo certificate và token để tránh lỗi do thời gian.
-- Dùng cổng ngẫu nhiên hoặc port được cấp cho test để tránh va chạm.
-- Chỉ gọi endpoint local/test; không để test vô tình kết nối issuer hoặc API production.
-- Nếu kiểm thử CRL/OCSP, dựng responder test hoặc mock ở tầng được hỗ trợ; ghi rõ test đó xác minh policy nào.
+- Never use a trust-all TrustManager or disable hostname verification "just to make tests pass."
+- Never use production certificates or share private keys across environments.
+- Never log PEM private keys, passwords, access tokens, or refresh tokens.
+- Check test clocks when creating certificates and tokens to avoid time-related failures.
+- Use random or test-allocated ports to avoid collisions.
+- Call only local/test endpoints; never let tests accidentally connect to production issuers or APIs.
+- If testing CRL/OCSP, run a test responder or supported-layer mock; document which policy the test verifies.
 
-## 11. Checklist kiểm thử TLS cho token security
+## 11. TLS Testing Checklist for Token Security
 
-- [ ] Client xác minh certificate chain và hostname của Authorization Server.
-- [ ] Client xác minh certificate chain và hostname của Resource Server.
-- [ ] Chứng thư không tin cậy, sai SAN và hết hạn đều làm handshake thất bại.
-- [ ] Server gửi đủ intermediate certificate theo cấu hình.
-- [ ] Phiên bản TLS được thương lượng nằm trong policy cho phép.
-- [ ] Protocol/cipher yếu bị từ chối theo baseline đang triển khai.
-- [ ] mTLS yêu cầu client certificate tại đúng listener và endpoint.
-- [ ] Chứng thư client sai CA, hết hạn hoặc sai EKU bị từ chối.
-- [ ] Service có certificate hợp lệ vẫn phải qua authorization.
-- [ ] Certificate-bound access token chỉ dùng được với certificate có thumbprint khớp.
-- [ ] Header certificate do client tự gửi không thể giả mạo metadata từ reverse proxy.
-- [ ] Token Endpoint, introspection và API không làm lộ credential qua HTTP hoặc redirect.
-- [ ] TLS failure được phân biệt với HTTP 401 và 403.
-- [ ] Rotation, CA overlap, revocation và reload trust store được kiểm thử theo cơ chế thực tế.
-- [ ] Test fixture chỉ chứa dữ liệu và private key dành riêng cho môi trường test.
+- [ ] Clients verify certificate chains and hostnames of the Authorization Server.
+- [ ] Clients verify certificate chains and hostnames of the Resource Server.
+- [ ] Untrusted certificates, wrong SANs, and expired certificates cause handshakes to fail.
+- [ ] Servers send all required intermediate certificates per configuration.
+- [ ] Negotiated TLS versions stay within permitted policy.
+- [ ] Weak protocols/ciphers are rejected per the active baseline.
+- [ ] mTLS requires client certificates on the right listener and endpoints.
+- [ ] Client certificates with wrong CA, expiration, or wrong EKU are rejected.
+- [ ] Services with valid certificates must still pass authorization.
+- [ ] Certificate-bound access tokens work only with certificates having matching thumbprints.
+- [ ] Client-supplied certificate headers cannot spoof metadata from a reverse proxy.
+- [ ] Token Endpoint, introspection, and APIs do not leak credentials over HTTP or redirects.
+- [ ] TLS failures are distinguished from HTTP 401 and 403.
+- [ ] Rotation, CA overlap, revocation, and trust store reload are tested using realistic mechanisms.
+- [ ] Test fixtures contain only test-environment-dedicated data and private keys.
 
-## 12. Tình huống tổng hợp
+## 12. Comprehensive Scenario
 
-Một hệ thống có `auth.example.test` phát hành access token và `orders.example.test` phục vụ API. API yêu cầu mTLS. Client lấy access token qua HTTPS, sau đó gọi `GET /api/orders` với client certificate A. Token chứa `cnf.x5t#S256` khớp thumbprint certificate A.
+A system has `auth.example.test` issuing access tokens and `orders.example.test` serving APIs. The API requires mTLS. A client fetches an access token over HTTPS, then calls `GET /api/orders` using client certificate A. The token contains `cnf.x5t#S256` matching certificate A's thumbprint.
 
-Hãy kiểm thử lần lượt:
+Test sequentially:
 
-1. CA và SAN của Authorization Server hợp lệ: client lấy được token.
-2. Thay chứng thư Authorization Server bằng certificate do CA lạ ký: client không gửi token request và handshake thất bại.
-3. Dùng certificate A đã tin cậy để gọi API: TLS thành công, token binding khớp, API tiếp tục kiểm tra scope.
-4. Giữ nguyên access token nhưng dùng certificate B: TLS có thể thành công vì B cũng được tin cậy, nhưng Resource Server từ chối token do thumbprint không khớp.
-5. Gọi API bằng certificate A nhưng thiếu scope: TLS và token binding thành công, API trả `403`.
-6. Bỏ client certificate: listener yêu cầu mTLS từ chối ngay ở TLS handshake.
+1. Authorization Server CA and SAN are valid: client obtains the token.
+2. Replace Authorization Server certificate with one signed by an unknown CA: client does not send the token request and the handshake fails.
+3. Call the API with trusted certificate A: TLS succeeds, token binding matches, and API proceeds to check scope.
+4. Keep the same access token but use certificate B: TLS may succeed because B is also trusted, yet the Resource Server rejects the token due to thumbprint mismatch.
+5. Call the API with certificate A but missing scope: TLS and token binding succeed; API returns `403`.
+6. Omit the client certificate: the mTLS-enforcing listener rejects right at the TLS handshake.
 
-**Kết luận cần chứng minh bằng test:** TLS xác minh peer và bảo vệ kênh; mTLS xác minh thêm client; certificate-bound token ràng buộc bearer credential với khóa của certificate; Resource Server vẫn phải xác minh token và quyền. Mỗi lớp có điều kiện thành công và thất bại riêng.
+**Conclusion to prove through tests:** TLS authenticates peers and protects the channel; mTLS additionally authenticates the client; certificate-bound tokens tie bearer credentials to the certificate's key; the Resource Server must still validate tokens and permissions. Each layer has distinct success and failure conditions.
 
-## 13. Tài liệu chuẩn tham khảo
+## 13. Reference Standards
 
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): giao thức TLS 1.3 và quy trình handshake.
-- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325.html): khuyến nghị cấu hình TLS/DTLS an toàn.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705.html): mTLS cho OAuth client authentication và access token ràng buộc chứng thư.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): cách sử dụng Bearer access token và yêu cầu bảo vệ token khi truyền.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): xác minh trạng thái token qua introspection endpoint.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS 1.3 protocol and handshake process.
+- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325.html): secure TLS/DTLS configuration recommendations.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705.html): mTLS for OAuth client authentication and certificate-bound access tokens.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): Bearer access token usage and transport protection requirements.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): checking token status via the introspection endpoint.

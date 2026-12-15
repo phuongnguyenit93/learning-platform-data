@@ -1,526 +1,526 @@
 # Security architecture requirement
 
-## 1. Yêu cầu kiến trúc bảo mật là gì?
+## 1. What is a security architecture requirement?
 
-**Security architecture requirement — yêu cầu kiến trúc bảo mật** là yêu cầu xác định những thuộc tính, ràng buộc và trách nhiệm bảo vệ mà cấu trúc hệ thống phải đáp ứng. Nó ảnh hưởng đến cách phân chia thành phần, bố trí điểm kiểm soát, cấp quyền, quản lý dữ liệu và vận hành hệ thống.
+A **security architecture requirement** is a requirement that defines the protection properties, constraints, and responsibilities that the system structure must satisfy. It affects how components are partitioned, how control points are placed, how permissions are granted, how data is managed, and how the system is operated.
 
-Ví dụ:
+For example:
 
-> Mọi đường đọc tài liệu phải kiểm tra quyền trên tenant và đối tượng trước khi trả nội dung; trình duyệt không được có đường truy cập kho bỏ qua quyết định này.
+> Every document read path must check tenant and object permissions before returning content; the browser must not have a storage access path that bypasses this decision.
 
-Yêu cầu trên ảnh hưởng đồng thời API, dịch vụ nghiệp vụ, kho tệp, danh tính dịch vụ và cấu hình truy cập. Một kiểm tra ở giao diện không đủ đáp ứng.
+The requirement above simultaneously affects the API, business services, file storage, service identities, and access configuration. A check in the user interface is not enough to satisfy it.
 
-Trong thiết kế bảo mật, chuỗi công việc cần có là:
+In security design, the required chain of work is:
 
-**Mục tiêu và tài sản → kịch bản đe dọa → yêu cầu kiến trúc → quyết định thiết kế → phân bổ kiểm soát → bằng chứng kiểm chứng.**
+**Objectives and assets → threat scenarios → architecture requirements → design decisions → control allocation → verification evidence.**
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Nhận diện những yêu cầu bảo mật có ảnh hưởng đến kiến trúc.
-- Phân biệt yêu cầu với cơ chế, quyết định thiết kế và cấu hình triển khai.
-- Viết yêu cầu có phạm vi, điều kiện lỗi và tiêu chí đo rõ ràng.
-- Phân bổ trách nhiệm giữa các thành phần mà vẫn giữ thuộc tính bảo vệ đầu cuối.
-- Liên kết yêu cầu với rủi ro, kiến trúc, kiểm thử và vận hành.
+- Identify security requirements that have architectural significance.
+- Distinguish requirements from mechanisms, design decisions, and deployment configurations.
+- Write requirements with clear scope, failure conditions, and measurable criteria.
+- Allocate responsibilities across components while preserving end-to-end protection properties.
+- Link requirements to risks, architecture, testing, and operations.
 
-Các mã, tình huống và mốc thời gian trong bài là giả định để minh họa. Chúng cần được đánh giá theo nghiệp vụ trước khi áp dụng.
+The identifiers, scenarios, and timeframes in this lesson are hypothetical for illustration. They must be evaluated against business needs before being applied.
 
-## 2. Phân biệt mục tiêu, yêu cầu, quyết định và cấu hình
+## 2. Distinguishing objectives, requirements, decisions, and configurations
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Element | Question | Example |
 |---|---|---|
-| Mục tiêu bảo mật | Cần bảo vệ điều gì? | Không để doanh nghiệp này đọc tài liệu doanh nghiệp khác |
-| Kịch bản đe dọa | Điều gì có thể phá vỡ mục tiêu? | Người dùng đổi mã tài liệu hoặc dùng một đường tải trực tiếp |
-| Yêu cầu bảo mật | Hệ thống phải làm gì và khi nào được coi là đạt? | Kiểm tra danh tính, tenant và quyền đối tượng trước mọi lần đọc |
-| Yêu cầu có ý nghĩa kiến trúc | Cấu trúc và sự phối hợp phải bảo đảm thuộc tính nào? | Mọi đường truy cập, kể cả tác vụ nền và phục hồi, phải giữ cùng phạm vi quyền |
-| Quyết định kiến trúc | Chọn cách tổ chức nào để đáp ứng? | Chính sách có nguồn có thẩm quyền, được thực thi tại API và worker |
-| Cơ chế | Thực hiện quyết định bằng phương pháp nào? | Kiểm tra quyền theo vai trò, thuộc tính và phạm vi đối tượng |
-| Cấu hình hoặc mã | Biểu diễn cụ thể trong triển khai ra sao? | Quyền danh tính dịch vụ, quy tắc kho và các điểm kiểm tra trong mã |
-| Bằng chứng | Vì sao tin yêu cầu được đáp ứng? | Kiểm thử hành vi, đối chiếu cấu hình và xem xét đường thay thế |
+| Security objective | What needs to be protected? | Prevent one enterprise from reading another enterprise's documents |
+| Threat scenario | What could break the objective? | A user changes a document ID or uses a direct download path |
+| Security requirement | What must the system do and when is it considered met? | Check identity, tenant, and object permissions before every read |
+| Architecturally significant requirement | What properties must structure and coordination guarantee? | Every access path, including background jobs and recovery, must preserve the same permission scope |
+| Architectural decision | Which structural approach is chosen to satisfy it? | Policy from an authoritative source, enforced at the API and worker |
+| Mechanism | By what method is the decision implemented? | Role-based, attribute-based, and object-scoped permission checks |
+| Configuration or code | How is it concretely represented in implementation? | Service identity permissions, storage rules, and check points in code |
+| Evidence | Why is there confidence the requirement is met? | Behavioral testing, configuration verification, and alternative-path review |
 
-Không phải mọi yêu cầu kiến trúc đều là một câu “phi chức năng”. Quy tắc chức năng như “chỉ người được phân công mới được phê duyệt” có thể tác động đến danh tính, trạng thái, lưu trữ và giao dịch giữa nhiều thành phần.
+Not every architecture requirement is a "non-functional" statement. A functional rule such as "only assigned personnel may approve" can affect identity, state, storage, and transactions across multiple components.
 
-Ngược lại, tên một sản phẩm hoặc một cơ chế không tự là yêu cầu đầy đủ. “Dùng gateway”, “bật mã hóa” hoặc “có log” vẫn cần giải thích phạm vi, hành vi, nguồn thẩm quyền và cách kiểm chứng.
+Conversely, naming a product or mechanism is not by itself a complete requirement. "Use a gateway", "enable encryption", or "have logs" still requires explaining scope, behavior, authoritative sources, and how to verify.
 
-### 2.1. Khi nào một yêu cầu có ý nghĩa kiến trúc?
+### 2.1. When is a requirement architecturally significant?
 
-Một yêu cầu thường cần được xử lý ở cấp kiến trúc nếu:
+A requirement usually needs to be handled at the architecture level if it:
 
-- Ảnh hưởng nhiều thành phần hoặc nhiều nhóm.
-- Đi qua ranh giới tin cậy, tenant hoặc tổ chức.
-- Thay đổi cách phân chia quyền và dữ liệu.
-- Cần phối hợp trạng thái, thời gian hoặc lỗi phụ thuộc.
-- Tạo ràng buộc lớn về vận hành, phục hồi hoặc triển khai.
-- Nếu phát hiện muộn sẽ cần thay đổi cấu trúc đáng kể.
-- Có hậu quả lớn hoặc cần mức bằng chứng cao.
+- Affects multiple components or multiple teams.
+- Crosses trust, tenant, or organizational boundaries.
+- Changes how permissions and data are partitioned.
+- Requires coordinating state, timing, or dependency failures.
+- Creates major operational, recovery, or deployment constraints.
+- Would require significant structural changes if discovered late.
+- Carries high impact or requires a high level of evidence.
 
-Ví dụ, thu hồi quyền trong 5 phút có thể tác động đến bộ nhớ đệm, token, tác vụ đang chờ, API tải và quá trình phát hành chính sách. Không thể giao riêng cho màn hình quản trị quyền rồi coi như đã hoàn thành.
+For example, revoking permissions within 5 minutes can affect caches, tokens, queued jobs, download APIs, and policy publishing. It cannot be handed off solely to a permission-management screen and considered done.
 
-### 2.2. Tránh mô tả quá mơ hồ hoặc chốt công nghệ quá sớm
+### 2.2. Avoiding overly vague descriptions or locking in technology too early
 
-Một yêu cầu tốt cần đủ rõ để kiểm chứng, đồng thời cho phép cân nhắc phương án phù hợp.
+A good requirement needs to be clear enough to verify while allowing evaluation of suitable options.
 
-| Cách viết chưa đủ | Cách làm rõ |
+| Insufficient phrasing | Clarification |
 |---|---|
-| Hệ thống phải an toàn | Nêu tài sản, hành vi trái phép và thuộc tính phải giữ |
-| Phải dùng firewall | Nêu đường kết nối được phép, danh tính và thao tác phải bị chặn |
-| Phải dùng mã hóa | Nêu dữ liệu, đường truyền, bản lưu, quyền dùng khóa và hồ sơ cơ chế áp dụng |
-| Phải dùng một dịch vụ phân quyền | Nêu tính nhất quán, nguồn chính sách, điểm thực thi và xử lý khi không có quyết định |
-| Phải có dự phòng | Nêu kịch bản lỗi, mục tiêu phục hồi và tiêu chí nghiệp vụ hoạt động trở lại |
+| The system must be secure | State the assets, unauthorized actions, and properties that must hold |
+| Must use a firewall | State the allowed connection paths, identities, and operations that must be blocked |
+| Must use encryption | State the data, transit, storage, key usage permissions, and applicable mechanism profile |
+| Must use an authorization service | State consistency, policy source, enforcement points, and handling when no decision is available |
+| Must have redundancy | State failure scenarios, recovery objectives, and criteria for resuming business operations |
 
-Một công nghệ có thể là ràng buộc hợp lệ nếu tổ chức đã có căn cứ bắt buộc. Khi đó cần ghi nguồn ràng buộc, lý do và ảnh hưởng, thay vì trình bày nó như mục tiêu bảo mật tự thân.
+A technology can be a valid constraint if the organization already has a mandatory basis for it. In that case, document the constraint's source, rationale, and impact instead of presenting it as a security objective in itself.
 
-## 3. Đầu vào để hình thành yêu cầu kiến trúc
+## 3. Inputs for forming architecture requirements
 
-### 3.1. Tài sản và phân loại dữ liệu
+### 3.1. Assets and data classification
 
-Cần biết dữ liệu nào được bảo vệ, ai sở hữu và nó đi đâu:
+It is necessary to know what data is protected, who owns it, and where it goes:
 
-- Dữ liệu chính, metadata và dữ liệu suy ra.
-- Log, tệp xuất, bản sao và môi trường thử nghiệm.
-- Danh tính, thông tin xác thực và khóa.
-- Cấu hình, chính sách quyền và thông tin phục hồi.
+- Primary data, metadata, and derived data.
+- Logs, exports, replicas, and test environments.
+- Identities, credentials, and keys.
+- Configurations, permission policies, and recovery information.
 
-Mức nhạy cảm khi tiết lộ không thay cho đánh giá toàn vẹn và sẵn sàng. Tài liệu công khai có thể vẫn cần kiểm soát chặt người sửa và khả năng phục hồi phiên bản đúng.
+Disclosure sensitivity does not replace integrity and availability assessment. Public documents may still need strict control over who can modify them and the ability to restore the correct version.
 
-### 3.2. Luồng dữ liệu, danh tính và ranh giới tin cậy
+### 3.2. Data flows, identities, and trust boundaries
 
-Một mô hình kiến trúc cần trả lời:
+An architectural model must answer:
 
-- Ai gửi yêu cầu và nguồn nào xác nhận danh tính?
-- Thành phần nào dùng quyền của người dùng, thành phần nào dùng quyền dịch vụ?
-- Dữ liệu thuộc tenant và đối tượng nào?
-- Ở đâu dữ liệu được diễn giải, sao chép hoặc đưa sang quyền rộng hơn?
-- Thành phần nào có thể thay đổi chính sách hoặc đọc trực tiếp?
-- Có đường đi vòng qua kho, công cụ hỗ trợ hoặc phục hồi không?
+- Who sends the request and which source verifies identity?
+- Which components use user permissions and which use service permissions?
+- Which tenant and object does the data belong to?
+- Where is data interpreted, copied, or passed into broader permissions?
+- Which components can change policies or read directly?
+- Are there bypass paths through storage, support tools, or recovery?
 
-Cùng một mạng nội bộ không tự tạo cùng mức tin cậy. Một tệp trong kho nội bộ vẫn có thể là đầu vào chưa tin cậy nếu bắt nguồn từ người dùng.
+Being on the same internal network does not automatically create the same trust level. A file in internal storage can still be untrusted input if it originated from a user.
 
-### 3.3. Đe dọa và đường dẫn đến hậu quả
+### 3.3. Threats and paths to consequences
 
-Yêu cầu cần nối với kịch bản có ý nghĩa:
+Requirements need to connect to meaningful scenarios:
 
-> Người dùng tenant A thay mã đối tượng; nếu API chỉ kiểm tra đăng nhập, dữ liệu tenant B có thể được trả về.
+> A user in tenant A changes an object ID; if the API only checks login, tenant B's data may be returned.
 
-Từ kịch bản đó, yêu cầu không chỉ là “cần xác thực”. Cần phân quyền trên hành động, tenant, đối tượng và đầu ra, tại các đường thực sự có thể cung cấp dữ liệu.
+From that scenario, the requirement is not merely "authentication is needed". Authorization is needed over action, tenant, object, and output, at all paths that can actually serve data.
 
-Tương tự, nếu worker có thể phân tích tệp do người dùng gửi, kiến trúc cần xét quyền tài nguyên, giới hạn xử lý, khả năng kết nối và tác động khi parser gặp lỗi.
+Similarly, if a worker can parse user-submitted files, the architecture must consider resource permissions, processing limits, connectivity capabilities, and impact when the parser encounters errors.
 
-### 3.4. Mục tiêu nghiệp vụ, vận hành và nghĩa vụ áp dụng
+### 3.4. Business, operational objectives, and applicable obligations
 
-Các đầu vào khác gồm:
+Other inputs include:
 
-- Mức gián đoạn và mất dữ liệu được chấp nhận.
-- Thời gian thu hồi quyền, phản ứng và xử lý sự cố.
-- Yêu cầu lưu giữ, xóa và phạm vi chia sẻ.
-- Cam kết với khách hàng và các nghĩa vụ thực tế.
-- Khả năng vận hành, năng lực đội ngũ và nguồn lực.
-- Mức đảm bảo cần có trước quyết định phát hành.
+- Acceptable levels of disruption and data loss.
+- Timeframes for permission revocation, response, and incident handling.
+- Retention, deletion, and sharing-scope requirements.
+- Customer commitments and practical obligations.
+- Operational capability, team capacity, and resources.
+- Assurance level required before a release decision.
 
-Một kiến trúc chỉ đáp ứng trong điều kiện mọi phụ thuộc đều hoạt động chưa đủ. Cần xét cả lỗi, thay đổi, sự cố và phục hồi.
+An architecture that only works when all dependencies are healthy is insufficient. Failures, changes, incidents, and recovery must also be considered.
 
-## 4. Cách đặc tả một yêu cầu kiến trúc bảo mật
+## 4. How to specify a security architecture requirement
 
-### 4.1. Thành phần tối thiểu
+### 4.1. Minimum components
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| Mã và mục đích | Định danh yêu cầu và rủi ro cần xử lý |
-| Phạm vi | Dữ liệu, hành động, thành phần, môi trường và người dùng |
-| Điều kiện | Sự kiện hoặc trạng thái làm yêu cầu có hiệu lực |
-| Hành vi bắt buộc | Điều phải xảy ra hoặc phải bị ngăn |
-| Ràng buộc | Giới hạn quyền, đường đi, thời gian, dữ liệu hoặc tài nguyên |
-| Xử lý lỗi | Điều xảy ra khi thiếu danh tính, chính sách, log hoặc phụ thuộc |
-| Trách nhiệm | Ai triển khai, vận hành, phê duyệt và kiểm chứng |
-| Tiêu chí đạt | Kết quả có thể quan sát để kết luận |
-| Bằng chứng | Thiết kế, cấu hình, kiểm thử hoặc diễn tập cần lưu |
-| Giả định và giới hạn | Điều kiện cần đúng và phần chưa được yêu cầu bao phủ |
+| ID and purpose | Requirement identifier and the risk to address |
+| Scope | Data, actions, components, environments, and users |
+| Condition | Event or state that activates the requirement |
+| Mandatory behavior | What must happen or must be prevented |
+| Constraints | Limits on permissions, paths, time, data, or resources |
+| Error handling | What happens when identity, policy, logs, or dependencies are missing |
+| Responsibilities | Who implements, operates, approves, and verifies |
+| Pass criteria | Observable results to reach a conclusion |
+| Evidence | Design, configuration, tests, or drills to retain |
+| Assumptions and limits | Conditions that must hold and areas not covered by the requirement |
 
-Một khuôn diễn đạt:
+A phrasing template:
 
-> Với [tài sản và phạm vi], khi [điều kiện], [hệ thống hoặc vai trò] phải [hành vi]. Giới hạn là [quyền, đường đi, thời gian hoặc ngưỡng]. Khi [lỗi], phải [phản ứng]. Kiểm chứng bằng [phương pháp], đạt khi [kết quả].
+> For [asset and scope], when [condition], [system or role] must [behavior]. The limit is [permissions, paths, time, or threshold]. When [failure], it must [response]. Verify by [method], passing when [result].
 
-### 4.2. Mô tả theo tình huống chất lượng
+### 4.2. Quality scenario descriptions
 
-Cách viết theo tình huống giúp làm rõ thuộc tính kiến trúc:
+Scenario-based writing helps clarify architectural properties:
 
-| Thành phần | Ví dụ |
+| Element | Example |
 |---|---|
-| Nguồn kích thích | Người dùng có phiên hợp lệ nhưng đã bị thu hồi quyền |
-| Kích thích | Gửi yêu cầu đọc tài liệu bằng phiên cũ |
-| Điều kiện môi trường | Dịch vụ đang hoạt động, có bộ nhớ đệm quyền |
-| Phạm vi chịu tác động | API đọc, API tải và các điểm thực thi liên quan |
-| Phản ứng | Không cấp lần đọc mới theo quyền đã thu hồi |
-| Mức đo | Trong tối đa 5 phút từ khi hệ thống quản lý quyền tiếp nhận quyết định hợp lệ |
+| Stimulus source | A user with a valid session whose permissions have been revoked |
+| Stimulus | Sends a document read request using the old session |
+| Environment condition | Service is running with a permission cache |
+| Affected scope | Read API, download API, and related enforcement points |
+| Response | Do not grant new reads under the revoked permission |
+| Measure | Within at most 5 minutes from when the permission management system receives a valid decision |
 
-Khoảng 5 phút là ví dụ. Cần đo toàn bộ đường truyền quyết định, cập nhật chính sách, bộ nhớ đệm và thực thi. Đặt thời hạn bộ nhớ đệm nhỏ hơn 5 phút chưa tự chứng minh yêu cầu đầu cuối đạt.
+The 5-minute interval is an example. The entire path of decision propagation, policy updates, caches, and enforcement must be measured. Setting a cache TTL below 5 minutes does not by itself prove the end-to-end requirement is met.
 
-### 4.3. Phân biệt yêu cầu bắt buộc và quyết định điều chỉnh
+### 4.3. Distinguishing mandatory requirements from adjustment decisions
 
-Các yêu cầu bắt buộc cần có nguồn và tiêu chí rõ. Nếu cần điều chỉnh, phải ghi sai lệch, rủi ro, phương án và người có thẩm quyền.
+Mandatory requirements must have a clear source and criteria. If an adjustment is needed, the deviation, risk, plan, and authorized approver must be recorded.
 
-Chấp nhận rủi ro không làm yêu cầu chưa đạt trở thành đã đạt. Mức mục tiêu sau triển khai cũng phải được phân biệt với kết quả đã kiểm chứng.
+Risk acceptance does not turn an unmet requirement into a met one. Target levels after implementation must also be distinguished from verified results.
 
-## 5. Tình huống minh họa: quản lý tài liệu nhiều tenant
+## 5. Illustrative scenario: multi-tenant document management
 
-### 5.1. Bối cảnh và mục tiêu
+### 5.1. Context and objectives
 
-Hệ thống cho nhiều doanh nghiệp lưu, đọc và xử lý tài liệu. Mỗi doanh nghiệp là một **tenant**. Người dùng có thể tải tệp, xem metadata và yêu cầu tác vụ phân tích nền.
+The system allows multiple enterprises to store, read, and process documents. Each enterprise is a **tenant**. Users can upload files, view metadata, and request background analysis jobs.
 
-Tập tài liệu **DOC-ARCH-001** có thể chứa thông tin nhạy cảm. Chủ sở hữu dữ liệu xác nhận mục đích, người được sử dụng và phạm vi đầu ra. Nhóm ứng dụng, nền tảng và vận hành có trách nhiệm kỹ thuật theo phân công.
+The document set **DOC-ARCH-001** may contain sensitive information. Data owners confirm the purpose, authorized users, and output scope. Application, platform, and operations teams hold technical responsibilities as assigned.
 
-Mục tiêu bảo vệ:
+Protection objectives:
 
-- Người dùng chỉ đọc hoặc thay đổi tài liệu trong phạm vi được cấp.
-- Tác vụ nền không dùng quyền dịch vụ để vượt quyền nghiệp vụ.
-- Nội dung tệp không làm worker có hành vi ngoài thiết kế.
-- Log, bản sao và phục hồi không tạo đường truy cập rộng hơn.
-- Khi có lỗi, hệ thống giữ giới hạn quyền và phục hồi trong mục tiêu đã duyệt.
+- Users only read or modify documents within their granted scope.
+- Background jobs do not use service permissions to exceed business permissions.
+- File contents do not cause the worker to behave outside design.
+- Logs, replicas, and recovery do not create broader access paths.
+- When failures occur, the system preserves permission boundaries and recovers within approved targets.
 
-### 5.2. Sơ đồ quan hệ thành phần
+### 5.2. Component relationship diagram
 
 ```mermaid
 flowchart TB
-    U["Người dùng"] --> A["API tài liệu"]
-    A --> I["Nguồn danh tính"]
-    A --> P["Nguồn chính sách và quyền"]
-    A --> D[("Kho metadata")]
-    A --> F[("Kho tệp")]
-    A --> Q[("Hàng đợi")]
-    Q --> W["Worker phân tích"]
+    U["User"] --> A["Document API"]
+    A --> I["Identity source"]
+    A --> P["Policy and permission source"]
+    A --> D[("Metadata store")]
+    A --> F[("File store")]
+    A --> Q[("Queue")]
+    Q --> W["Analysis worker"]
     W --> P
     W --> F
     W --> D
-    A --> L[("Kho log kiểm toán")]
+    A --> L[("Audit log store")]
     W --> L
-    D --> B[("Sao lưu")]
+    D --> B[("Backup")]
     F --> B
 ```
 
-Mũi tên biểu diễn quan hệ sử dụng hoặc chuyển dữ liệu chính. Sơ đồ không thay cho DFD chi tiết, sơ đồ triển khai hoặc mô hình đường quản trị; các tài liệu đó cần bổ sung hướng phản hồi, danh tính, dữ liệu và ranh giới tương ứng.
+Arrows represent primary usage or data-transfer relationships. The diagram does not replace a detailed DFD, deployment diagram, or administrative-path model; those artifacts must add response directions, identities, data, and corresponding boundaries.
 
-Thiết kế minh họa chọn truy cập tệp qua API có kiểm tra quyền. Nếu dùng cơ chế tải khác, chẳng hạn một đường dẫn mang quyền tải tạm thời, phải đặc tả lại phạm vi, thời hạn, khả năng chuyển tiếp và thu hồi của đường đó.
+The illustrative design chooses file access through an API with permission checks. If another download mechanism is used, such as a link carrying temporary download permissions, that path's scope, expiration, forwardability, and revocation must be specified separately.
 
-### 5.3. Phân biệt các mặt hoạt động
+### 5.3. Distinguishing operational planes
 
-| Mặt hoạt động | Nội dung | Rủi ro cần chú ý |
+| Operational plane | Content | Risks to watch |
 |---|---|---|
-| Xử lý dữ liệu | Đọc, ghi, tải tệp, tìm kiếm và tác vụ nền | Trả sai tenant, trường thừa, xử lý đầu vào không phù hợp |
-| Điều khiển bảo vệ | Danh tính, chính sách, quyền, khóa và cấu hình bảo mật | Thay nguồn thẩm quyền, mở quyền hoặc làm vô hiệu kiểm soát |
-| Quản trị và vận hành | Triển khai, hỗ trợ, sao lưu, phục hồi và xử lý sự cố | Đường truy cập đặc quyền bỏ qua giới hạn thông thường |
+| Data processing | Reading, writing, downloading files, searching, and background jobs | Returning wrong tenant, extra fields, improper input handling |
+| Protection control | Identities, policies, permissions, keys, and security configurations | Changing authoritative sources, opening permissions, or disabling controls |
+| Administration and operations | Deployment, support, backup, recovery, and incident handling | Privileged access paths bypassing normal limits |
 
-Một tài khoản chỉ cần vận hành worker không mặc nhiên cần sửa chính sách, quản trị khóa hoặc xóa log. Các mặt hoạt động có thể nằm trên cùng nền tảng, nhưng trách nhiệm và quyền vẫn cần phân biệt.
+An account that only needs to operate a worker does not inherently need to modify policies, manage keys, or delete logs. Operational planes may reside on the same platform, but responsibilities and permissions must still be separated.
 
-## 6. Bộ yêu cầu kiến trúc minh họa
+## 6. Illustrative architecture requirement set
 
-### 6.1. Danh tính và phân quyền
+### 6.1. Identity and authorization
 
-**AR-ID-01 — Danh tính riêng cho người và dịch vụ.** Mọi thao tác được bảo vệ phải gắn với danh tính được kiểm chứng. API, worker và thành phần quản trị sử dụng danh tính với phạm vi riêng; không dùng một thông tin xác thực quản trị chung cho mọi thành phần. Thao tác quản trị quyền phải dùng danh tính cá nhân và xác thực đa yếu tố theo chính sách tình huống.
+**AR-ID-01 — Distinct identities for users and services.** Every protected operation must be bound to a verified identity. APIs, workers, and administrative components use identities with separate scopes; do not share a single administrative credential across all components. Permission administration operations must use personal identities and multi-factor authentication per scenario policy.
 
-**Điểm phân bổ:** nguồn danh tính, API, worker, cấu hình nền tảng và đường quản trị.
+**Allocation points:** identity source, API, worker, platform configuration, and administrative paths.
 
-**Kiểm chứng:** thử phiên thiếu điều kiện, danh tính sai phạm vi và quyền dịch vụ trên các tài nguyên không được phép. Đối chiếu cả quyền trong cấu hình, không chỉ luồng giao diện.
+**Verification:** test sessions missing conditions, wrong-scope identities, and service permissions on unauthorized resources. Verify permissions in configuration as well, not just UI flows.
 
-**AR-AUTHZ-01 — Kiểm soát mọi đường truy cập trong phạm vi.** Mỗi thao tác đọc, sửa, tìm kiếm, tải hoặc tạo tác vụ phải kiểm tra chủ thể, hành động, tenant, đối tượng và tập dữ liệu liên quan từ nguồn có thẩm quyền. Quyền gọi chức năng không tự bao gồm quyền trên mọi đối tượng.
+**AR-AUTHZ-01 — Control every access path in scope.** Every read, modify, search, download, or job-creation operation must check subject, action, tenant, object, and related dataset from an authoritative source. Permission to call a function does not inherently include permission over all objects.
 
-**Điểm phân bổ:** API, dịch vụ nghiệp vụ, worker, chính sách kho và các đường truy cập thay thế.
+**Allocation points:** API, business services, worker, storage policies, and alternative access paths.
 
-**Kiểm chứng:** dùng tài khoản và tenant giả định; đổi mã đối tượng, trộn tenant trong yêu cầu theo lô, thử quan hệ mở rộng và đường trực tiếp. Không có dữ liệu ngoài phạm vi được trả hoặc bị thay đổi.
+**Verification:** use hypothetical accounts and tenants; swap object IDs, mix tenants in batch requests, test extended relationships and direct paths. No out-of-scope data is returned or modified.
 
-### 6.2. Chính sách và thay đổi quyền
+### 6.2. Policies and permission changes
 
-**AR-POLICY-01 — Nguồn chính sách nhất quán và có phiên bản.** Các điểm thực thi phải dùng chính sách được phát hành từ nguồn có thẩm quyền, có phiên bản và phạm vi. Quyền hoặc tenant tự khai từ máy khách không được dùng làm căn cứ duy nhất.
+**AR-POLICY-01 — Consistent and versioned policy source.** Enforcement points must use policies published from an authoritative source with version and scope. Client-asserted permissions or tenants must not be used as the sole basis.
 
-Khi không thể xác minh một quyết định hợp lệ, không được mặc định cho phép. Tình huống cho phép dùng chính sách lưu đệm tối đa 60 giây từ lần xác nhận hợp lệ; bộ nhớ đệm quá hạn không được tự gia hạn bằng trạng thái cũ.
+When a valid decision cannot be verified, do not default to allow. The scenario allows using cached policy for up to 60 seconds from a valid confirmation; expired caches must not auto-renew with stale state.
 
-**Kiểm chứng:** làm mất kết nối nguồn chính sách trong môi trường thử, dùng bản quá hạn và phiên bản không đúng. Đối chiếu quyết định thực tế tại từng điểm thực thi.
+**Verification:** disconnect the policy source in a test environment, use expired entries and wrong versions. Compare actual decisions at each enforcement point.
 
-**AR-REVOKE-01 — Thu hồi có giới hạn đầu cuối.** Trong tối đa 5 phút từ khi hệ thống quản lý quyền tiếp nhận quyết định thu hồi hợp lệ, mọi yêu cầu mới và tác vụ mới bắt đầu trong phạm vi phải không còn được cấp theo quyền cũ, kể cả dùng phiên hoặc token đã tồn tại.
+**AR-REVOKE-01 — End-to-end bounded revocation.** Within at most 5 minutes from when the permission management system receives a valid revocation decision, all new requests and newly started jobs in scope must no longer be granted under the old permission, including when using existing sessions or tokens.
 
-**Kiểm chứng:** đo từ mốc tiếp nhận đến hành vi tại API, worker và đường tải; thử bộ nhớ đệm, tác vụ chờ và lỗi truyền cập nhật.
+**Verification:** measure from receipt timestamp to behavior at the API, worker, and download paths; test caches, queued jobs, and update-propagation failures.
 
-Chính sách cho tác vụ đang thực hiện hoặc luồng tải đã bắt đầu phải được đặc tả riêng theo nghiệp vụ. Yêu cầu này không được diễn giải thành khả năng thu hồi dữ liệu đã đến người nhận.
+Policies for in-flight jobs or already-started download streams must be specified separately by business needs. This requirement must not be interpreted as the ability to recall data that has already reached a recipient.
 
-### 6.3. Cách ly thành phần và giới hạn tài nguyên
+### 6.3. Component isolation and resource limits
 
-**AR-ISOLATE-01 — Giới hạn quyền và tác động của worker.** Worker chỉ có quyền đọc, ghi và kết nối cần thiết cho tác vụ đã được ủy quyền; không có quyền thay chính sách, quản trị kho log hoặc đọc bí mật ngoài phạm vi. Nội dung tệp không được tự chỉ định lệnh hoặc đích tài nguyên ngoài thiết kế.
+**AR-ISOLATE-01 — Limit worker permissions and impact.** The worker only has read, write, and connection permissions necessary for the authorized job; it has no permission to change policies, administer the log store, or read out-of-scope secrets. File contents must not specify commands or resource targets outside design.
 
-Trong tình huống, mỗi tác vụ phân tích được giới hạn 60 giây xử lý và 256 MiB bộ nhớ. Vượt giới hạn phải dừng hoặc từ chối với trạng thái rõ ràng, không làm tác vụ khác tự được nâng quyền.
+In the scenario, each analysis job is limited to 60 seconds of processing and 256 MiB of memory. Exceeding limits must stop or reject with a clear status without allowing other jobs to escalate privileges.
 
-**Kiểm chứng:** dùng đầu vào giả định vượt giới hạn, thử truy cập tài nguyên không được cấp và quan sát phạm vi ảnh hưởng. Đồng thời kiểm tra đầu vào hợp lệ điển hình vẫn xử lý được.
+**Verification:** use hypothetical inputs exceeding limits, attempt to access ungranted resources, and observe blast radius. Also verify typical valid inputs still process normally.
 
-Giới hạn tài nguyên không tự chứng minh parser an toàn. Cần kết hợp quyền tối thiểu, tính năng thực sự cần dùng và quản lý thành phần.
+Resource limits do not by themselves prove a parser is safe. They must be combined with least privilege, only actually needed features, and component management.
 
-**AR-NET-01 — Chỉ có các đường truy cập được phép.** Kho tệp và kho metadata chỉ nhận thao tác từ danh tính và đường kết nối đã được thiết kế. Người dùng không có đường truy cập trực tiếp bỏ qua kiểm tra quyền. Quyền quản trị không được cấp chỉ vì một thành phần nằm trong mạng nội bộ.
+**AR-NET-01 — Only allowed access paths exist.** The file store and metadata store only accept operations from designed identities and connection paths. Users have no direct access path bypassing permission checks. Administrative permissions must not be granted merely because a component resides on an internal network.
 
-**Kiểm chứng:** thử đường từ thiết bị người dùng, API, worker và công cụ quản trị; đối chiếu cấu hình kết nối cùng quyền danh tính. Một lớp mạng đúng không thay cho kiểm tra quyền dữ liệu.
+**Verification:** test paths from user devices, API, worker, and administrative tools; compare connection configurations with identity permissions. A correct network layer does not replace data-permission checks.
 
-### 6.4. Dữ liệu, khóa và các bản sao
+### 6.4. Data, keys, and replicas
 
-**AR-DATA-01 — Giới hạn đầu ra và bảo vệ toàn bộ phạm vi.** API và worker chỉ tạo đầu ra theo tập trường được phép. Trường mới trong mô hình lưu không tự xuất hiện trong phản hồi, báo cáo hoặc log. Tệp tạm, chỉ mục, bản sao đọc, tệp xuất và sao lưu phải có phân loại, người quản lý và yêu cầu xử lý tương ứng.
+**AR-DATA-01 — Limit outputs and protect the full scope.** The API and worker only produce outputs according to the allowed field set. New fields in the storage model do not automatically appear in responses, reports, or logs. Temporary files, indexes, read replicas, exports, and backups must have corresponding classification, owners, and handling requirements.
 
-**Kiểm chứng:** thêm trường giả định chưa được duyệt đầu ra, kiểm tra dữ liệu quan hệ và các đích nhận. Đối chiếu danh mục luồng với cấu hình thực tế.
+**Verification:** add a hypothetical field not approved for output, check relational data and receiving destinations. Cross-check the flow inventory against actual configurations.
 
-**AR-CRYPTO-01 — Bảo vệ dữ liệu cùng quyền sử dụng khóa.** Đường truyền, bản lưu và sao lưu trong phạm vi phải dùng cơ chế mã hóa theo hồ sơ thiết kế đã duyệt. Hồ sơ phải xác định cơ chế, cấu hình, cách xác minh đích, nơi quản lý khóa, danh tính sử dụng và phương án phục hồi.
+**AR-CRYPTO-01 — Protect data together with key usage permissions.** Transit, storage, and backups in scope must use encryption mechanisms according to the approved design profile. The profile must define the mechanism, configuration, destination verification method, key management location, using identities, and recovery plan.
 
-Quyền quản trị lưu trữ không tự kèm quyền đọc dữ liệu gốc nếu chưa được cấp. Vật liệu bí mật không được ghi vào mã nguồn công khai, log hoặc hồ sơ tài sản.
+Storage administration permission does not inherently include permission to read plaintext data if not granted. Secret material must not be written into public source code, logs, or asset records.
 
-**Kiểm chứng:** đối chiếu cấu hình và quyền, thử danh tính không được giải mã hoặc không đáp ứng điều kiện kết nối; kiểm tra cả các bản sao.
+**Verification:** check configurations and permissions, test identities not authorized to decrypt or not meeting connection conditions; check replicas as well.
 
-### 6.5. Logging và thay đổi đặc quyền
+### 6.5. Logging and privilege changes
 
-**AR-AUDIT-01 — Dấu vết xuyên thành phần.** Quyết định truy cập, tác vụ và thay đổi đặc quyền phải có mã liên kết, danh tính, tenant theo nguồn tin cậy, hành động, đối tượng phù hợp, thời điểm, kết quả và phiên bản chính sách khi liên quan. Không ghi token, toàn bộ tệp hoặc dữ liệu riêng tư không cần thiết.
+**AR-AUDIT-01 — Cross-component audit trail.** Access decisions, jobs, and privilege changes must include correlation ID, identity, tenant from a trusted source, action, appropriate object, timestamp, outcome, and policy version when relevant. Do not log tokens, entire files, or unnecessary private data.
 
-Quyền đọc, ghi, sửa và xóa log phải được phân công. Thao tác mở rộng đặc quyền không được xác nhận thành công trước khi có dấu vết bền vững. Nếu đích thu thập từ xa không hoạt động, phải dùng phương án đã duyệt hoặc từ chối mở rộng quyền; luồng thu hồi khẩn cấp phải có phương án không phụ thuộc hoàn toàn vào đích log từ xa.
+Permissions to read, write, modify, and delete logs must be assigned. Privilege expansion operations must not confirm success before a durable audit trail exists. If the remote collector is unavailable, an approved plan must be used or privilege expansion rejected; emergency revocation flows must have a plan that does not depend entirely on a remote log destination.
 
-**Kiểm chứng:** sinh sự kiện hợp lệ, từ chối và lỗi; kiểm tra dữ liệu bị cấm, quyền kho log và hành vi khi thu thập log không sẵn sàng. Thử riêng mở rộng quyền và thu hồi.
+**Verification:** generate valid, denied, and failed events; check prohibited data, log-store permissions, and behavior when log collection is unavailable. Test privilege expansion and revocation separately.
 
-### 6.6. Phục hồi giữ nguyên thuộc tính bảo vệ
+### 6.6. Recovery preserving protection properties
 
-**AR-RECOVER-01 — Phục hồi nghiệp vụ và chính sách đúng.** Trong kịch bản đã duyệt, mục tiêu RPO là không quá 15 phút và RTO không quá 4 giờ. Thực hiện kiểm chứng theo quý và sau thay đổi lớn ảnh hưởng phục hồi.
+**AR-RECOVER-01 — Recover business operations and correct policies.** In the approved scenario, the RPO target is at most 15 minutes and RTO is at most 4 hours. Perform verification quarterly and after major changes affecting recovery.
 
-Trước khi mở truy cập, phải kiểm tra toàn vẹn, nguồn chính sách hợp lệ, quyền hiện hành, quyết định thu hồi, trạng thái hủy và dữ liệu đã có quyết định xóa. Nếu chưa đủ căn cứ, không tự mở theo trạng thái cũ.
+Before opening access, verify integrity, valid policy source, current permissions, revocation decisions, cancellation states, and data with deletion decisions. If evidence is insufficient, do not automatically open under old state.
 
-**Kiểm chứng:** phục hồi trong môi trường cô lập, đo dữ liệu và thời gian đầu cuối, thử quyền đã thu hồi cùng tác vụ cũ; ghi kết quả và phụ thuộc.
+**Verification:** recover in an isolated environment, measure data and end-to-end time, test revoked permissions and old jobs; record results and dependencies.
 
-RPO là mức lùi dữ liệu được chấp nhận. RTO được đo từ lúc sự cố làm nghiệp vụ đã chọn không đáp ứng đến khi nghiệp vụ đó hoạt động và qua kiểm tra chấp nhận.
+RPO is the acceptable data rollback level. RTO is measured from the moment an incident renders the selected business function unavailable until that function operates and passes acceptance checks.
 
-Thiết kế cần xác định cách khởi động các phụ thuộc như khóa, danh tính và cấu hình. Không để việc phục hồi dữ liệu chỉ có thể thực hiện bằng một bí mật nằm trong chính dữ liệu chưa giải mã được.
+The design must define how dependencies such as keys, identities, and configurations are bootstrapped. Do not let data recovery be possible only via a secret located inside the yet-undecrypted data itself.
 
-## 7. Phân bổ yêu cầu mà vẫn giữ thuộc tính đầu cuối
+## 7. Allocating requirements while preserving end-to-end properties
 
-Một yêu cầu kiến trúc có thể được phân rã thành nhiều yêu cầu thành phần. Cần bảo đảm tổng hợp của chúng thực sự đáp ứng yêu cầu gốc.
+An architecture requirement can be decomposed into multiple component requirements. Ensure their composition actually satisfies the original requirement.
 
-| Yêu cầu đầu cuối | Phần việc tại thành phần | Điều cần kiểm tra khi kết hợp |
+| End-to-end requirement | Component work | What to verify when combined |
 |---|---|---|
-| Không đọc sai tenant | API xác định chủ thể; chính sách xác định phạm vi; dịch vụ lọc đối tượng; kho giới hạn đường đọc | Không có đường khác trả dữ liệu trước hoặc ngoài quyết định |
-| Thu hồi trong 5 phút | Phát hành quyết định, truyền cập nhật, hết hạn bộ nhớ đệm, kiểm tra tại API và worker | Tổng thời gian và nhánh lỗi đáp ứng giới hạn |
-| Worker không vượt phạm vi | API ràng buộc tác vụ; hàng đợi giới hạn bên tạo; worker kiểm tra; kho áp dụng quyền | Metadata không thể bị sửa để mở rộng quyền |
-| Có dấu vết đúng | Các thành phần phát sự kiện; hệ thống thu thập bảo vệ; người vận hành có đầu mối | Liên kết được chuỗi và xử lý khi mất log |
-| Phục hồi an toàn | Sao lưu dữ liệu; khôi phục phụ thuộc; đối chiếu chính sách; kiểm tra nghiệp vụ | Không tái kích hoạt quyền, tệp hoặc tác vụ trái trạng thái hiện hành |
+| No cross-tenant reads | API identifies subject; policy defines scope; service filters objects; store limits read paths | No other path returns data before or outside the decision |
+| Revocation within 5 minutes | Decision issuance, update propagation, cache expiration, checks at API and worker | Total time and failure branches meet the limit |
+| Worker stays within scope | API binds job; queue restricts producer; worker checks; store enforces permissions | Metadata cannot be altered to expand permissions |
+| Accurate audit trail | Components emit events; collection system is protected; operators have correlation | Chain can be linked and log-loss cases are handled |
+| Safe recovery | Data backup; dependency restoration; policy reconciliation; business verification | Does not reactivate permissions, files, or jobs contrary to current state |
 
-Mỗi phần việc cần người sở hữu, giao diện và bằng chứng. Không chỉ ghi “API và nền tảng cùng chịu trách nhiệm” mà thiếu ranh giới công việc.
+Each piece of work needs an owner, interface, and evidence. Do not merely write "API and platform share responsibility" without work boundaries.
 
-Một cơ chế dùng chung cũng cần đánh giá tác động tập trung. Nguồn chính sách bị lỗi có thể ảnh hưởng nhiều chức năng; kiến trúc cần có khả năng phục hồi, giám sát và hành vi suy giảm đã quy định.
+A shared mechanism also requires centralized impact assessment. A failing policy source can affect many functions; the architecture needs defined resilience, monitoring, and degradation behavior.
 
-## 8. Đánh giá phương án và ghi quyết định kiến trúc
+## 8. Evaluating options and recording architectural decisions
 
-### 8.1. Một yêu cầu có thể có nhiều phương án
+### 8.1. One requirement can have multiple options
 
-Ví dụ, AR-AUTHZ-01 không tự bắt buộc một sản phẩm hoặc một dịch vụ duy nhất. Có thể cân nhắc:
+For example, AR-AUTHZ-01 does not inherently mandate a single product or service. Options to consider include:
 
-| Phương án | Điểm cần đánh giá | Bằng chứng cần có |
+| Option | Points to evaluate | Required evidence |
 |---|---|---|
-| Logic quyền trong từng thành phần | Độ trễ thấp, nhưng có nguy cơ lệch chính sách và bỏ sót đường | Tính nhất quán, quản lý phiên bản và độ bao phủ điểm thực thi |
-| Dịch vụ quyết định quyền tập trung | Dễ quản lý nguồn chính sách, nhưng tạo phụ thuộc thời gian chạy | Sẵn sàng, độ trễ, hành vi lỗi, lưu đệm và thu hồi |
-| Nguồn chính sách tập trung, thực thi phân tán | Cân bằng việc quản lý và điểm thực thi, nhưng cần kiểm soát phân phối | Tính xác thực, phiên bản, độ trễ cập nhật và xử lý bản cũ |
-| Giới hạn bổ sung tại kho dữ liệu | Tăng khả năng ngăn đường đi vòng, nhưng phụ thuộc mô hình dữ liệu và danh tính | Phạm vi bảo vệ, quyền đặc biệt và tương tác với logic ứng dụng |
+| Permission logic in each component | Low latency, but risk of policy drift and missed paths | Consistency, version management, and enforcement-point coverage |
+| Centralized permission decision service | Easier policy-source management, but creates runtime dependency | Availability, latency, failure behavior, caching, and revocation |
+| Centralized policy source, distributed enforcement | Balances management and enforcement points, but requires distribution control | Authenticity, versioning, update latency, and stale-copy handling |
+| Additional limits at the data store | Increases ability to prevent bypass paths, but depends on data model and identity | Protection scope, special permissions, and interaction with application logic |
 
-Các phương án có thể kết hợp. Chỉ kiểm tra ở gateway thường chưa đủ nếu gateway không có căn cứ xác định quyền trên đối tượng hoặc nếu có đường khác đến dữ liệu.
+Options can be combined. Checking only at the gateway is usually insufficient if the gateway lacks the basis to determine object-level permissions or if other paths to data exist.
 
-Tương tự, dữ liệu nhiều tenant có thể được tổ chức trong kho dùng chung hoặc tách theo các mức khác nhau. Quyết định cần xét rủi ro cách ly, vận hành, phục hồi, quyền quản trị và khả năng chứng minh, thay vì chỉ dựa trên một khẩu hiệu về tách biệt.
+Similarly, multi-tenant data can be organized in shared stores or separated at different levels. Decisions must weigh isolation risks, operations, recovery, administrative permissions, and provability rather than relying solely on a slogan about separation.
 
-### 8.2. Cân bằng bảo mật với sẵn sàng và vận hành
+### 8.2. Balancing security with availability and operations
 
-Một số đánh đổi cần được nêu rõ:
+Several trade-offs must be stated explicitly:
 
-- Kiểm tra quyền qua mạng ở mỗi yêu cầu làm tăng phụ thuộc và độ trễ.
-- Lưu đệm quyền hỗ trợ sẵn sàng nhưng tạo khoảng quyền cũ còn hiệu lực.
-- Cách ly mạnh có thể làm tăng số danh tính, cấu hình và đầu việc vận hành.
-- Log chi tiết hỗ trợ điều tra nhưng có thể tạo bản sao dữ liệu nhạy cảm.
-- Kiểm soát lỗi quá rộng có thể làm dừng những chức năng không liên quan.
+- Network permission checks on every request increase dependencies and latency.
+- Permission caching supports availability but creates a window where stale permissions remain valid.
+- Strong isolation can increase the number of identities, configurations, and operational tasks.
+- Detailed logs support investigation but can create copies of sensitive data.
+- Overly broad failure controls can halt unrelated functions.
 
-Thiết kế cần giữ yêu cầu bắt buộc và chọn hành vi có giới hạn. Ví dụ, khi nguồn quyền không hoạt động, chỉ các quyết định lưu đệm còn hợp lệ mới được dùng theo chính sách đã duyệt; không mở toàn bộ dữ liệu để giữ dịch vụ hoạt động.
+The design must preserve mandatory requirements and choose bounded behavior. For example, when the permission source is unavailable, only still-valid cached decisions may be used per approved policy; do not open all data just to keep the service running.
 
-Với nội dung công khai đã duyệt, có thể có chính sách phục vụ bản lưu đệm riêng. Không suy từ trường hợp đó thành quyền trả dữ liệu được bảo vệ khi thiếu căn cứ.
+For approved public content, a separate cache-serving policy may exist. Do not extrapolate from that case to allow returning protected data when evidence is missing.
 
-### 8.3. Hồ sơ quyết định kiến trúc
+### 8.3. Architecture decision record
 
-Có thể dùng một bản ghi quyết định ngắn:
+A short decision record can be used:
 
 ```text
-Mã quyết định: ADR-SEC-001
-Vấn đề:
-    Giữ quyền đọc tài liệu nhất quán qua API, worker và kho.
+Decision ID: ADR-SEC-001
+Problem:
+    Keep document read permissions consistent across API, worker, and storage.
 
-Yêu cầu liên quan:
+Related requirements:
     AR-AUTHZ-01, AR-POLICY-01, AR-REVOKE-01, AR-NET-01.
 
-Phương án được chọn:
-    Chính sách có nguồn có thẩm quyền và phiên bản;
-    thực thi tại các điểm truy cập dữ liệu liên quan;
-    lưu đệm theo thời hạn đã nêu;
-    kho không mở đường trực tiếp cho người dùng.
+Chosen option:
+    Authoritative, versioned policy source;
+    enforcement at relevant data access points;
+    caching within the stated expiration;
+    storage opens no direct path to users.
 
-Lý do:
-    Cần quyết định theo đối tượng và tenant,
-    đồng thời kiểm soát phụ thuộc và thời gian thu hồi.
+Rationale:
+    Decisions are needed per object and tenant,
+    while controlling dependencies and revocation time.
 
-Phương án đã cân nhắc:
-    Chỉ kiểm tra tại gateway;
-    logic quyền độc lập không có cơ chế giữ nhất quán.
+Considered options:
+    Check only at gateway;
+    independent permission logic without a consistency mechanism.
 
-Hệ quả:
-    Cần quản lý phiên bản chính sách,
-    kiểm chứng đường thay thế, lỗi và thời gian cập nhật.
+Consequences:
+    Policy version management is required,
+    along with verification of alternative paths, failures, and update times.
 
-Giả định:
-    Danh mục đường truy cập và nguồn quyền được duy trì.
+Assumptions:
+    The access-path inventory and permission source are maintained.
 
-Bằng chứng cần có:
-    Kiểm thử quyền, lỗi, lưu đệm và thu hồi;
-    đối chiếu cấu hình kho và xem xét thiết kế.
+Required evidence:
+    Permission, failure, caching, and revocation tests;
+    storage configuration reconciliation and design review.
 
-Điều kiện xem lại:
-    Có đường tải mới, thay mô hình tenant,
-    thay nguồn chính sách hoặc cơ chế lưu đệm.
+Review triggers:
+    New download path, tenant-model change,
+    policy-source change, or caching-mechanism change.
 ```
 
-Đây là ví dụ về nội dung hồ sơ, không phải kết luận rằng phương án đã được triển khai hoặc đạt kiểm chứng.
+This is an example of record content, not a conclusion that the option has been implemented or verified.
 
-## 9. Kiểm chứng yêu cầu kiến trúc
+## 9. Verifying architecture requirements
 
-### 9.1. Bảng truy vết
+### 9.1. Traceability table
 
-| Rủi ro hoặc mục tiêu | Yêu cầu | Điểm thực thi | Bằng chứng chính |
+| Risk or objective | Requirement | Enforcement point | Primary evidence |
 |---|---|---|---|
-| Người dùng đọc tài liệu khác tenant | AR-ID-01, AR-AUTHZ-01 | API, dịch vụ, kho và đường tải | Kiểm thử danh tính, đối tượng, tenant và cấu hình |
-| Quyền cũ tồn tại quá lâu | AR-POLICY-01, AR-REVOKE-01 | Nguồn quyền, phân phối, bộ nhớ đệm, API, worker | Mốc thời gian và hành vi sau thu hồi, kể cả khi có lỗi |
-| Worker dùng quyền rộng hoặc ảnh hưởng tác vụ khác | AR-ISOLATE-01 | Danh tính, môi trường xử lý và tài nguyên | Thử quyền ngoài phạm vi, đầu vào vượt giới hạn |
-| Truy cập kho bỏ qua API | AR-NET-01 | Kết nối, chính sách kho và danh tính | Thử đường trực tiếp, quyền dịch vụ, quyền quản trị |
-| Dữ liệu xuất hiện ở đầu ra ngoài ý muốn | AR-DATA-01 | Hợp đồng phản hồi, worker, log và bản sao | Đối chiếu trường, dữ liệu quan hệ và đích nhận |
-| Bản lưu bị đọc ngoài quyền | AR-CRYPTO-01 | Lưu trữ, đường truyền và quyền dùng khóa | Cấu hình, kiểm thử danh tính không được giải mã |
-| Thiếu dấu vết hoặc thay đặc quyền không truy vết | AR-AUDIT-01 | Thành phần phát log, kho log, luồng quản trị | Chuỗi sự kiện, quyền log và tình huống mất đích thu thập |
-| Phục hồi làm sống lại quyền hoặc dữ liệu cũ | AR-RECOVER-01 | Sao lưu, phụ thuộc, chính sách và quy trình mở dịch vụ | Diễn tập đầu cuối, dữ liệu, thời gian và quyền hiện hành |
+| User reads another tenant's document | AR-ID-01, AR-AUTHZ-01 | API, service, storage, and download path | Identity, object, tenant, and configuration tests |
+| Old permissions persist too long | AR-POLICY-01, AR-REVOKE-01 | Permission source, distribution, cache, API, worker | Timestamps and behavior after revocation, including under failures |
+| Worker uses broad permissions or affects other jobs | AR-ISOLATE-01 | Identity, execution environment, and resources | Out-of-scope permission tests, inputs exceeding limits |
+| Storage accessed bypassing API | AR-NET-01 | Connectivity, storage policies, and identities | Direct-path, service-permission, and admin-permission tests |
+| Data appears in unintended outputs | AR-DATA-01 | Response contracts, worker, logs, and replicas | Field, relational-data, and destination checks |
+| Stored data read without permission | AR-CRYPTO-01 | Storage, transit, and key usage permissions | Configuration, testing identities not authorized to decrypt |
+| Missing audit trail or untraceable privilege change | AR-AUDIT-01 | Log-emitting components, log store, admin flows | Event chain, log permissions, and collector-loss scenarios |
+| Recovery revives old permissions or data | AR-RECOVER-01 | Backups, dependencies, policies, and service-opening process | End-to-end drill, data, timing, and current permissions |
 
-Ma trận này giúp phát hiện yêu cầu chưa có nơi thực thi hoặc chưa có bằng chứng. Nó không tự thay thế hoạt động kiểm chứng.
+This matrix helps spot requirements lacking an enforcement point or evidence. It does not by itself replace verification activities.
 
-### 9.2. Chọn phương pháp theo thuộc tính
+### 9.2. Selecting methods by property
 
-- **Xem xét thiết kế:** kiểm tra ranh giới, giả định, đường thay thế và phân bổ trách nhiệm.
-- **Kiểm tra cấu hình:** xác nhận quyền, đường kết nối, thời hạn, khóa và cơ chế bảo vệ.
-- **Kiểm thử hành vi:** xác nhận các trường hợp hợp lệ, trái quyền, lỗi và thay đổi trạng thái.
-- **Kiểm thử tích hợp:** kiểm tra các thành phần kết hợp đúng, đặc biệt quyền và thời gian đầu cuối.
-- **Diễn tập:** kiểm tra phục hồi, phối hợp và điều kiện mở lại dịch vụ.
-- **Quan sát vận hành:** phát hiện sai lệch cấu hình, đầu việc quá hạn và giả định không còn đúng.
+- **Design review:** examine boundaries, assumptions, alternative paths, and responsibility allocation.
+- **Configuration inspection:** confirm permissions, connection paths, expirations, keys, and protection mechanisms.
+- **Behavioral testing:** confirm valid cases, unauthorized cases, failures, and state changes.
+- **Integration testing:** verify components compose properly, especially end-to-end permissions and timing.
+- **Drills:** verify recovery, coordination, and conditions for reopening the service.
+- **Operational observation:** detect configuration drift, overdue tasks, and invalidated assumptions.
 
-Một kiểm thử đơn vị có thể chứng minh một hàm xử lý theo đầu vào đã chọn. Nó không tự chứng minh cấu hình sản xuất, danh tính dịch vụ và đường đi vòng đều đáp ứng yêu cầu.
+A unit test can prove a function handles selected inputs. It does not by itself prove production configurations, service identities, and bypass paths satisfy the requirement.
 
-### 9.3. Các trường hợp cần thử
+### 9.3. Cases to test
 
-Với tình huống tài liệu, kế hoạch cần bao gồm:
+For the document scenario, the plan must include:
 
-1. Người có quyền đọc, sửa và xử lý đúng tài liệu của mình.
-2. Người khác tenant, chỉ có quyền đọc hoặc đã bị thu hồi.
-3. API theo lô, tìm kiếm, đường tải và đường kho trực tiếp.
-4. Tác vụ chờ, đang xử lý, nhận lặp và có tham chiếu bị thay đổi.
-5. Chính sách không sẵn sàng, bản lưu đệm quá hạn và phiên bản không hợp lệ.
-6. Đích log không hoạt động khi mở rộng hoặc thu hồi quyền.
-7. Worker vượt tài nguyên hoặc muốn dùng quyền không được cấp.
-8. Phục hồi từ trạng thái trước thu hồi, hủy hoặc xóa.
+1. Authorized users reading, modifying, and processing their own documents.
+2. Users in another tenant, with read-only permissions, or whose permissions were revoked.
+3. Batch APIs, search, download paths, and direct storage paths.
+4. Queued, running, redelivered jobs, and jobs with modified references.
+5. Unavailable policy, expired cache entries, and invalid versions.
+6. Unavailable log destination during privilege expansion or revocation.
+7. Worker exceeding resources or attempting to use ungranted permissions.
+8. Recovery from a state prior to revocation, cancellation, or deletion.
 
-Mọi kiểm chứng phải có phạm vi được phép, dữ liệu thử và kết quả mong đợi. Dùng dữ liệu giả định phù hợp thay vì đưa dữ liệu nhạy cảm thật vào báo cáo.
+All verification must have authorized scope, test data, and expected results. Use appropriate synthetic data instead of putting real sensitive data into reports.
 
-### 9.4. Kết luận và mức đảm bảo
+### 9.4. Conclusions and assurance levels
 
-Kết luận nên phân biệt:
+Conclusions should distinguish:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| Có căn cứ đáp ứng trong phạm vi | Bằng chứng hỗ trợ yêu cầu trên phiên bản, môi trường và giả định đã nêu |
-| Chưa đủ bằng chứng | Chưa thể kết luận, dù chưa quan sát thấy vi phạm |
-| Không đáp ứng | Có sai lệch với tiêu chí bắt buộc |
-| Cần đánh giá lại | Có thay đổi làm mất tính phù hợp của bằng chứng |
+| Substantiated within scope | Evidence supports the requirement on the stated version, environment, and assumptions |
+| Insufficient evidence | Cannot conclude, even if no violation was observed |
+| Not met | Deviation from mandatory criteria exists |
+| Re-evaluation needed | Changes have invalidated the relevance of existing evidence |
 
-Ranh giới có hậu quả lớn thường cần độ bao phủ, chiều sâu và xem xét độc lập cao hơn. Nếu dùng tên low, medium, high assurance, tổ chức phải định nghĩa bằng chứng tương ứng; nhãn mức đảm bảo không tự thay cho hồ sơ.
+High-impact boundaries generally require higher coverage, depth, and independent review. If labels like low, medium, and high assurance are used, the organization must define corresponding evidence; an assurance-level label does not substitute for records.
 
-Không dùng kết quả một đường hoặc một công cụ để kết luận toàn bộ kiến trúc an toàn. Các giới hạn phải đi vào quyết định phát hành và rủi ro tồn dư.
+Do not use results from one path or one tool to conclude the entire architecture is secure. Limitations must feed into release decisions and residual risks.
 
-## 10. Duy trì yêu cầu qua vòng đời phát triển
+## 10. Maintaining requirements across the development lifecycle
 
-### 10.1. Quản lý phiên bản và trách nhiệm
+### 10.1. Version and responsibility management
 
-Cần giữ quan hệ giữa:
+Maintain links among:
 
-- Yêu cầu và nguồn hình thành.
-- Mô hình đe dọa, dữ liệu và ranh giới.
-- Quyết định kiến trúc.
-- Thành phần, cấu hình và nhóm thực hiện.
-- Kế hoạch, kết quả kiểm chứng và sai lệch.
-- Quyết định chấp nhận cùng điều kiện hiệu lực.
+- Requirements and their originating sources.
+- Threat models, data, and boundaries.
+- Architecture decisions.
+- Components, configurations, and implementing teams.
+- Verification plans, results, and deviations.
+- Acceptance decisions with validity conditions.
 
-Chủ sở hữu nghiệp vụ xác nhận mục tiêu và tác động. Kiến trúc sư và nhóm kỹ thuật phân tích phương án. Người phụ trách kiểm soát vận hành duy trì điều kiện thực tế. Người có thẩm quyền quyết định rủi ro còn lại.
+Business owners confirm objectives and impacts. Architects and engineering teams analyze options. Operational control owners maintain practical conditions. Authorized decision-makers decide on residual risk.
 
-### 10.2. Phân tích tác động thay đổi
+### 10.2. Change impact analysis
 
-Các thay đổi cần xem xét lại gồm:
+Changes requiring re-examination include:
 
-- Thêm API, kho, chỉ mục, đầu ra hoặc nhà cung cấp.
-- Đổi mô hình tenant, danh tính hoặc cơ chế quyền.
-- Đổi thời hạn bộ nhớ đệm, token hoặc thu hồi.
-- Thêm xử lý bất đồng bộ, parser hoặc quyền worker.
-- Thay cấu hình log, khóa, sao lưu hoặc phục hồi.
-- Thay đường tải hoặc cấp quyền quản trị hỗ trợ.
-- Có sự cố hoặc bằng chứng làm sai giả định.
+- Adding an API, store, index, output, or provider.
+- Changing the tenant model, identity, or permission mechanism.
+- Changing cache, token, or revocation expirations.
+- Adding asynchronous processing, parsers, or worker permissions.
+- Changing log, key, backup, or recovery configurations.
+- Changing download paths or granting support-admin permissions.
+- Incidents or evidence invalidating assumptions.
 
-Một đường tải mới có thể làm AR-AUTHZ-01 và AR-NET-01 không còn đủ bằng chứng. Một thay đổi khóa có thể ảnh hưởng cả AR-CRYPTO-01 và AR-RECOVER-01.
+A new download path can render AR-AUTHZ-01 and AR-NET-01 insufficiently evidenced. A key change can affect both AR-CRYPTO-01 and AR-RECOVER-01.
 
-Phân tích tác động cần xác định phần bằng chứng còn dùng được và phần phải làm lại. Không cần lặp mọi hoạt động nếu không có căn cứ, nhưng không giữ kết luận cũ cho phần đã thay đổi.
+Impact analysis must identify which evidence remains usable and which must be redone. There is no need to repeat every activity without cause, but old conclusions must not be kept for changed parts.
 
-### 10.3. Quan sát sai lệch trong vận hành
+### 10.3. Observing operational drift
 
-Các chỉ báo có thể theo dõi:
+Indicators to monitor include:
 
-| Chỉ báo | Ý nghĩa cần làm rõ |
+| Indicator | Meaning to clarify |
 |---|---|
-| Đường truy cập chưa có trong mô hình | Có thể thiếu yêu cầu hoặc điểm thực thi |
-| Quyền thực tế khác thiết kế | Cần xác nhận thay đổi hợp lệ hay sai lệch |
-| Thời gian thu hồi vượt mục tiêu | Cần xem toàn bộ chuỗi cập nhật và bộ nhớ đệm |
-| Log thiếu hoặc không liên kết được | Bằng chứng điều tra và giả định về quan sát bị ảnh hưởng |
-| Phục hồi không đạt tiêu chí | Yêu cầu, phương án hoặc phụ thuộc cần điều chỉnh |
-| Ngoại lệ hết hạn | Quyết định không còn được dùng làm căn cứ tiếp tục |
+| Access path missing from the model | A requirement or enforcement point may be missing |
+| Actual permissions differ from design | Confirm whether the change is valid or a drift |
+| Revocation time exceeds target | Inspect the entire update chain and caches |
+| Missing or unlinkable logs | Investigation evidence and observability assumptions are affected |
+| Recovery fails criteria | Requirements, design options, or dependencies need adjustment |
+| Expired exceptions | Decision can no longer serve as basis to continue |
 
-Chỉ số cần có phạm vi, mẫu số, nguồn đo và người xử lý. Số lượng yêu cầu đã viết không tự thể hiện mức đáp ứng của kiến trúc.
+Metrics need scope, denominator, measurement source, and an owner. The number of written requirements does not by itself reflect the architecture's compliance.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Ghi tên công cụ thay cho yêu cầu | Không biết công cụ cần bảo vệ điều gì | Viết hành vi, phạm vi, lỗi và tiêu chí đạt |
-| Chỉ yêu cầu cho từng thành phần | Thuộc tính đầu cuối bị bỏ sót | Phân rã và kiểm tra sự kết hợp |
-| Gateway xử lý mọi phân quyền | Bỏ sót dữ liệu hoặc đường không qua gateway | Đặt kiểm soát tại các điểm có đủ căn cứ và bao phủ đường đi |
-| Nội bộ thì không cần xác minh | Dịch vụ hoặc tài khoản hợp lệ vượt phạm vi | Tách danh tính khỏi quyền hành động |
-| Một danh tính quản trị dùng chung | Khó giới hạn quyền và truy vết | Cấp danh tính, phạm vi và trách nhiệm riêng |
-| TTL bộ nhớ đệm bằng mục tiêu thu hồi | Không tính thời gian truyền và xử lý | Đo đầu cuối, thử lỗi và bản cũ |
-| Mã hóa là đủ | Người có quyền quá rộng vẫn đọc được dữ liệu gốc | Kết hợp quyền dữ liệu, khóa và giới hạn đầu ra |
-| Log càng nhiều càng tốt | Tạo bản sao dữ liệu nhạy cảm | Ghi sự kiện có cấu trúc và lượng dữ liệu cần thiết |
-| Lỗi phụ thuộc thì mặc định cho phép | Mất giới hạn bảo vệ khi có sự cố | Quy định hành vi lỗi và suy giảm theo chức năng |
-| Sao lưu là đã đáp ứng phục hồi | Thiếu khóa, chính sách hoặc nghiệp vụ sau khôi phục | Diễn tập có đo dữ liệu, thời gian và quyền |
-| Phê duyệt thiết kế là đã đạt yêu cầu | Không có bằng chứng triển khai thực tế | Truy vết đến cấu hình, kiểm thử và vận hành |
-| Chấp nhận rủi ro là đánh dấu đạt | Hồ sơ đáp ứng sai thực tế | Giữ riêng sai lệch, ngoại lệ và quyết định |
-| Thay kiến trúc nhưng giữ nguyên bằng chứng | Kết luận không còn phù hợp | Phân tích tác động và kiểm chứng lại |
+| Naming a tool instead of a requirement | Unclear what the tool must protect | Write behavior, scope, failure handling, and pass criteria |
+| Writing requirements only per component | End-to-end properties are missed | Decompose and verify composition |
+| Gateway handles all authorization | Misses object data or paths bypassing the gateway | Place controls where sufficient basis exists and cover all paths |
+| Internal means no verification needed | Compromised service or valid account exceeds scope | Separate identity from action permissions |
+| One shared admin identity | Hard to limit permissions and trace actions | Issue separate identities, scopes, and responsibilities |
+| Cache TTL equals revocation target | Ignores propagation and processing time | Measure end-to-end, test failures and stale entries |
+| Encryption is enough | Over-privileged users still read plaintext | Combine data permissions, keys, and output limits |
+| Log as much as possible | Creates copies of sensitive data | Log structured events with only necessary data |
+| Dependency failure defaults to allow | Loses protection boundaries during incidents | Define failure and degradation behavior per function |
+| Having backups satisfies recovery | Missing keys, policies, or business checks after restore | Run drills measuring data, time, and permissions |
+| Design approval means requirements are met | No evidence of actual implementation | Trace to configurations, tests, and operations |
+| Risk acceptance marks requirement as met | Record misrepresents reality | Keep deviations, exceptions, and decisions separate |
+| Changing architecture while keeping old evidence | Conclusions are no longer valid | Perform impact analysis and re-verify |
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Một hệ thống cho nhân viên tải hồ sơ, tìm kiếm tài liệu và yêu cầu worker tạo bản xem trước. Dữ liệu thuộc nhiều đơn vị, có phần được công bố và phần chỉ dành cho nhóm được cấp quyền.
+A system allows employees to upload records, search documents, and request workers to generate previews. Data belongs to multiple units, with some published and some restricted to authorized groups.
 
-Thực hiện:
+Tasks:
 
-1. Xác định tài sản, chủ sở hữu, luồng dữ liệu và các ranh giới tin cậy.
-2. Viết ba kịch bản về đọc ngoài phạm vi, worker vượt quyền và phục hồi chính sách cũ.
-3. Đặc tả ít nhất một yêu cầu cho danh tính, phân quyền, dữ liệu, logging và phục hồi.
-4. Với mỗi yêu cầu, ghi điều kiện lỗi và tiêu chí đạt.
-5. Phân bổ yêu cầu cho thành phần cùng người chịu trách nhiệm.
-6. So sánh hai phương án thực thi quyền, nêu phụ thuộc và đánh đổi.
-7. Viết một hồ sơ quyết định kiến trúc ngắn với giả định và điều kiện xem lại.
-8. Lập bảng truy vết từ rủi ro đến yêu cầu, quyết định, điểm thực thi và bằng chứng.
-9. Mô tả ảnh hưởng khi bổ sung đường tải trực tiếp từ kho.
+1. Identify assets, owners, data flows, and trust boundaries.
+2. Write three scenarios covering out-of-scope reads, worker privilege escalation, and restoring stale policies.
+3. Specify at least one requirement each for identity, authorization, data, logging, and recovery.
+4. For each requirement, document failure conditions and pass criteria.
+5. Allocate requirements to components along with accountable owners.
+6. Compare two permission enforcement options, stating dependencies and trade-offs.
+7. Write a short architecture decision record with assumptions and review triggers.
+8. Build a traceability table from risks to requirements, decisions, enforcement points, and evidence.
+9. Describe the impact of adding a direct download path from storage.
 
-Tự đối chiếu:
+Self-check:
 
-- Yêu cầu có thể được kiểm chứng mà không cần đoán ý người viết không?
-- Có thành phần nào dùng quyền rộng hơn mà thiếu ràng buộc nghiệp vụ không?
-- Mọi đường dữ liệu và trạng thái phục hồi liên quan đã được xét chưa?
-- Hành vi khi chính sách, log hoặc khóa không sẵn sàng có rõ không?
-- Kết luận có giới hạn theo phiên bản, môi trường và bằng chứng không?
+- Can requirements be verified without guessing the author's intent?
+- Does any component hold broader permissions without business constraints?
+- Have all relevant data paths and recovery states been considered?
+- Is behavior clear when policy, logs, or keys are unavailable?
+- Are conclusions bounded by version, environment, and evidence?
 
-Yêu cầu kiến trúc bảo mật tạo cơ sở để các quyết định kỹ thuật cùng bảo vệ một mục tiêu. Khi phạm vi, trách nhiệm, hành vi lỗi và bằng chứng được nối rõ, nhóm có thể triển khai, kiểm chứng và duy trì thuộc tính bảo mật xuyên suốt hệ thống.
+Security architecture requirements provide the foundation for technical decisions to jointly protect an objective. When scope, responsibilities, failure behavior, and evidence are clearly connected, teams can implement, verify, and maintain security properties across the system.

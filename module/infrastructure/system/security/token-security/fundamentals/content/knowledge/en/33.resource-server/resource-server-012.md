@@ -1,155 +1,155 @@
-# Resource server với nhiều issuer
+# Resource Server with Multiple Issuers
 
-> **Chương:** Resource server
-> **Phạm vi module:** `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` — mô hình tin cậy và vòng đời token trong xác thực, phân quyền, OAuth 2.0/OIDC; phân biệt JWT/opaque token, access/refresh token; phát hành, kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+> **Chapter:** Resource server
+> **Module scope:** `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` — trust models and token lifecycles in authentication, authorization, and OAuth 2.0/OIDC; distinguishing JWT/opaque tokens and access/refresh tokens; issuing and validating claims, scopes, audiences, storage, revocation, and defending against token theft or replay.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **issuer** là gì và vì sao một resource server có thể cần chấp nhận access token từ nhiều authorization server.
-2. Thiết kế **danh sách issuer tin cậy (allowlist)** và xác minh mỗi token với đúng cấu hình/khóa của issuer phát hành.
-3. Phân biệt việc **xác thực token** (`iss`, chữ ký, `exp`, `aud`) với **phân quyền truy cập tài nguyên** (scope, role, tenant, chủ sở hữu dữ liệu).
-4. Cấu hình Spring Security Resource Server để chấp nhận nhiều issuer JWT một cách có kiểm soát, bao gồm kiểm tra audience riêng.
-5. Xử lý khác biệt giữa **JWT** và **opaque access token**, cũng như rủi ro nhầm lẫn token, người dùng và tenant.
-6. Đề xuất bộ kiểm thử âm tính, giám sát và quy trình thu hồi niềm tin khi một issuer bị ngừng sử dụng hoặc gặp sự cố.
+1. Explain what an **issuer** is and why a resource server may need to accept access tokens from multiple authorization servers.
+2. Design a **trusted issuer allowlist** and verify each token using the configuration and keys of the exact issuer that issued it.
+3. Distinguish **token authentication** (`iss`, signature, `exp`, `aud`) from **resource access authorization** (scope, role, tenant, data owner).
+4. Configure Spring Security Resource Server to accept multiple JWT issuers in a controlled way, including per-issuer audience validation.
+5. Handle differences between **JWT** and **opaque access tokens**, as well as confusion risks across tokens, users, and tenants.
+6. Design negative tests, monitoring, and a process for revoking trust when an issuer is decommissioned or compromised.
 
-## 2. Bài toán thực tế
+## 2. Real-World Problem
 
-Một API `orders-api` được sử dụng bởi hai hệ thống:
+An `orders-api` is used by two systems:
 
-- Khách hàng nội bộ đăng nhập qua **Issuer A**, ví dụ `https://login-a.example.test/realms/employees`.
-- Khách hàng đối tác đăng nhập qua **Issuer B**, ví dụ `https://login-b.example.test/realms/partners`.
+- Internal users sign in through **Issuer A**, e.g., `https://login-a.example.test/realms/employees`.
+- Partner users sign in through **Issuer B**, e.g., `https://login-b.example.test/realms/partners`.
 
-Cả hai hệ thống xác thực có thể phát hành **access token** mà API cần chấp nhận. Token A được ký bằng khóa thuộc A; token B được ký bằng khóa thuộc B. Hai issuer có thể khác nhau về phương thức đăng nhập, khóa ký, định dạng claims, scope và chính sách thời hạn.
+Both authentication systems can issue **access tokens** that the API needs to accept. Token A is signed with A's keys; token B is signed with B's keys. The two issuers may differ in login methods, signing keys, claim schemas, scopes, and lifetime policies.
 
 ```mermaid
 flowchart LR
-    CA[Client của nhân viên] --> ASA[Authorization Server A]
-    CB[Client của đối tác] --> ASB[Authorization Server B]
+    CA[Employee Client] --> ASA[Authorization Server A]
+    CB[Partner Client] --> ASB[Authorization Server B]
     ASA -->|Access token iss=A| API[Resource Server: orders-api]
     ASB -->|Access token iss=B| API
-    API --> POL[Kiểm tra audience, scope, tenant]
-    POL --> DATA[(Dữ liệu đơn hàng)]
+    API --> POL[Check audience, scope, tenant]
+    POL --> DATA[(Order data)]
 ```
 
-Vấn đề không phải đơn thuần là tải nhiều bộ khóa công khai. API đang **mở rộng ranh giới tin cậy**: chấp nhận danh tính và quyền được khẳng định bởi nhiều tổ chức/hệ thống phát hành token. Việc mở rộng đó phải là lựa chọn quản trị tường minh.
+The challenge is not merely loading multiple sets of public keys. The API is **expanding its trust boundary**: accepting identities and permissions asserted by multiple token-issuing organizations or systems. That expansion must be an explicit governance decision.
 
-### Thuật ngữ cần phân biệt
+### Terms to Distinguish
 
-| Thuật ngữ | Vai trò |
+| Term | Role |
 | --- | --- |
-| **Authorization Server (AS)** | Thành phần cấp access token theo OAuth 2.0; có thể đồng thời là OpenID Provider (OIDC). |
-| **Issuer (`iss`)** | Định danh chính xác của bên phát hành token; thường là URL HTTPS. |
-| **Resource Server (RS)** | API bảo vệ tài nguyên và đánh giá token, quyền trên từng request. |
-| **Client** | Ứng dụng yêu cầu token; client ID/secret của ứng dụng không thay cho việc RS xác minh token. |
-| **Audience (`aud`)** | Tài nguyên/dịch vụ mà token hướng đến; giúp ngăn token dùng sai API. |
-| **Subject (`sub`)** | Đối tượng được token nhắc đến; chỉ có ý nghĩa đầy đủ trong phạm vi issuer. |
-| **Scope/permission** | Quyền được token cho phép thể hiện; RS còn phải áp dụng chính sách dữ liệu của chính mình. |
+| **Authorization Server (AS)** | Component issuing access tokens under OAuth 2.0; may simultaneously act as an OpenID Provider (OIDC). |
+| **Issuer (`iss`)** | Exact identifier of the token issuer; typically an HTTPS URL. |
+| **Resource Server (RS)** | API protecting resources and evaluating tokens and permissions on every request. |
+| **Client** | Application requesting tokens; an application's client ID/secret does not replace RS token verification. |
+| **Audience (`aud`)** | Target resource/service for which the token is intended; prevents cross-API token misuse. |
+| **Subject (`sub`)** | Principal referenced by the token; carries full meaning only within the scope of its issuer. |
+| **Scope/permission** | Permissions the token is authorized to express; the RS must still apply its own data policies. |
 
-**Một issuer không phải một tenant.** Có thể một issuer phục vụ nhiều tenant, và một tenant tin cậy nhiều issuer trong giai đoạn chuyển đổi. Phải định nghĩa quan hệ issuer–tenant–audience–quyền thay vì suy luận một-một từ URL.
+**An issuer is not a tenant.** One issuer may serve many tenants, and one tenant may trust multiple issuers during a migration. Define explicit relationships among issuer, tenant, audience, and permissions rather than inferring a 1-to-1 mapping from URLs.
 
-## 3. Mô hình tin cậy của resource server
+## 3. Resource Server Trust Model
 
-Một RS có một issuer thường khai báo `issuer-uri`, nhận metadata/JWKS từ địa chỉ tin cậy và xác minh token. Với **nhiều issuer**, cấu hình mở rộng thành một tập các chính sách độc lập:
+A single-issuer RS typically declares `issuer-uri`, fetches metadata/JWKS from a trusted address, and verifies tokens. With **multiple issuers**, configuration expands into a set of independent policies:
 
 ```text
 Trusted issuer A
   issuer = https://login-a.example.test/realms/employees
-  jwks   = discovery/JWKS đã cấu hình cho A
+  jwks   = configured discovery/JWKS for A
   audience = api://orders-internal
-  scopes được RS công nhận = orders.read, orders.write
-  tenant/nhóm dữ liệu = internal
+  RS-recognized scopes = orders.read, orders.write
+  tenant/data group = internal
 
 Trusted issuer B
   issuer = https://login-b.example.test/realms/partners
-  jwks   = discovery/JWKS đã cấu hình cho B
+  jwks   = configured discovery/JWKS for B
   audience = api://orders-partner
-  scopes được RS công nhận = orders.read
-  tenant/nhóm dữ liệu = partner-đã-đăng-ký
+  RS-recognized scopes = orders.read
+  tenant/data group = registered-partner
 
-Issuer C / URL bất kỳ khác
-  không nằm trong danh sách tin cậy -> từ chối
+Issuer C / any other URL
+  not in trusted list -> reject
 ```
 
-Đây là **ví dụ chính sách**, không phải một quy tắc rằng mọi hệ thống phải dùng audience khác nhau. Nếu hai issuer đều phát hành cho cùng một resource identifier, cùng `aud` cũng có thể hợp lệ, nhưng vẫn phải áp dụng ranh giới dữ liệu và quyền phù hợp.
+This is a **policy example**, not a rule that every system must use distinct audiences. If two issuers both issue for the same resource identifier, sharing `aud` can also be valid, provided appropriate data boundaries and permissions are still enforced.
 
-Các nguyên tắc:
+Principles:
 
-1. **Allowlist tường minh:** chỉ chấp nhận `iss` đã được quản trị và kiểm duyệt. Không tự thêm issuer theo giá trị request hoặc một token chưa xác minh.
-2. **Tách khóa tin cậy:** token của A phải xác minh bằng khóa của A. Không thử mọi JWKS cho đến khi tìm được khóa phù hợp mà bỏ qua issuer.
-3. **So khớp issuer chính xác:** `https://id.example.test/a` khác `https://id.example.test/b`; dấu gạch chéo cuối, path, scheme và port có thể làm khác identifier. Dùng định danh đã đăng ký, không so sánh theo substring hoặc domain suffix.
-4. **Ràng buộc audience:** chỉ nhận token dành cho chính API. Token đăng nhập ứng dụng khác hoặc token gọi API khác không tự nhiên hợp lệ ở đây.
-5. **Phân quyền độc lập:** chữ ký hợp lệ không có nghĩa client/người dùng được phép xem đơn hàng hay tenant bất kỳ.
-6. **Vòng đời tin cậy:** có thể thêm hoặc gỡ issuer theo quy trình duyệt/triển khai; việc thu hồi niềm tin cần có tác động dự kiến đến người dùng đang hoạt động.
+1. **Explicit allowlist:** accept only `iss` values that have been reviewed and governed. Never add issuers dynamically from request inputs or unverified tokens.
+2. **Isolate trusted keys:** tokens from A must be verified with A's keys. Never try every JWKS until one succeeds while skipping issuer validation.
+3. **Exact issuer matching:** `https://id.example.test/a` differs from `https://id.example.test/b`; trailing slashes, paths, schemes, and ports can identify distinct issuers. Match against registered identifiers, not substrings or domain suffixes.
+4. **Audience binding:** accept only tokens meant for this API. Login tokens for other apps or tokens for other APIs are not valid here.
+5. **Independent authorization:** a valid signature does not grant a client or user access to arbitrary orders or tenants.
+6. **Trust lifecycle:** add or remove issuers via approved deployment/change processes; revoking trust should have predictable impact on active users.
 
-## 4. Luồng xử lý token từ nhiều issuer
+## 4. Multi-Issuer Token Processing Flow
 
 ```mermaid
 flowchart TD
-    A[Request mang Bearer token] --> B{Token JWT?}
-    B -->|Có| C[Đọc iss chưa xác minh chỉ để chọn cấu hình]
-    C --> D{iss nằm trong allowlist?}
-    D -->|Không| X[401 Unauthorized]
-    D -->|Có| E[Chọn decoder và JWKS gắn với issuer]
-    E --> F{Chữ ký, alg, iss, exp, nbf hợp lệ?}
-    F -->|Không| X
-    F -->|Có| G{aud đúng API?}
-    G -->|Không| X
-    G -->|Có| H[Áp dụng scope, role, tenant, object-level policy]
-    H --> I{Có quyền trên tài nguyên?}
-    I -->|Không| Y[403 Forbidden]
-    I -->|Có| Z[Trả dữ liệu được phép]
-    B -->|Không hoặc opaque| O[Chọn introspection policy bằng ngữ cảnh đáng tin cậy]
-    O --> P{Token active và đúng issuer/audience?}
-    P -->|Không| X
-    P -->|Có| H
+    A[Request with Bearer token] --> B{JWT token?}
+    B -->|Yes| C[Read unverified iss solely to select config]
+    C --> D{iss in allowlist?}
+    D -->|No| X[401 Unauthorized]
+    D -->|Yes| E[Select decoder and JWKS bound to issuer]
+    E --> F{Signature, alg, iss, exp, nbf valid?}
+    F -->|No| X
+    F -->|Yes| G{aud matches this API?}
+    G -->|No| X
+    G -->|Yes| H[Enforce scope, role, tenant, object-level policy]
+    H --> I{Authorized for resource?}
+    I -->|No| Y[403 Forbidden]
+    I -->|Yes| Z[Return permitted data]
+    B -->|No or opaque| O[Select introspection policy via trusted context]
+    O --> P{Token active and valid issuer/audience?}
+    P -->|No| X
+    P -->|Yes| H
 ```
 
-### 4.1. Bước chọn issuer của JWT: dữ liệu chưa xác minh
+### 4.1. Selecting the JWT Issuer: Unverified Data
 
-JWT access token thường có dạng `header.payload.signature`. Để biết bộ khóa nào cần dùng, resolver có thể đọc trường `iss` từ payload **trước khi xác minh chữ ký**.
+A JWT access token typically has the form `header.payload.signature`. To know which key set to use, the resolver may read `iss` from the payload **before signature verification**.
 
-Đó chỉ là thao tác **định tuyến đến cấu hình tin cậy**, không phải chấp nhận claim `iss` là sự thật. Kẻ tấn công có thể tự tạo JWT ghi `iss` bằng A, nhưng token vẫn phải vượt qua kiểm tra chữ ký với khóa của A và mọi validator của A. Nếu `iss` không có trong allowlist, yêu cầu phải bị từ chối **trước khi tải bất kỳ metadata tùy ý nào**.
+This is strictly a **routing step toward a trusted configuration**, not accepting the `iss` claim as true. An attacker can craft a JWT claiming `iss` is A, yet the token still has to pass signature verification with A's keys and all of A's validators. If `iss` is absent from the allowlist, the request must be rejected **before fetching any arbitrary metadata**.
 
-**Sai nghiêm trọng:**
+**Critical mistake:**
 
 ```java
-// PSEUDOCODE SAI: cho mọi issuer không xác minh tự điều khiển discovery!
+// WRONG PSEUDOCODE: lets any unverified issuer drive discovery!
 String issuer = parseUnverifiedJwt(token).getIssuer();
 JwtDecoder decoder = JwtDecoders.fromIssuerLocation(issuer);
 return decoder.decode(token);
 ```
 
-Cách làm này có thể tạo ra **issuer confusion**, tin cậy nhầm AS do attacker điều khiển hoặc khiến server truy cập URL tùy ý (SSRF), tùy cách implementation gọi discovery. Dù decoder thực hiện kiểm tra chữ ký, khóa ký lúc đó vẫn đến từ một issuer mà hệ thống chưa từng quyết định tin cậy.
+This approach can introduce **issuer confusion**, cause the RS to trust an attacker-controlled AS, or trigger SSRF by making the server fetch arbitrary URLs depending on how discovery is invoked. Even if the decoder verifies the signature, the signing key would come from an issuer the system never decided to trust.
 
-### 4.2. Xác minh JWT theo từng issuer
+### 4.2. Per-Issuer JWT Validation
 
-Sau khi chọn được cấu hình đã biết, resource server kiểm tra tối thiểu:
+After selecting the known configuration, the resource server checks at minimum:
 
-- **Chữ ký** hợp lệ với khóa/thuật toán được cho phép của **chính issuer đó**; không tin `alg: none`, không tự đọc `jku`/`x5u` tùy ý từ JWT header. Giá trị `kid` chỉ để tìm khóa trong kho khóa thuộc issuer đã cấu hình.
-- `iss` bằng **đúng issuer tin cậy**; không chỉ kiểm tra host chung.
-- `exp` chưa hết hạn; `nbf` không ở tương lai ngoài clock skew được phép; xem `iat` và các ràng buộc thời gian khác theo hợp đồng token.
-- `aud` bao gồm định danh API mong đợi, theo chính sách riêng từng issuer; `aud` có thể là chuỗi hoặc mảng trong JWT.
-- Token thuộc **loại được RS chấp nhận** (access token). Nếu issuer sử dụng JWT access token profile, có thể kiểm tra `typ` theo profile; không giả định mọi JWT access token đều có cùng `typ`.
-- Các claim bổ sung (client, tenant, tổ chức, assurance) được kiểm tra theo hợp đồng tin cậy, **sau khi** token đã xác thực.
+- **Signature** is valid under an allowed key and algorithm of **that exact issuer**; reject `alg: none` and never follow arbitrary `jku`/`x5u` headers from the JWT. `kid` only looks up a key inside the configured issuer's key set.
+- `iss` matches the **exact trusted issuer**; do not check only a shared host.
+- `exp` has not expired; `nbf` is not in the future beyond allowed clock skew; enforce `iat` and other timing constraints per token contract.
+- `aud` contains the expected API identifier according to the issuer's policy; `aud` can be a string or an array in JWTs.
+- The token belongs to a **type accepted by the RS** (access token). If the issuer follows a JWT access token profile, validate `typ` per that profile; do not assume all JWT access tokens share the same `typ`.
+- Additional claims (client, tenant, organization, assurance) are checked per the trust contract **after** authentication succeeds.
 
-### 4.3. Xác minh quyền trên request
+### 4.3. Checking Request Permissions
 
-Chỉ sau bước xác thực token, RS mới quyết định:
+Only after token authentication succeeds does the RS evaluate:
 
-- `scope` / `scp` có quyền thao tác cần thiết không?
-- Người dùng có được phép truy cập **tenant** trong URL và bản ghi dữ liệu này không?
-- Chủ thể có thuộc đúng tổ chức, nhóm hoặc quan hệ sở hữu đối với đối tượng không?
-- Scope từ hai issuer có cùng ngữ nghĩa hay phải ánh xạ sang quyền nội bộ riêng?
+- Do `scope` / `scp` grant the required operation permissions?
+- Is the user allowed to access the **tenant** in the URL and this data record?
+- Does the principal belong to the right organization, group, or ownership relationship for the object?
+- Do scopes from two issuers share identical semantics, or must they map to separate internal permissions?
 
-Ví dụ, `orders.read` từ B không đồng nghĩa được xem toàn bộ đơn hàng nội bộ của A. Một `403 Forbidden` sau xác thực có thể là kết quả đúng dù JWT hợp lệ.
+For example, `orders.read` from B does not imply permission to read A's internal orders. Returning `403 Forbidden` after authentication can be the right outcome even for a valid JWT.
 
-## 5. Ví dụ cấu hình Spring Security Resource Server (JWT)
+## 5. Spring Security Resource Server Configuration Example (JWT)
 
-Giả sử API viết bằng **Spring Boot 3 / Spring Security 6**, nhận JWT access token từ hai issuer đã đăng ký. Để giải thích rõ cả `iss` và `aud`, ta dựng decoder và authentication manager **riêng cho mỗi issuer**.
+Suppose the API uses **Spring Boot 3 / Spring Security 6** and accepts JWT access tokens from two registered issuers. To make both `iss` and `aud` explicit, we build a separate decoder and authentication manager **for each issuer**.
 
-> Ví dụ dùng servlet stack. Import/package và cách cấu hình có thể khác ở phiên bản Spring Security cụ thể; trước khi đưa vào production cần kiểm thử với version dự án.
+> This example uses the Servlet stack. Exact imports, packages, and configuration details may vary in specific Spring Security versions; test against your project's version before production use.
 
 ```java
 package example.security;
@@ -184,7 +184,7 @@ public class MultiIssuerResourceServerSecurity {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        // Map cố định: issuer ngoài map không nhận được AuthenticationManager.
+        // Static map: issuers outside this map receive no AuthenticationManager.
         Map<String, AuthenticationManager> managers = Map.of(
             ISSUER_A, jwtManager(ISSUER_A, "api://orders-internal"),
             ISSUER_B, jwtManager(ISSUER_B, "api://orders-partner")
@@ -212,7 +212,7 @@ public class MultiIssuerResourceServerSecurity {
     private static AuthenticationManager jwtManager(
         String issuer, String requiredAudience
     ) {
-        // Discovery/JWKS chỉ khởi tạo cho issuer nằm trong danh sách cấu hình.
+        // Discovery/JWKS initialized only for issuers in the configured allowlist.
         NimbusJwtDecoder decoder =
             NimbusJwtDecoder.withIssuerLocation(issuer).build();
 
@@ -225,7 +225,7 @@ public class MultiIssuerResourceServerSecurity {
                 : OAuth2TokenValidatorResult.failure(
                     new OAuth2Error(
                         "invalid_token",
-                        "Access token không dành cho resource server này",
+                        "Access token is not intended for this resource server",
                         null
                     )
                 );
@@ -241,212 +241,212 @@ public class MultiIssuerResourceServerSecurity {
 }
 ```
 
-**Điểm quan trọng trong ví dụ:**
+**Important points in this example:**
 
-1. Resolver có thể đọc `iss` chưa xác thực để chọn trong map, nhưng **chỉ có hai issuer được cấu hình**. Không có bước tin cậy một URL bất kỳ do client cung cấp.
-2. Mỗi decoder phải kiểm tra chữ ký và `iss` của chính mình; validator bổ sung yêu cầu **audience của API đó**. Spring không nên được mặc định xem là đã kiểm tra audience kinh doanh đúng nếu ứng dụng chưa cấu hình.
-3. `JwtAuthenticationProvider` mặc định thường chuyển scope trong `scope`/`scp` thành authority dạng `SCOPE_...`. Nếu AS đặt quyền ở claim khác (`roles`, `permissions`), cần **converter được phê duyệt cho issuer đó**.
-4. Quy tắc `hasAuthority("SCOPE_orders.read")` chỉ là **lớp kiểm tra coarse-grained**. Endpoint thực tế vẫn phải kiểm tra tenant, vai trò và quyền truy cập từng đơn hàng.
-5. Decoder có thể cần truy cập discovery/JWKS để khởi tạo hoặc kiểm tra khóa. Thiết kế startup, timeout, cache và cách ứng xử khi IdP mất kết nối phải được xác định; không tắt kiểm tra chữ ký để “giữ API hoạt động”.
+1. The resolver may read unverified `iss` to look up in the map, yet **only the two configured issuers exist**. No arbitrary client-supplied URL is ever trusted.
+2. Each decoder must verify its own signature and `iss`; the extra validator requires **the API's specific audience**. Never assume Spring automatically checks business audience if the application has not configured it.
+3. `JwtAuthenticationProvider` by default converts scopes in `scope`/`scp` into `SCOPE_...` authorities. If an AS puts permissions in another claim (`roles`, `permissions`), configure an **approved converter for that issuer**.
+4. `hasAuthority("SCOPE_orders.read")` is only a **coarse-grained check**. Real endpoints must still verify tenant, roles, and access rights for individual orders.
+5. The decoder may need access to discovery/JWKS at initialization or key refresh. Design startup behavior, timeouts, caching, and IdP disconnect handling; never disable signature checks "to keep the API up."
 
-Ví dụ tập trung vào chọn issuer, chữ ký, thời hạn và audience. Với một AS có khả năng phát hành **ID token và access token mang audience trùng nhau**, phải có kiểm tra **loại token** theo hợp đồng AS (ví dụ token type/profile và claim bắt buộc), đồng thời cấu hình thuật toán ký được cho phép. Không coi ví dụ này là đầy đủ cho mọi JWT profile. Đối với API thuần Bearer token không dùng session cookie, cần cấu hình CSRF phù hợp với kiến trúc; nếu cùng phục vụ đăng nhập bằng cookie, không được tắt CSRF trên các luồng dùng cookie chỉ để đơn giản hóa ví dụ.
+This example focuses on issuer selection, signature, timestamps, and audience. For an AS capable of issuing **ID tokens and access tokens with overlapping audiences**, enforce **token-type** validation per the AS contract (such as token type/profile and required claims), and explicitly configure allowed signing algorithms. Do not treat this snippet as exhaustive for every JWT profile. For pure Bearer-token APIs without session cookies, configure CSRF appropriately for your architecture; if cookie login is also served on the same app, never disable CSRF on cookie-authenticated flows just to simplify the example.
 
-Nếu chỉ cần kiểm tra issuer mặc định với tập tĩnh, Spring Security có API như `JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(...)` ở các phiên bản hỗ trợ. Tuy nhiên, khi cần audience, claims, authority converter hoặc chính sách khác nhau theo issuer, **tách các authentication manager** như trên giúp ranh giới rõ ràng hơn.
+If you only need default issuer checks across a static set, Spring Security offers APIs like `JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers(...)` in supported versions. However, when per-issuer audience, claims, authority converters, or policies differ, **separating authentication managers** as above keeps boundaries clearer.
 
-### 5.1. Cần bổ sung chính sách tenant và chủ sở hữu
+### 5.1. Tenant and Ownership Policies Must Be Added
 
-Với dữ liệu chia tenant, code tầng nghiệp vụ cần ràng buộc bản ghi với principal đã xác thực. Ví dụ quy tắc trừu tượng:
+For tenant-partitioned data, business-layer code must bind records to the authenticated principal. Abstract rule example:
 
 ```text
 Input:
-  issuer = claim "iss" sau khi xác thực token
-  subject = claim "sub" sau khi xác thực token
-  requestedTenant = tenant trong URL hoặc bản ghi DB
-  permissions = quyền đã ánh xạ theo chính sách issuer
+  issuer = verified "iss" claim
+  subject = verified "sub" claim
+  requestedTenant = tenant in URL or DB record
+  permissions = permissions mapped per issuer policy
 
 Check:
-  trustBinding(issuer, subject) -> memberships / tenant được phép
-  requestedTenant thuộc memberships
-  quyền yêu cầu phù hợp với thao tác và đối tượng
-  SELECT dữ liệu có điều kiện tenant_id = requestedTenant
+  trustBinding(issuer, subject) -> permitted memberships / tenants
+  requestedTenant is in memberships
+  required permission matches operation and object
+  SELECT data with predicate tenant_id = requestedTenant
 
-Nếu một điều kiện sai -> 403; không truy vấn dữ liệu tenant khác.
+If any check fails -> 403; never query another tenant's data.
 ```
 
-Trên database, nếu lưu người dùng liên kết với nhà phát hành, hãy dùng khóa logic **`(issuer, subject)`**. Hai người dùng ở hai issuer khác nhau có thể đều có `sub = 123`; chỉ dùng `sub` làm khóa toàn cục sẽ gây **nhầm danh tính**. Tương tự, không tự coi `email` giống nhau là cùng tài khoản nếu chưa có quy trình account linking được bảo vệ.
+In the database, when associating users with issuers, use the logical composite key **`(issuer, subject)`**. Two users from different issuers can both have `sub = 123`; using `sub` alone as a global key causes **identity collisions**. Likewise, never treat matching `email` addresses as the same account without a protected account-linking flow.
 
-### 5.2. Quyền khác nhau theo issuer
+### 5.2. Different Permissions per Issuer
 
-Nếu A phát hành `scope=orders.write` cho nhân viên còn B cũng phát hành scope cùng tên cho đại lý, RS cần chọn chính sách phù hợp:
+If A issues `scope=orders.write` for staff while B issues the same scope name for resellers, the RS must apply the appropriate policy:
 
-| Request | Issuer | Scope | Điều kiện nghiệp vụ bổ sung | Kết quả |
+| Request | Issuer | Scope | Additional business condition | Result |
 | --- | --- | --- | --- | --- |
-| Đọc đơn hàng nội bộ của nhân viên | A | `orders.read` | Nhân viên có quyền trên đơn | Có thể cho phép |
-| Đọc đơn của tenant đối tác | B | `orders.read` | `sub` được gắn với đúng tenant và đơn | Có thể cho phép |
-| Đọc đơn nội bộ bằng token đối tác | B | `orders.read` | Không có quyền tenant nội bộ | Từ chối **403** |
-| Tạo đơn bằng token đối tác chỉ có read | B | `orders.read` | Thiếu quyền ghi | Từ chối **403** |
-| Gọi API orders bằng token dành cho inventory | A | `inventory.read` | `aud` không dành cho orders API | Từ chối **401** |
+| Read internal employee order | A | `orders.read` | Employee has permission on the order | May be allowed |
+| Read partner tenant's order | B | `orders.read` | `sub` is bound to the matching tenant and order | May be allowed |
+| Read internal order with partner token | B | `orders.read` | No internal tenant permission | Reject **403** |
+| Create order with read-only partner token | B | `orders.read` | Lacks write permission | Reject **403** |
+| Call orders API with token meant for inventory | A | `inventory.read` | `aud` is not intended for orders API | Reject **401** |
 
-Scope là tuyên bố quyền do AS phát hành. RS là nơi ra quyết định cuối cùng đối với **tài nguyên cụ thể**.
+Scope is a permission claim asserted by the AS. The RS makes the final authorization decision on **specific resources**.
 
-## 6. JWT và opaque token khác nhau ra sao trong multi-issuer?
+## 6. How Do JWT and Opaque Tokens Differ in Multi-Issuer Setups?
 
-| Đặc điểm | JWT access token | Opaque access token |
+| Feature | JWT access token | Opaque access token |
 | --- | --- | --- |
-| Có thể đọc `iss` từ token chưa kiểm tra? | Thường có thể, nhưng **chưa đáng tin** trước xác minh | Thường **không thể**; chuỗi token không có claims để đọc |
-| Xác minh token | Chữ ký + claim validators với khóa issuer | Introspection hoặc tra cứu do AS/RS tin cậy quản lý |
-| Lựa chọn issuer | Dựa vào `iss` **chỉ để tra allowlist**, rồi xác minh | Dựa vào **ngữ cảnh được cấu hình và ràng buộc trước** (API/tenant/client/gateway đáng tin cậy) |
-| Thu hồi | JWT offline khó thu hồi ngay nếu không có cơ chế bổ sung | Introspection có thể phản ánh trạng thái active/revoked |
-| Rủi ro chính | Tin nhầm issuer/khóa, thiếu `aud`, nhầm tenant | Gọi nhầm introspection endpoint, lộ credential introspection, tin response thiếu context |
+| Can `iss` be read from an unverified token? | Usually yes, though **untrusted** until verified | Usually **no**; the token string exposes no readable claims |
+| Token verification | Signature + claim validators with issuer keys | Introspection or lookup managed by trusted AS/RS |
+| Issuer selection | Read `iss` **solely to look up the allowlist**, then verify | Based on **preconfigured and bound context** (API/tenant/client/trusted gateway) |
+| Revocation | Offline JWTs are hard to revoke immediately without extra mechanisms | Introspection can reflect active/revoked state |
+| Primary risks | Trusting wrong issuer/key, missing `aud`, tenant mix-ups | Calling wrong introspection endpoint, leaking introspection credentials, trusting under-specified responses |
 
-### 6.1. Opaque token: không đoán issuer từ chuỗi token
+### 6.1. Opaque Tokens: Never Guess the Issuer from the Token String
 
-Opaque token có thể là một chuỗi không có cấu trúc công khai. RS **không thể đọc `iss` từ payload** như JWT. Một số hệ thống có prefix token riêng để định tuyến, nhưng prefix tự nó không chứng minh issuer nếu không được AS bảo đảm bằng hợp đồng bảo mật.
+An opaque token may be an unstructured string. The RS **cannot read `iss` from a payload** as with a JWT. Some systems attach custom routing prefixes to tokens, yet a prefix by itself does not prove the issuer unless guaranteed by an AS security contract.
 
-Thay vào đó, kiến trúc nên:
+Instead, the architecture should:
 
-1. Xác định AS/introspection policy từ **route, hostname, tenant context hoặc mapping đã cấu hình**. Nếu giá trị do người dùng chọn, phải kiểm tra đối chiếu lại với quyền tenant; không tin một HTTP header như `X-Issuer` do client tùy ý tự khai.
-2. Chỉ gọi **introspection endpoint** của AS tương ứng qua HTTPS, dùng credential phía backend, timeout và hạn mức phù hợp.
-3. Kiểm tra response `active=true`, thời hạn, audience, scope, client/issuer/tenant khi có. Nếu AS không cung cấp `iss`, ràng buộc response vào **endpoint AS đã được chọn bằng chính sách tin cậy**.
-4. Không “thử lần lượt mọi issuer” bằng cách gửi cùng bearer token đến nhiều hệ thống xác thực. Cách này vừa khó kiểm soát tải, vừa có thể tiết lộ token cho nơi không cần nhận nó.
-5. Không nhận ID token, refresh token hoặc chuỗi token có hình thức bất kỳ như access token chỉ dựa vào việc introspection báo một trường chung là active; cần hợp đồng loại token và intended audience.
+1. Determine the AS/introspection policy from **configured route, hostname, tenant context, or registered mapping**. If a caller supplies a selection hint, verify it against tenant permissions; never trust an arbitrary client-supplied header like `X-Issuer`.
+2. Call only the corresponding AS **introspection endpoint** over HTTPS using backend credentials, with appropriate timeouts and rate limits.
+3. Verify `active=true`, expiration, audience, scope, and client/issuer/tenant where provided. If the AS omits `iss`, bind the response to the **AS endpoint selected via trust policy**.
+4. Never "try every issuer in turn" by spraying the same bearer token across multiple authentication servers. That creates uncontrolled load and leaks tokens to systems that should never see them.
+5. Never accept ID tokens, refresh tokens, or arbitrary strings as access tokens merely because introspection returns a generic active flag; require a token-type and intended-audience contract.
 
-### 6.2. Khi chấp nhận cả JWT lẫn opaque token
+### 6.2. Accepting Both JWT and Opaque Tokens
 
-RS phải có quy tắc rõ **issuer nào phát loại token nào, route nào nhận loại nào**, cùng cơ chế xác thực cho từng loại. Không dựa vào việc token “có hai dấu chấm” để cho phép bỏ qua JWT validation hoặc tự rơi sang introspection không giới hạn.
+The RS must define clear rules stating **which issuer issues which token format and which route accepts which type**, along with dedicated verification per type. Never rely on "having two dots" to skip JWT validation or fall back to unbounded introspection.
 
-Ví dụ API có thể định nghĩa các endpoint khác nhau cho nội bộ và đối tác; mỗi đường nhận token theo một chính sách đã cấu hình. Dù dùng cơ chế nào, logic **phân quyền nghiệp vụ sau xác thực** phải thống nhất.
+For example, an API may expose separate endpoints for internal users and partners, each accepting tokens under a configured policy. Regardless of verification mechanism, **post-authentication business authorization logic** must remain consistent.
 
-## 7. Access token, ID token và refresh token
+## 7. Access Tokens, ID Tokens, and Refresh Tokens
 
-Trong OAuth 2.0/OIDC, ba loại credential không thể thay thế nhau:
+In OAuth 2.0/OIDC, these three credential types are never interchangeable:
 
-- **Access token:** RS dùng để xác thực request API, theo issuer, audience, thời hạn và quyền được cấp. Access token có thể là JWT hoặc opaque.
-- **ID token:** OIDC client dùng để nhận thông tin về phiên xác thực người dùng. Audience của ID token thường là **client_id của RP**, không phải resource server. API **không nhận ID token như access token**, kể cả khi chữ ký hợp lệ và chứa `sub`.
-- **Refresh token:** OAuth client dùng để xin access token mới từ AS. **RS không được dùng refresh token để cấp quyền truy cập API**. Quy tắc rotation, sender constraining và thu hồi refresh token thuộc vòng đời của AS/client.
+- **Access token:** Used by the RS to authenticate API requests per issuer, audience, lifetime, and granted permissions. May be JWT or opaque.
+- **ID token:** Used by an OIDC client to receive user authentication session details. An ID token's audience is typically the **RP's `client_id`**, not a resource server. APIs **must never accept ID tokens as access tokens**, even with a valid signature and `sub`.
+- **Refresh token:** Used by an OAuth client to obtain new access tokens from the AS. **The RS must never use a refresh token to grant API access.** Rotation, sender constraining, and revocation rules for refresh tokens belong to the AS/client lifecycle.
 
-Một resource server không trực tiếp xác thực bằng PKCE: **PKCE** là cơ chế bảo vệ bước đổi authorization code của OAuth client. RS kiểm tra access token và thực thi phân quyền đối với request đến API. Client Credentials cũng là flow dùng để **cấp token**; RS chỉ nhận access token hợp lệ theo audience/scope.
+A resource server does not directly validate PKCE: **PKCE** protects the OAuth client's authorization-code exchange step. The RS validates access tokens and enforces authorization on incoming API requests. Client Credentials is likewise a flow for **issuing tokens**; the RS simply validates access tokens with the right audience and scope.
 
-## 8. Các lỗi bảo mật thường gặp
+## 8. Common Security Pitfalls
 
-### 8.1. Chấp nhận issuer theo domain suffix
+### 8.1. Accepting Issuers by Domain Suffix
 
 ```java
-// SAI: domain đuôi giống nhau không chứng minh cùng nhà phát hành.
+// WRONG: matching a trailing domain does not prove the same issuer.
 if (issuer.endsWith("example.test")) {
     return trustToken();
 }
 ```
 
-Không dùng `startsWith`, `contains` hoặc regex dễ bao phủ path/domain không mong muốn. Chỉ so khớp đầy đủ với định danh issuer đã đăng ký.
+Never use `startsWith`, `contains`, or loose regexes that match unintended paths or domains. Compare only exact registered issuer identifiers.
 
-### 8.2. Dùng JWKS chung cho mọi issuer
+### 8.2. Sharing a Single JWKS Across All Issuers
 
-JWT header có thể mang `kid`; `kid` chỉ có nghĩa trong tập khóa đã chọn. Nếu hệ thống lấy khóa trên tất cả issuer theo cùng `kid`, hoặc chấp nhận URL `jku`/`x5u` bất kỳ trong token, attacker có thể gây nhầm khóa hoặc tấn công mạng nội bộ. Pin trusted issuer–JWKS mapping; đặt chính sách thuật toán rõ ràng.
+JWT headers can carry `kid`; `kid` is meaningful only within the selected key set. If the system searches keys across all issuers by `kid`, or accepts arbitrary `jku`/`x5u` URLs from tokens, attackers can induce key confusion or SSRF against internal networks. Pin trusted `issuer → JWKS` mappings and enforce strict algorithm policies.
 
-### 8.3. Chỉ kiểm tra chữ ký, bỏ qua `aud`
+### 8.3. Checking Signature Only and Skipping `aud`
 
-Một JWT do issuer A ký hợp lệ có thể dùng để gọi **inventory-api**. Nếu **orders-api** chấp nhận nó chỉ vì cùng AS và chữ ký đúng, đã xảy ra **token substitution/cross-resource token replay**. Cần ràng buộc audience đúng API.
+A JWT validly signed by issuer A might be intended for **inventory-api**. If **orders-api** accepts it merely because it shares the AS and has a valid signature, **token substitution / cross-resource token replay** occurs. Bind audience strictly to each API.
 
-### 8.4. Coi `iss` + scope là đủ để truy cập tenant
+### 8.4. Treating `iss` + Scope as Sufficient for Tenant Access
 
-Ví dụ cả issuer A và B đều có claim `scope=orders.read`. Nếu bộ lọc chỉ hỏi scope, người thuộc B có thể thử URL `/api/tenants/internal/orders`. Phải kiểm tra tenant membership và object-level permission. Không gộp người dùng bằng `sub` hoặc `email` đơn lẻ qua nhiều issuer.
+Suppose both issuers A and B include `scope=orders.read`. If filters check only scope, a B user could try calling `/api/tenants/internal/orders`. Enforce tenant membership and object-level permissions. Never merge users across issuers by `sub` or `email` alone.
 
-### 8.5. Tự đăng ký issuer từ request
+### 8.5. Registering Issuers Dynamically from Requests
 
 ```text
 GET /orders
 X-Auth-Issuer: https://attacker.example.test
 
-Server tự tải discovery/JWKS của URL này -> SAI
+Server fetches discovery/JWKS from that URL -> WRONG
 ```
 
-Không tiếp nhận URL issuer, JWKS hoặc introspection endpoint từ client như một cấu hình tin cậy. Khi có đối tác mới, quy trình onboarding phải ghi rõ issuer, metadata, hợp đồng audience, quyền, cách thu hồi và chủ sở hữu cấu hình.
+Never accept issuer URLs, JWKS URLs, or introspection endpoints from clients as trusted configuration. When onboarding a new partner, the onboarding workflow must document the issuer, metadata, audience contract, permissions, revocation process, and configuration owner.
 
-### 8.6. Quá phụ thuộc JWT offline
+### 8.6. Over-Reliance on Offline JWT Verification
 
-JWT offline giảm số lần gọi AS nhưng RS có thể tiếp tục chấp nhận token đã phát hành đến khi `exp` dù session phía AS bị đóng. Với rủi ro cao cần thời hạn access token ngắn, cơ chế kiểm tra trạng thái/denylist hoặc sender-constrained access token khi kiến trúc hỗ trợ. Không dùng refresh token làm đường vòng kiểm tra token tại API.
+Offline JWTs reduce AS calls, yet an RS may keep accepting issued tokens until `exp` even after the AS closes a session. For higher-risk operations, require short access-token lifetimes, status/denylist checks, or sender-constrained access tokens where supported. Never use refresh tokens as a workaround to re-check token status at an API.
 
-## 9. Vận hành và xử lý sự cố
+## 9. Operations and Incident Handling
 
-**Thêm issuer mới:**
+**Adding a new issuer:**
 
-1. Xác định pháp nhân/hệ thống sở hữu AS và ai có quyền phê duyệt.
-2. Đăng ký chính xác `iss`, discovery/JWKS, thuật toán cho phép, audience, các claim bắt buộc và chính sách token.
-3. Gắn issuer vào role/scope mapping và tenant được phép; kiểm tra chồng chéo `sub`, `email`, scope.
-4. Kiểm thử positive và negative trước khi thêm vào allowlist triển khai.
-5. Giám sát tỷ lệ 401, 403, lỗi JWKS/introspection và hoạt động bất thường theo issuer (không ghi bearer token vào log).
+1. Identify the legal entity/system owning the AS and who has approval authority.
+2. Register the exact `iss`, discovery/JWKS, allowed algorithms, audience, mandatory claims, and token policies.
+3. Bind the issuer to role/scope mappings and allowed tenants; check for collisions in `sub`, `email`, and scopes.
+4. Run positive and negative tests before adding to the deployment allowlist.
+5. Monitor 401/403 rates, JWKS/introspection errors, and anomalous activity per issuer (without logging bearer tokens).
 
-**Khóa ký của issuer xoay vòng:** bộ khóa JWKS hợp lệ có thể thay đổi. Cache cần thời gian sống phù hợp, timeout và cơ chế làm mới trên `kid` mới (theo khả năng của thư viện). Không vô hiệu hóa xác minh chữ ký khi key rotation chưa đồng bộ; điều tra lỗi cấu hình và phối hợp issuer.
+**Issuer key rotation:** valid JWKS key sets evolve over time. Caches need appropriate TTLs, timeouts, and refresh handling on new `kid` values (per library capabilities). Never disable signature verification when key rotation is out of sync; investigate configuration errors and coordinate with the issuer.
 
-**Issuer mất kết nối:** JWT có thể còn được kiểm tra bằng JWKS cache trong giới hạn chính sách; opaque token thường phụ thuộc introspection. Quyết định fail-closed với token chưa thể xác minh; thiết kế retry/timeout/circuit breaker để giữ ổn định, **không chuyển mặc định sang cho phép**.
+**Issuer outage:** JWTs may continue validating against cached JWKS within policy limits; opaque tokens usually depend on introspection. Fail closed on tokens that cannot be verified; configure retries, timeouts, and circuit breakers for stability, **and never default to allowing access**.
 
-**Issuer bị xâm nhập hoặc ngừng hợp tác:** gỡ khỏi allowlist, làm mất hiệu lực đường xác minh token mới và cũ tại RS sau khi cấu hình được áp dụng, chặn tài khoản/token liên quan theo cơ chế hệ thống, kiểm tra audit và thông báo bên có trách nhiệm. Thu hồi riêng refresh token/session ở AS có thể cần phối hợp với issuer.
+**Issuer compromised or decommissioned:** remove it from the allowlist, invalidate verification paths for old and new tokens at the RS once the update rolls out, block affected accounts/tokens per system policy, review audits, and notify stakeholders. Separate revocation of refresh tokens/sessions at the AS may require coordination with the issuer.
 
-**Migration từ A sang B:** tạm tin cả A và B trong khoảng thời gian định trước, lập kế hoạch chuyển principal từ `(A, sub)` sang `(B, sub)` qua account linking có xác thực, giám sát token còn dùng A, sau đó gỡ A. Không kéo dài thời gian tin cậy hai issuer vô hạn chỉ vì dễ cấu hình.
+**Migrating from A to B:** temporarily trust both A and B for a bounded transition window, plan migration of principals from `(A, sub)` to `(B, sub)` via authenticated account linking, monitor remaining traffic on A, and then remove A. Do not keep dual-issuer trust open indefinitely just for convenience.
 
-## 10. Kiểm thử bắt buộc theo ranh giới tin cậy
+## 10. Mandatory Trust-Boundary Testing
 
-| Trường hợp | Kết quả mong đợi | Mục đích |
+| Test case | Expected result | Purpose |
 | --- | --- | --- |
-| JWT từ A, chữ ký A hợp lệ, `aud=api://orders-internal`, đúng scope và tenant | **200** hoặc thành công theo nghiệp vụ | Luồng hợp lệ A |
-| JWT từ B, chữ ký B hợp lệ, `aud=api://orders-partner`, đúng scope và tenant | **200** hoặc thành công theo nghiệp vụ | Luồng hợp lệ B |
-| JWT tự ký khai `iss=A` | **401** | Không tin claim trước khi xác minh chữ ký |
-| JWT hợp lệ của issuer C không có trong allowlist | **401** | Chỉ chấp nhận issuer đã đăng ký |
-| JWT hợp lệ của A với `aud=api://inventory` | **401** | Không dùng token sai audience |
-| JWT hết hạn / `nbf` ở tương lai | **401** | Kiểm tra vòng đời |
-| Token có `alg=none` hoặc khóa sai issuer | **401** | Chống giả mạo / key confusion |
-| ID token dùng làm bearer token gọi orders-api | **401** | Không đánh đồng ID và access token |
-| JWT A/B hợp lệ nhưng thiếu scope cần thiết | **403** | Phân quyền thao tác |
-| Token B có `orders.read` nhưng gọi dữ liệu tenant nội bộ của A | **403** | Phân quyền tenant/object |
-| Hai issuer cùng `sub=42` nhưng là hai người khác nhau | Phân tách danh tính | Không va chạm định danh |
-| Opaque token gửi nhầm đường introspection issuer | **401** | Ràng buộc AS và token |
-| Issuer đưa `jku` tới URL bất kỳ | **401** hoặc bỏ qua header tùy profile | Không truy cập khóa ngoài trust config |
+| JWT from A, valid A signature, `aud=api://orders-internal`, right scope and tenant | **200** or business success | Valid flow A |
+| JWT from B, valid B signature, `aud=api://orders-partner`, right scope and tenant | **200** or business success | Valid flow B |
+| Self-signed JWT claiming `iss=A` | **401** | Never trust claims before signature verification |
+| Valid JWT from unlisted issuer C | **401** | Accept only registered issuers |
+| Valid JWT from A with `aud=api://inventory` | **401** | Reject wrong-audience tokens |
+| Expired JWT / future `nbf` | **401** | Enforce token lifetime |
+| Token with `alg=none` or key from wrong issuer | **401** | Prevent forgery / key confusion |
+| ID token used as bearer token on `orders-api` | **401** | Do not equate ID and access tokens |
+| Valid JWT from A/B lacking required scope | **403** | Enforce operation permissions |
+| Token from B with `orders.read` querying A's internal tenant data | **403** | Enforce tenant/object permissions |
+| Two issuers with identical `sub=42` representing different people | Isolated identities | Prevent identity collisions |
+| Opaque token routed to wrong issuer's introspection | **401** | Enforce AS-to-token binding |
+| Token specifying `jku` pointing to an arbitrary URL | **401** or ignore header per profile | Never fetch keys outside trust config |
 
-Mã trạng thái phản ánh loại lỗi: **401 Unauthorized** cho token thiếu, sai hoặc không thể xác thực; **403 Forbidden** khi token đã xác thực nhưng không đủ quyền. Một số chính sách ẩn tài nguyên có thể trả 404 để tránh tiết lộ sự tồn tại của dữ liệu; điều đó phải được thiết kế nhất quán.
+Status codes reflect error categories: **401 Unauthorized** for missing, malformed, or unverified tokens; **403 Forbidden** when an authenticated token lacks permissions. Resource-hiding policies may return 404 to avoid disclosing data existence; apply such policies consistently.
 
-Có thể bổ sung integration test cung cấp **JWKS giả có kiểm soát** cho issuer A/B và test API theo từng bộ khóa, claim, audience, tenant. Test cả trường hợp `kid` trùng nhau giữa hai issuer để xác minh decoder không trộn key set.
+You can add integration tests backed by **controlled mock JWKS** for issuers A/B to exercise each key set, claim, audience, and tenant. Also test colliding `kid` values between two issuers to confirm the decoder never mixes key sets.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1. Nếu `iss` chưa xác minh, tại sao resolver có thể đọc nó để chọn decoder?**
+**Question 1. If `iss` is unverified, why may the resolver read it to choose a decoder?**
 
-Vì đây chỉ là **gợi ý định tuyến bị giới hạn bởi allowlist**, không phải điều kiện xác thực. Decoder được chọn còn phải xác minh chữ ký và `iss` chính xác.
+Because it serves solely as an **allowlist-bounded routing hint**, not an authentication criterion. The selected decoder must still verify the signature and exact `iss`.
 
-**Câu 2. Đã xác minh chữ ký với JWKS của A, tại sao vẫn phải kiểm tra `aud`?**
+**Question 2. Once the signature is verified with A's JWKS, why must `aud` still be checked?**
 
-Khóa ký chứng minh nguồn phát hành hợp lệ, không chứng minh token được cấp cho API hiện tại. `aud` ngăn sử dụng token của API khác.
+The signing key proves a valid issuer, not that the token was issued for the current API. `aud` prevents tokens meant for other APIs from being accepted.
 
-**Câu 3. Hai issuer cùng phát hành `sub=42` thì có phải cùng một người?**
+**Question 3. If two issuers both issue `sub=42`, are they the same person?**
 
-Không. Danh tính phải được hiểu theo cặp `(iss, sub)` hoặc khóa nội bộ đã được liên kết bằng quy trình xác minh.
+No. Identity must be keyed by `(iss, sub)` or an internal identifier established via a verified account-linking workflow.
 
-**Câu 4. API có thể dùng `X-Issuer` do frontend gửi để quyết định tin issuer nào không?**
+**Question 4. May an API use a frontend-supplied `X-Issuer` header to decide which issuer to trust?**
 
-Không. Header tự khai không là bằng chứng tin cậy. Có thể dùng định tuyến đã đăng ký rồi **xác minh lại toàn bộ token và tenant binding**, nhưng không biến header thành nguồn cấu hình JWKS hoặc danh sách tin cậy.
+No. Self-declared headers are not trust evidence. You can route to a registered configuration and then **fully verify the token and tenant binding**, but never turn a header into a JWKS source or trust list.
 
-**Câu 5. Vì sao multi-issuer với opaque token phức tạp hơn JWT?**
+**Question 5. Why is multi-issuer support harder with opaque tokens than with JWTs?**
 
-Opaque token không tự cung cấp claim issuer có thể đọc trực tiếp; hệ thống phải biết endpoint introspection qua mapping chính sách tin cậy, sau đó kiểm tra trạng thái/quyền/đích của token.
+Opaque tokens do not carry a readable issuer claim; the system must determine the introspection endpoint via trusted policy mapping, then verify status, permissions, and target audience.
 
-**Câu 6. Chỉ cần `SCOPE_orders.read` để cho người dùng B đọc tất cả dữ liệu không?**
+**Question 6. Is `SCOPE_orders.read` alone enough to let user B read all data?**
 
-Không. Scope phải đi cùng chính sách issuer, tenant membership và kiểm tra quyền trên từng bản ghi.
+No. Scope must be combined with issuer policy, tenant membership, and per-record permission checks.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một nhóm vận hành đang mở cổng API dùng chung cho ba nhóm: nhân viên nội bộ (issuer A), đối tác giao nhận (issuer B), khách hàng doanh nghiệp (issuer C). API có endpoint `GET /tenants/{tenantId}/orders/{orderId}`, `POST /tenants/{tenantId}/orders`. Mỗi issuer có cặp JWKS và audience riêng.
+An operations team is opening a shared API gateway for three groups: internal staff (issuer A), delivery partners (issuer B), and enterprise customers (issuer C). The API exposes `GET /tenants/{tenantId}/orders/{orderId}` and `POST /tenants/{tenantId}/orders`. Each issuer has its own JWKS and audience.
 
-Hãy xây dựng:
+Design:
 
-1. Bảng cấu hình trust cho A, B, C: issuer, audience, claim quyền, tenant mapping, owner và điều kiện thu hồi.
-2. Chính sách xác thực request JWT: issuer allowlist, signature/key per issuer, `iss`, `exp`, `aud`.
-3. Chính sách phân quyền: ai được đọc/tạo đơn của tenant nào, cách kết hợp scope và quyền thực tế, cách tránh `sub` trùng giữa issuer.
-4. Tối thiểu **sáu ca test âm tính** gồm token giả mạo A, token đúng issuer sai audience, ID token, token hết hạn, thiếu scope và token B đọc tenant A.
-5. Quy trình chuyển dần tài khoản từ issuer A sang C, thời điểm ngừng tin issuer A, cách giám sát và khôi phục nếu cấu hình mới gây lỗi.
+1. A trust configuration table for A, B, and C: issuer, audience, permission claims, tenant mapping, owner, and revocation rules.
+2. A JWT request validation policy: issuer allowlist, per-issuer signature/key checks, `iss`, `exp`, `aud`.
+3. An authorization policy: who can read/create orders for which tenant, how scopes combine with actual permissions, and how `sub` collisions across issuers are prevented.
+4. At least **six negative test cases** covering a forged A token, valid issuer with wrong audience, ID token, expired token, missing scope, and B token reading tenant A.
+5. A phased migration plan from issuer A to C, when to stop trusting A, how to monitor, and how to roll back if the new configuration causes errors.
 
-**Gợi ý thiết kế:** dùng allowlist định nghĩa từ phía server; JWT decoder riêng theo issuer và audience; lưu danh tính bằng `(iss, sub)`; chính sách quyền theo tenant/object; audit có issuer và mã nguyên nhân từ chối, không bao giờ log nguyên bearer token. Thêm issuer phải có phê duyệt; gỡ issuer phải làm các token của issuer đó không còn được chấp nhận tại RS.
+**Design hint:** use a server-defined allowlist; dedicated JWT decoders per issuer and audience; store identities as `(iss, sub)`; enforce tenant/object policies; audit with issuer and denial reason codes without ever logging raw bearer tokens. Require approval to add issuers, and ensure removing an issuer immediately stops the RS from accepting its tokens.
 
 ---
 
-**Ghi nhớ:** Resource server hỗ trợ nhiều issuer là một **hệ thống quản lý nhiều ranh giới tin cậy**, không phải chỉ là một bộ giải mã JWT với nhiều khóa. **Chọn đúng issuer → xác minh token với cấu hình của issuer đó → kiểm tra audience và vòng đời → phân quyền dữ liệu/tenant** là chuỗi kiểm tra không thể bỏ bước.
+**Key takeaway:** A multi-issuer resource server is a **system managing multiple trust boundaries**, not simply a JWT decoder loaded with extra keys. **Select the right issuer → verify the token against that issuer's configuration → check audience and lifecycle → authorize data and tenant** is a mandatory sequence where no step may be skipped.

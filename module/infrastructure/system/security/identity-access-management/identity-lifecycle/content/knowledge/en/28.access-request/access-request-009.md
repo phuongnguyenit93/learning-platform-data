@@ -1,216 +1,216 @@
-# Hủy yêu cầu truy cập trong Access Request và Identity Lifecycle Management
+# Canceling Access Requests in Access Request and Identity Lifecycle Management
 
-## 1. Hủy yêu cầu là gì và vì sao quan trọng?
+## 1. What Is Request Cancellation and Why Does It Matter?
 
-**Hủy yêu cầu truy cập** (*access request cancellation/withdrawal*) là hành động dừng việc tiếp tục xử lý một **yêu cầu cấp, thay đổi hoặc mở rộng quyền truy cập** khi yêu cầu đó không còn cần thiết, được gửi nhầm, hết căn cứ nghiệp vụ hoặc không còn được người có thẩm quyền duy trì. Đây là một phần của quy trình **Access Request Management** trong **Identity and Access Management (IAM)**.
+**Access request cancellation/withdrawal** is the action of halting further processing of a **request to grant, modify, or expand access** when it is no longer needed, submitted in error, loses business justification, or is no longer sustained by an authorized party. It is a core part of **Access Request Management** in **Identity and Access Management (IAM)**.
 
-Ví dụ: nhân viên Minh gửi yêu cầu cấp quyền `finance-report-exporter` cho dự án Orion. Trước khi quản lý phê duyệt, dự án được phân công lại nên Minh chọn “Hủy yêu cầu”. Hệ thống phải ngừng luồng phê duyệt liên quan, ghi nhận người hủy/lý do và **không cấp quyền phát sinh từ yêu cầu đó**. Tuy nhiên, nếu yêu cầu đã được phê duyệt và một connector đang thực hiện cấp quyền, một thao tác “hủy” đơn giản trên giao diện có thể **không đủ để ngăn quyền xuất hiện ở ứng dụng đích**.
+For example, employee Minh submits a request for `finance-report-exporter` on Project Orion. Before the manager approves, the project is reassigned, so Minh clicks "Cancel Request." The system must halt related approval steps, record who canceled and why, and **prevent any permissions arising from that request from being granted**. However, if the request was already approved and a connector is provisioning access, a simple UI "cancel" action may **not suffice to prevent permissions from appearing on the target application**.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, yêu cầu truy cập kết nối với vòng đời danh tính **Joiner–Mover–Leaver (JML)**: tạo danh tính và quyền ban đầu, thay vai trò và quyền khi đổi công việc, rồi thu hồi quyền khi nghỉ việc hoặc hết hợp đồng. Hủy yêu cầu cần phối hợp với **IGA, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và reconciliation** để tránh tạo quyền truy cập tồn dư.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, access requests tie into the **Joiner–Mover–Leaver (JML)** identity lifecycle: creating identities and initial permissions, updating roles and access upon job changes, and revoking access upon departure or contract end. Cancellation must coordinate with **IGA, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reconciliation** to avoid leaving residual access.
 
-**Mục tiêu bài học:** sau khi học, bạn có thể phân biệt hủy yêu cầu với từ chối/phê duyệt/thu hồi quyền, thiết kế vòng đời trạng thái, xác định ai được hủy trong từng thời điểm, giải quyết race condition với provisioning, xử lý yêu cầu nhiều hệ thống, bảo vệ API hủy, và kiểm chứng rằng **không có quyền không mong muốn được cấp hoặc tiếp tục tồn tại do yêu cầu đã hủy**.
+**Lesson Objectives:** After completing this lesson, you will be able to distinguish cancellation from rejection/approval/revocation, design state lifecycles, determine who can cancel at each stage, resolve race conditions with provisioning, handle multi-target requests, secure cancellation APIs, and verify that **no unintended access is granted or persists from a canceled request**.
 
-> **Điểm mấu chốt:** “Yêu cầu đã hủy” là một **trạng thái của workflow**. Nó không tự chứng minh mọi thay đổi tại **target account/entitlement**, phiên hay token đã được ngăn hoặc đảo ngược. Khi tác vụ cấp quyền đã khởi chạy, cần theo dõi cả **trạng thái thực thi** và **quyền thực tế**.
+> **Key Point:** "Request canceled" is a **workflow state**. It does not prove by itself that changes to **target accounts/entitlements**, sessions, or tokens were prevented or reversed. Once provisioning jobs start, track both **execution state** and **actual permissions**.
 
-## 2. Phân biệt Cancel, Withdraw, Reject, Expire, Revoke và Rollback
+## 2. Distinguishing Cancel, Withdraw, Reject, Expire, Revoke, and Rollback
 
-Các từ “hủy”, “rút”, “từ chối”, “hết hạn” và “thu hồi” có thể được dùng không nhất quán trong sản phẩm. Một hệ thống nên định nghĩa **ý nghĩa nghiệp vụ và hiệu lực kỹ thuật** rõ ràng.
+Terms like "cancel," "withdraw," "reject," "expire," and "revoke" are used inconsistently across products. A system must define explicit **business meanings and technical effects**.
 
-| Thuật ngữ | Đối tượng | Khi thường xảy ra | Hệ quả cần bảo đảm |
+| Term | Target Object | Typical Occurrence | Guarantee Required |
 | --- | --- | --- | --- |
-| **Cancel/Withdraw request** | Yêu cầu đang xử lý | Người yêu cầu không còn cần quyền hoặc gửi nhầm | Dừng các bước chưa thực hiện; xử lý cấp quyền đang chạy |
-| **Reject/Deny request** | Quyết định phê duyệt yêu cầu | Approver hoặc policy từ chối | Không cấp quyền theo yêu cầu bị từ chối; ghi lý do |
-| **Expire request** | Yêu cầu chưa xử lý hết trước deadline | Hết thời gian bổ sung thông tin/phê duyệt | Không tiếp tục workflow, ngăn thực thi muộn |
-| **Revoke access** | Quyền, group membership, account, credential hoặc phiên đã được cấp | Hết nhu cầu, Mover, Leaver, sự cố | Quyền thực tế bị thu hồi và được xác minh ở đích |
-| **Rollback/Compensation** | Thay đổi provisioning đã thực hiện hoặc đang thực hiện | Hủy giữa chừng, một phần lỗi | Hoàn tác có điều kiện và theo nguồn sở hữu quyền |
-| **Delete request record** | Dữ liệu lưu về request | Theo retention sau khi không còn cần lưu | Không thay thế cancel/revoke; không xóa mất audit |
-| **Disable account** | Tài khoản tại đích/IdP | Leaver hoặc chặn an ninh | Ngăn sử dụng account theo khả năng nền tảng |
-| **Logout/session termination** | Phiên đăng nhập | Người dùng đăng xuất hoặc admin buộc kết thúc | Không tự xóa role hay entitlement |
+| **Cancel/Withdraw request** | In-flight request | Requester no longer needs access or mis-submitted | Stop unexecuted steps; handle running provisioning |
+| **Reject/Deny request** | Request approval decision | Approver or policy declines | Do not grant access from rejected request; log reason |
+| **Expire request** | Request unfinished before deadline | Info-gathering or approval timed out | Stop workflow continuation, block late execution |
+| **Revoke access** | Granted permission, group membership, account, credential, or session | Need ended, Mover, Leaver, incident | Actual access removed and verified at target |
+| **Rollback/Compensation** | Executed or in-flight provisioning mutations | Mid-flight cancel, partial failure | Conditional reversal respecting permission ownership |
+| **Delete request record** | Stored request data | Post-retention when no longer kept | Never replaces cancel/revoke; never erases audits |
+| **Disable account** | Account at target/IdP | Leaver or security block | Prevents account use per platform capabilities |
+| **Logout/session termination** | Login session | User signs out or admin forces termination | Does not automatically remove roles or entitlements |
 
-**Withdraw** có thể được hệ thống định nghĩa là “người gửi rút trước phê duyệt”, còn **Cancel** có thể là tên thao tác chung. Không có yêu cầu rằng mọi sản phẩm phải dùng chính xác cặp tên này; trong bài, **hủy yêu cầu** bao trùm hành động dừng request **theo trạng thái và chính sách**.
+Some systems define **Withdraw** as "sender pulls back pre-approval" and **Cancel** as the general operation. Products do not have to adopt those exact names; here, **request cancellation** covers stopping a request **per state and policy**.
 
-**Quan trọng:** khi request đã `FULFILLED`, “hủy request” không thể được dùng thay cho **access revocation**. Hệ thống nên yêu cầu luồng thu hồi độc lập hoặc **chuyển request hủy thành tác vụ thu hồi có liên kết và xác minh**, chứ không chỉ thay nhãn lịch sử sang `CANCELLED`.
+**Important:** once a request is `FULFILLED`, "canceling the request" cannot substitute for **access revocation**. Systems should require an independent revocation flow or **convert the cancel action into a linked, verified revocation task**, rather than relabeling history to `CANCELLED`.
 
-### Ba câu hỏi trước khi hủy
+### Three Questions Before Canceling
 
-1. **Yêu cầu đang ở trạng thái nào?** Chờ duyệt, đã duyệt nhưng chưa cấp, đang cấp, cấp một phần hay đã hoàn tất?
-2. **Ai có quyền hủy?** Người yêu cầu, người được cấp, manager/sponsor, approver, owner hoặc IAM operator?
-3. **Hệ thống đã thay đổi quyền chưa?** Đã thêm nhóm, cấp license, active privileged role, tạo account, phát token/credential hoặc tạo phiên chưa?
+1. **What state is the request in?** Pending approval, approved yet unprovisioned, provisioning, partially granted, or fulfilled?
+2. **Who is authorized to cancel?** Requester, beneficiary, manager/sponsor, approver, owner, or IAM operator?
+3. **Has the system already altered permissions?** Were groups added, licenses assigned, privileged roles activated, accounts created, tokens/credentials issued, or sessions started?
 
-Không có câu trả lời cho câu 3 thì **chưa có cơ sở** để tuyên bố “quyền không bị cấp” sau hủy.
+Without answering question 3, there is **no basis** to claim "no access was granted" post-cancellation.
 
-## 3. Yêu cầu truy cập gồm những thông tin nào?
+## 3. What Information Does an Access Request Contain?
 
-Để có thể hủy an toàn, một access request cần có **định danh ổn định và dữ liệu phục vụ tương quan workflow–provisioning**. Ví dụ cấu trúc nghiệp vụ:
+To cancel safely, an access request requires **stable identifiers and data correlating workflow to provisioning**. Example business structure:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `requestId` | Khóa bất biến của yêu cầu |
-| `requestType` | Cấp mới, gia hạn, thay role, quyền tạm hoặc đặc quyền |
-| `requesterIdentityId` | Người/automation gửi yêu cầu |
-| `beneficiaryIdentityId` | Chủ thể dự kiến nhận quyền; có thể khác requester |
-| `targetAccountId` | Tài khoản tại ứng dụng đích, nếu đã được liên kết |
-| `targetSystemId` và `tenantId` | Hệ thống/tenant chịu tác động |
-| `entitlementId`, `resourceScope` | Vai trò/quyền/tài nguyên chính xác |
-| `businessJustification` | Nhu cầu, dự án/ticket/hợp đồng liên quan |
-| `requestedFrom`, `requestedUntil` | Cửa sổ quyền mong muốn |
-| `workflowState` | Trạng thái yêu cầu và phê duyệt |
-| `executionState` | Trạng thái các thao tác provisioning tại đích |
-| `requestVersion` | Phiên bản chống sửa cạnh tranh hoặc dùng bản cũ |
-| `sourceEventId`, `lifecycleGeneration` | Liên kết tới sự kiện JML khi có |
-| `approvers`, `policyVersion` | Quyết định và chính sách phê duyệt |
-| `cancelRequestedBy`, `cancelReason`, `cancelRequestedAt` | Dấu vết hủy |
-| `linkedRevocationId` | Tác vụ thu hồi khi quyền đã được cấp |
-| `targetOperationIds` | Các lệnh provisioning và kết quả có thể đối soát |
+| `requestId` | Immutable request key |
+| `requestType` | New grant, extension, role change, temporary, or privileged |
+| `requesterIdentityId` | Person/automation submitting the request |
+| `beneficiaryIdentityId` | Intended recipient; may differ from requester |
+| `targetAccountId` | Account on target app, if correlated |
+| `targetSystemId` and `tenantId` | Affected system/tenant |
+| `entitlementId`, `resourceScope` | Exact role/permission/resource |
+| `businessJustification` | Need, related project/ticket/contract |
+| `requestedFrom`, `requestedUntil` | Desired access window |
+| `workflowState` | Request and approval state |
+| `executionState` | State of target provisioning operations |
+| `requestVersion` | Version guarding concurrent edits or stale reads |
+| `sourceEventId`, `lifecycleGeneration` | Link to JML event when applicable |
+| `approvers`, `policyVersion` | Approval decisions and policy version |
+| `cancelRequestedBy`, `cancelReason`, `cancelRequestedAt` | Cancellation audit trail |
+| `linkedRevocationId` | Revocation task when access was already provisioned |
+| `targetOperationIds` | Provisioning commands and reconcilable results |
 
-**Requester không phải lúc nào cũng là beneficiary.** Manager có thể xin quyền cho nhân viên; một automation của HRIS có thể gửi birthright access theo chính sách. Một người được hưởng quyền có thể không được phép tự hủy một yêu cầu do doanh nghiệp bắt buộc cấp, và một requester cũng có thể không được phép hủy quyền do người khác sở hữu sau khi đã hoàn tất.
+**The requester is not always the beneficiary.** Managers request for employees; HRIS automation submits policy-driven birthright access. A beneficiary may lack permission to self-cancel mandatory corporate access, and a requester may lack authority to cancel owner-governed access after fulfillment.
 
-**Không dùng email hoặc tên hiển thị làm khóa chính** để hủy và thu hồi: những giá trị này có thể thay đổi hoặc tái sử dụng. Phải dùng `requestId`, identity ID, entitlement ID và ID account/tài nguyên đích đã được xác minh.
+**Never use email or display name as the primary key** for cancellation or revocation: those values change or get recycled. Always use verified `requestId`, identity IDs, entitlement IDs, and target account/resource IDs.
 
-## 4. Ai có quyền hủy yêu cầu?
+## 4. Who Is Authorized to Cancel a Request?
 
-Quyền hủy là một **quyết định authorization**, không phải thuộc tính của nút giao diện. Người gọi API phải được xác thực và đối chiếu với **request cụ thể**, tenant, trạng thái và chính sách.
+Cancellation rights are an **authorization decision**, not a UI button attribute. API callers must be authenticated and checked against **the specific request**, tenant, state, and policy.
 
-| Actor | Quyền hủy có thể phù hợp | Giới hạn cần kiểm tra |
+| Actor | Appropriate Cancellation Authority | Limits to Enforce |
 | --- | --- | --- |
-| **Requester** | Rút request do mình tạo khi còn chờ xử lý | Không mặc định hủy request của người khác hoặc quyền đã cấp |
-| **Beneficiary** | Từ chối quyền tự chọn, rút request theo chính sách | Không được hủy quyền bắt buộc do tổ chức duy trì |
-| **Manager/sponsor** | Hủy request đã bảo trợ khi nhu cầu/hợp đồng đổi | Phải đúng quan hệ quản lý/sponsor còn hiệu lực |
-| **Approver** | Từ chối request hoặc kết thúc yêu cầu theo policy | Không dùng “cancel” để bỏ qua quy trình phê duyệt/audit |
-| **Application/data owner** | Ngừng một request vì scope hoặc risk không phù hợp | Chỉ trong phạm vi ứng dụng/tài nguyên mình sở hữu |
-| **IAM/IGA operator** | Can thiệp vào request treo hoặc sự cố | Quyền quản trị giới hạn, reason code, audit và SoD |
-| **Automation JML** | Hủy các request còn mở khi Leaver/contract expiry | Chỉ tác động đúng identity, đúng lifecycle generation |
-| **PAM operator** | Hủy request privileged activation theo quy trình | Không đồng nghĩa revoke mọi active session nếu không thực hiện riêng |
+| **Requester** | Withdraw self-created pending requests | Cannot by default cancel others' requests or granted access |
+| **Beneficiary** | Decline optional access, withdraw per policy | Cannot cancel mandatory organizational access |
+| **Manager/sponsor** | Cancel sponsored request when need/contract changes | Must hold active manager/sponsor relationship |
+| **Approver** | Reject or terminate request per policy | Never use "cancel" to bypass approval/audit trails |
+| **Application/data owner** | Halt a request due to improper scope or risk | Strictly within owned applications/resources |
+| **IAM/IGA operator** | Intervene on stuck requests or incidents | Scoped admin rights, reason codes, audit, and SoD |
+| **JML Automation** | Cancel open requests on Leaver/contract expiry | Affect only exact identity and lifecycle generation |
+| **PAM operator** | Cancel privileged activation requests per procedure | Does not automatically revoke active sessions unless executed separately |
 
-### Những nguyên tắc authorization
+### Authorization Principles
 
-- **Default deny** nếu actor không đúng tenant hoặc không có quan hệ hợp lệ với request.
-- **Trạng thái là một điều kiện của quyền hủy**: quyền rút trước duyệt không mặc nhiên bao gồm thao tác thu hồi một assignment đã active.
-- **Phân tách nhiệm vụ (SoD)**: một admin không nên có thể tự nâng quyền, tự phê duyệt và tùy tiện hủy bằng chứng request.
-- **Không tin requester ID trong body**: actor phải đến từ session/token đã xác minh; beneficiary và owner phải tra từ bản ghi request.
-- **Quyền ưu tiên an ninh**: khi có Leaver/sự cố, cơ chế hủy do nguồn có thẩm quyền không nên bị chặn chỉ vì requester cá nhân đã mất quyền login; cần workflow machine-to-machine được cấp quyền đúng.
+- **Default deny** if the actor is in the wrong tenant or lacks a valid relationship to the request.
+- **State conditions cancellation authority**: pre-approval withdrawal does not automatically cover revoking an active assignment.
+- **Separation of Duties (SoD)**: admins should not be able to self-elevate, self-approve, and arbitrarily cancel request evidence.
+- **Never trust `requesterId` in request bodies**: derive the actor from verified sessions/tokens; read beneficiary and owner from stored records.
+- **Security priority:** during Leaver/incidents, authoritative cancellation must not fail because the individual requester lost login rights; use properly authorized machine-to-machine workflows.
 
-Ví dụ, API `POST /access-requests/req-52/cancel` không được cho phép Alice hủy yêu cầu của Bob chỉ vì Alice đoán được `req-52`. Đó là lỗi **Broken Object-Level Authorization (BOLA/IDOR)**.
+For example, `POST /access-requests/req-52/cancel` must never allow Alice to cancel Bob's request merely by guessing `req-52`. That would be **Broken Object-Level Authorization (BOLA/IDOR)**.
 
-## 5. Vòng đời trạng thái của một Access Request
+## 5. Access Request State Lifecycle
 
-Một mô hình đơn giản chỉ có `PENDING` và `CANCELLED` khó giải quyết cấp quyền bất đồng bộ. Nên phân biệt **request workflow state** với **target execution state**, đồng thời định nghĩa rõ những trạng thái cuối.
+A simplistic model with only `PENDING` and `CANCELLED` struggles with asynchronous provisioning. Separate **request workflow state** from **target execution state**, and explicitly define terminal states.
 
-### Mô hình trạng thái minh họa
+### Illustrative State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Nộp
-    DRAFT --> CANCELLED: Hủy bản nháp
-    SUBMITTED --> PENDING_APPROVAL: Vào luồng duyệt
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    PENDING_APPROVAL --> CANCELLED: Rút trước cấp
-    PENDING_APPROVAL --> APPROVED: Phê duyệt
-    PENDING_APPROVAL --> EXPIRED: Quá hạn
-    APPROVED --> SCHEDULED: Chờ ngày hiệu lực
-    APPROVED --> PROVISIONING: Bắt đầu thực thi
-    SCHEDULED --> PROVISIONING: Đến lịch
-    APPROVED --> CANCEL_REQUESTED: Hủy trước/giữa thực thi
-    SCHEDULED --> CANCEL_REQUESTED: Hủy lịch
-    PROVISIONING --> FULFILLED: Tất cả đích hoàn tất
-    PROVISIONING --> PARTIAL: Một số đích lỗi
-    PROVISIONING --> CANCEL_REQUESTED: Hủy trong lúc chạy
-    PARTIAL --> CANCEL_REQUESTED: Hủy phần còn lại
-    CANCEL_REQUESTED --> CANCELLED: Xác minh không còn cấp quyền ngoài ý muốn
-    CANCEL_REQUESTED --> CANCELLATION_PARTIAL: Không thể dừng/thu hồi hết
-    CANCELLATION_PARTIAL --> CANCELLED: Khắc phục và readback
+    DRAFT --> SUBMITTED: Submit
+    DRAFT --> CANCELLED: Cancel draft
+    SUBMITTED --> PENDING_APPROVAL: Enter approval
+    PENDING_APPROVAL --> REJECTED: Reject
+    PENDING_APPROVAL --> CANCELLED: Withdraw pre-grant
+    PENDING_APPROVAL --> APPROVED: Approve
+    PENDING_APPROVAL --> EXPIRED: Time out
+    APPROVED --> SCHEDULED: Wait for effective date
+    APPROVED --> PROVISIONING: Start execution
+    SCHEDULED --> PROVISIONING: Schedule due
+    APPROVED --> CANCEL_REQUESTED: Cancel before/during execution
+    SCHEDULED --> CANCEL_REQUESTED: Cancel schedule
+    PROVISIONING --> FULFILLED: All targets complete
+    PROVISIONING --> PARTIAL: Some targets fail
+    PROVISIONING --> CANCEL_REQUESTED: Cancel while running
+    PARTIAL --> CANCEL_REQUESTED: Cancel remainder
+    CANCEL_REQUESTED --> CANCELLED: Verified zero unintended grants
+    CANCEL_REQUESTED --> CANCELLATION_PARTIAL: Unable to halt/revoke all
+    CANCELLATION_PARTIAL --> CANCELLED: Remediate and readback
     FULFILLED --> [*]
     REJECTED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ```
 
-Đây là **state machine gợi ý**, không phải enum bắt buộc của mọi IAM/IGA. Sản phẩm có thể dùng `WITHDRAWN`, `TERMINATED`, `CANCELLED_AFTER_APPROVAL` hoặc tách những trạng thái thành workflow con. Quan trọng là **ngữ nghĩa cuối** phải không mâu thuẫn với quyền thực tế.
+This is a **suggested state machine**, not a mandatory enum for all IAM/IGA tools. Products may use `WITHDRAWN`, `TERMINATED`, `CANCELLED_AFTER_APPROVAL`, or split sub-workflows. What matters is that **final semantics** never contradict actual permissions.
 
-### Phân biệt trạng thái workflow và execution
+### Distinguishing Workflow State and Execution State
 
-| Workflow state | Execution state có thể đi kèm | Ý nghĩa chính |
+| Workflow State | Accompanying Execution States | Primary Meaning |
 | --- | --- | --- |
-| `PENDING_APPROVAL` | `NOT_STARTED` | Chưa có cơ sở để cấp quyền |
-| `APPROVED` | `NOT_STARTED` hoặc `QUEUED` | Có quyết định phê duyệt, chưa chắc đã thực thi |
-| `PROVISIONING` | `RUNNING` | Có thể đã có side effect ở một đích |
-| `CANCEL_REQUESTED` | `QUEUED`, `RUNNING` hoặc `UNKNOWN` | Đang cố dừng/cancel hoặc xử lý quyền đã cấp |
-| `CANCELLATION_PARTIAL` | `SOME_GRANTED` hoặc `UNVERIFIED` | Chưa đủ bằng chứng không có quyền tồn dư |
-| `CANCELLED` | `NONE_GRANTED` hoặc `COMPENSATED_VERIFIED` | Đạt phạm vi hủy đã cam kết |
-| `FULFILLED` | `ALL_GRANTED_VERIFIED` | Quyền đã cấp; cần revoke nếu sau này không còn cần |
+| `PENDING_APPROVAL` | `NOT_STARTED` | No basis to grant access yet |
+| `APPROVED` | `NOT_STARTED` or `QUEUED` | Approval decided; may not be executed yet |
+| `PROVISIONING` | `RUNNING` | Side effects may already exist on a target |
+| `CANCEL_REQUESTED` | `QUEUED`, `RUNNING`, or `UNKNOWN` | Attempting to stop/cancel or remediate granted access |
+| `CANCELLATION_PARTIAL` | `SOME_GRANTED` or `UNVERIFIED` | Insufficient proof of zero residual access |
+| `CANCELLED` | `NONE_GRANTED` or `COMPENSATED_VERIFIED` | Committed cancellation scope achieved |
+| `FULFILLED` | `ALL_GRANTED_VERIFIED` | Access granted; needs revocation if later unneeded |
 
-**Không ép chuyển `FULFILLED → CANCELLED` để “xóa yêu cầu cũ”.** Nếu request đã hoàn tất, nên giữ lịch sử `FULFILLED`, rồi tạo **linked revoke workflow** với trạng thái riêng. Nếu tổ chức dùng thuật ngữ “cancel access” cho tác vụ này, giao diện/API vẫn cần phân biệt nó là **thu hồi quyền đã cấp**, không chỉ rút yêu cầu.
+**Never force `FULFILLED → CANCELLED` to "erase old requests."** Once fulfilled, keep `FULFILLED` history and launch a **linked revoke workflow** with its own state. Even if an organization labels that action "cancel access," UI/APIs must distinguish **revoking granted access** from withdrawing a request.
 
-## 6. Điều kiện hủy theo từng giai đoạn
+## 6. Cancellation Conditions by Stage
 
-| Giai đoạn | Có thể làm gì? | Điều cần xác minh |
+| Stage | What Can Be Done? | What to Verify |
 | --- | --- | --- |
-| **DRAFT** | Xóa/hủy bản nháp của requester | Không có tác vụ cấp quyền đã phát sinh |
-| **SUBMITTED/PENDING_APPROVAL** | Rút/hủy request; ngừng nhắc duyệt | Không có approval/execution cạnh tranh vừa hoàn tất |
-| **APPROVED, NOT_STARTED** | Hủy lịch và ngăn provisioning worker | Không còn job đã lấy khỏi queue chuẩn bị chạy |
-| **SCHEDULED** | Hủy trước `effectiveAt` | Scheduler không phát tác vụ sau khi cancel |
-| **PROVISIONING** | Đánh dấu `CANCEL_REQUESTED`, chặn bước chưa chạy, điều tra bước đang chạy | Có thể phải bù/thu hồi quyền đã cấp |
-| **PARTIAL** | Hủy các bước chưa hoàn tất và xử lý các bước đã thành công | Không vô tình thu hồi quyền thuộc request khác |
-| **FULFILLED** | Không “rút request” theo nghĩa trước cấp; tạo revoke/change request | Actual permission và session/token cần xử lý |
-| **REJECTED/EXPIRED/CANCELLED** | Idempotent no-op hoặc trả trạng thái cuối, theo API contract | Không tạo tác động mới/khôi phục quyền |
+| **DRAFT** | Delete/cancel requester's draft | Zero provisioning tasks created |
+| **SUBMITTED/PENDING_APPROVAL** | Withdraw/cancel request; stop reminders | No concurrent approval/execution just completed |
+| **APPROVED, NOT_STARTED** | Unschedule and block provisioning workers | No dequeued job about to run |
+| **SCHEDULED** | Cancel before `effectiveAt` | Scheduler will not emit jobs post-cancel |
+| **PROVISIONING** | Mark `CANCEL_REQUESTED`, block unstarted steps, inspect running steps | May need compensating revocation for landed access |
+| **PARTIAL** | Cancel unfinished steps and address succeeded steps | Avoid accidentally revoking access owned by other requests |
+| **FULFILLED** | Cannot "withdraw" pre-grant; open revoke/change request | Handle actual permissions and sessions/tokens |
+| **REJECTED/EXPIRED/CANCELLED** | Idempotent no-op or return terminal state per API contract | Zero new side effects or resurrected access |
 
-Một request đã được **phê duyệt** không phải lúc nào cũng đã được **cấp quyền**. Trong một số hệ thống, việc phê duyệt và provisioning xảy ra gần như ngay lập tức; hệ thống phải dựa vào **execution ledger** thay vì giả định trạng thái `APPROVED` chưa có tác động.
+An **approved** request is not always **provisioned** yet. In some platforms, approval and provisioning happen almost immediately; rely on an **execution ledger** rather than assuming `APPROVED` has zero side effects.
 
-### Hủy quyền bắt buộc có được phép không?
+### Is Canceling Mandatory Access Permitted?
 
-Một số quyền là **birthright access** hoặc do chính sách tổ chức yêu cầu. Ví dụ, tài khoản employee cần quyền truy cập cổng nội bộ để hoàn tất quy trình nhân sự. Nếu quyền là bắt buộc, requester có thể không có quyền tự hủy; hệ thống cần chuyển yêu cầu tới **thay đổi điều kiện nghiệp vụ** hoặc admin policy, thay vì cho phép vô hiệu hóa tùy ý. Quyết định phụ thuộc nguồn có thẩm quyền và quy tắc tổ chức.
+Some permissions are **birthright access** or mandated by corporate policy—e.g., employees needing intranet portal access to complete HR tasks. When access is mandatory, requesters may lack authority to self-cancel; route the need to **updating business conditions** or admin policy rather than allowing arbitrary opt-out. Decisions depend on authoritative sources and organizational rules.
 
-## 7. Hủy trước phê duyệt: trường hợp đơn giản nhưng vẫn cần kiểm soát
+## 7. Canceling Before Approval: Simple Yet Still Requires Controls
 
-Ở trạng thái `PENDING_APPROVAL), tác động mong muốn là **dừng workflow**, không tạo quyền mới.
+In `PENDING_APPROVAL`, the goal is **halting the workflow** without creating access.
 
-Một trình tự an toàn:
+Safe sequence:
 
-1. Người dùng được xác thực gửi `CancelRequest(requestId, reason)`.
-2. IAM đọc request thuộc đúng tenant và kiểm tra quyền actor.
-3. Kiểm tra version hiện tại, tránh cạnh tranh với approval đồng thời.
-4. Chuyển trạng thái theo giao dịch có điều kiện sang `CANCELLED` nếu chắc chắn **chưa có tác vụ provisioning**.
-5. Ghi audit và sự kiện `AccessRequestCancelled` cùng version mới.
-6. Ngừng nhắc duyệt, ngăn approval action sau đó, đóng ticket liên quan theo quy tắc.
-7. Thông báo requester/beneficiary/approver những người thực sự cần biết.
-8. Đối soát để bảo đảm không có job provisioning được xếp hàng hoặc thực thi từ snapshot cũ.
+1. Authenticated user calls `CancelRequest(requestId, reason)`.
+2. IAM reads the request within the right tenant and checks actor authorization.
+3. Verify current version to prevent races with concurrent approval.
+4. Conditionally transition to `CANCELLED` if certain **zero provisioning jobs exist**.
+5. Log audit and `AccessRequestCancelled` event with new version.
+6. Stop approval reminders, reject subsequent approval calls, and close linked tickets per rules.
+7. Notify only requester/beneficiary/approvers who genuinely need to know.
+8. Reconcile to ensure no provisioning job sits queued or runs from a stale snapshot.
 
-### Hủy không phải xóa lịch sử phê duyệt
+### Canceling Does Not Erase Approval History
 
-Nếu một approver đã nhận thông báo hoặc đã đọc request, hệ thống vẫn nên giữ lịch sử request theo retention. Có thể cần audit ai đã xem, phê duyệt hoặc cố phê duyệt sau khi hủy. **Không xóa request record khỏi database chỉ để nó biến mất khỏi inbox**; hãy chuyển trạng thái và lọc khỏi danh sách “cần xử lý”.
+If an approver already received notices or viewed the request, retain request history per retention policy. Audits may need who viewed, approved, or attempted post-cancel approval. **Never delete request rows from the database just to clear an inbox**; transition state and filter them from "action needed" lists.
 
-### Thông báo bị trễ
+### Delayed Notifications
 
-Một approver có thể bấm link email cũ sau khi requester đã hủy. API phê duyệt phải kiểm tra **trạng thái mới nhất** và từ chối hành động, không tin vào thông báo hoặc trang UI đã tải từ nhiều phút trước.
+An approver may click an old email link after the requester canceled. Approval APIs must check **the latest state** and reject the action, never trusting stale notifications or UI pages loaded minutes earlier.
 
-## 8. Hủy sau phê duyệt nhưng trước cấp quyền
+## 8. Canceling After Approval Yet Before Provisioning
 
-Đây là giai đoạn dễ bị nhầm: **approval đã có**, nhưng quyền có thể chưa tạo ở đích vì hệ thống đang chờ lịch hoặc queue.
+This stage causes frequent confusion: **approval exists**, yet target access may not exist yet due to schedules or queues.
 
-Ví dụ timeline:
+Example timeline:
 
 ```text
-09:00  Request R-104 được approve
-09:01  IAM tạo queued operation G-77 để thêm User vào Group
-09:02  Requester gửi lệnh cancel R-104
-09:03  Worker lấy G-77 từ queue
-09:04  SCIM provider trả 200
+09:00  Request R-104 approved
+09:01  IAM enqueues operation G-77 to add User to Group
+09:02  Requester sends cancel R-104
+09:03  Worker dequeues G-77
+09:04  SCIM provider returns 200
 ```
 
-Nếu worker chỉ đọc payload `G-77` được tạo lúc 09:01 mà **không kiểm tra request còn hợp lệ ở 09:03**, hệ thống có thể cấp quyền sau khi request đã hủy. Để tránh:
+If the worker reads only the `G-77` payload created at 09:01 without **re-checking whether the request remains valid at 09:03**, the system grants access after cancellation. To prevent this:
 
-- Cancel phải **đánh dấu trạng thái và version** bền vững trước khi xác nhận cho requester.
-- Worker kiểm tra **trạng thái hiện hành, request version và eligibility** ngay trước khi thực thi side effect.
-- Job đã enqueue nhưng chưa bắt đầu có thể được **skip** và ghi reason `CANCELLED_REQUEST`.
-- Nếu worker đã bắt đầu, cancel chuyển sang **`CANCEL_REQUESTED`** và chờ kết quả thực tế; không giả định có thể “thu hồi lệnh HTTP” đã gửi.
-- Sau khi bảo đảm không có grant được thực hiện, workflow có thể chuyển sang `CANCELLED`.
+- Cancellation must **persistently update state and version** before confirming to the requester.
+- Workers check **live state, request version, and eligibility** immediately before executing side effects.
+- Enqueued but unstarted jobs can be **skipped** with reason `CANCELLED_REQUEST`.
+- If the worker already started, cancel transitions to **`CANCEL_REQUESTED`** and awaits actual outcomes; never assume an in-flight HTTP call can be "pulled back."
+- Only after ensuring zero grants landed can the workflow transition to `CANCELLED`.
 
-**Chỉ xóa message trong queue chưa đủ** nếu job đã được consumer lấy, có retry trong dead-letter queue hoặc được tạo bởi một connector khác. Cần chặn ở **nguồn quyết định** và tại nơi thực thi.
+**Merely deleting a queue message is insufficient** if a consumer already popped the job, retries sit in a dead-letter queue, or another connector created work. Block at both **decision source** and execution point.
 
-## 9. Hủy khi provisioning đang chạy: race condition và kết quả không chắc chắn
+## 9. Canceling While Provisioning Runs: Race Conditions and Uncertain Outcomes
 
-Một cuộc đua (*race condition*) xảy ra khi cancel và thao tác grant cùng truy cập trạng thái nhưng không có thứ tự áp dụng được bảo đảm.
+A race condition occurs when cancellation and granting access shared state without guaranteed ordering.
 
 ```mermaid
 sequenceDiagram
@@ -221,34 +221,34 @@ sequenceDiagram
     participant W as Provisioning Worker
     participant T as Target App/SCIM
     U->>A: Cancel R-104
-    A->>DB: Ghi CANCEL_REQUESTED và version mới
-    W->>DB: Đọc lại request + operation lease
-    alt Worker chưa được phép bắt đầu
-        W->>W: Skip grant và ghi audit
+    A->>DB: Record CANCEL_REQUESTED and new version
+    W->>DB: Re-read request + operation lease
+    alt Worker not permitted to start
+        W->>W: Skip grant and log audit
         W-->>DB: Operation CANCELLED_NOT_EXECUTED
-    else Operation đã gửi đến target
-        W->>T: Grant có thể hoàn tất
+    else Operation already sent to target
+        W->>T: Grant may complete
         T-->>W: Success/timeout/unknown
-        W->>DB: Ghi observed outcome hoặc UNKNOWN
-        A->>T: Điều phối readback/compensation khi có căn cứ
+        W->>DB: Record observed outcome or UNKNOWN
+        A->>T: Coordinate readback/compensation if warranted
     end
-    A->>DB: Đánh giá trạng thái cuối theo observed access
-    A-->>U: CANCELLED hoặc CANCELLATION_PARTIAL
+    A->>DB: Compute final state from observed access
+    A-->>U: CANCELLED or CANCELLATION_PARTIAL
 ```
 
-Một lệnh HTTP có thể **đã được xử lý ở server** dù client nhận timeout. Vì vậy cancel không nên tuyên bố “không cấp quyền” chỉ vì không có response. Nếu không biết đã cấp chưa, dùng trạng thái **UNKNOWN/UNVERIFIED** và readback theo ID target.
+An HTTP call may **have been processed on the server** even if the client timed out. Therefore, cancellation must never claim "no access granted" simply because no response arrived. When uncertain, mark **`UNKNOWN`/`UNVERIFIED`** and perform target-ID readback.
 
-### Chống lost update bằng version
+### Preventing Lost Updates With Versioning
 
-Hãy hình dung Approval và Cancel chạy đồng thời:
+Suppose Approval and Cancel run simultaneously:
 
-- Approval đọc request version 8 và chuẩn bị chuyển sang `APPROVED`.
-- Cancel cũng đọc version 8 và muốn chuyển sang `CANCELLED`.
+- Approval reads request version 8 and prepares to transition to `APPROVED`.
+- Cancel also reads version 8 and wants to transition to `CANCELLED`.
 
-Nếu cả hai ghi mù quáng, thao tác ghi sau có thể che khuất lịch sử của thao tác trước. Sử dụng **optimistic concurrency/CAS** hoặc transaction thích hợp:
+If both write blindly, the later write overwrites the earlier history. Use **optimistic concurrency/CAS** or appropriate transactions:
 
 ```sql
--- SQL minh họa cho workflow DB, không phải SCIM API
+-- Illustrative SQL for workflow DB, not SCIM API
 UPDATE access_request
 SET workflow_state = 'CANCEL_REQUESTED',
     version = version + 1,
@@ -259,74 +259,74 @@ WHERE request_id = :request_id
   AND workflow_state IN ('APPROVED', 'SCHEDULED', 'PROVISIONING');
 ```
 
-Nếu không cập nhật được bản ghi, tải lại trạng thái, xác định yêu cầu đã bị hủy/hoàn tất hay đã đổi version, rồi trả kết quả theo contract. **Không cập nhật theo `requestId` duy nhất mà bỏ qua điều kiện trạng thái và thẩm quyền.**
+If zero rows update, reload state to see if it was already canceled, completed, or incremented, and respond per API contract. **Never update solely by `requestId` while skipping state and authority guards.**
 
-### Race sau lần kiểm tra cuối
+### Races After the Final Check
 
-Ngay cả worker kiểm tra `ACTIVE` trước khi gửi request, cancel vẫn có thể đến **sau lần check nhưng trước HTTP grant**. Muốn có bảo đảm mạnh, cần **lease/fencing token, serialization hoặc một trạng thái `RUNNING` được khóa giao dịch** và đường compensation có giám sát. Không thể tạo một transaction nguyên tử xuyên nhiều SaaS nếu các hệ thống không hỗ trợ.
+Even if a worker verifies `ACTIVE` before calling the target, cancellation can arrive **between that check and the HTTP grant**. Strong guarantees require **leases/fencing tokens, serialization, or transactionally locked `RUNNING` states** plus monitored compensation. One atomic transaction cannot span unrelated SaaS APIs that lack distributed transaction support.
 
-## 10. Hủy một yêu cầu nhiều đích: partial cancellation
+## 10. Canceling Multi-Target Requests: Partial Cancellation
 
-Một request có thể tạo **nhiều operation**:
+A single request can spawn **multiple operations**:
 
 ```text
-Access Request R-530: "Gia nhập dự án Orion"
-  O-01: Tạo User tại Project Portal       -> SUCCEEDED
-  O-02: Thêm vào Group readers            -> SUCCEEDED
-  O-03: Gán license analytics             -> QUEUED
-  O-04: Cấp role report-exporter tại SaaS  -> RUNNING
-  O-05: Gửi thông báo                     -> NOT_STARTED
+Access Request R-530: "Join Project Orion"
+  O-01: Create User in Project Portal        -> SUCCEEDED
+  O-02: Add to Group readers                 -> SUCCEEDED
+  O-03: Assign analytics license             -> QUEUED
+  O-04: Grant report-exporter role in SaaS   -> RUNNING
+  O-05: Send notification                    -> NOT_STARTED
 ```
 
-Khi cancel ở trạng thái này:
+When canceled in this state:
 
-1. Chặn O-03/O-05 nếu chưa bắt đầu và không còn nghĩa vụ khác.
-2. Xác định O-04 đã có side effect hay chưa; có thể chuyển sang `UNKNOWN`.
-3. Với O-01/O-02, quyết định có cần **compensation** hay không theo nguồn quyền và quan hệ phụ thuộc.
-4. Kiểm tra User/Group/license/role thực tế tại từng provider.
-5. Không đóng request là `CANCELLED` nếu còn quyền từ **chính request đó** mà chính sách đòi thu hồi.
-6. Nếu một đích không thể xử lý ngay, ghi `CANCELLATION_PARTIAL` kèm owner, deadline và biện pháp giảm rủi ro.
+1. Block O-03/O-05 if unstarted and lacking other obligations.
+2. Determine whether O-04 had side effects; may transition to `UNKNOWN`.
+3. For O-01/O-02, decide whether **compensation** is needed based on grant provenance and dependencies.
+4. Check actual Users/Groups/licenses/roles on every provider.
+5. Never close as `CANCELLED` if access from **that request** persists when policy requires revocation.
+6. If one target cannot be remediated immediately, record `CANCELLATION_PARTIAL` with owner, deadline, and risk mitigation.
 
-**Không đảo ngược toàn bộ thay đổi bằng cách xóa một User dùng chung**. User có thể đã tồn tại trước request hoặc đang được quyền khác sử dụng; compensation phải dựa vào **provenance** của từng grant và dependency, tránh phá quyền hợp lệ ngoài yêu cầu bị hủy.
+**Never reverse everything by deleting a shared User.** That User might have existed beforehand or serve other valid grants; compensation must inspect **grant provenance** and dependencies to avoid breaking valid access outside the canceled request.
 
-### Quyết định theo từng line item
+### Per-Line-Item Decisions
 
-Nếu một request có ba entitlement và requester chỉ muốn hủy **một entitlement**, mô hình phải hỗ trợ **partial withdrawal** hoặc yêu cầu requester tạo request mới theo policy. Không nên áp một lệnh “cancel all” chỉ vì UI truyền sai `itemId`.
+If a request contains three entitlements and the requester wants to cancel **only one**, the model must support **partial withdrawal** or guide creating a new request per policy. Never run "cancel all" because the UI dropped an `itemId`.
 
-## 11. Cancel và compensation: đảo ngược đúng phần hệ thống đã làm
+## 11. Cancel and Compensation: Reversing Exactly What Happened
 
-**Compensation** là hành động **bù trừ/đảo ngược có điều kiện** khi workflow phân tán đã thực hiện một phần. Đây không phải rollback transaction database với bảo đảm nguyên tử; nhiều target có thể đã phát token, gửi thông báo hoặc có hành vi không thể hoàn nguyên.
+**Compensation** is **conditional reversal/undo** when a distributed workflow has partially executed. It is not an atomic database rollback; targets may have issued tokens, sent emails, or triggered irreversible actions.
 
-| Side effect đã xảy ra | Có thể bù ra sao? | Lưu ý an ninh/nghiệp vụ |
+| Side Effect Already Occurred | Possible Compensation | Security/Business Caveat |
 | --- | --- | --- |
-| Đã tạo User mới dành riêng cho request | Disable/delete theo chính sách và ownership | Không xóa nếu account đã được dùng bởi luồng hợp lệ khác |
-| Đã thêm member vào Group | Gỡ member nếu grant đó chỉ thuộc request bị hủy | Kiểm tra các yêu cầu/quyền khác cùng cần membership |
-| Đã cấp một application role | Thu hồi role qua API quản lý đích | Có thể có direct grant hoặc group khác giữ cùng quyền |
-| Đã cấp privileged activation | Deactivate/revoke và kết thúc privileged session | PAM session/token cũ có thể còn trong cửa sổ TTL |
-| Đã phát token hoặc credential | Revoke/rotate theo khả năng provider | Không thể “thu hồi bản sao” chỉ bằng xóa DB local |
-| Đã gửi email chứa link truy cập | Vô hiệu hóa invite/link/token có hạn | Không thể thu hồi email đã nhận |
-| Đã tạo tài nguyên do người dùng thao tác | Đánh giá dữ liệu, rollback theo nghiệp vụ nếu cho phép | Không xóa dữ liệu người khác chỉ vì request cấp quyền bị hủy |
-| Đã duyệt hóa đơn/đã thực hiện giao dịch | Dùng quy trình khắc phục nghiệp vụ riêng | Hủy access request không đảo ngược giao dịch đã hoàn tất |
+| Created new User solely for request | Disable/delete per policy and ownership | Never delete if account is used by other valid flows |
+| Added member to Group | Remove member if grant belonged solely to canceled request | Check other requests/policies needing that membership |
+| Assigned application role | Revoke role via target admin API | Direct grants or other groups may keep same privilege |
+| Granted privileged activation | Deactivate/revoke and end privileged session | Old PAM sessions/tokens may persist in TTL window |
+| Issued token or credential | Revoke/rotate per provider capability | Cannot "un-issue copies" by deleting local DB rows |
+| Emailed access invite link | Invalidate invite/link/time-bound token | Cannot recall delivered emails |
+| Created user-authored resources | Assess data, business rollback if allowed | Never delete others' data due to canceled access request |
+| Approved invoice/executed transaction | Use dedicated business remediation flow | Canceling access request does not reverse completed business actions |
 
-### Nguyên tắc provenance
+### Provenance Principle
 
-Trước khi gỡ một grant, hỏi **nó có tồn tại trước request không**, có được cấp lại từ request khác không, có đang là birthright access không và ai sở hữu nguồn quyết định. Một request `R-101` có thể đã thêm user vào group `finance-readers`, nhưng một request `R-102` khác cũng có quyết định giữ group đó. Nếu cancel R-101 đơn giản xóa member, R-102 bị ảnh hưởng ngoài ý muốn.
+Before removing a grant, ask **whether it pre-existed the request**, was granted by another request, represents birthright access, and who owns the source decision. Request `R-101` may have added a user to `finance-readers`, while `R-102` independently requires that group. If canceling `R-101` blindly removes membership, `R-102` breaks unintentionally.
 
-**Điều phối theo desired state hiện hành** thường an toàn hơn “ngược lại tất cả operation lịch sử”. Xóa/thu hồi chỉ khi **không còn căn cứ hợp lệ khác**. Cơ chế “reference count” có thể hỗ trợ một số mapping nhưng không thay thế policy và nguồn có thẩm quyền.
+**Reconciling toward live desired state** is safer than "reversing every historical operation." Remove/revoke only when **no other valid basis remains**. Reference counting can assist certain mappings, yet never replaces policy and authoritative sources.
 
-## 12. Sự kiện, queue, outbox và idempotency
+## 12. Events, Queues, Outboxes, and Idempotency
 
-Các hệ thống Access Request thường tích hợp **workflow engine, message queue, provisioning connector và target SaaS**. Cancel phải được biểu diễn như một sự kiện bền vững, có thứ tự nghiệp vụ và có thể xử lý lại an toàn.
+Access Request systems typically integrate **workflow engines, message queues, provisioning connectors, and target SaaS apps**. Cancellation must be modeled as a durable event with business ordering and safe replayability.
 
-Một thiết kế có thể sử dụng:
+A resilient architecture can use:
 
-- **Request state/version** lưu tại nguồn sở hữu workflow.
-- **Transactional outbox** để ghi thay đổi request và event hủy trong cùng giao dịch DB.
-- **At-least-once delivery** với **idempotent consumers** nếu queue có thể phát lại.
-- **Per-operation ID và lease/fencing token** để phát hiện job cũ.
-- **Saga/compensation orchestration** cho các tác vụ đã thực thi một phần.
-- **Reconciliation** để so desired vs observed state khi có timeout/sync trễ.
-- **Dead-letter/retry policy** để xử lý lỗi tạm thời mà không cấp lại quyền cũ.
+- **Request state/version** persisted at the workflow authority.
+- **Transactional outbox** committing request state and cancel event in one DB transaction.
+- **At-least-once delivery** with **idempotent consumers** for redelivered messages.
+- **Per-operation IDs and lease/fencing tokens** to reject stale jobs.
+- **Saga/compensation orchestration** for partially executed tasks.
+- **Reconciliation** comparing desired vs. observed state after timeouts/lag.
+- **Dead-letter/retry policies** handling transient faults without re-granting old rights.
 
 ```mermaid
 flowchart LR
@@ -335,138 +335,138 @@ flowchart LR
     O --> Q["Message broker"]
     Q --> W["Provisioning worker"]
     W -->|Check latest request + fencing| DB
-    W -->|Grant/revoke có điều kiện| T["Target: SCIM/PAM/SaaS"]
+    W -->|Conditional grant/revoke| T["Target: SCIM/PAM/SaaS"]
     T --> OBS["Observed state"]
     OBS --> REC["Reconciliation"]
     REC --> DB
     DB --> A["Audit + notifications"]
 ```
 
-**Không tin việc nhận event theo thứ tự đến của queue là thứ tự nghiệp vụ.** Một event `APPROVED` cũ có thể đến sau event `CANCELLED`. Consumer phải kiểm tra **version và trạng thái hiện tại** trước khi phát lệnh cấp quyền.
+**Never trust queue arrival order as business order.** An older `APPROVED` event can arrive after `CANCELLED`. Consumers must verify **live version and state** before issuing grants.
 
 ### Idempotent Cancel API
 
-Nếu requester bấm “Hủy” hai lần do mạng chậm, lần thứ hai không được tạo hai tác vụ revoke mâu thuẫn. API có thể dùng `Idempotency-Key` do client gửi và/hoặc `requestId + cancelOperationId` do server sinh, với giới hạn retention theo chính sách. **Idempotency-Key không phải header bắt buộc của SCIM** và có thể là hợp đồng riêng của Access Request API.
+If a requester clicks "Cancel" twice over slow networks, the second click must not trigger two conflicting revocations. APIs can use client-supplied `Idempotency-Key` and/or server-generated `requestId + cancelOperationId` with policy-defined retention. **`Idempotency-Key` is not a mandatory SCIM header** and represents an Access Request API contract.
 
-Nếu request đã `CANCELLED` từ cùng nguyên nhân, server có thể trả trạng thái cuối tương đương; nếu request đã `FULFILLED`, không tự chuyển nó sang `CANCELLED` chỉ vì retry đến muộn.
+If the request is already `CANCELLED` for the same reason, return the equivalent terminal state; if `FULFILLED`, never flip it to `CANCELLED` due to a late retry.
 
-## 13. Hủy yêu cầu và các sự kiện Joiner
+## 13. Cancellation and Joiner Events
 
-**Joiner** bắt đầu từ xác minh và đăng ký danh tính, HRIS/hợp đồng xác nhận quan hệ, IAM tạo account và cấp quyền ban đầu. Có thể xuất hiện cả **quyền tự động/birthright** và **quyền theo yêu cầu**.
+**Joiner** starts with identity verification and registration, HRIS/contract confirmation, IAM account creation, and initial permissions—covering both **automatic/birthright access** and **requested access**.
 
-### Hủy quyền theo yêu cầu trước ngày đi làm
+### Canceling Requested Access Before Start Date
 
-Một nhân viên mới chưa đến ngày bắt đầu được manager gửi yêu cầu truy cập ứng dụng bổ sung. Trước ngày hiệu lực, manager thay đổi kế hoạch. Cancel phải ngăn việc cấp quyền đó, bao gồm tác vụ đã xếp lịch cho `effectiveAt`. Nếu một user account đã được tạo để chuẩn bị onboarding, **không tự xóa account** nếu account còn phục vụ các yêu cầu hợp lệ khác.
+A manager requests supplemental app access for a pre-start hire. Before the effective date, plans change. Cancellation must stop that grant, including jobs scheduled for `effectiveAt`. If a user account was already created for onboarding preparation, **do not auto-delete the account** while it serves other valid requests.
 
-### Joiner bị hủy vì không nhận việc
+### Joiner Canceled as a No-Show
 
-Khi HRIS xác nhận ứng viên **không gia nhập**, đây không chỉ là một nút “Cancel Access Request”; đó là **thay đổi trạng thái nguồn có thẩm quyền**, cần hủy tất cả yêu cầu cấp quyền có liên quan, chặn activation đã lên lịch và xử lý những tài khoản/credential đã được tạo.
+When HRIS confirms a candidate **did not join**, this is not merely a "Cancel Access Request" button; it is an **authoritative source state change** requiring canceling all related grant requests, blocking scheduled activations, and handling pre-created accounts/credentials.
 
-**Không để self-service cancellation thay cho HRIS update.** Nếu một nhân viên tự hủy request ứng dụng nhưng quan hệ làm việc vẫn ACTIVE, hệ thống không nên tự suy họ đã rời công ty. Ngược lại, khi HRIS xác nhận không nhận việc, không cần chờ người gửi từng request đăng nhập để bấm hủy.
+**Never let self-service cancellation substitute for HRIS updates.** If an employee self-cancels an app request while remaining `ACTIVE`, never infer they left the company. Conversely, when HRIS confirms a no-show, never wait for individual requesters to log in and click cancel.
 
-### Tránh tài khoản trùng sau hủy
+### Preventing Duplicate Accounts Post-Cancellation
 
-Một request tạo account bị timeout rồi cancel; người quản trị không thấy kết quả và gửi request mới. Nếu không có correlation theo `identityId`, provider ID và event version, có thể tạo hai account. Trước khi tạo lại, phải tìm và xác minh **account cũ có thực sự tồn tại không**.
+An account creation request times out and gets canceled; an admin sees no result and submits a new one. Without correlation by `identityId`, provider ID, and event version, two accounts can be created. Before re-creating, look up and verify **whether the earlier account actually exists**.
 
-## 14. Hủy yêu cầu trong Mover
+## 14. Canceling Requests in Mover
 
-**Mover** xảy ra khi nhân viên đổi vị trí, team, manager, dự án hoặc pháp nhân. Access request cũ có thể **không còn hợp lệ** ngay cả khi chưa hết thời hạn.
+**Mover** happens when employees change position, team, manager, project, or legal entity. Pending requests can become **invalid** even before expiration.
 
-Ví dụ:
+Example:
 
 ```text
-10:00  Request R-701: cấp CRM_CUSTOMER_EXPORT cho Sales
-10:05  HRIS Mover: nhân viên chuyển sang Finance từ 12:00
-10:10  Manager Sales hủy R-701
-10:12  Approval email cũ vẫn đến inbox
-12:00  IGA tính desired access mới theo Finance
+10:00  Request R-701: grant CRM_CUSTOMER_EXPORT for Sales
+10:05  HRIS Mover: employee transfers to Finance at 12:00
+10:10  Sales manager cancels R-701
+10:12  Stale approval email still sits in inbox
+12:00  IGA computes new Finance desired access
 ```
 
-Hệ thống cần:
+System requirements:
 
-1. Hủy hoặc vô hiệu những request đang chờ không phù hợp **với job code/scope mới**.
-2. Ngăn approval cũ tiếp tục phát grant sau ngày hiệu lực Mover.
-3. Nếu quyền cũ đã cấp, **revoke theo desired access** của role mới; không chỉ cancel request.
-4. Áp kiểm tra **SoD** khi quyền cũ và quyền mới xung đột.
-5. Giới hạn ngoại lệ bàn giao bằng owner, scope, `expiresAt` và phê duyệt riêng.
-6. Làm mới hoặc chặn phiên/token còn claim cũ trong cửa sổ rủi ro được chấp thuận.
+1. Cancel or invalidate pending requests incompatible with the **new job code/scope**.
+2. Block stale approvals from issuing grants past the Mover effective time.
+3. For already-granted old access, **revoke per new role desired access**, not just cancel requests.
+4. Run **SoD** checks when old and new rights overlap.
+5. Gate handover exceptions with owner, scope, `expiresAt`, and dedicated approval.
+6. Refresh or invalidate sessions/tokens carrying stale claims within accepted risk windows.
 
-**Không tự hủy mọi request chỉ vì manager thay đổi** nếu quyền vẫn đúng nhiệm vụ và policy cho phép; nhưng phải xét lại approver/sponsor mới và thẩm quyền phê duyệt. Quy tắc cancellation dựa vào nghiệp vụ và thời điểm, không chỉ sự thay đổi một trường.
+**Do not blindly cancel every request merely because a manager changed** if the access still fits duties and policy; instead, re-evaluate new approvers/sponsors and authority. Cancellation rules depend on business context and timing, not any single field changing.
 
-## 15. Leaver và hợp đồng hết hạn: hủy request chưa hoàn tất là chưa đủ
+## 15. Leaver and Contract Expiration: Canceling Open Requests Is Not Enough
 
-Với **Leaver**, phải ưu tiên **chặn quyền truy cập hiện có**. Hủy request còn mở chỉ ngăn quyền mới được tạo từ các request ấy.
+For **Leavers**, prioritize **blocking existing access**. Canceling open requests only prevents new permissions from those pending items.
 
-Một quy trình Leaver có thể gồm:
+A Leaver workflow may include:
 
-1. Nhận **event HRIS/contract** từ nguồn có thẩm quyền, với `identityId`, version, `effectiveAt`.
-2. Hủy hoặc đánh dấu không hợp lệ **mọi request chưa hoàn tất** của beneficiary theo đúng lifecycle generation.
-3. Vô hiệu hóa những **scheduled grants, pending privileged activations và provisioning queue jobs** tương ứng.
-4. Disable/chặn account và xác thực tại **IdP/Directory**, kể cả quyền không qua access request.
-5. Thu hồi quyền ứng dụng qua **SCIM/API/PAM**, bao gồm role trực tiếp và quyền kế thừa.
-6. Xử lý **session, refresh token, access token, API key, PAT, SSH key, vault access** theo năng lực nền tảng và mức rủi ro.
-7. Đối soát trạng thái cuối tại các target; ghi `PARTIAL` với owner và deadline nếu còn quyền.
+1. Ingest **HRIS/contract event** from authoritative source with `identityId`, version, `effectiveAt`.
+2. Cancel or invalidate **all open requests** for that beneficiary matching the lifecycle generation.
+3. Disable corresponding **scheduled grants, pending privileged activations, and queued provisioning jobs**.
+4. Disable/block accounts and auth in **IdP/Directory**, including access granted outside access requests.
+5. Revoke app access via **SCIM/API/PAM**, covering direct and inherited roles.
+6. Handle **sessions, refresh tokens, access tokens, API keys, PATs, SSH keys, vault access** per platform capabilities and risk.
+7. Reconcile final target states; record `PARTIAL` with owner and deadline if access lingers.
 
-**Không đánh dấu Leaver hoàn tất chỉ vì tất cả request đã chuyển thành `CANCELLED`.** Người đó có thể còn quyền lâu năm được cấp từ request đã `FULFILLED`, nhóm mặc định, account local và credential không qua SSO.
+**Never mark Leaver complete solely because all requests moved to `CANCELLED`.** Long-standing rights from `FULFILLED` requests, default groups, local accounts, and non-SSO credentials may remain.
 
-### Guest B2B
+### B2B Guests
 
-Nhà thầu A có thể tiếp tục đăng nhập ở **home IdP của Công ty A** sau khi hợp đồng truy cập tài nguyên của **Công ty B** hết hạn. B phải hủy pending requests, vô hiệu local guest và thu hồi entitlement theo **contract registry/sponsor của B**, không chờ A hủy account home.
+Contractor A can keep signing in to **Company A's home IdP** after their contract for **Company B's** resources expires. B must cancel pending requests, disable local guest accounts, and revoke entitlements per **B's contract registry/sponsor**, never waiting for A to disable the home account.
 
 ### Rehire
 
-Khi người đã nghỉ được tuyển lại, IAM phải kiểm tra **lifecycle generation**, xác minh danh tính và tính quyền mới. Retry của request cũ đã hủy không được tự tạo admin role trong giai đoạn rehire mới. **Không khôi phục tự động mọi request lịch sử** chỉ vì account hoặc email lại xuất hiện.
+When a former employee returns, IAM must check **lifecycle generation**, re-verify identity, and compute new access. Retries of old canceled requests must never grant admin roles during the new rehire era. **Never auto-restore historical requests** just because an account or email reappears.
 
-## 16. Hủy yêu cầu đặc quyền và PAM/JIT
+## 16. Canceling Privileged and PAM/JIT Requests
 
-**Privileged Access Management (PAM)** và các quy trình **Just-in-Time (JIT)** có thể dùng request để xin quyền quản trị tạm thời. Hủy request đặc quyền thường có ý nghĩa an ninh lớn hơn hủy quyền đọc thông thường.
+**Privileged Access Management (PAM)** and **Just-in-Time (JIT)** flows use requests for temporary admin rights. Canceling privileged requests carries higher security impact than routine read requests.
 
-| Trạng thái đặc quyền | Yêu cầu hủy | Hành động tương ứng |
+| Privileged State | Cancellation Request | Corresponding Action |
 | --- | --- | --- |
-| Chưa được phê duyệt | Người gửi rút request | Dừng approval, không tạo eligibility/activation |
-| Đã duyệt eligibility | Hủy yêu cầu đủ điều kiện | Gỡ eligibility nếu chỉ được cấp từ request bị hủy |
-| Sắp đến cửa sổ activation | Hủy lịch JIT | Ngăn activation và token phát sau đó |
-| Activation đang hoạt động | Ngừng quyền ngay | **Deactivate/revoke session/role**, không chỉ hủy workflow |
-| Privileged session chưa hết hạn | Hủy access theo yêu cầu khẩn | Terminate session/credential theo khả năng PAM/target |
-| Đã có thao tác quản trị thành công | Hủy request sau sự kiện | Không đảo ngược tác vụ đã thực hiện; điều tra/khắc phục theo nghiệp vụ |
+| Unapproved | Sender withdraws request | Stop approval; create no eligibility/activation |
+| Eligibility approved | Cancel eligibility request | Remove eligibility if backed solely by canceled request |
+| Upcoming activation window | Cancel JIT schedule | Prevent activation and subsequent token issuance |
+| Active activation | End access immediately | **Deactivate/revoke session/role**, not just cancel workflow |
+| Unexpired privileged session | Emergency cancellation | Terminate session/credential per PAM/target capability |
+| Admin actions already executed | Post-facto cancellation | Does not undo executed actions; investigate/remediate per business |
 
-Ví dụ, một kỹ sư xin `prod-deploy-admin` trong 45 phút, được duyệt và đã kích hoạt được 10 phút. Bấm “Hủy yêu cầu” phải được diễn giải rõ: **ngừng request** hay **kết thúc phiên đặc quyền đang chạy**. Nếu chỉ sửa trạng thái ticket, role active có thể còn đến hết 45 phút. Với quyền cao, nên có hành động **“Kết thúc truy cập đặc quyền”** riêng hoặc workflow rõ ràng liên kết tới PAM/target.
+For example, an engineer requests `prod-deploy-admin` for 45 minutes, gets approved, and activates for 10 minutes. Clicking "Cancel Request" must be unambiguous: **halt request** vs. **terminate active privileged session**. Updating only ticket status leaves the active role open for the full 45 minutes. High privileges should expose an explicit **"Terminate Privileged Access"** action or workflow tied directly to PAM/targets.
 
-**Khi phát hiện lạm dụng hoặc Leaver, security control có thể cần ưu tiên revoke ngay**, không đợi requester rút request. Quá trình này phải có quyền admin phù hợp, audit và chống việc lợi dụng để phá quyền của người khác.
+**Upon detecting abuse or Leaver, security controls must prioritize immediate revocation** without waiting for requester withdrawal. This path requires appropriate admin privileges, auditing, and safeguards against abusing it to disrupt peers' legitimate access.
 
-## 17. Hủy yêu cầu cho service account và workload identity
+## 17. Canceling Service Account and Workload Identity Requests
 
-Các request không chỉ dành cho người dùng tương tác. Một dự án có thể xin quyền cho **service account, CI/CD pipeline, Kubernetes workload hoặc managed identity**.
+Requests do not serve interactive humans alone. Projects request permissions for **service accounts, CI/CD pipelines, Kubernetes workloads, or managed identities**.
 
-### Cần gắn yêu cầu với workload thực tế
+### Bind Requests to Real Workloads
 
-Một request service nên lưu:
+A service request should store:
 
-- `serviceId`, owner và backup owner có thẩm quyền.
-- `workloadIdentity`, issuer/subject/audience nếu sử dụng federation.
-- Môi trường, resource scope, API actions và thời hạn.
-- Ticket thay đổi, người duyệt, policy version và credential/trust được tạo.
-- Trạng thái deployment hoặc job phụ thuộc để biết hủy có gây tác động vận hành.
+- `serviceId`, accountable owner, and backup owner.
+- `workloadIdentity`, issuer/subject/audience if federated.
+- Environment, resource scope, API actions, and duration.
+- Change ticket, approvers, policy version, and created credentials/trusts.
+- Dependent deployment or job state to gauge operational impact of canceling.
 
-Ví dụ, pipeline xin role `orion-prod-deployer` nhưng dự án hoãn triển khai. Nếu grant chưa phát, cancellation dừng request. Nếu cloud role đã cấp hoặc token còn hợp lệ, cần **gỡ trust/assignment, xử lý credential ngắn hạn theo khả năng và xác minh đường API từ workload bị từ chối**.
+For example, a pipeline requests `orion-prod-deployer` yet the project delays deployment. If unprovisioned, cancellation halts the request. If a cloud role was provisioned or tokens remain valid, **remove trust/assignments, handle short-lived credentials as possible, and verify API calls from the workload are denied**.
 
-### Owner Leaver không phải workload Leaver
+### Owner Leaver Is Not Workload Leaver
 
-Kỹ sư tạo service account nghỉ việc có thể khiến **ownership request** phải chuyển giao; không được xóa một workload production đang phục vụ nhiệm vụ hợp lệ chỉ vì owner cũ đã Leaver. Ngược lại, nếu chính workload bị ngừng, cần hủy pending grants **và thu hồi quyền thực tế**, gồm token, secret, certificate và IAM trust.
+When the engineer who created a service account leaves, **request ownership** must transfer; never delete a production workload serving active business tasks simply because its former owner became a Leaver. Conversely, if the workload itself is decommissioned, cancel pending grants **and revoke actual permissions**, including tokens, secrets, certificates, and IAM trusts.
 
-**Không dùng nút Cancel làm cơ chế quản lý secret.** Credential đã phát phải được revoke/rotate thông qua secret manager, cloud IAM hoặc issuer phù hợp, không thể “rút lại” chỉ bằng trạng thái request.
+**Never treat the Cancel button as a secret-management tool.** Issued credentials must be revoked/rotated via secret managers, cloud IAM, or issuers rather than "withdrawn" via request statuses.
 
-## 18. Hủy theo batch, nhiều người và yêu cầu cha–con
+## 18. Batch, Multi-User, and Parent–Child Cancellations
 
-Hệ thống có thể hỗ trợ manager tạo request theo lô cho 50 nhân viên, hoặc một parent request gồm nhiều line item tại các target khác nhau. Cần phân biệt:
+Systems may let managers submit bulk requests for 50 employees, or one parent request containing multiple line items across targets. Clarify:
 
-- **Cancel parent:** có nghĩa dừng toàn bộ child requests chưa hoàn tất, hay chỉ đóng yêu cầu tổng?
-- **Cancel child:** dừng một entitlement cụ thể mà không chạm những entitlement khác?
-- **Cancel for beneficiary:** trong request cấp cho nhiều người, có được hủy riêng một người?
-- **Cancel approval task:** hủy bước duyệt của một approver có phải hủy toàn bộ request không?
-- **Cancel scheduler:** dừng một lần activation hay tất cả lần sau?
+- **Cancel parent:** stops all unfinished child requests, or just closes the summary wrapper?
+- **Cancel child:** halts one specific entitlement without touching siblings?
+- **Cancel for beneficiary:** in multi-user requests, can one recipient be removed?
+- **Cancel approval task:** does canceling one approver's step cancel the entire request?
+- **Cancel scheduler:** stops a single activation or all future occurrences?
 
-Một thiết kế minh họa:
+Illustrative layout:
 
 ```text
 Parent R-900 "Onboard team Orion"
@@ -476,34 +476,34 @@ Parent R-900 "Onboard team Orion"
   R-904 user C -> privileged-admin        : SCHEDULED
 ```
 
-Cancel parent có thể dẫn đến: `R-902 CANCELLED`, `R-903 CANCEL_REQUESTED`, `R-904 CANCELLED` còn `R-901 FULFILLED` cần luồng revoke nếu chính sách yêu cầu. **Không đặt parent `CANCELLED` để che child `PARTIAL`**. Ghi trạng thái tổng `PARTIALLY_CANCELLED` hoặc tương đương theo hợp đồng.
+Canceling the parent yields: `R-902 CANCELLED`, `R-903 CANCEL_REQUESTED`, `R-904 CANCELLED`, while `R-901 FULFILLED` enters revocation if policy demands. **Never set parent to `CANCELLED` to mask a `PARTIAL` child.** Report aggregate `PARTIALLY_CANCELLED` or equivalent per contract.
 
-**Không lấy quyền cancel parent làm quyền sửa mọi tài nguyên của từng beneficiary.** Mỗi child cần áp các ranh giới actor, tenant, scope và chính sách riêng; nhất là quyền đặc quyền.
+**Never turn parent-cancel rights into unrestricted permission to edit every child beneficiary's resources.** Every child enforces its own actor, tenant, scope, and policy boundaries—especially for privileges.
 
-## 19. Hủy yêu cầu không làm biến mất quyền hiện có: SCIM, IdP, SSO
+## 19. Canceling Requests Does Not Erase Existing Access: SCIM, IdP, SSO
 
-Một hệ thống IAM thường quản lý hai tầng:
+IAM systems typically span two tiers:
 
-1. **Workflow:** ai xin quyền, ai duyệt, request đang ở đâu, có bị hủy không.
-2. **Target access:** User/Group, role, account status, session và credential thực tế ở IdP/ứng dụng.
+1. **Workflow:** who requested, who approved, request progress, whether canceled.
+2. **Target access:** actual Users/Groups, roles, account states, sessions, and credentials across IdP/apps.
 
-Các thành phần phổ biến:
+Common components:
 
-| Thành phần | Khi cancel request cần làm gì? | Điều không thể suy ra |
+| Component | Action on Cancel | What Cannot Be Inferred |
 | --- | --- | --- |
-| **IGA/Access request** | Dừng quyết định cấp chưa hoàn tất, ghi audit | Đã xóa mọi role ở target |
-| **SCIM client/provider** | Ngừng POST/PATCH chưa thực hiện; compensation nếu đã thêm User/Group | SCIM có endpoint “cancel request” chung |
-| **IdP/SSO** | Ngăn account hoặc group grant dự kiến nếu thuộc request | Hủy workflow làm logout toàn bộ session |
-| **Directory/LDAP** | Bỏ thao tác add group trong queue; readback membership | DN/Group cache đã được cập nhật đồng bộ tức thì |
-| **Application API** | Ngừng role assignment hoặc revoke direct grant nếu cần | Group SCIM gỡ thì direct grant cũng mất |
-| **PAM/PIM** | Dừng hoặc kết thúc eligibility/activation và privileged session phù hợp | Approval được hủy thì token đã cấp cũng mất |
-| **Resource server/PEP** | Đánh giá quyền hiện hành theo policy và target state | Token có chữ ký hợp lệ tự phản ánh cancel request |
+| **IGA/Access request** | Stop unfinished grant decisions, audit | All target roles removed |
+| **SCIM client/provider** | Halt unexecuted POST/PATCH; compensate if User/Group added | SCIM has a generic "cancel request" endpoint |
+| **IdP/SSO** | Prevent planned account or group grants from this request | Workflow cancellation logs out all sessions |
+| **Directory/LDAP** | Drop queued group-add ops; read back memberships | DN/Group caches updated instantaneously |
+| **Application API** | Stop role assignments or revoke direct grants if needed | Removing SCIM group removes direct grants |
+| **PAM/PIM** | Stop or end eligible/active privileges and sessions | Canceled approval invalidates issued tokens |
+| **Resource server/PEP** | Evaluate live access per policy and target state | Validly signed token automatically reflects request cancel |
 
-**SCIM v2** cung cấp các thao tác quản lý User/Group theo contract của service provider; **không có một thao tác SCIM chuẩn chung “Cancel Access Request”**. Nếu IAM đã gửi PATCH thêm member, việc hủy phải điều phối **SCIM remove membership**, nhưng chỉ khi role không còn được yêu cầu từ nguồn hợp lệ khác.
+**SCIM v2** provides User/Group management per service provider contract; **there is no generic standard SCIM "Cancel Access Request" operation**. If IAM dispatched a PATCH adding a member, cancellation must orchestrate **SCIM membership removal**, and only when no other valid source demands that role.
 
-### Ví dụ compensation với SCIM Group
+### Compensation Example With SCIM Groups
 
-Giả sử request `R-310` chỉ cấp Group `sp-group-orion` cho User `sp-user-723`, sau đó bị hủy trong lúc xử lý. Nếu readback chứng minh membership được cấp **duy nhất từ request bị hủy** và không có policy khác giữ quyền, client có thể gửi:
+Suppose request `R-310` solely granted Group `sp-group-orion` to User `sp-user-723`, then got canceled mid-flight. If readback confirms membership came **solely from the canceled request** with no other policy retaining it, the client can send:
 
 ```http
 PATCH /scim/v2/Groups/sp-group-orion HTTP/1.1
@@ -521,15 +521,15 @@ Content-Type: application/scim+json
 }
 ```
 
-Request **minh họa**, không dùng token thực. Phải kiểm tra hỗ trợ `PATCH`, schema và Group/User ID của provider, xử lý trạng thái lỗi, và **GET/readback** để xác minh membership/entitlement. **Không nên gọi `PATCH active=false` cho toàn bộ User chỉ vì hủy một request role** khi User còn những quyền hợp lệ khác.
+**Illustrative** request, never use real tokens. Check provider `PATCH` support, schemas, and Group/User IDs; handle errors; and **GET/readback** to verify membership/entitlement. **Never send `PATCH active=false` for the whole User just to cancel one role request** while other valid permissions remain.
 
-### SSO session không phải trạng thái request
+### SSO Sessions Are Not Request Status
 
-Người dùng có thể đang đăng nhập SSO sau khi request bị hủy; điều đó không sai nếu họ vẫn có quyền cơ bản. Điều cần ngăn là **quyền phát sinh từ request đã hủy**. Ngược lại, nếu quyền đặc biệt đã được cấp và còn token/session chứa claim, phải đánh giá cơ chế revocation/TTL/authorization runtime phù hợp.
+Users may stay logged into SSO after canceling a request; that is fine if baseline access remains valid. What must be blocked is **access stemming from the canceled request**. Conversely, if privileged access landed and tokens/sessions carry those claims, apply appropriate revocation/TTL/runtime authorization controls.
 
-## 20. Thiết kế API hủy yêu cầu
+## 20. Designing Cancellation APIs
 
-Một Access Request service có thể cung cấp endpoint riêng như:
+An Access Request service may expose a dedicated endpoint such as:
 
 ```http
 POST /api/access-requests/req-104/cancel HTTP/1.1
@@ -540,13 +540,13 @@ If-Match: "9"
 
 {
   "reasonCode": "NO_LONGER_REQUIRED",
-  "reason": "Dự án đã phân công lại"
+  "reason": "Project reassigned"
 }
 ```
 
-Đây là **API giả định của ứng dụng**, không phải một endpoint được SCIM/OIDC/SAML định nghĩa. `If-Match`, `Idempotency-Key` và tên body field cũng là **lựa chọn thiết kế của hệ thống**.
+This is an **illustrative application API**, not an endpoint defined by SCIM/OIDC/SAML. `If-Match`, `Idempotency-Key`, and body field names are **system design choices**.
 
-Một response **minh họa** khi hủy đã được ghi nhận nhưng còn xử lý bất đồng bộ:
+An **illustrative** response when cancellation is accepted yet executes asynchronously:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -557,78 +557,78 @@ Content-Type: application/json
   "workflowState": "CANCEL_REQUESTED",
   "executionState": "RECONCILING",
   "cancelOperationId": "cancel-604",
-  "message": "Đã nhận yêu cầu hủy; đang xác minh trạng thái cấp quyền."
+  "message": "Cancellation request accepted; verifying provisioning state."
 }
 ```
 
-**Không hứa `200 OK` = hoàn tất mọi đích.** Nếu cần điều phối bù và đối soát, một phản hồi như `202 Accepted` có thể thể hiện **hành động hủy đã được tiếp nhận**, chưa phải đã hoàn tất. Khi hệ thống xác nhận chưa có side effect hoặc đã xử lý xong, client có thể GET lại request/cancel operation để thấy trạng thái cuối.
+**Do not promise `200 OK` = all targets finished.** When compensation and reconciliation are required, `202 Accepted` accurately communicates **cancellation received**, not completed. Clients can GET the request/cancel operation later for terminal status.
 
-### Mã lỗi và hành vi cần định nghĩa
+### Error Codes and Behaviors to Define
 
-| Tình huống | Ví dụ kết quả API | Giải thích |
+| Scenario | Example API Outcome | Explanation |
 | --- | --- | --- |
-| Request hợp lệ, không có provisioning | `200 OK` với `CANCELLED` | Trạng thái cuối đã được xác minh theo contract |
-| Hủy cần xử lý bất đồng bộ | `202 Accepted` | Đã nhận; không tuyên bố quyền đã bị thu hồi |
-| Người gọi không có quyền | `403 Forbidden` hoặc `404 Not Found` theo policy che giấu tài nguyên | Không lộ request của tenant khác |
-| Không xác thực | `401 Unauthorized` | Token/session không đủ |
-| Request không tồn tại | `404 Not Found` | Không suy ID hợp lệ |
-| Request đã fulfilled | `409 Conflict` kèm hướng dẫn revoke | Không “cancel” quyền đã cấp |
-| Version cũ | `412 Precondition Failed` khi hỗ trợ `If-Match` | Client phải làm mới trạng thái |
-| Input invalid | `400 Bad Request` hoặc `422` theo contract | Reason code hoặc body không đúng |
-| Retry cùng cancel operation | Trả kết quả idempotent | Không gửi lệnh grant/revoke trùng |
+| Valid request, zero provisioning | `200 OK` with `CANCELLED` | Terminal state verified per contract |
+| Cancellation requires async work | `202 Accepted` | Accepted; does not claim access revoked |
+| Caller unauthorized | `403 Forbidden` or `404 Not Found` per resource-hiding policy | Never leak cross-tenant requests |
+| Unauthenticated | `401 Unauthorized` | Insufficient token/session |
+| Request missing | `404 Not Found` | Do not enumerate valid IDs |
+| Request already fulfilled | `409 Conflict` with revocation guidance | Cannot "cancel" granted access |
+| Stale version | `412 Precondition Failed` when supporting `If-Match` | Client must refresh state |
+| Invalid input | `400 Bad Request` or `422` per contract | Malformed reason code or body |
+| Retry same cancel operation | Return idempotent result | Avoid duplicate grant/revoke calls |
 
-Đây là **khuyến nghị thiết kế ứng dụng**, không phải bảng status bắt buộc từ chuẩn SCIM. Hệ thống cần công bố semantics cho frontend và integration consumers.
+These are **application design recommendations**, not mandatory SCIM status tables. Publish clear semantics for frontend and integration consumers.
 
-## 21. Giao diện và thông báo: tránh gây hiểu nhầm “đã hủy”
+## 21. UI and Notifications: Avoid Misleading "Canceled" Messages
 
-Một UX tốt phải giúp requester hiểu **trạng thái thực tế**, không che giấu hoạt động provisioning đang chạy.
+Good UX conveys **actual state** without hiding in-flight provisioning activity.
 
-### Phân biệt các thông báo
+### Distinguish Messages
 
-- **“Yêu cầu đã được hủy trước khi cấp quyền”**: chỉ hiển thị khi xác minh không có grant phát sinh từ request.
-- **“Đã tiếp nhận yêu cầu hủy; đang kiểm tra quyền đã cấp”**: đúng cho `CANCEL_REQUESTED`.
-- **“Hủy chưa hoàn tất; đang xử lý quyền còn tồn dư”**: đúng cho `CANCELLATION_PARTIAL`.
-- **“Yêu cầu đã hoàn tất; bạn cần gửi yêu cầu thu hồi quyền”**: đúng khi `FULFILLED` và hệ thống không tự mở revoke.
-- **“Bạn không có quyền hủy yêu cầu này”**: phù hợp cho lỗi authorization, không tiết lộ nội dung request ngoài scope.
+- **"Request canceled prior to provisioning"**: show only once verified zero grants resulted.
+- **"Cancellation accepted; checking provisioned access"**: accurate for `CANCEL_REQUESTED`.
+- **"Cancellation incomplete; handling residual access"**: accurate for `CANCELLATION_PARTIAL`.
+- **"Request already completed; submit a revocation request"**: accurate for `FULFILLED` if revoke does not auto-launch.
+- **"You lack permission to cancel this request"**: proper authorization error without leaking out-of-scope details.
 
-### Thông báo đến ai?
+### Who Gets Notified?
 
-Tùy policy và sensitivity: requester, beneficiary, manager/sponsor, approver đang chờ, application/role owner hoặc IAM operator. Không nhất thiết gửi thông báo cho mọi người từng tham gia. Với yêu cầu đặc quyền, việc hủy/kết thúc phiên có thể cần cảnh báo Security/PAM.
+Per policy and sensitivity: requester, beneficiary, manager/sponsor, pending approvers, app/role owners, or IAM operators. Not every past participant needs spam. For privileged requests, canceling or ending sessions may alert Security/PAM.
 
-**Đừng gửi thông báo “quyền đã bị thu hồi” khi mới nhận yêu cầu cancel.** Nội dung thông báo phải phản ánh đúng `workflowState` và `executionState`, nhất là khi provider trả timeout.
+**Never send "access has been revoked" upon merely receiving a cancel request.** Messages must mirror `workflowState` and `executionState`, especially when providers time out.
 
-### Link trong email và quyền truy cập
+### Email Links and Access Control
 
-Nút Cancel từ email nên dẫn tới ứng dụng có **authentication/authorization thật**, không chấp nhận hành động phá hủy chỉ từ một link dễ chuyển tiếp. Nếu dùng link có token tác vụ, phải bảo vệ chống CSRF, replay, hết hạn và lộ qua URL/log theo thiết kế.
+Email Cancel buttons must lead into an application enforcing real **authentication/authorization**, never performing destructive mutations via easily forwarded links. If using action tokens in links, protect against CSRF, replay, expiration, and URL/log leakage per design.
 
-## 22. Bảo mật: những tấn công và lỗi thường gặp
+## 22. Security: Common Attacks and Failures
 
-| Nguy cơ | Ví dụ | Biện pháp |
+| Threat | Example | Mitigation |
 | --- | --- | --- |
-| **BOLA/IDOR** | Alice hủy request của Bob bằng cách thay ID trên URL | Object-level auth dựa vào actor, tenant, owner |
-| **CSRF** | Trang ngoài kích hoạt hủy khi người dùng đang có cookie | CSRF protection/SameSite theo kiến trúc, không GET thay đổi state |
-| **Stale approval** | Approver duyệt link cũ sau cancel | Version/state check trong transaction approval |
-| **Queue replay** | Event Approved cũ đến sau Cancelled | Source version, fencing và kiểm tra state hiện hành |
-| **TOCTOU** | Worker kiểm tra trạng thái rồi cấp quyền khi cancel vừa tới | Lease/serialization, kiểm tra sát side effect và reconciliation |
-| **Duplicate cancellation** | Double-click tạo hai revoke dẫn đến lỗi quyền | Idempotency key và operation ledger |
-| **Wrong-target compensation** | Gỡ group của người trùng email | ID ổn định, mapping + tenant + provenance |
-| **Privilege misuse** | Admin hủy request an ninh để che giấu cấp quyền | SoD, audit độc lập, reason code và approval khi cần |
-| **Cross-tenant cancel** | Token tenant A thay state request tenant B | Ràng buộc tenant ở query và authorization |
-| **Rehire resurrection** | Retry request cũ cấp role cho giai đoạn mới | Lifecycle generation và source version |
-| **Fail open on queue/PDP error** | Xác nhận cancel rồi worker vẫn cấp vì không kiểm trạng thái | Chốt ở worker/target, fail-safe theo policy |
-| **Log tampering** | Xóa dấu vết hủy hoặc cấp quyền sai | Audit append-only/tamper-evident theo giải pháp |
-| **PII/secret leakage** | Log raw access token hoặc lý do chứa dữ liệu riêng tư | Redaction, retention và phân quyền log |
-| **Denial of service** | Actor gửi hủy lặp hàng nghìn lần làm nghẽn queue | Rate limit, idempotency và quota thích hợp |
+| **BOLA/IDOR** | Alice cancels Bob's request by changing the URL ID | Object-level auth by actor, tenant, owner |
+| **CSRF** | External site triggers cancel using existing session cookies | CSRF tokens/`SameSite` per design; no state-changing GETs |
+| **Stale approval** | Approver uses old link post-cancel | Version/state check inside approval transaction |
+| **Queue replay** | Old Approved event arrives after Cancelled | Source version, fencing, and live state checks |
+| **TOCTOU** | Worker checks status then grants just as cancel arrives | Leases/serialization, pre-side-effect checks, reconciliation |
+| **Duplicate cancellation** | Double-click spawns two conflicting revokes | Idempotency keys and operation ledgers |
+| **Wrong-target compensation** | Removing group from another person sharing email | Stable IDs, verified mappings + tenant + provenance |
+| **Privilege misuse** | Admin cancels security request to conceal grant | SoD, independent audits, reason codes, approvals |
+| **Cross-tenant cancel** | Tenant A token mutates Tenant B request | Enforce tenant scope in queries and authorization |
+| **Rehire resurrection** | Old request retry grants role in new era | Lifecycle generations and source versions |
+| **Fail open on queue/PDP error** | Cancel confirmed yet worker grants on missing check | Guard at worker/target; fail-safe per policy |
+| **Log tampering** | Deleting cancel or misgrant trails | Append-only/tamper-evident audits per design |
+| **PII/secret leakage** | Logging raw tokens or private justification details | Redaction, retention, and log ACLs |
+| **Denial of service** | Actor spams thousands of cancels flooding queues | Rate limits, idempotency, and quotas |
 
-**Tính toàn vẹn của hủy yêu cầu quan trọng như tính toàn vẹn của cấp quyền.** Một hệ thống có thể cấp quyền rất chặt nhưng vẫn rủi ro nếu người không có thẩm quyền hủy quyền của đồng nghiệp, hoặc if cancelled request vẫn lén được thực thi từ hàng đợi cũ.
+**Cancellation integrity matters as much as provisioning integrity.** Tight granting controls fail if unauthorized users can cancel colleagues' requests, or if canceled requests secretly execute from stale queues.
 
-### Không lấy `reason` do client gửi làm điều kiện quyền
+### Never Use Client-Sent `reason` as Authorization
 
-Lý do hủy có thể do người dùng nhập, cần validate/sanitize để tránh XSS hoặc log injection. Nó giúp giải trình nhưng **không thay kiểm tra identity, quyền và state**. Một chuỗi `"urgent-security"` tự khai không tự ban cho người dùng quyền hủy privileged request của người khác.
+User-supplied cancel reasons must be validated/sanitized against XSS or log injection. They aid accountability yet **never substitute for identity, permission, and state checks**. A self-asserted `"urgent-security"` string grants zero authority to cancel someone else's privileged request.
 
-## 23. Pseudocode: xử lý yêu cầu hủy tại workflow service
+## 23. Pseudocode: Handling Cancellation in the Workflow Service
 
-Giả mã dưới đây minh họa một API hủy **có version, idempotency và xử lý bất đồng bộ**. Các hàm và enum là **ví dụ**, không phải API thực của một sản phẩm.
+The pseudocode below illustrates a **versioned, idempotent, asynchronous** cancellation API. Functions and enums are **examples**, not a real product API.
 
 ```text
 cancelAccessRequest(requestId, authenticatedActor, reason, expectedVersion, idemKey):
@@ -680,15 +680,15 @@ cancelAccessRequest(requestId, authenticatedActor, reason, expectedVersion, idem
     return ACCEPTED_WITH_OPERATION_ID(cancellation.id)
 ```
 
-**Lưu ý:** mẫu dùng `loadForUpdate` là một cách triển khai transaction trên database hỗ trợ khóa bản ghi; hệ thống thật có thể dùng optimistic concurrency/CAS. Mọi đường **approval** và **provisioning** cũng phải kiểm tra version/state, không chỉ API hủy. Nếu không, một approval transaction đang mở có thể ghi đè quyết định hủy vừa được xác nhận.
+**Note:** `loadForUpdate` represents row-locking database transactions; real systems may use optimistic concurrency/CAS. Every **approval** and **provisioning** path must also verify versions/states—not only the cancel API—or an in-flight approval transaction could overwrite a confirmed cancellation.
 
-### Lý do không chuyển thẳng sang CANCELLED
+### Why Not Transition Directly to CANCELLED
 
-Hệ thống không nên đặt `CANCELLED` trước khi biết **những operation đã enqueue/running** có thực hiện side effect không. Với request chắc chắn chưa đi qua provisioning, hệ thống có thể tối ưu để chuyển thẳng sang `CANCELLED` sau khi transaction xác minh; với trạng thái mơ hồ, nên dùng `CANCEL_REQUESTED` đến khi reconciliation hoàn tất.
+Never mark `CANCELLED` before verifying whether **enqueued/running operations** produced side effects. For requests guaranteed never to have reached provisioning, an optimization can transition straight to `CANCELLED` post-transaction; for ambiguous states, hold in `CANCEL_REQUESTED` until reconciliation finishes.
 
-## 24. Pseudocode: worker chống cấp quyền sau hủy
+## 24. Pseudocode: Worker Guard Against Post-Cancel Provisioning
 
-Một provisioning worker cần coi request state/version là **chốt ngăn cấp quyền muộn**, đồng thời không tự tin rằng một lần kiểm tra là đủ bảo đảm.
+Provisioning workers must treat request state/version as a **gate against late grants**, without assuming a single early check suffices.
 
 ```text
 processProvisioningOperation(operationId):
@@ -730,208 +730,208 @@ processProvisioningOperation(operationId):
     return result
 ```
 
-**Đây chưa phải bảo đảm nguyên tử giữa workflow DB và SaaS.** Một cancel có thể đến ngay sau lần check cuối hoặc trong lúc HTTP call đang chạy. Quy trình phải có:
+**This is not an atomic guarantee between workflow DB and SaaS.** Cancellation can land after the last check or mid-HTTP call. The workflow needs:
 
-- **Execution lease/fencing** hoặc cơ chế tuần tự hóa thích hợp khi có thể.
-- **Target operation ID** và trạng thái `UNKNOWN` nếu mất response.
-- **Readback** để xác định grant đã thực sự được cấp hay chưa.
-- **Compensation theo desired state hiện hành**, không gỡ quyền hợp lệ từ request khác.
-- **Reconciliation** và owner xử lý ngoại lệ nếu target không hỗ trợ revoke hoặc không có visibility.
+- **Execution leases/fencing** or suitable serialization where feasible.
+- **Target operation IDs** and `UNKNOWN` handling on lost responses.
+- **Readback** to see whether the grant landed.
+- **Live-desired-state compensation**, never removing access validly held via other requests.
+- **Reconciliation** and exception owners if targets lack revocation or visibility.
 
-Nếu hệ thống đòi bảo đảm “không bao giờ cấp sau cancel” một cách tuyệt đối, phải **định nghĩa chính xác thời điểm tuyến tính hóa và khả năng phối hợp với target**, vì API phân tán không hỗ trợ transaction chung sẽ có giới hạn. Có thể thay thế bằng yêu cầu an ninh thực dụng hơn: **mọi grant muộn được phát hiện và thu hồi trong SLA**, đồng thời chặn sử dụng bằng authorization runtime khi có thể.
+Rather than promising an impossible absolute "never grant post-cancel" across distributed non-transactional APIs, adopt a realistic security invariant: **detect and revoke any late grants within SLA**, while blocking usage via runtime authorization where possible.
 
-## 25. Audit trail và đối soát sau cancellation
+## 25. Audit Trail and Post-Cancellation Reconciliation
 
-Khi có tranh chấp “tôi đã hủy mà vẫn được cấp quyền”, audit phải tái tạo được **thứ tự quyết định, hành động và trạng thái đích**.
+When disputes arise ("I canceled yet still got access"), audits must reconstruct the **exact sequence of decisions, actions, and target states**.
 
-### Những dữ liệu quan trọng
+### Essential Fields
 
-| Nhóm | Trường nên có | Mục đích |
+| Group | Recommended Fields | Purpose |
 | --- | --- | --- |
-| Request | `requestId`, item IDs, target/tenant, entitlement, request version | Xác định đúng yêu cầu |
-| Actor | `identityId`, quyền actor, loại hành động, delegated authority | Chứng minh hủy có thẩm quyền |
-| Decision | State trước/sau, reason code, policy version, effective time | Giải trình quyết định |
-| Approval | Approver, trạng thái approval, thời điểm nhận/thu hồi | Tìm approval cạnh tranh |
-| Provisioning | Operation ID, queue/worker, attempt, connector, kết quả | Truy vết grant đã phát |
-| Target | Provider ID, observed groups/roles, thời điểm readback | Xác minh quyền thực tế |
-| Compensation | Tác vụ revoke, trạng thái, owner, deadline | Xử lý quyền dư |
-| JML | HRIS event ID, source version, lifecycle generation | Chống grant từ event cũ |
-| Security | Token/session residual check, SoD finding | Xác định rủi ro còn lại |
-| Notification | Người nhận, nội dung trạng thái, thời gian | Không phát thông báo thành công giả |
+| Request | `requestId`, item IDs, target/tenant, entitlement, request version | Pinpoint exact request |
+| Actor | `identityId`, actor permissions, action type, delegated authority | Prove authorized cancellation |
+| Decision | Prior/new state, reason code, policy version, effective time | Explain decision |
+| Approval | Approver, approval status, receipt/revocation timestamps | Detect competing approvals |
+| Provisioning | Operation ID, queue/worker, attempts, connector, outcome | Trace issued grants |
+| Target | Provider ID, observed groups/roles, readback timestamp | Verify real permissions |
+| Compensation | Revoke job, state, owner, deadline | Remediate leftover rights |
+| JML | HRIS event ID, source version, lifecycle generation | Guard against stale events |
+| Security | Token/session residual checks, SoD findings | Identify lingering exposure |
+| Notification | Recipients, status content, timestamp | Prevent false completion notices |
 
-**Không log raw bearer tokens, mật khẩu, API key, private key, session cookie hoặc toàn bộ dữ liệu định danh nhạy cảm.** Dùng ID tham chiếu, redaction và quyền truy cập log theo chính sách. Nếu lý do hủy chứa dữ liệu cá nhân, cần áp minimization và retention.
+**Never log raw bearer tokens, passwords, API keys, private keys, session cookies, or full sensitive identity payloads.** Use reference IDs, redaction, and policy-governed log access. Apply minimization and retention if cancel reasons contain personal data.
 
-### Cần ba lớp bằng chứng
+### Three Evidence Layers Required
 
-1. **Workflow evidence:** request được hủy bởi người có quyền, tại version/state nào.
-2. **Execution evidence:** những queued/running operations đã bị skip, hoàn tất hay phải bù.
-3. **Runtime observed evidence:** quyền do request bị hủy không tồn tại hoặc không còn được sử dụng trái chính sách ở tài nguyên đích.
+1. **Workflow evidence:** request canceled by authorized actor at exact version/state.
+2. **Execution evidence:** queued/running operations skipped, completed, or compensated.
+3. **Runtime observed evidence:** access from the canceled request does not exist or cannot be used against policy on target resources.
 
-Một thao tác chỉ đạt lớp 1 **không đủ** để khẳng định cancellation an toàn. Với những đích không thể kiểm tra runtime, báo cáo phải nói rõ **giới hạn quan sát**, đánh giá rủi ro và người chịu trách nhiệm.
+Achieving only layer 1 **does not prove** safe cancellation. For targets lacking runtime observability, explicitly report **visibility limits**, risk assessment, and accountable owners.
 
-## 26. Giám sát, KPI và SLA cho hủy yêu cầu
+## 26. Monitoring, KPIs, and SLAs for Cancellation
 
-Mục đích đo lường không phải tăng số lượt bấm Cancel mà là **ngăn cấp quyền không mong muốn và khắc phục grant muộn**.
+The goal is not boosting Cancel clicks, but **preventing unwanted grants and remediating late grants**.
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| **Pre-provision cancellation success rate** | Bao nhiêu request hủy trước thực thi không tạo grant? |
-| **Cancellation finalization latency** | Từ lúc nhận cancel đến lúc verified `CANCELLED` mất bao lâu? |
-| **Late grants after cancel** | Có entitlement nào được cấp sau mốc cancel đã ghi nhận? |
-| **Compensation required rate** | Bao nhiêu lần phải thu hồi vì grant đã đi trước? |
-| **Compensation verified rate** | Bao nhiêu revoke đã được quan sát thành công ở target? |
-| **CANCELLATION_PARTIAL backlog** | Còn bao nhiêu trường hợp và đã treo bao lâu? |
-| **Duplicate cancel/replay rate** | Có nhiều retry hoặc event cũ phát lại không? |
-| **Unknown target state count** | Có bao nhiêu operation timeout chưa có readback? |
-| **Unauthorized cancel attempts** | Có dấu hiệu BOLA/cross-tenant abuse không? |
-| **Cancellation-related privilege creep** | Quyền dư do request hủy còn hiệu lực bao lâu? |
-| **Approval-after-cancel attempts** | Approver/automation có cố xử lý từ snapshot cũ không? |
-| **Orphaned test or production account** | Có account tạo dở không có owner/identity mapping? |
+| **Pre-provision cancellation success rate** | Share of pre-execution cancellations creating zero grants? |
+| **Cancellation finalization latency** | Time from cancel receipt to verified `CANCELLED`? |
+| **Late grants after cancel** | Were entitlements granted past recorded cancel timestamps? |
+| **Compensation required rate** | How often did revocation run because granting went ahead? |
+| **Compensation verified rate** | Share of revocations confirmed successful at targets? |
+| **`CANCELLATION_PARTIAL` backlog** | Count and age of unresolved partial cancellations? |
+| **Duplicate cancel/replay rate** | Frequency of retries or replayed stale events? |
+| **Unknown target state count** | Timed-out operations lacking readback? |
+| **Unauthorized cancel attempts** | Signs of BOLA/cross-tenant abuse? |
+| **Cancellation-related privilege creep** | How long did residual access from canceled requests persist? |
+| **Approval-after-cancel attempts** | Did approvers/automation act on stale snapshots? |
+| **Orphaned test or production accounts** | Half-created accounts lacking owners/identity mappings? |
 
-**SLA phải được gắn với rủi ro.** Một yêu cầu đọc tài liệu nội bộ và một request kích hoạt quyền production admin có thể cần thời gian chặn/thu hồi khác nhau. Với quyền đặc quyền, nên có cơ chế can thiệp an ninh và giám sát sớm hơn; không dùng một SLA “24 giờ cho mọi request” nếu rủi ro không cho phép.
+**Tie SLAs to risk.** Internal document reading vs. production admin activations demand different blocking/revocation deadlines. Privileged requests warrant faster security intervention and monitoring—never apply a blanket "24 hours for everything" regardless of risk.
 
-### Xử lý vận hành khi hệ thống đích lỗi
+### Operational Handling When Target Systems Fail
 
-Nếu SCIM provider báo `429`, connector timeout hoặc PAM không sẵn sàng, cancellation có thể ở trạng thái `CANCELLATION_PARTIAL`. Phải phân biệt lỗi có thể retry (`429`, `503`, timeout) với lỗi cấu hình/quyền cần xử lý (`400`, `403`). Retry có giới hạn, backoff, cảnh báo và **không tái phát grant** từ thông điệp cũ.
+If a SCIM provider returns `429`, times out, or PAM is down, cancellation may stay `CANCELLATION_PARTIAL`. Distinguish retryable faults (`429`, `503`, timeouts) from configuration/permission faults (`400`, `403`). Use bounded retries, backoff, and alerts—and **never re-emit grants** from stale messages.
 
-## 27. Ma trận kiểm thử cancellation tối thiểu
+## 27. Minimum Cancellation Test Matrix
 
-Một bộ test tốt cần chạy ở **sandbox với danh tính/entitlement tổng hợp**, không dùng account sản xuất để giả lập thu hồi.
+Run tests in a **sandbox with synthetic identities/entitlements**, never simulating revocations on production accounts.
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| C-01 | Requester hủy draft | Draft đóng; không có provisioning |
-| C-02 | Requester hủy khi `PENDING_APPROVAL` | Approval cũ không thể tiếp tục |
-| C-03 | Hủy trước `SCHEDULED` grant đến hạn | Scheduler không cấp quyền |
-| C-04 | Approver duyệt đồng thời với cancel | Chỉ một transition hợp lệ theo version |
-| C-05 | Worker lấy queued job sau cancel | Worker skip, không grant |
-| C-06 | Cancel trong lúc SCIM PATCH đang chạy | `CANCEL_REQUESTED`, readback và compensation |
-| C-07 | Target đã cấp nhưng response timeout | Không coi là chưa cấp; đối soát |
-| C-08 | Request đã fulfilled | Hướng sang revoke; không rewrite lịch sử |
-| C-09 | Request cancel hai lần | Idempotent, không tạo revoke trùng |
-| C-10 | Approval event cũ sau Cancelled | Không tái mở/cấp quyền |
-| C-11 | Một request có ba target, một target lỗi | Partial, owner/deadline rõ |
-| C-12 | Hủy một line item trong request nhiều quyền | Không tác động line item khác |
-| C-13 | Cancel group grant cũng có nguồn hợp lệ khác | Không xóa membership đang được policy khác cần |
-| C-14 | Hủy grant role privileged đang active | Gắn revoke/terminate PAM theo yêu cầu |
-| C-15 | JWT/SSO session còn quyền cũ | Runtime check theo revocation/TTL policy |
-| C-16 | Leaver khi còn pending grants | Hủy grants mới và deprovision quyền cũ riêng |
-| C-17 | Mover đến khi approval đang chờ | Re-evaluate eligibility, không cấp role cũ |
-| C-18 | Rehire sau Leaver | Event cancel/grant cũ không ảnh hưởng generation mới |
-| C-19 | Guest hợp đồng hết hạn, home IdP vẫn active | Target guest/entitlement bị chặn |
-| C-20 | Workload owner nghỉ nhưng service còn chạy | Chuyển owner, không xóa nhầm workload |
-| C-21 | User tenant A hủy request tenant B | Bị từ chối, không rò request |
-| C-22 | Request bị CSRF từ website khác | Không đổi state |
-| C-23 | IAM operator không có scope đích | Không tự hủy request ngoài quyền |
-| C-24 | Provider đổi Group/User ID hoặc mapping không rõ | Manual review, không gỡ nhầm account |
-| C-25 | Queue replay và out-of-order events | Version/fencing ngăn grant muộn |
-| C-26 | Cancel API timeout sau commit | Retry trả cùng kết quả, không xử lý lặp |
-| C-27 | Compensation thất bại `403` | Partial và escalation, không báo hoàn tất |
-| C-28 | Provider `429/503` | Backoff/retry có giới hạn |
-| C-29 | Record đã `REJECTED/EXPIRED/CANCELLED` | No-op hoặc trạng thái cuối, không phát grant |
-| C-30 | Audit/notification lỗi | Theo policy, không tự che giấu quyền còn tồn dư |
+| C-01 | Requester cancels draft | Draft closed; zero provisioning |
+| C-02 | Requester cancels while `PENDING_APPROVAL` | Stale approvals cannot proceed |
+| C-03 | Cancel before `SCHEDULED` grant is due | Scheduler never grants access |
+| C-04 | Approver approves concurrently with cancel | Only one valid transition per version |
+| C-05 | Worker pops queued job post-cancel | Worker skips, zero grant |
+| C-06 | Cancel while SCIM PATCH runs | `CANCEL_REQUESTED`, readback, and compensation |
+| C-07 | Target provisioned yet response timed out | Do not assume unprovisioned; reconcile |
+| C-08 | Request already `FULFILLED` | Route to revocation; never rewrite history |
+| C-09 | Request canceled twice | Idempotent, zero duplicate revokes |
+| C-10 | Stale approval event arrives post-Cancelled | Never reopens/grants access |
+| C-11 | Three-target request fails one target | `PARTIAL`, clear owner/deadline |
+| C-12 | Cancel one line item in multi-item request | Leaves sibling items untouched |
+| C-13 | Cancel group grant backed by another valid source | Preserves membership needed by other policies |
+| C-14 | Cancel active privileged role grant | Triggers required PAM revocation/termination |
+| C-15 | JWT/SSO session retains old permissions | Runtime check per revocation/TTL policy |
+| C-16 | Leaver occurs with pending grants | Cancels new grants and deprovisions old access separately |
+| C-17 | Mover arrives while approval pending | Re-evaluate eligibility; never grant old role |
+| C-18 | Rehire after Leaver | Old cancel/grant events never affect new generation |
+| C-19 | Guest contract expires while home IdP stays active | Target guest/entitlement blocked |
+| C-20 | Workload owner departs while service runs | Transfer owner; never delete active workload |
+| C-21 | Tenant A user cancels Tenant B request | Denied without leaking request existence |
+| C-22 | Request triggered via external CSRF | Zero state change |
+| C-23 | IAM operator lacks target scope | Cannot cancel out-of-scope requests |
+| C-24 | Provider changed Group/User ID or unclear mapping | Manual review; never remove wrong account |
+| C-25 | Queue replay and out-of-order events | Versioning/fencing prevents late grants |
+| C-26 | Cancel API times out post-commit | Retry returns identical result without duplicate processing |
+| C-27 | Compensation fails `403` | `PARTIAL` and escalation; never reports complete |
+| C-28 | Provider `429`/`503` | Bounded backoff/retry |
+| C-29 | Record already `REJECTED`/`EXPIRED`/`CANCELLED` | No-op or terminal state, zero grants |
+| C-30 | Audit/notification failure | Handled per policy without hiding residual access |
 
-**Phân loại kết quả:** `PASS`, `FAIL`, `SKIPPED_UNSUPPORTED` và `BLOCKED_ENVIRONMENT`. Một test chỉ kiểm tra workflow API có thể PASS trong khi **JML end-to-end vẫn FAIL** vì entitlement ở target chưa bị gỡ. Cần tách các lớp kết luận.
+**Result classifications:** `PASS`, `FAIL`, `SKIPPED_UNSUPPORTED`, and `BLOCKED_ENVIRONMENT`. Workflow API tests may `PASS` while **end-to-end JML still `FAILS`** if target entitlements remain unremoved. Separate conclusion layers.
 
-## 28. Tình huống thực tế: hủy quyền xuất dữ liệu trong lúc SCIM đang cấp
+## 28. Real-World Scenario: Canceling Data Export While SCIM Provisions
 
-Giả sử Công ty B vận hành một SaaS quản lý báo cáo dự án. Nhân viên **Hà** có `identityId=id-723`, đã đăng nhập qua IdP SSO và đang có role `project-reader`. Hà gửi request `R-104` để thêm `report-exporter`, vì tưởng cần xuất bộ dữ liệu cho khách hàng.
+Suppose Company B operates a project reporting SaaS. Employee **Ha** holds `identityId=id-723`, signed in via IdP SSO, and holds `project-reader`. Ha submits `R-104` for `report-exporter`, believing a customer export is needed.
 
-### Giai đoạn A — Yêu cầu được gửi và duyệt
+### Phase A — Request Submitted and Approved
 
-Hà là requester đồng thời là beneficiary. Manager phê duyệt theo role catalog và scope dự án Orion. IAM tạo operation `O-55` để thêm User vào SCIM Group `orion-exporters`.
+Ha is both requester and beneficiary. Manager approves per role catalog and Orion project scope. IAM generates operation `O-55` to add the User to SCIM Group `orion-exporters`.
 
 ```text
 09:00  R-104 SUBMITTED
 09:05  R-104 APPROVED (v7)
 09:06  O-55 QUEUED
-09:07  O-55 RUNNING, SCIM request đã gửi
+09:07  O-55 RUNNING, SCIM request sent
 ```
 
-### Giai đoạn B — Hà hủy khi nhiệm vụ thay đổi
+### Phase B — Ha Cancels When Duties Shift
 
-09:07, quản lý thông báo xuất dữ liệu không còn cần thiết. Hà bấm “Hủy yêu cầu”. Backend xác minh Hà được phép hủy request của mình, ghi `CANCEL_REQUESTED` version 8 và phát sự kiện qua outbox. Giao diện hiển thị **đang xác minh**, không hiển thị “đã thu hồi quyền”.
+At 09:07, management announces the export is unneeded. Ha clicks "Cancel Request." Backend confirms Ha can cancel her own request, writes `CANCEL_REQUESTED` version 8, and publishes via outbox. UI shows **verifying**, not "access revoked."
 
-Trong lúc đó, SCIM provider đã xử lý thêm membership nhưng response bị timeout. Worker đánh dấu trạng thái `UNKNOWN` thay vì mặc định thất bại.
+Meanwhile, the SCIM provider processed the membership add, yet the response timed out. Worker records `UNKNOWN` instead of assuming failure.
 
-### Giai đoạn C — Readback và compensation
+### Phase C — Readback and Compensation
 
-Reconciliation truy vấn Group bằng provider ID và phát hiện Hà **đã là thành viên** của `orion-exporters`. IAM kiểm tra group membership này không được yêu cầu bởi một quyết định khác, rồi gửi PATCH remove member. Target trả phản hồi, IAM đọc lại Group và thử quyền xuất qua API ứng dụng.
+Reconciliation queries the Group by provider ID and finds Ha **is already a member** of `orion-exporters`. IAM verifies no other decision backs that membership, then sends a PATCH removing the member. Target responds, IAM reads back the Group, and probes export via app API.
 
-Nếu ứng dụng vẫn cho export do một **direct grant** khác, hệ thống phải xử lý grant đó theo nguồn và chính sách riêng; không được xóa một quyền không liên quan mà không có quyết định.
+If the app still allows export due to a separate **direct grant**, handle that grant per its own source and policy—never delete unrelated rights without authorization.
 
-### Giai đoạn D — Xử lý phiên và kiểm toán
+### Phase D — Session Handling and Auditing
 
-Hà vẫn có thể đăng nhập và đọc báo cáo Orion vì `project-reader` còn hợp lệ. Nhưng API `report:export` phải từ chối theo policy sau khi quyền bổ sung được thu hồi. Nếu một access token cũ chứa export scope, ứng dụng phải xử lý trong cửa sổ revocation/TTL đã được chấp thuận.
+Ha can still sign in and read Orion reports because `project-reader` remains valid. However, the `report:export` API must deny per policy once supplemental access is revoked. If an old access token carried the export scope, the app handles it within the accepted revocation/TTL window.
 
-Audit liên kết `R-104`, `O-55`, version 7/8, actor cancel, SCIM request/timeout, readback, compensation và kiểm tra API. Chỉ khi các điều kiện đã được xác minh, trạng thái `CANCELLED` mới được công bố theo semantics của hệ thống.
+Audit links `R-104`, `O-55`, versions 7/8, canceling actor, SCIM request/timeout, readback, compensation, and API checks. Only once verified does `CANCELLED` publish per system semantics.
 
-### Giai đoạn E — Mover và Leaver về sau
+### Phase E — Later Mover and Leaver
 
-Nếu Hà sau đó chuyển sang dự án khác, IAM phải rà soát **mọi quyền Orion**, không chỉ request `R-104`. Khi Hà nghỉ việc, HRIS Leaver sẽ hủy các request còn mở đồng thời deprovision account, group, session và credential thực tế. **Không lấy lịch sử đã hủy request export làm bằng chứng toàn bộ quyền Orion hoặc quyền công ty đã được thu hồi.**
+If Ha later transfers projects, IAM must review **all Orion permissions**, not just `R-104`. When Ha resigns, HRIS Leaver cancels open requests while deprovisioning actual accounts, groups, sessions, and credentials. **Never cite the canceled export request history as proof all Orion or corporate access was revoked.**
 
-Tình huống cho thấy **hủy yêu cầu đúng nghĩa là điều phối một trạng thái mong muốn và xử lý mọi side effect phát sinh từ request**, không phải một thao tác sửa trạng thái ticket.
+This illustrates that **true cancellation orchestrates desired state and resolves every side effect**, rather than merely flipping a ticket status.
 
-## 29. Những sai lầm phổ biến khi thiết kế chức năng hủy
+## 29. Common Mistakes When Designing Cancellation
 
-**Sai lầm 1 — “Bấm Hủy xong là chắc chắn không có quyền.”** Worker có thể đang xử lý hoặc đã cấp quyền trước khi nhận cancel.
+**Mistake 1 — "Clicking Cancel guarantees zero access."** Workers may already be executing or have provisioned before cancel landed.
 
-**Sai lầm 2 — “Đã approved thì cứ sửa thành CANCELLED.”** Approval và provisioning là hai trạng thái khác nhau, phải kiểm tra execution.
+**Mistake 2 — "Approved requests can just be flipped to CANCELLED."** Approval and provisioning are distinct; inspect execution state.
 
-**Sai lầm 3 — “Request fulfilled vẫn có thể cancel để xóa lịch sử.”** Quyền đã cấp cần revoke/modify và bằng chứng riêng, không viết lại request cũ.
+**Mistake 3 — "Fulfilled requests can still cancel to wipe history."** Granted access needs separate revocation/modification and evidence rather than rewriting history.
 
-**Sai lầm 4 — “Chỉ xóa message khỏi queue.”** Retry/consumer đang chạy vẫn có thể gửi lệnh cấp quyền.
+**Mistake 4 — "Just purge the queue message."** In-flight consumers or retries can still dispatch grants.
 
-**Sai lầm 5 — “Một lỗi timeout nghĩa là server chưa thay đổi.”** SCIM/API target có thể đã áp thao tác thành công; phải readback.
+**Mistake 5 — "Timeouts mean the server changed nothing."** Target SCIM/APIs may have succeeded; perform readback.
 
-**Sai lầm 6 — “Compensation = xóa User luôn.”** Account có thể dùng chung cho nhiều quyền hợp lệ, hoặc có nghĩa vụ retention.
+**Mistake 6 — "Compensation = delete the User."** Accounts may serve multiple valid grants or retention duties.
 
-**Sai lầm 7 — “Gỡ Group xong là đã thu hồi mọi quyền.”** Direct grant, nhóm khác, session/token có thể vẫn mở quyền.
+**Mistake 7 — "Removing the Group revokes everything."** Direct grants, nested groups, and sessions/tokens may keep access open.
 
-**Sai lầm 8 — “Người biết request ID đều được hủy.”** Cần object-level authorization theo actor, tenant, owner và state.
+**Mistake 8 — "Anyone knowing the request ID can cancel."** Enforce object-level authorization by actor, tenant, owner, and state.
 
-**Sai lầm 9 — “Email cancel link không cần đăng nhập vì đã gửi đúng email.”** Link có thể bị chuyển tiếp hoặc lộ; cần bảo vệ và xác minh.
+**Mistake 9 — "Email cancel links don't need login since they went to the right inbox."** Links get forwarded or leaked; enforce auth and validation.
 
-**Sai lầm 10 — “Một request gồm nhiều target chỉ có một status.”** Cần track partial theo operation/line item và trạng thái cuối.
+**Mistake 10 — "Multi-target requests only need one status."** Track partial states per operation/line item and terminal status.
 
-**Sai lầm 11 — “Leaver chỉ việc cancel pending requests.”** Leaver phải deprovision toàn bộ quyền hiện có, kể cả request đã fulfilled và grant ngoài IAM.
+**Mistake 11 — "Leaver only cancels pending requests."** Leaver must deprovision all live access, including fulfilled requests and non-IAM grants.
 
-**Sai lầm 12 — “Mover hủy toàn bộ request cũ mà không cần xét nghiệp vụ.”** Có request vẫn đúng vai trò mới; phải re-evaluate chính sách và căn cứ hiện hành.
+**Mistake 12 — "Mover cancels all old requests regardless of business need."** Some requests still fit the new role; re-evaluate policy and live basis.
 
-**Sai lầm 13 — “PAM activation đã active vẫn hủy như request chờ duyệt.”** Cần deactivate/session termination và kiểm tra target.
+**Mistake 13 — "Active PAM activations cancel like pending requests."** Require deactivation/session termination and target checks.
 
-**Sai lầm 14 — “Cancel service account là xóa workload.”** Quyền máy có owner/dependency riêng; phải đánh giá hoạt động và hợp đồng dịch vụ.
+**Mistake 14 — "Canceling a service account means deleting the workload."** Machine access has dedicated owners/dependencies; evaluate live service contracts.
 
-**Sai lầm 15 — “Audit chỉ cần ghi người bấm Cancel.”** Cần event version, approval, worker, target readback và compensation.
+**Mistake 15 — "Audits only log who clicked Cancel."** Log versions, approvals, workers, target readbacks, and compensation.
 
-**Sai lầm 16 — “Retry cancel/grant sẽ luôn an toàn.”** Cần idempotency, provenance, request version và lifecycle generation.
+**Mistake 16 — "Retrying cancellations/grants is always safe."** Require idempotency, provenance, request versions, and lifecycle generations.
 
-## 30. Checklist triển khai hủy Access Request
+## 30. Access Request Cancellation Implementation Checklist
 
-1. **Định nghĩa:** sản phẩm có phân biệt Cancel/Withdraw, Reject, Expire, Revoke và Compensation rõ ràng không?
-2. **Danh tính:** request có requester/beneficiary/target account/entitlement/tenant ID ổn định không?
-3. **Authorization:** ai được hủy ở mỗi state, có kiểm tra object-level, sponsor/owner và SoD không?
-4. **Trạng thái:** đã tách workflow state với execution state và có `CANCEL_REQUESTED`, `PARTIAL` khi cần không?
-5. **Phê duyệt:** approval action có kiểm tra version/state mới nhất để tránh duyệt request đã hủy không?
-6. **Schedule/queue:** có chặn scheduled grant, retry và job cũ sau cancel không?
-7. **Race:** có CAS/transaction, execution lease/fencing và recheck sát target operation không?
-8. **Idempotency:** cancel lặp, outbox redelivery hoặc network retry có tạo hiệu ứng phụ không?
-9. **Partial:** request nhiều target/child được theo dõi theo từng operation và owner không?
-10. **Compensation:** có biết grant thuộc request nào, có còn căn cứ khác giữ quyền không?
-11. **Target readback:** có kiểm tra User/Group/role thực tế thay vì chỉ tin HTTP status không?
-12. **SCIM:** không giả định có SCIM cancel endpoint; dùng thao tác User/Group đúng capability và ID provider?
-13. **IdP/SSO:** không đồng nhất cancel với logout, có xử lý token/session khi quyền đã active không?
-14. **PAM:** quyền eligible/active và privileged session được hủy/thu hồi đúng thời điểm và phạm vi không?
-15. **Joiner:** request chờ trước ngày đi làm có ngăn activation sớm, còn birthright access được xử lý độc lập không?
-16. **Mover:** request không phù hợp vai trò mới bị hủy; quyền cũ đã cấp được revoke theo desired state không?
-17. **Leaver:** hủy mọi pending grant phù hợp lifecycle generation và deprovision toàn bộ quyền hiện hữu chưa?
-18. **Guest/contract:** resource organization có thể hủy request và chặn guest dù home IdP còn active không?
-19. **Workload:** cancellation có xét service owner, trust, credential và phụ thuộc production không?
-20. **Bảo mật:** API có chống CSRF, BOLA, cross-tenant, replay, stale link và log injection không?
-21. **Giao diện:** có phân biệt “đã tiếp nhận hủy”, “đang đối soát”, “đã xác minh” và “chưa hoàn tất” không?
-22. **Kiểm toán:** có trace request version, actor, policy, approval, worker, target operation và quyền cuối không?
-23. **Đối soát:** các quyền còn tồn dư có owner/deadline/SLA và kiểm tra runtime chứ không chỉ SCIM readback không?
-24. **Kiểm thử:** có ca race, timeout sau commit, duplicate, out-of-order, partial, Rehire và privileged session không?
-25. **Đóng workflow:** chỉ công bố `CANCELLED` khi đạt tiêu chí cuối đã định, không che `UNKNOWN` hoặc `PARTIAL`?
+1. **Definitions:** Does the product distinguish Cancel/Withdraw, Reject, Expire, Revoke, and Compensation?
+2. **Identity:** Do requests hold stable requester/beneficiary/target account/entitlement/tenant IDs?
+3. **Authorization:** Is who-can-cancel defined per state with object-level, sponsor/owner, and SoD checks?
+4. **States:** Are workflow and execution states separated, with `CANCEL_REQUESTED` and `PARTIAL` where needed?
+5. **Approvals:** Do approval calls validate latest version/state to block approving canceled requests?
+6. **Schedules/queues:** Are scheduled grants, retries, and stale jobs blocked post-cancel?
+7. **Races:** Are CAS/transactions, execution leases/fencing, and pre-operation rechecks enforced?
+8. **Idempotency:** Do duplicate cancels, outbox redeliveries, or network retries avoid side effects?
+9. **Partial:** Are multi-target/child requests tracked per operation and owner?
+10. **Compensation:** Does the system know which grant came from which request and whether other bases retain it?
+11. **Target readback:** Does it verify actual Users/Groups/roles instead of trusting HTTP status alone?
+12. **SCIM:** Does it avoid assuming a SCIM cancel endpoint, using provider-capable User/Group IDs/ops?
+13. **IdP/SSO:** Does it separate cancellation from logout, handling tokens/sessions when access already activated?
+14. **PAM:** Are eligible/active rights and privileged sessions canceled/revoked on time and within scope?
+15. **Joiner:** Do pending pre-start requests prevent early activation while handling birthright separately?
+16. **Mover:** Are role-incompatible requests canceled and granted old rights revoked per desired state?
+17. **Leaver:** Are generation-matched pending grants canceled and all live rights deprovisioned?
+18. **Guest/contract:** Can the resource organization cancel requests and block guests even if home IdP stays active?
+19. **Workload:** Does cancellation evaluate service owners, trusts, credentials, and production dependencies?
+20. **Security:** Do APIs defend against CSRF, BOLA, cross-tenant abuse, replays, stale links, and log injection?
+21. **UI:** Does it distinguish "cancellation accepted," "reconciling," "verified," and "incomplete"?
+22. **Audits:** Do trails link request version, actor, policy, approval, worker, target ops, and final access?
+23. **Reconciliation:** Do residual rights have owners, deadlines, SLAs, and runtime checks beyond SCIM readback?
+24. **Testing:** Are races, post-commit timeouts, duplicates, out-of-order events, partials, Rehires, and privileged sessions tested?
+25. **Closure:** Is `CANCELLED` declared only once terminal criteria pass, without hiding `UNKNOWN` or `PARTIAL`?
 
-**Hủy yêu cầu truy cập là một quyết định dừng workflow có điều kiện, không phải lệnh xóa quyền tự động trên mọi hệ thống.** Với yêu cầu chưa thực thi, hệ thống phải khóa trạng thái và ngăn cấp muộn. Với yêu cầu đang chạy, cần theo dõi từng thao tác, đọc lại target và bù trừ/thu hồi đúng phần không còn hợp lệ. Với quyền đã cấp, phải dùng quy trình revocation có kiểm chứng. Khi kết hợp **JML, IdP/SSO, SCIM, RBAC/ABAC, PAM, tài khoản dịch vụ, kiểm toán và reconciliation**, tổ chức có thể bảo đảm **quyền không còn được yêu cầu sẽ không được cấp mới, và những quyền phát sinh ngoài ý muốn sẽ được phát hiện, xử lý, xác nhận theo mức rủi ro**.
+**Access request cancellation is a conditional workflow-halt decision, not an automatic cross-system delete command.** For unexecuted requests, lock state and block late grants. For in-flight requests, track every operation, read back targets, and compensate/revoke invalid portions. For granted access, run verifiable revocation workflows. Integrating **JML, IdP/SSO, SCIM, RBAC/ABAC, PAM, service accounts, auditing, and reconciliation** ensures **unrequested access is never newly granted, and unintended grants are detected, remediated, and verified per risk level**.

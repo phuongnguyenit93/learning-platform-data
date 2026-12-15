@@ -1,128 +1,128 @@
-# Log retention: lưu giữ nhật ký bảo mật có kiểm chứng
+# Log Retention: Verifiable Security Log Retention
 
-## 1. Log retention là gì và vì sao cần thiết?
+## 1. What Is Log Retention and Why Is It Necessary?
 
-Trong nhóm kiến thức **Logging và monitoring** của học phần **SECURITY_SECURITY_ASSURANCE**, *log retention* là việc xác định và thực thi chính sách **giữ nhật ký (log) trong bao lâu, ở đâu, với mức bảo vệ nào, khi nào được truy xuất và khi nào phải xóa**. Phạm vi này bao gồm log của ứng dụng, hệ điều hành, hạ tầng, dịch vụ đám mây, hệ thống định danh, mạng và công cụ bảo mật.
+Within the **Logging and Monitoring** knowledge area of the **SECURITY_SECURITY_ASSURANCE** module, *log retention* is the definition and enforcement of policies governing **how long logs are kept, where they are stored, at what protection level, when they can be retrieved, and when they must be deleted**. This scope covers logs from applications, operating systems, infrastructure, cloud services, identity systems, networks, and security tools.
 
-Log giúp trả lời các câu hỏi của security assurance: một biện pháp kiểm soát có được thực thi không, ai đã thay đổi cấu hình, truy cập bất thường diễn ra khi nào, cảnh báo có được xử lý và biện pháp khắc phục có thực sự hiệu quả không? Câu trả lời phải dựa trên **bằng chứng còn tồn tại, toàn vẹn và truy xuất được** tại thời điểm kiểm tra. Một hệ thống có thu thập log đầy đủ nhưng tự xóa trước khi sự cố bị phát hiện vẫn không đáp ứng được mục tiêu này.
+Logs help answer security assurance questions: Was a control enforced? Who changed a configuration? When did unauthorized access occur? Were alerts handled, and was remediation actually effective? Answers must rely on **evidence that still exists, remains intact, and is retrievable** at the time of inspection. A system that collects thorough logs yet automatically deletes them before an incident is discovered still fails this objective.
 
-Ở chiều ngược lại, giữ tất cả log vô thời hạn làm tăng chi phí, bề mặt tấn công và nguy cơ lộ thông tin cá nhân hoặc bí mật. Vì vậy, retention cần cân bằng giữa khả năng điều tra, giám sát, kiểm toán, nghĩa vụ pháp lý và nguyên tắc giảm thiểu dữ liệu.
+Conversely, keeping all logs indefinitely increases costs, expands the attack surface, and heightens risks of exposing personal data or secrets. Retention must therefore balance investigative capability, monitoring, auditing, legal obligations, and data minimization principles.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt thu thập log, log rotation, retention, archival, backup và xóa log.
-- Thiết kế chính sách retention dựa trên loại log, rủi ro, mục đích sử dụng và yêu cầu có thể kiểm chứng.
-- Kiểm soát vòng đời log từ khi tạo đến khi hết hạn, bao gồm bản sao, chỉ mục và ngoại lệ bảo toàn chứng cứ.
-- Xây dựng phép kiểm tra và bộ bằng chứng chứng minh chính sách retention đang thực sự vận hành.
+- Distinguish log collection, log rotation, retention, archival, backup, and log deletion.
+- Design retention policies based on log class, risk, purpose, and verifiable requirements.
+- Control the log lifecycle from creation through expiration, including copies, indexes, and evidence preservation exceptions.
+- Build verification tests and evidence packages proving retention policies actually operate.
 
-## 2. Những khái niệm dễ nhầm lẫn
+## 2. Commonly Confused Concepts
 
-| Khái niệm | Ý nghĩa | Câu hỏi cần trả lời |
+| Concept | Meaning | Questions to Answer |
 |---|---|---|
-| **Log collection / ingestion** | Nhận sự kiện từ nguồn vào pipeline và kho log | Sự kiện nào được nhận, có bị mất hay đến muộn không? |
-| **Log rotation** | Đổi tệp log đang ghi, thường theo dung lượng hoặc thời gian | Khi tệp đầy thì chuyển sang tệp mới thế nào? |
-| **Retention** | Thời gian tối thiểu/cụ thể log phải được giữ, kèm quy tắc hết hạn và xóa | Log phải tồn tại và truy xuất được bao lâu? |
-| **Archival** | Chuyển log ít dùng sang tầng lưu trữ có chi phí thấp hơn | Bao lâu có thể khôi phục để điều tra hoặc kiểm toán? |
-| **Backup** | Tạo bản sao nhằm phục hồi trước mất mát hoặc hỏng dữ liệu | Nếu kho log hỏng thì khôi phục thế nào? |
-| **Legal / investigation hold** | Tạm ngăn xóa một tập log liên quan đến nghĩa vụ hoặc vụ việc cụ thể | Ai được đặt/gỡ hold, dựa trên căn cứ nào và có kiểm tra lại không? |
-| **Secure deletion / disposal** | Loại bỏ dữ liệu hết hạn khỏi các vị trí thuộc phạm vi chính sách | Chứng minh được dữ liệu đã hết hạn và được xử lý như thế nào? |
+| **Log collection / ingestion** | Receiving events from sources into the pipeline and log store | Which events are received; are any lost or delayed? |
+| **Log rotation** | Switching the active log file, typically by size or time | When a file fills up, how does rotation to a new file happen? |
+| **Retention** | Minimum/exact period logs must be kept, with expiration and deletion rules | How long must logs exist and remain retrievable? |
+| **Archival** | Moving less-used logs to a lower-cost storage tier | How quickly can they be restored for investigation or audit? |
+| **Backup** | Creating copies to recover from data loss or corruption | If the log store fails, how is it recovered? |
+| **Legal / investigation hold** | Temporarily halting deletion of a log set tied to an obligation or case | Who can place/lift a hold, on what basis, and is it reviewed? |
+| **Secure deletion / disposal** | Removing expired data from all locations in policy scope | How can expiration and disposal be proven? |
 
-**Rotation không thay thế retention.** Ví dụ, cấu hình xoay tệp mỗi ngày và giữ 7 tệp chỉ kiểm soát vòng đời tệp cục bộ; log đã chuyển sang hệ thống tập trung có thể chịu chính sách 180 ngày khác. **Backup cũng không tự chứng minh retention:** một bản backup khôi phục được có thể chứa log đáng lẽ đã hết hạn nếu quy tắc lưu giữ của backup chưa được xét đến.
+**Rotation does not replace retention.** For example, rotating files daily and keeping 7 files only manages local file lifecycles; logs forwarded to a central system may follow a separate 180-day policy. **Backups also do not automatically satisfy retention:** a restorable backup might contain logs that should have expired if backup retention rules were overlooked.
 
-Hai khoảng thời gian cần phân biệt:
+Two periods must be distinguished:
 
-1. **Thời gian truy vấn trực tiếp (searchable window):** log sẵn sàng trong SIEM hoặc kho phân tích, thường có độ trễ truy vấn thấp.
-2. **Thời gian lưu giữ tổng cộng (total retention):** khoảng thời gian log vẫn được bảo tồn, kể cả trong kho archive phải khôi phục trước khi tìm kiếm.
+1. **Searchable window:** logs readily queryable in a SIEM or analytics store, typically with low query latency.
+2. **Total retention:** the full duration logs remain preserved, including in archive storage requiring restoration before search.
 
-Nếu log được tìm kiếm trực tiếp trong 30 ngày và lưu archive thêm 335 ngày thì **tổng thời gian lưu giữ là 365 ngày**, không phải 30 ngày. Khi đánh giá khả năng điều tra, phải kiểm tra cả SLA khôi phục log archive: “còn dữ liệu” nhưng không lấy ra kịp thời có thể làm mất giá trị nghiệp vụ.
+If logs are directly searchable for 30 days and archived for another 335 days, **total retention is 365 days**, not 30 days. When evaluating investigative readiness, also check the archive restore SLA: “data still exists” loses business value if it cannot be retrieved in time.
 
-## 3. Đặt yêu cầu retention từ rủi ro và bằng chứng
+## 3. Setting Retention Requirements from Risk and Evidence
 
-Không có một thời hạn phù hợp với mọi hệ thống. Khi xây dựng chính sách, người phụ trách phải xác định trước:
+No single retention period fits every system. When drafting a policy, owners must first determine:
 
-1. **Mục tiêu:** phát hiện xâm nhập, điều tra sự cố, kiểm tra quyền truy cập, kiểm toán thay đổi, xử lý tranh chấp, phân tích lỗi hay đáp ứng nghĩa vụ theo quy định/hợp đồng.
-2. **Độ nhạy:** log có chứa định danh người dùng, địa chỉ IP, thông tin nhân viên, token, payload yêu cầu, dữ liệu khách hàng hoặc bí mật hay không. Không ghi mật khẩu, access token, khóa bí mật hoặc dữ liệu không cần thiết vào log ngay từ đầu.
-3. **Rủi ro mất bằng chứng:** sự cố có thể bị phát hiện muộn đến mức nào, điều tra thường kéo dài bao lâu, bằng chứng có cần đối chiếu với log hệ thống khác không.
-4. **Nghĩa vụ áp dụng:** luật, quy định chuyên ngành, hợp đồng, chính sách tổ chức và yêu cầu xóa dữ liệu; cần xác định văn bản, phạm vi áp dụng, người diễn giải và phiên bản. Không suy ra con số bắt buộc chỉ từ tên một tiêu chuẩn chung.
-5. **Năng lực vận hành:** dung lượng, chi phí, khả năng truy xuất, thời gian khôi phục, quyền truy cập và cách chứng minh xóa đúng hạn.
+1. **Purpose:** intrusion detection, incident investigation, access review, change auditing, dispute resolution, troubleshooting, or meeting regulatory/contractual obligations.
+2. **Sensitivity:** whether logs contain user identifiers, IP addresses, employee details, tokens, request payloads, customer data, or secrets. Never log passwords, access tokens, secret keys, or unnecessary data in the first place.
+3. **Evidence loss risk:** how late an incident might be discovered, how long investigations typically take, and whether evidence must correlate with other systems' logs.
+4. **Applicable obligations:** laws, industry regulations, contracts, organizational policies, and data deletion requirements; identify exact documents, scope, interpreters, and versions. Do not infer mandatory day counts solely from a generic standard's name.
+5. **Operational capability:** capacity, cost, retrievability, restore time, access permissions, and proof of timely deletion.
 
-Ví dụ bảng phân loại dưới đây dành cho **một hệ thống giả định**, nhằm minh họa cách thiết kế. Các số ngày là *giá trị thử nghiệm*, không phải thời hạn pháp lý hoặc khuyến nghị cố định:
+The classification table below is for a **hypothetical system** to illustrate design methodology. Day counts are *illustrative test values*, not legal mandates or fixed recommendations:
 
-| Nhóm log | Mục đích và đặc điểm | Truy vấn trực tiếp | Tổng retention | Kiểm soát bổ sung |
+| Log Class | Purpose and Characteristics | Searchable Window | Total Retention | Additional Controls |
 |---|---|---:|---:|---|
-| Đăng nhập, xác thực, khóa tài khoản, thay đổi MFA | Điều tra chiếm quyền tài khoản | 30 ngày | 365 ngày | Hạn chế quyền xóa, phát hiện truy cập trái phép |
-| Thay đổi quyền IAM, cấu hình, hành động quản trị | Kiểm toán đặc quyền, dựng lại chuỗi sự kiện | 90 ngày | 365 ngày | Bảo vệ chống sửa/xóa, liên kết danh tính người thao tác |
-| Cảnh báo IDS/EDR/WAF và hành động phản ứng | Theo dõi phát hiện, xác minh xử lý | 90 ngày | 365 ngày | Giữ trạng thái xử lý và mã vụ việc |
-| Access log API ở mức tối thiểu dữ liệu | Phát hiện tấn công, phân tích lưu lượng | 14 ngày | 90 ngày | Che dữ liệu nhạy cảm, chỉ giữ trường cần thiết |
-| Debug log chi tiết từ ứng dụng | Khắc phục lỗi ngắn hạn | 7 ngày | 30 ngày | Tắt log nhạy cảm ở production, phân quyền truy cập |
+| Login, authentication, account lockout, MFA changes | Investigating account compromise | 30 days | 365 days | Restrict deletion permissions, detect unauthorized access |
+| IAM permission, config, and admin changes | Privileged auditing, event timeline reconstruction | 90 days | 365 days | Tamper/deletion protection, link actor identity |
+| IDS/EDR/WAF alerts and response actions | Tracking detections, verifying handling | 90 days | 365 days | Retain handling status and case ID |
+| Data-minimized API access logs | Attack detection, traffic analysis | 14 days | 90 days | Mask sensitive data, keep only needed fields |
+| Detailed application debug logs | Short-term troubleshooting | 7 days | 30 days | Disable sensitive logging in production, restrict access |
 
-Một log có thể thuộc nhiều mục đích. Quy tắc hợp nhất cần được lập thành văn bản để không xóa trước khi hoàn tất nghĩa vụ đang áp dụng, đồng thời tránh lưu quá mức không có căn cứ. Đối với hồ sơ đang trong diện bảo toàn chứng cứ, thực hiện cơ chế hold được phê duyệt và theo dõi riêng.
+A single log stream may serve multiple purposes. Consolidation rules must be documented so logs are not deleted before fulfilling applicable obligations, while avoiding unjustified over-retention. For records under evidence preservation, enforce an approved hold mechanism tracked separately.
 
-Một chính sách tốt trả lời rõ **nguồn nào thuộc phạm vi, ai sở hữu, thời hạn tính từ thời điểm nào, tầng lưu trữ nào, yêu cầu bảo vệ nào, điều kiện xóa và quy trình ngoại lệ**. Tên gọi “giữ log 1 năm” chưa đủ để biến thành cấu hình có thể kiểm tra.
+A good policy clearly states **which sources are in scope, who owns them, when the retention clock starts, which storage tiers apply, what protections are required, deletion conditions, and exception workflows**. Naming a rule “keep logs 1 year” is insufficient for verifiable configuration.
 
-## 4. Vòng đời log từ nguồn phát sinh đến lúc xóa
+## 4. Log Lifecycle from Source to Deletion
 
 ```mermaid
 flowchart LR
-    A["Nguồn tạo log"] --> B["Thu thập, kiểm tra và gắn nhãn"]
-    B --> C["Kho truy vấn trực tiếp"]
-    C -->|Hết thời gian truy vấn trực tiếp| D["Kho archive"]
-    C --> H{"Có hold hợp lệ?"}
+    A["Log source"] --> B["Collect, validate, and tag"]
+    B --> C["Searchable store"]
+    C -->|Searchable window expires| D["Archive store"]
+    C --> H{"Valid hold?"}
     D --> H
-    H -->|Có| E["Bảo toàn, kiểm tra và gia hạn/gỡ hold"]
+    H -->|Yes| E["Preserve, audit, and renew/release hold"]
     E --> H
-    H -->|Không; đã hết tổng retention| F["Xóa theo chính sách"]
-    F --> G["Ghi nhận bằng chứng xóa và kiểm tra bản sao"]
+    H -->|No; total retention expired| F["Delete per policy"]
+    F --> G["Record deletion evidence and check copies"]
 ```
 
-Sơ đồ thể hiện luồng khái niệm. Trên thực tế, một sự kiện có thể tồn tại đồng thời trong tệp cục bộ, hàng đợi, SIEM, object storage, kho dữ liệu, chỉ mục tìm kiếm, bản sao đa vùng, snapshot và backup. Retention phải mô tả **từng bản sao**: vị trí, mục đích, người sở hữu, thời hạn và giới hạn xóa. Nếu không, xóa khỏi giao diện SIEM chỉ làm log biến mất khỏi tìm kiếm chứ chưa chứng minh dữ liệu đã được xử lý khỏi các kho khác.
+The diagram depicts the conceptual flow. In practice, an event may coexist across local files, queues, SIEMs, object storage, data warehouses, search indexes, multi-region replicas, snapshots, and backups. Retention must describe **every copy**: location, purpose, owner, duration, and deletion constraints. Otherwise, deleting from a SIEM UI merely hides logs from search without proving data was purged from other stores.
 
-### 4.1. Xác định mốc bắt đầu đếm thời hạn
+### 4.1. Defining When the Retention Clock Starts
 
-Cần tách ít nhất hai dấu thời gian:
+Separate at least two timestamps:
 
-- `event_time`: thời điểm hành động thực sự xảy ra theo nguồn phát sinh.
-- `ingested_at`: thời điểm kho log nhận và ghi nhận sự kiện.
+- `event_time`: when the action actually occurred according to the emitting source.
+- `ingested_at`: when the log store received and recorded the event.
 
-Nếu dựa hoàn toàn vào `event_time` để xóa, một sự kiện đến muộn 60 ngày có thể biến mất ngay khi nhập vào kho với cửa sổ giữ 30 ngày. Nếu dựa hoàn toàn vào `ingested_at`, log có thời gian nguồn sai có thể nằm ngoài khoảng điều tra mong đợi. Chính sách phải chọn mốc tính và mô tả cách xử lý **đến muộn, lệch đồng hồ, timestamp không hợp lệ, phát lại và điều chỉnh dữ liệu**.
+If deletion relies solely on `event_time`, an event arriving 60 days late could disappear immediately upon entering a store with a 30-day window. If deletion relies solely on `ingested_at`, logs with skewed source timestamps may fall outside the expected investigative range. Policy must pick the reference clock and specify handling for **late arrivals, clock skew, invalid timestamps, replays, and data corrections**.
 
-Một thiết kế phổ biến là chuẩn hóa thời gian về UTC, lưu cả hai trường, kiểm tra sai lệch cho phép, rồi áp dụng mốc retention đã thống nhất theo loại dữ liệu. Ví dụ, với hệ thống cần bảo đảm log có tối thiểu 30 ngày để nhà điều tra tra cứu **kể từ lúc nhận**, có thể dùng `ingested_at` làm mốc và vẫn sử dụng `event_time` để dựng trình tự sự cố. Lựa chọn này phải được ghi trong tài liệu và kiểm thử, vì ý nghĩa thời hạn theo luật hoặc hợp đồng có thể khác.
+A common design normalizes time to UTC, stores both fields, checks acceptable skew, and applies the agreed retention clock per data class. For example, a system needing at least 30 days of searchable logs **from receipt** may use `ingested_at` as the retention clock while still using `event_time` to reconstruct incident order. This choice must be documented and tested, since legal or contractual definitions of retention start times may differ.
 
-### 4.2. Tầng lưu trữ và khả năng phục hồi
+### 4.2. Storage Tiers and Retrievability
 
-- **Hot/searchable:** hỗ trợ tương quan và phát hiện hằng ngày, truy vấn nhanh, chi phí cao.
-- **Warm (nếu có):** truy vấn chậm hơn, phù hợp điều tra ít thường xuyên.
-- **Cold/archive:** lưu lâu với giá thấp hơn, cần quy trình phục hồi và giới hạn thời gian chờ rõ ràng.
+- **Hot/searchable:** supports daily correlation and detection, fast queries, higher cost.
+- **Warm (if used):** slower queries, suited for infrequent investigations.
+- **Cold/archive:** long-term storage at lower cost, requiring clear restore procedures and wait-time limits.
 
-Quy tắc lifecycle cần xác định khi nào chuyển tầng, định dạng archive, cách tra cứu định danh và ai có thể thực hiện phục hồi. Thử khôi phục từ archive theo định kỳ để xác minh **log đọc được, còn đầy đủ ngữ cảnh, timestamp đúng và định danh sự kiện không bị mất**.
+Lifecycle rules must define tier transition timing, archive format, identifier lookup methods, and who can initiate restores. Periodically test restores from archive to verify **logs remain readable, context intact, timestamps accurate, and event identifiers preserved**.
 
-### 4.3. Xóa hết hạn và xử lý ngoại lệ
+### 4.3. Expiration Deletion and Exception Handling
 
-Điều kiện xóa không đơn giản là “log đã đủ số ngày”. Trước khi xóa, cơ chế phải xác định đối tượng đã hết hạn, không có hold hợp lệ, không bị ràng buộc bởi nghĩa vụ lưu giữ khác và nằm trong quy tắc xử lý của từng kho. Chính sách cần quy định độ trễ xóa cho phép vì xóa ở hệ thống phân tán thường diễn ra bất đồng bộ.
+Deletion conditions are not simply “log age reached N days”. Before deletion, mechanisms must confirm the object has expired, carries no valid hold, is not bound by another retention obligation, and aligns with each store's processing rules. Policy should specify acceptable deletion lag because deletion in distributed systems is often asynchronous.
 
-**Hold** là ngoại lệ có phạm vi và thời hạn rà soát: gắn với mã vụ việc/căn cứ, người phê duyệt, tập dữ liệu, ngày áp dụng, lịch rà soát và điều kiện gỡ. Không dùng hold không thời hạn hoặc quy tắc “giữ tất cả để phòng khi cần”. Khi gỡ hold, hệ thống đánh giá lại thời hạn theo chính sách: bản ghi đã hết hạn và không còn nghĩa vụ khác phải được đưa vào quy trình xóa.
+A **hold** is a scoped exception with review deadlines: tied to a case ID/basis, approver, dataset, start date, review schedule, and release conditions. Avoid indefinite holds or “keep everything just in case”. Once a hold is released, the system re-evaluates policy age: records that are expired and free of other obligations enter the deletion pipeline.
 
-Với backup hoặc snapshot không hỗ trợ xóa từng bản ghi, phải thiết kế vòng đời backup phù hợp, kiểm soát việc khôi phục dữ liệu đã hết hạn và ghi nhận giới hạn kỹ thuật. Không được khẳng định “đã xóa vĩnh viễn” chỉ vì bản ghi không còn trong chỉ mục tìm kiếm. Nếu sử dụng xóa bằng khóa mã hóa, phải xác minh các bản sao dữ liệu, phạm vi khóa, vòng đời khóa và khả năng giải mã còn tồn tại; đây là biện pháp cần được đánh giá riêng.
+For backups or snapshots that do not support per-record deletion, design appropriate backup lifecycles, control restoration of expired data, and document technical limits. Never claim “permanently deleted” solely because records disappeared from a search index. If using cryptographic erasure, verify data copies, key scope, key lifecycle, and any remaining decryption capability; this technique requires dedicated assessment.
 
-## 5. Bảo vệ tính toàn vẹn và khả năng làm chứng cứ
+## 5. Protecting Integrity and Evidentiary Value
 
-Retention giải quyết *giữ bao lâu*, còn security assurance phải chứng minh log được lưu giữ **đáng tin cậy** trong toàn bộ khoảng thời gian đó.
+Retention answers *how long to keep*, while security assurance must prove logs are retained **trustworthily** throughout that period.
 
-| Thuộc tính | Cơ chế có thể dùng | Bằng chứng cần xem |
+| Property | Available Mechanisms | Evidence to Inspect |
 |---|---|---|
-| Đầy đủ (*completeness*) | Theo dõi agent, hàng đợi, lỗi gửi, khoảng trống theo nguồn và số sự kiện | Danh mục nguồn, heartbeat, báo cáo mất/đến muộn |
-| Toàn vẹn (*integrity*) | Giới hạn sửa/xóa, lưu kiểu append-only, hash/chữ ký hoặc kho immutable khi phù hợp | Cấu hình quyền, kiểm tra hash/chữ ký, lịch sử thay đổi |
-| Truy xuất được (*availability*) | Sao lưu/phục hồi, archive có chỉ mục, diễn tập restore | Kết quả truy vấn và phục hồi trong thời hạn yêu cầu |
-| Bảo mật (*confidentiality*) | TLS khi truyền, mã hóa khi lưu, least privilege, lọc/redact trường nhạy cảm | Chính sách truy cập, log truy cập kho log, kiểm tra mẫu dữ liệu |
-| Trách nhiệm giải trình (*accountability*) | Theo dõi ai xem, xuất, thay chính sách, đặt/gỡ hold và thực thi xóa | Audit trail của quản trị kho log và phê duyệt ngoại lệ |
+| Completeness | Monitor agents, queues, send failures, source gaps, and event counts | Source inventory, heartbeats, loss/late-arrival reports |
+| Integrity | Edit/delete restrictions, append-only storage, hashes/signatures, or immutable stores where appropriate | Permission configs, hash/signature checks, change history |
+| Availability | Backup/restore, indexed archives, restore drills | Query results and restores within required timeframes |
+| Confidentiality | TLS in transit, encryption at rest, least privilege, sensitive field filtering/redaction | Access policies, log-store access logs, data sample checks |
+| Accountability | Track who views, exports, edits policies, places/lifts holds, and executes deletions | Log-store admin audit trails and exception approvals |
 
-Quyền của ứng dụng hoặc máy chủ phát sinh log không nên đồng thời cho phép xóa bản sao log đã được gửi tới kho bảo mật tập trung. Tài khoản vận hành thông thường cũng không nên có quyền tắt cơ chế chống sửa/xóa hoặc tự ý rút ngắn retention. Các thay đổi chính sách nhạy cảm cần quy trình phê duyệt, ghi nhận phiên bản và cảnh báo khi cấu hình thực tế lệch chuẩn.
+Permissions on log-producing applications or servers must not simultaneously permit deleting log copies sent to the central security store. Routine operations accounts should also lack rights to disable tamper/deletion protections or unilaterally shorten retention. Sensitive policy changes need approval workflows, versioning, and alerts when effective config drifts from baseline.
 
-Khi trích xuất log phục vụ điều tra, ghi rõ **nguồn, khoảng thời gian UTC, bộ lọc truy vấn, thời điểm xuất, người thực hiện, định dạng, checksum/hash (nếu áp dụng), nơi lưu chứng cứ và những lần chuyển giao**. Chuỗi quản lý chứng cứ (*chain of custody*) giúp giải thích dữ liệu đã được thu thập, lưu giữ và sử dụng ra sao; một file CSV tải xuống không kèm ngữ cảnh thường chưa đủ.
+When exporting logs for investigation, record **source, UTC timeframe, query filter, export timestamp, actor, format, checksum/hash (if applicable), evidence storage location, and handoffs**. Chain of custody explains how data was collected, preserved, and used; a raw downloaded CSV without context is usually insufficient.
 
-## 6. Chuyển chính sách thành cấu hình có thể kiểm chứng
+## 6. Translating Policy into Verifiable Configurations
 
-Ví dụ sau là **mẫu mô tả chính sách**, không phải cú pháp sẵn dùng của SIEM hay dịch vụ cloud cụ thể:
+The following example is a **policy specification template**, not ready-to-run syntax for a specific SIEM or cloud service:
 
 ```yaml
 policy_id: SEC-LOG-RET-001
@@ -159,87 +159,87 @@ deletion:
   evidence_record_required: true
 ```
 
-Khi triển khai, ánh xạ mỗi trường chính sách sang **tài nguyên và cấu hình thực**: index lifecycle, object-storage lifecycle, bucket lock/object lock (nếu được hỗ trợ và phê duyệt), snapshot policy, quyền IAM, khóa mã hóa, lịch tác vụ xóa và hệ thống quản lý hold. Phải kiểm tra xung đột giữa các lớp chính sách: ví dụ, một bucket đặt mặc định giữ 30 ngày không thể đảm bảo lưu log xác thực 365 ngày nếu không có lớp kiểm soát bổ sung.
+During implementation, map each policy field to **real resources and configurations**: index lifecycle, object-storage lifecycle, bucket/object locks (if supported and approved), snapshot policies, IAM permissions, encryption keys, deletion job schedules, and hold management systems. Check for conflicts across policy layers: for example, a bucket with a 30-day default cannot ensure 365-day retention of authentication logs without additional controls.
 
-Không coi `sensitive_fields` trong mẫu là một bộ lọc tự động. Các giá trị như token, mật khẩu hoặc cookie phải được **loại bỏ hoặc che trước khi ghi** bằng cấu hình, thư viện hoặc middleware thực tế, sau đó thử nghiệm với dữ liệu giả. Retention không bù được lỗi ghi dữ liệu nhạy cảm vào log.
+Do not treat `sensitive_fields` in the template as an automatic filter. Values such as tokens, passwords, or cookies must be **stripped or masked before logging** via real configs, libraries, or middleware, then tested with dummy data. Retention never compensates for writing sensitive secrets into logs.
 
-### Bản đồ từ yêu cầu đến bằng chứng
+### Mapping from Requirement to Evidence
 
-| Yêu cầu kiểm soát | Cách triển khai | Cách xác minh |
+| Control Requirement | Implementation | Verification Method |
 |---|---|---|
-Log đăng nhập phải có sẵn để điều tra trong 30 ngày đầu | Index searchable và lifecycle theo nhóm `authentication` | Truy vấn sự kiện thử ở các mốc gần ngày 0, 29 và 30 |
-Log xác thực tồn tại đến hết ngày lưu giữ tổng cộng | Archive 365 ngày, bảo vệ toàn vẹn | Khôi phục mẫu log cũ hơn 30 ngày; kiểm tra checksum và metadata |
-Log hết hạn được xử lý, trừ khi có hold | Job lifecycle và dịch vụ quản lý hold | Test boundary hết hạn; kiểm tra danh sách đối tượng còn/tắt hold |
-Không ai tự rút ngắn retention trái quy trình | IAM tối thiểu, phê duyệt thay đổi, cảnh báo drift | Kiểm tra quyền, lịch sử thay đổi và cảnh báo cấu hình |
-Truy xuất chứng cứ đáp ứng thời gian yêu cầu | Quy trình phục hồi archive có người chịu trách nhiệm | Diễn tập restore, ghi nhận thời gian thực hiện và kết quả |
+| Login logs available for investigation during first 30 days | Searchable index and lifecycle for `authentication` class | Query test events near days 0, 29, and 30 |
+| Authentication logs survive through total retention period | 365-day archive with integrity protection | Restore log samples older than 30 days; verify checksums and metadata |
+| Expired logs processed unless under hold | Lifecycle job and hold management service | Expiration boundary tests; verify active/released hold lists |
+| Nobody unilaterally shortens retention out of process | Least-privilege IAM, change approval, drift alerts | Inspect permissions, change history, and config alerts |
+| Evidence retrieved within required time | Archive restore procedure with assigned owner | Restore drill recording execution time and outcome |
 
-## 7. Kiểm thử retention bằng kịch bản thực tế
+## 7. Testing Retention with Realistic Scenarios
 
-Giả sử một đội vận hành API đặt yêu cầu: log xác thực được truy vấn trực tiếp 30 ngày, bảo tồn tổng cộng 365 ngày; debug log có thời hạn 30 ngày. Đội security assurance có thể kiểm thử trên môi trường thử nghiệm và bộ sự kiện giả lập như sau:
+Suppose an API operations team requires: authentication logs searchable for 30 days and retained 365 days total; debug logs retained 30 days. The security assurance team can test in a staging environment using synthetic events as follows:
 
-1. **Kiểm tra nguồn và phân loại.** Phát sinh sự kiện đăng nhập thành công, thất bại và thay đổi MFA, xác minh các trường `source`, `event_time`, `ingested_at`, `event_id`, `actor` và nhãn phân loại được giữ chính xác. Kiểm tra log mẫu không chứa token hoặc mật khẩu.
-2. **Kiểm tra ranh giới thời hạn.** Gắn dữ liệu thử vào các tuổi log sát mốc 30 và 365 ngày bằng cơ chế fixture/mô phỏng thời gian được hỗ trợ. Kiểm tra dữ liệu trong khoảng 30 ngày còn truy vấn được; dữ liệu đã chuyển sang archive còn khôi phục được; dữ liệu hết hạn đủ điều kiện sẽ được xóa trong cửa sổ thực thi đã cam kết.
-3. **Kiểm tra sự kiện đến muộn.** Đưa sự kiện có `event_time` cũ nhưng `ingested_at` mới; đối chiếu xử lý với `retention_clock` và quy tắc chống sai lệch đồng hồ. Thử thêm timestamp thiếu, tương lai và không đúng định dạng.
-4. **Kiểm tra hold.** Đặt hold hợp lệ cho một nhóm sự kiện sắp hết hạn, xác minh tác vụ xóa bỏ qua chúng và vẫn xử lý các sự kiện không thuộc hold. Sau khi gỡ hold, xác minh dữ liệu được đánh giá lại và xóa nếu đã hết hạn.
-5. **Kiểm tra xóa ở mọi vị trí.** Đối chiếu index, kho dữ liệu gốc, archive, replica và chính sách snapshot/backup. Ghi rõ kho nào đã xóa trực tiếp, kho nào chờ vòng đời backup và thời điểm dự kiến kết thúc.
-6. **Kiểm tra khôi phục và quyền.** Dùng vai trò điều tra viên được cấp quyền để phục hồi archive, đo thời gian khôi phục, đọc và kiểm tra toàn vẹn. Vai trò ứng dụng phải bị từ chối khi thử xóa archive hoặc sửa retention.
-7. **Kiểm tra giám sát cấu hình.** Cố ý thay đổi thời hạn ở môi trường thử nghiệm, xác minh công cụ phát hiện drift, tạo cảnh báo, ghi nhận chủ sở hữu và đưa cấu hình về trạng thái được phê duyệt.
+1. **Verify source and classification.** Generate login success, failure, and MFA change events; confirm `source`, `event_time`, `ingested_at`, `event_id`, `actor`, and classification labels are preserved accurately. Verify sample logs contain no tokens or passwords.
+2. **Verify retention boundaries.** Seed test data at log ages near 30 and 365 days using supported fixtures/time-simulation mechanisms. Confirm data within 30 days remains queryable; archived data remains restorable; eligible expired data is deleted within the committed execution window.
+3. **Verify late-arriving events.** Inject events with old `event_time` but current `ingested_at`; compare handling against `retention_clock` and clock-skew rules. Also test missing, future, and malformed timestamps.
+4. **Verify holds.** Place a valid hold on a set of nearly expired events, confirm deletion jobs skip them while still purging non-held events. After lifting the hold, confirm data is re-evaluated and deleted if expired.
+5. **Verify deletion across all locations.** Check indexes, raw data stores, archives, replicas, and snapshot/backup policies. Document which stores delete immediately and which await backup lifecycle expiration with expected completion dates.
+6. **Verify restore and permissions.** Using an authorized investigator role, restore from archive, measure restore duration, read, and verify integrity. Application roles must be denied when attempting to delete archives or alter retention.
+7. **Verify configuration monitoring.** Intentionally alter retention in a test environment; confirm drift detection fires, alerts trigger, owner is recorded, and config returns to the approved state.
 
-Mỗi phép thử nên có **đầu vào, cấu hình/phiên bản, điều kiện dự kiến, kết quả thực tế, thời gian UTC và bằng chứng đầu ra**. Thực hiện thử nghiệm xóa trên dữ liệu tổng hợp hoặc môi trường được cấp phép; không thay đồng hồ production hoặc xóa chứng cứ sự cố thật để kiểm tra.
+Every test should record **inputs, config/version, expected conditions, actual outcomes, UTC timestamps, and output artifacts**. Run deletion tests on synthetic data or in authorized environments; never alter production clocks or delete real incident evidence to test.
 
-### Trường hợp sai thường bị bỏ sót
+### Commonly Missed Edge Cases
 
-- Đếm ngày theo giờ địa phương hoặc theo thời điểm tạo index khiến ranh giới bị sai khi đổi múi giờ.
-- Một nguồn log ngừng gửi trong nhiều giờ, nhưng dung lượng kho vẫn đủ nên không ai nhận ra mất dữ liệu.
-- Query không tìm được log cũ vì index đã bị xóa, dù object archive vẫn tồn tại.
-- Quy tắc xóa không áp dụng với replica hoặc bản sao xuất thủ công.
-- Bật hold nhưng không có người chịu trách nhiệm rà soát, khiến dữ liệu được giữ vô thời hạn.
-- Một bản khôi phục từ backup đưa log hết hạn trở lại hệ thống mà không tái áp dụng lifecycle.
-- Rút ngắn retention qua thay đổi cấu hình mà không có đánh giá tác động đến khả năng điều tra và nghĩa vụ hiện hành.
+- Counting days by local time or index creation time, causing off-by-one boundary shifts across timezones.
+- A log source stops sending for hours, yet disk capacity remains sufficient so nobody notices missing data.
+- Queries fail to find old logs because indexes were deleted, even though archive objects still exist.
+- Deletion rules omit replicas or manually exported copies.
+- Holds enabled without a designated reviewer, keeping data indefinitely.
+- Restoring from backup reintroduces expired logs without reapplying lifecycle rules.
+- Shortening retention via config changes without assessing impact on investigative readiness and active obligations.
 
-## 8. Dung lượng, chi phí và độ trễ truy xuất
+## 8. Capacity, Cost, and Retrieval Latency
 
-Retention dài hơn làm tăng chi phí lưu, chỉ mục, sao chép và khôi phục. Có thể ước lượng sơ bộ:
+Longer retention increases storage, indexing, replication, and restore costs. A rough estimate can be calculated as:
 
 \[
 V_{raw} = N_{events/day} \times S_{avg/event} \times D_{days}
 \]
 
-Trong đó `N` là số sự kiện mỗi ngày, `S` là kích thước trung bình và `D` là số ngày lưu. Ví dụ, **10 triệu sự kiện/ngày**, trung bình **800 byte/sự kiện**, lưu **90 ngày** tạo khoảng **720 GB dữ liệu thô** (theo đơn vị thập phân). Nếu giữ hai bản sao đầy đủ thì riêng dung lượng dữ liệu thô tương đương khoảng **1,44 TB**, chưa tính index, metadata và overhead.
+Where `N` is events per day, `S` is average size, and `D` is retention days. For example, **10 million events/day** averaging **800 bytes/event** stored for **90 days** yields roughly **720 GB of raw data** (decimal units). Retaining two full copies brings raw storage alone to roughly **1.44 TB**, excluding indexes, metadata, and overhead.
 
-Dung lượng phải đo thực tế theo từng tầng vì nén, tỷ lệ nhân bản, chỉ mục, bản ghi tăng đột biến và bản sao bảo vệ có thể thay đổi đáng kể kết quả. Đưa cả **chi phí khôi phục archive**, độ trễ đọc và nhân lực vận hành vào quyết định. Có thể giảm chi phí bằng cách chỉ giữ trường cần thiết, dùng sampling **có đánh giá rủi ro** cho log không phục vụ chứng cứ, tối ưu định dạng và phân tầng lưu trữ; không tùy tiện sampling các sự kiện bảo mật trọng yếu cần đầy đủ.
+Actual capacity must be measured per tier because compression, replication factors, indexes, traffic spikes, and protective copies substantially alter results. Factor **archive restore costs**, read latency, and operational staffing into decisions. Costs can be controlled by keeping only needed fields, applying **risk-assessed** sampling to non-evidentiary logs, optimizing formats, and tiering storage—never arbitrarily sampling critical security events requiring completeness.
 
-## 9. Vận hành liên tục và đo mức tuân thủ
+## 9. Continuous Operations and Compliance Measurement
 
-Chính sách không nên chỉ tồn tại trong tài liệu. Đội vận hành cần giám sát:
+Policies must not exist only on paper. Operations teams should monitor:
 
-| Chỉ số/cảnh báo | Điều cần phát hiện |
+| Metric / Alert | What It Detects |
 |---|---|
-**Độ phủ nguồn log**: nguồn gửi được / nguồn dự kiến | Mất hẳn nguồn dữ liệu cần phục vụ assurance |
-| **Độ trễ ingestion** và tỷ lệ sự kiện đến muộn | Điều tra thiếu log mới hoặc log bị hết hạn sai |
-| **Khoảng trống sự kiện** và lỗi pipeline | Rớt log trước khi lưu giữ |
-| **Retention drift** | Cấu hình thực khác thời hạn hoặc yêu cầu bảo vệ đã phê duyệt |
-| **Expired-object backlog / deletion lag** | Log đã đủ điều kiện xóa nhưng còn tồn đọng quá thời gian cho phép |
-| **Hold quá hạn rà soát** | Ngoại lệ không còn căn cứ nhưng vẫn ngăn xóa |
-| **Archive restore success và restore time** | Log lưu lâu nhưng không thể sử dụng khi cần |
-| **Thất bại kiểm tra toàn vẹn** | Dữ liệu bị hỏng hoặc có khả năng bị sửa đổi |
+| **Source coverage**: reporting sources / expected sources | Complete loss of data sources needed for assurance |
+| **Ingestion latency** and late-event rate | Investigations missing recent logs or premature expiration |
+| **Event gaps** and pipeline errors | Logs dropped prior to retention storage |
+| **Retention drift** | Actual config diverging from approved retention or protection rules |
+| **Expired-object backlog / deletion lag** | Logs eligible for deletion lingering beyond allowed limits |
+| **Overdue hold reviews** | Exceptions without valid basis still blocking deletion |
+| **Archive restore success and restore time** | Long-term logs unusable when needed |
+| **Integrity check failures** | Data corrupted or potentially tampered with |
 
-Đặt ngưỡng cảnh báo bằng dữ liệu thực tế và yêu cầu rủi ro, tránh đặt số ngẫu nhiên rồi coi là tiêu chuẩn. Mỗi cảnh báo phải có người nhận, cách phân loại, thời hạn xử lý, lưu lại bằng chứng và bước khắc phục. Khi thay đổi kiến trúc, thêm nguồn log hoặc thay nghĩa vụ pháp lý, chủ sở hữu phải cập nhật bảng phân loại và kiểm tra lại lifecycle.
+Set alert thresholds using real telemetry and risk requirements rather than arbitrary numbers treated as standards. Every alert needs a recipient, triage path, SLA, retained evidence, and remediation steps. When architecture changes, new log sources are added, or legal obligations shift, owners must update the classification table and re-verify lifecycles.
 
-Với hoạt động kiểm toán hoặc đánh giá security assurance, một **gói bằng chứng retention** tối thiểu nên bao gồm: chính sách được phê duyệt và phiên bản đang hiệu lực; danh mục nguồn log và phân loại; sơ đồ các kho/bản sao; cấu hình thực tế và lịch sử thay đổi; kết quả test ranh giới, hold, restore, xóa; thống kê giám sát; nhật ký phê duyệt ngoại lệ; các phát hiện còn tồn tại và bằng chứng khắc phục. Gói chứng cứ phải thể hiện **cả thiết kế kiểm soát và việc kiểm soát đang hoạt động**.
+For audits or security assurance reviews, a minimum **retention evidence package** should include: approved policy and active version; log source inventory and classification; diagram of stores/copies; effective configs and change history; boundary, hold, restore, and deletion test results; monitoring metrics; exception approval logs; open findings; and remediation evidence. The package must demonstrate **both control design and control operation**.
 
-## 10. Tình huống áp dụng: phát hiện lạm dụng đặc quyền muộn
+## 10. Applied Scenario: Late Detection of Privilege Abuse
 
-Một tổ chức phát hiện tài khoản quản trị đã thay đổi quyền IAM trái phép **72 ngày trước**. SIEM chỉ giữ 30 ngày searchable; nếu tổ chức chỉ đặt retention 30 ngày thì chuỗi thao tác có thể đã mất. Nếu họ lưu log quản trị 365 ngày và archive có thể khôi phục, nhóm điều tra vẫn có cơ hội đối chiếu log IAM, xác thực, ticket thay đổi và hoạt động trên tài nguyên.
+An organization discovers an admin account made unauthorized IAM permission changes **72 days ago**. The SIEM retains only 30 searchable days; if total retention had been 30 days, the action sequence would be lost. Because admin logs are retained for 365 days in restorable archives, investigators can still correlate IAM logs, authentications, change tickets, and resource activity.
 
-Tuy nhiên, điều tra thành công vẫn phụ thuộc vào các điều kiện khác: nguồn IAM phải phát sinh đủ sự kiện, pipeline không bị rớt dữ liệu, archive giữ nguyên timestamp và định danh, bản ghi không bị sửa, quyền truy xuất được cấp đúng, và việc xuất dữ liệu có hồ sơ chứng cứ. Nếu có yêu cầu bảo toàn phục vụ điều tra, đặt hold cho đúng phạm vi sự kiện, ghi phê duyệt và kiểm tra định kỳ.
+Successful investigation still depends on additional conditions: IAM sources must have emitted sufficient events, the pipeline must not have dropped data, archives must preserve timestamps and identifiers, records must remain unaltered, retrieval access must be properly granted, and exports must carry custody records. If preservation is needed for investigation, place a scoped hold, record approval, and review periodically.
 
-**Bài tập thiết kế:** với ba nhóm log `admin_audit`, `api_access`, `app_debug`, hãy lập một bảng ghi mục đích, độ nhạy, mốc retention, searchable window, total retention, vị trí các bản sao, quyền truy cập, cơ chế hold và cách chứng minh xóa. Sau đó mô tả hai phép thử: một kiểm tra log quản trị 72 ngày tuổi có thể khôi phục, một kiểm tra debug log hết hạn và không có hold được xử lý theo thời hạn. Thời hạn cụ thể phải dựa trên dữ kiện tổ chức giả định mà bạn công bố, không suy từ các con số minh họa của bài.
+**Design exercise:** for three log classes—`admin_audit`, `api_access`, `app_debug`—build a table specifying purpose, sensitivity, retention clock, searchable window, total retention, copy locations, access permissions, hold mechanism, and deletion proof method. Then describe two tests: one verifying 72-day-old admin logs are restorable, and one verifying expired debug logs without a hold are disposed of on schedule. Concrete durations must stem from a hypothetical organization context you state explicitly, not inferred from illustrative numbers in this lesson.
 
-## 11. Điểm cần ghi nhớ
+## 11. Key Takeaways
 
-Log retention là một **kiểm soát vòng đời dữ liệu và bảo toàn chứng cứ**, không đơn thuần là thiết lập số ngày lưu trữ. Một chương trình triển khai được phải liên kết rõ:
+Log retention is a **data lifecycle and evidence preservation control**, not merely setting a number of storage days. An implementable program links clearly:
 
-**Mục tiêu/rủi ro → loại log và nguồn → thời hạn và mốc tính → tầng lưu trữ và bản sao → bảo vệ truy cập/toàn vẹn → hold và xóa → kiểm thử, giám sát, bằng chứng.**
+**Objectives/risks → log classes and sources → durations and retention clock → storage tiers and copies → access/integrity protection → holds and deletion → testing, monitoring, evidence.**
 
-Nếu không truy xuất được log đúng lúc, không xác nhận được tính toàn vẹn hoặc không chứng minh được việc xóa hết hạn, chính sách retention chưa đủ cơ sở để khẳng định mục tiêu security assurance đã được đáp ứng.
+If logs cannot be retrieved in time, integrity cannot be confirmed, or expiration deletion cannot be proven, a retention policy lacks sufficient basis to claim security assurance objectives are met.

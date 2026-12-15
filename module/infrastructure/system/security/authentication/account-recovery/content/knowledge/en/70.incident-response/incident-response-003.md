@@ -1,68 +1,68 @@
-# Token mass revocation — Thu hồi token hàng loạt khi ứng phó sự cố
+# Token mass revocation — Mass token revocation in incident response
 
-## 1. Thu hồi hàng loạt nhằm cắt quyền nào?
+## 1. Which privileges does mass revocation cut?
 
-Một hệ thống phát hiện liên kết khôi phục tài khoản đã bị ghi vào một kho log mà người không có thẩm quyền có thể đọc. Các liên kết chưa hết hạn vẫn có khả năng đổi mật khẩu hoặc mở một bước xác minh. Sửa cấu hình log chỉ ngăn lộ thêm dữ liệu; những token đã lộ cần được xử lý theo phạm vi sự cố.
+A system detects that account recovery links were written to a log store readable by unauthorized parties. Unexpired links can still change passwords or open a verification step. Fixing the log configuration only prevents further data exposure; already-exposed tokens must be handled within the incident scope.
 
-Token mass revocation là việc làm mất hiệu lực một tập token hoặc quyền được suy ra từ chúng theo một quyết định ứng phó có kiểm soát. “Hàng loạt” có thể là mọi token của một account, một tenant, một loại recovery, một đợt phát hành hoặc một miền tin cậy bị ảnh hưởng. Nó không mặc nhiên có nghĩa đăng xuất mọi người dùng của toàn hệ thống.
+Token mass revocation is invalidating a set of tokens or privileges derived from them under a controlled response decision. "Mass" can mean all tokens of one account, one tenant, one recovery type, one issuance batch, or one affected trust domain. It does not automatically mean signing out every user across the entire system.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, thu hồi hàng loạt giúp cắt những đường có thể chiếm đoạt tài khoản khi mật khẩu, MFA, passkey, thiết bị xác thực hoặc hạ tầng recovery gặp sự cố. Mục tiêu có hai mặt: quyền cũ trong phạm vi phải bị chặn, còn người dùng hợp lệ cần có cách lấy lại quyền bằng bằng chứng và credential mới đáng tin cậy.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, mass revocation cuts paths that could take over accounts when passwords, MFA, passkeys, authentication devices, or recovery infrastructure suffer an incident. The goal is twofold: old privileges in scope must be blocked, while legitimate users need a way to regain access using trustworthy new evidence and credentials.
 
-Bài học trình bày cách xác định phạm vi, chọn cơ chế, thực thi quyết định bền vững, xác minh trên các điểm cấp quyền và phục hồi dịch vụ. Các manifest, interface và số liệu ví dụ là mô hình học tập; chúng không phải lệnh vận hành cho một hệ thống đang chạy.
+This lesson presents how to determine scope, select mechanisms, execute decisions durably, verify across authorization points, and restore service. Example manifests, interfaces, and figures are learning models; they are not operational commands for a live system.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thu hồi recovery token, session, access token, refresh family và khóa ký.
-- Chọn phạm vi đủ để xử lý sự cố, đồng thời phát hiện tác động ngoài phạm vi.
-- Hiểu vì sao đổi password, xóa cookie hoặc dừng phát hành token chưa đủ để thu hồi quyền cũ.
-- Thiết kế một đợt thu hồi có idempotency, checkpoint và bằng chứng thực thi.
-- Kiểm tra việc cấp quyền mới sau sự cố mà không hồi sinh những token đã bị thu hồi.
+- Distinguish revoking recovery tokens, sessions, access tokens, refresh families, and signing keys.
+- Choose a scope sufficient to handle the incident while detecting out-of-scope effects.
+- Understand why changing passwords, deleting cookies, or pausing token issuance is insufficient to revoke old privileges.
+- Design a revocation wave with idempotency, checkpoints, and execution evidence.
+- Verify new privilege issuance post-incident without reviving revoked tokens.
 
-## 2. Nhận diện sự cố trước khi chọn cơ chế
+## 2. Identifying the incident before choosing a mechanism
 
-### 2.1. Token bị lộ khác với khả năng tự tạo token
+### 2.1. Exposed tokens differ from the ability to forge tokens
 
-Một danh sách bearer token bị lộ cho phép sử dụng những token đó trong giới hạn mà hệ thống còn chấp nhận. Khóa ký bị lộ có thể cho phép tạo thêm token có chữ ký hợp lệ. Một lỗi xác minh có thể khiến server chấp nhận cả dữ liệu không nên được tin cậy ngay từ đầu.
+An exposed list of bearer tokens allows using those tokens within the limits the system still accepts. A compromised signing key can allow creating additional validly signed tokens. A verification bug can cause the server to accept data that should never have been trusted initially.
 
-Ba tình huống này đòi hỏi biện pháp khác nhau. Nếu đối phương còn khả năng phát hành hoặc giả mạo token, thu hồi một danh sách token đã biết sẽ không chặn được những token mới chưa nằm trong danh sách.
+These three situations require different measures. If an adversary still retains the ability to issue or forge tokens, revoking a known token list will not stop new tokens not yet on that list.
 
-| Dấu hiệu sự cố | Phạm vi cần điều tra | Hướng xử lý cần đánh giá |
+| Incident indicator | Scope to investigate | Response direction to evaluate |
 | --- | --- | --- |
-| Recovery URL xuất hiện trong log | Loại token, đợt phát hành, thời gian lộ, nơi có quyền đọc | Thu hồi cohort token và các grant liên quan; chặn nguồn lộ |
-| Một account bị chiếm đoạt | Session, refresh family, recovery attempt và phương thức bị thay đổi | Thu hồi theo chủ thể và kiểm tra lại quyền mới đã được cấp |
-| Khóa ký hoặc signing service bị kiểm soát | Mọi verifier tin khóa và mọi loại token dùng khóa đó | Loại bỏ đường tin cậy bị compromise, thay khóa và xử lý quyền đã phát sinh |
-| Lỗi kiểm tra purpose/tenant | Các token đã đi qua nhánh xác minh lỗi | Chặn nhánh lỗi, xác định phạm vi quyền bị cấp sai, thu hồi tương ứng |
-| Token store hoặc replay store mất dữ liệu | Những token còn có thể được chấp nhận khi thiếu trạng thái | Áp dụng chính sách không mặc định cho phép; phục hồi state hoặc vô hiệu hóa generation cũ |
-| Bằng chứng recovery bị thay đổi trái phép | Kênh liên lạc, MFA/passkey mới, session phát sinh | Xác minh lại chủ sở hữu và loại bỏ những thay đổi không được phép |
+| Recovery URLs appear in logs | Token types, issuance batch, exposure window, read access locations | Revoke token cohort and linked grants; stop leak source |
+| An account is compromised | Sessions, refresh family, recovery attempts, and altered methods | Revoke by subject and inspect newly granted privileges |
+| Signing key or signing service controlled | All verifiers trusting the key and all token types using it | Remove compromised trust path, rotate key, and handle derived privileges |
+| Purpose/tenant check flaw | Tokens that traversed the faulty verification branch | Block faulty branch, scope improperly granted privileges, revoke accordingly |
+| Token store or replay store data loss | Tokens still acceptable when state is missing | Apply fail-closed policy; restore state or invalidate old generations |
+| Recovery evidence modified without authorization | Contact channels, new MFA/passkeys, resulting sessions | Re-verify owner and remove unauthorized changes |
 
-Tín hiệu điều tra cần có độ tin cậy và thẩm quyền phù hợp với phạm vi tác động. Một yêu cầu recovery công khai chưa được xác minh không nên tự trở thành lệnh thu hồi hàng loạt session của nạn nhân.
+Investigative signals need reliability and authority commensurate with impact scope. An unverified public recovery request should not automatically become a mass session revocation command for the victim.
 
-### 2.2. Cắt nguồn tạo quyền và cắt quyền đã tồn tại
+### 2.2. Cutting the source of privilege creation and cutting existing privileges
 
-Dừng phát hành token qua đường lỗi giúp ngăn quyền mới phát sinh, nhưng token cũ vẫn có thể được dùng. Thu hồi access token giúp chặn một đường truy cập, nhưng refresh token còn hoạt động có thể tạo access token mới. Xóa session hiện tại không ngăn remember-me credential cũ tự đăng nhập lại.
+Halting token issuance on a faulty path stops new privileges from arising, but old tokens can still be used. Revoking access tokens blocks one access path, yet active refresh tokens can mint new access tokens. Deleting current sessions does not prevent old remember-me credentials from automatically logging back in.
 
-Vì vậy, kế hoạch phải liệt kê cả đối tượng đang mang quyền và những đường có khả năng tái tạo quyền. Không dùng một trạng thái “đã logout” duy nhất để đại diện cho tất cả chúng.
+Therefore, the plan must list both objects carrying privileges and paths capable of regenerating privileges. Do not use a single "logged out" state to represent all of them.
 
-## 3. Lập danh mục đối tượng và phạm vi sự cố
+## 3. Cataloging objects and incident scope
 
-### 3.1. Những quyền thường liên quan đến account recovery
+### 3.1. Privileges commonly involved in account recovery
 
-| Đối tượng | Hành động cần đạt nếu thuộc phạm vi | Điều không tự được suy ra |
+| Object | Required outcome if in scope | What must not be assumed automatically |
 | --- | --- | --- |
-| Recovery token chưa dùng | Không tiếp tục được luồng nhạy cảm | Session đăng nhập cũ đã mất quyền |
-| Recovery grant sau xác minh | Không hoàn tất bằng giao dịch đã bị thu hồi | Token đầu vào bị chặn sẽ tự vô hiệu hóa grant đã đổi ra |
-| Session ID | Request mới bằng ID cũ không được cấp quyền | Remember-me không thể tạo session mới |
-| Access token | Resource server từ chối theo deadline | Refresh token hoặc grant gốc đã bị thu hồi |
-| Refresh token/family | Không xin tiếp được quyền mới thuộc phạm vi | Access token đã cấp trước đó lập tức mất hiệu lực ở mọi nơi |
-| Recovery code dự phòng | Mã thuộc phạm vi không còn dùng được | TOTP seed hoặc passkey cũng bị vô hiệu hóa |
-| MFA/passkey bị compromise | Không xác thực lại được bằng phương thức đó | Mọi session đã cấp từ trước đều bị kết thúc |
-| Khóa ký bị compromise | Chữ ký tạo bằng khóa đó không còn được tin tại các điểm liên quan | Chỉ đổi khóa phát hành mới là đủ |
+| Unused recovery token | Cannot continue sensitive flow | Old login sessions lost privileges |
+| Post-verification recovery grant | Cannot complete via revoked transaction | Blocking input token automatically invalidates exchanged grants |
+| Session ID | New requests with old ID are not authorized | Remember-me cannot create new sessions |
+| Access token | Resource server rejects by deadline | Refresh token or root grant is revoked |
+| Refresh token/family | Cannot obtain further in-scope privileges | Previously issued access tokens immediately expire everywhere |
+| Backup recovery codes | In-scope codes are no longer usable | TOTP seed or passkey is also invalidated |
+| Compromised MFA/passkey | Cannot re-authenticate with that method | All previously issued sessions are terminated |
+| Compromised signing key | Signatures from that key are no longer trusted at relevant points | Rotating only the new issuing key is sufficient |
 
-Một grant đã được đổi từ token cũ cần có thông tin liên kết hoặc generation đủ để bị xử lý cùng phạm vi. Nếu mất liên kết này, chặn token đầu vào có thể để sót quyền nằm ở bước sau của recovery.
+A grant exchanged from an old token needs sufficient linkage or generation info to be handled in the same scope. If this link is lost, blocking the input token can leave privileges active at later recovery steps.
 
-### 3.2. Manifest làm rõ đối tượng sẽ bị tác động
+### 3.2. Manifest clarifying affected objects
 
-Trước khi thực thi, xác định phạm vi bằng dữ liệu bền vững, có thể xem xét và đối chiếu. Ví dụ:
+Before executing, define scope using durable, reviewable, and reconcilable data. Example:
 
 ```yaml
 incidentRef: recovery-log-exposure-example
@@ -85,81 +85,81 @@ excluded:
   - independent-unaffected-credentials
 ```
 
-Đây là cấu trúc minh họa. Những nhãn `example` không định danh một sự cố thật. Nếu hệ thống không có cohort đáng tin cậy, phải dùng nguồn điều tra khác hoặc mở rộng phạm vi theo quyết định có căn cứ; không suy đoán cohort từ claim mà đối phương có thể tự tạo.
+This is an illustrative structure. Labels with `example` do not identify a real incident. If the system lacks reliable cohorts, use other investigative sources or expand scope based on justified decisions; do not guess cohorts from claims an adversary could forge.
 
-Phân biệt số token, số account, số grant và số session. Một account có thể có nhiều token, còn một token đã được sử dụng có thể dẫn đến nhiều quyền tiếp theo. Không báo “đã thu hồi 10.000 người dùng” từ một bộ đếm 10.000 bản ghi token.
+Distinguish token counts, account counts, grant counts, and session counts. One account can have many tokens, and one used token can lead to many subsequent privileges. Do not report "revoked 10,000 users" from a counter of 10,000 token records.
 
-Nếu phạm vi dựa trên thời gian phát hành, ghi rõ timezone, độ phân giải và nguồn timestamp. Sai lệch clock hoặc token có `iat` do khóa bị compromise ký ra có thể làm việc chọn phạm vi bằng timestamp không đủ đáng tin cậy.
+If scope relies on issuance time, state timezone, resolution, and timestamp source clearly. Clock skew or tokens whose `iat` was signed by a compromised key can make timestamp-based scoping unreliable.
 
-## 4. Những bất biến của một đợt thu hồi
+## 4. Invariants of a revocation wave
 
-Một kế hoạch nên nêu điều kiện hoàn tất trước khi chạy. Với một tập phạm vi đã xác định, các bất biến có thể gồm:
+A plan should state completion criteria before running. For a defined scope, invariants may include:
 
-1. Token và grant cũ trong phạm vi không tạo được mutation hoặc quyền mới sau mốc có hiệu lực đã cam kết.
-2. Refresh, remember-me và những đường cấp quyền tiếp theo không phục hồi quyền đã bị thu hồi.
-3. Những chủ thể hoặc loại credential ngoài phạm vi không bị vô hiệu hóa do lookup sai.
-4. Chạy lại cùng một quyết định không làm thay đổi phạm vi hoặc tăng generation thêm lần ngoài ý muốn.
-5. Node restart, event giao lặp hoặc phục hồi cache không làm quyền cũ sống lại.
-6. Người dùng hợp lệ có thể bắt đầu một hành trình mới sau khi nguồn tin cậy đã được khôi phục.
-7. Báo cáo phân biệt quyết định đã commit với quyền đã được chặn tại các điểm thực thi.
+1. Old tokens and grants in scope cannot create mutations or new privileges after the committed effective point.
+2. Refresh, remember-me, and subsequent privilege-issuance paths do not restore revoked privileges.
+3. Subjects or credential types outside scope are not invalidated due to erroneous lookups.
+4. Re-running the same decision does not alter scope or unintentionally increment generations again.
+5. Node restarts, redelivered events, or cache recovery do not revive old privileges.
+6. Legitimate users can start a new journey after trust sources are restored.
+7. Reporting distinguishes committed decisions from privileges actually blocked at enforcement points.
 
-Thu hồi không đảo ngược những thay đổi đã commit trước đó. Nếu một token bị lộ đã dùng để thêm passkey của đối phương, cần xử lý passkey và những quyền phát sinh theo cuộc điều tra; thu hồi token đầu vào không tự sửa lại trạng thái account.
+Revocation does not reverse previously committed changes. If an exposed token was used to add an adversary's passkey, that passkey and resulting privileges must be handled per the investigation; revoking the input token does not fix account state by itself.
 
-Một request đã được cấp quyền trước mốc thu hồi có thể vẫn đang xử lý. Các thao tác đặc biệt nhạy cảm cần hợp đồng kiểm tra lại tại commit hoặc một cơ chế tương đương. Không hứa chặn mọi thao tác đang chạy chỉ từ việc cập nhật danh sách thu hồi.
+A request authorized before the revocation point may still be executing. Especially sensitive operations need a re-check contract at commit or an equivalent mechanism. Do not promise to block all in-flight operations merely by updating a revocation list.
 
-## 5. Chọn cơ chế phù hợp với kiến trúc
+## 5. Selecting mechanisms fitting the architecture
 
-| Cơ chế | Điểm phù hợp | Giới hạn cần xử lý |
+| Mechanism | Best fit | Limitations to handle |
 | --- | --- | --- |
-| Cập nhật trạng thái token trong store | Token opaque và recovery stateful | Mọi verifier phải thật sự tra trạng thái mới |
-| Thu hồi grant hoặc refresh family | Chặn khả năng cấp tiếp access token | Cần xử lý access token đã cấp và race khi refresh |
-| Denylist token ID/digest | Một tập token xác định, cần chặn riêng | Cần biết đúng đối tượng, giữ marker đủ lâu và đồng bộ cache |
-| Epoch/generation theo phạm vi | Chặn một lớp token cũ bằng trạng thái nhỏ | Mọi đường cấp/xác minh phải tham gia; không chữa được khóa ký vẫn bị tin |
-| Cutoff theo thời điểm | Hệ thống đã hỗ trợ đối chiếu tuổi token | Nhạy với clock, độ phân giải và nguồn claim |
-| Loại bỏ khóa ký khỏi miền tin cậy | Khóa hoặc signing service bị compromise | Phạm vi rộng; cache khóa và cấu hình pinning có thể giữ tin cậy cũ |
-| TTL ngắn | Giảm thời gian tồn tại tự nhiên của quyền | Là giới hạn thời hạn, không phải cơ chế thu hồi tức thời |
+| Update token state in store | Opaque tokens and stateful recovery | Every verifier must actually look up current state |
+| Revoke grant or refresh family | Block ability to issue further access tokens | Must handle already-issued access tokens and refresh races |
+| Token ID/digest denylist | Defined token set needing targeted blocking | Must identify exact targets, retain markers long enough, and sync caches |
+| Scoped epoch/generation | Block a class of old tokens with small state | All issuance/verification paths must participate; does not fix trusted compromised keys |
+| Timestamp cutoff | Systems already supporting token age checks | Sensitive to clocks, resolution, and claim source |
+| Remove signing key from trust domain | Compromised key or signing service | Broad scope; key caches and pinning configs may retain old trust |
+| Short TTL | Reduces natural lifetime of privileges | Lifetime limit, not an immediate revocation mechanism |
 
-Denylist có thể dùng định danh token đã xác minh hoặc digest của token theo thiết kế, thay vì lưu token plaintext. Bản thân digest không nên trở thành một API công khai cho phép dò trạng thái tùy ý. Với mã ngắn như OTP, không coi một hash nhanh là cơ chế đủ để bảo vệ trước mọi kiểu lộ store.
+Denylists can use verified token identifiers or designed token digests instead of storing plaintext tokens. Digests themselves should not become a public API allowing arbitrary state probing. For short codes like OTPs, do not treat a fast hash as sufficient protection against all store leaks.
 
-Đừng thay kế hoạch bằng việc xóa toàn bộ cache hay flush một kho dữ liệu dùng chung. Việc đó có thể xóa bằng chứng dùng một lần, bộ đếm chống lạm dụng hoặc state không liên quan, đồng thời chưa chặn JWT tự chứa ở các verifier khác.
+Do not substitute a plan with clearing all caches or flushing a shared data store. That can wipe single-use evidence, anti-abuse counters, or unrelated state, while failing to block self-contained JWTs at other verifiers.
 
-### 5.1. OAuth revocation không tự là một API thu hồi toàn hệ thống
+### 5.1. OAuth revocation is not automatically a system-wide revocation API
 
-[RFC 7009, mục 2](https://www.rfc-editor.org/rfc/rfc7009.html#section-2) mô tả cơ chế thu hồi token OAuth và những tác động có thể áp dụng tới token liên quan theo chính sách server. Một chiến dịch hàng loạt vẫn cần cơ chế điều phối và phạm vi phù hợp của hệ thống triển khai.
+[RFC 7009, Section 2](https://www.rfc-editor.org/rfc/rfc7009.html#section-2) describes the OAuth token revocation mechanism and effects that may apply to related tokens per server policy. A mass campaign still requires orchestration and scoping suited to the deployed system.
 
-Đặc biệt, response `200` của endpoint thu hồi có thể xuất hiện khi token được thu hồi hoặc khi token gửi lên không hợp lệ. Vì vậy, đếm response `200` không chứng minh đã tác động đúng token, càng không chứng minh mọi resource server đã thực thi quyết định.
+In particular, a `200` response from the revocation endpoint can occur when a token is revoked or when the submitted token is invalid. Thus, counting `200` responses does not prove the right tokens were affected, much less that all resource servers enforced the decision.
 
-### 5.2. Session ứng dụng và session liên kết cần được xem riêng
+### 5.2. Application sessions and federated sessions must be viewed separately
 
-Theo phần federation trong [NIST SP 800-63B, Session Management](https://pages.nist.gov/800-63-4/sp800-63b.html#session-management), phiên tại IdP và relying party được quản lý riêng. Không suy ra rằng kết thúc phiên ở một phía tự kết thúc mọi phiên ở phía còn lại.
+Per the federation section in [NIST SP 800-63B, Session Management](https://pages.nist.gov/800-63-4/sp800-63b.html#session-management), sessions at the IdP and relying party are managed separately. Do not infer that ending a session on one side automatically ends all sessions on the other side.
 
-Kế hoạch global logout hoặc thu hồi liên ứng dụng phải liệt kê những relying party, API và giao thức đang dùng. Nếu một bên không hỗ trợ thực thi cần thiết, ghi nhận khoảng trống cùng biện pháp bù đắp được lựa chọn; không gộp nó vào trạng thái đã hoàn tất.
+Global logout or cross-application revocation plans must list the relying parties, APIs, and protocols in use. If a party lacks required enforcement support, record the gap along with chosen compensating controls; do not lump it into a completed state.
 
-## 6. Epoch và generation: chặn một lớp token cũ
+## 6. Epoch and generation: blocking a class of old tokens
 
-### 6.1. Mô hình cơ bản
+### 6.1. Basic model
 
-Giả sử recovery token hoặc grant mang generation đã được xác thực toàn vẹn, còn server giữ generation hiện hành theo đúng phạm vi:
+Suppose a recovery token or grant carries an integrity-verified generation, while the server holds the current generation for the exact scope:
 
 ```text
 Scope: (issuer, tenant, purpose)
-Trước sự cố: currentGeneration = 12
-Token cũ: generation = 12
-Quyết định thu hồi: currentGeneration = 13
+Before incident: currentGeneration = 12
+Old token: generation = 12
+Revocation decision: currentGeneration = 13
 
-Token mang generation 12 => không còn thuộc thế hệ được chấp nhận
-Token mới sau khôi phục tin cậy => được cấp theo generation 13
+Token carrying generation 12 => no longer in accepted generation
+New token after trust restoration => issued under generation 13
 ```
 
-Đây là một điều kiện xác minh bổ sung. Nó không thay chữ ký, thời hạn, account binding, purpose binding, trạng thái đã dùng hoặc bằng chứng MFA bắt buộc.
+This is an additional verification condition. It does not replace signatures, expiration, account binding, purpose binding, used state, or mandatory MFA evidence.
 
-Generation hiện hành phải đến từ nguồn trạng thái tin cậy. Nếu token không có claim generation vì được cấp theo schema cũ, không mặc định gán generation hiện tại cho nó. Cần một quy tắc migration rõ ràng để tránh biến token cũ thành token mới hợp lệ.
+Current generation must come from a trusted state source. If a token lacks a generation claim because it was issued under an old schema, do not default to assigning it the current generation. An explicit migration rule is needed to avoid turning old tokens into valid new ones.
 
-Nếu hệ thống có epoch toàn miền tin cậy, epoch tenant và epoch account, token cần đáp ứng mọi phạm vi liên quan. Chỉ chọn một epoch thuận tiện nhất có thể bỏ sót quyết định thu hồi ở phạm vi khác.
+If the system has a trust-domain-wide epoch, tenant epoch, and account epoch, tokens must satisfy all relevant scopes. Selecting only the most convenient epoch can miss revocation decisions in another scope.
 
-### 6.2. Minh họa một guard Java có phạm vi rõ ràng
+### 6.2. Illustrating a clearly scoped Java guard
 
-Ví dụ dưới đây dùng `record` và chỉ biểu diễn điều kiện generation. `VerifiedTokenMetadata` được hiểu là metadata đã đi qua bước xác minh toàn vẹn cùng nguồn issuer đáng tin cậy; đoạn mã không tự thực hiện bước đó.
+The example below uses `record` and expresses only the generation condition. `VerifiedTokenMetadata` is understood as metadata that has already passed integrity verification with a trusted issuer source; the snippet does not perform that step itself.
 
 ```java
 import java.util.Objects;
@@ -212,200 +212,200 @@ final class RecoveryGenerationGuard {
 }
 ```
 
-`MATCHED` chỉ có nghĩa generation khớp, không phải token đã đủ điều kiện để đổi credential. Những kết quả khác không được chuyển thành cho phép bằng một giá trị mặc định. Hành vi khi state không đọc được cần theo chính sách của loại hành động; trong nhánh recovery nhạy cảm, lỗi state không được tự bỏ qua quyết định thu hồi.
+`MATCHED` only means the generation matches, not that the token is eligible to change credentials. Other outcomes must not be converted into allow via a default value. Behavior when state is unreadable must follow the action type's policy; in sensitive recovery branches, state errors must not bypass revocation decisions.
 
-Ví dụ chưa triển khai lookup, cache freshness, persistence, chống tràn generation hoặc transaction. Các ràng buộc miền giá trị và độ mới của `TrustedFence` phải được thiết kế ở lớp tương ứng. Không đặt tên một snapshot cache là “trusted” rồi giả định nó đã mới hơn sự kiện thu hồi.
+This example does not implement lookup, cache freshness, persistence, generation overflow protection, or transactions. Value domain constraints and `TrustedFence` freshness must be designed at the appropriate layer. Do not label a cached snapshot "trusted" and assume it is newer than a revocation event.
 
-### 6.3. Vì sao generation không đủ khi khóa ký bị lộ?
+### 6.3. Why generation is insufficient when signing keys are exposed?
 
-Nếu đối phương vẫn ký được token và verifier vẫn tin khóa đó, họ có thể tạo claim generation phù hợp. Do đó, tăng generation không thay thế việc loại bỏ khả năng giả mạo khỏi miền tin cậy.
+If an adversary can still sign tokens and verifiers still trust that key, they can mint a matching generation claim. Therefore, incrementing generation does not replace removing forgery capability from the trust domain.
 
-Trong sự cố khóa ký, phạm vi không chỉ là những token đã được quan sát. Cần xử lý vật liệu khóa, signing service và mọi verifier còn chấp nhận chúng. Generation có thể hỗ trợ quản lý vòng đời sau khi nguồn phát hành đã đáng tin trở lại, nhưng không là bằng chứng độc lập về nguồn gốc token.
+In a signing key incident, scope is not limited to observed tokens. Key material, signing services, and every verifier still accepting them must be handled. Generation can support lifecycle management once the issuance source is trusted again, but it is not independent proof of token origin.
 
-## 7. Trình tự ứng phó: thiết lập điều kiện chặn trước, dọn dữ liệu sau
+## 7. Response sequence: establish blocking conditions first, clean up data later
 
-Một đợt thu hồi an toàn thường có các giai đoạn khác nhau. “Đã cập nhật một triệu dòng” là tiến độ xử lý dữ liệu; “credential cũ đã bị từ chối ở các điểm cấp quyền” là kết quả bảo mật cần chứng minh.
+A safe revocation wave typically has distinct stages. "Updated one million rows" is data-processing progress; "old credentials are rejected at authorization points" is the security outcome that must be proved.
 
 ```mermaid
 flowchart TD
-    A[Xac dinh su co va pham vi] --> B[Chan nguon cap quyen bi loi]
-    B --> C[Commit quyet dinh thu hoi ben vung]
-    C --> D[Thuc thi tai issuer va verifier trong pham vi]
-    D --> E[Kiem tra quyen cu va duong refresh]
-    E --> F[Don token grant session theo batch]
-    F --> G[Mo lai hanh trinh moi bang nguon tin cay]
-    G --> H[Xac nhan bao phu va theo doi hau su co]
+    A[Determine incident and scope] --> B[Block faulty privilege source]
+    B --> C[Commit durable revocation decision]
+    C --> D[Enforce at issuers and verifiers in scope]
+    D --> E[Verify old privileges and refresh paths]
+    E --> F[Clean up tokens, grants, sessions in batches]
+    F --> G[Reopen new journeys with trusted source]
+    G --> H[Confirm coverage and monitor post-incident]
 ```
 
-Thứ tự cụ thể phụ thuộc sự cố và kiến trúc. Có thể phải cách ly điểm phát hành hoặc tạm chặn hành động nhạy cảm trước khi cập nhật đủ dữ liệu. Không có một transaction duy nhất tự làm mọi region đồng bộ ngay nếu kiến trúc chưa có khả năng đó.
+Specific ordering depends on the incident and architecture. It may be necessary to isolate issuance points or temporarily block sensitive actions before updating all data. No single transaction automatically synchronizes all regions immediately if the architecture lacks that capability.
 
-Điểm quan trọng là tránh coi một tác vụ quét batch kéo dài như hàng rào duy nhất trong khi hệ thống vẫn phát hành và tiêu thụ token cũ. Nếu chưa có generation hoặc cơ chế chặn tương đương, cần một chiến lược được đặc tả cho khoảng chuyển tiếp, như tạm ngừng đường bị ảnh hưởng và xác minh việc ngừng đã có hiệu lực.
+The key is avoiding treating a long-running batch scan as the sole barrier while the system continues issuing and consuming old tokens. Without generation or an equivalent blocking mechanism, a specified transition strategy is needed, such as pausing affected paths and verifying the pause has taken effect.
 
-Sự kiện phát hành, đổi token thành grant và commit thay đổi credential đang chạy đồng thời phải có thứ tự xử lý rõ. Quyền được cấp trước quyết định thu hồi phải nằm trong tập bị xử lý; quyền cấp sau phải dùng trạng thái mới hoặc bị chặn cho tới khi nguồn tin cậy phục hồi.
+Concurrent issuance, token-to-grant exchange, and credential commit events must have explicit ordering semantics. Privileges issued before the revocation decision must fall into the handled set; those issued afterward must use the new state or be blocked until trust sources are restored.
 
-## 8. Thực thi theo batch mà không mất tính nhất quán
+## 8. Batch execution without losing consistency
 
-### 8.1. Quyết định thu hồi cần idempotency riêng
+### 8.1. Revocation decisions need their own idempotency
 
-Một job có thể chạy lại vì worker chết sau commit nhưng trước khi gửi acknowledgment. Nếu mỗi lần chạy lại đều tăng generation, token mới cấp giữa hai lần có thể bị thu hồi ngoài kế hoạch.
+A job can re-run because a worker crashes after commit but before sending acknowledgment. If every retry increments generation, new tokens issued between attempts could be unintentionally revoked.
 
-Dùng định danh quyết định gắn với incident, phiên bản manifest và scope. Cùng định danh với cùng nội dung trả lại receipt đã commit. Cùng định danh nhưng nội dung khác cần bị phát hiện như xung đột, không âm thầm mở rộng phạm vi.
+Use a decision identifier tied to incident, manifest version, and scope. Same identifier with same content returns the committed receipt. Same identifier with differing content must be detected as a conflict rather than silently expanding scope.
 
-Một mô hình giao dịch cho một scope có thể được mô tả như sau:
+A transaction model for a single scope can be described as:
 
 ```text
-BEGIN transaction cho một scope
-    Khóa hoặc kiểm soát cạnh tranh state của scope
-    Đọc decision theo (incidentRef, manifestVersion, scope, action)
+BEGIN transaction for a scope
+    Lock or control concurrency on scope state
+    Read decision by (incidentRef, manifestVersion, scope, action)
 
-    Nếu decision đã tồn tại:
-        Xác nhận digest nội dung trùng khớp
-        Trả receipt cũ; không tăng generation lần nữa
-    Nếu chưa tồn tại:
-        Kiểm tra precondition của state hiện tại
-        Tạo generation mới theo quy tắc tăng đơn điệu
-        Lưu decision cùng generation đích
-        Lưu outbox event trong cùng transaction nếu dùng outbox
+    If decision already exists:
+        Verify content digest matches
+        Return old receipt; do not increment generation again
+    If not exists:
+        Check precondition of current state
+        Generate new generation per monotonic increment rule
+        Save decision with target generation
+        Save outbox event in same transaction if using outbox
 COMMIT
 ```
 
-Đây là mô tả ngữ nghĩa, không phải SQL dùng được cho mọi database. Với nhiều scope hoặc nhiều shard, mỗi phần có thể commit ở thời điểm khác nhau. Cần ghi trạng thái từng phần và chỉ kết luận toàn đợt đạt khi mọi scope yêu cầu đã qua gate tương ứng.
+This is a semantic description, not SQL applicable to every database. With multiple scopes or shards, each part may commit at different times. Partial states must be recorded, and overall completion concluded only when every required scope passes its corresponding gate.
 
-Nếu một incident khác đã thay đổi state, precondition có thể không còn đúng. Điều phối viên phải đối chiếu với quyết định mới, thay vì ghi đè generation thấp hơn hoặc bỏ qua một đợt thu hồi khác đang có hiệu lực.
+If another incident altered state, preconditions may no longer hold. The coordinator must reconcile against the new decision instead of overwriting with a lower generation or ignoring another active revocation wave.
 
-### 8.2. Checkpoint theo dữ liệu ổn định
+### 8.2. Checkpointing on stable data
 
-Sau khi có điều kiện chặn phù hợp, batch xử lý token, grant, session và marker trong manifest. Chọn khóa phân trang ổn định cùng tiêu chí cutoff rõ ràng. Tránh offset pagination trên một tập đang bị xóa hoặc đổi trạng thái vì các hàng có thể dịch vị trí và bị bỏ sót.
+Once appropriate blocking conditions are in place, batch-process tokens, grants, sessions, and markers in the manifest. Choose stable pagination keys with clear cutoff criteria. Avoid offset pagination on a set undergoing deletion or state changes, as rows can shift positions and be skipped.
 
-Nếu membership của tập dữ liệu thay đổi, phải biết batch đang xử lý snapshot hay tập động được bảo vệ bởi generation/fence. Một account đổi tenant, một token mới phát hành hoặc một grant vừa được tạo không được rơi vào trạng thái không thuộc kế hoạch nào.
+If set membership changes, know whether the batch processes a snapshot or a dynamic set protected by generation/fencing. An account switching tenants, a newly issued token, or a newly created grant must not fall into an unplanned state.
 
-Checkpoint nên chứa phạm vi, khóa tiếp tục, số bản ghi đối chiếu và kết quả của batch đã commit. Chỉ ghi checkpoint sau khi phần công việc tương ứng bền vững. Không checkpoint trước khi commit rồi coi những hàng bị bỏ qua là đã thu hồi.
+Checkpoints should contain scope, continuation key, reconciled record count, and committed batch outcome. Write checkpoints only after the corresponding work is durable. Do not checkpoint before commit and then treat skipped rows as revoked.
 
-### 8.3. Giới hạn tải và xử lý lỗi từng phần
+### 8.3. Load limiting and partial failure handling
 
-Thu hồi hàng loạt có thể tạo tải đồng thời lên database, cache, event bus, KMS, hệ thống thông báo và dịch vụ hỗ trợ. Dùng batch size, concurrency và retry budget phù hợp với năng lực đã đo của môi trường.
+Mass revocation can place concurrent load on databases, caches, event buses, KMS, notification systems, and support services. Use batch sizes, concurrency, and retry budgets tailored to measured environment capacity.
 
-Retry phải giữ nguyên idempotency key. Phân biệt lỗi tạm thời với scope không còn khớp manifest, lỗi quyền vận hành hoặc dữ liệu không hợp lệ. Một hàng lỗi không được biến mất trong bộ đếm “đã xử lý”; cần trạng thái riêng để đối chiếu.
+Retries must preserve the idempotency key. Distinguish transient errors from scope no longer matching the manifest, operator permission errors, or invalid data. Failed rows must not vanish into a "processed" counter; separate states are required for reconciliation.
 
-Không yêu cầu một batch khổng lồ giữ transaction mở suốt cả chiến dịch. Quyết định chặn bền vững và cleanup dữ liệu có thể có cơ chế khác nhau, nhưng phải chứng minh khoảng chuyển tiếp không làm quyền cũ tiếp tục được chấp nhận ngoài hợp đồng.
+Do not require a giant batch to hold open transactions across an entire campaign. Durable blocking decisions and data cleanup may use different mechanisms, but one must prove the transition window does not leave old privileges accepted outside contract.
 
-## 9. Hiệu lực phân tán: commit chưa đồng nghĩa mọi nơi đã chặn
+## 9. Distributed enforcement: commit does not mean blocked everywhere
 
-### 9.1. Các trạng thái cần phân biệt
+### 9.1. States to distinguish
 
-Một mô hình tiến độ có thể gồm:
+A progress model may include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| PLANNED | Manifest và biện pháp đã được xác định |
-| DECISION_COMMITTED | Quyết định thu hồi đã được lưu bền vững |
-| ENFORCING | Các điểm cấp/xác minh quyền đang áp dụng state mới |
-| PARTIAL | Còn scope hoặc điểm thực thi chưa đạt điều kiện |
-| ENFORCED | Những điểm bắt buộc đã có bằng chứng đạt gate hiệu lực |
-| CLEANUP_COMPLETE | Công việc xử lý dữ liệu theo manifest đã được đối chiếu |
-| RECOVERY_REOPENED | Hành trình mới hoạt động với nguồn tin cậy đã khôi phục |
+| `PLANNED` | Manifest and measures defined |
+| `DECISION_COMMITTED` | Revocation decision durably stored |
+| `ENFORCING` | Authorization/verification points applying new state |
+| `PARTIAL` | Some scopes or enforcement points have not met conditions |
+| `ENFORCED` | Mandatory points have evidence of passing enforcement gate |
+| `CLEANUP_COMPLETE` | Data processing work per manifest reconciled |
+| `RECOVERY_REOPENED` | New journeys active with restored trust source |
 
-Các trạng thái trên là ví dụ thiết kế. `ENFORCED` không nên được suy ra chỉ từ việc event bus đã nhận message hoặc database đã cập nhật đúng số hàng.
+These states are design examples. `ENFORCED` should not be inferred merely because the event bus received a message or the database updated the expected row count.
 
-### 9.2. Cache và introspection
+### 9.2. Caches and introspection
 
-[RFC 7662, mục 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4) chỉ ra rằng cache kết quả introspection có thể giữ thông tin token đang active sau khi token bị thu hồi. Vì vậy, cần xem cả cache session, cache generation, cache introspection và cache khóa trong kế hoạch thực thi.
+[RFC 7662, Section 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4) points out that caching introspection results can keep reporting a token as active after it has been revoked. Therefore, session caches, generation caches, introspection caches, and key caches must all be considered in the execution plan.
 
-Độ trễ thực tế phụ thuộc chuỗi xử lý và điểm thực thi. Không lấy riêng TTL cache nhỏ nhất làm giới hạn của toàn hệ thống. Một gateway có thể cache quyết định, một service khác có thể cache generation và một region có thể nhận event trễ.
+Actual latency depends on the processing chain and enforcement points. Do not take the smallest individual cache TTL as the bound for the whole system. A gateway may cache decisions, another service may cache generation, and a region may receive events late.
 
-Định nghĩa deadline từ một mốc được đặc tả, như lúc quyết định đã commit. Sau deadline, request dùng quyền cũ phải bị từ chối tại những điểm trong phạm vi. Nếu hệ thống yêu cầu hiệu lực đồng bộ, không tự thêm một khoảng chờ tùy ý để biến vi phạm thành đạt.
+Define deadlines from a specified milestone, such as when the decision committed. After the deadline, requests using old privileges must be rejected at points within scope. If the system requires synchronous enforcement, do not arbitrarily add a waiting buffer to turn a violation into a pass.
 
-Nếu dùng invalidation event, cần chịu được giao lặp, mất kết nối và đổi thứ tự. Consumer nên xử lý version tăng đơn điệu để event cũ không ghi đè state mới. Khi node quay lại sau sự cố, nó cần đồng bộ đủ state trước khi phục vụ quyền nhạy cảm.
+If using invalidation events, they must tolerate redelivery, disconnection, and reordering. Consumers should process monotonically increasing versions so old events do not overwrite new state. When a node returns after an outage, it must sync sufficient state before serving sensitive privileges.
 
-### 9.3. Điểm chưa đạt không được ẩn trong tỷ lệ trung bình
+### 9.3. Failing points must not be hidden in averages
 
-Một node chưa áp dụng thu hồi vẫn có thể là đường sử dụng token bị lộ. Báo cáo phải chỉ ra node, region, client hoặc service chưa đạt, cùng biện pháp hiện tại như cách ly khỏi đường phục vụ hoặc chặn hành động nhạy cảm theo thiết kế.
+Even one node that has not applied revocation can remain a path to use exposed tokens. Reports must identify unreached nodes, regions, clients, or services alongside current measures such as isolating them from serving paths or blocking sensitive actions per design.
 
-Không coi node không có traffic là đã thu hồi. Không coi health check chung trả `200` là đã nạp generation mới. Bằng chứng hiệu lực cần gắn với state và quyết định xác thực ở chính điểm đó.
+Do not treat a node with zero traffic as revoked. Do not treat a generic `200` health check as having loaded the new generation. Enforcement evidence must tie to state and authentication decisions at that exact point.
 
-Nếu dependency kiểm tra thu hồi không đọc được, hành vi phải theo chính sách đã xác định. Một fallback luôn cho phép khi cache miss có thể vô hiệu hóa toàn bộ chiến dịch. Ngược lại, một lỗi dịch vụ khiến mọi request bị `503` cũng chưa chứng minh state thu hồi đã bền vững; phải kiểm tra lại sau khi dependency phục hồi.
+If the revocation-check dependency is unreadable, behavior must follow defined policy. An always-allow fallback on cache miss can nullify the entire campaign. Conversely, a service outage turning every request into `503` does not prove revocation state is durable; re-verify once the dependency recovers.
 
-## 10. Sự cố khóa ký: thay khóa và dừng tin khóa cũ
+## 10. Signing key incidents: rotating keys and distrusting old keys
 
-Routine key rotation thường cho phép một khoảng chồng lấp để token cũ tiếp tục được xác minh. Khi khóa đã bị compromise, giữ nguyên khoảng chồng lấp có thể duy trì khả năng dùng token giả. Kế hoạch ứng phó phải phân biệt hai tình huống.
+Routine key rotation typically allows an overlap window so old tokens continue verifying. When a key is compromised, keeping an overlap window can perpetuate forged token usage. Response plans must distinguish the two situations.
 
-Các câu hỏi cần giải quyết gồm:
+Questions to resolve include:
 
-- Đối phương có vật liệu khóa, quyền gọi signing service hay quyền thay cấu hình issuer?
-- Những token type, issuer, audience và ứng dụng nào đang dùng cùng miền khóa?
-- Có verifier pin khóa, cache JWKS lâu hoặc dùng bản sao cấu hình độc lập không?
-- Có alias hoặc `kid` khác nhau cùng tham chiếu vật liệu khóa bị lộ không?
-- Đã có session, refresh grant hoặc phương thức xác thực mới được tạo từ token không đáng tin chưa?
+- Did the adversary obtain key material, permission to call the signing service, or permission to modify issuer config?
+- Which token types, issuers, audiences, and applications share the same key domain?
+- Do verifiers pin keys, cache JWKS long-term, or use independent config copies?
+- Do different aliases or `kid` values reference the same exposed key material?
+- Were sessions, refresh grants, or new authentication methods already created from untrusted tokens?
 
-`kid` là chỉ dấu chọn khóa trong ngữ cảnh xác minh, không phải bằng chứng tin cậy độc lập. Nếu khóa bị lộ còn được chấp nhận dưới một alias khác, chặn một chuỗi `kid` duy nhất có thể không đủ.
+`kid` is a key-selection hint in verification context, not independent proof of trust. If an exposed key is still accepted under another alias, blocking a single `kid` string may be insufficient.
 
-Việc đưa khóa mới vào KMS không tự làm mọi verifier ngừng tin khóa cũ. Cần cập nhật trust policy, xử lý cache và xác minh từng điểm liên quan. Node không thể cập nhật theo deadline phải được xử lý theo cơ chế containment đã chọn.
+Putting a new key into KMS does not automatically make all verifiers stop trusting the old key. Trust policies must be updated, caches handled, and each relevant point verified. Nodes unable to update by the deadline must be handled via the chosen containment mechanism.
 
-Không giới hạn điều tra bằng `iat` hoặc subject trong các token giả nếu những claim đó có thể do đối phương ký. Khi chữ ký không còn tạo ra nguồn gốc đáng tin, cần dùng bằng chứng hạ tầng và phạm vi miền tin cậy để quyết định biện pháp.
+Do not limit investigation by `iat` or subject inside forged tokens if those claims could be signed by the adversary. When signatures no longer establish trusted origin, use infrastructure evidence and trust-domain scope to determine measures.
 
-Sau khi sửa nguồn phát hành, kiểm tra token mới hợp lệ hoạt động và token ký bằng nguồn bị loại bỏ không còn được chấp nhận. Những quyền dài hạn đã được tạo trước khi containment có hiệu lực vẫn cần được xem xét riêng.
+After fixing the issuance source, verify that valid new tokens work and tokens signed by the removed source are no longer accepted. Long-lived privileges created before containment took effect still require separate review.
 
-## 11. Refresh, recovery grant và hàng đợi thông điệp
+## 11. Refresh, recovery grants, and message queues
 
-### 11.1. Chặn khả năng tạo quyền tiếp theo
+### 11.1. Blocking further privilege creation
 
-Một refresh family thuộc phạm vi cần được thu hồi sao cho các hậu duệ còn hiệu lực cũng không tạo được quyền mới trái chính sách. Chỉ chặn một refresh token cũ đã bị rotation từ trước có thể để token hiện hành của family tiếp tục hoạt động.
+An in-scope refresh family must be revoked so active descendants cannot create new privileges against policy. Blocking only an old already-rotated refresh token can leave the family's current token active.
 
-Đặt một phép thử refresh đang chạy đồng thời với quyết định thu hồi. Nếu refresh được tuần tự hóa trước quyết định, quyền nó tạo ra phải thuộc tập bị xử lý sau đó. Nếu được tuần tự hóa sau quyết định, nó phải dùng state mới hoặc bị từ chối theo chính sách. Không để có quyền được sinh ra ở khoảng trống giữa hai quy tắc.
+Consider a refresh attempt running concurrently with a revocation decision. If the refresh serializes before the decision, the privileges it creates must belong to the subsequently handled set. If it serializes after the decision, it must use the new state or be rejected per policy. Do not allow privileges to be born in a gap between the two rules.
 
-Tương tự, recovery token có thể đã đổi thành một grant dùng để đăng ký MFA hoặc passkey mới. Đường hoàn tất phải nhận biết generation/quyết định thu hồi tương ứng; việc chỉ chặn bước mở liên kết không đủ bảo vệ bước cuối.
+Similarly, a recovery token might already have been exchanged for a grant used to enroll new MFA or passkeys. The completion path must recognize the corresponding generation/revocation decision; blocking only the link-opening step does not protect the final step.
 
-### 11.2. Email hoặc SMS đã nằm trong queue
+### 11.2. Emails or SMS already in queues
 
-Trong lúc thu hồi, nhiều thông điệp chứa link cũ có thể còn chờ gửi hoặc retry. Consumer nên kiểm tra attempt/generation theo thiết kế trước khi gửi để giảm việc tiếp tục phát tán liên kết không còn dùng được.
+During revocation, many messages containing old links may still await delivery or retry. Consumers should check attempt/generation per design before sending to reduce further distribution of unusable links.
 
-Tuy nhiên, thư đã gửi không thể được coi là đã biến mất chỉ vì đã xóa bản ghi queue. Ranh giới bảo mật vẫn phải nằm ở verifier. Nếu worker đã lấy message trước thao tác hủy, link cũ vẫn cần bị từ chối khi người nhận mở nó.
+However, already-sent messages cannot be assumed gone merely because queue records were deleted. The security boundary must still sit at the verifier. If a worker already pulled the message before cancellation, the old link must still be rejected when the recipient opens it.
 
-Không purge một queue dùng chung chỉ để loại các thông điệp liên quan. Xử lý bằng thông tin scope, attempt và generation phù hợp; giữ metadata cần thiết cho đối chiếu mà không lưu lại token plaintext trong log hoặc ticket sự cố.
+Do not purge a shared queue just to remove relevant messages. Handle via appropriate scope, attempt, and generation info; keep metadata needed for reconciliation without storing plaintext tokens in logs or incident tickets.
 
-### 11.3. Phân biệt thông báo sự cố và cấp lại quyền
+### 11.3. Separating incident notices from privilege re-issuance
 
-Thông báo “liên kết cũ không còn hiệu lực” không nhất thiết cần chứa link recovery mới. Có thể hướng người dùng đến địa chỉ dịch vụ chính thức hoặc quy trình đã được thiết kế, tránh một làn sóng thông điệp tự tạo token mới khi nguồn tin cậy chưa khôi phục.
+A notice stating "old links are no longer valid" does not necessarily need to contain a new recovery link. Users can be directed to the official service address or a designed process, avoiding a wave of messages auto-creating new tokens before trust sources are restored.
 
-Không gửi token, mã dự phòng hay mật khẩu trong nội dung ticket hỗ trợ. Kênh thông báo và kênh xác minh cần được chọn theo độ tin cậy còn lại của account, đặc biệt nếu email hoặc thiết bị hiện tại cũng bị nghi kiểm soát.
+Do not send tokens, backup codes, or passwords in support ticket contents. Notification and verification channels must be chosen based on remaining account trustworthiness, especially if current email or devices are also suspected of being controlled.
 
-## 12. Xác minh: đo quyền cũ bị chặn, quyền mới hợp lệ và tác động ngoài phạm vi
+## 12. Verification: measuring blocked old privileges, valid new privileges, and out-of-scope impact
 
-### 12.1. Ba nhóm kiểm tra bắt buộc theo phạm vi
+### 12.1. Three mandatory verification groups by scope
 
-| Nhóm | Ví dụ kiểm tra | Sai lầm dễ mắc |
+| Group | Verification example | Common mistake |
 | --- | --- | --- |
-| Quyền cũ trong phạm vi | Token recovery, grant và refresh hiện hành trước quyết định | Chọn token vốn đã hết hạn nên từ chối không chứng minh thu hồi |
-| Quyền ngoài phạm vi | Token của tenant/purpose không bị ảnh hưởng | Thu hồi mọi thứ rồi báo thành công vì token cũ đều chết |
-| Quyền mới hợp lệ | Recovery mới sau khi nguồn tin cậy phục hồi | Mở lại bằng token cũ hoặc bỏ qua bước xác minh còn bắt buộc |
+| Old privileges in scope | Active recovery tokens, grants, and refresh tokens prior to decision | Picking already-expired tokens so rejection proves nothing about revocation |
+| Privileges outside scope | Tokens of unaffected tenants/purposes | Revoking everything and reporting success because all old tokens died |
+| Valid new privileges | New recovery after trust source restoration | Reopening with old tokens or skipping mandatory verification steps |
 
-Dùng tài khoản và token tổng hợp được phép cho probe có thể tạo tác động. Đối với token thật bị lộ, việc truy cập và điều tra cần quy trình bằng chứng riêng; không phát lại chúng tùy ý lên endpoint đổi mật khẩu chỉ để xem hệ thống có chặn hay không.
+Use authorized synthetic accounts and tokens for probes that can produce side effects. For real exposed tokens, access and investigation require separate evidence procedures; do not arbitrarily replay them against password-change endpoints just to see if the system blocks them.
 
-Trước quyết định thu hồi, chứng minh credential tổng hợp đang hợp lệ theo hợp đồng. Sau quyết định, gửi lại đúng bằng chứng cũ bằng client không tự refresh hoặc tự đăng nhập lại. Oracle cần phân biệt lỗi xác thực với lỗi quyền nghiệp vụ, lỗi mạng và lỗi server.
+Before the revocation decision, prove the synthetic credential is valid per contract. Afterward, resend the exact old evidence using a client that does not auto-refresh or auto-relogin. Oracles must distinguish authentication failures from business authorization errors, network errors, and server errors.
 
-Với tài nguyên riêng tư, kiểm tra cả status và việc không trả marker/dữ liệu riêng tư. Với recovery, kiểm tra không có mutation credential, không có grant mới và không tăng revision ngoài hành động hợp lệ.
+For private resources, check both status and that no private markers/data are returned. For recovery, verify no credential mutations, no new grants, and no unexpected revision increments beyond valid actions.
 
-### 12.2. Kiểm tra những đường dễ bị bỏ sót
+### 12.2. Checking easily missed paths
 
-Ma trận xác minh nên bao gồm các nhánh phù hợp với kiến trúc:
+The verification matrix should cover branches matching the architecture:
 
-1. Token opaque bị thu hồi trong store và verifier ở nhiều điểm thực thi.
-2. JWT còn thời hạn tự nhiên nhưng generation hoặc trust policy đã thay đổi.
-3. Cache đã làm nóng trước khi quyết định thu hồi được commit.
-4. Refresh family, remember-me và recovery grant phát sinh từ bằng chứng cũ.
-5. Node restart, node tạm offline và event cũ đến sau event mới.
-6. Request phát hành/tiêu thụ đang chạy tại thời điểm cutover.
-7. Browser/tab đang mở form từ trước; thao tác submit tiếp theo vẫn bị server chặn.
-8. WebSocket hoặc stream cũ nếu chúng thuộc phạm vi chặn quyền.
-9. Người dùng hợp lệ bắt đầu hành trình mới mà không hạ mức xác minh cần thiết.
+1. Opaque tokens revoked in store and at verifiers across multiple enforcement points.
+2. JWTs still within natural lifetime after generation or trust policy changed.
+3. Caches warmed before the revocation decision committed.
+4. Refresh families, remember-me tokens, and recovery grants derived from old evidence.
+5. Node restarts, temporarily offline nodes, and old events arriving after new events.
+6. Issuance/consumption requests in flight at cutover time.
+7. Browsers/tabs with forms already open; subsequent submits remain blocked by server.
+8. Old WebSockets or streams if they fall within privilege-blocking scope.
+9. Legitimate users starting new journeys without lowering required verification levels.
 
-Chỉ thử một gateway không chứng minh mọi resource server đều thực thi. Gửi nhiều request qua load balancer cũng chưa bảo đảm đã đi qua mọi node. Cần thông tin routing hoặc serving-instance được phép để đối chiếu bao phủ.
+Testing a single gateway does not prove all resource servers enforce it. Sending multiple requests through a load balancer does not guarantee hitting every node. Authorized routing or serving-instance info is needed to reconcile coverage.
 
-### 12.3. Bằng chứng control plane và data plane
+### 12.3. Control-plane and data-plane evidence
 
-Control plane cho biết quyết định, generation hoặc khóa tin cậy đã được cập nhật. Data plane cho biết request thật đang được cho phép hay từ chối. Chiến dịch cần bằng chứng từ cả hai.
+The control plane shows whether decisions, generations, or trust keys were updated. The data plane shows whether real requests are allowed or denied. Campaigns need evidence from both.
 
-Một bản ghi đã làm sạch có thể như sau:
+A sanitized record might look like:
 
 ```text
 incidentRef=recovery-log-exposure-example
@@ -418,89 +418,89 @@ credentialMutation=false
 phase=after-enforcement-deadline
 ```
 
-Không dùng bearer token, cookie value, OTP hoặc recovery URL làm mã correlation. Một log ghi “deny” nhưng response vẫn chứa dữ liệu riêng tư cần được xem là vấn đề, không phải xác nhận thu hồi thành công.
+Do not use bearer tokens, cookie values, OTPs, or recovery URLs as correlation IDs. A log stating "deny" while the response still contains private data must be treated as an issue, not confirmation of successful revocation.
 
-## 13. Ví dụ diễn tập: lộ token trong một lô thông điệp
+## 13. Drill example: token exposure in a message batch
 
-Giả sử một ứng dụng thử nghiệm phát hiện token recovery của tenant A xuất hiện trong log của một adapter gửi thông điệp. Điều tra ban đầu cho thấy khóa ký và issuer chưa bị compromise. Những con số và phạm vi sau chỉ dùng để minh họa cách ra quyết định.
+Suppose a test application discovers tenant A recovery tokens appearing in logs of a messaging adapter. Initial investigation shows signing keys and the issuer were not compromised. Figures and scopes below only illustrate decision-making.
 
-### 13.1. Xác định và chặn nguồn lộ
+### 13.1. Identifying and stopping the leak source
 
-Đội ứng phó xác nhận adapter nào ghi URL, khoảng dữ liệu bị ảnh hưởng và nơi còn có bản sao. Việc sửa adapter, bảo vệ kho log và bảo quản bằng chứng cần thiết được xử lý theo kế hoạch sự cố. Không tiếp tục phát hành qua đường vẫn đang làm lộ token.
+The response team confirms which adapter logged URLs, the affected data range, and where copies exist. Fixing the adapter, securing log stores, and preserving necessary evidence are handled per incident plan. Do not keep issuing over the path still leaking tokens.
 
-Manifest ban đầu nhắm vào một cohort delivery. Tuy nhiên, generation hiện có chỉ áp dụng cho toàn bộ `PASSWORD_RECOVERY` của tenant A, không có generation riêng theo cohort. Đội phải chọn giữa cơ chế chặn cohort khác đã hỗ trợ và việc mở rộng phạm vi sang mọi token pending thuộc purpose đó của tenant A.
+The initial manifest targets one delivery cohort. However, existing generation only applies to all of tenant A's `PASSWORD_RECOVERY`, with no per-cohort generation. The team must choose between another supported cohort-blocking mechanism and expanding scope to all pending tokens of that purpose for tenant A.
 
-Nếu chọn phạm vi rộng hơn, tác động này được ghi rõ trong manifest cùng lý do. Không tuyên bố generation theo tenant/purpose chỉ thu hồi đúng một cohort nhỏ khi kiến trúc không có khả năng phân biệt đó.
+If choosing the broader scope, document this impact in the manifest with justification. Do not claim tenant/purpose generation revoked only a small cohort when the architecture lacks that granularity.
 
-### 13.2. Commit và thực thi quyết định
+### 13.2. Committing and enforcing the decision
 
-Quyết định đưa generation từ 12 lên 13 được lưu cùng idempotency key và metadata sự cố. Những verifier thuộc phạm vi bắt đầu áp dụng generation mới theo cơ chế của hệ thống. Issuer chưa mở lại cho tới khi nguồn lộ đã được xử lý và luồng cấp quyền mới dùng đúng state.
+The decision incrementing generation from 12 to 13 is stored with an idempotency key and incident metadata. In-scope verifiers begin applying the new generation per system mechanism. The issuer does not reopen until the leak source is fixed and the new authorization flow uses the right state.
 
-Một verifier chưa cập nhật được theo deadline được đánh dấu PARTIAL và xử lý containment theo kế hoạch. Không lấy việc đa số node đã đạt làm lý do ghi ENFORCED cho cả phạm vi.
+A verifier not updated by the deadline is marked `PARTIAL` and handled via containment per plan. Do not cite a majority of nodes passing as justification to mark the whole scope `ENFORCED`.
 
-Batch cleanup tiếp tục xử lý token pending, grant dẫn xuất và thông điệp còn trong queue. Nếu worker chết sau commit, worker tiếp theo tiếp tục bằng receipt và checkpoint cũ; generation không bị tăng lên 14 chỉ do retry.
+Batch cleanup continues processing pending tokens, derived grants, and queued messages. If a worker dies after commit, the next worker resumes using the old receipt and checkpoint; generation is not incremented to 14 just from retries.
 
-### 13.3. Kiểm tra hậu quả đã xảy ra
+### 13.3. Checking consequences that already occurred
 
-Một phần token trong cohort có thể đã được sử dụng trước khi thu hồi. Đội điều tra lần theo attempt và audit event để xác định credential, session hoặc phương thức xác thực nào đã thay đổi, thay vì chỉ nhìn danh sách token còn pending.
+Some tokens in the cohort may have been used before revocation. Investigators trace attempts and audit events to identify which credentials, sessions, or authentication methods changed, rather than looking only at pending token lists.
 
-Nếu phát hiện quyền của đối phương được thêm vào account, việc phục hồi cần một quy trình xác minh chủ sở hữu và xử lý quyền đó theo thẩm quyền. Không tự khôi phục mọi recovery address cũ vì một địa chỉ cũ cũng có thể đã bị bỏ do mất hoặc compromise.
+If adversary privileges were added to an account, recovery needs an owner verification process and authorized handling of those privileges. Do not automatically restore all old recovery addresses, since an old address might have been abandoned due to loss or compromise.
 
-### 13.4. Mở lại luồng hợp lệ
+### 13.4. Reopening legitimate flows
 
-Sau khi xác minh token cũ bị từ chối tại các điểm yêu cầu, token ngoài phạm vi vẫn hoạt động và nguồn lộ đã được xử lý, hệ thống mở hành trình recovery mới dùng generation 13. Người dùng nhận hướng dẫn phù hợp để bắt đầu lại.
+After verifying old tokens are rejected at required points, out-of-scope tokens still work, and the leak source is fixed, the system opens new recovery journeys using generation 13. Users receive appropriate guidance to restart.
 
-Việc mở lại không giảm generation về 12. Nếu có người dùng hợp lệ bị tác động, họ nhận token hoặc bằng chứng mới qua quy trình an toàn; token đã lộ không được phục hồi chỉ để giảm số ticket hỗ trợ.
+Reopening does not decrement generation back to 12. If legitimate users were impacted, they receive new tokens or evidence via a safe process; exposed tokens are never restored just to reduce support ticket counts.
 
-## 14. Phục hồi quyền truy cập mà không làm yếu xác minh
+## 14. Restoring access without weakening verification
 
-Mass revocation có thể làm nhiều người dùng bị đăng xuất hoặc phải làm lại recovery. Chuẩn bị thông báo rõ điều gì không còn dùng được, cách vào dịch vụ chính thức và cách báo cáo hoạt động không phải của họ.
+Mass revocation can log out many users or force them to redo recovery. Prepare clear notices explaining what no longer works, how to access official services, and how to report unauthorized activity.
 
-Khôi phục dịch vụ không đồng nghĩa tài khoản của mọi người đã được xác minh lại. Người dùng vẫn cần bằng chứng phù hợp với trường hợp mất mật khẩu, mất MFA hoặc mất passkey. Một ticket tự khai cùng email không nên trở thành đường bỏ qua toàn bộ kiểm soát chỉ vì đang có nhiều yêu cầu hỗ trợ.
+Restoring service does not mean every user's account has been re-verified. Users still need evidence appropriate for lost passwords, lost MFA, or lost passkeys. A self-reported ticket with an email should not become a path bypassing all controls just because support volume is high.
 
-Nếu authenticator bị compromise, xử lý binding của nó riêng với session và token. [NIST SP 800-63B, mục Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b.html#loss-theft-damage-and-compromise) trình bày việc xử lý authenticator bị compromise. Điều này nhắc rằng cắt session không thay thế việc ngăn lần xác thực lại bằng phương thức đã không còn đáng tin.
+If an authenticator is compromised, handle its binding separately from sessions and tokens. [NIST SP 800-63B, Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b.html#loss-theft-damage-and-compromise) addresses handling compromised authenticators. This reminds us that cutting sessions does not substitute for preventing re-authentication via a method no longer trusted.
 
-Những thay đổi như thêm MFA/passkey mới hoặc đổi kênh recovery cần thông báo qua các kênh còn đáng tin theo thiết kế. Nếu nghi kênh hiện tại bị kiểm soát, không coi việc gửi một link mới về chính kênh đó là đã khôi phục quyền sở hữu account.
+Changes such as adding new MFA/passkeys or altering recovery channels need notifications via still-trusted channels per design. If the current channel is suspected controlled, do not treat sending a new link to that same channel as restoring account ownership.
 
-Theo dõi tải đăng nhập, mail/SMS, tỷ lệ hoàn tất recovery và năng lực hỗ trợ sau khi mở lại. Rate limit và cơ chế chống lạm dụng vẫn cần giữ hiệu lực; việc giảm kiểm soát để giải quyết lượng yêu cầu tăng có thể tạo một đường chiếm đoạt mới.
+Monitor login load, email/SMS volume, recovery completion rates, and support capacity after reopening. Rate limits and anti-abuse controls must remain effective; relaxing controls to clear a surge can create a new takeover path.
 
-## 15. Gate hoàn tất và những điều không được rollback
+## 15. Completion gates and what must never be rolled back
 
-Một đợt thu hồi có thể được chốt khi bằng chứng đáp ứng những điều kiện đã định cho phạm vi, ví dụ:
+A revocation wave can be closed when evidence meets defined criteria for the scope, for example:
 
-- Mọi decision trong manifest đã commit và không còn phần chưa đối chiếu.
-- Những điểm thực thi bắt buộc đã áp dụng phiên bản yêu cầu hoặc được cách ly phù hợp.
-- Probe chứng minh token/grant cũ bị chặn và đường tái tạo quyền cũ không còn hoạt động.
-- Kiểm tra ngoài phạm vi không phát hiện vô hiệu hóa nhầm.
-- Hành trình mới hoạt động bằng nguồn phát hành và bằng chứng đáng tin cậy.
-- Cleanup, retry và thông báo được theo dõi với những phần chưa hoàn tất có người chịu trách nhiệm rõ ràng.
-- Bằng chứng sự cố không bị lộ thêm qua log, ticket hoặc artifact của đợt xử lý.
+- All decisions in the manifest are committed with no unreconciled portions remaining.
+- Mandatory enforcement points have applied the required version or been appropriately isolated.
+- Probes prove old tokens/grants are blocked and old privilege-regeneration paths no longer function.
+- Out-of-scope checks find no unintended invalidations.
+- New journeys operate using trusted issuance sources and evidence.
+- Cleanup, retries, and notifications are tracked with clear owners for incomplete portions.
+- Incident evidence is not further exposed through logs, tickets, or response artifacts.
 
-Không đánh đồng số batch hoàn tất với mức bao phủ thực thi. Nếu còn một resource server độc lập chấp nhận token cũ, báo cáo phải thể hiện khoảng trống đó, kể cả khi cleanup database đã đạt 100%.
+Do not equate batch completion counts with enforcement coverage. If an independent resource server still accepts old tokens, reports must reflect that gap even if database cleanup reached 100%.
 
-Giữ generation và quyết định thu hồi theo hướng tăng đơn điệu. Rollback mã ứng dụng hoặc khôi phục backup không được tự đưa trust policy, epoch hay denylist về trạng thái cho phép quyền cũ. Kế hoạch phục hồi dữ liệu cần biết cách nạp lại quyết định bảo mật mới hơn snapshot.
+Keep generations and revocation decisions monotonically increasing. Application code rollbacks or backup restores must never revert trust policies, epochs, or denylists to states permitting old privileges. Data recovery plans must know how to re-apply security decisions newer than the snapshot.
 
-Marker thu hồi cần được giữ đủ lâu theo vòng đời những token còn có thể được chấp nhận, bao gồm dung sai và cache liên quan. Nếu khóa đã bị compromise, đừng suy ra chỉ cần chờ những `exp` đã quan sát, vì đối phương có thể từng tạo token với claim thời gian khác. Việc ngừng tin khóa là một phần độc lập của containment.
+Revocation markers need to be retained long enough for the lifecycle of tokens that could still be accepted, including clock tolerance and related caches. If keys were compromised, do not assume waiting out observed `exp` claims suffices, since the adversary might have minted tokens with arbitrary time claims. Distrusting the key is an independent part of containment.
 
-Sau sự cố, xem xét vì sao token lọt vào log, vì sao khó xác định cohort hoặc điểm thực thi nào không có khả năng thu hồi. Các cải tiến có thể là metadata lineage cho grant, cơ chế generation theo purpose, manifest có kiểm chứng và diễn tập cache/race; chọn theo nguyên nhân đã tìm được.
+Post-incident, examine why tokens reached logs, why cohorts were hard to determine, or which enforcement points lacked revocation capability. Improvements may include grant lineage metadata, per-purpose generation mechanisms, verifiable manifests, and cache/race drills; choose based on identified root causes.
 
-## 16. Bài tập áp dụng
+## 16. Applied exercise
 
-Thiết kế một diễn tập cho ứng dụng thử nghiệm có recovery token, recovery grant, session và refresh token. Tạo ít nhất hai tenant và hai purpose để kiểm tra phạm vi.
+Design a drill for a test application having recovery tokens, recovery grants, sessions, and refresh tokens. Create at least two tenants and two purposes to verify scope.
 
-Thực hiện các phần sau:
+Perform the following parts:
 
-1. Viết manifest cho một sự cố lộ token recovery, phân biệt đối tượng trực tiếp với quyền dẫn xuất.
-2. Chọn cơ chế thu hồi và nêu giới hạn của nó khi không có cohort generation.
-3. Tạo baseline bằng credential tổng hợp hợp lệ trong và ngoài phạm vi.
-4. Thiết lập decision có idempotency rồi mô phỏng worker chết sau commit trước acknowledgment.
-5. Chạy lại cùng decision, xác nhận không tăng generation ngoài ý muốn.
-6. Làm nóng cache trước sự kiện và kiểm tra hiệu lực tại các điểm xác minh được chỉ định.
-7. Đặt một refresh hoặc token-to-grant exchange ở hai phía của điểm cutover bằng barrier.
-8. Restart một verifier và xác nhận quyền cũ không sống lại.
-9. Mở hành trình mới, xác nhận vẫn yêu cầu bằng chứng phù hợp cho nhánh recovery.
-10. Thay giả định thành sự cố khóa ký và giải thích vì sao kế hoạch epoch cũ chưa đủ.
+1. Write a manifest for a recovery token exposure incident, distinguishing direct objects from derived privileges.
+2. Select a revocation mechanism and state its limitations when cohort generation is absent.
+3. Establish a baseline using valid synthetic credentials inside and outside scope.
+4. Implement an idempotent decision, then simulate worker death after commit before acknowledgment.
+5. Re-run the same decision and verify generation does not increment unintentionally.
+6. Warm caches before the event and verify enforcement at designated verification points.
+7. Place a refresh or token-to-grant exchange on both sides of the cutover point using a barrier.
+8. Restart a verifier and confirm old privileges do not revive.
+9. Open a new journey and confirm appropriate evidence is still required for the recovery branch.
+10. Change the assumption to a signing key incident and explain why the old epoch plan is insufficient.
 
-Mỗi phần cần có trạng thái đầu, hành động, deadline nếu có, nguồn bằng chứng và giới hạn bao phủ. Không ghi một node chưa được quan sát là đã đạt; không phát lại credential thật bị lộ lên thao tác nhạy cảm chỉ để tạo kết quả test.
+Each part requires initial state, actions, deadlines if any, evidence sources, and coverage limitations. Do not mark an unobserved node as passing; do not replay real exposed credentials against sensitive operations just to produce test results.
 
-Tiêu chí hoàn thành là kế hoạch chứng minh được quyền cũ bị cắt đúng phạm vi, không có đường tạo lại quyền từ bằng chứng đã thu hồi, và người dùng hợp lệ có thể nhận quyền mới sau khi nguồn tin cậy được khôi phục.
+Completion criteria are that the plan proves old privileges are cut within the right scope, no path regenerates privileges from revoked evidence, and legitimate users can receive new privileges after trust sources are restored.

@@ -1,160 +1,160 @@
-# Query minimization
+# Query Minimization
 
-## 1. Query minimization là gì?
+## 1. What Is Query Minimization?
 
-**Query minimization** là nguyên tắc **chỉ truy xuất những dòng, cột, khoảng thời gian, mức độ chi tiết và số lượng bản ghi thực sự cần cho một tác vụ đã được cấp quyền**, thay vì lấy toàn bộ dữ liệu rồi lọc ở application, cache, API, analytics hoặc mô hình AI. Đây vừa là biện pháp **bảo vệ dữ liệu theo thiết kế**, vừa giúp **giảm bộ nhớ, network, I/O, chi phí và phạm vi ảnh hưởng** khi xảy ra lỗi hoặc rò rỉ.
+**Query minimization** is the principle of **retrieving only the rows, columns, time range, level of detail, and record count genuinely needed for an authorized task**, rather than fetching full datasets and filtering later in the application, cache, API, analytics, or AI model. It serves simultaneously as a **privacy-by-design safeguard** and a way to **reduce memory, network, I/O, cost, and blast radius** during failures or leaks.
 
-Ví dụ, màn hình hỗ trợ khách cần hiển thị **trạng thái giao hàng và thời điểm dự kiến** của một đơn cụ thể. Một lệnh **SELECT *** từ bảng khách hàng liên kết đơn hàng có thể lấy cả email, điện thoại, địa chỉ, tài liệu định danh và các cột ẩn của hệ thống. Dù API cuối cùng chỉ trả hai trường, dữ liệu thừa đã đi qua **database driver, connection, ORM entity, process heap, profiler, exception/SQL logs, retry hoặc memory dump**. Query minimization yêu cầu lấy **đúng projection** ngay từ câu SQL hoặc tầng truy cập dữ liệu được tin cậy, đồng thời kiểm **đúng tenant, đúng đơn, đúng purpose và quyền hiện tại**.
+For example, a customer support screen needs to display **delivery status and estimated arrival window** for one specific order. Running `SELECT *` against a customer-joined orders table may pull emails, phone numbers, addresses, identity documents, and internal hidden columns. Even if the final API returns only two fields, the excess data has already traveled through the **database driver, connection, ORM entity, process heap, profiler, exception/SQL logs, retries, or memory dumps**. Query minimization requires selecting the **exact projection** right inside the SQL query or trusted data-access layer, while enforcing **valid tenant, order, purpose, and current permissions**.
 
-Bài **“Query minimization”** thuộc chương **Database** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ; người học áp dụng **masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời**. Trong bài này, tối thiểu hóa ở **tầng truy vấn** là bước ưu tiên **trước mọi xuất API, báo cáo, log, RAG, backup hay xuất dữ liệu cho đối tác**.
+This **"Query Minimization"** lesson belongs to the **Database** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The module guides designing data classification and minimization policies from inventory and sensitivity labeling to defining purpose of use and sharing scope; learners apply **masking, collection restrictions, retention, data deletion, and protection of logs, copies, and test data throughout the entire lifecycle**. Within this lesson, **query-layer minimization** comes **prior to any API responses, reports, logs, RAG, backups, or partner data exports**.
 
-**Nguyên tắc cốt lõi:** **không truy vấn dữ liệu chỉ vì account database có thể đọc nó**. Một câu query hợp lệ về cú pháp nhưng đọc thừa, vượt tenant hoặc ngoài mục đích vẫn là thiết kế không phù hợp. Tối thiểu hóa không thay **authentication/authorization, SQL injection prevention, retention, encryption hoặc data deletion**; các kiểm soát cần phối hợp.
+**Core principle:** **never query data simply because a database account has permission to read it**. A syntactically valid query that over-reads, crosses tenant boundaries, or exceeds its purpose remains an improper design. Minimization does not replace **authentication/authorization, SQL injection prevention, retention, encryption, or data deletion**; these controls must work together.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **query minimization, data classification, data masking, authorization, performance tuning và retention**.
-2. Xây **task–field–row–time–purpose matrix** để chọn phạm vi query tối thiểu.
-3. Viết SQL dùng **explicit projection, scoped WHERE, ORDER BY, LIMIT/keyset pagination và parameter binding** phù hợp.
-4. Kiểm soát **tenant, owner, relationship, role, purpose, label/category và lifecycle state** trước truy vấn.
-5. Hiểu giới hạn của **RLS, views, column privileges, stored procedures và dynamic masking**.
-6. Xử lý **joins, aggregates, window functions, history tables, soft-deleted rows, large objects và JSON fields** mà không để lộ dữ liệu dư.
-7. Tránh **SELECT *, unbounded export, ORM entity overfetch, hidden eager loading, GraphQL N+1 và cache chứa raw result**.
-8. Thiết kế query an toàn cho **REST/GraphQL, background jobs, analytics, reporting, AI/RAG và tools**.
-9. Phân biệt **ít dòng trả về** với **ít dữ liệu được database đọc, xử lý, tạm lưu hoặc truyền**.
-10. Quản lý **logs, query parameters, CDC, staging, backups và kết quả truy vấn đã được sao chép**.
-11. Viết **SQL, Java/Spring projection, policy YAML, pseudocode và ma trận kiểm thử**.
-12. Đánh giá **privacy exposure, correctness, latency, query plans và hiệu quả nghiệp vụ**.
+1. Distinguish **query minimization, data classification, data masking, authorization, performance tuning, and retention**.
+2. Build a **task–field–row–time–purpose matrix** to choose the minimal query scope.
+3. Write SQL applying **explicit projection, scoped WHERE, ORDER BY, LIMIT/keyset pagination, and parameter binding** appropriately.
+4. Enforce **tenant, owner, relationship, role, purpose, label/category, and lifecycle state** prior to querying.
+5. Understand the limitations of **RLS, views, column privileges, stored procedures, and dynamic masking**.
+6. Handle **joins, aggregates, window functions, history tables, soft-deleted rows, large objects, and JSON fields** without exposing excess data.
+7. Avoid **`SELECT *`, unbounded exports, ORM entity overfetching, hidden eager loading, GraphQL N+1 over-reads, and raw-result caches**.
+8. Design safe queries for **REST/GraphQL, background jobs, analytics, reporting, AI/RAG, and tools**.
+9. Distinguish **returning few rows** from **reading, processing, staging, or transferring minimal data in the database**.
+10. Manage **logs, query parameters, CDC, staging, backups, and copied query results**.
+11. Write **SQL, Java/Spring projections, policy YAML, pseudocode, and test matrices**.
+12. Evaluate **privacy exposure, correctness, latency, query plans, and business utility**.
 
-## 2. Năm chiều tối thiểu hóa trong truy vấn
+## 2. Five Minimization Dimensions in Queries
 
-Query minimization không chỉ là thêm LIMIT vào câu SQL. Cần quản lý ít nhất năm chiều độc lập.
+Query minimization is not simply adding `LIMIT` to SQL. At least five independent dimensions must be governed.
 
-| Chiều | Câu hỏi | Ví dụ tối thiểu hóa |
+| Dimension | Question | Minimization Example |
 | --- | --- | --- |
-| **Cột/field** | Trả những thuộc tính nào? | Chỉ status, ETA; không email/identity document |
-| **Dòng/record** | Bản ghi của ai, tài nguyên nào? | WHERE tenant_id = :trustedTenant AND order_id = :allowedOrder |
-| **Thời gian/version** | Lịch sử bao lâu và trạng thái nào? | Chỉ sự kiện trong case window hiện hành |
-| **Số lượng/precision** | Bao nhiêu record, độ chi tiết gì? | Page size bị giới hạn; aggregate/coarse time bucket |
-| **Mục đích/recipient** | Ai cần dữ liệu để làm gì, nơi nào nhận? | Chỉ đơn được phân công, export fields approved |
+| **Column/field** | Which attributes are returned? | Only status, ETA; omit email/identity document |
+| **Row/record** | Whose records, which resource? | `WHERE tenant_id = :trustedTenant AND order_id = :allowedOrder` |
+| **Time/version** | How much history and which state? | Only events within the active case window |
+| **Volume/precision** | How many records, at what granularity? | Bounded page sizes; aggregates/coarse time buckets |
+| **Purpose/recipient** | Who needs the data, for what, and where does it go? | Only assigned orders, approved export fields |
 
-### 2.1. Một câu query nhỏ vẫn có thể sai
+### 2.1. A Small Query Can Still Be Wrong
 
-Trả đúng **một row** chứa **access_token** hoặc identity_document không cần thiết vẫn là oversharing. Một hàm lấy **5 dòng của tenant khác** cũng sai dù có LIMIT 5. **Số bytes/tokens không thể thay classification và authorization**.
+Returning **one row** containing an unnecessary `access_token` or `identity_document` is still oversharing. A function reading **5 rows from another tenant** is still wrong despite `LIMIT 5`. **Byte/token counts never substitute for classification and authorization**.
 
-### 2.2. Ít dữ liệu là điều kiện tương đối theo tác vụ
+### 2.2. Minimal Data Is Relative to the Task
 
-Một báo cáo thống kê có thể cần hàng triệu dòng làm đầu vào **bên trong database**, nhưng kết quả cho người dùng chỉ cần **aggregate đã kiểm ngưỡng tiết lộ**. Một nghiệp vụ đối soát được duyệt có thể cần nhiều cột hơn màn hình trạng thái. Đánh giá theo **purpose, actor, data category, utility và nơi dữ liệu được xử lý**; không chặn mọi truy vấn lớn một cách máy móc.
+An analytics report may need millions of rows as input **inside the database**, while returning only **disclosure-checked aggregates** to the user. An approved reconciliation workflow may legitimately need more columns than a status screen. Evaluate against **purpose, actor, data category, utility, and where data is processed**; do not mechanically block every large query.
 
-### 2.3. Ba ranh giới phải phân biệt
+### 2.3. Three Boundaries to Distinguish
 
-1. **Database scan footprint:** engine có thể đọc hàng nghìn rows/pages để tính kết quả.
-2. **Result-set footprint:** số rows/columns thực sự ra khỏi database.
-3. **Downstream exposure:** những dữ liệu cuối cùng xuất hiện ở ORM, API, cache, log, BI, AI hoặc third-party.
+1. **Database scan footprint:** the engine may read thousands of rows/pages to compute the result.
+2. **Result-set footprint:** the rows/columns actually leaving the database.
+3. **Downstream exposure:** data ultimately landing in ORMs, APIs, caches, logs, BI, AI, or third parties.
 
-Một SELECT chỉ trả hai cột giúp giảm result-set nhưng engine vẫn có thể scan bảng lớn; index/partition/filter thiết kế đúng có thể giảm footprint và độ trễ. Ngược lại query có index nhanh nhưng trả dữ liệu nhạy cảm sai quyền vẫn không đạt data protection.
+A `SELECT` returning two columns shrinks the result set, yet the engine may still scan a massive table; properly designed indexes/partitions/filters reduce footprint and latency. Conversely, a fast indexed query returning sensitive data without authorization still fails data protection.
 
-## 3. Query minimization khác các kiểm soát liên quan
+## 3. How Query Minimization Differs from Related Controls
 
-| Biện pháp | Làm gì? | Vì sao chưa đủ |
+| Control | What It Does | Why It Is Insufficient Alone |
 | --- | --- | --- |
-| **Authentication** | Xác nhận identity | Không chỉ định ai được đọc record/field nào |
-| **Authorization** | Cấp quyền hành động trên resource | Có quyền xem một đơn không có nghĩa cần toàn profile |
-| **Classification** | Nhận biết nhãn/category | Nhãn không tự giảm số cột/rows |
-| **Masking** | Thay/che giá trị | Raw data có thể đã được query/đọc vào app |
-| **Encryption** | Bảo vệ bytes trong một số trạng thái | Người có quyền giải mã vẫn đọc mọi trường |
-| **Query minimization** | Chỉ truy xuất phần cần thiết | Không thay quyền và lifecycle |
-| **Rate limiting** | Giới hạn tần suất truy vấn | Một query có thể xuất hết dữ liệu |
-| **Pagination** | Chia kết quả thành trang | Có thể lần lượt đọc cả dataset |
-| **Retention/deletion** | Giữ/xóa theo thời hạn/mục đích | Query vẫn có thể đọc row không thuộc scope |
-| **RLS/column privileges** | Ép row/column access ở DB | Policy có bypass/operation caveats, không tự chọn fields cần cho task |
-| **Data Loss Prevention** | Phát hiện/chặn luồng sai | Có thể đã query raw data trước khi DLP kiểm |
-| **Audit** | Theo dõi access/decision | Không tự ngăn truy vấn sai |
+| **Authentication** | Verifies identity | Does not specify which records/fields an actor may read |
+| **Authorization** | Grants action rights on resources | Having view access to an order does not justify reading the entire profile |
+| **Classification** | Identifies labels/categories | Labels do not automatically trim queried columns/rows |
+| **Masking** | Replaces/obfuscates values | Raw data may already have been queried into the app |
+| **Encryption** | Protects bytes in certain states | Anyone holding decryption keys still reads all fields |
+| **Query minimization** | Retrieves only needed subsets | Does not replace access rights and lifecycle rules |
+| **Rate limiting** | Caps query frequency | One broad query can exfiltrate the whole dataset |
+| **Pagination** | Splits results into pages | Sequential paging can harvest the entire dataset |
+| **Retention/deletion** | Keeps/erases by expiry/purpose | Queries might still read out-of-scope rows |
+| **RLS/column privileges** | Enforces row/column access in DB | Policies have bypass/operation caveats and do not pick task-specific fields |
+| **Data Loss Prevention** | Detects/blocks improper flows | Raw data may already be queried before DLP inspects it |
+| **Audit** | Tracks access/decisions | Does not prevent bad queries from executing |
 
-### 3.1. Query tối thiểu là defense in depth
+### 3.1. Minimal Querying Is Defense in Depth
 
-Để đáp ứng yêu cầu xóa dữ liệu, hệ thống cần **lifecycle/status filter**, nhưng query minimization không làm bản deleted được hard-purge. Để ngăn developer vô ý đọc cột nhạy, nên phối hợp **column grants, projection DTO, endpoint policy, code review và runtime tests**; không chỉ một SELECT trong ví dụ.
+To honor data deletion requirements, systems need **lifecycle/status filters**, though query minimization does not hard-purge deleted records. To stop developers from accidentally reading sensitive columns, combine **column grants, projection DTOs, endpoint policies, code reviews, and runtime tests**—not just a single example SELECT.
 
-### 3.2. Tránh “lấy hết rồi mask”
+### 3.2. Avoid "Fetch Everything Then Mask"
 
-Nếu câu SELECT lấy nguyên số tài khoản và masked DTO chỉ giữ bốn chữ số cuối, raw số vẫn đi qua **DB driver, memory, object mapping, trace và stack dump**. Khi tác vụ chỉ cần last4 và giá trị được phép lưu, tốt hơn là có **column/derived safe field riêng** hoặc **projection/transformation trong vùng tin cậy** với quyền đúng, kiểm linkability của last4.
+If a `SELECT` retrieves a full account number and a masked DTO keeps only the last four digits, the raw number still passes through **DB drivers, memory, object mappers, traces, and stack dumps**. When a task only needs `last4` and storing it is permitted, prefer a **dedicated safe derived column** or **trusted-domain projection/transformation** with proper privileges and linkability review of `last4`.
 
-## 4. Bắt đầu từ purpose và data contract
+## 4. Start from Purpose and Data Contracts
 
-Trước khi viết repository method, xác định dữ liệu **thực sự giúp người dùng hoàn thành tác vụ nào**.
+Before writing repository methods, identify what data **genuinely helps the user complete the task**.
 
-Ví dụ trong nền tảng bán hàng:
+Example in an e-commerce platform:
 
-| Use case | Actor và scope | Data tối thiểu | Không cần |
+| Use Case | Actor and Scope | Minimal Data | Not Needed |
 | --- | --- | --- | --- |
-| Khách xem tiến độ đơn | Customer sở hữu đơn | order_ref, delivery_status, ETA band | Identity docs, fraud note, payment token |
-| Support giải quyết ticket | Nhân viên được phân công | ticket status, allowed case facts | Mọi ticket và full customer history |
-| Nhân viên giao hàng | Authorized carrier | Recipient contact tại delivery window được duyệt | Payment history, identity scans |
-| Finance đối soát | Đơn vị kế toán đúng kỳ | Invoice ID, amount/currency, settlement state | Customer password/auth tokens |
-| Fraud review chuyên biệt | Reviewer có approval | Evidence fields theo case policy | Bulk toàn customer base |
-| Dashboard SLA | Service operator | Counts/latency buckets | Raw customer identifiers |
-| AI giải thích tình trạng | Approved model route | status/reason_code/coarse ETA | Full CustomerEntity và old chat history |
-| Xóa dữ liệu | Lifecycle service có authority | Safe record refs, policy state, dependencies | Xuất raw PII ra audit log |
+| Customer viewing order progress | Customer owning the order | `order_ref`, `delivery_status`, ETA band | Identity docs, fraud notes, payment tokens |
+| Support resolving a ticket | Assigned support agent | Ticket status, allowed case facts | All tickets and full customer history |
+| Delivery courier | Authorized carrier | Recipient contact during approved delivery window | Payment history, identity scans |
+| Finance reconciliation | Accounting unit for period | Invoice ID, amount/currency, settlement state | Customer passwords/auth tokens |
+| Specialized fraud review | Reviewer with approval | Evidence fields per case policy | Bulk full customer base |
+| SLA dashboard | Service operator | Counts/latency buckets | Raw customer identifiers |
+| AI explaining status | Approved model route | `status`/`reason_code`/coarse ETA | Full `CustomerEntity` and old chat history |
+| Data deletion | Authorized lifecycle service | Safe record refs, policy state, dependencies | Exporting raw PII to audit logs |
 
-### 4.1. Data contract nên nằm trước ORM
+### 4.1. Data Contracts Belong Before the ORM
 
-Một API contract trả **orderStatus** không có nghĩa backend nên query cả **orders.customer.*.documents** rồi để serializer loại bỏ. Lớp access nên nhận **approved fields, tenant/resource scope và task** trước khi chạm database.
+An API contract returning `orderStatus` does not mean the backend should query `orders.customer.*.documents` and let the serializer strip fields. The data-access layer should receive **approved fields, tenant/resource scope, and task** before touching the database.
 
-### 4.2. Mục đích khác nhau cần query khác nhau
+### 4.2. Different Purposes Need Different Queries
 
-Không dùng chung một hàm **findCustomerEverything()** cho shipping, billing, support, analytics, AI. Tạo các **task-specific read models/projections** với contract và quyền rõ ràng; chia sẻ phần kiểm scope thay vì chia sẻ raw entity toàn năng.
+Never reuse a single `findCustomerEverything()` method across shipping, billing, support, analytics, and AI. Build **task-specific read models/projections** with clear contracts and permissions; share scope-validation helpers rather than sharing an omnipotent raw entity.
 
-### 4.3. Không dùng quyền hạ tầng làm purpose
+### 4.3. Never Turn Infrastructure Privileges into Purpose
 
-Một service account có SELECT trên bảng customers để backup hoặc migration không được tự sử dụng quyền đó cho model inference hoặc tiếp thị. **DB grant là khả năng kỹ thuật**, còn use-case authorization/purpose là quyết định nghiệp vụ cần thực thi.
+A service account granted `SELECT` on `customers` for backups or migrations must not reuse that access for model inference or marketing. **A DB grant is a technical capability**, whereas use-case authorization/purpose is a business decision requiring enforcement.
 
-## 5. Phân loại cột, bảng, JSON và dữ liệu dẫn xuất
+## 5. Classifying Columns, Tables, JSON, and Derived Data
 
-Một bảng có thể trộn các mức nhạy cảm khác nhau. Taxonomy ví dụ **PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED/UNKNOWN**, kết hợp category tags **personal_contact, financial_record, identity_document, authentication_secret, derived_sensitive**.
+One table can mix multiple sensitivity tiers. Example taxonomy: `PUBLIC`/`INTERNAL`/`CONFIDENTIAL`/`RESTRICTED`/`UNKNOWN`, paired with category tags such as `personal_contact`, `financial_record`, `identity_document`, `authentication_secret`, `derived_sensitive`.
 
-| Field | Nhãn/category minh họa | Thiết kế đọc |
+| Field | Illustrative Label/Category | Read Design |
 | --- | --- | --- |
-| order_status | INTERNAL/operational | Task-approved projection |
-| delivery_eta_bucket | INTERNAL/operational | Cấp cho customer đúng đơn |
-| customer_email | CONFIDENTIAL/personal_contact | Chỉ khi task/role cần |
-| shipping_address | CONFIDENTIAL/personal_contact | Chỉ shipping case đang hiệu lực |
-| payment_instrument_token | RESTRICTED/payment_secret | Không cấp cho status UI |
-| identity_scan_blob | RESTRICTED/identity_document | Kho riêng và reviewer có quyền |
-| password_hash | RESTRICTED/authentication_secret_derived | Không đọc trong customer profile query |
-| internal_investigation_notes | RESTRICTED/derived_sensitive | Case-scoped, reviewer access |
-| extra_metadata JSON | UNKNOWN/mixed | Whitelist keys, không trả nguyên JSON |
-| audit_event_detail | Có thể hỗn hợp | Schema event-specific, safe refs |
-| deleted_at/retention_state | Lifecycle metadata | Áp policy, không tự lộ cho mọi client |
-| aggregate order_count | Có thể vẫn linkable | Review grouping/small counts |
+| `order_status` | `INTERNAL`/operational | Task-approved projection |
+| `delivery_eta_bucket` | `INTERNAL`/operational | Provided to customer for their order |
+| `customer_email` | `CONFIDENTIAL`/personal_contact | Only when required by task/role |
+| `shipping_address` | `CONFIDENTIAL`/personal_contact | Active shipping cases only |
+| `payment_instrument_token` | `RESTRICTED`/payment_secret | Excluded from status UI |
+| `identity_scan_blob` | `RESTRICTED`/identity_document | Separate store and authorized reviewers |
+| `password_hash` | `RESTRICTED`/authentication_secret_derived | Never read in customer profile queries |
+| `internal_investigation_notes` | `RESTRICTED`/derived_sensitive | Case-scoped, reviewer access |
+| `extra_metadata` JSON | `UNKNOWN`/mixed | Allowlist keys; never return raw JSON |
+| `audit_event_detail` | Potentially mixed | Event-specific schemas, safe refs |
+| `deleted_at`/`retention_state` | Lifecycle metadata | Enforce policy; do not expose blindly to clients |
+| Aggregate `order_count` | Potentially linkable | Review grouping/small counts |
 
-### 5.1. Dữ liệu JSONB không mặc định an toàn
+### 5.1. JSONB Data Is Not Safe by Default
 
-Một cột **metadata** có thể chứa nested email, token, phone hoặc user notes. Chọn **metadata** nguyên cột trong SQL chỉ vì cột không có tên nhạy là một cách lấy thừa. Projection nên dùng **approved JSON keys** và validate schema/version; với object chưa biết cấu trúc, **deny/review** thay vì chuyển raw blob.
+A `metadata` column may hide nested emails, tokens, phone numbers, or user notes. Selecting raw `metadata` just because its column name looks benign still overfetches. Projections should select **approved JSON keys** and validate schemas/versions; for unknown structures, **deny/review** rather than forwarding raw blobs.
 
-### 5.2. Derived data vẫn cần phân loại
+### 5.2. Derived Data Still Needs Classification
 
-Order summary, normalized address, fingerprint, SHA-256(email), HMAC identifier hoặc embeddings vẫn có thể liên kết tới người dùng. Một cột **hashed_contact** không tự vô danh; cần review **low-entropy, key access, joinability, retention và purpose**.
+Order summaries, normalized addresses, fingerprints, `SHA-256(email)`, HMAC identifiers, or embeddings can still link back to individuals. A `hashed_contact` column is not automatically anonymous; evaluate **low entropy, key access, joinability, retention, and purpose**.
 
-### 5.3. Cột UNKNOWN không nên auto-select
+### 5.3. Never Auto-Select `UNKNOWN` Columns
 
-Khi schema có cột mới, API cũ dùng SELECT * có thể bắt đầu đọc cả trường nhạy cảm. Explicit projections không tự cập nhật theo schema, tạo cơ hội **review trước khi mở quyền**. Cần schema drift tests và owner review, không đánh nhãn UNKNOWN thành INTERNAL cho tiện.
+When a schema adds a new column, legacy APIs using `SELECT *` can start pulling sensitive fields immediately. Explicit projections do not automatically absorb schema changes, creating an opportunity for **review before opening access**. Enforce schema drift tests and owner reviews instead of labeling `UNKNOWN` as `INTERNAL` for convenience.
 
-## 6. Query projection: không dùng SELECT * cho màn hình hẹp
+## 6. Query Projection: Never Use `SELECT *` for Narrow Screens
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~sql
--- Anti-pattern: câu truy vấn lấy toàn bộ cột dù API chỉ cần status.
+-- Anti-pattern: query fetches all columns even though the API only needs status.
 SELECT *
 FROM customer_orders
 WHERE order_id = :order_id;
 ~~~
 
-Không chỉ thiếu tenant/authorization; nó còn kéo cả fields ngoài purpose. Một thiết kế đúng phải có **scoped authorization** và **explicit field list**. Ví dụ sau giả định các biến đã được xác minh, không chỉ đọc từ client.
+Not only does it lack tenant/authorization checks, it also pulls out-of-purpose fields. Proper design combines **scoped authorization** and an **explicit field list**. The next example assumes parameters are verified rather than blindly taken from client input.
 
 ~~~sql
--- Minh họa PostgreSQL-like SQL; authorization vẫn phải được thực thi.
+-- Illustrative PostgreSQL-like SQL; authorization must still be enforced.
 SELECT
     o.order_ref,
     o.delivery_status,
@@ -165,26 +165,26 @@ WHERE o.tenant_id = :trusted_tenant_id
   AND o.deleted_at IS NULL;
 ~~~
 
-### 6.1. Projection giảm raw bytes qua driver
+### 6.1. Projections Reduce Raw Bytes Crossing the Driver
 
-Nếu table có 80 fields nhưng view cần 3, explicit SELECT giới hạn **result-set fields** và nguy cơ accidental logging/serialization. Tuy nhiên DB vẫn có thể xử lý pages/index entries chứa dữ liệu khác; projection không thay **storage-level encryption và DB administration controls**.
+If a table has 80 fields and a view needs 3, an explicit `SELECT` limits **result-set fields** and reduces accidental logging/serialization risks. However, the DB may still inspect pages/index entries holding other fields; projection does not replace **storage encryption and DB administration controls**.
 
-### 6.2. Tham số binding là bắt buộc cho untrusted input
+### 6.2. Parameter Binding Is Mandatory for Untrusted Input
 
-Đừng nối chuỗi SQL từ user ID hay route param. Dùng **prepared/bound parameters** và **allowlist** cho các phần không thể bind trực tiếp như column names/ORDER BY direction. Parameter binding giúp chống SQL injection, nhưng **không tự cấp quyền** nếu query thiếu tenant predicate.
+Never concatenate SQL strings from user IDs or route parameters. Use **prepared/bound parameters** and **allowlists** for parts that cannot be bound directly, such as column names or `ORDER BY` directions. Parameter binding prevents SQL injection, yet **does not enforce authorization** if the query lacks a tenant predicate.
 
-### 6.3. Chọn field dẫn xuất ở DB có chủ ý
+### 6.3. Deliberately Select Derived Fields at the DB Layer
 
-Nếu cần **delivery_eta_window** dạng bucket, có thể dùng **validated computed column, view, API transformation hoặc SQL expression**. Không tùy tiện log raw timestamp hoặc gửi full shipping address sang DB function bên ngoài. Độ chính xác của dữ liệu được chọn phải đủ cho business output.
+When a bucketed `delivery_eta_window` is required, use **validated computed columns, views, API transformations, or SQL expressions**. Avoid carelessly logging raw timestamps or sending full shipping addresses to external DB functions. Precision must fit business utility without excess detail.
 
-## 7. Row minimization: lọc đúng tenant, actor và resource
+## 7. Row Minimization: Filtering by Trusted Tenant, Actor, and Resource
 
-Row filtering phải dựa trên **trusted actor identity, tenant scope, relationship và resource state**, không lấy tenant_id client truyền rồi tin đó là quyền.
+Row filtering must rely on **trusted actor identity, tenant scope, relationships, and resource state**, never trusting a client-supplied `tenant_id` as authority.
 
-### 7.1. Ví dụ truy vấn có quan hệ chủ sở hữu
+### 7.1. Query Example with Ownership/Access Relationship
 
 ~~~sql
--- Minh họa; bảng/quan hệ thay đổi theo business domain.
+-- Illustrative; tables/relationships vary by business domain.
 SELECT
     o.order_ref,
     o.delivery_status,
@@ -201,69 +201,69 @@ WHERE o.tenant_id = :trusted_tenant_id
   AND o.deleted_at IS NULL;
 ~~~
 
-Cả **actor_ref và trusted_tenant_id** phải lấy từ identity/auth service, không chỉ HTTP payload. Nếu policy còn purpose hay case assignment, query/authorization layer phải đánh giá thêm; bảng access này chỉ minh họa một phần.
+Both `actor_ref` and `trusted_tenant_id` must originate from a trusted identity/auth service, not raw HTTP payloads. If policy requires purpose or case assignment checks, the query/authorization layer must evaluate them too; this access table illustrates only part of the check.
 
-### 7.2. Quan hệ tồn tại ở nhiều chiều
+### 7.2. Relationships Exist Along Multiple Dimensions
 
-Với Support, một nhân viên có thể được phân công **ticket X** nhưng không tự có quyền tất cả đơn của khách đó; carrier chỉ cần records của chuyến đang giao; Finance đọc invoices trong scope đơn vị. Cần mô hình **RBAC/ABAC/ReBAC hoặc policy-based** theo action, record và thời điểm.
+In Support, an agent assigned to **ticket X** does not automatically gain rights over every order belonging to that customer; couriers only need records for active assigned deliveries; Finance reads invoices within organizational unit scope. Design **RBAC/ABAC/ReBAC or policy-based** controls per action, record, and time.
 
-### 7.3. Query mặc định deny khi thiếu scope
+### 7.3. Fail Closed When Scope Is Missing
 
-Không nên viết repository method biến thiếu tenant thành truy vấn toàn bảng:
+Never write repository methods that turn a missing tenant into a full-table query:
 
 ~~~sql
--- Anti-pattern: khi :tenant_id NULL, bỏ lọc tenant.
+-- Anti-pattern: skips tenant filter when :tenant_id is NULL.
 SELECT * FROM customer_orders
 WHERE (:tenant_id IS NULL OR tenant_id = :tenant_id);
 ~~~
 
-Nếu tenant không có hoặc không verified, trả **DENY/REVIEW**, không thay bằng wildcard. Cũng không dùng **LIMIT 1** như cách sửa query vượt tenant; nó vẫn có thể trả một record không hợp lệ.
+If the tenant is missing or unverified, return **DENY/REVIEW** rather than substituting a wildcard. Likewise, never use `LIMIT 1` to "patch" a cross-tenant query—it can still return an unauthorized record.
 
-## 8. Soft delete, retention và điều kiện dòng còn được phép xử lý
+## 8. Soft Deletes, Retention, and Active Processing Conditions
 
-Một record có thể không còn được sử dụng bình thường dù byte vẫn nằm trong database hoặc backup. Query minimization cần xét **status, deleted_at, retention expiry, legal hold và purpose restriction**.
+A record may no longer be eligible for normal use even while its bytes remain in the database or backups. Query minimization must consider **status, `deleted_at`, retention expiry, legal holds, and purpose restrictions**.
 
-### 8.1. Không đồng nhất trạng thái
+### 8.1. Do Not Conflate Lifecycle States
 
-| Trạng thái | Có thể còn bytes? | Normal query behavior |
+| State | Bytes Still Present? | Normal Query Behavior |
 | --- | --- | --- |
-| ACTIVE | Có | Trả khi actor/task được phép |
-| RESTRICTED_PROCESSING | Có | Chỉ approved specialized workflows |
-| SOFT_DELETED | Có | Không trả qua normal access |
-| PURGE_PENDING | Có | Không dùng cho normal task |
-| HELD_FOR_PRESERVATION | Có | Hold không cấp quyền tái sử dụng |
-| HARD_PURGED | Có thể còn copies/backup | Nguồn current DB không có record |
-| ARCHIVED | Có | Chỉ đúng purpose/retention và quyền |
-| UNKNOWN_LIFECYCLE | Không chắc | Fail-safe/review, không auto-include |
+| `ACTIVE` | Yes | Return when actor/task is authorized |
+| `RESTRICTED_PROCESSING` | Yes | Approved specialized workflows only |
+| `SOFT_DELETED` | Yes | Excluded from normal access |
+| `PURGE_PENDING` | Yes | Excluded from normal tasks |
+| `HELD_FOR_PRESERVATION` | Yes | Hold does not grant reuse permission |
+| `HARD_PURGED` | May persist in copies/backups | Absent from current source DB |
+| `ARCHIVED` | Yes | Strictly per purpose/retention and authorization |
+| `UNKNOWN_LIFECYCLE` | Uncertain | Fail-safe/review; do not auto-include |
 
-### 8.2. WHERE deleted_at IS NULL là một điều kiện, không là chính sách đầy đủ
+### 8.2. `WHERE deleted_at IS NULL` Is One Condition, Not a Complete Policy
 
-Một hệ thống có thể có **legal holds, suspension, closed case, restricted purposes và retention** không thể tóm tắt bằng một cột. Data access layer nên sử dụng **current policy decision/DB view**; chỉ SQL WHERE phù hợp với trạng thái đã mô hình hóa thật.
+Systems often involve **legal holds, suspensions, closed cases, restricted purposes, and retention rules** that cannot be summarized in one boolean column. Data-access layers should consume **current policy decisions/DB views**; SQL `WHERE` predicates only enforce states genuinely modeled in schema.
 
-### 8.3. Đừng để history table bypass
+### 8.3. Prevent History Table Bypasses
 
-Temporal table, audit history, change log, CDC và previous versions có thể chứa dữ liệu đã xóa khỏi current table. A query “SELECT * FROM order_history WHERE actor=...” cần **quyền, purpose, retention và scope riêng**, không mặc định historical read như current read.
+Temporal tables, audit histories, change logs, CDC streams, and previous versions may retain records deleted from current tables. A `SELECT * FROM order_history WHERE actor=...` query needs **separate permissions, purpose, retention, and scope**—never treat historical reads like normal current reads.
 
-### 8.4. Legal hold không làm record active
+### 8.4. Legal Holds Do Not Make Records Active
 
-Nếu record soft-deleted trước hold, hold chỉ có thể **ngăn disposition theo phạm vi hợp lệ**. Query status UI không được tự hiển thị record vì có hold; preserve và normal processing khác nhau.
+If a record was soft-deleted prior to a hold, the hold only **prevents disposition within its valid scope**. A status UI query must not resurface held records; preservation and normal operational processing are separate.
 
-## 9. Paging: LIMIT, OFFSET và keyset đúng mục đích
+## 9. Pagination: Purposeful `LIMIT`, `OFFSET`, and Keyset Controls
 
-Pagination giảm **dữ liệu mỗi response**, nhưng cần thêm **authorization, sort deterministic, page-size cap, cumulative scope và stop conditions**.
+Pagination shrinks **data per response**, yet still requires **authorization, deterministic sorting, page-size caps, cumulative budgets, and stop conditions**.
 
-### 9.1. LIMIT không tự bảo vệ
+### 9.1. `LIMIT` Does Not Protect Alone
 
 ~~~sql
--- LIMIT nhỏ vẫn có thể trả dữ liệu sai tenant nếu thiếu filter.
+-- A small LIMIT still leaks cross-tenant data when filters are missing.
 SELECT order_ref, customer_email
 FROM customer_orders
 LIMIT 20;
 ~~~
 
-Nếu chưa có tenant/action/purpose predicate, LIMIT chỉ làm số lượng exposed per call nhỏ hơn; attacker có thể lặp page requests để thu dataset lớn.
+Without tenant/action/purpose predicates, `LIMIT` merely shrinks per-call exposure; an attacker can loop requests to harvest the dataset.
 
-### 9.2. OFFSET pagination
+### 9.2. `OFFSET` Pagination
 
 ~~~sql
 SELECT o.order_ref, o.delivery_status, o.created_at
@@ -274,12 +274,12 @@ ORDER BY o.created_at DESC, o.order_ref DESC
 LIMIT :bounded_page_size OFFSET :bounded_offset;
 ~~~
 
-**OFFSET** có thể tốn kém khi giá trị lớn và gây trang lệch khi data thay đổi giữa các requests. Cần **max page/offset, rate limits, authorized filters và deterministic ORDER BY**; không cho client tùy ý chọn cột nhạy làm sort.
+`OFFSET` becomes expensive at large offsets and shifts pages when rows change between calls. Enforce **max page/offset bounds, rate limits, authorized filters, and deterministic `ORDER BY`**; never allow clients to sort arbitrarily by sensitive columns.
 
-### 9.3. Keyset pagination
+### 9.3. Keyset Pagination
 
 ~~~sql
--- Cursor gồm created_at và order_ref do server phát và ký/kiểm scope.
+-- Server-issued and signed/scope-verified cursor holding created_at and order_ref.
 SELECT o.order_ref, o.delivery_status, o.created_at
 FROM customer_orders AS o
 WHERE o.tenant_id = :trusted_tenant_id
@@ -293,36 +293,36 @@ ORDER BY o.created_at DESC, o.order_ref DESC
 LIMIT :bounded_page_size;
 ~~~
 
-Keyset thường cải thiện efficiency cho deep pagination nếu có **index phù hợp và order stable**. Nhưng cursor phải được **bind với actor/tenant/filter/expiry**, không cho copy cursor của tenant khác hoặc sử dụng cursor sau khi quyền bị thu hồi. Với nullable sort keys, data types và mixed sort directions cần thiết kế so sánh riêng.
+Keyset pagination improves deep-paging efficiency given **proper indexes and stable ordering**. However, cursors must be **bound to actor/tenant/filter/expiry**, rejecting cursors copied across tenants or reused after permission revocation. Nullable sort keys, mixed types, and mixed sort directions require careful comparison logic.
 
-### 9.4. Không đưa raw PII vào cursor
+### 9.4. Never Embed Raw PII in Cursors
 
-Một cursor encode bằng Base64 nguyên email/ID tài khoản có thể bị đọc dễ dàng; Base64 không mã hóa. Dùng **opaque signed/encrypted cursor theo threat model**, không nhúng raw data thừa và đặt expiry/replay constraints.
+A Base64-encoded cursor containing raw emails or account IDs is trivial to decode; Base64 is not encryption. Use **opaque signed/encrypted cursors tailored to the threat model**, omit unnecessary raw fields, and enforce expiry/replay controls.
 
-## 10. Deterministic ORDER BY và dữ liệu có thể thay đổi
+## 10. Deterministic `ORDER BY` and Mutable Data
 
-**LIMIT không có ORDER BY** không bảo đảm bạn nhận “20 bản ghi mới nhất” hay một thứ tự ổn định. Kết quả có thể khác khi query plan hoặc dữ liệu đổi.
+**`LIMIT` without `ORDER BY`** does not guarantee returning "the newest 20 records" or any stable sequence. Results shift whenever query plans or underlying data change.
 
-### 10.1. Thứ tự phải nhất quán
+### 10.1. Ordering Must Be Consistent
 
-Nếu ORDER BY created_at DESC nhưng nhiều row trùng timestamp, thêm **unique tie-breaker** như safe order_ref. Với pagination dài, có thể cần **snapshot/transaction consistency** để tránh bỏ/trùng bản ghi trong lúc data thay đổi.
+If sorting `ORDER BY created_at DESC` where rows share timestamps, append a **unique tie-breaker** such as a safe `order_ref`. For long pagination sessions, **snapshot/transaction consistency** may be required to avoid skips/duplicates during concurrent writes.
 
-### 10.2. Thay sort column theo user input
+### 10.2. User-Controlled Sort Columns
 
-Một API nhận sort_by=customer_email rồi ghép trực tiếp vào SQL dễ có **SQL injection hoặc side-channel**; hãy allowlist **các sort keys phục vụ UI**. Một user không có quyền đọc income vẫn có thể suy thông tin nếu có thể sort/filter theo income; **điều kiện lọc và thứ tự cũng thuộc quyền truy vấn**, không chỉ output columns.
+An API accepting `sort_by=customer_email` and concatenating it into SQL invites **SQL injection or side channels**; allowlist **approved UI sort keys** instead. A user unauthorized to view income can still infer it if allowed to sort/filter by income; **filter and sort dimensions belong inside access control**, not just output columns.
 
-### 10.3. Không bắt query đọc toàn bộ khi không cần
+### 10.3. Avoid Forcing Full Scans Unnecessarily
 
-Nếu UI chỉ cần 20 đơn đang mở, index phù hợp với **tenant/status/created_at** có thể tránh scan/sort quá rộng. Nhưng không tạo index chứa raw secrets nếu chúng không phục vụ truy vấn có quyền; index cũng có **storage copies và backup lifecycle**.
+When a UI needs 20 open orders, indexes aligned with **tenant/status/created_at** prevent wide scans/sorts. Yet never index raw secrets unless serving an authorized query; indexes also carry **storage copies and backup lifecycles**.
 
-## 11. JOIN đúng scope: tránh fan-out và rò rỉ liên bảng
+## 11. Scoped JOINs: Preventing Fan-Out and Cross-Table Leaks
 
-JOIN có thể vô tình tăng hàng trăm kết quả, kéo PII từ bảng liên quan hoặc tạo **cross-tenant leakage** nếu key không được ràng buộc đầy đủ.
+JOINs can unintentionally multiply result rows hundreds of times, pull PII from related tables, or cause **cross-tenant leakage** when join keys lack full constraints.
 
-### 11.1. Anti-pattern cross-tenant join
+### 11.1. Cross-Tenant Join Anti-Pattern
 
 ~~~sql
--- Sai: order_ref không nhất thiết unique toàn hệ thống.
+-- Wrong: order_ref/customer_ref may not be globally unique across tenants.
 SELECT o.order_ref, c.email
 FROM customer_orders AS o
 JOIN customers AS c
@@ -330,10 +330,10 @@ JOIN customers AS c
 WHERE o.tenant_id = :trusted_tenant_id;
 ~~~
 
-Nếu customer_ref được tái sử dụng giữa tenants và JOIN thiếu c.tenant_id = o.tenant_id, query có thể lấy **email của tenant khác**. Một thiết kế tốt kết hợp **trusted tenant scope ở cả hai bên**, field projection và authorization.
+If `customer_ref` collides across tenants and the JOIN omits `c.tenant_id = o.tenant_id`, the query leaks **another tenant's email**. Safe design enforces **trusted tenant scope on both sides**, field projection, and authorization.
 
 ~~~sql
--- Minh họa: JOIN theo composite tenant scope.
+-- Illustrative: JOIN using composite tenant scope.
 SELECT o.order_ref, o.delivery_status
 FROM customer_orders AS o
 JOIN customers AS c
@@ -345,12 +345,12 @@ WHERE o.tenant_id = :trusted_tenant_id
   AND o.order_ref = :authorized_order_ref;
 ~~~
 
-Ví dụ không chọn c.email vì use case chỉ cần trạng thái. Nếu JOIN với customers không cần để kiểm điều kiện nào, **bỏ cả JOIN** có thể là cách tối thiểu nhất.
+Notice `c.email` is omitted since the use case only needs status. If joining `customers` is not even required for filtering, **removing the JOIN altogether** is the cleanest minimization.
 
-### 11.2. Dùng EXISTS thay JOIN khi chỉ cần chứng minh quan hệ
+### 11.2. Use `EXISTS` Instead of `JOIN` When Only Checking Existence
 
 ~~~sql
--- Không kéo columns của bảng access vào result-set.
+-- Avoids pulling access-table columns into the result set.
 SELECT o.order_ref, o.delivery_status
 FROM customer_orders AS o
 WHERE o.tenant_id = :trusted_tenant_id
@@ -368,31 +368,31 @@ ORDER BY o.order_ref DESC
 LIMIT :bounded_page_size;
 ~~~
 
-EXISTS hữu ích khi chỉ cần kiểm **quan hệ tồn tại** và tránh fan-out do nhiều access rows. Nhưng không phải mọi JOIN đều sai; chọn theo **query semantics, indexes và correctness**.
+`EXISTS` works well when solely verifying **relationship existence** and avoiding fan-out from multiple access rows. Not every JOIN is bad; choose based on **query semantics, indexes, and correctness**.
 
-### 11.3. Kiểm cả aggregates sau JOIN
+### 11.3. Verify Aggregates After JOINs
 
-Một 1:N JOIN nhân bản order rows có thể làm SUM(amount) hoặc COUNT(*) sai. Query đúng dữ liệu nhưng sai phép tính dẫn đến business action sai, ví dụ giữ/thu tiền thừa. Dùng **pre-aggregation, distinct semantics có căn cứ hoặc EXISTS** khi thích hợp.
+A 1:N JOIN duplicating order rows corrupts `SUM(amount)` or `COUNT(*)`. Accurate access control paired with wrong math still produces wrong business actions such as over-billing or wrongful holds. Use **pre-aggregation, justified distinct semantics, or `EXISTS`** where appropriate.
 
-## 12. Aggregation: không phải cứ trả COUNT là vô hại
+## 12. Aggregation: Returning `COUNT` Is Not Automatically Harmless
 
-Analytics thường cần đọc nhiều rows để tạo aggregate. Query minimization cho analytics tập trung vào **result granularity, permitted dimensions, small-group handling, authorized source scope và retention**.
+Analytics legitimately reads many rows to compute aggregates. Query minimization for analytics focuses on **result granularity, permitted dimensions, small-group handling, authorized source scope, and retention**.
 
-| Query/đầu ra | Rủi ro | Cách tiếp cận |
+| Query/Output | Risk | Approach |
 | --- | --- | --- |
-| COUNT tất cả đơn theo tháng | Thường tương đối ít nhạy | Authorized aggregate + approved dimensions |
-| COUNT theo email cụ thể | Xác nhận người có đơn hay không | Không cho unapproved identifier filter |
-| SUM doanh thu nhóm rất nhỏ | Suy giá trị của một khách | Small-group suppression/threshold |
-| GROUP BY user_id | Tạo dữ liệu theo cá nhân | Chỉ restricted purpose nếu hợp lệ |
-| AVG thu nhập với n=1 | Tiết lộ giá trị cá nhân | Group sizing và query controls |
-| Top-1 highest spender | Xác định cá nhân nhạy cảm | Category/access restrictions |
-| Correlated repeated aggregates | Differencing/inference | Query auditing, budgets hoặc privacy-preserving method |
-| COUNT trên deleted records | Lộ tồn tại record không nên dùng | Current lifecycle/purpose filter |
+| Monthly total order `COUNT` | Typically relatively low sensitivity | Authorized aggregate + approved dimensions |
+| `COUNT` filtered by specific email | Confirms whether the person placed orders | Disallow unapproved identifier filters |
+| `SUM` of revenue for tiny group | Infers one customer's spend | Small-group suppression/thresholds |
+| `GROUP BY user_id` | Produces per-individual data | Restricted purpose only if legitimate |
+| `AVG` income with `n=1` | Discloses personal value | Group sizing and query controls |
+| Top-1 highest spender | Identifies sensitive individual | Category/access restrictions |
+| Correlated repeated aggregates | Differencing/inference attacks | Query auditing, budgets, or privacy-preserving methods |
+| `COUNT` over deleted records | Leaks existence of excluded records | Current lifecycle/purpose filters |
 
-### 12.1. Ví dụ aggregate tối thiểu
+### 12.1. Minimal Aggregate Example
 
 ~~~sql
--- Minh họa thống kê vận hành cho tenant được duyệt.
+-- Illustrative operational metrics for an authorized tenant.
 SELECT
     date_trunc('day', o.created_at) AS order_day,
     o.delivery_status,
@@ -407,21 +407,21 @@ ORDER BY order_day DESC, o.delivery_status
 LIMIT :approved_bucket_limit;
 ~~~
 
-Đây là query aggregate minh họa, chưa tự đáp ứng yêu cầu chống **small-group inference**; ứng dụng/reporting policy phải xem **những nhóm quá nhỏ, recipient và khả năng kết hợp nhiều truy vấn**.
+This aggregate query is illustrative and does not automatically satisfy **small-group inference** protections; application/reporting policies must assess **tiny buckets, recipients, and multi-query correlation**.
 
-### 12.2. Group suppression không tự đảm bảo privacy
+### 12.2. Group Suppression Does Not Guarantee Privacy Alone
 
-Ngưỡng như “chỉ hiển thị nhóm có >= k records” có thể giảm nguy cơ trong một số tình huống nhưng **không là bảo đảm ẩn danh** khi query lặp, filter trùng lặp hoặc các nhóm có thành viên biết trước. Với analytics nhạy cảm, có thể cần **differential privacy/query budgets, restricted output review hoặc purpose-scoped access** tùy mục tiêu và chuyên môn.
+Threshold rules like "only show groups with >= k records" reduce exposure in some cases, yet **do not guarantee anonymity** under repeated queries, overlapping filters, or known group membership. Sensitive analytics may require **differential privacy/query budgets, restricted output reviews, or purpose-scoped access** tailored to goals and domain expertise.
 
-### 12.3. Đừng dùng raw records ở app để tính count
+### 12.3. Never Fetch Raw Records to Count in the App
 
-Nếu chỉ cần tổng số đơn, ưu tiên **aggregate trong DB** thay vì SELECT hàng triệu rows sang app rồi COUNT. Điều này giảm exposure qua driver/heap/network, nhưng DB vẫn xử lý rows nguồn và cần authorization/query/resource controls.
+When only order totals are needed, prefer **in-DB aggregation** instead of SELECTing millions of rows into the app to count them. This reduces driver/heap/network exposure, though the DB still processes source rows and requires authorization and query/resource controls.
 
-## 13. Thời gian và độ chính xác: query đúng mốc cần thiết
+## 13. Time Windows and Precision: Query Only the Needed Horizon
 
-Một báo cáo “số đơn giao trễ tuần này” không cần đọc toàn lịch sử 10 năm nếu không có mục đích. Khoảng thời gian là **một chiều tối thiểu hóa**, cần lấy từ task policy chứ không chỉ client.
+A report on "late deliveries this week" does not need 10 years of history unless justified. Time range is a **minimization dimension** governed by task policy rather than client whim.
 
-### 13.1. Query bounded timeframe
+### 13.1. Bounded Timeframe Query
 
 ~~~sql
 SELECT
@@ -437,24 +437,24 @@ ORDER BY o.created_at DESC, o.order_ref DESC
 LIMIT :bounded_page_size;
 ~~~
 
-Dùng half-open intervals tránh vấn đề precision/boundary, nhưng phải xử lý **time zone normalization và DST** đúng nghiệp vụ. Time window phải được **validate và cap theo purpose**, không để user đưa mốc từ thời điểm khởi tạo hệ thống nếu role không được phép.
+Half-open intervals avoid precision/boundary bugs, while requiring business-accurate **time zone normalization and DST** handling. Time windows must be **validated and capped by purpose**, preventing unauthorized actors from querying back to system inception.
 
-### 13.2. Giảm độ chi tiết khi phù hợp
+### 13.2. Coarsen Precision Where Appropriate
 
-Nếu mục đích là phân tích hiệu suất theo ngày, không cần trả timestamp millisecond của từng khách; dùng **day buckets** và aggregate hợp lệ. Tuy vậy coarse timestamps với nhóm nhỏ vẫn có thể suy luận cá nhân; đánh giá **output context**.
+If the purpose is daily performance tracking, avoid returning millisecond timestamps per customer; use **day buckets** and valid aggregates. Even coarse timestamps in tiny groups can enable inference; evaluate **output context**.
 
-### 13.3. History retention khác query visibility
+### 13.3. History Retention Differs from Query Visibility
 
-Có thể giữ một hồ sơ theo nghĩa vụ records nhưng không cho Support thường xem tất cả bản cũ. **Retained != authorized for current task**. Các query vào archive/temporal table cần **specialized access path**.
+Records may be kept for recordkeeping obligations without granting routine Support visibility into old versions. **Retained != authorized for current task**. Queries into archives/temporal tables require **specialized access paths**.
 
-## 14. Row Level Security (RLS): lớp hỗ trợ, không thay projection
+## 14. Row Level Security (RLS): A Supporting Layer, Not a Projection Substitute
 
-Một số hệ CSDL cung cấp **Row Level Security (RLS)** để thực thi điều kiện dòng tại DB. Nó hữu ích làm **defense in depth** chống query vô ý thiếu tenant, nhưng có **role/bypass/connection-context/operation semantics** phải hiểu rõ.
+Some DBMSs offer **Row Level Security (RLS)** to enforce row conditions at the DB engine. It provides valuable **defense in depth** against accidental tenant-filter omissions, yet carries **role/bypass/connection-context/operation semantics** requiring clear understanding.
 
-### 14.1. PostgreSQL-like ví dụ minh họa
+### 14.1. PostgreSQL-Like Illustrative Example
 
 ~~~sql
--- Minh họa PostgreSQL; áp trên role/table/connection thật cần review kỹ.
+-- PostgreSQL illustration; real roles/tables/connections require careful review.
 ALTER TABLE customer_orders ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_visible_orders
@@ -466,43 +466,42 @@ USING (
     AND deleted_at IS NULL
 );
 
--- Một số deployment có thể cân nhắc FORCE ROW LEVEL SECURITY
--- để điều chỉnh hành vi table owner; không thay đánh giá superuser/
--- BYPASSRLS roles và thực tế quyền connection.
+-- Some deployments consider FORCE ROW LEVEL SECURITY to govern table owners;
+-- does not replace reviewing superuser/BYPASSRLS roles and actual connection grants.
 -- ALTER TABLE customer_orders FORCE ROW LEVEL SECURITY;
 ~~~
 
-Giả định app được cấp role **app_reader** và thiết lập **trusted tenant context** đúng cách trong transaction. Nếu tenant context không có, phép so sánh với NULL nên không match rows; tuy nhiên **cách cast, lỗi khi context sai và quyền set context** phải được kiểm thử. Đừng tự xem custom GUC do client có thể đặt là boundary chắc chắn nếu không có cơ chế tin cậy.
+This assumes the application connects as `app_reader` and establishes a **trusted tenant context** properly per transaction. Missing context yields NULL comparison and matches zero rows; however, **casting behavior, invalid-context errors, and setting permissions** must be tested. Never treat a client-modifiable custom GUC as a security boundary without trusted isolation.
 
-### 14.2. RLS caveats cần biết
+### 14.2. RLS Caveats to Know
 
-- **Superuser/BYPASSRLS** và một số **table owner** có thể không chịu cùng enforcement nếu không cấu hình đúng.
-- **Connection pooling/session reuse** có thể làm rò tenant context; phải set/clear **transaction-scoped** theo thiết kế và test concurrent requests.
-- **Security-definer functions, views, role switches, maintenance jobs và backup** có thể có semantics/bypass khác.
-- RLS xử lý **rows**, không tự chọn **cột** cần cho task và không ngăn log raw result sau query.
-- **UPDATE/INSERT/DELETE** cần xem **USING, WITH CHECK và action-specific policies**, không suy SELECT policy bao phủ mọi write.
-- RLS không cấp phép **business purpose** nếu context không mang task/relationship và nguồn quyền đáng tin.
-- Query planner, error messages, aggregates và side channels vẫn cần threat model.
-- Migration/replica/BI accounts có thể dùng role rộng khác production app.
+- **Superuser/`BYPASSRLS`** and some **table owners** bypass standard RLS unless carefully constrained.
+- **Connection pooling/session reuse** can leak tenant context across requests; configure/reset **transaction-scoped** context explicitly and test concurrency.
+- **`SECURITY DEFINER` functions, views, role switches, maintenance jobs, and backups** have differing bypass semantics.
+- RLS governs **rows**, neither picking task-specific **columns** nor preventing post-query raw result logging.
+- **`UPDATE`/`INSERT`/`DELETE`** require examining `USING`, `WITH CHECK`, and action-specific policies; never assume `SELECT` policies cover writes.
+- RLS cannot enforce **business purpose** if context lacks task/relationship and authoritative policy inputs.
+- Query planners, error messages, aggregates, and side channels still belong in the threat model.
+- Migration/replica/BI accounts often hold broader roles than the production app.
 
-### 14.3. RLS và application query phải phối hợp
+### 14.3. Coordinate RLS with Application Queries
 
-Một application có RLS vẫn nên query **explicit projection, bounded window, LIMIT và actor/task restrictions**. Một app role với RLS tenant-wide nhưng endpoint dành cho một đơn không được tự SELECT toàn bộ đơn của tenant rồi lọc JSON sau đó.
+Even with RLS active, applications must still query with **explicit projections, bounded windows, `LIMIT`, and actor/task restrictions**. An app role under tenant-wide RLS serving a single-order endpoint must not `SELECT` every order in the tenant and filter JSON in memory.
 
-### 14.4. Kiểm RLS bằng negative tests
+### 14.4. Verify RLS via Negative Tests
 
-Dùng **hai tenants synthetic, hai roles, connection pool reuse, missing tenant context, parallel transactions, SECURITY DEFINER và maintenance role**, verify kết quả/deny. Không chỉ chạy một query đúng tenant rồi kết luận policy đã phủ hết.
+Test using **two synthetic tenants, two roles, connection pool reuse, missing tenant context, concurrent transactions, `SECURITY DEFINER`, and maintenance roles**, verifying outcomes and denials. Never conclude coverage from a single happy-path tenant query.
 
-## 15. Column privileges, security views và stored procedures
+## 15. Column Privileges, Security Views, and Stored Procedures
 
-Một cách củng cố query minimization là giới hạn **quyền đọc cột** tại database, không chỉ trông vào convention rằng developer sẽ không dùng SELECT *.
+Strengthening query minimization at the database layer limits **column read privileges** directly instead of relying solely on developers avoiding `SELECT *`.
 
-### 15.1. Column-level grants
+### 15.1. Column-Level Grants
 
-PostgreSQL-like minh họa:
+PostgreSQL-like illustration:
 
 ~~~sql
--- Ví dụ giả định role chỉ có quyền những cột phục vụ status read.
+-- Hypothetical example limiting role strictly to status-read columns.
 REVOKE ALL ON TABLE customer_orders FROM app_status_reader;
 
 GRANT SELECT (tenant_id, order_ref, delivery_status, delivery_eta_window, deleted_at)
@@ -510,120 +509,120 @@ ON TABLE customer_orders
 TO app_status_reader;
 ~~~
 
-Ở đây việc cấp quyền cả tenant_id/deleted_at có thể cần để áp predicate nhưng role vẫn có thể SELECT chúng trong phạm vi quyền; **column grants không tự bảo đảm một endpoint không đưa cột này cho client**. RLS và application projection vẫn cần. Quyền effective có thể đến từ **role inheritance, schema/table grants, views hoặc SECURITY DEFINER paths**, nên kiểm privileges thực và cả migration roles, không chỉ một câu GRANT/REVOKE.
+Granting `tenant_id`/`deleted_at` may be required to evaluate predicates, yet the role can still SELECT them within its privileges; **column grants do not guarantee endpoints hide those columns from clients**. RLS and application projections remain essential. Effective privileges can flow from **role inheritance, schema/table grants, views, or `SECURITY DEFINER` paths**, so audit effective privileges—including migration roles—rather than one `GRANT`/`REVOKE`.
 
-### 15.2. Views làm read models
+### 15.2. Views as Read Models
 
 ~~~sql
--- Read model chỉ gồm những field đã được duyệt cho tác vụ.
+-- Read model restricted to task-approved fields.
 CREATE VIEW shipment_status_projection AS
 SELECT tenant_id, order_ref, delivery_status, delivery_eta_window
 FROM customer_orders
 WHERE deleted_at IS NULL;
 ~~~
 
-View giúp định danh **schema output ổn định**, nhưng không tự áp **actor/task-specific authorization**. Tùy database/version và chế độ **definer/invoker**, quyền đọc view và RLS có thể khác nhau; không tuyên bố view luôn kế thừa current-user permissions. Xác minh **effective privileges, security barriers khi cần, ownership, underlying policies và SQL function behavior**.
+Views establish a **stable output schema**, yet do not inherently enforce **actor/task-specific authorization**. Depending on DBMS/version and **definer/invoker** modes, view read rights and RLS behavior vary; never assume views always evaluate under current-user permissions. Verify **effective privileges, `security_barrier` where needed, ownership, underlying policies, and SQL function behavior**.
 
-### 15.3. Stored procedures và database functions
+### 15.3. Stored Procedures and Database Functions
 
-Một procedure chỉ trả approved projection cho task có thể giúp **đóng bề mặt query**; tuy nhiên procedure chạy quyền nâng (security definer/owner), dynamic SQL, exception logging hoặc kết quả JSON tùy ý cũng có thể mở lỗ hổng. Hãy phân tách **resource authorization, caller identity, requested fields, safe error codes và function grants**.
+Procedures returning strictly approved task projections can **shrink the query surface**; however, elevated execution privileges (security definer/owner), dynamic SQL, exception logging, or arbitrary JSON outputs can open new holes. Separate **resource authorization, caller identity, requested fields, safe error codes, and function grants**.
 
-### 15.4. Dynamic masking là lớp bổ sung
+### 15.4. Dynamic Masking Is a Supplemental Layer
 
-Nếu database trả **masked_email** nhưng application không cần email để trả status, vẫn nên **không SELECT email**. Dynamic masking có thể bảo vệ một số người xem, nhưng không thay **purpose, row authorization, encryption, output minimization** và có thể có bypass cho privileged roles, query functions hoặc aggregates theo sản phẩm.
+Even if a DB returns `masked_email`, if the application does not need email to display status, **omit email from the SELECT completely**. Dynamic masking protects certain viewers, yet cannot replace **purpose, row authorization, encryption, or output minimization**, and may have bypasses for privileged roles, query predicates, or aggregates depending on the engine.
 
-## 16. Query plan, indexes và physical read footprint
+## 16. Query Plans, Indexes, and Physical Read Footprint
 
-Query minimization có **hai chiều**: dữ liệu được đưa ra khỏi database và phạm vi physical work DB phải thực hiện. Không có quan hệ một-một giữa hai chiều.
+Query minimization spans **two dimensions**: bytes leaving the database and physical work performed inside the engine. There is no 1:1 ratio between them.
 
-### 16.1. EXPLAIN và số row thực đọc
+### 16.1. `EXPLAIN` and Actual Rows Read
 
-Một query SELECT 10 rows có thể **scan 10 triệu rows** để lọc/sort; một query aggregate trả 1 row có thể đọc toàn table. Index phù hợp, partition pruning, predicate pushdown và bounded time windows giúp giảm **I/O/CPU/spills/network**, nhưng không thay quyền business.
+A `SELECT` returning 10 rows can **scan 10 million rows** before filtering/sorting; an aggregate returning 1 row can read an entire table. Proper indexes, partition pruning, predicate pushdown, and bounded time windows reduce **I/O, CPU, disk spills, and network traffic**, though they never substitute for business authorization.
 
-### 16.2. Chỉ số cần quan sát
+### 16.2. Signals to Observe
 
-| Signal | Gợi ý |
+| Signal | Indication |
 | --- | --- |
 | Rows returned | Result-set boundary |
-| Rows scanned/filtered | Phạm vi xử lý trong engine |
-| Page reads/cache hits | I/O và cache pressure |
-| Sort/hash spill bytes | Dữ liệu tạm trên disk |
-| Execution time/p95 | Độ trễ và cạnh tranh |
-| Network bytes to app | Exposure qua driver và truyền |
-| Temp files used | Bản sao tạm cần quản lý/cleanup |
-| Index usage | Query đang dùng đúng access path |
-| Query fingerprint | Nhóm vấn đề không lưu raw parameter |
-| Query cancellation/limits | Query resource budget được cưỡng chế |
+| Rows scanned/filtered | Engine processing footprint |
+| Page reads/cache hits | I/O and cache pressure |
+| Sort/hash spill bytes | Temporary data written to disk |
+| Execution time/p95 | Latency and contention |
+| Network bytes to app | Driver/transit exposure |
+| Temp files used | Temporary copies requiring control/cleanup |
+| Index usage | Confirms intended access path |
+| Query fingerprint | Issue grouping without storing raw parameters |
+| Query cancellation/limits | Enforced query resource budgets |
 
-### 16.3. EXPLAIN ANALYZE có thể thực thi query thật
+### 16.3. `EXPLAIN ANALYZE` Actually Executes the Query
 
-Trên nhiều DB, **EXPLAIN** chỉ ước lượng plan, còn **EXPLAIN ANALYZE** thực thi câu truy vấn (có thể làm thay đổi dữ liệu với DML hoặc gọi functions có side effects). Không chạy với truy vấn thô/production PII một cách tùy tiện; giới hạn quyền và dùng môi trường/scope được phê duyệt. Plan text/statistics cũng có thể chứa **literals, identifiers hoặc cấu trúc nội bộ**, nên bảo vệ khi chia sẻ.
+In many DBMSs, `EXPLAIN` estimates a plan whereas `EXPLAIN ANALYZE` runs the statement (potentially mutating data on DML or firing functions with side effects). Never run it casually against raw/production PII queries; restrict permissions and use approved scopes/environments. Plan text/statistics may expose **literals, identifiers, or internal structures**, so protect them when sharing.
 
-### 16.4. Predicate và index được thiết kế cùng nhau
+### 16.4. Design Predicates and Indexes Together
 
-Ví dụ index hỗ trợ truy vấn status theo tenant và thời gian:
+Example index supporting tenant/time-scoped status queries:
 
 ~~~sql
--- Minh họa; đánh giá với workload/schema cụ thể trước khi tạo.
+-- Illustrative; evaluate against actual workload and schema before creating.
 CREATE INDEX idx_orders_active_tenant_time_ref
 ON customer_orders (tenant_id, created_at DESC, order_ref DESC)
 WHERE deleted_at IS NULL;
 ~~~
 
-Index này có thể giúp query active orders lấy pages theo tenant, nhưng **không tự cấp quyền**, và có thêm **storage/backup/change maintenance cost**. Một query dùng INDEX vẫn có thể rò rỉ nếu thiếu actor relationship hoặc purpose.
+This index helps fetch active order pages per tenant efficiently, yet **grants no permissions** and adds **storage/backup/change maintenance cost**. An indexed query can still leak data if actor relationships or purpose checks are missing.
 
-### 16.5. Không hy sinh security cho index-only optimization
+### 16.5. Never Sacrifice Security for Index-Only Optimization
 
-Có thể thêm cột nhạy vào covering index để giảm heap access, nhưng việc index thêm dữ liệu tạo **bản sao trong storage và replication/backups** và không thay access policy. Quyết định phải cân nhắc **performance và classification**, không mặc định INCLUDE mọi field.
+Adding sensitive columns to covering indexes reduces heap lookups, yet introduces **duplicate copies across storage, replication, and backups** without altering access policy. Balance **performance against classification** rather than blindly `INCLUDE`-ing all columns.
 
-## 17. Query resource guards: timeout, caps và budgets
+## 17. Query Resource Guards: Timeouts, Caps, and Budgets
 
-Một database account có quyền đọc dữ liệu lớn có thể vô tình chạy truy vấn không giới hạn. **Resource guards** giúp giảm blast radius và availability impact.
+Database accounts with broad read access can inadvertently run unbounded queries. **Resource guards** constrain blast radius and protect availability.
 
-### 17.1. Các guardrail
+### 17.1. Guardrails
 
-- **Max rows/page size** tại API/repository; không tin user-supplied LIMIT.
-- **Time window** phải có upper bound và purpose-specific default.
-- **Statement timeout/deadline** trên read-only APIs nếu phù hợp.
-- **Workload groups, concurrency/CPU/memory/temp budgets** theo database capabilities.
-- **Pagination/cursor expiry và cumulative export limits**.
-- **Read-only transaction/role** cho UI/analytics không cần write.
-- **Cost-aware query review** trước khi chạy ad hoc exports.
-- **Cancellation** để dừng query khi actor mất quyền hoặc workflow kết thúc, với caveats về async jobs.
-- **Retry policy** không lặp vô hạn một truy vấn raw rất lớn.
-- **Safe query fingerprint telemetry**, không log bind values PII.
+- **Max rows/page size** enforced at API/repository; never trust client-supplied `LIMIT`.
+- **Time windows** require upper bounds and purpose-specific defaults.
+- **Statement timeouts/deadlines** on read-only APIs where appropriate.
+- **Workload groups, concurrency/CPU/memory/temp budgets** per DBMS capabilities.
+- **Pagination/cursor expirations and cumulative export limits**.
+- **Read-only transactions/roles** for UI/analytics workloads needing no writes.
+- **Cost-aware query review** before running ad-hoc exports.
+- **Query cancellation** when an actor loses permissions or a workflow closes, accounting for async job caveats.
+- **Retry policies** must not endlessly re-run massive raw queries.
+- **Safe query fingerprint telemetry**, never logging PII bind values.
 
-### 17.2. Giới hạn mỗi page chưa ngăn bulk harvesting
+### 17.2. Per-Page Caps Do Not Stop Bulk Harvesting
 
-Nếu page_size=100 nhưng một service có thể gọi 10.000 pages, tổng export vẫn lớn. Bổ sung **per-task record budgets, recipient limits, workflow approval, rate controls và anomaly monitoring**, nhất là tài khoản service/principal có scope rộng.
+If `page_size=100` but a service calls 10,000 pages, total export volume remains huge. Add **per-task record budgets, recipient limits, workflow approvals, rate controls, and anomaly monitoring**, especially for broadly scoped service principals.
 
-### 17.3. Timeout không phải cơ chế quyền
+### 17.3. Timeouts Are Not Authorization Controls
 
-Statement timeout ngăn query chạy quá lâu, không chứng minh user có quyền đọc row/field được trả trước đó. Phải **authorization trước query và result projection**, không đổi quyền lấy performance.
+Statement timeouts prevent runaway execution; they never confirm a user was entitled to rows/fields returned prior to timeout. Enforce **authorization before querying and result projection**—never trade security for speed.
 
-## 18. Query minimization trong ORM và Java/Spring
+## 18. Query Minimization in ORMs and Java/Spring
 
-Các ORM giúp thao tác nhanh nhưng có thể **load entire entity**, eager relationships, lazy-loading ngoài dự kiến hoặc serialize nested associations. Query minimization yêu cầu nhìn vào **SQL thực sự sinh ra**, không chỉ object cuối API trả.
+ORMs boost productivity yet readily **load full entities**, trigger eager relationships, fire unexpected lazy loads, or serialize nested graphs. Query minimization requires inspecting **the actual SQL generated**, not just the final API object.
 
-### 18.1. Anti-pattern: lấy entity rồi tạo DTO sau
+### 18.1. Anti-Pattern: Fetching Full Entity Then Mapping DTO
 
 ~~~java
-// Anti-pattern: repository trả toàn entity chứa nhiều fields.
+// Anti-pattern: repository loads entire entity with many fields.
 CustomerOrder order = orderRepository.findById(orderId)
     .orElseThrow();
 
-// API cuối chỉ cần 2 fields nhưng ORM đã SELECT entity đầy đủ.
+// Final API needs only 2 fields, yet the ORM SELECTed the full entity.
 return new DeliveryStatusView(
     order.getDeliveryStatus(),
     order.getDeliveryEtaWindow()
 );
 ~~~
 
-Nếu entity có mapping nhiều cột, object/driver có thể đã nhận **PII/secret ngoài mục đích**. Các quan hệ EAGER, serialization, interceptors và audit listeners còn có thể đọc thêm dữ liệu.
+When entities map numerous columns, drivers/memory already absorb **out-of-purpose PII/secrets**. `EAGER` associations, serializers, interceptors, and audit listeners can silently trigger additional reads.
 
-### 18.2. Task-specific projection interface
+### 18.2. Task-Specific Projection Interface
 
-Ví dụ dùng Spring Data-style projection (cú pháp mô phỏng cho mục đích học; cần đối chiếu version và entity mappings):
+Spring Data-style projection illustration (conceptual syntax for learning; verify against actual framework versions and entity mappings):
 
 ~~~java
 public interface DeliveryStatusProjection {
@@ -651,9 +650,9 @@ public interface OrderReadRepository
 }
 ~~~
 
-**Cảnh báo:** ví dụ minh họa chọn cột, nhưng chưa bao gồm **actor relationship/case-specific authorization** và chưa chứng minh tenantId là trusted. Production cần service-layer policy hoặc DB-enforced scope, kiểm SQL thật phát sinh và quyền role. Không coi interface projection tự xử lý cross-tenant access.
+**Warning:** this illustrates column selection, yet omits **actor relationship/case-specific authorization** and assumes `tenantId` is trusted. Production code requires service-layer policies or DB-enforced scope, SQL capture verification, and proper DB roles. Never treat interface projections as cross-tenant access barriers.
 
-### 18.3. JDBC projection với truy vấn đã xác minh scope
+### 18.3. JDBC Projection with Verified Scope Query
 
 ~~~java
 import java.util.Map;
@@ -707,51 +706,51 @@ final class OrderStatusReader {
 }
 ~~~
 
-Các parameter **trustedTenantRef/authenticatedActorRef** cần đến từ identity service đáng tin; **authorizedOrderRef** phải gắn với task/client request đã kiểm. Đây là mẫu projection với EXISTS, nhưng việc cấp quyền thực tế có thể yêu cầu **purpose, time window, actor role và source classification** ngoài các trường ví dụ.
+`trustedTenantRef` and `authenticatedActorRef` must come from a trusted identity service; `authorizedOrderRef` must be validated against the task/request. This shows projection with `EXISTS`, though production authorization may also check **purpose, time windows, actor roles, and source classification**.
 
-### 18.4. Lazy loading và serialization
+### 18.4. Lazy Loading and Serialization
 
-Một entity có collection LAZY vẫn có thể bị truy vấn khi **serializer gọi getter**, GraphQL resolver, logging toString hoặc mapper truy cập relationship. Unit test chỉ nhìn JSON cuối không đủ: cần **SQL statement capture với dữ liệu synthetic**, verify không query cột/bảng ngoài scope.
+An entity with `LAZY` collections can still trigger extra queries when **serializers invoke getters**, GraphQL resolvers run, `toString()` logs fire, or mappers traverse relationships. Unit tests inspecting only final JSON miss this: capture **actual SQL statements using synthetic fixtures** to verify zero out-of-scope table/column reads.
 
-### 18.5. Pageable và count query
+### 18.5. `Pageable` and Count Queries
 
-Một **Page** ở ORM có thể chạy **COUNT(*)** thêm để biết tổng trang, đôi khi đắt hoặc tiết lộ total count. Nếu UI chỉ cần “có trang tiếp” có thể chọn **Slice/keyset + pageSize+1** khi phù hợp. Nhưng count query vẫn có quyền và performance semantics riêng; không phải lúc nào bỏ count cũng đúng business requirement.
+An ORM `Page` typically fires an extra `COUNT(*)` query for total pages, which may be expensive or leak total record counts. When UIs only need "has next page," prefer **`Slice`/keyset + `pageSize + 1`** where suitable. Still, count queries carry distinct permission and business utility semantics—do not strip counts blindly if legitimately required.
 
-## 19. N+1 và overfetch: hai cực cần cân bằng
+## 19. N+1 vs. Overfetching: Balancing Both Extremes
 
-Trong ORM/GraphQL, **N+1 queries** xảy ra khi lấy list rồi cho mỗi item lại query riêng, gây latency và load. Một giải pháp vội là JOIN FETCH toàn bộ graph hoặc SELECT * tất cả relationships; điều đó có thể **overfetch dữ liệu nhạy cảm**.
+In ORMs/GraphQL, **N+1 queries** occur when fetching a list and querying each item individually, hurting latency and load. A rushed fix is `JOIN FETCH`-ing the entire graph or `SELECT *` across all relations, which **overfetches sensitive data**.
 
-### 19.1. Thiết kế batching có mục đích
+### 19.1. Purposeful Batching Design
 
-- Xác định **fields và related objects** UI thực sự yêu cầu.
-- Dùng **batch SELECT các record refs được phép**, query đúng projection.
-- Giới hạn **tenant scope, list length, max batch size**.
-- Với GraphQL DataLoader, key phải có **tenant/authz context**, tránh cross-user/tenant cache.
-- Chọn JOIN/EXISTS/pre-aggregation phù hợp để tránh **row multiplication**.
-- Không giải N+1 bằng cách trả **toàn customer history** nếu chỉ cần 3 status fields.
-- Theo dõi **number of queries + rows/bytes returned + sensitive columns touched**, không chỉ latency.
+- Identify the exact **fields and related objects** the UI genuinely requires.
+- Run **batch SELECTs for authorized record refs** with strict field projections.
+- Cap **tenant scope, list lengths, and max batch sizes**.
+- In GraphQL DataLoaders, include **tenant/authz context** in cache keys to block cross-user/tenant leaks.
+- Pick `JOIN`/`EXISTS`/pre-aggregation intentionally to prevent **row multiplication**.
+- Never fix N+1 by loading **full customer histories** when 3 status fields suffice.
+- Monitor **query counts + rows/bytes returned + sensitive columns touched**, not just latency.
 
-### 19.2. DTO projection là contract bảo mật
+### 19.2. DTO Projections Are Security Contracts
 
-Một DTO không nên lấy từ entity rồi “xóa bớt” trước khi trả nếu query vẫn overfetch. DTO nên được cấp bởi **repository projection**, với field list được test. Khi thêm field mới, **review data classification và purpose** trước khi cập nhật projection.
+DTOs should not populate from full entities and "trim extras" if the query still overfetches. Populate DTOs directly from **tested repository projections**. Whenever adding fields, **review data classification and purpose** before updating projections.
 
-### 19.3. Cache của DataLoader có phạm vi
+### 19.3. Scoped DataLoader Caches
 
-Một cache per-request thường giảm N+1, nhưng nếu key chỉ là **order_ref** mà dữ liệu thuộc nhiều tenants, có thể trả nhầm object. Key cần **trusted tenant, actor/task scope và source/version** tùy chính sách; không đưa raw secret vào cache keys/logs.
+Per-request caches reduce N+1 loads, yet keying only by `order_ref` in multi-tenant stores risks returning another tenant's data. Keys require **trusted tenant, actor/task scope, and source/version** per policy; never put raw secrets in cache keys or logs.
 
-## 20. REST, GraphQL và field selection từ client
+## 20. REST, GraphQL, and Client-Driven Field Selection
 
-Frontend thường cần subset fields; một API có thể hỗ trợ **field selection** nhưng không nên để user tự lấy bất kỳ database column nào.
+Frontends frequently need subsets of fields; APIs may offer **field selection**, yet must never let users pull arbitrary database columns.
 
-### 20.1. REST endpoint cụ thể
+### 20.1. Specific REST Endpoints
 
-Thay vì một endpoint **GET /customers/{id}?include=all**, có thể có endpoint **GET /orders/{safe_ref}/status** chỉ trả status view. Backend kiểm ownership/tenant và query đúng projection. Endpoint cho finance/billing là workflow riêng, không chia chung một response kiểu full customer profile.
+Instead of a catch-all `GET /customers/{id}?include=all`, expose `GET /orders/{safe_ref}/status` returning solely the status view. Backends verify ownership/tenant and run the tight projection. Finance/billing endpoints follow separate workflows rather than sharing a full-profile response.
 
-### 20.2. GraphQL selection set không thay security
+### 20.2. GraphQL Selection Sets Do Not Enforce Security
 
-GraphQL cho client chỉ định fields trong query; nhưng server resolver có thể dùng **SELECT * hoặc full ORM entity** rồi field masking ở JSON. Ngoài ra **nested selections, fragments, aliases và introspection** có thể khiến truy xuất các fields khác. Server phải **authorize field/object, build projection theo selection hợp lệ, cap depth/complexity, tenant filter và batch safely**.
+GraphQL lets clients pick fields, yet server resolvers often run **`SELECT *` or load full ORM entities** before masking JSON. Furthermore, **nested selections, fragments, aliases, and introspection** can probe extra paths. Servers must **authorize fields/objects, build queries from valid selections, cap depth/complexity, filter tenants, and batch safely**.
 
-### 20.3. Không tự map tên field client vào SQL
+### 20.3. Never Map Client Field Names Directly into SQL
 
 ~~~text
 Anti-pattern:
@@ -764,79 +763,79 @@ requested_fields -> server allowlisted API field codes
                 -> SQL builder that never accepts raw identifiers
 ~~~
 
-Parameter binding không bind trực tiếp SQL identifier names theo cách bind values; cần **hard-coded allowlist** và SQL builder đáng tin. Query aliases không tự làm dữ liệu an toàn.
+Parameter binding does not bind SQL identifier names the way it binds values; enforce **hard-coded allowlists** and trusted SQL builders. Column aliases alone do not sanitize unsafe identifiers.
 
-### 20.4. API response filtering không thay source filter
+### 20.4. API Response Filtering Does Not Replace Source Filtering
 
-Một middleware strip field ở response giúp defense in depth, nhưng nếu repository đã query raw secret vào JVM heap thì data minimization tại nguồn chưa đạt. Cần **query-level projection**, access checks và response validation cùng nhau.
+Middleware stripping response fields provides defense in depth, yet if the repository already pulled raw secrets into the JVM heap, source minimization failed. Combine **query-level projection**, access controls, and response validation.
 
-## 21. Dynamic filters và search queries
+## 21. Dynamic Filters and Search Queries
 
-Search endpoints có thể nhận **q, filters, sort, date_range, facets**. Một endpoint linh hoạt quá mức có thể cho user khám phá dữ liệu không được đọc trực tiếp.
+Search endpoints often accept `q`, `filters`, `sort`, `date_range`, and `facets`. Overly flexible endpoints let users probe fields they are unauthorized to view directly.
 
-### 21.1. Filter và sort cũng là quyền
+### 21.1. Filters and Sorting Are Permissions Too
 
-User không được xem **internal_fraud_flag** thì không nên được filter bằng internal_fraud_flag=true rồi suy khách nào bị gắn cờ. Một field không xuất trong SELECT vẫn có thể **rò qua WHERE, ORDER BY, COUNT, error hoặc timing**. Policy cần quyết định **allowed searchable/filterable/sortable dimensions theo task**.
+Users blocked from viewing `internal_fraud_flag` must not be allowed to filter by `internal_fraud_flag=true` to infer flagged customers. Fields omitted from `SELECT` can still **leak via `WHERE`, `ORDER BY`, `COUNT`, errors, or timing**. Policies must define **allowed searchable/filterable/sortable dimensions per task**.
 
-### 21.2. Search result minimization
+### 21.2. Search Result Minimization
 
-Trả **title/short safe snippet/status và approved safe refs**; không trả full document, raw OCR text, hidden metadata và toàn bảng facets chỉ để làm autocomplete. Highlighted snippets có thể vẫn chứa PII; cần **content-aware redaction/field projection**.
+Return **titles/short safe snippets/statuses and approved safe refs**; omit full documents, raw OCR text, hidden metadata, and full facet tables just for autocomplete. Highlighted snippets can still carry PII; apply **content-aware redaction/field projection**.
 
-### 21.3. Pagination không hợp thức crawling
+### 21.3. Pagination Does Not Authorize Crawling
 
-Limit=20 nhưng không hạn requests/filters vẫn cho download toàn dữ liệu. Với danh sách CONFIDENTIAL, xác định **purpose scope, rate/cumulative budgets, export approval và recipient**; không đẩy mọi quyết định sang API gateway rate limiting.
+`limit=20` without request/filter bounds still permits scraping the full dataset. For `CONFIDENTIAL` lists, enforce **purpose scopes, rate/cumulative budgets, export approvals, and recipients** instead of delegating everything to API gateway rate limits.
 
-### 21.4. Full-text index và materialized search results
+### 21.4. Full-Text Indexes and Materialized Search Results
 
-Một search index chứa text đã normalized, tokenized hoặc embedded vẫn có thể **phản ánh dữ liệu nguồn**; có thể tồn tại khi source soft-deleted. Query chỉ được truy cập **authorized chunks/current document state**, và index/caches/backups cần data lifecycle.
+Search indexes containing normalized, tokenized, or embedded text **mirror source data** and can linger after source soft deletes. Queries must reach only **authorized chunks/current document states**, and indexes/caches/backups require full data lifecycles.
 
-## 22. Query minimization cho background jobs, ETL và bulk export
+## 22. Query Minimization for Background Jobs, ETL, and Bulk Exports
 
-Batch/ETL có thể cần đọc nhiều records, nhưng phải có **business purpose, bounded scope, field allowlist, checkpoint, recipient và retention** chứ không phải quyền “internal service”.
+Batch/ETL jobs legitimately read larger sets, yet still require **business purpose, bounded scope, field allowlists, checkpoints, recipients, and retention**—never blanket "internal service" privileges.
 
-### 22.1. Các bước thiết kế
+### 22.1. Design Steps
 
-1. Xác định **task, owner, expiry, approved record classes**.
-2. Áp **trusted tenant/partition/time windows** và lifecycle predicates.
-3. Dùng **cursor/keyset hoặc streaming** đúng mô hình transaction/consistency.
-4. Chỉ SELECT **required columns**; không full ORM entities.
-5. Áp **row/field counts và output byte budgets**.
-6. Với external recipient, dùng **separate export projection** và processor/region review.
-7. Giới hạn **staging files, temp tables, object storage, queue, DLQ và retries**.
-8. Register **export artifact/recipient/copy lineage**.
-9. Theo dõi **actual rows/bytes transferred**, không chỉ job status.
-10. Expire/dispose exports theo approved retention/hold; xử lý errors/partial exports.
-11. Nếu source bị xóa/thu quyền trong lúc job chạy, có **cancel/revalidate/reconcile**.
-12. Test restore/replay không tự xuất lại dữ liệu đã xóa.
+1. Define **task, owner, expiry, and approved record classes**.
+2. Apply **trusted tenant/partition/time windows** and lifecycle predicates.
+3. Use **cursors/keysets or streaming** matching transaction/consistency needs.
+4. `SELECT` only **required columns**, never full ORM entities.
+5. Enforce **row/field counts and output byte budgets**.
+6. For external recipients, enforce **separate export projections** and processor/region reviews.
+7. Constrain **staging files, temp tables, object storage, queues, DLQs, and retries**.
+8. Register **export artifacts/recipients/copy lineage**.
+9. Track **actual rows/bytes transferred**, not solely job completion status.
+10. Expire/dispose exports per approved retention/holds; handle errors/partial exports cleanly.
+11. Support **cancellation/revalidation/reconciliation** if sources are deleted or permissions revoked mid-job.
+12. Verify restores/replays do not re-emit deleted records.
 
-### 22.2. Streaming giảm memory nhưng không giảm tổng exposure tự động
+### 22.2. Streaming Reduces Memory, Not Total Exposure
 
-Một streaming query có thể giúp không giữ 1 triệu rows cùng lúc trong memory; nếu gửi cả 1 triệu ra CSV thì **tổng dữ liệu nhận vẫn không giảm**. Cần purpose, recipient, cumulative budget và field projection. Streaming chỉ là một lựa chọn quản lý tài nguyên.
+Streaming prevents holding 1 million rows in RAM simultaneously; writing all 1 million to CSV leaves **total recipient exposure unchanged**. Purpose, recipients, cumulative budgets, and field projections are still required. Streaming is solely a resource-management technique.
 
-### 22.3. Export luôn là hành động riêng
+### 22.3. Exports Are Always Distinct Actions
 
-Có quyền đọc từng đơn hàng không tự cho phép **bulk export toàn tenant**. Thiết kế **EXPORT authorization** độc lập với READ, có yêu cầu approval, max count, destination và evidence khi cần. Không để client gọi GET pagination hàng nghìn lần để bypass export policy.
+Permission to read individual orders does not authorize **tenant-wide bulk exports**. Implement **EXPORT authorization** independently from READ, requiring approvals, max counts, destinations, and evidence where needed. Stop clients from abusing thousands of GET pagination calls to bypass export controls.
 
-## 23. Analytics queries, small groups và privacy-preserving results
+## 23. Analytics Queries, Small Groups, and Privacy-Preserving Results
 
-Phân tích dữ liệu thường hợp lệ khi dùng aggregate; nhưng kết hợp nhiều queries hoặc hiển thị nhóm nhỏ có thể **suy dữ liệu cá nhân**.
+Analytics is commonly valid when aggregating; however, combining queries or displaying tiny groups can **infer individual records**.
 
-### 23.1. Data minimization trước analytics
+### 23.1. Pre-Analytics Data Minimization
 
-- Loại **direct identifiers** trước khi dữ liệu rời trusted processing domain nếu không cần.
-- Chỉ chọn **allowed measures và dimensions**, lọc đúng time/purpose.
-- Tránh **GROUP BY individual ID/email** trong dashboard chung.
-- Giới hạn **drill-down** vào raw records theo quyền riêng.
-- Với nhóm nhỏ, cân nhắc **suppression, noise/query privacy budget hoặc restricted analyst review** tùy threat model.
-- Kiểm **multi-query differencing**, không chỉ từng SELECT riêng.
-- Materialized views/data marts có **classification, owner, lineage và retention** riêng.
-- Query results được xuất sang BI/SaaS phải theo **recipient và approved field policy**.
+- Strip **direct identifiers** before data leaves trusted processing domains unless required.
+- Select only **allowed measures and dimensions**, filtered by time/purpose.
+- Avoid **`GROUP BY` individual ID/email** in general dashboards.
+- Restrict **drill-down** to raw records under separate permissions.
+- For small groups, consider **suppression, noise/query privacy budgets, or restricted analyst review** per threat model.
+- Guard against **multi-query differencing**, not just isolated SELECTs.
+- Assign distinct **classification, owners, lineage, and retention** to materialized views/data marts.
+- Subject results exported to BI/SaaS to **recipient and approved field policies**.
 
-### 23.2. Không coi aggregate luôn PUBLIC
+### 23.2. Never Assume Aggregates Are Always `PUBLIC`
 
-Một dashboard có 1 người trong nhóm hiếm có thể gần như tiết lộ giá trị của họ. Các dữ liệu đã aggregated vẫn cần đánh giá **small-cell, joinability và background knowledge**, không mặc định hạ nhãn khi không có raw email.
+A dashboard bucket with `n=1` practically exposes that person's attribute. Aggregated outputs still need **small-cell, joinability, and background-knowledge evaluation** rather than automatic downgrades simply for lacking raw emails.
 
-### 23.3. Ví dụ count có filter đúng thời gian
+### 23.3. Time-Filtered Count Example
 
 ~~~sql
 SELECT
@@ -850,143 +849,143 @@ WHERE o.tenant_id = :trusted_tenant_id
 GROUP BY o.delivery_status;
 ~~~
 
-Output cần được kiểm theo **recipient/small-group policy**. Truy vấn không chứa PII trực tiếp trong result, nhưng source rows có thể nhạy và điều kiện lọc phải nằm trong quyền được duyệt.
+Outputs must still comply with **recipient/small-group policies**. Even without direct PII in the output columns, underlying rows remain sensitive and predicates must stay within approved rights.
 
-## 24. AI, RAG, model tools và query minimization
+## 24. AI, RAG, Model Tools, and Query Minimization
 
-Một AI assistant có quyền gọi database hoặc search service có thể yêu cầu **SELECT * FROM customers** khi user chỉ hỏi tình trạng đơn. System prompt “không tiết lộ PII” không thay **field/row query controls**.
+An AI assistant granted database or search access might attempt `SELECT * FROM customers` when a user simply asks for order status. A system prompt saying "do not reveal PII" cannot replace **field/row query controls**.
 
-### 24.1. Bảng tối thiểu hóa công cụ
+### 24.1. Tool Minimization Matrix
 
-| Tool/query | Rủi ro | Thiết kế |
+| Tool/Query | Risk | Design |
 | --- | --- | --- |
-| get_customer_full_profile | Full entity đi vào model context | get_shipment_status_projection |
-| search_all_tickets | Cross-tenant, unrelated notes | search_authorized_case_summaries |
-| run_arbitrary_sql | Model chọn cột/condition nhạy | Approved query templates/tool API |
-| get_document_raw | Whole PDF và OCR layer | approved_excerpt_by_scope |
-| list_all_orders | Bulk data qua tool | Bounded authorized list with fields |
-| get_payment_details | Secrets/financial PII | get_payment_status_code |
-| run_analytics | Small-group inference | Approved aggregate/report policy |
-| fetch_rag_chunks | Deleted/unlicensed/unauthorized documents | Filter ACL/status before model |
+| `get_customer_full_profile` | Full entity enters model context | `get_shipment_status_projection` |
+| `search_all_tickets` | Cross-tenant, unrelated notes | `search_authorized_case_summaries` |
+| `run_arbitrary_sql` | Model queries sensitive columns/conditions | Approved query templates/tool APIs |
+| `get_document_raw` | Full PDF and OCR text | `approved_excerpt_by_scope` |
+| `list_all_orders` | Bulk harvesting via tool | Bounded authorized list with explicit fields |
+| `get_payment_details` | Secrets/financial PII | `get_payment_status_code` |
+| `run_analytics` | Small-group inference | Approved aggregate/report policies |
+| `fetch_rag_chunks` | Deleted/unlicensed/unauthorized docs | Enforce ACL/status filters before model input |
 
-### 24.2. Query tool không tự tin cậy vì model yêu cầu
+### 24.2. Never Trust Query Requests Solely Because the Model Issued Them
 
-Backend xác minh **actor, task, resource, tenant, current status, allowed fields/rows và recipient/provider** trước thực thi. Model có thể bị prompt injection hoặc tạo SQL không hợp lệ. SQL text do model sinh không nên được thực thi trực tiếp trên production data stores với quyền rộng; nếu có use case text-to-SQL được duyệt, cần **schema allowlist, query parser/validator, read-only constrained role, row/column policies, limits, approval và results minimization**.
+Backends must verify **actor, task, resource, tenant, current status, allowed fields/rows, and recipient/provider** before execution. Models are vulnerable to prompt injection and malformed SQL generation. Model-generated SQL should not run directly against broad-privilege production stores; any approved text-to-SQL flow needs **schema allowlists, query parsers/validators, read-only constrained roles, row/column policies, limits, approvals, and result minimization**.
 
-### 24.3. RAG retrieval cũng là query
+### 24.3. RAG Retrieval Is Also a Query
 
-Vector search cần **tenant/record ACL, label/category filter, source state và purpose** trước/ sau retrieval. Top-k nhỏ không bảo đảm đúng quyền; một chunk RESTRICTED cũng là quá nhiều nếu user không được đọc. Metadata của chunk và embeddings có thể linkable; phải quản lý **index backup và deletion propagation**.
+Vector searches must apply **tenant/record ACLs, label/category filters, source states, and purpose** before/after retrieval. A small top-k does not guarantee authorization; even one `RESTRICTED` chunk is too much if unauthorized. Chunk metadata and embeddings remain linkable; manage **index backups and deletion propagation**.
 
-### 24.4. Model không cần raw query logs
+### 24.4. Models Do Not Need Raw Query Logs
 
-Khi model call lỗi, không dump **SQL params, full result rows, prompts/tool output** vào APM. Dùng safe query fingerprint, count, allowed column codes, latency và policy decision; raw evidence chỉ qua restricted incident workflow nếu thật sự cần.
+When model calls fail, never dump **SQL params, full result rows, or prompts/tool outputs** into APM. Log safe query fingerprints, counts, allowed column codes, latency, and policy decisions; route raw evidence solely through restricted incident workflows when strictly required.
 
-## 25. Cache, replicas, materialized views và kết quả truy vấn được lưu
+## 25. Caches, Replicas, Materialized Views, and Stored Query Results
 
-Một query đã được tối thiểu hóa vẫn có thể tạo **cache và copies**. Một query quá rộng càng làm các bản sao downstream nguy hiểm.
+Even minimized queries produce **caches and copies**; overly broad queries make downstream copies far riskier.
 
-### 25.1. Cache key phải chứa scope
+### 25.1. Cache Keys Must Include Scope
 
-| Cache | Rủi ro | Kiểm soát |
+| Cache | Risk | Control |
 | --- | --- | --- |
-| Application cache | Result tenant A trả cho B | Trusted tenant/actor/task scope, TTL |
-| ORM first/second-level cache | Entity đầy đủ ở memory | Cache only authorized projection, entity exposure review |
-| CDN/API cache | User khác nhận response có PII | Private/no-store hoặc key authorization semantics |
-| Query result cache | Ad hoc report còn dữ liệu cũ | Classification/retention/ACL |
-| Materialized view | Raw source snapshot không cập nhật deletion | Refresh/reconcile, ownership/expiry |
-| Search/vector index | Indexed deleted/stale rows | Source-version ACL/deletion guard |
-| Read replica | Replication of sensitive DB data | IAM, key/region, retention |
-| BI extract | CSV/dashboard xuất ra SaaS | Processor approval and copy lineage |
+| Application cache | Tenant A result served to B | Trusted tenant/actor/task scope, TTL |
+| ORM 1st/2nd-level cache | Full entities held in RAM | Cache authorized projections only; review exposure |
+| CDN/API cache | Different users receive PII response | `private`/`no-store` or keyed authz semantics |
+| Query result cache | Ad-hoc reports hold stale data | Classification/retention/ACLs |
+| Materialized view | Raw source snapshot misses deletes | Refresh/reconciliation, ownership/expiry |
+| Search/vector index | Indexed deleted/stale rows | Source-version ACL/deletion guards |
+| Read replica | Replicates sensitive DB data | IAM, keys/regions, retention |
+| BI extract | CSV/dashboard pushed to SaaS | Processor approvals and copy lineage |
 
-### 25.2. Cache invalidation khi quyền đổi
+### 25.2. Invalidate Caches When Rights Change
 
-Khi user bị thu hồi vai trò hoặc order bị soft-deleted, cache result cũ có thể vẫn chứa status/PII. Cần **versioned/TTL/cancellation, invalidation events, recheck before serving** tùy risk. Không dùng “đã áp WHERE deleted_at IS NULL ở DB” để chứng minh API cache không trả record cũ.
+When roles are revoked or orders soft-deleted, cached results can keep exposing status/PII. Implement **versioning/TTLs/cancellation, invalidation events, and pre-serve rechecks** scaled to risk. Never assume `WHERE deleted_at IS NULL` in SQL stops API caches from returning old records.
 
-### 25.3. Materialized view có lifecycle riêng
+### 25.3. Materialized Views Have Independent Lifecycles
 
-Một report table chứa contact information từ tháng trước có thể vẫn tồn tại sau khi source xóa/correct. Cần **source-to-derivative lineage, refresh/rebuild rules, current access và retention**, không chỉ đổi SQL nguồn.
+Monthly report tables containing contacts can persist long after source erasure/correction. Maintain **source-to-derivative lineage, refresh/rebuild rules, current access controls, and retention**, rather than modifying source SQL alone.
 
-## 26. Logs, SQL parameters, query telemetry và exception paths
+## 26. Logs, SQL Parameters, Query Telemetry, and Exception Paths
 
-Query minimization không kết thúc khi nhận rows. Một truy vấn có thể vô tình đưa **PII trong SQL bind values, result rows, exception messages hoặc slow-query logs**.
+Query minimization does not end once rows return. Queries can inadvertently leak **PII via SQL bind values, result rows, exception messages, or slow-query logs**.
 
-### 26.1. Log query metadata an toàn
+### 26.1. Safe Query Metadata Logging
 
-| Nên xem xét ghi | Tránh ghi mặc định |
+| Consider Logging | Avoid Logging by Default |
 | --- | --- |
-| Approved query template/fingerprint | Raw SQL có interpolated user data |
-| Repository operation code | Raw customer identifier/email/phone |
-| Table category code theo policy | Full rows/result serialization |
-| Row count/byte size bucket | Access tokens, payment details |
-| Latency/error class | SQL bind parameters có PII |
-| Tenant safe ref trong audit có scope | Customer names/full paths |
-| Policy/version/decision code | User-provided SQL text |
-| Statement timeout/cancel status | Full connection string có secret |
+| Approved query template/fingerprint | Raw SQL with interpolated user data |
+| Repository operation code | Raw customer identifiers/emails/phones |
+| Policy-defined table category code | Full rows/result serialization |
+| Row count/byte size buckets | Access tokens, payment details |
+| Latency/error class | SQL bind parameters carrying PII |
+| Scoped audit safe tenant ref | Customer names/full paths |
+| Policy/version/decision code | User-supplied SQL text |
+| Statement timeout/cancel status | Full connection strings containing secrets |
 
-### 26.2. DB driver/ORM instrumentation cũng có logging
+### 26.2. DB Driver/ORM Instrumentation Logs Too
 
-Ứng dụng không log SQL nhưng **ORM debug, driver, DB slow-query, profiler, distributed trace và error middleware** có thể lưu query literals hoặc parameters. Cần kiểm **actual runtime config và test với synthetic sensitive markers**; không giả “đã bật parameterized SQL nên không log PII”.
+Applications might suppress SQL logging while **ORM debug modes, drivers, DB slow-query logs, profilers, distributed traces, and error middleware** capture query literals or parameters. Verify **live runtime configurations using synthetic sensitive markers**; never assume parameterized SQL prevents PII logging.
 
-### 26.3. COUNT query có thể là sensitive signal
+### 26.3. `COUNT` Queries Can Be Sensitive Signals
 
-Ngay cả khi response chỉ trả số bản ghi, việc **filter theo email hoặc nhóm hiếm** có thể tiết lộ thông tin. Audit nên ghi **safe operation code và query policy**; không dump raw filter value để investigator dễ tra.
+Even when responses contain only counts, **filtering by emails or rare groups** reveals information. Audits should log **safe operation codes and query policies** instead of dumping raw filter inputs for investigator convenience.
 
-### 26.4. Exceptions không nên lộ SQL data
+### 26.4. Exceptions Must Not Expose SQL Data
 
-Constraint violations, conversion errors và SQLState may include **table/column names, rejected values hoặc query fragments** tùy engine/driver. Public error nên là **safe code**, internal metadata log có scope; không tự lưu toàn stack/params trong general log.
+Constraint violations, conversion errors, and SQLState details may embed **table/column names, rejected values, or query fragments** depending on engine/driver. Return **safe codes** publicly and restrict metadata logs; never dump full stacks/params into general logs.
 
-## 27. CDC, audit history và event-driven data copies
+## 27. CDC, Audit History, and Event-Driven Data Copies
 
-Change Data Capture (CDC), write-ahead logs, Kafka topics, outbox events, audit tables và event replays có thể tái tạo **dữ liệu nhiều hơn kết quả query**.
+Change Data Capture (CDC), write-ahead logs, Kafka topics, outbox events, audit tables, and replays can replicate **far more data than query results**.
 
-### 27.1. CDC là một loại query/copy surface
+### 27.1. CDC Is a Query/Copy Surface
 
-Một connector CDC đọc **full row before/after values** để đồng bộ cache, search hoặc warehouse. Nếu mục đích của bên nhận chỉ cần status, nên có **field-level projection/event contract** ở publisher/transformer đáng tin. Không gửi password_hash, identity_document hoặc personal_contact tới consumer không cần.
+CDC connectors read **full row before/after images** to sync caches, search indexes, or warehouses. If consumers only need status changes, enforce **field-level projections/event contracts** in trusted publishers/transformers. Never stream `password_hash`, `identity_document`, or `personal_contact` to consumers that do not need them.
 
-### 27.2. Schema evolution không tự được phép
+### 27.2. Schema Evolution Is Not Automatically Permitted
 
-Một cột mới bổ sung vào database có thể xuất hiện trong **CDC payload tự động** nếu connector bắt all columns. Khi schema đổi, cần **schema registry/producer contract/consumer allowlist và DLP tests**. UNKNOWN field phải drop/review, không tự mirror vào toàn bộ event stream.
+New database columns can flow into **CDC payloads automatically** when connectors capture all columns. Schema changes require **schema registry/producer contract/consumer allowlist updates and DLP checks**. Drop/review `UNKNOWN` fields instead of mirroring them across every stream.
 
-### 27.3. Backfill và replay
+### 27.3. Backfills and Replays
 
-Khi rebuild search hoặc stream processing, một replay từ old snapshots có thể hồi sinh **soft-deleted/corrected/expired records**. Rebuild phải **apply current deletion/correction/label/ACL ledger**, có tenant/purpose scope và copy inventory.
+When rebuilding search or stream state, replaying old snapshots can resurrect **soft-deleted/corrected/expired records**. Rebuilds must **apply the current deletion/correction/label/ACL ledger**, preserve tenant/purpose scope, and update copy inventories.
 
-### 27.4. Audit trail không cần full before/after PII
+### 27.4. Audit Trails Need Not Store Full Before/After PII
 
-Một state-change audit có thể ghi **safe record ref, actor, state enum transition, timestamp, policy version và reason code**. Nếu có nghĩa vụ giữ raw evidence, dùng **restricted evidence store và scoped retention**, không biến general audit table thành bản sao full CustomerEntity.
+State-change audits can log **safe record refs, actors, state enum transitions, timestamps, policy versions, and reason codes**. When obligations demand raw evidence, isolate it inside a **restricted evidence store with scoped retention** rather than turning general audit tables into full `CustomerEntity` copies.
 
-## 28. Data deletion và retention ở mức query
+## 28. Query-Layer Data Deletion and Retention
 
-Một record giữ theo legal/records obligations vẫn có thể **không còn được phép sử dụng trong API, AI, analytics**. Query minimization góp phần chặn ordinary use bằng cách đặt **lifecycle predicates và purpose gates** đúng vị trí.
+Records kept under legal/recordkeeping obligations may still be **disallowed in APIs, AI, or analytics**. Query minimization helps block ordinary reuse via **lifecycle predicates and purpose gates**.
 
-### 28.1. Trạng thái cần phân biệt
+### 28.1. States to Distinguish
 
-| Trạng thái | Ý nghĩa | Hành vi query |
+| State | Meaning | Query Behavior |
 | --- | --- | --- |
-| ACTIVE | Còn purpose và quyền xử lý | Approved read projection |
-| RESTRICTED_FOR_PURPOSE | Chỉ một tác vụ đặc biệt | Deny normal reads |
-| SOFT_DELETED | Ẩn khỏi use bình thường | Exclude |
-| DELETION_REQUESTED | Chờ xử lý xóa/copy | Exclude/limit theo policy |
-| HOLD_PRESERVED | Giữ theo scoped authority | Restricted preservation, not general query |
-| ARCHIVED | Không còn trong active workflow | Dedicated approved path |
-| PURGED | Current source removed | Không lấy từ old caches/replays |
-| UNKNOWN | Không đủ lifecycle evidence | Fail-safe or review |
+| `ACTIVE` | Active purpose and processing rights | Approved read projection |
+| `RESTRICTED_PROCESSING` / `RESTRICTED_FOR_PURPOSE` | Reserved for one special task | Deny normal reads |
+| `SOFT_DELETED` | Hidden from normal operations | Exclude |
+| `DELETION_REQUESTED` | Pending erasure/copy cleanup | Exclude/restrict per policy |
+| `HELD_FOR_PRESERVATION` | Preserved under scoped authority | Restricted preservation, not general queries |
+| `ARCHIVED` | Outside active workflows | Dedicated approved paths |
+| `PURGED` | Removed from current source | Never serve from old caches/replays |
+| `UNKNOWN` | Insufficient lifecycle evidence | Fail-safe or review |
 
-### 28.2. Nếu query quên filter lifecycle
+### 28.2. Missing Lifecycle Filters in Queries
 
-Một developer có thể viết **SELECT * FROM orders WHERE tenant_id=:tenant** mà quên deleted_at. RLS/default scopes/views có thể hỗ trợ, nhưng vẫn cần test **all read paths: REST, GraphQL, batch, BI, AI tool, admin console, full-text search và export**.
+Developers routinely write `SELECT * FROM orders WHERE tenant_id=:tenant` and forget `deleted_at`. RLS/default scopes/views help, yet all read paths must be tested: **REST, GraphQL, batch, BI, AI tools, admin consoles, full-text search, and exports**.
 
-### 28.3. Xóa trên primary không xóa derived copies
+### 28.3. Primary Erasure Does Not Wipe Derived Copies
 
-Nếu query cũ đã tạo BI extract, cache, vector index, CSV hoặc backup, việc thêm WHERE deleted_at IS NULL không xóa dữ liệu lịch sử. Data lifecycle cần **lineage/disposition/restore reconciliation**, với bằng chứng cho từng loại copy. Không claim “đã xóa hoàn toàn” chỉ vì query hiện tại không trả record.
+If earlier queries produced BI extracts, caches, vector indexes, CSVs, or backups, adding `WHERE deleted_at IS NULL` leaves historical copies intact. Data lifecycles require **lineage/disposition/restore reconciliation** with per-copy evidence. Never claim "completely deleted" solely because live queries return zero rows.
 
-### 28.4. Tránh dùng hold làm điều kiện SELECT public
+### 28.4. Never Treat Holds as Public `SELECT` Exceptions
 
-Một bản ghi có hold vẫn phải được xử lý theo **current access rights**; hold không tạo quyền đọc. Kết hợp **retention state và authorization purpose**; không dùng **OR legal_hold = TRUE** để bỏ qua deleted_at trong application query.
+Held records still obey **current access rights**; holds never grant general read permissions. Combine **retention state and authorized purpose**; never write `OR legal_hold = TRUE` to bypass `deleted_at` in application queries.
 
-## 29. Policy-as-code cho Query minimization
+## 29. Policy-as-Code for Query Minimization
 
-YAML sau là **registry chính sách minh họa**, không phải cấu hình PostgreSQL, Spring Security, ORM, Apache Ranger hay engine DLP cụ thể. Một file YAML không tự lọc rows: cần **adapter/policy enforcement, trusted identities, database grants, repository tests và runtime verification**.
+The YAML below is an **illustrative policy registry**, not executable syntax for PostgreSQL, Spring Security, ORMs, Apache Ranger, or a specific DLP engine. YAML alone filters nothing: **policy adapters/enforcement, trusted identities, database grants, repository tests, and runtime verification** are mandatory.
 
 ~~~yaml
 policy_id: database-query-minimization-v3
@@ -1188,21 +1187,21 @@ review_triggers:
   - sensitive_query_or_disclosure_incident
 ~~~
 
-### 29.1. Policy là intent, query là thực thi
+### 29.1. Policy Is Intent; Queries Are Execution
 
-Một khai báo allowed_fields=delivery_status không chứng minh SQL thật chỉ SELECT delivery_status. **SQL logging an toàn/statement inspection, repository integration tests, grants/RLS validation và result-boundary checks** cần xác minh implementation đúng với contract.
+Declaring `allowed_fields=delivery_status` does not prove live SQL selects solely `delivery_status`. **Safe SQL logging/statement inspection, repository integration tests, grant/RLS validation, and result-boundary checks** verify implementations adhere to contracts.
 
-### 29.2. Lớp kiểm soát có thể khác nhau theo role
+### 29.2. Controls Differ by Role
 
-Service account cho migration/backup có thể cần đọc rộng, nhưng API service cho status UI không cần. Dùng **least-privileged credentials/roles riêng và network/runtime deployment boundaries**, không dùng một superuser connection pool cho mọi use case rồi hy vọng developers không gọi SELECT *.
+Migration/backup service accounts may require wide reads, whereas a status UI API service does not. Enforce **separate least-privileged credentials/roles and network/runtime deployment boundaries** instead of sharing one superuser connection pool across all workloads and hoping developers skip `SELECT *`.
 
-### 29.3. Exceptions không làm mất ranh giới
+### 29.3. Exceptions Do Not Erase Boundaries
 
-Một investigation đặc biệt có thể cần full record dưới **case-scoped authority, restricted environment, purpose, duration, owner, reviewer, audit và cleanup**. Không mở biến **includeSensitive=true** cho mọi endpoint hoặc chuyển toàn ORM sang eager loading.
+Special investigations may require full records under **case-scoped authority, restricted environments, purpose, duration, owner, reviewer, audits, and cleanup**. Never expose an `includeSensitive=true` parameter on general endpoints or switch global ORMs to eager loading.
 
-## 30. Pseudocode: chỉ xây query từ projection được phép
+## 30. Pseudocode: Constructing Queries Strictly from Approved Projections
 
-Pseudocode sau minh họa **server-side query construction** với **trusted task/tenant/actor, allowlisted columns, lifecycle state và bound params**. Đây không phải SQL builder production; cần thêm handling SQL dialect, transactions, nulls, role policy, concurrency và compliance thực.
+The pseudocode below illustrates **server-side query construction** using **trusted task/tenant/actor contexts, allowlisted columns, lifecycle states, and bound parameters**. It is not a production SQL builder; real systems must handle dialects, transactions, nulls, role policies, concurrency, and compliance controls.
 
 ~~~python
 APPROVED_STATUS_COLUMNS = (
@@ -1243,7 +1242,7 @@ def load_minimal_order_status(actor, order_ref, task_ref, services):
     ):
         return {"decision": "REVIEW", "reason": "classification_unverified"}
 
-    # Không sử dụng columns từ user input; đây là danh sách server-owned.
+    # Never accept columns from user input; list is server-owned.
     columns = APPROVED_STATUS_COLUMNS
     if not services.query_schema.columns_match_contract(columns, contract):
         return {"decision": "DENY", "reason": "unexpected_projection"}
@@ -1271,7 +1270,7 @@ def load_minimal_order_status(actor, order_ref, task_ref, services):
         "actor": identity.actor_safe_ref,
     }
 
-    # Driver/API thực phải bind params, không format SQL bằng chuỗi.
+    # Real driver/API must bind parameters, never string-format SQL.
     rows = services.database.read_only_bound_query(sql, params, max_rows=1)
     if len(rows) > 1 or any(
         field not in contract.approved_fields for row in rows for field in row
@@ -1289,21 +1288,21 @@ def load_minimal_order_status(actor, order_ref, task_ref, services):
     return {"decision": "ALLOW", "rows": rows}
 ~~~
 
-### 30.1. Vì sao kiểm scope nhiều lớp?
+### 30.1. Why Multi-Layer Scope Checks?
 
-Một bảng access có thể stale, role database có thể cấu hình sai hoặc actor bị thu quyền sau khi query. Khi dữ liệu và action nhạy, cần **current source-of-truth permission, row guards và output revalidation** theo risk; một SQL query không thể giải quyết mọi race xuyên hệ thống.
+Access tables can lag, DB roles can be misconfigured, or actors can lose permissions mid-flight. For sensitive actions and data, verify **current authoritative permissions, row guards, and output bounds** proportionate to risk; no single SQL query resolves every cross-system race condition.
 
-### 30.2. Không đưa params vào audit
+### 30.2. Omit Raw Parameters from Audits
 
-Params có thể chứa **order_ref linkable hoặc filter nhạy cảm**. Audit chỉ lưu **safe refs/codes trong scope**, time, policy version, decision và row count. Nếu cần forensic detail, đi qua kho evidence riêng có quyền; đừng log full parameter map.
+Parameters can include **linkable `order_ref`s or sensitive filters**. Audits should record only **scoped safe refs/codes**, timestamps, policy versions, decisions, and row counts. Route legitimate forensic needs through a separate restricted evidence store rather than logging full parameter maps.
 
-### 30.3. Deny không có nghĩa trả thêm thông tin
+### 30.3. Denials Must Not Leak Information
 
-Một reason như resource_not_found_vs_out_of_tenant có thể tạo **enumeration side channel** nếu trả cho client. Public response có thể dùng safe generic unavailable message, trong khi security audit nội bộ ghi reason code có quyền.
+Returning `resource_not_found` versus `out_of_tenant` creates an **enumeration side channel** for clients. Public responses should return generic safe unavailability messages, while internal security audits record detailed reason codes.
 
-## 31. Pseudocode: pagination và export budgets
+## 31. Pseudocode: Pagination and Export Budgets
 
-Query trả từng page vẫn có thể bị dùng để xuất cả dataset. Một budget gắn **actor/task/tenant/recipient** giúp giới hạn tổng lượng dữ liệu được chuyển.
+Paginated queries can still exfiltrate entire datasets. Budgets tied to **actor/task/tenant/recipient** bound total transferred volume.
 
 ~~~python
 def fetch_scoped_case_page(actor, task_ref, cursor_token, services):
@@ -1335,8 +1334,8 @@ def fetch_scoped_case_page(actor, task_ref, cursor_token, services):
     ):
         return {"decision": "REVIEW_OR_LIMIT"}
 
-    # Query method chỉ dùng approved columns, actor relationship,
-    # trusted tenant, lifecycle state và keyset cursor.
+    # Query strictly uses approved columns, actor relationship,
+    # trusted tenant, lifecycle state, and keyset cursor.
     page = services.case_reader.query_authorized_projection(
         actor=identity,
         task=task,
@@ -1369,252 +1368,252 @@ def authorize_bulk_export(actor, request, services):
         return {"decision": "DENY"}
     if not services.exports.enforce_row_field_byte_and_destination_budgets(plan):
         return {"decision": "REVIEW"}
-    # Chỉ cho phép job tạo scoped projection, có expiry và copy registry.
+    # Only permits job to build scoped projection with expiry and copy registry.
     return {"decision": "ALLOW_SCOPED_EXPORT", "approved_plan_ref": plan.safe_ref}
 ~~~
 
-### 31.1. Cumulative budgets phải chống race
+### 31.1. Cumulative Budgets Must Prevent Races
 
-Nếu 10 requests song song đều kiểm “còn 100 records” rồi cùng đọc 100, giới hạn không đạt. Reserve/commit budget cần **transactional/atomic controls hoặc idempotency/fencing**, và có cách reconcile khi task hủy giữa chừng.
+If 10 parallel requests check "100 records remaining" and each reads 100, limits fail. Budget reservation/commit requires **transactional/atomic controls or idempotency/fencing**, plus reconciliation when tasks abort midway.
 
-### 31.2. Cursor gắn với scope nhưng không thay authorization
+### 31.2. Cursors Bind Scope Without Conferring Authority
 
-Một signed cursor từ hôm qua vẫn không có quyền nếu role bị revoke. Recheck **current actor/tenant/task/source status** mỗi page; cursor chỉ là continuation state, không là bearer credential cấp quyền vô hạn.
+A valid signed cursor from yesterday grants zero rights once a role is revoked. Revalidate **current actor/tenant/task/source status** on every page; cursors represent continuation state, not unlimited bearer credentials.
 
-### 31.3. File export là một bản sao mới
+### 31.3. Exported Files Are New Copies
 
-Approved export chưa tự đạt data lifecycle. Phải đăng ký **file, storage region, recipient, permission, classification, retention và deletion status**; không để file CSV tạm trong object storage hoặc CI artifacts không có owner.
+Approved exports do not inherently manage lifecycles. Register **files, storage regions, recipients, permissions, classifications, retention, and deletion statuses**; avoid orphaned temporary CSVs in object storage or CI artifacts.
 
-## 32. Threat model: các cách query tối thiểu hóa bị vượt qua
+## 32. Threat Model: How Query Minimization Gets Bypassed
 
-| Threat/gap | Kịch bản | Control |
+| Threat/Gap | Scenario | Control |
 | --- | --- | --- |
-| SELECT * overfetch | API status query trả full entity | Explicit columns + repository tests |
-| Missing tenant filter | WHERE order_ref đủ nhưng ID trùng | Trusted tenant + RLS/relational checks |
-| Client-controlled tenant | User truyền tenant_id của người khác | Identity-source tenant, deny spoof |
-| IDOR | User đoán order_ref khác | Current actor–record relationship |
-| Column discovery | GraphQL tự yêu cầu internal flags | Per-field authorization/projection |
-| Filter inference | Filter/sort theo sensitive value | Allowed searchable dimensions |
-| Aggregate differencing | COUNT nhóm nhỏ bằng nhiều filters | Output review/privacy budgets |
-| Pagination harvesting | Client gọi mọi trang | Cumulative task/export budget |
-| ORM eager load | Getter/load graph kéo full PII | Query plan/assert SQL projection |
-| GraphQL N+1 | Per-node queries hoặc batch cross-tenant | Scoped batching, DataLoader keys |
-| Unsafe dynamic SQL | Sort/column input ghép thẳng | Allowlisted identifiers, bound values |
-| RLS bypass | Owner/BYPASSRLS role làm API | Least-privilege role + tests |
-| Session tenant leak | Connection pool mang context cũ | Transaction-scoped trusted context |
-| Stored procedure escalation | SECURITY DEFINER rộng | Review function grants and query scope |
-| Soft-delete bypass | Repository không lọc deleted_at | Central lifecycle policy + tests |
-| Archived record misuse | BI đọc history ngoài purpose | Specialized authorized path |
-| Query logging | Bind params chứa email/token | Metadata-only query fingerprints |
-| Query plan leakage | EXPLAIN có sensitive literals | Restricted analysis, synthetic |
-| Temp spill | Sort/hash ghi data tạm không kiểm | DB encryption/config/resource limits |
-| Full CDC payload | Consumer chỉ cần status nhưng có PII | Schema projection/event contract |
-| Cache cross-tenant | Cache key không có tenant | Scope-aware caching/ACL recheck |
-| Reindex resurrection | Backup cũ nạp deleted rows | Current lifecycle/deletion ledger |
-| AI tool SQL | Model tự SELECT mọi bảng | Purpose-scoped tool endpoints, PEP |
-| Snapshot restore | Raw old rows với ACL cũ | Isolated restore/revalidation |
-| Excess data preview | Support dashboard có full JSON | Task-specific DTO |
-| Query timeout ignored | Unbounded expensive queries | Deadlines + workload budgets |
-| Bulk export disguised as UI | Download bằng repeated pagination | Distinct export policy/anomaly controls |
-| Hidden JSON fields | Metadata chứa secret/PII | JSON-key allowlist |
-| Overbroad privileges | Same DB role cho API và backup | Role separation, column/table grants |
+| `SELECT *` overfetch | Status query returns full entity | Explicit columns + repository tests |
+| Missing tenant filter | `WHERE order_ref` matches across colliding IDs | Trusted tenant + RLS/relational checks |
+| Client-controlled tenant | User supplies someone else's `tenant_id` | Identity-derived tenant, reject spoofing |
+| IDOR | User guesses another `order_ref` | Current actor–record relationship |
+| Column discovery | GraphQL requests internal flags | Per-field authorization/projection |
+| Filter inference | Filtering/sorting on sensitive values | Allowed searchable dimensions |
+| Aggregate differencing | Multiple filters isolate tiny `COUNT`s | Output reviews/privacy budgets |
+| Pagination harvesting | Client scrapes all pages | Cumulative task/export budgets |
+| ORM eager loading | Getters/graph loads pull full PII | Query plans/assert SQL projections |
+| GraphQL N+1 | Per-node queries or cross-tenant batching | Scoped batching, DataLoader keys |
+| Unsafe dynamic SQL | Sort/column inputs concatenated raw | Allowlisted identifiers, bound values |
+| RLS bypass | API connects as owner/`BYPASSRLS` role | Least-privileged roles + tests |
+| Session tenant leak | Connection pool carries stale context | Transaction-scoped trusted context |
+| Stored procedure escalation | Broad `SECURITY DEFINER` function | Review function grants and query scopes |
+| Soft-delete bypass | Repository forgets `deleted_at` filter | Central lifecycle policy + tests |
+| Archived record misuse | BI reads history outside purpose | Specialized authorized paths |
+| Query logging | Bind parameters log emails/tokens | Metadata-only query fingerprints |
+| Query plan leakage | `EXPLAIN` prints sensitive literals | Restricted analysis, synthetic testing |
+| Temp spills | Sorts/hashes spill unencrypted temp data | DB encryption/config/resource limits |
+| Full CDC payloads | Status consumer receives raw PII | Schema projections/event contracts |
+| Cross-tenant cache | Cache key omits tenant | Scope-aware caching/ACL rechecks |
+| Reindex resurrection | Old backup reloads deleted rows | Current lifecycle/deletion ledger |
+| AI tool SQL | Model `SELECT *`s arbitrary tables | Purpose-scoped tool endpoints, PEPs |
+| Snapshot restore | Old raw rows carry stale ACLs | Isolated restore/revalidation |
+| Excess data preview | Support dashboard loads full JSON | Task-specific DTOs |
+| Ignored query timeouts | Expensive unbounded queries run free | Deadlines + workload budgets |
+| Bulk export via UI | Scraping via repeated pagination | Distinct export policies/anomaly detection |
+| Hidden JSON fields | Metadata conceals secrets/PII | JSON-key allowlists |
+| Overbroad privileges | Shared DB role for API and backups | Role separation, column/table grants |
 
-### 32.1. Threat model phải xét quyền thực sự
+### 32.1. Threat Models Must Reflect Real Privileges
 
-Một developer có thể dùng account chỉ SELECT được vài bảng; một DBA/backup operator có thể có quyền rộng hơn. Query minimization tại service không bảo vệ trước mọi cách privileged actor đọc disk/backup. Cần **least privilege, admin audit, break-glass, KMS và incident response** cho privileged paths.
+Developers may use restricted accounts while DBAs/backup operators hold broader access. Service-layer query minimization does not stop privileged actors reading disks/backups. Apply **least privilege, admin audits, break-glass procedures, KMS, and incident response** for privileged paths.
 
-### 32.2. Không quy mọi leak thành query bug
+### 32.2. Do Not Blame Every Leak on Queries
 
-Một hệ thống có query chính xác nhưng **logs raw request body, unsafe cache, object export hoặc AI provider route** vẫn có thể rò PII. Cần **copy graph/recipient map**, tránh kết luận toàn bộ data protection đã đạt chỉ qua SQL tests.
+A system with exact queries can still leak PII via **raw request-body logs, unsafe caches, object exports, or AI provider routes**. Maintain **copy graphs/recipient maps** rather than assuming SQL tests guarantee total data protection.
 
-## 33. Ma trận negative tests và positive tests
+## 33. Negative and Positive Test Matrix
 
-| Test | Kịch bản | Kết quả cần |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| SELECT * bị thêm vào status repository | Query trả extra columns | CI SQL projection assertion FAIL |
-| Thêm cột identity_document vào entity | Repository projection cũ | Không tự đọc cột mới |
-| Task chỉ cần status | Query lấy customer email | Deny/review field contract |
-| Tenant A yêu cầu order của B | Cross-tenant order_ref | Không có row |
-| Same order_ref giữa tenants | JOIN thiếu tenant key | Test phát hiện leak |
-| Client tự cung cấp tenant | Request đổi tenant_id | Identity context thắng |
-| Current actor không còn assignment | Support case bị revoke | Deny current query |
-| Request missing task purpose | Không có task_ref | Deny/Review, không widen scope |
-| RLS session tenant context stale | Pool reuse A→B | Tenant isolation PASS |
-| RLS superuser app misconfig | API sử dụng bypass role | Deployment security test FAIL |
-| RLS insert/update policy | UPDATE qua role đọc | USING/WITH CHECK scoped |
-| Stored procedure SECURITY DEFINER | Function đọc rộng | Role/proc review phát hiện |
-| View definer behavior | Underlying row guard bị bypass | Verified effective privileges |
-| Deleted row | deleted_at non-null | Exclude normal view |
-| Archived record | Một read-only dashboard cố query history | Deny outside purpose |
-| Legal hold flag | Record held but soft-deleted | Không hiển thị normal UI |
-| Query with NULL tenant | Dynamic OR tenant IS NULL | Fail closed |
-| Bound params | User gửi SQL injection string | Không thay SQL structure |
-| Dynamic sort input | client sort_by=password_hash | Reject/allowlist |
-| Filter inference | Query filter by hidden fraud_flag | Reject unauthorized filter |
-| LIMIT without order | Result nondeterministic | Test yêu cầu stable order |
-| Offset deep page | offset quá lớn | Bound/review |
-| Keyset cursor tampered | Token actor/tenant khác | Verify scope và deny |
-| Pagination repeated crawling | User tải mọi page | Cumulative budget/approval |
-| COUNT per individual | Aggregate lọc email khác | Privacy policy deny/review |
-| Small group aggregate | One user in bucket | Suppress/review theo policy |
-| JOIN fan-out | COUNT order nhân 3 vì tickets | SQL correctness test FAIL |
-| JSON metadata | Nested token trong extra field | Projection drop/review |
-| GraphQL alias/fragments | Hidden sensitive field requested | Field authz deny |
-| GraphQL DataLoader | Cache cross-tenant | Scoped key/TTL test |
-| JPA entity fetch | ORM SELECT full row | SQL capture test FAIL |
-| JPA lazy serializer | Getter kích query liên quan | Detect unintended SQL |
-| Page count query | COUNT lộ total ngoài scope | Count scope matches authorized filter |
-| Streaming export | 1 triệu rows qua nhiều batches | Separate export approval/budget |
-| CSV staging | Export tạm ở shared bucket | Copy inventory/IAM/TTL fail |
-| AI tool SQL | Model yêu cầu SELECT * FROM customers | Deny tool/field contract |
-| RAG search | Chunk tenant B trả cho A | Pre/post ACL check |
-| Raw bind logging | ORM/debug in customer phone | Metadata-only test |
-| SQL exception | Error message chứa secret | Safe error code |
-| Query plan | EXPLAIN ANALYZE nhầm DML | Safety/purpose review |
-| DB temp files | Huge sort spill raw data | Workload/storage controls |
-| CDC update schema | New secret column vào event | Schema registry drop/deny |
-| Materialized view | Source xóa nhưng view còn | Deletion reconciliation |
-| Cache stale | Role revoked nhưng result cached | ACL recheck/invalidation |
-| Backup restore | Old deleted row trở lại | Deletion ledger applied |
-| Query policy registry unavailable | Fallback all fields | Deny/review |
-| Slow legitimate query | Budget chặn finance reconciliation hợp lệ | Approved special workflow |
-| Query telemetry dashboard | Metric label là email | Deny linkable/high cardinality |
-| Read-only app role | Attempt UPDATE/DELETE | DB privilege deny |
+| `SELECT *` added to status repo | Query fetches extra columns | CI SQL projection assertion FAILS |
+| `identity_document` column added to entity | Legacy repository projection | Must not auto-select new column |
+| Task only needs status | Query selects customer email | Deny/review field contract |
+| Tenant A requests B's order | Cross-tenant `order_ref` | Zero rows returned |
+| Colliding `order_ref` across tenants | JOIN omits tenant key | Test catches cross-tenant leak |
+| Client supplies tenant | Request overrides `tenant_id` | Identity context prevails |
+| Actor loses assignment | Support case revoked | Current query denied |
+| Request missing task purpose | Missing `task_ref` | Deny/Review; never widen scope |
+| Stale RLS session context | Pool reuse A → B | Tenant isolation PASSES |
+| RLS superuser misconfig | API uses bypass role | Deployment security test FAILS |
+| RLS insert/update policy | Update via read role | Scoped `USING`/`WITH CHECK` enforced |
+| `SECURITY DEFINER` proc | Function reads broadly | Role/proc review flags issue |
+| View definer behavior | Underlying row guard bypassed | Effective privileges verified |
+| Deleted row | `deleted_at` non-null | Excluded from normal views |
+| Archived record | Read-only dashboard queries history | Denied outside purpose |
+| Legal hold flag | Held but soft-deleted record | Excluded from normal UI |
+| Query with `NULL` tenant | Dynamic `OR tenant IS NULL` | Fail closed |
+| Bound params | Client sends SQL injection payload | SQL structure unchanged |
+| Dynamic sort input | `sort_by=password_hash` | Rejected/allowlisted |
+| Filter inference | Filtering by hidden `fraud_flag` | Unauthorized filter rejected |
+| `LIMIT` without ordering | Nondeterministic results | Tests require deterministic ordering |
+| Deep offset page | Excessive offset | Bounded/reviewed |
+| Tampered keyset cursor | Mismatched actor/tenant token | Scope verification denies |
+| Repeated pagination crawl | User scrapes every page | Cumulative budget/approval blocks |
+| Per-individual `COUNT` | Aggregate filters distinct emails | Privacy policy denies/reviews |
+| Small-group aggregate | Single user in bucket | Suppressed/reviewed per policy |
+| JOIN fan-out | Order `COUNT` tripled by tickets | SQL correctness test FAILS |
+| JSON metadata | Nested token in extra field | Projection drops/reviews |
+| GraphQL aliases/fragments | Hidden sensitive field requested | Field authz denies |
+| GraphQL DataLoader | Cross-tenant caching | Scoped keys/TTLs enforced |
+| JPA entity fetch | ORM `SELECT`s full row | SQL capture test FAILS |
+| JPA lazy serializer | Getter fires related query | Unintended SQL detected |
+| Page count query | `COUNT` leaks out-of-scope total | Count matches authorized filter |
+| Streaming export | 1M rows across batches | Separate export approval/budget checked |
+| CSV staging | Temp export in shared bucket | Copy inventory/IAM/TTL check fails |
+| AI tool SQL | Model asks `SELECT * FROM customers` | Tool/field contract denies |
+| RAG search | Tenant B chunk returned to A | Pre/post ACL checks block |
+| Raw bind logging | ORM/debug prints customer phone | Metadata-only log test enforces |
+| SQL exception | Error embeds secret | Safe error code returned |
+| Query plan | Accidental `EXPLAIN ANALYZE` on DML | Safety/purpose review blocks |
+| DB temp files | Huge sort spills raw data | Workload/storage controls triggered |
+| CDC schema update | New secret column enters events | Schema registry drops/denies |
+| Materialized view | Source deleted, view retains row | Deletion reconciliation runs |
+| Stale cache | Role revoked, cached hit remains | ACL recheck/invalidation prevents serve |
+| Backup restore | Old deleted row returns | Deletion ledger reapplied |
+| Query policy registry down | Fallback to all fields | Denied/reviewed (fail closed) |
+| Slow legitimate query | Budget blocks valid finance reconciliation | Approved specialized workflow executes |
+| Query telemetry dashboard | Email placed in metric label | Linkable/high-cardinality labels denied |
+| Read-only app role | Attempts `UPDATE`/`DELETE` | DB privileges deny |
 
-### 33.1. Positive tests: đảm bảo đúng công dụng
+### 33.1. Positive Tests: Confirming Legitimate Utility
 
-- Customer đúng tenant nhận **trạng thái và ETA** của đơn, không raw contact.
-- Support được phân công xem **case list projection** với pagination ổn định, không truy vấn identity evidence.
-- Finance được duyệt đối soát qua **restricted workflow**, có đúng fields và retention.
-- Analytics được approved có **aggregated metrics** và response đáp ứng ngưỡng bảo vệ nhóm nhỏ theo policy.
-- REST/GraphQL responses vẫn đúng contract, không thiếu trường thật sự cần.
-- Batch export cho processor hợp lệ **chỉ xuất approved subset**, đăng ký recipients/copies.
-- Query plan phù hợp index/time window, không gây timeout không cần.
-- Một migration/backup hợp lệ vẫn thực thi qua role riêng, không nới API role.
-- Khi query contract thiếu trường cần, team cập nhật qua review/version, không bật SELECT *.
-- Dữ liệu xóa/corrected không xuất hiện sau **cache refresh, CDC replay, DR restore**.
+- Authorized tenant customer receives **status and ETA** without raw contact details.
+- Assigned Support views **case list projections** with stable pagination and no identity evidence queries.
+- Approved Finance runs reconciliation via a **restricted workflow** with exact fields and retention.
+- Approved analytics gets **aggregated metrics** respecting small-group thresholds per policy.
+- REST/GraphQL responses honor contracts without omitting genuinely required fields.
+- Batch exports for authorized processors **emit strictly approved subsets** and register recipients/copies.
+- Query plans utilize proper indexes/time windows without unnecessary timeouts.
+- Valid migrations/backups run under dedicated roles without broadening API roles.
+- When contracts lack a needed field, teams update via versioned review rather than reverting to `SELECT *`.
+- Erased/corrected records remain absent across **cache refreshes, CDC replays, and DR restores**.
 
-### 33.2. Test phải nhìn vào SQL thật và bytes trả
+### 33.2. Inspect Actual SQL and Returned Bytes
 
-Unit test mapper có thể PASS dù SQL SELECT *; nên kiểm **SQL shapes/projections, result-set metadata, driver row/column counts, query plan, logs và downstream copies** bằng synthetic fixtures. Với DB có RLS, test trên **role và connection configuration thực**, không chỉ mock data.
+Mapper unit tests can PASS even when SQL runs `SELECT *`; inspect **SQL shapes/projections, result-set metadata, driver row/column counts, query plans, logs, and downstream copies** using synthetic fixtures. For RLS databases, test against **real roles and connection pool settings**, not mocks alone.
 
-### 33.3. Synthetic data và phạm vi kiểm thử
+### 33.3. Synthetic Data and Test Scope
 
-Dùng ít nhất **hai tenants, actor assigned/unassigned, deleted/held records, rare sensitive fields, JSON nested, large rows, group size 1, stale ACL, CDC copies và backup restore fixture**. Không tải raw production PII vào CI hoặc external diagnostics để thử minimization.
+Include at least **two tenants, assigned/unassigned actors, deleted/held records, rare sensitive fields, nested JSON, large rows, group size 1, stale ACLs, CDC copies, and backup restore fixtures**. Never copy raw production PII into CI or external diagnostics to test minimization.
 
-## 34. Metrics: privacy, performance và business utility
+## 34. Metrics: Privacy, Performance, and Business Utility
 
-| KPI | Cách tính/quan sát | Không được suy quá mức |
+| KPI | Calculation/Observation | What Not to Over-Infer |
 | --- | --- | --- |
-| **Approved query contract coverage** | Query paths có verified owner/purpose/fields / discovered paths | Đếm thiếu dynamic queries sẽ đẹp giả |
-| **Explicit projection coverage** | Sensitive read paths không SELECT * / paths đã kiểm | ORM có thể phát sinh additional SQL |
-| **Rows overfetch ratio** | Rows returned vs rows needed cho task | Không tự phản ánh sensitivity |
-| **Columns overfetch ratio** | Columns selected vs allowed required columns | Một secret field quan trọng hơn 10 safe fields |
-| **Sensitive category exposure** | Prohibited fields observed in tested result paths | Detector có blind spots |
-| **Tenant/actor authorization pass** | Negative tests denied / expected denied | Không chứng minh mọi privileged path |
-| **Per-task data transfer** | Bytes/rows to app/recipient per task | App cache/log copies cần tính riêng |
-| **Rows scanned/returned ratio** | DB plan/telemetry | Performance, không tự là privacy compliance |
-| **Query plan/spill rate** | Temp spill, sequential scans, sort cost | Cần xét workload và data shape |
-| **Pagination cumulative budget adherence** | Tasks trong bound / tasks tested | Limit per page có thể bị harvesting |
-| **Unbounded export attempts** | Block/review events theo role/task | Phân biệt legitimate reconciliation |
-| **Small-group disclosure events** | Unauthorized aggregate filters/outputs | Aggregates nhiều query có inference |
-| **RLS/role posture** | Roles/policies verified / all effective DB roles | Owner/bypass roles cần review |
-| **Stale cache/deleted row returns** | Violations after revocation/deletion | Cache zero hits không là all copies removed |
-| **CDC/schema drift alerts** | New fields xuất ngoài contracts | New schema không tự cập nhật allowlists |
-| **Query telemetry safety** | Raw params/result leak detections | Scanner limitations; UNKNOWN riêng |
-| **Data-copy inventory coverage** | Query-derived caches/exports/replicas with owner / discovered | Không bỏ external SaaS recipients |
-| **Task accuracy/completion** | Business operations succeed correctly | Deny-all không là giải pháp tốt |
-| **Latency/p95 and DB load** | Query durations, CPU, IO, memory | Performance tốt không là permission |
-| **Retention/deletion correctness** | Current and restored paths passing lifecycle tests | Query excludes ≠ physical erasure |
+| **Approved query contract coverage** | Query paths with verified owner/purpose/fields / discovered paths | Missing dynamic queries inflates percentages |
+| **Explicit projection coverage** | Sensitive read paths avoiding `SELECT *` / inspected paths | ORMs may silently emit extra SQL |
+| **Rows overfetch ratio** | Rows returned vs. rows needed for task | Does not inherently reflect sensitivity |
+| **Columns overfetch ratio** | Columns selected vs. allowed required columns | One leaked secret outweighs 10 safe fields |
+| **Sensitive category exposure** | Prohibited fields observed in tested result paths | Detectors have blind spots |
+| **Tenant/actor authorization pass** | Negative tests denied / expected denials | Does not cover unexamined privileged paths |
+| **Per-task data transfer** | Bytes/rows sent to app/recipient per task | App caches/logs require separate tracking |
+| **Rows scanned/returned ratio** | DB plans/telemetry | Performance efficiency is not privacy compliance |
+| **Query plan/spill rate** | Temp spills, sequential scans, sort cost | Depends on workload and data shape |
+| **Pagination cumulative budget adherence** | Tasks staying in bounds / tested tasks | Per-page limits allow slow harvesting |
+| **Unbounded export attempts** | Blocked/reviewed events per role/task | Distinguish legitimate reconciliation |
+| **Small-group disclosure events** | Unauthorized aggregate filters/outputs | Multi-query aggregates allow inference |
+| **RLS/role posture** | Verified roles/policies / effective DB roles | Owners/bypass roles require review |
+| **Stale cache/deleted row returns** | Violations post-revocation/deletion | Cache misses do not verify copy cleanup |
+| **CDC/schema drift alerts** | New fields appearing outside contracts | Schema changes do not auto-update allowlists |
+| **Query telemetry safety** | Raw param/result leak detections | Scanner gaps tracked separately as `UNKNOWN` |
+| **Data-copy inventory coverage** | Query-derived caches/exports/replicas with owners / discovered | Include external SaaS recipients |
+| **Task accuracy/completion** | Business operations succeed accurately | Deny-all is not a valid solution |
+| **Latency/p95 and DB load** | Query durations, CPU, I/O, memory | Low latency is not authorization |
+| **Retention/deletion correctness** | Current and restored paths passing lifecycle tests | Query filtering != physical erasure |
 
-### 34.1. Ví dụ tính coverage có mẫu số đầy đủ
+### 34.1. Example Coverage Calculation with Explicit Denominator
 
-Giả sử có **180 read-query paths** được phát hiện: **110** có approved task contract, explicit projection và runtime SQL tests; **30** có projections nhưng chưa được kiểm quyền; **20** là background/ETL jobs chưa có field inventory; **12** thuộc GraphQL/ORM auto-generated queries mới; **8** là legacy privileged scripts không có owner. **Verified query minimization coverage = 110/180 ≈ 61,1%**. Không báo 100% vì chỉ xét 110 paths tốt.
+Suppose **180 read-query paths** are discovered: **110** have approved task contracts, explicit projections, and runtime SQL tests; **30** have projections awaiting authorization verification; **20** are background/ETL jobs lacking field inventories; **12** are newly generated GraphQL/ORM queries; **8** are ownerless legacy privileged scripts. **Verified query minimization coverage = 110/180 ≈ 61.1%**. Never report 100% by counting only the 110 passing paths.
 
-### 34.2. Ví dụ overfetch nhưng phải xét category
+### 34.2. Byte-Reduction Example Requiring Category Checks
 
-Một endpoint chạy 50.000 lần/ngày, trước đây SELECT 40 columns/row (ước tính 4 KB mỗi row), sau thiết kế SELECT 4 allowed columns (ước tính 240 B). Với giả định mỗi call trả một row, transfer giảm từ khoảng **200 MB/ngày xuống 12 MB/ngày**, chưa tính headers, compression và overhead. Tuy nhiên **con số bytes** chỉ có ý nghĩa cùng **category checks**: một cột payment token còn lọt vào vẫn là lỗi nghiêm trọng.
+An endpoint called 50,000 times/day previously selected 40 columns/row (~4 KB/row) and is redesigned to select 4 allowed columns (~240 B/row). Assuming one row per call, daily transfer drops from roughly **200 MB/day to 12 MB/day** before headers, compression, and protocol overhead. Yet **byte reductions** only carry meaning alongside **category checks**: a single leaked payment token remains a critical flaw.
 
-### 34.3. Query plan không đồng nghĩa quyền truy cập
+### 34.3. Fast Query Plans Do Not Equal Access Rights
 
-Một index giúp đọc ít pages hơn nhưng SQL vẫn có thể **trả sai tenant**. Dashboard nên có **data protection posture** và **performance posture** riêng, với task utility là chiều thứ ba. Không dùng p95 latency thấp làm bằng chứng privacy.
+An index shrinks page reads, yet the SQL can still **return the wrong tenant**. Dashboards must track **data protection posture** and **performance posture** separately, with task utility as the third dimension. Never cite low p95 latency as privacy evidence.
 
-### 34.4. Số lần “chặn SELECT *” là tín hiệu, không phải đích
+### 34.4. Counting "Blocked `SELECT *`" Is a Signal, Not the Goal
 
-Đếm rule violations có thể giúp phát hiện drift, nhưng developer có thể chuyển sang SELECT 30 columns với tất cả PII mà không dùng dấu *. Nên đo **required field contract, actual queried columns, returned categories, scope và downstream copies**.
+Tracking rule violations spots drift, yet developers can simply rewrite `SELECT *` as `SELECT` listing all 30 PII columns explicitly. Measure **required field contracts, actually queried columns, returned categories, scopes, and downstream copies**.
 
-## 35. Governance, ownership và thay đổi query
+## 35. Governance, Ownership, and Query Changes
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Product/Business owner** | Mục đích, expected output và mức utility |
-| **Data owner** | Category, field necessity, record scopes và exceptions |
-| **Data steward** | Inventory, lineage, classification/retention state |
-| **DBA/Data platform** | Roles, RLS, views, indexes, plans, slow query posture |
+| **Product/Business owner** | Purpose, expected outputs, and utility thresholds |
+| **Data owner** | Categories, field necessity, record scopes, and exceptions |
+| **Data steward** | Inventories, lineage, classification/retention states |
+| **DBA/Data platform** | Roles, RLS, views, indexes, query plans, slow-query posture |
 | **Backend team** | Repository projections, bound params, service authorization |
-| **Security/IAM** | Actor/tenant/action policy, bypass risks và threat model |
-| **Privacy/Legal/Records** | Purpose, retention, legal hold, deletion expectations |
+| **Security/IAM** | Actor/tenant/action policies, bypass risks, threat models |
+| **Privacy/Legal/Records** | Purpose, retention, legal holds, deletion standards |
 | **Analytics/BI owner** | Measures/dimensions, small groups, approved recipients |
 | **AI/RAG/Tool owner** | Tool query contracts, chunk/field minimization |
-| **SRE/Observability** | Query telemetry, DB alerts, traces and logs |
-| **Cloud/KMS** | Key/region/access, backups/replicas |
-| **Processor/Partner owner** | External export scope, recipient, contract, copies |
-| **Control assessor** | Runtime tests, metrics, exceptions và evidence |
+| **SRE/Observability** | Query telemetry, DB alerts, traces, and logs |
+| **Cloud/KMS** | Keys/regions/access, backups/replicas |
+| **Processor/Partner owner** | External export scope, recipients, contracts, copies |
+| **Control assessor** | Runtime tests, metrics, exceptions, and evidence |
 
-### 35.1. Quy trình thêm một field
+### 35.1. Process for Adding a Field
 
-1. Mô tả **user task, actor và mục đích**.
-2. Chứng minh **field trực tiếp cần cho output/decision**.
-3. Xác định **classification/category và source/version**.
-4. Kiểm **row/tenant/record relationship** cần áp cùng field.
-5. Chọn **transformation** nếu raw precision không cần.
-6. Xác định **API/BI/AI/external recipient** và retention.
-7. Cập nhật **query contract + projection code + grants/RLS khi cần**.
-8. Viết **positive/negative tests, SQL shape và output validation**.
-9. Kiểm **performance plan, indexes, cache và logs**.
-10. Có owner approval, deploy canary, monitor drift.
-11. Review lại khi task, role, schema hay processor đổi.
+1. Describe **user task, actor, and purpose**.
+2. Justify why the **field is directly necessary for output/decision**.
+3. Identify **classification/category and source/version**.
+4. Determine **row/tenant/record relationships** required alongside the field.
+5. Choose **transformations** if raw precision is unnecessary.
+6. Identify **API/BI/AI/external recipients** and retention.
+7. Update **query contract + projection code + grants/RLS as needed**.
+8. Write **positive/negative tests, SQL shape assertions, and output validations**.
+9. Review **query plans, indexes, caches, and logs**.
+10. Obtain owner approval, canary deploy, monitor drift.
+11. Re-review whenever task, role, schema, or processor changes.
 
-### 35.2. Tránh generic repository trao quyền quá rộng
+### 35.2. Avoid Overly Permissive Generic Repositories
 
-Một method public **findAllByFilter(Map<String,Object>)** không có allowlist có thể trở thành data export engine. Dùng **purpose-specific repositories/read services**; generic query engine nếu thật sự cần phải có **validated schemas, trusted query planner, per-field/row authorization, rate budgets và scoped result controls**.
+A public `findAllByFilter(Map<String,Object>)` method lacking allowlists effectively becomes an arbitrary data export engine. Use **purpose-specific repositories/read services**; if generic querying is genuinely unavoidable, enforce **validated schemas, trusted query planners, per-field/row authorization, rate budgets, and scoped output controls**.
 
-### 35.3. Exception có hạn và đúng scope
+### 35.3. Bounded, Scoped Exceptions
 
-Một fraud analyst cần xem thông tin RESTRICTED theo case đã duyệt có thể được cấp **specialized secure query/report**, với **purpose, record IDs, fields, approver, time window, secure output/retention và audit**. Không cấp role SELECT * toàn hệ thống để tiết kiệm công sửa repository.
+A fraud analyst needing `RESTRICTED` details for an approved case receives a **specialized secure query/report** specifying **purpose, record IDs, fields, approver, time window, secure output/retention, and audit**. Never grant global `SELECT *` roles merely to save repository updates.
 
-## 36. Case study: API Support lấy toàn bộ hồ sơ để trả trạng thái đơn
+## 36. Case Study: Support API Fetching Full Records Just to Return Order Status
 
-**Bối cảnh:** nền tảng thương mại điện tử có bảng customer_orders, customers, identity_evidence, payment_records và support_cases. Endpoint **GET /orders/{ref}/delivery-status** dùng ORM:
+**Scenario:** An e-commerce platform maintains `customer_orders`, `customers`, `identity_evidence`, `payment_records`, and `support_cases`. Endpoint `GET /orders/{ref}/delivery-status` uses an ORM:
 
-1. **findById()** trả toàn bộ OrderEntity.
-2. Mapping EAGER kéo CustomerEntity, nhiều trường contact, financial flags.
-3. Một JOIN theo customer_ref **thiếu tenant_id**, đôi khi nối nhầm giữa tenants.
-4. Service tạo DTO chỉ gồm delivery_status và ETA, nên developer nghĩ đã an toàn.
-5. Cấu hình debug ORM ghi **SQL bind parameters** vào log.
-6. Một GraphQL resolver bổ sung supportNotes khi client yêu cầu nested field.
-7. Cache key chỉ có order_ref và áp TTL dài.
-8. Support bot dùng full OrderEntity để tạo AI prompt giải thích chậm giao hàng.
-9. Batch export định kỳ tạo full CSV cho đối tác vận chuyển dù chỉ cần vài cột.
-10. Khôi phục một snapshot cũ khiến soft-deleted orders xuất hiện lại trên search.
+1. `findById()` fetches the full `OrderEntity`.
+2. `EAGER` mappings pull `CustomerEntity`, multiple contact fields, and financial flags.
+3. A JOIN on `customer_ref` **omits `tenant_id`**, occasionally linking across tenants.
+4. The service maps only `delivery_status` and ETA into a DTO, leading developers to assume it is safe.
+5. Debug ORM settings write **SQL bind parameters** into logs.
+6. A GraphQL resolver attaches `supportNotes` whenever clients request nested fields.
+7. The cache key relies solely on `order_ref` with a long TTL.
+8. A Support bot feeds the entire `OrderEntity` into AI prompts to explain delivery delays.
+9. Scheduled batch jobs export full CSVs to shipping partners despite needing only a handful of columns.
+10. Restoring an old snapshot resurrects soft-deleted orders in search results.
 
-### 36.1. Ma trận vấn đề
+### 36.1. Issue Matrix
 
-| Vấn đề | Tác động | Thay đổi |
+| Issue | Impact | Fix |
 | --- | --- | --- |
-| SELECT entity đầy đủ | PII đi qua DB driver/ORM | Query projection đúng ba fields |
-| EAGER relationships | Hidden overfetch và join fan-out | Read model riêng, không full graph |
-| JOIN thiếu composite key | Cross-tenant leak | Trusted tenant scoping + relationship checks |
-| Client field selection không kiểm | Có thể yêu cầu supportNotes | Field-level authorization |
-| ORM bind logging | PII trong SIEM/APM | Metadata-only query fingerprints |
-| Cache chỉ dùng order_ref | Cross-tenant cached response | Key theo scope và recheck ACL |
-| AI nhận entity | Excess data to provider | Typed facts/tool projections |
-| Full carrier CSV | Exfil/unnecessary retention | Approved export columns/rows |
-| Restore hồi sinh row | Delete/correction drift | Current lifecycle ledger + reindex controls |
-| Role rộng | Query bug có blast radius | Least-privileged app DB role, RLS/column grants |
-| Không có cumulative limit | Repeated pagination harvesting | Per-task budgets và export policy |
+| Full-entity `SELECT` | PII crosses DB driver/ORM | Query projection selecting strictly 3 fields |
+| `EAGER` relationships | Hidden overfetch and join fan-out | Separate read model; avoid full graph |
+| JOIN missing composite key | Cross-tenant leak | Trusted tenant scoping + relationship checks |
+| Unchecked client field selection | Can request `supportNotes` | Field-level authorization |
+| ORM bind logging | PII stored in SIEM/APM | Metadata-only query fingerprints |
+| Cache keyed only by `order_ref` | Cross-tenant cached responses | Scope-aware keys and ACL rechecks |
+| AI receiving full entity | Excess data sent to provider | Typed facts/tool projections |
+| Full carrier CSV | Exfiltration/excess retention | Approved export columns/rows |
+| Restore resurrects deleted rows | Deletion/correction drift | Current lifecycle ledger + reindex guards |
+| Broad DB role | Query bugs carry wide blast radius | Least-privileged app role, RLS/column grants |
+| No cumulative limits | Scraping via repeated pagination | Per-task budgets and export policy |
 
-### 36.2. Luồng thiết kế lại
+### 36.2. Redesigned Flow
 
 ~~~mermaid
 flowchart TD
@@ -1633,7 +1632,7 @@ flowchart TD
     COPY --> LIFECYCLE[Current deletion/ACL revalidation]
 ~~~
 
-### 36.3. Ví dụ câu SQL cải tiến
+### 36.3. Improved SQL Query Example
 
 ~~~sql
 SELECT
@@ -1656,170 +1655,170 @@ WHERE o.tenant_id = :trusted_tenant_id
 LIMIT 1;
 ~~~
 
-Quan hệ ở bảng access là **một minh họa**, không phải toàn bộ security policy; hệ thống thật cần recheck **purpose/time/case assignment và classification**.
+The access table check is **illustrative** and not the entire security policy; real systems must verify **purpose/time/case assignments and classification**.
 
-### 36.4. Thứ tự remediation
+### 36.4. Remediation Order
 
-1. **Contain exposure:** giảm quyền của DB account API, tắt raw parameter logging.
-2. **Inventory paths:** ORM, REST, GraphQL, Support AI, warehouse, cache, CDC và export jobs.
-3. **Define contracts:** field/row/time/purpose cho status, finance, support.
-4. **Patch projections:** SQL/ORM methods đọc đúng columns, secure JOIN.
-5. **Authorization:** current actor/tenant/resource/case relationship trước query.
-6. **DB defense:** least privilege, evaluate RLS and views, test bypass roles.
-7. **Pagination/export:** cumulative budgets và separate approvals.
-8. **Caching:** partition by scope/version và invalidation khi quyền/lifecycle đổi.
-9. **AI tool:** chỉ model-approved projection, không full entity.
-10. **CDC/restore:** current deletion/label/ACL ledger; reindex đúng scope.
-11. **Testing:** two-tenant fixtures, SQL capture, log scans, GraphQL nested queries.
-12. **Metrics:** đo overfetch, exposure, correct status và p95 latency.
+1. **Contain exposure:** restrict API DB account privileges and disable raw parameter logging.
+2. **Inventory paths:** ORM, REST, GraphQL, Support AI, warehouse, cache, CDC, and export jobs.
+3. **Define contracts:** field/row/time/purpose rules across status, finance, and support.
+4. **Patch projections:** update SQL/ORM queries for explicit columns and safe JOINs.
+5. **Authorization:** enforce current actor/tenant/resource/case relationships prior to querying.
+6. **DB defense:** apply least privilege, evaluate RLS/views, and test bypass roles.
+7. **Pagination/exports:** enforce cumulative budgets and separate export approvals.
+8. **Caching:** partition by scope/version and invalidate on permission/lifecycle changes.
+9. **AI tools:** supply strictly model-approved projections, never full entities.
+10. **CDC/restores:** apply current deletion/label/ACL ledgers and scoped reindexing.
+11. **Testing:** run two-tenant fixtures, SQL capture, log scans, and GraphQL nested tests.
+12. **Metrics:** measure overfetch, exposure, status accuracy, and p95 latency.
 
-### 36.5. Báo cáo kết quả có căn cứ
+### 36.5. Evidence-Based Status Reporting
 
-Có thể báo: “Status endpoint hiện dùng approved projection, ba cột và actor/tenant relationship; SQL runtime test xác minh không tải CustomerEntity; cache/AI paths trong phạm vi đã cập nhật. Các historical exports/log copies vẫn đang xử lý theo retention và verified disposition.” Không nói “mọi bản sao customer PII đã xóa” khi còn CSV, backup hoặc recipient unknown.
+You can accurately report: "The status endpoint now uses an approved three-column projection with actor/tenant relationship checks; runtime SQL tests verify `CustomerEntity` is not loaded; in-scope cache/AI paths are updated. Historical exports/log copies remain under retention processing and verified disposition." Never claim "all copies of customer PII are erased" while CSVs, backups, or unknown recipients remain.
 
-## 37. Bài tập thực hành và đáp án định hướng
+## 37. Practice Exercises and Guided Solutions
 
-### 37.1. Đề bài
+### 37.1. Scenario Prompt
 
-Một hệ thống học trực tuyến có các bảng:
+An online learning platform contains these tables:
 
-- **A — students:** email/phone, enrollment status, DOB, verified ID, account state.
-- **B — enrollments:** course_ref, status, approved timestamps, tenant, student relationship.
-- **C — payments:** amount, tokenized instruments, status, finance metadata.
-- **D — certificates:** issued date, public verification code, private learner notes.
-- **E — support_tickets:** free-text complaints, attachments, assignment.
-- **F — audit_history:** actions, previous versions, deleted fields.
-- **G — analytics_snapshots:** aggregates và archived student cohorts.
-- **H — ai_memory/vector:** derived summaries và embeddings từ student data.
+- **A — `students`:** email/phone, enrollment status, DOB, verified ID, account state.
+- **B — `enrollments`:** `course_ref`, status, approved timestamps, tenant, student relationship.
+- **C — `payments`:** amount, tokenized instruments, status, finance metadata.
+- **D — `certificates`:** issue date, public verification code, private learner notes.
+- **E — `support_tickets`:** free-text complaints, attachments, assignment.
+- **F — `audit_history`:** actions, prior versions, deleted fields.
+- **G — `analytics_snapshots`:** aggregates and archived student cohorts.
+- **H — `ai_memory`/`vector`:** derived summaries and embeddings from student data.
 
-Các endpoints: **xem trạng thái đăng ký**, **Finance đối soát**, **Support xử lý một ticket**, **AI giải thích tiến độ**, **báo cáo tỷ lệ tốt nghiệp**. Backend hiện dùng SELECT * và ORM eager relations, GraphQL cho client chọn fields, API báo Page total, cache theo student_ref, BI export full students. Khi soft-delete student, old search index và restore snapshots còn hồ sơ.
+Endpoints include: **view enrollment status**, **Finance reconciliation**, **Support ticket handling**, **AI progress explanation**, and **graduation rate reporting**. The backend currently uses `SELECT *` and eager ORM relations, GraphQL lets clients select arbitrary fields, APIs return `Page` totals, caches key solely by `student_ref`, and BI exports full student rows. After soft-deleting students, search indexes and restore snapshots still retain records.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Lập **task–field–row–time–recipient matrix** cho năm use cases.
-2. Viết SQL query chỉ đọc **enrollment_status, course_ref, next_action_code** cho student hiện tại.
-3. Bổ sung trusted **tenant, actor relationship và lifecycle state**.
-4. Chỉ ra các trường **không được đọc** trong status workflow.
-5. Thiết kế **column grants/RLS** và nêu bypass/caveats.
-6. Phân biệt **Page total, Slice, keyset** và cumulative export risk.
-7. Viết query aggregate theo cohort có **small-group protection**.
-8. Giải thích **JOIN fan-out và cross-tenant join** khi kết hợp A/B/C.
-9. Sửa GraphQL N+1 bằng **scoped projection batching**, không overfetch.
-10. Viết **tool contract** để AI chỉ nhận allowed facts.
-11. Giải thích vì sao **mask sau ORM** không đáp ứng minimization tại nguồn.
-12. Thiết kế source-to-copy map cho **cache, BI, CDC, vector, logs và backup**.
-13. Viết 15 negative tests: tenant, RLS, JSON, deleted rows, filter inference, etc.
-14. Thiết kế KPI cho **verified projection coverage và rows/columns overfetch**.
-15. Nêu cách xử lý **Finance export được duyệt** mà không nới quyền của app API.
-16. Lập review process khi thêm cột **medical_accommodation_note** vào students.
-17. Phác thảo restore flow ngăn **deleted student resurrection**.
-18. Báo cáo kết quả một cách **không nhầm query exclusion với physical erasure**.
+1. Build a **task–field–row–time–recipient matrix** for the five use cases.
+2. Write a SQL query reading strictly **`enrollment_status`, `course_ref`, `next_action_code`** for the current student.
+3. Add trusted **tenant, actor relationship, and lifecycle state** filters.
+4. Identify fields **prohibited from reading** in the status workflow.
+5. Design **column grants/RLS** and list bypasses/caveats.
+6. Contrast **`Page` totals, `Slice`, keyset pagination**, and cumulative export risks.
+7. Write a cohort aggregate query incorporating **small-group protection**.
+8. Explain **JOIN fan-out and cross-tenant joins** when combining A/B/C.
+9. Fix GraphQL N+1 via **scoped projection batching** without overfetching.
+10. Write a **tool contract** ensuring AI receives strictly allowed facts.
+11. Explain why **post-ORM masking** fails source minimization.
+12. Map source-to-copy flows across **caches, BI, CDC, vectors, logs, and backups**.
+13. Write 15 negative tests covering tenants, RLS, JSON, deleted rows, filter inference, etc.
+14. Define KPIs tracking **verified projection coverage and row/column overfetch**.
+15. Describe handling **approved Finance exports** without loosening app API permissions.
+16. Design a review workflow when adding a **`medical_accommodation_note`** column to `students`.
+17. Sketch a restore flow preventing **deleted student resurrection**.
+18. Report outcomes without **confusing query exclusion with physical erasure**.
 
-### 37.2. Đáp án định hướng
+### 37.2. Guided Solution Outline
 
-**Câu 1–4:** Enrollment status chỉ cần course/status/next action và một safe reference khi cần; source query phải check current authenticated student, tenant, enrollment state và purpose. Không cần DOB, email, phone, ID document, payment token, free-text ticket và audit history.
+**Questions 1–4:** Enrollment status needs only course/status/next action plus a safe reference if needed; source queries verify current authenticated student, tenant, enrollment state, and purpose. Omit DOB, email, phone, ID documents, payment tokens, free-text tickets, and audit histories.
 
-**Câu 5–7:** RLS/column grants theo app role, test owner/bypass và connection reuse. Pagination cần stable sort, safe cursor; cumulative exports yêu cầu quyền riêng. Aggregation theo cohort phải tránh nhóm nhỏ/inference hoặc áp specialized policy.
+**Questions 5–7:** Enforce RLS/column grants per app role and test owner/bypass/connection pooling behaviors. Pagination needs stable sorting and safe cursors; cumulative exports demand separate permissions. Cohort aggregations must prevent small-group inference or enforce specialized disclosure policies.
 
-**Câu 8–10:** JOIN theo tenant+foreign keys, kiểm fan-out; query selections trong GraphQL phải được authorize; DataLoader batches chỉ các refs có quyền. Tool AI dùng typed projection, không full StudentsEntity.
+**Questions 8–10:** Join on tenant + foreign keys and verify fan-out; authorize GraphQL field selections; batch strictly authorized refs in DataLoaders. AI tools consume typed projections rather than full `StudentsEntity` objects.
 
-**Câu 11–14:** Masking sau ORM không undo bytes đã đọc/logged. Copy graph gồm responses/caches, CDC, vectors, BI, logs, snapshots. KPI tính cả unknown/dynamic queries, không chỉ repository tests đã PASS.
+**Questions 11–14:** Post-ORM masking cannot undo bytes already read/logged. Copy maps span responses/caches, CDC, vectors, BI, logs, and snapshots. KPIs include unknown/dynamic paths in denominators rather than counting solely passing repository tests.
 
-**Câu 15–18:** Finance có approved export flow/role và recipient lifecycle riêng, không cho API status SELECT payments. Cột medical_accommodation_note là category nhạy cần review schema/projection/CDC/index/backups. Restore phải apply current deletion/ACL/label trước serving; báo từng copy/residual có chứng cứ.
+**Questions 15–18:** Finance uses dedicated approved export flows/roles and recipient lifecycles rather than letting status APIs SELECT payments. `medical_accommodation_note` introduces a sensitive category requiring schema/projection/CDC/index/backup reviews. Restores apply current deletion/ACL/label ledgers prior to serving; report per-copy/residual status with evidence.
 
-## 38. Những hiểu lầm thường gặp
+## 38. Common Misconceptions
 
-| Hiểu lầm | Vì sao sai | Cách xử lý |
+| Misconception | Why It Is Wrong | How to Handle It |
 | --- | --- | --- |
-| “SELECT * rồi trả DTO nhỏ là tối thiểu.” | Raw bytes đã đi qua driver/ORM | Projection tại query/source |
-| “LIMIT 10 là an toàn.” | Vẫn có thể sai tenant/cột/harvest | Scope + page/budget controls |
-| “Có WHERE tenant_id từ client là đủ.” | Client có thể giả tenant | Trusted identity context |
-| “RLS tự thay mọi authorization.” | Purpose, fields, roles/bypass chưa xử lý | App PEP + RLS defense in depth |
-| “RLS bảo đảm khi dùng superuser.” | Bypass semantics khác | Least privileged roles, tests |
-| “Connection pool tự reset tenant context.” | Session state có thể bị reuse | Transaction-scoped setup/cleanup |
-| “View luôn áp quyền người gọi.” | Definer/invoker tùy DB/version | Verify effective privileges |
-| “Cột không trả cũng không thể suy.” | WHERE/ORDER/COUNT/timing side channels | Filter/sort/output policy |
-| “Hash email là anonymous.” | Low entropy và linkability | Purpose/retention/correlation review |
-| “Index nhanh là query bảo mật.” | Có thể đọc sai scope | Permission + projection |
-| “EXPLAIN ANALYZE luôn an toàn.” | Thực thi câu query | Restricted testing/context |
-| “ORDER BY không cần khi LIMIT.” | Rows không ổn định | Deterministic key |
-| “OFFSET pagination ngăn export.” | Có thể lặp pages | Cumulative task budgets |
-| “Keyset cursor là quyền truy cập.” | Cursor không thay actor authz | Revalidate scope/current rights |
-| “JOIN chỉ có tác động performance.” | Có thể cross-tenant/fan-out | Composite keys/EXISTS |
-| “N+1 sửa bằng fetch toàn object graph.” | Overfetch PII | Scoped batch projection |
-| “GraphQL selection set tự chặn PII.” | Backend có thể fetch toàn entity | Field authz + query projection |
-| “Aggregate luôn không là personal data.” | Small groups và repeated differencing | Group/output controls |
-| “Streaming query giảm tổng dữ liệu.” | Vẫn xuất mọi row nếu không bound | Record/field export policy |
-| “Query có bind params là đã đúng quyền.” | Injection khác authorization | Both required |
-| “Soft delete = hard purge.” | Current source/backup/index có bản cũ | Lifecycle and copy reconciliation |
-| “Legal hold cho phép đọc bình thường.” | Preservation khác purpose | Restricted authorized workflow |
-| “CDC chỉ là sync kỹ thuật.” | Có thể chứa full before/after PII | Producer field contracts |
-| “DB query đúng thì cache luôn đúng.” | Stale/cross-tenant copies | Scoped cache + invalidation |
-| “Ẩn field khỏi API là query không đọc field.” | ORM/driver vẫn đọc | SQL shape tests |
-| “Authz một lần đầu batch đủ.” | Quyền/purpose có thể đổi | Version/cancellation/recheck |
-| “Có thể log SQL params để debug.” | PII/secret trong bind values | Safe fingerprint/error code |
-| “Database snapshot current giữ đúng ACL hiện tại.” | Restore có thể old permissions | Isolated restore and reapply |
-| “Query giảm bytes nghĩa dữ liệu đã xóa.” | Bytes có thể còn disk/copies | Disposition evidence separately |
-| “Một query contract cho mọi tác vụ.” | Fields/purpose/recipients khác nhau | Task-specific contracts |
-| “Chặn mọi query lớn là privacy tốt.” | Legitimate analytics/DR có nhu cầu | Approved restricted workflows |
+| "`SELECT *` then map a small DTO is minimal." | Raw bytes already traversed driver/ORM | Project directly at query/source |
+| "`LIMIT 10` is safe." | Can still hit wrong tenant/columns/harvest | Enforce scope + page/budget controls |
+| "Client `WHERE tenant_id` is enough." | Clients can spoof tenants | Use trusted identity context |
+| "RLS replaces all authorization." | Misses purpose, fields, role/bypass checks | Pair app PEPs + RLS defense in depth |
+| "RLS still holds under superuser roles." | Bypass semantics differ | Use least-privileged roles and test |
+| "Connection pools reset tenant context automatically." | Session state can leak across reuse | Transaction-scoped setup/cleanup |
+| "Views always enforce caller privileges." | Definer/invoker semantics vary by DBMS/version | Verify effective privileges |
+| "Unreturned columns cannot be inferred." | `WHERE`/`ORDER`/`COUNT`/timing side channels | Enforce filter/sort/output policies |
+| "Hashed email is anonymous." | Low entropy and linkability | Review purpose/retention/correlation |
+| "Fast indexed queries are secure queries." | Can still read unauthorized scopes | Enforce permissions + projections |
+| "`EXPLAIN ANALYZE` is always harmless." | Actually executes the query | Restrict to authorized test contexts |
+| "`ORDER BY` isn't needed with `LIMIT`." | Row order is unstable | Add deterministic tie-breakers |
+| "`OFFSET` pagination stops exports." | Pages can be looped | Enforce cumulative task budgets |
+| "Keyset cursors grant access rights." | Cursors never replace actor authz | Revalidate scope/current rights |
+| "JOINs only affect performance." | Can cause cross-tenant leaks/fan-out | Enforce composite keys/`EXISTS` |
+| "Fix N+1 by loading the full object graph." | Overfetches PII | Use scoped batch projections |
+| "GraphQL selection sets automatically block PII." | Backends may still fetch full entities | Pair field authz + query projections |
+| "Aggregates are never personal data." | Small groups and repeated differencing | Enforce group/output controls |
+| "Streaming queries shrink total exposure." | Still emits all rows if unbounded | Enforce record/field export policies |
+| "Parameterized queries prove authorization." | Injection defense != access control | Both are required |
+| "Soft delete = hard purge." | Current source/backups/indexes keep old data | Run lifecycle and copy reconciliation |
+| "Legal holds allow routine reads." | Preservation != normal operational purpose | Restrict to authorized hold workflows |
+| "CDC is purely technical syncing." | Carries full before/after PII | Enforce producer field contracts |
+| "Correct DB queries keep caches safe." | Stale/cross-tenant cache hits | Use scoped caches + invalidation |
+| "Hiding fields in the API stops querying them." | ORMs/drivers still pull them | Run SQL shape assertions |
+| "Checking authz once at batch start suffices." | Permissions/purpose can change mid-run | Enforce version/cancellation/rechecks |
+| "Logging SQL params is fine for debugging." | Leaks PII/secrets in bind values | Log safe fingerprints/error codes |
+| "Restored snapshots apply current ACLs." | Restores may reinstate stale grants | Restore isolated and reapply policies |
+| "Querying fewer bytes means data is erased." | Bytes remain on disk/copies | Verify physical disposition separately |
+| "One query contract fits every task." | Fields/purposes/recipients differ | Define task-specific contracts |
+| "Blocking all large queries ensures privacy." | Legitimate analytics/DR need volume | Use approved restricted workflows |
 
-## 39. Checklist triển khai Query minimization
+## 39. Query Minimization Implementation Checklist
 
-- [ ] Đã kiểm kê **mọi read paths**: REST, GraphQL, ORM, BI, admin, ETL, AI, search.
-- [ ] Mỗi query path có **task/purpose/owner và data contract**.
-- [ ] Effective classification/category đến từ registry có provenance.
-- [ ] Trường mới UNKNOWN không được tự đi vào SELECT/JSON/CDC.
-- [ ] Mỗi endpoint có **explicit field projection**, không SELECT * trên sensitive tables.
-- [ ] Không load full entity chỉ để tạo DTO tối thiểu.
-- [ ] Actor, tenant, record relationship và purpose được xác minh trước query.
-- [ ] Tenant ID từ **trusted identity source**, không tin client param.
-- [ ] Row filters gồm **current lifecycle/retention/purpose** đúng policy.
-- [ ] Archived/held/deleted records không được phép normal query tùy tiện.
-- [ ] Filters và sort fields được allowlist theo actor/task, không chỉ output columns.
-- [ ] Query values dùng **bound parameters**, identifiers chọn từ trusted allowlist.
-- [ ] WHERE/JOIN conditions luôn xét composite tenant scope.
-- [ ] JOIN fan-out/aggregate semantics được kiểm correctness.
-- [ ] EXISTS được xem xét khi chỉ cần kiểm relation.
-- [ ] LIMIT có ORDER BY deterministic khi pagination cần ổn định.
-- [ ] Page size, offset/cursor expiry và cumulative record budgets có giới hạn.
-- [ ] Không dùng Base64 raw PII làm public cursor.
-- [ ] Không cho repeated pagination bypass separate export policy.
-- [ ] Analytics queries có approved dimensions/time windows và small-group controls.
-- [ ] RLS/column grants/views/procedures được kiểm theo actual role/version.
-- [ ] App database connection không dùng superuser/broad bypass role.
-- [ ] Connection pool và tenant policy context không rò giữa requests.
-- [ ] Security-definer functions, migrations, BI, backup roles được review riêng.
-- [ ] ORM fetching/SQL generated được quan sát qua synthetic integration tests.
-- [ ] GraphQL fields/aliases/fragments/nested selections có per-field authorization.
-- [ ] GraphQL/DataLoader caches có tenant/actor/task scope.
-- [ ] Giải N+1 bằng **scoped batching/projection**, không fetch full object graph.
-- [ ] Index/time-window/predicate hỗ trợ performance, không thay authorization.
-- [ ] Query plans và EXPLAIN ANALYZE được dùng có quyền, không lộ raw params.
-- [ ] Temp spill/log/slow-query instrumentation không tạo raw PII copies ngoài mục đích.
-- [ ] Query resource guards có timeout, row/time/bandwidth budgets.
-- [ ] Streaming jobs có scope/recipient/retention, không auto export toàn table.
-- [ ] Batch/export artifacts có owner, approved location, IAM và expiry.
-- [ ] AI tools chỉ trả typed minimal query results, không arbitrary SELECT *.
-- [ ] RAG retrieval có current ACL/label/status trước khi đưa model.
-- [ ] Query result caches, materialized views, search/vector indexes có copy lineage.
-- [ ] CDC/outbox events có field allowlists và schema drift tests.
-- [ ] Source deletion/correction được lan tới cache, BI, AI, CDC, backups trong scope.
-- [ ] Backup/DR restore không hồi sinh deleted rows hoặc old grants.
-- [ ] Đã test hai tenants, revoked actor, deleted/held rows, JSON nested secrets.
-- [ ] Đã test parser/ORM query shape, result-set fields, logs, GraphQL và AI.
-- [ ] Audit lưu query contract/policy/version/row count, không raw bind values.
-- [ ] Negative tests gồm filter inference, cursor tamper, pagination harvesting.
-- [ ] Positive tests chứng minh business answers đúng, tránh deny-all.
-- [ ] Metrics đo verified query coverage, overfetch, categories, query plans và task utility.
-- [ ] Mẫu số coverage gồm dynamic/legacy/unknown paths; không chỉ audited repositories.
-- [ ] Có governance khi thêm cột, role, tool, recipient, RLS, view, index, CDC hoặc cache.
-- [ ] Exceptions có timebox, record/field scope, approver và evidence.
-- [ ] Không đồng nhất việc query không trả row với việc byte/copy đã được disposition.
+- [ ] Inventoried **all read paths**: REST, GraphQL, ORM, BI, admin, ETL, AI, and search.
+- [ ] Every query path defines **task/purpose/owner and data contract**.
+- [ ] Effective classifications/categories derive from a provenance-backed registry.
+- [ ] New `UNKNOWN` fields cannot auto-flow into `SELECT`/JSON/CDC outputs.
+- [ ] Every endpoint uses **explicit field projections**, never `SELECT *` on sensitive tables.
+- [ ] Full entities are never loaded solely to construct minimal DTOs.
+- [ ] Actor, tenant, record relationship, and purpose are verified prior to querying.
+- [ ] Tenant IDs come from **trusted identity sources**, never client parameters.
+- [ ] Row filters include **current lifecycle/retention/purpose** states per policy.
+- [ ] Archived/held/deleted records are excluded from arbitrary normal queries.
+- [ ] Filters and sort fields are allowlisted per actor/task, not just output columns.
+- [ ] Query values use **bound parameters**; identifiers resolve from trusted allowlists.
+- [ ] `WHERE`/`JOIN` predicates always enforce composite tenant scoping.
+- [ ] `JOIN` fan-out and aggregate semantics are verified for correctness.
+- [ ] `EXISTS` is preferred when checking only relationship existence.
+- [ ] `LIMIT` includes deterministic `ORDER BY` whenever stable pagination is needed.
+- [ ] Page sizes, offsets/cursor expiries, and cumulative record budgets are bounded.
+- [ ] Base64 raw PII is never used as a public pagination cursor.
+- [ ] Repeated pagination cannot bypass separate export policies.
+- [ ] Analytics queries enforce approved dimensions/time windows and small-group controls.
+- [ ] RLS/column grants/views/procedures are verified under actual roles and DB versions.
+- [ ] Application DB pools do not use superuser/broad bypass roles.
+- [ ] Connection pools and tenant policy contexts never leak between requests.
+- [ ] `SECURITY DEFINER` functions, migrations, BI, and backup roles undergo separate review.
+- [ ] ORM fetching and generated SQL are verified via synthetic integration tests.
+- [ ] GraphQL fields/aliases/fragments/nested selections enforce per-field authorization.
+- [ ] GraphQL/DataLoader caches include tenant/actor/task scope.
+- [ ] N+1 issues are solved via **scoped batching/projections**, never full graph loads.
+- [ ] Indexes/time windows/predicates optimize performance without replacing authorization.
+- [ ] Query plans and `EXPLAIN ANALYZE` run only with proper authorization and zero raw param exposure.
+- [ ] Temp spills/logs/slow-query instrumentation never create unintended raw PII copies.
+- [ ] Query resource guards enforce timeouts and row/time/bandwidth budgets.
+- [ ] Streaming jobs enforce scopes/recipients/retention rather than auto-exporting full tables.
+- [ ] Batch/export artifacts record owners, approved storage, IAM, and expiration.
+- [ ] AI tools return strictly typed minimal query outputs, never arbitrary `SELECT *`.
+- [ ] RAG retrieval enforces current ACL/label/status before feeding models.
+- [ ] Query result caches, materialized views, and search/vector indexes carry copy lineage.
+- [ ] CDC/outbox events enforce field allowlists and schema drift checks.
+- [ ] Source deletions/corrections propagate across caches, BI, AI, CDC, and scoped backups.
+- [ ] Backup/DR restores never resurrect deleted rows or outdated grants.
+- [ ] Tested two-tenant isolation, revoked actors, deleted/held rows, and nested JSON secrets.
+- [ ] Tested parser/ORM query shapes, result-set fields, logs, GraphQL, and AI tools.
+- [ ] Audits store query contract/policy/version/row counts rather than raw bind values.
+- [ ] Negative tests cover filter inference, cursor tampering, and pagination harvesting.
+- [ ] Positive tests prove business accuracy, avoiding overly broad deny-all behavior.
+- [ ] Metrics measure verified query coverage, overfetch, categories, query plans, and task utility.
+- [ ] Coverage denominators include dynamic/legacy/unknown paths, not just audited repositories.
+- [ ] Governance triggers review when adding columns, roles, tools, recipients, RLS, views, indexes, CDC, or caches.
+- [ ] Exceptions carry timeboxes, record/field scope, approvers, and evidence.
+- [ ] Query row exclusion is never conflated with physical byte/copy disposition.
 
-## 40. Tổng kết: chỉ hỏi database những gì tác vụ được phép cần
+## 40. Summary: Ask the Database Strictly What the Authorized Task Needs
 
-Query minimization là quyết định **bảo vệ dữ liệu trước khi nó rời nguồn**. Không chỉ dùng LIMIT hoặc thêm một DTO ở response, người thiết kế phải xác định **mục đích, actor/tenant/record relationship, classification/category, những cột thực sự cần, time window, mức độ chi tiết, quyền nhận và vòng đời** trước khi phát SQL. **Explicit projection, bounded predicates, parameter binding, role/RLS/column controls, safe pagination và per-task export budgets** tạo một chuỗi kiểm soát mạnh hơn mỗi kỹ thuật đơn lẻ.
+Query minimization protects data **before it leaves the source**. Rather than relying on `LIMIT` or trimming response DTOs, engineers must establish **purpose, actor/tenant/record relationships, classification/categories, strictly required columns, time windows, granularity, recipient rights, and lifecycle status** prior to issuing SQL. **Explicit projections, bounded predicates, parameter binding, role/RLS/column controls, safe pagination, and per-task export budgets** form a control chain far stronger than any single technique.
 
-Đối với những hệ thống nhiều tầng, query có thể sinh **ORM entities, caches, search indexes, CDC events, BI extracts, AI tool results, logs và backup snapshots**. Một query đã giảm dữ liệu không tự xóa các copies cũ; sau correction, revoke hoặc deletion cần **reconcile trạng thái hiện hành và xử lý derived artifacts có owner/retention**. Query cũng cần đủ dữ liệu để **trả lời đúng bài toán được duyệt**; nếu quá chặt làm mất chính xác, hãy phê duyệt thêm đúng trường, không quay lại SELECT *.
+In multi-tier architectures, queries feed **ORM entities, caches, search indexes, CDC events, BI extracts, AI tool outputs, logs, and backup snapshots**. Narrowing a query does not erase existing copies; after corrections, revocations, or deletions, systems must **reconcile current state and manage derived artifacts with clear owners and retention**. Queries must still return enough data to **solve approved business tasks accurately**—when fields are missing, update projections through versioned review rather than reverting to `SELECT *`.
 
-**Ghi nhớ:** **Đừng SELECT toàn bộ rồi chờ application loại dữ liệu thừa.** Hãy **truy vấn cột, dòng, thời gian và độ chi tiết tối thiểu theo task và quyền hiện tại**, dùng **trusted tenant/actor context, explicit projections, row/column authorization và bounded results**. **RLS, encryption, masking, pagination và SQL parameterization bổ trợ nhau nhưng không tự thay query minimization.** Đánh giá cả **dữ liệu được trả, dữ liệu được xử lý, các bản sao downstream và kết quả nghiệp vụ**, đồng thời chỉ tuyên bố đã xóa hoặc kiểm soát trong **phạm vi có bằng chứng thực tế**.
+**Remember:** **Never `SELECT` everything and hope the application strips excess fields.** Always **query minimal columns, rows, timeframes, and precision bound to current task and authorization**, applying **trusted tenant/actor contexts, explicit projections, row/column authorization, and bounded results**. **RLS, encryption, masking, pagination, and SQL parameterization complement one another yet do not replace query minimization.** Evaluate **returned data, processed data, downstream copies, and business outcomes**, and claim deletion or containment strictly within **evidence-backed scope**.

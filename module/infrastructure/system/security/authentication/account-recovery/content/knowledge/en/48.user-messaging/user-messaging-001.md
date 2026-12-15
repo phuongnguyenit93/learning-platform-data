@@ -1,67 +1,67 @@
 # Generic recovery response
 
-## 1. Phản hồi khôi phục chung bảo vệ điều gì?
+## 1. What does a generic recovery response protect?
 
-**Generic recovery response** là phản hồi công khai không tiết lộ một định danh có khớp tài khoản, tài khoản đang ở trạng thái nào hoặc đã thiết lập những phương thức xác thực nào.
+A **generic recovery response** is a public response that does not disclose whether an identifier matches an account, what state the account is in, or which authentication methods are configured.
 
-Người gửi yêu cầu ban đầu có thể là chủ tài khoản, người nhập nhầm địa chỉ hoặc kẻ đang dò danh sách người dùng. Hệ thống chưa thể coi việc biết email hay tên đăng nhập là bằng chứng sở hữu.
+The initial requester could be the account owner, someone who mistyped an address, or an attacker enumerating a list of users. The system cannot yet treat knowing an email address or username as proof of ownership.
 
-Ví dụ, một trang khôi phục có thể hiển thị:
+For example, a recovery page might display:
 
-> Yêu cầu đã được tiếp nhận. Nếu thông tin phù hợp với tài khoản đủ điều kiện, bạn sẽ nhận được hướng dẫn qua kênh khôi phục đã thiết lập. Nếu bạn không còn truy cập được kênh đó, hãy chọn Hỗ trợ khôi phục.
+> Your request has been received. If the information matches an eligible account, you will receive instructions through your configured recovery channel. If you no longer have access to that channel, select Recovery Support.
 
-Câu thông báo này xác nhận việc tiếp nhận yêu cầu theo hợp đồng của dịch vụ. Nó không khẳng định tài khoản tồn tại, thư đã được gửi hay người yêu cầu đã được phép thay mật khẩu, MFA hoặc passkey.
+This message confirms receipt of the request according to the service contract. It does not assert that an account exists, that a message has been sent, or that the requester is authorized to change a password, MFA, or passkey.
 
-OWASP khuyến nghị dùng thông báo nhất quán cho tài khoản tồn tại và không tồn tại trong tính năng quên mật khẩu, đồng thời tránh chênh lệch thời gian xử lý làm lộ kết quả tra cứu. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends using consistent messages for existing and non-existing accounts in forgot-password functionality, while avoiding processing time differences that leak lookup results. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Mục tiêu là giúp người thật biết bước tiếp theo, trong khi người chưa được xác minh không nhận thêm thông tin riêng của tài khoản.
+The goal is to help a legitimate user know the next step, while an unverified party receives no additional private account information.
 
-## 2. Vì sao chỉ sửa câu thông báo là chưa đủ?
+## 2. Why fixing the message text alone is not enough
 
-Giả sử giao diện luôn hiện “Hãy kiểm tra hướng dẫn khôi phục”, nhưng API trả:
+Suppose the UI always displays “Please check recovery instructions”, but the API returns:
 
 ```text
-Email có tài khoản:     HTTP 200
-Email không có tài khoản: HTTP 404
+Email with an account:    HTTP 200
+Email without an account: HTTP 404
 ```
 
-Người dùng giao diện có thể không thấy khác biệt. Một chương trình gọi API vẫn phân biệt được qua status code.
+UI users might not see a difference. A program calling the API can still distinguish them by status code.
 
-OWASP mô tả thông tin rò rỉ từ nội dung phản hồi, mã HTTP, URL và thời gian như những khác biệt có thể hỗ trợ dò tài khoản. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+OWASP describes information leaked through response content, HTTP codes, URLs, and timing as discrepancies that can aid account enumeration. [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-Trong thiết kế minh họa của bài này, hợp đồng công khai được xem ở nhiều lớp:
+In the illustrative design of this lesson, the public contract is examined across multiple layers:
 
-| Thành phần quan sát được | Ví dụ làm lộ thông tin | Cách thiết kế |
+| Observable component | Information disclosure example | Design approach |
 | --- | --- | --- |
-| Nội dung hiển thị | “Tài khoản không tồn tại” | Thông báo tiếp nhận có điều kiện |
-| Status code | Chỉ trả 404 khi tra cứu không có kết quả | Cùng kết quả tiếp nhận cho cùng loại yêu cầu công khai |
-| JSON | Có thêm `accountExists: true` | Không trả kết quả tra cứu nội bộ |
-| Header | Chỉ có `X-Recovery-Channel: email` với tài khoản thật | Không đưa cấu hình tài khoản vào header công khai |
-| Redirect | Có tài khoản thì chuyển sang trang khác | Dùng cùng bước hiển thị ở ranh giới chưa xác minh |
-| Cookie | Chỉ tạo cookie mang account ID khi tìm thấy người dùng | Tách ngữ cảnh tiếp nhận khỏi phiên đã xác thực |
-| Thời gian | Tài khoản không tồn tại được trả về ngay | Không đặt nhánh tra cứu có khác biệt rõ trên đường phản hồi |
-| Giao diện | Chỉ hiện nút “Gửi lại” khi tài khoản thật | Điều khiển trạng thái theo hợp đồng công khai |
-| Endpoint phụ | API tiến độ báo “Không tìm thấy tài khoản” | Giữ cùng ranh giới bảo mật cho các API liên quan |
+| Displayed content | “Account does not exist” | Conditional acknowledgment message |
+| Status code | Returning 404 only when lookup finds no result | Same acknowledgment outcome for the same type of public request |
+| JSON | Including `accountExists: true` | Do not return internal lookup results |
+| Header | Including `X-Recovery-Channel: email` only for real accounts | Do not place account configuration in public headers |
+| Redirect | Redirecting to another page if an account exists | Use the same display step at the unverified boundary |
+| Cookie | Setting a cookie carrying account ID only when a user is found | Separate the intake context from an authenticated session |
+| Timing | Non-existent accounts return immediately | Do not place lookup branches with noticeable differences on the response path |
+| UI | Showing a “Resend” button only for real accounts | Control state according to the public contract |
+| Secondary endpoint | Progress API reports “Account not found” | Maintain the same security boundary across related APIs |
 
-Không cần mọi phản hồi của hệ thống giống nhau trong mọi tình huống. Điều cần tránh là khác biệt phụ thuộc vào thông tin tài khoản chưa được phép tiết lộ.
+Not every system response needs to be identical in all situations. What must be avoided are differences that depend on account information that is not yet permitted to be disclosed.
 
-Ví dụ, lỗi JSON sai cú pháp và một yêu cầu hợp lệ có thể có status khác nhau. Khác biệt đó xuất phát từ dữ liệu người gửi đã cung cấp, không phải kết quả tìm tài khoản.
+For example, a malformed JSON error and a valid request may have different statuses. That difference stems from the data the sender provided, not from the account lookup result.
 
-## 3. Xác định ranh giới giữa công khai và đã được xác minh
+## 3. Defining the boundary between public and verified
 
-Thông tin có thể tiết lộ phụ thuộc vào bằng chứng và quyền của ngữ cảnh hiện tại.
+What information can be disclosed depends on the evidence and permissions of the current context.
 
-| Ngữ cảnh | Có thể hướng dẫn | Không tự được tiết lộ hoặc cấp |
+| Context | Can guide on | Cannot be automatically disclosed or granted |
 | --- | --- | --- |
-| Chỉ nhập email hoặc tên đăng nhập | Cách tiếp tục chung, kiểm tra thông tin đã nhập, đường hỗ trợ | Tài khoản tồn tại, tên chủ tài khoản, loại MFA |
-| Có mã tham chiếu tiếp nhận | Tham chiếu để hỗ trợ nếu được thiết kế an toàn | Kết quả tra cứu tài khoản hoặc quyền đặt lại credential |
-| Hoàn thành một thử thách | Bước tiếp theo được chính sách cho phép | Mọi thông tin và quyền của tài khoản |
-| Đã xác minh phù hợp cho thao tác | Chi tiết cần thiết để hoàn tất đúng thao tác | Thay đổi khác ngoài phạm vi đã được duyệt |
-| Phiên đăng nhập có quyền phù hợp | Hướng dẫn quản lý tài khoản theo quyền và độ mới xác thực | Bỏ qua xác minh lại cho mọi hành động nhạy cảm |
+| Only email or username entered | General next steps, checking entered info, support path | Account existence, owner name, MFA type |
+| Has an intake reference code | Reference for support if designed securely | Account lookup result or permission to reset credentials |
+| Completed a challenge | Next step permitted by policy | All account information and permissions |
+| Appropriately verified for an operation | Details needed to complete that exact operation | Other changes outside the approved scope |
+| Logged-in session with appropriate permissions | Account management guidance per permissions and authentication recency | Bypassing re-authentication for all sensitive actions |
 
-Một token gửi qua email có thể cho phép đi tiếp trong luồng đặt lại mật khẩu được sản phẩm hỗ trợ. Điều đó không tự cho phép gỡ MFA hoặc đổi địa chỉ khôi phục.
+A token sent via email might allow proceeding in a product-supported password reset flow. That does not automatically authorize removing MFA or changing a recovery address.
 
-Đối với tài khoản có nhiều phương thức, trang công khai không nên trả danh sách được lấy từ cấu hình thật như:
+For accounts with multiple methods, a public page should not return a list pulled from the real configuration such as:
 
 ```json
 {
@@ -72,50 +72,50 @@ Một token gửi qua email có thể cho phép đi tiếp trong luồng đặt 
 }
 ```
 
-Che một phần số điện thoại vẫn làm lộ thông tin vốn chỉ có trong hồ sơ tài khoản. Việc che không thay thế quyết định người đang xem có được biết dữ liệu đó hay không.
+Masking part of a phone number still leaks information that exists only in the account profile. Masking does not replace the decision of whether the viewer is authorized to know that data.
 
-Sau một bước xác minh đủ điều kiện, sản phẩm có thể hiển thị lựa chọn cụ thể trong phạm vi quyền đã cấp. Quyền này được máy chủ kiểm tra; việc giao diện đã chuyển sang một màn hình khác không phải bằng chứng xác minh.
+After a qualifying verification step, the product may display specific options within the scope of granted permissions. This permission is enforced by the server; the fact that the UI navigated to a different screen is not proof of verification.
 
-## 4. Viết nội dung chung nhưng có hướng dẫn rõ
+## 4. Writing generic content with clear guidance
 
-Một mẫu thông báo nên có ba phần:
+A message template should have three parts:
 
-1. **Điều hệ thống thực sự đã làm:** tiếp nhận yêu cầu nếu đã tiếp nhận thành công.
-2. **Điều kiện cho bước kế tiếp:** hướng dẫn được gửi hoặc cung cấp khi thông tin và chính sách phù hợp.
-3. **Việc người dùng có thể làm:** kiểm tra thông tin, kiểm tra kênh liên hệ hoặc chọn đường hỗ trợ.
+1. **What the system actually did:** received the request if intake succeeded.
+2. **Condition for the next step:** instructions are sent or provided when the information and policy qualify.
+3. **What the user can do:** check the entered info, check the contact channel, or choose a support path.
 
-### 4.1. Ví dụ theo loại màn hình
+### 4.1. Examples by screen type
 
-| Màn hình | Nội dung minh họa |
+| Screen | Illustrative content |
 | --- | --- |
-| Yêu cầu bằng địa chỉ email | “Nếu địa chỉ này khớp với tài khoản đủ điều kiện, bạn sẽ nhận được hướng dẫn khôi phục. Hãy kiểm tra hộp thư và thư rác.” |
-| Khôi phục khi mất MFA hoặc thiết bị | “Yêu cầu đã được tiếp nhận. Hãy tiếp tục theo hướng dẫn qua kênh đã thiết lập. Nếu không còn truy cập được kênh đó, chọn Hỗ trợ khôi phục.” |
-| Sau khi yêu cầu gửi lại được tiếp nhận | “Yêu cầu gửi lại đã được tiếp nhận. Hướng dẫn sẽ được cung cấp nếu yêu cầu đáp ứng điều kiện.” |
-| Không thể tiếp nhận do sự cố dịch vụ | “Hiện chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau.” |
-| Định dạng email không hợp lệ | “Hãy nhập địa chỉ email đúng định dạng.” |
+| Request by email address | “If this address matches an eligible account, you will receive recovery instructions. Please check your inbox and spam folder.” |
+| Recovery when MFA or device is lost | “Your request has been received. Continue following the instructions sent through your configured channel. If you no longer have access to that channel, select Recovery Support.” |
+| After a resend request is received | “Your resend request has been received. Instructions will be provided if the request meets the criteria.” |
+| Unable to accept due to service issue | “Unable to accept your request right now. Please try again later.” |
+| Invalid email format | “Please enter a validly formatted email address.” |
 
-Có thể thay câu chữ theo kênh người dùng chủ động chọn hoặc theo loại biểu mẫu công khai. Không thay theo việc tài khoản được tra cứu có email, SMS, TOTP hay passkey.
+Wording may vary by the channel the user actively selected or by the public form type. It must not vary based on whether the looked-up account has email, SMS, TOTP, or passkey.
 
-### 4.2. Những câu cần tránh ở bước chưa xác minh
+### 4.2. Phrases to avoid at the unverified step
 
-- “Email này chưa đăng ký.”
-- “Chúng tôi đã gửi mã đến số kết thúc bằng 1234.”
-- “Tài khoản của bạn đang bị khóa vì rủi ro cao.”
-- “Tài khoản này chỉ đăng nhập bằng SSO.”
-- “Bạn đã bật TOTP nhưng chưa có passkey.”
-- “Đường dẫn đã gửi thành công” khi hệ thống mới tiếp nhận tác vụ.
+- “This email is not registered.”
+- “We sent a code to the number ending in 1234.”
+- “Your account is locked due to high risk.”
+- “This account only signs in with SSO.”
+- “You have TOTP enabled but no passkey.”
+- “Link sent successfully” when the system has only accepted the job.
 
-Một câu như “Nếu thông tin phù hợp…” bảo vệ kết quả tra cứu. Nó vẫn cần được ghép với hướng dẫn đủ cụ thể để người dùng không phải thử đi thử lại vô hạn.
+A phrase like “If the information matches…” protects the lookup result. It still needs to be paired with specific enough guidance so the user is not left retrying indefinitely.
 
-### 4.3. Giúp người nhập nhầm mà không xác nhận tài khoản
+### 4.3. Helping users who mistype without confirming the account
 
-Giao diện có thể cho phép sửa thông tin đã nhập, giải thích định dạng được chấp nhận và cung cấp hướng dẫn kiểm tra hộp thư. Đó là hỗ trợ dựa trên dữ liệu người dùng tự cung cấp.
+The UI can allow editing the entered information, explain accepted formats, and provide instructions to check the inbox. That is assistance based on user-supplied data.
 
-Không cần xác nhận rằng địa chỉ đã tồn tại để nhắc người dùng kiểm tra lỗi gõ. Nếu hiển thị lại đầu vào, phải mã hóa đầu ra phù hợp và hạn chế lưu thông tin nhạy cảm trên URL, analytics hoặc log trình duyệt.
+There is no need to confirm that an address exists in order to remind users to check for typos. If echoing input back, output must be properly encoded, and storing sensitive information in URLs, analytics, or browser logs should be restricted.
 
-## 5. Thiết kế hợp đồng API cho bước tiếp nhận
+## 5. Designing the API contract for the intake step
 
-Một API giả định có thể nhận yêu cầu:
+A hypothetical API might receive a request:
 
 ```http
 POST /account-recovery/requests
@@ -128,7 +128,7 @@ Content-Type: application/json
 }
 ```
 
-Nếu yêu cầu hợp lệ được tiếp nhận để xử lý, API trả:
+If a valid request is accepted for processing, the API returns:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -137,17 +137,17 @@ Cache-Control: no-store
 
 {
   "code": "RECOVERY_REQUEST_RECEIVED",
-  "message": "Nếu thông tin phù hợp với tài khoản đủ điều kiện, bạn sẽ nhận được hướng dẫn khôi phục."
+  "message": "If the information matches an eligible account, you will receive recovery instructions."
 }
 ```
 
-Đối với cùng loại yêu cầu hợp lệ và cùng ngữ cảnh công khai, phản hồi tiếp nhận không thay đổi theo việc định danh có khớp tài khoản hay không.
+For the same type of valid request and same public context, the intake response does not change depending on whether the identifier matches an account.
 
-Theo RFC 9110, `202 Accepted` biểu thị yêu cầu đã được nhận để xử lý nhưng xử lý chưa hoàn tất. Nó không bảo đảm hành động sau đó sẽ xảy ra. [RFC 9110, mục 15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
+Per RFC 9110, `202 Accepted` indicates that the request has been accepted for processing, but processing has not been completed. It does not guarantee that subsequent actions will occur. [RFC 9110, Section 15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
 
-Vì vậy, không dùng `202` để nói “khôi phục thành công”, “đã gửi email” hoặc “đã xác minh danh tính”. Sản phẩm có thể chọn hợp đồng HTTP khác phù hợp kiến trúc; điểm quan trọng là ngữ nghĩa đúng và không phân nhánh theo thông tin tài khoản chưa được phép công khai.
+Therefore, do not use `202` to say “recovery succeeded”, “email sent”, or “identity verified”. A product may choose another HTTP contract fitting its architecture; the key is accurate semantics and not branching on account information not yet permitted for public disclosure.
 
-### 5.1. Các trường không đưa ra ranh giới công khai
+### 5.1. Fields to exclude from the public boundary
 
 ```text
 accountExists
@@ -163,46 +163,46 @@ internalRiskReason
 notificationDeliveryResult
 ```
 
-Một mã phản hồi như `RECOVERY_REQUEST_RECEIVED` mô tả trạng thái tiếp nhận. Một mã như `USER_NOT_FOUND` lại mô tả kết quả tra cứu nội bộ.
+A response code like `RECOVERY_REQUEST_RECEIVED` describes the intake state. A code like `USER_NOT_FOUND` describes an internal lookup result.
 
-Nếu cần mã tham chiếu để hỗ trợ, mã đó được tạo cho mọi yêu cầu đã tiếp nhận theo cùng quy tắc, không chứa hoặc mã hóa một cách có thể suy ra account ID. Mã tham chiếu không đồng nghĩa quyền truy cập hồ sơ tài khoản.
+If a reference code is needed for support, it is generated for every accepted request under the same rule, without containing or encoding information from which an account ID can be inferred. A reference code does not equate to permission to access an account profile.
 
-### 5.2. Lỗi nào có thể khác phản hồi tiếp nhận?
+### 5.2. Which errors may differ from the intake response?
 
-Trong thiết kế minh họa:
+In the illustrative design:
 
-| Điều kiện | Phản hồi công khai có thể dùng | Điều kiện bảo mật |
+| Condition | Possible public response | Security condition |
 | --- | --- | --- |
-| JSON sai hoặc trường bắt buộc thiếu | 400 với hướng dẫn sửa đầu vào | Không cần tra cứu tài khoản để xác định |
-| Định dạng định danh không được hỗ trợ | Lỗi đầu vào rõ ràng theo hợp đồng | Quy tắc không phụ thuộc dữ liệu tài khoản |
-| Request vượt giới hạn công khai của nguồn gửi | Phản hồi giới hạn như 429 | Không chỉ xuất hiện với tài khoản thật |
-| Chưa hoàn thành thử thách chống tự động hóa được yêu cầu | Hướng dẫn hoàn thành thử thách | Quy tắc hiển thị không tiết lộ trạng thái tài khoản |
-| Hệ thống không thể tiếp nhận yêu cầu | Lỗi dịch vụ chung, có thể là 503 trong tình huống thích hợp | Không biến lỗi của một tài khoản thành tín hiệu riêng |
-| Tài khoản không tồn tại, bị vô hiệu hóa hoặc không có đường tự phục vụ | Phản hồi tiếp nhận chung khi yêu cầu đã được nhận | Xử lý riêng ở phía máy chủ |
+| Malformed JSON or missing required field | 400 with input correction guidance | No account lookup needed to determine |
+| Unsupported identifier format | Clear input error per contract | Rule does not depend on account data |
+| Request exceeds public source rate limit | Rate-limit response such as 429 | Must not appear only for real accounts |
+| Required anti-automation challenge not completed | Guidance to complete the challenge | Display rule does not reveal account state |
+| System cannot accept the request | Generic service error, possibly 503 where appropriate | Do not turn a single account's error into a distinct signal |
+| Account does not exist, is disabled, or has no self-service path | Generic intake response once request is accepted | Handled separately on the server side |
 
-Không cần cố biến mọi lỗi thành 200. Một phản hồi chung phải trung thực về việc hệ thống có tiếp nhận yêu cầu hay không.
+There is no need to force every error into a 200. A generic response must be truthful about whether the system accepted the request.
 
-Nếu việc ghi yêu cầu thất bại trước khi được tiếp nhận, hiển thị “đã tiếp nhận” sẽ khiến người thật chờ hướng dẫn không bao giờ được xử lý. Lỗi tiếp nhận nên được xử lý thống nhất trước nhánh tra cứu bí mật.
+If recording the request fails before acceptance, displaying “received” will leave a real user waiting for instructions that will never be processed. Intake errors should be handled uniformly before the secret lookup branch.
 
-## 6. Tách đường tiếp nhận khỏi công việc phụ thuộc tài khoản
+## 6. Decoupling the intake path from account-dependent work
 
-Một kiến trúc minh họa tiếp nhận yêu cầu trước, rồi để worker nội bộ xử lý việc tra cứu và thông báo.
+An illustrative architecture accepts the request first, then lets an internal worker handle lookup and notification.
 
 ```mermaid
 flowchart TD
-    A[Người dùng gửi thông tin] --> B[Kiểm cú pháp và kiểm soát công khai]
-    B --> C{Có thể tiếp nhận bền vững?}
-    C -->|Không| D[Phản hồi lỗi tiếp nhận chung]
-    C -->|Có| E[Lưu yêu cầu theo cùng hợp đồng]
-    E --> F[Trả phản hồi tiếp nhận chung]
-    E --> G[Worker nội bộ xử lý]
-    G --> H[Tra cứu, kiểm điều kiện và giới hạn gửi]
-    H --> I{Được phép cung cấp hướng dẫn?}
-    I -->|Có| J[Gửi hoặc cung cấp qua kênh được duyệt]
-    I -->|Không| K[Ghi kết quả nội bộ tối thiểu]
+    A[User submits information] --> B[Syntax validation and public controls]
+    B --> C{Can accept durably?}
+    C -->|No| D[Generic intake error response]
+    C -->|Yes| E[Store request under same contract]
+    E --> F[Return generic intake response]
+    E --> G[Internal worker processes]
+    G --> H[Lookup, eligibility check, and send limits]
+    H --> I{Permitted to provide instructions?}
+    I -->|Yes| J[Send or provide via approved channel]
+    I -->|No| K[Record minimal internal outcome]
 ```
 
-Giả mã cho đường tiếp nhận:
+Pseudocode for the intake path:
 
 ```text
 receiveRecoveryRequest(input, requestContext):
@@ -213,9 +213,9 @@ receiveRecoveryRequest(input, requestContext):
     return genericAcknowledgment()
 ```
 
-Trong mô hình này, `acceptDurably` chỉ trả thành công khi yêu cầu đã được ghi nhận đủ bền vững theo hợp đồng. Nó không phải lời hứa rằng email hoặc SMS đã đến tay người nhận.
+In this model, `acceptDurably` returns success only when the request has been recorded durably enough per the contract. It is not a promise that an email or SMS has reached the recipient.
 
-Worker nội bộ có thể thực hiện:
+The internal worker may execute:
 
 ```text
 processRecoveryCommand(command):
@@ -236,70 +236,70 @@ processRecoveryCommand(command):
     arrangeApprovedRecoveryInstructions(account, command)
 ```
 
-Nhánh nội bộ có thể khác nhau vì nghiệp vụ thực tế khác nhau. Thiết kế tránh đưa kết quả, thời gian hoàn thành riêng của những nhánh đó trở lại cho người chưa được xác minh.
+Internal branches may differ because real business logic differs. The design avoids returning the outcome or specific completion timing of those branches back to an unverified party.
 
-### 6.1. Không chỉ đẩy việc gửi email sang bất đồng bộ
+### 6.1. Do not merely offload email sending asynchronously
 
-Nếu API vẫn tra cứu tài khoản đồng bộ, trả ngay khi không có tài khoản và chỉ ghi hàng đợi khi có, thời gian phản hồi vẫn có thể khác nhau.
+If the API still looks up the account synchronously, returns immediately when there is no account, and enqueues only when one exists, response timing can still differ.
 
-Trong kiến trúc minh họa, mọi đầu vào hợp lệ được tiếp nhận theo cùng đường trước khi tra cứu. Chi phí này cần được quản lý bằng giới hạn kích thước đầu vào, dung lượng, tốc độ, thời hạn lưu và cơ chế chống lạm dụng.
+In the illustrative architecture, every valid input is accepted along the same path before lookup. This cost must be managed via input size limits, capacity, rate limits, retention periods, and anti-abuse mechanisms.
 
-Cần nhìn cả hạ tầng dùng chung. Backpressure, cache, shard hoặc đường điều phối phụ thuộc tài khoản có thể đưa khác biệt trở lại đường tiếp nhận. Việc dùng hàng đợi không tự chứng minh toàn bộ hệ thống đã hết kênh rò rỉ.
+Shared infrastructure must also be examined. Backpressure, caches, shards, or account-dependent routing paths can reintroduce differences into the intake path. Using a queue does not by itself prove the entire system is free of leak channels.
 
-### 6.2. Không hứa thời gian phản hồi bằng nhau tuyệt đối
+### 6.2. Do not promise strictly equal response times
 
-Độ trễ mạng và tải hệ thống luôn dao động. Mục tiêu thiết kế là tránh sự khác biệt có hệ thống, có thể khai thác từ trạng thái tài khoản.
+Network latency and system load always fluctuate. The design goal is to avoid systematic, exploitable differences derived from account state.
 
-Thêm một khoảng sleep cố định chỉ cho nhánh “không tồn tại” vẫn có thể tạo mẫu khác biệt khi hệ thống chịu tải. Thêm nhiễu ngẫu nhiên cũng không tự xóa được chênh lệch nền khi người gọi có nhiều quan sát.
+Adding a fixed sleep only to the “non-existent” branch can still create distinguishable patterns under load. Adding random noise also does not automatically eliminate baseline differences when a caller makes many observations.
 
-Ưu tiên loại bớt công việc phụ thuộc bí mật khỏi đường phản hồi, dùng quy tắc nhất quán và quan sát phân bố độ trễ trong điều kiện vận hành phù hợp. Không coi một lần gọi có thời gian gần nhau là bằng chứng đầy đủ về tính nhất quán.
+Prioritize removing secret-dependent work from the response path, using consistent rules, and observing latency distributions under appropriate operating conditions. Do not treat a single call with close timings as sufficient proof of consistency.
 
-## 7. Giới hạn yêu cầu mà không tạo điểm dò tài khoản mới
+## 7. Rate-limiting requests without creating a new enumeration oracle
 
-Phản hồi chung không thay thế kiểm soát lạm dụng. Kẻ tấn công vẫn có thể làm ngập hệ thống hoặc gửi nhiều yêu cầu gây phiền cho chủ tài khoản.
+A generic response does not replace abuse controls. An attacker can still flood the system or send repeated requests to harass an account owner.
 
-Có thể tách hai lớp:
+Two layers can be separated:
 
-### Lớp công khai
+### Public layer
 
-Lớp này áp dụng quy tắc có thể giải thích từ request hoặc nguồn gửi, chẳng hạn giới hạn tốc độ của nguồn, kích thước payload và thử thách chống tự động hóa.
+This layer applies rules explainable from the request or source, such as source rate limits, payload size, and anti-automation challenges.
 
-Thông báo “Bạn đã gửi quá nhiều yêu cầu từ nguồn này” không nên chỉ xuất hiện khi định danh tra cứu được. Nếu thử thách chỉ hiện với tài khoản thật, chính thử thách trở thành dấu hiệu xác nhận tài khoản.
+A message like “You have sent too many requests from this source” should not appear only when the identifier resolves to an account. If a challenge appears only for real accounts, the challenge itself becomes an account confirmation signal.
 
-### Lớp nội bộ theo tài khoản hoặc kênh
+### Internal account or channel layer
 
-Lớp này kiểm soát số lần gửi hướng dẫn và những hành động thực tế. Yêu cầu có thể đã được tiếp nhận nhưng việc gửi thông báo bị gộp hoặc tạm ngăn theo chính sách.
+This layer controls the number of instruction deliveries and actual actions. A request may be accepted while notification delivery is coalesced or temporarily suppressed by policy.
 
-Không trả số lần gửi còn lại, thời điểm email gần nhất hoặc trạng thái giới hạn của tài khoản cho người chưa được xác minh. Những giá trị đó có thể tiết lộ hoạt động của người khác.
+Do not return remaining send counts, the timestamp of the last email, or account rate-limit status to an unverified party. Those values can disclose another person's activity.
 
-Mọi định danh và khóa giới hạn cần được xử lý theo quy tắc nhận diện của hệ thống. Không tự sửa địa chỉ bằng cách bỏ dấu chấm, thay tên miền hoặc áp dụng quy tắc riêng của một nhà cung cấp cho mọi địa chỉ.
+All identifiers and rate-limit keys must be processed according to the system's identity resolution rules. Do not arbitrarily alter addresses by stripping dots, substituting domains, or applying one provider's specific rules to all addresses.
 
-Một request công khai cũng không nên tự khóa tài khoản hoặc thu hồi mọi phiên chỉ để thực hiện giới hạn. Giới hạn yêu cầu và thay đổi trạng thái bảo mật của tài khoản là hai việc cần quyền và căn cứ khác nhau.
+A public request should also not automatically lock an account or revoke all sessions just to enforce a limit. Request rate limiting and changing an account's security state are two actions requiring different permissions and grounds.
 
-## 8. Giữ nguyên tắc ở bước gửi lại và theo dõi yêu cầu
+## 8. Maintaining the principle at resend and request tracking steps
 
-Một thông báo ban đầu an toàn có thể bị vô hiệu hóa bởi endpoint tiếp theo.
+A safe initial message can be undermined by the next endpoint.
 
-### 8.1. Gửi lại hướng dẫn
+### 8.1. Resending instructions
 
-Ví dụ, API đầu trả phản hồi chung nhưng nút gửi lại gọi API khác và nhận:
+For example, the first API returns a generic response, but the resend button calls another API and receives:
 
 ```text
-Có tài khoản:          "Đã gửi lại mã"
-Không có tài khoản:    "Yêu cầu không tồn tại"
+Account exists:         "Code resent"
+Account does not exist: "Request does not exist"
 ```
 
-Kênh dò tài khoản vẫn tồn tại. Bước gửi lại cần giữ cùng ranh giới công khai và không công bố kết quả tra cứu hoặc trạng thái giao thông báo.
+The account enumeration channel still exists. The resend step must preserve the same public boundary and not disclose lookup results or notification delivery status.
 
-Một đồng hồ đếm ngược trên giao diện có thể bắt đầu theo thời gian của yêu cầu mà người dùng vừa gửi và cấu hình công khai. Không lấy thời điểm gửi thực tế gần nhất của tài khoản làm dữ liệu công khai.
+A countdown timer in the UI can start based on the time of the request the user just submitted and public configuration. Do not use the account's actual last send timestamp as public data.
 
-Không vô hiệu hóa mọi liên kết hợp lệ hoặc làm hỏng một hồ sơ đã xác minh chỉ vì người ngoài liên tục yêu cầu gửi lại. Chính sách vòng đời token và chống lạm dụng phải được thiết kế để hạn chế tác động gây gián đoạn.
+Do not invalidate every valid link or corrupt a verified record just because an outsider repeatedly requests resends. Token lifecycle and anti-abuse policies must be designed to limit disruptive impact.
 
-### 8.2. Mã tham chiếu và API tiến độ
+### 8.2. Reference codes and progress APIs
 
-Nếu có mã tham chiếu, nó mô tả yêu cầu đã được tiếp nhận theo cùng quy tắc. Không cấp mã chỉ khi tìm thấy tài khoản.
+If there is a reference code, it describes an accepted request under the same rule. Do not issue a code only when an account is found.
 
-Một API công khai không nên biến mã đó thành quyền đọc các trạng thái như:
+A public API should not turn that code into read access for statuses like:
 
 ```text
 ACCOUNT_NOT_FOUND
@@ -308,91 +308,91 @@ SMS_SENT_TO_REGISTERED_PHONE
 RECOVERY_BLOCKED_HIGH_RISK
 ```
 
-Ngay cả khác biệt về thời gian “đã xử lý xong” cũng có thể phản ánh nhánh nội bộ. Có thể chỉ hiển thị trạng thái tiếp nhận chung và hướng dẫn tiếp theo ở bước chưa xác minh, thay vì công bố tiến độ chi tiết của worker.
+Even differences in “processing completed” timing can reflect internal branches. It may be appropriate to display only a generic accepted status and next instructions at the unverified step, rather than exposing detailed worker progress.
 
-Mã dùng để trao đổi với hỗ trợ không tự là bằng chứng sở hữu. Nhân viên hỗ trợ vẫn cần quy trình xác minh trước khi cung cấp thông tin riêng hoặc thực hiện thay đổi.
+A code used to communicate with support is not itself proof of ownership. Support staff still need a verification process before providing private information or making changes.
 
-## 9. Thiết kế trải nghiệm cho người thật
+## 9. Designing the experience for real users
 
-Thông báo chung không nên để người dùng mắc kẹt.
+Generic messages should not leave users stuck.
 
-### 9.1. Cung cấp đường đi có thể thực hiện
+### 9.1. Providing actionable paths
 
-Trang phản hồi có thể có các hành động:
+The response page can include actions:
 
-- Quay lại sửa email hoặc tên đăng nhập đã nhập.
-- Xem hướng dẫn kiểm tra hộp thư, thư rác hoặc kênh đã chủ động chọn.
-- Gửi lại theo quy tắc công khai.
-- Chọn hỗ trợ khi không còn truy cập được kênh khôi phục.
-- Quay lại đăng nhập nếu vẫn còn một phương thức xác thực hoạt động.
+- Go back to edit the entered email or username.
+- View instructions for checking inbox, spam, or the actively selected channel.
+- Resend according to public rules.
+- Select support when the recovery channel is no longer accessible.
+- Return to sign-in if an active authentication method is still available.
 
-Các lựa chọn này có thể xuất hiện nhất quán mà không cần công bố tài khoản có tồn tại hay phương thức nào đã đăng ký.
+These options can appear consistently without disclosing whether the account exists or which methods are registered.
 
-Nếu dịch vụ công bố thời gian chờ dự kiến, thời gian đó nên phản ánh năng lực vận hành và loại quy trình công khai. Không hứa thư sẽ đến trong một số giây cố định khi hệ thống không kiểm soát được việc giao thư cuối cùng.
+If the service publishes an expected wait time, that time should reflect operational capacity and the public workflow type. Do not promise a message will arrive in a fixed number of seconds when the system does not control final delivery.
 
-### 9.2. Đồng bộ web, ứng dụng và API
+### 9.2. Aligning web, mobile apps, and APIs
 
-Web hiển thị thông báo chung nhưng ứng dụng di động hiện “Không tìm thấy người dùng” vẫn làm lộ cùng dữ liệu. Các client nên dùng mã nghiệp vụ và hợp đồng công khai nhất quán.
+A web app showing a generic message while a mobile app shows “User not found” still leaks the same data. Clients should use consistent business codes and public contracts.
 
-Không tải các trường nội bộ vào JavaScript rồi chỉ giấu chúng bằng CSS. Nội dung API, dữ liệu khởi tạo trang và lỗi debug vẫn có thể được quan sát.
+Do not load internal fields into JavaScript and merely hide them with CSS. API responses, page initialization data, and debug errors remain observable.
 
-Locale có thể lấy từ lựa chọn hoặc ngữ cảnh công khai của người yêu cầu. Nếu trang tự đổi sang ngôn ngữ lưu trong tài khoản chỉ khi tìm thấy tài khoản, sự thay đổi đó có thể trở thành dấu hiệu phụ.
+Locale can be taken from the requester's selection or public context. If a page automatically switches to the language stored in the account only when an account is found, that change can become a side channel.
 
-### 9.3. Khả năng tiếp cận
+### 9.3. Accessibility
 
-Thông báo sau submit cần xuất hiện ở vị trí dễ tìm và được công cụ hỗ trợ nhận biết, chẳng hạn một vùng trạng thái phù hợp trên web. Người dùng không nên phải suy ra kết quả từ màu sắc hoặc một biểu tượng đơn lẻ.
+Post-submit messages must appear in an easy-to-find location and be discoverable by assistive technologies, such as an appropriate status region on the web. Users should not have to infer the outcome from color or a single icon.
 
-Nút gửi lại bị tạm ngăn cần có giải thích và trạng thái rõ. Việc này phải dựa trên quy tắc công khai, không vô tình tạo hai trải nghiệm khác nhau theo kết quả tra cứu.
+A temporarily disabled resend button needs a clear explanation and state. This must be based on public rules, not inadvertently creating two different experiences based on lookup results.
 
-Văn bản nên ngắn, tránh trách người dùng và nói rõ hành động có thể thực hiện. Những chi tiết về hàng đợi, mã rủi ro hoặc cách phân loại tài khoản thuộc vận hành nội bộ, không cần đưa vào thông báo người dùng.
+Text should be concise, avoid blaming the user, and clearly state available actions. Details about queues, risk codes, or account categorization belong to internal operations and do not need to be included in user messages.
 
-## 10. Thông báo qua kênh đã xác minh và hỗ trợ
+## 10. Notifications over verified channels and support
 
-Phản hồi công khai và nội dung gửi tới một kênh được hệ thống cho phép có mục đích khác nhau.
+Public responses and content sent to a system-authorized channel serve different purposes.
 
-Trong kênh phù hợp, dịch vụ có thể cung cấp hướng dẫn thực hiện thử thách, thời hạn của liên kết và cách báo một yêu cầu không nhận ra. Thông tin đó vẫn cần tuân theo chính sách cho thao tác đang thực hiện.
+In an appropriate channel, the service can provide instructions for completing a challenge, link expiration, and how to report an unrecognized request. That information still must comply with policy for the operation in progress.
 
-Một email chứa liên kết đặt mật khẩu không nên nói rằng người nhận đã được phép gỡ MFA. Một hướng dẫn đăng ký passkey mới không nên khẳng định khóa riêng cũ được khôi phục.
+An email containing a password reset link should not say that the recipient is already authorized to remove MFA. Instructions to register a new passkey should not claim that an old private key is being restored.
 
-Ở giao diện hỗ trợ chưa xác minh, nên tiếp tục tránh xác nhận chi tiết tài khoản. Nhân viên không được dùng tên, số điện thoại che một phần hoặc cấu hình MFA làm câu trả lời cho bất kỳ ai chỉ đọc được một mã tham chiếu.
+In an unverified support interface, confirming account details should continue to be avoided. Staff must not use a name, partially masked phone number, or MFA configuration as an answer to anyone who merely reads out a reference code.
 
-Sau khi có bằng chứng và quyền phù hợp, hỗ trợ có thể nói rõ bước đang chờ, điều kiện còn thiếu và phạm vi thay đổi được phép. Không cần duy trì thông báo mơ hồ khi hệ thống đã có cơ sở để cung cấp hướng dẫn cụ thể.
+Once sufficient evidence and permissions are established, support can clearly state the pending step, missing conditions, and permitted scope of changes. There is no need to maintain vague messaging once the system has grounds to provide specific guidance.
 
-Một thông báo ở giai đoạn cuối cũng phải phản ánh kết quả thực tế. Chỉ hiển thị “Mật khẩu đã được cập nhật” khi thay đổi đã commit thành công; không dùng phản hồi tiếp nhận ban đầu làm bằng chứng rằng khôi phục đã hoàn tất.
+A final-stage message must also reflect the actual outcome. Display “Password updated” only when the change has successfully committed; do not use the initial intake response as proof that recovery is complete.
 
-## 11. Ví dụ xuyên suốt và các trạng thái nội bộ
+## 11. End-to-end example and internal states
 
-Giả sử ba yêu cầu cùng dùng biểu mẫu đặt lại mật khẩu:
+Suppose three requests use the same password reset form:
 
-| Trường hợp nội bộ | Phản hồi khi yêu cầu đã được tiếp nhận | Công việc phía máy chủ |
+| Internal case | Response when request is accepted | Server-side work |
 | --- | --- | --- |
-| Định danh không khớp tài khoản | Thông báo tiếp nhận chung | Kết thúc theo chính sách, không công bố kết quả tra cứu |
-| Tài khoản có đường khôi phục được phép | Thông báo tiếp nhận chung | Kiểm điều kiện rồi sắp xếp hướng dẫn qua kênh đã thiết lập |
-| Tài khoản cần quy trình hỗ trợ riêng | Thông báo tiếp nhận chung | Áp dụng chính sách riêng, không công bố trạng thái nhạy cảm |
+| Identifier does not match an account | Generic intake message | Ends per policy, no lookup result disclosed |
+| Account has an allowed recovery path | Generic intake message | Checks eligibility then arranges instructions via configured channel |
+| Account requires a dedicated support flow | Generic intake message | Applies dedicated policy, no sensitive state disclosed |
 
-Một trường hợp khác là kho tiếp nhận đang không hoạt động. Khi đó, cả ba đầu vào đều chưa được tiếp nhận theo hợp đồng của kiến trúc này và có thể nhận thông báo lỗi dịch vụ chung. Hệ thống không nói đã tiếp nhận chỉ để giữ nguyên câu chữ.
+Another case is when the intake store is down. In that case, all three inputs have not been accepted under this architecture's contract and may receive a generic service error message. The system does not claim acceptance just to keep the wording identical.
 
-### 11.1. Khi người dùng thật chưa nhận được hướng dẫn
+### 11.1. When a real user has not received instructions
 
-Lan nhập địa chỉ cũ rồi chờ nhưng không thấy thư. Trang cho Lan sửa thông tin, kiểm tra hộp thư và chọn hỗ trợ nếu không còn kênh đã thiết lập.
+Lan enters an old address and waits, but sees no email. The page lets Lan edit the information, check her inbox, and choose support if she no longer has the configured channel.
 
-Nếu Lan vẫn có passkey hoạt động ở một thiết bị khác, đường đăng nhập thông thường có thể giúp Lan truy cập phần quản lý tài khoản theo quyền và yêu cầu xác thực của hệ thống. Trang công khai không cần tra cứu rồi tiết lộ rằng tài khoản Lan có passkey.
+If Lan still has an active passkey on another device, the normal sign-in path can let Lan access account management according to the system's permissions and authentication requirements. The public page does not need to look up and disclose that Lan's account has a passkey.
 
-### 11.2. Khi người gọi cố suy ra thông tin
+### 11.2. When a caller tries to infer information
 
-Một người thử nhiều định danh và so sánh nội dung, mã phản hồi, redirect, trạng thái gửi lại cùng thời gian. Thiết kế bảo vệ ranh giới ở toàn bộ các điểm đó, thay vì chỉ làm giống đoạn văn trên trang.
+Someone tries multiple identifiers and compares message text, response codes, redirects, resend state, and timing. The design protects the boundary across all of those points, rather than only making the paragraph on the page look identical.
 
-Hạn chế tốc độ và phát hiện hành vi tự động giảm khả năng dò ở quy mô lớn. Chúng không bù cho một trường JSON đang trả thẳng `accountExists`.
+Rate limiting and automation detection reduce large-scale enumeration. They do not compensate for a JSON field directly returning `accountExists`.
 
-### 11.3. Khi việc gửi thông báo gặp lỗi sau tiếp nhận
+### 11.3. When notification delivery fails after intake
 
-Yêu cầu đã được lưu, nhưng worker gặp lỗi nhà cung cấp email. Hệ thống ghi lỗi nội bộ, xử lý thử lại theo chính sách và theo dõi tuổi công việc.
+The request has been stored, but the worker encounters an email provider error. The system logs the internal error, handles retries per policy, and monitors job age.
 
-Phản hồi ban đầu vẫn có nghĩa đã tiếp nhận để xử lý; nó chưa từng khẳng định thư đã được giao. Không mở một endpoint công khai để giải thích riêng rằng địa chỉ đó có tài khoản nhưng gửi thư thất bại.
+The initial response still means accepted for processing; it never asserted that the email was delivered. Do not expose a public endpoint specifically explaining that the address has an account but email sending failed.
 
-## 12. Quan sát vận hành mà không tạo thêm rò rỉ
+## 12. Operational observability without creating new leaks
 
-Hệ thống cần phân biệt các sự kiện:
+The system needs to distinguish these events:
 
 ```text
 RECOVERY_REQUEST_RECEIVED
@@ -404,23 +404,23 @@ RECOVERY_EVIDENCE_VERIFIED
 RECOVERY_CHANGE_COMPLETED
 ```
 
-“Dispatched” có thể chỉ phản ánh việc tác vụ đã được gửi hoặc nhà cung cấp đã nhận, tùy hợp đồng nội bộ. Tên trạng thái phải được định nghĩa rõ; không gộp mọi mốc thành “khôi phục thành công”.
+“Dispatched” may mean only that the job was sent or accepted by the provider, depending on the internal contract. State names must be clearly defined; do not collapse every milestone into “recovery succeeded”.
 
-Log và dashboard dành cho người có quyền có thể giúp tìm lỗi tiếp nhận, hàng đợi chậm, giao thông báo thất bại hoặc tỷ lệ người dùng chuyển hỗ trợ. Không đưa token, OTP, mã khôi phục, cookie hoặc payload chứa bí mật vào log.
+Logs and dashboards for authorized personnel can help find intake errors, slow queues, failed notification deliveries, or support handoff rates. Do not put tokens, OTPs, recovery codes, cookies, or secret-bearing payloads into logs.
 
-Một correlation ID ngẫu nhiên có thể giúp theo dõi request. Nó không cần chứa định danh tài khoản, và không tự cấp quyền xem log hay hồ sơ.
+A random correlation ID can help trace a request. It does not need to contain an account identifier, and does not itself grant permission to view logs or profiles.
 
-Các chỉ số hữu ích gồm tỷ lệ lỗi tiếp nhận, độ trễ xử lý, số lần gửi lại, mức tăng thử tự động và tỷ lệ bỏ cuộc. Khi quan sát tính nhất quán của phản hồi, cần xem phân bố theo điều kiện tải và các lớp hạ tầng, thay vì chỉ nhìn câu chữ hoặc một lần gọi riêng lẻ.
+Useful metrics include intake error rate, processing latency, resend counts, automated attempt spikes, and drop-off rates. When observing response consistency, examine distributions across load conditions and infrastructure layers, rather than looking only at wording or a single isolated call.
 
-## 13. Những nguyên tắc cần giữ
+## 13. Principles to uphold
 
-1. Biết email hoặc tên đăng nhập chưa tạo quyền biết thông tin tài khoản.
-2. Phản hồi tiếp nhận chung không phải xác nhận gửi thư hay khôi phục thành công.
-3. Nội dung, API, header, redirect và bước gửi lại cùng thuộc ranh giới công khai.
-4. Lỗi đầu vào và lỗi tiếp nhận có thể được nói rõ khi không làm lộ kết quả tra cứu.
-5. Thông tin tài khoản cần được tiết lộ dần theo bằng chứng và quyền đã được xác minh.
-6. Kiểm soát lạm dụng cần hoạt động mà không tạo một điểm dò tài khoản mới.
-7. Người dùng thật vẫn cần hướng dẫn sửa thông tin và đường hỗ trợ có thể thực hiện.
-8. Quyền thay mật khẩu, MFA hoặc passkey do máy chủ kiểm tra riêng với thông báo hiển thị.
+1. Knowing an email or username does not grant the right to know account information.
+2. A generic intake response is not confirmation of email delivery or recovery completion.
+3. Content, APIs, headers, redirects, and resend steps all belong to the public boundary.
+4. Input errors and intake errors can be stated clearly when they do not reveal lookup results.
+5. Account information should be disclosed progressively based on verified evidence and permissions.
+6. Abuse controls must operate without creating a new account enumeration oracle.
+7. Real users still need input-editing guidance and actionable support paths.
+8. Permission to change a password, MFA, or passkey is enforced by the server separately from displayed messages.
 
-Một phản hồi khôi phục chung tốt vừa bảo vệ thông tin ở bước chưa xác minh, vừa nói đúng điều hệ thống đã làm và giúp người dùng hiểu cách tiếp tục.
+A good generic recovery response both protects information at the unverified step and accurately states what the system did while helping users understand how to proceed.

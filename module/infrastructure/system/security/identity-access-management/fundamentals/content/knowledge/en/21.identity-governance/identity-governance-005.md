@@ -1,333 +1,333 @@
-# Access certification
+# Access Certification
 
-## 1. Access certification là gì?
+## 1. What is access certification?
 
-**Access certification** là quy trình xác nhận có trách nhiệm rằng những quyền truy cập đang tồn tại vẫn cần thiết, phù hợp với công việc hiện tại và tuân theo chính sách của tổ chức. Người được giao thẩm quyền xem xét bằng chứng rồi quyết định giữ quyền, thu hồi, điều chỉnh hoặc xử lý theo một ngoại lệ được quản lý.
+**Access certification** is the accountable confirmation process verifying that existing access permissions remain necessary, appropriate for current job duties, and compliant with organizational policy. Authorized personnel examine evidence and decide whether to retain, revoke, modify, or handle access under a managed exception.
 
-Trong identity governance, câu hỏi không chỉ là “ai có quyền gì?” mà còn là:
+In identity governance, the question is not just "who has what access?" but also:
 
-- Quyền đó phục vụ nhu cầu nghiệp vụ nào ở thời điểm hiện tại?
-- Ai chịu trách nhiệm xác nhận nhu cầu và hiểu tác động của quyền?
-- Người dùng nhận quyền qua nguồn cấp nào?
-- Nếu quyền không còn phù hợp, ai thực hiện thu hồi và bằng chứng hoàn tất là gì?
-- Khi chưa đủ thông tin, vấn đề được chuyển cho ai và phải xử lý trước thời điểm nào?
+- What business need does that permission serve at the present time?
+- Who is accountable for confirming the need and understanding the permission's impact?
+- Through which grant path did the user receive the permission?
+- If the permission is no longer appropriate, who executes revocation and what is the completion evidence?
+- When information is insufficient, to whom is the issue routed and by when must it be resolved?
 
-Ví dụ, một nhân viên được cấp quyền duyệt hoàn tiền khi tham gia dự án sáu tháng. Dự án đã kết thúc nhưng quyền vẫn còn. Đăng nhập bằng MFA và dùng SSO không tự phát hiện rằng nhu cầu nghiệp vụ đã hết. Access certification cung cấp một điểm kiểm soát để rà soát và xử lý loại quyền tồn đọng này.
+For example, an employee was granted refund approval access while participating in a six-month project. The project ended, yet the permission remained. Logging in with MFA and using SSO does not automatically detect that the business need has expired. Access certification provides a checkpoint to review and remediate this type of lingering permission.
 
-Đây là hoạt động quản trị quyền đang tồn tại, gắn với nguyên tắc ít quyền nhất và vòng đời danh tính. Nó không thay thế kiểm soát cấp quyền ban đầu, cập nhật quyền khi chuyển việc hoặc thu hồi ngay khi nghỉ việc.
+It is a governance activity over existing access, tied to the principle of least privilege and the identity lifecycle. It does not replace initial provisioning controls, updating permissions on job transfers, or immediate revocation upon termination.
 
-## 2. Phân biệt review, attestation và certification
+## 2. Distinguishing review, attestation, and certification
 
-Các sản phẩm có thể dùng thuật ngữ khác nhau, nhưng có thể phân biệt về mặt chức năng như sau:
+Products may use different terminology, but functionally they can be distinguished as follows:
 
-| Khái niệm | Trọng tâm | Kết quả cần có |
+| Concept | Focus | Required outcome |
 |---|---|---|
-| Access review | Xem xét quyền cùng thông tin liên quan | Nhận định về tính phù hợp của quyền |
-| Attestation | Người có trách nhiệm đưa ra xác nhận | Người xác nhận, thời điểm, đối tượng và nội dung xác nhận |
-| Access certification | Tổ chức việc rà soát, quyết định, xử lý và lưu bằng chứng | Quyết định có trách nhiệm cùng kết quả thực thi và các vấn đề còn mở |
-| Access request approval | Quyết định trước khi cấp hoặc thay đổi quyền | Cho phép hay từ chối yêu cầu mới |
-| Access audit | Đánh giá bằng chứng về thiết kế hoặc vận hành kiểm soát | Phát hiện, nhận xét và yêu cầu khắc phục nếu có |
+| Access review | Examining permissions alongside relevant context | Assessment of permission appropriateness |
+| Attestation | An accountable person issuing a confirmation | Confirmer, timestamp, subject, and confirmed content |
+| Access certification | Organizing review, decision, remediation, and evidence retention | Accountable decision with execution outcome and remaining open issues |
+| Access request approval | Deciding before granting or modifying permissions | Allow or deny a new request |
+| Access audit | Assessing evidence on control design or operation | Findings, observations, and remediation requirements if any |
 
-Không nên hiểu một lần nhấn “certify” là bằng chứng hệ thống đích đã thay đổi. Đó mới là bằng chứng về quyết định của người rà soát.
+Clicking "certify" once must not be mistaken for proof that the target system changed. That is only evidence of the reviewer's decision.
 
-Tương tự, báo cáo hoàn tất chiến dịch không tự chứng minh mọi quyền đều phù hợp. Chất lượng còn phụ thuộc độ đầy đủ của dữ liệu, năng lực người rà soát, cách xử lý ngoại lệ và khả năng thực thi quyết định.
+Similarly, a campaign completion report does not by itself prove every permission is appropriate. Quality also depends on data completeness, reviewer competence, exception handling, and the ability to execute decisions.
 
-Trong bài này, “chứng nhận quyền” có nghĩa là xác nhận tính phù hợp của quyền truy cập. Nó không liên quan đến cấp chứng thư số cho giao thức TLS hoặc xác thực bằng certificate.
+In this article, "certification" means confirming the appropriateness of access permissions. It is unrelated to issuing digital certificates for the TLS protocol or certificate-based authentication.
 
-## 3. Đơn vị được chứng nhận phải đủ rõ
+## 3. The certified unit must be sufficiently specific
 
-Một mục rà soát không nên chỉ chứa tên nhân viên và tên ứng dụng. Cần biết chính xác quyền nào, trên phạm vi nào và thông qua đường cấp nào.
+A review item should not contain only an employee name and application name. One must know the exact permission, the exact scope, and the grant path.
 
-Một mô hình khái niệm có thể gồm:
-
-```text
-Danh tính nguồn
-    → Tài khoản tại hệ thống đích
-    → Đường cấp quyền
-    → Quyền hoặc vai trò
-    → Tài nguyên và phạm vi tác động
-    → Điều kiện, thời hạn và chính sách liên quan
-```
-
-Ví dụ:
+A conceptual model may include:
 
 ```text
-Danh tính: employee-284
-Tài khoản đích: account-762
-Ứng dụng: hệ thống quản lý hoàn tiền
-Quyền: refund-approve
-Phạm vi: đơn vị kinh doanh miền Nam
-Nguồn cấp: nhóm refund-supervisors
-Nguồn gán nhóm: vai trò business-role-17
-Hiệu lực: chưa có ngày hết hạn
+Source identity
+    → Account on target system
+    → Grant path
+    → Permission or role
+    → Resource and impact scope
+    → Conditions, duration, and related policies
 ```
 
-Quyền `refund-approve` trong một đơn vị kinh doanh không nhất thiết tương đương quyền cùng tên trên toàn tổ chức. Tên hiển thị giống nhau cũng không chứng minh hai quyền là một.
-
-### Quyền gán và quyền có hiệu lực
-
-**Quyền gán** là các quan hệ nhìn thấy trong dữ liệu quản trị: thành viên nhóm, vai trò được gán hoặc quyền trực tiếp.
-
-**Quyền có hiệu lực** là khả năng truy cập thực tế sau khi xét đường kế thừa, nhóm lồng nhau, phạm vi tài nguyên, điều kiện chính sách và cơ chế thực thi của ứng dụng.
-
-Một người có thể nhận cùng quyền qua nhiều đường:
+Example:
 
 ```text
-Người dùng → nhóm Finance → vai trò ReportReader
-Người dùng → nhóm Project-A → vai trò ReportReader
-Người dùng → gán trực tiếp vai trò ReportReader
+Identity: employee-284
+Target account: account-762
+Application: refund management system
+Permission: refund-approve
+Scope: Southern business unit
+Grant source: group refund-supervisors
+Group assignment source: role business-role-17
+Validity: no expiration date set
 ```
 
-Xóa một đường cấp không bảo đảm mất quyền nếu hai đường còn lại vẫn tồn tại. Do đó, báo cáo cần nói rõ đang chứng nhận một quan hệ gán, một vai trò nghiệp vụ hay khả năng truy cập có hiệu lực.
+The `refund-approve` permission in one business unit is not necessarily equivalent to the same-named permission across the entire organization. Identical display names also do not prove two permissions are the same.
 
-Với chính sách dựa trên thuộc tính, quyền có thể thay đổi theo thuộc tính và ngữ cảnh. Không nên trình bày một danh sách nhóm tĩnh như toàn bộ quyền thực tế nếu hệ thống còn áp dụng các điều kiện khác. Phạm vi có thể quan sát và giới hạn dữ liệu phải được nêu rõ.
+### Assigned access and effective access
 
-### Danh tính phi con người
+**Assigned access** comprises relationships visible in governance data: group memberships, assigned roles, or direct permissions.
 
-Tài khoản dịch vụ và danh tính workload cũng cần có chủ sở hữu hoặc người bảo trợ chịu trách nhiệm. Thông tin phục vụ rà soát thường gồm mục đích, ứng dụng sử dụng, môi trường, quyền được cấp và vòng đời dự kiến.
+**Effective access** is actual access capability after factoring in inheritance paths, nested groups, resource scopes, policy conditions, and application enforcement mechanics.
 
-Việc không có người quản lý nhân sự cho một tài khoản dịch vụ không phải lý do bỏ nó khỏi quản trị. Ngược lại, tài khoản không có chủ sở hữu là một phát hiện cần xử lý. Cũng không nên vô hiệu hóa hàng loạt tài khoản workload chỉ vì không thấy lượt đăng nhập tương tác.
+A person can receive the same permission via multiple paths:
 
-## 4. Dữ liệu đầu vào quyết định chất lượng chiến dịch
+```text
+User → Finance group → ReportReader role
+User → Project-A group → ReportReader role
+User → direct assignment of ReportReader role
+```
 
-Người rà soát chỉ có thể đưa ra quyết định tốt khi dữ liệu đủ rõ và đủ mới.
+Removing one grant path does not guarantee loss of access if the remaining two paths still exist. Therefore, reports must clearly state whether they are certifying an assignment relationship, a business role, or effective access capability.
 
-| Nhóm thông tin | Mục đích |
+With attribute-based policies, permissions can vary by attributes and context. Do not present a static group list as complete actual permissions if the system also enforces other conditions. Observable scope and data limitations must be stated clearly.
+
+### Non-human identities
+
+Service accounts and workload identities also require an accountable owner or sponsor. Information for review typically includes purpose, consuming application, environment, granted permissions, and expected lifecycle.
+
+The lack of an HR manager for a service account is no reason to exclude it from governance. On the contrary, an unowned account is a finding requiring remediation. Nor should workload accounts be disabled en masse merely because no interactive logins appear.
+
+## 4. Input data determines campaign quality
+
+Reviewers can make good decisions only when data is clear and sufficiently fresh.
+
+| Information group | Purpose |
 |---|---|
-| Danh tính và trạng thái vòng đời | Biết chủ thể đang làm việc, chuyển vai trò, tạm ngưng hay đã nghỉ |
-| Tài khoản đích và liên kết danh tính | Tránh chứng nhận nhầm tài khoản hoặc nhầm người |
-| Vai trò công việc, bộ phận và người quản lý | Hiểu nhu cầu hiện tại |
-| Mô tả quyền và phạm vi tài nguyên | Hiểu hành động mà quyền cho phép |
-| Nguồn cấp quyền và đường kế thừa | Biết phải thay đổi ở đâu để quyết định có hiệu lực |
-| Nguồn phê duyệt và lý do cấp | Đối chiếu nhu cầu ban đầu với hoàn cảnh hiện tại |
-| Thời hạn quyền hoặc ngoại lệ | Phát hiện quyền đã hết điều kiện tồn tại |
-| Dữ liệu sử dụng và giới hạn quan sát | Bổ sung bằng chứng về nhu cầu, không thay thế đánh giá nghiệp vụ |
-| Rủi ro, xung đột nhiệm vụ và mức nhạy cảm | Ưu tiên mức độ xem xét phù hợp |
+| Identity and lifecycle status | Know whether the subject is active, transferring roles, suspended, or terminated |
+| Target account and identity linkage | Avoid certifying the wrong account or wrong person |
+| Job role, department, and manager | Understand current needs |
+| Permission description and resource scope | Understand actions allowed by the permission |
+| Grant source and inheritance path | Know where to make changes for decisions to take effect |
+| Approval source and grant justification | Compare original need with current circumstances |
+| Permission or exception expiration | Detect permissions whose conditions have expired |
+| Usage data and observation limits | Supplement evidence of need; does not replace business evaluation |
+| Risk, separation of duties conflicts, and sensitivity | Prioritize appropriate depth of review |
 
-Nếu tên quyền là một mã khó hiểu như `APP_ROLE_019`, cần có diễn giải nghiệp vụ và mô tả tác động. Người quản lý không thể chứng nhận có ý nghĩa nếu chỉ được xem danh sách mã kỹ thuật.
+If a permission name is a cryptic code like `APP_ROLE_019`, business translation and impact descriptions are needed. Managers cannot meaningfully certify if shown only a list of technical codes.
 
-### Kiểm tra độ đầy đủ trước khi mở chiến dịch
+### Checking completeness before opening a campaign
 
-Cần biết hệ thống nào đã được thu thập, nguồn nào còn thiếu, lần đồng bộ gần nhất là khi nào và có lỗi connector hay không.
+One must know which systems were collected, which sources are missing, when the last sync occurred, and whether connector errors exist.
 
-Một nguồn không trả về quyền vì mất quyền đọc không đồng nghĩa người dùng không có quyền. Tương tự, người dùng không xuất hiện trong kết quả đồng bộ lỗi không có nghĩa họ đã nghỉ việc.
+A source returning zero permissions due to lost read privileges does not mean users have no permissions. Likewise, a user absent from a failed sync result does not mean they left the company.
 
-Các mục thiếu dữ liệu quan trọng phải được bổ sung, chuyển chủ sở hữu hoặc đánh dấu chưa đủ điều kiện kết luận. Không chuyển chúng thành “giữ quyền” chỉ để tăng tỷ lệ hoàn tất.
+Items missing critical data must be supplemented, routed to owners, or marked insufficient to conclude. Do not convert them into "retain access" just to raise completion rates.
 
-### Cách dùng dữ liệu sử dụng
+### Using usage data
 
-“Không thấy sử dụng trong khoảng quan sát” là tín hiệu để hỏi thêm, không phải bằng chứng chắc chắn quyền vô ích. Quyền có thể phục vụ công việc theo quý, xử lý khẩn cấp hoặc một tác vụ tự động không nằm trong nguồn log đang xem.
+"No usage observed during the window" is a signal to inquire further, not definitive proof the permission is useless. The permission may serve quarterly tasks, emergency response, or an automated task outside the log sources being viewed.
 
-Ngược lại, quyền được sử dụng thường xuyên vẫn có thể không được phép hoặc đã hết nhu cầu hợp lệ. Hoạt động sử dụng mô tả hành vi; nó không tự tạo ra thẩm quyền.
+Conversely, frequently used permissions may still be unauthorized or past valid need. Usage activity describes behavior; it does not create authority.
 
-## 5. Ai có quyền chứng nhận?
+## 5. Who has authority to certify?
 
-Việc giao đúng người quan trọng hơn số lượng mục được duyệt.
+Assigning the right person matters more than the number of items reviewed.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 |---|---|
-| Người quản lý trực tiếp | Xác nhận nhân sự, công việc và nhu cầu của thành viên trong nhóm |
-| Chủ ứng dụng hoặc chủ tài nguyên | Giải thích ý nghĩa quyền, phạm vi và tác động trong hệ thống đích |
-| Chủ vai trò nghiệp vụ | Xác nhận thành phần vai trò còn phù hợp với chức năng công việc |
-| Chủ quyền hoặc chủ dữ liệu | Đánh giá điều kiện truy cập tài nguyên nhạy cảm thuộc trách nhiệm của mình |
-| Đội IAM/IGA | Chuẩn bị dữ liệu, điều phối chiến dịch, theo dõi và thực thi thay đổi theo thẩm quyền |
-| Đội bảo mật hoặc kiểm soát | Hỗ trợ đánh giá rủi ro, xung đột và ngoại lệ |
-| Người bảo trợ danh tính workload | Xác nhận mục đích vận hành, hệ thống sử dụng và nhu cầu quyền của workload |
+| Direct manager | Confirm personnel, duties, and team member needs |
+| Application or resource owner | Explain permission meaning, scope, and impact in target system |
+| Business role owner | Confirm role composition remains appropriate for job functions |
+| Permission or data owner | Evaluate access conditions for sensitive resources under their ownership |
+| IAM/IGA team | Prepare data, coordinate campaigns, track and execute authorized changes |
+| Security or control team | Assist in evaluating risks, conflicts, and exceptions |
+| Workload identity sponsor | Confirm operational purpose, consuming systems, and workload permission needs |
 
-Một quyền nhạy cảm có thể cần nhiều góc nhìn. Người quản lý biết nhân viên đang làm công việc nào; chủ ứng dụng biết quyền đó thực sự cho phép làm gì. Chính sách có thể yêu cầu cả hai xem xét hoặc chuyển mục cho người phù hợp.
+Sensitive permissions may require multiple perspectives. The manager knows what work the employee performs; the application owner knows what the permission actually allows. Policy may require both to review or route items to the appropriate party.
 
-### Xung đột lợi ích và ủy quyền
+### Conflicts of interest and delegation
 
-Cần có quy tắc về tự chứng nhận quyền của chính mình, rà soát quyền của người có quan hệ lợi ích và người thay thế khi reviewer vắng mặt.
+Rules are needed regarding self-certification of one's own permissions, reviewing permissions of conflicted parties, and delegates when reviewers are absent.
 
-Nếu cho phép ủy quyền, cần xác định phạm vi, thời hạn, người nhận và dấu vết ủy quyền. Việc chuyển người rà soát không được làm mất lịch sử quyết định.
+If delegation is allowed, define scope, duration, delegate, and delegation audit trail. Reassigning a reviewer must not erase decision history.
 
-Chỉ việc gán mục cho một reviewer không chứng minh người đó hiểu quyền hoặc có thẩm quyền chấp nhận ngoại lệ. Hệ thống điều phối phải hỗ trợ chuyển giao và chuyển cấp đúng trách nhiệm.
+Merely assigning an item to a reviewer does not prove that person understands the permission or has authority to accept exceptions. Orchestration systems must support reassignment and escalation along proper accountability lines.
 
-## 6. Thiết kế một chiến dịch access certification
+## 6. Designing an access certification campaign
 
-Một chiến dịch nên được định nghĩa trước khi gửi thông báo cho reviewer.
+A campaign should be defined before sending notifications to reviewers.
 
-### Phạm vi và thời điểm
+### Scope and timing
 
-Phạm vi có thể theo ứng dụng, bộ phận, loại danh tính, vai trò hoặc mức độ nhạy cảm. Cần xác định cả các phần bị loại trừ và lý do, tránh tạo ấn tượng chiến dịch bao phủ toàn bộ IAM trong khi chỉ có một số ứng dụng được thu thập.
+Scope can be organized by application, department, identity type, role, or sensitivity level. Exclusions and their reasons must also be specified, avoiding the impression that a campaign covers all of IAM when only selected applications were collected.
 
-Rà soát có thể theo lịch hoặc được kích hoạt bởi sự kiện:
+Reviews can be scheduled or triggered by events:
 
-- Chuyển bộ phận hoặc thay đổi chức năng công việc.
-- Thay đổi người quản lý hoặc chủ ứng dụng.
-- Kết thúc dự án và hợp đồng.
-- Phát hiện quyền nhạy cảm được gán ngoài quy trình.
-- Thay đổi lớn trong vai trò nghiệp vụ hoặc cấu trúc quyền.
+- Department transfer or job function change.
+- Manager or application owner change.
+- Project or contract end.
+- Detection of sensitive permissions assigned out-of-band.
+- Major changes in business roles or permission structures.
 
-Tần suất phải dựa trên rủi ro và chính sách của tổ chức. Quyền đặc quyền, tài nguyên nhạy cảm và quyền thông thường không nhất thiết có cùng chu kỳ. Một đợt rà soát định kỳ không phải lý do trì hoãn thu hồi bắt buộc khi nghỉ việc.
+Frequency must follow organizational risk and policy. Privileged access, sensitive resources, and standard access do not necessarily share the same cadence. A periodic review schedule is no reason to delay mandatory revocation upon termination.
 
-### Các quyết định cấu hình cần rõ
+### Configuration decisions to clarify
 
-Trước khi bắt đầu, cần xác định:
+Before starting, define:
 
-1. Dữ liệu gốc và mốc snapshot.
-2. Đơn vị rà soát và cách xử lý nhiều đường cấp quyền.
-3. Reviewer chính, người thay thế và tuyến chuyển cấp.
-4. Loại quyết định được phép và bằng chứng bắt buộc.
-5. Thời hạn ra quyết định và thời hạn thực thi sau quyết định.
-6. Quy tắc khi không phản hồi hoặc thiếu dữ liệu.
-7. Điều kiện ngoại lệ và người có thẩm quyền chấp nhận.
-8. Cách xử lý thay đổi xảy ra trong thời gian chiến dịch.
-9. Tiêu chí đóng chiến dịch và lưu bằng chứng.
+1. Authoritative data sources and snapshot cutoff.
+2. Review unit and how multiple grant paths are handled.
+3. Primary reviewer, delegates, and escalation paths.
+4. Allowed decision types and mandatory evidence.
+5. Decision deadline and post-decision remediation deadline.
+6. Rules for non-response or missing data.
+7. Exception criteria and authorized acceptors.
+8. How changes occurring during the campaign are handled.
+9. Campaign closure criteria and evidence retention.
 
-Thời hạn ra quyết định khác thời hạn thực thi. Reviewer có thể quyết định thu hồi hôm nay nhưng connector chưa loại bỏ quyền. Chiến dịch cần thể hiện cả hai mốc.
+Decision deadlines differ from execution deadlines. A reviewer may decide to revoke today while the connector has not yet removed the permission. Campaigns must surface both milestones.
 
-### Snapshot và thay đổi đang diễn ra
+### Snapshots and ongoing changes
 
-Một snapshot giúp cố định dữ liệu được đưa ra rà soát và chứng minh reviewer đã nhìn thấy gì. Nhưng dữ liệu IAM không dừng thay đổi trong suốt chiến dịch.
+A snapshot fixes the data presented for review and proves what the reviewer saw. Yet IAM data does not stop changing during a campaign.
 
-Cần có cơ chế phát hiện những mục đã thay đổi: người dùng nghỉ việc, vai trò được thay định nghĩa, nguồn cấp bị thay thế hoặc quyền mới được cấp sau snapshot.
+A mechanism is needed to detect changed items: users leaving, roles redefined, grant paths replaced, or new permissions granted post-snapshot.
 
-Các lựa chọn có thể gồm đưa mục thay đổi sang rà soát bổ sung, yêu cầu reviewer xác nhận lại hoặc đánh dấu quyết định cũ đã bị thay thế. Cách chọn phải rõ ngay từ đầu và phù hợp với mức độ rủi ro.
+Options include routing changed items to supplemental review, requiring reviewer re-confirmation, or marking old decisions superseded. The chosen approach must be clear upfront and match risk levels.
 
-Không áp dụng mù quyết định trên bản snapshot cũ lên một quan hệ quyền khác ở thời điểm thực thi.
+Never blindly apply a decision from an old snapshot onto a different permission relationship at execution time.
 
-## 7. Reviewer cần quyết định điều gì?
+## 7. What must reviewers decide?
 
-Một quyết định có ý nghĩa gắn với đúng đối tượng, đúng quyền, đúng phạm vi và lý do.
+A meaningful decision binds to the right subject, right permission, right scope, and justification.
 
-| Quyết định | Ý nghĩa | Công việc tiếp theo |
+| Decision | Meaning | Follow-up work |
 |---|---|---|
-| Giữ quyền | Nhu cầu hiện tại phù hợp chính sách | Lưu xác nhận, lý do theo yêu cầu và mốc rà soát tiếp theo |
-| Thu hồi | Quyền không còn cần hoặc không phù hợp | Tạo hành động thu hồi và xác minh tại nguồn thực thi |
-| Điều chỉnh | Chỉ cần một phần quyền hoặc phạm vi hẹp hơn | Chuyển thành thay đổi cụ thể, đánh giá rủi ro và xác minh kết quả |
-| Đề nghị ngoại lệ | Có lý do tiếp tục quyền ngoài điều kiện thông thường | Xin đúng thẩm quyền, giới hạn phạm vi và thời hạn |
-| Cần bổ sung thông tin/chuyển giao | Reviewer chưa đủ dữ liệu hoặc không có thẩm quyền | Giữ mục mở, gán chủ sở hữu và hạn xử lý |
+| Retain access | Current need aligns with policy | Record confirmation, required justification, and next review point |
+| Revoke | Permission is no longer needed or appropriate | Create revocation action and verify at execution source |
+| Modify | Only part of the permission or a narrower scope is needed | Translate into concrete change, assess risk, and verify outcome |
+| Request exception | Reason exists to continue access outside standard rules | Obtain proper authority; restrict scope and duration |
+| Need info / reassign | Reviewer lacks data or authority | Keep item open; assign owner and deadline |
 
-Các tên quyết định trên là mô hình minh họa, không phải trạng thái cố định của mọi công cụ.
+These decision names are an illustrative model, not fixed states across all tools.
 
-### Giữ quyền
+### Retain access
 
-“Vẫn là nhân viên” không đủ để giữ mọi quyền. Cần xác nhận quan hệ giữa công việc hiện tại và hành động mà quyền cho phép.
+"Still an employee" is insufficient to retain every permission. The link between current duties and the actions permitted by the entitlement must be confirmed.
 
-Một lý do tốt có thể là: “Cần quyền xem báo cáo tổng hợp của đơn vị A để thực hiện đối soát hằng tháng; không cần quyền sửa dữ liệu.” Lý do này rõ hơn “cần cho công việc” vì mô tả mục đích và giới hạn.
+A good justification could be: "Needs view access to summary reports for unit A to perform monthly reconciliation; does not need data edit permission." This justification is clearer than "needed for work" because it describes purpose and limits.
 
-### Thu hồi hoặc điều chỉnh
+### Revoke or modify
 
-Quyết định phải đủ cụ thể để thực hiện. “Giảm quyền của tài khoản này” chưa cho biết phải bỏ vai trò nào, giữ quyền nào và thay đổi ở cấp nhóm hay gán trực tiếp.
+Decisions must be specific enough to execute. "Reduce permissions on this account" fails to indicate which role to remove, which permission to keep, and whether to change at the group or direct assignment level.
 
-Điều chỉnh từ vai trò quản trị sang vai trò chỉ đọc có thể cần thay đổi nhiều quan hệ. Thứ tự thực hiện phải cân nhắc rủi ro dư quyền và gián đoạn nghiệp vụ, thay vì mặc định thêm hết quyền mới trước rồi mới xem xét quyền cũ.
+Adjusting from an admin role to a read-only role may require changing multiple relationships. Execution order must weigh over-privilege risk and business disruption, rather than automatically adding all new permissions first and only later reviewing old ones.
 
-### Không phản hồi
+### Non-response
 
-Không phản hồi không phải bằng chứng chấp thuận. Cơ chế xử lý có thể là nhắc hạn, chuyển cấp, gán người thay thế, giữ mục mở hoặc thực hiện hành động mặc định đã được phê duyệt.
+Non-response is not proof of approval. Handling mechanisms may include reminders, escalation, fallback assignees, keeping items open, or executing a pre-approved default action.
 
-Không có một mặc định an toàn cho mọi đối tượng. Giữ nguyên đặc quyền vô thời hạn làm kéo dài rủi ro; thu hồi tự động một tài khoản workload quan trọng mà không đánh giá tác động có thể gây gián đoạn. Chính sách phải xác định hành động, trách nhiệm và cách kiểm soát phù hợp trước khi chiến dịch bắt đầu.
+No single default is safe for all subjects. Retaining privileges indefinitely prolongs risk; automatically revoking a critical workload account without impact assessment can cause outages. Policy must define actions, accountability, and appropriate controls before the campaign starts.
 
-### Tránh duyệt hàng loạt thiếu căn cứ
+### Preventing unjustified bulk approvals
 
-Chức năng duyệt nhiều mục giúp tiết kiệm thao tác nhưng có thể dẫn đến “rubber stamping”: reviewer xác nhận cả danh sách mà không hiểu từng loại quyền.
+Bulk-approve features save clicks but can lead to "rubber stamping": reviewers confirming an entire list without understanding individual permissions.
 
-Cách hạn chế gồm nhóm các quyền có ý nghĩa nghiệp vụ rõ, làm nổi bật quyền nhạy cảm và thay đổi mới, yêu cầu lý do cho trường hợp cần thiết và chuyển quyền kỹ thuật cho chủ ứng dụng. Mục tiêu là nâng chất lượng quyết định, không chỉ giảm số lượt nhấn.
+Mitigations include grouping permissions with clear business meaning, highlighting sensitive permissions and recent changes, requiring justifications where needed, and routing technical permissions to application owners. The goal is improving decision quality, not merely reducing click counts.
 
-## 8. Ngoại lệ phải có vòng đời
+## 8. Exceptions must have a lifecycle
 
-Ngoại lệ là quyết định chấp nhận một tình huống có điều kiện, không phải cách đổi tên một quyền không phù hợp thành “đã chứng nhận”.
+An exception is a conditional acceptance of a situation, not a way to rename inappropriate access as "certified."
 
-Một ngoại lệ cần thể hiện ít nhất:
-
-```text
-Đối tượng và quyền: ai, quyền gì, tài nguyên nào
-Điều kiện thông thường chưa đáp ứng: điều gì đang khác chính sách
-Lý do nghiệp vụ: tại sao chưa thể xử lý theo thông lệ
-Người có thẩm quyền chấp nhận: ai chịu trách nhiệm
-Biện pháp giảm rủi ro: áp dụng gì và ai kiểm tra
-Ngày bắt đầu, ngày hết hạn: hiệu lực đến khi nào
-Kế hoạch kết thúc: thu hồi hoặc chuyển về phương án chuẩn ra sao
-Bằng chứng và lịch sử: quyết định đã dựa trên thông tin nào
-```
-
-Ví dụ, một chuyên viên chuyển nhóm vẫn cần quyền hỗ trợ dự án cũ trong thời gian bàn giao. Ngoại lệ có thể giới hạn tài nguyên, cấm thao tác phê duyệt và đặt ngày kết thúc cụ thể.
-
-Khi ngoại lệ hết hạn, hệ thống cần thực thi việc kết thúc hoặc chuyển cấp đúng quy trình. Việc gia hạn phải là một quyết định mới có lý do và thẩm quyền phù hợp, không tự động kéo dài chỉ vì chiến dịch trước đã giữ quyền.
-
-Reviewer chỉ được chứng nhận trong phạm vi quyền hạn. Nếu người quản lý không có quyền chấp nhận rủi ro của một loại đặc quyền, quyết định ngoại lệ phải được chuyển đúng người.
-
-## 9. Từ quyết định đến thực thi: phần dễ bị bỏ sót
-
-Luồng kiểm soát cần được nối liền:
+An exception must capture at least:
 
 ```text
-Thu thập và đối sánh
-    → Rà soát
-    → Quyết định có thẩm quyền
-    → Tạo hành động thay đổi
-    → Thực thi tại nguồn phù hợp
-    → Đọc lại và đối chiếu
-    → Lưu bằng chứng, đóng mục
+Subject and permission: who, which permission, which resource
+Unmet standard condition: what differs from policy
+Business justification: why standard compliance is not yet possible
+Authorized acceptor: who is accountable
+Risk mitigation measures: what is applied and who checks
+Start date, expiration date: effective until when
+Exit plan: how access will be revoked or transitioned to standard approach
+Evidence and history: what information the decision relied upon
 ```
 
-Đánh dấu “revoke” trong công cụ IGA không tự xóa quyền tại ứng dụng. Thao tác còn phải đi qua connector, nhóm thư mục, vai trò hoặc quy trình thủ công của chủ ứng dụng.
+For example, a transferring specialist still needs support access to an old project during handover. The exception may restrict resources, forbid approval actions, and set an explicit end date.
 
-### Thu hồi ở đúng nguồn
+When an exception expires, the system must execute termination or escalate per workflow. Renewal must be a new decision with appropriate justification and authority, not automatically extended just because the previous campaign retained access.
 
-Nếu nhóm được cấp bởi một vai trò nghiệp vụ, việc xóa thành viên nhóm trực tiếp có thể chỉ có hiệu lực tạm thời. Lượt đồng bộ tiếp theo có thể thêm lại người dùng vì vai trò nghiệp vụ vẫn yêu cầu nhóm đó.
+Reviewers may certify only within their authority. If a manager lacks authority to accept the risk of a certain privilege, the exception decision must be routed to the proper party.
 
-Cần xác định nguồn kiểm soát thực sự:
+## 9. From decision to execution: the often-missed part
 
-- Gán trực tiếp: loại bỏ quan hệ gán cụ thể.
-- Nhóm được quản lý: sửa thành viên nhóm ở nguồn có thẩm quyền.
-- Vai trò nghiệp vụ: điều chỉnh gán vai trò hoặc thành phần vai trò theo đúng thẩm quyền.
-- Quy tắc tự động: sửa điều kiện đủ quyền hoặc xử lý ngoại lệ được quản lý.
-- Nhiều đường cấp: xử lý đủ các đường khiến quyền không phù hợp vẫn có hiệu lực.
+The control flow must be connected end-to-end:
 
-Thu hồi một quan hệ không phải lý do sửa định nghĩa vai trò dùng chung cho mọi người. Nếu phát hiện vai trò thiết kế sai, cần mở thay đổi riêng và đánh giá tác động đến các thành viên khác.
+```text
+Collect and correlate
+    → Review
+    → Authorized decision
+    → Generate change action
+    → Execute at authoritative source
+    → Read back and reconcile
+    → Store evidence, close item
+```
 
-### Xác minh hậu điều kiện
+Marking "revoke" in an IGA tool does not automatically delete the permission at the application. The operation must pass through connectors, directory groups, roles, or manual tasks by application owners.
 
-Sau thực thi, cần đọc lại trạng thái ở nguồn phù hợp và đối chiếu với quyết định. Nếu quan sát chỉ chứng minh quan hệ nhóm đã bị xóa, bằng chứng nên nói đúng điều đó.
+### Revoking at the right source
 
-Quyền truy cập đang dùng có thể còn chịu ảnh hưởng của phiên, token, bộ nhớ đệm hoặc cơ chế đồng bộ của ứng dụng. Với quyền nhạy cảm, cần đánh giá liệu quyết định còn đòi hỏi kết thúc phiên hoặc xử lý các phương thức truy cập khác trong phạm vi chính sách.
+If a group is provisioned by a business role, removing group membership directly may have only temporary effect. The next sync cycle may re-add the user because the business role still requires that group.
 
-Không mô tả “không còn mọi truy cập” nếu bằng chứng mới chỉ là “đã xóa một dòng gán vai trò”.
+The real controlling source must be identified:
 
-### Lỗi hoặc kết quả chưa xác định
+- Direct assignment: remove the specific assignment relationship.
+- Managed group: modify group membership at the authoritative source.
+- Business role: adjust role assignment or role composition under proper authority.
+- Automated rules: adjust eligibility conditions or handle via managed exceptions.
+- Multiple grant paths: address all paths causing inappropriate access to remain effective.
 
-Nếu lệnh thu hồi timeout, không biết chắc quyền đã bị xóa hay chưa. Cần kiểm tra đích, dùng thao tác có cơ chế chống lặp phù hợp và theo dõi hành động đến khi xác minh được kết quả.
+Revoking one relationship is no reason to edit a shared role definition used by everyone. If a flawed role design is found, open a separate change request and evaluate impact on other members.
 
-Mục thu hồi thất bại cần chủ sở hữu, mức ưu tiên và tuyến chuyển cấp. Không đổi về “giữ quyền” để làm sạch dashboard. Một chiến dịch có thể hoàn tất phần quyết định nhưng vẫn còn việc khắc phục mở; báo cáo phải thể hiện sự khác biệt này.
+### Verifying post-conditions
 
-## 10. Ví dụ: rà soát quyền sau khi chuyển bộ phận
+After execution, read back state at the authoritative source and compare with the decision. If observation only proves a group relationship was removed, evidence should state exactly that.
 
-Minh đã chuyển từ nhóm vận hành thanh toán sang nhóm phân tích. Chiến dịch rà soát hệ thống thanh toán ghi nhận các mục sau:
+Active access may still be affected by sessions, tokens, caches, or application sync mechanics. For sensitive permissions, evaluate whether the decision also requires terminating sessions or handling other access methods within policy scope.
 
-| Mục | Tình trạng và bằng chứng | Quyết định |
+Do not describe access as "completely removed" if evidence only shows "one role assignment row was deleted."
+
+### Errors or indeterminate outcomes
+
+If a revocation command times out, it is uncertain whether the permission was removed. Inspect the target, use idempotent operations where appropriate, and track the action until the outcome is verified.
+
+Failed revocation items need an owner, priority, and escalation path. Do not flip them back to "retain" to tidy up a dashboard. A campaign may finish its decision phase while leaving open remediation work; reports must reflect this distinction.
+
+## 10. Example: reviewing permissions after department transfer
+
+Minh transferred from payment operations to analytics. The payment system certification campaign records the following items:
+
+| Item | Status and evidence | Decision |
 |---|---|---|
-| Xem báo cáo tổng hợp | Phù hợp công việc phân tích, phạm vi đúng đơn vị | Giữ |
-| Tạo lệnh thanh toán | Không còn thuộc nhiệm vụ hiện tại | Thu hồi |
-| Phê duyệt thanh toán | Còn do nhóm dự án cũ và một gán trực tiếp | Thu hồi cả các đường cấp liên quan |
-| Quản trị cấu hình kết nối | Reviewer không hiểu ý nghĩa, mô tả quyền thiếu | Chuyển chủ ứng dụng, chưa kết luận |
-| Đọc dữ liệu bàn giao dự án cũ | Có nhu cầu giới hạn đến ngày kết thúc bàn giao | Đề nghị ngoại lệ có thời hạn theo đúng thẩm quyền |
+| View summary reports | Fits analytics job duties, right unit scope | Retain |
+| Create payment orders | No longer part of current tasks | Revoke |
+| Approve payments | Persists via old project group and one direct assignment | Revoke all relevant grant paths |
+| Administer connector configuration | Reviewer does not understand meaning; permission description missing | Route to application owner; unconcluded |
+| Read legacy project handover data | Limited need until handover completion date | Request time-bound exception under proper authority |
 
-Người quản lý xác nhận công việc hiện tại. Chủ ứng dụng giải thích quyền kỹ thuật và kiểm tra các đường cấp. Đội IAM điều phối hành động thu hồi theo quyết định.
+The manager confirms current job duties. The application owner explains technical permissions and checks grant paths. The IAM team coordinates revocation actions per decision.
 
-Khi thực thi, connector xóa được gán trực tiếp quyền phê duyệt nhưng gặp lỗi khi bỏ Minh khỏi nhóm dự án cũ. Trạng thái lúc này là:
+During execution, the connector removes the direct payment-approval assignment but errors when removing Minh from the old project group. Status at this moment is:
 
 ```text
-Quyết định thu hồi: đã được ghi nhận
-Gán trực tiếp: đã xóa và đọc lại thành công
-Đường cấp qua nhóm dự án: chưa xử lý xong
-Khả năng nhận quyền phê duyệt: còn tồn tại qua nhóm
-Mục rà soát: chưa hoàn tất khắc phục
+Revocation decision: recorded
+Direct assignment: deleted and read back successfully
+Project group grant path: not yet completed
+Payment approval capability: still exists via group
+Review item: remediation incomplete
 ```
 
-Sau khi connector hoạt động lại, nhóm được cập nhật tại nguồn quản lý chính thức, đọc lại xác nhận Minh không còn thuộc nhóm và kiểm tra không còn đường cấp liên quan trong phạm vi thu thập.
+Once the connector recovers, the group is updated at its authoritative source, readback confirms Minh is no longer in the group, and checks show no remaining relevant grant paths within collection scope.
 
-Trong thời gian xử lý, nếu Minh nghỉ việc, sự kiện vòng đời mới phải được ưu tiên xử lý theo chính sách thu hồi. Không chờ chiến dịch kết thúc, cũng không áp dụng lại quyết định giữ quyền dựa trên tình trạng nhân sự cũ.
+During processing, if Minh leaves the company, the new lifecycle event must take priority per revocation policy. Do not wait for the campaign to end, nor reapply prior retain decisions based on outdated employment status.
 
-Ví dụ này cho thấy một chứng nhận có thể chứa nhiều phần độc lập: xác nhận nhu cầu, giải quyết thiếu thông tin, quyết định ngoại lệ và kiểm chứng thực thi. Chỉ một cột “approved” không mô tả đủ chúng.
+This example shows a single certification can encompass independent parts: need confirmation, resolving missing info, exception decisions, and execution verification. A single "approved" column cannot adequately describe them.
 
-## 11. Bằng chứng và báo cáo cần trả lời được điều gì?
+## 11. What must evidence and reporting answer?
 
-Bằng chứng phải giúp tái dựng một quyết định cụ thể, không chỉ chứng minh ai đã đăng nhập vào công cụ review.
+Evidence must enable reconstructing a specific decision, not merely proving who logged into the review tool.
 
-Một hồ sơ có thể liên kết các thông tin sau:
+A record may link the following information:
 
 ```text
 campaignId: cert-2026-project-close
@@ -340,67 +340,67 @@ assignmentPathId: path-92
 snapshotRevision: snapshot-37
 reviewerId: reviewer-51
 decision: REVOKE
-decisionReason: Không còn thuộc nhiệm vụ sau khi chuyển bộ phận
+decisionReason: No longer part of duties after department transfer
 remediationId: remediation-620
 remediationState: VERIFIED
 verificationEvidenceId: evidence-310
 ```
 
-Đây là ví dụ dữ liệu khái niệm, không phải schema của một công cụ cụ thể. Khi áp dụng thực tế cần có thời điểm, phiên bản, lịch sử và các định danh phù hợp với hệ thống.
+This is a conceptual data example, not a schema for a specific tool. Real implementations need timestamps, versions, history, and system-appropriate identifiers.
 
-Các nhóm bằng chứng cần phân biệt:
+Evidence groups to distinguish:
 
-- **Bằng chứng phạm vi:** những nguồn, tài khoản và quyền nào đã được đưa vào chiến dịch.
-- **Bằng chứng quyết định:** reviewer đã thấy dữ liệu gì, quyết định gì, lúc nào và theo thẩm quyền nào.
-- **Bằng chứng thực thi:** hành động nào được gửi, kết quả và đối tượng bị thay đổi.
-- **Bằng chứng xác minh:** trạng thái nào đã được quan sát lại, ở nguồn nào và thời điểm nào.
-- **Bằng chứng ngoại lệ hoặc tồn đọng:** điều gì chưa đạt, ai sở hữu và hạn xử lý.
+- **Scope evidence:** which sources, accounts, and permissions were included in the campaign.
+- **Decision evidence:** what data the reviewer saw, what they decided, when, and under what authority.
+- **Execution evidence:** which action was sent, the outcome, and which object changed.
+- **Verification evidence:** which state was re-observed, at which source, and at what time.
+- **Exception or backlog evidence:** what was not achieved, who owns it, and remediation deadlines.
 
-Không lưu mật khẩu, token, khóa bí mật hoặc payload nhạy cảm không cần thiết vào hồ sơ. Dữ liệu quyền có thể tiết lộ cấu trúc hệ thống và thông tin nhân sự, nên cần giới hạn người đọc, bảo vệ lịch sử thay đổi và áp dụng thời gian lưu giữ phù hợp chính sách.
+Do not store passwords, tokens, secret keys, or unnecessary sensitive payloads in records. Entitlement data can reveal system architecture and HR information, so restrict readers, protect change history, and apply policy-appropriate retention periods.
 
-Một báo cáo chính xác nên phân biệt “đã ra quyết định”, “đã gửi thay đổi” và “đã xác minh thay đổi”. Nếu còn mục chưa đủ dữ liệu hoặc ngoại lệ còn hiệu lực, phải thể hiện chúng thay vì che trong tỷ lệ hoàn tất chung.
+An accurate report should separate "decided," "change sent," and "change verified." If items still lack sufficient data or have active exceptions, show them rather than hiding them inside an overall completion rate.
 
-## 12. Đo hiệu quả thay vì chỉ đo số lượt duyệt
+## 12. Measuring effectiveness instead of just counting approvals
 
-Tỷ lệ reviewer phản hồi cao giúp theo dõi tiến độ nhưng chưa đủ phản ánh hiệu quả kiểm soát.
+High reviewer response rates help track progress but do not adequately reflect control effectiveness.
 
-| Chỉ số | Ý nghĩa và giới hạn |
+| Metric | Meaning and limitation |
 |---|---|
-| Mức bao phủ | Những tài khoản, quyền và nguồn thuộc phạm vi dự kiến đã được thu thập đến đâu |
-| Tỷ lệ quyết định đúng hạn | Tiến độ xử lý review, chưa chứng minh chất lượng |
-| Tỷ lệ thu hồi được xác minh | Quyết định thu hồi đã có bằng chứng đạt hậu điều kiện đến đâu |
-| Thời gian từ quyết định đến xác minh | Khoảng rủi ro khi quyền không phù hợp vẫn tồn tại |
-| Mục chưa có chủ sở hữu hoặc thiếu mô tả | Chất lượng dữ liệu và trách nhiệm quản trị |
-| Ngoại lệ quá hạn | Khả năng kiểm soát vòng đời ngoại lệ |
-| Quyền tái xuất hiện sau thu hồi | Dấu hiệu sửa sai nguồn cấp hoặc cơ chế đồng bộ còn mâu thuẫn |
-| Quyết định bị trả lại vì thiếu căn cứ | Chất lượng thông tin và khả năng giao đúng reviewer |
+| Coverage | To what extent expected accounts, permissions, and sources were collected |
+| On-time decision rate | Review processing progress; does not prove quality |
+| Verified revocation rate | Extent to which revocation decisions have post-condition evidence |
+| Time from decision to verification | Risk window while inappropriate permissions remain active |
+| Unowned or undescribed items | Data quality and governance accountability |
+| Overdue exceptions | Ability to control exception lifecycles |
+| Permissions reappearing post-revocation | Sign of fixing the wrong grant source or conflicting sync mechanisms |
+| Decisions returned for lack of basis | Information quality and accuracy of reviewer routing |
 
-Mỗi tỷ lệ cần có mẫu số rõ. Ví dụ, “tỷ lệ thu hồi được xác minh” nên dựa trên tập quyết định thu hồi hợp lệ trong phạm vi và mốc báo cáo đã xác định, không dựa trên tổng số mục được giữ quyền.
+Each rate needs an explicit denominator. For example, "verified revocation rate" should be based on valid revocation decisions within defined scope and reporting cutoff, not on the total number of retained items.
 
-Nếu có mục mới được bổ sung, bị loại vì ngoài phạm vi hoặc bị thay thế do thay đổi vòng đời, cần giữ lịch sử để giải thích biến động. Không giảm mẫu số bằng cách âm thầm xóa những mục khó xử lý.
+If items are added, excluded as out-of-scope, or superseded by lifecycle changes, preserve history to explain variances. Do not shrink the denominator by quietly dropping hard-to-process items.
 
-Không đặt chỉ tiêu “phải thu hồi một tỷ lệ quyền cố định”. Một đợt rà soát không phát hiện quyền dư vẫn có thể có giá trị nếu dữ liệu và quyết định đáng tin cậy. Ngược lại, thu hồi nhiều quyền nhưng làm gián đoạn công việc hoặc bỏ sót đặc quyền quan trọng chưa phải kiểm soát tốt.
+Do not set quotas like "must revoke a fixed percentage of permissions." A review finding no excess access can still be valuable if data and decisions are trustworthy. Conversely, revoking many permissions while disrupting business or missing critical privileges is not good control.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-**Dùng chứng nhận thay cho quy trình vòng đời:** chờ đến cuối quý mới thu hồi tài khoản nghỉ việc. Cần xử lý sự kiện vòng đời theo chính sách và dùng certification để phát hiện phần còn sót.
+**Using certification in place of lifecycle workflows:** waiting until quarter-end to revoke terminated accounts. Handle lifecycle events per policy and use certification to catch missed items.
 
-**Giao mọi quyền cho quản lý trực tiếp:** quản lý hiểu công việc nhưng có thể không hiểu mã quyền kỹ thuật. Cần mô tả rõ và kết hợp chủ ứng dụng khi cần.
+**Routing all permissions to direct managers:** managers understand work duties but may not understand technical permission codes. Provide clear descriptions and involve application owners when needed.
 
-**Chứng nhận một lần cho cả ứng dụng:** che khác biệt giữa xem dữ liệu, sửa dữ liệu và quản trị. Cần đơn vị rà soát đủ chi tiết để quyết định có ý nghĩa.
+**Certifying once for an entire application:** obscures differences between viewing data, modifying data, and administration. Use granular enough review units for meaningful decisions.
 
-**Tự coi không phản hồi là chấp thuận:** bỏ mất trách nhiệm xác nhận. Cần chính sách quá hạn và tuyến chuyển cấp được xác định trước.
+**Treating non-response as approval:** drops confirmation accountability. Require pre-defined overdue policies and escalation paths.
 
-**Dùng lịch sử sử dụng làm quyết định duy nhất:** quyền ít dùng chưa chắc thừa, quyền dùng nhiều chưa chắc hợp lệ. Cần đối chiếu nhu cầu và chính sách.
+**Using usage history as the sole decision basis:** rarely used permissions are not necessarily excess, and heavily used ones are not necessarily valid. Compare against needs and policy.
 
-**Đánh dấu hoàn tất ngay khi reviewer chọn thu hồi:** bỏ qua lỗi connector và nhiều đường cấp quyền. Cần theo dõi đến bước xác minh.
+**Marking complete when the reviewer selects revoke:** ignores connector failures and multiple grant paths. Track through to verification.
 
-**Xóa ở đích nhưng để nguyên nguồn tự động cấp:** quyền có thể quay lại. Cần sửa đúng nguồn có thẩm quyền và kiểm tra sau đồng bộ.
+**Deleting at the target while leaving auto-provisioning sources intact:** permissions can return. Fix the right authoritative source and verify after subsequent syncs.
 
-**Ngoại lệ không có ngày kết thúc hoặc chủ sở hữu:** biến quyền tạm thời thành đặc quyền lâu dài. Cần vòng đời, biện pháp kiểm soát và quyết định gia hạn rõ ràng.
+**Exceptions without end dates or owners:** turns temporary permissions into long-lived privileges. Require lifecycle, controls, and explicit renewal decisions.
 
-**Giữ snapshot cũ nhưng không quản lý thay đổi:** quyết định có thể không còn phù hợp với người dùng hoặc vai trò hiện tại. Cần cơ chế phát hiện và xử lý chênh lệch.
+**Keeping old snapshots without managing changes:** decisions may no longer fit current users or roles. Build discrepancy detection and handling.
 
-**Báo cáo chỉ có một tỷ lệ hoàn tất:** che mục chưa quyết định, chưa thực thi và chưa xác minh. Cần trình bày riêng từng giai đoạn cùng các tồn đọng.
+**Reporting only a single completion rate:** hides undecided, unexecuted, and unverified items. Present each stage separately alongside open backlogs.
 
-Access certification có giá trị khi nối được người chịu trách nhiệm, nhu cầu nghiệp vụ, quyền thực tế và hành động đã xác minh. Một lần chứng nhận phản ánh điều đã được xem xét trong một phạm vi và thời điểm cụ thể; duy trì quyền phù hợp còn cần quy trình vòng đời, chính sách cấp quyền và đối soát hoạt động liên tục.
+Access certification delivers value when it links accountable people, business needs, actual permissions, and verified actions. A certification reflects what was examined within a specific scope and point in time; maintaining appropriate access also requires ongoing lifecycle workflows, provisioning policies, and reconciliation.

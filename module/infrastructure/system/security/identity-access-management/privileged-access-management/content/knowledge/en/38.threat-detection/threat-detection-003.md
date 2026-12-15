@@ -1,228 +1,228 @@
-# Pass-the-ticket: phát hiện việc sử dụng trái phép vé Kerberos trong PAM
+# Pass-the-ticket: detecting unauthorized Kerberos ticket usage in PAM
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Pass-the-ticket (PtT) là cách sử dụng vé Kerberos đã bị chiếm đoạt để xác thực dưới danh tính của người khác mà không cần biết mật khẩu của họ. MITRE ATT&CK phân loại kỹ thuật này là **T1550.003 — Pass the Ticket**. Vé bị lấy có thể là ticket-granting ticket (TGT) hoặc vé cho một dịch vụ cụ thể. [MITRE ATT&CK: Pass the Ticket](https://attack.mitre.org/techniques/T1550/003/)
+Pass-the-ticket (PtT) is the use of a stolen Kerberos ticket to authenticate as another identity without knowing their password. MITRE ATT&CK classifies this technique as **T1550.003 — Pass the Ticket**. The stolen ticket may be a ticket-granting ticket (TGT) or a ticket for a specific service. [MITRE ATT&CK: Pass the Ticket](https://attack.mitre.org/techniques/T1550/003/)
 
-Trong quản lý truy cập đặc quyền (PAM), câu hỏi điều tra quan trọng là: **danh tính này có đang được sử dụng từ đúng thiết bị, đúng đường truy cập, đúng thời gian và đúng phạm vi đã phê duyệt hay không?** Một lần xác thực thành công chỉ chứng minh hệ thống đã chấp nhận vật liệu xác thực; nó chưa chứng minh người sử dụng là chủ tài khoản được cấp quyền.
+In Privileged Access Management (PAM), the key investigative question is: **is this identity being used from the right device, via the right access path, at the right time, and within the approved scope?** A successful authentication only proves the system accepted the authentication material; it does not prove the user presenting it is the authorized account owner.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt sử dụng TGT bị lấy cắp với sử dụng vé dịch vụ bị lấy cắp.
-- Xác định dữ liệu cần nối giữa domain controller, máy nguồn, máy đích và PAM.
-- Thiết kế giả thuyết phát hiện có điều kiện, giải thích được giới hạn và báo động sai.
-- Điều tra theo bằng chứng, khoanh vùng ticket, tài khoản và phiên truy cập bị ảnh hưởng.
-- Đề xuất biện pháp PAM để giảm khả năng lấy cắp vé và hạn chế hậu quả khi vé đã lộ.
+- Distinguish between using a stolen TGT and using a stolen service ticket.
+- Identify the data needed to link domain controllers, source hosts, target hosts, and PAM.
+- Design conditional detection hypotheses and explain their limitations and false positives.
+- Investigate based on evidence to scope affected tickets, accounts, and access sessions.
+- Propose PAM measures to reduce ticket theft opportunities and limit impact when a ticket is exposed.
 
-Bài tập tập trung vào môi trường Active Directory sử dụng Kerberos. Các tình huống, tên máy, tài khoản, thời gian và trọng số bên dưới là ví dụ học tập; không phải chữ ký nhận diện hay cấu hình mặc định của một sản phẩm.
+The exercises focus on Active Directory environments using Kerberos. The scenarios, hostnames, accounts, timestamps, and weights below are instructional examples, not detection signatures or default configurations for any specific product.
 
-## 2. Hiểu đúng vật liệu xác thực Kerberos
+## 2. Understanding Kerberos authentication material
 
-### 2.1. Những thành phần cần biết
+### 2.1. Key components to know
 
-| Thành phần | Vai trò trong xác thực | Ý nghĩa đối với điều tra |
+| Component | Role in authentication | Investigative significance |
 |---|---|---|
-| Principal | Danh tính của người dùng, máy tính hoặc dịch vụ | Chuẩn hóa danh tính trước khi nối dữ liệu |
-| KDC | Thành phần cấp vé; trong AD thường chạy trên domain controller | Cần thu thập sự kiện từ các DC liên quan |
-| TGT | Vé để tiếp tục yêu cầu vé dịch vụ | TGT bị lộ có thể dẫn tới yêu cầu truy cập nhiều dịch vụ trong quyền của danh tính |
-| Vé dịch vụ | Vé dành cho principal dịch vụ đích | Kiểm tra dịch vụ, tài nguyên và quyền thực tế tại đích |
-| Session key | Khóa phiên đi cùng ngữ cảnh credential | Không đồng nhất một blob ticket bắt được trên mạng với credential đầy đủ có thể sử dụng |
-| Ticket cache | Nơi client giữ credential Kerberos | Là một điểm cần bảo vệ trên endpoint |
-| Authenticator | Thông điệp chứng minh client sử dụng khóa phiên trong lần xác thực | Phải phân biệt với bản thân ticket |
-| SPN | Tên định danh một instance dịch vụ | Cần ánh xạ sang tài khoản dịch vụ và tài nguyên đúng thời điểm |
+| Principal | Identity of a user, computer, or service | Normalize identities before joining data |
+| KDC | Ticket-issuing component; in AD typically runs on domain controllers | Collect events from all relevant DCs |
+| TGT | Ticket used to request service tickets | An exposed TGT can lead to requesting access to many services within the identity's permissions |
+| Service ticket | Ticket intended for a target service principal | Verify the service, resource, and actual permissions on the target |
+| Session key | Session key accompanying the credential context | Do not equate a network-captured ticket blob with a full usable credential |
+| Ticket cache | Where the client holds Kerberos credentials | A point that requires protection on endpoints |
+| Authenticator | Message proving the client possesses the session key during authentication | Must be distinguished from the ticket itself |
+| SPN | Identifier for a service instance | Map to the service account and resource at the corresponding point in time |
 
-Trong mô hình Kerberos, client giữ ticket cùng bản sao khóa phiên của mình. Khi xác thực với dịch vụ, client trình ticket và authenticator được bảo vệ bằng khóa phiên. Do đó, “lấy được ticket” trong ngữ cảnh PtT thường có nghĩa là lấy được credential có thể sử dụng, bao gồm vật liệu khóa cần thiết, chứ không đơn giản là sao chép bất kỳ gói tin mã hóa nào. [Microsoft: Session Tickets](https://learn.microsoft.com/en-us/windows/win32/secauthn/session-tickets)
+In the Kerberos model, the client holds the ticket along with its copy of the session key. When authenticating to a service, the client presents the ticket and an authenticator protected by the session key. Therefore, "obtaining a ticket" in a PtT context typically means obtaining a usable credential—including the required key material—rather than simply copying an arbitrary encrypted packet. [Microsoft: Session Tickets](https://learn.microsoft.com/en-us/windows/win32/secauthn/session-tickets)
 
-Không suy ra “có TGT là có quyền quản trị mọi máy”. Quyền hiệu lực vẫn phụ thuộc danh tính, dữ liệu ủy quyền, ACL, chính sách và cách dịch vụ xử lý yêu cầu. Rủi ro tăng mạnh khi vé thuộc tài khoản quản trị có phạm vi rộng hoặc được sử dụng ở nhiều tầng hạ tầng.
+Do not infer that "having a TGT grants admin rights to every machine." Effective permissions still depend on identity, authorization data, ACLs, policies, and how the service processes requests. Risk rises sharply when the ticket belongs to a broadly privileged administrative account or one used across multiple infrastructure tiers.
 
-### 2.2. Hai con đường sử dụng vé bị lấy cắp
+### 2.2. Two paths for using stolen tickets
 
 ```mermaid
 sequenceDiagram
-    participant P as Thiết bị quản trị hợp lệ
+    participant P as Legitimate admin device
     participant D as Domain controller / KDC
-    participant X as Endpoint bị kiểm soát
-    participant S as Dịch vụ nhạy cảm
-    P->>D: Xác thực và nhận TGT
-    Note over P,X: Credential Kerberos bị chiếm đoạt
-    alt Credential gồm TGT có thể sử dụng
-        X->>D: Yêu cầu vé dịch vụ bằng TGT
-        D-->>X: Vé dịch vụ nếu yêu cầu được chấp nhận
-        X->>S: Trình vé dịch vụ và authenticator
-    else Credential gồm vé dịch vụ có thể sử dụng
-        X->>S: Sử dụng trực tiếp credential dịch vụ
-        Note over X,D: Có thể không cần yêu cầu vé mới tại KDC
+    participant X as Compromised endpoint
+    participant S as Sensitive service
+    P->>D: Authenticate and receive TGT
+    Note over P,X: Kerberos credential compromised
+    alt Credential includes usable TGT
+        X->>D: Request service ticket using TGT
+        D-->>X: Service ticket if request accepted
+        X->>S: Present service ticket and authenticator
+    else Credential includes usable service ticket
+        X->>S: Use service credential directly
+        Note over X,D: May not require a new ticket request at KDC
     end
-    S-->>X: Chấp nhận hoặc từ chối theo xác thực và quyền
+    S-->>X: Accept or deny per authentication and permissions
 ```
 
-Sơ đồ biểu diễn giả thuyết tấn công để định vị bằng chứng, không biểu diễn một quy trình thực hành lấy hoặc nạp vé.
+This diagram illustrates attack hypotheses to locate evidence, not a hands-on procedure for extracting or injecting tickets.
 
-Nhánh thứ nhất gợi ý tìm hoạt động xin vé dịch vụ từ máy bất thường. Nhánh thứ hai nhắc rằng chỉ quan sát domain controller có thể bỏ sót việc sử dụng credential đã có. Cả hai nhánh đều cần kiểm tra hành vi ở tài nguyên đích.
+The first branch suggests looking for service ticket requests from unusual machines. The second branch reminds us that monitoring only domain controllers can miss the use of already-held credentials. Both branches require inspecting activity at the target resource.
 
-### 2.3. Vì sao replay cache không đồng nghĩa ngăn được PtT?
+### 2.3. Why a replay cache does not prevent PtT
 
-Kerberos có cơ chế phát hiện authenticator bị trình lại. Replay cache theo dõi các authenticator gần đây để phát hiện yêu cầu trùng lặp. Nhưng người có credential và khóa phiên có thể tạo authenticator mới; việc đó khác với phát lại nguyên xi một thông điệp đã thu được. Vì vậy không thể lấy trạng thái “replay cache đang bật” làm bằng chứng rằng PtT không thể xảy ra. [MIT Kerberos: replay cache](https://web.mit.edu/Kerberos/www/krb5-1.13/doc/basic/rcache_def.html)
+Kerberos includes a mechanism to detect replayed authenticators. The replay cache tracks recent authenticators to catch duplicate requests. However, someone holding both the credential and the session key can generate a brand-new authenticator; that differs from replaying an exact captured message. Therefore, "replay cache enabled" cannot be cited as proof that PtT cannot occur. [MIT Kerberos: replay cache](https://web.mit.edu/Kerberos/www/krb5-1.13/doc/basic/rcache_def.html)
 
-Đồng bộ thời gian giúp hệ thống vận hành và điều tra chính xác. Nó không thay thế việc bảo vệ credential trên endpoint.
+Time synchronization helps systems operate and investigate accurately. It does not replace protecting credentials on endpoints.
 
-## 3. Phân biệt các kỹ thuật gần nhau
+## 3. Distinguishing closely related techniques
 
-Các thuật ngữ sau giúp đặt đúng câu hỏi điều tra. Một sự cố có thể chứa nhiều kỹ thuật nối tiếp nhau; bảng không phải các nhãn loại trừ lẫn nhau.
+The following terms help frame the right investigative questions. An incident may involve multiple techniques in sequence; the table entries are not mutually exclusive labels.
 
-| Kỹ thuật | Vật liệu hoặc hành vi trung tâm | Câu hỏi cần làm rõ |
+| Technique | Core material or behavior | Question to clarify |
 |---|---|---|
-| Pass-the-ticket | Sử dụng credential Kerberos đã có dưới danh tính khác | Credential xuất phát từ đâu và được dùng ở ngữ cảnh nào? |
-| Pass-the-hash | Dùng NTLM hash để thực hiện xác thực NTLM | Giao thức thực tế ở lần truy cập đang xét là NTLM hay Kerberos? |
-| Overpass-the-hash / pass-the-key | Dùng vật liệu khóa dài hạn để xin credential Kerberos | Có hoạt động cấp vé mới và dấu vết nguồn lấy khóa hay không? |
-| Golden Ticket | Giả mạo TGT bằng vật liệu khóa của tài khoản KRBTGT | Có căn cứ về xâm phạm hạ tầng danh tính hoặc khóa KRBTGT không? |
-| Silver Ticket | Giả mạo vé dịch vụ bằng vật liệu khóa dịch vụ | Dịch vụ nào và khóa tài khoản dịch vụ nào có thể đã bị ảnh hưởng? |
-| SSO hợp lệ | Tái sử dụng credential của đúng chủ thể trong luồng cho phép | Thiết bị, phiên, mục tiêu và mục đích có khớp chính sách không? |
+| Pass-the-ticket | Using existing Kerberos credentials under another identity | Where did the credential originate and in what context was it used? |
+| Pass-the-hash | Using an NTLM hash to perform NTLM authentication | Was the actual protocol in that access event NTLM or Kerberos? |
+| Overpass-the-hash / pass-the-key | Using long-term key material to request Kerberos credentials | Is there new ticket-issuance activity and evidence of key extraction? |
+| Golden Ticket | Forging a TGT using key material of the KRBTGT account | Is there evidence of identity infrastructure or KRBTGT key compromise? |
+| Silver Ticket | Forging a service ticket using a service account's key material | Which service and which service account key may have been affected? |
+| Legitimate SSO | Reusing the rightful principal's credentials within an allowed flow | Do device, session, target, and purpose match policy? |
 
-Việc sử dụng ticket giả mạo có thể giao nhau với hành vi PtT. Tuy nhiên, thiếu một sự kiện cấp TGT chưa đủ để gắn nhãn Golden Ticket, cũng như không thấy yêu cầu vé dịch vụ mới chưa đủ để khẳng định Silver Ticket.
+Using forged tickets can overlap with PtT behavior. However, missing a TGT issuance event is insufficient to label a Golden Ticket, just as seeing no new service ticket request is insufficient to assert a Silver Ticket.
 
-Đối với báo cáo sự cố, tách ba nhận định:
+For incident reporting, separate three statements:
 
-1. **Đã quan sát:** ví dụ xác thực Kerberos từ máy không được phép.
-2. **Giả thuyết:** ví dụ credential của tài khoản quản trị có thể đã bị sử dụng trái phép.
-3. **Chưa xác định:** ví dụ credential là vé bị lấy cắp hay vé giả mạo.
+1. **Observed:** for example, Kerberos authentication from an unauthorized machine.
+2. **Hypothesis:** for example, administrative account credentials may have been used without authorization.
+3. **Undetermined:** for example, whether the credential was a stolen ticket or a forged ticket.
 
-Cách viết này giữ cho quyết định ứng phó bám vào bằng chứng thực tế.
+This phrasing keeps response decisions anchored to actual evidence.
 
-## 4. Vì sao PtT là vấn đề của PAM?
+## 4. Why is PtT a PAM problem?
 
-Xét mô hình quản trị giả định:
+Consider a hypothetical administrative model:
 
-- Người vận hành dùng tài khoản thường để làm việc hằng ngày.
-- Tài khoản `adm.minh` chỉ được dùng từ máy quản trị `PAW-01`.
-- Truy cập `FS-ADMIN-01` phải qua `PAM-GW-01`.
-- Quyền quản trị được cấp JIT trong một cửa sổ đã phê duyệt.
-- Phiên PAM gắn với người yêu cầu, người duyệt, mục tiêu và hồ sơ thay đổi.
+- Operators use regular accounts for daily work.
+- Account `adm.minh` may only be used from administrative workstation `PAW-01`.
+- Access to `FS-ADMIN-01` must go through `PAM-GW-01`.
+- Administrative privileges are granted via JIT within an approved window.
+- PAM sessions link to requester, approver, target, and change record.
 
-Nếu `adm.minh` xuất hiện trên `WS-23`, sau đó truy cập trực tiếp `FS-ADMIN-01`, hệ thống có hai vấn đề cần kiểm tra: credential có thể đã thoát khỏi vùng quản trị, và đường mạng cho phép đi vòng luồng PAM.
+If `adm.minh` appears on `WS-23` and then accesses `FS-ADMIN-01` directly, the system has two issues to investigate: the credential may have escaped the administrative boundary, and the network allows bypassing the PAM flow.
 
-Không cần chờ chứng minh hoàn chỉnh PtT mới xử lý một vi phạm đường truy cập đã được xác nhận. Ngược lại, không nên gọi mọi kết nối ngoài PAM là PtT: có thể còn đường truy cập cũ, tác vụ tự động hoặc ngoại lệ vận hành chưa được ghi nhận.
+You do not need to finish proving PtT before addressing a confirmed access-path violation. Conversely, do not label every out-of-PAM connection as PtT: legacy paths, automated jobs, or unrecorded operational exceptions may exist.
 
-### 4.1. Các biện pháp PAM giải quyết những phần khác nhau
+### 4.1. Different PAM controls address different parts
 
-| Biện pháp | Đóng góp chính | Giới hạn cần nhớ |
+| Control | Main contribution | Limitation to remember |
 |---|---|---|
-| Vault và luân chuyển mật khẩu | Quản lý bí mật dài hạn, hạn chế chia sẻ mật khẩu | Không tự chứng minh credential phiên đã được thu hồi |
-| MFA khi vào PAM | Kiểm tra mạnh hơn lúc bắt đầu luồng quản trị | Không mặc định tạo thử thách mới ở mọi lần dùng Kerberos ticket phía sau |
-| Máy quản trị riêng và phân tầng | Hạn chế nơi credential đặc quyền xuất hiện | Cần kiểm tra cả endpoint, tài khoản và đường đăng nhập thực tế |
-| JIT | Thu hẹp thời gian cấp quyền | Hết cửa sổ JIT không bảo đảm mọi ticket hoặc phiên đang tồn tại lập tức mất hiệu lực |
-| JEA | Hạn chế thao tác quản trị được phép | Phụ thuộc endpoint và dịch vụ có thực thi đúng mô hình hạn chế |
-| Session broker | Tập trung đường truy cập và gắn phiên với người vận hành | Cần kiểm soát các đường truy cập trực tiếp ngoài broker |
-| Ghi hình và audit phiên | Hỗ trợ truy vết hành động trong luồng được quản lý | Không bao phủ mặc định phiên phát sinh bên ngoài PAM |
+| Vaulting and password rotation | Governs long-term secrets, limits password sharing | Does not prove session credentials have been revoked |
+| MFA on PAM entry | Stronger verification at the start of an administrative flow | Does not by default challenge every subsequent Kerberos ticket use |
+| Dedicated admin workstations and tiering | Restricts where privileged credentials appear | Must inspect endpoints, accounts, and actual logon paths |
+| JIT | Narrows privilege grant duration | Ending a JIT window does not guarantee existing tickets or sessions expire immediately |
+| JEA | Restricts allowed administrative actions | Depends on endpoints and services enforcing the restriction model |
+| Session broker | Centralizes access paths and ties sessions to operators | Must control direct access paths bypassing the broker |
+| Session recording and auditing | Aids tracing actions within managed workflows | Does not cover sessions initiated outside PAM by default |
 
-Mục tiêu là nối được **người thật → yêu cầu cấp quyền → tài khoản kỹ thuật → máy nguồn → phiên → tài nguyên → hành động**. Mỗi mắt xích bị thiếu đều làm giảm khả năng giải thích một lần sử dụng danh tính đặc quyền.
+The goal is to link **real person → privilege request → technical account → source machine → session → resource → action**. Each missing link reduces the ability to explain a privileged identity usage.
 
-## 5. Thu thập và hiểu dữ liệu phát hiện
+## 5. Collecting and interpreting detection telemetry
 
-### 5.1. Dữ liệu từ domain controller
+### 5.1. Domain controller telemetry
 
-Sự kiện **4768** liên quan việc yêu cầu/cấp TGT và xuất hiện trên domain controller. Khi điều tra, lấy thời điểm, danh tính, địa chỉ client, kết quả và DC phát sinh sự kiện. Không chỉ tìm trên một DC nếu client có thể sử dụng DC khác. [Microsoft: Event 4768](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4768)
+Event **4768** relates to TGT requests/issuance and appears on domain controllers. During investigation, capture timestamp, identity, client address, result, and issuing DC. Do not check only one DC if clients can use other DCs. [Microsoft: Event 4768](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4768)
 
-Sự kiện **4769** ghi nhận yêu cầu vé dịch vụ tại KDC, trên domain controller. Trường Logon GUID có thể hỗ trợ nối sự kiện nhưng có trường hợp là GUID toàn số 0. Trường Service Name cần được hiểu theo schema và ánh xạ dịch vụ; không mặc định đó là SPN đầy đủ. [Microsoft: Event 4769](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4769)
+Event **4769** logs service ticket requests at the KDC, on domain controllers. The Logon GUID field can help link events, though in some cases it is an all-zeros GUID. The Service Name field must be interpreted according to schema and service mapping; do not assume it is always a full SPN. [Microsoft: Event 4769](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4769)
 
-Một yêu cầu vé dịch vụ thành công chưa chứng minh client đã sử dụng vé, cũng chưa chứng minh truy cập ứng dụng thành công. Phải tìm bằng chứng phía dịch vụ.
+A successful service ticket request does not prove the client used the ticket, nor does it prove application access succeeded. Look for evidence on the service side.
 
-Không đặt điều kiện “4768 phải xuất hiện trong vòng năm phút trước mọi 4769”. Một TGT hợp lệ có thể phục vụ nhiều yêu cầu trong thời gian tồn tại của nó. Cửa sổ tìm kiếm phải phù hợp chính sách ticket, chu kỳ làm việc và độ bao phủ log.
+Do not enforce a rule that "4768 must appear within five minutes before every 4769." A valid TGT can serve many requests across its lifetime. Search windows must reflect ticket policies, work cycles, and log coverage.
 
-### 5.2. Dữ liệu từ máy đích
+### 5.2. Target host telemetry
 
-Sự kiện **4624** phát sinh nơi tạo phiên đăng nhập, thường là máy được truy cập. Khi phân tích, kiểm tra đúng tài khoản đích, authentication package, logon type, địa chỉ nguồn và Logon ID. Đăng nhập mạng loại 3 không tự mang nghĩa tấn công; trường nguồn cũng có thể thiếu tùy ngữ cảnh. [Microsoft: Event 4624](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624)
+Event **4624** is generated where the logon session is created, typically the accessed host. During analysis, check target account, authentication package, logon type, source address, and Logon ID. A network logon type 3 does not inherently indicate an attack; source fields may also be empty depending on context. [Microsoft: Event 4624](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624)
 
-Sự kiện **4672** cho biết một số đặc quyền nhạy cảm được gán cho phiên mới. Nó hỗ trợ đánh giá mức độ nhạy cảm, không chứng minh đặc quyền đã được dùng hay đang bị lạm dụng. Có thể nối Logon ID với 4624 trên cùng máy và ngữ cảnh thời gian thích hợp. [Microsoft: Event 4672](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4672)
+Event **4672** indicates special privileges were assigned to a new session. It helps assess sensitivity, not prove privileges were used or abused. It can be joined by Logon ID to 4624 on the same host within an appropriate time context. [Microsoft: Event 4672](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4672)
 
-Bổ sung audit dịch vụ để biết hành động: tài nguyên nào đã được mở, thao tác nào được thực hiện, kết quả ra sao. Một lần đăng nhập được chấp nhận và một lần đọc dữ liệu nhạy cảm là hai sự kiện có ý nghĩa khác nhau.
+Add service-level auditing to see actions: which resources were opened, what operations were performed, and what the outcomes were. An accepted logon and a sensitive data read are two events with different meanings.
 
-### 5.3. Dữ liệu từ máy nguồn, mạng và PAM
+### 5.3. Source host, network, and PAM telemetry
 
-| Nguồn | Dữ liệu cần có | Giá trị điều tra |
+| Source | Required data | Investigative value |
 |---|---|---|
-| EDR trên máy nguồn | Process tree, người chạy, dấu hiệu truy cập vùng credential, kết nối đi ra | Nối hoạt động endpoint với lần sử dụng danh tính |
-| EDR trên máy đích | Tiến trình, dịch vụ, tác vụ và hoạt động tài nguyên sau đăng nhập | Xác định hậu quả và phạm vi |
-| Mạng | Cặp nguồn–đích, thời điểm, cổng/dịch vụ và điểm quan sát | Kiểm tra có đi đúng gateway hay đi trực tiếp |
-| PAM | Session ID, tài khoản đích, người vận hành, mục tiêu, thời gian, trạng thái cấp quyền | Giải thích một lần truy cập có nằm trong luồng phê duyệt |
-| CMDB / inventory | Device ID, chủ sở hữu, vai trò, tầng quản trị | Phân biệt máy quản trị với máy làm việc thông thường |
-| DHCP / VPN / gateway | Lịch sử ánh xạ địa chỉ và đường kết nối | Tránh gán IP hiện tại cho sai máy trong quá khứ |
-| Quản lý thay đổi | Công việc, người chịu trách nhiệm, thời gian và ngoại lệ | Kiểm tra giả thuyết hoạt động hợp lệ |
+| EDR on source host | Process tree, executing user, credential-region access signs, outbound connections | Links endpoint activity with identity usage |
+| EDR on target host | Processes, services, scheduled tasks, and post-logon resource activity | Determines impact and scope |
+| Network | Source-destination pair, timestamp, port/service, and observation point | Checks whether traffic used the gateway or went direct |
+| PAM | Session ID, target account, operator, target, time, authorization status | Explains whether access fell inside an approved flow |
+| CMDB / inventory | Device ID, owner, role, administrative tier | Separates admin workstations from regular user workstations |
+| DHCP / VPN / gateway | Historical address and connection-path mappings | Prevents assigning a current IP to the wrong historical machine |
+| Change management | Work item, accountable person, timeframe, and exceptions | Tests legitimate-activity hypotheses |
 
-Nếu endpoint dùng chung hoặc IP đi qua NAT, hai địa chỉ không luôn tương ứng hai người và hai máy độc lập. Cần khôi phục danh tính thiết bị theo thời điểm, thay vì dùng bảng ánh xạ mới nhất.
+If endpoints are shared or IPs traverse NAT, two addresses do not always correspond to two independent people and machines. Reconstruct device identity at the time of the event rather than relying on the latest mapping table.
 
-Nếu sản phẩm identity phát sinh cảnh báo nghi PtT, lưu cả tên detector và bằng chứng gốc. Microsoft Defender for Identity có nhóm cảnh báo liên quan; tên hiển thị có thể khác giữa các định dạng cảnh báo. Đây là đầu vào điều tra, không thay thế việc xác minh dữ liệu nền. [Microsoft: Defender for Identity alerts](https://learn.microsoft.com/en-us/defender-for-identity/alerts-xdr)
+If an identity product raises a suspected PtT alert, save both the detector name and raw evidence. Microsoft Defender for Identity has related alert groups; display names can vary across alert schemas. This serves as an investigative input, not a replacement for verifying underlying telemetry. [Microsoft: Defender for Identity alerts](https://learn.microsoft.com/en-us/defender-for-identity/alerts-xdr)
 
-### 5.4. Điều kiện chất lượng dữ liệu
+### 5.4. Data quality prerequisites
 
-Trước khi đánh giá một rule, kiểm tra:
+Before evaluating a rule, check:
 
-1. Audit cần thiết đã bật trên các nhóm máy và DC liên quan.
-2. Log được gửi liên tục, đủ retention và có nhận biết độ trễ.
-3. Thời gian được chuẩn hóa về cùng múi giờ; giữ cả event time và ingestion time.
-4. Parser dùng tên trường XML, kiểm tra version và không phụ thuộc vị trí cột hiển thị.
-5. Danh tính được chuẩn hóa có xét domain/realm; ưu tiên SID khi trường đó tồn tại.
-6. IPv4-mapped IPv6, địa chỉ gateway và thiết bị có nhiều giao diện được xử lý nhất quán.
-7. Bản ghi thô vẫn được giữ để kiểm tra lại phép nối.
+1. Necessary auditing is enabled on relevant machine groups and DCs.
+2. Logs ship continuously, have adequate retention, and account for latency.
+3. Timestamps are normalized to one time zone; keep both event time and ingestion time.
+4. Parsers read XML field names, track versions, and do not depend on display column positions.
+5. Identities are normalized with domain/realm; prefer SIDs when present.
+6. IPv4-mapped IPv6 addresses, gateway addresses, and multi-homed hosts are handled consistently.
+7. Raw records remain available to verify joins.
 
-**Không có log** là trạng thái cần điều tra chất lượng dữ liệu. Nó khác với **đã xác minh không có hoạt động**.
+**Missing logs** is a condition requiring data-quality investigation. It differs from **verified absence of activity**.
 
-## 6. Xây dựng giả thuyết phát hiện
+## 6. Formulating detection hypotheses
 
-### 6.1. Giả thuyết A: danh tính đặc quyền xuất hiện trên máy nguồn không được phép
+### 6.1. Hypothesis A: privileged identity appears on an unauthorized source machine
 
-Chuỗi điều kiện:
+Condition chain:
 
-- Tài khoản nằm trong inventory đặc quyền ở thời điểm sự kiện.
-- Nguồn truy cập không thuộc nhóm nguồn được cho phép đối với tài khoản và mục tiêu đó.
-- Có yêu cầu Kerberos hoặc hoạt động phía dịch vụ phù hợp thời điểm.
-- Không có ngoại lệ hợp lệ giải thích đường truy cập.
+- Account is in the privileged inventory at event time.
+- Access source is not in the allowed source group for that account and target.
+- Kerberos requests or service-side activity align in time.
+- No valid exception explains the access path.
 
-Đây là phát hiện **sử dụng danh tính trái chính sách**, có thể dẫn đến giả thuyết PtT. Nó vẫn có giá trị nếu chưa biết credential đã bị lấy bằng cách nào.
+This detects **policy-violating identity usage**, which can lead to a PtT hypothesis. It remains valuable even when the credential extraction method is unknown.
 
-Giới hạn: kiểm kê thiết bị lỗi thời, gateway mới, máy thay thế khẩn cấp hoặc ánh xạ IP sai có thể gây báo động sai.
+Limitations: stale device inventories, new gateways, emergency replacement hosts, or wrong IP mappings can cause false positives.
 
-### 6.2. Giả thuyết B: cùng danh tính được dùng ở hai ngữ cảnh khó giải thích
+### 6.2. Hypothesis B: same identity used in two hard-to-reconcile contexts
 
-Ví dụ: `adm.minh` hoạt động từ PAW trong phiên đã duyệt, đồng thời phát sinh kết nối từ máy người dùng thông thường tới nhiều máy chủ quản trị.
+Example: `adm.minh` is active from a PAW in an approved session while simultaneously initiating connections from a regular user workstation to multiple administrative servers.
 
-Mức nghi ngờ tăng nếu có thêm:
+Suspicion rises if accompanied by:
 
-- Nguồn thứ hai thuộc tầng bị cấm với tài khoản đó.
-- Hành vi trên nguồn thứ hai khác phạm vi nhiệm vụ đã duyệt.
-- EDR ghi nhận hoạt động đáng ngờ liên quan credential.
-- Người vận hành xác nhận không thực hiện hoạt động đó.
+- Second source belongs to a tier forbidden for that account.
+- Behavior from the second source differs from the approved task scope.
+- EDR records suspicious credential-related activity.
+- The operator confirms they did not perform that activity.
 
-Sự đồng thời chỉ là dấu hiệu tương quan. Người quản trị có thể có nhiều phiên hợp lệ, broker có thể mở kết nối từ nhiều node, hoặc ứng dụng có cơ chế delegation cần được mô hình hóa.
+Concurrency is only a correlation signal. An administrator may hold multiple valid sessions, a broker may open connections from multiple nodes, or an application may use delegation that must be modeled.
 
-### 6.3. Giả thuyết C: chuỗi cấp vé và sử dụng dịch vụ không phù hợp
+### 6.3. Hypothesis C: inconsistent ticket-issuance and service-usage chain
 
-Một 4769 từ nguồn mới nhưng không tìm được lịch sử cấp TGT tương ứng là điểm bắt đầu tìm kiếm, không phải kết luận. Cần mở rộng tìm kiếm theo DC, thời gian, renewal, trust và delegation liên quan.
+A 4769 from a new source without matching TGT issuance history is a starting point for searching, not a verdict. Expand the search across DCs, timeframes, renewals, trusts, and relevant delegations.
 
-Ngược lại, hoạt động Kerberos trên máy đích không có 4769 mới gần đó có thể là sử dụng vé đã cache hợp lệ hoặc credential dịch vụ bị lấy cắp. Kiểm tra ngữ cảnh endpoint và đường truy cập sẽ giúp phân biệt.
+Conversely, Kerberos activity on a target without a recent 4769 may represent valid cached ticket use or stolen service credentials. Inspecting endpoint context and access paths helps distinguish them.
 
-Không dùng sự thiếu vắng 4768/4769 làm điều kiện duy nhất để tự động cô lập máy.
+Do not use the absence of 4768/4769 as the sole condition to automatically isolate a machine.
 
-### 6.4. Giả thuyết D: hoạt động nhạy cảm tiếp nối tín hiệu endpoint
+### 6.4. Hypothesis D: sensitive activity following endpoint signals
 
-Chuỗi có giá trị điều tra cao hơn:
+A higher-investigative-value chain:
 
 ```text
-Tín hiệu truy cập credential đáng ngờ trên endpoint
-    → Danh tính quản trị xuất hiện trong kết nối bất thường
-    → Truy cập tài nguyên ngoài phạm vi công việc
-    → Hành động quản trị hoặc thay đổi nhạy cảm trên đích
+Suspicious credential access signal on endpoint
+    → Administrative identity appears in anomalous connection
+    → Access to resources outside work scope
+    → Administrative actions or sensitive changes on target
 ```
 
-Các bước phải được nối bằng thiết bị, tài khoản và thời gian đủ tin cậy. Không nối hai cảnh báo độc lập chỉ vì cùng xuất hiện trong một giờ.
+Steps must be linked with sufficiently reliable device, account, and time matches. Do not link two independent alerts merely because they occurred within the same hour.
 
-Nếu kẻ tấn công sử dụng credential ngay trên máy quản trị đã bị chiếm quyền, nguồn vẫn có thể nằm trong allowlist. Vì vậy phát hiện còn phải xét process, phiên điều khiển, mục tiêu và thao tác; allowlist máy nguồn không bảo đảm an toàn.
+If an attacker uses credentials directly on a compromised admin workstation, the source may still be in the allowlist. Therefore, detection must also evaluate processes, control sessions, targets, and operations; a source-machine allowlist does not guarantee safety.
 
-## 7. Logic tương quan minh họa
+## 7. Illustrative correlation logic
 
-### 7.1. Mô hình dữ liệu chuẩn hóa
+### 7.1. Normalized data model
 
-Ví dụ dưới đây là schema học tập, không phải các trường có sẵn trong mọi SIEM:
+The example below is an instructional schema, not out-of-the-box fields in every SIEM:
 
 ```text
 KerberosServiceUse:
@@ -245,11 +245,11 @@ EndpointSignal:
   process_reference, evidence_reference
 ```
 
-`KerberosServiceUse` phải đại diện cho hoạt động dịch vụ đã được quan sát hoặc xác thực từ nguồn phù hợp. Không biến mọi sự kiện xin vé 4769 thành “đã truy cập thành công”.
+`KerberosServiceUse` should represent observed or authenticated service activity from an appropriate source. Do not turn every 4769 ticket request into "access succeeded."
 
-`account_key` cần tránh gộp hai tài khoản cùng tên ở hai domain. `service_key` cần phản ánh chất lượng ánh xạ, không tự suy SPN chính xác từ tên tài khoản dịch vụ.
+`account_key` must avoid merging same-named accounts across two domains. `service_key` must reflect mapping quality rather than guessing an exact SPN from a service account name.
 
-### 7.2. Pseudocode của rule
+### 7.2. Rule pseudocode
 
 ```text
 for each observed Kerberos service use:
@@ -280,74 +280,74 @@ for each observed Kerberos service use:
         retain context for hunting and data-quality review
 ```
 
-“Independent corroboration” trong ví dụ có thể là tín hiệu endpoint phù hợp hoặc audit hành động bất thường ở máy đích. Hai alert cùng được sinh từ một sự kiện 4769 không phải hai nguồn bằng chứng độc lập.
+"Independent corroboration" in this example may be a matching endpoint signal or target-host auditing of unusual actions. Two alerts generated from the same 4769 event are not two independent sources of evidence.
 
-Không áp dụng anti-join PAM đơn giản khi collector PAM đang lỗi. Nếu dữ liệu PAM không sẵn sàng, kết quả phải là `UNKNOWN`, không phải `NO_SESSION`.
+Do not apply a naive PAM anti-join when the PAM collector is unhealthy. If PAM data is unavailable, the state must be `UNKNOWN`, not `NO_SESSION`.
 
-### 7.3. Ưu tiên cảnh báo và hành động
+### 7.3. Alert prioritization and action
 
-Một nhóm có thể thử trọng số sau trong lab: vi phạm nguồn +3, vi phạm đường truy cập +3, không có phiên PAM khi dữ liệu khỏe +2, tín hiệu endpoint liên quan +4. Đây là thiết kế minh họa để thử nghiệm, cần hiệu chỉnh bằng dữ liệu thực.
+A team might test these weights in a lab: source violation +3, route violation +3, missing PAM session when data is healthy +2, related endpoint signal +4. This is an illustrative design for testing and must be calibrated with real data.
 
-Điểm số giúp xếp hàng điều tra. Quyết định khoanh vùng phải xét độ tin cậy, độ nhạy cảm tài nguyên, tác động vận hành và bằng chứng cụ thể. Không coi điểm cao là bằng chứng xác nhận PtT.
+Scores help order the investigation queue. Containment decisions must weigh confidence, resource sensitivity, operational impact, and specific evidence. Do not treat a high score as confirmation of PtT.
 
-Rule nên xuất được lời giải thích: tài khoản nào, chính sách nào, nguồn nào, bằng chứng nào, phần dữ liệu nào còn thiếu. Một cảnh báo không giải thích được phép nối sẽ khó kiểm toán và khó cải tiến.
+Rules should output explanations: which account, which policy, which source, which evidence, and which data is missing. An alert that cannot explain its join is hard to audit and improve.
 
-## 8. Tình huống điều tra mẫu
+## 8. Sample investigation scenario
 
-### 8.1. Bối cảnh
+### 8.1. Context
 
-Miền lab `LAB.EXAMPLE` cho phép `adm.minh` quản trị `FS-ADMIN-01` qua PAM trong 08:00–08:30. `PAW-01` là nguồn được duyệt, `WS-23` là máy làm việc thông thường.
+Lab domain `LAB.EXAMPLE` allows `adm.minh` to administer `FS-ADMIN-01` via PAM from 08:00–08:30. `PAW-01` is the approved source; `WS-23` is a regular workstation.
 
-Bảng dưới dùng thời gian giả định đã chuẩn hóa UTC. Các bản ghi đã được ghép từ nhiều nguồn, không phải kết quả trực tiếp của một event duy nhất.
+The table below uses hypothetical UTC-normalized timestamps. Records are stitched from multiple sources rather than coming from a single event.
 
-| Thời điểm | Quan sát | Nhận định ban đầu |
+| Time | Observation | Initial assessment |
 |---|---|---|
-| 08:00 | PAM mở phiên S-204 cho `adm.minh` từ luồng PAW | Có phiên quản trị hợp lệ |
-| 08:01 | DC-A ghi nhận cấp TGT cho tài khoản từ ngữ cảnh PAW | Phù hợp luồng dự kiến |
-| 08:12 | EDR tại `WS-23` báo hành vi nghi truy cập credential | Cần kiểm tra process và mức tin cậy |
-| 08:14 | DC-B ghi nhận 4769 cho `adm.minh`, nguồn được ánh xạ tới `WS-23` | Danh tính xuất hiện trên nguồn ngoài chính sách |
-| 08:15 | Máy đích ghi nhận đăng nhập Kerberos và kết nối trực tiếp từ nguồn đó | Có bằng chứng sử dụng dịch vụ ngoài gateway |
-| 08:16 | Audit tài nguyên ghi nhận thao tác ngoài công việc phê duyệt | Có dấu hiệu vượt phạm vi |
-| 08:18 | Người vận hành xác nhận chỉ dùng PAW qua PAM | Bổ sung lời khai, cần lưu cùng bằng chứng kỹ thuật |
+| 08:00 | PAM opens session S-204 for `adm.minh` from PAW flow | Valid administrative session exists |
+| 08:01 | DC-A logs TGT issuance for the account from PAW context | Matches expected flow |
+| 08:12 | EDR on `WS-23` reports suspected credential-access behavior | Need to verify process and confidence |
+| 08:14 | DC-B logs 4769 for `adm.minh`, source mapped to `WS-23` | Identity appears on out-of-policy source |
+| 08:15 | Target host logs Kerberos logon and direct connection from that source | Evidence of service usage bypassing gateway |
+| 08:16 | Resource audit logs operations outside approved task | Signs of scope overreach |
+| 08:18 | Operator confirms using only PAW via PAM | Adds human statement; store alongside technical evidence |
 
-Kết luận ban đầu phù hợp: **nghi sử dụng trái phép credential Kerberos của tài khoản quản trị**, ưu tiên điều tra cao. Chưa đủ căn cứ để khẳng định loại ticket, phương pháp lấy credential hoặc khả năng giả mạo vé.
+Appropriate initial conclusion: **suspected unauthorized use of administrative account Kerberos credentials**, high investigation priority. Insufficient grounds to assert ticket type, extraction method, or ticket forgery.
 
-### 8.2. Các việc cần kiểm tra tiếp
+### 8.2. Follow-up checks
 
-1. Xác minh ánh xạ IP–thiết bị của `WS-23` tại 08:14, không dựa vào IP hiện tại.
-2. Đối chiếu collector, raw XML và thời gian của DC-A, DC-B, máy đích.
-3. Xác định 4769 liên quan dịch vụ nào và dịch vụ đó ánh xạ tới tài nguyên nào.
-4. Nối phiên đích với audit tài nguyên bằng khóa tương quan có ý nghĩa tại cùng máy.
-5. Kiểm tra tín hiệu EDR có liên hệ trực tiếp với chuỗi truy cập hay chỉ là cảnh báo nền.
-6. Kiểm tra PAM có node gateway dự phòng, delegation hoặc công việc tự động chưa được đưa vào mô hình.
-7. Mở rộng tìm kiếm cho tài khoản, máy nguồn và các mục tiêu khác trong khoảng sự cố.
+1. Verify IP-to-device mapping for `WS-23` at 08:14 rather than relying on current IP.
+2. Cross-check collectors, raw XML, and timestamps across DC-A, DC-B, and target host.
+3. Determine which service 4769 targeted and which resource that service maps to.
+4. Link target session to resource audit using meaningful same-host correlation keys.
+5. Check whether the EDR signal directly links to the access chain or is background noise.
+6. Check PAM for backup gateway nodes, delegations, or automated tasks not yet modeled.
+7. Expand the search across accounts, source hosts, and other targets within the incident window.
 
-Việc xác nhận người vận hành không thực hiện thao tác làm tăng nghi ngờ, nhưng không tự chứng minh credential đã bị đánh cắp. Tài khoản dùng chung hoặc nhật ký vận hành thiếu có thể làm lời khai không đủ để phân biệt chủ thể.
+Operator confirmation that they did not perform the action raises suspicion, but does not by itself prove credentials were stolen. Shared accounts or incomplete operational logs can make human statements insufficient to distinguish actors.
 
-### 8.3. Biến thể cần thay đổi cách tìm kiếm
+### 8.3. Variants requiring search adjustments
 
-Nếu không có 4769 mới nhưng audit đích vẫn ghi nhận Kerberos từ `WS-23`, không loại bỏ giả thuyết. Hãy kiểm tra khả năng dùng credential dịch vụ đã có, việc cache hợp lệ, log bị thiếu và luồng delegation.
+If there is no recent 4769 yet target audits still show Kerberos from `WS-23`, do not discard the hypothesis. Check for existing service credential reuse, valid caching, missing logs, and delegation flows.
 
-Nếu mọi hoạt động phát sinh từ `PAW-01`, cũng không đóng cảnh báo chỉ vì nguồn hợp lệ. Cần kiểm tra PAW có bị điều khiển, phiên có bị chiếm dụng, process có phù hợp và thao tác có đúng nhiệm vụ.
+If all activity originates from `PAW-01`, do not close the alert just because the source is valid. Check whether the PAW is compromised, the session hijacked, processes appropriate, and operations aligned with the task.
 
-## 9. Thực hành quan sát bằng lệnh chỉ đọc
+## 9. Observation practice using read-only commands
 
-Chỉ chạy trong phạm vi lab hoặc máy được giao điều tra. Các lệnh dưới đây phục vụ xem thông tin; không lấy khóa phiên, xuất credential hay nạp ticket.
+Run only within authorized labs or assigned investigation hosts. The commands below are for viewing information; they do not extract session keys, export credentials, or inject tickets.
 
-### 9.1. Quan sát ticket trong phiên hiện tại
+### 9.1. Inspecting tickets in the current session
 
 ```powershell
 klist
 klist tgt
 ```
 
-Trên Windows, `klist` liệt kê ticket trong cache của ngữ cảnh phiên tương ứng; `klist tgt` hiển thị thông tin TGT. Ghi nhận client, server, thời gian và flags cần thiết cho điều tra. Kết quả phiên hiện tại không đại diện cho tất cả phiên trên máy. [Microsoft: klist](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/klist)
+On Windows, `klist` lists tickets in the cache of the corresponding session context; `klist tgt` displays TGT details. Record client, server, times, and flags needed for investigation. Results from the current session do not represent all sessions on the host. [Microsoft: klist](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/klist)
 
-Không đưa output chứa thông tin nhạy cảm lên kênh chia sẻ rộng. Metadata ticket cũng tiết lộ tài khoản, tên dịch vụ và cấu trúc môi trường.
+Do not share outputs containing sensitive details on broad channels. Ticket metadata also reveals accounts, service names, and environment structure.
 
-### 9.2. Đọc sự kiện đăng nhập trên máy đích
+### 9.2. Reading logon events on a target host
 
-Ví dụ chạy ngay trên máy đích bằng quyền đọc log đã được cấp:
+Example run directly on a target host with granted log-read permissions:
 
 ```powershell
 $investigationStart = (Get-Date).AddMinutes(-30)
@@ -378,126 +378,126 @@ Get-WinEvent -FilterHashtable @{
 }
 ```
 
-Đây là truy vấn quan sát ngắn để hiểu trường dữ liệu, chưa phải rule SIEM. Cửa sổ 30 phút là ví dụ; đổi theo phạm vi sự cố. Một số trường có thể trống và lỗi đọc log phải được ghi nhận thay vì diễn giải thành không có hoạt động.
+This is a short observational query to understand data fields, not a SIEM rule. The 30-minute window is illustrative; adjust to incident scope. Some fields may be empty, and log-reading errors must be recorded rather than interpreted as no activity.
 
-Khi tìm 4768/4769, dùng nguồn log DC đã thu thập và bộ phân tích phù hợp. Không chạy truy vấn đăng nhập cục bộ rồi giả định đã quan sát toàn miền.
+When searching 4768/4769, use collected DC logs and appropriate analyzers. Do not run local logon queries and assume you observed the entire domain.
 
-## 10. Triage và bảo toàn bằng chứng
+## 10. Triage and evidence preservation
 
-### 10.1. Các câu hỏi theo thứ tự ưu tiên
+### 10.1. Questions in priority order
 
-1. **Có hoạt động thực sự tại đích không?** Phân biệt yêu cầu vé, xác thực thành công và thao tác tài nguyên.
-2. **Danh tính có đặc quyền gì ở thời điểm đó?** Xét quyền trên tài nguyên, nhóm, vai trò và cấp quyền tạm thời.
-3. **Nguồn được xác định chắc tới mức nào?** Kiểm tra DHCP, VPN, gateway, nhiều giao diện và khoảng thời gian ánh xạ.
-4. **Luồng có được phép không?** So sánh nguồn, gateway, mục tiêu và cửa sổ phê duyệt.
-5. **Có dấu hiệu endpoint hoặc hậu quả độc lập không?** Xem process, audit đích và thay đổi nhạy cảm.
-6. **Độ phủ log có đủ để kết luận phần nào?** Nêu rõ DC, host hoặc mốc thời gian còn thiếu.
-7. **Phạm vi cần mở rộng tới đâu?** Tìm theo danh tính, thiết bị, dịch vụ và quan hệ quản trị.
+1. **Was there actual activity at the target?** Separate ticket requests, successful authentication, and resource operations.
+2. **What privileges did the identity hold at that time?** Examine resource permissions, groups, roles, and temporary grants.
+3. **How certain is the source attribution?** Verify DHCP, VPN, gateway, multi-homing, and mapping intervals.
+4. **Was the flow authorized?** Compare source, gateway, target, and approval window.
+5. **Are there independent endpoint indicators or impacts?** Review processes, target audits, and sensitive changes.
+6. **Is log coverage sufficient to support conclusions?** Explicitly state missing DCs, hosts, or timeframes.
+7. **How far should scope expand?** Search by identity, device, service, and administrative relationships.
 
-Không bắt đầu bằng việc tìm một tên công cụ tấn công rồi bỏ qua mọi hoạt động khác. Hành vi sử dụng credential có thể tồn tại dù không có tên công cụ quen thuộc.
+Do not start by searching for a single attack tool name and ignoring all other activity. Credential misuse can exist without any familiar tool name.
 
-### 10.2. Hồ sơ bằng chứng tối thiểu
+### 10.2. Minimum evidence record
 
-Giữ event gốc, nguồn, Record ID, thời gian, collector và tham chiếu tới alert. Với file thu thập theo quy trình điều tra, ghi người thu, thời điểm, nơi lưu và checksum để phát hiện thay đổi.
+Preserve raw events, source, Record ID, timestamps, collector, and alert references. For files collected under investigative procedures, record collector identity, time, storage location, and checksum to detect tampering.
 
-Lưu phiên bản rule, policy PAM và inventory đã dùng trong phép nối. Nếu tài khoản được thêm vào allowlist sau sự cố, báo cáo vẫn phải giải thích được chính sách tại thời điểm truy cập.
+Save the rule version, PAM policy, and inventory snapshot used in the join. If an account is added to an allowlist after the incident, the report must still explain the policy as it stood at access time.
 
-Tách vật liệu credential khỏi báo cáo thông thường. Ticket hoặc dump có thể tiếp tục là bí mật dùng được; chỉ thu theo thẩm quyền và quy trình chuyên biệt, có kiểm soát truy cập tương ứng.
+Keep credential material out of routine reports. Tickets or dumps may remain usable secrets; collect them only under proper authorization and dedicated procedures with matching access controls.
 
-## 11. Ứng phó khi nghi ngờ hoặc xác nhận sử dụng vé trái phép
+## 11. Responding to suspected or confirmed unauthorized ticket use
 
-### 11.1. Chặn đường sử dụng và khống chế máy bị ảnh hưởng
+### 11.1. Blocking usage paths and containing affected hosts
 
-Ưu tiên theo mức rủi ro và kế hoạch ứng phó: hạn chế kết nối nguồn tới tài nguyên nhạy cảm, cô lập endpoint nghi bị kiểm soát, chặn đường đi vòng PAM và kết thúc các phiên liên quan tại nơi quản lý phiên.
+Prioritize according to risk and the response plan: restrict source connections to sensitive resources, isolate suspected compromised endpoints, block PAM bypass paths, and terminate related sessions in session management.
 
-Việc dừng một phiên ở giao diện PAM không chứng minh kết nối trực tiếp ngoài PAM đã bị đóng. Kiểm tra tại gateway, máy đích và dịch vụ đang phục vụ kết nối.
+Stopping a session in the PAM UI does not prove direct out-of-PAM connections were closed. Check at the gateway, target host, and serving services.
 
-Trong tình huống có nguy cơ gây hại ngay, khoanh vùng có thể phải diễn ra trước khi thu đủ mọi bằng chứng. Ghi rõ quyết định, thời điểm và tác động lên khả năng điều tra.
+In situations with immediate harm risk, containment may need to occur before all evidence is gathered. Document decisions, timestamps, and impacts on investigative visibility.
 
-### 11.2. Xử lý tài khoản và các dạng credential
+### 11.2. Handling accounts and credential forms
 
-Đổi mật khẩu hoặc khóa tài khoản có thể là một phần của kế hoạch, nhưng không xem đó là bảo đảm hủy tức thì mọi TGT, vé dịch vụ và phiên đã được thiết lập. Phải kiểm tra riêng trạng thái tài khoản, credential còn tồn tại, phiên phía dịch vụ và đường mạng.
+Changing passwords or locking accounts may be part of the plan, but do not treat them as guaranteeing immediate invalidation of all existing TGTs, service tickets, and established sessions. Separately check account state, remaining credentials, service-side sessions, and network paths.
 
-Xóa cache trên một máy chỉ tác động ngữ cảnh bị xóa; không chứng minh bản sao đã bị lấy sang máy khác biến mất. Tương tự, ticket hết hạn không đồng nghĩa mọi kết nối ứng dụng đang tồn tại đều tự kết thúc ngay.
+Purging the cache on one host only affects that cleared context; it does not prove copies stolen to another host have disappeared. Similarly, ticket expiration does not mean all existing application connections automatically close right away.
 
-Đối với tài khoản dịch vụ, xác định phụ thuộc trước khi luân chuyển khóa hoặc khởi động lại dịch vụ. Sau thay đổi, kiểm chứng khả năng vận hành và khả năng sử dụng lại credential cũ theo kịch bản đã được cho phép.
+For service accounts, identify dependencies before rotating keys or restarting services. Afterward, verify operational health and verify old credentials can no longer be reused under authorized test scenarios.
 
-Không tự động đặt lại KRBTGT cho mọi cảnh báo PtT. Nghi xâm phạm khóa KRBTGT hoặc vé giả mạo đòi hỏi quy trình phục hồi AD chuyên biệt, xét replication, phạm vi và ảnh hưởng vận hành.
+Do not automatically reset KRBTGT for every PtT alert. Suspected KRBTGT key compromise or forged tickets require dedicated AD recovery workflows accounting for replication, scope, and operational impact.
 
-### 11.3. Loại bỏ nguyên nhân và kiểm chứng phục hồi
+### 11.3. Eliminating root causes and verifying recovery
 
-Điều tra vì sao credential xuất hiện ở điểm không phù hợp: tài khoản quản trị đăng nhập máy thường, endpoint bị kiểm soát, luồng delegation rủi ro, bí mật dịch vụ bị lộ hay đường quản trị dùng chung.
+Investigate why credentials appeared in an inappropriate location: admin accounts logging onto regular machines, compromised endpoints, risky delegation flows, exposed service secrets, or shared admin paths.
 
-Sau khắc phục, xác minh:
+After remediation, verify:
 
-- Máy nguồn đã được xử lý theo quy trình và không còn dấu hiệu kiểm soát trái phép.
-- Đường truy cập ngoài chính sách đã bị chặn ở nơi thực thi.
-- Credential thuộc phạm vi ảnh hưởng đã được xử lý cùng các phiên liên quan.
-- Truy cập hợp lệ qua PAM vẫn hoạt động và có audit đầy đủ.
-- Hoạt động bất thường không còn xuất hiện trong thời gian quan sát đã định.
-- Các khoảng trống dữ liệu hoặc giới hạn kết luận được ghi vào hồ sơ.
+- Source hosts were remediated per procedure and show no remaining signs of unauthorized control.
+- Out-of-policy access paths are blocked at enforcement points.
+- Affected credentials and related sessions have been addressed.
+- Legitimate PAM access still works with full auditing.
+- Anomalous activity ceases across the defined observation window.
+- Data gaps or conclusion limits are documented in the record.
 
-Không đóng sự cố chỉ vì mật khẩu đã đổi hoặc một alert đã được đánh dấu resolved.
+Do not close an incident merely because a password changed or one alert was marked resolved.
 
-## 12. Giảm rủi ro bằng thiết kế PAM và endpoint
+## 12. Reducing risk through PAM and endpoint design
 
-### 12.1. Giảm nơi credential đặc quyền có thể xuất hiện
+### 12.1. Reducing where privileged credentials can appear
 
-Dùng tài khoản quản trị riêng, máy quản trị chuyên dụng và phân tầng truy cập. Chặn đăng nhập tài khoản tầng cao lên máy tầng thấp ở nơi chính sách được thực thi, thay vì chỉ ghi hướng dẫn sử dụng.
+Use dedicated administrative accounts, dedicated admin workstations, and access tiering. Block high-tier account logons on lower-tier machines where policy is enforced, rather than only writing usage guidelines.
 
-Rà soát service account có quyền rộng, công việc tự động và delegation. Hạn chế đường truyền credential không cần thiết; xác định chủ sở hữu, máy được phép chạy và mục tiêu của từng danh tính dịch vụ.
+Review broadly privileged service accounts, automated jobs, and delegation. Limit unnecessary credential forwarding; define owners, allowed execution hosts, and targets for every service identity.
 
-Nếu có broker, quản lý cả hai phía: ai được mở phiên vào broker và broker được truy cập những tài nguyên nào. Broker là một thành phần nhạy cảm cần được giám sát, không chỉ là vị trí để gom kết nối.
+If a broker exists, govern both sides: who can open sessions into the broker and which resources the broker can reach. The broker is a sensitive component requiring monitoring, not just a connection aggregator.
 
-### 12.2. Bảo vệ credential trên hệ điều hành
+### 12.2. Protecting credentials at the OS layer
 
-Credential Guard dùng VBS để cô lập và bảo vệ một số bí mật, trong đó có TGT, góp phần giảm nguy cơ trộm credential. Cần kiểm tra trạng thái thực thi và khả năng tương thích trong môi trường; không suy ra mọi loại ticket, mọi ứng dụng hoặc mọi máy đều được bảo vệ giống nhau. [Microsoft: Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/)
+Credential Guard uses VBS to isolate and protect certain secrets, including TGTs, helping reduce credential theft risk. Verify enforcement status and compatibility in your environment; do not assume every ticket type, application, or machine receives identical protection. [Microsoft: Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/)
 
-Kết hợp bảo vệ endpoint, giảm quyền quản trị cục bộ, vá lỗi và kiểm soát ứng dụng. Endpoint đã bị điều khiển vẫn có thể tạo rủi ro qua chính phiên hợp lệ, kể cả khi việc trích xuất một số bí mật bị hạn chế.
+Combine endpoint protection, reduced local admin rights, patching, and application control. A compromised endpoint can still pose risk through legitimate sessions even when extraction of certain secrets is restricted.
 
-Protected Users và authentication policies/silos có thể tăng hạn chế cho tài khoản phù hợp. Phải kiểm thử yêu cầu xác thực, delegation và ứng dụng trước khi áp dụng. Microsoft lưu ý không đưa tài khoản dịch vụ và máy tính vào Protected Users. [Microsoft: Configure protected accounts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/how-to-configure-protected-accounts)
+Protected Users and authentication policies/silos can add restrictions for suitable accounts. Test authentication requirements, delegation, and applications before rollout. Microsoft notes not to place service accounts and computer accounts in Protected Users. [Microsoft: Configure protected accounts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/how-to-configure-protected-accounts)
 
-### 12.3. Thu hẹp thời gian và phạm vi thiệt hại
+### 12.3. Narrowing exposure duration and blast radius
 
-Thiết kế JIT/JEA theo công việc cụ thể. Thời hạn quyền, thời hạn ticket và thời hạn phiên ứng dụng là các khái niệm khác nhau; kế hoạch kết thúc quyền phải xét cả ba.
+Design JIT/JEA around specific tasks. Grant lifetime, ticket lifetime, and application session lifetime are distinct concepts; privilege termination plans must account for all three.
 
-Lựa chọn vòng đời ticket theo rủi ro và phụ thuộc vận hành. Không lấy một con số cố định làm đáp án cho mọi tổ chức, cũng không coi thuật toán mã hóa mạnh là cơ chế chống sử dụng credential đã bị chiếm đoạt.
+Choose ticket lifetimes based on risk and operational dependencies. Do not treat one fixed number as a universal answer, nor assume strong encryption algorithms prevent using an already-compromised credential.
 
-Thực thi đường quản trị bắt buộc bằng kiểm soát mạng và cấu hình đích. Nếu máy làm việc thông thường vẫn kết nối trực tiếp được tới dịch vụ quản trị nhạy cảm, khả năng giám sát qua PAM sẽ còn khoảng trống.
+Enforce mandatory admin paths via network controls and target configuration. If regular workstations can still connect directly to sensitive administrative services, PAM monitoring visibility will continue to have gaps.
 
-## 13. Bài tập phân tích và tiêu chí hoàn thành
+## 13. Analysis exercise and completion criteria
 
-### 13.1. Dữ liệu giả lập
+### 13.1. Synthetic dataset
 
 ```text
-A. 09:00  PAM mở phiên cho adm.ha → DB-01, nguồn PAW-02.
-B. 09:04  DC ghi nhận 4769 cho adm.ha từ nguồn được xác minh là WS-18.
-C. 09:05  DB-01 ghi nhận Kerberos network logon từ WS-18.
-D. 09:06  Audit ứng dụng ghi thao tác quản trị ngoài phạm vi phê duyệt.
-E. Collector EDR tại WS-18 không gửi dữ liệu từ 08:50.
-F. Không tìm thấy 4768 trong tập log DC của 15 phút gần nhất.
+A. 09:00  PAM opens session for adm.ha → DB-01, source PAW-02.
+B. 09:04  DC logs 4769 for adm.ha from source verified as WS-18.
+C. 09:05  DB-01 logs Kerberos network logon from WS-18.
+D. 09:06  Application audit logs admin operation outside approved scope.
+E. EDR collector on WS-18 stopped sending data at 08:50.
+F. No 4768 found in DC logs over the last 15 minutes.
 ```
 
-Yêu cầu:
+Tasks:
 
-1. Viết kết luận tạm thời không vượt quá bằng chứng.
-2. Chỉ ra hai vi phạm chính sách và ít nhất ba thông tin còn thiếu.
-3. Giải thích vì sao F chưa xác nhận PtT hoặc Golden Ticket.
-4. Xác định hành động khoanh vùng cần đánh giá, cùng ảnh hưởng vận hành.
-5. Đề xuất một cải tiến PAM và một cải tiến chất lượng dữ liệu.
+1. Write an interim conclusion without exceeding the evidence.
+2. Identify two policy violations and at least three missing pieces of information.
+3. Explain why F does not confirm PtT or Golden Ticket.
+4. Identify containment actions to evaluate along with operational impacts.
+5. Propose one PAM improvement and one data-quality improvement.
 
-### 13.2. Hướng phân tích
+### 13.2. Analysis guidance
 
-Một kết luận phù hợp là: “Đã quan sát tài khoản quản trị truy cập ngoài nguồn và luồng được duyệt, kèm thao tác vượt phạm vi; nghi sử dụng credential trái phép. Chưa xác định cách lấy hoặc tạo credential.”
+An appropriate conclusion is: "Observed an administrative account accessing outside its approved source and workflow, accompanied by out-of-scope operations; suspected unauthorized credential use. Method of credential acquisition or creation is undetermined."
 
-Các thông tin cần bổ sung gồm ánh xạ tài khoản–dịch vụ, độ phủ và retention của tất cả DC liên quan, chính sách ticket, ngoại lệ gateway/delegation, chi tiết thao tác đích và nguyên nhân mất EDR.
+Missing details to gather include account-to-service mappings, log coverage and retention across all relevant DCs, ticket policy, gateway/delegation exceptions, target operation details, and the cause of EDR telemetry loss.
 
-Mất EDR là khoảng trống quan sát, không phải bằng chứng máy sạch. Thiếu 4768 trong 15 phút không loại trừ TGT được cấp sớm hơn, DC khác hoặc log chưa tới.
+Loss of EDR telemetry is a visibility gap, not proof of a clean machine. Absence of 4768 in 15 minutes does not rule out a TGT issued earlier, on another DC, or delayed in log ingestion.
 
-Có thể đánh giá hạn chế nguồn tới DB-01 và kết thúc phiên ngoài chính sách, đồng thời phối hợp chủ hệ thống để tránh gián đoạn không cần thiết. Không cần giả định đã xác nhận một họ công cụ cụ thể để xem xét xử lý vi phạm truy cập đã có bằng chứng.
+You can evaluate restricting the source to DB-01 and terminating the out-of-policy session while coordinating with system owners to avoid unnecessary disruption. You do not need to assume a confirmed specific tool family to evaluate handling an already-evidenced access violation.
 
-### 13.3. Tiêu chí hoàn thành
+### 13.3. Completion criteria
 
-Người học đạt yêu cầu khi có thể giải thích được: ticket và khóa phiên khác nhau thế nào; vì sao xác thực thành công vẫn có thể là sử dụng trái phép; log nào ghi cấp vé và log nào chứng minh hành động; cách dùng ngữ cảnh PAM để tăng độ tin cậy; và vì sao phục hồi phải xét cả endpoint, tài khoản, credential, phiên và đường mạng.
+Learners meet expectations when they can explain: how a ticket differs from a session key; why successful authentication can still be unauthorized use; which logs record ticket issuance versus prove actions; how PAM context raises confidence; and why recovery must address endpoints, accounts, credentials, sessions, and network paths together.
 
-Sản phẩm thực hành nên gồm một timeline có nguồn chứng cứ, một giả thuyết phát hiện có giới hạn rõ ràng, một phương án ứng phó theo phạm vi và một phép kiểm chứng phục hồi. Không cần tạo hoặc sử dụng ticket bị đánh cắp để hoàn thành bài tập này.
+The practical deliverable should include a sourced timeline, a detection hypothesis with clear boundaries, a scoped response plan, and a recovery verification check. Creating or using stolen tickets is not required to complete this exercise.

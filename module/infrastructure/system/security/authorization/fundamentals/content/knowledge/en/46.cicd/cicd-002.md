@@ -1,54 +1,54 @@
-# Deployment authorization — phân quyền triển khai trong CI/CD
+# Deployment Authorization — Controlling Deployment Permissions in CI/CD
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **deployment authorization** và phân biệt quyền **viết mã, chạy pipeline, phê duyệt, phát hành, rollback** với quyền **truy cập hệ thống khi ứng dụng đã chạy**.
-- Mô hình hóa yêu cầu triển khai bằng **subject – action – resource – context**, kết hợp RBAC, ABAC, phạm vi môi trường, dịch vụ, tenant và phiên bản artifact.
-- Thiết kế các lớp kiểm soát ở **source control, CI, CD, bộ cấp credential và đích triển khai** theo nguyên tắc *least privilege* và *deny by default*.
-- Sử dụng approval, separation of duties, danh tính workload và credential ngắn hạn để tránh việc một người hoặc một job có thể tự ý triển khai production.
-- Kiểm thử các đường bypass: workflow sửa từ pull request, sử dụng secret sai scope, artifact bị tráo, token cũ, release sai môi trường và job chạy lại sau khi quyền bị thu hồi.
+- Explain **deployment authorization** and distinguish permissions to **write code, run pipelines, approve, release, and rollback** from **runtime application access permissions**.
+- Model deployment requests using **subject – action – resource – context**, combining RBAC, ABAC, environment scope, service, tenant, and artifact version.
+- Design layered controls across **source control, CI, CD, credential brokers, and deployment targets** following *least privilege* and *deny by default*.
+- Use approvals, separation of duties, workload identities, and short-lived credentials to prevent a single person or job from unilaterally deploying to production.
+- Test bypass paths: workflow edits in pull requests, mis-scoped secrets, swapped artifacts, stale tokens, wrong-environment releases, and jobs resuming after permission revocation.
 
-## 1. Deployment authorization là gì?
+## 1. What Is Deployment Authorization?
 
-**Deployment authorization** là quyết định **ai hoặc workload nào được thực hiện thao tác triển khai cụ thể, với phiên bản nào, lên môi trường/đích nào và dưới điều kiện nào**.
+**Deployment authorization** is the decision of **which human or workload is permitted to execute a specific deployment operation, with which version, to which environment/target, and under what conditions**.
 
-Ví dụ:
+Example:
 
-> Một developer được tạo pull request và chạy test, nhưng chỉ release pipeline đã được phê duyệt, dùng artifact có digest được xác minh, mới có thể triển khai service `payment-api` lên môi trường `production`.
+> A developer is allowed to open a pull request and run tests, but only an approved release pipeline, using an artifact with a verified digest, can deploy the `payment-api` service to the `production` environment.
 
-Hệ thống có thể biểu diễn quyết định:
+A system can express the decision as:
 
 ~~~text
 authorize(
-  subject,    // người yêu cầu hoặc workload được xác thực
+  subject,    // authenticated requester or workload
   action,     // deploy, promote, rollback, approve, edit-policy...
   resource,   // service, environment, cluster, tenant, artifact
-  context     // ref, digest, approval, thời gian, change ticket...
+  context     // ref, digest, approval, time, change ticket...
 ) -> ALLOW | DENY
 ~~~
 
-**Authentication** xác thực danh tính của người hoặc pipeline. **Authorization** xác định danh tính ấy có quyền thực hiện *đúng hành động trên đúng đích* không. Việc job có token hợp lệ, chạy từ repository của công ty hoặc có quyền truy cập runner **không tự chứng minh** job được phép triển khai production.
+**Authentication** verifies the identity of the person or pipeline. **Authorization** determines whether that identity has the right to perform *the exact action on the exact target*. The fact that a job holds a valid token, runs from a company repository, or has access to a runner **does not by itself prove** the job is allowed to deploy to production.
 
-### Phân biệt các loại quyền
+### Distinguishing Permission Types
 
-| Quyền | Ý nghĩa | Không mặc nhiên kéo theo |
+| Permission | Meaning | Does Not Automatically Imply |
 | --- | --- | --- |
-| `source:push` | Đẩy thay đổi vào một nhánh được phép | Quyền deploy production |
-| `pipeline:run` | Khởi chạy job CI | Quyền đọc secret production |
-| `build:create` | Tạo artifact ứng dụng | Quyền lựa chọn artifact để phát hành |
-| `release:approve` | Phê duyệt một đề nghị triển khai cụ thể | Quyền tự thực thi triển khai |
-| `deploy:staging` | Triển khai staging đúng service/scope | Quyền deploy production |
-| `deploy:production` | Kích hoạt phát hành ở môi trường production đã định | Quyền sửa chính sách, cấp role hoặc rollback mọi hệ thống |
-| `deploy:rollback` | Khôi phục bản phát hành trong phạm vi được cấp | Quyền bỏ qua kiểm tra bảo mật cần thiết |
-| `iam:grant` / `policy:update` | Thay quyền hoặc chính sách của hệ thống | Không nên gộp với quyền deploy thông thường |
+| `source:push` | Push changes to an allowed branch | Production deploy permission |
+| `pipeline:run` | Trigger CI jobs | Permission to read production secrets |
+| `build:create` | Produce application artifacts | Permission to choose artifacts for release |
+| `release:approve` | Approve a specific deployment proposal | Permission to execute the deployment yourself |
+| `deploy:staging` | Deploy staging for designated service/scope | Production deploy permission |
+| `deploy:production` | Trigger a release in a designated production environment | Permission to alter policies, grant roles, or rollback any system |
+| `deploy:rollback` | Restore a release within granted scope | Permission to skip required security checks |
+| `iam:grant` / `policy:update` | Change system permissions or policies | Should not be bundled with routine deploy permissions |
 
-Một người có thể là chủ sở hữu repository nhưng không có quyền phát hành. Một service account có thể ghi vào cluster staging nhưng không được ghi cluster production. **Tên role như `admin` hay `maintainer` không đủ để kết luận phạm vi thực tế.**
+Someone can be a repository owner yet lack release permissions. A service account might write to a staging cluster while being forbidden from writing to a production cluster. **Role names like `admin` or `maintainer` are insufficient to infer actual scope.**
 
-## 2. Bề mặt tấn công và chuỗi tin cậy
+## 2. Attack Surface and Trust Chain
 
-CI/CD có nhiều thành phần được điều khiển bởi những danh tính khác nhau:
+CI/CD involves multiple components controlled by different identities:
 
 ~~~mermaid
 flowchart TD
@@ -64,46 +64,46 @@ flowchart TD
     D --> L
 ~~~
 
-Cần phân biệt ít nhất ba loại danh tính:
+At least three kinds of identities must be distinguished:
 
-1. **Human identity:** developer, reviewer, release manager, operator; được xác thực qua IdP/SSO.
-2. **Pipeline/workload identity:** danh tính job CI/CD, runner, workflow hoặc deployment controller; được xác minh bằng bằng chứng do nền tảng tin cậy phát hành.
-3. **Target execution identity:** role/permission mà đích triển khai (cloud IAM, Kubernetes, hệ thống phát hành) trao cho workload để thực hiện thay đổi.
+1. **Human identity:** developer, reviewer, release manager, operator; authenticated via IdP/SSO.
+2. **Pipeline/workload identity:** CI/CD job, runner, workflow, or deployment controller identity; verified via assertions issued by a trusted platform.
+3. **Target execution identity:** role/permission granted by the deployment target (cloud IAM, Kubernetes, release system) to the workload to apply changes.
 
-Một quyết định triển khai an toàn thường cần **cả quyền của người yêu cầu lẫn quyền của workload**, cộng với tính hợp lệ của artifact và phê duyệt. Chỉ kiểm tra một trong các danh tính này dễ tạo đường đi vượt quyền.
+A secure deployment decision typically requires **both the requester's permissions and the workload's permissions**, plus artifact validity and approval. Checking only one of these identities easily leaves privilege-escalation paths open.
 
-### Ví dụ ranh giới quan trọng
+### Crucial Boundary Example
 
-Alice có role `developer`, được tạo pull request và chạy test. Một nhánh thử nghiệm không được phép làm giả workflow thành “release job” để đổi lấy credential production. Phía cloud/cluster phải kiểm chứng **claim do issuer đáng tin cậy phát hành**, ràng buộc với repository, workflow/ref/environment theo thiết kế, thay vì tin các biến do script trong job tự đặt.
+Alice has the `developer` role and can create pull requests and run tests. An experimental branch must not be able to spoof a workflow as a "release job" to exchange for production credentials. The cloud/cluster side must verify **claims issued by a trusted issuer**, bound to the repository, workflow/ref/environment by design, rather than trusting variables set by scripts inside the job.
 
-## 3. Mô hình RBAC kết hợp ABAC cho quyền deploy
+## 3. Combining RBAC and ABAC for Deploy Permissions
 
-RBAC thuận tiện để mô tả nhóm trách nhiệm. ABAC bổ sung điều kiện dựa trên môi trường, artifact, thay đổi hoặc trạng thái triển khai.
+RBAC is convenient for describing responsibility groups. ABAC adds conditions based on environment, artifact, change, or deployment state.
 
-### 3.1. Ví dụ role và scope
+### 3.1. Example Roles and Scopes
 
 | Role | Development | Staging | Production |
 | --- | --- | --- | --- |
-| **developer** | Build, test, deploy sandbox của mình | Có thể đề nghị phát hành | Không được tự deploy |
-| **release-operator** | Theo nhiệm vụ | Deploy service được quản lý | Chỉ kích hoạt bản đã phê duyệt đúng scope |
-| **release-approver** | Xem thông tin thay đổi | Phê duyệt theo nhiệm vụ | Phê duyệt request cụ thể; không mặc nhiên được deploy |
-| **security-reviewer** | Review policy/test security | Đánh giá rule và artifact | Phê duyệt điều kiện bảo mật khi cần |
-| **deployment-workload** | Credential theo job | Chỉ môi trường được cấp | Chỉ cluster/namespace/service được chỉ định và trong thời hạn |
+| **developer** | Build, test, deploy own sandbox | May propose releases | Not allowed to deploy directly |
+| **release-operator** | Per duties | Deploy managed services | Only trigger approved releases within scope |
+| **release-approver** | View change information | Approve per duties | Approve specific requests; not automatically allowed to deploy |
+| **security-reviewer** | Review policies/security tests | Evaluate rules and artifacts | Approve security conditions when required |
+| **deployment-workload** | Per-job credentials | Only granted environments | Only designated cluster/namespace/service within duration |
 
-Đây là ma trận minh họa, không phải quy tắc phải áp dụng giống nhau cho mọi tổ chức. Một pipeline staging có thể hoàn toàn tự động, còn production yêu cầu người phê duyệt và chính sách phát hành chặt hơn.
+This is an illustrative matrix, not a rule every organization must apply identically. A staging pipeline might be fully automated, whereas production requires human approvers and stricter release policies.
 
-### 3.2. Các thuộc tính cần đưa vào quyết định
+### 3.2. Attributes to Include in Decisions
 
-| Thành phần | Thuộc tính ví dụ | Nguồn tin cậy |
+| Component | Example Attributes | Source of Truth |
 | --- | --- | --- |
-| **Subject — human** | ID, role, nhóm, trạng thái tài khoản, MFA | IdP/authorization store của tổ chức |
-| **Subject — workload** | Issuer, audience, repository, workflow, ref, environment, run ID | Token/chứng thực từ nền tảng CI/CD đã xác minh |
-| **Action** | `deploy:create`, `deploy:execute`, `deploy:rollback`, `release:approve` | Action được cố định bởi endpoint phía server |
-| **Resource** | Service, environment, cluster, namespace, tenant/project | Registry cấu hình triển khai và nguồn đích được phép |
-| **Artifact** | Digest bất biến, provenance, trạng thái scan/test, nguồn build | Registry và kết quả kiểm chứng bằng cơ chế tin cậy |
-| **Context** | Change request, approver, thời điểm, freeze window, risk tier, revision | Hệ thống approval/change management và thời gian phía server |
+| **Subject — human** | ID, roles, groups, account status, MFA | Organization's IdP/authorization store |
+| **Subject — workload** | Issuer, audience, repository, workflow, ref, environment, run ID | Verified tokens/attestations from the CI/CD platform |
+| **Action** | `deploy:create`, `deploy:execute`, `deploy:rollback`, `release:approve` | Action fixed by the server-side endpoint |
+| **Resource** | Service, environment, cluster, namespace, tenant/project | Deployment config registry and allowed target inventory |
+| **Artifact** | Immutable digest, provenance, scan/test status, build source | Registry and verification results from trusted mechanisms |
+| **Context** | Change request, approver, timestamp, freeze window, risk tier, revision | Approval/change management system and server-side clock |
 
-Chính sách minh họa cho việc deploy production:
+Illustrative policy for production deployment:
 
 ~~~text
 ALLOW deploy:execute WHEN
@@ -121,83 +121,83 @@ ALLOW deploy:execute WHEN
 DEFAULT: DENY
 ~~~
 
-Nếu đánh giá bị lỗi do mất kết nối với hệ thống role, policy hoặc approval, pipeline không được tự chuyển thành `ALLOW`. Với yêu cầu quan trọng, có thể tạm dừng và báo lỗi phù hợp thay vì cố gắng triển khai mà không đủ bằng chứng.
+If evaluation fails due to a lost connection to the role, policy, or approval system, the pipeline must never default to `ALLOW`. For critical requests, it should pause and report an appropriate error rather than attempting to deploy without sufficient evidence.
 
-### 3.3. Phạm vi tenant và project
+### 3.3. Tenant and Project Scoping
 
-Trong hệ thống SaaS, người vận hành `tenant-admin` của `org-a` có thể được phép triển khai cấu hình hoặc extension thuộc tenant `org-a`, nhưng không được thực hiện thay đổi cho `org-b` hoặc toàn bộ cluster. Cần:
+In a SaaS system, a `tenant-admin` operator for `org-a` may be permitted to deploy configurations or extensions belonging to tenant `org-a`, but must not apply changes to `org-b` or the entire cluster. You need to:
 
-- Ràng buộc role theo tenant/project và xác minh tài nguyên đích thực tế.
-- Phân biệt deploy logic cấu hình theo tenant với deploy phần mềm dùng chung toàn nền tảng.
-- Kiểm tra namespace, account, cluster và region cụ thể; không để input từ client tự chọn ngoài scope.
-- Không cho phép role quản trị tenant tự cấp credential cloud toàn cục.
+- Bind roles by tenant/project and verify the actual target resource.
+- Distinguish deploying tenant-specific configuration logic from deploying shared platform-wide software.
+- Check specific namespace, account, cluster, and region; never let client input arbitrarily select targets out of scope.
+- Never allow a tenant admin role to issue global cloud credentials for itself.
 
-## 4. Một pipeline có thể chạy nhưng không nhất thiết được deploy
+## 4. A Pipeline That Can Run Is Not Necessarily Allowed to Deploy
 
-Hãy tách **CI** (build/test) và **CD** (điều phối phát hành) theo ranh giới tin cậy.
+Separate **CI** (build/test) and **CD** (release orchestration) along trust boundaries.
 
 ~~~text
-Source PR (chưa tin cậy)
-  → lint / test / scan / build thử
-  → KHÔNG có credential production
+Untrusted PR source
+  → lint / test / scan / trial build
+  → NO production credentials
 
-Merged commit thuộc ref được bảo vệ
-  → build có kiểm chứng
-  → artifact được ghi với digest bất biến
-  → tạo deployment request chỉ rõ artifact + target
-  → kiểm tra điều kiện và approval
-  → cấp credential ngắn hạn cho CD workload đáng tin cậy
-  → deploy bằng digest được phê duyệt
-  → xác minh / ghi audit
+Merged commit on protected ref
+  → verified build
+  → artifact written with immutable digest
+  → deployment request created specifying artifact + target
+  → check conditions and approval
+  → issue short-lived credential to trusted CD workload
+  → deploy using approved digest
+  → verify / record audit
 ~~~
 
-Không nên chỉ dựa vào tên nhánh “main”, một tag dễ thay đổi hoặc cờ environment trong file script. Một người có quyền sửa workflow cũng có thể sửa cách xin credential; vì vậy phải có rào chắn bên ngoài workflow — ví dụ branch/repository protection, policy của credential broker và quyền IAM ở đích.
+Do not rely solely on a branch named "main," a mutable tag, or an environment flag in a script file. Someone with permission to edit a workflow can also edit how it requests credentials; therefore, guardrails must exist outside the workflow—such as branch/repository protection, credential broker policies, and target IAM permissions.
 
-### 4.1. Pull request và mã nguồn chưa tin cậy
+### 4.1. Pull Requests and Untrusted Code
 
-Code từ một PR chưa được duyệt hoặc từ fork thường phải được xử lý như **đầu vào không tin cậy**:
+Code from an unapproved PR or a fork must generally be treated as **untrusted input**:
 
-- Test/build có thể thực thi mã do người gửi PR kiểm soát.
-- Job ấy không được đọc secret hoặc lấy credential dành cho production.
-- Không dùng workflow quyền cao để chạy trực tiếp mã PR rồi cho phép mã ấy thao tác với secret.
-- Không tin artifact do job chưa tin cậy tạo ra để deploy production nếu không có chuỗi build, xác thực và phê duyệt thích hợp.
+- Tests/builds can execute code controlled by the PR author.
+- That job must not read secrets or obtain credentials intended for production.
+- Do not use a high-privilege workflow to directly run PR code and allow that code to interact with secrets.
+- Do not trust artifacts produced by untrusted jobs for production deployment without an appropriate build, verification, and approval chain.
 
-Ngay cả khi nhà cung cấp CI có cơ chế hạn chế secret cho fork, pipeline vẫn cần cấu hình quyền rõ ràng. Không giả định mọi loại trigger, reusable workflow hoặc runner đều có cùng ranh giới bảo mật.
+Even when a CI provider offers mechanisms to restrict secrets for forks, the pipeline still needs explicit permission configuration. Never assume all trigger types, reusable workflows, or runners share the same security boundaries.
 
-### 4.2. Bảo vệ nguồn và cấu hình pipeline
+### 4.2. Protecting Source and Pipeline Configuration
 
-Các thay đổi có thể làm tăng quyền gồm sửa workflow, policy-as-code, deployment manifest, action dependency hoặc cấu hình IAM. Quy trình review cần:
+Changes that can escalate privileges include editing workflows, policy-as-code, deployment manifests, action dependencies, or IAM configurations. The review process should:
 
-1. Xác định ai được sửa branch/ref và file ảnh hưởng đến phát hành.
-2. Yêu cầu review có thẩm quyền cho thay đổi workflow, policy và quyền cloud.
-3. Ngăn merge tự động dựa trên kết quả test có thể bị chính tác giả thay thế.
-4. Bảo vệ environment production bằng cơ chế bên ngoài job nếu có.
-5. Xác minh các thành phần CI được gọi qua version hoặc digest đáng tin cậy theo chính sách chuỗi cung ứng.
+1. Define who can modify branches/refs and files affecting releases.
+2. Require authorized review for changes to workflows, policies, and cloud permissions.
+3. Prevent auto-merges based on test results that the author themselves could alter.
+4. Protect the production environment using controls outside the job wherever available.
+5. Verify CI components invoked via trusted versions or digests per supply-chain policy.
 
-**Approval trong UI chỉ là một lớp kiểm soát.** Nếu target IAM vẫn cho phép developer tạo credential production từ nhánh tùy ý, approval UI có thể bị bỏ qua.
+**UI approval is only one layer of control.** If target IAM still allows a developer to obtain production credentials from an arbitrary branch, the UI approval can be bypassed.
 
-## 5. Danh tính workload và credential ngắn hạn
+## 5. Workload Identity and Short-Lived Credentials
 
-### 5.1. Vì sao token tĩnh có quyền rộng nguy hiểm?
+### 5.1. Why Broad Static Tokens Are Dangerous
 
-Một secret dạng “production deploy token” lưu trong repository có thể bị lộ qua:
+A secret like a "production deploy token" stored in a repository can be exposed through:
 
-- Workflow bị sửa hoặc script phụ thuộc độc hại.
-- Job chạy mã từ PR không tin cậy.
-- Log, artifact, cache hoặc biến môi trường bị xuất nhầm.
-- Runner tự quản lý chưa cô lập tốt giữa các job.
+- Modified workflows or malicious dependency scripts.
+- Jobs running code from untrusted PRs.
+- Logs, artifacts, caches, or environment variables accidentally exported.
+- Self-hosted runners lacking proper isolation between jobs.
 
-Nếu token ấy có quyền deploy mọi service, mọi region, mọi tenant và không hết hạn nhanh, hậu quả sẽ lớn hơn nhu cầu thực tế của một job.
+If that token has permissions to deploy all services, all regions, and all tenants and does not expire quickly, the impact far exceeds what a single job actually needs.
 
-### 5.2. Liên kết danh tính bằng OIDC/workload federation
+### 5.2. Identity Binding via OIDC / Workload Federation
 
-Một mô hình an toàn hơn:
+A safer model:
 
-1. Nền tảng CI/CD xác thực job và phát hành **bằng chứng danh tính ngắn hạn** (ví dụ OIDC token).
-2. Credential broker hoặc cloud IAM kiểm tra issuer, audience, chữ ký, hạn, repository/workflow/ref/environment theo policy.
-3. Nếu điều kiện đúng, broker cấp credential **ngắn hạn** chỉ cho đích và action được phép.
-4. Job dùng credential để deploy; target API vẫn kiểm tra quyền.
-5. Sau khi hết hạn/thu hồi, job không tiếp tục dùng credential cũ; không lưu lại credential vào log hoặc artifact.
+1. The CI/CD platform authenticates the job and issues a **short-lived identity assertion** (e.g., an OIDC token).
+2. The credential broker or cloud IAM checks issuer, audience, signature, expiry, and repository/workflow/ref/environment against policy.
+3. If conditions hold, the broker issues a **short-lived credential** scoped only to the allowed target and actions.
+4. The job uses the credential to deploy; the target API still enforces permissions.
+5. After expiration/revocation, the job can no longer use the old credential; credentials are never saved into logs or artifacts.
 
 ~~~mermaid
 sequenceDiagram
@@ -206,22 +206,22 @@ sequenceDiagram
     participant A as Authorization control
     participant I as Identity / Credential broker
     participant T as Deployment target
-    H->>A: Yêu cầu deploy service + environment + digest
-    A->>A: Kiểm tra RBAC/ABAC, approval, SoD
-    A-->>C: Cho phép chạy release đã ràng buộc scope
-    C->>I: Trình OIDC workload identity
-    I->>I: Xác minh issuer/audience/ref/workflow/environment
-    I-->>C: Credential ngắn hạn đúng scope
-    C->>T: Deploy artifact theo digest
-    T->>T: Kiểm tra IAM + target scope
-    T-->>A: Deployment status và audit
+    H->>A: Request deploy service + environment + digest
+    A->>A: Check RBAC/ABAC, approval, SoD
+    A-->>C: Permit scoped release execution
+    C->>I: Present OIDC workload identity
+    I->>I: Verify issuer/audience/ref/workflow/environment
+    I-->>C: Properly scoped short-lived credential
+    C->>T: Deploy artifact by digest
+    T->>T: Enforce IAM + target scope
+    T-->>A: Deployment status and audit
 ~~~
 
-**OIDC chứng minh danh tính workload**, không thay thế việc kiểm tra người yêu cầu, phê duyệt, artifact hay quyền ở đích. Phải thiết kế trust policy theo claim **thực sự được issuer ký và broker kiểm tra**, không tin biến môi trường dễ bị script thay đổi.
+**OIDC proves workload identity**; it does not replace checking the requester, approval, artifact, or target permissions. Trust policies must be designed around claims **actually signed by the issuer and verified by the broker**, never trusting environment variables easily altered by scripts.
 
-### 5.3. Phạm vi credential theo nhiệm vụ
+### 5.3. Task-Scoped Credentials
 
-Credential dành cho một release cụ thể nên bị giới hạn theo các chiều phù hợp:
+Credentials for a specific release should be constrained across relevant dimensions:
 
 ~~~text
 allowed:
@@ -230,7 +230,7 @@ allowed:
   environment: production
   cluster: prod-cluster-1
   namespace: payments
-  expiry: rất ngắn, đủ cho job
+  expiry: very short, sufficient for the job
 
 not allowed:
   iam:grant
@@ -240,28 +240,28 @@ not allowed:
   deploy unrelated tenant/service
 ~~~
 
-Chi tiết IAM tùy đích cloud/Kubernetes, nhưng nguyên tắc là **quyền deploy một service không đồng nghĩa quyền quản trị toàn hạ tầng**. Khi cần thao tác đặc quyền hơn (ví dụ database migration nguy hiểm), tạo permission và approval riêng, không mặc định tăng quyền của mọi pipeline.
+IAM details depend on the cloud/Kubernetes target, but the principle is that **permission to deploy one service does not equate to full infrastructure administration**. When more privileged operations are needed (e.g., risky database migrations), create separate permissions and approvals rather than raising every pipeline's privileges by default.
 
-## 6. Phê duyệt và separation of duties (SoD)
+## 6. Approvals and Separation of Duties (SoD)
 
-Approval có ý nghĩa khi nó gắn với **đúng release**:
+An approval is meaningful when bound to the **exact release**:
 
-- **Ai** đề nghị: danh tính đã xác thực.
-- **Cái gì** được triển khai: service và artifact digest bất biến.
-- **Ở đâu**: environment, account/cluster, namespace, tenant/region.
-- **Khi nào**: thời hạn approval, maintenance/freeze window, thời điểm chạy.
-- **Ai duyệt**: người có quyền approval thích hợp, không vi phạm SoD.
-- **Kết quả kiểm tra**: test, scan, provenance và các điều kiện chính sách bắt buộc.
+- **Who** requested: authenticated identity.
+- **What** is deployed: service and immutable artifact digest.
+- **Where**: environment, account/cluster, namespace, tenant/region.
+- **When**: approval validity window, maintenance/freeze window, execution time.
+- **Who approved**: someone with appropriate approval authority who does not violate SoD.
+- **Check results**: tests, scans, provenance, and mandatory policy conditions.
 
-### Ví dụ tự duyệt trái phép
+### Example of Unauthorized Self-Approval
 
-Developer tạo PR làm thay đổi logic thanh toán, đồng thời có thể tự phê duyệt PR, tự sửa workflow, tự deploy production và tự sửa audit. Đây là chuỗi quyền quá rộng.
+A developer opens a PR altering payment logic, while also being able to approve the PR themselves, edit the workflow, deploy to production, and modify audit records. This is an overly broad permission chain.
 
-Một chính sách SoD thường yêu cầu người duyệt độc lập với người đề nghị hoặc tác giả thay đổi đối với release rủi ro cao. Tuy nhiên, chi tiết SoD là yêu cầu của tổ chức: có thể cần hai người duyệt, security review, change ticket hoặc phê duyệt khẩn cấp được kiểm soát.
+An SoD policy typically requires an approver independent from the requester or change author for high-risk releases. However, SoD details are organizational requirements: they might require two approvers, security review, a change ticket, or controlled emergency approval.
 
-### Phê duyệt phải chống tráo artifact
+### Approvals Must Prevent Artifact Substitution
 
-Nếu approval cho “tag `latest`”, một người có thể thay nội dung tag sau lúc duyệt. Nên ràng buộc approval với **digest bất biến**, target và policy revision; nếu artifact/target thay đổi, approval cũ không còn đủ.
+If an approval is granted for "tag `latest`," someone could overwrite the tag's content after approval. Bind approvals to **immutable digests**, targets, and policy revisions; if the artifact or target changes, the old approval is no longer sufficient.
 
 ~~~text
 approval:
@@ -273,56 +273,56 @@ approval:
   approvedBy: release-approver-7
   expiresAt: 2026-12-01T12:00:00Z
 
-Không hợp lệ nếu:
-  artifactDigest thay đổi
-  môi trường đổi production -> tài khoản khác
-  approver bị thu hồi quyền theo chính sách
-  approval đã hết hạn hoặc bị hủy
+Invalid if:
+  artifactDigest changes
+  environment changes production -> another account
+  approver has permissions revoked per policy
+  approval has expired or been canceled
 ~~~
 
-Chuỗi `<verified-digest>` là placeholder mô tả dữ liệu, không phải hash hợp lệ có thể triển khai.
+The string `<verified-digest>` is a data-description placeholder, not a valid deployable hash.
 
-### Revalidate ngay trước side effect
+### Revalidate Immediately Before Side Effects
 
-Approval tại thời điểm T0 không có nghĩa luôn còn hợp lệ ở T1. Trước khi bắt đầu rollout, kiểm tra lại:
+An approval at T0 does not guarantee continued validity at T1. Before starting a rollout, re-check:
 
-- Quyền của người yêu cầu và người duyệt theo chính sách yêu cầu.
-- Trạng thái approval chưa bị hủy/hết hạn.
-- Artifact digest không thay đổi và vẫn đạt điều kiện.
-- Target environment/namespace còn đúng scope.
-- Freeze window, chính sách sự cố hoặc trạng thái bảo vệ release hiện hành.
+- Requester and approver permissions per required policy.
+- Approval status is not canceled/expired.
+- Artifact digest has not changed and still meets conditions.
+- Target environment/namespace remains within scope.
+- Freeze windows, incident policies, or current release protection states.
 
-Nếu release đang chạy lâu, cơ chế thực thi phải có ràng buộc chống TOCTOU: quyết định tại lúc xếp hàng không được dùng vô thời hạn khi quyền hoặc target thay đổi.
+For long-running queues, execution mechanisms must guard against TOCTOU: a decision made at queueing time must not be honored indefinitely when permissions or targets change.
 
-## 7. Phối hợp nhiều lớp enforcement
+## 7. Coordinating Multiple Enforcement Layers
 
-| Lớp | Kiểm tra chính | Không thay thế được |
+| Layer | Primary Checks | Cannot Replace |
 | --- | --- | --- |
-| **Source control** | Quyền commit/merge, branch protection, review | Quyền target API |
-| **CI** | Build/test/scan và giới hạn secret của job | Phê duyệt production |
-| **CD control plane** | User/workload, approval, action, target, artifact, thời điểm | IAM ở cloud/cluster |
-| **Credential broker / IAM** | Issuer, audience, workload claims, duration, resource scope | Kiểm tra artifact/approval nghiệp vụ nếu không được tích hợp |
-| **Deployment target** | Role và quyền trên cluster/account/namespace | Quyền người đề nghị khi chỉ biết workload |
-| **Admission / deploy policy** | Chỉ image digest hợp lệ, namespace/metadata, rule deployment | Quyền tạo release và SoD |
-| **Audit/monitoring** | Bằng chứng thao tác, phát hiện bất thường | Kiểm tra trước khi thực thi |
+| **Source control** | Commit/merge permissions, branch protection, reviews | Target API permissions |
+| **CI** | Build/test/scan and job secret restrictions | Production approval |
+| **CD control plane** | User/workload, approval, action, target, artifact, timing | Cloud/cluster IAM |
+| **Credential broker / IAM** | Issuer, audience, workload claims, duration, resource scope | Business-level artifact/approval checks if unintegrated |
+| **Deployment target** | Roles and permissions on cluster/account/namespace | Requester permissions when only workload is known |
+| **Admission / deploy policy** | Valid image digests only, namespace/metadata, deployment rules | Release creation permissions and SoD |
+| **Audit/monitoring** | Operation evidence, anomaly detection | Pre-execution enforcement |
 
-**Không lớp nào nên là nguồn cấp quyền tùy tiện cho các lớp khác.** Ví dụ cloud IAM chỉ thấy service account và có thể không biết ai đã phê duyệt release; CD control plane phải kiểm tra approval, trong khi target IAM giữ scope chặt để hạn chế tác động nếu CD bị lỗi.
+**No layer should serve as an arbitrary permission bypass for other layers.** For example, cloud IAM only sees a service account and may not know who approved the release; the CD control plane must check approvals, while target IAM maintains tight scope to limit impact if CD has a bug.
 
-### Deploy và quyền runtime là hai miền khác nhau
+### Deployment and Runtime Permissions Are Two Separate Domains
 
-Một pipeline được phép cập nhật image của `payment-api` không nên tự động được:
+A pipeline permitted to update the `payment-api` image should not automatically be able to:
 
-- Đọc secret của mọi namespace.
-- Đổi service account của ứng dụng sang quyền cao hơn.
-- Tạo cluster role binding mới.
-- Sửa admission policy để bỏ kiểm tra.
-- Truy cập dữ liệu của tenant khác.
+- Read secrets across all namespaces.
+- Switch the application's service account to a higher-privilege one.
+- Create new cluster role bindings.
+- Modify admission policies to disable checks.
+- Access data belonging to other tenants.
 
-Điều này cũng đòi hỏi kiểm tra quyền trong deployment manifest/IaC. Nếu một người có quyền deploy có thể thay manifest để mở rộng IAM/runtime privilege, thì **quyền deploy đã gián tiếp trở thành quyền cấp đặc quyền**. Phải hạn chế quyền target, review manifest và có policy kiểm soát thay đổi đặc quyền.
+This also requires checking permissions inside deployment manifests/IaC. If someone with deploy permissions can edit a manifest to escalate IAM/runtime privileges, then **deploy permission has indirectly become privilege-granting permission**. Target permissions must be restricted, manifests reviewed, and policies enforced against privileged edits.
 
-## 8. Ví dụ policy-as-code cho quyền triển khai
+## 8. Policy-as-Code Example for Deployment Permissions
 
-Ví dụ YAML dưới đây là **đặc tả khái niệm**, không phải cấu hình của một engine cụ thể:
+The YAML example below is a **conceptual specification**, not configuration for any specific engine:
 
 ~~~yaml
 policyId: deployment-production-v1
@@ -346,14 +346,14 @@ conditions:
 effect: PERMIT
 ~~~
 
-Chính sách cần được kiểm tra bằng test tự động; thay đổi policy là một **thay đổi bảo mật**. Không để người có quyền deploy tự sửa policy theo hướng bỏ ràng buộc approval hoặc mở rộng credential.
+Policies must be tested automatically; policy edits are **security changes**. Do not let users with deploy permissions edit policies to strip approval constraints or expand credentials.
 
-## 9. Ví dụ TypeScript: kiểm tra quyền ngay ở deployment controller
+## 9. TypeScript Example: Checking Permissions Directly at the Deployment Controller
 
-Ví dụ sau mô tả service thực hiện triển khai. Các giao diện `identities`, `registries`, `approvals`, `policies` và `deployments` là giả định; phần kiểm chứng token và transaction phải dùng cơ chế được hỗ trợ của nền tảng thực tế.
+The following example illustrates the service executing deployments. The `identities`, `registries`, `approvals`, `policies`, and `deployments` interfaces are hypothetical; token verification and transactions must use mechanisms supported by the actual platform.
 
 ~~~ts
-type Actor = { id: string }; // Lấy từ IdP/session đã xác thực ở server
+type Actor = { id: string }; // Obtained from server-authenticated IdP/session
 type WorkloadIdentity = {
   issuer: string;
   audience: string;
@@ -378,8 +378,8 @@ async function authorizeAndStartDeployment(
   workloadToken: string,
   input: DeploymentRequest
 ) {
-  // Identity được xác minh bằng chữ ký/issuer/audience/hạn dùng
-  // và các claim ràng buộc với nguồn tin cậy của nền tảng CI/CD.
+  // Identity is verified via signature/issuer/audience/expiry
+  // and claims bound to trusted CI/CD platform sources.
   const workload: WorkloadIdentity =
     await identities.verifyWorkloadToken(workloadToken);
 
@@ -390,7 +390,7 @@ async function authorizeAndStartDeployment(
     identities.getCurrentActor(actor.id)
   ]);
 
-  // Không tin cluster/namespace chỉ vì client/job đã truyền vào.
+  // Do not trust cluster/namespace solely because client/job passed them.
   if (target.cluster !== input.targetCluster ||
       target.namespace !== input.targetNamespace) {
     throw new ForbiddenError("TARGET_SCOPE_MISMATCH");
@@ -405,20 +405,20 @@ async function authorizeAndStartDeployment(
     throw new ForbiddenError("APPROVAL_SCOPE_MISMATCH");
   }
 
-  // Policy kiểm tra role, approval, SoD, expiry, workflow/ref,
-  // target, change window và các điều kiện hiện hành khác.
+  // Policy checks role, approval, SoD, expiry, workflow/ref,
+  // target, change window, and other current conditions.
   const decision = await policies.evaluate({
     subject: requester,
     workload,
-    action: "deploy:execute", // Cố định bởi endpoint server
+    action: "deploy:execute", // Fixed by server endpoint
     resource: { target, artifact },
     context: { request }
   });
   if (decision !== "PERMIT") throw new ForbiddenError();
 
-  // Trong triển khai thật, cần transaction/CAS/khóa để chống
-  // approval bị hủy, quyền bị thu hồi hoặc request bị replay
-  // giữa lúc kiểm tra và lúc ghi trạng thái phát hành.
+  // In a real implementation, transactions/CAS/locks are needed to prevent
+  // approval cancellation, permission revocation, or request replay
+  // between check time and release state write time.
   const release = await deployments.startOnce({
     requestId: input.requestId,
     actorId: actor.id,
@@ -430,23 +430,23 @@ async function authorizeAndStartDeployment(
 }
 ~~~
 
-**Giới hạn của ví dụ:** `verifyWorkloadToken` phải áp dụng kiểm tra chữ ký, issuer, audience, expiry và claim đã ký, **không parse JWT rồi tin nội dung**. `getVerifiedArtifact` phải so sánh digest và bằng chứng provenance từ nguồn đáng tin cậy. `startOnce` được mô tả là chống replay, nhưng hệ thống thật phải thiết kế tính nguyên tử với approval, policy và trạng thái release theo độ nhất quán cần thiết; không được dựa vào kiểm tra trước đó nếu trạng thái có thể đổi giữa chừng.
+**Limitations of the example:** `verifyWorkloadToken` must enforce signature, issuer, audience, expiry, and signed claim checks—**not parse a JWT and trust its payload**. `getVerifiedArtifact` must compare digests and provenance evidence from trusted sources. `startOnce` is depicted as preventing replays, but real systems must design atomicity with approval, policy, and release state at the required consistency level; never rely on earlier checks if state can mutate mid-flight.
 
-### Điều gì nếu có nhiều người cùng deploy?
+### What If Multiple People Deploy Simultaneously?
 
-Cần quy định rõ:
+Explicitly define:
 
-- Hai yêu cầu deploy cùng service/environment có được thực hiện song song không?
-- Nếu không, dùng concurrency control, lock hoặc compare-and-swap dựa trên release generation.
-- Nếu artifact hay approval đổi khi job đang chạy, có phải dừng và yêu cầu phê duyệt lại không?
-- Ai được quyền hủy release và ai được quyền khởi động lại sau khi thất bại?
-- Rollback có phải được thực thi theo cùng chuẩn authorization và audit không?
+- Can two deployment requests for the same service/environment execute concurrently?
+- If not, use concurrency controls, locks, or compare-and-swap based on release generation.
+- If the artifact or approval changes while a job is running, must it halt and require re-approval?
+- Who has permission to cancel a release, and who can restart after failure?
+- Must rollbacks be executed under the same authorization and audit standards?
 
-Tránh tình trạng **release A** được duyệt cho digest A nhưng chạy job sau với digest B chỉ vì biến tag thay đổi.
+Avoid situations where **release A** was approved for digest A but a subsequent job runs with digest B simply because a tag variable changed.
 
-## 10. CI/CD workflow minh họa: quyền tối thiểu và cổng môi trường
+## 10. Illustrative CI/CD Workflow: Least Privilege and Environment Gates
 
-Ví dụ YAML sau minh họa **ý tưởng** một workflow GitHub Actions; không thể dùng nguyên bản nếu chưa cấu hình bảo vệ branch/environment, trust policy, action và lệnh triển khai của tổ chức:
+The YAML example below illustrates the **concept** of a GitHub Actions workflow; it cannot be used verbatim without configuring the organization's branch/environment protections, trust policies, actions, and deployment commands:
 
 ~~~yaml
 name: release-production
@@ -484,97 +484,97 @@ jobs:
           echo "Run protected deployment controller here"
 ~~~
 
-Các lệnh `echo` chỉ là **placeholder**, không triển khai hoặc xác minh bảo mật. Cấu hình `environment: production` chỉ có tác dụng như cổng phê duyệt khi tổ chức thật sự cấu hình environment protection đúng, còn ràng buộc OIDC và quyền đích phải được thực thi ở bên ngoài các script dễ sửa.
+The `echo` commands are only **placeholders** and do not implement or verify security. Configuring `environment: production` only acts as an approval gate when the organization properly configures environment protection, while OIDC constraints and target permissions must be enforced outside easily editable scripts.
 
-Đặc biệt:
+Specifically:
 
-- Không đặt secret production trong job build từ PR chưa tin cậy.
-- Chỉ cấp `id-token: write` cho job thực sự cần federation; quyền đó chỉ cho phép xin token OIDC, **không** tự cấp quyền cloud.
-- Credential broker phải giới hạn theo workflow/ref/environment đủ tin cậy và target IAM phù hợp.
-- Nếu workflow/script có thể bị sửa bởi người thiếu quyền deploy, **chỉ dựa vào lệnh kiểm tra nằm trong script đó là không đủ**.
-- Nếu cấu hình cho phép chạy thủ công từ ref bất kỳ, phải kiểm tra ref/commit theo chính sách release trước khi cấp credential và triển khai.
+- Do not place production secrets in build jobs triggered by untrusted PRs.
+- Grant `id-token: write` only to jobs that truly require federation; that permission only allows requesting OIDC tokens and **does not** grant cloud permissions on its own.
+- The credential broker must restrict based on sufficiently trusted workflow/ref/environment and appropriate target IAM.
+- If a workflow/script can be edited by someone lacking deploy permissions, **relying solely on checks inside that script is insufficient**.
+- If configuration allows manual runs from arbitrary refs, check the ref/commit against release policy before issuing credentials and deploying.
 
-## 11. Rollback, break-glass và thay đổi quyền trong lúc chạy
+## 11. Rollback, Break-Glass, and Runtime Permission Changes
 
-### 11.1. Rollback vẫn là một hành động đặc quyền
+### 11.1. Rollback Is Still a Privileged Action
 
-Rollback có thể:
+A rollback can:
 
-- Khôi phục binary cũ chứa lỗ hổng đã vá.
-- Thay đổi cấu trúc DB không còn tương thích.
-- Bỏ quy tắc admission hoặc policy mới.
-- Triển khai sai tenant/cluster nếu dựa trên cấu hình cũ.
+- Restore an older binary containing a patched vulnerability.
+- Encounter incompatible database schema changes.
+- Bypass newly introduced admission rules or policies.
+- Deploy to the wrong tenant/cluster if based on stale configuration.
 
-Vì vậy, `deploy:rollback` cần phạm vi và quy trình kiểm tra riêng. Rollback nên nhắm tới **digest đã được kiểm chứng**, không phải “bất cứ tag cũ nào”. Khi rollback có nguy cơ bảo mật cao, dùng hotfix được kiểm chứng hoặc tạm chặn chức năng rủi ro.
+Therefore, `deploy:rollback` requires its own scope and verification workflow. Rollbacks should target a **verified digest**, not "any old tag." When a rollback poses high security risk, use a verified hotfix or temporarily disable the risky feature.
 
-### 11.2. Emergency change / break-glass
+### 11.2. Emergency Change / Break-Glass
 
-Sự cố nghiêm trọng có thể cần người trực ca triển khai ngay. Quy trình break-glass nên:
+Severe incidents may require an on-call responder to deploy immediately. A break-glass workflow should:
 
-1. Chỉ cấp cho nhóm đủ thẩm quyền và chỉ khi đáp ứng điều kiện sự cố cụ thể.
-2. Dùng quyền hẹp, thời hạn ngắn, xác thực mạnh và phạm vi hành động rõ ràng.
-3. Ghi lý do, sự cố liên quan, ai kích hoạt, artifact và target; có cảnh báo tức thời.
-4. Không âm thầm bỏ kiểm tra tính hợp lệ artifact hoặc cấp credential không giới hạn.
-5. Yêu cầu hậu kiểm, thu hồi quyền khẩn cấp và rà soát log sau khi xử lý.
+1. Grant access only to authorized personnel and only when specific incident criteria are met.
+2. Use narrow permissions, short durations, strong authentication, and explicit action scopes.
+3. Log the reason, related incident, initiator, artifact, and target; trigger immediate alerts.
+4. Never silently skip artifact validity checks or issue unlimited credentials.
+5. Require post-incident review, revocation of emergency privileges, and log auditing afterward.
 
-Break-glass **không phải** một role `super-admin` vĩnh viễn để mọi pipeline dùng khi bước approval gặp lỗi.
+Break-glass **is not** a permanent `super-admin` role for every pipeline to use whenever an approval step fails.
 
-### 11.3. Thu hồi quyền và job đang chờ
+### 11.3. Permission Revocation and Queued Jobs
 
-Giả sử một operator được quyền phát hành lúc 09:00 nhưng bị thu hồi quyền lúc 09:03; job vẫn đang chờ runner và đến 09:10 mới bắt đầu.
+Suppose an operator has release permission at 09:00 but has it revoked at 09:03; the job is still waiting for a runner and starts at 09:10.
 
-Kiểm thử phải trả lời: **tại thời điểm thực thi**, job có còn được phép không? Nếu policy yêu cầu quyền người đề nghị vẫn còn hiệu lực, CD controller phải đánh giá lại. Nếu dùng delegation được cấp riêng cho một release đã phê duyệt, phải xác định rõ phạm vi, thời hạn và quy tắc thu hồi của delegation.
+Testing must answer: **at execution time**, is the job still permitted? If policy requires the requester's permission to remain active, the CD controller must re-evaluate. If using a delegation issued specifically for an approved release, clearly define its scope, duration, and revocation rules.
 
-Không dùng một quyết định `ALLOW` từ lúc tạo queue như giấy phép vô thời hạn; không lưu credential production tồn tại lâu trong queue hoặc artifact.
+Do not treat an `ALLOW` decision made at queueing time as an indefinite license; never store long-lived production credentials inside queues or artifacts.
 
-## 12. Audit và khả năng truy vết một lần deploy
+## 12. Audit and Traceability of a Deployment
 
-Tối thiểu, sự kiện phát hành cần có:
+At a minimum, release events should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `requestId`, `releaseId`, `runId` | Nối request, approval, job và deployment |
-| Human actor và workload identity | Phân biệt ai đề nghị/duyệt với job nào thực thi |
+| `requestId`, `releaseId`, `runId` | Link request, approval, job, and deployment |
+| Human actor and workload identity | Distinguish who requested/approved from which job executed |
 | Action | `deploy:execute`, `deploy:rollback`, `release:approve`, `release:cancel` |
-| Service, môi trường, target | Biết chính xác đích bị thay đổi |
-| Artifact digest/provenance result | Biết phiên bản bất biến được dùng |
-| Policy revision và decision | Giải thích tại sao được phép hoặc bị chặn |
-| Approval/change reference | Kiểm chứng SoD, thời hạn và phạm vi |
-| Thời điểm trước/sau và kết quả | Điều tra rollout, rollback, lỗi một phần |
-| Correlation/trace ID | Kết nối audit giữa CI, CD, broker và đích |
+| Service, environment, target | Identify the exact target modified |
+| Artifact digest/provenance result | Identify the immutable version used |
+| Policy revision and decision | Explain why it was permitted or blocked |
+| Approval/change reference | Verify SoD, expiry, and scope |
+| Before/after timestamps and outcome | Investigate rollouts, rollbacks, partial failures |
+| Correlation/trace ID | Connect audits across CI, CD, broker, and target |
 
-Log không nên ghi bearer token, OIDC token, secret, private key hoặc toàn bộ dữ liệu nhạy cảm của người dùng. Bảo vệ audit trước việc sửa/xóa tùy tiện, giới hạn quyền truy cập và lưu giữ theo yêu cầu tổ chức.
+Logs must not record bearer tokens, OIDC tokens, secrets, private keys, or full sensitive user data. Protect audits against unauthorized modification/deletion, restrict access, and retain per organizational policy.
 
-Một response “deploy thành công” chỉ phản ánh **trạng thái kỹ thuật**; cần đối chiếu với việc policy đã thực sự cho phép và target đã áp dụng đúng digest.
+A "deploy succeeded" response reflects only **technical status**; it must be reconciled against whether policy actually permitted it and whether the target applied the exact digest.
 
-## 13. Kiểm thử deployment authorization
+## 13. Testing Deployment Authorization
 
-### 13.1. Ma trận các trường hợp bắt buộc
+### 13.1. Mandatory Test Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Developer chạy build/test ở PR | Được phép trong phạm vi CI, **không nhận** credential production |
-| T02 | Developer không có quyền gọi production deployment controller | `DENY`; không có release hoặc thay đổi cluster |
-| T03 | Release operator được cấp quyền deploy staging | `ALLOW` với target staging đã xác minh |
-| T04 | Credential staging được dùng với production | `DENY` tại broker/target |
-| T05 | Release operator có approval hợp lệ, digest đúng và ref tin cậy | `ALLOW` khi mọi điều kiện khác thỏa |
-| T06 | Approval của artifact A bị dùng cho artifact B | `DENY`; không phát hành |
-| T07 | Approval hết hạn hoặc bị hủy | `DENY` |
-| T08 | Người tự đề nghị đồng thời tự duyệt khi SoD cấm | `DENY` |
-| T09 | Workload OIDC hợp lệ nhưng từ repo/workflow/ref không được phép | Broker không cấp credential production |
-| T10 | Token bị sửa chữ ký, sai audience hoặc hết hạn | Không chấp nhận danh tính workload |
-| T11 | User có quyền deploy service A nhưng yêu cầu service B | `DENY` theo resource scope |
-| T12 | User là tenant-admin `org-a` nhưng triển khai tenant `org-b` | `DENY`; không thay đổi tenant B |
-| T13 | Registry/policy/approval store không khả dụng | Không fail open; không có side effect |
-| T14 | Quyền người yêu cầu bị thu hồi khi job chờ | Thực thi theo quy tắc revocation hiện hành; không tái dùng grant cũ trái policy |
-| T15 | Thử thay manifest để cấp `cluster-admin` cho workload | Bị chặn bởi review, policy hoặc target IAM/admission phù hợp |
-| T16 | Chạy lại release ID hoặc gửi đồng thời hai request | Không tạo nhiều rollout ngoài ý muốn; tôn trọng idempotency/concurrency |
-| T17 | Rollback về bản không còn đáp ứng tiêu chí an toàn | Bị chặn hoặc yêu cầu phương án khắc phục được duyệt |
-| T18 | Kích hoạt break-glass đúng quy trình | Có giới hạn, cảnh báo và audit; không tự mở quyền vĩnh viễn |
+| T01 | Developer runs build/test on PR | Permitted within CI scope, **receives no** production credentials |
+| T02 | Unauthorized developer calls production deployment controller | `DENY`; no release or cluster change |
+| T03 | Release operator granted permission deploys staging | `ALLOW` on verified staging target |
+| T04 | Staging credential used against production | `DENY` at broker/target |
+| T05 | Release operator has valid approval, exact digest, and trusted ref | `ALLOW` when all other conditions hold |
+| T06 | Approval for artifact A used for artifact B | `DENY`; no release |
+| T07 | Approval expired or canceled | `DENY` |
+| T08 | Requester self-approves when SoD prohibits | `DENY` |
+| T09 | Valid OIDC workload but from disallowed repo/workflow/ref | Broker refuses production credential |
+| T10 | Token with tampered signature, wrong audience, or expired | Workload identity rejected |
+| T11 | User has deploy permission for service A but requests service B | `DENY` by resource scope |
+| T12 | User is tenant-admin of `org-a` but deploys to `org-b` | `DENY`; no change to tenant B |
+| T13 | Registry/policy/approval store unavailable | Do not fail open; no side effects |
+| T14 | Requester permission revoked while job queued | Enforce current revocation rules; do not reuse stale grant against policy |
+| T15 | Attempt to edit manifest to grant `cluster-admin` to workload | Blocked by review, policy, or target IAM/admission |
+| T16 | Replay release ID or send two concurrent requests | Do not create unintended multiple rollouts; respect idempotency/concurrency |
+| T17 | Rollback to version no longer meeting security criteria | Blocked or requires approved remediation plan |
+| T18 | Break-glass activated per procedure | Scoped, alerted, and audited; does not permanently open permissions |
 
-### 13.2. Ví dụ Vitest kiểm tra controller
+### 13.2. Vitest Example Testing the Controller
 
-Ví dụ TypeScript sau dùng helper giả định `createDeployFixture` và cú pháp `Vitest`. Dự án thật cần hiện thực mock/fixture cho IdP, workload issuer, registry, approval, policy và target API.
+The TypeScript example below uses a hypothetical helper `createDeployFixture` and `Vitest` syntax. Real projects must implement mocks/fixtures for the IdP, workload issuer, registry, approval, policy, and target API.
 
 ~~~ts
 import { describe, expect, it } from "vitest";
@@ -640,7 +640,7 @@ describe("deployment authorization regression", () => {
         f.requests.approvedProductionRelease
       );
 
-      expect([503, 403]).toContain(response.status); // Theo API contract.
+      expect([503, 403]).toContain(response.status); // Per API contract.
       expect(await f.target.getActiveDigest("payment-api", "production"))
         .toBe(before);
     } finally {
@@ -650,65 +650,65 @@ describe("deployment authorization regression", () => {
 });
 ~~~
 
-**Giới hạn quan trọng của test:** `as("release-operator")` mô phỏng identity của người gọi, còn hệ thống thực cũng phải kiểm tra **workload identity**, approval và credential của job. Nếu API triển khai chạy bất đồng bộ, cần chờ tới mốc ổn định hoặc kiểm tra queue/outbox **và** target; response `202` không đồng nghĩa rollout đã được thực thi. Mã `403`/`503` là ví dụ, cần khớp hợp đồng API thật.
+**Important test limitations:** `as("release-operator")` simulates the caller's identity, whereas real systems must also check **workload identity**, approval, and job credentials. If the deployment API is asynchronous, wait until a steady state or inspect both the queue/outbox **and** the target; a `202` response does not mean the rollout was executed. Status codes `403`/`503` are illustrative and must match the actual API contract.
 
-### 13.3. Không chỉ assert mã HTTP
+### 13.3. Do Not Assert Only HTTP Status Codes
 
-Với request `DENY`, hãy xác minh:
+For `DENY` requests, verify:
 
-- Không có release/job mới trái phép, không có secret/credential production được cấp.
-- Digest active của target không đổi.
-- IAM, namespace, workload identity và policy không bị mở rộng ngoài dự kiến.
-- Không có audit giả tạo “đã triển khai thành công” trong khi thao tác bị chặn; có log từ chối theo mức cần thiết.
-- Nếu request bị replay sau khi đã được xử lý, không tạo rollout trùng lặp hoặc dùng approval hết hạn.
+- No unauthorized new release/job is created, and no production secret/credential is issued.
+- The active digest on the target remains unchanged.
+- IAM, namespaces, workload identities, and policies are not unexpectedly expanded.
+- No false audit log claiming "deployment succeeded" while blocked; denial logs exist at the required detail level.
+- If a request is replayed after handling, no duplicate rollout is created and expired approvals are not reused.
 
-Tương tự, với case `ALLOW` hợp lệ cần xác minh **đúng service, target, artifact digest và thời điểm** được phép. Không nên dùng test chỉ toàn `DENY` vì một hệ thống khóa hết mọi release vẫn sẽ vượt qua các test âm tính.
+Similarly, for valid `ALLOW` cases, verify **the exact authorized service, target, artifact digest, and timing**. Never rely solely on `DENY` tests, because a system that locks down all releases would still pass every negative test.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| “Ai chạy được pipeline cũng deploy được” | Quyền CI bị coi là quyền CD | Tách `pipeline:run` và `deploy:execute` |
-| Secret production tồn tại lâu, dùng chung mọi job | Lộ một secret ảnh hưởng nhiều hệ thống | Credential ngắn hạn, federated identity, scope hẹp |
-| Chỉ bảo vệ nút deploy trong UI | API/runner có thể gọi target trực tiếp | Enforce tại CD controller, broker và target |
-| Tin tên workflow hoặc env var do job tự khai | Job giả danh release có thể xin quyền | Xác minh token claim từ issuer đáng tin cậy |
-| Approval gắn với tag `latest` | Tráo nội dung sau phê duyệt | Bind approval với digest bất biến |
-| Developer tự review, tự approve, tự deploy production | Bỏ qua separation of duties | Phân vai và bảo vệ nhánh/môi trường theo rủi ro |
-| Credential có `cluster-admin` vì triển khai tiện | Có thể sửa IAM và mọi namespace | Cấp đúng action/resource ở target |
-| Cho phép artifact của PR chưa tin cậy lên production | Code chưa kiểm soát trở thành bản phát hành | Build/release trusted path, verify provenance |
-| Không đánh giá lại trước khi chạy job chờ | Dùng approval/quyền đã bị thu hồi | Revalidate theo mốc thực thi và expiry |
-| Rollback mặc định được bỏ mọi policy | Khôi phục bản có lỗ hổng | Kiểm chứng artifact, quyền rollback và tiêu chí bảo mật |
-| Policy service lỗi thì “tiếp tục cho kịp deploy” | Sự cố hạ tầng thành bypass quyền | Fail closed, tạm dừng release |
-| Chỉ kiểm tra log runner | Không biết target thực sự bị đổi ra sao | Audit xuyên CI/CD/broker/target theo correlation ID |
+| "Anyone who can run a pipeline can deploy" | CI permission treated as CD permission | Separate `pipeline:run` and `deploy:execute` |
+| Long-lived production secrets shared across all jobs | One leaked secret compromises multiple systems | Short-lived credentials, federated identity, narrow scope |
+| Protecting only the deploy button in the UI | API/runner can call the target directly | Enforce at CD controller, broker, and target |
+| Trusting workflow names or env vars declared by the job | Impersonated release jobs can request privileges | Verify token claims from a trusted issuer |
+| Binding approval to tag `latest` | Content swapped after approval | Bind approval to immutable digest |
+| Developer self-reviews, self-approves, and deploys to production | Bypasses separation of duties | Separate roles and protect branches/environments by risk |
+| Credential has `cluster-admin` for convenience | Can alter IAM and all namespaces | Grant only required actions/resources at target |
+| Allowing artifacts from untrusted PRs into production | Unvetted code becomes a release | Trusted build/release path, verify provenance |
+| Skipping re-evaluation before running queued jobs | Reuses revoked approvals/permissions | Revalidate at execution time and expiry |
+| Rollbacks skip all policies by default | Restores vulnerable versions | Verify artifact, rollback permission, and security criteria |
+| Policy service fails so "continue to make the release deadline" | Infrastructure outage becomes a permission bypass | Fail closed, pause release |
+| Checking only runner logs | Unclear how the target actually changed | Audit end-to-end across CI/CD/broker/target via correlation ID |
 
-## 15. Bài tập tình huống
+## 15. Case Study
 
-Một công ty vận hành SaaS với ba môi trường `development`, `staging` và `production`. Hệ thống có dịch vụ `billing-api` phục vụ nhiều tenant và một pipeline CI/CD chung.
+A company operates a SaaS platform with three environments: `development`, `staging`, and `production`. The system runs a multi-tenant `billing-api` service and a shared CI/CD pipeline.
 
-Hiện trạng:
+Current state:
 
-- Mọi developer đều có quyền chạy workflow thủ công.
-- Một secret `PROD_DEPLOY_TOKEN` được lưu trong cấu hình repository, có quyền sửa nhiều namespace production.
-- Job có thể chọn `environment` và `imageTag` bằng tham số đầu vào.
-- Một release manager phê duyệt triển khai qua chat nhưng không ràng buộc với digest.
-- Các workflow từ nhánh thử nghiệm có thể chạy cùng code path với release production.
-- Khi hệ thống approval không phản hồi, script bỏ qua kiểm tra và tiếp tục triển khai.
+- Every developer has permission to manually run workflows.
+- A secret `PROD_DEPLOY_TOKEN` is stored in repository configuration with permissions to modify multiple production namespaces.
+- Jobs accept `environment` and `imageTag` via input parameters.
+- A release manager approves deployments in chat without binding to a digest.
+- Workflows from experimental branches can run the same code path as production releases.
+- When the approval system is unresponsive, the script skips the check and proceeds to deploy.
 
-Hãy thiết kế phương án sửa:
+Design a remediation plan:
 
-1. Phân biệt `build:create`, `release:approve`, `deploy:staging`, `deploy:production` và `deploy:rollback`; xây ma trận role người dùng và workload.
-2. Đề xuất cách ràng buộc danh tính workload với repository, ref, workflow và environment bằng cơ chế xác minh đáng tin cậy.
-3. Thay credential tĩnh bằng credential ngắn hạn có quyền cho **đúng namespace của `billing-api`**.
-4. Thiết kế approval chứa digest, target, thời hạn, người đề nghị/người duyệt và quy tắc SoD.
-5. Mô tả cách xử lý an toàn nếu policy store, approval store hoặc credential broker mất kết nối.
-6. Viết ít nhất sáu test âm tính cho việc chạy từ branch không tin cậy, đổi digest, cross-environment, self-approval, hết hạn và truy cập tenant sai.
-7. Với job phát hành đang chờ khi người đề nghị bị thu hồi quyền, hệ thống nên kiểm tra lại điều gì?
-8. Đề xuất log/audit và cách xác minh sau phát hành rằng đúng digest đã được triển khai.
+1. Distinguish `build:create`, `release:approve`, `deploy:staging`, `deploy:production`, and `deploy:rollback`; build a user and workload role matrix.
+2. Propose how to bind workload identity to repository, ref, workflow, and environment using trusted verification.
+3. Replace the static credential with short-lived credentials authorized **only for the `billing-api` namespace**.
+4. Design an approval record containing digest, target, expiry, requester/approver, and SoD rules.
+5. Describe how to fail safely if the policy store, approval store, or credential broker loses connectivity.
+6. Write at least six negative tests covering untrusted branch execution, swapped digest, cross-environment access, self-approval, expiration, and wrong-tenant access.
+7. For a queued release job whose requester has their permissions revoked, what should the system re-check?
+8. Propose audit logging and post-release verification confirming the exact digest was deployed.
 
-**Gợi ý đối chiếu:** chỉ ẩn nút deploy không giải quyết được đường truy cập trực tiếp. Cần tách CI khỏi CD, xác minh nguồn artifact và workload identity, gắn approval với immutable digest/target, cấp credential ngắn hạn có scope nhỏ, thực thi IAM tại đích, kiểm tra lại khi job bắt đầu và từ chối an toàn khi không xác minh được điều kiện. Kết quả test phải chứng minh không có thay đổi target hoặc credential trái phép.
+**Comparison hint:** merely hiding the deploy button does not close direct access paths. You must separate CI from CD, verify artifact origin and workload identity, bind approvals to immutable digests/targets, issue narrow short-lived credentials, enforce IAM at the target, revalidate when jobs start, and fail closed when conditions cannot be verified. Test results must prove no unauthorized target changes or credentials occurred.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Deployment authorization là kiểm soát việc thay đổi môi trường chạy, không chỉ là kiểm soát ai có thể bấm nút “Deploy”.** Một quyết định triển khai an toàn phải kết hợp danh tính người, danh tính workload, artifact bất biến, target đã xác minh, chính sách RBAC/ABAC, approval và ngữ cảnh thực thi.
+**Deployment authorization controls changes to the running environment, not just who can click the "Deploy" button.** A secure deployment decision must combine human identity, workload identity, immutable artifacts, verified targets, RBAC/ABAC policies, approvals, and execution context.
 
-Hãy tách quyền build khỏi quyền deploy, giữ credential ngắn hạn và giới hạn scope, ngăn pipeline chưa tin cậy xin quyền production, thực thi kiểm tra ở cả CD controller và target, áp dụng SoD và **fail closed**. Kiểm thử cả các đường `DENY` lẫn `ALLOW` hợp lệ và kiểm tra **hiệu ứng thật** tại môi trường đích, không chỉ trạng thái của job.
+Separate build permissions from deploy permissions, keep credentials short-lived and narrowly scoped, block untrusted pipelines from requesting production privileges, enforce checks at both the CD controller and the target, apply SoD, and **fail closed**. Test both `DENY` paths and valid `ALLOW` paths, and verify **actual effects** at the target environment rather than only job status.

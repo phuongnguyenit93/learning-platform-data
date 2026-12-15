@@ -1,102 +1,102 @@
-# Bằng chứng khi một kết nối bị từ chối trong Network Access Control
+# Evidence When a Connection Is Denied in Network Access Control
 
-Một người dùng báo: “Tôi đã kết nối Wi-Fi và VPN nhưng không mở được ứng dụng nội bộ”. Nhật ký firewall có dòng **deny**, máy khách báo *connection timed out*, còn ứng dụng không ghi nhận yêu cầu. Có phải Network Access Control (NAC) đã từ chối kết nối? Câu trả lời cần dựa trên **bằng chứng có thể đối chiếu**: cùng một triệu chứng không truy cập được có thể bắt nguồn từ 802.1X, RADIUS, quyền VPN, DNS, định tuyến, firewall, cloud ACL, TLS hoặc bản thân ứng dụng.
+A user reports: “I'm connected to Wi-Fi and VPN, yet I can't open the internal app.” Firewall logs show a **deny**, the client reports *connection timed out*, and the application logs no request. Did Network Access Control (NAC) deny the connection? The answer must rest on **correlatable evidence**: the exact same symptom of being unreachable can stem from 802.1X, RADIUS, VPN permissions, DNS, routing, firewalls, cloud ACLs, TLS, or the application itself.
 
-Trong **Network Security**, việc chứng minh một kết nối bị từ chối giúp vận hành phân đoạn mạng, firewall/ACL, VPN, IDS/IPS và các mô hình truy cập dựa trên danh tính, thiết bị và chính sách. Bằng chứng có giá trị phải chỉ ra **ai hoặc thiết bị nào yêu cầu truy cập, đến đích nào, lúc nào, qua ranh giới tin cậy nào, kiểm soát nào quyết định, và kết quả thực tế là gì**. Bài học hướng dẫn cách thu thập, đọc, đối chiếu và báo cáo những dữ kiện đó bằng ví dụ trong mạng thử nghiệm.
+In **Network Security**, proving a connection was denied supports network segmentation, firewalls/ACLs, VPNs, IDS/IPS, and access models driven by identity, device, and policy. Valuable evidence establishes **who or which device requested access, to which destination, when, across which trust boundary, which control decided, and what actually happened**. This lesson shows how to collect, read, correlate, and report those facts using examples from a test network.
 
-## 1. Phân biệt kết nối thất bại với kết nối bị chính sách từ chối
+## 1. Distinguishing Connection Failure From Policy Denial
 
-Ba tình huống cần tách riêng:
+Separate three scenarios:
 
-1. **Connection failure (kết nối thất bại):** client không hoàn thành kết nối, nhưng nguyên nhân chưa xác định.
-2. **Policy denial (bị chính sách từ chối):** một điểm thực thi như NAC, firewall, gateway hoặc identity-aware proxy chủ động không cho phép yêu cầu.
-3. **Application authorization denial (ứng dụng từ chối quyền):** đường mạng và lớp giao thức cần thiết đã hoạt động, nhưng ứng dụng hoặc API không cho phép thao tác.
+1. **Connection failure:** the client fails to complete a connection, with root cause still unknown.
+2. **Policy denial:** an enforcement point—such as NAC, firewall, gateway, or identity-aware proxy—actively blocks the request.
+3. **Application authorization denial:** the required network path and transport layers succeeded, yet the application or API forbids the operation.
 
-Ví dụ, **HTTP 403 Forbidden** cho biết một thành phần HTTP hiểu yêu cầu và từ chối thực hiện. Điều này chưa chứng minh firewall tầng mạng đã chặn TCP. Ngược lại, **TCP timeout** có thể do firewall drop, mất tuyến, server ngừng hoạt động hoặc phản hồi không tìm được đường về.
+For example, **HTTP 403 Forbidden** shows an HTTP component understood the request and refused to fulfill it. That does not prove a network-layer firewall blocked TCP. Conversely, a **TCP timeout** could result from a firewall drop, missing route, down server, or a return path that cannot find its way back.
 
-| Quan sát | Điều có thể kết luận | Điều chưa thể kết luận |
+| Observation | What Can Be Concluded | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| Timeout tại client | Chưa nhận kết quả mong đợi trong thời gian chờ | Chắc chắn firewall hoặc NAC chặn |
-| TCP RST | Một thành phần từ chối/đóng phiên TCP | RST đến từ firewall hay server, nếu chỉ nhìn một phía |
-| ICMP Destination Unreachable | Thiết bị thông báo không đến được đích hoặc không cho phép, tùy mã lỗi | Mọi cổng và mọi luồng đều bị chặn |
-| HTTP 401 | Thành phần HTTP yêu cầu thông tin xác thực hợp lệ | Xác thực 802.1X hoặc VPN đã thất bại |
-| HTTP 403 | Thành phần HTTP từ chối yêu cầu | ACL L3/L4 chặn luồng |
-| RADIUS Access-Reject | Máy chủ RADIUS từ chối yêu cầu liên quan phiên mạng | Mọi luồng IP của thiết bị đều bị từ chối |
-| Firewall log action=deny | Một quyết định deny đã được ghi tại thiết bị đó | Mọi thiết bị khác trên đường đều deny |
-| Không thấy log server | Chưa ghi nhận yêu cầu ở hệ thống log đang xem | Gói không đến server nếu chưa kiểm chứng độ phủ log |
+| Client timeout | Expected response did not arrive within timeout | That a firewall or NAC definitely blocked it |
+| TCP RST | Some component closed/rejected the TCP session | Whether RST came from firewall or server, if viewing only one side |
+| ICMP Destination Unreachable | A device reported unreachable or administratively prohibited, per code | That all ports and all flows are blocked |
+| HTTP 401 | HTTP component requires valid authentication | That 802.1X or VPN auth failed |
+| HTTP 403 | HTTP component denied the request | That an L3/L4 ACL blocked the flow |
+| RADIUS Access-Reject | RADIUS server rejected the network session request | That all IP traffic from the device is blocked |
+| Firewall log `action=deny` | A deny decision was recorded at that device | That every other device on the path also denies |
+| No server logs seen | No request recorded in the inspected log system | That packets never reached the server without verifying log coverage |
 
-**Kết luận nguyên nhân phải hẹp bằng phạm vi bằng chứng.** Dòng deny đúng phiên ở firewall là bằng chứng trực tiếp về quyết định policy tại firewall; lời báo lỗi timeout đơn lẻ chỉ mô tả triệu chứng.
+**Root-cause conclusions must stay within the scope of your evidence.** A matching session deny entry on the firewall is direct evidence of a policy decision at that firewall; a client timeout alone only describes a symptom.
 
-## 2. Hành trình của một kết nối và nơi có thể bị từ chối
+## 2. Journey of a Connection and Where It Can Be Denied
 
-Giả sử người dùng muốn truy cập ứng dụng HTTPS trong VLAN nội bộ qua kết nối VPN. Họ có thể phải vượt qua nhiều lớp kiểm soát:
+Suppose a user accesses an HTTPS application inside an internal VLAN over a VPN connection. Traffic may cross multiple control layers:
 
 ```mermaid
 flowchart TD
-    A["Client kết nối Wi-Fi / Ethernet"]
-    B{"802.1X / NAC\ncó cấp quyền mạng?"}
-    C["Port không được authorized\nhoặc role/VLAN hạn chế"]
-    D["Client có IP, DNS và route"]
-    E{"Tên và đường tới đích\ncó hợp lệ?"}
-    F["Lỗi DNS / IP / route"]
+    A["Client connects to Wi-Fi / Ethernet"]
+    B{"Does 802.1X / NAC\ngrant network access?"}
+    C["Port unauthorized\nor restricted role/VLAN"]
+    D["Client gets IP, DNS, and route"]
+    E{"Name and path to target\nvalid?"}
+    F["DNS / IP / route error"]
     G["VPN, firewall, ACL,\ncloud policy"]
-    H{"Rule cho phép flow?"}
+    H{"Rule allows flow?"}
     I["Drop / reject / deny"]
-    J["TCP/UDP đến dịch vụ"]
-    K{"TLS, WAF, API hoặc\nứng dụng chấp nhận?"}
+    J["TCP/UDP reaches service"]
+    K{"TLS, WAF, API, or\napp accepts?"}
     L["TLS failure,\nHTTP 401/403/429"]
-    M["Kết nối và thao tác thành công"]
+    M["Connection and operation succeed"]
     A --> B
-    B -- Không --> C
-    B -- Có --> D --> E
-    E -- Không --> F
-    E -- Có --> G --> H
-    H -- Không --> I
-    H -- Có --> J --> K
-    K -- Không --> L
-    K -- Có --> M
+    B -- No --> C
+    B -- Yes --> D --> E
+    E -- No --> F
+    E -- Yes --> G --> H
+    H -- No --> I
+    H -- Yes --> J --> K
+    K -- No --> L
+    K -- Yes --> M
 ```
 
-Sơ đồ là mô hình logic, không khẳng định mọi mạng có đủ thiết bị hoặc xử lý theo đúng thứ tự này. Điểm kiểm soát có thể nằm trong máy khách, switch, AP, VPN concentrator, firewall, cloud virtual network, proxy, load balancer hoặc ứng dụng.
+This diagram is a logical model; not every network has every device or processes steps in this exact order. Checkpoints may sit on the client, switch, AP, VPN concentrator, firewall, cloud virtual network, proxy, load balancer, or application.
 
-| Lớp | Bằng chứng cần tìm | Lưu ý |
+| Layer | Evidence to Look For | Notes |
 | --- | --- | --- |
-| L2 / Wi-Fi / 802.1X | AP/controller association, EAPOL/EAP, RADIUS, port state | Bắt được sóng Wi-Fi không đồng nghĩa được quyền dùng mạng |
-| DHCP / IP | Lease, subnet, gateway, ARP/ND, địa chỉ IP | Có IP vẫn có thể thuộc quarantine VLAN |
-| DNS | Resolver, query/response, IP được trả lúc thử | NXDOMAIN khác với firewall deny |
-| VPN / ZTNA | Login result, session, role, route/entitlement, posture | Tunnel Connected không đồng nghĩa mọi tài nguyên đều được phép |
-| Firewall / ACL / cloud | Rule hit, action, zone, interface, flow/NAT | Cần đối chiếu đúng phiên và chiều đi |
-| TCP / UDP / ICMP | SYN/SYN-ACK/RST, retry, datagram, ICMP error | Không dựa vào timeout để quy kết thiết bị |
-| TLS / WAF / API | TLS alert, status HTTP, request ID, WAF rule | Có thể bị từ chối dù TCP handshake đã thành công |
+| L2 / Wi-Fi / 802.1X | AP/controller association, EAPOL/EAP, RADIUS, port state | Picking up Wi-Fi signal does not mean network access is granted |
+| DHCP / IP | Lease, subnet, gateway, ARP/ND, IP address | Having an IP may still mean quarantine VLAN |
+| DNS | Resolver, query/response, returned IP at test time | `NXDOMAIN` differs from a firewall deny |
+| VPN / ZTNA | Login outcome, session, role, route/entitlement, posture | Tunnel Connected does not mean all resources are allowed |
+| Firewall / ACL / cloud | Rule hit, action, zone, interface, flow/NAT | Must match exact session and direction |
+| TCP / UDP / ICMP | SYN/SYN-ACK/RST, retries, datagrams, ICMP errors | Never use timeouts to blame a device |
+| TLS / WAF / API | TLS alerts, HTTP status, request ID, WAF rule | Can be denied even after TCP handshake succeeds |
 
-## 3. Mẫu định danh một kết nối để tìm bằng chứng
+## 3. Connection Identification Template for Gathering Evidence
 
-Một sự kiện “không vào được web” phải được chuyển thành bản ghi có thể tra cứu:
+A “can't open web app” report must be turned into a searchable record:
 
-| Trường | Ví dụ minh họa | Mục đích |
+| Field | Illustrative Example | Purpose |
 | --- | --- | --- |
-| Thời điểm và múi giờ | 2026-11-28T09:15:32+07:00 | Ghép dữ kiện từ các nguồn |
-| Danh tính thử nghiệm | user-test-27 | Đối chiếu AuthN/AuthZ |
-| Thiết bị và vùng | laptop-test, VLAN 20, VPN-user zone | Xác định điểm xuất phát |
-| Source | 10.20.5.23:51432 | Nhận diện flow trước NAT |
-| Destination | 192.0.2.20:443 | Nhận diện đích và dịch vụ |
-| Protocol | TCP | Chọn cách đọc packet |
-| Hostname | app.example.net | Đối chiếu DNS, SNI, HTTP Host khi có |
-| Session ID | vpn-demo-117, fw-demo-8f2b | Ghép phiên VPN/firewall |
-| Kết quả mong đợi | Vai trò employee được vào HTTPS | Xác định deny đúng hay sai |
-| Triệu chứng | TCP timeout / HTTP 403 | Điểm bắt đầu điều tra |
+| Timestamp and timezone | `2026-11-28T09:15:32+07:00` | Align facts across sources |
+| Test identity | `user-test-27` | Check AuthN/AuthZ |
+| Device and zone | `laptop-test`, VLAN 20, VPN-user zone | Identify origin |
+| Source | `10.20.5.23:51432` | Identify pre-NAT flow |
+| Destination | `192.0.2.20:443` | Identify target and service |
+| Protocol | TCP | Choose how to read packets |
+| Hostname | `app.example.net` | Cross-check DNS, SNI, HTTP Host where present |
+| Session ID | `vpn-demo-117`, `fw-demo-8f2b` | Link VPN/firewall sessions |
+| Expected outcome | Employee role allowed to HTTPS | Tell whether deny is right or wrong |
+| Symptom | TCP timeout / HTTP 403 | Investigation starting point |
 
-Địa chỉ **192.0.2.20** thuộc dải dành cho tài liệu; các địa chỉ, tài khoản và ID trong bài đều là ví dụ, không phải sự kiện có thật.
+The address `192.0.2.20` belongs to a documentation-reserved block; all addresses, accounts, and IDs in this lesson are illustrative examples, not real incidents.
 
-Cần ghi **5-tuple** gồm source IP, source port, destination IP, destination port và protocol. Nếu có NAT, phải biết 5-tuple **trước và sau NAT**; một flow tại firewall có thể không còn cặp IP/cổng giống máy khách. Nếu qua proxy, một request HTTP có thể tạo kết nối mới khác với TCP session phía client. Với HTTP/2 hoặc HTTP/3, nhiều request ứng dụng có thể cùng sử dụng một kết nối transport: cần request ID/trace ID ngoài 5-tuple.
+Always record the **5-tuple**: source IP, source port, destination IP, destination port, and protocol. If NAT exists, record **pre- and post-NAT** 5-tuples; a flow on the firewall may no longer show the client's original IP/port pair. Through a proxy, an HTTP request may create a separate backend TCP session distinct from the client's. With HTTP/2 or HTTP/3, multiple application requests share one transport connection—capture request IDs / trace IDs beyond the 5-tuple.
 
-Với dual stack IPv4/IPv6, ghi địa chỉ thực mà client đã chọn. Kết nối IPv4 thành công không chứng minh IPv6 cũng được phép, và ngược lại.
+In dual-stack IPv4/IPv6 environments, record the actual address family the client chose. A successful IPv4 connection does not prove IPv6 is also permitted, and vice versa.
 
-## 4. Hiểu các tín hiệu TCP, UDP và ICMP
+## 4. Understanding TCP, UDP, and ICMP Signals
 
-### 4.1. TCP: thành công, timeout và reset
+### 4.1. TCP: Success, Timeout, and Reset
 
-TCP thường bắt đầu bằng bắt tay ba bước:
+TCP normally opens with a three-way handshake:
 
 ```text
 Client                               Server
@@ -106,109 +106,109 @@ ACK -------------------------------->
               Established
 ```
 
-Khi gói SYN không có phản hồi, client có thể retransmit rồi timeout:
+When SYN gets no reply, the client retransmits and then times out:
 
 ```text
-Client                [điểm chưa biết]              Server
+Client                [unknown point]              Server
 SYN --------------------> ?                           ...
 SYN (retransmit) -------> ?                           ...
 Client: timeout
 ```
 
-**Drop** là hành vi loại gói mà không gửi phản hồi lỗi. Nhưng timeout không đủ chứng minh drop do chính sách, vì còn có lỗi route, host down, mất ARP, kết nối bất đối xứng hoặc capture sai điểm.
+**Drop** means discarding packets without sending an error reply. Yet timeout alone cannot prove policy drop, since missing routes, downed hosts, lost ARP, asymmetric paths, or misplaced captures cause timeouts too.
 
-**Reject** có thể trả TCP RST hoặc ICMP error, tùy thiết bị và giao thức. **TCP RST** cũng có thể xuất phát trực tiếp từ server khi cổng không lắng nghe, proxy chủ động đóng phiên hoặc ứng dụng chủ động ngắt kết nối. Cần tra nguồn RST, packet hai phía và log quyết định.
+**Reject** may return a TCP RST or ICMP error, depending on device and protocol. **TCP RST** can also come straight from a server whose port is not listening, a proxy actively closing a session, or an app tearing down a connection. Check the RST origin, captures on both ends, and decision logs.
 
-| Mẫu packet | Diễn giải tối thiểu | Dữ kiện tiếp theo |
+| Packet Pattern | Minimal Interpretation | Next Evidence |
 | --- | --- | --- |
-| SYN → SYN+ACK → ACK | Handshake TCP đã hoàn tất | TLS, HTTP, quyền ứng dụng |
-| SYN lặp lại, không trả lời | Client không thấy handshake response | Capture hai đầu, route, ACL, firewall |
-| SYN → RST | TCP bị từ chối/đóng trước khi thiết lập | Xác minh ai phát RST |
-| Kết nối thiết lập → RST sau đó | Phiên bị ngắt khi đã thiết lập | App, middlebox, policy inspection, session log |
-| Bắt tay thành công nhưng HTTP 403 | Tầng HTTP từ chối request | WAF/API gateway/app rule và request ID |
+| SYN → SYN+ACK → ACK | TCP handshake completed | TLS, HTTP, application authorization |
+| Repeated SYN, no reply | Client sees no handshake response | Dual-ended capture, routes, ACLs, firewalls |
+| SYN → RST | TCP rejected/closed before establishment | Identify who sent RST |
+| Established → RST later | Session torn down mid-connection | App, middlebox, policy inspection, session logs |
+| Handshake succeeds, HTTP 403 | HTTP layer denied request | WAF/API gateway/app rules and request ID |
 
-### 4.2. UDP không có TCP handshake
+### 4.2. UDP Has No TCP Handshake
 
-Không nhận phản hồi UDP có thể do firewall, server không mở dịch vụ, datagram không hợp lệ, ứng dụng không cần trả lời hoặc packet loss. Một số trường hợp có **ICMP Port Unreachable**, nhưng không phải lúc nào cũng được gửi. Vì vậy, một phép thử UDP timeout hiếm khi đủ để quy nguyên nhân.
+Receiving no UDP reply may be due to a firewall, closed service port, malformed datagram, one-way protocol, or packet loss. Sometimes **ICMP Port Unreachable** arrives, though not always. Hence a UDP timeout test rarely pinpoints root cause alone.
 
-Với DNS qua UDP/53, nên xem **truy vấn và phản hồi DNS thật**, resolver, transaction ID, response code và thời gian; không coi việc gửi một datagram UDP bất kỳ là kiểm tra DNS hợp lệ.
+For DNS over UDP/53, inspect **actual DNS queries and responses**, resolver, transaction ID, response code, and timing; sending an arbitrary UDP packet is not a valid DNS check.
 
-### 4.3. ICMP có mã lỗi riêng
+### 4.3. ICMP Has Distinct Error Codes
 
-ICMPv4 và ICMPv6 có nhiều *type/code*. Ví dụ thông báo unreachable có thể biểu thị mạng/host/port không thể tới hoặc bị cấm theo quản trị. Cần đọc mã thực, địa chỉ phát và phần gói gốc được trích trong ICMP, rồi đối chiếu với route và policy. **Ping thất bại** chỉ cho biết phép thử ICMP không thành công; không đủ kết luận HTTPS cũng bị chặn.
+ICMPv4 and ICMPv6 carry *type/code* fields. Unreachable messages can signify network/host/port unreachable or administratively prohibited. Inspect the exact code, sender address, and embedded original packet inside the ICMP payload, then correlate against routes and policies. **Failed ping** only shows an ICMP test failed; it does not prove HTTPS is blocked.
 
-### 4.4. TLS và HTTP
+### 4.4. TLS and HTTP
 
-Kết nối TCP có thể được thiết lập, nhưng TLS thất bại do chứng chỉ, trust chain, hostname, mTLS, SNI, cipher hoặc chính sách proxy. TLS alert không mặc định là lỗi NAC.
+TCP can establish while TLS fails due to certificates, trust chains, hostnames, mTLS, SNI, ciphers, or proxy policies. A TLS alert is not by default a NAC error.
 
-Các mã HTTP thường gặp:
+Common HTTP codes:
 
-- **401 Unauthorized**: cần xác thực hợp lệ với resource.
-- **403 Forbidden**: thành phần HTTP từ chối request theo chính sách của nó.
-- **407 Proxy Authentication Required**: proxy yêu cầu xác thực.
-- **429 Too Many Requests**: request bị giới hạn tốc độ tại thành phần HTTP.
-- **502/503/504**: thường liên quan upstream/gateway/service, không tự chứng minh deny truy cập.
+- **401 Unauthorized**: valid authentication required for the resource.
+- **403 Forbidden**: HTTP component denied the request per its policy.
+- **407 Proxy Authentication Required**: proxy demands authentication.
+- **429 Too Many Requests**: request rate-limited at an HTTP component.
+- **502/503/504**: typically upstream/gateway/service issues, not proof of an access denial.
 
-Quan trọng là xác định **ai tạo ra phản hồi HTTP**: CDN, WAF, reverse proxy, API gateway hay application. Request ID hoặc trace ID giúp liên kết chính xác hơn tên header đơn lẻ.
+Crucially, determine **which component generated the HTTP response**: CDN, WAF, reverse proxy, API gateway, or application. A request ID or trace ID correlates far more reliably than a single header name.
 
-## 5. Bằng chứng của 802.1X, EAP, RADIUS và NAC
+## 5. Evidence From 802.1X, EAP, RADIUS, and NAC
 
-Một mô hình 802.1X gồm **supplicant** (máy khách), **authenticator/NAS** (switch/AP/controller) và **RADIUS/NAC server**. Máy khách trao đổi EAP với authenticator; NAS chuyển tải dữ liệu liên quan trong thông điệp RADIUS với server chính sách.
+An 802.1X setup consists of a **supplicant** (client), **authenticator/NAS** (switch/AP/controller), and **RADIUS/NAC server**. The client exchanges EAP with the authenticator; the NAS relays relevant authentication data inside RADIUS messages to the policy server.
 
 ```mermaid
 sequenceDiagram
     participant C as Supplicant
     participant N as Switch/AP - NAS
     participant R as RADIUS / NAC
-    C->>N: Kết nối cổng / Wi-Fi association
+    C->>N: Port link / Wi-Fi association
     N->>C: EAP Request
     C-->>N: EAP Response
     N->>R: RADIUS Access-Request
-    R-->>N: Access-Challenge (nếu cần)
-    N-->>C: EAP tiếp tục
-    C-->>N: EAP Response tiếp theo
-    N->>R: Access-Request tiếp
-    alt Policy chấp nhận
-        R-->>N: Access-Accept + thuộc tính quyền
-        N-->>C: EAP-Success / authorized theo role
-    else Policy từ chối
+    R-->>N: Access-Challenge (if needed)
+    N-->>C: Continue EAP
+    C-->>N: Next EAP Response
+    N->>R: Follow-up Access-Request
+    alt Policy accepts
+        R-->>N: Access-Accept + privilege attributes
+        N-->>C: EAP-Success / authorized per role
+    else Policy denies
         R-->>N: Access-Reject
         N-->>C: EAP-Failure / unauthorized
     end
 ```
 
-Thông điệp và số vòng trao đổi chỉ minh họa; còn phụ thuộc EAP method, posture, thiết bị mạng và triển khai. Một mạng khách không dùng 802.1X có thể có quy trình truy cập khác.
+Message flows and round-trips are illustrative; actual sequences depend on EAP method, posture checks, network gear, and deployment. A guest network not using 802.1X follows a different access flow.
 
-### 5.1. Mức độ chứng minh từ từng sự kiện RADIUS
+### 5.1. Evidentiary Weight of RADIUS Events
 
-| Sự kiện | Chứng cứ | Giới hạn |
+| Event | Evidence | Limitations |
 | --- | --- | --- |
-| **Access-Request** | NAS đã gửi yêu cầu xác thực/ủy quyền | Chưa phải quyết định chấp nhận |
-| **Access-Challenge** | Cần trao đổi EAP/xác thực thêm | Không đồng nghĩa từ chối |
-| **Access-Accept** | RADIUS chấp nhận và có thể kèm VLAN, ACL, role | Không chứng minh client được truy cập mọi tài nguyên |
-| **Access-Reject** | RADIUS từ chối phiên yêu cầu | Cần reason/policy/session để biết nguyên nhân |
-| **Accounting Start/Stop/Interim** | NAS báo thông tin kế toán phiên nếu đã cấu hình | Không có accounting không chứng minh không có session |
-| **NAS port/session state** | Authenticator đã authorized/restricted/denied/disconnected | Cần xét fallback, MAB, guest/quarantine VLAN |
+| **Access-Request** | NAS forwarded authentication/authorization request | Not yet an acceptance decision |
+| **Access-Challenge** | Further EAP/auth exchange needed | Does not mean denial |
+| **Access-Accept** | RADIUS accepted, optionally returning VLAN, ACL, role | Does not prove client can reach every resource |
+| **Access-Reject** | RADIUS rejected the session request | Need reason/policy/session to know why |
+| **Accounting Start/Stop/Interim** | NAS reported session accounting if configured | Missing accounting does not prove no session existed |
+| **NAS port/session state** | Authenticator authorized/restricted/denied/disconnected | Watch for fallback, MAB, guest/quarantine VLANs |
 
-Để nối Access-Reject với người dùng đang báo lỗi, cần thu **thời gian**, NAS identifier, client/device identifier, SSID/cổng, session/Acct-Session-Id khi có, EAP method, reason code và policy id. Các trường định danh cần được bảo vệ theo quy định nội bộ.
+To link an `Access-Reject` to the user reporting an error, collect **timestamp**, NAS identifier, client/device identifier, SSID/port, session/`Acct-Session-Id` if available, EAP method, reason code, and policy ID. Protect identifying fields according to internal privacy rules.
 
-**Access-Accept không có nghĩa mọi luồng được allow.** NAC có thể gán **quarantine VLAN**, downloadable ACL hoặc role hạn chế. Người dùng vẫn có thể nhận IP và chỉ vào remediation portal. MAC Authentication Bypass (MAB) hoặc failover policy cũng thay đổi cách hiểu trạng thái; phải xem cấu hình hiệu lực.
+**Access-Accept does not mean every flow is allowed.** NAC might assign a **quarantine VLAN**, downloadable ACL, or restricted role. Users may still get an IP and reach only a remediation portal. MAC Authentication Bypass (MAB) or failover policies also alter state interpretation; check effective configuration.
 
-### 5.2. AuthN, AuthZ và posture khác nhau
+### 5.2. AuthN, AuthZ, and Posture Differ
 
-- **Authentication (AuthN)**: danh tính/chứng chỉ có hợp lệ?
-- **Authorization (AuthZ)**: danh tính đó có quyền truy cập VLAN, service hoặc resource cụ thể?
-- **Posture/Compliance**: thiết bị có đáp ứng điều kiện hệ điều hành, chứng chỉ, quản lý thiết bị và trạng thái an toàn?
+- **Authentication (AuthN)**: is the identity/certificate valid?
+- **Authorization (AuthZ)**: does that identity have permission to access the VLAN, service, or resource?
+- **Posture/Compliance**: does the device meet OS, certificate, MDM, and security-state rules?
 
-Ví dụ, laptop xác thực EAP-TLS thành công nhưng bị gán role hạn chế do posture chưa đạt. Log Access-Accept là đúng, song **nội dung role/ACL** mới giải thích vì sao không vào ứng dụng.
+For instance, a laptop completes EAP-TLS authentication yet receives a restricted role due to failed posture. The `Access-Accept` log is genuine, while the **assigned role/ACL content** explains why the app is unreachable.
 
-Chứng chỉ EAP-TLS hết hạn, CA không tin cậy hoặc cấu hình danh tính sai phải được xử lý bằng cơ chế phát hành/xác minh chứng chỉ chuẩn. **Không tắt xác thực chứng chỉ server** để thử vượt lỗi.
+Expired EAP-TLS certificates, untrusted CAs, or wrong identity configs must be fixed via proper certificate issuance/verification workflows. **Never disable server certificate verification** to bypass an error.
 
-## 6. Bằng chứng tại firewall, ACL, VPN và cloud
+## 6. Evidence at Firewalls, ACLs, VPNs, and Cloud
 
-### 6.1. Đọc log deny có đầy đủ ngữ cảnh
+### 6.1. Reading Deny Logs With Full Context
 
-Một dòng log mẫu **giả định**, không phải schema của một sản phẩm cụ thể:
+**Hypothetical** sample log line, not a specific vendor's schema:
 
 ```text
 timestamp=2026-11-28T02:15:32Z
@@ -220,81 +220,81 @@ action=deny rule_id=ACL-204 reason=policy-deny
 session_id=fw-8f2b ingress=port5 egress=port7
 ```
 
-Cần kiểm tra:
+Check:
 
-1. **Có đúng luồng đang lỗi không?** So 5-tuple, thời điểm, NAT, zone và session ID.
-2. **Gói có thực sự đi qua thiết bị này không?** Kiểm tra interface, VRF, routing/ECMP và policy-based routing.
-3. **Quy tắc nào đã khớp?** Rule ID, policy version, nhóm identity/device và thứ tự rule tại thời điểm lỗi.
-4. **Action có ý nghĩa gì?** Drop, reject, reset, IPS block, WAF policy hoặc chỉ log-only?
-5. **Có đường đi khác không?** Return path, load balancer, host firewall, cloud network ACL.
-6. **Log có đầy đủ không?** Sampling, buffering, flow aggregation, clock skew hoặc log forwarding bị trễ.
+1. **Does it match the failing flow?** Compare 5-tuple, timestamp, NAT, zones, and session ID.
+2. **Did packets actually traverse this device?** Check interfaces, VRFs, routing/ECMP, and policy-based routing.
+3. **Which rule matched?** Rule ID, policy version, identity/device groups, and rule order at the time of failure.
+4. **What does the action mean?** Drop, reject, reset, IPS block, WAF policy, or log-only?
+5. **Are there other paths?** Return path, load balancer, host firewall, cloud network ACL.
+6. **Are logs complete?** Watch for sampling, buffering, flow aggregation, clock skew, or delayed forwarding.
 
-**Bằng chứng mạnh**: client capture thấy SYN đến đúng IP/cổng; firewall log cùng thời điểm/5-tuple với rule ID và action=deny; capture trên egress đã xác minh không thấy SYN đi tiếp. Từ đó có thể nêu firewall đã chặn **luồng thử nghiệm**. Ảnh chụp rule hiện tại chỉ cho biết policy đang tồn tại khi chụp, chưa chứng minh nó khớp ở thời điểm lỗi.
+**Strong evidence**: client capture shows SYN to exact IP/port; firewall log at the same time/5-tuple shows `rule_id` and `action=deny`; verified egress capture confirms no SYN exited. From this, you can state the firewall blocked the **test flow**. A screenshot of today's rule set shows only what exists right now, not what matched at the time of failure.
 
-### 6.2. VPN có hai tầng quyết định
+### 6.2. VPNs Have Two Decision Layers
 
-**VPN login thành công** chứng minh lớp xác thực/thiết lập tunnel đã qua một bước. Quyền đến ứng dụng còn phụ thuộc nhóm người dùng, assigned address, pushed route, split tunnel, firewall, ZTNA entitlement và phân quyền ứng dụng.
+**Successful VPN login** proves the tunnel auth/establishment layer passed. Reachability to applications still depends on user groups, assigned address, pushed routes, split tunneling, firewalls, ZTNA entitlements, and app authorization.
 
-Ví dụ VPN client hiển thị **Connected** nhưng truy cập tài nguyên vẫn thất bại do:
+For example, a VPN client shows **Connected**, yet resource access fails because:
 
-- DNS split-horizon trả không đúng địa chỉ hoặc client dùng resolver khác.
-- Tuyến đến subnet ứng dụng không tồn tại hoặc bị chuyển ra interface ngoài.
-- Policy VPN-user → admin zone chủ động deny.
-- Thiết bị không đạt posture và bị giới hạn role.
-- Ứng dụng trả HTTP 403 dù mạng đã thông.
+- Split-horizon DNS returns the wrong IP or the client uses another resolver.
+- No route exists to the app subnet, or traffic routes out another interface.
+- A VPN-user → admin-zone policy explicitly denies access.
+- Device fails posture and gets a restricted role.
+- The app returns HTTP 403 even though network transit works.
 
-Để chứng minh đúng nguyên nhân, ghép **VPN session ID**, identity, assigned IP, role/policy với firewall log ở thời điểm đúng; sau reconnect, địa chỉ và session có thể đã thay đổi.
+To prove root cause, correlate **VPN session ID**, identity, assigned IP, and role/policy with firewall logs at the exact timestamp; after reconnecting, assigned IPs and session IDs may change.
 
-### 6.3. Các kiểm soát trong cloud
+### 6.3. Cloud Controls
 
-| Thành phần | Cách ra quyết định thường gặp | Kiểm tra bằng chứng |
+| Component | Typical Decision Mechanism | Evidence to Check |
 | --- | --- | --- |
-| Stateful firewall hoặc security group | Theo luồng kết nối và rule cho chiều khởi tạo | NIC, policy áp dụng, session state, ingress/egress |
-| Stateless network ACL | Đánh giá inbound/outbound độc lập | Return traffic, ephemeral port, subnet association |
-| Kubernetes NetworkPolicy | Rule ingress/egress áp lên pod/namespace theo CNI | Selector, enforcement support, default policy, hai chiều |
-| Identity-aware proxy/ZTNA | Quyền theo user, device posture, ứng dụng | Auth session, entitlement, policy result và request ID |
+| Stateful firewall or security group | Flow state plus rules for initiated direction | NIC, applied policies, session state, ingress/egress |
+| Stateless network ACL | Independent inbound/outbound evaluation | Return traffic, ephemeral ports, subnet association |
+| Kubernetes NetworkPolicy | Ingress/egress rules on pods/namespaces via CNI | Selectors, enforcement support, default policy, both directions |
+| Identity-aware proxy/ZTNA | Access by user, device posture, application | Auth session, entitlement, policy result, and request ID |
 
-Không được khẳng định **security group cụ thể** gây từ chối chỉ từ flow log **REJECT** nếu nền tảng không cho rule ID trong log đó. Cần đối chiếu effective rules, route, network ACL, endpoint firewall và telemetry liên quan.
+Never claim a **specific security group** caused a denial solely from a `REJECT` flow log if the platform omits rule IDs in that log. Cross-check effective rules, routes, network ACLs, endpoint firewalls, and related telemetry.
 
-Một policy stateful cho phép response của phiên hợp lệ không có nghĩa mọi packet chiều về đều thông: NAT lỗi, asymmetric routing, state timeout hoặc ứng dụng không trả lời vẫn có thể tạo timeout.
+A stateful policy permitting replies for valid sessions does not guarantee every return packet arrives: NAT bugs, asymmetric routing, state timeouts, or an unresponsive app can still cause timeouts.
 
-## 7. Packet capture: quan sát gói ở đúng điểm
+## 7. Packet Captures: Observing Packets at the Right Points
 
-Packet capture chứng minh gói **được thấy tại giao diện đang bắt**, chứ không mặc định chứng minh gói đã vượt qua các thiết bị tiếp theo.
+A packet capture proves packets were **seen at the captured interface**, not that they cleared downstream devices.
 
-| Quan sát | Giả thuyết hợp lý | Bước kiểm tra |
+| Observation | Plausible Hypothesis | Verification Step |
 | --- | --- | --- |
-| SYN retransmit, không SYN-ACK | Gói đi hoặc về bị mất/chặn, hoặc endpoint không phản hồi | Capture tại client, hai phía firewall, server |
-| SYN+SYN-ACK+ACK | TCP handshake hoàn thành | Xem TLS, HTTP, application auth |
-| SYN→RST | Có thành phần đóng/từ chối TCP | Kiểm tra nguồn RST và log thiết bị |
-| DNS NXDOMAIN | Resolver trả kết quả tên không tồn tại theo quan sát | Kiểm tra tên, resolver, split DNS, thời điểm |
-| RADIUS Access-Reject | RADIUS từ chối phiên | NAS session state, reason/policy |
-| Server nhận SYN, client không thấy SYN-ACK | Có vấn đề tạo/gửi phản hồi hoặc đường về | Server capture và return route |
-| Firewall ingress thấy gói, egress không thấy | Gói có thể bị xử lý/drop tại ranh giới | Log policy, capture validity, tuyến thay thế |
+| SYN retransmits, no SYN-ACK | Forward or return packet lost/blocked, or endpoint silent | Capture at client, both sides of firewall, server |
+| SYN + SYN-ACK + ACK | TCP handshake completed | Check TLS, HTTP, application auth |
+| SYN → RST | Component closed/rejected TCP | Check RST source and device logs |
+| Server gets SYN, client gets no SYN-ACK | Problem creating/sending reply or return path | Server capture and return route |
+| DNS NXDOMAIN | Resolver reported name does not exist as observed | Check name, resolver, split DNS, timestamp |
+| RADIUS Access-Reject | RADIUS denied session | NAS session state, reason/policy |
+| Firewall ingress sees packet, egress does not | Packet likely processed/dropped at boundary | Policy logs, capture validity, alternate routes |
 
-Cần ghi interface, VLAN/VRF, thời gian, bộ lọc, hướng, độ tin cậy của điểm bắt và khả năng rơi gói. SPAN có thể bỏ sót dưới tải; offloading làm gói trong capture khác hình thức trên dây; đường ECMP hoặc bất đối xứng có thể khiến traffic đi qua giao diện khác.
+Always record interface, VLAN/VRF, timestamps, capture filters, direction, capture-point reliability, and potential drops. SPAN mirrors can drop packets under load; NIC offloading makes captured frames look different from wire frames; ECMP or asymmetric routing can send traffic across different interfaces.
 
-### 7.1. Lệnh kiểm tra có giới hạn trong phạm vi được quản trị
+### 7.1. Scoped Inspection Commands in Administered Environments
 
-Trên Linux:
+On Linux:
 
 ```bash
-# Kiểm tra IP và tuyến đến đích thử nghiệm
+# Check IP and route to test destination
 ip -4 address
 ip route get 192.0.2.20
 
-# Kiểm tra tên qua cơ chế resolver của hệ điều hành
+# Check name resolution through OS resolver mechanism
 getent ahosts app.example.net
 
-# Quan sát tiến trình kết nối HTTP/TLS
+# Observe HTTP/TLS connection progress
 curl --verbose --connect-timeout 5 https://app.example.net/
 
-# Chỉ bắt gói thuộc đích và cổng thử nghiệm
+# Capture only packets for the test target and port
 sudo tcpdump -ni eth0 -tttt \
   'host 192.0.2.20 and (tcp port 443 or icmp or icmp6)'
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-NetIPConfiguration
@@ -303,23 +303,23 @@ Test-NetConnection app.example.net -Port 443 -InformationLevel Detailed
 Get-NetRoute -AddressFamily IPv4
 ```
 
-Thay hostname, interface và IP bằng **đích thuộc quyền kiểm tra**. **TcpTestSucceeded=False** chỉ xác nhận một phép thử TCP không thành công, chưa chỉ ra lỗi policy. Lệnh **curl --verbose** có thể lộ header/cookie nếu người vận hành đính kèm thông tin xác thực; dùng phiên kiểm thử và tránh chia sẻ log chứa token thật. **getent** dùng name service của máy, không phải lúc nào cũng tương đương một truy vấn DNS đơn thuần.
+Replace hostnames, interfaces, and IPs with **targets you are authorized to test**. `TcpTestSucceeded=False` only confirms a TCP test failed—not a policy denial. `curl --verbose` can expose headers/cookies if credentials are attached; use test sessions and avoid sharing logs holding real tokens. `getent` uses the host's name service switch, which is not always identical to a direct DNS query.
 
-Với Wi-Fi/NAC, bổ sung log supplicant/OS, AP/controller và RADIUS. Không cần quét cổng hàng loạt, gây tải mạng hoặc thử truy cập ngoài phạm vi để xác minh một kết nối bị từ chối.
+For Wi-Fi/NAC, gather supplicant/OS, AP/controller, and RADIUS logs. Never run broad port scans, generate heavy load, or probe out-of-scope targets to verify a denied connection.
 
-## 8. Đối chiếu thời gian, NAT và các hệ thống log
+## 8. Correlating Timestamps, NAT, and Log Systems
 
-Mỗi hệ thống có thể dùng timezone khác nhau hoặc chậm chuyển log. Log trên SIEM có **ingestion time** khác với **event time**; muốn ghép sự kiện phải dùng timestamp gốc và biết sai lệch đồng hồ.
+Each system may use different timezones or buffer log shipping. SIEM entries have an **ingestion time** distinct from **event time**; correlate using original event timestamps and account for clock skew.
 
-Quy trình tương quan:
+Correlation workflow:
 
-1. Ghi thời điểm user thử truy cập và chuẩn hóa **UTC**.
-2. Xác định **hostname → IP** thực client dùng tại thời điểm đó.
-3. Lấy 5-tuple, VLAN/zone, identity, VPN/802.1X session.
-4. Theo dấu trước/sau NAT, proxy hoặc load balancer bằng session/flow/request ID.
-5. Đối chiếu quyết định policy tại từng điểm thực thi.
-6. Tìm quan sát độc lập trên client/server hoặc ingress/egress.
-7. Ghi phần thiếu và **mức tin cậy** thay vì khẳng định tuyệt đối.
+1. Record when the user attempted access and normalize to **UTC**.
+2. Identify the actual **hostname → IP** the client used at that instant.
+3. Gather 5-tuple, VLAN/zone, identity, and VPN/802.1X session.
+4. Trace across NAT, proxies, or load balancers via session/flow/request IDs.
+5. Inspect policy decisions at each enforcement point.
+6. Seek independent observations on client/server or ingress/egress.
+7. Document gaps and **confidence level** instead of making absolute claims.
 
 ```mermaid
 sequenceDiagram
@@ -327,77 +327,77 @@ sequenceDiagram
     participant F as Firewall
     participant S as Application
     participant L as SIEM
-    C->>F: TCP SYN (10.20.5.23:51432 đến 192.0.2.20:443)
+    C->>F: TCP SYN (10.20.5.23:51432 to 192.0.2.20:443)
     F-->>L: ACL-204, deny, session fw-8f2b
-    Note over F,S: SYN không chuyển qua firewall theo rule
+    Note over F,S: SYN not forwarded past firewall per rule
     C->>C: SYN retry, timeout
-    C-->>L: Timestamp và kết quả thử
-    Note over L: Ghép time, 5-tuple, NAT và policy version
+    C-->>L: Timestamp and test outcome
+    Note over L: Correlate time, 5-tuple, NAT, and policy version
 ```
 
-Một bảng minh họa cho cùng một kết nối:
+Illustrative correlation table for one connection:
 
-| Nguồn | UTC | Quan sát | Ý nghĩa |
+| Source | UTC | Observation | Meaning |
 | --- | --- | --- | --- |
-| Client pcap | 02:15:31.900 | SYN 10.20.5.23:51432 → 192.0.2.20:443 | Đã phát sinh yêu cầu TCP |
-| Firewall log | 02:15:32.010 | action=deny, rule=ACL-204, đúng 5-tuple | Quyết định deny trực tiếp |
-| Capture phía server | 02:15:32–02:15:40 | Không thấy SYN; điểm bắt gói đã được xác minh | Phù hợp với deny trước server |
-| Client event | 02:15:37.200 | Timeout sau retransmit | Triệu chứng cuối cùng |
+| Client pcap | `02:15:31.900` | SYN `10.20.5.23:51432 → 192.0.2.20:443` | TCP attempt originated |
+| Firewall log | `02:15:32.010` | `action=deny`, `rule=ACL-204`, matching 5-tuple | Direct deny decision |
+| Server-side capture | `02:15:32–02:15:40` | No SYN seen; capture verified active | Consistent with pre-server deny |
+| Client event | `02:15:37.200` | Timeout after retransmits | Final observed symptom |
 
-**Kết luận phù hợp:** “Firewall ở ranh giới VPN user → application đã từ chối flow thử nghiệm theo ACL-204.” Tránh mở rộng thành “mọi người dùng đều bị NAC chặn” nếu chưa có bằng chứng.
+**Appropriate conclusion:** “The firewall at the VPN-user → application boundary denied the test flow under ACL-204.” Avoid generalizing to “all users are blocked by NAC” without evidence.
 
-## 9. Ba tình huống phân tích
+## 9. Three Analytical Scenarios
 
-### 9.1. Tình huống A: 802.1X từ chối truy cập Wi-Fi
+### 9.1. Scenario A: 802.1X Denies Wi-Fi Access
 
-**Triệu chứng:** laptop nhìn thấy SSID doanh nghiệp, nhưng không vào mạng công việc.
+**Symptom:** laptop sees the corporate SSID, yet cannot join the corporate network.
 
-**Bằng chứng thu được:** client báo EAP authentication failure; AP ghi port/session chưa authorized; RADIUS cùng thời điểm trả **Access-Reject** với policy báo chứng chỉ EAP-TLS không hợp lệ. Không có DHCP lease sử dụng được.
+**Collected evidence:** client reports EAP authentication failure; AP shows port/session unauthorized; RADIUS at the same timestamp returns **Access-Reject** citing an invalid EAP-TLS certificate. No usable DHCP lease obtained.
 
-**Kết luận:** quá trình xác thực/ủy quyền truy cập qua 802.1X bị từ chối. Không có lease chỉ là dấu hiệu đi kèm; bằng chứng chính nằm ở RADIUS, AP và client EAP.
+**Conclusion:** 802.1X access authentication/authorization was denied. Lacking a lease is merely a downstream symptom; primary evidence sits in RADIUS, AP, and client EAP logs.
 
-**Hướng xử lý:** xác minh thời hạn/chains và trust của chứng chỉ, thông tin danh tính, cấu hình EAP; phát hành hoặc gia hạn chứng chỉ đúng quy trình. Sau sửa, đối chiếu Access-Accept, trạng thái authorized, VLAN/role và truy cập ứng dụng. Không vô hiệu hóa bước kiểm tra chứng chỉ server.
+**Remediation:** verify certificate validity/chain/trust, identity attributes, and EAP config; issue or renew certificates via standard procedures. Post-fix, confirm `Access-Accept`, authorized port state, VLAN/role, and app access. Never disable server certificate verification.
 
-### 9.2. Tình huống B: VPN Connected nhưng bị ACL chặn dịch vụ
+### 9.2. Scenario B: VPN Connected, Yet ACL Blocks Service
 
-**Triệu chứng:** VPN đã kết nối và có IP 10.20.5.23, nhưng HTTPS đến 192.0.2.20:443 timeout.
+**Symptom:** VPN connects and assigns IP `10.20.5.23`, yet HTTPS to `192.0.2.20:443` times out.
 
-**Bằng chứng:** VPN/IdP ghi authenticated và role **contractor**; client có tuyến, gửi TCP SYN; firewall ghi **deny** theo rule **ACL-204** áp cho role contractor; capture egress không thấy packet đó. Một tài khoản đúng quyền employee vẫn truy cập được cùng dịch vụ.
+**Evidence:** VPN/IdP shows authenticated with role **contractor**; client has a route and sends TCP SYN; firewall logs **deny** on rule **ACL-204** targeting contractor role; egress capture shows no packet exiting. An employee account accesses the exact same service successfully.
 
-**Kết luận:** chính sách truy cập ứng dụng từ zone VPN của vai trò contractor đã từ chối luồng TCP. Lỗi không nằm ở bước xác thực VPN.
+**Conclusion:** application access policy from the VPN zone for the contractor role denied the TCP flow. The fault is not in VPN authentication.
 
-**Xử lý:** xác minh deny là đúng yêu cầu hay gán quyền sai. Nếu cần mở quyền, dùng quy trình thay đổi policy cho đúng vai trò/resource, kiểm thử cả luồng allow và deny, không nới toàn bộ subnet.
+**Remediation:** confirm whether the denial is intentional or a wrong role assignment. If access should be opened, use change control for that specific role/resource, test both allow and deny flows, and never widen the entire subnet.
 
-### 9.3. Tình huống C: API từ chối sau khi TCP/TLS đã thành công
+### 9.3. Scenario C: API Denies After TCP/TLS Succeeded
 
-**Triệu chứng:** ứng dụng gọi HTTPS tới API và nhận **HTTP 403**.
+**Symptom:** an app calls HTTPS on an API and gets **HTTP 403**.
 
-**Bằng chứng:** DNS, TCP và TLS hoạt động; response có request ID minh họa **req-demo-4f1**; API gateway log cùng ID ghi **authorization_denied** vì user thiếu scope; network firewall có flow allow.
+**Evidence:** DNS, TCP, and TLS succeed; response carries illustrative request ID `req-demo-4f1`; API gateway logs for that ID record **authorization_denied** because the user lacks a required scope; network firewall shows flow allowed.
 
-**Kết luận:** API gateway từ chối quyền ứng dụng. Thay firewall ACL không khắc phục vấn đề; cần kiểm tra identity, role, scope hoặc rule API.
+**Conclusion:** the API gateway denied application authorization. Changing firewall ACLs will not fix it; inspect identity, role, scope, or API rules.
 
-**Bài học:** cụm từ “không vào được” có thể chỉ ba lớp khác nhau. Điểm thực thi phải được xác định trước khi chỉnh chính sách.
+**Lesson:** “cannot reach it” can refer to three distinct layers. Always pinpoint the enforcement point before modifying policies.
 
-## 10. Khi không có bằng chứng trực tiếp về deny
+## 10. When Direct Deny Evidence Is Missing
 
-Có lúc không có log policy do cấu hình chưa bật, dữ liệu hết hạn hoặc lỗi không tái hiện được. Khi đó cần:
+Sometimes policy logs are absent because logging was off, expired, or the issue cannot be reproduced. In that case:
 
-- Ghi rõ **dữ liệu nào thiếu**, nguồn nào chưa thể truy cập và thời điểm cần kiểm tra.
-- Giữ cách diễn đạt “timeout chưa rõ nguyên nhân” nếu chỉ có dấu hiệu client.
-- Kiểm tra route, interface/drop counters, policy hit counters, flow table, NAT, cloud flow log, RADIUS/NAC audit và server access log.
-- Tạo **một phép thử lặp lại có phạm vi và được phép**, với pcap ở hai phía điểm nghi vấn.
-- Nêu các giả thuyết cạnh tranh như firewall drop, routing, return path, host down hoặc DNS sai.
-- Nếu chưa thể xác nhận, giao người phụ trách và thông tin cần bổ sung; không đưa ra kết luận chắc chắn.
+- Explicitly list **which data is missing**, which sources were inaccessible, and which window needs inspection.
+- Phrase conservatively—e.g., “timeout with unconfirmed cause”—when only client symptoms exist.
+- Check routes, interface/drop counters, policy hit counters, flow tables, NAT, cloud flow logs, RADIUS/NAC audits, and server access logs.
+- Run **a scoped, authorized reproducible test** with pcaps on both sides of the suspected checkpoint.
+- Document competing hypotheses: firewall drop, routing, return path, host down, or bad DNS.
+- If unconfirmed, assign an owner and required follow-up data; never state uncertain conclusions as facts.
 
-Ví dụ diễn đạt đúng:
+Example of accurate phrasing:
 
-> Client thử TCP đến 192.0.2.20:443 tại 02:15 UTC và bị timeout. Capture client có SYN retransmit. Hiện thiếu log firewall và capture phía server cùng thời điểm; chưa đủ bằng chứng xác nhận policy deny. Bước tiếp theo là đối chiếu đường đi và log tại ranh giới VPN → applications.
+> Client attempted TCP to `192.0.2.20:443` at 02:15 UTC and timed out. Client capture shows SYN retransmits. Firewall logs and server-side captures for that window are currently missing; evidence is insufficient to confirm a policy deny. Next step is inspecting paths and logs at the VPN → applications boundary.
 
-**Một dòng allow cũng không đủ kết luận phiên truy cập thành công**, vì packet có thể bị từ chối sau một ranh giới khác hoặc lỗi chiều phản hồi.
+**An allow log alone does not prove the session succeeded either**, because packets may be dropped at a subsequent boundary or fail on the return path.
 
-## 11. Kiểm tra đường đi bất đối xứng và phiên stateful
+## 11. Checking Asymmetric Paths and Stateful Sessions
 
-Đường đi và đường về có thể khác nhau:
+Forward and return paths can diverge:
 
 ```text
 Client -- VPN -- Firewall A -- Load balancer -- Server
@@ -407,28 +407,28 @@ Client -- VPN -- Firewall A -- Load balancer -- Server
                     [return path]
 ```
 
-Khi một firewall stateful chỉ thấy chiều đi hoặc chiều về, session state có thể không được thiết lập như mong đợi. NACL stateless đòi hỏi quyền lưu lượng trả về; NAT có thể đổi source port và flow log chỉ thể hiện địa chỉ đã dịch. Ứng dụng cũng có thể trả về từ backend khác.
+When a stateful firewall sees only forward or only return packets, session state fails to establish properly. Stateless NACLs require return-traffic rules; NAT can rewrite source ports so flow logs show only translated addresses. Apps may also reply from a different backend.
 
-Bắt buộc kiểm tra:
+Always check:
 
-- DNS (nhiều bản ghi A/AAAA), IPv4/IPv6, endpoint được load balancer chọn.
-- Client route, VPN pushed route, VRF, policy-based route và ECMP.
-- NAT translation, session state, flow timeout, return ephemeral port.
-- Cả inbound và outbound rule trên cloud ACL; host-based firewall ở server.
-- Capture ingress/egress tại đúng interface và cả chiều trả về.
-- Độ phủ log, sampling, mirror packet loss và lệch đồng hồ.
+- DNS (multiple A/AAAA records), IPv4/IPv6, backend chosen by load balancer.
+- Client routes, VPN pushed routes, VRFs, policy-based routes, and ECMP.
+- NAT translations, session state, flow timeouts, return ephemeral ports.
+- Both inbound and outbound rules on cloud ACLs; host-based firewalls on servers.
+- Ingress/egress captures on the exact interfaces and return paths.
+- Log coverage, sampling, mirror packet loss, and clock skew.
 
-Capture tại một điểm chỉ là ảnh của giao thông nhìn thấy ở điểm đó; cần đặt nó trong sơ đồ và thời điểm thực tế.
+A single-point capture is just a snapshot of traffic visible there; interpret it within the real topology and timeline.
 
-## 12. Báo cáo sự kiện có thể kiểm toán
+## 12. Auditable Incident Reporting
 
-Một báo cáo nên giữ **quan sát, suy luận và kiến nghị** tách bạch. Mẫu YAML dưới đây là cấu trúc lưu bằng chứng, không phải file cấu hình thiết bị mạng:
+A report should separate **observations, inferences, and recommendations**. The YAML sample below is an evidence-record schema, not a network device config:
 
 ```yaml
 case_id: NAC-TEST-013
 observed_at: "2026-11-28T02:15:32Z"
 event_type: "connection_denied"
-scope: "Kiểm thử được phép: VPN-user -> application"
+scope: "Authorized test: VPN-user -> application"
 client:
   identity_ref: "user-test-27"
   device_ref: "managed-device-05"
@@ -442,88 +442,88 @@ flow:
 symptom: "TCP timeout"
 observations:
   - source: client-pcap
-    detail: "SYN retransmit, chưa nhận SYN-ACK"
+    detail: "SYN retransmit, no SYN-ACK received"
   - source: firewall-log
     detail: "deny; ACL-204; fw-8f2b"
   - source: post-firewall-capture
-    detail: "không thấy SYN, capture đã được xác minh hoạt động"
-conclusion: "ACL-204 từ chối luồng thử nghiệm tại firewall"
+    detail: "no SYN seen; capture verified active"
+conclusion: "ACL-204 denied the test flow at the firewall"
 confidence: high
-expected_behavior: "Đối chiếu policy quyền nhóm người dùng"
-owner: "Đội Network Security"
-next_action: "Xác minh quyền role trước khi điều chỉnh"
+expected_behavior: "Verify user group role policy"
+owner: "Network Security Team"
+next_action: "Confirm role permissions before adjusting"
 ```
 
-Để lưu dấu vết phục vụ quản trị, ghi nguồn log, event time và timezone, interface, filter, phiên bản policy, session/request ID, người thu thập và giới hạn quan sát. Với chứng cứ có yêu cầu kiểm toán hoặc điều tra chính thức, áp quy trình **chain of custody**, kiểm soát truy cập, kiểm tra tính toàn vẹn/hashing theo tiêu chuẩn tổ chức.
+For governance trails, record log source, event time and timezone, interface, filter, policy version, session/request IDs, collector, and observation limits. For formal audits or forensics, follow **chain of custody**, access controls, and integrity/hashing standards per organizational policy.
 
-**Dữ liệu nhạy cảm**: RADIUS, VPN, DNS, HTTP và pcap có thể chứa account, địa chỉ thiết bị, token, cookie hoặc dữ liệu người dùng. Chỉ lấy phần cần cho sự kiện, áp phân quyền, che định danh khi chia sẻ, hạn chế thời gian lưu và không đưa mật khẩu/private key/bearer token vào ticket.
+**Sensitive data:** RADIUS, VPN, DNS, HTTP, and pcaps can expose accounts, device addresses, tokens, cookies, or user data. Collect only what the case needs, restrict access, redact identifiers when sharing, limit retention, and never paste passwords/private keys/bearer tokens into tickets.
 
-### 12.1. Đánh giá độ tin cậy
+### 12.1. Confidence Ratings
 
-| Mức | Cơ sở ví dụ |
+| Level | Example Basis |
 | --- | --- |
-| **Cao** | Log quyết định policy gắn được với phiên + capture/quan sát độc lập phù hợp |
-| **Trung bình** | Có log policy trực tiếp nhưng thiếu góc nhìn độc lập hoặc còn lệch thời gian/NAT |
-| **Thấp** | Chỉ có triệu chứng client, ảnh rule hiện tại hoặc suy luận không xác minh được |
+| **High** | Policy decision log tied to session + consistent independent capture/observation |
+| **Medium** | Direct policy log present, yet missing independent view or minor time/NAT ambiguity |
+| **Low** | Client symptom only, current rule screenshot, or unverified inference |
 
-Mức này là quy ước tham khảo; cần nêu phạm vi, giả định và phần chưa chắc chắn thay vì chỉ ghi một nhãn.
+These levels are reference conventions; always state scope, assumptions, and uncertainties rather than a bare label.
 
-## 13. Kiểm thử nghiệm thu chính sách truy cập
+## 13. Access Policy Acceptance Testing
 
-Thiết kế mạng giả định:
+Hypothetical network design:
 
-- Nhân viên hợp lệ được truy cập ứng dụng **app.example.net:443**.
-- Wi-Fi khách không truy cập VLAN nội bộ.
-- Người dùng thông thường không được mở giao diện quản trị mạng.
-- Nhóm quản trị chỉ truy cập hệ thống quản trị qua bastion được phê duyệt.
-- Thiết bị chưa đạt posture chỉ được vào vùng remediation.
+- Valid employees may access `app.example.net:443`.
+- Guest Wi-Fi cannot access internal VLANs.
+- Ordinary users cannot open network management interfaces.
+- Admins reach management systems only via an approved bastion.
+- Non-compliant posture devices enter only the remediation zone.
 
-| Phép thử | Kết quả mong đợi | Bằng chứng |
+| Test | Expected Result | Evidence |
 | --- | --- | --- |
-| Nhân viên → ứng dụng 443 | Allow | NAC role, firewall allow, HTTP/app thành công |
-| Wi-Fi khách → ứng dụng nội bộ | Deny | Client test, rule deny và packet/flow phù hợp |
-| Nhân viên → cổng quản trị | Deny | Log policy deny, không có phiên quản trị được cấp |
-| Quản trị qua bastion → quản trị | Allow theo vai trò | Bastion auth log, policy allow, session audit |
-| Thiết bị posture không đạt → app | Deny hoặc quarantine | NAC posture/role decision, ACL hiệu lực |
-| Thiết bị posture không đạt → portal khắc phục | Allow hạn chế | Đường tới remediation portal hoạt động đúng |
+| Employee → app 443 | Allow | NAC role, firewall allow, HTTP/app success |
+| Guest Wi-Fi → internal app | Deny | Client test, deny rule, and matching packet/flow |
+| Employee → management port | Deny | Policy deny log, no management session granted |
+| Admin via bastion → management | Allow per role | Bastion auth log, policy allow, session audit |
+| Non-compliant posture device → app | Deny or quarantine | NAC posture/role decision, effective ACL |
+| Non-compliant posture device → remediation portal | Restricted allow | Path to remediation portal operates properly |
 
-Thực hiện phép thử bằng tài khoản/thiết bị test được cho phép, ở số lượng kết nối nhỏ và đúng cổng mục tiêu; không quét hàng loạt. Khi thay đổi rule, ghi phiên bản chính sách và phương án hoàn tác; kiểm thử **đường phải chặn và đường phải cho phép** để tránh làm gián đoạn nghiệp vụ.
+Run tests with authorized test accounts/devices, small connection counts, and exact target ports—no mass scanning. When changing rules, log policy version and rollback plan; test **both paths that must block and paths that must allow** to avoid business outages.
 
-Chính sách **fail closed** có thể bảo vệ tốt hơn ở vùng nhạy cảm, nhưng cần thiết kế RADIUS redundancy, ngoại lệ thiết bị thiết yếu và phương án khôi phục. Việc chọn fail-open hay fail-closed phải dựa trên yêu cầu đã được phê duyệt, không phải thủ thuật xử lý sự cố tùy tiện.
+**Fail-closed** policies protect sensitive zones better, yet require RADIUS redundancy, critical-device exceptions, and recovery plans. Choosing fail-open vs. fail-closed must follow approved requirements—never ad-hoc troubleshooting shortcuts.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Suy luận sai | Vì sao sai | Cách kiểm chứng đúng |
+| Wrong Inference | Why It Is Wrong | Right Verification |
 | --- | --- | --- |
-| “Ping không được nghĩa là firewall chặn web” | ICMP và TCP/443 có policy riêng | Thử giao thức/cổng thực, xem log |
-| “VPN Connected là quyền vào mọi subnet” | Xác thực tunnel khác phân quyền resource | Kiểm tra role, route, VPN policy và ACL |
-| “Access-Accept là ứng dụng mở được” | NAC có thể gán restricted VLAN/ACL | Đọc thuộc tính session, luồng end-to-end |
-| “RST chắc do firewall” | RST có thể từ host hoặc proxy | Capture ở nhiều điểm, log policy |
-| “Không có log server nghĩa là packet không đến” | Log có thể bị tắt, lấy mẫu hoặc không ghi loại sự kiện | Xác minh log/capture và thời gian |
-| “Firewall allow nghĩa là toàn bộ kết nối OK” | Return path, NAT, TLS, app còn có thể lỗi | Theo dõi cả hai chiều và các tầng |
-| “HTTP 403 là 802.1X chặn” | HTTP 403 do thành phần HTTP tạo | API/WAF/app request ID, policy |
-| “Rule deny hiện tại chứng minh lần lỗi cũ” | Rule có thể mới đổi hoặc không match flow | Log hit, policy version, event time |
-| “Tắt MFA/802.1X để thử lại” | Làm thay đổi điều kiện và suy yếu kiểm soát | Dùng tài khoản/chứng chỉ test và log |
-| “Bắt tất cả payload cho chắc” | Có thể thu secret và thông tin cá nhân không cần | Bắt gói có bộ lọc, giới hạn lưu giữ |
+| “Ping failed so firewall blocked web” | ICMP and TCP/443 have separate policies | Test actual protocol/port, check logs |
+| “VPN Connected means access to every subnet” | Tunnel auth differs from resource authZ | Inspect role, routes, VPN policy, and ACLs |
+| “Access-Accept means the app is open” | NAC may assign restricted VLAN/ACL | Read session attributes, test end-to-end flow |
+| “RST must be the firewall” | RST can come from host or proxy | Capture at multiple points, check policy logs |
+| “No server logs means packets didn't arrive” | Logging may be off, sampled, or omitting event type | Verify logging/capture and timestamps |
+| “Firewall allow means whole connection works” | Return path, NAT, TLS, or app can still fail | Inspect both directions and all layers |
+| “HTTP 403 is an 802.1X block” | HTTP 403 comes from an HTTP component | Check API/WAF/app request ID and policy |
+| “Current deny rule proves past failure” | Rule may have changed or missed that flow | Check hit logs, policy version, event time |
+| “Turn off MFA/802.1X to re-test” | Alters conditions and weakens controls | Use test accounts/certs and logs |
+| “Capture full payloads just to be sure” | Captures secrets and unnecessary personal data | Filter captures, limit retention |
 
-## 15. Checklist trước khi kết luận một kết nối bị từ chối
+## 15. Checklist Before Concluding a Connection Was Denied
 
-- [ ] Đã ghi chính xác thời gian có timezone, nguồn và tài sản được phép kiểm tra.
-- [ ] Có hostname, IP thực khi kết nối, protocol, source/destination port và 5-tuple.
-- [ ] Biết identity, device, VLAN/zone, role, NAS/RADIUS/VPN session nếu áp dụng.
-- [ ] Đã phân biệt thất bại kết nối, từ chối theo policy và từ chối quyền ứng dụng.
-- [ ] Đã kiểm tra IP/DHCP, DNS, route, NAT, IPv4/IPv6 và return path.
-- [ ] Đã đọc Access-Request/Accept/Reject, posture và port/session nếu có 802.1X/NAC.
-- [ ] Đã xác định thiết bị quyết định policy và rule/action hiệu lực tại event time.
-- [ ] Có đối chiếu log/capture độc lập, hoặc ghi rõ khoảng trống bằng chứng.
-- [ ] Đã chuẩn hóa thời gian, kiểm tra log sampling/forwarding và giới hạn capture.
-- [ ] Kết luận chỉ nêu phạm vi có thể chứng minh, không đồng nhất timeout với deny.
-- [ ] Sau thay đổi, đã kiểm tra cả luồng phải deny và luồng phải allow.
-- [ ] Ghi đủ người phụ trách, ticket, policy version, quyết định khắc phục, rủi ro còn lại.
-- [ ] Đã bảo vệ dữ liệu nhạy cảm và hạn chế lưu giữ log/capture cần thiết.
+- [ ] Recorded exact timestamp with timezone, source, and authorized test asset.
+- [ ] Captured hostname, actual resolved IP at connection time, protocol, source/destination ports, and 5-tuple.
+- [ ] Identified identity, device, VLAN/zone, role, and NAS/RADIUS/VPN session where applicable.
+- [ ] Separated connection failure, policy denial, and application authorization denial.
+- [ ] Checked IP/DHCP, DNS, routes, NAT, IPv4/IPv6, and return paths.
+- [ ] Read Access-Request/Accept/Reject, posture, and port/session state if 802.1X/NAC applies.
+- [ ] Identified the policy-deciding device and effective rule/action at event time.
+- [ ] Correlated independent logs/captures, or documented evidence gaps.
+- [ ] Normalized clocks, checked log sampling/forwarding, and noted capture limits.
+- [ ] Scoped conclusions strictly to what evidence proves, never equating timeout with deny.
+- [ ] Post-change, verified both flows that must deny and flows that must allow.
+- [ ] Recorded owner, ticket, policy version, remediation decision, and residual risk.
+- [ ] Protected sensitive data and minimized retention of logs/captures.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Kết nối thất bại chưa đủ chứng minh bị chính sách từ chối.** Bằng chứng tốt nối được **yêu cầu cụ thể → danh tính/thiết bị → đường đi → quyết định tại điểm thực thi → kết quả quan sát**. RADIUS Access-Reject, firewall policy deny và HTTP 403 đều có ý nghĩa, nhưng **mỗi loại chỉ chứng minh một tầng và một phạm vi nhất định**.
+**A failed connection does not prove a policy denial.** Good evidence links **specific request → identity/device → path → enforcement decision → observed outcome**. RADIUS `Access-Reject`, firewall policy deny, and HTTP `403` all carry meaning, yet **each proves only one layer and one specific scope**.
 
-Khi biết đọc TCP/UDP/ICMP, EAP/802.1X, RADIUS, firewall, VPN, cloud flow log và TLS/HTTP, người vận hành sẽ xác định đúng nguyên nhân, tránh mở quyền không cần thiết, đồng thời kiểm chứng rằng kiến trúc mạng **chặn truy cập trái phép và vẫn cho phép hoạt động hợp lệ**. Đó là nền tảng của Network Access Control có thể giám sát, kiểm toán và bảo trì.
+Knowing how to read TCP/UDP/ICMP, EAP/802.1X, RADIUS, firewalls, VPNs, cloud flow logs, and TLS/HTTP lets operators pinpoint root causes, avoid unnecessary permission openings, and verify that the network architecture **blocks unauthorized access while letting legitimate work proceed**. That is the foundation of monitorable, auditable, and maintainable Network Access Control.

@@ -1,33 +1,33 @@
-# Token validation test
+# Token Validation Test
 
-## 1. Kiểm thử xác minh token nhằm chứng minh điều gì?
+## 1. What Does Token Validation Testing Prove?
 
-**Token validation test** kiểm chứng rằng một thành phần chỉ chấp nhận token đáp ứng đúng hợp đồng tin cậy của nó, đồng thời từ chối token sai định dạng, sai nguồn, sai bên nhận, hết hiệu lực hoặc không phù hợp với mục đích sử dụng.
+A **token validation test** verifies that a component accepts only tokens that satisfy its trust contract, while rejecting tokens that are malformed, from the wrong issuer, for the wrong recipient, expired, or unsuitable for the intended purpose.
 
-Một API không nên tạo principal chỉ vì giải mã được payload hoặc nhìn thấy claim `sub`. Bộ test phải chứng minh token đã được xử lý theo loại credential, cấu hình trust và các điều kiện được yêu cầu tại ranh giới đó.
+An API must never establish a principal simply because it can decode a payload or see a `sub` claim. The test suite must prove the token was processed according to its credential type, trust configuration, and required conditions at that boundary.
 
-Ví dụ, một token có chữ ký hợp lệ do IdP doanh nghiệp phát hành nhưng dành cho `report-api` không tự được dùng tại `course-api`. Một ID token dành cho client đăng nhập cũng không mặc định là access token hợp lệ cho API. Các ca này quan trọng vì dữ liệu token có vẻ hợp lệ và có thể vượt qua những test chỉ kiểm tra chữ ký.
+For example, a validly signed token issued by the enterprise IdP for `report-api` must not be accepted automatically at `course-api`. Likewise, an ID token intended for client login is not by default a valid access token for an API. These cases matter because the token data appears valid and can pass tests that only check signatures.
 
-Mục tiêu không phải tạo thật nhiều chuỗi token lỗi rồi kiểm tra API trả mã khác 200. Cần biết **điều kiện nào đang bị vi phạm, request có đi qua validator thật không, và liệu hệ thống có ngăn việc tạo danh tính hoặc tác động được bảo vệ hay không**.
+The goal is not to generate lots of broken token strings and check that the API returns a non-200 code. You need to know **which condition is violated, whether the request traversed the real validator, and whether the system prevented identity creation or protected side effects**.
 
-## 2. Xác định loại token và hợp đồng trước khi viết expected
+## 2. Defining Token Type and Contract Before Writing Expectations
 
-### 2.1. Không có một validator chung cho mọi token
+### 2.1. There Is No Single Validator for Every Token
 
-| Loại đầu vào | Bên thường sử dụng | Nội dung cần xác định khi kiểm thử |
+| Input Type | Typical Consumer | Details to Define When Testing |
 | --- | --- | --- |
-| Access token tự chứa | Resource server/API | Profile, issuer, audience, mật mã, thời hạn và các ràng buộc bổ sung |
-| Access token opaque | API hoặc thành phần kiểm tra trạng thái | Cách tra cứu đáng tin cậy, trạng thái và metadata cần cho bên nhận |
-| ID token OIDC | Client/Relying Party | Quy tắc xác minh danh tính và ràng buộc giao dịch của flow tương ứng |
-| Refresh token | Token endpoint theo cơ chế được hỗ trợ | Ràng buộc client/grant và vòng đời; không coi là credential API thông thường |
-| Token phiên riêng của ứng dụng | Ứng dụng đã thiết lập phiên | Hợp đồng session, nguồn phát hành, hiệu lực và thu hồi |
-| Token có ràng buộc người giữ | Bên nhận hỗ trợ cơ chế tương ứng | Xác minh thêm bằng chứng ràng buộc, không chỉ đọc token |
+| Self-contained access token | Resource server/API | Profile, issuer, audience, cryptography, lifetime, and extra constraints |
+| Opaque access token | API or state-checking component | Trusted lookup method, active state, and metadata needed by recipient |
+| OIDC ID token | Client/Relying Party | Identity verification rules and transaction binding of the corresponding flow |
+| Refresh token | Token endpoint per supported mechanism | Client/grant binding and lifecycle; never treat as a regular API credential |
+| App-specific session token | App that established the session | Session contract, issuer, validity, and revocation |
+| Sender-constrained token | Recipient supporting corresponding mechanism | Verify additional proof of possession, not just read the token |
 
-JWT là một dạng biểu diễn claims, không phải một mục đích truy cập duy nhất. Những claims bắt buộc phụ thuộc profile/giao thức và ứng dụng; không phải mọi JWT đều có cùng bộ trường bắt buộc. Cần tách quy tắc định dạng khỏi hợp đồng sử dụng. [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html)
+JWT is a claim representation format, not a single access purpose. Required claims depend on the profile/protocol and application; not every JWT shares the same required field set. Separate formatting rules from the usage contract. [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html)
 
-### 2.2. Ghi hợp đồng của ranh giới đang kiểm tra
+### 2.2. Documenting the Contract of the Boundary Under Test
 
-Một hợp đồng minh họa cho API có thể nêu:
+An illustrative API contract might state:
 
 ```yaml
 boundary: course-api-bearer
@@ -46,35 +46,35 @@ clockSkewSeconds: 0
 unknownKeyBehavior: bounded_refresh_then_reject_if_unresolved
 ```
 
-Đây là mô tả test minh họa, không phải cấu hình chuẩn của sản phẩm. `RS256`, tập claims và độ lệch thời gian bằng 0 là lựa chọn của ví dụ để có expected rõ; không phải khuyến nghị duy nhất cho mọi triển khai.
+This is an illustrative test description, not a standard product configuration. `RS256`, the claim set, and zero clock skew are example choices for clear expectations, not a universal recommendation for all deployments.
 
-Hợp đồng còn cần xác định nguồn khóa, kiểu dữ liệu, ý nghĩa subject, loại token được phép, trạng thái thu hồi và hành vi khi phụ thuộc lỗi. Nếu có yêu cầu về độ mới xác thực, tenant hoặc bằng chứng người giữ, phải ghi chúng riêng; không suy ra từ việc chữ ký hợp lệ.
+The contract must also specify key source, data types, subject semantics, allowed token types, revocation state, and failure behavior when dependencies fail. Requirements for authentication freshness, tenant, or sender constraints must be specified separately rather than inferred from a valid signature.
 
-## 3. Chọn lớp kiểm thử đúng với điều cần chứng minh
+## 3. Choosing the Right Test Layer for What Needs Proving
 
-### 3.1. Unit test của validator
+### 3.1. Validator Unit Tests
 
-Đưa token và ngữ cảnh xác minh vào validator thật, dùng clock, trust profile và nguồn khóa được kiểm soát. Kiểm tra chấp nhận/từ chối, principal đầu ra và phân loại lỗi theo hợp đồng nội bộ.
+Feed tokens and verification context into the real validator using a controlled clock, trust profile, and key source. Verify acceptance/rejection, output principal, and error classification per the internal contract.
 
-Nếu mock validator trả về một principal đã xác thực, test đó không kiểm tra token validation. Nó có thể kiểm tra controller hoặc authorization ở phía sau, nhưng cần đặt tên và báo cáo đúng phạm vi.
+If a mock validator returns an authenticated principal, that test does not test token validation. It may test a downstream controller or authorization, provided it is named and reported accurately within that scope.
 
-### 3.2. Integration test của ranh giới API
+### 3.2. API Boundary Integration Tests
 
-Gửi credential qua đường nhận thực tế của ứng dụng để kiểm tra bộ lọc, parser header, cấu hình validator và việc tạo security context. Cần chứng minh endpoint không bị vô tình loại khỏi chuỗi bảo mật hoặc nhận token bằng một cơ chế khác với dự kiến.
+Send credentials through the application's actual ingress path to test filters, header parsers, validator configuration, and security context creation. Prove the endpoint was not accidentally excluded from the security chain or accepting tokens via an unintended mechanism.
 
-Một ca API âm tính nên xác nhận handler được bảo vệ không thực hiện nghiệp vụ. Không chỉ kiểm tra một exception trong validator mà bỏ qua việc filter có thể bắt exception rồi tiếp tục request.
+A negative API test should verify the protected handler does not execute business logic. Do not check only for an exception inside the validator while overlooking that a filter might catch the exception and continue the request.
 
-### 3.3. Kiểm thử tích hợp với bên phát hành
+### 3.3. Integration Tests with the Issuer
 
-Một tập ca dùng IdP/authorization server của môi trường thử có thể kiểm tra profile thật, audience, phát hành, luân chuyển và thu hồi. Lớp này bổ sung cho fixture tự ký, nhưng không thay thế khả năng tạo điều kiện lỗi có kiểm soát ở lớp thấp hơn.
+A set of cases using the test environment's IdP/authorization server can test real profiles, audiences, issuance, rotation, and revocation. This layer complements self-signed fixtures, without replacing deterministic fault injection at lower layers.
 
-Không dùng token người dùng thật hoặc credential production làm dữ liệu test. Mỗi môi trường cần namespace, khóa và tài khoản thử riêng để test không thể làm token thử được chấp nhận ngoài phạm vi dự kiến.
+Never use real user tokens or production credentials as test data. Each environment needs dedicated namespaces, keys, and test accounts so tests can never cause test tokens to be accepted outside intended scope.
 
-## 4. Tạo một token chuẩn làm đối chứng
+## 4. Creating a Baseline Valid Token as a Control
 
-### 4.1. Một fixture hợp lệ, một thời điểm cố định
+### 4.1. One Valid Fixture, One Fixed Timestamp
 
-Chọn đồng hồ điều khiển được tại thời điểm `T0`. Một payload minh họa cho profile của ví dụ:
+Pick a controllable clock at time `T0`. An illustrative payload for the example profile:
 
 ```json
 {
@@ -87,185 +87,185 @@ Chọn đồng hồ điều khiển được tại thời điểm `T0`. Một pa
 }
 ```
 
-Trong fixture này, đặt `T0 = 1700000030`, nên `iat = T0 - 30`, `nbf = T0 - 10`, `exp = T0 + 300`. Các số là dữ liệu thử với clock cố định, không phải token để sử dụng theo thời gian hiện tại.
+In this fixture, set `T0 = 1700000030`, so `iat = T0 - 30`, `nbf = T0 - 10`, `exp = T0 + 300`. These numbers are test data for a fixed clock, not tokens meant for real-time use.
 
-Token được ký bằng khóa riêng **chỉ dành cho test**; validator tin khóa công khai tương ứng qua nguồn khóa thử được cấu hình. Header có thuật toán được phép và tham chiếu khóa đúng. Payload JSON ở trên chưa phải token đã ký và không được sử dụng trực tiếp làm credential.
+The token is signed with a **test-only** private key; the validator trusts the corresponding public key via the configured test key source. The header specifies an allowed algorithm and valid key reference. The JSON payload above is not yet a signed token and cannot be used directly as a credential.
 
-Trước các ca âm tính, xác nhận fixture chuẩn được validator chấp nhận và principal có đúng issuer/subject. Với test API, bảo đảm endpoint thật sự thành công khi có cả token hợp lệ lẫn quyền cần thiết; nếu không, các ca sau có thể đều bị chặn vì nguyên nhân ngoài token.
+Before negative cases, confirm the baseline fixture is accepted by the validator and the principal has the right issuer/subject. For API tests, ensure the endpoint actually succeeds when given both a valid token and required permissions; otherwise, subsequent cases might all fail for reasons unrelated to the token.
 
-### 4.2. Thay một điều kiện cần kiểm tra
+### 4.2. Varying One Condition Under Test
 
-Để kiểm tra audience sai, tạo token vẫn được ký hợp lệ nhưng có audience không dành cho API. Nếu chỉ sửa payload trong chuỗi token mà không ký lại, validator có thể từ chối vì chữ ký sai, và test chưa chứng minh audience được kiểm tra.
+To test a wrong audience, generate a validly signed token whose audience is not intended for the API. Merely editing the payload in the token string without re-signing can cause the validator to reject due to an invalid signature, leaving audience checking unproven.
 
-Quy tắc tương tự áp dụng cho `exp`, `nbf`, issuer, subject và claims bắt buộc. Riêng ca kiểm tra tính toàn vẹn phải cố ý sửa thông điệp mà không tạo chữ ký hợp lệ mới.
+The same rule applies to `exp`, `nbf`, issuer, subject, and required claims. Only integrity-tampering cases should intentionally alter the message without creating a valid new signature.
 
-Một số ràng buộc không thể tách hoàn toàn do cách validator chọn trust profile. Không cần ép đúng thứ tự lỗi nội bộ nếu hợp đồng không yêu cầu, nhưng phải thiết kế fixture để điều kiện quan tâm thật sự được thách thức và có bằng chứng bổ sung khi cần.
+Some constraints cannot be fully isolated due to how a validator selects trust profiles. Do not force a specific internal error ordering unless the contract requires it, but design fixtures so the target condition is genuinely challenged and collect extra evidence when needed.
 
-## 5. Nhóm kiểm thử định dạng và cách nhận credential
+## 5. Format and Credential-Extraction Test Group
 
-| Ca | Mục đích kiểm chứng |
+| Case | Verification Purpose |
 | --- | --- |
-| Không có credential | Endpoint được bảo vệ không tạo principal mặc định |
-| Scheme không được hỗ trợ | Không tự coi chuỗi bất kỳ là bearer token |
-| Header thiếu phần token hoặc nhiều credential mâu thuẫn | Parser xử lý theo hợp đồng rõ, không chọn danh tính nhiều quyền hơn |
-| Token sai số phần hoặc encoding không hợp lệ | Không đi tiếp với payload chưa được phân tích đúng |
-| Payload/header sai kiểu dữ liệu | Không ép kiểu tùy tiện thành một danh tính hợp lệ |
-| Token vượt giới hạn kích thước được thiết kế | Từ chối có kiểm soát, không làm cạn tài nguyên |
-| JSON có field bảo mật trùng trong profile không cho phép | Không để parser và validator hiểu hai giá trị khác nhau |
-| Dạng token không được hỗ trợ tại endpoint | Không tự chuyển sang một đường xác minh lỏng hơn |
+| Missing credential | Protected endpoint creates no default principal |
+| Unsupported scheme | Arbitrary string is not treated as a bearer token |
+| Header missing token part or conflicting multiple credentials | Parser follows explicit contract, never picking the higher-privileged identity |
+| Wrong segment count or invalid encoding | Does not proceed with an improperly parsed payload |
+| Wrong payload/header data types | Does not coerce arbitrary types into a valid identity |
+| Token exceeds designed size limit | Controlled rejection without exhausting resources |
+| JSON with duplicate security fields in disallowed profiles | Prevent parser and validator from interpreting two different values |
+| Token type unsupported at endpoint | Does not fall back to a looser verification path |
 
-Với duplicate fields hoặc encoding bất thường, cần tạo fixture giữ đúng chuỗi đầu vào. Nếu helper đọc JSON rồi serialize lại đã loại mất field trùng, ca test không còn kiểm tra điều kiện dự kiến.
+For duplicate fields or unusual encoding, build fixtures preserving the exact raw input string. If a helper parses JSON and re-serializes it, dropping duplicate fields, the test case no longer tests the intended condition.
 
-Đừng mặc định mọi biểu diễn khác nhau của header đều phải bị từ chối; parser cần tuân theo giao thức và hợp đồng endpoint. Bộ test nên kiểm tra những hình thức được hỗ trợ hợp lệ và những hình thức bị cấm, tránh vô tình tạo một quy tắc riêng không tương thích.
+Do not assume every header variation must be rejected; parsers must adhere to protocol and endpoint contracts. Test suites should cover valid supported forms as well as forbidden forms, avoiding inventing an incompatible custom rule.
 
-## 6. Nhóm kiểm thử mật mã, thuật toán và nguồn khóa
+## 6. Cryptography, Algorithm, and Key Source Test Group
 
-Các quy tắc về thuật toán, khóa, audience và loại token cần dựa trên trust profile đã cấu hình, không do token tự quyết định. RFC 8725 nhấn mạnh việc xác minh thuật toán và tách quy tắc cho những loại JWT khác nhau. [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html)
+Rules on algorithms, keys, audience, and token types must rely on the configured trust profile rather than letting the token decide. RFC 8725 stresses verifying algorithms and separating rules for different JWT types. [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html)
 
-Với profile minh họa chỉ chấp nhận JWT đã ký bằng `RS256`, các ca cần thiết gồm:
+For an illustrative profile accepting only `RS256`-signed JWTs, required cases include:
 
-| Ca | Thiết lập | Expected tại ranh giới |
+| Case | Setup | Expected at Boundary |
 | --- | --- | --- |
-| Khóa và thuật toán hợp lệ | Fixture chuẩn | Chấp nhận nếu các điều kiện khác đạt |
-| Payload bị sửa | Đổi một byte payload, không ký lại hợp lệ | Từ chối |
-| Chữ ký bị sửa | Đổi phần chữ ký của fixture | Từ chối |
-| Khóa không thuộc trust | Ký bằng khóa test khác chưa được cho phép | Từ chối |
-| Thuật toán ngoài danh sách | Token hợp lệ về mật mã theo thuật toán khác | Từ chối theo profile |
-| Token không có bảo vệ chữ ký | Dạng không đáp ứng yêu cầu đã ký của profile | Từ chối |
-| Tham chiếu khóa không giải quyết được | Không có khóa tin cậy tương ứng sau cơ chế xử lý được phép | Từ chối, không dùng khóa bất kỳ |
-| Nguồn khóa do đầu vào tự khai | Token đề xuất một nguồn ngoài trust đã cấu hình | Không mở rộng trust hoặc tải tùy ý |
+| Valid key and algorithm | Baseline fixture | Accepted if remaining conditions pass |
+| Tampered payload | Modify one payload byte without valid re-signing | Rejected |
+| Tampered signature | Modify signature portion of fixture | Rejected |
+| Untrusted key | Signed with another unapproved test key | Rejected |
+| Disallowed algorithm | Cryptographically valid token under another algorithm | Rejected per profile |
+| Unprotected token | Format failing profile's signed requirement | Rejected |
+| Unresolvable key reference | No matching trusted key after allowed resolution mechanism | Rejected without falling back to any arbitrary key |
+| Input-supplied key source | Token proposes a source outside configured trust | Does not expand trust or fetch arbitrarily |
 
-Một key ID chỉ là tham chiếu để chọn khóa trong ngữ cảnh được tin cậy; nó không tự chứng minh khóa có thẩm quyền. Bộ test có thể dùng nguồn khóa giả lập và quan sát lời gọi để xác nhận validator không truy cập một địa chỉ không được phép hoặc gây refresh vô hạn.
+A key ID is only a reference to select a key within a trusted context; it does not prove the key is authoritative. Test suites can use a mocked key source and inspect calls to confirm the validator does not reach unauthorized addresses or trigger infinite refreshes.
 
-Kiểm tra lỗi thuật toán cần thực sự đi qua quyết định về thuật toán. Một fixture bị lỗi encoding ngay từ đầu chỉ chứng minh parser từ chối, không chứng minh allowlist được áp dụng. Tương tự, không dùng một helper test đã tự chặn mọi thuật toán lạ rồi coi đó là bằng chứng validator production an toàn.
+Algorithm error tests must genuinely reach the algorithm decision. A fixture with broken base64 encoding only proves the parser rejects malformed input, not that an algorithm allowlist is enforced. Likewise, do not let a test helper block unknown algorithms first and treat that as proof the production validator is safe.
 
-## 7. Nhóm kiểm thử issuer, audience, subject và loại token
+## 7. Issuer, Audience, Subject, and Token Type Test Group
 
-### 7.1. Đúng chữ ký chưa đủ
+### 7.1. A Valid Signature Is Not Enough
 
-Một bên phát hành có thể cấp token cho nhiều client và API. Token được chấp nhận ở một bên nhận không tự được dùng ở nơi khác. Với profile minh họa, cần kiểm tra:
+An issuer may mint tokens for multiple clients and APIs. A token accepted by one recipient must not automatically work elsewhere. For the illustrative profile, verify:
 
-- Issuer đúng được chấp nhận; issuer khác hoặc thiếu issuer bị từ chối.
-- Audience có bên nhận được phép được xử lý theo profile; audience không dành cho API hoặc thiếu audience bắt buộc bị từ chối.
-- `aud` có dạng hợp lệ được hỗ trợ, kể cả danh sách nếu profile cho phép; kiểu dữ liệu khác bị xử lý đúng.
-- Subject đáp ứng hợp đồng được chuyển sang principal đúng; subject thiếu/rỗng nếu bị cấm thì bị từ chối.
-- Cùng chuỗi subject ở nguồn khác không bị ghép vào tài khoản của issuer được tin cậy.
+- The right issuer is accepted; different or missing issuers are rejected.
+- Audiences containing an authorized recipient are processed per profile; audiences not for the API or missing required audiences are rejected.
+- `aud` uses valid supported formats, including arrays if allowed by profile; other types are handled properly.
+- Valid subjects map to the right principal; missing/empty subjects are rejected if disallowed.
+- An identical subject string from another source does not merge into an account of a trusted issuer.
 
-Không chuẩn hóa issuer theo cách làm hai namespace khác nhau bị coi như một chỉ để test đạt. Các quy tắc so sánh phải lấy từ giao thức/profile đang sử dụng, không từ cảm nhận rằng hai URL “trông giống nhau”.
+Do not normalize issuers in a way that conflates two distinct namespaces just to make tests pass. Comparison rules must come from the active protocol/profile, not from an impression that two URLs "look similar."
 
-### 7.2. Ngăn dùng sai loại token
+### 7.2. Preventing Token Type Confusion
 
-Tạo những fixture có hình thức tương tự nhưng mục đích khác: ID token, access token dành cho API khác, token xác nhận email hoặc token phiên riêng. Kiểm tra chúng không được chấp nhận ngoài hợp đồng, ngay cả khi cùng tổ chức phát hành hoặc cùng subject.
+Create fixtures with similar formats but different purposes: ID tokens, access tokens for other APIs, email confirmation tokens, or custom session tokens. Verify they are not accepted outside contract, even from the same issuing organization or for the same subject.
 
-Nếu profile sử dụng kiểu token, audience, namespace claim hoặc khóa riêng để phân biệt, test phải bao phủ những ràng buộc đó. Không chỉ đổi một tên biến trong helper từ `idToken` sang `accessToken` rồi tin rằng fixture đã khác về ngữ nghĩa.
+If the profile relies on token type, audience, claim namespace, or separate keys to distinguish them, tests must cover those constraints. Do not merely rename a helper variable from `idToken` to `accessToken` and assume the fixture differs semantically.
 
-Refresh token không được biến thành credential của API tài nguyên chỉ vì backend cũng nhận ra chuỗi đó. Với token có ràng buộc người giữ, cần có ca token đúng nhưng bằng chứng bổ sung thiếu/sai; validation riêng chuỗi token không chứng minh ràng buộc đã được thực thi.
+A refresh token must not become a resource-API credential simply because the backend recognizes the string. For sender-constrained tokens, include cases with a valid token but missing/invalid proof; validating the token string alone does not prove binding is enforced.
 
-## 8. Kiểm thử thời gian bằng clock điều khiển được
+## 8. Testing Time with a Controllable Clock
 
-### 8.1. Hết hạn và chưa tới hiệu lực
+### 8.1. Expiration and Not-Before
 
-Theo ngữ nghĩa JWT, `exp` giới hạn thời điểm chấp nhận trước khi hết hạn; `nbf` biểu diễn mốc chưa được dùng trước đó. Dung sai đồng hồ, nếu có, phải được cấu hình và kiểm tra rõ. [RFC 7519, các claim thời gian](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4)
+Under JWT semantics, `exp` bounds acceptance before expiration; `nbf` indicates the time before which the token must not be accepted. Clock leeway, if any, must be explicitly configured and tested. [RFC 7519, Time Claims](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4)
 
-Với ví dụ đặt skew bằng 0:
+With zero skew configured in the example:
 
-| Điều kiện tại `now` | Expected về điều kiện thời gian |
+| Condition at `now` | Expected Time-Condition Result |
 | --- | --- |
-| `now = exp - 1` giây | Chưa hết hạn |
-| `now = exp` | Hết hạn, bị từ chối |
-| `now = exp + 1` giây | Hết hạn, bị từ chối |
-| `now = nbf - 1` giây | Chưa tới hiệu lực, bị từ chối |
-| `now = nbf` | Điều kiện `nbf` được thỏa |
-| `now = nbf + 1` giây | Điều kiện `nbf` được thỏa |
+| `now = exp - 1` second | Not yet expired |
+| `now = exp` | Expired, rejected |
+| `now = exp + 1` second | Expired, rejected |
+| `now = nbf - 1` second | Not yet valid, rejected |
+| `now = nbf` | `nbf` condition satisfied |
+| `now = nbf + 1` second | `nbf` condition satisfied |
 
-Các hàng chỉ nói về ràng buộc đang xét; token vẫn phải đạt mọi điều kiện khác. Fixture cần có khoảng hiệu lực đủ để việc kiểm tra `nbf` không đồng thời thất bại vì `exp`.
+Rows describe only the constraint under test; tokens must still pass all other conditions. Fixtures need a long enough validity span so `nbf` checks do not simultaneously fail due to `exp`.
 
-Nếu triển khai cho phép skew, kiểm tra ngay trong, tại và ngoài biên dung sai theo hợp đồng thư viện/cấu hình. Không dùng độ lệch lớn trong test để mọi fixture luôn hợp lệ. Cũng không dùng thời gian ngủ thực chỉ để chờ token hết hạn nếu lớp test có thể điều khiển clock.
+If the deployment permits skew, test just inside, at, and outside leeway boundaries per the library/config contract. Do not configure huge skew in tests just to keep fixtures permanently valid. Nor should tests sleep in real time waiting for expiration if the test layer can control the clock.
 
-### 8.2. Required claims và kiểu dữ liệu
+### 8.2. Required Claims and Data Types
 
-Trong profile của ví dụ, `exp` và `iat` bắt buộc, còn `nbf` có thể vắng mặt. Vì vậy ca thiếu `exp` phải bị từ chối, nhưng thiếu `nbf` không tự làm token sai nếu các điều kiện khác đều đạt.
+In the example profile, `exp` and `iat` are required while `nbf` may be absent. Thus missing `exp` must be rejected, whereas missing `nbf` does not invalidate a token when all other conditions pass.
 
-Thử giá trị thời gian sai kiểu, đơn vị không đúng hợp đồng hoặc không thể biểu diễn trong thư viện. Không mặc định mọi field thời gian đều là chuỗi ngày hoặc tự chia mili giây để “sửa” đầu vào không hợp lệ.
+Test wrong timestamp types, wrong contract units, or values unrepresentable by the library. Do not assume all time fields are date strings or automatically divide milliseconds to "fix" invalid input.
 
-`iat` không tự thay thế `auth_time` hoặc bằng chứng về việc người dùng vừa xác thực. Nếu profile quy định giới hạn tuổi token hay không cho thời điểm phát hành ở tương lai ngoài dung sai, bổ sung ca cho đúng các quy định đó. Không gán một quy tắc tùy ý cho mọi JWT rồi gọi đó là yêu cầu chung của định dạng.
+`iat` does not automatically replace `auth_time` or proof of recent user authentication. If the profile enforces maximum token age or disallows future issuance timestamps beyond leeway, add cases for those exact rules. Never invent an arbitrary rule for all JWTs and call it a universal format requirement.
 
-## 9. Với OIDC, kiểm tra thêm ngữ cảnh giao dịch
+## 9. For OIDC, Also Test Transaction Context
 
-ID token được xử lý tại client/RP theo flow OIDC tương ứng. OpenID Connect Core có các quy tắc xác minh riêng, gồm issuer, audience và các điều kiện về nonce/authorized party khi áp dụng. Bộ test cần lấy đúng profile và flow mà ứng dụng hỗ trợ. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)
+ID tokens are processed at the client/RP per the corresponding OIDC flow. OpenID Connect Core defines specific validation rules including issuer, audience, and nonce/authorized party conditions where applicable. Test suites must match the exact profile and flow the app supports. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)
 
-Những tình huống nên đưa vào thiết kế test gồm:
+Scenarios to include in test design:
 
-- Giao dịch hợp lệ và ID token tương ứng tạo đúng phiên/tài khoản.
-- Request đã yêu cầu nonce nhưng token không có giá trị nonce phù hợp theo hợp đồng.
-- Kết quả của giao dịch khác không được gắn vào ngữ cảnh hiện tại.
-- Token dành cho client khác hoặc có cấu trúc audience/authorized party không thỏa điều kiện của flow bị từ chối.
-- Khi có yêu cầu xác thực mới, dữ liệu thời điểm xác thực được kiểm tra đúng, không thay bằng thời điểm cấp token.
+- Valid transaction and matching ID token create the right session/account.
+- Request specified a nonce, but the token lacks the matching nonce per contract.
+- Results from a different transaction cannot attach to the current context.
+- Tokens for another client or with audience/authorized-party structures failing flow rules are rejected.
+- When fresh authentication is required, authentication timestamp data is checked properly rather than substituting token issuance time.
 
-Các ca callback còn cần kiểm tra ràng buộc giao dịch của luồng đăng nhập; việc xác minh một ID token trong unit test không chứng minh callback thực tế đã xử lý đúng. `state`, `nonce` và PKCE có chức năng khác nhau, không nên coi chúng là một check trùng có thể tùy ý bỏ.
+Callback cases must also verify login-flow transaction binding; validating an ID token in a unit test does not prove the real callback handled it properly. `state`, `nonce`, and PKCE serve distinct purposes and must not be treated as redundant checks to omit casually.
 
-Với kiểm thử replay, xác định rõ đối tượng có tính sử dụng một lần. Không mặc định mọi bearer access token chỉ được sử dụng một request: nhiều access token được dùng lại trong thời hạn theo thiết kế. Ca replay của giao dịch đăng nhập, authorization code hoặc proof riêng cần expected của chính cơ chế đó.
+For replay testing, explicitly identify what is single-use. Do not assume every bearer access token can be used for only one request: many access tokens are designed for reuse while valid. Replay cases for login transactions, authorization codes, or dedicated proofs need expectations matching those exact mechanisms.
 
-## 10. Token opaque và introspection
+## 10. Opaque Tokens and Introspection
 
-Không cố parse mọi token thành JWT. Khi API dùng introspection, bộ test cần kiểm tra kênh và bên cung cấp kết quả đáng tin cậy, trạng thái `active` cùng metadata mà resource server cần.
+Do not attempt to parse every token as a JWT. When an API uses introspection, tests must check the trusted channel and provider, the `active` state, and metadata needed by the resource server.
 
-RFC 7662 định nghĩa `active` là giá trị boolean trong phản hồi introspection. HTTP 200 không tự có nghĩa token đang hoạt động; phản hồi `active=false` là một kết quả cần được xử lý. [RFC 7662 — Introspection Response](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2)
+RFC 7662 defines `active` as a boolean in the introspection response. HTTP 200 does not automatically mean the token is active; an `active=false` response is a state that must be handled. [RFC 7662 — Introspection Response](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2)
 
-| Phản hồi/tình huống | Điều cần kiểm tra |
+| Response / Scenario | What to Check |
 | --- | --- |
-| `active=true` và metadata phù hợp | Chuyển sang kiểm tra quyền theo hợp đồng |
-| `active=false` | Không tạo ngữ cảnh được chấp nhận cho tài nguyên |
-| Thiếu `active` hoặc sai kiểu | Không ép thành true hoặc coi thiếu là hợp lệ |
-| Metadata không đáp ứng bên nhận | Không dùng trạng thái active như quyền truy cập mọi API |
-| Endpoint timeout/lỗi | Không biến lỗi phụ thuộc thành token hợp lệ |
-| Phản hồi không đến từ nguồn tin cậy | Không chấp nhận chỉ vì JSON đúng schema |
+| `active=true` with matching metadata | Proceed to permission checks per contract |
+| `active=false` | Do not create an accepted context for the resource |
+| Missing `active` or wrong type | Do not coerce to true or treat missing as valid |
+| Metadata does not match recipient | Do not treat active state as access to every API |
+| Endpoint timeout/error | Do not turn dependency failure into a valid token |
+| Response not from trusted source | Do not accept simply because JSON matches schema |
 
-Nếu `active=true` nhưng scope không đủ cho hành động, token có thể được chấp nhận ở bước validation rồi bị từ chối ở authorization. Bộ test phải phân biệt hai kết quả, thay vì ghi mọi lần không thực hiện được nghiệp vụ thành lỗi token.
+If `active=true` yet scopes are insufficient for the action, the token may pass validation and be denied at authorization. Test suites must distinguish both outcomes rather than labeling every failed business operation as a token error.
 
-Nếu thiết kế cache phản hồi introspection, cần kiểm tra cả độ mới, thời hạn token khi có và tác động của thu hồi. Một phản hồi đã cache không phải thông tin vừa được authorization server xác nhận ở thời điểm hiện tại.
+If introspection responses are cached by design, test freshness, token expiration where present, and revocation impact. A cached response is not fresh confirmation from the authorization server at the current moment.
 
-## 11. Kiểm thử cache khóa, luân chuyển và thu hồi
+## 11. Testing Key Caches, Rotation, and Revocation
 
-### 11.1. Tập khóa có vòng đời
+### 11.1. Key Sets Have a Lifecycle
 
-Một chuỗi trạng thái minh họa:
+An illustrative state sequence:
 
 ```text
-Ban đầu: validator tin K1
-  → đưa K2 vào nguồn khóa theo kế hoạch
-  → token hợp lệ ký K2 được xác minh sau cập nhật được phép
-  → K1 chỉ còn được tin trong phạm vi và khoảng chuyển tiếp đã thiết kế
-  → khi K1 hết trust, token dựa vào K1 bị xử lý theo trạng thái mới
+Initial: validator trusts K1
+  → introduce K2 into key source per schedule
+  → valid tokens signed by K2 verify after allowed refresh
+  → K1 remains trusted only within designed scope and transition window
+  → once K1 trust ends, tokens relying on K1 follow the updated state
 ```
 
-Expected phải theo kế hoạch luân chuyển và hợp đồng cache thực tế. Không tự thêm một khoảng chuyển tiếp cho khóa bị lộ, và không đòi validator lập tức biết mọi thay đổi nếu kiến trúc chưa có cơ chế bảo đảm tương ứng. Thay vào đó cần kiểm tra giới hạn và quy trình cập nhật đã cam kết.
+Expectations must align with the rotation plan and real cache contract. Do not add a transition grace window for compromised keys, nor demand validators know every change instantly if the architecture lacks a mechanism guaranteeing it. Instead, verify committed bounds and update workflows.
 
-Bổ sung ca nguồn khóa tạm lỗi, key ID không biết, nhiều request cùng cần refresh và dữ liệu nguồn quay về phiên bản cũ. Xác nhận không gây vòng refresh vô hạn, tải khuếch đại hoặc mở lại trust đã bị thu hồi ngoài thiết kế.
+Add cases for temporary key-source failures, unknown key IDs, concurrent requests triggering refresh, and stale source data reverting to an older version. Confirm no infinite refresh loops, load amplification, or unintended restoration of revoked trust occur.
 
-### 11.2. Thu hồi token không chỉ là kiểm tra chữ ký
+### 11.2. Token Revocation Is More Than Signature Checking
 
-JWT có chữ ký và thời gian còn hợp lệ chưa chắc phản ánh trạng thái tài khoản/grant mới nhất. Nếu hệ thống có kiểm tra thu hồi, trạng thái tài khoản hoặc phiên bản phiên, test phải đi qua chính đường đó.
+A JWT with a valid signature and unexpired lifetime may not reflect the latest account/grant state. If the system checks revocation, account status, or session version, tests must traverse that exact path.
 
-Nếu API chỉ xác minh ngoại tuyến và không có cơ chế thu hồi khác, không viết expected rằng một token cũ mất hiệu lực tức thời chỉ vì hàng tài khoản đã bị khóa. Cần nêu đúng cửa sổ còn hiệu lực và các biện pháp mà kiến trúc thực tế sử dụng.
+If the API validates purely offline without another revocation mechanism, do not assert that an existing token loses validity immediately simply because an account row was locked. Specify the true validity window and compensating controls the real architecture uses.
 
-Với session, refresh token và access token, việc thu hồi có thể theo cơ chế khác nhau. Một test gọi endpoint logout thành công không chứng minh mọi loại credential ở mọi bên nhận đều đã bị vô hiệu hóa.
+Sessions, refresh tokens, and access tokens can follow different revocation mechanisms. A test calling a logout endpoint successfully does not prove every credential type across every recipient is invalidated.
 
-## 12. Assertion ở API: token bị từ chối phải dừng ở đâu?
+## 12. API Assertions: Where Must a Rejected Token Stop?
 
-Với token không được chấp nhận, cần kiểm tra theo hợp đồng của API:
+For rejected tokens, verify per the API contract:
 
-- Không tạo principal đáng tin từ các claims chưa xác minh.
-- Không gọi nghiệp vụ được bảo vệ hoặc tạo thay đổi trái phép.
-- Không trả dữ liệu tài nguyên nhạy cảm trong body hoặc header.
-- Phản hồi lỗi phù hợp, không chứa raw token, secret hoặc chi tiết nội bộ không cần thiết.
-- Sự kiện quan sát phân biệt credential không hợp lệ với lỗi nguồn khóa/introspection khi hợp đồng yêu cầu.
+- No trusted principal is created from unverified claims.
+- No protected business logic is invoked or unauthorized changes made.
+- No sensitive resource data is returned in body or headers.
+- Error responses are appropriate without leaking raw tokens, secrets, or unnecessary internal details.
+- Observability events distinguish invalid credentials from key-source/introspection errors when required by contract.
 
-Đừng gắn chặt mọi ca với một chuỗi exception có thể thay đổi giữa các phiên bản thư viện. Nên kiểm tra hành vi và phân loại lỗi ổn định mà ứng dụng công bố; chỉ kiểm tra thông báo chi tiết khi đó thật sự là hợp đồng cần giữ.
+Avoid coupling every case to an exact exception string that may change across library versions. Test stable observable behavior and error classifications published by the app; assert exact error messages only when that wording is truly a maintained contract.
 
-Với token hợp lệ, xác nhận principal có đúng nguồn và subject, rồi kiểm tra một thao tác được phép. Thêm một ca token hợp lệ nhưng thiếu quyền để chứng minh hệ thống không gộp “validation đạt” với “mọi hành động đều được phép”.
+For valid tokens, verify the principal carries the right issuer and subject, then verify an allowed operation. Add a case with a valid token lacking permission to prove the system does not conflate "validation passed" with "all actions permitted."
 
-## 13. Ca test minh họa và cách tránh expected sai
+## 13. Illustrative Test Case and Avoiding False Expectations
 
 ```yaml
 id: TOKEN_AUD_02
@@ -282,27 +282,27 @@ expected:
   resourceState: unchanged
 ```
 
-Schema chỉ minh họa dữ liệu test. `signWith` biểu diễn thao tác tạo fixture trong môi trường thử; không đưa khóa riêng vào tệp ca test hoặc log. Vì chữ ký vẫn hợp lệ theo khóa được tin cậy, ca này thách thức phạm vi bên nhận thay vì chỉ làm hỏng token ở mức byte.
+This schema illustrates test data only. `signWith` represents fixture generation inside the test environment; never put private keys into test case files or logs. Because the signature remains valid under a trusted key, this case challenges recipient scoping rather than corrupting token bytes.
 
-Trình tự khái niệm:
+Conceptual sequence:
 
 ```text
-given: clock cố định, trust profile và nguồn khóa test
-given: fixture chuẩn được chấp nhận trong cùng môi trường
-given: biến thể có một vi phạm đã xác định
-when:  đưa biến thể vào đúng ranh giới
-then:  kiểm tra kết quả validation và principal
-then:  kiểm tra handler/tài nguyên không bị tác động trái phép
+given: fixed clock, trust profile, and test key source
+given: baseline fixture accepted in the same environment
+given: variant with one defined violation
+when:  submit variant to the exact boundary
+then:  verify validation outcome and principal
+then:  verify handler/resources experienced no unauthorized effects
 ```
 
-Một ca audience có thể đạt giả nếu token chuẩn cũng bị từ chối vì hết hạn theo clock hệ thống, nguồn khóa test không truy cập được hoặc endpoint yêu cầu một điều kiện khác mà fixture chưa đáp ứng. Đối chứng dương và dữ liệu thử được kiểm soát là cách phân biệt lỗi bảo mật với lỗi thiết lập.
+An audience case can pass falsely if the baseline token would also fail due to system clock expiration, an unreachable test key source, or another unmet endpoint precondition. Positive controls and controlled test data separate security bugs from setup bugs.
 
-## 14. Duy trì bộ test và bằng chứng
+## 14. Maintaining the Suite and Evidence
 
-Nhóm ca nên có định danh theo ràng buộc: định dạng, mật mã, trust, issuer, audience, loại token, thời gian, giao dịch, trạng thái và tác động thực thi. Gắn chúng với boundary/profile cụ thể, không gom mọi thứ vào một test “bad token”.
+Group cases with identifiers by constraint: format, cryptography, trust, issuer, audience, token type, timing, transaction, state, and enforcement effects. Tie them to specific boundaries/profiles rather than dumping everything into one "bad token" test.
 
-Khi cập nhật thư viện hoặc cấu hình trust, chạy các ca liên quan đến thay đổi và kiểm tra expected với hợp đồng. Không đổi expected chỉ vì phiên bản mới chấp nhận thêm một hình thức mà hệ thống chưa cho phép. Ngược lại, không mặc định một thay đổi về chuỗi lỗi là hồi quy bảo mật nếu hành vi bảo vệ vẫn đúng.
+When updating libraries or trust configs, re-run affected cases and verify expectations against the contract. Do not change expectations merely because a new version accepts an unapproved form. Conversely, do not assume a change in error text is a security regression if protective behavior remains intact.
 
-Bằng chứng test cần có case ID, profile, clock, phiên bản ứng dụng/cấu hình và kết quả quan sát. Không log raw credential hoặc tạo fixture từ token đã thu thập của người dùng thật. Fixture lỗi cũng có thể chứa thông tin nhạy cảm nếu được sửa từ dữ liệu thật.
+Test evidence must record case ID, profile, clock, app/config version, and observed outcome. Never log raw credentials or build fixtures from captured real user tokens. Even mutated fixtures can contain sensitive data if derived from real records.
 
-Token validation test hiệu quả chứng minh đúng nguồn, đúng bên nhận, đúng loại, đúng hiệu lực và đúng ràng buộc của credential tại một ranh giới cụ thể. Khi kết hợp fixture hợp lệ, biến thể có mục tiêu và kiểm tra tác động ở phía sau validator, bộ test mới phát hiện được việc token bị chấp nhận sai thay vì chỉ chứng minh parser biết trả lỗi.
+Effective token validation tests prove the right issuer, right recipient, right type, right validity, and right credential constraints at a specific boundary. Combining valid fixtures, targeted variants, and downstream effect checks enables the suite to catch misaccepted tokens rather than merely proving the parser can return an error.

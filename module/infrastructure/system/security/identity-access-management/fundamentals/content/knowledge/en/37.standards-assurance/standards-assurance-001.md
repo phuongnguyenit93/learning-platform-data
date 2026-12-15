@@ -1,56 +1,56 @@
 # NIST SP 800-63
 
-Một cổng dịch vụ có thể xác thực rất mạnh nhưng vẫn gắn tài khoản với nhầm người. Một hệ thống khác có thể kiểm tra danh tính cẩn thận, rồi để kẻ tấn công chiếm tài khoản qua luồng đăng nhập hoặc khôi phục. Khi dùng SSO, còn có khả năng ứng dụng nhận sai thông tin từ bên cung cấp danh tính. Những lỗi này xảy ra ở các mắt xích khác nhau của IAM.
+A service portal can authenticate very strongly yet still bind an account to the wrong person. Another system can verify identity carefully, only to let an attacker take over the account through the login or recovery flow. When using SSO, an application may also accept incorrect information from the identity provider. These failures occur at different links in IAM.
 
-NIST SP 800-63, **Digital Identity Guidelines**, cung cấp cách mô tả và đánh giá các mắt xích đó. Bài này sử dụng **Revision 4**, bản chính thức công bố ngày 31/07/2025, thay thế Revision 3. Phạm vi chính là danh tính con người truy cập dịch vụ trực tuyến; không nên tự áp các mức trong tài liệu thành một hệ thống chứng nhận cho service account hoặc workload identity. Thông tin phiên bản được đối chiếu tại [trang công bố SP 800-63-4 của NIST](https://csrc.nist.gov/pubs/sp/800/63/4/final).
+NIST SP 800-63, **Digital Identity Guidelines**, provides a framework for describing and evaluating those links. This lesson uses **Revision 4**, the final version published on July 31, 2025, which supersedes Revision 3. Its primary scope is human identities accessing online services; the levels in this document should not be arbitrarily applied as a certification scheme for service accounts or workload identities. Version details are verified at [the NIST SP 800-63-4 publication page](https://csrc.nist.gov/pubs/sp/800/63/4/final).
 
-## 1. Đọc đúng phần của bộ tài liệu
+## 1. Reading the Right Part of the Document Suite
 
-Bộ hướng dẫn gồm tài liệu nền và ba phần chuyên biệt:
+The guidelines consist of a foundational document and three specialized parts:
 
-| Tài liệu | Trọng tâm khi thiết kế IAM |
+| Document | IAM Design Focus |
 |---|---|
-| SP 800-63-4 | Mô hình danh tính và quản lý rủi ro để chọn mức bảo đảm |
-| SP 800-63A-4 | Identity proofing và enrollment: thiết lập, kiểm chứng danh tính |
-| SP 800-63B-4 | Authentication và quản lý authenticator: chứng minh quyền kiểm soát phương tiện xác thực |
-| SP 800-63C-4 | Federation và assertion: truyền kết quả danh tính, xác thực giữa các bên |
+| SP 800-63-4 | Identity model and risk management for selecting assurance levels |
+| SP 800-63A-4 | Identity proofing and enrollment: establishing and verifying identity |
+| SP 800-63B-4 | Authentication and authenticator management: proving control over an authenticator |
+| SP 800-63C-4 | Federation and assertions: transmitting identity and authentication results across parties |
 
-Đây là cấu trúc của bộ [Digital Identity Guidelines do NIST công bố](https://csrc.nist.gov/pubs/sp/800/63/4/final). Trong thực hành, đội phụ trách đăng ký người dùng thường phải trao đổi với đội đăng nhập và đội tích hợp SSO, vì một thay đổi ở đầu vào có thể ảnh hưởng đến cách ứng dụng sử dụng danh tính về sau.
+This is the structure of the [Digital Identity Guidelines published by NIST](https://csrc.nist.gov/pubs/sp/800/63/4/final). In practice, the user onboarding team must often coordinate with the login team and the SSO integration team, because a change at the entry point can affect how applications consume identity downstream.
 
-Ví dụ, trường `email` có thể xuất hiện trong cả ba đội, nhưng câu hỏi của mỗi đội khác nhau: địa chỉ này được thu thập và kiểm chứng thế nào, ai đang kiểm soát tài khoản chứa nó, và ứng dụng nào được tin thông tin ấy từ IdP? Không thể dùng một lần kiểm tra định dạng email để trả lời cả ba câu hỏi.
+For example, the `email` field may appear across all three teams, yet each team asks a different question: how is this address collected and verified, who currently controls the account holding it, and which applications are permitted to trust that information from the IdP? A single email format check cannot answer all three questions.
 
-## 2. Ba chiều bảo đảm độc lập
+## 2. Three Independent Assurance Dimensions
 
-Khi thảo luận thiết kế, có thể diễn đạt ba câu hỏi như sau:
+During design discussions, the three questions can be phrased as follows:
 
-| Chiều | Câu hỏi cần trả lời | Một lỗi minh họa |
+| Dimension | Question to Answer | Illustrative Failure |
 |---|---|---|
-| IAL — Identity Assurance Level | Tài khoản được gắn với danh tính ngoài đời đáng tin đến đâu? | Người đăng ký dùng danh tính bị đánh cắp |
-| AAL — Authentication Assurance Level | Lần xác thực chứng minh quyền kiểm soát authenticator mạnh đến đâu? | Kẻ tấn công đăng nhập bằng bí mật bị lộ |
-| FAL — Federation Assurance Level | Việc chuyển và tiếp nhận kết quả qua federation được bảo vệ đến đâu? | Assertion bị chèn vào sai giao dịch |
+| IAL — Identity Assurance Level | How reliably is the account bound to a real-world identity? | The registrant uses a stolen identity |
+| AAL — Authentication Assurance Level | How strongly does the authentication event prove control over the authenticator? | An attacker signs in using a compromised secret |
+| FAL — Federation Assurance Level | How well are the transmission and consumption of results protected across federation? | An assertion is injected into the wrong transaction |
 
-Tên và phạm vi của ba chiều được định nghĩa trong [SP 800-63-4](https://pages.nist.gov/800-63-4/sp800-63.html). Các tình huống trong bảng là ví dụ giải thích, không phải tiêu chí phân loại đầy đủ.
+The names and scopes of the three dimensions are defined in [SP 800-63-4](https://pages.nist.gov/800-63-4/sp800-63.html). The scenarios in the table are illustrative examples, not an exhaustive classification criteria list.
 
-Hãy xét một tài khoản có tên hiển thị tự chọn nhưng dùng một khóa xác thực mạnh. Thiết kế ấy có thể bảo vệ tốt tính liên tục của tài khoản: người quay lại vẫn kiểm soát khóa đã đăng ký. Tuy nhiên, khóa không tự chứng minh tên hiển thị là tên thật. Ngược lại, một hồ sơ được đối chiếu kỹ vẫn có thể bị chiếm nếu mật khẩu bị lộ.
+Consider an account with a self-chosen display name that uses a strong hardware security key. That design may protect account continuity well: the returning user still controls the registered key. However, the key does not by itself prove that the display name is a legal name. Conversely, a thoroughly verified profile can still be taken over if the password is leaked.
 
-Trong hồ sơ thiết kế, nên ghi riêng từng chiều thay vì một nhãn mơ hồ như `identityLevel: high`. Không cộng ba con số thành điểm tổng và cũng không suy ra chiều còn lại chỉ từ một chiều đã biết. Đặc biệt, phân quyền RBAC/ABAC vẫn cần quyết định riêng: đăng nhập đáng tin chưa có nghĩa là được sửa mọi tài nguyên.
+In design documentation, each dimension should be recorded separately rather than using a vague label such as `identityLevel: high`. Do not sum the three numbers into a composite score, and do not infer the remaining dimensions from a single known dimension alone. In particular, RBAC/ABAC authorization still requires separate decisions: a trustworthy sign-in does not imply permission to modify every resource.
 
-## 3. IAL: bảo đảm về danh tính ngoài đời
+## 3. IAL: Assurance of Real-World Identity
 
-Revision 4 phân biệt rõ **không thực hiện identity proofing** với **IAL1**:
+Revision 4 clearly distinguishes **no identity proofing** from **IAL1**:
 
-| Trường hợp | Ý nghĩa khái quát |
+| Case | General Meaning |
 |---|---|
-| Không identity proofing | Không yêu cầu liên kết tài khoản với một người cụ thể ngoài đời |
-| IAL1 | Có kiểm chứng thuộc tính cốt lõi từ nguồn có thẩm quyền hoặc đáng tin và liên kết chúng với người đăng ký |
-| IAL2 | Tăng yêu cầu bằng chứng, kiểm tra và xác minh người sở hữu bằng chứng |
-| IAL3 | Bổ sung phiên kiểm chứng trực tiếp tại chỗ với nhân sự được đào tạo và thu thập đặc trưng sinh trắc học |
+| No identity proofing | No requirement to bind the account to a specific real-world person |
+| IAL1 | Core attributes are validated against an authoritative or trusted source and bound to the applicant |
+| IAL2 | Strengthens evidence, validation, and verification of the evidence holder |
+| IAL3 | Adds an in-person attended proofing session with trained personnel and biometric capture |
 
-Vì vậy, mô tả “IAL1 chỉ là người dùng tự khai, không kiểm chứng danh tính” không phù hợp với Revision 4. Các mức và trường hợp không proofing được trình bày trong [SP 800-63A-4, phần Identity Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63a.html).
+Therefore, describing "IAL1 as merely user self-assertion without identity verification" does not match Revision 4. The levels and the no-proofing case are presented in [SP 800-63A-4, Identity Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63a.html).
 
-Ví dụ, một diễn đàn kỹ thuật chỉ cần duy trì tài khoản để lưu bài viết có thể không cần biết tên pháp lý của thành viên. Nếu sau đó diễn đàn mở dịch vụ cấp chứng nhận đứng tên người học, nhóm sản phẩm phải đánh giá lại luồng cấp chứng nhận. Không nên âm thầm coi mọi tài khoản diễn đàn cũ là đã được kiểm chứng chỉ vì chúng tồn tại lâu năm.
+For example, a technical forum that only needs to maintain accounts for storing posts might not need to know members' legal names. If the forum later launches a service issuing certificates under learners' legal names, the product team must re-evaluate the certificate issuance flow. Existing legacy forum accounts should not be silently treated as verified simply because they have existed for years.
 
-Một hồ sơ enrollment dùng trong ví dụ này có thể tách các trạng thái:
+An enrollment record used in this example can separate the states:
 
 ```text
 accountCreated          = true
@@ -59,69 +59,69 @@ identityProofingDone    = false
 certificateEligible     = false
 ```
 
-Đây là mô hình minh họa của ứng dụng, không phải schema do NIST quy định. Việc tách trạng thái giúp đội vận hành nhìn thấy khoảng trống: xác nhận quyền kiểm soát hộp thư là một sự kiện có ích, nhưng không tự thay thế quy trình kiểm chứng danh tính cần cho dịch vụ mới.
+This is an illustrative application model, not a schema mandated by NIST. Separating states helps operations teams see the gap: confirming mailbox control is a useful event, but it does not automatically substitute for the identity proofing process required by the new service.
 
-## 4. AAL: bảo đảm của lần xác thực
+## 4. AAL: Assurance of the Authentication Event
 
-Các mức AAL có thể khái quát như sau:
+The AAL levels can be summarized as follows:
 
-| Mức | Đặc điểm chính |
+| Level | Key Characteristics |
 |---|---|
-| AAL1 | Cho phép xác thực một yếu tố |
-| AAL2 | Cần hai yếu tố khác nhau; ứng dụng phải cung cấp lựa chọn chống phishing |
-| AAL3 | Hai yếu tố, giao thức mật mã khóa công khai, chống phishing và khóa xác thực không thể xuất |
+| AAL1 | Permits single-factor authentication |
+| AAL2 | Requires two distinct factors; the application must offer a phishing-resistant option |
+| AAL3 | Two factors, public-key cryptographic protocol, phishing-resistant, and non-exportable authentication keys |
 
-Đạt một mức còn phụ thuộc các yêu cầu chi tiết và vòng đời authenticator, không chỉ số bước trên màn hình đăng nhập. Xem [SP 800-63B-4, phần Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b.html).
+Achieving a level also depends on detailed requirements and the authenticator lifecycle, not merely the number of steps on the login screen. See [SP 800-63B-4, Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Một màn hình yêu cầu mật khẩu rồi PIN do máy chủ kiểm tra vẫn có thể chỉ hỏi hai bí mật cùng loại. Đếm hai ô nhập liệu không đủ để kết luận có hai yếu tố độc lập. Tương tự, nhãn “MFA enabled” trong trang quản trị chỉ là điểm bắt đầu để điều tra: phải biết chính lần đăng nhập đang xét đã đi qua phương thức nào và kết quả ấy còn phù hợp với thao tác sắp thực hiện hay không.
+A screen that asks for a password followed by a server-verified PIN may still only be asking for two secrets of the same factor type. Counting two input fields is not enough to conclude there are two independent factors. Similarly, an "MFA enabled" label in an admin portal is only a starting point for investigation: you must know which method the specific login event under evaluation went through and whether that result remains suitable for the operation about to be performed.
 
-Ví dụ, cổng quản trị có thể cho phép đọc thông báo sau đăng nhập thông thường, nhưng yêu cầu một lần xác thực mới trước khi đổi cấu hình đăng nhập cho toàn tổ chức. Thiết kế cần làm rõ điều kiện kích hoạt, cách liên kết kết quả mới với phiên hiện tại và cách xử lý khi người dùng không hoàn thành. Không chỉ thêm hộp thoại xác nhận rồi ghi nhận rằng mức bảo đảm đã tăng.
+For example, an admin portal may allow reading announcements after a standard sign-in, but require a fresh authentication event before changing organization-wide login settings. The design must clarify trigger conditions, how the new result is bound to the current session, and how to handle cases where the user does not complete it—not merely add a confirmation dialog and record that the assurance level has increased.
 
-### Mật khẩu và passkey cần được đặt đúng ngữ cảnh
+### Passwords and Passkeys Must Be Placed in Proper Context
 
-Một số điểm đáng chú ý trong Revision 4 là mật khẩu dùng như yếu tố duy nhất phải dài ít nhất 15 ký tự, không áp quy tắc phối hợp bắt buộc các loại ký tự, không bắt đổi mật khẩu định kỳ theo lịch thông thường và phải cho phép password manager cùng autofill. Đây chỉ là một phần yêu cầu; xem [FAQ chính thức của NIST về Revision 4](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/).
+Notable points in Revision 4 include that a password used as a single factor must be at least 15 characters long, no mandatory character composition rules should be imposed, periodic password rotation on a routine schedule should not be forced, and password managers as well as autofill must be permitted. This is only part of the requirements; see [the official NIST FAQ on Revision 4](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/).
 
-Revision 4 cũng bổ sung hướng dẫn cho authenticator có khả năng đồng bộ, chẳng hạn synced passkey. NIST mô tả thay đổi này trong [bài công bố bộ hướng dẫn mới](https://www.nist.gov/blogs/cybersecurity-insights/lets-get-digital-updated-digital-identity-guidelines-are-here). Tên sản phẩm “passkey” vì thế chưa đủ để chọn mức bảo đảm cho một triển khai cụ thể: đội kỹ thuật phải đối chiếu đặc tính khóa, cách kích hoạt và quy trình quản lý với yêu cầu tương ứng.
+Revision 4 also adds guidance for authenticators capable of synchronization, such as synced passkeys. NIST describes this change in [the announcement post for the updated guidelines](https://www.nist.gov/blogs/cybersecurity-insights/lets-get-digital-updated-digital-identity-guidelines-are-here). The product label "passkey" alone is therefore insufficient to select an assurance level for a given deployment: the engineering team must map the key characteristics, activation mechanism, and management procedures against the corresponding requirements.
 
-Trong một bản đánh giá thiết kế, câu hỏi “người dùng có passkey chưa?” nên được cụ thể hóa thành “đường đăng nhập nào đã được sử dụng, khóa có thuộc loại được chính sách cho phép không, và có đường khôi phục nào làm thay đổi kết luận ấy không?”.
+In a design review, the question "does the user have a passkey yet?" should be made concrete as: "which sign-in path was actually used, is the key of a type permitted by policy, and is there any recovery path that invalidates that conclusion?"
 
-## 5. FAL: bảo đảm khi dùng federation
+## 5. FAL: Assurance When Using Federation
 
-FAL đánh giá giao dịch federation giữa Identity Provider (**IdP**) và Relying Party (**RP**):
+FAL evaluates a federation transaction between an Identity Provider (**IdP**) and a Relying Party (**RP**):
 
-| Mức | Đặc điểm khái quát theo Revision 4 |
+| Level | General Characteristics in Revision 4 |
 |---|---|
-| FAL1 | Assertion được giới hạn bên nhận; RP kiểm tra bên nhận và chống phát lại |
-| FAL2 | Bổ sung chống assertion injection, giao dịch do RP khởi tạo, một RP nhận và thỏa thuận tin cậy có trước |
-| FAL3 | RP còn xác minh người dùng kiểm soát authenticator, qua holder-of-key hoặc bound authenticator |
+| FAL1 | Assertion is audience-restricted; RP validates the audience and prevents replay |
+| FAL2 | Adds assertion injection protection, RP-initiated transactions, single-RP audience, and a pre-established trust agreement |
+| FAL3 | RP additionally verifies that the user controls the authenticator, via holder-of-key or a bound authenticator |
 
-Đây không phải toàn bộ điều kiện tuân thủ. Xem [SP 800-63C-4, phần Federation Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63c.html). Không nên dùng mô tả rút gọn của phiên bản cũ để khẳng định rằng chỉ cần mã hóa assertion là đạt FAL2 của Revision 4.
+This is not the complete set of compliance conditions. See [SP 800-63C-4, Federation Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63c.html). Shorthand descriptions from older revisions should not be used to claim that encrypting an assertion alone satisfies Revision 4 FAL2.
 
-Trong một tích hợp SSO giả định, IdP có thể xác thực người dùng rất mạnh nhưng RP lại xử lý sai callback. Khi đó, chất lượng xác thực tại IdP không sửa được lỗi gắn callback vào sai phiên ở RP. Câu hỏi thiết kế phải theo suốt đường đi của giao dịch, thay vì chỉ kiểm tra cấu hình đăng nhập của nhà cung cấp.
+In a hypothetical SSO integration, the IdP may authenticate the user very strongly while the RP handles the callback incorrectly. In that case, authentication quality at the IdP cannot fix a bug where the callback is bound to the wrong session at the RP. Design questions must follow the entire transaction path rather than checking only the provider's sign-in settings.
 
-Với cùng lý do, bật OIDC hay SAML không tự xác định FAL. Đội tích hợp cần đưa ra bằng chứng từ cấu hình và hành vi thực tế. Một tài liệu chỉ ghi `protocol: OIDC` chưa giải thích RP tin issuer nào, kỳ vọng giao dịch nào hoặc xử lý callback lặp ra sao.
+For the same reason, enabling OIDC or SAML does not by itself determine FAL. The integration team must provide evidence from actual configuration and observed behavior. A document that merely states `protocol: OIDC` does not yet explain which issuers the RP trusts, what transaction state it expects, or how it handles replayed callbacks.
 
-## 6. Chọn mức theo rủi ro của dịch vụ
+## 6. Selecting Levels Based on Service Risk
 
-SP 800-63-4 đưa ra quy trình quản lý rủi ro: xác định dịch vụ và nhóm người dùng, đánh giá tác động, chọn mức ban đầu, điều chỉnh có giải trình, sau đó liên tục đánh giá và cải thiện. Kết quả được ghi trong **Digital Identity Acceptance Statement — DIAS**, bao gồm mức được chọn và các kiểm soát liên quan. Nguồn: [SP 800-63-4, phần Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63.html).
+SP 800-63-4 defines a risk management process: identify the service and user groups, assess impact, select initial levels, tailor with rationale, and then continuously evaluate and improve. The results are documented in a **Digital Identity Acceptance Statement — DIAS**, including selected levels and associated controls. Source: [SP 800-63-4, Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63.html).
 
-Có thể áp dụng cách nghĩ này cho một hệ thống quản lý chứng nhận nội bộ. Các mức bên dưới là **phương án giả định để thảo luận**, không phải kết luận phân loại do NIST đưa ra cho mọi hệ thống cùng tên.
+This mindset can be applied to an internal certificate management system. The levels below are **hypothetical options for discussion**, not a mandatory classification issued by NIST for every system of the same name.
 
-| Chức năng giả định | Rủi ro cần xem xét | Hướng thiết kế để đánh giá |
+| Hypothetical Function | Risks to Consider | Design Direction to Evaluate |
 |---|---|---|
-| Đọc tài liệu công khai | Không có dữ liệu cá nhân hay thao tác thay đổi | Có thể không cần tài khoản |
-| Lưu tiến độ học cá nhân | Mất lịch sử hoặc bị người khác sử dụng tài khoản | Đánh giá bảo vệ tài khoản; chưa mặc định cần proofing |
-| Nhận chứng nhận gắn tên thật | Cấp chứng nhận cho nhầm người | Đánh giá nhu cầu proofing và bằng chứng phù hợp |
-| Phê duyệt chứng nhận cho người khác | Lạm dụng quyền gây ảnh hưởng nhiều hồ sơ | Đánh giá riêng xác thực người phê duyệt và quyền theo phạm vi |
-| Đăng nhập qua IdP đối tác | Tin sai người, sai tổ chức hoặc sai kết quả xác thực | Đánh giá thêm giao dịch federation và thỏa thuận với đối tác |
+| Reading public documentation | No personal data or state-changing actions | May not require an account |
+| Saving personal learning progress | Loss of history or unauthorized use of the account | Evaluate account protection; proofing not required by default |
+| Receiving a certificate bearing a legal name | Issuing a certificate to the wrong person | Evaluate proofing needs and appropriate evidence |
+| Approving certificates for others | Privilege abuse affecting multiple records | Separately evaluate approver authentication and scoped permissions |
+| Signing in via a partner IdP | Trusting the wrong person, organization, or authentication outcome | Additionally evaluate federation transactions and partner agreements |
 
-Nhóm thiết kế có thể thử phương án `IAL2/AAL2/FAL2` cho một chức năng đã xác định, rồi kiểm tra xem đánh giá tác động và cách triển khai có thực sự hỗ trợ phương án đó không. Viết bộ ba vào tài liệu chưa chứng minh hệ thống đáp ứng nó.
+The design team can test a candidate profile such as `IAL2/AAL2/FAL2` for a defined function, then verify whether the impact assessment and actual implementation genuinely support that option. Writing the triad into a document does not prove the system satisfies it.
 
-Ví dụ, nếu học viên đăng ký bằng bí danh nhưng người phê duyệt là nhân viên đã qua quy trình kiểm chứng riêng, hai nhóm không nhất thiết có cùng hồ sơ bảo đảm. Nếu dịch vụ không sử dụng federation, đội thiết kế cũng không cần dựng một IdP chỉ để điền đủ ba con số.
+For example, if learners register using pseudonyms while approvers are staff who went through a separate vetting process, the two groups do not necessarily share the same assurance profile. If the service does not use federation, the design team also does not need to stand up an IdP just to fill in all three numbers.
 
-## 7. Từ quyết định thiết kế đến bằng chứng
+## 7. From Design Decisions to Evidence
 
-Một bản ghi quyết định hữu ích phải cho phép người khác hiểu được phạm vi và kiểm tra lại. Mẫu dưới đây dành cho ví dụ cổng chứng nhận; đây là gợi ý tổ chức hồ sơ của đội dự án, không phải biểu mẫu chuẩn của NIST:
+A useful decision record must allow others to understand the scope and re-verify it. The template below is for the certificate portal example; it is a project-team documentation suggestion, not a standard NIST form:
 
 ```yaml
 service: internal-certificate-portal
@@ -142,60 +142,60 @@ authorizationPolicy: approval-scope-by-department
 reviewOwner: identity-service-team
 ```
 
-`proposedAssurance` có chủ ý biểu thị phương án cần kiểm tra. Không đưa bản ghi này vào token để ứng dụng tự tin rằng mọi đăng nhập đều đạt mức đề xuất. Trong hệ thống thật, kết luận về từng giao dịch phải đến từ thành phần tin cậy và chính sách đã được đánh giá.
+`proposedAssurance` intentionally represents an option requiring verification. Do not embed this record into a token so applications blindly assume every login meets the proposed level. In a real system, conclusions about each transaction must come from trusted components and evaluated policies.
 
-Khi dùng nhà cung cấp bên ngoài, RP cần xem DIAS của CSP/IdP và đánh giá các điều chỉnh có phù hợp với dịch vụ của mình không. NIST cũng làm rõ rằng NIST không vận hành một chương trình chứng nhận cho bộ hướng dẫn này. Vì vậy, câu quảng cáo “NIST compliant” cần được làm rõ về phiên bản, phạm vi và bằng chứng. Xem [FAQ triển khai của NIST](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/).
+When using an external provider, the RP should review the CSP/IdP's DIAS and evaluate whether any tailoring fits its own service. NIST also clarifies that NIST does not operate a certification program for these guidelines. Therefore, claims like "NIST compliant" must be clarified with respect to revision, scope, and evidence. See [NIST Implementation Resources FAQs](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/).
 
-Ví dụ, đội dự án có thể yêu cầu nhà cung cấp trình bày một luồng đăng nhập thành công, một luồng khôi phục sau mất thiết bị và một giao dịch federation bị từ chối. Cách hỏi này giúp biến lời tuyên bố chung thành hành vi có thể quan sát. Những yêu cầu kiểm tra cụ thể phải được lựa chọn theo phạm vi hợp đồng và thiết kế, không tự coi ba ví dụ ấy là một cuộc đánh giá tuân thủ đầy đủ.
+For example, the project team can ask the vendor to demonstrate one successful login flow, one lost-device recovery flow, and one rejected federation transaction. Asking this way turns broad claims into observable behavior. Specific test requests must be selected based on contract and design scope; those three examples alone should not be treated as a full compliance assessment.
 
-## 8. Theo dõi toàn bộ vòng đời danh tính
+## 8. Tracking the Full Identity Lifecycle
 
-Một cách áp dụng thực tế là theo dấu một tài khoản từ lúc tạo đến khi hết quyền sử dụng. Trong ví dụ cổng chứng nhận, đội IAM có thể lập bảng sau để giao trách nhiệm và thu thập bằng chứng:
+A practical way to apply the guidelines is to trace an account from creation through end of access. In the certificate portal example, the IAM team can create the following table to assign ownership and collect evidence:
 
-| Sự kiện | Câu hỏi vận hành | Bằng chứng ứng dụng có thể lưu |
+| Event | Operational Question | Evidence the Application Can Record |
 |---|---|---|
-| Tiếp nhận nhân viên phê duyệt | Ai chấp thuận gắn tài khoản với hồ sơ nhân viên? | Mã hồ sơ quy trình và thời điểm hoàn thành |
-| Đăng ký authenticator mới | Sự kiện có do đúng chủ tài khoản thực hiện không? | Loại thao tác, phương thức xác nhận và kết quả |
-| Đổi thiết bị hoặc mất thiết bị | Ai quyết định tài khoản đủ điều kiện hoạt động lại? | Hồ sơ xử lý, người phụ trách và phương tiện bị thu hồi |
-| Đăng nhập qua đối tác | Ứng dụng đã tin kết quả từ nguồn nào? | Định danh nguồn và kết quả kiểm tra giao dịch |
-| Đổi phòng ban | Quyền phê duyệt cũ còn hợp lệ không? | Quyết định cấp/thu hồi quyền theo phạm vi |
-| Nghỉ việc | Tài khoản, phiên và quyền liên quan đã được xử lý chưa? | Kết quả đóng tài khoản và các bước xử lý tiếp theo |
+| Approver onboarding | Who approved binding the account to the employee record? | Workflow case ID and completion timestamp |
+| New authenticator registration | Was the event performed by the legitimate account owner? | Operation type, confirmation method, and outcome |
+| Device replacement or loss | Who determined the account is eligible to resume active use? | Case record, handler, and revoked authenticators |
+| Partner sign-in | Which source did the application trust the result from? | Source identifier and transaction validation result |
+| Department transfer | Are the previous approval permissions still valid? | Scoped grant/revocation decision |
+| Offboarding | Have the account, sessions, and related permissions been handled? | Account closure result and follow-up actions |
 
-Đây là các câu hỏi triển khai cho tình huống minh họa. Bảng giúp nối thiết kế danh tính với phân quyền và kiểm toán mà không coi chúng là cùng một chức năng. Chẳng hạn, một nhân viên vẫn có thể đăng nhập đúng danh tính sau khi chuyển phòng, nhưng quyền phê duyệt của phòng cũ phải được xem xét lại.
+These are implementation questions for the illustrative scenario. The table connects identity design with authorization and auditing without treating them as the same function. For instance, an employee can still authenticate under the right identity after changing departments, yet approval permissions for the former department must be reviewed.
 
-Khi thiết kế log, chỉ lưu dữ liệu cần cho mục đích điều tra và vận hành. Một mã tham chiếu hồ sơ thường hữu ích hơn việc sao chép ảnh giấy tờ vào mọi sự kiện đăng nhập. Đội dự án phải xác định ai được đọc bằng chứng, thời gian lưu và cách xử lý khi có sai sót; thu thập nhiều dữ liệu hơn không tự tạo ra kết luận bảo đảm tốt hơn.
+When designing logs, store only data needed for investigation and operations. A record reference ID is usually more useful than copying ID document images into every login event. The project team must define who can read the evidence, retention periods, and how errors are handled; collecting more data does not automatically yield stronger assurance conclusions.
 
-## 9. Những kết luận dễ nhầm trong dự án IAM
+## 9. Common Misconceptions in IAM Projects
 
-| Nhận định | Cách kiểm tra lại bằng tình huống cụ thể |
+| Claim | How to Verify Against a Concrete Scenario |
 |---|---|
-| “Có MFA nên hồ sơ người dùng chắc chắn đúng tên thật” | Xem tên thật đã được kiểm chứng ở luồng enrollment nào |
-| “Người dùng đã được kiểm chứng nên mọi lần đăng nhập đều an toàn” | Xem phương thức và bối cảnh của chính lần truy cập đang xét |
-| “Nhà cung cấp hỗ trợ mức cao nên mọi ứng dụng đều đạt mức đó” | Xem đường tích hợp, cấu hình và các ngoại lệ của ứng dụng |
-| “SSO thành công thì được phê duyệt chứng nhận” | Kiểm tra tiếp quyền, phòng ban và phạm vi hồ sơ |
-| “Luồng khôi phục ít dùng nên có thể xem sau” | Thử tình huống mất thiết bị trước khi chấp nhận thiết kế |
-| “Một nhãn tuân thủ đủ cho mọi phiên bản” | Ghi rõ revision và phạm vi đánh giá trong quyết định |
+| "MFA is enabled, so the user profile must have the real name" | Check which enrollment flow verified the legal name |
+| "The user was proofed, so every login is secure" | Check the method and context of the specific access event under review |
+| "The vendor supports high assurance, so every app meets that level" | Check integration paths, configurations, and application exceptions |
+| "SSO succeeded, so certificate approval is permitted" | Check permissions, department, and record scope next |
+| "Recovery flows are rarely used, so we can review them later" | Test a lost-device scenario before accepting the design |
+| "One compliance label covers all revisions" | Explicitly state the revision and assessment scope in the decision |
 
-Ví dụ, tài khoản của một trưởng bộ phận đã đăng nhập thành công và có hồ sơ danh tính đáng tin vẫn phải bị từ chối khi phê duyệt hồ sơ ngoài phạm vi được giao. Nếu ứng dụng cho phép thao tác đó, tăng yêu cầu xác thực có thể không sửa được nguyên nhân: chính sách phân quyền hoặc cách kiểm tra quyền đang sai.
+For example, a department head's account that signed in successfully and has a trusted identity profile must still be denied when attempting to approve a record outside its assigned scope. If the application permits that action, raising authentication requirements will not fix the root cause: the authorization policy or permission check is flawed.
 
-## 10. Bài tập áp dụng
+## 10. Practice Exercises
 
-### Tình huống 1: đổi từ tài khoản diễn đàn sang cấp chứng nhận
+### Scenario 1: Transitioning from Forum Accounts to Certificate Issuance
 
-Một hệ thống đã xác nhận email và bảo vệ đăng nhập bằng MFA. Nhóm sản phẩm muốn dùng tên tự khai từ hồ sơ cũ để in chứng nhận tên thật. Cần hỏi gì trước khi triển khai?
+A system already confirms email ownership and protects sign-in with MFA. The product team wants to use self-declared names from legacy profiles to print certificates under legal names. What must be asked before implementation?
 
-**Gợi ý:** Tách yêu cầu duy trì tài khoản khỏi yêu cầu biết danh tính ngoài đời. Xác định hậu quả của chứng nhận sai, nhóm người nhận, bằng chứng hiện có và quy trình cần bổ sung. Đừng lấy việc có MFA làm bằng chứng rằng tên đã được kiểm chứng.
+**Hint:** Separate account-continuity requirements from requirements to know real-world identity. Identify the consequences of misissued certificates, the recipient population, existing evidence, and the process gaps to fill. Do not treat MFA presence as evidence that names were proofed.
 
-### Tình huống 2: đối tác SSO tuyên bố “bảo mật mức cao”
+### Scenario 2: SSO Partner Claims "High Security"
 
-Nhà cung cấp đưa một tài liệu giới thiệu nhưng không nêu revision, luồng khôi phục hoặc cấu hình federation dành cho ứng dụng. Đội tích hợp có thể chốt mức bảo đảm ngay không?
+A vendor provides a marketing brochure that does not specify the revision, recovery flows, or application-specific federation configuration. Can the integration team finalize the assurance level immediately?
 
-**Gợi ý:** Chưa có đủ căn cứ cho quyết định đó. Cần làm rõ tuyên bố áp dụng cho chức năng nào, lấy tài liệu và bằng chứng phù hợp, rồi đánh giá cách RP thực sự sử dụng dịch vụ. Khả năng của nền tảng và cấu hình đang triển khai là hai thông tin cần đối chiếu.
+**Hint:** There is not yet sufficient basis for that decision. Clarify which functions the claim applies to, obtain appropriate documentation and evidence, and evaluate how the RP actually uses the service. Platform capabilities and deployed configuration are two separate things that must be reconciled.
 
-### Tình huống 3: đăng nhập đúng nhưng thao tác sai phạm vi
+### Scenario 3: Valid Sign-In, Out-of-Scope Action
 
-Người phê duyệt dùng phương thức xác thực được tổ chức chấp thuận, nhưng có thể sửa hồ sơ của phòng khác bằng cách đổi mã hồ sơ trong request. Nên bắt đầu điều tra ở đâu?
+An approver uses an organization-approved authentication method, yet can edit another department's record by changing the record ID in the request. Where should the investigation start?
 
-**Gợi ý:** Kiểm tra kiểm soát truy cập phía máy chủ và quan hệ giữa người phê duyệt với hồ sơ. Đây là ví dụ cho thấy bảo đảm danh tính hỗ trợ quyết định truy cập, còn quyền thực hiện thao tác vẫn phải được kiểm tra riêng.
+**Hint:** Inspect server-side access controls and the relationship between the approver and the record. This illustrates that identity assurance supports access decisions, while permission to perform the operation must still be enforced independently.
 
-Các bài tập trên giúp sử dụng NIST SP 800-63 như một công cụ đặt câu hỏi và tổ chức bằng chứng: xác định rõ đang bảo đảm điều gì, ở bước nào, cho nhóm người dùng nào và dựa trên cơ sở nào.
+These exercises help use NIST SP 800-63 as a tool for asking targeted questions and organizing evidence: clearly defining what is being assured, at which step, for which user group, and on what basis.

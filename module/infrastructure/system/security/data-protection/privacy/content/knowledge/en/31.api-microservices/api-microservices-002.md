@@ -1,47 +1,47 @@
-# Thiết kế request tối thiểu trong API và microservices
+# Minimal Request Design in APIs and Microservices
 
-Trong kiến trúc **API và microservices**, một request có thể đi từ ứng dụng người dùng qua API gateway, dịch vụ xác thực, dịch vụ nghiệp vụ, hàng đợi sự kiện và hệ thống của đối tác. Nếu request chứa quá nhiều dữ liệu, mọi điểm trung gian đều có nguy cơ trở thành nơi thu thập, sao chép, ghi log hoặc làm lộ thông tin không cần thiết.
+In an **API and microservices** architecture, a request can travel from a user's application through an API gateway, authentication service, business service, event queue, and partner systems. If a request carries too much data, every intermediary risks becoming a place where unnecessary information is collected, copied, logged, or exposed.
 
-**Thiết kế request tối thiểu** (*data-minimized API requests*) là xác định chính xác thông tin cần cho **một thao tác cụ thể** và chỉ yêu cầu, truyền, xử lý hoặc lưu những trường đó. Đây là ứng dụng trực tiếp của **Privacy by Design** và nguyên tắc **data minimization** trong mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, nơi bảo vệ quyền riêng tư được đặt trong toàn bộ vòng đời dữ liệu cá nhân: từ mục đích xử lý, thu thập tối thiểu, minh bạch, quản lý chia sẻ cho đến lưu giữ, xóa và thực hiện quyền của chủ thể.
+**Minimal request design** (*data-minimized API requests*) means determining the exact information required for **a specific operation** and requesting, transmitting, processing, or storing only those fields. This is a direct application of **Privacy by Design** and the **data minimization** principle within the **SECURITY_DATA_PROTECTION_PRIVACY** module, where privacy protection spans the entire personal data lifecycle: from processing purpose, minimal collection, transparency, and sharing governance to retention, deletion, and exercising data subject rights.
 
-Bài học tập trung vào **request từ client đến API và request giữa các microservice**. Dù chủ đề chính là đầu vào, cần xem xét cả phản hồi, log, trace, sự kiện và dữ liệu dẫn xuất vì đó là những nơi request tiếp tục lan truyền.
+This lesson focuses on **client-to-API requests and microservice-to-microservice requests**. Although the primary topic is inputs, responses, logs, traces, events, and derived data must also be considered because that is where request data continues to propagate.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển một yêu cầu nghiệp vụ thành **danh sách trường dữ liệu tối thiểu** theo mục đích, bên nhận và thời điểm xử lý.
-2. Nhận biết trường thu thập dư, dữ liệu có thể suy ra trên server và dữ liệu nhạy cảm không nên đi qua URL, query, header hoặc log.
-3. Thiết kế contract API theo **allowlist**, dùng schema có kiểm soát và chặn trường không khai báo để tránh *mass assignment* và lộ thông tin.
-4. Giảm phạm vi dữ liệu khi gọi microservice, đối tác và khi phát sự kiện không đồng bộ; áp dụng quyền truy cập theo nhiệm vụ.
-5. Kiểm thử để chứng minh dữ liệu ngoài mục đích không được thu thập, truyền, lưu hoặc tiếp tục xuất hiện sau khi đã xóa.
+1. Translate a business requirement into a **minimal list of data fields** by purpose, recipient, and processing stage.
+2. Identify over-collected fields, server-derivable data, and sensitive data that must not travel via URLs, queries, headers, or logs.
+3. Design API contracts using **allowlists**, controlled schemas, and rejection of undeclared fields to prevent *mass assignment* and data leaks.
+4. Narrow data scope when calling microservices, partners, and publishing asynchronous events; apply task-based access control.
+5. Test to prove that out-of-purpose data is not collected, transmitted, stored, or left lingering after deletion.
 
-## 2. «Tối thiểu» được xác định theo thao tác và mục đích
+## 2. "Minimal" Is Defined by Operation and Purpose
 
-Một thiết kế tốt không áp dụng quy tắc máy móc «càng ít byte càng tốt». Nó tối thiểu hóa **thông tin có khả năng tiết lộ hoặc liên kết con người**, đủ để thực hiện thao tác một cách chính xác và an toàn.
+Good design does not apply a rigid "as few bytes as possible" rule. It minimizes **information capable of revealing or linking to an individual**, while keeping enough to perform the operation accurately and safely.
 
-Chẳng hạn, nghiệp vụ vận chuyển thường có hai bước khác nhau:
+For example, a shipping workflow typically has two distinct steps:
 
-- **Ước tính phí giao hàng:** chỉ cần mức phân vùng địa lý đủ để tính giá, loại hàng/khối lượng do server xác định và lựa chọn tốc độ giao.
-- **Tạo vận đơn thực tế:** mới có thể cần tên người nhận, địa chỉ giao cụ thể và phương thức liên lạc, tùy mô hình vận chuyển.
+- **Estimating shipping fees:** only needs a geographic zone granular enough to calculate rates, server-determined item type/weight, and delivery speed selection.
+- **Creating an actual waybill:** only then may it need the recipient's name, specific delivery address, and contact method, depending on the delivery model.
 
-Thu thập địa chỉ đầy đủ ngay ở bước báo giá làm tăng lượng dữ liệu cá nhân mà API và nhiều dịch vụ chưa cần sử dụng.
+Collecting the full street address at the quote step increases the amount of personal data handled by APIs and multiple services before it is needed.
 
-| Câu hỏi thiết kế | Ví dụ quyết định |
+| Design Question | Example Decision |
 |---|---|
-| Thao tác này thực sự tạo ra kết quả nào? | Trả phí vận chuyển ước tính, chưa tạo vận đơn. |
-| Trường dữ liệu nào ảnh hưởng trực tiếp tới kết quả? | Mã khu vực giao, tốc độ giao, trọng lượng hàng. |
-| Trường nào đã có ở server và được phép dùng cho thao tác? | Giỏ hàng trong phiên của người dùng; không cần client gửi lại toàn bộ giỏ. |
-| Trường nào có thể làm thô mà vẫn đủ độ chính xác? | Mã vùng thay vì địa chỉ từng nhà. |
-| Trường nào chỉ cần ở bước sau? | Tên, số điện thoại, địa chỉ đầy đủ của người nhận. |
-| Trường nào tạo ra rủi ro phụ? | Email, số giấy tờ, cookie, thông tin định danh trong URL và log. |
-| Trường nào cần để xác thực hoặc chống lạm dụng? | Ngữ cảnh phiên và mã request có kiểm soát, được xử lý theo chính sách riêng. |
+| What result does this operation actually produce? | Returns an estimated shipping fee; does not create a waybill yet. |
+| Which data fields directly affect the result? | Delivery zone code, delivery speed, package weight. |
+| Which fields already exist on the server and are authorized for the operation? | Shopping cart in the user's session; client does not need to resend the entire cart. |
+| Which fields can be coarsened while maintaining sufficient accuracy? | Region code instead of street-level address. |
+| Which fields are only needed at a later step? | Recipient's name, phone number, full address. |
+| Which fields create secondary risks? | Email, ID numbers, cookies, identifiers in URLs and logs. |
+| Which fields are needed for authentication or abuse prevention? | Session context and controlled request IDs, handled under dedicated policies. |
 
-**Quan trọng:** Trường được bỏ khỏi body vẫn có thể tồn tại trong **cookie phiên, access token, địa chỉ IP, header, trace, log và dữ liệu liên kết**. Đánh giá request tối thiểu phải nhìn toàn bộ HTTP request và cả luồng hệ thống.
+**Important:** Fields omitted from the body can still exist in **session cookies, access tokens, IP addresses, headers, traces, logs, and linkable data**. Evaluating a minimal request must examine the entire HTTP request and the full system flow.
 
-## 3. Ví dụ trước và sau: báo phí giao hàng
+## 3. Before-and-After Example: Shipping Fee Quote
 
-Giả sử client gửi request báo giá như sau:
+Suppose the client sends a quote request as follows:
 
 ```http
 POST /api/shipping/quote HTTP/1.1
@@ -50,10 +50,10 @@ Authorization: Bearer <access-token>
 
 {
   "customer_id": "customer_123",
-  "customer_name": "Khách hàng giả lập",
+  "customer_name": "Simulated Customer",
   "email": "sample@example.test",
   "phone": "+84-000-000-000",
-  "home_address": "Địa chỉ mô phỏng không có thật",
+  "home_address": "Fictional simulated address",
   "date_of_birth": "1990-01-01",
   "cart_items": [
     {"sku": "item-1", "quantity": 2, "unit_price": 100000}
@@ -65,15 +65,15 @@ Authorization: Bearer <access-token>
 }
 ```
 
-Đây là **dữ liệu minh họa**, không phải thông tin khách hàng thật. Request có nhiều vấn đề:
+This is **illustrative sample data**, not real customer information. The request has multiple issues:
 
-- Tên, email, điện thoại, địa chỉ chi tiết và ngày sinh không liên quan trực tiếp đến báo giá theo vùng.
-- Client gửi lại `customer_id` dù server đã xác định chủ thể từ phiên đăng nhập; điều này có thể tạo cơ hội thao tác trên dữ liệu của người khác nếu thiếu kiểm soát quyền.
-- `cart_items` và `unit_price` do client cung cấp có thể sai hoặc bị sửa; server nên lấy thông tin giỏ hàng đáng tin từ nguồn nghiệp vụ.
-- `is_admin` là quyết định phân quyền; tuyệt đối không nên tin giá trị này từ body.
-- Mỗi trường dư có thể bị tự động serialize vào log, trace, sự kiện hoặc payload gửi đối tác.
+- Name, email, phone, detailed address, and date of birth have no direct relevance to a regional shipping quote.
+- The client re-sends `customer_id` even though the server already identifies the subject from the login session; this creates opportunities to manipulate another person's data if authorization checks are missing.
+- Client-provided `cart_items` and `unit_price` could be wrong or tampered with; the server should read trusted cart data from the authoritative business source.
+- `is_admin` is an authorization decision; it must never be trusted from the request body.
+- Every extra field can be automatically serialized into logs, traces, events, or partner payloads.
 
-Đầu vào được thiết kế lại:
+Redesigned input:
 
 ```http
 POST /api/shipping/quote HTTP/1.1
@@ -89,9 +89,9 @@ Authorization: Bearer <access-token>
 }
 ```
 
-Server tự xác định giỏ hàng của chủ thể được xác thực, lấy trọng lượng/loại hàng từ hệ thống đáng tin cậy và tính giá theo vùng. Hệ thống không cần biết tên người nhận ở bước này. Nếu dịch vụ không tính được phí với mã vùng, bổ sung **chính xác** phần thông tin cần cho thuật toán, chẳng hạn mã bưu chính ở độ chi tiết phù hợp, sau khi đánh giá tính cần thiết.
+The server identifies the authenticated subject's cart, retrieves item weight/type from a trusted system, and calculates the regional rate. The system does not need the recipient's name at this step. If the service cannot compute fees from a region code alone, add **only** the exact detail required by the algorithm—such as a postal code at an appropriate granularity—after a necessity assessment.
 
-Phản hồi cũng nên tối thiểu:
+The response should also be minimal:
 
 ```json
 {
@@ -102,76 +102,76 @@ Phản hồi cũng nên tối thiểu:
 }
 ```
 
-Không trả kèm hồ sơ người dùng, địa chỉ lưu trong tài khoản, lịch sử mua hàng hoặc dữ liệu nội bộ chỉ vì API có thể truy xuất được.
+Do not include the user profile, saved account address, purchase history, or internal data merely because the API has access to retrieve them.
 
-## 4. Bản đồ dữ liệu của một request trong microservices
+## 4. Data Map of a Request Across Microservices
 
 ```mermaid
 flowchart TD
     A["Client: region_code + delivery_speed"] --> B["API Gateway: TLS, auth, limits"]
     B --> C["Shipping Quote API: validate allowlist"]
-    C --> D["Cart Service: lấy giỏ theo context server"]
+    C --> D["Cart Service: get cart from server context"]
     D --> C
-    C --> E["Rate Engine: chỉ trọng lượng, vùng, tốc độ"]
+    C --> E["Rate Engine: only weight, region, speed"]
     E --> C
-    C --> F["Client: phí và thời hạn báo giá"]
+    C --> F["Client: fee and quote expiration"]
     C --> G["Log: event code, status, request_id"]
-    H["Hệ thống giao hàng"] -. "Chỉ khi tạo vận đơn, có mục đích hợp lệ" .-> I["Dữ liệu người nhận cần cho giao thực tế"]
+    H["Delivery system"] -. "Only when creating waybill, with valid purpose" .-> I["Recipient data needed for actual delivery"]
 ```
 
-Mỗi mũi tên là **một ranh giới chia sẻ dữ liệu**. Ngay cả khi tất cả microservice thuộc cùng một tổ chức, việc truyền thông tin người dùng sang tất cả dịch vụ không trở thành cần thiết.
+Every arrow is **a data-sharing boundary**. Even when all microservices belong to the same organization, forwarding user information to every service does not become necessary.
 
-Ở mỗi điểm, cần ghi rõ:
+At each point, clearly document:
 
-1. **Producer:** ai sở hữu dữ liệu và gửi đi?
-2. **Consumer:** ai nhận và cần trường nào để ra quyết định?
-3. **Purpose:** trường đó dùng cho mục đích gì?
-4. **Access:** request được phép đọc/thực hiện tác vụ nào? Quyền được xác minh ở đâu?
-5. **Lifetime:** dịch vụ có lưu, cache, ghi log, phát sự kiện hoặc chuyển tiếp không?
-6. **Evidence:** kiểm thử hoặc ghi nhận nào chứng minh dữ liệu dư không đi qua ranh giới?
+1. **Producer:** who owns the data and sends it?
+2. **Consumer:** who receives it and which fields are needed to make a decision?
+3. **Purpose:** what purpose is that field used for?
+4. **Access:** what read/action operations is the request allowed to perform? Where are permissions verified?
+5. **Lifetime:** does the service store, cache, log, emit events, or forward the data?
+6. **Evidence:** what tests or records prove that redundant data does not cross the boundary?
 
-Tối thiểu hóa không đồng nghĩa làm dịch vụ thiếu dữ liệu để phân quyền, phát hiện gian lận hoặc đáp ứng nghĩa vụ kiểm toán. Những mục đích này cần contract, vai trò và thời hạn giữ phù hợp riêng.
+Minimization does not mean starving a service of data needed for authorization, fraud detection, or audit obligations. Those purposes require their own contracts, roles, and appropriate retention periods.
 
-## 5. Bốn nguyên tắc thiết kế request cốt lõi
+## 5. Four Core Request Design Principles
 
-### 5.1. Chỉ nhận trường cần thiết cho một thao tác
+### 5.1. Accept Only Fields Needed for a Single Operation
 
-Thay vì một đối tượng `User` hoặc `Order` khổng lồ dùng chung cho mọi endpoint, hãy tạo **DTO/request schema riêng** cho từng hành động:
+Instead of a giant shared `User` or `Order` object reused across all endpoints, create **dedicated DTOs/request schemas** for each action:
 
-| Endpoint | Đầu vào phù hợp | Những trường không nên nhận mặc định |
+| Endpoint | Appropriate Input | Fields That Should Not Be Accepted by Default |
 |---|---|---|
-| `POST /shipping/quote` | Vùng giao và tốc độ giao. | Tên, email, địa chỉ nhà, ngày sinh, toàn bộ giỏ. |
-| `POST /orders/{id}/cancel` | Lý do hủy từ danh mục nếu cần; ID đơn ở path. | Bản sao toàn bộ đơn và hồ sơ người mua. |
-| `PATCH /profile/language` | Mã ngôn ngữ mới. | Toàn bộ profile, vai trò, email, lịch sử truy cập. |
-| `POST /auth/password-reset/request` | Thông tin tra cứu tối thiểu mà luồng xác minh thực sự cần. | Mật khẩu cũ, nhiều định danh dự phòng không cần thiết. |
-| `POST /delivery/create` | Dữ liệu người nhận tối thiểu phục vụ giao thực tế. | Ngày sinh, nghề nghiệp, sở thích, thông tin ngoài giao hàng. |
+| `POST /shipping/quote` | Delivery region and delivery speed. | Name, email, home address, date of birth, entire cart. |
+| `POST /orders/{id}/cancel` | Cancellation reason from a catalog if needed; order ID in path. | Copy of entire order and buyer profile. |
+| `PATCH /profile/language` | New language code. | Full profile, role, email, access history. |
+| `POST /auth/password-reset/request` | Minimal lookup info actually needed by the verification flow. | Old password, multiple unnecessary backup identifiers. |
+| `POST /delivery/create` | Minimal recipient data for actual delivery. | Date of birth, occupation, preferences, non-delivery info. |
 
-Một `PATCH` chỉ sửa một thuộc tính không nên buộc client gửi lại cả hồ sơ. Khi tái sử dụng model database làm request DTO, hệ thống dễ vô tình mở cửa cho việc ghi những trường đáng lẽ chỉ server kiểm soát.
+A `PATCH` updating a single attribute should not force the client to resend the entire profile. Reusing a database model as a request DTO easily opens the door to writing fields that only the server should control.
 
-### 5.2. Dùng dữ liệu đã tin cậy ở phía server
+### 5.2. Use Server-Trusted Data
 
-Một số trường không cần yêu cầu client gửi lại vì đã có trong ngữ cảnh xác thực hoặc cơ sở dữ liệu:
+Some fields do not need to be resent by the client because they already exist in the authentication context or database:
 
-- `subject_id`: xác định qua phiên hoặc token đã kiểm tra; không tin `user_id` trong body để chọn chủ thể tùy ý.
-- `tenant_id`: lấy từ ngữ cảnh tenancy đã kiểm tra; nếu cho phép chọn tenant, vẫn phải xác minh quyền truy cập tenant đó.
-- `role`, `is_admin`, `permissions`: là quyết định bảo mật từ hệ thống phân quyền, không phải thông tin người dùng được tự đặt.
-- Giá, tồn kho, quyền sở hữu tài nguyên: đọc từ nguồn nghiệp vụ đáng tin ở thời điểm thực hiện.
+- `subject_id`: determined via verified session or token; do not trust `user_id` in the body to select an arbitrary subject.
+- `tenant_id`: taken from the verified tenancy context; if tenant switching is allowed, access to that tenant must still be verified.
+- `role`, `is_admin`, `permissions`: security decisions from the authorization system, not user-settable fields.
+- Price, inventory, resource ownership: read from trusted business sources at execution time.
 
-Việc tự lấy thông tin từ server chỉ hợp lệ khi **đúng mục đích và quyền truy cập**, không phải giấy phép tự động tra cứu thêm nhiều dữ liệu. Nếu endpoint dành cho người dùng chưa đăng nhập, có thể sử dụng một tham chiếu giỏ hàng khó đoán với cơ chế giới hạn quyền, thay vì buộc gửi hồ sơ định danh.
+Fetching information server-side is only valid when **aligned with purpose and access permissions**, not a license to automatically look up extra data. If an endpoint serves unauthenticated users, an opaque cart reference with restricted permissions can be used instead of forcing identification details to be submitted.
 
-### 5.3. Giảm độ chi tiết khi mục đích cho phép
+### 5.3. Reduce Granularity When Purpose Permits
 
-Nếu thuật toán chỉ cần tỉnh/thành hoặc vùng giao hàng, hãy nhận mã vùng. Nếu phân tích chỉ cần nhóm tuổi, không yêu cầu ngày sinh chính xác. Nếu chỉ cần biết điều kiện đủ tư cách, cân nhắc xử lý ở hệ thống sở hữu dữ liệu và trả kết quả hợp lệ theo mục đích.
+If an algorithm only needs a province/city or delivery zone, accept a region code. If analytics only needs age brackets, do not request exact dates of birth. If only eligibility status is needed, consider evaluating it in the data-owning system and returning a purpose-valid result.
 
-**Không gộp quá mức khi điều đó làm sai quyết định.** Phí giao theo khu vực có thể cần mã bưu chính cụ thể; chăm sóc sức khỏe có thể cần thông tin chính xác để bảo đảm an toàn. Lựa chọn độ chi tiết phải dựa trên yêu cầu thực tế, đánh giá rủi ro và kiểm chứng tính hữu dụng.
+**Do not over-coarsen when doing so breaks decisions.** Regional shipping rates may require a specific postal code; healthcare may require exact information to ensure safety. Granularity choices must rely on actual requirements, risk assessment, and utility validation.
 
-### 5.4. Không thu thập «để dùng sau»
+### 5.4. Do Not Collect "For Later Use"
 
-Câu «có thể sau này cần email/ngày sinh» chưa đủ để đưa trường vào request hiện tại. Khi xuất hiện mục đích mới, đánh giá lại căn cứ xử lý, tính cần thiết, minh bạch, lưu giữ, chia sẻ và tác động riêng tư trước khi triển khai schema mới.
+Saying "we might need email/date of birth later" is not enough to include a field in a current request. When a new purpose arises, re-evaluate the processing basis, necessity, transparency, retention, sharing, and privacy impact before rolling out a new schema.
 
-## 6. Contract API tối thiểu bằng OpenAPI
+## 6. Minimal API Contract with OpenAPI
 
-Ví dụ schema cho `POST /shipping/quote`:
+Example schema for `POST /shipping/quote`:
 
 ```yaml
 openapi: 3.1.0
@@ -181,7 +181,7 @@ info:
 paths:
   /api/shipping/quote:
     post:
-      summary: Ước tính phí giao hàng theo vùng
+      summary: Estimate shipping fee by region
       security:
         - bearerAuth: []
       requestBody:
@@ -211,13 +211,13 @@ paths:
                   enum: [standard, express]
       responses:
         "200":
-          description: Trả kết quả báo giá tối thiểu
+          description: Returns minimal quote result
         "400":
-          description: Request không hợp lệ
+          description: Invalid request
         "401":
-          description: Chưa được xác thực
+          description: Unauthenticated
         "403":
-          description: Không được phép thực hiện
+          description: Forbidden
 components:
   securitySchemes:
     bearerAuth:
@@ -225,30 +225,30 @@ components:
       scheme: bearer
 ```
 
-Một contract rõ ràng giúp:
+A clear contract helps:
 
-- Buộc mỗi trường có tên, kiểu, ràng buộc và mục đích.
-- **Từ chối trường ngoài danh sách** (`additionalProperties: false`) ở cả cấp cha và object lồng nhau.
-- Kiểm soát các enum thay vì chấp nhận chuỗi tự do có thể bị lợi dụng ghi dữ liệu tùy ý.
-- Tạo cơ sở cho tài liệu API, code review, test contract và chính sách chia sẻ dữ liệu.
+- Require every field to have a name, type, constraints, and purpose.
+- **Reject unlisted fields** (`additionalProperties: false`) at both the parent level and nested objects.
+- Constrain enums instead of accepting free-form strings that could be abused to store arbitrary data.
+- Establish a baseline for API docs, code review, contract tests, and data-sharing policies.
 
-**Giới hạn:** OpenAPI mô tả contract nhưng không tự khiến runtime chặn field. Phải cấu hình bộ kiểm tra thực tế tương ứng và kiểm thử cả JSON lồng nhau, mảng, trường trùng, dữ liệu null và những biến thể Content-Type mà API chấp nhận.
+**Limitation:** OpenAPI describes the contract, but it does not automatically make the runtime block fields. You must configure a matching runtime validator and test nested JSON, arrays, duplicate keys, null values, and all `Content-Type` variants accepted by the API.
 
-## 7. Kiểm tra request tại runtime và tránh mass assignment
+## 7. Runtime Request Validation and Preventing Mass Assignment
 
-**Mass assignment** xảy ra khi ứng dụng gán trực tiếp các thuộc tính trong request vào model nội bộ, cho phép client chỉnh những field đáng lẽ do server kiểm soát.
+**Mass assignment** occurs when an application binds request properties directly to an internal model, allowing clients to modify fields that should be server-controlled.
 
-Ví dụ sai:
+Incorrect example:
 
 ```typescript
-// PHẢN VÍ DỤ: không triển khai theo cách này.
+// ANTI-PATTERN: do not implement this way.
 async function updateUser(req: { body: Record<string, unknown> }) {
-  // Nếu body chứa role/is_admin, thuộc tính đặc quyền có thể bị ghi sai.
+  // If body contains role/is_admin, privileged attributes may be overwritten.
   return database.user.update(req.body);
 }
 ```
 
-Thay vào đó, parse vào kiểu request nhỏ, chặn trường ngoài danh sách, rồi ánh xạ tường minh vào thao tác cho phép. Ví dụ TypeScript thuần dưới đây minh họa một tầng kiểm tra độc lập với framework; các giá trị đều là giả lập:
+Instead, parse into a narrow request type, reject unlisted fields, and explicitly map into the allowed operation. The plain TypeScript example below illustrates a framework-independent validation layer; all values are synthetic:
 
 ```typescript
 type QuoteInput = Readonly<{
@@ -304,8 +304,8 @@ function parseQuoteInput(raw: unknown): QuoteInput {
   };
 }
 
-// Controller: authentication middleware đã kiểm tra phiên/token.
-// Không nhận customer_id, tenant_id hay price từ input.
+// Controller: authentication middleware has verified the session/token.
+// Does not accept customer_id, tenant_id, or price from input.
 async function handleQuote(rawBody: unknown, ctx: {
   authenticatedSubjectId: string;
 }) {
@@ -322,53 +322,53 @@ async function handleQuote(rawBody: unknown, ctx: {
 }
 ```
 
-`trustedCartService` và `trustedRateService` là interface minh họa, cần được triển khai và phân quyền trong hệ thống thật. Ví dụ chỉ trình bày **parse allowlist và tạo đối tượng downstream mới**, không phải endpoint production hoàn chỉnh.
+`trustedCartService` and `trustedRateService` are illustrative interfaces that must be implemented and authorized in a real system. The example only demonstrates **allowlist parsing and constructing a new downstream object**, not a complete production endpoint.
 
-Ngoài schema, runtime vẫn phải có **xác thực, phân quyền theo đối tượng, giới hạn độ dài request, kiểm soát tốc độ, xử lý lỗi thống nhất, giới hạn tài nguyên và TLS**. Chặn unknown keys giảm nguy cơ dữ liệu dư được âm thầm xử lý; thông báo lỗi không nên echo nguyên body chứa thông tin nhạy cảm.
+Beyond schema checks, the runtime must still enforce **authentication, object-level authorization, request length limits, rate limiting, consistent error handling, resource limits, and TLS**. Rejecting unknown keys reduces the risk of redundant data being silently processed; error messages must not echo raw bodies containing sensitive info.
 
-## 8. Tối thiểu ở cả URL, query, header và body
+## 8. Minimizing URLs, Queries, Headers, and Bodies
 
-Không chỉ phần JSON body mới có thể chứa dữ liệu cá nhân:
+Personal data does not live solely in JSON bodies:
 
-| Vị trí | Ví dụ nguy cơ | Cách thiết kế |
+| Location | Risk Example | Design Approach |
 |---|---|---|
-| **URL path** | `/users/email@example.test/orders`; thường lọt vào access log, analytics, lịch sử. | Dùng tham chiếu phù hợp khi cần; với thao tác của chính người đang đăng nhập, cân nhắc `/me/orders` và xác định chủ thể từ context. |
-| **Query string** | `?token=...`, `?phone=...`, từ khóa tìm kiếm nhạy cảm. | Không đặt mật khẩu, mã đặt lại hay bí mật trong query; đánh giá dữ liệu tìm kiếm có thể bị log hoặc chia sẻ qua hệ thống trung gian. |
-| **Header** | Authorization, Cookie, session ID, trace baggage chứa thông tin nhận dạng. | Giữ secret chỉ ở header đúng chức năng; chặn ghi log và không chuyển tiếp nguyên header sang mọi service. |
-| **Body** | Đối tượng profile/đơn hàng thô, các field tương lai. | DTO theo mục đích, allowlist, giới hạn độ dài, kiểm tra runtime. |
-| **Multipart/file** | Tệp chứa metadata EXIF, GPS, nội dung ngoài nhu cầu. | Chỉ nhận loại tệp cần thiết, giới hạn kích thước, xử lý metadata và đánh giá nội dung theo mục đích. |
-| **Telemetry/trace** | Auto instrumentation thu URL đầy đủ, query, body, token. | Chỉ ghi route template, trạng thái, thời lượng, ID ngẫu nhiên; cấu hình redaction tại nguồn và collector. |
+| **URL path** | `/users/email@example.test/orders`; frequently lands in access logs, analytics, history. | Use appropriate references when needed; for actions on the logged-in user, consider `/me/orders` and resolve subject from context. |
+| **Query string** | `?token=...`, `?phone=...`, sensitive search terms. | Never put passwords, reset codes, or secrets in queries; evaluate search inputs that may be logged or shared via intermediaries. |
+| **Headers** | Authorization, Cookie, session ID, trace baggage containing identifying data. | Keep secrets only in their intended headers; block logging and do not blindly forward all headers to every service. |
+| **Body** | Raw profile/order objects, future-use fields. | Purpose-driven DTOs, allowlists, length limits, runtime validation. |
+| **Multipart/file** | Files containing EXIF metadata, GPS, out-of-scope content. | Accept only required file types, cap sizes, strip metadata, and assess content against purpose. |
+| **Telemetry/traces** | Auto-instrumentation capturing full URLs, queries, bodies, tokens. | Record only route templates, status, duration, random IDs; configure redaction at the source and collector. |
 
-**POST không bảo đảm riêng tư chỉ vì thông tin nằm trong body.** Body có thể được ghi log bởi middleware, reverse proxy, APM hoặc hệ thống gỡ lỗi. HTTPS bảo vệ dữ liệu khi truyền giữa các đầu cuối phù hợp nhưng không tự hạn chế người nhận, dữ liệu được ghi, chia sẻ hay lưu trong bao lâu.
+**POST does not guarantee privacy simply because data is in the body.** Bodies can be logged by middleware, reverse proxies, APM tools, or debugging systems. HTTPS protects data in transit between appropriate endpoints, but does not automatically limit who receives it, what gets logged, shared, or how long it is kept.
 
-Khi thao tác nhạy cảm cần gửi dữ liệu qua body, thiết kế bảo vệ phải xem xét **toàn bộ đường đi** tới các dịch vụ và đối tác.
+When a sensitive operation requires sending data in the body, protection design must examine **the entire path** to downstream services and partners.
 
-## 9. Nguyên tắc tối thiểu trong xác thực và phân quyền API
+## 9. Minimization Principles in API Authentication and Authorization
 
-Access token, session và security context cũng có thể chứa dữ liệu cá nhân. Trong microservices, một sai lầm phổ biến là phát JWT chứa toàn bộ profile rồi chuyển tiếp token đó qua mọi service.
+Access tokens, sessions, and security contexts can also contain personal data. In microservices, a common mistake is issuing a JWT containing the entire profile and forwarding that token to every service.
 
-### 9.1. Giới hạn claim và audience
+### 9.1. Limit Claims and Audience
 
-Chỉ đưa vào token các claim cần thiết để **xác minh quyền trong phạm vi dự kiến**, ví dụ:
+Only include claims in a token that are needed to **verify permissions within the intended scope**, for example:
 
-- `sub`: mã chủ thể cần cho kiểm tra quyền, không mặc định là email hoặc số giấy tờ.
-- `aud`: đúng dịch vụ hoặc nhóm dịch vụ được phép nhận token.
-- `scope`: các quyền cần cho thao tác hiện tại, thay vì quyền rộng.
-- `exp`: thời điểm hết hạn có kiểm soát.
-- `iss`: bên phát hành đáng tin, dùng để kiểm tra nguồn.
-- `tenant`: chỉ nếu thật sự cần và phải được xác minh.
+- `sub`: subject identifier required for authorization checks, not an email or ID document number by default.
+- `aud`: exact service or group of services permitted to accept the token.
+- `scope`: permissions needed for the current operation, rather than broad permissions.
+- `exp`: controlled expiration timestamp.
+- `iss`: trusted issuer, used to verify origin.
+- `tenant`: only if genuinely needed and must be verified.
 
-Không thêm tùy tiện địa chỉ, số điện thoại, ngày sinh hoặc hồ sơ hành vi vào token. JWT ký số bảo đảm tính toàn vẹn nếu được kiểm tra đúng; **nội dung JWT thông thường không tự được mã hóa** và có thể bị các bên nhận token đọc.
+Do not arbitrarily add addresses, phone numbers, dates of birth, or behavioral profiles to tokens. Signed JWTs ensure integrity when properly verified; **standard JWT payloads are not automatically encrypted** and can be read by any party receiving the token.
 
-### 9.2. Không chuyển tiếp đặc quyền không cần thiết
+### 9.2. Do Not Forward Unnecessary Privileges
 
-Một số API gateway/microservice cho phép truyền nguyên token của người dùng tới mọi downstream. Nếu dịch vụ nhận không cần tất cả scope/claim, cân nhắc token trao đổi (token exchange), token theo audience, service identity hoặc ngữ cảnh rút gọn được xác thực phù hợp với mô hình ủy quyền.
+Some API gateways/microservices forward the user's raw token to all downstream services. If a receiving service does not need every scope/claim, consider token exchange, audience-scoped tokens, service identities, or a minimized authenticated context aligned with the authorization model.
 
-Nếu downstream thật sự phải truy cập dữ liệu cho một người, cần bảo vệ **quyền theo đối tượng**: mã định danh tối thiểu không tự cho phép đọc mọi hồ sơ tương ứng. Tránh tin `user_id`/ `tenant_id` do client tự truyền nếu chưa xác thực và kiểm tra quyền tương ứng.
+If a downstream service truly needs to access data for an individual, enforce **object-level authorization**: a minimal identifier does not automatically grant permission to read every matching record. Avoid trusting client-passed `user_id`/`tenant_id` without authentication and corresponding authorization checks.
 
-## 10. Dữ liệu qua service boundary: chỉ gửi thứ bên nhận cần
+## 10. Data Across Service Boundaries: Send Only What the Recipient Needs
 
-Ví dụ một service tính phí giao hàng không cần biết `customerName`, `email` hay `phone`. Thông điệp giữa dịch vụ nên chỉ gồm:
+For instance, a shipping fee calculation service does not need `customerName`, `email`, or `phone`. Inter-service messages should contain only:
 
 ```json
 {
@@ -381,11 +381,11 @@ Ví dụ một service tính phí giao hàng không cần biết `customerName`,
 }
 ```
 
-Tương tự, service gửi thông báo có thể cần địa chỉ liên hệ, nhưng service phân tích hiệu năng không nên nhận dữ liệu liên hệ chỉ để tính thời gian gửi.
+Similarly, a notification service might need a contact address, but a performance analytics service should not receive contact data just to compute delivery durations.
 
-### 10.1. Tránh mô hình «cứ truyền cả object»
+### 10.1. Avoid the "Pass the Whole Object" Pattern
 
-Kiểu tích hợp sau dễ phát tán PII:
+This integration style easily spreads PII:
 
 ```text
 Order Service --> Payment Service: full Order + full Customer
@@ -393,69 +393,69 @@ Order Service --> Analytics: full Order + full Customer
 Order Service --> Notification: full Order + full Customer
 ```
 
-Thiết kế theo nhu cầu từng bên:
+Design for each party's specific needs:
 
 ```text
-Payment: số tiền, tiền tệ, tham chiếu giao dịch, dữ liệu bắt buộc theo phương thức
-Analytics: loại sự kiện và số liệu ít định danh, tổng hợp khi đủ dùng
-Notification: kênh liên hệ cần thiết + nội dung thông báo tối thiểu
-Shipping: thông tin giao nhận cần thiết khi thực sự tạo vận đơn
+Payment: amount, currency, transaction reference, method-required data
+Analytics: event type and low-identifiability metrics, aggregated where sufficient
+Notification: required contact channel + minimal notification content
+Shipping: delivery recipient info needed only when actually creating a waybill
 ```
 
-Không có **một payload chung tối thiểu cho mọi dịch vụ**. Mức tối thiểu là theo mục đích và quyền của từng consumer. Với đối tác bên ngoài, cần rà soát trường bắt buộc trong hợp đồng/API của họ; không tự mở rộng chia sẻ các trường tùy chọn chỉ vì đối tác hỗ trợ.
+There is no **single universal minimal payload for all services**. Minimality depends on each consumer's purpose and permissions. For external partners, review required fields in their contracts/APIs; do not expand sharing to optional fields simply because the partner supports them.
 
-### 10.2. Chú ý sự kiện bất đồng bộ và bản sao
+### 10.2. Watch Asynchronous Events and Copies
 
-Sự kiện như `order.created` có thể được nhiều consumer giữ lại lâu, đưa vào data lake hoặc dùng để tạo dữ liệu dẫn xuất. Vì vậy:
+Events like `order.created` may be retained long-term by multiple consumers, ingested into data lakes, or used to generate derived data. Therefore:
 
-- Event theo chủ đề nên chứa dữ liệu vừa đủ, không mặc định công bố trọn object nguồn.
-- Không đặt email, địa chỉ, số điện thoại trong sự kiện rộng khi chỉ cần một tham chiếu có kiểm soát.
-- Quy định bên nào được subscribe và xử lý, mục đích nào, thời hạn lưu, khả năng xóa hoặc giảm nhận dạng.
-- Nếu consumer cần thông tin thêm, thiết kế truy vấn có phân quyền và logging phù hợp; không biến tham chiếu thành cổng truy xuất không giới hạn.
-- Kiểm tra dead-letter queue, retry store, event replay, snapshot, cache, analytics và backup, vì chúng cũng giữ dữ liệu.
+- Topic events should contain just enough data, rather than publishing the entire source object by default.
+- Do not include email, address, or phone number in broad events when a controlled reference suffices.
+- Define who may subscribe and process, for which purposes, retention periods, and deletion or de-identification capabilities.
+- If a consumer needs additional info, design an access-controlled query with appropriate logging; do not turn a reference into an unrestricted lookup gate.
+- Check dead-letter queues, retry stores, event replays, snapshots, caches, analytics, and backups, as they also retain data.
 
-Một ID ngẫu nhiên duy nhất có thể giảm lộ định danh trực tiếp nhưng **vẫn cho phép liên kết hành vi** khi được dùng ổn định qua nhiều sự kiện. Nó không mặc nhiên là dữ liệu đã ẩn danh.
+A single random ID may reduce direct identifier exposure, yet **still allow behavioral linkage** when reused consistently across multiple events. It is not anonymized data by default.
 
-## 11. Quản lý dữ liệu theo toàn bộ vòng đời
+## 11. Managing Data Across the Full Lifecycle
 
-Mục tiêu «request tối thiểu» sẽ thất bại nếu dữ liệu đã loại bỏ từ API vẫn bị lưu từ nguồn khác trong cùng luồng.
+The goal of "minimal requests" fails if data removed from an API is still stored from another source in the same flow.
 
-| Giai đoạn | Câu hỏi kiểm soát | Cách kiểm tra |
+| Stage | Control Question | Verification Method |
 |---|---|---|
-| **Thiết kế** | Mục đích của từng trường là gì? Có thể dùng dữ liệu ít chi tiết hơn? | Ma trận trường – mục đích – bên nhận – thời hạn. |
-| **Thu thập** | Client có gửi trường dư, request mới có từ chối không? | Validation, contract test, kiểm tra SDK/telemetry. |
-| **Xử lý** | Service có tự lấy thêm profile/metadata ngoài mục đích? | Dataflow review, tracing không chứa payload nhạy cảm. |
-| **Chia sẻ** | Downstream và đối tác chỉ nhận thông tin cần cho tác vụ? | Kiểm kê payload và người nhận, contract riêng từng service. |
-| **Lưu giữ** | Log, cache, queue, event, database, bản sao có TTL phù hợp? | Retention matrix, job cleanup, kiểm thử xóa. |
-| **Minh bạch/quyền chủ thể** | Có thể giải thích các trường thu thập và xử lý yêu cầu hợp lệ? | Thông báo riêng tư, hồ sơ xử lý, quy trình quyền chủ thể. |
-| **Đánh giá lại** | Khi thêm trường, SDK, mục đích hoặc đối tác có review không? | Checklist thay đổi, đánh giá rủi ro/DPIA khi thích hợp. |
+| **Design** | What is the purpose of each field? Can less granular data be used? | Field – purpose – recipient – retention matrix. |
+| **Collection** | If the client sends extra fields, does the new request reject them? | Validation, contract tests, SDK/telemetry inspection. |
+| **Processing** | Does the service silently fetch extra profile/metadata out of purpose? | Dataflow review, tracing without sensitive payloads. |
+| **Sharing** | Do downstream services and partners receive only task-necessary info? | Payload and recipient inventory, per-service contracts. |
+| **Retention** | Do logs, caches, queues, events, databases, and copies have proper TTLs? | Retention matrix, cleanup jobs, deletion tests. |
+| **Transparency/subject rights** | Can collected fields be explained and valid requests fulfilled? | Privacy notice, processing records, subject rights workflow. |
+| **Re-evaluation** | Are reviews triggered when adding fields, SDKs, purposes, or partners? | Change checklist, risk assessment/DPIA where appropriate. |
 
-Pháp luật có thể yêu cầu lưu một số dữ liệu nhất định để thực hiện giao dịch, phòng gian lận hoặc chứng minh tuân thủ. Khi đó, ghi nhận rõ căn cứ và thời hạn; vẫn có thể giới hạn **dịch vụ nào được nhận dữ liệu** và **mức chi tiết ở từng thời điểm**.
+Laws may require retaining certain data to execute transactions, prevent fraud, or demonstrate compliance. When so, clearly record the basis and retention period; you can still restrict **which services receive the data** and **the level of detail at each stage**.
 
-### 11.1. Lưu giữ và xóa
+### 11.1. Retention and Deletion
 
-Xóa field khỏi request mới không xóa dữ liệu đã có trong log, trace, cache, event queue, backup hoặc dữ liệu dẫn xuất. Khi thu hẹp schema, cần đánh giá:
+Removing a field from new requests does not delete data already present in logs, traces, caches, event queues, backups, or derived datasets. When narrowing a schema, assess:
 
-1. Dữ liệu cũ đang nằm ở những kho nào?
-2. Có căn cứ giữ lại hay phải áp dụng xóa/giảm nhận dạng theo chính sách và yêu cầu áp dụng?
-3. Có bản sao được lưu ở đối tác/nhà cung cấp không?
-4. Có thể xác định và xử lý yêu cầu của chủ thể dữ liệu không?
-5. Các consumer cũ có còn yêu cầu field đã bỏ không; có cần migration contract và sunset hợp lý không?
+1. In which stores is legacy data currently located?
+2. Is there a basis to retain it, or must deletion/de-identification be applied per policy and applicable requirements?
+3. Are copies stored with partners/vendors?
+4. Can data subject requests be located and fulfilled?
+5. Do legacy consumers still require removed fields; are contract migration and reasonable sunsetting needed?
 
-Khả năng xóa chọn lọc ở backup và event store có thể hạn chế; cần thiết kế vòng đời và chính sách xử lý từ trước, tránh hứa xóa tuyệt đối ngay lập tức trong mọi trường hợp.
+Selective deletion in backups and event stores can be technically constrained; design lifecycles and handling policies upfront, and avoid promising instant physical deletion in every circumstance.
 
-## 12. Logging, monitoring và phản hồi lỗi cũng phải tối thiểu
+## 12. Logging, Monitoring, and Error Responses Must Also Be Minimal
 
-Một lỗi có thể khiến middleware ghi nguyên request body hoặc header `Authorization`. Một thông báo xác thực có thể trả về quá nhiều dữ liệu giúp đối thủ xác định tài khoản tồn tại. Việc thiết kế request tối thiểu cần gắn với kiểm soát đầu ra của hệ thống vận hành.
+An error can cause middleware to dump the entire request body or `Authorization` header. An authentication message might return too much information, helping an adversary enumerate existing accounts. Minimal request design must be paired with operational output controls.
 
-**Ví dụ log nên tránh:**
+**Logging example to avoid:**
 
 ```text
 POST /api/shipping/quote failed; body=<entire request>;
 Authorization=Bearer <secret>; Cookie=<session>
 ```
 
-**Ví dụ log theo mục đích vận hành:**
+**Operational purpose-driven log example:**
 
 ```json
 {
@@ -468,38 +468,38 @@ Authorization=Bearer <secret>; Cookie=<session>
 }
 ```
 
-Lưu ý kỹ thuật:
+Technical notes:
 
-- Không log body, token, cookie, query string và thông điệp lỗi có thể chứa dữ liệu riêng tư.
-- Dùng `route template` thay vì URL đầy đủ trong log và trace.
-- Kiểm soát nhãn metric và thuộc tính span; tránh email, ID người dùng hoặc token là nhãn.
-- Sinh hoặc xác minh request/correlation ID từ nguồn đáng tin, giới hạn độ dài; không cho client dùng chuỗi tùy ý chứa PII làm key xuyên hệ thống.
-- Trả lỗi có mã chuẩn hóa; không echo đầu vào thô trong error response hoặc ticket.
-- Giám sát thay đổi schema, xuất log và truy cập dữ liệu bất thường.
+- Do not log bodies, tokens, cookies, query strings, and error messages that may contain private data.
+- Use a `route template` instead of the full URL in logs and traces.
+- Control metric labels and span attributes; avoid emails, user IDs, or tokens as labels.
+- Generate or validate request/correlation IDs from a trusted source with length limits; do not let clients inject arbitrary PII strings as cross-system keys.
+- Return standardized error codes; do not echo raw inputs in error responses or support tickets.
+- Monitor schema changes, log exports, and anomalous data access.
 
-Tối thiểu hóa dữ liệu trong log không làm mất yêu cầu audit bảo mật. Với hành động cần truy vết chủ thể, có thể có **luồng audit riêng** với định danh được bảo vệ và quyền truy cập, thời hạn lưu phù hợp.
+Minimizing data in logs does not remove security audit requirements. For actions requiring subject traceability, use a **separate audit stream** with protected identifiers, access controls, and appropriate retention periods.
 
-## 13. Kiểm thử request tối thiểu
+## 13. Testing Minimal Requests
 
-### 13.1. Test theo contract
+### 13.1. Contract-Based Testing
 
-Với request báo giá, xây dựng bộ kiểm tra:
+For the quote request, build a test suite:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Chỉ gửi `destination` và `delivery_speed` hợp lệ | Request được kiểm tra đúng và chuyển cho nghiệp vụ. |
-| Gửi thêm `email` | Bị từ chối vì trường ngoài schema; thông báo lỗi không phản chiếu giá trị email. |
-| Gửi thêm `is_admin: true` | Không ảnh hưởng quyền, bị từ chối; server không map trường vào model. |
-| Bỏ `country_code` hoặc `region_code` | Bị từ chối vì thiếu dữ liệu tính giá. |
-| `delivery_speed` chứa chuỗi dài tùy ý | Bị từ chối vì ngoài enum; không rơi vào log raw. |
-| Gửi `tenant_id` của người khác | Không được tin; endpoint chỉ lấy tenant từ ngữ cảnh đã xác minh và kiểm tra quyền. |
-| Client đặt `cart_items`/giá tiền tùy ý | Request bị từ chối; giá và giỏ được xác định từ nguồn server đáng tin. |
-| Bật APM/proxy logging | Không phát sinh bản sao body/header nhạy cảm trong log, trace, alert. |
-| Chia sẻ payload với rate engine | Chỉ thấy vùng, tốc độ, khối lượng và trường được phép. |
+| Send only valid `destination` and `delivery_speed` | Request validates properly and passes to business logic. |
+| Send extra `email` | Rejected due to out-of-schema field; error message does not reflect the email value. |
+| Send extra `is_admin: true` | Does not affect permissions, rejected; server does not map the field onto the model. |
+| Omit `country_code` or `region_code` | Rejected due to missing rate-calculation data. |
+| `delivery_speed` contains an arbitrary long string | Rejected as outside enum; does not land in raw logs. |
+| Send another user's `tenant_id` | Untrusted; endpoint takes tenant solely from verified context and checks permissions. |
+| Client sets arbitrary `cart_items`/prices | Request rejected; price and cart are determined from trusted server sources. |
+| Enable APM/proxy logging | Produces no copies of sensitive bodies/headers in logs, traces, or alerts. |
+| Payload shared with rate engine | Sees only region, speed, weight, and allowed fields. |
 
-Test **phải kiểm tra payload thực tế giữa các service**, không chỉ object được khai báo trong code. Trong runtime, thư viện có thể tự gắn headers, context hoặc metadata.
+Tests **must inspect actual payloads between services**, not just objects declared in code. At runtime, libraries may automatically attach headers, context, or metadata.
 
-### 13.2. Mã minh họa kiểm tra trường thừa
+### 13.2. Sample Code for Checking Extra Fields
 
 ```typescript
 const valid = {
@@ -512,10 +512,10 @@ const forbidden = {
   is_admin: true
 };
 
-// parseQuoteInput là hàm minh họa ở phần 7.
+// parseQuoteInput is the illustrative function from Section 7.
 parseQuoteInput(valid); // PASS
 try {
-  parseQuoteInput(forbidden); // Phải thất bại
+  parseQuoteInput(forbidden); // Must fail
   throw new Error("Unexpectedly accepted forbidden fields");
 } catch (err) {
   if (!(err instanceof Error) || err.message !== "INVALID_REQUEST") {
@@ -524,120 +524,120 @@ try {
 }
 ```
 
-Ví dụ test chỉ chứng minh parser từ chối hai field bổ sung. Kiểm thử thật cần dùng môi trường staging/dữ liệu giả lập, đồng thời kiểm tra network, request được gửi downstream, log, cache, event và phản hồi. Không đưa dữ liệu cá nhân thật vào fixture, screenshot hoặc bug report.
+This test example only proves the parser rejects two additional fields. Real testing requires a staging environment / synthetic data while inspecting network traffic, downstream requests, logs, caches, events, and responses. Never put real personal data into fixtures, screenshots, or bug reports.
 
-### 13.3. Test thay đổi contract và quyền
+### 13.3. Testing Contract Changes and Permissions
 
-Ngoài trường hợp thông thường, cần thử:
+Beyond normal cases, test:
 
-- **Object lồng nhau/mảng:** không cho phép trường mới chui qua trong `metadata`, `attributes`, `items`.
-- **Kiểu không hợp lệ:** `null`, boolean, số thay cho chuỗi, string rất dài, ký tự đặc biệt.
-- **Trường trùng và content type:** xác định parser HTTP/JSON xử lý nhất quán; ngăn khác biệt diễn giải giữa gateway và service.
-- **Đăng nhập sai/khác tenant:** quyền truy cập dữ liệu được xác minh độc lập với body, path, object ID.
-- **Thay đổi phiên bản:** khi field bị bỏ, contract cũ không tiếp tục phát tán dữ liệu mà không có lộ trình thay đổi.
-- **Request bị lỗi:** thông báo validation và log không phản chiếu dữ liệu nhạy cảm.
-- **Giới hạn tần suất và kích thước:** tránh lợi dụng API nhỏ để dò dữ liệu hàng loạt hoặc gây quá tải.
+- **Nested objects/arrays:** disallow new fields sneaking through `metadata`, `attributes`, `items`.
+- **Invalid types:** `null`, boolean, number instead of string, very long strings, special characters.
+- **Duplicate keys and content types:** ensure HTTP/JSON parsers behave consistently; prevent parsing discrepancies between gateway and service.
+- **Wrong login / cross-tenant:** verify data access permissions independently of body, path, or object IDs.
+- **Version changes:** when fields are removed, ensure legacy contracts do not keep spreading data without a transition plan.
+- **Malformed requests:** validation messages and logs must not echo sensitive data.
+- **Rate and size limits:** prevent abusing small APIs for bulk data enumeration or overload.
 
-## 14. Những lựa chọn trade-off cần giải thích
+## 14. Trade-Offs Worth Explaining
 
-### 14.1. Truyền ID tham chiếu hay dữ liệu đầy đủ?
+### 14.1. Passing Reference IDs vs. Full Data
 
-**Tham chiếu** giảm số trường đi qua network và tránh nhân bản một bản ghi đầy đủ, nhưng có thể là định danh cá nhân, liên kết được giữa các hệ thống hoặc bị đoán. Nên dùng mã khó đoán, giới hạn quyền tra cứu theo đối tượng và mục đích, scope và thời hạn phù hợp.
+**References** reduce fields crossing the network and avoid duplicating full records, but they can still be personal identifiers, linkable across systems, or guessable. Use unpredictable IDs, restrict lookup permissions by object and purpose, and apply appropriate scopes and lifetimes.
 
-**Dữ liệu đầy đủ** có thể cần thiết cho consumer thực sự xử lý giao dịch, nhưng nên giới hạn endpoint và thời điểm; không đưa vào event rộng hoặc kênh analytics.
+**Full data** may be required for a consumer actually processing a transaction, but should be restricted to specific endpoints and times; do not broadcast it into broad events or analytics channels.
 
-### 14.2. Tính ở client hay server?
+### 14.2. Client-Side vs. Server-Side Computation
 
-Tính tại client có thể tránh gửi dữ liệu nhạy cảm nếu thuật toán phù hợp và không cần xác thực trên server. Tuy nhiên, client không phải nguồn tin cậy cho quyết định giá, quyền và trạng thái tài nguyên. Chọn vị trí tính dựa trên **tính đúng đắn, bảo mật và mức giảm dữ liệu**, thay vì mặc định mọi thông tin phải lên server.
+Computing on the client can avoid transmitting sensitive data when the algorithm permits and server verification is unnecessary. However, the client is not a trusted source for pricing, permissions, and resource state. Choose where to compute based on **correctness, security, and data reduction**, rather than sending everything to the server by default.
 
-### 14.3. Batch nhiều việc hay chia request theo bước?
+### 14.3. Batching Multiple Steps vs. Step-by-Step Requests
 
-Một API nhận hồ sơ đầy đủ từ đầu có thể giảm round-trip nhưng thu thập quá sớm. Chia thành các bước theo thời điểm cần thiết giúp giảm dữ liệu; tuy nhiên nếu tách quá nhỏ làm lộ thêm thông tin qua log hoặc tăng số request không cần thiết thì phải đánh giá lại tổng thể.
+An API accepting the full profile upfront may reduce round-trips but collects data too early. Splitting into steps as needed reduces data exposure; however, if splitting too finely leaks extra information via logs or inflates unnecessary requests, re-evaluate holistically.
 
-### 14.4. Hạn chế trường tự do có ảnh hưởng trải nghiệm?
+### 14.4. Does Restricting Free-Text Fields Hurt User Experience?
 
-Một `notes` tự do có thể chứa thông tin sức khỏe, địa chỉ hoặc bí mật tùy ý. Nếu có thể thay bằng danh mục lựa chọn, hãy làm vậy. Nếu nghiệp vụ thực sự cần ghi chú, định nghĩa độ dài tối đa, cảnh báo nội dung không phù hợp, kiểm soát lưu/chia sẻ, quyền truy cập và thời hạn.
+A free-text `notes` field can end up containing health information, addresses, or arbitrary secrets. Replace with structured selection lists whenever possible. If the business truly needs notes, enforce a maximum length, warn against inappropriate content, and control storage/sharing, access permissions, and retention.
 
-## 15. Chỉ số và bằng chứng triển khai
+## 15. Metrics and Implementation Evidence
 
-Có thể theo dõi sự tiến bộ bằng các thước đo sau:
+Progress can be tracked with the following metrics:
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 |---|---|---|
-| Số trường cá nhân trên mỗi loại request | Cho thấy mức độ thu thập tại entry point. | Đếm trường không phản ánh hết độ nhạy từng trường. |
-| Số bên nhận một trường nhạy cảm | Cho thấy diện tích chia sẻ dữ liệu. | Cần tính cả log/queue/backup và bên thứ ba. |
-| Tỷ lệ request bị chặn do trường ngoài schema | Phát hiện client cũ hoặc nhập dữ liệu ngoài mục đích. | Không khẳng định mọi nguồn thu thập đã được kiểm soát. |
-| Tỷ lệ contract có purpose/owner/retention rõ | Đo chất lượng quản trị API. | Tài liệu phải phù hợp triển khai thực tế. |
-| Số trường nhạy cảm xuất hiện trong log/trace mẫu | Gợi ý nơi rò rỉ cần xử lý. | Scanner có thể bỏ sót và không thay kiểm soát tại nguồn. |
-| Kết quả test phân quyền và payload downstream | Chứng minh trường bị cấm không đi qua boundary. | Chỉ đúng với trường hợp và môi trường đã thử. |
+| Personal fields per request type | Shows collection level at entry points. | Field counts do not fully reflect each field's sensitivity. |
+| Number of recipients per sensitive field | Shows the data-sharing surface area. | Must include logs/queues/backups and third parties. |
+| Rate of requests blocked due to out-of-schema fields | Detects outdated clients or out-of-purpose data submission. | Does not confirm all collection sources are controlled. |
+| Percentage of contracts with clear purpose/owner/retention | Measures API governance quality. | Documentation must match actual implementation. |
+| Sensitive fields detected in sampled logs/traces | Points to leaks requiring remediation. | Scanners can miss items and do not replace source controls. |
+| Authorization and downstream payload test results | Proves forbidden fields do not cross boundaries. | Only valid for tested scenarios and environments. |
 
-Một hồ sơ phê duyệt nên lưu **schema version, mục đích, chủ dữ liệu, trường được phép, lý do cần thiết, bên nhận, TTL, kiểm thử, rủi ro còn lại và quyết định**. Nếu áp dụng đánh giá tác động quyền riêng tư, hồ sơ này là đầu vào hữu ích để đánh giá quy mô thu thập, khả năng liên kết và tác động tới chủ thể.
+An approval record should store **schema version, purpose, data owner, allowed fields, necessity rationale, recipients, TTL, tests, residual risks, and decision**. Where a privacy impact assessment applies, this record serves as useful input for evaluating collection scale, linkability, and impact on data subjects.
 
-## 16. Các sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Vì sao có rủi ro | Cách sửa |
+| Mistake | Why It Is Risky | Fix |
 |---|---|---|
-| «Dùng HTTPS là đủ.» | HTTPS không ngăn dữ liệu dư đi vào service, log hoặc đối tác. | Tối thiểu theo mục đích và kiểm soát toàn bộ chuỗi. |
-| «Không lưu trường dư, nhận thêm cũng không sao.» | Request có thể bị log, queue, trace hoặc gửi tiếp. | Không yêu cầu/nhận trường dư ngay từ entry point. |
-| «Dùng chung database entity cho request.» | Dễ mass assignment, lộ field nội bộ và khó kiểm soát thay đổi. | DTO và schema riêng cho từng endpoint. |
-| «ID ngẫu nhiên là ẩn danh.» | ID có thể liên kết hành vi hoặc tra ngược từ hệ thống khác. | Đánh giá rủi ro liên kết, scope, quyền và thời hạn. |
-| «Gateway đã xác thực nên mọi service tin body.» | Xác thực không thay phân quyền theo tài nguyên và kiểm tra dữ liệu. | Xác minh context, tenant/object authorization và input tại ranh giới. |
-| «Xóa field khỏi API là dữ liệu đã biến mất.» | Log, event, cache và backup vẫn có thể giữ dữ liệu. | Lập bản đồ vòng đời, retention và xóa theo quy định. |
-| «Schema chỉ mô tả trong OpenAPI là đủ.» | Runtime có thể bỏ qua `additionalProperties` hoặc tự deserialize toàn object. | Enforce runtime và kiểm tra tích hợp. |
-| «Chỉ cần làm ít field ở gateway.» | Các microservice vẫn có thể tự query thêm cả profile. | Áp dụng minimization cho từng boundary và nhiệm vụ. |
+| "Using HTTPS is enough." | HTTPS does not stop redundant data from entering services, logs, or partners. | Minimize by purpose and control the entire chain. |
+| "We don't store extra fields, so accepting them is fine." | Requests can still be logged, queued, traced, or forwarded. | Do not request/accept extra fields right at the entry point. |
+| "Reuse the database entity for requests." | Invites mass assignment, leaks internal fields, hard to control changes. | Separate DTOs and schemas per endpoint. |
+| "A random ID is anonymous." | IDs can link behaviors or be mapped back from other systems. | Assess linkability risk, scopes, permissions, and lifetime. |
+| "Gateway authenticated it, so every service trusts the body." | Authentication does not replace resource authorization and input validation. | Verify context, tenant/object authorization, and inputs at boundaries. |
+| "Removing a field from the API means the data is gone." | Logs, events, caches, and backups may still hold the data. | Map lifecycles, retention, and delete per policy. |
+| "Just describing the schema in OpenAPI is enough." | Runtime may ignore `additionalProperties` or auto-deserialize full objects. | Enforce at runtime and run integration checks. |
+| "Only minimize fields at the gateway." | Microservices may still fetch full profiles themselves. | Apply minimization at every boundary and task. |
 
-## 17. Tình huống áp dụng
+## 17. Applied Scenarios
 
-### Tình huống A — Dịch vụ kiểm tra điều kiện khuyến mại
+### Scenario A — Promotion Eligibility Check Service
 
-Một service marketing cần biết đơn hàng có đủ điều kiện áp dụng mã khuyến mại hay không. Nhóm phát triển đề xuất gửi toàn bộ thông tin cá nhân, lịch sử mua và địa chỉ của khách hàng từ Order Service.
+A marketing service needs to know whether an order is eligible for a promo code. The development team proposes sending the customer's entire personal info, purchase history, and address from the Order Service.
 
-**Cách thiết kế:** Xác định quy tắc cần thiết, ví dụ loại đơn hàng, tổng giá trị đơn và nhóm điều kiện được cho phép. Nếu điều kiện cần dữ liệu tài khoản, cân nhắc cho dịch vụ sở hữu dữ liệu trả **kết quả đủ điều kiện** hoặc tập thuộc tính nhỏ có kiểm soát; không mặc định sao chép toàn hồ sơ. Kiểm tra quyền truy cập và tính công bằng của quy tắc kinh doanh.
+**Design approach:** Identify the required rules, such as order type, total order value, and allowed condition groups. If eligibility requires account data, consider having the data-owning service return **an eligibility result** or a small controlled attribute set; do not copy the full profile by default. Check access permissions and business rule fairness.
 
-### Tình huống B — Mobile app tự gửi `is_admin`
+### Scenario B — Mobile App Sends `is_admin`
 
-Mobile client gửi `{ "language": "vi", "is_admin": true }` vào endpoint sửa ngôn ngữ. Server chỉ dùng `language` khi ghi cơ sở dữ liệu và bỏ qua `is_admin`.
+A mobile client sends `{ "language": "vi", "is_admin": true }` to a language update endpoint. The server only uses `language` when writing to the database and ignores `is_admin`.
 
-**Cách thiết kế:** Request ngoài schema nên bị từ chối có kiểm soát, tránh việc field dư bị một phiên bản code khác xử lý, log hoặc chuyển tiếp. Tạo contract chỉ gồm `language`, kiểm tra kiểu/enum, log mã lỗi thay vì body và bổ sung test chống mass assignment.
+**Design approach:** Out-of-schema requests should be rejected in a controlled manner so extra fields cannot be processed, logged, or forwarded by another code version. Create a contract containing only `language`, validate type/enum, log error codes instead of bodies, and add anti-mass-assignment tests.
 
-### Tình huống C — Query URL có số điện thoại
+### Scenario C — URL Query Containing Phone Number
 
-Hệ thống dùng `GET /search?phone=...` để tìm hồ sơ khách hàng. Proxy và APM lưu URL đầy đủ trong 90 ngày.
+A system uses `GET /search?phone=...` to look up customer profiles. Proxies and APM store full URLs for 90 days.
 
-**Cách thiết kế:** Đánh giá lại mục đích tìm kiếm và mức dữ liệu thật sự cần. Nếu cần tra cứu thông tin nhạy cảm, dùng endpoint/luồng được bảo vệ phù hợp, kiểm soát quyền, loại giá trị nhạy cảm khỏi URL và telemetry, giảm retention theo chính sách. Chuyển sang POST body có kiểm soát cũng **không thay thế** các bước kiểm soát log và quyền.
+**Design approach:** Re-evaluate the search purpose and the level of data actually needed. If looking up sensitive information is required, use a properly protected endpoint/flow, enforce access controls, remove sensitive values from URLs and telemetry, and reduce retention per policy. Switching to a controlled POST body **does not replace** logging and authorization controls.
 
-### Tình huống D — Tạo vận đơn
+### Scenario D — Creating a Waybill
 
-Ở bước tạo vận đơn, đối tác vận chuyển cần tên người nhận, số liên lạc và địa chỉ chi tiết; báo giá trước đó chỉ cần vùng. Nhóm muốn dùng một endpoint duy nhất nhận tất cả dữ liệu ngay lúc báo giá.
+At waybill creation, the shipping partner needs the recipient's name, contact number, and detailed address; the earlier quote only needed the region. The team wants to use a single endpoint collecting all data upfront at quote time.
 
-**Cách thiết kế:** Chia contract theo hai mục đích. Chỉ thu thập dữ liệu nhận hàng tại thời điểm thực sự xác nhận giao, gửi đúng trường đối tác yêu cầu, giới hạn bên nhận và thời gian lưu. Cập nhật thông báo dữ liệu và quy trình xử lý quyền chủ thể khi có các bên tham gia.
+**Design approach:** Split the contract by the two purposes. Collect delivery recipient data only when delivery is actually confirmed, send only fields required by the partner, and restrict recipients and retention durations. Update data notices and subject rights workflows when third parties are involved.
 
-## 18. Checklist thiết kế trước khi phát hành
+## 18. Pre-Release Design Checklist
 
-- [ ] Có mô tả **mục đích cụ thể** của endpoint và quyết định nghiệp vụ nó phục vụ.
-- [ ] Mỗi field được đối chiếu tính cần thiết; dữ liệu có thể suy ra an toàn từ server không được client gửi lại tùy ý.
-- [ ] DTO/contract theo từng thao tác; `additionalProperties: false` hoặc cơ chế tương đương được **thực thi tại runtime**, kể cả nested object.
-- [ ] Các field phân quyền/tenant/role không tin dữ liệu tự khai báo từ body; kiểm tra authorization theo tài nguyên.
-- [ ] Tránh dữ liệu nhạy cảm trong URL/query; bảo vệ header, body, multipart và metadata.
-- [ ] Mỗi service/downstream/đối tác chỉ nhận trường cần cho mục đích, với quyền và thời hạn riêng.
-- [ ] Token có audience, scope và claim tối thiểu; không đưa hồ sơ cá nhân đầy đủ vào JWT thường.
-- [ ] Log, trace, alert, cache và event không tự động sao chép request chứa dữ liệu nhạy cảm.
-- [ ] Có chính sách giữ/xóa dữ liệu đã phát sinh và cách thực hiện quyền chủ thể khi áp dụng.
-- [ ] Có tài liệu thông báo, quản trị chia sẻ và đánh giá tác động quyền riêng tư khi cần.
-- [ ] Kiểm thử trường dư, mass assignment, phân quyền, nested payload, lỗi validation và luồng downstream.
-- [ ] Có người sở hữu schema, phê duyệt khi thêm trường mới hoặc thay mục đích/người nhận.
+- [ ] Documented the **specific purpose** of the endpoint and the business decision it serves.
+- [ ] Every field evaluated for necessity; data safely derivable on the server is not arbitrarily resubmitted by the client.
+- [ ] Per-operation DTO/contract; `additionalProperties: false` or equivalent **enforced at runtime**, including nested objects.
+- [ ] Authorization/tenant/role fields do not trust self-declared body values; resource-level authorization enforced.
+- [ ] Avoided sensitive data in URLs/queries; protected headers, bodies, multipart uploads, and metadata.
+- [ ] Each service/downstream/partner receives only fields needed for its purpose, with dedicated permissions and retention.
+- [ ] Tokens have minimal audience, scopes, and claims; do not put full personal profiles into standard JWTs.
+- [ ] Logs, traces, alerts, caches, and events do not automatically copy requests containing sensitive data.
+- [ ] Retention/deletion policies exist for generated data, along with mechanisms to fulfill subject rights where applicable.
+- [ ] Transparency notices, sharing governance, and privacy impact assessments documented where needed.
+- [ ] Tested for extra fields, mass assignment, authorization, nested payloads, validation errors, and downstream flows.
+- [ ] Designated schema owner and approval process when adding new fields or changing purposes/recipients.
 
-## 19. Ghi nhớ cốt lõi
+## 19. Core Takeaways
 
-**Một request tối thiểu là request chỉ mang thông tin đủ cho một hành động được phép, ở đúng thời điểm và đúng bên nhận.** Muốn đạt điều đó phải có quyết định thiết kế từ sớm: tách contract theo mục đích, không tin field đặc quyền do client gửi, chỉ truyền dữ liệu cần thiết giữa microservice, và kiểm tra mọi bản sao trong log, cache, sự kiện, backup và hệ thống của đối tác.
+**A minimal request is a request carrying only enough information for one authorized action, at the right time, for the right recipient.** Achieving this requires early design decisions: separating contracts by purpose, never trusting client-sent privileged fields, transmitting only necessary data between microservices, and checking all copies in logs, caches, events, backups, and partner systems.
 
-Khi định thêm trường vào API, hãy tự hỏi: **«Để thực hiện thao tác này, dịch vụ cần biết chính xác điều gì; có cách ít nhận dạng hơn không; ai có thể đọc thông tin đó và khi nào nó hết cần thiết?»** Câu trả lời phải thể hiện được trong schema, runtime, test và hồ sơ quản trị dữ liệu.
+When considering adding a field to an API, ask yourself: **"To perform this operation, what exactly does the service need to know; is there a less identifiable way; who can read that information; and when is it no longer needed?"** The answers must be reflected in schemas, runtime code, tests, and data governance records.
 
-### Tài liệu định hướng tìm hiểu thêm
+### Further Reading
 
-- **OWASP API Security Top 10** — các nhóm rủi ro về xác thực, phân quyền theo đối tượng/thuộc tính và tiêu thụ tài nguyên trong API.
-- **OpenAPI Specification 3.1** — đặc tả contract API và cấu trúc JSON Schema cho validation.
-- **OWASP Mass Assignment Cheat Sheet** — các cách tránh ánh xạ không kiểm soát giữa request và model nội bộ.
-- **NIST Privacy Framework** — phương pháp quản trị rủi ro quyền riêng tư khi thiết kế và vận hành hệ thống.
+- **OWASP API Security Top 10** — risk categories covering authentication, object/property-level authorization, and resource consumption in APIs.
+- **OpenAPI Specification 3.1** — API contract specification and JSON Schema structures for validation.
+- **OWASP Mass Assignment Cheat Sheet** — techniques to prevent uncontrolled mapping between requests and internal models.
+- **NIST Privacy Framework** — methodology for managing privacy risks when designing and operating systems.
 
-Các tài liệu kỹ thuật hỗ trợ cách triển khai; yêu cầu về căn cứ xử lý, thông báo, chia sẻ, lưu giữ, xóa và quyền của chủ thể cần được đối chiếu với pháp luật áp dụng và chính sách của tổ chức.
+Technical standards guide implementation; requirements on processing basis, notices, sharing, retention, deletion, and data subject rights must be aligned with applicable laws and organizational policies.

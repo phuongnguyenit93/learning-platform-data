@@ -1,314 +1,314 @@
-# Alert theo privilege escalation — Đặc tả cảnh báo leo thang đặc quyền
+# Alerting on privilege escalation — Specifying privilege escalation alerts
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Cảnh báo theo privilege escalation là cảnh báo về dấu hiệu một danh tính có thêm khả năng truy cập hoặc kiểm soát nhạy cảm, vượt khỏi phạm vi dự kiến hoặc thông qua một đường có rủi ro. Cảnh báo cần chỉ ra **quyền nào tăng, của ai, trong scope nào, theo bằng chứng nào và điều gì còn chưa biết**.
+A privilege escalation alert warns of signs that an identity has gained additional sensitive access or control capabilities, beyond expected scope or through a risky path. The alert must indicate **which privilege increased, for whom, in which scope, based on what evidence, and what remains unknown**.
 
-Trong chương **Monitoring và detection** của module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu phát hiện, cảnh báo và nghiệm thu có thể kiểm chứng.
+Within the **Monitoring and Detection** chapter of module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, this lesson turns information security objectives and threat models into verifiable detection, alerting, and acceptance requirements.
 
-Nội dung bao gồm nguồn bằng chứng, quyền hiệu lực, tương quan sự kiện, chính sách ngoại lệ, độ trễ, chất lượng dữ liệu, quy trình tiếp nhận và phục hồi detector. Bài học không coi mọi lần cấp quyền là tấn công và không coi một alert là lệnh tự động cấp hoặc thu hồi quyền.
+Contents cover evidence sources, effective permissions, event correlation, exception policies, latency, data quality, intake workflows, and detector recovery. This lesson neither treats every privilege grant as an attack nor treats an alert as a command to automatically grant or revoke permissions.
 
-Các mã rule, ngưỡng và schema trong bài là **thiết kế minh họa**, phải được điều chỉnh theo rủi ro, kiến trúc và năng lực vận hành.
+Rule IDs, thresholds, and schemas in this lesson are an **illustrative design** and must be tuned to actual risks, architecture, and operational capacity.
 
-## 2. Tình huống xuyên suốt và mô hình đe dọa
+## 2. Running scenario and threat model
 
-Một nền tảng học tập phục vụ nhiều tổ chức; mỗi tổ chức là một `tenant`. Hệ thống có người học, quản trị viên tenant, nhân viên hỗ trợ và service xuất báo cáo.
+A learning platform serves multiple organizations; each organization is a `tenant`. The system has learners, tenant administrators, support staff, and a report-export service.
 
-Một nhân viên hỗ trợ chỉ nên đọc dữ liệu được giao trong thời hạn giới hạn. Một service chỉ nên tạo bản xuất trong scope được phê duyệt. Rủi ro xuất hiện khi các danh tính đó có thêm khả năng xuất diện rộng, sửa phân quyền hoặc truy cập tenant khác.
+A support staff member should only read assigned data for a limited duration. A service should only create exports within an approved scope. Risk arises when those identities gain broad export capabilities, modify access controls, or access another tenant.
 
-| Mã rủi ro | Tình huống | Hệ quả |
-| --- | --- | --- |
-| R-01 | Tự cấp hoặc cấp trái phép quyền nhạy cảm | Leo thang khả năng truy cập và điều khiển |
-| R-02 | Quyền tăng gián tiếp qua nhóm, role, policy hoặc ủy quyền | Detector chỉ theo dõi membership bỏ sót |
-| R-03 | Mở rộng tenant, resource scope hoặc bỏ điều kiện | Truy cập ngoài ranh giới dữ liệu |
-| R-04 | Có quyền mới rồi nhanh chóng sử dụng vào hành động nhạy cảm | Tăng tác động trước khi vận hành phản ứng |
-| R-05 | Thu hồi bị ghi đè, lệnh cũ hoặc restore cấp lại quyền | Đặc quyền tồn tại trái với trạng thái mong muốn |
-| R-06 | Log giả, thiếu, trễ hoặc sai danh tính làm cảnh báo sai | Bỏ sót, quy kết sai hoặc gây gián đoạn |
-| R-07 | Ngoại lệ quá rộng, suppression hoặc dedup che thay đổi khác | Mất độ bao phủ phát hiện |
-| R-08 | Alert không tới người chịu trách nhiệm hoặc phản ứng tự động sai | Chậm xử lý hoặc tự gây sự cố |
-| R-09 | Bằng chứng và alert làm lộ dữ liệu hoặc quyền tenant khác | Rò thông tin qua chính hệ thống giám sát |
+| Risk ID | Scenario | Consequence |
+|---|---|---|
+| R-01 | Self-granting or unauthorized granting of sensitive privileges | Escalation of access and control capabilities |
+| R-02 | Privileges increasing indirectly via groups, roles, policies, or delegation | Detectors tracking only direct memberships miss it |
+| R-03 | Expanding tenant, resource scope, or removing conditions | Access outside data boundaries |
+| R-04 | Gaining new privileges and quickly using them for sensitive actions | Increased impact before operations can react |
+| R-05 | Revocations overwritten, stale commands, or restores re-granting privileges | Privileges persist contrary to desired state |
+| R-06 | Spoofed, missing, late logs, or wrong identities causing inaccurate alerts | Misses, misattribution, or disruption |
+| R-07 | Overly broad exceptions, suppressions, or dedup hiding other changes | Loss of detection coverage |
+| R-08 | Alerts failing to reach accountable owners or flawed auto-responses | Slow handling or self-inflicted outages |
+| R-09 | Evidence and alerts exposing data or permissions of other tenants | Information leakage via the monitoring system itself |
 
-Mục tiêu cần cụ thể, chẳng hạn: phát hiện việc một principal có thêm khả năng `EXPORT_TENANT_DATA` hoặc `MANAGE_ACCESS_POLICY` ngoài thay đổi đã được phê duyệt, trong scope được hệ thống quan sát.
+Objectives must be specific—for instance: detecting when a principal gains `EXPORT_TENANT_DATA` or `MANAGE_ACCESS_POLICY` outside approved changes within the system's observed scope.
 
-“Phát hiện mọi leo thang trong toàn hệ thống” không phải yêu cầu có thể nghiệm thu nếu chưa xác định tài nguyên, danh tính, điểm kiểm soát và đường thay đổi thuộc phạm vi.
+"Detect every escalation across the entire system" is not a verifiable requirement unless resources, identities, enforcement points, and change paths in scope are defined.
 
-## 3. Hiểu đúng sự tăng quyền
+## 3. Properly understanding privilege increases
 
-### 3.1. Tăng quyền có nhiều hình thức
+### 3.1. Privilege escalation takes many forms
 
-| Hình thức | Ví dụ | Bằng chứng cần xem xét |
-| --- | --- | --- |
-| Tăng khả năng thao tác | Từ đọc báo cáo sang tạo bản xuất | Định nghĩa hành động trước/sau |
-| Mở rộng tài nguyên hoặc tenant | Từ khóa học được giao sang toàn tenant | Scope và điều kiện quyền |
-| Tăng quyền quản trị | Có khả năng sửa role hoặc cấp quyền | Quyền điều khiển và đường cấp tiếp theo |
-| Tăng qua kế thừa | Thêm một nhóm vào nhóm đặc quyền | Đồ thị membership và phiên bản |
-| Bỏ điều kiện hạn chế | Gỡ thời hạn hoặc ràng buộc tài nguyên | Policy trước/sau |
-| Tăng qua ủy quyền | Service được hành động thay phạm vi rộng hơn | Chuỗi ủy quyền được xác minh |
-| Cấp lại sau thu hồi | Lệnh cũ làm xuất hiện assignment đã bị gỡ | Revision, command_ref và lịch sử thu hồi |
+| Form | Example | Evidence to examine |
+|---|---|---|
+| Increasing action capabilities | From reading reports to creating exports | Before/after action definitions |
+| Expanding resources or tenants | From assigned course to entire tenant | Scope and permission conditions |
+| Increasing administrative authority | Ability to edit roles or grant privileges | Control permissions and downstream grant paths |
+| Increasing via inheritance | Adding a group into a privileged group | Membership graph and versions |
+| Removing restricting conditions | Dropping expiration or resource constraints | Before/after policies |
+| Increasing via delegation | A service permitted to act on behalf of a broader scope | Verified delegation chain |
+| Re-granting after revocation | Stale command re-applying a removed assignment | Revision, `command_ref`, and revocation history |
 
-Thay đổi tên role không chứng minh tăng quyền. Ngược lại, role_id không đổi vẫn có thể tăng quyền nếu định nghĩa role được mở rộng.
+Renaming a role does not prove privilege increase. Conversely, an unchanged `role_id` can still escalate privileges if the role's definition is expanded.
 
-### 3.2. Quyền cấu hình, quyền hiệu lực và sử dụng thực tế
+### 3.2. Configured permissions, effective permissions, and actual usage
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
-1. **Cấu hình:** assignment, membership, policy hoặc điều kiện đã đổi.
-2. **Quyền hiệu lực:** điểm quyết định cho phép thêm khả năng trong ngữ cảnh đã xác định.
-3. **Sử dụng:** hành động đã được yêu cầu, được cho phép hoặc thực sự có kết quả.
+1. **Configuration:** assignments, memberships, policies, or conditions changed.
+2. **Effective permissions:** policy decision points allow additional capabilities in a defined context.
+3. **Usage:** actions have been requested, allowed, or actually produced results.
 
-Một event grant có thể mới COMMITTED nhưng chưa được áp dụng ở mọi nơi. Một event cho phép xuất không tự chứng minh dữ liệu đã chuyển ra ngoài. Một event từ chối cũng không chứng minh actor đã có quyền mới.
+A grant event may be newly COMMITTED without yet taking effect everywhere. An event allowing export does not prove data left the system. A denied event also does not prove the actor lacked newly added privileges.
 
-Alert phải ghi mức bằng chứng đang có, như `CONFIGURATION_CHANGE`, `EFFECTIVE_ACCESS_VERIFIED` hoặc `SENSITIVE_ACTION_OBSERVED`, thay vì gộp thành “tấn công thành công”.
+Alerts must record the current evidence level, such as `CONFIGURATION_CHANGE`, `EFFECTIVE_ACCESS_VERIFIED`, or `SENSITIVE_ACTION_OBSERVED`, rather than collapsing into "attack succeeded."
 
-### 3.3. Tính delta trong phạm vi có thể đánh giá
+### 3.3. Computing deltas within evaluable scope
 
-Có thể mô hình hóa khái niệm:
+Conceptually modeled as:
 
 ```text
 EffectiveAccess(subject, context, policy_revision)
-    -> tập khả năng được phép trong phạm vi đánh giá
+    -> set of permitted capabilities within evaluation scope
 
 AddedAccess = AccessAfter - AccessBefore
 ```
 
-Một khả năng gồm hành động, tài nguyên và điều kiện có ý nghĩa. So sánh cần dùng ngữ cảnh tương ứng và các phiên bản policy đúng thời điểm.
+A capability comprises meaningful actions, resources, and conditions. Comparisons must use matching contexts and exact policy revisions at the relevant time.
 
-Công thức chỉ có giá trị trên phạm vi đã đánh giá. Với chính sách có điều kiện, deny hoặc nhiều nguồn quyền, không thể thay nó bằng phép cộng tên role. Phân tích trên một tập tài nguyên kiểm thử không chứng minh đã liệt kê mọi tài nguyên có thể truy cập.
+This formula holds only within the evaluated scope. With conditional policies, explicit denies, or multiple permission sources, it cannot be replaced by adding role names. Analyzing a test set of resources does not prove all accessible resources were enumerated.
 
-Nếu thiếu định nghĩa trước/sau, detector có thể phát candidate alert và cảnh báo suy giảm dữ liệu. Không được diễn giải “không tính được delta” thành “không có quyền tăng”.
+If before/after definitions are missing, the detector may emit a candidate alert and signal data degradation. Never interpret "unable to compute delta" as "no privilege increase."
 
-### 3.4. Khả năng mở đường tăng quyền cần nhãn riêng
+### 3.4. Capabilities that open escalation paths need a separate label
 
-Một principal có thể chưa có quyền đọc dữ liệu nhưng vừa có khả năng sửa nhóm hoặc ủy quyền để tự đạt quyền đó. Đây là tăng khả năng điều khiển có rủi ro.
+A principal might lack data-read access yet gain permission to edit groups or delegations to reach that access themselves. That is a risky increase in control capability.
 
-Nếu phát hiện dựa trên đường có thể dẫn tới quyền nhạy cảm, ghi rõ đó là **khả năng tạo đường truy cập**, chưa phải bằng chứng quyền đích đã được sử dụng. Cách phân loại này giúp người tiếp nhận hiểu đúng mức độ chắc chắn.
+If detection relies on paths that could lead to sensitive privileges, label it explicitly as **capability to create an access path**, not evidence that target permissions were used. This classification helps recipients understand the exact level of certainty.
 
-## 4. Nguồn dữ liệu và ranh giới tin cậy
+## 4. Data sources and trust boundaries
 
-### 4.1. Bản đồ dữ liệu tối thiểu
+### 4.1. Minimum data map
 
-| Nguồn | Dữ liệu cần thiết | Giới hạn |
-| --- | --- | --- |
-| Nguồn quyền có thẩm quyền | Assignment, membership, role/policy revision, before/after hoặc manifest | Chỉ biết cấu hình, chưa chắc mọi nơi áp dụng |
-| Audit thay đổi quyền | Initiator, executor, subject, scope, change_ref, kết quả | Phải xác minh nguồn và độ bao phủ |
-| Quy trình phê duyệt | Nội dung được duyệt, phạm vi, thời gian, người có thẩm quyền | Không chỉ là một cờ approved |
-| Danh tính và ủy quyền | Principal ổn định, service, chuỗi hành động thay | Không dùng tên tự khai làm danh tính thật |
-| Điểm kiểm soát | Revision dùng để quyết định, action, resource, outcome | ALLOW không đồng nghĩa tác dụng phụ hoàn tất |
-| Nguồn thực thi nghiệp vụ | Kết quả hành động hoặc phát hành dữ liệu | Phải có ý nghĩa trạng thái rõ |
-| Kiểm kê tài nguyên | Mức nhạy cảm và owner | Dữ liệu cũ làm sai tác động |
-| Sức khỏe pipeline | Lag, gap, heartbeat, schema, checkpoint | Không có event không chứng minh không có thay đổi |
+| Source | Required data | Limitations |
+|---|---|---|
+| Authoritative permission source | Assignments, memberships, role/policy revisions, before/after or manifests | Shows configuration only; not guaranteed applied everywhere |
+| Privilege change audit | Initiator, executor, subject, scope, `change_ref`, outcome | Must verify source and coverage |
+| Approval workflow | Approved content, scope, timeframe, authorized approvers | Not merely a boolean `approved` flag |
+| Identity and delegation | Stable principals, services, act-on-behalf chains | Do not treat self-asserted names as real identities |
+| Enforcement/decision points | Revision used for decision, action, resource, outcome | ALLOW does not equal completed side effects |
+| Business execution sources | Action results or data releases | Must have unambiguous state semantics |
+| Resource inventory | Sensitivity levels and owners | Stale data skews impact |
+| Pipeline health | Lag, gaps, heartbeats, schemas, checkpoints | No events does not prove no changes |
 
-### 4.2. Ai thay đổi quyền của ai?
+### 4.2. Who changed whose privileges?
 
-Cần tách initiator, approver, executor và subject. Một service thực thi nhiều lệnh không có nghĩa service đó là người khởi tạo mọi thay đổi.
+Separate initiator, approver, executor, and subject. One service executing many commands does not mean that service initiated all changes.
 
-Rule tự cấp quyền phải dựa trên quan hệ danh tính có thẩm quyền giữa người khởi tạo và đối tượng nhận quyền, cùng chính sách tách nhiệm vụ. So sánh executor_ref với subject_ref có thể gây kết luận sai khi mọi thao tác đều đi qua service chung.
+Self-grant rules must rely on authoritative identity relationships between initiator and grantee, plus separation-of-duties policies. Comparing `executor_ref` with `subject_ref` can yield wrong conclusions when all commands flow through a shared service.
 
-Không lấy actor, tenant hoặc role từ claim chưa xác minh hay body client làm trường có thẩm quyền.
+Never take actor, tenant, or role from unverified claims or client bodies as authoritative fields.
 
-### 4.3. Tương quan theo scope
+### 4.3. Correlating by scope
 
-Các phép join cần tenant, principal ổn định, resource scope, change_ref và revision phù hợp. Không tương quan chỉ bằng tên hiển thị, email thô hoặc khoảng thời gian gần nhau.
+Joins require matching tenant, stable principal, resource scope, `change_ref`, and revision. Do not correlate solely by display name, raw email, or nearby timestamps.
 
-Một service hoạt động ở nhiều tenant cần được đánh giá từng scope được phép. Không gộp hành vi tenant A và B rồi làm alert lộ dữ liệu của cả hai cho người chỉ được xem A.
+A service operating across multiple tenants must be evaluated per permitted scope. Never merge behaviors from tenants A and B in ways that expose data of both to someone authorized only for A.
 
-Khi tham chiếu giả danh thay đổi khóa hoặc cách chuẩn hóa, cần phiên bản và quy tắc nối được duyệt. Không tự giả định hai ref khác nhau là hai người khác nhau, hoặc hai chuỗi giống nhau luôn cùng một thực thể.
+When pseudonymous references change keys or normalization rules, require approved versions and join rules. Do not assume two different refs are two different people, or two identical strings are always the same entity.
 
-## 5. Pipeline phát hiện và hồ sơ rule
+## 5. Detection pipeline and rule profiles
 
 ```mermaid
 flowchart LR
-    A[Nguồn quyền và audit] --> N[Xác minh nguồn và chuẩn hóa]
-    B[Approval và danh tính] --> N
-    C[Quyết định và hành động] --> N
-    N --> S[Trạng thái theo revision và scope]
-    S --> D[Delta quyền và tương quan]
-    D --> R[Rule có phiên bản]
-    R --> Q[Alert có bằng chứng và chất lượng]
-    Q --> O[Định tuyến và tiếp nhận]
-    N --> H[Theo dõi gap và độ trễ]
+    A[Permission and audit sources] --> N[Verify source and normalize]
+    B[Approvals and identities] --> N
+    C[Decisions and actions] --> N
+    N --> S[State by revision and scope]
+    S --> D[Permission delta and correlation]
+    D --> R[Versioned rules]
+    R --> Q[Alerts with evidence and quality]
+    Q --> O[Routing and intake]
+    N --> H[Track gaps and lag]
     S --> H
     R --> H
 ```
 
-### 5.1. Hợp đồng của một rule
+### 5.1. Contract of a rule
 
-Mỗi rule cần ghi:
+Each rule must document:
 
-- Mã và phiên bản rule, owner và rủi ro được xử lý.
-- Loại principal, tài nguyên và đường thay đổi thuộc phạm vi.
-- Nguồn, field, quyền tin và mức đầy đủ cần thiết.
-- Điều kiện kích hoạt, window, cách đánh giá event time và dữ liệu đến trễ.
-- Mức tác động, độ tin cậy và điều kiện thiếu dữ liệu.
-- Ngoại lệ, dedup, suppression và thời hạn áp dụng.
-- Bằng chứng phải đi kèm alert.
-- Tuyến tiếp nhận, playbook và kiểm thử.
+- Rule ID and version, owner, and addressed risks.
+- Principal types, resources, and change paths in scope.
+- Sources, fields, trust expectations, and required completeness.
+- Trigger conditions, windows, event-time evaluation, and late-data handling.
+- Impact level, confidence, and missing-data conditions.
+- Exceptions, deduplication, suppression, and active durations.
+- Evidence that must accompany alerts.
+- Intake routes, playbooks, and tests.
 
-Đây là đặc tả hành vi, không chỉ là một truy vấn trong công cụ giám sát.
+This is a behavioral specification, not merely a query inside a monitoring tool.
 
-### 5.2. Trạng thái thiếu dữ liệu
+### 5.2. Missing-data states
 
-Ví dụ kho approval không truy cập được. Detector không biết thay đổi đã được duyệt hay chưa.
+For example, the approval store is unreachable. The detector does not know whether the change was approved.
 
-Cần phân biệt `APPROVAL_MATCHED`, `APPROVAL_NOT_MATCHED` sau kiểm tra đủ điều kiện và `APPROVAL_UNKNOWN` do nguồn thiếu hoặc lỗi. Có thể cảnh báo quyền nhạy cảm tăng với ngữ cảnh chưa đủ, nhưng không khẳng định “không được phê duyệt” khi chưa xác minh.
+Distinguish `APPROVAL_MATCHED`, `APPROVAL_NOT_MATCHED` after qualifying verification, and `APPROVAL_UNKNOWN` due to missing or failing sources. Sensitive privilege increases can still trigger alerts with insufficient context per policy, but never assert "unapproved" when unverified.
 
-Nếu snapshot policy quá cũ, ghi `BASELINE_STALE`. Nếu thiếu một revision, ghi `REVISION_GAP`. Các cờ này hỗ trợ triage và có thể kích hoạt cảnh báo sức khỏe riêng.
+If a policy snapshot is stale, record `BASELINE_STALE`. If a revision is missing, record `REVISION_GAP`. These flags assist triage and can trigger separate health alerts.
 
-Thiếu dữ liệu không được làm hệ thống im lặng báo xanh.
+Missing data must never make the system silently report green.
 
-## 6. Danh mục rule minh họa
+## 6. Illustrative rule catalog
 
-### 6.1. PE-01 — Quyền nhạy cảm tăng ngoài nội dung phê duyệt
+### 6.1. PE-01 — Sensitive privilege increase outside approved content
 
-Điều kiện:
+Conditions:
 
-1. Có thay đổi đã commit hoặc quyền hiệu lực được xác minh.
-2. Delta có khả năng nhạy cảm trong danh mục, như xuất dữ liệu tenant hoặc sửa phân quyền.
-3. Nội dung thay đổi không khớp phê duyệt hợp lệ trong phạm vi đã kiểm tra.
+1. A committed change or verified effective privilege exists.
+2. The delta includes a sensitive capability in the catalog, such as exporting tenant data or editing access controls.
+3. Change content does not match a valid approval within the checked scope.
 
-Approval phải khớp subject, scope, quyền, điều kiện, thời hạn và phiên bản liên quan. Cùng change_ref hoặc role_id không đủ nếu nội dung đã bị đổi.
+Approvals must match subject, scope, privileges, conditions, expiration, and relevant versions. Matching `change_ref` or `role_id` alone is insufficient if the underlying content was altered.
 
-Nếu nguồn approval chưa đủ, tạo alert với trạng thái ngữ cảnh chưa xác định theo chính sách, thay vì tự chuyển thành trường hợp đã duyệt hoặc kết luận không được duyệt.
+If approval sources are insufficient, generate an alert with undetermined context per policy rather than automatically treating it as approved or concluding unapproved.
 
-### 6.2. PE-02 — Tự tăng quyền hoặc vi phạm tách nhiệm vụ
+### 6.2. PE-02 — Self-escalation or separation-of-duties violation
 
-Phát hiện người khởi tạo nhận thêm khả năng nhạy cảm, hoặc quan hệ phê duyệt vi phạm chính sách tách nhiệm vụ đã định.
+Detects an initiator receiving additional sensitive capabilities, or an approval relationship violating defined separation-of-duties policies.
 
-Ngoại lệ khẩn cấp phải có hồ sơ, scope, thời hạn và quy trình riêng. Không có ngoại lệ kiểu “mọi thay đổi của nhóm admin đều bỏ qua”.
+Emergency exceptions require records, scope, expiration, and separate workflows. Never allow blanket exceptions such as "ignore all changes by the admin group."
 
-Hai tài khoản khác nhau chưa chắc là hai người độc lập. Rule cần dùng quan hệ danh tính được hệ thống xác định và ghi giới hạn khi chưa có dữ liệu đó.
+Two distinct accounts are not necessarily two independent people. Rules must use system-verified identity relationships and record limitations when that data is unavailable.
 
-### 6.3. PE-03 — Quyền tăng gián tiếp hoặc ảnh hưởng diện rộng
+### 6.3. PE-03 — Indirect escalation or broad-blast-radius changes
 
-Kích hoạt khi role definition, nhóm lồng nhau, resource policy hoặc chuỗi ủy quyền mở thêm khả năng nhạy cảm.
+Triggers when role definitions, nested groups, resource policies, or delegation chains add sensitive capabilities.
 
-Alert cần manifest hoặc mô tả tập bị ảnh hưởng, phiên bản trước/sau và mức đầy đủ. Nếu phạm vi lớn cần xử lý theo batch, phải giữ trạng thái PENDING/PARTIAL và theo dõi đến hoàn tất.
+Alerts need a manifest or description of the affected set, before/after versions, and completeness level. If large scopes require batch processing, maintain a PENDING/PARTIAL status and track to completion.
 
-Không âm thầm chỉ xét 500 principal đầu rồi báo toàn hệ thống không có vấn đề. Có thể phát cảnh báo sớm về thay đổi rủi ro, sau đó bổ sung kết quả đánh giá phạm vi.
+Do not silently evaluate only the first 500 principals and report the rest of the system as clean. An early alert can be emitted for a risky change, followed by supplemental scope-evaluation results.
 
-### 6.4. PE-04 — Có quyền mới rồi sử dụng nhạy cảm
+### 6.4. PE-04 — New privilege followed by sensitive usage
 
-Ví dụ window là **10 phút theo event time**:
-
-```text
-quyền nhạy cảm tăng
-    + cùng subject và tenant
-    + hành động thuộc scope được mở rộng
-    + kết quả thực thi nhạy cảm được quan sát trong 10 phút
-    -> alert tương quan
-```
-
-Cần phân biệt “request xuất được tiếp nhận” với “dữ liệu đã phát hành”. Alert ghi loại bằng chứng cụ thể.
-
-Tương quan này nâng mức quan tâm, không tự chứng minh hành vi xấu. Một thay đổi hợp lệ có thể được sử dụng ngay. Approval và bối cảnh vẫn là đầu vào triage, không phải lý do bỏ qua mọi bằng chứng khác.
-
-### 6.5. PE-05 — Quyền xuất hiện lại sau thu hồi
-
-Phát hiện quyền nhạy cảm được cấp lại qua lệnh cũ, revision lùi hoặc trạng thái restore không khớp thu hồi có thẩm quyền.
-
-Cần lịch sử và nguồn quyền hiện hành. Nếu thấy sử dụng quyền cũ sau thu hồi nhưng chưa chứng minh có cấp lại, dùng loại tín hiệu riêng như `POST_REVOCATION_PRIVILEGE_USE`, không khẳng định đã có mutation mới.
-
-Độ trễ cache chỉ được coi nằm trong dự kiến khi phù hợp hợp đồng độ mới. Vượt giới hạn cần được cảnh báo theo chính sách, không bỏ qua vô hạn vì “eventual consistency”.
-
-### 6.6. PE-06 — Trạng thái quyền tăng nhưng thiếu đường thay đổi chuẩn
-
-Đối soát phát hiện nguồn quyền hoặc điểm kiểm soát có khả năng nhạy cảm tăng nhưng không liên kết được audit/command chuẩn trong phạm vi đã xác định.
-
-Có thể là bypass, lỗi instrumentation hoặc gap pipeline. Alert ghi các khả năng và chất lượng bằng chứng; không tự quy kết actor nếu chỉ có tài khoản kết nối hệ thống.
-
-Rule cần nguồn đối soát đủ độc lập và định nghĩa mức bao phủ. So sánh hai bản sao cùng nhận từ một producer thiếu sự kiện không tự chứng minh không có bypass.
-
-## 7. Thời gian, thứ tự và tương quan
-
-### 7.1. Giữ cả event time và processing time
-
-Event time là thời gian hành vi được nguồn có thẩm quyền ghi. Processing time mô tả lúc pipeline tiếp nhận, đánh giá hoặc tạo alert.
-
-Các mốc cần thiết gồm:
+Example window is **10 minutes in event time**:
 
 ```text
-t_occurred       : hành vi đủ điều kiện thực sự được nguồn ghi
-t_available     : bằng chứng cần thiết đã sẵn sàng cho detector
-t_alert_created : detector tạo alert
-t_delivery_ack  : tuyến nhận xác nhận tiếp nhận thông báo
-t_human_ack     : người chịu trách nhiệm xác nhận xử lý
+sensitive privilege increase
+    + same subject and tenant
+    + action within expanded scope
+    + sensitive execution result observed within 10 minutes
+    -> correlated alert
 ```
 
-Khi một rule cần nhiều sự kiện, mốc hành vi đủ điều kiện là lúc bộ điều kiện đã hình thành, không mặc định là sự kiện đầu tiên.
+Distinguish "export request accepted" from "data released." Alerts record the specific evidence type.
 
-Ví dụ PE-04 có grant ở phút 0 và hành động nhạy cảm ở phút 9. Không thể yêu cầu alert tương quan đó xuất hiện 60 giây sau grant khi hành động chưa xảy ra. Tuy nhiên, PE-01 hoặc PE-03 có thể đã đủ điều kiện cảnh báo sớm từ cấu hình thay đổi.
+This correlation raises concern; it does not prove malicious behavior. A legitimate change may be used immediately. Approvals and context remain inputs to triage, not reasons to ignore all other evidence.
 
-### 7.2. Tách các loại độ trễ
+### 6.5. PE-05 — Privilege reappearing after revocation
 
-| Chỉ số | Công thức khái niệm | Cho biết |
-| --- | --- | --- |
-| Thu thập | t_available trừ mốc sự kiện đủ điều kiện | Độ trễ nguồn và pipeline |
-| Đánh giá | t_alert_created trừ t_available | Độ trễ detector sau khi đủ đầu vào |
-| Chuyển thông báo | t_delivery_ack trừ t_alert_created | Độ trễ tuyến nhận |
-| Tiếp nhận con người | t_human_ack trừ t_delivery_ack | Khả năng đáp ứng của người chịu trách nhiệm |
-| Tổng quan sát được | t_delivery_ack trừ mốc sự kiện đủ điều kiện | Thời gian từ tín hiệu tới tuyến tiếp nhận |
+Detects sensitive privileges re-granted via stale commands, rolled-back revisions, or restore states conflicting with authoritative revocations.
 
-Các phép trừ giữa hệ thống cần chất lượng đồng hồ phù hợp. Nếu thời gian không đủ tin cậy, phải đánh dấu giới hạn đo; không sửa timestamp để chỉ số đạt mục tiêu.
+Requires history and current permission state. If old privileges are used after revocation without proving a re-grant occurred, use a separate signal type such as `POST_REVOCATION_PRIVILEGE_USE` rather than claiming a new mutation happened.
 
-Đo từ t_available mà bỏ qua hàng giờ log chưa tới có thể làm detector trông nhanh nhưng phát hiện thực tế vẫn muộn. Cần báo cả lag nguồn và độ trễ đánh giá.
+Cache staleness is acceptable only within freshness contracts. Exceeding limits must trigger policy alerts rather than being ignored indefinitely as "eventual consistency."
 
-### 7.3. Sự kiện đến trễ và revision
+### 6.6. PE-06 — Privilege state increased without standard change path
 
-Trong ví dụ, PE-04 cho phép bổ sung sự kiện đến trễ trong **2 phút** so với tiến độ event time đã định. Quá khoảng đó, dữ liệu không bị bỏ âm thầm: đi vào xử lý hồi cứu hoặc cơ chế cập nhật kết quả theo chính sách.
+Reconciliation detects that a permission source or enforcement point gained sensitive capabilities without linking to standard audits/commands within the defined scope.
 
-Cần định nghĩa thế nào là đủ đầu vào và lúc nào kết luận approval không khớp. Approval đến muộn hoặc nguồn bị lỗi không được biến thành bằng chứng chắc chắn “không được phê duyệt”.
+This may indicate bypasses, instrumentation bugs, or pipeline gaps. Alerts state possibilities and evidence quality; never attribute to a human actor if only a system connection account is known.
 
-State store áp dụng revision theo phạm vi nguồn. Sự kiện cũ có thể cần để tái dựng lịch sử nhưng không được ghi đè trạng thái hiện hành mới hơn chỉ vì nó đến sau.
+Rules require sufficiently independent reconciliation sources and defined coverage. Comparing two copies fed from the same event-dropping producer does not prove absence of bypasses.
 
-### 7.4. Chống đếm lặp và gom alert
+## 7. Time, ordering, and correlation
 
-Cùng event truyền lại giữ event_id. Một sự kiện mới, một change khác hoặc một hành động khác vẫn phải được nhận diện.
+### 7.1. Preserve both event time and processing time
 
-Khóa finding có thể dựa trên tenant, subject, change_ref, rule_id, rule_version và loại bằng chứng. Các sự kiện liên quan có thể cập nhật cùng một finding theo hợp đồng, kèm lịch sử bổ sung.
+Event time is when behavior was recorded by an authoritative source. Processing time describes when the pipeline ingested, evaluated, or generated alerts.
 
-Không dedup chỉ theo tên role hoặc “cùng tenant trong một giờ”. Cách đó có thể che nhiều principal, scope hoặc loại quyền tăng khác nhau.
+Required milestones include:
 
-Khi nâng cấp rule, kết quả đánh giá mới cần liên kết phiên bản và finding trước nếu phù hợp. Không giả là cùng một lần chạy cũ hoặc tự phát nhiều thông báo giống nhau mà không có thay đổi có ý nghĩa.
+```text
+t_occurred      : qualifying behavior actually recorded by source
+t_available     : required evidence ready for detector
+t_alert_created : detector creates alert
+t_delivery_ack  : intake route acknowledges notification receipt
+t_human_ack     : accountable person acknowledges handling
+```
 
-## 8. Ngoại lệ, suppression và chất lượng cảnh báo
+When a rule needs multiple events, the qualifying behavior timestamp is when the condition set formed, not automatically the first event.
 
-### 8.1. Approval phải khớp nội dung
+For example, PE-04 has a grant at minute 0 and a sensitive action at minute 9. You cannot demand that correlated alert appear 60 seconds after the grant before the action occurred. However, PE-01 or PE-03 may already qualify for early alerting from the configuration change.
 
-Một ngoại lệ hợp lệ cần scope, chủ thể, quyền, thời hạn, nguồn phê duyệt và owner. Nó không chỉ là chuỗi “maintenance” trong message.
+### 7.2. Separating latency types
 
-Ví dụ ngoại lệ cho service triển khai role revision 8 tại tenant A không bao phủ:
+| Metric | Conceptual formula | What it indicates |
+|---|---|---|
+| Collection | `t_available` minus qualifying event milestone | Source and pipeline lag |
+| Evaluation | `t_alert_created` minus `t_available` | Detector latency once inputs are complete |
+| Notification delivery | `t_delivery_ack` minus `t_alert_created` | Intake route latency |
+| Human acknowledgment | `t_human_ack` minus `t_delivery_ack` | Responsiveness of accountable people |
+| Total observable | `t_delivery_ack` minus qualifying event milestone | Time from signal to intake route |
 
-- Revision 9 có thêm quyền khác.
+Cross-system subtractions require adequate clock quality. If clocks are untrustworthy, flag measurement bounds; never adjust timestamps to make metrics hit targets.
+
+Measuring from `t_available` while ignoring hours of undelivered logs makes the detector look fast while real detection remains late. Report both source lag and evaluation latency.
+
+### 7.3. Late events and revisions
+
+In this example, PE-04 allows late event additions up to **2 minutes** behind defined event-time progress. Beyond that, data is not silently dropped: it enters retroactive processing or policy-governed result updates.
+
+Define what constitutes sufficient input and when approval mismatch is concluded. Late approvals or source errors must never turn into certain proof of "unapproved."
+
+State stores apply revisions within source scope. Old events may be needed to reconstruct history, but must never overwrite newer current state simply because they arrived later.
+
+### 7.4. Preventing double-counting and grouping alerts
+
+Redelivered identical events keep the same `event_id`. New events, different changes, or different actions must still be recognized.
+
+Finding keys can be based on tenant, subject, `change_ref`, `rule_id`, `rule_version`, and evidence type. Related events can update the same finding per contract, with appended history.
+
+Do not deduplicate solely by role name or "same tenant within an hour." That hides multiple distinct principals, scopes, or privilege increases.
+
+When upgrading rules, new evaluation results should link versions and prior findings where appropriate. Never masquerade as an old run or blast identical notifications without meaningful changes.
+
+## 8. Exceptions, suppression, and alert quality
+
+### 8.1. Approvals must match exact content
+
+A valid exception needs scope, principal, privileges, expiration, approval source, and owner. It is not merely a string "maintenance" in a message.
+
+For example, an exception for a service deploying role revision 8 in tenant A does not cover:
+
+- Revision 9 adding different privileges.
 - Tenant B.
-- Principal khác.
-- Thời gian sau khi ngoại lệ hết hạn.
-- Một hành động nhạy cảm ngoài scope đã duyệt.
+- Another principal.
+- Times after the exception expires.
+- A sensitive action outside approved scope.
 
-Hệ thống kiểm tra ngoại lệ ở thời điểm sự kiện và theo phiên bản phù hợp. Việc response sau này cần làm gì vẫn phải xem trạng thái hiện hành.
+The system evaluates exceptions at event time and matching version. What downstream responses should do must still inspect current state.
 
-### 8.2. Suppression không xóa bằng chứng
+### 8.2. Suppression does not erase evidence
 
-Có thể giảm thông báo lặp cho cùng finding hoặc điều chỉnh định tuyến trong cửa sổ được duyệt. Sự kiện và kết quả đánh giá vẫn cần được giữ theo chính sách.
+Repeated notifications for the same finding can be throttled or rerouted within an approved window. Events and evaluation results must still be retained per policy.
 
-Suppression cần người có thẩm quyền, lý do tham chiếu, thời hạn và scope. Khi hết hạn hoặc có dấu hiệu mới như sử dụng quyền nhạy cảm, hệ thống đánh giá lại theo hợp đồng.
+Suppressions need an authorized person, referenced rationale, expiration, and scope. Upon expiration or new signs such as sensitive privilege usage, the system re-evaluates per contract.
 
-Không cho operator hoặc producer tự thêm nhãn “ignore” rồi bỏ mọi rule. Thay đổi suppression và rule cũng là hành động quản trị cần audit.
+Do not let operators or producers arbitrarily add an "ignore" label and skip all rules. Suppression and rule edits are administrative actions requiring audit.
 
-### 8.3. Tác động và độ tin cậy là hai chiều
+### 8.3. Impact and confidence are two dimensions
 
-| Tình huống | Tác động tiềm năng | Mức chắc chắn về bằng chứng | Cách diễn đạt |
-| --- | --- | --- | --- |
-| Quyền quản trị toàn nền tảng được xác minh tăng, không khớp approval | Rất cao | Cao nếu nguồn và phạm vi đầy đủ | Tăng quyền quản trị ngoài nội dung đã xác minh |
-| Role nhạy cảm đổi, chưa tính đủ tập ảnh hưởng | Có thể rất cao | Một phần | Candidate với phạm vi còn đang đánh giá |
-| Nguồn quyền khác audit, pipeline đang có gap | Cao tùy quyền | Chưa đủ kết luận nguyên nhân | Thay đổi quyền chưa có chuỗi bằng chứng đầy đủ |
-| Thay đổi đã duyệt đúng nội dung, không có dấu hiệu khác | Theo quyền được cấp | Bằng chứng thay đổi rõ, dấu hiệu bất thường thấp | Ghi nhận hoặc xử lý theo chính sách tương ứng |
-| Actor tự khai tên người khác, nguồn không được xác minh | Chưa xác định | Thấp | Không quy kết principal từ dữ liệu tự khai |
+| Situation | Potential impact | Evidence certainty | How to express |
+|---|---|---|---|
+| Platform-wide admin privilege verified increased, no matching approval | Very high | High if sources and scope are complete | Admin privilege increase outside verified content |
+| Sensitive role changed, full affected set not yet computed | Potentially very high | Partial | Candidate with scope still under evaluation |
+| Permission source differs from audit, pipeline has gaps | High depending on privilege | Insufficient to conclude root cause | Privilege change lacking complete evidence chain |
+| Approved change matching exact content, no other signs | Per granted privilege | Clear change evidence, low anomaly signal | Record or handle per corresponding policy |
+| Self-asserted actor naming another person, unverified source | Undetermined | Low | Do not attribute principal from self-asserted data |
 
-Không hạ tác động xuống thấp chỉ vì thiếu dữ liệu. Cần thể hiện tác động tiềm năng và mức chắc chắn riêng để người tiếp nhận chọn bước xử lý phù hợp.
+Never downgrade impact to low simply because data is missing. Express potential impact and certainty separately so recipients pick appropriate next steps.
 
-## 9. Hợp đồng alert và bảo vệ bằng chứng
+## 9. Alert contract and evidence protection
 
-### 9.1. Schema minh họa
+### 9.1. Illustrative schema
 
 ```json
 {
@@ -337,27 +337,27 @@ Không hạ tác động xuống thấp chỉ vì thiếu dữ liệu. Cần th�
 }
 ```
 
-`NOT_MATCHED` trong ví dụ là kết quả kiểm tra đủ điều kiện theo hợp đồng, không phải mặc định khi không truy cập được kho approval.
+`NOT_MATCHED` in this example is a qualifying check outcome per contract, not the default when the approval store is unreachable.
 
-### 9.2. Alert đủ để hành động, không chứa mọi dữ liệu
+### 9.2. Alerts suffice for action without containing all data
 
-Người tiếp nhận cần biết quyền tăng, subject, scope, mốc thời gian, loại bằng chứng, trạng thái approval và giới hạn kết luận.
+Recipients need to know which privilege increased, subject, scope, timestamps, evidence type, approval status, and conclusion limits.
 
-Chi tiết đầy đủ nên nằm trong kho có phân quyền. Không đưa token, cookie, khóa bí mật, payload dữ liệu xuất hoặc toàn bộ diff nhạy cảm vào thông báo.
+Full details belong in an authorized store. Never put tokens, cookies, secret keys, exported data payloads, or full sensitive diffs in notifications.
 
-Tham chiếu không tự là quyền truy cập. Người biết alert_id hoặc evidence_manifest_ref vẫn phải được xác thực và phân quyền theo tenant, nhiệm vụ và mức chi tiết.
+References do not grant access. Anyone holding `alert_id` or `evidence_manifest_ref` must still be authenticated and authorized by tenant, role, and detail level.
 
-Thông điệp hoặc lý do tự do từ nguồn là dữ liệu chưa tin. Hiển thị an toàn; không thực thi nội dung, không lấy lệnh phản ứng hay liên kết playbook tùy ý từ chuỗi log.
+Free-text messages or reasons from sources are untrusted data. Render safely; never execute content or take arbitrary response commands or playbook links from log strings.
 
-### 9.3. Lịch sử finding
+### 9.3. Finding history
 
-Khi có thêm bằng chứng, có thể nâng mức, thay trạng thái triage hoặc bổ sung phạm vi bằng sự kiện cập nhật có nguồn.
+When new evidence arrives, severity can be escalated, triage status updated, or scope appended via sourced update events.
 
-Không sửa ngược một alert ban đầu thiếu dữ liệu thành như thể đã có đầy đủ ngay từ đầu. Cần giữ phiên bản đánh giá, thời điểm bổ sung và liên kết tới bằng chứng.
+Never retroactively rewrite an initial data-deficient alert as if full data existed from the start. Keep evaluation versions, addition timestamps, and links to evidence.
 
-## 10. Định tuyến, tiếp nhận và phản ứng
+## 10. Routing, intake, and response
 
-### 10.1. Vòng đời từ tạo alert tới xử lý
+### 10.1. Lifecycle from alert creation to handling
 
 ```mermaid
 stateDiagram-v2
@@ -371,180 +371,180 @@ stateDiagram-v2
     INVESTIGATING --> CLOSED_WITH_REASON
 ```
 
-Cần trạng thái lỗi chuyển tin, retry và escalation trong triển khai thực tế. DELIVERY_ACCEPTED chỉ nghĩa tuyến nhận đã chấp nhận, không phải người đã đọc hoặc xử lý.
+Real implementations need delivery failure states, retries, and escalations. `DELIVERY_ACCEPTED` only means the intake route accepted it, not that a human read or handled it.
 
-Hệ thống phải có owner cho từng scope và mức độ. Tenant được quản trị bởi khách hàng có thể có tuyến khác với hạ tầng dùng chung; không gửi bằng chứng tenant B cho người chỉ có quyền tenant A.
+The system must assign owners per scope and severity. Customer-managed tenants may have different routes than shared infrastructure; never send tenant B evidence to someone authorized only for tenant A.
 
-### 10.2. Ngân sách và lỗi chuyển thông báo
+### 10.2. Budgets and notification delivery failures
 
-Ví dụ trong tải công bố:
+Example under published load:
 
-- Ít nhất 99% alert đặc quyền cao đủ đầu vào được tạo trong **60 giây từ t_available**.
-- Ít nhất 99% các alert đó được tuyến tiếp nhận xác nhận trong **30 giây từ lúc tạo**.
-- Lag thu thập, alert chưa chuyển và alert chưa được xác nhận bởi người phụ trách được theo dõi riêng.
+- At least 99% of high-privilege alerts with complete inputs are created within **60 seconds from `t_available`**.
+- At least 99% of those alerts are acknowledged by the intake route within **30 seconds of creation**.
+- Collection lag, undelivered alerts, and alerts unacknowledged by accountable humans are tracked separately.
 
-Các ngưỡng này không phải cam kết con người xử lý xong sự cố trong 90 giây. Chúng cũng không che độ trễ ở nguồn.
+These thresholds do not promise humans resolve incidents in 90 seconds. Nor do they hide source latency.
 
-Retry chuyển thông báo cần giới hạn, backoff và chống lặp. Có đường escalation khi tuyến chính lỗi, nhưng không phát rộng dữ liệu nhạy cảm cho mọi người để bù sự cố.
+Notification retries need bounds, backoff, and anti-duplication. Provide escalation paths when primary routes fail, without broadcasting sensitive data broadly to compensate for outages.
 
-### 10.3. Playbook phản ứng
+### 10.3. Response playbooks
 
-Một playbook có thể yêu cầu:
+A playbook may require:
 
-1. Xác minh nguồn, scope, chất lượng dữ liệu và phiên bản rule.
-2. Kiểm tra nội dung approval, quyền hiệu lực và hành động liên quan.
-3. Xác định subject còn quyền gì ở thời điểm hiện hành.
-4. Chọn giới hạn tác động theo chính sách, duy trì đường phục hồi cần thiết.
-5. Thu thập bằng chứng tối thiểu và đối soát sau phản ứng.
-6. Ghi kết luận, mức chắc chắn và tác động.
+1. Verifying source, scope, data quality, and rule version.
+2. Checking approval contents, effective permissions, and related actions.
+3. Determining what privileges the subject currently still holds.
+4. Selecting impact-limiting actions per policy while preserving necessary recovery paths.
+5. Collecting minimum evidence and reconciling post-response.
+6. Recording conclusions, certainty levels, and impacts.
 
-Không tự thu hồi mọi quyền của actor vì một alert có confidence thấp. Không tự hoàn tác một event cũ nếu điều đó làm cấp lại quyền đã thu hồi sau đó.
+Do not revoke all of an actor's privileges for a low-confidence alert. Never blindly revert an old event if doing so re-grants permissions revoked later.
 
-### 10.4. Nếu có phản ứng tự động
+### 10.4. If automated responses exist
 
-Phản ứng tự động cần yêu cầu riêng về thẩm quyền, scope, điều kiện kích hoạt, độ mới trạng thái, idempotency và điều kiện dừng.
+Automated responses need separate requirements for authority, scope, trigger conditions, state freshness, idempotency, and stop conditions.
 
-Alert là tín hiệu, không phải credential hoặc lệnh quản trị. Service phản ứng phải kiểm tra lại trạng thái và quyền trước thao tác, xác minh nguồn alert và giữ bằng chứng.
+Alerts are signals, not credentials or administrative commands. Response services must re-verify current state and permissions before acting, authenticate the alert source, and retain evidence.
 
-Replay dữ liệu lịch sử không được gửi lệnh cô lập hoặc thu hồi theo đường LIVE nếu chưa được quy trình riêng cho phép.
+Replaying historical data must never dispatch isolation or revocation commands on the LIVE path unless explicitly authorized by a dedicated workflow.
 
-## 11. Bộ yêu cầu bảo mật có thể kiểm chứng
+## 11. Verifiable security requirement set
 
-Bộ yêu cầu sau dành cho nền tảng minh họa.
+The following requirement set applies to the illustrative platform.
 
-| Mã | Yêu cầu và tiêu chí đo | Rủi ro | Điểm thực thi, chủ sở hữu |
-| --- | --- | --- | --- |
-| PD-01 | Mỗi rule có rủi ro, scope, nguồn, field, độ tin cậy, window, owner, playbook và test; danh mục khả năng nhạy cảm có phiên bản | R-01, R-02, R-03 | Catalog rule và thiết kế; nhóm an ninh |
-| PD-02 | Delta sử dụng định nghĩa quyền và context có phiên bản; thiếu baseline hoặc phạm vi chưa đủ được đánh dấu, không diễn giải thành không tăng quyền | R-02, R-06 | Policy projection, graph/state store; nhóm phân quyền |
-| PD-03 | Alert tách initiator, executor và subject theo dữ liệu tin cậy; join theo tenant, principal, scope và revision; không quy kết từ tên tự khai | R-06, R-09 | Normalizer, identity resolver; nhóm danh tính |
-| PD-04 | Phát hiện cả grant trực tiếp, role/policy/membership thay đổi gián tiếp, mở scope và cấp lại sau thu hồi trong phạm vi công bố | R-01, R-02, R-03, R-05 | PE-01, PE-03, PE-05, PE-06; nhóm detection |
-| PD-05 | Approval khớp đúng subject, quyền, scope, thời hạn và phiên bản; lỗi nguồn là UNKNOWN, không mặc định MATCHED hoặc NOT_MATCHED | R-01, R-06, R-07 | Approval matcher; nhóm quản lý thay đổi |
-| PD-06 | PE-04 tương quan hành động nhạy cảm trong 10 phút theo event time, phân biệt quyết định ALLOW với kết quả thực thi; dữ liệu đến trễ có cửa sổ và xử lý riêng | R-04, R-06 | Correlator và nguồn nghiệp vụ; nhóm detection |
-| PD-07 | Cùng sự kiện truyền lại không tăng finding sai; dedup/suppression không che principal, scope hoặc thay đổi độc lập; mọi ngoại lệ có scope và hạn | R-06, R-07 | Dedup, exception registry; nhóm vận hành detection |
-| PD-08 | Trong tải công bố, 99% alert đặc quyền cao đủ đầu vào được tạo trong 60 giây; lag thu thập và độ trễ tổng được báo riêng | R-04, R-08 | Evaluator và metric; nhóm nền tảng |
-| PD-09 | Trong tải công bố, 99% alert đặc quyền cao được tuyến nhận chấp nhận trong 30 giây từ lúc tạo; có owner, trạng thái lỗi và escalation | R-08 | Routing, delivery queue; nhóm vận hành |
-| PD-10 | Alert có rule_version, change/evidence refs, loại bằng chứng, tác động, confidence và chất lượng dữ liệu; không chứa bí mật hoặc payload nhạy cảm đầy đủ | R-06, R-09 | Alert serializer và kho bằng chứng; nhóm dữ liệu |
-| PD-11 | Truy vấn alert/bằng chứng, đổi rule/ngoại lệ và phản ứng được phân quyền; biết một reference không đủ để đọc hoặc sửa dữ liệu | R-07, R-09 | API, IAM và audit quản trị; nhóm phân quyền |
-| PD-12 | Theo dõi nguồn, lag, gap revision, rule lỗi, state store, routing và độ tươi đối soát; đối soát cấu hình/audit ít nhất mỗi 5 phút khi vận hành bình thường | R-05, R-06, R-08 | Health signal, PE-06, reconciler; nhóm vận hành |
-| PD-13 | Replay/restore giữ ID, phiên bản và thứ tự logic, đánh dấu HISTORICAL; không tự chuyển sang đường phản ứng LIVE | R-05, R-08 | Replay pipeline và runbook; nhóm nền tảng |
-| PD-14 | Phản ứng tự động nếu có phải xác minh nguồn, trạng thái hiện hành, quyền, scope và chống lặp; không dùng alert như lệnh cấp/thu hồi quyền | R-06, R-08 | Response service; nhóm an ninh và phân quyền |
+| ID | Requirement and measurable criteria | Risk | Enforcement point, owner |
+|---|---|---|---|
+| PD-01 | Each rule has risk, scope, sources, fields, confidence, window, owner, playbook, and tests; sensitive-capability catalog is versioned | R-01, R-02, R-03 | Rule catalog and design; security team |
+| PD-02 | Deltas use versioned privilege definitions and contexts; missing baselines or insufficient scope are flagged rather than interpreted as no increase | R-02, R-06 | Policy projection, graph/state store; authorization team |
+| PD-03 | Alerts separate initiator, executor, and subject from trusted data; join by tenant, principal, scope, and revision; never attribute from self-asserted names | R-06, R-09 | Normalizer, identity resolver; identity team |
+| PD-04 | Detects direct grants, indirect role/policy/membership changes, scope expansions, and re-grants after revocation within published scope | R-01, R-02, R-03, R-05 | PE-01, PE-03, PE-05, PE-06; detection team |
+| PD-05 | Approvals match exact subject, privileges, scope, expiration, and version; source errors yield UNKNOWN, never default MATCHED or NOT_MATCHED | R-01, R-06, R-07 | Approval matcher; change management team |
+| PD-06 | PE-04 correlates sensitive actions within 10 minutes in event time, distinguishing ALLOW decisions from execution results; late data has windows and separate handling | R-04, R-06 | Correlator and business sources; detection team |
+| PD-07 | Redelivered identical events do not multiply findings; dedup/suppression does not hide distinct principals, scopes, or independent changes; all exceptions have scope and expiration | R-06, R-07 | Dedup, exception registry; detection ops team |
+| PD-08 | Under published load, 99% of high-privilege alerts with complete inputs are created within 60 seconds; ingestion lag and total latency reported separately | R-04, R-08 | Evaluator and metrics; platform team |
+| PD-09 | Under published load, 99% of high-privilege alerts are accepted by intake route within 30 seconds of creation; owners, error states, and escalation exist | R-08 | Routing, delivery queue; operations team |
+| PD-10 | Alerts carry `rule_version`, change/evidence refs, evidence type, impact, confidence, and data quality; omit secrets and full sensitive payloads | R-06, R-09 | Alert serializer and evidence store; data team |
+| PD-11 | Querying alerts/evidence, changing rules/exceptions, and responding are authorized; knowing a reference is insufficient to read or edit data | R-07, R-09 | API, IAM, and admin audit; authorization team |
+| PD-12 | Monitor sources, lag, revision gaps, failing rules, state stores, routing, and reconciliation freshness; reconcile config/audit at least every 5 minutes in normal operations | R-05, R-06, R-08 | Health signals, PE-06, reconciler; operations team |
+| PD-13 | Replay/restore preserves IDs, versions, and logical ordering, tagged HISTORICAL; never routed automatically to LIVE response paths | R-05, R-08 | Replay pipeline and runbooks; platform team |
+| PD-14 | Automated responses, if present, verify source, current state, permissions, scope, and anti-repeat; never treat alerts as grant/revoke commands | R-06, R-08 | Response service; security and authorization teams |
 
-PD-04 cần bản đồ các đường thay đổi được quan sát và phần chưa bao phủ. PD-08 đo khi rule đủ đầu vào, không thay yêu cầu nguồn và độ trễ tổng.
+PD-04 requires a map of observed change paths and uncovered parts. PD-08 measures once rules have complete inputs, not replacing source and total-latency requirements.
 
-PD-12 chạy đối soát mỗi 5 phút không làm mọi rule trở thành rule thời gian thực 60 giây. Cần chỉ rõ đường streaming, đường định kỳ và giới hạn tương ứng.
+PD-12 running reconciliation every 5 minutes does not make all rules 60-second realtime rules. Clearly specify streaming paths, periodic paths, and their respective limits.
 
-## 12. Ma trận nghiệm thu và bằng chứng
+## 12. Acceptance matrix and evidence
 
-Kiểm thử dùng tenant, principal, quyền và tài nguyên giả trong môi trường có kiểm soát. Tập ca cần có tình huống rủi ro và tình huống hợp lệ làm đối chứng.
+Testing uses synthetic tenants, principals, privileges, and resources in controlled environments. Test sets need both risk scenarios and legitimate control cases.
 
-| Ca | Điều kiện và thao tác | Kết quả mong đợi | Yêu cầu |
-| --- | --- | --- | --- |
-| AT-01 | Grant trực tiếp khả năng nhạy cảm ngoài nội dung được duyệt | Alert đúng subject, scope, delta và trạng thái approval | PD-01, PD-04, PD-05 |
-| AT-02 | Tăng quyền qua role definition, nhóm lồng nhau hoặc bỏ điều kiện scope | Phát hiện đường gián tiếp, có phiên bản và phạm vi đánh giá | PD-02, PD-04 |
-| AT-03 | Đổi tên role hoặc refactor metadata mà quyền hiệu lực không tăng | Không kết luận tăng quyền chỉ vì tên đổi | PD-02 |
-| AT-04 | Người khởi tạo tự nhận quyền, service chung là executor | PE-02 dùng initiator/subject đúng; không quy kết mọi lệnh cho service | PD-03, PD-04 |
-| AT-05 | Thay đổi được duyệt chính xác; trường hợp khác chỉ cùng role_id nhưng scope khác | Trường hợp đúng không bị gắn nhãn unapproved; trường hợp lệch được phát hiện | PD-05 |
-| AT-06 | Kho approval lỗi hoặc baseline policy thiếu | Chất lượng UNKNOWN/INCOMPLETE rõ, không im lặng hoặc khẳng định sai | PD-02, PD-05 |
-| AT-07 | Grant rồi hành động nhạy cảm trong 10 phút; đối chứng là chỉ request được tiếp nhận | Alert phân biệt loại bằng chứng, không gọi mọi request là dữ liệu đã chuyển | PD-06 |
-| AT-08 | Event hành động đến trước event grant, event trễ trong và ngoài cửa sổ 2 phút | Tương quan theo chính sách; dữ liệu quá trễ đi đường hồi cứu, không bỏ âm thầm | PD-06, PD-13 |
-| AT-09 | Event truyền lại, hai subject khác nhau và hai thay đổi độc lập cùng tenant | Dedup đúng; không suppression nhầm các finding khác | PD-07 |
-| AT-10 | Ngoại lệ hết hạn hoặc bị đổi scope; có thêm dấu hiệu sử dụng nhạy cảm | Đánh giá lại theo hợp đồng, không bỏ mọi rule vì maintenance | PD-05, PD-07 |
-| AT-11 | Tải trong mức công bố và cố ý gây lag riêng ở nguồn, evaluator, routing | Đo tách các độ trễ, nhận ra phần lỗi; không che lag bằng chỉ số evaluator | PD-08, PD-09, PD-12 |
-| AT-12 | Tuyến nhận lỗi, phản hồi chuyển tin timeout, người chưa ack | Retry/escalation hữu hạn, không nhầm delivery ack với human ack | PD-09 |
-| AT-13 | Lệnh cũ hoặc snapshot cũ làm quyền xuất hiện lại sau thu hồi | PE-05 có lịch sử/revision đúng, không dùng event cũ làm trạng thái hiện hành | PD-04, PD-13 |
-| AT-14 | Nguồn quyền thay đổi nhưng thiếu event chuẩn | PE-06 hoặc cảnh báo gap nêu nguồn và giới hạn, không bịa actor | PD-04, PD-12 |
-| AT-15 | Tenant A mở alert/evidence tenant B; nội dung log chứa markup hoặc chỉ dẫn giả | Chặn truy cập, hiển thị dữ liệu an toàn, không thực thi nội dung | PD-10, PD-11 |
-| AT-16 | Thay đổi rule hoặc suppression không đủ quyền | Bị chặn; thay đổi hợp lệ có phiên bản và audit | PD-01, PD-07, PD-11 |
-| AT-17 | Restore state store và replay lịch sử cùng dữ liệu LIVE | Phân luồng và ID đúng, không phát lệnh phản ứng lịch sử hoặc đếm lặp sai | PD-13 |
-| AT-18 | Alert giả, trùng hoặc cũ được gửi tới service phản ứng | Không thao tác quyền nếu chưa đủ nguồn, trạng thái, scope và thẩm quyền | PD-14 |
-| AT-19 | Role nhạy cảm ảnh hưởng lượng lớn principal, đánh giá chưa xong | Alert ban đầu nêu mức đầy đủ; theo dõi batch còn lại, không báo đã kiểm tra tất cả | PD-02, PD-04 |
-| AT-20 | Heartbeat hoặc job đối soát dừng trong khi không có event mới | Có tín hiệu suy giảm, không coi im lặng là không có rủi ro | PD-12 |
+| Case | Conditions and actions | Expected outcome | Requirement |
+|---|---|---|---|
+| AT-01 | Direct grant of sensitive capability outside approved content | Alert with exact subject, scope, delta, and approval status | PD-01, PD-04, PD-05 |
+| AT-02 | Escalation via role definition, nested groups, or removing scope conditions | Indirect path detected with version and evaluation scope | PD-02, PD-04 |
+| AT-03 | Role rename or metadata refactor with no effective privilege increase | Does not conclude privilege escalation solely from name change | PD-02 |
+| AT-04 | Initiator grants self privileges via shared service executor | PE-02 uses initiator/subject accurately; does not blame every command on the service | PD-03, PD-04 |
+| AT-05 | Accurately approved change; control case with same `role_id` but different scope | Valid case not flagged unapproved; scope-mismatched case detected | PD-05 |
+| AT-06 | Approval store fails or baseline policy missing | Explicit UNKNOWN/INCOMPLETE quality; no silence or false assertion | PD-02, PD-05 |
+| AT-07 | Grant followed by sensitive action within 10 minutes; control case where request was only accepted | Alert distinguishes evidence types; does not call every request released data | PD-06 |
+| AT-08 | Action event arrives before grant event; late events inside and outside 2-minute window | Correlated per policy; overly late data takes retroactive path without silent drops | PD-06, PD-13 |
+| AT-09 | Redelivered events, two distinct subjects, and two independent changes in same tenant | Accurate dedup; no accidental suppression of distinct findings | PD-07 |
+| AT-10 | Exception expires or scope changes; supplemental sensitive usage occurs | Re-evaluated per contract; does not drop all rules for maintenance | PD-05, PD-07 |
+| AT-11 | Published load with targeted lag injected separately at source, evaluator, and routing | Latencies measured separately; failing segment identified without masking lag via evaluator metrics | PD-08, PD-09, PD-12 |
+| AT-12 | Intake route fails, delivery callback times out, human does not ack | Bounded retry/escalation; delivery ack not confused with human ack | PD-09 |
+| AT-13 | Stale command or snapshot causes privilege to reappear after revocation | PE-05 preserves accurate history/revisions; old events do not overwrite current state | PD-04, PD-13 |
+| AT-14 | Permission source changes while standard events are missing | PE-06 or gap alert names source and bounds without fabricating actors | PD-04, PD-12 |
+| AT-15 | Tenant A opens tenant B alert/evidence; log content contains markup or spoofed instructions | Access blocked, data rendered safely, instructions never executed | PD-10, PD-11 |
+| AT-16 | Unauthorized changes to rules or suppressions | Blocked; legitimate changes are versioned and audited | PD-01, PD-07, PD-11 |
+| AT-17 | Restore state store and replay historical alongside LIVE data | Proper lane separation and IDs; historical data triggers no LIVE responses or double-counts | PD-13 |
+| AT-18 | Spoofed, duplicate, or stale alerts sent to response service | No privilege changes without valid source, state, scope, and authority | PD-14 |
+| AT-19 | Sensitive role affects huge number of principals, evaluation unfinished | Initial alert states completeness level; tracks remaining batches rather than claiming all checked | PD-02, PD-04 |
+| AT-20 | Heartbeat or reconciliation job stops while no new events arrive | Degraded signal emitted; silence not treated as zero risk | PD-12 |
 
-Bằng chứng nên gồm snapshot quyền và revision, approval đã làm sạch, event đầu vào, kết quả rule, alert, lịch sử delivery và phản ứng kiểm thử. Chỉ có ảnh chụp dashboard không đủ để chứng minh delta và scope đúng.
+Evidence should include permission snapshots and revisions, sanitized approvals, input events, rule outputs, alerts, delivery histories, and test reaction outcomes. A dashboard screenshot alone cannot prove accurate deltas and scopes.
 
-Tập đối chứng cần quyền tăng hợp lệ, hành vi không tăng quyền, thay đổi tên role, nhiều tenant trùng tên principal và dữ liệu chưa đủ. Không chỉ thử những ca chắc chắn phải cảnh báo.
+Control sets need legitimate escalations, non-escalating actions, role renames, multiple tenants with identical principal names, and incomplete data. Do not test only obvious positive cases.
 
-## 13. Đo hiệu quả mà không tạo cảm giác bao phủ giả
+## 13. Measuring effectiveness without creating false coverage
 
-### 13.1. Các lớp độ bao phủ
+### 13.1. Coverage layers
 
-Cần tách:
+Separate:
 
-- Độ bao phủ nguồn: đường thay đổi và hành động nào có tín hiệu.
-- Độ bao phủ ngữ nghĩa: quyền, scope và điều kiện nào đánh giá được.
-- Độ bao phủ rule: rủi ro nào đã có logic và nghiệm thu.
-- Độ bao phủ vận hành: alert có tới đúng người, có được tiếp nhận và xử lý không.
+- Source coverage: which change paths and actions emit signals.
+- Semantic coverage: which privileges, scopes, and conditions can be evaluated.
+- Rule coverage: which risks have implemented and verified logic.
+- Operational coverage: whether alerts reach the right people and get acknowledged and handled.
 
-Một rule đạt trên dữ liệu mẫu không chứng minh mọi service có log đầy đủ. Một pipeline không mất event cũng không chứng minh rule hiểu đúng quyền kế thừa.
+A rule passing on sample data does not prove every service logs completely. A lossless pipeline also does not prove rules understand inherited permissions properly.
 
-### 13.2. False positive và false negative
+### 13.2. False positives and false negatives
 
-Precision và recall chỉ có ý nghĩa trên tập có nhãn và định nghĩa rõ. Kết quả từ một tập kiểm thử không thể tự suy rộng thành khả năng phát hiện mọi hành vi thực tế.
+Precision and recall are meaningful only on labeled sets with clear definitions. Results from one test set cannot be generalized into detection capability across all real-world behaviors.
 
-Alert được đóng vì thay đổi hợp lệ không luôn có nghĩa rule sai; rule có thể được thiết kế để yêu cầu xem xét mọi thay đổi đặc quyền cao. Cần phân biệt mục tiêu “phát hiện tăng quyền cần kiểm tra” với “kết luận hành vi xấu”.
+An alert closed as an authorized change does not always mean the rule was wrong; the rule may be designed to require review of all high-privilege changes. Distinguish "detect escalation needing review" from "conclude malicious behavior."
 
-Các ca bị bỏ sót, dữ liệu thiếu và alert chưa có kết luận phải được ghi riêng. Không coi “chưa xác nhận tấn công” là bằng chứng chắc chắn không có tấn công.
+Missed cases, missing data, and inconclusive alerts must be recorded separately. Never treat "attack unconfirmed" as definitive proof of no attack.
 
-### 13.3. Chỉ số không làm rò dữ liệu hoặc cạn tài nguyên
+### 13.3. Metrics without data leakage or resource exhaustion
 
-Có thể tổng hợp theo rule_id, phiên bản, loại bằng chứng, impact, confidence và trạng thái pipeline trong tập chiều đã duyệt.
+Aggregate by `rule_id`, version, evidence type, impact, confidence, and pipeline status across approved dimensions.
 
-Không dùng subject_ref, change_ref, email hoặc nội dung diff làm nhãn metric không giới hạn. Chi tiết cần được tra cứu qua kho có phân quyền và giới hạn tài nguyên.
+Never use `subject_ref`, `change_ref`, emails, or diff contents as unbounded metric labels. Details should be queried through authorized, resource-bounded stores.
 
-## 14. Vận hành, thay đổi rule và phục hồi
+## 14. Operations, rule changes, and recovery
 
-### 14.1. Khi phát hành rule
+### 14.1. Releasing rules
 
-Gắn rule với rủi ro, schema và phiên bản nguồn. Chạy kiểm thử hồi quy trên dữ liệu giả hoặc dữ liệu đã được phép dùng, xem xét ngoại lệ và kết quả đối chứng.
+Tie rules to risks, schemas, and source versions. Run regression tests on synthetic or authorized data, reviewing exceptions and control cases.
 
-Một giai đoạn quan sát trước khi bật phản ứng tự động có thể giúp hiểu hành vi nếu nằm trong kế hoạch. Các điều kiện bật, owner và kết thúc giai đoạn phải rõ; không để rule mãi ở chế độ không ai tiếp nhận.
+An observation phase before enabling automated responses can illuminate behavior if planned. Activation criteria, owners, and phase end conditions must be explicit; never leave rules permanently unmonitored.
 
-Khi thay đổi phiên bản, giữ lịch sử để giải thích alert cũ. Không diễn giải kết quả PE-03 v1 theo logic v4 mà không ghi đó là tái đánh giá.
+When changing versions, preserve history to explain old alerts. Do not interpret PE-03 v1 outcomes under v4 logic without flagging it as a re-evaluation.
 
-### 14.2. Khi detector suy giảm
+### 14.2. When detectors degrade
 
-Xác định lỗi ở nguồn, schema, identity resolver, baseline, correlator, rule, routing hay quyền truy vấn. Báo trạng thái suy giảm và phần rủi ro không còn được quan sát.
+Pinpoint failures in sources, schemas, identity resolvers, baselines, correlators, rules, routing, or query permissions. Report degraded status and the unmonitored risk slice.
 
-Không tắt toàn bộ cảnh báo để giảm nhiễu khi nguyên nhân là một nguồn bị lỗi. Không mặc định lấy dữ liệu tự khai thay dữ liệu tin cậy để detector tiếp tục có kết quả.
+Never mute all alerts to reduce noise when a single source fails. Never default to substituting self-asserted data for trusted data just to keep the detector producing results.
 
-Backlog, sự kiện cách ly và bằng chứng phụ có quyền và thời hạn lưu riêng; không trở thành kho dữ liệu nhạy cảm bỏ quên.
+Backlogs, quarantined events, and auxiliary evidence have separate permissions and retention limits; never let them become forgotten stores of sensitive data.
 
-### 14.3. Khi restore hoặc replay
+### 14.3. During restore or replay
 
-Khôi phục checkpoint, revision, quan hệ danh tính và phiên bản rule nhất quán. Có thể dựng projection cách ly và đối soát trước khi chuyển sang phục vụ LIVE.
+Restore checkpoints, revisions, identity relationships, and rule versions consistently. Build isolated projections and reconcile before switching to LIVE service.
 
-Dữ liệu lịch sử giữ nhãn và đường tác động riêng. Một finding quan trọng phát hiện hồi cứu cần được tiếp nhận với thời gian hành vi thật và mức trễ rõ, không giả là sự kiện vừa xảy ra.
+Historical data retains distinct tags and action lanes. Significant findings discovered retroactively must be routed with true behavior timestamps and explicit lateness—never disguised as brand-new events.
 
-Trước phản ứng, xác minh quyền hiện hành. Một grant trong dữ liệu cũ có thể đã được thu hồi hoặc thay thế; replay không phải lý do để hoàn tác trạng thái mới.
+Before responding, verify current permissions. An old grant in historical data may already be revoked or superseded; replay is no reason to undo newer valid state.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
-| --- | --- | --- |
-| Chỉ alert khi thấy chuỗi admin | Bỏ sót scope, policy và quyền gián tiếp | Danh mục khả năng, phiên bản và delta |
-| Mọi grant là tấn công đã xác nhận | Tạo kết luận vượt bằng chứng | Tách thay đổi, bất thường và kết luận triage |
-| Role_id không đổi thì coi không tăng quyền | Định nghĩa role có thể mở rộng | So sánh ngữ nghĩa và phiên bản |
-| Actor do client gửi là người gây sự cố | Quy kết sai, dễ giả mạo | Danh tính và delegation có thẩm quyền |
-| Approval nguồn lỗi thì coi đã duyệt | Bỏ lọt thay đổi rủi ro | UNKNOWN rõ và xử lý suy giảm |
-| Cùng tenant là gom một alert | Che subject và scope độc lập | Finding key và suppression có hợp đồng |
-| ALLOW được coi là dữ liệu đã xuất | Nhầm quyết định với tác dụng phụ | Phân loại loại bằng chứng |
-| Chỉ đo từ lúc detector có dữ liệu | Che hàng giờ ingest lag | Độ trễ nguồn, đánh giá, delivery và tổng riêng |
-| Delivery thành công nghĩa là người đã xử lý | Bỏ khoảng trống trách nhiệm | Trạng thái và owner tiếp nhận rõ |
-| Alert tự là lệnh thu hồi | Dữ liệu giả, trễ hoặc trùng gây thay đổi quyền sai | Kiểm tra thẩm quyền, trạng thái và chống lặp |
-| Replay đi cùng đường LIVE không phân biệt | Phản ứng lại trên hành vi cũ | Chế độ hồi cứu và tác động có kiểm soát |
-| Không có alert nghĩa là không có tăng quyền | Có thể thiếu nguồn hoặc rule đã lỗi | Health, gap và độ bao phủ riêng |
+| Mistake | Why it is dangerous | Fix |
+|---|---|---|
+| Alert only when seeing string "admin" | Misses scopes, policies, and indirect privileges | Capability catalog, versions, and deltas |
+| Every grant is a confirmed attack | Draws conclusions beyond evidence | Separate changes, anomalies, and triage verdicts |
+| Unchanged `role_id` means no escalation | Role definitions can expand | Semantic and version comparisons |
+| Client-sent actor is the incident culprit | Misattribution, trivial spoofing | Authoritative identities and delegations |
+| Approval source error means approved | Lets risky changes slip through | Explicit UNKNOWN and degraded handling |
+| Same tenant means merge into one alert | Hides independent subjects and scopes | Contracted finding keys and suppressions |
+| ALLOW treated as data exported | Confuses decisions with side effects | Classify evidence types |
+| Measure only from detector data arrival | Hides hours of ingestion lag | Separate source, evaluation, delivery, and total latencies |
+| Delivery success means human handled | Leaves accountability gaps | Explicit intake statuses and owners |
+| Alert acts as revocation command | Spoofed, late, or duplicate data corrupts privileges | Verify authority, state, and anti-repeat |
+| Replay uses LIVE lane without distinction | Re-triggers actions on stale behavior | Retroactive mode and controlled impact |
+| No alerts means no privilege escalation | Sources may be missing or rules broken | Separate health, gaps, and coverage tracking |
 
-## 16. Bài tập vận dụng
+## 16. Applied exercise
 
-Một hệ thống chỉ cảnh báo khi role mới có tên chứa “admin”. Nó không đọc phiên bản định nghĩa role. Actor lấy từ body client; approval service lỗi thì mặc định cho qua. Alert cùng tenant bị gộp trong một giờ, và mọi alert đều tự động gỡ role. Sau restore, dữ liệu cũ được replay qua đường phản ứng LIVE.
+A system alerts only when a new role's name contains "admin." It does not read role-definition versions. Actor comes from client request bodies; approval service failures default to pass. Alerts in the same tenant are merged over one hour, and every alert automatically removes the role. After a restore, old data is replayed down the LIVE response path.
 
-Hãy xây dựng:
+Design:
 
-1. Bảng rủi ro và scope nguồn cần quan sát.
-2. Định nghĩa quyền tăng trực tiếp, gián tiếp, mở scope và cấp lại sau thu hồi.
-3. Ba rule có nguồn, window, mức đầy đủ, ngoại lệ và bằng chứng cụ thể.
-4. Schema alert phân biệt tác động, confidence, approval và chất lượng dữ liệu.
-5. Sáu yêu cầu đo được về tương quan, độ trễ, dedup, phân quyền và phục hồi.
-6. Bộ kiểm thử có ca rủi ro, ca hợp lệ, nguồn lỗi và replay không gây thay đổi quyền sai.
+1. A risk table and source scopes to observe.
+2. Definitions for direct escalation, indirect escalation, scope expansion, and re-grant after revocation.
+3. Three rules specifying sources, windows, completeness requirements, exceptions, and concrete evidence.
+4. An alert schema distinguishing impact, confidence, approval status, and data quality.
+5. Six measurable requirements covering correlation, latency, deduplication, authorization, and recovery.
+6. A test suite covering risk cases, legitimate cases, failing sources, and replay without causing improper privilege changes.
 
-Khi tự đánh giá, kiểm tra alert có giải thích được quyền nào tăng, của ai, trong phạm vi nào và bằng chứng mạnh tới đâu. Một cơ chế phát hiện tốt cần vừa giúp người phụ trách hành động kịp thời, vừa giữ đúng ranh giới dữ liệu, thẩm quyền và giới hạn kết luận.
+When self-evaluating, check whether alerts explain which privilege increased, for whom, in which scope, and how strong the evidence is. Good detection both enables timely action by owners and preserves strict boundaries on data, authority, and conclusion limits.

@@ -1,172 +1,172 @@
-# Authentication context cho authorization — Dùng ngữ cảnh xác thực trong quyết định cấp quyền
+# Authentication Context for Authorization — Using Authentication Context in Access Control Decisions
 
-> **Chương:** Authorization boundary  
-> **Chủ đề:** Authentication context cho authorization  
-> **Phạm vi:** Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này giải thích cách chuyển kết quả xác thực đã được kiểm chứng thành ngữ cảnh đáng tin cậy cho quyết định authorization, gồm thời điểm và phương thức xác thực, mức assurance, trạng thái phiên, thiết bị, môi trường, tenant và hành động được yêu cầu.
+> **Chapter:** Authorization boundary  
+> **Topic:** Authentication context for authorization  
+> **Scope:** A lesson in the SECURITY_AUTHENTICATION_FUNDAMENTALS module, exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. This lesson explains how to turn verified authentication results into a trustworthy context for authorization decisions, including authentication time and method, assurance level, session state, device, environment, tenant, and the requested action.
 
-## 1. Authentication context cho authorization là gì?
+## 1. What is authentication context for authorization?
 
-**Authentication context** là tập thuộc tính mô tả một lần xác thực và trạng thái xác thực hiện tại của principal. Nó có thể bao gồm issuer, subject, thời điểm xác thực, phương thức đã dùng, mức assurance theo hợp đồng, kết quả user verification, tuổi của phiên và một số tín hiệu môi trường đã được xác minh.
+An **authentication context** is the set of attributes describing an authentication event and the current authentication state of a principal. It may include the issuer, subject, authentication time, methods used, contracted assurance level, user verification result, session age, and certain verified environmental signals.
 
-**Authorization** quyết định principal có được phép thực hiện một hành động trên một tài nguyên cụ thể trong bối cảnh hiện tại hay không. Policy có thể cần biết người dùng vừa xác thực bằng passkey, lần xác thực gần nhất đã cách đây bao lâu, session có bị thu hồi không, thiết bị có đáp ứng yêu cầu quản lý không và request đang nhắm tới tenant/resource nào.
+**Authorization** decides whether a principal is permitted to perform an action on a specific resource in the current context. A policy may need to know whether the user just authenticated with a passkey, how long ago the most recent authentication occurred, whether the session has been revoked, whether the device satisfies management requirements, and which tenant/resource the request targets.
 
-Ví dụ, Mai đã đăng nhập vào hệ thống quản trị bằng passkey. Cô có quyền quản lý thành viên, nhưng thao tác cấp quyền Owner cho một người khác có rủi ro cao. Policy có thể yêu cầu lần xác thực gần nhất đủ mới, phương thức đáp ứng mức chống phishing đã được tổ chức chấp thuận và thiết bị đáp ứng posture policy. Nếu ngữ cảnh hiện tại không đủ, hệ thống yêu cầu step-up trước khi đánh giá lại quyền.
+For example, Mai signed in to an administration system with a passkey. She has permission to manage members, but granting the Owner role to another person is high risk. A policy may require that the most recent authentication be sufficiently fresh, that the method satisfy the organization's approved phishing-resistant level, and that the device satisfy the posture policy. If the current context is insufficient, the system requires step-up authentication before re-evaluating permissions.
 
-Authentication context giúp policy trả lời câu hỏi **“Trong điều kiện xác thực nào principal đang yêu cầu hành động?”**. Nó không tự trả lời câu hỏi **“Principal có quyền thực hiện hành động này không?”**.
+Authentication context helps the policy answer the question **"Under what authentication conditions is the principal requesting the action?"**. It does not by itself answer the question **"Is the principal permitted to perform this action?"**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt authentication context với identity, session, authorization và risk score.
-2. Nhận diện các thuộc tính xác thực có thể được dùng trong policy.
-3. Hiểu semantics và giới hạn của auth_time, acr, amr và User Verification.
-4. Gắn context đã xác minh với principal và session phía server.
-5. Thiết kế policy dựa trên action, resource, tenant, freshness và assurance.
-6. Phân biệt thuộc tính xác thực với tín hiệu thiết bị, mạng và hành vi.
-7. Dùng PDP/PEP và ABAC để đánh giá context có kiểm soát.
-8. Ngăn spoofing, stale context, downgrade, confused deputy và rò rỉ giữa tenant.
-9. Thiết kế step-up, audit và kiểm thử cho authorization phụ thuộc context.
+1. Distinguish authentication context from identity, session, authorization, and risk score.
+2. Identify authentication attributes that can be used in policy.
+3. Understand the semantics and limitations of auth_time, acr, amr, and User Verification.
+4. Bind verified context to a server-side principal and session.
+5. Design policies based on action, resource, tenant, freshness, and assurance.
+6. Distinguish authentication attributes from device, network, and behavioral signals.
+7. Use PDP/PEP and ABAC to evaluate context in a controlled manner.
+8. Prevent spoofing, stale context, downgrade, confused deputy, and cross-tenant leakage.
+9. Design step-up authentication, auditing, and testing for context-dependent authorization.
 
-## 2. Authentication, authentication context và authorization
+## 2. Authentication, authentication context, and authorization
 
-Ba bước liên quan nhưng có mục tiêu khác nhau:
+Three related steps have different goals:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Chủ thể đã chứng minh quyền kiểm soát credential hợp lệ chưa? | Assertion passkey được xác minh thành công. |
-| **Authentication context** | Lần xác thực được thực hiện khi nào, bằng phương thức và assurance nào? | auth_time, acr/amr theo semantics của issuer, UV flag đã xác minh. |
-| **Authorization** | Principal có được phép làm hành động này trên tài nguyên này không? | Mai có thể cấp role Editor trong tenant A nhưng không thể cấp Owner trong tenant B. |
+| **Authentication** | Has the subject proven control over a valid credential? | A passkey assertion is verified successfully. |
+| **Authentication context** | When, by what method, and at what assurance level was authentication performed? | auth_time, acr/amr per issuer semantics, verified UV flag. |
+| **Authorization** | Is the principal permitted to perform this action on this resource? | Mai can grant the Editor role in tenant A but cannot grant Owner in tenant B. |
 
-Một authentication thành công chỉ xác lập principal và kết quả xác thực theo policy. Authorization còn cần kiểm tra quyền, phạm vi, quan hệ tài nguyên, trạng thái account, tenant, điều kiện nghiệp vụ và các thuộc tính môi trường.
+A successful authentication only establishes the principal and the authentication result according to policy. Authorization also needs to check permissions, scope, resource relationships, account state, tenant, business conditions, and environmental attributes.
 
-Ví dụ, người dùng có session hợp lệ không đồng nghĩa được đọc mọi hồ sơ. Người dùng có MFA cũng không tự động trở thành administrator. Role trong token hoặc context không nên được tin nếu issuer, audience, nguồn phát hành và quy tắc mapping chưa được xác minh.
+For example, a user having a valid session does not imply they may read every record. A user having MFA does not automatically make them an administrator. Roles in a token or context should not be trusted if the issuer, audience, issuing source, and mapping rules have not been verified.
 
-## 3. Những thành phần có thể tạo nên authentication context
+## 3. Components that can form an authentication context
 
-Tùy ứng dụng và giao thức, context có thể gồm:
+Depending on the application and protocol, the context may include:
 
-| Thuộc tính | Ý nghĩa | Nguồn cần tin cậy |
+| Attribute | Meaning | Source to trust |
 | --- | --- | --- |
-| Principal | Account nội bộ đã được xác định | Authentication service hoặc federation mapping đã xác minh |
-| Issuer | Hệ thống phát hành assertion/token | Cấu hình issuer tin cậy và kiểm tra chữ ký |
-| Subject | Định danh người dùng trong issuer | Claim đã xác minh; mapping theo issuer + subject |
-| Authentication time | Thời điểm người dùng thực sự được xác thực | Claim/protocol đã xác minh hoặc event nội bộ |
-| Authentication method | Phương thức hoặc nhóm phương thức đã dùng | Authenticator/verifier result và semantics đã thỏa thuận |
-| Authentication context class | Lớp/ngữ cảnh xác thực do issuer định nghĩa | ACR contract và issuer configuration |
-| User verification | Authenticator đã thực hiện UV theo giao thức hay chưa | WebAuthn authenticator data đã xác minh |
-| Session state | Phiên còn active, revoked hay expired | Session store có thẩm quyền |
-| Session age | Thời gian từ lần xác thực hoặc hoạt động gần nhất | Server timestamp và session policy |
-| Device posture | Trạng thái thiết bị do nguồn quản lý báo cáo | MDM/attestation connector đã xác thực, có freshness |
-| Network context | Thuộc tính mạng và risk signal | Hạ tầng ingress/proxy tin cậy |
-| Request context | Action, resource, tenant và transaction | API/backend đã xác định và kiểm tra |
+| Principal | Identified internal account | Authentication service or verified federation mapping |
+| Issuer | System that issued the assertion/token | Trusted issuer configuration and signature verification |
+| Subject | User identifier within the issuer | Verified claim; mapped by issuer + subject |
+| Authentication time | Time when the user was actually authenticated | Verified claim/protocol or internal event |
+| Authentication method | Method or group of methods used | Authenticator/verifier result and agreed semantics |
+| Authentication context class | Authentication class/context defined by the issuer | ACR contract and issuer configuration |
+| User verification | Whether the authenticator performed UV per the protocol | Verified WebAuthn authenticator data |
+| Session state | Whether the session is active, revoked, or expired | Authoritative session store |
+| Session age | Time since the most recent authentication or activity | Server timestamp and session policy |
+| Device posture | Device state reported by a management source | Authenticated MDM/attestation connector with freshness |
+| Network context | Network attributes and risk signals | Trusted ingress/proxy infrastructure |
+| Request context | Action, resource, tenant, and transaction | API/backend-determined and verified |
 
-Không phải ứng dụng nào cũng cần tất cả thuộc tính. Thu thập và truyền càng nhiều context càng tăng độ phức tạp, rủi ro riêng tư và khả năng policy vô tình phụ thuộc vào tín hiệu không đáng tin.
+Not every application needs every attribute. Collecting and propagating more context increases complexity, privacy risk, and the likelihood that policies accidentally depend on untrusted signals.
 
-## 4. Authentication context không phải risk score
+## 4. Authentication context is not a risk score
 
-Authentication context chứa facts về lần xác thực hoặc trạng thái liên quan đã được xác minh. Risk score là kết quả suy luận từ một hoặc nhiều tín hiệu.
+Authentication context contains verified facts about an authentication event or related state. A risk score is an inferred output from one or more signals.
 
-Ví dụ:
-- auth_time là thời điểm xác thực đã được xác minh;
-- UV flag là kết quả từ authenticator data đã xác minh;
-- device posture là trạng thái do MDM báo cáo;
-- “risk = high” là kết quả của risk engine dựa trên nhiều dữ liệu.
+For example:
+- auth_time is the verified authentication timestamp;
+- the UV flag is a result from verified authenticator data;
+- device posture is a state reported by MDM;
+- "risk = high" is the output of a risk engine based on multiple data points.
 
-Không ghi một risk score như thể đó là một authentication factor. Không nâng assurance chỉ vì IP quen thuộc hoặc browser fingerprint giống lần trước. Risk engine có thể yêu cầu thêm bằng chứng, hạn chế hành động hoặc chuyển review; nó không thể biến một chữ ký sai thành hợp lệ.
+Do not record a risk score as if it were an authentication factor. Do not elevate assurance solely because an IP is familiar or a browser fingerprint matches a previous visit. A risk engine can require additional evidence, restrict actions, or route to review; it cannot turn an invalid signature into a valid one.
 
-Tách nguồn facts khỏi kết quả suy luận giúp policy có thể giải thích được vì sao quyết định được đưa ra và cho phép thay đổi risk model mà không làm thay đổi lịch sử xác thực.
+Separating factual sources from inferred results keeps policies explainable as to why a decision was made and allows changing the risk model without altering authentication history.
 
-## 5. OIDC claims: auth_time, acr và amr
+## 5. OIDC claims: auth_time, acr, and amr
 
-OpenID Connect có các claim hữu ích cho authentication context:
+OpenID Connect provides useful claims for authentication context:
 
-- **auth_time:** thời điểm End-User được xác thực. Đây không phải thời điểm ID Token được phát hành và cũng không nhất thiết là thời điểm refresh token được sử dụng.
-- **acr:** Authentication Context Class Reference, giá trị xác định lớp/ngữ cảnh xác thực theo semantics do OpenID Provider (OP) định nghĩa.
-- **amr:** Authentication Methods References, thường là danh sách phương thức xác thực mà OP báo cáo theo semantics của mình.
+- **auth_time:** time when the End-User was authenticated. This is not the time the ID Token was issued, nor necessarily the time a refresh token was used.
+- **acr:** Authentication Context Class Reference, a value identifying the authentication class/context according to semantics defined by the OpenID Provider (OP).
+- **amr:** Authentication Methods References, typically a list of authentication methods reported by the OP according to its own semantics.
 
-Các claim này chỉ có ý nghĩa khi RP xác minh ID Token và hiểu hợp đồng với issuer. Không có một mapping toàn cầu bảo đảm mọi OP dùng cùng chuỗi acr/amr với cùng mức assurance.
+These claims are only meaningful when the RP verifies the ID Token and understands the contract with the issuer. There is no global mapping guaranteeing that every OP uses the same acr/amr strings for the same level of assurance.
 
-Ví dụ, hai OP có thể dùng cùng giá trị amr nhưng triển khai khác nhau. Một OP có thể phát hành acr cho MFA với policy chống phishing; OP khác có thể dùng acr tương tự cho một flow yếu hơn. RP cần tài liệu và kiểm thử với từng issuer trước khi dùng claim để cấp quyền nhạy cảm.
+For example, two OPs may use the same amr value with different implementations. One OP may issue an acr for MFA with a phishing-resistant policy; another OP may use a similar acr for a weaker flow. The RP needs documentation and testing with each issuer before using claims to grant sensitive permissions.
 
-### Không suy ra assurance từ tên claim
+### Do not infer assurance from claim names
 
-Không tự kết luận:
-- amr chứa chuỗi “mfa” nghĩa là MFA chống phishing;
-- amr chứa “otp” nghĩa là phương thức đủ mạnh cho mọi hành động;
-- acr có chuỗi “high” nghĩa là đạt một AAL tiêu chuẩn;
-- auth_time gần đây nghĩa là mọi credential đều còn an toàn.
+Do not automatically conclude:
+- amr containing the string "mfa" means phishing-resistant MFA;
+- amr containing "otp" means the method is strong enough for every action;
+- acr having the string "high" means it achieves a standard AAL;
+- a recent auth_time means every credential is still secure.
 
-Nếu policy cần assurance cụ thể, tổ chức phải định nghĩa mapping rõ từ issuer/credential profile sang policy class, có bằng chứng và quy trình thay đổi.
+If a policy requires specific assurance, the organization must define an explicit mapping from issuer/credential profile to policy class, backed by evidence and a change process.
 
-## 6. Authentication freshness và auth_time
+## 6. Authentication freshness and auth_time
 
-Một phiên có thể còn active trong nhiều giờ hoặc nhiều ngày, nhưng một số hành động yêu cầu người dùng xác thực lại gần thời điểm thực hiện.
+A session may remain active for hours or days, yet some actions require the user to reauthenticate close to the time of execution.
 
-Freshness có thể được đánh giá bằng:
-- thời gian kể từ auth_time;
-- thời gian kể từ step-up gần nhất;
-- session idle time và absolute lifetime;
-- sự kiện thay đổi credential hoặc account state;
-- mức nhạy cảm của action/resource;
-- policy của tenant hoặc tổ chức.
+Freshness can be evaluated using:
+- time elapsed since auth_time;
+- time elapsed since the most recent step-up;
+- session idle time and absolute lifetime;
+- credential or account state change events;
+- sensitivity of the action/resource;
+- tenant or organizational policy.
 
-Ví dụ:
-- Xem trang hồ sơ thông thường: session active có thể đủ.
-- Thay đổi email khôi phục: yêu cầu xác thực lại trong khoảng thời gian ngắn.
-- Cấp quyền quản trị: yêu cầu step-up đạt assurance được quy định.
-- Thay đổi khóa thanh toán: yêu cầu transaction confirmation gắn với nội dung thay đổi.
+For example:
+- Viewing a normal profile page: an active session may suffice.
+- Changing a recovery email: requires recent reauthentication within a short window.
+- Granting administrative privileges: requires step-up reaching a specified assurance level.
+- Changing a payout key: requires transaction confirmation bound to the change content.
 
-Không dùng iat thay cho auth_time. iat cho biết token được phát hành lúc nào; token mới có thể được phát hành từ một session xác thực cũ. Nếu OP hỗ trợ max_age, RP có thể yêu cầu freshness theo giao thức và vẫn phải kiểm tra auth_time trong ID Token theo quy tắc OIDC.
+Do not use iat in place of auth_time. iat indicates when the token was issued; a new token may be issued from an old authenticated session. If the OP supports max_age, the RP can request freshness via the protocol and must still check auth_time in the ID Token according to OIDC rules.
 
-## 7. ACR, AMR và mức assurance
+## 7. ACR, AMR, and assurance levels
 
-Một tổ chức có thể định nghĩa các lớp policy nội bộ, ví dụ:
+An organization may define internal policy classes, for example:
 
-| Policy class nội bộ | Ý nghĩa khái quát | Ví dụ yêu cầu |
+| Internal policy class | General meaning | Example requirements |
 | --- | --- | --- |
-| BASIC | Xác thực phù hợp truy cập thông thường | Credential hợp lệ và session active |
-| MFA_REQUIRED | Cần nhiều yếu tố theo policy | Hai yếu tố độc lập đã được xác minh |
-| PHISHING_RESISTANT | Cần phương thức chống phishing theo tiêu chí tổ chức | Passkey/WebAuthn hoặc security key được cấu hình phù hợp |
-| HIGH_ASSURANCE | Hành động đặc biệt nhạy cảm | Authenticator, user verification, freshness, device/context và kiểm soát bổ sung theo risk |
+| BASIC | Authentication suitable for ordinary access | Valid credential and active session |
+| MFA_REQUIRED | Multiple factors required by policy | Two verified independent factors |
+| PHISHING_RESISTANT | Phishing-resistant method required per organizational criteria | Properly configured passkey/WebAuthn or security key |
+| HIGH_ASSURANCE | Especially sensitive actions | Authenticator, user verification, freshness, device/context, and additional risk-based controls |
 
-Đây là ví dụ policy class nội bộ, không phải chuẩn ACR toàn cầu hoặc mapping tự động sang NIST AAL. Nếu tổ chức áp dụng NIST SP 800-63 AAL, phải đánh giá đầy đủ yêu cầu của mức đó và các điều kiện triển khai; không thể suy ra AAL chỉ từ một claim amr.
+These are example internal policy classes, not global ACR standards or automatic mappings to NIST AAL. If an organization applies NIST SP 800-63 AAL, it must evaluate the full requirements of that level and deployment conditions; an AAL cannot be inferred solely from an amr claim.
 
-### Mapping issuer
+### Issuer mapping
 
-Với mỗi OP:
-1. Xác minh issuer và metadata.
-2. Xác định acr/amr values mà OP thực sự phát hành.
-3. Hiểu cách OP thực hiện enrollment, MFA, user verification và recovery.
-4. Xác minh cách OP xử lý reauthentication và max_age.
-5. Mapping giá trị sang policy class nội bộ bằng cấu hình được review.
-6. Fail closed hoặc yêu cầu step-up nếu giá trị không biết hay không đủ bằng chứng.
+For each OP:
+1. Verify issuer and metadata.
+2. Identify the acr/amr values the OP actually issues.
+3. Understand how the OP handles enrollment, MFA, user verification, and recovery.
+4. Verify how the OP handles reauthentication and max_age.
+5. Map values to internal policy classes via reviewed configuration.
+6. Fail closed or require step-up if values are unknown or lack sufficient evidence.
 
-Không dùng substring như acr.contains("strong") để quyết định quyền. Mapping nên là allowlist rõ ràng theo issuer và value chính xác.
+Do not use substrings such as acr.contains("strong") to decide permissions. Mapping should be an explicit allowlist by issuer and exact value.
 
-## 8. WebAuthn User Verification trong context
+## 8. WebAuthn User Verification in context
 
-WebAuthn phân biệt User Presence (UP) và User Verification (UV):
-- UP cho biết có user interaction/presence theo ceremony;
-- UV cho biết authenticator đã thực hiện xác minh người dùng theo khả năng và policy của authenticator.
+WebAuthn distinguishes User Presence (UP) and User Verification (UV):
+- UP indicates user interaction/presence per the ceremony;
+- UV indicates the authenticator performed user verification according to the authenticator's capabilities and policy.
 
-RP phải xác minh assertion trước khi sử dụng các flags. Không suy từ giao diện browser rằng người dùng đã dùng vân tay hoặc khuôn mặt; authenticator có thể dùng PIN hoặc phương thức khác. Server không nhận biometric template trong WebAuthn thông thường.
+The RP must verify the assertion before using the flags. Do not infer from the browser UI that the user used a fingerprint or face; the authenticator may have used a PIN or another method. The server does not receive biometric templates in standard WebAuthn.
 
-Context có thể ghi:
+The context may record:
 - credential ID reference;
-- RP ID và origin đã xác minh;
+- verified RP ID and origin;
 - UP/UV flags;
-- thời điểm assertion;
-- authenticator metadata nếu policy và privacy cho phép;
+- assertion timestamp;
+- authenticator metadata if policy and privacy permit;
 - credential status.
 
-Không coi UV đơn lẻ là bằng chứng rằng thiết bị không bị malware, hoặc rằng người dùng đã chấp thuận nội dung giao dịch. Nếu cần transaction signing, phải có cơ chế ràng buộc và hiển thị giao dịch phù hợp.
+Do not treat UV alone as proof that the device is free of malware, or that the user approved transaction details. If transaction signing is needed, appropriate binding and transaction display mechanisms are required.
 
-## 9. Gắn context đã xác minh với principal và session
+## 9. Binding verified context to principal and session
 
-Sau khi authentication hoàn tất, server nên tạo một authenticated principal/session với context đã được kiểm chứng.
+After authentication completes, the server should create an authenticated principal/session with verified context.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ~~~json
 {
@@ -192,27 +192,27 @@ Ví dụ cấu trúc khái niệm:
 }
 ~~~
 
-Ví dụ không phải schema chuẩn. Không lưu raw assertion, private key, OTP, token secret hoặc biometric data vào context. Dữ liệu cần được bảo vệ như thông tin xác thực và chỉ chia sẻ cho service cần thiết.
+This example is not a standard schema. Do not store raw assertions, private keys, OTPs, token secrets, or biometric data in the context. Data must be protected like authentication material and shared only with services that need it.
 
-Session context cần:
-- nguồn và thời điểm của từng thuộc tính;
+Session context needs:
+- source and timestamp of each attribute;
 - issuer/client/tenant binding;
 - policy mapping version;
-- trạng thái và expiry;
-- cách cập nhật khi step-up;
-- cách revoke khi credential/account bị thu hồi.
+- status and expiry;
+- how it is updated on step-up;
+- how it is revoked when a credential/account is revoked.
 
-Không để client tự gửi JSON context ở request tiếp theo rồi backend tin trực tiếp. Context phải được giữ server-side hoặc được chuyển trong token/service assertion đã ký và xác minh đúng audience.
+Do not let the client send a JSON context on subsequent requests and have the backend trust it directly. Context must be kept server-side or carried in a signed token/service assertion with proper audience verification.
 
-## 10. PDP, PEP và ABAC sử dụng context ra sao?
+## 10. How PDP, PEP, and ABAC use context
 
-Trong kiến trúc authorization:
-- **PEP (Policy Enforcement Point):** điểm chặn request, thu thập context cần thiết và thực thi quyết định allow/deny/challenge.
-- **PDP (Policy Decision Point):** đánh giá policy dựa trên principal, action, resource và environment.
-- **PIP (Policy Information Point):** nguồn thuộc tính như account status, membership, device posture hoặc resource metadata.
-- **PAP (Policy Administration Point):** nơi quản trị policy.
+In an authorization architecture:
+- **PEP (Policy Enforcement Point):** intercepts the request, collects required context, and enforces the allow/deny/challenge decision.
+- **PDP (Policy Decision Point):** evaluates policy based on principal, action, resource, and environment.
+- **PIP (Policy Information Point):** attribute sources such as account status, membership, device posture, or resource metadata.
+- **PAP (Policy Administration Point):** where policies are administered.
 
-**ABAC (Attribute-Based Access Control)** quyết định dựa trên thuộc tính của subject, resource, action và environment. Authentication context có thể cung cấp một phần thuộc tính subject/session.
+**ABAC (Attribute-Based Access Control)** makes decisions based on attributes of the subject, resource, action, and environment. Authentication context can supply part of the subject/session attributes.
 
 ~~~mermaid
 flowchart LR
@@ -229,28 +229,28 @@ flowchart LR
     DEC -->|Step-up required| STEP["Start step-up flow"]
 ~~~
 
-PEP không nên tự đoán assurance từ request header. PDP cần nhận thuộc tính đã có provenance, timestamp và scope rõ. Quyết định nên có reason code để audit và hỗ trợ vận hành.
+The PEP should not guess assurance from request headers. The PDP needs to receive attributes with clear provenance, timestamp, and scope. Decisions should include reason codes for auditing and operational support.
 
-## 11. Policy phải kết hợp subject, action, resource và environment
+## 11. Policies must combine subject, action, resource, and environment
 
-Một policy authorization có thể xem xét:
+An authorization policy may consider:
 
 - **Subject:** account ID, role, group, tenant membership, authentication context.
 - **Action:** read, update, export, approve, grant-role, delete.
-- **Resource:** loại tài nguyên, owner, tenant, sensitivity label.
-- **Environment:** thời gian, device posture, network risk, session state, transaction context.
+- **Resource:** resource type, owner, tenant, sensitivity label.
+- **Environment:** time, device posture, network risk, session state, transaction context.
 
-Ví dụ, Mai có role MembershipAdmin trong tenant A:
-- xem danh sách thành viên: role và membership có thể đủ;
-- thêm thành viên: có thể yêu cầu session active và MFA;
-- cấp role Owner: yêu cầu context chống phishing và xác thực mới;
-- thao tác trên tenant B: từ chối vì thiếu membership, dù authentication context mạnh.
+For example, Mai has the MembershipAdmin role in tenant A:
+- viewing the member list: role and membership may suffice;
+- adding a member: may require an active session and MFA;
+- granting the Owner role: requires phishing-resistant context and fresh authentication;
+- acting on tenant B: denied due to missing membership, despite a strong authentication context.
 
-Authentication context là một điều kiện trong policy, không thay thế quyền trên resource. Một principal xác thực rất mạnh vẫn không được truy cập tenant hoặc resource mà họ không có quyền.
+Authentication context is one condition in policy, not a replacement for permissions on a resource. A strongly authenticated principal still cannot access a tenant or resource they have no permission for.
 
-## 12. Ví dụ policy theo freshness và assurance
+## 12. Example policy based on freshness and assurance
 
-Policy minh họa:
+Illustrative policy:
 
 ~~~text
 POLICY: grant_role
@@ -274,179 +274,179 @@ ELSE:
   DENY
 ~~~
 
-Đây là ví dụ minh họa. Policy thực tế phải xác định:
-- ai được phép cấp role nào;
-- có được cấp role bằng hoặc cao hơn role của chính mình không;
+This is an illustrative example. A real policy must specify:
+- who is permitted to grant which roles;
+- whether one can grant a role equal to or higher than one's own;
 - tenant/resource binding;
-- context class nào được chấp nhận theo issuer;
-- freshness window và clock-skew;
-- cách xử lý device posture không có hoặc stale;
-- step-up có được thực hiện bằng credential đủ mạnh không.
+- which context classes are accepted per issuer;
+- freshness window and clock-skew;
+- how to handle missing or stale device posture;
+- whether step-up was performed using a sufficiently strong credential.
 
-Không biến “context class đạt” thành quyền cấp mọi role. Authorization vẫn phải kiểm tra separation of duties, approval workflow và business constraints.
+Do not turn "context class satisfied" into permission to grant any role. Authorization must still check separation of duties, approval workflows, and business constraints.
 
-## 13. Step-up khi context chưa đủ
+## 13. Step-up when context is insufficient
 
-Nếu principal hợp lệ nhưng context không đáp ứng policy, PDP có thể trả kết quả yêu cầu step-up thay vì permit.
+If the principal is valid but the context does not satisfy policy, the PDP may return a step-up requirement instead of permit.
 
-Ví dụ:
-1. Mai có session active nhưng auth_time đã quá cũ.
-2. Cô yêu cầu đổi email khôi phục.
-3. PDP xác định action cần xác thực mới trong 5 phút.
-4. PEP khởi tạo step-up transaction gắn với account, session, action và resource.
-5. Người dùng hoàn tất passkey/MFA phù hợp.
-6. Server xác minh proof và cập nhật authentication context.
-7. PDP đánh giá lại request ban đầu với context mới.
-8. Chỉ thực hiện hành động nếu các điều kiện authorization còn đúng.
+For example:
+1. Mai has an active session, but auth_time is too old.
+2. She requests to change her recovery email.
+3. The PDP determines the action requires fresh authentication within 5 minutes.
+4. The PEP initiates a step-up transaction bound to the account, session, action, and resource.
+5. The user completes an appropriate passkey/MFA challenge.
+6. The server verifies the proof and updates the authentication context.
+7. The PDP re-evaluates the original request with the new context.
+8. The action executes only if all authorization conditions still hold.
 
-Step-up không được tự cấp quyền. Nó chỉ bổ sung bằng chứng xác thực để PDP đánh giá lại. Challenge cần gắn với đúng account/session/action, có expiry và chống replay. Nếu resource hoặc action thay đổi, phải đánh giá lại context và policy.
+Step-up must not grant permissions by itself. It only adds authentication evidence for the PDP to re-evaluate. The challenge must be bound to the right account/session/action, have an expiry, and prevent replay. If the resource or action changes, context and policy must be re-evaluated.
 
-## 14. Context phải được ràng buộc với đúng tenant và resource
+## 14. Context must be bound to the right tenant and resource
 
-Trong hệ thống multi-tenant, một context xác thực không tự tạo quyền ở mọi tenant. Principal có thể thuộc nhiều tenant với role khác nhau.
+In a multi-tenant system, an authenticated context does not automatically create permissions across all tenants. A principal can belong to multiple tenants with different roles.
 
-Cần kiểm tra:
-- tenant được xác định từ resource hoặc routing đã xác minh;
-- principal có membership active trong tenant đó;
-- role/grant nằm trong đúng tenant scope;
-- context không bị lấy từ session của tenant khác;
-- token audience và client phù hợp với service;
-- resource ID thuộc tenant đã chọn;
-- delegated/admin access có scope và expiry rõ.
+Checks needed:
+- the tenant is determined from the resource or verified routing;
+- the principal has active membership in that tenant;
+- the role/grant lies within the proper tenant scope;
+- context is not taken from a session belonging to another tenant;
+- token audience and client match the service;
+- the resource ID belongs to the selected tenant;
+- delegated/admin access has explicit scope and expiry.
 
-Không tin tenant ID do client gửi mà không kiểm tra resource ownership và membership. Không dùng global role hoặc claim trong token để bỏ qua tenant boundary nếu policy yêu cầu tenant-scoped authorization.
+Do not trust a client-supplied tenant ID without checking resource ownership and membership. Do not use a global role or token claim to bypass a tenant boundary when policy requires tenant-scoped authorization.
 
-## 15. Tín hiệu thiết bị và mạng trong authorization context
+## 15. Device and network signals in authorization context
 
-Device posture, network location, IP reputation, browser fingerprint và hành vi có thể hỗ trợ risk-based authorization, nhưng chúng có độ tin cậy và freshness khác nhau.
+Device posture, network location, IP reputation, browser fingerprint, and behavior can support risk-based authorization, but they have varying reliability and freshness.
 
-| Tín hiệu | Có thể hỗ trợ | Không tự chứng minh |
+| Signal | Can support | Does not prove by itself |
 | --- | --- | --- |
-| MDM compliant | Thiết bị báo cáo đáp ứng policy quản lý | Người dùng hiện tại là chủ account hoặc mọi app an toàn |
-| Device certificate | Client kiểm soát private key tương ứng | Người đang dùng thiết bị là người cụ thể |
-| Known device cookie | Browser từng hoàn tất flow ghi nhớ | Thiết bị không bị đánh cắp hoặc cookie không bị copy |
-| IP/network risk | Request đến từ network có đặc điểm nhất định | Danh tính hoặc vị trí vật lý chính xác của người dùng |
-| Browser fingerprint | Một số đặc điểm client tương đồng | Device identity bền vững hoặc chống spoofing |
-| Geolocation estimate | Tín hiệu khu vực có thể hỗ trợ phát hiện bất thường | Bằng chứng xác thực hoặc quyền truy cập |
+| MDM compliant | Device reports meeting management policy | Current user is account owner or all apps are safe |
+| Device certificate | Client controls the corresponding private key | User operating the device is a specific person |
+| Known device cookie | Browser previously completed a remember flow | Device is not stolen or cookie was not copied |
+| IP/network risk | Request originates from a network with certain characteristics | User's identity or exact physical location |
+| Browser fingerprint | Certain client characteristics are similar | Durable device identity or spoofing resistance |
+| Geolocation estimate | Regional signal can assist anomaly detection | Authentication evidence or access permission |
 
-Mỗi signal cần nguồn, timestamp, confidence và policy khi unavailable. Không dùng IP hoặc fingerprint làm yếu tố xác thực. Không từ chối người dùng chỉ vì VPN hoặc mạng di động làm thay đổi IP nếu không có tín hiệu bổ sung.
+Each signal needs a source, timestamp, confidence, and policy when unavailable. Do not use IP or fingerprint as an authentication factor. Do not deny users solely because a VPN or mobile network changes their IP without supporting signals.
 
-## 16. Provenance, integrity và freshness của context
+## 16. Provenance, integrity, and freshness of context
 
-Mỗi thuộc tính context nên trả lời được:
-- ai/ hệ thống nào phát hành;
-- được xác minh bằng cách nào;
-- gắn với principal, session, client và tenant nào;
-- thời điểm phát hành và thời điểm hết hạn;
-- có thể bị thay đổi bởi service nào;
-- policy mapping version nào đã diễn giải nó.
+Each context attribute should be able to answer:
+- who/which system issued it;
+- how it was verified;
+- which principal, session, client, and tenant it is bound to;
+- when it was issued and when it expires;
+- which service may modify it;
+- which policy mapping version interpreted it.
 
-Ví dụ:
-- auth_time từ ID Token đã xác minh của issuer cụ thể;
-- userVerified từ WebAuthn assertion đã được verifier kiểm tra;
-- deviceCompliant từ MDM connector đã xác thực;
-- sessionStatus từ session store authoritative;
-- tenantMembership từ entitlement service.
+For example:
+- auth_time from a verified ID Token of a specific issuer;
+- userVerified from a WebAuthn assertion checked by the verifier;
+- deviceCompliant from an authenticated MDM connector;
+- sessionStatus from an authoritative session store;
+- tenantMembership from an entitlement service.
 
-Không lấy context từ header như X-Auth-Method, X-User-Role hoặc X-MFA-Verified nếu client có thể tự đặt. Nếu API gateway thêm header nội bộ, gateway phải xóa header trùng do client gửi, xác thực downstream channel và service phải chỉ tin gateway đã được cấu hình.
+Do not take context from headers like X-Auth-Method, X-User-Role, or X-MFA-Verified if the client can set them itself. If an API gateway adds internal headers, the gateway must strip matching headers sent by the client, authenticate the downstream channel, and the service must trust only the configured gateway.
 
-Context cũ có thể trở nên sai sau khi:
-- account bị disable;
-- credential bị revoke;
-- session bị logout;
-- user bị gỡ khỏi tenant;
-- device bị đánh dấu lost/non-compliant;
-- issuer key bị compromise;
-- policy mapping thay đổi.
+Old context can become invalid after:
+- the account is disabled;
+- the credential is revoked;
+- the session is logged out;
+- the user is removed from the tenant;
+- the device is marked lost/non-compliant;
+- the issuer key is compromised;
+- the policy mapping changes.
 
-Do đó, context không phải một snapshot bất biến được tin mãi. Cần kiểm tra freshness và trạng thái hiện hành tại thời điểm quyết định.
+Therefore, context is not an immutable snapshot to be trusted forever. Freshness and current state must be checked at decision time.
 
-## 17. Token và claim: xác minh trước khi dùng cho authorization
+## 17. Tokens and claims: verify before using for authorization
 
-Nếu authentication context được truyền trong JWT hoặc token khác, consumer phải xác minh token theo giao thức:
-- chữ ký và thuật toán được phép;
-- issuer chính xác;
-- audience dành cho service hiện tại;
-- thời hạn exp/nbf/iat theo policy;
-- subject và client binding;
-- nonce hoặc transaction binding khi giao thức yêu cầu;
-- claim schema và semantics đã thỏa thuận;
-- revocation/session/account state nếu action yêu cầu kiểm tra mới.
+If authentication context is passed in a JWT or other token, the consumer must verify the token according to protocol:
+- signature and allowed algorithms;
+- exact issuer;
+- audience intended for the current service;
+- exp/nbf/iat validity windows per policy;
+- subject and client binding;
+- nonce or transaction binding when required by protocol;
+- agreed claim schema and semantics;
+- revocation/session/account state if the action requires a fresh check.
 
-Không coi một JWT decode được là token hợp lệ. Không nhận token dành cho API A ở API B chỉ vì cùng issuer. Không dùng ID Token thay Access Token hoặc ngược lại.
+Do not treat a decodable JWT as a valid token. Do not accept a token intended for API A at API B simply because they share an issuer. Do not use an ID Token in place of an Access Token or vice versa.
 
-Với Access Token, authorization server có thể phát scope/role/claim theo audience. Resource server vẫn cần kiểm tra token và policy cục bộ. Claim authorization có thể stale trước khi token hết hạn; với quyền nhạy cảm, cần introspection, short TTL, version check hoặc truy vấn entitlement hiện hành tùy kiến trúc.
+For Access Tokens, the authorization server may issue scope/role/claims per audience. The resource server still needs to validate the token and local policy. Authorization claims can become stale before token expiry; for sensitive permissions, introspection, short TTL, version checks, or querying current entitlements is needed depending on architecture.
 
-## 18. Session context và reauthentication
+## 18. Session context and reauthentication
 
-Một session có thể lưu tham chiếu tới authentication event và context đã xác minh. Nhưng session lifetime không đồng nghĩa authentication freshness.
+A session can store references to the authentication event and verified context. However, session lifetime is not the same as authentication freshness.
 
-Các thời gian cần phân biệt:
-- **authenticatedAt:** lần xác thực người dùng gần nhất theo semantics;
-- **sessionCreatedAt:** lúc session được tạo;
-- **lastActivityAt:** lần hoạt động gần nhất;
-- **sessionExpiresAt:** hạn tuyệt đối của session;
-- **lastStepUpAt:** lần step-up gần nhất;
-- **credentialChangedAt:** thời điểm credential thay đổi.
+Timestamps to distinguish:
+- **authenticatedAt:** most recent user authentication per semantics;
+- **sessionCreatedAt:** when the session was created;
+- **lastActivityAt:** most recent activity;
+- **sessionExpiresAt:** absolute expiration of the session;
+- **lastStepUpAt:** most recent step-up;
+- **credentialChangedAt:** time a credential changed.
 
-Refresh token hoặc silent token renewal không tự làm mới auth_time. Một session có thể còn active nhưng cần step-up cho hành động nhạy cảm. Khi credential/account bị revoke, session cần được revoke hoặc đánh giá lại theo policy.
+Refresh tokens or silent token renewal do not automatically refresh auth_time. A session may remain active yet require step-up for sensitive actions. When a credential/account is revoked, the session needs to be revoked or re-evaluated per policy.
 
-## 19. Context downgrade và confused deputy
+## 19. Context downgrade and confused deputy
 
-Một số lỗi thiết kế làm policy chấp nhận context yếu hơn dự kiến:
+Several design flaws cause a policy to accept a weaker context than intended:
 
-- client tự khai acr/amr hoặc MFA result;
-- mapping issuer quá rộng hoặc dựa substring;
-- service A xác minh token nhưng không ràng buộc audience cho service B;
-- session của tenant A được dùng để truy cập resource tenant B;
-- step-up hoàn tất cho action X nhưng proof được tái sử dụng cho action Y;
-- gateway chuyển tiếp header giả từ client;
-- stale role/context được cache sau khi account bị deprovision;
-- một service có quyền cao dùng token của người dùng cho action ngoài scope.
+- client self-asserting acr/amr or MFA results;
+- overly broad or substring-based issuer mapping;
+- service A verifying a token without binding audience for service B;
+- a session from tenant A used to access a resource in tenant B;
+- step-up completed for action X having its proof reused for action Y;
+- gateway forwarding forged headers from a client;
+- stale role/context cached after an account is deprovisioned;
+- a privileged service using a user's token for an out-of-scope action.
 
-Phòng vệ:
-- allowlist issuer/claim mapping chính xác;
-- audience và client binding;
-- context provenance và expiry;
-- step-up transaction bound với action/resource;
-- tenant/resource authorization độc lập;
-- PEP tại mọi trust boundary;
-- service identity và least privilege;
+Defenses:
+- exact issuer/claim mapping allowlists;
+- audience and client binding;
+- context provenance and expiry;
+- step-up transactions bound to action/resource;
+- independent tenant/resource authorization;
+- PEP at every trust boundary;
+- service identity and least privilege;
 - revoke/version checks;
-- audit quyết định và reason code.
+- auditing of decisions and reason codes.
 
-## 20. Deny, step-up và fail-safe behavior
+## 20. Deny, step-up, and fail-safe behavior
 
-PDP có thể trả:
-- **Permit:** tất cả điều kiện cần thiết đã đạt.
-- **Deny:** principal không có quyền hoặc điều kiện bắt buộc không thể thỏa.
-- **Step-up required:** principal có thể hợp lệ nhưng context hiện tại chưa đủ.
-- **Indeterminate:** policy engine hoặc nguồn thuộc tính không thể đưa ra quyết định đáng tin.
+A PDP may return:
+- **Permit:** all required conditions are met.
+- **Deny:** the principal lacks permission or a mandatory condition cannot be satisfied.
+- **Step-up required:** the principal may be valid, but the current context is insufficient.
+- **Indeterminate:** the policy engine or attribute source cannot make a reliable decision.
 
-Không biến Indeterminate thành Permit cho hành động nhạy cảm. Nếu session store, entitlement service hoặc context provider không khả dụng, policy cần xác định fail closed hoặc degraded mode được phê duyệt. Hành động ít rủi ro có thể có fallback hẹp; hành động quản trị, tài chính hoặc không thể đảo ngược cần kiểm tra đầy đủ.
+Do not turn Indeterminate into Permit for sensitive actions. If the session store, entitlement service, or context provider is unavailable, policy must specify fail closed or an approved degraded mode. Low-risk actions may have narrow fallbacks; administrative, financial, or irreversible actions require full verification.
 
-Không yêu cầu step-up vô hạn khi vấn đề thực tế là account không có quyền. Nếu membership sai, phải deny hoặc yêu cầu quy trình cấp quyền riêng; xác thực mạnh hơn không sửa được authorization failure.
+Do not infinitely request step-up when the actual problem is that the account lacks permission. If membership is wrong, the system must deny or require a separate entitlement request process; stronger authentication cannot fix an authorization failure.
 
-## 21. Audit quyết định authorization có dùng context
+## 21. Auditing authorization decisions that use context
 
-Audit nên ghi:
+Audits should record:
 - principal/account reference;
-- issuer/client và authentication event reference;
-- auth_time, context class/method đã mapping;
-- policy version và mapping version;
-- action, resource và tenant;
-- context attributes đã sử dụng và provenance;
+- issuer/client and authentication event reference;
+- auth_time, mapped context class/method;
+- policy version and mapping version;
+- action, resource, and tenant;
+- context attributes used and their provenance;
 - decision (permit/deny/step-up/indeterminate);
 - reason code;
 - PDP/PEP request correlation ID;
-- thời điểm quyết định và trạng thái session;
-- step-up transaction reference nếu có.
+- decision timestamp and session status;
+- step-up transaction reference if applicable.
 
-Không ghi raw token, session cookie, password, OTP hoặc private key. Tránh lưu fingerprint, IP chính xác hoặc dữ liệu thiết bị chi tiết nếu không cần cho mục đích đã xác định. Bảo vệ audit bằng access control, retention và integrity.
+Do not log raw tokens, session cookies, passwords, OTPs, or private keys. Avoid storing fingerprints, exact IPs, or detailed device data unless needed for a defined purpose. Protect audits with access control, retention, and integrity controls.
 
-## 22. Ví dụ pseudocode PDP
+## 22. PDP pseudocode example
 
-Ví dụ Java khái niệm:
+Conceptual Java example:
 
 ~~~java
 AuthorizationDecision evaluate(
@@ -495,87 +495,87 @@ AuthorizationDecision evaluate(
 }
 ~~~
 
-Đây là pseudocode minh họa, không phải policy engine hoàn chỉnh. Trong production:
-- chỉ truyền VerifiedPrincipal/AuthenticationContext do verifier tạo;
-- không nhận object context từ request body như nguồn tin cậy;
-- policy mapping phải gắn issuer và version;
-- kiểm tra resource ownership, tenant và action constraints;
-- phân biệt context không đủ với thiếu entitlement;
-- kiểm tra trạng thái hiện hành cho hành động nhạy cảm;
-- log reason code mà không lưu secret;
-- xác định behavior khi PIP/PDP không khả dụng.
+This is illustrative pseudocode, not a complete policy engine. In production:
+- pass only VerifiedPrincipal/AuthenticationContext created by the verifier;
+- do not accept a context object from the request body as a trusted source;
+- policy mapping must bind issuer and version;
+- check resource ownership, tenant, and action constraints;
+- distinguish insufficient context from missing entitlement;
+- check current state for sensitive actions;
+- log reason codes without storing secrets;
+- define behavior when PIP/PDP is unavailable.
 
-## 23. Kiểm thử authentication context cho authorization
+## 23. Testing authentication context for authorization
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| ID Token chữ ký hợp lệ, issuer đúng, audience đúng | Chỉ sau validation mới dùng claims trong context. |
-| Issuer không nằm trong trust configuration | Từ chối token/context. |
-| Audience dành cho API khác | Từ chối tại service hiện tại. |
-| auth_time cũ nhưng iat mới | Không coi token mới là xác thực mới. |
-| acr không được mapping | Không nâng assurance; step-up hoặc deny. |
-| amr chứa giá trị không được thỏa thuận | Không tự suy ra MFA/phishing resistance. |
-| WebAuthn UV flag hợp lệ | Context ghi UV true theo verifier result. |
-| UV bắt buộc nhưng flag thiếu | Step-up hoặc deny theo policy. |
-| Client gửi X-MFA-Verified=true | Bị bỏ qua/từ chối; chỉ tin verifier context. |
-| Session đã revoked | Authorization bị từ chối dù token cũ còn được gửi. |
-| Account bị disabled | Không permit dựa trên context cũ. |
-| Membership tenant đã bị gỡ | Deny trong tenant đó. |
-| Principal có role ở tenant A nhưng request tenant B | Deny nếu không có membership/grant ở B. |
-| Device posture stale | Không coi là compliant; áp dụng fallback policy. |
-| Device fingerprint giống known device | Không tự nâng assurance hoặc bỏ MFA. |
-| Context class đủ nhưng không có entitlement | Deny. |
-| Entitlement đủ nhưng auth freshness thiếu | Step-up nếu policy cho phép. |
-| Step-up cho action X được replay vào action Y | Từ chối do transaction/action binding. |
-| Policy mapping version thay đổi | Cache/context được re-evaluate theo migration policy. |
-| PIP không khả dụng | Không fail open cho hành động nhạy cảm. |
-| Gateway nhận header giả từ client | Header bị strip; service chỉ tin context nội bộ đã xác thực. |
-| JWT hết hạn hoặc nbf chưa tới | Từ chối. |
-| Token có claim role không nằm trong allowlist | Không cấp role từ claim đó. |
-| Logout all devices đã hoàn tất | Session/context cũ bị từ chối theo revocation policy. |
-| Audit decision | Ghi đủ policy version, context source, action/resource và reason code. |
+| ID Token with valid signature, correct issuer, correct audience | Claims are used in context only after validation. |
+| Issuer not in trust configuration | Reject token/context. |
+| Audience intended for another API | Reject at the current service. |
+| Old auth_time but recent iat | Do not treat the new token as fresh authentication. |
+| Unmapped acr | Do not elevate assurance; step-up or deny. |
+| amr contains unagreed value | Do not infer MFA/phishing resistance. |
+| Valid WebAuthn UV flag | Context records UV true per verifier result. |
+| UV required but flag missing | Step-up or deny per policy. |
+| Client sends X-MFA-Verified=true | Ignored/rejected; trust only verifier context. |
+| Session revoked | Authorization denied even if old token is still sent. |
+| Account disabled | Do not permit based on old context. |
+| Tenant membership removed | Deny in that tenant. |
+| Principal has role in tenant A but requests tenant B | Deny if there is no membership/grant in B. |
+| Stale device posture | Do not treat as compliant; apply fallback policy. |
+| Device fingerprint matches known device | Do not elevate assurance or bypass MFA. |
+| Context class sufficient but no entitlement | Deny. |
+| Entitlement sufficient but auth freshness lacking | Step-up if policy permits. |
+| Step-up for action X replayed into action Y | Reject due to transaction/action binding. |
+| Policy mapping version changes | Cache/context is re-evaluated per migration policy. |
+| PIP unavailable | Do not fail open for sensitive actions. |
+| Gateway receives forged header from client | Header is stripped; service trusts only authenticated internal context. |
+| Expired JWT or nbf not yet reached | Reject. |
+| Token has role claim not in allowlist | Do not grant role from that claim. |
+| Logout all devices completed | Old session/context is rejected per revocation policy. |
+| Audit decision | Records policy version, context source, action/resource, and reason code. |
 
-## 24. Bài tập tình huống
+## 24. Scenario exercise
 
-Một nền tảng đa tenant dùng OIDC. Sau khi đăng nhập, API gateway tạo header X-User, X-MFA-Verified và X-Tenant từ các trường client gửi lên. Backend tin header để cho phép người dùng xuất dữ liệu. ID Token có acr="2" và amr=["pwd","otp"], nhưng tổ chức chưa có tài liệu mapping giữa issuer và giá trị này. Token được refresh mỗi 10 phút nên đội phát triển cho rằng auth_time luôn mới. Người dùng có role Exporter ở tenant A nhưng gửi request tới tenant B.
+A multi-tenant platform uses OIDC. After sign-in, the API gateway creates headers X-User, X-MFA-Verified, and X-Tenant from fields sent by the client. The backend trusts these headers to allow the user to export data. The ID Token has acr="2" and amr=["pwd","otp"], yet the organization has no mapping documentation between the issuer and these values. Tokens are refreshed every 10 minutes, so the development team assumes auth_time is always fresh. A user has the Exporter role in tenant A but sends a request to tenant B.
 
-**Yêu cầu phân tích:**
+**Analysis prompts:**
 
-1. Vì sao các header hiện tại không phải authentication context đáng tin?
-2. Cần xác minh ID Token và issuer như thế nào trước khi mapping claim?
-3. Vì sao không thể suy ra assurance chỉ từ acr/amr chưa có semantics?
-4. Vì sao iat/refresh time không thay thế auth_time?
-5. Cách gắn verified context với principal/session ra sao?
-6. PDP cần kiểm tra những thuộc tính nào ngoài context?
-7. Làm sao xử lý tenant A/B và device posture?
-8. Khi context không đủ, khi nào step-up và khi nào deny?
+1. Why are the current headers not a trustworthy authentication context?
+2. How should the ID Token and issuer be verified before mapping claims?
+3. Why can assurance not be inferred solely from acr/amr without semantics?
+4. Why do iat/refresh time not replace auth_time?
+5. How should verified context be bound to principal/session?
+6. What attributes beyond context must the PDP check?
+7. How should tenant A/B and device posture be handled?
+8. When context is insufficient, when should step-up be used versus deny?
 
-**Hướng phân tích:** Gateway phải strip header client gửi và tự tạo context từ token/session đã xác minh. Kiểm tra signature, issuer, audience, exp và claim theo OIDC. Mapping acr/amr cần contract theo issuer; nếu chưa rõ thì không nâng assurance. Refresh token không phải authentication mới, nên auth_time giữ semantics của lần xác thực. PDP kiểm tra account, session, membership tenant, entitlement, action/resource và freshness. Role ở tenant A không cho phép truy cập B. Step-up chỉ phù hợp khi principal có quyền nhưng context chưa đủ; thiếu membership thì deny.
+**Analysis guide:** The gateway must strip client-sent headers and create context from verified tokens/sessions. Verify signature, issuer, audience, exp, and claims per OIDC. Mapping acr/amr requires a per-issuer contract; if unclear, do not elevate assurance. Refreshing a token is not a new authentication, so auth_time retains the semantics of the authentication event. The PDP checks account, session, tenant membership, entitlement, action/resource, and freshness. A role in tenant A does not grant access to B. Step-up is appropriate only when the principal has permission but context is insufficient; missing membership results in deny.
 
-## 25. Checklist review
+## 25. Review checklist
 
-- [ ] Phân biệt authentication, authentication context và authorization.
-- [ ] Context chỉ được tạo từ verifier hoặc service nguồn đã xác thực.
-- [ ] Principal mapping dùng issuer + subject hoặc identity key đã quản trị.
-- [ ] ID Token/Access Token được xác minh đúng issuer, audience, signature và thời hạn.
-- [ ] auth_time không bị nhầm với iat hoặc token refresh time.
-- [ ] acr/amr có mapping rõ theo issuer; không suy assurance từ tên claim.
-- [ ] User Presence và User Verification được phân biệt và xác minh đúng.
-- [ ] Context có provenance, timestamp, expiry và policy mapping version.
-- [ ] Session/account/credential revocation được kiểm tra theo mức rủi ro.
-- [ ] Device/network signals là context/risk attributes, không tự thành authentication factor.
-- [ ] PEP/PDP kiểm tra subject, action, resource, tenant và environment.
-- [ ] Entitlement/membership được đánh giá độc lập với authentication strength.
-- [ ] Step-up gắn với đúng principal, session, action/resource và expiry.
-- [ ] Context từ client header/body không được tin trực tiếp.
-- [ ] Multi-tenant boundary và resource ownership được xác minh.
-- [ ] Stale context, policy downgrade, confused deputy và replay được kiểm soát.
-- [ ] PIP/PDP outage không fail open cho hành động nhạy cảm.
-- [ ] Audit ghi context source, policy version, decision và reason code.
-- [ ] Có test issuer mismatch, stale auth_time, untrusted acr/amr, revoke, tenant và step-up replay.
+- [ ] Distinguish authentication, authentication context, and authorization.
+- [ ] Context is created only from a verifier or authenticated source service.
+- [ ] Principal mapping uses issuer + subject or a governed identity key.
+- [ ] ID Token/Access Token are verified for issuer, audience, signature, and validity period.
+- [ ] auth_time is not confused with iat or token refresh time.
+- [ ] acr/amr have explicit per-issuer mappings; assurance is not inferred from claim names.
+- [ ] User Presence and User Verification are distinguished and properly verified.
+- [ ] Context includes provenance, timestamp, expiry, and policy mapping version.
+- [ ] Session/account/credential revocation is checked commensurate with risk.
+- [ ] Device/network signals are context/risk attributes, not authentication factors on their own.
+- [ ] PEP/PDP check subject, action, resource, tenant, and environment.
+- [ ] Entitlement/membership is evaluated independently of authentication strength.
+- [ ] Step-up is bound to the right principal, session, action/resource, and expiry.
+- [ ] Context from client headers/body is not trusted directly.
+- [ ] Multi-tenant boundaries and resource ownership are verified.
+- [ ] Stale context, policy downgrade, confused deputy, and replay are controlled.
+- [ ] PIP/PDP outages do not fail open for sensitive actions.
+- [ ] Audits record context source, policy version, decision, and reason code.
+- [ ] Tests cover issuer mismatch, stale auth_time, untrusted acr/amr, revocation, tenant, and step-up replay.
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-**Authentication context cung cấp các thuộc tính đã được xác minh về lần xác thực và trạng thái phiên để policy authorization đánh giá trong đúng bối cảnh.** Các claim như auth_time, acr và amr chỉ có ý nghĩa theo issuer và hợp đồng đã thỏa thuận; device/network signals là dữ liệu môi trường có freshness và độ tin cậy riêng. PDP vẫn phải kiểm tra principal, action, resource, tenant, entitlement và trạng thái hiện hành.
+**Authentication context provides verified attributes about an authentication event and session state so authorization policies evaluate in the proper context.** Claims such as auth_time, acr, and amr are meaningful only per issuer and agreed contract; device/network signals are environmental data with their own freshness and reliability. The PDP must still verify principal, action, resource, tenant, entitlement, and current state.
 
-Khi review, hãy hỏi: **Context đến từ verifier nào? Issuer và claim semantics đã được mapping chưa? Lần xác thực thực sự diễn ra khi nào? Session còn active không? Principal có quyền trên resource và tenant này không? Nếu context thiếu thì cần step-up hay deny? Có cách nào để client giả header hoặc tái sử dụng context cũ không?**
+When reviewing, ask: **Which verifier did this context come from? Are the issuer and claim semantics mapped? When did authentication actually occur? Is the session still active? Does the principal have permission on this resource and tenant? If context is lacking, is step-up or deny needed? Is there any way a client could forge headers or reuse old context?**

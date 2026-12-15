@@ -1,467 +1,467 @@
-# Tấn công đường đăng ký, thay đổi phương tiện và khôi phục tài khoản
+# Attacking Enrollment, Factor Modification, and Account Recovery Paths
 
-Một hệ thống bắt buộc người dùng nhập mật khẩu rồi xác nhận bằng khóa bảo mật khi đăng nhập. Nhìn từ màn hình đăng nhập, đây là thiết kế có xác thực đa yếu tố (MFA) mạnh. Tuy nhiên, nếu một kẻ tấn công chỉ cần truy cập email, chiếm phiên đang mở hoặc thuyết phục nhân viên hỗ trợ để **thêm phương tiện xác thực của mình** vào tài khoản, thì những lần đăng nhập sau của kẻ đó có thể vượt qua MFA một cách “hợp lệ” về mặt giao thức.
+A system requires users to enter a password and confirm with a security key at sign-in. Looking only at the login screen, this looks like strong Multi-Factor Authentication (MFA). However, if an attacker only needs email access, an active session, or social engineering against support staff to **enroll their own authenticator** onto the account, then that attacker's subsequent logins can pass MFA "legitimately" at the protocol level.
 
-Vì vậy, khi xây dựng **mô hình đe dọa (threat model)** cho MFA, không thể chỉ hỏi “có yếu tố thứ hai khi đăng nhập không?”. Phải xem xét cả **đăng ký ban đầu, bổ sung phương tiện, thay thiết bị, xóa yếu tố, thay kênh liên hệ, sử dụng mã dự phòng và khôi phục tài khoản**. Chính những đường đi này thường quyết định liệu kẻ tấn công có thể tạo một điểm bám lâu dài trong tài khoản hay không.
+Therefore, when building an MFA **threat model**, you cannot ask only "is there a second factor at login?". You must examine **initial enrollment, adding factors, changing devices, removing factors, updating contact channels, using backup codes, and account recovery**. These paths often decide whether an attacker can establish a persistent foothold inside the account.
 
-Bài học thuộc chương **Mô hình đe dọa**, trong học phần bảo mật tổng quát về xác thực đa yếu tố. Các nguyên tắc áp dụng cho tài khoản người dùng, tổ chức, ngân hàng, ứng dụng di động và dịch vụ trực tuyến; **không phụ thuộc ngôn ngữ lập trình hoặc công nghệ cụ thể**.
+This lesson belongs to the **Threat Modeling** chapter, within the general security module on multi-factor authentication. Its principles apply to consumer accounts, enterprises, banks, mobile apps, and online services, **independent of any specific programming language or technology**.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Vẽ vòng đời phương tiện xác thực và xác định **tài sản**, **đối thủ**, **điểm vào** và **ranh giới tin cậy**.
-- Phân biệt chiếm tài khoản khi đăng nhập với chiếm tài khoản bằng cách **đăng ký thêm hoặc thay thế authenticator**.
-- Phân tích các con đường tấn công qua phiên đã đăng nhập, email, số điện thoại, SIM swap, mã khôi phục và bộ phận hỗ trợ.
-- Thiết kế kiểm soát theo từng hành động: xác thực lại, xác minh quyền sở hữu, cảnh báo, giới hạn thử, trì hoãn có điều kiện và thu hồi.
-- Xây dựng ca kiểm thử bảo mật và quy trình ứng phó khi phương tiện bị mất hoặc tài khoản nghi bị chiếm.
+- Map the authenticator lifecycle and identify **assets**, **adversaries**, **entry points**, and **trust boundaries**.
+- Distinguish account takeover at login from account takeover via **adding or replacing an authenticator**.
+- Analyze attack paths through active sessions, email, phone numbers, SIM swaps, recovery codes, and support desks.
+- Design per-action controls: reauthentication, proof of ownership, alerts, rate limiting, conditional delays, and revocation.
+- Build security test cases and response workflows for lost authenticators or suspected account compromise.
 
-## 1. Tại sao đường quản lý MFA quan trọng không kém đường đăng nhập?
+## 1. Why Are MFA Management Paths Just as Important as Login?
 
-MFA tăng yêu cầu đối với một lần đăng nhập: kẻ tấn công không chỉ cần mật khẩu mà còn phải đáp ứng một phương thức khác theo chính sách. Nhưng mọi tài khoản đều có **vòng đời**:
+MFA raises the bar for a single sign-in: an attacker needs not only the password but also another policy-mandated factor. Yet every account has a **lifecycle**:
 
-1. Tạo tài khoản và liên kết danh tính phù hợp.
-2. Đăng ký phương tiện xác thực đầu tiên.
-3. Sử dụng phương tiện để đăng nhập.
-4. Thêm phương tiện dự phòng hoặc đổi điện thoại.
-5. Tạm khóa, xóa hoặc thu hồi phương tiện cũ.
-6. Khôi phục quyền truy cập khi người dùng mất toàn bộ phương tiện.
+1. Create account and link the right identity.
+2. Enroll the first authenticator.
+3. Use the authenticator to sign in.
+4. Add a backup authenticator or switch phones.
+5. Suspend, remove, or revoke old authenticators.
+6. Recover access when the user loses all authenticators.
 
-Mỗi bước tạo ra một con đường **cấp, thay đổi hoặc khôi phục quyền kiểm soát tài khoản**.
+Each step creates a path to **grant, alter, or restore account control**.
 
 ```mermaid
 flowchart LR
-    A["Tạo tài khoản"] --> B["Đăng ký phương tiện đầu tiên"]
-    B --> C["Đăng nhập và dùng tài khoản"]
-    C --> D["Thêm / thay / xóa phương tiện"]
+    A["Create account"] --> B["Enroll first authenticator"]
+    B --> C["Sign in and use account"]
+    C --> D["Add / replace / remove authenticator"]
     D --> C
-    C --> E["Mất hoặc không dùng được phương tiện"]
-    E --> F["Khôi phục quyền truy cập"]
+    C --> E["Authenticator lost or unusable"]
+    E --> F["Recover access"]
     F --> B
-    C --> G["Thu hồi / khóa / kết thúc tài khoản"]
+    C --> G["Revoke / lock / terminate account"]
     D --> G
 ```
 
-Trong mô hình an toàn, **đăng ký thêm một phương tiện có thể nguy hiểm tương đương cấp một chìa khóa mới**. Người được phép có thêm phương tiện đó có thể không cần đánh cắp phương tiện cũ nữa.
+In a secure model, **enrolling an extra authenticator can be as risky as issuing a new house key**. Whoever gains that extra authenticator may never need to steal the original one.
 
-Ví dụ: một tài khoản doanh nghiệp đã bật khóa bảo mật chống phishing. Nếu người có phiên web bị đánh cắp được phép thêm một passkey mới mà không cần xác thực lại ở mức phù hợp, yêu cầu khóa bảo mật trong các lần đăng nhập sau **không còn là rào cản hiệu quả** đối với kẻ tấn công đã chiếm được quy trình thêm phương tiện.
+For example: a corporate account enables phishing-resistant security keys. If someone holding a stolen web session can add a new passkey without appropriate reauthentication, requiring a security key on future logins **ceases to be an effective barrier** against an attacker who compromised the factor-addition flow.
 
-## 2. Thuật ngữ nền tảng và những ranh giới không được nhầm
+## 2. Foundational Terms and Boundaries Not to Conflate
 
-| Thuật ngữ | Ý nghĩa trong mô hình đe dọa |
+| Term | Meaning in Threat Modeling |
 | --- | --- |
-| **Tài khoản / identity** | Danh tính hoặc hồ sơ được hệ thống quản lý |
-| **Authenticator / phương tiện xác thực** | Phương tiện tạo bằng chứng xác thực: khóa bảo mật, passkey, ứng dụng OTP, v.v. |
-| **Enrollment / binding** | Đăng ký và gắn phương tiện với đúng tài khoản |
-| **Authenticator management** | Thêm, đổi, xóa, tạm khóa, thu hồi phương tiện |
-| **Recovery** | Quy trình lấy lại khả năng truy cập khi cách xác thực thông thường không sử dụng được |
-| **Recovery code** | Mã dự phòng đã cấp trước để phục hồi theo chính sách; không tự động được coi là hai yếu tố |
-| **Step-up / reauthentication** | Yêu cầu bằng chứng xác thực mới hoặc mạnh hơn cho hành động rủi ro |
-| **Session / phiên** | Trạng thái sau khi đăng nhập, thường duy trì bằng cookie hoặc token |
-| **Kênh liên hệ** | Email, số điện thoại hay phương thức gửi cảnh báo/phục hồi; không mặc nhiên là authenticator mạnh |
-| **Relying party / dịch vụ sử dụng** | Bên dựa vào kết quả xác thực để phục vụ tài nguyên của mình |
-| **Phê duyệt khôi phục** | Quyết định cho phép thiết lập lại quyền truy cập sau khi các điều kiện xác minh được đáp ứng |
+| **Account / identity** | Identity or profile managed by the system |
+| **Authenticator** | Mechanism generating authentication proof: security key, passkey, OTP app, etc. |
+| **Enrollment / binding** | Registering and linking an authenticator to the right account |
+| **Authenticator management** | Adding, replacing, removing, suspending, or revoking authenticators |
+| **Recovery** | Process for regaining access when normal authentication methods are unavailable |
+| **Recovery code** | Pre-issued backup code used for recovery per policy; not automatically two factors |
+| **Step-up / reauthentication** | Requiring fresh or stronger authentication proof for a risky action |
+| **Session** | Post-login state typically maintained by a cookie or token |
+| **Contact channel** | Email, phone number, or channel for alerts/recovery; not inherently a strong authenticator |
+| **Relying party** | Party relying on authentication outcomes to serve its resources |
+| **Recovery approval** | Decision authorizing access restoration once verification conditions are met |
 
-Ba phân biệt đặc biệt quan trọng:
+Three distinctions are especially critical:
 
-**Thứ nhất, “đã biết tên tài khoản” không có nghĩa “đã chứng minh là chủ tài khoản”.** Mã nhân viên, email, số điện thoại hay ngày sinh có thể là thông tin dễ biết hoặc đã bị lộ.
+**First, "knowing the account identifier" does not mean "proving account ownership."** Employee IDs, emails, phone numbers, or birthdates can be public or leaked.
 
-**Thứ hai, “có phiên đã đăng nhập” không đương nhiên đủ quyền thay đổi phương tiện xác thực.** Phiên có thể cũ, bị đánh cắp hoặc được tạo bằng phương thức không đáp ứng yêu cầu của hành động nhạy cảm.
+**Second, "holding an active login session" does not automatically grant authority to change authenticators.** A session may be stale, stolen, or established with a method below what the sensitive action requires.
 
-**Thứ ba, “khôi phục được tài khoản” không đồng nghĩa “đã đạt lại mức bảo đảm ban đầu”.** Nếu phương pháp phục hồi yếu hơn đáng kể, việc đặt lại yếu tố cần được xem là một sự kiện rủi ro cao và có thể phải chịu giới hạn tạm thời.
+**Third, "recovering the account" does not mean "regaining original assurance."** If the recovery method is significantly weaker, resetting factors must be treated as a high-risk event that may warrant temporary restrictions.
 
-## 3. Xác định tài sản cần bảo vệ
+## 3. Identifying Assets to Protect
 
-Threat model bắt đầu bằng tài sản, không bắt đầu bằng danh sách công cụ tấn công.
+Threat modeling starts with assets, not with a shopping list of attack tools.
 
-| Tài sản | Giá trị bảo vệ | Nếu bị chiếm hoặc sửa trái phép |
+| Asset | Defensive Value | If Hijacked or Modified Unauthorized |
 | --- | --- | --- |
-| Liên kết giữa tài khoản và authenticator | Xác định những phương tiện nào được tin để đăng nhập | Kẻ tấn công có phương tiện của mình trong tài khoản |
-| Khóa riêng hoặc bí mật dùng bởi authenticator | Tạo bằng chứng đăng nhập | Có thể giả danh hoặc sao chép khả năng xác thực, tùy thiết kế |
-| Mã khôi phục và khóa dự phòng | Khôi phục khi mất phương tiện chính | Có thể dùng để bỏ qua đường đăng nhập thông thường |
-| Phiên đăng nhập và token | Duy trì quyền truy cập sau xác thực | Người khác có thể hành động trong phiên đã xác thực |
-| Địa chỉ email và số điện thoại khôi phục | Nhận thông báo, mã hoặc hướng dẫn phục hồi | Kẻ tấn công có thể chiếm quy trình đặt lại |
-| Hồ sơ hỗ trợ và bằng chứng danh tính | Xác định ai đủ điều kiện được cấp lại quyền | Giả mạo yêu cầu hoặc lộ dữ liệu nhạy cảm |
-| Nhật ký thêm/xóa/thu hồi phương tiện | Điều tra ai thay đổi quyền truy cập | Khó phát hiện, truy vết hoặc phục hồi sau sự cố |
-| Quyền thao tác và dữ liệu nghiệp vụ | Tài liệu, thanh toán, thiết bị, thông tin cá nhân | Tác động thực tế từ việc chiếm tài khoản |
+| Account–authenticator binding | Determines which factors are trusted for login | Attacker places their own factor on the account |
+| Private keys or secrets used by authenticators | Generates login proof | Impersonation or cloning of auth capability, depending on design |
+| Recovery codes and backup keys | Restores access if primary factor is lost | Can bypass normal login paths |
+| Login sessions and tokens | Maintains post-auth access | Others can act inside the authenticated session |
+| Recovery email and phone number | Receives alerts, codes, or reset instructions | Attacker can hijack the reset workflow |
+| Support records and identity evidence | Determines who qualifies for re-access | Impersonated requests or sensitive data exposure |
+| Logs of factor additions/removals/revocations | Investigates who changed access rights | Difficult to detect, trace, or recover post-incident |
+| Operational privileges and business data | Documents, payments, devices, personal info | Real-world impact of account takeover |
 
-Một hệ thống cần bảo vệ **cả khả năng đăng nhập trong tương lai**. Đối thủ không nhất thiết phải lấy dữ liệu ngay; họ có thể thêm phương tiện, giữ quyền truy cập âm thầm rồi quay lại nhiều ngày sau.
+A system must protect **future login capability as well**. Adversaries do not have to steal data immediately; they can add an authenticator, keep quiet access, and return days later.
 
-## 4. Ai có thể tấn công và họ kiểm soát được gì?
+## 4. Who Can Attack and What Do They Control?
 
-Không nên đặt một đối thủ “toàn năng”. Hãy mô tả năng lực cụ thể để đánh giá kiểm soát có hiệu quả hay không.
+Avoid assuming an "omnipotent" adversary. Specify concrete capabilities to evaluate whether controls hold.
 
-| Hồ sơ đối thủ | Quyền kiểm soát giả định | Mục tiêu khả dĩ |
+| Adversary Profile | Assumed Control | Likely Goals |
 | --- | --- | --- |
-| Kẻ biết mật khẩu | Có mật khẩu bị lộ hoặc tái sử dụng | Tìm đường không cần yếu tố thứ hai |
-| Kẻ kiểm soát email | Đọc hoặc gửi email từ hộp thư liên hệ | Nhận liên kết khôi phục, thay cài đặt tài khoản |
-| Kẻ chiếm số điện thoại | Nhận một số tin nhắn/cuộc gọi, ví dụ qua SIM swap | Lạm dụng SMS OTP hoặc quy trình dựa vào số điện thoại |
-| Kẻ giữ phiên hợp lệ | Có cookie/token hoặc truy cập trình duyệt đã mở | Thêm phương tiện, thay kênh liên hệ, duy trì quyền truy cập |
-| Người có thiết bị bị mất hoặc bị lấy trộm | Tiếp cận điện thoại/khóa vật lý; chưa chắc mở khóa được | Thử dùng authenticator, khai thác cơ chế mở khóa/dự phòng |
-| Người biết thông tin cá nhân | Biết ngày sinh, số nhân viên, địa chỉ, lịch sử giao dịch | Mạo danh khi liên hệ hỗ trợ |
-| Người nội bộ có quyền hỗ trợ | Có khả năng thực hiện một số bước reset theo quy trình | Lạm dụng quyền, bỏ qua kiểm soát hoặc bị lừa |
-| Kẻ điều khiển ứng dụng/thiết bị bị xâm nhập | Có thể can thiệp giao diện, session hoặc dữ liệu tại thiết bị | Dẫn người dùng tới luồng đăng ký sai, chiếm phiên |
+| Password holder | Has a leaked or reused password | Find a path needing no second factor |
+| Email controller | Reads or sends mail from contact mailbox | Intercept recovery links, alter account settings |
+| Phone-number hijacker | Receives certain SMS/calls, e.g., via SIM swap | Abuse SMS OTP or phone-based workflows |
+| Valid session holder | Has cookie/token or access to an open browser | Add authenticators, edit contact channels, persist access |
+| Holder of lost/stolen device | Physical possession of phone/key; may not unlock it | Attempt to use authenticator or exploit unlock/fallback |
+| PII holder | Knows birthdate, employee ID, address, transaction history | Impersonate owner to support |
+| Support insider | Authorized to perform certain reset steps per workflow | Abuse privileges, skip checks, or be deceived |
+| Compromised app/device controller | Can manipulate UI, sessions, or local device data | Steer user into wrong enrollment flow, hijack session |
 
-**SIM swap** là tình huống số điện thoại của người dùng bị chuyển quyền nhận dịch vụ sang SIM/eSIM do bên khác kiểm soát, theo một cách trái phép. Đây là rủi ro đối với quy trình dựa trên **quyền nhận SMS/cuộc gọi**, không đồng nghĩa kẻ tấn công kiểm soát toàn bộ thiết bị của nạn nhân.
+**SIM swap** is when a user's phone number is transferred to a SIM/eSIM controlled by another party without authorization. It threatens workflows relying on **SMS/call reception**, not necessarily signifying full control over the victim's physical device.
 
-Mỗi hồ sơ cần được đối chiếu với quy trình thật: nếu thêm passkey đòi một khóa bảo mật còn hoạt động mà đối thủ không kiểm soát, đường tấn công của kẻ chỉ biết mật khẩu có thể bị chặn. Nhưng nếu hệ thống cho phép thay thế khóa đó chỉ bằng email đã bị chiếm, lối phục hồi có thể phá vỡ rào chắn.
+Test every profile against real workflows: if adding a passkey requires an active security key the adversary lacks, the password-only attacker is blocked. Yet if the system lets someone replace that key using only a compromised email, recovery breaks the barrier.
 
-## 5. Ranh giới tin cậy trong vòng đời phương tiện
+## 5. Trust Boundaries Across the Authenticator Lifecycle
 
-Một luồng quản lý authenticator thường đi qua nhiều thành phần:
+An authenticator-management flow typically crosses multiple components:
 
 ```mermaid
 flowchart TD
-    U["Chủ tài khoản"] --> D["Thiết bị / authenticator hiện có"]
-    U --> B["Ứng dụng hoặc trình duyệt"]
-    B --> S["Dịch vụ quản lý tài khoản"]
+    U["Account owner"] --> D["Existing device / authenticator"]
+    U --> B["App or browser"]
+    B --> S["Account management service"]
     D --> B
-    S --> M["Kho đăng ký authenticator"]
-    S --> C["Email/SMS/push thông báo"]
-    U --> H["Helpdesk hoặc kênh recovery"]
+    S --> M["Authenticator registry"]
+    S --> C["Email/SMS/push notifications"]
+    U --> H["Helpdesk or recovery channel"]
     H --> S
-    S --> L["Audit và theo dõi bất thường"]
-    C -. "Có thể bị chiếm độc lập" .-> U
+    S --> L["Auditing and anomaly monitoring"]
+    C -. "Can be compromised independently" .-> U
 ```
 
-Cần hỏi tại từng ranh giới:
+Ask at every boundary:
 
-1. Bên nhận **tin dữ liệu nào** do bên gửi cung cấp?
-2. Bằng chứng đó có ràng buộc với **tài khoản, hành động và phiên hiện tại** không?
-3. Có thể **phát lại hoặc dùng sai mục đích** bằng chứng không?
-4. Người thực hiện có quyền gì: chỉ xem, thêm, xóa hay thay toàn bộ phương tiện?
-5. Có dữ liệu nào được lấy trực tiếp từ **phiên hoặc kênh có thể bị chiếm** mà chưa được kiểm chứng độc lập?
-6. Sự kiện có thể được ghi nhận và thu hồi sau đó không?
+1. Which **data does the receiver trust** from the sender?
+2. Is that proof bound to the **exact account, action, and current session**?
+3. Can proof be **replayed or misused**?
+4. What scope does the actor hold: view only, add, remove, or replace all factors?
+5. Is any input pulled straight from a **potentially compromised session or channel** without independent verification?
+6. Can the event be logged and later reverted?
 
-Ví dụ nguy hiểm: một phiên web đã đăng nhập được coi là đủ để thêm phương tiện mới; mã xác nhận thêm phương tiện được gửi đến email mà người có phiên cũng vừa thay đổi. Khi ấy **hai bước giao diện có thể dựa vào cùng một quyền kiểm soát đã bị chiếm**, không thực sự tăng độc lập.
+Dangerous example: a logged-in web session is treated as sufficient to add a new factor; the confirmation code for adding it goes to an email address the session holder just edited. Then **two UI steps rely on the exact same compromised control**, adding no true independence.
 
-## 6. Mối đe dọa tại đăng ký phương tiện đầu tiên
+## 6. Threats During Initial Enrollment
 
-Đăng ký ban đầu (*initial enrollment*) là lúc hệ thống xác lập “từ nay, phương tiện này được tin để đăng nhập cho tài khoản này”.
+Initial enrollment is when the system establishes "from now on, this authenticator is trusted to log into this account."
 
-### 6.1. Đăng ký trước khi xác minh chủ tài khoản
+### 6.1. Enrollment Before Verifying the Account Owner
 
-Một kịch bản rủi ro:
+Risk scenario:
 
-1. Tổ chức tạo tài khoản cho nhân viên nhưng chưa hoàn tất liên kết người thật với tài khoản.
-2. Một người khác biết mã nhân viên hoặc chiếm được thư mời.
-3. Người đó đăng ký phương tiện của mình đầu tiên.
-4. Hệ thống từ đây coi phương tiện đó thuộc tài khoản hợp lệ.
+1. An organization creates an employee account before finishing linking the real person to it.
+2. Another person learns the employee ID or intercepts the onboarding invite.
+3. That person enrolls their authenticator first.
+4. From then on, the system treats that authenticator as belonging to the legitimate account.
 
-Điểm yếu không nhất thiết nằm ở OTP hay khóa mật mã; nó nằm ở **bước xác định ai có quyền thực hiện enrollment**.
+The weakness is not necessarily in OTPs or cryptographic keys; it lies in **deciding who is authorized to perform enrollment**.
 
-Biện pháp phòng vệ:
+Defenses:
 
-- Liên kết tài khoản với chủ thể qua quy trình đăng ký/identity proofing phù hợp mức rủi ro.
-- Bảo vệ lời mời hoặc mã kích hoạt: thời hạn ngắn, dùng một lần, ràng buộc đối tượng và kênh chuyển giao thích hợp.
-- Không xem thông tin công khai như tên, email hoặc mã nhân viên là bằng chứng duy nhất.
-- Thông báo tới kênh đáng tin cậy khi lần đăng ký đầu tiên hoàn tất.
-- Ghi rõ phương tiện nào đã được đăng ký, bởi luồng nào, vào thời điểm nào để hỗ trợ điều tra.
-- Nếu chưa đủ tin cậy, không tự động cho phép các thao tác nhạy cảm trước khi hoàn tất xác minh theo chính sách.
+- Bind accounts to owners via risk-appropriate onboarding/identity proofing.
+- Protect invites or activation codes: short lifetimes, single-use, target binding, and appropriate delivery channels.
+- Never treat public data like name, email, or employee ID as sole proof.
+- Notify a trusted channel when initial enrollment completes.
+- Log which authenticator was enrolled, via which flow, and when to aid investigation.
+- When trust is not yet sufficient, block sensitive actions until policy-mandated verification completes.
 
-### 6.2. Đăng ký đúng tài khoản nhưng nhầm phương tiện
+### 6.2. Right Account, Wrong Authenticator
 
-Ngay cả khi người dùng hợp lệ đang đăng ký, họ có thể bị dẫn tới trang giả, chọn sai tài khoản hoặc làm theo hướng dẫn lừa đảo để gắn một phương tiện do người khác kiểm soát.
+Even legitimate users during enrollment can be led to a spoofed page, select the wrong account, or follow phishing prompts to bind an attacker-controlled authenticator.
 
-Với các phương thức khóa công khai như WebAuthn, việc đăng ký cần được hệ thống kiểm chứng theo giao thức, gồm challenge, ràng buộc với relying party và kết quả tạo credential. Nhưng **đúng giao thức chưa đủ để kết luận người ra lệnh thêm phương tiện có ý định hợp lệ**; cần bảo vệ nguồn gốc yêu cầu và ngữ cảnh thao tác.
+For public-key methods like WebAuthn, enrollment must be validated per protocol, including challenge, relying-party binding, and credential creation output. Yet **protocol validity does not prove the initiator had legitimate intent**; protect request origin and operation context.
 
-Một giao diện quản lý nên hiển thị mục đích rõ ràng: “Đang thêm một phương tiện đăng nhập mới cho tài khoản này”, thay vì chỉ hiện thông điệp chung chung “Xác nhận để tiếp tục”.
+Management interfaces should state intent clearly: "Adding a new login method to this account," rather than vague prompts like "Confirm to continue."
 
-## 7. Mối đe dọa khi thêm phương tiện vào tài khoản đang hoạt động
+## 7. Threats When Adding an Authenticator to an Active Account
 
-**Thêm authenticator** có thể tạo một đường đăng nhập mới độc lập với khóa/mã cũ. Đây là hành động rủi ro cao ngay cả khi chưa xóa bất kỳ yếu tố hiện có nào.
+**Adding an authenticator** can open a new login path independent of old keys/codes. This is a high-risk action even without removing any existing factor.
 
-### 7.1. Chiếm phiên rồi thêm phương tiện
+### 7.1. Session Hijacking Followed by Factor Addition
 
-Kịch bản:
+Scenario:
 
-1. Người dùng đã đăng nhập từ trước; phiên còn hiệu lực.
-2. Đối thủ có quyền sử dụng phiên đó do máy dùng chung, malware, token bị đánh cắp hoặc một sai sót quản lý phiên.
-3. Đối thủ mở phần bảo mật và yêu cầu thêm authenticator mới.
-4. Nếu dịch vụ chỉ kiểm tra “đã đăng nhập”, một phương tiện mới có thể được gắn vào tài khoản.
-5. Đối thủ có khả năng truy cập tài khoản ở những lần sau ngay cả khi phiên bị đóng.
+1. User logged in earlier; the session remains valid.
+2. Adversary gains use of that session via a shared computer, malware, stolen token, or session-management flaw.
+3. Adversary opens security settings and requests adding a new authenticator.
+4. If the service checks only "is logged in," a new factor can be bound to the account.
+5. Adversary retains future access even after the original session closes.
 
-Cách giảm rủi ro:
+Risk mitigations:
 
-- **Yêu cầu xác thực lại gần thời điểm thêm phương tiện**, theo phương thức và mức đảm bảo phù hợp.
-- Không dùng chỉ mật khẩu cũ hoặc thông tin dễ biết làm bằng chứng bổ sung khi mô hình đe dọa đã gồm lộ mật khẩu.
-- Ràng buộc xác nhận với **hành động cụ thể** (“thêm phương tiện X”) và phiên đang xử lý.
-- Xác nhận phương tiện **mới hoạt động** trước khi đưa vào trạng thái có thể đăng nhập.
-- Thông báo qua kênh đã được tin từ trước, cho người dùng cơ hội phát hiện thay đổi bất thường.
-- Cho phép thu hồi nhanh phương tiện mới, đồng thời đánh giá các phiên đang mở.
+- **Require recent reauthentication** near the time of adding a factor, using a policy-matched method and assurance level.
+- Never rely solely on an old password or easily known info as extra proof when password exposure is in the threat model.
+- Bind confirmation to the **specific action** ("add authenticator X") and active session.
+- Verify the **new authenticator works** before activating it for logins.
+- Notify pre-established trusted channels so users can spot unexpected edits.
+- Support rapid revocation of the new factor alongside review of open sessions.
 
-**Không tuyệt đối hóa step-up:** nếu đối thủ đã chiếm cả phiên lẫn authenticator hiện có, việc xác thực lại bằng chính authenticator đó có thể không chặn được. Vì vậy cần kết hợp bảo vệ thiết bị, kiểm soát phiên, cảnh báo, giám sát và chính sách rủi ro.
+**Do not absolutize step-up:** if an adversary already controls both the session and the existing authenticator, reauthenticating with that same authenticator may not stop them. Combine endpoint security, session controls, alerts, monitoring, and risk policies.
 
-### 7.2. “Xác thực lại” nhưng chỉ trên giao diện
+### 7.2. "Reauthentication" on the UI Only
 
-Một nút “Nhập lại mật khẩu” không tự chứng minh hành động an toàn nếu:
+A "Re-enter password" prompt does not prove safety if:
 
-- Đối thủ đã có mật khẩu.
-- Việc xác thực lại không được **kiểm tra phía dịch vụ**.
-- Kết quả được dùng cho nhiều hành động không liên quan trong thời gian dài.
-- Xác nhận không ràng buộc với tài khoản/phương tiện đang thêm.
-- Hệ thống có endpoint hoặc đường quản trị khác bỏ qua bước đó.
+- The adversary already knows the password.
+- Reauthentication is not **enforced server-side**.
+- Its result stays valid across unrelated actions for too long.
+- Confirmation is not bound to the target account/authenticator being added.
+- Another endpoint or admin path bypasses the check.
 
-Yêu cầu an toàn là **chính sách được thực thi tại điểm quản lý authenticator**, không chỉ là một modal trong giao diện.
+Security requires **policy enforcement at the authenticator-management service**, not just a UI modal.
 
-## 8. Thay phương tiện và xóa yếu tố cũ: nguy cơ khóa chủ tài khoản
+## 8. Replacing Authenticators and Removing Old Factors: Owner Lockout Risk
 
-Quy trình **thay điện thoại, thay khóa bảo mật hoặc chuyển sang ứng dụng OTP mới** khác với chỉ thêm một phương tiện dự phòng. Nó có thể bao gồm **vô hiệu hóa** phương tiện đang được tin.
+**Switching phones, replacing security keys, or migrating to a new OTP app** differs from simply adding a backup factor. It may involve **disabling** the currently trusted factor.
 
-Nguy cơ phổ biến:
+Common risks:
 
-| Tình huống | Hậu quả |
+| Scenario | Consequence |
 | --- | --- |
-| Xóa phương tiện cũ trước khi kiểm tra phương tiện mới | Chủ tài khoản có thể tự khóa mình khỏi tài khoản |
-| Thêm phương tiện mới mà không thông báo | Kẻ tấn công có khả năng đăng nhập lâu dài |
-| Cho phép xóa toàn bộ MFA bằng một phiên cũ | Đường bảo vệ mạnh bị vô hiệu hóa qua chiếm phiên |
-| Không thu hồi credential khi thiết bị mất | Kẻ có thiết bị có thể tiếp tục thử sử dụng |
-| Chỉ xóa mục hiển thị mà không vô hiệu hóa credential thật | Phương tiện cũ vẫn có thể được verifier chấp nhận |
-| Quên thu hồi session/token sau sự cố | Đối thủ giữ quyền truy cập dù đã thay mật khẩu/MFA |
-| Chuyển đổi giữa phương thức có mức bảo đảm khác nhau mà không đánh giá | Đường đăng nhập mới yếu hơn chính sách dự kiến |
+| Deleting old factor before testing new one | Account owner may lock themselves out |
+| Adding new factor without alerting | Attacker gains persistent login capability |
+| Allowing full MFA removal from an aged session | Strong protection stripped via session hijack |
+| Failing to revoke credential on lost device | Finder/thief can keep attempting to use it |
+| Deleting UI entry without disabling actual credential | Old authenticator may still pass verifier checks |
+| Forgetting to revoke sessions/tokens post-incident | Adversary keeps access despite password/MFA edits |
+| Switching across different assurance tiers without review | New login path is weaker than intended policy |
 
-### Quy trình thay thế có kiểm soát
+### Controlled Replacement Workflow
 
-1. Xác minh **đúng tài khoản và ý định thay đổi**.
-2. Kiểm tra người yêu cầu đáp ứng mức xác thực gần đây theo chính sách.
-3. Tạo yêu cầu thêm phương tiện mới với thời hạn và trạng thái rõ ràng.
-4. Hoàn tất **proof-of-possession** hoặc xác minh tương ứng trên phương tiện mới.
-5. Chỉ sau khi hoàn thành, đánh dấu phương tiện mới ở trạng thái được phép sử dụng.
-6. Thu hồi phương tiện cũ **theo ý định và thời điểm đã xác nhận**.
-7. Cập nhật các phiên, thiết bị tin cậy và kênh khôi phục có liên quan.
-8. Gửi thông báo tới kênh đã có từ trước và lưu sự kiện audit.
+1. Verify the **exact account and change intent**.
+2. Confirm the requester meets recent authentication assurance per policy.
+3. Create a factor-addition request with clear expiration and state.
+4. Complete **proof-of-possession** or matching verification on the new authenticator.
+5. Only upon completion, mark the new authenticator active.
+6. Revoke the old authenticator **per confirmed intent and timing**.
+7. Update related sessions, trusted devices, and recovery channels.
+8. Notify pre-existing channels and write an audit event.
 
-Khi phương tiện cũ đã **mất hoàn toàn**, không thể yêu cầu người dùng chứng minh bằng chính phương tiện đó. Lúc này phải chuyển sang **quy trình recovery riêng**, không được giả vờ rằng bước xác minh cũ vẫn tồn tại.
+When an old authenticator is **completely lost**, you cannot require the user to prove ownership with it. Route to a **dedicated recovery flow** instead of pretending the old check still works.
 
-## 9. Thay email hoặc số điện thoại có thể là thay “chìa khóa khôi phục”
+## 9. Changing Email or Phone Number Can Mean Changing the "Recovery Key"
 
-Một địa chỉ email hoặc số điện thoại đôi khi chỉ để nhận thông báo. Nhưng nếu dịch vụ cho phép dùng nó để **đặt lại mật khẩu hoặc thay MFA**, thì thay đổi kênh đó là hành động tác động trực tiếp tới an ninh tài khoản.
+An email address or phone number sometimes serves only for notifications. Yet if the service allows using it to **reset passwords or swap MFA**, altering that channel directly affects account security.
 
-Ví dụ về chuỗi rủi ro:
+Example risk chain:
 
 ```mermaid
 flowchart LR
-    A["Đối thủ có phiên hoặc quyền với email"] --> B["Đổi kênh khôi phục"]
-    B --> C["Yêu cầu đặt lại / thay MFA"]
-    C --> D["Đăng ký authenticator do đối thủ kiểm soát"]
-    D --> E["Duy trì quyền đăng nhập"]
+    A["Adversary holds session or email access"] --> B["Change recovery channel"]
+    B --> C["Request password/MFA reset"]
+    C --> D["Enroll attacker-controlled authenticator"]
+    D --> E["Maintain login access"]
 ```
 
-Các kiểm soát cần cân nhắc:
+Controls to consider:
 
-- Thay email/số điện thoại khôi phục phải được coi là **thao tác nhạy cảm**, không ngang với thay ảnh đại diện.
-- Kiểm tra xác thực hiện tại, mức đảm bảo và rủi ro của phiên.
-- Xác minh quyền kiểm soát **kênh mới**, nhưng không nhầm việc nhận được mã trên kênh mới với bằng chứng kênh cũ thuộc về người yêu cầu.
-- Thông báo thay đổi tới **kênh cũ đã xác lập** khi có thể, kể cả khi người dùng đổi sang kênh mới.
-- Với tài khoản rủi ro cao, cân nhắc thời gian chờ, phê duyệt bổ sung hoặc giới hạn tạm thời các thao tác nhạy cảm sau khi đổi.
-- Có quy trình an toàn cho trường hợp **kênh cũ bị mất hoặc đã bị chiếm**; việc không nhận được email/SMS cũ không tự chứng minh yêu cầu đổi là hợp lệ.
+- Treat changing recovery email/phone as a **sensitive operation**, not equivalent to updating an avatar.
+- Check current authentication, assurance level, and session risk.
+- Verify control of the **new channel**, without mistaking code receipt on the new channel as proof the requester owns the old one.
+- Notify changes to the **previously established channel** whenever possible, even during migration.
+- For high-risk accounts, consider cooldown periods, extra approvals, or temporary holds on sensitive actions post-change.
+- Provide a safe flow when the **old channel is lost or compromised**; failing to receive old email/SMS does not automatically prove a change request is legitimate.
 
-### SIM swap và chuyển tiếp email
+### SIM Swap and Email Forwarding
 
-Nếu số điện thoại được dùng làm bằng chứng chính để đặt lại MFA, kẻ chiếm quyền nhận SMS có thể có lợi thế lớn. Tương tự, hộp thư bị chiếm có thể tạo điều kiện nhận link reset.
+If a phone number serves as primary proof to reset MFA, someone hijacking SMS reception gains massive leverage. Likewise, a compromised mailbox can intercept reset links.
 
-**Email và SMS là kênh giao tiếp hoặc cơ chế xác minh có các rủi ro riêng**, không tự trở thành yếu tố có mức bảo đảm giống khóa mật mã chống phishing. Khi dùng chúng cho recovery, phải xem xét năng lực đối thủ có thể chiếm email/số điện thoại mà không chiếm được phương tiện MFA chính.
+**Email and SMS are communication channels or verification mechanisms with their own risks**, never matching phishing-resistant cryptographic keys in assurance. When used for recovery, model an adversary who can compromise email/phone without possessing the primary MFA factor.
 
-Đổi một số điện thoại sau khi mới có sự kiện chuyển SIM bất thường có thể cần kiểm tra thêm; tuy nhiên tín hiệu rủi ro từ nhà mạng có thể không sẵn có hoặc không đủ tin cậy ở mọi nơi. Không phụ thuộc tuyệt đối vào một loại tín hiệu.
+Changing a phone number soon after an anomalous SIM swap may warrant extra scrutiny; however, carrier risk signals may be unavailable or unreliable in many regions. Never depend solely on one signal type.
 
-## 10. Khôi phục tài khoản là một phương thức cấp lại quyền truy cập
+## 10. Account Recovery Is an Access-Reissuance Mechanism
 
-Khôi phục tài khoản (**account recovery**) có một mâu thuẫn khó tránh: cần giúp **chủ tài khoản thật** khi họ mất authenticator, nhưng không được mở lối đi dễ cho người **không phải chủ tài khoản**.
+**Account recovery** faces an inherent tension: it must help **legitimate owners** when they lose authenticators without opening an easy path for **impersonators**.
 
-Một quy trình recovery thực chất có thể làm một hoặc nhiều việc sau:
+A recovery workflow can effectively perform one or more of the following:
 
-- Cấp quyền truy cập tạm thời.
-- Đặt lại mật khẩu.
-- Vô hiệu hóa yêu cầu về phương tiện cũ.
-- Cho phép đăng ký authenticator mới.
-- Thu hồi credential và session hiện có.
-- Thay kênh liên hệ hoặc thông tin danh tính đã xác minh.
+- Grant temporary access.
+- Reset passwords.
+- Bypass requirements for old authenticators.
+- Permit enrolling new authenticators.
+- Revoke existing credentials and sessions.
+- Alter contact channels or verified identity details.
 
-Vì tác động lớn, recovery phải được xem như **một luồng xác thực/cấp quyền đặc biệt**, không chỉ là một biểu mẫu hỗ trợ khách hàng.
+Because of its high impact, recovery must be treated as **a special authentication/authorization flow**, not a simple customer-support form.
 
-### 10.1. Trường hợp vẫn còn phương tiện dự phòng
+### 10.1. When Backup Factors Still Exist
 
-Nếu người dùng đã đăng ký một khóa bảo mật dự phòng, passkey khác hoặc mã khôi phục hợp lệ từ trước, hệ thống có thể dùng phương án đó theo chính sách rồi hỗ trợ thay phương tiện bị mất.
+If a user pre-enrolled a backup security key, alternate passkey, or valid recovery codes, the system can leverage those per policy to replace the lost authenticator.
 
-Ưu điểm: bằng chứng dự phòng được thiết lập **trước khi sự cố xảy ra**. Tuy nhiên, nó vẫn cần bảo vệ khỏi lộ, bị đánh cắp, dùng lại trái phép hoặc bị chuyển giao cho người khác.
+Advantage: backup proof was established **before the incident**. Still, it requires protection against exposure, theft, unauthorized reuse, or transfer to someone else.
 
-### 10.2. Trường hợp mất tất cả phương tiện
+### 10.2. When All Authenticators Are Lost
 
-Nếu không còn cách xác thực thông thường, dịch vụ phải quyết định có đủ bằng chứng để cấp lại quyền hay không. Các lựa chọn có thể gồm xác minh danh tính theo mức rủi ro, chứng cứ đăng ký trước đó, quy trình được kiểm soát của tổ chức hoặc hỗ trợ trực tiếp.
+With no regular authentication left, the service must decide whether enough proof exists to restore access. Options include risk-tiered identity proofing, pre-registered evidence, controlled organizational procedures, or in-person verification.
 
-**Không có quy tắc an toàn tuyệt đối rằng mọi tài khoản đều phải được khôi phục tự động.** Với tài khoản hoặc dữ liệu có mức đảm bảo rất cao, dịch vụ có thể cần trì hoãn, giới hạn quyền tạm thời, xác minh bổ sung hoặc chấp nhận việc chưa thể phục hồi ngay khi bằng chứng không đủ.
+**There is no absolute safety rule that every account must recover automatically.** For ultra-high-assurance accounts or data, services may need delays, temporary privilege limits, additional verification, or to withhold immediate restoration when proof is insufficient.
 
-Không được coi thông tin như **ngày sinh, số căn cước, tên mẹ, địa chỉ hoặc mã nhân viên** là bí mật chỉ người thật mới biết. Những thông tin đó có thể đã công khai, bị lộ hoặc được đối thủ thu thập.
+Never treat details like **birthdate, national ID number, mother's name, address, or employee ID** as secrets only the real person knows. Those details may be public, leaked, or collected by an adversary.
 
-## 11. Mã khôi phục: công cụ cần thiết nhưng là tài sản nhạy cảm
+## 11. Recovery Codes: Necessary Tools Yet Sensitive Assets
 
-**Recovery codes** thường được cấp trước để người dùng cất giữ phòng khi mất phương tiện thông thường.
+**Recovery codes** are commonly pre-issued for users to safeguard against losing regular authenticators.
 
-Thuộc tính mong muốn:
+Desired properties:
 
-- Đủ khó đoán và được tạo bằng cơ chế ngẫu nhiên phù hợp.
-- Chỉ cấp cho người dùng theo kênh được bảo vệ.
-- Được hướng dẫn cất giữ riêng, an toàn; không đăng vào chat, email công khai hoặc ảnh chụp màn hình chia sẻ.
-- Có thời hạn sử dụng hoặc giới hạn theo chính sách; thường **dùng một lần** đối với mỗi mã.
-- Không được sử dụng lại sau khi đã đổi hoặc thu hồi bộ mã.
-- Có giới hạn số lần thử và giám sát hành vi dò đoán.
-- Hệ thống không lưu mã rõ ở nơi truy cập rộng; cách kiểm chứng/lưu trữ phải phù hợp mức entropy và mô hình bảo mật.
-- Việc dùng mã để recovery cần được ghi audit và thông báo phù hợp.
+- Sufficiently unpredictable and generated via proper cryptographic randomness.
+- Issued only to the user over a protected channel.
+- Paired with safe-storage guidance: never paste into chats, public email, or shared screenshots.
+- Policy-governed lifetime or limits; normally **single-use** per code.
+- Invalidated once rotated or revoked as a set.
+- Attempt-limited and monitored for guessing.
+- Never stored in widely readable plaintext on the server; storage/verification must match entropy and security model.
+- Recovery-code usage must be audited and trigger appropriate alerts.
 
-**Mã khôi phục không tự động là “yếu tố thứ hai” độc lập.** Nếu người dùng lưu mã dự phòng cùng mật khẩu trong một tệp bị lộ, hai thứ có thể bị đánh cắp cùng lúc. Cũng không nên gọi một chuỗi nhập duy nhất là MFA chỉ vì nó được đặt tên là “recovery code”.
+**Recovery codes are not automatically an independent "second factor."** If a user stores backup codes alongside passwords in a leaked file, both can be stolen together. Nor should a single-string entry be called MFA just because it is named "recovery code."
 
-### Trường hợp nguy hiểm
+### Dangerous Case
 
-Một người đang ở trên máy tính công cộng chọn “hiển thị mã khôi phục”, rồi lưu ảnh chụp vào thư mục đồng bộ của máy. Sau đó kẻ khác lấy được ảnh. Đường recovery giờ phụ thuộc vào **một bí mật dễ bị sao chép**, khác với việc xác thực bằng khóa phần cứng.
+Someone on a public computer clicks "show recovery codes," then saves a screenshot into a synced folder on that machine. Later, someone else accesses the image. Recovery now hinges on **an easily copied secret**, unlike authenticating with a hardware key.
 
-Giải pháp không phải bỏ hoàn toàn mã khôi phục, mà là thiết kế phát hành, hướng dẫn bảo quản, kiểm soát sử dụng, thu hồi và phát hiện bất thường phù hợp.
+The solution is not abolishing recovery codes, but designing proper issuance, storage guidance, usage limits, revocation, and anomaly detection.
 
-## 12. Helpdesk và tấn công phi kỹ thuật
+## 12. Helpdesk and Non-Technical Attacks
 
-Nhân viên hỗ trợ có thể là kênh recovery hợp lệ khi người dùng không còn phương tiện. Nhưng đối thủ cũng có thể **mạo danh chủ tài khoản**, tạo cảm giác khẩn cấp hoặc khai thác quyền reset của nhân viên.
+Support staff can serve as a valid recovery channel when users lose all factors. Yet adversaries can also **impersonate account owners**, manufacture urgency, or exploit staff reset rights.
 
-Ví dụ người gọi nói:
+For example, a caller says:
 
-> “Tôi đang đi công tác, mất điện thoại và cần vào tài khoản gấp để phê duyệt giao dịch. Tôi có thể đọc mã nhân viên và ngày sinh.”
+> "I'm traveling, lost my phone, and need urgent access to approve a transaction. I can read you my employee ID and birthdate."
 
-Thông tin đó có thể giúp **tìm hồ sơ**, nhưng không đủ để kết luận người gọi là chủ tài khoản. Một yêu cầu khẩn cấp không tự tạo quyền bỏ qua chính sách.
+That data helps **locate a record**, not prove the caller owns the account. Urgency never creates authority to bypass policy.
 
-Các biện pháp nên có:
+Recommended controls:
 
-1. **Thủ tục xác minh được định nghĩa trước** theo loại tài khoản và mức rủi ro; không tùy ý cho nhân viên chọn câu hỏi yếu.
-2. **Quyền tối thiểu:** nhân viên hỗ trợ chỉ được thực hiện loại thay đổi họ được phép, không cần xem secret hoặc khóa riêng.
-3. **Phê duyệt hai người** hoặc phân tách nhiệm vụ cho tài khoản đặc biệt, khi phù hợp.
-4. **Không nhận diện qua số gọi đến đơn thuần** hoặc thông tin hồ sơ có thể công khai.
-5. **Audit cả hành động quản trị**, ai yêu cầu, ai duyệt, bằng chứng loại nào được chấp nhận, kết quả gì.
-6. **Thông báo độc lập** qua kênh đã đăng ký trước nếu còn an toàn.
-7. **Quy trình từ chối/leo thang** khi bằng chứng không đủ, thay vì ép hỗ trợ cấp quyền.
+1. **Predefined verification procedures** matched to account type and risk; never let staff improvise weak questions.
+2. **Least privilege:** support staff perform only authorized edits without viewing secrets or private keys.
+3. **Two-person approval** or separation of duties for sensitive accounts when appropriate.
+4. **Never trust caller ID alone** or potentially public profile fields.
+5. **Audit every admin action**: requester, approver, evidence category accepted, and outcome.
+6. **Independent notifications** via pre-registered channels if still safe.
+7. **Denial/escalation paths** when evidence falls short, rather than pressuring staff into granting access.
 
-Cần giữ cân bằng: quy trình càng cứng nhắc càng dễ làm người dùng thật bị khóa. Giải pháp là **có nhiều phương án hợp lệ với mức xác minh tương xứng**, không phải tùy ý bỏ kiểm soát vì người gọi tỏ ra đáng tin.
+Maintain balance: overly rigid processes lock out real users. The fix is offering **multiple legitimate paths with commensurate verification**, not arbitrarily dropping checks because a caller sounds convincing.
 
-## 13. Các đường tấn công ghép nhiều bước
+## 13. Multi-Step Chained Attack Paths
 
-Một threat model tốt không chỉ liệt kê “phishing”, “SIM swap” hay “session theft” riêng lẻ. Nó xem **các bước có thể nối tiếp nhau thế nào để đạt mục tiêu**.
+A solid threat model does not merely list "phishing," "SIM swap," or "session theft" in isolation. It tracks **how steps chain together to achieve the goal**.
 
-### Kịch bản A — Chiếm phiên để duy trì quyền lâu dài
+### Scenario A — Session Hijack for Persistent Access
 
-| Giai đoạn | Diễn biến | Điểm kiểm soát |
+| Stage | Event | Control Point |
 | --- | --- | --- |
-| 1 | Đối thủ có quyền sử dụng phiên đang đăng nhập | Bảo vệ phiên, giới hạn thời hạn, phát hiện bất thường |
-| 2 | Mở phần quản lý authenticator | Quyền truy cập quản trị tài khoản riêng |
-| 3 | Yêu cầu thêm phương tiện mới | Reauthentication/step-up có hiệu lực phía dịch vụ |
-| 4 | Phương tiện được liên kết | Xác minh phương tiện mới, cảnh báo và audit |
-| 5 | Đối thủ đăng nhập lại về sau | Thu hồi credential lạ, session và kiểm tra hoạt động khác |
+| 1 | Adversary gains use of an active session | Session protection, lifetimes, anomaly detection |
+| 2 | Opens authenticator management | Scoped account-management permissions |
+| 3 | Requests adding a new authenticator | Server-enforced reauthentication/step-up |
+| 4 | New authenticator is bound | New-factor verification, alerts, and auditing |
+| 5 | Adversary signs in again later | Revoke rogue credentials, sessions, inspect other activity |
 
-Nếu chỉ khắc phục giai đoạn 1 mà **không thu hồi authenticator lạ ở giai đoạn 4**, quyền truy cập của đối thủ có thể vẫn tồn tại.
+Remediating stage 1 **without revoking the rogue authenticator from stage 4** leaves the adversary's access intact.
 
-### Kịch bản B — Chiếm kênh liên hệ để mở đường recovery
+### Scenario B — Contact Channel Hijack Opening Recovery
 
-| Giai đoạn | Diễn biến | Điểm kiểm soát |
+| Stage | Event | Control Point |
 | --- | --- | --- |
-| 1 | Đối thủ kiểm soát hộp thư hoặc số điện thoại | Bảo vệ kênh, đánh giá rủi ro |
-| 2 | Yêu cầu khôi phục tài khoản | Không coi quyền nhận email/SMS là bằng chứng đủ cho mọi tài khoản |
-| 3 | Vô hiệu hóa yếu tố cũ hoặc thêm yếu tố mới | Quy trình recovery độc lập và kiểm soát nâng quyền |
-| 4 | Đối thủ giành quyền đăng nhập | Thu hồi, cảnh báo, kiểm tra hành động sau recovery |
+| 1 | Adversary controls mailbox or phone number | Channel protection, risk assessment |
+| 2 | Requests account recovery | Never treat email/SMS reception as sufficient for all accounts |
+| 3 | Disables old factors or adds new ones | Independent recovery workflow and privilege-elevation controls |
+| 4 | Adversary gains login access | Revocation, alerts, post-recovery action review |
 
-Khi hệ thống có **lối khôi phục yếu hơn đăng nhập chính**, độ mạnh của MFA chính chỉ bảo vệ được những đường đi không qua recovery.
+When a system has a **recovery path weaker than primary login**, strong primary MFA only protects paths that avoid recovery.
 
-### Kịch bản C — Mạo danh hỗ trợ để reset
+### Scenario C — Impersonating Owner to Support for Reset
 
-| Giai đoạn | Diễn biến | Điểm kiểm soát |
+| Stage | Event | Control Point |
 | --- | --- | --- |
-| 1 | Đối thủ thu thập thông tin hồ sơ | Không dùng PII dễ biết làm “mật khẩu” |
-| 2 | Gọi helpdesk với tình huống khẩn | Quy trình xác minh và chống social engineering |
-| 3 | Nhân viên cấp lại quyền trái chính sách | RBAC, phê duyệt, audit, cảnh báo |
-| 4 | Đối thủ đăng ký phương tiện riêng | Chính sách enrollment sau recovery, giới hạn rủi ro |
+| 1 | Adversary gathers profile info | Never use accessible PII as a "password" |
+| 2 | Calls helpdesk with an urgent pretext | Verification workflows and anti-social-engineering rules |
+| 3 | Staff resets access against policy | RBAC, approvals, auditing, alerts |
+| 4 | Adversary enrolls own authenticator | Post-recovery enrollment policies and risk limits |
 
-Các kịch bản này giúp thấy **mục tiêu của đối thủ là kiểm soát tài khoản**, không nhất thiết là “phá” thuật toán OTP hay WebAuthn.
+These scenarios highlight that **the adversary's goal is account control**, not necessarily "cracking" OTP or WebAuthn math.
 
-## 14. Ma trận đe dọa theo từng thao tác quản lý
+## 14. Threat Matrix by Management Action
 
-| Thao tác | Mục tiêu tấn công | Kiểm soát trọng tâm | Bằng chứng cần quan sát |
+| Action | Attack Goal | Core Controls | Evidence to Observe |
 | --- | --- | --- | --- |
-| Đăng ký phương tiện đầu tiên | Gắn phương tiện của người khác vào tài khoản chưa bảo vệ | Identity/account binding, invitation bảo vệ, hạn dùng | Sự kiện đăng ký đúng tài khoản và đúng quy trình |
-| Thêm phương tiện | Duy trì đăng nhập từ thiết bị đối thủ | Step-up phù hợp, proof-of-possession, thông báo | Sự kiện thêm, phương tiện mới, mức xác thực của yêu cầu |
-| Xóa phương tiện | Làm yếu hoặc khóa chủ tài khoản | Kiểm tra quyền, phương án còn lại, thu hồi đúng credential | Ai xóa, cái gì bị thu hồi, trạng thái sau xóa |
-| Thay email/số điện thoại | Chiếm kênh recovery | Xác thực lại, kiểm kênh mới, cảnh báo kênh cũ | Kênh nào đổi, thời điểm, các sự kiện liền kề |
-| Dùng mã recovery | Bỏ qua phương tiện chính | Mã khó đoán/dùng một lần, rate limit, audit | Mã có được chấp nhận một lần, lần dùng lại bị từ chối |
-| Helpdesk reset | Lừa hoặc lạm dụng quyền nhân viên | Quy trình danh tính, phân quyền, phê duyệt | Chủ thể yêu cầu, người xử lý, chứng cứ/approval |
-| Đổi toàn bộ MFA | Chiếm tài khoản và loại bỏ đường truy cập cũ | Recovery độc lập, giới hạn sau reset, thông báo | Authenticator cũ/mới và phiên bị thu hồi |
-| Khóa/thu hồi khi mất thiết bị | Tiếp tục dùng credential bị mất | Vô hiệu hóa tại verifier, kiểm phiên và kênh backup | Thử đăng nhập bằng credential cũ bị từ chối |
+| Enroll first authenticator | Bind attacker factor to unprotected account | Identity/account binding, protected invite, expiry | Enrollment event on exact account and approved flow |
+| Add authenticator | Persist login access from attacker device | Appropriate step-up, proof-of-possession, alerts | Add event, new factor, request auth level |
+| Remove authenticator | Weaken security or lock out owner | Permission checks, remaining-factor rules, real revocation | Who removed, what was revoked, post-removal state |
+| Change email/phone | Hijack recovery channel | Reauthentication, verify new channel, alert old channel | Which channel changed, timestamp, adjacent events |
+| Use recovery code | Bypass primary authenticators | Unpredictable/single-use codes, rate limits, auditing | Code succeeds once, reuse denied |
+| Helpdesk reset | Trick or abuse staff permissions | Identity workflows, RBAC, approvals | Requester, handler, evidence/approval record |
+| Replace all MFA | Take over account and strip old access | Independent recovery, post-reset holds, alerts | Old/new authenticators and revoked sessions |
+| Lock/revoke on lost device | Keep using lost credential | Disable at verifier, inspect sessions and backup channels | Login attempt with old credential fails |
 
-Các kiểm soát trong bảng là **gợi ý thiết kế theo rủi ro**, không phải danh sách thao tác bắt buộc giống nhau cho mọi dịch vụ. Một diễn đàn ít rủi ro và hệ thống phê duyệt tiền có thể cần những mức kiểm chứng khác nhau, nhưng cả hai đều phải hiểu các đường đi tới quyền truy cập.
+The controls in this table are **risk-based design suggestions**, not a uniform mandatory list for every service. A low-risk forum and a payment-approval platform require different verification levels, yet both must understand all access paths.
 
-## 15. Xác thực lại: mạnh đến đâu và khi nào?
+## 15. Reauthentication: How Strong and When?
 
-Khi một người đã đăng nhập muốn thêm/xóa MFA, hệ thống có thể yêu cầu **xác thực lại gần thời điểm thực hiện**.
+When a signed-in user wants to add/remove MFA, systems can enforce **recent reauthentication**.
 
-Các câu hỏi thực tế:
+Practical questions:
 
-- Việc xác thực lại có dùng **authenticator đã đăng ký trước** hay chính kênh mới sắp đăng ký?
-- Có bảo vệ trước phishing, chuyển tiếp mã hoặc thao tác nhầm không?
-- Bằng chứng có liên hệ với **yêu cầu hiện tại và hành động cụ thể** không?
-- Nếu phiên vừa được xác thực yếu, có bắt buộc nâng mức đảm bảo không?
-- Thời gian hiệu lực của bằng chứng xác thực lại có hợp lý với rủi ro?
-- Với tài khoản có quyền cao, có cần phương thức chống phishing hoặc phê duyệt thứ hai không?
-- Nếu không còn phương tiện cũ, hệ thống có chuyển đúng sang recovery được kiểm soát không?
+- Does reauthentication use a **previously enrolled authenticator** rather than the new channel being registered?
+- Does it protect against phishing, code relay, or accidental taps?
+- Is the proof bound to the **current request and specific action**?
+- If the session started with weak auth, must assurance be elevated?
+- Does the reauthentication grace window fit the risk?
+- For high-privilege accounts, are phishing-resistant methods or second approvals required?
+- If no old authenticator remains, does the system route cleanly to controlled recovery?
 
-**Yêu cầu một lần OTP bổ sung không tự đủ**: nếu đối thủ kiểm soát cùng số điện thoại dùng để nhận OTP và đặt lại tài khoản, việc thêm bước OTP vẫn phụ thuộc vào cùng điểm yếu.
+**Asking for one extra OTP is not enough by itself**: if the adversary controls the same phone number used for OTPs and account resets, adding an OTP prompt relies on the exact same weak point.
 
-Ngược lại, không nên bắt buộc một khóa bảo mật cũ không còn tồn tại trong mọi trường hợp: làm như vậy khiến người dùng hợp lệ không có cách khôi phục. **Đường recovery phải được thiết kế riêng** và được coi là ngoại lệ có kiểm soát, chứ không phải đường bỏ qua ẩn.
+Conversely, never demand an obsolete, lost security key in every situation: that locks legitimate users out permanently. **Recovery paths must be designed separately** and treated as controlled exceptions, never hidden bypasses.
 
-## 16. Cảnh báo, trì hoãn và bảo vệ người dùng: vai trò và giới hạn
+## 16. Alerts, Delays, and User Protection: Roles and Limits
 
-**Thông báo thay đổi phương tiện** là công cụ phát hiện và phản hồi, không phải bằng chứng xác thực độc lập.
+**Authenticator-change notifications** are detection and response tools, not independent authentication proof.
 
-Nội dung cảnh báo nên cho người dùng biết:
+Alerts should tell users:
 
-- Loại sự kiện: thêm, xóa, thay phương tiện, đổi kênh recovery hoặc dùng mã khôi phục.
-- Thời gian gần đúng và thông tin ngữ cảnh vừa đủ để nhận biết hành động.
-- Hướng dẫn rõ ràng khi **không phải chính họ thực hiện**.
-- Đường liên hệ/thu hồi đáng tin cậy, không dẫn người dùng tới một trang giả không rõ nguồn.
+- Event type: factor added, removed, replaced, recovery channel changed, or recovery code used.
+- Approximate time and enough context to recognize the action.
+- Clear instructions if **they did not perform it**.
+- A trustworthy contact/revocation path, avoiding sending users to unverified external links.
 
-**Kênh cũ đã được tin** có thể hữu ích để cảnh báo khi kênh mới bị thay. Nhưng nếu kênh cũ cũng đã bị chiếm, cảnh báo có thể không tới được chủ tài khoản.
+**Previously trusted channels** help send alerts when a new channel is edited. Yet if the old channel is also compromised, alerts may never reach the owner.
 
-Một số hệ thống áp dụng **cooldown** hoặc hạn chế tạm thời sau recovery, đổi số điện thoại hoặc thêm authenticator. Điều này có thể tạo khoảng thời gian phát hiện hành vi bất thường, đặc biệt trước giao dịch rủi ro cao.
+Some systems enforce **cooldowns** or temporary restrictions after recovery, phone edits, or factor additions. This creates a window to spot anomalies before high-risk transactions occur.
 
-Tuy nhiên, thời gian chờ **không tự ngăn tấn công** nếu không ai nhận được cảnh báo, và có thể gây bất tiện nghiêm trọng cho người dùng thật. Phải thiết kế chính sách dựa trên mức rủi ro, có đường giải quyết trường hợp cấp bách được kiểm soát.
+However, waiting periods **do not stop attacks alone** if nobody receives alerts, and can severely disrupt legitimate users. Policies must reflect risk, with controlled paths for urgent legitimate cases.
 
-## 17. Tín hiệu rủi ro và quyết định theo ngữ cảnh
+## 17. Risk Signals and Contextual Decisions
 
-Một hệ thống có thể xem xét tín hiệu như:
+Systems can evaluate signals such as:
 
-- Phương tiện mới được yêu cầu thêm ngay sau khi mật khẩu vừa bị đặt lại.
-- Email/số điện thoại recovery vừa thay, rồi lập tức xóa MFA cũ.
-- Phiên chưa xác thực gần đây nhưng yêu cầu thao tác nhạy cảm.
-- Thiết bị hoặc môi trường truy cập thay đổi lớn so với mẫu hoạt động thông thường.
-- Nhiều lần nhập sai mã recovery hoặc nhiều yêu cầu reset thất bại.
-- Yêu cầu helpdesk bất thường hoặc liên tục đổi kênh.
-- Đăng ký nhiều authenticator mới trong một khoảng thời gian ngắn.
+- A new authenticator requested right after a password reset.
+- Recovery email/phone changed, followed immediately by removing old MFA.
+- Stale session requesting sensitive actions.
+- Device or access environment shifting sharply from normal baselines.
+- Multiple failed recovery codes or repeated failed reset requests.
+- Unusual helpdesk requests or rapid channel edits.
+- Enrolling many new authenticators in a short span.
 
-Những tín hiệu này dùng để **đánh giá rủi ro**, không phải chứng minh người dùng gian lận. Ví dụ đổi địa chỉ mạng có thể xảy ra khi người dùng đi công tác, dùng mạng di động hoặc VPN. Một hệ thống dựa quá nhiều vào vị trí hoặc “thiết bị lạ” có thể gây từ chối nhầm và xâm phạm quyền riêng tư.
+These signals support **risk evaluation**, not proof of fraud. For example, network addresses shift during business travel, mobile use, or VPN connections. Over-relying on location or "new device" signals causes false denials and privacy concerns.
 
-Tùy mức độ, hệ thống có thể quyết định: cho phép, yêu cầu xác thực bổ sung, yêu cầu phê duyệt, trì hoãn, giới hạn thao tác hoặc chuyển sang xét duyệt. Nên ghi nhận **lý do chính sách** mà không lưu bí mật hay dữ liệu cá nhân quá mức.
+Depending on severity, the system can allow, demand extra authentication, require approval, delay, restrict actions, or escalate for review. Log **policy reasons** without storing excessive secrets or personal data.
 
-## 18. Audit để phát hiện đường chiếm tài khoản
+## 18. Auditing to Detect Account Takeover Paths
 
-Khi điều tra sự cố, chỉ thấy log “đăng nhập thành công” là không đủ. Cần có dấu vết các **thao tác thay đổi quyền xác thực**.
+During incident investigation, "login succeeded" logs alone are insufficient. You need trails of **authentication-privilege changes**.
 
-Thông tin nên được lưu ở mức cần thiết:
+Necessary fields to capture:
 
-| Nhóm sự kiện | Metadata có ích |
+| Event Category | Useful Metadata |
 | --- | --- |
-| Enrollment | Tài khoản tham chiếu, thời gian, trạng thái, loại phương tiện ở mức phù hợp |
-| Thêm/xóa/thu hồi | Credential tham chiếu, loại thao tác, trạng thái trước/sau, nguồn yêu cầu |
-| Xác thực lại | Thời gian, mức/method đã đáp ứng theo chính sách, không ghi secret |
-| Recovery | Phương thức recovery, quyết định, người hoặc quy trình phê duyệt |
-| Thay kênh liên hệ | Loại kênh được đổi, mốc thời gian, cảnh báo đã phát |
-| Phiên | Session/token bị thu hồi hoặc tiếp tục hoạt động theo chính sách |
-| Cảnh báo | Sự kiện nào kích hoạt, gửi qua kênh nào, kết quả gửi nếu biết |
-| Điều tra | Correlation ID, case ID và trạng thái xử lý |
+| Enrollment | Account reference, timestamp, status, appropriate factor type |
+| Add/remove/revoke | Credential reference, action type, before/after state, request source |
+| Reauthentication | Timestamp, policy method/level satisfied, no secrets logged |
+| Recovery | Recovery method, decision, approving person or workflow |
+| Contact channel edits | Changed channel type, timestamps, alerts dispatched |
+| Sessions | Sessions/tokens revoked or kept active per policy |
+| Alerts | Triggering event, delivery channel, delivery status if known |
+| Investigation | Correlation ID, case ID, and resolution status |
 
-**Không lưu** mật khẩu, mã OTP, mã recovery, khóa riêng, liên kết reset nguyên vẹn, ảnh sinh trắc học hay câu trả lời dùng để xác minh cá nhân trong log có người đọc rộng.
+**Never store** passwords, OTP codes, recovery codes, private keys, full reset links, raw biometrics, or personal verification answers in broadly readable logs.
 
-Cũng cần hạn chế quyền xem log: metadata về tài khoản, thiết bị và địa chỉ liên hệ có thể nhạy cảm. Audit phải phục vụ điều tra mà không trở thành một nguồn lộ dữ liệu mới.
+Also restrict log access: metadata about accounts, devices, and contact addresses is sensitive. Auditing must support investigation without becoming a new data-leak vector.
 
-### Ví dụ bản ghi logic, không phụ thuộc sản phẩm
+### Product-Agnostic Logical Log Example
 
 ```text
 event: authenticator_added
@@ -473,138 +473,138 @@ notification: queued_to_existing_channel
 result: success
 ```
 
-Bản ghi này chỉ minh họa loại thông tin cần thiết; không phải bằng chứng rằng chính sách “satisfied” đã được thực thi đúng. Kiểm thử phải đối chiếu cách ra quyết định thật của hệ thống.
+This record illustrates what info to capture; it does not prove that the "satisfied" policy was enforced properly. Testing must inspect the system's actual decision logic.
 
-## 19. Bộ ca kiểm thử bảo mật cho enrollment, thay đổi và recovery
+## 19. Security Test Suite for Enrollment, Modification, and Recovery
 
-Thử nghiệm chỉ thực hiện trên **môi trường kiểm thử và tài khoản được cho phép**, không truy cập tài khoản của người khác.
+Run tests strictly in **authorized test environments and accounts**, never accessing anyone else's account.
 
-| Ca | Điều kiện / yêu cầu | Kết quả mong đợi |
+| Case | Condition / Request | Expected Outcome |
 | --- | --- | --- |
-| T1 | Có username và thông tin cá nhân nhưng không có bằng chứng đăng ký | Không được tự gắn authenticator vào tài khoản |
-| T2 | Link/mã enrollment đã dùng một lần hoặc hết hạn | Không thể dùng lại để thêm phương tiện |
-| T3 | Phiên đã cũ yêu cầu thêm passkey | Cần reauthentication/step-up theo chính sách |
-| T4 | Phiên không đáp ứng yêu cầu mạnh nhưng gọi trực tiếp thao tác thêm authenticator | Bị từ chối ở phía dịch vụ, không chỉ bị ẩn nút |
-| T5 | Phương tiện mới chưa hoàn tất xác minh quyền kiểm soát | Chưa được coi là credential đăng nhập hoạt động |
-| T6 | Xóa phương tiện duy nhất còn hoạt động | Chỉ cho phép theo quy trình thay thế/recovery an toàn, không tạo trạng thái ngoài dự kiến |
-| T7 | Đổi email khôi phục rồi ngay lập tức đặt lại MFA | Chính sách rủi ro và xác thực bổ sung được thực thi |
-| T8 | Mã recovery được dùng thành công rồi dùng lần nữa | Lần dùng lại bị từ chối nếu chính sách quy định mã một lần |
-| T9 | Nhập sai nhiều mã khôi phục | Có giới hạn thử và ghi nhận rủi ro thích hợp |
-| T10 | Mất thiết bị và yêu cầu thu hồi credential | Credential đã thu hồi không được verifier chấp nhận |
-| T11 | Helpdesk reset mà thiếu phê duyệt/quyền cần thiết | Từ chối và lưu dấu vết kiểm toán |
-| T12 | Authenticator mới được thêm trái phép | Có khả năng cảnh báo, xác định sự kiện và thu hồi |
-| T13 | Sau đổi MFA, token/phiên cũ vẫn tồn tại | Hành vi tuân theo chính sách thu hồi đã định và được kiểm thử |
-| T14 | Người dùng không còn yếu tố cũ nhưng có đường khôi phục hợp lệ | Có thể được phục hồi theo mức rủi ro, không đòi điều không thể |
-| T15 | Người dùng hoàn tất MFA mạnh nhưng không có quyền nghiệp vụ | Vẫn bị từ chối thao tác không được phân quyền |
+| T1 | Username and PII known, but no enrollment proof | Cannot bind an authenticator to the account |
+| T2 | Single-use or expired enrollment link/code | Cannot be reused to add a factor |
+| T3 | Aged session requests adding a passkey | Triggers policy-mandated reauthentication/step-up |
+| T4 | Low-assurance session invokes add-authenticator endpoint directly | Denied server-side, not merely hidden in UI |
+| T5 | New factor has not completed proof of possession | Not yet treated as an active login credential |
+| T6 | Removing the only active factor | Permitted only via safe replacement/recovery flow, no unintended state |
+| T7 | Change recovery email then immediately reset MFA | Risk policy and extra verification enforced |
+| T8 | Valid recovery code used, then submitted again | Reuse rejected if policy specifies single-use |
+| T9 | Repeated wrong recovery codes | Rate limits enforced and risk logged appropriately |
+| T10 | Device lost and credential revocation requested | Revoked credential rejected by verifier |
+| T11 | Helpdesk reset lacking required approval/permissions | Denied with audit trail recorded |
+| T12 | Rogue authenticator added | Capable of alerting, identifying event, and revoking |
+| T13 | After MFA change, old tokens/sessions persist | Behavior matches defined and tested revocation policy |
+| T14 | User lost old factor yet has valid recovery path | Recovers per risk level without impossible demands |
+| T15 | User passes strong MFA yet lacks business authorization | Unauthorized operation remains denied |
 
-Đừng chỉ đánh dấu **PASS** khi giao diện hiện thông báo thành công. Với các ca trên, cần kiểm tra **trạng thái credential thực tế, quyết định tại dịch vụ xác minh, session/token và log sự kiện**.
+Do not mark **PASS** merely because the UI displays success. For these cases, inspect **actual credential state, verifier decision, sessions/tokens, and event logs**.
 
-## 20. Xử lý khi nghi tài khoản đã bị gắn authenticator lạ
+## 20. Responding When Rogue Authenticator Binding Is Suspected
 
-Kịch bản: người dùng nhận cảnh báo “đã thêm phương tiện đăng nhập mới” nhưng khẳng định mình không thực hiện.
+Scenario: a user receives a "new sign-in method added" alert yet confirms they did not perform it.
 
-### Quy trình ứng phó ở mức nguyên tắc
+### Principled Response Workflow
 
-1. **Xác nhận nguồn cảnh báo an toàn.** Không nhập mật khẩu hay mã MFA vào đường dẫn đáng ngờ trong email/tin nhắn; truy cập kênh hỗ trợ chính thức đã biết.
-2. **Giảm nguy cơ tiếp tục truy cập** theo chính sách: khóa tạm thời thao tác nhạy cảm hoặc hạn chế tài khoản khi có căn cứ.
-3. **Rà soát toàn bộ authenticator** đã đăng ký, thời điểm thêm, phương pháp recovery và các thay đổi email/số điện thoại.
-4. **Thu hồi phương tiện lạ** tại hệ thống xác thực; không chỉ xóa tên hiển thị.
-5. **Đánh giá session/token đang hoạt động**, thu hồi những phiên cần thiết và kiểm tra thiết bị được tin cậy.
-6. **Thay hoặc xoay các bí mật liên quan** khi phù hợp, đồng thời kiểm tra xem còn kênh khôi phục bị chiếm không.
-7. **Kiểm tra tác động nghiệp vụ:** dữ liệu bị truy cập, giao dịch được tạo, quyền bị sửa và các tài khoản liên quan.
-8. **Khôi phục quyền cho chủ tài khoản thật** bằng một quy trình đáng tin cậy trước khi mở lại đầy đủ.
-9. **Lưu bằng chứng và cải thiện kiểm soát** ở đúng đường bị khai thác.
+1. **Verify the alert safely.** Never enter passwords or MFA codes into suspicious email/SMS links; navigate via known official support channels.
+2. **Contain continued access** per policy: temporarily freeze sensitive operations or restrict the account when warranted.
+3. **Audit all enrolled authenticators**, timestamps added, recovery options, and email/phone edits.
+4. **Revoke rogue authenticators** at the authentication system; do not merely delete a display label.
+5. **Evaluate active sessions/tokens**, revoke necessary ones, and inspect trusted devices.
+6. **Rotate relevant secrets** as appropriate while checking if recovery channels are also compromised.
+7. **Assess business impact:** accessed data, created transactions, modified permissions, and linked accounts.
+8. **Restore legitimate owner access** via a trustworthy workflow before fully reopening the account.
+9. **Preserve evidence and harden controls** on the exploited path.
 
-Chỉ đổi mật khẩu **có thể chưa đủ** nếu đối thủ vẫn giữ passkey/khóa bảo mật đã đăng ký hoặc phiên còn hiệu lực. Cũng đừng xóa hết dữ liệu audit ngay khi muốn “dọn tài khoản”; phải cân bằng bảo toàn bằng chứng, quyền riêng tư và chính sách giữ log.
+Changing a password **alone may be insufficient** if the adversary retains an enrolled passkey/security key or live session. Equally, never purge audit records while "cleaning up"; balance evidence preservation, privacy, and log retention policies.
 
-### Nếu người dùng mất phương tiện thật
+### If the User Genuinely Lost Their Authenticator
 
-Đây không mặc nhiên là dấu hiệu bị tấn công. Tuy nhiên, dịch vụ không thể biết chỉ từ một câu tự khai rằng phương tiện thực sự đã mất. Quy trình tốt cần **giúp người dùng hợp lệ phục hồi** trong khi vẫn chống lại người mạo danh khai báo cùng lý do.
+This is not automatically an attack. However, the service cannot tell from a self-claim alone whether a factor was truly lost. Sound workflows **help legitimate users recover** while resisting impersonators making the exact same claim.
 
-## 21. Đo hiệu quả kiểm soát mà không tự tạo cảm giác an toàn
+## 21. Measuring Control Effectiveness Without False Assurance
 
-Một số chỉ số có ích cho nhóm vận hành:
+Useful operational metrics:
 
-- Tỷ lệ yêu cầu thêm/xóa authenticator có kiểm tra xác thực lại theo chính sách.
-- Số sự kiện đổi kênh khôi phục sát với sự kiện reset MFA.
-- Tỷ lệ recovery thành công, thất bại và trường hợp người dùng hợp lệ bị từ chối nhầm.
-- Số lần mã dự phòng bị thử sai hoặc dùng lại.
-- Thời gian từ sự kiện thêm phương tiện bất thường đến khi người dùng được cảnh báo.
-- Thời gian phát hiện, thu hồi và phục hồi sau sự cố.
-- Tỷ lệ helpdesk reset không đủ chứng cứ hoặc bị chuyển cấp xem xét.
-- Tỷ lệ tài khoản có phương tiện dự phòng mạnh được đăng ký từ trước.
+- Percentage of add/remove authenticator requests enforcing policy-compliant reauthentication.
+- Count of recovery-channel edits closely followed by MFA resets.
+- Recovery success, failure, and legitimate-user false-denial rates.
+- Attempts at wrong or reused backup codes.
+- Time from anomalous factor addition to user alert delivery.
+- Mean time to detect, revoke, and recover post-incident.
+- Rate of helpdesk resets lacking adequate proof or escalated for review.
+- Share of accounts with strong backup factors pre-enrolled.
 
-Các số liệu cần được giải thích theo bối cảnh. **Số recovery thất bại tăng** có thể do tấn công bị chặn, nhưng cũng có thể do người dùng hợp lệ mất quyền truy cập. **Số phương tiện đăng ký tăng** có thể phản ánh chương trình tăng cường bảo mật, không nhất thiết là hành vi xấu.
+Interpret numbers in context. **Rising recovery failures** can reflect blocked attacks or legitimate users locked out. **Rising enrolled factors** may reflect a security campaign rather than malicious activity.
 
-Đừng tối ưu số liệu “ít ticket hỗ trợ nhất” bằng cách bỏ kiểm tra xác minh; điều đó có thể làm số sự cố chiếm tài khoản tăng dù trải nghiệm phục hồi trở nên nhanh hơn.
+Never optimize for "lowest support ticket volume" by dropping verification checks; that can spike account takeovers even as recovery feels faster.
 
-## 22. Checklist thiết kế đường đăng ký và recovery
+## 22. Design Checklist for Enrollment and Recovery Paths
 
-Trước khi triển khai hoặc đánh giá một dịch vụ MFA, trả lời được các câu hỏi:
+Before deploying or auditing an MFA service, confirm answers to:
 
-- [ ] Ai có quyền **đăng ký phương tiện đầu tiên**, và chứng cứ liên kết với chủ tài khoản là gì?
-- [ ] Lời mời/mã kích hoạt có **giới hạn thời gian, dùng một lần và ràng buộc mục đích** không?
-- [ ] Thêm/xóa/thay phương tiện có yêu cầu xác thực lại **được kiểm tra phía dịch vụ** không?
-- [ ] Phương tiện mới có phải chứng minh quyền kiểm soát trước khi được kích hoạt không?
-- [ ] Có cách phát hiện kẻ tấn công **chiếm phiên rồi thêm phương tiện** không?
-- [ ] Đổi email/số điện thoại có được xử lý như thay **kênh khôi phục nhạy cảm** không?
-- [ ] Có thông báo tới kênh đã đăng ký trước và đường phản hồi đáng tin cậy không?
-- [ ] Mã recovery có khó đoán, giới hạn thử, dùng một lần và thu hồi được không?
-- [ ] Người mất toàn bộ phương tiện có đường recovery được kiểm soát phù hợp rủi ro không?
-- [ ] Helpdesk có quy trình kiểm chứng, phân quyền và phê duyệt không?
-- [ ] Có thể **thu hồi credential thật**, không chỉ xóa mục trong giao diện không?
-- [ ] Các phiên/token liên quan có được xét thu hồi sau sự cố hoặc thay đổi nhạy cảm không?
-- [ ] Có kiểm tra được những thao tác không được phép qua mọi đường giao diện và dịch vụ không?
-- [ ] Audit đủ truy vết enrollment, change, recovery và approval nhưng không lộ mã bí mật không?
-- [ ] Có phương án dự phòng cho người dùng hợp lệ mà không hạ thấp toàn bộ chính sách xác thực không?
+- [ ] Who can **enroll the first authenticator**, and what links it to the owner?
+- [ ] Are invites/activation codes **time-limited, single-use, and purpose-bound**?
+- [ ] Do adding/removing/replacing factors require **server-enforced reauthentication**?
+- [ ] Must new factors prove control before activation?
+- [ ] Can the system detect an attacker **hijacking a session and adding a factor**?
+- [ ] Are email/phone edits treated as **sensitive recovery-channel changes**?
+- [ ] Are alerts sent to pre-registered channels with trustworthy response paths?
+- [ ] Are recovery codes unpredictable, rate-limited, single-use, and revocable?
+- [ ] Do users who lose all factors have a risk-appropriate controlled recovery path?
+- [ ] Does the helpdesk follow verification, RBAC, and approval workflows?
+- [ ] Can credentials be **genuinely revoked**, not merely hidden in the UI?
+- [ ] Are linked sessions/tokens evaluated for revocation after incidents or sensitive edits?
+- [ ] Are unauthorized actions tested across every UI and service endpoint?
+- [ ] Do audit logs trace enrollment, edits, recovery, and approvals without exposing secrets?
+- [ ] Are backup options available for legitimate users without weakening overall authentication policy?
 
-## 23. Bài tập thực hành và thảo luận
+## 23. Practice Exercises and Discussion
 
-**Bài 1 — Vẽ threat model.** Với một tài khoản doanh nghiệp dùng mật khẩu và khóa bảo mật, vẽ sơ đồ gồm người dùng, authenticator, trình duyệt, hệ thống tài khoản, email và helpdesk. Đánh dấu ít nhất bốn ranh giới tin cậy và tài sản đi qua chúng.
+**Exercise 1 — Sketch a threat model.** For a corporate account using password + security key, diagram user, authenticator, browser, account system, email, and helpdesk. Mark at least four trust boundaries and assets crossing them.
 
-**Bài 2 — Phiên bị chiếm.** Giả sử kẻ tấn công có một phiên web hợp lệ nhưng không có khóa bảo mật gốc. Thiết kế quy trình **thêm khóa mới** sao cho quyền có phiên đơn thuần chưa đủ. Nêu điểm kiểm tra ở giao diện và phía dịch vụ.
+**Exercise 2 — Hijacked session.** Assume an attacker holds a valid web session but lacks the original security key. Design an **add new key** flow where possessing the session alone is insufficient. Specify UI and server-side checks.
 
-**Bài 3 — SIM swap.** Một dịch vụ cho phép thay toàn bộ MFA chỉ bằng mã SMS gửi tới số đã đăng ký. Phân tích tài sản, năng lực đối thủ, đường chiếm tài khoản, ảnh hưởng và hai biện pháp thay đổi thiết kế.
+**Exercise 3 — SIM swap.** A service lets users replace all MFA using only an SMS code to the registered number. Analyze assets, adversary capabilities, takeover path, impact, and two design changes.
 
-**Bài 4 — Thay điện thoại hợp lệ.** Người dùng vẫn còn điện thoại cũ và muốn chuyển sang máy mới. Thiết kế thứ tự đăng ký, thử phương tiện mới, thu hồi phương tiện cũ, thông báo và xử lý nếu bước chuyển thất bại giữa chừng.
+**Exercise 4 — Legitimate phone upgrade.** A user still holds their old phone and wants to switch to a new one. Design the sequence for enrolling, testing the new factor, revoking the old one, alerting, and handling mid-migration failure.
 
-**Bài 5 — Mất tất cả yếu tố.** Người dùng không còn điện thoại/khóa bảo mật và không có mã dự phòng. Đề xuất một quy trình recovery có thể kiểm chứng, chỉ ra lúc nào nên trì hoãn hoặc không cấp quyền ngay, và cách bảo vệ người dùng khỏi bị khóa tài khoản vô hạn.
+**Exercise 5 — Lost all factors.** A user loses both phone/security key and backup codes. Propose a verifiable recovery flow, stating when to delay or deny immediate access and how to avoid permanent lockout.
 
-**Bài 6 — Helpdesk.** Một người gọi có đầy đủ tên, mã nhân viên, ngày sinh và yêu cầu bỏ MFA gấp. Hãy viết tiêu chí để nhân viên hỗ trợ **không lấy các thông tin này làm bằng chứng duy nhất**, và khi nào cần chuyển cấp phê duyệt.
+**Exercise 6 — Helpdesk.** A caller gives full name, employee ID, and birthdate, demanding urgent MFA removal. Write criteria ensuring staff **never accept these as sole proof**, plus escalation rules for approvals.
 
-**Bài 7 — Ma trận kiểm thử.** Chọn sáu ca trong mục 19. Với mỗi ca, ghi: điều kiện ban đầu, hành động kiểm thử được phép, kết quả mong đợi và bằng chứng không nhạy cảm cần lưu.
+**Exercise 7 — Testing matrix.** Pick six cases from Section 19. For each, note initial conditions, permitted test actions, expected outcome, and non-sensitive evidence to store.
 
-**Bài 8 — Cảnh báo và phản hồi.** Soạn một thông báo cho người dùng vừa thêm passkey mới, thể hiện sự kiện, thời điểm, cảnh báo khi không phải chủ tài khoản và đường hỗ trợ đáng tin. Không đặt liên kết reset kèm secret trong thông báo.
+**Exercise 8 — Alerts and response.** Draft a notification for a newly added passkey showing event, time, warning if unauthorized, and a trusted support path. Omit reset links containing secrets.
 
-**Bài 9 — Phân loại mức rủi ro.** Xem xét ba tài khoản: diễn đàn thảo luận, hồ sơ nhân viên và tài khoản phê duyệt thanh toán. Xác định điểm nào trong enrollment/recovery phải tăng mức kiểm chứng và vì sao.
+**Exercise 9 — Risk tiering.** Examine three accounts: discussion forum, HR profile, and payment-approval account. Identify where enrollment/recovery verification must increase and why.
 
-**Bài 10 — Điều tra sự cố.** Một người dùng báo bị chiếm tài khoản dù đã đổi mật khẩu. Log cho thấy trước đó có thêm phương tiện mới qua phiên cũ. Lập danh sách tài sản và phiên cần kiểm tra/thu hồi, đồng thời xác định kiểm soát phòng ngừa đã thiếu.
+**Exercise 10 — Incident investigation.** A user reports account takeover despite changing their password. Logs show a new factor added earlier via an old session. List assets and sessions to inspect/revoke, plus the missing preventive control.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao MFA mạnh khi đăng nhập không đủ nếu đường thêm authenticator yếu?
-2. Tại sao đăng ký phương tiện đầu tiên cần liên kết chính xác với chủ tài khoản?
-3. Đối thủ chiếm phiên nhưng không biết mật khẩu có thể gây nguy cơ gì ở phần quản lý MFA?
-4. Vì sao xác thực lại phải được kiểm tra ở phía dịch vụ?
-5. Kênh email/số điện thoại và authenticator mạnh khác nhau thế nào trong recovery?
-6. SIM swap ảnh hưởng đường khôi phục dựa trên cơ chế nào?
-7. Khi nào cần sử dụng recovery thay vì bắt người dùng dùng phương tiện cũ?
-8. Mã recovery có tự động tạo ra MFA hai yếu tố không? Vì sao?
-9. Vì sao xóa mục hiển thị trong giao diện chưa chắc đã thu hồi credential?
-10. Thay authenticator có thể ảnh hưởng tới những session/token nào?
-11. Vì sao helpdesk không nên chỉ dựa vào ngày sinh hay mã nhân viên?
-12. Cảnh báo có giúp phát hiện thay đổi nhưng vì sao không phải bằng chứng xác thực?
-13. Một cooldown sau recovery có lợi và có giới hạn gì?
-14. Khi điều tra, vì sao cần kiểm tra cả phương tiện lạ lẫn những quyền nghiệp vụ đã bị dùng?
-15. Vì sao hoàn thành MFA sau recovery không đồng nghĩa tự có quyền thực hiện mọi thao tác?
+1. Why is strong login MFA insufficient if the add-authenticator path is weak?
+2. Why must initial enrollment bind accurately to the account owner?
+3. What risk can a session-hijacking adversary without the password pose in MFA management?
+4. Why must reauthentication be enforced server-side?
+5. How do email/phone channels differ from strong authenticators in recovery?
+6. Through what mechanism does SIM swap affect recovery paths?
+7. When is recovery needed instead of demanding the user's old authenticator?
+8. Do recovery codes automatically form two-factor authentication? Why or why not?
+9. Why might deleting a UI list item fail to revoke a credential?
+10. Which sessions/tokens can be affected when replacing an authenticator?
+11. Why should the helpdesk not rely solely on birthdate or employee ID?
+12. Alerts aid change detection, so why are they not authentication proof?
+13. What are the benefits and limits of a post-recovery cooldown?
+14. During investigation, why inspect both rogue factors and exercised business privileges?
+15. Why does completing MFA post-recovery not automatically authorize every operation?
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Đăng ký, thêm, thay, xóa và khôi phục phương tiện là các đường cấp quyền xác thực**, cần được bảo vệ chặt như chính đăng nhập.
-- **Mục tiêu của kẻ tấn công có thể là gắn authenticator của mình để đăng nhập về sau**, không phải trực tiếp phá OTP hoặc thuật toán mật mã.
-- **Chiếm phiên, chiếm email/số điện thoại và lừa helpdesk** có thể nối thành đường tấn công dù phương thức MFA chính rất mạnh.
-- **Enrollment cần chứng minh đúng chủ tài khoản; thêm/thay phương tiện cần xác thực lại và kiểm chứng phương tiện mới** theo mức rủi ro.
-- **Recovery là trường hợp đặc biệt:** phải giúp người dùng thật khi mất yếu tố, nhưng không được dùng thông tin công khai hoặc một kênh dễ bị chiếm làm bằng chứng đủ cho mọi tài khoản.
-- **Thu hồi credential, quản lý phiên, thông báo và audit** phải được thiết kế xuyên suốt vòng đời; đổi mật khẩu đơn lẻ có thể không đủ sau khi phương tiện lạ đã được thêm.
-- **MFA không thay thế phân quyền:** ngay cả chủ thể đã xác thực mạnh vẫn phải được kiểm tra quyền với từng tài nguyên và hành động.
-- **Threat model hiệu quả nối được đối thủ → điểm vào → ranh giới → hành động → tài sản bị tác động → kiểm soát và phép thử**, thay vì chỉ liệt kê tên các cuộc tấn công.
+- **Enrolling, adding, replacing, removing, and recovering factors are authentication-granting paths** requiring protection just as strict as login itself.
+- **An attacker's goal may be binding their own authenticator for future logins**, rather than breaking OTP or cryptography directly.
+- **Session theft, email/phone hijacking, and helpdesk deception** can chain into takeover paths even when primary MFA is strong.
+- **Enrollment must prove account ownership; adding/replacing factors requires reauthentication and new-factor verification** matched to risk.
+- **Recovery is a special case:** it must assist real owners who lose factors, without making public info or one hijackable channel sufficient for all accounts.
+- **Credential revocation, session governance, alerts, and auditing** must span the lifecycle; changing a password alone may fail once a rogue factor is attached.
+- **MFA does not replace authorization:** even strongly authenticated subjects require privilege checks on every resource and action.
+- **Effective threat models link adversary → entry point → boundary → action → impacted asset → controls and tests**, rather than merely listing attack names.

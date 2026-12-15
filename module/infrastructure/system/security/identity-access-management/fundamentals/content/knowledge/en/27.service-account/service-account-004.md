@@ -1,233 +1,233 @@
-# Service account credential
+# Service Account Credentials
 
-## 1. Service account dùng gì để chứng minh danh tính?
+## 1. What Does a Service Account Use to Prove Identity?
 
-Một dịch vụ tạo báo cáo cần đọc dữ liệu từ API nội bộ vào mỗi đêm. API không thể chỉ tin dòng chữ `caller=report-service` do bên gọi tự gửi. Nó cần bằng chứng để xác định yêu cầu thực sự đến từ một bên được phép đại diện cho service account đó.
+A report-generation service needs to read data from an internal API every night. The API cannot simply trust a self-sent `caller=report-service` string from the caller. It needs proof to establish that the request genuinely comes from a party authorized to represent that service account.
 
-**Service account credential** là thông tin hoặc bằng chứng mà phần mềm sử dụng trong quá trình xác thực với tư cách một service account. Credential có thể là mật khẩu, client secret, cặp access key, private key, chứng thư kèm private key, hoặc token. Cách sử dụng và mức độ nhạy cảm của từng thành phần phụ thuộc cơ chế xác thực.
+A **service account credential** is the information or proof that software uses during authentication as a service account. A credential may be a password, client secret, access key pair, private key, certificate with a private key, or token. How each component is used and its sensitivity depend on the authentication mechanism.
 
-Service account là một danh tính phục vụ hoạt động của phần mềm, không phải bản thân chuỗi bí mật. Một account có thể có nhiều credential, và credential có thể được thay mà danh tính cùng các quyền gắn với account vẫn giữ nguyên.
+A service account is an identity serving software operations, not the secret string itself. One account can have multiple credentials, and credentials can be rotated while the identity and permissions bound to the account remain unchanged.
 
-Ba lớp cần phân biệt trong IAM:
+Three layers must be distinguished in IAM:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Danh tính | Phần mềm đang đại diện cho ai? | Service account `report-reader-prod` |
-| Credential | Bằng chứng xác thực là gì? | Access token cấp cho service account đó |
-| Quyền | Danh tính được làm gì? | Đọc báo cáo thuộc một nhóm tài nguyên cụ thể |
+| Identity | Who is the software representing? | Service account `report-reader-prod` |
+| Credential | What is the authentication proof? | An access token issued to that service account |
+| Permission | What is the identity allowed to do? | Read reports belonging to a specific resource group |
 
-Biết tên account không đồng nghĩa có thể xác thực. Có credential hợp lệ cũng không đồng nghĩa được thực hiện mọi thao tác. Dịch vụ đích cần xác thực credential rồi kiểm tra quyền với yêu cầu cụ thể.
+Knowing an account name does not equate to being able to authenticate. Holding a valid credential does not equate to permission to perform all operations. The target service must authenticate the credential and then check permissions for the specific request.
 
-## 2. Những dạng credential phổ biến
+## 2. Common Credential Forms
 
-### 2.1. Mật khẩu của service account
+### 2.1. Service account passwords
 
-Một số hệ thống xác thực bằng tên account và mật khẩu. Với tài khoản máy, mật khẩu nên được sinh ngẫu nhiên và quản lý bởi cơ chế dành cho phần mềm, thay vì dùng tên dự án hoặc một mật khẩu con người dễ nhớ.
+Some systems authenticate using an account name and password. For machine accounts, passwords should be randomly generated and managed by software-oriented mechanisms, rather than using a project name or a human-memorable password.
 
-Vấn đề thường gặp không chỉ là mật khẩu yếu, mà là mật khẩu bị sao chép vào nhiều file cấu hình và nhiều môi trường. Khi cần thay hoặc thu hồi, tổ chức không còn biết đầy đủ những nơi đang sử dụng.
+A frequent issue is not merely weak passwords, but passwords copied across many configuration files and environments. When rotation or revocation is needed, the organization no longer knows every place using them.
 
-Mật khẩu service account không nên trở thành mật khẩu dùng chung cho cả nhóm vận hành. Người quản trị cần dùng danh tính cá nhân và cơ chế quản trị có kiểm soát để giữ được khả năng truy vết.
+A service account password should not become a shared password for an entire operations team. Administrators must use personal identities and controlled administrative mechanisms to preserve traceability.
 
-### 2.2. Client secret
+### 2.2. Client secrets
 
-Trong cơ chế client authentication, một ứng dụng có thể có client identifier và client secret. Client identifier thường dùng để định danh client, còn client secret là phần cần bảo mật. Không được mặc định mọi giá trị có tên `client_id` đều là bí mật hoặc rằng chỉ biết `client_id` là đủ xác thực.
+In client authentication mechanisms, an application may have a client identifier and a client secret. The client identifier is typically used to identify the client, while the client secret is the part requiring secrecy. Do not assume every value named `client_id` is secret, or that knowing `client_id` alone is enough to authenticate.
 
-Một hệ thống cấp token có thể nhận client credential hợp lệ rồi phát access token để ứng dụng gọi API. Khi đó có hai lần sử dụng credential khác nhau:
+A token-issuing system can accept valid client credentials and issue an access token for the application to call APIs. There are then two different credential usages:
 
 ```text
-Ứng dụng -- client credential --> Hệ thống cấp token
-Ứng dụng -- access token -----> API tài nguyên
+Application -- client credential --> Token issuing system
+Application -- access token -----> Resource API
 ```
 
-Client secret không tự động là credential mà API tài nguyên chấp nhận. Ngược lại, một access token cấp cho API cũng không tự động cho phép ứng dụng quản lý cấu hình client.
+A client secret is not automatically a credential accepted by the resource API. Conversely, an access token issued for an API does not automatically allow the application to manage client configuration.
 
-### 2.3. Access key và secret key
+### 2.3. Access keys and secret keys
 
-Một số nền tảng cấp bộ credential gồm định danh key và secret tương ứng. Định danh giúp phía xác thực chọn thông tin kiểm tra; secret được dùng theo giao thức của hệ thống, chẳng hạn để tạo chữ ký cho yêu cầu.
+Some platforms issue a credential set consisting of a key identifier and a corresponding secret. The identifier helps the verifier look up validation info; the secret is used per the system's protocol, such as generating a request signature.
 
-Nếu credential tạm thời có thêm session token, ứng dụng phải quản lý cả bộ như một đơn vị. Không ghép access key từ lần cấp này với secret hoặc session token của lần cấp khác.
+If temporary credentials include an additional session token, the application must manage the entire set as a single unit. Never mix an access key from one issuance with the secret or session token from another issuance.
 
-Tên trường giống nhau không bảo đảm hai nền tảng dùng cùng cơ chế ký. Ứng dụng nên dùng thư viện xác thực phù hợp thay vì tự ghép chuỗi hoặc tự thiết kế thuật toán chữ ký.
+Identical field names do not guarantee two platforms use the same signing mechanism. Applications should use appropriate authentication libraries rather than assembling strings manually or inventing signature algorithms.
 
-### 2.4. Cặp khóa và chứng thư
+### 2.4. Key pairs and certificates
 
-Với cơ chế bất đối xứng, private key dùng để tạo bằng chứng sở hữu khóa; public key hoặc chứng thư giúp bên nhận kiểm tra bằng chứng theo một mô hình tin cậy.
+With asymmetric mechanisms, a private key is used to produce proof of key possession; a public key or certificate helps the verifier check that proof under a trust model.
 
-Private key là phần phải được bảo vệ. Public key và chứng thư công khai không phải bí mật tương đương private key, nhưng việc thay đổi chúng trong cấu hình tin cậy vẫn là một thao tác nhạy cảm. Kẻ có quyền thay public key tin cậy có thể đưa khóa của mình vào hệ thống.
+The private key is the part that must be protected. Public keys and public certificates are not secrets equivalent to private keys, yet modifying them in a trust configuration remains a sensitive operation. An actor with permission to alter trusted public keys can introduce their own key into the system.
 
-Trong mTLS, bên gọi trình chứng thư và chứng minh quyền giữ private key tương ứng trong quá trình bắt tay. Chỉ sao chép chứng thư công khai không đủ để đại diện cho service account. Ngược lại, nếu private key bị lộ, việc chứng thư có thời hạn dài có thể làm tăng thời gian rủi ro.
+In mTLS, the caller presents a certificate and proves possession of the corresponding private key during the handshake. Simply copying a public certificate is not enough to impersonate a service account. Conversely, if a private key is compromised, a long certificate validity period can extend the window of risk.
 
-Một tệp credential chứa private key có thể đồng thời chứa tên account, key ID và địa chỉ hệ thống cấp phát. Không nên coi toàn bộ tệp là thông tin cấu hình vô hại chỉ vì trong đó có nhiều trường công khai.
+A credential file containing a private key may simultaneously contain the account name, key ID, and issuing system address. Do not treat the whole file as harmless configuration data simply because it includes many public fields.
 
-### 2.5. Token
+### 2.5. Tokens
 
-Access token có thể là chuỗi opaque hoặc token có cấu trúc. Với bearer token, bên có token có thể trình nó để yêu cầu truy cập trong phạm vi token được chấp nhận. Một số thiết kế ràng buộc token với khóa hoặc kênh, nhưng không được mặc định rằng mọi token đều có khả năng chống sao chép này.
+An access token can be an opaque string or a structured token. With a bearer token, whoever holds the token can present it to request access within the scope where the token is accepted. Some designs bind tokens to keys or channels, but you must not assume every token has this anti-replay/copy-resistance property.
 
-Token có chữ ký không đồng nghĩa payload được mã hóa. Giải mã payload để đọc claims cũng không phải xác thực token. Bên nhận cần thực hiện đầy đủ quy trình kiểm tra phù hợp với loại token.
+A signed token does not mean its payload is encrypted. Decoding the payload to read claims is not token validation. The receiving party must perform the full verification workflow appropriate to the token type.
 
-| Dạng credential | Thành phần cần đặc biệt bảo vệ | Rủi ro tiêu biểu |
+| Credential form | Component requiring special protection | Typical risk |
 | --- | --- | --- |
-| Tên account và mật khẩu | Mật khẩu | Bị sao chép vào cấu hình hoặc dùng chung giữa nhiều hệ thống |
-| Client identifier và client secret | Client secret | Bị dùng để xin thêm token khi đường cấp phát còn cho phép |
-| Access key và secret key | Secret và các thành phần phiên nhạy cảm | Bị dùng để ký yêu cầu ngoài workload dự kiến |
-| Chứng thư và private key | Private key; quyền thay đổi cấu hình trust | Giả mạo bên gọi hoặc đưa khóa không được phép vào hệ thống |
-| Bearer access token | Token | Bị phát lại trong thời gian còn hiệu lực |
+| Account name and password | Password | Copied into configuration or shared across multiple systems |
+| Client identifier and client secret | Client secret | Used to request additional tokens while the issuance path remains open |
+| Access key and secret key | Secret and sensitive session components | Used to sign requests outside the intended workload |
+| Certificate and private key | Private key; permission to change trust config | Caller impersonation or injection of unauthorized keys into trust |
+| Bearer access token | Token | Replayed while still valid |
 
-## 3. Credential dài hạn, credential ngắn hạn và danh tính được quản lý
+## 3. Long-Lived Credentials, Short-Lived Credentials, and Managed Identities
 
-Credential dài hạn thường có tuổi thọ lớn và cần một quy trình phân phối, luân chuyển, thu hồi rõ ràng. Credential ngắn hạn có thời điểm hết hạn gần hơn và thường được lấy lại tự động bằng một nguồn danh tính khác.
+Long-lived credentials typically have extended lifespans and require explicit distribution, rotation, and revocation processes. Short-lived credentials expire much sooner and are usually re-acquired automatically using another identity source.
 
-Tuổi thọ và quyền truy cập là hai chiều độc lập. Một token quản trị toàn hệ thống có hiệu lực vài phút vẫn có thể gây tác động lớn. Một secret chỉ được đọc một tài nguyên vẫn cần được bảo vệ dù quyền hạn của nó hẹp.
+Lifespan and access permissions are two independent dimensions. A system-wide administrative token valid for a few minutes can still cause major impact. A secret restricted to reading a single resource still needs protection despite its narrow permissions.
 
-Trong mô hình danh tính do nền tảng quản lý, ứng dụng có thể lấy token từ một giao diện credential provider mà không tự giữ một private key hoặc client secret dài hạn. Liên kết danh tính cũng có thể cho phép workload trình bằng chứng do nền tảng tin cậy cấp để nhận credential cho hệ thống đích.
+In a platform-managed identity model, an application can obtain tokens from a credential provider interface without holding a long-lived private key or client secret itself. Identity federation can also let a workload present proof issued by a trusted platform to receive credentials for a target system.
 
-Điều này không có nghĩa hệ thống hoạt động mà không cần xác thực hoặc không tồn tại credential. Nó có nghĩa một phần việc quản lý và chứng minh danh tính được chuyển cho nền tảng hoặc cơ chế liên kết. Token nguồn, endpoint danh tính, agent và quyền xin token vẫn là những thành phần cần bảo vệ.
+This does not mean the system operates without authentication or without credentials. It means part of identity management and proof is delegated to the platform or federation mechanism. Source tokens, identity endpoints, agents, and token-request permissions remain components requiring protection.
 
-Ví dụ, một service account của nền tảng chạy container và một service account của hệ thống đám mây có thể là hai principal khác nhau. Cấu hình liên kết xác định principal nguồn nào được phép nhận credential đại diện cho principal đích. Không thể chỉ đặt hai account cùng tên rồi xem chúng là cùng một danh tính.
+For example, a container-platform service account and a cloud-system service account may be two different principals. Federation configuration defines which source principal is allowed to receive credentials representing the target principal. You cannot simply give two accounts the same name and treat them as the same identity.
 
-## 4. Quy trình sử dụng từ workload đến tài nguyên
+## 4. Usage Flow from Workload to Resource
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
     participant P as Credential provider
-    participant I as Hệ thống xác thực hoặc cấp phát
-    participant R as API tài nguyên
-    W->>P: Yêu cầu credential cho ngữ cảnh cụ thể
-    P->>I: Xác thực bằng nguồn danh tính được phép
-    I->>I: Kiểm tra quyền nhận credential
-    I-->>P: Credential cùng phạm vi và thời hạn
-    P-->>W: Credential còn sử dụng được
-    W->>R: Yêu cầu nghiệp vụ kèm credential
-    R->>R: Xác thực bên gọi và đánh giá quyền
-    R-->>W: Kết quả hoặc từ chối
+    participant I as Authentication or issuing system
+    participant R as Resource API
+    W->>P: Request credential for specific context
+    P->>I: Authenticate using permitted identity source
+    I->>I: Verify permission to obtain credential
+    I-->>P: Credential with scope and lifetime
+    P-->>W: Usable credential
+    W->>R: Business request with credential
+    R->>R: Authenticate caller and evaluate permissions
+    R-->>W: Result or denial
 ```
 
-Không phải mọi hệ thống đều cần bước đổi token. Một service có thể xác thực trực tiếp với tài nguyên bằng mTLS hoặc một cơ chế khác. Sơ đồ thể hiện mô hình có cấp phát để làm rõ rằng **quyền lấy credential** và **quyền sử dụng tài nguyên** là hai điểm kiểm soát riêng.
+Not every system requires a token exchange step. A service may authenticate directly to a resource using mTLS or another mechanism. The diagram illustrates an issuance-based model to make clear that **permission to obtain a credential** and **permission to use a resource** are two separate control points.
 
-Ứng dụng cần lấy credential đúng ngữ cảnh: account, môi trường, tenant, audience hoặc tài nguyên đích và phạm vi quyền. Một token cho API lưu trữ không tự động phù hợp với API quản trị, dù cả hai được gọi từ cùng một tiến trình.
+An application must obtain credentials for the right context: account, environment, tenant, audience or target resource, and permission scope. A token for a storage API is not automatically suitable for an administrative API, even if both are called from the same process.
 
-Trong ứng dụng nhiều tenant, cache credential chỉ theo tên service account có thể không đủ. Khóa cache phải phản ánh các thành phần làm thay đổi danh tính hoặc phạm vi credential. Nếu không, yêu cầu của tenant này có thể nhận nhầm credential dành cho tenant khác.
+In multi-tenant applications, caching credentials solely by service account name may be insufficient. Cache keys must reflect every attribute that alters the credential's identity or scope. Otherwise, one tenant's request could mistakenly receive a credential intended for another tenant.
 
-## 5. Ai có quyền sử dụng hoặc tạo credential?
+## 5. Who Has Permission to Use or Create Credentials?
 
-Một service account có thể chỉ có quyền đọc dữ liệu, nhưng người có quyền tạo credential cho account đó có khả năng đại diện cho nó. Vì vậy, kiểm soát quyền của account là chưa đủ; cần kiểm soát cả các thao tác liên quan đến credential.
+A service account might only hold data-read permissions, yet anyone with permission to create credentials for that account can act on its behalf. Therefore, controlling the account's own permissions is not enough; credential-related operations must also be controlled.
 
-Các quyền sau cần được xem xét riêng theo khả năng của nền tảng:
+The following permissions must be evaluated individually according to platform capabilities:
 
-- Đọc một secret đã lưu.
-- Tạo key hoặc client secret mới.
-- Xin token đại diện cho service account.
-- Gắn service account vào một workload.
-- Thay đổi nguồn danh tính được tin cậy để liên kết hoặc impersonate.
-- Thay đổi role và các quyền gắn với service account.
+- Reading a stored secret.
+- Creating a new key or client secret.
+- Requesting a token on behalf of a service account.
+- Attaching a service account to a workload.
+- Modifying trusted identity sources for federation or impersonation.
+- Modifying roles and permissions attached to a service account.
 
-Ví dụ, lập trình viên có thể không đọc được secret production nhưng vẫn có quyền triển khai một workload tùy ý chạy dưới service account production. Workload đó có thể lấy credential và sử dụng quyền của account. Ranh giới thực tế khi đó nằm ở quyền triển khai và quyền gắn danh tính, không chỉ ở quyền đọc secret.
+For example, a developer might be unable to read a production secret yet still hold permission to deploy an arbitrary workload running under a production service account. That workload can obtain credentials and exercise the account's permissions. The actual boundary then lies in deployment and identity-attachment permissions, not solely in secret-read permissions.
 
-Tương tự, một kho secret được bảo vệ tốt không giải quyết được vấn đề nếu quá nhiều người có quyền tạo thêm key cho cùng account. Đánh giá IAM cần theo dõi mọi đường có thể đưa một bên đến khả năng hành động với tư cách service account.
+Similarly, a well-protected secret vault does not solve the issue if too many people hold permission to create additional keys for the same account. IAM assessments must trace every path that enables a party to act as a service account.
 
-## 6. Cấp phát và lưu trữ credential
+## 6. Provisioning and Storing Credentials
 
-### Định danh và trách nhiệm trước khi tạo
+### Identity and accountability before creation
 
-Trước khi cấp credential, cần biết nó phục vụ workload nào, dùng ở môi trường nào, tài nguyên nào cần truy cập và ai chịu trách nhiệm. Chủ sở hữu là cá nhân hoặc nhóm có thể quyết định về vòng đời account, không phải chỉ là một địa chỉ email còn tồn tại.
+Before issuing a credential, determine which workload it serves, which environment it runs in, which resources it must access, and who is accountable for it. The owner is an individual or team capable of deciding on the account lifecycle, not merely an active email address.
 
-Nên tách service account theo ranh giới công việc và môi trường có ý nghĩa. Dùng chung một account giữa tác vụ backup, website và pipeline triển khai làm tăng phạm vi tác động của credential bị lộ, đồng thời làm log khó quy trách nhiệm.
+Service accounts should be separated along meaningful work and environment boundaries. Sharing a single account across backup jobs, websites, and deployment pipelines expands the impact of a leaked credential and hinders log attribution.
 
-### Chọn nơi lưu theo cơ chế sử dụng
+### Choosing storage according to usage mechanism
 
-Nếu cần lưu bí mật dài hạn, kho quản lý secret có thể cung cấp kiểm soát truy cập, version, audit và hỗ trợ luân chuyển. Tuy nhiên, workload vẫn cần một cơ chế xác thực để đọc secret. Nếu lại dùng một secret khác trong source code để mở kho secret, hệ thống chỉ chuyển vị trí của bài toán bootstrap.
+If long-lived secrets must be stored, a secret management store can provide access control, versioning, auditing, and rotation support. However, the workload still needs an authentication mechanism to read the secret. If another secret in source code is used to unlock the secret store, the system merely shifts the bootstrap problem elsewhere.
 
-Các nguyên tắc thực hành gồm:
+Practical guidelines include:
 
-1. Ưu tiên cơ chế danh tính workload hoặc credential provider phù hợp khi hệ thống hỗ trợ.
-2. Chỉ phân phối credential cho những tiến trình thật sự cần dùng.
-3. Tránh nhúng credential vào source code, container image, artifact hoặc file mẫu.
-4. Khi dùng tệp, giới hạn quyền đọc, phạm vi mount, nơi sao lưu và thời gian tồn tại.
-5. Khi có thể, tránh xuất private key khỏi nơi lưu khóa được quản lý; chỉ cho phép thực hiện thao tác ký có kiểm soát.
+1. Prefer workload identity or appropriate credential provider mechanisms when supported by the system.
+2. Distribute credentials only to processes that genuinely need them.
+3. Avoid embedding credentials into source code, container images, artifacts, or sample files.
+4. When using files, restrict read permissions, mount scope, backup destinations, and retention duration.
+5. Where possible, avoid exporting private keys out of managed key stores; allow only controlled signing operations.
 
-Đưa secret vào environment variable không tự động làm nó an toàn. Tùy môi trường, secret vẫn có thể xuất hiện trong dump, công cụ hỗ trợ hoặc dữ liệu quan sát tiến trình. Cần đánh giá toàn bộ đường phân phối và các bên có thể đọc giá trị đó.
+Putting a secret in an environment variable does not automatically make it safe. Depending on the environment, secrets can still surface in dumps, support tools, or process inspection data. You must evaluate the entire delivery path and every party able to read that value.
 
-### Không để lộ qua kênh quan sát
+### Avoiding leaks through observability channels
 
-Không log header chứa token, mật khẩu, private key, toàn bộ tệp credential hoặc URL có quyền truy cập được nhúng trong đó. Việc che ở giao diện cuối chưa đủ nếu log thô, trace hoặc hệ thống thu thập lỗi đã nhận bí mật trước đó.
+Do not log headers containing tokens, passwords, private keys, entire credential files, or URLs with embedded access permissions. Redacting at the final UI is insufficient if raw logs, traces, or error-collection systems already ingested the secret earlier.
 
-Có thể dùng định danh account, credential ID không bí mật hoặc mã tương quan do hệ thống tạo để hỗ trợ điều tra. Không tự chọn một đoạn của secret làm mã nhận diện mặc định; nên dùng trường định danh mà cơ chế credential cung cấp hoặc một cách đối chiếu được thiết kế riêng.
+Account identifiers, non-secret credential IDs, or system-generated correlation IDs can be used to aid investigations. Do not arbitrarily pick a substring of a secret as an identifier; use the identifier field provided by the credential mechanism or a specifically designed mapping.
 
-## 7. Luân chuyển credential mà không làm gián đoạn dịch vụ
+## 7. Rotating Credentials Without Service Disruption
 
-**Rotation** là thay credential đang dùng bằng credential mới theo kế hoạch hoặc khi có sự cố. Rotation không mặc nhiên thay danh tính service account, cũng không mặc nhiên thay quyền của account.
+**Rotation** is replacing an active credential with a new one on a schedule or during an incident. Rotation does not automatically alter the service account's identity, nor does it automatically alter the account's permissions.
 
-Một quy trình có giai đoạn chồng lấn có thể gồm:
+A workflow with an overlap window may include:
 
-1. Tạo credential mới bằng một bên có quyền cấp phát phù hợp.
-2. Phân phối version mới cho các workload dự kiến.
-3. Để ứng dụng nạp credential mới theo cơ chế an toàn.
-4. Xác nhận các instance và job có liên quan đã chuyển sang version mới.
-5. Vô hiệu hóa credential cũ.
-6. Theo dõi lỗi xác thực và hoàn tất việc xóa bản cũ khi phù hợp.
+1. Create a new credential via a party with appropriate provisioning permissions.
+2. Distribute the new version to intended workloads.
+3. Let applications load the new credential via a safe mechanism.
+4. Confirm relevant instances and jobs have switched to the new version.
+5. Disable the old credential.
+6. Monitor authentication errors and complete deletion of the old version when appropriate.
 
-Khả năng giữ hai credential cùng lúc phụ thuộc nền tảng. Nếu hệ thống chỉ cho phép một mật khẩu hiện hành, cần phương án đồng bộ thay đổi hoặc cơ chế khác phù hợp với giới hạn đó. Không áp dụng máy móc quy trình chồng lấn cho một hệ thống không hỗ trợ.
+The ability to keep two credentials active simultaneously depends on the platform. If a system permits only one active password, a coordinated update plan or another platform-supported transition mechanism is required. Do not blindly apply an overlap workflow to a system that does not support it.
 
-Giai đoạn chồng lấn phải có giới hạn. Tạo key mới mỗi tháng nhưng không thu hồi key cũ chỉ làm số credential có thể bị lạm dụng tăng dần.
+The overlap window must have a limit. Creating a new key every month without revoking old keys only increases the number of abusable credentials over time.
 
-### Ứng dụng phải thực sự nhận được credential mới
+### Applications must actually pick up the new credential
 
-Thay secret trong kho không bảo đảm tiến trình đang chạy đã dùng giá trị mới. Một số ứng dụng chỉ đọc cấu hình lúc khởi động; một số client giữ bản credential trong bộ nhớ; connection pool có thể tiếp tục sử dụng kết nối đã xác thực trước đó.
+Updating a secret in a store does not guarantee running processes already use the new value. Some applications read config only at startup; some clients keep credentials cached in memory; connection pools may continue using previously authenticated connections.
 
-Trước khi vô hiệu hóa bản cũ, cần kiểm tra hành vi nạp lại của ứng dụng. Có thể dùng provider hỗ trợ cập nhật, đọc version khi tạo kết nối mới hoặc triển khai lại theo quy trình đã kiểm chứng. Không ghi đè từng thành phần của bộ credential trong khi các luồng khác đang đọc; nên thay toàn bộ bản credential theo một thao tác nhất quán.
+Before disabling the old version, verify the application's reload behavior. Use a provider that supports updates, read versions when establishing new connections, or redeploy through a verified workflow. Do not overwrite parts of a credential set piecemeal while other threads are reading; replace the entire credential set atomically.
 
-Nếu credential ngắn hạn được cấp tự động, quá trình lấy mới thường diễn ra liên tục. Cần làm mới trước hạn, phân tán thời điểm giữa các instance và tránh nhiều luồng đồng thời xin cùng một credential. Vẫn phải phân biệt việc lấy token mới với việc thay secret hoặc khóa gốc dùng để xin token.
+When short-lived credentials are issued automatically, renewal occurs continuously. Refresh ahead of expiration, jitter timing across instances, and avoid multiple threads simultaneously requesting the same credential. Still distinguish obtaining a new token from rotating the underlying root secret or key used to request tokens.
 
-## 8. Thu hồi và xử lý credential bị lộ
+## 8. Revoking and Handling Compromised Credentials
 
-Các thao tác dưới đây có liên quan nhưng không tương đương:
+The actions below are related but not equivalent:
 
-| Thao tác | Kết quả cần xác minh |
+| Action | Outcome to verify |
 | --- | --- |
-| Xóa bản secret khỏi file cấu hình | Bản sao ở nơi khác và credential phía xác thực có thể vẫn còn hiệu lực |
-| Vô hiệu hóa một key | Các yêu cầu mới dùng key đó bị từ chối theo cơ chế của hệ thống |
-| Chặn quyền cấp token mới | Các access token đã cấp có thể vẫn dùng được đến khi hết hạn hoặc bị thu hồi |
-| Thu hồi token hoặc phiên | Bên nhận phải có cơ chế thực thi và thời gian phản ánh trạng thái thu hồi |
-| Vô hiệu hóa service account | Tác động phụ thuộc nền tảng, cache và cơ chế xác thực của tài nguyên |
-| Xóa quyền truy cập tài nguyên | Cần xét nơi quyền được đánh giá và khả năng quyền đã được nhúng trong credential |
+| Remove secret from config file | Copies elsewhere and credentials on the authentication side may still remain valid |
+| Disable a key | New requests using that key are rejected per system behavior |
+| Block permission to issue new tokens | Already-issued access tokens may remain usable until expiration or revocation |
+| Revoke tokens or sessions | Receivers must have an enforcement mechanism and latency to reflect revocation status |
+| Disable service account | Impact depends on platform, caches, and resource authentication mechanisms |
+| Remove resource permissions | Must consider where permissions are evaluated and whether permissions are embedded in credentials |
 
-Không nên cam kết rằng “xóa private key là mọi access token cũ lập tức mất hiệu lực”. Key có thể chỉ được dùng ở bước xin token. Token đã phát hành có vòng đời và cơ chế kiểm tra riêng.
+Do not assume that "deleting a private key immediately invalidates all old access tokens." The key may only have been used at the token-request step. Already-issued tokens have their own lifecycle and verification checks.
 
-Tương tự, hết hạn credential hoặc khóa account chưa chắc cắt mọi kết nối đã mở. Các phiên cơ sở dữ liệu hoặc kênh kết nối lâu dài có thể chịu chính sách riêng về kiểm tra lại và kết thúc phiên.
+Similarly, credential expiration or account locking does not necessarily terminate all open connections. Database sessions or long-lived connection channels may follow separate policies for re-evaluation and termination.
 
-Khi phát hiện lộ credential, cần xác định đúng đối tượng bị lộ, ngăn sử dụng tiếp và ngăn cấp mới qua đường bị xâm nhập. Sau đó kiểm tra hoạt động đã xảy ra, đặc biệt thao tác tạo thêm credential, thay đổi quyền hoặc chuyển dữ liệu. Thay credential mà giữ nguyên workload đã bị chiếm quyền có thể làm credential mới tiếp tục bị lộ.
+When credential exposure is detected, identify the exact exposed artifact, stop further usage, and block new issuance via the compromised path. Then review past activity, especially actions creating additional credentials, changing permissions, or transferring data. Rotating credentials while leaving a compromised workload untouched can lead to immediate exposure of the new credentials.
 
-Nếu bí mật từng được đưa vào repository, xóa nó khỏi phiên bản mới không phải là thu hồi. Các bản clone, lịch sử, log CI và artifact có thể đã chứa bản sao. Credential đó phải được xử lý ở phía hệ thống xác thực, đồng thời khắc phục nguồn rò rỉ.
+If a secret was ever committed to a repository, removing it from a new commit is not revocation. Clones, history, CI logs, and artifacts may already contain copies. The credential must be handled on the authentication side while also remediating the leak source.
 
-## 9. Service account credential không đại diện mặc nhiên cho người dùng
+## 9. Service Account Credentials Do Not Implicitly Represent End Users
 
-Khi ứng dụng gọi API bằng service account, API thường thấy danh tính của ứng dụng hoặc dịch vụ. Điều đó không chứng minh người dùng cuối nào đã yêu cầu thao tác.
+When an application calls an API using a service account, the API generally sees the identity of the application or service. That does not prove which end user requested the operation.
 
-Ví dụ, web app dùng service account có quyền đọc dữ liệu của nhiều phòng ban. Nếu người dùng chỉ được xem dữ liệu phòng A, ứng dụng vẫn phải kiểm tra quyền người dùng trước khi gọi API. Chỉ gửi một trường `userId` trong request không tự tạo thành bằng chứng ủy quyền đáng tin cậy.
+For example, a web app uses a service account with permission to read data across multiple departments. If a user is only allowed to view Department A's data, the application must still enforce user authorization before calling the API. Simply sending a `userId` field in a request does not establish trustworthy delegation proof.
 
-Khi nghiệp vụ cần hành động thay mặt người dùng, phải thiết kế cơ chế delegation hoặc kiểm tra quyền người dùng phù hợp, đồng thời ghi lại cả actor và subject khi mô hình hỗ trợ. Không biến service account thành lối đi để bỏ qua chính sách người dùng.
+When business logic needs to act on behalf of a user, a proper delegation mechanism or user permission check must be designed, recording both actor and subject where the model supports it. Do not turn a service account into a bypass around user policies.
 
-Tài khoản máy thường xác thực theo cơ chế tự động, không nhập mã MFA tương tác cho mỗi lần gọi. Điều này không đồng nghĩa các thao tác quản trị account cũng được bỏ kiểm soát mạnh. Quyền tạo key, sửa trust, cấp quyền và cho phép impersonation cần được quản lý riêng, có thể bao gồm xác thực mạnh của người quản trị và phê duyệt theo chính sách tổ chức.
+Machine accounts typically authenticate automatically without interactive MFA prompts per call. This does not mean account administrative actions can skip strong controls. Permissions to create keys, modify trust, grant permissions, and allow impersonation must be managed separately, potentially including strong administrator authentication and organizational approval.
 
-## 10. Ví dụ thiết kế cho một dịch vụ báo cáo
+## 10. Design Example for a Reporting Service
 
-Giả sử hệ thống có hai môi trường staging và production. Mỗi môi trường dùng một service account riêng. Dịch vụ production chỉ cần đọc tập dữ liệu báo cáo, không cần tạo người dùng hoặc thay đổi chính sách IAM.
+Suppose a system has two environments: staging and production. Each environment uses its own service account. The production service only needs to read reporting datasets; it does not need to create users or modify IAM policies.
 
-Thiết kế ở mức ý tưởng:
+Conceptual design:
 
 ```text
 Workload: report-worker
-Môi trường: production
+Environment: production
 Service account: report-reader-prod
-Nguồn xác thực ban đầu: danh tính workload được nền tảng xác nhận
-Credential sử dụng với tài nguyên: access token có thời hạn
-Tài nguyên đích: reporting-api
-Quyền: đọc tập dữ liệu báo cáo được chỉ định
-Quyền quản lý credential của account: tách khỏi quyền chạy workload
+Initial authentication source: platform-verified workload identity
+Credential used with resource: time-limited access token
+Target resource: reporting-api
+Permissions: read designated reporting datasets
+Account credential management permissions: separated from workload runtime permissions
 ```
 
-Ứng dụng lấy credential qua provider thay vì truyền secret trực tiếp vào nhiều lớp nghiệp vụ:
+The application acquires credentials through a provider rather than passing raw secrets through multiple business layers:
 
 ```text
 runReport(reportRequest):
@@ -244,31 +244,31 @@ runReport(reportRequest):
         credential
     )
 
-    auditReportResult(result, không ghi credential)
+    auditReportResult(result, do not log credential)
     return result
 ```
 
-Đây là giả mã để thể hiện trách nhiệm, không phải API của một SDK cụ thể. Kiểm tra nghiệp vụ trong ứng dụng không thay thế việc API đích xác thực và phân quyền. Tham số `permissionContext` cũng không tự tạo ra quyền; bên cấp phát và bên tài nguyên phải thực thi chính sách tương ứng.
+This is pseudocode illustrating responsibilities, not an API for a specific SDK. Business checks inside the application do not replace authentication and authorization at the target API. Nor does a `permissionContext` parameter create permissions on its own; the issuer and resource must enforce corresponding policies.
 
-Người vận hành theo dõi việc cấp token và truy cập dữ liệu bằng định danh account cùng mã tương quan. Nếu staging bị xâm nhập, credential staging không được chấp nhận để nhận danh tính production. Việc tách account và ràng buộc nguồn cấp phát giúp giữ ranh giới này rõ ràng.
+Operators track token issuance and data access using the account identifier and correlation IDs. If staging is compromised, staging credentials must not be accepted to obtain the production identity. Separating accounts and constraining issuance sources keeps this boundary clear.
 
-## 11. Những lỗi thiết kế dễ gặp
+## 11. Common Design Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý phù hợp |
+| Pitfall | Consequence | Appropriate handling |
 | --- | --- | --- |
-| Dùng một account cho mọi dịch vụ và môi trường | Phạm vi tác động lớn, khó truy vết bên gọi | Tách danh tính theo ranh giới công việc và mức tin cậy |
-| Lưu secret trong image hoặc source code | Credential đi theo mọi bản sao artifact | Tách credential khỏi artifact, cấp lúc chạy qua cơ chế được quản lý |
-| Chỉ giới hạn quyền đọc kho secret | Bỏ sót quyền tạo key, xin token hoặc gắn account vào workload | Kiểm kê mọi đường có thể đại diện cho account |
-| Tạo credential mới nhưng giữ bản cũ vô thời hạn | Số credential còn hiệu lực tăng dần | Đặt hạn hoàn tất rotation và xác nhận thu hồi bản cũ |
-| Coi token có chữ ký là đã mã hóa | Claims nhạy cảm có thể bị đọc | Giới hạn dữ liệu trong token và bảo vệ toàn bộ token |
-| Cho rằng access token mới thu hồi token cũ | Bản bị đánh cắp vẫn có thể dùng | Thiết kế và kiểm tra cơ chế thu hồi độc lập |
-| Tự động chuyển sang secret quản trị khi token hết hạn | Sự cố vận hành trở thành leo thang quyền | Thử lại có giới hạn và từ chối thao tác khi thiếu credential hợp lệ |
-| Đánh đồng service account với người dùng cuối | Bỏ qua kiểm tra quyền nghiệp vụ | Xác định rõ danh tính dịch vụ và cơ chế ủy quyền người dùng |
+| Using one account for all services and environments | Large blast radius, difficult caller attribution | Separate identities by work boundaries and trust levels |
+| Storing secrets in images or source code | Credentials travel with every artifact copy | Separate credentials from artifacts; issue at runtime through managed mechanisms |
+| Restricting only secret-store read access | Misses permissions to create keys, request tokens, or attach accounts to workloads | Inventory all paths capable of representing the account |
+| Creating new credentials while keeping old ones indefinitely | Number of valid credentials grows over time | Set rotation completion deadlines and confirm revocation of old versions |
+| Treating signed tokens as encrypted | Sensitive claims can be read | Minimize data inside tokens and protect the entire token |
+| Assuming a new access token revokes old tokens | Stolen tokens can still be used | Design and verify revocation mechanisms independently |
+| Automatically falling back to an admin secret when a token expires | Operational errors turn into privilege escalation | Retry within bounds and deny operations when valid credentials are missing |
+| Equating a service account with end users | Skips business-level authorization checks | Explicitly define service identity and user delegation mechanisms |
 
-## 12. Tiêu chí đánh giá một thiết kế credential
+## 12. Criteria for Evaluating a Credential Design
 
-Một thiết kế có thể vận hành được cần trả lời rõ các câu hỏi: credential thuộc danh tính nào, ai được cấp hoặc đọc nó, workload nhận nó bằng cách nào, tài nguyên nào chấp nhận nó, quyền nào được áp dụng và thời hạn thực tế là bao lâu.
+An operable design must clearly answer: which identity the credential belongs to, who may issue or read it, how the workload receives it, which resources accept it, which permissions apply, and what its actual lifetime is.
 
-Vòng đời cũng phải có điểm kết thúc rõ ràng. Cần biết cách thay credential mà ứng dụng thực sự nạp được bản mới, cách ngăn sử dụng bản cũ, cách chặn cấp mới khi workload bị xâm nhập và cách nhận biết các phiên còn tồn tại. Các phép kiểm chứng quan trọng là credential sai audience bị từ chối, account không được đọc tài nguyên ngoài phạm vi, bản cũ không còn dùng được sau bước thu hồi được thiết kế và log không chứa bí mật.
+The lifecycle must also have a clear termination path. You must know how to rotate credentials so applications actually load the new version, how to prevent use of the old version, how to block new issuance when a workload is compromised, and how to identify remaining sessions. Crucial verification checks are that wrong-audience credentials are rejected, the account cannot read out-of-scope resources, old credentials stop working after the designed revocation step, and logs contain no secrets.
 
-Service account credential vì thế cần được quản lý như một quyền đại diện cho danh tính máy. Bảo vệ chuỗi bí mật là một phần của công việc; quản lý bên được đại diện, đường cấp phát, phạm vi quyền và toàn bộ vòng đời mới quyết định ranh giới truy cập của hệ thống.
+Service account credentials should therefore be managed as delegated authority for a machine identity. Protecting secret strings is one part of the job; governing who can represent it, issuance paths, permission scopes, and the entire lifecycle is what determines the system's access boundaries.

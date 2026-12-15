@@ -1,25 +1,25 @@
-# Host header trong Header Canonicalization cho HMAC Request Authentication
+# Host Header in Header Canonicalization for HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **`Host`** trong HTTP/1.1 và **`:authority`** trong HTTP/2/HTTP/3 giúp định danh authority đích như thế nào; phân biệt với path, query, scheme và TLS SNI.
-- Mô tả vì sao một API dùng HMAC nên **ràng buộc host/authority công khai** vào canonical request khi host ảnh hưởng tới routing, service hoặc tenant.
-- Xây dựng **hợp đồng canonicalization có phiên bản** cho host: quy tắc chữ hoa/thường, dấu chấm cuối, port mặc định, hostname quốc tế, IPv6 và chính sách từ chối giá trị nhập nhằng.
-- Kiểm soát việc chọn **Host hoặc `:authority`**, header trùng, giá trị `Host` không hợp lệ và các header `Forwarded`/`X-Forwarded-Host` do client tự gửi.
-- Viết Java/JCA tính, kiểm tra HMAC-SHA256 trên canonical request có dòng `host:...` và diễn giải đúng giới hạn của ví dụ.
-- Thiết kế kiểm thử client → CDN/gateway → verifier → backend, bao gồm rewrite Host, virtual host, replay, key rotation và **authentication khác authorization**.
+- Explain how **`Host`** in HTTP/1.1 and **`:authority`** in HTTP/2/HTTP/3 identify the target authority; distinguish them from path, query, scheme, and TLS SNI.
+- Describe why an HMAC-authenticated API should **bind the public host/authority** into the canonical request when the host affects routing, service, or tenant.
+- Build a **versioned canonicalization contract** for host: casing rules, trailing dot, default port, internationalized hostnames, IPv6, and policies for rejecting ambiguous values.
+- Control choosing **Host or `:authority`**, duplicate headers, invalid `Host` values, and client-sent `Forwarded`/`X-Forwarded-Host` headers.
+- Write Java/JCA code to compute and verify HMAC-SHA256 on a canonical request containing a `host:...` line and accurately interpret the example's limitations.
+- Design tests across client → CDN/gateway → verifier → backend, covering Host rewrites, virtual hosts, replay, key rotation, and **authentication vs. authorization**.
 
-**Ngữ cảnh:** Bài thuộc chương **Header canonicalization** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module hướng dẫn xác thực HTTP request bằng **shared secret**, ký một **canonical request** gồm method, URI, header/body theo hợp đồng, xác minh chữ ký, chống replay bằng timestamp/nonce, xoay vòng khóa và kiểm thử hạ tầng proxy/gateway. Chủ đề trực tiếp ở đây là **Host header**: một thành phần thường nhìn đơn giản nhưng dễ trở thành nguồn sai khác giữa client, proxy và server.
+**Context:** This lesson belongs to the **Header canonicalization** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module teaches authenticating HTTP requests using a **shared secret**, signing a **canonical request** comprising method, URI, headers/body per contract, verifying signatures, preventing replay via timestamp/nonce, rotating keys, and testing proxy/gateway infrastructure. The direct topic here is the **Host header**: a seemingly simple component that easily becomes a source of discrepancies between client, proxy, and server.
 
-> Các tên header `X-*` và hợp đồng `hmac-host-v1` trong bài là **ví dụ tự định nghĩa** để học cách thiết kế giao thức. Chúng không phải format HMAC chung mà client có thể mặc nhiên dùng với dịch vụ khác.
+> The `X-*` header names and `hmac-host-v1` contract in this lesson are **self-defined examples** for learning protocol design. They are not a generic HMAC format that clients can assume works with external services.
 
-## 1. Host header là gì?
+## 1. What Is the Host Header?
 
-HTTP có thể phục vụ nhiều website/API trên cùng một IP hoặc cổng. **Authority** cho biết tên host đích, và có thể chứa cổng, giúp hạ tầng lựa chọn virtual host và định tuyến request.
+HTTP can serve multiple websites/APIs on the same IP or port. **Authority** indicates the target hostname, and may include a port, helping infrastructure select a virtual host and route the request.
 
-Một request HTTP/1.1 điển hình:
+A typical HTTP/1.1 request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -29,49 +29,49 @@ Content-Type: application/json
 {"orderId":"O-42"}
 ```
 
-- `POST` là **method**.
-- `/v1/orders` là **request-target** dạng origin-form (path, có thể có query).
-- `Host: api.example.test` xác định **host đích** trên phương diện HTTP.
-- Body là bytes được gửi, không nằm trong giá trị `Host`.
+- `POST` is the **method**.
+- `/v1/orders` is the origin-form **request-target** (path, optionally with query).
+- `Host: api.example.test` specifies the **target host** at the HTTP level.
+- Body is the transmitted bytes, not part of the `Host` value.
 
-Nếu API yêu cầu HMAC trên method, request-target, host và body digest, những giá trị này phải được lấy và chuẩn hóa theo **một hợp đồng chung**. Nếu chỉ ký body mà không ký host, attacker có thể thử chuyển chính request đã ký đến một authority khác, đặc biệt nguy hiểm khi các authority chia sẻ credential, route hoặc backend.
+If an API requires HMAC over method, request-target, host, and body digest, these values must be extracted and normalized under a **shared contract**. Signing only the body without signing the host allows an attacker to attempt redirecting a validly signed request to another authority, especially dangerous when authorities share credentials, routes, or backends.
 
-### HTTP/1.1 `Host` so với HTTP/2/HTTP/3 `:authority`
+### HTTP/1.1 `Host` vs. HTTP/2/HTTP/3 `:authority`
 
-HTTP/1.1 dùng trường `Host`. Trong HTTP/2 và HTTP/3, request thường biểu thị authority bằng pseudo-header `:authority`; việc xử lý `Host` xuất hiện cùng `:authority` phải được quy định và kiểm tra nhất quán.
+HTTP/1.1 uses the `Host` field. In HTTP/2 and HTTP/3, requests typically express authority via the `:authority` pseudo-header; handling cases where `Host` appears alongside `:authority` must be consistently specified and enforced.
 
 ```text
 HTTP/1.1:
     POST /v1/orders HTTP/1.1
     Host: api.example.test
 
-HTTP/2 (minh họa các pseudo-header):
+HTTP/2 (pseudo-headers illustration):
     :method = POST
     :scheme = https
     :authority = api.example.test
     :path = /v1/orders
 ```
 
-`:authority` không phải tên header thông thường bắt đầu bằng dấu `:` do client HTTP/1.1 có thể chèn tùy ý. HTTP gateway thường chuyển đổi giữa phiên bản giao thức: verifier phải có cách lấy **effective authority được parser/gateway tin cậy xác lập**, không chỉ gọi một API đọc `Host` và hy vọng các protocol giống nhau.
+`:authority` is not an ordinary header name starting with `:` that an HTTP/1.1 client can arbitrarily inject. HTTP gateways commonly translate between protocol versions: the verifier must have a way to obtain the **effective authority established by a trusted parser/gateway**, rather than just calling a `Host` lookup API and hoping protocols behave alike.
 
-### Host, authority, scheme, URL và SNI khác nhau thế nào?
+### How Do Host, Authority, Scheme, URL, and SNI Differ?
 
-| Thuật ngữ | Ví dụ | Vai trò |
+| Term | Example | Role |
 |---|---|---|
-| Hostname | `api.example.test` | Tên host; một thành phần của authority |
-| Authority | `api.example.test:8443` | Host và port tùy chọn (trường hợp không có userinfo theo profile API) |
-| Scheme | `https` | Giao thức URI; không phải nội dung của `Host` |
-| Path + query | `/v1/orders?region=vn` | Định vị tài nguyên/tham số request |
-| URL đầy đủ | `https://api.example.test/v1/orders` | Scheme + authority + path/query |
-| HTTP/1.1 Host | `Host: api.example.test` | Trường authority đích trong request |
-| HTTP/2 `:authority` | `api.example.test` | Pseudo-header authority cho request |
-| TLS SNI | `api.example.test` | Tên được client đưa trong quá trình bắt tay TLS để hỗ trợ chọn cấu hình/certificate; **không phải HTTP Host** |
+| Hostname | `api.example.test` | Host name; one component of authority |
+| Authority | `api.example.test:8443` | Host and optional port (without userinfo per API profile) |
+| Scheme | `https` | URI scheme; not part of `Host` content |
+| Path + query | `/v1/orders?region=vn` | Identifies resource/request parameters |
+| Full URL | `https://api.example.test/v1/orders` | Scheme + authority + path/query |
+| HTTP/1.1 Host | `Host: api.example.test` | Target authority field in request |
+| HTTP/2 `:authority` | `api.example.test` | Authority pseudo-header for request |
+| TLS SNI | `api.example.test` | Name sent by client during TLS handshake to assist config/certificate selection; **not HTTP Host** |
 
-SNI, tên trong certificate và HTTP authority có mối liên hệ vận hành nhưng **không mặc nhiên đồng nhất**. Việc TLS handshake thành công **không chứng minh** giá trị `Host` bất kỳ do client gửi là đáng tin. API có thể quy định và enforce SNI/Host consistency, nhưng đó là **chính sách tại edge** bên cạnh việc xác minh HMAC.
+SNI, certificate names, and HTTP authority are operationally related yet **not inherently identical**. A successful TLS handshake **does not prove** any client-sent `Host` value is trustworthy. An API can mandate and enforce SNI/Host consistency, but that is an **edge policy** alongside HMAC verification.
 
-## 2. Vì sao Host cần được xét trong chữ ký HMAC?
+## 2. Why Must Host Be Considered in the HMAC Signature?
 
-Giả sử một hệ thống có các authority:
+Suppose a system has these authorities:
 
 ```text
 api.example.test      -> Public Orders API
@@ -79,9 +79,9 @@ admin.example.test    -> Administrative API
 partner.example.test  -> Partner API
 ```
 
-Nếu các API dùng chung một phần hạ tầng, client key hoặc route `/v1/orders`, việc không ràng buộc **đích yêu cầu** có thể khiến chữ ký HMAC của cùng method/path/body được chấp nhận ở một service không dự kiến. Một attacker không cần biết secret nếu có thể **phát lại** request đã ký sang một host khác mà verifier chỉ kiểm tra phần dữ liệu không chứa host.
+If APIs share infrastructure, client keys, or the `/v1/orders` route, failing to bind the **request destination** can allow an HMAC signature over the same method/path/body to be accepted at an unintended service. An attacker needs no secret if they can **replay** a signed request to another host where the verifier checks only hostless data.
 
-Trong hợp đồng bảo vệ host:
+In a host-protected contract:
 
 ```text
 signatureBytes = HMAC-SHA256(
@@ -90,34 +90,34 @@ signatureBytes = HMAC-SHA256(
 )
 ```
 
-Thay `host:api.example.test` bằng `host:admin.example.test` làm **canonical bytes đổi**, nên chữ ký cũ không thể dùng lại, giả sử verifier bắt buộc lấy host từ nguồn chính xác và tự tính HMAC.
+Changing `host:api.example.test` to `host:admin.example.test` alters the **canonical bytes**, invalidating the old signature, assuming the verifier takes the host from a trusted source and recomputes HMAC.
 
-### Ba thuộc tính cần phân biệt
+### Three Properties to Distinguish
 
-1. **Integrity của authority đã ký:** attacker không thể sửa host được ký mà vẫn dùng tag cũ khi không có secret.
-2. **Chọn route/service an toàn:** gateway và backend phải thực thi **đúng authority đã được xác minh**; nếu backend route theo host khác, HMAC đúng vẫn có thể bảo vệ sai đích.
-3. **Authorization theo resource/tenant:** dù client tự ký hợp lệ một request tới host được phép, nó vẫn cần quyền với hành động và tài nguyên cụ thể.
+1. **Integrity of signed authority:** attackers lacking the secret cannot alter the signed host while retaining the old tag.
+2. **Safe route/service selection:** gateway and backend must execute on the **exact verified authority**; if the backend routes by a different host, a valid HMAC still protects the wrong target.
+3. **Authorization per resource/tenant:** even when a client validly signs a request to an allowed host, it still needs permission for the specific action and resource.
 
-**Ký Host không biến Host thành danh tính người dùng.** Danh tính client đến từ bản ghi khóa được xác minh; Host thể hiện đích của request.
+**Signing Host does not turn Host into user identity.** Client identity comes from the verified key record; Host expresses the request's destination.
 
-## 3. Canonical Host: những quyết định phải được ghi thành hợp đồng
+## 3. Canonical Host: Decisions That Must Be Written Into the Contract
 
-Không có một phép normalize Host duy nhất phù hợp mọi API. Trước khi ký, cần quy định rõ **dạng được phép trên wire** và **dạng đưa vào chuỗi canonical**.
+No single Host normalization fits every API. Before signing, clearly specify the **wire-permitted form** and the **canonical string form**.
 
-### 3.1. Chữ hoa/thường của DNS host
+### 3.1. Case Sensitivity of DNS Hosts
 
-DNS hostname thường được so khớp không phân biệt hoa/thường; vì thế trong một profile cho phép nhiều cách viết, có thể quy định **lowercase ASCII DNS host** khi ký.
+DNS hostnames are commonly matched case-insensitively; therefore, in a profile allowing multiple spellings, you can specify **ASCII lowercase DNS host** when signing.
 
 ```text
 Host: API.EXAMPLE.TEST
 Host: api.example.test
 
-canonical host (nếu contract cho phép case folding): api.example.test
+canonical host (if contract allows case folding): api.example.test
 ```
 
-Nhưng điều này **không cho phép** lower-case toàn bộ authority tùy tiện: userinfo, scheme lẫn host, hoặc các chuỗi không phải DNS có quy tắc khác. Một API có thể chọn profile **chỉ chấp nhận lowercase** để loại bớt tính nhập nhằng; bài thực hành bên dưới chọn cách đó.
+However, this **does not permit** arbitrarily lowercasing the entire authority: userinfo, mixed scheme/host, or non-DNS strings follow different rules. An API can choose a profile **accepting only lowercase** to eliminate ambiguity; the practice example below adopts that approach.
 
-### 3.2. Port mặc định và port không mặc định
+### 3.2. Default Port vs. Non-Default Port
 
 ```text
 Host: api.example.test
@@ -125,57 +125,57 @@ Host: api.example.test:443
 Host: api.example.test:8443
 ```
 
-Đừng tự kết luận ba chuỗi có cùng giá trị ký. Nếu API HTTPS chạy trên port mặc định, một hợp đồng có thể quy định `:443` và không có port được canonical hóa như nhau. Một hợp đồng khác có thể **từ chối port tường minh** để có duy nhất một biểu diễn. Port `8443` là authority khác; không nên tự bỏ.
+Do not assume these three strings produce the same signed value. If an HTTPS API runs on the default port, one contract might normalize `:443` and portless Host identically. Another contract might **reject explicit ports** to enforce a single representation. Port `8443` is a different authority; never strip it arbitrarily.
 
-Đối với ví dụ `hmac-host-v1` ở phần sau, yêu cầu **chính xác `api.example.test`, không kèm port**. Đây là profile hẹp, giúp kiểm tra byte-for-byte và phát hiện mọi rewrite bất ngờ. Khi mở rộng nhiều cổng, phải nâng cấp chính sách và test song song.
+For the `hmac-host-v1` example below, **exact `api.example.test` with no port** is required. This is a narrow profile enabling byte-for-byte checks and catching unexpected rewrites. When expanding to multiple ports, upgrade the policy and test in parallel.
 
-### 3.3. Dấu chấm cuối, IDN, IPv6 và ký tự đặc biệt
+### 3.3. Trailing Dot, IDN, IPv6, and Special Characters
 
-| Biến thể | Điểm cần giải quyết | Khuyến nghị cho profile ví dụ |
+| Variant | Point to resolve | Recommendation for example profile |
 |---|---|---|
-| `api.example.test.` | Tên DNS có trailing dot; có thể tương đương ở DNS nhưng khác chuỗi HTTP | Reject thay vì tự bỏ dấu chấm |
-| `API.EXAMPLE.TEST` | Chữ hoa/thường của host | Reject trong profile chỉ nhận lowercase |
-| Tên miền Unicode | Cần thống nhất IDNA và biểu diễn ASCII/Punycode | Reject; nếu cần thì định nghĩa IDNA profile riêng |
-| `[2001:db8::1]` | IPv6 literal dùng ngoặc vuông trong authority | Reject vì profile chỉ nhận DNS name cố định |
-| `[2001:db8::1]:8443` | IPv6 literal + port, không thể split theo dấu `:` đầu tiên | Nếu hỗ trợ, phải dùng parser authority đúng chuẩn |
-| `api.example.test:443` | Port mặc định nhưng có biểu diễn khác | Reject trong profile hẹp |
-| `api.example.test,other.test` | Giá trị bị gộp như nhiều header hoặc có dấu phẩy | Reject |
-| `user@api.example.test` | Userinfo không phù hợp profile Host của API | Reject |
-| Ký tự điều khiển, CR/LF | Có thể tạo HTTP header injection hoặc parser differential | Reject ở HTTP parser và ingress |
-| Whitespace bên trong host | Không thuộc hostname cho phép | Reject |
+| `api.example.test.` | DNS name with trailing dot; equivalent in DNS yet differs as HTTP string | Reject instead of silently stripping dot |
+| `API.EXAMPLE.TEST` | Host capitalization | Reject in a lowercase-only profile |
+| Unicode domain | Must align on IDNA and ASCII/Punycode representation | Reject; if needed, define a separate IDNA profile |
+| `[2001:db8::1]` | IPv6 literal using square brackets in authority | Reject since profile accepts only a fixed DNS name |
+| `[2001:db8::1]:8443` | IPv6 literal + port, cannot split on first `:` | If supported, use a compliant authority parser |
+| `api.example.test:443` | Default port yet different representation | Reject in narrow profile |
+| `api.example.test,other.test` | Value merged like multiple headers or contains comma | Reject |
+| `user@api.example.test` | Userinfo inappropriate for API Host profile | Reject |
+| Control chars, CR/LF | Can enable HTTP header injection or parser differential | Reject at HTTP parser and ingress |
+| Whitespace inside host | Not part of allowed hostname | Reject |
 
-**Lưu ý:** Các host khác biệt vẫn có thể trỏ về cùng IP. Điều đó **không** có nghĩa HMAC nên canonical chúng thành cùng một chuỗi. Việc ký authority nhằm ràng buộc **đích logic của request**, không phải địa chỉ IP mà DNS phân giải lúc đó.
+**Note:** Distinct hosts can still resolve to the same IP. That **does not** mean HMAC should canonicalize them to the same string. Signing authority binds the **logical destination of the request**, not the IP address DNS happens to resolve to.
 
-## 4. Chính sách `hmac-host-v1`: một canonical authority rõ ràng
+## 4. `hmac-host-v1` Policy: One Clear Canonical Authority
 
-Giả sử Orders API có:
+Suppose the Orders API has:
 
-- Public authority duy nhất: `api.example.test`.
-- HTTPS được terminate tại gateway được ủy quyền.
-- Method endpoint mẫu: `POST`.
-- Request-target: `/v1/orders`, **không có query** trong profile này.
+- Single public authority: `api.example.test`.
+- HTTPS terminated at an authorized gateway.
+- Sample endpoint method: `POST`.
+- Request-target: `/v1/orders`, **no query** in this profile.
 - Content type: `application/json`.
-- Body được ký thông qua digest SHA-256 của raw body bytes.
-- Client/Key ID, timestamp và nonce là các trường được ký.
-- Signature là HMAC-SHA256 32 byte, encode Base64URL **không padding** (43 ký tự).
+- Body signed via SHA-256 digest of raw body bytes.
+- Client/Key ID, timestamp, and nonce are signed fields.
+- Signature is 32-byte HMAC-SHA256, encoded in **unpadded** Base64URL (43 characters).
 
-**Quy tắc Host:**
+**Host rules:**
 
-1. Với request HTTP/1.1 tại điểm nhận tin cậy: yêu cầu **đúng một** `Host` hợp lệ, có giá trị đúng `api.example.test`. Từ chối Host thiếu, nhiều giá trị, có port, khác case, trailing dot, whitespace bất thường và header không hợp lệ.
-2. Với HTTP/2/HTTP/3: xác định authority hiệu lực từ `:authority` theo HTTP parser hợp lệ; nếu có thêm `Host` và nó **mâu thuẫn** với `:authority`, từ chối. Profile yêu cầu effective authority đúng `api.example.test`.
-3. Không tin `X-Forwarded-Host`, `Forwarded` hoặc `X-Original-Host` từ Internet làm nguồn host được ký. Nếu nhận sau proxy rewrite, dùng metadata gốc do **gateway tin cậy tạo và bảo vệ**, đồng thời chống giả mạo từ client.
-4. Verifier ký giá trị canonical `api.example.test` **sau khi đã kiểm tra request thực sự nhằm authority được phép**; không chỉ hard-code host rồi bỏ qua authority client đã gửi.
-5. Server phải ánh xạ authority đã xác minh tới đúng Orders API; không cho host alias không được công bố dùng chung tag HMAC.
+1. For HTTP/1.1 requests at the trusted receipt point: require **exactly one** valid `Host` with exact value `api.example.test`. Reject missing Host, multiple values, ports, different casing, trailing dots, abnormal whitespace, and invalid headers.
+2. For HTTP/2/HTTP/3: determine effective authority from `:authority` per valid HTTP parser; if `Host` also appears and **conflicts** with `:authority`, reject. Profile requires effective authority to be exact `api.example.test`.
+3. Never trust `X-Forwarded-Host`, `Forwarded`, or `X-Original-Host` from the Internet as the signed host source. If received after a proxy rewrite, use original metadata **created and protected by a trusted gateway**, preventing client spoofing.
+4. The verifier signs the canonical value `api.example.test` **only after verifying the request truly targeted the permitted authority**; do not merely hardcode the host while ignoring the client-sent authority.
+5. The server must map the verified authority to the right Orders API; never allow unpublished host aliases to share HMAC tags.
 
-Đây là profile **cố ý nghiêm ngặt**; một API đa domain cần định nghĩa tập authority, cách canonical hóa, chọn khóa theo service/audience và chính sách route tương ứng. Không cố gộp toàn bộ những trường hợp này vào một hàm `toLowerCase().trim()`.
+This profile is **intentionally strict**; a multi-domain API needs a precise authority allowlist, canonicalization method, service/audience key selection, and matching routing policy. Never cram all these cases into a single `toLowerCase().trim()` call.
 
-### Giá trị Host có thể đi kèm port không?
+### Can Host Values Include a Port?
 
-Trong giao thức HTTP nói chung, authority có thể bao gồm port. Việc profile `hmac-host-v1` từ chối `:443` là **quy tắc sản phẩm**, không phải khẳng định “HTTP cấm port trong Host”. Mục tiêu là buộc client và verifier dùng một biểu diễn duy nhất. Khi đổi quyết định này, phải sửa hợp đồng ký và chạy lại test qua CDN/load balancer.
+In general HTTP, authority may include a port. `hmac-host-v1` rejecting `:443` is a **product rule**, not a claim that "HTTP forbids ports in Host". The goal is forcing client and verifier onto one unique representation. When changing this decision, update the signing contract and re-test through CDNs/load balancers.
 
-## 5. Tạo canonical request chứa Host
+## 5. Building a Canonical Request Containing Host
 
-Request minh họa:
+Illustrative request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -183,16 +183,16 @@ Host: api.example.test
 Content-Type: application/json
 X-Client-Id: partner-17
 X-Key-Id: k2
-X-Timestamp: <unix-seconds-hien-tai>
-X-Nonce: <base64url-nonce-128-bit>
+X-Timestamp: <current-unix-seconds>
+X-Nonce: <128-bit-base64url-nonce>
 X-Signature: <base64url-hmac-tag>
 
 {"orderId":"O-42","amount":120000}
 ```
 
-Các giá trị trong `<...>` là **placeholder**; khi chạy thật phải thay bằng dữ liệu hợp lệ. Body được giả định là **đúng UTF-8 bytes** của JSON đang hiển thị, không có newline cuối.
+Values in `<...>` are **placeholders**; when running for real, replace with valid data. Body is assumed to be the **exact UTF-8 bytes** of the displayed JSON, with no trailing newline.
 
-Canonical string theo `hmac-host-v1`:
+Canonical string per `hmac-host-v1`:
 
 ```text
 POST
@@ -201,43 +201,43 @@ host:api.example.test
 content-type:application/json
 x-client-id:partner-17
 x-key-id:k2
-x-timestamp:<unix-seconds-hien-tai>
-x-nonce:<base64url-nonce-128-bit>
+x-timestamp:<current-unix-seconds>
+x-nonce:<128-bit-base64url-nonce>
 body-sha256:<base64url-sha256-of-exact-raw-body>
 ```
 
-**Hợp đồng byte-level:**
+**Byte-level contract:**
 
-- Thứ tự dòng là **cố định**: method → request-target → host → content-type → client ID → key ID → timestamp → nonce → body digest.
-- Mỗi dòng được ngăn bằng **LF** (byte `0x0A`), **không có LF cuối**.
-- Canonical string được mã hóa bằng **UTF-8**.
-- Host có tên dòng `host:` viết thường và giá trị `api.example.test`; không chèn whitespace tự động sau dấu `:`.
-- Query bị cấm trong profile; nếu API có query thực tế, phải ký raw query theo một hợp đồng canonicalization được chốt trước, không bỏ đi.
-- Body digest là `Base64URL_NoPadding(SHA256(rawBodyBytes))`, trong đó **raw body bytes** được ghi nhận trước khi parse/serialize JSON.
-- Chữ ký = `Base64URL_NoPadding(HMAC-SHA256(secret, canonicalBytes))`. Không đưa chính header `X-Signature` vào canonical request.
-- HTTP header do client điều khiển mà ảnh hưởng nghiệp vụ (ví dụ `Idempotency-Key`, `If-Match`, tenant/audience) phải được ký theo hợp đồng nếu dùng, hoặc được ràng buộc bởi context đáng tin khác.
+- Line order is **fixed**: method → request-target → host → content-type → client ID → key ID → timestamp → nonce → body digest.
+- Each line is separated by **LF** (byte `0x0A`), **with no trailing LF**.
+- Canonical string is **UTF-8** encoded.
+- Host line has lowercase name `host:` and value `api.example.test`; no automatic whitespace inserted after `:`.
+- Query strings are forbidden in this profile; if an API actually uses queries, sign raw query under a pre-agreed canonicalization contract rather than omitting it.
+- Body digest is `Base64URL_NoPadding(SHA256(rawBodyBytes))`, where **raw body bytes** are captured before JSON parsing/serialization.
+- Signature = `Base64URL_NoPadding(HMAC-SHA256(secret, canonicalBytes))`. Do not include the `X-Signature` header itself in the canonical request.
+- Client-controlled HTTP headers affecting business logic (e.g., `Idempotency-Key`, `If-Match`, tenant/audience) must be signed per contract if used, or bound by another trusted context.
 
-**Một chú ý về body hash:** SHA-256 của body chỉ là digest không dùng khóa; giá trị này được bảo vệ vì nó là **một dòng nằm trong thông điệp HMAC**. Đưa riêng `X-Body-Hash` mà không HMAC trên nó không chứng minh nguồn gốc request.
+**A note on the body hash:** SHA-256 of the body is an unkeyed digest; it is protected because it is **a line inside the HMAC message**. Sending `X-Body-Hash` alone without HMACing it does not prove request origin.
 
-## 6. Hai luồng: client ký Host và server xác minh authority
+## 6. Two Flows: Client Signing Host and Server Verifying Authority
 
-### 6.1. Phía client
+### 6.1. Client Side
 
 ```mermaid
 flowchart TD
-    A["Chọn URL HTTPS và Host public từ cấu hình endpoint"] --> B["Chốt method, request-target, headers và raw body"]
-    B --> C["Kiểm tra effective authority theo hmac-host-v1"]
-    C --> D["Sinh timestamp và nonce mới"]
-    D --> E["Dựng canonical string có host:api.example.test"]
-    E --> F["HMAC-SHA256 bằng shared secret của keyId"]
-    F --> G["Encode Base64URL; gửi chính request đã ký qua HTTPS"]
+    A["Select HTTPS URL and public Host from endpoint config"] --> B["Finalize method, request-target, headers, and raw body"]
+    B --> C["Verify effective authority per hmac-host-v1"]
+    C --> D["Generate fresh timestamp and nonce"]
+    D --> E["Build canonical string with host:api.example.test"]
+    E --> F["HMAC-SHA256 using shared secret of keyId"]
+    F --> G["Encode Base64URL; send exact signed request over HTTPS"]
 ```
 
-Client nên lấy authority từ **endpoint đã được cấu hình và kiểm tra**, không lấy một tên host tùy ý từ input nghiệp vụ. Sau khi ký, HTTP library không được âm thầm đổi scheme, host, port hoặc đường dẫn làm sai canonical bytes. Nếu có redirect sang host khác, **không tự chuyển tiếp signature/key metadata cũ**; cần xác định lại đích tin cậy và ký lại theo chính sách.
+Clients should obtain authority from a **configured and verified endpoint**, never an arbitrary hostname from business input. After signing, the HTTP library must not silently change scheme, host, port, or path in ways that invalidate canonical bytes. On redirect to another host, **never forward the old signature/key metadata automatically**; re-verify the trusted destination and re-sign per policy.
 
-**Khi client đi qua proxy:** proxy HTTP hoặc TLS layer có thể thêm, thay hoặc giữ authority theo hợp đồng. Hệ thống phải chọn một nơi xác minh sao cho **authority được HMAC kiểm tra là authority mà backend thực thi theo route bảo mật**.
+**When clients go through a proxy:** an HTTP proxy or TLS layer may add, alter, or preserve authority per contract. The system must select a verification point such that the **authority checked by HMAC is the authority the backend uses for security routing**.
 
-### 6.2. Phía server
+### 6.2. Server Side
 
 ```mermaid
 sequenceDiagram
@@ -248,40 +248,40 @@ sequenceDiagram
     participant K as Secret store
     participant N as Shared nonce store
     participant B as Backend
-    C->>C: Chọn host public, dựng canonical bytes, ký HMAC
-    C->>G: HTTPS POST với Host / :authority, signature
-    G->>G: Parse HTTP, giới hạn header, reject Host nhập nhằng
-    G->>G: Ghi nhận authority public đã được kiểm tra
-    G->>V: Request + authority metadata qua hop được bảo vệ
+    C->>C: Pick public host, build canonical bytes, sign HMAC
+    C->>G: HTTPS POST with Host / :authority, signature
+    G->>G: Parse HTTP, enforce header limits, reject ambiguous Host
+    G->>G: Record verified public authority
+    G->>V: Request + authority metadata over protected hop
     V->>V: Validate method, target, effective authority, signed header format
     V->>K: Lookup(environment, clientId, keyId)
-    K-->>V: Key/owner/state thuộc Orders API
-    V->>V: Rebuild canonical với authority tin cậy; tính HMAC
-    alt Signature sai, Host khác hoặc key bị thu hồi
+    K-->>V: Key/owner/state belonging to Orders API
+    V->>V: Rebuild canonical with trusted authority; compute HMAC
+    alt Wrong signature, different Host, or revoked key
         V-->>G: Reject authentication / invalid request
         G-->>C: Reject
-    else HMAC hợp lệ
+    else Valid HMAC
         V->>N: Atomic insert-if-absent(clientId, nonce)
-        alt Nonce trùng hoặc store lỗi
+        alt Duplicate nonce or store error
             V-->>G: Reject replay / fail closed
             G-->>C: Reject
-        else Nonce mới
+        else Fresh nonce
             N-->>V: Inserted
-            V->>B: Principal đã xác thực + routing context bảo vệ
-            B->>B: Authorization theo tenant/resource/action
+            V->>B: Authenticated principal + protected routing context
+            B->>B: Authorization by tenant/resource/action
             B-->>G: Business response
             G-->>C: HTTPS response
         end
     end
 ```
 
-Dữ liệu `Host`/`:authority` ban đầu là **client-controlled input**. Chỉ sau bước parser và kiểm tra ingress, verifier mới được dùng **authority đã chọn và được bảo đảm nguồn gốc** để dựng canonical string. Tuy nhiên, việc authority hợp lệ **không xác thực danh tính client**; client identity chỉ được thiết lập khi HMAC khớp và key còn được phép verify.
+Initial `Host`/`:authority` data is **client-controlled input**. Only after parsing and ingress validation may the verifier use the **selected, provenance-assured authority** to build the canonical string. Still, valid authority **does not authenticate client identity**; client identity is established only when HMAC matches and the key is authorized to verify.
 
-**Không để backend tự đọc một `X-Authenticated-Client` do client gửi để bỏ qua bước HMAC.** Gateway phải loại bỏ/ghi đè header định danh nội bộ, bảo vệ đường truyền backend và ngăn request trực tiếp đi vòng verifier.
+**Do not let the backend read a client-sent `X-Authenticated-Client` to bypass HMAC.** The gateway must strip/overwrite internal identity headers, protect the backend transport path, and block requests that reach the backend directly around the verifier.
 
-## 7. Java/JCA: ký HMAC-SHA256 có ràng buộc Host
+## 7. Java/JCA: Signing HMAC-SHA256 Bound to Host
 
-Ví dụ Java 17+ dưới đây cố định `hmac-host-v1` cho public authority `api.example.test`. Nó được thiết kế sao cho **giá trị Host khác không thể được silently canonicalize thành host cố định**: trước khi HMAC, `canonical()` phải xác nhận effective authority đúng profile.
+The Java 17+ example below pins `hmac-host-v1` to public authority `api.example.test`. It is designed so **other Host values cannot be silently canonicalized to the fixed host**: before HMAC, `canonical()` must confirm effective authority matches the profile.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -311,7 +311,7 @@ public final class HostBoundHmacV1 {
 
     private HostBoundHmacV1() {}
 
-    // effectiveAuthority phải được lấy từ HTTP parser/ingress đáng tin.
+    // effectiveAuthority must come from trusted HTTP parser/ingress.
     public record Parts(
             String method, String rawTarget, String effectiveAuthority,
             String contentType, String clientId, String keyId,
@@ -349,7 +349,7 @@ public final class HostBoundHmacV1 {
             throw new IllegalArgumentException("Invalid signed request fields");
         }
 
-        // Digest tính trên chính raw body bytes mà API đã nhận.
+        // Digest computed over the exact raw body bytes received by the API.
         byte[] bodyDigest = MessageDigest.getInstance("SHA-256")
                 .digest(p.rawBody());
 
@@ -394,7 +394,7 @@ public final class HostBoundHmacV1 {
             return false;
         }
 
-        // Bắt buộc HMAC-SHA256 đầy đủ, encoding canonical.
+        // Require full HMAC-SHA256, canonical encoding.
         if (supplied.length != 32 ||
                 !B64.encodeToString(supplied).equals(signature)) {
             return false;
@@ -404,7 +404,7 @@ public final class HostBoundHmacV1 {
         try {
             expected = mac(secret, received);
         } catch (IllegalArgumentException invalidRequest) {
-            return false; // Request ngoài hmac-host-v1.
+            return false; // Request outside hmac-host-v1.
         }
 
         return MessageDigest.isEqual(expected, supplied);
@@ -412,8 +412,8 @@ public final class HostBoundHmacV1 {
 
     public static void main(String[] args)
             throws GeneralSecurityException {
-        // Mô phỏng key provisioning; production không sinh key
-        // mới tại verifier cho mỗi request.
+        // Simulate key provisioning; production does not generate a new
+        // key at the verifier per request.
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
         byte[] nonceBytes = new byte[16];
@@ -432,7 +432,7 @@ public final class HostBoundHmacV1 {
             throw new AssertionError("Valid request rejected");
         }
 
-        // Chỉ thay authority, giữ nguyên method/URI/body/tag.
+        // Alter only authority, keep method/URI/body/tag unchanged.
         Parts changedHost = new Parts(
                 original.method(), original.rawTarget(),
                 "admin.example.test", original.contentType(),
@@ -458,113 +458,113 @@ public final class HostBoundHmacV1 {
 }
 ```
 
-### Giới hạn bảo mật của mã
+### Security Limitations of the Code
 
-Code trên **chỉ** xử lý canonical bytes và HMAC. HTTP layer phải làm những việc sau **trước khi gọi** `verify()`:
+The code above **only** handles canonical bytes and HMAC. The HTTP layer must perform the following **before calling** `verify()`:
 
-1. Phân biệt HTTP/1.1 `Host` và HTTP/2/HTTP/3 `:authority`; kiểm tra cardinality, các giá trị xung đột và cú pháp.
-2. Ràng buộc `effectiveAuthority` với **đích đã được edge router chấp nhận**, không lấy từ một header tùy ý.
-3. Chặn input vượt giới hạn, header trùng, request-target sai, body quá lớn; đảm bảo handler dùng đúng body/authority đã verify.
-4. Tra secret theo **`(environment, clientId, keyId)`** và bảo đảm key thuộc service/audience được phép; không thử mọi key hoặc dùng key của client khác.
-5. Kiểm tra timestamp trên đồng hồ server, nonce đã ký bằng kho dùng chung/nguyên tử; từ chối replay.
-6. Tạo principal từ **bản ghi khóa đã verify**, chuyển context an toàn và thực hiện authorization riêng.
+1. Distinguish HTTP/1.1 `Host` and HTTP/2/HTTP/3 `:authority`; check cardinality, conflicting values, and syntax.
+2. Bind `effectiveAuthority` to the **destination accepted by the edge router**, not from an arbitrary header.
+3. Block oversized input, duplicate headers, invalid request-targets, oversized bodies; ensure the handler uses the exact verified body/authority.
+4. Look up secret by **`(environment, clientId, keyId)`** and verify the key belongs to an allowed service/audience; never try all keys or use another client's key.
+5. Check timestamp against server clock, signed nonce via shared/atomic store; reject replays.
+6. Build principal from the **verified key record**, propagate context securely, and enforce separate authorization.
 
-Dòng `HOST.equals(p.effectiveAuthority())` là **một chính sách allowlist hẹp**, không phải bằng chứng input đã đến từ host tin cậy. Nếu HTTP adapter đơn giản điền hằng `api.example.test` mà không kiểm tra host người gọi đã gửi, một request tới `admin.example.test` có thể được xác minh như request tới `api.example.test`. Sự liên hệ giữa authority ngoài mạng và context nội bộ **phải được chứng minh tại ingress/router**, không chỉ bằng hàm `canonical()`.
+`HOST.equals(p.effectiveAuthority())` is a **narrow allowlist policy**, not proof the input came from a trusted host. If an HTTP adapter simply injects the constant `api.example.test` without checking what host the caller sent, a request aimed at `admin.example.test` could be verified as targeting `api.example.test`. Alignment between external network authority and internal context **must be proven at ingress/router**, not solely inside `canonical()`.
 
-### Cần thay đổi gì khi API có nhiều hostname?
+### What Changes When the API Has Multiple Hostnames?
 
-Một hệ thống đa authority nên có allowlist chính xác như `api.example.test`, `eu.api.example.test`, hoặc `orders.example.test:8443` với từng rule riêng. Việc chọn khóa, scope tenant, service/audience và canonical string phải **ràng buộc vào effective authority đã được xác minh**. Đừng tự dùng `String.toLowerCase()` và xóa `:443` mà không công bố chính sách tương thích và kiểm thử.
+A multi-authority system should use an explicit allowlist such as `api.example.test`, `eu.api.example.test`, or `orders.example.test:8443` with specific rules. Key selection, tenant scope, service/audience, and canonical string must **bind to the verified effective authority**. Do not casually call `String.toLowerCase()` and strip `:443` without publishing compatibility policies and testing them.
 
-## 8. Reverse proxy: Host công khai có thể khác Host nội bộ
+## 8. Reverse Proxy: Public Host Can Differ from Internal Host
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ```mermaid
 flowchart LR
-    C["Client<br/>Host: api.example.test"] --> G["Gateway<br/>TLS terminate + kiểm tra Host"]
-    G --> P["Proxy upstream<br/>Host: orders.internal.svc"]
+    C["Client<br/>Host: api.example.test"] --> G["Gateway<br/>TLS terminate + verify Host"]
+    G --> P["Upstream proxy<br/>Host: orders.internal.svc"]
     P --> V["HMAC verifier"]
     V --> B["Orders backend"]
 ```
 
-Nếu client ký:
+If the client signs:
 
 ```text
 host:api.example.test
 ```
 
-nhưng verifier dùng `Host` của kết nối nội bộ:
+yet the verifier uses the internal connection's `Host`:
 
 ```text
 host:orders.internal.svc
 ```
 
-hai phía sẽ tính **HMAC khác nhau**. Cách sửa sai phổ biến nhưng nguy hiểm là “cứ lấy `X-Forwarded-Host` để ký” mà không kiểm soát nguồn. Attacker có thể tự gửi `X-Forwarded-Host` hoặc `Forwarded` nhằm ảnh hưởng đến canonical request, định tuyến, generated URL hoặc quyết định quyền.
+the two sides will compute **different HMACs**. A common but dangerous wrong fix is "just sign `X-Forwarded-Host`" without origin control. Attackers can send forged `X-Forwarded-Host` or `Forwarded` headers to manipulate the canonical request, routing, generated URLs, or permission decisions.
 
-### Hai lựa chọn kiến trúc đáng cân nhắc
+### Two Architectural Options to Consider
 
-**A. Verify tại edge trước rewrite:** edge dùng authority công khai mà chính nó đã parse và route, xác minh HMAC tại đó. Sau xác minh, edge chuyển principal/resource/context đã xác thực tới backend trên kênh nội bộ bảo vệ; backend không nhận request trực tiếp không qua edge.
+**A. Verify at the edge before rewriting:** the edge uses the public authority it parsed and routed, verifying HMAC there. After verification, the edge passes the authenticated principal/resource/context to the backend over a protected internal channel; the backend refuses direct requests bypassing the edge.
 
-**B. Verify tại service sau rewrite:** gateway được ủy quyền phải chuyển một **original authority có nguồn tin cậy** tới verifier, ví dụ qua metadata kênh nội bộ/mTLS hoặc header chỉ gateway được phép tạo. Gateway xóa hoặc ghi đè header forwarding do client gửi, kiểm soát đường đi nội bộ và bảo đảm **host được xác minh gắn với route thực sự** mà backend phục vụ.
+**B. Verify at the service after rewriting:** an authorized gateway must pass a **provenance-trusted original authority** to the verifier, e.g., via internal channel metadata/mTLS or a header only the gateway is permitted to set. The gateway strips or overwrites client-sent forwarding headers, secures internal paths, and guarantees the **verified host matches the actual route** served by the backend.
 
-Trong cả hai lựa chọn, verifier phải từ chối khi authority gốc không xác định được hoặc mâu thuẫn với route được phép. Không dùng raw `X-Forwarded-Host` từ public Internet hay một header `X-Original-Host` không có kiểm soát quyền để vượt qua bước xác minh.
+In both options, the verifier must reject whenever original authority cannot be determined or conflicts with an allowed route. Never use raw `X-Forwarded-Host` from the public Internet or an unauthenticated `X-Original-Host` header to pass verification.
 
-### Các bất biến phải kiểm chứng
+### Invariants That Must Be Verified
 
 ```text
-Public authority do client ký
+Public authority signed by client
           ==
-Public authority mà ingress đã kiểm tra/route
+Public authority checked/routed by ingress
           ==
-Authority mà verifier dùng trong canonical request
+Authority used by verifier in canonical request
           ==
-Service/audience mà backend thực sự xử lý
+Service/audience actually processed by backend
 ```
 
-Dấu `==` ở đây có nghĩa **cùng đích logic theo quy tắc hợp đồng**, không nhất thiết cùng chuỗi Host trên hop nội bộ sau khi proxy thay thành DNS nội bộ.
+Here `==` means **same logical destination per contract rules**, not necessarily the exact same `Host` string on an internal hop after the proxy substitutes an internal DNS name.
 
-## 9. Những tấn công thường liên quan tới Host header
+## 9. Attacks Commonly Associated with the Host Header
 
-| Tình huống | Sai lầm thiết kế | Hậu quả có thể xảy ra | Cách phòng vệ |
+| Situation | Design flaw | Potential consequence | Defense |
 |---|---|---|---|
-| **Host header injection** | Tin host từ client để tạo URL tuyệt đối, redirect hoặc liên kết email | Phishing, password-reset poisoning, cache confusion | Host allowlist, cấu hình public origin, encode và chính sách URL an toàn |
-| Duplicate Host | Nhận hai `Host` có giá trị khác nhau | Proxy và backend chọn Host khác nhau | Reject thiếu/trùng/invalid Host ở ingress |
-| HTTP/2 authority mismatch | `:authority` khác `Host` nhưng các tầng dùng giá trị khác | Cross-host routing hoặc signature confusion | Quy định ưu tiên và reject mâu thuẫn theo profile |
-| TLS SNI khác HTTP authority | Coi TLS handshake thành công là đủ để tin bất kỳ Host | Truy cập nhầm virtual host/service | Kiểm soát SNI/Host theo chính sách edge, không tự suy ra quyền |
-| Default-port normalization | Client ký không port, verifier tự bỏ hoặc thêm `:443` | Chữ ký sai hoặc đồng nhất authority không dự kiến | Phiên bản hóa rule, test cả hai biến thể |
-| Host lowercase/trailing dot | Hai parser canonical khác nhau | Chữ ký sai, cache/routing khác nghĩa | Chọn profile cụ thể; reject unknown form |
-| Rewrite Host qua proxy | Verifier ký internal Host trong khi client ký public Host | HMAC mismatch | Truyền public authority đáng tin hoặc verify trước rewrite |
-| Tin `X-Forwarded-Host` tự khai | Client giả mạo host gốc | Bypass routing hoặc phá tính ràng buộc đích | Gateway strip/overwrite, mTLS/hop bảo vệ |
-| Key dùng chung nhiều service | Không ký authority/audience | Cross-service replay nếu các trường khác cũng trùng | Ký host/audience, tách key theo purpose và endpoint |
-| Canonical host cố định nhưng không validate request | Mọi request được xem như gửi đến host chuẩn | Có thể nhận tag ở virtual host khác | Đối chiếu authority ở ingress trước khi canonical |
-| Không xác minh key scope | Lookup chỉ theo key ID, bỏ client/service/env | Key confusion, cross-tenant | Scope lookup và xác minh key owner/state |
-| Không authorization | HMAC đúng trên host đúng được coi là toàn quyền | Sửa dữ liệu tenant khác | Principal từ key đã verify + authz theo resource |
+| **Host header injection** | Trusting client host to build absolute URLs, redirects, or email links | Phishing, password-reset poisoning, cache confusion | Host allowlist, configured public origin, encoding, and safe URL policy |
+| Duplicate Host | Accepting two `Host` headers with different values | Proxy and backend choose different Hosts | Reject missing/duplicate/invalid Host at ingress |
+| HTTP/2 authority mismatch | `:authority` differs from `Host` while layers use different values | Cross-host routing or signature confusion | Define precedence and reject conflicts per profile |
+| TLS SNI differs from HTTP authority | Treating successful TLS handshake as sufficient to trust any Host | Accessing unintended virtual host/service | Enforce SNI/Host per edge policy, never infer permissions automatically |
+| Default-port normalization | Client signs without port, verifier strips or adds `:443` | Signature failure or unintended authority equivalence | Version the rule, test both variants |
+| Host lowercase/trailing dot | Two parsers canonicalize differently | Signature failure, cache/routing divergence | Pick a concrete profile; reject unknown forms |
+| Host rewrite via proxy | Verifier signs internal Host while client signed public Host | HMAC mismatch | Pass trusted public authority or verify pre-rewrite |
+| Trusting self-declared `X-Forwarded-Host` | Client spoofs original host | Bypass routing or break destination binding | Gateway strips/overwrites, mTLS/protected hop |
+| Key shared across multiple services | Authority/audience unsigned | Cross-service replay if other fields also match | Sign host/audience, isolate keys by purpose and endpoint |
+| Fixed canonical host without validating request | Every request treated as sent to standard host | Tag accepted on another virtual host | Match authority at ingress before canonicalizing |
+| Unverified key scope | Lookup only by key ID, omitting client/service/env | Key confusion, cross-tenant | Scope lookups and verify key owner/state |
+| Missing authorization | Valid HMAC on valid host treated as full permission | Modifying another tenant's data | Principal from verified key + resource-level authz |
 
-Một lớp kiểm tra Host không thể tự giải quyết tất cả các rủi ro trên; cần thiết kế đồng nhất giữa **TLS edge, parser HTTP, routing, verifier và backend**.
+A Host checking layer alone cannot resolve all these risks; consistent design is needed across **TLS edge, HTTP parser, routing, verifier, and backend**.
 
-## 10. Host header, replay protection và key rotation
+## 10. Host Header, Replay Protection, and Key Rotation
 
-### Timestamp và nonce
+### Timestamp and Nonce
 
-Ký Host chỉ bảo vệ **đích đã ký**. Attacker vẫn có thể phát lại **nguyên request cùng Host, body, timestamp, nonce và signature** nếu không có replay policy. Với HMAC request authentication:
+Signing Host protects only the **signed destination**. Attackers can still replay **the exact request with the same Host, body, timestamp, nonce, and signature** without a replay policy. For HMAC request authentication:
 
-- Ký `x-timestamp` và `x-nonce` vào canonical request.
-- Verifier từ chối timestamp ngoài cửa sổ server quy định (ví dụ ±300 giây).
-- Sau khi tag HMAC khớp, ghi `(clientId, nonce)` vào kho **dùng chung** cho tất cả replica bằng thao tác **insert-if-absent nguyên tử**.
-- TTL phải bao phủ đến khi timestamp của request không thể còn hợp lệ, kể cả các request đến sớm nhất trong cửa sổ.
-- Khi kho nonce lỗi, với endpoint nhạy cảm nên **fail closed**.
+- Sign `x-timestamp` and `x-nonce` into the canonical request.
+- Verifier rejects timestamps outside the server-configured window (e.g., ±300 seconds).
+- After HMAC tag matches, record `(clientId, nonce)` in a store **shared across all replicas** using an **atomic insert-if-absent** operation.
+- TTL must cover until the request's timestamp can no longer be valid, including requests arriving at the earliest edge of the window.
+- When the nonce store fails, sensitive endpoints should **fail closed**.
 
-Nếu client retry thao tác với nonce mới và chữ ký mới, cơ chế replay không tự ngăn nghiệp vụ thực hiện lặp. Các endpoint như tạo đơn/thanh toán cần cơ chế **idempotency** phù hợp, và nếu `Idempotency-Key` đến từ client, cần ràng buộc trường ấy trong hợp đồng ký.
+If a client retries an operation with a fresh nonce and fresh signature, replay protection does not automatically stop business logic from running twice. Endpoints such as order/payment creation need an appropriate **idempotency** mechanism, and if `Idempotency-Key` comes from the client, bind that field in the signing contract.
 
-### Key ID và rotation
+### Key ID and Rotation
 
-`X-Key-Id: k2` chỉ chọn phiên bản secret, **không phải secret**. Verifier tra `(environment, clientId, keyId)` và nên kiểm tra thêm **service/audience**. Trong giai đoạn rotation, verifier có thể tạm nhận `k1` và `k2` theo chính sách; sau khi `k1` bị thu hồi thì mọi replica phải từ chối ngay khi chính sách có hiệu lực.
+`X-Key-Id: k2` only selects the secret version; it is **not the secret**. The verifier looks up `(environment, clientId, keyId)` and should also check **service/audience**. During rotation, the verifier may temporarily accept `k1` and `k2` per policy; once `k1` is revoked, every replica must reject it immediately upon policy enforcement.
 
-Nếu secret bị lộ, attacker có thể ký **request mới đến host khác** nếu hệ thống cho phép và thiếu scope, hoặc ký request mới đến đúng host với nonce mới. Nonce không ngăn giả mạo bằng secret bị lộ; cần thu hồi khóa, cô lập tenant/môi trường và rà soát audit.
+If a secret is compromised, attackers can sign **new requests to other hosts** if allowed and missing scope checks, or sign new requests to the right host with fresh nonces. Nonces do not prevent forgery with a stolen secret; revoke the key, isolate the tenant/environment, and audit.
 
-### Authentication không phải authorization
+### Authentication Is Not Authorization
 
-Một client có chữ ký hợp lệ cho `api.example.test` có thể gửi:
+A client with a valid signature for `api.example.test` could send:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -574,44 +574,44 @@ X-Key-Id: k2
 X-Signature: <valid-hmac-of-signed-request>
 ```
 
-Verifier có thể xác thực được **partner-17**. Backend vẫn phải kiểm tra liệu đối tác này có quyền tạo đơn cho tenant/resource mà request đề cập hay không. **Host đúng + HMAC đúng không cấp quyền tự động.** Không lấy Host làm chỉ dấu quyền admin, tenant owner hay role.
+The verifier can authenticate **partner-17**. The backend must still check whether this partner has permission to create orders for the tenant/resource referenced in the request. **Valid Host + valid HMAC does not automatically grant permissions.** Never use Host as an indicator of admin privileges, tenant ownership, or roles.
 
-## 11. Ma trận kiểm thử Host canonicalization
+## 11. Host Canonicalization Test Matrix
 
-| Tình huống | Thao tác | Kết quả mong đợi theo `hmac-host-v1` |
+| Scenario | Operation | Expected result per `hmac-host-v1` |
 |---|---|---|
-| Happy path HTTP/1.1 | Một `Host: api.example.test`, request được ký đúng | HMAC pass; tiếp tục replay/authz |
-| Happy path HTTP/2 | `:authority=api.example.test`, request không xung đột | HMAC pass sau khi ánh xạ authority đúng |
-| Thay Host sau ký | `api.example.test` → `admin.example.test` | HMAC fail hoặc reject Host ngay tại ingress |
-| Host thiếu HTTP/1.1 | Không có `Host` | Reject trước verify |
-| Host trùng | Hai `Host`, kể cả tên khác case | Reject |
-| Host gộp | `api.example.test, admin.example.test` | Reject |
-| Thêm port | `api.example.test:443` | Reject vì ngoài profile hẹp |
-| Port khác | `api.example.test:8443` | Reject |
-| Host chữ hoa | `API.EXAMPLE.TEST` | Reject theo profile chỉ cho lowercase |
-| Host có dấu chấm cuối | `api.example.test.` | Reject |
-| IPv6 literal | `[2001:db8::1]` | Reject vì ngoài profile |
-| Unicode / hostname khác | Domain không thuộc allowlist | Reject |
-| HTTP/2 conflict | `:authority=api.example.test`, `Host=evil.example.test` | Reject mâu thuẫn |
-| SNI/authority policy | SNI khác đích HTTP công khai được phép | Xử lý theo chính sách ingress; không mặc định hợp lệ |
-| Host bị rewrite | Client ký public Host, upstream là `orders.internal.svc` | Dùng public authority đáng tin; không ký nhầm internal Host |
-| Forwarded-Host giả | Client gửi `X-Forwarded-Host: api.example.test` khi Host là evil | Không dùng header giả để vượt kiểm tra |
-| Method/URI đổi | Ký `POST /v1/orders` rồi đổi method/path | HMAC mismatch hoặc reject |
-| Body đổi | Sửa JSON sau ký | HMAC mismatch do body hash |
-| Key cũ | HMAC bằng key `k1` đã revoke | Reject theo key lifecycle |
-| Replay | Gửi lại nguyên Host + signature/nonce qua replica khác | Tối đa một request được xử lý |
-| Signature đúng, sai tenant | Client hợp lệ thao tác resource khác tenant | Authentication có thể pass, authorization deny |
-| Backend bypass | Gọi thẳng service với `X-Authenticated-Client` giả | Không được bỏ qua verifier/authz |
+| Happy path HTTP/1.1 | Single `Host: api.example.test`, properly signed request | HMAC passes; proceed to replay/authz |
+| Happy path HTTP/2 | `:authority=api.example.test`, non-conflicting request | HMAC passes after proper authority mapping |
+| Alter Host after signing | `api.example.test` → `admin.example.test` | HMAC fails or Host rejected at ingress |
+| Missing Host HTTP/1.1 | No `Host` | Reject before verify |
+| Duplicate Host | Two `Host` headers, even differing in name case | Reject |
+| Merged Host | `api.example.test, admin.example.test` | Reject |
+| Add port | `api.example.test:443` | Reject because outside narrow profile |
+| Different port | `api.example.test:8443` | Reject |
+| Uppercase Host | `API.EXAMPLE.TEST` | Reject per lowercase-only profile |
+| Host with trailing dot | `api.example.test.` | Reject |
+| IPv6 literal | `[2001:db8::1]` | Reject because outside profile |
+| Unicode / other hostname | Domain outside allowlist | Reject |
+| HTTP/2 conflict | `:authority=api.example.test`, `Host=evil.example.test` | Reject conflict |
+| SNI/authority policy | SNI differs from allowed public HTTP target | Handle per ingress policy; do not assume valid |
+| Rewritten Host | Client signs public Host, upstream is `orders.internal.svc` | Use trusted public authority; never mistakenly sign internal Host |
+| Forged Forwarded-Host | Client sends `X-Forwarded-Host: api.example.test` while Host is evil | Never use forged header to pass checks |
+| Method/URI altered | Sign `POST /v1/orders` then alter method/path | HMAC mismatch or rejection |
+| Body altered | Alter JSON after signing | HMAC mismatch via body hash |
+| Old key | HMAC with revoked key `k1` | Reject per key lifecycle |
+| Replay | Resend exact Host + signature/nonce through another replica | At most one request processed |
+| Valid signature, wrong tenant | Valid client operates on another tenant's resource | Authentication may pass, authorization denies |
+| Backend bypass | Call service directly with forged `X-Authenticated-Client` | Must not bypass verifier/authz |
 
-**Quan trọng:** test chức năng **phải chạy qua CDN, load balancer, gateway, HTTP/1.1 và HTTP/2 adapter** khi thực tế dùng những hop đó. Unit test `HostBoundHmacV1` tự thân chưa chứng minh HTTP edge đã loại duplicate Host hoặc không tin forwarding header giả.
+**Important:** functional tests **must run through CDN, load balancer, gateway, HTTP/1.1, and HTTP/2 adapters** when those hops are used in production. Unit tests of `HostBoundHmacV1` alone do not prove the HTTP edge blocks duplicate Hosts or distrusts forged forwarding headers.
 
-### Quan sát và log
+### Observability and Logging
 
-Có thể ghi **authority đã canonical hóa** (sau khi giới hạn và lọc dữ liệu không hợp lệ), route, version hợp đồng ký, client ID/key ID được phép ghi, mã lỗi tổng quát và metric `invalid_host`, `host_mismatch`, `signature_mismatch`, `replay_detected`. **Không log raw secret**, và hạn chế log raw header/body chưa được lọc vì có thể chứa dữ liệu nhạy cảm hoặc ký tự điều khiển. Việc quan sát không được biến dữ liệu Host tự khai thành chuỗi log không kiểm soát.
+You may log the **canonicalized authority** (after constraining and filtering invalid data), route, signing contract version, loggable client ID/key ID, generic error codes, and metrics `invalid_host`, `host_mismatch`, `signature_mismatch`, `replay_detected`. **Never log raw secrets**, and restrict logging unfiltered raw headers/bodies since they can contain sensitive data or control characters. Observability must not turn self-asserted Host data into uncontrolled log strings.
 
-## 12. Bài tập thực hành: xây dựng host-bound HMAC ở gateway
+## 12. Practice Exercise: Building Host-Bound HMAC at the Gateway
 
-Một công ty có ba public authorities:
+A company operates three public authorities:
 
 ```text
 api.example.test           -> Orders API
@@ -619,23 +619,23 @@ billing.example.test       -> Billing API
 sandbox-api.example.test   -> Sandbox Orders
 ```
 
-Gateway nhận HTTPS (HTTP/1.1 và HTTP/2), chuyển tiếp request vào service nội bộ; các verifier có nhiều replica và có shared nonce store. Client được cấp secret theo client/môi trường/audience, rotation `k1 → k2`.
+The gateway receives HTTPS (HTTP/1.1 and HTTP/2) and forwards requests to internal services; verifiers run multiple replicas with a shared nonce store. Clients are provisioned secrets by client/environment/audience, with key rotation `k1 → k2`.
 
-Hãy thực hiện:
+Carry out the following:
 
-1. **Đề xuất canonicalization policy** cho Host/authority: có nhận chữ hoa, dấu chấm cuối, port `:443`, IDN, IPv6 và nhiều alias không? Nếu cho phép, mô tả cách đưa về một biểu diễn duy nhất; nếu không, mô tả điều kiện reject.
-2. **Mô tả HTTP adapter:** với HTTP/1.1 kiểm tra đúng một `Host`, với HTTP/2/HTTP/3 xử lý `:authority` và reject khi có `Host` mâu thuẫn; không dùng `X-Forwarded-Host` từ client.
-3. **Định nghĩa canonical request** có method, request-target, authority public đáng tin, content-type, client ID, key ID, timestamp, nonce và SHA-256 digest của raw body.
-4. **Viết Java verifier:** lấy authority từ context ingress đã xác lập, tra đúng key theo client/môi trường/service, tính lại HMAC-SHA256 và so tag bytes an toàn.
-5. **Kiểm soát route:** chứng minh request đã ký cho `api.example.test` không thể bị thực thi thành thao tác của `billing.example.test` hoặc sandbox bằng cách đổi Host sau khi ký.
-6. **Chống replay và rotation:** lưu nonce bằng atomic insert-if-absent qua nhiều replica, xoay vòng key và thử thu hồi key cũ trong lúc cache verifier chưa đồng nhất.
-7. **Authorization:** với chữ ký đúng ở host đúng, thử gọi resource của tenant khác; phải bị từ chối ở backend.
-8. **Kiểm thử qua gateway thật:** duplicate Host, Host/`:authority` mismatch, default port, SNI mismatch theo chính sách, Host rewrite, header forwarding giả, HTTP/1.1→HTTP/2 conversion và request đi trực tiếp backend.
+1. **Propose a canonicalization policy** for Host/authority: does it accept uppercase, trailing dots, `:443` port, IDN, IPv6, and multiple aliases? If allowed, describe how to reduce to a single representation; if not, describe rejection criteria.
+2. **Describe the HTTP adapter:** for HTTP/1.1 validate exactly one `Host`, for HTTP/2/HTTP/3 process `:authority` and reject conflicting `Host`; ignore client-sent `X-Forwarded-Host`.
+3. **Define the canonical request** containing method, request-target, trusted public authority, content-type, client ID, key ID, timestamp, nonce, and SHA-256 digest of raw body.
+4. **Write a Java verifier:** read authority from the established ingress context, look up the matching key by client/environment/service, recompute HMAC-SHA256, and compare tag bytes safely.
+5. **Enforce route control:** prove a request signed for `api.example.test` cannot execute as a `billing.example.test` or sandbox operation by altering Host post-signing.
+6. **Replay protection and rotation:** store nonces via atomic insert-if-absent across replicas, rotate keys, and test revoking the old key while verifier caches are inconsistent.
+7. **Authorization:** with a valid signature on the right host, attempt accessing another tenant's resource; confirm backend rejection.
+8. **Test through a real gateway:** duplicate Host, Host/`:authority` mismatch, default port, SNI mismatch per policy, Host rewrite, forged forwarding headers, HTTP/1.1→HTTP/2 conversion, and direct backend calls.
 
-**Tiêu chí hoàn thành:** Có bằng chứng ba giá trị **public authority client ký – authority verifier xác minh – service backend thực thi** được ràng buộc nhất quán. Không có trường hợp HMAC pass ở authority A nhưng handler thực thi ở authority B. Đồng thời, Host đúng không được bỏ qua **replay check** hay **authorization**.
+**Completion criteria:** Evidence that the three values—**public authority signed by client – authority verified by verifier – backend service executed**—are consistently bound. Zero cases where HMAC passes on authority A yet the handler executes on authority B. Meanwhile, a valid Host must never bypass **replay checks** or **authorization**.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Host header** (hoặc HTTP/2/HTTP/3 `:authority`) là thông tin đích HTTP cần được xử lý bằng **một quy tắc canonicalization rõ ràng**. Nếu host ảnh hưởng routing hoặc audience, hãy ký **authority công khai đã được ingress kiểm tra** cùng method, URI, header/body và metadata bằng HMAC. Đừng tin `X-Forwarded-Host` tự khai, đừng xem Host nội bộ sau proxy là Host công khai của client, và đừng xem HMAC hợp lệ là quyền truy cập mọi tenant. Xác minh authority phải đi cùng **timestamp/nonce chống replay**, **key rotation**, **kiểm thử proxy/gateway** và **authorization**.
+In `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, the **Host header** (or HTTP/2/HTTP/3 `:authority`) is HTTP destination data that must be processed under **an explicit canonicalization rule**. When host affects routing or audience, sign the **ingress-validated public authority** alongside method, URI, headers/body, and metadata with HMAC. Never trust self-asserted `X-Forwarded-Host`, never treat an internal post-proxy Host as the client's public Host, and never treat a valid HMAC as permission to access any tenant. Authority verification must be paired with **timestamp/nonce replay protection**, **key rotation**, **proxy/gateway testing**, and **authorization**.

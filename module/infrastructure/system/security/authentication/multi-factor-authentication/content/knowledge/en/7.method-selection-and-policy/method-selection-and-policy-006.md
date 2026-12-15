@@ -1,303 +1,303 @@
-# Chính sách yêu cầu phương thức chống lừa đảo cho nhóm rủi ro cao
+# Policy Requiring Phishing-Resistant Methods for High-Risk Groups
 
-**Xác thực chống lừa đảo (*phishing-resistant authentication*)** là xác thực được thiết kế để kẻ tấn công **không thể đơn giản đánh cắp rồi chuyển tiếp bằng chứng đăng nhập** từ một website giả đến dịch vụ thật. Trong mô hình xác thực đa yếu tố (MFA), đây là thuộc tính quan trọng đối với tài khoản quản trị, người phê duyệt giao dịch tài chính, nhân sự có quyền xem dữ liệu nhạy cảm và các hành động thay đổi cơ chế bảo mật tài khoản.
+**Phishing-resistant authentication** is authentication designed so attackers **cannot simply steal and relay login evidence** from a fake website to the real service. Within the multi-factor authentication (MFA) model, this is a vital property for administrative accounts, financial transaction approvers, personnel authorized to view sensitive data, and actions that alter account security mechanisms.
 
-Tuy nhiên, yêu cầu “bật MFA” chưa đủ. Một người dùng có thể bật TOTP hoặc nhận push có number matching nhưng vẫn bị lừa **cung cấp mã** hoặc **phê duyệt phiên của kẻ tấn công**. Chính sách cho nhóm rủi ro cao phải nói rõ **những phương thức được chấp nhận**, **khi nào bắt buộc sử dụng**, **cách kiểm tra bằng chứng**, và **đường dự phòng/khôi phục nào không được làm giảm mức bảo vệ**.
+However, merely requiring "MFA enabled" is insufficient. A user can have TOTP enabled or receive push notifications with number matching and still be tricked into **entering the code** or **approving the attacker's session**. Policies for high-risk groups must specify **which methods are accepted**, **when they are mandatory**, **how evidence is verified**, and **which fallback/recovery paths must not lower protection levels**.
 
-Bài thuộc chương **Lựa chọn phương thức và chính sách** của mô-đun **xác thực đa yếu tố**. Nội dung là kiến thức bảo mật chung, không phụ thuộc ngôn ngữ lập trình hoặc sản phẩm định danh. Sau bài học, bạn có thể thiết kế chính sách chống phishing dựa trên rủi ro, phân biệt WebAuthn/FIDO2 với OTP và push, kiểm soát đăng ký/khôi phục authenticator, đánh giá liên kết IdP–ứng dụng và xác minh chính sách bằng ma trận kiểm thử.
+This lesson belongs to the **Method Selection and Policy** chapter of the **multi-factor authentication** module. The content covers general security knowledge, independent of any programming language or identity product. After this lesson, you will be able to design a risk-based phishing-resistant policy, distinguish WebAuthn/FIDO2 from OTP and push, control authenticator enrollment/recovery, evaluate IdP–application federation, and verify policy using a test matrix.
 
-## 1. “Chống lừa đảo” trong xác thực nghĩa là gì?
+## 1. What Does "Phishing-Resistant" Mean in Authentication?
 
-Trong ngữ cảnh này, **phishing** thường là việc kẻ tấn công giả mạo website, ứng dụng hoặc người hỗ trợ để lấy thông tin đăng nhập hoặc khiến nạn nhân xác thực một yêu cầu không mong muốn. Một phương thức **phishing-resistant** phải có cơ chế mật mã khiến **bằng chứng xác thực không thể được sử dụng hợp lệ cho một verifier khác** hoặc chuyển tiếp dễ dàng từ trang giả sang trang thật.
+In this context, **phishing** typically refers to an attacker spoofing a website, application, or support agent to steal credentials or trick the victim into authenticating an unwanted request. A **phishing-resistant** method must have a cryptographic mechanism ensuring **authentication evidence cannot be validly used for a different verifier** or trivially relayed from a fake page to the real page.
 
-Theo các hướng dẫn về danh tính số của NIST, hai cơ chế khái niệm quan trọng là:
+Under NIST digital identity guidelines, two key conceptual mechanisms are:
 
-- **Verifier name binding:** authenticator gắn bằng chứng xác thực với **định danh đã xác thực của verifier**, chẳng hạn RP ID/tên miền được WebAuthn kiểm soát. Bằng chứng cho một tên verifier không có hiệu lực cho tên khác.
-- **Channel binding:** bằng chứng mật mã được gắn với **kênh truyền được xác thực** giữa hai bên, theo một giao thức đáp ứng các điều kiện của tiêu chuẩn.
+- **Verifier name binding:** the authenticator binds authentication proof to the **authenticated identity of the verifier**, such as the RP ID/domain controlled by WebAuthn. Evidence for one verifier name is invalid for another name.
+- **Channel binding:** cryptographic proof is bound to an **authenticated communication channel** between two parties, under a protocol meeting standard requirements.
 
-Đối với người dùng web, **FIDO2/WebAuthn** là ví dụ điển hình của verifier name binding. Khi đăng nhập vào một dịch vụ thật, authenticator ký challenge cho đúng RP ID; website giả nằm ở miền khác không thể chỉ lấy mã số hoặc một chữ ký dùng chung rồi đăng nhập thay người dùng vào miền thật.
+For web users, **FIDO2/WebAuthn** is the classic example of verifier name binding. When signing into a real service, the authenticator signs a challenge for the exact RP ID; a fake site on another domain cannot simply capture a numeric code or generic signature and log in on the user's behalf at the real domain.
 
-### Phishing-resistant không có nghĩa là bất khả xâm phạm
+### Phishing-Resistant Does Not Mean Invulnerable
 
-Các cơ chế trên giảm mạnh nguy cơ **phishing có chuyển tiếp thông tin xác thực**, nhưng vẫn cần bảo vệ:
+The above mechanisms sharply reduce **credential-relaying phishing**, yet you still must protect:
 
-- **Phiên đã xác thực**: cookie/token có thể bị đánh cắp sau khi người dùng đăng nhập.
-- **Thiết bị đầu cuối**: malware, điều khiển từ xa hoặc thao tác sai do bị lừa vẫn là rủi ro.
-- **Đăng ký/khôi phục**: kẻ tấn công có thể cố thêm authenticator của mình hoặc lợi dụng helpdesk.
-- **Phân quyền**: xác thực mạnh không tự trao quyền thực hiện mọi hành động.
-- **Giao dịch**: chứng minh đăng nhập đúng dịch vụ không tự chứng minh người dùng đồng ý một giao dịch cụ thể.
+- **Authenticated sessions**: cookies/tokens can be stolen after the user signs in.
+- **Endpoints**: malware, remote control, or deceptive actions remain risks.
+- **Enrollment / recovery**: attackers may try to add their own authenticator or exploit the helpdesk.
+- **Authorization**: strong authentication does not itself grant permission to perform every action.
+- **Transactions**: proving sign-in to the right service does not itself prove the user consented to a specific transaction.
 
-Vì vậy, **chính sách chống phishing là một phần của phòng thủ nhiều lớp**, không phải cam kết mọi kiểu lừa đảo đều bị loại bỏ.
+Therefore, a **phishing-resistant policy is one layer of defense-in-depth**, not a guarantee that every form of deception is eliminated.
 
-## 2. Phương thức nào đáp ứng yêu cầu?
+## 2. Which Methods Meet the Requirement?
 
-| Phương thức | Phishing-resistant? | Vì sao / điều kiện |
+| Method | Phishing-Resistant? | Why / Conditions |
 | --- | --- | --- |
-| **WebAuthn/FIDO2 security key** | **Có, khi triển khai đúng** | Khóa riêng ký challenge, gắn với RP ID/origin; RP phải kiểm chữ ký, challenge và chính sách UP/UV. |
-| **Passkey đồng bộ (synced passkey)** | **Có, khi triển khai đúng** | Vẫn sử dụng WebAuthn và ràng buộc RP ID. Rủi ro thêm nằm ở tài khoản đồng bộ/khôi phục khóa, không phải ở khả năng chống phishing của giao thức. |
-| **Passkey gắn với thiết bị (device-bound)** | **Có, khi triển khai đúng** | Cùng thuộc tính WebAuthn, bổ sung chính sách khóa không xuất được; không mặc định đạt AAL3 nếu thiếu điều kiện khác. |
-| **Thẻ thông minh/PIV với xác thực mật mã được ràng buộc đúng kênh/verifier** | **Có thể đáp ứng** | Cần triển khai giao thức, PKI, chứng chỉ, xác thực hai chiều và quản trị khóa đúng tiêu chuẩn; thẻ vật lý tự nó không đủ. |
-| **TOTP/HOTP** | **Không** | Mã có thể được người dùng nhập ở trang giả rồi kẻ tấn công chuyển tiếp ngay tới trang thật. |
-| **SMS/voice/email OTP** | **Không** | Mã có thể bị chuyển tiếp, cùng các rủi ro chiếm kênh liên lạc. |
-| **Push approval thông thường** | **Không mặc nhiên** | Người dùng có thể bị lừa phê duyệt giao dịch đăng nhập của kẻ tấn công. |
-| **Push có number matching** | **Không mặc nhiên** | Giảm nhấn nhầm/push fatigue nhưng số đối chiếu vẫn có thể bị xã hội hóa và chuyển tiếp. |
-| **Mật khẩu + câu hỏi bí mật** | **Không** | Không có ràng buộc mật mã với verifier, đồng thời thường không phải hai yếu tố độc lập. |
-| **Sinh trắc học đơn lẻ** | **Không thể coi là WebAuthn phishing-resistant** | Sinh trắc dùng cục bộ để mở khóa authenticator có thể hỗ trợ MFA; không tự tạo ràng buộc origin. |
+| **WebAuthn/FIDO2 security key** | **Yes, when properly implemented** | Private key signs challenge bound to RP ID/origin; RP must verify signature, challenge, and UP/UV policy. |
+| **Synced passkey** | **Yes, when properly implemented** | Still uses WebAuthn and RP ID binding. Additional risk lies in the sync account / key recovery, not the protocol's phishing resistance. |
+| **Device-bound passkey** | **Yes, when properly implemented** | Same WebAuthn properties, plus non-exportable key policy; does not default to AAL3 if other conditions are missing. |
+| **Smart card / PIV with properly channel/verifier-bound cryptographic auth** | **Can qualify** | Requires standard-compliant protocol, PKI, certificates, mutual authentication, and key management; a physical card alone is insufficient. |
+| **TOTP / HOTP** | **No** | Codes can be typed by the user on a fake site and immediately relayed by the attacker to the real site. |
+| **SMS / voice / email OTP** | **No** | Codes can be relayed, alongside channel hijacking risks. |
+| **Standard push approval** | **Not inherently** | Users can be tricked into approving an attacker's sign-in transaction. |
+| **Push with number matching** | **Not inherently** | Reduces accidental taps / push fatigue, yet matching numbers can still be socially engineered and relayed. |
+| **Password + security questions** | **No** | Lacks cryptographic verifier binding and typically lacks two independent factors. |
+| **Standalone biometrics** | **Cannot be considered WebAuthn phishing-resistant** | Local biometrics unlocking an authenticator can support MFA; they do not inherently create origin binding. |
 
-**Nguyên tắc kiểm tra:** không xác nhận một phương thức là phishing-resistant chỉ vì UI ghi “MFA”, “passkey”, “Face ID” hoặc “security key”. Phải kiểm **giao thức xác thực thực tế** và kết quả được verifier xác minh.
+**Verification principle:** never certify a method as phishing-resistant just because the UI says "MFA," "passkey," "Face ID," or "security key." You must check the **actual authentication protocol** and the result validated by the verifier.
 
-### Passkey nào cũng đạt cùng mức bảo đảm?
+### Do All Passkeys Reach the Same Assurance Level?
 
-Không. **Phishing resistance** và **mức bảo đảm xác thực (AAL)** là hai thuộc tính liên quan nhưng khác nhau:
+No. **Phishing resistance** and **authentication assurance level (AAL)** are related yet distinct properties:
 
-- **AAL2:** có thể được đáp ứng bằng authenticator đa yếu tố phù hợp; passkey đồng bộ có thể được dùng khi đáp ứng các yêu cầu NIST áp dụng cho syncable authenticators.
-- **AAL3:** có yêu cầu cao hơn, bao gồm **khóa xác thực không xuất được** và bảo vệ bằng phần cứng phù hợp. Passkey đồng bộ có khả năng sao chép khóa **không đáp ứng yêu cầu khóa không xuất được** của AAL3.
-- **Device-bound passkey:** có thể là thành phần phù hợp cho AAL3 nhưng **không tự chứng nhận AAL3**. Còn phải đánh giá bảo vệ khóa, tính chất authenticator, user verification, validation và chính sách phiên.
+- **AAL2:** can be met by an eligible multi-factor authenticator; synced passkeys can be used when meeting applicable NIST requirements for syncable authenticators.
+- **AAL3:** has stricter requirements, including **non-exportable authentication keys** and appropriate hardware protection. Synced passkeys capable of copying keys **do not meet the non-exportable key requirement** of AAL3.
+- **Device-bound passkey:** can be a suitable component for AAL3, yet **does not automatically certify AAL3**. Key protection, authenticator traits, user verification, validation, and session policies must still be evaluated.
 
-Với nhóm rủi ro cao, hãy quyết định trước **mức bảo đảm thật sự cần**. Không được lấy “khóa không đồng bộ” làm tên gọi thay thế cho mọi yêu cầu AAL3, và cũng không loại bỏ passkey đồng bộ khỏi tất cả tài khoản chỉ vì một nhóm đặc biệt cần khóa không xuất được.
+For high-risk groups, decide the **genuinely needed assurance level** first. Do not treat "non-synced key" as shorthand for all AAL3 requirements, nor ban synced passkeys from every account just because one special group requires non-exportable keys.
 
-## 3. Xác định “nhóm rủi ro cao” bằng tài sản và quyền hạn
+## 3. Identifying "High-Risk Groups" by Assets and Permissions
 
-Không nên xác định nhóm rủi ro cao dựa trên nhãn nghề nghiệp hoặc dữ liệu cá nhân nhạy cảm. Hãy dựa trên **hậu quả của việc bị chiếm tài khoản**, khả năng tiếp cận tài nguyên và các hành động người dùng được phép thực hiện.
+High-risk groups should not be identified merely by job title labels or personal sensitive data. Base classification on the **consequences of account compromise**, access to resources, and actions users are permitted to take.
 
-| Nhóm hoặc phạm vi | Tài sản/hành động có rủi ro | Mức ưu tiên chính sách |
+| Group or Scope | High-Risk Assets / Actions | Policy Priority Level |
 | --- | --- | --- |
-| **Quản trị định danh và hệ thống** | Tạo tài khoản, cấp quyền, quản lý chính sách MFA, truy cập công cụ quản trị. | Rất cao; bắt buộc phương thức phishing-resistant và step-up cho hành động quan trọng. |
-| **Bảo mật và vận hành hạ tầng** | Quản lý secret, hệ thống giám sát, quyền can thiệp production. | Rất cao; kiểm soát authenticator và phiên theo mức bảo đảm phù hợp. |
-| **Tài chính/người phê duyệt thanh toán** | Thay người thụ hưởng, phê duyệt thanh toán, thông tin ngân hàng. | Rất cao; phishing-resistant sign-in cộng phê duyệt giao dịch gắn dữ liệu. |
-| **Nhân sự/chăm sóc khách hàng có quyền dữ liệu lớn** | Xuất hồ sơ, đổi thông tin nhạy cảm hoặc điều khiển tài khoản khách hàng. | Cao; yêu cầu phishing-resistant theo quyền và step-up khi thao tác rủi ro. |
-| **Người dùng có quyền truy cập đặc biệt theo dự án** | Tài liệu nội bộ, dữ liệu nghiên cứu, khóa API. | Phụ thuộc mức nhạy cảm; có thể bắt buộc theo tài nguyên thay vì theo chức danh. |
-| **Người dùng phổ thông** | Dịch vụ cá nhân hoặc tài khoản ít đặc quyền. | Khuyến khích/phổ cập passkey; vẫn cần chống chiếm phiên và recovery. |
+| **Identity and systems administration** | Creating accounts, granting roles, managing MFA policies, accessing admin tools. | Very high; mandate phishing-resistant methods and step-up for critical actions. |
+| **Security and infrastructure operations** | Managing secrets, monitoring systems, production modification rights. | Very high; control authenticators and sessions at appropriate assurance levels. |
+| **Finance / payment approvers** | Changing beneficiaries, approving payments, banking details. | Very high; phishing-resistant sign-in plus data-bound transaction approval. |
+| **HR / customer support with bulk data access** | Exporting records, editing sensitive info, or controlling customer accounts. | High; require phishing-resistant per permissions and step-up for risky operations. |
+| **Users with special project access** | Internal docs, research data, API keys. | Depends on sensitivity; can be mandated per resource rather than job title. |
+| **General users** | Personal services or low-privilege accounts. | Encourage/broadly adopt passkeys; still protect against session hijacking and weak recovery. |
 
-**Đánh giá theo quyền thực tế.** Một nhân viên bình thường nhưng có quyền xuất toàn bộ dữ liệu có thể rủi ro cao hơn người có chức danh quản lý nhưng không được cấp quyền nhạy cảm. Tài khoản thừa quyền, tài khoản dùng chung hoặc tài khoản tạm có thể làm sai mô hình phân loại nếu chỉ đọc tên nhóm.
+**Assess by actual permissions.** A regular employee permitted to export all data can pose higher risk than someone with a manager title who holds no sensitive privileges. Over-privileged accounts, shared accounts, or temporary accounts can distort classification if you only read group names.
 
-### Phân loại ở hai mức
+### Classification at Two Levels
 
-1. **Mức tài khoản:** tài khoản thuộc nhóm quản trị hoặc có quyền cao → **mọi phiên vào môi trường đó** phải đáp ứng yêu cầu mạnh.
-2. **Mức hành động/tài nguyên:** người dùng có thể đăng nhập vào ứng dụng thông thường, nhưng khi thực hiện **đổi số tài khoản thụ hưởng, cấp quyền quản trị, xem dữ liệu đặc biệt nhạy cảm** thì phải xác thực bổ sung (*step-up*) với phương thức chống phishing.
+1. **Account level:** accounts in admin or high-privilege groups → **every session into that environment** must meet strong requirements.
+2. **Action / resource level:** a user may sign into a regular application, yet when **changing payout account numbers, granting admin rights, or viewing highly sensitive data**, they must complete additional authentication (*step-up*) with a phishing-resistant method.
 
-Hai mức có thể kết hợp. **Phân tích rủi ro theo ngữ cảnh** như thiết bị mới, hành vi bất thường hoặc vị trí thay đổi có thể khiến chính sách yêu cầu mạnh hơn, nhưng **không được hạ thấp mức tối thiểu** vốn bắt buộc đối với một tài khoản hoặc hành động rủi ro cao.
+Both levels can combine. **Contextual risk analysis** such as a new device, anomalous behavior, or location shift may prompt stricter policy demands, yet **must never lower the mandatory minimum floor** for a high-risk account or action.
 
-## 4. Mô hình chính sách: ai, làm gì, ở đâu và với bằng chứng nào?
+## 4. Policy Model: Who, What, Where, and With What Evidence?
 
-Một quy tắc tốt phải định nghĩa được:
+A well-defined rule must specify:
 
-- **Đối tượng (subject):** người dùng, nhóm, vai trò hoặc mức đặc quyền, được xác minh từ nguồn tin cậy.
-- **Tài nguyên/hành động:** ứng dụng, API, cấu hình quản trị hoặc giao dịch cần bảo vệ.
-- **Ngữ cảnh:** phiên mới hay cũ, yêu cầu từ thiết bị lạ, mức độ rủi ro, tính mới của lần xác thực.
-- **Phương thức được phép:** WebAuthn/FIDO2, loại authenticator, yêu cầu `UV`/quản trị thiết bị, có chấp nhận passkey đồng bộ hay không.
-- **Kết quả bắt buộc:** verifier đã kiểm bằng chứng đúng account, RP, challenge; IdP/RP xác minh mức bảo đảm cần đạt.
-- **Ngoại lệ và recovery:** trường hợp thiết bị hỏng, mất kết nối hoặc quy trình thay authenticator; không bỏ qua chính sách không kiểm soát.
+- **Subject:** user, group, role, or privilege tier, verified from an authoritative source.
+- **Resource / action:** application, API, admin configuration, or transaction needing protection.
+- **Context:** new or stale session, unknown device request, risk tier, authentication freshness.
+- **Allowed methods:** WebAuthn/FIDO2, authenticator type, `UV`/managed-device requirement, whether synced passkeys are permitted.
+- **Required outcome:** verifier checked evidence against the exact account, RP, and challenge; IdP/RP verified the target assurance level.
+- **Exceptions and recovery:** broken devices, offline situations, or authenticator replacement workflows; no uncontrolled policy bypasses.
 
-### Ví dụ ma trận chính sách minh họa
+### Illustrative Policy Matrix Example
 
-| Điều kiện | Chính sách xác thực | Bước bổ sung |
+| Condition | Authentication Policy | Additional Steps |
 | --- | --- | --- |
-| Nhân viên đăng nhập ứng dụng thông thường | Khuyến khích passkey; bắt buộc MFA theo đánh giá rủi ro tổ chức. | Tăng cường khi ngữ cảnh bất thường. |
-| Thành viên nhóm quản trị đăng nhập bảng điều khiển | **Bắt buộc phishing-resistant MFA**; từ chối đường OTP-only. | Session ngắn và phát hiện hành vi rủi ro. |
-| Quản trị viên thêm authenticator cho tài khoản khác | Phishing-resistant **reauthentication** gần thời điểm thao tác. | Kiểm soát quyền, audit và có thể cần phê duyệt thứ hai. |
-| Nhân viên tài chính đổi tài khoản nhận tiền | Phishing-resistant sign-in **và** transaction-specific approval theo chính sách. | Hiển thị/đối chiếu dữ liệu giao dịch thật. |
-| Người dùng chưa đăng ký phương thức được phép | Không cấp quyền nhóm/tác vụ rủi ro cao. | Chuyển sang enrollment hoặc recovery có xác minh đầy đủ. |
-| IdP không trả được bằng chứng mức bảo đảm | **Fail closed** với tài nguyên yêu cầu cao. | Thông báo rõ đường hỗ trợ an toàn; không tự chuyển sang OTP-only. |
+| Employee logging into standard application | Encourage passkeys; require MFA per organizational risk assessment. | Heighten controls when context is anomalous. |
+| Admin group member logging into admin console | **Mandate phishing-resistant MFA**; reject OTP-only paths. | Short sessions and risky-behavior detection. |
+| Administrator adding an authenticator for another account | Phishing-resistant **reauthentication** close to action time. | Permission check, audit, and possibly second-person approval. |
+| Finance staff changing payout bank account | Phishing-resistant sign-in **and** transaction-specific approval per policy. | Display/verify real transaction data. |
+| User has not enrolled an allowed method | Deny access to high-risk groups/operations. | Route to fully verified enrollment or recovery. |
+| IdP fails to return assurance-level evidence | **Fail closed** for high-requirement resources. | Clearly display safe support path; do not auto-fallback to OTP-only. |
 
-Bảng là **ví dụ chính sách**, không phải mức bắt buộc chung cho mọi tổ chức. Mức bảo đảm và các yêu cầu bổ sung phải dựa trên rủi ro nghiệp vụ, hướng dẫn hiện hành và trách nhiệm pháp lý/tuân thủ nếu có.
+This table is a **policy example**, not a universal mandate for all organizations. Assurance levels and supplemental controls must rest on business risk, current guidance, and legal/compliance obligations where applicable.
 
-### Sơ đồ quyết định
+### Decision Diagram
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu truy cập hoặc hành động"] --> B["Xác định subject / role / resource"]
-    B --> C{"Nhóm hoặc hành động<br/>rủi ro cao?"}
-    C -->|Không| D["Áp dụng chính sách xác thực cơ sở<br/>và tín hiệu rủi ro"]
-    C -->|Có| E["Yêu cầu phương thức<br/>phishing-resistant"]
-    E --> F{"Có bằng chứng WebAuthn/<br/>phương thức tương đương đạt policy?"}
-    F -->|Không| G["Không cấp quyền<br/>Enrollment/recovery được bảo vệ"]
-    F -->|Có| H{"Đủ độ mới, AAL<br/>và điều kiện thiết bị?"}
-    H -->|Không| I["Step-up / reauthenticate<br/>hoặc từ chối"]
-    H -->|Có| J["Kiểm tra phân quyền<br/>và ràng buộc giao dịch"]
-    J --> K{"Được phép thực hiện?"}
-    K -->|Có| L["Cho phép + ghi audit tối thiểu"]
-    K -->|Không| G
-    D --> M["Xác minh chính sách cơ sở<br/>và authorization"]
+    A["Access or action request"] --> B["Identify subject / role / resource"]
+    B --> C{"High-risk group<br/>or action?"}
+    C -->|No| D["Apply baseline auth policy<br/>and risk signals"]
+    C -->|Yes| E["Require phishing-resistant<br/>method"]
+    E --> F{"Valid WebAuthn / policy-compliant<br/>equivalent evidence?"}
+    F -->|No| G["Deny access<br/>Protected enrollment/recovery"]
+    F -->|Yes| H{"Sufficient freshness, AAL,<br/>and device conditions?"}
+    H -->|No| I["Step-up / reauthenticate<br/>or deny"]
+    H -->|Yes| J["Check authorization<br/>and transaction binding"]
+    J --> K{"Permitted to execute?"}
+    K -->|Yes| L["Allow + write minimal audit"]
+    K -->|No| G
+    D --> M["Verify baseline policy<br/>and authorization"]
 ```
 
-**Không sử dụng cờ do client tự khai** như `mfa_passed=true` hoặc `is_trusted_device=true` để quyết định. Những điều kiện trong sơ đồ phải được kiểm tra **ở hệ thống có thẩm quyền** dựa trên kết quả xác thực đáng tin cậy.
+**Never use self-asserted client flags** like `mfa_passed=true` or `is_trusted_device=true` for decisions. The conditions in the diagram must be evaluated **by an authoritative system** using trustworthy authentication results.
 
-## 5. Áp chính sách tại IdP và ứng dụng như thế nào?
+## 5. How Is Policy Enforced at the IdP and Application?
 
-Trong hệ thống có **Identity Provider (IdP)**, việc xác thực có thể diễn ra ở IdP, nhưng **Relying Party (RP)/ứng dụng** vẫn phải xác định kết quả đó có đáp ứng yêu cầu tài nguyên hay không.
+In systems with an **Identity Provider (IdP)**, authentication may happen at the IdP, yet the **Relying Party (RP)/application** must still determine whether that result meets the resource's requirements.
 
-### Luồng tổng thể
+### Overall Flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Client / Browser
-    participant RP as Ứng dụng cần bảo vệ
+    participant RP as Protected Application
     participant IDP as Identity Provider
     participant V as MFA Verifier
-    participant A as Authenticator FIDO2
-    U->>C: Yêu cầu tài nguyên nhạy cảm
+    participant A as FIDO2 Authenticator
+    U->>C: Request sensitive resource
     C->>RP: Request / session
-    RP->>RP: Xác định chính sách và độ mới cần có
-    RP-->>C: Chuyển sang xác thực/step-up hợp lệ
-    C->>IDP: Yêu cầu xác thực + context đã bảo vệ
-    IDP->>IDP: Kiểm tra policy cho subject/action
-    IDP->>V: Yêu cầu phương thức phishing-resistant
-    V->>A: Challenge qua luồng WebAuthn
-    A->>A: Kiểm user presence/verification
-    A-->>V: Assertion gắn RP ID/challenge
-    V->>V: Kiểm origin, chữ ký, UV và trạng thái
-    V-->>IDP: Xác thực đạt mức chính sách
-    IDP-->>C: Hoàn tất giao thức liên kết định danh
-    C->>RP: Callback hợp lệ
-    RP->>RP: Xác minh token/assertion, mức xác thực và quyền
-    RP-->>C: Truy cập được cấp theo chính sách
+    RP->>RP: Determine policy and required freshness
+    RP-->>C: Redirect to valid auth/step-up
+    C->>IDP: Auth request + protected context
+    IDP->>IDP: Check policy for subject/action
+    IDP->>V: Require phishing-resistant method
+    V->>A: Challenge via WebAuthn flow
+    A->>A: Verify user presence/verification
+    A-->>V: Assertion bound to RP ID/challenge
+    V->>V: Verify origin, signature, UV, and state
+    V-->>IDP: Auth meets policy level
+    IDP-->>C: Complete identity federation protocol
+    C->>RP: Valid callback
+    RP->>RP: Verify token/assertion, auth level, and permissions
+    RP-->>C: Access granted per policy
 ```
 
-Đây là sơ đồ khái niệm: khi sử dụng WebAuthn, dữ liệu thường đi giữa client và RP/IdP thông qua các API chuẩn; verifier có thể nằm trong IdP. **Không nhất thiết có một kết nối mạng trực tiếp từ verifier tới authenticator.**
+This is a conceptual diagram: with WebAuthn, data typically flows between client and RP/IdP via standard APIs; the verifier may reside inside the IdP. **A direct network connection from the verifier to the authenticator is not strictly required.**
 
-### Với OpenID Connect (OIDC)
+### With OpenID Connect (OIDC)
 
-Một RP dùng OIDC cần xác minh các thuộc tính chuẩn của kết quả xác thực theo profile triển khai:
+An RP using OIDC must verify standard authentication result attributes per the deployment profile:
 
-- Chữ ký và thuật toán ID token, **issuer (`iss`)**, **audience (`aud`)**, thời hạn, `nonce` và liên kết với yêu cầu đã tạo.
-- `state`, redirect URI và yêu cầu bảo vệ authorization code/PKCE theo loại client.
-- **`acr` (*authentication context class reference*)** nếu IdP có cung cấp một mức bảo đảm theo hợp đồng; RP phải biết chính xác mỗi giá trị nghĩa là gì.
-- **`amr` (*authentication methods references*)** nếu có và đủ tin cậy để mô tả phương thức; không tự suy ra một giá trị chung “mfa” nghĩa là phishing-resistant.
-- **`auth_time`** nếu cần kiểm tra độ mới (*freshness*), hoặc sử dụng cơ chế yêu cầu xác thực lại được giao thức/hợp đồng hỗ trợ.
+- ID token signature and algorithm, **issuer (`iss`)**, **audience (`aud`)**, expiration, `nonce`, and binding to the initiated request.
+- `state`, redirect URI, and authorization code / PKCE protection per client type.
+- **`acr` (*authentication context class reference*)** if the IdP provides an assurance level by contract; the RP must know exactly what each value means.
+- **`amr` (*authentication methods references*)** if present and trustworthy to describe methods; do not infer that a generic `"mfa"` value means phishing-resistant.
+- **`auth_time`** if *freshness* checks are required, or use protocol/contract-supported reauthentication parameters.
 
-**Không phải mọi IdP đều phát hành `acr`, `amr` và `auth_time` giống nhau.** Một IdP có thể cấu hình chính sách nội bộ chính xác nhưng chỉ đưa “MFA passed” cho RP. Với tài nguyên rủi ro cao, RP cần **hợp đồng tin cậy đã được thử nghiệm**: IdP bảo đảm điều gì, claim/đường API nào chứng minh, và RP làm gì nếu không thể kiểm chứng.
+**Not all IdPs emit `acr`, `amr`, and `auth_time` the same way.** An IdP may enforce strict internal policy yet only send "MFA passed" to the RP. For high-risk resources, the RP needs a **tested trust contract**: what the IdP guarantees, which claim/API path proves it, and what the RP does if it cannot be verified.
 
-### Phải có cơ chế ngăn downgrade
+### Downgrade Prevention Mechanisms Are Mandatory
 
-Những đường sau thường làm hỏng chính sách nếu bỏ sót:
+The following gaps commonly break policies if overlooked:
 
-- Một endpoint ứng dụng cho phép đăng nhập **bằng mật khẩu + OTP** dù giao diện chính yêu cầu FIDO2.
-- Giao thức cũ, API, tài khoản ngoại lệ hoặc đường SSO dự phòng tạo phiên mà không áp mức bảo đảm tương đương.
-- IdP chuyển sang **SMS/TOTP** khi FIDO2 không khả dụng nhưng vẫn gắn cùng mức `acr`.
-- Phiên tồn tại trước khi triển khai chính sách vẫn được sử dụng vô thời hạn để truy cập tài nguyên mới.
-- RP chỉ dựa vào nhóm người dùng trong client hoặc dữ liệu vai trò đã lỗi thời.
+- An app endpoint still permits **password + OTP** sign-in even though the main UI asks for FIDO2.
+- Legacy protocols, APIs, exception accounts, or backup SSO flows create sessions without enforcing equivalent assurance.
+- The IdP falls back to **SMS/TOTP** when FIDO2 is unavailable yet still asserts the same `acr`.
+- Sessions created before policy rollout remain usable indefinitely to access newly protected resources.
+- The RP relies solely on client-supplied group memberships or stale role data.
 
-Chính sách phải được thực thi **tại mọi điểm cấp phiên hoặc quyền truy cập**. Không đủ nếu chỉ ẩn nút đăng nhập yếu ở giao diện.
+Policy must be enforced **at every session-issuance or access-grant point**. Hiding weak login buttons in the UI is insufficient.
 
-## 6. Trường hợp WebAuthn: verifier phải kiểm tra những gì?
+## 6. WebAuthn Case: What Must the Verifier Check?
 
-Nếu tổ chức bắt buộc WebAuthn/FIDO2, việc người dùng chọn nút “Passkey” chưa đủ. RP/IdP cần xác minh **bằng chứng thực** theo WebAuthn:
+If an organization mandates WebAuthn/FIDO2, having the user click a "Passkey" button is not enough. The RP/IdP must validate **genuine proof** per WebAuthn:
 
-1. **Challenge** được tạo ở phía server, đủ ngẫu nhiên, đúng giao dịch, chưa hết hạn và chưa bị tiêu thụ.
-2. **Origin** từ client data phải thuộc danh sách origin hợp lệ.
-3. **RP ID hash** phải khớp RP ID mà verifier chấp nhận.
-4. **Credential ID** phải được liên kết với đúng account, còn hiệu lực và được phép bởi chính sách.
-5. **Chữ ký** trên dữ liệu cần xác minh phải hợp lệ theo khóa công khai của credential.
-6. **`UP`/`UV` flags** phải đạt yêu cầu; nếu chính sách muốn passkey đóng vai trò authenticator đa yếu tố với xác minh cục bộ thì phải yêu cầu và kiểm tra **`UV`**.
-7. **`BE`/`BS`, thuộc tính device-bound/backup**, nếu dùng để chọn mức bảo đảm, phải được xử lý đúng WebAuthn. `BE=0` không thay thế attestation hoặc đánh giá phần cứng cho AAL3.
-8. **Trạng thái credential:** credential bị thu hồi không thể xác thực lại; phát hiện các bất thường theo policy mà không mặc định một bộ đếm chữ ký bằng 0 là gian lận.
-9. **Transaction/session binding:** kết quả chỉ nâng mức xác thực cho **đúng phiên** đang được yêu cầu.
+1. **Challenge** generated server-side, sufficiently random, matching the transaction, unexpired, and unconsumed.
+2. **Origin** in client data must belong to the allowed origin list.
+3. **RP ID hash** must match the verifier's accepted RP ID.
+4. **Credential ID** must be linked to the exact account, still active, and permitted by policy.
+5. **Signature** over the signed data must validate against the credential's public key.
+6. **`UP`/`UV` flags** must meet requirements; if policy expects the passkey to serve as a multi-factor authenticator with local verification, **`UV` must be required and checked**.
+7. **`BE`/`BS` (backup eligibility / backup state)**, if used to determine assurance level, must be handled properly under WebAuthn. `BE=0` does not replace attestation or hardware evaluation for AAL3.
+8. **Credential status:** revoked credentials cannot re-authenticate; detect anomalies per policy without assuming a signature counter of 0 automatically indicates fraud.
+9. **Transaction/session binding:** the result only elevates authentication for the **exact session** being requested.
 
 ```text
-Yêu cầu chính sách: phishing-resistant MFA cho trang quản trị
+Policy requirement: phishing-resistant MFA for admin portal
 
-Được chấp nhận:
-  - WebAuthn assertion hợp lệ cho RP ID của dịch vụ
-  - Credential active, thuộc đúng account
-  - Challenge chưa dùng và còn hạn
-  - User verification (UV) đạt yêu cầu
-  - Kết quả được ghi vào đúng transaction
-  - Các thuộc tính AAL/thiết bị khác phù hợp chính sách
+Accepted:
+  - Valid WebAuthn assertion for the service's RP ID
+  - Active credential belonging to the exact account
+  - Unused and unexpired challenge
+  - User verification (UV) satisfied
+  - Outcome recorded on the exact transaction
+  - Other AAL/device attributes compliant with policy
 
-Bị từ chối:
-  - OTP đúng nhưng không có bằng chứng phishing-resistant
-  - Push đã được duyệt nhưng chính sách yêu cầu WebAuthn
-  - Assertion WebAuthn sai origin / RP ID / challenge
-  - Credential của tài khoản khác hoặc đã bị thu hồi
-  - UV không đạt khi chính sách yêu cầu
+Rejected:
+  - Valid OTP lacking phishing-resistant proof
+  - Approved push when policy mandates WebAuthn
+  - WebAuthn assertion with wrong origin / RP ID / challenge
+  - Credential of another account or already revoked
+  - UV missing when required by policy
 ```
 
-Đây là mô tả **quy tắc nghiệp vụ**, không phải đoạn mã cần cài đặt. Khi triển khai, nên dùng thư viện/protocol WebAuthn được bảo trì và các bài kiểm thử tương ứng, không tự viết bộ parser chữ ký hoặc bỏ qua xác minh origin để “cho người dùng đăng nhập được”.
+This describes **business rules**, not code to copy verbatim. In implementation, use a maintained WebAuthn library/protocol stack and corresponding test suites rather than writing custom signature parsers or skipping origin checks just to "let users log in."
 
-## 7. Đăng ký authenticator: không để chính sách bị vượt ngay từ đầu
+## 7. Authenticator Enrollment: Do Not Let Policy Be Bypassed at the Start
 
-Một chính sách đăng nhập rất mạnh có thể trở nên vô nghĩa nếu người đã biết mật khẩu được phép **tự thêm passkey của họ** vào tài khoản quản trị.
+A strong sign-in policy becomes meaningless if someone who knows only the password is allowed to **add their own passkey** to an admin account.
 
-### Nguyên tắc enrollment cho nhóm rủi ro cao
+### Enrollment Principles for High-Risk Groups
 
-- **Người dùng phải có phiên đủ tin cậy** hoặc đi qua quy trình xác minh danh tính riêng trước khi thêm authenticator.
-- **Yêu cầu step-up** bằng phương thức đã được chấp nhận, đặc biệt khi thêm credential cho tài khoản quản trị.
-- **Liên kết account, challenge và phiên đăng ký**; credential mới chỉ active sau khi verifier xác minh đầy đủ.
-- Có **thông báo qua kênh đã đăng ký**, audit thao tác thêm/xóa thiết bị và yêu cầu phê duyệt thêm khi cần.
-- Mỗi authenticator có **credential ID riêng**; lưu thông tin để thu hồi theo thiết bị/phương thức.
-- Với nhóm cần device-bound/hardware key, kiểm tra chính sách **BE/BS, attestation và nguồn cấp phát** theo mức bảo đảm đã chọn.
-- Chuẩn bị **authenticator dự phòng** ngay khi đăng ký, để giảm phụ thuộc vào đường recovery khẩn cấp.
+- **Users must already hold a sufficiently trusted session** or pass a dedicated identity verification workflow before adding an authenticator.
+- **Require step-up** with an accepted method, especially when adding credentials to admin accounts.
+- **Bind account, challenge, and enrollment session**; the new credential becomes active only after full verifier validation.
+- Send **notifications via already registered channels**, audit device add/remove events, and require extra approval when needed.
+- Each authenticator gets its own **credential ID**; retain metadata to revoke per device/method.
+- For groups needing device-bound/hardware keys, verify **BE/BS, attestation, and provisioning source** policies per the chosen assurance level.
+- Prepare a **backup authenticator** right at enrollment to reduce reliance on emergency recovery paths.
 
-**Không buộc dùng sinh trắc học như điều kiện duy nhất.** PIN cục bộ hoặc loại authenticator phù hợp khác có thể đáp ứng yêu cầu xác minh người dùng mà vẫn hỗ trợ người khuyết tật hoặc người không sử dụng được sinh trắc.
+**Do not mandate biometrics as the sole condition.** A local PIN or another suitable authenticator type can satisfy user verification while still supporting users with disabilities or those unable to use biometrics.
 
-## 8. Khôi phục, fallback và tài khoản khẩn cấp
+## 8. Recovery, Fallbacks, and Emergency Accounts
 
-Đây thường là nơi chính sách phishing-resistant bị phá vỡ. Người dùng có thể mất điện thoại, hỏng khóa vật lý hoặc không truy cập được kho passkey đồng bộ. Một lựa chọn fallback kiểu “bỏ FIDO2, gửi OTP qua SMS” có thể mở lại đường phishing mà tổ chức muốn đóng.
+This is often where phishing-resistant policies break. Users can lose phones, damage hardware keys, or lose access to synced passkey vaults. A fallback option like "skip FIDO2, send SMS OTP" reopens the phishing path the organization sought to close.
 
-### Phân loại ba tình huống
+### Classifying Three Scenarios
 
-| Tình huống | Giải pháp ưu tiên | Điều cần tránh |
+| Scenario | Preferred Solution | What to Avoid |
 | --- | --- | --- |
-| **Mất một authenticator, còn authenticator dự phòng** | Dùng authenticator dự phòng đã đăng ký với mức bảo đảm phù hợp; thu hồi thiết bị mất. | Cho phép thiết bị đã revoke tiếp tục xác thực. |
-| **Mất toàn bộ authenticators** | Quy trình recovery định danh được kiểm soát, có ghi audit, phê duyệt/giám sát theo rủi ro, sau đó đăng ký credential mới. | Dùng email/SMS đơn lẻ hoặc chỉ một mật khẩu để cấp ngay quyền quản trị. |
-| **Sự cố diện rộng với IdP/FIDO2 hoặc thiết bị** | Kế hoạch khẩn cấp được phê duyệt trước: tài khoản break-glass, thiết bị dự phòng, đường quản trị hạn chế và giám sát tăng cường. | Tắt chính sách MFA trên toàn bộ tổ chức để xử lý nhanh. |
+| **Lost one authenticator, backup remains** | Use pre-registered backup authenticator meeting the required assurance; revoke lost device. | Allowing revoked devices to keep authenticating. |
+| **Lost all authenticators** | Controlled identity recovery workflow with audit trails, risk-based approval/monitoring, then enroll new credentials. | Using email/SMS alone or a single password to immediately restore admin rights. |
+| **Widespread outage of IdP/FIDO2 or devices** | Pre-approved emergency plan: break-glass accounts, backup devices, restricted admin paths, and heightened monitoring. | Turning off MFA policy organization-wide for a quick fix. |
 
-### Thiết kế quy trình recovery
+### Designing the Recovery Process
 
-1. **Xác định mức rủi ro** và quyền của tài khoản đang khôi phục.
-2. **Chứng minh danh tính** qua các bước tương xứng; tài khoản đặc quyền có thể cần người phê duyệt thứ hai hoặc biện pháp xác minh trực tiếp.
-3. **Đóng các phiên/challenge đáng ngờ** và thu hồi credential bị báo mất hoặc nghi bị chiếm.
-4. **Đăng ký authenticator mới** trong một phiên recovery có thời hạn và quyền hạn chế.
-5. **Thông báo thay đổi** tới kênh tin cậy trước đó, ghi audit và theo dõi hoạt động sau recovery.
-6. **Chỉ khôi phục quyền cao** sau khi điều kiện xác thực và phê duyệt đã đạt.
+1. **Determine risk level** and privileges of the account being recovered.
+2. **Prove identity** via commensurate steps; privileged accounts may require a second approver or in-person verification.
+3. **Close suspicious sessions/challenges** and revoke credentials reported lost or suspected compromised.
+4. **Enroll new authenticator** in a time-bounded, limited-privilege recovery session.
+5. **Notify of the change** via previously trusted channels, write audit logs, and monitor post-recovery activity.
+6. **Restore high privileges only** after authentication and approval conditions pass.
 
-Recovery là **một sự kiện bảo mật có mức rủi ro cao**. Không được ghi nhận một lần reset qua helpdesk như thể đó là một lần đăng nhập phishing-resistant bình thường.
+Recovery is a **high-risk security event**. Never record a helpdesk reset as though it were a normal phishing-resistant login.
 
-### Break-glass account là ngoại lệ có quản trị, không phải đường tắt
+### Break-Glass Accounts Are Governed Exceptions, Not Shortcuts
 
-Tổ chức có thể cần tài khoản khẩn cấp phục vụ sự cố IdP. Nếu có:
+Organizations may need emergency accounts for IdP outages. If used:
 
-- Hạn chế số lượng và phạm vi quyền.
-- Sử dụng authenticators/khóa độc lập, được bảo vệ và kiểm tra định kỳ theo kế hoạch.
-- Định nghĩa điều kiện sử dụng, người phê duyệt, thời hạn phiên, ghi audit/alert và rà soát sau sự cố.
-- Không dùng tài khoản khẩn cấp cho công việc hàng ngày.
-- Không cho ngoại lệ mặc định lan sang các tài khoản hoặc luồng nghiệp vụ khác.
+- Minimize count and permission scope.
+- Use independent, protected authenticators/keys tested periodically on schedule.
+- Define activation criteria, approvers, session limits, audit/alerts, and post-incident review.
+- Never use emergency accounts for day-to-day work.
+- Prevent exceptions from leaking by default to other accounts or business workflows.
 
-Mục tiêu là **duy trì khả năng phục hồi mà không phá vỡ mức bảo đảm** của hệ thống.
+The goal is **preserving recoverability without breaking system assurance**.
 
-## 9. Step-up theo hành động nhạy cảm và độ mới xác thực
+## 9. Step-Up by Sensitive Action and Authentication Freshness
 
-Ngay cả khi đăng nhập bằng passkey chống phishing, một phiên được tạo từ nhiều giờ trước có thể không đủ để **đổi phương thức thanh toán** hoặc **cấp quyền quản trị**. Chính sách cần tính đến *authentication freshness*.
+Even after signing in with a phishing-resistant passkey, a session created hours ago may not suffice to **change payout methods** or **grant admin rights**. Policy must account for *authentication freshness*.
 
-### Ví dụ hành động
+### Action Example
 
-Một người dùng trong nhóm tài chính đã đăng nhập đúng cách, sau đó mở chức năng thay đổi thông tin người thụ hưởng:
+A user in the finance group logged in properly, then opens the function to change beneficiary details:
 
-1. Ứng dụng xác định **hành động có rủi ro cao** và kiểm tra mức xác thực của phiên hiện tại.
-2. Nếu thiếu bằng chứng phù hợp hoặc lần xác thực đã quá cũ, ứng dụng yêu cầu **step-up bằng phishing-resistant authenticator**.
-3. IdP/verifier tạo challenge mới, kiểm chứng bằng chứng cho **đúng người dùng và phiên**.
-4. Ứng dụng kiểm tra kết quả step-up, quyền thực hiện hành động và **chi tiết giao dịch** đang được duyệt.
-5. Khi dữ liệu giao dịch bị đổi sau bước xác nhận, hệ thống **không tái sử dụng phê duyệt cũ**; phải đánh giá lại và có thể yêu cầu xác nhận mới.
+1. Application identifies a **high-risk action** and checks the current session's authentication level.
+2. If sufficient proof is missing or authentication is too stale, the app demands **step-up via a phishing-resistant authenticator**.
+3. IdP/verifier issues a new challenge and validates proof for the **exact user and session**.
+4. Application checks the step-up result, authorization to perform the action, and the **transaction details** being approved.
+5. If transaction data changes after confirmation, the system **does not reuse the old approval**; it re-evaluates and may require fresh confirmation.
 
-**Lưu ý quan trọng:** xác thực WebAuthn cho mục đích **đăng nhập** chứng minh người dùng đang tương tác với RP thật. Nó **không mặc nhiên chứng minh người dùng đã chấp thuận số tiền/người thụ hưởng cụ thể**. Các giao dịch nhạy cảm có thể cần cơ chế **transaction authorization** riêng, gắn nội dung được hiển thị và ký/xác minh với giao dịch thật.
+**Important note:** WebAuthn authentication for **login** proves the user is interacting with the legitimate RP. It **does not inherently prove the user approved a specific amount or beneficiary**. Sensitive transactions may require a dedicated **transaction authorization** mechanism binding displayed content and signing/verification to the real transaction.
 
-### Định nghĩa độ mới theo rủi ro
+### Defining Freshness by Risk
 
-Chính sách nên ghi:
+Policy should specify:
 
-- Hành động nào cần step-up.
-- Yêu cầu phương thức nào và mức bảo đảm nào.
-- Kết quả xác thực có hiệu lực trong **bao lâu** cho loại hành động này.
-- Khi nào phải **bắt buộc xác thực lại** (đổi vai trò, phiên mới, chuyển thiết bị, dấu hiệu chiếm đoạt).
-- Phiên và token được thu hồi hoặc hạ mức thế nào khi có sự kiện rủi ro.
+- Which actions require step-up.
+- Which methods and assurance levels are required.
+- **How long** an authentication result stays valid for that action type.
+- When **reauthentication is mandatory** (role change, new session, device switch, signs of compromise).
+- How sessions and tokens are revoked or downgraded upon risk events.
 
-Không dùng một khoảng thời gian mặc định cho mọi hành động nếu mức thiệt hại khác nhau; cần có quyết định rủi ro và yêu cầu tuân thủ tương ứng.
+Do not use one default time window for all actions if damage levels vary; risk decisions and compliance requirements must align accordingly.
 
-## 10. Chính sách minh họa độc lập công nghệ
+## 10. Technology-Independent Illustrative Policy
 
-Dưới đây là pseudocode nhằm làm rõ **logic quyết định**. Nó không phải cấu hình một IdP cụ thể.
+Below is pseudocode to clarify **decision logic**. It is not configuration for any specific IdP.
 
 ```text
 function authorize_request(subject, resource, action, session):
@@ -333,176 +333,176 @@ function authorize_request(subject, resource, action, session):
     return ALLOW_WITH_AUDIT
 ```
 
-**Điểm cần kiểm tra:** thuộc tính của `session` phải đến từ **kết quả xác thực đã được phía server xác minh**, không phải giá trị do trình duyệt tự đặt. Nếu không có bằng chứng xác thực chống phishing đủ tin cậy, hãy từ chối hoặc yêu cầu hoàn thành đúng phương thức, không “đoán” từ cookie thiết bị quen thuộc.
+**Point to verify:** `session` attributes must come from **server-side verified authentication results**, not values set by the browser. Without reliable phishing-resistant evidence, deny or require completing the right method rather than "guessing" from a familiar-device cookie.
 
-### Ưu tiên của các quy tắc
+### Rule Precedence
 
-- **Chính sách tối thiểu của nhóm rủi ro cao** luôn áp dụng, kể cả khi đánh giá rủi ro thời điểm hiện tại thấp.
-- **Chính sách tài nguyên/hành động nhạy cảm** có thể yêu cầu mức cao hơn mức tài khoản.
-- **Đánh giá rủi ro động** chỉ được làm tăng bảo vệ hoặc kích hoạt xác minh bổ sung, không tự giảm chính sách bắt buộc.
-- **Ngoại lệ/recovery** phải có cơ chế riêng, phạm vi và thời hạn rõ, có người chịu trách nhiệm.
-- **Authorization** tiếp tục được đánh giá sau authentication.
+- **Minimum policy of high-risk groups** always applies, even when current risk assessment is low.
+- **Sensitive resource/action policies** may demand higher levels than the account baseline.
+- **Dynamic risk evaluation** may only increase protection or trigger extra verification, never auto-reduce mandatory policy.
+- **Exceptions/recovery** must have dedicated mechanisms, explicit scope and duration, and an accountable owner.
+- **Authorization** continues to be evaluated after authentication.
 
-Ví dụ: một quản trị viên đăng nhập vào bảng điều khiển bằng FIDO2 vẫn **không** được đọc dữ liệu tài chính nếu vai trò không cấp quyền. Ngược lại, nhân viên tài chính không mặc nhiên có quyền quản trị chỉ vì đã hoàn tất step-up.
+For example, an administrator logging into a console with FIDO2 still **cannot** read financial data if their role lacks permission. Conversely, finance staff do not automatically gain admin privileges just by completing step-up.
 
-## 11. Tổ chức triển khai theo đợt để tránh gián đoạn
+## 11. Organizing Phased Rollouts to Avoid Disruption
 
-Một chính sách đúng nhưng triển khai đột ngột có thể khóa người dùng hợp lệ khỏi hệ thống. Nên chuẩn bị theo các giai đoạn:
+A sound policy rolled out abruptly can lock legitimate users out of systems. Prepare in phases:
 
-### Giai đoạn 1 — Kiểm kê và lựa chọn
+### Phase 1 — Inventory and Selection
 
-- Xác định tài khoản đặc quyền, tài nguyên trọng yếu, API và các đường tạo phiên.
-- Kiểm kê phương thức MFA đang bật, thiết bị được quản lý, nguồn IdP, chính sách fallback.
-- Đánh giá rủi ro và yêu cầu AAL để quyết định **synced passkey có được chấp nhận không**, hay nhóm nào cần device-bound/hardware authenticator.
-- Lập danh sách người dùng có nhu cầu tiếp cận đặc biệt và phương án thay thế tương đương.
+- Identify privileged accounts, critical resources, APIs, and session-issuance paths.
+- Inventory enabled MFA methods, managed devices, IdP sources, and fallback policies.
+- Evaluate risk and AAL requirements to decide **whether synced passkeys are acceptable**, or which groups need device-bound/hardware authenticators.
+- List users with special accessibility needs and equivalent alternatives.
 
-### Giai đoạn 2 — Đăng ký và thử nghiệm
+### Phase 2 — Enrollment and Testing
 
-- Cấp phát/đăng ký phương thức phishing-resistant trước khi cưỡng chế.
-- Cung cấp authenticator dự phòng và hướng dẫn tự phục hồi đúng chính sách.
-- Chạy pilot trên nhóm nhỏ, kiểm tra trình duyệt, thiết bị, SSO, môi trường mobile, kịch bản mất khóa và helpdesk.
-- Thử claim/mức xác thực giữa IdP–RP trên **đúng đường đăng nhập thực**.
+- Provision/enroll phishing-resistant methods prior to enforcement.
+- Provide backup authenticators and policy-compliant self-recovery guides.
+- Run a small pilot testing browsers, devices, SSO, mobile environments, lost-key scenarios, and helpdesk.
+- Test claims/assurance levels between IdP and RP across **actual login paths**.
 
-### Giai đoạn 3 — Áp bắt buộc và giám sát
+### Phase 3 — Enforce and Monitor
 
-- Bắt đầu từ tài nguyên/nhóm đã sẵn sàng, theo mức ưu tiên rủi ro.
-- Bật cưỡng chế tại IdP **và** điểm quyết định truy cập ở ứng dụng khi cần.
-- Giám sát yêu cầu bị từ chối, lỗi WebAuthn, số lần recovery, dấu hiệu fallback hoặc phiên không đạt.
-- Hạn chế sự mở rộng của ngoại lệ, có owner và ngày hết hạn.
+- Start with ready resources/groups, prioritized by risk.
+- Enable enforcement at both the IdP **and** application access decision points where needed.
+- Monitor denied requests, WebAuthn errors, recovery volume, fallback indicators, or non-compliant sessions.
+- Limit exception sprawl with explicit owners and expiration dates.
 
-### Giai đoạn 4 — Mở rộng và bảo trì
+### Phase 4 — Expand and Maintain
 
-- Mở rộng cho các nhóm còn lại và các hành động nhạy cảm.
-- Thu hồi phương thức yếu tại các đường từng dùng cho nhóm rủi ro cao.
-- Kiểm thử định kỳ việc thêm/xóa authenticator, đổi thiết bị, khôi phục và tài khoản khẩn cấp.
-- Rà soát danh sách nhóm rủi ro khi thay đổi quyền, không chỉ khi tuyển người mới.
+- Expand to remaining groups and sensitive actions.
+- Retire weak methods on paths formerly used by high-risk groups.
+- Periodically test adding/removing authenticators, device swaps, recovery, and emergency accounts.
+- Review high-risk group lists whenever permissions change, not only during onboarding.
 
 ```mermaid
 flowchart LR
-    A["Kiểm kê và phân tầng rủi ro"] --> B["Chọn phương thức/assurance"]
-    B --> C["Đăng ký authenticators + dự phòng"]
+    A["Inventory and risk tiering"] --> B["Select methods / assurance"]
+    B --> C["Enroll authenticators + backups"]
     C --> D["Pilot & test IdP/RP/recovery"]
-    D --> E{"Tiêu chí đạt?"}
-    E -->|Không| F["Sửa chính sách / hỗ trợ thiết bị"]
+    D --> E{"Criteria met?"}
+    E -->|No| F["Adjust policy / device support"]
     F --> D
-    E -->|Có| G["Cưỡng chế theo nhóm/tài nguyên"]
-    G --> H["Giám sát, audit, rà soát ngoại lệ"]
+    E -->|Yes| G["Enforce by group / resource"]
+    G --> H["Monitor, audit, review exceptions"]
 ```
 
-**Không hạ mức bảo vệ đại trà** chỉ để tránh một số lỗi thiết bị. Hãy sửa đường hỗ trợ, bổ sung thiết bị/phương thức có độ bảo đảm phù hợp và điều chỉnh rollout có kiểm soát.
+**Never lower protection broadly** just to avoid a few device errors. Fix support paths, add devices/methods of appropriate assurance, and tune rollout under control.
 
-## 12. Những chỉ số cần đo
+## 12. Metrics to Measure
 
-| Chỉ số | Mục đích | Cách diễn giải thận trọng |
+| Metric | Purpose | Careful Interpretation |
 | --- | --- | --- |
-| **Coverage nhóm rủi ro cao** | Bao nhiêu tài khoản thuộc diện bắt buộc đã có authenticator phù hợp? | Đếm tài khoản thật, không chỉ số khóa đã đăng ký. |
-| **Enforcement coverage** | Bao nhiêu đường tạo phiên/tài nguyên nhạy cảm thực sự cưỡng chế? | Đăng ký FIDO2 không đồng nghĩa mọi endpoint đều bắt buộc dùng nó. |
-| **Tỷ lệ session đáp ứng phishing-resistant policy** | Đo kết quả sử dụng thực tế. | Cần dữ liệu tin cậy từ IdP, không suy luận từ tên nút UI. |
-| **Tỷ lệ step-up thành công/thất bại** | Đánh giá trải nghiệm và lỗi xác thực bổ sung. | Tách lỗi thiết bị, policy, gian lận và timeout. |
-| **Số trường hợp fallback yếu bị chặn** | Phát hiện đường downgrade. | Có thể bao gồm sai cấu hình hợp lệ cần sửa. |
-| **Tần suất recovery và tài khoản bị khóa oan** | Đánh giá khả năng phục hồi/an toàn. | Recovery thành công không tự chứng minh xác minh danh tính đầy đủ. |
-| **Số ngoại lệ còn hoạt động và tuổi ngoại lệ** | Tránh ngoại lệ vô thời hạn. | Ngoại lệ phải có phạm vi, owner và thời hạn. |
-| **Sự kiện thêm/xóa authenticator, đổi vai trò** | Phát hiện chiếm đoạt tài khoản hoặc sai quy trình. | Phân biệt thay thiết bị hợp pháp với lạm dụng qua ngữ cảnh. |
+| **High-risk group coverage** | How many mandatory accounts have compliant authenticators? | Count real accounts, not merely registered key totals. |
+| **Enforcement coverage** | How many session-creation paths / sensitive resources actually enforce it? | Enrolling FIDO2 does not mean every endpoint requires it. |
+| **Percentage of sessions meeting phishing-resistant policy** | Measures real-world usage outcome. | Needs trustworthy data from IdP, not inferred from UI button names. |
+| **Step-up success/failure rate** | Assesses UX and supplemental authentication errors. | Separate device errors, policy blocks, fraud, and timeouts. |
+| **Count of weak fallbacks blocked** | Detects downgrade attempts/paths. | May include legitimate misconfigurations needing fixes. |
+| **Recovery frequency and false lockouts** | Evaluates recoverability/safety. | Successful recovery does not itself prove full identity verification. |
+| **Active exceptions and exception age** | Prevents indefinite exceptions. | Exceptions must have scope, owner, and expiration. |
+| **Authenticator add/remove and role-change events** | Detects account takeover or process flaws. | Distinguish legitimate device swaps from abuse using context. |
 
-Log chỉ nên ghi metadata cần thiết: account/transaction ID được quản lý theo chính sách riêng tư, phương thức/assurance đã xác minh, trạng thái, lý do lỗi và nguồn IdP. **Không ghi khóa riêng, cookie, access/refresh token, OTP, recovery code hoặc dữ liệu sinh trắc thô.**
+Logs should record only needed metadata: privacy-governed account/transaction IDs, verified method/assurance, status, failure reason, and IdP source. **Never log private keys, cookies, access/refresh tokens, OTPs, recovery codes, or raw biometric data.**
 
-## 13. Ma trận kiểm thử chính sách
+## 13. Policy Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Quản trị viên chỉ dùng mật khẩu | **Không được cấp phiên quản trị đầy đủ**. |
-| Quản trị viên dùng mật khẩu + TOTP | **Bị từ chối** nếu chính sách bắt buộc phishing-resistant và không có phương thức khác đạt. |
-| Push có number matching thành công | Không tự nâng thành phishing-resistant nếu giao thức thực tế không đáp ứng. |
-| WebAuthn assertion đúng origin, RP ID, challenge, chữ ký, UV và policy | Có thể đáp ứng yêu cầu đăng nhập cho đúng subject/transaction. |
-| WebAuthn sai origin hoặc RP ID | Từ chối, không tắt kiểm tra để “khắc phục”. |
-| Credential đã bị revoke | Từ chối dù chữ ký hợp lệ. |
-| Credential không đáp ứng chính sách device-bound | Không cấp quyền tài nguyên yêu cầu khóa không xuất được. |
-| Synced passkey ở nhóm chỉ cần AAL2 | Có thể chấp nhận nếu đáp ứng đầy đủ chính sách, không tự từ chối vì được đồng bộ. |
-| Synced passkey ở luồng yêu cầu AAL3 | Không coi là đáp ứng yêu cầu khóa không xuất được. |
-| RP không nhận được `acr` đáng tin cậy khi policy cần | Không giả định MFA đạt; yêu cầu lại qua cơ chế hợp lệ hoặc từ chối. |
-| IdP gửi `amr=mfa` nhưng không phân biệt phương thức | Không suy ra phishing-resistant khi chưa có hợp đồng/kiểm chứng bổ sung. |
-| Cổng đăng nhập cũ cấp phiên bằng OTP | Bị kiểm soát/chặn theo cùng chính sách, không bypass. |
-| Session cũ trước ngày áp chính sách | Không được vô thời hạn truy cập tài nguyên mới yêu cầu cao. |
-| Thiết bị FIDO2 bị mất | Hỗ trợ qua authenticator dự phòng/recovery đủ mạnh, thu hồi credential cũ. |
-| Người dùng cố thêm authenticator mới chỉ bằng mật khẩu đã lộ | Bị chặn bởi quy trình step-up/identity verification. |
-| Một quản trị viên hợp lệ truy cập tài nguyên không thuộc quyền | Từ chối theo authorization, bất kể MFA đã đạt. |
-| Giao dịch bị sửa sau step-up | Không tái sử dụng phê duyệt cho giao dịch mới. |
-| IdP gặp sự cố | Tài nguyên rủi ro cao fail closed; dùng quy trình break-glass có giám sát nếu đã thiết kế. |
-| Thiết bị không có sinh trắc nhưng có PIN + authenticator phù hợp | Được xem xét theo policy và khả năng tiếp cận, không bắt buộc sinh trắc thô. |
-| Challenge bị phát lại hoặc kết quả từ session khác | Bị từ chối; không thể tái sử dụng bằng chứng. |
+| Admin uses password only | **Must not be granted a full admin session**. |
+| Admin uses password + TOTP | **Denied** if policy mandates phishing-resistant and no qualifying method is used. |
+| Push with number matching succeeds | Does not auto-upgrade to phishing-resistant if the actual protocol does not qualify. |
+| WebAuthn assertion with valid origin, RP ID, challenge, signature, UV, and policy | Can satisfy login requirement for the exact subject/transaction. |
+| WebAuthn with wrong origin or RP ID | Denied; never disable checks to "fix." |
+| Revoked credential | Denied even if signature is valid. |
+| Credential failing device-bound policy | Denied access to resources requiring non-exportable keys. |
+| Synced passkey in an AAL2-only group | Acceptable if fully meeting policy; do not auto-deny merely for being synced. |
+| Synced passkey in an AAL3-required flow | Not treated as satisfying the non-exportable key requirement. |
+| RP lacks trustworthy `acr` when policy requires it | Do not assume MFA passed; re-prompt via valid mechanism or deny. |
+| IdP sends `amr=mfa` without distinguishing methods | Do not infer phishing-resistant without supplemental contract/verification. |
+| Legacy portal issues session via OTP | Controlled/blocked under the same policy, no bypass. |
+| Old session created prior to policy date | Not allowed indefinitely to access newly high-requirement resources. |
+| Lost FIDO2 device | Supported via sufficiently strong backup authenticator/recovery; revoke old credential. |
+| User attempts to enroll new authenticator using only a leaked password | Blocked by step-up/identity verification workflow. |
+| Valid admin accesses unauthorized resource | Denied by authorization, regardless of passed MFA. |
+| Transaction altered after step-up | Approval not reused for the modified transaction. |
+| IdP outage | High-risk resources fail closed; use monitored break-glass flow if designed. |
+| Device lacks biometrics yet has PIN + compliant authenticator | Considered per policy and accessibility; do not force raw biometrics. |
+| Replayed challenge or proof from another session | Rejected; evidence cannot be reused. |
 
-Các trường hợp trên nên được thử ở **môi trường kiểm thử có quyền**, với tài khoản và authenticators thử nghiệm. Không yêu cầu người khác cung cấp mã hoặc thực hiện phishing thật để kiểm tra hệ thống.
+These cases should be tested in an **authorized test environment** with test accounts and authenticators. Never ask real users for codes or run real phishing against production to test the system.
 
-## 14. Ba tình huống quyết định chính sách
+## 14. Three Policy Decision Scenarios
 
-### Tình huống A — Người phụ trách thanh toán có passkey đồng bộ
+### Scenario A — Payment Officer with a Synced Passkey
 
-Một nhân viên tài chính sử dụng passkey đồng bộ trên điện thoại và laptop. Công việc đòi hỏi truy cập hệ thống tài chính, nhưng tổ chức chưa có yêu cầu AAL3.
+A finance employee uses a synced passkey across phone and laptop. Their role requires accessing the financial system, though the organization does not yet mandate AAL3.
 
-**Cách đánh giá:** passkey đồng bộ **vẫn có thể chống phishing theo WebAuthn**. Chính sách có thể cho phép nếu người dùng đạt yêu cầu UV/MFA, kho đồng bộ và recovery được bảo vệ tương xứng, và các giao dịch nhạy cảm được yêu cầu xác nhận riêng. Không có cơ sở tự động từ chối chỉ vì passkey đồng bộ.
+**Assessment:** a synced passkey **can still be phishing-resistant under WebAuthn**. Policy may permit it if the user satisfies UV/MFA requirements, the sync vault and recovery are commensurately protected, and sensitive transactions require dedicated confirmation. There is no basis to auto-reject solely because the passkey is synced.
 
-**Điều cần bổ sung:** bước phê duyệt thay người thụ hưởng phải gắn với **đúng nội dung giao dịch**, có kiểm soát phân quyền và giám sát bất thường.
+**What to add:** the beneficiary-change approval step must bind to the **exact transaction contents**, with authorization controls and anomaly monitoring.
 
-### Tình huống B — Quản trị viên có TOTP và khóa bảo mật FIDO2
+### Scenario B — Administrator Has Both TOTP and FIDO2 Security Key
 
-Nhân viên vận hành đăng nhập bằng mật khẩu + TOTP vào giao diện quản trị, trong khi hệ thống đã đăng ký khóa FIDO2.
+An operations engineer signs into the admin portal using password + TOTP, even though a FIDO2 key is registered on the account.
 
-**Quyết định:** nếu chính sách yêu cầu **phishing-resistant MFA cho phiên quản trị**, lần đăng nhập qua TOTP **không đủ**. Cần dùng khóa FIDO2 hoặc phương thức tương đương đạt chính sách; việc tài khoản “có đăng ký khóa” không đồng nghĩa lần đăng nhập này đã sử dụng khóa.
+**Decision:** if policy requires **phishing-resistant MFA for admin sessions**, signing in with TOTP **is insufficient**. A FIDO2 key or policy-compliant equivalent must be used; having a key "registered on the account" does not mean this login session used it.
 
-**Điều cần kiểm chứng:** log/khẳng định từ IdP phải cho RP biết **phương thức thực sự đã dùng**, không chỉ phương thức đang tồn tại trong profile người dùng.
+**What to verify:** IdP logs/assertions must tell the RP the **method actually used**, not merely methods present in the user's profile.
 
-### Tình huống C — Mất khóa phần cứng của tài khoản quản trị cấp cao
+### Scenario C — Lost Hardware Key on a Senior Admin Account
 
-Người dùng mất khóa đã đăng ký, không còn khóa dự phòng. Helpdesk muốn gửi mã qua email để người dùng quay lại làm việc.
+A user loses their registered key with no backup key left. Helpdesk wants to email an OTP so the user can get back to work.
 
-**Quyết định:** không dùng email OTP như một **ngoại lệ tự động** để cấp ngay quyền quản trị. Cần quy trình recovery đã duyệt, xác minh danh tính tương xứng, giới hạn phiên/chức năng, thông báo và đăng ký khóa thay thế. Nếu có cơ chế khẩn cấp, phải theo **quy trình break-glass riêng** với giám sát.
+**Decision:** do not use email OTP as an **automatic exception** to immediately restore admin rights. An approved recovery workflow, commensurate identity verification, session/function restrictions, notification, and replacement key enrollment are required. If an emergency mechanism exists, follow the dedicated **break-glass process** with monitoring.
 
-**Bài học:** mức bảo mật của hệ thống không vượt quá mức bảo vệ của **đường phục hồi yếu nhất**.
+**Lesson:** a system's security level never exceeds the protection of its **weakest recovery path**.
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-**“Có MFA là chống phishing.”** Không đúng. Mã TOTP, SMS OTP và push thông thường có thể bị lừa chuyển tiếp hoặc chấp thuận sai yêu cầu.
+**"Having MFA means phishing-resistant."** Incorrect. TOTP, SMS OTP, and regular push prompts can be tricked into relaying or mis-approving requests.
 
-**“Number matching biến push thành phishing-resistant.”** Không đúng theo nghĩa ràng buộc mật mã với verifier. Nó giúp giảm xác nhận nhầm nhưng vẫn có thể bị xã hội hóa.
+**"Number matching turns push into phishing-resistant."** Incorrect in the sense of cryptographic verifier binding. It reduces accidental taps yet can still be socially engineered.
 
-**“Passkey đồng bộ không chống phishing.”** Không đúng. WebAuthn vẫn ràng buộc RP ID/origin; điểm khác biệt là mô hình xuất khóa và quản lý đồng bộ.
+**"Synced passkeys are not phishing-resistant."** Incorrect. WebAuthn still binds RP ID/origin; the difference lies in key exportability and sync management.
 
-**“Mọi khóa FIDO2 đều đáp ứng AAL3.”** Không đúng. Còn yêu cầu về khóa không xuất được, bảo vệ phần cứng, UV, validation và các thành phần khác của AAL3.
+**"Every FIDO2 key satisfies AAL3."** Incorrect. Non-exportable keys, hardware protection, UV, validation, and other AAL3 components still apply.
 
-**“Nếu người dùng đã đăng ký security key thì phiên hiện tại an toàn.”** Không đúng. Phải xác minh **phương thức thực sự đã dùng** cho phiên và thời điểm đó.
+**"If a user has a security key registered, their current session is safe."** Incorrect. You must verify the **actual method used** for that session and timestamp.
 
-**“Tài khoản quản trị ít đăng nhập nên không cần cưỡng chế.”** Không đúng. Hậu quả của một lần chiếm quyền có thể rất lớn, dù tần suất đăng nhập thấp.
+**"Admin accounts rarely log in so enforcement isn't needed."** Incorrect. The blast radius of a single compromise can be massive regardless of login frequency.
 
-**“Đăng nhập bằng WebAuthn thì mọi giao dịch đều đã được phê duyệt.”** Không đúng. Cần authorization và có thể cần transaction-specific approval cho hành động nhạy cảm.
+**"Logging in with WebAuthn means every transaction is approved."** Incorrect. Authorization and potentially transaction-specific approval are needed for sensitive actions.
 
-**“Nếu mất khóa thì có thể tắt MFA vài ngày.”** Không nên là quy trình mặc định. Recovery phải được bảo vệ theo mức rủi ro và không tạo lối đi vòng vô thời hạn.
+**"If a key is lost, MFA can be disabled for a few days."** Should not be default procedure. Recovery must be risk-protected without creating open-ended bypasses.
 
-**“Chỉ cần bật policy ở trang login.”** Không đủ. API, SSO, phiên cũ, recovery, kênh đăng nhập phụ và điểm cấp quyền tại RP cũng phải được kiểm soát.
+**"Enabling policy on the login page is enough."** Insufficient. APIs, SSO, old sessions, recovery, secondary login channels, and RP authorization points must all be controlled.
 
-## 16. Checklist phê duyệt chính sách
+## 16. Policy Approval Checklist
 
-- [ ] Đã xác định nhóm rủi ro cao dựa trên **quyền và thiệt hại tiềm tàng**, không chỉ tên chức danh.
-- [ ] Phân biệt chính sách theo tài khoản với chính sách theo **tài nguyên/hành động nhạy cảm**.
-- [ ] Ghi rõ những phương thức **phishing-resistant được phép**, không chỉ yêu cầu “bật MFA”.
-- [ ] Biết TOTP, SMS OTP và push number matching **không mặc nhiên** đáp ứng yêu cầu.
-- [ ] Chọn yêu cầu AAL và thuộc tính authenticator phù hợp; không suy ra AAL3 chỉ từ từ “device-bound”.
-- [ ] Với WebAuthn, verifier kiểm chứng challenge, origin, RP ID, chữ ký, account/credential binding và UV khi yêu cầu.
-- [ ] Nếu cần khóa không xuất được, đánh giá BE/BS, attestation/phần cứng và nguồn cấp phát phù hợp.
-- [ ] RP xác minh kết quả định danh từ IdP theo hợp đồng; không tin client flag hoặc `amr=mfa` mơ hồ.
-- [ ] Đã kiểm thử mọi đường tạo phiên: SSO, ứng dụng, API, legacy login và remembered device.
-- [ ] Không cho đăng ký authenticator mới bằng đường xác minh yếu hơn mức đã yêu cầu.
-- [ ] Có phương thức dự phòng và recovery an toàn, gồm quy trình break-glass nếu cần.
-- [ ] Phiên nhạy cảm có thời hạn, cơ chế thu hồi và quy tắc step-up/freshness phù hợp.
-- [ ] Thao tác nhạy cảm còn được kiểm soát bằng **authorization và transaction binding**.
-- [ ] Đã chuẩn bị hỗ trợ tiếp cận cho người không có smartphone hoặc không dùng được sinh trắc.
-- [ ] Có rollout theo nhóm, thử nghiệm thiết bị/IdP/RP và kế hoạch xử lý khóa oan.
-- [ ] Có audit/metrics về phương thức **thực sự được sử dụng**, fallback bị chặn và recovery.
-- [ ] Ngoại lệ có owner, phạm vi và thời hạn; không âm thầm giảm yêu cầu nhóm rủi ro cao.
-- [ ] Đã thử toàn bộ các trường hợp trong ma trận kiểm thử trước khi cưỡng chế rộng.
+- [ ] High-risk groups identified by **permissions and potential damage**, not only job titles.
+- [ ] Account-level policy distinguished from **sensitive resource/action** policy.
+- [ ] Explicit list of **permitted phishing-resistant methods**, not merely "MFA enabled."
+- [ ] Clear understanding that TOTP, SMS OTP, and push number matching **do not inherently** satisfy the requirement.
+- [ ] Chosen appropriate AAL and authenticator properties; not inferring AAL3 from the word "device-bound" alone.
+- [ ] For WebAuthn, verifier checks challenge, origin, RP ID, signature, account/credential binding, and UV when required.
+- [ ] If non-exportable keys are needed, evaluated BE/BS, attestation/hardware, and provisioning sources appropriately.
+- [ ] RP verifies identity assertions from IdP per contract; does not trust client flags or vague `amr=mfa`.
+- [ ] Tested all session-creation paths: SSO, apps, APIs, legacy logins, and remembered devices.
+- [ ] Disallows enrolling new authenticators via weaker verification than required.
+- [ ] Secure fallback and recovery exist, including break-glass procedures if needed.
+- [ ] Sensitive sessions have lifetimes, revocation mechanisms, and step-up/freshness rules.
+- [ ] Sensitive operations are also governed by **authorization and transaction binding**.
+- [ ] Accessibility support prepared for users without smartphones or unable to use biometrics.
+- [ ] Phased group rollout, device/IdP/RP testing, and false-lockout handling plan ready.
+- [ ] Audits/metrics track methods **actually used**, blocked fallbacks, and recoveries.
+- [ ] Exceptions have owner, scope, and expiration; never silently lower high-risk group requirements.
+- [ ] Tested all cases in the test matrix prior to broad enforcement.
 
-**Kết luận:** Một chính sách chống phishing cho nhóm rủi ro cao không dừng ở câu “mọi người phải bật MFA”. Chính sách phải **xác định nhóm/tài nguyên có rủi ro**, **chỉ chấp nhận bằng chứng xác thực có ràng buộc mật mã phù hợp**, **buộc IdP và RP kiểm tra mức xác thực thực tế**, đồng thời bảo vệ **enrollment, recovery, phiên và hành động nhạy cảm**. WebAuthn/FIDO2 là lựa chọn phổ biến để đáp ứng yêu cầu phishing resistance, nhưng cách chọn synced/device-bound, bảo vệ thiết bị, mức AAL và khả năng phục hồi phải dựa trên rủi ro cụ thể. Nếu toàn bộ các đường truy cập, phê duyệt và khôi phục đều giữ cùng mức bảo vệ, tổ chức mới có thể giảm thực chất nguy cơ chiếm tài khoản qua lừa đảo.
+**Conclusion:** A phishing-resistant policy for high-risk groups does not stop at "everyone must turn on MFA." Policy must **identify high-risk groups/resources**, **accept only cryptographically verifier-bound proof**, **require IdP and RP to verify actual authentication levels**, and protect **enrollment, recovery, sessions, and sensitive actions**. WebAuthn/FIDO2 is a common choice for phishing resistance, yet choosing synced vs. device-bound, device protection, AAL tier, and recoverability must rest on specific risks. Only when every access, approval, and recovery path maintains the same protection level can an organization substantially reduce phishing-driven account takeover.
 
-### Tài liệu tham khảo tiêu chuẩn
+### Standards References
 
 - [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html)
 - [NIST SP 800-63B-4 — Authenticator Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/)

@@ -1,275 +1,275 @@
-# Rotation compliance trong PAM
+# Rotation compliance in PAM
 
-Một dashboard hiển thị “100% job rotation thành công” chưa đủ để kết luận hệ thống đã tuân thủ chính sách luân chuyển credential. Job có thể chỉ cập nhật mật khẩu trong vault, trong khi hệ thống đích vẫn dùng giá trị cũ; ứng dụng có thể chưa nhận credential mới; hoặc credential cũ vẫn còn dùng được sau hạn thu hồi.
+A dashboard displaying "100% rotation jobs succeeded" is insufficient to conclude the system complies with credential rotation policy. A job may have updated only the password in the vault while the target system still uses the old value; applications may not yet have picked up the new credential; or the old credential may remain usable past its revocation deadline.
 
-**Rotation compliance** là mức độ đáp ứng các yêu cầu luân chuyển credential đã được định nghĩa cho một phạm vi tài sản và một thời điểm hoặc kỳ đo cụ thể. Chỉ số này phải nối được ba yếu tố: yêu cầu cần thực hiện, kết quả thực tế trên hệ thống và bằng chứng kiểm chứng kết quả.
+**Rotation compliance** is the degree to which defined credential rotation requirements are satisfied for a specific asset scope and point in time or measurement period. This metric must connect three elements: the requirement to be met, actual state on the systems, and verification evidence confirming the result.
 
-Trong Privileged Access Management (PAM), mục tiêu của phép đo là phát hiện nơi credential đặc quyền tồn tại quá lâu, luân chuyển không hoàn tất hoặc không có đủ bằng chứng. Con số phần trăm chỉ có ích khi đội vận hành có thể truy ngược từng trường hợp không đạt để xử lý.
+In Privileged Access Management (PAM), the goal of measurement is pinpointing where privileged credentials live too long, rotations fail to complete, or evidence is insufficient. Percentages are useful only when operations teams can trace back each non-compliant case for remediation.
 
-## 1. Phân biệt rotation, kiểm chứng rotation và tuân thủ
+## 1. Distinguishing rotation, rotation verification, and compliance
 
-Rotation là quá trình thay thế một credential hoặc thế hệ credential bằng một thế hệ mới. Tùy loại credential, quá trình có thể bao gồm tạo mật khẩu mới, cấp API key mới, thay khóa SSH, cấp certificate mới hoặc phát hành một credential động có thời hạn.
+Rotation is the process of replacing a credential or credential generation with a new generation. Depending on credential type, this may involve generating a new password, issuing a new API key, replacing SSH keys, issuing a new certificate, or minting a short-lived dynamic credential.
 
-Kiểm chứng rotation là xác nhận kết quả cần thiết đã thực sự xảy ra. Ví dụ, credential mới được hệ thống đích chấp nhận, các bên sử dụng cần thiết đã chuyển sang thế hệ mới và credential cũ đã bị vô hiệu hóa hoặc hết hiệu lực theo chính sách.
+Rotation verification confirms that required outcomes actually occurred. For example, the new credential is accepted by the target system, required consumers have switched to the new generation, and the old credential has been disabled or expired per policy.
 
-Tuân thủ rotation là đối chiếu kết quả đã kiểm chứng với yêu cầu về phạm vi, thời hạn và điều kiện hoàn thành. Vì vậy, có thể tồn tại cả ba tình huống sau:
+Rotation compliance compares verified results against scope, deadline, and completion criteria. Consequently, all three situations can exist:
 
-- Rotation được khởi chạy nhưng thất bại: chưa có bằng chứng đáp ứng yêu cầu.
-- Rotation hoàn tất nhưng trễ hạn: trạng thái hiện tại có thể đã được khắc phục, song nghĩa vụ đúng hạn của kỳ đo vẫn bị vi phạm.
-- Rotation hoàn tất đúng hạn nhưng không nằm trong phạm vi đang được đo: không được cộng vào tử số của phạm vi đó.
+- Rotation triggered but failed: no evidence meeting the requirement.
+- Rotation completed but late: current state may now be remediated, yet the period's on-time obligation was violated.
+- Rotation completed on time but outside the measured scope: cannot be added to that scope's numerator.
 
-Không lấy thời điểm cập nhật bản ghi trong vault làm mặc định cho thời điểm hoàn thành rotation. Thời điểm hoàn thành phải là lúc tất cả điều kiện bắt buộc của chính sách đã đạt và có bằng chứng xác nhận.
+Do not default to using the vault record update timestamp as the rotation completion time. Completion time must be when all mandatory policy conditions are met and backed by verification evidence.
 
-### Không áp một chu kỳ chung cho mọi credential
+### Do not apply one uniform schedule to every credential
 
-Bài học này không đặt ra một số ngày luân chuyển áp dụng cho mọi hệ thống. Chu kỳ, thời hạn và cơ chế rotation cần xuất phát từ loại credential, mức đặc quyền, mức độ phơi lộ, khả năng tích hợp và chính sách của tổ chức.
+This lesson does not prescribe a fixed number of rotation days for all systems. Cycles, deadlines, and rotation mechanisms must derive from credential type, privilege level, exposure, integration capability, and organizational policy.
 
-Credential đặc quyền dùng chung, secret của dịch vụ, SSH key, certificate ngắn hạn và tài khoản người dùng có các đặc điểm khác nhau. Đặc biệt, không suy từ chỉ số rotation của secret đặc quyền thành yêu cầu đổi định kỳ mọi mật khẩu người dùng.
+Shared privileged credentials, service secrets, SSH keys, short-lived certificates, and human user accounts have different properties. In particular, do not extrapolate a privileged secret rotation metric into a requirement for periodic forced changes of every human user password.
 
-Một chính sách chưa xác định rõ đối tượng hoặc điều kiện hoàn thành sẽ tạo ra một phép đo không rõ nghĩa, dù dashboard vẫn tính được phần trăm.
+A policy without clearly defined subjects and completion criteria creates an ambiguous metric, even if the dashboard still calculates a percentage.
 
-## 2. Chọn đúng đơn vị đo
+## 2. Choosing the right measurement unit
 
-Đơn vị đo cần gắn với đối tượng có thể luân chuyển và có vòng đời độc lập. Một lựa chọn thường dùng là **credential logic**: một credential thuộc một hệ thống có thẩm quyền xác thực, được nhận diện bằng mã ổn định trong inventory.
+The measurement unit must bind to an object capable of rotating with an independent lifecycle. A common choice is a **logical credential**: a credential belonging to an authoritative authentication system, identified by a stable ID in inventory.
 
-Ví dụ, credential của tài khoản dịch vụ `svc-reporting` trên một cụm cơ sở dữ liệu có thể được cấp cho nhiều ứng dụng tiêu thụ. Trong phép đo theo credential, đó vẫn là một credential logic; các ứng dụng là những dependency cần kiểm chứng khi chuyển đổi.
+For example, the credential for service account `svc-reporting` on a database cluster may be provisioned to multiple consuming applications. When measuring by credential, it remains one logical credential; the applications are dependencies requiring verification during cutover.
 
-Cần phân biệt:
+Distinguish between:
 
-| Đối tượng | Ý nghĩa trong phép đo |
+| Object | Meaning in measurement |
 |---|---|
-| Tài khoản đặc quyền | Danh tính được cấp quyền; có thể sở hữu nhiều credential |
-| Credential logic | Đối tượng vòng đời mà chính sách rotation áp dụng |
-| Thế hệ credential | Một phiên bản cụ thể của mật khẩu, key hoặc certificate |
-| Bản sao trong vault hoặc cache | Nơi lưu hoặc phân phối một thế hệ; không tự tạo thêm một credential logic |
-| Consumer | Ứng dụng, agent, tác vụ hoặc người dùng sử dụng credential |
-| Nghĩa vụ rotation | Một yêu cầu cụ thể, có điều kiện đáp ứng và hạn hoàn thành |
-| Lần thử rotation | Một attempt thực thi; có thể có nhiều attempt cho cùng một nghĩa vụ |
+| Privileged account | Identity granted privileges; may own multiple credentials |
+| Logical credential | Lifecycle object to which rotation policy applies |
+| Credential generation | Specific version of a password, key, or certificate |
+| Vault copy or cache | Storage or distribution copy of a generation; does not create another logical credential |
+| Consumer | Application, agent, job, or user utilizing the credential |
+| Rotation obligation | Specific requirement with completion criteria and due deadline |
+| Rotation attempt | Execution attempt; multiple attempts may exist for one obligation |
 
-Một tài khoản có hai API key đồng thời hoạt động không nhất thiết chỉ có một nghĩa vụ rotation. Chính sách cần xác định mỗi key có vòng đời riêng hay hai key là hai thế hệ trong cùng một quy trình chuyển đổi.
+An account with two simultaneously active API keys does not necessarily have only one rotation obligation. Policy must specify whether each key has its own lifecycle or both keys are generations within a single cutover workflow.
 
-Ngược lại, đếm mỗi lần retry như một rotation độc lập có thể làm số lượng “thành công” tăng mà số credential thực sự được bảo vệ không thay đổi.
+Conversely, counting every retry as an independent rotation can inflate "success" counts while the number of protected credentials remains unchanged.
 
-Đối với certificate hoặc credential động, cần xác định rõ điều gì đang được kiểm soát: tuổi của từng lease, khả năng gia hạn hoặc cấp mới, việc hết hiệu lực của lease cũ, hay rotation của credential gốc dùng để cấp lease. Không gộp các đối tượng này vào một tỷ lệ nếu chúng có điều kiện đạt khác nhau.
+For certificates or dynamic credentials, clarify what is controlled: age of each lease, renewal or issuance capability, expiration of old leases, or rotation of the root credential used to mint leases. Do not combine these objects into one rate if they have different pass conditions.
 
-## 3. Định nghĩa hợp đồng đo trước khi xây dashboard
+## 3. Defining the measurement contract before building dashboards
 
-Một bản định nghĩa chỉ số rotation compliance nên trả lời tối thiểu các câu hỏi sau:
+A rotation compliance metric definition should answer at minimum:
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question that must be answered |
 |---|---|
-| Phạm vi | Credential nào thuộc phạm vi PAM, môi trường nào và hệ thống nào? |
-| Chủ sở hữu | Ai chịu trách nhiệm credential, consumer và chính sách? |
-| Yêu cầu định kỳ | Tuổi tối đa hoặc lịch rotation được tính từ mốc nào? |
-| Yêu cầu theo sự kiện | Sự kiện nào bắt buộc rotation, với thời hạn bao lâu? |
-| Điều kiện hoàn thành | Có cần cập nhật đích, chuyển consumer và vô hiệu hóa thế hệ cũ không? |
-| Khoảng chuyển tiếp | Hai thế hệ được cùng hoạt động trong bao lâu, nếu được phép? |
-| Bằng chứng | Nguồn nào xác nhận mỗi điều kiện và bằng chứng có thời hạn sử dụng không? |
-| Ngoại lệ | Ai phê duyệt, áp dụng cho đối tượng nào và hết hạn khi nào? |
-| Dữ liệu thiếu | Được hiển thị là chưa biết hay bị coi nhầm là đạt? |
-| Thời gian | Dùng múi giờ nào, thời điểm chốt nào và có chấp nhận dữ liệu đến trễ không? |
-| Thay đổi phạm vi | Credential mới phát hiện, decommission hoặc chuyển owner được ghi nhận thế nào? |
+| Scope | Which credentials are in PAM scope, which environments, and which systems? |
+| Owner | Who is accountable for the credential, consumers, and policy? |
+| Periodic requirement | Maximum age or schedule calculated from which baseline timestamp? |
+| Event-driven requirement | Which events mandate rotation, and within what response deadline? |
+| Completion criteria | Must the target be updated, consumers switched, and old generation disabled? |
+| Transition window | How long may two generations coexist simultaneously, if permitted? |
+| Evidence | Which sources verify each condition, and does evidence expire? |
+| Exceptions | Who approves, which entities are covered, and when do they expire? |
+| Missing data | Displayed as unknown or misclassified as passing? |
+| Time | Which time zone, cutoff timestamp, and are late-arriving data accepted? |
+| Scope changes | How are newly discovered, decommissioned, or transferred credentials recorded? |
 
-Yêu cầu theo sự kiện có thể bao gồm rotation sau khi tiết lộ credential cho một phiên truy cập, sau sự cố nghi lộ secret, sau khi kết thúc quyền truy cập của bên thứ ba hoặc sau một thay đổi ownership. Chỉ đưa sự kiện vào phép đo khi chính sách của tổ chức quy định rõ trigger và điều kiện hoàn thành.
+Event-driven requirements may include rotation after credential exposure in an access session, suspected secret compromise, third-party access termination, or ownership transfer. Include event triggers in measurement only when organizational policy explicitly defines triggers and completion conditions.
 
-Không dùng deadline định kỳ để thay thế deadline theo sự kiện. Một credential còn nhiều ngày trước lịch rotation thông thường vẫn có thể đang vi phạm yêu cầu rotation khẩn cấp.
+Do not substitute periodic deadlines for event-driven deadlines. A credential with many days remaining before its routine rotation schedule may still be violating an urgent event-driven rotation requirement.
 
-Mọi ngưỡng trong bài là ví dụ minh họa, không phải chuẩn áp dụng chung hay cam kết của một sản phẩm PAM.
+All thresholds in this lesson are illustrative examples, not universal standards or commitments of any PAM product.
 
-## 4. Xác định đúng thời điểm hoàn thành
+## 4. Determining the exact completion timestamp
 
-Với một secret tĩnh được nhiều ứng dụng sử dụng, quy trình logic có thể được mô tả như sau:
+For a static secret used by multiple applications, a logical workflow can be described as:
 
 ```text
-Yêu cầu được tạo
-  -> thế hệ mới được tạo và áp dụng tại hệ thống đích
-  -> consumer bắt buộc nhận thế hệ mới
-  -> kiểm chứng đường truy cập cần thiết bằng thế hệ mới
-  -> vô hiệu hóa thế hệ cũ theo điều kiện chuyển tiếp
-  -> lưu bằng chứng và xác nhận hoàn thành
+Obligation created
+  -> new generation created and applied at target system
+  -> required consumers receive new generation
+  -> verify required access path with new generation
+  -> disable old generation per transition conditions
+  -> store evidence and confirm completion
 ```
 
-Thứ tự kỹ thuật cụ thể tùy hệ thống. Ví dụ, mô hình hỗ trợ hai key có thể tạo key mới trước, chuyển consumer rồi thu hồi key cũ. Hệ thống chỉ hỗ trợ một mật khẩu có thể cần một phương án cập nhật và khôi phục khác.
+Exact technical ordering varies by system. For instance, a dual-key model can generate a new key first, migrate consumers, and then revoke the old key. Systems supporting only a single password may require a different update and recovery strategy.
 
-Phép đo phải bám vào điều kiện kiểm soát, không ép mọi hệ thống chạy cùng một sequence.
+Measurement must track the control conditions, rather than forcing every system into the exact same execution sequence.
 
-### Ví dụ: job đã thành công nhưng nghĩa vụ chưa hoàn thành
+### Example: job succeeded but obligation incomplete
 
-Một credential được phép tồn tại hai thế hệ trong thời gian chuyển tiếp 15 phút:
+A credential is permitted dual active generations during a 15-minute transition window:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 |---|---|
-| 09:00 | Job tạo thế hệ mới |
-| 09:02 | Vault ghi nhận giá trị mới |
-| 09:04 | Hệ thống đích chấp nhận credential mới |
-| 09:08 | Consumer bắt buộc chuyển sang thế hệ mới và được kiểm chứng |
-| 09:12 | Thế hệ cũ bị vô hiệu hóa và có bằng chứng xác nhận |
+| 09:00 | Job generates new generation |
+| 09:02 | Vault records new value |
+| 09:04 | Target system accepts new credential |
+| 09:08 | Required consumers switch to new generation and are verified |
+| 09:12 | Old generation disabled with confirmation evidence |
 
-Nếu hợp đồng yêu cầu tất cả các điều kiện trên, thời điểm hoàn thành là 09:12. Không lấy 09:02 chỉ vì đó là lúc job trả về thành công.
+If the contract requires all conditions above, completion time is 09:12. Do not pick 09:02 merely because that is when the job returned success.
 
-Nếu deadline là 09:10, rotation hoàn tất trễ hai phút. Nếu deadline là 09:15, rotation hoàn tất đúng hạn. Việc khoảng chuyển tiếp vẫn hợp lệ không tự động nới deadline của nghĩa vụ; chính sách phải nói rõ quan hệ giữa hai giới hạn này.
+If the deadline is 09:10, rotation completed two minutes late. If the deadline is 09:15, rotation completed on time. A still-valid transition window does not automatically extend the obligation deadline; policy must clarify the relationship between those two limits.
 
-### Không kiểm chứng bằng cách đưa secret vào hệ thống đo
+### Do not verify by putting secrets into the measurement system
 
-Kho bằng chứng có thể lưu mã credential, mã thế hệ, mã rotation, thời điểm, nguồn sự kiện và kết quả kiểm chứng. Nó không cần lưu mật khẩu, private key, token hay nội dung secret.
+The evidence store may save credential IDs, generation IDs, rotation IDs, timestamps, event sources, and verification outcomes. It does not need passwords, private keys, tokens, or secret values.
 
-Để xác nhận credential cũ không còn hiệu lực, ưu tiên bằng chứng thu hồi, trạng thái vòng đời hoặc một phép kiểm tra được kiểm soát theo thiết kế của hệ thống. Không thử đăng nhập liên tục bằng credential cũ trên production vì có thể gây khóa tài khoản, nhiễu giám sát hoặc gián đoạn dịch vụ.
+To confirm the old credential is no longer valid, prefer revocation evidence, lifecycle status, or a controlled verification check per system design. Do not repeatedly attempt logins with old credentials against production, as that can lock accounts, pollute monitoring, or disrupt services.
 
-## 5. Tính deadline và đánh giá tại một thời điểm
+## 5. Calculating deadlines and evaluating at a point in time
 
-Gọi thời điểm chốt dữ liệu là `T`. Mọi trạng thái trong báo cáo phải được hiểu là trạng thái tại `T`, không phải kết quả của một truy vấn đang thay đổi liên tục.
+Let the data cutoff timestamp be `T`. Every status in the report must be understood as status at `T`, not the output of a continuously shifting live query.
 
-Với yêu cầu định kỳ, một mô hình đơn giản là:
+For periodic requirements, a simple model is:
 
 ```text
 periodic_due_at = policy_age_baseline_at + max_credential_age
 ```
 
-`policy_age_baseline_at` phải là mốc được chính sách chấp nhận, chẳng hạn thời điểm thế hệ hiện tại được kích hoạt và kiểm chứng. Không tự dùng `discovered_at` hoặc `imported_into_vault_at` nếu không có bằng chứng về tuổi credential.
+`policy_age_baseline_at` must be a policy-accepted timestamp, such as when the current generation was activated and verified. Do not automatically use `discovered_at` or `imported_into_vault_at` without evidence of credential age.
 
-Với yêu cầu theo sự kiện:
+For event-driven requirements:
 
 ```text
 event_due_at = triggering_event_at + allowed_response_time
 ```
 
-Một credential có thể có nhiều nghĩa vụ đồng thời. Deadline cần xử lý trước là deadline sớm nhất trong các nghĩa vụ còn mở, nhưng dashboard vẫn phải giữ từng nghĩa vụ để tránh mất lịch sử.
+One credential can hold multiple simultaneous obligations. The most urgent deadline to act upon is the earliest among open obligations, yet dashboards must still preserve each obligation individually to avoid losing history.
 
-Khi một rotation được chấp nhận là đã đáp ứng nhiều nghĩa vụ, phải có liên kết rõ ràng từ bằng chứng tới từng nghĩa vụ. Một rotation xảy ra trước sự kiện nghi lộ credential không thể tự động đáp ứng nghĩa vụ rotation được kích hoạt bởi sự kiện đó.
+When one rotation satisfies multiple obligations, clear links must connect evidence to each obligation. A rotation occurring before a suspected compromise event cannot automatically satisfy the obligation triggered by that event.
 
-### Các trường hợp cần xử lý rõ
+### Edge cases requiring explicit handling
 
-**Credential mới phát hiện, chưa biết lần rotation gần nhất:** hiển thị `UNKNOWN` hoặc một trạng thái onboarding được định nghĩa rõ. Không mặc định tuổi bằng không. Nếu có thời gian onboarding được phê duyệt, cần hiển thị riêng để người đọc biết đây chưa phải bằng chứng đạt chính sách thông thường.
+**Newly discovered credential with unknown last rotation:** display `UNKNOWN` or a clearly defined onboarding state. Do not default age to zero. If an approved onboarding grace period exists, display it separately so readers know this is not yet routine policy compliance evidence.
 
-**Credential chưa tới hạn:** chỉ được tính đạt tại thời điểm chốt nếu baseline và bằng chứng cần thiết hợp lệ, đồng thời không có nghĩa vụ theo sự kiện đang vi phạm. “Chưa thấy lỗi” không tương đương “đã xác minh đạt”.
+**Credential not yet due:** counted compliant at cutoff only if its baseline and required evidence are valid, and no event-driven obligation is in violation. "No error seen yet" is not equivalent to "verified compliant."
 
-**Credential decommission:** chỉ rời phạm vi đang hoạt động sau khi có bằng chứng phù hợp rằng quyền xác thực đã được vô hiệu hóa. Xóa bản ghi trong vault không chứng minh credential tại hệ thống đích đã ngừng sử dụng.
+**Decommissioned credential:** leaves active scope only after appropriate evidence confirms authentication capability is disabled. Deleting a vault entry does not prove the credential at the target system stopped working.
 
-**Đổi chính sách:** phải lưu phiên bản và thời điểm hiệu lực. Nếu tuổi tối đa bị rút ngắn, không chỉnh sửa âm thầm deadline lịch sử để làm thay đổi kết quả đã công bố.
+**Policy change:** store versions and effective timestamps. If maximum age is shortened, do not silently rewrite historical deadlines to alter previously published results.
 
-**Không có dữ liệu từ connector:** trạng thái cần phản ánh việc mất khả năng kiểm chứng. Không kéo dài vô hạn trạng thái đạt chỉ vì lần đồng bộ cuối cùng từng thành công.
+**Missing connector data:** status must reflect loss of verification capability. Do not extend passing status indefinitely merely because the last sync succeeded.
 
-## 6. Ba phép đo cốt lõi
+## 6. Three core measurements
 
-### 6.1. Tỷ lệ đạt tại thời điểm chốt
+### 6.1. Compliance rate at cutoff
 
-Phép đo này trả lời: trong các credential thuộc phạm vi tại `T`, bao nhiêu credential đang đáp ứng chính sách cơ sở và có bằng chứng hợp lệ?
+This measurement answers: among in-scope credentials at `T`, how many satisfy baseline policy and hold valid evidence?
 
 ```text
 Snapshot rotation compliance(T)
-  = số credential đạt chính sách tại T
-    / tổng credential thuộc phạm vi tại T
+  = credentials compliant with policy at T
+    / total in-scope credentials at T
     × 100%
 ```
 
-Một credential đạt phải đáp ứng toàn bộ điều kiện liên quan theo hợp đồng đo. Chẳng hạn, không quá tuổi tối đa, không vi phạm nghĩa vụ theo sự kiện và có bằng chứng kiểm chứng còn được chấp nhận.
+A compliant credential must satisfy all relevant criteria under the measurement contract—such as not exceeding maximum age, not violating event-driven obligations, and holding still-acceptable verification evidence.
 
-Credential thiếu bằng chứng vẫn nằm trong mẫu số của chỉ số tổng thể nếu nó thuộc phạm vi. Tách số lượng `UNKNOWN` để biết phần không đạt do không tuân thủ đã xác định và phần chưa thể đánh giá.
+Credentials lacking evidence stay in the overall denominator if in scope. Separate `UNKNOWN` counts to distinguish confirmed non-compliance from inability to assess.
 
-Nếu mẫu số bằng không, kết quả là `N/A`, kèm lý do không có đối tượng trong phạm vi. Không hiển thị 100% cho một phạm vi trống.
+If the denominator is zero, the result is `N/A`, along with the reason no entities exist in scope. Do not display 100% for an empty scope.
 
-### 6.2. Tỷ lệ hoàn thành đúng hạn theo kỳ
+### 6.2. On-time completion rate per period
 
-Phép đo này trả lời: trong các nghĩa vụ có deadline thuộc kỳ đo, bao nhiêu nghĩa vụ được đáp ứng đúng hạn?
+This measurement answers: among obligations due within the measurement period, how many were satisfied on time?
 
 ```text
 On-time rotation compliance
-  = số nghĩa vụ được kiểm chứng hoàn thành không muộn hơn deadline
-    / tổng nghĩa vụ đến hạn trong kỳ
+  = obligations verified complete no later than deadline
+    / total obligations due in the period
     × 100%
 ```
 
-Đơn vị ở đây là nghĩa vụ, không phải credential. Một credential có thể tạo nhiều nghĩa vụ trong kỳ; một lần rotation có thể đáp ứng nhiều nghĩa vụ nếu các điều kiện cho phép.
+The unit here is obligations, not credentials. One credential can generate multiple obligations in a period; one rotation can satisfy multiple obligations when conditions permit.
 
-Phải công bố rõ quy tắc ranh giới, ví dụ kỳ đo là `[period_start, period_end)`, còn hoàn thành đúng hạn là `completed_at <= due_at`.
+Publish boundary rules explicitly, e.g., measurement period is `[period_start, period_end)` and on-time completion is `completed_at <= due_at`.
 
-Một nghĩa vụ hoàn tất sau deadline vẫn là `LATE_COMPLETED` trong báo cáo đúng hạn. Không chuyển nó thành đúng hạn chỉ vì đã được khắc phục trước khi lập dashboard.
+An obligation completed past deadline remains `LATE_COMPLETED` in the on-time report. Do not convert it to on-time merely because it was remediated before the dashboard was generated.
 
-Đối với kỳ chưa kết thúc, chỉ so sánh những nghĩa vụ đã đến hạn tính tới `T`, và ghi rõ kết quả tạm thời. Không tính các nghĩa vụ còn deadline trong tương lai là đã thất bại.
+For an open, unfinished period, compare only obligations already due up to `T`, and label results provisional. Do not mark obligations with future deadlines as failed.
 
-### 6.3. Backlog quá hạn tại thời điểm chốt
+### 6.3. Overdue backlog at cutoff
 
-Phép đo này trả lời: còn bao nhiêu nghĩa vụ đã qua deadline nhưng chưa được kiểm chứng hoàn thành?
+This measurement answers: how many obligations have passed their deadline without verified completion?
 
 ```text
 Overdue backlog(T)
-  = số nghĩa vụ chưa đáp ứng có due_at < T
+  = unsatisfied obligations with due_at < T
 ```
 
-Nên phân nhóm backlog theo thời gian quá hạn, mức rủi ro, owner và nguyên nhân. Ví dụ:
+Segment backlog by overdue duration, risk tier, owner, and root cause. For example:
 
-- Dưới một ngày.
-- Từ một ngày đến dưới ba ngày.
-- Từ ba ngày trở lên.
-- Chưa xác định được tuổi do thiếu deadline đáng tin cậy.
+- Under one day.
+- One day to under three days.
+- Three days or more.
+- Undetermined age due to missing reliable deadline.
 
-Nhóm cuối là vấn đề dữ liệu; không đưa nó vào một bucket tuổi ngẫu nhiên. Ngưỡng phân nhóm phải phù hợp thời hạn trong chính sách, nhất là đối với nghĩa vụ khẩn cấp có deadline tính bằng phút hoặc giờ.
+The final group is a data problem; do not place it in an arbitrary age bucket. Bucketing thresholds must match policy timelines, especially for emergency obligations with deadlines in minutes or hours.
 
-Ba phép đo bổ sung cho nhau. Snapshot có thể đã hồi phục sau một đợt xử lý backlog, trong khi tỷ lệ đúng hạn của kỳ vẫn thấp. Đây là hai cách nhìn hợp lệ về hiện tại và lịch sử.
+The three measurements complement each other. Snapshot compliance may recover after a backlog cleanup sprint while the period's on-time rate remains low. Both are valid views of current state and history.
 
-## 7. Ngoại lệ và chất lượng bằng chứng
+## 7. Exceptions and evidence quality
 
-### 7.1. Ngoại lệ được phê duyệt không đồng nghĩa đã rotation
+### 7.1. Approved exceptions do not equal rotated
 
-Một hệ thống cũ có thể chưa hỗ trợ rotation tự động hoặc một dịch vụ có thể cần trì hoãn để tránh gián đoạn. Ngoại lệ phải có đối tượng cụ thể, lý do, người phê duyệt, biện pháp bù trừ, thời điểm hết hạn và kế hoạch xử lý.
+A legacy system may lack automated rotation support or a service may need deferral to avoid downtime. Exceptions must specify target entity, justification, approver, compensating controls, expiration date, and remediation plan.
 
-Để tránh hiểu nhầm, nên công bố đồng thời:
+To avoid confusion, publish both side by side:
 
 ```text
 Strict compliance
-  = số credential đạt chính sách cơ sở / toàn bộ credential trong phạm vi
+  = credentials meeting baseline policy / all in-scope credentials
 
 Exception-adjusted compliance
-  = số credential đạt chính sách cơ sở
-    / (toàn bộ credential trong phạm vi - credential có ngoại lệ hợp lệ)
+  = credentials meeting baseline policy
+    / (all in-scope credentials - credentials with valid exceptions)
 ```
 
-Công thức thứ hai chỉ có ý nghĩa khi tập ngoại lệ được định nghĩa nhất quán, nằm trong phạm vi và không trùng với tập đạt dùng ở tử số. Nếu tổ chức dùng một định nghĩa khác, phải công bố chính xác công thức thay vì giữ cùng tên chỉ số.
+The second formula is meaningful only when the exception set is consistently defined, in scope, and disjoint from the passing set in the numerator. If an organization uses another definition, publish the exact formula instead of reusing the same metric name.
 
-Ngoại lệ hết hạn phải trở lại cơ chế đánh giá thông thường. Không gia hạn tự động hoặc chuyển thành “không áp dụng” để tránh tạo backlog.
+Expired exceptions must return to standard evaluation. Do not auto-renew or turn them into "not applicable" to avoid generating backlog.
 
-### 7.2. Ví dụ snapshot với 100 credential
+### 7.2. Snapshot example with 100 credentials
 
-Giả sử tại thời điểm chốt có 100 credential trong phạm vi. Các nhóm sau được phân loại loại trừ lẫn nhau để trình bày:
+Suppose at cutoff there are 100 credentials in scope. The following mutually exclusive categories are used for presentation:
 
-| Nhóm | Số lượng | Đóng góp vào tử số strict |
+| Group | Count | Contribution to strict numerator |
 |---|---:|---:|
-| Đạt chính sách cơ sở và đủ bằng chứng | 82 | 82 |
-| Không đạt chính sách cơ sở nhưng có ngoại lệ còn hiệu lực | 5 | 0 |
-| Quá hạn, chưa hoàn thành, không thuộc nhóm khác | 4 | 0 |
-| Thiếu dữ liệu để xác định trạng thái | 6 | 0 |
-| Có kết quả rotation lỗi chưa khắc phục, không thuộc nhóm khác | 3 | 0 |
-| Tổng | 100 | 82 |
+| Meets baseline policy with complete evidence | 82 | 82 |
+| Fails baseline policy but holds active exception | 5 | 0 |
+| Overdue, incomplete, not in other groups | 4 | 0 |
+| Insufficient data to determine status | 6 | 0 |
+| Unremediated failed rotation result, not in other groups | 3 | 0 |
+| Total | 100 | 82 |
 
-Khi đó:
+Then:
 
 ```text
 Strict compliance             = 82 / 100 × 100% = 82%
-Exception-adjusted compliance  = 82 / 95 × 100%  ≈ 86,32%
+Exception-adjusted compliance = 82 / 95 × 100%  ≈ 86.32%
 Known-state coverage          = 94 / 100 × 100% = 94%
 ```
 
-Coverage 94% chỉ có nghĩa 94 credential có đủ dữ liệu để phân loại theo mô hình này. Nó không có nghĩa 94 credential đã tuân thủ hoặc 94 credential có bằng chứng rotation thành công.
+94% coverage means only that 94 credentials have enough data to classify under this model. It does not mean 94 credentials are compliant or have successful rotation evidence.
 
-Trong dữ liệu vận hành, một credential có thể vừa rotation lỗi vừa quá hạn. Cần giữ các nhãn nguyên nhân riêng và có quy tắc chọn nhóm hiển thị chính, để bảng tổng không đếm trùng.
+In operational data, one credential may simultaneously have a failed rotation and be overdue. Keep individual root-cause labels alongside a priority rule for selecting the primary display bucket so summary tables do not double-count.
 
-### 7.3. Tách độ phủ kiểm chứng thành công
+### 7.3. Separating successful verification coverage
 
-Nếu cần đo bằng chứng rotation thành công, dùng một chỉ số riêng, chẳng hạn:
+If measuring successful rotation evidence is needed, use a dedicated metric such as:
 
 ```text
 Verified-rotation evidence coverage
-  = số credential có bằng chứng rotation được chấp nhận theo chính sách
-    / số credential cần loại bằng chứng đó
+  = credentials with policy-accepted rotation evidence
+    / credentials requiring that type of evidence
 ```
 
-Không đổi tên chỉ số này thành compliance nếu chưa đối chiếu deadline, scope và nghĩa vụ theo sự kiện.
+Do not rename this metric to compliance without reconciling deadlines, scope, and event-driven obligations.
 
-## 8. Thiết kế dữ liệu có thể truy vết
+## 8. Designing traceable data
 
-Một pipeline đo rotation compliance cần giữ được liên kết giữa inventory, chính sách, nghĩa vụ, lần thực thi và bằng chứng.
+A rotation compliance pipeline must preserve links across inventory, policy, obligations, executions, and evidence.
 
-Ví dụ dưới đây là một cấu trúc minh họa, không phải schema của một sản phẩm PAM:
+The example below is an illustrative structure, not a specific PAM product's schema:
 
 ```json
 {
@@ -290,51 +290,51 @@ Ví dụ dưới đây là một cấu trúc minh họa, không phải schema c�
 }
 ```
 
-`not_before_at` là thời điểm sớm nhất mà một kết quả được phép đáp ứng nghĩa vụ theo định nghĩa kiểm soát. Với nghĩa vụ sau sự kiện, mốc này ngăn việc dùng rotation trước sự kiện để đáp ứng yêu cầu mới.
+`not_before_at` is the earliest timestamp at which an outcome may satisfy the obligation per control definition. For event-driven obligations, this prevents using an earlier pre-event rotation to satisfy the new requirement.
 
-Các trường kiểm chứng chỉ là ví dụ của một loại secret tĩnh. Nếu một chính sách không yêu cầu chuyển consumer theo cách này hoặc credential cũ hết hiệu lực tự động, cần dùng bằng chứng tương ứng thay vì bịa các timestamp cho đủ schema.
+The verification fields are merely an example for one static secret type. If a policy does not require consumer cutover in this manner or old credentials expire automatically, use appropriate evidence rather than fabricating timestamps to fill a schema.
 
-Những dữ liệu quan trọng khác gồm:
+Other critical data include:
 
-- Mức rủi ro và độ nhạy của hệ thống đích.
-- Owner của credential và owner của consumer.
-- Loại credential và cơ chế rotation.
-- Mã các attempt, kết quả và nguyên nhân lỗi.
-- Nguồn bằng chứng, thời gian sự kiện và thời gian thu thập.
-- Mã ngoại lệ cùng thời điểm hiệu lực và hết hạn.
-- Trạng thái decommission và bằng chứng vô hiệu hóa.
-- Phiên bản thuật toán đánh giá và thời điểm snapshot.
+- Risk tier and sensitivity of the target system.
+- Credential owner and consumer owners.
+- Credential type and rotation mechanism.
+- Attempt IDs, outcomes, and failure reasons.
+- Evidence source, event timestamp, and collection timestamp.
+- Exception IDs alongside effective and expiration timestamps.
+- Decommission status and disablement evidence.
+- Evaluation algorithm version and snapshot timestamp.
 
-Mã thế hệ là định danh không chứa secret, được cấp từ hệ thống vòng đời hoặc inventory. Không tự lấy hash của một mật khẩu yếu để làm mã công khai, vì cách đó có thể tạo thêm dữ liệu hỗ trợ đoán mật khẩu.
+Generation IDs are secret-free identifiers issued by the lifecycle system or inventory. Do not hash a weak password to create a public identifier, as that can create extra data aiding password guessing.
 
-### Thời gian sự kiện và thời gian ingest
+### Event time and ingest time
 
-Một sự kiện có thể xảy ra trước deadline nhưng được thu thập sau deadline. Vì vậy, cần phân biệt:
+An event may occur before the deadline yet be collected after the deadline. Therefore, distinguish:
 
 ```text
-event_at     = thời điểm hành động kiểm soát thực sự xảy ra
-ingested_at  = thời điểm pipeline nhận được sự kiện
+event_at     = timestamp when the control action actually occurred
+ingested_at  = timestamp when the pipeline received the event
 ```
 
-Báo cáo có thể dùng khoảng chờ dữ liệu đến trễ trước khi chốt. Khi bổ sung dữ liệu sau khi đã công bố, phải lưu phiên bản điều chỉnh và lý do; không viết lại báo cáo mà không để lại dấu vết.
+Reports can apply a late-data wait window before finalizing. When adding data after publication, record a revision version and reason; do not overwrite reports without an audit trail.
 
-Timestamp từ nguồn không đồng bộ đồng hồ hoặc không có provenance không nên tự động được chấp nhận. Việc đưa dữ liệu về UTC giúp so sánh nhất quán nhưng không sửa được một đồng hồ nguồn sai.
+Timestamps from unsynchronized clocks or lacking provenance should not be automatically accepted. Normalizing data to UTC ensures consistent comparison, but cannot fix a wrong source clock.
 
-## 9. Ví dụ tính tỷ lệ đúng hạn bằng SQL
+## 9. SQL example for calculating on-time rate
 
-Giả sử pipeline đã tạo bảng đánh giá `rotation_obligation_evaluation` với đúng một dòng cho mỗi nghĩa vụ trong một snapshot. Bảng có các trường:
+Suppose the pipeline produces an evaluation table `rotation_obligation_evaluation` with exactly one row per obligation per snapshot. The table has fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `snapshot_id` | Mã snapshot cố định |
-| `obligation_id` | Định danh nghĩa vụ duy nhất trong snapshot |
-| `due_at` | Deadline được chính sách áp dụng |
-| `not_before_at` | Mốc sớm nhất chấp nhận kết quả cho nghĩa vụ |
-| `completed_at` | Mốc hoàn thành đầy đủ theo bằng chứng |
-| `accepted_evidence` | Pipeline đã chấp nhận bằng chứng theo chính sách |
-| `risk_tier` | Nhóm rủi ro phục vụ phân tích |
+| `snapshot_id` | Fixed snapshot identifier |
+| `obligation_id` | Unique obligation identifier within snapshot |
+| `due_at` | Policy-applied deadline |
+| `not_before_at` | Earliest accepted completion time for the obligation |
+| `completed_at` | Full completion timestamp per evidence |
+| `accepted_evidence` | Pipeline accepted evidence under policy |
+| `risk_tier` | Risk tier for analytical slicing |
 
-Ví dụ SQL sau dùng cú pháp PostgreSQL và dữ liệu mô hình minh họa. Nó không phải lệnh chạy trực tiếp trên một hệ thống PAM cụ thể. Snapshot `demo-2026-11-08` được giả định đã chốt tại 00:00 UTC ngày 08/11/2026, sau khi toàn bộ deadline trong kỳ đo đã trôi qua.
+The following SQL example uses PostgreSQL syntax and illustrative modeled data. It is not a command to run directly against a specific PAM system. Snapshot `demo-2026-11-08` is assumed frozen at 00:00 UTC on 2026-11-08, after all deadlines in the period have passed.
 
 ```sql
 WITH params AS (
@@ -388,15 +388,15 @@ SELECT
 FROM totals;
 ```
 
-Điều kiện `as_of >= period_end` thể hiện đây là báo cáo cho kỳ đã kết thúc. Nếu dùng cho kỳ đang mở, cần một định nghĩa khác chỉ lấy nghĩa vụ đã đến hạn, thay vì giữ nguyên truy vấn rồi diễn giải kết quả như báo cáo hoàn chỉnh.
+The `as_of >= period_end` condition indicates this report covers a closed period. If used for an open period, a different definition taking only already-due obligations is needed, rather than keeping the same query and interpreting it as a final report.
 
-Truy vấn này dựa trên một tiền đề quan trọng: `accepted_evidence` đã được đánh giá từ đầy đủ điều kiện kiểm soát. Không gán cờ đó bằng cách chỉ kiểm tra `job_status = 'SUCCESS'`.
+This query rests on an important premise: `accepted_evidence` has been evaluated against all control conditions. Do not set that flag merely by checking `job_status = 'SUCCESS'`.
 
-Ngoài ra, cần kiểm tra tính duy nhất của `(snapshot_id, obligation_id)` trước khi tổng hợp. Nếu join mỗi nghĩa vụ với tất cả attempt hoặc tất cả consumer rồi đếm dòng, mẫu số sẽ bị nhân lên.
+Additionally, verify uniqueness of `(snapshot_id, obligation_id)` before aggregating. Joining each obligation to all attempts or all consumers and counting rows will multiply the denominator.
 
-### Đọc kết quả minh họa
+### Reading an illustrative result
 
-Một kỳ có:
+A period has:
 
 ```text
 due_obligations        = 480
@@ -405,138 +405,138 @@ late_completed         = 24
 unresolved_at_snapshot = 24
 ```
 
-Tỷ lệ đúng hạn là:
+The on-time rate is:
 
 ```text
 432 / 480 × 100% = 90%
 ```
 
-Có 456 nghĩa vụ đã hoàn thành tính tới snapshot, tương ứng 95%. Tuy nhiên, 95% là tỷ lệ hoàn thành tại thời điểm chốt, không phải tỷ lệ hoàn thành đúng hạn. Hai con số phải có tên và ý nghĩa riêng.
+456 obligations were completed as of the snapshot, corresponding to 95%. However, 95% is the completion rate at cutoff, not the on-time completion rate. Both numbers must have distinct names and meanings.
 
-Khi 24 nghĩa vụ còn mở được xử lý trong kỳ tiếp theo, backlog hiện tại giảm. Tỷ lệ đúng hạn của kỳ đã đóng vẫn là 90%, trừ trường hợp có điều chỉnh bằng chứng hợp lệ theo quy trình công bố.
+When the 24 still-open obligations are resolved in the next period, the current backlog drops. The on-time rate for the closed period remains 90%, unless a valid evidence adjustment is made per published procedure.
 
-Truy vấn theo deadline trong kỳ không bao gồm backlog cũ có deadline trước đầu kỳ. Dashboard phải có truy vấn riêng cho backlog tại `T`; nếu không, một khoản nợ kiểm soát lâu ngày có thể biến mất khỏi màn hình báo cáo kỳ mới.
+Querying by in-period deadlines excludes older backlog whose deadlines preceded the period start. Dashboards must include a separate query for backlog at `T`; otherwise, long-standing control debt can vanish from new-period screens.
 
-## 10. Những sai lệch thường gặp
+## 10. Common distortions
 
-### Chỉ lấy credential đã được onboard vào vault làm mẫu số
+### Using only vault-onboarded credentials as the denominator
 
-Dashboard có thể đạt 100% dù còn nhiều credential đặc quyền ngoài PAM. Tỷ lệ này chỉ chứng minh kết quả trên tập đã được quản lý.
+The dashboard may show 100% while many privileged credentials remain outside PAM. This rate only demonstrates results across the managed set.
 
-Cần ghi tên phạm vi rõ ràng và hiển thị độ phủ quản lý hoặc độ phủ phát hiện ở cạnh chỉ số. Không dùng kết quả của tập đã onboard để đại diện cho toàn bộ credential đặc quyền của tổ chức.
+Name the scope explicitly and display management coverage or discovery coverage next to the metric. Do not use results from the onboarded set to represent all privileged credentials in the organization.
 
-### Đếm job thay vì nghĩa vụ hoặc credential
+### Counting jobs instead of obligations or credentials
 
-Một credential lỗi có thể tạo hàng chục retry. Nếu đếm các attempt thành công và thất bại, hệ thống có nhiều retry sẽ thay đổi tỷ lệ theo cách không phản ánh mức độ tuân thủ.
+One failing credential can generate dozens of retries. Counting successful and failed attempts makes retry-heavy systems skew the percentage in ways unrelated to compliance.
 
-Giữ attempt để phân tích độ tin cậy tự động hóa; tổng hợp compliance theo đơn vị đã định nghĩa.
+Retain attempts to analyze automation reliability; aggregate compliance by the defined unit.
 
-### Cộng trung bình các phần trăm của từng nhóm
+### Averaging group percentages
 
-Nhóm A đạt 9/10, nhóm B đạt 50/100. Trung bình số học của 90% và 50% là 70%, nhưng tỷ lệ gộp đúng theo số đối tượng là:
+Group A achieves 9/10, group B achieves 50/100. The arithmetic mean of 90% and 50% is 70%, whereas the true pooled rate by entity count is:
 
 ```text
-(9 + 50) / (10 + 100) × 100% ≈ 53,64%
+(9 + 50) / (10 + 100) × 100% ≈ 53.64%
 ```
 
-Muốn có tỷ lệ toàn module hoặc toàn tổ chức, cộng tử số và mẫu số của các nhóm không chồng lấn rồi tính lại. Nếu dùng trọng số rủi ro, phải công bố một chỉ số khác với trọng số và cách tính rõ ràng.
+To obtain module-wide or org-wide rates, sum numerators and denominators of non-overlapping groups and recompute. If using risk weights, publish a separate metric with explicit weights and calculation rules.
 
-### Đổi ngày phát hiện thành ngày rotation
+### Turning discovery date into rotation date
 
-Import một secret cũ vào vault không làm secret đó trở thành mới. Nếu chưa có baseline đáng tin cậy, cần đánh dấu dữ liệu chưa biết và xử lý theo chính sách onboarding.
+Importing an old secret into the vault does not make that secret fresh. Without a reliable baseline, mark data unknown and handle per onboarding policy.
 
-### Chỉ kiểm tra thế hệ mới
+### Verifying only the new generation
 
-Credential mới dùng được không chứng minh credential cũ đã hết hiệu lực. Với chính sách yêu cầu thu hồi, thiếu bằng chứng thu hồi là thiếu một điều kiện hoàn thành.
+A working new credential does not prove the old credential stopped working. For policies requiring revocation, missing revocation evidence means a completion criterion is missing.
 
-### Xóa credential lỗi khỏi inventory
+### Deleting failing credentials from inventory
 
-Credential còn được hệ thống đích chấp nhận vẫn tạo rủi ro dù đã bị xóa khỏi công cụ quản lý. Cần bằng chứng decommission thực tế trước khi loại khỏi phạm vi đang hoạt động; giữ lịch sử trong báo cáo kỳ.
+A credential still accepted by the target system remains a risk even after deletion from the management tool. Actual decommission evidence is required before removal from active scope; keep history in period reports.
 
-### Dùng ngoại lệ để cải thiện chỉ số
+### Using exceptions to improve metrics
 
-Tăng số lượng ngoại lệ có thể làm tỷ lệ đã điều chỉnh tăng mà không có thêm rotation nào hoàn tất. Luôn hiển thị strict compliance, số ngoại lệ, tuổi ngoại lệ và ngày hết hạn.
+Increasing exceptions can raise the exception-adjusted rate without completing a single additional rotation. Always display strict compliance, exception counts, exception ages, and expiration dates.
 
-### Làm xanh dashboard khi mất telemetry
+### Keeping dashboards green when telemetry drops
 
-Nếu connector ngừng gửi sự kiện, kết quả phải bộc lộ độ trễ và mức độ không chắc chắn. Không giữ trạng thái xanh vô hạn dựa trên thành công cũ.
+If connectors stop emitting events, results must expose lag and uncertainty. Do not hold green status indefinitely based on stale prior successes.
 
-## 11. Từ dashboard tới hành động vận hành
+## 11. From dashboards to operational action
 
-Một báo cáo hữu ích nên cho phép đi từ con số tổng tới credential hoặc nghĩa vụ cần xử lý mà không hiển thị secret.
+A useful report should allow drilling from summary figures down to the credential or obligation needing action without displaying secrets.
 
-Các cột cần thiết cho danh sách xử lý gồm `credential_id`, hệ thống đích, owner, mức rủi ro, loại nghĩa vụ, deadline, thời gian quá hạn, kết quả gần nhất, bằng chứng còn thiếu và mã ngoại lệ nếu có.
+Essential columns for the remediation queue include `credential_id`, target system, owner, risk tier, obligation type, deadline, overdue duration, latest result, missing evidence, and exception ID if present.
 
-Có thể ưu tiên theo ba chiều:
+Prioritize along three dimensions:
 
-1. Mức đặc quyền và hậu quả nếu credential bị lạm dụng.
-2. Loại trigger, đặc biệt các sự kiện nghi lộ credential hoặc thu hồi quyền khẩn cấp.
-3. Thời gian quá hạn và khả năng credential cũ vẫn hoạt động.
+1. Privilege level and impact if the credential is abused.
+2. Trigger type, especially suspected compromise events or emergency revocations.
+3. Overdue duration and likelihood that the old credential remains active.
 
-Không nên chỉ ưu tiên những credential dễ xử lý để làm phần trăm tăng nhanh. Một credential đặc quyền rất cao có thể quan trọng hơn nhiều credential thử nghiệm dù đóng góp vào tử số như nhau.
+Do not prioritize only easy credentials just to boost percentages quickly. One very high-privilege credential can matter far more than many test credentials despite contributing equally to the numerator.
 
-### Khi rotation lỗi
+### When rotation fails
 
-Đội vận hành cần xác định lỗi nằm ở đâu: tạo thế hệ, cập nhật hệ thống đích, phân phối cho consumer, xác thực thế hệ mới, thu hồi thế hệ cũ hay ghi nhận bằng chứng.
+Operations teams must identify where the failure occurred: generation creation, target update, consumer distribution, new-generation validation, old-generation revocation, or evidence recording.
 
-Trước khi retry, kiểm tra trạng thái thực tế của cả hai thế hệ và các consumer liên quan. Retry mù có thể tạo thêm thế hệ credential, làm lệch trạng thái giữa vault và hệ thống đích hoặc khiến ứng dụng mất truy cập.
+Before retrying, check the real state of both generations and affected consumers. Blind retries can spawn extra credential generations, cause state drift between vault and target, or break application access.
 
-Với lỗi liên quan ứng dụng, phối hợp owner của consumer và dùng quy trình thay đổi đã được phê duyệt. Nếu cần ngoại lệ tạm thời, ghi nhận rủi ro và thời hạn cụ thể; không chuyển trạng thái lỗi thành đạt.
+For application-side errors, coordinate with consumer owners and use approved change processes. If a temporary exception is needed, log the specific risk and expiration; do not flip failed status to passing.
 
-### Khi thiếu bằng chứng
+### When evidence is missing
 
-Khôi phục nguồn telemetry, đối soát sự kiện hoặc thực hiện bước kiểm chứng được cho phép. Không tự suy ra thành công từ việc ứng dụng vẫn đang chạy: ứng dụng có thể vẫn đang dùng credential cũ từ cache.
+Restore telemetry sources, reconcile events, or run an authorized verification step. Do not infer success merely because the application is still running: the application may still be using a cached old credential.
 
-### Khi có dấu hiệu lộ credential
+### When credential exposure is suspected
 
-Áp dụng quy trình ứng phó sự cố và nghĩa vụ rotation theo sự kiện. Chỉ số compliance cung cấp danh sách và bằng chứng, còn quyết định cô lập, thu hồi phiên hoặc điều tra phải theo phạm vi xử lý sự cố của tổ chức.
+Follow incident response procedures and event-driven rotation obligations. Compliance metrics supply the list and evidence, while isolation, session revocation, or investigation decisions follow the organization's incident response scope.
 
-## 12. Kiểm tra tính đúng của phép đo với dữ liệu giả lập
+## 12. Verifying measurement accuracy with simulated data
 
-Trước khi dùng chỉ số cho báo cáo điều hành, nên kiểm tra bằng một bộ dữ liệu nhỏ có kết quả đã tính tay. Không cần dùng credential thật để xác minh công thức.
+Before using a metric for governance reporting, test it on a small dataset with hand-calculated outcomes. Real credentials are not needed to verify formulas.
 
-Giả sử có sáu nghĩa vụ có deadline trong một kỳ đã kết thúc:
+Suppose six obligations have deadlines in a closed period:
 
-| Nghĩa vụ | Kết quả tại snapshot | Phân loại đúng hạn |
+| Obligation | State at snapshot | On-time classification |
 |---|---|---|
-| O1 | Bằng chứng hợp lệ, hoàn thành trước deadline | Đạt |
-| O2 | Bằng chứng hợp lệ, hoàn thành đúng deadline | Đạt |
-| O3 | Bằng chứng hợp lệ, hoàn thành sau deadline | Không đạt; đã khắc phục trễ |
-| O4 | Job báo thành công, chưa có bằng chứng thu hồi credential cũ theo yêu cầu | Không đạt; còn mở |
-| O5 | Chưa hoàn thành, có ngoại lệ tạm thời | Không đạt theo chính sách cơ sở; theo dõi ngoại lệ riêng |
-| O6 | Kết quả rotation được ghi trước mốc sớm nhất chấp nhận của nghĩa vụ theo sự kiện | Không đạt; bằng chứng không đáp ứng nghĩa vụ |
+| O1 | Valid evidence, completed before deadline | Pass |
+| O2 | Valid evidence, completed exactly at deadline | Pass |
+| O3 | Valid evidence, completed after deadline | Fail; remediated late |
+| O4 | Job reported success, missing required old-credential revocation evidence | Fail; still open |
+| O5 | Incomplete, holds temporary exception | Fail baseline policy; track exception separately |
+| O6 | Rotation result recorded before event-driven obligation's `not_before` timestamp | Fail; evidence does not satisfy obligation |
 
-Nếu chỉ xét chính sách cơ sở trong ví dụ này:
+Considering only baseline policy in this example:
 
 ```text
-Tổng nghĩa vụ đến hạn = 6
-Đúng hạn             = 2
-Hoàn thành trễ       = 1
-Chưa đáp ứng         = 3
-Tỷ lệ đúng hạn       = 2 / 6 × 100% ≈ 33,33%
+Total due obligations = 6
+On-time               = 2
+Late completed        = 1
+Unsatisfied           = 3
+On-time rate          = 2 / 6 × 100% ≈ 33.33%
 ```
 
-Ngoại lệ của O5 cần được công bố cạnh kết quả. Nó không làm O5 trở thành một rotation hoàn thành đúng hạn trong chỉ số strict.
+O5's exception must be published alongside the results. It does not turn O5 into an on-time rotation in the strict metric.
 
-Bổ sung các tình huống biên để kiểm tra pipeline:
+Add edge cases to test the pipeline:
 
-- Hai attempt thành công cùng tham chiếu một nghĩa vụ: tử số chỉ tăng một.
-- Một credential có hai nghĩa vụ độc lập: giữ cả hai trong phép đo theo nghĩa vụ.
-- Bằng chứng đến trễ nhưng thời gian sự kiện đáng tin cậy: áp dụng đúng quy tắc điều chỉnh báo cáo.
-- Không có nghĩa vụ trong kỳ: tỷ lệ là `N/A`.
-- Credential đổi owner: không mất deadline hoặc lịch sử nghĩa vụ.
-- Ngoại lệ hết hạn ngay tại mốc chốt: áp dụng quy tắc hiệu lực đã công bố.
-- Có backlog từ kỳ trước: xuất hiện trong backlog hiện tại dù không nằm trong cohort deadline của kỳ mới.
-- Không có bằng chứng baseline của credential hiện tại: không tự tính là mới hoặc đạt.
+- Two successful attempts referencing the same obligation: numerator increases by only one.
+- One credential with two independent obligations: keep both in obligation-based measurement.
+- Late-arriving evidence with trustworthy event timestamps: apply report revision rules properly.
+- Zero obligations in period: rate is `N/A`.
+- Credential changes owner: do not lose deadlines or obligation history.
+- Exception expires right at cutoff: apply published validity rules.
+- Backlog carried over from prior period: appears in current backlog even though absent from the new period's deadline cohort.
+- Missing baseline evidence for current credential: do not automatically count as fresh or compliant.
 
-Các kiểm tra này xác minh logic của phép đo. Chúng không thay thế việc kiểm chứng tích hợp rotation trên hệ thống đích.
+These checks verify measurement logic. They do not replace integration verification of rotation on target systems.
 
-## 13. Cách trình bày kết quả để người đọc hiểu đúng
+## 13. Presenting results so readers understand accurately
 
-Một bản báo cáo rotation compliance nên ghi rõ phạm vi, đơn vị đo, thời điểm chốt, phiên bản chính sách và tình trạng dữ liệu. Ví dụ:
+A rotation compliance report should state scope, measurement unit, cutoff timestamp, policy version, and data status. Example:
 
-> Tại thời điểm chốt, 82/100 credential thuộc phạm vi đang đáp ứng chính sách cơ sở. Có 5 ngoại lệ còn hiệu lực và 6 credential thiếu dữ liệu để phân loại. Trong kỳ đo, 432/480 nghĩa vụ đến hạn hoàn thành đúng hạn, tương ứng 90%. Backlog quá hạn được theo dõi riêng, bao gồm cả nghĩa vụ từ kỳ trước.
+> At cutoff, 82/100 in-scope credentials comply with baseline policy. There are 5 active exceptions and 6 credentials lacking sufficient data to classify. During the measurement period, 432/480 due obligations completed on time, corresponding to 90%. Overdue backlog is tracked separately, including obligations from prior periods.
 
-Báo cáo này cho biết cả điều đã xác minh lẫn phần chưa biết, đồng thời phân biệt trạng thái hiện tại với kết quả đúng hạn.
+This report conveys both what is verified and what remains unknown, while separating current snapshot status from on-time execution results.
 
-Rotation compliance đáng tin cậy dựa trên inventory đầy đủ, deadline rõ ràng và bằng chứng gắn với kết quả kiểm soát thực tế. Khi một giá trị không đạt xuất hiện, đội vận hành phải trả lời được credential nào, nghĩa vụ nào, thiếu điều kiện gì, ai xử lý và khi nào cần hoàn tất.
+Trustworthy rotation compliance relies on complete inventory, clear deadlines, and evidence tied to real control outcomes. When a non-compliant value appears, operations teams must be able to answer which credential, which obligation, which missing condition, who remediates it, and by when it must finish.

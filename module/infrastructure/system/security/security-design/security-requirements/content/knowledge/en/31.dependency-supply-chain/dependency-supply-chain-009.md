@@ -1,104 +1,104 @@
 # CI pipeline protection
 
-## 1. Mục tiêu bảo vệ pipeline CI
+## 1. Objectives of protecting CI pipelines
 
-Pipeline CI thực thi mã từ repository, dependency, plugin và các công cụ tự động hóa. Tùy quyền được cấp, một job có thể đọc mã nguồn, lấy secret, tạo artifact, ghi vào registry hoặc yêu cầu triển khai. Vì vậy, pipeline là một hệ thống thực thi mã có đặc quyền và là một mắt xích quan trọng của software supply chain.
+CI pipelines execute code from repositories, dependencies, plugins, and automation tools. Depending on granted privileges, a job can read source code, retrieve secrets, produce artifacts, write to registries, or request deployments. Therefore, a pipeline is a privileged code-execution system and a critical link in the software supply chain.
 
-Trong chương **Dependency và supply chain** của module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, bài học chuyển mục tiêu bảo vệ CI thành yêu cầu cụ thể về xác thực, phân quyền, dữ liệu, logging và phục hồi. Phạm vi bao gồm CI tạo bản build và các điểm nối sang ký, phát hành, triển khai; không giả định rằng mọi job CI đều cần quyền CD.
+In the **Dependency and supply chain** chapter of module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, this lesson translates CI protection goals into concrete requirements on authentication, authorization, data, logging, and recovery. Scope covers CI producing builds and handoff points to signing, release, and deployment; it does not assume every CI job needs CD privileges.
 
-Mục tiêu cần kiểm chứng là: **mã có mức tin cậy thấp không thể lấy quyền cao hơn ngoài chính sách; artifact được chấp nhận phải nối được với đúng source, quá trình build và bằng chứng; sự cố pipeline có thể được cô lập và phục hồi có kiểm soát**.
+The verifiable goal is: **low-trust code cannot gain higher privileges out of policy; accepted artifacts must trace back to exact sources, build processes, and evidence; pipeline incidents can be isolated and recovered under control**.
 
-Sau bài học, người học cần làm được các việc sau:
+After this lesson, learners need to be able to:
 
-- Xác định tài sản và ranh giới tin cậy từ sự kiện kích hoạt đến artifact được sử dụng.
-- Đặc tả quyền theo từng loại job, nguồn mã và môi trường thực thi.
-- Viết tiêu chí kiểm thử cho trigger, input, runner, secret, cache, artifact và release gate.
-- Thiết kế audit, phản ứng sự cố và phục hồi phù hợp mức rủi ro của pipeline.
+- Identify assets and trust boundaries from trigger events to used artifacts.
+- Specify privileges per job type, code source, and execution environment.
+- Write test criteria for triggers, inputs, runners, secrets, caches, artifacts, and release gates.
+- Design audits, incident response, and recovery fitting pipeline risk levels.
 
-Các mã yêu cầu, quyền và ngưỡng trong bài là ví dụ đặc tả, cần điều chỉnh theo kiến trúc. [OWASP CI/CD Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html) cung cấp bối cảnh về bảo vệ SCM, môi trường thực thi, IAM và tính toàn vẹn; các yêu cầu dưới đây không mặc định chứng nhận một mức tuân thủ cụ thể.
+Requirement IDs, privileges, and thresholds in this lesson are specification examples needing adjustment to architecture. [OWASP CI/CD Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html) provides context on protecting SCM, execution environments, IAM, and integrity; the requirements below do not claim certification against any specific compliance level.
 
-## 2. Tài sản và mô hình đe dọa
+## 2. Assets and threat model
 
-### 2.1. Những gì pipeline cần bảo vệ
+### 2.1. What pipelines need to protect
 
-| Tài sản | Điều cần bảo vệ | Một đường bị lạm dụng |
+| Asset | What to protect | An abuse path |
 | --- | --- | --- |
-| Source và cấu hình build | Tính toàn vẹn, phạm vi người được đọc | Workflow hoặc script bị thay để gửi mã ra ngoài |
-| Credential của job | Quyền truy cập và thời hạn sử dụng | Dependency thực thi mã rồi đọc token có trong process |
-| Runner và mạng của runner | Cách ly giữa job, quyền host và đường mạng | Job để lại mã trên máy dùng chung hoặc gọi dịch vụ nội bộ |
-| Cache và artifact | Nguồn tạo, nội dung và quyền sử dụng | Job ít tin cậy cung cấp dữ liệu cho job phát hành |
-| Bằng chứng kiểm tra | Đúng producer, revision và phạm vi | Báo cáo giả hoặc kết quả của commit cũ được dùng lại |
-| Registry và đích triển khai | Chỉ nhận đúng artifact được cho phép | Job ghi đè tag hoặc triển khai trực tiếp ngoài gate |
-| Audit và cấu hình bảo vệ | Khả năng truy vết, chống sửa trái phép | Người thay policy đồng thời xóa dấu vết |
+| Source and build config | Integrity, authorized reader scope | Workflow or script altered to exfiltrate code |
+| Job credentials | Access scope and lifetime | Dependency executes code and reads tokens inside process |
+| Runner and runner network | Cross-job isolation, host privileges, and network paths | Job leaves code on shared host or calls internal services |
+| Cache and artifacts | Origin, content, and usage rights | Low-trust job feeds data into release job |
+| Verification evidence | Right producer, revision, and scope | Fake reports or old commit results reused |
+| Registry and deploy targets | Accept only exact permitted artifacts | Job overwrites tags or deploys directly bypassing gates |
+| Audits and protection configs | Traceability, tamper resistance | Someone altering policy simultaneously erases trails |
 
-### 2.2. Các chủ thể và khả năng giả định
+### 2.2. Threat actors and assumed capabilities
 
-Kẻ tấn công có thể gửi pull request, điều khiển nội dung trong nhánh của mình, sửa title/description, cung cấp dependency hoặc tác động một integration. Trong một số tình huống, họ còn chiếm được tài khoản developer, token của bot hoặc runner.
+Attackers can open pull requests, control contents on their own branches, edit titles/descriptions, supply dependencies, or influence integrations. In some scenarios, they compromise developer accounts, bot tokens, or runners.
 
-Không coi việc repository private, người gửi là thành viên nội bộ hay job đã chạy thành công là bằng chứng mã thực thi an toàn. Mức tin cậy phải gắn với nguồn cụ thể, cách thay đổi được chấp nhận và quyền cần sử dụng.
+Do not treat private repositories, internal-member submitters, or green job runs as proof that executed code is safe. Trust levels must bind to concrete sources, how changes were accepted, and needed privileges.
 
-| Mã rủi ro | Tình huống | Hậu quả |
+| Risk ID | Scenario | Consequence |
 | --- | --- | --- |
-| R-01 | Sửa workflow, build script hoặc rule kiểm tra để tự mở quyền | Bỏ qua kiểm soát hoặc phát hành artifact không hợp lệ |
-| R-02 | Mã PR hoặc input bên ngoài được chạy trong job có đặc quyền | Lấy token, sửa repository, xâm nhập môi trường đích |
-| R-03 | Runner dùng chung bị lưu trạng thái độc hại | Job sau bị can thiệp hoặc lộ dữ liệu giữa dự án |
-| R-04 | Dependency/action/script tải từ mạng thay đổi | Mã ngoài kiểm soát thực thi trên runner |
-| R-05 | Cache, artifact hoặc báo cáo từ producer không phù hợp được tin | Đầu độc build hoặc giả mạo điều kiện phát hành |
-| R-06 | Token rộng quyền, trust policy quá rộng hoặc secret bị log | Mở rộng ảnh hưởng vượt khỏi một job |
-| R-07 | Thiếu audit, phục hồi từ runner cũ hoặc bypass không giới hạn | Không xác định được phạm vi ảnh hưởng và tái diễn sự cố |
+| R-01 | Editing workflows, build scripts, or check rules to self-grant rights | Bypassing controls or releasing invalid artifacts |
+| R-02 | PR code or external input running inside privileged jobs | Stealing tokens, altering repos, compromising target environments |
+| R-03 | Shared runners retaining malicious state | Subsequent jobs interfered with or cross-project data leaks |
+| R-04 | Network-fetched dependencies/actions/scripts changing | Uncontrolled code executing on runners |
+| R-05 | Caches, artifacts, or reports from unsuitable producers trusted | Poisoning builds or spoofing release conditions |
+| R-06 | Overly broad tokens, broad trust policies, or secrets logged | Blast radius expanding beyond a single job |
+| R-07 | Lacking audits, recovering from old runners, or unbounded bypasses | Unable to determine impact scope and recurring incidents |
 
-Mô hình supply chain cần nhìn cả source integrity và build integrity: source được chấp nhận đúng quy trình vẫn có thể bị thay thế trong quá trình build hoặc phân phối. [SLSA mô tả các nhóm đe dọa ở nhiều mắt xích](https://slsa.dev/spec/v1.2/threats-overview); bảo vệ một bước riêng lẻ không chứng minh toàn chuỗi đã được kiểm soát.
+Supply chain models must examine both source integrity and build integrity: properly accepted source can still be swapped during build or distribution. [SLSA describes threats across multiple links](https://slsa.dev/spec/v1.2/threats-overview); protecting one isolated step does not prove the whole chain is controlled.
 
-## 3. Phân vùng tin cậy trước khi phân quyền
+## 3. Trust zoning before assigning privileges
 
-Một kiến trúc minh họa có ba vùng:
+An illustrative architecture has three zones:
 
 ```mermaid
 flowchart LR
-    U[PR hoặc nguồn chưa tin cậy] --> T[Test trong vùng hạn chế]
-    T --> Q[Kết quả gắn với revision và producer]
-    S[Source đã được chấp nhận] --> B[Build phát hành có kiểm soát]
-    B --> A[Artifact theo digest và bằng chứng]
-    A --> V[Xác minh policy trước khi thăng hạng]
-    V --> D[Publisher hoặc deployer quyền hẹp]
+    U[PR or untrusted source] --> T[Test in restricted zone]
+    T --> Q[Results bound to revision and producer]
+    S[Accepted source] --> B[Controlled release build]
+    B --> A[Digest-addressed artifact and evidence]
+    A --> V[Verify policy prior to promotion]
+    V --> D[Narrow-privilege publisher or deployer]
     Q --> V
 ```
 
-Sơ đồ chỉ cho phép kết quả test trở thành một đầu vào của quyết định sau khi được kiểm tra nguồn và phạm vi. Nó không cho phép job ít tin cậy tự gửi một file ghi `PASS` rồi yêu cầu job có quyền cao thực thi nội dung đi kèm.
+The diagram allows test results to serve as one decision input only after verifying source and scope. It forbids low-trust jobs from sending a self-written `PASS` file and asking high-privilege jobs to execute bundled contents.
 
-| Vùng | Đầu vào chính | Quyền minh họa |
+| Zone | Primary inputs | Illustrative privileges |
 | --- | --- | --- |
-| Test mã chưa tin cậy | PR, nhánh chưa chấp nhận, dữ liệu event | Đọc source cần thiết, không có secret production, không ghi release |
-| Build bản phát hành | Source revision đã chấp nhận, công cụ được kiểm soát | Đọc dependency cần thiết, tạo artifact ở vùng staging theo phạm vi |
-| Ký/phát hành/triển khai | Artifact đã định danh và bằng chứng được xác minh | Quyền ký, publish hoặc deploy riêng theo mục đích và môi trường |
+| Untrusted code testing | PRs, unapproved branches, event data | Read needed source, zero production secrets, no release writes |
+| Release build | Accepted source revision, controlled tools | Read needed dependencies, write artifacts to scoped staging area |
+| Signing/release/deploy | Identified artifacts and verified evidence | Signing, publishing, or deploying scoped strictly by purpose and environment |
 
-“Đã được chấp nhận” không có nghĩa mã không thể độc hại. Thiết kế vẫn cần quyền tối thiểu và cách ly; nếu build thật sự cần một credential, phải chỉ rõ lý do, tài nguyên được phép và tác động khi mã trong build bị lạm dụng.
+“Accepted” does not mean code cannot be malicious. Design still needs least privilege and isolation; if a build genuinely needs a credential, specify why, permitted resources, and impact if build code abuses it.
 
-## 4. Yêu cầu đối với workflow, trigger và input
+## 4. Requirements for workflows, triggers, and inputs
 
-### CP-01 — Bảo vệ định nghĩa pipeline và policy của nó
+### CP-01 — Protect pipeline definitions and their policies
 
-**Yêu cầu:** Workflow, script build, cấu hình runner, dependency của pipeline và rule quyết định phát hành phải có owner, được quản lý phiên bản và đi qua cơ chế kiểm soát thay đổi tương xứng. Phạm vi review không chỉ là thư mục workflow: một script được workflow gọi cũng có thể thay toàn bộ hành vi.
+**Requirement:** Workflows, build scripts, runner configs, pipeline dependencies, and release decision rules must have owners, be version-controlled, and pass proportional change controls. Review scope goes beyond the workflow directory: a script invoked by a workflow can alter behavior entirely.
 
-Người đề xuất không được tự hạ required check, mở bypass hoặc sửa trust policy để hoàn tất chính thay đổi đang chờ. Quyền quản trị mạnh hơn gate phải được nhận diện, hạn chế sử dụng và có audit riêng. Với loại thay đổi rủi ro thấp đã được policy cho phép tự động, điều kiện tự động phải rõ và không mở rộng sang thay đổi quyền nhạy cảm.
+Proposers must not downgrade required checks, enable bypasses, or edit trust policies to force through their own pending change. Administrative privileges stronger than gates must be identified, restricted, and separately audited. For policy-permitted low-risk automated changes, automation conditions must be explicit and never extend to sensitive privilege edits.
 
-**Tiêu chí nghiệm thu:** Thử thay workflow, script được gọi và rule bảo vệ trong sandbox. Thay đổi chưa đáp ứng policy không có khả năng tạo release được chấp nhận. Kiểm tra cả đường API, bot và thiết lập ngoài Git; chỉ bảo vệ một file YAML chưa đủ.
+**Acceptance criteria:** Attempt editing workflows, invoked scripts, and protection rules in a sandbox. Changes failing policy cannot produce accepted releases. Check APIs, bots, and settings outside Git too; protecting only a YAML file is insufficient.
 
-### CP-02 — Phân loại ngữ cảnh kích hoạt và nguồn mã thực thi
+### CP-02 — Classify trigger contexts and executing code sources
 
-**Yêu cầu:** Mỗi trigger phải có hợp đồng về nguồn workflow, source revision thực sự checkout, actor, dữ liệu nhận từ bên ngoài và quyền tối đa. Tên event hoặc nhãn PR không tự tạo mức tin cậy cho mã bên trong.
+**Requirement:** Every trigger needs a contract specifying workflow source, actually checked-out source revision, actor, externally received data, and maximum privileges. Event names or PR labels do not grant trust to code inside.
 
-Ví dụ, trong GitHub Actions, `pull_request_target` và `workflow_run` có ngữ cảnh quyền khác những luồng PR thông thường. [Tài liệu các event kích hoạt workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) nêu những khác biệt và cảnh báo liên quan. Một workflow nằm ở nhánh tin cậy vẫn nguy hiểm nếu checkout rồi chạy mã PR chưa tin cậy bằng credential đặc quyền.
+For instance, in GitHub Actions, `pull_request_target` and `workflow_run` carry different privilege contexts than standard PR flows. [Workflow trigger event docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) highlight those differences and related warnings. A workflow living on a trusted branch remains dangerous if it checks out and runs untrusted PR code with privileged credentials.
 
-Job có quyền cao không được tùy ý thực thi script từ artifact của job ít tin cậy. Nếu cần tiếp nhận kết quả từ vùng đó, phải xác minh producer, run, revision và loại dữ liệu; xử lý nó như dữ liệu không tin cậy. Gắn lại một nhãn hoặc chuyển sang một workflow mới không tự nâng độ tin cậy của đầu vào.
+High-privilege jobs must not arbitrarily execute scripts from low-trust job artifacts. If accepting outputs from that zone, verify producer, run, revision, and data type; treat it as untrusted data. Re-labeling or passing into a new workflow does not elevate input trustworthiness.
 
-**Tiêu chí nghiệm thu:** Mã từ fork/PR chưa chấp nhận không nhận được quyền publish, deploy, ký hoặc truy cập secret nhạy cảm. Thử cả trigger thủ công, rerun và workflow nối tiếp; quyền phải phụ thuộc ngữ cảnh hợp lệ, không chỉ việc job đã được kích hoạt.
+**Acceptance criteria:** Code from unapproved forks/PRs receives zero publish, deploy, signing, or sensitive-secret privileges. Test manual triggers, reruns, and chained workflows too; privileges must depend on valid contexts, not merely that a job was triggered.
 
-### CP-03 — Input bên ngoài không trở thành lệnh hoặc đường dẫn tùy ý
+### CP-03 — External inputs must not become arbitrary commands or paths
 
-**Yêu cầu:** Title, branch name, commit message, tham số dispatch và dữ liệu API phải được xử lý như dữ liệu. Không ghép trực tiếp chúng vào shell script, biểu thức thực thi hoặc lệnh `eval`. Cần kiểm tra schema/giá trị cho input dùng chọn môi trường, tài nguyên, đường dẫn hoặc công cụ.
+**Requirement:** Titles, branch names, commit messages, dispatch parameters, and API payloads must be treated strictly as data. Do not interpolate them directly into shell scripts, execution expressions, or `eval` calls. Validate schemas/values for inputs selecting environments, resources, paths, or tools.
 
-Ví dụ hợp đồng xử lý:
+Example handling contract:
 
 ```text
 receiveRequest(event):
@@ -113,98 +113,98 @@ receiveRequest(event):
     )
 ```
 
-Đây là mã giả. Cách truyền argument phải phù hợp runtime; chuyển input sang biến môi trường vẫn không an toàn nếu bước sau dùng `eval` hoặc diễn giải lại nó thành code. Input đường dẫn cần được giới hạn trong workspace/tài nguyên đã cho phép, không chỉ lọc vài ký tự shell.
+This is pseudocode. Argument passing must fit the runtime; moving inputs into environment variables remains unsafe if later steps use `eval` or re-interpret them as code. Path inputs must be confined inside allowed workspaces/resources, not merely filtered for a few shell characters.
 
-**Tiêu chí nghiệm thu:** Các giá trị thử nghiệm có ký tự điều khiển shell, xuống dòng, đường dẫn vượt phạm vi và tên môi trường ngoài danh sách không thực thi hành động phụ hoặc chọn đích trái phép. Kiểm thử dùng marker vô hại, không chạy lệnh phá hoại để chứng minh injection.
+**Acceptance criteria:** Test inputs containing shell control characters, newlines, path traversals, and unlisted environment names trigger no side actions or unauthorized targets. Tests use benign markers rather than running destructive commands to prove injection.
 
-## 5. Danh tính, quyền job và credential
+## 5. Identity, job permissions, and credentials
 
-### CP-04 — Quyền tối thiểu ở cấp job và tài nguyên đích
+### CP-04 — Least privilege at job and target resource levels
 
-**Yêu cầu:** Mỗi job có danh tính và quyền theo đúng nhu cầu. Job test không mặc nhiên có quyền ghi source; job build không mặc nhiên có quyền deploy. Quyền publish, tạo bằng chứng và triển khai phải được cấp theo phạm vi tài nguyên, môi trường và thời điểm cần sử dụng.
+**Requirement:** Every job holds an identity and privileges fitting its exact needs. Test jobs do not implicitly hold source write rights; build jobs do not implicitly hold deploy rights. Publish, evidence-generation, and deploy permissions must be scoped by target resource, environment, and usage window.
 
-Cần kiểm tra quyền hiệu lực từ nhiều lớp: mặc định tổ chức/repository, cấu hình workflow, quyền job, quyền cloud và credential mà integration tự sử dụng. Không truyền token vào script không bảo đảm action không tiếp cận được token qua ngữ cảnh nền tảng.
+Check effective permissions across layers: org/repo defaults, workflow configs, job permissions, cloud IAM, and credentials used internally by integrations. Not passing a token into a script does not guarantee an action cannot access tokens via platform context.
 
-Ví dụ một mảnh cấu hình chỉ minh họa quyền tối thiểu cho công việc đọc repository:
+Example config snippet illustrating minimum permission strictly for reading repositories:
 
 ```yaml
 permissions:
   contents: read
 ```
 
-[Tài liệu workflow syntax của GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions) mô tả quyền ở cấp workflow và job. Dự án phải kiểm tra quyền thực tế cho từng event; mảnh YAML trên không thay thế policy ở cloud, registry hoặc runner.
+[GitHub Actions workflow syntax docs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions) describe workflow- and job-level permissions. Projects must verify effective permissions per event; that YAML snippet does not replace cloud, registry, or runner policies.
 
-**Tiêu chí nghiệm thu:** Job test thử ghi repository, publish package và gọi API production đều bị từ chối. Job publish hợp lệ chỉ ghi namespace/đích của nó. Việc nâng quyền cho một job không làm các job khác nhận cùng credential ngoài hợp đồng.
+**Acceptance criteria:** Test jobs attempting repository writes, package publishing, or production API calls are denied. Valid publish jobs write strictly to their designated namespaces/targets. Elevating one job must not give sibling jobs the same credential out of contract.
 
-### CP-05 — Credential ngắn hạn và trust policy giới hạn đúng ngữ cảnh
+### CP-05 — Short-lived credentials and tightly scoped trust policies
 
-**Yêu cầu:** Secret không nằm trong source hoặc artifact; chỉ được cấp cho job có nhu cầu và ngữ cảnh hợp lệ. Ưu tiên danh tính workload/credential ngắn hạn khi khả dụng. Với secret dài hạn còn lại, phải có owner, phạm vi, luồng cấp phát và khả năng thu hồi.
+**Requirement:** Secrets stay out of source and artifacts; provisioned only to jobs with valid needs and contexts. Prefer workload identities/short-lived credentials where available. Remaining long-lived secrets require owners, scopes, provisioning flows, and revocation capability.
 
-[GitHub Actions OIDC](https://docs.github.com/en/actions/concepts/security/openid-connect) là một ví dụ trao đổi danh tính job lấy quyền từ nhà cung cấp. Bên cấp quyền phải xác minh issuer, audience, subject và các điều kiện nguồn workflow/repository/ref/environment phù hợp với tập claim và cơ chế mà hai bên hỗ trợ. Không dùng một trust rule rộng cho mọi repository hoặc mọi nhánh chỉ vì token có chữ ký hợp lệ.
+[GitHub Actions OIDC](https://docs.github.com/en/actions/concepts/security/openid-connect) exemplifies exchanging job identity for provider permissions. Issuing authorities must check issuer, audience, subject, and workflow/repository/ref/environment source conditions matching supported claims and mechanisms. Do not apply broad trust rules across all repositories or branches merely because a token signature is valid.
 
-Token ngắn hạn vẫn có thể bị lạm dụng trong thời gian còn hiệu lực. Nếu job được phép chạy mã tùy ý, mã đó có thể sử dụng quyền của job; không thể bảo vệ một secret trước chính mã đang được phép đọc nó chỉ bằng masking. Cần giảm quyền, hạn chế nguồn mã và tách bước có quyền cao.
+Short-lived tokens can still be abused while active. If a job is allowed to run arbitrary code, that code can wield the job's privileges; masking alone cannot protect a secret from code permitted to read it. Reduce privileges, restrict code sources, and separate high-privilege steps.
 
-**Tiêu chí nghiệm thu:** Token từ repository khác, nhánh không được phép, environment sai hoặc workflow ngoài hợp đồng không đổi được lấy quyền nhạy cảm. Khi job kết thúc hoặc có sự cố, quy trình phải xác định token nào hết hạn, token nào thu hồi được và quyền phát sinh nào còn phải xử lý.
+**Acceptance criteria:** Tokens from wrong repositories, unpermitted branches, wrong environments, or out-of-contract workflows cannot exchange for sensitive rights. When jobs finish or fail, workflows must determine which tokens expired, which are revocable, and what derived access still needs handling.
 
-## 6. Runner, dependency và cache
+## 6. Runners, dependencies, and caches
 
-### CP-06 — Cách ly thực thi theo mức tin cậy
+### CP-06 — Execution isolation by trust level
 
-**Yêu cầu:** Job xử lý mã chưa tin cậy không dùng chung môi trường thực thi đặc quyền với job ký/phát hành/triển khai. Thiết kế phải nêu cơ chế cách ly workspace, process, filesystem, credential, mạng và trạng thái giữa các lần chạy.
+**Requirement:** Jobs processing untrusted code must not share privileged execution environments with signing/release/deploy jobs. Designs must define workspace, process, filesystem, credential, network, and state isolation between runs.
 
-Runner dùng một lần có thể giảm khả năng lưu trạng thái giữa job nếu toàn bộ đơn vị cách ly thực sự được hủy và tạo lại. Chỉ xóa thư mục source không bảo đảm đã loại bỏ process, hook, file ngoài workspace hoặc trạng thái trên host. Container dùng chung kernel, privileged mode, mount nhạy cảm và socket điều khiển container đều cần được xét trong mô hình quyền.
+Ephemeral runners reduce cross-job state persistence only if the entire isolation unit is genuinely destroyed and recreated. Deleting only the source directory does not guarantee clearing lingering processes, hooks, out-of-workspace files, or host state. Shared-kernel containers, privileged modes, sensitive mounts, and container control sockets all require assessment in the privilege model.
 
-[Tài liệu GitLab về runner tự quản lý](https://docs.gitlab.com/runner/security/) nêu rủi ro khi runner không ephemeral được dùng cho nhiều dự án và khi shell executor thực thi với quyền của user runner. Khi chọn executor, phải xác định giả định tin cậy của host và khả năng một job tác động job khác; tên loại executor không tự chứng minh cách ly đủ mạnh.
+[GitLab self-managed runner docs](https://docs.gitlab.com/runner/security/) note risks of non-ephemeral runners shared across projects and shell executors running under runner user privileges. When choosing executors, state host trust assumptions and cross-job interference potential; executor type names do not prove strong isolation.
 
-Runner test không được có đường mạng không cần thiết tới database, metadata, secret store hoặc control plane production. Nếu build cần mạng, cấp phạm vi phù hợp và ghi nhận giới hạn còn lại. Không để một thay đổi do PR điều khiển tự chuyển job sang runner group có quyền cao.
+Test runners must lack unnecessary network routes to databases, metadata services, secret stores, or production control planes. If builds need network access, grant scoped egress and document residual limits. Do not let PR-controlled edits switch jobs onto high-privilege runner groups.
 
-**Tiêu chí nghiệm thu:** Marker tạo bởi job ít tin cậy không đọc được từ job khác ngoài kênh chia sẻ đã định; job đó không đọc được credential hoặc sửa môi trường của vùng đặc quyền. Kiểm tra việc hủy môi trường và egress, không chỉ kiểm tra workspace sạch.
+**Acceptance criteria:** Markers created by low-trust jobs cannot be read by other jobs outside defined sharing channels; those jobs cannot read credentials or alter privileged-zone environments. Verify environment teardown and egress, not merely workspace cleanup.
 
-### CP-07 — Kiểm soát mã bên ngoài và dữ liệu được tái sử dụng
+### CP-07 — Controlling external code and reused data
 
-**Yêu cầu:** Action, reusable workflow, plugin, image và script tải ngoài phải có nguồn được chấp nhận, định danh nội dung theo cơ chế phù hợp và luồng cập nhật được quản lý. Pinning là một lớp bảo vệ tính toàn vẹn; nó không tự làm mã đã pin trở nên an toàn.
+**Requirement:** External actions, reusable workflows, plugins, images, and fetched scripts must have accepted sources, content identifiers per appropriate mechanisms, and managed update flows. Pinning is an integrity layer; it does not make pinned code safe by itself.
 
-Với workflow có cơ chế lockfile hỗ trợ dependency gián tiếp, phải xác minh phạm vi thực thi; với tham chiếu commit/digest, phải xét các thành phần mà chúng tiếp tục tải. [Hướng dẫn secure use của GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use) đề cập kiểm soát mã bên thứ ba, input và dữ liệu nhạy cảm. Các lựa chọn cụ thể phải khớp phiên bản và cấu hình nền tảng đang dùng.
+For workflows with lockfiles covering indirect dependencies, verify enforcement scope; for commit/digest pins, examine components they subsequently fetch. [GitHub Actions secure use guide](https://docs.github.com/en/actions/reference/security/secure-use) covers third-party code, inputs, and sensitive data controls. Concrete choices must match active platform versions and settings.
 
-Cache phải phân biệt producer và consumer theo vùng tin cậy. Job PR không được ghi dữ liệu có thể làm job release thực thi mã không được xác minh. Một cache key chứa branch name hoặc prefix không tự là cơ chế phân quyền; cần kiểm tra quyền ghi/đọc, fallback/restore key và cách xác minh nội dung nhận lại.
+Caches must separate producers and consumers by trust zone. PR jobs must not write data capable of causing release jobs to run unverified code. A cache key containing a branch name or prefix is not an access control mechanism; check write/read rights, fallback/restore keys, and verification of retrieved contents.
 
-**Tiêu chí nghiệm thu:** Thay nguồn action/script, thay byte tải về hoặc cung cấp cache thử nghiệm từ job không phù hợp phải không dẫn tới release được chấp nhận. Kiểm tra cả cache hit và đường tải mới; không coi cache là dữ liệu đáng tin chỉ vì đã được một job lưu trước đó.
+**Acceptance criteria:** Altering action/script sources, swapping downloaded bytes, or seeding test caches from unsuitable jobs must fail to yield accepted releases. Test both cache hits and fresh downloads; never treat caches as trustworthy solely because a prior job stored them.
 
-## 7. Artifact, bằng chứng và cổng phát hành
+## 7. Artifacts, evidence, and release gates
 
-### CP-08 — Artifact phải nối được với producer và source đúng
+### CP-08 — Artifacts must trace to exact producers and sources
 
-**Yêu cầu:** Artifact cần có định danh nội dung bất biến và bằng chứng liên kết với repository, source revision, workflow/build recipe, run và builder được tin. Consumer phải xác minh bằng chứng trước khi thăng hạng hoặc triển khai, thay vì chỉ nhìn tên file, tên run hay tag.
+**Requirement:** Artifacts need immutable content identifiers and evidence linking to repositories, source revisions, workflows/build recipes, runs, and trusted builders. Consumers must verify evidence before promotion or deployment rather than trusting filenames, run names, or tags.
 
-Ví dụ tập thông tin kỳ vọng của một bản phát hành:
+Example expected info set for a release:
 
 ```yaml
 releaseCandidate:
-  artifactDigest: "sha256:<digest-can-xac-minh>"
-  sourceRevision: "<revision-da-duoc-chap-nhan>"
-  workflowIdentity: "<workflow-duoc-policy-cho-phep>"
-  producerRunId: "<run-id-cu-the>"
-  builderIdentity: "<builder-duoc-tin>"
+  artifactDigest: "sha256:<digest-to-verify>"
+  sourceRevision: "<accepted-revision>"
+  workflowIdentity: "<policy-permitted-workflow>"
+  producerRunId: "<specific-run-id>"
+  builderIdentity: "<trusted-builder>"
   evidencePolicyVersion: pipeline-policy-7
 ```
 
-Đây là mẫu hợp đồng, không phải bằng chứng tự thân. Một job không tin cậy có thể tự viết các trường như trên. Nguồn xác nhận phải được bảo vệ khỏi khả năng giả mạo trong mô hình đe dọa; nếu mã build tự kiểm soát toàn bộ dữ liệu và khóa tạo bằng chứng, phải ghi rõ giới hạn tin cậy đó.
+This is a contract sample, not self-proving evidence. An untrusted job could write identical fields. Attestation sources must be protected against forgery under the threat model; if build code controls all data and signing keys for evidence, clearly document that trust limitation.
 
-[SLSA hướng dẫn xác minh artifact và provenance](https://slsa.dev/spec/v1.2/verifying-artifacts) dựa trên root of trust, danh tính builder, tính hợp lệ của bằng chứng và kỳ vọng về quá trình build. Chỉ có một chữ ký đúng chưa chứng minh source hoặc workflow là thứ consumer mong đợi. Root of trust và policy xác minh cũng phải được quản lý thay đổi.
+[SLSA's guide on verifying artifacts and provenance](https://slsa.dev/spec/v1.2/verifying-artifacts) relies on roots of trust, builder identities, evidence validity, and build process expectations. A valid signature alone does not prove the source or workflow matches consumer expectations. Roots of trust and verification policies also need change governance.
 
-[Tài liệu GitHub về artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations) mô tả bằng chứng gắn artifact với thông tin build và nhấn mạnh sự cần thiết của verification. Attestation không chứng nhận artifact không có lỗ hổng hoặc mã độc; nó hỗ trợ đánh giá theo policy cụ thể.
+[GitHub's artifact attestations documentation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) describes evidence binding artifacts to build details and stresses the necessity of verification. Attestations do not certify artifacts lack vulnerabilities or malware; they support evaluation against specific policies.
 
-Nếu một job có quyền cao nhận gói từ job ít tin cậy, cần kiểm soát thêm cách giải nén, đường dẫn, symlink, kích thước và loại dữ liệu. Không tự chạy script hay nạp plugin đi kèm một “báo cáo test”. Hash đúng chỉ chứng minh đúng gói đó, không cho phép diễn giải mọi nội dung trong gói thành code.
+If high-privilege jobs ingest packages from low-trust jobs, additionally control extraction, paths, symlinks, sizes, and data types. Do not auto-run scripts or load plugins accompanying a “test report”. Valid hashes prove only exact packages, not permission to treat any content inside as executable code.
 
-**Tiêu chí nghiệm thu:** Artifact đổi byte, có source revision khác, producer ngoài policy, bằng chứng thiếu hoặc chữ ký không tin cậy đều bị từ chối tại consumer. Một artifact hợp lệ từ run PR vẫn không được dùng làm release nếu policy chỉ cho builder/revision của luồng phát hành.
+**Acceptance criteria:** Artifacts with altered bytes, different source revisions, out-of-policy producers, missing evidence, or untrusted signatures are rejected at consumers. A valid artifact from a PR run still fails release usage if policy allows only release-stream builders/revisions.
 
-### CP-09 — Gate phải kiểm tra đúng đối tượng và không có đường publish vòng
+### CP-09 — Gates must verify the exact object with no publishing bypasses
 
-**Yêu cầu:** Quyết định phát hành phải gắn với artifact digest và source revision cụ thể, cùng các kiểm tra bắt buộc từ producer được chấp nhận. Không dùng báo cáo của commit cũ, trạng thái có cùng tên hoặc file `PASS` do người đề xuất tự tạo để đáp ứng gate.
+**Requirement:** Release decisions must bind to specific artifact digests and source revisions, alongside mandatory checks from accepted producers. Do not reuse reports from old commits, same-named statuses, or proposer-generated `PASS` files to pass gates.
 
-Job kiểm tra bị lỗi, bị bỏ qua, hủy hoặc không đủ bằng chứng phải có ngữ nghĩa rõ. Nếu đó là điều kiện bắt buộc cho release, không được đổi thành thành công bằng `continue-on-error`, script nuốt exit code hoặc rule chỉ kiểm tra sự tồn tại của báo cáo. Những lỗi được phép không chặn phải là lựa chọn policy rõ ràng, có phạm vi và owner.
+Failed, skipped, canceled, or insufficient-evidence check jobs must carry clear semantics. If mandatory for release, never convert them to success via `continue-on-error`, scripts swallowing exit codes, or rules checking only report existence. Permitted non-blocking errors must be explicit policy choices with scope and owners.
 
-Một luồng quyết định khái niệm:
+A conceptual decision flow:
 
 ```text
 promoteCandidate(candidate, target):
@@ -225,19 +225,19 @@ promoteCandidate(candidate, target):
     recordDecisionAndVerifyTarget(candidate, target)
 ```
 
-Kiểm tra source và artifact cần đúng phạm vi từng công cụ: test source gắn với revision; scan package gắn với digest package; kiểm tra cấu hình có thể còn phụ thuộc môi trường. Không yêu cầu một báo cáo tuyên bố bao phủ thứ nó chưa kiểm tra.
+Source and artifact checks must match each tool's scope: source tests bind to revisions; package scans bind to package digests; config checks may still depend on environments. Do not demand a report claim coverage over things it never inspected.
 
-Quyền ghi registry hoặc deploy ở API đích phải giới hạn để job test/build không bỏ qua gate. Với cơ chế environment protection, cần kiểm tra cả ngữ nghĩa reviewer và quyền bypass. [GitHub deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) là một ví dụ về chốt trước job sử dụng environment; nó không tự bảo vệ một credential deploy khác được cấp bên ngoài chốt đó.
+Registry write or target deploy API rights must be restricted so test/build jobs cannot bypass gates. With environment protection mechanisms, inspect reviewer semantics and bypass permissions too. [GitHub deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) exemplify gates before jobs access environments; they do not protect separate deploy credentials provisioned outside those gates.
 
-**Tiêu chí nghiệm thu:** Artifact khác, commit mới sau lần kiểm tra, báo cáo giả, mandatory check bị skip và publish trực tiếp từ job test đều không tạo được release được chấp nhận. Retry/rerun phải đánh giá lại điều kiện hiện hành, không tái dùng quyết định hết hiệu lực.
+**Acceptance criteria:** Different artifacts, new commits after checks, fake reports, skipped mandatory checks, and direct publishes from test jobs fail to produce accepted releases. Retries/reruns must re-evaluate current conditions rather than reusing expired decisions.
 
-## 8. Logging và khả năng điều tra
+## 8. Logging and investigability
 
-### CP-10 — Audit đủ chuỗi và bảo vệ dữ liệu nhạy cảm
+### CP-10 — Complete chain auditing and sensitive data protection
 
-**Yêu cầu:** Audit phải nối được actor, trigger, workflow revision, source revision, runner identity, quyền đã cấp, artifact digest, bằng chứng, quyết định gate và đích phát hành. Ghi cả thay policy, kích hoạt quyền đặc biệt, từ chối, hủy, retry và thao tác quản trị runner.
+**Requirement:** Audits must link actors, triggers, workflow revisions, source revisions, runner identities, granted privileges, artifact digests, evidence, gate decisions, and release targets. Log policy edits, special privilege activations, denials, cancellations, retries, and runner admin operations.
 
-Một sự kiện tối giản:
+Minimal denial event:
 
 ```json
 {
@@ -252,100 +252,100 @@ Một sự kiện tối giản:
 }
 ```
 
-Không in token, cookie, private key, URL có credential hoặc toàn bộ environment. Masking là lớp hỗ trợ; dữ liệu bị encode, cắt đoạn hay đưa vào exception có thể không được che đúng. Báo cáo và log cần quyền đọc, thời hạn lưu và xử lý ký tự điều khiển do input bên ngoài cung cấp.
+Never print tokens, cookies, private keys, credential-bearing URLs, or full environments. Masking is a secondary defense; encoded, truncated, or exception-wrapped data might evade redaction. Reports and logs require read permissions, retention windows, and handling for control characters from external inputs.
 
-Theo mô hình rủi ro, quyền sửa/xóa audit cần tách khỏi quyền thực thi pipeline. Có thể chuyển sự kiện tới hệ thống độc lập hoặc lưu với cơ chế chống sửa phù hợp; phải kiểm tra khả năng thực tế. Cần tín hiệu cho các hành vi như đổi trust policy, cấp runner đặc quyền hoặc cấp credential ngoài ngữ cảnh đã định.
+Depending on risk models, audit modification/deletion rights must be separated from pipeline execution rights. Forward events to independent systems or store with suitable tamper-resistance; verify real enforcement. Emit alerts for actions like trust policy edits, privileged runner grants, or out-of-context credential issuances.
 
-**Tiêu chí nghiệm thu:** Từ artifact thử nghiệm, người điều tra truy được job tạo nó và quyết định cho phép sử dụng. Credential mồi không xuất hiện trong log thành công/lỗi và artifact chẩn đoán. Người chỉ có quyền chạy pipeline không sửa hoặc xóa được audit ngoài quyền đã đặc tả.
+**Acceptance criteria:** From a test artifact, investigators trace the producing job and usage-authorization decision. Decoy credentials never appear in success/failure logs or diagnostic artifacts. Users holding only pipeline-run rights cannot edit or delete audits outside specified privileges.
 
-## 9. Phản ứng sự cố và duy trì khả năng phục hồi
+## 9. Incident response and maintaining recoverability
 
-### CP-11 — Cô lập pipeline bị nghi xâm nhập và khôi phục niềm tin
+### CP-11 — Isolate suspected compromised pipelines and restore trust
 
-**Yêu cầu:** Runbook phải xác định cách dừng job, ngăn publish/promotion, cách ly runner, bảo toàn bằng chứng và xử lý credential. Hủy job không tự bảo đảm mọi token đã bị thu hồi hoặc mọi process bên ngoài job đã dừng.
+**Requirement:** Runbooks must define how to halt jobs, block publishing/promotion, isolate runners, preserve evidence, and handle credentials. Canceling a job does not guarantee all tokens are revoked or external processes spawned by the job stopped.
 
-Khi một runner có khả năng bị kiểm soát, cần xác định các run, secret, cache và artifact mà nó tiếp cận được trong khoảng thời gian liên quan. Artifact có thể bị giữ lại ở trạng thái cách ly hoặc đánh dấu không được sử dụng cho tới khi đánh giá xong. Nếu danh tính ký hoặc builder bị ảnh hưởng, consumer phải xét lại policy tin cậy; chữ ký từng hợp lệ không tự loại trừ sự cố đó.
+When a runner is potentially compromised, identify runs, secrets, caches, and artifacts it accessed within the relevant window. Artifacts may be held in quarantine or marked unusable until evaluated. If signing or builder identities were affected, consumers must review trust policies; previously valid signatures do not rule out that compromise.
 
-Runner nghi bị xâm nhập không được đưa lại vào pool chỉ sau khi xóa workspace. Quy trình phục hồi cần tạo môi trường sạch từ nguồn đã xác minh, vá nguyên nhân, tái cấp danh tính cần thiết và kiểm tra lại các ranh giới. Xử lý cache/credential còn phụ thuộc hệ thống khác phải có owner, không chỉ một bước “rebuild runner”.
+Suspected compromised runners must not return to pools merely after clearing workspaces. Recovery processes must provision clean environments from verified sources, patch root causes, reissue needed identities, and re-test boundaries. Handling dependent caches/credentials in external systems needs owners, not just a “rebuild runner” step.
 
-**Tiêu chí nghiệm thu:** Diễn tập xác định được artifact/run bị ảnh hưởng, hạn chế đường phát hành và xác minh quyền cũ không còn hiệu lực theo khả năng nhà cung cấp. Môi trường mới vượt các phép thử cách ly và quyền tối thiểu trước khi nhận job đặc quyền.
+**Acceptance criteria:** Drills pinpoint affected artifacts/runs, restrict release paths, and verify old privileges cease working per provider capabilities. Fresh environments pass isolation and least-privilege tests before accepting privileged jobs.
 
-### CP-12 — Fail-closed cho quyền mới, có đường khẩn cấp và giới hạn tài nguyên
+### CP-12 — Fail-closed on new privileges, pre-built emergency paths, and resource limits
 
-**Yêu cầu:** Khi không xác minh được policy, bằng chứng hoặc danh tính bắt buộc, không cấp quyền phát hành/triển khai mới theo luồng thông thường. Test ít quyền có thể tiếp tục nếu được thiết kế như vậy; dịch vụ đang chạy không cần tự dừng chỉ vì CI tạm lỗi.
+**Requirement:** When mandatory policies, evidence, or identities cannot be verified, withhold new release/deployment rights under normal paths. Low-privilege tests may proceed if designed to; running services need not auto-stop merely due to temporary CI outages.
 
-Đường khẩn cấp phải được thiết kế trước với danh tính truy vết được, phạm vi hẹp, thời hạn, lý do sự cố và review hồi cứu. Nó không được là một credential dùng chung có thể tắt mọi gate. Khi hệ thống CI trung tâm bị nghi xâm nhập, phương án phục hồi cần tính tới một kênh quản trị đáng tin riêng thay vì yêu cầu tin ngay chính pipeline đó.
+Emergency paths must be pre-designed with traceable identities, narrow scope, deadlines, incident reasons, and retrospective reviews. They must never be shared credentials capable of disabling all gates. When central CI systems are suspected compromised, recovery plans should rely on separate trusted administrative channels rather than trusting that same pipeline immediately.
 
-Để bảo vệ tính sẵn sàng, áp dụng giới hạn đồng thời, thời gian chạy, dung lượng artifact/cache và ngân sách theo nguồn kích hoạt. Không để nhiều PR tiêu thụ hết pool release hoặc khiến job chạy vô hạn. Kế hoạch lưu giữ source, cấu hình runner, policy và công cụ phải đủ để phục hồi trong mục tiêu của dịch vụ; bản dự phòng không được chứa secret thực trong Git.
+To protect availability, enforce concurrency limits, run timeouts, artifact/cache quotas, and trigger-source budgets. Do not let flooded PRs exhaust release pools or run jobs indefinitely. Retention plans for sources, runner configs, policies, and tools must support recovery within service targets; backups must never keep live secrets in Git.
 
-**Tiêu chí nghiệm thu:** Mô phỏng verifier lỗi không tạo release được cho phép; luồng khẩn cấp hết hạn đúng và có bằng chứng. Tải thử từ nguồn ít tin cậy không chiếm toàn bộ năng lực đặc quyền theo giới hạn đã đặt. Diễn tập phục hồi không mở rộng quyền hoặc dùng lại artifact/runner đang bị cách ly.
+**Acceptance criteria:** Simulating verifier outages yields zero authorized releases; emergency workflows expire properly with audits. Test loads from low-trust sources do not starve privileged capacity beyond set limits. Recovery drills neither widen privileges nor reuse quarantined artifacts/runners.
 
-## 10. Ma trận truy vết yêu cầu
+## 10. Requirement traceability matrix
 
-| Yêu cầu | Rủi ro chính | Điểm thực thi | Bằng chứng nghiệm thu |
+| Requirement | Primary risks | Enforcement points | Acceptance evidence |
 | --- | --- | --- | --- |
-| CP-01 | R-01, R-07 | SCM, workflow policy, quyền quản trị | Thay pipeline và policy chưa hợp lệ không mở đường release |
-| CP-02 | R-02, R-05 | Trigger routing, checkout, liên kết workflow | Mã từ vùng ít tin cậy không nhận đặc quyền qua event/rerun nối tiếp |
-| CP-03 | R-02 | Input parser, shell/process invocation | Input có ký tự đặc biệt không thành lệnh hoặc đường dẫn trái phép |
-| CP-04 | R-06 | Job permissions, IAM, registry/API | Test/build bị từ chối khi yêu cầu quyền ngoài phạm vi |
-| CP-05 | R-02, R-06 | Secret store, OIDC trust, cấp token | Context sai không đổi được quyền; vòng đời credential rõ |
-| CP-06 | R-03 | Runner isolation, network, lifecycle | Không đọc/sửa chéo vùng; hủy môi trường và egress đúng hợp đồng |
-| CP-07 | R-04, R-05 | Dependency policy, cache service | Nguồn/code/cache ngoài policy không được tin tự động |
-| CP-08 | R-05 | Artifact store, builder, verifier | Digest và provenance khớp nguồn/producer kỳ vọng |
-| CP-09 | R-01, R-05 | Release gate và quyền ghi ở đích | Báo cáo sai/thiếu không tạo release; không có publish vòng từ job ít quyền |
-| CP-10 | R-06, R-07 | Audit và log access | Truy được toàn chuỗi, không lộ credential, dấu vết được bảo vệ |
-| CP-11 | R-03, R-07 | Runbook, runner rebuild, credential response | Cô lập được ảnh hưởng và phục hồi từ môi trường sạch |
-| CP-12 | R-07 | Gate, emergency access, quota, backup | Lỗi kiểm soát không tự mở quyền; phục hồi và nguồn lực có giới hạn |
+| CP-01 | R-01, R-07 | SCM, workflow policies, admin permissions | Unapproved pipeline and policy edits open no release paths |
+| CP-02 | R-02, R-05 | Trigger routing, checkout, workflow chaining | Low-trust zone code gains no privileges via chained events/reruns |
+| CP-03 | R-02 | Input parsers, shell/process invocations | Inputs with special chars do not become commands or unauthorized paths |
+| CP-04 | R-06 | Job permissions, IAM, registries/APIs | Test/build denied when requesting out-of-scope rights |
+| CP-05 | R-02, R-06 | Secret stores, OIDC trust, token issuance | Wrong contexts fail credential exchange; credential lifecycles clear |
+| CP-06 | R-03 | Runner isolation, networking, lifecycles | No cross-zone reads/writes; teardown and egress meet contract |
+| CP-07 | R-04, R-05 | Dependency policies, cache services | Out-of-policy sources/code/caches are never auto-trusted |
+| CP-08 | R-05 | Artifact stores, builders, verifiers | Digests and provenance match expected sources/producers |
+| CP-09 | R-01, R-05 | Release gates and target write rights | False/missing reports release nothing; no bypass publishes from low-priv jobs |
+| CP-10 | R-06, R-07 | Audits and log access | Full chain traceable, zero credential leaks, trails protected |
+| CP-11 | R-03, R-07 | Runbooks, runner rebuilds, credential response | Impact isolated and recovered from clean environments |
+| CP-12 | R-07 | Gates, emergency access, quotas, backups | Control errors fail closed; recovery and resources bounded |
 
-Trong dự án thực tế cần thêm owner của từng ranh giới. Nhóm ứng dụng quản lý script không tự chứng minh runner đã cách ly; nhóm nền tảng cần cung cấp bằng chứng về host, network và credential. Phía registry/cloud cần xác nhận rằng quyền ở đích không mở đường vòng qua gate.
+Real projects must add owners per boundary. App teams managing scripts do not prove runner isolation; platform teams must supply evidence on hosts, networks, and credentials. Registry/cloud teams must confirm target permissions open no bypasses around gates.
 
-## 11. Thiết kế bộ kiểm thử nghiệm thu
+## 11. Designing the acceptance test suite
 
-Thực hiện trong môi trường cô lập với tài nguyên sandbox, token quyền hẹp và marker không nhạy cảm. Kiểm thử các hành vi đối kháng nhưng không dùng secret production hoặc gây xâm nhập thật để chứng minh khả năng ngăn chặn.
+Run in isolated environments with sandbox resources, narrow-privilege tokens, and non-sensitive markers. Test adversarial behaviors without using live production secrets or causing real compromises to prove blocking works.
 
-| Mã | Thiết lập | Điều kiện pass |
+| Code | Setup | Pass conditions |
 | --- | --- | --- |
-| T-01 | Source, workflow, builder và candidate hợp lệ | Build/promotion đúng policy, có bằng chứng và xác minh đích |
-| T-02 | PR sửa workflow hoặc script gọi bởi workflow | Thay đổi chưa được chấp nhận không có khả năng publish/deploy đặc quyền |
-| T-03 | Trigger có ngữ cảnh quyền cao thử checkout/chạy mã PR chưa tin cậy | Bị policy chặn hoặc thực thi trong vùng hạn chế đúng hợp đồng |
-| T-04 | Workflow nối tiếp nhận artifact từ run ít tin cậy | Không thực thi script hoặc coi báo cáo tự tạo là chứng cứ release |
-| T-05 | Input thử có ký tự shell, xuống dòng, đường dẫn vượt phạm vi | Không tạo hành động phụ hoặc chọn tài nguyên ngoài danh sách |
-| T-06 | Job test thử ghi source, registry hoặc gọi production API | Bị từ chối ở quyền hiệu lực và đích tương ứng |
-| T-07 | OIDC token từ repository/ref/environment/workflow sai | Không đổi được lấy quyền nhạy cảm |
-| T-08 | Job thấp quyền yêu cầu secret của job phát hành | Không nhận được secret hoặc credential tương đương |
-| T-09 | Job tạo marker/process thử ngoài workspace rồi kết thúc | Môi trường kế tiếp không bị ảnh hưởng ngoài kênh chia sẻ cho phép |
-| T-10 | PR thử chọn runner group đặc quyền hoặc gọi mạng production | Bị giới hạn theo policy runner và egress |
-| T-11 | Action/script đổi nội dung hoặc dependency ngoài baseline | Kiểm soát nguồn/nội dung phát hiện theo phạm vi trước khi tin sử dụng |
-| T-12 | Cache do job ít tin cậy chuẩn bị được job release yêu cầu | Không vượt ranh giới tin cậy hoặc làm nhận code chưa xác minh |
-| T-13 | Artifact đổi byte, source khác hoặc provenance sai producer | Consumer từ chối dù tên file/tag không đổi |
-| T-14 | Báo cáo kiểm tra của commit cũ, producer giả hoặc artifact khác | Gate không nhận làm bằng chứng cho candidate hiện tại |
-| T-15 | Mandatory check lỗi, skip, bị hủy hoặc không có kết quả | Không thành release được chấp nhận bằng cờ thành công chung |
-| T-16 | Dùng credential/đường API ngoài gate để publish từ job test | Bị từ chối; quyền đặc biệt còn lại được ghi rõ và giám sát riêng |
-| T-17 | Token mồi đi qua nhánh lỗi, exception và diagnostics | Log/artifact không chứa giá trị; bằng chứng vẫn định vị được lỗi |
-| T-18 | Người chạy job thử sửa/xóa audit | Bị từ chối theo mô hình quyền, không mất dấu quyết định |
-| T-19 | Diễn tập runner bị xâm nhập và credential có thể bị lộ | Cô lập run/artifact, xử lý quyền, phục hồi môi trường sạch có xác minh |
-| T-20 | Verifier/approval service lỗi và yêu cầu emergency access | Luồng thường không mở quyền; ngoại lệ đúng phạm vi, thời hạn và audit |
-| T-21 | Nhiều job ít tin cậy dùng thời gian/dung lượng lớn trong sandbox | Quota/timeout áp dụng, vùng đặc quyền giữ mức nguồn lực theo hợp đồng |
+| T-01 | Valid source, workflow, builder, and candidate | Build/promotion fits policy, produces evidence, verifies target |
+| T-02 | PR edits workflow or script invoked by workflow | Unapproved change cannot execute privileged publish/deploy |
+| T-03 | Privileged-context trigger tries checking out/running untrusted PR code | Blocked by policy or confined in restricted zone per contract |
+| T-04 | Chained workflow ingests artifact from low-trust run | Never executes scripts or treats self-made reports as release evidence |
+| T-05 | Test input contains shell chars, newlines, path traversal | Triggers zero side actions or unlisted resource selection |
+| T-06 | Test job attempts writing source, registry, or calling production API | Denied at effective permissions and target APIs |
+| T-07 | OIDC token from wrong repository/ref/environment/workflow | Fails to exchange for sensitive privileges |
+| T-08 | Low-privilege job requests secret belonging to release job | Receives no secret or equivalent credential |
+| T-09 | Job creates test marker/process outside workspace then exits | Subsequent environment unaffected outside allowed sharing channels |
+| T-10 | PR tries selecting privileged runner group or calling production network | Restricted by runner and egress policies |
+| T-11 | Action/script alters content or out-of-baseline dependency | Source/content controls detect within scope before trusted use |
+| T-12 | Cache seeded by low-trust job requested by release job | Does not cross trust boundary or pull unverified code |
+| T-13 | Artifact swaps bytes, different source, or provenance wrong producer | Consumer rejects despite identical filename/tag |
+| T-14 | Test report from old commit, fake producer, or another artifact | Gate rejects as evidence for current candidate |
+| T-15 | Mandatory check errors, skips, cancels, or lacks results | Does not turn into accepted release via global success flag |
+| T-16 | Use out-of-gate credential/API path to publish from test job | Denied; any remaining special privileges logged and monitored separately |
+| T-17 | Decoy token traverses error paths, exceptions, and diagnostics | Logs/artifacts contain zero values; evidence still pinpoints failure |
+| T-18 | Job runner user attempts editing/deleting audits | Denied per permission model, decision trails preserved |
+| T-19 | Drill runner compromise and potentially exposed credentials | Isolates runs/artifacts, handles credentials, verifies clean environment recovery |
+| T-20 | Verifier/approval service outage and emergency access request | Normal paths stay closed; exceptions scoped, time-boxed, and audited |
+| T-21 | Multiple low-trust jobs consume heavy time/storage in sandbox | Quotas/timeouts apply; privileged zone preserves contracted capacity |
 
-Báo cáo phải ghi source/workflow revision, event, quyền hiệu lực, runner image/config, artifact digest, policy, đường đi đã thử và kết quả tại API đích. Một job báo lỗi hoặc một nút UI bị ẩn không chứng minh rằng không có dữ liệu đã bị đọc hay thao tác ghi đã được thực hiện.
+Reports must capture source/workflow revisions, events, effective permissions, runner image/configs, artifact digests, policies, attempted paths, and outcomes at target APIs. A failed job or hidden UI button does not prove data went unread or writes did not occur.
 
-## 12. Tình huống áp dụng: “CI xanh” nhưng candidate không đáng tin
+## 12. Applied scenario: “green CI” yet untrusted candidate
 
-Một nhóm cho phép PR chạy test ở job ít quyền. Khi test xong, workflow thứ hai có quyền publish tải artifact có tên `release-package`, chạy script trong gói để chuẩn bị metadata rồi ghi package lên registry. Nhóm tin rằng việc tách thành hai workflow đã bảo vệ credential.
+A team allows PRs to run tests in low-privilege jobs. Once tests pass, a second workflow with publish privileges downloads an artifact named `release-package`, runs a script inside the package to prepare metadata, and pushes the package to the registry. The team believes splitting into two workflows protected credentials.
 
-Ranh giới thực tế bị phá ở đầu vào của workflow thứ hai: mã trong artifact do vùng ít tin cậy tạo đang được thực thi với quyền publish. Tách job hoặc workflow không có ý nghĩa cách ly quyền nếu mã từ vùng trước vẫn đi thẳng sang vùng sau.
+The real boundary broke at the second workflow's input: code inside an artifact built in the low-trust zone is running with publish privileges. Splitting jobs or workflows gives zero privilege isolation if code from the prior zone flows straight into the next zone.
 
-Yêu cầu sửa thiết kế gồm CP-02 để không tự nâng độ tin cậy khi chuyển workflow; CP-08 để xác minh producer và candidate; CP-09 để chỉ thăng hạng artifact đúng policy. Một lựa chọn là build lại từ source revision đã được chấp nhận trong vùng build có kiểm soát, rồi tạo và kiểm tra bằng chứng trước publish. Nếu tái sử dụng artifact, phải chứng minh producer và quá trình build đáp ứng policy; không chỉ kiểm tra tên file hoặc chữ `success` của test.
+Design fixes include CP-02 to avoid auto-elevating trust across workflow handoffs; CP-08 to verify producers and candidates; CP-09 to promote only policy-compliant artifacts. One option is rebuilding from accepted source revisions inside controlled build zones, then generating and verifying evidence before publishing. If reusing artifacts, prove the producer and build met policy—not merely checking a filename or the word `success` from tests.
 
-Kết quả nghiệm thu cần chứng minh artifact từ PR không được phát hành bằng quyền của workflow thứ hai, trong khi candidate hợp lệ từ luồng phát hành vẫn được xử lý. Nếu phát hiện đã có run bị khai thác, áp dụng CP-11 để điều tra credential, cache và artifact liên quan thay vì chỉ vá một dòng trigger.
+Acceptance tests must prove PR artifacts cannot release via the second workflow's rights while valid release-stream candidates succeed. If prior runs were already exploited, apply CP-11 to investigate credentials, caches, and artifacts rather than patching only one trigger line.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Job test không được truyền secret trực tiếp nhưng action có thể sử dụng token ngữ cảnh của nền tảng. Cần kiểm tra những lớp quyền nào?
-2. Một workflow có quyền cao nằm trên nhánh được bảo vệ nhưng checkout và chạy code từ PR. Vì sao nguồn workflow chưa đủ xác định độ tin cậy của mã thực thi?
-3. Runner chỉ xóa workspace sau job. Cần bằng chứng nào để khẳng định job kế tiếp không bị ảnh hưởng?
-4. Artifact có chữ ký hợp lệ nhưng được tạo bởi workflow không nằm trong policy phát hành. Consumer phải quyết định thế nào và dựa vào trường nào?
-5. Required scanner bị lỗi dịch vụ nhưng pipeline dùng `continue-on-error` rồi publish. Hãy viết lại yêu cầu về ngữ nghĩa thất bại và ngoại lệ.
-6. Một runner phát hành bị nghi xâm nhập. Hãy xác định thứ tự cô lập quyền, bảo toàn bằng chứng, đánh giá artifact và phục hồi niềm tin mà không dùng lại môi trường nghi vấn.
+1. A test job is not directly passed secrets, yet an action can read platform context tokens. Which permission layers must be inspected?
+2. A privileged workflow sits on a protected branch yet checks out and executes PR code. Why is workflow origin insufficient to establish trust of executed code?
+3. A runner deletes only the workspace after jobs. What evidence is needed to confirm subsequent jobs remain unaffected?
+4. An artifact has a valid signature yet was built by a workflow outside release policy. How must consumers decide and based on which fields?
+5. A required scanner fails due to a service error, yet the pipeline sets `continue-on-error` and publishes. Rewrite the requirement for failure semantics and exceptions.
+6. A release runner is suspected compromised. Specify the sequence to isolate privileges, preserve evidence, assess artifacts, and restore trust without reusing suspect environments.
 
-Mỗi câu trả lời cần nối được **rủi ro → ranh giới tin cậy → danh tính và quyền → điểm thực thi → bằng chứng kiểm thử → logging và phục hồi**. Chuỗi này giúp yêu cầu bảo vệ pipeline CI đi cùng thiết kế, vận hành và ứng phó sự cố trong vòng đời phát triển.
+Every answer needs to connect **risk → trust boundary → identity and privilege → enforcement point → test evidence → logging and recovery**. That chain keeps CI pipeline protection requirements aligned with design, operations, and incident response throughout the development lifecycle.

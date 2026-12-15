@@ -1,72 +1,72 @@
-# Approval owner
+# Approval Owner
 
-## 1. Approval owner chịu trách nhiệm về quyết định nào?
+## 1. Which Decisions Is an Approval Owner Responsible For?
 
-Trong quản lý quyền truy cập đặc biệt (Privileged Access Management — PAM), **approval owner** là cá nhân hoặc nhóm được giao trách nhiệm tổ chức và đưa ra quyết định phê duyệt trong một phạm vi xác định. Phạm vi đó có thể là truy cập quản trị một ứng dụng, lấy credential từ vault, kích hoạt quyền JIT hoặc thay đổi một nhóm quyền nhạy cảm.
+In Privileged Access Management (PAM), an **approval owner** is an individual or group assigned responsibility for organizing and making approval decisions within a defined scope. That scope may cover administrative access to an application, checking out credentials from a vault, activating JIT privileges, or modifying a sensitive permission group.
 
-Trong bài học này, thuật ngữ được dùng theo nghĩa trách nhiệm quản trị. Tên trường và cách triển khai trong từng sản phẩm có thể khác nhau. Điều cần xác định là: **ai có thẩm quyền chấp nhận yêu cầu nào, trên tài nguyên nào, với những điều kiện gì**.
+In this lesson, the term is used in the sense of governance accountability. Field names and implementations across products may vary. What must be established is: **who has authority to approve which requests, on which resources, and under which conditions**.
 
-Approval owner không chỉ là địa chỉ nhận thông báo. Một nhóm nhận được yêu cầu nhưng không có người có thẩm quyền, không hiểu tài nguyên hoặc không tiếp nhận công việc chưa tạo thành cơ chế phê duyệt có thể vận hành.
+An approval owner is not merely a notification recipient. A group receiving requests without authorized members, resource understanding, or work intake does not constitute an operational approval mechanism.
 
-Ví dụ, Lan cần quyền khởi động lại một dịch vụ sản xuất trong 15 phút. Người quản lý của Lan có thể xác nhận nhu cầu công việc, nhưng chưa chắc có thẩm quyền chấp nhận quyền quản trị toàn máy. Nhóm chịu trách nhiệm dịch vụ cần xác nhận phạm vi thao tác và tác động kỹ thuật theo chính sách áp dụng.
+For example, Lan needs permission to restart a production service for 15 minutes. Lan's manager may confirm the business need, yet lack authority to approve host-wide administrative access. The team responsible for the service must confirm action scope and technical impact per applicable policy.
 
-Xác định đúng approval owner giúp PAM phối hợp least privilege, JIT/JEA, quản lý credential, giám sát phiên và lưu bằng chứng. Phê duyệt phải gắn với yêu cầu cụ thể; nó không thay thế cơ chế thực thi quyền tại hệ thống đích.
+Accurately identifying approval owners enables PAM to coordinate least privilege, JIT/JEA, credential management, session monitoring, and evidence retention. Approval must bind to a specific request; it does not replace privilege enforcement mechanisms on the target system.
 
-## 2. Phân biệt approval owner với các vai trò liên quan
+## 2. Distinguishing Approval Owner from Related Roles
 
-| Vai trò | Trách nhiệm chính | Không tự động suy ra |
+| Role | Primary Responsibility | Must Not Be Automatically Inferred |
 |---|---|---|
-| Người yêu cầu | Nêu mục đích, tài nguyên, hành động và thời gian cần truy cập | Được tự chấp nhận yêu cầu của mình |
-| Account owner | Chịu trách nhiệm về mục đích và vòng đời tài khoản | Có quyền phê duyệt mọi truy cập tới mọi tài nguyên mà tài khoản chạm tới |
-| Asset owner | Chịu trách nhiệm với tài nguyên hoặc dịch vụ | Luôn là người duyệt duy nhất cho mọi loại thay đổi |
-| Approval owner | Chịu trách nhiệm về phạm vi và quy trình phê duyệt được giao | Được tự mở rộng phạm vi thẩm quyền |
-| Approver | Chủ thể thực hiện một quyết định phê duyệt cụ thể | Có thẩm quyền chỉ vì nhận được liên kết yêu cầu |
-| Người thực thi hoặc hệ thống cấp quyền | Cấp grant, phát hành credential hoặc áp dụng thay đổi | Được bỏ qua quyết định hoặc điều kiện phê duyệt |
-| Người rà soát | Đánh giá quyết định và hoạt động sau đó | Có thể thay thế mọi bước phê duyệt trước truy cập |
-| Người chấp nhận rủi ro | Quyết định ngoại lệ theo thẩm quyền | Mặc nhiên là người quản trị kỹ thuật hoặc người yêu cầu |
+| Requester | States purpose, resources, actions, and needed duration | May self-approve their own request |
+| Account owner | Accountable for account purpose and lifecycle | Has authority to approve all access to every resource the account touches |
+| Asset owner | Accountable for the resource or service | Always the sole approver for every type of change |
+| Approval owner | Accountable for assigned approval scope and workflow | May unilaterally expand their scope of authority |
+| Approver | Principal executing a specific approval decision | Holds authority solely from receiving a request link |
+| Executor or provisioning system | Issues grants, releases credentials, or applies changes | May bypass approval decisions or conditions |
+| Reviewer | Evaluates decisions and activities afterward | Can replace all pre-access approval steps |
+| Risk acceptor | Decides exceptions per authority | Implicitly the technical administrator or requester |
 
-Approval owner có thể là một nhóm, còn approver là thành viên đủ điều kiện ra quyết định cho lần yêu cầu cụ thể. Cần lưu cả đơn vị chịu trách nhiệm và danh tính thực hiện quyết định.
+The approval owner may be a group, while the approver is an eligible member making the decision for a specific request. Store both the accountable unit and the identity executing the decision.
 
-Một người có thể đảm nhiệm nhiều vai trò khi chính sách cho phép. Với yêu cầu phải tách biệt nhiệm vụ, hệ thống cần kiểm tra tính độc lập thực tế. Cùng một người dùng hai tài khoản không trở thành hai approver độc lập.
+One person may hold multiple roles when policy permits. Where separation of duties is required, the system must verify actual independence. The same person using two accounts does not become two independent approvers.
 
-Trong một số quy trình, approval owner chịu trách nhiệm duy trì ma trận phê duyệt và tổ chức người trực; không có nghĩa mọi thành viên của nhóm đó đều được duyệt. Quyền duyệt cần được cấp và kiểm tra riêng.
+In some workflows, the approval owner is responsible for maintaining the approval matrix and organizing on-call coverage; this does not mean every member of that group is allowed to approve. Approval authority must be granted and checked separately.
 
-## 3. Gắn thẩm quyền với phạm vi trong inventory
+## 3. Binding Authority to Scope in Inventory
 
-Một trường approval owner chung trên tài khoản có thể không đủ nếu tài khoản truy cập nhiều tài nguyên hoặc phục vụ nhiều mục đích.
+A generic approval owner field on an account may be insufficient if the account accesses multiple resources or serves multiple purposes.
 
-Một quan hệ phê duyệt nên làm rõ:
+An approval relationship should clarify:
 
-- Loại yêu cầu: truy cập JIT, checkout credential, thay đổi quyền, gia hạn hoặc thay đổi credential.
-- Tài khoản hoặc loại danh tính được áp dụng.
-- Tài nguyên, môi trường và phạm vi quyền.
-- Điều kiện chọn tuyến phê duyệt.
-- Cá nhân hoặc nhóm chịu trách nhiệm.
-- Quy tắc về số quyết định, tính độc lập và thứ tự các bước.
-- Thời hạn hiệu lực, cơ chế ủy quyền và xử lý khi không có người duyệt.
+- Request type: JIT access, credential checkout, privilege change, extension, or credential rotation.
+- Applicable account or identity type.
+- Resources, environment, and privilege scope.
+- Conditions for selecting the approval route.
+- Accountable individual or group.
+- Rules on decision count, independence, and step ordering.
+- Validity window, delegation rules, and handling when no approver is available.
 
-Ví dụ một ma trận minh họa:
+Example illustrative matrix:
 
-| Loại yêu cầu | Phạm vi | Approval owner cần tham gia | Quy tắc minh họa |
+| Request Type | Scope | Approval Owner Needed | Illustrative Rule |
 |---|---|---|---|
-| Xem log vận hành nhạy cảm | Một dịch vụ sản xuất | Nhóm chịu trách nhiệm dịch vụ | Một approver đủ điều kiện, độc lập với người yêu cầu |
-| Khởi động lại dịch vụ | Dịch vụ đã xác định | Nhóm vận hành dịch vụ | Chỉ duyệt các hành động được cho phép |
-| Sửa cấu hình xác thực | Hạ tầng danh tính trung tâm | Nhóm quản trị danh tính và bên kiểm soát được chỉ định | Hai quyết định độc lập theo chính sách |
-| Lấy credential tài khoản dùng chung | Tài khoản và hệ thống đích cụ thể | Đơn vị chịu trách nhiệm tài khoản hoặc tài nguyên theo quy định | Gắn việc lấy credential với người dùng và phiên |
-| Đổi credential tài khoản dịch vụ | Ứng dụng và các phụ thuộc đã biết | Nhóm chịu trách nhiệm dịch vụ | Xác nhận phương án cập nhật và khôi phục |
-| Truy cập của nhà cung cấp | Tài nguyên theo hợp đồng | Bên bảo trợ nội bộ và đơn vị quản lý tài nguyên theo chính sách | Có thời hạn và phạm vi rõ ràng |
+| View sensitive operational logs | One production service | Service-owning team | One eligible approver, independent from requester |
+| Restart service | Defined service | Service operations team | Approve only permitted actions |
+| Modify authentication config | Central identity infrastructure | Identity admin team and designated control party | Two independent decisions per policy |
+| Check out shared account credential | Specific account and target system | Unit accountable for account or resource per policy | Bind credential checkout to human user and session |
+| Rotate service account credential | Application and known dependencies | Service-owning team | Confirm update and rollback plans |
+| Vendor access | Contracted resources | Internal sponsor and resource-managing unit per policy | Explicit expiration and scope required |
 
-Bảng này là ví dụ thiết kế, không đặt ra số bước bắt buộc cho mọi tổ chức.
+This table is a design example, not a mandatory step count for all organizations.
 
-Hai tài khoản cùng tên trên hai môi trường có thể có approval owner khác nhau. Một nhóm có thẩm quyền ở môi trường thử nghiệm cũng không mặc nhiên được duyệt ở sản xuất.
+Two identically named accounts across two environments can have different approval owners. A group authorized in a test environment is likewise not implicitly authorized to approve in production.
 
-Nếu có nhiều quy tắc khớp, cần xác định cách kết hợp: yêu cầu tất cả các bước, chọn theo mức cụ thể hoặc áp dụng ưu tiên đã định nghĩa. Không để thứ tự ngẫu nhiên của dữ liệu quyết định tuyến phê duyệt.
+If multiple rules match, define how to combine them: require all steps, select by specificity, or apply defined precedence. Do not let arbitrary data ordering determine approval routing.
 
-## 4. Mô hình dữ liệu cho approval owner
+## 4. Data Model for Approval Owner
 
-Nên phân biệt bản ghi **phân công thẩm quyền** với bản ghi **quyết định cho một yêu cầu**.
+Separate **authority assignment** records from **per-request decision** records.
 
-Đoạn YAML sau là mô hình minh họa, không phải cấu hình chạy trực tiếp cho một sản phẩm:
+The YAML snippet below is an illustrative model, not a runnable configuration for a specific product:
 
 ~~~yaml
 approval_rule:
@@ -104,9 +104,9 @@ approval_rule:
     preserve_decision_conditions: true
 ~~~
 
-Các giá trị thời gian là giả định cho bài học, cần được lựa chọn theo nhiệm vụ và rủi ro.
+Duration values are hypothetical for this lesson and must be chosen according to task and risk.
 
-Một bản ghi quyết định tương ứng cần có những trường như:
+A corresponding decision record should include fields such as:
 
 ~~~text
 decision_id
@@ -126,82 +126,82 @@ decision_expires_at
 reason_reference
 ~~~
 
-Không chỉ lưu tên hiển thị của approver. Cần một định danh ổn định có phạm vi nguồn để truy vết, kể cả khi người đó đổi tên hoặc chuyển bộ phận.
+Do not store only the approver's display name. A stable, source-scoped identifier is needed for traceability, even if the person changes their name or transfers departments.
 
-Bằng chứng quyết định không được chứa mật khẩu, private key hay token của tài khoản sẽ được cấp quyền.
+Decision evidence must never contain passwords, private keys, or tokens of the account being granted.
 
-## 5. Điều kiện để một approver được ra quyết định
+## 5. Conditions for an Approver to Make a Decision
 
-Một yêu cầu chỉ nên chấp nhận quyết định nếu đã kiểm tra các điều kiện áp dụng:
+A request should only accept a decision if applicable conditions have been verified:
 
-1. Chủ thể đã được xác thực theo mức yêu cầu.
-2. Danh tính vẫn đủ điều kiện tham gia quy trình.
-3. Có thẩm quyền trong đúng loại yêu cầu, tài nguyên và môi trường.
-4. Thẩm quyền hoặc ủy quyền chưa hết hạn.
-5. Không vi phạm quy tắc tách biệt nhiệm vụ.
-6. Quyết định gắn với đúng phiên bản yêu cầu đang chờ.
-7. Các bước phê duyệt khác được kết hợp đúng chính sách.
+1. Subject is authenticated at the required level.
+2. Identity remains eligible to participate in the workflow.
+3. Holds authority for the exact request type, resource, and environment.
+4. Authority or delegation has not expired.
+5. Does not violate separation-of-duties rules.
+6. Decision binds to the exact pending request version.
+7. Other approval steps combine per policy.
 
-Tư cách thành viên nhóm cần được đánh giá theo mô hình cấp quyền đã định nghĩa. Một nhóm nhận thông báo có thể rộng hơn nhóm thực sự có quyền duyệt.
+Group membership must be evaluated per the defined authorization model. A notification group may be broader than the group genuinely authorized to approve.
 
-### 5.1. Kiểm tra xung đột bằng danh tính con người
+### 5.1. Checking Conflicts by Human Identity
 
-Ví dụ, Lan gửi yêu cầu bằng tài khoản làm việc và mở trang duyệt bằng tài khoản quản trị. Nếu hai tài khoản liên kết với cùng Lan, đó vẫn là tự duyệt khi chính sách cấm người yêu cầu tự phê duyệt.
+For example, Lan submits a request using a corporate account and opens the approval page with an administrative account. If both accounts link to the same person Lan, that is still self-approval when policy prohibits requesters from approving themselves.
 
-Tương tự, nếu một người thuộc cả nhóm vận hành và nhóm kiểm soát, hai lần bấm duyệt của người đó không đáp ứng yêu cầu “hai người độc lập”.
+Similarly, if one person belongs to both the operations group and the control group, two clicks from that same person do not satisfy a "two independent people" requirement.
 
-Khi chưa liên kết được hai tài khoản với danh tính con người đáng tin cậy, hệ thống không nên tuyên bố đã chứng minh tính độc lập chỉ vì username khác nhau. Cần ghi nhận khoảng trống và áp dụng cách xác minh phù hợp.
+When two accounts cannot yet be reliably correlated to a single human identity, the system should not claim independence is proven solely because usernames differ. Document the gap and apply appropriate verification.
 
-### 5.2. Tách biệt với người thực thi theo chính sách
+### 5.2. Separating from Executors per Policy
 
-Một số quy trình yêu cầu người phê duyệt khác người triển khai. Quy trình khác cho phép người quản trị phê duyệt về kỹ thuật nhưng cần thêm người chấp nhận nghiệp vụ độc lập.
+Some workflows require the approver to differ from the implementer. Others allow an administrator to approve technical feasibility while requiring an independent business acceptor.
 
-Quy tắc phải được thể hiện bằng điều kiện cụ thể. Không để giao diện hiển thị “đã tách biệt nhiệm vụ” trong khi hệ thống chỉ đếm số nút duyệt hoặc số nhóm có mặt.
+Rules must be expressed through explicit conditions. Never let a UI display "separation of duties satisfied" when the backend merely counts approval button clicks or distinct group names.
 
-### 5.3. Phê duyệt tự động
+### 5.3. Automated Approvals
 
-Không phải mọi yêu cầu đều cần một người bấm duyệt. Có thể cho phép quyết định tự động với phạm vi hẹp và điều kiện đủ rõ.
+Not every request requires a human clicking approve. Automated decisions can be permitted for narrow scopes with sufficiently clear conditions.
 
-Khi đó, cần phân biệt:
+In such cases, distinguish:
 
-- Người hoặc nhóm chịu trách nhiệm với chính sách phê duyệt tự động.
-- Danh tính hệ thống thực thi chính sách.
-- Kết quả đánh giá cho từng yêu cầu.
+- Person or group accountable for the automated approval policy.
+- System identity executing the policy.
+- Evaluation result for each request.
 
-Một bot thực hiện quyết định không trở thành người chấp nhận mọi rủi ro. Cần biết ai có thẩm quyền thay đổi chính sách, phiên bản nào đã chạy và điều kiện nào làm yêu cầu được chấp nhận.
+A bot executing decisions does not become the acceptor of all risk. You must know who has authority to change the policy, which version ran, and which conditions caused the request to be approved.
 
-## 6. Approver cần thấy gì trước khi duyệt?
+## 6. What Must the Approver See Before Approving?
 
-Một yêu cầu có thể được định tuyến đúng người nhưng vẫn bị duyệt sai nếu thông tin không đủ hoặc gây hiểu nhầm.
+A request can be routed to the right person yet still be wrongly approved if information is insufficient or misleading.
 
-Thông tin cốt lõi gồm:
+Core information includes:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Item | Question to Answer |
 |---|---|
-| Người hoặc workload yêu cầu | Chủ thể thực sự sẽ sử dụng quyền là ai? |
-| Tài khoản và cơ chế truy cập | Dùng tài khoản riêng, role tạm thời hay credential dùng chung? |
-| Tài nguyên | Hệ thống, môi trường và phạm vi đích chính xác là gì? |
-| Hành động | Được xem, sửa, khởi động lại, cấp quyền hay đọc bí mật? |
-| Mục đích | Nhiệm vụ hoặc sự cố nào cần quyền này? |
-| Thời gian | Khi nào được kích hoạt, quyền tồn tại bao lâu, hạn cuối là gì? |
-| Mức tác động | Có dữ liệu nhạy cảm, thay đổi quyền hoặc khả năng tạo truy cập lâu dài không? |
-| Kiểm soát áp dụng | Có JEA, vault, giám sát phiên và thu hồi khi hết hạn không? |
-| Căn cứ công việc | Phiếu thay đổi, sự cố hoặc phê duyệt nghiệp vụ liên quan nào? |
-| Điều kiện còn thiếu | Phần nào chưa được xác minh hoặc có ngoại lệ? |
+| Requesting user or workload | Who is the actual principal that will exercise privileges? |
+| Account and access mechanism | Dedicated account, temporary role, or shared credential? |
+| Resources | Exact system, environment, and target scope? |
+| Actions | View, edit, restart, grant privileges, or read secrets? |
+| Purpose | Which task or incident requires these privileges? |
+| Timing | When can it activate, how long do privileges last, and what is the hard deadline? |
+| Impact level | Sensitive data, permission changes, or ability to create persistent access? |
+| Applied controls | JEA, vault, session monitoring, and revocation upon expiration? |
+| Work basis | Related change ticket, incident, or business approval? |
+| Missing conditions | Which parts remain unverified or carry exceptions? |
 
-Không chỉ hiển thị nhãn “quyền quản trị” nếu tập quyền thực tế rộng hơn nhiệm vụ. Chẳng hạn, “khởi động lại dịch vụ” và “được tạo tài khoản quản trị mới” là hai mức tác động khác nhau.
+Do not display only a "privileged access" label if actual privileges exceed the task. For instance, "restart service" and "create new admin accounts" carry vastly different impact levels.
 
-Thông tin nhạy cảm chỉ cần hiển thị ở mức phục vụ quyết định. Approver không cần nhìn thấy giá trị credential để quyết định có cho sử dụng tài khoản hay không.
+Sensitive info only needs to be shown to the extent needed for the decision. Approvers do not need to see credential values to decide whether to permit account usage.
 
-Một lời đồng ý trong kênh trao đổi bên ngoài chỉ có thể trở thành bằng chứng phê duyệt nếu quy trình được phép sử dụng kênh đó và có cách xác thực, gắn đúng nội dung, thời điểm, phiên bản yêu cầu. Một câu “đồng ý” rời khỏi ngữ cảnh không đủ để cấp quyền tùy ý.
+An agreement in an external chat channel can only serve as approval evidence if policy permits that channel and mechanisms exist to authenticate and bind exact content, timestamp, and request version. An out-of-context "ok" message is insufficient to grant privileges arbitrarily.
 
-## 7. Ràng buộc quyết định với yêu cầu và thời gian
+## 7. Binding Decisions to Requests and Time
 
-### 7.1. Không tái sử dụng quyết định cho nội dung đã thay đổi
+### 7.1. Do Not Reuse Decisions for Modified Content
 
-Giả sử yêu cầu ban đầu xin xem log trên máy thử nghiệm trong 10 phút. Sau khi được duyệt, người yêu cầu đổi sang máy sản xuất và thêm quyền sửa cấu hình.
+Suppose an initial request asks to view logs on a test server for 10 minutes. After approval, the requester switches to a production server and adds configuration-editing privileges.
 
-Quyết định cũ không được áp dụng cho yêu cầu mới. Các thuộc tính quan trọng cần được cố định trong một phiên bản yêu cầu phía máy chủ:
+The old decision must not apply to the new request. Critical attributes must be locked into a server-side request version:
 
 ~~~text
 request_snapshot = {
@@ -218,59 +218,59 @@ request_snapshot = {
 decision applies only to request_id + request_version
 ~~~
 
-Thay đổi các thuộc tính ảnh hưởng quyết định phải tạo phiên bản mới và đánh giá lại những bước phê duyệt liên quan theo chính sách. Không dựa vào dữ liệu giao diện có thể sửa sau khi approver đã xem.
+Changing attributes that affect the decision must create a new version and re-evaluate relevant approval steps per policy. Do not rely on UI fields modifiable after the approver viewed them.
 
-### 7.2. Thời hạn phê duyệt khác TTL của quyền
+### 7.2. Approval Validity Differs from Grant TTL
 
-Cần phân biệt:
+Distinguish:
 
-- **Thời hạn chờ phê duyệt:** yêu cầu còn được xét trong bao lâu.
-- **Thời hạn dùng quyết định:** trước lúc nào có thể kích hoạt dựa trên phê duyệt.
-- **TTL của grant:** quyền có hiệu lực bao lâu sau khi bắt đầu.
-- **Hạn cuối vận hành:** cửa sổ thay đổi hoặc điều kiện khác chặn truy cập.
+- **Pending approval timeout:** how long the request remains eligible for review.
+- **Decision validity window:** until when activation may occur based on the approval.
+- **Grant TTL:** how long privileges remain active once started.
+- **Operational deadline:** change window or other condition blocking access.
 
-Ví dụ:
+Example:
 
-- 09:00: yêu cầu được duyệt, phải kích hoạt trước 09:10.
-- 09:08: kích hoạt thành công.
-- TTL được duyệt tối đa 15 phút.
-- Cửa sổ thay đổi kết thúc lúc 09:20.
-- Grant hết hạn lúc 09:20, thay vì 09:23.
+- 09:00: request approved; must be activated before 09:10.
+- 09:08: activation succeeds.
+- Approved max TTL is 15 minutes.
+- Change window closes at 09:20.
+- Grant expires at 09:20, rather than 09:23.
 
-Tại 09:10, quyết định không còn dùng được để mở một lần kích hoạt mới. Grant đã kích hoạt hợp lệ trước đó có thể tiếp tục đến 09:20 theo điều kiện đã cấp. Không mặc nhiên coi hai thời hạn là một.
+At 09:10, the decision can no longer initiate a new activation. A grant validly activated earlier may continue until 09:20 per granted conditions. Do not treat both deadlines as identical.
 
-Nếu có nhiều bước duyệt, quyết định ở từng bước cũng phải còn hiệu lực khi kết hợp để cấp quyền. Việc bước cuối vừa hoàn tất không làm sống lại bước đầu đã quá hạn.
+If multiple approval steps exist, decisions at each step must also remain valid when combined to issue privileges. Completion of the final step does not revive an earlier step that already expired.
 
-### 7.3. Kiểm tra lại trước khi cấp quyền
+### 7.3. Re-Validating Prior to Grant Issuance
 
-Khoảng thời gian giữa phê duyệt và kích hoạt có thể có thay đổi. Trước khi cấp grant, cần kiểm tra phiên bản yêu cầu, các quyết định bắt buộc, hạn cuối, tư cách của chủ thể và các điều kiện mà chính sách yêu cầu tại thời điểm cấp.
+Changes can occur between approval and activation. Before issuing a grant, verify request version, mandatory decisions, deadlines, subject eligibility, and policy-required conditions at issuance time.
 
-Nếu approver mất thẩm quyền trước khi kích hoạt, xử lý theo quy tắc đã định nghĩa, chẳng hạn yêu cầu đánh giá lại. Không tiếp tục cấp mới chỉ vì đã có một quyết định cũ mà không kiểm tra tính hợp lệ hiện tại theo chính sách.
+If an approver loses authority before activation, handle per defined rules, such as requiring re-evaluation. Do not proceed with new issuance solely because an old decision exists without checking current validity under policy.
 
-Với grant đang hoạt động, việc approver đổi vai trò không tự động có cùng nghĩa với thu hồi grant. Cần quy định khi nào sự kiện thay đổi thẩm quyền dẫn đến rà soát hoặc thu hồi, và thực thi riêng tại điểm sử dụng quyền.
+For already active grants, an approver changing roles does not automatically equate to revoking the grant. Define when authority changes trigger reviews or revocations, and enforce separately at usage points.
 
-## 8. Nhóm phê duyệt, ủy quyền và chuyển tuyến
+## 8. Approval Groups, Delegation, and Routing
 
-### 8.1. Nhóm cần có trách nhiệm và cơ chế vận hành
+### 8.1. Groups Need Accountability and Operational Mechanisms
 
-Nếu approval owner là một nhóm, inventory nên có:
+If an approval owner is a group, inventory should contain:
 
-- Mã nhóm ổn định và phạm vi được giao.
-- Tiêu chí thành viên nào được duyệt.
-- Đầu mối duy trì danh sách và xử lý khi thiếu người.
-- Cách kiểm tra nhóm còn hoạt động.
-- Quy tắc trực, chuyển tuyến hoặc nâng cấp quyết định.
-- Lịch rà soát thẩm quyền.
+- Stable group identifier and assigned scope.
+- Criteria for which members may approve.
+- Contact maintaining the list and handling staffing gaps.
+- How to check whether the group remains active.
+- On-call, rerouting, or escalation rules.
+- Authority review schedule.
 
-Một nhóm không còn người hợp lệ phải được xem là tuyến phê duyệt không sẵn sàng. Không giải quyết bằng cách tự thêm người yêu cầu hoặc một quản trị viên bất kỳ vào vai trò duyệt.
+A group with no remaining eligible members must be treated as an unavailable approval route. Do not resolve it by adding the requester or a random administrator into the approver role.
 
-### 8.2. Ủy quyền phải có giới hạn
+### 8.2. Delegation Must Be Bounded
 
-Một lần ủy quyền cần chỉ rõ ai ủy quyền, ai nhận, phạm vi, thời điểm bắt đầu, thời điểm kết thúc và căn cứ cho phép.
+A delegation must specify delegator, delegate, scope, start time, end time, and authorization basis.
 
-Người nhận không được nhận quyền duyệt rộng hơn người ủy quyền có thể giao. Chính sách cũng cần quyết định có cho ủy quyền tiếp hay không.
+The delegate cannot receive broader approval authority than the delegator can grant. Policy must also specify whether sub-delegation is permitted.
 
-Mã giả kiểm tra:
+Validation pseudocode:
 
 ~~~text
 delegation_is_valid =
@@ -281,21 +281,21 @@ delegation_is_valid =
     and no_separation_of_duties_conflict
 ~~~
 
-Ủy quyền không xóa xung đột. Nếu người nhận ủy quyền chính là người yêu cầu, quyết định vẫn phải bị từ chối khi chính sách cấm tự duyệt.
+Delegation does not erase conflicts. If the delegate is the requester themselves, the decision must still be denied when policy prohibits self-approval.
 
-### 8.3. Chuyển tuyến không phải bỏ qua bước
+### 8.3. Rerouting Is Not Skipping Steps
 
-Khi quá thời gian chờ, có thể chuyển tới người dự phòng có thẩm quyền hoặc nâng cấp tới đơn vị được chỉ định. Hết thời gian chờ không đồng nghĩa đồng ý.
+Upon timeout, requests may reroute to an authorized backup or escalate to a designated unit. Timeout does not equal approval.
 
-Nếu một bước đã từ chối, không tiếp tục hỏi những người khác chỉ để tìm một người sẽ duyệt, trừ khi có quy trình xem xét lại hoặc khiếu nại hợp lệ. Khi phạm vi yêu cầu được sửa, phải tạo phiên bản và xử lý lại quyết định liên quan.
+If one step denies, do not keep polling other people just to find someone willing to approve, unless a valid reconsideration or appeal workflow exists. When request scope is modified, create a new version and re-process related decisions.
 
-## 9. Xử lý thiếu approval owner, lỗi hệ thống và khẩn cấp
+## 9. Handling Missing Approval Owners, System Errors, and Emergencies
 
-### 9.1. Không xác định được approval owner
+### 9.1. Unable to Resolve Approval Owner
 
-Khi thiếu người hoặc nhóm có thẩm quyền, cần phân biệt với yêu cầu đang chờ một người hợp lệ.
+When authorized individuals or groups are missing, distinguish that from requests waiting on a valid approver.
 
-Trạng thái minh họa:
+Illustrative states:
 
 ~~~text
 APPROVAL_ROUTE_UNRESOLVED
@@ -304,186 +304,186 @@ NO_ELIGIBLE_APPROVER
 APPROVAL_AUTHORITY_DATA_UNAVAILABLE
 ~~~
 
-Những trạng thái này phải dẫn tới sửa mapping, xác minh dữ liệu hoặc chuyển tới đơn vị có thẩm quyền xử lý. Không tự chọn account owner, người quản trị hệ thống hay người quản lý trực tiếp làm người thay thế nếu chính sách chưa giao quyền đó.
+These states must lead to fixing mappings, verifying data, or escalating to an authorized unit. Do not automatically substitute the account owner, system administrator, or direct manager unless policy explicitly grants that authority.
 
-Trong phạm vi yêu cầu bắt buộc phê duyệt, khi chưa kiểm chứng được điều kiện thì không cấp mới hoặc gia hạn quyền. Grant đã cấp xử lý theo điều kiện và TTL hiện có, không tự kéo dài vì hệ thống phê duyệt bị lỗi.
+Within scopes requiring mandatory approval, when conditions cannot be verified, do not issue new grants or extensions. Existing grants follow current conditions and TTLs without automatically extending due to approval system failures.
 
-### 9.2. Truy cập khẩn cấp
+### 9.2. Emergency Access
 
-Một luồng break-glass có thể có tuyến và điều kiện riêng để phục vụ ứng phó sự cố. Tuyến đó cần được thiết kế trước, có thẩm quyền, giới hạn thời gian, bằng chứng và rà soát sau sử dụng.
+A break-glass flow may have dedicated routes and conditions for incident response. Those routes must be pre-designed with authority, time limits, evidence, and post-use review.
 
-Không biến việc người duyệt thường trực không phản hồi thành quyền tự khai báo khẩn cấp để bỏ qua mọi kiểm soát.
+Do not turn unresponsive routine approvers into a right to self-declare emergencies and bypass all controls.
 
-Nếu cho phép một hình thức truy cập khẩn cấp không có phê duyệt trước theo chính sách, phải ghi đúng bản chất của ngoại lệ đó. Không ghi một quyết định duyệt giả hoặc coi rà soát sau sử dụng là phê duyệt đã xảy ra từ trước.
+If policy permits emergency access without pre-approval, record the true nature of that exception. Never fabricate a fake approval record or treat post-use review as pre-existing approval.
 
-### 9.3. Quyết định từ chối và hủy yêu cầu
+### 9.3. Denials and Request Cancellation
 
-Từ chối cần có lý do đủ để xử lý tiếp, nhưng không nhất thiết đưa mọi thông tin nhạy cảm vào thông báo rộng.
+Denials require rationale clear enough for follow-up, without necessarily broadcasting all sensitive details broadly.
 
-Một yêu cầu bị hủy không được tiếp tục kích hoạt chỉ vì trang duyệt còn mở. Hệ thống phải kiểm tra trạng thái phía máy chủ khi ghi quyết định và khi cấp quyền.
+A cancelled request must not activate simply because an approval page remained open. Systems must check server-side state when recording decisions and issuing grants.
 
-## 10. Phê duyệt phải nối được với việc thực thi PAM
+## 10. Approval Must Connect to PAM Enforcement
 
-Một quyết định hợp lệ chỉ là một phần của chuỗi kiểm soát:
+A valid decision is only one link in the control chain:
 
 ~~~mermaid
 flowchart LR
-    A[Yêu cầu có phiên bản] --> B[Xác định approval owner]
-    B --> C[Kiểm tra thẩm quyền và xung đột]
-    C --> D[Thu đủ quyết định còn hiệu lực]
-    D --> E[Kiểm tra lại trước kích hoạt]
-    E --> F[Cấp quyền trong phạm vi được duyệt]
-    F --> G[Giám sát và kết thúc quyền]
-    G --> H[Đối soát bằng chứng]
+    A[Versioned request] --> B[Identify approval owner]
+    B --> C[Check authority and conflicts]
+    C --> D[Collect all valid decisions]
+    D --> E[Re-check before activation]
+    E --> F[Grant privileges within approved scope]
+    F --> G[Monitor and terminate privileges]
+    G --> H[Reconcile evidence]
 ~~~
 
-### 10.1. JIT và JEA
+### 10.1. JIT and JEA
 
-Nếu approver duyệt khởi động lại một dịch vụ, hệ thống không nên cấp role quản trị rộng hơn chỉ vì thuận tiện triển khai.
+If an approver approves restarting a service, the system must not issue a broader administrative role merely for deployment convenience.
 
-Thời hạn grant không được vượt giới hạn đã duyệt và cửa sổ bắt buộc. Phê duyệt gia hạn là quyết định mới theo chính sách, không phải hệ quả của việc người dùng vẫn đang thao tác.
+Grant duration must not exceed approved limits and mandatory windows. Approving an extension is a new decision under policy, not an automatic consequence of the user still working.
 
-### 10.2. Vault và credential
+### 10.2. Vault and Credentials
 
-Phê duyệt lấy credential cần gắn với tài khoản, tài nguyên, người dùng và thời gian. Không tái sử dụng quyết định đó để lấy credential của tài khoản khác có tên gần giống.
+Approvals to check out credentials must bind to account, resource, user, and time. Do not reuse that decision to retrieve credentials for another similarly named account.
 
-Hết hạn grant hoặc quyền checkout không bảo đảm mọi bản sao credential đã mất hiệu lực. Cơ chế thu hồi, luân chuyển và chặn đường truy cập phải được thiết kế riêng. Approval owner cần biết mức kiểm soát thực tế khi quyết định chấp nhận yêu cầu.
+Expiration of a grant or checkout right does not guarantee all credential copies lost validity. Revocation, rotation, and access-path blocking mechanisms must be designed separately. Approval owners must understand actual control strength when deciding whether to approve requests.
 
-### 10.3. Giám sát phiên và bằng chứng
+### 10.3. Session Monitoring and Evidence
 
-Mã quyết định cần nối được với grant, mã tham chiếu credential nếu có, phiên và tài nguyên. Điều này giúp kiểm tra hoạt động thực tế có nằm trong phạm vi được duyệt không.
+Decision IDs must link to grants, credential references if any, sessions, and resources. This enables checking whether actual activity stayed within approved scope.
 
-Bản ghi “đã duyệt” không chứng minh rằng điểm đích chỉ cấp đúng quyền. Cần đối soát kết quả thực thi, gồm các lỗi cấp phát, cấp vượt phạm vi hoặc phiên chưa kết thúc.
+An "approved" record does not prove the target only granted exact rights. Reconcile execution outcomes, including provisioning errors, over-broad grants, or unclosed sessions.
 
-### 10.4. Thử lại và chống dùng lặp quyết định
+### 10.4. Retries and Preventing Decision Replay
 
-Lời gọi cấp quyền có thể được gửi lại sau lỗi mạng. Cần có cơ chế nhận diện lần kích hoạt để thử lại không tạo thêm grant hoặc khởi động lại toàn bộ TTL.
+Grant issuance calls may be retried after network errors. Use activation identifiers so retries neither create duplicate grants nor reset the entire TTL.
 
-Nếu một phê duyệt chỉ cho phép một lần kích hoạt, hệ thống phải giữ được trạng thái đã sử dụng theo cơ chế nhất quán phù hợp. Một trang duyệt hoặc thông điệp bị gửi lặp không tạo thành quyền sử dụng nhiều lần.
+If an approval allows only one activation, the system must persist used status with appropriate consistency. Repeated approval pages or messages must not turn into multi-use privileges.
 
-## 11. Ví dụ xuyên suốt: truy cập dịch vụ sản xuất
+## 11. End-to-End Example: Production Service Access
 
-Minh cần xử lý lỗi của service-a. Quyền được yêu cầu chỉ gồm xem trạng thái và khởi động lại dịch vụ. Chính sách minh họa yêu cầu một người thuộc tuyến vận hành đã được giao thẩm quyền, độc lập với Minh.
+Minh needs to troubleshoot an issue on service-a. Requested privileges include only viewing status and restarting the service. Illustrative policy requires one authorized operations-route person independent from Minh.
 
-| Thời điểm | Sự kiện | Xử lý mong đợi |
+| Time | Event | Expected Handling |
 |---|---|---|
-| 08:55 | Minh gửi yêu cầu phiên bản 1 cho service-a sản xuất, TTL 15 phút | Chưa cấp quyền |
-| 08:56 | Hệ thống xác định tuyến của nhóm vận hành service-a | Kiểm tra tuyến và thành viên có thẩm quyền |
-| 08:57 | Minh mở liên kết duyệt bằng tài khoản quản trị khác của mình | Từ chối vì cùng danh tính người yêu cầu |
-| 09:00 | An, approver hợp lệ, duyệt đúng phiên bản 1 | Ghi quyết định và điều kiện, hạn dùng quyết định trước 09:10 |
-| 09:02 | Minh thử thêm quyền sửa cấu hình xác thực | Không dùng phê duyệt phiên bản 1 cho phạm vi mới |
-| 09:03 | Minh giữ nguyên yêu cầu phiên bản 1, không sửa nội dung đã duyệt | Chỉ phiên bản còn hợp lệ theo trạng thái máy chủ mới có thể kích hoạt |
-| 09:08 | Kích hoạt phiên bản 1 thành công; cửa sổ thao tác kết thúc 09:20 | Grant kết thúc không muộn hơn 09:20 |
-| 09:12 | Minh đề nghị kéo dài đến 09:40 | Tạo yêu cầu gia hạn và kiểm tra cửa sổ, thẩm quyền; chưa có quyết định thì chưa kéo dài |
-| 09:20 | Đến hạn cuối của grant | Chặn truy cập theo cơ chế thực thi đã cam kết |
+| 08:55 | Minh submits request version 1 for production service-a, TTL 15 minutes | No privileges granted yet |
+| 08:56 | System identifies service-a operations group route | Check route and authorized members |
+| 08:57 | Minh opens approval link using his other admin account | Denied due to matching requester human identity |
+| 09:00 | An, an eligible approver, approves exact version 1 | Record decision and conditions; decision usable before 09:10 |
+| 09:02 | Minh tries adding auth-config edit privileges | Cannot apply version 1 approval to new scope |
+| 09:03 | Minh keeps version 1 unchanged, without altering approved content | Only a version still valid per server state may activate |
+| 09:08 | Version 1 activates successfully; change window ends at 09:20 | Grant ends no later than 09:20 |
+| 09:12 | Minh requests extension until 09:40 | Create extension request and check window/authority; no extension until decided |
+| 09:20 | Grant hard deadline reached | Block access per committed enforcement mechanism |
 
-Trong ví dụ, thao tác thêm quyền ở 09:02 phải được hệ thống xử lý rõ: hoặc tạo yêu cầu mới tách biệt mà phiên bản 1 vẫn còn hiệu lực, hoặc thay thế phiên bản 1 và làm nó không còn dùng được. Dòng 09:03 chỉ khả thi trong trường hợp phiên bản 1 vẫn tồn tại hợp lệ. Không tự khôi phục phê duyệt sau khi yêu cầu đã bị thay thế hoặc hủy.
+In this example, adding privileges at 09:02 must be handled explicitly: either create a separate new request while version 1 stays valid, or supersede version 1 and invalidate it. Line 09:03 is only possible if version 1 remains valid. Never resurrect approvals after a request has been superseded or cancelled.
 
-Nếu An rời nhóm duyệt trước 09:08, việc kích hoạt phải tuân quy tắc kiểm tra thẩm quyền hiện hành. Nếu chính sách yêu cầu xác minh lại và không còn quyết định đủ điều kiện, yêu cầu quay lại bước phê duyệt phù hợp.
+If An leaves the approval group before 09:08, activation must follow current authority-checking rules. If policy requires re-verification and no valid decision remains, the request returns to the appropriate approval step.
 
-Ví dụ này cho thấy tuyến đúng, người đúng, nội dung đúng và thời điểm đúng đều cần được kiểm tra. Chỉ một dấu “Approved” trên giao diện không thể đại diện cho toàn bộ chuỗi.
+This example shows that right route, right person, right content, and right timing must all be verified. A single "Approved" badge on a UI cannot represent the entire chain.
 
-## 12. Duy trì approval owner trong vòng đời inventory
+## 12. Maintaining Approval Owners Across Inventory Lifecycle
 
-Các sự kiện sau nên dẫn tới đối soát:
+The following events should trigger reconciliation:
 
-| Thay đổi | Nội dung cần kiểm tra |
+| Change | Items to Check |
 |---|---|
-| Approver nghỉ hoặc chuyển vai trò | Tư cách duyệt, ủy quyền và yêu cầu đang chờ |
-| Nhóm giải thể hoặc đổi chức năng | Trách nhiệm và người tiếp nhận tuyến |
-| Ứng dụng chuyển đội vận hành | Mapping tài nguyên–approval owner và yêu cầu đang xử lý |
-| Tài khoản có thêm quyền mạnh | Tuyến cũ có còn đủ thẩm quyền cho phạm vi mới không? |
-| Thay đổi chính sách | Quy tắc áp dụng với yêu cầu cũ, quyết định chưa dùng và grant hiện có |
-| Hết hạn ủy quyền | Khả năng tiếp tục ra quyết định và tuyến dự phòng |
-| Kết thúc hợp đồng nhà cung cấp | Người bảo trợ nội bộ, thời hạn và truy cập còn lại |
-| Nguồn dữ liệu quyền duyệt lỗi | Mức độ tin cậy của việc xác minh và hành vi khi không đủ dữ liệu |
+| Approver leaves or changes roles | Approval eligibility, delegations, and pending requests |
+| Group dissolved or function changes | Accountability and route successor |
+| Application transfers operations teams | Resource–approval owner mapping and in-flight requests |
+| Account gains stronger privileges | Does the old route still hold enough authority for the new scope? |
+| Policy change | Rules applying to old requests, unused decisions, and active grants |
+| Delegation expires | Ongoing decision-making capability and backup routes |
+| Vendor contract ends | Internal sponsor, expiration, and remaining access |
+| Approval authority data source fails | Verification reliability and behavior when data is insufficient |
 
-Cần lưu phiên bản mapping và chính sách. Khi điều tra một quyết định cũ, phải biết người đó có thẩm quyền tại thời điểm quyết định, không chỉ nhìn danh sách nhóm hiện tại.
+Retain versions of mappings and policies. When investigating an old decision, you must know whether that person held authority at decision time, rather than looking solely at current group lists.
 
-Khi chuyển approval owner, không tự chuyển mọi quyết định cũ thành quyết định của người mới. Giữ nguyên tác giả lịch sử, đồng thời xử lý các yêu cầu đang chờ hoặc quyết định chưa sử dụng theo chính sách chuyển đổi.
+When transferring approval owners, do not rewrite old decisions as having been made by the new person. Keep historical authors intact while handling pending requests or unused decisions per transition policy.
 
-Không suy ra nhóm đã bị xóa chỉ vì một lần đọc API không thấy nhóm. Lỗi nguồn, thiếu quyền đọc và dữ liệu quá cũ phải được biểu diễn riêng với việc thẩm quyền đã chấm dứt.
+Do not infer a group was deleted merely because one API read missed it. Source failures, missing read permissions, and stale data must be represented separately from terminated authority.
 
-## 13. Bằng chứng, chỉ số và tiêu chí hoàn tất
+## 13. Evidence, Metrics, and Readiness Criteria
 
-### 13.1. Bằng chứng cho một lần phê duyệt
+### 13.1. Evidence for an Approval
 
-Nên nối được:
+Should connect:
 
 ~~~text
-Phiên bản yêu cầu
-  -> quy tắc định tuyến
-  -> căn cứ thẩm quyền hoặc ủy quyền
-  -> quyết định và điều kiện
-  -> kết quả kiểm tra trước kích hoạt
-  -> grant hoặc lần lấy credential
-  -> phiên và thao tác liên quan
-  -> kết quả kết thúc hoặc thu hồi
+Request version
+  -> routing rule
+  -> authority or delegation basis
+  -> decision and conditions
+  -> pre-activation check results
+  -> grant or credential checkout instance
+  -> related session and operations
+  -> termination or revocation outcome
 ~~~
 
-Giữ dấu thời gian phía hệ thống có thẩm quyền, mã định danh và lý do quyết định. Hạn chế dữ liệu cá nhân và thông tin nhạy cảm ở mức cần cho truy vết.
+Retain authoritative system-side timestamps, identifiers, and decision rationale. Limit personal data and sensitive details to what is needed for traceability.
 
-Quyền xem, sửa mapping, ra quyết định và đọc bằng chứng nên được quản lý theo trách nhiệm. Người có thể sửa log hoặc tự thay thẩm quyền của mình có thể làm suy yếu bằng chứng nếu không có kiểm soát phù hợp.
+Permissions to view, edit mappings, make decisions, and read evidence should be controlled by accountability. Someone able to alter logs or edit their own authority can undermine evidence unless proper controls exist.
 
-### 13.2. Các chỉ số hữu ích
+### 13.2. Useful Metrics
 
-- Số phạm vi yêu cầu đã có approval owner hợp lệ và được xác nhận.
-- Số tuyến thiếu người đủ điều kiện hoặc dùng mapping quá hạn rà soát.
-- Số lần chặn tự duyệt hoặc vi phạm tính độc lập.
-- Số lần sử dụng ủy quyền, ngoại lệ hoặc tuyến khẩn cấp.
-- Thời gian chờ theo mức rủi ro và loại nhiệm vụ.
-- Tỷ lệ yêu cầu bị sửa sau khi đã có quyết định.
-- Số grant không nối được với đầy đủ bằng chứng phê duyệt bắt buộc.
-- Số trường hợp quyền thực tế khác phạm vi được duyệt.
+- Number of request scopes with valid, confirmed approval owners.
+- Number of routes lacking eligible members or using mappings overdue for review.
+- Number of blocked self-approvals or independence violations.
+- Count of delegations, exceptions, or emergency route uses.
+- Wait times by risk level and task type.
+- Percentage of requests modified after receiving a decision.
+- Number of grants unable to link to complete mandatory approval evidence.
+- Number of cases where actual privileges differ from approved scope.
 
-Ví dụ, có 30 phạm vi phê duyệt trong danh mục: 24 phạm vi có tuyến hợp lệ, 4 cần xác minh lại và 2 chưa có tuyến. Có thể báo 24 / 30 = 80% phạm vi đã có tuyến hợp lệ theo tiêu chí đó. Không dùng tỷ lệ này để khẳng định 80% tài khoản đã được kiểm soát, vì một phạm vi có thể bao phủ nhiều tài khoản và một tài khoản có thể cần nhiều tuyến.
+For example, suppose a catalog has 30 approval scopes: 24 have valid routes, 4 require re-verification, and 2 lack routes. You can report 24 / 30 = 80% of scopes have valid routes by that criterion. Do not use this rate to claim 80% of accounts are controlled, since one scope may cover many accounts and one account may require multiple routes.
 
-Thời gian chờ ngắn không tự chứng minh chất lượng quyết định tốt. Cần xem cùng mức độ đầy đủ của thông tin, ngoại lệ, xung đột và sai lệch thực thi.
+Short wait times do not by themselves prove high decision quality. Evaluate alongside information completeness, exceptions, conflicts, and execution drift.
 
-### 13.3. Khi nào một mapping được coi là sẵn sàng?
+### 13.3. When Is a Mapping Considered Ready?
 
-Một mapping sẵn sàng khi xác định được phạm vi, đơn vị chịu trách nhiệm, cách tìm approver đủ điều kiện, quy tắc xung đột, ủy quyền, thời gian, tuyến khi không có người và cơ chế bằng chứng.
+A mapping is ready when scope, accountable unit, eligible approver resolution, conflict rules, delegation, timing, fallback routes when unavailable, and evidence mechanisms are defined.
 
-Có tên nhóm nhưng không đọc được thành viên hoặc không xác định được ai được duyệt thì chưa đủ để tuyên bố quy trình sẵn sàng cấp quyền.
+Having a group name without being able to read members or determine who may approve is insufficient to declare a provisioning workflow ready.
 
-## 14. Bài thực hành với các tình huống giả lập
+## 14. Practice Exercise with Simulated Scenarios
 
-Không cần cấp quyền hay sử dụng credential thật. Dùng một yêu cầu giả lập và các bản ghi thẩm quyền để đánh giá.
+No real privilege grants or credentials are needed. Use simulated requests and authority records to evaluate.
 
-| Tình huống | Câu hỏi cần trả lời |
+| Scenario | Question to Answer |
 |---|---|
-| Người yêu cầu dùng tài khoản quản trị khác để duyệt | Hai tài khoản có thuộc cùng một người và có vi phạm quy tắc không? |
-| Hai bước đều yêu cầu người độc lập, nhưng cùng một người thuộc cả hai nhóm | Có đủ hai người khác nhau không? |
-| Người nhận ủy quyền có phạm vi thử nghiệm, yêu cầu thuộc sản xuất | Ủy quyền có bao phủ yêu cầu không? |
-| Yêu cầu đổi tài nguyên sau khi được duyệt | Quyết định có còn gắn đúng phiên bản không? |
-| Nhóm duyệt không còn thành viên hợp lệ | Có tuyến dự phòng có thẩm quyền hay phải xử lý mapping? |
-| Quyết định hết hạn trước khi bước duyệt cuối hoàn tất | Có thể kết hợp các quyết định đó để cấp quyền không? |
-| Yêu cầu khẩn cấp vì hệ thống thường trực không phản hồi | Có đáp ứng điều kiện của luồng khẩn cấp đã được định nghĩa không? |
-| Lời gọi kích hoạt được gửi lại sau lỗi mạng | Có tạo grant mới hoặc kéo dài TTL ngoài ý muốn không? |
+| Requester uses another admin account to approve | Do both accounts belong to the same person and violate rules? |
+| Two steps require independent people, yet one person is in both groups | Are there truly two different people? |
+| Delegate holds test scope; request is in production | Does the delegation cover the request? |
+| Request changes resources after being approved | Does the decision still bind to the exact version? |
+| Approval group has no eligible members left | Is there an authorized backup route or must mapping be fixed? |
+| Decision expires before final approval step finishes | Can those decisions be combined to grant privileges? |
+| Emergency request because regular systems are unresponsive | Does it meet conditions of a defined emergency flow? |
+| Activation call retried after network error | Does it create a new grant or extend TTL unintendedly? |
 
-Kết quả mong đợi:
+Expected outcomes:
 
-1. Không coi hai username của cùng người là hai approver độc lập.
-2. Không chấp nhận ủy quyền ngoài phạm vi.
-3. Không dùng quyết định cũ cho nội dung mới.
-4. Không chuyển timeout thành phê duyệt.
-5. Không cấp dựa trên tổ hợp quyết định đã không còn hiệu lực.
-6. Phân biệt truy cập khẩn cấp hợp lệ với việc tự bỏ qua quy trình.
-7. Thử lại giữ đúng lần kích hoạt và hạn cuối đã được quyết định.
+1. Never treat two usernames of the same person as two independent approvers.
+2. Never accept out-of-scope delegations.
+3. Never apply old decisions to new content.
+4. Never turn timeouts into approvals.
+5. Never grant based on a combination of decisions that is no longer valid.
+6. Distinguish valid emergency access from arbitrarily skipping workflows.
+7. Retries preserve the exact activation and decided hard deadline.
 
-Với mỗi tình huống, ghi kết luận, dữ liệu còn thiếu và loại bằng chứng cần có. Nếu không kiểm tra được danh tính gốc hoặc thẩm quyền, ghi chưa đủ bằng chứng thay vì giả định quy trình đã đạt.
+For each scenario, record the conclusion, missing data, and required evidence type. If underlying identity or authority cannot be verified, record insufficient evidence instead of assuming the workflow passed.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Account owner luôn được coi là approval owner | Duyệt vượt thẩm quyền ở tài nguyên khác | Gắn quyền duyệt với loại yêu cầu và phạm vi |
-| Nhóm nhận thông báo đồng nghĩa nhóm có quyền duyệt | Người không được giao trách nhiệm vẫn ra quyết định | Tách routing thông báo và kiểm tra thẩm quyền |
-| Đếm số quyết định mà không kiểm tra người thực hiện | Cùng một người đáp ứng giả nhiều bước độc lập | Đối chiếu danh tính gốc và quy tắc xung đột |
-| Phê duyệt không có hạn hoặc không gắn phiên bản | Quyết định cũ bị dùng cho truy cập mới | Cố định nội dung, thời gian và trạng thái sử dụng |
-| Hết thời gian chờ thì tự cấp | Biến mất người duyệt thành đường bỏ qua kiểm soát | Chuyển tuyến hợp lệ hoặc từ chối cấp mới |
-| Ủy quyền không có phạm vi và hạn cuối | Thẩm quyền tồn tại ngoài dự kiến | Ghi rõ điều kiện, kiểm tra hiệu lực và rà soát |
-| Có phê duyệt là coi quyền đã đúng | Hệ thống đích có thể cấp rộng hoặc giữ quá lâu | Đối soát grant, credential, phiên và kết quả thu hồi |
-| Đổi approval owner làm mất lịch sử | Không giải thích được quyết định tại thời điểm cũ | Giữ phiên bản và căn cứ thẩm quyền theo thời gian |
+| Account owner always treated as approval owner | Over-authorizing approvals on other resources | Bind approval rights to request type and scope |
+| Notification group treated as approval group | Unassigned individuals make decisions | Separate notification routing from authority checks |
+| Counting decisions without checking actors | Same person satisfies multiple independent steps falsely | Cross-check root identity and conflict rules |
+| Approvals without expiry or version binding | Old decisions used for new access | Lock content, timeframe, and used status |
+| Auto-granting on timeout | Missing approver becomes a control bypass | Reroute legitimately or deny new issuance |
+| Unbounded delegations without scope/expiry | Authority persists unintendedly | Specify conditions, validate status, and review |
+| Assuming approval means privileges are right | Target system may over-grant or retain too long | Reconcile grants, credentials, sessions, and revocation |
+| Changing approval owner erases history | Unable to explain past decisions | Retain versions and authority basis over time |
 
-Approval owner được quản lý tốt khi mỗi quyết định truy vết được tới một thẩm quyền hợp lệ, một nội dung cụ thể và một khoảng thời gian rõ ràng. Inventory cần giữ được quan hệ đó trong suốt vòng đời để việc cấp quyền đặc biệt có căn cứ, thực thi đúng phạm vi và có thể kiểm chứng.
+Approval owners are well governed when every decision traces back to valid authority, exact content, and a clear timeframe. Inventory must maintain those relationships across the lifecycle so privileged granting has clear grounds, stays within scope, and remains verifiable.

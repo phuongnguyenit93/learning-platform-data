@@ -1,144 +1,144 @@
 # Delete data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **delete data (xóa dữ liệu)** trong toàn bộ vòng đời, phân biệt **xóa logic (soft delete), xóa bản ghi khỏi kho chính, xóa có thể kiểm chứng, tiêu hủy phương tiện, cryptographic erasure** và **ẩn danh hóa**.
-- Xác định khi nào cần xóa từ **mục đích xử lý, retention policy, sự kiện hết hiệu lực, yêu cầu hợp lệ, kết thúc hợp đồng hoặc thay đổi phạm vi sử dụng**; không tự xóa dữ liệu còn nghĩa vụ lưu, legal hold hoặc chứng cứ phải giữ.
-- Thiết kế **data lineage và deletion scope** gồm direct identifiers, derived data, logs, cache, replica, search index, warehouse, object storage, snapshot, backup, test data và bản ở processor/subprocessor.
-- Thiết kế **deletion request, policy decision, deletion job, event, trạng thái, kiểm chứng và audit** có tính idempotent, tenant-safe, kiểm soát cạnh tranh và khả năng retry.
-- Mô tả khác biệt giữa **logical unavailability** và **physical media reclamation**, giới hạn của `DELETE` trong RDBMS/MVCC, versioned object store, queue/log compaction và immutable backup.
-- Giải thích **đồng bộ xóa trong microservices**, rehydration/CDC/replay, stale cache, index và sự cần thiết của restore reconciliation.
-- Lựa chọn chiến lược xóa cho **tài liệu, OCR, embeddings, RAG chunks, prompt cache, AI/provider copies, log và dữ liệu test**, không hứa “machine unlearning” khi chưa có cơ chế hoặc bằng chứng.
-- Thiết kế **quy tắc xử lý ngoại lệ, audit metadata, SLA nội bộ, theo dõi các bản chưa xử lý và phê duyệt của owner**.
-- Viết mã minh họa SQL/Java/Python, định nghĩa một policy YAML, kiểm thử các đường xóa và thực hành tình huống thực tế.
-- Tránh kết luận “đã xóa sạch mọi nơi” khi mới xử lý một bản chính, một row logic, một search index hoặc một request gửi cho đối tác.
+- Explain **delete data** across the entire lifecycle, distinguishing **soft delete, primary store record deletion, verifiable deletion, media sanitization/destruction, cryptographic erasure**, and **anonymization**.
+- Identify when deletion is required from **processing purpose, retention policy, expiration events, valid requests, contract termination, or scope changes**; never auto-delete data still subject to retention obligations, legal holds, or evidentiary preservation.
+- Design **data lineage and deletion scope** covering direct identifiers, derived data, logs, caches, replicas, search indexes, warehouses, object storage, snapshots, backups, test data, and copies at processors/subprocessors.
+- Design **deletion requests, policy decisions, deletion jobs, events, states, verification, and audits** that are idempotent, tenant-safe, concurrency-controlled, and retryable.
+- Describe the difference between **logical unavailability** and **physical media reclamation**, and the limits of `DELETE` in RDBMS/MVCC, versioned object stores, queue/log compaction, and immutable backups.
+- Explain **deletion synchronization across microservices**, rehydration/CDC/replay, stale caches, indexes, and the necessity of restore reconciliation.
+- Choose deletion strategies for **documents, OCR, embeddings, RAG chunks, prompt caches, AI/provider copies, logs, and test data**, without promising "machine unlearning" lacking mechanisms or evidence.
+- Design **exception handling rules, audit metadata, internal SLAs, tracking of unresolved copies, and owner approvals**.
+- Write illustrative SQL/Java/Python code, define a YAML policy, test deletion paths, and practice realistic scenarios.
+- Avoid concluding "erased cleanly everywhere" after handling only a primary copy, a logical row, a search index, or a request sent to a partner.
 
-Bài thuộc chương **Data lifecycle** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun hướng đến kiểm kê và phân loại dữ liệu, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ, hạn chế thu thập, áp dụng masking, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử từ lúc sinh ra đến khi không còn cần. **Delete data** là bước quan trọng để biến nguyên tắc **data minimization** thành một thay đổi thực tế: dữ liệu không được tiếp tục tồn tại hoặc phục vụ ngoài các mục đích/nghĩa vụ còn hiệu lực chỉ vì hệ thống có khả năng lưu trữ.
+This lesson belongs to the **Data lifecycle** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. The module focuses on data inventory and classification, sensitivity labeling, defining purpose and sharing scope, limiting collection, applying masking, retention, data deletion, and protecting logs, copies, and test data from birth until no longer needed. **Delete data** is the critical step turning **data minimization** into tangible change: data must not continue existing or serving beyond valid purposes/obligations merely because systems can store it.
 
-## 1. Delete data là gì?
+## 1. What is Delete data?
 
-**Xóa dữ liệu** là quá trình loại bỏ hoặc làm mất khả năng sử dụng một tập thông tin được xác định, theo **căn cứ, phạm vi, thời điểm và phương pháp phù hợp**, đồng thời kiểm tra những bản sao và đường dẫn phụ thuộc để không tiếp tục phục vụ dữ liệu ngoài quyền hoặc mục đích.
+**Delete data** is the process of removing or rendering unusable a defined set of information, based on **basis, scope, timing, and an appropriate method**, while checking copies and dependent paths so data is no longer served outside permissions or purposes.
 
-Khái niệm xóa phải trả lời:
+The concept of deletion must answer:
 
-1. **Cái gì?** Asset, record, trường, subject, tenant, file, version, tài liệu, derived output nào?
-2. **Vì sao?** Purpose đã kết thúc, retention tới hạn, yêu cầu hợp lệ, lỗi thu thập, kết thúc hợp đồng?
-3. **Có được xóa không?** Còn legal hold, nghĩa vụ lưu bản gốc, tranh chấp hay yêu cầu tính toàn vẹn?
-4. **Xóa ở đâu?** Primary, replicas, cache, search, data lake, logs, queue, backup, provider, test?
-5. **Bằng cách nào?** Omit, drop partition, SQL delete, object version deletion, key destruction, purge/reindex?
-6. **Khi nào được xem là hoàn tất?** Mức truy cập bị chặn, bản chính được xác nhận, bản sao pending hay tất cả các phạm vi đã đối soát?
-7. **Ai duyệt và xác minh?** Data owner, privacy, retention, security, operations và bên nhận?
-8. **Bằng chứng nào?** Job ID, policy version, scope, kết quả từng hệ thống và ngoại lệ — không lưu lại raw values.
+1. **What?** Which asset, record, field, subject, tenant, file, version, document, or derived output?
+2. **Why?** Purpose ended, retention expired, valid request, collection error, contract termination?
+3. **Is deletion allowed?** Are there legal holds, original-record retention obligations, disputes, or integrity requirements?
+4. **Where to delete?** Primary, replicas, caches, search, data lakes, logs, queues, backups, providers, tests?
+5. **How?** Omit, drop partition, SQL delete, object version deletion, key destruction, purge/reindex?
+6. **When is it considered complete?** Access blocked, primary confirmed, copies pending, or all scopes reconciled?
+7. **Who approves and verifies?** Data owner, privacy, retention, security, operations, and recipients?
+8. **What evidence?** Job ID, policy version, scope, per-system results, and exceptions — without re-storing raw values.
 
-### Ví dụ
+### Example
 
-Một workflow xác minh danh tính nhận một ảnh giấy tờ, trích OCR và cuối cùng tạo `verification_status`. Sau khi mục đích sử dụng ảnh đã kết thúc và không còn nghĩa vụ giữ:
+An identity verification workflow receives an ID document photo, extracts OCR, and finally produces `verification_status`. After the image's purpose ends and no retention obligation remains:
 
-- Ảnh gốc có thể cần xóa theo policy.
-- OCR text có thể cần xóa độc lập dù ảnh gốc đã mất.
-- Trạng thái đã suy ra có thể có **mục đích và retention riêng** nếu được phép.
-- Prompt, RAG chunk, search index, export CSV, log lỗi, backup và bản ở vendor OCR cần được xem xét.
-- Audit việc xóa có thể giữ **metadata tối thiểu** theo retention độc lập, không lưu lại ảnh hoặc text chỉ để chứng minh đã xóa.
+- The original photo may require deletion per policy.
+- OCR text may need independent deletion even after the original photo is gone.
+- The derived status may have its own **purpose and retention** if permitted.
+- Prompts, RAG chunks, search indexes, CSV exports, error logs, backups, and OCR vendor copies must be evaluated.
+- Deletion audits may retain **minimal metadata** under independent retention, without storing the photo or text just to prove deletion.
 
-Một lệnh `DELETE FROM identity_document WHERE id = ...` **không tự hoàn thành tất cả các bước đó**.
+A single `DELETE FROM identity_document WHERE id = ...` **does not automatically accomplish all of those steps**.
 
-## 2. Xóa không đồng nghĩa ẩn danh hóa, masking hoặc hạn chế truy cập
+## 2. Deletion is not anonymization, masking, or access restriction
 
-| Cơ chế | Hành vi | Giới hạn |
+| Mechanism | Behavior | Limitations |
 | --- | --- | --- |
-| **Hide from UI** | Không hiển thị bản ghi | API, DB, export hoặc cache vẫn có thể truy cập |
-| **Access revocation** | Thu hồi quyền xem | Không làm mất file đã tải hoặc bản đã chuyển |
-| **Soft delete** | Đánh dấu `deleted_at`, `is_deleted` | Giá trị gốc vẫn ở storage và có thể phục hồi |
-| **Logical delete** | Bản ghi không còn trong view hoặc API | Physical pages, logs, backups có thể còn |
-| **Hard delete ở primary** | Xóa row/object khỏi bản chính | Replica, WAL, object versions, snapshots chưa chắc mất |
-| **TTL expiration** | Quy tắc tới hạn khiến dữ liệu đủ điều kiện xử lý | Không bảo đảm dọn tức thời hoặc mọi bản sao |
-| **Redaction** | Loại nội dung khỏi một output | Nguồn có thể còn raw |
-| **Masking** | Che hoặc thay một phần giá trị | Có thể còn linkable hoặc khôi phục được |
-| **Pseudonymization** | Thay định danh bằng token/hash/mapping | Không tự thành anonymous |
-| **Anonymization** | Biến đổi để đáp ứng tiêu chí ẩn danh theo bối cảnh | Cần risk review; không thay việc xóa bản nguồn |
-| **Cryptographic erasure** | Làm mất khả năng giải mã qua hủy khóa thích hợp | Chỉ khi cấu trúc khóa, bản copy, plaintext cache và backups đáp ứng điều kiện |
-| **Media sanitization/destruction** | Làm sạch/tiêu hủy phương tiện theo kỹ thuật phù hợp | Phụ thuộc thiết bị, phạm vi, cơ chế chứng minh và nghĩa vụ giữ |
+| **Hide from UI** | Record not displayed | APIs, DBs, exports, or caches may still access |
+| **Access revocation** | Revokes read rights | Does not remove downloaded files or transferred copies |
+| **Soft delete** | Sets `deleted_at`, `is_deleted` | Original values remain in storage and recoverable |
+| **Logical delete** | Record absent from views or APIs | Physical pages, logs, backups may persist |
+| **Hard delete at primary** | Removes row/object from primary | Replicas, WAL, object versions, snapshots may persist |
+| **TTL expiration** | Expiration rule makes data eligible for cleanup | Does not guarantee instant cleanup or all copies |
+| **Redaction** | Strips content from an output | Source may still hold raw |
+| **Masking** | Hides or replaces part of a value | May remain linkable or recoverable |
+| **Pseudonymization** | Replaces identifiers with tokens/hashes/mappings | Does not self-become anonymous |
+| **Anonymization** | Transforms to meet contextual anonymity criteria | Requires risk review; does not replace source deletion |
+| **Cryptographic erasure** | Renders undecryptable via proper key destruction | Only when key structure, copies, plaintext caches, backups meet criteria |
+| **Media sanitization/destruction** | Cleans/destroys media per proper technique | Depends on device, scope, proof mechanism, and retention duties |
 
-**Soft delete là một trạng thái ứng dụng, không phải bằng chứng dữ liệu đã bị tiêu hủy.** Tương tự, một field được thay bằng `[REDACTED]` trong báo cáo không chứng minh tài liệu gốc đã được xóa ở mọi nơi.
+**Soft delete is an application state, not proof that data was destroyed.** Similarly, a field replaced with `[REDACTED]` in a report does not prove the original document was deleted everywhere.
 
-### Một từ “deleted” có thể chỉ nhiều trạng thái
+### One word "deleted" can mean many states
 
-Trong API và báo cáo, nên phân biệt:
+In APIs and reporting, distinguish:
 
-- `REQUEST_ACCEPTED` — đã nhận yêu cầu.
-- `NOT_ELIGIBLE` — chưa đủ điều kiện xóa theo policy.
-- `ACCESS_RESTRICTED` — đã ngăn một số đường truy cập.
-- `PRIMARY_DELETE_VERIFIED` — bản chính đã xử lý và kiểm chứng theo phương thức xác định.
-- `DERIVED_CLEANUP_PENDING` — bản dẫn xuất chưa hoàn tất.
-- `PROCESSOR_DELETE_PENDING` — bên nhận chưa xác nhận.
-- `BACKUP_EXPIRY_PENDING` — bản backup chờ lifecycle/biện pháp phù hợp.
-- `CLOSED_WITH_SCOPE` — kết thúc phần có bằng chứng, ghi rõ giới hạn.
+- `REQUEST_ACCEPTED` — request received.
+- `NOT_ELIGIBLE` — not yet eligible for deletion per policy.
+- `ACCESS_RESTRICTED` — certain access paths blocked.
+- `PRIMARY_DELETE_VERIFIED` — primary processed and verified per defined method.
+- `DERIVED_CLEANUP_PENDING` — derived copies incomplete.
+- `PROCESSOR_DELETE_PENDING` — recipient has not confirmed.
+- `BACKUP_EXPIRY_PENDING` — backups awaiting lifecycle/appropriate measures.
+- `CLOSED_WITH_SCOPE` — closed with available evidence, explicitly noting limits.
 
-Không dùng một boolean `isErasedEverywhere=true` nếu không thể xác minh phạm vi toàn bộ.
+Do not use a boolean `isErasedEverywhere=true` if full global scope cannot be verified.
 
-## 3. Delete data liên kết với retention như thế nào?
+## 3. How does Delete data connect to retention?
 
-**Retention policy** trả lời: dữ liệu cần giữ vì mục đích hoặc nghĩa vụ nào, trong bao lâu và từ mốc nào?
+**Retention policy** answers: for which purpose or obligation must data be kept, for how long, and from what milestone?
 
-**Deletion policy** trả lời: khi điều kiện giữ không còn, dữ liệu nào phải bị loại bỏ ở những hệ thống nào, theo workflow và mức kiểm chứng nào?
+**Deletion policy** answers: when retention conditions end, which data must be removed across which systems, under what workflow and verification level?
 
-### Ma trận quyết định
+### Decision matrix
 
-| Tình huống | Hành động |
+| Situation | Action |
 | --- | --- |
-| Mục đích tác nghiệp còn hiệu lực | Giữ đúng trường, đúng scope, thời hạn và quyền |
-| Hết mục đích, không còn căn cứ giữ | Bắt đầu workflow xóa/giảm dữ liệu theo policy |
-| Một nghĩa vụ giữ bản gốc vẫn còn | Giữ hạn chế đúng tập cần; không xóa nhầm chứng cứ |
-| Có legal hold được phê duyệt | Tạm dừng xóa phạm vi đang hold, review định kỳ |
-| Chỉ cần thống kê cho mục đích độc lập | Xem xét aggregate/anonymization được duyệt; xử lý raw theo policy riêng |
-| Người dùng yêu cầu xóa nhưng chưa xác minh danh tính/thẩm quyền | Kiểm tra yêu cầu; không xóa dựa trên một ID do client tự khai |
-| Bản copy đã gửi tới processor | Đánh giá nghĩa vụ bên nhận, gửi yêu cầu xử lý và đối soát |
-| Backup bất biến chưa đến kỳ xử lý | Giới hạn quyền, kế hoạch expiry/restore reconciliation; ghi pending/exception |
-| Không rõ mục đích hoặc policy | Đưa vào review, không tự áp quyết định xóa hoặc giữ vô hạn |
+| Operational purpose still valid | Keep exact fields, right scope, duration, and permissions |
+| Purpose ended, no retention basis remains | Start deletion/data reduction workflow per policy |
+| An obligation to keep originals remains | Retain narrowly scoped needed set; do not wrongly delete evidence |
+| Approved legal hold exists | Pause deletion for held scope, review periodically |
+| Only statistics needed for independent purpose | Consider approved aggregation/anonymization; handle raw per separate policy |
+| User requests deletion without verified identity/authority | Verify request; do not delete from client-supplied ID alone |
+| Copies sent to processor | Assess recipient obligations, send handling request, reconcile |
+| Immutable backups not yet due for rotation | Restrict access, schedule expiry/restore reconciliation; record pending/exception |
+| Unclear purpose or policy | Send to review; neither auto-delete nor keep forever |
 
-**Không có một thời hạn chung áp dụng cho mọi hệ thống.** Thời gian retention, phương pháp xóa và nghĩa vụ giữ phụ thuộc dữ liệu, hoạt động, rủi ro, hợp đồng và quy định áp dụng.
+**There is no universal duration across all systems.** Retention periods, deletion methods, and retention obligations depend on data, activities, risks, contracts, and applicable regulations.
 
-### Tránh “giữ cho chắc”
+### Avoid "keeping just in case"
 
-Giữ mọi bản ghi và bản sao mãi mãi để phòng khi cần làm tăng bề mặt tấn công, chi phí bảo vệ và khả năng sử dụng sai mục đích. Một mục đích “có thể sẽ cần nghiên cứu sau này” chưa đủ thay thế một quyết định quản trị có phạm vi.
+Keeping all records and copies forever "just in case" widens attack surface, protection costs, and misuse potential. A goal like "might need for research later" cannot substitute for a scoped governance decision.
 
-## 4. Deletion trigger: sự kiện nào bắt đầu xóa?
+## 4. Deletion triggers: which events initiate deletion?
 
-Các trigger có thể gồm:
+Triggers can include:
 
-- Hết `retention_until` được tính từ một mốc đã xác minh.
-- Workflow hoàn tất và các dữ liệu tạm không còn cần.
-- Phiên làm việc, upload tạm hoặc processing job hết hạn.
-- Account hoặc dự án được đóng theo chính sách.
-- Hợp đồng/quan hệ bên nhận kết thúc.
-- Một nguồn dữ liệu được thay bởi phiên bản mới và bản cũ không còn cần.
-- Người có thẩm quyền gửi yêu cầu xóa/correction theo quy trình áp dụng.
-- Nhãn hoặc mục đích thay đổi làm một bản sao không còn được phép tồn tại.
-- Phát hiện dữ liệu bị thu thập vượt mục đích.
-- Trường thử nghiệm hoặc staging snapshot hết thời hạn.
-- Retention của log, queue, index, cache hoặc export tới hạn.
+- Expiration of `retention_until` computed from a verified milestone.
+- Workflow completion where temporary data is no longer needed.
+- Session, temporary upload, or processing job expiration.
+- Account or project closure per policy.
+- Contract/recipient relationship termination.
+- Source data superseded by a new version and old copy unneeded.
+- Authorized subject submitting a deletion/correction request per applicable process.
+- Label or purpose changes making a copy no longer permitted to exist.
+- Discovery of data collected beyond purpose.
+- Test fixtures or staging snapshots expiring.
+- Log, queue, index, cache, or export retention expiring.
 
-### Xác định mốc đúng
+### Determining the right anchor
 
-Không tự dùng `created_at + 30 days` khi policy quy định retention bắt đầu từ **ngày đóng case**, **kết thúc nghĩa vụ**, **giao dịch cuối** hoặc một sự kiện khác. Đồng hồ hệ thống, time zone, delayed events và dữ liệu nhập lại phải được xem xét.
+Never default to `created_at + 30 days` when policy specifies retention begins at **case closure**, **obligation end**, **last transaction**, or another event. System clocks, timezones, delayed events, and re-ingested data must be accounted for.
 
-Mốc ngày trong các ví dụ bài học **không phải mốc pháp lý mặc định**.
+Day counts in lesson examples **are not default legal retention periods**.
 
-## 5. Data lineage: tìm mọi nơi dữ liệu đã đi tới
+## 5. Data lineage: finding everywhere data has traveled
 
-Một bản ghi có thể sinh nhiều bản sao:
+One record can spawn many copies:
 
 ```mermaid
 flowchart TD
   SRC["Source: account/case/document"] --> DB["Primary database"]
-  SRC --> OBJ["Object store: ảnh, tài liệu, file"]
+  SRC --> OBJ["Object store: images, docs, files"]
   DB --> REP["Replica / CDC / WAL"]
   DB --> CACHE["Application cache"]
   DB --> IDX["Search index / materialized view"]
   DB --> BI["ETL / warehouse / BI report"]
-  SRC --> OCR["OCR và AI provider"]
+  SRC --> OCR["OCR and AI provider"]
   OCR --> CHUNK["RAG chunks / embeddings / summary"]
   SRC --> EVT["Event / webhook / retry / DLQ"]
   SRC --> LOG["Application logs / APM / tracing"]
@@ -150,133 +150,133 @@ flowchart TD
   LOG --> VENDOR["Observability vendor"]
 ```
 
-**Deletion lineage** cần biết mối liên hệ nguồn → bản dẫn xuất → bản sao → recipient, bao gồm cả dữ liệu không có định danh trực tiếp.
+**Deletion lineage** requires tracing source → derivatives → copies → recipients, including data lacking direct identifiers.
 
-### Một deletion inventory nên ghi
+### What a deletion inventory should record
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `asset_id` | Tài sản cần xử lý |
-| `owner_ref` | Chủ sở hữu |
-| `classification_ref` | Nhãn/phạm vi nhạy cảm |
-| `tenant_ref` | Giới hạn không gian dữ liệu |
-| `processing_activity_ref` | Mục đích sử dụng |
-| `retention_policy_ref` | Căn cứ và trigger |
-| `subject_or_case_ref` | Khóa định phạm vi hợp lệ; không ghi raw vào audit công khai |
-| `source_asset_refs` | Dòng dữ liệu gốc |
-| `derived_asset_refs` | OCR, index, embeddings, reports... |
-| `copy_locations` | Primary, replica, cache, archive, vendor |
-| `recipient_contract_refs` | Quyền và nghĩa vụ bên nhận |
-| `deletion_method_ref` | Phương pháp được duyệt |
-| `legal_hold_ref` | Hold có hiệu lực nếu có |
-| `last_verified_state` | Trạng thái dựa trên bằng chứng |
-| `reconciliation_ref` | Các bản chờ xử lý |
+| `asset_id` | Asset to process |
+| `owner_ref` | Accountable owner |
+| `classification_ref` | Sensitivity label/scope |
+| `tenant_ref` | Data space boundary |
+| `processing_activity_ref` | Usage purpose |
+| `retention_policy_ref` | Basis and trigger |
+| `subject_or_case_ref` | Valid scoping key; do not log raw into public audits |
+| `source_asset_refs` | Upstream source lineage |
+| `derived_asset_refs` | OCR, indexes, embeddings, reports... |
+| `copy_locations` | Primary, replicas, caches, archives, vendors |
+| `recipient_contract_refs` | Recipient rights and obligations |
+| `deletion_method_ref` | Approved deletion method |
+| `legal_hold_ref` | Active holds if any |
+| `last_verified_state` | Evidence-backed status |
+| `reconciliation_ref` | Pending copies |
 
-Không chỉ dựa vào việc bảng có foreign key để tìm bản sao; log, PDF, file, prompt và export có thể không có mối quan hệ trực tiếp trong schema.
+Do not rely solely on table foreign keys to find copies; logs, PDFs, files, prompts, and exports often lack direct schema links.
 
-## 6. Xóa ở đúng độ hạt: field, row, subject, tenant, asset
+## 6. Deleting at the right granularity: field, row, subject, tenant, asset
 
-Một yêu cầu có thể áp dụng ở các mức:
+Requests can apply at various levels:
 
-- **Field-level:** xóa số điện thoại sau khi kênh liên lạc không còn cần nhưng giữ trạng thái giao dịch hợp lệ.
-- **Record-level:** xóa một ticket đủ điều kiện, không ảnh hưởng ticket của người khác.
-- **Subject-level:** xử lý các tài sản liên quan một chủ thể theo phạm vi đã xác minh.
-- **Tenant/project-level:** xóa tài sản sau khi kết thúc dự án, có rà nghĩa vụ lưu.
-- **Asset-level:** xóa một file, report hoặc snapshot cụ thể.
-- **Partition-level:** xóa toàn phân vùng theo retention, có kiểm tenant/time boundary.
-- **Derived-output-level:** invalidation/search reindex, xóa chunk/cache hoặc thay bản báo cáo.
-- **Recipient-level:** yêu cầu xóa/trả bản đã chia sẻ ở một vendor hoặc đối tác.
+- **Field-level:** delete phone number once contact channel is unneeded while keeping valid transaction status.
+- **Record-level:** delete an eligible ticket without affecting others' tickets.
+- **Subject-level:** process assets linked to a subject within verified scope.
+- **Tenant/project-level:** delete assets after project closure, checking retention obligations.
+- **Asset-level:** delete a specific file, report, or snapshot.
+- **Partition-level:** drop an entire partition per retention, checking tenant/time boundaries.
+- **Derived-output-level:** cache invalidation/search reindex, deleting chunks/caches, or replacing reports.
+- **Recipient-level:** request deletion/return of shared copies at a vendor or partner.
 
-### Chọn phạm vi tối thiểu
+### Select minimal scope
 
-Một thao tác “xóa dữ liệu của customer X” không nên làm mất **event dùng chung với customer Y**, dữ liệu mà Y có quyền hợp lệ, hoặc chứng từ cần giữ. Cần phân tích ownership, quan hệ nhiều-nhiều, aggregate và dữ liệu người thứ ba.
+An operation to "delete customer X's data" must not erase **events shared with customer Y**, data Y has valid rights over, or vouchers required to be retained. Analyze ownership, many-to-many relations, aggregates, and third-party data.
 
-**Delete theo tên, email hoặc số điện thoại do người dùng nhập trực tiếp là rủi ro cao**: thông tin có thể trùng, đổi hoặc giả mạo. Dùng identity verification và server-resolved subject/resource scope; đối với yêu cầu xóa liên quan nhiều hệ, có reconciliation mà không phát tán raw định danh.
+**Deleting by user-entered name, email, or phone directly is high risk**: values can collide, change, or be spoofed. Use identity verification and server-resolved subject/resource scopes; for cross-system deletion, reconcile without broadcasting raw identifiers.
 
-## 7. Quyền và trách nhiệm trong deletion workflow
+## 7. Roles and responsibilities in the deletion workflow
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Data owner** | Chứng minh mục đích, phạm vi, điều kiện xóa |
-| **Privacy/governance** | Review phân loại, rights request, minimization và reporting |
-| **Retention/legal function** | Xác minh nghĩa vụ lưu, hold, lịch review |
-| **Application engineer** | Query/delete theo tenant và resource, idempotency, tests |
-| **DBA/storage engineer** | Hiểu cơ chế DB, replica, snapshots, media lifecycle |
-| **SRE/operations** | Orchestration, monitoring, retry, restore, evidence |
-| **Security/IAM** | Phân quyền delete job, bảo vệ audit, kiểm service identity |
-| **Processor owner** | Phối hợp vendor, hợp đồng, deletion acknowledgment |
-| **Business/system owner** | Review tác động phụ, quy trình phục hồi khi xóa nhầm |
-| **Audit/approver** | Chấp thuận ngoại lệ hoặc xử lý data quan trọng theo quy định |
+| **Data owner** | Justifies purpose, scope, deletion criteria |
+| **Privacy/governance** | Reviews classification, rights requests, minimization, and reporting |
+| **Retention/legal function** | Verifies retention obligations, holds, review schedules |
+| **Application engineer** | Queries/deletes by tenant and resource, idempotency, tests |
+| **DBA/storage engineer** | Understands DB engines, replicas, snapshots, media lifecycles |
+| **SRE/operations** | Orchestration, monitoring, retries, restores, evidence |
+| **Security/IAM** | Delete job permissions, protects audits, verifies service identities |
+| **Processor owner** | Coordinates vendors, contracts, deletion acknowledgments |
+| **Business/system owner** | Reviews side effects, recovery processes for accidental deletion |
+| **Audit/approver** | Approves exceptions or sensitive deletions per policy |
 
-### Hai quyền phải tách
+### Two permissions must stay separate
 
-- **Quyền yêu cầu xóa** hoặc bắt đầu kiểm tra chính sách.
-- **Quyền thực thi xóa** data của một tenant/asset trên nhiều hệ.
+- **Permission to request deletion** or initiate policy checks.
+- **Permission to execute deletion** on a tenant/asset's data across systems.
 
-Một service account có thể được phép xóa **đúng tài sản đã được phê duyệt**, không nên có quyền chạy `DELETE` tùy ý trên toàn database hoặc tự vô hiệu hold.
+A service account may be allowed to delete **only approved assets**, never running arbitrary `DELETE` across entire databases or self-disabling holds.
 
-## 8. State machine cho deletion orchestration
+## 8. State machine for deletion orchestration
 
-Không nên coi deletion là một hàm đồng bộ trả `true` nếu nhiều service, object stores và processors cần xử lý.
+Do not treat deletion as a synchronous function returning `true` when multiple services, object stores, and processors are involved.
 
 ```mermaid
 stateDiagram-v2
   [*] --> REQUESTED
   REQUESTED --> VALIDATING
-  VALIDATING --> REJECTED: Không hợp lệ / thiếu thẩm quyền
-  VALIDATING --> HOLD_REVIEW: Có nghĩa vụ/hold
-  HOLD_REVIEW --> RESTRICTED_RETAIN: Giữ đúng scope
-  HOLD_REVIEW --> ELIGIBLE: Hold kết thúc, đã review
-  VALIDATING --> ELIGIBLE: Đủ điều kiện
+  VALIDATING --> REJECTED: Invalid / unauthorized
+  VALIDATING --> HOLD_REVIEW: Obligation/hold present
+  HOLD_REVIEW --> RESTRICTED_RETAIN: Keep within scope
+  HOLD_REVIEW --> ELIGIBLE: Hold ended, reviewed
+  VALIDATING --> ELIGIBLE: Eligible
   ELIGIBLE --> ACCESS_RESTRICTING
   ACCESS_RESTRICTING --> PRIMARY_DELETING
   PRIMARY_DELETING --> DERIVED_CLEANUP
   DERIVED_CLEANUP --> DOWNSTREAM_RECONCILING
   DOWNSTREAM_RECONCILING --> VERIFYING
-  VERIFYING --> CLOSED_WITH_SCOPE: Đạt điều kiện đóng
-  VERIFYING --> RETRY_REQUIRED: Chưa đủ bằng chứng
-  RETRY_REQUIRED --> DERIVED_CLEANUP: Retry idempotent
+  VERIFYING --> CLOSED_WITH_SCOPE: Meets closure criteria
+  VERIFYING --> RETRY_REQUIRED: Insufficient evidence
+  RETRY_REQUIRED --> DERIVED_CLEANUP: Idempotent retry
   RESTRICTED_RETAIN --> [*]
   REJECTED --> [*]
   CLOSED_WITH_SCOPE --> [*]
 ```
 
-### Những trạng thái hữu ích
+### Useful states
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `REQUESTED` | Đã có sự kiện/yêu cầu |
-| `VALIDATING` | Xác thực subject, source, purpose, policy, hold |
-| `REJECTED` | Không được phép hoặc yêu cầu không hợp lệ |
-| `HOLD_REVIEW` | Tạm giữ decision khi phải xét căn cứ giữ |
-| `RESTRICTED_RETAIN` | Giữ một phần theo scope/nghĩa vụ, hạn chế quyền |
-| `ELIGIBLE` | Đủ điều kiện thực thi trong phạm vi đã duyệt |
-| `ACCESS_RESTRICTING` | Cắt đường đọc/xuất đang hoạt động khi phù hợp |
-| `PRIMARY_DELETING` | Đang xóa DB/file chính |
-| `DERIVED_CLEANUP` | Đang xử lý index, cache, report, OCR, RAG |
-| `DOWNSTREAM_RECONCILING` | Đối soát processor, log, backups, exports |
-| `VERIFYING` | Kiểm tra bằng chứng từng destination |
-| `RETRY_REQUIRED` | Hệ thống lỗi/chưa có ACK; chưa được khai hoàn tất |
-| `CLOSED_WITH_SCOPE` | Đóng hồ sơ với phạm vi verified và ngoại lệ rõ |
+| `REQUESTED` | Event/request recorded |
+| `VALIDATING` | Authenticating subject, source, purpose, policy, holds |
+| `REJECTED` | Disallowed or invalid request |
+| `HOLD_REVIEW` | Pausing decision while checking retention basis |
+| `RESTRICTED_RETAIN` | Retaining subset per scope/obligation, restricted access |
+| `ELIGIBLE` | Eligible to execute within approved scope |
+| `ACCESS_RESTRICTING` | Cutting active read/export paths when appropriate |
+| `PRIMARY_DELETING` | Deleting primary DB/files |
+| `DERIVED_CLEANUP` | Handling indexes, caches, reports, OCR, RAG |
+| `DOWNSTREAM_RECONCILING` | Reconciling processors, logs, backups, exports |
+| `VERIFYING` | Checking per-destination evidence |
+| `RETRY_REQUIRED` | System failed/lacks ACK; cannot declare complete |
+| `CLOSED_WITH_SCOPE` | Case closed with verified scope and explicit exceptions |
 
-Một số hệ thống cần nhánh `PARTIAL_SUCCESS`, `HOLD_ACTIVE`, `DELETE_ONLY`, `INCIDENT_REVIEW`. Điều quan trọng là **mỗi state có ý nghĩa kiểm chứng, không phải tên trạng thái lạc quan**.
+Some systems need branches for `PARTIAL_SUCCESS`, `HOLD_ACTIVE`, `DELETE_ONLY`, `INCIDENT_REVIEW`. What matters is **each state carries verifiable meaning, not optimistic labels**.
 
-## 9. Pre-deletion validation và legal hold
+## 9. Pre-deletion validation and legal holds
 
-Một deletion request có thể không hợp lệ hoặc chưa được thực thi ngay:
+A deletion request may be invalid or unable to execute immediately:
 
-- Subject chưa xác thực, ID bị đoán/giả mạo.
-- Người yêu cầu không có thẩm quyền với tài sản.
-- Dữ liệu có hợp đồng hoặc nghĩa vụ giữ theo chính sách áp dụng.
-- Một phần tài liệu là chứng cứ cho tranh chấp còn hiệu lực.
-- Nguồn chứa bản ghi của nhiều người với quyền khác nhau.
-- Có khoản nợ/tranh chấp/case khác khiến một tập dữ liệu cần giữ hạn chế.
-- Có yêu cầu đang chờ xác minh hoặc dữ liệu chưa đủ lineage.
-- Asset đã xóa trước đó và cần xử lý kết quả idempotent.
+- Subject unauthenticated, ID guessed/spoofed.
+- Requester lacks authority over the asset.
+- Data carries contractual or policy retention obligations.
+- Part of the document is evidence in an active dispute.
+- Source contains multi-party records with differing rights.
+- Outstanding debts/disputes/other cases require restricted retention of a subset.
+- Request awaits verification or lacks sufficient lineage.
+- Asset was previously deleted and needs idempotent handling.
 
-### Legal hold có phạm vi
+### Scoped legal holds
 
-Hold không phải nút “giữ toàn bộ tenant mãi mãi”. Nên có:
+A hold is not a button to "keep the whole tenant forever". It should have:
 
 ```yaml
 retention_hold:
@@ -292,23 +292,23 @@ retention_hold:
   no_general_analytics_use: true
 ```
 
-**Ví dụ chỉ mô tả metadata**, không xác lập điều kiện pháp lý. Phải kiểm tra quy định/hợp đồng có hiệu lực đối với hoạt động thực tế; không tự xóa chứng cứ cần giữ và cũng không coi hold là quyền dùng dữ liệu cho mọi mục đích.
+**Example describes metadata only**, not establishing legal conditions. Check effective regulations/contracts for real operations; neither auto-delete needed evidence nor treat holds as unrestricted data usage rights.
 
-### Xử lý phần không thuộc hold
+### Handling out-of-hold portions
 
-Nếu chỉ một bản ghi/tài liệu thuộc hold, các dữ liệu phụ khác có thể vẫn phải xóa khi hết purpose. Tránh dùng hold quá rộng để giữ log, cache, file export hoặc bản test không cần thiết.
+If only one record/document falls under a hold, auxiliary data may still need deletion when purpose ends. Avoid overly broad holds keeping logs, caches, exports, or test copies needlessly.
 
-## 10. Soft delete: phù hợp ứng dụng nhưng không hoàn tất xóa
+## 10. Soft delete: useful for applications, incomplete for deletion
 
-Soft delete thường thêm cột:
+Soft delete typically adds a column:
 
 ```sql
--- DDL minh họa
+-- Illustrative DDL
 ALTER TABLE support_cases
 ADD COLUMN deleted_at TIMESTAMP NULL;
 ```
 
-Ứng dụng lọc các row:
+Application filters rows:
 
 ```sql
 SELECT case_id, status
@@ -318,7 +318,7 @@ WHERE tenant_id = :authorized_tenant
   AND deleted_at IS NULL;
 ```
 
-Một lệnh update:
+An update statement:
 
 ```sql
 UPDATE support_cases
@@ -328,20 +328,20 @@ WHERE tenant_id = :authorized_tenant
   AND deleted_at IS NULL;
 ```
 
-Soft delete có thể giúp ngăn hiển thị, phục vụ undo trong một giai đoạn hợp lệ hoặc phối hợp nghiệp vụ. Nhưng:
+Soft delete can prevent UI display, support undo during a valid window, or coordinate workflows. Yet:
 
-- Row vẫn chứa raw value.
-- Admin/query bỏ điều kiện `deleted_at IS NULL` có thể đọc.
-- Replica, CDC, exports, search index và backups vẫn có thể có.
-- Unique constraints và join có thể bị ảnh hưởng.
-- Một request phải **xóa theo retention** không được báo hoàn tất chỉ vì có flag.
-- Nếu có giai đoạn giữ tạm trước purge, thời hạn và lý do phải được duyệt.
+- Rows still hold raw values.
+- Admins/queries omitting `deleted_at IS NULL` can read them.
+- Replicas, CDC, exports, search indexes, and backups may retain them.
+- Unique constraints and joins can be affected.
+- A request requiring **retention deletion** must not report completion merely from a flag.
+- If a grace period precedes purging, duration and rationale must be approved.
 
-**Soft delete là một trạng thái vòng đời, không thay physical/policy-based cleanup.**
+**Soft delete is a lifecycle state, not a replacement for physical/policy-based cleanup.**
 
-## 11. Hard delete ở RDBMS: SQL xóa row không đồng nghĩa mọi byte biến mất
+## 11. Hard delete in RDBMS: SQL row deletion does not erase every byte
 
-SQL minh họa xóa một bản ghi có scope:
+Illustrative SQL deleting a scoped record:
 
 ```sql
 DELETE FROM support_cases
@@ -349,151 +349,151 @@ WHERE tenant_id = :authorized_tenant_id
   AND case_id = :approved_case_id;
 ```
 
-Đây là **một thao tác logic ở database**, không phải mô tả bảo đảm tiêu hủy mọi bản sao.
+This is a **logical database operation**, not a guarantee destroying all copies.
 
-### Những lớp database cần tính đến
+### Database layers to account for
 
-- **MVCC:** version cũ có thể còn trong pages cho đến khi vacuum/cleanup tùy engine.
-- **Transaction log/WAL/redo:** ghi lại thay đổi để recovery/replication; có retention riêng.
-- **Replica:** có độ trễ hoặc lịch xử lý sự kiện khác bản chính.
-- **Backup/snapshot:** chứa dữ liệu tại thời điểm sao lưu.
-- **Read model/materialized view:** có thể chưa refresh.
-- **CDC/Debezium:** delete event có thể tới consumer sau, hoặc bị replay.
-- **ORM cache:** entity hoặc DTO vẫn nằm trong cache ứng dụng.
-- **Audit history:** các record lịch sử có thể chứa before-image.
-- **Physical storage:** cơ chế tái sử dụng/wipe byte phụ thuộc engine/thiết bị.
-- **Foreign keys/cascade:** thao tác có thể xóa hoặc giữ dữ liệu phụ ngoài dự tính.
+- **MVCC:** old versions can remain in pages until engine vacuum/cleanup runs.
+- **Transaction logs/WAL/redo:** record changes for recovery/replication with separate retention.
+- **Replicas:** may lag or process events differently from primary.
+- **Backups/snapshots:** hold data as of backup time.
+- **Read models/materialized views:** may not yet refresh.
+- **CDC/Debezium:** delete events can reach consumers late or be replayed.
+- **ORM caches:** entities or DTOs still sit in app caches.
+- **Audit history:** historical records may hold before-images.
+- **Physical storage:** byte reuse/wiping depends on engine/hardware.
+- **Foreign keys/cascades:** operations may delete or retain child data unexpectedly.
 
-### Không đặt toàn bộ niềm tin vào ON DELETE CASCADE
+### Do not place full trust in ON DELETE CASCADE
 
-`ON DELETE CASCADE` là một công cụ duy trì quan hệ **trong database**. Nó không biết ảnh ở object store, search index, webhook đã gửi, prompt cache hoặc legal hold ở service khác. Cấu hình cascade rộng còn có thể làm mất record cần giữ.
+`ON DELETE CASCADE` maintains integrity **inside the database**. It knows nothing of images in object stores, search indexes, sent webhooks, prompt caches, or legal holds in other services. Broad cascades can also wipe out records needing retention.
 
-Cần review mô hình quan hệ, shared resources, tenant isolation, retention và các hệ thống ngoài DB. Có thể dùng cascade khi được xác minh đúng scope, nhưng không coi nó là deletion workflow hoàn chỉnh.
+Review relationship models, shared resources, tenant isolation, retention, and external systems. Cascades can be used when verified strictly in scope, never as a complete deletion workflow.
 
-## 12. Transaction, TOCTOU và race với ghi dữ liệu mới
+## 12. Transactions, TOCTOU, and races with new writes
 
-Xóa có thể đụng các thao tác đang chạy:
+Deletion can collide with in-flight operations:
 
-- Worker đã load bản ghi trước khi delete.
-- API client tiếp tục update sau khi delete.
-- Consumer nhận event cũ và **recreate** record.
-- Cache repopulate từ replica lagging.
-- Export job đang serialize raw file.
-- Search index nhận stale update sau delete event.
-- Backup restore đưa state cũ trở lại.
+- Worker loaded the record before deletion.
+- API client keeps updating after deletion.
+- Consumer receives an old event and **recreates** the record.
+- Cache repopulates from a lagging replica.
+- Export job is serializing raw files.
+- Search index receives stale updates after the delete event.
+- Backup restore brings old state back.
 
-### Chiến lược kiểm soát
+### Control strategies
 
-1. Đặt trạng thái **deletion pending/restricted** để ngăn hoạt động không cần.
-2. Ghi **source version/revision hoặc monotonic tombstone** theo design.
-3. Re-evaluate policy ở điểm đọc/export/egress và trước job dài.
-4. Làm deletion idempotent: retry không tạo record mới và không xóa sai.
-5. Sắp xếp event/revision; consumer bỏ stale upsert.
-6. Không mở lại quyền khi primary delete xong nhưng downstream còn pending.
-7. Reconcile sau restore và trước khi phục vụ.
-8. Theo dõi dead-letter/retry backlog và dữ liệu chưa xử lý.
+1. Set **deletion pending/restricted** state to block unneeded activity.
+2. Record **source version/revision or monotonic tombstone** by design.
+3. Re-evaluate policies at read/export/egress points and before long jobs.
+4. Make deletion idempotent: retries neither recreate records nor delete wrong ones.
+5. Order events/revisions; consumers drop stale upserts.
+6. Do not reopen access when primary deletes yet downstream remains pending.
+7. Reconcile after restores and before serving.
+8. Monitor dead-letter/retry backlogs and unhandled data.
 
-### Mô tả vòng đua
+### Race illustration
 
 ```text
-T0: service đọc case revision=5
-T1: deletion request được phê duyệt, revision=6, tombstone ACTIVE
-T2: primary xóa/hạn chế case
-T3: event cập nhật revision=5 đến search consumer muộn
-T4: consumer PHẢI từ chối reinsert revision=5
-T5: downstream xác nhận tombstone revision=6
+T0: service reads case revision=5
+T1: deletion request approved, revision=6, tombstone ACTIVE
+T2: primary deletes/restricts case
+T3: update event revision=5 arrives late at search consumer
+T4: consumer MUST reject reinserting revision=5
+T5: downstream confirms tombstone revision=6
 ```
 
-**Một tombstone không được xóa trước khi các consumer còn khả năng replay event cũ đã được kiểm soát**, nếu không hệ thống có thể hồi sinh record. Thiết kế thời gian tồn tại và version phải phù hợp kiến trúc.
+**A tombstone must not expire before consumers capable of replaying old events are accounted for**, otherwise the system can resurrect records. Size tombstone lifetimes and versions to the architecture.
 
-## 13. Object storage: versioning, delete marker và lifecycle
+## 13. Object storage: versioning, delete markers, and lifecycles
 
-Một tài liệu có thể được lưu bằng object key. Trong object store có **versioning**, thao tác xóa không chỉ là gọi một API `DELETE object`.
+Documents may be stored by object key. In **versioned** object stores, deleting is not just calling one `DELETE object` API.
 
-Những điểm cần phân biệt:
+Points to distinguish:
 
-- Bản object hiện tại không còn xuất hiện khi truy vấn thường.
-- **Delete marker** có thể che current version nhưng older versions còn.
-- Snapshot/replication/backup vẫn chứa nội dung.
-- Object lock hoặc retention hold có thể ngăn xóa cho đến khi hết điều kiện.
-- CDN/proxy cache và temporary signed URL vẫn là những đường truy cập khác.
-- Những link đã gửi cho người nhận có thể đã được tải.
-- Metadata và tên file/object key cũng có thể chứa PII.
+- Current object stops appearing in normal queries.
+- **Delete marker** can hide the current version while older versions persist.
+- Snapshots/replication/backups still retain content.
+- Object locks or retention holds can block deletion until conditions expire.
+- CDN/proxy caches and temporary signed URLs are separate access paths.
+- Links already sent to recipients may already have been downloaded.
+- Metadata and filenames/object keys can also contain PII.
 
-### Quy trình tham khảo
+### Reference workflow
 
-1. Xác định bucket, key, version ID, tenant và owner bằng nguồn đáng tin.
-2. Kiểm purpose/retention/hold, không tin object key do client gửi.
-3. Cắt quyền download/links phù hợp.
-4. Xóa current và các version **đủ điều kiện** theo cơ chế object store.
-5. Xem lifecycle của replicas/snapshots/archives và object lock.
-6. Invalidate các cache/index/link thuộc phạm vi kiểm soát.
-7. Kiểm tra quyền truy cập thực tế và kết quả API của từng version.
-8. Ghi trạng thái riêng nếu immutable archive còn chờ hết hạn.
-9. Reconcile khi restore hoặc copy từ archive vào production.
+1. Identify bucket, key, version ID, tenant, and owner from trusted sources.
+2. Check purpose/retention/holds; never trust client-sent object keys.
+3. Cut download links/access appropriately.
+4. Delete current and **eligible** versions per object store mechanics.
+5. Address lifecycles of replicas/snapshots/archives and object locks.
+6. Invalidate caches/indexes/links within control scope.
+7. Verify actual access rights and API outcomes per version.
+8. Record separate state if immutable archives await expiration.
+9. Reconcile when restoring or copying from archives to production.
 
-Không nên nói “xóa versioned object hoàn tất” chỉ vì API trả success cho một delete marker.
+Never report "versioned object deletion complete" just because the API succeeded on a delete marker.
 
-## 14. Search index, cache và materialized views
+## 14. Search indexes, caches, and materialized views
 
-Một nguồn đã xóa nhưng:
+Source is deleted, yet:
 
-- Search index có document cũ.
-- Autocomplete/facet vẫn phản ánh dữ liệu.
-- Cache giữ JSON có PII.
-- CDN trả phiên bản response trước.
-- BI materialized view có bản tổng hợp nhóm nhỏ.
-- Report đã export vẫn ở object storage.
-- RAG cache lưu chunk/embedding theo source version cũ.
+- Search index holds old documents.
+- Autocomplete/facets still reflect the data.
+- Cache keeps JSON with PII.
+- CDN serves a prior response version.
+- BI materialized view holds small-group aggregates.
+- Exported reports sit in object storage.
+- RAG caches hold chunks/embeddings from an old source version.
 
-### Hướng xử lý
+### Handling approaches
 
-- Gắn **source_asset_id, source_version, tenant và classification** vào derived records khi phù hợp.
-- Phát deletion/invalidation events.
-- Indexer phải hiểu tombstone và không reinsert stale version.
-- Cache keys phải tách tenant/user/policy và có invalidation thích hợp.
-- Rà TTL và cơ chế refresh của BI view.
-- Không giả định **xóa pointer** là đã xóa nội dung underlying.
-- Kiểm quyền truy cập trực tiếp tới object/cache/index sau khi primary đã đổi.
-- Với bản export đã tải, cần recipient copy management, không chỉ xóa dashboard.
+- Attach **source_asset_id, source_version, tenant, and classification** to derived records where appropriate.
+- Emit deletion/invalidation events.
+- Indexers must respect tombstones and never reinsert stale versions.
+- Cache keys must isolate tenant/user/policy and support proper invalidation.
+- Inspect TTLs and refresh schedules of BI views.
+- Never assume **deleting a pointer** deletes underlying content.
+- Verify direct access to objects/caches/indexes after primary changes.
+- For downloaded exports, use recipient copy governance rather than just deleting dashboards.
 
-### Phân biệt freshness và deletion
+### Distinguishing freshness from deletion
 
-Một search index “eventually consistent” có thể có độ trễ; trong thời gian đó, nếu dữ liệu không còn được phép xem, **search PEP** phải kiểm ACL/deletion state từ nguồn đáng tin hoặc có cơ chế chặn hiệu quả khác, không đợi index refresh để tránh lộ.
+An "eventually consistent" search index has lag; during that window, if data is no longer permitted to be viewed, the **search PEP** must check ACLs/deletion state from trusted sources or block effectively rather than waiting on index refresh and leaking data.
 
-## 15. Message broker, queue, CDC và DLQ
+## 15. Message brokers, queues, CDC, and DLQs
 
-Một event mang raw data có thể tồn tại ở:
+Events carrying raw data can persist in:
 
-- Broker topic/partition.
-- Consumer offsets, replay window.
-- Retry queue.
-- Dead-letter queue (DLQ).
-- Outbox table.
-- CDC change stream.
-- Snapshot của connector.
-- Consumer-side logs, materialized views và backup.
+- Broker topics/partitions.
+- Consumer offsets, replay windows.
+- Retry queues.
+- Dead-letter queues (DLQs).
+- Outbox tables.
+- CDC change streams.
+- Connector snapshots.
+- Consumer-side logs, materialized views, and backups.
 
-### Kafka-style tombstones không phải xóa tức thời mọi sự kiện
+### Kafka-style tombstones do not instantly wipe all events
 
-Với **compacted topic** trong một số thiết kế, tombstone đánh dấu xóa theo key để compaction xử lý các bản ghi cũ. Nhưng khả năng consumer đọc bản trước đó, độ trễ compaction, retention chính sách, snapshot/replay và topic không compacted cần được xét.
+In **compacted topics** under certain designs, a tombstone marks key deletion so compaction cleans prior entries. However, prior consumer reads, compaction lag, retention policies, snapshots/replays, and non-compacted topics must be accounted for.
 
-Không tự tuyên bố một tombstone đã tiêu hủy mọi giá trị khỏi mọi partition/broker/consumer. **Data minimization tại producer** tốt hơn việc gửi raw event rồi tìm cách xóa khỏi broker sau.
+Never claim a tombstone instantly destroyed every value across all partitions/brokers/consumers. **Data minimization at the producer** beats shipping raw events and trying to scrub brokers afterward.
 
-### Những nguyên tắc
+### Principles
 
-1. Event payload chỉ có field cần cho consumer.
-2. Nếu cần tham chiếu, ưu tiên ID và API fetch đúng quyền thay raw file.
-3. Deletion event mang **identifier/ref đã được duyệt, version và action**, không chứa toàn bộ raw record.
-4. Consumer xử lý idempotent, phân biệt delete với update.
-5. Có replay safeguards để không tạo lại dữ liệu cũ.
-6. Giữ queue/DLQ/retry TTL có chủ sở hữu.
-7. Audit và cảnh báo backlog, poison events và stale writes.
-8. Processor/subscriber mới không được replay raw data ngoài purpose.
+1. Event payloads carry only fields needed by consumers.
+2. When references suffice, prefer IDs and authorized API fetches over raw files.
+3. Deletion events carry **approved identifiers/refs, versions, and actions**, never full raw records.
+4. Consumers handle idempotently, distinguishing deletes from updates.
+5. Maintain replay safeguards against recreating old data.
+6. Give queues/DLQs/retries owned TTLs.
+7. Audit and alert on backlogs, poison events, and stale writes.
+8. New processors/subscribers must not replay raw data outside purpose.
 
-## 16. Logs, audit, traces và telemetry
+## 16. Logs, audits, traces, and telemetry
 
-Một ứng dụng có thể xóa hồ sơ trong DB nhưng vẫn ghi:
+An application may delete DB records while still logging:
 
 ```text
 ERROR process failed: userEmail=learner@example.test
@@ -501,9 +501,9 @@ requestBody=<RAW_IDENTITY_DOCUMENT_PLACEHOLDER>
 Authorization: Bearer FAKE_TOKEN_NOT_REAL
 ```
 
-Những giá trị ví dụ không phải dữ liệu thật. Rủi ro thực tế là **dữ liệu nhạy cảm được sao chép vào một hệ thống quan sát khác**.
+Example values are not real data. The real risk is **copying sensitive data into another observability system**.
 
-### Tốt hơn: không log raw ngay từ đầu
+### Better: avoid logging raw data from the start
 
 ```json
 {
@@ -515,111 +515,111 @@ Những giá trị ví dụ không phải dữ liệu thật. Rủi ro thực t�
 }
 ```
 
-Để deletion khả thi, cần:
+To keep deletion feasible:
 
-- Logging allowlist theo purpose.
-- Không dump request/response, SQL bind parameters, token, prompt hoặc OCR text.
-- Kiểm MDC, tracing attributes, baggage, metrics labels, APM và vendor.
-- Retention/log index với chính sách riêng, không giữ vô hạn.
-- Data lineage/source refs khi cần biết log thuộc asset nào mà không ghi raw.
-- Khi có incident, dùng quy trình review và xử lý bản log cũ theo quyền/tính toàn vẹn phù hợp.
+- Purpose-driven logging allowlists.
+- Never dump requests/responses, SQL bind parameters, tokens, prompts, or OCR text.
+- Inspect MDC, tracing attributes, baggage, metric labels, APM, and vendors.
+- Separate index/log retention policies, never keeping indefinitely.
+- Data lineage/source refs to tie logs to assets without raw values.
+- On incidents, review and handle old logs per appropriate authority/integrity.
 
-**Xóa log không đồng nghĩa được tự ý sửa/xóa chứng cứ audit cần bảo toàn.** Cần tách operational logs khỏi security/audit evidence; nếu có nghĩa vụ giữ, chỉ giữ đúng scope và hạn chế quyền, không dùng chúng như kho hồ sơ thay thế.
+**Deleting logs does not mean arbitrarily editing/deleting audit evidence that must be preserved.** Separate operational logs from security/audit evidence; where retention is required, keep strictly scoped with restricted access, never using them as substitute record stores.
 
-## 17. Backup, snapshot và restore: điểm dễ khai sai kết quả nhất
+## 17. Backups, snapshots, and restores: the easiest place to misreport
 
-Backup có thể tồn tại vì khả năng phục hồi hoặc nghĩa vụ riêng; đôi khi hệ thống không hỗ trợ xóa chọn lọc từng record trong một snapshot bất biến.
+Backups exist for recoverability or separate obligations; sometimes systems cannot selectively delete individual records inside immutable snapshots.
 
-Điều đó không có nghĩa dữ liệu đã hết retention được phép truy cập công khai qua backup hoặc được hồi sinh sau restore.
+That does not mean expired data may be openly accessed via backups or resurrected upon restore.
 
-### Thiết kế cần có
+### Required design elements
 
-| Thành phần | Biện pháp |
+| Component | Measure |
 | --- | --- |
-| Backup policy | Owner, purpose, retention, encryption, access và restore controls |
-| Version/snapshot | Biết phạm vi chứa dữ liệu và lịch expiry |
-| Immutable retention | Theo dõi thời điểm có thể xử lý, không tự xóa ngoài nghĩa vụ |
-| Deletion ledger | Ghi scope và quyết định xóa để áp lại sau restore |
-| Restore quarantine | Phục hồi trong vùng cách ly, không phục vụ ngay |
-| Replay/reconciliation | Áp lại xóa, ACL, classification và retention mới |
-| Rebuild downstream | Search, cache, BI, RAG, exports dựa trên trạng thái hiện hành |
-| Evidence | Ghi nguồn backup, policy, pending/verified status |
+| Backup policy | Owner, purpose, retention, encryption, access, and restore controls |
+| Versions/snapshots | Know data scope contained and expiry schedules |
+| Immutable retention | Track earliest eligible handling time; do not violate obligations |
+| Deletion ledger | Record scope and deletion decisions to reapply post-restore |
+| Restore quarantine | Recover into isolated zone, do not serve immediately |
+| Replay/reconciliation | Reapply deletions, ACLs, classifications, and current retention |
+| Rebuild downstream | Search, cache, BI, RAG, exports derived from current state |
+| Evidence | Record backup source, policy, pending/verified status |
 
 ### Restore runbook
 
 ```mermaid
 flowchart TD
-  BAK["Backup có dữ liệu lịch sử"] --> ISO["Restore trong vùng cách ly"]
-  ISO --> POL["Lấy current deletion ledger, holds, ACL, classification"]
-  POL --> APPLY["Áp lại delete/restrict/tombstones"]
-  APPLY --> REBUILD["Rebuild cache/index/derived theo source version"]
-  REBUILD --> TEST{"Kiểm không còn stale data được phục vụ?"}
-  TEST -- "Không" --> BLOCK["Không mở serving / điều tra"]
-  TEST -- "Có" --> OPEN["Mở phục vụ theo phê duyệt"]
-  OPEN --> AUD["Audit restore scope và unresolved copies"]
+  BAK["Backup with historical data"] --> ISO["Restore into isolated zone"]
+  ISO --> POL["Load current deletion ledger, holds, ACLs, labels"]
+  POL --> APPLY["Reapply deletes/restrictions/tombstones"]
+  APPLY --> REBUILD["Rebuild caches/indexes/derived per source version"]
+  REBUILD --> TEST{"Verify no stale data served?"}
+  TEST -- "No" --> BLOCK["Block serving / investigate"]
+  TEST -- "Yes" --> OPEN["Open serving per approval"]
+  OPEN --> AUD["Audit restore scope and unresolved copies"]
 ```
 
-**Không nói “đã xóa mọi bản sao” khi backup vẫn có raw dữ liệu.** Báo cáo chính xác rằng primary đã xử lý, backups đang chờ vòng đời hoặc biện pháp được phê duyệt, và restore bị ràng buộc bởi reconciliation.
+**Never say "all copies deleted" when backups still hold raw data.** Report accurately that primary was handled, backups await lifecycle or approved measures, and restores are gated by reconciliation.
 
-## 18. Cryptographic erasure: khi nào có ích?
+## 18. Cryptographic erasure: when is it useful?
 
-**Cryptographic erasure (crypto-shredding)** có thể làm dữ liệu mã hóa không còn giải mã được bằng cách vô hiệu hóa hoặc tiêu hủy khóa phù hợp, **nếu thiết kế từ đầu cho phép xóa phạm vi độc lập**.
+**Cryptographic erasure (crypto-shredding)** makes encrypted data undecryptable by disabling or destroying appropriate key material, **provided the design enables independent scoped deletion from the outset**.
 
-Các điều kiện cần xem xét:
+Conditions to examine:
 
-1. Mỗi dataset/subject/tenant hay phân vùng có key hierarchy phù hợp với deletion scope.
-2. Khóa phải thực sự bị vô hiệu hóa ở **mọi bản, replica, key backup** liên quan.
-3. Không có plaintext copy trong log, memory dump, cache, file export hoặc processor.
-4. Không có khóa khác, key wrapping path hoặc snapshot cho phép phục hồi.
-5. Việc tiêu hủy khóa có evidence và phù hợp quản trị KMS/HSM.
-6. Có kiểm thử thử giải mã sau khi quy trình hoàn tất trong phạm vi an toàn.
-7. Có xem ảnh hưởng tới các record khác cùng khóa — không vô hiệu hóa key chung làm mất dữ liệu phải giữ.
-8. Phải xét nghĩa vụ giữ/hold trước khi hủy khóa.
+1. Each dataset/subject/tenant or partition has a key hierarchy aligned with deletion scope.
+2. Keys must be genuinely disabled across **all copies, replicas, and key backups**.
+3. No plaintext copies exist in logs, memory dumps, caches, file exports, or processors.
+4. No alternate keys, key wrapping paths, or snapshots permit recovery.
+5. Key destruction has evidence and follows KMS/HSM governance.
+6. Decryption failure tests run safely after completion.
+7. Impact on other records sharing the key is assessed — never disable shared keys holding data that must remain.
+8. Holds/retention obligations are checked before destroying keys.
 
-**Xóa key của toàn tenant để xóa một file là nguy hiểm** nếu key đó còn bảo vệ những tài sản vẫn cần. Ngược lại, nếu chỉ đổi trạng thái ứng dụng nhưng plaintext đã xuất sang CSV thì hủy một key không giải quyết CSV.
+**Deleting a tenant-wide key to erase one file is dangerous** if that key protects assets still needed. Conversely, flipping app state while plaintext sits in an exported CSV cannot be fixed by destroying a key.
 
-### Không đồng nghĩa tiêu hủy byte vật lý
+### Does not equal physical byte wiping
 
-Crypto-erasure có thể làm ciphertext không đọc được, nhưng các bytes mã hóa vẫn còn trong storage. Thuật ngữ, phương pháp và bằng chứng cần phù hợp với tiêu chí xóa đang áp dụng; không mô tả như thao tác overwrite mọi sector.
+Crypto-erasure renders ciphertexts unreadable, yet encrypted bytes remain on storage. Terminology, methods, and evidence must match applicable deletion criteria; never describe it as overwriting every sector.
 
-## 19. Processor, subprocessor và bên nhận bên ngoài
+## 19. Processors, subprocessors, and external recipients
 
-Khi dữ liệu được chia sẻ, một **bản bên ngoài** có thể sống lâu hơn bản nguồn. Recipient có thể là nhà cung cấp OCR, cloud storage, dịch vụ analytics, email, BI, hỗ trợ khách hàng hoặc AI.
+When data is shared, an **external copy** can outlive the source. Recipients can include OCR providers, cloud storage, analytics, email, BI, customer support, or AI services.
 
-### Trước khi gửi yêu cầu xóa cho processor
+### Before sending deletion requests to processors
 
-- Xác định **recipient identity**, hợp đồng, purpose và dữ liệu chính xác họ nhận.
-- Kiểm tra bản nào thuộc họ và bản nào đã đi tiếp tới subprocessor.
-- Xác định yêu cầu xóa/trả hoặc correction theo contract và nghĩa vụ áp dụng.
-- Dùng **reference/subject scope đáng tin**, tránh gửi lại cả hồ sơ raw chỉ để yêu cầu xóa.
-- Bảo vệ kênh và quyền gửi lệnh xóa; không cho người dùng giả mạo yêu cầu tới vendor.
-- Xác định ACK nào có nghĩa **received**, **accepted**, **completed**, **backup pending**.
-- Đối soát retry, thất bại, những bản đã tải và ngoại lệ.
-- Ghi scope của các hệ thống không thể xác minh, không tự gắn `ALL_COPIES_DELETED`.
+- Verify **recipient identity**, contracts, purpose, and exact data received.
+- Check which copies sit with them and which flowed onward to subprocessors.
+- Determine deletion/return or correction requests per contracts and applicable obligations.
+- Use **trusted scoped references/subjects**, avoiding resending raw profiles just to request deletion.
+- Protect channels and authority sending delete commands; prevent users from spoofing vendor deletions.
+- Define which ACKs mean **received**, **accepted**, **completed**, or **backup pending**.
+- Reconcile retries, failures, downloaded files, and exceptions.
+- Record scopes that cannot be verified; never auto-tag `ALL_COPIES_DELETED`.
 
-### Ví dụ trạng thái bên nhận
+### Example recipient states
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `NOT_SENT` | Chưa gửi yêu cầu |
-| `SENT` | Đã gửi, chưa chứng minh đối tác nhận |
-| `RECEIVED` | Đối tác đã nhận theo giao thức |
-| `ACCEPTED` | Đối tác xác nhận nhận xử lý |
-| `PRIMARY_CONFIRMED` | Bản chính bên nhận được xác nhận xử lý |
-| `BACKUP_PENDING` | Bản backup/retention khác còn chờ |
-| `SUBPROCESSOR_PENDING` | Chưa đối soát nhà cung cấp phụ |
-| `EXCEPTION_REPORTED` | Có giới hạn/nghĩa vụ giữ được báo |
-| `CLOSED_WITH_EVIDENCE` | Phạm vi xử lý và bằng chứng được chốt |
+| `NOT_SENT` | Request not yet sent |
+| `SENT` | Sent, delivery not yet proven |
+| `RECEIVED` | Partner received per protocol |
+| `ACCEPTED` | Partner confirmed acceptance for processing |
+| `PRIMARY_CONFIRMED` | Recipient's primary copy confirmed handled |
+| `BACKUP_PENDING` | Recipient's backup/other retention still pending |
+| `SUBPROCESSOR_PENDING` | Subcontractors not yet reconciled |
+| `EXCEPTION_REPORTED` | Limits/retention obligations reported |
+| `CLOSED_WITH_EVIDENCE` | Scope handled and evidence finalized |
 
-**Thông báo “204 No Content” từ một API không tự chứng minh mọi backup và subprocessor đã được xóa.** Đánh giá hợp đồng và bằng chứng cần dựa trên hành vi cụ thể của hệ thống bên nhận.
+**A "204 No Content" response from an API does not prove all backups and subprocessors were deleted.** Evaluate contracts and evidence based on actual recipient system behavior.
 
-### Ngăn onward transfer không được duyệt
+### Blocking unapproved onward transfers
 
-Việc ngừng gửi data mới, thu hồi API key hoặc chấm dứt hợp đồng có thể cần thiết nhưng không xóa những bản đã gửi trước đó. Recipient registry, data sharing contract và processor inventory nên hỗ trợ lệnh xử lý vòng đời **sau khi chuyển**.
+Stopping new data sends, revoking API keys, or ending contracts may be necessary yet does not delete previously sent copies. Recipient registries, sharing contracts, and processor inventories should support **post-transfer lifecycle** commands.
 
-## 20. OCR, AI, RAG và dữ liệu dẫn xuất
+## 20. OCR, AI, RAG, and derived data
 
-Một pipeline AI có thể tạo nhiều bản dẫn xuất từ ảnh hoặc hồ sơ:
+An AI pipeline can spawn many derived copies from images or records:
 
 ```text
 Original document
@@ -633,68 +633,68 @@ Original document
   -> provider log/backup
 ```
 
-Khi nguồn hết retention, chỉ xóa `original_document` không tự xử lý các đối tượng còn lại.
+When source retention ends, deleting `original_document` alone does not handle the rest.
 
-### Các loại dữ liệu cần đánh giá
+### Asset types to evaluate
 
-| Tài sản | Rủi ro sau xóa source | Hướng xử lý |
+| Asset | Post-source-deletion risk | Handling approach |
 | --- | --- | --- |
-| OCR text | Giữ nguyên thông tin định danh | Xóa/hạn chế theo source lineage và purpose |
-| RAG chunk | Có raw văn bản hoặc dữ liệu hiếm | Invalidate/delete chunk theo source/version/ACL |
-| Embedding | Có thể hỗ trợ liên kết hoặc suy luận | Không mặc định anonymous; đánh giá index và bản cache |
-| Search metadata | Title, filename, snippet có PII | Kiểm schema, xóa/reindex |
-| Prompt | Có raw hồ sơ/chunk | Đánh giá app/provider logging và retention |
-| Model response | Có thể lặp thông tin nguồn | Quản lý cache/output/exports theo policy |
-| Agent tool trace | Có arguments/results nhạy cảm | Log allowlist, không giữ raw mặc định |
-| AI evaluation dataset | Có mẫu đã được lưu lại | Mục đích/retention riêng và source lineage |
-| Training dataset | Có data từ source | Đánh giá nguồn, purpose, các bản sao, nghĩa vụ |
-| Model weights | Có thể chịu ảnh hưởng của dữ liệu huấn luyện | Không hứa xóa ảnh hưởng đã học nếu không có cơ chế/bằng chứng |
-| Provider/subprocessor | Có bản request/response hoặc backup | Contract, deletion request, reconciliation |
+| OCR text | Retains full identifying content | Delete/restrict per source lineage and purpose |
+| RAG chunks | Hold raw text or rare facts | Invalidate/delete chunks by source/version/ACL |
+| Embeddings | Support linkage or inference | Do not assume anonymous; evaluate indexes and caches |
+| Search metadata | Titles, filenames, PII snippets | Inspect schemas, delete/reindex |
+| Prompts | Hold raw records/chunks | Evaluate app/provider logging and retention |
+| Model responses | Can echo source info | Govern caches/outputs/exports per policy |
+| Agent tool traces | Hold sensitive arguments/results | Log allowlists, avoid keeping raw by default |
+| AI evaluation datasets | Saved sample records | Separate purpose/retention and source lineage |
+| Training datasets | Source-derived data | Evaluate sources, purposes, copies, obligations |
+| Model weights | Can retain training influence | Never promise unlearning without mechanisms/evidence |
+| Providers/subprocessors | Request/response logs or backups | Contracts, deletion requests, reconciliation |
 
-### “Xóa khỏi vector index” phải kiểm cả đường truy xuất
+### "Deleted from vector index" must check retrieval paths
 
-Một chunk có thể không còn kết quả khi search bằng một câu hỏi, nhưng vẫn tồn tại trong collection hoặc backup. Cần xác minh theo **source ID/version, tenant, document ID và index generation**; kiểm trực tiếp quyền truy vấn phù hợp, không chỉ dựa trên một truy vấn ngẫu nhiên.
+A chunk may stop showing for one query yet remain in the collection or backups. Verify by **source ID/version, tenant, document ID, and index generation**; test with proper query privileges rather than one ad-hoc query.
 
-### Model unlearning cần bằng chứng riêng
+### Model unlearning requires dedicated evidence
 
-Nếu dữ liệu đã góp phần huấn luyện một mô hình, việc xóa bản dataset khỏi ổ đĩa **không đồng nghĩa mọi ảnh hưởng của dữ liệu đã biến mất khỏi mô hình**. Các kỹ thuật unlearning/retraining và phương pháp kiểm chứng phụ thuộc model, pipeline và threat model; không được tự tuyên bố “đã xóa dữ liệu khỏi trọng số” nếu không có bằng chứng. Việc cần làm là inventory, đánh giá trách nhiệm, hạn chế dùng dữ liệu ngoài purpose và phối hợp owner/provider theo chính sách.
+If data helped train a model, deleting the dataset off disk **does not mean all influence vanished from the model**. Unlearning/retraining techniques and verification depend on model, pipeline, and threat model; never claim "erased data from weights" without proof. Focus on inventory, responsibility assessment, blocking out-of-purpose training, and coordinating owners/providers per policy.
 
-## 21. Test, staging và dữ liệu tạm
+## 21. Test, staging, and temporary data
 
-Một bản snapshot production dùng để tái hiện lỗi vẫn là **một bản copy có vòng đời riêng**. Sau khi source bị xóa, snapshot đó có thể tiếp tục tồn tại trên CI runner, laptop, object storage hoặc môi trường staging.
+A production snapshot used to reproduce a bug is still **a copy with its own lifecycle**. After source deletion, that snapshot may survive on CI runners, laptops, object storage, or staging environments.
 
-### Nguyên tắc
+### Principles
 
-1. Ưu tiên **synthetic data** khi chỉ cần schema, format, concurrency và tình huống lỗi.
-2. Dùng fake credentials và test recipients không gửi ra khách hàng thật.
-3. Khi dùng dữ liệu có nguồn từ production, cần approval, quyền, tối thiểu hóa và retention riêng.
-4. Không gửi raw data test vào SaaS log/AI provider chưa duyệt.
-5. Dọn test databases, caches, job artifacts, CI logs và snapshots.
-6. Không suy ra pseudonymized data là anonymous vì hash/email đã bị thay.
-7. Khi source bị xóa, kiểm liệu test copy và các bản dẫn xuất có phải xử lý theo policy không.
-8. Test deletion bằng **mã giả**, không dùng thông tin cá nhân hoặc token đang hoạt động.
+1. Prioritize **synthetic data** when only schemas, formats, concurrency, and error cases are needed.
+2. Use fake credentials and test recipients that never reach real customers.
+3. When production-derived data is needed, require approval, permissions, minimization, and separate retention.
+4. Never send raw test data into unapproved SaaS logs/AI providers.
+5. Clean up test databases, caches, job artifacts, CI logs, and snapshots.
+6. Never infer pseudonymized data is anonymous merely because emails were hashed.
+7. When sources delete, check whether test copies and derivatives require policy handling.
+8. Test deletion using **synthetic codes**, never real personal info or active tokens.
 
-### TTL cho dữ liệu tạm
+### TTL for temporary data
 
-Temporary upload, outbox/retry, multipart fragments, OCR working directory, report cache và file export nên có **owner, TTL, cleanup job, metric và alert**. TTL là điều kiện dọn, không tự chứng minh tất cả bản sao đã bị xóa tức thì.
+Temporary uploads, outbox/retries, multipart fragments, OCR working directories, report caches, and file exports should have **owners, TTLs, cleanup jobs, metrics, and alerts**. TTL is a cleanup condition, not proof all copies vanished instantly.
 
-## 22. Deletion policy cần rõ điều kiện và phạm vi
+## 22. Deletion policy needs clear conditions and scope
 
-Một policy sử dụng trong hệ thống nhiều service nên có:
+A policy operating across a multi-service system should specify:
 
-- `policy_id` và version.
-- `source_asset_ref`, data category và classification.
+- `policy_id` and version.
+- `source_asset_ref`, data category, and classification.
 - `purpose_ref`, retention trigger, allowed retention exceptions.
-- `subject/resource/tenant scope` và điều kiện xác minh.
+- `subject/resource/tenant scope` and verification rules.
 - `hold_check`, reviewer/owner.
-- `delete_targets`, phương pháp, SLA nội bộ và dependency.
-- `downstream_copy_refs`, xử lý processor/backup/AI/exports.
-- `verification_criteria` và cách ghi bằng chứng.
-- `retry/idempotency`, tombstone, stale-write protection.
-- `audit_retention` không chứa raw payload.
-- `reassessment_triggers` khi lineage hoặc nguồn/recipient thay đổi.
+- `delete_targets`, methods, internal SLAs, and dependencies.
+- `downstream_copy_refs`, handling processors/backups/AI/exports.
+- `verification_criteria` and how evidence is recorded.
+- `retry/idempotency`, tombstones, stale-write protection.
+- `audit_retention` containing no raw payloads.
+- `reassessment_triggers` when lineage or sources/recipients change.
 
-### Policy YAML minh họa
+### Illustrative YAML policy
 
 ```yaml
 data_deletion_policy:
@@ -763,17 +763,17 @@ data_deletion_policy:
     last_reviewed_at: null
 ```
 
-**Đây là cấu trúc minh họa**, không phải cú pháp tự chạy của database, Spring Boot hoặc hệ KMS. `DRAFT_FOR_REVIEW` và `approval_ref: null` nghĩa là chưa được duyệt để áp dụng production.
+**This is an illustrative structure**, not runnable syntax for any database, Spring Boot, or KMS system. `DRAFT_FOR_REVIEW` and `approval_ref: null` indicate it is not yet approved for production.
 
-### Source và derived output có thể khác retention
+### Source and derived outputs can differ in retention
 
-Một `verification_status` còn phục vụ workflow hợp lệ không được xóa chỉ vì ảnh giấy tờ đã hết mục đích. Ngược lại, giữ `verification_status` không cấp phép giữ ảnh/OCR vô hạn. Cần khai báo **retention theo từng tài sản và mục đích**.
+A `verification_status` still serving a valid workflow must not be deleted merely because the ID photo's purpose ended. Conversely, keeping `verification_status` does not permit keeping photos/OCR indefinitely. Declare **retention per asset and purpose**.
 
-## 23. API tiếp nhận deletion request
+## 23. API accepting deletion requests
 
-Một deletion API cần phân biệt việc **nhận yêu cầu** và việc **đã hoàn tất**.
+A deletion API must distinguish **accepting a request** from **completing deletion**.
 
-### Ví dụ contract
+### Contract example
 
 ```http
 POST /v1/deletion-requests
@@ -788,9 +788,9 @@ Idempotency-Key: opaque-request-key
 }
 ```
 
-Đây là request minh họa. **Không** chấp nhận `assetRef` do client gửi như bằng chứng quyền; backend phải xác minh subject, tenant, resource relationship, purpose và retention.
+Illustrative request. **Do not** accept client-sent `assetRef` as proof of rights; the backend must verify subject, tenant, resource relationship, purpose, and retention.
 
-Response khởi tạo:
+Initial response:
 
 ```json
 {
@@ -800,7 +800,7 @@ Response khởi tạo:
 }
 ```
 
-Query trạng thái:
+Status query:
 
 ```http
 GET /v1/deletion-requests/DELETE-REQUEST-EXAMPLE-104
@@ -817,15 +817,15 @@ GET /v1/deletion-requests/DELETE-REQUEST-EXAMPLE-104
 }
 ```
 
-**Không trả raw hồ sơ hoặc ID của subject khác trong status API**. Request/status endpoint phải có authz và tránh lộ existence (IDOR/BOLA).
+**Never return raw records or other subjects' IDs in status APIs.** Request/status endpoints need authorization and anti-existence-disclosure (IDOR/BOLA).
 
-### Idempotency-Key không thay xác thực
+### Idempotency-Key does not replace authentication
 
-Idempotency giúp retry cùng một thao tác mà không tạo nhiều kết quả mâu thuẫn. Nó không ngăn một user xóa dữ liệu người khác nếu thiếu resource-level authorization. Phải ràng buộc idempotency tới **caller/tenant/scope và request semantics**.
+Idempotency lets retries run without creating conflicting states. It does not stop a user from deleting someone else's data if resource-level authorization is missing. Bind idempotency to **caller/tenant/scope and request semantics**.
 
-## 24. SQL mẫu: xóa theo scope và tránh xóa nhầm
+## 24. Sample SQL: scoped deletion and preventing accidental wipes
 
-Một bảng nghiệp vụ giả lập:
+Hypothetical business table:
 
 ```sql
 CREATE TABLE case_temp_documents (
@@ -840,7 +840,7 @@ CREATE TABLE case_temp_documents (
 );
 ```
 
-Truy vấn xác định candidate:
+Candidate lookup query:
 
 ```sql
 SELECT tenant_id, document_id, case_id, object_ref
@@ -851,7 +851,7 @@ WHERE tenant_id = :verified_tenant
   AND legal_hold = FALSE;
 ```
 
-Lệnh xóa minh họa:
+Illustrative delete statement:
 
 ```sql
 DELETE FROM case_temp_documents
@@ -862,24 +862,24 @@ WHERE tenant_id = :verified_tenant
   AND legal_hold = FALSE;
 ```
 
-### Những điểm phải xem xét
+### Points to consider
 
-- Đây là **SQL minh họa**, không tự chạy hoặc áp trên dữ liệu thật.
-- `legal_hold` trong bảng không nên là nguồn duy nhất nếu hold được quản lý tại authoritative service khác. Cần quyết định **cùng transaction hoặc giao thức nhất quán phù hợp** với hold state.
-- Nếu xóa metadata row trước khi biết object key/version và downstream lineage, workflow có thể mất căn cứ xử lý object. Cần ghi **authorized deletion manifest** trước hoặc trong transaction theo kiến trúc.
-- Không dùng `WHERE email = :request_email` từ input chưa xác minh để xóa hàng loạt.
-- Row count = 0 có thể nghĩa **đã xóa trước**, **không tồn tại** hoặc **không đủ điều kiện**; không tự báo success erasure.
-- `RETURNING` hoặc cách lấy IDs chỉ nên dùng trong vùng xử lý an toàn; không log raw identifiers/paths tùy tiện.
-- Xóa row không xử lý object versions, log, backup, processor và phục hồi.
-- Cần xem transaction isolation, lock và state change để tránh race với hold/retention edits.
+- This is **illustrative SQL**, never execute directly on real data.
+- `legal_hold` inside the table should not be the sole source if holds live in an authoritative service. Require **same-transaction or appropriate consistency protocol** with hold state.
+- Deleting the metadata row before recording object key/version and downstream lineage risks losing the basis to clean objects. Write the **authorized deletion manifest** before or inside the transaction per architecture.
+- Never use `WHERE email = :request_email` from unverified input for bulk deletion.
+- Row count = 0 may mean **already deleted**, **non-existent**, or **ineligible**; do not auto-report erasure success.
+- Use `RETURNING` or ID fetches only in secure zones; do not log raw identifiers/paths casually.
+- Deleting rows does not handle object versions, logs, backups, processors, or restores.
+- Consider transaction isolation, locks, and state changes to prevent races with hold/retention edits.
 
-### Partition drop và tenant scoping
+### Partition drops and tenant scoping
 
-Xóa partition theo thời gian có thể hiệu quả khi mọi record trong đó có **cùng trigger**, không còn hold và không chứa record từ tenant/purpose khác phải giữ. Nếu partition trộn dữ liệu, drop có thể gây mất thông tin hợp lệ. Việc “nhanh hơn” không thay requirement **đúng scope và có bằng chứng**.
+Dropping time-based partitions works well when every record shares the **same trigger**, holds no holds, and holds no other tenants'/purposes' records needing retention. Mixing data in a partition risks deleting valid data. Being "faster" does not replace **accurate scope and evidence**.
 
-## 25. Python minh họa: deletion job idempotent
+## 25. Illustrative Python: idempotent deletion job
 
-Mã dưới đây mô tả một **orchestrator giả lập** trên nguồn dữ liệu synthetic. Nó chỉ mô phỏng logic phối hợp, **không xóa database, object storage hay người dùng thật**.
+The code below simulates a **mock orchestrator** over synthetic data. It only models coordination logic and **does not delete real databases, object storage, or users**.
 
 ```python
 from dataclasses import dataclass
@@ -916,7 +916,7 @@ class FakeDeletionStore:
             self.events[req.request_ref] = State.HOLD_REVIEW
             return State.HOLD_REVIEW
 
-        # discard là idempotent: chạy lại không xóa dữ liệu khác.
+        # discard is idempotent: rerunning does not delete other data.
         self.assets.discard(key)
         self.events[req.request_ref] = State.PRIMARY_VERIFIED
 
@@ -942,23 +942,23 @@ store.downstream_ack.add(("TENANT-DEMO", "DOC-DEMO-104"))
 assert store.process(request) == State.CLOSED_WITH_SCOPE
 ```
 
-### Cần bổ sung gì trong production?
+### What must be added in production?
 
-- Verify caller và approved scope từ authoritative identity/asset services.
-- Kiểm hold, retention, resource ownership, purpose trong cơ chế nhất quán phù hợp.
-- Durable transaction/outbox và revisioned deletion manifest.
-- Retry/backoff, dedup, idempotent fan-out, DLQ và deadline phù hợp.
-- Audit metadata có tính toàn vẹn, không ghi raw data.
-- Error handling không tạo plaintext dump.
-- Callback/ACK verification từ downstream và processor.
-- Backup/restore reconciliation và event replay safeguards.
-- Không báo `CLOSED_WITH_SCOPE` nếu chỉ có một ACK giả hoặc thiếu bản cần xử lý.
+- Verify callers and approved scopes from authoritative identity/asset services.
+- Check holds, retention, ownership, and purpose under appropriate consistency.
+- Durable transactions/outbox and revisioned deletion manifests.
+- Retries/backoff, dedup, idempotent fan-out, DLQs, and deadlines.
+- Integrity-protected audit metadata without raw data.
+- Error handling free of plaintext dumps.
+- Callback/ACK verification from downstream and processors.
+- Backup/restore reconciliation and event replay safeguards.
+- Never report `CLOSED_WITH_SCOPE` from a spoofed ACK or missing required targets.
 
-Mã fake dùng `discard` để minh họa idempotency của một tập in-memory, **không mô phỏng đảm bảo physical erasure**.
+The mock uses `discard` to illustrate idempotency on an in-memory set, **not physical erasure guarantees**.
 
-## 26. Java/Spring Boot: service contract để tránh xóa nhầm
+## 26. Java/Spring Boot: service contracts preventing accidental deletion
 
-Một ứng dụng Spring Boot có thể tách API, authorization, retention decision và background deletion:
+A Spring Boot application can decouple API, authorization, retention decisions, and background deletion:
 
 ```java
 package example.deletion;
@@ -979,7 +979,7 @@ public enum DeletionDecision {
 }
 ```
 
-Pseudocode service:
+Service pseudocode:
 
 ```java
 package example.deletion;
@@ -1003,11 +1003,11 @@ public final class DeletionApplicationService {
         DeletionDecision decision = policy.evaluate(command);
 
         if (decision != DeletionDecision.ELIGIBLE) {
-            // Không log raw record, không tự bỏ qua hold.
+            // Do not log raw records, do not bypass holds.
             return jobs.recordReviewedDecision(command, decision);
         }
 
-        // Trong triển khai thực phải dùng transaction/outbox phù hợp.
+        // In real implementations, use proper transactions/outbox.
         String jobRef = jobs.upsertIdempotentJob(command);
 
         outbox.enqueueDeletionRequested(
@@ -1017,29 +1017,29 @@ public final class DeletionApplicationService {
             command.expectedSourceVersion()
         );
 
-        return jobRef; // "accepted", KHÔNG phải "deleted everywhere"
+        return jobRef; // "accepted", NOT "deleted everywhere"
     }
 }
 ```
 
-Đoạn mã **không biên dịch độc lập** vì các interface là giả lập và transaction chưa được triển khai. Điểm thiết kế là **policy decision trước job**, không tin ID client và không trả trạng thái đã xóa khi mới enqueue.
+This snippet **does not compile standalone** because interfaces are mocked and transactions unimplemented. The design point is **policy decision before job**, distrusting client IDs, and not returning deleted status immediately on enqueue.
 
-### Một số invariant
+### Invariants
 
-- Không để caller gửi `legalHold=false` như một mệnh lệnh bỏ kiểm.
-- Không để job chọn tenant từ một ID được đoán.
-- Không xóa nhầm record khi expected revision đã thay.
-- Không publish event trống thiếu target/version.
-- Không xóa manifest trước khi đối soát downstream.
-- Không để queue retry tạo bản ghi trở lại từ snapshot cũ.
-- Không dùng exception message chứa raw payload làm audit.
-- Không gắn `deleted=true` khi chỉ gửi lệnh.
+- Never accept caller-sent `legalHold=false` to skip hold checks.
+- Never let jobs select tenants from guessable IDs.
+- Never delete the wrong record if expected revision changed.
+- Never publish empty events lacking target/version.
+- Never delete manifests before reconciling downstream.
+- Never let queue retries resurrect records from stale snapshots.
+- Never use exception messages holding raw payloads as audits.
+- Never set `deleted=true` merely upon sending the command.
 
-## 27. Phân tán nhiều service: Saga, outbox và idempotency
+## 27. Multi-service distribution: Sagas, outbox, and idempotency
 
-Xóa dữ liệu qua nhiều service thường không thể là **một transaction ACID** chung giữa database, object store, search index, vendor và backup.
+Cross-service deletion usually cannot share **one ACID transaction** across databases, object stores, search indexes, vendors, and backups.
 
-### Luồng khuyến nghị
+### Recommended flow
 
 ```mermaid
 flowchart TD
@@ -1055,31 +1055,31 @@ flowchart TD
   IDX --> STATUS
   VEN --> STATUS
   BACK --> STATUS
-  STATUS --> VERIFY{"Đạt điều kiện đóng scope?"}
-  VERIFY -- "Không" --> RETRY["Retry / pending / review"]
+  STATUS --> VERIFY{"Meets closure criteria?"}
+  VERIFY -- "No" --> RETRY["Retry / pending / review"]
   RETRY --> OUT
-  VERIFY -- "Có" --> CLOSED["CLOSED_WITH_SCOPE"]
+  VERIFY -- "Yes" --> CLOSED["CLOSED_WITH_SCOPE"]
 ```
 
-### Vì sao cần outbox?
+### Why use an outbox?
 
-Nếu cập nhật DB thành “đã yêu cầu xóa” thành công nhưng service crash trước khi phát sự kiện, downstream không biết phải xử lý. Transactional outbox hoặc cơ chế durable tương đương giúp đảm bảo sự kiện cần phát có thể được phục hồi theo trạng thái đã commit. Nó **không tự cho đúng thứ tự, exactly-once end-to-end hoặc bảo đảm bản nhận đã xóa**.
+If updating DB state to "deletion requested" commits yet the service crashes before emitting the event, downstream never learns to delete. A transactional outbox or equivalent durable mechanism ensures events recover alongside committed state. It **does not guarantee global ordering, end-to-end exactly-once, or recipient deletion**.
 
-### Idempotency và thứ tự
+### Idempotency and ordering
 
-- Event có `deletion_request_ref`, `tenant_ref`, `asset_ref`, `source_version` và policy ref phù hợp.
-- Consumer lưu **trạng thái/tombstone đủ lâu** để loại stale events.
-- Retry không xóa tài sản khác khi key trùng tên giữa tenant.
-- Event được xử lý lặp phải trả outcome nhất quán.
-- Lỗi một target không được báo job toàn hệ thống hoàn tất.
-- Xử lý race “delete vs update/new consent/hold” theo quy tắc rõ ràng.
-- Consumer chết lâu hoặc reconnect từ snapshot phải reconcile deletion ledger.
+- Events carry `deletion_request_ref`, `tenant_ref`, `asset_ref`, `source_version`, and policy ref.
+- Consumers retain **states/tombstones long enough** to reject stale events.
+- Retries do not delete wrong assets if keys collide across tenants.
+- Replayed events yield consistent outcomes.
+- One failing target must not mark the whole job complete.
+- Resolve "delete vs update/new consent/hold" races explicitly.
+- Long-offline consumers reconnecting from snapshots must reconcile deletion ledgers.
 
-**Exactly-once delivery ở một thành phần không đồng nghĩa exactly-once deletion trên mọi hệ thống.** Cần thiết kế logic idempotent và reconciliation.
+**Exactly-once delivery in one component does not mean exactly-once deletion everywhere.** Design idempotent logic and reconciliation.
 
-## 28. Deletion manifest: mô tả công việc trước khi xóa
+## 28. Deletion manifest: describing work before deleting
 
-Một manifest giúp job biết bản nào phải xử lý **trước khi nguồn metadata bị xóa**.
+A manifest ensures jobs know all copies to handle **before source metadata disappears**.
 
 ```yaml
 deletion_manifest:
@@ -1118,52 +1118,52 @@ deletion_manifest:
     closed_at: null
 ```
 
-**Manifest vẫn là tài sản nhạy cảm** vì references, tenant, asset relationships và processing events có thể giúp suy ra cá nhân. Chỉ lưu đúng metadata cần, có quyền/retention/tính toàn vẹn; không sao chép số giấy tờ, file bytes, OCR text vào manifest.
+**Manifests are still sensitive assets** because references, tenants, asset links, and events can identify individuals. Store only required metadata with access control, retention, and integrity; never copy ID numbers, file bytes, or OCR text into manifests.
 
-### Manifest không tự là sự thật cuối
+### Manifests are not self-verifying truth
 
-Một target có thể ghi `SUCCESS` nhưng policy yêu cầu kiểm chứng khác, ví dụ list tất cả object versions hoặc kiểm source ACL. Cần **verification semantics cho từng target** và trạng thái `PENDING/RETRY/EXCEPTION` chính xác.
+A target may report `SUCCESS` yet policy requires deeper checks, such as listing all object versions or checking source ACLs. Define **per-target verification semantics** and accurate `PENDING/RETRY/EXCEPTION` states.
 
-## 29. Kiểm chứng xóa: xác minh ở đúng tầng
+## 29. Deletion verification: checking at the right layers
 
-Một thiết kế thường gặp:
+A common flawed pattern:
 
 ```text
 DELETE returned 1 row
   => mark ALL_DATA_ERASED = true
 ```
 
-Đây là kết luận sai phạm vi. Một row delete chỉ chứng minh một thao tác trong một database theo ngữ nghĩa cụ thể.
+This over-claims scope. One row deletion only proves one database operation under specific semantics.
 
-### Những tầng cần kiểm
+### Layers to check
 
-| Tầng | Kiểm chứng phù hợp |
+| Layer | Appropriate verification |
 | --- | --- |
-| Application API | Tài sản không còn được phục vụ trái policy; authz đúng |
-| Primary DB | Row/field scope được xử lý theo phương pháp đã duyệt |
-| Replica | Đã apply thay đổi hoặc còn độ trễ/pending |
-| Object store | Current và eligible versions được xử lý, kiểm download paths |
-| Search/cache | Không trả stale document, reindex/invalidate hoàn tất |
-| ETL/BI | Materialized views và raw copies theo lineage được xử lý |
-| Queue/CDC | Tombstone/replay/retention kiểm soát |
-| Log/APM | Các bản raw được xử lý/hạn chế theo policy, không tạo mới |
-| RAG/AI | Chunk, embeddings, source links, prompt cache có trạng thái |
-| Processor | Có acknowledgment/evidence theo contract |
-| Backup | Expiry/restriction và restore reconciliation còn hiệu lực |
-| Test/staging | Snapshot/CI artifact được dọn theo scope |
-| Audit | Có event, reviewer, policy version, outcome mà không raw |
+| Application API | Asset no longer served against policy; authz intact |
+| Primary DB | Row/field scope handled per approved method |
+| Replicas | Change applied or lag/pending noted |
+| Object store | Current and eligible versions handled; download paths checked |
+| Search/cache | Stale documents absent; reindex/invalidation done |
+| ETL/BI | Materialized views and lineage raw copies handled |
+| Queues/CDC | Tombstones/replays/retention controlled |
+| Logs/APM | Raw copies handled/restricted per policy; no new writes |
+| RAG/AI | Chunks, embeddings, source links, prompt caches tracked |
+| Processors | Acknowledgments/evidence per contract |
+| Backups | Expiry/restrictions and restore reconciliation active |
+| Test/staging | Snapshots/CI artifacts cleaned within scope |
+| Audit | Events, reviewers, policy versions, outcomes without raw data |
 
-### Kiểm chứng trực tiếp nhưng không gây rò
+### Verify directly without leaking
 
-Không gửi raw record cho một “verification service” khác chỉ để kiểm nó có còn hay không. Dùng **authorized reference, source version và truy vấn hạn chế**. Khi xác minh ngoài hệ thống, không phát tán thêm identifier nhạy cảm ngoài contract.
+Do not send raw records to another "verification service" just to check if they still exist. Use **authorized references, source versions, and restricted queries**. For external checks, avoid sending extra sensitive identifiers off-contract.
 
-### Không tự xóa bằng chứng audit
+### Do not erase audit evidence
 
-Audit có thể cần bảo toàn để giải trình lý do, thời điểm và kết quả xóa. Nhưng audit không nên chứa **nội dung đã xóa** và phải có retention/need-to-know riêng.
+Audits may need preservation to justify reasons, timing, and outcomes of deletions. Yet audits must exclude **deleted content** and maintain separate retention/need-to-know.
 
-## 30. Audit deletion: đủ để giải trình, không tạo bản sao mới
+## 30. Deletion audit: sufficient for accountability without spawning copies
 
-Một event mẫu:
+Sample event:
 
 ```yaml
 data_deletion_audit:
@@ -1202,142 +1202,142 @@ data_deletion_audit:
     audit_retention_policy_ref: DELETION-AUDIT-RETENTION
 ```
 
-`all_copies_deleted: false` và `overall_state: DOWNSTREAM_RECONCILING` giúp ngăn kết luận quá mức. Audit event **không được dùng như một nơi giữ raw payload mới**; các reference cũng cần phân quyền.
+`all_copies_deleted: false` and `overall_state: DOWNSTREAM_RECONCILING` prevent overstatement. Deletion audits **must not become new raw payload stores**; references still require access controls.
 
-### Có thể lưu “đã xóa cái gì” mà không lưu dữ liệu gốc
+### Recording "what was deleted" without original data
 
-- Asset type và scoped reference.
+- Asset type and scoped reference.
 - Policy, version, legal-hold decision.
-- Service/target và kết quả.
-- Thời điểm, request ID, job ID.
-- Bằng chứng kiểm chứng.
-- Reason/error code đã được kiểm soát.
-- Các ngoại lệ, độ trễ và người chịu trách nhiệm.
+- Service/target and outcome.
+- Timestamps, request ID, job ID.
+- Verification evidence.
+- Controlled reason/error codes.
+- Exceptions, lags, and accountable owners.
 
-Không ghi password, email, ảnh, OCR text, SQL bind values hoặc full request body vào log xóa.
+Never write passwords, emails, images, OCR text, SQL bind values, or full request bodies into deletion logs.
 
-## 31. Theo dõi độ trễ và độ tin cậy
+## 31. Tracking lag and reliability
 
-Một hệ deletion nên đo:
+A deletion system should measure:
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| `deletion_policy_coverage` | Bao nhiêu assets có policy/owner? |
-| `deletion_requests_by_trigger` | Yêu cầu bắt nguồn từ retention, end purpose, request? |
-| `deletion_eligibility_review_pending` | Bao nhiêu yêu cầu thiếu căn cứ/hold review? |
-| `primary_delete_lag` | Độ trễ từ eligible tới primary verified? |
-| `downstream_cleanup_lag` | Index/cache/RAG/BI xử lý chậm bao lâu? |
-| `processor_ack_pending` | Vendor nào chưa xác nhận? |
-| `backup_expiry_pending` | Những bản đang chờ lifecycle nào? |
-| `stale_recreation_attempts` | Có consumer cố reinsert dữ liệu cũ? |
-| `deletion_retry_backlog` | Có job nào kẹt/retry quá nhiều? |
-| `cross_tenant_delete_denials` | Có request định xóa sai tenant? |
-| `hold_conflict_findings` | Có tác vụ muốn xóa dữ liệu đang hold? |
-| `orphan_derived_assets` | Có index/chunk không còn nguồn nhưng chưa xử lý? |
-| `restore_reintroduced_deleted_data` | Backup restore có hồi sinh bản cũ? |
-| `audit_raw_payload_leaks` | Log xóa có sao raw? |
-| `false_completion_reports` | Có job báo complete nhưng target còn pending? |
-| `temporary_asset_retention_overdue` | Staging, exports, OCR working files tồn tại quá hạn? |
+| `deletion_policy_coverage` | How many assets have policies/owners? |
+| `deletion_requests_by_trigger` | Did requests stem from retention, end of purpose, or user requests? |
+| `deletion_eligibility_review_pending` | How many requests await basis/hold reviews? |
+| `primary_delete_lag` | Lag from eligible to primary verified? |
+| `downstream_cleanup_lag` | How long do indexes/caches/RAG/BI lag? |
+| `processor_ack_pending` | Which vendors have not confirmed? |
+| `backup_expiry_pending` | Which copies await lifecycle? |
+| `stale_recreation_attempts` | Are consumers trying to reinsert old data? |
+| `deletion_retry_backlog` | Are jobs stuck/excessively retrying? |
+| `cross_tenant_delete_denials` | Were cross-tenant deletion attempts blocked? |
+| `hold_conflict_findings` | Did jobs attempt to delete held data? |
+| `orphan_derived_assets` | Are indexes/chunks missing sources yet uncleaned? |
+| `restore_reintroduced_deleted_data` | Did backup restores resurrect old copies? |
+| `audit_raw_payload_leaks` | Did deletion logs copy raw data? |
+| `false_completion_reports` | Did jobs report complete while targets stayed pending? |
+| `temporary_asset_retention_overdue` | Are staging, exports, OCR working files past deadline? |
 
-Các chỉ số phải được định nghĩa theo **scope và đơn vị**. “1.000 requests completed” vô nghĩa nếu `completed` chỉ là accept hàng đợi, không phản ánh đúng mục tiêu xóa đã duyệt.
+Metrics must specify **scope and units**. "1,000 requests completed" is meaningless if `completed` only means queued, failing to reflect approved deletion targets.
 
-## 32. Lỗi và các tình huống phải fail-safe
+## 32. Failures and fail-safe scenarios
 
-Các trường hợp:
+Scenarios:
 
 - Retention policy service timeout.
-- Legal hold registry không thể truy cập.
-- Source asset bị đổi tenant/owner.
-- Row version thay đổi khi job chạy.
-- Object store từ chối xóa do retention/lock.
+- Legal hold registry unreachable.
+- Source asset switches tenant/owner.
+- Row version changes mid-job.
+- Object store refuses delete due to retention/lock.
 - Search index downtime.
-- Processor không trả acknowledgment.
-- Queue replay stale update.
-- Backup restore đang phục vụ bản snapshot cũ.
-- Vendor API trả 200 nhưng chỉ nhận request.
-- Deletion manifest mất một target mới tạo sau khi plan.
-- Một transaction xóa thành công nhưng outbox publish lỗi.
-- Tài liệu thuộc nhiều subject/case.
-- Trường hợp quyền xóa của một người xung đột nghĩa vụ giữ của người khác.
-- Log debug khi xử lý lỗi vô tình ghi raw source.
+- Processor fails to return acknowledgment.
+- Queue replays stale update.
+- Backup restore serving old snapshot.
+- Vendor API returns 200 meaning only request accepted.
+- Deletion manifest misses a target created right after planning.
+- Deletion transaction succeeds yet outbox publish fails.
+- Document belongs to multiple subjects/cases.
+- One person's deletion right conflicts with another's retention obligation.
+- Error debug logging accidentally captures raw source.
 
-### Phản ứng phù hợp
+### Appropriate responses
 
-| Sự kiện | Hành vi |
+| Event | Behavior |
 | --- | --- |
-| Policy/hold unavailable | Không bỏ qua và xóa nhầm; đưa review/retry |
-| Primary xóa được, index lỗi | Ghi partial, hạn chế access/retry |
-| Processor chưa xác nhận | `PROCESSOR_DELETE_PENDING` |
-| Object locked | Ghi exception/retention; không giả xác nhận đã xóa |
-| Source revision đổi | Re-evaluate scope và policy |
-| Event cũ reinsert | Tombstone/version gate chặn; cảnh báo |
-| Cross-tenant input | Deny, không lộ existence |
-| Không đủ lineage | Review và cải thiện inventory, không tự ghi “all clean” |
-| Backup restore | Quarantine và reconcile trước serving |
-| Audit pipeline lỗi | Cân nhắc durable evidence/outbox theo risk; không dump raw |
+| Policy/hold unavailable | Do not skip and mis-delete; route to review/retry |
+| Primary deleted, index fails | Record partial, restrict access/retry |
+| Processor unconfirmed | `PROCESSOR_DELETE_PENDING` |
+| Object locked | Record exception/retention; do not fake deletion confirmation |
+| Source revision changed | Re-evaluate scope and policy |
+| Old event reinserts | Tombstone/version gate blocks; alert |
+| Cross-tenant input | Deny without leaking existence |
+| Insufficient lineage | Review and fix inventory; never report "all clean" |
+| Backup restore | Quarantine and reconcile before serving |
+| Audit pipeline failure | Use durable evidence/outbox per risk; do not dump raw |
 
-Không phải mọi lỗi đều phải block hệ thống production hoàn toàn; cần xác định hành vi an toàn tương ứng mức rủi ro và nghiệp vụ. **Không chọn fail-open theo cách khôi phục dữ liệu đã bị cấm phục vụ**.
+Not every error must halt production completely; define safe behavior matching risk and operations. **Never fail-open in ways that restore serving prohibited data.**
 
-## 33. Ma trận kiểm thử đầy đủ
+## 33. Comprehensive test matrix
 
-Dùng **synthetic fixtures**, test tenants và services mocks/containers được kiểm soát; không cần dữ liệu người thật.
+Use **synthetic fixtures**, test tenants, and controlled mocks/containers; real user data is unnecessary.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Retention tới hạn, không hold | Được đánh giá eligible đúng scope |
-| Retention chưa tới hạn | Không xóa |
-| Purpose kết thúc nhưng còn nghĩa vụ giữ | Restrict/hold review, không mất chứng cứ |
-| Hold chỉ một file trong case | Xử lý phần khác theo policy, không giữ toàn bộ vô hạn |
-| User chưa xác minh yêu cầu xóa | Không thực thi |
-| User tenant A yêu cầu xóa tenant B | Deny/không lộ metadata |
-| Service account thiếu delete entitlement | Không thực thi |
-| Hai requests cùng idempotency key/scope | Không tạo hai job gây hành vi mâu thuẫn |
-| Retry sau primary success | Không làm mất record khác |
-| Source version thay đổi giữa plan và delete | Re-evaluate, không xóa sai revision |
-| Soft delete flag được set | Không báo physical deletion |
-| DELETE SQL trả row count 0 | Không tự suy ra mọi bản đã xóa |
-| FK shared record giữa hai subject | Không cascade xóa dữ liệu của người khác |
-| Object store có versioning | Rà eligible versions, không chỉ current marker |
-| Object lock/retention ngăn delete | Ghi pending/exception đúng |
-| CDN vẫn phục vụ object đã xóa | Test fail, invalidate/chặn |
-| Cache tiếp tục trả record sau delete | Test fail, recheck state/invalidate |
-| Search index nhận stale update sau delete | Tombstone/version ngăn reinsert |
-| CDC replay old event | Không hồi sinh data |
-| Kafka tombstone đã gửi | Không tự báo mọi broker/consumer đã sạch |
-| DLQ chứa raw request | Không bỏ qua retention/processor |
-| OCR image xóa nhưng OCR text còn | Derived cleanup bắt lỗi |
-| RAG chunk theo source còn truy xuất | Chặn trước prompt và xóa/invalidate |
-| Embedding đã tạo từ nguồn | Đánh giá theo lineage; không gọi anonymous mặc định |
-| AI prompt cache còn raw | Copy management và provider follow-up |
-| Model weights chịu ảnh hưởng nguồn training | Không tuyên bố unlearning khi chưa có căn cứ |
-| ETL warehouse chứa raw copy | Xử lý theo source lineage/purpose |
-| CSV export đã gửi cho recipient | Reconcile, không coi source delete là đủ |
-| Log chứa raw doc/secret | Incident/retention review, không tự xóa audit trái nghĩa vụ |
-| Mapping/token vault còn khóa tra ngược | Xử lý theo policy riêng, không tự anonymous |
-| Processor chưa ACK deletion | Trạng thái pending |
-| Subprocessor chưa được đối soát | Không đóng all-copies |
-| Backup còn snapshot cũ | Backup pending/restore gate |
-| Restore đem dữ liệu đã xóa trở lại | Quarantine và reconciliation |
-| Data subject request thiếu scope | Review, không delete rộng theo email tùy ý |
-| Audit sau delete có raw values | Test fail |
-| Staging file quá TTL | Cleanup/alert |
-| Một derived asset mới ngoài inventory | Discovery/lineage review, không đóng thiếu target |
-| Job closed nhưng còn pending targets | Consistency test fail |
+| Retention due, no hold | Evaluated eligible in exact scope |
+| Retention not due | Not deleted |
+| Purpose ended yet obligation remains | Restrict/hold review, preserve needed evidence |
+| Hold on single file in case | Handle rest per policy, avoid freezing all forever |
+| Unauthenticated user requests delete | Not executed |
+| Tenant A user requests deleting tenant B | Deny/no metadata leak |
+| Service account lacks delete entitlement | Not executed |
+| Two requests with same idempotency key/scope | No duplicate conflicting jobs |
+| Retry after primary success | Does not delete unrelated records |
+| Source version changes between plan and delete | Re-evaluate, avoid deleting wrong revision |
+| Soft delete flag set | Does not report physical deletion |
+| SQL DELETE returns 0 rows | Do not assume all copies deleted |
+| Shared FK record across two subjects | Cascade does not wipe another's data |
+| Versioned object store | Handles eligible versions, not just current marker |
+| Object lock/retention blocks delete | Accurately records pending/exception |
+| CDN still serves deleted object | Test fails; invalidate/block |
+| Cache serves record post-delete | Test fails; recheck state/invalidate |
+| Search index receives stale update post-delete | Tombstone/version prevents reinsert |
+| CDC replays old event | Does not resurrect data |
+| Kafka tombstone emitted | Does not auto-claim all brokers/consumers clean |
+| DLQ holds raw request | Does not skip retention/processor handling |
+| OCR image deleted yet OCR text remains | Derived cleanup catches gap |
+| RAG chunk for deleted source still retrieves | Block pre-prompt and delete/invalidate |
+| Source-derived embeddings exist | Govern via lineage; do not assume anonymous |
+| AI prompt cache retains raw | Copy governance and vendor follow-up |
+| Model weights influenced by training source | Do not claim unlearning without basis |
+| ETL warehouse holds raw copy | Handle per source lineage/purpose |
+| Exported CSV already sent to recipient | Reconcile; source delete alone insufficient |
+| Logs hold raw doc/secret | Incident/retention review; do not purge required audits |
+| Token vault still holds lookup key | Handle per separate policy; not auto-anonymous |
+| Processor has not ACKed deletion | Pending state |
+| Subprocessor unreconciled | Do not close all-copies |
+| Backup holds old snapshot | Backup pending/restore gate |
+| Restore brings deleted data back | Quarantine and reconciliation |
+| Data subject request lacks scope | Review; avoid broad deletion by arbitrary email |
+| Post-delete audit contains raw values | Test fails |
+| Staging file past TTL | Cleanup/alert |
+| Uninventoried new derived asset | Discovery/lineage review; do not close missing target |
+| Job closed while targets remain pending | Consistency test fails |
 
-### Tách thành các nhóm test
+### Grouping tests
 
-1. **Decision tests:** purpose, retention, hold, owner, tenant, shared data.
+1. **Decision tests:** purpose, retention, holds, owners, tenants, shared data.
 2. **Executor tests:** idempotency, transactional integrity, object versions, failures.
-3. **Event/distributed tests:** outbox, replay, tombstone, ordering, retry/DLQ.
-4. **Derived tests:** cache/search/BI/OCR/RAG/AI/exports.
-5. **Lifecycle tests:** processor acknowledgment, backups, restore và retention.
-6. **Reporting tests:** audit metadata, outcome semantics, quyền status API.
+3. **Event/distributed tests:** outbox, replay, tombstones, ordering, retries/DLQs.
+4. **Derived tests:** caches/search/BI/OCR/RAG/AI/exports.
+5. **Lifecycle tests:** processor acknowledgments, backups, restores, and retention.
+6. **Reporting tests:** audit metadata, outcome semantics, status API rights.
 
-Một unit test gọi hàm `delete()` một lần thành công **không chứng minh hệ thống đã hoàn thành nghĩa vụ xóa theo scope**.
+One unit test calling `delete()` once successfully **does not prove the system met its scoped deletion obligations**.
 
-## 34. Kiểm thử synthetic canary và assert phạm vi
+## 34. Synthetic canary testing and scope assertions
 
-Có thể dùng dữ liệu giả:
+Use fake data:
 
 ```json
 {
@@ -1350,239 +1350,239 @@ Có thể dùng dữ liệu giả:
 }
 ```
 
-Sau khi gọi deletion workflow, xác minh các đường chính, derived, queue và bên nhận mock. Không dùng secret thật hoặc hồ sơ production làm canary.
+After running the deletion workflow, verify primary, derived, queue, and mock recipient paths. Never use real secrets or production records as canaries.
 
-### Test scenario mẫu
+### Sample test scenarios
 
 ```text
-GIVEN DOC-TEST-104 đã hết retention và không hold
- AND tenant A là scope được xác minh
-WHEN deletion workflow chạy
-THEN primary document không còn được phục vụ
- AND OCR/cache/index/RAG theo source ref được xử lý
- AND mọi target có state được ghi bằng chứng
+GIVEN DOC-TEST-104 is past retention and under no hold
+ AND tenant A is verified scope
+WHEN deletion workflow executes
+THEN primary document is no longer served
+ AND OCR/cache/index/RAG by source ref are processed
+ AND every target has recorded state evidence
 
-GIVEN tenant B có tài sản với document ID tương tự
-WHEN tenant A request xóa
-THEN tài sản tenant B không thay đổi
- AND không có thông tin existence của B bị lộ
+GIVEN tenant B owns an asset with a matching document ID
+WHEN tenant A requests deletion
+THEN tenant B's asset is unchanged
+ AND no existence info for B is disclosed
 
-GIVEN consumer nhận update revision=5 sau tombstone revision=6
-WHEN event được replay
-THEN consumer không tái tạo record revision=5
- AND monitoring ghi stale recreation attempt
+GIVEN consumer receives update revision=5 after tombstone revision=6
+WHEN event is replayed
+THEN consumer does not recreate revision=5 record
+ AND monitoring logs stale recreation attempt
 
-GIVEN processor chưa ACK và backup chưa hết vòng đời
-WHEN status API được đọc
-THEN response là DOWNSTREAM_RECONCILING
- AND không nói ALL_COPIES_DELETED
+GIVEN processor has not ACKed and backup lifecycle remains active
+WHEN status API is read
+THEN response is DOWNSTREAM_RECONCILING
+ AND never states ALL_COPIES_DELETED
 
-GIVEN backup snapshot cũ chứa tài sản từng xóa
-WHEN restore workflow chạy
-THEN hệ thống phục hồi ở vùng cách ly
- AND áp lại deletion/ACL/retention trước serving
+GIVEN old backup snapshot holds previously deleted asset
+WHEN restore workflow executes
+THEN system restores into isolated zone
+ AND reapplies deletion/ACL/retention before serving
 ```
 
-### Giới hạn của “không thấy canary”
+### Limits of "canary not seen"
 
-Test chỉ chứng minh những đường và mô hình đã được kiểm. Nó không chứng minh mọi bản tại vendor hoặc mọi bytes vật lý đã biến mất. Phải kết hợp **policy, inventory, coverage, bằng chứng từ các hệ liên quan và trạng thái pending trung thực**.
+Tests only prove the paths and models tested. They do not prove all vendor copies or physical bytes vanished. Combine **policy, inventory, coverage, cross-system evidence, and honest pending states**.
 
-## 35. Xử lý khi xóa nhầm hoặc không xóa đúng hạn
+## 35. Handling accidental deletion or overdue deletion
 
-Hai nhóm sự cố có tính chất khác nhau:
+Two distinct incident categories:
 
-**Xóa nhầm:** dữ liệu còn cần theo purpose/nghĩa vụ bị mất, có thể ảnh hưởng giao dịch, tính toàn vẹn, chứng cứ và người dùng.
+**Accidental deletion:** data still needed by purpose/obligation is lost, impacting transactions, integrity, evidence, and users.
 
-**Không xóa đúng hạn:** dữ liệu nhạy cảm tiếp tục tồn tại, có thể bị dùng/chia sẻ ngoài purpose, tăng rủi ro và cần đối soát.
+**Overdue deletion:** sensitive data persists, risking out-of-purpose use/sharing and requiring reconciliation.
 
-### Workflow sự cố
+### Incident workflow
 
-1. Xác định asset, nguồn, tenant, revision, policy, requester, target và mốc thời gian.
-2. Chặn tiếp tục thực thi sai, hủy job hoặc revoke quyền theo thẩm quyền.
-3. Giữ **audit metadata/evidence hợp lệ**, tránh copy raw dữ liệu vào ticket rộng quyền.
-4. Với xóa nhầm, đánh giá khả năng phục hồi và ảnh hưởng đến legal hold/integrity, chỉ restore qua quy trình phê duyệt.
-5. Với xóa trễ, hạn chế quyền/egress và ưu tiên cleanup theo risk.
-6. Kiểm tra downstream, backup, queue/replay và processor.
-7. Đánh giá nghĩa vụ ứng phó/thông báo theo luật và dữ liệu cụ thể, phối hợp người có thẩm quyền.
-8. Cập nhật policy/manifest/guardrails để tránh lặp.
-9. Kiểm thử regression trên scenario và kênh liên quan.
-10. Báo cáo kết quả đúng scope, nêu rõ điều đã xác minh và điều còn chờ.
+1. Identify asset, source, tenant, revision, policy, requester, target, and timeline.
+2. Halt further erroneous execution, cancel jobs, or revoke permissions per authority.
+3. Preserve **valid audit metadata/evidence**, avoiding copying raw data into broad-access tickets.
+4. For accidental deletion, assess recoverability and legal hold/integrity impact; restore only via approved process.
+5. For overdue deletion, restrict access/egress and prioritize cleanup by risk.
+6. Check downstream, backups, queues/replays, and processors.
+7. Assess response/notification obligations per applicable law and data with authoritative teams.
+8. Update policies/manifests/guardrails to prevent recurrence.
+9. Run regression tests across relevant scenarios and channels.
+10. Report scoped outcomes, specifying what is verified and what remains pending.
 
-**Không thể “undo” mọi hard delete hoặc cryptographic erasure.** Vì vậy kiểm scope/hold trước khi thực thi là thiết yếu. Mặt khác, nếu phục hồi từ backup sau khi đã xóa theo yêu cầu hợp lệ, phải **reapply những deletion decisions còn hiệu lực trước serving**.
+**Not every hard delete or cryptographic erasure can be "undone".** Thus pre-execution scope/hold checks are vital. Conversely, restoring from backup after a valid deletion must **reapply active deletion decisions before serving**.
 
-## 36. Lộ trình triển khai trên hệ thống đang hoạt động
+## 36. Rollout roadmap on a live system
 
-### Pha 1 — Inventory và chính sách
+### Phase 1 — Inventory and policies
 
-1. Liệt kê dữ liệu nguồn, derived assets, processor và bản sao.
-2. Gắn classification, purpose, owner, retention và hold rules.
-3. Định nghĩa granularity theo subject, tenant, asset, field và version.
-4. Tách các use case delete, retain/restrict, anonymize/aggregate được duyệt.
-5. Xác định căn cứ và hành vi khi policy/metadata không sẵn có.
+1. List source data, derived assets, processors, and copies.
+2. Attach classification, purpose, owners, retention, and hold rules.
+3. Define granularity by subject, tenant, asset, field, and version.
+4. Separate approved delete, retain/restrict, and anonymize/aggregate use cases.
+5. Define basis and behavior when policies/metadata are unavailable.
 
-### Pha 2 — Thiết kế cơ chế
+### Phase 2 — Mechanism design
 
-6. Định nghĩa request/status API và quyền theo action/resource.
-7. Xây deletion manifest bền vững có version, scope, target list.
-8. Thiết kế event/outbox, idempotency, retry và tombstone.
-9. Tích hợp primary DB/object store, cache/search/BI, AI/RAG, logs/exports.
-10. Kết nối processor notification, contract và copy reconciliation.
-11. Đặt backup/restore gate và lifecycle cho immutable snapshots.
-12. Thiết kế audit an toàn, target verification và state/reporting.
+6. Define request/status APIs and action/resource permissions.
+7. Build durable, versioned, scoped deletion manifests with target lists.
+8. Design events/outbox, idempotency, retries, and tombstones.
+9. Integrate primary DB/object stores, caches/search/BI, AI/RAG, logs/exports.
+10. Connect processor notifications, contracts, and copy reconciliation.
+11. Implement backup/restore gates and immutable snapshot lifecycles.
+12. Design safe audits, target verification, and state/reporting.
 
-### Pha 3 — Rollout và vận hành
+### Phase 3 — Rollout and operations
 
-13. Test trên synthetic data, các race và negative cases.
-14. Chạy dry-run/inventory mode nếu được phê duyệt; không auto xóa data thật.
-15. Triển khai theo asset/type và mức rủi ro, kiểm giám sát.
-16. Xử lý bản copy lịch sử, staging/test/log/exports quá hạn.
-17. Đo metrics về backlog, coverage và false completion.
-18. Rà policy khi thêm table/field, vendor, index hoặc pipeline AI mới.
-19. Kiểm tra restore định kỳ với việc áp lại deletion ledger.
-20. Ghi nhận exception và review theo owner, không cho pending vô hạn.
+13. Test on synthetic data, races, and negative cases.
+14. Run approved dry-run/inventory modes; never auto-delete real data recklessly.
+15. Roll out by asset/type and risk tier with monitoring.
+16. Clean up overdue historical copies, staging/test/log/exports.
+17. Measure backlog, coverage, and false-completion metrics.
+18. Re-review policies when adding tables/fields, vendors, indexes, or AI pipelines.
+19. Periodically test restores with deletion ledger reapplication.
+20. Track exceptions and owner reviews, avoiding permanent pending states.
 
-### Đừng chỉ thêm cron DELETE
+### Do not just add a DELETE cron
 
-Một job lịch chạy `DELETE WHERE created_at < cutoff` có thể xóa dữ liệu đang có nghĩa vụ giữ, bỏ qua bản sao, xóa sai tenant, hoặc không xử lý race. Cron có thể là **một executor** trong thiết kế deletion, nhưng không thay policy decision, lineage, audit và verification.
+A scheduled job running `DELETE WHERE created_at < cutoff` can wipe obligated data, miss copies, delete across tenants, or hit races. Cron can serve as **one executor** inside deletion design, never replacing policy decisions, lineage, audits, and verification.
 
-## 37. Những lỗi thiết kế phổ biến
+## 37. Common design mistakes
 
-1. **Đổi `is_deleted=true` rồi tuyên bố xóa sạch.**
-2. **Chỉ xóa primary DB**, bỏ qua OCR, search, cache, report.
-3. **Chỉ xóa current object** trong bucket có versioning.
-4. **DELETE row được xem là wipe byte vật lý**, bỏ qua MVCC/WAL.
-5. **Không kiểm legal hold hoặc nghĩa vụ giữ**, xóa nhầm chứng cứ.
-6. **Dùng hold quá rộng**, giữ mọi log/test/export vô hạn.
-7. **Tin client-supplied tenant/subject ID**, gây cross-tenant deletion.
-8. **Xóa theo email trùng hoặc có thể đổi**, sai subject.
-9. **ON DELETE CASCADE không được review**, làm mất shared records.
-10. **Xóa nguồn metadata trước khi ghi manifest**, mất lineage xử lý file.
-11. **Không dùng source version**, xóa nhầm record đã cập nhật.
-12. **Không xử lý stale event/CDC replay**, dữ liệu hồi sinh.
-13. **Không có tombstone**, consumer reinsert bản cũ.
-14. **Tombstone hết hạn quá sớm** so với replay/copy window.
-15. **Ghi `COMPLETED` khi mới enqueue deletion event**.
-16. **200/204 từ vendor được coi mọi backup đã xóa**.
-17. **Kafka tombstone được xem là xóa tức thì mọi event và subscriber copy**.
-18. **TTL được coi là tức thì**, không đo cleanup lag.
-19. **Không xem DLQ/outbox như bản copy raw**.
-20. **Quên shared drive và file export đã tải**.
-21. **Xóa image nhưng không xóa OCR text**.
-22. **Xóa chunk nhưng giữ embedding/index cache**, hoặc ngược lại.
-23. **Coi embedding mặc định anonymous**, bỏ qua linkage/inference.
-24. **Xóa training dataset rồi tuyên bố model đã unlearn**, không có bằng chứng.
-25. **Xóa search index nhưng direct object link vẫn hoạt động**.
-26. **Chỉ revoke URL mà không xem offline file**.
-27. **Chỉ purge SIEM index mà không xem archive/backup/vendor**.
-28. **Ghi raw giá trị đã xóa vào audit**, tạo bản sao mới.
-29. **Không giới hạn quyền của deletion service account**.
-30. **Không phân biệt yêu cầu xóa với quyền thực thi xóa**.
-31. **Idempotency-key không ràng actor/tenant**, dẫn tới kết quả mâu thuẫn.
-32. **Retry delete gây xóa sai bản mới** khi ID được tái sử dụng.
-33. **Không verify downstream**, báo false completion.
-34. **Backup restore mở serving ngay**, hồi sinh dữ liệu từng xóa.
-35. **Cryptographic erasure dùng key quá rộng**, phá dữ liệu còn cần.
-36. **Hủy key một nơi nhưng key backup còn**, chưa đạt mục tiêu.
-37. **Không xử lý plaintext cache sau key erasure**.
-38. **Không biết processor/subprocessor nào từng nhận dữ liệu**.
-39. **Không có state partial/pending**, dashboard chỉ có success/fail.
-40. **Không kiểm dữ liệu có nhiều chủ thể**, xóa mất phần của người khác.
-41. **Không version retention policy/decision**, không thể tái hiện căn cứ.
-42. **Không có đường xóa dữ liệu test/staging**, bản raw sống lâu hơn source.
-43. **Không kiểm audit retention riêng**, audit chứa linkable IDs mãi mãi.
-44. **Không xử lý object lock/immutable storage**, job lỗi lặng lẽ.
-45. **Khi exception lại log raw request/response**, tăng rủi ro.
-46. **Dùng delete như cách né nghĩa vụ audit**, tự xóa evidence phải giữ.
-47. **Không xét tác động ngoại lệ pháp lý**, khẳng định một quyền xóa tuyệt đối.
-48. **Không rà source classification thay đổi**, target thiếu bản copy mới.
-49. **Chỉ kiểm một query tìm dữ liệu**, không kiểm đủ index/copy.
-50. **Báo “all copies deleted” khi còn pending**, gây hiểu nhầm nghiêm trọng.
+1. **Setting `is_deleted=true` and claiming clean erasure.**
+2. **Deleting only primary DB**, ignoring OCR, search, caches, reports.
+3. **Deleting only current object** in versioned buckets.
+4. **Treating SQL DELETE as physical byte wipe**, ignoring MVCC/WAL.
+5. **Skipping legal hold or retention checks**, wiping needed evidence.
+6. **Using overbroad holds**, keeping all logs/tests/exports forever.
+7. **Trusting client-supplied tenant/subject IDs**, causing cross-tenant deletion.
+8. **Deleting by colliding or mutable emails**, hitting the wrong subject.
+9. **Unreviewed ON DELETE CASCADE**, wiping shared records.
+10. **Deleting metadata before writing manifest**, losing file cleanup lineage.
+11. **Omitting source versions**, deleting newly updated records.
+12. **Ignoring stale events/CDC replays**, resurrecting data.
+13. **Lacking tombstones**, letting consumers reinsert old copies.
+14. **Expiring tombstones too early** relative to replay/copy windows.
+15. **Recording `COMPLETED` right upon enqueueing deletion events**.
+16. **Treating 200/204 from vendors as all backups deleted**.
+17. **Treating Kafka tombstones as instant deletion across all brokers and subscribers**.
+18. **Treating TTL as instant**, ignoring cleanup lag.
+19. **Overlooking DLQs/outbox as raw copies**.
+20. **Forgetting shared drives and downloaded exports**.
+21. **Deleting images without deleting OCR text**.
+22. **Deleting chunks while leaving embeddings/index caches**, or vice versa.
+23. **Assuming embeddings are anonymous**, ignoring linkage/inference.
+24. **Deleting training datasets and claiming the model unlearned**, lacking proof.
+25. **Deleting search indexes while direct object links still work**.
+26. **Revoking URLs without addressing offline files**.
+27. **Purging SIEM indexes while ignoring archives/backups/vendors**.
+28. **Logging deleted raw values into audits**, creating new copies.
+29. **Failing to restrict deletion service account permissions**.
+30. **Failing to separate delete requests from delete execution rights**.
+31. **Unscoped idempotency keys lacking actor/tenant**, causing conflicting outcomes.
+32. **Delete retries wiping new records** when IDs are reused.
+33. **Skipping downstream verification**, reporting false completion.
+34. **Opening serving immediately after backup restore**, resurrecting deleted data.
+35. **Cryptographic erasure using overly broad keys**, breaking needed data.
+36. **Destroying keys in one place while key backups remain**, missing the goal.
+37. **Ignoring plaintext caches after key erasure**.
+38. **Not knowing which processors/subprocessors received data**.
+39. **Lacking partial/pending states**, forcing binary success/fail dashboards.
+40. **Ignoring multi-subject records**, deleting another person's portion.
+41. **Unversioned retention policies/decisions**, unable to reconstruct basis.
+42. **No deletion path for test/staging data**, letting raw outlive source.
+43. **No separate audit retention**, keeping linkable IDs forever.
+44. **Not handling object lock/immutable storage**, causing silent job failures.
+45. **Dumping raw requests/responses on exceptions**, increasing exposure.
+46. **Using deletion to dodge audit obligations**, erasing required evidence.
+47. **Ignoring legal exceptions**, asserting an absolute right to delete.
+48. **Ignoring source classification upgrades**, leaving new copies unaddressed.
+49. **Running one lookup query**, instead of checking all indexes/copies.
+50. **Reporting "all copies deleted" while pending**, causing severe misunderstanding.
 
-## 38. Bài thực hành tổng hợp: xóa dữ liệu ở nền tảng hỗ trợ và xác minh
+## 38. Comprehensive practice exercise: deleting data on a support and verification platform
 
-Một hệ thống có các tài sản:
+A system holds these assets:
 
-- **A — Customer profile:** email, điện thoại, tài khoản và địa chỉ.
-- **B — Support case:** ticket, nội dung hỗ trợ, tenant, thời gian, status.
-- **C — Identity document:** ảnh giấy tờ dùng cho xác minh.
-- **D — OCR text:** dữ liệu trích xuất từ C.
-- **E — Verification result:** trạng thái cuối dùng cho workflow khác.
-- **F — Data warehouse/report:** bảng raw lịch sử và thống kê theo tuần.
-- **G — Search/RAG:** document index, chunk, embedding, retrieval cache.
-- **H — Queues/CDC:** event source, retry, DLQ, outbox.
-- **I — Logs/backup/test:** APM, SQL trace, snapshot, QA dataset.
-- **J — External processor:** OCR provider, notification vendor và subprocessor.
-- **K — Exports/share links:** CSV/PDF, object links, email attachment.
-- **L — Retention metadata:** policy, holds, deletion manifests và audit events.
+- **A — Customer profile:** email, phone, account, and address.
+- **B — Support case:** ticket, support notes, tenant, timestamps, status.
+- **C — Identity document:** ID photo used for verification.
+- **D — OCR text:** text extracted from C.
+- **E — Verification result:** final status used by another workflow.
+- **F — Data warehouse/reports:** historical raw tables and weekly statistics.
+- **G — Search/RAG:** document index, chunks, embeddings, retrieval cache.
+- **H — Queues/CDC:** source events, retries, DLQs, outbox.
+- **I — Logs/backups/tests:** APM, SQL traces, snapshots, QA datasets.
+- **J — External processors:** OCR provider, notification vendor, and subprocessors.
+- **K — Exports/share links:** CSVs/PDFs, object links, email attachments.
+- **L — Retention metadata:** policies, holds, deletion manifests, and audit events.
 
-### Tình huống
+### Scenario
 
-1. Một case xác minh đã hoàn tất và các bản C/D hết mục đích, không còn nghĩa vụ giữ.
-2. Trạng thái E còn phục vụ một hoạt động khác được duyệt với retention riêng.
-3. Bản ticket B của một tranh chấp khác đang thuộc hold.
-4. A có nhiều order và ticket còn hoạt động.
-5. F vẫn chứa một raw snapshot A+B+C+D.
-6. G có chunk của D và embedding; một cache có source version cũ.
-7. H có update revision=5 đến trễ sau tombstone revision=6.
-8. K chứa file PDF đã tải bởi một đối tác, và signed URL cũ còn hoạt động.
-9. Vendor OCR xác nhận đã nhận yêu cầu xóa nhưng chưa phản hồi backup/subprocessor.
-10. Một backup production được restore trước khi áp deletion ledger.
-11. Một developer đề xuất `DELETE FROM all_tables WHERE email = ?` vì muốn giải quyết nhanh.
-12. Một người dùng chưa được xác thực yêu cầu xóa dữ liệu của “email này”.
+1. A verification case finished, and C/D copies are past purpose with no retention duty left.
+2. Status E still serves another approved activity with its own retention.
+3. Ticket B for another dispute is under hold.
+4. A still has active orders and tickets.
+5. F still holds a raw snapshot of A+B+C+D.
+6. G holds chunks of D and embeddings; a cache holds an old source version.
+7. H delivers a late revision=5 update after tombstone revision=6.
+8. K holds a PDF downloaded by a partner, and an old signed URL still works.
+9. The OCR vendor acknowledged the delete request yet has not confirmed backups/subprocessors.
+10. A production backup is restored before applying the deletion ledger.
+11. A developer proposes `DELETE FROM all_tables WHERE email = ?` as a quick fix.
+12. An unauthenticated user requests deleting data for "this email".
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập **data inventory/retention matrix** cho A–L, phân biệt tài sản giữ, xóa, hạn chế, chờ review.
-2. Xác định phạm vi **source, subject, tenant, case, asset, versions** để không xóa nhầm dữ liệu dùng chung.
-3. Viết **deletion policy YAML** cho C/D, gồm trigger, hold, target, processor, backup và evidence.
-4. Thiết kế **deletion state machine** với trạng thái pending, retry, verified và closed-with-scope.
-5. Tạo **manifest** cho case này trước khi xóa source metadata.
-6. Mô tả cách xóa trong primary DB và versioned object store, kiểm cache/search/RAG.
-7. Giải thích cách xử lý event H revision cũ, tránh reinsert.
-8. Xác định vì sao E có thể có retention riêng, B phải giữ trong hold, A không được xóa toàn bộ.
-9. Đề xuất cách liên lạc và đối soát J/K, không tuyên bố mọi bản copy đã xóa ngay.
-10. Thiết kế backup restore gate, audit và ít nhất ba test dương/sáu test âm.
+1. Build a **data inventory/retention matrix** for A–L, distinguishing keep, delete, restrict, and review.
+2. Define scopes across **source, subject, tenant, case, asset, versions** to avoid wiping shared data.
+3. Write a **deletion policy YAML** for C/D, covering triggers, holds, targets, processors, backups, and evidence.
+4. Design a **deletion state machine** with pending, retry, verified, and closed-with-scope states.
+5. Create a **manifest** for this case before deleting source metadata.
+6. Describe deleting from primary DB and versioned object storage, plus checking caches/search/RAG.
+7. Explain handling stale revision event H without reinserting.
+8. Explain why E keeps separate retention, B stays under hold, and A is not deleted in full.
+9. Propose contacting and reconciling J/K without claiming immediate deletion of all copies.
+10. Design a backup restore gate, audit, and at least three positive / six negative tests.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-| Asset | Hướng xử lý | Lý do |
+| Asset | Handling approach | Rationale |
 | --- | --- | --- |
-| **A — Profile** | Đánh giá theo các purpose còn hiệu lực | Không xóa cả profile vì một tài liệu C hết hạn |
-| **B — Ticket** | Giữ hạn chế phần thuộc hold | Hold có scope, không cấp quyền analytics chung |
-| **C — Image** | Xóa các bản đủ điều kiện theo policy | Raw tài liệu đã hết purpose/nghĩa vụ |
-| **D — OCR text** | Xóa/hạn chế tương ứng source và derivatives | Xóa C không tự xử lý D |
-| **E — Status** | Giữ theo purpose/retention riêng nếu được phép | Trạng thái không đồng nghĩa ảnh gốc |
-| **F — Warehouse/report** | Dọn raw snapshot; giữ aggregate có review khi phù hợp | Không giữ raw chỉ vì report cần COUNT |
-| **G — Search/RAG** | Xóa/reindex chunks, embedding, cache theo lineage | Không coi vector anonymous |
-| **H — Queue/CDC** | Tombstone/version gate và retention/replay control | Không hồi sinh revision cũ |
-| **I — Logs/backup/test** | Kiểm raw log, test snapshots, backup expiry/restore | Có thể còn pending có kiểm soát |
-| **J — Processor** | Deletion request + ACK/evidence/exception tracking | Đối tác chưa xác nhận mọi bản |
-| **K — Export/share** | Revoke online, đối soát bản tải/recipient | Revoke không xóa offline file |
-| **L — Metadata** | Giữ audit tối thiểu theo policy riêng | Không lưu raw field đã xóa |
+| **A — Profile** | Evaluate against active purposes | Do not wipe whole profile because one document C expired |
+| **B — Ticket** | Keep held subset restricted | Scoped hold; does not grant general analytics rights |
+| **C — Image** | Delete eligible copies per policy | Raw document past purpose/obligations |
+| **D — OCR text** | Delete/restrict aligned with source and derivatives | Deleting C alone does not clean D |
+| **E — Status** | Keep under separate purpose/retention if permitted | Status differs from original photo |
+| **F — Warehouse/report** | Purge raw snapshot; keep reviewed aggregates if appropriate | Do not keep raw just because reports need COUNT |
+| **G — Search/RAG** | Delete/reindex chunks, embeddings, caches by lineage | Never assume vectors are anonymous |
+| **H — Queue/CDC** | Tombstone/version gate and retention/replay controls | Never resurrect older revisions |
+| **I — Logs/backup/test** | Check raw logs, test snapshots, backup expiry/restores | May remain controlled pending |
+| **J — Processor** | Deletion request + ACK/evidence/exception tracking | Partner has not confirmed every copy |
+| **K — Export/share** | Revoke online, reconcile downloads/recipients | Revocation does not delete offline files |
+| **L — Metadata** | Keep minimal audit per separate policy | Do not store deleted raw fields |
 
-**Ba test dương:** C/D đủ điều kiện bị xử lý đúng tenant và source version; E còn được phục vụ cho purpose hợp lệ; processor status được ghi pending chính xác cho đến khi có bằng chứng.
+**Three positive tests:** eligible C/D handled per exact tenant and source version; E remains served for valid purpose; processor status accurately recorded pending until proven.
 
-**Sáu test âm:** Xóa A theo email chưa xác minh; xóa B trong hold; soft-delete được coi erasure; object delete marker được coi mọi version đã mất; stale CDC update tạo lại C/D; search/RAG trả chunk đã xóa; export K còn link; audit lưu raw OCR; restore phục vụ dữ liệu trước reconciliation.
+**Six negative tests:** deleting A by unverified email; deleting held B; treating soft-delete as erasure; treating object delete marker as all versions gone; stale CDC update recreating C/D; search/RAG returning deleted chunk; export K link lingering; audit storing raw OCR; restore serving before reconciliation.
 
-**Test restore:** không mở API/index/export từ snapshot chưa áp current deletion ledger. **Test multi-tenant:** cùng document ID ở tenant B không bị xóa khi xóa ở tenant A.
+**Restore test:** block APIs/indexes/exports from snapshots until current deletion ledger applies. **Multi-tenant test:** matching document ID in tenant B untouched when tenant A deletes.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `deleted_at != null` có chứng minh raw bytes đã mất không?
-2. SQL `DELETE` ở primary có tự xóa WAL, backup và CSV export không?
-3. Xóa ảnh gốc có tự xóa OCR text và embeddings không?
-4. Một webhook ACK xóa có chứng minh subprocessor đã xóa backup không?
-5. Một source đang thuộc hold có thể bị xóa bất chấp nghĩa vụ lưu không?
-6. Khóa mã hóa bị hủy ở một nơi có đủ khi còn key backup/plaintext cache không?
-7. Xóa source training data có tự chứng minh model đã quên hoàn toàn không?
-8. Backup restore có thể làm dữ liệu từng xóa xuất hiện lại nếu không reconcile không?
-9. Idempotency, source revision và tombstone có giúp hạn chế stale reinsert không?
-10. Có nên lưu raw dữ liệu vừa xóa trong audit để chứng minh kết quả không?
-11. Xóa mọi bảng theo email do client cung cấp có an toàn cho shared/multi-tenant data không?
-12. Một trạng thái `CLOSED_WITH_SCOPE` có thể ghi rõ backup/processor chưa hoàn tất không?
+1. Does `deleted_at != null` prove raw bytes are gone?
+2. Does SQL `DELETE` on primary automatically wipe WAL, backups, and CSV exports?
+3. Does deleting original photos automatically delete OCR text and embeddings?
+4. Does a webhook deletion ACK prove subprocessors wiped backups?
+5. May a held source be deleted against preservation obligations?
+6. Is destroying an encryption key in one place enough when key backups/plaintext caches remain?
+7. Does deleting training data prove the model completely forgot?
+8. Can backup restores reintroduce deleted data if unreconciled?
+9. Do idempotency, source revisions, and tombstones prevent stale reinserts?
+10. Should deleted raw values be logged in audits to prove the outcome?
+11. Is deleting across all tables by client-supplied email safe for shared/multi-tenant data?
+12. Can `CLOSED_WITH_SCOPE` explicitly note pending backups/processors?
 
-**Đáp án:** Câu 1–7, 10 và 11 là **không**. Câu 8 và 9 là **có**. Câu 12: **có thể**, nhưng chỉ khi điều kiện đóng trong policy cho phép, phần chờ xử lý được ghi minh bạch và trách nhiệm tiếp tục theo dõi vẫn còn; không được trình bày như “đã xóa mọi bản sao”.
+**Answers:** Questions 1–7, 10, and 11 are **no**. Questions 8 and 9 are **yes**. Question 12: **yes, potentially**, but only when policy closure criteria allow, pending targets are transparently recorded, and follow-up accountability remains; never present it as "all copies deleted".
 
-## Ghi nhớ
+## Key Takeaways
 
-**Delete data là một workflow quản trị và kỹ thuật có phạm vi, căn cứ và bằng chứng**, không chỉ một câu lệnh `DELETE`. Hãy bắt đầu bằng **inventory, classification, processing purpose, retention, hold, owner, subject/tenant scope và data lineage**. Phân biệt **soft delete, hard delete tại nguồn, physical reclamation, cryptographic erasure, anonymization và revoke**; mỗi phương pháp có mức bảo đảm khác nhau. Trong hệ thống phân tán, cần **versioned deletion manifest, idempotency, outbox, tombstone, replay protection, target-level verification** và xử lý chính xác các bản ở **database, object storage, cache, search, queue, BI, log, OCR/AI/RAG, test, processor và backup**. Đặc biệt, **backup restore phải áp lại các quyết định xóa và quyền hiện hành trước khi phục vụ dữ liệu**. Kết quả phải được báo cáo trung thực theo phạm vi — **đã yêu cầu, đã chặn truy cập, primary verified, downstream pending, closed with scope** — và audit không được tạo thêm một bản raw mới. Mục tiêu là **loại dữ liệu không còn cần, giữ hạn chế đúng phần còn nghĩa vụ và chứng minh được hệ thống không tiếp tục sử dụng hoặc chia sẻ dữ liệu ngoài phạm vi đã duyệt**.
+**Delete data is a scoped, justified, and evidenced technical and governance workflow**, not merely a `DELETE` command. Begin with **inventory, classification, processing purpose, retention, holds, owners, subject/tenant scope, and data lineage**. Distinguish **soft delete, primary hard delete, physical reclamation, cryptographic erasure, anonymization, and revocation**; each offers different assurance levels. Distributed systems require **versioned deletion manifests, idempotency, outbox, tombstones, replay protection, target-level verification**, and proper handling across **databases, object storage, caches, search, queues, BI, logs, OCR/AI/RAG, tests, processors, and backups**. Crucially, **backup restores must reapply current deletion decisions and permissions before serving data**. Outcomes must be reported honestly by scope — **requested, access blocked, primary verified, downstream pending, closed with scope** — and audits must never create a new raw copy. The goal is **removing unneeded data, narrowly preserving obligated parts, and proving systems stop using or sharing data outside approved scope**.

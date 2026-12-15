@@ -1,35 +1,35 @@
-# Bản đồ JWT, JOSE, khóa, claims và các hồ sơ ứng dụng
+# Map of JWT, JOSE, Keys, Claims, and Application Profiles
 
-## 1. Vì sao cần một bản đồ khái niệm?
+## 1. Why Do We Need a Conceptual Map?
 
-Khi tìm hiểu JSON Web Token (JWT), ta thường gặp hàng loạt thuật ngữ: JSON, JOSE, JWS, JWE, JWK, JWKS, JWA, claims, header, issuer, audience, signing key, encryption key, access token và ID token. Các thuật ngữ này liên quan chặt chẽ nhưng không cùng một lớp. Nếu xem chúng như những tên gọi khác nhau của “JWT”, rất dễ nhầm giữa **định dạng dữ liệu**, **cơ chế mật mã**, **biểu diễn khóa** và **quy tắc sử dụng token trong một giao thức**.
+When learning JSON Web Token (JWT), we frequently encounter a barrage of terms: JSON, JOSE, JWS, JWE, JWK, JWKS, JWA, claims, header, issuer, audience, signing key, encryption key, access token, and ID token. These terms are closely related yet do not belong to the same layer. Treating them as different names for "JWT" makes it very easy to confuse **data format**, **cryptographic mechanisms**, **key representation**, and **token usage rules within a protocol**.
 
-Bài này xây dựng bản đồ theo các lớp:
+This article builds a layered map:
 
-1. **JSON và Claims Set:** dữ liệu JWT muốn mang.
-2. **JOSE:** bộ tiêu chuẩn bảo vệ và biểu diễn dữ liệu bằng chữ ký hoặc mã hóa.
-3. **JWS/JWE:** cách bảo vệ nội dung token.
-4. **JWA:** tên và quy tắc thuật toán mật mã.
-5. **JWK/JWKS:** cách biểu diễn một khóa hoặc tập khóa.
-6. **JWT Header và Claims:** metadata xử lý token và các khẳng định bên trong.
-7. **Key lifecycle:** cách tạo, phân phối, sử dụng, luân chuyển và ngừng tin khóa.
-8. **Application profiles:** quy tắc cụ thể khi JWT được dùng làm một loại credential trong OAuth 2.0, OpenID Connect hoặc hệ thống riêng.
+1. **JSON and Claims Set:** the data the JWT intends to carry.
+2. **JOSE:** the suite of standards for protecting and representing data using signatures or encryption.
+3. **JWS/JWE:** how token contents are protected.
+4. **JWA:** names and rules for cryptographic algorithms.
+5. **JWK/JWKS:** how a single key or a set of keys is represented.
+6. **JWT Header and Claims:** metadata for processing the token and the assertions inside.
+7. **Key lifecycle:** how keys are created, distributed, used, rotated, and distrusted.
+8. **Application profiles:** specific rules when a JWT is used as a type of credential in OAuth 2.0, OpenID Connect, or a custom system.
 
-**JWT là định dạng mang claims; JOSE cung cấp các cấu trúc mật mã; khóa và thuật toán quyết định cách bảo vệ; hồ sơ ứng dụng quyết định token được dùng và xác minh ra sao trong một ngữ cảnh cụ thể.**
+**JWT is a format that carries claims; JOSE provides the cryptographic structures; keys and algorithms govern how protection is applied; application profiles govern how the token is used and verified in a specific context.**
 
-Nội dung thuộc phạm vi **Security - JSON Web Token (JWT)** tổng quát, độc lập với ngôn ngữ lập trình và framework.
+This content falls under the general **Security - JSON Web Token (JWT)** scope, independent of programming languages and frameworks.
 
-## 2. Bản đồ tổng thể
+## 2. Overall Map
 
 ```mermaid
 flowchart TD
     JSON["JSON Claims Set<br/>iss, sub, aud, exp, ..."]
-    JWT["JWT<br/>Định dạng mang claims"]
-    JOSE["JOSE<br/>Bộ tiêu chuẩn bảo vệ dữ liệu"]
-    JWS["JWS<br/>Chữ ký / MAC"]
-    JWE["JWE<br/>Mã hóa"]
-    JWA["JWA<br/>Tên và quy tắc thuật toán"]
-    JWK["JWK / JWKS<br/>Biểu diễn một khóa / tập khóa"]
+    JWT["JWT<br/>Format carrying claims"]
+    JOSE["JOSE<br/>Data protection standards suite"]
+    JWS["JWS<br/>Signature / MAC"]
+    JWE["JWE<br/>Encryption"]
+    JWA["JWA<br/>Algorithm names and rules"]
+    JWK["JWK / JWKS<br/>Single key / key set representation"]
     HDR["Protected Header<br/>alg, kid, typ, enc, ..."]
     PROF["Application Profiles<br/>OAuth JWT Access Token, OIDC ID Token, ..."]
     JSON --> JWT
@@ -46,28 +46,28 @@ flowchart TD
     HDR --> PROF
 ```
 
-Sơ đồ thể hiện mối quan hệ khái niệm, không phải một chuỗi bắt buộc mà mọi token đều phải đi qua. Một JWT có thể được bảo vệ bằng JWS hoặc JWE; các cấu trúc và thuật toán cụ thể được lựa chọn theo hồ sơ sử dụng. Một số ứng dụng còn dùng JWT lồng nhau để kết hợp ký và mã hóa.
+The diagram illustrates conceptual relationships, not a mandatory sequence that every token must pass through. A JWT can be protected by JWS or JWE; specific structures and algorithms are chosen according to the usage profile. Some applications also use nested JWTs to combine signing and encryption.
 
-### 2.1. Bảng thuật ngữ nhanh
+### 2.1. Quick Glossary
 
-| Thuật ngữ | Tên đầy đủ | Vai trò |
+| Term | Full name | Role |
 | --- | --- | --- |
-| **JSON** | Định dạng biểu diễn dữ liệu dạng đối tượng | Cách biểu diễn dữ liệu có cấu trúc |
-| **JWT** | JSON Web Token | Định dạng token mang claims |
-| **JOSE** | JSON Object Signing and Encryption | Nhóm tiêu chuẩn về ký, mã hóa và biểu diễn khóa |
-| **JWS** | JSON Web Signature | Cấu trúc bảo vệ tính toàn vẹn bằng chữ ký hoặc MAC |
-| **JWE** | JSON Web Encryption | Cấu trúc mã hóa nội dung |
-| **JWA** | JSON Web Algorithms | Đăng ký tên và tham số thuật toán dùng trong JOSE |
-| **JWK** | JSON Web Key | Biểu diễn một khóa dưới dạng JSON |
-| **JWKS** | JSON Web Key Set | Tập hợp các JWK |
-| **Claims Set** | Tập hợp claims | Đối tượng JSON chứa các khẳng định trong JWT |
-| **Application profile** | Hồ sơ ứng dụng | Quy tắc cụ thể hóa cách dùng và xác minh token trong một giao thức |
+| **JSON** | Object-based data representation format | Way to represent structured data |
+| **JWT** | JSON Web Token | Token format carrying claims |
+| **JOSE** | JSON Object Signing and Encryption | Group of standards for signing, encryption, and key representation |
+| **JWS** | JSON Web Signature | Structure protecting integrity via signature or MAC |
+| **JWE** | JSON Web Encryption | Structure encrypting content |
+| **JWA** | JSON Web Algorithms | Registry of algorithm names and parameters used in JOSE |
+| **JWK** | JSON Web Key | JSON representation of a single key |
+| **JWKS** | JSON Web Key Set | Collection of JWKs |
+| **Claims Set** | Set of claims | JSON object containing assertions inside a JWT |
+| **Application profile** | Application profile | Rules specifying how a token is used and verified within a protocol |
 
-## 3. Lớp dữ liệu: JSON và JWT Claims Set
+## 3. Data Layer: JSON and JWT Claims Set
 
-### 3.1. Claims là các khẳng định
+### 3.1. Claims Are Assertions
 
-Một *claim* là một khẳng định về một chủ thể hoặc ngữ cảnh. Ví dụ:
+A *claim* is an assertion about a subject or context. Example:
 
 ```json
 {
@@ -80,72 +80,72 @@ Một *claim* là một khẳng định về một chủ thể hoặc ngữ cả
 }
 ```
 
-Đây là **JWT Claims Set** ở dạng JSON minh họa, chưa phải token đã được ký hay mã hóa. Nó có thể được đọc như dữ liệu, nhưng chỉ trở thành dữ liệu có thể tin cậy sau khi verifier thực hiện các bước bảo vệ mật mã và kiểm tra ngữ cảnh cần thiết.
+This is an illustrative **JWT Claims Set** in JSON form, not yet a signed or encrypted token. It can be read as data, yet becomes trustworthy data only after the verifier performs the required cryptographic protection and context checks.
 
-### 3.2. Ba nhóm claims
+### 3.2. Three Groups of Claims
 
-RFC 7519 phân biệt các nhóm chính:
+RFC 7519 distinguishes three main groups:
 
-| Nhóm | Đặc điểm | Ví dụ |
+| Group | Characteristics | Examples |
 | --- | --- | --- |
-| **Registered Claim Names** | Tên claim đã được đăng ký trong tiêu chuẩn | `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` |
-| **Public Claim Names** | Tên claim được định nghĩa công khai, cần tránh va chạm tên | URI hoặc tên có không gian tên được quản lý |
-| **Private Claim Names** | Tên claim được các bên thống nhất riêng | `tenant_id`, `department`, `account_type` theo hợp đồng ứng dụng |
+| **Registered Claim Names** | Claim names registered in the standard | `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` |
+| **Public Claim Names** | Publicly defined claim names; must avoid name collisions | URIs or names under a managed namespace |
+| **Private Claim Names** | Claim names agreed upon privately by parties | `tenant_id`, `department`, `account_type` per application contract |
 
-Registered không có nghĩa là mọi claim đều bắt buộc xuất hiện trong mọi JWT. Hồ sơ ứng dụng có thể quy định một số claim là bắt buộc và đặt ra điều kiện cụ thể hơn.
+Registered does not mean every claim must appear in every JWT. Application profiles may designate certain claims as mandatory and impose stricter conditions.
 
-### 3.3. Các registered claims thường gặp
+### 3.3. Common Registered Claims
 
-| Claim | Ý nghĩa | Kiểu/điểm cần nhớ |
+| Claim | Meaning | Type/points to remember |
 | --- | --- | --- |
-| `iss` | Issuer | Chuỗi định danh bên phát hành; verifier phải đối chiếu nguồn tin cậy |
-| `sub` | Subject | Chuỗi định danh chủ thể trong ngữ cảnh issuer |
-| `aud` | Audience | Một chuỗi hoặc mảng chuỗi xác định bên nhận dự kiến |
-| `exp` | Expiration Time | NumericDate; sau thời điểm hết hạn token không được chấp nhận |
-| `nbf` | Not Before | NumericDate; trước thời điểm này token chưa có hiệu lực |
-| `iat` | Issued At | NumericDate; thời điểm phát hành |
-| `jti` | JWT ID | Chuỗi định danh token; có thể hỗ trợ nhận diện hoặc chống phát lại khi có trạng thái bổ sung |
+| `iss` | Issuer | String identifying the issuer; verifier must match against a trusted source |
+| `sub` | Subject | String identifying the subject in the issuer's context |
+| `aud` | Audience | String or array of strings identifying intended recipients |
+| `exp` | Expiration Time | NumericDate; after expiration the token must not be accepted |
+| `nbf` | Not Before | NumericDate; before this time the token is not yet valid |
+| `iat` | Issued At | NumericDate; issuance time |
+| `jti` | JWT ID | Token identifier string; can support identification or anti-replay when backed by extra state |
 
-NumericDate thường được biểu diễn bằng số giây tính từ Unix epoch. Không nhầm nó với chuỗi ngày tự do hoặc số mili giây. `jti` tự nó không tạo ra cơ chế thu hồi hay bảo đảm token chỉ được dùng một lần.
+NumericDate is typically represented as seconds since the Unix epoch. Do not confuse it with arbitrary date strings or milliseconds. `jti` alone does not create a revocation mechanism or guarantee a token can be used only once.
 
-### 3.4. Claim theo hồ sơ không đồng nghĩa claim cốt lõi của JWT
+### 3.4. Profile Claims Are Not Core JWT Claims
 
-Các hồ sơ ứng dụng có thể định nghĩa thêm claims. Ví dụ, OpenID Connect sử dụng những claim như `nonce`, `auth_time`, `acr`, `amr`, `azp` trong những ngữ cảnh tương ứng. Một hồ sơ access token có thể yêu cầu `client_id`, `scope`, `jti` hoặc claim khác theo đặc tả.
+Application profiles can define additional claims. For example, OpenID Connect uses claims such as `nonce`, `auth_time`, `acr`, `amr`, and `azp` in their respective contexts. An access token profile may require `client_id`, `scope`, `jti`, or other claims per specification.
 
-Không nên thấy một claim trong token rồi mặc định nó có cùng ý nghĩa trong mọi giao thức. **Tên claim và ý nghĩa của nó phải được đọc theo tiêu chuẩn hoặc hợp đồng ứng dụng đang áp dụng.**
+Never see a claim in a token and assume it has the exact same meaning across every protocol. **A claim's name and meaning must be read according to the applicable standard or application contract.**
 
-## 4. Lớp JOSE: các cơ chế bảo vệ dữ liệu
+## 4. JOSE Layer: Data Protection Mechanisms
 
-JOSE là nhóm tiêu chuẩn gồm các cấu trúc và quy tắc để ký, mã hóa và biểu diễn khóa. Các thành phần cốt lõi thường gặp là:
+JOSE is a group of standards comprising structures and rules for signing, encrypting, and representing keys. The commonly encountered core components are:
 
 - JWS — JSON Web Signature.
 - JWE — JSON Web Encryption.
 - JWK — JSON Web Key.
 - JWA — JSON Web Algorithms.
 
-JWT sử dụng các cấu trúc JOSE để bảo vệ claims. Tuy nhiên, **không phải mọi JWS hay JWE đều là JWT**: JWS có thể bảo vệ một payload bất kỳ, JWE có thể mã hóa dữ liệu bất kỳ. JWT là loại token có payload là JWT Claims Set theo quy tắc của RFC 7519.
+JWT uses JOSE structures to protect claims. However, **not every JWS or JWE is a JWT**: JWS can protect an arbitrary payload, and JWE can encrypt arbitrary data. A JWT is a type of token whose payload is a JWT Claims Set according to RFC 7519 rules.
 
-### 4.1. JWS: bảo vệ tính toàn vẹn bằng chữ ký hoặc MAC
+### 4.1. JWS: Protecting Integrity with Signature or MAC
 
-JWS biểu diễn nội dung được bảo vệ bằng chữ ký số hoặc mã xác thực thông điệp (MAC). Dạng compact thường có ba phần:
+JWS represents content protected by a digital signature or message authentication code (MAC). The compact form typically has three parts:
 
 ```text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Trong đó:
+Where:
 
-1. **Protected Header:** các tham số JOSE được bảo vệ cùng nội dung ký.
-2. **Payload:** dữ liệu, trong trường hợp JWT là Claims Set.
-3. **Signature:** chữ ký hoặc MAC tính trên JWS Signing Input theo quy tắc chuẩn.
+1. **Protected Header:** JOSE parameters protected alongside the signed content.
+2. **Payload:** the data, which in the case of JWT is the Claims Set.
+3. **Signature:** the signature or MAC computed over the JWS Signing Input per standard rules.
 
-JWS giúp verifier kiểm tra nội dung có bị sửa đổi và có phù hợp với khóa xác minh hay không. Với chữ ký bất đối xứng, verifier có thể dùng khóa công khai trong khi chỉ issuer giữ khóa riêng. Với MAC đối xứng, các bên cùng nắm bí mật có thể tạo MAC hợp lệ; vì thế MAC không cung cấp cùng ranh giới phân biệt bên phát hành như chữ ký bất đối xứng.
+JWS enables the verifier to verify whether content was tampered with and whether it matches the verification key. With asymmetric signatures, the verifier can use the public key while only the issuer keeps the private key. With symmetric MACs, all parties holding the shared secret can produce valid MACs; thus MACs do not provide the same issuer-separation boundary as asymmetric signatures.
 
-**JWS không che giấu payload.** Base64url không phải mã hóa bí mật. Không đặt mật khẩu, khóa bí mật hoặc dữ liệu nhạy cảm không cần thiết vào JWT JWS.
+**JWS does not conceal the payload.** Base64url is not confidential encryption. Do not place passwords, secret keys, or unnecessary sensitive data inside a JWS JWT.
 
-### 4.2. JWE: bảo vệ tính bí mật của nội dung
+### 4.2. JWE: Protecting Content Confidentiality
 
-JWE mã hóa nội dung theo cơ chế được chọn. Dạng compact có năm phần:
+JWE encrypts content according to the selected mechanism. The compact form has five parts:
 
 ```text
 BASE64URL(protected-header).
@@ -155,80 +155,80 @@ BASE64URL(ciphertext).
 BASE64URL(authentication-tag)
 ```
 
-Các thành phần thường biểu diễn:
+These components typically represent:
 
-- Protected Header: thuật toán quản lý khóa và thuật toán mã hóa nội dung.
-- Encrypted Key: khóa mã hóa nội dung đã được bảo vệ theo phương thức quản lý khóa.
-- Initialization Vector: giá trị khởi tạo của thuật toán mã hóa khi cần.
-- Ciphertext: nội dung đã mã hóa.
-- Authentication Tag: dữ liệu xác thực của cơ chế mã hóa có xác thực.
+- Protected Header: key management algorithm and content encryption algorithm.
+- Encrypted Key: content encryption key protected according to the key management method.
+- Initialization Vector: initialization value of the encryption algorithm when required.
+- Ciphertext: the encrypted content.
+- Authentication Tag: authentication data of the authenticated encryption mechanism.
 
-JWE bảo vệ tính bí mật và tính toàn vẹn của ciphertext theo thuật toán được chọn. Tuy nhiên, **giải mã thành công không tự chứng minh danh tính issuer** trong mọi mô hình. Nếu cần xác minh nguồn phát hành, cần cơ chế xác thực nguồn gốc phù hợp, chẳng hạn JWT lồng nhau với lớp JWS bên trong JWE theo thiết kế được hỗ trợ.
+JWE protects the confidentiality and integrity of the ciphertext according to the selected algorithm. However, **successful decryption does not by itself prove the issuer's identity** in all models. If origin verification is needed, an appropriate origin authentication mechanism is required, such as a nested JWT with a JWS layer inside a JWE per supported design.
 
-### 4.3. JWT ký, JWT mã hóa và JWT lồng nhau
+### 4.3. Signed JWT, Encrypted JWT, and Nested JWT
 
-| Cách biểu diễn | Cơ chế | Nội dung có đọc được không? | Thuộc tính chính |
+| Representation | Mechanism | Is content readable? | Primary property |
 | --- | --- | --- | --- |
-| JWT dạng JWS | Chữ ký/MAC | Payload thường đọc được | Toàn vẹn và nguồn gốc theo khóa |
-| JWT dạng JWE | Mã hóa | Chỉ bên có khả năng giải mã đọc được | Bí mật nội dung và bảo vệ tính toàn vẹn theo thuật toán |
-| Nested JWT | Kết hợp các cấu trúc JOSE, ví dụ ký rồi mã hóa | Tùy lớp bảo vệ | Có thể kết hợp xác minh nguồn gốc và bí mật nội dung |
+| JWS-formatted JWT | Signature/MAC | Payload usually readable | Integrity and origin by key |
+| JWE-formatted JWT | Encryption | Readable only by parties capable of decryption | Content confidentiality and algorithm-level integrity protection |
+| Nested JWT | Combines JOSE structures, e.g., sign then encrypt | Depends on protection layers | Can combine origin verification and content confidentiality |
 
-Một JWT có thể được biểu diễn dưới dạng JWS hoặc JWE; cấu trúc lồng nhau cũng được hỗ trợ. Không phải mọi ứng dụng đều cần mã hóa. Chọn cơ chế dựa trên yêu cầu bảo mật và hồ sơ token, không chỉ dựa trên việc payload có chứa thông tin định danh.
+A JWT can be represented as JWS or JWE; nested structures are also supported. Not every application needs encryption. Choose the mechanism based on security requirements and token profile, not solely on whether the payload contains identifying information.
 
-## 5. JWA: tên và quy tắc thuật toán
+## 5. JWA: Algorithm Names and Rules
 
-JWA chuẩn hóa tên thuật toán và cách dùng chúng trong JOSE. Có thể phân loại một số thuật toán thường gặp như sau:
+JWA standardizes algorithm names and how they are used in JOSE. Several common algorithms can be grouped as follows:
 
-| Nhóm | Ví dụ tên | Vai trò |
+| Group | Example names | Role |
 | --- | --- | --- |
-| HMAC | `HS256`, `HS384`, `HS512` | Tạo/kiểm tra MAC với bí mật chung |
-| RSA signature | `RS256`, `PS256` | Chữ ký dựa trên khóa RSA |
-| ECDSA | `ES256`, `ES384`, `ES512` | Chữ ký dựa trên đường cong elliptic |
-| Edwards-curve signature | `EdDSA` | Chữ ký dựa trên thuật toán EdDSA |
-| Key management trong JWE | `RSA-OAEP`, `ECDH-ES`, `A256KW`, `dir` | Quản lý hoặc thiết lập khóa mã hóa nội dung |
-| Content encryption trong JWE | `A128GCM`, `A256GCM`, `A128CBC-HS256` | Mã hóa và bảo vệ nội dung JWE |
+| HMAC | `HS256`, `HS384`, `HS512` | Create/verify MAC with a shared secret |
+| RSA signature | `RS256`, `PS256` | Signature based on RSA keys |
+| ECDSA | `ES256`, `ES384`, `ES512` | Signature based on elliptic curves |
+| Edwards-curve signature | `EdDSA` | Signature based on EdDSA algorithm |
+| Key management in JWE | `RSA-OAEP`, `ECDH-ES`, `A256KW`, `dir` | Manage or establish the content encryption key |
+| Content encryption in JWE | `A128GCM`, `A256GCM`, `A128CBC-HS256` | Encrypt and protect JWE content |
 
-Danh sách trên chỉ là ví dụ, không phải danh sách cho phép đầy đủ hay khuyến nghị cho mọi hệ thống. Việc hỗ trợ và mức an toàn của thuật toán phụ thuộc hồ sơ, thư viện, kích thước khóa và khuyến nghị bảo mật hiện hành.
+The list above is illustrative only, not an exhaustive allowlist or recommendation for every system. Support and security strength of algorithms depend on profile, library, key sizes, and current security recommendations.
 
-### 5.1. `alg` và `enc` khác nhau
+### 5.1. `alg` and `enc` Differ
 
-- Trong JWS, `alg` xác định thuật toán chữ ký hoặc MAC.
-- Trong JWE, `alg` xác định thuật toán quản lý khóa; `enc` xác định thuật toán mã hóa nội dung.
+- In JWS, `alg` specifies the signature or MAC algorithm.
+- In JWE, `alg` specifies the key management algorithm; `enc` specifies the content encryption algorithm.
 
-Vì thế, header JWE có thể có cả `alg` và `enc`. Không nên diễn giải `alg` trong JWE như thể nó luôn là thuật toán chữ ký.
+Therefore, a JWE header can contain both `alg` and `enc`. Do not interpret `alg` in JWE as if it were always a signature algorithm.
 
-### 5.2. Verifier phải áp đặt chính sách thuật toán
+### 5.2. The Verifier Must Enforce Algorithm Policy
 
-Header do token mang đến là dữ liệu đầu vào, không phải chính sách bảo mật. Verifier phải:
+The header carried by a token is input data, not security policy. The verifier must:
 
-- Chỉ cho phép các thuật toán đã được cấu hình cho issuer và loại token.
-- Không chấp nhận thuật toán không bảo vệ như `none` cho quyết định truy cập có bảo vệ.
-- Không tự chuyển đổi giữa thuật toán bất đối xứng và MAC đối xứng theo cách làm thay đổi ý nghĩa của khóa.
-- Xác minh chữ ký bằng đúng loại khóa và đúng nguồn tin cậy.
-- Từ chối token khi không thể xác định hoặc xác minh thuật toán theo chính sách.
+- Allow only algorithms configured for the issuer and token type.
+- Reject unprotected algorithms such as `none` for protected access decisions.
+- Never switch between asymmetric signatures and symmetric MACs in ways that alter key semantics.
+- Verify signatures using the right key type and trusted source.
+- Reject tokens when the algorithm cannot be determined or verified per policy.
 
-Các khuyến nghị này được nhấn mạnh trong [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725).
+These recommendations are emphasized in [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725).
 
-## 6. JWK và JWKS: biểu diễn và phân phối khóa
+## 6. JWK and JWKS: Key Representation and Distribution
 
-### 6.1. JWK là gì?
+### 6.1. What Is a JWK?
 
-JWK (JSON Web Key) là cách biểu diễn một khóa mật mã dưới dạng JSON. Các thuộc tính có thể gặp:
+JWK (JSON Web Key) is a way to represent a cryptographic key in JSON. Common attributes include:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `kty` | Loại khóa, ví dụ `RSA`, `EC`, `OKP` hoặc `oct` |
-| `use` | Mục đích sử dụng khóa, ví dụ `sig` hoặc `enc` |
-| `key_ops` | Các thao tác được phép với khóa |
-| `alg` | Thuật toán dự kiến dùng với khóa |
-| `kid` | Định danh khóa |
-| `crv` | Tên đường cong trong một số loại khóa |
-| `n`, `e` | Các tham số công khai của khóa RSA |
-| `x`, `y` | Tọa độ công khai của khóa EC |
-| `d` | Thành phần riêng tư trong các loại khóa có tham số này |
-| `k` | Giá trị khóa đối xứng |
+| `kty` | Key type, e.g., `RSA`, `EC`, `OKP`, or `oct` |
+| `use` | Intended key usage, e.g., `sig` or `enc` |
+| `key_ops` | Permitted operations with the key |
+| `alg` | Algorithm intended for use with the key |
+| `kid` | Key identifier |
+| `crv` | Curve name for certain key types |
+| `n`, `e` | Public parameters of an RSA key |
+| `x`, `y` | Public coordinates of an EC key |
+| `d` | Private component in key types having this parameter |
+| `k` | Symmetric key value |
 
-Ví dụ một JWK RSA **chỉ chứa tham số công khai**:
+Example of an RSA JWK **containing only public parameters**:
 
 ```json
 {
@@ -241,11 +241,11 @@ Ví dụ một JWK RSA **chỉ chứa tham số công khai**:
 }
 ```
 
-Các giá trị trong ví dụ là chỗ giữ chỗ, không phải một khóa có thể sử dụng. Một JWK chứa tham số riêng tư hoặc khóa đối xứng bí mật phải được bảo vệ như secret. **Không công bố JWK có private parameter hoặc symmetric secret trong JWKS công khai.**
+The values in the example are placeholders, not a usable key. A JWK containing private parameters or a symmetric secret key must be protected like a secret. **Never publish a JWK with private parameters or symmetric secrets in a public JWKS.**
 
-### 6.2. JWKS là gì?
+### 6.2. What Is a JWKS?
 
-JWKS (JSON Web Key Set) là một đối tượng JSON chứa mảng các JWK, thường có cấu trúc:
+JWKS (JSON Web Key Set) is a JSON object containing an array of JWKs, typically structured as:
 
 ```json
 {
@@ -262,11 +262,11 @@ JWKS (JSON Web Key Set) là một đối tượng JSON chứa mảng các JWK, t
 }
 ```
 
-Issuer có thể công bố JWKS qua một endpoint metadata được các verifier tin cậy. Verifier lấy tập khóa, chọn khóa phù hợp và xác minh token. JWKS công khai thường chứa khóa công khai để xác minh chữ ký; bí mật ký phải ở nơi kiểm soát của issuer.
+An issuer can publish its JWKS via a metadata endpoint trusted by verifiers. Verifiers fetch the key set, select the matching key, and verify tokens. A public JWKS typically contains public keys for signature verification; signing secrets must remain under the issuer's control.
 
-### 6.3. `kid` chỉ là định danh chọn khóa
+### 6.3. `kid` Is Only a Key Selection Identifier
 
-JWT header có thể chứa:
+A JWT header might contain:
 
 ```json
 {
@@ -276,178 +276,178 @@ JWT header có thể chứa:
 }
 ```
 
-`kid` giúp verifier chọn một khóa trong tập khóa đã được tin cậy. Nó không chứng minh khóa thuộc issuer, không chứng minh khóa còn hợp lệ và không cho phép verifier tải khóa từ một địa chỉ tùy ý. Nếu không tìm thấy khóa phù hợp, verifier phải xử lý theo chính sách, thường là từ chối token cho đến khi có thể xác minh an toàn.
+`kid` helps the verifier select a key from an already-trusted key set. It does not prove the key belongs to the issuer, does not prove the key is still valid, and does not allow the verifier to fetch keys from an arbitrary address. If no matching key is found, the verifier must handle it per policy, typically rejecting the token until safe verification is possible.
 
-### 6.4. Key metadata không thay thế quản lý khóa
+### 6.4. Key Metadata Does Not Replace Key Management
 
-Các trường `use`, `key_ops`, `alg` và `kid` giúp mô tả cách khóa được sử dụng. Nhưng việc ghi `use: "sig"` không làm khóa trở nên đáng tin; nguồn phân phối và quyền kiểm soát khóa mới tạo nên quan hệ tin cậy. Verifier phải liên kết khóa với issuer thông qua một kênh/cấu hình đã xác thực.
+The `use`, `key_ops`, `alg`, and `kid` fields help describe how a key is used. Yet setting `use: "sig"` does not make a key trustworthy; the distribution source and key custody establish the trust relationship. The verifier must bind keys to the issuer through an authenticated channel/configuration.
 
-## 7. JWT Header: metadata xử lý token
+## 7. JWT Header: Token Processing Metadata
 
-Protected Header chứa tham số JOSE ảnh hưởng cách xử lý token. Một số trường thường gặp:
+The Protected Header contains JOSE parameters affecting how the token is processed. Several common fields:
 
-| Header parameter | Ý nghĩa | Lưu ý |
+| Header parameter | Meaning | Notes |
 | --- | --- | --- |
-| `alg` | Thuật toán JWS hoặc thuật toán quản lý khóa JWE | Bên nhận phải áp đặt allowlist theo chính sách |
-| `enc` | Thuật toán mã hóa nội dung JWE | Chỉ dùng trong ngữ cảnh JWE |
-| `kid` | Định danh khóa | Chỉ là gợi ý chọn khóa trong tập tin cậy |
-| `typ` | Loại nội dung/token | Có thể hỗ trợ phân biệt hồ sơ token; phải kiểm tra theo quy tắc ứng dụng |
-| `cty` | Loại nội dung được chứa | Có thể dùng để chỉ ra nội dung lồng nhau, ví dụ JWT bên trong |
-| `crit` | Danh sách tham số mở rộng quan trọng | Nếu không hiểu tham số bắt buộc được liệt kê, bên nhận phải từ chối |
-| `jku`, `x5u` | Tham chiếu đến URL chứa khóa/JWK hoặc chứng thư | Không tự động tải và tin URL do token cung cấp |
-| `jwk`, `x5c` | Khóa hoặc chuỗi chứng thư được nhúng | Vẫn phải xác minh quan hệ tin cậy, không tin chỉ vì được nhúng |
+| `alg` | JWS algorithm or JWE key management algorithm | Recipient must enforce an allowlist per policy |
+| `enc` | JWE content encryption algorithm | Used only in JWE context |
+| `kid` | Key identifier | Only a hint to pick a key in the trusted set |
+| `typ` | Content/token type | Can assist distinguishing token profiles; must be checked per application rules |
+| `cty` | Contained content type | Can indicate nested content, e.g., an inner JWT |
+| `crit` | List of critical extension parameters | If a listed mandatory parameter is not understood, recipient must reject |
+| `jku`, `x5u` | Reference to URL containing JWK/keys or certificates | Do not automatically fetch and trust URLs supplied by the token |
+| `jwk`, `x5c` | Embedded key or certificate chain | Must still verify trust relationship; do not trust merely because embedded |
 
-Không phải header parameter nào cũng được phép trong mọi hồ sơ. Các hồ sơ ứng dụng có thể giới hạn tập header được phép hoặc yêu cầu một giá trị cụ thể.
+Not every header parameter is allowed in every profile. Application profiles may restrict the allowed set of headers or require a specific value.
 
-### 7.1. Header là dữ liệu đầu vào, kể cả khi có chữ ký
+### 7.1. Header Is Input Data, Even When Signed
 
-Verifier thường phải đọc header trước khi xác minh để biết cách chọn khóa hoặc thuật toán. Nhưng ở thời điểm parse, header chưa được chứng minh là đáng tin. Do đó:
+A verifier typically must read the header prior to verification to know how to choose a key or algorithm. Yet at parse time, the header has not yet been proven trustworthy. Therefore:
 
-- Chỉ dùng `kid` để chọn khóa trong nguồn khóa đã cấu hình.
-- Không tải `jku` hoặc `x5u` tùy ý rồi tin nội dung.
-- Không cho token quyết định thuật toán ngoài allowlist.
-- Xử lý rõ các tham số mở rộng trong `crit`.
-- Sau khi xác minh, tiếp tục kiểm tra claims và hồ sơ token.
+- Use `kid` only to select a key within the configured key source.
+- Do not fetch arbitrary `jku` or `x5u` URLs and trust their contents.
+- Do not let the token decide an algorithm outside the allowlist.
+- Explicitly handle extension parameters listed in `crit`.
+- After verification, continue checking claims and token profile.
 
-## 8. Vòng đời khóa: từ tạo đến ngừng tin cậy
+## 8. Key Lifecycle: From Creation to Distrusting
 
-JWT ký hoặc mã hóa an toàn phụ thuộc vào việc quản lý khóa. Quy trình thường bao gồm:
+Securely signed or encrypted JWTs depend on key management. The process typically includes:
 
-1. **Tạo khóa:** chọn loại khóa và kích thước phù hợp thuật toán/hồ sơ.
-2. **Lưu khóa:** bảo vệ private key hoặc secret bằng kho bí mật/HSM hoặc cơ chế tương đương; giới hạn quyền truy cập.
-3. **Công bố khóa xác minh:** phân phối khóa công khai qua metadata/JWKS hoặc kênh tin cậy khác.
-4. **Sử dụng:** issuer ký token bằng khóa được phép; verifier xác minh bằng khóa tương ứng.
-5. **Luân chuyển:** thêm khóa mới, cập nhật verifier, chuyển sang ký bằng khóa mới và duy trì khóa cũ trong khoảng chuyển tiếp cần thiết.
-6. **Ngừng tin:** loại khóa cũ khi hết thời gian cần thiết hoặc ngay khi có sự cố.
-7. **Ứng phó sự cố:** nếu private key bị lộ, ngừng ký bằng khóa đó, thông báo verifier, ngừng tin khóa bị lộ và đánh giá token đã phát hành.
+1. **Key generation:** choose key type and size suitable for the algorithm/profile.
+2. **Key storage:** protect private keys or secrets using a secret store/HSM or equivalent mechanism; restrict access permissions.
+3. **Publishing verification keys:** distribute public keys via metadata/JWKS or another trusted channel.
+4. **Usage:** issuer signs tokens with an authorized key; verifiers verify with the corresponding key.
+5. **Rotation:** add new key, update verifiers, switch signing to the new key, and keep the old key during the required transition window.
+6. **Distrusting:** remove the old key when the needed window ends, or immediately during an incident.
+7. **Incident response:** if a private key is compromised, stop signing with that key, notify verifiers, distrust the compromised key, and assess issued tokens.
 
 ```mermaid
 flowchart LR
-    A["Tạo khóa mới"] --> B["Lưu private key an toàn"]
-    B --> C["Công bố public key qua nguồn tin cậy"]
-    C --> D["Verifier cập nhật JWKS/cache"]
-    D --> E["Issuer ký token bằng khóa mới"]
-    E --> F["Chuyển tiếp: xác minh token cũ và mới"]
-    F --> G["Ngừng tin khóa cũ"]
-    G --> H["Xóa/huỷ khóa cũ theo chính sách"]
+    A["Generate new key"] --> B["Store private key securely"]
+    B --> C["Publish public key via trusted source"]
+    C --> D["Verifier updates JWKS/cache"]
+    D --> E["Issuer signs tokens with new key"]
+    E --> F["Transition: verify old and new tokens"]
+    F --> G["Stop trusting old key"]
+    G --> H["Delete/destroy old key per policy"]
 ```
 
-Không nên xóa khóa cũ ngay khi issuer bắt đầu ký bằng khóa mới nếu vẫn còn token hợp lệ đã ký bằng khóa cũ. Ngược lại, khi khóa cũ bị lộ, ưu tiên xử lý sự cố có thể yêu cầu ngừng tin ngay, dù điều đó khiến token cũ hợp lệ về mặt thời gian bị từ chối.
+Do not delete an old key immediately when the issuer starts signing with a new key if valid tokens signed with the old key remain in circulation. Conversely, when an old key is compromised, incident response priority may require stopping trust immediately, even if that causes time-valid old tokens to be rejected.
 
-### 8.1. Chữ ký bất đối xứng và MAC đối xứng
+### 8.1. Asymmetric Signatures vs. Symmetric MACs
 
-| Đặc điểm | Chữ ký bất đối xứng | MAC đối xứng |
+| Characteristic | Asymmetric signature | Symmetric MAC |
 | --- | --- | --- |
-| Khóa tạo token | Private key của issuer | Secret dùng chung |
-| Khóa xác minh | Public key tương ứng | Cùng secret |
-| Ai có thể xác minh? | Các bên có public key tin cậy | Các bên biết secret |
-| Ai có thể tạo token hợp lệ? | Bên nắm private key | Mọi bên nắm secret |
-| Phân tách issuer/verifier | Thuận lợi hơn khi nhiều verifier | Khó tách quyền vì verifier cũng có khả năng tạo MAC |
+| Token-creating key | Issuer's private key | Shared secret |
+| Verification key | Corresponding public key | Same secret |
+| Who can verify? | Parties with trusted public key | Parties knowing the secret |
+| Who can create valid tokens? | Party holding private key | Any party holding the secret |
+| Issuer/verifier separation | Easier when there are many verifiers | Harder to separate duties because verifiers can also create MACs |
 
-Khi có nhiều resource server độc lập, chữ ký bất đối xứng thường giúp issuer giữ riêng quyền ký, còn verifier chỉ cần public key. Với MAC, mọi verifier có secret đều có khả năng tạo MAC hợp lệ; cần cân nhắc ranh giới tin cậy trước khi chọn.
+When there are many independent resource servers, asymmetric signatures typically let the issuer retain exclusive signing rights while verifiers need only the public key. With MACs, any verifier holding the secret can also generate valid MACs; trust boundaries must be weighed before choosing.
 
-## 9. Application profiles: quy tắc sử dụng JWT trong từng giao thức
+## 9. Application Profiles: Rules for Using JWT in Specific Protocols
 
-JWT cốt lõi mô tả định dạng claims, nhưng không đủ để một API biết mọi điều kiện cần kiểm tra. **Application profile** hoặc đặc tả giao thức bổ sung các quy tắc cụ thể: loại token, claims bắt buộc, audience, thuật toán, header và cách xác minh.
+Core JWT describes the claims format, but is not enough for an API to know every condition it must check. An **application profile** or protocol specification adds concrete rules: token type, required claims, audience, algorithms, headers, and verification steps.
 
 ### 9.1. OAuth 2.0 JWT Access Token Profile
 
-[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) định nghĩa hồ sơ JWT cho access token trong OAuth 2.0. Hồ sơ này cụ thể hóa cách biểu diễn access token bằng JWT và yêu cầu resource server kiểm tra các thuộc tính theo quy tắc của hồ sơ.
+[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) defines a JWT profile for access tokens in OAuth 2.0. This profile specifies how to represent an access token as a JWT and requires resource servers to check attributes according to the profile's rules.
 
-Ví dụ các khái niệm có thể gặp:
+Examples of concepts encountered:
 
-- Access token được phát hành bởi authorization server.
-- Token có audience là resource server dự kiến.
-- Claims như issuer, subject/client, thời gian và phạm vi được xử lý theo hồ sơ.
-- Resource server xác minh chữ ký và các ràng buộc bắt buộc.
-- Token được dùng như access credential, không phải ID token cho client.
+- The access token is issued by the authorization server.
+- The token has the intended resource server as its audience.
+- Claims such as issuer, subject/client, time, and scope are processed per the profile.
+- The resource server verifies the signature and mandatory constraints.
+- The token is used as an access credential, not an ID token for the client.
 
-Không phải mọi JWT access token đều mặc nhiên tuân thủ RFC 9068. Cần kiểm tra hồ sơ được issuer và resource server thống nhất sử dụng.
+Not every JWT access token automatically conforms to RFC 9068. One must verify the specific profile agreed upon by the issuer and resource server.
 
 ### 9.2. OpenID Connect ID Token
 
-OpenID Connect Core 1.0 sử dụng ID token để truyền thông tin xác thực và claims về người dùng đến client. ID token được biểu diễn dưới dạng JWT và có các yêu cầu xác minh riêng, ví dụ:
+OpenID Connect Core 1.0 uses ID tokens to convey authentication information and claims about the user to the client. An ID token is represented as a JWT and has specific verification requirements, such as:
 
-- Kiểm tra chữ ký theo khóa và thuật toán được tin cậy.
-- Đối chiếu `iss` và `aud` với nhà cung cấp và client dự kiến.
-- Kiểm tra `exp`, `iat` và các điều kiện thời gian.
-- Kiểm tra `nonce` khi yêu cầu xác thực có sử dụng nonce.
-- Xử lý các claim và quy tắc bổ sung theo OIDC.
+- Verifying the signature against trusted keys and algorithms.
+- Matching `iss` and `aud` against the expected provider and client.
+- Checking `exp`, `iat`, and time conditions.
+- Checking `nonce` when the authentication request uses a nonce.
+- Handling additional claims and rules per OIDC.
 
-ID token và access token có mục đích khác nhau. Resource server không được mặc định dùng ID token như access token chỉ vì cả hai đều có thể là JWT.
+ID tokens and access tokens have different purposes. Resource servers must not by default accept ID tokens as access tokens simply because both can be JWTs.
 
-### 9.3. Hồ sơ riêng của một tổ chức
+### 9.3. An Organization's Internal Profile
 
-Một tổ chức có thể định nghĩa hồ sơ token nội bộ, nhưng cần mô tả rõ:
+An organization can define an internal token profile, but must clearly document:
 
-- Issuer và audience được phép.
-- Loại token và mục đích sử dụng.
-- Claims bắt buộc, kiểu dữ liệu và ý nghĩa.
-- Thuật toán và khóa được chấp nhận.
-- Header parameter được phép.
-- Thời hạn, leeway và chính sách thu hồi.
-- Cách phân biệt token với các loại JWT khác.
-- Quy tắc xử lý khi có claim/header không hỗ trợ.
+- Allowed issuers and audiences.
+- Token types and intended purposes.
+- Required claims, data types, and meanings.
+- Accepted algorithms and keys.
+- Allowed header parameters.
+- Lifetimes, leeway, and revocation policy.
+- How to distinguish tokens from other JWT types.
+- Rules for handling unsupported claims/headers.
 
-Không nên chỉ viết “dùng JWT” trong tài liệu tích hợp. Cần chỉ ra **hồ sơ JWT cụ thể** để các bên hiểu và xác minh cùng một cách.
+Do not write merely "uses JWT" in integration documentation. Specify the **concrete JWT profile** so all parties interpret and verify it the same way.
 
-## 10. Cách đọc một JWT theo từng lớp
+## 10. How to Read a JWT Layer by Layer
 
-Khi nhận một token, có thể phân tích theo trình tự sau:
+When receiving a token, it can be analyzed in the following sequence:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Examples |
 | --- | --- | --- |
-| Hình thức | Token là JWS compact hay JWE compact? | Ba phần hoặc năm phần |
-| Header | Thuật toán và metadata nào được khai báo? | `alg`, `enc`, `kid`, `typ` |
-| Key | Khóa nào có thể xác minh/giải mã? Nguồn khóa có đáng tin không? | JWK/JWKS, key lifecycle |
-| Payload | Claims nào được mang? | `iss`, `sub`, `aud`, `exp`, scope |
-| JOSE | Nội dung được ký/MAC hay mã hóa? | JWS/JWE |
-| Profile | Token thuộc loại/hồ sơ nào? | JWT access token profile, OIDC ID token |
-| Policy | Token có được chấp nhận trong yêu cầu cụ thể không? | Audience, thời gian, quyền, trạng thái |
+| Form | Is the token a compact JWS or compact JWE? | Three parts or five parts |
+| Header | Which algorithms and metadata are declared? | `alg`, `enc`, `kid`, `typ` |
+| Key | Which key can verify/decrypt? Is the key source trustworthy? | JWK/JWKS, key lifecycle |
+| Payload | Which claims are carried? | `iss`, `sub`, `aud`, `exp`, scope |
+| JOSE | Is the content signed/MACed or encrypted? | JWS/JWE |
+| Profile | Which token type/profile does it belong to? | JWT access token profile, OIDC ID token |
+| Policy | Is the token accepted in this specific request? | Audience, time, permissions, status |
 
-Lưu ý: đọc được header và payload chỉ là bước parse. **Chỉ sau khi xác minh bảo vệ mật mã và áp dụng hồ sơ/chính sách phù hợp mới có thể sử dụng claims cho quyết định bảo mật.**
+Note: reading the header and payload is only the parsing step. **Only after verifying cryptographic protection and applying the appropriate profile/policy can claims be used for security decisions.**
 
-## 11. Các nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-1. **JWT và JOSE là một:** JWT là định dạng claims; JOSE là nhóm tiêu chuẩn bảo vệ và biểu diễn khóa.
-2. **JWS luôn là JWT:** JWS có thể bảo vệ payload bất kỳ; JWT chỉ là một loại nội dung claims.
-3. **JWE chứng minh issuer:** giải mã được không tự chứng minh bên phát hành; cần cơ chế xác thực nguồn gốc theo thiết kế.
-4. **JWA là khóa:** JWA định nghĩa tên/quy tắc thuật toán; JWK biểu diễn khóa.
-5. **JWK và JWKS là cùng một thứ:** JWK là một khóa; JWKS là tập khóa.
-6. **`kid` chứng minh khóa đáng tin:** nó chỉ là định danh/gợi ý chọn khóa trong nguồn đã tin.
-7. **`alg` do token chọn nên verifier phải làm theo:** verifier áp đặt allowlist và chính sách riêng.
-8. **Claims đăng ký đều bắt buộc:** JWT cốt lõi không bắt buộc mọi registered claim; hồ sơ ứng dụng có thể đặt yêu cầu.
-9. **JWT access token và OIDC ID token thay thế nhau:** hai loại có mục đích, audience và quy tắc xác minh khác nhau.
-10. **Có chữ ký là đủ:** vẫn phải kiểm tra issuer, audience, thời gian, loại token, claims và quyền.
+1. **JWT and JOSE are the same thing:** JWT is a claims format; JOSE is a suite of standards for protection and key representation.
+2. **JWS is always a JWT:** JWS can protect any payload; JWT is just one kind of claims content.
+3. **JWE proves the issuer:** being able to decrypt does not by itself prove the issuer; an origin authentication mechanism is needed per design.
+4. **JWA is a key:** JWA defines algorithm names/rules; JWK represents keys.
+5. **JWK and JWKS are the same thing:** JWK is a single key; JWKS is a set of keys.
+6. **`kid` proves a key is trusted:** it is only a key-selection identifier/hint within an already-trusted source.
+7. **`alg` is chosen by the token so the verifier must follow it:** the verifier enforces its own allowlist and policy.
+8. **All registered claims are mandatory:** core JWT does not require every registered claim; an application profile may impose requirements.
+9. **JWT access tokens and OIDC ID tokens are interchangeable:** the two types have different purposes, audiences, and verification rules.
+10. **Having a signature is enough:** issuer, audience, time, token type, claims, and permissions must still be checked.
 
-## 12. Checklist khi thiết kế hồ sơ JWT
+## 12. Checklist When Designing a JWT Profile
 
-- [ ] Đã xác định JWT được biểu diễn bằng JWS, JWE hay cấu trúc lồng nhau?
-- [ ] Đã xác định loại token và application profile cụ thể chưa?
-- [ ] Đã liệt kê claims bắt buộc, kiểu dữ liệu và ý nghĩa của chúng chưa?
-- [ ] Đã xác định issuer, subject, audience và thời hạn chưa?
-- [ ] Đã chọn thuật toán từ chính sách cho phép và có lý do rõ ràng chưa?
-- [ ] Đã phân biệt khóa ký, khóa xác minh, khóa mã hóa và khóa giải mã chưa?
-- [ ] Đã có quy trình tạo, lưu, phân phối, luân chuyển và thu hồi khóa chưa?
-- [ ] Verifier có bỏ qua nguồn khóa/URL tùy ý do token cung cấp không?
-- [ ] Đã quy định cách xử lý `kid` không tìm thấy và tham số `crit` không hỗ trợ chưa?
-- [ ] Đã quy định kiểm tra audience, loại token, thời gian và quyền chưa?
-- [ ] Đã có cách xử lý token bị lộ, khóa bị lộ và thu hồi trước hạn chưa?
-- [ ] Đã tránh đưa bí mật hoặc dữ liệu nhạy cảm không cần thiết vào payload chưa?
+- [ ] Defined whether JWT is represented via JWS, JWE, or a nested structure?
+- [ ] Defined the specific token type and application profile?
+- [ ] Listed required claims, their data types, and meanings?
+- [ ] Defined issuer, subject, audience, and lifetimes?
+- [ ] Selected algorithms from an allowed policy with clear rationale?
+- [ ] Distinguished signing keys, verification keys, encryption keys, and decryption keys?
+- [ ] Established processes for key generation, storage, distribution, rotation, and revocation?
+- [ ] Does the verifier ignore arbitrary key sources/URLs supplied by the token?
+- [ ] Specified handling for missing `kid` and unsupported `crit` parameters?
+- [ ] Specified checks for audience, token type, time, and permissions?
+- [ ] Planned responses for leaked tokens, leaked keys, and early revocation?
+- [ ] Avoided placing secrets or unnecessary sensitive data in the payload?
 
-## 13. Kết luận
+## 13. Conclusion
 
-JWT nằm trong một hệ sinh thái tiêu chuẩn có nhiều lớp. **Claims** mô tả các khẳng định; **JWT** đóng gói chúng; **JOSE** cung cấp cấu trúc ký và mã hóa; **JWS/JWE** là các cách bảo vệ; **JWA** xác định thuật toán; **JWK/JWKS** biểu diễn và phân phối khóa; **application profile** quy định token được dùng và xác minh trong ngữ cảnh cụ thể.
+JWT sits within a multi-layered standards ecosystem. **Claims** describe assertions; **JWT** packages them; **JOSE** provides signing and encryption structures; **JWS/JWE** are protection mechanisms; **JWA** defines algorithms; **JWK/JWKS** represent and distribute keys; **application profiles** specify how tokens are used and verified in concrete contexts.
 
-Khi thiết kế hoặc phân tích một hệ thống JWT, hãy luôn hỏi: dữ liệu nào được mang, cơ chế nào bảo vệ, khóa nào được tin cậy, thuật toán nào được phép và hồ sơ ứng dụng yêu cầu gì. Phân lớp đúng giúp tránh nhầm lẫn giữa parse, xác minh mật mã và quyết định cấp quyền.
+When designing or analyzing a JWT system, always ask: what data is carried, what mechanism protects it, which keys are trusted, which algorithms are allowed, and what does the application profile require? Proper layering prevents confusing parsing, cryptographic verification, and authorization decisions.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set và định dạng JWT.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc chữ ký/MAC.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): cấu trúc mã hóa.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn khóa và JWKS.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật JWT.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): hồ sơ JWT access token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token và quy tắc xác minh.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set and JWT format.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signature/MAC structures.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): encryption structures.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and JWKS.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT security practices.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token and verification rules.

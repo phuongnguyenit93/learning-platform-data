@@ -1,61 +1,61 @@
-# Sinh key trong cryptographic module: Tạo vật liệu khóa tại ranh giới bảo mật đáng tin cậy
+# Key Generation in a Cryptographic Module: Creating Key Material Within a Trusted Security Boundary
 
-> **Chương:** Key generation  
-> **Bài học:** Sinh key trong cryptographic module  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết hợp mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và kiểm toán để bảo vệ khóa an toàn.
+> **Chapter:** Key generation  
+> **Lesson:** Key generation in a cryptographic module  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understand the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; combining symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing to protect keys securely.
 
-## 1. Tình huống mở đầu: Tạo khóa ở đâu mới quan trọng?
+## 1. Opening Scenario: Why Does Where a Key Is Created Matter?
 
-Một hệ thống xử lý thanh toán cần hai loại khóa:
+A payment processing system needs two types of keys:
 
-- **Signing private key** của `Payment Service`: dùng ký lệnh thanh toán. Doanh nghiệp muốn private key không bao giờ xuất khỏi phần cứng bảo mật.
-- **Data Encryption Key (DEK)**: dùng AES-GCM để mã hóa dữ liệu hóa đơn tại ứng dụng. Dịch vụ Java cần dùng một DEK trong bộ nhớ trong thời gian rất ngắn để mã hóa, sau đó chỉ lưu bản được bọc (wrapped DEK).
+- **Signing private key** of the `Payment Service`: used to sign payment orders. The enterprise wants the private key to never leave the hardware security boundary.
+- **Data Encryption Key (DEK)**: uses AES-GCM to encrypt invoice data in the application. The Java service needs to hold a DEK in memory very briefly for encryption, then store only the wrapped version (wrapped DEK).
 
-Có ba cách thường bị hiểu nhầm là tương đương:
+There are three approaches that are often mistakenly treated as equivalent:
 
 ```text
-Phương án A:
-    Java SecureRandom -> tạo khóa ở heap -> ghi database/plain config
+Option A:
+    Java SecureRandom -> generate key on heap -> write to database/plain config
 
-Phương án B:
-    KMS/HSM GenerateKey -> sinh và giữ key trong module
-    Java chỉ gọi Sign/Decrypt/Wrap thông qua key handle
+Option B:
+    KMS/HSM GenerateKey -> generate and retain key inside the module
+    Java only calls Sign/Decrypt/Wrap through a key handle
 
-Phương án C:
-    KMS GenerateDataKey -> sinh DEK trong hệ thống KMS
-    -> trả plaintext DEK + encrypted/wrapped DEK cho ứng dụng
-    -> Java mã hóa dữ liệu bằng plaintext DEK
+Option C:
+    KMS GenerateDataKey -> generate DEK inside the KMS system
+    -> return plaintext DEK + encrypted/wrapped DEK to the application
+    -> Java encrypts data using the plaintext DEK
 ```
 
-**Phương án B và C không có cùng ranh giới bí mật.** Với B, khóa riêng hoặc KEK có thể được tạo và **không xuất dưới dạng rõ** khỏi thiết bị/mô-đun theo cấu hình. Với C, **plaintext DEK có chủ đích đi vào tiến trình ứng dụng**, dù nó được sinh từ nguồn ngẫu nhiên đáng tin trong hệ thống KMS.
+**Options B and C do not share the same confidentiality boundary.** With B, a private key or KEK can be generated and **never exported in plaintext** from the device/module per configuration. With C, **the plaintext DEK intentionally enters the application process**, even though it was generated from a trusted random source inside the KMS system.
 
-**Sinh key trong cryptographic module** là sử dụng một thành phần mật mã được xác định rõ **ranh giới, thuật toán, nguồn ngẫu nhiên, cơ chế quản lý vật liệu khóa và quyền truy cập** để tạo khóa. Mục tiêu là **giảm rủi ro khi sinh và tiếp xúc key material**, chứ không đơn thuần gọi một API có tên `GenerateKey`.
+**Key generation in a cryptographic module** means using a cryptographic component with a clearly defined **boundary, algorithms, random source, key-material management mechanism, and access controls** to generate keys. The goal is to **reduce risk during key generation and exposure of key material**, not merely to call an API named `GenerateKey`.
 
-Một hệ thống có thể dùng KMS/HSM để bảo vệ KEK và signing key, đồng thời dùng Java/JCA để xử lý DEK ở phía client. Điều quan trọng là phải chỉ ra **key nào xuất hiện ở đâu, ai có quyền dùng và bằng chứng nào chứng minh các giả định đó**.
+A system can use a KMS/HSM to protect KEKs and signing keys while using Java/JCA to process DEKs on the client side. What matters is specifying **which key appears where, who is authorized to use it, and what evidence proves those assumptions**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **cryptographic module**, **HSM**, **KMS**, **TPM**, **JCA provider** và **software CSPRNG**.
-2. Giải thích **generation**, **derivation**, **import**, **unwrapping**, **key agreement** và **key transport**.
-3. Hiểu đường đi **entropy source → DRBG/CSPRNG → key generation → key object/handle**.
-4. Nhận diện các thuộc tính key như **sensitive**, **extractable**, **usage**, **key ID**, **lifetime** và **origin**.
-5. Thiết kế luồng tạo AES/KEK/HMAC/private signing key đúng mục đích, tránh xuất khóa không cần thiết.
-6. Đọc ví dụ **Java 17 JCA/JCE với provider được chỉ định tường minh** và hiểu giới hạn của demo.
-7. Phân biệt **key generation tại module** với việc **KMS trả plaintext DEK** để dùng tại ứng dụng.
-8. Xây dựng IAM, audit, rotation, incident response, backup/DR và negative tests cho quy trình sinh khóa.
-9. Hiểu cách đánh giá tuyên bố **FIPS 140-3/CMVP** mà không nhầm “dùng KMS/HSM” với “mọi thứ đều được chứng nhận”.
+1. Distinguish between **cryptographic module**, **HSM**, **KMS**, **TPM**, **JCA provider**, and **software CSPRNG**.
+2. Explain **generation**, **derivation**, **import**, **unwrapping**, **key agreement**, and **key transport**.
+3. Understand the path **entropy source → DRBG/CSPRNG → key generation → key object/handle**.
+4. Identify key attributes such as **sensitive**, **extractable**, **usage**, **key ID**, **lifetime**, and **origin**.
+5. Design flows to generate AES/KEK/HMAC/private signing keys for their intended purpose, avoiding unnecessary key export.
+6. Read a **Java 17 JCA/JCE example with an explicitly specified provider** and understand the limits of the demo.
+7. Distinguish **module-level key generation** from **KMS returning a plaintext DEK** for application use.
+8. Build IAM, audit, rotation, incident response, backup/DR, and negative tests for the key generation workflow.
+9. Understand how to evaluate **FIPS 140-3/CMVP** claims without confusing "using KMS/HSM" with "everything is certified."
 
 ---
 
-## 2. Trước hết: Cryptographic module là gì?
+## 2. First: What Is a Cryptographic Module?
 
-### 2.1. Khái niệm ranh giới module
+### 2.1. The Module Boundary Concept
 
-Một **cryptographic module** là tổ hợp phần cứng, phần mềm hoặc firmware thực hiện các chức năng mật mã trong một **ranh giới (cryptographic boundary)** được định nghĩa. Tùy thiết kế, ranh giới bao gồm thuật toán, bộ sinh số ngẫu nhiên, trạng thái và cơ chế xử lý/giữ khóa.
+A **cryptographic module** is a combination of hardware, software, or firmware that performs cryptographic functions within a defined **cryptographic boundary**. Depending on the design, the boundary encompasses algorithms, random number generators, internal state, and key handling/storage mechanisms.
 
-Ở cấp hệ thống, thường có các lớp:
+At the system level, there are typically these layers:
 
 ```mermaid
 flowchart LR
@@ -67,56 +67,56 @@ flowchart LR
     Module --> Audit["Events / health state"]
 ```
 
-Sơ đồ chỉ mang tính khái niệm. **Entropy source** có thể nằm trong hoặc ngoài cryptographic boundary, tùy mô-đun và thiết kế kiểm định; **audit service** cũng có thể nằm ngoài boundary. Không suy đoán vị trí thực chỉ từ sơ đồ.
+This diagram is conceptual only. An **entropy source** may reside inside or outside the cryptographic boundary, depending on the module and certification design; an **audit service** may also reside outside the boundary. Do not infer actual placement solely from the diagram.
 
-**Cryptographic boundary** trả lời: dữ liệu và thao tác nào thuộc phần được kiểm soát theo thiết kế? Nhưng **security boundary của toàn hệ thống** còn bao gồm KMS control plane, IAM, mạng, máy chủ ứng dụng, nhân viên vận hành và quy trình khôi phục.
+The **cryptographic boundary** answers: which data and operations belong to the part controlled by design? However, the **system-wide security boundary** also includes the KMS control plane, IAM, network, application hosts, operators, and recovery procedures.
 
-### 2.2. Không phải mọi thứ mang tên HSM/KMS đều tương đương
+### 2.2. Not Everything Named HSM/KMS Is Equivalent
 
-| Thành phần | Vai trò điển hình | Điều cần xác minh |
+| Component | Typical Role | What Must Be Verified |
 |---|---|---|
-| **HSM** (Hardware Security Module) | Phần cứng chuyên dụng để quản lý và sử dụng khóa qua API an toàn. | Module/firmware thực tế, key attributes, policy, tenancy, backup và các thuật toán được hỗ trợ. |
-| **Cloud KMS** | Dịch vụ quản lý khóa và API Create/Encrypt/Decrypt/Sign/Rotate. | Khóa nằm/được dùng ở đâu; loại key, service mode, IAM, key origin và plaintext outputs. |
-| **TPM** | Thành phần phần cứng phục vụ identity, attestation, sealing và một số tác vụ khóa theo nền tảng. | Thuật toán/khả năng, endorsement hierarchy, policy, resource limits; không mặc nhiên là HSM đa dụng. |
-| **Java JCA/JCE Provider** | Abstraction đưa thuật toán và thao tác mật mã tới ứng dụng Java. | Provider đó thực thi trong JVM, qua native OS hay thực sự chuyển tới token/HSM. |
-| **Software cryptographic module** | Thư viện/phần mềm có boundary bảo mật được xác định. | Bản build, cấu hình, trạng thái approved mode nếu yêu cầu và vị trí key material trong RAM. |
-| **Secrets Manager** | Lưu/phân phối secret theo IAM và lifecycle. | Không tự suy ra secret được **sinh** bên trong HSM hoặc non-exportable. |
+| **HSM** (Hardware Security Module) | Dedicated hardware for managing and using keys via secure APIs. | Actual module/firmware, key attributes, policy, tenancy, backup, and supported algorithms. |
+| **Cloud KMS** | Key management service and Create/Encrypt/Decrypt/Sign/Rotate APIs. | Where keys reside/are used; key type, service mode, IAM, key origin, and plaintext outputs. |
+| **TPM** | Hardware component serving identity, attestation, sealing, and certain platform-specific key tasks. | Algorithms/capabilities, endorsement hierarchy, policy, resource limits; not automatically a general-purpose HSM. |
+| **Java JCA/JCE Provider** | Abstraction exposing cryptographic algorithms and operations to Java applications. | Whether the provider executes inside the JVM, via native OS, or actually delegates to a token/HSM. |
+| **Software cryptographic module** | Library/software with a defined security boundary. | Build, configuration, approved mode status if required, and where key material resides in RAM. |
+| **Secrets Manager** | Stores/distributes secrets according to IAM and lifecycle. | Do not automatically infer that secrets are **generated** inside an HSM or are non-exportable. |
 
-**KMS là lớp dịch vụ quản lý**, không đồng nghĩa mỗi key trong KMS đều là private key không xuất được hoặc mọi thao tác client đều thực hiện bên trong HSM. Phải đọc **API semantics** của từng loại khóa và provider.
+**KMS is a management service layer**; it does not mean every key in KMS is a non-exportable private key or that every client operation executes inside an HSM. You must read the **API semantics** of each key type and provider.
 
-### 2.3. Ranh giới khóa cần được mô tả như đường đi dữ liệu
+### 2.3. Key Boundaries Must Be Described as Data Flows
 
-Đối với mỗi loại key, cần biết:
+For each key type, you must know:
 
-- **Ai** yêu cầu tạo?
-- **Mật mã nào** sinh ra key?
-- **Nguồn entropy/DRBG** ở đâu?
-- **Key bytes** tồn tại ở đâu sau khi sinh?
-- **Key có thể export** dưới dạng rõ hoặc wrapped không?
-- **Ai** có quyền gọi cryptographic operations?
-- **Key được lưu/persist/backup** theo cơ chế gì?
-- **Log, crash dump và tracing** có thể giữ bản sao nào?
-- **Khi rotate/disable/destroy**, còn bản sao hay phiên nào ở ngoài module?
+- **Who** requests creation?
+- **Which cryptography** generates the key?
+- **Where** is the entropy/DRBG source?
+- **Where** do the key bytes exist after generation?
+- **Can the key be exported** in plaintext or wrapped form?
+- **Who** has permission to invoke cryptographic operations?
+- **By what mechanism** is the key stored/persisted/backed up?
+- **What copies** might logs, crash dumps, and tracing retain?
+- **When rotated/disabled/destroyed**, are copies or sessions still outside the module?
 
-Một kiến trúc an toàn không dừng lại ở câu “key tạo trong HSM”.
+A secure architecture does not stop at saying "the key is created in an HSM."
 
 ---
 
-## 3. Đừng nhầm sinh khóa với các cách nhận khóa khác
+## 3. Do Not Confuse Key Generation with Other Ways of Obtaining Keys
 
-### 3.1. Các thao tác khác nhau
+### 3.1. Distinct Operations
 
-| Thao tác | Mô tả | Rủi ro chính |
+| Operation | Description | Main Risks |
 |---|---|---|
-| **Generate key** | Sinh vật liệu khóa mới từ cơ chế ngẫu nhiên mật mã được thiết kế phù hợp. | Entropy yếu, sai thuật toán, sai scope, xuất khóa không cần thiết. |
-| **Derive key** | Dẫn xuất từ input keying material/secret bằng KDF. | IKM yếu, sai context, không tách purpose, password yếu. |
-| **Import key** | Đưa vật liệu đã tồn tại từ bên ngoài vào module. | Nguồn key không rõ, đã bị lộ, import không bảo vệ, bản sao bên ngoài. |
-| **Unwrap key** | Khôi phục khóa được bọc dưới wrapping key. | Phân quyền unwrap quá rộng, không bind metadata/AAD, lộ raw key. |
-| **Key agreement** | Các bên tính shared secret qua giao thức, ví dụ authenticated ECDHE. | MITM, replay, sai identity/transcript, lưu ephemeral state sai. |
-| **Key transport** | Một bên sinh key và chuyển cho bên kia bằng cơ chế bảo vệ. | Sai recipient key, thiếu xác thực sender, chấp nhận gói cũ. |
-| **Rekey / rotate** | Thay vật liệu hoặc khóa đang dùng theo lifecycle. | Nhầm alias cutover với DEK re-encryption, mất khả năng giải mã cũ. |
+| **Generate key** | Generates new key material from a properly designed cryptographic random mechanism. | Weak entropy, wrong algorithm, wrong scope, unnecessary key export. |
+| **Derive key** | Derives from input keying material/secret using a KDF. | Weak IKM, wrong context, lack of purpose separation, weak password. |
+| **Import key** | Brings pre-existing key material from outside into a module. | Unknown key source, prior compromise, unprotected import, external copies. |
+| **Unwrap key** | Recovers a key wrapped under a wrapping key. | Overly broad unwrap permissions, unbound metadata/AAD, raw key exposure. |
+| **Key agreement** | Parties compute a shared secret via a protocol, e.g., authenticated ECDHE. | MITM, replay, wrong identity/transcript, improper ephemeral state storage. |
+| **Key transport** | One party generates a key and transfers it to another using a protection mechanism. | Wrong recipient key, missing sender authentication, accepting stale packages. |
+| **Rekey / rotate** | Replaces active material or keys according to lifecycle. | Confusing alias cutover with DEK re-encryption, losing ability to decrypt legacy data. |
 
-### 3.2. Sinh RSA key trong HSM khác import RSA key vào HSM
+### 3.2. Generating an RSA Key Inside an HSM vs. Importing an RSA Key into an HSM
 
 **Generate inside module:**
 
@@ -128,278 +128,278 @@ HSM DRBG -> module key generation -> private key object
 **Import from application:**
 
 ```text
-App CSPRNG -> RSA private key ở host RAM
+App CSPRNG -> RSA private key in host RAM
             -> import/wrap transport -> HSM key object
 ```
 
-Sau import, object trong HSM có thể được đặt non-extractable theo khả năng provider. Nhưng private key đã từng tồn tại **ngoài HSM**. Không được kết luận nó “chưa bao giờ lộ khỏi HSM”.
+After import, the object in the HSM may be marked non-extractable depending on provider capabilities. However, the private key previously existed **outside the HSM**. You must not conclude it "was never exposed outside the HSM."
 
-Do đó key inventory cần trường `origin=GENERATED_IN_MODULE` khác `origin=IMPORTED`, cùng event/attestation hoặc provider metadata có căn cứ.
+Therefore, the key inventory needs an `origin=GENERATED_IN_MODULE` field distinct from `origin=IMPORTED`, along with substantiated events/attestation or provider metadata.
 
-### 3.3. Derivation không tự tạo entropy
+### 3.3. Derivation Does Not Create Entropy
 
-Ví dụ:
+For example:
 
 ```text
-password yếu -> PBKDF2/Argon2id -> KEK dài 32 byte
+weak password -> PBKDF2/Argon2id -> 32-byte KEK
 ```
 
-KEK dài 256 bit **không đồng nghĩa có 256 bit entropy** nếu passphrase dễ đoán. Password KDF tăng chi phí đoán, không thay thế CSPRNG khi mục đích là **sinh khóa ngẫu nhiên độc lập**.
+A 256-bit KEK **does not mean 256 bits of entropy** if the passphrase is guessable. A password KDF increases guessing cost; it does not replace a CSPRNG when the goal is **generating an independent random key**.
 
-HKDF cũng cần IKM có chất lượng phù hợp. Việc dẫn xuất key trong HSM không sửa được IKM có entropy thấp, trừ khi giao thức thực sự trộn thêm nguồn bí mật đủ bảo đảm và đánh giá đúng.
+HKDF also requires IKM of suitable quality. Deriving keys inside an HSM cannot fix low-entropy IKM unless the protocol genuinely mixes in an additional secret source that is adequately assured and properly evaluated.
 
-### 3.4. Unwrap không tương đương key generation
+### 3.4. Unwrap Is Not Equivalent to Key Generation
 
-Khi hệ thống:
+When a system executes:
 
 ```text
 Unwrap(KEK, wrappedDEK) -> DEK
 ```
 
-nó đang **khôi phục vật liệu cũ**; không sinh một DEK mới. Nếu DEK đã bị lộ hoặc sinh từ seed yếu, unwrap rồi rewrap bằng KEK mạnh không làm DEK an toàn hơn. Muốn thay khóa nội dung phải **generate DEK mới và re-encrypt dữ liệu** theo phạm vi cần thiết.
+it is **recovering old material**; it does not generate a new DEK. If the DEK was already compromised or generated from a weak seed, unwrapping and rewrapping it under a strong KEK does not make the DEK more secure. To replace the content key, you must **generate a new DEK and re-encrypt the data** within the required scope.
 
 ---
 
-## 4. Nguồn ngẫu nhiên: Điều kiện đầu tiên của key generation
+## 4. Randomness Source: The First Prerequisite of Key Generation
 
-### 4.1. Entropy source, seed và DRBG
+### 4.1. Entropy Source, Seed, and DRBG
 
-Một quy trình sinh khóa điển hình:
+A typical key generation pipeline:
 
 ```mermaid
 flowchart TB
-    E["Entropy source được đánh giá"] --> H["Health tests / conditioning"]
+    E["Evaluated entropy source"] --> H["Health tests / conditioning"]
     H --> Seed["Seed material"]
     Seed --> DRBG["CSPRNG / DRBG instantiate"]
     DRBG --> Gen["Key generation algorithm"]
-    Gen --> KO["Key object hoặc plaintext key output theo API"]
-    Seed -->|"Reseed theo thiết kế"| DRBG
+    Gen --> KO["Key object or plaintext key output per API"]
+    Seed -->|"Reseed per design"| DRBG
 ```
 
-Mô hình **không đòi entropy vật lý mới cho từng byte khóa**. Sau khi DRBG được khởi tạo từ seed đủ chất lượng và trạng thái được bảo vệ, nó có thể sinh nhiều output khó đoán theo cơ chế đã thiết kế.
+The model **does not require fresh physical entropy for every single key byte**. Once the DRBG is instantiated from a sufficiently high-quality seed and its state is protected, it can produce many unpredictable outputs according to its designed mechanism.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Entropy source**: nguồn bất định với tính chất cần được đánh giá.
-- **Seed**: dữ liệu nạp để khởi tạo/cập nhật trạng thái generator.
-- **DRBG**: bộ sinh giả ngẫu nhiên mật mã xác định có state nội bộ.
-- **Generate**: quá trình dùng output để tạo khóa đúng định dạng và tham số.
-- **Reseed**: cập nhật trạng thái với seed material mới khi cơ chế/chính sách yêu cầu.
+- **Entropy source**: a source of unpredictability whose properties must be evaluated.
+- **Seed**: input data fed to initialize/update the generator's state.
+- **DRBG**: a deterministic cryptographic pseudorandom generator with internal state.
+- **Generate**: the process of using output to create a key with the right format and parameters.
+- **Reseed**: updating the internal state with fresh seed material when required by mechanism/policy.
 
-### 4.2. Vì sao random-looking output chưa đủ?
+### 4.2. Why Random-Looking Output Is Not Enough
 
-Một key 256 bit tạo bằng:
+A 256-bit key created by:
 
 ```text
 SHA256(timestamp || processId)
 ```
 
-có thể trông rất ngẫu nhiên nhưng đầu vào dễ đoán. Hash không làm tăng độ bất định của nguồn. Kẻ tấn công có thể tìm seed trong không gian nhỏ và khôi phục key.
+may look very random, yet its inputs are predictable. Hashing does not increase source unpredictability. An attacker can search the small seed space and recover the key.
 
-**Không đánh giá nguồn entropy chỉ bằng việc nhìn hex dump, cân bằng bit 0/1 hoặc bài kiểm tra thống kê output.** Những phép thử có thể phát hiện lỗi thô, nhưng không chứng minh key bất khả dự đoán trong mô hình tấn công.
+**Do not evaluate an entropy source merely by inspecting hex dumps, 0/1 bit balance, or output statistical tests.** Those tests can detect gross failures, but they do not prove a key is unpredictable under an attack model.
 
-### 4.3. Entropy starvation và trạng thái lỗi
+### 4.3. Entropy Starvation and Error States
 
-Trong thiết bị mới boot, IoT ít biến động, VM clone hoặc module có health check lỗi, nguồn seed có thể chưa sẵn sàng.
+In newly booted devices, low-variance IoT hardware, cloned VMs, or modules with failed health checks, the seed source may not yet be ready.
 
-Một cryptographic module nghiêm túc có thể:
+A serious cryptographic module may:
 
-- Chờ khởi tạo nguồn đủ điều kiện.
-- Trả mã lỗi/health error.
-- Chặn thao tác keygen theo security policy.
-- Yêu cầu thao tác reseed hoặc khởi tạo lại theo thủ tục.
+- Wait for source initialization to meet requirements.
+- Return an error code/health error.
+- Block keygen operations per security policy.
+- Require a reseed or re-initialization procedure.
 
-**Không được giải quyết bằng cách thay DRBG bằng `Random`, seed cứng hay timestamp chỉ để tránh treo.**
+**Never work around this by replacing the DRBG with `Random`, a hardcoded seed, or a timestamp just to avoid blocking.**
 
-Tuy nhiên, mọi lỗi `GenerateKey` không phải entropy starvation. Còn có nguyên nhân từ quota, slot/session, permission, key size unsupported, HSM offline, network timeout hoặc firmware lỗi. Chẩn đoán cần dựa vào metric/provider logs, không đoán từ latency.
+However, not every `GenerateKey` failure is entropy starvation. Causes also include quota, slot/session limits, permissions, unsupported key size, HSM offline, network timeout, or firmware bugs. Diagnosis must rely on metrics/provider logs rather than guessing from latency.
 
-### 4.4. VM snapshot và clone
+### 4.4. VM Snapshots and Clones
 
-Nếu hai VM khôi phục từ cùng trạng thái PRNG mà không có cơ chế unique state/reseed phù hợp, chúng có thể phát ra những chuỗi output trùng. Điều đó đe dọa key, token, nonce hoặc ephemeral secrets.
+If two VMs restore from the same PRNG state without proper unique-state/reseed mechanisms, they can emit identical output sequences. That threatens keys, tokens, nonces, or ephemeral secrets.
 
-Mô-đun HSM tách biệt có thể giảm một phần rủi ro do host clone, nhưng không thay thế kiểm soát **đường tạo key còn tồn tại tại app**, **unique key ID** và **runtime state** của những phần mềm dùng CSPRNG riêng.
+A separate HSM module can mitigate part of the host-cloning risk, but it does not replace controls over **any key generation paths still running in the application**, **unique key IDs**, and **runtime state** of software using its own CSPRNG.
 
 ---
 
-## 5. Sinh từng loại khóa trong cryptographic module
+## 5. Generating Each Key Type in a Cryptographic Module
 
-### 5.1. Symmetric key cho AES
+### 5.1. Symmetric Key for AES
 
-AES theo FIPS 197 có những độ dài khóa được định nghĩa:
+AES per FIPS 197 has defined key lengths:
 
-| Biến thể | Độ dài key | Byte |
+| Variant | Key Length | Bytes |
 |---|---:|---:|
-| AES-128 | 128 bit | 16 |
-| AES-192 | 192 bit | 24 |
-| AES-256 | 256 bit | 32 |
+| AES-128 | 128 bits | 16 |
+| AES-192 | 192 bits | 24 |
+| AES-256 | 256 bits | 32 |
 
-Khi yêu cầu module sinh AES key, cần chỉ rõ:
+When requesting a module to generate an AES key, specify clearly:
 
 ```text
 algorithm = AES
 keySizeBits = 256
-purpose = KEY_WRAP hoặc DATA_ENCRYPTION
+purpose = KEY_WRAP or DATA_ENCRYPTION
 origin = GENERATED_IN_MODULE
-exportPolicy = theo mục đích
-allowedOperations = theo key purpose
+exportPolicy = per purpose
+allowedOperations = per key purpose
 ```
 
-Một key AES-256 không được tự xem là an toàn nếu tồn tại plaintext trong cấu hình hoặc bị sử dụng cho nhiều mục đích không kiểm soát.
+An AES-256 key is not automatically secure if it exists in plaintext in configuration or is used across uncontrolled purposes.
 
-### 5.2. KEK: khóa bảo vệ khóa khác
+### 5.2. KEK: Key Protecting Other Keys
 
-**Key Encryption Key (KEK)** có nhiệm vụ bọc/giải bọc một hoặc nhiều DEK.
+A **Key Encryption Key (KEK)** is responsible for wrapping/unwrapping one or more DEKs.
 
-Ví dụ:
+For example:
 
 ```text
-KEK: được tạo và bảo vệ bởi KMS/HSM
-DEK: được sinh theo yêu cầu và wrap dưới KEK
-Ciphertext: mã hóa bằng DEK, không trực tiếp bằng KEK
+KEK: generated and protected by KMS/HSM
+DEK: generated on demand and wrapped under the KEK
+Ciphertext: encrypted with the DEK, not directly with the KEK
 ```
 
-**Ưu tiên bảo vệ KEK với phạm vi chặt chẽ** vì một KEK có thể bảo vệ nhiều bản DEK. Với HSM, có thể áp key attributes hạn chế export và chỉ cho phép các thao tác wrapping/unwrapping theo cơ chế được hỗ trợ.
+**Prioritize protecting the KEK within a tight scope** because a single KEK may protect many DEKs. With an HSM, you can enforce key attributes restricting export and allowing only wrapping/unwrapping operations under supported mechanisms.
 
-### 5.3. DEK: hai mô hình phát hành khác nhau
+### 5.3. DEK: Two Different Issuance Models
 
-**Mô hình 1 — DEK không rời module dưới dạng rõ:**
+**Model 1 — DEK never leaves the module in plaintext:**
 
 ```text
-App -> Encrypt keyHandle, plaintext
+App -> Encrypt(keyHandle, plaintext)
 HSM -> ciphertext
 ```
 
-App có thể không nắm raw DEK, nhưng phải gửi plaintext tới module/API và cân nhắc throughput, data locality, network và hỗ trợ thuật toán.
+The app may never hold the raw DEK, but it must send plaintext to the module/API and account for throughput, data locality, network, and algorithm support.
 
-**Mô hình 2 — Sinh DEK trong KMS rồi trả plaintext cho app:**
+**Model 2 — DEK generated in KMS and returned in plaintext to the app:**
 
 ```text
 App -> KMS GenerateDataKey
 KMS -> plaintext DEK + encrypted DEK
 App -> AES-GCM Encrypt(plaintextDEK, applicationData)
-App -> lưu ciphertext + wrapped DEK + metadata
+App -> store ciphertext + wrapped DEK + metadata
 ```
 
-Trong mô hình 2, **DEK đã ở trong bộ nhớ ứng dụng**. Cần giới hạn thời gian tồn tại, cấm log/dump secret, kiểm soát quyền `GenerateDataKey`, bảo vệ key context và không tạo bản sao bất hợp lý.
+In Model 2, **the DEK has entered application memory**. You must limit its lifetime, prohibit logging/dumping the secret, restrict `GenerateDataKey` permissions, protect the key context, and avoid unjustified copies.
 
-Không nên nói “dùng KMS GenerateDataKey nên DEK không rời module”. Điều này **sai với các API trả plaintext data key**.
+Never claim "we use KMS GenerateDataKey so the DEK never leaves the module." That is **false for APIs that return a plaintext data key**.
 
-### 5.4. HMAC key
+### 5.4. HMAC Key
 
-HMAC key cần vật liệu bí mật khó đoán và đủ mạnh cho thuật toán/mô hình. Trong HSM có thể:
+An HMAC key requires unpredictable secret material sufficiently strong for the algorithm/model. In an HSM you can:
 
-- Sinh symmetric secret key cho HMAC.
-- Đánh dấu allowed operations là `SIGN`/`VERIFY` theo API MAC của module.
-- Cấm export nếu ứng dụng chỉ cần gọi module `GenerateMac`/`VerifyMac`.
-- Dùng key ID/version và phân tách theo đối tác/tenant/trust boundary.
+- Generate a symmetric secret key for HMAC.
+- Set allowed operations to `SIGN`/`VERIFY` per the module's MAC API.
+- Prohibit export if the application only needs to invoke module `GenerateMac`/`VerifyMac`.
+- Use key ID/version and separate across partners/tenants/trust boundaries.
 
-**HMAC-SHA-256** có digest 256 bit, nhưng không suy ra `hmacKeyBits=256` chỉ từ tên thuật toán. Inventory phải lưu key spec thực tế.
+**HMAC-SHA-256** produces a 256-bit digest, but do not infer `hmacKeyBits=256` solely from the algorithm name. The inventory must record the actual key spec.
 
-### 5.5. Private signing key
+### 5.5. Private Signing Key
 
-Với Ed25519, ECDSA, RSA-PSS:
+For Ed25519, ECDSA, RSA-PSS:
 
 ```text
 Inside cryptographic module:
     GenerateKeyPair(...)
     private key: module object/handle
-    public key: có thể phân phối qua PKI/trust registry
+    public key: can be distributed via PKI/trust registry
     Sign(data digest/transcript): authorized API
 ```
 
-Private key nên không xuất dưới dạng rõ nếu policy yêu cầu. Public key thường có thể công khai nhưng **phải ràng buộc với danh tính được xác thực**; ai cũng có thể tự sinh một cặp khóa và ký.
+The private key should not be exported in plaintext if policy requires it. The public key can usually be shared publicly, **but must be bound to an authenticated identity**; anyone can generate a key pair and sign.
 
-Để chữ ký có ý nghĩa truy vết/chống chối bỏ, cần kiểm tra **quyền người yêu cầu Sign, bằng chứng phê duyệt, thời điểm, bản tin được ký, PKI và audit**, không chỉ tính chất non-exportable.
+For a signature to provide traceability/non-repudiation value, you must verify **the requester's Sign permissions, approval evidence, timestamp, signed payload, PKI, and audit**, not merely non-exportability.
 
-### 5.6. Khóa ECDH/X25519 và ephemeral secrets
+### 5.6. ECDH/X25519 Keys and Ephemeral Secrets
 
-Một bên có thể cần cặp khóa ephemeral cho một phiên authenticated key agreement. Cryptographic module có thể thực hiện key pair generation/agreement nếu provider hỗ trợ.
+A party may need an ephemeral key pair for an authenticated key agreement session. A cryptographic module can perform key pair generation/agreement if the provider supports it.
 
-Cần xem:
+Check:
 
-- Ephemeral private key có được giữ trong module hay xuất ra JVM?
-- Shared secret được trả ra ngoài hay chỉ có thể dùng cho `DeriveKey` bên trong?
-- Public key có được chứng thực trong transcript với peer identity?
-- Có chống replay và key confirmation?
-- Session key có thời hạn dùng/ngừng dùng thế nào?
+- Is the ephemeral private key kept inside the module or exported to the JVM?
+- Is the shared secret returned externally or only usable for internal `DeriveKey`?
+- Is the public key authenticated in the transcript with the peer identity?
+- Are replay protection and key confirmation enforced?
+- What is the usage lifetime/retirement policy for the session key?
 
-Việc tạo X25519 keypair trong HSM **không tự tạo một giao thức an toàn** nếu transcript, danh tính và freshness không được xác thực.
+Generating an X25519 keypair in an HSM **does not by itself create a secure protocol** if the transcript, identities, and freshness are not authenticated.
 
-### 5.7. RSA key parameters
+### 5.7. RSA Key Parameters
 
-Một policy ví dụ có thể yêu cầu `RSA-3072` cho key ký mới trong một bối cảnh. Nhưng mức độ an toàn còn liên quan **padding** (ví dụ RSA-PSS cho chữ ký), hash, public exponent, nguồn sinh và khả năng bảo vệ private key.
+An example policy may require `RSA-3072` for new signing keys in a given context. However, the security level also depends on **padding** (e.g., RSA-PSS for signatures), hash, public exponent, generation source, and private key protection.
 
-RSA-3072 modulus **không có 3072 bit security strength**; mức cổ điển tương đương xấp xỉ 128 bit theo những bảng quy chiếu thường dùng. Khi kiểm kê phải phân biệt key length và security strength.
+An RSA-3072 modulus **does not provide 3072 bits of security strength**; its classical security strength is approximately 128 bits according to commonly used reference tables. An inventory must distinguish key length from security strength.
 
 ---
 
-## 6. Key attributes: Quyết định liệu khóa có thể thoát khỏi module
+## 6. Key Attributes: Determining Whether a Key Can Escape the Module
 
-Một HSM/cryptographic provider có thể cấp các thuộc tính cho key object tại lúc sinh. Cách biểu diễn phụ thuộc API. Với PKCS#11, có những tên thường gặp:
+An HSM/cryptographic provider can assign attributes to a key object at generation time. Representation depends on the API. In PKCS#11, common attribute names include:
 
-| Thuộc tính PKCS#11 | Ý nghĩa khái niệm | Lưu ý |
+| PKCS#11 Attribute | Conceptual Meaning | Notes |
 |---|---|---|
-| `CKA_CLASS` | Loại object, ví dụ secret/private/public key. | Cần kết hợp key type và usage. |
-| `CKA_KEY_TYPE` | Loại thuật toán khóa, ví dụ AES/RSA. | Không đủ cho key usage policy. |
-| `CKA_TOKEN` | Object tồn tại trên token hay trong phạm vi session theo API. | Persistence cụ thể phụ thuộc module/provider. |
-| `CKA_SENSITIVE` | Key material cần được bảo vệ khỏi tiết lộ qua API phù hợp. | Không đồng nghĩa mọi đường sao chép đều bất khả. |
-| `CKA_EXTRACTABLE` | Key có được xuất/wrap theo capability của module không. | Kiểm tra hành vi/provider policy; không chỉ dựa vào tên label. |
-| `CKA_ENCRYPT`, `CKA_DECRYPT` | Quyền áp dụng thao tác mã hóa/giải mã. | Không thay thế IAM của caller. |
-| `CKA_SIGN`, `CKA_VERIFY` | Key được phép dùng ký/MAC hoặc verify theo cơ chế. | Phải có authorization/principal. |
-| `CKA_WRAP`, `CKA_UNWRAP` | Khả năng bọc/giải bọc key objects. | Rủi ro lộ key qua cơ chế wrap sai thiết kế. |
-| `CKA_DERIVE` | Cho phép dùng khóa làm input derivation. | Key separation và KDF context vẫn quan trọng. |
-| `CKA_ID`, `CKA_LABEL` | Tham chiếu/nhãn đối tượng. | **Không phải bí mật** và không được dùng làm chứng minh quyền. |
-| `CKA_ALWAYS_SENSITIVE`, `CKA_NEVER_EXTRACTABLE` | Thuộc tính phản ánh lịch sử nhạy cảm/không extractable theo semantics PKCS#11. | Có ý nghĩa khi do module/provider báo đúng, nhưng không chứng minh provenance ngoài module. |
+| `CKA_CLASS` | Object class, e.g., secret/private/public key. | Must be combined with key type and usage. |
+| `CKA_KEY_TYPE` | Key algorithm type, e.g., AES/RSA. | Insufficient by itself for key usage policy. |
+| `CKA_TOKEN` | Whether the object persists on the token or is session-scoped per API. | Exact persistence depends on module/provider. |
+| `CKA_SENSITIVE` | Key material must be protected against disclosure through appropriate APIs. | Does not mean all copy paths are impossible. |
+| `CKA_EXTRACTABLE` | Whether the key may be exported/wrapped per module capability. | Verify actual behavior/provider policy; do not rely solely on a label name. |
+| `CKA_ENCRYPT`, `CKA_DECRYPT` | Permission to apply encryption/decryption operations. | Does not replace caller IAM. |
+| `CKA_SIGN`, `CKA_VERIFY` | Key is allowed for signing/MAC or verification per mechanism. | Requires authorization/principal checks. |
+| `CKA_WRAP`, `CKA_UNWRAP` | Capability to wrap/unwrap key objects. | Key exposure risk via improperly designed wrap mechanisms. |
+| `CKA_DERIVE` | Allows using the key as derivation input. | Key separation and KDF context still matter. |
+| `CKA_ID`, `CKA_LABEL` | Object reference/label. | **Not secrets** and must not be used as proof of authorization. |
+| `CKA_ALWAYS_SENSITIVE`, `CKA_NEVER_EXTRACTABLE` | Attributes reflecting sensitive/non-extractable history per PKCS#11 semantics. | Meaningful when accurately reported by module/provider, but do not prove provenance outside the module. |
 
-### 6.1. Sensitive và non-extractable không cùng nghĩa
+### 6.1. Sensitive and Non-Extractable Do Not Mean the Same Thing
 
-Một key có thể được bảo vệ tránh đọc trực tiếp nhưng vẫn được phép **wrap/export dưới dạng được bảo vệ**. Một key không extractable theo policy sẽ hạn chế khả năng đưa vật liệu ra ngoài qua cơ chế extract. Tùy provider, hai thuộc tính và cơ chế object creation khác nhau.
+A key may be protected from direct reading while still being allowed to be **wrapped/exported in protected form**. A non-extractable key per policy restricts extracting material via extraction mechanisms. Depending on the provider, these two attributes and object-creation rules differ.
 
-**Không suy ra:**
+**Do not infer:**
 
 ```text
-Key is sensitive -> chắc chắn không thể xuất
-Key is non-extractable -> không ai lạm dụng được key
+Key is sensitive -> definitely cannot be exported
+Key is non-extractable -> nobody can abuse the key
 ```
 
-Một attacker chiếm được credential có quyền `Sign` có thể yêu cầu ký những thông điệp trái phép dù không trích xuất private key.
+An attacker who compromises a credential with `Sign` permission can request signatures on unauthorized messages without ever extracting the private key.
 
-### 6.2. Usage flags phải được thiết lập ngay khi generate
+### 6.2. Usage Flags Must Be Set at Generation Time
 
-Trong một số module, key attributes được chốt hoặc hạn chế khả năng đổi sau khi key object tạo. Vì vậy, việc tạo khóa cần ràng buộc:
+In some modules, key attributes are locked or restricted from modification after the key object is created. Therefore, key creation must bind:
 
 ```text
 key purpose: SIGNING
 privateKey operations: SIGN
 publicKey operations: VERIFY
-exportable: false theo chính sách
+exportable: false per policy
 ```
 
-Không nên tạo key với quyền rộng rồi “sửa sau” trong một bước không có giao dịch, vì có thể tạo cửa sổ lộ quyền hoặc quên bước hậu xử lý.
+Do not generate a key with broad permissions and "fix it later" in a non-transactional step, as this can create an exposure window or leave post-processing undone.
 
-### 6.3. `getEncoded() == null` có đủ chứng minh non-exportable không?
+### 6.3. Is `getEncoded() == null` Sufficient Proof of Non-Exportability?
 
-**Không.** Trong Java, một đối tượng `Key` do provider trả có thể không có encoding hoặc không hỗ trợ xuất raw key. Nhưng **việc `getEncoded()` trả `null` không phải một chứng chỉ độc lập** rằng thiết bị đã vô hiệu hóa mọi cơ chế xuất hoặc mọi bản sao khóa chưa từng tồn tại ngoài module.
+**No.** In Java, a `Key` object returned by a provider may have no encoding or may not support exporting raw key bytes. However, **`getEncoded()` returning `null` is not an independent certificate** that the device has disabled all export paths or that no copy ever existed outside the module.
 
-Cần kiểm chứng bằng:
+You must verify using:
 
-- Provider/HSM key attributes thực tế.
-- Chính sách và quyền export/wrap.
+- Actual provider/HSM key attributes.
+- Export/wrap policies and permissions.
 - Key origin/generation audit.
-- Module security policy và kiểm thử an toàn.
-- Trust boundary và quyền truy cập của host/client.
+- Module security policy and security testing.
+- Host/client trust boundary and access rights.
 
-### 6.4. Key handle không phải secret
+### 6.4. A Key Handle Is Not a Secret
 
-Một key handle, resource URI hoặc `CKA_LABEL` có thể lộ trong log mà không trực tiếp lộ key bytes. Tuy nhiên, nó vẫn có thể tiết lộ kiến trúc, tenant hoặc mục đích, và có thể bị dùng trong confused-deputy attack nếu service cho client tùy chọn handle.
+A key handle, resource URI, or `CKA_LABEL` may leak into logs without directly exposing key bytes. Still, it can reveal architecture, tenant, or purpose, and can be exploited in a confused-deputy attack if a service lets clients choose arbitrary handles.
 
-Server phải resolve **principal + tenant + purpose → approved immutable key ID/handle**, không tin trực tiếp handle do caller tự khai.
+The server must resolve **principal + tenant + purpose → approved immutable key ID/handle**, never trusting a handle supplied directly by the caller.
 
 ---
 
-## 7. Trong KMS/HSM: Luồng key generation an toàn nên như thế nào?
+## 7. In KMS/HSM: What Should a Secure Key Generation Flow Look Like?
 
-### 7.1. Các bước theo thứ tự
+### 7.1. Ordered Steps
 
 ```mermaid
 sequenceDiagram
@@ -409,7 +409,7 @@ sequenceDiagram
     participant Inv as Key inventory
     participant Audit as Audit sink
     App->>Auth: Request GenerateKey(spec, purpose, owner)
-    Auth-->>App: Principal + scope được phép
+    Auth-->>App: Permitted principal + scope
     App->>KMS: GenerateKey/GenerateKeyPair + attributes
     Note over KMS: Module DRBG + keygen + key object
     KMS-->>App: Key handle / public key / metadata
@@ -420,26 +420,26 @@ sequenceDiagram
     App-->>Audit: Approval + inventory correlation
 ```
 
-Đây là mô hình nghiệp vụ, không phải API chuẩn duy nhất. HSM/PKCS#11/KMS có **các lệnh, tính năng, ngữ nghĩa persist và tham số khác nhau**.
+This is a business workflow model, not a single standard API. HSMs/PKCS#11/KMS systems have **different commands, capabilities, persistence semantics, and parameters**.
 
-### 7.2. Pre-generation checks
+### 7.2. Pre-Generation Checks
 
-Trước khi tạo:
+Before generating:
 
-1. Xác thực request principal và workload.
-2. Kiểm tra `environment` (dev/stg/prod), account/region/tenant.
-3. Kiểm tra `owner`, `purpose`, `algorithm`, `parameterSet`, `keyLengthBits`.
-4. Xác định key có **non-exportable** hay được phép plaintext output hay không.
-5. Xác định key state/lifecycle/cryptoperiod/rotation owner.
-6. Kiểm tra quota, naming reservation và key ID uniqueness.
-7. Kiểm tra quyền Create/Generate trong KMS/HSM và approval nếu cần.
-8. Chọn đúng provider/module/firmware đã được phê duyệt.
+1. Authenticate the request principal and workload.
+2. Check `environment` (dev/stg/prod) and account/region/tenant.
+3. Validate `owner`, `purpose`, `algorithm`, `parameterSet`, and `keyLengthBits`.
+4. Determine whether the key must be **non-exportable** or whether plaintext output is permitted.
+5. Determine key state/lifecycle/cryptoperiod/rotation owner.
+6. Check quotas, naming reservations, and key ID uniqueness.
+7. Verify Create/Generate permissions in KMS/HSM and approvals if required.
+8. Select the approved provider/module/firmware.
 
-**Không để người dùng cung cấp một chuỗi `kmsKeyId` tùy ý rồi dịch vụ dùng quyền admin để tạo/sử dụng khóa ngoài ranh giới của họ.**
+**Never allow a user to supply an arbitrary `kmsKeyId` string and have a privileged service create/use a key outside their boundary.**
 
-### 7.3. Khi tạo xong, phải đối soát metadata
+### 7.3. Post-Generation Metadata Reconciliation
 
-Việc API trả success chưa đủ để kết luận mọi thuộc tính đúng. Cần kiểm tra:
+An API returning success is not enough to conclude all attributes are correct. Verify:
 
 ```text
 algorithm, parameter set, key length
@@ -451,32 +451,32 @@ owner, environment, tenant scope
 createdAt, policyVersion, audit reference
 ```
 
-Với HSM non-exportable, dùng **metadata API** để kiểm tra thay vì thử xuất raw key. Khi cần test export prohibition, phải làm trên test key và theo phương thức an toàn được nhà cung cấp hỗ trợ.
+For non-exportable HSM keys, use the **metadata API** to inspect rather than attempting to export raw key bytes. When testing export prohibition, do so on a test key using a safe, vendor-supported method.
 
-### 7.4. Idempotency và lỗi nửa chừng
+### 7.4. Idempotency and Partial Failures
 
-Một nguy cơ vận hành:
+An operational hazard:
 
 ```text
 Provisioning -> HSM: GenerateKey
-HSM tạo thành công key-42
-Network timeout trước khi provisioning nhận response
-Provisioning retry -> sinh thêm key-43
+HSM successfully creates key-42
+Network timeout before provisioning receives the response
+Provisioning retries -> generates another key-43
 ```
 
-Nếu không có reconciliation, key-42 có thể trở thành **orphaned key**, không có owner, rotation policy hoặc inventory entry.
+Without reconciliation, key-42 can become an **orphaned key** with no owner, rotation policy, or inventory entry.
 
-Giải pháp tùy API:
+Solutions depending on the API:
 
-- Idempotency token hoặc request ID khi được hỗ trợ.
-- State machine provisioning: `REQUESTED`, `CREATED`, `VERIFIED`, `ACTIVE`.
-- Reconcile bằng resource ID, audit event hoặc key label/metadata đáng tin.
-- Không retry tạo khóa một cách mù quáng.
-- Có quy trình dọn orphaned key **sau khi** chứng minh không còn dependency.
+- Idempotency token or request ID when supported.
+- Provisioning state machine: `REQUESTED`, `CREATED`, `VERIFIED`, `ACTIVE`.
+- Reconcile using resource IDs, audit events, or trusted key labels/metadata.
+- Do not blindly retry key creation.
+- Maintain a cleanup workflow for orphaned keys **only after** proving no dependencies remain.
 
-### 7.5. Ghi nhận key origin
+### 7.5. Recording Key Origin
 
-Metadata ví dụ:
+Example metadata:
 
 ```json
 {
@@ -496,63 +496,63 @@ Metadata ví dụ:
 }
 ```
 
-Đây là **metadata minh họa**, không phải mô tả API provider thực. Không ghi raw private key, seed, passphrase, DEK hoặc HMAC secret vào inventory.
+This is **illustrative metadata**, not a real provider API description. Never record raw private keys, seeds, passphrases, DEKs, or HMAC secrets in inventory.
 
 ---
 
-## 8. FIPS 140-3, CMVP và approved mode: Hiểu đúng mức độ bảo đảm
+## 8. FIPS 140-3, CMVP, and Approved Mode: Understanding the Assurance Level
 
-### 8.1. FIPS 140-3 đánh giá điều gì?
+### 8.1. What Does FIPS 140-3 Evaluate?
 
-**FIPS 140-3** là tiêu chuẩn yêu cầu an toàn cho cryptographic modules, với quá trình đánh giá và công bố chứng nhận theo chương trình phù hợp (ví dụ NIST CMVP).
+**FIPS 140-3** is a security requirements standard for cryptographic modules, with evaluation and certificate issuance under an appropriate program (such as NIST CMVP).
 
-Đối tượng được đánh giá thường bao gồm **mô-đun cụ thể trong cấu hình/phiên bản nhất định**, các thuật toán, dịch vụ, cơ chế bảo vệ khóa và các giới hạn nêu trong **Security Policy** của mô-đun.
+The evaluated target typically covers a **specific module in a specific configuration/version**, its algorithms, services, key protection mechanisms, and the constraints stated in the module's **Security Policy**.
 
-Không nên khẳng định:
+Do not claim:
 
 ```text
-Ứng dụng dùng KMS -> toàn bộ ứng dụng đạt FIPS 140-3
-HSM của nhà cung cấp đã từng được chứng nhận
-  -> mọi version firmware và mọi cách gọi API đều hợp lệ
+Application uses KMS -> entire application is FIPS 140-3 compliant
+Vendor HSM was certified once
+  -> every firmware version and every API call is valid
 ```
 
-Cần kiểm tra certificate, Security Policy, phiên bản module, mode sử dụng, thuật toán được phép và phạm vi boundary thực tế.
+You must check the certificate, Security Policy, module version, operating mode, approved algorithms, and actual boundary scope.
 
-### 8.2. Security Policy của module quan trọng hơn nhãn marketing
+### 8.2. The Module Security Policy Matters More Than Marketing Labels
 
-Một bảng đánh giá nên có:
+An evaluation checklist should cover:
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| **Module identifier** | Module nào, phiên bản nào, chứng nhận nào? |
-| **Boundary** | Những thành phần nào nằm trong cryptographic boundary? |
-| **Mode** | Approved mode được kích hoạt/thỏa điều kiện thế nào? |
-| **Algorithm services** | Keygen, signing, RNG, wrap/unwrap nào được cho phép trong mode? |
-| **Entropy/DRBG** | Cơ chế seed/DRBG và health requirements được mô tả ra sao? |
-| **Key handling** | Key export/import, zeroization và roles/identity thế nào? |
-| **Environment** | Firmware, phần cứng, OS/provider được hỗ trợ ở những cấu hình nào? |
-| **Operational constraints** | Có self-tests, error states, dependencies hoặc điều kiện đặc biệt không? |
+| **Module identifier** | Which module, which version, which certificate? |
+| **Boundary** | Which components lie inside the cryptographic boundary? |
+| **Mode** | How is approved mode enabled / how are its conditions satisfied? |
+| **Algorithm services** | Which keygen, signing, RNG, and wrap/unwrap services are permitted in mode? |
+| **Entropy/DRBG** | How are seed/DRBG mechanisms and health requirements described? |
+| **Key handling** | How do key export/import, zeroization, and roles/identities work? |
+| **Environment** | On which firmware, hardware, and OS/provider configurations is it supported? |
+| **Operational constraints** | Are there self-tests, error states, dependencies, or special conditions? |
 
-**Tuân thủ hệ thống** còn đòi ứng dụng dùng module đúng cách. Ví dụ phần mềm tự tạo DEK bằng timestamp rồi chỉ wrap dưới KEK của HSM vẫn có thể chứa điểm yếu **ngoài boundary**.
+**System compliance** also requires the application to use the module properly. For example, software that generates a DEK from a timestamp and merely wraps it under an HSM KEK still introduces a weakness **outside the boundary**.
 
-### 8.3. Các tài liệu chuẩn liên quan
+### 8.3. Related Standards
 
-- **FIPS 140-3:** yêu cầu bảo mật đối với cryptographic modules.
-- **NIST SP 800-90A:** thiết kế các DRBG.
-- **NIST SP 800-90B:** đánh giá entropy source.
-- **NIST SP 800-90C:** cấu trúc random bit generator kết hợp nguồn entropy và cơ chế sinh.
-- **NIST SP 800-133:** khuyến nghị về sinh khóa mật mã.
-- **NIST SP 800-57:** vòng đời, mục đích, cryptoperiod và security strength của khóa.
+- **FIPS 140-3:** security requirements for cryptographic modules.
+- **NIST SP 800-90A:** DRBG designs.
+- **NIST SP 800-90B:** entropy source evaluation.
+- **NIST SP 800-90C:** random bit generator constructions combining entropy sources and generation mechanisms.
+- **NIST SP 800-133:** recommendations for cryptographic key generation.
+- **NIST SP 800-57:** key lifecycle, purpose, cryptoperiod, and security strength.
 
-**Không tự suy ra một tổ hợp module/DRBG là đã validated** chỉ vì sử dụng thuật toán được nêu trong tiêu chuẩn. Cần kiểm tra chứng nhận/scope của cấu hình thực tế khi compliance bắt buộc.
+**Do not infer that a module/DRBG combination is validated** solely because it uses algorithms named in these standards. When compliance is mandatory, verify the certificate/scope of the actual configuration.
 
 ---
 
-## 9. Java 17: JCA/JCE là abstraction, không phải bằng chứng key nằm trong HSM
+## 9. Java 17: JCA/JCE Is an Abstraction, Not Proof That a Key Resides in an HSM
 
-### 9.1. Provider quyết định đường thực thi
+### 9.1. The Provider Determines the Execution Path
 
-Java có giao diện:
+Java provides interfaces:
 
 ```java
 KeyGenerator.getInstance("AES");
@@ -561,15 +561,15 @@ Signature.getInstance("SHA256withRSA");
 Cipher.getInstance("AES/GCM/NoPadding");
 ```
 
-Nếu gọi như trên **mà không chỉ định provider**, JCA chọn provider theo cấu hình runtime. Trong nhiều cấu hình phổ biến, key material có thể được tạo/giữ trong phần mềm.
+If called as above **without specifying a provider**, JCA selects a provider according to runtime configuration. In many common configurations, key material may be generated/held in software.
 
-Muốn làm việc với HSM qua JCA, cần cấu hình provider thích hợp (ví dụ provider dựa trên PKCS#11 được tích hợp hỗ trợ trên runtime), kiểm tra thuật toán provider và dùng **explicit provider selection** ở những code path bắt buộc.
+To work with an HSM through JCA, configure an appropriate provider (such as a supported PKCS#11-based provider on the runtime), verify the provider's algorithms, and use **explicit provider selection** on mandatory code paths.
 
-**Không đồng nhất** một API Java với bảo đảm “sinh trong module”. Phải biết provider thực hiện thao tác ở đâu, object class/key attributes và cách kết nối tới module.
+**Do not equate** a Java API call with a "generated in module" guarantee. You must know where the provider executes operations, object classes/key attributes, and how it connects to the module.
 
-### 9.2. Software `SecureRandom` có thể rất phù hợp nhưng không tương đương HSM
+### 9.2. Software `SecureRandom` Can Be Very Appropriate, But Is Not Equivalent to an HSM
 
-Ví dụ:
+For example:
 
 ```java
 SecureRandom rng = new SecureRandom();
@@ -577,36 +577,36 @@ byte[] dek = new byte[32];
 rng.nextBytes(dek);
 ```
 
-Đây có thể là cách dùng CSPRNG chuẩn để sinh vật liệu khóa trong JVM theo một policy chấp nhận, **không phải bằng chứng khóa được sinh bên trong HSM**.
+This can be a standard way to use a CSPRNG to generate key material inside the JVM under an acceptable policy, **not proof that the key was generated inside an HSM**.
 
-Nếu yêu cầu key non-exportable thì sinh mảng byte trong heap ngay từ đầu **không đáp ứng yêu cầu**. Ngược lại, một DEK cần mã hóa dữ liệu tốc độ cao trong ứng dụng có thể cố ý được cấp plaintext qua KMS và được bảo vệ bằng chính sách runtime.
+If a non-exportable key is required, generating a byte array on the heap from the start **fails the requirement**. Conversely, a DEK needed for high-speed application-level data encryption may intentionally be issued in plaintext via KMS and protected by runtime policy.
 
-### 9.3. SunPKCS11 là adapter, không phải tên module có đủ nghĩa
+### 9.3. SunPKCS11 Is an Adapter, Not a Meaningful Module Name by Itself
 
-Trong một môi trường Java có provider PKCS#11 được cấu hình, tên provider có thể chứa hậu tố cấu hình riêng. Ví dụ:
+In a Java environment with a configured PKCS#11 provider, the provider name may include a configuration-specific suffix. For example:
 
 ```text
 SunPKCS11-MyTestToken
 ```
 
-Chỉ minh họa cách nhận diện. Tên provider thực tế và khả năng hỗ trợ được xác định bởi hệ thống đang chạy.
+This only illustrates naming conventions. Actual provider names and supported capabilities are determined by the running system.
 
-**Không gọi `Security.getProvider("SunPKCS11")` và mặc định rằng nó đã gắn với HSM production.** Phải chọn đúng provider đã được cấu hình, được nhà cung cấp hỗ trợ và xác minh trạng thái module.
+**Do not call `Security.getProvider("SunPKCS11")` and assume it is bound to a production HSM.** You must select the exact configured, vendor-supported provider and verify module status.
 
 ---
 
-## 10. Java 17: Ví dụ tạo khóa bằng provider được chỉ định
+## 10. Java 17: Key Generation Example with an Explicitly Specified Provider
 
-Đoạn chương trình dưới đây **chỉ dành cho test token/module được cấp phép** và minh họa cách chọn **provider tường minh**. Nó có thể tạo key objects thực trên provider, tiêu thụ quota/session và cần authorization; vì vậy không tự chạy trên production HSM khi chưa có kế hoạch.
+The following program is **intended only for authorized test tokens/modules** and illustrates **explicit provider selection**. It can create real key objects on the provider, consume quota/sessions, and require authorization; therefore, do not run it on a production HSM without a plan.
 
-Mục tiêu:
+Objectives:
 
-1. Chọn provider theo tên cấu hình **đã được người vận hành phê duyệt**.
-2. Xác minh provider có dịch vụ `KeyGenerator.AES` và `KeyPairGenerator.RSA`.
-3. Yêu cầu AES-256 và RSA-3072 qua provider.
-4. Ghi nhận metadata **không nhạy cảm** của kết quả.
-5. Không gọi `getEncoded()` để đọc key bytes và không log private key.
-6. Nhấn mạnh: **Java API không xác minh toàn bộ thuộc tính non-exportable**; vẫn phải dùng metadata/attributes của HSM.
+1. Select the provider by an **operator-approved** configured name.
+2. Verify the provider exposes `KeyGenerator.AES` and `KeyPairGenerator.RSA` services.
+3. Request AES-256 and RSA-3072 through the provider.
+4. Record **non-sensitive** metadata from the result.
+5. Do not call `getEncoded()` to read key bytes and do not log private keys.
+6. Emphasize: **Java APIs do not verify all non-exportable attributes**; you must still inspect HSM metadata/attributes.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -631,7 +631,7 @@ public final class ModuleBackedKeyGenerationDemo {
                     "Pass the exact configured, approved provider name");
         }
 
-        // Tên do operator cấu hình; không lấy từ input client tùy ý.
+        // Operator-configured name; do not take from arbitrary client input.
         String configuredProviderName = args[0];
         Provider provider = Security.getProvider(configuredProviderName);
 
@@ -646,12 +646,12 @@ public final class ModuleBackedKeyGenerationDemo {
                     "Provider lacks required key generation services");
         }
 
-        // Ví dụ AES keygen trong provider được chọn.
+        // Example AES keygen in the selected provider.
         KeyGenerator aes = KeyGenerator.getInstance("AES", provider);
         aes.init(256);
         SecretKey secretKey = aes.generateKey();
 
-        // Chỉ in metadata không nhạy cảm.
+        // Print only non-sensitive metadata.
         System.out.println(
                 "Provider: " + provider.getName());
         System.out.println(
@@ -659,7 +659,7 @@ public final class ModuleBackedKeyGenerationDemo {
         System.out.println(
                 "AES algorithm: " + secretKey.getAlgorithm());
 
-        // Ví dụ RSA keygen: chỉ kiểm tra modulus qua PUBLIC key.
+        // Example RSA keygen: inspect modulus only via the PUBLIC key.
         KeyPairGenerator rsa =
                 KeyPairGenerator.getInstance("RSA", provider);
         rsa.initialize(3072);
@@ -671,17 +671,17 @@ public final class ModuleBackedKeyGenerationDemo {
                 "RSA modulus bits: "
                 + publicKey.getModulus().bitLength());
 
-        // KHÔNG in secretKey.getEncoded().
-        // KHÔNG in pair.getPrivate().getEncoded().
-        // Không kết luận non-exportable chỉ từ output này.
-        // Đọc lại CKA_* / keySpec / origin qua API đáng tin.
+        // DO NOT print secretKey.getEncoded().
+        // DO NOT print pair.getPrivate().getEncoded().
+        // Do not conclude non-exportable solely from this output.
+        // Read back CKA_* / keySpec / origin through a trusted API.
     }
 }
 ```
 
-### 10.1. Cách hiểu kết quả
+### 10.1. Interpreting the Output
 
-Ví dụ output kỳ vọng nếu provider hỗ trợ đầy đủ:
+Expected example output if the provider fully supports it:
 
 ```text
 Provider: SunPKCS11-MyTestToken
@@ -690,59 +690,59 @@ AES algorithm: AES
 RSA modulus bits: 3072
 ```
 
-Kết quả này **không phải báo cáo đã chạy thử**; phụ thuộc cấu hình token/PKCS#11/JDK, quyền session, thuật toán và firmware.
+This output **is not a report of a live test run**; it depends on token/PKCS#11/JDK configuration, session permissions, algorithms, and firmware.
 
-**Điều chương trình chứng minh:** JCA được yêu cầu thực thi thao tác keygen qua **provider được chọn** và có thể thu được public key metadata.
+**What the program demonstrates:** JCA was instructed to execute keygen operations through the **selected provider** and can obtain public key metadata.
 
-**Điều nó không chứng minh:**
+**What it does not prove:**
 
-- Provider thật sự kết nối đúng HSM/firmware đã phê duyệt.
-- Key object có `CKA_EXTRACTABLE=false`.
-- Private key chưa từng xuất hiện ở host khi module thuộc mô hình phần mềm khác.
-- Chứng nhận FIPS hoặc approved mode đang hợp lệ.
-- Có key persistence, key version/label và rotation đúng.
-- Tất cả tác vụ sử dụng key cũng được route về cùng provider.
-- IAM/tenant authorization thực sự đủ hẹp.
+- That the provider actually connects to the approved HSM/firmware.
+- That the key object has `CKA_EXTRACTABLE=false`.
+- That the private key never appeared on the host when the module uses a different software model.
+- That FIPS certification or approved mode is valid.
+- That key persistence, key version/label, and rotation are properly configured.
+- That all key-usage operations are also routed to the same provider.
+- That IAM/tenant authorization is actually narrow enough.
 
-### 10.2. Tại sao không truyền một `SecureRandom` bất kỳ vào keygen?
+### 10.2. Why Not Pass an Arbitrary `SecureRandom` into Keygen?
 
-Một số API JCA nhận tham số `SecureRandom`. Nhưng nếu yêu cầu **sinh trong cryptographic module dùng RNG nội bộ**, phải xác nhận semantics provider. Truyền một `SecureRandom` của host vào `KeyPairGenerator.initialize(...)` **không chứng minh** module đã dùng host seed, cũng không chứng minh **không dùng** host seed.
+Some JCA APIs accept a `SecureRandom` parameter. However, if the requirement is **generation inside a cryptographic module using its internal RNG**, you must verify provider semantics. Passing a host `SecureRandom` into `KeyPairGenerator.initialize(...)` **neither proves** the module used a host seed nor proves **it did not use** a host seed.
 
-Ví dụ trên không chỉ định RNG vì mục đích là minh họa provider-backed keygen, **nhưng vẫn cần xác minh theo Security Policy và tài liệu provider**. Không nên suy đoán chỉ qua chữ ký phương thức Java.
+The example above omits an RNG argument because its goal is to illustrate provider-backed keygen, **yet you must still verify against the provider's Security Policy and documentation**. Do not guess solely from Java method signatures.
 
-### 10.3. Tạo key chưa chắc đồng nghĩa lưu persistent key
+### 10.3. Creating a Key Does Not Guarantee Persistent Key Storage
 
-Một HSM/PKCS#11 provider có thể tạo **session object** hoặc **token object** theo attributes/config. Một số object chỉ tồn tại trong session; một số được persist và cần label/ID/cleanup.
+An HSM/PKCS#11 provider may create a **session object** or a **token object** depending on attributes/configuration. Some objects exist only for the session; others are persisted and require labels/IDs/cleanup.
 
-Khi requirement là “tạo signing key lâu dài”, cần kiểm tra:
+When the requirement is "create a long-lived signing key," verify:
 
-- Key object tồn tại qua logout/restart theo đúng policy.
-- Stable handle/key ID và registry mapping.
-- Non-exportable và usage attributes.
-- Hệ thống backup/recovery phù hợp nếu cho phép.
-- Private key không bị lộ ở bước provisioning.
+- The key object survives logout/restart per policy.
+- Stable handle/key ID and registry mapping.
+- Non-exportable and usage attributes.
+- Appropriate backup/recovery mechanisms if allowed.
+- That the private key is not exposed during provisioning.
 
-Đoạn code JCA bên trên **không tự thực hiện những việc này**.
+The JCA snippet above **does not perform these checks automatically**.
 
-### 10.4. Nếu token/provider không hỗ trợ thuật toán?
+### 10.4. What If the Token/Provider Does Not Support the Algorithm?
 
-Không âm thầm fallback từ HSM provider sang software provider cho một private key bắt buộc non-exportable. Cần **fail closed** và trả lỗi cấu hình rõ ràng.
+Never silently fall back from an HSM provider to a software provider for a private key required to be non-exportable. **Fail closed** and return a clear configuration error.
 
-Với một số workloads, policy có thể chấp nhận software provider/CSPRNG cho ephemeral keys hoặc DEKs; trường hợp đó phải là **quyết định thiết kế rõ ràng**, không là fallback ngoài ý muốn khi HSM offline.
+For certain workloads, policy may allow a software provider/CSPRNG for ephemeral keys or DEKs; that must be an **explicit design decision**, never an unintended fallback when the HSM is offline.
 
 ---
 
-## 11. Java 17: Kiểm tra yêu cầu tạo key trước khi gọi module
+## 11. Java 17: Validating Key Generation Requests Before Calling the Module
 
-Phần mềm provisioning có thể dùng một policy guard độc lập với provider. Ví dụ dưới đây minh họa:
+Provisioning software can use a provider-independent policy guard. The example below illustrates:
 
-- Chỉ chấp nhận những **mục đích** đã được định nghĩa.
-- Khóa ký production phải **không xuất raw private key** theo policy.
-- AES DEK/KEK được xử lý khác RSA signing.
-- Principal phải có quyền tạo cho tenant, môi trường và operation.
-- Quyết định có **reason code** để test và audit.
+- Accepting only **defined purposes**.
+- Production signing keys must **not export raw private keys** per policy.
+- AES DEKs/KEKs are handled differently from RSA signing keys.
+- The principal must be authorized to generate for the tenant, environment, and operation.
+- Decisions carry a **reason code** for testing and auditing.
 
-Đây là **policy demo**, không phải bộ quy tắc crypto chuẩn cho mọi tổ chức.
+This is a **policy demo**, not a universal cryptographic rule set for every organization.
 
 ```java
 import java.util.Objects;
@@ -869,7 +869,7 @@ public final class KeyGenerationPolicyDemo {
 }
 ```
 
-### 11.1. Kết quả dự kiến
+### 11.1. Expected Output
 
 ```text
 ALLOW
@@ -877,26 +877,26 @@ KEK_NON_EXPORTABLE_REQUIRED
 TENANT_MISMATCH
 ```
 
-### 11.2. Điểm giới hạn quan trọng
+### 11.2. Important Limitations
 
-Kết quả `ALLOW` **không có nghĩa** module thực sự đã tạo key an toàn. Guard này chỉ xác nhận yêu cầu **phù hợp policy của ứng dụng**.
+An `ALLOW` result **does not mean** the module actually created a secure key. This guard only confirms the request **matches application policy**.
 
-Khi phát lệnh:
+When issuing the command:
 
-1. KMS/HSM IAM phải xác minh principal và grants độc lập.
-2. Tạo key với **attributes thực** phù hợp `exportPolicy`, usage, persistence.
-3. Đọc metadata sau tạo và verify.
-4. Ghi key ID/version, owner, purpose, origin vào inventory.
-5. Audit request/result, không log raw key.
-6. Nếu metadata sai, **không activate**, xử lý object theo runbook.
+1. KMS/HSM IAM must independently verify the principal and grants.
+2. Create the key with **actual attributes** matching `exportPolicy`, usage, and persistence.
+3. Read back metadata after creation and verify it.
+4. Record key ID/version, owner, purpose, and origin in inventory.
+5. Audit the request/result without logging raw keys.
+6. If metadata is wrong, **do not activate**; handle the object per runbook.
 
-Ví dụ dùng RSA-PSS `keyBits>=3072` để mô tả rule cấp bài học. Trong thực tế cần whitelist thuật toán/parameter set theo standard hiện hành; không phải mọi key lớn hơn bất kỳ đều tự được phép và không nên cho key size không giới hạn. Policy cũng phải quy định OAEP/PSS parameters, cryptoperiod và approved modes.
+The example uses RSA-PSS `keyBits>=3072` to illustrate a lesson-level rule. In practice, you must whitelist algorithms/parameter sets per current standards; not every arbitrarily larger key is automatically allowed and unbounded key sizes should not be permitted. Policy must also define OAEP/PSS parameters, cryptoperiods, and approved modes.
 
 ---
 
-## 12. Sinh KEK trong HSM và dùng envelope encryption
+## 12. Generating a KEK in an HSM and Using Envelope Encryption
 
-### 12.1. Luồng chuẩn
+### 12.1. Standard Flow
 
 ```mermaid
 sequenceDiagram
@@ -905,33 +905,33 @@ sequenceDiagram
     participant DB as Database
     A->>K: GenerateDataKey under KEK keyId/context
     K-->>A: Plaintext DEK + Wrapped DEK
-    Note over A: Plaintext DEK nằm trong app memory
+    Note over A: Plaintext DEK resides in app memory
     Note over A: AES-GCM encrypt(payload, DEK, nonce, AAD)
     A->>DB: Ciphertext + nonce + tag + wrappedDEK + keyRef
-    Note over A: Bỏ tham chiếu/zeroize best effort DEK
-    A->>K: Khi decrypt: unwrap theo IAM/context
-    K-->>A: Plaintext DEK nếu API trả rõ
-    A->>DB: Đọc ciphertext và metadata
+    Note over A: Drop references/best-effort zeroize DEK
+    A->>K: On decrypt: unwrap per IAM/context
+    K-->>A: Plaintext DEK if API returns plaintext
+    A->>DB: Read ciphertext and metadata
     Note over A: AES-GCM decrypt + verify tag
 ```
 
-**Không phải mọi KMS có cùng API `GenerateDataKey` hoặc cùng return shape.** Sơ đồ dựa vào lớp API phổ biến có thể trả cả plaintext và wrapped data key.
+**Not every KMS has the same `GenerateDataKey` API or return shape.** The diagram reflects a common API class that can return both plaintext and wrapped data keys.
 
-### 12.2. Ranh giới bảo mật
+### 12.2. Security Boundaries
 
-| Vật liệu | Ở đâu? | Điều gì bảo vệ? |
+| Material | Where? | What Protects It? |
 |---|---|---|
-| **KEK** | Trong KMS/HSM hoặc theo service model. | Key policy, cryptographic module, IAM, audit, cryptoperiod. |
-| **Plaintext DEK** | Trong ứng dụng tại thời điểm sử dụng, nếu API trả plaintext. | Workload isolation, memory hygiene, least privilege, không log/dump. |
-| **Wrapped DEK** | Database/object storage bên cạnh ciphertext. | Tính bảo mật và toàn vẹn của wrapping mechanism, key reference/context. |
-| **Ciphertext** | Storage/backup. | AEAD và key management, version, nonce, AAD. |
-| **Metadata** | Application DB/inventory. | Integrity, authorization, anti-rollback khi cần. |
+| **KEK** | Inside KMS/HSM or per service model. | Key policy, cryptographic module, IAM, audit, cryptoperiod. |
+| **Plaintext DEK** | Inside the application at time of use, if the API returns plaintext. | Workload isolation, memory hygiene, least privilege, no logs/dumps. |
+| **Wrapped DEK** | Database/object storage alongside ciphertext. | Confidentiality and integrity of the wrapping mechanism, key reference/context. |
+| **Ciphertext** | Storage/backups. | AEAD and key management, version, nonce, AAD. |
+| **Metadata** | Application DB/inventory. | Integrity, authorization, anti-rollback when needed. |
 
-Điểm dễ nhầm: chỉ vì KEK non-exportable không có nghĩa **DEK không thể bị lộ từ Java process**. Với dữ liệu nhạy cảm cao, phải cân nhắc threat model của app memory và có thể dùng dịch vụ crypto server-side nếu phù hợp.
+Common pitfall: just because the KEK is non-exportable does not mean **the DEK cannot be exposed from the Java process**. For highly sensitive data, evaluate the application memory threat model and consider server-side cryptographic operations if appropriate.
 
-### 12.3. Không lưu raw DEK cạnh ciphertext
+### 12.3. Never Store Raw DEKs Alongside Ciphertext
 
-Sai:
+Wrong:
 
 ```json
 {
@@ -941,7 +941,7 @@ Sai:
 }
 ```
 
-Đúng về nguyên tắc:
+Right in principle:
 
 ```json
 {
@@ -954,11 +954,11 @@ Sai:
 }
 ```
 
-JSON chỉ là minh họa. Cần thiết kế **serialization version, tag, AAD, nonce uniqueness** và error handling thực tế.
+This JSON is illustrative only. You must design actual **serialization versioning, tag, AAD, nonce uniqueness**, and error handling.
 
-### 12.4. AAD và encryption context
+### 12.4. AAD and Encryption Context
 
-Đối với ứng dụng đa tenant, AAD có thể ràng buộc:
+For multi-tenant applications, AAD can bind:
 
 ```text
 protocolVersion
@@ -968,173 +968,173 @@ purpose
 keyMaterialVersion
 ```
 
-Giá trị phải lấy từ **ngữ cảnh đã xác thực/được cấp quyền**, không chỉ từ input client. KMS encryption context nếu được hỗ trợ cũng phải có canonicalization/authorization đúng.
+Values must come from **authenticated/authorized context**, not purely from client input. KMS encryption context, if supported, must likewise have proper canonicalization/authorization.
 
-Encryption context có thể giúp ràng buộc wrapper với metadata, nhưng **không thay thế** IAM hoặc kiểm tra tenant/resource của ứng dụng.
+Encryption context helps bind the wrapper to metadata, but **does not replace** IAM or application-level tenant/resource checks.
 
-### 12.5. AES-GCM nonce vẫn phải duy nhất
+### 12.5. AES-GCM Nonces Must Still Be Unique
 
-Dù DEK được sinh từ cryptographic module, nếu ứng dụng dùng lại nonce AES-GCM dưới cùng DEK, tính an toàn có thể bị phá hỏng.
+Even when a DEK is generated in a cryptographic module, reusing an AES-GCM nonce under the same DEK can break security.
 
-Cần:
+You need:
 
-- Nonce strategy phù hợp (random 96 bit với giới hạn sử dụng hoặc counter được quản lý).
-- Không trùng nonce dưới cùng key qua nhiều instance/restart.
-- Key usage limits và rotation phù hợp.
-- AAD và authentication tag có trong record.
-- Xử lý replay/rollback ciphertext ở tầng giao thức/storage nếu cần.
+- An appropriate nonce strategy (96-bit random with usage limits or managed counters).
+- No nonce collisions under the same key across multiple instances/restarts.
+- Appropriate key usage limits and rotation.
+- AAD and authentication tag stored in the record.
+- Replay/rollback handling at the protocol/storage layer if needed.
 
-**Nguồn DEK tốt không sửa được lỗi nonce hoặc replay.**
+**A good DEK source does not fix nonce or replay bugs.**
 
 ---
 
-## 13. KMS `GenerateDataKey` và HSM `GenerateKey`: Không đánh đồng
+## 13. KMS `GenerateDataKey` vs. HSM `GenerateKey`: Do Not Equate Them
 
-### 13.1. So sánh ba mô hình
+### 13.1. Comparing Three Models
 
-| Mô hình | Vị trí sinh | Plaintext key có ở app? | Điển hình |
+| Model | Generation Location | Plaintext Key in App? | Typical Use |
 |---|---|---|---|
-| **HSM GenerateKey non-extractable** | Module/HSM | Không qua API bình thường theo policy/attributes. | KEK, long-term signing key, MAC key với thao tác trong HSM. |
-| **KMS GenerateDataKey trả plaintext** | KMS service/module theo kiến trúc provider | **Có**, API trả plaintext DEK. | Envelope encryption tại client. |
-| **Java KeyGenerator software** | JVM/provider phần mềm | **Có hoặc có thể truy cập được trong process/provider** theo implementation. | Ephemeral DEK và các trường hợp policy cho phép. |
+| **HSM GenerateKey non-extractable** | Module/HSM | Not through normal APIs per policy/attributes. | KEK, long-term signing key, MAC key with in-HSM operations. |
+| **KMS GenerateDataKey returning plaintext** | KMS service/module per provider architecture | **Yes**, API returns plaintext DEK. | Client-side envelope encryption. |
+| **Java KeyGenerator software** | JVM/software provider | **Yes, or accessible in process/provider** per implementation. | Ephemeral DEKs and policy-permitted cases. |
 
-**Không nên dựa vào tên “GenerateKey” để suy ra key output.** Phải đọc API contract và trạng thái `exportable` thực.
+**Do not rely on the name "GenerateKey" to infer key output.** Always read the API contract and actual `exportable` state.
 
-### 13.2. API có lựa chọn không trả plaintext DEK
+### 13.2. APIs with an Option Not to Return a Plaintext DEK
 
-Một số hệ KMS có API hoặc mode sinh data key **chỉ trả wrapped/encrypted key**, phù hợp khi plaintext sẽ được đưa sang bên xử lý khác hoặc giữ kín tới khi thực sự cần.
+Some KMS systems provide an API or mode to generate a data key **returning only the wrapped/encrypted key**, suitable when plaintext will be handled by another processor or kept confidential until actually needed.
 
-Nhưng **ciphertext của data key không tự cho phép mã hóa payload tại ứng dụng** nếu ứng dụng chưa có cách được ủy quyền để sử dụng/unwrap key. Phải thiết kế toàn bộ data flow thay vì chỉ chọn API “without plaintext” rồi giả định dữ liệu đã an toàn.
+However, **data-key ciphertext alone does not let the application encrypt payloads** unless the application has an authorized path to use/unwrap the key. Design the entire data flow rather than calling a "without plaintext" API and assuming the data is automatically protected.
 
-### 13.3. Key non-exportable vẫn có thể bị lạm dụng qua operations
+### 13.3. A Non-Exportable Key Can Still Be Abused via Operations
 
-Một kẻ tấn công chiếm workload có quyền `Sign` có thể tạo chữ ký cho dữ liệu trái phép bằng key HSM, dù không xuất được private key.
+An attacker who compromises a workload with `Sign` permission can sign unauthorized data using the HSM key, even without extracting the private key.
 
-Vì vậy:
+Therefore:
 
 ```text
-Non-exportability -> giảm rủi ro trích xuất vật liệu.
-IAM/authorization -> giới hạn ai, thao tác nào, dữ liệu nào.
-Audit/approval     -> phát hiện và kiểm soát lạm dụng.
+Non-exportability -> reduces material extraction risk.
+IAM/authorization -> restricts who, which operation, which data.
+Audit/approval     -> detects and controls abuse.
 ```
 
-Ba nhóm control bổ sung nhau.
+These three control groups complement one another.
 
 ---
 
-## 14. IAM, attestation, approval và kiểm soát quyền
+## 14. IAM, Attestation, Approval, and Access Control
 
-### 14.1. Quyền tối thiểu theo key purpose
+### 14.1. Least Privilege by Key Purpose
 
-| Vai trò | Có thể cần | Không nên được cấp mặc định |
+| Role | May Need | Should Not Be Granted by Default |
 |---|---|---|
-| **Key Provisioner** | Tạo key theo spec/approval; đọc metadata. | `Decrypt` toàn tenant hoặc export raw key. |
-| **Signing Workload** | `Sign` trên key ID được phép với mục đích cụ thể. | `Decrypt` dữ liệu tài chính, thay key policy, destroy. |
-| **Data Writer** | `GenerateDataKey` hoặc mã hóa theo KEK được phép. | `ScheduleDeletion`, `ExportKey`, Sign bằng CA key. |
-| **Data Reader** | `Decrypt/Unwrap` đúng tenant/object theo policy. | Truy cập mọi key cross-tenant. |
-| **Key Administrator** | Rotate/disable và lifecycle theo workflow. | Mặc nhiên đọc plaintext ứng dụng. |
-| **Auditor** | Đọc audit/key metadata và compliance evidence. | Decrypt, Sign, xuất key, sửa log. |
-| **Recovery Operator** | Recovery trong cửa sổ được phê duyệt. | Quyền vĩnh viễn tự phê duyệt mọi thao tác. |
+| **Key Provisioner** | Create keys per spec/approval; read metadata. | Cross-tenant `Decrypt` or raw key export. |
+| **Signing Workload** | `Sign` on permitted key ID for specific purpose. | `Decrypt` financial data, change key policy, destroy. |
+| **Data Writer** | `GenerateDataKey` or encrypt under permitted KEK. | `ScheduleDeletion`, `ExportKey`, Sign with CA key. |
+| **Data Reader** | `Decrypt/Unwrap` for authorized tenant/object per policy. | Access to all cross-tenant keys. |
+| **Key Administrator** | Rotate/disable and lifecycle per workflow. | Implicit reading of application plaintext. |
+| **Auditor** | Read audit/key metadata and compliance evidence. | Decrypt, Sign, export keys, modify logs. |
+| **Recovery Operator** | Recovery within approved windows. | Permanent standing self-approval for all operations. |
 
-### 14.2. Segregation of duties
+### 14.2. Segregation of Duties
 
-Những tác vụ có rủi ro cao có thể yêu cầu hai người/phê duyệt độc lập:
+High-risk actions may require two people / independent approvals:
 
-- Thay đổi key policy/grants của KEK cấp tổ chức.
-- Import/BYOK hoặc thay recovery credentials.
-- Tạo root/signing key có phạm vi lớn.
-- Export key trong môi trường được phép.
-- Khôi phục/hủy vĩnh viễn private key hoặc KEK còn dependency.
+- Modifying organization-level KEK key policies/grants.
+- Import/BYOK or changing recovery credentials.
+- Generating broad-scope root/signing keys.
+- Exporting keys in permitted environments.
+- Restoring or permanently destroying private keys or KEKs that still have dependencies.
 
-**Phải phân biệt hai sự chấp thuận độc lập với hai lần click của cùng một principal.**
+**Distinguish two independent approvals from two clicks by the same principal.**
 
-### 14.3. Attestation nên được hiểu đúng
+### 14.3. Attestation Must Be Understood Accurately
 
-Một số thiết bị/hệ thống có thể cung cấp bằng chứng attestation về key origin hoặc môi trường. Nhưng attestation **có phạm vi cụ thể**:
+Some devices/systems can provide attestation evidence regarding key origin or environment. However, attestation **has a specific scope**:
 
-- Có thể chứng minh key được gắn với thiết bị/trạng thái nào.
-- Không tự chứng minh danh tính người dùng thực sự có quyền.
-- Không chứng minh mọi ciphertext ứng dụng đều an toàn.
-- Cần xác minh chain, challenge freshness, Security Policy và thuật toán của chứng cứ.
+- It can prove which device/state a key is bound to.
+- It does not by itself prove that the end user is actually authorized.
+- It does not prove every application ciphertext is secure.
+- You must verify the evidence chain, challenge freshness, Security Policy, and algorithms.
 
-Không dùng chuỗi `"origin": "HSM"` do ứng dụng tự ghi làm bằng chứng attestation.
+Never treat an application-written `"origin": "HSM"` string as attestation evidence.
 
-### 14.4. Không cho client tùy ý chọn key handle
+### 14.4. Do Not Let Clients Arbitrarily Choose Key Handles
 
-Sai:
+Wrong:
 
 ```java
-// Đừng chấp nhận resource ID có quyền cao do client khai.
+// Do not accept a privileged resource ID claimed by the client.
 kms.sign(request.getKeyId(), request.getMessage());
 ```
 
-Cần:
+Required:
 
-1. Xác thực principal.
-2. Xác định tenant, environment, purpose từ server.
-3. Resolve logical name qua registry đáng tin.
-4. Kiểm tra allowed operations và key state.
-5. Gọi KMS trên immutable key ID/resource được cấp quyền.
-6. Audit key ID/version và request correlation.
+1. Authenticate the principal.
+2. Determine tenant, environment, and purpose server-side.
+3. Resolve the logical name via a trusted registry.
+4. Check allowed operations and key state.
+5. Call KMS on the authorized immutable key ID/resource.
+6. Audit the key ID/version and request correlation.
 
-Đây là cách giảm **confused deputy** khi một backend có quyền KMS rộng hơn người gửi request.
+This mitigates **confused deputy** attacks when a backend holds broader KMS permissions than the requester.
 
 ---
 
-## 15. Key inventory: Chứng minh khóa đã được sinh ở đâu
+## 15. Key Inventory: Proving Where a Key Was Generated
 
-### 15.1. Schema metadata tối thiểu
+### 15.1. Minimum Metadata Schema
 
-Một bản ghi nên có:
+A record should contain:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `logicalName` | Tên nhiệm vụ logic, ổn định khi rotation. |
-| `keyId`, `materialVersion` | Định danh bất biến của key object/vật liệu. |
-| `algorithm`, `parameterSet` | AES-256, RSA-3072, Ed25519 hoặc named set thích hợp. |
-| `lengthKind`, `keyLengthBits` | Phân biệt AES bits, RSA modulus, EC group; không đo PEM length. |
+| `logicalName` | Logical role name, stable across rotations. |
+| `keyId`, `materialVersion` | Immutable identifier of the key object/material. |
+| `algorithm`, `parameterSet` | AES-256, RSA-3072, Ed25519, or appropriate named set. |
+| `lengthKind`, `keyLengthBits` | Distinguishes AES bits, RSA modulus, EC group; never measure PEM length. |
 | `keyPurpose` | DEK, KEK, HMAC, signing, key agreement. |
 | `origin` | `GENERATED_IN_MODULE`, `IMPORTED`, `DERIVED`, `APPLICATION_GENERATED`. |
-| `moduleRef`, `providerVersion` | Module/provider thực tế và cấu hình được duyệt. |
-| `exportPolicy`, `usageAttributes` | Non-exportable, Sign/Wrap/Decrypt/Derive, theo khả năng. |
-| `environment`, `tenantScope`, `owner` | Trust boundary và trách nhiệm. |
-| `createdAt`, `activateAt`, `rotateBy` | Vòng đời và cryptoperiod. |
+| `moduleRef`, `providerVersion` | Actual module/provider and approved configuration. |
+| `exportPolicy`, `usageAttributes` | Non-exportable, Sign/Wrap/Decrypt/Derive, per capability. |
+| `environment`, `tenantScope`, `owner` | Trust boundary and accountability. |
+| `createdAt`, `activateAt`, `rotateBy` | Lifecycle and cryptoperiod. |
 | `keyState` | ACTIVE, DECRYPT_ONLY, DISABLED, DESTROY_PENDING, DESTROYED. |
-| `auditRef` | Correlation với lệnh GenerateKey/approval. |
-| `policyVersion`, `lastVerifiedAt` | Quy tắc và thời điểm đối soát. |
+| `auditRef` | Correlation with GenerateKey command/approval. |
+| `policyVersion`, `lastVerifiedAt` | Rules and reconciliation timestamp. |
 
-**Không lưu raw key, private key, seed hoặc passphrase trong inventory.**
+**Never store raw keys, private keys, seeds, or passphrases in inventory.**
 
-### 15.2. Source of truth và metadata consistency
+### 15.2. Source of Truth and Metadata Consistency
 
-Nếu một app khai:
+If an app declares:
 
 ```text
 origin=GENERATED_IN_MODULE
 exportPolicy=NON_EXPORTABLE
 ```
 
-nhưng HSM metadata cho thấy object đã import hoặc có thể extract, hệ thống phải báo **drift/conflict**, không âm thầm sửa báo cáo cho đẹp.
+yet HSM metadata shows the object was imported or is extractable, the system must raise a **drift/conflict** alert rather than silently overwriting the report to look clean.
 
-Ưu tiên evidence từ provider đáng tin, kèm **bằng chứng provenance** khi cần; một flag nội bộ ở database không thay thế bảo đảm thực của module.
+Prefer evidence from a trusted provider along with **provenance evidence** when needed; an internal database flag does not replace actual module guarantees.
 
-### 15.3. Khóa được sinh bên ngoài vẫn cần inventory
+### 15.3. Externally Generated Keys Still Need Inventory
 
-Không phải mọi khóa bắt buộc phải nằm trong KMS. Ví dụ ephemeral X25519 key hoặc DEK tạo bằng software CSPRNG được policy cho phép vẫn cần:
+Not every key must live inside KMS. For example, ephemeral X25519 keys or DEKs created with policy-permitted software CSPRNG still need:
 
 - Algorithm/size/parameter set.
-- Origin/source và crypto library/provider.
-- Purpose, scope, thời hạn sử dụng.
-- Key ID/reference khi có lưu dữ liệu.
-- Lifecycle/audit tùy mức rủi ro.
+- Origin/source and crypto library/provider.
+- Purpose, scope, and usage lifetime.
+- Key ID/reference when data is persisted.
+- Lifecycle/audit proportional to risk.
 
-Một inventory chỉ liệt kê HSM keys có thể bỏ sót **rất nhiều DEK thực tế** trong envelope encryption.
+An inventory listing only HSM keys can miss **a large share of actual DEKs** in envelope encryption.
 
 ---
 
-## 16. Rotation và key lifecycle sau khi sinh
+## 16. Rotation and Key Lifecycle After Generation
 
-### 16.1. Các trạng thái chính
+### 16.1. Main States
 
 ```mermaid
 flowchart LR
@@ -1146,196 +1146,196 @@ flowchart LR
     Revoke --> Destroy
 ```
 
-Đây là state model minh họa. KMS/HSM thực tế có state khác nhau, khả năng recovery và thời hạn xóa khác nhau. Việc chuyển tới `DESTROYED` cần kiểm tra dữ liệu/chứng cứ còn phụ thuộc.
+This is an illustrative state model. Real KMS/HSM systems have different states, recovery options, and deletion waiting periods. Transitioning to `DESTROYED` requires checking for dependent data and evidence.
 
-### 16.2. KEK rotation
+### 16.2. KEK Rotation
 
-Nếu KEK-v3 bảo vệ nhiều DEK và KEK-v4 được sinh trong module:
+If KEK-v3 protects many DEKs and KEK-v4 is generated inside the module:
 
 ```text
-DEK giữ nguyên
+DEK remains unchanged
 wrappedDEK_v3 -> unwrap/rewrap -> wrappedDEK_v4
-content ciphertext có thể không đổi
+content ciphertext can remain unchanged
 ```
 
-**Có thể** không cần mã hóa lại nội dung nếu DEK còn an toàn và rewrap được thực hiện đúng. Tuy nhiên, key origin, access controls, AAD, version metadata, backups và old wrapping copies vẫn phải xử lý.
+It **may** be unnecessary to re-encrypt content if the DEK is still secure and rewrapping is done properly. However, key origin, access controls, AAD, version metadata, backups, and old wrapped copies must still be managed.
 
-### 16.3. DEK rotation
+### 16.3. DEK Rotation
 
-Nếu DEK cũ bị lộ hoặc không đáp ứng policy:
+If the old DEK is compromised or violates policy:
 
 ```text
 DEK_old -> DEK_new (CSPRNG/KMS approved)
-decrypt old ciphertext -> encrypt mới dưới DEK_new
+decrypt old ciphertext -> re-encrypt under DEK_new
 ```
 
-**Rewrap cùng DEK cũ không sửa được vấn đề lộ hoặc yếu entropy của DEK.** Cần re-encrypt dữ liệu theo phạm vi và xem các bản sao backup/snapshot.
+**Rewrapping the same old DEK does not fix compromise or weak DEK entropy.** You must re-encrypt affected data within scope and inspect backup/snapshot copies.
 
-### 16.4. Signing key rotation
+### 16.4. Signing Key Rotation
 
-Khi tạo private signing key mới:
+When generating a new private signing key:
 
-- Đăng ký immutable key ID/version và public key tương ứng.
-- Nếu dùng chứng thư, phát hành và xác minh certificate/chain đúng.
-- Chuyển việc ký mới sang key mới theo chính sách.
-- Giữ khả năng verify chứng cứ lịch sử theo retention.
-- Không cho untrusted request chọn public key tùy ý qua `kid`.
-- Khi compromise, đánh giá cả tính tin cậy chữ ký đã phát hành, audit và timestamp.
+- Register the immutable key ID/version and corresponding public key.
+- If certificates are used, issue and verify the certificate/chain properly.
+- Switch new signing operations to the new key per policy.
+- Retain the ability to verify historical evidence per retention policy.
+- Do not let untrusted requests select arbitrary public keys via `kid`.
+- On compromise, evaluate trust in previously issued signatures, audit logs, and timestamps.
 
-### 16.5. Destroy và zeroization
+### 16.5. Destruction and Zeroization
 
-`Destroy` trong module không tự xóa **mọi bản copy ở ngoài module** nếu trước đó key đã export/import, backup hoặc plaintext DEK tồn tại trên host.
+`Destroy` inside a module does not automatically delete **copies outside the module** if the key was previously exported/imported, backed up, or existed as a plaintext DEK on a host.
 
-Cần phân biệt:
+Distinguish:
 
-- Xóa/zeroize key object trong module theo cơ chế được hỗ trợ.
-- Hủy key version và key material ở các replica/HA theo policy.
-- Dọn cache ứng dụng và giới hạn memory exposure.
-- Xử lý wrapped copies/backups và key dependencies.
-- Giữ bằng chứng quản trị/audit theo thời hạn.
+- Deleting/zeroizing the key object inside the module using supported mechanisms.
+- Destroying key versions and material on replicas/HA nodes per policy.
+- Clearing application caches and limiting memory exposure.
+- Handling wrapped copies/backups and key dependencies.
+- Retaining governance/audit evidence per retention periods.
 
-Với Java, `Arrays.fill()` là **best effort cho một byte array cụ thể**, không đảm bảo mọi bản sao key do JVM/provider/GC tạo ra đều bị xóa. Đối với yêu cầu zeroization nghiêm ngặt, cần xem security boundary và cơ chế của HSM/module.
-
----
-
-## 17. Backup, high availability và disaster recovery
-
-### 17.1. Non-exportable có nghĩa backup thế nào?
-
-Một private key non-exportable có thể không được xuất ở dạng rõ qua API, nhưng một hệ thống HSM vẫn có **cơ chế backup/replication chuyên dụng** được bảo vệ phù hợp (tùy loại, chính sách và nhà cung cấp).
-
-Vì vậy cần hỏi:
-
-- Có được phép backup theo security policy không?
-- Key được replicate dưới dạng nào?
-- Quorum/authorization cho backup và restore?
-- Bản restore có giữ **key ID/version** hoặc mapping chính xác không?
-- Backup có bao gồm key attributes/policies hay chỉ material?
-- Sau restore có replay/rollback state hoặc quyền cũ không?
-
-**Không mặc định non-exportable nghĩa là không thể phục hồi**, cũng không mặc định mọi HSM cung cấp backup an toàn.
-
-### 17.2. Không tạo “root key thứ hai” sai kiểm soát
-
-Để DR, một số đội tự xuất raw KEK rồi lưu vào file đã zip/password-protect. Cách này có thể phá vỡ mục tiêu non-exportable.
-
-Recovery phải dùng **cơ chế được nhà cung cấp và policy phê duyệt**, với role separation và bằng chứng. Nếu cần key escrow, phải có threat model và quyền truy cập rõ ràng, không triển khai ad hoc.
-
-### 17.3. Kiểm thử khả năng đọc dữ liệu cũ
-
-Một bài kiểm thử DR an toàn cần:
-
-1. Chọn ciphertext/wrapped DEK test thuộc nhiều key versions.
-2. Khôi phục inventory/key reference tương ứng.
-3. Xác minh module/KMS đã sẵn sàng đúng permissions.
-4. Unwrap/decrypt bản mẫu bằng context hợp lệ.
-5. Kiểm tra AEAD authentication tag/chữ ký.
-6. Xác nhận logging, latency và audit.
-7. Đảm bảo restore không làm active alias rollback về key bị retire.
-
-**Key generation tốt nhưng DR làm mất key vẫn khiến dữ liệu không thể phục hồi.**
-
-### 17.4. Multi-region và tenant isolation
-
-Một cloud KMS có thể hỗ trợ multi-region key hoặc cross-region replica theo cấu trúc provider. Nhưng:
-
-- Không mặc định key material và state tự đồng bộ theo mọi region.
-- Không cho global replica phá ranh giới tenant hoặc data residency.
-- Không thay key ID/version trong ciphertext bằng alias động của region.
-- Kiểm tra độ trễ failover và quyền principal ở site khôi phục.
-- Audit cả hoạt động replicate/import/export/restore được phép.
+In Java, `Arrays.fill()` is **best effort for a specific byte array**, with no guarantee that every copy created by the JVM/provider/GC is erased. For strict zeroization requirements, examine the HSM/module's security boundary and mechanisms.
 
 ---
 
-## 18. Chẩn đoán lỗi key generation
+## 17. Backup, High Availability, and Disaster Recovery
 
-### 18.1. Phân nhóm lỗi
+### 17.1. What Does Non-Exportable Mean for Backup?
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+A non-exportable private key cannot be exported in plaintext via normal APIs, yet an HSM system may still offer a **dedicated, properly protected backup/replication mechanism** (depending on type, policy, and vendor).
+
+Therefore, ask:
+
+- Is backup permitted by security policy?
+- In what form is the key replicated?
+- What quorum/authorization governs backup and restore?
+- Does a restore preserve the **key ID/version** or exact mapping?
+- Does the backup include key attributes/policies or only material?
+- Can restore cause state replay/rollback or resurrect old permissions?
+
+**Do not assume non-exportable means unrecoverable**, nor assume every HSM provides secure backup by default.
+
+### 17.2. Do Not Create an Uncontrolled "Second Root Key"
+
+For DR, some teams export a raw KEK and store it in a password-protected zip file. This can defeat the non-exportable objective.
+
+Recovery must use **vendor- and policy-approved mechanisms** with role separation and evidence. If key escrow is required, it must have a clear threat model and access controls, not ad hoc implementation.
+
+### 17.3. Testing Historical Data Readability
+
+A safe DR test requires:
+
+1. Selecting test ciphertexts/wrapped DEKs across multiple key versions.
+2. Restoring the corresponding inventory/key references.
+3. Verifying the module/KMS is ready with proper permissions.
+4. Unwrapping/decrypting sample records with valid context.
+5. Checking AEAD authentication tags/signatures.
+6. Confirming logging, latency, and audit.
+7. Ensuring restore does not roll an active alias back to a retired key.
+
+**Good key generation still leads to permanent data loss if DR loses keys.**
+
+### 17.4. Multi-Region and Tenant Isolation
+
+A cloud KMS may support multi-region keys or cross-region replicas depending on provider architecture. However:
+
+- Do not assume key material and state synchronize automatically across every region.
+- Do not let global replicas break tenant boundaries or data residency.
+- Do not replace key IDs/versions in ciphertexts with dynamic regional aliases.
+- Test failover latency and principal permissions at the recovery site.
+- Audit all permitted replicate/import/export/restore activities.
+
+---
+
+## 18. Troubleshooting Key Generation Failures
+
+### 18.1. Failure Categories
+
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `GenerateKey` denied | IAM/key policy/role/session. | Principal, allowed operations, HSM login và audit. |
-| `InvalidKeySize` hoặc unsupported algorithm | Module không hỗ trợ parameter hoặc mode. | Key spec/provider capabilities và crypto policy. |
-| Keygen latency cao | DRBG/entropy, HSM load, queue hoặc network. | Timing, module health, API metrics và kernel/provider. |
-| Tạo key thành công nhưng key mất sau restart | Session-only object hoặc persistence config. | Token/session attributes và lifecycle docs. |
-| Key có thể export dù policy cấm | Attributes/provisioning sai hoặc provider bypass. | Provider metadata và controlled test trên test key. |
-| Ứng dụng ghi raw key vào log | Exception/serialization hoặc debug code. | Log scanning và code path review. |
-| Alias trỏ nhầm key | Race, stale cache, thiếu conditional update. | Registry revision, audit cutover và reconciliation. |
-| HSM không sẵn sàng | Device/cluster outage, network, quorum hoặc token state. | Health dashboard, HA state, support logs. |
-| Keygen thành công nhưng inventory thiếu | Provisioning timeout/partial failure. | Audit operation ID, reconciliation jobs. |
-| Key sử dụng sai tenant | Confused deputy hoặc IAM quá rộng. | Authenticated tenant context, key mapping và negative tests. |
+| `GenerateKey` denied | IAM/key policy/role/session. | Principal, allowed operations, HSM login, and audit. |
+| `InvalidKeySize` or unsupported algorithm | Module does not support parameter or mode. | Key spec/provider capabilities and crypto policy. |
+| High keygen latency | DRBG/entropy, HSM load, queue, or network. | Timing, module health, API metrics, and kernel/provider. |
+| Key creation succeeds but key disappears after restart | Session-only object or persistence config. | Token/session attributes and lifecycle docs. |
+| Key is exportable despite policy prohibition | Wrong attributes/provisioning or provider bypass. | Provider metadata and controlled test on a test key. |
+| Application logs raw key | Exception/serialization or debug code. | Log scanning and code path review. |
+| Alias points to wrong key | Race, stale cache, missing conditional update. | Registry revision, cutover audit, and reconciliation. |
+| HSM unavailable | Device/cluster outage, network, quorum, or token state. | Health dashboard, HA state, support logs. |
+| Keygen succeeds but inventory is missing | Provisioning timeout/partial failure. | Audit operation ID, reconciliation jobs. |
+| Key used by wrong tenant | Confused deputy or overly broad IAM. | Authenticated tenant context, key mapping, and negative tests. |
 
-**Không suy ra thiếu entropy chỉ từ một request treo**; lỗi có thể từ contention, quota hoặc quyền. Cũng không kết luận “không treo là entropy tốt”.
+**Do not diagnose entropy starvation solely from a hanging request**; the cause could be contention, quota, or permissions. Nor conclude "no hang means good entropy."
 
-### 18.2. Fail closed đối với yêu cầu khóa non-exportable
+### 18.2. Fail Closed for Non-Exportable Key Requirements
 
-Khi HSM offline, không fallback sang:
+When the HSM is offline, never fall back to:
 
 ```text
 Generate RSA keypair in JVM -> store private key in DB
 ```
 
-nếu policy bắt buộc private key phải được sinh/giữ trong module và non-exportable.
+if policy mandates that the private key be generated/retained inside the module and non-exportable.
 
-Hệ thống nên:
+The system should:
 
-- Từ chối/tạm hoãn key creation với lỗi có thể nhận diện.
-- Không tạo raw private key không đạt chính sách.
-- Alert owner/SRE và giữ audit request.
-- Retry có giới hạn, backoff và idempotency khi có thể.
-- Sau recovery, đối soát bất kỳ key object đã tạo nửa chừng.
+- Reject/defer key creation with an identifiable error.
+- Avoid creating non-compliant raw private keys.
+- Alert owners/SRE and preserve the request audit.
+- Retry with limits, backoff, and idempotency where possible.
+- After recovery, reconcile any partially created key objects.
 
-### 18.3. Giữ dịch vụ sẵn sàng mà không hạ cấp bảo mật
+### 18.3. Maintaining Service Availability Without Downgrading Security
 
-Tùy thiết kế, những chức năng chỉ **verify public signatures** hoặc đọc dữ liệu đã cache an toàn có thể tiếp tục khi KMS offline, trong khi thao tác tạo khóa mới phải dừng. Đây là lựa chọn **graceful degradation theo risk policy**, không phải fallback dùng key yếu.
+Depending on design, functions that only **verify public signatures** or read safely cached data may continue while KMS is offline, whereas creating new keys must stop. This is **graceful degradation under risk policy**, not a fallback to weak keys.
 
-Mọi chế độ tạm thời phải rõ ràng về expiration, permission, audit và dữ liệu bị ảnh hưởng.
+Any temporary mode must explicitly define expiration, permissions, audit, and affected data.
 
 ---
 
-## 19. Kiểm thử chất lượng và bằng chứng module-backed keygen
+## 19. Quality Testing and Evidence for Module-Backed Keygen
 
-### 19.1. Các loại test
+### 19.1. Test Categories
 
 **Functional:**
 
-- Algorithm/parameter set/key size được hỗ trợ và tạo đúng.
-- Public/private keypair tương ứng; Sign/Verify thành công.
-- AES/HMAC key hoạt động đúng mục đích trong test.
-- Key ID/version và metadata được lưu/đọc lại.
+- Supported algorithms/parameter sets/key sizes are created properly.
+- Public/private keypair matches; Sign/Verify succeeds.
+- AES/HMAC keys operate properly for their test purpose.
+- Key ID/version and metadata are persisted/read back.
 
 **Negative/security:**
 
-- Principal không có quyền `GenerateKey` bị chặn.
-- Key tạo với `exportable=true` bị chặn khi policy yêu cầu non-exportable.
-- Client tenant-A không thể chỉ định key handle của tenant-B.
-- Không thể dùng signing key thay DEK.
-- Request sai algorithm/size/usage bị từ chối.
-- Key ở trạng thái DISABLED không thực hiện operation mới.
-- Provider mất kết nối không tạo key software fallback.
-- Không log raw key hoặc secret trong lỗi.
+- Principals lacking `GenerateKey` permission are blocked.
+- Key creation with `exportable=true` is blocked when policy requires non-exportable.
+- A tenant-A client cannot specify a tenant-B key handle.
+- Signing keys cannot be used as DEKs.
+- Requests with invalid algorithms/sizes/usage are rejected.
+- Keys in DISABLED state cannot perform new operations.
+- Provider disconnection does not trigger software fallback key generation.
+- Errors never log raw keys or secrets.
 
 **Operational:**
 
 - Cold boot/entropy readiness.
-- HSM full/near quota.
-- Nhiều request đồng thời và retry sau timeout.
+- HSM full / near quota.
+- Concurrent requests and retries after timeout.
 - Node failover, HSM replication, session reconnection.
-- Inventory reconciliation tìm orphaned objects.
-- Backup/DR decrypt/verify dữ liệu test lịch sử.
+- Inventory reconciliation detecting orphaned objects.
+- Backup/DR decrypt/verify of historical test data.
 
-### 19.2. Test non-exportability an toàn
+### 19.2. Safe Non-Exportability Testing
 
-Không thử export production private key chỉ để “xem có bị chặn không”. Với test key và điều kiện được phép:
+Never attempt to export a production private key just to "see if it gets blocked." Using a test key under authorized conditions:
 
-1. Tạo key non-exportable theo approved provisioning.
-2. Đọc thuộc tính key trực tiếp qua API provider.
-3. Dùng một đường export/wrap được kiểm soát để xác minh provider deny khi policy yêu cầu.
-4. Ghi key ID/test result/audit, không ghi raw key.
-5. Hủy test key theo quy trình và kiểm tra state.
+1. Create a non-exportable key via approved provisioning.
+2. Read key attributes directly via the provider API.
+3. Use a controlled export/wrap path to verify the provider denies it when policy forbids it.
+4. Record key ID/test result/audit without recording raw key bytes.
+5. Destroy the test key per procedure and verify state.
 
-Một test trả `DENIED` ở gateway do URL không tồn tại **chưa chứng minh** module deny export. Phải xác định yêu cầu đã tới đúng thành phần có trách nhiệm.
+A test returning `DENIED` at an API gateway because a URL does not exist **does not prove** the module denies export. Verify the request reached the responsible enforcement layer.
 
-### 19.3. Mẫu evidence
+### 19.3. Sample Evidence
 
 ```yaml
 requirementId: KP-GENERATE-IN-MODULE
@@ -1355,64 +1355,64 @@ evidenceRef: secure-audit-record-id
 result: PASS
 ```
 
-Đây là **mẫu evidence minh họa**. Các trường `origin`/`exportPolicy` phải được xác minh từ nguồn thật, không tự ghi nhãn mà coi là chứng minh.
+This is **illustrative evidence**. Fields like `origin`/`exportPolicy` must be verified from authoritative sources rather than self-asserted as proof.
 
-### 19.4. Design vs operating effectiveness
+### 19.4. Design vs. Operating Effectiveness
 
-**Design effectiveness:** module, key attributes và IAM được thiết kế để giữ private key non-exportable.
+**Design effectiveness:** the module, key attributes, and IAM are designed to keep private keys non-exportable.
 
-**Operating effectiveness:** trong kỳ đánh giá, **mọi signing keys trong scope** đã được tạo theo workflow đúng; không có bypass/import không kiểm soát; audit đầy đủ; negative tests và reconciliation pass.
+**Operating effectiveness:** over the evaluation period, **every signing key in scope** was generated via the proper workflow; there were no uncontrolled bypasses/imports; auditing was complete; and negative tests and reconciliations passed.
 
-Một tài liệu nói “HSM hỗ trợ non-exportable” không chứng minh mọi private key production đã được tạo bằng chế độ đó.
+Documentation stating "the HSM supports non-exportable keys" does not prove every production private key was generated in that mode.
 
 ---
 
-## 20. Case study: Sinh khóa cho nền tảng hóa đơn và thanh toán
+## 20. Case Study: Key Generation for an Invoice and Payment Platform
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một doanh nghiệp có:
+An enterprise operates:
 
-- `Invoice Service` Java 17 mã hóa hóa đơn.
-- `Payment Service` ký chứng từ thanh toán.
-- `Audit Service` xác minh và lưu chứng cứ.
-- Cloud KMS/HSM bảo vệ KEK và private signing key.
-- Nhiều tenant, môi trường `dev`, `stg`, `prod`.
-- Database lưu ciphertext và wrapped DEK theo phiên bản.
-- CI/IaC, key inventory, SIEM và backup/DR.
+- `Invoice Service` (Java 17) encrypting invoices.
+- `Payment Service` signing payment documents.
+- `Audit Service` verifying and storing evidence.
+- Cloud KMS/HSM protecting KEKs and private signing keys.
+- Multiple tenants across `dev`, `stg`, and `prod` environments.
+- A database storing ciphertexts and versioned wrapped DEKs.
+- CI/IaC, key inventory, SIEM, and backup/DR.
 
-### 20.2. Yêu cầu khóa
+### 20.2. Key Requirements
 
-| Key | Mục đích | Ranh giới yêu cầu |
+| Key | Purpose | Required Boundary |
 |---|---|---|
-| `invoice-DEK` | AES-256-GCM mã hóa từng tài liệu/nhóm dữ liệu. | Được sinh an toàn; plaintext có thể ở Java tạm thời theo policy. |
-| `invoice-KEK` | Wrap các DEK. | Sinh trong KMS/HSM, hạn chế extract và quyền unwrap. |
-| `payment-signing-key` | Ký thông điệp. | Sinh và giữ non-exportable trong HSM phù hợp; chỉ Sign qua API. |
-| `webhook-HMAC-key` | Xác minh webhook đối tác. | Sinh riêng từng trust boundary; export policy theo nơi verify. |
-| `tls-session-secret` | Bảo vệ kết nối giữa dịch vụ. | Tạo/dẫn xuất bởi TLS protocol, không tái sử dụng signing key/DEK. |
+| `invoice-DEK` | AES-256-GCM encrypting individual documents/data groups. | Generated securely; plaintext may reside temporarily in Java per policy. |
+| `invoice-KEK` | Wraps DEKs. | Generated in KMS/HSM, restricted extraction and unwrap permissions. |
+| `payment-signing-key` | Signs messages. | Generated and kept non-exportable in an appropriate HSM; Sign only via API. |
+| `webhook-HMAC-key` | Verifies partner webhooks. | Generated separately per trust boundary; export policy depends on verification location. |
+| `tls-session-secret` | Protects inter-service connections. | Generated/derived by TLS protocol; never reuse signing keys/DEKs. |
 
-### 20.3. Thiết kế đề xuất
+### 20.3. Proposed Design
 
 **Invoice Service:**
 
-1. Xác thực workload và tenant.
-2. Yêu cầu KMS GenerateDataKey hoặc dùng luồng keygen được cho phép.
-3. Nhận plaintext DEK ở Java **chỉ khi policy cho phép**.
-4. Encrypt bằng AES-GCM với nonce/AAD phù hợp.
-5. Lưu wrapped DEK + immutable KEK ref + ciphertext/tag/nonce.
-6. Không lưu raw DEK; giới hạn memory exposure.
-7. Audit key ID/version mà không log raw key.
+1. Authenticate workload and tenant.
+2. Call KMS GenerateDataKey or an approved keygen flow.
+3. Receive plaintext DEK in Java **only when permitted by policy**.
+4. Encrypt with AES-GCM using appropriate nonce/AAD.
+5. Store wrapped DEK + immutable KEK ref + ciphertext/tag/nonce.
+6. Never persist raw DEK; minimize memory exposure.
+7. Audit key ID/version without logging raw keys.
 
 **Payment Service:**
 
-1. Provisioner có quyền tạo signing key đúng spec ở HSM.
-2. Kiểm tra non-exportability, key ID/version, algorithm, owner và audit.
-3. Public key được liên kết với workload identity/PKI.
-4. Payment Service chỉ có quyền `Sign` theo key cụ thể và operation policy.
-5. Mỗi request Sign phải kiểm tra quyền nghiệp vụ; có thể cần approval hoặc record signing context.
-6. Rotate signing key theo cryptoperiod và giữ ability verify chứng cứ lịch sử.
+1. Provisioner is authorized to generate signing keys per spec in the HSM.
+2. Verify non-exportability, key ID/version, algorithm, owner, and audit.
+3. Bind the public key to workload identity/PKI.
+4. Payment Service holds only `Sign` permission on specific keys and operation policies.
+5. Every Sign request checks business authorization; may require approval or signing context records.
+6. Rotate signing keys per cryptoperiod while preserving historical verification capability.
 
-### 20.4. Sơ đồ ranh giới
+### 20.4. Boundary Diagram
 
 ```mermaid
 flowchart TB
@@ -1427,200 +1427,200 @@ flowchart TB
     HSM --> Inv
 ```
 
-Mũi tên `plaintext DEK + wrapped DEK` nhấn mạnh **DEK đã ra khỏi KMS boundary** theo API. Ngược lại, Sign trả **signature**, không trả private key.
+The `plaintext DEK + wrapped DEK` arrow highlights that **the DEK has left the KMS boundary** per the API. Conversely, Sign returns a **signature**, not the private key.
 
-### 20.5. Kiểm thử chấp nhận
+### 20.5. Acceptance Tests
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 |---|---|
-| Tạo `payment-signing-key` đúng policy | HSM key object non-exportable, audit và inventory đầy đủ. |
-| Thử tạo signing key software khi HSM offline | Bị từ chối, không fallback. |
-| Tenant-A yêu cầu dùng key Tenant-B | Bị chặn bởi app authz và KMS/IAM. |
-| Invoice dùng KEK đúng | Wrapped DEK và ciphertext decrypt được theo key version/AAD. |
-| Sai AAD hoặc ciphertext bị sửa | AES-GCM decryption thất bại. |
-| Ghi DEK vào error log | Test log redaction fail; cần sửa ứng dụng. |
-| Rotate KEK | Wrapped DEK migration được kiểm chứng; ciphertext vẫn đọc được. |
-| DEK bị lộ | Sinh DEK mới, re-encrypt dữ liệu theo phạm vi; rewrap không đủ. |
-| Signing key bị compromised | Revoke/replace, đánh giá chữ ký/chứng cứ lịch sử và phiên đang hoạt động. |
-| Key tạo thành công nhưng API timeout | Reconcile orphaned key bằng audit/provider ID, không retry mù. |
-| Khôi phục backup | Đúng key versions và dữ liệu mẫu decrypt/verify được. |
+| Generate `payment-signing-key` per policy | Non-exportable HSM key object, complete audit and inventory. |
+| Attempt software signing keygen while HSM is offline | Rejected, no fallback. |
+| Tenant-A requests to use Tenant-B's key | Blocked by app authz and KMS/IAM. |
+| Invoice using valid KEK | Wrapped DEK and ciphertext decrypt properly per key version/AAD. |
+| Wrong AAD or modified ciphertext | AES-GCM decryption fails. |
+| Writing DEK into error logs | Log redaction test fails; application must be fixed. |
+| Rotate KEK | Wrapped DEK migration verified; ciphertext remains readable. |
+| Compromised DEK | Generate new DEK, re-encrypt data in scope; rewrapping is insufficient. |
+| Compromised signing key | Revoke/replace, assess historical signatures/evidence and active sessions. |
+| Key created successfully but API timed out | Reconcile orphaned key via audit/provider ID, no blind retry. |
+| Backup restore | Correct key versions and sample data decrypt/verify cleanly. |
 
-### 20.6. Bài học từ case study
+### 20.6. Lessons from the Case Study
 
-Không có một đáp án “mọi khóa đều phải non-exportable” cho tất cả tác vụ:
+There is no single answer "every key must be non-exportable" for every task:
 
-- Một **HSM signing key** cần giữ bí mật và thực hiện `Sign` bên trong module.
-- Một **KMS KEK** cần được bảo vệ khỏi export không cần thiết.
-- Một **DEK phục vụ AES-GCM tại ứng dụng** có thể cố ý xuất plaintext từ KMS trong thời gian ngắn.
-- Một **ephemeral TLS key** thuộc giao thức thiết lập khóa và key schedule riêng.
+- An **HSM signing key** must stay secret and execute `Sign` inside the module.
+- A **KMS KEK** must be protected from unnecessary export.
+- A **DEK for application-level AES-GCM** may intentionally be exported in plaintext from KMS briefly.
+- An **ephemeral TLS key** belongs to the key-establishment protocol and its own key schedule.
 
-Thiết kế tốt đòi **ranh giới và policy cho từng key purpose**, không gắn một nhãn chung “được tạo trong HSM” rồi bỏ qua đường đi của secret.
+Good design requires **a boundary and policy for each key purpose**, rather than slapping a blanket "generated in HSM" label and ignoring the secret's path.
 
 ---
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tiếp cận đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Gọi `new SecureRandom()` rồi nói key đã sinh trong HSM | Nhầm ranh giới lưu secret | Kiểm chứng provider/module thực tế |
-| Coi KMS `GenerateDataKey` đảm bảo DEK không rời module | Plaintext DEK có thể ở JVM | Xác định API output, memory/authorization controls |
-| Import key vào HSM rồi nói “chưa từng tồn tại bên ngoài” | Sai provenance, bỏ sót bản sao | Lưu `origin=IMPORTED` và đánh giá nguồn |
-| Dùng PRNG không mật mã để tạo key rồi wrap bằng KMS | Key vẫn dễ đoán | Approved CSPRNG/DRBG ngay từ nguồn |
-| Dùng `getEncoded()==null` làm chứng nhận non-exportable | Có thể hiểu sai API/provider | Xác minh HSM key attributes và policy |
-| Coi sensitive đồng nghĩa không extractable | Có thể tồn tại export/wrap path | Hiểu các attributes riêng |
-| Cho key `Sign` và `Decrypt` mọi nơi | Tăng blast radius và lạm dụng | Allowed operations tách theo purpose |
-| Chỉ có key label/alias, không có immutable ID/version | Khó truy vết/giải mã lịch sử | Key registry với mapping bất biến |
-| Không chặn fallback HSM→software | Private key có thể xuất trong RAM | Fail closed khi non-exportability bắt buộc |
-| Coi FIPS logo là compliance toàn hệ thống | Sai boundary/approved mode | Kiểm tra CMVP/Security Policy và cấu hình thực |
-| Test entropy bằng histogram output | Không chứng minh seed bất khả dự đoán | Đánh giá entropy source/DRBG/provider |
-| Dùng key AES-256 nhưng nonce GCM lặp | Phá bảo đảm AEAD | Nonce uniqueness và usage limits |
-| Sinh DEK đúng nhưng lưu raw DEK cạnh ciphertext | Mất tính bí mật dữ liệu | Wrapped DEK và least privilege |
-| Non-exportable key có quyền Sign quá rộng | Attacker vẫn có thể lạm dụng signing oracle | IAM, operation authorization và audit |
-| Không kiểm tra key persistence | Key mất sau session/restart | Token object/session object policy |
-| Retry `CreateKey` mù sau timeout | Orphaned keys, lệch inventory | Idempotency/reconciliation |
-| KMS rotate KEK nhưng coi mọi DEK đã đổi | Wrapped DEK cũ vẫn tồn tại | Dependency catalog + rewrap test |
-| Rewrap DEK đã bị lộ | DEK không trở nên bí mật lại | DEK rotation và re-encryption |
-| Xóa key trước khi kiểm tra backup | Có thể mất dữ liệu vĩnh viễn | Deletion gate và DR test |
-| Không audit GenerateKey/Sign/Decrypt | Không truy nguyên quyền và sự cố | Audit immutable/retained đúng policy |
-| Coi TPM là HSM tổng quát | Sai khả năng/giới hạn phần cứng | Chọn module theo purpose/capabilities |
-| Ghi raw keys để audit | Tạo bản sao lộ bí mật | Chỉ log key ID, version, actor, result |
+| Calling `new SecureRandom()` and claiming the key was generated in an HSM | Confuses secret storage boundaries | Verify the actual provider/module |
+| Assuming KMS `GenerateDataKey` guarantees the DEK never leaves the module | Plaintext DEK may reside in the JVM | Check API output and memory/authorization controls |
+| Importing a key into an HSM and claiming it "never existed outside" | False provenance, missed copies | Record `origin=IMPORTED` and evaluate the source |
+| Using a non-cryptographic PRNG to generate a key then wrapping it with KMS | Key remains predictable | Approved CSPRNG/DRBG right from the source |
+| Using `getEncoded()==null` as proof of non-exportability | Can misread API/provider behavior | Verify HSM key attributes and policies |
+| Equating sensitive with non-extractable | Export/wrap paths may still exist | Understand distinct attributes |
+| Granting `Sign` and `Decrypt` everywhere | Increases blast radius and abuse | Separate allowed operations by purpose |
+| Tracking only key labels/aliases without immutable IDs/versions | Hard to trace/decrypt historical data | Key registry with immutable mappings |
+| Failing to block HSM→software fallback | Private key may appear in RAM | Fail closed when non-exportability is mandatory |
+| Treating a FIPS logo as system-wide compliance | Wrong boundary/approved mode | Check CMVP/Security Policy and actual configuration |
+| Testing entropy via output histograms | Does not prove seed unpredictability | Evaluate entropy source/DRBG/provider |
+| Using AES-256 key with repeated GCM nonces | Breaks AEAD guarantees | Nonce uniqueness and usage limits |
+| Generating a valid DEK but storing raw DEK alongside ciphertext | Loses data confidentiality | Wrapped DEKs and least privilege |
+| Non-exportable key with overly broad Sign permissions | Attacker can still abuse a signing oracle | IAM, operation authorization, and auditing |
+| Not checking key persistence | Key disappears after session/restart | Token object vs. session object policy |
+| Blindly retrying `CreateKey` after timeout | Orphaned keys, inventory drift | Idempotency/reconciliation |
+| Rotating a KMS KEK and assuming all DEKs changed | Old wrapped DEKs still exist | Dependency catalog + rewrap tests |
+| Rewrapping a compromised DEK | DEK does not become secret again | DEK rotation and re-encryption |
+| Deleting a key before checking backups | Potential permanent data loss | Deletion gate and DR tests |
+| Not auditing GenerateKey/Sign/Decrypt | Cannot trace privileges or incidents | Immutable/retained audit per policy |
+| Treating a TPM as a general-purpose HSM | Mismatched hardware capabilities/limits | Select modules by purpose/capabilities |
+| Logging raw keys for auditability | Creates secret leakage copies | Log only key ID, version, actor, result |
 
 ---
 
-## 22. Checklist production: Sinh key trong cryptographic module
+## 22. Production Checklist: Key Generation in a Cryptographic Module
 
-### Lựa chọn và kiểm định module
+### Module Selection and Verification
 
-- [ ] Xác định cryptographic boundary, module/provider/firmware cụ thể.
-- [ ] Kiểm tra thuật toán, key sizes và key generation capabilities phù hợp.
-- [ ] Xác minh entropy source, DRBG và health behavior theo tài liệu/provider.
-- [ ] Nếu cần FIPS, xác minh certificate, approved mode và security policy áp dụng.
-- [ ] Không mặc định mọi KMS/HSM key đều non-exportable hoặc mọi thao tác đều nằm trong module.
-- [ ] Có quy trình cấu hình, patch và kiểm tra module version.
+- [ ] Define the cryptographic boundary and exact module/provider/firmware.
+- [ ] Verify appropriate algorithms, key sizes, and key generation capabilities.
+- [ ] Verify entropy source, DRBG, and health behavior per documentation/provider.
+- [ ] If FIPS is required, verify the certificate, approved mode, and applicable security policy.
+- [ ] Never assume every KMS/HSM key is non-exportable or every operation stays inside the module.
+- [ ] Establish procedures to configure, patch, and verify module versions.
 
-### Provisioning và key attributes
+### Provisioning and Key Attributes
 
-- [ ] Request có owner, purpose, environment, tenant và thuật toán được duyệt.
-- [ ] Chỉ principal có quyền mới được GenerateKey/GenerateKeyPair.
-- [ ] Key usage attributes và export policy được thiết lập đúng lúc tạo.
-- [ ] Private signing keys và KEK quan trọng non-exportable nếu policy yêu cầu.
-- [ ] Kiểm tra metadata/readback sau tạo, lưu immutable key ID/version.
-- [ ] Không xuất raw key chỉ để xác nhận key length/algorithm.
-- [ ] Không nhầm generated, derived, imported và unwrapped.
-- [ ] Có cơ chế idempotency hoặc reconciliation nếu provisioning timeout.
+- [ ] Requests include approved owner, purpose, environment, tenant, and algorithm.
+- [ ] Only authorized principals may call GenerateKey/GenerateKeyPair.
+- [ ] Key usage attributes and export policies are set at creation time.
+- [ ] Private signing keys and critical KEKs are non-exportable when policy requires.
+- [ ] Perform post-creation metadata/readback checks; record immutable key ID/version.
+- [ ] Never export raw keys solely to confirm key length/algorithm.
+- [ ] Do not confuse generated, derived, imported, and unwrapped keys.
+- [ ] Implement idempotency or reconciliation on provisioning timeouts.
 
-### Ứng dụng và envelope encryption
+### Application and Envelope Encryption
 
-- [ ] Rõ key nào được phép xuất plaintext DEK vào JVM.
-- [ ] Có least privilege cho `GenerateDataKey`, `Decrypt`, `Sign`, `Wrap` và `CreateKey`.
-- [ ] Tenant/resource và allowed purpose lấy từ context đã xác thực.
-- [ ] Không cho client tự chọn arbitrary key handle qua backend có quyền cao.
-- [ ] DEK dùng AES-GCM đúng nonce/AAD/tag/usage limits.
-- [ ] Lưu wrapped DEK + key reference, không lưu raw DEK cạnh ciphertext.
-- [ ] Không ghi secret vào log, trace, crash report hoặc database.
-- [ ] Khi HSM offline, không fallback thành keygen yếu hoặc export trái chính sách.
+- [ ] Explicitly identify which keys may enter the JVM as plaintext DEKs.
+- [ ] Enforce least privilege for `GenerateDataKey`, `Decrypt`, `Sign`, `Wrap`, and `CreateKey`.
+- [ ] Derive tenant/resource and allowed purpose from authenticated context.
+- [ ] Never let clients choose arbitrary key handles through a privileged backend.
+- [ ] Use DEKs with AES-GCM enforcing proper nonce/AAD/tag/usage limits.
+- [ ] Store wrapped DEK + key reference; never store raw DEK alongside ciphertext.
+- [ ] Never write secrets to logs, traces, crash reports, or databases.
+- [ ] When HSM is offline, never fall back to weak keygen or policy-violating export.
 
-### Vòng đời và vận hành
+### Lifecycle and Operations
 
-- [ ] Có inventory của key origin, algorithm, size, purpose, state, version.
-- [ ] Keygen, key policy changes, import/restore và key usage có audit.
-- [ ] Rotation phân biệt alias cutover, KEK rewrap, DEK re-encryption và signing key rotation.
-- [ ] Có kế hoạch disable/revoke/delete và dependency gate.
-- [ ] Backup/DR kiểm chứng ability decrypt/verify dữ liệu lịch sử.
-- [ ] Có health metrics, quota monitoring, latency và incident runbook.
-- [ ] Có negative tests non-exportability, cross-tenant và no-fallback.
-- [ ] Có review định kỳ orphaned keys, overprivileged grants và metadata drift.
-
----
-
-## 23. Câu hỏi tự kiểm tra
-
-**Câu 1.** Vì sao `KeyGenerator.getInstance("AES")` trong Java không chứng minh key được sinh trong HSM?
-
-**Gợi ý:** JCA chọn provider theo cấu hình; thao tác có thể chạy trong phần mềm. Phải xác minh provider/module và key attributes.
-
-**Câu 2.** Một KMS trả plaintext DEK và wrapped DEK cho Java. Có thể tuyên bố DEK chưa rời KMS boundary không?
-
-**Gợi ý:** không. Plaintext DEK đã xuất sang ứng dụng theo API contract, cần memory security và least privilege.
-
-**Câu 3.** HSM tạo private key non-exportable. Attacker có thể lạm dụng khóa nếu nắm được credential `Sign` không?
-
-**Gợi ý:** có thể. Non-exportability không thay thế IAM, application authorization và audit.
-
-**Câu 4.** Một private key được import vào HSM rồi đánh dấu non-exportable. Có thể khẳng định không từng tồn tại ngoài HSM không?
-
-**Gợi ý:** không. Origin phải ghi là imported và đánh giá bản sao/nguồn bên ngoài.
-
-**Câu 5.** `CKA_SENSITIVE` và `CKA_EXTRACTABLE` có đồng nghĩa không?
-
-**Gợi ý:** không. Một thuộc tính liên quan bảo vệ tính nhạy cảm, thuộc tính kia về khả năng xuất key theo mechanisms và policy.
-
-**Câu 6.** Vì sao output key 256 bit từ `SHA256(timestamp)` không đáp ứng yêu cầu sinh DEK ngẫu nhiên mạnh?
-
-**Gợi ý:** entropy thấp của input vẫn thấp; hash không tự tạo ra nguồn bí mật 256 bit.
-
-**Câu 7.** Lý do cần kiểm tra session object và token object khi tạo HSM key?
-
-**Gợi ý:** ảnh hưởng persistence/lifetime; key có thể mất khi session kết thúc nếu tạo không đúng thuộc tính.
-
-**Câu 8.** HSM có chứng nhận FIPS 140-3. Vậy toàn bộ Java app tự động đạt tuân thủ FIPS không?
-
-**Gợi ý:** không. Cần đúng module/version/approved mode và mọi luồng mật mã trong scope phù hợp policy.
-
-**Câu 9.** Tại sao cần idempotency trong CreateKey provisioning?
-
-**Gợi ý:** HSM có thể tạo thành công nhưng response bị mất; retry mù sinh orphaned keys và lệch inventory.
-
-**Câu 10.** Thay KEK mới có tự thay DEK hoặc ciphertext dữ liệu cũ không?
-
-**Gợi ý:** không. KEK rotation có thể chỉ yêu cầu rewrap; nếu đổi DEK phải re-encrypt tương ứng.
-
-**Câu 11.** Nếu raw DEK bị lộ, chỉ bọc nó bằng KEK non-exportable mạnh có đủ không?
-
-**Gợi ý:** không. DEK vẫn bị lộ, cần sinh lại key và mã hóa lại dữ liệu theo tác động.
-
-**Câu 12.** Khi signer private key non-exportable được tạo, public key có thể công khai không?
-
-**Gợi ý:** có thể, nhưng phải được ràng buộc với đúng identity/PKI. Public key không tự chứng minh trust.
-
-**Câu 13.** Một dịch vụ dev bị client yêu cầu sử dụng HSM key production. Control cần ở đâu?
-
-**Gợi ý:** server-side authorization, resource registry và KMS/HSM IAM; không dựa vào tên/key ID do client khai.
-
-**Câu 14.** Vì sao `getEncoded() == null` chưa đủ chứng minh module-backed non-exportability?
-
-**Gợi ý:** JCA encoding behavior không bao quát mọi attributes, provider paths hoặc provenance. Cần metadata/controlled tests từ module.
-
-**Câu 15.** Vì sao key generation đúng nhưng vẫn có thể mất dữ liệu vĩnh viễn?
-
-**Gợi ý:** xóa key version/KEK trước khi migrate wrapped DEKs, backup không khôi phục được hoặc registry không giữ key references lịch sử.
+- [ ] Maintain an inventory of key origin, algorithm, size, purpose, state, and version.
+- [ ] Audit keygen, key policy changes, import/restore, and key usage.
+- [ ] Rotation distinguishes alias cutover, KEK rewrap, DEK re-encryption, and signing key rotation.
+- [ ] Establish disable/revoke/delete plans and dependency gates.
+- [ ] Backup/DR verifies ability to decrypt/verify historical data.
+- [ ] Maintain health metrics, quota monitoring, latency tracking, and incident runbooks.
+- [ ] Implement negative tests for non-exportability, cross-tenant access, and no-fallback.
+- [ ] Periodically review orphaned keys, overprivileged grants, and metadata drift.
 
 ---
 
-## 24. Tổng kết
+## 23. Self-Check Questions
 
-**Sinh key trong cryptographic module** là một quyết định **kiến trúc và ranh giới tin cậy**, không chỉ là lựa chọn API. Mô-đun có thể cung cấp CSPRNG/DRBG, key generation, key objects/handles và các thuộc tính bảo vệ, nhưng ứng dụng vẫn phải quản lý **IAM, purpose, metadata, lifecycle, audit và những secret thực sự đi qua host memory**.
+**Question 1.** Why does `KeyGenerator.getInstance("AES")` in Java not prove a key was generated inside an HSM?
 
-Để triển khai đúng:
+**Hint:** JCA selects a provider from configuration; the operation may run in software. You must verify the provider/module and key attributes.
 
-1. **Định nghĩa loại khóa và yêu cầu boundary:** KEK, DEK, signing key, HMAC hay key agreement.
-2. **Xác minh module và keygen source:** entropy/DRBG, thuật toán, parameter set, firmware/provider, FIPS scope nếu bắt buộc.
-3. **Thiết lập key attributes khi tạo:** usage, sensitivity, extractability, persistence, ownership và version.
-4. **Không nhầm keygen với import/derive/unwrap**, cũng không nhầm HSM non-exportable với API KMS trả plaintext DEK.
-5. **Bảo vệ toàn vòng đời:** provisioning, IAM, audit, rotation, revoke, deletion, backup/DR và negative tests.
-6. **Không coi module thay thế application security:** AES-GCM nonce/AAD, tenant authorization, TLS handshake/replay protection và memory hygiene vẫn cần thiết.
+**Question 2.** A KMS returns a plaintext DEK and a wrapped DEK to Java. Can you claim the DEK never left the KMS boundary?
 
-Một hệ thống có thể tạo private key **không xuất được khỏi HSM**, dùng KMS để **sinh plaintext DEK có kiểm soát** và vận hành Java 17 một cách an toàn — nếu từng loại key có **mô hình đe dọa và luồng dữ liệu được mô tả chính xác**.
+**Hint:** No. The plaintext DEK was exported to the application per the API contract, requiring memory security and least privilege.
 
-### Tài liệu nền
+**Question 3.** An HSM creates a non-exportable private key. Can an attacker abuse the key if they obtain `Sign` credentials?
 
-- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — yêu cầu an toàn module và ranh giới kiểm định.
-- **NIST SP 800-133 Rev. 2**, *Recommendation for Cryptographic Key Generation* — nguyên tắc sinh key theo mục đích và nguồn ngẫu nhiên.
-- **NIST SP 800-90A Rev. 1**, *Recommendation for Random Number Generation Using Deterministic Random Bit Generators* — họ DRBG.
-- **NIST SP 800-90B**, *Recommendation for the Entropy Sources Used for Random Bit Generation* — entropy source và health tests.
-- **NIST SP 800-90C**, *Recommendation for Random Bit Generator (RBG) Constructions* — kết hợp nguồn entropy và cơ chế sinh.
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — security strength, cryptoperiod và vòng đời khóa.
-- **PKCS #11 (Cryptoki) specification** — key objects, attributes, session/token objects và các thao tác GenerateKey/GenerateKeyPair.
-- **Java SE 17 API**, *JCA/JCE Provider, KeyGenerator, KeyPairGenerator, SecureRandom* — giao diện và hành vi phụ thuộc provider.
-- **OWASP Key Management Cheat Sheet** — nguồn key, HSM/KMS, IAM, lifecycle và audit.
-- **OWASP Cryptographic Storage Cheat Sheet** — envelope encryption, AEAD và bảo vệ dữ liệu mã hóa.
+**Hint:** Yes. Non-exportability does not replace IAM, application authorization, and auditing.
+
+**Question 4.** A private key is imported into an HSM and marked non-exportable. Can you assert it never existed outside the HSM?
+
+**Hint:** No. Its origin must be recorded as imported, and external copies/sources must be evaluated.
+
+**Question 5.** Are `CKA_SENSITIVE` and `CKA_EXTRACTABLE` synonymous?
+
+**Hint:** No. One attribute relates to protecting sensitivity, while the other governs whether the key may be exported under mechanisms and policy.
+
+**Question 6.** Why does a 256-bit output from `SHA256(timestamp)` fail to meet the requirements for generating a strong random DEK?
+
+**Hint:** Low input entropy remains low; hashing cannot create a 256-bit secret source out of nothing.
+
+**Question 7.** Why check session objects versus token objects when creating HSM keys?
+
+**Hint:** It affects persistence/lifetime; a key can vanish when the session closes if created with the wrong attributes.
+
+**Question 8.** An HSM holds a FIPS 140-3 certificate. Does that make the entire Java app automatically FIPS compliant?
+
+**Hint:** No. You need the right module/version/approved mode and every cryptographic flow in scope aligned with policy.
+
+**Question 9.** Why is idempotency needed in CreateKey provisioning?
+
+**Hint:** The HSM may succeed in creating the key while the response is lost; blind retries spawn orphaned keys and inventory drift.
+
+**Question 10.** Does rotating to a new KEK automatically change old DEKs or old data ciphertexts?
+
+**Hint:** No. KEK rotation may only require rewrapping; changing DEKs requires corresponding re-encryption.
+
+**Question 11.** If a raw DEK is compromised, is wrapping it under a strong non-exportable KEK enough?
+
+**Hint:** No. The DEK remains compromised; you must generate a new key and re-encrypt affected data.
+
+**Question 12.** When a non-exportable signer private key is generated, can the public key be made public?
+
+**Hint:** Yes, provided it is bound to the right identity/PKI. A public key does not prove trust on its own.
+
+**Question 13.** A dev service receives a client request asking to use a production HSM key. Where must controls live?
+
+**Hint:** Server-side authorization, trusted resource registry, and KMS/HSM IAM; never rely on a client-supplied name/key ID.
+
+**Question 14.** Why is `getEncoded() == null` insufficient to prove module-backed non-exportability?
+
+**Hint:** JCA encoding behavior does not cover all attributes, provider paths, or provenance. You need metadata/controlled tests from the module.
+
+**Question 15.** Why can proper key generation still lead to permanent data loss?
+
+**Hint:** Deleting a key version/KEK before migrating wrapped DEKs, unrecoverable backups, or a registry lacking historical key references.
+
+---
+
+## 24. Summary
+
+**Key generation in a cryptographic module** is an **architectural and trust-boundary decision**, not merely an API choice. A module can provide CSPRNG/DRBG, key generation, key objects/handles, and protective attributes, yet the application must still manage **IAM, purpose, metadata, lifecycle, auditing, and any secrets that enter host memory**.
+
+To implement this properly:
+
+1. **Define key types and boundary requirements:** KEK, DEK, signing key, HMAC, or key agreement.
+2. **Verify the module and keygen source:** entropy/DRBG, algorithms, parameter sets, firmware/provider, and FIPS scope if mandatory.
+3. **Set key attributes at creation time:** usage, sensitivity, extractability, persistence, ownership, and version.
+4. **Do not confuse keygen with import/derive/unwrap**, nor confuse non-exportable HSM keys with KMS APIs returning plaintext DEKs.
+5. **Protect the full lifecycle:** provisioning, IAM, auditing, rotation, revocation, deletion, backup/DR, and negative tests.
+6. **Do not treat the module as a substitute for application security:** AES-GCM nonces/AAD, tenant authorization, TLS handshake/replay protection, and memory hygiene remain essential.
+
+A system can create private keys **that cannot be exported from an HSM**, use KMS to **generate plaintext DEKs under control**, and run Java 17 safely — provided each key type has an **accurately described threat model and data flow**.
+
+### Foundational References
+
+- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — module security requirements and validation boundaries.
+- **NIST SP 800-133 Rev. 2**, *Recommendation for Cryptographic Key Generation* — principles for purpose-based key generation and randomness sources.
+- **NIST SP 800-90A Rev. 1**, *Recommendation for Random Number Generation Using Deterministic Random Bit Generators* — DRBG families.
+- **NIST SP 800-90B**, *Recommendation for the Entropy Sources Used for Random Bit Generation* — entropy sources and health tests.
+- **NIST SP 800-90C**, *Recommendation for Random Bit Generator (RBG) Constructions* — combining entropy sources and generation mechanisms.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — security strength, cryptoperiods, and key lifecycle.
+- **PKCS #11 (Cryptoki) specification** — key objects, attributes, session/token objects, and GenerateKey/GenerateKeyPair operations.
+- **Java SE 17 API**, *JCA/JCE Provider, KeyGenerator, KeyPairGenerator, SecureRandom* — interfaces and provider-dependent behavior.
+- **OWASP Key Management Cheat Sheet** — key sources, HSM/KMS, IAM, lifecycle, and auditing.
+- **OWASP Cryptographic Storage Cheat Sheet** — envelope encryption, AEAD, and protecting encrypted data.

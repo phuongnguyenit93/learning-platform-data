@@ -1,91 +1,91 @@
-# SSO cho partner trong vòng đời danh tính IAM
+# Partner SSO in the IAM Identity Lifecycle
 
-**SSO cho partner** (*Partner Single Sign-On*) là mô hình cho phép nhân viên của doanh nghiệp đối tác truy cập cổng B2B hoặc ứng dụng của tổ chức cung cấp dịch vụ thông qua hệ thống xác thực liên kết, thay vì phải dùng mật khẩu riêng cho từng ứng dụng. Thường doanh nghiệp đối tác vận hành **Identity Provider (IdP)**, còn tổ chức cung cấp ứng dụng vận hành **Relying Party (RP)** hoặc **Service Provider (SP)**.
+**Partner SSO** (*Partner Single Sign-On*) is a model that lets employees of partner organizations access a service provider's B2B portal or applications through federated authentication rather than maintaining separate passwords per application. Typically, the partner organization operates the **Identity Provider (IdP)**, while the application-providing organization operates the **Relying Party (RP)** or **Service Provider (SP)**.
 
-Trong **Identity and Access Management (IAM)**, mục tiêu không chỉ là đăng nhập thuận tiện. SSO cho partner phải giới hạn **đúng tổ chức, đúng cá nhân, đúng tài nguyên, đúng thời hạn hợp đồng** và có khả năng thu hồi khi thay đổi quan hệ. Mô hình **Joiner–Mover–Leaver (JML)** cần áp dụng cho danh tính ngoài tổ chức, phối hợp với **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán** để giảm quyền truy cập tồn dư.
+In **Identity and Access Management (IAM)**, the goal is not merely convenient login. Partner SSO must restrict access to **the right organization, right individual, right resources, right contract duration**, and support revocation when relationships change. The **Joiner–Mover–Leaver (JML)** model must extend to external identities, coordinating with **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing** to curb residual access.
 
-## 1. Partner SSO khác SSO cho nhân viên nội bộ như thế nào?
+## 1. How Does Partner SSO Differ from Internal Employee SSO?
 
-| Tiêu chí | SSO nhân viên | SSO cho partner |
+| Criterion | Employee SSO | Partner SSO |
 | --- | --- | --- |
-| Nguồn quan hệ có thẩm quyền | Thường là HRIS của doanh nghiệp | Hợp đồng B2B, sponsor, đối tác và sự kiện từ phía partner |
-| Nơi xác thực | IdP doanh nghiệp | IdP của partner, IdP trung gian hoặc tài khoản B2B được quản lý |
-| Chủ sở hữu quyền tại ứng dụng | Bộ phận nội bộ, application/data owner | Chủ sở hữu dịch vụ tại bên cung cấp và sponsor hợp đồng |
-| Nhóm quyền | Vai trò nhân viên nội bộ | Vai trò partner, tenant, dự án, dữ liệu hợp đồng |
-| Thu hồi | Sự kiện Leaver nội bộ | Partner báo nghỉ việc, sponsor rút quyền, hợp đồng/dự án hết hạn |
-| Rủi ro nổi bật | Quyền tích lũy sau Mover | Trust sai tenant, thiếu thông báo Leaver, account/phiên tồn dư |
+| Authoritative relationship source | Usually the enterprise's HRIS | B2B contracts, sponsors, partners, and partner-side events |
+| Authentication location | Enterprise IdP | Partner's IdP, broker IdP, or managed B2B accounts |
+| App permission owner | Internal departments, application/data owner | Service owner on provider side and contract sponsor |
+| Permission sets | Internal employee roles | Partner roles, tenants, projects, contractual data |
+| Revocation | Internal Leaver events | Partner reports departure, sponsor withdraws access, contract/project expires |
+| Prominent risks | Privilege creep post-Mover | Wrong-tenant trust, missing Leaver notices, residual accounts/sessions |
 
-Điểm khác biệt lớn nhất là **doanh nghiệp cung cấp dịch vụ không trực tiếp kiểm soát toàn bộ vòng đời nhân sự của partner**. Việc đối tác xác thực thành công một người chỉ chứng minh yêu cầu đến từ một danh tính được đối tác quản lý; nó **không tự chứng minh người đó đang được phép truy cập dữ liệu của bên cung cấp**.
+The biggest difference is that **the service provider does not directly control the partner's full HR lifecycle**. A partner successfully authenticating someone only proves the request came from a partner-managed identity; it **does not by itself prove that person is permitted to access the provider's data**.
 
-Ví dụ, doanh nghiệp A cho doanh nghiệp B tham gia dự án phân phối. Nhân viên của B đăng nhập bằng IdP của B, nhưng A vẫn phải kiểm tra người đó có nằm trong danh sách người được bảo trợ (*sponsored users*), hợp đồng còn hiệu lực và quyền đọc đơn hàng có đúng khu vực.
+For example, Enterprise A lets Enterprise B participate in a distribution project. B's employees log in using B's IdP, yet A must still verify the person is on the *sponsored users* list, the contract remains active, and order-reading permissions match the assigned region.
 
-## 2. Kiến trúc và các vai trò cần xác định
+## 2. Architecture and Roles to Define
 
-- **Partner IdP:** xác thực người dùng của đối tác, thực thi MFA và phát hành assertion/token theo quan hệ tin cậy.
-- **Ứng dụng B2B/RP/SP:** tiếp nhận kết quả xác thực, kiểm tra giao thức, liên kết subject với account và tạo phiên.
-- **Sponsor:** người hoặc nhóm tại tổ chức cung cấp dịch vụ chịu trách nhiệm nhu cầu truy cập của partner.
-- **Application/data owner:** phê duyệt chức năng, tập dữ liệu và phạm vi tài nguyên mà partner được dùng.
-- **IAM/IGA:** quản lý onboarding, mapping, entitlement, thời hạn, rà soát và thu hồi.
-- **SCIM/connector:** đồng bộ account/group khi được hỗ trợ; không phải giao thức đăng nhập.
-- **Policy enforcement point:** kiểm tra quyền thực thi tại ứng dụng hoặc API đích theo RBAC/ABAC.
+- **Partner IdP:** authenticates partner users, enforces MFA, and issues assertions/tokens per trust relationship.
+- **B2B App/RP/SP:** receives authentication results, validates protocol, links subjects to accounts, and creates sessions.
+- **Sponsor:** person or group inside the service-providing org accountable for the partner's access need.
+- **Application/data owner:** approves functions, datasets, and resource scopes the partner may use.
+- **IAM/IGA:** manages onboarding, mapping, entitlements, expirations, reviews, and revocation.
+- **SCIM/connector:** syncs accounts/groups when supported; not a login protocol.
+- **Policy enforcement point:** enforces execution rights at target apps or APIs via RBAC/ABAC.
 
 ```mermaid
 flowchart LR
-    U[Nhân viên đối tác] --> P[Partner IdP]
-    P -->|OIDC / SAML| A[Cổng B2B / RP]
-    C[Hợp đồng + sponsor + IAM/IGA] -->|Quyền mục tiêu| A
-    C -->|SCIM / connector nếu có| T[Account và nhóm đích]
-    A --> E[API / tài nguyên dự án]
+    U[Partner employee] --> P[Partner IdP]
+    P -->|OIDC / SAML| A[B2B Portal / RP]
+    C[Contract + sponsor + IAM/IGA] -->|Target permissions| A
+    C -->|SCIM / connector if present| T[Target accounts and groups]
+    A --> E[APIs / project resources]
     T --> E
-    E --> X[RBAC / ABAC và audit]
+    E --> X[RBAC / ABAC and audit]
 ```
 
-Sơ đồ phân biệt **luồng xác thực** từ partner IdP và **luồng cấp quyền** do tổ chức sở hữu ứng dụng kiểm soát. Một số hệ thống sử dụng **identity broker** hoặc IdP trung gian để gom nhiều IdP đối tác; khi đó phải quản lý thêm cấu hình issuer, ánh xạ claim và ranh giới tin cậy ở từng chặng.
+The diagram separates the **authentication flow** from the partner IdP and the **authorization flow** controlled by the application-owning organization. Some systems use an **identity broker** or intermediate IdP to aggregate multiple partner IdPs; that adds issuer config, claim transformation, and trust boundary management at every hop.
 
-## 3. Chọn mô hình liên kết danh tính
+## 3. Choosing an Identity-Linking Model
 
-### Mô hình 1 — Federation trực tiếp
+### Model 1 — Direct federation
 
-Ứng dụng B2B tin cậy trực tiếp IdP của từng partner. Mô hình này phù hợp khi số partner vừa phải hoặc các bên có khả năng vận hành chuẩn OIDC/SAML nhất quán. Cần quản lý cấu hình, khóa ký, metadata và sự cố của từng IdP.
+The B2B app directly trusts each partner's IdP. Suitable when partner counts are moderate or parties consistently run standard OIDC/SAML. Requires managing configs, signing keys, metadata, and incidents for each IdP.
 
-### Mô hình 2 — Federation qua identity broker
+### Model 2 — Federation via identity broker
 
-Ứng dụng chỉ làm việc với một broker. Broker thiết lập quan hệ với IdP của nhiều partner và chuyển tiếp kết quả đăng nhập theo chính sách. Mô hình giúp giảm số tích hợp ở ứng dụng nhưng tăng yêu cầu bảo vệ broker, ánh xạ đúng issuer/subject và ngăn nhầm tenant.
+The app works with a single broker. The broker establishes relationships with multiple partner IdPs and forwards login outcomes per policy. This reduces per-app integrations, yet increases requirements for protecting the broker, mapping issuers/subjects accurately, and preventing tenant mix-ups.
 
-### Mô hình 3 — Tài khoản B2B được quản lý
+### Model 3 — Managed B2B accounts
 
-Trong trường hợp partner chưa có IdP phù hợp, doanh nghiệp cung cấp có thể tạo và quản lý account B2B hoặc mời người dùng vào tenant của mình. Cách này phát sinh trách nhiệm quản lý authenticator, khôi phục tài khoản và quy trình xóa/disable khi hợp đồng kết thúc.
+Where a partner lacks a suitable IdP, the provider can create and manage B2B accounts or invite users into its own tenant. This introduces responsibility for managing authenticators, account recovery, and disablement/deletion workflows when contracts end.
 
-**Không có mô hình nào tự động giải quyết quản lý quyền.** Quyết định phải xét chuẩn hỗ trợ, mức bảo đảm xác thực, số lượng đối tác, khả năng provisioning, yêu cầu pháp lý và mức độ quan sát vòng đời người dùng.
+**No single model automatically solves permission governance.** Decisions must weigh supported standards, authentication assurance, partner count, provisioning capability, legal mandates, and visibility into user lifecycles.
 
-## 4. Thiết lập quan hệ tin cậy an toàn
+## 4. Establishing Safe Trust Relationships
 
-Trước khi cho partner đăng nhập, hai bên cần thống nhất và kiểm thử các thông tin sau:
+Before letting partners log in, both sides must agree on and test:
 
-| Thành phần | Cần xác minh |
+| Component | What to verify |
 | --- | --- |
-| **Issuer/entity ID** | Chính xác IdP được tin cậy cho partner và tenant cụ thể |
-| **Audience/client ID** | Token hoặc assertion dành đúng RP/SP |
-| **Redirect URI/ACS** | Endpoint tiếp nhận phản hồi đã đăng ký chính xác |
-| **Khóa ký/metadata** | Nguồn tin cậy, thuật toán được phép, quy trình xoay khóa |
-| **Subject identifier** | Định danh bền vững, có phạm vi issuer, không dựa duy nhất vào email |
-| **Claim mapping** | Partner ID, tenant, nhóm và thuộc tính được phép dùng |
-| **MFA/assurance** | Mức bảo đảm tối thiểu và cách biểu diễn/kiểm chứng theo giao thức |
-| **Session/logout** | TTL, tái xác thực và khả năng thu hồi phía IdP và ứng dụng |
-| **Lifecycle notification** | Kênh thông báo người nghỉ, đổi vị trí, thay đổi hợp đồng |
-| **Audit/incident** | Liên hệ vận hành, chia sẻ sự kiện và quy trình ứng phó |
+| **Issuer/entity ID** | Exact trusted IdP for the specific partner and tenant |
+| **Audience/client ID** | Token or assertion targets the exact RP/SP |
+| **Redirect URI/ACS** | Exact registered response-receiving endpoint |
+| **Signing keys/metadata** | Trusted source, permitted algorithms, key rotation workflow |
+| **Subject identifier** | Durable identifier scoped to issuer, never relying solely on email |
+| **Claim mapping** | Permitted partner ID, tenant, groups, and attributes |
+| **MFA/assurance** | Minimum assurance level and how it is represented/verified per protocol |
+| **Session/logout** | TTL, reauthentication, and revocation capabilities on IdP and app sides |
+| **Lifecycle notification** | Channels for reporting departures, role changes, contract updates |
+| **Audit/incident** | Operational contacts, event sharing, and response procedures |
 
-Với **OIDC**, ứng dụng cần kiểm tra chữ ký, `iss`, `aud`, thời hạn và các ràng buộc giao thức áp dụng; bảo vệ `state`, redirect và sử dụng PKCE theo loại client/luồng. Với **SAML**, SP cần kiểm tra chữ ký phù hợp, issuer, audience, recipient, thời hạn, quan hệ với request và replay khi áp dụng.
+With **OIDC**, apps must verify signatures, `iss`, `aud`, expiry, and applicable protocol constraints; protect `state` and redirects, and use PKCE per client/flow type. With **SAML**, SPs must verify appropriate signatures, issuer, audience, recipient, expiry, request correlation, and replay where applicable.
 
-**Không chấp nhận assertion/token chỉ vì có chữ ký hợp lệ.** Một token ký bởi IdP B nhưng dành cho ứng dụng X không thể được nhận bởi ứng dụng Y. Không cho phép cấu hình wildcard issuer, tự động tin một khóa lấy từ dữ liệu không tin cậy hoặc tắt kiểm tra audience khi gặp lỗi tích hợp.
+**Never accept assertions/tokens merely because signatures are valid.** A token signed by IdP B yet intended for app X cannot be accepted by app Y. Disallow wildcard issuer configs, auto-trusting keys extracted from untrusted payloads, or turning off audience checks when integration errors occur.
 
-## 5. Liên kết subject với account B2B đúng cách
+## 5. Linking Subjects to B2B Accounts Properly
 
-Federation cần trả lời: **subject do partner phát hành tương ứng với account nào trong hệ thống cung cấp dịch vụ?**
+Federation must answer: **which account in the service provider's system corresponds to the partner-issued subject?**
 
-Với OIDC, định danh thường gắn với cặp `iss` + `sub`. Ứng dụng cần thêm **tenant/partner ID** được thiết lập trong cấu hình đáng tin, thay vì dựa vào tên công ty tự khai trong một claim. Email có thể đổi, tái sử dụng hoặc chưa được xác minh; không nên là khóa duy nhất để tự liên kết với account hiện có.
+With OIDC, identity usually binds to the `iss` + `sub` pair. Apps also need the **tenant/partner ID** defined in trusted config, rather than relying on a self-declared company name inside a claim. Emails can change, be reused, or be unverified; never use them as the sole key to auto-link existing accounts.
 
-Ví dụ bản ghi liên kết:
+Example linkage record:
 
 ```json
 {
@@ -99,29 +99,29 @@ Ví dụ bản ghi liên kết:
 }
 ```
 
-Đây là **schema minh họa**, không phải định dạng chuẩn OIDC hoặc SCIM. Nếu một subject ánh xạ tới nhiều account, hoặc hai subject có email trùng nhau, phải chuyển sang quy trình kiểm tra **identity correlation**. Tự động gộp account khi chưa xác minh có thể dẫn tới truy cập dữ liệu của người khác.
+This is an **illustrative schema**, not a standard OIDC or SCIM format. If one subject maps to multiple accounts, or two subjects collide on email, escalate to **identity correlation**. Auto-merging unverified accounts can lead to accessing another person's data.
 
-## 6. Provisioning trước hay Just-in-Time?
+## 6. Pre-Provisioning or Just-in-Time?
 
-Hai chiến lược thường gặp:
+Two common strategies:
 
-**Pre-provisioning:** IAM tạo account, gán tenant/role và thời hạn trước khi người dùng đăng nhập. Có thể sử dụng **SCIM**, connector hoặc API quản trị. Ưu điểm là phê duyệt và đối soát quyền trước khi phiên đầu tiên được tạo; nhược điểm là phụ thuộc dữ liệu người dùng từ partner và quá trình đồng bộ.
+**Pre-provisioning:** IAM creates accounts, assigns tenants/roles, and sets expirations before the user logs in. Can use **SCIM**, connectors, or admin APIs. Advantage: approvals and reconciliation occur before the first session starts; drawback: depends on partner user data and sync pipelines.
 
-**Just-in-Time (JIT) provisioning:** RP tạo hoặc liên kết account khi lần đăng nhập hợp lệ đầu tiên xảy ra. Cách này thuận tiện nhưng cần **gating** bằng danh sách mời, sponsor/hợp đồng đang hiệu lực, điều kiện tenant và chính sách cấp quyền. Không được tạo account và tự cấp quyền cho mọi subject được IdP đối tác xác thực.
+**Just-in-Time (JIT) provisioning:** RP creates or links accounts when the first valid login occurs. Convenient, yet requires **gating** by invitation lists, active sponsors/contracts, tenant conditions, and grant policies. Never create accounts and auto-grant permissions for any subject authenticated by a partner IdP.
 
-| Quyết định | Kiểm soát cần có |
+| Decision | Required control |
 | --- | --- |
-| Có cho phép account mới? | Partner được phép, hợp đồng active, sponsor hợp lệ |
-| Ai được mời? | Danh sách đủ điều kiện, nhóm hoặc phê duyệt từ bên cung cấp |
-| Quyền khởi tạo? | Role tối thiểu, scope/tenant chính xác |
-| Khi thuộc tính thay đổi? | Cập nhật theo chính sách, không tự nâng quyền bởi claim tự khai |
-| Khi không dùng nữa? | Hết hạn, rà soát và deprovision thực tế ở đích |
+| Allow new account? | Permitted partner, active contract, valid sponsor |
+| Who may be invited? | Eligible list, group, or provider-side approval |
+| Initial permissions? | Minimal roles, exact scope/tenant |
+| When attributes change? | Update per policy; never auto-escalate via self-asserted claims |
+| When no longer needed? | Expiration, review, and actual target deprovisioning |
 
-**SCIM không đồng nghĩa SSO**, và **SSO không đồng nghĩa account đã được provision**. Cần kiểm tra từng khả năng của ứng dụng đích và lưu bằng chứng từ readback.
+**SCIM does not equal SSO**, and **SSO does not mean an account was provisioned**. Check each target app's capabilities and retain readback evidence.
 
-## 7. Cấp quyền bằng RBAC/ABAC và ngăn xuyên tenant
+## 7. Granting Permissions via RBAC/ABAC and Preventing Cross-Tenant Access
 
-Với partner, **RBAC** mô tả loại thao tác theo vai trò (ví dụ `partner-order-reader`). **ABAC** giới hạn phạm vi theo partner, hợp đồng, dự án, khu vực, loại dữ liệu và thời gian. Hai mô hình nên phối hợp để ngăn một partner nhìn thấy tài nguyên của partner khác.
+For partners, **RBAC** defines role-based actions (e.g., `partner-order-reader`). **ABAC** restricts scope by partner, contract, project, region, data classification, and time. Both models should work together so one partner never views another partner's resources.
 
 ```text
 ALLOW read_order IF
@@ -133,115 +133,115 @@ ALLOW read_order IF
 ELSE DENY
 ```
 
-Đây là giả mã, không phải chính sách thực thi sẵn. Trong hệ thống thật, ứng dụng phải lấy `partner_id` và hợp đồng từ dữ liệu đã xác minh; không tin giá trị do client gửi tùy ý. Tenant isolation cần được kiểm tra ở API và tầng dữ liệu, không chỉ lọc giao diện.
+This is pseudocode, not a production-ready policy. In real systems, apps must pull `partner_id` and contracts from verified data, never trusting arbitrary client-sent values. Tenant isolation must be enforced at APIs and data layers, not just UI filtering.
 
-MFA của partner IdP bảo vệ bước xác thực, **không thay thế authorization**. Một người đăng nhập thành công bằng passkey vẫn phải bị từ chối nếu thiếu role hoặc yêu cầu dữ liệu ngoài hợp đồng.
+MFA at the partner IdP protects authentication, **never substituting for authorization**. Someone logging in cleanly with a passkey must still be denied if lacking a role or requesting out-of-contract data.
 
-## 8. Joiner–Mover–Leaver đối với partner
+## 8. Joiner–Mover–Leaver for Partners
 
-| Giai đoạn | Sự kiện | Trách nhiệm chính | Xác minh hoàn tất |
+| Stage | Event | Primary responsibility | Completion verification |
 | --- | --- | --- | --- |
-| **Joiner** | Người mới được partner phân công dự án | Sponsor/owner phê duyệt; IAM mời hoặc cấp account | Đúng subject, tenant, role, ngày hiệu lực |
-| **Mover** | Người chuyển dự án hoặc phạm vi hợp đồng đổi | Cập nhật role, scope và thu hồi quyền cũ | Không còn quyền dự án cũ; quyền mới hoạt động |
-| **Leaver** | Nhân viên partner nghỉ hoặc rời dự án | Partner thông báo; sponsor/IAM thu hồi | Account, phiên, token và entitlement mất hiệu lực |
-| **Contract expiry** | Hết hợp đồng dù người vẫn làm tại partner | Sponsor/IAM khóa truy cập theo ngày hết hạn | Không thể tiếp tục truy cập tài nguyên hết hợp đồng |
+| **Joiner** | New person assigned to project by partner | Sponsor/owner approves; IAM invites or provisions account | Exact subject, tenant, role, effective date |
+| **Mover** | Person shifts projects or contract scope changes | Update roles, scopes, and revoke old permissions | No old project permissions left; new permissions work |
+| **Leaver** | Partner employee quits or leaves project | Partner notifies; sponsor/IAM revokes | Account, sessions, tokens, and entitlements invalidated |
+| **Contract expiry** | Contract ends even while person stays at partner | Sponsor/IAM locks access by expiry date | Cannot keep accessing expired-contract resources |
 
-### Joiner — không cấp quyền chỉ vì đăng nhập được
+### Joiner — never grant access merely for logging in
 
-Khi partner thêm nhân viên mới ở IdP của họ, người ấy không tự động được truy cập mọi ứng dụng B2B. Sponsor của dịch vụ phải xác nhận nhu cầu, phạm vi và thời hạn. IAM có thể cấp quyền cơ bản sau khi được duyệt và xác minh đúng binding giữa issuer/subject và account đích.
+When a partner adds a new hire in their IdP, that person does not automatically gain access to all B2B apps. The service's sponsor must confirm need, scope, and duration. IAM may grant baseline permissions once approved and after verifying binding between issuer/subject and target account.
 
-### Mover — loại bỏ quyền dự án cũ
+### Mover — remove old project permissions
 
-Khi nhân viên partner chuyển từ dự án A sang B, cần tính lại tập quyền mục tiêu. Việc thêm role dự án B nhưng giữ role dự án A có thể tạo **quyền truy cập tồn dư**. Với hệ thống lưu ACL cục bộ, chỉ thay nhóm IdP chưa đủ; phải đọc entitlement thực tế ở ứng dụng.
+When a partner employee moves from Project A to B, recompute the target permission set. Adding Project B roles while retaining Project A roles creates **residual access**. For systems holding local ACLs, changing IdP groups alone is insufficient; read back actual app entitlements.
 
-### Leaver — không chỉ dựa vào IdP đối tác
+### Leaver — do not rely solely on the partner IdP
 
-Một người nghỉ việc có thể bị partner khóa tài khoản, nhưng phiên ứng dụng B2B tạo trước đó vẫn còn hiệu lực. Bên cung cấp cần thu hồi account hoặc role tại đích, xử lý session/refresh token khi hỗ trợ và đánh giá access token còn hiệu lực.
+A departing individual may have their account locked by the partner, yet B2B app sessions created earlier remain valid. The provider must revoke target accounts or roles, handle sessions/refresh tokens where supported, and evaluate remaining access tokens.
 
-**Partner mất quyền tại bên cung cấp không nhất thiết đồng nghĩa identity bên partner bị xóa.** Hai tổ chức kiểm soát những phạm vi khác nhau; bên cung cấp phải có khả năng thu hồi quyền B2B độc lập, nhất là khi thông báo Leaver từ partner bị chậm.
+**A partner losing access at the provider does not necessarily mean their partner-side identity was deleted.** The two organizations control separate domains; the provider must be able to revoke B2B access independently, especially when partner Leaver notices arrive late.
 
-## 9. Cơ chế thông báo và thu hồi quyền
+## 9. Notification and Revocation Mechanisms
 
-Nên thống nhất trong thỏa thuận vận hành:
+Agree on the following in operational agreements:
 
-1. **Sự kiện nào phải báo:** nghỉ việc, rời dự án, chuyển đơn vị, nghi account bị chiếm, mất quyền đại diện, hết hợp đồng.
-2. **Ai báo, ai nhận:** đầu mối kỹ thuật partner, sponsor nội bộ, IAM và chủ ứng dụng.
-3. **Thời điểm và SLA:** thời điểm mất hiệu lực yêu cầu, kênh khẩn cấp và giới hạn xử lý; không coi thời gian minh họa là SLA mặc định.
-4. **Nguồn xác thực:** event/API/SCIM hoặc quy trình thủ công có xác minh danh tính người gửi.
-5. **Đối soát:** so sánh danh sách user, account, role và owner định kỳ với trạng thái hợp đồng.
-6. **Bằng chứng:** log request, thao tác revoke, readback trạng thái và kết quả kiểm tra truy cập.
+1. **Which events must be reported:** departure, project exit, unit transfer, suspected account compromise, loss of representation, contract end.
+2. **Who reports, who receives:** partner technical contact, internal sponsor, IAM, and app owner.
+3. **Timing and SLA:** required effective revocation time, emergency channel, and processing limits; never treat illustrative timings as default SLAs.
+4. **Verification source:** events/APIs/SCIM or manual workflows verifying the sender's identity.
+5. **Reconciliation:** periodically compare user, account, role, and owner lists against contract status.
+6. **Evidence:** request logs, revoke actions, state readback, and access-check results.
 
-Nếu hỗ trợ, một số tích hợp có thể dùng sự kiện bảo mật hoặc cơ chế thông báo thay đổi trạng thái để phản ứng sớm. Tuy nhiên, **không thể mặc định mọi IdP hoặc SP hỗ trợ cùng một giao thức sự kiện**, nên phải thiết kế phương án khi sự kiện mất, trễ hoặc bị phát lặp.
+Where supported, integrations may use security events or state-change notifications to react faster. Still, **one cannot assume every IdP or SP supports the same event protocol**, so design for dropped, delayed, or duplicate events.
 
-## 10. Session, token và giới hạn của Single Logout
+## 10. Sessions, Tokens, and Single Logout Limits
 
-**Single Sign-On** không bảo đảm **Single Logout** hoàn chỉnh. IdP đối tác có thể chấm dứt phiên SSO, trong khi ứng dụng B2B vẫn giữ cookie riêng hoặc một API vẫn chấp nhận JWT cũ.
+**Single Sign-On** does not guarantee complete **Single Logout**. The partner IdP may end its SSO session while the B2B app keeps its own cookie or an API keeps accepting an old JWT.
 
-Cần phân biệt:
+Distinguish:
 
-- **Khóa account tại IdP:** thường ngăn xác thực mới thông qua IdP ấy.
-- **Thu hồi phiên tại RP:** yêu cầu RP vô hiệu hóa session nội bộ hoặc kiểm tra trạng thái tài khoản.
-- **Thu hồi refresh token:** ngăn tạo thêm access token theo khả năng nền tảng.
-- **Access token tự chứa:** có thể tiếp tục được chấp nhận tới lúc hết hạn nếu API không có cơ chế kiểm tra trạng thái/thu hồi bổ sung.
-- **Thu hồi entitlement:** ngăn thao tác theo chính sách dù phiên còn tồn tại, nếu điểm thực thi kiểm tra quyền hiện hành.
+- **Locking IdP account:** typically blocks new authentications via that IdP.
+- **Revoking RP sessions:** requires the RP to invalidate internal sessions or check account status.
+- **Revoking refresh tokens:** blocks minting additional access tokens per platform capability.
+- **Self-contained access tokens:** can remain accepted until expiry if APIs lack supplemental status/revocation checks.
+- **Revoking entitlements:** blocks actions per policy even if sessions linger, provided enforcement points check current permissions.
 
-Với quyền partner nhạy cảm, có thể áp dụng token ngắn hạn, session TTL hợp lý, kiểm tra trạng thái/entitlement ở API và khả năng khóa truy cập theo partner hoặc hợp đồng. **Không báo Leaver hoàn tất chỉ vì màn hình IdP hiển thị “disabled”.**
+For sensitive partner access, use short-lived tokens, reasonable session TTLs, status/entitlement checks at APIs, and the ability to lock access per partner or contract. **Never report Leaver complete solely because the IdP screen shows "disabled".**
 
-## 11. Ví dụ: đối tác cung cấp logistics
+## 11. Example: Logistics Partner
 
-Giả sử doanh nghiệp giao hàng **B** vận hành IdP và doanh nghiệp bán hàng **A** cung cấp cổng tra cứu đơn hàng. B có nhân viên Nam được A phê duyệt xem đơn giao tại khu vực miền Trung, với hợp đồng hết hạn cuối tháng.
+Suppose delivery firm **B** runs an IdP and retailer **A** provides an order-lookup portal. B has employee Nam approved by A to view Central-region deliveries, with a contract expiring at month-end.
 
-| Trạng thái | Điều kiện kỳ vọng | Sai lệch cần xử lý |
+| State | Expected condition | Drift to remediate |
 | --- | --- | --- |
-| Đăng nhập | Token/assertion từ IdP B hợp lệ, đúng RP A | Issuer hoặc audience sai |
-| Account | Subject của Nam liên kết đúng tenant B | Email trùng dẫn tới gắn nhầm account |
-| Quyền | Chỉ `delivery-reader` cho miền Trung | Có thể đọc toàn quốc hoặc tenant khác |
-| Mover | Nam chuyển sang dự án khác, mất quyền dự án cũ | Role cũ vẫn được lưu cục bộ |
-| Leaver | Nam rời B, tài khoản B2B A bị chặn | Phiên A vẫn xem được đơn |
-| Contract expiry | Hợp đồng hết hiệu lực, quyền A tự kết thúc theo chính sách | Chỉ trông chờ B báo nghỉ việc |
+| Login | Token/assertion from IdP B valid, matching RP A | Wrong issuer or audience |
+| Account | Nam's subject linked to exact tenant B | Duplicate email causing misbound account |
+| Permissions | Only `delivery-reader` for Central region | Able to read nationwide or another tenant |
+| Mover | Nam moves to another project, loses old project access | Old role retained locally |
+| Leaver | Nam leaves B, B2B account at A blocked | A's session still views orders |
+| Contract expiry | Contract ends, A permissions auto-terminate per policy | Relying solely on B reporting departure |
 
-Nếu Nam chuyển dự án, A cần **thu hồi quyền miền Trung** dù Nam vẫn có account tại B. Nếu hợp đồng A–B chấm dứt, A cần vô hiệu hóa quyền B2B theo hợp đồng ngay cả khi mọi nhân viên B vẫn đăng nhập bình thường vào IdP của họ.
+If Nam switches projects, A must **revoke Central-region permissions** even while Nam retains an account at B. If the A–B contract ends, A must disable B2B permissions per contract even while all of B's staff still log into their own IdP normally.
 
-## 12. Tài khoản dịch vụ và tích hợp partner
+## 12. Service Accounts and Partner Integrations
 
-Không nên dùng tài khoản SSO của nhân viên partner để chạy tích hợp API tự động nhiều tháng. Đó là sự phụ thuộc sai giữa vòng đời một người và một workload.
+Never use a partner employee's SSO account to run multi-month automated API integrations. That creates the wrong dependency between a human lifecycle and a workload.
 
-Với **service/workload identity**, nên dùng client credential hoặc workload identity federation phù hợp, gắn **owner, partner, ứng dụng, môi trường, audience, scope và thời hạn**. Khi nhân viên quản lý tích hợp nghỉ việc, chuyển owner và thu hồi khả năng truy cập secret/CI/CD của cá nhân; không xóa tùy tiện workload còn phục vụ hợp đồng.
+For **service/workload identities**, use suitable client credentials or workload identity federation tied to **owner, partner, app, environment, audience, scope, and expiry**. When the integration engineer departs, transfer ownership and revoke the individual's access to secrets/CI/CD rather than blindly deleting a contract-serving workload.
 
-Khi hợp đồng kết thúc, phải thu hồi quyền API, khóa/secret, trust policy và các liên kết tích hợp còn hiệu lực, đồng thời lưu bằng chứng phù hợp với nghĩa vụ bảo quản dữ liệu và bàn giao.
+When the contract ends, revoke API permissions, keys/secrets, trust policies, and active integration links, while retaining evidence matching data retention and handover obligations.
 
-## 13. Sự cố và rủi ro thường gặp
+## 13. Common Incidents and Risks
 
-| Rủi ro | Hậu quả | Kiểm soát |
+| Risk | Consequence | Control |
 | --- | --- | --- |
-| Tin issuer ngoài danh sách | Đăng nhập từ nguồn không được duyệt | Kiểm tra issuer và quan hệ partner cụ thể |
-| Không kiểm audience/chữ ký | Token dùng sai ứng dụng hoặc giả mạo | Xác minh OIDC/SAML đầy đủ |
-| Mapping bằng email đơn thuần | Gắn nhầm user hoặc tenant | Stable ID, issuer+subject, correlation |
-| JIT tạo account không kiểm soát | Bất kỳ user của partner cũng được truy cập | Sponsor, allowlist, hợp đồng và policy gating |
-| Claim nhóm tự động thành quyền cao | Lạm dụng quyền từ bên ngoài | RBAC/ABAC do chủ tài nguyên kiểm soát |
-| Partner báo Leaver chậm | Account/phiên tồn dư | Expiry, review, thu hồi độc lập |
-| Chỉ disable IdP | RP session và ACL còn hoạt động | Revoke, readback, kiểm tra API |
-| Thay khóa ký không điều phối | Mất đăng nhập hoặc trust không nhất quán | Rotation, metadata và kiểm thử |
-| Không xử lý tài khoản kỹ thuật | Secret/API tồn dư sau hợp đồng | Owner, scope, credential lifecycle |
+| Trusting unlisted issuers | Logins from unapproved sources | Verify exact issuers and partner relationships |
+| Skipping audience/signature checks | Tokens misused across apps or forged | Full OIDC/SAML validation |
+| Pure email mapping | Misbinding users or tenants | Stable IDs, `issuer`+`subject`, correlation |
+| Uncontrolled JIT account creation | Any partner user gains access | Sponsors, allowlists, contracts, and policy gating |
+| Group claims auto-granting high roles | External privilege abuse | RBAC/ABAC controlled by resource owner |
+| Late partner Leaver notice | Residual accounts/sessions | Expirations, reviews, independent revocation |
+| Disabling IdP only | RP sessions and ACLs stay live | Revoke, readback, API checks |
+| Uncoordinated signing-key rotation | Login outages or inconsistent trust | Rotation, metadata, and testing |
+| Ignoring technical accounts | Residual secrets/APIs post-contract | Owners, scopes, credential lifecycles |
 
-## 14. Kiểm toán và đo lường
+## 14. Auditing and Metrics
 
-Cần ghi lại sponsor, partner ID, identity liên kết, issuer tin cậy, ngày hiệu lực hợp đồng, quyền đã duyệt, kết quả provisioning/deprovisioning, phiên bị thu hồi và các ngoại lệ. **Không lưu token, mật khẩu, mã OTP hay khóa riêng thô vào audit log**; dữ liệu danh tính phải được giới hạn mục đích và quyền xem.
+Log sponsors, partner IDs, linked identities, trusted issuers, contract effective dates, approved permissions, provisioning/deprovisioning results, revoked sessions, and exceptions. **Never store raw tokens, passwords, OTP codes, or private keys in audit logs**; identity data must be purpose- and access-restricted.
 
-Các chỉ số hữu ích gồm tỷ lệ account partner có sponsor, tỷ lệ access có ngày hết hạn, thời gian thu hồi sau sự kiện Leaver/hết hợp đồng, số account mồ côi, số quyền vượt tenant, độ trễ SCIM, số phiên tồn dư và tỷ lệ đối soát entitlement thành công. Ưu tiên xử lý sai lệch theo mức độ nhạy cảm; một quyền export dữ liệu vượt tenant có thể nghiêm trọng hơn nhiều lỗi thuộc tính hiển thị.
+Useful metrics include percentage of partner accounts with sponsors, percentage of access with expiration dates, revocation time post-Leaver/contract-end, orphan account count, cross-tenant privilege count, SCIM latency, residual session count, and entitlement reconciliation success rate. Prioritize remediating drift by sensitivity; cross-tenant data export rights can be far graver than display-attribute bugs.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Tình huống A:** Nhân viên của partner đăng nhập thành công qua IdP B nhưng chưa được sponsor của A duyệt. Có nên tạo account B2B với role mặc định? **Không.** Xác thực thành công không thay thế điều kiện được cấp quyền.
+**Scenario A:** A partner employee logs in cleanly via IdP B yet has not been approved by A's sponsor. Should a B2B account with a default role be created? **No.** Successful authentication does not replace authorization prerequisites.
 
-**Tình huống B:** Hai partner có user cùng email. Có thể dùng email làm khóa duy nhất để liên kết account không? **Không.** Cần issuer/subject ổn định, tenant và quy trình identity correlation.
+**Scenario B:** Two partners have users sharing an email. Can email serve as the sole account-linking key? **No.** Stable issuer/subject, tenant, and identity correlation are required.
 
-**Tình huống C:** Partner báo đã disable một nhân viên, nhưng cookie phiên trên portal vẫn hoạt động. Leaver đã hoàn tất chưa? **Chưa.** Phải xử lý phiên và entitlement tại portal, rồi kiểm chứng.
+**Scenario C:** A partner reports disabling an employee, yet a portal session cookie still works. Is Leaver complete? **No.** Sessions and entitlements at the portal must be handled and verified.
 
-**Tình huống D:** Người dùng chuyển dự án, IdP cập nhật nhóm nhưng ứng dụng còn role cũ. Đó có phải lỗi đăng nhập không? **Không chủ yếu.** Đây là quyền tồn dư sau Mover cần deprovision và đối soát.
+**Scenario D:** A user transfers projects; IdP updates groups yet the app retains the old role. Is that primarily a login error? **Not primarily.** It is residual post-Mover access requiring deprovisioning and reconciliation.
 
-**Tình huống E:** API tích hợp B2B dùng refresh token cá nhân của một kỹ sư. Có nên tiếp tục cách này? **Không nên.** Thiết kế workload identity có owner và quyền tối thiểu độc lập với human identity.
+**Scenario E:** A B2B integration API uses an engineer's personal refresh token. Should this continue? **No.** Design a workload identity with an owner and least privilege independent of human identities.
 
-## Ghi nhớ
+## Key Takeaways
 
-**SSO cho partner** kết nối các miền danh tính bằng quan hệ tin cậy **IdP–RP/SP**, nhưng tổ chức sở hữu ứng dụng vẫn chịu trách nhiệm **liên kết account, cấp quyền, cô lập tenant, quản lý hợp đồng và thu hồi truy cập**. Cần kiểm tra chặt OIDC/SAML, không nhầm **SSO với SCIM provisioning**, sử dụng **RBAC/ABAC** ở tài nguyên và đối soát phiên/token thực tế. Kết hợp **Joiner–Mover–Leaver**, quản trị **service identity** và **audit** sẽ giảm account mồ côi, quyền dư và truy cập tồn dư khi partner thay đổi quan hệ.
+**Partner SSO** bridges identity domains through an **IdP–RP/SP** trust relationship, yet the application-owning organization remains responsible for **account linking, authorization, tenant isolation, contract management, and access revocation**. Strictly verify OIDC/SAML, never confuse **SSO with SCIM provisioning**, enforce **RBAC/ABAC** at resources, and reconcile actual sessions/tokens. Combining **Joiner–Mover–Leaver**, **service identity** governance, and **auditing** cuts orphan accounts, excess privileges, and residual access when partner relationships change.

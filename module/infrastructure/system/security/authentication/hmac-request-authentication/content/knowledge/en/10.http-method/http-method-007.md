@@ -1,31 +1,31 @@
-# OPTIONS request
+# OPTIONS Requests
 
-## 1. OPTIONS là gì và tại sao cần hiểu nó trong HMAC request authentication?
+## 1. What is OPTIONS and why does it matter in HMAC request authentication?
 
-**`OPTIONS`** là một HTTP method dùng để hỏi về những **khả năng hoặc tùy chọn giao tiếp** mà server hỗ trợ cho một tài nguyên, hoặc cho server nói chung. Khác với `POST` tạo thanh toán hay `DELETE` xóa tài nguyên, mục đích của `OPTIONS` là **khám phá khả năng giao tiếp**, không phải yêu cầu thực thi tác vụ nghiệp vụ.
+**`OPTIONS`** is an HTTP method used to inquire about the **communication capabilities or options** supported by a server for a specific resource or for the server in general. Unlike `POST` creating a payment or `DELETE` deleting a resource, the purpose of `OPTIONS` is **discovering communication options**, not requesting business execution.
 
-Trong hệ thống **HMAC HTTP request authentication**, sự xuất hiện của `OPTIONS` đặc biệt đáng chú ý vì trình duyệt thường tự tạo **CORS preflight request** trước khi gửi request thật có những header như `X-Signature`, `X-Timestamp` hoặc `X-Nonce`. Preflight là một request `OPTIONS` *không mang chữ ký HMAC của thao tác nghiệp vụ*, trong khi request thật — chẳng hạn `POST /v1/payments` — mới cần chữ ký theo hợp đồng.
+In **HMAC HTTP request authentication** systems, `OPTIONS` deserves special attention because browsers automatically generate **CORS preflight requests** before sending an actual request carrying headers like `X-Signature`, `X-Timestamp`, or `X-Nonce`. A preflight is an `OPTIONS` request *that does not carry the business operation's HMAC signature*, whereas the actual request—such as `POST /v1/payments`—requires a signature under the contract.
 
-Bài học thuộc chương **HTTP method** của mô-đun **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**. Mô-đun hướng tới thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request chứa method, URI, các header hoặc body theo hợp đồng ký; người học cần xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**.
+This lesson belongs to the **HTTP method** chapter of the **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`** module. The module covers designing HTTP request authentication using HMAC with a shared secret and a canonical request containing method, URI, headers, or body per signing contract; learners verify signatures, prevent replay with timestamp/nonce, manage key rotation, test proxies/gateways, and distinguish **authentication** from **authorization**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ngữ nghĩa `OPTIONS`, `Allow` và hai dạng request target `/path`, `*`.
-- Phân biệt **OPTIONS khám phá API**, **OPTIONS có HMAC riêng**, và **CORS preflight của trình duyệt**.
-- Quyết định khi nào **không yêu cầu HMAC trên preflight**, mà vẫn buộc request nghiệp vụ thật phải được ký và phân quyền.
-- Định nghĩa cách ký **HTTP method `OPTIONS`** nếu có một endpoint OPTIONS yêu cầu xác thực.
-- Thiết kế kiểm thử CORS, timestamp/nonce, key rotation, gateway và response đúng ngữ nghĩa.
+- Explain the semantics of `OPTIONS`, `Allow`, and the two request-target forms `/path` and `*`.
+- Distinguish **API capability discovery OPTIONS**, **HMAC-signed OPTIONS**, and **browser CORS preflight**.
+- Decide when **not to require HMAC on preflight** while still requiring the actual business request to be signed and authorized.
+- Define how to sign the **HTTP `OPTIONS` method** when an OPTIONS endpoint genuinely requires authentication.
+- Design tests for CORS, timestamp/nonce, key rotation, gateways, and semantically accurate responses.
 
-## 2. Ngữ nghĩa HTTP của `OPTIONS`
+## 2. HTTP Semantics of `OPTIONS`
 
-Ví dụ client hỏi một tài nguyên cho phép những method nào:
+Example of a client asking which methods a resource permits:
 
 ```http
 OPTIONS /v1/payments HTTP/1.1
 Host: api.example.test
 ```
 
-Server có thể trả:
+The server may reply:
 
 ```http
 HTTP/1.1 204 No Content
@@ -33,53 +33,53 @@ Allow: GET, POST, OPTIONS
 Content-Length: 0
 ```
 
-Đây là **một response minh họa**, không phải tất cả server bắt buộc trả `204` hoặc luôn gửi `Allow` cho mọi `OPTIONS`. Theo HTTP, phản hồi thành công có thể mang thông tin về các tùy chọn giao tiếp; việc biểu diễn những tùy chọn ấy phụ thuộc server và ứng dụng.
+This is **one illustrative response**; not all servers are required to return `204` or always include `Allow` for every `OPTIONS` request. By HTTP semantics, a successful response may convey communication options; how those options are represented depends on the server and application.
 
-Các điểm quan trọng:
+Key points:
 
-| Thuộc tính | Ý nghĩa thực tế |
+| Property | Practical meaning |
 | --- | --- |
-| **Safe method** | `OPTIONS` được định nghĩa có ngữ nghĩa an toàn: client không yêu cầu thay đổi trạng thái nghiệp vụ |
-| **Idempotent method** | Gửi lại `OPTIONS` có cùng ý định không tạo thêm tác dụng nghiệp vụ như gửi lại một lệnh tạo thanh toán |
-| **Request body** | Ngữ nghĩa thông dụng của nội dung trong `OPTIONS` không được định nghĩa chung; không nên mặc định dùng body để điều khiển nghiệp vụ |
-| **`Allow` response header** | Liệt kê HTTP methods mà tài nguyên hiện cho phép; có ý nghĩa khác với CORS |
-| **Phản hồi `405 Method Not Allowed`** | Khi method được nhận diện nhưng không được phép cho tài nguyên, server cần cung cấp `Allow` nêu tập method được hỗ trợ tại đó |
-| **Phản hồi `501 Not Implemented`** | Dành cho method server không nhận diện/không hỗ trợ thực hiện theo ngữ nghĩa của nó, không phải mặc định dùng thay `405` |
-| **`OPTIONS` không đồng nghĩa CORS** | Một request `OPTIONS` hoàn toàn có thể đến từ `curl`, backend Java hay công cụ giám sát, không có `Origin` |
+| **Safe method** | `OPTIONS` is defined with safe semantics: the client is not requesting a business state change |
+| **Idempotent method** | Resending `OPTIONS` with the same intent does not create additional business effects like resending a payment creation |
+| **Request body** | General semantics for content in `OPTIONS` are undefined; do not rely on a body to drive business logic by default |
+| **`Allow` response header** | Lists HTTP methods currently allowed by the resource; has a different meaning from CORS |
+| **`405 Method Not Allowed` response** | When a recognized method is disallowed on a resource, the server must send `Allow` listing supported methods there |
+| **`501 Not Implemented` response** | Intended for methods the server does not recognize/support implementing semantically, not as a default replacement for `405` |
+| **`OPTIONS` does not mean CORS** | An `OPTIONS` request can easily come from `curl`, a Java backend, or monitoring tools without an `Origin` |
 
-**`Allow` không phải chính sách phân quyền.** Việc response công bố `POST` là method được hỗ trợ không có nghĩa mọi client đều có quyền gọi `POST` cho mọi merchant. Quyền thực tế vẫn phải được xác định sau xác thực.
+**`Allow` is not an authorization policy.** Advertising `POST` as a supported method does not mean every client is authorized to invoke `POST` on every merchant. Actual permissions still must be evaluated after authentication.
 
-### 2.1. `OPTIONS /resource` và `OPTIONS *` khác nhau
+### 2.1. `OPTIONS /resource` and `OPTIONS *` differ
 
-Với HTTP/1.1, request-target có thể là **origin-form** (đường dẫn tài nguyên) hoặc **asterisk-form** dùng với `OPTIONS`:
+In HTTP/1.1, the request-target can be **origin-form** (a resource path) or **asterisk-form** used with `OPTIONS`:
 
 ```http
 OPTIONS /v1/payments HTTP/1.1
 Host: api.example.test
 ```
 
-Yêu cầu đầu tiên hỏi về tài nguyên `/v1/payments`. Còn:
+The first request queries the `/v1/payments` resource. Meanwhile:
 
 ```http
 OPTIONS * HTTP/1.1
 Host: api.example.test
 ```
 
-Dạng thứ hai hỏi các tùy chọn áp dụng cho **server nói chung**, thay vì một tài nguyên cụ thể. Dạng `*` không phải đường dẫn `/*` và không nên bị router âm thầm chuyển thành `/` khi dựng canonical request.
+The second form asks about options applicable to the **server in general** rather than a specific resource. The `*` form is not the path `/*` and should not be silently rewritten to `/` by a router when constructing a canonical request.
 
-Trong một API ký HMAC, nếu cho phép cả hai dạng, cần phân biệt chính xác **request-target thực tế** trước khi ký. Nhiều HTTP client/framework chỉ hỗ trợ thuận tiện OPTIONS theo một URI path; **không** giả định mọi framework đều phát được `OPTIONS *` hoặc giữ nguyên asterisk-form.
+In an HMAC-signed API, if both forms are permitted, distinguish the **actual request-target** accurately before signing. Many HTTP clients/frameworks only support OPTIONS conveniently against a URI path; **do not** assume every framework can emit `OPTIONS *` or preserve asterisk-form intact.
 
-## 3. CORS preflight: trường hợp `OPTIONS` thường gặp nhất
+## 3. CORS preflight: the most common `OPTIONS` scenario
 
-**CORS** (*Cross-Origin Resource Sharing*) là cơ chế cho phép server đưa ra chính sách để **trình duyệt** quyết định một trang web ở origin này có được thực hiện/đọc kết quả request đến origin khác hay không. Với các request không thuộc nhóm đơn giản theo quy tắc CORS, trình duyệt thường **gửi preflight bằng `OPTIONS` trước**.
+**CORS** (*Cross-Origin Resource Sharing*) is a mechanism allowing a server to publish policies so **browsers** can decide whether a web page at one origin may issue/read responses from requests to another origin. For requests that do not qualify as simple requests under CORS rules, the browser typically **sends an `OPTIONS` preflight first**.
 
-Giả sử trang quản trị được phục vụ tại:
+Suppose an admin console is served at:
 
 ```text
 https://console.example.test
 ```
 
-Trang muốn gọi API:
+The page wants to call the API:
 
 ```http
 POST https://api.example.test/v1/payments
@@ -91,7 +91,7 @@ X-Key-Id: key-demo-01
 X-Signature: <hmac>
 ```
 
-Vì `Content-Type: application/json` và các header tùy biến không đáp ứng điều kiện của một *simple CORS request*, trình duyệt có thể gửi preflight như sau:
+Because `Content-Type: application/json` and custom headers do not satisfy the criteria for a *simple CORS request*, the browser may send a preflight like this:
 
 ```http
 OPTIONS /v1/payments HTTP/1.1
@@ -101,7 +101,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-client-id,x-key-id,x-nonce,x-signature,x-timestamp
 ```
 
-Server có thể cho phép:
+The server may allow it:
 
 ```http
 HTTP/1.1 204 No Content
@@ -113,88 +113,88 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 Content-Length: 0
 ```
 
-Đây là ví dụ preflight thành công dành cho một origin được phép. Nếu cấu hình trả lời động theo origin, method hoặc tập header yêu cầu, việc đặt `Vary` phù hợp giúp cache không tái sử dụng nhầm quyết định CORS cho yêu cầu khác.
+This is a successful preflight example for an allowed origin. If responses vary dynamically by origin, method, or requested header set, setting `Vary` properly prevents caches from reusing CORS decisions for the wrong request.
 
-### 3.1. Preflight không phải request nghiệp vụ được ký
+### 3.1. Preflight is not the signed business request
 
-Hãy chú ý:
+Note carefully:
 
-- Method thực tế của **preflight** là `OPTIONS`.
-- `Access-Control-Request-Method: POST` chỉ thông báo **method mà trình duyệt dự định dùng sau đó**.
-- `Access-Control-Request-Headers` chỉ liệt kê **tên header dự định gửi** trong request thật, không phải mang giá trị `X-Signature` hay secret.
-- Preflight **không thực thi thanh toán**; nó chỉ hỏi policy của server.
-- Chữ ký HMAC của request `POST` chưa được gửi ở preflight, nên không thể xác minh `POST` tại bước này.
+- The actual method of the **preflight** is `OPTIONS`.
+- `Access-Control-Request-Method: POST` only declares the **method the browser intends to use next**.
+- `Access-Control-Request-Headers` only lists the **header names intended for the actual request**, not the `X-Signature` value or a secret.
+- The preflight **does not execute a payment**; it only asks the server's policy.
+- The `POST` request's HMAC signature is not yet transmitted in the preflight, so `POST` cannot be verified at this step.
 
-Trình duyệt tự tạo preflight theo cơ chế CORS và không gửi bộ thông tin HMAC dành cho request nghiệp vụ như một phần của cơ chế ấy. Vì thế, **bắt buộc tất cả `OPTIONS` đều phải có `X-Signature` thường khiến preflight thất bại**, ngăn request `POST` được gửi.
+Browsers generate preflights automatically under CORS and do not attach the business request's HMAC parameters as part of that mechanism. Consequently, **requiring `X-Signature` on all `OPTIONS` requests usually causes preflights to fail**, blocking the actual `POST` from ever being sent.
 
-### 3.2. Luồng gồm hai request riêng biệt
+### 3.2. Two separate requests in the flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Trình duyệt
+    participant B as Browser
     participant G as API gateway / CORS policy
     participant V as HMAC verifier
-    participant P as Nghiệp vụ thanh toán
+    participant P as Payment business logic
     B->>G: OPTIONS /v1/payments + Origin + Access-Control-Request-Method: POST
-    G->>G: Kiểm tra origin/method/header được phép
+    G->>G: Check allowed origin/method/headers
     G-->>B: 204 + Access-Control-Allow-*
-    Note over B: Preflight thành công theo chính sách trình duyệt
+    Note over B: Preflight succeeds per browser policy
     B->>G: POST /v1/payments + body + HMAC headers
-    G->>V: Chuyển request thật đến verifier
+    G->>V: Forward actual request to verifier
     V->>V: Canonicalize POST + URI + headers + body hash
-    V->>V: Kiểm HMAC, timestamp, nonce, key
-    V->>P: Chỉ chuyển khi xác thực và phân quyền đạt
-    P-->>B: Kết quả có CORS headers tương ứng
+    V->>V: Verify HMAC, timestamp, nonce, key
+    V->>P: Forward only when authentication and authorization pass
+    P-->>B: Result with appropriate CORS headers
 ```
 
-Lưu ý: response **của request thật** cũng cần CORS headers thích hợp để JavaScript đọc kết quả khi chính sách cho phép. Chỉ trả CORS headers cho preflight nhưng quên response `POST` có thể làm thao tác trên server đã xảy ra, trong khi trình duyệt không cung cấp được response cho JavaScript.
+Note: the **actual request's** response also needs appropriate CORS headers so JavaScript can read the result when policy allows. Returning CORS headers only on preflight while forgetting them on the `POST` response can let the server-side operation succeed while the browser blocks JavaScript from reading the response.
 
-## 4. Phân biệt `Allow` với `Access-Control-Allow-Methods`
+## 4. Distinguishing `Allow` from `Access-Control-Allow-Methods`
 
-Hai header dễ bị nhầm:
+Two easily confused headers:
 
-| Header | Dùng ở đâu? | Trả lời câu hỏi nào? |
+| Header | Where is it used? | What question does it answer? |
 | --- | --- | --- |
-| `Allow` | Thông tin HTTP về tài nguyên; bắt buộc trong response `405` | Tài nguyên này hiện hỗ trợ các HTTP method nào? |
-| `Access-Control-Allow-Methods` | Response CORS preflight | Theo chính sách CORS, trình duyệt ở origin phù hợp có thể dùng những method nào? |
+| `Allow` | HTTP resource information; required in `405` responses | Which HTTP methods does this resource currently support? |
+| `Access-Control-Allow-Methods` | CORS preflight response | Under CORS policy, which methods may browsers from eligible origins use? |
 
-Ví dụ server có thể trả:
+For example, a server may return:
 
 ```http
 Allow: GET, POST, OPTIONS
 Access-Control-Allow-Methods: GET, POST
 ```
 
-Ý nghĩa là API nói chung có thể xử lý `OPTIONS` trên tài nguyên, nhưng **CORS policy** chỉ cho phép trình duyệt gửi các request thật `GET` và `POST` từ những origin được phép. Trong danh sách `Access-Control-Allow-Methods`, `OPTIONS` không bắt buộc phải xuất hiện chỉ vì preflight đang dùng `OPTIONS`.
+This means the API generally handles `OPTIONS` on the resource, whereas the **CORS policy** only allows browsers from permitted origins to issue actual `GET` and `POST` requests. In `Access-Control-Allow-Methods`, `OPTIONS` does not have to be listed merely because preflight uses `OPTIONS`.
 
-**Không dùng `Allow` để quyết định phân quyền:** một client có thể được xác thực hợp lệ nhưng không có quyền gọi `POST` trên tài nguyên của tenant khác. Tương tự, `Access-Control-Allow-Methods` **không thay thế HMAC, authorization hay rate limiting**.
+**Never use `Allow` to make authorization decisions:** a client can authenticate validly yet lack permission to call `POST` on another tenant's resource. Likewise, `Access-Control-Allow-Methods` **does not replace HMAC, authorization, or rate limiting**.
 
-## 5. Nên bắt buộc HMAC cho `OPTIONS` hay không?
+## 5. Should HMAC be required on `OPTIONS`?
 
-Câu trả lời phụ thuộc vào loại `OPTIONS` và hợp đồng API. Có ba tình huống phải phân biệt:
+The answer depends on the kind of `OPTIONS` request and the API contract. Three cases must be distinguished:
 
-| Loại request | Nguồn gọi | HMAC có bắt buộc? | Lý do |
+| Request type | Caller | Is HMAC required? | Reason |
 | --- | --- | --- | --- |
-| **CORS preflight hợp lệ** | Trình duyệt tự tạo, có `Origin` và `Access-Control-Request-Method` | **Thông thường không** | Trình duyệt cần hỏi chính sách trước khi gửi request thật có chữ ký |
-| **OPTIONS khám phá khả năng công khai** | `curl`, monitoring, HTTP client | Theo chính sách API; thường có thể công khai ở mức không nhạy cảm | Tài nguyên cho biết thông tin giao tiếp cơ bản |
-| **OPTIONS khám phá khả năng riêng tư** | Backend đối tác đã có secret | **Có thể yêu cầu HMAC riêng** | Nội dung phản hồi chứa thông tin chỉ client được phép xem |
+| **Valid CORS preflight** | Auto-generated by browser, with `Origin` and `Access-Control-Request-Method` | **Usually no** | The browser must query policy before sending the signed actual request |
+| **Public capability-discovery OPTIONS** | `curl`, monitoring, HTTP clients | Per API policy; often public if non-sensitive | Resource provides basic communication metadata |
+| **Private capability-discovery OPTIONS** | Partner backend holding a secret | **Can require its own HMAC** | Response content contains information restricted to authorized clients |
 
-Không có quy tắc “bỏ qua xác thực cho mọi `OPTIONS`” phù hợp với tất cả hệ thống. **Đặc biệt, một endpoint `OPTIONS` có dữ liệu nhạy cảm không tự động trở thành công khai** chỉ vì phương thức là OPTIONS.
+No blanket rule of "skip authentication for all `OPTIONS`" fits every system. **In particular, an `OPTIONS` endpoint returning sensitive data does not automatically become public** merely because its method is OPTIONS.
 
-### 5.1. Chính sách đề xuất cho API thanh toán
+### 5.1. Recommended policy for a payment API
 
-1. Định nghĩa **tài nguyên nào hỗ trợ CORS**, origin được phép, method thực tế được phép và header nào được chấp nhận.
-2. Đặt bộ xử lý CORS **trước** bộ lọc HMAC theo thứ tự đã kiểm thử.
-3. Chỉ bỏ qua HMAC cho **preflight được nhận diện đúng cấu trúc**, **qua kiểm tra CORS policy** và **không chứa thao tác nghiệp vụ**.
-4. Request thật `POST /v1/payments` luôn phải vượt qua HMAC, kiểm tra thời gian, nonce và phân quyền.
-5. Nếu có OPTIONS riêng cần xác thực, quy định **một signing contract rõ ràng** cho nó; không trộn với preflight của trình duyệt.
+1. Define **which resources support CORS**, allowed origins, allowed actual methods, and accepted headers.
+2. Place the CORS handler **before** the HMAC filter in a tested order.
+3. Bypass HMAC only for **structurally valid preflights** that **pass CORS policy checks** and **trigger zero business actions**.
+4. The actual `POST /v1/payments` request must always pass HMAC, time checks, nonce checks, and authorization.
+5. If a custom OPTIONS endpoint needs authentication, specify an **explicit signing contract** for it; never mix it with browser preflight.
 
-**Đừng áp dụng quy tắc “mọi OPTIONS đều `permitAll`” một cách máy móc** nếu ứng dụng có OPTIONS endpoint cung cấp nội dung cần phân quyền. Cũng không được chỉ kiểm tra method == `OPTIONS` rồi bỏ qua toàn bộ bộ lọc HMAC cho mọi path.
+**Do not mechanically apply a "permitAll for all OPTIONS" rule** if your application exposes OPTIONS endpoints delivering authorization-gated content. Nor should you check only `method == OPTIONS` and bypass the entire HMAC filter across every path.
 
-### 5.2. Nhận diện preflight đúng mục đích
+### 5.2. Identifying preflight accurately
 
-Một dấu hiệu của CORS preflight là request có:
+Indicators of a CORS preflight are a request containing:
 
 ```text
 method = OPTIONS
@@ -203,41 +203,41 @@ Access-Control-Request-Method: <actual-method>
 [Access-Control-Request-Headers: <requested-header-names>]
 ```
 
-Việc nhận diện dấu hiệu **chưa phải cho phép**. Server còn phải so `Origin`, method được hỏi, tập header yêu cầu và path với **CORS allowlist**. Một client không phải trình duyệt có thể tự thêm những header này; do đó **CORS preflight không được sử dụng như bằng chứng danh tính hoặc phân quyền**, và nhánh trả lời preflight không được có hiệu ứng nghiệp vụ nhạy cảm.
+Detecting those indicators **is not authorization**. The server must also match `Origin`, requested method, requested header set, and path against the **CORS allowlist**. A non-browser client can supply these headers itself; therefore, **CORS preflight must never serve as proof of identity or authorization**, and the preflight response branch must produce no sensitive business side effects.
 
-## 6. Thiết kế CORS an toàn cho request có HMAC headers
+## 6. Designing safe CORS for requests carrying HMAC headers
 
-Khi server hỗ trợ các request thật có những header `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` và `X-Signature`, CORS policy phải cho phép tên header ấy đối với origin được ủy quyền gọi API qua trình duyệt. Nhưng **cho phép tên header không có nghĩa tin giá trị header**.
+When a server supports actual requests carrying `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `X-Signature`, the CORS policy must allow those header names for origins authorized to call the API from a browser. However, **allowing header names does not mean trusting header values**.
 
-Ví dụ chính sách:
+Example policy:
 
-| Thuộc tính | Ví dụ cấu hình | Nguyên tắc bảo mật |
+| Property | Example configuration | Security principle |
 | --- | --- | --- |
-| Allowed origins | `https://console.example.test` | Danh sách cụ thể; không phản chiếu mù quáng mọi `Origin` |
-| Allowed actual methods | `GET`, `POST` | Chỉ cấp các method ứng dụng web thực sự cần |
-| Allowed request headers | `Content-Type`, `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, `Idempotency-Key` | Danh sách khớp nhu cầu SDK, không cho phép header nhạy cảm không cần thiết |
-| Preflight cache age | `Access-Control-Max-Age: 600` | Trình duyệt có thể áp dụng giới hạn riêng; không giả định mọi nơi cache đúng 600 giây |
-| Credentials policy | Chỉ bật khi có yêu cầu rõ | Với request dùng credentials của trình duyệt, không kết hợp wildcard `*` cho `Access-Control-Allow-Origin` |
-| Application auth | HMAC + timestamp/nonce + authorization | Luôn kiểm tra trên **request thật**, không dựa vào preflight |
+| Allowed origins | `https://console.example.test` | Explicit list; never blindly reflect any `Origin` |
+| Allowed actual methods | `GET`, `POST` | Grant only methods the web app genuinely needs |
+| Allowed request headers | `Content-Type`, `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, `Idempotency-Key` | List matching SDK needs; disallow unnecessary sensitive headers |
+| Preflight cache age | `Access-Control-Max-Age: 600` | Browsers may cap this at their own limit; never assume universal 600-second caching |
+| Credentials policy | Enable only when explicitly required | For browser requests using credentials, never combine with wildcard `*` for `Access-Control-Allow-Origin` |
+| Application auth | HMAC + timestamp/nonce + authorization | Always verify on the **actual request**, never relying on preflight |
 
-### 6.1. Shared secret không nên nằm trong JavaScript ở browser
+### 6.1. Shared secrets should not live in browser JavaScript
 
-Có một vấn đề kiến trúc quan trọng: **trình duyệt không thể giữ bí mật dài hạn của một ứng dụng được phát hành cho người dùng cuối**. Nếu frontend JavaScript chứa shared secret HMAC của đối tác, người dùng hoặc mã độc chạy trong ngữ cảnh trang có thể trích xuất nó và ký request mới. CORS **không bảo vệ secret**, vì client ngoài trình duyệt không phải tuân thủ chính sách CORS.
+There is a fundamental architectural constraint: **a browser cannot keep long-term secrets shipped to end users confidential**. If frontend JavaScript embeds a partner's HMAC shared secret, users or malicious scripts in page context can extract it and sign new requests. CORS **does not protect secrets**, because non-browser clients are not bound by CORS.
 
-Vì vậy, với API HMAC dùng shared secret:
+Therefore, for shared-secret HMAC APIs:
 
-- Ưu tiên **backend-to-backend**: server của đối tác giữ secret và ký request trực tiếp.
-- Nếu giao diện web cần thao tác thanh toán, cân nhắc **Backend for Frontend (BFF)**: browser xác thực với backend của chính ứng dụng bằng cơ chế thích hợp; backend mới giữ secret và ký HMAC khi gọi dịch vụ thanh toán.
-- Không đặt secret vào JavaScript bundle, localStorage, source map hoặc ứng dụng mobile phân phối công khai với kỳ vọng secret sẽ được giữ kín.
-- CORS chỉ là một phần của chính sách tương tác qua browser; không thay thế xác thực, CSRF protection (khi dùng cookie), phân quyền hoặc bảo vệ khóa.
+- Prefer **backend-to-backend**: the partner's server holds the secret and signs requests directly.
+- If a web UI needs to trigger payment actions, consider a **Backend for Frontend (BFF)**: the browser authenticates to the application's own backend via an appropriate mechanism, and that backend holds the secret and signs HMAC calls to the payment service.
+- Never place secrets in JavaScript bundles, localStorage, source maps, or publicly distributed mobile apps expecting them to remain hidden.
+- CORS is only one part of browser interaction policy; it does not replace authentication, CSRF protection (when using cookies), authorization, or key protection.
 
-Với tích hợp backend-to-backend thuần túy, **không cần CORS preflight** vì `HttpClient` Java, `curl` và các ứng dụng server không tuân theo cơ chế preflight của trình duyệt.
+For pure backend-to-backend integrations, **CORS preflight is unnecessary** because Java's `HttpClient`, `curl`, and server applications do not follow browser preflight rules.
 
-## 7. Khi tự ký `OPTIONS`, method phải là `OPTIONS`
+## 7. When signing `OPTIONS` itself, the method must be `OPTIONS`
 
-Một số API có endpoint OPTIONS **thực sự yêu cầu HMAC** để cung cấp thông tin dành riêng cho từng đối tác. Khi đó, request OPTIONS là **một request riêng**, phải được ký với **method thật `OPTIONS`**, chứ không phải method được nhắc đến trong `Access-Control-Request-Method`.
+Some APIs have an OPTIONS endpoint that **genuinely requires HMAC** to expose partner-specific information. In that case, the OPTIONS request is **its own distinct request** and must be signed with the **actual method `OPTIONS`**, not the method mentioned in `Access-Control-Request-Method`.
 
-Ví dụ:
+Example:
 
 ```http
 OPTIONS /v1/payments HTTP/1.1
@@ -249,14 +249,14 @@ X-Nonce: AAAAAAAAAAAAAAAAAAAAAA
 X-Signature: <base64-hmac-sha256>
 ```
 
-Đây **không phải** preflight CORS của browser vì không chứa `Origin` hoặc `Access-Control-Request-Method`. Giả sử hợp đồng HMAC-SHA256-V1 cho endpoint này định nghĩa:
+This is **not** a browser CORS preflight because it carries neither `Origin` nor `Access-Control-Request-Method`. Suppose the `HMAC-SHA256-V1` contract for this endpoint specifies:
 
-- HTTP method **`OPTIONS`**, không phải `GET` hoặc `POST`.
-- Public path `/v1/payments`, **raw query rỗng**.
-- Không có request body: `SHA-256(empty byte array)`.
-- Ký `X-Client-Id`, `X-Key-Id`, `X-Timestamp` và `X-Nonce`; không đưa chính `X-Signature` vào chuỗi ký.
-- Canonical string UTF-8 gồm **9 dòng**, nối bằng LF và **không có LF cuối**.
-- Trường raw query rỗng được biểu diễn bằng **một dòng trống có chủ đích**.
+- HTTP method **`OPTIONS`**, not `GET` or `POST`.
+- Public path `/v1/payments`, **empty raw query**.
+- No request body: `SHA-256(empty byte array)`.
+- Sign `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, and `X-Nonce`; omit `X-Signature` itself from the signed string.
+- Canonical UTF-8 string of **9 lines**, joined by LF with **no trailing LF**.
+- Empty raw query field represented by **one intentional blank line**.
 
 Canonical request:
 
@@ -272,17 +272,17 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAA
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Dòng trống giữa `/v1/payments` và `x-client-id` **là một phần của dữ liệu ký**. Giá trị cuối là SHA-256 của **0 byte**. Nếu server bỏ dòng trống, thêm LF cuối, đổi path hoặc dùng method `POST`, HMAC sẽ khác.
+The blank line between `/v1/payments` and `x-client-id` **is part of the signed data**. The final line is the SHA-256 of **0 bytes**. If the server drops the blank line, appends a trailing LF, changes the path, or uses method `POST`, the HMAC will differ.
 
-**Bảo đảm toàn vẹn method:** nếu method được đưa vào canonical request, chữ ký hợp lệ cho `OPTIONS` **không** tự hợp lệ cho `POST`. Nếu bỏ method khỏi chữ ký, có nguy cơ một bản ký được dùng trên endpoint/method khác nếu các trường còn lại không phân biệt được hành động.
+**Method integrity guarantee:** when the method is included in the canonical request, a valid signature for `OPTIONS` is **not** valid for `POST`. If the method is omitted from the signature, a signed request might be accepted on another endpoint/method if remaining fields fail to distinguish the action.
 
-### 7.1. `OPTIONS *` cần hợp đồng riêng
+### 7.1. `OPTIONS *` requires a dedicated contract
 
-Với request-target dạng `*`, hợp đồng phải biểu diễn target là `*` (không phải path `/`). Nếu ứng dụng không thật sự cần hỗ trợ nó, nên **không mở endpoint có chữ ký cho asterisk-form** thay vì tự suy diễn cách chuẩn hóa. Hãy kiểm tra ở gateway, load balancer và HTTP framework vì có thành phần không chuyển tiếp nguyên vẹn dạng target đặc biệt.
+For asterisk-form `*` request-targets, the contract must represent the target as `*` (not path `/`). Unless the application truly needs to support it, **avoid exposing signed endpoints for asterisk-form** rather than guessing how to normalize it. Test gateways, load balancers, and HTTP frameworks because some components do not forward special target forms intact.
 
-## 8. Ví dụ Java 17: ký OPTIONS riêng bằng HMAC-SHA-256
+## 8. Java 17 example: signing a standalone OPTIONS with HMAC-SHA-256
 
-Đoạn mã sau là ví dụ xây dựng **một OPTIONS có chữ ký** từ backend Java. Nó **không được dùng để thay thế CORS preflight**. Secret phải được lấy từ kho khóa theo đúng client và key ID; chỉ truyền secret bằng byte array trong backend tin cậy.
+The code below shows building a **signed OPTIONS** request from a Java backend. It **must not be used to replace CORS preflight**. The secret must come from a key store matching the client and key ID, passed only as a byte array inside a trusted backend.
 
 ```java
 import java.net.URI;
@@ -338,7 +338,7 @@ public final class SignedOptionsRequest {
                 "HMAC-SHA256-V1",
                 "OPTIONS",
                 rawPath,
-                rawQuery, // Dòng trống nếu URI không có query.
+                rawQuery, // Blank line if URI has no query.
                 "x-client-id:" + clientId,
                 "x-key-id:" + keyId,
                 "x-timestamp:" + timestamp,
@@ -368,7 +368,7 @@ public final class SignedOptionsRequest {
 }
 ```
 
-Ví dụ gọi từ một Java backend:
+Example invocation from a Java backend:
 
 ```java
 import java.net.URI;
@@ -376,7 +376,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 
-// sharedSecretBytes do secret manager cung cấp.
+// sharedSecretBytes supplied by secret manager.
 HttpRequest options = SignedOptionsRequest.create(
         URI.create("https://api.example.test/v1/payments"),
         "client-42", "key-demo-01", sharedSecretBytes);
@@ -385,46 +385,46 @@ HttpResponse<String> response = HttpClient.newHttpClient()
         .send(options, HttpResponse.BodyHandlers.ofString());
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- `key-demo-01` là tên minh họa; secret thật phải thuộc đúng client/key và đủ entropy. Không hard-code secret production.
-- Dùng `Mac` **local cho mỗi phép tính** để tránh lỗi chia sẻ trạng thái giữa các request đồng thời.
-- `URI.getRawPath()` và `getRawQuery()` chỉ an toàn khi hợp đồng đã thống nhất việc ký **raw public target** và gateway bảo toàn các thành phần này. URI tổng quát với encoding/query phức tạp cần test vector riêng.
-- Mã trên **không** triển khai verifier, replay store, phân quyền hay cơ chế OPTIONS asterisk-form; đó là trách nhiệm của server và hạ tầng.
-- Nếu request được retry, client phải tạo timestamp, nonce và HMAC mới theo hợp đồng; không tự tái sử dụng request đã bị server ghi nonce.
+- `key-demo-01` is an illustrative name; real secrets must belong to the right client/key and have sufficient entropy. Never hard-code production secrets.
+- Use a **local `Mac` per computation** to avoid shared mutable state bugs across concurrent requests.
+- `URI.getRawPath()` and `getRawQuery()` are safe only when the contract agrees to sign the **raw public target** and the gateway preserves those components. General URIs with complex encodings/queries require dedicated test vectors.
+- The code above **does not** implement a verifier, replay store, authorization, or asterisk-form OPTIONS; those are server and infrastructure responsibilities.
+- If a request is retried, the client must generate a new timestamp, nonce, and HMAC per contract; never automatically reuse a request whose nonce the server has already recorded.
 
-## 9. Thiết kế server: phân nhánh preflight và OPTIONS có chữ ký
+## 9. Server design: branching between preflight and signed OPTIONS
 
-Server cần phân biệt **request cần trả lời chính sách CORS** với **request yêu cầu tài nguyên OPTIONS có bảo vệ HMAC**.
+The server must distinguish **requests needing a CORS policy answer** from **requests targeting an HMAC-protected OPTIONS resource**.
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B{Method là OPTIONS?}
-    B -- Không --> F[Đi qua quy trình xác thực cho request thật]
-    B -- Có --> C{Có Origin và Access-Control-Request-Method?}
-    C -- Có --> D{Origin, requested method, headers, path được phép?}
-    D -- Không --> X[Từ chối theo CORS policy]
-    D -- Có --> E[Trả preflight 2xx + Access-Control-Allow-*]
-    C -- Không --> G{OPTIONS endpoint riêng có yêu cầu auth?}
-    G -- Không --> H[Trả metadata an toàn theo chính sách HTTP]
-    G -- Có --> F
-    F --> I[Kiểm input, timestamp, key ID và canonical request]
-    I --> J{HMAC hợp lệ?}
-    J -- Không --> Y[Từ chối xác thực]
-    J -- Có --> K{Nonce mới được ghi nguyên tử?}
-    K -- Không --> Y
-    K -- Có --> L[Phân quyền rồi xử lý đúng method]
+    A[Receive HTTP request] --> B{Method is OPTIONS?}
+    B -- No --> F[Go through auth flow for actual request]
+    B -- Yes --> C{Has Origin and Access-Control-Request-Method?}
+    C -- Yes --> D{Origin, requested method, headers, path allowed?}
+    D -- No --> X[Reject per CORS policy]
+    D -- Yes --> E[Return 2xx preflight + Access-Control-Allow-*]
+    C -- No --> G{Dedicated OPTIONS endpoint requires auth?}
+    G -- No --> H[Return safe metadata per HTTP policy]
+    G -- Yes --> F
+    F --> I[Check inputs, timestamp, key ID, and canonical request]
+    I --> J{Valid HMAC?}
+    J -- No --> Y[Reject authentication]
+    J -- Yes --> K{Fresh nonce claimed atomically?}
+    K -- No --> Y
+    K -- Yes --> L[Authorize and handle exact method]
 ```
 
-**Đây là luồng logic, không phải mã middleware production.** Một client bất kỳ có thể giả `Origin` và `Access-Control-Request-Method`. Vì vậy, preflight path chỉ nên công bố chính sách CORS cho tài nguyên đã cho phép; **không được làm phát sinh giao dịch hoặc trả thông tin bí mật**. Việc kiểm tra method/path/header được phép phải thực sự diễn ra, không chỉ dựa vào sự hiện diện của các header.
+**This is logical flow, not production middleware code.** Any client can spoof `Origin` and `Access-Control-Request-Method`. Therefore, the preflight path should only advertise CORS policy for permitted resources; **it must never trigger transactions or return confidential information**. Validation of allowed methods/paths/headers must actually run, not rely merely on header presence.
 
-### 9.1. Chọn vị trí của CORS middleware
+### 9.1. Choosing where CORS middleware runs
 
-Trong Spring Boot/Spring Security hay gateway tương đương, CORS xử lý **trước** yêu cầu xác thực HMAC thường là cách cần thiết để preflight hoạt động. Ví dụ định hướng cấu hình Spring Web:
+In Spring Boot/Spring Security or an equivalent gateway, processing CORS **before** requiring HMAC authentication is usually necessary for preflight to work. Example Spring Web configuration direction:
 
 ```java
-// Minh họa dùng Spring Web; chưa bao gồm SecurityFilterChain,
-// HMAC filter hay tất cả import tương ứng.
+// Illustrative Spring Web snippet; omits SecurityFilterChain,
+// HMAC filter, and corresponding imports.
 @Bean
 CorsConfigurationSource corsConfigurationSource() {
     CorsConfiguration cors = new CorsConfiguration();
@@ -448,25 +448,25 @@ CorsConfigurationSource corsConfigurationSource() {
 }
 ```
 
-Nếu tích hợp Spring Security, cần **bật CORS trong security filter chain** và đảm bảo bộ lọc HMAC tùy chỉnh không chặn preflight trước khi CORS filter xử lý nó. Có thể cần cấu hình thêm authentication entry point, thứ tự filter, phân quyền và kiểm tra policy ở API gateway. Đoạn minh họa **không phải cấu hình production hoàn chỉnh**.
+When integrating with Spring Security, **enable CORS in the security filter chain** and ensure the custom HMAC filter does not block preflight before the CORS filter handles it. Additional configuration may be needed for authentication entry points, filter ordering, authorization, and API gateway policies. This snippet **is not a complete production configuration**.
 
-**Chú ý:** `setAllowedMethods` ở đây liệt kê **method thật của CORS request**, không cần thêm `OPTIONS` chỉ để browser gửi preflight. Server cũng có thể trả `Allow` cho OPTIONS tài nguyên theo logic HTTP riêng.
+**Note:** `setAllowedMethods` here lists the **actual methods of CORS requests**; you do not need to add `OPTIONS` merely so browsers can send preflight. The server can also emit `Allow` for resource OPTIONS via separate HTTP logic.
 
-### 9.2. Không làm “CORS = authentication”
+### 9.2. Do not treat "CORS = authentication"
 
-Cấu hình CORS **không chứng minh người gọi** là ứng dụng đáng tin cậy. Origin header không phải credential; client ngoài trình duyệt có thể tự đặt origin bất kỳ. Một `POST` có HMAC không hợp lệ **phải bị từ chối** kể cả khi `Origin` nằm trong allowlist. Ngược lại, một backend Java có HMAC hợp lệ không cần gửi `Origin` để được xác thực.
+CORS configuration **does not prove the caller** is a trusted application. The `Origin` header is not a credential; non-browser clients can set any origin they choose. A `POST` with an invalid HMAC **must be rejected** even when `Origin` is in the allowlist. Conversely, a Java backend with a valid HMAC does not need to send `Origin` to authenticate.
 
-Cần tiếp tục áp dụng:
+Continue enforcing:
 
-- HMAC trên **canonical request thật**, gồm method `POST`, URI, headers được ký và hash body theo hợp đồng.
-- Timestamp, nonce được ký và replay store dùng chung, có thao tác ghi nguyên tử.
-- Key rotation theo `clientId`/`keyId`; từ chối key bị thu hồi.
-- **Authorization** theo scope, merchant và tài nguyên, không suy quyền chỉ từ chữ ký.
-- **Idempotency** khi thao tác có tác dụng phụ cần retry an toàn.
+- HMAC over the **actual canonical request**, including method `POST`, URI, signed headers, and body hash per contract.
+- Signed timestamp, nonce, and a shared replay store with atomic writes.
+- Key rotation by `clientId`/`keyId`; reject revoked keys.
+- **Authorization** by scope, merchant, and resource—never infer permissions from a signature alone.
+- **Idempotency** when side-effecting operations require safe retries.
 
-## 10. Thực hành kiểm thử preflight bằng `curl`
+## 10. Hands-on preflight testing with `curl`
 
-Có thể mô phỏng một preflight với `curl` mà không cần trình duyệt:
+You can simulate a preflight using `curl` without a browser:
 
 ```bash
 curl -i -X OPTIONS 'https://api.example.test/v1/payments' \
@@ -475,9 +475,9 @@ curl -i -X OPTIONS 'https://api.example.test/v1/payments' \
   -H 'Access-Control-Request-Headers: content-type,x-client-id,x-key-id,x-nonce,x-signature,x-timestamp'
 ```
 
-Khi policy cho phép, kết quả hợp lý là phản hồi 2xx kèm `Access-Control-Allow-Origin` đúng origin, `Access-Control-Allow-Methods` cho phép `POST` và `Access-Control-Allow-Headers` bao gồm các tên header yêu cầu. Không cần trả nội dung nhạy cảm trong response.
+When policy allows it, a sound result is a 2xx response with `Access-Control-Allow-Origin` matching the origin, `Access-Control-Allow-Methods` allowing `POST`, and `Access-Control-Allow-Headers` covering the requested header names. No sensitive content should appear in the response.
 
-Thử origin không được phép:
+Test a disallowed origin:
 
 ```bash
 curl -i -X OPTIONS 'https://api.example.test/v1/payments' \
@@ -486,122 +486,121 @@ curl -i -X OPTIONS 'https://api.example.test/v1/payments' \
   -H 'Access-Control-Request-Headers: x-signature'
 ```
 
-Server cần **không cấp quyền CORS cho origin này** (có thể trả một mã lỗi hoặc không có các header cho phép); không phản chiếu mù quáng `https://unknown.example.test` vào `Access-Control-Allow-Origin`.
+The server must **not grant CORS access to this origin** (it may return an error code or omit the allow headers); never blindly reflect `https://unknown.example.test` into `Access-Control-Allow-Origin`.
 
-Thử hỏi OPTIONS thông thường:
+Test a plain OPTIONS inquiry:
 
 ```bash
 curl -i -X OPTIONS 'https://api.example.test/v1/payments'
 ```
 
-Request thứ ba **không có `Origin`/`Access-Control-Request-Method`**, nên không phải CORS preflight theo định nghĩa trên. Server có thể trả thông tin OPTIONS chung, yêu cầu HMAC cho endpoint riêng hoặc từ chối method theo hợp đồng API.
+The third request **lacks `Origin`/`Access-Control-Request-Method`**, so it is not a CORS preflight as defined above. The server may return general OPTIONS metadata, require HMAC for a dedicated endpoint, or reject the method per API contract.
 
-**Lưu ý về kiểm thử:** `curl` không thực thi quy tắc CORS như browser; nó chỉ giúp quan sát status và response headers. Vì thế cần **kiểm thử trình duyệt thật** để kiểm tra preflight caching, credentials, headers và cách JavaScript đọc response.
+**Testing note:** `curl` does not enforce CORS rules like a browser; it only lets you inspect status codes and response headers. Therefore **real browser testing** is still necessary to verify preflight caching, credentials, headers, and how JavaScript reads responses.
 
-## 11. Xác minh HMAC cho request thật sau preflight
+## 11. Verifying HMAC for the actual request after preflight
 
-Preflight đã được phép **không có nghĩa `POST` tiếp theo đã được xác thực**. Khi request thật đến server, verifier phải:
+An allowed preflight **does not mean the subsequent `POST` is authenticated**. When the actual request reaches the server, the verifier must:
 
-1. Xác nhận method thực nhận là `POST`; đưa chính `POST` vào canonical request. Không lấy `Access-Control-Request-Method` của preflight để ký.
-2. Dùng public URI/route đã thống nhất; bảo toàn raw path/query hoặc có quy tắc canonicalization minh bạch.
-3. Xác định tập signed headers theo phiên bản hợp đồng, bao gồm `clientId`, `keyId`, timestamp, nonce và header nghiệp vụ quan trọng.
-4. Tính `SHA-256` trên byte body **thực nhận** và đưa hash vào canonical request nếu hợp đồng yêu cầu.
-5. Tra secret thuộc đúng client/key ID đang hiệu lực, tính `HMAC-SHA-256` và so sánh tag đúng độ dài/encoding.
-6. Kiểm timestamp và **nonce đã sử dụng** qua kho replay dùng chung; không bỏ qua nonce chỉ vì preflight đã được cache.
-7. Xác thực principal, kiểm tra **authorization** trên merchant/tài nguyên và áp dụng **idempotency** khi retry thao tác.
-8. Trả response nghiệp vụ có CORS headers phù hợp cho origin hợp lệ khi gọi từ browser.
+1. Confirm the actually received method is `POST`; place `POST` itself into the canonical request. Never sign using `Access-Control-Request-Method` from the preflight.
+2. Use the agreed public URI/route; preserve raw path/query or apply a transparent canonicalization rule.
+3. Determine the signed header set per contract version, including `clientId`, `keyId`, timestamp, nonce, and consequential business headers.
+4. Compute `SHA-256` over the **actually received** body bytes and include the hash in the canonical request if required by contract.
+5. Look up the secret for the active client/key ID, compute `HMAC-SHA-256`, and verify tag length/encoding.
+6. Check the timestamp and **used nonces** against the shared replay store; never skip nonce checks just because preflight was cached.
+7. Authenticate the principal, enforce **authorization** on merchant/resource, and apply **idempotency** on operation retries.
+8. Return the business response with appropriate CORS headers for valid origins when invoked from a browser.
 
-Nếu gateway xác minh HMAC trước khi chuyển về backend, nó phải bảo vệ danh tính đã xác thực trên kênh nội bộ; backend không được tin một header `X-Authenticated-Client` do client Internet tự đặt.
+If the gateway verifies HMAC before forwarding to the backend, it must protect the authenticated identity on the internal channel; the backend must never trust an `X-Authenticated-Client` header set by an Internet client.
 
-### 11.1. Preflight cache khác nonce replay store
+### 11.1. Preflight cache vs. nonce replay store
 
-| Cơ chế | Nơi lưu | Mục đích | Có thay thế nhau không? |
+| Mechanism | Where stored | Purpose | Interchangeable? |
 | --- | --- | --- | --- |
-| **Preflight cache** theo CORS | Trình duyệt (theo quy tắc của browser) | Tránh hỏi lại CORS policy quá thường xuyên | Không |
-| **Replay nonce store** | Server/gateway xác thực HMAC | Nhận diện request đã ký từng được chấp nhận | Không |
-| **Idempotency store** | Tầng nghiệp vụ | Tránh thực thi lại cùng ý định nghiệp vụ | Không |
+| **CORS preflight cache** | Browser (per browser rules) | Avoid repeating CORS policy queries too often | No |
+| **Replay nonce store** | HMAC-verifying server/gateway | Identify already-accepted signed requests | No |
+| **Idempotency store** | Business layer | Avoid re-executing the same business intent | No |
 
-`Access-Control-Max-Age: 600` **không có nghĩa nonce có TTL 600 giây**. TTL của nonce phải phụ thuộc cửa sổ chấp nhận timestamp và thời điểm request được chấp nhận. Việc browser cache kết quả preflight cũng **không bỏ qua** bước HMAC và phân quyền của request thật.
+`Access-Control-Max-Age: 600` **does not mean nonces have a 600-second TTL**. Nonce TTL must depend on the timestamp acceptance window and acceptance time. Browser caching of preflight results also **never bypasses** HMAC verification or authorization on the actual request.
 
-## 12. Rủi ro qua proxy/gateway và nhiều phiên bản HTTP
+## 12. Risks across proxies/gateways and HTTP versions
 
-Với OPTIONS, gateway thường là nơi xử lý CORS. Nhưng ranh giới xác thực cần chặt chẽ để tránh hai lỗi đối lập: **chặn nhầm preflight** hoặc **bỏ qua HMAC cho request thật**.
+With OPTIONS, the gateway often handles CORS. Yet the authentication boundary must be tight to avoid two opposite bugs: **wrongly blocking preflights** or **bypassing HMAC for actual requests**.
 
-| Hiện tượng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Browser báo preflight bị `401` | HMAC/JWT filter chạy trước CORS và yêu cầu signature trên OPTIONS | Đưa CORS policy lên trước auth cho **preflight hợp lệ** |
-| Browser báo `403` dù origin đúng | Origin/method/header chưa được cấu hình đầy đủ | Kiểm tra requested method, signed header names, route |
-| Preflight thành công nhưng JS vẫn báo CORS | Response thực tế thiếu CORS headers hoặc credentials policy sai | Kiểm tra **response của POST**, không chỉ preflight |
-| `curl` gọi POST HMAC vẫn chạy còn browser không | Backend không cần CORS, browser cần preflight | Kiểm thử qua trình duyệt và gateway |
-| OPTIONS riêng lộ thông tin | Bỏ qua auth cho **mọi** OPTIONS | Tách endpoint public/preflight/OPTIONS có HMAC |
-| Gateway rewrite path làm HMAC sai | Sender và backend dùng các path khác nhau | Xác minh ở gateway trước rewrite hoặc dùng public target đáng tin |
-| `OPTIONS *` bị đổi thành `/` | Proxy/framework không bảo toàn asterisk-form | Không hỗ trợ hoặc định nghĩa ranh giới/ký riêng |
-| Header `Origin` giả mạo | Dùng origin thay cho client identity | Không dùng CORS làm authentication |
-| Signature header trùng hoặc bị merge | Proxy xử lý duplicate headers khác verifier | Từ chối input mơ hồ tại ranh giới sớm |
-| OPTIONS request được cache sai giữa origin | Thiếu cấu hình cache/`Vary` tương ứng | Đảm bảo biến thể response theo policy; kiểm thử cache |
-| Key rotation khiến request thật `401` | Sender dùng key ID mới nhưng secret cũ | Kiểm cặp keyId/secret, trạng thái hiệu lực |
-| OPTIONS không có body mà hash body sai | Một phía hash `""`, phía kia hash `{}` hoặc newline | Dùng `SHA-256` trên **0 byte** nếu hợp đồng noBody |
+| Browser reports preflight `401` | HMAC/JWT filter runs before CORS and demands signature on OPTIONS | Run CORS policy before auth for **valid preflights** |
+| Browser reports `403` despite valid origin | Origin/method/headers incompletely configured | Check requested method, signed header names, route |
+| Preflight succeeds yet JS still reports CORS error | Actual response missing CORS headers or wrong credentials policy | Check the **`POST` response**, not just the preflight |
+| `curl` HMAC POST works while browser fails | Backend needs no CORS; browser needs preflight | Test through real browser and gateway |
+| Custom OPTIONS leaks info | Auth skipped for **every** OPTIONS | Separate public/preflight/HMAC-protected OPTIONS endpoints |
+| Gateway path rewrite breaks HMAC | Sender and backend see different paths | Verify at gateway before rewrite or pass trusted public target |
+| `OPTIONS *` converted to `/` | Proxy/framework fails to preserve asterisk-form | Disallow or define explicit boundary/signing contract |
+| Spoofed `Origin` header | Origin treated as client identity | Never use CORS as authentication |
+| Signature header duplicated or merged | Proxy handles duplicate headers differently from verifier | Reject ambiguous input early at boundary |
+| OPTIONS cached wrongly across origins | Missing `Vary`/cache configuration | Vary responses properly per policy; test caching |
+| Key rotation causes `401` on actual request | Sender uses new key ID with old secret | Verify keyId/secret pair and validity status |
+| Bodyless OPTIONS has wrong body hash | One side hashes `""`, other hashes `{}` or newline | Use `SHA-256` of **0 bytes** for noBody contracts |
 
-### 12.1. HTTP/2, HTTP/3 và pseudoheaders
+### 12.1. HTTP/2, HTTP/3, and pseudoheaders
 
-Các phiên bản HTTP có hình thức truyền method/path khác nhau. Trong HTTP/2, `:method` và `:path` là *pseudoheaders*, không phải header thông thường; một số biểu diễn OPTIONS đặc biệt theo `*` cần sự hỗ trợ đúng của stack.
+Different HTTP versions transmit methods/paths differently. In HTTP/2, `:method` and `:path` are *pseudoheaders*, not ordinary headers; special `OPTIONS *` forms require proper stack support.
 
-Đối với HMAC, nên định nghĩa **ngữ nghĩa method và request-target công khai** trong canonical contract, thay vì ký trực tiếp byte framing của HTTP/1.1 hay toàn bộ pseudoheader wire representation của HTTP/2. Kiểm thử qua gateway phải chứng minh rằng sender và verifier dựng **cùng method/path/query** sau mọi phép chuyển đổi giao thức.
+For HMAC, define **public semantic method and request-target** in the canonical contract rather than directly signing HTTP/1.1 wire framing bytes or raw HTTP/2 pseudoheader wire representations. Gateway tests must prove that sender and verifier construct **the exact same method/path/query** after any protocol translation.
 
-## 13. Các trường hợp kiểm thử cần có
+## 13. Required test cases
 
-Ma trận sau tách **hành vi CORS** khỏi **hành vi HMAC**:
+The following matrix separates **CORS behavior** from **HMAC behavior**:
 
-| Ca kiểm thử | Request | Kết quả kỳ vọng |
+| Test case | Request | Expected result |
 | --- | --- | --- |
-| Preflight hợp lệ | `OPTIONS` + origin/method/header nằm trong allowlist | Trả CORS policy; không đòi HMAC của `POST` |
-| Origin không được phép | Preflight từ origin lạ | Không cấp quyền CORS |
-| Method không được phép | Preflight yêu cầu `DELETE` khi chỉ cho `GET`/`POST` | Không cho phép method được hỏi |
-| Header không được phép | Preflight yêu cầu header ngoài allowlist | Không cho phép tập header ấy |
-| Missing `Origin` | `OPTIONS` không có Origin | Xử lý như OPTIONS thông thường, không tự coi là preflight |
-| Missing requested method | `OPTIONS` chỉ có `Origin` | Không xử lý như preflight hợp lệ |
-| Header mơ hồ/duplicate | Hai giá trị `Access-Control-Request-Method` khác nhau | Từ chối hoặc xử lý nghiêm theo HTTP/CORS stack, không chọn tùy ý |
-| Request thật không có signature | `POST` sau preflight được phép nhưng thiếu HMAC | Từ chối authentication |
-| Request thật signature sai | `POST` có tag không khớp | Từ chối authentication |
-| Request thật signature đúng | `POST` ký đủ method/URI/header/body | Tiếp tục timestamp/nonce/authorization |
-| Đổi `POST` thành `OPTIONS` | Giữ nguyên tag ký cho POST | HMAC sai nếu OPTIONS endpoint yêu cầu ký |
-| Signed OPTIONS hợp lệ | Backend ký `OPTIONS /v1/payments` với nonce mới | Server xác minh theo hợp đồng riêng và áp dụng quyền |
-| Signed OPTIONS replay | Gửi lại nguyên request có nonce đã dùng | Chặn theo replay policy của endpoint đó |
-| Timestamp quá hạn | Signed OPTIONS hoặc POST có HMAC đúng nhưng timestamp cũ | Từ chối theo cửa sổ timestamp |
-| OPTIONS asterisk-form | `OPTIONS *` qua gateway | Chỉ chấp nhận nếu được hỗ trợ đúng; không đồng nhất với `/` |
-| Preflight cache | Lặp preflight trong điều kiện browser cache cho phép | Browser có thể tái sử dụng policy, nhưng POST vẫn được xác thực riêng |
-| Response thực tế thiếu CORS | Preflight pass, POST trả thành công nhưng thiếu allow-origin | JavaScript có thể không đọc được response; cần sửa CORS của response thật |
-| Key rotation | POST ký bằng key mới/đã thu hồi | Chỉ key đang được phép xác thực |
-| Proxy rewrite | Preflight pass, POST path bị đổi | HMAC dùng public target đúng hợp đồng hoặc từ chối |
-| Tenant không được phép | HMAC và nonce hợp lệ, POST với merchant khác | Authorization từ chối |
-| Backend client | Java `HttpClient` gửi POST trực tiếp | Không phát sinh CORS preflight bởi browser |
+| Valid preflight | `OPTIONS` + allowlisted origin/method/headers | Returns CORS policy; does not require `POST` HMAC |
+| Disallowed origin | Preflight from unfamiliar origin | Does not grant CORS access |
+| Disallowed method | Preflight asks for `DELETE` when only `GET`/`POST` allowed | Disallows requested method |
+| Disallowed header | Preflight asks for header outside allowlist | Disallows that header set |
+| Missing `Origin` | `OPTIONS` without Origin | Handled as ordinary OPTIONS, not auto-treated as preflight |
+| Missing requested method | `OPTIONS` with `Origin` only | Not handled as a valid preflight |
+| Ambiguous/duplicate header | Two different `Access-Control-Request-Method` values | Rejected or strictly handled by HTTP/CORS stack, never picked arbitrarily |
+| Actual request without signature | `POST` after allowed preflight missing HMAC | Authentication rejected |
+| Actual request with wrong signature | `POST` with mismatched tag | Authentication rejected |
+| Actual request with valid signature | `POST` signing method/URI/headers/body | Proceeds to timestamp/nonce/authorization |
+| Swap `POST` to `OPTIONS` | Keep tag signed for POST | Invalid HMAC if OPTIONS endpoint requires signing |
+| Valid signed OPTIONS | Backend signs `OPTIONS /v1/payments` with fresh nonce | Server verifies per dedicated contract and enforces permissions |
+| Replayed signed OPTIONS | Resend exact request with used nonce | Blocked by that endpoint's replay policy |
+| Expired timestamp | Signed OPTIONS or POST with valid HMAC but stale timestamp | Rejected per timestamp window |
+| Asterisk-form OPTIONS | `OPTIONS *` via gateway | Accepted only if properly supported; never conflated with `/` |
+| Preflight cache | Repeat preflight while browser cache permits | Browser may reuse policy, while POST is still authenticated separately |
+| Actual response missing CORS | Preflight passes, POST succeeds without allow-origin | JavaScript cannot read response; fix CORS on actual response |
+| Key rotation | POST signed with new/revoked key | Only permitted keys authenticate |
+| Proxy rewrite | Preflight passes, POST path altered | HMAC uses contract public target or rejects |
+| Unauthorized tenant | Valid HMAC and nonce, POST targets another merchant | Authorization rejects |
+| Backend client | Java `HttpClient` sends POST directly | No browser CORS preflight generated |
 
-**Không kiểm thử bằng cách gửi request giả mạo đến dịch vụ không được phép.** Dùng sandbox và secret thử nghiệm. Đoạn `curl` giúp quan sát headers, còn test qua browser mới đánh giá đúng hành vi preflight.
+**Do not test by sending forged requests to unauthorized services.** Use sandboxes and test secrets. `curl` snippets help inspect headers, while real browser tests validate actual preflight behavior.
 
-## 14. Bài tập phân tích và thiết kế
+## 14. Analysis and design exercise
 
-Một công ty có trang quản trị tại `https://console.example.test`, API tại `https://api.example.test` và backend đối tác dùng HMAC-SHA-256. API chấp nhận `POST /v1/payments` với `Content-Type: application/json`, `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` và `X-Signature`. Gateway có chức năng CORS và backend kiểm tra HMAC.
+A company has an admin console at `https://console.example.test`, an API at `https://api.example.test`, and a partner backend using HMAC-SHA-256. The API accepts `POST /v1/payments` with `Content-Type: application/json`, `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `X-Signature`. The gateway handles CORS and the backend checks HMAC.
 
-Hãy trả lời:
+Answer the following:
 
-1. Trình duyệt gửi request gì trước `POST`? Vì sao các header HMAC khiến preflight có thể xảy ra?
-2. `Access-Control-Request-Method: POST` có nghĩa là chính request preflight đang dùng method `POST` không?
-3. Nếu backend yêu cầu `X-Signature` trên tất cả `OPTIONS`, trình duyệt gặp vấn đề gì?
-4. Nếu gateway cho phép mọi origin và trả `Access-Control-Allow-Methods: POST`, điều đó có làm `POST` trở nên hợp lệ mà không cần HMAC không?
-5. Tại sao không nên nhúng shared secret của đối tác vào JavaScript của trang quản trị?
-6. Nếu backend công bố một `OPTIONS /v1/payments` chứa thông tin riêng tư, nó có thể yêu cầu HMAC không? Nó có giống CORS preflight không?
-7. Client ký request `OPTIONS` với method `POST` trong canonical string. Server xác minh bằng method thật `OPTIONS` sẽ ra kết quả gì?
-8. `OPTIONS *` và `OPTIONS /` có cùng request-target không? Cần lưu ý gì ở proxy?
-9. Preflight thành công nhưng JavaScript vẫn không đọc được response `POST`. Ngoài HMAC, nên kiểm tra gì?
-10. Nếu server nhận `POST` đã ký đúng nhưng nonce cũ hoặc client không có quyền với merchant, những bước nào vẫn phải từ chối?
-11. Khi test qua `curl` preflight, có thể kết luận browser chắc chắn chạy giống vậy không?
-12. `Access-Control-Max-Age` có phải TTL của replay nonce store không?
+1. What request does the browser send before `POST`? Why do the HMAC headers trigger a preflight?
+2. Does `Access-Control-Request-Method: POST` mean the preflight request itself uses method `POST`?
+3. If the backend demands `X-Signature` on all `OPTIONS` requests, what issue will browsers encounter?
+4. If the gateway allows all origins and returns `Access-Control-Allow-Methods: POST`, does that make `POST` valid without HMAC?
+5. Why should the partner's shared secret not be embedded in the admin console's JavaScript?
+6. If the backend exposes `OPTIONS /v1/payments` containing private details, can it require HMAC? Is that the same as CORS preflight?
+7. A client signs an `OPTIONS` request using `POST` in the canonical string. What happens when the server verifies using the actual `OPTIONS` method?
+8. Do `OPTIONS *` and `OPTIONS /` have the same request-target? What must be checked at the proxy?
+9. Preflight succeeds, yet JavaScript still cannot read the `POST` response. Besides HMAC, what should you inspect?
+10. If the server receives a validly signed `POST` with an old nonce or lacking merchant permission, which steps must still reject it?
+11. When testing preflight via `curl`, can you conclude browsers will definitely behave identically?
+12. Is `Access-Control-Max-Age` the TTL of the replay nonce store?
 
-**Gợi ý trả lời:** (1) CORS `OPTIONS` khi quy tắc preflight áp dụng; (2) không, OPTIONS là method của preflight, POST chỉ là method dự định; (3) preflight không mang chữ ký nghiệp vụ nên có thể bị 401; (4) không, CORS không xác thực; (5) bí mật có thể bị trích xuất, nên ký tại backend/BFF; (6) có thể, đó là OPTIONS riêng cần policy auth; (7) HMAC không khớp; (8) không, phải bảo toàn `*`; (9) CORS headers trên response thực tế và credentials policy; (10) replay store/authorization; (11) không, `curl` không thực thi thuật toán CORS của browser; (12) không, hai cache phục vụ mục đích khác nhau.
+**Answer hints:** (1) CORS `OPTIONS` when preflight rules apply; (2) no, OPTIONS is the preflight's method, POST is only the intended method; (3) preflight lacks a business signature and may get 401; (4) no, CORS does not authenticate; (5) secrets can be extracted, so sign at backend/BFF; (6) yes, that is a dedicated OPTIONS needing auth policy; (7) HMAC mismatch; (8) no, preserve `*`; (9) CORS headers on the actual response and credentials policy; (10) replay store/authorization; (11) no, `curl` does not run browser CORS algorithms; (12) no, the two caches serve different purposes.
 
-## 15. Tổng kết
+## 15. Summary
 
-**`OPTIONS` là HTTP method khám phá khả năng, không tự động là một thao tác nghiệp vụ và cũng không đồng nghĩa với CORS.** CORS preflight là một trường hợp sử dụng OPTIONS do browser tạo để hỏi trước xem request thật có được phép thực hiện theo chính sách CORS hay không. Vì vậy, một API HMAC cần **xử lý preflight đúng chính sách trước khi bộ lọc yêu cầu chữ ký**, nhưng **không được bỏ xác thực cho request thật** hoặc mọi endpoint OPTIONS nhạy cảm.
+**`OPTIONS` is a capability-discovery HTTP method, not automatically a business operation and not synonymous with CORS.** CORS preflight is a specific browser-generated use of OPTIONS to ask in advance whether the actual request is permitted by CORS policy. Consequently, an HMAC API must **handle valid preflights per policy before signature-enforcing filters**, yet **never skip authentication for actual requests** or sensitive OPTIONS endpoints.
 
-Khi một OPTIONS riêng yêu cầu HMAC, **method `OPTIONS` phải được ký** cùng đúng URI, headers và body/hash body theo hợp đồng; phải kiểm tra timestamp/nonce, key rotation và phân quyền như các request có ký khác. Hãy kiểm thử toàn tuyến **sender → gateway/CORS → verifier → nghiệp vụ**, phân biệt `Allow` với `Access-Control-Allow-Methods`, không dùng `Origin` như bằng chứng danh tính, và không nhúng shared secret trong browser.
-
+When a dedicated OPTIONS endpoint requires HMAC, **the `OPTIONS` method must be signed** along with the proper URI, headers, and body/body-hash per contract; timestamp/nonce, key rotation, and authorization must still be verified like any other signed request. Test the entire path **sender -> gateway/CORS -> verifier -> business service**, distinguish `Allow` from `Access-Control-Allow-Methods`, never treat `Origin` as proof of identity, and never embed shared secrets in the browser.

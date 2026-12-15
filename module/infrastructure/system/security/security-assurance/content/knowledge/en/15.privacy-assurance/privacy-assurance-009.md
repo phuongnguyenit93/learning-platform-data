@@ -1,362 +1,362 @@
-# Privacy incident: Ứng phó sự cố quyền riêng tư và bảo đảm bằng chứng
+# Privacy incident: Privacy incident response and evidence assurance
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **privacy incident** (sự cố quyền riêng tư), phân biệt với **security incident**, **personal data breach**, vi phạm chính sách xử lý dữ liệu và cảnh báo chưa xác nhận.
-2. Nhận diện sự cố trong toàn bộ vòng đời dữ liệu: thu thập, sử dụng, chia sẻ, tìm kiếm, xuất dữ liệu, lưu giữ, xóa, phân tích và chuyển cho nhà cung cấp.
-3. Thiết kế chương trình **phát hiện, tiếp nhận, phân loại, ưu tiên, khoanh vùng, điều tra, khắc phục, thông báo và theo dõi sau sự cố** có trách nhiệm rõ.
-4. Đánh giá tác động đến **chủ thể dữ liệu**, bao gồm bí mật, mất kiểm soát, thiệt hại tài chính, nguy cơ giả mạo, phân biệt đối xử, an toàn cá nhân và mất cơ hội thực hiện quyền.
-5. Thiết lập quy trình quyết định thông báo cho cơ quan, người bị ảnh hưởng và các bên liên quan **dựa trên nghĩa vụ có hiệu lực**, thay vì áp một thời hạn hoặc ngưỡng giả định cho mọi nơi.
-6. Thu thập và bảo toàn **bằng chứng kỹ thuật, quản trị và quyết định**, đồng thời không tạo thêm rủi ro quyền riêng tư do điều tra hoặc lưu hồ sơ quá mức.
-7. Xây dựng liên kết **risk scenario → control objective → control → incident finding → evidence → remediation → retest → residual risk**.
-8. Phân tích tình huống thực tế trong Java/Spring Boot về API xuất dữ liệu khách hàng bị lỗi phân quyền xuyên tenant, phối hợp với nhóm pháp lý, sản phẩm và bên thứ ba.
+1. Explain **privacy incident**, distinguishing it from **security incident**, **personal data breach**, data processing policy violations, and unconfirmed alerts.
+2. Identify incidents across the entire data lifecycle: collection, use, sharing, search, data export, retention, deletion, analytics, and transfer to vendors.
+3. Design a program for **detection, intake, classification, prioritization, containment, investigation, remediation, notification, and post-incident follow-up** with clear responsibilities.
+4. Assess impact on **data subjects**, including confidentiality, loss of control, financial loss, impersonation risk, discrimination, personal safety, and lost opportunity to exercise rights.
+5. Establish a workflow to decide notifications to authorities, affected individuals, and relevant parties **based on effective obligations**, rather than applying an assumed timeframe or threshold everywhere.
+6. Collect and preserve **technical, governance, and decision evidence**, without creating additional privacy risk from over-investigation or over-retention of records.
+7. Build the link **risk scenario → control objective → control → incident finding → evidence → remediation → retest → residual risk**.
+8. Analyze a realistic Java/Spring Boot scenario involving a customer data export API with cross-tenant authorization bugs, coordinating with legal, product, and third parties.
 
-Bài thuộc chương **Privacy assurance** trong module **SECURITY_SECURITY_ASSURANCE**. Mục tiêu module là học **đánh giá có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, đi từ rủi ro, yêu cầu, controls đến kiểm thử, audit và khắc phục phát hiện, rồi vận hành chương trình assurance liên tục. Với sự cố quyền riêng tư, điều quan trọng không chỉ là “đã đóng ticket”, mà còn là **hiểu chính xác điều gì xảy ra, ai bị ảnh hưởng, biện pháp nào có hiệu quả và bằng chứng nào hỗ trợ kết luận**.
+This lesson belongs to the **Privacy assurance** chapter in module **SECURITY_SECURITY_ASSURANCE**. The module goal is learning **evidence-based assessment** that systems meet security objectives, moving from risks, requirements, and controls to testing, auditing, and finding remediation, then operating a continuous assurance program. For privacy incidents, what matters is not merely "closing the ticket", but **understanding exactly what happened, who was affected, which measures were effective, and what evidence supports the conclusion**.
 
-## 2. Privacy incident là gì?
+## 2. What is a privacy incident?
 
-**Privacy incident** là một sự kiện hoặc tình trạng có thể làm **thông tin cá nhân hoặc các quyền/lợi ích quyền riêng tư** bị xử lý, truy cập, tiết lộ, thay đổi, mất, giữ hoặc sử dụng **không phù hợp mục đích, chính sách, cam kết hoặc nghĩa vụ áp dụng**.
+A **privacy incident** is an event or condition that can cause **personal information or privacy rights/interests** to be processed, accessed, disclosed, altered, lost, retained, or used **contrary to approved purposes, policies, commitments, or applicable obligations**.
 
-Nó có thể phát sinh từ:
+It may arise from:
 
-- Hành vi cố ý của kẻ tấn công bên ngoài hoặc người bên trong.
-- Lỗi lập trình, cấu hình IAM, bộ lọc tenant, access policy hoặc hệ thống export.
-- Nhân viên gửi nhầm email/tệp chứa dữ liệu cá nhân.
-- Một API xử lý đúng quyền kỹ thuật nhưng thu thập hoặc sử dụng dữ liệu **ngoài mục đích được phép**.
-- Công cụ analytics, logging hoặc APM nhận quá nhiều trường nhạy cảm.
-- Dữ liệu vẫn tồn tại hoặc tiếp tục được dùng sau thời hạn/mục đích hợp lệ.
-- Quy trình yêu cầu xóa, sửa hoặc hạn chế xử lý không được áp dụng đúng.
-- Bên cung cấp dịch vụ xử lý dữ liệu sai phạm vi hợp đồng hoặc mất kiểm soát bản sao.
+- Deliberate acts by external attackers or insiders.
+- Programming errors, IAM misconfigurations, tenant filters, access policies, or export systems.
+- Employees sending emails/files containing personal data to the wrong person.
+- An API enforcing technical permissions properly yet collecting or using data **beyond permitted purposes**.
+- Analytics, logging, or APM tools ingesting excessive sensitive fields.
+- Data persisting or continuing to be used past valid retention/purpose.
+- Requests for erasure, rectification, or restriction failing to execute properly.
+- Service providers processing data outside contract scope or losing control of copies.
 
-**Privacy incident không nhất thiết đồng nghĩa đã có hacker hoặc dữ liệu đã được công bố công khai.** Một lỗi nội bộ làm xử lý sai mục đích vẫn có thể cần đánh giá là sự cố quyền riêng tư, tùy ngữ cảnh và nghĩa vụ.
+**A privacy incident does not necessarily mean a hacker was involved or data was publicly leaked.** An internal error causing out-of-purpose processing may still require assessment as a privacy incident, depending on context and obligations.
 
-### 2.1. Một cảnh báo chưa phải kết luận sự cố đã được xác nhận
+### 2.1. An alert is not yet a confirmed incident conclusion
 
-Ví dụ hệ thống SIEM phát hiện nhiều yêu cầu tải CSV từ tài khoản hỗ trợ. Ban đầu đây có thể là:
+For example, the SIEM detects many CSV download requests from a support account. Initially this could be:
 
-- Một chiến dịch xuất dữ liệu đã được phê duyệt.
-- Hành vi lạm dụng tài khoản hợp lệ.
-- Lỗi tích hợp khiến cùng yêu cầu được lặp.
-- Một hoạt động đáng ngờ chưa chứng minh có dữ liệu cá nhân bị tiết lộ.
+- An approved data export campaign.
+- Abuse of a valid account.
+- An integration bug causing the same request to repeat.
+- Suspicious activity without yet proving personal data was disclosed.
 
-Quy trình cần giữ **trạng thái và mức tin cậy**: `reported`, `under_investigation`, `confirmed`, `not_substantiated` hoặc kết luận phù hợp. Không tự khẳng định “đã bị đánh cắp dữ liệu” chỉ từ số lượt truy cập cao; cũng không bỏ qua tín hiệu vì chưa có bằng chứng rõ.
+Workflows must track **status and confidence level**: `reported`, `under_investigation`, `confirmed`, `not_substantiated`, or an appropriate conclusion. Never assert "data was stolen" solely from high access counts; equally, never ignore signals due to initially unclear evidence.
 
-## 3. Privacy incident, security incident và personal data breach
+## 3. Privacy incident, security incident, and personal data breach
 
-Ba khái niệm có quan hệ nhưng **không đồng nhất**.
+These three concepts are related yet **not identical**.
 
-| Khái niệm | Trọng tâm | Ví dụ |
-| --- | --- | --- |
-| **Security incident** | Sự kiện đe dọa hoặc ảnh hưởng an toàn thông tin/hệ thống, như bí mật, toàn vẹn, sẵn sàng | Máy chủ bị khai thác, tài khoản quản trị bị chiếm, dịch vụ bị DDoS |
-| **Privacy incident** | Sự kiện ảnh hưởng quyền riêng tư, mục đích và phạm vi xử lý thông tin, có thể không cần xâm nhập kỹ thuật | Thu thập nhiều thông tin hơn mục đích; xuất dữ liệu trái quyền; không xử lý yêu cầu xóa |
-| **Personal data breach** | Khái niệm có định nghĩa pháp lý theo từng chế độ; thường liên quan vi phạm bảo mật dẫn tới phá hủy, mất, sửa đổi, tiết lộ hoặc truy cập trái phép dữ liệu cá nhân | Database cá nhân bị lộ, email chứa hồ sơ gửi nhầm người, ransomware làm mất quyền truy cập dữ liệu |
+| Concept | Focus | Examples |
+|---|---|---|
+| **Security incident** | Event threatening or affecting information/system security, such as confidentiality, integrity, availability | Server exploited, admin account compromised, service DDoS |
+| **Privacy incident** | Event affecting privacy, purpose, and processing scope of information, possibly without technical intrusion | Collecting more info than needed for purpose; unauthorized data export; failing to fulfill erasure request |
+| **Personal data breach** | Concept with legal definitions per regime; typically involving security breaches leading to destruction, loss, alteration, disclosure, or unauthorized access to personal data | Personal database leaked, email with records sent to wrong person, ransomware rendering data inaccessible |
 
-**Một sự kiện có thể thuộc cả ba nhóm**. Ví dụ tài khoản nhân viên bị chiếm rồi tải danh sách khách hàng. Nhưng:
+**A single event can belong to all three categories.** For example, an employee account is compromised and downloads the customer list. Yet:
 
-- DDoS vào trang cung cấp nội dung công khai có thể là security incident mà không có tác động quyền riêng tư đáng kể.
-- Một hệ thống phân tích tiếp tục dùng dữ liệu để quảng cáo sau khi không còn căn cứ/mục đích được phép có thể là privacy incident **mà không có lỗ hổng kỹ thuật bảo mật**.
-- Một cơ sở dữ liệu thông tin cá nhân bị xóa ngoài ý muốn có thể ảnh hưởng tính sẵn sàng/toàn vẹn và là một dạng breach theo **định nghĩa pháp lý áp dụng**, kể cả khi không có dữ liệu bị “lấy cắp”.
+- A DDoS against a public-content website may be a security incident without significant privacy impact.
+- An analytics system continuing to use data for ads after lacking a permitted basis/purpose can be a privacy incident **with no technical security vulnerability**.
+- Accidental deletion of a personal information database can affect availability/integrity and qualify as a breach under **applicable legal definitions**, even when no data was "stolen".
 
-### 3.1. Vì sao phải phân loại đúng?
+### 3.1. Why must classification be accurate?
 
-Nếu chỉ dùng quy trình security incident:
+Using only a security incident workflow:
 
-- Tổ chức có thể chỉ tìm malware/exfiltration mà bỏ qua **purpose, transparency, data-subject rights, retention và vendor obligations**.
-- Quyết định thông báo có thể bị chậm vì đội kỹ thuật chờ bằng chứng chắc chắn về attacker.
-- Báo cáo không giải thích **ảnh hưởng tới cá nhân**, chỉ nói số máy chủ hoặc số tài khoản bị tác động.
-- Khắc phục có thể chỉ khóa một token mà không sửa quy trình thu thập/chia sẻ sai.
+- The organization might hunt solely for malware/exfiltration while overlooking **purpose, transparency, data-subject rights, retention, and vendor obligations**.
+- Notification decisions may stall while engineering waits for conclusive attacker proof.
+- Reports fail to explain **impact on individuals**, stating only server counts or compromised accounts.
+- Remediation may only revoke one token without fixing improper collection/sharing processes.
 
-Ngược lại, privacy response không được bỏ qua an toàn hệ thống: phải phối hợp **incident response kỹ thuật, privacy/legal, nghiệp vụ, chăm sóc khách hàng và quản trị nhà cung cấp**.
+Conversely, privacy response must not neglect system security: it must coordinate **technical incident response, privacy/legal, business, customer care, and vendor governance**.
 
-## 4. Phạm vi cần xem trong một privacy incident
+## 4. Scope to inspect in a privacy incident
 
-Hãy bắt đầu từ câu hỏi “**đối với cá nhân nào và dữ liệu nào, điều kiện kiểm soát nào đã thất bại?**”
+Start with the question: "**for which individuals and which data did which control condition fail?**"
 
-Các chiều:
+Dimensions:
 
-1. **Dữ liệu:** tên, email, số điện thoại, định danh, hồ sơ tài chính, vị trí, nội dung giao tiếp, thông tin sức khỏe, token liên kết cá nhân hoặc dữ liệu suy luận.
-2. **Chủ thể:** khách hàng, nhân viên, nhà thầu, trẻ em hoặc nhóm có thể dễ chịu tổn hại hơn theo bối cảnh.
-3. **Hoạt động xử lý:** thu thập, truy vấn, kết hợp, phân tích, thay đổi, truyền, xuất, lưu, xóa.
-4. **Mục đích:** dịch vụ, hỗ trợ, đối soát, tiếp thị, phát triển sản phẩm, kiểm toán, điều tra.
-5. **Bên tham gia:** controller/người quyết định mục đích, processor/bên xử lý theo ủy quyền, phụ nhà cung cấp, đội nội bộ.
-6. **Hệ thống:** API, database, index, data warehouse, logs, object store, email, thiết bị và backup.
-7. **Thời gian:** cửa sổ phơi nhiễm, thời điểm phát hiện, khoảng hoạt động trước/sau khắc phục.
-8. **Khả năng bị ảnh hưởng:** số người, dữ liệu có đọc/tải/sử dụng không, có bên nhận đáng tin hay không, hậu quả có thể xảy ra.
-9. **Nghĩa vụ áp dụng:** luật, hợp đồng, chính sách, quy trình xử lý dữ liệu và yêu cầu thông báo; cần được xác minh theo phạm vi thật.
+1. **Data:** names, emails, phone numbers, identifiers, financial records, location, communication contents, health info, person-linked tokens, or inferred data.
+2. **Subjects:** customers, employees, contractors, children, or contextually vulnerable groups.
+3. **Processing operations:** collection, querying, combining, analyzing, altering, transmitting, exporting, storing, deleting.
+4. **Purpose:** service delivery, support, reconciliation, marketing, product development, auditing, investigation.
+5. **Parties involved:** controller/purpose decider, processor/authorized handler, subprocessors, internal teams.
+6. **Systems:** APIs, databases, indices, data warehouses, logs, object stores, emails, devices, and backups.
+7. **Time:** exposure window, discovery time, operational window before/after fix.
+8. **Likelihood of impact:** headcount, whether data was read/downloaded/used, whether recipients are trusted, potential consequences.
+9. **Applicable obligations:** laws, contracts, policies, data handling procedures, and notification duties; must be verified against actual scope.
 
-Có thể một dữ liệu **không trực tiếp ghi tên người**, nhưng kết hợp với dữ liệu khác vẫn nhận diện được cá nhân. Vì vậy không mặc định mọi ID, hash hoặc dataset “đã pseudonymize” đều nằm ngoài phạm vi privacy incident.
+Data **without direct person names** can still identify individuals when combined with other data. Therefore, never assume IDs, hashes, or "pseudonymized" datasets fall outside privacy incident scope by default.
 
-## 5. Các nhóm tình huống sự cố quyền riêng tư
+## 5. Categories of privacy incident scenarios
 
-| Nhóm | Tình huống | Control objective bị đe dọa |
-| --- | --- | --- |
-| **Unauthorized access** | User/agent xem record ngoài quyền hoặc tenant | Chỉ chủ thể cần biết mới được truy cập |
-| **Unauthorized disclosure** | Gửi email/CSV cho người nhận sai; bucket công khai | Không tiết lộ dữ liệu ngoài các bên được phép |
-| **Excessive collection** | Thu thêm dữ liệu định danh không cần cho dịch vụ | Chỉ thu thập dữ liệu cần cho mục đích hợp lệ |
-| **Incompatible use** | Dùng dữ liệu giao dịch cho mục đích chưa được cho phép | Mục đích xử lý được xác định và tôn trọng |
-| **Inaccurate alteration** | Đồng bộ sai thông tin khách hàng ảnh hưởng quyết định | Dữ liệu đúng, có thể sửa và truy vết |
-| **Loss/unavailability** | Xóa nhầm dữ liệu cá nhân cần giữ hoặc ransomware mã hóa hồ sơ | Có thể phục hồi đúng và đáp ứng nghĩa vụ liên quan |
-| **Retention/deletion failure** | Không purge bản sao đã hết hạn; yêu cầu xóa không lan tới index | Dữ liệu giữ và xử lý đúng vòng đời |
-| **Uncontrolled onward sharing** | Vendor/analytics nhận thêm trường nhạy cảm | Chia sẻ có phạm vi, mục đích và kiểm soát |
-| **Access governance failure** | Quyền của nhân viên đã nghỉ chưa bị thu hồi | Quyền hạn phù hợp vai trò và thời gian |
-| **Transparency/rights failure** | Thực hiện hoạt động xử lý hoặc phản hồi quyền của chủ thể sai nghĩa vụ | Cá nhân nhận thông tin và thực hiện quyền theo quy định áp dụng |
+| Category | Scenario | Control objective threatened |
+|---|---|---|
+| **Unauthorized access** | User/agent views records outside permissions or tenant | Only need-to-know principals gain access |
+| **Unauthorized disclosure** | Email/CSV sent to wrong recipient; public bucket | No disclosure outside authorized parties |
+| **Excessive collection** | Collecting extra identifying data unneeded for service | Collect only data needed for valid purpose |
+| **Incompatible use** | Using transaction data for unapproved purposes | Processing purposes defined and respected |
+| **Inaccurate alteration** | Faulty customer info sync affecting decisions | Data accurate, correctable, and traceable |
+| **Loss/unavailability** | Accidental deletion of mandatory personal data or ransomware encrypting records | Recoverable properly and meeting related obligations |
+| **Retention/deletion failure** | Failing to purge expired copies; erasure requests missing indices | Data retained and handled per lifecycle |
+| **Uncontrolled onward sharing** | Vendor/analytics receives extra sensitive fields | Sharing bounded by scope, purpose, and controls |
+| **Access governance failure** | Former employee permissions unrevoked | Privileges align with role and timeframe |
+| **Transparency/rights failure** | Processing or responding to subject rights contrary to duties | Individuals receive info and exercise rights per applicable rules |
 
-Một sự cố có thể thuộc nhiều nhóm. Ví dụ bug export vừa là unauthorized access vừa là unauthorized disclosure, và có thể làm trầm trọng rủi ro do thiếu logging.
+One incident can span multiple categories. For example, an export bug is both unauthorized access and unauthorized disclosure, and may worsen risk due to missing logging.
 
-## 6. Chuỗi assurance: từ phát hiện đến giảm rủi ro còn lại
+## 6. Assurance chain: from detection to reducing residual risk
 
-Ứng phó cần tạo một **hồ sơ có thể truy vết**, không chỉ nhiều tin nhắn không nhất quán.
+Response must produce a **traceable record**, not just scattered inconsistent chat messages.
 
 ```mermaid
 flowchart TD
-    S["Tín hiệu: user, staff, logs, vendor, audit"] --> I["Ghi nhận: case ID, nguồn, thời điểm"]
-    I --> T["Triage: phạm vi sơ bộ và rủi ro khẩn cấp"]
-    T --> C["Containment có kiểm soát + giữ bằng chứng"]
-    C --> F["Fact finding: data flows, actor, time window, copies"]
-    F --> P["Privacy impact và nghĩa vụ áp dụng"]
-    P --> N{"Thông báo / hỗ trợ theo yêu cầu?"}
-    N -- "Có" --> M["Kênh thông báo được phê duyệt"]
-    N -- "Không hoặc chưa rõ" --> R["Ghi căn cứ, tiếp tục điều tra khi cần"]
+    S["Signals: users, staff, logs, vendors, audits"] --> I["Intake: case ID, source, timestamp"]
+    I --> T["Triage: preliminary scope and urgent risks"]
+    T --> C["Controlled containment + evidence preservation"]
+    C --> F["Fact finding: data flows, actors, time window, copies"]
+    F --> P["Privacy impact and applicable obligations"]
+    P --> N{"Notification / support required?"}
+    N -- "Yes" --> M["Approved notification channels"]
+    N -- "No or unclear" --> R["Record rationale, continue investigating as needed"]
     M --> X["Remediation + recovery + retest"]
     R --> X
-    X --> E["Assurance evidence và residual risk"]
-    E --> L["Post-incident learning và control update"]
+    X --> E["Assurance evidence and residual risk"]
+    E --> L["Post-incident learning and control updates"]
     L --> T
 ```
 
-Hai luồng **phản ứng kỹ thuật** và **đánh giá nghĩa vụ/quyền riêng tư** cần chạy song song khi phù hợp. Không nhất thiết chờ toàn bộ điều tra kỹ thuật kết thúc mới hỏi xem có phải giữ mốc ra quyết định thông báo.
+**Technical response** and **privacy/legal obligation assessment** should run in parallel when appropriate. Do not necessarily wait for the entire technical investigation to end before checking whether notification decision clocks started.
 
-### 6.1. Bốn điều không nên đánh đồng
+### 6.1. Four states not to conflate
 
-- **Event detected:** hệ thống thấy một dấu hiệu.
-- **Incident confirmed:** có bằng chứng đủ kết luận đã xảy ra sự kiện được định nghĩa.
-- **Contained:** đường gây tác động đã được giới hạn/chặn theo phạm vi hiện biết.
-- **Resolved/closed:** nguyên nhân được xử lý, tác động và nghĩa vụ được xem xét, có retest/decision và rủi ro còn lại được quản trị.
+- **Event detected:** the system observed a signal.
+- **Incident confirmed:** sufficient evidence concludes a defined event occurred.
+- **Contained:** impact paths restricted/blocked within currently known scope.
+- **Resolved/closed:** root cause addressed, impact and obligations reviewed, retest/decision recorded, and residual risk governed.
 
-Một endpoint đã tạm khóa chỉ thể hiện **containment một đường**, chưa phải sự cố đã hoàn tất.
+A temporarily disabled endpoint reflects **containment on one path**, not a completed incident.
 
-## 7. Nguồn phát hiện privacy incident
+## 7. Sources of privacy incident detection
 
-Một chương trình privacy assurance có nhiều nguồn tín hiệu:
+A privacy assurance program has multiple signal sources:
 
-| Nguồn | Ví dụ | Điều cần kiểm tra |
-| --- | --- | --- |
-| **User/data subject** | Nhận email chứa thông tin người khác, phát hiện thông tin hiển thị sai | Xác thực nội dung báo cáo và bảo vệ người báo |
-| **Customer Support** | Ticket về lịch sử giao dịch lạ, xem sai tài khoản | Gắn case với incident, không chuyển dữ liệu qua kênh thiếu an toàn |
-| **Engineering** | Negative authorization test fail hoặc phát hiện log raw payload | Xác nhận build/đường tác động/production parity |
-| **Security operations** | Tải file bất thường, token misuse, alerts | Phân biệt nghiệp vụ được phép với hành vi trái quyền |
-| **Privacy/Compliance** | Audit phát hiện dùng sai mục đích hoặc xử lý deletion request sai | Có rủi ro không liên quan attack hay không |
-| **Data engineering** | ETL gửi trường nhạy cảm đến dataset không đúng mục đích | Data lineage, downstream copies và access |
-| **Vendor** | Báo sự cố liên quan dữ liệu đã chia sẻ | Xác minh scope/contract/evidence và trách nhiệm |
-| **Internal audit** | Hồ sơ retention hoặc access review không đạt | Finding mới hay incident hiện hữu, phạm vi tác động |
-| **External report** | Nhà nghiên cứu báo endpoint trả dữ liệu ngoài quyền | Kênh tiếp nhận, bảo quản báo cáo và xác minh được phép |
+| Source | Example | What to inspect |
+|---|---|---|
+| **User/data subject** | Receives email with another's info, sees wrong info displayed | Verify report content and protect reporter |
+| **Customer Support** | Tickets about strange transaction history or viewing wrong account | Link case to incident; avoid passing data via insecure channels |
+| **Engineering** | Negative authorization tests fail or raw payloads found in logs | Confirm build/impact path/production parity |
+| **Security operations** | Anomalous file downloads, token misuse, alerts | Distinguish authorized business ops from unauthorized acts |
+| **Privacy/Compliance** | Audit finds out-of-purpose use or faulty deletion request handling | Whether non-attack risks exist |
+| **Data engineering** | ETL sends sensitive fields to an unintended dataset | Data lineage, downstream copies, and access |
+| **Vendor** | Reports incident involving shared data | Verify scope/contracts/evidence and responsibilities |
+| **Internal audit** | Retention or access review fails | New finding or active incident; impact scope |
+| **External report** | Researcher reports endpoint returning out-of-scope data | Intake channel, report protection, and authorized verification |
 
-### 7.1. Thiết kế kênh báo cáo an toàn
+### 7.1. Designing safe reporting channels
 
-- Có cách báo cáo dễ tìm cho nhân viên và khách hàng.
-- Không bắt người báo gửi **toàn bộ dữ liệu cá nhân hoặc credentials** để chứng minh.
-- Không buộc họ tái tạo hành vi có thể làm lộ thêm dữ liệu trên production.
-- Cấp case ID, thời điểm và owner rõ, giữ nguồn thông tin ở mức tối thiểu.
-- Có phương án nâng cấp ưu tiên nhanh nếu sự cố đang tiếp diễn.
-- Giới hạn người xem ticket, attachments và thông tin người bị ảnh hưởng.
+- Provide easy-to-find reporting paths for staff and customers.
+- Never force reporters to send **full personal data or credentials** as proof.
+- Never force them to reproduce actions that leak more production data.
+- Issue clear case IDs, timestamps, and owners, keeping source info minimal.
+- Provide rapid escalation if the incident is ongoing.
+- Restrict who can view tickets, attachments, and affected individuals' info.
 
-Không được bỏ qua báo cáo chỉ vì người gửi chưa cung cấp được bản dump hoặc “bằng chứng hoàn chỉnh”.
+Never dismiss a report merely because the sender could not provide a database dump or "complete evidence".
 
-## 8. Triage: câu hỏi trong những phút đầu
+## 8. Triage: questions in the first minutes
 
-Việc triage nhằm **quyết định hành động an toàn trước mắt**, không phải lập tức đưa ra mọi kết luận pháp lý.
+Triage aims to **decide immediate safe actions**, not immediately issue every legal conclusion.
 
-Một mẫu câu hỏi:
+Sample checklist of questions:
 
-1. **Điều gì được quan sát?** URL, API, tệp, hành vi, log, thông báo hoặc lỗi cụ thể.
-2. **Nó còn xảy ra không?** Endpoint đang phục vụ, link còn truy cập, job còn chạy?
-3. **Dữ liệu nào có thể bị ảnh hưởng?** Loại/độ nhạy cảm, có liên kết danh tính không?
-4. **Ai có khả năng nhận/truy cập?** Người dùng khác, tài khoản nội bộ, public internet, vendor?
-5. **Từ khi nào?** Mốc deploy/config thay đổi; thời điểm sớm nhất có thể, chưa khẳng định nếu chưa kiểm chứng.
-6. **Hậu quả tiềm tàng?** Tài chính, lạm dụng danh tính, an toàn, quyền riêng tư, ảnh hưởng đặc biệt tới nhóm dễ bị tổn thương?
-7. **Kiểm soát nào có thể thất bại?** AuthZ, data minimization, vendor scope, retention, consent/purpose, encryption, logging?
-8. **Containment nào làm giảm tác động nhanh nhất?** Chặn export, thu hồi link, rollback feature, thu hồi token, thay policy?
-9. **Bằng chứng gì có thể mất nếu hành động?** Logs quay vòng, ephemeral containers, object access history, cấu hình hiện tại?
-10. **Những ai cần tham gia ngay?** Incident commander, AppSec/SecOps, Privacy/Legal, service owner, vendor owner?
-11. **Có mốc nghĩa vụ/contract nào phải tính từ sự kiện cụ thể?** Giao Legal/Privacy xác định đúng, không tự dùng một đồng hồ chung.
-12. **Bằng chứng đã có gì và còn thiếu gì?** Ghi rõ unknown, assumption và confidence.
+1. **What was observed?** Specific URL, API, file, behavior, log, notice, or error.
+2. **Is it still happening?** Is the endpoint live, link accessible, job running?
+3. **What data may be affected?** Type/sensitivity, is it identity-linkable?
+4. **Who could receive/access it?** Other users, internal accounts, public internet, vendors?
+5. **Since when?** Deploy/config change milestones; earliest possible point, unasserted until verified.
+6. **Potential consequences?** Financial, identity misuse, safety, privacy, special impact on vulnerable groups?
+7. **Which controls may have failed?** AuthZ, data minimization, vendor scope, retention, consent/purpose, encryption, logging?
+8. **Which containment stops impact fastest?** Disable export, revoke links, rollback feature, revoke tokens, change policy?
+9. **What evidence might be lost by acting?** Rotating logs, ephemeral containers, object access history, current configs?
+10. **Who must join immediately?** Incident commander, AppSec/SecOps, Privacy/Legal, service owner, vendor owner?
+11. **Are there obligation/contract clocks triggered by a specific event?** Assign Legal/Privacy to determine accurately, never using one generic timer.
+12. **What evidence exists and what is missing?** State unknowns, assumptions, and confidence.
 
-### 8.1. Triage tránh thu thập quá nhiều dữ liệu
+### 8.1. Triage avoids collecting excessive data
 
-Khi xác minh bug trả hồ sơ người khác, không nên tải “toàn bộ 100.000 records để chứng minh”. Có thể tái hiện bằng **tài khoản/test data có kiểm soát** và lưu **mẫu tối thiểu đã che nhạy cảm**, kết hợp log và truy vấn thống kê để xác định phạm vi.
+When verifying a bug returning others' profiles, do not download "all 100,000 records to prove it". Reproduce using **controlled test accounts/data** and store **minimal redacted samples**, combined with logs and aggregate queries to size scope.
 
-Nếu bắt buộc xử lý dữ liệu thật vì điều tra, phải có **quyền, mục đích, nơi lưu, thời hạn và cách hạn chế người truy cập** phù hợp.
+If processing real data is unavoidable for investigation, enforce appropriate **permissions, purpose, storage, retention, and access limits**.
 
-## 9. Đánh giá mức độ nghiêm trọng theo tác động tới cá nhân
+## 9. Assessing severity by impact on individuals
 
-Một phương pháp phân loại cần dựa trên **nguy cơ và hậu quả đối với người bị ảnh hưởng**, không chỉ số dòng database.
+A triage method should rest on **risks and consequences to affected people**, not just database row counts.
 
-Các yếu tố:
+Factors:
 
-| Yếu tố | Câu hỏi | Ví dụ làm tăng mức quan tâm |
-| --- | --- | --- |
-| **Độ nhạy cảm** | Dữ liệu có thể dẫn tới nguy cơ gì nếu bị đọc hoặc dùng sai? | Số định danh, thông tin tài chính, sức khỏe, vị trí nhạy cảm |
-| **Khối lượng và phạm vi** | Bao nhiêu cá nhân/record/field, ở những nhóm nào? | Nhiều tenant hoặc một tài khoản đặc biệt nhạy cảm |
-| **Khả năng nhận diện** | Có thể liên kết dữ liệu với cá nhân không? | Mã giả danh có mapping hoặc dữ liệu có thể join |
-| **Bên nhận** | Ai có thể truy cập, có đáng tin và có nghĩa vụ bảo mật không? | Public bucket, người nhận ngoài tổ chức |
-| **Khả năng đã truy cập** | Có audit/log đáng tin về download/view không? | GET/download thành công, exfiltration evidence |
-| **Thời gian phơi nhiễm** | Đường lộ mở trong bao lâu, có bị indexing/cache không? | Cấu hình public tồn tại qua nhiều đợt release |
-| **Khả năng giảm tác động** | Có thể thu hồi link, xóa file, rotate token, kiểm soát người nhận? | Tệp đã tải xuống có thể tiếp tục lan truyền |
-| **Tính dễ tổn thương** | Đối tượng bị ảnh hưởng có nguy cơ đặc biệt? | Dữ liệu liên quan trẻ em hoặc người chịu rủi ro an toàn |
-| **Khả năng lạm dụng** | Có thể giả mạo, lừa đảo, doxxing, đánh cắp tài khoản? | Credential, thông tin xác thực hoặc dữ liệu tài chính |
-| **Độ chắc chắn** | Số liệu và bằng chứng hiện tại tin cậy đến đâu? | Logging thiếu, retention của provider chưa rõ |
-| **Nghĩa vụ** | Có điều kiện thông báo, điều tra, lưu giữ chứng cứ cụ thể? | Hợp đồng/khung pháp lý áp dụng yêu cầu hành động |
+| Factor | Question | Examples raising concern |
+|---|---|---|
+| **Sensitivity** | What risks can arise if data is read or misused? | ID numbers, financial info, health, sensitive locations |
+| **Volume and scope** | How many individuals/records/fields, across which groups? | Multiple tenants or an especially sensitive account |
+| **Identifiability** | Can data link to individuals? | Pseudonyms with mappings or joinable data |
+| **Recipients** | Who can access it; are they trusted and bound by confidentiality? | Public buckets, external recipients |
+| **Likelihood of access** | Are there reliable download/view audits/logs? | Successful GETs/downloads, exfiltration evidence |
+| **Exposure duration** | How long was the path open; was it indexed/cached? | Public config persisting across multiple releases |
+| **Mitigability** | Can links be revoked, files deleted, tokens rotated, recipients controlled? | Downloaded files may continue spreading |
+| **Vulnerability** | Do affected subjects face heightened risk? | Data involving children or people facing safety risks |
+| **Misuse potential** | Enables impersonation, phishing, extortion, account takeover? | Credentials, auth info, or financial data |
+| **Certainty** | How trustworthy are current counts and evidence? | Missing logging, unclear provider retention |
+| **Obligations** | Are there specific notification, investigation, or evidence-preservation duties? | Applicable contracts/legal frameworks mandate action |
 
-### 9.1. Severity không chỉ là phép nhân máy móc
+### 9.1. Severity is not a mechanical multiplication
 
-Một ma trận `Likelihood × Impact` có thể giúp ưu tiên, nhưng không biến sự thiếu bằng chứng thành mức nguy cơ thấp. Ví dụ log không tồn tại không cho phép kết luận **“chắc chắn không ai tải dữ liệu”**.
+A `Likelihood × Impact` matrix helps prioritize, yet never turns missing evidence into low risk. For example, absent logs never justify concluding **"definitely nobody downloaded the data"**.
 
-Có thể báo hai chiều:
+Report two dimensions:
 
-- **Severity/priority tạm thời:** mức ưu tiên hành động dựa trên nguy cơ hợp lý và khả năng còn tiếp diễn.
-- **Confidence/scope:** dữ kiện đã xác nhận, ước lượng có căn cứ, phần còn thiếu.
+- **Provisional severity/priority:** action priority based on plausible risk and likelihood of ongoing exposure.
+- **Confidence/scope:** confirmed facts, substantiated estimates, missing parts.
 
-Một sự cố liên quan **một cá nhân** vẫn có thể nghiêm trọng nếu có nguy cơ lộ thông tin gây hại lớn. Ngược lại, một số lượng lớn mã định danh không thể dùng ngoài mục đích có thể có đặc điểm rủi ro khác. Phải xét ngữ cảnh.
+An incident involving **one individual** can still be severe if high-harm info risks exposure. Conversely, a large count of identifiers unusable outside purpose may carry a different risk profile. Context must be examined.
 
-### 9.2. Ví dụ quyết định ưu tiên
+### 9.2. Example prioritization decisions
 
-| Tình huống | Hướng triage | Điều chưa được phép khẳng định |
-| --- | --- | --- |
-| Link export chứa hồ sơ cá nhân công khai, còn hoạt động | Khoanh vùng khẩn, bảo quản logs, đánh giá truy cập và tác động | Chưa chắc có ai đã tải |
-| File chứa dữ liệu nhạy cảm gửi nhầm người nhận ngoài tổ chức | Thu hồi/đề nghị xóa đúng kênh, đánh giá người nhận và khả năng lan truyền | Không mặc định email đã bị đọc hoặc đã được xóa |
-| Hệ thống tiếp tục gửi email tiếp thị ngoài lựa chọn của cá nhân | Chặn luồng sai, xem purpose/consent/obligations và số người | Không mặc định có exfiltration từ hacker |
-| Dữ liệu khách hàng bị xóa nhầm mà backup còn | Chặn xóa tiếp, đánh giá khả năng phục hồi và nghĩa vụ | Không khẳng định chưa có ảnh hưởng quyền riêng tư |
-| Query search lộ tên và ID xuyên tenant | Chặn endpoint/query, đo phạm vi và các phiên đã truy cập | Không chỉ nhìn “không lộ số tài khoản” để giảm nhẹ |
+| Situation | Triage direction | What must not yet be asserted |
+|---|---|---|
+| Public, active export link containing personal records | Urgent containment, preserve logs, assess access and impact | Uncertain whether anyone downloaded |
+| Sensitive data file sent to wrong external recipient | Retract/request deletion via proper channels, assess recipient and spread | Never assume email went unread or was deleted |
+| System keeps sending marketing emails against user choice | Block improper flow, check purpose/consent/obligations and headcount | Do not assume hacker exfiltration |
+| Customer data accidentally deleted while backups exist | Stop further deletion, assess recoverability and duties | Do not assert zero privacy impact |
+| Search query leaks names and IDs across tenants | Block endpoint/query, measure scope and accessed sessions | Do not downplay merely because "account numbers didn't leak" |
 
-## 10. Containment: dừng phơi nhiễm nhưng giữ bằng chứng
+## 10. Containment: halting exposure while preserving evidence
 
-**Containment** giảm thiểu tác động đang diễn ra. Với privacy incident, nó phải cân bằng giữa **chặn lộ thêm, không phá dữ liệu cần bảo toàn và duy trì nghiệp vụ quan trọng**.
+**Containment** minimizes ongoing impact. For privacy incidents, it must balance **stopping further exposure, avoiding destroying evidence needing preservation, and sustaining vital operations**.
 
-Biện pháp có thể gồm:
+Measures may include:
 
-- Tạm vô hiệu endpoint export hoặc chức năng tra cứu bị lỗi.
-- Sửa/rollback policy IAM, row-level filter hoặc feature flag.
-- Thu hồi presigned URLs, API credentials, sessions hoặc quyền service account.
-- Ngừng job đồng bộ gửi dữ liệu sai cho downstream; khóa luồng analytics.
-- Đổi quyền object storage bucket từ public sang private và kiểm tra lại.
-- Yêu cầu vendor cách ly dữ liệu hoặc dừng xử lý theo quy trình hợp đồng.
-- Chặn tài khoản có hành vi lạm dụng hoặc hạn chế phạm vi dữ liệu được trả.
-- Tạm ngưng purge nếu có nguy cơ đang xóa thông tin phải bảo toàn.
-- Xóa/chỉnh nội dung công khai ngoài quyền khi có thể và theo thẩm quyền.
-- Giảm quyền xem records đã bị ảnh hưởng đến khi có quyết định rõ.
+- Temporarily disabling the faulty export endpoint or lookup feature.
+- Fixing/rolling back IAM policies, row-level filters, or feature flags.
+- Revoking presigned URLs, API credentials, sessions, or service account rights.
+- Halting sync jobs sending wrong data downstream; locking analytics flows.
+- Switching object storage bucket policies from public to private and re-verifying.
+- Instructing vendors to quarantine data or halt processing per contractual process.
+- Suspending abusive accounts or restricting returned data scope.
+- Pausing purges if there is risk of deleting info needing preservation.
+- Removing/editing unauthorized public content where feasible and empowered.
+- Restricting viewing rights on affected records until clear decisions emerge.
 
-### 10.1. Hành động containment cũng có rủi ro
+### 10.1. Containment actions also carry risk
 
-Ví dụ phát hiện log chứa token. Xóa ngay toàn bộ log có thể **phá mất bằng chứng truy cập**. Cần phối hợp để:
+Suppose logs are found containing tokens. Immediately deleting all logs can **destroy access evidence**. Coordinate to:
 
-1. Chặn tiếp tục ghi token mới và thu hồi token nếu phù hợp.
-2. Giới hạn quyền đọc kho log bị ảnh hưởng.
-3. Bảo toàn bản chứng cứ tối thiểu trong nơi được kiểm soát, có nguồn gốc và thời gian.
-4. Thực hiện masking, redaction hoặc xử lý theo quy trình khi được phép.
-5. Đảm bảo hồ sơ điều tra không làm lộ lại chính token đã bị rò rỉ.
+1. Stop logging new tokens and revoke affected tokens where appropriate.
+2. Restrict read permissions on the affected log store.
+3. Preserve minimal evidence in a controlled store with provenance and timestamps.
+4. Perform masking, redaction, or approved handling when permitted.
+5. Ensure investigation records do not re-expose the very tokens leaked.
 
-**Không nên ghi raw credential vào incident ticket hoặc chat chung** để chứng minh sự cố.
+**Never paste raw credentials into incident tickets or broad chats** to prove an incident.
 
-### 10.2. Containment là trạng thái có phạm vi
+### 10.2. Containment is a scoped state
 
-Ghi:
+Record:
 
-> “Tính năng xuất CSV `/v1/export` đã bị chặn từ phiên bản cấu hình X, trong môi trường Y, theo kiểm chứng Z; dữ liệu đã tải xuống trước đó và bản sao ở provider vẫn đang được điều tra.”
+> "CSV export feature `/v1/export` was blocked as of config version X, in environment Y, per verification Z; previously downloaded data and provider copies remain under investigation."
 
-Không ghi “đã chặn hoàn toàn” khi **endpoint bulk khác, cache hoặc quyền từ nhà cung cấp** chưa được xem.
+Never write "completely blocked" while **other bulk endpoints, caches, or provider permissions** remain unexamined.
 
-## 11. Preservation và chain of custody
+## 11. Preservation and chain of custody
 
-Một sự cố quyền riêng tư có thể dẫn tới điều tra nội bộ, hợp đồng, khiếu nại hoặc nghĩa vụ bảo quản bằng chứng. Hồ sơ phải **đủ tin cậy và kiểm tra lại được**.
+A privacy incident can lead to internal investigations, contractual claims, complaints, or evidence preservation duties. Records must be **trustworthy and re-verifiable**.
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Cấu hình IAM, public access policy, feature flag và policy revision ở thời điểm sự cố.
-- API gateway logs, access logs, download events và database/query logs khi có.
-- Deployment/commit/image digest, thay đổi cấu hình, lịch sử pull requests.
-- Data lineage, schema và sample payload đã giảm dữ liệu nhạy cảm.
-- Records về quyền truy cập, consent/purpose, data retention, vendor contracts.
-- Email header/recipient records, export job metadata, object access reports.
-- Test reproduce có kiểm soát, timestamps, người thực hiện và kết quả.
-- Approval và incident decision records.
+- IAM configs, public access policies, feature flags, and policy revisions at incident time.
+- API gateway logs, access logs, download events, and database/query logs where available.
+- Deployment/commit/image digests, config changes, pull request history.
+- Data lineage, schemas, and sanitized sample payloads.
+- Records of access permissions, consent/purpose, data retention, vendor contracts.
+- Email headers/recipient records, export job metadata, object access reports.
+- Controlled reproduction tests, timestamps, executors, and outcomes.
+- Approvals and incident decision records.
 
-### 11.1. Chain of custody trong thực hành
+### 11.1. Chain of custody in practice
 
-Mỗi evidence artifact nên ghi:
+Each evidence artifact should record:
 
-1. **Evidence ID** ổn định và loại tài liệu.
-2. Nguồn hệ thống, địa chỉ logical và **thời gian thu thập**.
-3. Người/công cụ thu, quyền và phương pháp.
-4. Kiểm tra integrity (hash khi phù hợp), định dạng và bản gốc.
-5. Nơi lưu được bảo vệ, quyền truy cập và lịch sử chuyển giao.
-6. Biện pháp che/giảm dữ liệu nhạy cảm trong bản dùng để phân tích.
-7. Mục đích, thời hạn lưu giữ và policy/hold riêng cho evidence.
-8. Những giới hạn như log thiếu, đồng hồ lệch, dữ liệu đã bị rotate.
+1. Stable **Evidence ID** and document type.
+2. Source system, logical location, and **collection timestamp**.
+3. Collector person/tool, permissions, and method.
+4. Integrity check (hash where appropriate), format, and original reference.
+5. Protected storage location, access rights, and transfer history.
+6. Masking/minimization applied to analysis copies.
+7. Purpose, retention duration, and dedicated evidence policy/hold.
+8. Limitations such as missing logs, clock skew, rotated data.
 
-**Hash không tự chứng minh nguồn gốc đáng tin**. Nó giúp kiểm tra nội dung không đổi từ một thời điểm; vẫn cần ghi rõ ai tạo, hệ thống nào và điều kiện thu thập.
+**A hash does not prove a trusted origin.** It verifies content did not change after a timestamp; you still must record who created it, which system, and collection conditions.
 
-### 11.2. Tránh “shadow breach” từ hồ sơ điều tra
+### 11.2. Avoiding a "shadow breach" from investigation files
 
-Đội phản ứng có thể vô tình tăng tác động nếu:
+Responders can accidentally worsen impact by:
 
-- Chụp màn hình đầy đủ hồ sơ nhạy cảm đưa vào ticket không giới hạn người đọc.
-- Gửi database dump qua email để nhờ nhiều nhóm xác minh.
-- Lưu token, số tài khoản, địa chỉ nguyên văn trong các thông báo diện rộng.
-- Lấy bản sao PII production để chạy test trên máy cá nhân.
-- Giữ hồ sơ sự cố vô thời hạn mà không có retention schedule.
+- Putting full screenshots of sensitive records into widely readable tickets.
+- Emailing database dumps across teams to verify.
+- Storing verbatim tokens, account numbers, or addresses in broad notices.
+- Copying production PII to run tests on personal laptops.
+- Keeping incident files indefinitely without a retention schedule.
 
-**Evidence phải đủ để kết luận, không phải càng nhiều PII càng tốt.**
+**Evidence must be sufficient to conclude, not maximal PII.**
 
-## 12. Điều tra: xây dựng timeline và xác định phạm vi thật
+## 12. Investigation: building a timeline and determining true scope
 
-Một điều tra đáng tin cần thiết lập **dòng thời gian có phân loại nguồn và mức chắc chắn**.
+A credible investigation establishes a **timeline categorizing sources and certainty levels**.
 
-Ví dụ:
+Example:
 
-| Mốc | Dữ kiện | Bằng chứng | Độ tin cậy |
-| --- | --- | --- | --- |
-| T0 | Pull request thêm endpoint export | Commit và review record | Xác nhận |
-| T1 | Build triển khai production | CI/CD deploy record | Xác nhận |
-| T2 | Endpoint bắt đầu trả nội dung vượt scope | Reproduce trên cấu hình tương ứng, log | Cần đối chiếu lịch sử |
-| T3 | First observed unauthorized download | Access log có actor/response/body-size | Xác nhận request, cần xem dữ liệu thực |
-| T4 | Khách hàng báo nhầm hồ sơ | Support ticket | Xác nhận báo cáo, đang đánh giá tính chính xác |
-| T5 | Feature bị vô hiệu | Change record, negative test | Xác nhận containment trong phạm vi đã thử |
-| T6 | Reconciliation các bản sao | Search/object/vendor review | Có thể còn khoảng trống |
+| Milestone | Fact | Evidence | Confidence |
+|---|---|---|---|
+| T0 | Pull request adds export endpoint | Commit and review records | Confirmed |
+| T1 | Build deployed to production | CI/CD deploy record | Confirmed |
+| T2 | Endpoint begins returning out-of-scope content | Reproduced on matching config, logs | Needs historical reconciliation |
+| T3 | First observed unauthorized download | Access log with actor/response/body-size | Request confirmed; actual data needs check |
+| T4 | Customer reports wrong records | Support ticket | Report confirmed; accuracy under review |
+| T5 | Feature disabled | Change record, negative tests | Containment confirmed in tested scope |
+| T6 | Copy reconciliation | Search/object/vendor reviews | Gaps may remain |
 
-### 12.1. “Available” khác “accessed” và “exfiltrated”
+### 12.1. "Available" differs from "accessed" and "exfiltrated"
 
-Phải phân biệt:
+Distinguish:
 
-- **Potentially accessible:** một đường kỹ thuật tồn tại và có thể trả dữ liệu ngoài quyền.
-- **Actually accessed:** log hoặc bằng chứng đủ hỗ trợ có yêu cầu truy cập xảy ra.
-- **Actually disclosed/downloaded:** có dữ kiện về nội dung/khối lượng được gửi ra hoặc nhận.
-- **Misused downstream:** có dấu hiệu sử dụng dữ liệu trái mục đích, đe dọa, fraud hoặc lan truyền.
+- **Potentially accessible:** a technical path exists that can return unauthorized data.
+- **Actually accessed:** logs or sufficient evidence show an access request occurred.
+- **Actually disclosed/downloaded:** facts show content/volume was sent out or received.
+- **Misused downstream:** signs of out-of-purpose use, extortion, fraud, or spread.
 
-Không phải mọi request thành công đều chắc chắn chứng minh con người đã đọc nội dung; ngược lại, **thiếu log không chứng minh không có truy cập**.
+Not every successful request proves a human read the content; conversely, **missing logs do not prove no access occurred**.
 
-### 12.2. Phương pháp ước lượng phạm vi khi log thiếu
+### 12.2. Scope estimation methods when logs are missing
 
-Có thể dùng:
+Use:
 
-- Thời điểm deploy/config và thời điểm dừng đường lộ.
-- Danh sách endpoints/roles và tập tài nguyên có thể truy vấn.
-- Thống kê truy cập từ API gateway/WAF/DB (nếu đáng tin, đúng kỳ).
-- Các object IDs trong log đã được giảm nhạy cảm và quan hệ tenant.
-- Audit về export job/file object và thời hạn link.
-- Vendor logs hoặc confirmation có giới hạn.
-- Kiểm tra hệ thống search/cache/index để xác định bản sao phục vụ.
+- Deploy/config timestamps and exposure closure timestamps.
+- List of endpoints/roles and queryable resource sets.
+- Access stats from API gateway/WAF/DB (if reliable and in-period).
+- Sanitized object IDs in logs and tenant relationships.
+- Audits of export jobs/file objects and link expiry.
+- Vendor logs or bounded confirmations.
+- Inspecting search/cache/index systems to identify serving copies.
 
-Nên đưa **khoảng ước lượng có căn cứ** và mức bất định, thay vì tạo một con số cá nhân bị ảnh hưởng chính xác giả tạo.
+Provide **substantiated estimate ranges** and uncertainty levels, rather than inventing a false exact affected headcount.
 
-## 13. Data mapping cho phạm vi ảnh hưởng và lan truyền
+## 13. Data mapping for impact scope and propagation
 
-Một privacy incident không dừng ở dịch vụ đầu vào. Hãy vẽ **data-flow diagram** cho đường dữ liệu thực:
+A privacy incident does not stop at the ingress service. Draw a **data-flow diagram** of actual data paths:
 
 ```mermaid
 flowchart LR
-    A["Người dùng / Support Agent"] --> G["Gateway"]
+    A["User / Support Agent"] --> G["Gateway"]
     G --> B["Spring Boot API"]
     B --> DB[("Customer / Transaction DB")]
     B --> IDX["Search Index"]
@@ -369,309 +369,309 @@ flowchart LR
     DB --> BK["Backups / DR Snapshots"]
 ```
 
-Đối với mỗi node và edge, điều tra:
-
-1. Có chứa dữ liệu thuộc sự cố không? Những trường nào?
-2. Bản sao đã được gửi trước hay sau khi đường lộ bị đóng?
-3. Ai có khả năng đọc/sao chép hoặc truyền tiếp?
-4. Thời gian lưu giữ, encryption và quyền truy cập thực tế?
-5. Có log/download/export để xác định việc truy cập không?
-6. Có cần containment hoặc remediation ở node đó không?
-7. Ai sở hữu quyền quyết định đối với dữ liệu/nhà cung cấp?
-8. Bằng chứng xác minh đã giới hạn hoặc xóa bản sao là gì?
-
-**Dữ liệu đã xóa khỏi database chính vẫn có thể tồn tại trong export, log, backup hoặc warehouse.** Đây không nhất thiết chứng minh tất cả các bản sao đều vi phạm, nhưng phải **đánh giá từng bản sao theo mục đích, nghĩa vụ và rủi ro**.
+For each node and edge, investigate:
+
+1. Does it hold incident data? Which fields?
+2. Were copies sent before or after the leak path closed?
+3. Who can read/copy or onward-transfer it?
+4. Actual retention, encryption, and access permissions?
+5. Are there logs/downloads/exports to verify access?
+6. Is containment or remediation needed at that node?
+7. Who holds decision authority over the data/provider?
+8. What evidence verifies copies were restricted or deleted?
+
+**Data deleted from the primary database can still persist in exports, logs, backups, or warehouses.** That does not mean every copy is a violation, yet **each copy must be assessed against purpose, obligations, and risk**.
 
-## 14. Phân tích tác động tới chủ thể dữ liệu
+## 14. Analyzing impact on data subjects
 
-Privacy impact assessment sau sự cố không nên chỉ có các cột “record count / server count”. Nó cần suy luận về **các cá nhân và những khả năng xảy ra hậu quả**.
+A post-incident privacy impact assessment must not stop at "record count / server count". It must reason about **individuals and plausible consequences**.
 
-Câu hỏi:
-
-- Dữ liệu có đủ để giả mạo người dùng, lừa đảo, tống tiền hay khai thác danh tính?
-- Có thông tin về sức khỏe, trẻ em, tài chính, vị trí, đời sống riêng hoặc quan hệ nhạy cảm không?
-- Lộ thông tin có thể gây mất an toàn thể chất, phân biệt đối xử hoặc ảnh hưởng công việc?
-- Dữ liệu đã được mã hóa/ẩn danh ở mức nào, ai nắm khóa hoặc bản mapping?
-- Người nhận có đáng tin, có thể thu hồi/xóa bản sao hoặc bị ràng buộc nghĩa vụ bảo mật không?
-- Khả năng chủ thể tự giảm rủi ro (đổi mật khẩu, cảnh giác phishing, khóa tài khoản) có ý nghĩa không?
-- Thiệt hại do mất dữ liệu có thể khiến cá nhân không thực hiện được quyền hoặc dịch vụ thiết yếu?
-- Thông báo có thể hỗ trợ họ hành động hay có nguy cơ gây hoang mang/tiết lộ thêm?
-- Có nhóm cần cách hỗ trợ/tiếp cận đặc biệt theo ngữ cảnh không?
+Questions:
+
+- Is data sufficient for impersonation, phishing, extortion, or identity exploitation?
+- Does it contain health, children's, financial, location, private-life, or sensitive relationship info?
+- Could exposure endanger physical safety, cause discrimination, or hurt employment?
+- To what extent was data encrypted/anonymized, and who holds keys or mapping tables?
+- Is the recipient trusted, able to retract/delete copies, or bound by confidentiality duties?
+- Can subjects meaningfully self-mitigate (change passwords, watch for phishing, lock accounts)?
+- Could data loss prevent individuals from exercising rights or essential services?
+- Would notification help them act, or risk panic/extra exposure?
+- Are there groups needing tailored outreach/support in context?
 
-### 14.1. Chỉ số tài chính không đại diện toàn bộ tác động
+### 14.1. Financial metrics do not represent all impact
 
-Một người dùng có thể **không mất tiền** nhưng vẫn chịu xâm phạm quyền riêng tư nghiêm trọng nếu lịch sử giao dịch, thông tin liên lạc hoặc hồ sơ nhạy cảm được tiết lộ. Ngược lại, sự cố mất dữ liệu có thể ảnh hưởng quyền lợi dù không có hành vi đọc trộm.
+A user may **lose no money** yet suffer severe privacy violation if transaction history, contact info, or sensitive records are exposed. Conversely, a data loss incident can harm rights even without snooping.
 
-Không được kết luận “no privacy harm” chỉ vì chưa có báo cáo mất tiền hoặc fraud.
+Never conclude "no privacy harm" merely because no financial loss or fraud was reported.
 
-### 14.2. Đánh giá biện pháp giảm tác động
+### 14.2. Evaluating harm-mitigation measures
 
-Ví dụ:
-
-- Thu hồi phiên/token, hướng dẫn thay credential khi thực sự có nguy cơ.
-- Hỗ trợ kiểm tra giao dịch đáng ngờ.
-- Thu hồi link tải xuống, yêu cầu bên nhận nhầm xóa dữ liệu khi phù hợp.
-- Giới hạn kết quả tìm kiếm hoặc dữ liệu đã public.
-- Khôi phục dữ liệu mất tính toàn vẹn theo yêu cầu và kiểm chứng.
-- Cung cấp kênh hỗ trợ, giải thích rõ điều gì có thể bị ảnh hưởng.
+Examples:
+
+- Revoke sessions/tokens, guide credential resets when truly at risk.
+- Support monitoring suspicious transactions.
+- Revoke download links, ask unintended recipients to delete data where appropriate.
+- Restrict search results or exposed public data.
+- Restore integrity-compromised data on request with verification.
+- Provide support channels, clearly explaining what may be affected.
 
-Biện pháp phải **tương xứng với tác động đã xác định**, không gửi đại trà hướng dẫn đổi password khi sự cố chỉ liên quan sai mục đích phân tích mà không có credential bị ảnh hưởng.
+Measures must be **proportionate to identified impact**; do not send mass password-reset instructions when an incident only involved out-of-purpose analytics with no compromised credentials.
 
-## 15. Quyết định thông báo: nghĩa vụ, ngưỡng và thời hạn
-
-**Không có một quy tắc thông báo duy nhất áp dụng cho mọi privacy incident.** Các nghĩa vụ có thể phụ thuộc vào:
+## 15. Notification decisions: obligations, thresholds, and deadlines
+
+**No single notification rule applies to every privacy incident.** Obligations may depend on:
 
-- Luật/vùng tài phán và **phiên bản quy định có hiệu lực tại thời điểm liên quan**.
-- Tư cách tổ chức và vai trò (bên quyết định mục đích, bên xử lý, nhà cung cấp).
-- Loại dữ liệu, hoạt động xử lý và đối tượng bị ảnh hưởng.
-- Định nghĩa sự cố/breach được quy định trong chế độ áp dụng.
-- Ngưỡng rủi ro/tác động dẫn đến yêu cầu thông báo.
-- Mốc bắt đầu tính thời hạn (nhận biết, phát hiện, xác nhận hoặc một thời điểm khác theo nghĩa vụ).
-- Trách nhiệm và kênh thông báo tới cơ quan, chủ thể, khách hàng doanh nghiệp và đối tác.
-- Nghĩa vụ hồ sơ/bằng chứng ngay cả khi không cần thông báo ra bên ngoài.
+- Jurisdiction/laws and **regulatory versions effective at the relevant time**.
+- Organizational status and role (purpose decider, processor, vendor).
+- Data types, processing activities, and affected subjects.
+- Incident/breach definitions in the applicable regime.
+- Risk/impact thresholds triggering notification duties.
+- Clock start trigger (awareness, discovery, confirmation, or another statutory milestone).
+- Duties and channels to notify authorities, subjects, enterprise customers, and partners.
+- Record-keeping/evidence duties even when external notification is unnecessary.
 
-**Đội Legal/Privacy/Compliance phải xác nhận yêu cầu áp dụng cụ thể.** Bài không tự đưa ra một số giờ/ngày mặc định như nghĩa vụ cho tất cả tổ chức.
+**Legal/Privacy/Compliance must confirm exact applicable requirements.** This lesson never prescribes a default hour/day count as a universal duty.
 
-### 15.1. Quy trình ra quyết định notification
+### 15.1. Notification decision workflow
 
-1. Tạo incident ID và **nhật ký mốc thời gian**, tránh mất khả năng xác định mốc nghĩa vụ.
-2. Xác định loại dữ liệu, vai trò tổ chức, vùng áp dụng, hợp đồng và bên nhận.
-3. Đối chiếu định nghĩa sự cố và tiêu chí thông báo theo **văn bản có hiệu lực**.
-4. Đánh giá rủi ro tới cá nhân với dữ kiện hiện có, nêu phần chưa chắc chắn.
-5. Xác định **người ra quyết định** và quy trình phê duyệt.
-6. Chọn bên nhận, kênh, nội dung và thời hạn phù hợp.
-7. Nếu chưa đủ dữ kiện, ghi giả định và **hành động điều tra tiếp theo**; không im lặng vì chưa rõ.
-8. Lưu căn cứ của quyết định thông báo hoặc không thông báo, phiên bản thông tin và ngày giờ.
-9. Theo dõi nội dung/cập nhật bổ sung nếu có yêu cầu, tránh báo kết luận cuối quá sớm.
+1. Create an incident ID and **timestamp log** to avoid losing ability to determine statutory clocks.
+2. Identify data types, organizational roles, applicable regions, contracts, and recipients.
+3. Reconcile incident definitions and notification criteria against **currently effective texts**.
+4. Assess risk to individuals with available facts, noting uncertainties.
+5. Identify **decision-makers** and approval workflows.
+6. Select appropriate recipients, channels, content, and deadlines.
+7. If facts are incomplete, record assumptions and **next investigative actions**; never stay silent due to uncertainty.
+8. Record rationale for notifying or not notifying, notice versions, and timestamps.
+9. Track updates/supplements if required, avoiding premature final conclusions.
 
-### 15.2. Đừng đồng nhất các quyết định
+### 15.2. Do not conflate decisions
 
-- **Đã xác nhận privacy incident** không luôn tự động nghĩa là bắt buộc thông báo theo mọi chế độ pháp lý.
-- **Chưa xác minh được exfiltration** không tự động loại trừ nghĩa vụ.
-- **Đã gửi thông báo** không có nghĩa sự cố được khắc phục.
-- **Không bắt buộc thông báo** không có nghĩa có thể xóa hồ sơ điều tra hoặc bỏ qua remediation.
-
-### 15.3. Hồ sơ quyết định tối thiểu
+- **Confirmed privacy incident** does not automatically mean mandatory notification under every legal regime.
+- **Unconfirmed exfiltration** does not automatically waive notification duties.
+- **Notice sent** does not mean the incident is remediated.
+- **Notification not required** does not mean investigation files can be deleted or remediation skipped.
+
+### 15.3. Minimum decision record
 
-| Trường | Nội dung |
-| --- | --- |
-| Decision ID | Liên kết incident ID và phiên bản quyết định |
-| Applicable regime/source | Luật/hợp đồng/chính sách, điều khoản, ấn bản liên quan |
-| Role and jurisdiction | Tổ chức giữ vai trò nào với dữ liệu nào |
-| Facts known | Sự kiện, scope và evidence xác nhận |
-| Unknowns | Những điều còn chờ xác minh và ảnh hưởng tới nhận định |
-| Risk assessment | Nguy cơ/hậu quả tới cá nhân và lý do |
-| Notification determination | Cần/không cần/chờ bổ sung theo quy trình có thẩm quyền |
-| Recipient/channel | Cơ quan, cá nhân, khách hàng doanh nghiệp, vendor... khi áp dụng |
-| Timelines | Mốc nghĩa vụ thực tế, thời điểm action |
-| Approval | Người có thẩm quyền, ngày, căn cứ |
-| Follow-up | Những yêu cầu cập nhật, hỗ trợ, remediation và retest |
+| Field | Content |
+|---|---|
+| Decision ID | Links incident ID and decision version |
+| Applicable regime/source | Law/contract/policy, clauses, relevant edition |
+| Role and jurisdiction | Which role the organization holds for which data |
+| Facts known | Events, scope, and confirmed evidence |
+| Unknowns | Items awaiting verification and impact on assessment |
+| Risk assessment | Risks/consequences to individuals and rationale |
+| Notification determination | Required / not required / pending info per empowered workflow |
+| Recipient/channel | Authorities, individuals, enterprise customers, vendors... where applicable |
+| Timelines | Actual obligation milestones, action timestamps |
+| Approval | Authorized person, date, rationale |
+| Follow-up | Required updates, support, remediation, and retests |
 
-## 16. Truyền thông và phối hợp với chủ thể bị ảnh hưởng
+## 16. Communicating and coordinating with affected subjects
 
-Thông báo sự cố quyền riêng tư, khi cần và được phê duyệt, nên **dễ hiểu, chính xác và giúp người nhận biết phải làm gì**.
+Privacy incident notices, when needed and approved, should be **understandable, accurate, and help recipients know what to do**.
 
-Một cấu trúc thực hành:
+Practical structure:
 
-- **Điều gì đã xảy ra:** mô tả đã xác minh, không suy đoán attacker hoặc dữ liệu đã bị khai thác nếu chưa có căn cứ.
-- **Thông tin nào có thể liên quan:** loại dữ liệu và phạm vi phù hợp, tránh tiết lộ thêm thông tin của người khác.
-- **Khi nào:** mốc phơi nhiễm/phát hiện và tình trạng điều tra với mức chắc chắn rõ.
-- **Đang làm gì:** biện pháp containment, điều tra, khắc phục và hỗ trợ.
-- **Người nhận nên làm gì:** hành động thiết thực, không tạo sợ hãi không cần thiết.
-- **Liên hệ:** kênh hỗ trợ chính thức và cách xác minh thông báo để tránh phishing giả danh.
-- **Các giới hạn:** những điểm còn chưa xác minh và thời điểm/cách thông tin được cập nhật nếu phù hợp.
+- **What happened:** verified description; avoid guessing attackers or exploited data without basis.
+- **What information may be involved:** data types and appropriate scope, avoiding exposing others' info.
+- **When:** exposure/discovery dates and investigation status with clear certainty levels.
+- **What is being done:** containment, investigation, remediation, and support measures.
+- **What recipients should do:** practical actions without causing unnecessary fear.
+- **Contact:** official support channels and how to verify the notice to prevent lookalike phishing.
+- **Limitations:** unverified points and when/how updates will be provided if applicable.
 
-### 16.1. Tránh sự cố thứ hai khi thông báo
+### 16.1. Avoiding a second incident during notification
 
-- Không dùng nhóm email CC hiển thị mọi người nhận nhạy cảm.
-- Không đưa dữ liệu cá nhân cụ thể của một chủ thể vào thư gửi người khác.
-- Kiểm tra template, merge fields và danh sách nhận trước gửi.
-- Cẩn trọng với link yêu cầu đăng nhập và hướng dẫn nhập mã OTP, tránh tạo cơ hội lừa đảo.
-- Bảo đảm bộ phận hỗ trợ hiểu thông điệp, không tự bổ sung suy đoán.
-- Giữ bằng chứng đã gửi thông báo và giới hạn quyền đọc chúng.
+- Never use group CC emails exposing sensitive recipient lists.
+- Never put one subject's specific personal data into letters sent to another.
+- Verify templates, merge fields, and recipient lists before sending.
+- Be cautious with login links and OTP prompts to avoid aiding phishing.
+- Ensure support teams understand the message without adding unverified speculation.
+- Retain delivery evidence with restricted read permissions.
 
-**Truyền thông không phải một bước PR tách khỏi assurance**. Nó liên quan trực tiếp tính chính xác của evidence, quyền của chủ thể và các nghĩa vụ phải đáp ứng.
-
-## 17. Sự cố ở nhà cung cấp và dữ liệu chia sẻ
+**Communication is not a PR step separate from assurance.** It ties directly to evidence accuracy, subject rights, and fulfilling obligations.
+
+## 17. Incidents at vendors and shared data
 
-Nhiều tổ chức không kiểm soát trực tiếp nơi dữ liệu được lưu. Một nhà cung cấp có thể phát hiện API key bị lộ, gửi nhầm báo cáo hoặc hệ thống backup bị mất an toàn.
+Organizations often lack direct control over where data is stored. A vendor may discover an exposed API key, send wrong reports, or have a backup system compromised.
 
-Một quy trình supplier incident nên quy định từ trước:
+A supplier incident procedure should pre-define:
 
-1. **Ai báo cho ai**, kênh và tiêu chí khẩn cấp.
-2. Dữ liệu nào được chia sẻ, mục đích và giới hạn xử lý theo hợp đồng.
-3. Nhà cung cấp phải cung cấp thông tin kỹ thuật/ảnh hưởng gì, ở mức được phép và khả thi.
-4. Bên nào containment đường tích hợp, rotate credential hoặc dừng luồng dữ liệu.
-5. Vai trò/thẩm quyền quyết định thông báo theo nghĩa vụ áp dụng.
-6. Cách đánh giá **subprocessors** hoặc các nhà cung cấp phụ có liên quan.
-7. Cách thu bằng chứng của vendor mà không nhận thêm raw PII không cần.
-8. Quy trình theo dõi remediation, xác minh và tiếp tục hoặc tạm dừng dịch vụ.
-9. Điều kiện bàn giao lại dữ liệu, xóa bản sao và hỗ trợ khách hàng sau sự cố.
-10. Những giới hạn của assurance khi một bên không cung cấp được log đầy đủ.
+1. **Who notifies whom**, channels, and urgency criteria.
+2. Which data is shared, purposes, and contractual processing limits.
+3. What technical/impact info the vendor must provide, where permitted and feasible.
+4. Which party contains the integration, rotates credentials, or halts data flows.
+5. Role/authority deciding notifications under applicable obligations.
+6. How to evaluate involved **subprocessors** or sub-tier vendors.
+7. How to collect vendor evidence without ingesting unnecessary raw PII.
+8. Process to track remediation, verify, and resume or suspend service.
+9. Terms for data return, copy deletion, and post-incident customer support.
+10. Assurance limitations when a party cannot supply complete logs.
 
-### 17.1. Báo cáo “vendor đã xử lý” chưa đủ
+### 17.1. "Vendor fixed it" reports are insufficient
 
-Cần xác định **vendor đã xử lý gì**:
+Determine **what the vendor actually fixed**:
 
-- Có chặn đường public access?
-- Đã thu hồi credential và xác minh quyền mới?
-- Có thông tin về dữ liệu/records bị ảnh hưởng và thời gian phơi nhiễm?
-- Có kiểm tra các bản sao, API, analytics và downloads không?
-- Bằng chứng thuộc đúng **tenant, region, phiên bản hệ thống và kỳ** liên quan?
-- Có finding hoặc ngoại lệ chưa được xử lý?
+- Was public access blocked?
+- Were credentials revoked and new permissions verified?
+- Is there info on affected data/records and exposure duration?
+- Were copies, APIs, analytics, and downloads checked?
+- Does evidence match the exact relevant **tenant, region, system version, and period**?
+- Are there open findings or exceptions?
 
-Nếu provider không thể cung cấp lịch sử truy cập, báo cáo cần ghi **độ bất định**, không mặc nhiên kết luận không có dữ liệu bị tải.
+If the provider cannot supply access history, reports must note **uncertainty**, never concluding zero data was downloaded by default.
 
-## 18. Root cause analysis: nguyên nhân kỹ thuật và tổ chức
-
-Phản ứng tốt không kết thúc ở việc “đã rollback”. **Root cause analysis (RCA)** tìm nguyên nhân khiến sự cố xảy ra, vượt qua các lớp kiểm soát và **không được phát hiện sớm hơn**.
-
-Một số nhóm nguyên nhân:
-
-| Lớp | Ví dụ | Câu hỏi RCA |
-| --- | --- | --- |
-| **Requirements** | Không định nghĩa export là quyền riêng so với view | Ai phê duyệt mục đích và phạm vi truy cập? |
-| **Architecture** | Mọi truy vấn dùng quyền service account rộng | Boundary nào bị tin tưởng quá mức? |
-| **Implementation** | Thiếu `tenant_id` trong truy vấn report | Vì sao authorization không xảy ra ở nơi có đủ context? |
-| **Configuration** | Bucket/CDN có public access mặc định | Baseline, IaC và policy guardrails ở đâu? |
-| **Testing** | Chỉ test user có quyền, không test user khác tenant | Kịch bản abuse bị bỏ sót vì sao? |
-| **Observability** | Export không có audit actor/resource | Vì sao không thể xác định ai tải dữ liệu? |
-| **Operations** | IAM drift hoặc quyền cũ không được thu hồi | Access review và change controls có thực thi không? |
-| **Data governance** | Analytics dùng trường PII ngoài mục đích | Data contract, owner và review mục đích ở đâu? |
-| **Supplier management** | Không biết vendor giữ raw exports | Shared responsibility và data processing requirements thiếu gì? |
-| **Incident readiness** | Không có privacy lead hoặc notification playbook | Quy trình escalation có được diễn tập không? |
-
-### 18.1. “Human error” thường không phải nguyên nhân đủ
-
-Ví dụ nhân viên gửi nhầm file cho người nhận khác. Đổ lỗi “nhân viên không cẩn thận” có thể bỏ qua:
+## 18. Root cause analysis: technical and organizational causes
+
+Good response does not end at "rolled back". **Root cause analysis (RCA)** finds why the incident happened, bypassed control layers, and **was not detected sooner**.
+
+Cause categories:
+
+| Layer | Example | RCA question |
+|---|---|---|
+| **Requirements** | Failed to define export as separate permission from view | Who approved access purpose and scope? |
+| **Architecture** | All queries use broad service account permissions | Which boundary was over-trusted? |
+| **Implementation** | Missing `tenant_id` in report query | Why did authorization not occur where full context existed? |
+| **Configuration** | Bucket/CDN defaulted to public access | Where were baselines, IaC, and policy guardrails? |
+| **Testing** | Tested only authorized users, not cross-tenant users | Why were abuse scenarios missed? |
+| **Observability** | Export lacked actor/resource audits | Why couldn't we identify who downloaded data? |
+| **Operations** | IAM drift or stale permissions unrevoked | Are access reviews and change controls enforced? |
+| **Data governance** | Analytics used out-of-purpose PII fields | Where were data contracts, owners, and purpose reviews? |
+| **Supplier management** | Unaware vendor kept raw exports | What was missing in shared responsibility and processing terms? |
+| **Incident readiness** | No privacy lead or notification playbook | Were escalation workflows drilled? |
+
+### 18.1. "Human error" is rarely a sufficient root cause
+
+For example, an employee emailed a file to the wrong recipient. Blaming "careless staff" can miss:
 
-- Ứng dụng tự gợi ý địa chỉ từ nhiều tenant.
-- Tên file/tên khách hàng quá giống nhau.
-- Không có xác minh người nhận trước gửi.
-- Không áp dụng phân quyền hoặc data minimization khi export.
-- Email gateway không kiểm tra địa chỉ ngoài tổ chức cho loại dữ liệu nhạy cảm.
-- Quy trình yêu cầu gửi raw dataset thay vì bản trích tối thiểu.
-
-RCA nên đưa ra controls **giảm khả năng lặp lại**, không chỉ yêu cầu “đào tạo lại”.
+- App auto-suggesting addresses across multiple tenants.
+- File/customer names looking nearly identical.
+- No recipient verification before sending.
+- Missing authorization or data minimization during export.
+- Email gateway failing to check external addresses for sensitive data types.
+- Process requiring sending raw datasets instead of minimal extracts.
+
+RCA should yield controls **reducing recurrence likelihood**, not merely "retrain staff".
 
-### 18.2. Five whys và fault-tree phải có bằng chứng
+### 18.2. Five whys and fault trees must be evidence-backed
 
-Ví dụ:
+Example:
 
-1. Vì sao người dùng B nhận hồ sơ của A? API trả row ngoài tenant.
-2. Vì sao API trả row ngoài tenant? Repository dùng input `tenantId` từ query string.
-3. Vì sao code tin tham số đó? Authorization chỉ có ở gateway và kiểm tra role chung.
-4. Vì sao design review không phát hiện? Không lập ma trận subject–object–action và data flows cho export.
-5. Vì sao CI không chặn? Không có negative integration test xuyên tenant.
+1. Why did user B receive A's profile? API returned cross-tenant rows.
+2. Why did API return cross-tenant rows? Repository used `tenantId` from query string.
+3. Why did code trust that parameter? Authorization existed only at gateway checking generic role.
+4. Why didn't design review catch it? No subject–object–action matrix or export data flows existed.
+5. Why didn't CI block it? No cross-tenant negative integration tests existed.
 
-Chuỗi này là **giả thuyết minh họa**, cần đối chiếu logs, source/PR review, policy và tests thực để xác định RCA, tránh “five whys” biến thành suy đoán.
+This chain is an **illustrative hypothesis**; reconcile against actual logs, source/PR reviews, policies, and tests to ground RCA, avoiding turning "five whys" into guesswork.
 
-## 19. Remediation: sửa cơ chế, dữ liệu và quy trình
+## 19. Remediation: fixing mechanisms, data, and workflows
 
-Cần phân biệt:
+Distinguish:
 
-- **Containment:** chặn tiếp diễn sớm, có thể tạm thời.
-- **Eradication/correction:** sửa nguyên nhân kỹ thuật/quản trị làm phát sinh sự cố.
-- **Recovery:** phục hồi chức năng và dữ liệu đúng, không tái tạo đường rò rỉ.
-- **Privacy harm mitigation:** hỗ trợ cá nhân, kiểm soát bản sao đã phát tán và xử lý tác động.
-- **Assurance retest:** kiểm tra controls đáp ứng yêu cầu trên phiên bản và điều kiện mục tiêu.
-- **Residual risk management:** những điều chưa giải quyết được đưa ra quyết định đúng thẩm quyền.
+- **Containment:** stop ongoing exposure early, possibly temporary.
+- **Eradication/correction:** fix technical/governance root causes behind the incident.
+- **Recovery:** restore proper functionality and data without re-opening leak paths.
+- **Privacy harm mitigation:** support individuals, govern spread copies, and address impacts.
+- **Assurance retest:** verify controls meet requirements on target builds and conditions.
+- **Residual risk management:** escalate unresolved items to proper decision authority.
 
-### 19.1. Một kế hoạch xử lý đầy đủ
+### 19.1. A complete remediation plan
 
-| Action | Chủ sở hữu gợi ý | Điều kiện hoàn tất |
-| --- | --- | --- |
-| Tắt/giới hạn endpoint lỗi | Service/Incident Owner | Không thể khai thác đường đã biết; kiểm tra đúng deployment |
-| Sửa authorization theo tài nguyên | Backend + Security Architect | Positive/negative tests bao phủ tenant, role, object và export |
-| Rà soát các đường tương tự | AppSec + Engineering | Không tìm thấy bypass tương tự hoặc có findings được xử lý |
-| Quản lý file đã xuất | Data/Vendor Owner | Thu hồi link, kiểm tra bản sao và giới hạn bằng chứng |
-| Bổ sung event/audit an toàn | Backend + SecOps | Sự kiện đủ điều tra, không log raw PII |
-| Đánh giá notification/obligations | Privacy/Legal | Quyết định được phê duyệt có căn cứ và mốc thời gian |
-| Bổ sung data minimization | Data Owner + Engineering | Trả đúng fields cho nhiệm vụ, test schema |
-| Sửa quy trình vendor/export | Procurement/Legal/Platform | Shared responsibilities và hợp đồng/controls cập nhật |
-| Retest và đánh giá rủi ro còn lại | QA/AppSec + Risk Owner | Evidence mới, limitations rõ và quyết định hợp lệ |
-| Post-incident learning | Incident Commander + control owners | Risk register, threat model, checklist và playbook được cập nhật |
+| Action | Suggested owner | Completion criteria |
+|---|---|---|
+| Disable/restrict faulty endpoint | Service/Incident Owner | Known path unexploitable; exact deployment verified |
+| Fix resource-level authorization | Backend + Security Architect | Positive/negative tests cover tenant, role, object, and export |
+| Audit similar paths | AppSec + Engineering | No matching bypasses found, or findings handled |
+| Manage exported files | Data/Vendor Owner | Links revoked, copies inspected, and evidence bounded |
+| Add safe events/audits | Backend + SecOps | Events sufficient for investigation, no raw PII logged |
+| Assess notification/obligations | Privacy/Legal | Approved, substantiated decision and milestones |
+| Add data minimization | Data Owner + Engineering | Return exact task fields, schema tests |
+| Fix vendor/export processes | Procurement/Legal/Platform | Shared responsibilities and contracts/controls updated |
+| Retest and assess residual risk | QA/AppSec + Risk Owner | Fresh evidence, clear limits, and valid decision |
+| Post-incident learning | Incident Commander + control owners | Risk register, threat model, checklists, and playbooks updated |
 
-### 19.2. Đừng đóng finding khi chỉ merge code
+### 19.2. Never close a finding solely on code merge
 
-Một pull request sửa lỗi không bảo đảm:
+A bug-fix pull request does not guarantee:
 
-- Đúng artifact được deploy production.
-- Cấu hình và dữ liệu quyền cùng phiên bản với code.
-- Search/bulk/admin/worker paths cũng được bảo vệ.
-- Các file đã xuất trước đó được xử lý.
-- Đội Legal/Privacy đã đưa ra quyết định nghĩa vụ.
-- Mọi người bị ảnh hưởng được hỗ trợ theo yêu cầu áp dụng.
+- The right artifact deployed to production.
+- Configs and permission data match the code version.
+- Search/bulk/admin/worker paths are also protected.
+- Previously exported files were handled.
+- Legal/Privacy issued obligation decisions.
+- Affected individuals received support per applicable rules.
 
-Trạng thái kỹ thuật **“fix deployed and verified in scope”** nên tách khỏi **“privacy incident closed”**. Incident closure còn yêu cầu các quyết định và hành động hậu sự cố.
+Technical status **"fix deployed and verified in scope"** should remain separate from **"privacy incident closed"**. Incident closure also requires post-incident decisions and actions.
 
-## 20. Verification và regression tests sau sự cố
+## 20. Post-incident verification and regression tests
 
-**Test sửa lỗi** phải kiểm tra cả đường vừa phát hiện và những đường có chung nguyên nhân.
+**Fix verification** must test both the discovered path and paths sharing the root cause.
 
-Ví dụ lỗi xuất dữ liệu xuyên tenant:
+Example cross-tenant export bug:
 
-| Test ID | Điều kiện | Kết quả mong muốn |
-| --- | --- | --- |
-| P-001 | Alice thuộc tenant A, xuất dữ liệu được phép của A | Chỉ các records/fields được duyệt của A |
-| P-002 | Alice token hợp lệ, gửi `tenantId=B` | Bị từ chối hoặc server ràng buộc scope A; không có dữ liệu B |
-| P-003 | Bob thuộc tenant B, export của B | Được xử lý đúng policy B |
-| P-004 | Alice dùng report ID do B tạo | Không truy cập được object của B |
-| P-005 | User chỉ có quyền view, không có export | Không tạo file/URL export |
-| P-006 | Request export bị từ chối | Không enqueue job, không phát event và không tạo object |
-| P-007 | Export job chạy sau khi quyền bị thu hồi | Áp policy thời điểm phù hợp; không tạo file ngoài scope |
-| P-008 | Dùng bulk/download/search API khác | Cùng nguyên tắc resource authorization |
-| P-009 | Object storage link bị hết hạn/thu hồi | Không tải được qua đường truy cập cũ |
-| P-010 | Error/exception trong export | Không log raw payload hoặc token |
-| P-011 | IAM/service account export có quyền quá rộng | Bị giới hạn theo nhiệm vụ và dữ liệu cần thiết |
-| P-012 | Report được cache trước khi đổi quyền | Không trả dữ liệu khác tenant từ cache |
-| P-013 | Provider có bản sao report | Trách nhiệm/công việc thu hồi được kiểm chứng trong scope hợp đồng |
-| P-014 | Deployment rollback | Không vô tình bật lại phiên bản có lỗi hoặc đổi policy yếu |
+| Test ID | Condition | Expected outcome |
+|---|---|---|
+| P-001 | Alice in Tenant A exports permitted A data | Only approved A records/fields |
+| P-002 | Alice valid token sends `tenantId=B` | Denied or server binds scope A; zero B data |
+| P-003 | Bob in Tenant B exports B | Handled per B policy |
+| P-004 | Alice uses report ID created by B | Cannot access B's object |
+| P-005 | Read-only user lacking export permission | No export file/URL created |
+| P-006 | Export request denied | No job enqueued, no event emitted, no object created |
+| P-007 | Export job runs after permission revoked | Applies appropriate time-of-check policy; creates no out-of-scope file |
+| P-008 | Other bulk/download/search APIs used | Same resource authorization principle enforced |
+| P-009 | Object storage link expired/revoked | Cannot download via old access path |
+| P-010 | Error/exception during export | Logs neither raw payload nor tokens |
+| P-011 | Export IAM/service account overly broad | Scoped to duty and needed data |
+| P-012 | Report cached before permission change | Does not serve another tenant's data from cache |
+| P-013 | Provider holds report copy | Revocation duty/work verified within contract scope |
+| P-014 | Deployment rollback | Does not accidentally re-enable buggy version or weak policy |
 
-### 20.1. Test HTTP 403 không đủ
+### 20.1. HTTP 403 tests are insufficient
 
-Một test Bob đọc tài nguyên Alice nhận `403` chưa chứng minh object-level authorization nếu token của Bob hết hạn hoặc request bị chặn vì lỗi unrelated. Để xác minh đúng:
+Bob reading Alice's resource and getting `403` does not prove object-level authorization if Bob's token was expired or an unrelated error blocked it. To verify properly:
 
-1. Bob có phiên/token hợp lệ với tenant B.
-2. Resource/report của Alice **thực sự tồn tại** và thuộc tenant A.
-3. Đường request được kiểm tra là chức năng có tác động trong bug.
-4. Người được phép truy cập tài nguyên tương ứng vẫn hoạt động.
-5. DB, storage, queue và logs không có side effects gây lộ dữ liệu sau từ chối.
-6. Điều kiện runtime của bản build/config giống phạm vi claim.
+1. Bob holds a valid session/token for Tenant B.
+2. Alice's resource/report **genuinely exists** and belongs to Tenant A.
+3. The tested request path is the impactful function from the bug.
+4. Authorized users accessing matching resources still succeed.
+5. DB, storage, queues, and logs have no leaking side effects after denial.
+6. Runtime conditions of build/config match the claim scope.
 
-### 20.2. Fault injection cho workflow incident
+### 20.2. Fault injection for incident workflows
 
-Các tình huống:
+Scenarios:
 
-- Feature flag tắt export nhưng worker còn nhận job cũ.
-- Object storage revoke thất bại hoặc propagation chậm.
-- Logs bị rotate trước khi investigator thu thập.
-- Vendor không phản hồi đúng thời điểm nội bộ đặt ra.
-- Tính toán phạm vi phải tiếp tục khi search index đã rebuild.
-- Cần khôi phục hệ thống sau rollback mà không re-enable bucket public.
+- Feature flag disables export yet worker still picks up old jobs.
+- Object storage revocation fails or propagates slowly.
+- Logs rotate before investigators collect them.
+- Vendor fails to respond within internal target window.
+- Scope sizing must continue after search index rebuilt.
+- System needs recovery post-rollback without re-enabling public buckets.
 
-Kết quả cần ghi **failed, partial, not assessed** thay vì thay bằng “pass” khi test không chạy được.
+Record outcomes as **failed, partial, not assessed** rather than substituting "pass" when tests could not run.
 
-## 21. Case study: Lộ dữ liệu khách hàng qua API export Java/Spring Boot
+## 21. Case study: Customer data leak via Java/Spring Boot export API
 
-### 21.1. Kiến trúc giả định
+### 21.1. Hypothetical architecture
 
-Nền tảng thanh toán phục vụ nhiều tenant/doanh nghiệp:
+A multi-tenant payment platform serving businesses:
 
-- API Gateway và Identity Provider cung cấp đăng nhập.
-- **Report Service** viết bằng Java/Spring Boot.
-- **PostgreSQL** lưu thông tin giao dịch/khách hàng.
-- Broker và worker tạo CSV bất đồng bộ.
-- Object storage lưu file export trong thời hạn được quy định.
-- Support Portal cho nhân viên đúng vai trò tìm và tải báo cáo.
-- Logs, SIEM, metrics, search và backup hỗ trợ vận hành.
-- Một đối tác analytics nhận báo cáo tổng hợp theo data contract.
+- API Gateway and Identity Provider handling login.
+- **Report Service** written in Java/Spring Boot.
+- **PostgreSQL** storing transaction/customer details.
+- Broker and workers generating CSVs asynchronously.
+- Object storage holding export files for a defined period.
+- Support Portal for authorized staff to search and download reports.
+- Logs, SIEM, metrics, search, and backups supporting operations.
+- An analytics partner receiving aggregate reports per data contract.
 
-Nguyên tắc của hệ thống: nhân viên tenant A **không được biết hoặc export thông tin riêng của tenant B**.
+System rule: Tenant A staff **must not know or export Tenant B's private info**.
 
-### 21.2. Thay đổi gây lỗi
+### 21.2. Faulty change
 
-Một bản release bổ sung endpoint:
+A release added the endpoint:
 
 ```text
 POST /api/reports/export?tenantId={tenantId}
@@ -679,72 +679,72 @@ Authorization: Bearer <access-token>
 Body: { "reportType": "transactions", "from": "...", "to": "..." }
 ```
 
-Code backend chỉ kiểm tra caller có role `REPORT_EXPORT`. Sau đó nó chuyển `tenantId` do client gửi vào query tạo báo cáo. Worker dùng service account có quyền đọc tất cả tenant để sinh CSV.
+Backend code checked only whether the caller held role `REPORT_EXPORT`. It then passed the client-sent `tenantId` into the report query. Workers used a service account able to read all tenants to generate CSVs.
 
-**Lỗi then chốt:** ứng dụng tin dữ liệu do caller tự khai thay vì ràng buộc truy vấn với **tenant/resource scope lấy từ nguồn đã xác thực và policy đáng tin**.
+**Key bug:** the app trusted caller-declared data instead of binding queries to **tenant/resource scope from verified identity and trusted policy**.
 
-### 21.3. Data flow và trust boundaries
+### 21.3. Data flows and trust boundaries
 
 ```mermaid
 flowchart LR
-    A["Employee tenant A"] --> GW["Gateway: verify token"]
+    A["Tenant A Employee"] --> GW["Gateway: verify token"]
     GW --> API["Spring Boot Export API"]
     API --> Q["Export queue"]
     Q --> W["Worker: broad DB privileges"]
-    W --> DB[("Transactions: tenant A + tenant B")]
+    W --> DB[("Transactions: Tenant A + Tenant B")]
     W --> OBJ["Object Storage CSV"]
     OBJ --> DL["Download URL"]
     API -. "audit events" .-> SIEM["Logs / SIEM"]
     W -. "export events" .-> SIEM
 ```
 
-Các boundaries phải xem:
+Boundaries to inspect:
 
-- Caller → Gateway: token được xác minh thế nào?
-- Gateway → API: API có phân quyền theo **subject, action và tenant** không?
-- API → Queue: job mang scope đã được **ủy quyền** hay giá trị client khai?
-- Worker → Database: quyền rộng có thể biến lỗi nhỏ thành lộ hàng loạt không?
-- Worker → Object Storage: file có bảo vệ theo subject/tenant và expiry?
-- Download URL → Người nhận: khi file đã tạo, còn kiểm tra quyền hay chỉ bearer link?
-- Logs → Investigator: có đủ audit nhưng không sao chép raw PII?
+- Caller → Gateway: how are tokens verified?
+- Gateway → API: does API authorize by **subject, action, and tenant**?
+- API → Queue: do jobs carry **authorized** scope or client-declared values?
+- Worker → Database: can broad grants turn small bugs into mass leaks?
+- Worker → Object Storage: are files protected by subject/tenant and expiry?
+- Download URL → Recipient: once created, is access still checked or bearer-link only?
+- Logs → Investigator: sufficient audit without copying raw PII?
 
-### 21.4. Privacy incident được phát hiện
+### 21.4. Privacy incident detected
 
-Nhân viên tenant B nhận báo cáo qua support portal chứa các giao dịch không thuộc B. Support mở ticket. SecOps thấy một số export jobs có tham số tenant khác với tenant được ghi trong identity context.
+Tenant B staff received a report via the support portal containing non-B transactions. Support opened a ticket. SecOps spotted export jobs with tenant parameters mismatching identity context tenants.
 
-Đội phản ứng **chưa được khẳng định** tất cả các report được tạo đã bị tải hoặc đã có gian lận. Cần điều tra:
+Responders **must not yet assert** all generated reports were downloaded or fraud occurred. Investigate:
 
-1. Bản release đầu tiên có đường lỗi được triển khai khi nào?
-2. Có bao nhiêu job request mà caller tenant không khớp scope?
-3. Những job nào hoàn thành, tạo object, phát URL hoặc thực sự download?
-4. Những loại dữ liệu/fields trong CSV có thể tiết lộ?
-5. Các files đã được gửi tới vendor/email hoặc backup không?
-6. Ai sở hữu quyền/đối tượng bị tác động; dữ liệu có thể liên kết cá nhân nào?
-7. Có API/worker khác tái sử dụng cùng tham số tin client không?
-8. Những controls logging/retention/notification nào áp dụng và bằng chứng của chúng?
+1. When was the first release with the buggy path deployed?
+2. How many job requests had caller tenant mismatching scope?
+3. Which jobs completed, created objects, issued URLs, or actually downloaded?
+4. Which data types/fields in CSVs could be exposed?
+5. Were files sent to vendors/emails or backups?
+6. Who owns affected rights/subjects; can data link to individuals?
+7. Do other APIs/workers reuse the same client-trusted parameter?
+8. Which logging/retention/notification controls apply and what is their evidence?
 
 ### 21.5. Containment
 
-Các biện pháp giả định:
+Hypothetical measures:
 
-- Vô hiệu endpoint export, dừng enqueue và cách ly jobs đang chờ nếu an toàn.
-- Thu hồi hoặc làm hết hiệu lực URLs bị ảnh hưởng, giới hạn object storage access.
-- Chặn worker nhận jobs mới cho đến khi policy scope được bảo đảm.
-- Bảo toàn log/metadata liên quan trong kho investigation hạn quyền.
-- Rà soát các file đã tạo và yêu cầu xử lý bên nhận theo quy trình thích hợp.
-- Kiểm tra tác động khi ngừng export tới nghiệp vụ quan trọng và phương án làm việc tạm thời.
-- Thông báo nội bộ tới Privacy/Legal/Incident Commander và owner đúng kênh.
+- Disable export endpoint, stop enqueueing, and quarantine pending jobs if safe.
+- Revoke or expire affected URLs, restrict object storage access.
+- Block workers from picking up new jobs until policy scoping is assured.
+- Preserve related logs/metadata in a permission-restricted investigation store.
+- Audit created files and request recipient handling per appropriate process.
+- Check business impact of pausing exports and temporary workarounds.
+- Notify Privacy/Legal/Incident Commander and owners internally via proper channels.
 
-**Chặn export hôm nay không làm biến mất CSV đã được tải hôm qua.** Hai vấn đề phải được theo dõi độc lập.
+**Blocking export today does not erase CSVs downloaded yesterday.** Track both issues independently.
 
-## 22. Chuyển từ lỗi phân quyền sang kiểm soát đáng tin
+## 22. Moving from authorization flaws to trustworthy controls
 
-### 22.1. Thiết kế sai minh họa
+### 22.1. Illustrative flawed design
 
-Đoạn code sau là **pseudocode không an toàn**, chỉ để người học nhận diện nguyên nhân:
+The code below is **unsafe pseudocode**, strictly for learners to spot the root cause:
 
 ```java
-// KHÔNG dùng làm implementation thật.
+// DO NOT use as real implementation.
 public ExportJobResponse createExport(
         AuthenticatedPrincipal caller,
         String tenantIdFromRequest,
@@ -754,7 +754,7 @@ public ExportJobResponse createExport(
         throw new AccessDeniedException("Missing role");
     }
 
-    // LỖI: tin tenantId do client gửi.
+    // BUG: trusting client-supplied tenantId.
     return exportQueue.enqueue(
         tenantIdFromRequest,
         request.from(),
@@ -763,18 +763,18 @@ public ExportJobResponse createExport(
 }
 ```
 
-Bất kỳ caller có role phù hợp nào có thể thử truyền tenant khác nếu không có kiểm tra tiếp. Nếu worker có quyền toàn cục, sự cố có thể lan rộng.
+Any caller with the role can try passing another tenant without further checks. If workers hold global privileges, the incident escalates widely.
 
-### 22.2. Thiết kế có kiểm tra quyền và scope
+### 22.2. Design checking permissions and scope
 
-Một phác thảo cải thiện:
+An improved outline:
 
 ```java
 public ExportJobResponse requestAuthorizedExport(
         AuthenticatedPrincipal caller,
         ExportCommand command) {
 
-    // Scope lấy từ identity context và dữ liệu quan hệ đáng tin.
+    // Scope derived from identity context and trusted relationship data.
     AuthorizedDataScope scope =
         authorizationService.resolveExportScope(
             caller.subjectId(),
@@ -787,7 +787,7 @@ public ExportJobResponse requestAuthorizedExport(
         throw new AccessDeniedException("Export not permitted");
     }
 
-    // Không truyền tenantId tùy ý từ client cho worker.
+    // Never pass arbitrary client-supplied tenantId to workers.
     ExportJob job = exportJobs.create(
         caller.subjectId(),
         scope.approvedTenantIds(),
@@ -801,75 +801,75 @@ public ExportJobResponse requestAuthorizedExport(
 }
 ```
 
-Đoạn mã là **pseudocode**: `AuthorizedDataScope`, `ExportJob` và services không phải APIs có sẵn trong Spring Boot. Trong implementation thật còn cần:
+Code is **pseudocode**: `AuthorizedDataScope`, `ExportJob`, and services are not built-in Spring Boot APIs. Real implementations also need:
 
-- Ràng buộc scope trước/trong SQL và query đến database.
-- Kiểm chứng khi job thực thi nếu assignment/permission có thể thay đổi.
-- Hạn chế field/row/size của CSV theo nhiệm vụ và chính sách.
-- Giới hạn quyền service account và storage.
-- Chống job replay, race và confused deputy.
-- Xác thực người tải file theo policy/expiry, bảo vệ bearer URLs nếu dùng.
-- Phân biệt audit metadata với raw CSV content.
-- Lưu `policyVersion`, `buildId` và kết quả verification khi phù hợp.
+- Binding scope before/within SQL and database queries.
+- Re-verifying at job execution if assignments/permissions can change.
+- Restricting CSV fields/rows/size per duty and policy.
+- Restricting service account and storage permissions.
+- Preventing job replays, races, and confused deputies.
+- Authenticating file downloaders per policy/expiry, protecting bearer URLs if used.
+- Separating audit metadata from raw CSV content.
+- Recording `policyVersion`, `buildId`, and verification results where appropriate.
 
-### 22.3. Đảm bảo tính đúng tại worker
+### 22.3. Assuring accuracy at the worker
 
-Một kiến trúc sâu hơn nên xét:
+Deeper architecture should consider:
 
-1. API quyết định **actor/action/resource/purpose** theo dữ liệu đáng tin.
-2. Job chứa **scope đã được phê duyệt**, không chứa yêu cầu rộng do client tự khai.
-3. Worker xác minh tính toàn vẹn/nguồn đáng tin của job.
-4. Trước truy vấn, worker kiểm tra **quyền thực thi và thời hiệu** theo thiết kế.
-5. SQL/query ràng buộc tenant/fields theo scope, không serialize toàn bộ entity.
-6. Object storage gán owner/tenant, access policy và lifecycle hạn.
-7. Download endpoint tái kiểm tra quyền theo policy nếu cần.
-8. Audit event lưu actor, purpose/job ID, số lượng, result và timestamp; không ghi CSV raw.
+1. API decides **actor/action/resource/purpose** from trusted data.
+2. Jobs hold **approved scope**, not broad client-declared requests.
+3. Workers verify job integrity/trusted source.
+4. Before querying, workers check **execution permissions and validity** per design.
+5. SQL/queries bind tenants/fields per scope, never serializing whole entities.
+6. Object storage sets owners/tenants, access policies, and lifecycle expiry.
+7. Download endpoints re-check policy permissions if needed.
+8. Audit events store actor, purpose/job ID, counts, result, and timestamp; never raw CSVs.
 
-Một “JWT hợp lệ” chỉ giải quyết authentication, không thay thế authorization tenant hoặc data minimization.
+A "valid JWT" solves only authentication, never tenant authorization or data minimization.
 
-### 22.4. Kiểm tra rủi ro thứ cấp
+### 22.4. Checking secondary risks
 
-Fix chỉ ở API mới có thể bỏ qua:
+Fixing only the new API can miss:
 
-- Old export endpoint và admin reports.
-- Search index hoặc cache được tạo từ dataset đã lộ.
-- ETL/analytics nhận raw exports.
-- Service account của worker vẫn có quyền đọc mọi tenant.
-- File cũ không có expiry/thu hồi.
-- Quá trình rollback bật lại code có lỗi.
-- CI chỉ kiểm tra positive tests mà không có tenant negative tests.
+- Old export endpoints and admin reports.
+- Search indices or caches built from exposed datasets.
+- ETL/analytics ingesting raw exports.
+- Worker service accounts retaining cross-tenant DB read rights.
+- Old files lacking expiry/revocation.
+- Rollbacks re-enabling buggy code.
+- CI running only positive tests with no tenant negative tests.
 
-Root cause đáng tin phải dẫn tới một **coverage plan**, không phải một hotfix cô lập.
+Credible root cause analysis leads to a **coverage plan**, not an isolated hotfix.
 
-## 23. Từ incident finding đến assurance case
+## 23. From incident finding to assurance case
 
-Một **assurance case** dùng luận điểm, lập luận và evidence để chứng minh một kết quả an toàn **trong phạm vi cụ thể**.
+An **assurance case** uses claims, arguments, and evidence to prove a safety/security outcome **within a specific scope**.
 
-Ví dụ:
+Example:
 
-- **Claim:** Hệ thống export production version X chỉ cho chủ thể được ủy quyền nhận các trường dữ liệu của tenant/tài khoản thuộc phạm vi đã phê duyệt.
-- **Argument:** Mọi entry point và worker đều ràng buộc scope đáng tin; không nhận tenant từ client làm quyết định; object storage và download duy trì giới hạn quyền; đường thất bại không tạo file.
-- **Evidence:** Architecture/path review; AuthZ tests dương tính/âm tính; runtime policy/IAM; queue/worker tests; object/download access tests; data lineage; CI/CD build và deployment ID.
-- **Assumptions:** Mapping user–tenant chính xác; policy source đúng; môi trường kiểm tra tương đương phần production liên quan.
-- **Limitations:** Legacy consumer chưa thử, provider không cung cấp download history đầy đủ hoặc một vùng deployment khác chính sách.
-- **Conclusion:** Được hỗ trợ ở mức nào; finding nào còn tồn tại; rủi ro nào cần chủ sở hữu quyết định.
+- **Claim:** Production export system version X permits only authorized principals to receive data fields of tenants/accounts within approved scope.
+- **Argument:** All entry points and workers bind trusted scope; never trust client-supplied tenants for decisions; object storage and downloads preserve permission limits; failed paths create no files.
+- **Evidence:** Architecture/path reviews; positive/negative AuthZ tests; runtime policies/IAM; queue/worker tests; object/download access tests; data lineage; CI/CD build and deployment IDs.
+- **Assumptions:** User–tenant mappings are accurate; policy sources are correct; test environments match relevant production portions.
+- **Limitations:** Legacy consumers untested, provider lacks full download history, or one deployment region differs in policy.
+- **Conclusion:** Extent supported; open findings; risks needing owner decision.
 
-### 23.1. Sự cố là bằng chứng về control thất bại
+### 23.1. Incidents are evidence of control failure
 
-Một incident đã xác nhận có thể bác bỏ claim “mọi export đều đúng tenant” trong kỳ ảnh hưởng. Sau khi sửa, phải **ghi rõ đoạn thời gian, phiên bản, dữ kiện và scope claim mới** thay vì sửa ngược lịch sử báo cáo.
+A confirmed incident refutes the claim "all exports were tenant-scoped" during the affected period. After fixing, **clearly state the timeframe, version, facts, and new claim scope** rather than retroactively rewriting historical reports.
 
-### 23.2. Retest pass không làm incident chưa từng xảy ra
+### 23.2. Passing retests does not erase the incident
 
-Ví dụ build X có bug từ T1 tới T5; build Y được sửa và negative tests pass sau T6.
+Suppose build X had the bug from T1 to T5; build Y is fixed and negative tests pass after T6.
 
-- Build Y có thể **đạt control objective** trong phạm vi test.
-- Hồ sơ incident build X vẫn cần bảo quản và xem tác động trong kỳ T1–T5.
-- Những file đã xuất trước T5 và nghĩa vụ thông báo không tự được đóng vì Y đã đạt.
-- Chương trình assurance phải giữ khả năng **phân biệt trước/sau remediation**.
+- Build Y may **meet the control objective** within test scope.
+- Build X's incident file must still be preserved with T1–T5 impact reviewed.
+- Files exported before T5 and notification duties do not close automatically because Y passed.
+- The assurance program must preserve **before/after remediation distinction**.
 
-## 24. Mẫu dữ liệu incident và bằng chứng YAML
+## 24. YAML incident and evidence data template
 
-Ví dụ YAML là **hồ sơ minh họa để học**, không phải schema bắt buộc và không chứa dữ liệu cá nhân thực.
+The YAML example is an **illustrative learning record**, not a mandatory schema and containing no real personal data.
 
 ```yaml
 privacy_incident:
@@ -964,370 +964,370 @@ privacy_incident:
     post_incident_review: "<date-or-pending>"
 ```
 
-### 24.1. Những trường không nên có trong hồ sơ chung
+### 24.1. Fields to keep out of shared records
 
-- Mật khẩu, access token, private key.
-- Raw thông tin định danh khách hàng hoặc CSV chứa dữ liệu nhạy cảm.
-- Danh sách chi tiết người bị ảnh hưởng mở cho toàn bộ project.
-- Kết luận pháp lý chưa được người có thẩm quyền xác nhận.
-- Dữ liệu người báo cáo không cần thiết cho việc xử lý.
+- Passwords, access tokens, private keys.
+- Raw customer identifiers or CSVs containing sensitive data.
+- Detailed lists of affected people open to the whole project.
+- Legal conclusions unconfirmed by empowered roles.
+- Reporter data unnecessary for handling.
 
-Nên lưu dữ liệu nhạy cảm trong **kho evidence được kiểm soát riêng**, đưa reference và quyền truy cập tối thiểu vào hồ sơ sự cố.
+Store sensitive data in a **separately controlled evidence store**, putting references and minimal access permissions into incident records.
 
-## 25. Nhân sự và RACI khi xử lý privacy incident
+## 25. Staffing and RACI during a privacy incident
 
-Một privacy incident điển hình cần phân công **quyết định và thực thi ở nhiều tuyến**.
+A typical privacy incident requires assigning **decisions and execution across multiple tracks**.
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| **Incident Commander** | Điều phối timeline, ưu tiên, quyết định kỹ thuật theo phân quyền, cập nhật trạng thái |
-| **Privacy Officer / Privacy Lead** | Xác định mục đích/dữ liệu/chủ thể, đánh giá tác động, điều phối nghĩa vụ và quyền |
-| **Legal/Compliance** | Xác định luật/hợp đồng/ngưỡng/thời hạn thông báo theo phạm vi thực tế |
-| **Security Operations / DFIR** | Điều tra nguồn truy cập, timeline, containment và bảo quản bằng chứng |
-| **Engineering / Data Engineering** | Sửa code/query/jobs, rà soát copies và test kỹ thuật |
-| **Platform/SRE** | IAM, storage/network, log preservation, backup, deployment, runtime verification |
-| **Data Owner / Business Owner** | Xác định mục đích, độ nhạy cảm, nhóm dữ liệu và tác động nghiệp vụ |
-| **Risk Owner** | Quyết định treatment/acceptance của residual risk theo thẩm quyền |
-| **Customer Support / Communications** | Chuẩn bị kênh hỗ trợ, thông điệp được phê duyệt, tránh thông báo sai người |
-| **Vendor/Contract Owner** | Escalation và evidence theo hợp đồng của nhà cung cấp |
-| **QA/AppSec/Independent Assessor** | Retest và kết luận hiệu lực controls kèm giới hạn |
-| **Internal Audit** | Đánh giá độc lập quy trình và records trong phạm vi được giao |
+| Role | Responsibilities |
+|---|---|
+| **Incident Commander** | Coordinates timeline, priorities, delegated technical decisions, status updates |
+| **Privacy Officer / Privacy Lead** | Identifies purposes/data/subjects, assesses impacts, coordinates obligations and rights |
+| **Legal/Compliance** | Determines laws/contracts/thresholds/notification deadlines within actual scope |
+| **Security Operations / DFIR** | Investigates access sources, timelines, containment, and evidence preservation |
+| **Engineering / Data Engineering** | Fixes code/queries/jobs, audits copies, and runs technical tests |
+| **Platform/SRE** | IAM, storage/network, log preservation, backups, deployments, runtime checks |
+| **Data Owner / Business Owner** | Defines purpose, sensitivity, data groups, and business impact |
+| **Risk Owner** | Decides treatment/acceptance of residual risk within authority |
+| **Customer Support / Communications** | Prepares support channels, approved messaging, prevents wrong-person notices |
+| **Vendor/Contract Owner** | Escalation and evidence under vendor contracts |
+| **QA/AppSec/Independent Assessor** | Retests and concludes control effectiveness with limitations |
+| **Internal Audit** | Independent evaluation of processes and records within mandate |
 
-### 25.1. RACI minh họa
+### 25.1. Illustrative RACI
 
 **R:** Responsible; **A:** Accountable; **C:** Consulted; **I:** Informed.
 
-| Hoạt động | Incident Commander | Privacy/Legal | Engineering/SecOps | Risk/Business Owner |
-| --- | --- | --- | --- | --- |
-| Triage và lập case | **A/R** | C | **R** | I |
-| Containment kỹ thuật | **A** | C | **R** | I |
-| Bảo quản evidence | **A** | C | **R** | I |
-| Đánh giá tác động tới cá nhân | C | **A/R** | C | C |
-| Xác định notification obligations | I | **A/R** | C | C |
-| Phê duyệt thông điệp đối ngoại | C | **A/R** theo policy | I | C |
-| Remediation và retest | **A** (phối hợp) | C | **R** | C |
-| Chấp nhận residual risk | C | C | C | **A/R** trong quyền hạn |
-| Closure và lessons learned | **A/R** | **R** (privacy) | **R** (technical) | C |
+| Activity | Incident Commander | Privacy/Legal | Engineering/SecOps | Risk/Business Owner |
+|---|---|---|---|---|
+| Triage and open case | **A/R** | C | **R** | I |
+| Technical containment | **A** | C | **R** | I |
+| Preserve evidence | **A** | C | **R** | I |
+| Assess impact on individuals | C | **A/R** | C | C |
+| Determine notification obligations | I | **A/R** | C | C |
+| Approve external messaging | C | **A/R** per policy | I | C |
+| Remediation and retest | **A** (coordinating) | C | **R** | C |
+| Accept residual risk | C | C | C | **A/R** within authority |
+| Closure and lessons learned | **A/R** | **R** (privacy) | **R** (technical) | C |
 
-Mô hình thật cần **một người quyết định cuối theo từng hoạt động** và tuân thủ ủy quyền thực tế. Không nên để người viết hotfix tự quyết định nghĩa vụ thông báo hoặc chấp nhận mọi rủi ro.
+Real models require **one final decision-maker per activity** respecting actual delegations. Never let the hotfix author decide notification duties or accept all risks.
 
-## 26. Runbook A: email hoặc file gửi nhầm người nhận
+## 26. Runbook A: email or file sent to the wrong recipient
 
-Một privacy incident thường **không xuất phát từ tấn công hệ thống** mà từ xử lý thông tin sai người.
+Privacy incidents often **stem not from system attacks** but from mishandling info to the wrong person.
 
-### 26.1. Tiếp nhận
+### 26.1. Intake
 
-- Nhận báo cáo kèm message ID, thời điểm, người gửi, loại dữ liệu và người nhận **ở mức tối thiểu**.
-- Xác định có phải dữ liệu cá nhân hoặc thông tin được bảo vệ theo policy không.
-- Giới hạn chia sẻ lại tệp gốc hoặc forward email sai tới nhóm quá rộng.
-- Mở incident case và bảo toàn metadata/hồ sơ trong kho phù hợp.
+- Receive report with message ID, timestamp, sender, data types, and recipients **at minimal granularity**.
+- Determine whether data is personal or protected under policy.
+- Restrict re-sharing the original file or forwarding wrong emails to overly broad groups.
+- Open an incident case and preserve metadata/records in an appropriate store.
 
-### 26.2. Containment và điều tra
+### 26.2. Containment and investigation
 
-- Thu hồi email/link nếu hạ tầng hỗ trợ; **không giả định thu hồi sẽ xóa bản đã nhận**.
-- Liên hệ người nhận theo kênh phù hợp để yêu cầu không sử dụng/chia sẻ và xác nhận cách xử lý khi khả thi.
-- Kiểm tra khả năng forward, download và truy cập qua shared links.
-- Phân loại mức nhạy cảm và tập chủ thể bị ảnh hưởng.
-- Xem security controls như encryption, recipient verification, DLP, data minimization.
-- Trình Privacy/Legal quyết định notification theo nghĩa vụ có hiệu lực.
+- Recall email/links if infrastructure supports it; **never assume recall deletes received copies**.
+- Contact recipients via appropriate channels requesting non-use/non-sharing and deletion confirmation where feasible.
+- Check forwarding, downloading, and shared-link access capabilities.
+- Classify sensitivity and affected subject sets.
+- Inspect security controls like encryption, recipient verification, DLP, and data minimization.
+- Present to Privacy/Legal for notification decisions under effective obligations.
 
-### 26.3. Khắc phục nguyên nhân
+### 26.3. Root-cause remediation
 
-- Kiểm tra autocomplete, template merge và mapping người nhận.
-- Cắt giảm dữ liệu đính kèm; sử dụng portal có phân quyền khi phù hợp.
-- Phê duyệt bổ sung cho gửi dữ liệu nhạy cảm hoặc lượng lớn.
-- Test gửi nội dung theo recipient/tenant, không chỉ kiểm tra template “đã render”.
-- Đào tạo theo nguyên nhân có bằng chứng, không chỉ gắn nhãn human error.
+- Inspect autocomplete, template merges, and recipient mappings.
+- Trim attachments; use permissioned portals where appropriate.
+- Extra approvals for sending sensitive data or large volumes.
+- Test content delivery per recipient/tenant, not just whether templates "rendered".
+- Evidence-based targeted training, rather than merely stamping "human error".
 
-**Closure:** có quyết định tác động/notification, bằng chứng containment hợp lý, biện pháp ngăn lặp và giới hạn phần không kiểm chứng được.
+**Closure:** impact/notification decision, reasonable containment evidence, recurrence prevention measures, and explicit limitations on unverifiable parts.
 
-## 27. Runbook B: lưu giữ quá hạn hoặc xử lý yêu cầu xóa sai
+## 27. Runbook B: overdue retention or faulty deletion request handling
 
-Không phải privacy incident nào cũng có một thời điểm tấn công rõ ràng.
+Not every privacy incident has a clear attack timestamp.
 
-Ví dụ khách hàng đã được xử lý yêu cầu xóa dữ liệu profile, nhưng **search index và kho analytics** vẫn chứa record định danh và cho người dùng khác truy vấn.
+For instance, a customer's profile deletion request was processed, yet **search indices and analytics warehouses** still hold identifiable records queryable by others.
 
-Các bước:
+Steps:
 
-1. Xác định **dữ liệu, mục đích, retention schedule, trigger và nghĩa vụ** liên quan.
-2. Kiểm tra request, người gửi, approval, trạng thái và scope xử lý.
-3. Lập bản đồ primary DB, index, warehouse, cache, logs, backup và vendors.
-4. Hạn chế truy cập/chia sẻ tiếp theo nếu đang có exposure.
-5. Kiểm tra adapter/job và khả năng propagation của deletion/disposition events.
-6. Phân biệt dữ liệu **đã xóa operationally** và phần có vòng đời backup/obligation riêng.
-7. Đánh giá ai có thể truy cập từ thời điểm dữ liệu đáng ra đã được xử lý.
-8. Tạo remediation + reconciliation, retest không trả record ngoài scope.
-9. Đánh giá nghĩa vụ thông báo/quyền chủ thể và phản hồi theo chính sách.
-10. Bổ sung evidence theo policy version, data store và thời điểm.
+1. Identify relevant **data, purpose, retention schedule, triggers, and obligations**.
+2. Inspect request, requester, approvals, status, and handling scope.
+3. Map primary DB, indices, warehouses, caches, logs, backups, and vendors.
+4. Restrict further access/sharing if exposure is active.
+5. Check adapters/jobs and propagation of deletion/disposition events.
+6. Separate data **operationally deleted** from parts with distinct backup/obligation lifecycles.
+7. Assess who could access data since when it should have been handled.
+8. Execute remediation + reconciliation; retest to ensure no out-of-scope records return.
+9. Assess notification/subject-rights duties and respond per policy.
+10. Add evidence by policy version, data store, and timestamp.
 
-### 27.1. Không “xóa sạch” trước khi kiểm tra legal hold
+### 27.1. Do not "wipe everything" before checking legal holds
 
-Nếu dữ liệu đang thuộc yêu cầu bảo toàn hợp lệ, việc xóa hàng loạt để “sửa privacy incident” có thể tạo sự cố mới. Cần xác định **nghĩa vụ và quyền phê duyệt disposition** trước khi thực hiện.
+If data falls under a valid preservation duty, bulk-deleting to "fix a privacy incident" can create a new incident. Determine **obligations and disposition approval authority** before acting.
 
-### 27.2. Không giữ mãi với lý do “đang điều tra”
+### 27.2. Never keep forever claiming "under investigation"
 
-Bảo toàn bằng chứng có thể cần thiết nhưng phải có scope, owner, quyền đọc, chính sách lưu giữ và review. Điều tra không phải cái cớ sao chép vô hạn dữ liệu nhạy cảm.
+Evidence preservation may be necessary, yet requires scope, owner, read permissions, retention policy, and review. Investigation is no excuse for infinitely copying sensitive data.
 
-## 28. Runbook C: lộ dữ liệu từ bên thứ ba
+## 28. Runbook C: third-party data exposure
 
-Ví dụ nhà cung cấp thông báo storage bucket chứa export của khách hàng có public access.
+Suppose a provider notifies that a storage bucket holding customer exports had public access.
 
-Một checklist phối hợp:
+A coordinated checklist:
 
-- Xác nhận **nguồn báo, thời điểm nhận, contract/tenant và loại dữ liệu**.
-- Yêu cầu provider chặn public access và lưu evidence với quyền phù hợp.
-- Kiểm tra các tích hợp của chính tổ chức, credentials, access tokens và các files đã copy.
-- Yêu cầu thời gian phơi nhiễm và access history, ghi rõ trường hợp provider không có log.
-- Xem subprocessors/CDN/cache hoặc link đã được chia sẻ bên ngoài.
-- Privacy/Legal xác định vai trò và quyết định notification theo nghĩa vụ áp dụng, không mặc định nhà cung cấp xử lý hết.
-- Thống nhất remediation, SLA và xác minh hiệu lực của thay đổi.
-- Cập nhật vendor risk, data-processing contract, exit plan hoặc kiểm tra định kỳ nếu cần.
-- Đánh giá các nhà cung cấp cùng loại có cấu hình lỗi hệ thống hay không.
+- Confirm **reporting source, receipt timestamp, contract/tenant, and data types**.
+- Require provider to block public access and preserve evidence under proper permissions.
+- Check the organization's own integrations, credentials, access tokens, and copied files.
+- Request exposure timeframe and access history, explicitly noting when the provider lacks logs.
+- Check subprocessors/CDNs/caches or externally shared links.
+- Privacy/Legal determines roles and notification decisions under applicable rules; never assume the vendor handles everything.
+- Agree on remediation, SLAs, and verify change effectiveness.
+- Update vendor risk, data-processing contracts, exit plans, or periodic checks as needed.
+- Check whether similar providers share systemic misconfigurations.
 
-### 28.1. Evidence bên thứ ba có giới hạn
+### 28.1. Third-party evidence has limits
 
-Một chứng nhận bảo mật hoặc một email “đã fix” không thay thế **thông tin phạm vi, thời điểm, hệ thống và kịch bản**. Khi không thể kiểm chứng trực tiếp, ghi đó là **assurance limitation**, theo dõi bằng chứng bổ sung hoặc quản trị rủi ro còn lại.
+A security cert or an email saying "fixed" does not replace **scope, timeframe, system, and scenario details**. When direct verification is impossible, log it as an **assurance limitation**, tracking supplementary evidence or governing residual risk.
 
-## 29. Privacy incident và chương trình assurance liên tục
+## 29. Privacy incidents and continuous assurance programs
 
-Một sự cố đã xảy ra cần đi vào **vòng lặp thiết kế và vận hành controls**.
+An incident that occurred must feed back into the **control design and operation loop**.
 
-### 29.1. Gắn vào các tài liệu đã tồn tại
+### 29.1. Updating existing artifacts
 
-- **Risk register:** thêm/sửa kịch bản, đánh giá khả năng/tác động và residual risk.
-- **Threat model:** cập nhật actor, data flow, trust boundary, assumptions và attack paths.
-- **Control objectives:** nêu kết quả phải bảo vệ và điểm đã thất bại.
-- **Security/privacy requirements:** bổ sung tiêu chí có thể kiểm chứng, kể cả negative/failure cases.
-- **Control library:** cập nhật thiết kế, owner, shared responsibilities và kiểm chứng.
-- **Data inventory/retention schedule:** điều chỉnh data classes, stores, obligations và lineage.
-- **Testing:** thêm regression tests theo root cause.
-- **Monitoring:** tăng tín hiệu hữu ích nhưng không tạo data exposure mới.
-- **Runbooks:** thay escalation/notification workflow theo lessons learned.
-- **Audit evidence:** lưu trạng thái trước/sau, không ghi đè lịch sử sự cố.
+- **Risk register:** add/edit scenarios, evaluate likelihood/impact and residual risk.
+- **Threat model:** update actors, data flows, trust boundaries, assumptions, and attack paths.
+- **Control objectives:** state outcomes to protect and where failure occurred.
+- **Security/privacy requirements:** add verifiable criteria, including negative/failure cases.
+- **Control library:** update designs, owners, shared responsibilities, and checks.
+- **Data inventory/retention schedules:** adjust data classes, stores, obligations, and lineage.
+- **Testing:** add regression tests targeting root causes.
+- **Monitoring:** boost useful signals without creating new data exposure.
+- **Runbooks:** revise escalation/notification workflows per lessons learned.
+- **Audit evidence:** retain before/after states without overwriting incident history.
 
-### 29.2. CI/CD và runtime feedback
+### 29.2. CI/CD and runtime feedback
 
-| Thời điểm | Privacy assurance action | Evidence |
-| --- | --- | --- |
-| Phân tích yêu cầu | Mục đích và loại dữ liệu, rủi ro, quyền/retention | Data inventory, requirements, review |
-| Design | DFD, trust boundaries, controls, review theo ngữ cảnh | Architecture review, privacy assessment |
-| Pull request | Thay đổi API/query/export/log có rò rỉ dữ liệu? | Code review, test plan, security scans phù hợp |
-| Integration tests | Role/tenant/field-level negative tests và disclosure paths | CI test report gắn build |
-| Pre-release | Có findings còn mở, thiếu evidence hoặc ngoại lệ? | Risk–control–evidence matrix, release decision |
-| Production | Access, export, anomalies, policy drift, retention failures | Runtime monitoring, audits, incident reports |
-| Sau sự cố | RCA, remediation, retest và risk reassessment | Incident record, before/after evidence |
-| Periodic governance | Review vendor, requests, holds, exceptions, training | Hồ sơ kỳ đánh giá và findings |
+| Stage | Privacy assurance action | Evidence |
+|---|---|---|
+| Requirements analysis | Purposes and data types, risks, permissions/retention | Data inventory, requirements, reviews |
+| Design | DFDs, trust boundaries, controls, contextual reviews | Architecture reviews, privacy assessments |
+| Pull request | Do API/query/export/log changes leak data? | Code reviews, test plans, suitable security scans |
+| Integration tests | Role/tenant/field-level negative tests and disclosure paths | Build-linked CI test reports |
+| Pre-release | Open findings, missing evidence, or exceptions? | Risk–control–evidence matrix, release decisions |
+| Production | Access, exports, anomalies, policy drift, retention failures | Runtime monitoring, audits, incident reports |
+| Post-incident | RCA, remediation, retests, and risk reassessment | Incident records, before/after evidence |
+| Periodic governance | Review vendors, requests, holds, exceptions, training | Period evaluation files and findings |
 
-**Không kết luận “đã đạt privacy assurance” chỉ vì pipeline xanh**. Một hệ thống có thể qua SAST nhưng vẫn xử lý dữ liệu trái mục đích hoặc export dữ liệu sai tenant.
+**Never conclude "privacy assurance passed" just because the pipeline is green.** A system can pass SAST while still processing data out of purpose or exporting data to the wrong tenant.
 
-## 30. Đo hiệu quả incident handling mà không làm méo động lực
+## 30. Measuring incident handling effectiveness without distorting incentives
 
-| Chỉ số | Ý nghĩa | Giới hạn |
-| --- | --- | --- |
-| Thời gian từ tín hiệu đến triage | Độ nhạy quy trình tiếp nhận | Nhiều sự cố không có mốc xuất hiện rõ |
-| Thời gian từ triage đến containment đã xác minh | Khả năng hạn chế phơi nhiễm đang diễn ra | Containment một đường không phải toàn hệ thống |
-| Số incident theo loại dữ liệu và root cause | Học những điểm yếu hệ thống | Tăng số báo cáo có thể do kênh phát hiện tốt hơn |
-| Tỷ lệ incident có privacy impact assessment | Độ phủ phân tích ảnh hưởng con người | Điền form không đồng nghĩa đánh giá đúng |
-| Tỷ lệ notification decisions có căn cứ và approval | Governance theo nghĩa vụ | Không đo bằng “thông báo càng ít càng tốt” |
-| Tỷ lệ remediation được retest theo scope | Chất lượng đóng finding | Test sai kịch bản vẫn có thể pass |
-| Incident còn unknowns quan trọng quá thời gian review | Độ bất định cần điều tra tiếp | Không được ép mọi unknown thành zero để làm đẹp |
-| Số lỗi lặp theo cùng root cause | Hiệu quả chương trình học sau sự cố | Phụ thuộc reporting quality và detection |
-| Evidence completeness/provenance | Tính kiểm chứng được của kết luận | Nhiều tệp đính kèm không đồng nghĩa đủ bằng chứng |
-| Third-party incident follow-up | Chất lượng shared responsibility | Vendor khó cung cấp đầy đủ logs; cần nêu giới hạn |
-| Sự cố do xử lý sai mục đích/retention | Độ phủ ngoài cyber security | Không thể tìm chỉ bằng SOC alerts |
+| Metric | Meaning | Limitations |
+|---|---|---|
+| Time from signal to triage | Intake workflow responsiveness | Many incidents lack clear start timestamps |
+| Time from triage to verified containment | Ability to curb ongoing exposure | Single-path containment is not system-wide |
+| Incident counts by data type and root cause | Learning systemic weaknesses | Rising reports may reflect better detection channels |
+| % incidents with privacy impact assessment | Coverage of human-impact analysis | Filling forms does not guarantee right assessment |
+| % notification decisions substantiated and approved | Obligation-aligned governance | Never measure by "fewer notices is better" |
+| % remediations retested in scope | Finding closure quality | Testing the wrong scenario can still pass |
+| Incidents with major unknowns past review window | Uncertainty needing further investigation | Never force unknowns to zero for cosmetics |
+| Repeat bugs with same root cause | Post-incident learning effectiveness | Depends on reporting quality and detection |
+| Evidence completeness/provenance | Verifiability of conclusions | Many attachments do not equal sufficient evidence |
+| Third-party incident follow-up | Shared responsibility quality | Vendors rarely share full logs; note limits |
+| Incidents from out-of-purpose/retention | Coverage beyond cybersecurity | Cannot be found solely via SOC alerts |
 
-### 30.1. Đừng đặt KPI “zero reported incidents”
+### 30.1. Never set a "zero reported incidents" KPI
 
-KPI này có thể khiến nhân viên **giấu sự cố hoặc trì hoãn báo cáo**. Một chương trình lành mạnh khuyến khích tiếp nhận sớm, phân tích rủi ro chính xác và sửa control đã thất bại. Chỉ số cần đánh giá **năng lực phát hiện và xử lý** cùng chất lượng evidence, không phạt việc phát hiện thêm vấn đề.
+That KPI pressures staff to **hide incidents or delay reporting**. A healthy program encourages early intake, accurate risk analysis, and fixing failed controls. Metrics should assess **detection and handling capability** plus evidence quality, never penalizing surfacing issues.
 
-### 30.2. Cẩn trọng với mẫu và phạm vi
+### 30.2. Watch sample and scope carefully
 
-Nếu dashboard chỉ theo dõi security logs của API nhưng không có dữ liệu từ vendor, email, analytics và support tickets, “0 incident” chỉ phản ánh **những nguồn đã quan sát**. Báo cáo phải trình bày độ phủ detection và phần mù.
+If dashboards monitor only API security logs while ignoring vendors, emails, analytics, and support tickets, "0 incidents" reflects only **observed sources**. Reports must present detection coverage and blind spots.
 
-## 31. Đánh giá hiệu quả thiết kế và hiệu quả vận hành
+## 31. Assessing design effectiveness and operating effectiveness
 
 ### 31.1. Design effectiveness
 
-Câu hỏi: nếu tổ chức vận hành đúng thiết kế, chương trình có khả năng **phát hiện, giới hạn, đánh giá và xử lý** các privacy incident trong scope không?
+Question: if the organization operates as designed, can the program **detect, contain, assess, and handle** in-scope privacy incidents?
 
 Review:
 
-- Privacy/security risk assessment và loại sự cố có thể xảy ra.
-- Vai trò, ủy quyền, escalation, người trực và kênh liên hệ.
-- Data inventory, map dữ liệu và quan hệ nhà cung cấp.
-- Phương pháp đánh giá tác động/chủ thể dữ liệu và nghĩa vụ thông báo.
-- Runbook containment, preservation, recovery và notification.
-- Quy trình legal hold, evidence minimization và access control.
-- Verification plan, tabletop và rủi ro khi dependency failure.
-- Cơ chế hậu kiểm và cập nhật threat/control library.
+- Privacy/security risk assessments and plausible incident types.
+- Roles, delegations, escalation, on-call rotations, and contact channels.
+- Data inventories, data maps, and vendor relationships.
+- Subject/impact assessment methods and notification duties.
+- Containment, preservation, recovery, and notification runbooks.
+- Legal hold, evidence minimization, and access control workflows.
+- Verification plans, tabletops, and dependency-failure risks.
+- Post-incident reviews and threat/control library updates.
 
 ### 31.2. Operating effectiveness
 
-Câu hỏi: trong kỳ và hệ thống thực tế, các bước có **được thực hiện, ghi nhận và kiểm chứng** như dự kiến không?
+Question: during the period and on actual systems, were steps **executed, recorded, and verified** as planned?
 
 Review:
 
-- Hồ sơ các incidents đã xử lý và thời điểm hành động.
-- Mẫu triage/impact assessments cùng quyết định notification có căn cứ.
-- Bằng chứng containment và kỹ thuật trước/sau remediation.
-- Audit logs và cấu hình trong đúng release/tenant.
-- Diễn tập/tabletop, phát hiện sai sót và hành động đã làm.
-- Vendor communications, trách nhiệm và thời hạn phản hồi thực tế.
-- Access controls và retention của case/evidence.
-- Regression tests, metrics và findings chưa đóng.
+- Handled incident records and action timestamps.
+- Sample triage/impact assessments and substantiated notification decisions.
+- Containment evidence and before/after technical remediation artifacts.
+- Audit logs and configs in exact releases/tenants.
+- Exercises/tabletops, discovered gaps, and actions taken.
+- Vendor communications, responsibilities, and actual turnaround times.
+- Access controls and retention of cases/evidence.
+- Regression tests, metrics, and open findings.
 
-### 31.3. Không được suy luận quá phạm vi
+### 31.3. Never extrapolate beyond scope
 
-Một tabletop pass chứng minh đội có thể **làm theo diễn tập trong tình huống đã giả định**. Nó không chứng minh mọi bản sao dữ liệu ở production đã được tìm, mọi vendor có thể cung cấp log, hoặc mọi nghĩa vụ pháp lý đã được đáp ứng trong một sự cố thật.
+Passing a tabletop proves the team can **follow the drill in a hypothetical scenario**. It does not prove all production data copies were found, all vendors can supply logs, or all legal duties are met during a real incident.
 
-## 32. Diễn tập tabletop: giả định, vai trò, injects và mục tiêu
+## 32. Tabletop exercise: assumptions, roles, injects, and goals
 
-### 32.1. Kịch bản diễn tập
+### 32.1. Exercise scenario
 
-Một sáng thứ Hai giả định, Support nhận báo cáo khách hàng có thể tải CSV chứa giao dịch người khác. Đội phát triển xác định một bản release từ trước có endpoint export tin `tenantId` do client khai.
+On a hypothetical Monday morning, Support reports customers can download CSVs containing others' transactions. Developers pinpoint an earlier release with an export endpoint trusting client-supplied `tenantId`.
 
-Đầu vào:
+Inputs:
 
-- Có một file CSV mẫu đã được **tạo bằng dữ liệu thử**.
-- Access logs chỉ lưu một phần download events.
-- Export queue còn nhiều jobs chưa chạy.
-- Provider analytics có thể đã nhận một bản export.
-- Khách hàng hỏi liệu dữ liệu tài chính của họ có bị lộ không.
+- A sample CSV file was **generated using test data**.
+- Access logs recorded only partial download events.
+- Export queue still holds many pending jobs.
+- Analytics provider may have received an export copy.
+- Customers ask whether their financial data was leaked.
 
-**Mục tiêu diễn tập:** thử năng lực phối hợp, không cần gây sự cố thật.
+**Exercise goal:** test coordination capability without causing a real incident.
 
-### 32.2. Các injects theo tiến trình
+### 32.2. Progressive injects
 
-| Inject | Tình huống bổ sung | Điều cần quyết định |
-| --- | --- | --- |
-| **A** | Endpoint bị chặn nhưng worker còn xử lý job chờ | Containment lan tới async paths như thế nào? |
-| **B** | Logs không đủ xác định người tải | Đánh giá uncertainty và số người bị ảnh hưởng ra sao? |
-| **C** | Một số giao dịch thuộc khách hàng nhạy cảm | Có điều chỉnh severity và hỗ trợ không? |
-| **D** | Vendor báo có bản sao CSV nhưng chưa biết nơi lưu | Trách nhiệm, evidence và thời hạn escalation? |
-| **E** | Privacy lead yêu cầu quyết định thông báo trước khi RCA hoàn tất | Các mốc nghĩa vụ, known/unknown và phê duyệt? |
-| **F** | Engineering muốn xóa mọi file ngay | Bảo toàn evidence và legal holds thế nào? |
-| **G** | Hotfix pass ở API nhưng bulk endpoint vẫn lộ | Có đủ điều kiện mở chức năng không? |
-| **H** | Có email phishing giả danh thông báo sự cố | Kênh truyền thông chính thức và hỗ trợ khách hàng? |
-| **I** | Sau restore, object storage cũ phục vụ lại URLs | Recovery integrity và regression tests? |
-| **J** | Một nhân viên nội bộ có quyền quá rộng đã tải báo cáo | Need-to-know, insider access review và harm assessment? |
+| Inject | Additional situation | Decision needed |
+|---|---|---|
+| **A** | Endpoint blocked yet workers still process queued jobs | How does containment extend to async paths? |
+| **B** | Logs insufficient to identify downloaders | How are uncertainty and affected headcounts assessed? |
+| **C** | Some transactions belong to vulnerable customers | Adjust severity and support measures? |
+| **D** | Vendor reports holding CSV copy yet location unknown | Responsibilities, evidence, and escalation deadlines? |
+| **E** | Privacy lead asks for notification decision before RCA finishes | Obligation clocks, knowns/unknowns, and approvals? |
+| **F** | Engineering wants to delete all files immediately | How to preserve evidence and legal holds? |
+| **G** | Hotfix passes on API yet bulk endpoint still leaks | Safe to re-enable feature? |
+| **H** | Phishing emails impersonate incident notices | Official communication channels and customer support? |
+| **I** | Post-restore, old object storage re-serves URLs | Recovery integrity and regression tests? |
+| **J** | An over-privileged insider downloaded reports | Need-to-know, insider access review, and harm assessment? |
 
-### 32.3. Điều kiện đánh giá diễn tập
+### 32.3. Exercise evaluation criteria
 
-- Có owner, escalation và biên bản quyết định rõ.
-- Đội chọn containment hợp lý theo bằng chứng, kể cả queues và storage.
-- Privacy impact có xem **nguy cơ đối với cá nhân**, không chỉ CVSS.
-- Notification là một **quyết định được nghiên cứu theo nghĩa vụ**, không do developer tự đặt.
-- Evidence được bảo vệ, không nhân bản raw PII trong ticket.
-- Nhận diện unknowns, confidence và những giới hạn của logs.
-- Có remediation, retest và điều kiện release cụ thể.
-- Có người sở hữu lessons learned và thời hạn cập nhật.
+- Clear owners, escalation, and decision minutes.
+- Team selects evidence-backed containment, including queues and storage.
+- Privacy impact examines **risks to individuals**, not just CVSS.
+- Notification is an **obligation-researched decision**, never invented by developers.
+- Evidence protected, avoiding duplicating raw PII in tickets.
+- Unknowns, confidence, and log limits identified.
+- Specific remediation, retests, and release conditions defined.
+- Lessons-learned owner and update deadline assigned.
 
-Sau diễn tập, mở action items và test lại các giả định yếu. **Tabletop không phải chứng nhận hệ thống miễn nhiễm sự cố**.
+After the drill, open action items and retest weak assumptions. **A tabletop is not certification of incident immunity.**
 
-## 33. Những sai lầm thường gặp
+## 33. Common mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
-| --- | --- | --- |
-| Cho rằng privacy incident chỉ xảy ra khi bị hack | Bỏ sót sai mục đích, retention, gửi nhầm hoặc quyền chủ thể | Privacy taxonomy rộng hơn security events |
-| Chỉ nhìn số records để phân loại severity | Bỏ qua nhóm dễ bị tổn hại, dữ liệu nhạy cảm | Impact assessment theo cá nhân và context |
-| Không có log thì kết luận không ai truy cập | Đánh giá thiếu bằng chứng thành mức rủi ro thấp | Báo unknown/confidence, tìm nguồn thay thế |
-| Nhầm accessible với downloaded | Công bố kết luận không chính xác | Phân biệt các mức dữ kiện và giới hạn |
-| Chờ RCA hoàn tất mới xem notification obligations | Có thể bỏ lỡ mốc theo nghĩa vụ | Legal/Privacy review song song ngay từ đầu |
-| Tự đưa một deadline chung cho mọi nơi | Sai pháp lý/hợp đồng | Xác định nghĩa vụ theo phạm vi và văn bản có hiệu lực |
-| Chỉ khóa token rồi đóng incident | File đã tải và nguyên nhân vẫn tồn tại | Containment, remediation, harm mitigation, evidence |
-| “Đã merge fix” nghĩa là xong | Deployment, worker, cache, vendor còn lỗi | Retest build/config và data flows |
-| Copy full database vào incident ticket | Tạo phơi nhiễm mới | Chỉ thu evidence tối thiểu và kho bảo vệ |
-| Lưu OTP/token trong log điều tra | Tăng nguy cơ chiếm tài khoản | Redaction, token revocation, access control |
-| Gửi thông báo có CC toàn bộ người bị ảnh hưởng | Tạo sự cố tiết lộ mới | Kiểm soát template và người nhận |
-| Chỉ khắc phục API, quên worker/export URL | Tiếp tục lộ qua async/downstream | End-to-end data-flow and authorization review |
-| “Vendor đã fix” là đủ | Không có scope, evidence, hậu quả đã xảy ra | Shared-responsibility matrix, vendor follow-up |
-| Không xem retention và legal hold | Xóa chứng cứ hoặc giữ dữ liệu vô hạn | Evidence lifecycle và approval |
-| Không tách authorization với authentication | Token hợp lệ vẫn đọc tenant khác | Object/row-level authorization |
-| Hành động quá mạnh phá nghiệp vụ mà không đánh giá | Gián đoạn và dữ liệu mất trái quy trình | Controlled containment và risk assessment |
-| “No financial loss” = “no privacy harm” | Bỏ qua quyền riêng tư, an toàn và lạm dụng dữ liệu | Human-centered impact assessment |
-| Đánh giá incident dựa trên scanner | Không phát hiện misuse/purpose violation | Risk, data lineage, policies và manual review |
-| Không ghi ai quyết định và khi nào | Audit/notification khó chứng minh | Decision log có owner/time/rationale |
-| Không kiểm tra sự cố tương tự ở sản phẩm khác | Root cause hệ thống còn tồn tại | Family-wide control reviews và regression suite |
-| KPI thưởng việc có ít báo cáo | Khuyến khích che giấu | Đo năng lực phát hiện và xử lý minh bạch |
-| Gộp “incident closed” với “security test pass” | Nghĩa vụ và hỗ trợ cá nhân chưa hoàn tất | Closure gates tách kỹ thuật/quyền riêng tư |
+| Mistake | Consequence | Improvement |
+|---|---|---|
+| Assuming privacy incidents happen only via hacking | Misses purpose misuse, retention, misdelivery, or subject rights | Privacy taxonomy broader than security events |
+| Judging severity solely by record count | Overlooks vulnerable groups, sensitive data | Individual- and context-centered impact assessment |
+| Concluding nobody accessed because logs are missing | Treats missing evidence as low risk | Report unknown/confidence, seek alternate sources |
+| Confusing accessible with downloaded | Publishes inaccurate conclusions | Distinguish fact levels and limits |
+| Waiting for RCA completion to check notification duties | May miss obligation deadlines | Parallel Legal/Privacy review from the start |
+| Applying one generic deadline everywhere | Legally/contractually wrong | Determine duties by scope and effective texts |
+| Revoking one token and closing incident | Downloaded files and root cause persist | Containment, remediation, harm mitigation, evidence |
+| "Fix merged" means done | Deployments, workers, caches, vendors remain flawed | Retest builds/configs and data flows |
+| Copying full database into incident tickets | Creates new exposure | Collect minimal evidence in protected stores |
+| Logging OTPs/tokens in investigation logs | Increases account takeover risk | Redaction, token revocation, access controls |
+| Sending notices with all affected users in CC | Triggers a new disclosure incident | Control templates and recipients |
+| Fixing API while forgetting workers/export URLs | Leaks continue via async/downstream | End-to-end data-flow and authorization reviews |
+| "Vendor fixed it" suffices | Lacks scope, evidence, prior consequences | Shared-responsibility matrix, vendor follow-ups |
+| Ignoring retention and legal holds | Destroys evidence or keeps data endlessly | Evidence lifecycles and approvals |
+| Conflating authorization with authentication | Valid tokens still read other tenants | Object/row-level authorization |
+| Over-aggressive actions breaking business unassessed | Disruption and unprocedural data loss | Controlled containment and risk assessment |
+| "No financial loss" = "no privacy harm" | Ignores privacy, safety, and data misuse | Human-centered impact assessment |
+| Assessing incidents purely via scanners | Misses misuse/purpose violations | Risk, data lineage, policies, and manual reviews |
+| Failing to record who decided and when | Hard to substantiate audits/notices | Decision logs with owner/time/rationale |
+| Not checking similar incidents in other products | Systemic root cause persists | Family-wide control reviews and regression suites |
+| KPIs rewarding fewer reports | Encourages hiding incidents | Measure detection and transparent handling |
+| Conflating "incident closed" with "security test pass" | Unfinished obligations and subject support | Separate technical/privacy closure gates |
 
-## 34. Checklist thực hành privacy incident
+## 34. Practical privacy incident checklist
 
-### 34.1. Tiếp nhận và khoanh vùng
+### 34.1. Intake and containment
 
-- [ ] Có incident ID, thời điểm, nguồn báo và người điều phối?
-- [ ] Đã phân biệt signal, confirmed fact và hypothesis?
-- [ ] Có owner privacy/legal, technical, data và risk rõ ràng?
-- [ ] Đã xác định dữ liệu/chủ thể/mục đích/hệ thống có thể liên quan?
-- [ ] Đã đánh giá hiện tượng có tiếp diễn và containment cần thiết?
-- [ ] Containment được kiểm chứng trên các paths/data copies thực tế?
-- [ ] Có bảo toàn bằng chứng cần thiết trước thay đổi không thể hoàn tác?
-- [ ] Không đưa raw PII/secret vào ticket hoặc chat quá rộng?
-- [ ] Có cập nhật timeline, confidence và những khoảng chưa rõ?
+- [ ] Incident ID, timestamp, reporting source, and coordinator exist?
+- [ ] Signals, confirmed facts, and hypotheses distinguished?
+- [ ] Privacy/legal, technical, data, and risk owners clear?
+- [ ] Potentially involved data/subjects/purposes/systems identified?
+- [ ] Ongoing persistence and required containment assessed?
+- [ ] Containment verified across actual paths/data copies?
+- [ ] Necessary evidence preserved before irreversible changes?
+- [ ] Raw PII/secrets kept out of wide tickets or chats?
+- [ ] Timeline, confidence, and unknowns updated?
 
-### 34.2. Đánh giá privacy impact và nghĩa vụ
+### 34.2. Privacy impact and obligations assessment
 
-- [ ] Đã xem độ nhạy cảm, nhận diện, khối lượng và khả năng cá nhân chịu hại?
-- [ ] Đã phân biệt potential access, actual access và disclosure/exfiltration?
-- [ ] Có data-flow map qua API, storage, logs, analytics, backup và vendor?
-- [ ] Đã xác định luật, hợp đồng, vai trò và phiên bản nghĩa vụ có hiệu lực?
-- [ ] Có đánh giá notification threshold và clock theo đúng nguồn áp dụng?
-- [ ] Quyết định thông báo/không thông báo có approval và căn cứ?
-- [ ] Có cách hỗ trợ hoặc giảm rủi ro cho chủ thể bị ảnh hưởng?
-- [ ] Khi thông báo có kiểm tra người nhận, trường dữ liệu và kênh chính thức?
+- [ ] Sensitivity, identifiability, volume, and likelihood of individual harm reviewed?
+- [ ] Potential access, actual access, and disclosure/exfiltration distinguished?
+- [ ] Data-flow map spans API, storage, logs, analytics, backups, and vendors?
+- [ ] Applicable laws, contracts, roles, and obligation versions identified?
+- [ ] Notification thresholds and clocks assessed per right applicable source?
+- [ ] Notify/do-not-notify decisions approved and substantiated?
+- [ ] Support or risk-reduction paths provided to affected subjects?
+- [ ] Recipients, data fields, and official channels verified when notifying?
 
-### 34.3. Remediation và assurance
+### 34.3. Remediation and assurance
 
-- [ ] Root cause xét requirements, design, code, configuration, operations và vendor?
-- [ ] Findings có owner, priority, deadline, remediation plan?
-- [ ] Negative tests và failure tests tái hiện đúng risk scenario?
-- [ ] Có review mọi đường bulk/search/export/admin/worker tương tự?
-- [ ] Evidence gắn đúng build, runtime config, environment, actor và policy version?
-- [ ] Đã kiểm chứng bản sao và link còn truy cập sau containment?
-- [ ] Có phân biệt status implemented, verified, partial và insufficient evidence?
-- [ ] Residual risk được đánh giá và trình đúng thẩm quyền?
-- [ ] Đã cập nhật threat model, data inventory, controls, policies và monitoring?
-- [ ] Có quyết định closure rõ, gồm nghĩa vụ, hỗ trợ cá nhân, retest và hậu kiểm?
-- [ ] Có bảo vệ, kiểm soát truy cập và retention cho chính hồ sơ incident/evidence?
+- [ ] Root cause spans requirements, design, code, config, operations, and vendors?
+- [ ] Findings have owners, priorities, deadlines, remediation plans?
+- [ ] Negative and failure tests reproduce the exact risk scenario?
+- [ ] All similar bulk/search/export/admin/worker paths reviewed?
+- [ ] Evidence tied to exact build, runtime config, environment, actor, and policy version?
+- [ ] Copies and link accessibility re-verified post-containment?
+- [ ] Statuses distinguished: implemented, verified, partial, and insufficient evidence?
+- [ ] Residual risk assessed and presented to proper authority?
+- [ ] Threat model, data inventory, controls, policies, and monitoring updated?
+- [ ] Clear closure decision covering obligations, individual support, retests, and post-reviews?
+- [ ] Incident/evidence records themselves protected, access-controlled, and retention-managed?
 
-Checklist là công cụ phối hợp và đánh giá; không thay thế **quy trình incident response, tư vấn pháp lý, chính sách quyền riêng tư và đánh giá kỹ thuật** phù hợp với tổ chức.
+This checklist is a coordination and assessment tool; it does not replace **incident response procedures, legal counsel, privacy policies, and technical assessments** tailored to the organization.
 
-## 35. Bài tập vận dụng
+## 35. Application exercises
 
-**Bài 1 — Phân loại sự cố.** Phân loại các trường hợp: (a) DDoS trang thông tin công khai, (b) email gửi nhầm hồ sơ khách hàng, (c) analytics dùng dữ liệu cho mục đích chưa phê duyệt, (d) ransomware làm mất khả năng phục hồi thông tin cá nhân, (e) service account xem hồ sơ khách hàng ngoài nhiệm vụ. Trình bày sự khác biệt giữa security incident, privacy incident và personal data breach theo những khái niệm được học; nêu phần cần xác minh theo nghĩa vụ cụ thể.
+**Exercise 1 — Incident classification.** Classify: (a) DDoS on a public info page, (b) customer profile emailed to wrong person, (c) analytics using data for unapproved purposes, (d) ransomware rendering personal info unrecoverable, (e) service account viewing customer profiles outside duties. Explain differences between security incident, privacy incident, and personal data breach per learned concepts; state what needs verification against specific obligations.
 
-**Bài 2 — Triage 15 câu hỏi.** Support báo portal cho thấy lịch sử giao dịch của khách hàng khác. Lập danh sách dữ kiện cần trong triage, priority/owner, containment, evidence tối thiểu và unknowns. Không đưa ra kết luận số người bị ảnh hưởng khi chưa có log.
+**Exercise 2 — 15-question triage.** Support reports the portal shows another customer's transaction history. List facts needed in triage, priority/owners, containment, minimal evidence, and unknowns. Never state an affected headcount without logs.
 
-**Bài 3 — Privacy impact.** Hai sự cố: (a) một bản ghi liên quan thông tin nhạy cảm của cá nhân được gửi sai người, (b) một bảng thống kê hàng nghìn dòng không có định danh trực tiếp nhưng có thể tái liên kết. So sánh loại dữ liệu, khả năng nhận diện, người nhận, tác động và uncertainty; giải thích vì sao không chỉ đếm records.
+**Exercise 3 — Privacy impact.** Two incidents: (a) one record containing an individual's sensitive info sent to the wrong person, (b) a stats table of thousands of rows lacking direct identifiers yet re-linkable. Compare data type, identifiability, recipients, impact, and uncertainty; explain why counting rows alone fails.
 
-**Bài 4 — Notification.** Tổ chức hoạt động ở hai vùng tài phán và sử dụng một payment processor. Mô tả quy trình xác định trách nhiệm và thời hạn thông báo, những điều Legal cần xác minh, thông tin nào phải có trong decision record; tránh suy đoán con số deadline.
+**Exercise 4 — Notification.** Organization operates across two jurisdictions and uses a payment processor. Describe the process to determine notification duties and deadlines, what Legal must verify, and what must appear in the decision record; avoid guessing deadline numbers.
 
-**Bài 5 — Bảo toàn bằng chứng.** Sau khi phát hiện URL CSV công khai, một kỹ sư đề xuất xóa tất cả files và logs ngay. Hãy trình bày phương án containment nhanh mà vẫn bảo vệ dữ liệu/chứng cứ tối thiểu, tránh “shadow breach”.
+**Exercise 5 — Preserving evidence.** After finding a public CSV URL, an engineer proposes deleting all files and logs immediately. Present a fast containment plan that preserves minimal data/evidence while avoiding a "shadow breach".
 
-**Bài 6 — Lộ dữ liệu xuyên tenant.** Với Spring Boot API nhận `tenantId` từ client rồi giao worker query database, lập risk scenario, trust boundaries, controls cần thiết, positive/negative tests và evidence sau remediation.
+**Exercise 6 — Cross-tenant leak.** For a Spring Boot API taking `tenantId` from clients and handing it to a DB worker, write the risk scenario, trust boundaries, required controls, positive/negative tests, and post-remediation evidence.
 
-**Bài 7 — Phạm vi bản sao.** Vẽ DFD gồm primary DB, broker, export, object storage, logs, analytics, backup và nhà cung cấp. Với sự cố tiết lộ, nêu quyết định containment, kiểm tra truy cập và owner/evidence cho từng bản sao.
+**Exercise 7 — Copy scope.** Draw a DFD covering primary DB, broker, export, object storage, logs, analytics, backups, and vendors. For a disclosure incident, state containment decisions, access checks, and owners/evidence per copy.
 
-**Bài 8 — Email gửi nhầm.** Nhân viên gửi CSV cho người ngoài tổ chức. Hãy viết runbook đánh giá mức nhạy cảm, thu hồi, xác minh bên nhận, nghĩa vụ, hỗ trợ chủ thể và sửa nguyên nhân gốc, thay vì chỉ “nhắc nhở nhân viên”.
+**Exercise 8 — Misdirected email.** Employee sends a CSV outside the organization. Write a runbook evaluating sensitivity, recall, recipient verification, obligations, subject support, and fixing root causes instead of just "reminding staff".
 
-**Bài 9 — Privacy vs authentication.** Bob đăng nhập đúng MFA nhưng lấy dữ liệu tài khoản Alice từ endpoint report. Nêu kiểm soát nào đã làm việc, kiểm soát nào thất bại và vì sao “MFA enabled” không chứng minh privacy assurance.
+**Exercise 9 — Privacy vs. authentication.** Bob logs in with valid MFA yet pulls Alice's account data from a report endpoint. State which controls worked, which failed, and why "MFA enabled" does not prove privacy assurance.
 
-**Bài 10 — Vendor incident.** Nhà cung cấp báo “đã khắc phục” bucket public nhưng không có access logs. Viết danh sách bằng chứng cần yêu cầu, phương án quản trị unknowns, trách nhiệm thông báo và residual risk.
+**Exercise 10 — Vendor incident.** Provider reports a public bucket was "fixed" yet has no access logs. List evidence to request, how to manage unknowns, notification duties, and residual risk.
 
-**Bài 11 — Retention/deletion.** Dữ liệu đã hết hạn ở primary nhưng còn trong search index và warehouse. Đánh giá đây có thể là privacy incident theo điều kiện nào, cách containment/propagation và phương pháp retest; chú ý nghĩa vụ tiếp tục giữ và legal hold.
+**Exercise 11 — Retention/deletion.** Data expired in primary yet persists in search index and warehouse. Evaluate under what conditions this is a privacy incident, containment/propagation steps, and retest methods; note ongoing retention duties and legal holds.
 
-**Bài 12 — Incident timeline.** Cho sự kiện deploy vào T1, first observation T3, containment T5 và hotfix T7. Lập timeline facts/hypotheses/evidence; viết hai assurance conclusions khác nhau cho thời kỳ T1–T5 và sau T7.
+**Exercise 12 — Incident timeline.** Given deploy at T1, first observation T3, containment T5, and hotfix T7. Build a facts/hypotheses/evidence timeline; write two distinct assurance conclusions for T1–T5 and post-T7.
 
-**Bài 13 — Tabletop.** Thiết kế buổi diễn tập 60–90 phút với vai trò Incident Commander, Legal/Privacy, SecOps, Backend, Data Owner và Vendor Owner. Đưa ít nhất bốn injects làm thay đổi scope/urgency và tiêu chí đánh giá.
+**Exercise 13 — Tabletop.** Design a 60–90 minute drill with Incident Commander, Legal/Privacy, SecOps, Backend, Data Owner, and Vendor Owner. Include at least four injects shifting scope/urgency and evaluation criteria.
 
-**Bài 14 — RCA và preventative improvement.** Một nhân viên gửi file sai người. Dùng five whys để xét UI, quyền export, data minimization, địa chỉ người nhận, approval và đào tạo; nêu controls kiểm chứng được.
+**Exercise 14 — RCA and preventative improvement.** Staff sent a file to the wrong recipient. Use five whys across UI, export rights, data minimization, recipient addresses, approvals, and training; propose verifiable controls.
 
-**Bài 15 — Assurance gap.** Dashboard ghi “0 privacy incidents trong quý” nhưng không kết nối support tickets, vendor reports và data deletion complaints. Viết nhận định cho ban lãnh đạo và đề xuất cải thiện detection coverage.
+**Exercise 15 — Assurance gap.** Dashboard shows "0 privacy incidents this quarter" yet connects neither support tickets, vendor reports, nor deletion complaints. Write an executive note and propose improving detection coverage.
 
-**Bài 16 — Hồ sơ bằng chứng.** Tạo bản YAML incident chứa classification, facts, unknowns, affected data classes, impact, notification decision, containment, evidence IDs, owners và residual risk. Giải thích vì sao không đưa raw PII vào bản dùng chung.
+**Exercise 16 — Evidence record.** Create a YAML incident file containing classification, facts, unknowns, affected data classes, impact, notification decision, containment, evidence IDs, owners, and residual risk. Explain why raw PII stays out of shared records.
 
-## 36. Kết luận
+## 36. Conclusion
 
-**Privacy incident** là một sự kiện hoặc tình trạng có thể làm dữ liệu cá nhân hay các lợi ích/quyền riêng tư bị xử lý **không đúng phạm vi, mục đích, quyền hoặc nghĩa vụ**, dù có hoặc không có tấn công an ninh mạng. Ứng phó đầy đủ phải kết hợp **phát hiện và containment kỹ thuật, bảo quản bằng chứng, xác định phạm vi dữ liệu và bên nhận, đánh giá nguy cơ đối với cá nhân, quyết định nghĩa vụ và thông báo đúng thẩm quyền, khắc phục nguyên nhân cùng retest**.
+A **privacy incident** is an event or condition that can cause personal data or privacy interests/rights to be processed **outside permitted scope, purpose, permissions, or obligations**, with or without a cyberattack. Complete response must integrate **technical detection and containment, evidence preservation, scoping data and recipients, assessing risk to individuals, empowered obligation and notification decisions, root-cause remediation, and retesting**.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, chương trình privacy assurance có giá trị khi có thể truy vết **tài sản/dữ liệu và rủi ro → mục tiêu bảo vệ → controls → finding/sự cố → evidence → impact/notification decisions → remediation → verification → residual risk và cải tiến liên tục**. Một endpoint đã sửa hoặc một thông báo đã gửi **không tự đồng nghĩa incident đã được giải quyết**. Kết luận đáng tin phải nêu rõ **điều đã xác minh, bản sao và nhóm cá nhân có thể bị ảnh hưởng, độ bất định còn lại, trách nhiệm của các bên và điều kiện đóng sự cố**, để vừa hạn chế thiệt hại vừa giảm nguy cơ tái diễn.
+In **SECURITY_SECURITY_ASSURANCE**, a privacy assurance program delivers value when it can trace **assets/data and risks → protection objectives → controls → findings/incidents → evidence → impact/notification decisions → remediation → verification → residual risk and continuous improvement**. A patched endpoint or a sent notice **does not mean an incident is resolved**. Credible conclusions clearly state **what was verified, potentially affected copies and individual groups, remaining uncertainties, party responsibilities, and closure conditions**, both limiting harm and reducing recurrence risk.

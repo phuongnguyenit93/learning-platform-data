@@ -1,85 +1,85 @@
-# Unicode identifier handling
+# Unicode Identifier Handling
 
-Trong luồng khôi phục tài khoản, một chuỗi người dùng nhập phải dẫn đến đúng tài khoản và đúng kênh liên hệ đã xác minh. Unicode làm việc này khó hơn: hai chuỗi trông giống nhau có thể khác mã ký tự; cùng một chữ có thể có nhiều cách biểu diễn; quy tắc đổi hoa thường lại phụ thuộc chính sách và ngôn ngữ.
+In an account recovery flow, a user-entered string must resolve to the right account and the right verified contact channel. Unicode makes this harder: two visually identical strings can have different character code points; the same letter can have multiple representations; and casing rules depend on policy and language.
 
-Bài học thuộc chương **Identifier Handling** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`. Phạm vi là xử lý username, email và định danh Unicode khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là tránh tra cứu nhầm tài khoản, gửi nhầm thông điệp khôi phục và biến những biến thể Unicode thành cách vượt giới hạn chống lạm dụng.
+This lesson belongs to the **Identifier Handling** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module. Its scope covers handling usernames, emails, and Unicode identifiers when users lose their password, MFA, passkey, or authentication device. The goal is to avoid looking up the wrong account, sending recovery messages to the wrong recipient, and letting Unicode variants bypass anti-abuse limits.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dạng hiển thị, khóa tra cứu và ID tài khoản ổn định.
-- Chọn quy tắc chuẩn hóa theo từng loại định danh, nhất quán với lúc đăng ký.
-- Xử lý email quốc tế hóa mà không tự nhận hai hộp thư khác nhau là một.
-- Thiết kế lookup, rate limit, token và giao diện hỗ trợ để giữ nguyên ranh giới danh tính.
+- Distinguish display form, lookup key, and stable account ID.
+- Select normalization rules per identifier type, consistent with registration.
+- Handle internationalized emails without treating two distinct mailboxes as one.
+- Design lookup, rate limits, tokens, and support interfaces to preserve identity boundaries.
 
-## 1. Một định danh có nhiều vai trò khác nhau
+## 1. One Identifier Serves Multiple Different Roles
 
-Không nên dùng một trường chuỗi cho mọi mục đích. Hãy tách ít nhất các vai trò sau:
+Never use a single string field for every purpose. Separate at least the following roles:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Dữ liệu người dùng gửi | Username được dán vào biểu mẫu | Đầu vào chưa đáng tin cậy; chưa chứng minh quyền sở hữu |
-| Dạng hiển thị | Tên đăng nhập có dấu | Giúp người dùng nhận biết tài khoản |
-| Khóa tra cứu | Username sau chính sách chuẩn hóa đã công bố | Tìm duy nhất tài khoản trong một namespace |
-| ID tài khoản nội bộ | `account_id` ngẫu nhiên, ổn định | Ràng buộc quyền, phiên và yêu cầu khôi phục |
-| Kênh khôi phục | Email đã xác minh trong hồ sơ | Địa chỉ nhận thông điệp theo chính sách hiện hành |
+| User-submitted data | Username pasted into a form | Untrusted input; does not prove ownership |
+| Display form | Accented login name | Helps the user recognize their account |
+| Lookup key | Username after published normalization policy | Uniquely finds an account within a namespace |
+| Internal account ID | Random, stable `account_id` | Binds privileges, sessions, and recovery requests |
+| Recovery channel | Verified email in the profile | Address receiving messages under current policy |
 
-Tên hiển thị có thể trùng. Khóa tra cứu phải có ràng buộc duy nhất trong phạm vi thích hợp, chẳng hạn tenant và loại định danh. ID nội bộ không được thay đổi chỉ vì người dùng sửa username hoặc email.
+Display names may collide. Lookup keys must have a uniqueness constraint within the appropriate scope, such as tenant and identifier type. Internal IDs must never change merely because a user edits their username or email.
 
-Một username hay email chỉ giúp **tìm** tài khoản. Biết chuỗi đó không đủ để được đặt lại mật khẩu, bỏ MFA hay thay passkey. Những hành động này cần bằng chứng và mức bảo đảm phù hợp với rủi ro.
+A username or email only helps **find** an account. Knowing that string is insufficient to reset a password, remove MFA, or replace a passkey. Those actions require proof and assurance levels commensurate with the risk.
 
-## 2. Vì sao chuỗi nhìn giống nhau chưa chắc bằng nhau?
+## 2. Why Visually Identical Strings Are Not Necessarily Equal
 
-### 2.1. Ký tự dựng sẵn và dấu kết hợp
+### 2.1. Precomposed Characters and Combining Marks
 
-Chữ `é` có thể được biểu diễn bằng:
+The letter `é` can be represented as:
 
 ```text
-Dạng A: U+00E9                 LATIN SMALL LETTER E WITH ACUTE
-Dạng B: U+0065 U+0301          LATIN SMALL LETTER E + COMBINING ACUTE ACCENT
+Form A: U+00E9                 LATIN SMALL LETTER E WITH ACUTE
+Form B: U+0065 U+0301          LATIN SMALL LETTER E + COMBINING ACUTE ACCENT
 ```
 
-Hai dạng thường hiển thị giống nhau nhưng khác chuỗi mã ký tự và khác byte UTF-8. Với chính sách username dùng NFC, chúng có cùng khóa sau chuẩn hóa. Nếu đăng ký lưu dạng A còn recovery so sánh trực tiếp dạng B, người dùng hợp lệ có thể không tìm lại được tài khoản.
+Both forms usually render identically yet differ in code point sequences and UTF-8 bytes. Under a username policy using NFC, they share the same key after normalization. If registration stores Form A while recovery compares Form B directly, legitimate users may fail to recover their account.
 
-NFC xử lý tương đương chuẩn tắc; nó không xóa dấu. `café` và `cafe` vẫn khác nhau trong chính sách này.
+NFC handles canonical equivalence; it does not strip accents. `café` and `cafe` remain distinct under this policy.
 
-### 2.2. Dạng tương thích và ký tự gần giống
+### 2.2. Compatibility Forms and Lookalike Characters
 
-NFKC có phạm vi biến đổi rộng hơn NFC. Ví dụ, chữ Latin toàn chiều rộng có thể được đưa về chữ Latin thông thường bằng chuẩn hóa tương thích. Đây là quyết định về quan hệ bằng nhau, không chỉ là sửa hình thức.
+NFKC has a broader transformation scope than NFC. For instance, fullwidth Latin letters can be folded to standard ASCII Latin letters via compatibility normalization. This is an equality-relation decision, not merely visual cleanup.
 
-Ngược lại, `a` Latin, mã `U+0061`, và `а` Cyrillic, mã `U+0430`, có thể trông gần như giống nhau nhưng không trở thành một chữ nhờ NFC. Không được tự thay chữ Cyrillic bằng Latin để tra cứu tài khoản.
+Conversely, Latin `a`, code `U+0061`, and Cyrillic `а`, code `U+0430`, may look virtually identical yet do not become the same letter under NFC. Never replace Cyrillic letters with Latin letters automatically to look up an account.
 
-| Trường hợp | Rủi ro trong recovery | Hướng xử lý |
+| Case | Risk in Recovery | Remediation |
 |---|---|---|
-| Hai cách mã hóa dấu | Không tìm được tài khoản đã đăng ký | Dùng đúng chuẩn hóa của loại định danh |
-| Ký tự trông giống nhau | Người dùng hoặc nhân viên hỗ trợ chọn nhầm tài khoản | Cảnh báo và hiển thị rõ; giữ tách biệt danh tính |
-| Chữ toàn chiều rộng | Hai dịch vụ tạo khóa khác nhau | Thống nhất chính sách, không tự dùng NFKC ở recovery |
-| Ký tự vô hình | Người dùng không thấy sự khác biệt | Áp dụng profile ký tự đã định nghĩa; không âm thầm xóa |
-| Điều khiển hai chiều | Giao diện hoặc log hiển thị gây hiểu nhầm | Hạn chế theo chính sách và escape khi kiểm tra |
-| Đổi hoa thường khác locale | Cùng chuỗi được ánh xạ khác nhau giữa máy chủ | Không phụ thuộc locale mặc định |
+| Two accent encodings | Cannot find the registered account | Apply the proper normalization for that identifier type |
+| Lookalike characters | User or support agent picks the wrong account | Warn and display clearly; keep identities separate |
+| Fullwidth letters | Two services produce different keys | Unify policy; do not introduce NFKC ad-hoc in recovery |
+| Invisible characters | User sees no difference | Apply a defined character profile; do not silently strip |
+| Bidirectional controls | UI or log display misleads reviewers | Restrict per policy and escape when inspecting |
+| Locale-dependent casing | Same string maps differently across servers | Do not depend on default locale |
 
-Phát hiện confusable hoặc tạo “skeleton” có thể phục vụ cảnh báo và đánh giá rủi ro. Skeleton không phải khóa chứng minh hai tài khoản là một, cũng không phải cơ sở tự gộp tài khoản.
+Confusable detection or generating a “skeleton” can assist warnings and risk assessment. A skeleton is neither a key proving two accounts are one nor a basis for automatically merging accounts.
 
-## 3. Hợp đồng chuẩn hóa phải tồn tại trước recovery
+## 3. Normalization Contracts Must Exist Before Recovery
 
-Mỗi loại định danh cần một hợp đồng rõ ràng: chấp nhận đầu vào nào, quan hệ bằng nhau là gì, giới hạn ra sao và dùng phiên bản chính sách nào.
+Each identifier type requires a clear contract: what inputs are accepted, what the equivalence relation is, what limits apply, and which policy version is used.
 
-Ví dụ, một sản phẩm có thể chọn hợp đồng username sau:
+For example, a product may choose this username contract:
 
 ```text
-Loại: USERNAME
-Phạm vi duy nhất: tenant_id + loại định danh + lookup_key
-Chuẩn hóa: NFC
-Hoa thường: có phân biệt
-Dấu tiếng Việt: giữ nguyên
-Khoảng trắng đầu/cuối: không hợp lệ, không tự cắt
-Ký tự được phép: theo profile Unicode do sản phẩm quy định
-Tra cứu gần đúng: không dùng trong recovery
-Phiên bản chính sách: username-v1
+Type: USERNAME
+Uniqueness scope: tenant_id + identifier_type + lookup_key
+Normalization: NFC
+Case: sensitive
+Vietnamese diacritics: preserved
+Leading/trailing spaces: invalid, not auto-trimmed
+Allowed characters: per product-defined Unicode profile
+Fuzzy lookup: disabled in recovery
+Policy version: username-v1
 ```
 
-Đây là một ví dụ thiết kế, không phải quy tắc bắt buộc cho mọi hệ thống. Sản phẩm không phân biệt hoa thường phải định nghĩa phép ánh xạ tương ứng từ lúc đăng ký, bảo đảm tính nhất quán và kiểm soát collision.
+This is a design example, not a mandatory rule for all systems. A case-insensitive product must define the corresponding mapping from registration onward, ensuring consistency and collision control.
 
-Trong Java, bước NFC đơn lẻ có thể minh họa bằng:
+In Java, a standalone NFC step can be illustrated with:
 
 ```java
 import java.text.Normalizer;
@@ -93,86 +93,86 @@ String keyB = Normalizer.normalize(decomposed, Normalizer.Form.NFC);
 boolean sameUnderNfc = keyA.equals(keyB); // true
 ```
 
-Đoạn mã chỉ minh họa tương đương NFC, chưa phải bộ xử lý username hoàn chỉnh. Nó chưa kiểm tra độ dài, ký tự được phép, tenant, tính duy nhất hay quyền khôi phục.
+This snippet illustrates NFC equivalence only, not a complete username processor. It does not check length, allowed characters, tenant, uniqueness, or recovery privileges.
 
-### 3.1. Không ghép các phép biến đổi “tiện lợi”
+### 3.1. Do Not Chain “Convenience” Transformations
 
-Tránh một hàm dùng chung cho mọi loại định danh như:
+Avoid a generic function applied to every identifier type such as:
 
 ```text
 lowercase(removeAccents(removeInvisible(NFKC(trim(input)))))
 ```
 
-Hàm như vậy có thể làm hai tài khoản trước đây tách biệt trở thành cùng một khóa. Nó cũng khiến recovery có quan hệ bằng nhau khác đăng ký và đăng nhập.
+Such a function can collapse two previously distinct accounts into the same key. It also gives recovery a different equality relation than registration and login.
 
-Các trường hợp cần quyết định riêng:
+Cases requiring explicit decisions:
 
-- `An` và `an`: phụ thuộc hợp đồng hoa thường của username.
-- `café` và `cafe`: không bằng nhau chỉ vì NFC.
-- `I`, `i`, `İ`, `ı`: không suy ra bằng nhau bằng quy tắc viết hoa thường của locale máy chủ.
-- Chuỗi chứa ký tự nối hoặc dấu kết hợp: có thể hợp lệ trong một số hệ chữ; không xóa hàng loạt bằng biểu thức chính quy đơn giản.
+- `An` and `an`: depends on the username casing contract.
+- `café` and `cafe`: not equal under NFC alone.
+- `I`, `i`, `İ`, `ı`: do not infer equality using the server locale's casing rules.
+- Strings containing joiners or combining marks: may be valid in certain scripts; do not bulk-strip them with naive regular expressions.
 
-`toLowerCase()` theo locale mặc định không phải hợp đồng định danh ổn định. Ngay cả phép đổi thường độc lập locale cũng không đồng nghĩa với Unicode case folding đầy đủ. Nếu chọn cơ chế không phân biệt hoa thường, phải xác định thuật toán, thứ tự chuẩn hóa và thư viện dùng chung; không vá riêng endpoint recovery.
+`toLowerCase()` under the default locale is not a stable identity contract. Even locale-independent lowercasing is not equivalent to full Unicode case folding. If opting for case-insensitivity, specify the shared algorithm, normalization order, and library; never patch only the recovery endpoint.
 
-### 3.2. Thứ tự xử lý và giới hạn
+### 3.2. Processing Order and Limits
 
-Một pipeline điển hình là:
+A typical pipeline is:
 
-1. Giới hạn kích thước request và trường đầu vào trước khi xử lý tốn tài nguyên.
-2. Giải mã nghiêm ngặt; từ chối dữ liệu mã hóa lỗi thay vì thay bằng ký tự khác.
-3. Phân tích đúng loại định danh theo cú pháp đã hỗ trợ.
-4. Áp dụng các bước ánh xạ, chuẩn hóa theo hợp đồng của loại đó.
-5. Kiểm tra đầu ra: profile ký tự, độ dài và các giới hạn của nơi lưu trữ hoặc nơi gửi.
-6. Tạo khóa tra cứu và truy vấn chính xác trong namespace.
+1. Limit request and input field sizes before expensive processing.
+2. Decode strictly; reject malformed encodings instead of substituting replacement characters.
+3. Parse the exact identifier type per supported syntax.
+4. Apply mappings and normalization per that type's contract.
+5. Validate outputs: character profile, length, and storage or delivery limits.
+6. Produce the lookup key and execute an exact query within the namespace.
 
-Một ký tự người dùng nhìn thấy có thể gồm nhiều code point. `String.length()` của Java đếm đơn vị UTF-16, không đếm trực tiếp ký tự hiển thị. Giới hạn theo byte, code point và grapheme phục vụ những mục đích khác nhau; phải ghi rõ mỗi giới hạn đang bảo vệ điều gì.
+One visible character to a user may span multiple code points. Java's `String.length()` counts UTF-16 code units, not visible characters directly. Byte, code point, and grapheme limits serve different purposes; document what each limit protects.
 
-Giới hạn đầu vào giúp chống chuỗi dấu kết hợp quá dài và tiêu hao tài nguyên chuẩn hóa. Giới hạn sau chuẩn hóa bảo vệ database và dịch vụ downstream. Nếu một lớp có thể nhận surrogate không ghép cặp, cần từ chối trước khi chuyển thành byte hoặc so sánh khóa.
+Input limits defend against excessively long combining-mark sequences and normalization resource exhaustion. Post-normalization limits protect databases and downstream services. If any layer might receive unpaired surrogates, reject them before byte conversion or key comparison.
 
-## 4. Username Unicode và email Unicode cần chính sách khác nhau
+## 4. Unicode Usernames and Unicode Emails Need Different Policies
 
-Email gồm local-part và domain. Không được chuẩn hóa toàn bộ email bằng chính sách username rồi coi kết quả là cùng hộp thư.
+An email comprises a local-part and a domain. Never normalize the entire email using the username policy and assume the result refers to the same mailbox.
 
-### 4.1. Phần domain
+### 4.1. The Domain Part
 
-Tên miền quốc tế hóa có thể có dạng Unicode và dạng ASCII dùng trong xử lý IDNA. Nếu hỗ trợ, hệ thống phải dùng bộ xử lý IDNA đã chọn, cấu hình rõ cách ánh xạ, xác thực nhãn và giới hạn độ dài.
+Internationalized domain names have both a Unicode form and an ASCII form used in IDNA processing. If supported, the system must use a chosen IDNA processor with explicitly configured mappings, label validation, and length limits.
 
-Quy tắc so sánh domain phải nhất quán giữa đăng ký, xác minh email, đăng nhập và recovery. Không chỉ gọi một hàm “Punycode encode” rồi cho rằng mọi domain đầu vào đều hợp lệ. Punycode biểu diễn nhãn; việc chấp nhận tên miền còn cần các bước kiểm tra của chính sách IDNA.
+Domain comparison rules must be consistent across registration, email verification, login, and recovery. Do not simply call a “Punycode encode” function and assume every input domain is valid. Punycode encodes labels; accepting a domain still requires IDNA policy checks.
 
-Hai domain trông giống nhau vẫn có thể là hai domain khác nhau. Nhận diện confusable có thể cảnh báo người dùng khi thêm kênh khôi phục mới; nó không cho phép gửi mail sang domain “trông đúng hơn”.
+Two visually similar domains can still be two distinct domains. Confusable detection can warn users when adding a new recovery channel; it does not authorize sending mail to a domain that “looks more right”.
 
-### 4.2. Phần local-part
+### 4.2. The Local-Part
 
-Không tự giả định local-part luôn không phân biệt hoa thường hoặc mọi cách biểu diễn Unicode đều tương đương. Việc hộp thư nào được nhà cung cấp nhận là chuyện khác với chính sách khóa định danh của ứng dụng.
+Never assume the local-part is always case-insensitive or that all Unicode representations are equivalent. Which mailboxes a provider delivers to is separate from the application's identifier key policy.
 
-Ứng dụng cần giữ địa chỉ đã xác minh và quy tắc so sánh đã áp dụng khi đăng ký. Không tự thêm các quy tắc của một nhà cung cấp vào mọi email, chẳng hạn:
+Applications must retain the verified address and the comparison rules applied at registration. Never graft one provider's rules onto all emails, such as:
 
-- Bỏ dấu chấm trong local-part.
-- Bỏ phần sau dấu cộng.
-- Xóa dấu tiếng Việt.
-- Chuyển ký tự trông giống nhau sang Latin.
-- Áp dụng NFC hoặc NFKC cho local-part chỉ tại endpoint recovery.
+- Stripping dots in the local-part.
+- Stripping everything after a plus sign.
+- Removing Vietnamese diacritics.
+- Converting lookalike characters to Latin.
+- Applying NFC or NFKC to the local-part only at the recovery endpoint.
 
-Nếu hỗ trợ địa chỉ có local-part Unicode, toàn bộ đường gửi phải hỗ trợ email quốc tế hóa tương ứng, gồm yêu cầu SMTPUTF8 khi cần. Không hạ xuống ASCII bằng cách bỏ dấu để cố gửi được mail.
+If supporting addresses with Unicode local-parts, the entire delivery pipeline must support internationalized email accordingly, including SMTPUTF8 where required. Never downgrade to ASCII by stripping accents just to make mail delivery work.
 
-Nếu sản phẩm chưa hỗ trợ loại địa chỉ đó, hãy xác định giới hạn từ lúc thêm và xác minh email. Recovery không được tuyên bố đã thiết lập một kênh mới chỉ vì người dùng vừa nhập một địa chỉ hợp cú pháp.
+If the product does not yet support such addresses, enforce the boundary when adding and verifying emails. Recovery must never claim to have established a new channel merely because a user typed a syntactically valid address.
 
-### 4.3. Tra cứu và gửi là hai thao tác riêng
+### 4.3. Lookup and Delivery Are Two Separate Operations
 
-Giả sử người dùng nhập một biến thể hợp lệ có cùng khóa theo hợp đồng email đã công bố:
+Suppose a user enters a valid variant sharing the same key under the published email contract:
 
 ```text
-Đầu vào → khóa tra cứu → account_id
-account_id → bản ghi kênh đã xác minh → gửi thông điệp
+Input → lookup key → account_id
+account_id → verified channel record → send message
 ```
 
-Đích gửi lấy từ bản ghi đã xác minh, không lấy trực tiếp từ request, từ tên hiển thị, hay từ kết quả “sửa gần đúng” của địa chỉ nhập vào.
+The delivery destination comes from the verified record, never directly from the request, from the display name, or from a “fuzzy correction” of the entered address.
 
-Một hệ thống có thể lưu cả dạng phục vụ hiển thị, dạng gửi đã xác minh và khóa so sánh. Chúng có quan hệ theo chính sách nhưng không nên bị nhập làm một trường rồi tùy tiện thay thế lẫn nhau.
+A system may store a display form, a verified delivery form, and a comparison key. They relate according to policy, yet should not be collapsed into one field and swapped interchangeably.
 
-## 5. Tổ chức dữ liệu để tránh tra cứu nhầm
+## 5. Organizing Data to Prevent Wrong Lookups
 
-Một mô hình khái niệm có thể gồm:
+A conceptual model may include:
 
 ```text
 AccountIdentifier
@@ -192,41 +192,41 @@ RecoveryChannel
   state
 ```
 
-Ràng buộc duy nhất áp dụng lên `(tenant_id, identifier_type, lookup_key)` cho các định danh đang hoạt động. Nếu chính sách cho phép tái sử dụng tên sau khi xóa, vòng đời và thời gian giữ tên phải được xử lý rõ; không dựa vào một truy vấn thiếu điều kiện trạng thái.
+Uniqueness constraints apply to `(tenant_id, identifier_type, lookup_key)` for active identifiers. If policy allows name reuse after deletion, lifecycle and hold periods must be handled explicitly; never rely on a query missing state filters.
 
-Collation của database phải tương thích với hợp đồng khóa. Một collation tự bỏ dấu hoặc không phân biệt hoa thường có thể làm database coi hai khóa khác nhau là bằng nhau. Có thể dùng so sánh chính xác trên khóa đã chuẩn hóa với kiểu dữ liệu và index phù hợp; phải kiểm tra cả hành vi khoảng trắng và những quy tắc so sánh riêng của database.
+Database collation must be compatible with the key contract. An accent-stripping or case-insensitive collation can cause the database to treat two distinct keys as equal. Exact comparisons on normalized keys with appropriate data types and indexes can be used; whitespace padding and database-specific comparison quirks must also be checked.
 
-Nếu đổi `policy_version`, không mặc định thêm phiên bản vào unique constraint là đã an toàn. Hai tài khoản dùng hai phiên bản khác nhau vẫn có thể trở nên trùng trong namespace logic mà sản phẩm đang phục vụ.
+When changing `policy_version`, do not assume adding the version to the unique constraint makes things safe. Two accounts on different versions can still collide in the logical namespace served by the product.
 
-Không chạy `LIMIT 1` để che một kết quả lookup nhiều tài khoản. Trạng thái mơ hồ phải dừng phát hành token, ghi nhận sự kiện nội bộ và đi qua quy trình giải quyết collision. Phản hồi bên ngoài vẫn tránh tiết lộ danh sách tài khoản.
+Never use `LIMIT 1` to hide a multi-account lookup match. Ambiguous states must halt token issuance, log an internal event, and go through collision resolution. Public responses still avoid exposing account lists.
 
-Trong hệ thống nhiều tenant, lấy tenant từ ngữ cảnh đã được xác định và kiểm tra. Không cho phép một username Unicode trong tenant A tự dẫn sang tài khoản cùng tên trong tenant B.
+In multi-tenant systems, obtain the tenant from an established and verified context. Never allow a Unicode username in tenant A to resolve to a same-named account in tenant B.
 
-## 6. Luồng recovery giữ nguyên ranh giới danh tính
+## 6. Recovery Flow Preserving Identity Boundaries
 
 ```mermaid
 flowchart TD
-    A[Nhận loại định danh và đầu vào] --> B[Giới hạn request và kiểm tra cú pháp]
-    B --> C[Chuẩn hóa theo chính sách đã dùng khi đăng ký]
-    C --> D[Giới hạn theo khóa và tra cứu chính xác trong tenant]
-    D --> E{Có đúng một tài khoản đủ điều kiện?}
-    E -->|Có| F[Chọn kênh đã xác minh và đánh giá rủi ro]
-    F --> G[Tạo challenge gắn account ID và phiên bản kênh]
-    G --> H[Gửi qua kênh trong hồ sơ]
-    E -->|Không| I[Không phát hành token và không gửi]
-    H --> J[Phản hồi công khai có nội dung chung]
+    A[Receive identifier type and input] --> B[Enforce request limits and syntax checks]
+    B --> C[Normalize per policy used at registration]
+    C --> D[Rate limit by key and exact lookup within tenant]
+    D --> E{Exactly one eligible account?}
+    E -->|Yes| F[Select verified channel and evaluate risk]
+    F --> G[Create challenge bound to account ID and channel version]
+    G --> H[Send via channel on file]
+    E -->|No| I[Issue no token and send nothing]
+    H --> J[Generic public response]
     I --> J
 ```
 
-Sơ đồ mô tả quyết định nghiệp vụ, không yêu cầu thực hiện gửi mail đồng bộ trước khi trả HTTP. Có thể đưa công việc vào hàng đợi để kiểm soát tải và giảm khác biệt quan sát được giữa các trường hợp.
+The diagram depicts business decisions rather than requiring synchronous mail delivery before returning HTTP. Work can be queued to manage load and reduce observable differences across cases.
 
-Một phản hồi công khai phù hợp là:
+An appropriate public response is:
 
-> Nếu thông tin phù hợp với một tài khoản đủ điều kiện, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký.
+> If the information matches an eligible account, recovery instructions will be sent via the registered channel.
 
-Không trả lại `account_id`, địa chỉ đầy đủ, dạng chuẩn hóa nội bộ hoặc danh sách tài khoản gần giống cho người chưa được xác thực. Ngoài nội dung, cần xem xét mã HTTP, kích thước phản hồi, thời gian và hành vi giới hạn để không tạo tín hiệu dò tài khoản. Độ trễ ngẫu nhiên đơn lẻ không giải quyết toàn bộ khác biệt này.
+Never return `account_id`, full addresses, internal normalized forms, or lists of similar accounts to an unauthenticated caller. Beyond wording, review HTTP status codes, response sizes, timing, and rate-limit behaviors to avoid account enumeration signals. A single random delay does not resolve all such differences.
 
-### 6.1. Mã giả cho các ranh giới xử lý
+### 6.1. Pseudocode for Processing Boundaries
 
 ```text
 requestRecovery(tenantContext, identifierType, rawInput):
@@ -263,100 +263,100 @@ requestRecovery(tenantContext, identifierType, rawInput):
     return genericRecoveryResponse()
 ```
 
-Các tên hàm mô tả trách nhiệm, không đại diện cho thư viện cụ thể. Nhánh lỗi, tài khoản không tồn tại và tài khoản có tồn tại đều phải được thiết kế về hành vi quan sát được; mã giả không tự bảo đảm chống enumeration.
+Function names describe responsibilities rather than specific libraries. Error paths, missing accounts, and existing accounts must all be designed for uniform observable behavior; pseudocode alone does not guarantee anti-enumeration.
 
-### 6.2. Token không dùng Unicode identifier làm căn cứ cuối cùng
+### 6.2. Tokens Must Not Use Unicode Identifiers as Final Authority
 
-Challenge nên dùng token ngẫu nhiên khó đoán, có hạn dùng, dùng một lần và ràng buộc tối thiểu với:
+Challenges should use unpredictable random tokens that expire, are single-use, and bind at minimum to:
 
-- ID tài khoản ổn định.
-- Mục đích được cấp, chẳng hạn đặt lại mật khẩu hoặc quy trình lấy lại MFA.
-- Kênh và phiên bản kênh đã xác minh.
-- Phiên bản trạng thái recovery hoặc bảo mật cần kiểm tra.
+- Stable account ID.
+- Granted purpose, such as password reset or MFA recovery workflow.
+- Verified channel and channel version.
+- Recovery or security state version requiring validation.
 
-Có thể lưu digest của token thay vì token thô. Khi redeem, kiểm tra các ràng buộc và tiêu thụ token nguyên tử để hai request song song không cùng thành công. Không cho client thay tài khoản đích bằng một email hoặc username mới ở bước này.
+Token digests may be stored instead of raw tokens. On redemption, check bindings and consume the token atomically so parallel requests cannot both succeed. Never allow the client to swap the target account via a new email or username at this step.
 
-Token ngẫu nhiên là dữ liệu opaque: không NFC, NFKC, đổi hoa thường hay sửa ký tự trông giống nhau trên token. Chỉ chấp nhận bảng chữ cái và cách giải mã đã quy định cho định dạng token.
+Random tokens are opaque data: never run NFC, NFKC, case folding, or lookalike character fixes on tokens. Accept only the alphabet and decoding defined for the token format.
 
-Nếu email khôi phục thay đổi sau khi challenge được phát hành, chính sách phải vô hiệu hóa hoặc yêu cầu xác minh lại challenge cũ theo phiên bản kênh. Không gửi lại token cũ đến địa chỉ mới chỉ vì hai chuỗi có cùng skeleton.
+If the recovery email changes after challenge issuance, policy must invalidate or require re-verifying the old challenge per channel version. Never resend an old token to a new address just because two strings share a skeleton.
 
-Xác minh email đủ cho một số luồng đặt lại mật khẩu nhưng không mặc nhiên đủ để bỏ mọi yếu tố MFA hoặc khôi phục toàn bộ quyền của passkey. Sau hành động nhạy cảm, áp dụng chính sách session và refresh token tương ứng, gửi thông báo đến kênh phù hợp và yêu cầu đăng nhập với mức bảo đảm cần thiết.
+Email verification suffices for some password-reset flows, yet is not automatically enough to bypass all MFA factors or restore full passkey privileges. Following sensitive actions, apply corresponding session and refresh-token policies, notify appropriate channels, and require signing in at the necessary assurance level.
 
-## 7. Chống lạm dụng trên cả dạng thô và danh tính đã phân giải
+## 7. Anti-Abuse Across Both Raw Forms and Resolved Identities
 
-Nếu rate limit chỉ lấy chuỗi request làm khóa, kẻ tấn công có thể gửi nhiều biểu diễn Unicode cùng ánh xạ đến một tài khoản. Nếu chỉ giới hạn theo IP, lưu lượng phân tán vẫn gây ngập hộp thư.
+If rate limits key solely on raw request strings, an attacker can submit multiple Unicode representations mapping to the same account. If limiting solely by IP, distributed traffic can still flood an inbox.
 
-Nên kết hợp các lớp:
+Combine these layers:
 
-| Lớp giới hạn | Mục đích |
+| Limit Layer | Purpose |
 |---|---|
-| Toàn hệ thống, tenant, IP và thiết bị | Giảm tải trước khi phân tích hoặc lookup |
-| Loại định danh và khóa đã chuẩn hóa | Gộp các biểu diễn tương đương theo hợp đồng |
-| ID tài khoản sau lookup | Gộp username, email hoặc alias cùng chỉ một tài khoản |
-| ID kênh gửi và khoảng nghỉ | Giảm gửi mail hoặc SMS lặp lại |
-| Challenge và số lần thử | Giảm đoán mã hoặc replay |
+| Global, tenant, IP, and device | Reduce load prior to parsing or lookup |
+| Identifier type and normalized key | Aggregate equivalent representations per contract |
+| Account ID post-lookup | Aggregate usernames, emails, or aliases pointing to one account |
+| Delivery channel ID and cooldown | Curb repeated email or SMS sends |
+| Challenge and attempt limits | Curb code guessing or replay |
 
-Không dùng skeleton để gộp quota tài khoản một cách máy móc: hai người khác nhau có thể có định danh trông giống nhau. Quota trên một tài khoản cũng không nên trở thành cách khóa đăng nhập của nạn nhân chỉ bằng các request recovery chưa xác thực.
+Never mechanically merge account quotas using skeletons: two different people can have visually similar identifiers. Per-account quotas must also never become a way to lock out a victim's login merely via unauthenticated recovery requests.
 
-Khóa rate limit không nhất thiết chứa định danh thô. Có thể tạo HMAC trên dữ liệu được mã hóa không nhập nhằng gồm tenant, loại, phiên bản chính sách và khóa chuẩn hóa. HMAC giúp giảm lộ định danh trong kho bộ đếm, nhưng vẫn cần quản lý khóa bí mật, thời hạn giữ dữ liệu và quyền truy cập.
+Rate-limit keys do not need to contain raw identifiers. An HMAC can be computed over unambiguously encoded fields comprising tenant, type, policy version, and normalized key. HMAC reduces identifier exposure in counter stores, though it still requires secret key management, retention limits, and access controls.
 
-Không nối các trường tùy ý bằng một dấu phân cách mà không escape hoặc mã hóa có cấu trúc. Hai bộ trường khác nhau không được tạo cùng thông điệp HMAC vì cách ghép chuỗi mơ hồ.
+Never concatenate arbitrary fields with a delimiter without escaping or structured encoding. Two different field tuples must never produce the same HMAC input due to ambiguous string concatenation.
 
-## 8. Giao diện và hỗ trợ khách hàng
+## 8. User Interface and Customer Support
 
-Một nhân viên hỗ trợ có thể nhìn hai username giống nhau trên màn hình và chọn nhầm tài khoản. Vì vậy, màn hình nội bộ cần đủ ngữ cảnh để phân biệt, chẳng hạn ID tài khoản, tenant và kênh đã xác minh được che phù hợp.
+A support agent may see two lookalike usernames on screen and select the wrong account. Therefore, internal views need sufficient context to distinguish them, such as account ID, tenant, and appropriately masked verified channels.
 
-Khi cần điều tra, cung cấp chế độ hiển thị code point hoặc escape ký tự điều khiển. Với chuỗi trái sang phải và phải sang trái, dùng cơ chế cô lập hướng hiển thị thích hợp; không ghép định danh chưa xử lý trực tiếp vào câu chứa nút hoặc đường dẫn nhạy cảm.
+When investigation is needed, provide a code point inspection view or escape control characters. For left-to-right and right-to-left strings, apply proper bidirectional isolation; never interpolate unsanitized identifiers directly into sentences containing sensitive buttons or links.
 
-Không chèn đầu vào thô vào HTML, header mail hoặc log có cấu trúc. Escape và encode theo từng ngữ cảnh; Unicode normalization không thay thế HTML escaping, truy vấn tham số hóa hoặc kiểm tra header.
+Never insert raw input into HTML, mail headers, or structured logs. Escape and encode per context; Unicode normalization does not replace HTML escaping, parameterized queries, or header validation.
 
-Log điều tra nên ưu tiên request ID, ID nội bộ, loại định danh, phiên bản chính sách và mã lý do. Nếu thật sự cần lưu đầu vào để phân tích lỗi Unicode, phải có giới hạn kích thước, cách escape an toàn, quyền truy cập và thời hạn lưu. Không ghi token khôi phục hay địa chỉ nhạy cảm đầy đủ vào log thông thường.
+Investigation logs should favor request ID, internal ID, identifier type, policy version, and reason codes. If storing raw input is genuinely required to debug Unicode failures, enforce size caps, safe escaping, access controls, and retention limits. Never write recovery tokens or full sensitive addresses to routine logs.
 
-Hỗ trợ khách hàng không được gộp tài khoản hoặc thay kênh khôi phục chỉ vì tên giống nhau. Khi không còn kênh đủ tin cậy, chuyển sang quy trình xác minh danh tính và xét duyệt đã thiết kế, thay vì “sửa username” để bỏ qua bằng chứng.
+Customer support must never merge accounts or change recovery channels merely because names look alike. When no trustworthy channel remains, transition to the designed identity-verification and review workflow instead of “fixing the username” to bypass proof.
 
-## 9. Thay chính sách mà không làm mất quyền truy cập
+## 9. Changing Policies Without Losing Access
 
-Bật NFKC, thay thuật toán hoa thường hoặc nâng cấu hình IDNA có thể làm thay đổi tập các chuỗi được coi là bằng nhau. Đây là thay đổi dữ liệu danh tính, không chỉ là cập nhật tiện ích xử lý chuỗi.
+Enabling NFKC, changing casing algorithms, or upgrading IDNA configurations can alter which strings are considered equal. This is an identity data change, not just a string-utility update.
 
-Quy trình chuyển đổi cần:
+A migration process requires:
 
-1. Xác định chính sách cũ, chính sách mới và các điểm đang tạo hoặc dùng khóa.
-2. Tính thử khóa mới trên dữ liệu hiện có và lập danh sách collision trước khi áp dụng.
-3. Giải quyết các trường hợp mơ hồ bằng bằng chứng sở hữu; không chọn tài khoản đầu tiên.
-4. Cập nhật đồng bộ đăng ký, đăng nhập, recovery, thay email và công cụ hỗ trợ.
-5. Quản lý alias chuyển tiếp bằng bản ghi tường minh gắn với một tài khoản, có ràng buộc duy nhất và vòng đời rõ ràng.
-6. Theo dõi lỗi lookup, số lần bị chặn vì mơ hồ, tỷ lệ gửi thất bại và kết quả recovery.
+1. Defining the old policy, the new policy, and all places creating or consuming keys.
+2. Computing trial new keys over existing data and listing collisions prior to rollout.
+3. Resolving ambiguous cases via ownership proof; never pick the first account.
+4. Synchronizing updates across registration, login, recovery, email change, and support tools.
+5. Managing transitional aliases via explicit records bound to a single account, with uniqueness constraints and clear lifecycles.
+6. Monitoring lookup errors, ambiguity blocks, delivery failure rates, and recovery outcomes.
 
-Nếu cho phép đọc khóa cũ trong giai đoạn chuyển đổi, các đường cũ và mới phải có quy tắc giải quyết duy nhất. Không thử lần lượt NFC, NFKC, bỏ dấu rồi chấp nhận bất kỳ tài khoản nào tìm thấy đầu tiên.
+If legacy key reads are allowed during migration, old and new paths must have a deterministic disambiguation rule. Never sequentially try NFC, NFKC, and accent stripping and accept whichever account happens to match first.
 
-Thay khóa tra cứu không được làm challenge đã phát hành chuyển sang tài khoản khác. Ràng buộc challenge với `account_id` và phiên bản trạng thái giúp tránh phụ thuộc lại vào username có thể thay đổi hoặc được tái cấp.
+Changing lookup keys must never shift an already-issued challenge to another account. Binding challenges to `account_id` and state versions avoids re-relying on mutable or reassignable usernames.
 
-## 10. Tình huống thực tế và tiêu chí kiểm tra
+## 10. Real-World Scenario and Test Criteria
 
-Lan đăng ký username `café` bằng ký tự dựng sẵn. Sau khi mất thiết bị MFA, Lan dán vào biểu mẫu một username có `e` và dấu sắc kết hợp. Hệ thống dùng cùng chính sách NFC nên phân giải về cùng ID tài khoản.
+Lan registers the username `café` using a precomposed character. After losing an MFA device, Lan pastes a username containing `e` plus a combining acute accent into the form. Because the system applies the same NFC policy, it resolves to the same account ID.
 
-Một người khác nhập `cafe` không dấu hoặc thay chữ Latin bằng chữ Cyrillic gần giống. Những chuỗi này không trở thành username của Lan dưới hợp đồng đã chọn. Hệ thống không gợi ý tài khoản của Lan và không gửi token đến địa chỉ do người nhập cung cấp.
+Someone else enters unaccented `cafe` or replaces Latin letters with lookalike Cyrillic letters. These strings do not become Lan's username under the chosen contract. The system does not suggest Lan's account and does not send tokens to an address supplied by the caller.
 
-Nếu định danh hợp lệ dẫn đến tài khoản của Lan, yêu cầu lấy lại MFA vẫn đi qua chính sách xác minh tương ứng. Chuẩn hóa đúng chỉ giải quyết bài toán tìm đúng tài khoản; nó không tự tạo bằng chứng cho phép gỡ MFA.
+If a valid identifier resolves to Lan's account, the MFA recovery request still goes through its corresponding verification policy. Proper normalization only solves finding the right account; it does not manufacture proof allowing MFA removal.
 
-Bảng dưới là tiêu chí kiểm tra thiết kế, không yêu cầu chạy công cụ cụ thể:
+The table below sets design verification criteria without requiring a specific tool run:
 
-| Ca kiểm tra | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
-| `é` dựng sẵn và `e` + dấu sắc trong username dùng NFC | Cùng khóa và cùng quota định danh |
-| `café` và `cafe` | Khác khóa với chính sách giữ dấu |
-| `a` Latin và `а` Cyrillic | Không tự gộp tài khoản |
-| Chữ toàn chiều rộng | Theo hợp đồng lúc đăng ký; recovery không tự thêm NFKC |
-| Đổi locale máy chủ | Không đổi kết quả canonicalization |
-| Chuỗi có điều khiển hai chiều hoặc ký tự vô hình ngoài profile | Từ chối có kiểm soát; log và giao diện không bị đánh lừa |
-| Chuỗi dấu kết hợp quá dài hoặc mã hóa lỗi | Bị chặn trước xử lý tốn tài nguyên; không sửa thành tên khác |
-| Email có local-part Unicode | Tuân thủ chính sách email và khả năng gửi đã xác định |
-| Email có dấu cộng hoặc dấu chấm | Không tự loại bỏ theo quy tắc của nhà cung cấp khác |
-| Nhiều định danh cùng một account ID | Chịu giới hạn theo tài khoản và kênh chung |
-| Hai bản ghi xung đột sau đổi chính sách | Không phát hành token bằng cách chọn bản ghi đầu tiên |
-| Kênh thay đổi trước khi token được dùng | Kiểm tra phiên bản và xử lý theo chính sách vô hiệu hóa |
-| Token bị đổi hoa thường hoặc chứa ký tự gần giống | Không được sửa để khớp token gốc |
-| Redeem token đồng thời | Chỉ một lần tiêu thụ thành công |
-| Tài khoản không tồn tại hoặc chưa đủ điều kiện | Phản hồi công khai không tiết lộ trạng thái riêng |
+| Precomposed `é` and `e` + combining acute in NFC username | Same key and shared identifier quota |
+| `café` and `cafe` | Different keys under accent-preserving policy |
+| Latin `a` and Cyrillic `а` | Never automatically merge accounts |
+| Fullwidth letters | Follows registration contract; recovery does not add NFKC on its own |
+| Server locale change | Does not change canonicalization output |
+| String with bidi controls or invisible chars outside profile | Controlled rejection; logs and UI are not misled |
+| Overlong combining sequence or malformed encoding | Blocked prior to expensive processing; never rewritten into another name |
+| Email with Unicode local-part | Adheres to defined email policy and delivery capability |
+| Email with plus sign or dots | Not stripped per another provider's rules |
+| Multiple identifiers for one account ID | Governed by shared account and channel limits |
+| Two colliding records after policy change | Never issue tokens by picking the first record |
+| Channel changed before token use | Version checked and handled per invalidation policy |
+| Token with altered casing or lookalike chars | Never auto-corrected to match the original token |
+| Concurrent token redemption | Only one consumption succeeds |
+| Non-existent or ineligible account | Public response reveals no private state |
 
-Thiết kế đạt yêu cầu khi đăng ký, đăng nhập và recovery chia sẻ cùng một quan hệ bằng nhau; lookup phân giải duy nhất về ID ổn định; đích gửi đến từ kênh đã xác minh; token và session tiếp tục tuân thủ mức bảo đảm của hành động khôi phục. Các cơ chế cảnh báo Unicode hỗ trợ quyết định rủi ro, còn quyền khôi phục phải dựa trên bằng chứng sở hữu thích hợp.
+A design meets requirements when registration, login, and recovery share the exact same equality relation; lookups resolve uniquely to a stable ID; delivery destinations come from verified channels; and tokens and sessions continue to honor the recovery action's assurance level. Unicode warning mechanisms support risk decisions, while recovery privileges must rest on appropriate proof of ownership.

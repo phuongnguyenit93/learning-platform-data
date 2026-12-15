@@ -1,141 +1,141 @@
-# Không dùng thuật toán lỗi thời
+# Do Not Use Obsolete Algorithms
 
-## 1. Yêu cầu không dừng ở việc xóa một tên thuật toán
+## 1. Requirements Do Not Stop at Deleting an Algorithm Name
 
-Một hệ thống có thể đã dùng thuật toán hiện đại ở chức năng chính nhưng vẫn tạo dữ liệu mới bằng một profile cũ trong job nền, chấp nhận một cipher suite yếu ở host phụ hoặc fallback khi đối tác không tương thích. Vì vậy, “không dùng thuật toán lỗi thời” phải là yêu cầu về **hành vi có hiệu lực**, không chỉ là kết quả tìm kiếm trong source.
+A system may already use modern algorithms in main features while still generating new data with an old profile in background jobs, accepting weak cipher suites on auxiliary hosts, or falling back when partners are incompatible. Therefore, "do not use obsolete algorithms" must be a requirement on **effective behavior**, not merely source-code search results.
 
-Yêu cầu cần trả lời:
+Requirements must answer:
 
-- Thuật toán, cấu hình hoặc giao thức nào không còn được phép cho mục đích đang xét?
-- Cấm tạo bảo vệ mới hay cấm cả đọc và xác minh dữ liệu lịch sử?
-- Áp dụng tại ứng dụng, TLS, key manager, công cụ quản trị và backup nào?
-- Có ngoại lệ được kiểm soát không, ai phê duyệt và hết hạn khi nào?
-- Khi không còn lựa chọn phù hợp, hệ thống phải thất bại thế nào?
-- Dữ liệu cũ được chuyển đổi và kiểm chứng ra sao trước khi ngừng khả năng đọc?
+- Which algorithms, configurations, or protocols are no longer allowed for the purpose under consideration?
+- Is creating new protection prohibited, or are reading and verifying historical data also prohibited?
+- To which applications, TLS endpoints, key managers, admin tools, and backups does this apply?
+- Are controlled exceptions allowed, who approves them, and when do they expire?
+- When no compliant option remains, how must the system fail?
+- How is old data migrated and verified before disabling read capability?
 
-Một yêu cầu chưa đủ rõ:
+An insufficiently clear requirement:
 
-> Không được dùng DES, MD5 và SHA-1.
+> Do not use DES, MD5, and SHA-1.
 
-Một cách diễn đạt có thể triển khai hơn:
+A more actionable phrasing:
 
-> Mọi thao tác tạo ciphertext, MAC, chữ ký hoặc password verifier mới phải sử dụng profile được phê duyệt cho đúng mục đích. Profile đã ngừng tạo mới không được lựa chọn từ cấu hình, metadata đầu vào hoặc đường fallback. Việc đọc dữ liệu lịch sử, nếu còn cần, phải đi qua phạm vi và thời hạn chuyển đổi đã được phê duyệt.
+> Every operation creating new ciphertext, MACs, signatures, or password verifiers must use a profile approved for that exact purpose. Profiles retired from new creation must not be selected from configuration, input metadata, or fallback paths. Reading historical data, if still required, must pass through an approved migration scope and timeframe.
 
-Hướng dẫn chuyển đổi thuật toán và độ dài khóa là một cơ sở để xây dựng chính sách. Ví dụ, [NIST SP 800-131A Rev. 2](https://csrc.nist.gov/pubs/sp/800/131/a/r2/final) đề cập việc chuyển sang thuật toán và khóa mạnh hơn. Khi áp dụng thực tế, phải kiểm tra bản sửa đổi, trạng thái và thông báo cập nhật phù hợp thời điểm quyết định, thay vì coi một danh sách trong tài liệu cũ là chính sách bất biến.
+Algorithm and key length transition guidance is one basis for building policies. For example, [NIST SP 800-131A Rev. 2](https://csrc.nist.gov/pubs/sp/800/131/a/r2/final) covers transitioning to stronger algorithms and keys. In actual application, check revisions, status, and update notices current at decision time rather than treating a list in an old document as immutable policy.
 
-## 2. Phân loại đúng vấn đề trước khi thay đổi
+## 2. Classify the Problem Properly Before Changing Anything
 
-### 2.1. Thuật toán yếu, cấu hình sai và implementation có lỗi không giống nhau
+### 2.1. Weak Algorithms, Misconfigurations, and Buggy Implementations Differ
 
-| Loại vấn đề | Ví dụ | Hướng xử lý chính |
+| Issue type | Example | Primary remediation |
 | --- | --- | --- |
-| Thuật toán không còn phù hợp mục tiêu | Hash có vấn đề chống va chạm dùng để ký mới | Chuyển profile và quản lý dữ liệu/chữ ký liên quan |
-| Độ dài khóa không đủ theo policy | Khóa bất đối xứng dưới mức đã phê duyệt | Tạo khóa phù hợp và chuyển đổi các phụ thuộc |
-| Mode hoặc construction không phù hợp | Mã hóa bản ghi bằng ECB hoặc thiếu xác thực | Sửa construction và định dạng dữ liệu |
-| Tham số dùng sai | Nonce lặp dưới cùng key AEAD | Sửa cơ chế cấp phát, key và đánh giá dữ liệu ảnh hưởng |
-| Giao thức hoặc bộ cấu hình lỗi thời | Kết nối còn chấp nhận phiên bản TLS đã ngừng | Sửa chính sách giao thức trên mọi đường kết nối |
-| Implementation hoặc phiên bản không còn được duy trì | Provider có lỗ hổng hoặc hết hỗ trợ | Nâng/thay implementation, kiểm chứng cấu hình và tương thích |
+| Algorithm no longer fit for purpose | Hash with collision issues used for new signatures | Switch profiles and manage affected data/signatures |
+| Key length insufficient per policy | Asymmetric key below approved threshold | Generate compliant keys and migrate dependencies |
+| Unsuitable mode or construction | Encrypting records with ECB or lacking authentication | Fix construction and data format |
+| Misused parameters | Repeated nonces under same AEAD key | Fix allocation mechanism, keys, and assess affected data |
+| Obsolete protocol or config set | Connections still accept retired TLS versions | Fix protocol policy across all connection paths |
+| Unmaintained implementation or version | Provider with vulnerabilities or end-of-support | Upgrade/replace implementation; verify configuration and compatibility |
 
-Không gộp tất cả thành “thuật toán đã bị phá”. Một primitive chuẩn có thể bị dùng sai; một thuật toán chưa bị phá về toán học vẫn có thể không đáp ứng policy, mức an toàn hoặc thời hạn bảo vệ của hệ thống.
+Do not lump everything into "the algorithm is broken." A standard primitive can be misused; a mathematically unbroken algorithm can still fail system policy, security strength, or protection lifetime requirements.
 
-Ngược lại, nâng thư viện không tự chuyển đổi mọi ciphertext cũ hoặc thay một key yếu đã được tạo trước đó. Phải xác định lớp nào thay đổi và tài sản nào vẫn còn phụ thuộc cơ chế cũ.
+Conversely, upgrading a library does not automatically convert all old ciphertexts or replace weak keys generated earlier. Identify which layer changed and which assets still depend on old mechanisms.
 
-### 2.2. Tên mới hoặc số bit lớn không bảo đảm đúng
+### 2.2. Newer Names or Larger Bit Counts Guarantee Nothing on Their Own
 
-Một khóa lớn hơn không bù cho mode sai, nonce lặp, thiếu xác thực hoặc bí mật bị hard-code. Đổi `SHA-1` thành `SHA-256` cũng không tự biến hash một vòng thành cơ chế lưu mật khẩu phù hợp.
+A larger key cannot compensate for wrong modes, repeated nonces, missing authentication, or hard-coded secrets. Changing `SHA-1` to `SHA-256` also does not turn a single-round hash into a suitable password storage mechanism.
 
-AES không bị coi là lỗi thời chỉ vì một cấu hình AES-ECB không đáp ứng yêu cầu bảo vệ bản ghi. CBC không tự cung cấp tính chất AEAD; nếu dùng một construction có CBC trong một giao thức được phê duyệt, cần đánh giá đầy đủ construction chứ không suy từ một từ khóa.
+AES is not deemed obsolete simply because an AES-ECB configuration fails record-protection requirements. CBC does not provide AEAD properties on its own; if using a construction with CBC inside an approved protocol, evaluate the full construction rather than inferring from one keyword.
 
-Do đó, đơn vị policy nên là profile theo purpose, gồm thuật toán, mode, tham số, key, implementation và giới hạn sử dụng. Một denylist tên thuật toán chỉ hỗ trợ một phần kiểm soát.
+Therefore, the policy unit should be a purpose-specific profile covering algorithm, mode, parameters, keys, implementation, and usage limits. An algorithm-name denylist supports only part of the control.
 
-## 3. Các trường hợp điển hình và phạm vi kết luận
+## 3. Typical Cases and Scope of Conclusions
 
-### 3.1. MD5 và SHA-1 trong các mục đích phụ thuộc chống va chạm
+### 3.1. MD5 and SHA-1 in Collision-Resistance-Dependent Purposes
 
-Nếu một chữ ký hoặc cơ chế bảo vệ toàn vẹn cần tính chống va chạm, việc dùng một hash có va chạm thực tế là vấn đề quan trọng. [RFC 6151](https://www.rfc-editor.org/rfc/rfc6151.html) giải thích MD5 không còn phù hợp ở nơi cần collision resistance và phân biệt các bối cảnh sử dụng, gồm HMAC-MD5.
+If a signature or integrity-protection mechanism requires collision resistance, using a hash with practical collisions is a major issue. [RFC 6151](https://www.rfc-editor.org/rfc/rfc6151.html) explains why MD5 is no longer suitable where collision resistance is needed and distinguishes usage contexts, including HMAC-MD5.
 
-Không đồng nhất tấn công collision với việc tìm lại mọi mật khẩu hoặc mọi thông điệp ban đầu. Với password verifier dùng MD5 nhanh, rủi ro đoán offline còn đến từ chi phí tính rất thấp và cách dùng không phù hợp mục đích, không cần dựa vào một collision attack để có vấn đề.
+Do not equate collision attacks with recovering any original password or message. For password verifiers using fast MD5, offline guessing risks also stem from extremely low computation cost and purpose mismatch, without needing to rely on a collision attack to be problematic.
 
-NIST cũng đã công bố khuyến nghị chuyển khỏi SHA-1 cho bảo vệ an ninh; xem [NIST Retires SHA-1 Cryptographic Algorithm](https://www.nist.gov/news-events/news/2022/12/nist-retires-sha-1-cryptographic-algorithm). Hồ sơ chuyển đổi phải đối chiếu mục đích và chính sách hiện hành, không suy rằng mọi tham chiếu SHA-1 ở mọi tầng có cùng mức rủi ro hoặc cùng semantics.
+NIST has also published guidance to transition away from SHA-1 for security protection; see [NIST Retires SHA-1 Cryptographic Algorithm](https://www.nist.gov/news-events/news/2022/12/nist-retires-sha-1-cryptographic-algorithm). Transition records must match current purposes and policies rather than assuming every SHA-1 reference at every layer carries identical risk or semantics.
 
-Một tổ chức có thể cấm tạo mới mọi profile chứa SHA-1 trong phạm vi sản phẩm theo policy của mình. Quyết định đó cần được ghi đúng là policy có phạm vi; không trình bày nó như bằng chứng rằng mọi construction dùng SHA-1 bị phá theo cùng một cách.
+An organization may prohibit creating any new profiles containing SHA-1 within product scope under its own policy. That decision must be documented accurately as a scoped policy rather than presented as proof that every SHA-1 construction breaks in the same way.
 
-### 3.2. DES và TDEA/3DES
+### 3.2. DES and TDEA/3DES
 
-Không chọn DES hoặc TDEA làm phương án tạo bảo vệ mới cho ứng dụng hiện đại chỉ vì thiết bị cũ còn hỗ trợ. Một ví dụ phân biệt rõ thao tác là [thông báo NIST về việc rút SP 800-67 Rev. 2](https://csrc.nist.gov/news/2023/nist-to-withdraw-sp-800-67-rev-2): theo lộ trình được nêu, TDEA không được dùng để áp dụng bảo vệ mới sau ngày 31/12/2023, trong khi các thao tác xử lý dữ liệu đã được bảo vệ trước đó được phân biệt riêng.
+Do not choose DES or TDEA for creating new protection in modern applications merely because old devices still support them. One example clearly distinguishing operations is [NIST's notice on withdrawing SP 800-67 Rev. 2](https://csrc.nist.gov/news/2023/nist-to-withdraw-sp-800-67-rev-2): under the stated roadmap, TDEA must not be used to apply new protection after December 31, 2023, while operations handling previously protected data are distinguished separately.
 
-Đây không phải lý do để mở giải mã TDEA tùy ý cho mọi API. Nhu cầu lịch sử phải có nguồn dữ liệu, quyền truy cập, thời hạn và biện pháp kiểm soát. Cũng không nên hủy ngay khóa cũ trước khi đã xử lý dữ liệu còn phải lưu và các bản backup thuộc phạm vi.
+This is not license to open arbitrary TDEA decryption on every API. Historical needs must have defined data sources, access permissions, timeframes, and controls. Nor should old keys be destroyed immediately before handling data still requiring retention and in-scope backups.
 
-### 3.3. RC4 và phiên bản TLS cũ
+### 3.3. RC4 and Legacy TLS Versions
 
-[RFC 7465](https://www.rfc-editor.org/rfc/rfc7465.html) cấm đàm phán RC4 cipher suite trong TLS. [RFC 8996](https://www.rfc-editor.org/rfc/rfc8996.html) chính thức deprecate TLS 1.0 và TLS 1.1. Đây là các quyết định ở lớp giao thức, cần được thực thi tại client và server liên quan, không chỉ trong hàm mã hóa dữ liệu của ứng dụng.
+[RFC 7465](https://www.rfc-editor.org/rfc/rfc7465.html) prohibits negotiating RC4 cipher suites in TLS. [RFC 8996](https://www.rfc-editor.org/rfc/rfc8996.html) formally deprecates TLS 1.0 and TLS 1.1. These are protocol-layer decisions requiring enforcement across relevant clients and servers, not just inside application data-encryption functions.
 
-Một endpoint HTTPS có chứng chỉ hợp lệ chưa chứng minh nó chỉ chấp nhận profile giao thức và cipher phù hợp. Cần kiểm tra cấu hình có hiệu lực và kết nối thực tế trên đúng host, port, listener và đường phân phối.
+An HTTPS endpoint with a valid certificate does not prove it accepts only compliant protocol and cipher profiles. Inspect effective configurations and actual connections across exact hosts, ports, listeners, and delivery paths.
 
-Các ví dụ trên không phải danh sách đầy đủ mọi cơ chế lỗi thời. Danh mục áp dụng cho hệ thống phải có owner, nguồn tham chiếu, version và quy trình cập nhật khi có thay đổi.
+The examples above are not an exhaustive list of all obsolete mechanisms. The system's applicable catalog must have an owner, reference sources, versions, and an update process when changes occur.
 
-## 4. Tách tạo mới, đọc lịch sử và ngừng hoàn toàn
+## 4. Separating New Creation, Historical Reading, and Full Retirement
 
-Một trạng thái “allowed” duy nhất thường không đủ. Cần xác định quyền theo loại thao tác:
+A single "allowed" status usually falls short. Permissions must be defined by operation type:
 
-| Trạng thái profile minh họa | Tạo bảo vệ mới | Đọc/giải mã/xác minh lịch sử | Điều kiện |
+| Illustrative profile status | Create new protection | Read/decrypt/verify history | Conditions |
 | --- | --- | --- | --- |
-| Current | Cho phép đúng scope | Cho phép đúng scope | Đủ key, tham số và implementation |
-| Legacy read only | Không | Có giới hạn | Nguồn dữ liệu, quyền và kế hoạch chuyển đổi rõ |
-| Retirement scheduled | Không dùng mới theo mốc đã chốt | Chỉ tới điều kiện ngừng | Có owner và theo dõi lượng dữ liệu còn lại |
-| Retired | Không | Không qua đường vận hành thông thường | Phục hồi đặc biệt, nếu có, theo quy trình riêng |
-| Unknown/unapproved | Không | Không tự thử một mặc định | Ghi nhận lỗi và xử lý theo policy |
+| Current | Permitted within exact scope | Permitted within exact scope | Complete keys, parameters, and implementation |
+| Legacy read only | No | Bounded | Clear data source, permissions, and transition plan |
+| Retirement scheduled | No new usage after finalized milestone | Only until retirement conditions met | Has owner and tracks remaining data volume |
+| Retired | No | Not via normal operational paths | Special recovery, if any, follows separate procedure |
+| Unknown/unapproved | No | Never auto-try a default | Record failure and handle per policy |
 
-Tên trạng thái có thể khác ở từng tổ chức. Điều quan trọng là ứng dụng không coi “còn giải mã được” thành “được phép mã hóa mới”. Việc giữ một adapter đọc lịch sử không được tự mở một encoder legacy trong cùng API.
+Status names may differ across organizations. Crucially, applications must not equate "still decryptable" with "permitted for new encryption." Retaining a historical read adapter must never expose a legacy encoder inside the same API.
 
-Một yêu cầu minh họa:
+An illustrative requirement:
 
-> Sau mốc T0, profile report-envelope-v1 không được tạo ciphertext mới. Profile này chỉ được đọc trong tác vụ migration được cấp quyền với tập dữ liệu đủ điều kiện. Mọi ghi mới và dữ liệu đã chuyển đổi phải dùng report-aead-v2. Lỗi ở v2 không được gây fallback sang v1.
+> After milestone T0, profile `report-envelope-v1` must not create new ciphertexts. This profile may only be read inside authorized migration jobs on eligible datasets. All new writes and migrated data must use `report-aead-v2`. Failures in v2 must never trigger fallback to v1.
 
-Mốc T0 phải trở thành thời điểm cụ thể có múi giờ trong kế hoạch thật. Không dùng một giá trị `createdAt` do client tự khai để quyết định dữ liệu đủ điều kiện đọc legacy; điều kiện phải dựa trên metadata và nguồn dữ liệu đáng tin theo thiết kế.
+Milestone T0 must become a concrete timestamp with timezone in real plans. Never use a client-declared `createdAt` value to decide whether data qualifies for legacy reading; eligibility must rely on trusted metadata and data sources per design.
 
-## 5. Kiểm kê nơi cơ chế cũ có thể còn tồn tại
+## 5. Inventorying Where Old Mechanisms Can Still Exist
 
-### 5.1. Phạm vi rộng hơn repository chính
+### 5.1. Scope Is Broader Than the Primary Repository
 
-| Khu vực | Ví dụ cần kiểm kê |
+| Area | Examples to inventory |
 | --- | --- |
-| Ứng dụng | Cipher, signature, MAC, hash, password encoder và định dạng token |
-| Cấu hình runtime | Provider, transformation alias, policy động và biến môi trường |
-| Kênh kết nối | Public TLS, outbound HTTP, database, broker, email và quản trị |
-| Công việc nền | Batch, export, import, retry, replay và job migrate cũ |
-| Key infrastructure | KMS/HSM policy, key type, key size, purpose và version |
-| Dữ liệu | Profile envelope, verifier mật khẩu, chứng thư và chữ ký lưu trữ |
-| Backup và DR | Snapshot, khóa phục hồi, image cũ và công cụ restore |
-| Bên thứ ba | Đối tác chỉ hỗ trợ profile cũ hoặc thư viện bắc cầu |
+| Application | Ciphers, signatures, MACs, hashes, password encoders, and token formats |
+| Runtime configuration | Providers, transformation aliases, dynamic policies, and environment variables |
+| Connection channels | Public TLS, outbound HTTP, databases, brokers, email, and management |
+| Background jobs | Batches, exports, imports, retries, replays, and old migration jobs |
+| Key infrastructure | KMS/HSM policies, key types, key sizes, purposes, and versions |
+| Data | Envelope profiles, password verifiers, certificates, and stored signatures |
+| Backup and DR | Snapshots, recovery keys, old images, and restore tools |
+| Third parties | Partners supporting only old profiles or transitive libraries |
 
-Một host phụ hoặc outbound client có thể giữ cấu hình yếu hơn host chính. Một artifact triển khai cũ cũng có thể còn hoạt động dù nhánh source hiện tại đã được sửa.
+An auxiliary host or outbound client may retain weaker configs than the main host. An old deployed artifact may also still be running even though the current source branch was fixed.
 
-Inventory nên liên kết cơ chế với purpose, service, owner, môi trường, release, key và tập dữ liệu. Không cần lưu raw key hoặc plaintext để có được liên kết này.
+Inventories should link mechanisms to purpose, service, owner, environment, release, keys, and datasets. Storing raw keys or plaintext is unnecessary to establish that linkage.
 
-### 5.2. Tìm chuỗi là điểm bắt đầu, không phải kết luận
+### 5.2. String Searches Are a Starting Point, Not a Conclusion
 
-Tìm `MD5`, `SHA1`, `DESede` hoặc `RC4` trong source có thể phát hiện một số điểm đáng chú ý. Nhưng một chuỗi có thể thuộc test từ chối, adapter đọc lịch sử hoặc dữ liệu không dùng cho mục đích an ninh. Cần phân loại theo đường thực thi.
+Searching source code for `MD5`, `SHA1`, `DESede`, or `RC4` can surface notable spots. Yet a string could belong to rejection tests, historical read adapters, or non-security uses. Classify by execution path.
 
-Ngược lại, không tìm thấy chuỗi không chứng minh sạch: tên thuật toán có thể được lấy từ cấu hình, chọn qua alias hoặc mặc định provider, nằm trong dependency hoặc được thực hiện bởi hạ tầng ngoài process.
+Conversely, finding no strings does not prove cleanliness: algorithm names may come from configs, be selected via aliases or provider defaults, sit inside dependencies, or execute in out-of-process infrastructure.
 
-Yêu cầu hoàn thành cần liên kết bằng chứng source/config với môi trường đã deploy và dữ liệu thực tế. Không thay đánh giá phạm vi bằng một báo cáo quét từ khóa không có ngữ cảnh.
+Completion requirements must link source/config evidence to deployed environments and live data. Do not substitute a context-free keyword scan report for scope assessment.
 
-### 5.3. Biết điều chưa biết
+### 5.3. Knowing What Is Unknown
 
-Nếu chưa xác định được profile của một tập ciphertext, ghi nhận đó là khoảng trống và tìm nguồn metadata, owner hoặc công cụ tạo dữ liệu. Không mặc định nó dùng cơ chế hiện đại chỉ vì trường tên là `encrypted_value`.
+If a ciphertext set's profile is undetermined, log that as a gap and locate metadata sources, owners, or data-creating tools. Never assume it uses a modern mechanism merely because the field is named `encrypted_value`.
 
-Cũng không tự thử hàng loạt thuật toán trên ciphertext production để đoán định dạng qua lỗi. Cần phương án khảo sát có phạm vi, quyền và giới hạn tài nguyên phù hợp, nhất là khi các adapter cũ có đường xử lý lỗi khác nhau.
+Also never brute-try a series of algorithms on production ciphertext to guess formats via errors. Use scoped surveys with proper permissions and resource limits, especially since legacy adapters have differing error-handling paths.
 
-## 6. Chặn dùng mới bằng allowlist có hiệu lực
+## 6. Blocking New Usage with an Effective Allowlist
 
-### 6.1. Đầu vào chọn profile phải được kiểm soát
+### 6.1. Profile-Selecting Inputs Must Be Controlled
 
-Một envelope có thể chứa `profileId` và `keyId` để hỗ trợ đọc dữ liệu. Những trường đó không phải quyền cho người gửi chọn bất kỳ transformation hoặc key nào.
+An envelope may hold `profileId` and `keyId` to assist reading data. Those fields are not license for senders to pick any transformation or key.
 
-Thiết kế nên ánh xạ ID tới một registry do server quản lý, kiểm tra purpose, thao tác và trạng thái hiện hành. Không truyền trực tiếp chuỗi từ request vào API như `Cipher.getInstance()` hoặc `Signature.getInstance()`.
+Designs should map IDs against a server-managed registry, checking purpose, operation, and current status. Never pass strings straight from requests into APIs like `Cipher.getInstance()` or `Signature.getInstance()`.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```yaml
 purpose: report_note_storage
@@ -150,46 +150,46 @@ onUnknownProfile: reject
 onCurrentProfileFailure: fail_without_downgrade
 ```
 
-Đây là nội dung mô tả chính sách, không phải cấu hình thực thi của module. Các tham chiếu về dataset, quyền worker và retirement phải được giải quyết trong thiết kế thật.
+This describes policy intent, not an executable module configuration. References to datasets, worker permissions, and retirement must be resolved in real designs.
 
-### 6.2. Không fallback vì lỗi cấu hình hoặc lỗi xác thực
+### 6.2. No Fallback Due to Configuration or Authentication Errors
 
-Các đường cần ngăn:
+Paths to prevent:
 
 ```text
-Không có provider hiện tại -> thử một cipher cũ.
-Tag AEAD không khớp       -> thử đọc như định dạng legacy.
-Đối tác không hỗ trợ TLS  -> gửi qua HTTP.
-Password profile lỗi     -> thử hash nhanh không salt.
-Không lấy được key mới   -> dùng key hard-code dự phòng.
+Current provider missing   -> try an old cipher.
+AEAD tag mismatch          -> try reading as legacy format.
+Partner lacks TLS support  -> send over HTTP.
+Password profile fails     -> try fast unsalted hash.
+Cannot fetch new key       -> use hard-coded fallback key.
 ```
 
-Mỗi đường trên thay đổi giả định bảo mật để đổi lấy một kết quả có vẻ thành công. Yêu cầu nên ghi rõ lỗi nào dẫn tới dừng thao tác, lỗi nào được retry trong cùng profile và điều kiện nào cần can thiệp có quyền.
+Each path above alters security assumptions in exchange for a seemingly successful result. Requirements should state which errors halt operations, which may retry within the same profile, and which conditions require authorized intervention.
 
-Nếu hỗ trợ nhiều profile tương đương cho một purpose, tập lựa chọn và cách chọn phải được phê duyệt trước. “Không fallback yếu hơn” không có nghĩa hệ thống không được có khả năng dự phòng hợp lệ; nó cấm việc tự mở rộng xuống cơ chế ngoài policy.
+If multiple equivalent profiles are supported for one purpose, the selection set and choice logic must be pre-approved. "No weaker fallback" does not forbid valid redundancy; it forbids silently expanding down to out-of-policy mechanisms.
 
-### 6.3. Tách quyền đọc cũ khỏi quyền ghi cũ
+### 6.3. Separate Legacy Read Permissions from Legacy Write Permissions
 
-Một service account migration có thể cần giải mã lịch sử nhưng không cần quyền tạo dữ liệu legacy mới. Key manager, API của adapter và policy ứng dụng nên phản ánh sự tách biệt đó khi nền tảng hỗ trợ.
+A migration service account may need historical decryption without needing permission to create new legacy data. Key managers, adapter APIs, and application policies should reflect that separation when platforms support it.
 
-Không dựa vào comment “chỉ dùng để migrate” nếu code vẫn cung cấp một phương thức encrypt cũ có thể được gọi bởi luồng nghiệp vụ bình thường. Phạm vi truy cập, call graph và test phải thể hiện hạn chế.
+Do not rely on comments like "for migration only" if code still exposes a legacy encrypt method callable by normal business flows. Access scopes, call graphs, and tests must reflect the restriction.
 
-## 7. Ví dụ Java: không dựa vào mặc định hoặc khả năng sẵn có
+## 7. Java Example: Do Not Rely on Defaults or Mere Availability
 
-### 7.1. Implementation có mặt không có nghĩa được phép dùng
+### 7.1. Implementation Presence Does Not Mean Permission to Use
 
-Một JDK hoặc provider có thể hỗ trợ cơ chế cũ để tương thích. `getInstance()` thành công chỉ cho biết có implementation, không thay quyết định phê duyệt của sản phẩm.
+A JDK or provider may support legacy mechanisms for compatibility. `getInstance()` succeeding indicates only that an implementation exists, not product approval.
 
-Ngoài ra, một lời gọi chỉ ghi tên thuật toán có thể dựa vào mode/padding mặc định của provider. Hợp đồng này được mô tả trong [Java SE 21 Cipher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Cipher.html).
+Additionally, a call naming only the algorithm may rely on provider default mode/padding. This contract is described in [Java SE 21 Cipher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Cipher.html).
 
-Không dùng:
+Avoid:
 
 ```java
-// Không biểu đạt đủ profile mã hóa bản ghi đã phê duyệt.
+// Does not adequately express the approved record-encryption profile.
 Cipher cipher = Cipher.getInstance("AES");
 ```
 
-Một trích đoạn thể hiện cách chọn rõ profile hiện tại:
+An excerpt showing explicit selection of the current profile:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -216,239 +216,239 @@ public final class CurrentEncryptionFactory {
 }
 ```
 
-Ví dụ chỉ minh họa lựa chọn transformation cho một purpose. Nó chưa khởi tạo key, nonce hoặc AAD và chưa hoàn thành một phép mã hóa. Provider, key size, quyền dùng key, nonce duy nhất, tag và usage budget phải được bảo đảm bởi profile cùng hạ tầng liên quan.
+This example illustrates only selecting a transformation for one purpose. It does not initialize keys, nonces, or AAD, nor complete an encryption. Provider, key size, key permissions, unique nonces, tags, and usage budgets must be guaranteed by profiles and related infrastructure.
 
-Lỗi từ `getInstance()` được truyền theo đường lỗi, không được bắt để đổi sang DES, CBC hoặc plaintext ngoài policy. Adapter đọc lịch sử không nằm trong factory tạo mã hóa mới này.
+Errors from `getInstance()` propagate down the error path rather than being caught to switch to DES, CBC, or out-of-policy plaintext. Historical read adapters do not belong inside this new-encryption factory.
 
-### 7.2. Security property có phạm vi riêng
+### 7.2. Security Properties Have Specific Scopes
 
-Java có các cơ chế giới hạn thuật toán cho TLS và xử lý chứng thư, nhưng không được coi một security property là allowlist chung cho mọi lời gọi mật mã trong ứng dụng.
+Java has algorithm-restriction mechanisms for TLS and certificate processing, yet a security property must not be treated as a universal allowlist for all cryptographic calls in an application.
 
-Ví dụ, `jdk.tls.disabledAlgorithms` áp dụng cho thương lượng TLS/DTLS của JSSE theo phạm vi được tài liệu mô tả. Nó không tự chứng minh mọi hàm lưu trữ dữ liệu, password encoder hoặc chữ ký tự gọi ở lớp nghiệp vụ đã bị chặn theo cùng danh sách. Xem [Oracle JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html).
+For instance, `jdk.tls.disabledAlgorithms` applies to JSSE's TLS/DTLS negotiation within the documented scope. It does not prove all data storage functions, password encoders, or manual signature calls in the business layer are blocked under the same list. See [Oracle JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html).
 
-Không sửa cấu hình runtime để bật lại một giao thức hoặc cipher bị chặn chỉ nhằm làm một tích hợp cũ hết báo lỗi, trừ khi có quyết định ngoại lệ và phạm vi được phê duyệt. Đồng thời, không dựa vào một giá trị mặc định được nhớ từ phiên bản JDK khác; cần đọc cấu hình có hiệu lực của môi trường thật.
+Never edit runtime config to re-enable a blocked protocol or cipher just to stop an old integration from erroring, unless under an approved, scoped exception decision. At the same time, never rely on default values remembered from another JDK version; read the effective configuration of the real environment.
 
-## 8. Chuyển đổi dữ liệu mã hóa: bảo toàn dữ liệu và tính toàn vẹn
+## 8. Migrating Encrypted Data: Preserving Data and Integrity
 
-### 8.1. Chuẩn bị trước khi chuyển đổi
+### 8.1. Prepare Before Migrating
 
-Đối với tập bản ghi dùng profile cũ, kế hoạch cần xác định nguồn đủ điều kiện, quyền đọc, khóa cũ, profile mục tiêu, schema envelope và cách xử lý lỗi. Phải có thống kê dữ liệu, bản backup phù hợp và khả năng khôi phục trước khi thay đổi hàng loạt.
+For record sets using old profiles, plans must specify eligible sources, read permissions, old keys, target profile, envelope schema, and error handling. Data statistics, appropriate backups, and recoverability are required prior to bulk changes.
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```text
-Chọn record legacy thuộc dataset được phê duyệt
-    -> kiểm tra version và metadata theo profile đọc cũ
-    -> giải mã bằng adapter có quyền
-    -> kiểm chứng dữ liệu theo khả năng của nguồn cũ
-    -> mã hóa bằng profile mới, key và nonce phù hợp
-    -> ghi envelope mới nguyên tử nếu record version chưa đổi
-    -> ghi nhận tiến độ, không ghi plaintext
+Select legacy record belonging to approved dataset
+    -> verify version and metadata per legacy read profile
+    -> decrypt with authorized adapter
+    -> validate data within legacy source's capability
+    -> encrypt with new profile, appropriate key and nonce
+    -> write new envelope atomically if record version unchanged
+    -> record progress; do not log plaintext
 ```
 
-Không cập nhật riêng `profileId` thành v2 mà giữ ciphertext v1. Metadata và dữ liệu phải tương ứng cùng một lần chuyển đổi.
+Never update `profileId` alone to v2 while leaving v1 ciphertext. Metadata and data must match in the same conversion step.
 
-### 8.2. Dữ liệu cũ thiếu xác thực không được “nâng niềm tin” ngược thời gian
+### 8.2. Unauthenticated Legacy Data Cannot Have Trust "Retroactively Upgraded"
 
-Nếu cơ chế cũ không xác thực ciphertext, giải mã thành công không tự chứng minh dữ liệu chưa bị sửa. Re-encrypt bằng AEAD bảo vệ bản được nhập từ thời điểm chuyển đổi, không chứng minh lịch sử trước đó.
+If the old mechanism did not authenticate ciphertext, successful decryption does not prove data was never altered. Re-encrypting with AEAD protects the ingested copy from migration onward, without proving prior history.
 
-Cần đánh giá nguồn tin cậy bổ sung, backup, chữ ký hoặc kiểm tra nghiệp vụ phù hợp. Dữ liệu nghi ngờ có thể cần được cách ly để xử lý, thay vì tự đưa vào profile mới rồi gắn nhãn đã được xác thực đầy đủ từ trước.
+Evaluate additional trusted sources, backups, signatures, or appropriate business checks. Suspicious data may need quarantine for handling rather than automatically entering the new profile and getting labeled fully pre-authenticated.
 
-### 8.3. Chống ghi đè và hỗ trợ tiếp tục sau lỗi
+### 8.3. Prevent Overwrites and Support Resumption After Failure
 
-Tác vụ migration nên dùng điều kiện version hoặc cơ chế tương ứng để không ghi đè chỉnh sửa mới của người dùng. Nếu record đã đổi, phải đọc lại hoặc xử lý theo policy; không cưỡng ép bản cũ lên bản mới.
+Migration jobs should use version conditions or equivalent mechanisms so they do not overwrite newer user edits. If a record changed, reread or handle per policy; never force old copies onto newer ones.
 
-Tiến độ phải cho biết record nào đã chuyển và record nào cần thử lại, nhưng không chứa plaintext hoặc raw key. Một lần chạy lại không được làm hỏng envelope đã chuyển hoặc tạo lại bảo vệ legacy.
+Progress tracking must show which records converted and which need retries, without holding plaintext or raw keys. Reruns must never corrupt migrated envelopes or recreate legacy protection.
 
-Giới hạn tốc độ và concurrency của migration cần tính cả KMS, database và ngân sách dùng key. Hàng triệu phép mã hóa mới vẫn phải tuân theo yêu cầu nonce và usage budget; không miễn trừ vì đó là job nội bộ.
+Migration rate limits and concurrency must account for KMS, databases, and key usage budgets. Millions of new encryptions still must obey nonce and usage budget rules; no exemption because it is an internal job.
 
-### 8.4. Rewrap key khác re-encrypt dữ liệu
+### 8.4. Key Rewrapping Differs from Data Re-Encryption
 
-Trong envelope encryption, đổi KEK rồi bọc lại DEK có thể thay lớp bảo vệ key mà không thay thuật toán/mode đang mã hóa payload. Nếu mục tiêu là loại profile payload lỗi thời, chỉ rewrap key có thể chưa đáp ứng.
+In envelope encryption, changing a KEK and rewrapping DEKs changes the key-protection layer without changing the algorithm/mode encrypting payloads. If the goal is eliminating an obsolete payload profile, rewrapping keys alone may not suffice.
 
-Ngược lại, re-encrypt payload không tự sửa mọi vấn đề về quyền truy cập KMS hoặc khóa bị lộ. Hồ sơ phải chỉ ra lớp nào cần thay và bằng chứng nào chứng minh lớp đó đã được chuyển đổi.
+Conversely, re-encrypting payloads does not fix all KMS access permission or compromised-key issues. Records must show which layer needed replacement and what evidence proves that layer transitioned.
 
-## 9. Password verifier và chữ ký cần chiến lược riêng
+## 9. Password Verifiers and Signatures Require Dedicated Strategies
 
-### 9.1. Không “đổi thuật toán” của hash mật khẩu chỉ bằng metadata
+### 9.1. Do Not "Change Algorithm" on Password Hashes via Metadata Alone
 
-Với verifier legacy, không thể lấy một hash cũ, đổi nhãn algorithm hoặc thêm salt rồi coi như đã có verifier mới trực tiếp từ mật khẩu. Khi người dùng cung cấp mật khẩu và được xác minh đúng theo luồng legacy được phép, hệ thống có thể tạo verifier mới bằng password hashing profile hiện tại với salt mới.
+For legacy verifiers, one cannot take an old hash, swap the algorithm label or add salt, and treat it as a fresh verifier computed directly from the password. When a user supplies a password and verifies accurately under an allowed legacy flow, the system can create a new verifier using the current password hashing profile with a new salt.
 
-Tài khoản không quay lại cần chính sách hết hạn hoặc reset phù hợp nếu phải ngừng đường xác minh cũ. Không giữ một verifier yếu vô hạn chỉ để chỉ số chuyển đổi không có tài khoản bị gián đoạn.
+Dormant accounts need appropriate expiration or reset policies if old verification paths must retire. Never keep weak verifiers indefinitely merely so migration metrics show zero disrupted accounts.
 
-Các chiến lược nâng cấp verifier được trình bày trong [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#upgrading-legacy-hashes). Cách chuyển đổi phải giữ đúng algorithm, salt, cost và credential version, đồng thời chống race với đổi/reset mật khẩu.
+Verifier upgrade strategies are presented in [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#upgrading-legacy-hashes). Conversions must preserve exact algorithms, salts, costs, and credential versions while preventing races with password changes/resets.
 
-### 9.2. Chữ ký cũ không trở thành chữ ký mới bằng thay OID hoặc tên hash
+### 9.2. Old Signatures Do Not Become New Signatures by Changing OIDs or Hash Names
 
-Chữ ký ràng buộc với byte thông điệp, thuật toán và khóa đã dùng. Không thể thay nhãn SHA-1 thành SHA-256 rồi kỳ vọng chữ ký lịch sử vẫn có ý nghĩa như một chữ ký được tạo mới đúng profile.
+Signatures bind to the message bytes, algorithm, and key used. One cannot change a SHA-1 label to SHA-256 and expect historical signatures to hold meaning like newly generated profile-compliant signatures.
 
-Nhu cầu xác minh tài liệu lịch sử cần đánh giá thời điểm, nguồn tin cậy, chứng thư và bằng chứng lưu trữ liên quan theo policy. Việc chữ ký toán học khớp chưa tự giải quyết mọi rủi ro do thuật toán hoặc khóa đã không còn đáng tin.
+Needs to verify historical documents must evaluate timestamps, trust anchors, certificates, and related archive evidence per policy. Mathematical verification matching does not resolve all risks from algorithms or keys no longer trusted.
 
-Nếu tạo lại một chữ ký hiện tại hoặc một bản chứng thực mới cho dữ liệu cũ, phải ghi rõ đó là sự kiện mới với chủ thể và provenance tương ứng. Không làm mất bản gốc hoặc trình bày nó như bằng chứng rằng chữ ký cũ luôn an toàn.
+If regenerating a current signature or new attestation over old data, record it explicitly as a new event with corresponding principal and provenance. Never lose the original or present it as proof that the old signature remains secure.
 
-## 10. Loại bỏ cơ chế cũ khỏi kết nối thực tế
+## 10. Removing Old Mechanisms from Live Connections
 
-### 10.1. Kiểm tra cả inbound và outbound
+### 10.1. Check Both Inbound and Outbound
 
-Một nền tảng có thể chặn TLS cũ ở public gateway nhưng vẫn dùng kết nối yếu tới database, broker hoặc đối tác. Cần inventory các hop và nơi kết thúc TLS để không hiểu nhầm một phép đo tại biên là bảo đảm end-to-end.
+A platform may block legacy TLS at its public gateway while still using weak connections to databases, brokers, or partners. Inventory hops and TLS termination points to avoid mistaking a perimeter measurement for an end-to-end guarantee.
 
-Profile phải xác định protocol version, cipher, nhóm trao đổi khóa, thuật toán chữ ký hoặc các thành phần liên quan theo giao thức đang dùng. Không chỉ kiểm tra tên protocol mà bỏ qua các ràng buộc khác của cấu hình.
+Profiles must specify protocol versions, ciphers, key-exchange groups, signature algorithms, or relevant components per protocol used. Do not check only protocol names while ignoring other configuration constraints.
 
-Khi một đối tác không tương thích, xử lý bằng nâng cấp, thay đổi kiến trúc tích hợp hoặc ngoại lệ có phạm vi. Không mở lại profile yếu cho mọi host và client của nền tảng để phục vụ một trường hợp.
+When a partner is incompatible, resolve via upgrades, integration architecture changes, or scoped exceptions. Never reopen weak profiles across all platform hosts and clients for one case.
 
-### 10.2. Kiểm chứng đàm phán, không chỉ file cấu hình
+### 10.2. Verify Negotiation, Not Just Config Files
 
-Một dòng cấu hình có thể bị override, không áp dụng vào listener cần kiểm tra hoặc chưa được reload. Bằng chứng cần bao gồm kết nối thực tế với tập lựa chọn được phép và thử từ chối cơ chế bị cấm.
+A config line can be overridden, inapplicable to the target listener, or un-reloaded. Evidence must include live connections with allowed selections and attempts rejecting banned mechanisms.
 
-Một ca handshake thất bại chưa đủ chứng minh profile yếu bị chặn: DNS, trust, firewall hoặc server ngừng cũng có thể gây thất bại. Cần ca dương phù hợp, thông tin endpoint và lý do quan sát để đánh giá đúng.
+A single failed handshake is insufficient to prove weak profiles are blocked: DNS, trust, firewalls, or downed servers can also cause failures. Valid positive cases, endpoint info, and observed reasons are needed for accurate assessment.
 
-Không kiểm tra trên hệ thống ngoài phạm vi được phép. Các phép thử cần được thiết kế để không mở đường dữ liệu hoặc làm thay đổi cấu hình chỉ nhằm phục vụ công cụ đo.
+Never test systems outside authorized scope. Tests must be designed not to open data paths or alter configurations merely to accommodate measurement tools.
 
-## 11. Chuyển đổi theo mốc và điều kiện hoàn thành
+## 11. Milestone-Based Transition and Completion Criteria
 
-Một kế hoạch minh họa có thể gồm:
+An illustrative plan may include:
 
-| Mốc | Kết quả phải đạt |
+| Milestone | Outcome to achieve |
 | --- | --- |
-| T0: chốt policy | Owner, profile thay thế và scope đã được phê duyệt |
-| T1: dừng tạo mới | Mọi đường ghi/ký mới không dùng profile cũ; có telemetry phát hiện vi phạm |
-| T2: chuyển dữ liệu | Dataset được migrate, lỗi được xử lý và dữ liệu mới được kiểm chứng |
-| T3: kiểm chứng phục hồi | Restore và các công cụ phục hồi không tạo lại phụ thuộc yếu ngoài policy |
-| T4: ngừng đọc thường lệ | Adapter, quyền key và đường tích hợp cũ được ngừng theo điều kiện đã chốt |
+| T0: finalize policy | Owner, replacement profile, and scope approved |
+| T1: halt new creation | All new write/sign paths stop using old profile; telemetry detects violations |
+| T2: migrate data | Datasets migrated, errors handled, and new data verified |
+| T3: verify recovery | Restores and recovery tools do not recreate out-of-policy weak dependencies |
+| T4: retire routine reads | Old adapters, key permissions, and integration paths retired per finalized criteria |
 
-Đây là thứ tự minh họa, không phải thời hạn chuẩn chung. Khi có rủi ro khẩn cấp, một số luồng có thể phải dừng ngay; khi dữ liệu cần giữ lâu, đường đọc lịch sử có thể cần một môi trường cách ly được phê duyệt trong thời hạn nhất định.
+This is an illustrative order, not a universal standard timeline. Under urgent risk, some flows may need immediate shutdown; when data requires long retention, historical read paths may need an approved isolated environment for a set duration.
 
-### 11.1. Rollback không được âm thầm tạo lại dữ liệu yếu
+### 11.1. Rollbacks Must Never Silently Recreate Weak Data
 
-Một bản code cũ được rollback có thể không hiểu envelope mới hoặc tiếp tục ghi v1. Kế hoạch cần xác định version ứng dụng tối thiểu, capability check và điều kiện chỉ đọc hoặc chặn ghi nếu runtime không đáp ứng policy.
+Old rolled-back code might not understand new envelopes or might resume writing v1. Plans must specify minimum application versions, capability checks, and read-only or write-block conditions if runtimes fail policy.
 
-Không gọi migration hoàn tất nếu chỉ runtime mới tuân thủ nhưng công cụ DR vẫn khôi phục image cũ với quyền ghi profile đã ngừng. Khôi phục là một đường vận hành thật cần nằm trong scope.
+Do not call migration complete if only the new runtime complies while DR tools still restore old images with permission to write retired profiles. Recovery is a real operational path that must remain in scope.
 
-### 11.2. Khóa cũ chỉ được hủy sau khi đủ điều kiện
+### 11.2. Old Keys Are Destroyed Only After Meeting Criteria
 
-Trước khi hủy hoặc mất khả năng dùng key, phải biết những dữ liệu và bản backup nào còn phụ thuộc. Cần đối chiếu chính sách lưu giữ, khả năng phục hồi và quyền đọc lịch sử đã chốt.
+Before destroying or losing key usability, know which data and backups still depend on them. Cross-check retention policies, recoverability, and finalized historical read permissions.
 
-Không giữ quyền dùng key rộng hơn cần thiết trong suốt thời gian chờ, nhưng cũng không coi xóa key ngay là cách đơn giản để loại thuật toán. Việc làm dữ liệu không thể đọc là một thay đổi khác, cần được quản lý đúng mục tiêu.
+Never retain key usage permissions broader than needed during wait periods, yet do not treat immediate key deletion as a shortcut for removing algorithms. Making data unreadable is a separate change needing proper goal-oriented management.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 12. Verifiable Security Requirements Set
 
-| Mã | Yêu cầu minh họa | Bằng chứng nghiệm thu dự kiến |
+| Code | Illustrative requirement | Expected acceptance evidence |
 | --- | --- | --- |
-| OLD-CRYPTO-01 | Mọi use case mật mã phải có purpose, profile, owner và trạng thái theo policy | Inventory liên kết source, config, hạ tầng và dữ liệu |
-| OLD-CRYPTO-02 | Sau mốc ngừng tạo mới, profile cũ không được tạo ciphertext/MAC/chữ ký/verifier mới | Ca ghi mới qua API, batch, retry và công cụ nội bộ |
-| OLD-CRYPTO-03 | Profile đầu vào không biết hoặc không được phép phải bị từ chối | Envelope/request chọn cơ chế ngoài danh mục |
-| OLD-CRYPTO-04 | Lỗi profile hiện tại không được gây hạ cấp ngoài policy | Thiếu provider, lỗi key, lỗi tag và lỗi tương thích |
-| OLD-CRYPTO-05 | Đọc lịch sử chỉ được thực hiện đúng scope, quyền và thời hạn | Người dùng thường, worker migration và dataset ngoài scope |
-| OLD-CRYPTO-06 | Migration phải giữ metadata/body nhất quán và không ghi đè version mới | Lỗi giữa chừng, chạy lại và cạnh tranh cập nhật |
-| OLD-CRYPTO-07 | Các kết nối trong scope phải không đàm phán profile bị cấm | Ca dương và ca từ chối tại endpoint thực tế |
-| OLD-CRYPTO-08 | Backup/restore không tái mở quyền ghi bằng cơ chế cũ | Diễn tập restore và kiểm tra runtime phục hồi |
-| OLD-CRYPTO-09 | Retirement key/adapter phải có bằng chứng dữ liệu và phục hồi phù hợp | Đối chiếu dataset, backup và phê duyệt ngừng |
-| OLD-CRYPTO-10 | Ngoại lệ phải có owner, scope, hạn và biện pháp bù | Kiểm tra cấu hình hiệu lực và trạng thái hết hạn |
+| OLD-CRYPTO-01 | Every cryptographic use case has purpose, profile, owner, and status per policy | Inventory linking source, config, infrastructure, and data |
+| OLD-CRYPTO-02 | After new-creation halt milestone, old profiles never create new ciphertexts/MACs/signatures/verifiers | New write cases via APIs, batches, retries, and internal tools |
+| OLD-CRYPTO-03 | Unknown or disallowed input profiles must be rejected | Envelopes/requests choosing out-of-catalog mechanisms |
+| OLD-CRYPTO-04 | Current profile failures must never cause out-of-policy downgrades | Missing providers, key errors, tag errors, and compatibility errors |
+| OLD-CRYPTO-05 | Historical reads occur only within exact scope, permissions, and timeframes | Regular users, migration workers, and out-of-scope datasets |
+| OLD-CRYPTO-06 | Migrations keep metadata/body consistent and never overwrite newer versions | Mid-way failures, reruns, and update concurrency |
+| OLD-CRYPTO-07 | In-scope connections never negotiate banned profiles | Positive and rejection cases at live endpoints |
+| OLD-CRYPTO-08 | Backups/restores do not reopen write permissions with old mechanisms | Restore drills and recovery runtime checks |
+| OLD-CRYPTO-09 | Key/adapter retirement has matching data and recovery evidence | Dataset, backup reconciliation, and retirement approvals |
+| OLD-CRYPTO-10 | Exceptions have owners, scopes, expirations, and compensating controls | Effective config checks and expiration states |
 
-Yêu cầu tổng hợp có thể là:
+An overarching requirement could be:
 
-> Dịch vụ chỉ tạo bảo vệ mới bằng profile hiện hành cho đúng purpose. Profile lỗi thời không được lựa chọn qua request, cấu hình tùy ý hoặc fallback. Khả năng đọc dữ liệu lịch sử phải được tách quyền, giới hạn nguồn và gắn kế hoạch retirement; mọi chuyển đổi phải bảo toàn dữ liệu và được kiểm chứng qua đường phục hồi.
+> Services create new protection solely using current profiles for the exact purpose. Obsolete profiles must never be selected via requests, arbitrary configuration, or fallbacks. Historical data read capability must have separated permissions, bounded sources, and attached retirement plans; all transitions preserve data and are verified along recovery paths.
 
-## 13. Kế hoạch nghiệm thu và bằng chứng cần quan sát
+## 13. Acceptance Plan and Evidence to Observe
 
-Các ca sau là kế hoạch kiểm chứng cho một hệ thống giả định, không phải báo cáo đã chạy trên dự án cụ thể.
+The cases below form a verification plan for a hypothetical system, not a report already executed on a specific project.
 
-| Ca | Điều kiện | Kết quả cần quan sát |
+| Case | Condition | Observed outcome required |
 | --- | --- | --- |
-| Ghi mới đúng | Profile hiện hành, key và tham số đúng | Tạo dữ liệu đúng profile và envelope nhất quán |
-| Yêu cầu ghi bằng profile cũ | Client/config chọn profile chỉ đọc lịch sử | Từ chối, không tạo dữ liệu cũ mới |
-| Profile không biết | Metadata chọn một tên tùy ý | Không dùng mặc định hoặc thử tuần tự nhiều thuật toán |
-| Provider thiếu | Không có implementation được phê duyệt | Lỗi có kiểm soát, không fallback |
-| Xác thực ciphertext lỗi | Tag hoặc context bị sửa | Không thử như legacy và không phát plaintext |
-| Đọc cũ đúng scope | Worker được cấp quyền, record đủ điều kiện | Đọc theo policy và chuyển sang profile mới |
-| Đọc cũ sai scope | User thường hoặc dataset không đủ điều kiện | Không biến adapter thành dịch vụ giải mã tùy ý |
-| Migration bị ngắt | Lỗi trước hoặc trong cập nhật record | Không có envelope nửa cũ nửa mới |
-| Chạy lại migration | Record đã được chuyển hoặc từng lỗi | Không làm hỏng dữ liệu, tiến độ đáng tin |
-| Ghi đồng thời | User sửa record trong lúc migrate | Không ghi đè version mới bằng bản cũ |
-| Chỉ rewrap key | KEK đổi nhưng payload vẫn profile cũ | Phát hiện chưa đáp ứng mục tiêu thay profile payload |
-| TLS yếu | Client chỉ đề nghị cơ chế bị cấm | Không đàm phán; có bằng chứng lý do và ca dương đối chứng |
-| Host/đường phụ | Endpoint beta, nội bộ hoặc outbound trong scope | Policy nhất quán theo phạm vi đã phê duyệt |
-| Restore | Khôi phục backup và image theo quy trình | Đọc được dữ liệu cần giữ; không ghi profile đã ngừng |
-| Ngoại lệ hết hạn | Đến mốc hoặc thiếu phê duyệt hợp lệ | Không tiếp tục cho phép vô hạn |
-| Hủy key/adapter | Điều kiện retirement đã chốt | Không làm mất khả năng phục hồi còn bắt buộc |
+| Valid new write | Current profile, right keys and parameters | Creates data with right profile and consistent envelope |
+| Request write with old profile | Client/config selects historical-read-only profile | Rejected; no new legacy data created |
+| Unknown profile | Metadata chooses an arbitrary name | Does not use defaults or try algorithms sequentially |
+| Missing provider | Approved implementation absent | Controlled error, no fallback |
+| Ciphertext authentication failure | Tag or context tampered | Does not retry as legacy and does not release plaintext |
+| Legacy read in scope | Authorized worker, eligible record | Reads per policy and migrates to new profile |
+| Legacy read out of scope | Regular user or ineligible dataset | Does not turn adapter into an arbitrary decryption service |
+| Interrupted migration | Error before or during record update | No half-old, half-new envelopes |
+| Rerun migration | Records already migrated or previously failed | Does not corrupt data; reliable progress tracking |
+| Concurrent write | User edits record during migration | Does not overwrite newer version with old copy |
+| Key rewrap only | KEK changed yet payload keeps old profile | Caught as failing payload-profile replacement goal |
+| Weak TLS | Client offers only banned mechanisms | No negotiation; reason evidence and positive control case |
+| Auxiliary hosts/paths | Beta, internal, or outbound in-scope endpoints | Policy consistent across approved scope |
+| Restore | Restore backups and images per runbook | Retained data readable; no writes under retired profile |
+| Expired exception | Reaches deadline or lacks valid approval | Never continues permitting indefinitely |
+| Destroy key/adapter | Finalized retirement criteria | Does not lose still-required recoverability |
 
-### 13.1. Không chỉ kiểm tra mã lỗi
+### 13.1. Do Not Check Only Error Codes
 
-Một request trả lỗi sau khi đã ghi dữ liệu bằng profile cũ vẫn vi phạm. Cần kiểm tra storage, envelope, queue và tác dụng phụ liên quan để chứng minh thao tác bị cấm không xảy ra.
+A request returning an error after already writing data with an old profile still violates the requirement. Inspect storage, envelopes, queues, and related side effects to prove banned operations did not happen.
 
-Tương tự, một job migrate báo thành công cần có số lượng theo profile, đối chiếu dữ liệu và tình trạng lỗi; không chỉ một log “done”. Kết quả quét không được coi là bằng chứng dữ liệu đã chuyển nếu nó chỉ kiểm tra nhãn profile.
+Similarly, a migration job reporting success needs counts by profile, data reconciliation, and error status—not just a `"done"` log. Scan results cannot serve as proof data migrated if they check only profile labels.
 
-### 13.2. Round-trip không chứng minh an toàn
+### 13.2. Round-Trips Do Not Prove Security
 
-Một thuật toán yếu hoặc mode sai vẫn có thể vượt ca `decrypt(encrypt(P)) == P`. Cần kiểm tra từ chối cơ chế ngoài policy, tính toàn vẹn, binding ngữ cảnh và các điều kiện key/nonce của profile mục tiêu.
+A weak algorithm or wrong mode can still pass `decrypt(encrypt(P)) == P`. Test rejection of out-of-policy mechanisms, integrity, context binding, and key/nonce conditions of the target profile.
 
-Đối với dữ liệu legacy, ca đọc được không tự chứng minh nội dung có provenance đáng tin. Bằng chứng migration phải ghi rõ giới hạn niềm tin của nguồn cũ và các kiểm tra bổ sung đã được thực hiện.
+For legacy data, readability does not prove content carries trusted provenance. Migration evidence must clearly state trust limits of old sources and additional checks performed.
 
-### 13.3. Nghiệm thu theo môi trường và release
+### 13.3. Accept by Environment and Release
 
-Một bản test tại máy phát triển không chứng minh provider, policy file, image và listener production giống nhau. Hồ sơ cần gắn kết quả với release, môi trường, endpoint và phạm vi dữ liệu.
+A test on a developer laptop does not prove production providers, policy files, images, and listeners match. Records must bind results to releases, environments, endpoints, and data scope.
 
-Nếu có yêu cầu xác nhận module, phải kiểm tra đúng module/version và chế độ sử dụng; một thuật toán hiện đại không tự làm runtime đạt yêu cầu đó. Nếu không có yêu cầu này, cũng không nên tự gắn nhãn chứng nhận từ một kết quả kiểm thử chức năng.
+If module validation is required, verify the exact module/version and operating mode; a modern algorithm does not automatically make a runtime compliant. If no such requirement exists, never attach certification labels based on functional test results either.
 
-## 14. Quan sát sau chuyển đổi mà không lộ dữ liệu
+## 14. Post-Transition Observability Without Exposing Data
 
-Telemetry có thể ghi profile ID, purpose, loại thao tác, quyết định cho phép/từ chối và release. Không ghi plaintext, raw key, password hoặc verifier chỉ để biết một đường legacy còn được gọi.
+Telemetry can record profile ID, purpose, operation type, allow/deny decision, and release. Do not log plaintext, raw keys, passwords, or verifiers merely to learn whether a legacy path is still called.
 
-Các chỉ số có ích:
+Useful metrics:
 
-- Số thao tác tạo mới bằng profile đã ngừng, kỳ vọng bằng không trong scope.
-- Số bản ghi theo profile và số bản ghi chưa xác định định dạng.
-- Số lần đọc legacy theo worker hoặc đường được phép.
-- Số trường hợp fallback bị chặn và lý do cấu hình.
-- Số kết nối bị từ chối do profile ngoài policy.
-- Số ngoại lệ chưa hết hạn, quá hạn hoặc chưa có owner.
+- New-creation operations using retired profiles, expected zero in scope.
+- Record counts by profile and records of undetermined format.
+- Legacy reads by worker or authorized path.
+- Blocked fallback instances and configuration reasons.
+- Connections rejected for out-of-policy profiles.
+- Unexpired, overdue, or ownerless exceptions.
 
-Mẫu số và độ bao phủ phải rõ. “Không quan sát thấy v1 trong một ngày” không chứng minh không còn job tháng, backup hoặc host phụ sử dụng nó. Cần liên kết telemetry với inventory và cửa sổ quan sát.
+Denominators and coverage must be clear. "Saw no v1 in one day" does not prove no monthly jobs, backups, or auxiliary hosts still use it. Link telemetry to inventories and observation windows.
 
-Không đưa key ID, tenant tùy ý hoặc ciphertext vào nhãn metric không có giới hạn vì có thể làm tăng cardinality và lộ metadata không cần thiết. Bằng chứng chi tiết nên được giữ ở nơi có quyền truy cập thích hợp.
+Do not put key IDs, arbitrary tenants, or ciphertexts into unbounded metric labels, as doing so inflates cardinality and exposes unnecessary metadata. Keep detailed evidence in locations with appropriate access controls.
 
-## 15. Ngoại lệ phải có đường thoát
+## 15. Exceptions Must Have an Exit Path
 
-Một tích hợp chưa thể nâng cấp ngay có thể cần quyết định ngoại lệ có thẩm quyền. Hồ sơ tối thiểu nên có:
+An integration unable to upgrade immediately may require an authorized exception decision. Minimal records should contain:
 
-| Thành phần | Nội dung cần chốt |
+| Component | Content to lock down |
 | --- | --- |
-| Lý do | Phụ thuộc nào đang cản trở thay đổi? |
-| Phạm vi | Service, endpoint, đối tác, dataset và thao tác nào? |
-| Rủi ro | Tài sản nào chịu ảnh hưởng và giả định bảo vệ nào giảm? |
-| Biện pháp bù | Cách ly mạng, giới hạn dữ liệu/quyền hoặc môi trường chuyển đổi riêng |
-| Owner | Ai chịu trách nhiệm và ai chấp nhận rủi ro? |
-| Thời hạn | Mốc xem xét, hết hạn và hành vi khi hết hạn |
-| Kế hoạch thoát | Bước nâng cấp, thay thế hoặc ngừng tích hợp |
+| Reason | Which dependency is blocking the change? |
+| Scope | Which services, endpoints, partners, datasets, and operations? |
+| Risk | Which assets are affected and which protection assumptions degrade? |
+| Compensating controls | Network isolation, data/permission limits, or dedicated transition environment |
+| Owner | Who is accountable and who accepts the risk? |
+| Expiration | Review milestone, expiration, and behavior upon expiration |
+| Exit plan | Upgrade, replacement, or integration decommissioning steps |
 
-Ngoại lệ không được biến thành bật lại cơ chế cũ toàn cục. Một gateway chuyển đổi có thể giới hạn phạm vi tương thích nhưng không làm hop legacy tự trở nên mạnh; phải đánh giá và bảo vệ ranh giới còn yếu đó một cách trung thực.
+Exceptions must never turn into globally re-enabling old mechanisms. A translation gateway can bound compatibility scope without making the legacy hop strong; honestly evaluate and protect that remaining weak boundary.
 
-Khi có dấu hiệu khai thác hoặc mất khóa, ưu tiên ứng phó theo tài sản và phạm vi ảnh hưởng. Đổi thuật toán không khôi phục bí mật của dữ liệu có thể đã bị đọc, và đổi key không sửa mode hoặc nonce nếu nguyên nhân vẫn còn.
+When signs of exploitation or key loss appear, prioritize responding by asset and impact scope. Swapping algorithms does not restore confidentiality to data that may already have been read, and swapping keys does not fix modes or nonces if root causes persist.
 
-## 16. Một hồ sơ yêu cầu gọn cho retirement mật mã
+## 16. A Concise Requirements Record for Cryptographic Retirement
 
 ```text
-Tài sản: dữ liệu được bảo vệ, credential và kết nối trong scope.
-Đe dọa: tiếp tục dùng profile không còn phù hợp; downgrade;
-        giữ phụ thuộc legacy không được quản lý hoặc mất dữ liệu khi migrate.
+Assets: protected data, credentials, and in-scope connections.
+Threats: continued use of unsuitable profiles; downgrades;
+         retaining unmanaged legacy dependencies; or losing data during migration.
 
-Chính sách:
-  - Mọi purpose dùng profile hiện hành đã phê duyệt.
-  - Trạng thái tạo mới và đọc lịch sử được tách rõ.
-  - Metadata không cho client chọn thuật toán/key tùy ý.
-  - Không hạ cấp ngoài policy khi lỗi hoặc không tương thích.
+Policy:
+  - Every purpose uses an approved current profile.
+  - New-creation and historical-read states are clearly separated.
+  - Metadata never lets clients choose algorithms/keys arbitrarily.
+  - No out-of-policy downgrade on error or incompatibility.
 
-Chuyển đổi:
-  - Có inventory source/config/runtime/dữ liệu/backup.
-  - Migration có quyền, nguồn dữ liệu, version và giới hạn tài nguyên.
-  - Không chỉ đổi nhãn hoặc rewrap key khi payload cần re-encrypt.
-  - Restore và rollback không tái tạo ghi yếu ngoài policy.
+Transition:
+  - Inventory exists across source/config/runtime/data/backups.
+  - Migrations carry defined permissions, data sources, versions, and resource limits.
+  - Never merely change labels or rewrap keys when payloads need re-encryption.
+  - Restores and rollbacks never recreate out-of-policy weak writes.
 
-Hoàn thành:
-  - Không còn tạo bảo vệ mới bằng profile đã ngừng trong scope.
-  - Dữ liệu và khả năng phục hồi được kiểm chứng theo policy.
-  - Adapter/key/ngoại lệ cũ được xử lý theo điều kiện retirement.
-  - Có bằng chứng runtime và owner duy trì danh mục.
+Completion:
+  - No new protection created using retired profiles within scope.
+  - Data and recoverability verified per policy.
+  - Old adapters/keys/exceptions handled per retirement criteria.
+  - Runtime evidence and catalog-maintaining owner exist.
 ```
 
-Không dùng thuật toán lỗi thời là một quá trình kiểm soát cách tạo bảo vệ mới, xử lý lịch sử và loại bỏ phụ thuộc cũ có bằng chứng. Khi yêu cầu gắn với purpose, trạng thái sử dụng và điều kiện phục hồi, hệ thống có thể nâng mức bảo vệ mà không chỉ che một từ khóa hoặc vô tình làm mất dữ liệu cần giữ.
+Not using obsolete algorithms is a process controlling how new protection is created, history is handled, and old dependencies are retired with evidence. When requirements tie to purpose, usage state, and recovery criteria, systems can elevate protection without merely masking a keyword or accidentally losing data that must be retained.

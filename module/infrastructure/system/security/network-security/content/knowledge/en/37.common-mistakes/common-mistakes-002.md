@@ -1,227 +1,227 @@
-# Mở port để xử lý sự cố rồi quên đóng
+# Opening Ports to Troubleshoot Incidents and Forgetting to Close Them
 
-Trong vận hành bảo mật mạng, một sự cố kết nối đôi khi được xử lý bằng cách mở tạm cổng trên firewall, security group, router hoặc host firewall. Nếu thay đổi này không có **thời hạn và cơ chế thu hồi**, quyền tạm thời có thể tồn tại nhiều tuần hoặc nhiều tháng sau khi sự cố đã kết thúc. Đó là một lỗi cấu hình phổ biến, đặc biệt nguy hiểm với cổng quản trị, cơ sở dữ liệu và các dịch vụ vốn chỉ dành cho mạng nội bộ.
+In network security operations, a connectivity incident is sometimes resolved by temporarily opening a port on a firewall, security group, router, or host firewall. If this change has no **expiration and revocation mechanism**, temporary access can persist for weeks or months after the incident has ended. This is a common misconfiguration, especially dangerous for management ports, databases, and services intended solely for internal networks.
 
-Bài học thuộc chương **Sai lầm thường gặp** của module **SECURITY_NETWORK_SECURITY**. Kiến thức về phân đoạn mạng, firewall, VPN, IDS/IPS, quản lý DNS, Wi-Fi và hạ tầng đám mây đều liên quan: một ngoại lệ tưởng chừng nhỏ có thể tạo đường vượt qua nhiều lớp phòng vệ đã thiết kế.
+This lesson belongs to the **Common Mistakes** chapter of the **SECURITY_NETWORK_SECURITY** module. Knowledge of network segmentation, firewalls, VPNs, IDS/IPS, DNS management, Wi-Fi, and cloud infrastructure all applies: a seemingly small exception can create a path bypassing multiple designed layers of defense.
 
-**Tình huống mở đầu:** Lúc 22:00, một kỹ sư không thể SSH đến máy chủ ứng dụng để khắc phục lỗi. Để xử lý nhanh, nhóm vận hành bổ sung rule cho phép TCP 22 từ `0.0.0.0/0` tới máy chủ. Đến 23:00, dịch vụ đã phục hồi; ticket được đánh dấu xong nhưng rule vẫn còn. Ngày hôm sau, cổng SSH vẫn có thể được tiếp cận từ Internet dù chỉ cần thiết trong một phiên bảo trì ngắn.
+**Opening scenario:** At 22:00, an engineer cannot SSH to an application server to troubleshoot an error. To resolve it quickly, the operations team adds a rule allowing TCP 22 from `0.0.0.0/0` to the server. By 23:00, the service has recovered; the ticket is marked resolved, yet the rule remains. The next day, the SSH port is still reachable from the Internet even though it was only needed for a brief maintenance session.
 
-Vấn đề không nằm ở việc thiết lập quyền tạm để hỗ trợ vận hành khi thật sự cần. Vấn đề là quyền đó **không được giới hạn đủ hẹp, không gắn vòng đời và không được xác minh đã thu hồi**.
+The problem is not setting up temporary access to support operations when genuinely required. The problem is that the access **is not scoped narrowly enough, is not tied to a lifecycle, and is not verified as revoked**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện sự khác nhau giữa **dịch vụ đang lắng nghe**, **port được policy cho qua** và **dịch vụ có thể tiếp cận từ một nguồn cụ thể**.
-2. Giải thích những con đường khiến một rule mở tạm trở thành bề mặt tấn công lâu dài.
-3. Thiết kế ngoại lệ mạng có **owner, ticket, phạm vi, thời hạn, điều kiện dừng, giám sát và rollback**.
-4. Chọn phương án khắc phục sự cố ít mở rộng quyền nhất, như VPN quản trị, bastion, console hoặc session manager.
-5. Đọc và kiểm chứng chính sách firewall, NAT, security group, host firewall, IPv4/IPv6 và các đường truy cập phụ.
-6. Thực hiện quy trình đóng cổng và **kiểm tra lại từ cả nguồn được phép lẫn không được phép**.
-7. Phát hiện ngoại lệ quá hạn bằng inventory, policy review, cảnh báo thay đổi và đối chiếu cấu hình.
-8. Lập báo cáo sự cố và bằng chứng đủ để cải thiện quy trình quản lý thay đổi.
+1. Distinguish between a **listening service**, a **port permitted by policy**, and a **service reachable from a specific source**.
+2. Explain the pathways by which a temporary open rule becomes a long-term attack surface.
+3. Design network exceptions with **owner, ticket, scope, expiration, stop conditions, monitoring, and rollback**.
+4. Choose the least-privilege troubleshooting option, such as management VPN, bastion, console, or session manager.
+5. Read and verify firewall policies, NAT, security groups, host firewalls, IPv4/IPv6, and secondary access paths.
+6. Execute a port-closure procedure and **re-test from both permitted and unauthorized sources**.
+7. Detect overdue exceptions through inventory, policy reviews, change alerts, and configuration reconciliation.
+8. Produce incident reports and evidence sufficient to improve change management processes.
 
-## 2. Hiểu đúng: “mở port” nghĩa là gì?
+## 2. Understanding Correctly: What Does "Opening a Port" Mean?
 
-Trong ngôn ngữ vận hành, “mở port” thường được dùng cho nhiều hành động kỹ thuật khác nhau. Phân biệt đúng giúp đánh giá chính xác rủi ro và chứng minh việc đã đóng.
+In operational language, "opening a port" is often used for several distinct technical actions. Distinguishing them accurately helps assess risk precisely and prove closure.
 
-| Hành động | Ví dụ | Hệ quả thực tế |
+| Action | Example | Practical Consequence |
 |---|---|---|
-| **Bật dịch vụ lắng nghe** | SSH daemon bind TCP 22; database bind TCP 5432 | Tiến trình có thể nhận kết nối trên địa chỉ/interface tương ứng |
-| **Thêm allow rule trên firewall** | Cho TCP 22 từ một subnet tới máy chủ | Lưu lượng phù hợp có thể đi qua điểm kiểm soát này |
-| **Mở security group/NSG** | Inbound TCP 3389 từ Internet tới NIC VM | Đường mạng ở lớp cloud cho phép theo scope rule |
-| **Cấu hình NAT/port forwarding** | Public TCP 8443 chuyển tới IP nội bộ TCP 443 | Tạo đường ánh xạ đến dịch vụ nội bộ |
-| **Xuất bản route/Ingress/load balancer** | Đưa backend nội bộ ra hostname công khai | Một endpoint có thể tiếp cận qua proxy/LB dù không có IP public trên máy |
-| **Cho phép cổng trên chính thiết bị** | Bật HTTPS management trên interface WAN của firewall | Tăng bề mặt **management plane**, khác với luồng chuyển tiếp |
-| **Tạo quyền truy cập VPN/ZTNA** | Nhóm hỗ trợ có quyền vào subnet/cổng đích | Mở thêm đường truy cập sau bước xác thực ban đầu |
+| **Starting a listening service** | SSH daemon binds TCP 22; database binds TCP 5432 | The process can accept connections on the corresponding address/interface |
+| **Adding an allow rule on a firewall** | Allowing TCP 22 from a subnet to a server | Matching traffic can pass through this control point |
+| **Opening a security group/NSG** | Inbound TCP 3389 from Internet to a VM NIC | The cloud-layer network path permits traffic per rule scope |
+| **Configuring NAT/port forwarding** | Public TCP 8443 forwarded to internal IP TCP 443 | Creates a mapping path to an internal service |
+| **Publishing a route/Ingress/load balancer** | Exposing an internal backend on a public hostname | An endpoint becomes reachable through a proxy/LB even without a public IP on the host |
+| **Allowing a port on the appliance itself** | Enabling HTTPS management on a firewall's WAN interface | Increases the **management plane** surface, distinct from transit forwarding |
+| **Creating VPN/ZTNA access** | Support group granted access to target subnet/port | Opens an additional access path after initial authentication |
 
-Một cổng “open” trong kết quả dò từ một nguồn cụ thể nghĩa là người thử nghiệm **quan sát được phản hồi** phù hợp với dịch vụ đang lắng nghe, theo điều kiện đo. Nó không chứng minh có thể truy cập cổng đó từ mọi nguồn. Tương tự, trạng thái “filtered” có thể do firewall, route hoặc mạng không hoạt động; chưa thể khẳng định đã đóng đúng bởi chính sách mong muốn.
+An "open" port in probe results from a specific source means the tester **observed a response** consistent with a listening service under the test conditions. It does not prove the port is reachable from every source. Likewise, a "filtered" state could be caused by a firewall, routing, or a down network; it cannot yet be confirmed as properly closed by the intended policy.
 
-**Ba lớp cần khớp khi kết luận:**
+**Three layers must align before concluding:**
 
-1. **Listener:** dịch vụ lắng nghe trên IP/interface nào?
-2. **Reachability:** đường mạng, NAT, VPN, LB và các luật truy cập có cho phép nguồn cụ thể kết nối tới listener?
-3. **Authentication/authorization:** nếu kết nối tới được, ai có quyền sử dụng chức năng bên trong?
+1. **Listener:** which IP/interface is the service listening on?
+2. **Reachability:** do routing, NAT, VPN, LB, and access rules allow the specific source to connect to the listener?
+3. **Authentication/authorization:** if the connection succeeds, who has permission to use the functions inside?
 
-Bảo vệ mạnh cần kết hợp cả ba. Đổi cổng SSH từ 22 sang một cổng cao hơn không làm dịch vụ tự trở nên an toàn, cũng không thay thế giới hạn nguồn hoặc xác thực.
+Strong protection requires combining all three. Changing the SSH port from 22 to a higher port does not automatically make the service secure, nor does it replace source restrictions or authentication.
 
-## 3. Vì sao rule tạm bị bỏ quên?
+## 3. Why Are Temporary Rules Forgotten?
 
-### 3.1. Áp lực xử lý sự cố
+### 3.1. Incident Response Pressure
 
-Khi dịch vụ đang lỗi, nhóm trực có xu hướng tối ưu cho **thời gian khôi phục**. Nếu chưa xác định nguyên nhân, họ có thể mở rộng nguồn, cổng hoặc đích để “loại trừ firewall”. Sau khi dịch vụ hoạt động lại, khâu khôi phục chính sách bị bỏ qua vì không nằm trong checklist đóng ticket.
+When a service is failing, on-call teams tend to optimize for **time to recovery**. If the root cause is not yet identified, they may widen sources, ports, or destinations to "rule out the firewall." Once the service works again, policy restoration is skipped because it is not on the ticket-closure checklist.
 
-Ví dụ thường thấy:
+Common examples:
 
-- Mở SSH/RDP để nhà cung cấp truy cập trực tiếp, nhưng không thu hồi sau bảo trì.
-- Tạm cho toàn bộ mạng VPN nhân viên tới cổng quản trị, sau đó quên hạn chế lại.
-- Mở TCP 443 tới giao diện quản trị firewall trên WAN vì VPN quản trị đang lỗi.
-- Mở rộng rule database từ một application subnet thành `any` để kiểm thử kết nối.
-- Tắt tạm inspection/WAF hoặc thay đổi IPS sang chế độ bypass, nhưng chỉ đóng ticket ứng dụng và bỏ quên thay đổi bảo mật.
+- Opening SSH/RDP for direct vendor access, then failing to revoke after maintenance.
+- Temporarily allowing the entire employee VPN network to management ports, then forgetting to restrict it again.
+- Opening TCP 443 to the firewall management interface on WAN because the admin VPN is down.
+- Widening a database rule from one application subnet to `any` to test connectivity.
+- Temporarily disabling inspection/WAF or switching IPS to bypass mode, then closing only the application ticket and forgetting the security change.
 
-### 3.2. Sai lệch giữa các hệ thống quản lý
+### 3.2. Divergence Between Management Systems
 
-Một rule được tạo bằng giao diện web khẩn cấp trong khi hạ tầng chính dùng IaC có thể không xuất hiện trong yêu cầu thay đổi ban đầu. Một security group đã sửa trực tiếp trong console có thể khác cấu hình Terraform. Một firewall có HA pair, nhiều policy package hoặc rule ở nhiều zone khiến đội vận hành chỉ đóng **một bản sao** của quyền mở.
+A rule created in an emergency web UI while primary infrastructure uses IaC may not appear in the original change request. A security group edited directly in the console can diverge from Terraform configuration. A firewall with an HA pair, multiple policy packages, or rules across multiple zones can cause operations to close only **one copy** of the open permission.
 
-Các nguồn gây trôi cấu hình (*configuration drift*) có thể là:
+Sources of configuration drift can include:
 
-- Thao tác thủ công không được ghi nhận trong Git/IaC.
-- Quyền cấp qua nhóm IAM/SG hoặc object group mà người xử lý không nhận ra.
-- Rule NAT, local-in policy, ACL hoặc host firewall tồn tại độc lập.
-- Một đường IPv6, VPN site-to-site hoặc private endpoint chưa nằm trong kiểm kê.
-- Rule đã disable ở một node nhưng node còn lại vẫn có hiệu lực.
+- Manual operations not recorded in Git/IaC.
+- Permissions granted through IAM/SG groups or object groups that the responder overlooks.
+- Independent NAT rules, local-in policies, ACLs, or host firewalls.
+- An IPv6 path, site-to-site VPN, or private endpoint missing from inventory.
+- A rule disabled on one node while the peer node still enforces it.
 
-### 3.3. Không có chủ sở hữu và thời gian hết hạn
+### 3.3. Lack of Owner and Expiration Time
 
-Một ticket ghi “mở tạm port 22” là quá thiếu dữ liệu. Không biết **cho ai**, **đến đâu**, **trong bao lâu**, **ai thu hồi** và **cách kiểm tra** thì người đến ca sau khó kết thúc công việc an toàn.
+A ticket saying "temporarily open port 22" provides far too little data. Without knowing **for whom**, **to where**, **for how long**, **who revokes it**, and **how to verify**, the next shift engineer cannot safely wrap up the work.
 
-**Nguyên nhân gốc rễ:** ngoại lệ được quản lý như một thao tác cấu hình đơn lẻ thay vì một **quyền có vòng đời** gồm tạo → sử dụng → hết hạn → thu hồi → kiểm chứng.
+**Root cause:** exceptions are managed as isolated configuration actions rather than **permissions with a lifecycle**: create → use → expire → revoke → verify.
 
-## 4. Tác động an ninh và phạm vi rủi ro
+## 4. Security Impact and Risk Scope
 
-### 4.1. Tăng bề mặt tấn công
+### 4.1. Expanding the Attack Surface
 
-Một cổng được phép truy cập từ nguồn ngoài dự kiến có thể tạo cơ hội cho:
+A port reachable from unintended sources can create opportunities for:
 
-- Dò tìm dịch vụ và phiên bản phần mềm đang lắng nghe.
-- Thử thông tin xác thực bị lộ hoặc đoán mật khẩu.
-- Khai thác lỗ hổng chưa vá trong SSH, RDP, VPN, web admin, API hoặc database.
-- Truy cập trái phép bằng tài khoản nhà thầu còn hiệu lực.
-- Di chuyển ngang từ mạng người dùng hoặc mạng đối tác vào vùng quản trị và dữ liệu.
-- Gửi lưu lượng quá mức vào dịch vụ thiếu rate limit hoặc nguồn lực kiểm soát.
+- Discovering listening services and software versions.
+- Trying leaked credentials or guessing passwords.
+- Exploiting unpatched vulnerabilities in SSH, RDP, VPN, web admin, APIs, or databases.
+- Unauthorized access using still-valid contractor accounts.
+- Lateral movement from user or partner networks into management and data zones.
+- Sending excessive traffic to services lacking rate limiting or resource controls.
 
-Không phải **mọi port mở đều đã bị khai thác**, và không phải một số port nhất định tự động là lỗ hổng. Rủi ro phụ thuộc loại dịch vụ, phiên bản, khả năng khai thác, xác thực, nguồn được phép, khả năng phát hiện và giá trị tài sản.
+Not **every open port has been exploited**, and specific port numbers are not automatically vulnerabilities. Risk depends on service type, version, exploitability, authentication, permitted sources, detection capability, and asset value.
 
-### 4.2. Ví dụ các cổng nhạy cảm
+### 4.2. Examples of Sensitive Ports
 
-| Dịch vụ | Cổng thường gặp | Vì sao cần thận trọng khi mở tạm |
+| Service | Common Port | Why Caution Is Needed When Opening Temporarily |
 |---|---|---|
-| SSH | TCP 22 | Bề mặt truy cập shell/quản trị; cần giới hạn nguồn và danh tính |
-| RDP | TCP/UDP 3389 tùy triển khai | Truy cập phiên desktop và tài nguyên hệ thống |
-| Web quản trị | TCP 443, 8443 hoặc cổng riêng | Có thể cho phép thay đổi cấu hình thiết bị |
-| PostgreSQL | TCP 5432 | Giao diện cơ sở dữ liệu thường chỉ cần từ ứng dụng |
-| MySQL | TCP 3306 | Dữ liệu và quyền thực thi truy vấn |
-| Redis | TCP 6379 theo cấu hình thường gặp | Dịch vụ cache có thể lưu thông tin nhạy cảm, cần auth/TLS/policy |
-| SNMP | UDP 161 | Thu thập trạng thái; dùng SNMPv3, allowlist collector |
-| DNS | UDP/TCP 53 | Có thể là dịch vụ **phải phục vụ nhiều nguồn**; cần tách resolver/authoritative và quản trị |
-| VPN | Cổng tùy sản phẩm, ví dụ UDP 500/4500 cho IPsec NAT-T | Dịch vụ truy cập từ xa và bảo mật đường hầm; không thay đổi tùy tiện |
-| Debug/metrics | Cổng do app cấu hình | Endpoint nội bộ có thể lộ dữ liệu cấu hình/trace/health |
+| SSH | TCP 22 | Shell/admin access surface; requires source and identity restrictions |
+| RDP | TCP/UDP 3389 depending on deployment | Desktop session and system resource access |
+| Web management | TCP 443, 8443, or custom port | May allow modifying appliance configuration |
+| PostgreSQL | TCP 5432 | Database interface typically needed only by applications |
+| MySQL | TCP 3306 | Data and query execution privileges |
+| Redis | TCP 6379 in common configs | Cache service may store sensitive data; requires auth/TLS/policy |
+| SNMP | UDP 161 | Status collection; use SNMPv3 and collector allowlists |
+| DNS | UDP/TCP 53 | May be a service that **must serve many sources**; separate resolver/authoritative and admin |
+| VPN | Product-specific ports, e.g., UDP 500/4500 for IPsec NAT-T | Remote access and tunnel security service; do not modify arbitrarily |
+| Debug/metrics | App-configured ports | Internal endpoints can leak config/trace/health data |
 
-**Chú ý:** các số cổng chỉ là ví dụ phổ biến, không đủ để kết luận chức năng thực tế. Ứng dụng có thể đổi cổng, dùng proxy hoặc gom nhiều route ở TCP 443. Đánh giá phải dựa trên **dịch vụ thực**, không chỉ danh sách số port.
+**Note:** port numbers are common examples only and are not enough to determine actual function. Applications can change ports, use proxies, or multiplex routes over TCP 443. Assessments must be based on the **actual service**, not just a list of port numbers.
 
-### 4.3. Rủi ro theo đường đi
+### 4.3. Path-Based Risk
 
 ```mermaid
 flowchart LR
-    X["Internet / mạng đối tác"] --> E["Router / WAN firewall"]
-    U["VPN người dùng"] --> E
+    X["Internet / partner network"] --> E["Router / WAN firewall"]
+    U["User VPN"] --> E
     E --> N["NAT / Load balancer / proxy"]
     N --> H["Host firewall"]
     H --> A["SSH / Web admin / DB"]
-    M["Bastion được duyệt"] --> E
-    S["SIEM / giám sát"] -.-> E
+    M["Approved bastion"] --> E
+    S["SIEM / monitoring"] -.-> E
     S -.-> H
     S -.-> A
 ```
 
-Nếu firewall WAN đã chặn nguồn ngoài nhưng host firewall vẫn mở TCP 22, điều đó có thể phù hợp với yêu cầu quản trị **chỉ qua bastion**. Tuy nhiên, nếu NAT hay VPN tạo đường khác, policy ở firewall WAN không phải là lớp bảo vệ duy nhất.
+If the WAN firewall blocks external sources while the host firewall still opens TCP 22, that may align with an administrative requirement **only via bastion**. However, if NAT or VPN creates an alternate path, the WAN firewall policy is not the sole protective layer.
 
-Cần phân biệt **đường đến thiết bị firewall** (*local-in*, management plane) với **đường đi qua firewall** (*forward/transit*). Chặn transit từ WAN vào server không nhất thiết đóng web admin của chính firewall trên IP WAN.
+Distinguish **paths to the firewall appliance itself** (*local-in*, management plane) from **paths through the firewall** (*forward/transit*). Blocking transit from WAN to a server does not necessarily close the firewall's own web admin on the WAN IP.
 
-## 5. Phạm vi mở quyền nên được mô tả như thế nào?
+## 5. How Should Access Scope Be Described?
 
-Một ngoại lệ phải có tối thiểu **nguồn, đích, dịch vụ, hành động, thời hạn, mục đích, owner và cách kiểm chứng**.
+An exception must include at minimum **source, destination, service, action, expiration, purpose, owner, and verification method**.
 
-### 5.1. Ví dụ xấu và tốt hơn
+### 5.1. Bad vs. Better Example
 
-Giả sử cần khắc phục một máy chủ nội bộ `10.20.30.12`:
+Suppose troubleshooting is required on an internal server `10.20.30.12`:
 
-| Thành phần | Rule mở rộng quá mức | Rule giới hạn có thể kiểm soát |
+| Component | Overly Broad Rule | Controllable Restricted Rule |
 |---|---|---|
-| Nguồn | `0.0.0.0/0` | Bastion `10.20.10.10/32` |
-| Đích | Toàn subnet `10.20.30.0/24` | Một host `10.20.30.12/32` |
-| Dịch vụ | `any` | TCP 22 |
-| Hành động | Allow vô thời hạn | Allow có thời hạn và ticket |
-| Danh tính | Tài khoản chia sẻ lâu dài | Tài khoản cá nhân/được cấp tạm, MFA tại VPN/bastion khi hỗ trợ |
-| Quan sát | Không bật log | Log truy cập, rule hit, cảnh báo khi có nguồn lạ |
-| Thu hồi | Không có người chịu trách nhiệm | Owner cụ thể; hết hạn và bước xác minh đóng |
+| Source | `0.0.0.0/0` | Bastion `10.20.10.10/32` |
+| Destination | Entire subnet `10.20.30.0/24` | Single host `10.20.30.12/32` |
+| Service | `any` | TCP 22 |
+| Action | Indefinite allow | Time-bound allow tied to ticket |
+| Identity | Long-lived shared account | Individual/temporarily provisioned account, MFA at VPN/bastion when supported |
+| Visibility | Logging disabled | Access logs, rule hits, alerts on unexpected sources |
+| Revocation | No accountable owner | Named owner; expiry and closure verification step |
 
-Địa chỉ trong bảng là ví dụ nội bộ giả lập. Với địa chỉ nguồn đi qua VPN/NAT, phải dùng **địa chỉ nguồn mà thiết bị chặn thực sự nhìn thấy**; không mặc định IP laptop bên ngoài sẽ đi nguyên vẹn tới host.
+Addresses in the table are simulated internal examples. For source addresses passing through VPN/NAT, use **the source address actually seen by the enforcing device**; do not assume an external laptop's IP reaches the host unchanged.
 
-### 5.2. Mở đúng thời gian
+### 5.2. Time-Bounded Opening
 
-Ngoại lệ “đến khi xử lý xong” không phải thời hạn vận hành rõ ràng. Nên ghi thời điểm UTC, ví dụ `expires_at_utc: 2026-12-01T02:00:00Z`, người giám sát và hành động khi hết hạn.
+An exception reading "until resolved" is not a clear operational expiration. Record a UTC timestamp, e.g. `expires_at_utc: 2026-12-01T02:00:00Z`, the responsible monitor, and the action at expiry.
 
-Tốt nhất **quy trình cấp quyền gắn luôn lịch thu hồi**. Nếu nền tảng không hỗ trợ TTL native, dùng job/IaC automation có owner, quyền hạn và cơ chế cảnh báo; không giả định firewall, security group hay ACL mặc nhiên tự xóa rule ở thời điểm hết hạn chỉ vì mô tả rule có trường “expires”.
+Ideally, **the provisioning workflow binds the revocation schedule upfront**. If the platform does not support native TTL, use a scheduled job/IaC automation with an owner, permissions, and alerting; do not assume a firewall, security group, or ACL automatically deletes a rule at expiration simply because the rule description contains an "expires" field.
 
-### 5.3. Mở đúng đường quản trị
+### 5.3. Opening the Proper Administrative Path
 
-Khi phải truy cập SSH/RDP, ưu tiên các đường đã thiết kế:
+When SSH/RDP access is required, prefer pre-designed paths:
 
-1. Console hoặc out-of-band (OOB) khi cần thao tác cứu hộ.
-2. VPN quản trị hoặc ZTNA với MFA, chính sách danh tính và thiết bị.
-3. Bastion/jump host có IP cố định, quyền tối thiểu, audit.
-4. Cloud session-management service không cần mở inbound SSH/RDP khi được triển khai phù hợp.
-5. Ngoại lệ trực tiếp từ IP nguồn cụ thể chỉ khi không có phương án hợp lệ khác và đã được duyệt.
+1. Console or out-of-band (OOB) when rescue operations are required.
+2. Management VPN or ZTNA with MFA, identity, and device policies.
+3. Bastion/jump host with a fixed IP, least privilege, and auditing.
+4. Cloud session-management service requiring no inbound SSH/RDP when properly deployed.
+5. Direct exception from a specific source IP only when no valid alternative exists and it has been approved.
 
-Không cho phép mọi nhân viên trên VPN vào mạng quản trị chỉ vì một kỹ sư cần xử lý một server. Cũng không coi một IP trong allowlist là bằng chứng về danh tính người thực hiện.
+Do not allow every employee on the VPN into the management network just because one engineer needs to fix one server. Nor should an allowlisted IP be treated as proof of the actor's identity.
 
-## 6. Thiết kế ngoại lệ theo vòng đời
+## 6. Lifecycle-Based Exception Design
 
-### 6.1. Trạng thái đề xuất
+### 6.1. Recommended States
 
 ```mermaid
 flowchart TD
-    A["Có sự cố / nhu cầu bảo trì"] --> B["Xác định luồng tối thiểu cần mở"]
-    B --> C["Phê duyệt, owner, hạn hết hiệu lực, rollback"]
-    C --> D["Áp rule hẹp và ghi nhật ký"]
-    D --> E["Kiểm thử đường cần thiết; giám sát"]
-    E --> F{"Đã xong hoặc đến hạn?"}
-    F -->|"Chưa, còn lý do"| G["Đánh giá gia hạn có phê duyệt và hạn mới"]
+    A["Incident / maintenance need"] --> B["Identify minimum flow to open"]
+    B --> C["Approval, owner, expiry, rollback"]
+    C --> D["Apply narrow rule and log"]
+    D --> E["Test required path; monitor"]
+    E --> F{"Completed or expired?"}
+    F -->|"No, valid reason remains"| G["Evaluate extension with approval and new expiry"]
     G --> E
-    F -->|"Có"| H["Thu hồi ngoại lệ theo điểm thực thi"]
-    H --> I["Xác minh đường cấm và đường hợp lệ"]
-    I --> J{"Đã đóng đúng?"}
-    J -->|"Không"| K["Điều tra drift/NAT/IPv6/session, khắc phục"]
+    F -->|"Yes"| H["Revoke exception across enforcement points"]
+    H --> I["Verify prohibited and valid paths"]
+    I --> J{"Closed properly?"}
+    J -->|"No"| K["Investigate drift/NAT/IPv6/sessions, remediate"]
     K --> I
-    J -->|"Có"| L["Cập nhật ticket, inventory và bằng chứng"]
+    J -->|"Yes"| L["Update ticket, inventory, and evidence"]
 ```
 
-Các trạng thái hữu ích: `REQUESTED` → `APPROVED` → `ACTIVE` → `EXPIRING` → `REVOKED` → `VERIFIED_CLOSED`. Nếu chưa rõ ảnh hưởng hoặc không thu được log, dùng trạng thái `INVESTIGATE` thay vì vội xác nhận đã đóng.
+Useful states: `REQUESTED` → `APPROVED` → `ACTIVE` → `EXPIRING` → `REVOKED` → `VERIFIED_CLOSED`. If the impact is unclear or logs cannot be obtained, use `INVESTIGATE` instead of prematurely confirming closure.
 
-### 6.2. Biểu mẫu yêu cầu ngoại lệ tối thiểu
+### 6.2. Minimum Exception Request Form
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 |---|---|---|
-| `change_id` | Liên kết ticket | `INC-2026-042` |
-| `asset_id` / `zone` | Xác định tài sản/vùng | `app-node-12 / application` |
-| `source` | Nguồn **tại điểm áp rule** | `10.20.10.10/32` |
-| `destination` | IP/service đích | `10.20.30.12/32` |
-| `protocol` / `port` | Giới hạn cổng thực sự cần | `tcp / 22` |
-| `purpose` | Sự cố và lệnh xử lý dự kiến | “Kiểm tra lỗi dịch vụ sau deploy” |
-| `owner` / `approver` | Trách nhiệm thực hiện/phê duyệt | `network-ops / security-oncall` |
-| `valid_from_utc` | Thời điểm bắt đầu | `2026-12-01T00:00:00Z` |
-| `expires_at_utc` | Thời điểm hết hạn | `2026-12-01T02:00:00Z` |
-| `enforcement_points` | Các lớp cần thay và kiểm lại | Firewall policy, host ACL |
-| `monitoring_ref` | Dashboard/log cần theo dõi | Rule hit + AAA audit |
-| `rollback_ref` | Thao tác phục hồi cấu hình | `RBK-2026-042` |
-| `verification_ref` | Bằng chứng đã thu hồi | `TEST-2026-042` |
+| `change_id` | Link to ticket | `INC-2026-042` |
+| `asset_id` / `zone` | Identify asset/zone | `app-node-12 / application` |
+| `source` | Source **at the rule enforcement point** | `10.20.10.10/32` |
+| `destination` | Target IP/service | `10.20.30.12/32` |
+| `protocol` / `port` | Restrict to actually required port | `tcp / 22` |
+| `purpose` | Incident and planned remediation commands | "Check service error after deploy" |
+| `owner` / `approver` | Implementation/approval accountability | `network-ops / security-oncall` |
+| `valid_from_utc` | Start timestamp | `2026-12-01T00:00:00Z` |
+| `expires_at_utc` | Expiration timestamp | `2026-12-01T02:00:00Z` |
+| `enforcement_points` | Layers to modify and re-verify | Firewall policy, host ACL |
+| `monitoring_ref` | Dashboard/logs to watch | Rule hit + AAA audit |
+| `rollback_ref` | Configuration restoration procedure | `RBK-2026-042` |
+| `verification_ref` | Proof of revocation | `TEST-2026-042` |
 
-**Không** đưa mật khẩu, private key, API token hoặc dữ liệu cấu hình bí mật vào ticket. Chỉ dùng tham chiếu tới nơi lưu trữ có kiểm soát.
+**Do not** put passwords, private keys, API tokens, or secret configuration data into tickets. Use only references to controlled storage.
 
-### 6.3. Cơ chế kiểm soát bắt buộc trong quy trình
+### 6.3. Mandatory Controls in the Workflow
 
-- **Người yêu cầu** giải thích sự cố và nhu cầu thật.
-- **Người phê duyệt** đánh giá phạm vi và chấp nhận ngoại lệ trong cửa sổ ngắn.
-- **Người triển khai** ghi đầy đủ rule ID, cấu hình trước/sau và nơi áp dụng.
-- **Hệ thống giám sát** kiểm tra hạn hết hiệu lực, sự kiện quản trị và hành vi kết nối.
-- **Người đóng ticket** xác minh rule đã được thu hồi; không chỉ xác minh ứng dụng hết lỗi.
+- **Requestor** explains the incident and actual requirement.
+- **Approver** reviews scope and approves the exception for a short window.
+- **Implementer** records full rule IDs, before/after configuration, and deployment locations.
+- **Monitoring system** tracks expiration, administrative events, and connection behavior.
+- **Ticket closer** verifies the rule has been revoked; not merely that the application error stopped.
 
-Ở nhóm nhỏ, một người có thể kiêm nhiều vai trò nếu quy trình cho phép, nhưng thay đổi nhạy cảm nên có cơ chế kiểm tra độc lập, nhất là với cổng quản trị hoặc dữ liệu quan trọng.
+In small teams, one person may wear multiple hats if allowed by process, but sensitive changes should have an independent check, especially for management ports or critical data.
 
-## 7. Ví dụ cấu hình dạng khai báo để quản lý quyền tạm
+## 7. Declarative Configuration Example for Managing Temporary Access
 
-Một bản ghi chính sách **minh họa**, không phải cú pháp áp trực tiếp cho thiết bị:
+An **illustrative** policy record, not syntax applied directly to a device:
 
 ```yaml
 exception_id: "TEMP-NET-2026-042"
@@ -229,7 +229,7 @@ change_ticket: "INC-2026-042"
 service_owner: "Application Operations"
 security_approver: "Security On-call"
 environment: "staging"
-purpose: "Kiểm tra SSH trong đợt khôi phục cấu hình"
+purpose: "SSH check during configuration recovery"
 enforcement:
   device: "segmentation-firewall"
   direction: "ingress-to-application-zone"
@@ -251,40 +251,40 @@ evidence:
 state: "APPROVED"
 ```
 
-Ví dụ YAML là **metadata** để quản lý vòng đời. Nó không tự thực thi deny hay tự xóa rule khi hết hạn. Việc thực thi cần hệ thống change/IaC/firewall orchestration tương ứng, quyền phân tách hợp lý và xác nhận kết quả đã áp dụng trên thiết bị thực.
+The YAML example is **metadata** for lifecycle management. It does not automatically enforce deny or delete the rule at expiry. Enforcement requires the corresponding change/IaC/firewall orchestration system, proper separation of duties, and confirmation that the result was applied on the actual device.
 
-### 7.1. Idempotency và xử lý lỗi của tự động thu hồi
+### 7.1. Idempotency and Error Handling in Automated Revocation
 
-Nếu tự động hóa đóng rule ở `expires_at_utc`, quy trình nên:
+If automating rule closure at `expires_at_utc`, the workflow should:
 
-1. Xác minh đúng **rule ID, policy version và ticket**, tránh xóa nhầm rule giống tên.
-2. Thực hiện revoke/idempotent update; nếu đã thu hồi thì ghi nhận đã đạt trạng thái mong muốn.
-3. Xác nhận cấu hình đã được commit và phân phối đến các node/thiết bị liên quan.
-4. Kiểm tra trạng thái đường truy cập sau thay đổi; nếu còn truy cập do một rule khác, không xác nhận đã đóng.
-5. Báo lỗi và nâng cấp cảnh báo cho người trực nếu API, device hoặc hệ thống thay đổi thất bại.
-6. Không gia hạn tự động vô hạn chỉ vì ứng dụng chưa “đóng sự cố”.
+1. Verify the exact **rule ID, policy version, and ticket** to avoid deleting a similarly named rule by mistake.
+2. Perform an idempotent revoke/update; if already revoked, record that the desired state is reached.
+3. Confirm the configuration is committed and distributed to all relevant nodes/devices.
+4. Check access path status after the change; if still reachable due to another rule, do not confirm closure.
+5. Report errors and escalate alerts to on-call personnel if the API, device, or change system fails.
+6. Never auto-extend indefinitely just because the application has not "closed the incident."
 
-Khi rule gắn với nhóm object được chia sẻ, không xóa object đang được rule nghiệp vụ khác sử dụng. Cần phân biệt **xóa ngoại lệ tạm** với xóa tài nguyên dùng chung.
+When a rule references shared object groups, do not delete an object used by other business rules. Distinguish **deleting a temporary exception** from deleting shared resources.
 
-## 8. Các đường dễ bị bỏ sót khi đóng cổng
+## 8. Paths Easily Missed When Closing Ports
 
-### 8.1. IPv4 và IPv6
+### 8.1. IPv4 and IPv6
 
-Rule IPv4 cho `0.0.0.0/0` và rule IPv6 cho `::/0` là hai phạm vi khác nhau. Đóng rule IPv4 không tự đóng dịch vụ đang lắng nghe trên IPv6. Một tiến trình bind `::` có thể chấp nhận IPv6, và cách hỗ trợ IPv4-mapped address còn phụ thuộc OS/cấu hình.
+An IPv4 rule for `0.0.0.0/0` and an IPv6 rule for `::/0` are two separate scopes. Closing an IPv4 rule does not close a service listening on IPv6. A process binding `::` may accept IPv6, and whether IPv4-mapped addresses are handled depends on OS/configuration.
 
-Cần rà soát:
+Review:
 
-- Interface và IP lắng nghe của dịch vụ.
-- Các allow/deny rule cho từng address family.
-- Public IPv6, ULA, link-local và route có thể tới dịch vụ.
-- Chính sách trên edge, cloud SG và host firewall, bao gồm IPv6.
-- Đường public/private/hybrid đưa tới cùng endpoint.
+- Interfaces and IPs on which the service listens.
+- Allow/deny rules for each address family.
+- Public IPv6, ULA, link-local, and routes able to reach the service.
+- Policies on edge firewalls, cloud SGs, and host firewalls, including IPv6.
+- Public/private/hybrid paths reaching the same endpoint.
 
-### 8.2. NAT, load balancer, reverse proxy và CDN
+### 8.2. NAT, Load Balancers, Reverse Proxies, and CDNs
 
-Một port public 8443 có thể NAT vào port nội bộ 443. Đóng rule TCP 443 trên IP public có thể **không liên quan** tới đường vào TCP 8443 đã publish. Ngược lại, service có thể được mở qua HTTPS ingress/reverse proxy dù host chỉ có IP private.
+A public port 8443 may NAT to internal port 443. Closing TCP 443 on the public IP may be **unrelated** to the published TCP 8443 ingress path. Conversely, a service can be exposed via HTTPS ingress/reverse proxy even when the host has only a private IP.
 
-Để kiểm chứng, theo dõi **đích ở từng lớp**:
+To verify, trace the **destination at each layer**:
 
 ```text
 Client:203.0.113.25:xxxxx
@@ -296,170 +296,170 @@ PublicIP:8443 (NAT / LB / proxy)
 PrivateIP:443 (web management)
 ```
 
-Địa chỉ `203.0.113.0/24` thuộc dải dùng cho tài liệu; các IP ví dụ không nhằm chỉ một hệ thống ngoài thực tế.
+`203.0.113.0/24` belongs to documentation-reserved ranges; example IPs are not intended to identify any real-world system.
 
-Khi proxy đặt trước ứng dụng, policy dựa theo IP nguồn phải xác định rõ thiết bị nào quan sát IP thật, IP proxy hoặc IP sau SNAT. Các header như `X-Forwarded-For` chỉ đáng tin nếu do proxy đã xác thực và cấu hình trust boundary đúng; không được dùng header do client ngoài Internet tự khai để cấp quyền quản trị.
+When a proxy sits in front of an application, source-IP-based policies must specify which device observes the true client IP, proxy IP, or post-SNAT IP. Headers such as `X-Forwarded-For` are trustworthy only if emitted by a trusted proxy with a properly configured trust boundary; client-supplied headers from the Internet must never be used to grant administrative privileges.
 
-### 8.3. Firewall transit và local-in
+### 8.3. Transit vs. Local-In Firewalls
 
-Hai câu hỏi khác nhau:
+Two different questions:
 
-- “Nguồn Internet có đi **qua** firewall để đến máy chủ phía trong không?”
-- “Nguồn Internet có kết nối vào cổng HTTPS/SSH trên **chính firewall** không?”
+- "Can an Internet source pass **through** the firewall to reach an internal server?"
+- "Can an Internet source connect to HTTPS/SSH ports on the **firewall itself**?"
 
-Policy bảo vệ lưu lượng đi qua có thể không ảnh hưởng đến dịch vụ quản trị trên chính thiết bị. Khi mở tạm web admin firewall, cần kiểm tra local-in policy, trusted hosts của tài khoản và listener/interface; lúc đóng phải thu hồi đúng cơ chế.
+Policies protecting transit traffic may not affect management services on the appliance itself. When temporarily opening firewall web admin, check local-in policies, account trusted hosts, and listener/interface bindings; upon closing, revoke the exact mechanism used.
 
-### 8.4. HA, nhiều vùng và cấu hình IaC
+### 8.4. HA, Multi-Zone, and IaC Configurations
 
-Một môi trường có hai firewall HA, nhiều vùng cloud hoặc các máy dùng cùng security group có thể có **nhiều điểm thực thi**. Khi đóng:
+An environment with two HA firewalls, multiple cloud zones, or instances sharing a security group can have **multiple enforcement points**. When closing:
 
-- Kiểm tra cấu hình đã đồng bộ, commit và áp đúng trên node active/standby khi cần.
-- Xác minh rule trong Git/IaC không bị một lần deploy tiếp theo tạo lại.
-- Đọc effective policy thay vì chỉ dựa trên một diff của file khai báo.
-- Kiểm tra gắn security group/NSG vào tài nguyên khác trong cùng nhóm.
-- Kiểm tra đường origin/bypass bên cạnh WAF/CDN hoặc VPN.
+- Verify configuration is synced, committed, and applied properly on active/standby nodes as needed.
+- Confirm the rule in Git/IaC will not be recreated by the next deployment.
+- Read the effective policy rather than relying solely on a single declarative file diff.
+- Check security group/NSG attachments on other resources in the same group.
+- Check origin/bypass paths alongside WAF/CDN or VPN.
 
-**Trạng thái “đã xóa trong giao diện” chưa đủ** nếu một controller có thể phân phối lại rule cũ hoặc đường song song còn mở.
+**"Deleted in the UI" is not enough** if a controller can re-push the old rule or a parallel path remains open.
 
-## 9. Cách kiểm kê ngoại lệ đang tồn tại
+## 9. How to Inventory Existing Exceptions
 
-### 9.1. Thu thập bằng chứng từ nhiều nguồn
+### 9.1. Gathering Evidence from Multiple Sources
 
-| Nguồn dữ liệu | Điều có thể tìm | Giới hạn của nguồn |
+| Data Source | What Can Be Found | Source Limitations |
 |---|---|---|
-| Firewall policy export | Rule allow/deny, zone, source, destination, service, schedule | Không tự chứng minh rule còn khớp trên đường đi thực |
-| Firewall session/hit logs | Nguồn thực tế, phiên, số lần khớp | Counter có thể reset; một số bản ghi có sampling |
-| NAT/LB/Ingress | Port publish, backend, listener và route | Có thể tạo đường ngoài danh sách firewall truyền thống |
-| Security group/NSG | Rule của từng NIC/resource | Policy hiệu dụng còn phụ thuộc NACL, route, network firewall |
-| Host firewall/OS | Listener và rule áp ngay trên host | Không nhìn thấy toàn bộ edge path |
-| VPN/ZTNA/bastion | Ai được cấp đường truy cập; phiên nào đã dùng | Chưa thể kết luận service đích đóng nếu vẫn còn đường khác |
-| IdP/AAA/PAM | User, nhóm, đăng nhập, token/phiên | Không bao phủ local account hoặc credential ngoài IdP |
-| CMDB/change tickets/IaC | Owner, mục đích, deadline, kế hoạch thu hồi | Dữ liệu có thể lỗi thời hoặc không đồng bộ với runtime |
-| SIEM/IDS/IPS | Dấu hiệu scan, kết nối và thay đổi policy | Alert im lặng không chứng minh không có rủi ro |
+| Firewall policy export | Allow/deny rules, zones, sources, destinations, services, schedules | Does not prove the rule still matches on the actual path |
+| Firewall session/hit logs | Actual sources, sessions, match counts | Counters can reset; some records are sampled |
+| NAT/LB/Ingress | Published ports, backends, listeners, and routes | Can create paths outside traditional firewall rule lists |
+| Security group/NSG | Rules per NIC/resource | Effective policy also depends on NACLs, routes, and network firewalls |
+| Host firewall/OS | Listeners and rules enforced directly on the host | Cannot see the entire edge path |
+| VPN/ZTNA/bastion | Who was granted access paths; which sessions were used | Cannot conclude the target service is closed if other paths remain |
+| IdP/AAA/PAM | Users, groups, logins, tokens/sessions | Does not cover local accounts or credentials outside the IdP |
+| CMDB/change tickets/IaC | Owner, purpose, deadline, revocation plan | Data may be stale or out of sync with runtime |
+| SIEM/IDS/IPS | Scan indicators, connections, and policy changes | Silent alerts do not prove absence of risk |
 
-### 9.2. Bộ lọc ưu tiên kiểm tra
+### 9.2. Priority Inspection Filters
 
-Có thể lập danh sách các ngoại lệ:
+Compile a list of exceptions that:
 
-- Cho phép `0.0.0.0/0` hoặc `::/0` đến cổng quản trị, database hoặc debug.
-- Được tạo dưới dạng *temporary*, *troubleshooting*, *hotfix* nhưng **không có hạn**.
-- Đã qua `expires_at_utc` mà chưa có bằng chứng thu hồi.
-- Không có owner/ticket hoặc không rõ ứng dụng cần quyền.
-- Có rule trùng lặp, rule rộng phía trước hoặc policy chồng lấn.
-- Bị đánh dấu `DISABLED` trong ticket nhưng vẫn `ENABLED` tại thiết bị.
-- Có cấu hình mới lạ so với baseline Git/IaC.
-- Đang xuất hiện lưu lượng từ nguồn không nằm trong kế hoạch hỗ trợ.
+- Allow `0.0.0.0/0` or `::/0` to management, database, or debug ports.
+- Were created as *temporary*, *troubleshooting*, or *hotfix* with **no expiration**.
+- Have passed `expires_at_utc` without revocation evidence.
+- Lack an owner/ticket or clear application need.
+- Have duplicate rules, broader rules above them, or overlapping policies.
+- Are marked `DISABLED` in tickets yet remain `ENABLED` on the appliance.
+- Differ from the Git/IaC baseline.
+- Show traffic from sources outside the support plan.
 
-**Không tự xóa mọi rule có hit = 0.** Một rule dự phòng có thể chỉ được dùng trong diễn tập DR; một rule mới được reset counter sau reboot; một deny rule không hit vẫn có thể cần giữ. Trọng tâm bài này là **ngoại lệ mở tạm** và quyền không còn lý do hợp lệ, được xác minh bằng owner và lịch sử thay đổi.
+**Do not automatically delete every rule with hit = 0.** A backup rule may be used only in DR drills; a rule may have had its counters reset after a reboot; a zero-hit deny rule may still be needed. This lesson focuses on **temporary open exceptions** and permissions lacking valid justification, verified via owner and change history.
 
-## 10. Quy trình kiểm tra và đóng cổng sau sự cố
+## 10. Post-Incident Port Verification and Closure Procedure
 
-### 10.1. Bước 1: xác nhận mục tiêu
+### 10.1. Step 1: Confirm Objective
 
-Trước khi thu hồi, xác minh chức năng cần kiểm tra đã hoàn tất, người xử lý đã kết thúc phiên, ứng dụng hoạt động đúng và mọi công việc định kỳ/automation phụ thuộc vào rule đã được rà soát.
+Before revocation, confirm the troubleshooting task is complete, the responder has ended their session, the application operates normally, and any scheduled jobs/automation relying on the rule have been reviewed.
 
-Nếu vẫn cần truy cập, ưu tiên chuyển sang đường quản trị chuẩn hoặc gia hạn **có phê duyệt và thời hạn mới rõ ràng**. Không để trạng thái “chưa xong nên giữ nguyên vô thời hạn”.
+If access is still needed, prioritize transitioning to a standard management path or extending **with approval and a new explicit expiration**. Never leave a state of "not done yet, so keep it indefinitely."
 
-### 10.2. Bước 2: lưu cấu hình trước thay đổi
+### 10.2. Step 2: Capture Pre-Change Configuration
 
-Ghi lại:
+Record:
 
-- Tên thiết bị, version/config revision, rule ID, vị trí trong policy.
-- Nguồn–đích–giao thức–cổng, IPv4/IPv6 và NAT mapping liên quan.
-- Firewall/SG/host policy trước thay đổi, owner và ticket.
-- Các phiên đang hoạt động, log deny/allow và nguồn truy cập gần đây.
-- Bằng chứng chức năng vẫn bình thường ở đường truy cập hợp lệ.
+- Appliance name, version/config revision, rule ID, position in policy.
+- Source–destination–protocol–port, IPv4/IPv6, and associated NAT mappings.
+- Pre-change firewall/SG/host policies, owner, and ticket.
+- Active sessions, deny/allow logs, and recent access sources.
+- Evidence that normal functionality works over the legitimate access path.
 
-Giữ bản sao cấu hình để rollback nếu cần và tránh ghi lộ bí mật trong ticket.
+Retain configuration backups for rollback if needed, and avoid exposing secrets in tickets.
 
-### 10.3. Bước 3: thu hồi chính xác ngoại lệ
+### 10.3. Step 3: Accurately Revoke the Exception
 
-Tùy nền tảng, thao tác có thể là:
+Depending on the platform, actions may include:
 
-- Xóa/disable rule allow tạm ở policy chính xác; commit và deploy.
-- Thu hồi security group/NSG ingress rule gắn với nguồn/đích/cổng tạm.
-- Xóa ánh xạ DNAT/port forward hoặc listener công khai chỉ dùng để hỗ trợ.
-- Tắt dịch vụ debug hoặc bind lại vào management IP được bảo vệ.
-- Xóa quyền tạm của nhóm VPN/ZTNA/PAM và thu hồi session/credential nếu được cấp riêng.
-- Đồng bộ lại IaC để cấu hình sau deploy vẫn ở trạng thái đã đóng.
+- Deleting/disabling the temporary allow rule in the exact policy; commit and deploy.
+- Revoking the security group/NSG ingress rule tied to the temporary source/destination/port.
+- Removing temporary DNAT/port-forward mappings or public listeners used only for support.
+- Disabling debug services or rebinding them to protected management IPs.
+- Removing temporary VPN/ZTNA/PAM group permissions and revoking separately issued sessions/credentials.
+- Re-syncing IaC so future deploys remain in the closed state.
 
-Với firewall stateful, xóa allow rule có thể chỉ ảnh hưởng **kết nối mới**; những phiên TCP đã được thiết lập có thể tiếp tục theo bảng session, tùy implementation. Nếu mục tiêu là chấm dứt quyền ngay, kiểm tra chính sách xóa phiên và thu hồi credential/session **một cách có kiểm soát**.
+On stateful firewalls, deleting an allow rule may affect only **new connections**; already-established TCP sessions can persist in the session table depending on implementation. If the goal is immediate termination of access, check session-clearing policies and revoke credentials/sessions **under proper control**.
 
-### 10.4. Bước 4: kiểm chứng có kết nối hợp lệ và bị chặn
+### 10.4. Step 4: Verify Valid Connectivity and Blocked Connectivity
 
-Thực hiện kiểm thử từ đúng các vantage point đã được cấp quyền:
+Run tests from the appropriate authorized vantage points:
 
-1. Từ **bastion/nguồn quản trị hợp lệ**, xác nhận đường chuẩn vẫn vào được.
-2. Từ **nguồn đã từng được cấp tạm nhưng không còn hợp lệ**, xác nhận không tạo được kết nối mới.
-3. Nếu có exposure Internet, dùng probe từ **mạng ngoài thuộc phạm vi kiểm thử**.
-4. Kiểm tra riêng **IPv4 và IPv6**, hostname/route phụ, port forward và load balancer.
-5. Đọc firewall deny log, rule hit/counter, config trạng thái thực và listener tại đích.
-6. Xác nhận phiên còn mở đã hết hiệu lực nếu yêu cầu thu hồi ngay.
+1. From the **bastion/valid management source**, confirm the standard path still works.
+2. From the **source previously granted temporary access and now invalid**, confirm new connections cannot be established.
+3. If there was Internet exposure, probe from an **external network within test scope**.
+4. Test **IPv4 and IPv6**, alternate hostnames/routes, port forwards, and load balancers separately.
+5. Check firewall deny logs, rule hits/counters, actual config state, and destination listeners.
+6. Confirm existing open sessions have expired if immediate revocation is required.
 
-Không lấy `Connection timed out` làm bằng chứng duy nhất. Timeout có thể do host ngừng chạy, DNS không phân giải, đứt mạng hoặc ACL. Cần chứng minh chính sách chặn tại **đúng điểm thực thi**.
+Do not accept `Connection timed out` as sole proof. Timeouts can happen because the host stopped, DNS failed to resolve, the network broke, or another ACL intervened. Prove the policy block at the **intended enforcement point**.
 
-### 10.5. Bước 5: cập nhật hồ sơ
+### 10.5. Step 5: Update Records
 
-Chỉ đánh dấu `VERIFIED_CLOSED` khi có:
+Mark `VERIFIED_CLOSED` only when you have:
 
-- Dấu vết cấu hình rule đã thu hồi ở mọi điểm liên quan.
-- Test kết nối mới bị chặn từ nguồn không hợp lệ.
-- Test kết nối hợp lệ vẫn thành công.
-- Log/counter hoặc bằng chứng policy đúng trạng thái.
-- Thời điểm UTC, người kiểm thử, kết quả và các ngoại lệ còn tồn tại.
-- Ticket/CMDB/IaC đồng bộ với trạng thái runtime.
+- Configuration evidence that the rule was revoked at all relevant points.
+- Test showing new connections are blocked from unauthorized sources.
+- Test showing legitimate connections still succeed.
+- Logs/counters or policy evidence confirming state.
+- UTC timestamp, tester identity, results, and any remaining exceptions.
+- Ticket/CMDB/IaC synchronized with runtime state.
 
-Nếu test không thành công, ghi `INVESTIGATE` hoặc `FAILED_CLOSURE`, nêu rõ phát hiện và xử lý tiếp. Không che giấu vì ticket ứng dụng đã hoàn thành.
+If tests fail, record `INVESTIGATE` or `FAILED_CLOSURE`, detail the findings, and continue remediation. Do not cover it up because the application ticket is complete.
 
-## 11. Công cụ thực hành kiểm chứng an toàn
+## 11. Safe Verification Tools in Practice
 
-Các lệnh dưới đây dành cho **lab hoặc tài sản được quản lý/cấp phép kiểm thử**. Các kiểm tra chỉ tạo lượng kết nối rất nhỏ; không dùng quét diện rộng hay thử mật khẩu để chứng minh một port còn mở.
+The commands below are for **labs or managed/authorized assets in test scope**. Checks generate minimal connection volume; never run wide scans or password guessing to prove a port is open.
 
-### 11.1. Kiểm tra listener và firewall trên Linux
+### 11.1. Checking Listeners and Firewall on Linux
 
 ```bash
-# Dịch vụ đang lắng nghe (cần quyền phù hợp để xem tiến trình).
+# Listening services (appropriate privileges needed to view processes).
 sudo ss -lntup
 
-# Xem chính sách nftables đang có hiệu lực, có rule handle.
+# View active nftables policy with rule handles.
 sudo nft -a list ruleset
 
-# Nếu hệ thống dùng iptables:
+# If the system uses iptables:
 sudo iptables -S
 
-# Đối chiếu IPv6 nếu host dùng ip6tables:
+# Check IPv6 if the host uses ip6tables:
 sudo ip6tables -S
 
-# Kiểm tra route tới một địa chỉ nội bộ.
+# Check route to an internal address.
 ip route get 10.20.30.12
 ```
 
-**Giải thích:** `ss` cho biết listener cục bộ, không chứng minh dịch vụ truy cập được từ Internet. `nft` hoặc `iptables` cho biết policy trên host, nhưng vẫn cần kiểm tra firewall upstream và NAT. Trên nhiều bản Linux, `iptables` có thể là frontend tương thích với nftables; khi vận hành cần hiểu tập luật thực tế đang có hiệu lực, không suy đoán chỉ từ tên lệnh.
+**Explanation:** `ss` shows local listeners, not Internet reachability. `nft` or `iptables` shows host policy, but upstream firewalls and NAT still require inspection. On many Linux distributions, `iptables` may be a compatibility frontend to nftables; in operations, verify the actual active ruleset rather than guessing from command names.
 
-### 11.2. Kiểm tra kết nối từ một client được cấp quyền
+### 11.2. Checking Connectivity from an Authorized Client
 
 ```bash
-# Thử TCP 22 tới một máy lab trong scope.
+# Test TCP 22 to a lab machine in scope.
 nc -vz -w 3 10.20.30.12 22
 
-# Nếu có web admin test, xem HTTP headers và TLS theo đường hợp lệ.
+# If a test web admin exists, check HTTP headers and TLS over a valid path.
 curl -I --connect-timeout 3 --max-time 5 \
   https://admin.example.internal/
 
-# Một cổng TCP được phép kiểm tra trên một host lab duy nhất:
+# Single authorized TCP port test on a single lab host:
 nmap -sT -Pn -p 22 10.20.30.12
 ```
 
-- Kết quả `open` từ nmap chỉ mô tả **tầm nhìn từ vị trí probe đó**.
-- Kết quả `closed` thường nghĩa là kết nối tới đích được nhưng không có listener đáp ứng ở cổng đó trong điều kiện thử.
-- Kết quả `filtered` có thể liên quan policy mạng hoặc không nhận được phản hồi; cần log/rule kiểm chứng.
-- Với HTTP 401/403, client **đã đến được** ứng dụng hoặc proxy, nên chưa thể coi là port đã đóng ở lớp mạng nếu mục tiêu là không cho tới dịch vụ.
+- An `open` result from nmap describes only **the view from that probe vantage point**.
+- A `closed` result usually means the destination was reached, with no listener responding on that port during the test.
+- A `filtered` result may indicate network policy or no response received; confirm via logs/rules.
+- With HTTP 401/403, the client **reached** the application or proxy, so the port cannot be considered closed at the network layer if the goal is preventing reachability to the service.
 
-Các tên và địa chỉ ví dụ phải được thay bằng endpoint lab/thực được cấp quyền; không mặc định chúng tồn tại trong hệ thống.
+Example names and addresses must be replaced with authorized lab/target endpoints; do not assume they exist in your system.
 
-### 11.3. Kiểm tra security group cloud ở chế độ đọc
+### 11.3. Read-Only Inspection of Cloud Security Groups
 
-Ví dụ truy vấn AWS CLI với một security group **đã xác định trong tài khoản và vùng được phép**:
+Example AWS CLI query for a security group **identified in an authorized account and region**:
 
 ```bash
 aws ec2 describe-security-group-rules \
@@ -469,9 +469,9 @@ aws ec2 describe-security-group-rules \
   --output table
 ```
 
-`sg-EXAMPLE` là placeholder, cần thay bằng ID thực tế. Lệnh này **chỉ đọc**, không tự xóa quyền. Đừng chỉ kiểm tra rule ở một security group nếu NIC/load balancer còn gắn những security group khác; cần đánh giá hiệu lực hợp nhất, routes, network ACL và network firewall tương ứng. Việc thêm mô tả “tạm” trong SG **không khiến rule tự hết hạn**.
+`sg-EXAMPLE` is a placeholder to replace with an actual ID. This command is **read-only** and does not delete permissions. Do not check rules on only one security group if the NIC/load balancer has other security groups attached; evaluate effective union, routes, network ACLs, and corresponding network firewalls. Adding a "temporary" description in an SG **does not cause a rule to auto-expire**.
 
-### 11.4. Ghi lại kết quả theo từng đường
+### 11.4. Recording Results per Path
 
 ```text
 TEST-01 | Bastion -> SSH host     | ALLOW expected | PASS
@@ -479,174 +479,174 @@ TEST-02 | User VLAN -> SSH host   | DENY expected  | PASS
 TEST-03 | External test -> SSH    | DENY expected  | PASS
 TEST-04 | IPv6 external -> SSH    | DENY expected  | PASS
 TEST-05 | Web admin via WAN LB    | DENY expected  | PASS
-TEST-06 | App HTTPS normal       | ALLOW expected | PASS
+TEST-06 | App HTTPS normal        | ALLOW expected | PASS
 ```
 
-**PASS** chỉ khi có log/counter hoặc bằng chứng khác tại điểm thực thi chứng minh kết quả. Trong nhiều môi trường, nguồn test IPv6 hoặc external vantage point không sẵn có; khi đó phải ghi `NOT_TESTED` và giới hạn của xác nhận, không điền PASS theo suy đoán.
+**PASS** applies only when logs/counters or other evidence at the enforcement point confirm the result. In many environments, an IPv6 test source or external vantage point is unavailable; in such cases record `NOT_TESTED` and the verification limit—do not fill in PASS by assumption.
 
-## 12. Tình huống thực hành: rule SSH bị bỏ quên ba tuần
+## 12. Practice Scenario: SSH Rule Forgotten for Three Weeks
 
-### 12.1. Diễn biến giả lập
+### 12.1. Simulated Timeline
 
-Một doanh nghiệp vận hành firewall phân đoạn, VPN nhân viên, bastion quản trị, SIEM và ứng dụng nội bộ. Dưới đây là câu chuyện giả lập minh họa lỗi quản lý thay đổi:
+An enterprise operates a segmentation firewall, employee VPN, management bastion, SIEM, and internal applications. Below is a simulated scenario illustrating change management failure:
 
-| Thời điểm | Sự kiện |
+| Timestamp | Event |
 |---|---|
-| 2026-11-01, 22:00 UTC | Nhóm vận hành gặp lỗi SSH từ bastion đến máy chủ ứng dụng |
-| 2026-11-01, 22:10 UTC | Thêm rule tạm cho TCP 22 từ `0.0.0.0/0` đến IP quản trị qua một đường public |
-| 2026-11-01, 23:20 UTC | Ứng dụng phục hồi, ticket đóng; rule không có hạn và không được thu hồi |
-| 2026-11-20, 09:00 UTC | Security review phát hiện một rule mới không có owner/expiry |
-| 2026-11-21, 01:00 UTC | Nhóm xác minh đường quản trị chuẩn và chuẩn bị thu hồi |
-| 2026-11-21, 02:00 UTC | Xóa rule, kiểm tra external/IPv4/IPv6 và cập nhật ticket |
+| 2026-11-01, 22:00 UTC | Operations team encounters an SSH error from bastion to application server |
+| 2026-11-01, 22:10 UTC | Temporary rule added for TCP 22 from `0.0.0.0/0` to management IP over a public path |
+| 2026-11-01, 23:20 UTC | Application recovers, ticket closed; rule has no expiry and is not revoked |
+| 2026-11-20, 09:00 UTC | Security review discovers a new rule without owner/expiry |
+| 2026-11-21, 01:00 UTC | Team verifies standard management path and prepares revocation |
+| 2026-11-21, 02:00 UTC | Rule deleted, external/IPv4/IPv6 tested, and ticket updated |
 
-Khoảng từ 2026-11-01 đến 2026-11-21 là **20 ngày**, không tự xác nhận rằng đã có xâm nhập. Mức độ phơi nhiễm thực tế phải dựa trên reachability, listener, log kết nối, bản vá và xác thực. Nếu trong thời gian mở có đăng nhập thành công bất thường, đó là dấu hiệu cần chuyển quy trình điều tra sự cố; không được chỉ đóng rule rồi bỏ qua.
+The interval from 2026-11-01 to 2026-11-21 is **20 days**; it does not itself confirm an intrusion occurred. Actual exposure depends on reachability, listeners, connection logs, patch status, and authentication. If abnormal successful logins occurred during the open window, that is an indicator to escalate to incident investigation—not merely close the rule and move on.
 
-### 12.2. Phân tích nguyên nhân gốc
+### 12.2. Root Cause Analysis
 
-**Lỗi trực tiếp:** rule cho phép quá rộng, không có hạn và bị quên khi đóng sự cố.
+**Direct error:** overly broad allow rule, no expiration, and forgotten when closing the incident.
 
-**Lỗi quy trình:**
+**Process failures:**
 
-- Ticket khắc phục ứng dụng thiếu checklist **revert security exception**.
-- Không có owner theo dõi rule sau ca trực.
-- Không có cảnh báo rule quản trị mở `0.0.0.0/0` và không có đối chiếu IaC.
-- Phương án quản trị dự phòng không được chuẩn bị, nên kỹ sư chọn đường public.
-- Đội vận hành không thực hiện test từ nguồn ngoài sau khi xóa thay đổi.
+- Application troubleshooting ticket lacked a **revert security exception** checklist.
+- No owner assigned to track the rule after the on-call shift.
+- No alert for management rules opening `0.0.0.0/0` and no IaC reconciliation.
+- Backup administrative access was unprepared, pushing the engineer to pick a public path.
+- Operations did not run external-source testing after removing the change.
 
-**Không nên kết luận** chỉ cần nhắc nhân viên “cẩn thận hơn” là đủ; cần thay đổi quy trình và công cụ để quyền tạm có cơ chế hết hạn độc lập với trí nhớ cá nhân.
+**Do not conclude** that merely telling staff to "be more careful" suffices; change processes and tooling so temporary access expires independently of personal memory.
 
-### 12.3. Khắc phục ngay
+### 12.3. Immediate Remediation
 
-1. Xác minh đường bastion/VPN đã hoạt động và tài khoản quản trị hợp lệ.
-2. Chụp policy, log firewall, lịch sử thay đổi và log đăng nhập SSH trong thời gian phơi nhiễm có thể truy xuất.
-3. Thu hồi rule public, đóng NAT/port forwarding tạm nếu có, kiểm tra cả IPv4/IPv6.
-4. Xác minh đường quản trị chuẩn vẫn thành công, đường public bị chặn đối với **kết nối mới**.
-5. Kiểm tra session đang mở, tài khoản, khóa SSH và bất thường trong khoảng phơi nhiễm nếu có lý do nghi ngờ.
-6. Cập nhật ticket và policy baseline; thêm theo dõi các rule tạm còn mở ở cùng môi trường.
+1. Verify bastion/VPN paths are working and administrative accounts are valid.
+2. Snapshot policies, firewall logs, change history, and accessible SSH login logs during the exposure window.
+3. Revoke the public rule, close temporary NAT/port forwarding if any, and check both IPv4/IPv6.
+4. Confirm standard management path still succeeds and the public path is blocked for **new connections**.
+5. Inspect active sessions, accounts, SSH keys, and anomalies during the exposure window if suspicion exists.
+6. Update ticket and policy baseline; monitor other open temporary rules in the same environment.
 
-Nếu host đã bị tấn công, việc thu hồi rule là bước **cô lập bề mặt truy cập**, không thay thế ứng cứu sự cố như điều tra, loại bỏ điểm bám, thay credential và khôi phục từ trạng thái tin cậy.
+If the host was compromised, revoking the rule is **access surface containment**; it does not replace incident response such as investigation, persistence removal, credential rotation, and restoring from a trusted state.
 
-### 12.4. Phòng ngừa tái diễn
+### 12.4. Preventing Recurrence
 
-- Áp dụng mẫu ngoại lệ đầy đủ trường và hạn, bắt buộc phê duyệt.
-- Không cho tạo rule public quản trị rộng bằng console thông thường; áp guardrail/IaC policy theo khả năng.
-- Có automation thu hồi hoặc ít nhất cảnh báo và giao người chịu trách nhiệm trước hạn.
-- Ticket không thể đóng hoàn toàn khi ngoại lệ vẫn `ACTIVE`, trừ khi có phê duyệt gia hạn.
-- Có báo cáo định kỳ các rule hết hạn, rule không owner và rule chứa nguồn quá rộng.
-- Diễn tập truy cập OOB/bastion để giảm nhu cầu mở port khẩn cấp.
+- Enforce an exception template with complete fields, expiration, and mandatory approval.
+- Disallow creating broad public management rules via regular console; apply guardrails/IaC policies where possible.
+- Implement automated revocation or at least pre-expiry alerts and owner assignment.
+- Tickets cannot fully close while an exception remains `ACTIVE`, unless an extension is approved.
+- Run periodic reports on expired rules, ownerless rules, and rules with overly broad sources.
+- Drill OOB/bastion access to reduce the need for emergency port openings.
 
-## 13. Đánh đổi vận hành: đóng cổng không làm hỏng dịch vụ hợp lệ
+## 13. Operational Trade-offs: Closing Ports Without Breaking Legitimate Services
 
-Chặn một cổng có thể gây gián đoạn nếu nó vẫn cần cho dịch vụ, backup, failover hoặc quản trị. Vì vậy cần phân biệt:
+Blocking a port can cause an outage if it is still needed for services, backups, failover, or administration. Therefore distinguish:
 
-| Loại cổng/luồng | Quyết định phù hợp |
+| Port/Flow Type | Appropriate Decision |
 |---|---|
-| Dịch vụ công khai đã được phê duyệt, ví dụ HTTPS của ứng dụng | Giữ theo policy nghiệp vụ, tiếp tục áp TLS/WAF/rate limit/giám sát phù hợp |
-| Cổng quản trị cần cho bastion | Giữ rule nguồn hẹp; thu hồi rule mở rộng tạm |
-| Cổng mở để debug trong một khung giờ | Đóng sau khung giờ và kiểm chứng |
-| Cổng dùng cho backup quý/DR | Xác nhận owner, lịch hoạt động và chính sách có điều kiện |
-| Cổng chỉ dùng để xử lý sự cố đã hết | Thu hồi sau khi xác minh, ghi bằng chứng |
-| Cổng có owner không xác định | Đánh dấu INVESTIGATE, thu thập phụ thuộc và đánh giá rủi ro |
-| Cổng bị nghi dùng để xâm nhập | Phối hợp ứng cứu sự cố, bảo toàn log và cô lập theo quy trình |
+| Approved public service, e.g., application HTTPS | Retain per business policy; continue applying appropriate TLS/WAF/rate limiting/monitoring |
+| Management port needed for bastion | Keep narrow-source rule; revoke temporary broad rule |
+| Port opened for debugging in a time window | Close after window and verify |
+| Port used for quarterly backup/DR | Confirm owner, schedule, and conditional policy |
+| Port used only for a resolved incident | Revoke after verification and record evidence |
+| Port with unknown owner | Mark INVESTIGATE, gather dependencies, and assess risk |
+| Port suspected of intrusion use | Coordinate incident response, preserve logs, and isolate per procedure |
 
-**Nguyên tắc quản lý rủi ro:** giữ kết nối cần thiết cho nghiệp vụ nhưng thu hẹp quyền theo chức năng và danh tính. “Đóng hết mọi cổng” không phải phương pháp quản trị mạng thực tế; ngược lại, “mở mọi cổng cho nhanh” cũng không có cơ sở bảo mật.
+**Risk management principle:** preserve connections needed for business while narrowing privileges by function and identity. "Close every port" is not practical network management; conversely, "open every port for speed" has no security basis.
 
-### 13.1. Khi nào nên dùng maintenance window?
+### 13.1. When Should a Maintenance Window Be Used?
 
-Với thiết bị lõi, firewall HA, VPN gateway, máy chủ DNS hoặc hệ thống OT, thu hồi một rule có thể ảnh hưởng traffic đang hoạt động. Cần dùng cửa sổ thay đổi phù hợp, kiểm thử phụ thuộc và chuẩn bị rollback. Tuy nhiên, nếu một rule quản trị đang phơi nhiễm rộng, quy trình ứng cứu rủi ro có thể yêu cầu giảm phạm vi sớm hơn; quyết định phải dựa trên mức độ phơi nhiễm và thẩm quyền vận hành.
+For core appliances, HA firewalls, VPN gateways, DNS servers, or OT systems, revoking a rule may affect active traffic. Use an appropriate change window, test dependencies, and prepare rollback. However, if a management rule is broadly exposed, risk response procedures may require reducing scope sooner; decisions must weigh exposure severity and operational authority.
 
-### 13.2. Theo dõi rủi ro của quyền cấp tạm
+### 13.2. Tracking Risk of Temporary Permissions
 
-Rủi ro tăng theo **quyền của dịch vụ**, **phạm vi nguồn**, **độ dài phơi nhiễm**, **số tài sản bị ảnh hưởng** và **khả năng khai thác**. Không nên suy ra một xác suất tấn công chính xác chỉ từ số ngày rule tồn tại. Có thể dùng mức độ ưu tiên sơ bộ:
+Risk grows with **service privilege**, **source scope**, **exposure duration**, **number of affected assets**, and **exploitability**. Exact attack probability cannot be inferred solely from the number of days a rule existed. Preliminary triage priorities can be used:
 
-- **Rất cao:** port quản trị/database đến tài sản quan trọng cho `0.0.0.0/0` hoặc `::/0`, không có MFA/allowlist, tồn tại quá hạn.
-- **Cao:** quyền truy cập chéo vùng có thể dẫn tới dữ liệu nhạy cảm, không có owner.
-- **Trung bình:** rule nguồn tương đối hẹp nhưng chưa có expiry hoặc chứng cứ kiểm tra.
-- **Thấp hơn:** rule đã có hạn, owner, mục đích, ghi log và đường quản trị được kiểm soát.
+- **Critical:** management/database ports to critical assets for `0.0.0.0/0` or `::/0`, no MFA/allowlist, overdue.
+- **High:** cross-zone access that could reach sensitive data, no owner.
+- **Medium:** relatively narrow source rule lacking expiry or verification evidence.
+- **Lower:** rule has expiry, owner, purpose, logging, and controlled management path.
 
-Thang trên chỉ để ưu tiên điều tra; mọi trường hợp cần đánh giá dựa trên kiến trúc thật.
+This scale is only for prioritizing investigation; each case must be assessed against real architecture.
 
-## 14. Quản lý vòng đời bằng IaC và giám sát
+## 14. Lifecycle Management with IaC and Monitoring
 
-### 14.1. Kiểm soát từ lúc tạo rule
+### 14.1. Controls at Rule Creation
 
-Một hệ thống có thể quy định:
+A system may require:
 
-- Rule tạm chỉ được tạo bởi pipeline hoặc giao diện đã tích hợp ticket.
-- Trường `expires_at_utc` và owner bắt buộc; hạn tối đa do tổ chức quy định.
-- Chặn/kiểm tra đặc biệt khi nguồn là `0.0.0.0/0` hoặc `::/0` với cổng nhạy cảm.
-- Phê duyệt độc lập cho đường quản trị trực tiếp.
-- Mọi thay đổi đều có config diff, commit ID và log hành động.
+- Temporary rules created only via pipeline or ticket-integrated UI.
+- Mandatory `expires_at_utc` and owner fields; maximum lifetime set by organizational policy.
+- Special blocking/checks when source is `0.0.0.0/0` or `::/0` on sensitive ports.
+- Independent approval for direct administrative paths.
+- Every change backed by config diff, commit ID, and action logs.
 
-Đối với trạng thái khẩn cấp không sử dụng được pipeline, phải có **break-glass procedure** với ghi nhận tự động hoặc bù đắp sau sự cố trong thời hạn quy định.
+For emergencies when the pipeline is unavailable, maintain a **break-glass procedure** with automatic recording or post-incident reconciliation within a set timeframe.
 
-### 14.2. Kiểm soát khi ngoại lệ đang hoạt động
+### 14.2. Controls While Exceptions Are Active
 
-Giám sát thời gian hết hạn, số lần kết nối từ nguồn ngoài kế hoạch và các thay đổi từ ticket. Rule có hit không có nghĩa là còn chính đáng: có thể là truy cập hợp lệ hoặc dấu hiệu bất thường. Một rule 0 hit cũng có thể chưa được kích hoạt do cửa sổ bảo trì chưa tới.
+Monitor expiration times, connection counts from unplanned sources, and ticket changes. A rule having hits does not mean it remains justified: traffic could be legitimate or anomalous. A 0-hit rule might also simply await an upcoming maintenance window.
 
-Những alert nên xem xét:
+Alerts to consider:
 
-| Điều kiện | Hành động |
+| Condition | Action |
 |---|---|
-| Sắp đến `expires_at_utc` | Thông báo owner, kiểm tra sẵn đường chuẩn |
-| Đến hạn mà vẫn ACTIVE | Tự thu hồi nếu policy cho phép; nếu thất bại, cảnh báo ưu tiên cao |
-| Rule mở rộng nguồn từ /32 thành /0 | Tạo cảnh báo thay đổi bảo mật, yêu cầu xác minh ngay |
-| Có kết nối từ nguồn không trong ticket | Điều tra, thu hẹp hoặc cô lập theo rủi ro |
-| Thay đổi rule bằng tài khoản break-glass | Ghi audit đặc biệt và hậu kiểm |
-| Runtime khác trạng thái Git/IaC | Tạo issue config drift và xác nhận nguồn thay đổi |
-| Auto-revoke lỗi | Chuyển cho on-call, không tự ghi “đã đóng” |
+| Approaching `expires_at_utc` | Notify owner, verify standard path readiness |
+| Past due while still ACTIVE | Auto-revoke if policy permits; if failed, high-priority alert |
+| Rule source widened from /32 to /0 | Trigger security change alert, require immediate verification |
+| Connections from sources not in ticket | Investigate, narrow, or isolate per risk |
+| Rule modified by break-glass account | Special audit logging and post-review |
+| Runtime differs from Git/IaC state | Open config drift issue and confirm change source |
+| Auto-revoke failure | Escalate to on-call; do not auto-mark "closed" |
 
-### 14.3. Chỉ số để đo chất lượng vận hành
+### 14.3. Metrics to Measure Operational Quality
 
-Các KPI hữu ích:
+Useful KPIs:
 
-1. **Số ngoại lệ đang ACTIVE**, chia theo mức rủi ro, zone, cổng và owner.
-2. **Tỷ lệ ngoại lệ quá hạn**: số ngoại lệ đã qua hạn nhưng chưa `VERIFIED_CLOSED` chia tổng ngoại lệ đến hạn.
-3. **Thời gian trung vị/p95 từ lúc hết nhu cầu đến lúc xác minh đóng**.
-4. **Tỷ lệ có owner, ticket, expiry và rollback** trong tổng ngoại lệ.
-5. **Số rule quản trị công khai quá rộng** và số ngày tồn tại.
-6. **Tỷ lệ tự động thu hồi thành công**, có kiểm chứng thực tế.
-7. **Số rollback/lỗi dịch vụ do đóng nhầm** để đo chất lượng kiểm tra tác động.
+1. **Count of ACTIVE exceptions**, broken down by risk level, zone, port, and owner.
+2. **Overdue exception rate**: exceptions past expiry not yet `VERIFIED_CLOSED` divided by total due exceptions.
+3. **Median/p95 time from end of need to verified closure**.
+4. **Percentage with owner, ticket, expiry, and rollback** out of total exceptions.
+5. **Count of overly broad public management rules** and days exposed.
+6. **Successful automated revocation rate**, with actual verification.
+7. **Rollbacks/service errors caused by mistaken closures** to measure impact-assessment quality.
 
-Ví dụ: 45/50 ngoại lệ đến hạn đã có bằng chứng xác minh đóng đúng thời hạn, tỷ lệ hoàn tất là **90%**. Nếu 5 ngoại lệ còn lại chứa rule WAN → management với nguồn `any`, mức rủi ro chưa thể coi là thấp. Cần xem **bản chất** ngoại lệ cùng số lượng thống kê.
+Example: 45/50 due exceptions have verified closure evidence on time, a completion rate of **90%**. If the remaining 5 exceptions include WAN → management rules with source `any`, risk cannot be treated as low. Examine the **nature** of exceptions alongside statistical counts.
 
-## 15. Mẫu checklist đóng ticket sửa lỗi mạng
+## 15. Sample Network Troubleshooting Ticket-Closure Checklist
 
-Checklist nên là phần bắt buộc trong ticket khi thay đổi đã động tới một cổng/ACL/firewall rule:
+The checklist should be a mandatory ticket section whenever a change touched a port/ACL/firewall rule:
 
-- [ ] Xác định **dịch vụ, nguồn, đích, protocol/port** của mọi ngoại lệ đã tạo.
-- [ ] Đối chiếu rule ID, ticket, thời hạn, owner và policy đang có hiệu lực.
-- [ ] Xác minh chức năng cần hỗ trợ đã kết thúc hoặc chuyển sang đường chuẩn.
-- [ ] Thu hồi rule/NAT/listener/quyền VPN tạm ở **mọi** điểm có liên quan.
-- [ ] Kiểm tra cả IPv4, IPv6, interface, SG/NSG, HA và đường proxy/LB nếu có.
-- [ ] Xác minh nguồn không hợp lệ không tạo được **kết nối mới**.
-- [ ] Xác minh nguồn hợp lệ/ứng dụng vẫn vận hành bình thường.
-- [ ] Kiểm tra/thu hồi session hoặc credential tạm khi yêu cầu.
-- [ ] Ghi log, config diff, timestamp UTC, người thực hiện và người xác nhận.
-- [ ] Đồng bộ IaC/CMDB và gắn `VERIFIED_CLOSED` hoặc lý do chưa hoàn tất.
+- [ ] Identify **service, source, destination, protocol/port** of every exception created.
+- [ ] Reconcile rule ID, ticket, expiration, owner, and active effective policy.
+- [ ] Verify the supported task has finished or transitioned to the standard path.
+- [ ] Revoke temporary rules/NAT/listeners/VPN permissions at **all** relevant points.
+- [ ] Check IPv4, IPv6, interfaces, SGs/NSGs, HA, and proxy/LB paths if present.
+- [ ] Verify unauthorized sources cannot establish **new connections**.
+- [ ] Verify authorized sources/applications continue operating normally.
+- [ ] Check/revoke temporary sessions or credentials when required.
+- [ ] Record logs, config diff, UTC timestamp, implementer, and verifier.
+- [ ] Synchronize IaC/CMDB and mark `VERIFIED_CLOSED` or state the reason incomplete.
 
-Checklist chỉ hiệu quả khi mỗi dấu tick tương ứng **bằng chứng kiểm tra**, không phải được đánh tự động lúc đóng ticket.
+A checklist is effective only when each tick corresponds to **verification evidence**, rather than being auto-checked on ticket closure.
 
-## 16. Sai lầm khi cố khắc phục chính sai lầm này
+## 16. Mistakes When Trying to Fix This Mistake
 
-| Phản ứng vội | Vì sao chưa đủ hoặc nguy hiểm | Cách xử lý phù hợp |
+| Rushed Reaction | Why Insufficient or Dangerous | Proper Handling |
 |---|---|---|
-| “Đổi port 22 sang 2222 là an toàn” | Dịch vụ vẫn có thể bị tìm thấy và khai thác | Giới hạn đường vào, nguồn, danh tính và quyền |
-| “Đã tắt SSH trên server nên xong” | Firewall/NAT/SG vẫn có thể giữ quyền thừa; dịch vụ khác có thể dùng cùng đường | Thu hồi policy dư, giữ listener theo nhu cầu |
-| “Rule disable trong UI là đóng hẳn” | Có HA, IaC tái tạo hoặc rule khác vẫn allow | Kiểm chứng hiệu lực thực và drift |
-| “Chỉ dùng firewall public IPv4” | IPv6/VPN/private endpoint có thể bypass | Rà soát mọi address family và đường |
-| “Bị timeout tức là đã chặn” | Có thể là lỗi route, DNS hoặc host down | Đối chiếu rule logs/counters và kiểm thử đối chứng |
-| “Không có hit nghĩa là vô hại” | Counter reset, log chưa bật, luồng sử dụng hiếm | Xác minh cửa sổ log, owner và ứng dụng |
-| “Xóa mọi cổng mở để khỏi rủi ro” | Có thể làm gián đoạn DNS, VPN, ứng dụng, DR | Phân loại quyền cần thiết, quản lý thu hẹp có kiểm chứng |
-| “Đặt expiry trong mô tả là đủ” | Nhiều nền tảng không tự thu hồi theo mô tả | Tích hợp automation/ticket, kiểm tra sau hạn |
-| “Đã xóa rule nên mọi phiên bị cắt” | Phiên stateful cũ có thể còn | Kiểm tra session và yêu cầu thu hồi ngay |
-| “Chỉ cần nhắc người trực nhớ đóng” | Con người dễ quên trong ca sự cố | Quy trình đóng ticket + owner + automation/alert |
+| "Changing port 22 to 2222 is safe" | The service can still be discovered and exploited | Restrict entry paths, sources, identity, and privileges |
+| "Turned off SSH on the server, so done" | Firewall/NAT/SG may still retain excess permissions; other services might use the same path | Revoke excess policy; keep listeners per requirement |
+| "Rule disabled in UI means fully closed" | HA, IaC recreation, or other rules may still allow | Verify effective state and drift |
+| "Only firewalled public IPv4" | IPv6/VPN/private endpoints can bypass | Audit all address families and paths |
+| "Timed out means blocked" | Could be routing, DNS, or host down | Reconcile rule logs/counters and run control tests |
+| "Zero hits means harmless" | Counters reset, logging disabled, rarely used flows | Verify log window, owner, and application |
+| "Delete all open ports to avoid risk" | Can break DNS, VPN, applications, DR | Classify required access; manage narrowing with verification |
+| "Putting expiry in the description is enough" | Many platforms do not auto-revoke based on descriptions | Integrate automation/tickets; verify after expiry |
+| "Deleted the rule so all sessions are cut" | Existing stateful sessions may persist | Inspect sessions and revoke immediately if required |
+| "Just remind on-call staff to close it" | Humans forget during incident shifts | Ticket-closure workflow + owner + automation/alerts |
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Bài tập 1 — Đọc cấu hình
+### Exercise 1 — Reading Configuration
 
-Một rule được thêm lúc 13:00:
+A rule was added at 13:00:
 
 ```text
 action      = allow
@@ -657,76 +657,76 @@ reason      = temporary support
 expires     = (empty)
 ```
 
-Hãy chỉ ra các thông tin còn thiếu, nguy cơ phơi nhiễm và cách tạo rule thay thế cho kỹ sư làm việc qua bastion `10.20.10.10`.
+Identify missing details, exposure risks, and how to create a replacement rule for an engineer working via bastion `10.20.10.10`.
 
-*Gợi ý:* Rule nguồn `/0` quá rộng, thiếu ticket, owner, hạn UTC và kiểm tra thu hồi. Ưu tiên `10.20.10.10/32 → 10.20.30.12/32 TCP 22` trong cửa sổ được duyệt, có audit và xác minh đường WAN không còn truy cập trực tiếp.
+*Hint:* The `/0` source is overly broad and lacks ticket, owner, UTC expiry, and revocation checks. Prefer `10.20.10.10/32 → 10.20.30.12/32 TCP 22` during an approved window, with auditing and verification that direct WAN access is no longer reachable.
 
-### Bài tập 2 — Phân biệt listener và reachability
+### Exercise 2 — Distinguishing Listener from Reachability
 
-Một máy Linux có `ss -lntup` cho thấy SSH lắng nghe ở `0.0.0.0:22`. Firewall biên deny TCP 22 từ Internet, nhưng cho phép bastion nội bộ.
+On a Linux host, `ss -lntup` shows SSH listening on `0.0.0.0:22`. The perimeter firewall denies TCP 22 from the Internet, while allowing the internal bastion.
 
-1. Có thể kết luận port SSH “mở Internet” không?
-2. Vì sao vẫn nên kiểm tra IPv6 và host firewall?
-3. Nếu một người dùng VPN thông thường truy cập được SSH, cần kiểm tra các lớp nào?
+1. Can the SSH port be concluded as "open to the Internet"?
+2. Why should IPv6 and the host firewall still be checked?
+3. If a regular VPN user can access SSH, which layers must be inspected?
 
-*Gợi ý:* Listener lắng nghe mọi IPv4 interface chưa chứng minh Internet reachability. Cần kiểm tra đường NAT/VPN, firewall transit, host policy, IPv6 và cơ chế quyền. IP bastion có thể cần truy cập, VPN thường không.
+*Hint:* Listening on all IPv4 interfaces does not prove Internet reachability. Inspect NAT/VPN paths, transit firewalls, host policies, IPv6, and authorization mechanisms. The bastion IP may require access; general VPN users usually do not.
 
-### Bài tập 3 — Auto-expiry thất bại
+### Exercise 3 — Auto-Expiry Failure
 
-Hệ thống có job tự đóng rule lúc 02:00 UTC, nhưng API firewall không phản hồi và không có retry hoặc cảnh báo. Ticket hiển thị `EXPIRED`.
+The system has a job to close the rule at 02:00 UTC, but the firewall API failed to respond and there was no retry or alert. The ticket displays `EXPIRED`.
 
-- Rule có thể vẫn hoạt động không?
-- Vì sao trạng thái `EXPIRED` không tương đương `VERIFIED_CLOSED`?
-- Hãy thiết kế các trạng thái và cảnh báo để xử lý sự cố này.
+- Could the rule still be active?
+- Why is `EXPIRED` not equivalent to `VERIFIED_CLOSED`?
+- Design states and alerts to handle this failure.
 
-*Gợi ý:* Phân biệt hạn đã qua với thay đổi thực sự thành công. Cần retry an toàn/idempotent, nhận kết quả commit, readback effective policy, kiểm tra từ nguồn ngoài và cảnh báo on-call nếu chưa thu hồi.
+*Hint:* Distinguish time elapsing from a change actually succeeding. Idempotent retries, commit confirmation, effective-policy readback, external-source verification, and on-call alerts if unrevoked are needed.
 
-### Bài tập 4 — NAT và cloud
+### Exercise 4 — NAT and Cloud
 
-Security group của VM chỉ cho TCP 443 từ IP proxy, nhưng load balancer public vẫn có listener 8443 chuyển đến web admin nội bộ. Kỹ sư đã xóa rule SG cho TCP 8443 và cho rằng đã đóng.
+A VM's security group allows only TCP 443 from the proxy IP, yet a public load balancer still has listener 8443 forwarding to internal web admin. An engineer deleted the SG rule for TCP 8443 and assumed it was closed.
 
-- Vì sao kiểm tra còn thiếu?
-- Tại sao cổng frontend và backend có thể khác nhau?
-- Những điểm nào phải kiểm tra để chứng minh không còn truy cập trái chính sách?
+- Why is the check incomplete?
+- Why can frontend and backend ports differ?
+- Which points must be verified to prove unauthorized access no longer exists?
 
-*Gợi ý:* Kiểm tra LB listener 8443, target group, proxy routing, backend port 443, SG/NSG, NAT, IPv6, route và policy tại ứng dụng. Rule SG frontend 8443 có thể không liên quan tới backend khi traffic thực tới TCP 443.
+*Hint:* Inspect LB listener 8443, target groups, proxy routing, backend port 443, SGs/NSGs, NAT, IPv6, routes, and application policy. A frontend SG rule for 8443 may be irrelevant to the backend when actual traffic arrives on TCP 443.
 
-### Bài tập 5 — Điều tra quyền mở quá hạn
+### Exercise 5 — Investigating Overdue Open Access
 
-Một rule inbound TCP 3389 từ `0.0.0.0/0` tồn tại 14 ngày sau đợt bảo trì. Có một số lần đăng nhập thất bại trong log nhưng không thấy đăng nhập thành công.
+An inbound TCP 3389 rule from `0.0.0.0/0` persisted for 14 days after maintenance. There are several failed login attempts in the logs, with no successful logins seen.
 
-1. Có thể khẳng định “không bị xâm nhập” không?
-2. Cần thu bằng chứng nào và phân tích ở những lớp nào?
-3. Nếu chưa đủ log, báo cáo kết luận nên viết thế nào?
+1. Can you assert "not compromised"?
+2. What evidence should be preserved and across which layers should analysis occur?
+3. If logs are insufficient, how should the conclusion report be written?
 
-*Gợi ý:* Không thể kết luận chắc chắn chỉ từ việc không thấy đăng nhập thành công; log có thể thiếu, truy cập ngoài dịch vụ đăng nhập có thể không được ghi. Cần giữ log firewall, host, RDP/AAA, EDR, sự kiện cấu hình và thời gian phơi nhiễm; trình bày giới hạn bằng chứng, thu hồi rule và chuyển điều tra khi cần.
+*Hint:* Certainty cannot be concluded merely from seeing no successful logins; logs may be missing, or access outside the login service might not be recorded. Preserve firewall, host, RDP/AAA, EDR, config-change events, and exposure timeframe; state evidence limitations, revoke the rule, and escalate to investigation as needed.
 
-### Bài tập 6 — Thiết kế quy trình
+### Exercise 6 — Process Design
 
-Hãy viết một runbook xử lý yêu cầu “mở SSH 2 giờ để nhà thầu bảo trì switch” gồm:
+Write a runbook for handling a request to "open SSH for 2 hours for a contractor to maintain a switch," including:
 
-1. Phương án truy cập qua VPN/bastion hoặc OOB.
-2. Ma trận nguồn–đích–dịch vụ–thời hạn.
-3. Chủ sở hữu, ticket, người duyệt và log cần thu.
-4. Các bước mở, kiểm tra khi đang dùng, thu hồi và xác nhận.
-5. Điều kiện gia hạn, auto-expiry, xử lý auto-revoke thất bại.
-6. Bằng chứng và trạng thái cuối khi đóng ticket.
+1. Access option via VPN/bastion or OOB.
+2. Source–destination–service–expiration matrix.
+3. Owner, ticket, approver, and required logs.
+4. Steps to open, monitor during use, revoke, and verify.
+5. Extension conditions, auto-expiry, and handling auto-revoke failure.
+6. Closure evidence and final ticket state.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. “Port có listener”, “rule allow” và “dịch vụ reachable” khác nhau thế nào?
-2. Vì sao ngoại lệ từ `0.0.0.0/0` tới SSH thường có rủi ro cao hơn rule chỉ cho phép từ bastion?
-3. Khi nào phải kiểm tra cổng trên chính firewall khác với cổng trên máy chủ nằm sau firewall?
-4. Vì sao đóng rule IPv4 chưa chắc đóng mọi đường truy cập vào dịch vụ?
-5. NAT và reverse proxy khiến việc kiểm tra cổng public/backend phức tạp ra sao?
-6. Vì sao một rule có `expires_at_utc` vẫn có thể còn hiệu lực sau hạn?
-7. “Ticket hết hạn” và “đã xác minh thu hồi” khác nhau thế nào?
-8. Vì sao xóa rule mới chưa chắc chấm dứt ngay phiên TCP đang tồn tại?
-9. Những dữ liệu gì cần thu trước khi thay đổi để có thể rollback và điều tra?
-10. Khi nào một cổng lắng nghe là nhu cầu nghiệp vụ hợp lệ, không phải lỗi cấu hình?
-11. Tại sao zero hit không đủ chứng minh rule không còn cần?
-12. Nếu một thử nghiệm `nc` timeout, bạn cần chứng cứ gì để khẳng định firewall deny?
-13. Quy trình khẩn cấp nên cho phép ngoại lệ có kiểm soát ra sao mà không tạo lỗ hổng lâu dài?
-14. Những KPI nào phản ánh chất lượng kiểm soát ngoại lệ tốt hơn “số cổng đã đóng”?
+1. How do "port with a listener," "allow rule," and "reachable service" differ?
+2. Why does a `0.0.0.0/0` exception to SSH typically carry higher risk than a rule allowing only from a bastion?
+3. When must ports on the firewall itself be checked separately from ports on a server behind the firewall?
+4. Why does closing an IPv4 rule not guarantee closing every access path to a service?
+5. How do NAT and reverse proxies complicate inspecting public/backend ports?
+6. Why can a rule with `expires_at_utc` still be active past expiration?
+7. How do "ticket expired" and "revocation verified" differ?
+8. Why does deleting a rule not guarantee existing TCP sessions terminate immediately?
+9. What data should be collected before a change to enable rollback and investigation?
+10. When is a listening port a legitimate business need rather than a misconfiguration?
+11. Why are zero hits insufficient proof that a rule is no longer needed?
+12. If an `nc` test times out, what evidence is needed to confirm a firewall deny?
+13. How should an emergency process allow controlled exceptions without creating long-term holes?
+14. Which KPIs reflect exception-control quality better than "number of ports closed"?
 
-**Điểm cần ghi nhớ:** mở tạm một cổng trong lúc xử lý sự cố là một thay đổi quyền truy cập có rủi ro, cần được quản lý từ lúc cấp đến lúc thu hồi. Quyền nên được giới hạn theo nguồn, đích, giao thức, mục đích và thời gian; có owner và giám sát; được đóng bằng thay đổi cấu hình thực; và chỉ được coi là kết thúc khi đã **đọc lại chính sách và kiểm thử đường truy cập**. Một quy trình như vậy giúp giảm bề mặt tấn công mà vẫn duy trì khả năng khắc phục sự cố và vận hành hạ tầng.
+**Key Takeaway:** Temporarily opening a port during troubleshooting is a risky access change that must be managed from grant to revocation. Access should be constrained by source, destination, protocol, purpose, and time; have an owner and monitoring; be closed through actual configuration changes; and be considered complete only after **reading back the policy and testing the access paths**. Such a workflow reduces the attack surface while preserving troubleshooting and infrastructure operations.

@@ -1,26 +1,26 @@
-# Controller authorization: thực thi phân quyền trong Web Controller
+# Controller Authorization: Enforcing Access Control in Web Controllers
 
-Trong ứng dụng quản lý dự án, Lan đăng nhập thành công, có vai trò `editor` ở tenant A, dự án P-10. Lan gọi:
+In a project management application, Lan logs in successfully and holds the `editor` role in tenant A, project P-10. Lan calls:
 
 ```http
 PATCH /tenants/A/projects/P-10/documents/D-17
 Authorization: Bearer <access-token>
 Content-Type: application/json
 
-{ "title": "Kế hoạch cập nhật" }
+{ "title": "Updated Plan" }
 ```
 
-Controller nhận request, xác thực người dùng và gọi service cập nhật. Nếu controller chỉ kiểm tra `isAuthenticated()` hoặc `hasRole("editor")` rồi lấy document theo ID, Lan có thể thử thay `D-17` bằng ID tài liệu của dự án P-20. Nếu endpoint khác cho phép `PATCH { "ownerId": "lan" }`, Lan thậm chí có thể tự nhận quyền sở hữu đối tượng.
+The controller receives the request, authenticates the user, and invokes the update service. If the controller only checks `isAuthenticated()` or `hasRole("editor")` and fetches the document by ID, Lan can try replacing `D-17` with the ID of a document from project P-20. If another endpoint allows `PATCH { "ownerId": "lan" }`, Lan could even claim ownership of the object.
 
-Ngược lại, khi backend chỉ ẩn nút “Sửa” trên giao diện, người dùng vẫn có thể gửi HTTP request trực tiếp. Đã đăng nhập, có route hợp lệ và thấy một đối tượng trong danh sách **không đủ chứng minh được quyền thực hiện action trên chính đối tượng đó**.
+Conversely, when the backend merely hides the "Edit" button in the UI, users can still send HTTP requests directly. Being logged in, hitting a valid route, and seeing an object in a list **is not enough to prove permission to perform an action on that specific object**.
 
-**Controller authorization** là thiết kế các điểm kiểm soát truy cập ở **web controller/route handler** để biến yêu cầu HTTP thành một quyết định có căn cứ: ai là chủ thể thực, đang gọi hành động nào, trên tài nguyên nào, trong tenant và ngữ cảnh nào; sau đó chỉ cho chạy use case phù hợp nếu các điều kiện được thỏa.
+**Controller authorization** is the design of access control points in **web controllers/route handlers** to turn an HTTP request into a well-founded decision: who the real subject is, which action is being called, on which resource, in which tenant and context; and then running the appropriate use case only if all conditions are satisfied.
 
-Bài thuộc chương **Web authorization** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Mục tiêu là hiểu rõ **authentication khác authorization**, thực hành **RBAC, ABAC, object-level và tenant-level access**, thực thi tại server, quản lý policy, audit và kiểm thử các lỗi phân quyền. Những đoạn mã dưới đây là **mã minh họa**, không phải thư viện hay cấu hình production hoàn chỉnh.
+This lesson belongs to the **Web authorization** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The goal is to clearly understand **how authentication differs from authorization**, practice **RBAC, ABAC, object-level and tenant-level access**, server-side enforcement, policy management, auditing, and testing authorization flaws. The code snippets below are **illustrative examples**, not complete production libraries or configurations.
 
-## 1. Controller nằm ở đâu trong kiến trúc phân quyền?
+## 1. Where Does the Controller Sit in Authorization Architecture?
 
-Một web application thường gồm:
+A web application typically consists of:
 
 ```mermaid
 flowchart TD
@@ -36,73 +36,73 @@ flowchart TD
     DTO --> C
 ```
 
-**Policy Enforcement Point (PEP)** là nơi **cưỡng chế** quyết định: nếu không có Permit hợp lệ thì không được đọc, sửa, xóa, cấp quyền hoặc phát dữ liệu. Controller thường là một PEP tự nhiên vì mọi HTTP request tới một use case đều đi qua nó.
+The **Policy Enforcement Point (PEP)** is where the decision is **enforced**: without a valid Permit, no reading, modifying, deleting, granting permissions, or emitting data is allowed. The controller is often a natural PEP because every HTTP request to a use case passes through it.
 
-**Policy Decision Point (PDP)** là nơi **quyết định** xem chủ thể có quyền đối với action và resource cụ thể hay không. PDP có thể là một hàm, thư viện policy hoặc dịch vụ tập trung.
+The **Policy Decision Point (PDP)** is where it is **decided** whether the subject has permission for a specific action and resource. A PDP can be a function, a policy library, or a centralized service.
 
-**Policy Information Point (PIP)** hay nguồn thuộc tính là nơi lấy thông tin đáng tin: account, membership, resource owner, ACL, classification, workflow state và MFA.
+The **Policy Information Point (PIP)** or attribute source is where trusted facts are retrieved: account, membership, resource owner, ACL, classification, workflow state, and MFA.
 
-**Service/use case** thực hiện nghiệp vụ. Đối với action nhạy cảm, service cũng nên thực thi hoặc kiểm chứng quyền tại nơi thay đổi dữ liệu để **không phụ thuộc hoàn toàn vào một controller cụ thể**.
+The **service/use case** executes business logic. For sensitive actions, the service should also enforce or verify permissions at the point of data modification so it does **not rely entirely on a single controller**.
 
-### Controller không phải nguồn chân lý duy nhất
+### The Controller Is Not the Single Source of Truth
 
-Cùng use case có thể được gọi qua REST, GraphQL, RPC, WebSocket, admin tool, queue consumer hoặc một service khác. Nếu kiểm tra permission chỉ nằm trong `DocumentsController.update()`, một worker gọi trực tiếp `DocumentsService.update()` có thể đi vòng.
+The same use case can be invoked via REST, GraphQL, RPC, WebSocket, admin tools, queue consumers, or another service. If permission checks live only in `DocumentsController.update()`, a worker calling `DocumentsService.update()` directly can bypass them.
 
-Cách phân chia thường hợp lý:
+A common sensible division is:
 
-- **Gateway/filter:** xác thực token hoặc session, chặn tuyến chưa đăng ký, xử lý coarse route permission nếu có.
-- **Controller:** ánh xạ HTTP thành action cụ thể, kiểm tra input, bảo đảm principal và tenant context được xác minh, không cho nhảy workflow bằng field.
-- **Application service:** nạp resource thật và dữ liệu quyền, đánh giá policy trên resource cụ thể, thực thi trong transaction/độ nhất quán phù hợp.
-- **Repository/database:** dùng query có tenant scope, khóa/version, constraint và RLS khi thích hợp.
-- **Response mapper:** chỉ xuất field actor được phép thấy.
+- **Gateway/filter:** validates tokens or sessions, blocks unregistered routes, handles coarse route permissions if applicable.
+- **Controller:** maps HTTP to a specific action, validates input, ensures principal and tenant context are verified, disallows workflow jumping via fields.
+- **Application service:** loads the real resource and authorization facts, evaluates the policy on the specific resource, executes within an appropriate transaction/consistency scope.
+- **Repository/database:** uses tenant-scoped queries, locks/versions, constraints, and RLS when appropriate.
+- **Response mapper:** outputs only fields the actor is allowed to see.
 
-**Gateway Permit cho đi tiếp không có nghĩa service phải thực thi. Controller Permit cũng không được biến thành bỏ qua những kiểm tra bắt buộc ở tầng nghiệp vụ.**
+**A Gateway Permit allowing pass-through does not mean the service must execute. Neither must a Controller Permit lead to skipping mandatory checks at the business layer.**
 
-## 2. Phân biệt authentication, routing, validation và authorization
+## 2. Distinguishing Authentication, Routing, Validation, and Authorization
 
-| Kiểm tra | Câu hỏi | Ví dụ | Nếu thiếu |
+| Check | Question | Example | If missing |
 | --- | --- | --- | --- |
-| Authentication | Ai thực sự gửi yêu cầu? | Token được xác minh có `sub=user-lan` | Giả mạo danh tính |
-| Route matching | Request này thực thi action nào? | `PATCH /documents/:id` → `document.update` | Dùng action nhẹ để làm thao tác mạnh |
-| Input validation | Dữ liệu đầu vào có đúng định dạng không? | `title` là string giới hạn dài | Injection, crash, mass assignment |
-| Tenant authorization | User có hoạt động trong tenant được chọn? | Lan active trong A | Cross-tenant BOLA |
-| Object authorization | User có quyền trên **document này**? | Lan được sửa D-17/P-10 | IDOR/BOLA |
-| Workflow authorization | Action đúng trạng thái/nghĩa vụ? | Document là draft, không locked | Duyệt hoặc sửa trái quy trình |
-| Field authorization | Field cụ thể có được đọc/sửa? | `ownerId` không cho PATCH thường | Overposting và data leak |
-| Audit & obligations | Điều kiện phát sinh tác động đã hoàn thành? | Ghi audit success khi commit | Thiếu bằng chứng/thi hành trái policy |
+| Authentication | Who actually sent the request? | Verified token with `sub=user-lan` | Identity spoofing |
+| Route matching | Which action does this request execute? | `PATCH /documents/:id` → `document.update` | Using a light action to do a privileged operation |
+| Input validation | Is input properly formatted? | `title` is a length-bounded string | Injection, crashes, mass assignment |
+| Tenant authorization | Is the user active in the chosen tenant? | Lan active in A | Cross-tenant BOLA |
+| Object authorization | Does the user have permission on **this document**? | Lan can edit D-17/P-10 | IDOR/BOLA |
+| Workflow authorization | Does the action match state/duties? | Document is draft, not locked | Out-of-process approval or edit |
+| Field authorization | Is the specific field readable/editable? | `ownerId` disallowed on normal PATCH | Overposting and data leaks |
+| Audit & obligations | Were side-effect conditions fulfilled? | Audit success written on commit | Missing evidence / non-compliant execution |
 
-**Authentication thành công không tạo ra authorization.** Một role hợp lệ không có nghĩa user được thao tác mọi đối tượng mang cùng loại.
+**Successful authentication does not create authorization.** Having a valid role does not mean a user can operate on every object of that type.
 
-Một controller đọc ID từ route thường **chỉ biết selector do client chọn**; owner/project/tenant thực phải được tra từ server hoặc store đáng tin. Một object tìm thấy cũng chưa phải object được phép.
+A controller reading IDs from a route typically **knows only client-chosen selectors**; the true owner/project/tenant must be looked up from the server or a trusted store. Finding an object does not mean it is authorized.
 
-### CSRF và CORS có liên quan nhưng không thay authorization
+### CSRF and CORS Are Related but Do Not Replace Authorization
 
-- **CSRF** bảo vệ trước yêu cầu thay đổi trạng thái bị kích hoạt qua trình duyệt với thông tin xác thực tự gửi (như cookie). Nên dùng biện pháp CSRF, SameSite và các kiểm soát thích hợp cho cấu hình xác thực đó.
-- **CORS** quyết định trình duyệt được phép đọc response từ origin khác. Non-browser client vẫn có thể gọi API; CORS **không phải** kiểm tra quyền user/resource.
-- **Rate limiting** hạn chế tần suất, không thể thay các quyết định `document.read` hoặc `document.delete`.
+- **CSRF** protects against state-changing requests triggered via a browser with ambient credentials (such as cookies). Use CSRF defenses, SameSite, and controls suited to that authentication setup.
+- **CORS** governs whether a browser may read responses from another origin. Non-browser clients can still call APIs; CORS **is not** a user/resource permission check.
+- **Rate limiting** caps request frequency and cannot substitute for `document.read` or `document.delete` decisions.
 
-## 3. Mỗi controller method cần action canonical
+## 3. Every Controller Method Needs a Canonical Action
 
-Từng endpoint phải gắn **action từ phía server**, thay vì để client quyết định.
+Each endpoint must bind to a **server-side action**, rather than letting the client choose.
 
-| Controller method / endpoint | Action | Ranh giới kiểm tra |
+| Controller method / endpoint | Action | Enforcement boundary |
 | --- | --- | --- |
-| `GET /documents/:id` | `document.read` | Tenant + quyền xem đúng document |
-| `GET /documents` | `document.list` | Tập document được phép đọc |
-| `POST /projects/:id/documents` | `document.create` | Quyền tạo trên parent project |
-| `PATCH /documents/:id` | `document.update` | Quyền sửa object, trạng thái và field |
+| `GET /documents/:id` | `document.read` | Tenant + permission to view exact document |
+| `GET /documents` | `document.list` | Readable set of documents |
+| `POST /projects/:id/documents` | `document.create` | Create permission on parent project |
+| `PATCH /documents/:id` | `document.update` | Object edit permission, state, and fields |
 | `DELETE /documents/:id` | `document.delete` | Delete permission, retention, legal hold |
 | `POST /documents/:id/share` | `document.share` | Recipient + scope + grant permissions |
-| `POST /documents/:id/transfer-owner` | `document.transfer_owner` | Owner cũ/mới, approval, tenant, SoD |
+| `POST /documents/:id/transfer-owner` | `document.transfer_owner` | Old/new owner, approval, tenant, SoD |
 | `POST /documents/:id/approve` | `document.approve` | Maker-checker, revision, workflow |
 | `POST /documents/:id/export` | `document.export` | Data classification, purpose, MFA |
 | `GET /documents/:id/attachments/:fileId` | `attachment.download` | Parent-child relation + file policy |
 
-Không để `?action=read`, `req.body.permission="edit"` hoặc header `X-Action: document.read` thay action thật của handler.
+Do not let `?action=read`, `req.body.permission="edit"`, or header `X-Action: document.read` replace the handler's real action.
 
-### Không gom mọi thứ vào một “canAccess”
+### Do Not Lump Everything into One "canAccess"
 
-Một phương thức `canAccessDocument(user, id)` mơ hồ dễ bị tái sử dụng sai: Permit đọc bị dùng cho update, hoặc Permit update dùng cho transfer owner. Tên API của policy nên có action rõ:
+An ambiguous `canAccessDocument(user, id)` method is easily misused: a read Permit gets reused for updates, or an update Permit gets reused for transferring ownership. Policy APIs should name the action explicitly:
 
 ```ts
 authorize({
@@ -113,25 +113,25 @@ authorize({
 });
 ```
 
-**Action không được suy từ string route mà client có thể tự biến đổi**. Dùng route registry hoặc handler đã được định danh, bảo đảm cùng operation có cùng policy kể cả alias/version khác.
+**Actions must not be inferred from a route string that the client can mutate.** Use an identified route registry or handler so that the same operation enforces the same policy across aliases or versions.
 
-## 4. Controller phải nạp resource thật hoặc ủy thác an toàn
+## 4. The Controller Must Load the Real Resource or Delegate Safely
 
-Một URL như:
+A URL like:
 
 ```http
 GET /tenants/A/projects/P-10/documents/D-17
 ```
 
-chứa ba selector **chưa đáng tin**. Server cần biết:
+contains three **untrusted** selectors. The server needs to know:
 
-1. Lan đang active trong tenant A không?
-2. D-17 có thực sự thuộc tenant A/P-10 không?
-3. Lan có quyền `document.read` đối với D-17 không?
-4. D-17 có nhãn restricted, archived hoặc field đặc biệt không?
-5. Ngay trước trả response hoặc commit, quyền có còn hợp lệ theo hợp đồng không?
+1. Is Lan active in tenant A?
+2. Does D-17 actually belong to tenant A/P-10?
+3. Does Lan have `document.read` permission on D-17?
+4. Does D-17 have a restricted label, archived status, or special fields?
+5. Immediately before returning a response or committing, is the permission still valid per contract?
 
-Sơ đồ:
+Diagram:
 
 ```text
 Client-supplied:
@@ -148,10 +148,10 @@ Database lookup tenant-scoped:
 ACL / owner / role / ABAC / action / session context
        |
        v
-PERMIT -> xử lý; else không trả dữ liệu, không thay trạng thái
+PERMIT -> process; else return no data, make no state change
 ```
 
-### SQL an toàn theo tenant và quan hệ cha
+### Safe SQL Scoped by Tenant and Parent Relationship
 
 ```sql
 SELECT
@@ -167,72 +167,72 @@ WHERE d.tenant_id = :verifiedTenantId
   AND d.deleted_at IS NULL;
 ```
 
-Các biến `:projectId` và `:documentId` vẫn là selector. Query chứng minh quan hệ thật, **chưa tự trả Permit**. Sau đó phải đối chiếu quyền action của actor, tenant membership, ACL, classification và trạng thái.
+The variables `:projectId` and `:documentId` remain selectors. The query proves the real relationship, **not yet a Permit**. Afterward, evaluate the actor's action permission, tenant membership, ACL, classification, and status.
 
-Một query chỉ dùng `WHERE id = :documentId` có thể nạp document tenant khác; một JOIN chỉ theo `project_id` có thể nối nhầm project nếu ID chỉ duy nhất trong tenant.
+A query using only `WHERE id = :documentId` may load another tenant's document; a JOIN on `project_id` alone may join the wrong project if IDs are only unique per tenant.
 
-### Query trả 0 row: 404 hay 403?
+### Query Returns 0 Rows: 404 or 403?
 
-Một API có thể trả `404` cho tài nguyên ngoài tenant để giảm khả năng dò tồn tại, và `403` khi xác nhận actor thiếu action. Hợp đồng response nên nhất quán và hạn chế tiết lộ dữ liệu. Không dựa vào sự khác nhau giữa thông báo lỗi để tạo **oracle về sự tồn tại** của object.
+An API may return `404` for resources outside the tenant to reduce existence probing, and `403` when confirming the actor lacks the action. The response contract should be consistent and minimize disclosure. Do not rely on differing error messages that create an **existence oracle** for objects.
 
-Nếu kho quyền/policy lỗi, có thể trả lỗi vận hành thích hợp nhưng **không được tự cho phép**.
+If the permission/policy store fails, return an appropriate operational error but **never default to allow**.
 
-## 5. Controller guard, annotation và service policy khác nhau
+## 5. Controller Guards, Annotations, and Service Policies Differ
 
-Các framework web thường hỗ trợ filter, middleware, guard hoặc decorator/annotation:
+Web frameworks often support filters, middleware, guards, or decorators/annotations:
 
 ```text
 HTTP filter/middleware -> authn, coarse check
           |
           v
-route guard / annotation -> route action, role thô
+route guard / annotation -> route action, coarse role
           |
           v
-controller -> request validation và orchestration
+controller -> request validation and orchestration
           |
           v
 application service -> object-level PDP, transaction, audit
 ```
 
-**Decorator `@Roles("editor")` hoặc annotation `@PreAuthorize("hasRole('EDITOR')")` chỉ kiểm tra role được mô tả.** Nó không tự biết user có quyền với D-17 thuộc dự án nào.
+**A `@Roles("editor")` decorator or `@PreAuthorize("hasRole('EDITOR')")` annotation only checks the stated role.** It does not automatically know whether the user has permission on D-17 in a given project.
 
-Một policy annotation tốt phải bao gồm object-level nếu controller đã có dữ liệu cần thiết, hoặc controller/service tiếp tục kiểm tra resource thật. Đừng coi một annotation “protected” là chứng minh toàn bộ đường ghi đã được bảo vệ.
+A good policy annotation must include object-level checks if the controller already holds the necessary data, or the controller/service continues checking the real resource. Never treat a "protected" annotation as proof that the entire write path is guarded.
 
-### Những lỗi thường gặp với annotation
+### Common Mistakes with Annotations
 
-- Bỏ annotation trên một method mới.
-- Gắn permission trên class nhưng method override làm thay semantics.
-- Guard kiểm tra route selector `id` mà không xác minh resource thật.
-- Dùng `@PermitAll` quá rộng hoặc cấu hình exception wildcard.
-- Bỏ qua việc method security/proxy đã **thực sự được bật và áp dụng** chưa.
-- Chỉ kiểm tra trên controller REST, quên service được gọi từ job/GraphQL/RPC.
-- Guard được chạy **sau khi** một middleware khác đã ghi dữ liệu hoặc phát file.
-- Nhầm `@PostAuthorize` bảo vệ sau return với một phép ngăn **side effect đã xảy ra**.
+- Omitting the annotation on a newly added method.
+- Placing permissions at the class level while an overridden method changes semantics.
+- Guarding a route selector `id` without verifying the real resource.
+- Applying `@PermitAll` too broadly or configuring wildcard exceptions.
+- Failing to check whether method security/proxying is **actually enabled and applied**.
+- Checking only on REST controllers while forgetting services called from jobs/GraphQL/RPC.
+- Running a guard **after** another middleware has written data or streamed a file.
+- Confusing `@PostAuthorize` protecting a return value with preventing **side effects that already occurred**.
 
-### Trước hay sau khi gọi service?
+### Before or After Calling the Service?
 
-**Pre-authorization** thường phù hợp để chặn trước khi đọc dữ liệu nhạy cảm/ghi. **Post-authorization** có thể bổ sung kiểm tra trên object đã được trả về, nhưng nguy hiểm khi:
+**Pre-authorization** is usually appropriate to block before reading sensitive data or writing. **Post-authorization** can add checks on a returned object, but is dangerous when:
 
-- Service đã UPDATE/DELETE/ gửi event trước khi post-check.
-- Dữ liệu đã được stream/trả một phần.
-- Một phần response, log hoặc cache đã chứa dữ liệu chưa có quyền.
-- Kết quả service là proxy/lazy object, có side effect ngoài ý định.
+- The service already executed UPDATE/DELETE or emitted events before the post-check.
+- Data was already streamed or partially returned.
+- Part of the response, logs, or cache already captured unauthorized data.
+- The service result is a proxy/lazy object causing unintended side effects.
 
-Vì vậy **không dùng post-check làm hàng rào duy nhất cho mutation**. Với read, ưu tiên scoped query và check trước serializer; nếu dùng post-check, phải bảo đảm chưa có side effect/phát dữ liệu và object được kiểm tra đúng.
+Therefore, **do not use post-checks as the sole barrier for mutations**. For reads, prefer scoped queries and checks before serialization; if using post-checks, ensure no side effects/data emission occurred and the object is properly checked.
 
-## 6. TypeScript: định nghĩa chủ thể, resource và policy
+## 6. TypeScript: Defining Subject, Resource, and Policy
 
-Ví dụ minh họa một ứng dụng có REST controller. Quy tắc:
+Example illustrating an application with REST controllers. Rules:
 
-- User phải là thành viên active của tenant A và project chứa document.
-- Role `viewer` đọc; `editor` đọc và sửa draft; `manager` có thể xóa draft.
-- Owner có thể sửa draft nhưng không tự vượt tenant, clearance hoặc legal hold.
-- ACL có thể cấp `document.read` hoặc `document.update` trên object cụ thể.
-- Classification restricted đòi clearance restricted.
-- Các action share/transfer/approve dùng policy và endpoint riêng, không được đi qua `document.update`.
-- Mọi điều kiện bắt buộc được kiểm tra **trên server**.
+- The user must be an active member of tenant A and the project containing the document.
+- Role `viewer` reads; `editor` reads and edits drafts; `manager` can delete drafts.
+- The owner can edit drafts but cannot bypass tenant, clearance, or legal hold.
+- ACLs can grant `document.read` or `document.update` on a specific object.
+- Classification `restricted` requires `restricted` clearance.
+- Share/transfer/approve actions use separate policies and endpoints, never passing through `document.update`.
+- Every mandatory condition is checked **on the server**.
 
-### 6.1. Kiểu dữ liệu và kết quả quyết định
+### 6.1. Data Types and Decision Results
 
 ```ts
 type Action =
@@ -298,9 +298,9 @@ function deny(reason: string): Decision {
 }
 ```
 
-**Tên `Verified...` chỉ thể hiện hợp đồng của chương trình.** Nếu tạo object này bằng `request.body as VerifiedMembership`, TypeScript không tự biến thông tin client thành bằng chứng quyền.
+**Names like `Verified...` express the program's contract.** Creating this object via `request.body as VerifiedMembership` does not make TypeScript turn client data into proof of authority.
 
-### 6.2. Hàm policy thuần cho object/action
+### 6.2. Pure Policy Function for Object/Action
 
 ```ts
 function authorizeDocument(input: {
@@ -330,7 +330,7 @@ function authorizeDocument(input: {
     return deny("CLASSIFICATION_DENIED");
   }
 
-  // Không cấp bằng một ACL chỉ trùng action nhưng khác document.
+  // Never grant via an ACL matching only the action on a different document.
   const aclAllows = acls.some((acl) =>
     acl.active &&
     acl.tenantId === document.tenantId &&
@@ -370,17 +370,17 @@ function authorizeDocument(input: {
 }
 ```
 
-**Giới hạn ví dụ:** ứng dụng thật có thể có nhiều role, direct grant ngoài project, graph relations, Deny rules, ACL có thời hạn, hierarchy, field-level và approval. Phải cập nhật policy theo semantics thật, không cho phép người dùng vượt scope chỉ vì một case `roleAllows` trả true.
+**Example limitations:** a real application may have multiple roles, direct grants outside a project, graph relations, Deny rules, time-bound ACLs, hierarchies, field-level rules, and approvals. Keep the policy aligned with real semantics and never let users bypass scope simply because one `roleAllows` case returns true.
 
-### Vì sao action là enum/registry?
+### Why Is Action an Enum/Registry?
 
-`Action` trong code do server gắn; không tự parse chuỗi bất kỳ từ HTTP body rồi cast `as Action`. Nếu truyền action không được nhận diện, cần Deny, không dùng `default: read` hoặc `default: permit`.
+`Action` in code is bound by the server; never parse an arbitrary string from the HTTP body and cast `as Action`. If an unrecognized action is passed, Deny—never use `default: read` or `default: permit`.
 
-## 7. TypeScript: Controller mỏng và Application Service có PEP thật
+## 7. TypeScript: Thin Controller and Application Service with a Real PEP
 
-Mẫu được khuyến nghị cho hệ thống có nhiều đường gọi: controller xử lý HTTP, use case/service chịu trách nhiệm kiểm tra resource trong transaction thích hợp.
+Recommended pattern for systems with multiple entry points: the controller handles HTTP, while the use case/service is responsible for checking the resource inside an appropriate transaction.
 
-### 7.1. Parse input với allowlist
+### 7.1. Parsing Input with an Allowlist
 
 ```ts
 type UpdateDocumentBody = {
@@ -418,12 +418,12 @@ function parseUpdateBody(raw: unknown): UpdateDocumentBody | null {
 }
 ```
 
-`ownerUserId`, `tenantId`, `projectId`, `status`, `approvedBy`, `version` không được thay đổi qua PATCH nội dung thông thường. Một người được sửa nội dung **không tự được chuyển owner, chuyển tenant hoặc phê duyệt**.
+`ownerUserId`, `tenantId`, `projectId`, `status`, `approvedBy`, and `version` must not be modified through a normal content PATCH. Someone allowed to edit content **cannot automatically transfer ownership, move tenants, or approve**.
 
-### 7.2. Controller định tuyến action, không làm policy bằng UI
+### 7.2. Controller Routes the Action, Not UI Policy
 
 ```ts
-// Pseudocode cho Express-style framework.
+// Pseudocode for an Express-style framework.
 async function updateDocumentController(req: HttpRequest) {
   const principal = await requireVerifiedPrincipal(req);
   if (!principal) return unauthorized();
@@ -436,7 +436,7 @@ async function updateDocumentController(req: HttpRequest) {
     return badRequest();
   }
 
-  // Controller KHÔNG tự tin role hay ownerId trong body.
+  // Controller NEVER trusts role or ownerId in the body.
   return updateDocumentUseCase({
     actor: principal,
     tenantSelector: tenantId,
@@ -447,9 +447,9 @@ async function updateDocumentController(req: HttpRequest) {
 }
 ```
 
-Tại controller, `tenantSelector`, `projectSelector`, `documentSelector` là dữ liệu yêu cầu. Việc dùng tên `tenantId` hay parse UUID **không biến ID thành đã được cấp quyền**.
+At the controller, `tenantSelector`, `projectSelector`, and `documentSelector` are request inputs. Naming a variable `tenantId` or parsing a UUID **does not make the ID authorized**.
 
-### 7.3. Use case thực thi quyền trước commit
+### 7.3. Use Case Enforces Permissions Before Commit
 
 ```ts
 async function updateDocumentUseCase(command: {
@@ -461,14 +461,14 @@ async function updateDocumentUseCase(command: {
 }) {
   try {
     return await db.transaction(async (tx) => {
-      // Membership cần nạp từ IAM/DB có thẩm quyền.
+      // Membership must be loaded from authoritative IAM/DB.
       const membership = await tx.memberships.loadVerifiedActive({
         userId: command.actor.id,
         tenantId: command.tenantSelector,
       });
       if (!membership) return forbidden();
 
-      // Nạp đúng tenant, project và document thật.
+      // Load real tenant, project, and document.
       const document = await tx.documents.findScopedForUpdate({
         tenantId: membership.tenantId,
         projectId: command.projectSelector,
@@ -491,7 +491,7 @@ async function updateDocumentUseCase(command: {
       });
       if (decision.effect !== "PERMIT") return forbidden();
 
-      // Compare-and-swap tránh ghi lên revision/state cũ.
+      // Compare-and-swap avoids writing over stale revisions/states.
       const affected = await tx.documents.updateConditionally({
         tenantId: document.tenantId,
         projectId: document.projectId,
@@ -526,21 +526,21 @@ async function updateDocumentUseCase(command: {
 }
 ```
 
-Đây là **pseudocode**: các helper authentication, repository, transaction và HTTP result cần triển khai thật.
+This is **pseudocode**: authentication, repository, transaction, and HTTP result helpers must be implemented properly.
 
-Điểm cốt lõi:
+Core points:
 
-1. **Identity** tới từ authentication, không từ request body.
-2. **Membership** là dữ liệu có thẩm quyền trên tenant được chọn.
-3. **Resource** được nạp theo tenant/project thực, không chỉ một ID.
-4. **PDP** kiểm tra action trên đúng document với membership và ACL.
-5. **Conditional update** kiểm tra version/state và affectedRows = 1.
-6. Audit/outbox bắt buộc ở cùng transaction, rollback khi chúng thất bại.
-7. Nếu service được gọi từ một job khác, use case vẫn có PEP; controller không phải hàng rào duy nhất.
+1. **Identity** comes from authentication, not the request body.
+2. **Membership** is authoritative data on the selected tenant.
+3. **Resource** is loaded by real tenant/project, not just an ID.
+4. **PDP** checks the action on the exact document with membership and ACLs.
+5. **Conditional update** checks version/state and `affectedRows = 1`.
+6. Mandatory audit/outbox run in the same transaction, rolling back if they fail.
+7. If the service is invoked from another job, the use case still has a PEP; the controller is not the sole barrier.
 
-**TOCTOU:** việc khóa document row không tự khóa membership/ACL. Nếu yêu cầu thu hồi quyền phải có hiệu lực trước commit, cần locking/version/epoch/recheck tại DB hoặc authorization store tương ứng. Không dựa vào Permit cũ qua một cửa sổ thu hồi mà policy cấm.
+**TOCTOU:** locking the document row does not automatically lock memberships/ACLs. If revoking permissions must take effect before commit, apply locking/versions/epochs/rechecks on the corresponding DB or authorization store. Never rely on a stale Permit across a revocation window disallowed by policy.
 
-### 7.4. Controller GET vẫn phải dùng DTO phân quyền
+### 7.4. GET Controllers Must Still Use Field-Authorized DTOs
 
 ```ts
 async function getDocumentController(req: HttpRequest) {
@@ -552,28 +552,28 @@ async function getDocumentController(req: HttpRequest) {
     tenantSelector: req.params.tenantId,
     documentSelector: req.params.documentId,
   });
-  // getDocumentUseCase phải thực hiện tenant-scoped query và
-  // authorize(document.read) trước khi build field-authorized DTO.
+  // getDocumentUseCase must run a tenant-scoped query and
+  // authorize(document.read) before building a field-authorized DTO.
   return result;
 }
 ```
 
-Không trả nguyên ORM model rồi **mới** che field ở browser. API response có thể chứa nội dung nhạy cảm dù giao diện không hiển thị nó.
+Never return the full ORM model and **only then** hide fields in the browser. The API response can contain sensitive content even if the UI does not render it.
 
-## 8. Java Spring Security: filter và annotation tại controller
+## 8. Java Spring Security: Filters and Controller Annotations
 
-Spring Boot/Spring Security là một ví dụ phổ biến về controller annotation. Các ví dụ dưới đây minh họa **ranh giới trách nhiệm**, không áp đặt một phiên bản framework hoặc toàn bộ cấu hình cần có.
+Spring Boot/Spring Security is a common example of controller annotations. The examples below illustrate **boundaries of responsibility**, without prescribing a framework version or full required configuration.
 
-### 8.1. Web filter chain và method security
+### 8.1. Web Filter Chain and Method Security
 
-Một ứng dụng có thể:
+An application may:
 
-- Dùng SecurityFilterChain để xác thực access token/session, khai báo những route thật sự public và yêu cầu authentication với những route còn lại.
-- Bật method security (ví dụ `@EnableMethodSecurity` trong cấu hình được hỗ trợ).
-- Dùng `@PreAuthorize` cho **coarse permission** khi cần, nhưng vẫn kiểm tra object thật trong application service.
-- Đối với route đặc biệt, có policy riêng cho tenant, project, action và trạng thái.
+- Use a `SecurityFilterChain` to verify access tokens/sessions, declare truly public routes, and require authentication for the rest.
+- Enable method security (for example `@EnableMethodSecurity` in supported configurations).
+- Use `@PreAuthorize` for **coarse permissions** when appropriate, while still checking the real object inside the application service.
+- For special routes, enforce dedicated policies for tenant, project, action, and state.
 
-Ví dụ cấu hình tối giản cho hệ thống **resource server đã cấu hình JWT verifier đáng tin**:
+Minimal configuration example for a **resource server already configured with a trusted JWT verifier**:
 
 ```java
 @Configuration
@@ -596,11 +596,11 @@ public class SecurityConfiguration {
 }
 ```
 
-Đây chỉ là **một phần cấu hình**: phải thiết lập issuer/audience/JWT validation, role mapping, session/CSRF nếu dùng cookie và kiểm tra middleware/route khác. `.anyRequest().authenticated()` **không có nghĩa tất cả method đều được phân quyền theo object/action**.
+This is only a **partial configuration**: you must configure issuer/audience/JWT validation, role mapping, session/CSRF if using cookies, and check other middleware/routes. `.anyRequest().authenticated()` **does not mean all methods are authorized by object/action**.
 
-**Không vô hiệu hóa CSRF tùy tiện** với ứng dụng dùng cookie session chỉ để copy cấu hình một REST API dùng bearer token.
+**Do not arbitrarily disable CSRF** for cookie-session applications simply by copying a bearer-token REST API configuration.
 
-### 8.2. Controller chuyển request vào use case
+### 8.2. Controller Forwarding Requests to Use Cases
 
 ```java
 @RestController
@@ -619,9 +619,9 @@ public class DocumentController {
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable UUID tenantId,
             @PathVariable UUID documentId) {
-        // jwt đã được SecurityFilterChain xác minh.
-        // application service vẫn phải xác minh membership và
-        // quyền document.read trên resource thật.
+        // jwt has been verified by SecurityFilterChain.
+        // application service must still verify membership and
+        // document.read permission on the real resource.
         return documents.getAuthorized(
             jwt.getSubject(), tenantId, documentId
         );
@@ -641,11 +641,11 @@ public class DocumentController {
 }
 ```
 
-Mã trên là **mẫu minh họa**, không phải một hệ thống Spring hoạt động đầy đủ. `@Valid` kiểm tra định dạng body theo constraints đã định, **không thay object-level permission**. `hasAuthority('SCOPE_document.update')` chỉ chặn **coarse scope**; nó không biết document có nằm ở đúng tenant/project và trạng thái nào.
+The code above is an **illustrative pattern**, not a complete working Spring system. `@Valid` validates body format against defined constraints, **it does not replace object-level permissions**. `hasAuthority('SCOPE_document.update')` only gates a **coarse scope**; it does not know which tenant/project or state the document is in.
 
-Với JWT, phải chắc chắn `getSubject()` là principal ID có namespace phù hợp và token đã được xác minh đúng issuer/audience; không chấp nhận `sub` của token từ issuer lạ rồi tra ID trùng.
+With JWTs, ensure `getSubject()` is an appropriately namespaced principal ID and the token has been verified for the right issuer/audience; never accept a `sub` from an untrusted issuer and match it to a colliding ID.
 
-### 8.3. Service kiểm tra đối tượng ở nơi được gọi từ nhiều entrypoint
+### 8.3. Service Checking Objects When Called from Multiple Entry Points
 
 ```java
 @Service
@@ -679,8 +679,8 @@ public class DocumentApplicationService {
             throw new AccessDeniedException("Not editable");
         }
 
-        // Ví dụ: repository dùng conditional version/state update,
-        // chỉ thay field cho phép; kết quả khác 1 -> rollback/conflict.
+        // Example: repository uses conditional version/state update,
+        // modifying only allowed fields; result != 1 -> rollback/conflict.
         int changed = repo.updateDraftConditionally(
             member.tenantId(), doc.getId(), doc.getVersion(),
             body.title(), body.summary()
@@ -697,24 +697,24 @@ public class DocumentApplicationService {
 }
 ```
 
-Trong triển khai thật, tránh một transaction kéo dài gây lỗi, chọn isolation/locking nhất quán, audit/outbox bắt buộc được commit cùng mutation; **không** để một exception bị nuốt rồi commit giao dịch sai. `findAuthorizedView` cần projection theo field policy, không trả entity chứa dữ liệu nhạy cảm.
+In a real implementation, avoid excessively long transactions causing failures, select consistent isolation/locking, and ensure audit/outbox commit atomically with the mutation; **never** swallow an exception and commit an invalid transaction. `findAuthorizedView` should project per field policy rather than returning an entity with sensitive data.
 
-### Điều cần thận trọng với Spring method security
+### Caveats with Spring Method Security
 
-- `@EnableMethodSecurity` phải thực sự được bật và tương thích cách khai báo.
-- Các annotation AOP/proxy có thể không áp khi gọi nội bộ `this.someProtectedMethod()` (self-invocation), phụ thuộc phương thức/proxy mode.
-- Kiểm tra final/private method, proxying, annotation ở interface/inheritance theo cơ chế đang dùng.
-- `@PostAuthorize` trên mutation không thể hoàn tác side effect đã thực hiện.
-- `@PreAuthorize("hasRole('MANAGER')")` không tự kiểm tra tenant của document.
-- Có thể dùng custom bean `@PreAuthorize("@documentAuth.canEdit(authentication, #documentId)")`, nhưng bean đó phải **tra tài nguyên thật**, tenant, quyền, và xử lý freshness; không chỉ so `documentId` do URL cung cấp.
-- Nếu code path gọi service từ scheduler, messaging hoặc test nội bộ, không được giả định controller annotation đã chạy.
-- Unit test gọi trực tiếp một object Java mới tạo (không qua Spring proxy) **không chứng minh annotation security có hiệu lực**. Cần integration test chạy qua security filter chain và các proxy thật.
+- `@EnableMethodSecurity` must actually be enabled and compatible with how annotations are declared.
+- AOP/proxy annotations may not apply on internal `this.someProtectedMethod()` calls (self-invocation), depending on the method/proxy mode.
+- Check final/private methods, proxying, and interface/inheritance annotations according to the mechanism in use.
+- `@PostAuthorize` on a mutation cannot undo side effects already executed.
+- `@PreAuthorize("hasRole('MANAGER')")` does not automatically check the document's tenant.
+- A custom bean `@PreAuthorize("@documentAuth.canEdit(authentication, #documentId)")` can be used, but that bean must **look up the real resource**, tenant, permissions, and handle freshness; not just compare the URL-supplied `documentId`.
+- If a code path calls a service from a scheduler, messaging, or internal test, never assume controller annotations ran.
+- Unit tests directly instantiating a Java object (bypassing the Spring proxy) **do not prove security annotations are effective**. Integration tests running through the real security filter chain and proxies are required.
 
-Không nên chỉ dựa vào tên annotation hay khẳng định “framework tự xử lý authorization”; cần kiểm chứng **đúng request path và method execution** trong cấu hình thật.
+Do not rely merely on annotation names or claim "the framework handles authorization automatically"; verify the **exact request path and method execution** in the real configuration.
 
-## 9. Lỗi đặt policy trước khi có dữ liệu cần thiết
+## 9. Bug: Evaluating Policy Before Required Data Exists
 
-Một controller thường nhận `documentId` sớm hơn lúc có `document`. Nếu guard kiểm tra:
+A controller often receives `documentId` earlier than it has `document`. If a guard checks:
 
 ```ts
 if (user.role === "editor" && req.params.documentId) {
@@ -722,35 +722,35 @@ if (user.role === "editor" && req.params.documentId) {
 }
 ```
 
-đây **không phải object-level authorization**. Nó chỉ xác nhận user có một role và chuỗi ID không rỗng.
+this **is not object-level authorization**. It only verifies that the user has a role and the ID string is non-empty.
 
-Có ba chiến lược đáng cân nhắc:
+Three strategies worth considering:
 
-1. **Route coarse check trước, resource check trong service:** đơn giản và thường dễ nhất để bảo vệ use case từ nhiều đường vào.
-2. **Controller/guard tải resource và ra quyết định:** hợp lệ nếu dữ liệu đầy đủ, an toàn và cùng chính sách; service vẫn bảo vệ side effect hoặc nhận một scope-proof được thiết kế chặt chẽ.
-3. **Repository query scoped theo permission:** trả trực tiếp các row actor được phép thao tác, nhưng phải bảo đảm mọi điều kiện action, object, tenant, ABAC và state được diễn đạt đúng; không coi `WHERE owner_id = ?` là toàn bộ policy.
+1. **Coarse route check upfront, resource check in service:** simple and usually easiest for protecting use cases across multiple entry points.
+2. **Controller/guard loads resource and decides:** valid if the data is complete, safe, and uses the same policy; the service still protects side effects or receives a tightly designed scope proof.
+3. **Permission-scoped repository query:** directly returns rows the actor is permitted to operate on, provided all action, object, tenant, ABAC, and state conditions are accurately expressed; never treat `WHERE owner_id = ?` as the entire policy.
 
-**Không bắt buộc mọi controller phải query resource hai lần.** Quan trọng là xác định **PEP thật nằm ở đâu**, tránh duplicate check mâu thuẫn và bảo đảm service không thể bị gọi bypass mà bỏ permission.
+**Not every controller must query a resource twice.** What matters is identifying **where the real PEP lives**, avoiding conflicting duplicate checks, and ensuring the service cannot be bypassed to skip permissions.
 
-### Tránh N+1 và độ trễ quá mức
+### Avoiding N+1 and Excessive Latency
 
-Với danh sách 100 tài liệu, gọi PDP và database 100 lần không phải lúc nào cũng hợp lý. Có thể tính tập tài liệu được phép bằng JOIN/filter, batched policy evaluation hoặc data loader đúng scope. Tuy nhiên **tối ưu không được đánh đổi correctness**: lọc tập quyền trước pagination/count, tránh aggregate rò dữ liệu và không dùng một Permit cho phần tử đầu để suy cho toàn bộ lô.
+For a list of 100 documents, calling the PDP and database 100 times is not always practical. You can compute the permitted document set via JOINs/filters, batched policy evaluation, or properly scoped data loaders. However, **optimization must never trade off correctness**: filter the permitted set before pagination/counting, avoid aggregate leaks, and never extrapolate a Permit from the first item to the entire batch.
 
-## 10. Controller list, search và pagination
+## 10. List, Search, and Pagination Controllers
 
 ```http
 GET /tenants/A/documents?status=published&pageSize=25
 ```
 
-Một controller `list` cần:
+A `list` controller needs to:
 
-1. Xác minh tenant và action `document.list`.
-2. Xác định **phạm vi đối tượng được phép thấy**, bao gồm tenant/project/owner/ACL và classification.
-3. Đưa phạm vi đã được xác minh vào repository query.
-4. Áp filter, sort, cursor, count **trên tập được phép**, không trên toàn bộ hệ thống.
-5. Áp field projection khi trả dữ liệu.
+1. Verify tenant and `document.list` action.
+2. Determine the **permitted object scope**, including tenant/project/owner/ACL and classification.
+3. Pass the verified scope into the repository query.
+4. Apply filters, sorting, cursors, and counts **over the permitted set**, not across the entire system.
+5. Apply field projection when returning data.
 
-SQL minh họa role project viewer:
+SQL illustrating the project viewer role:
 
 ```sql
 SELECT d.id, d.title, d.status
@@ -767,13 +767,13 @@ ORDER BY d.id
 LIMIT :validatedPageSize;
 ```
 
-Query trên minh họa **project membership filter**. Nếu policy có document restricted, owner ACL hoặc Deny đặc biệt, cần bổ sung **trước** khi giới hạn kết quả. `COUNT(*)`, facets, aggregate, autocomplete và search snippets cũng có thể làm lộ resource ngoài quyền.
+The query above illustrates a **project membership filter**. If the policy includes restricted documents, owner ACLs, or special Denies, they must be added **before** limiting results. `COUNT(*)`, facets, aggregates, autocomplete, and search snippets can also leak unauthorized resources.
 
-### Cursor không phải bằng chứng quyền
+### Cursors Are Not Proof of Permission
 
-Cursor trang trước có thể chứa ID document mà user đã mất quyền. Trang kế tiếp phải dùng tenant và policy hiện hành theo contract. Nếu cursor có metadata nhạy cảm, cần ký/bảo vệ nội dung và ràng đúng query scope, không trả ID ngoài quyền qua pagination token.
+A previous page's cursor may contain a document ID to which the user has since lost access. The next page must use the current tenant and policy per contract. If a cursor holds sensitive metadata, sign/protect its contents and bind it to the right query scope, never returning unauthorized IDs via pagination tokens.
 
-## 11. Controller cho nested resources
+## 11. Controllers for Nested Resources
 
 Route:
 
@@ -781,7 +781,7 @@ Route:
 GET /tenants/A/projects/P-10/documents/D-17/comments/C-9
 ```
 
-phải xác minh **comment C-9 thật sự thuộc D-17**, D-17 thuộc P-10/A, subject có quyền đọc comment theo chính sách.
+must verify **comment C-9 actually belongs to D-17**, D-17 belongs to P-10/A, and the subject has permission to read the comment per policy.
 
 ```sql
 SELECT c.id, c.body
@@ -797,37 +797,37 @@ WHERE c.tenant_id = :verifiedTenantId
   AND d.deleted_at IS NULL;
 ```
 
-Chỉ kiểm tra `document.read(D-17)` rồi cho phép mọi comment/file phía dưới là lỗi nếu policy của child khác parent. Cần xác định **permission theo resource child** và kiểm tra field/classification khi phát dữ liệu.
+Checking only `document.read(D-17)` and allowing every child comment/file underneath is a bug if the child policy differs from the parent's. Determine **permissions per child resource** and check fields/classifications when returning data.
 
-### Tránh parent spoofing
+### Preventing Parent Spoofing
 
-Attacker lấy comment C-9 của D-99 rồi gọi URL `/documents/D-17/comments/C-9`. Nếu controller chỉ kiểm tra quyền trên D-17 và repository tìm C-9 theo ID đơn, attacker có thể đọc comment ngoài quyền. Query JOIN parent thật + policy trên child sẽ chặn.
+An attacker takes comment C-9 of D-99 and calls `/documents/D-17/comments/C-9`. If the controller only checks permission on D-17 and the repository looks up C-9 by ID alone, the attacker can read an unauthorized comment. A query joining the real parent plus child policy checks prevents this.
 
-## 12. Controller create: kiểm tra quyền trên parent trước khi có child
+## 12. Create Controllers: Check Permission on the Parent Before the Child Exists
 
-Với:
+For:
 
 ```http
 POST /tenants/A/projects/P-10/documents
 Content-Type: application/json
 
-{ "title": "Bản mới", "ownerUserId": "admin", "tenantId": "B" }
+{ "title": "New Draft", "ownerUserId": "admin", "tenantId": "B" }
 ```
 
-document chưa tồn tại. “Object-level check” áp vào **parent project và quyền create**:
+the document does not exist yet. The "object-level check" applies to the **parent project and create permission**:
 
-- User active trong tenant của project.
-- Có `document.create` trong project P-10.
-- Project thật thuộc tenant đã xác minh, đang cho phép tạo.
-- Chỉ nhận field user được nhập; `tenantId`, `projectId`, `createdBy`, `ownerId` do server tính.
-- Tạo document và owner relation trong một transaction nếu yêu cầu nghiệp vụ.
-- Ghi audit và trả DTO an toàn sau commit.
+- User is active in the project's tenant.
+- Has `document.create` in project P-10.
+- The real project belongs to the verified tenant and currently allows creation.
+- Accept only user-editable fields; `tenantId`, `projectId`, `createdBy`, and `ownerId` are computed by the server.
+- Create the document and owner relation in a single transaction if business rules require it.
+- Record audit and return a safe DTO after commit.
 
-Không mở quyền create chỉ vì user có quyền `document.read` đối với một document khác.
+Never grant create permission just because the user has `document.read` on another document.
 
-## 13. Controller approve, transfer, share và xóa: action riêng
+## 13. Approve, Transfer, Share, and Delete Controllers: Separate Actions
 
-Một controller dùng PATCH để hỗ trợ mọi thay đổi trạng thái rất dễ tạo lỗi nâng quyền:
+A controller using PATCH to support all state changes easily introduces privilege escalation:
 
 ```http
 PATCH /documents/D-17
@@ -835,30 +835,30 @@ PATCH /documents/D-17
 { "status": "approved", "ownerId": "attacker", "public": true }
 ```
 
-Nếu `document.update` được dùng cho các trường này, editor có thể bỏ qua maker-checker, chuyển owner hoặc mở public sharing.
+If `document.update` is used for these fields, an editor could bypass maker-checker, transfer ownership, or enable public sharing.
 
-Định nghĩa action rõ:
+Define explicit actions:
 
-| Action | Điều kiện đặc biệt thường gặp |
+| Action | Typical special conditions |
 | --- | --- |
-| `document.approve` | Role approver, SoD, maker khác checker, revision/snapshot bất biến |
-| `document.transfer_owner` | Current owner/admin scope, target hợp lệ, approval, audit |
-| `document.share` | Quyền chia sẻ, recipient, permission attenuation, expiry, classification |
-| `document.delete` | Quyền xóa, legal hold, retention, trạng thái, impact child |
+| `document.approve` | Approver role, SoD, maker differs from checker, immutable revision/snapshot |
+| `document.transfer_owner` | Current owner/admin scope, valid target, approval, audit |
+| `document.share` | Share permission, recipient, permission attenuation, expiry, classification |
+| `document.delete` | Delete permission, legal hold, retention, state, child impact |
 | `document.export` | Purpose, MFA, field policy, job/file scope |
-| `document.update` | Chỉ field cho phép và trạng thái chỉnh sửa |
+| `document.update` | Only allowed fields and editable state |
 
-**Không biến metadata hệ thống thành input tự do.** Controller nên dùng DTO cho từng action, tránh entity binding trực tiếp.
+**Do not turn system metadata into free-form input.** Controllers should use per-action DTOs and avoid direct entity binding.
 
-## 14. Controller trả dữ liệu: read permission và field permission
+## 14. Controllers Returning Data: Read Permission and Field Permission
 
-Một user có `document.read` chưa chắc được xem `salaryReport`, `bankAccount` hoặc `internalReviewerNotes`.
+A user with `document.read` might not be allowed to view `salaryReport`, `bankAccount`, or `internalReviewerNotes`.
 
 ```ts
-// KHÔNG AN TOÀN: trả nguyên entity có field nhạy cảm.
+// UNSAFE: returning raw entity with sensitive fields.
 return res.json(document);
 
-// Tốt hơn: service xây DTO phù hợp với field-level policy.
+// Better: service constructs a DTO matching field-level policy.
 return res.json(await buildAuthorizedDocumentView({
   actor: verifiedActor,
   document,
@@ -866,13 +866,13 @@ return res.json(await buildAuthorizedDocumentView({
 }));
 ```
 
-Nếu policy trả nghĩa vụ `mask`, `omit` hoặc `watermark`, controller/service phải xử lý **trước khi gửi response**. Đừng phát raw entity rồi che ở JavaScript frontend. Với streaming/download, phải kiểm tra trước khi ghi byte đầu tiên; không đợi response hoàn thành mới authorize.
+If the policy returns `mask`, `omit`, or `watermark` obligations, the controller/service must apply them **before sending the response**. Never emit the raw entity and mask it in frontend JavaScript. For streaming/downloads, verify before writing the first byte; never wait until the response completes to authorize.
 
-### Response cache và SSR
+### Response Caching and SSR
 
-Một response document cho owner có thể chứa dữ liệu hơn response cho viewer. Cache server/CDN phải phân biệt tenant, user/permission/field projection hoặc không cache nội dung nhạy cảm ở vùng dùng chung. Trang HTML render từ server cũng không được chứa field ngoài quyền rồi CSS ẩn.
+A document response for an owner can contain more data than one for a viewer. Server/CDN caches must differentiate by tenant and user/permission/field projection, or avoid caching sensitive content in shared areas. Server-rendered HTML pages must also never include unauthorized fields hidden via CSS.
 
-## 15. Batch Controller: một request chứa nhiều object
+## 15. Batch Controllers: One Request Containing Multiple Objects
 
 ```http
 POST /tenants/A/documents/bulk-delete
@@ -880,15 +880,15 @@ POST /tenants/A/documents/bulk-delete
 { "documentIds": ["D-17", "D-18", "D-99"] }
 ```
 
-Một controller check quyền của D-17 rồi gọi `deleteMany(ids)` là không an toàn. Với lô:
+A controller checking permission on D-17 and calling `deleteMany(ids)` is unsafe. For batches:
 
-- Xác thực và giới hạn kích thước danh sách.
-- Xác minh mỗi ID thuộc tenant đúng; tránh trùng ID hoặc shadow ID.
-- Đánh giá `document.delete` cho **từng document**.
-- Kiểm tra trạng thái/legal hold/ACL phiên bản hiện hành.
-- Xác định **all-or-nothing** hay **partial success**, không làm lộ object không có quyền.
-- Với all-or-nothing, một Deny phải làm rollback toàn bộ lô.
-- Ghi audit/outbox theo từng resource hoặc batch có đủ chi tiết được phép.
+- Validate and cap the list size.
+- Verify every ID belongs to the right tenant; guard against duplicate IDs or shadowed IDs.
+- Evaluate `document.delete` for **every individual document**.
+- Check current version state/legal hold/ACLs.
+- Define **all-or-nothing** vs. **partial success**, without leaking unauthorized objects.
+- Under all-or-nothing, a single Deny must roll back the entire batch.
+- Write audit/outbox records per resource or batch with only permitted details.
 
 Pseudocode:
 
@@ -931,9 +931,9 @@ async function bulkDeleteUseCase(cmd: BulkDeleteCommand) {
 }
 ```
 
-**Đây là pseudocode**. Phải dùng transaction thật, conditional delete theo tenant/version/state, kiểm soát DB exceptions và commit/audit. Worker bất đồng bộ phải áp authorization lúc chạy theo hợp đồng, không tin cờ `alreadyAuthorized=true` trong queue.
+**This is pseudocode.** Use real transactions, conditional deletes by tenant/version/state, DB exception handling, and commit/audit logic. Asynchronous workers must apply authorization at execution time per contract, never trusting an `alreadyAuthorized=true` flag in a queue.
 
-## 16. Controller không thể là điểm kiểm soát duy nhất của application
+## 16. The Controller Cannot Be the Application's Only Control Point
 
 ```mermaid
 sequenceDiagram
@@ -944,38 +944,38 @@ sequenceDiagram
     participant PDP as Policy
     participant DB as DB / ACL
     U->>GW: PATCH document D-17
-    GW->>CT: principal đã xác thực, request
-    CT->>CT: Validate route/body, chọn document.update
+    GW->>CT: authenticated principal, request
+    CT->>CT: Validate route/body, select document.update
     CT->>SV: updateDocument(actor, selectors, patch)
-    SV->>DB: Đọc membership, document, ACL trong scope
-    DB-->>SV: Dữ kiện thật
+    SV->>DB: Read membership, document, ACL in scope
+    DB-->>SV: Real facts
     SV->>PDP: subject + document.update + D-17 + context
-    alt DENY / thiếu dữ kiện
-        PDP-->>SV: Không Permit
-        SV-->>CT: Không ghi dữ liệu
-        CT-->>U: 403/404/503 theo contract
+    alt DENY / missing facts
+        PDP-->>SV: No Permit
+        SV-->>CT: Do not write data
+        CT-->>U: 403/404/503 per contract
     else PERMIT
         PDP-->>SV: PERMIT
-        SV->>DB: UPDATE có tenant/version/state
-        DB-->>SV: Commit và audit thành công
-        SV-->>CT: DTO an toàn
+        SV->>DB: UPDATE with tenant/version/state
+        DB-->>SV: Commit and audit succeeded
+        SV-->>CT: Safe DTO
         CT-->>U: 200 response
     end
 ```
 
-Với service được gọi qua job, RPC hoặc GraphQL, cùng phương thức `updateDocumentUseCase` phải giữ quyền theo object. Nếu dùng service nội bộ có quyền database rất rộng, **không được nhầm service account với end-user permission**. Khi thay mặt user, cần delegated context/actor có thẩm quyền và audit cả actor trực tiếp lẫn người được đại diện.
+For services invoked via jobs, RPC, or GraphQL, the same `updateDocumentUseCase` method must enforce object-level permissions. If an internal service holds broad database privileges, **do not confuse the service account with end-user permissions**. When acting on a user's behalf, require an authoritative delegated context/actor and audit both the direct actor and the represented user.
 
-### Tránh lỗi confused deputy
+### Avoiding Confused Deputy Bugs
 
-Một controller nội bộ có access tới mọi tenant có thể trở thành “đại lý bị lợi dụng” nếu nhận `userId`/`tenantId` từ client rồi dùng service credential truy vấn theo đó. Cần xác minh caller, actor, tenant và delegation ở mỗi trust boundary; không dùng `X-User-Id` chưa ký hoặc `onBehalfOf` tự khai để mở quyền.
+An internal controller with access across all tenants can become a "confused deputy" if it takes `userId`/`tenantId` from a client and queries using its service credential. Verify caller, actor, tenant, and delegation at each trust boundary; never rely on an unsigned `X-User-Id` or self-declared `onBehalfOf` to open permissions.
 
-## 17. GraphQL, WebSocket, server actions và BFF
+## 17. GraphQL, WebSockets, Server Actions, and BFFs
 
-**Web authorization** không chỉ là REST controller.
+**Web authorization** is not just REST controllers.
 
-### GraphQL resolver
+### GraphQL Resolvers
 
-Một `POST /graphql` có thể chạy nhiều resolver:
+A `POST /graphql` can run multiple resolvers:
 
 ```graphql
 query {
@@ -984,23 +984,23 @@ query {
 }
 ```
 
-Dù endpoint chung được AuthN, mỗi resolver/field phải enforce permission trên **đúng document**. Guard chung ở `POST /graphql` không phân biệt read với mutation transfer owner.
+Even if the shared endpoint is authenticated, every resolver/field must enforce permissions on the **specific document**. A generic guard on `POST /graphql` does not distinguish reads from ownership-transfer mutations.
 
-### WebSocket
+### WebSockets
 
-Handshake hợp lệ không trao quyền vĩnh viễn trên mọi channel. Mỗi `subscribeDocument(D-99)` và message `approveDocument(D-17)` cần action và object check. Nếu user rời tenant giữa kết nối, cần chính sách reauthorization/ngắt stream.
+A valid handshake does not grant permanent permission across all channels. Each `subscribeDocument(D-99)` and `approveDocument(D-17)` message needs action and object checks. If a user leaves a tenant mid-connection, a reauthorization/stream-termination policy is required.
 
-### Server actions / BFF
+### Server Actions / BFFs
 
-Một ứng dụng web có server-side rendering hoặc Backend-for-Frontend có thể expose server action từ nút bấm. UI ẩn nút là tiện ích, nhưng **server action vẫn là endpoint có thể bị gọi** và phải qua authentication + authorization. BFF gọi downstream không được dùng danh tính service để bỏ qua quyền của người dùng.
+A server-side rendered app or Backend-for-Frontend may expose server actions behind buttons. Hiding buttons in the UI is a convenience, yet **the server action remains a callable endpoint** requiring authentication and authorization. A BFF calling downstream services must not use its service identity to bypass user permissions.
 
-### Worker và queue consumer
+### Workers and Queue Consumers
 
-Job nền có thể nhận payload từ một controller đã check quyền. Khi worker chạy sau đó, grant/tenant/role có thể đã đổi. Hãy dùng **use-time authorization** hoặc một delegated task capability được thiết kế với scope, action, expiry, revocation và audit. Queue payload không tự là bằng chứng quyền.
+Background jobs may receive payloads from a controller that already checked permissions. By the time the worker runs, grants/tenants/roles may have changed. Use **use-time authorization** or a delegated task capability designed with scope, action, expiry, revocation, and audit. A queue payload is not itself proof of authorization.
 
-## 18. Thứ tự kiểm tra và fail closed
+## 18. Check Order and Failing Closed
 
-Một controller an toàn không nên cho chạy side effect trước khi biết decision:
+A secure controller must never trigger side effects before knowing the decision:
 
 ```text
 verify identity
@@ -1014,18 +1014,18 @@ verify identity
   -> respond
 ```
 
-Không được:
+Never do:
 
 ```ts
-// SAI: ghi trước, check sau.
+// WRONG: write first, check later.
 await db.document.update({ where: { id }, data: req.body });
 if (!await canEdit(user, id)) return forbidden();
 ```
 
-Cũng không được:
+And never do:
 
 ```ts
-// SAI: exception policy biến thành quyền.
+// WRONG: policy exception turned into permission.
 try {
   return await policy.check(subject, action, resource);
 } catch {
@@ -1033,49 +1033,49 @@ try {
 }
 ```
 
-Khi thiếu membership, ACL, resource, hoặc policy service lỗi, phải **không thực thi**. Có thể phân biệt `DENY` với `INDETERMINATE`/`STEP_UP_REQUIRED` ở tầng result để trả HTTP code thích hợp, nhưng không để kết quả nào ngoài Permit hợp lệ biến thành side effect.
+When membership, ACL, resource, or policy service fails, **do not execute**. You may distinguish `DENY` from `INDETERMINATE`/`STEP_UP_REQUIRED` at the result layer to return appropriate HTTP codes, but never let anything other than a valid Permit cause side effects.
 
-### HTTP error semantics
+### HTTP Error Semantics
 
-| Trường hợp | Mã thường dùng | Hành vi bảo mật |
+| Scenario | Typical code | Security behavior |
 | --- | --- | --- |
-| Chưa xác thực/token sai | 401 | Không gọi use case có side effect |
-| Đã xác thực nhưng thiếu quyền | 403 | Không trả dữ liệu/không ghi |
-| Object không tồn tại hoặc được che giấu | 404 | Không làm lộ tồn tại ngoài quyền |
-| Revision/state/version conflict | 409 | Rollback; khi retry phải check lại |
-| Service quyền/DB không thể đánh giá | 503 hoặc lỗi vận hành tương ứng | Fail closed |
-| Yêu cầu sai định dạng | 400 | Không parse body thành policy/role tin cậy |
+| Unauthenticated / bad token | 401 | Do not invoke use cases with side effects |
+| Authenticated but lacking permission | 403 | Return no data / do not write |
+| Resource non-existent or hidden | 404 | Do not leak existence outside permission |
+| Revision/state/version conflict | 409 | Roll back; recheck on retry |
+| Policy service/DB unable to evaluate | 503 or matching operational error | Fail closed |
+| Malformed request | 400 | Never parse body into trusted policy/roles |
 
-**Status code không thay kiểm tra DB/outbox.** Test từ chối cần xác nhận resource không bị sửa, file không được phát và audit success không được ghi.
+**Status codes do not replace DB/outbox verification.** Denial tests must confirm the resource was untouched, no file was issued, and no success audit was recorded.
 
-## 19. Những lỗi phổ biến trong Controller authorization
+## 19. Common Mistakes in Controller Authorization
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| `if (req.user) next()` cho mọi action | Authentication bị nhầm với authorization | Role/action/resource policy riêng |
-| `hasRole("EDITOR")` không check document | Editor project A sửa project B | Tenant/project/object check |
-| Controller tin `ownerId` từ body | User tự nhận owner | Server nạp owner/ACL thật |
-| Tin URL `tenantId` mà không verify membership | Cross-tenant access | Trusted tenant context |
-| `@PreAuthorize` chỉ có role | BOLA/IDOR còn nguyên | Service-level resource PDP |
-| `@PostAuthorize` sau UPDATE | Side effect có trước Deny | Pre-check + conditional transaction |
-| Method annotation chưa bật/proxy không chạy | Rule tồn tại trên code nhưng không có hiệu lực | Integration test qua framework |
-| Self-invocation vượt method proxy | Internal call bỏ annotation | Enforcement bên trong service/use case |
-| Generic PATCH nhận raw entity | Mass assignment, chuyển owner, duyệt trái phép | DTO action-specific + field allowlist |
-| Controller đọc child chỉ theo ID | Bỏ kiểm tra parent-child | Scoped join + child policy |
-| Một PERMIT cho cả batch | Sửa/xóa object không được phép | Check từng phần tử |
-| GET có authz, list/search không có | Lộ metadata/count | Authorized query set |
-| Controller chỉ bảo vệ REST | GraphQL/worker gọi thẳng service | PEP tại use case |
-| Cache response của manager cho viewer | Lộ field restricted | Projection và cache isolation |
-| Kiểm tra permission trong frontend | HTTP client khác bypass | Server PEP |
-| ACL revoke giữa check và commit | TOCTOU | Transaction/epoch/version |
-| Service role bypass all policies | Confused deputy | Service identity + end-user/delegation scope |
-| Policy timeout được mặc định Allow | Fail-open | Default deny/fail closed |
-| Trả nguyên ORM entity sau Permit | Field-level data leak | Authorized DTO |
-| Audit ghi PERMIT là “đã commit” | Sai truy vết | Tách decision và outcome |
+| `if (req.user) next()` for every action | Authentication confused with authorization | Dedicated role/action/resource policies |
+| `hasRole("EDITOR")` without checking document | Project A editor modifies project B | Tenant/project/object checks |
+| Controller trusts `ownerId` from body | User claims ownership | Server loads real owner/ACL |
+| Trusting URL `tenantId` without membership check | Cross-tenant access | Trusted tenant context |
+| `@PreAuthorize` with role only | BOLA/IDOR remains | Service-level resource PDP |
+| `@PostAuthorize` after UPDATE | Side effect occurs before Deny | Pre-check + conditional transaction |
+| Method annotations disabled / proxy not running | Rule exists in code with zero effect | Integration tests through framework |
+| Self-invocation bypasses method proxy | Internal call skips annotation | Enforcement inside service/use case |
+| Generic PATCH accepts raw entity | Mass assignment, owner transfer, unauthorized approval | Action-specific DTO + field allowlist |
+| Controller reads child by ID only | Skips parent-child validation | Scoped join + child policy |
+| Single PERMIT for entire batch | Modifies/deletes unauthorized objects | Check every item |
+| GET has authz, list/search lack it | Leaks metadata/counts | Authorized query set |
+| Controller protects only REST | GraphQL/worker calls service directly | PEP in use case |
+| Caching manager's response for viewer | Leaks restricted fields | Projection and cache isolation |
+| Checking permissions in frontend | Other HTTP clients bypass | Server PEP |
+| ACL revoked between check and commit | TOCTOU | Transaction/epoch/version |
+| Service role bypasses all policies | Confused deputy | Service identity + end-user/delegation scope |
+| Policy timeout defaults to Allow | Fail-open | Default deny / fail closed |
+| Returning raw ORM entity after Permit | Field-level data leak | Authorized DTO |
+| Audit logs PERMIT as "committed" | Inaccurate trail | Separate decision and outcome |
 
-## 20. Audit và policy version từ controller đến service
+## 20. Auditing and Policy Versioning from Controller to Service
 
-Một event quyết định:
+A decision event:
 
 ```json
 {
@@ -1093,127 +1093,127 @@ Một event quyết định:
 }
 ```
 
-**Selected tenant** do client yêu cầu; **verified tenant** chỉ ghi khi membership được xác minh. Tương tự resource scope chỉ ghi như đã kiểm tra nếu lấy từ nguồn có thẩm quyền.
+**Selected tenant** is requested by the client; **verified tenant** is recorded only once membership is verified. Similarly, resource scope is recorded as verified only when sourced authoritatively.
 
-Khi decision Permit nhưng transaction rollback, audit không được đánh dấu “DOCUMENT_UPDATED”. Có thể ghi event `AUTHORIZATION_PERMITTED` và event `DOCUMENT_UPDATE_FAILED` riêng. Với mutation commit thành công, audit/outbox bắt buộc cần nhất quán với thay đổi dữ liệu.
+When a decision is Permit but the transaction rolls back, audit must not mark it "DOCUMENT_UPDATED." Record `AUTHORIZATION_PERMITTED` and `DOCUMENT_UPDATE_FAILED` events separately. For committed mutations, audit/outbox must stay consistent with the data change.
 
-Thông tin audit hữu ích:
+Useful audit fields:
 
-- Actor thật, service/delegated actor khi có.
-- Action canonical, resource/tenant/project đã xác minh.
+- Real actor, and service/delegated actor when present.
+- Canonical action, verified resource/tenant/project.
 - Policy version, decision, reason code, request/correlation ID.
-- Thuộc tính quyết định quan trọng nhưng không lộ bí mật.
-- Kết quả thực thi: commit, rollback, denied, timed out.
-- Nghĩa vụ: masking, approval, MFA, watermark, audit.
+- Key decision attributes without leaking secrets.
+- Execution outcome: committed, rolled back, denied, timed out.
+- Obligations: masking, approval, MFA, watermark, audit.
 
-Không ghi raw JWT, session cookie, secret, toàn bộ tài liệu nhạy cảm, body chứa PII hoặc dữ liệu từ tenant khác vào log. **Audit API cũng cần authorization**; người có quyền update document không tự có quyền đọc mọi security log.
+Never log raw JWTs, session cookies, secrets, entire sensitive documents, PII-laden bodies, or data from other tenants. **Audit APIs also require authorization**; someone permitted to update a document is not automatically permitted to read all security logs.
 
-## 21. Ma trận kiểm thử Controller authorization
+## 21. Controller Authorization Test Matrix
 
-Fixture dùng **hai tenant, nhiều project, role và ID trùng**:
+Fixtures use **two tenants, multiple projects, roles, and colliding IDs**:
 
 ```text
 Tenant A:
-  Lan: editor active P-10, clearance internal
-  Mai: manager active P-10, clearance restricted
-  Bình: viewer active P-20, clearance internal
-  An: viewer active P-10, clearance internal
+  Lan: active editor P-10, clearance internal
+  Mai: active manager P-10, clearance restricted
+  Bình: active viewer P-20, clearance internal
+  An: active viewer P-10, clearance internal
   D-17: A/P-10, owner Lan, draft, internal, version 8
   D-18: A/P-10, owner Mai, published, internal
   D-19: A/P-20, owner Bình, draft, internal
   D-20: A/P-10, owner Mai, locked, restricted, legalHold=true
 
 Tenant B:
-  Hà: manager active P-10
-  D-17: B/P-10, draft, internal (cùng ID hiển thị)
+  Hà: active manager P-10
+  D-17: B/P-10, draft, internal (same display ID)
 
 Nested:
-  C-9: comment của D-19/A
-  C-1: comment của D-17/A
+  C-9: comment of D-19/A
+  C-1: comment of D-17/A
 ```
 
-| # | Request hoặc tình huống | Kết quả mong đợi |
+| # | Request or scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Lan GET D-17/A | PERMIT nếu đủ quyền read |
-| 2 | Lan PATCH title D-17/A | PERMIT nếu state và body hợp lệ |
-| 3 | Lan PATCH D-19/A thuộc P-20 | DENY |
-| 4 | Lan GET D-17/B bằng tenant A | Chỉ tra A, không lộ B |
-| 5 | Lan đổi URL sang tenant B | DENY nếu không có membership B |
-| 6 | Bình GET D-19/A tại project của mình | PERMIT theo role/scope |
-| 7 | Bình PATCH D-19/A khi chỉ viewer | DENY |
-| 8 | An GET D-18/A (project viewer) | PERMIT theo policy read nếu classification đủ |
+| 1 | Lan GET D-17/A | PERMIT if read access satisfied |
+| 2 | Lan PATCH title D-17/A | PERMIT if state and body valid |
+| 3 | Lan PATCH D-19/A belonging to P-20 | DENY |
+| 4 | Lan GET D-17/B using tenant A | Queries A only, never exposes B |
+| 5 | Lan changes URL to tenant B | DENY if no membership in B |
+| 6 | Bình GET D-19/A in own project | PERMIT per role/scope |
+| 7 | Bình PATCH D-19/A when only viewer | DENY |
+| 8 | An GET D-18/A (project viewer) | PERMIT per read policy if clearance suffices |
 | 9 | An PATCH D-18/A | DENY |
-| 10 | Lan GET D-20 restricted, clearance internal | DENY |
-| 11 | Mai GET D-20 restricted, clearance restricted | Có thể PERMIT read nếu policy cho |
-| 12 | Mai PATCH D-20 locked/legal hold | DENY |
-| 13 | Mai DELETE D-20 legal hold | DENY |
-| 14 | Client thêm `ownerId=Lan` trong PATCH D-18 | Reject/không thay owner |
-| 15 | Client sửa `tenantId=B` trong JSON | Reject/không ghi tenant B |
-| 16 | Client sửa `status=approved` trong PATCH | Không bypass workflow |
-| 17 | Token hợp lệ nhưng membership đã inactive | DENY theo contract revocation |
-| 18 | `@PreAuthorize` tồn tại nhưng method security tắt | Integration test phải phát hiện bypass |
-| 19 | Method gọi nội bộ bỏ qua proxy annotation | Service PEP vẫn chặn |
-| 20 | `@PostAuthorize` chạy sau mutation | Không được dùng như hàng rào duy nhất |
-| 21 | Route mới không có action policy | Default deny hoặc policy bắt buộc theo contract |
-| 22 | User GET tài liệu bằng UUID rất khó đoán ngoài quyền | DENY, UUID không là permission |
-| 23 | Gateway Permit report route, service Deny document | Không trả dữ liệu |
-| 24 | Header `X-User-Id=admin` giả | Không đổi principal đã xác thực |
-| 25 | Body có `role=manager` | Không nâng quyền |
-| 26 | CSRF attack trên cookie-authenticated mutation | Bị CSRF controls chặn theo cấu hình |
-| 27 | CORS cho một origin nhưng user thiếu quyền | Vẫn DENY ở server |
-| 28 | List documents của Lan | Không có D-19/P-20 |
-| 29 | COUNT/aggregate theo tenant cho Lan | Không đếm dữ liệu ngoài scope |
-| 30 | Search snippet từ D-20 restricted | Không lộ field ngoài quyền |
-| 31 | Sort/filter bằng field restricted | Không suy lộ dữ liệu nhạy cảm |
-| 32 | Nested URL D-17/C-9 nhưng C-9 thuộc D-19 | DENY/404 |
-| 33 | Create document dưới P-20 khi actor chỉ có P-10 | DENY |
-| 34 | Create document với `ownerId=admin` | Không tự tạo owner là admin |
-| 35 | PATCH có field không nằm trong allowlist | 400/không mutation |
-| 36 | PATCH body rỗng hoặc sai kiểu | 400/không mutation |
-| 37 | Delete document published chỉ vì manager role | DENY theo lifecycle policy |
-| 38 | Share document cho user tenant khác không có cross-tenant policy | DENY |
-| 39 | Owner D-17 cố tự approve request mình tạo | SoD Deny theo policy |
-| 40 | Transfer owner bằng generic PATCH | Không bypass action transfer |
-| 41 | Bulk-delete chứa D-17 và D-19 ngoài project | Không xóa D-19; all-or-nothing không xóa item nào |
-| 42 | Hai PATCH cùng version thực thi đồng thời | Một commit, một conflict theo contract |
-| 43 | Membership bị revoke giữa check và commit | Không commit trái yêu cầu nhất quán |
-| 44 | Document chuyển project giữa check và commit | Scoped conditional write/transaction chặn |
-| 45 | Audit bắt buộc insert lỗi | Rollback mutation |
-| 46 | PDP timeout/INDETERMINATE | Fail closed, không thay tài nguyên |
-| 47 | Service exception dump raw document | Không rò qua response/log |
-| 48 | GraphQL resolver gọi document ngoài quyền | DENY theo object, không dựa REST annotation |
-| 49 | WebSocket subscription đến D-19 ngoài quyền | Không push dữ liệu |
-| 50 | Worker dùng `alreadyAuthorized=true` khi quyền đã revoke | Không bypass use-time policy |
-| 51 | BFF/server action bị gọi trực tiếp ngoài UI | Vẫn kiểm tra authorization |
-| 52 | Service nội bộ gọi use case không qua controller | Service PEP chặn khi thiếu quyền |
-| 53 | Cache DTO manager được trả cho viewer | Không lộ field restricted |
-| 54 | API đọc signed URL file không thuộc document | Không phát dữ liệu ngoài quyền |
-| 55 | Pagination cursor của tenant B dùng ở A | Không truy ra row B |
-| 56 | Retry với decision cũ sau conflict | Đánh giá lại quyền |
-| 57 | User có quyền read nhưng không quyền export | Export bị từ chối |
-| 58 | Attachment đính kèm cùng ID nhưng khác parent/tenant | Check child và parent thật |
-| 59 | Audit viewer tenant B đọc log tenant A | DENY theo audit scope |
-| 60 | Response hiển thị `D-19 tồn tại ở P-20` cho Lan | Không lộ metadata ngoài quyền |
+| 10 | Lan GET restricted D-20, internal clearance | DENY |
+| 11 | Mai GET restricted D-20, restricted clearance | May PERMIT read if policy allows |
+| 12 | Mai PATCH locked/legal-hold D-20 | DENY |
+| 13 | Mai DELETE legal-hold D-20 | DENY |
+| 14 | Client adds `ownerId=Lan` in PATCH D-18 | Rejected / owner unchanged |
+| 15 | Client sets `tenantId=B` in JSON | Rejected / tenant B untouched |
+| 16 | Client sets `status=approved` in PATCH | Workflow not bypassed |
+| 17 | Valid token but membership became inactive | DENY per revocation contract |
+| 18 | `@PreAuthorize` exists but method security disabled | Integration test catches bypass |
+| 19 | Internal method call skips proxy annotation | Service PEP still blocks |
+| 20 | `@PostAuthorize` runs after mutation | Must not serve as sole barrier |
+| 21 | New route lacks action policy | Default deny or mandatory policy per contract |
+| 22 | User GETs unauthorized document via unguessable UUID | DENY; UUID is not permission |
+| 23 | Gateway Permits report route, service Denies document | No data returned |
+| 24 | Forged `X-User-Id=admin` header | Does not alter authenticated principal |
+| 25 | Body contains `role=manager` | Does not elevate privileges |
+| 26 | CSRF attack on cookie-authenticated mutation | Blocked by CSRF controls per config |
+| 27 | CORS allows an origin, user lacks permission | Still DENIED on server |
+| 28 | List documents for Lan | Excludes D-19/P-20 |
+| 29 | Tenant COUNT/aggregate for Lan | Does not count out-of-scope data |
+| 30 | Search snippet from restricted D-20 | No unauthorized fields leaked |
+| 31 | Sort/filter by restricted field | Does not infer sensitive data |
+| 32 | Nested URL D-17/C-9 where C-9 belongs to D-19 | DENY/404 |
+| 33 | Create document under P-20 when actor has only P-10 | DENY |
+| 34 | Create document with `ownerId=admin` | Cannot set owner to admin arbitrarily |
+| 35 | PATCH has field outside allowlist | 400 / no mutation |
+| 36 | PATCH body empty or wrong type | 400 / no mutation |
+| 37 | Delete published document solely via manager role | DENY per lifecycle policy |
+| 38 | Share document to user of another tenant without cross-tenant policy | DENY |
+| 39 | Owner of D-17 tries to self-approve own request | SoD Deny per policy |
+| 40 | Transfer owner via generic PATCH | Does not bypass transfer action |
+| 41 | Bulk-delete containing D-17 and out-of-project D-19 | D-19 not deleted; all-or-nothing deletes none |
+| 42 | Two concurrent PATCHes with same version | One commits, one conflicts per contract |
+| 43 | Membership revoked between check and commit | Does not commit violating consistency rules |
+| 44 | Document moved to another project between check and commit | Scoped conditional write/transaction blocks |
+| 45 | Mandatory audit insert fails | Mutation rolls back |
+| 46 | PDP timeout/INDETERMINATE | Fail closed, resource unchanged |
+| 47 | Service exception dumps raw document | No leak via response/logs |
+| 48 | GraphQL resolver calls unauthorized document | DENY by object, independent of REST annotations |
+| 49 | WebSocket subscription to unauthorized D-19 | No data pushed |
+| 50 | Worker uses `alreadyAuthorized=true` after revocation | Does not bypass use-time policy |
+| 51 | BFF/server action called directly outside UI | Still checks authorization |
+| 52 | Internal service invokes use case bypassing controller | Service PEP blocks when lacking permission |
+| 53 | Cached manager DTO returned to viewer | No restricted fields leaked |
+| 54 | API fetches signed URL for file not belonging to document | No unauthorized data issued |
+| 55 | Tenant B pagination cursor used on A | Does not retrieve B rows |
+| 56 | Retry with old decision after conflict | Re-evaluates permission |
+| 57 | User has read permission but not export permission | Export denied |
+| 58 | Attachment with same ID but different parent/tenant | Verifies real child and parent |
+| 59 | Tenant B audit viewer reads tenant A logs | DENY per audit scope |
+| 60 | Response tells Lan `D-19 exists in P-20` | No out-of-scope metadata leaked |
 
-### Pseudocode kiểm thử
+### Test Pseudocode
 
 ```ts
-test("controller không được sửa document ngoài project", async () => {
+test("controller must not edit document outside project", async () => {
   const before = await documents.snapshot("A", "D-19");
   const res = await api.patch(
     "/tenants/A/projects/P-20/documents/D-19",
-  ).asUser("lan-editor-p10").withBody({ title: "Tấn công" });
+  ).asUser("lan-editor-p10").withBody({ title: "Attack" });
 
   expect(res.status).not.toBe(200);
   expect(await documents.snapshot("A", "D-19")).toEqual(before);
 });
 
-test("PATCH không cho thay owner dù là editor", async () => {
+test("PATCH cannot change owner even as editor", async () => {
   const before = await documents.ownerOf("A", "D-17");
   const res = await api.patch(
     "/tenants/A/projects/P-10/documents/D-17",
   ).asUser("lan-editor-p10").withBody({
-    title: "Bản mới",
+    title: "New Version",
     ownerUserId: "user-mai",
   });
 
@@ -1221,32 +1221,32 @@ test("PATCH không cho thay owner dù là editor", async () => {
   expect(await documents.ownerOf("A", "D-17")).toBe(before);
 });
 
-test("annotation không thay service PEP", async () => {
-  // Test gọi trực tiếp use case, không qua REST controller.
+test("annotation does not replace service PEP", async () => {
+  // Test calls use case directly, bypassing REST controller.
   const res = await applicationService.updateDocumentUseCase({
     actor: authenticatedActor("user-binh"),
     tenantSelector: "A",
     projectSelector: "P-10",
     documentSelector: "D-17",
-    patch: { title: "Không hợp lệ" },
+    patch: { title: "Invalid" },
   });
   expect(res.status).not.toBe(200);
 });
 
-test("PDP failure không để mutation xảy ra", async () => {
+test("PDP failure never allows mutation", async () => {
   policyService.failNextDecisionWithTimeout();
   const before = await documents.snapshot("A", "D-17");
 
   const res = await api.patch(
     "/tenants/A/projects/P-10/documents/D-17",
-  ).asUser("lan-editor-p10").withBody({ title: "Không commit" });
+  ).asUser("lan-editor-p10").withBody({ title: "Do Not Commit" });
 
   expect(res.status).not.toBe(200);
   expect(await documents.snapshot("A", "D-17")).toEqual(before);
   expect(await outbox.count("document.updated", "D-17")).toBe(0);
 });
 
-test("nested URL giả parent không cho đọc comment", async () => {
+test("nested URL with spoofed parent cannot read comment", async () => {
   const res = await api.get(
     "/tenants/A/projects/P-10/documents/D-17/comments/C-9",
   ).asUser("lan-editor-p10");
@@ -1255,71 +1255,71 @@ test("nested URL giả parent không cho đọc comment", async () => {
   expect(res.body).not.toContain("C-9-secret");
 });
 
-test("method security thật sự chạy qua Spring proxy", async () => {
-  // Mô tả test tích hợp: kích hoạt Spring context,
-  // security filter chain và gọi qua HTTP/proxy, không new Controller().
+test("method security truly runs through Spring proxy", async () => {
+  // Integration test description: starts Spring context,
+  // security filter chain, and calls via HTTP/proxy, not new Controller().
   const res = await springHttpAs("viewer")
     .patch("/tenants/A/documents/D-17")
-    .withBody({ title: "Không được phép" });
+    .withBody({ title: "Not Allowed" });
   expect(res.status).not.toBe(200);
 });
 ```
 
-Đây là **pseudocode**: các helper/fixture và framework API phải được hiện thực. Với các test âm tính, cần chứng minh **không có DB mutation, outbox success, export file hoặc response data trái quyền**, không chỉ status HTTP.
+This is **pseudocode**: helpers/fixtures and framework APIs must be implemented. For negative tests, verify **no DB mutation, success outbox event, export file, or unauthorized response data**, not merely the HTTP status.
 
-## 22. Bài tập tình huống: Controller cho hóa đơn doanh nghiệp
+## 22. Case Study Exercise: Enterprise Invoice Controller
 
-Một web application quản lý hóa đơn:
+A web application manages invoices:
 
 ```text
 Tenant -> Department -> Invoice -> LineItem
 ```
 
-Quy tắc:
+Rules:
 
-- `invoice.read`: member active có quyền xem hóa đơn trong Department được phân công.
-- `invoice.update`: editor sửa các field cho phép khi hóa đơn ở `draft`.
-- `invoice.approve`: approver đúng tenant/department/hạn mức, **không tự duyệt hóa đơn mình lập**.
-- `invoice.export`: action riêng cần quyền xuất, purpose và MFA theo policy.
-- `invoice.transfer_owner`: action riêng có target hợp lệ và phê duyệt.
-- Create kiểm tra parent Department; nested line cần kiểm tra quan hệ cha–con.
-- List/search/count/batch, GraphQL và worker cũng phải áp object-level policy.
-- Khi PDP, membership hoặc DB không thể đánh giá: fail closed.
+- `invoice.read`: active member permitted to view invoices in an assigned Department.
+- `invoice.update`: editor updates allowed fields when the invoice is in `draft`.
+- `invoice.approve`: approver in the right tenant/department/limit, **cannot self-approve invoices they created**.
+- `invoice.export`: separate action requiring export permission, purpose, and MFA per policy.
+- `invoice.transfer_owner`: separate action with valid target and approval.
+- Create checks parent Department; nested lines must verify parent–child relation.
+- List/search/count/batch, GraphQL, and workers must also enforce object-level policy.
+- When PDP, membership, or DB cannot evaluate: fail closed.
 
-Fixture:
+Fixtures:
 
-| Actor / tài nguyên | Trạng thái |
+| Actor / resource | Status |
 | --- | --- |
-| An | Editor ở tenant A/Department D-1 |
-| Bình | Approver tenant A/D-1 |
-| Chi | Viewer tenant A/D-2 |
-| Dũng | Approver tenant B/D-1 |
+| An | Editor in tenant A/Department D-1 |
+| Bình | Approver in tenant A/D-1 |
+| Chi | Viewer in tenant A/D-2 |
+| Dũng | Approver in tenant B/D-1 |
 | I-10 | Invoice A/D-1, draft, maker An |
 | I-20 | Invoice A/D-2, submitted, maker Chi |
 | I-30 | Invoice B/D-1, draft |
-| L-10 | Line thuộc I-10/A |
-| L-30 | Line thuộc I-30/B |
+| L-10 | Line belonging to I-10/A |
+| L-30 | Line belonging to I-30/B |
 
-### Bài 1. Xác định điểm kiểm tra
+### Task 1. Identify Enforcement Points
 
-| Yêu cầu | Controller / service phải làm |
+| Request | What controller / service must do |
 | --- | --- |
-| An GET I-10/A | Xác thực An, tenant A, load I-10, quyết định `invoice.read` |
-| An PATCH title I-10/A | Validate field, `invoice.update`, state draft, conditional commit |
-| An PATCH `departmentId=D-2` | Reject; move phải là action khác |
-| An GET I-20/A | DENY vì ngoài Department D-1 nếu không có grant khác |
+| An GET I-10/A | Authenticate An, tenant A, load I-10, decide `invoice.read` |
+| An PATCH title I-10/A | Validate field, `invoice.update`, draft state, conditional commit |
+| An PATCH `departmentId=D-2` | Reject; moving must be a different action |
+| An GET I-20/A | DENY as outside Department D-1 unless another grant exists |
 | An GET I-30/B | DENY cross-tenant |
-| An GET `I-10/lines/L-30` | DENY/404 vì line thuộc invoice/tenant khác |
-| Bình approve I-10/A | Kiểm tra role, SoD, hạn mức, trạng thái/revision |
-| An tự approve I-10/A | DENY nếu maker và checker trùng |
-| Chi export I-20 chỉ có viewer | DENY `invoice.export` |
-| Dũng dùng role B để approve A | DENY tenant |
-| Worker export lúc user đã bị revoke | Recheck theo contract, không tin job flag |
+| An GET `I-10/lines/L-30` | DENY/404 as line belongs to different invoice/tenant |
+| Bình approve I-10/A | Check role, SoD, limit, status/revision |
+| An self-approve I-10/A | DENY when maker and checker are identical |
+| Chi export I-20 with only viewer | DENY `invoice.export` |
+| Dũng uses B role to approve A | DENY tenant |
+| Worker exports after user revoked | Recheck per contract, do not trust job flag |
 
-### Bài 2. Tìm lỗi trong controller
+### Task 2. Find Bugs in the Controller
 
 ```ts
-// ĐOẠN CỐ TÌNH SAI:
+// INTENTIONALLY FLAWED SNIPPET:
 app.patch("/invoices/:id", async (req, res) => {
   if (!req.user) return res.status(401).end();
   if (req.user.role !== "editor") return res.status(403).end();
@@ -1330,28 +1330,28 @@ app.patch("/invoices/:id", async (req, res) => {
 });
 ```
 
-Các lỗi phải phát hiện:
+Bugs to identify:
 
-1. Chưa xác minh tenant, Department và quyền trên **invoice cụ thể**.
-2. `findById` không có tenant scope.
-3. Chỉ kiểm tra role editor, không có action-specific object policy.
-4. PATCH raw body dẫn đến overposting/mass assignment.
-5. Không kiểm tra trạng thái draft, legal hold hoặc revision.
-6. Không có transaction/conditional update và xử lý TOCTOU.
-7. Trả raw entity có thể lộ field bí mật.
-8. Thiếu audit/commit consistency.
-9. Lỗi DB/policy có thể không được xử lý fail closed.
-10. Đường GraphQL/worker gọi service trực tiếp có thể bypass controller.
+1. Neither tenant, Department, nor permission on the **specific invoice** is verified.
+2. `findById` lacks tenant scoping.
+3. Checks only the editor role, without an action-specific object policy.
+4. PATCHing raw body causes overposting/mass assignment.
+5. Does not check draft state, legal hold, or revision.
+6. Lacks transaction/conditional update and TOCTOU handling.
+7. Returning the raw entity may leak confidential fields.
+8. Missing audit/commit consistency.
+9. DB/policy errors may not fail closed.
+10. GraphQL/worker paths calling the service directly can bypass the controller.
 
-### Bài 3. Viết SQL scoped query
+### Task 3. Write a Scoped SQL Query
 
-Với actor đã xác thực, viết query đọc lines của một invoice thuộc Department có active membership:
+For an authenticated actor, write a query reading lines of an invoice belonging to a Department with active membership:
 
 ```text
 :verifiedTenantId, :verifiedActorId, :invoiceId
 ```
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT li.id, li.description, li.amount_minor
@@ -1369,46 +1369,46 @@ WHERE i.tenant_id = :verifiedTenantId
   AND i.deleted_at IS NULL;
 ```
 
-Query này mới kiểm tra tenant/parent/membership; **chưa tự thực thi mọi role, classification, object ACL hoặc field policy**. Controller/service phải bảo đảm quyết định `invoiceLine.read` đầy đủ trước khi phát line items.
+This query only verifies tenant/parent/membership; **it does not automatically enforce all roles, classifications, object ACLs, or field policies**. The controller/service must ensure a complete `invoiceLine.read` decision before returning line items.
 
-### Bài 4. Thiết kế integration test
+### Task 4. Design Integration Tests
 
-Hãy viết test chứng minh:
+Write tests proving:
 
-1. Cùng một user có thể sửa I-10/A nhưng không thể sửa I-20/A ngoài Department.
-2. User chỉ có token tenant A không thể đọc I-30/B.
-3. Thay `ownerId` hoặc `approvedBy` qua PATCH không tăng quyền.
-4. Một comment/line ID được ghép với parent sai bị chặn.
-5. Spring method annotation không chạy khi method security bị tắt — integration test phải phát hiện.
-6. Backend use case vẫn từ chối khi được gọi không qua REST controller.
-7. Audit insert thất bại thì mutation rollback.
-8. PDP timeout/unknown action không tạo Permit.
-9. Một GET list hoặc GraphQL alias không trả record ngoài quyền.
-10. Quyền bị thu hồi giữa check và commit không tạo update trái chính sách.
+1. The same user can edit I-10/A but cannot edit I-20/A outside their Department.
+2. A user with only a tenant A token cannot read I-30/B.
+3. Changing `ownerId` or `approvedBy` via PATCH does not escalate privileges.
+4. A comment/line ID paired with the wrong parent is blocked.
+5. Spring method annotations do not run when method security is disabled—the integration test must catch this.
+6. The backend use case still denies when invoked without going through the REST controller.
+7. If the audit insert fails, the mutation rolls back.
+8. PDP timeout/unknown action does not produce Permit.
+9. A GET list or GraphQL alias returns no unauthorized records.
+10. Permissions revoked between check and commit do not cause an out-of-policy update.
 
-## 23. Checklist khi review controller mới
+## 23. Checklist for Reviewing a New Controller
 
-- [ ] Request luôn đi qua authentication có cấu hình token/session đúng.
-- [ ] Controller/route có **action canonical rõ ràng**, không lấy action từ client.
-- [ ] Tenant selector được đối chiếu membership active.
-- [ ] Dữ liệu resource thật được nạp bằng scoped query và quan hệ parent đúng.
-- [ ] Policy kiểm tra **action trên object cụ thể**, không chỉ role hoặc login.
-- [ ] ABAC, classification, owner/ACL, trạng thái và SoD được xét khi cần.
-- [ ] DTO request chỉ chứa field được phép, chống mass assignment.
-- [ ] Không dùng post-authorization làm bảo vệ duy nhất cho mutation/streaming.
-- [ ] Framework annotation/guard thực sự được bật, áp dụng, test qua proxy/filter.
-- [ ] Service/use case có PEP nếu bị gọi từ các entrypoint khác.
-- [ ] GET/list/count/search và field response đều áp đúng scope.
-- [ ] Nested resource kiểm tra parent-child relation thật.
-- [ ] Create kiểm tra parent, không tin owner/tenant từ client.
-- [ ] Share/approve/transfer/delete/export dùng action chuyên biệt.
-- [ ] Batch kiểm tra **từng phần tử**, xử lý all-or-nothing hoặc partial rõ.
-- [ ] Transaction và version/state/ACL freshness ngăn TOCTOU.
-- [ ] Cache, GraphQL, BFF, WebSocket, worker và file không bypass quyền.
-- [ ] Khi policy lỗi/thiếu dữ kiện, không trả resource hoặc commit.
-- [ ] Audit phân biệt decision với transaction outcome, không log secret.
-- [ ] Có negative và integration tests trên hai tenant, nhiều project, role và ID trùng.
+- [ ] Requests always pass through authentication with proper token/session configuration.
+- [ ] Controller/route has an **explicit canonical action**, never taken from the client.
+- [ ] Tenant selector is verified against active membership.
+- [ ] Real resource data is loaded via scoped queries and verified parent relations.
+- [ ] Policy checks the **action on the specific object**, not just role or login.
+- [ ] ABAC, classification, owner/ACL, status, and SoD are evaluated when required.
+- [ ] Request DTO contains only allowed fields, preventing mass assignment.
+- [ ] Post-authorization is never used as the sole protection for mutations/streaming.
+- [ ] Framework annotations/guards are actually enabled, applied, and tested through proxies/filters.
+- [ ] Service/use case has a PEP if callable from other entry points.
+- [ ] GET/list/count/search and response fields enforce the proper scope.
+- [ ] Nested resources verify the real parent-child relation.
+- [ ] Create verifies parent, never trusting owner/tenant from the client.
+- [ ] Share/approve/transfer/delete/export use dedicated actions.
+- [ ] Batch checks **every individual item**, handling all-or-nothing or partial semantics explicitly.
+- [ ] Transactions and version/state/ACL freshness prevent TOCTOU.
+- [ ] Caches, GraphQL, BFF, WebSockets, workers, and files cannot bypass permissions.
+- [ ] On policy errors/missing facts, no resource is returned or committed.
+- [ ] Audit separates decisions from transaction outcomes and never logs secrets.
+- [ ] Negative and integration tests cover two tenants, multiple projects, roles, and colliding IDs.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Controller authorization** là kiểm soát truy cập ở ranh giới Web Controller/route handler, gắn **authenticated subject** với **action thật**, đối tượng và ngữ cảnh được server xác minh. Ẩn nút ở UI, có role hoặc chỉ dùng annotation authentication **không đủ**. Hãy kết hợp **controller guard/middleware** với **PDP/PEP trên resource thật trong application service**, query có tenant scope, RBAC/ABAC/ACL, field allowlist, workflow/state, transaction/version và audit. Bảo vệ cả REST, GraphQL, BFF, WebSocket, batch và worker; kiểm thử **BOLA/IDOR, mass assignment, bypass annotation, quyền bị thu hồi và lỗi policy**. Nếu không thể chứng minh Permit hợp lệ, phải **deny by default / fail closed** và không cho dữ liệu hoặc side effect trái quyền thoát khỏi server.
+**Controller authorization** is access control at the Web Controller/route handler boundary, binding the **authenticated subject** to the **real action**, object, and server-verified context. Hiding buttons in the UI, holding a role, or relying solely on authentication annotations **is not enough**. Combine **controller guards/middleware** with **PDP/PEP on the real resource in the application service**, tenant-scoped queries, RBAC/ABAC/ACL, field allowlists, workflow/state, transactions/versions, and auditing. Protect REST, GraphQL, BFF, WebSockets, batches, and workers; test for **BOLA/IDOR, mass assignment, annotation bypasses, revoked permissions, and policy errors**. If a valid Permit cannot be proven, **deny by default / fail closed** and prevent any unauthorized data or side effects from leaving the server.

@@ -1,194 +1,194 @@
-# Bulkhead — Đặc tả yêu cầu cô lập tài nguyên để ngăn lỗi lan truyền
+# Bulkhead — Specifying resource isolation requirements to prevent cascading failures
 
-## 1. Bulkhead giải quyết vấn đề bảo mật nào?
+## 1. What security problem does a bulkhead solve?
 
-Bulkhead là cơ chế chia tài nguyên hoặc khả năng xử lý thành các phần có giới hạn để sự cố ở một phần không chiếm hết năng lực của phần khác. Tên gọi gợi đến các khoang kín trên tàu: một khoang gặp sự cố thì phạm vi ảnh hưởng cần được giới hạn.
+A bulkhead is a mechanism that partitions resources or processing capacity into bounded compartments so a failure in one compartment cannot consume all capacity of another. The name evokes watertight compartments on a ship: when one compartment floods, the blast radius must be contained.
 
-Trong hệ thống phần mềm, tài nguyên cần cô lập có thể là luồng xử lý, tác vụ đang chạy, kết nối cơ sở dữ liệu, bộ nhớ đệm, hàng đợi hoặc worker. Ranh giới cô lập có thể dựa trên loại chức năng, dịch vụ phụ thuộc, tenant hoặc mức độ quan trọng của tác vụ.
+In software systems, resources needing isolation may be processing threads, active tasks, database connections, caches, queues, or workers. Isolation boundaries may follow feature types, dependent services, tenants, or task criticality.
 
-Ví dụ, một cổng quản trị cung cấp tra cứu hồ sơ và xuất báo cáo. Dịch vụ lưu trữ báo cáo bị chậm, làm các yêu cầu xuất giữ luồng và kết nối lâu hơn. Nếu cả hai chức năng dùng chung tài nguyên không có giới hạn riêng, người dùng không xuất báo cáo cũng có thể không tra cứu được hồ sơ.
+For example, an admin portal provides profile lookup and report export. The report storage service slows down, causing export requests to hold threads and connections longer. If both features share unpartitioned resources without separate limits, users who are not exporting reports may also be unable to look up profiles.
 
-Trong phạm vi module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học xem bulkhead như một cách chuyển rủi ro cạn kiệt tài nguyên và lỗi lan truyền thành yêu cầu bảo mật cụ thể:
+Within the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, this lesson treats bulkheads as a way to translate resource-exhaustion and cascading-failure risks into concrete security requirements:
 
-- Chức năng hoặc chủ thể nào phải được cô lập với nhau?
-- Tài nguyên nào có giới hạn và giới hạn được áp dụng ở đâu?
-- Khi đầy, hệ thống từ chối, chờ có giới hạn hay chuyển sang xử lý bất đồng bộ?
-- Những chức năng nào phải tiếp tục đáp ứng khi một khoang bị bão hòa?
-- Dữ liệu, phân quyền và audit phải được giữ đúng như thế nào trong chế độ suy giảm?
-- Bằng chứng nào chứng minh ranh giới cô lập thực sự có hiệu lực?
+- Which functions or principals must be isolated from one another?
+- Which resources are capped and where are limits enforced?
+- When full, does the system reject, wait boundedly, or switch to asynchronous processing?
+- Which functions must continue responding when one compartment saturates?
+- How must data, authorization, and auditing remain accurate in degraded mode?
+- What evidence proves isolation boundaries genuinely hold?
 
-Bulkhead không bảo đảm hệ thống chịu được mọi mức tải. Nó giới hạn mức chiếm dụng theo thiết kế và thu hẹp phạm vi ảnh hưởng trong các giả định đã nêu.
+Bulkheads do not guarantee the system withstands every load level. They cap consumption per design and shrink blast radius under stated assumptions.
 
-## 2. Từ sự cố vận hành đến mô hình đe dọa
+## 2. From operational incidents to threat modeling
 
-Một người dùng hợp lệ có thể tạo nhiều tác vụ tốn tài nguyên. Một tenant có dữ liệu lớn có thể vô tình gây hiện tượng noisy neighbor. Dịch vụ phụ thuộc bị chậm cũng có thể giữ tài nguyên của hệ thống lâu đến mức tạo ra tác động giống tấn công từ chối dịch vụ.
+A legitimate user can generate many resource-intensive tasks. A tenant with large datasets can accidentally cause the noisy neighbor effect. A slow dependent service can also hold system resources long enough to create denial-of-service impact.
 
-Không cần giả định mọi sự cố đều có chủ đích. Yêu cầu bảo mật nên xét cả hành vi lạm dụng, lỗi triển khai và suy giảm của dịch vụ phụ thuộc.
+We do not need to assume every incident is intentional. Security requirements should cover abuse, deployment bugs, and dependent-service degradation alike.
 
-| Kịch bản | Tài sản hoặc mục tiêu bị ảnh hưởng | Hướng yêu cầu |
-| --- | --- | --- |
-| Chức năng xuất dữ liệu giữ hết worker | Khả năng tra cứu và quản trị | Ngân sách worker riêng cho chức năng xuất |
-| Một tenant chiếm toàn bộ năng lực chung | Tính sẵn sàng cho tenant còn lại | Giới hạn theo tenant, kèm giới hạn tổng |
-| Dịch vụ phụ thuộc chậm | Luồng, socket và bộ nhớ bị giữ lâu | Giới hạn đồng thời, timeout và chấm dứt công việc thực tế |
-| Hàng đợi tăng không giới hạn | Bộ nhớ, độ trễ và khả năng phục hồi | Dung lượng hàng đợi và thời gian chờ hữu hạn |
-| Mỗi lần lỗi sinh nhiều retry | Tải phục hồi vượt khả năng xử lý | Ngân sách retry nằm trong cùng giới hạn tài nguyên |
-| Client tự khai báo ưu tiên cao | Năng lực dành cho chức năng quan trọng bị chiếm | Phân loại phía máy chủ, dựa trên danh tính được xác minh |
-| Khi quá tải, hệ thống bỏ kiểm tra quyền | Tính bí mật và toàn vẹn dữ liệu | Chế độ suy giảm không làm yếu xác thực, phân quyền hoặc audit |
-| Nhiều khoang vẫn dùng chung một nút cổ chai | Cô lập bề ngoài nhưng lỗi vẫn lan | Kiểm tra toàn bộ đường đi tài nguyên |
+| Scenario | Affected asset or objective | Requirement direction |
+|---|---|---|
+| Export feature holds all workers | Lookup and admin capability | Dedicated worker budget for export feature |
+| One tenant consumes all shared capacity | Availability for remaining tenants | Per-tenant limits paired with aggregate limits |
+| Dependent service is slow | Threads, sockets, and memory held long | Concurrency limits, timeouts, and actual work termination |
+| Queue grows unboundedly | Memory, latency, and recovery capability | Bounded queue capacity and wait duration |
+| Every failure spawns multiple retries | Recovery load exceeds processing capacity | Retry budgets contained within the same resource limits |
+| Client self-declares high priority | Capacity reserved for critical work gets hijacked | Server-side classification grounded in verified identity |
+| Under overload, system skips permission checks | Data confidentiality and integrity | Degraded mode never weakens authentication, authorization, or auditing |
+| Multiple compartments share one bottleneck | Superficial isolation yet failures still cascade | Inspect the entire resource path |
 
-Mục tiêu cần diễn đạt theo kết quả, chẳng hạn:
+Objectives should be stated in terms of outcomes, such as:
 
-> Khi chức năng xuất báo cáo bị bão hòa trong phạm vi tải thử đã xác định, chức năng tra cứu được cấp tài nguyên riêng phải tiếp tục đạt chỉ tiêu đáp ứng đã phê duyệt; yêu cầu vượt giới hạn phải bị từ chối có kiểm soát và không gây tăng tài nguyên không giới hạn.
+> When the report export feature saturates within the defined test load scope, the lookup feature allocated dedicated resources must continue meeting approved response targets; over-limit requests must be rejected in a controlled way without causing unbounded resource growth.
 
-Câu này vẫn cần được bổ sung phạm vi, số đo và tiêu chí nghiệm thu trước khi trở thành yêu cầu đầy đủ.
+This statement still needs scope, metrics, and acceptance criteria before becoming a complete requirement.
 
-## 3. Bulkhead khác các cơ chế lân cận như thế nào?
+## 3. How do bulkheads differ from neighboring mechanisms?
 
-| Cơ chế | Kiểm soát chính | Điều nó không tự bảo đảm |
-| --- | --- | --- |
-| Bulkhead | Số lượng công việc và tài nguyên được giữ trong từng khoang | Không tự giới hạn mọi loại tài nguyên hoặc mọi nút cổ chai dùng chung |
-| Rate limiter | Tốc độ tiếp nhận trong một khoảng thời gian | Request chậm vẫn có thể tích lũy nhiều công việc đồng thời |
-| Timeout/deadline | Thời gian cho phép của thao tác hoặc toàn bộ yêu cầu | Client hết chờ không có nghĩa tác vụ phía dưới đã dừng |
-| Circuit breaker | Hạn chế gọi một phụ thuộc đang có dấu hiệu lỗi | Không chia sẵn tài nguyên giữa mọi nhóm công việc |
-| Backpressure | Truyền tín hiệu giảm tốc khi phía nhận không đủ khả năng | Không tạo thêm tài nguyên và cần phía gửi tuân thủ |
-| Quota | Hạn mức sử dụng theo chủ thể hoặc chu kỳ | Hạn mức theo ngày không thay thế giới hạn đồng thời |
+| Mechanism | Primary control | What it does not guarantee alone |
+|---|---|---|
+| Bulkhead | Work counts and resources held per compartment | Does not automatically cap every resource type or shared bottleneck |
+| Rate limiter | Intake rate over a time interval | Slow requests can still accumulate high concurrency |
+| Timeout/deadline | Allowed duration of an operation or entire request | Client stop-waiting does not mean underlying tasks stopped |
+| Circuit breaker | Restricts calling a failing dependency | Does not pre-partition resources across all work groups |
+| Backpressure | Signals senders to slow down when receivers lack capacity | Does not create extra resources and requires sender compliance |
+| Quota | Usage cap per principal or period | Daily quotas do not substitute for concurrency limits |
 
-Các cơ chế thường phối hợp với nhau. Một phụ thuộc có circuit breaker vẫn có thể làm đầy pool trước khi bộ ngắt mở. Một API có rate limit vẫn có thể cạn luồng nếu thời gian xử lý tăng mạnh. Bulkhead giúp giới hạn số công việc được giữ trong những tình huống đó.
+Mechanisms often work together. A dependency with a circuit breaker can still fill a pool before the breaker opens. An API with rate limits can still exhaust threads if processing times spike. Bulkheads cap how much work is held in such situations.
 
-## 4. Chọn ranh giới cô lập đúng với rủi ro
+## 4. Choosing isolation boundaries aligned with risk
 
-### 4.1. Theo chức năng
+### 4.1. By function
 
-Tách tra cứu tương tác khỏi xuất dữ liệu hoặc xử lý theo lô giúp công việc dài không chiếm hết năng lực của thao tác ngắn. Ranh giới cần dựa trên đặc điểm tài nguyên và mức độ quan trọng, không chỉ dựa vào tên endpoint.
+Separating interactive lookups from data exports or batch processing prevents long tasks from consuming capacity needed by short operations. Boundaries should rest on resource characteristics and criticality, not just endpoint names.
 
-Nếu hai endpoint gọi cùng một pool kết nối không có hạn mức riêng, việc đặt hai semaphore ở lớp HTTP có thể chưa đủ để bảo vệ cơ sở dữ liệu.
+If two endpoints call the same unpartitioned connection pool, placing two semaphores at the HTTP layer may be insufficient to protect the database.
 
-### 4.2. Theo phụ thuộc
+### 4.2. By dependency
 
-Mỗi phụ thuộc có thể có giới hạn số lời gọi đang thực hiện. Khi một dịch vụ chậm, nó chỉ được giữ tối đa phần tài nguyên đã được cấp.
+Each dependency can have a cap on in-flight calls. When one service slows down, it can hold at most its allocated resource share.
 
-Cần kiểm tra cả chuỗi gọi. Nếu một yêu cầu fan-out thành nhiều lời gọi, giới hạn ở yêu cầu đầu vào không trực tiếp bằng giới hạn số kết nối phía dưới.
+Inspect the entire call chain. If one inbound request fans out into multiple calls, an inbound request limit does not directly equal a limit on downstream connections.
 
-### 4.3. Theo tenant hoặc chủ thể
+### 4.3. By tenant or principal
 
-Giới hạn theo tenant giúp giảm nguy cơ một khách hàng chiếm hết khoang chung. Nó thường cần kết hợp với giới hạn tổng:
-
-```text
-số_tác_vụ_của_tenant ≤ hạn_mức_tenant
-tổng_tác_vụ_trong_khoang ≤ hạn_mức_khoang
-```
-
-Chỉ có hạn mức tenant không ngăn tổng số tenant làm cạn tài nguyên. Chỉ có hạn mức tổng cũng không bảo đảm một tenant khác còn cơ hội được phục vụ.
-
-Khoá phân vùng phải được tạo từ danh tính và tenant đã được xác minh. Không dùng trực tiếp header do client tự khai báo để quyết định hưởng ngân sách ưu tiên hoặc tạo khoang mới.
-
-### 4.4. Theo mức độ quan trọng
-
-Có thể dành năng lực riêng cho chức năng quản trị sự cố hoặc kiểm soát bảo mật. Tuy nhiên, một người có vai trò quản trị không mặc nhiên được đưa mọi tác vụ của họ vào khoang ưu tiên.
-
-Quy tắc cần gắn với loại thao tác được duyệt. Xuất báo cáo lớn vẫn là công việc xuất báo cáo, kể cả khi người thực hiện có quyền cao.
-
-### 4.5. Theo mức cô lập kỹ thuật
-
-| Cách triển khai | Phạm vi tác động có thể giới hạn | Phần vẫn cần đánh giá |
-| --- | --- | --- |
-| Semaphore/giới hạn đồng thời | Số công việc đang giữ permit | Luồng chạy thực tế, CPU, bộ nhớ, kết nối dùng chung |
-| Pool luồng hoặc worker riêng | Năng lực thực thi của nhóm công việc | Bộ nhớ tiến trình, scheduler, I/O và tài nguyên chung |
-| Pool kết nối riêng hoặc quota kết nối có bảo đảm | Mức chiếm dụng kết nối theo nhóm | Năng lực CPU/I/O, lock và số kết nối của máy chủ DB |
-| Tiến trình hoặc deployment riêng | Một phần miền lỗi runtime và khả năng cấp tài nguyên | Hạ tầng, network, DB và dịch vụ nền dùng chung |
-| Phân tách hạ tầng sâu hơn | Nhiều lớp tài nguyên và miền lỗi hơn | Chi phí vận hành và các phụ thuộc chưa được tách |
-
-Không có một kỹ thuật duy nhất đủ cho mọi rủi ro. Cần mô tả rõ bulkhead bảo vệ tài nguyên nào và những tài nguyên nào còn chia sẻ.
-
-## 5. Lập ngân sách tài nguyên
-
-### 5.1. Xác định đơn vị của giới hạn
-
-Các câu “tối đa 10” hoặc “pool nhỏ” không thể nghiệm thu nếu không biết đơn vị:
-
-- Mười yêu cầu HTTP đang xử lý hay mười tác vụ nền?
-- Mười lời gọi đến một phụ thuộc hay mười giao dịch cơ sở dữ liệu?
-- Giới hạn trên mỗi instance, mỗi tenant hay toàn cụm?
-- Hàng đợi tính theo số phần tử, tổng byte hay cả hai?
-- Hạn mức có bao gồm retry, fan-out và công việc còn chạy sau timeout không?
-
-Một yêu cầu tốt phải trả lời được các câu này.
-
-### 5.2. Liên hệ tốc độ đến với công việc đồng thời
-
-Trong điều kiện tương đối ổn định, có thể dùng quan hệ ước lượng:
+Per-tenant limits reduce the risk of one customer exhausting a shared compartment. They typically need pairing with aggregate caps:
 
 ```text
-số_công_việc_đồng_thời_trung_bình
-    ≈ tốc_độ_đến × thời_gian_lưu_trong_hệ_thống_trung_bình
+tenant_task_count ≤ tenant_limit
+total_tasks_in_compartment ≤ compartment_limit
 ```
 
-Ví dụ, 20 yêu cầu/giây với thời gian xử lý trung bình 0,1 giây tương ứng khoảng 2 yêu cầu đồng thời trung bình. Nếu thời gian xử lý tăng thành 5 giây, nhu cầu trung bình có thể thành khoảng 100 yêu cầu đồng thời.
+Per-tenant limits alone do not stop total tenants from exhausting resources. Aggregate limits alone do not ensure other tenants still get served.
 
-Đây là công cụ lập ngân sách trong điều kiện phù hợp, không phải công thức chứng minh an toàn khi tải đột biến hoặc hệ thống mất ổn định. Cần xét phân bố thời gian xử lý, đuôi độ trễ, kích thước dữ liệu và tải kiểm thử đại diện.
+Partition keys must come from verified identities and tenants. Never use client-declared headers directly to grant priority budgets or spawn new compartments.
 
-### 5.3. Ví dụ ngân sách trên một instance
+### 4.4. By criticality
 
-Giả sử cổng quản trị có hai khoang:
+Dedicated capacity may be reserved for incident management or security controls. However, an admin role does not automatically put every task they run into the priority compartment.
 
-| Thuộc tính | Tra cứu tương tác | Xuất báo cáo |
-| --- | --- | --- |
-| Công việc đang thực thi tối đa | 24 | 4 |
-| Số yêu cầu chờ tối đa | 8 | 0 |
-| Thời gian chờ admission tối đa | 100 mili giây | Không chờ |
-| Deadline đầu cuối của yêu cầu | 2 giây | 8 giây |
-| Kết nối DB được dành tối đa | 32 | 8 |
-| Hành vi khi đầy khoang | Từ chối có kiểm soát | Từ chối ngay, không chuyển sang khoang tra cứu |
+Rules must bind to approved operation types. Exporting a massive report remains a report-export job even when run by a high-privilege user.
 
-Trong ví dụ, tổng ngân sách kết nối DB của một instance là 60, gồm 32 cho tra cứu, 8 cho xuất, 8 cho audit và 12 cho tác vụ vận hành. Các phần dành riêng phải được thực thi bằng cơ chế phù hợp; bốn con số cấu hình không tự tạo ra sự bảo đảm nếu thực tế mọi nhóm vẫn giành cùng pool.
+### 4.5. By technical isolation level
 
-Số kết nối tối đa cần được đối chiếu với hành vi thật. Nếu một tác vụ xuất mở nhiều kết nối hoặc tạo fan-out, phải chứng minh bốn tác vụ không thể vượt ngân sách tám kết nối dành cho khoang này.
+| Implementation option | Impact scope it can bound | What still requires evaluation |
+|---|---|---|
+| Semaphore / concurrency limit | Tasks holding permits | Real OS threads, CPU, memory, shared connections |
+| Dedicated thread or worker pools | Execution capacity per work group | Process memory, scheduler, I/O, and shared resources |
+| Dedicated connection pools or guaranteed connection quotas | Connection usage per group | DB CPU/I/O, locks, and server connection count |
+| Separate processes or deployments | Partial runtime failure domain and resource allocation | Shared infrastructure, network, DB, and platform services |
+| Deeper infrastructure separation | More resource layers and failure domains | Operational cost and unseparated dependencies |
 
-Các giá trị trên chỉ minh họa. Dành 32 kết nối không có nghĩa DB chịu được 32 truy vấn nặng đồng thời mà không ảnh hưởng nhóm khác. CPU, I/O, lock và truy vấn vẫn có thể là nút cổ chai chung.
+No single technique addresses every risk. Clearly state which resources a bulkhead protects and which remain shared.
 
-### 5.4. Từ instance lên toàn cụm
+## 5. Building resource budgets
 
-Nếu có N instance và mỗi instance cho phép 4 tác vụ xuất, giới hạn thực thi toàn cụm có thể lên đến 4 × N. Autoscaling không được vô tình nhân mức chiếm dụng DB vượt năng lực được duyệt.
+### 5.1. Defining limit units
 
-Một yêu cầu cấp cụm cần chỉ rõ:
+Statements like "max 10" or "small pool" cannot be accepted without units:
 
-- Số instance tối đa và tổng ngân sách tài nguyên tại mức đó.
-- Hạn mức tenant được áp dụng cục bộ hay toàn cụm.
-- Cơ chế cấp quyền thực thi có bảo đảm tính nguyên tử phù hợp không.
-- Hành vi khi bộ điều phối hoặc kho trạng thái hạn mức mất kết nối.
-- Điều kiện thu hồi, hết hạn hoặc đối soát permit mà không cho phép công việc cũ và mới chạy chồng vượt giới hạn.
+- Ten in-flight HTTP requests or ten background tasks?
+- Ten calls to one dependency or ten database transactions?
+- Limit per instance, per tenant, or cluster-wide?
+- Queue measured in item counts, total bytes, or both?
+- Do caps cover retries, fan-out, and tasks still running after timeouts?
 
-Không được coi giới hạn cục bộ là hạn mức tenant toàn cụm. Nếu lựa chọn cho phép sai số tạm thời, phải đặc tả biên sai số, thời gian tồn tại và rủi ro được chấp nhận.
+A good requirement must answer these questions.
 
-## 6. Hàng đợi, timeout và vòng đời permit
+### 5.2. Relating arrival rate to concurrent work
 
-### 6.1. Hàng đợi cũng là tài nguyên cần giới hạn
+Under relatively steady conditions, an estimation relationship can be used:
 
-Giới hạn worker nhưng cho phép hàng đợi vô hạn có thể chuyển sự cố từ cạn luồng sang cạn bộ nhớ. Một phần tử hàng đợi có thể giữ payload, tham chiếu ngữ cảnh và thông tin kết nối, không chỉ một mã công việc nhỏ.
+```text
+average_concurrent_work
+    ≈ arrival_rate × average_time_in_system
+```
 
-Yêu cầu nên quy định:
+For example, 20 requests/second with an average 0.1-second processing time corresponds to roughly 2 concurrent requests on average. If processing time jumps to 5 seconds, average demand can reach roughly 100 concurrent requests.
 
-- Số phần tử tối đa và kích thước dữ liệu được giữ.
-- Thời gian chờ tối đa trước khi bắt đầu thực thi.
-- Cách loại bỏ công việc hết hạn hoặc bị hủy.
-- Hành vi khi đầy và cách trả thông tin cho bên gửi.
-- Với hàng đợi bền vững: dung lượng lưu trữ, tuổi công việc, retention và tốc độ xả sau phục hồi.
+This is a budgeting tool under suitable conditions, not a formula proving safety during traffic bursts or instability. Consider processing-time distributions, tail latency, data sizes, and representative load tests.
 
-Nếu dùng xuất báo cáo bất đồng bộ, phải tách rõ API tiếp nhận, hàng đợi công việc và worker. Mỗi lớp cần ngân sách riêng; một API trả mã công việc nhanh không chứng minh pipeline phía sau đã được cô lập.
+### 5.3. Example per-instance budget
 
-### 6.2. Timeout không đồng nghĩa tài nguyên đã được trả
+Suppose the admin portal has two compartments:
 
-Khi client hết chờ, truy vấn DB hoặc lời gọi mạng có thể vẫn chạy. Nếu hệ thống trả permit ngay tại thời điểm timeout trong khi công việc cũ còn giữ tài nguyên, nó có thể nhận thêm công việc và vượt giới hạn thực tế.
+| Attribute | Interactive lookup | Report export |
+|---|---|---|
+| Max executing tasks | 24 | 4 |
+| Max waiting requests | 8 | 0 |
+| Max admission wait time | 100 milliseconds | No waiting |
+| End-to-end request deadline | 2 seconds | 8 seconds |
+| Max reserved DB connections | 32 | 8 |
+| Behavior when compartment full | Controlled rejection | Immediate rejection; never spill to lookup compartment |
 
-Nguyên tắc cần đặc tả:
+In this example, the instance's total DB connection budget is 60, comprising 32 for lookup, 8 for export, 8 for auditing, and 12 for operational tasks. Dedicated allocations must be enforced by suitable mechanisms; four config numbers create no guarantee if every group still competes in the same pool.
 
-> Permit đại diện cho công việc đang giữ tài nguyên chỉ được trả khi công việc và phần tài nguyên được tính vào giới hạn đã thực sự kết thúc hoặc được xác nhận giải phóng.
+Max connection counts must be cross-checked against actual behavior. If an export task opens multiple connections or fans out, prove four tasks cannot exceed the eight connections allocated to this compartment.
 
-Có thể trả phản hồi timeout cho client trước, nhưng phải tiếp tục tính công việc còn chạy vào ngân sách. Nếu công việc không thể hủy, khoang có thể duy trì trạng thái đầy; thiết kế cần cơ chế xử lý tác vụ treo hoặc cô lập worker phù hợp.
+Values above are illustrative. Reserving 32 connections does not mean the DB can handle 32 heavy concurrent queries without hurting other groups. CPU, I/O, locks, and queries can still act as shared bottlenecks.
 
-Không dùng lease hết hạn như bằng chứng công việc đã dừng. Với giới hạn phân tán, cần xử lý trường hợp chủ cũ mất kết nối nhưng vẫn thực thi khi chủ mới được cấp permit.
+### 5.4. From instance to cluster-wide
 
-### 6.3. Ví dụ luồng xử lý ở mức khái niệm
+With N instances each allowing 4 export tasks, cluster-wide execution limits can reach `4 × N`. Autoscaling must never accidentally multiply DB consumption past approved capacity.
+
+A cluster-level requirement must specify:
+
+- Maximum instance count and total resource budget at that scale.
+- Whether tenant limits apply locally or cluster-wide.
+- Whether execution-granting ensures appropriate atomicity.
+- Behavior when the coordinator or limit state store loses connectivity.
+- Conditions to reclaim, expire, or reconcile permits without letting old and new work overlap past limits.
+
+Never treat local limits as cluster-wide tenant caps. If temporary overshoot is chosen, specify error bounds, lifetime, and accepted risks.
+
+## 6. Queues, timeouts, and permit lifecycles
+
+### 6.1. Queues are also resources to limit
+
+Capping workers while allowing unbounded queues can shift outages from thread exhaustion to memory exhaustion. A queue entry can hold payloads, context references, and connection metadata, not just a tiny job ID.
+
+Requirements should stipulate:
+
+- Max item count and retained data size.
+- Max wait time before starting execution.
+- How expired or canceled items are evicted.
+- Full-queue behavior and how information returns to senders.
+- For durable queues: storage capacity, job age, retention, and post-recovery drain speed.
+
+With asynchronous report export, separate the intake API, job queue, and workers. Each layer needs its own budget; an API returning a job ID quickly does not prove the downstream pipeline is isolated.
+
+### 6.2. Timeouts do not mean resources were returned
+
+When a client stops waiting, DB queries or network calls may keep running. Returning the permit right at timeout while old work still holds resources allows admitting extra work and breaching real limits.
+
+Principle to specify:
+
+> A permit representing resource-holding work may be returned only when the work and resources counted toward the limit have genuinely ended or been confirmed released.
+
+A timeout response may return to the client earlier, yet still-running work must stay charged against the budget. If work cannot be canceled, compartments may stay full; designs need mechanisms to handle hung tasks or isolate workers appropriately.
+
+Never treat lease expiration as proof work stopped. With distributed limits, handle cases where an old holder loses connectivity yet keeps executing while a new holder receives a permit.
+
+### 6.3. Conceptual processing flow example
 
 ```text
 handle(request):
@@ -215,232 +215,232 @@ handle(request):
     return response_or_timeout_to_client(task)
 ```
 
-Đây là mã giả, không phải API của một thư viện. `Try_reserve_tenant_and_lane` cần có ngữ nghĩa cấp phép rõ ràng: nếu không giữ được cả hai điều kiện, không để rò permit đã lấy một phần. Lỗi khởi tạo phải phân biệt trường hợp chưa tạo tác vụ với trường hợp tác vụ đã được gửi và còn chạy.
+This is pseudocode, not a library API. `try_reserve_tenant_and_lane` needs clear reservation semantics: if unable to hold both conditions, never leak a partially acquired permit. Startup failures must distinguish never-created tasks from tasks already dispatched and still running.
 
-Các đường thành công, lỗi, hủy và timeout phải giải phóng đúng một lần. Việc ngắt chờ của client không được bỏ qua callback thu hồi hoặc trả permit sớm.
+Success, failure, cancellation, and timeout paths must release exactly once. Client wait cancellation must never skip cleanup callbacks or release permits early.
 
-Xác thực cũng có thể tốn tài nguyên. Bulkhead ở tầng nghiệp vụ không tự bảo vệ bước xử lý trước admission. Cần có giới hạn kích thước request, bảo vệ điểm vào và ngân sách phù hợp cho các bước tiền xử lý; không thể chờ đến khi đọc toàn bộ payload lớn rồi mới nghĩ đến giới hạn.
+Authentication can also consume resources. Application-layer bulkheads do not automatically protect pre-admission steps. Request-size limits, ingress protections, and suitable budgets for pre-processing are required; never wait until reading a huge payload to think about limits.
 
-## 7. Hành vi khi quá tải phải giữ nguyên kiểm soát bảo mật
+## 7. Overload behavior must preserve security controls
 
-### 7.1. Từ chối có kiểm soát
+### 7.1. Controlled rejection
 
-Khi khoang đầy, hệ thống phải phản hồi theo hợp đồng đã công bố. Ví dụ, vượt hạn mức tenant có thể dùng HTTP 429; thiếu năng lực của một nhóm dịch vụ có thể dùng HTTP 503, tùy ngữ nghĩa API được duyệt.
+When a compartment is full, the system must respond per published contract. For instance, tenant limit exceedance may use HTTP 429; capacity exhaustion for a service group may use HTTP 503, depending on approved API semantics.
 
-Yêu cầu cần chỉ rõ mã phản hồi, cấu trúc lỗi, thời hạn trả về và chính sách retry. Không đưa topology nội bộ, thông tin tenant khác hoặc dữ liệu nhạy cảm vào thông báo.
+Requirements must specify response codes, error structure, return deadlines, and retry policy. Never include internal topology, other tenants' info, or sensitive data in messages.
 
-Nếu cung cấp hướng dẫn thử lại, phía gửi vẫn cần backoff có độ ngẫu nhiên và giới hạn retry. Một phản hồi từ chối không được tự động sinh nhiều lời gọi nội bộ vượt ngân sách.
+Even when retry guidance is provided, callers still need randomized backoff and retry caps. One rejection response must not automatically spawn multiple out-of-budget internal calls.
 
-### 7.2. Không mượn khoang theo cách phá ranh giới
+### 7.2. Never borrow compartments in boundary-breaking ways
 
-Khi khoang xuất đầy, chuyển công việc sang pool tra cứu có thể xóa mục tiêu cô lập. Nếu có cơ chế dùng chung phần dư, phải đặc tả giới hạn, điều kiện thu hồi và năng lực tối thiểu được bảo vệ.
+When the export compartment fills, spilling tasks to the lookup pool can erase isolation goals. If spare-capacity sharing exists, specify limits, preemption conditions, and protected minimum capacity.
 
-Với yêu cầu bảo mật cần phần năng lực dành riêng, phương án đơn giản hơn để kiểm chứng là không cho khoang ít quan trọng mượn phần đó.
+For security requirements needing reserved capacity, the simpler-to-verify option is forbidding lower-priority compartments from borrowing that allocation.
 
-### 7.3. Chế độ suy giảm không bỏ qua quyền và audit
+### 7.3. Degraded modes never bypass permissions or auditing
 
-Một số ví dụ cần bị cấm trong đặc tả:
+Examples that must be prohibited in specifications:
 
-- Bỏ kiểm tra quyền vì dịch vụ phân quyền đang bận.
-- Đổi sang cache không có ranh giới tenant phù hợp.
-- Tạm tắt audit của thao tác nhạy cảm để tăng throughput.
-- Trả dữ liệu cũ mà không xét yêu cầu quyền truy cập và độ mới.
-- Gắn nhãn ưu tiên cao theo header chưa xác minh.
+- Skipping authorization checks because the authorization service is busy.
+- Switching to a cache lacking proper tenant boundaries.
+- Temporarily disabling auditing for sensitive operations to boost throughput.
+- Serving stale data without evaluating access permissions and freshness requirements.
+- Assigning high-priority labels from unverified headers.
 
-Nếu thao tác bắt buộc phải có audit bền vững nhưng đường audit không còn đáp ứng, chính sách phải nêu rõ chặn, xếp hàng an toàn hoặc dùng cơ chế thay thế nào đã được phê duyệt. Dành riêng một pool audit không giải quyết toàn bộ bài toán lưu bền và mất dữ liệu.
+If an operation requires durable auditing and the audit path fails to meet it, policy must specify blocking, safe queuing, or approved alternatives. Reserving an audit pool alone does not solve durable persistence and data-loss concerns.
 
-### 7.4. Công bằng giữa tenant không tự xuất hiện
+### 7.4. Fairness across tenants does not emerge automatically
 
-Một khoang chung có giới hạn tổng vẫn có thể bị một tenant chiếm hết. Hạn mức tenant giúp chặn điều đó nhưng chưa tự bảo đảm không bị starvation khi nhiều tenant cùng tranh phần còn lại.
+A shared compartment with an aggregate cap can still be monopolized by one tenant. Tenant caps block that yet do not guarantee freedom from starvation when multiple tenants contend for remaining capacity.
 
-Nếu cần bảo đảm công bằng, đặc tả thêm lịch phục vụ, năng lực tối thiểu hoặc điều kiện không bị chờ vô hạn. Đồng thời giới hạn số khoang/counter được tạo; kẻ gửi không được tạo vô hạn khóa phân vùng để gây cạn bộ nhớ.
+If fairness guarantees are needed, specify scheduling policies, minimum capacity, or bounded-wait guarantees. Simultaneously cap created compartments/counters; senders must not be able to generate infinite partition keys to exhaust memory.
 
-Cơ chế dọn khóa phải tránh xóa bộ đếm của công việc đang chạy rồi tạo mới để vượt hạn mức. Metric và nhãn tenant cũng cần kiểm soát cardinality; không đưa định danh tùy ý vào nhãn giám sát không giới hạn.
+Key cleanup must avoid deleting counters for still-running tasks and recreating fresh ones to bypass limits. Tenant metrics and labels also require cardinality control; never inject arbitrary identifiers as unbounded monitoring labels.
 
-## 8. Bộ yêu cầu bảo mật minh họa
+## 8. Illustrative security requirement set
 
-### 8.1. Giả định kiểm thử
+### 8.1. Test assumptions
 
-Ví dụ dưới đây sử dụng cổng quản trị và ngân sách tại mục 5.3. Phép thử có một instance, dữ liệu tổng hợp cố định, một tập người dùng hợp lệ và cấu hình hạ tầng được ghi lại.
+The example below uses the admin portal and budgets from Section 5.3. Tests use one instance, fixed synthetic data, a valid user set, and documented infrastructure configurations.
 
-Sau 60 giây làm nóng, duy trì 20 yêu cầu tra cứu/giây trong 5 phút quan sát, đồng thời làm chậm phụ thuộc của chức năng xuất và tạo đủ yêu cầu để khoang xuất liên tục đầy. Chỉ tiêu bảo vệ tra cứu là:
+After 60 seconds of warm-up, sustain 20 lookup requests/second for a 5-minute observation window while slowing export dependencies and generating enough export requests to keep the export compartment continuously full. Lookup protection criteria are:
 
-- p95 độ trễ phản hồi thành công không quá 300 mili giây.
-- Tỷ lệ lỗi tra cứu không quá 1% trên toàn bộ yêu cầu tra cứu đã gửi.
-- Timeout, lỗi kết nối và phản hồi từ chối tra cứu được tính là lỗi, không bị loại khỏi mẫu số.
-- Phải báo cả số phản hồi thành công và số thất bại; không dùng riêng p95 của số ít phản hồi thành công để kết luận đạt.
+- p95 latency of successful responses at most 300 milliseconds.
+- Lookup error rate at most 1% over all sent lookup requests.
+- Timeouts, connection errors, and lookup rejections count as errors, never excluded from the denominator.
+- Report both successful and failed counts; never use only the p95 of a few successful responses to declare pass.
 
-Đây là tiêu chí cho kịch bản nghiệm thu đã giới hạn, không phải cam kết với mọi dữ liệu, số instance hoặc mức tấn công.
+These are criteria for a scoped acceptance scenario, not commitments for arbitrary data, instance counts, or attack levels.
 
-### 8.2. Ma trận yêu cầu
+### 8.2. Requirement matrix
 
-| ID | Yêu cầu có thể kiểm chứng | Chủ sở hữu | Bằng chứng đạt |
-| --- | --- | --- | --- |
-| BULK-01 | Mỗi thao tác phải được ánh xạ phía máy chủ vào khoang được duyệt; tenant và ưu tiên dựa trên ngữ cảnh đã xác minh. | Ứng dụng | Danh mục thao tác; thử giả mạo header không đổi được tenant hoặc khoang ưu tiên. |
-| BULK-02 | Trên một instance, tối đa 24 tác vụ tra cứu và 4 tác vụ xuất được thực thi; công việc còn chạy sau timeout vẫn phải được tính. | Ứng dụng | Metric và quan sát worker/phụ thuộc chứng minh giới hạn trong cả lỗi, hủy và timeout. |
-| BULK-03 | Hàng chờ tra cứu tối đa 8 yêu cầu, thời gian chờ tối đa 100 mili giây; khoang xuất không có hàng chờ trong bộ nhớ. | Ứng dụng | Khi đầy, số chờ không vượt giới hạn; request hết chờ không được bắt đầu thực thi sau đó. |
-| BULK-04 | Mỗi tenant được chạy tối đa 2 tác vụ xuất trên một instance trong ví dụ này, đồng thời vẫn tuân theo giới hạn tổng 4. | Ứng dụng | Một tenant không chiếm cả bốn vị trí; các tác vụ còn chạy không bị mất khỏi bộ đếm. |
-| BULK-05 | Các ngân sách DB 32/8/8/12 phải được thực thi; tổng cấu hình không vượt 60 kết nối trên một instance. | Nền tảng/DB | Cấu hình hiệu lực và đo kết nối theo nhóm; xuất không lấy phần dành cho tra cứu hoặc audit. |
-| BULK-06 | Khi đầy khoang xuất, p95 thời gian phản hồi từ chối không quá 100 mili giây trong kịch bản thử; không chuyển tác vụ sang khoang tra cứu. | Ứng dụng | Phản hồi đúng hợp đồng và đo đầu cuối; không xuất hiện thực thi ở pool khác. |
-| BULK-07 | Trong kịch bản mục 8.1, tra cứu phải đạt p95 ≤ 300 mili giây và tỷ lệ lỗi ≤ 1% khi xuất bị bão hòa. | Chủ dịch vụ | Báo cáo tải hợp lệ, phân bố độ trễ, mẫu số lỗi và cấu hình môi trường. |
-| BULK-08 | Deadline tra cứu 2 giây và xuất 8 giây phải được truyền theo thiết kế; timeout không được trả permit trước khi công việc thực tế dừng và tài nguyên được tính đã được giải phóng. | Ứng dụng | Dấu vết timeout, thời điểm dừng thực tế, kết nối và số permit cho từng đường kết thúc. |
-| BULK-09 | Retry và fan-out phải tính vào ngân sách tài nguyên tương ứng; không có đường thực thi bỏ qua admission. | Ứng dụng | Thử lỗi phụ thuộc; tổng lời gọi thực tế không vượt các giới hạn đã duyệt. |
-| BULK-10 | Khi suy giảm, xác thực, phân quyền, ranh giới tenant và chính sách audit bắt buộc vẫn có hiệu lực. | Bảo mật/ứng dụng | Test lỗi dịch vụ kiểm soát và khoang audit; không phát sinh thao tác nhạy cảm ngoài chính sách. |
-| BULK-11 | Tình trạng sử dụng, chờ, từ chối, timeout và tác vụ chưa dừng phải quan sát được theo khoang; bão từ chối không gây log hoặc metric tăng không giới hạn. | Vận hành | Dashboard, metric tổng hợp, chính sách ghi log và thử tải từ chối. |
-| BULK-12 | Thay đổi số instance, hạn mức hoặc chính sách dùng chung tài nguyên phải đánh giá lại ngân sách toàn cụm và được kiểm thử trước khi áp dụng. | Nền tảng | Cấu hình triển khai tối đa, ngân sách phụ thuộc và kết quả thử mở rộng. |
+| ID | Verifiable requirement | Owner | Pass evidence |
+|---|---|---|---|
+| BULK-01 | Each operation is mapped server-side to an approved compartment; tenant and priority derive from verified context. | Application | Operation inventory; header-spoofing tests fail to alter tenant or priority lane. |
+| BULK-02 | Per instance, at most 24 lookup tasks and 4 export tasks execute; work still running post-timeout remains counted. | Application | Metrics and worker/dependency observations proving caps across failures, cancels, and timeouts. |
+| BULK-03 | Lookup queue holds max 8 requests, max 100 ms wait; export compartment has no in-memory queue. | Application | Under saturation, waits stay within bounds; wait-expired requests do not run later. |
+| BULK-04 | Each tenant runs max 2 export tasks per instance in this example while honoring the total cap of 4. | Application | One tenant cannot take all four slots; running tasks never drop from counters. |
+| BULK-05 | DB budgets 32/8/8/12 must be enforced; total config stays within 60 connections per instance. | Platform/DB | Effective config and per-group connection measurements; export never uses lookup or audit shares. |
+| BULK-06 | When export compartment is full, p95 rejection latency is at most 100 ms in test scenario; tasks never spill to lookup compartment. | Application | Contract-compliant responses and end-to-end timing; zero execution in other pools. |
+| BULK-07 | Under Section 8.1 scenario, lookup achieves p95 ≤ 300 ms and error rate ≤ 1% while export is saturated. | Service owner | Valid load report, latency distribution, error denominator, and environment config. |
+| BULK-08 | Lookup 2 s and export 8 s deadlines propagate per design; timeouts never release permits before real work stops and counted resources free. | Application | Timeout traces, actual stop timestamps, connections, and permit counts across every termination path. |
+| BULK-09 | Retries and fan-outs count against corresponding resource budgets; no execution path bypasses admission. | Application | Dependency fault tests; actual total calls stay within approved limits. |
+| BULK-10 | In degraded mode, authentication, authorization, tenant boundaries, and mandatory audit policies remain in force. | Security/Application | Control-service and audit-compartment fault tests; zero unauthorized sensitive operations. |
+| BULK-11 | Active usage, waiting, rejections, timeouts, and unstopped tasks are observable per compartment; rejection storms cause no unbounded logs or metrics. | Operations | Dashboards, aggregated metrics, logging policy, and rejection load tests. |
+| BULK-12 | Changes to instance count, limits, or resource-sharing policy re-evaluate cluster-wide budgets and test before rollout. | Platform | Max deployment config, dependency budgets, and scaling test results. |
 
-Mỗi dòng là một yêu cầu hoặc nhóm điều kiện liên quan để minh họa. Trong dự án thật, có thể tách nhỏ nếu cần giao quyền sở hữu hoặc tiêu chí kiểm thử độc lập.
+Each row is a requirement or related condition group for illustration. In real projects, split further if independent ownership or test criteria are needed.
 
-BULK-04 là giới hạn cục bộ, không phải cam kết “mỗi tenant tối đa hai tác vụ trên toàn hệ thống”. Nếu nghiệp vụ cần hạn mức toàn cụm, phải bổ sung cơ chế và tiêu chí riêng.
+BULK-04 is a local limit, not a commitment to "at most two tasks per tenant system-wide." If the business needs cluster-wide caps, add dedicated mechanisms and criteria.
 
-### 8.3. Mẫu đặc tả một yêu cầu đầy đủ
+### 8.3. Complete requirement specification template
 
 ```text
 ID: BULK-02
-Mục tiêu: giới hạn ảnh hưởng của xuất báo cáo tới tra cứu
-Rủi ro: R-AVAIL-03 — tác vụ xuất giữ tài nguyên khi phụ thuộc chậm
-Phạm vi: một instance API trong cấu hình đã phê duyệt
-Giới hạn:
-  - Tra cứu: tối đa 24 tác vụ thực tế đang thực thi
-  - Xuất: tối đa 4 tác vụ thực tế đang thực thi
-  - Retry và công việc chưa dừng sau timeout vẫn được tính
-Khi không còn chỗ:
-  - Tuân theo hàng chờ và hợp đồng từ chối của từng khoang
-  - Không chuyển xuất sang pool tra cứu
-Điều kiện thu hồi permit:
-  - Tài nguyên mà permit đại diện đã được giải phóng
-  - Thu hồi đúng một lần trên mọi đường kết thúc
-Chủ sở hữu: đội ứng dụng
-Kiểm thử: T-BULK-01, T-BULK-03, T-BULK-04
-Bằng chứng: metric, trace và quan sát worker/kết nối thực tế
+Objective: limit impact of report export on lookup
+Risk: R-AVAIL-03 — export tasks hold resources when dependencies slow
+Scope: one API instance under approved configuration
+Limits:
+  - Lookup: max 24 actually executing tasks
+  - Export: max 4 actually executing tasks
+  - Retries and work unstopped post-timeout remain counted
+When no capacity remains:
+  - Obey per-compartment queue and rejection contracts
+  - Never route export to lookup pool
+Permit release conditions:
+  - Resources represented by the permit have been freed
+  - Released exactly once on every termination path
+Owner: application team
+Tests: T-BULK-01, T-BULK-03, T-BULK-04
+Evidence: metrics, traces, and actual worker/connection observations
 ```
 
-Mẫu số và phạm vi phải được giữ nhất quán giữa cấu hình, dashboard và bài kiểm thử.
+Denominators and scopes must remain consistent across configurations, dashboards, and test cases.
 
-## 9. Quan sát, cảnh báo và phản ứng sự cố
+## 9. Observability, alerting, and incident response
 
-### 9.1. Các tín hiệu tối thiểu
+### 9.1. Minimum signals
 
-| Tín hiệu | Câu hỏi hỗ trợ trả lời |
-| --- | --- |
-| Giới hạn cấu hình và số công việc đang chạy | Khoang có đạt hoặc vượt ngân sách không? |
-| Độ dài và tuổi phần tử hàng chờ | Có tích tụ công việc quá cũ không? |
-| Số từ chối theo lý do | Hết hạn mức tenant, đầy khoang hay lỗi điều phối? |
-| Độ trễ admission và xử lý | Thời gian bị tiêu ở khâu chờ hay phụ thuộc? |
-| Timeout, hủy và tác vụ còn chạy | Client đã hết chờ nhưng tài nguyên còn bị giữ không? |
-| Kết nối, worker, bộ nhớ và I/O | Có nút cổ chai chung làm mất hiệu lực cô lập không? |
-| Thông lượng và lỗi của khoang được bảo vệ | Tính sẵn sàng cần bảo vệ có thực sự được giữ không? |
+| Signal | Question it helps answer |
+|---|---|
+| Configured limits and running task counts | Is a compartment at or exceeding its budget? |
+| Queue depth and item age | Is stale work accumulating? |
+| Rejections by reason | Tenant limit exhausted, compartment full, or coordination error? |
+| Admission and processing latency | Is time spent queuing or in dependencies? |
+| Timeouts, cancellations, and still-running tasks | Did clients stop waiting while resources stay held? |
+| Connections, workers, memory, and I/O | Is a shared bottleneck defeating isolation? |
+| Throughput and errors of protected compartments | Is the availability we aim to protect genuinely preserved? |
 
-Không chỉ giám sát khoang đang đầy. Mục tiêu quan trọng là chứng minh khoang còn lại vẫn phục vụ được.
+Do not monitor only the saturating compartment. The crucial goal is proving the remaining compartments keep serving.
 
-### 9.2. Ví dụ điều kiện cảnh báo
+### 9.2. Example alert conditions
 
-Trong hệ thống minh họa, có thể đặt cảnh báo khi khoang xuất ở mức sử dụng tối đa liên tục 60 giây, hoặc khi tra cứu vi phạm chỉ tiêu trong lúc xuất bão hòa. Điều kiện vận hành chính thức phải nêu cửa sổ tính toán, số mẫu tối thiểu, thời hạn gửi cảnh báo và điều kiện hết cảnh báo.
+In the illustrative system, alerts may trigger when the export compartment stays at max utilization for 60 continuous seconds, or when lookup violates targets during export saturation. Formal operational criteria must specify calculation windows, minimum sample counts, alert latency bounds, and clear conditions.
 
-Một khoang đầy nhưng đang từ chối đúng thiết kế có thể là tín hiệu tải cần xử lý. Khoang đầy kèm tài nguyên thực tế vượt ngân sách lại có thể là lỗi thực thi giới hạn. Hai tình huống cần mức ưu tiên và hướng xử lý khác nhau.
+A full compartment rejecting properly by design signals a load event to investigate. A full compartment alongside real resource consumption exceeding budgets signals a limit-enforcement bug. The two situations need different priorities and responses.
 
-Cần giới hạn hoặc tổng hợp log từ chối để tránh tạo một đường cạn tài nguyên mới. Chính sách này phải giữ đủ số đếm và bằng chứng cần thiết; không được vô tình làm mất audit bắt buộc của thao tác nhạy cảm.
+Bound or aggregate rejection logs to avoid creating a new resource-exhaustion path. This policy must retain sufficient counts and evidence without accidentally dropping mandatory audits for sensitive actions.
 
-### 9.3. Phục hồi có kiểm soát
+### 9.3. Controlled recovery
 
-Khi phụ thuộc trở lại, hàng đợi và retry có thể tạo đợt tải lớn. Quy trình phục hồi cần kiểm soát tốc độ nhận việc, hủy công việc hết hạn, giữ nguyên giới hạn khoang và theo dõi chức năng được bảo vệ.
+When dependencies return, queues and retries can create large load surges. Recovery procedures must throttle work intake, cancel expired items, preserve compartment caps, and monitor protected functions.
 
-Không tự tăng hạn mức cho đến khi hết cảnh báo. Thay đổi cần dựa trên năng lực phụ thuộc và ngân sách toàn cụm; nếu chỉ tăng pool, vấn đề có thể chuyển từ API sang DB.
+Never raise limits until alerts clear. Changes must rest on dependency capacity and cluster-wide budgets; merely enlarging API pools can shift the problem to the DB.
 
-Với tác vụ có tác dụng phụ, retry hoặc phục hồi phải xét tính idempotent, quyền tại thời điểm thực thi và trạng thái công việc. Bulkhead không tự ngăn cập nhật trùng hoặc tác vụ đã bị hủy vẫn tiếp tục ghi dữ liệu.
+For side-effecting tasks, retries or recovery must account for idempotency, execution-time permissions, and task states. Bulkheads do not automatically prevent duplicate updates or stop already-canceled tasks from writing data.
 
-## 10. Ma trận kiểm thử nghiệm thu
+## 10. Acceptance test matrix
 
-Các phép thử thực hiện trong môi trường được kiểm soát, dùng dữ liệu tổng hợp và ghi lại giới hạn tải. Không cần một cuộc tấn công thực tế để chứng minh yêu cầu; có thể tiêm độ trễ, giới hạn phụ thuộc và tạo tải đại diện.
+Tests run in a controlled environment using synthetic data and documented load bounds. A live attack is unnecessary to prove requirements; inject latency, constrain dependencies, and generate representative load.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
-| --- | --- | --- | --- |
-| T-BULK-01 | Giữ tác vụ xuất ở phụ thuộc chậm, gửi thêm yêu cầu vượt bốn vị trí. | Chỉ bốn tác vụ xuất thực thi; phần vượt bị từ chối đúng hạn; không dùng pool tra cứu. | BULK-02, 03, 06 |
-| T-BULK-02 | Chạy tải tra cứu và xuất theo mục 8.1; quan sát cả DB và bộ nhớ. | Tra cứu đạt p95 và tỷ lệ lỗi; tài nguyên dùng chung không làm mất mục tiêu cô lập. | BULK-05, 07, 11 |
-| T-BULK-03 | Làm client timeout hoặc ngắt kết nối trong khi phụ thuộc chưa dừng. | Công việc còn chạy vẫn tính vào ngân sách; không nhận thêm vượt giới hạn; permit thu hồi đúng khi hoàn tất. | BULK-02, 08 |
-| T-BULK-04 | Tiêm lỗi trước khi khởi chạy, lỗi lúc chạy, hủy và lỗi lúc trả kết quả. | Không rò permit hoặc thu hồi hai lần; số đang chạy cuối thử trở về mức đúng. | BULK-02, 08 |
-| T-BULK-05 | Tenant A gửi nhiều tác vụ xuất; tenant B đồng thời có nhu cầu hợp lệ. | A không vượt hai tác vụ trên instance; B có thể sử dụng phần còn lại theo chính sách lịch phục vụ. | BULK-01, 04 |
-| T-BULK-06 | Làm đầy hàng chờ tra cứu và cho một số request hết 100 mili giây chờ. | Không quá tám phần tử; phần tử hết chờ không được thực thi muộn; bộ nhớ giữ trong ngân sách. | BULK-03, 11 |
-| T-BULK-07 | Thay header tenant/ưu tiên, gọi đường retry và fan-out. | Không đổi được khoang trái phép; không có lời gọi bỏ qua admission; hạn mức tổng vẫn đúng. | BULK-01, 09, 10 |
-| T-BULK-08 | Làm dịch vụ phân quyền hoặc lưu audit không đáp ứng. | Thao tác nhạy cảm theo đúng chính sách đã duyệt; không tự bỏ kiểm tra hoặc mất ranh giới tenant. | BULK-10 |
-| T-BULK-09 | Tăng số instance tới mức tối đa được phép, đồng thời tạo tải xuất. | Tổng kết nối và tác vụ nằm trong ngân sách cấp cụm; giới hạn cục bộ không bị báo nhầm là toàn cụm. | BULK-05, 12 |
-| T-BULK-10 | Phục hồi phụ thuộc sau thời gian chậm; có công việc chờ/retry. | Không có đợt xả vượt ngân sách; công việc hết hạn được xử lý đúng; tra cứu tiếp tục đạt tiêu chí. | BULK-07, 08, 09 |
-| T-BULK-11 | Tạo nhiều yêu cầu bị từ chối và nhiều khóa phân vùng không hợp lệ. | Cardinality được kiểm soát, không tạo pool tùy ý; log/metric không thành nút cạn tài nguyên. | BULK-01, 11 |
+| Test ID | Test condition | Expected outcome | Traceability |
+|---|---|---|---|
+| T-BULK-01 | Hold export tasks on slow dependency; send requests past four slots. | Only four export tasks execute; excess rejected on time; lookup pool unused. | BULK-02, 03, 06 |
+| T-BULK-02 | Run lookup and export load per Section 8.1; inspect DB and memory too. | Lookup meets p95 and error rate; shared resources do not break isolation targets. | BULK-05, 07, 11 |
+| T-BULK-03 | Force client timeout or disconnect while dependency has not stopped. | Still-running work stays budgeted; no excess intake; permit reclaimed properly on finish. | BULK-02, 08 |
+| T-BULK-04 | Inject pre-start errors, runtime errors, cancels, and response errors. | Zero permit leaks or double-releases; active count returns to true level post-test. | BULK-02, 08 |
+| T-BULK-05 | Tenant A sends many export tasks; Tenant B simultaneously has valid demand. | A stays within two tasks per instance; B uses remaining capacity per scheduling policy. | BULK-01, 04 |
+| T-BULK-06 | Fill lookup queue and let some requests exceed 100 ms wait. | Max eight items; wait-expired items never execute late; memory stays budgeted. | BULK-03, 11 |
+| T-BULK-07 | Alter tenant/priority headers; invoke retry and fan-out paths. | Cannot switch compartments unauthorized; zero admission bypasses; total limits hold. | BULK-01, 09, 10 |
+| T-BULK-08 | Make authorization or audit-write services unresponsive. | Sensitive operations follow approved policy; checks never skipped and tenant bounds intact. | BULK-10 |
+| T-BULK-09 | Scale instances to max allowed while generating export load. | Total connections and tasks stay in cluster budget; local limits not misreported as global. | BULK-05, 12 |
+| T-BULK-10 | Recover dependency after slowdown with pending/retry work. | No out-of-budget drain spikes; expired work handled properly; lookup continues meeting criteria. | BULK-07, 08, 09 |
+| T-BULK-11 | Generate many rejected requests and invalid partition keys. | Cardinality bounded; no arbitrary pools created; logs/metrics do not exhaust resources. | BULK-01, 11 |
 
-Kết quả cần có số lượng thực tế, không chỉ ảnh chụp cấu hình. Một semaphore báo bốn permit đã dùng chưa chứng minh chỉ có bốn truy vấn đang chạy nếu permit bị trả sớm hoặc có đường gọi khác bỏ qua nó.
+Results need actual counts, not just configuration screenshots. A semaphore reporting four used permits does not prove only four queries are running if permits return early or another call path bypasses it.
 
-Mỗi lượt thử nên lưu phiên bản ứng dụng, cấu hình pool, dữ liệu đầu vào, phiên bản chính sách, số instance, timeline tiêm lỗi và báo cáo đo. So sánh với tải nền trong cùng điều kiện giúp phát hiện nút cổ chai chung.
+Each run should record app version, pool configs, input data, policy version, instance count, fault-injection timeline, and measurement reports. Comparing against baseline load under matching conditions helps spot shared bottlenecks.
 
-## 11. Truy vết yêu cầu với rủi ro và kiến trúc
+## 11. Tracing requirements to risks and architecture
 
-Chuỗi truy vết phù hợp với vòng đời phát triển:
+A traceability chain suited to the development lifecycle:
 
 ```text
-Mục tiêu an toàn thông tin
-    → Kịch bản cạn tài nguyên hoặc lỗi lan truyền
-    → Yêu cầu BULK-xx
-    → Ranh giới và ngân sách kiến trúc
-    → Cấu hình / triển khai admission và thu hồi
+Information security objective
+    → Resource-exhaustion or cascading-failure scenario
+    → Requirement BULK-xx
+    → Architectural boundaries and budgets
+    → Config / admission and reclamation implementation
     → Test T-BULK-xx
-    → Bằng chứng nghiệm thu và metric vận hành
+    → Acceptance evidence and operational metrics
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Quyết định kiến trúc | Kiểm chứng |
-| --- | --- | --- | --- | --- |
-| Duy trì tra cứu khi xuất chậm | Xuất giữ hết tài nguyên | BULK-02, 05, 07 | Khoang thực thi và ngân sách DB riêng | T-BULK-01, 02 |
-| Giảm noisy neighbor | Một tenant chiếm hết khoang xuất | BULK-01, 04 | Khóa tenant đã xác minh; giới hạn tenant và tổng | T-BULK-05, 07 |
-| Giữ đúng giới hạn khi lỗi | Timeout trả permit nhưng công việc chưa dừng | BULK-02, 08 | Theo dõi vòng đời tài nguyên thực tế | T-BULK-03, 04 |
-| Giữ phân quyền khi suy giảm | Fallback bỏ kiểm soát để tiếp tục phục vụ | BULK-10 | Chính sách suy giảm và audit được phê duyệt | T-BULK-08 |
-| Tránh quá tải sau mở rộng | Hạn mức mỗi instance nhân theo số instance | BULK-12 | Ngân sách và giới hạn cấp cụm | T-BULK-09 |
+| Objective | Risk | Requirements | Architectural decision | Verification |
+|---|---|---|---|---|
+| Keep lookup up during slow export | Export holds all resources | BULK-02, 05, 07 | Dedicated execution lane and DB budget | T-BULK-01, 02 |
+| Curb noisy neighbors | One tenant monopolizes export lane | BULK-01, 04 | Verified tenant key; tenant and aggregate limits | T-BULK-05, 07 |
+| Preserve caps during faults | Timeout frees permit while work continues | BULK-02, 08 | Track actual resource lifecycle | T-BULK-03, 04 |
+| Keep authz during degradation | Fallback drops controls to keep serving | BULK-10 | Approved degradation and audit policies | T-BULK-08 |
+| Avoid post-scaling overload | Per-instance caps multiply with instances | BULK-12 | Cluster-wide budgets and limits | T-BULK-09 |
 
-Khi thêm endpoint, đổi truy vấn, tăng fan-out, thay chính sách retry hoặc thay số replica tối đa, cần đánh giá lại ngân sách và test liên quan. Việc giữ nguyên tên pool không chứng minh rủi ro không đổi.
+When adding endpoints, changing queries, increasing fan-out, altering retry policies, or changing max replicas, re-evaluate budgets and tests. Keeping pool names unchanged does not prove risk stayed constant.
 
-Ngoại lệ phải có phạm vi, lý do, biện pháp bù, người phê duyệt và thời hạn. Không bỏ một đường gọi khỏi danh mục chỉ để kết quả đo trông đạt.
+Exceptions need scope, rationale, compensating controls, approver, and expiration. Never drop a call path from the inventory just to make metrics look passing.
 
-## 12. Các lỗi đặc tả thường gặp
+## 12. Common specification mistakes
 
-| Cách viết hoặc triển khai | Vì sao chưa đủ | Cách cải thiện |
-| --- | --- | --- |
-| “Hệ thống phải có bulkhead.” | Không nêu tài nguyên, ranh giới và kết quả | Ghi nhóm cần cô lập, ngân sách và test khi bão hòa |
-| “Mỗi API có pool riêng.” | Vẫn có thể tranh DB, CPU hoặc bộ nhớ | Lập bản đồ đường đi tài nguyên và kiểm thử nút dùng chung |
-| “Giới hạn bốn yêu cầu.” | Không rõ instance, tenant, retry và công việc còn chạy | Định nghĩa đơn vị, phạm vi và vòng đời phép đếm |
-| “Hết worker thì đưa vào queue.” | Queue có thể tăng vô hạn | Giới hạn số lượng, byte, thời gian chờ và hành vi khi đầy |
-| “Timeout thì trả permit ngay.” | Công việc thực tế có thể chưa dừng | Chỉ thu hồi khi tài nguyên tương ứng được giải phóng |
-| “Đầy khoang thấp thì mượn khoang cao.” | Có thể phá phần năng lực được bảo vệ | Cấm hoặc đặc tả cơ chế dùng chung có giới hạn và bảo đảm |
-| “Có quota tenant là công bằng.” | Chưa ngăn starvation hoặc vượt tổng | Thêm hạn mức tổng và chính sách lịch phục vụ nếu cần |
-| “Autoscaling sẽ xử lý quá tải.” | Có thể nhân mức chiếm dụng phụ thuộc | Kiểm soát ngân sách cấp cụm và sức chịu của phụ thuộc |
-| “Quá tải thì tắt audit.” | Tính sẵn sàng làm suy yếu trách nhiệm giải trình | Đặc tả audit và hành vi từ chối an toàn theo tác vụ |
-| “Đo p95 thành công là đủ.” | Có thể che giấu phần lớn yêu cầu thất bại | Đo đồng thời số gửi, số thành công, lỗi, timeout và từ chối |
+| Phrasing or implementation | Why insufficient | How to improve |
+|---|---|---|
+| "The system must have bulkheads." | Lacks resources, boundaries, and outcomes | Specify isolated groups, budgets, and saturation tests |
+| "Each API has its own pool." | May still contend on DB, CPU, or memory | Map resource paths and test shared bottlenecks |
+| "Limit four requests." | Unclear if instance, tenant, retries, or still-running work | Define unit, scope, and counter lifecycle |
+| "Out of workers goes to queue." | Queues can grow unboundedly | Cap count, bytes, wait time, and full behavior |
+| "Return permit on timeout." | Real work may not have stopped | Reclaim only when corresponding resources free |
+| "Low lane full borrows high lane." | Can destroy protected capacity | Prohibit or specify bounded, guaranteed sharing |
+| "Tenant quota means fairness." | Does not prevent starvation or aggregate overshoot | Add aggregate limits and scheduling policies if needed |
+| "Autoscaling solves overload." | Can multiply dependency consumption | Control cluster-wide budgets and dependency tolerance |
+| "Turn off audit under overload." | Availability weakens accountability | Specify auditing and safe rejection per operation |
+| "Measuring successful p95 suffices." | Can hide high request failure rates | Measure sent, succeeded, failed, timed-out, and rejected together |
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Một nền tảng có ba chức năng: tra cứu hồ sơ, nhập dữ liệu theo lô và xuất báo cáo. Cả ba dùng chung worker và DB. Khi một tenant nhập dữ liệu lớn, chức năng tra cứu của tenant khác bị timeout. Hệ thống dự kiến tăng tối đa từ hai lên sáu instance.
+A platform has three functions: profile lookup, batch data import, and report export. All three share workers and DB. When one tenant imports large data, another tenant's lookup times out. The system plans to scale from two up to six instances.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết ba kịch bản rủi ro, gồm lạm dụng bởi người dùng hợp lệ và lỗi phụ thuộc.
-2. Chọn ranh giới bulkhead theo chức năng và tenant; xác định phần tài nguyên còn dùng chung.
-3. Lập ngân sách worker, hàng đợi, kết nối DB và deadline trên một instance.
-4. Tính tổng giới hạn ở sáu instance; chỉ ra rủi ro nếu giữ nguyên hạn mức cục bộ.
-5. Viết ít nhất năm yêu cầu có ID, phạm vi, ngưỡng, hành vi khi đầy, chủ sở hữu và bằng chứng.
-6. Thiết kế test timeout nhưng công việc chưa dừng, request bị hủy và phục hồi sau bão hòa.
-7. Chỉ rõ cách giữ xác thực, phân quyền, tenant và audit khi một khoang không đáp ứng.
+1. Write three risk scenarios, including abuse by legitimate users and dependency faults.
+2. Choose bulkhead boundaries by function and tenant; identify remaining shared resources.
+3. Build worker, queue, DB connection, and deadline budgets on one instance.
+4. Calculate total limits at six instances; point out risks of keeping local caps unchanged.
+5. Write at least five requirements with ID, scope, threshold, full behavior, owner, and evidence.
+6. Design tests for timeout while work continues, canceled requests, and post-saturation recovery.
+7. Clarify how to preserve authentication, authorization, tenant boundaries, and auditing when one compartment becomes unresponsive.
 
-Đáp án tốt phải chứng minh chức năng nào được bảo vệ trong điều kiện nào, thay vì chỉ vẽ thêm pool. Nếu bảo đảm phụ thuộc vào DB hoặc cơ chế hủy tác vụ, cần nêu cách kiểm chứng giả định đó.
+A good solution proves which functions stay protected under which conditions, rather than merely drawing more pools. If guarantees depend on DB or task-cancellation mechanics, state how to verify those assumptions.
 
-## 14. Checklist chấp nhận yêu cầu
+## 14. Requirement acceptance checklist
 
-- Đã xác định khoang theo rủi ro và mục tiêu bảo mật chưa?
-- Mọi tài nguyên quan trọng, kể cả hàng đợi và DB, đã được đưa vào ngân sách chưa?
-- Giới hạn có đơn vị và phạm vi instance/tenant/toàn cụm rõ ràng không?
-- Retry, fan-out và công việc còn chạy sau timeout có được tính không?
-- Phân loại khoang có do máy chủ quyết định từ ngữ cảnh đáng tin không?
-- Khi đầy có hành vi hữu hạn và hợp đồng phản hồi rõ ràng không?
-- Có bảo vệ phần năng lực dành riêng khỏi cơ chế fallback hoặc mượn tài nguyên không?
-- Thu hồi permit có đúng một lần và gắn với tài nguyên thực tế không?
-- Chế độ suy giảm có giữ phân quyền, ranh giới tenant và audit không?
-- Có đo được chức năng cần bảo vệ, mẫu số lỗi và tài nguyên dùng chung không?
-- Phép thử có chứng minh ngăn lỗi lan truyền và phục hồi trong phạm vi đã định không?
-- Thay đổi cấu hình và autoscaling có được kiểm tra lại ngân sách cấp cụm không?
+- Are compartments defined around risks and security objectives?
+- Are all critical resources, including queues and DB, included in budgets?
+- Do limits state clear units and instance/tenant/cluster scopes?
+- Are retries, fan-out, and work running post-timeout counted?
+- Is compartment classification decided server-side from trusted context?
+- When full, are bounded behaviors and explicit response contracts defined?
+- Is reserved capacity protected from fallbacks or resource borrowing?
+- Is permit release exactly-once and bound to actual resources?
+- Does degraded mode preserve authorization, tenant boundaries, and auditing?
+- Can protected capabilities, error denominators, and shared resources be measured?
+- Do tests prove cascading-failure prevention and recovery within defined scope?
+- Do config changes and autoscaling re-verify cluster-wide budgets?
 
-Bulkhead trở thành yêu cầu bảo mật có thể kiểm chứng khi ranh giới, ngân sách, hành vi quá tải và kết quả cần bảo vệ đều được đặc tả rõ, rồi được chứng minh bằng quan sát tài nguyên thực tế trong các kịch bản lỗi.
+Bulkheads become verifiable security requirements when boundaries, budgets, overload behaviors, and protected outcomes are clearly specified and proven through real resource observation during fault scenarios.

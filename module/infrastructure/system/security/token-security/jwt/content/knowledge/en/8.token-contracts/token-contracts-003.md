@@ -1,36 +1,36 @@
-# Ràng buộc thuật toán, khóa và kiểu JWT được chấp nhận
+# Restricting Accepted Algorithms, Keys, and JWT Types
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Hợp đồng token  
-> **Phạm vi:** Bảo mật JWT ở mức giao thức và hệ thống, không phụ thuộc ngôn ngữ lập trình hay framework.
+> **Chapter:** Token Contracts  
+> **Scope:** JWT security at the protocol and system level, independent of programming language or framework.
 
-Khi nhận một JWT, bên tiếp nhận phải xác định được **token được bảo vệ bằng cơ chế nào, khóa nào có quyền tạo hoặc xác minh token, và loại JWT nào được phép xuất hiện tại điểm tiếp nhận đó**. Chỉ nhìn thấy trường **alg** hoặc tìm được một khóa có vẻ phù hợp không đủ để tin token.
+When receiving a JWT, the recipient must determine **which mechanism protects the token, which keys are authorized to create or verify it, and which JWT types are allowed to appear at that receiving endpoint**. Merely seeing an **alg** field or finding a key that appears to match is not enough to trust a token.
 
-Ví dụ, một API có thể nhận JWT ký bằng RSA từ máy chủ định danh. Nếu API lại chấp nhận HMAC bằng chính dữ liệu khóa công khai RSA, kẻ tấn công có thể lợi dụng sự nhầm lẫn giữa loại khóa và thuật toán để tự tạo token. Một rủi ro khác là API chấp nhận mọi dạng JWT từ cùng issuer, khiến ID token, access token hoặc JWT phục vụ nghiệp vụ bị dùng thay thế cho nhau.
+For example, an API might receive JWTs signed with RSA from an identity server. If the API also accepts HMAC using that same RSA public key data, an attacker can exploit confusion between key type and algorithm to forge tokens. Another risk is an API accepting every JWT form from the same issuer, allowing ID tokens, access tokens, or business-workflow JWTs to be substituted for one another.
 
-Hợp đồng token cần quy định đồng thời:
+A token contract must simultaneously specify:
 
-1. **Kiểu token và cách đóng gói:** JWS, JWE, JWT lồng nhau hay hồ sơ token cụ thể.
-2. **Thuật toán được phép:** thuật toán ký/MAC hoặc thuật toán quản lý khóa và mã hóa nội dung.
-3. **Khóa được phép:** nguồn khóa tin cậy, loại khóa, mục đích sử dụng, thuật toán gắn với khóa và vòng đời khóa.
-4. **Quy tắc xác minh:** cách chọn khóa, kiểm tra header, xác minh chữ ký/giải mã và từ chối token ngoài hợp đồng.
+1. **Token type and packaging:** JWS, JWE, nested JWT, or a specific token profile.
+2. **Allowed algorithms:** signing/MAC algorithms or key management and content encryption algorithms.
+3. **Allowed keys:** trusted key source, key type, intended usage, key-bound algorithm, and key lifecycle.
+4. **Verification rules:** how keys are selected, header validation, signature verification/decryption, and rejection of out-of-contract tokens.
 
-## 1. Phân biệt JWT, JWS và JWE
+## 1. Distinguishing JWT, JWS, and JWE
 
-**JWT (JSON Web Token)** là định dạng biểu diễn một tập claim. JWT có thể được biểu diễn bằng JWS để bảo vệ tính toàn vẹn/xác thực nguồn phát hành, hoặc bằng JWE để mã hóa nội dung. Một số hệ thống dùng JWT lồng nhau, ví dụ ký trước rồi mã hóa.
+**JWT (JSON Web Token)** is a format representing a set of claims. A JWT can be represented using JWS to protect integrity/issuer authenticity, or using JWE to encrypt contents. Some systems use nested JWTs, such as signing first and then encrypting.
 
-| Dạng | Mục đích | Compact serialization thường gặp | Điều bên nhận cần làm |
+| Form | Purpose | Common compact serialization | What the recipient must do |
 |---|---|---|---|
-| **JWS** | Chữ ký số hoặc MAC bảo vệ nội dung | 3 phần phân tách bằng dấu chấm | Xác minh chữ ký/MAC theo thuật toán và khóa được phép |
-| **JWE** | Mã hóa và bảo vệ tính toàn vẹn của nội dung | 5 phần phân tách bằng dấu chấm | Kiểm tra thuật toán quản lý khóa, giải mã và xác minh mã xác thực |
-| **Nested JWT** | Kết hợp các lớp bảo vệ, chẳng hạn ký rồi mã hóa | Thường là JWE chứa một JWS | Xác minh/giải mã đúng thứ tự và đúng hồ sơ |
-| **Unsecured JWT** | JWT không có chữ ký/MAC, dùng alg = none trong JWS | Có thể có 3 phần, phần chữ ký rỗng | Thông thường phải từ chối tại điểm tiếp nhận security token |
+| **JWS** | Digital signature or MAC protecting contents | 3 dot-separated parts | Verify signature/MAC using allowed algorithm and key |
+| **JWE** | Encryption and integrity protection of contents | 5 dot-separated parts | Validate key management algorithm, decrypt, and verify authentication tag |
+| **Nested JWT** | Combines protection layers, e.g., sign then encrypt | Typically a JWE containing a JWS | Verify/decrypt in the exact order and profile |
+| **Unsecured JWT** | JWT with no signature/MAC, using alg = none in JWS | May have 3 parts with an empty signature segment | Normally must be rejected at security token endpoints |
 
-Đừng dùng số lượng phần trong chuỗi compact làm căn cứ duy nhất để tin token. Cấu trúc chỉ giúp nhận diện dạng dữ liệu ban đầu; hợp đồng phải quy định chính xác dạng được hỗ trợ và bước xác minh tương ứng.
+Do not rely solely on the number of dot-separated parts in a compact string to trust a token. Structure only helps identify the initial data format; the contract must specify the exact supported format and corresponding verification steps.
 
-### 1.1. JWS: chữ ký số và MAC
+### 1.1. JWS: Digital Signatures and MACs
 
-JWS Compact Serialization có cấu trúc khái niệm:
+JWS Compact Serialization has the conceptual structure:
 
 ~~~text
 BASE64URL(protected header)
@@ -40,18 +40,18 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Chữ ký được tính trên dữ liệu JWS Signing Input theo quy tắc của JWS, không phải trên một chuỗi JSON tùy ý sau khi đã parse rồi serialize lại. Bên xác minh phải sử dụng quy trình chuẩn của thư viện JOSE đáng tin cậy.
+The signature is computed over the JWS Signing Input per JWS rules, not over an arbitrary JSON string re-serialized after parsing. The verifier must use the standard processing flow of a trusted JOSE library.
 
-JWS có thể dùng:
+JWS can use:
 
-- **Thuật toán MAC đối xứng** như HS256: bên tạo và bên kiểm tra cùng nắm bí mật.
-- **Chữ ký bất đối xứng** như RS256, PS256, ES256 hoặc EdDSA: bên tạo dùng khóa riêng; bên kiểm tra dùng khóa công khai tương ứng.
+- **Symmetric MAC algorithms** such as HS256: both creator and verifier hold the shared secret.
+- **Asymmetric signatures** such as RS256, PS256, ES256, or EdDSA: the creator uses the private key; the verifier uses the corresponding public key.
 
-JWS bảo vệ tính toàn vẹn và xác thực theo mô hình khóa. Nó **không mã hóa payload**. Người có chuỗi JWT thường có thể Base64url-decode header và payload để đọc nội dung.
+JWS protects integrity and authenticity according to the key model. It **does not encrypt the payload**. Anyone holding the JWT string can generally Base64url-decode the header and payload to read their contents.
 
-### 1.2. JWE: mã hóa nội dung
+### 1.2. JWE: Content Encryption
 
-JWE Compact Serialization có năm phần:
+JWE Compact Serialization has five parts:
 
 ~~~text
 BASE64URL(protected header)
@@ -65,12 +65,12 @@ BASE64URL(ciphertext)
 BASE64URL(authentication tag)
 ~~~
 
-Header JWE có hai nhóm thuật toán quan trọng:
+A JWE header has two critical algorithm groups:
 
-- **alg:** thuật toán/phương thức quản lý hoặc thiết lập khóa mã hóa nội dung (key management).
-- **enc:** thuật toán mã hóa nội dung (content encryption).
+- **alg:** algorithm/method for managing or establishing the content encryption key (key management).
+- **enc:** content encryption algorithm.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -80,17 +80,17 @@ Ví dụ:
 }
 ~~~
 
-Đây là header minh họa, không phải token thực. Bên nhận cần giới hạn cả **alg** lẫn **enc** theo hợp đồng, kiểm tra khóa phù hợp, rồi giải mã và xác minh authentication tag.
+This is an illustrative header, not a real token. Recipients must constrain both **alg** and **enc** per the contract, select the proper key, and then decrypt and verify the authentication tag.
 
-JWE mã hóa cho người nắm khóa giải mã, nhưng **không tự động chứng minh danh tính người gửi** trong mọi mô hình. Ví dụ, nếu bất kỳ ai cũng có thể mã hóa bằng khóa công khai của người nhận, việc giải mã thành công không chứng minh nội dung do issuer được tin cậy tạo ra. Khi cần cả bí mật nội dung và xác thực issuer, thường dùng JWT lồng nhau với JWS bên trong JWE theo đúng hồ sơ đã thống nhất.
+JWE encrypts data for the holder of the decryption key, but **does not automatically prove the sender's identity** in all models. For example, if anyone can encrypt using the recipient's public key, successful decryption does not prove the contents were created by a trusted issuer. When both payload confidentiality and issuer authenticity are required, a nested JWT with a JWS inside a JWE is typically used according to an agreed profile.
 
-## 2. Ràng buộc thuật toán được chấp nhận
+## 2. Restricting Accepted Algorithms
 
-### 2.1. Thuật toán phải do hợp đồng quyết định
+### 2.1. Algorithms Must Be Determined by the Contract
 
-Header JOSE có thể chứa **alg**, nhưng header đến từ người gửi và phải được coi là dữ liệu **chưa tin cậy** trước khi xác minh. Bên tiếp nhận cần cấu hình trước tập thuật toán cho từng issuer, loại token và điểm tiếp nhận.
+A JOSE header may contain **alg**, but headers come from the sender and must be treated as **untrusted** data prior to verification. Recipients must pre-configure allowed algorithms per issuer, token type, and receiving endpoint.
 
-Ví dụ, hợp đồng access token của API có thể quy định:
+For example, an API access token contract may specify:
 
 ~~~yaml
 token_profile: oauth2-jwt-access-rfc9068
@@ -101,124 +101,124 @@ jws:
   reject_unsecured: true
 ~~~
 
-Đây là cấu hình khái niệm. Hệ thống thực tế cần chọn thuật toán theo tiêu chuẩn, khả năng tương thích và chính sách mật mã của mình; không nên sao chép một danh sách mẫu mà không đánh giá.
+This is a conceptual configuration. Real systems must choose algorithms based on standards, interoperability, and their own cryptographic policy; do not copy a sample list without evaluation.
 
-Nguyên tắc:
+Principles:
 
-- **Allowlist thuật toán cụ thể.** Không chấp nhận mọi giá trị **alg** mà thư viện có thể xử lý.
-- **Từ chối thuật toán ngoài hợp đồng**, kể cả khi token có chữ ký có vẻ hợp lệ.
-- **Không chấp nhận none** cho access token hoặc security token cần chữ ký/MAC.
-- **Gắn mỗi khóa với thuật toán phù hợp.** Không dùng cùng một khóa tùy tiện cho nhiều họ thuật toán hoặc nhiều mục đích.
-- **Không tự động hạ cấp** sang thuật toán yếu hơn khi xác minh thất bại.
-- Nếu dùng JWE, quản lý allowlist riêng cho **alg** (key management) và **enc** (content encryption).
+- **Explicit algorithm allowlist.** Do not accept every **alg** value a library is capable of handling.
+- **Reject out-of-contract algorithms**, even if the token appears to have a valid signature.
+- **Reject none** for access tokens or security tokens requiring a signature/MAC.
+- **Bind each key to its appropriate algorithm.** Never reuse the same key arbitrarily across multiple algorithm families or multiple purposes.
+- **Never automatically downgrade** to a weaker algorithm when verification fails.
+- If using JWE, maintain separate allowlists for **alg** (key management) and **enc** (content encryption).
 
-### 2.2. Các họ thuật toán JWS thường gặp
+### 2.2. Common JWS Algorithm Families
 
-| Giá trị JOSE | Họ thuật toán | Mô hình khóa | Lưu ý hợp đồng |
+| JOSE value | Algorithm family | Key model | Contract notes |
 |---|---|---|---|
-| **HS256**, **HS384**, **HS512** | HMAC với SHA-256/384/512 | Bí mật đối xứng dùng chung | Mọi bên giữ bí mật đều có khả năng tạo MAC/token |
-| **RS256**, **RS384**, **RS512** | RSASSA-PKCS1-v1_5 với SHA-256/384/512 | Khóa RSA riêng/công khai | Khóa RSA phải đáp ứng yêu cầu kích thước và chính sách hiện hành |
-| **PS256**, **PS384**, **PS512** | RSASSA-PSS với SHA-256/384/512 | Khóa RSA riêng/công khai | Cần hỗ trợ đúng tham số PSS theo JWA |
-| **ES256**, **ES384**, **ES512** | ECDSA với SHA-2 | Khóa elliptic curve | Đường cong phải khớp đúng thuật toán; kiểm tra chữ ký theo encoding JOSE |
-| **EdDSA** | Chữ ký Edwards-curve theo JOSE | Khóa EdDSA riêng/công khai | Chỉ dùng khi hồ sơ và các bên hỗ trợ cùng thuật toán/đường cong tương ứng |
+| **HS256**, **HS384**, **HS512** | HMAC with SHA-256/384/512 | Shared symmetric secret | Every party holding the secret can create valid MACs/tokens |
+| **RS256**, **RS384**, **RS512** | RSASSA-PKCS1-v1_5 with SHA-256/384/512 | RSA private/public key | RSA keys must meet current key size and policy requirements |
+| **PS256**, **PS384**, **PS512** | RSASSA-PSS with SHA-256/384/512 | RSA private/public key | Requires proper PSS parameter support per JWA |
+| **ES256**, **ES384**, **ES512** | ECDSA with SHA-2 | Elliptic curve key | Curve must match the algorithm exactly; verify signature per JOSE encoding |
+| **EdDSA** | Edwards-curve signature per JOSE | EdDSA private/public key | Use only when the profile and parties support the exact same algorithm/curve |
 
-Tên thuật toán không phải lựa chọn tùy ý. Ví dụ, **ES256** gắn với P-256 và SHA-256 theo JWA; không thể thay bằng một đường cong khác chỉ vì thư viện hỗ trợ ECDSA. **EdDSA** trong JOSE được định nghĩa qua hồ sơ thuật toán tương ứng, không đồng nghĩa mọi triển khai EdDSA đều tương thích với nhau.
+Algorithm names are not arbitrary choices. For example, **ES256** is bound to P-256 and SHA-256 per JWA; it cannot be swapped for another curve just because a library supports ECDSA. **EdDSA** in JOSE is defined via its corresponding algorithm profile, which does not mean every EdDSA implementation is interoperable with every other.
 
-Việc lựa chọn cần dựa trên tiêu chuẩn và khả năng triển khai ở cả bên phát hành lẫn bên nhận. Hãy ưu tiên thuật toán hiện được khuyến nghị trong hồ sơ bảo mật áp dụng, đồng thời kiểm thử khả năng tương thích trước khi triển khai.
+Selection must be based on standards and implementation capabilities on both issuer and recipient sides. Prefer algorithms currently recommended by the applicable security profile, and test interoperability prior to deployment.
 
-### 2.3. Tránh nhầm lẫn thuật toán và hạ cấp
+### 2.3. Avoiding Algorithm Confusion and Downgrades
 
-Một lỗi thiết kế nghiêm trọng là để token quyết định thuật toán tùy ý. Ví dụ:
+A severe design flaw is letting the token dictate arbitrary algorithms. For example:
 
 ~~~text
-NGUY HIỂM:
-    đọc alg từ header
-    nếu thư viện hỗ trợ alg thì thử xác minh bằng khóa đang có
-    nếu thất bại thì thử thuật toán khác hoặc cách diễn giải khóa khác
+DANGEROUS:
+    read alg from header
+    if library supports alg, try verifying with available key
+    if it fails, try another algorithm or another key interpretation
 
-AN TOÀN HƠN:
-    lấy contract từ điểm tiếp nhận/issuer được cấu hình
-    kiểm tra alg thuộc allowlist của contract
-    lấy khóa được gắn với đúng issuer, alg và mục đích
-    xác minh đúng một cơ chế theo hợp đồng
-    từ chối nếu không khớp
+SAFER:
+    fetch contract from configured endpoint/issuer
+    check alg belongs to contract allowlist
+    retrieve key bound to exact issuer, alg, and purpose
+    verify using the single contract-specified mechanism
+    reject on mismatch
 ~~~
 
-Đặc biệt, không dùng khóa công khai RSA làm bí mật HMAC. Nếu hệ thống phát hành token bằng RSA nhưng bên nhận nhầm khóa RSA công khai thành secret cho **HS256**, kẻ tấn công có thể tự tạo MAC bằng dữ liệu công khai đó trong một số thiết kế xác minh sai.
+In particular, never use an RSA public key as an HMAC secret. If a system signs tokens with RSA but the recipient mistakes the RSA public key for an **HS256** secret, an attacker can forge MACs using that public data under certain flawed verification designs.
 
-RFC 8725 yêu cầu ứng dụng giới hạn thuật toán được phép và bảo đảm khóa được sử dụng đúng với thuật toán tương ứng. Quy tắc này giúp ngăn algorithm confusion và các dạng hạ cấp.
+RFC 8725 requires applications to restrict allowed algorithms and ensure keys are used only with their corresponding algorithms. This rule prevents algorithm confusion and downgrade attacks.
 
-### 2.4. Thuật toán JWE có hai lớp
+### 2.4. JWE Algorithms Have Two Layers
 
-| Header | Vai trò | Ví dụ |
+| Header | Role | Examples |
 |---|---|---|
-| **alg** | Cách thiết lập/chuyển/gói khóa mã hóa nội dung | **RSA-OAEP-256**, **ECDH-ES**, **dir** |
-| **enc** | Cách mã hóa nội dung bằng khóa nội dung | **A128GCM**, **A256GCM**, **A128CBC-HS256** |
+| **alg** | How the content encryption key is established/transported/wrapped | **RSA-OAEP-256**, **ECDH-ES**, **dir** |
+| **enc** | How content is encrypted with the content encryption key | **A128GCM**, **A256GCM**, **A128CBC-HS256** |
 
-Chỉ cho phép các cặp **alg + enc** mà hợp đồng và triển khai đã hỗ trợ. Không kiểm tra **alg** rồi bỏ qua **enc**. Với chế độ yêu cầu xác thực, phải xác minh authentication tag; nếu xác thực thất bại thì từ chối toàn bộ token, không trả payload một phần cho tầng nghiệp vụ.
+Allow only **alg + enc** pairs supported by both the contract and the implementation. Do not check **alg** and ignore **enc**. For authenticated modes, the authentication tag must be verified; if verification fails, reject the entire token and never pass partial plaintext to the business layer.
 
-## 3. Ràng buộc loại khóa và mục đích sử dụng
+## 3. Restricting Key Types and Intended Usage
 
-### 3.1. Khóa đối xứng và bất đối xứng
+### 3.1. Symmetric vs. Asymmetric Keys
 
-| Đặc điểm | Khóa đối xứng (MAC/mã hóa trực tiếp) | Khóa bất đối xứng (chữ ký số) |
+| Characteristic | Symmetric key (MAC / direct encryption) | Asymmetric key (digital signature) |
 |---|---|---|
-| Bí mật | Cả bên tạo và bên kiểm tra cùng giữ secret | Chỉ bên ký giữ private key |
-| Xác minh | Cần secret dùng để tạo MAC | Bên nhận dùng public key |
-| Phạm vi tin cậy | Mỗi bên có secret có thể tạo token hợp lệ | Bên chỉ có public key không thể tạo chữ ký |
-| Phân phối | Phải phân phối và bảo vệ secret cho các bên được phép | Có thể phân phối public key qua nguồn tin cậy |
-| Rủi ro khi lộ | Lộ secret có thể cho phép giả mạo token | Lộ public key không cho phép ký; lộ private key có thể cho phép giả mạo |
+| Secret | Both creator and verifier hold the secret | Only the signer holds the private key |
+| Verification | Requires the secret used to generate the MAC | Recipient uses the public key |
+| Trust scope | Every party holding the secret can mint valid tokens | Parties holding only the public key cannot sign |
+| Distribution | Must distribute and protect the secret across authorized parties | Public keys can be distributed via a trusted source |
+| Exposure risk | Secret exposure can enable token forgery | Public key exposure does not allow signing; private key exposure can enable forgery |
 
-Với nhiều API độc lập cần xác minh token do một issuer phát hành, chữ ký bất đối xứng thường giúp giới hạn quyền phát hành: API chỉ cần public key, còn private key được giữ ở bên phát hành. Nếu dùng HMAC, mọi API được cấp secret đều có khả năng tự tạo token có MAC hợp lệ; cần đánh giá rõ ranh giới tin cậy và số lượng bên nắm secret.
+When multiple independent APIs must verify tokens issued by one issuer, asymmetric signatures help restrict issuance authority: APIs need only the public key, while the private key stays with the issuer. With HMAC, any API granted the secret can mint valid MAC tokens; trust boundaries and the number of secret holders must be carefully evaluated.
 
-### 3.2. Loại khóa phải khớp thuật toán
+### 3.2. Key Type Must Match Algorithm
 
-JOSE/JWK có các loại khóa và tham số khác nhau:
+JOSE/JWK defines different key types and parameters:
 
-| JWK field / loại | Ý nghĩa | Kiểm tra cần thiết |
+| JWK field / type | Meaning | Required checks |
 |---|---|---|
-| **kty: RSA** | Khóa RSA | Kiểm tra modulus/exponent và mục đích; chỉ dùng với thuật toán RSA phù hợp |
-| **kty: EC** | Khóa elliptic curve | Kiểm tra **crv** và tọa độ; curve phải khớp thuật toán |
-| **kty: OKP** | Khóa Octet Key Pair, dùng cho một số đường cong hiện đại như Ed25519 | Kiểm tra **crv**, thuật toán và hỗ trợ của hồ sơ |
-| **kty: oct** | Khóa đối xứng dạng octet | Bí mật phải đủ độ mạnh và chỉ dùng cho mục đích được phép |
+| **kty: RSA** | RSA key | Check modulus/exponent and usage; use only with appropriate RSA algorithms |
+| **kty: EC** | Elliptic curve key | Check **crv** and coordinates; curve must match algorithm |
+| **kty: OKP** | Octet Key Pair, used for certain modern curves like Ed25519 | Check **crv**, algorithm, and profile support |
+| **kty: oct** | Octet symmetric key | Secret must have sufficient strength and be used only for authorized purposes |
 
-Các thuộc tính JWK liên quan:
+Related JWK attributes:
 
-- **alg:** thuật toán mà khóa được dự kiến dùng, nếu được khai báo.
-- **use:** mục đích tổng quát như **sig** (chữ ký) hoặc **enc** (mã hóa).
-- **key_ops:** thao tác được phép như **sign**, **verify**, **encrypt**, **decrypt** hoặc thao tác phù hợp khác.
-- **kid:** định danh khóa trong phạm vi bộ khóa/issuer; thường dùng để chọn ứng viên.
-- **kty**, **crv** và các tham số khóa: xác định họ và cấu trúc khóa.
+- **alg:** algorithm the key is intended to be used with, if declared.
+- **use:** general purpose such as **sig** (signature) or **enc** (encryption).
+- **key_ops:** permitted operations such as **sign**, **verify**, **encrypt**, **decrypt**, or other appropriate operations.
+- **kid:** key identifier within a key set/issuer scope; commonly used to select candidates.
+- **kty**, **crv**, and key parameters: identify the key family and structure.
 
-Các thuộc tính này phải được kiểm tra nhất quán với chính sách của ứng dụng. Không coi việc JWK tự khai **use**, **key_ops** hoặc **alg** là đủ để tin khóa nếu nguồn JWK không đáng tin. Một khóa không nên vừa được sử dụng cho chữ ký vừa cho mã hóa chỉ vì định dạng cho phép biểu diễn cả hai.
+These attributes must be checked consistently against application policy. Do not treat self-declared **use**, **key_ops**, or **alg** values in a JWK as sufficient reason to trust a key if the JWK source itself is untrusted. A single key should not be used for both signing and encryption merely because the format allows representing both.
 
-### 3.3. Yêu cầu chất lượng khóa
+### 3.3. Key Quality Requirements
 
-**Khóa RSA:** RFC 7518 đặt mức tối thiểu 2048 bit cho các thuật toán RSA trong JWA. Chính sách thực tế có thể yêu cầu cao hơn theo vòng đời dữ liệu và tiêu chuẩn tổ chức.
+**RSA keys:** RFC 7518 sets a minimum of 2048 bits for RSA algorithms in JWA. Real-world policies may require stronger keys depending on data lifecycles and organizational standards.
 
-**Khóa HMAC:** secret cần đủ entropy và có độ dài tối thiểu phù hợp với hàm băm; RFC 7518 quy định khóa HMAC không ngắn hơn độ dài đầu ra của hash tương ứng. Không dùng mật khẩu người dùng, chuỗi dễ đoán hoặc secret được hard-code trong mã nguồn.
+**HMAC keys:** the secret needs sufficient entropy and a minimum length matching the hash function; RFC 7518 specifies that HMAC keys must not be shorter than the output size of the corresponding hash. Never use user passwords, predictable strings, or hard-coded secrets in source code.
 
-**Khóa EC/OKP:** phải dùng đường cong/nhóm được chuẩn tương ứng hỗ trợ, tham số hợp lệ và thư viện mật mã đã được kiểm chứng. Không tự tạo tham số khóa hoặc tự triển khai phép toán đường cong.
+**EC/OKP keys:** must use curves/groups supported by the relevant standards, valid parameters, and vetted cryptographic libraries. Never invent custom curve parameters or hand-roll curve arithmetic.
 
-**Khóa mã hóa:** cần độ mạnh, kích thước và cách sinh khóa phù hợp với thuật toán **alg/enc**. Với AES-GCM, nonce/IV phải tuân thủ yêu cầu duy nhất theo khóa và quy tắc của chế độ mã hóa; không tái sử dụng nonce sai cách.
+**Encryption keys:** require strength, size, and generation methods suitable for the **alg/enc** algorithms. For AES-GCM, nonces/IVs must obey per-key uniqueness requirements and mode rules; never misuse or reuse nonces.
 
-### 3.4. Tách biệt khóa theo mục đích và môi trường
+### 3.4. Separating Keys by Purpose and Environment
 
-Nên tách khóa theo:
+Keys should be separated by:
 
-- **Issuer:** khóa của issuer A không tự động dùng cho issuer B.
-- **Môi trường:** production, staging, development có bộ khóa và trust store riêng.
-- **Mục đích:** ký access token, ký ID token, ký token nghiệp vụ và mã hóa JWE nên có ranh giới khóa rõ.
-- **Thuật toán:** một khóa chỉ được gắn với thuật toán/phạm vi sử dụng đã định.
-- **Tenant hoặc miền tin cậy:** tách khóa khi mô hình vận hành và rủi ro yêu cầu.
+- **Issuer:** issuer A's keys must not automatically apply to issuer B.
+- **Environment:** production, staging, and development must have separate key sets and trust stores.
+- **Purpose:** signing access tokens, signing ID tokens, signing business tokens, and JWE encryption should maintain clear key boundaries.
+- **Algorithm:** a key should be bound only to its designated algorithm/usage scope.
+- **Tenant or trust domain:** separate keys when operational and risk models require it.
 
-Không dùng cùng một secret HMAC cho nhiều dịch vụ hoặc nhiều môi trường nếu điều đó làm mở rộng phạm vi giả mạo. Không chia sẻ private key phát hành cho các API chỉ có nhiệm vụ xác minh.
+Do not share the same HMAC secret across multiple services or environments if doing so widens forgery exposure. Do not share signing private keys with APIs whose only role is verification.
 
-## 4. Chọn và phân phối khóa an toàn
+## 4. Secure Key Selection and Distribution
 
-### 4.1. JWKS và nguồn khóa tin cậy
+### 4.1. JWKS and Trusted Key Sources
 
-Một issuer thường công bố các khóa công khai qua **JWKS (JSON Web Key Set)**. Ví dụ cấu trúc rút gọn:
+An issuer typically publishes public keys via a **JWKS (JSON Web Key Set)**. Abbreviated example structure:
 
 ~~~json
 {
@@ -235,77 +235,77 @@ Một issuer thường công bố các khóa công khai qua **JWKS (JSON Web Key
 }
 ~~~
 
-Đây là dữ liệu minh họa, không phải khóa thực. JWKS phải được lấy từ **nguồn đã gắn với issuer tin cậy** thông qua cấu hình/discovery an toàn. Không lấy URL JWKS tùy ý từ JWT chưa xác minh rồi tải về và dùng ngay.
+This is illustrative data, not a real key. The JWKS must be retrieved from a **source bound to a trusted issuer** via secure configuration/discovery. Never take an arbitrary JWKS URL from an unverified JWT, download it, and use it immediately.
 
-Khi nhận JWT có **kid**, bên xác minh có thể dùng nó để tìm khóa ứng viên trong JWKS đã tin cậy. Tuy nhiên:
+When receiving a JWT with **kid**, the verifier may use it to locate a candidate key in the trusted JWKS. However:
 
-- **kid không phải bí mật và không phải bằng chứng khóa hợp lệ.** Kẻ gửi token có thể tự đặt giá trị này.
-- **kid chỉ có ý nghĩa trong phạm vi issuer/bộ khóa.** Không tìm khóa toàn cục chỉ dựa vào kid.
-- Nếu không tìm thấy kid, có thể làm mới JWKS theo chính sách có giới hạn; không được chuyển sang nguồn khóa do token chỉ định.
-- Nếu nhiều khóa cùng kid hoặc dữ liệu khóa không nhất quán, từ chối hoặc xử lý theo chính sách lỗi rõ ràng; không chọn tùy tiện.
-- Kiểm tra khóa đúng **kty**, **alg**, **use**, **key_ops**, đường cong/kích thước và trạng thái.
+- **kid is neither a secret nor proof of a valid key.** A token sender can set this value arbitrarily.
+- **kid has meaning only within the scope of an issuer/key set.** Never look up keys globally by kid alone.
+- If the kid is not found, the JWKS may be refreshed under a rate-limited policy; never switch to a token-specified key source.
+- If multiple keys share a kid or key data is inconsistent, reject or handle per an explicit conflict policy; never pick arbitrarily.
+- Verify the key matches **kty**, **alg**, **use**, **key_ops**, curve/size, and status.
 
-### 4.2. Quản lý JWKS cache
+### 4.2. Managing the JWKS Cache
 
-Cache JWKS giúp giảm độ trễ và tải nguồn khóa, nhưng phải có giới hạn:
+Caching JWKS reduces latency and load on the key source, but must have bounds:
 
-1. Dùng HTTPS và xác thực nguồn theo cấu hình issuer.
-2. Tôn trọng cache policy phù hợp; giới hạn thời gian giữ khóa cũ và thời gian chờ làm mới.
-3. Khi gặp **kid** mới, chỉ làm mới theo cơ chế có kiểm soát; giới hạn tần suất để tránh bị lạm dụng gây request flood.
-4. Không xóa ngay khóa cũ trong giai đoạn luân chuyển bình thường nếu còn token hợp lệ đã ký bằng khóa đó.
-5. Khi khóa bị xâm phạm, ưu tiên vô hiệu hóa khẩn cấp theo quy trình sự cố, kể cả khi điều đó làm token đang còn hạn bị từ chối.
+1. Use HTTPS and authenticate the source per issuer configuration.
+2. Respect an appropriate cache policy; limit how long old keys are retained and refresh cooldown intervals.
+3. When encountering a new **kid**, refresh only through a controlled mechanism; rate-limit refreshes to prevent request-flood abuse.
+4. Do not immediately delete old keys during normal rotation if valid tokens signed with them are still unexpired.
+5. When a key is compromised, prioritize emergency invalidation per incident response procedures, even if it causes unexpired tokens to be rejected.
 
-Không có một thời gian cache chung phù hợp cho mọi hệ thống. Thời hạn phải cân bằng giữa khả năng nhận khóa mới, khả năng thu hồi khóa cũ, độ sẵn sàng và rủi ro của token.
+No single cache duration fits every system. TTLs must balance picking up new keys, retiring old keys, availability, and token risk.
 
-### 4.3. Luân chuyển khóa (key rotation)
+### 4.3. Key Rotation
 
-Một quy trình luân chuyển khóa ký thông thường:
+A typical signing key rotation workflow:
 
 ~~~mermaid
 flowchart LR
-    A[Khóa cũ đang ký] --> B[Công bố public key mới]
-    B --> C[Bên nhận tải và xác nhận khóa mới]
-    C --> D[Issuer bắt đầu ký bằng khóa mới]
-    D --> E[Token cũ vẫn được xác minh bằng khóa cũ trong thời hạn cho phép]
-    E --> F[Token cũ hết hạn hoặc hết giai đoạn chuyển tiếp]
-    F --> G[Loại public key cũ khỏi JWKS]
+    A[Old key actively signing] --> B[Publish new public key]
+    B --> C[Recipients fetch and recognize new key]
+    C --> D[Issuer begins signing with new key]
+    D --> E[Old tokens still verified with old key within allowed window]
+    E --> F[Old tokens expire or transition period ends]
+    F --> G[Remove old public key from JWKS]
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- **Công bố trước khi sử dụng:** bên nhận cần có cơ hội lấy khóa công khai mới trước khi token mới xuất hiện.
-- **Chuyển tiếp có kiểm soát:** trong giai đoạn overlap, cả khóa cũ và mới có thể được chấp nhận theo chính sách.
-- **Thời gian overlap có căn cứ:** dựa trên thời hạn token tối đa, cache JWKS, độ lệch đồng hồ và lịch phát hành.
-- **Xóa khóa cũ đúng lúc:** không giữ vô thời hạn, vì khóa cũ tiếp tục mở rộng tập chữ ký được chấp nhận.
-- **Sự cố khác luân chuyển bình thường:** nếu private key bị lộ, không chờ token hết hạn như lịch rotation thông thường; cần thu hồi và đánh giá token đã phát hành.
+- **Publish before use:** recipients need the opportunity to fetch the new public key before new tokens appear.
+- **Controlled overlap:** during the transition period, both old and new keys may be accepted per policy.
+- **Justified overlap duration:** based on maximum token lifetime, JWKS cache TTL, clock skew, and rollout schedule.
+- **Retire old keys on time:** do not keep them indefinitely, as old keys keep expanding the set of accepted signatures.
+- **Incidents differ from normal rotation:** if a private key is compromised, do not wait for tokens to expire on a normal rotation schedule; revoke immediately and assess issued tokens.
 
-### 4.4. Lưu trữ và kiểm soát truy cập
+### 4.4. Storage and Access Control
 
-Private key và secret ký token cần được bảo vệ bằng cơ chế phù hợp với mức độ nhạy cảm, chẳng hạn HSM, KMS hoặc kho bí mật được kiểm soát truy cập. Tối thiểu:
+Private keys and signing secrets must be protected via mechanisms commensurate with their sensitivity, such as an HSM, KMS, or access-controlled secret store. At a minimum:
 
-- Giới hạn danh tính/dịch vụ được quyền ký hoặc giải mã.
-- Tách quyền quản trị khóa khỏi quyền vận hành ứng dụng khi khả thi.
-- Ghi nhận sự kiện tạo, sử dụng, luân chuyển và thu hồi khóa.
-- Có sao lưu/khôi phục phù hợp, nhưng không tạo bản sao secret không kiểm soát.
-- Không ghi private key, HMAC secret hoặc plaintext token nhạy cảm vào log.
-- Có quy trình xử lý khi khóa bị lộ, mất hoặc nghi bị sử dụng trái phép.
+- Restrict which identities/services have permission to sign or decrypt.
+- Separate key administration privileges from application operations privileges where feasible.
+- Audit key creation, usage, rotation, and revocation events.
+- Maintain appropriate backups/recovery without creating uncontrolled copies of secrets.
+- Never log private keys, HMAC secrets, or sensitive plaintext tokens.
+- Maintain incident procedures for exposed, lost, or suspected unauthorized key usage.
 
-## 5. Xác định đúng kiểu JWT được phép
+## 5. Enforcing the Exact Allowed JWT Type
 
-### 5.1. Kiểu token phải gắn với điểm tiếp nhận
+### 5.1. Token Type Must Bind to the Receiving Endpoint
 
-JWT là định dạng chung, không tự nói mọi dịch vụ đều có thể dùng nó. Bên nhận cần xác định token profile cho từng chức năng:
+JWT is a general format; it does not imply every service can accept it. Recipients must specify a token profile per function:
 
-| Điểm tiếp nhận | Kiểu/hồ sơ dự kiến | Dạng bảo vệ | Từ chối |
+| Receiving endpoint | Expected type/profile | Protection form | Reject |
 |---|---|---|---|
-| OAuth resource server | JWT access token theo RFC 9068 | JWS theo hồ sơ | ID token, reset token, JWE hoặc kiểu khác nếu hồ sơ không cho phép |
-| OIDC relying party | ID token theo OpenID Connect | Theo yêu cầu OIDC | Access token dùng thay ID token; ID token cấp cho client khác |
-| Account recovery | Token khôi phục theo hợp đồng riêng | JWT/JWS hoặc opaque token theo thiết kế | Access token, ID token, token không đúng giao dịch |
-| Dịch vụ nhận dữ liệu bí mật | JWE hoặc nested JWT theo hợp đồng | JWE, có thể chứa JWS | JWS plaintext nếu yêu cầu bảo mật nội dung |
+| OAuth resource server | JWT access token per RFC 9068 | JWS per profile | ID token, reset token, JWE, or other types unless allowed by profile |
+| OIDC relying party | ID token per OpenID Connect | Per OIDC requirements | Access token used as ID token; ID token issued for another client |
+| Account recovery | Recovery token per dedicated contract | JWT/JWS or opaque token by design | Access token, ID token, token for wrong transaction |
+| Service receiving confidential data | JWE or nested JWT per contract | JWE, possibly containing JWS | Plaintext JWS if content confidentiality is required |
 
-### 5.2. Header typ và hồ sơ token
+### 5.2. The typ Header and Token Profiles
 
-JOSE header có thể chứa **typ** để chỉ kiểu nội dung. Ví dụ:
+The JOSE header may contain **typ** to indicate the content type. Example:
 
 ~~~json
 {
@@ -315,45 +315,45 @@ JOSE header có thể chứa **typ** để chỉ kiểu nội dung. Ví dụ:
 }
 ~~~
 
-Với hồ sơ OAuth 2.0 JWT Access Token theo RFC 9068, giá trị **typ** được quy định là **at+jwt**; dạng media type đầy đủ **application/at+jwt** cũng được chấp nhận theo quy tắc tương thích của hồ sơ. Không tự áp đặt giá trị này cho mọi JWT hoặc mọi loại access token ngoài hồ sơ đó.
+For the OAuth 2.0 JWT Access Token profile per RFC 9068, **typ** is specified as **at+jwt**; the full media type **application/at+jwt** is also accepted per profile compatibility rules. Do not force this value onto all JWTs or all access token types outside that profile.
 
-**typ** giúp phân biệt kiểu đối tượng nhưng không thay thế kiểm tra **iss**, **aud**, chữ ký, thời hạn và quyền. Một giá trị chung như **JWT** không đủ để chứng minh đây là access token. Với token tùy chỉnh, có thể dùng claim purpose riêng, nhưng phải quy định chính xác claim đó và kiểm tra sau xác minh.
+**typ** helps distinguish object types but does not replace **iss**, **aud**, signature, expiration, and authorization checks. A generic value like **JWT** is not enough to prove a token is an access token. For custom tokens, a dedicated purpose claim may be used, provided that claim is explicitly specified and verified after cryptographic verification.
 
-### 5.3. Các kiểu dữ liệu và header cần xử lý rõ
+### 5.3. Data Types and Headers Requiring Explicit Handling
 
-| Thành phần | Ý nghĩa | Chính sách khuyến nghị |
+| Component | Meaning | Recommended policy |
 |---|---|---|
-| **typ** | Kiểu đối tượng/media type của JOSE | Khớp profile đã cấu hình; không suy diễn quyền từ typ |
-| **cty** | Content type của nội dung được bảo vệ, có thể dùng trong nested JWT | Kiểm tra theo profile khi có sử dụng; nested JWT cần quy tắc rõ |
-| **crit** | Danh sách extension header bắt buộc phải hiểu | Chỉ chấp nhận khi mọi extension được hỗ trợ và xử lý đúng; nếu không thì từ chối |
-| **kid** | Gợi ý định danh khóa | Chỉ chọn khóa trong nguồn tin cậy, không coi là bằng chứng |
-| **jku / x5u** | URI tham chiếu nguồn khóa/chứng thư trong một số JOSE header | Không tải tùy ý từ token chưa xác minh; chỉ hỗ trợ khi profile quy định nguồn tin cậy |
-| **zip** | Thông tin nén trong JWE theo một số profile | Chỉ chấp nhận khi có nhu cầu, giới hạn tài nguyên và đánh giá rủi ro |
+| **typ** | JOSE object/media type | Match configured profile; do not infer permissions from typ |
+| **cty** | Content type of protected payload, may be used in nested JWTs | Check per profile when used; nested JWTs require explicit rules |
+| **crit** | List of critical header extensions that must be understood | Accept only when every extension is supported and handled properly; otherwise reject |
+| **kid** | Key identifier hint | Select keys only from trusted sources, never treat as proof |
+| **jku / x5u** | URIs referencing key/certificate sources in some JOSE headers | Never fetch arbitrarily from unverified tokens; support only when profile specifies trusted sources |
+| **zip** | Compression info in JWE under certain profiles | Accept only when needed, with resource limits and risk assessment |
 
-Không được bỏ qua header **crit** nếu có extension chưa hỗ trợ. Theo quy tắc JOSE, bên nhận không hiểu một extension được đánh dấu critical thì phải từ chối đối tượng. Tránh tự diễn giải extension chưa được định nghĩa.
+Never ignore the **crit** header if it contains unsupported extensions. Per JOSE rules, a recipient that does not understand an extension marked critical must reject the object. Avoid inventing interpretations for undefined extensions.
 
-### 5.4. Nested JWT: quy định rõ thứ tự lớp bảo vệ
+### 5.4. Nested JWT: Specify Exact Layer Ordering
 
-Khi cần chữ ký issuer và bí mật payload, một mẫu phổ biến là **ký JWT trước rồi mã hóa JWS bên trong JWE**:
+When both issuer signature and payload confidentiality are needed, a common pattern is **signing the JWT first and then encrypting the JWS inside a JWE**:
 
 ~~~text
 Claims
   |
   v
-JWS (ký bằng private key của issuer)
+JWS (signed with issuer private key)
   |
   v
-JWE (mã hóa cho bên nhận)
+JWE (encrypted for recipient)
   |
   v
-Token chuyển tới bên nhận
+Token sent to recipient
 ~~~
 
-Bên nhận giải mã JWE, sau đó xác minh JWS bên trong theo issuer, audience, thuật toán và khóa của hợp đồng. Thứ tự lớp và loại nested JWT phải theo profile được thống nhất; không tự thử nhiều cách giải mã/xác minh khác nhau cho tới khi một cách tình cờ thành công.
+The recipient decrypts the JWE and then verifies the inner JWS against the contract's issuer, audience, algorithm, and key. Layer order and nested JWT type must follow an agreed profile; never try multiple decryption/verification orders until one happens to succeed.
 
-## 6. Ví dụ hợp đồng thuật toán, khóa và kiểu token
+## 6. Example Contract for Algorithms, Keys, and Token Type
 
-Ví dụ dưới đây mô tả một API chỉ nhận JWT access token được issuer xác định ký bằng khóa RSA. Đây là cấu hình khái niệm:
+The example below describes an API that accepts only JWT access tokens signed by a designated issuer using RSA keys. This is a conceptual configuration:
 
 ~~~yaml
 contract_id: orders-access-v1
@@ -399,128 +399,128 @@ key_lifecycle:
   compromised_key: "revoke-immediately"
 ~~~
 
-Các tên thuộc tính trong YAML là mô hình diễn đạt, không phải schema tiêu chuẩn. Giá trị **PS256/RS256** chỉ là lựa chọn minh họa; một triển khai cụ thể nên chọn tập thuật toán nhỏ nhất đáp ứng nhu cầu và khả năng tương thích.
+The property names in YAML are an illustrative model, not a standard schema. **PS256/RS256** values are illustrative choices; a real deployment should pick the smallest algorithm set that satisfies security and interoperability requirements.
 
-Nếu API cần nhận JWE thay vì JWS, phải khai báo rõ dạng JWE, các **alg + enc** cho phép, khóa giải mã và yêu cầu xác thực issuer. Không mở rộng hợp đồng bằng cách chấp nhận cả JWS lẫn JWE một cách tự động.
+If an API needs to accept JWE instead of JWS, it must explicitly declare JWE format, allowed **alg + enc** pairs, decryption keys, and issuer authentication requirements. Never widen the contract by automatically accepting both JWS and JWE.
 
-## 7. Quy trình xác minh an toàn
+## 7. Secure Verification Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận token] --> B[Chọn contract theo điểm tiếp nhận]
-    B --> C[Phân tích cấu trúc và header chưa tin cậy]
-    C --> D{Dạng token nằm trong allowlist?}
-    D -->|Không| X[Từ chối]
-    D -->|Có| E{typ và critical headers hợp lệ?}
-    E -->|Không| X
-    E -->|Có| F{alg/enc thuộc allowlist của contract?}
-    F -->|Không| X
-    F -->|Có| G[Chọn khóa từ issuer và nguồn tin cậy]
-    G --> H{Khóa khớp loại, thuật toán, mục đích?}
-    H -->|Không| X
-    H -->|Có| I[Xác minh JWS hoặc giải mã/xác thực JWE]
-    I --> J{Bảo vệ mật mã hợp lệ?}
-    J -->|Không| X
-    J -->|Có| K[Kiểm tra issuer, audience, thời hạn và profile claims]
-    K --> L{Toàn bộ hợp đồng hợp lệ?}
-    L -->|Không| X
-    L -->|Có| M[Kiểm tra scope và quyền tài nguyên]
-    M --> N{Được phép thao tác?}
-    N -->|Không| X
-    N -->|Có| O[Tiếp tục xử lý yêu cầu]
+    A[Receive token] --> B[Select contract by endpoint]
+    B --> C[Parse untrusted structure and headers]
+    C --> D{Token format in allowlist?}
+    D -->|No| X[Reject]
+    D -->|Yes| E{typ and critical headers valid?}
+    E -->|No| X
+    E -->|Yes| F{alg/enc in contract allowlist?}
+    F -->|No| X
+    F -->|Yes| G[Select key from trusted issuer and source]
+    G --> H{Key matches type, algorithm, purpose?}
+    H -->|No| X
+    H -->|Yes| I[Verify JWS or decrypt/authenticate JWE]
+    I --> J{Cryptographic protection valid?}
+    J -->|No| X
+    J -->|Yes| K[Check issuer, audience, expiration, and profile claims]
+    K --> L{Entire contract valid?}
+    L -->|No| X
+    L -->|Yes| M[Check scopes and resource permissions]
+    M --> N{Operation permitted?}
+    N -->|No| X
+    N -->|Yes| O[Proceed with request]
 ~~~
 
-Trình tự thực tế có thể khác đôi chút ở các bước phân tích không tạo tác dụng phụ, nhưng **không cấp quyền dựa trên dữ liệu chưa xác minh**. Với JWE, phải hoàn tất xác thực mã hóa trước khi chuyển plaintext cho xử lý nghiệp vụ. Với nested JWT, phải thực hiện đủ từng lớp bảo vệ theo đúng thứ tự.
+Actual execution order may vary slightly for side-effect-free parsing steps, but **never authorize based on unverified data**. For JWE, authenticated decryption must succeed before passing plaintext to business logic. For nested JWTs, every layer of protection must be processed in exact order.
 
-Pseudocode khái niệm:
+Conceptual pseudocode:
 
 ~~~text
 validateJwtAt(receiver, token):
     contract = trustedRegistry.contractFor(receiver)
-    reject nếu contract không tồn tại
+    reject if contract does not exist
 
     parsed = parseStructureAsUntrusted(token)
-    reject nếu định dạng không thuộc contract.acceptedRepresentation
+    reject if format does not belong to contract.acceptedRepresentation
 
-    reject nếu typ không phù hợp profile
-    reject nếu có crit extension không được hỗ trợ
+    reject if typ does not match profile
+    reject if unsupported crit extension is present
 
-    nếu dạng là JWS:
-        reject nếu alg không thuộc contract.allowedJwsAlgorithms
+    if format is JWS:
+        reject if alg not in contract.allowedJwsAlgorithms
         key = findKeyOnlyInTrustedIssuerSet(contract.issuer, parsed.kid)
-        reject nếu key không khớp kty/alg/use/key_ops/profile
-        verify JWS bằng đúng alg và key
-    nếu dạng là JWE:
-        reject nếu alg hoặc enc không thuộc allowlist
+        reject if key fails kty/alg/use/key_ops/profile match
+        verify JWS using exact alg and key
+    if format is JWE:
+        reject if alg or enc not in allowlist
         key = findDecryptionKeyOnlyInTrustedStore(contract, parsed.kid)
-        decrypt và xác minh authentication tag
-        nếu nested JWT được yêu cầu: xác minh lớp bên trong theo profile
+        decrypt and verify authentication tag
+        if nested JWT is required: verify inner layer per profile
 
-    kiểm tra iss, aud, exp, nbf và claims bắt buộc
-    kiểm tra scope, quyền tài nguyên và trạng thái nghiệp vụ
-    ACCEPT chỉ khi mọi điều kiện của cùng contract đều đạt
+    check iss, aud, exp, nbf, and required claims
+    check scope, resource permissions, and business state
+    ACCEPT only when all conditions of the same contract pass
 ~~~
 
-Khi không tìm thấy khóa hoặc xác minh thất bại, trả kết quả từ chối an toàn. Không thử một thuật toán khác, một issuer khác, một URL khóa khác hoặc một loại token khác chỉ để làm token vượt qua.
+When a key is not found or verification fails, return a safe rejection. Never try a different algorithm, a different issuer, a different key URL, or a different token type just to make a token pass.
 
-## 8. Tình huống lỗi và cách xử lý
+## 8. Failure Scenarios and Proper Handling
 
-| Tình huống | Nguy cơ | Xử lý đúng |
+| Scenario | Risk | Correct handling |
 |---|---|---|
-| Token khai **alg: none** | Không có chữ ký/MAC bảo vệ | Từ chối với security token yêu cầu xác thực mật mã |
-| Token khai **HS256**, API chỉ cấu hình RS256 | Algorithm confusion/hạ cấp | Từ chối vì thuật toán ngoài allowlist |
-| Khóa RSA công khai bị dùng như HMAC secret | Kẻ tấn công có thể tự tạo MAC trong triển khai sai | Ràng buộc kty/alg, không dùng chung khóa giữa họ thuật toán |
-| **kid** không tồn tại trong JWKS | Token dùng khóa không được công bố hoặc đang có lỗi rotation | Làm mới JWKS theo giới hạn; nếu vẫn không có thì từ chối |
-| **kid** trùng hoặc khóa không nhất quán | Chọn nhầm khóa | Từ chối hoặc áp dụng quy tắc xử lý xung đột đã định nghĩa |
-| JWKS URL do token chỉ định | SSRF hoặc tin nguồn khóa của kẻ tấn công | Không tải URL tùy ý; dùng nguồn gắn với issuer đã tin |
-| Token có **typ** không đúng | Dùng nhầm ID/access/business token | Từ chối theo token profile |
-| JWE có **enc** không được hỗ trợ | Giải mã sai hoặc dùng cấu hình ngoài chính sách | Từ chối; không thử enc khác |
-| JWE giải mã nhưng không xác minh được issuer | Nhầm bí mật nội dung với xác thực nguồn phát hành | Yêu cầu chữ ký/nested JWS nếu hợp đồng cần xác thực issuer |
-| **crit** có extension lạ | Bỏ qua semantics bắt buộc của JOSE | Từ chối |
-| Khóa cũ đã bị thu hồi nhưng vẫn được cache | Chấp nhận chữ ký từ khóa bị xâm phạm | Cơ chế refresh/thu hồi khẩn cấp và giới hạn cache |
-| Private key ký token bị lộ | Kẻ tấn công phát hành token giả | Thu hồi khóa, đánh giá token đã phát hành, luân chuyển và xử lý sự cố |
+| Token declares **alg: none** | No signature/MAC protection | Reject for security tokens requiring cryptographic verification |
+| Token declares **HS256**, API only configured for RS256 | Algorithm confusion/downgrade | Reject because algorithm is outside allowlist |
+| RSA public key used as HMAC secret | Attacker can forge MACs in flawed implementations | Bind kty/alg; never share keys across algorithm families |
+| **kid** missing in JWKS | Token uses unpublished key or rotation error | Refresh JWKS within rate limits; if still missing, reject |
+| Duplicate **kid** or inconsistent key metadata | Wrong key selected | Reject or apply defined conflict handling rule |
+| Token-supplied JWKS URL | SSRF or trusting attacker-controlled keys | Never fetch arbitrary URLs; use trusted issuer-bound source |
+| Token has wrong **typ** | Confusing ID/access/business tokens | Reject per token profile |
+| JWE has unsupported **enc** | Failed decryption or out-of-policy configuration | Reject; do not try other enc values |
+| JWE decrypts but issuer cannot be verified | Confusing content secrecy with sender authenticity | Require signature/nested JWS if contract needs issuer authentication |
+| **crit** contains unknown extension | Ignoring mandatory JOSE semantics | Reject |
+| Revoked old key remains cached | Accepting signatures from compromised key | Emergency refresh/revocation mechanism and bounded cache TTL |
+| Signing private key compromised | Attacker mints forged tokens | Revoke key, assess issued tokens, rotate, and run incident response |
 
-## 9. Checklist kiểm soát hợp đồng
+## 9. Contract Control Checklist
 
-**Thuật toán**
+**Algorithms**
 
-- [ ] Hợp đồng quy định rõ allowlist JWS và/hoặc cặp JWE **alg + enc**.
-- [ ] Từ chối **none**, thuật toán ngoài danh sách và các cơ chế hạ cấp.
-- [ ] Mỗi khóa chỉ được dùng với thuật toán và mục đích phù hợp.
-- [ ] Không có fallback tự động giữa HMAC, RSA, EC, EdDSA hoặc giữa JWS/JWE.
+- [ ] Contract explicitly specifies JWS allowlist and/or JWE **alg + enc** pairs.
+- [ ] **none**, unlisted algorithms, and downgrade mechanisms are rejected.
+- [ ] Each key is used only with its matching algorithm and purpose.
+- [ ] No automatic fallback between HMAC, RSA, EC, EdDSA, or between JWS/JWE.
 
-**Khóa**
+**Keys**
 
-- [ ] Nguồn khóa được gắn với issuer tin cậy; không lấy khóa từ URL tùy ý trong token.
-- [ ] Kiểm tra **kty**, **crv**, **alg**, **use**, **key_ops**, **kid** và chất lượng khóa.
-- [ ] Private key/secret được bảo vệ, giới hạn quyền sử dụng và không ghi vào log.
-- [ ] Có quy trình JWKS cache, rotation, thu hồi bình thường và thu hồi khẩn cấp.
-- [ ] Tách khóa giữa issuer, môi trường và mục đích khi cần.
+- [ ] Key sources are bound to trusted issuers; keys are never fetched from arbitrary URLs in tokens.
+- [ ] **kty**, **crv**, **alg**, **use**, **key_ops**, **kid**, and key quality are checked.
+- [ ] Private keys/secrets are protected, access-restricted, and never logged.
+- [ ] Processes exist for JWKS caching, normal rotation, and emergency revocation.
+- [ ] Keys are separated across issuers, environments, and purposes as needed.
 
-**Kiểu token**
+**Token Types**
 
-- [ ] Điểm tiếp nhận chỉ nhận dạng JWT/JWS/JWE/nested JWT đã khai báo.
-- [ ] Token profile và **typ** được kiểm tra đúng chuẩn áp dụng.
-- [ ] Xử lý **crit**, **cty** và các header extension theo hợp đồng.
-- [ ] ID token, access token và token nghiệp vụ không bị dùng thay thế.
-- [ ] Nếu dùng JWE, đã phân biệt bảo mật nội dung với xác thực danh tính issuer.
+- [ ] Receiving endpoints accept only declared JWT/JWS/JWE/nested JWT forms.
+- [ ] Token profiles and **typ** are validated per applicable standards.
+- [ ] **crit**, **cty**, and header extensions are handled per contract.
+- [ ] ID tokens, access tokens, and business tokens are not interchangeable.
+- [ ] If JWE is used, content confidentiality is clearly separated from issuer identity authentication.
 
-**Xác minh và vận hành**
+**Verification and Operations**
 
-- [ ] Header/payload chưa xác minh không được dùng để cấp quyền.
-- [ ] Issuer, audience, thời gian, scope và quyền tài nguyên vẫn được kiểm tra đầy đủ.
-- [ ] Có kiểm thử âm tính cho sai thuật toán, sai loại khóa, kid lạ, sai typ, token không có chữ ký và khóa bị thu hồi.
-- [ ] Log đủ thông tin chẩn đoán nhưng không làm lộ token, secret hoặc dữ liệu nhạy cảm.
+- [ ] Unverified headers/payloads are never used for authorization.
+- [ ] Issuer, audience, time, scopes, and resource permissions remain fully validated.
+- [ ] Negative tests exist for wrong algorithm, wrong key type, unknown kid, wrong typ, unsigned tokens, and revoked keys.
+- [ ] Logs capture sufficient diagnostic details without exposing tokens, secrets, or sensitive data.
 
-**Điều cần nhớ:** Thuật toán xác định cách bảo vệ token; khóa xác định ai có thể tạo, xác minh, mã hóa hoặc giải mã; token profile xác định loại JWT nào được dùng tại một điểm tiếp nhận. Hợp đồng chỉ an toàn khi ba yếu tố này **được ràng buộc với nhau** và mọi trường hợp ngoài chính sách đều bị từ chối.
+**Key takeaway:** Algorithms define how a token is protected; keys define who can create, verify, encrypt, or decrypt; token profiles define which JWT types may appear at a receiving endpoint. A contract is secure only when these three elements **are bound together** and anything outside policy is rejected.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): Cấu trúc JWS, protected header và xác minh chữ ký/MAC.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): Cấu trúc JWE, quản lý khóa và mã hóa nội dung.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): Định dạng khóa và JWKS.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): Các thuật toán JWS/JWE và yêu cầu khóa.
-- [RFC 8037 — CFRG Elliptic Curve Algorithms for JOSE](https://www.rfc-editor.org/rfc/rfc8037): EdDSA và các thuật toán đường cong liên quan trong JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Giới hạn thuật toán, ràng buộc khóa, xác minh issuer/audience và ngăn nhầm lẫn loại JWT.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Hồ sơ JWT access token và kiểu **at+jwt**.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token và quy tắc xác minh dành cho relying party.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure, protected headers, and signature/MAC verification.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE structure, key management, and content encryption.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): Key format and JWKS.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JWS/JWE algorithms and key requirements.
+- [RFC 8037 — CFRG Elliptic Curve Algorithms for JOSE](https://www.rfc-editor.org/rfc/rfc8037): EdDSA and related curve algorithms in JOSE.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Algorithm restrictions, key binding, issuer/audience validation, and preventing JWT type confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and **at+jwt** type.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens and relying party verification rules.

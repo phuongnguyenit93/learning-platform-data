@@ -1,55 +1,55 @@
 # MFA challenge rate
 
-## 1. Chỉ số này cho biết điều gì?
+## 1. What does this metric tell us?
 
-**MFA challenge rate** là tỷ lệ các giao dịch xác thực trong một tập quan sát được phát hành yêu cầu xác minh đa yếu tố mới. Trong IAM observability, chỉ số này giúp nhìn thấy mức độ người dùng thực sự gặp một bước MFA, tác động của chính sách truy cập và những thay đổi trong trải nghiệm đăng nhập.
+**MFA challenge rate** is the proportion of authentication transactions in an observed set that are issued a new multi-factor verification challenge. In IAM observability, this metric helps reveal how often users actually encounter an MFA step, the impact of access policies, and changes in the sign-in experience.
 
-Ví dụ, một ứng dụng có 10.000 giao dịch đăng nhập thuộc diện đánh giá MFA trong một giờ; 5.800 giao dịch nhận challenge mới. Nếu mỗi giao dịch có tối đa một challenge logic trong phạm vi này, tỷ lệ challenge là 58%.
+For example, an application has 10,000 login transactions eligible for MFA evaluation in one hour; 5,800 transactions receive a new challenge. If each transaction has at most one logical challenge within this scope, the challenge rate is 58%.
 
-Con số đó chưa trả lời được các câu hỏi sau:
+That number alone does not answer the following questions:
 
-- Bao nhiêu người đã hoàn thành MFA thành công?
-- Những giao dịch cần MFA có thực sự nhận challenge đầy đủ không?
-- Chính sách có bỏ sót trường hợp đáng lẽ phải yêu cầu MFA không?
-- Challenge dùng phương thức xác thực nào và cung cấp mức bảo đảm ra sao?
+- How many users completed MFA successfully?
+- Did transactions that needed MFA actually receive challenges completely?
+- Did the policy miss cases that should have required MFA?
+- Which authentication method did the challenge use, and what assurance level did it provide?
 
-Vì vậy, MFA challenge rate là chỉ số về hành vi của luồng xác thực. Nó không tự chứng minh hệ thống an toàn hơn hay kém an toàn hơn. Tỷ lệ cao có thể xuất phát từ chính sách chặt hơn, nhưng cũng có thể do mất phiên khiến người dùng bị hỏi lặp lại. Tỷ lệ thấp có thể phản ánh việc tái sử dụng hợp lệ bằng chứng MFA, nhưng cũng có thể do cấu hình sai làm bỏ qua bước xác minh.
+Thus, MFA challenge rate is a metric of authentication flow behavior. It does not by itself prove the system is more secure or less secure. A high rate may stem from stricter policies, or from session loss forcing users to be prompted repeatedly. A low rate may reflect valid reuse of MFA evidence, or a misconfiguration that bypasses verification.
 
-## 2. Định nghĩa tập quan sát trước khi tính
+## 2. Defining the observed set before calculating
 
-Không có mẫu số thích hợp cho mọi hệ thống. Dashboard cần công bố rõ đang đo đăng nhập, step-up khi thực hiện thao tác nhạy cảm hay một loại giao dịch khác.
+No single denominator fits every system. Dashboards must explicitly state whether they measure sign-in, step-up for sensitive actions, or another transaction type.
 
-Trong bài này, ta dùng quy ước cho một **luồng đăng nhập của người dùng**:
+In this lesson, we use a convention for a **user sign-in flow**:
 
-> Một giao dịch đủ điều kiện quan sát là giao dịch đã đi tới điểm quyết định chính sách về MFA, có đủ ngữ cảnh để đánh giá và thuộc phạm vi mà tổ chức muốn theo dõi.
+> An observable eligible transaction is a transaction that has reached the MFA policy decision point, has sufficient context for evaluation, and falls within the scope the organization intends to track.
 
-Điểm quyết định này không nhất thiết luôn nằm sau một mật khẩu. Luồng liên kết danh tính hoặc đăng nhập không mật khẩu có thể cung cấp ngữ cảnh theo cách khác. Điều cần giữ ổn định là ý nghĩa của sự kiện quyết định, không phải một thứ tự màn hình cố định.
+This decision point does not always sit after a password. Federated or passwordless flows may supply context differently. What needs to remain stable is the meaning of the decision event, not a fixed screen order.
 
-Với quy ước trên:
+Under this convention:
 
-| Thành phần | Quy ước đo lường |
+| Component | Measurement convention |
 | --- | --- |
-| Đơn vị đếm | Giao dịch xác thực logic, không phải HTTP request |
-| Mẫu số | Giao dịch người dùng đã tới điểm đánh giá MFA trong phạm vi đã chọn |
-| Tử số | Giao dịch trong tập đó được phát hành challenge MFA mới |
-| Khoảng thời gian | Theo cohort giao dịch hoặc cửa sổ vận hành được mô tả rõ |
-| Loại trừ | Health check, danh tính workload, refresh token thông thường và giao dịch chưa tới điểm đánh giá |
-| Luồng riêng | Step-up cho thao tác nhạy cảm được đo riêng, không cộng tùy tiện vào đăng nhập |
+| Counting unit | Logical authentication transaction, not HTTP requests |
+| Denominator | User transactions that reached the MFA evaluation point within the chosen scope |
+| Numerator | Transactions in that set issued a new MFA challenge |
+| Time interval | By transaction cohort or clearly described operational window |
+| Exclusions | Health checks, workload identities, routine token refreshes, and transactions not reaching the evaluation point |
+| Separate flows | Step-up for sensitive actions measured separately, not arbitrarily summed into sign-in |
 
-Một request nhập sai mật khẩu trước khi tới điểm đánh giá không thuộc mẫu số này. Nếu đội vận hành còn cần đo tỷ lệ challenge trên **toàn bộ lượt thử đăng nhập**, có thể tạo thêm chỉ số khác với tên và mẫu số riêng. Hai tỷ lệ trả lời hai câu hỏi khác nhau và không nên đặt cạnh nhau như thể cùng định nghĩa.
+A request that fails password entry before reaching the evaluation point does not belong in this denominator. If operations also needs to measure the challenge rate over **all login attempts**, an additional metric with its own name and denominator can be created. The two ratios answer different questions and should not be placed side by side as if they shared the same definition.
 
-Danh tính workload thường dùng chứng thư, token hay cơ chế xác thực máy với máy. Đưa lưu lượng đó vào mẫu số MFA của người dùng có thể làm tỷ lệ giảm mạnh dù trải nghiệm MFA của con người không đổi.
+Workload identities typically use certificates, tokens, or machine-to-machine authentication mechanisms. Mixing that traffic into the human MFA denominator can sharply depress the rate even when human MFA behavior has not changed.
 
-## 3. Công thức và các chỉ số đi kèm
+## 3. Formulas and companion metrics
 
-Gọi:
+Let:
 
-- `E`: số giao dịch đủ điều kiện quan sát.
-- `R`: số giao dịch có quyết định yêu cầu challenge MFA mới.
-- `I`: số giao dịch thực sự được phát hành challenge MFA mới.
-- `S`: số giao dịch hoàn thành challenge thành công trong cohort đã xác định.
+- `E`: number of observable eligible transactions.
+- `R`: number of transactions with a decision requiring a new MFA challenge.
+- `I`: number of transactions actually issued a new MFA challenge.
+- `S`: number of transactions completing the challenge successfully within the defined cohort.
 
-Khi mỗi giao dịch trong phạm vi chỉ có một challenge logic mới:
+When each transaction in scope has only one new logical challenge:
 
 ```text
 MFA challenge rate (%) = I / E × 100
@@ -61,138 +61,138 @@ Challenge issuance coverage (%) = I / R × 100
 MFA completion rate (%) = S / I × 100
 ```
 
-Các tỷ lệ không thay thế cho nhau:
+These ratios do not substitute for one another:
 
-| Chỉ số | Câu hỏi được trả lời |
+| Metric | Question answered |
 | --- | --- |
-| Challenge rate | Bao nhiêu giao dịch đủ điều kiện thực sự nhận challenge mới? |
-| Requirement rate | Chính sách yêu cầu challenge mới cho bao nhiêu giao dịch? |
-| Issuance coverage | Bao nhiêu giao dịch cần challenge mới đã được phát hành challenge? |
-| Completion rate | Bao nhiêu giao dịch đã nhận challenge hoàn thành xác minh? |
+| Challenge rate | How many eligible transactions actually received a new challenge? |
+| Requirement rate | For how many transactions did policy require a new challenge? |
+| Issuance coverage | How many transactions needing a new challenge were issued one? |
+| Completion rate | How many challenged transactions completed verification? |
 
-Nếu `R` cao nhưng `I` thấp, cần xem đường phát hành challenge: bộ điều phối, nhà cung cấp xác thực, hàng đợi hoặc lỗi trả kết quả. Chỉ theo dõi `I / E` có thể che mất khoảng trống này.
+If `R` is high while `I` is low, inspect the challenge issuance path: orchestrator, authentication provider, queues, or result-delivery errors. Monitoring only `I / E` can mask this gap.
 
-Nếu `I / E` ổn định nhưng `S / I` giảm, vấn đề có thể nằm ở bước hoàn thành: phương thức xác thực gặp lỗi, người dùng không nhận được yêu cầu, nhập sai mã hoặc không tiếp tục thao tác.
+If `I / E` is steady while `S / I` drops, the problem may lie in completion: failing authentication methods, users not receiving prompts, entering wrong codes, or abandoning the flow.
 
-Khi mẫu số bằng 0, tỷ lệ không xác định. Dashboard nên hiển thị `N/A` hoặc trạng thái thiếu dữ liệu, thay vì diễn giải thành 0% có ý nghĩa nghiệp vụ.
+When the denominator equals 0, the ratio is undefined. Dashboards should display `N/A` or a missing-data state rather than interpreting it as a meaningful 0%.
 
-## 4. Challenge logic khác với số lần thử phương thức
+## 4. Logical challenges vs. method attempts
 
-Một challenge logic là một yêu cầu xác minh phục vụ một quyết định truy cập cụ thể. Nó có thể bao gồm nhiều thao tác kỹ thuật:
+A logical challenge is a single verification requirement serving a specific access decision. It can involve multiple technical operations:
 
 ```text
-Một giao dịch đăng nhập
-  → yêu cầu MFA logic A
-  → gửi thông báo xác thực
-  → người dùng yêu cầu gửi lại
-  → chuyển sang phương thức dự phòng
-  → xác minh thành công
+One login transaction
+  → requires logical MFA A
+  → sends verification notification
+  → user requests resend
+  → switches to fallback method
+  → verifies successfully
 ```
 
-Nếu gửi lại thông báo và chuyển phương thức vẫn phục vụ yêu cầu MFA logic A, tử số theo giao dịch chỉ tăng một lần. Số lần gửi thông báo hoặc số lần thử phương thức có thể tăng nhiều lần, nhưng thuộc các metric khác.
+If resending a notification and switching methods still serve logical MFA A, the transaction-level numerator increments only once. Notification sends or method attempts may increment multiple times, but belong to separate metrics.
 
-Nếu dùng số HTTP request tới nhà cung cấp làm tử số, retry có thể làm challenge rate vượt 100%. Đó không còn là tỷ lệ giao dịch được challenge. Nếu muốn đo tải vận hành, hãy đặt tên rõ như `MFA delivery attempts per transaction` và chấp nhận đây là số lần thử trung bình.
+If HTTP requests to the provider are used as the numerator, retries can push the challenge rate above 100%. That is no longer the ratio of challenged transactions. To measure operational load, name it explicitly—such as `MFA delivery attempts per transaction`—and recognize it as an average attempt count.
 
-Một giao dịch cũng có thể thực sự cần nhiều challenge độc lập. Khi đó phải chọn một trong hai cách:
+A transaction may also genuinely require multiple independent challenges. In that case, choose one of two approaches:
 
-1. Giữ đơn vị giao dịch: đếm giao dịch nhận **ít nhất một** challenge mới.
-2. Chuyển sang đơn vị quyết định bảo đảm: mỗi điểm quyết định có định danh riêng và tối đa một challenge logic được tính.
+1. Keep the transaction unit: count transactions receiving **at least one** new challenge.
+2. Switch to an assurance-decision unit: each decision point has its own identifier and at most one logical challenge is counted.
 
-Không sử dụng công thức đếm challenge trên giao dịch mà bỏ qua khả năng có nhiều challenge trong cùng giao dịch.
+Do not use a per-transaction challenge formula while ignoring the possibility of multiple challenges within the same transaction.
 
-### Chống đếm trùng ở nơi phát sinh sự kiện
+### Deduplication at the event source
 
-Sự kiện `challenge_issued` cần có quy tắc duy nhất và cơ chế chống đếm trùng. Một thiết kế minh họa sử dụng khóa logic:
+The `challenge_issued` event needs uniqueness rules and deduplication. An illustrative design uses a logical key:
 
 ```text
 authentication_transaction_id + assurance_decision_id
 ```
 
-Trong đó, transaction ID liên kết luồng xác thực, còn decision ID phân biệt các quyết định bảo đảm khác nhau. Retry xử lý cùng một quyết định không được tạo thêm bản ghi được tính vào tử số.
+Here, the transaction ID links the authentication flow, while the decision ID distinguishes separate assurance decisions. Retries processing the same decision must not generate extra records counted in the numerator.
 
-Đặt điểm ghi nhận `issued` tại lúc hệ thống xác nhận challenge logic đã được tạo hoặc được nhà cung cấp chấp nhận theo hợp đồng tích hợp. Gửi một lệnh rồi bị timeout chưa đủ để biết challenge có tồn tại hay không; cần đối soát theo định danh và quy tắc idempotency của tích hợp.
+Place the `issued` recording point where the system confirms the logical challenge was created or accepted by the provider per the integration contract. Sending a command that times out is not enough to know whether the challenge exists; reconcile using identifiers and integration idempotency rules.
 
-`Issued` cũng không đồng nghĩa người dùng đã nhìn thấy yêu cầu trên thiết bị. Khả năng gửi tới thiết bị và tương tác của người dùng cần được theo dõi riêng nếu hệ thống có dữ liệu đó.
+`Issued` also does not mean the user saw the prompt on their device. Device delivery and user interaction should be tracked separately if the system has that data.
 
-## 5. Phiên, SSO và bằng chứng MFA đã có
+## 5. Sessions, SSO, and existing MFA evidence
 
-Không phải giao dịch không có challenge mới đều là giao dịch chưa được bảo vệ bằng MFA.
+Not every transaction without a new challenge lacks MFA protection.
 
-Ví dụ, một người dùng đã xác minh MFA ở nhà cung cấp danh tính. Khi truy cập ứng dụng tiếp theo qua SSO, ứng dụng có thể chấp nhận bằng chứng xác thực trước đó nếu nguồn phát hành, mức bảo đảm, độ mới và các điều kiện chính sách đều hợp lệ. Giao dịch này không tạo challenge mới nhưng vẫn có thể đáp ứng yêu cầu bảo đảm của ứng dụng.
+For instance, a user has already verified MFA at the identity provider. When accessing the next application via SSO, the application may accept the prior authentication evidence if the issuer, assurance level, freshness, and policy conditions are all valid. This transaction does not create a new challenge yet can still satisfy the application's assurance requirements.
 
-Tương tự, một phiên hiện hữu có thể tiếp tục được chấp nhận trong giới hạn chính sách. Không nên buộc metric challenge rate tính những lần sử dụng phiên đó như challenge mới.
+Similarly, an existing session may continue to be accepted within policy limits. The challenge rate metric should not force those session uses to be counted as new challenges.
 
-Để giải thích tỷ lệ, điểm quyết định có thể ghi nhận các kết quả tách biệt:
+To explain the rate, the decision point can record distinct outcomes:
 
-| Kết quả chính sách minh họa | Ý nghĩa |
+| Illustrative policy outcome | Meaning |
 | --- | --- |
-| `require_new` | Cần challenge mới |
-| `reuse_assurance` | Chấp nhận bằng chứng MFA còn hợp lệ theo chính sách |
-| `exempt` | Chính sách cho phép miễn trong ngữ cảnh cụ thể |
-| `deny` | Từ chối truy cập ở điểm quyết định |
+| `require_new` | New challenge required |
+| `reuse_assurance` | Existing MFA evidence accepted as still valid under policy |
+| `exempt` | Policy permits exemption in the specific context |
+| `deny` | Access denied at the decision point |
 
-Đây là bộ giá trị minh họa, không phải schema bắt buộc của mọi sản phẩm IAM. Khi dùng nó để đối soát, các kết quả phải loại trừ nhau và bao phủ đúng tập giao dịch đã định nghĩa.
+This is an illustrative value set, not a mandatory schema across all IAM products. When used for reconciliation, outcomes must be mutually exclusive and cover the exact defined transaction set.
 
-Nếu một tổ chức bật SSO và tăng khả năng tái sử dụng hợp lệ bằng chứng MFA, challenge rate có thể giảm cùng với số lần người dùng bị gián đoạn. Để đánh giá thay đổi, cần xem cả tỷ lệ tái sử dụng bằng chứng, độ mới của xác thực theo chính sách và kết quả truy cập.
+If an organization enables SSO and increases valid reuse of MFA evidence, the challenge rate may drop along with user interruptions. To evaluate the change, inspect evidence reuse rates, authentication freshness per policy, and access outcomes as well.
 
-## 6. Ví dụ tính toán với một cohort hoàn chỉnh
+## 6. Calculation example with a complete cohort
 
-Giả sử theo dõi 10.000 giao dịch đăng nhập đủ điều kiện. Mọi giao dịch trong cohort đã có kết quả chính sách; các challenge đã tới trạng thái kết thúc theo thời hạn quan sát.
+Suppose we track 10,000 eligible login transactions. All transactions in the cohort have reached a policy decision; challenges have reached a terminal state within the observation window.
 
-| Kết quả ở điểm quyết định | Số giao dịch |
+| Outcome at decision point | Transactions |
 | --- | ---: |
-| Yêu cầu challenge mới | 6.000 |
-| Tái sử dụng bằng chứng MFA hợp lệ | 3.500 |
-| Được miễn theo chính sách | 400 |
-| Bị từ chối ở điểm quyết định | 100 |
-| Tổng | 10.000 |
+| New challenge required | 6,000 |
+| Valid MFA evidence reused | 3,500 |
+| Exempt by policy | 400 |
+| Denied at decision point | 100 |
+| Total | 10,000 |
 
-Trong 6.000 giao dịch yêu cầu challenge mới, có 5.800 giao dịch thực sự được phát hành challenge. 200 giao dịch còn lại cần được phân tích theo nguyên nhân cụ thể; không thể tự kết luận tất cả đều là lỗi nhà cung cấp.
+Out of the 6,000 transactions requiring a new challenge, 5,800 were actually issued one. The remaining 200 need analysis by specific cause; one cannot assume all 200 are provider errors.
 
-Kết quả của 5.800 challenge đã phát hành:
+Outcomes of the 5,800 issued challenges:
 
-| Trạng thái kết thúc | Số giao dịch |
+| Terminal status | Transactions |
 | --- | ---: |
-| Thành công | 5.220 |
-| Xác minh thất bại | 290 |
-| Hết hạn | 174 |
-| Người dùng hủy hoặc bỏ dở, theo quy tắc phân loại đã chọn | 116 |
-| Tổng | 5.800 |
+| Succeeded | 5,220 |
+| Verification failed | 290 |
+| Expired | 174 |
+| User cancelled or abandoned, per chosen classification rule | 116 |
+| Total | 5,800 |
 
-Các tỷ lệ tương ứng:
+Corresponding ratios:
 
 ```text
-Challenge rate       = 5.800 / 10.000 × 100 = 58%
-Requirement rate     = 6.000 / 10.000 × 100 = 60%
-Issuance coverage    = 5.800 / 6.000 × 100 ≈ 96,67%
-Completion rate      = 5.220 / 5.800 × 100 = 90%
+Challenge rate       = 5,800 / 10,000 × 100 = 58%
+Requirement rate     = 6,000 / 10,000 × 100 = 60%
+Issuance coverage    = 5,800 / 6,000 × 100 ≈ 96.67%
+Completion rate      = 5,220 / 5,800 × 100 = 90%
 ```
 
-Kết luận vận hành gồm hai phần riêng: 58% giao dịch gặp challenge mới; trong nhóm cần challenge mới vẫn còn khoảng trống phát hành 3,33%. Tỷ lệ hoàn thành 90% chỉ áp dụng cho nhóm đã nhận challenge, không phải toàn bộ giao dịch cần MFA.
+Operational conclusions have two distinct parts: 58% of transactions encountered a new challenge; within the group needing a new challenge, there was still a 3.33% issuance gap. The 90% completion rate applies only to challenged transactions, not to all transactions needing MFA.
 
-Trong thực tế, người dùng đóng trình duyệt thường không tạo sự kiện kết thúc rõ ràng. Hệ thống cần quy tắc xác định `abandoned`, `expired` và `pending`, tránh gán một challenge đồng thời vào nhiều trạng thái. Những challenge còn đang chờ không nên bị kết luận là thất bại trước khi hết cửa sổ quan sát.
+In practice, users closing browsers often do not produce an explicit termination event. Systems need rules defining `abandoned`, `expired`, and `pending`, avoiding assigning one challenge to multiple states simultaneously. Pending challenges should not be classified as failures before the observation window closes.
 
-## 7. Cửa sổ thời gian và độ trễ sự kiện
+## 7. Time windows and event latency
 
-Có hai cách nhìn hữu ích, với mức chính xác khác nhau.
+Two perspectives are useful, with differing levels of precision.
 
-### Theo dõi vận hành bằng cửa sổ trượt
+### Operational tracking with sliding windows
 
-Dashboard có thể lấy tốc độ phát hành challenge trong 15 phút chia cho tốc độ giao dịch tới điểm đánh giá trong cùng 15 phút. Cách này cho phản hồi nhanh nhưng hai luồng sự kiện không nhất thiết thuộc cùng cohort.
+A dashboard can divide the challenge issuance rate over 15 minutes by the rate of transactions reaching the evaluation point in the same 15 minutes. This gives fast feedback, though the two event streams do not necessarily belong to the exact same cohort.
 
-Ví dụ, giao dịch tới điểm đánh giá lúc 09:59:59, còn sự kiện phát hành tới lúc 10:00:02. Hai sự kiện nằm ở hai cửa sổ khác nhau. Sự chênh lệch dễ thấy khi lưu lượng ít, có hàng đợi hoặc độ trễ thu thập tăng.
+For example, a transaction reaches evaluation at 09:59:59 while its issuance event arrives at 10:00:02. The two events fall into different windows. The discrepancy is noticeable during low traffic, queuing, or rising ingestion latency.
 
-Tỷ lệ cửa sổ ngắn đôi khi có thể vượt phạm vi kỳ vọng dù quy tắc đếm logic đúng. Không nên cắt về 100% rồi bỏ qua: cần kiểm tra độ trễ, mất dữ liệu, đếm trùng và sự nhất quán của phạm vi lọc.
+Short-window ratios can occasionally exceed expected bounds even when logical counting rules are correct. Do not cap at 100% and ignore it: check latency, data loss, duplicate counting, and filter consistency.
 
-### Báo cáo chính xác bằng cohort
+### Accurate reporting by cohort
 
-Để tính tỷ lệ của cohort, chọn giao dịch theo thời điểm đi vào điểm đánh giá, rồi liên kết sự kiện phát hành của chính những giao dịch đó. Với completion rate, tiếp tục đợi đến khi các giao dịch kết thúc hoặc hết thời hạn quan sát đã công bố.
+To compute a cohort ratio, select transactions by the time they enter the evaluation point, then join issuance events for those exact transactions. For completion rate, continue waiting until transactions finish or hit the published observation timeout.
 
-Báo cáo nên có thời điểm chốt dữ liệu, số giao dịch còn chờ và cách xử lý sự kiện đến muộn. Nhờ vậy, thay đổi do dữ liệu chưa đầy đủ không bị hiểu thành thay đổi chính sách.
+Reports should include the data cutoff timestamp, the count of still-pending transactions, and how late events are handled. That way, shifts caused by incomplete data are not mistaken for policy changes.
 
-## 8. Thiết kế metric và truy vấn minh họa
+## 8. Metric design and illustrative queries
 
-Một bộ counter có thể được tổ chức như sau:
+A set of counters can be structured as follows:
 
 ```text
 iam_auth_decisions_total{
@@ -208,11 +208,11 @@ iam_mfa_challenge_outcomes_total{
 }
 ```
 
-Ký hiệu có dấu `|` phía trên chỉ mô tả tập giá trị có thể có. Mỗi mẫu thực tế chỉ mang một giá trị cụ thể, ví dụ `mfa_decision="require_new"`.
+The `|` notation above describes possible values. Each actual sample carries a single concrete value, such as `mfa_decision="require_new"`.
 
-Các metric trong ví dụ chỉ bao gồm giao dịch của người dùng thuộc tập đủ điều kiện đã thống nhất. Counter quyết định tăng một lần khi có kết quả quyết định; counter phát hành tăng một lần cho giao dịch được challenge theo quy tắc chống trùng. Counter kết quả chỉ tăng khi challenge có trạng thái kết thúc theo định nghĩa hệ thống.
+Metrics in this example include only user transactions belonging to the agreed eligible set. The decision counter increments once upon a decision outcome; the issuance counter increments once per challenged transaction under deduplication rules. The outcome counter increments only when the challenge reaches a system-defined terminal state.
 
-PromQL sau minh họa tỷ lệ challenge theo cửa sổ trượt:
+The following PromQL illustrates challenge rate over a sliding window:
 
 ```promql
 100 *
@@ -221,7 +221,7 @@ sum(rate(iam_mfa_challenges_issued_total{flow="signin"}[15m]))
 sum(rate(iam_auth_decisions_total{flow="signin"}[15m]))
 ```
 
-Tỷ lệ chính sách yêu cầu challenge mới:
+Rate at which policy requires a new challenge:
 
 ```promql
 100 *
@@ -232,45 +232,45 @@ sum(rate(iam_auth_decisions_total{
 sum(rate(iam_auth_decisions_total{flow="signin"}[15m]))
 ```
 
-Các truy vấn này minh họa phép đo vận hành, không thay thế phép liên kết cohort. Khi không có lưu lượng, tầng hiển thị cần xử lý kết quả không xác định thành `N/A`. Cảnh báo cũng cần điều kiện số lượng giao dịch tối thiểu để tránh phản ứng với một vài sự kiện.
+These queries illustrate operational measurement and do not replace cohort correlation. When there is no traffic, the presentation layer must handle undefined results as `N/A`. Alerts also need a minimum transaction-volume condition to avoid reacting to a handful of events.
 
-Khi tổng hợp nhiều instance hoặc ứng dụng, cộng tử số và mẫu số trước khi chia. Không lấy trung bình đơn giản các phần trăm: ứng dụng có 10 giao dịch không nên có trọng số ngang với ứng dụng có 100.000 giao dịch.
+When aggregating across multiple instances or applications, sum numerators and denominators before dividing. Do not take a simple average of percentages: an application with 10 transactions should not have equal weight to an application with 100,000 transactions.
 
-### Chọn chiều phân tích có giới hạn
+### Choosing bounded analysis dimensions
 
-Các chiều thường hữu ích gồm môi trường, ứng dụng đã đăng ký, loại luồng, nhóm chính sách và nhóm rủi ro. Tập giá trị cần được kiểm soát để số chuỗi thời gian không tăng vô hạn.
+Commonly useful dimensions include environment, registered application, flow type, policy group, and risk tier. Value sets must be controlled so time-series counts do not grow without bound.
 
-Không đưa user ID, email, transaction ID, challenge ID, địa chỉ IP hay token vào nhãn metric. Những định danh phục vụ đối soát có thể nằm trong log hoặc trace được kiểm soát truy cập; không ghi mã OTP, bí mật xác thực hay nội dung token. Chỉ giữ dữ liệu cần cho điều tra và áp dụng thời hạn lưu phù hợp.
+Do not place user ID, email, transaction ID, challenge ID, IP address, or tokens in metric labels. Identifiers needed for reconciliation can live in access-controlled logs or traces; do not log OTP codes, authentication secrets, or token contents. Keep only data needed for investigation and apply appropriate retention limits.
 
-Nếu muốn phân tích theo phương thức, cần phân biệt phương thức được đề nghị, được chọn và được thử. Một challenge có nhiều phương thức dự phòng không thể được cộng qua mọi phương thức rồi coi tổng đó là số giao dịch được challenge.
+If analyzing by method, distinguish offered, selected, and attempted methods. A challenge with multiple fallback methods cannot be summed across all methods and treated as the number of challenged transactions.
 
-## 9. Đọc biến động và điều tra nguyên nhân
+## 9. Reading fluctuations and investigating causes
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Dữ liệu đối chiếu |
+| Symptom | Hypothesis to check | Cross-check data |
 | --- | --- | --- |
-| Challenge rate tăng sau triển khai | Chính sách yêu cầu xác minh thường xuyên hơn | Requirement rate, phiên bản chính sách, thời điểm rollout |
-| Challenge rate tăng, requirement rate cũng tăng và tỷ lệ tái sử dụng giảm | Phiên hoặc bằng chứng xác thực không còn được chấp nhận như trước | Lý do không tái sử dụng, thay đổi thời hạn phiên, ngữ cảnh SSO |
-| Requirement rate ổn định nhưng challenge rate giảm | Đường phát hành không đáp ứng đủ yêu cầu | Issuance coverage, lỗi điều phối, độ trễ và lỗi tích hợp |
-| Challenge rate ổn định nhưng completion rate giảm | Khó khăn ở bước hoàn thành xác minh | Kết quả theo phương thức, thời gian hoàn thành, lỗi giao nhận |
-| Challenge rate tăng trong một nhóm rủi ro | Chính sách phản ứng với ngữ cảnh rủi ro hoặc tín hiệu bị lệch | Kết quả đánh giá rủi ro, loại sự kiện, phiên bản bộ đánh giá |
-| Tổng tỷ lệ giảm nhưng từng ứng dụng không đổi | Cơ cấu lưu lượng chuyển sang ứng dụng ít challenge hơn | Số giao dịch và tỷ lệ theo ứng dụng |
+| Challenge rate rises after deployment | Policy requires verification more frequently | Requirement rate, policy version, rollout time |
+| Challenge rate rises, requirement rate also rises, reuse rate drops | Sessions or authentication evidence no longer accepted as before | Non-reuse reasons, session lifetime changes, SSO context |
+| Requirement rate steady while challenge rate drops | Issuance path not fulfilling requirements | Issuance coverage, orchestration errors, latency and integration failures |
+| Challenge rate steady while completion rate drops | Difficulty completing verification | Outcomes by method, completion duration, delivery errors |
+| Challenge rate rises in one risk tier | Policy reacting to risk context or skewed signals | Risk evaluation outcomes, event types, evaluator version |
+| Overall ratio drops while per-app rates stay unchanged | Traffic mix shifted toward apps with fewer challenges | Transaction counts and ratios per application |
 
-Một trình tự điều tra phù hợp bắt đầu bằng việc xác nhận metric còn cùng định nghĩa và cùng phạm vi. Tiếp theo, kiểm tra mức đầy đủ của dữ liệu và tách biến động do cơ cấu lưu lượng. Sau đó mới đối chiếu quyết định chính sách, phát hành và kết quả hoàn thành.
+A sound investigation sequence starts by confirming the metrics still share the same definition and scope. Next, check data completeness and separate traffic-mix shifts. Only then cross-check policy decisions, issuance, and completion outcomes.
 
-Nếu xuất hiện nhiều yêu cầu xác nhận liên tiếp với ít lần hoàn thành, cần xem cả số lần gửi lại, quyết định rủi ro và phản hồi từ người dùng để phân biệt lỗi tích hợp với hành vi lạm dụng. Challenge rate tổng hợp không đủ để tự kết luận nguyên nhân.
+If many consecutive challenge requests appear with few completions, look at resend counts, risk decisions, and user feedback to distinguish integration errors from abusive behavior. Aggregate challenge rate alone cannot determine the root cause.
 
-## 10. Đặt cảnh báo theo bối cảnh
+## 10. Context-aware alerting
 
-Không nên đặt mục tiêu chung kiểu “MFA challenge rate phải càng cao càng tốt”. Chính sách truy cập quyết định lúc nào cần xác minh mới; quan sát phải giúp xác nhận chính sách đó được thực thi và người dùng có thể hoàn thành.
+Avoid generic goals like “MFA challenge rate must be as high as possible.” Access policy dictates when new verification is needed; observability should confirm that the policy is enforced and users can complete it.
 
-Một cảnh báo có ý nghĩa thường kết hợp:
+A meaningful alert typically combines:
 
-- Mức lệch so với đường cơ sở của cùng ứng dụng, loại luồng và chu kỳ thời gian.
-- Số giao dịch đủ lớn và biến động kéo dài đủ lâu.
-- Issuance coverage hoặc completion rate để xác định tác động.
-- Thông tin triển khai chính sách, SSO và phiên để giải thích thay đổi có chủ đích.
-- Trạng thái thu thập dữ liệu để phân biệt sự cố IAM với thiếu telemetry.
+- Deviation from baseline for the same application, flow type, and time cycle.
+- Sufficiently large transaction volume and sustained duration.
+- Issuance coverage or completion rate to determine impact.
+- Policy, SSO, and session deployment metadata to explain intentional changes.
+- Data collection status to distinguish IAM incidents from missing telemetry.
 
-Chẳng hạn, một ứng dụng có requirement rate ổn định quanh mức quen thuộc, nhưng issuance coverage giảm liên tục cùng với lỗi tạo challenge tăng. Tổ hợp này hữu ích hơn một cảnh báo chỉ nói challenge rate giảm, vì nó chỉ ra yêu cầu chính sách chưa được chuyển thành bước xác minh thực tế.
+For instance, an application has a steady requirement rate around its normal level, but issuance coverage drops continuously alongside rising challenge-creation errors. This combination is far more actionable than an alert merely stating challenge rate dropped, as it pinpoints policy requirements failing to translate into actual verification steps.
 
-Với dashboard IAM, nên đặt challenge rate cạnh số giao dịch đủ điều kiện, requirement rate, issuance coverage, completion rate và độ trễ hoàn thành. Bộ chỉ số đó giúp nối ba câu hỏi: **chính sách yêu cầu gì, hệ thống đã phát hành gì và người dùng hoàn thành ra sao**.
+On an IAM dashboard, place challenge rate alongside eligible transaction volume, requirement rate, issuance coverage, completion rate, and completion latency. That set of metrics connects three questions: **what did policy require, what did the system issue, and how did users complete it**.

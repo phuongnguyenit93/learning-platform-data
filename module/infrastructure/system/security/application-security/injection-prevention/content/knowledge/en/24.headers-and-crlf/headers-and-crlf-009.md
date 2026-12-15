@@ -1,22 +1,22 @@
-# Reject control characters: từ chối ký tự điều khiển trong HTTP Header và CRLF
+# Reject Control Characters: Rejecting Control Characters in HTTP Headers and CRLF
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **control characters**, phân biệt CR (`U+000D`), LF (`U+000A`), NUL, HTAB, DEL và các nhóm C0/C1; hiểu vì sao chúng nguy hiểm khi một giá trị chưa tin cậy được dùng trong HTTP headers.
-2. Phân biệt **HTTP message framing** với **giá trị dữ liệu**: CRLF có vai trò tách dòng header trong HTTP/1.1, còn nội dung người dùng chỉ được phép là một giá trị đã được kiểm tra.
-3. Nhận diện các đường gây **CRLF injection**, **HTTP response splitting**, header injection, log forging và những tác động có thể có như thay đổi response headers hoặc cache behavior.
-4. Thực hiện chiến lược **reject control characters** ở ranh giới thích hợp, thay vì chỉ xóa ký tự, thay thế bằng khoảng trắng hay tự escape một số dấu chấm.
-5. Thiết kế kiểm tra **theo kiểu trường và ngữ cảnh**: header name, header value, redirect target, `Content-Disposition` filename, cookie, custom headers và dữ liệu chỉ nên nằm trong JSON body.
-6. Phân biệt tầng **URL/JSON decoding, Unicode normalization, HTTP/1.1–2–3** và hành vi của framework/proxy; không coi chuỗi `%0d%0a` hoặc `\\r\\n` là CRLF trước khi thực sự decode.
-7. Viết unit/integration tests chứng minh một input không hợp lệ **bị từ chối trước khi set header**, không tạo thêm headers và không làm thay đổi cấu trúc HTTP response.
+1. Explain **control characters**, distinguishing CR (`U+000D`), LF (`U+000A`), NUL, HTAB, DEL, and C0/C1 groups; understand why they are dangerous when an untrusted value is used in HTTP headers.
+2. Distinguish **HTTP message framing** from **data values**: CRLF serves to separate header lines in HTTP/1.1, while user content is only permitted as a validated value.
+3. Identify paths causing **CRLF injection**, **HTTP response splitting**, header injection, log forging, and potential impacts such as altering response headers or cache behavior.
+4. Implement the **reject control characters** strategy at the appropriate boundary, rather than merely deleting characters, replacing with spaces, or escaping only certain marks.
+5. Design checks **by field type and context**: header name, header value, redirect target, `Content-Disposition` filename, cookies, custom headers, and data that belongs solely in a JSON body.
+6. Distinguish **URL/JSON decoding, Unicode normalization, HTTP/1.1–2–3** layers, and framework/proxy behaviors; never treat `%0d%0a` or `\\r\\n` strings as CRLF before actual decoding.
+7. Write unit/integration tests proving invalid input **is rejected before setting headers**, creates no extra headers, and leaves HTTP response structure unchanged.
 
-Bài thuộc chương **Header và CRLF** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Phạm vi module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; đi kèm các kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trọng tâm ở đây là nguyên tắc **Reject control characters**: nếu một trường được dùng làm **giá trị header một dòng** thì dữ liệu chứa ký tự điều khiển trái hợp đồng phải bị từ chối, không được nâng thành cấu trúc của giao thức.
+This lesson belongs to the **Headers and CRLF** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. The module covers injection when untrusted data is interpreted as commands, queries, or execution syntax, including SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection; accompanied by parameterization, output encoding, testing, and context-aware defense techniques. The focus here is the **Reject control characters** principle: if a field is used as a **single-line header value**, data containing out-of-contract control characters must be rejected rather than promoted into protocol structure.
 
-## 1. HTTP header và ranh giới giữa giá trị với cú pháp giao thức
+## 1. HTTP Headers and the Boundary Between Values and Protocol Syntax
 
-Trong HTTP/1.1, một response có thể được biểu diễn trên đường truyền dưới dạng:
+In HTTP/1.1, a response on the wire can be illustrated as:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -27,69 +27,69 @@ X-Report-Id: report-42
 {"ok":true}
 ~~~
 
-Phần hiển thị trên là **minh họa văn bản**, không biểu diễn trực tiếp byte CRLF. Trên wire HTTP/1.x, dòng bắt đầu, các field lines và ranh giới kết thúc header section sử dụng sequence **CRLF**, tức bytes `0x0D 0x0A`. Ranh giới giữa HTTP headers và body là một dòng trống theo framing HTTP/1.x.
+The display above is a **textual illustration**, not directly showing CRLF bytes. On the HTTP/1.x wire, the start-line, field lines, and end-of-header-section boundary use the **CRLF** sequence, bytes `0x0D 0x0A`. The boundary between HTTP headers and body is a blank line per HTTP/1.x framing.
 
-Trong lập trình ứng dụng, ta thường làm:
+In application code, we typically write:
 
 ~~~javascript
 res.setHeader("X-Report-Id", reportId);
 ~~~
 
-`"X-Report-Id"` là **tên header** do mã nguồn chọn, còn `reportId` là **giá trị**. Lỗi xuất hiện khi một giá trị chứa ký tự điều khiển được trao cho một tầng xử lý có thể diễn giải chúng thành **dấu phân cách header** hoặc khi ứng dụng tự nối raw HTTP header lines.
+`"X-Report-Id"` is the **header name** chosen by source code, while `reportId` is the **value**. Flaws occur when a value containing control characters is handed to a processing layer that can interpret them as **header delimiters** or when the application manually concatenates raw HTTP header lines.
 
-**Bất biến:** dữ liệu từ người dùng không được quyết định vị trí bắt đầu/kết thúc một dòng header hoặc một header field mới.
+**Invariant:** user-supplied data must never decide where a header line or a new header field starts or ends.
 
-### Các tầng phải phân biệt
+### Layers That Must Be Distinguished
 
 ~~~mermaid
 flowchart TD
-    A["Request, URL, JSON, database, webhook"] --> B["Decode theo đúng giao thức"]
-    B --> C["Validate kiểu/format và reject controls"]
-    C --> D{"Giá trị thuộc header nào?"}
+    A["Request, URL, JSON, database, webhook"] --> B["Decode per exact protocol"]
+    B --> C["Validate type/format and reject controls"]
+    C --> D{"Which header does the value belong to?"}
     D -->|Allowlisted typed value| E["Framework header/cookie/redirect API"]
-    D -->|Chỉ dùng cho text| F["JSON/HTML body theo context"]
+    D -->|Text-only display| F["JSON/HTML body per context"]
     E --> G["HTTP server serialization"]
     G --> H["HTTP proxy / CDN / client"]
 ~~~
 
-Người nhập có thể điều khiển **giá trị dữ liệu**, nhưng không được điều khiển **cú pháp header** ở bất kỳ tầng nào của sơ đồ.
+Users may control **data values**, yet must never control **header syntax** at any layer of the diagram.
 
-## 2. Control characters là gì?
+## 2. What Are Control Characters?
 
-Theo hệ ký tự ASCII và Unicode, có các ký tự không được dùng để biểu diễn chữ thông thường mà phục vụ điều khiển dòng, thiết bị, định dạng hoặc giao thức.
+In ASCII and Unicode character sets, there are characters not used to represent ordinary text, instead serving line, device, formatting, or protocol control.
 
-| Ký tự/nhóm | Code point | Ý nghĩa | Vấn đề trong header một dòng |
+| Character / Group | Code Point | Meaning | Issue in a Single-Line Header |
 |---|---|---|---|
-| **CR** | `U+000D` / `0x0D` | Carriage Return, `\\r` | Thành phần phân cách dòng HTTP/1.x |
-| **LF** | `U+000A` / `0x0A` | Line Feed, `\\n` | Thành phần phân cách dòng, có thể ảnh hưởng parser |
-| **NUL** | `U+0000` | Null | Có thể gây truncate/khác biệt giữa các tầng |
-| **HTAB** | `U+0009` / `\\t` | Tab ngang | Có vai trò hợp lệ trong một số cú pháp HTTP, nhưng thường trái hợp đồng giá trị ứng dụng |
-| **VT** | `U+000B` | Tab dọc | Ký tự điều khiển ngoài nội dung một dòng thông thường |
-| **FF** | `U+000C` | Form feed | Có thể gây khác biệt parsing/log/display |
-| **DEL** | `U+007F` | Delete | Không phải ký tự in được |
-| **C0** | `U+0000–U+001F` | 32 ký tự điều khiển đầu tiên | Phần lớn không hợp lệ cho một trường nhãn/header từ user |
-| **C1** | `U+0080–U+009F` | Nhóm Unicode C1 control | Có thể gây nhầm lẫn biểu diễn/đường xử lý; chính sách ứng dụng thường chọn từ chối |
-| **LS/PS** | `U+2028` / `U+2029` | Unicode Line/Paragraph Separator | Không phải CR/LF, nhưng nên cân nhắc từ chối nếu hợp đồng là chuỗi một dòng |
+| **CR** | `U+000D` / `0x0D` | Carriage Return, `\\r` | HTTP/1.x line delimiter component |
+| **LF** | `U+000A` / `0x0A` | Line Feed, `\\n` | Line delimiter component; can affect parsers |
+| **NUL** | `U+0000` | Null | Can cause truncation/discrepancies across layers |
+| **HTAB** | `U+0009` / `\\t` | Horizontal Tab | Valid in some HTTP syntax, yet usually violates app value contracts |
+| **VT** | `U+000B` | Vertical Tab | Control character outside ordinary single-line content |
+| **FF** | `U+000C` | Form Feed | Can cause parsing/log/display discrepancies |
+| **DEL** | `U+007F` | Delete | Non-printable character |
+| **C0** | `U+0000–U+001F` | First 32 control characters | Mostly invalid for a user-supplied label/header field |
+| **C1** | `U+0080–U+009F` | Unicode C1 control group | Can confuse display/processing paths; app policy typically rejects |
+| **LS/PS** | `U+2028` / `U+2029` | Unicode Line/Paragraph Separator | Not CR/LF, yet consider rejecting if contract requires a single line |
 
-### Quy tắc của bài
+### Rule of This Lesson
 
-Với trường là **single-line header value do user ảnh hưởng**, bài này sử dụng một chính sách **nghiêm ngặt hơn mức tối thiểu của HTTP**:
+For a **user-influenced single-line header value**, this lesson uses a policy **stricter than HTTP's minimum**:
 
 ~~~text
 Reject: U+0000–U+001F, U+007F–U+009F,
-        và U+2028/U+2029 nếu hợp đồng yêu cầu đúng một dòng.
+        and U+2028/U+2029 if the contract requires a single line.
 ~~~
 
-Đây là **application input policy**, không phải tuyên bố rằng từng code point trên đều bị RFC HTTP cấm trong mọi vị trí và mọi phiên bản giao thức.
+This is an **application input policy**, not a claim that every code point above is forbidden by HTTP RFCs in every position and protocol version.
 
-Ví dụ, **HTAB** có thể hợp lệ ở các vị trí whitespace trong HTTP field syntax và **obs-text** có vai trò tương thích trong HTTP/1.1. Nhưng nếu một API chỉ cấp phép nhận `reportId`, `locale`, `download filename` hoặc `theme`, thì không có lý do cho user nhúng tab, NUL hoặc newline vào trường này. Chính sách hẹp giúp giảm khác biệt parser và nguy cơ log forging.
+For example, **HTAB** can be valid in whitespace positions within HTTP field syntax, and **obs-text** plays a compatibility role in HTTP/1.1. However, if an API only allows `reportId`, `locale`, `download filename`, or `theme`, there is no reason for users to embed tabs, NUL, or newlines in that field. A narrow policy reduces parser discrepancies and log forging risk.
 
-## 3. CRLF injection và HTTP response splitting
+## 3. CRLF Injection and HTTP Response Splitting
 
-Trong HTTP/1.1, một chuỗi có CRLF có thể mang ý nghĩa **kết thúc field line** nếu tầng serialization không bảo vệ đầu vào. Giả sử ứng dụng tự xây response bằng cách nối raw strings:
+In HTTP/1.1, a string containing CRLF can mean **ending a field line** if the serialization layer fails to protect input. Suppose an app manually builds a response by concatenating raw strings:
 
 ~~~javascript
-// SAI: mô tả một HTTP serializer tự viết, không dùng production.
+// WRONG: illustrates a custom HTTP serializer; never use in production.
 const responseText =
   "HTTP/1.1 302 Found\r\n" +
   "Location: " + rawNext + "\r\n" +
@@ -97,191 +97,191 @@ const responseText =
   "\r\n";
 ~~~
 
-Nếu `rawNext` có chứa CR/LF thực, nó có thể **đóng dòng Location** và mở một dòng khác trong môi trường parser chấp nhận. Dữ liệu không còn là một URL đơn lẻ mà làm thay đổi cấu trúc header.
+If `rawNext` contains actual CR/LF, it can **close the Location line** and open another line in a permissive parser environment. Data is no longer a single URL and alters header structure.
 
-### Minh họa giá trị kiểm thử không phá hoại
+### Non-Destructive Test Value Illustration
 
 ~~~text
 next = "/dashboard" + CR + LF + "X-Demo-Injected: yes"
 ~~~
 
-Ở đây `CR + LF` nghĩa là **hai ký tự điều khiển thực tế**, không phải bốn ký tự nhìn thấy `\\r\\n`. Trong ứng dụng bị lỗi, chuỗi này có thể khiến một field mới xuất hiện trong HTTP/1.x response.
+Here `CR + LF` means **two actual control characters**, not the four visible characters `\\r\\n`. In a vulnerable app, this string can cause a new field to appear in the HTTP/1.x response.
 
-**Lưu ý:** các server/framework hiện đại thường kiểm tra hoặc chặn CR/LF trong header values. Ví dụ Node.js `http.ServerResponse.setHeader()` có validation và sẽ không đơn giản chấp nhận mọi chuỗi. Không suy luận rằng mẫu dữ liệu trên có thể khai thác trên mọi server. Bài học là tránh tạo điều kiện cho **lower-level serializer, proxy hoặc code tùy biến** diễn giải control characters như giao thức.
+**Note:** modern servers/frameworks generally check or block CR/LF in header values. For instance, Node.js `http.ServerResponse.setHeader()` validates and will not simply accept arbitrary strings. Do not infer that the pattern above is exploitable on every server. The lesson is avoiding allowing **lower-level serializers, proxies, or custom code** to interpret control characters as protocol syntax.
 
-### Vì sao gọi là response splitting?
+### Why Is It Called Response Splitting?
 
-Thuật ngữ **HTTP response splitting** thường mô tả khả năng injection làm thay đổi cấu trúc HTTP response, có thể tác động đến:
+The term **HTTP response splitting** usually describes injection capable of altering HTTP response structure, potentially affecting:
 
-- Các response headers như `Location`, `Set-Cookie` hoặc cache metadata.
-- Ranh giới giữa headers và body trong một số HTTP/1.x parser/serializer bị lỗi.
-- Cách proxy, cache hoặc client hiểu các byte nếu nhiều thành phần parse không nhất quán.
+- Response headers such as `Location`, `Set-Cookie`, or cache metadata.
+- The boundary between headers and body in certain buggy HTTP/1.x parsers/serializers.
+- How proxies, caches, or clients interpret bytes when multiple components parse inconsistently.
 
-Hậu quả thực tế phụ thuộc rất nhiều vào **stack cụ thể**, cách request/response đi qua proxy, header validation, normalization và caching. Không đồng nhất mọi input chứa `\\r\\n` với khai thác thành công hoặc với request smuggling.
+Actual impact depends heavily on the **specific stack**, how requests/responses traverse proxies, header validation, normalization, and caching. Do not equate every input containing `\\r\\n` with successful exploitation or with request smuggling.
 
-## 4. Header injection khác request smuggling và open redirect
+## 4. Header Injection Differs from Request Smuggling and Open Redirect
 
-Ba khái niệm dễ bị lẫn:
+Three easily confused concepts:
 
-| Vấn đề | Ranh giới bị ảnh hưởng | Điểm phân biệt |
+| Issue | Affected Boundary | Distinction |
 |---|---|---|
-| **CRLF/header injection** | Dữ liệu bị hiểu như header delimiters hoặc syntax | Có thể thêm/thay đổi header nếu tầng tạo/parse yếu |
-| **HTTP response splitting** | Response framing hoặc nhiều phần của response | Một dạng tác động có thể phát sinh từ header injection |
-| **HTTP request smuggling** | Các HTTP parsers bất đồng về message length/framing của **request** | Thường liên quan `Content-Length`, `Transfer-Encoding`, HTTP downgrades; không mặc định là header injection từ `Location` |
-| **Open redirect** | Ứng dụng chuyển hướng đến đích không được duyệt | Có thể tồn tại dù URL không có CR/LF |
-| **Log forging** | Dữ liệu đổi cấu trúc log entries | Có thể dùng CR/LF khi không đi vào HTTP header |
+| **CRLF/header injection** | Data interpreted as header delimiters or syntax | Can add/alter headers if generation/parsing layers are weak |
+| **HTTP response splitting** | Response framing or multiple response parts | A potential impact stemming from header injection |
+| **HTTP request smuggling** | HTTP parsers disagree on **request** message length/framing | Often involves `Content-Length`, `Transfer-Encoding`, HTTP downgrades; not automatically header injection via `Location` |
+| **Open redirect** | App redirects to an unapproved destination | Can exist even if URL lacks CR/LF |
+| **Log forging** | Data alters log entry structure | Can use CR/LF without ever entering HTTP headers |
 
-Một redirect URL như `https://unapproved.example/` có thể là **open redirect** mà không chứa control characters. Ngược lại, một chuỗi chỉ chứa CR/LF nhưng bị framework từ chối sẽ không tự dẫn tới response splitting.
+A redirect URL like `https://unapproved.example/` can be an **open redirect** with no control characters. Conversely, a string containing CR/LF that is rejected by the framework will not automatically cause response splitting.
 
-Do đó cần hai chính sách riêng:
+Therefore, two separate policies are needed:
 
-1. **Reject controls** trước khi đưa dữ liệu vào single-line header.
-2. **Validate destination/format theo ngữ nghĩa** của trường, ví dụ chỉ cho phép relative routes hoặc host nằm trong allowlist.
+1. **Reject controls** before placing data into a single-line header.
+2. **Validate destination/format semantically** per field, e.g., permitting only relative routes or allowlisted hosts.
 
-## 5. Những nguồn dữ liệu có thể dẫn tới header sink
+## 5. Data Sources That Can Lead to Header Sinks
 
-Không chỉ query string trực tiếp mới gây rủi ro. Các field header thường lấy dữ liệu từ:
+Not only direct query strings create risk. Header fields often pull data from:
 
-- Query parameter `next`, `redirect`, `filename`, `language`.
-- Request body JSON, form field, multipart filename.
-- HTTP request headers được sao chép hoặc phản chiếu, như custom correlation ID.
-- Database record do user từng tạo: tên tài liệu, tên tải xuống, tiêu đề báo cáo.
-- Thông tin từ OAuth/SAML/SSO hoặc callback URL do cấu hình/đối tác cung cấp.
-- Webhook và third-party metadata.
-- Email subject/from-name được dùng lại ở HTTP download headers.
-- Giá trị tìm thấy trong log, cache, queue hoặc file metadata.
-- Nội dung sinh bởi AI/agent được downstream code đem dùng làm header hoặc filename.
+- Query parameters `next`, `redirect`, `filename`, `language`.
+- JSON request bodies, form fields, multipart filenames.
+- Copied or reflected HTTP request headers, such as custom correlation IDs.
+- User-created database records: document names, download names, report titles.
+- OAuth/SAML/SSO info or callback URLs supplied by config/partners.
+- Webhooks and third-party metadata.
+- Email subjects/from-names reused in HTTP download headers.
+- Values found in logs, caches, queues, or file metadata.
+- AI/agent-generated content later used by downstream code as a header or filename.
 
-Ví dụ lỗi **second-order**:
+**Second-order** flaw example:
 
 ~~~text
 POST /documents
-  -> lưu document.title = dữ liệu của user
-  -> nhiều ngày sau GET /documents/{id}/download
+  -> stores document.title = user data
+  -> days later GET /documents/{id}/download
   -> Content-Disposition: attachment; filename=" + title
 ~~~
 
-Ngay cả khi lúc lưu đã sử dụng prepared SQL statements, **giá trị title vẫn chưa đáng tin cho header context**. Cần validate lại ở đường download, sử dụng encoder/API `Content-Disposition` đúng cú pháp và bảo vệ resource authorization.
+Even if prepared SQL statements were used when saving, **the `title` value remains untrusted for a header context**. You must re-validate on the download path, use a syntactically proper `Content-Disposition` encoder/API, and protect resource authorization.
 
-## 6. Reject trước khi dữ liệu tới serializer
+## 6. Reject Before Data Reaches the Serializer
 
-**Reject control characters** nghĩa là không chấp nhận giá trị nếu nó chứa ký tự điều khiển trái hợp đồng, thay vì âm thầm sửa nó cho hợp lệ.
+**Reject control characters** means refusing a value if it contains out-of-contract control characters, rather than silently fixing it to look valid.
 
 ~~~text
 raw input
-  -> parse đúng giao thức
-  -> validate kiểu và giá trị sau decode
-  -> kiểm có control characters? YES => từ chối
-  -> kiểm schema/enum/allowlist/authorization
-  -> gọi API tạo header ở framework
+  -> parse per exact protocol
+  -> validate type and value after decode
+  -> contains control characters? YES => reject
+  -> check schema/enum/allowlist/authorization
+  -> call framework header-creation API
 ~~~
 
-Hành vi mong muốn khi gặp input không hợp lệ:
+Desired behavior on invalid input:
 
-- Trả lỗi có kiểm soát, ví dụ HTTP `400 Bad Request` đối với request parameter sai cú pháp.
-- Không gọi `setHeader`, `redirect`, `send_file` hoặc generic header writer với dữ liệu không hợp lệ.
-- Không tự chuyển ký tự newline thành dấu cách rồi dùng làm dữ liệu hợp lệ.
-- Không để phần input đã bị từ chối xuất hiện trong response headers khác, log raw hoặc error page không được encode.
-- Ghi audit có kiểm soát: tên field và lý do lỗi, không ghi trực tiếp control chars gây log forging.
+- Return a controlled error, e.g., HTTP `400 Bad Request` for a malformed request parameter.
+- Never call `setHeader`, `redirect`, `send_file`, or a generic header writer with invalid data.
+- Never convert newline characters into spaces and use them as valid data.
+- Never let rejected input fragments appear in other response headers, raw logs, or unencoded error pages.
+- Record controlled audits: field name and error reason, without logging raw control chars that could forge logs.
 
-### Vì sao không chỉ `replaceAll("\r", "").replaceAll("\n", "")`?
+### Why Not Just `replaceAll("\r", "").replaceAll("\n", "")`?
 
-Ví dụ:
+Example:
 
 ~~~javascript
-// Không phải chiến lược mặc định nên dùng.
+// Not the default strategy to use.
 const normalized = rawValue
   .replaceAll("\r", "")
   .replaceAll("\n", "");
 ~~~
 
-Việc **silently strip** có những nhược điểm:
+**Silently stripping** has drawbacks:
 
-1. Tạo ra giá trị **khác** với ý định của người gửi, có thể gây lỗi business logic hoặc authorization.
-2. Che tín hiệu đầu vào không hợp lệ, làm regression tests khó phát hiện.
-3. Không xử lý NUL, tab, DEL, C1 hoặc Unicode separators nếu ứng dụng yêu cầu single-line.
-4. Dễ dẫn tới sự khác biệt giữa lúc validate, ký/xác thực và lúc sử dụng giá trị.
-5. Một bước decode hoặc normalization sau đó vẫn có thể tạo control characters mới.
+1. Creates a **different** value from the sender's intent, potentially causing business-logic or authorization bugs.
+2. Masks invalid-input signals, making regression tests harder to catch issues.
+3. Misses NUL, tabs, DEL, C1, or Unicode separators when the app requires single-line input.
+4. Easily introduces discrepancies between validation, signing/verification, and usage time.
+5. A subsequent decode or normalization step can still generate new control characters.
 
-Nếu nghiệp vụ thật sự muốn chuyển **văn bản nhiều dòng** thành một dòng (ví dụ preview search result), đó là một **transformation có contract rõ** ở tầng dữ liệu. Không nên dùng nó như lý do cho phép mọi chuỗi vào header; đầu ra sau transformation vẫn phải validate theo header policy.
+If business logic genuinely wants to convert **multiline text** into one line (e.g., search result previews), that is an **explicitly contracted transformation** at the data layer. Never use it as an excuse to put arbitrary strings into headers; output after transformation must still validate against header policy.
 
-## 7. Phân biệt header names và header values
+## 7. Distinguishing Header Names and Header Values
 
-Trong HTTP, tên field có cú pháp **token** riêng, không phải một chuỗi Unicode tự do. Tên header do ứng dụng quyết định sẽ an toàn hơn nhiều so với cho client lựa chọn.
+In HTTP, field names have their own **token** syntax, not a free-form Unicode string. Application-decided header names are far safer than letting clients choose them.
 
 ~~~javascript
-// ĐÚNG HƯỚNG: tên header cố định.
+// RIGHT DIRECTION: fixed header name.
 response.setHeader("X-Export-Mode", approvedMode);
 
-// RỦI RO/không cần thiết: cả tên header do user chọn.
+// RISKY/unnecessary: user chooses header name too.
 response.setHeader(request.headerName, request.headerValue);
 ~~~
 
-Ngay cả nếu `request.headerName` khớp cú pháp token hợp lệ, người dùng vẫn không nên tự quyết định tên `Set-Cookie`, `Content-Length`, `Transfer-Encoding`, `Location` hoặc những security headers khác.
+Even if `request.headerName` matches valid token syntax, users still must not choose `Set-Cookie`, `Content-Length`, `Transfer-Encoding`, `Location`, or other security headers.
 
-### Đề xuất policy
+### Policy Proposal
 
-| Field | Quy tắc |
+| Field | Rule |
 |---|---|
-| Header name | **Hardcode** hoặc exact server-side allowlist |
-| Header value | Reject controls + schema của từng field |
-| Tên nhãn tự do | Thường đặt vào JSON body/HTML text, không phải custom response header |
-| Redirect target | Chọn route/URL đã duyệt; không chỉ kiểm CRLF |
-| Download filename | Ràng buộc tên file + serialize theo `Content-Disposition` |
-| Cookie | Dùng cookie/session API; không nối raw `Set-Cookie` |
-| Response security headers | Giá trị từ cấu hình tin cậy, không từ request |
+| Header name | **Hardcoded** or exact server-side allowlist |
+| Header value | Reject controls + per-field schema |
+| Free-form label text | Usually placed in JSON body/HTML text, not custom response headers |
+| Redirect target | Pick approved route/URL; do not check only CRLF |
+| Download filename | Constrain filename + serialize per `Content-Disposition` |
+| Cookie | Use cookie/session API; never concatenate raw `Set-Cookie` |
+| Response security headers | Values from trusted config, not from requests |
 
-Nếu một hệ thống tạo custom headers động từ user configuration, phải có một **header schema cụ thể**, không chỉ kiểm “không có CRLF”, vì cú pháp hợp lệ không chứng minh quyền thay HTTP behavior.
+If a system emits dynamic custom headers from user configuration, it must enforce a **specific header schema**, not merely "no CRLF," because valid syntax does not prove authority to change HTTP behavior.
 
-## 8. HTAB, obs-fold và các quy tắc HTTP cần hiểu chính xác
+## 8. HTAB, Obs-Fold, and HTTP Rules to Understand Accurately
 
-Không nên dạy rằng **mọi ký tự tab luôn vi phạm HTTP syntax** trong mọi trường hợp. Trong HTTP/1.1, `SP` và `HTAB` có vai trò ở một số vị trí optional whitespace (`OWS`). Ngoài ra, RFC HTTP mô tả những quy tắc tương thích lịch sử như **obsolete line folding (obs-fold)**, nhưng sender không nên tạo folded field lines theo dạng cũ, và recipients có quy tắc xử lý hoặc từ chối tùy vai trò giao thức.
+Do not teach that **every tab character violates HTTP syntax** in all cases. In HTTP/1.1, `SP` and `HTAB` play roles in optional whitespace (`OWS`) positions. Furthermore, HTTP RFCs describe historical compatibility rules like **obsolete line folding (obs-fold)**, though senders must not emit legacy folded field lines and recipients have rules to handle or reject them per protocol role.
 
-Tuy nhiên, khi source là user-controlled **single-line business value**, có thể áp dụng quy tắc hẹp:
+However, when the source is a user-controlled **single-line business value**, a narrow rule applies:
 
 ~~~text
-reportId       => [A-Za-z0-9_-] và giới hạn độ dài
-locale         => tập locale được duyệt
-exportMode     => một trong {"summary", "detail"}
-correlationId  => UUID/opaque token đúng schema
-filename       => tên file hợp lệ + builder theo RFC
+reportId       => [A-Za-z0-9_-] and length limit
+locale         => approved locale set
+exportMode     => one of {"summary", "detail"}
+correlationId  => schema-valid UUID/opaque token
+filename       => valid filename + RFC-compliant builder
 ~~~
 
-Khi đó `HTAB`, CR, LF và các controls khác **đều trái hợp đồng**, dù một vài ký tự được chuẩn HTTP cho phép ở vị trí khác.
+Under that contract, `HTAB`, CR, LF, and other controls **all violate the contract**, even though some characters are allowed by the HTTP spec in other positions.
 
-### Tại sao nên từ chối obs-fold?
+### Why Reject Obs-Fold?
 
-Một số proxy/framework cũ có thể xử lý sequence **CRLF + SP/HTAB** như header continuation, trong khi parser khác xem đó là malformed line. Việc dựa vào các cách diễn giải khác nhau có thể tạo bề mặt parsing ambiguity. Với dữ liệu business một dòng, tốt nhất **không để sequence này tới HTTP serializer**.
+Some older proxies/frameworks may treat **CRLF + SP/HTAB** sequences as header continuations, while other parsers treat them as malformed lines. Relying on differing interpretations creates parsing-ambiguity surfaces. For single-line business data, it is best **never to let this sequence reach the HTTP serializer**.
 
-## 9. URL decoding và JSON decoding: kiểm trên giá trị thực sự dùng
+## 9. URL Decoding and JSON Decoding: Check the Value Actually Used
 
-Cùng một ký tự có thể được biểu diễn qua các lớp encoding:
+The same character can be represented across encoding layers:
 
-| Nguồn biểu diễn | Dữ liệu nhìn thấy | Sau parse/decoding thích hợp |
+| Representation Source | Visible Data | After Appropriate Parse/Decode |
 |---|---|---|
-| JSON string | `"a\\r\\nb"` | Chuỗi có CR + LF |
-| URL parameter | `name=a%0D%0Ab` | Có thể thành CR + LF khi URL-decoded |
-| URL parameter | `name=a%250D%250Ab` | Sau một lần decode có literal `%0D%0A` |
-| Raw Unicode string | Code point `U+000A` | LF thực sự |
-| Literal text | Hai ký tự backslash và `n` | **Không phải LF** nếu không có bước diễn giải escape |
+| JSON string | `"a\\r\\nb"` | String with CR + LF |
+| URL parameter | `name=a%0D%0Ab` | Can become CR + LF when URL-decoded |
+| URL parameter | `name=a%250D%250Ab` | After one decode contains literal `%0D%0A` |
+| Raw Unicode string | Code point `U+000A` | Actual LF |
+| Literal text | Two chars backslash and `n` | **Not LF** unless an escape-interpretation step runs |
 
-Một payload chứa chữ `%0D%0A` **không phải CRLF** nếu nó được giữ nguyên như các ký tự percent, chữ số và chữ cái. Tương tự, các ký tự `\\r\\n` hiển thị nguyên văn không tự là newline. Nguy cơ nằm ở **giá trị sau khi application/parser thực sự chuyển đổi**.
+A payload containing `%0D%0A` **is not CRLF** if kept literally as percent, digits, and letters. Similarly, literal visible `\\r\\n` characters are not automatically newlines. Risk lies in the **value after the application/parser actually transforms it**.
 
-### Quy tắc pipeline
+### Pipeline Rules
 
-1. Parse URL, JSON hoặc form theo đúng chuẩn một lần ở boundary.
-2. Validate giá trị **sau parsing** mà ứng dụng sẽ dùng.
-3. Không tự decode lần hai sau validation.
-4. Không truyền một string đã validate qua một utility bất ngờ chuyển `%0A`, `\\u000A` hoặc escape khác thành control characters rồi mới set header.
-5. Nếu contract yêu cầu URL-encoded payload riêng, hãy định nghĩa decoding đúng tầng và **validate lại sau mỗi phép chuyển đổi có thể thay đổi giá trị**.
+1. Parse URL, JSON, or forms strictly once per standard at the boundary.
+2. Validate the **post-parsing value** the application will use.
+3. Never decode a second time after validation.
+4. Never pass an already-validated string through a utility that unexpectedly turns `%0A`, `\\u000A`, or other escapes into control characters before setting headers.
+5. If a contract requires nested URL-encoded payloads, define decoding at the exact layer and **re-validate after every transformation that can alter values**.
 
-Một **regex trên raw request bytes** không đủ để xác định chuỗi cuối cùng có control characters hay không. Điều quan trọng là đường đi của dữ liệu tới **header-writing sink**.
+A **regex on raw request bytes** cannot determine whether the final string contains control characters. What matters is the data path to the **header-writing sink**.
 
-## 10. Unicode: kiểm đúng code points, không chỉ ký tự ASCII
+## 10. Unicode: Check Exact Code Points, Not Just ASCII
 
-Một hệ thống có thể nhận tên có dấu, emoji và nhiều hệ chữ khác nhau. Việc **từ chối control characters** không đồng nghĩa phải cấm toàn bộ Unicode.
+A system may accept accented names, emojis, and diverse scripts. **Rejecting control characters** does not mean forbidding all Unicode.
 
-Ví dụ hợp lệ cho một **trường text trong JSON body**:
+Valid example for a **text field in a JSON body**:
 
 ~~~text
 Trần Minh Anh
@@ -289,28 +289,28 @@ Lịch làm việc – Tháng 12
 Báo cáo 🧩
 ~~~
 
-Nhưng chuỗi được dùng làm HTTP header có thêm ràng buộc về **cách biểu diễn bytes và cú pháp trường**. Trong HTTP/1.1, field values được định nghĩa ở mức octets; khái niệm `obs-text` không có nghĩa mọi JavaScript Unicode string đều có thể đưa trực tiếp qua mọi HTTP library. HTTP/2 và HTTP/3 có cơ chế representation khác HTTP/1.1.
+However, strings used as HTTP headers carry added constraints on **byte representation and field syntax**. In HTTP/1.1, field values are defined at the octet level; `obs-text` does not mean any JavaScript Unicode string can be passed directly through every HTTP library. HTTP/2 and HTTP/3 have different representation mechanisms from HTTP/1.1.
 
-Quyết định tốt hơn là:
+Better decisions:
 
-1. **Không đặt arbitrary user-visible text vào custom header** nếu có thể dùng JSON body.
-2. Với trường có chuẩn riêng cho Unicode như tên file tải xuống, dùng **builder/encoder phù hợp chuẩn field đó**, không truyền raw Unicode tùy ý.
-3. Với header là opaque ID, locale, enum hoặc token, định nghĩa **ASCII allowlist** cụ thể.
-4. Nếu business contract cho phép một header value Unicode qua một dạng mã hóa, xác định chính xác cách chuyển text thành bytes và giới hạn sau decoding/normalization.
-5. Khi dùng `String.normalize("NFC")`, kiểm trên giá trị cuối cùng; nếu một phép chuyển đổi ở bước sau có thể sinh ký tự bị cấm, validate sau phép chuyển đổi đó.
+1. **Never put arbitrary user-visible text into custom headers** when a JSON body works.
+2. For fields with Unicode standards like download filenames, use a **builder/encoder matching that field's standard**, never arbitrary raw Unicode.
+3. For headers that are opaque IDs, locales, enums, or tokens, define a specific **ASCII allowlist**.
+4. If a business contract permits a Unicode header value via an encoding, specify precisely how text turns into bytes and enforce limits after decoding/normalization.
+5. When using `String.normalize("NFC")`, validate the final value; if a subsequent transform could introduce forbidden chars, validate after that transform.
 
-### Unicode line separators không phải CRLF
+### Unicode Line Separators Are Not CRLF
 
-`U+2028` (LINE SEPARATOR) và `U+2029` (PARAGRAPH SEPARATOR) **không phải** bytes `0x0D 0x0A`. Không nên tuyên bố rằng chúng mặc định tạo HTTP/1.1 header line. Tuy nhiên, với một **single-line business field**, từ chối chúng là lựa chọn hợp lý để tránh nội dung nhiều dòng giữa các hệ thống hiển thị/log.
+`U+2028` (LINE SEPARATOR) and `U+2029` (PARAGRAPH SEPARATOR) are **not** bytes `0x0D 0x0A`. Do not claim they create HTTP/1.1 header lines by default. Still, for a **single-line business field**, rejecting them is reasonable to prevent multiline content across display/logging systems.
 
-Tương tự, C1 code points `U+0080–U+009F` là Unicode control characters; việc chặn nhóm này trong bài là **quy tắc ứng dụng bảo thủ**, không phải danh sách byte bắt buộc của mọi phiên bản HTTP.
+Likewise, C1 code points `U+0080–U+009F` are Unicode control characters; blocking this group in this lesson is a **conservative application rule**, not a mandatory byte list from every HTTP version.
 
-## 11. JavaScript: hàm reject control characters rõ ràng
+## 11. JavaScript: Explicit Function to Reject Control Characters
 
-Mẫu validation sau thể hiện **chính sách một dòng của ứng dụng**. Nó kiểm kiểu, độ dài và ký tự điều khiển; nó **chưa thay thế schema riêng cho từng header**.
+The following validation pattern expresses the **application's single-line policy**. It checks type, length, and control characters; it **does not replace per-header schemas**.
 
 ~~~javascript
-// Chính sách strict cho dữ liệu nghiệp vụ một dòng.
+// Strict policy for single-line business data.
 const FORBIDDEN_SINGLE_LINE =
   /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/u;
 
@@ -330,18 +330,18 @@ function assertSingleLineValue(value, fieldName, maxLength = 200) {
 }
 ~~~
 
-### Vì sao không chỉ kiểm `includes("\\r\\n")`?
+### Why Not Check Only `includes("\\r\\n")`?
 
-Chỉ kiểm cặp CRLF bỏ sót:
+Checking only for the CRLF pair misses:
 
-- CR đứng riêng hoặc LF đứng riêng.
-- NUL, tab, vertical tab, form feed hoặc DEL.
-- Những control code points khác trái schema.
-- Các trường hợp dữ liệu được decode thêm ở downstream.
+- Lone CR or lone LF.
+- NUL, tab, vertical tab, form feed, or DEL.
+- Other out-of-schema control code points.
+- Cases where data is decoded further downstream.
 
-Regex trên **giá trị đã parse** ở đây giúp thực hiện chính sách, nhưng không nên được dùng như “sanitizer cho mọi header field”. Sau khi kiểm `assertSingleLineValue`, mỗi field vẫn cần **business allowlist**.
+The regex on the **parsed value** enforces policy here, yet should not be used as a "sanitizer for all header fields." After checking `assertSingleLineValue`, each field still needs a **business allowlist**.
 
-### Header ID hoặc enum cần hẹp hơn nữa
+### Header IDs or Enums Need Even Narrower Rules
 
 ~~~javascript
 const REPORT_ID = /^[A-Za-z0-9_-]{1,48}$/;
@@ -364,11 +364,11 @@ function parseExportMode(raw) {
 }
 ~~~
 
-Trong ví dụ này, regex ID hoặc enum đã loại luôn CR/LF. Hàm `assertSingleLineValue` vẫn có giá trị như một **contract dùng chung** và giúp đưa thông điệp lỗi rõ ràng, nhưng không nhất thiết phải kiểm trùng nhiều lần nếu schema hẹp đã đầy đủ. Điều quan trọng là **mọi đường gọi tới header sink đều được kiểm**.
+In this example, the ID regex or enum already excludes CR/LF. `assertSingleLineValue` remains useful as a **shared contract** providing clear error messages, though duplicate checking is not strictly necessary if a narrow schema already suffices. What matters is that **every path calling a header sink is checked**.
 
-## 12. Node.js/Express: tạo custom header an toàn
+## 12. Node.js/Express: Creating Safe Custom Headers
 
-Ví dụ endpoint trả báo cáo dạng JSON và một header `X-Export-Mode` từ tập giá trị đã duyệt:
+Example endpoint returning a JSON report and an `X-Export-Mode` header from an approved value set:
 
 ~~~javascript
 import express from "express";
@@ -390,13 +390,13 @@ app.get("/api/reports/:reportId", async (req, res) => {
     return res.status(400).json({ error: "Invalid request" });
   }
 
-  // Ví dụ: authz phải kiểm reportId thuộc user/tenant.
+  // Example: authz must check reportId belongs to user/tenant.
   const report = await loadAuthorizedReport(req, reportId);
   if (!report) {
     return res.status(404).json({ error: "Not found" });
   }
 
-  // Field name do ứng dụng quyết định; value là enum.
+  // Field name decided by application; value is an enum.
   res.setHeader("X-Export-Mode", exportMode);
   res.setHeader("Cache-Control", "private, no-store");
   return res.json({
@@ -407,31 +407,31 @@ app.get("/api/reports/:reportId", async (req, res) => {
 });
 ~~~
 
-`loadAuthorizedReport` là hàm nghiệp vụ giả định, bắt buộc xác minh quyền theo report và tenant. `parseExportMode` từ chối cả array/object nếu framework parse query theo dạng phức tạp. Không dùng `String(req.query.mode)` để ép các giá trị bất kỳ thành chuỗi có vẻ hợp lệ.
+`loadAuthorizedReport` is a hypothetical business function that must verify report and tenant permissions. `parseExportMode` also rejects arrays/objects if the framework parses complex query forms. Never use `String(req.query.mode)` to coerce arbitrary values into seemingly valid strings.
 
-### Có thể chỉ dựa vào Node.js setHeader không?
+### Can You Rely Solely on Node.js `setHeader`?
 
-Các phiên bản Node.js hiện đại có validation cho header name/value; nếu chứa ký tự không hợp lệ, API có thể ném lỗi. Điều này là **phòng vệ cuối cùng có ích**, nhưng không nên dùng exception ở tầng HTTP như cơ chế validation nghiệp vụ:
+Modern Node.js versions validate header names/values; if invalid characters appear, the API can throw. This is a **useful final defense**, yet HTTP-layer exceptions should not serve as business validation:
 
-- Lỗi có thể xảy ra **sau** nhiều thao tác service/database.
-- Một framework/proxy khác hoặc code tự xây response có thể có chính sách khác.
-- Exception không được xử lý có thể tạo lỗi 500 thay vì 400.
-- Một chuỗi không chứa controls vẫn có thể sai field grammar, ví dụ URL tới host ngoài.
+- Errors may happen **after** service/database operations.
+- Another framework/proxy or manual response builder may have different policies.
+- Unhandled exceptions can produce HTTP 500 instead of 400.
+- A string without controls can still violate field grammar, such as a URL to an external host.
 
-Ứng dụng nên validate tại boundary phù hợp, rồi tiếp tục dùng **framework header APIs**, không tự tạo HTTP lines.
+Applications should validate at the appropriate boundary and continue using **framework header APIs**, never constructing HTTP lines manually.
 
-## 13. Redirect: từ chối CRLF và kiểm đích chuyển hướng
+## 13. Redirects: Rejecting CRLF and Checking Navigation Destinations
 
-Một endpoint `/continue?next=...` có thể chứa cả hai vấn đề: header injection nếu có tầng xử lý yếu và **open redirect** nếu cho phép URL bất kỳ.
+An endpoint `/continue?next=...` can harbor both issues: header injection if a weak processing layer exists, and **open redirect** if arbitrary URLs are permitted.
 
-Mẫu không nên dùng:
+Pattern to avoid:
 
 ~~~javascript
-// SAI: client quyết định toàn bộ redirect target.
+// WRONG: client dictates the entire redirect target.
 res.redirect(req.query.next);
 ~~~
 
-Ngay cả khi framework chặn CR/LF, `next` vẫn có thể dẫn tới một external destination không được duyệt. Nếu ứng dụng chỉ cần chuyển đến một số trang, hãy cho client gửi **logical route key**:
+Even when the framework blocks CR/LF, `next` can still point to an unapproved external destination. If the app only needs to navigate between certain pages, accept a **logical route key**:
 
 ~~~javascript
 const NEXT_ROUTES = Object.freeze({
@@ -458,38 +458,38 @@ app.post("/continue", (req, res) => {
     return res.status(400).json({ error: "Invalid next" });
   }
 
-  // res.redirect dùng path do ứng dụng sở hữu.
+  // res.redirect uses an application-owned path.
   return res.redirect(303, location);
 });
 ~~~
 
-Trong ví dụ, khóa `next` là enum. Một chuỗi có control characters hoặc URL ngoài chính sách không có key tương ứng và bị từ chối. Route values là **constants**, không được nối từ user input.
+In the example, `next` is an enum key. Strings with control characters or out-of-policy URLs have no matching key and are rejected. Route values are **constants**, never concatenated from user input.
 
-Nếu sản phẩm bắt buộc dùng URL tùy biến, cần dùng `URL` parser, quy tắc scheme/host/port/path, xử lý URL relative hoặc protocol-relative, và kiểm redirect chains/ownership theo tính năng. Kiểm controls vẫn cần nhưng **không đủ**.
+If the product must accept customizable URLs, use a `URL` parser, scheme/host/port/path rules, handling of relative or protocol-relative URLs, and check redirect chains/ownership per feature. Checking controls remains necessary, yet **insufficient**.
 
-## 14. Content-Disposition: filename là dữ liệu, không phải raw header
+## 14. Content-Disposition: Filenames Are Data, Not Raw Headers
 
-Một đường tấn công xuất hiện khi backend xây header download:
+An attack vector appears when the backend builds download headers:
 
 ~~~javascript
-// SAI: fileName lấy từ tên tài liệu của user, được nối vào cú pháp header.
+// WRONG: fileName comes from user document name and is concatenated into header syntax.
 res.setHeader(
   "Content-Disposition",
   'attachment; filename="' + fileName + '"'
 );
 ~~~
 
-Ngay cả khi Node chặn CR/LF, tên file vẫn có thể chứa dấu nháy, backslash, path separators hoặc ký tự không tương thích với `filename` parameter nếu không serialize đúng. Một header hợp lệ cú pháp cũng không tự ngăn **tên file nguy hiểm** khi client sử dụng.
+Even if Node blocks CR/LF, the filename can contain quotes, backslashes, path separators, or characters incompatible with the `filename` parameter unless serialized properly. A syntactically valid header also does not prevent **dangerous filenames** on the client side.
 
-### Quy trình khuyến nghị
+### Recommended Workflow
 
-1. Client cung cấp **document ID**, backend kiểm quyền đối với tài liệu.
-2. Tên file được lấy từ dữ liệu có schema, giới hạn độ dài và từ chối control characters.
-3. Không để raw input quyết định đường dẫn đọc file; document ID được map sang resource server quản lý.
-4. Dùng **thư viện/builder Content-Disposition** có xử lý quoted-string, mã hóa tên file không ASCII và các tham số theo chuẩn field.
-5. Không nối header string bằng raw input.
+1. Client supplies **document ID**; backend checks permissions on the document.
+2. Filename comes from schema-checked data, bounded in length, with control characters rejected.
+3. Never let raw input dictate the file-reading path; map document ID to a server-managed resource.
+4. Use a **`Content-Disposition` library/builder** handling quoted-strings, non-ASCII filename encoding, and field-compliant parameters.
+5. Never concatenate header strings with raw input.
 
-Ví dụ Node.js với thư viện `content-disposition` đã được duyệt và cài trong dự án:
+Node.js example with the approved and project-installed `content-disposition` library:
 
 ~~~javascript
 import contentDisposition from "content-disposition";
@@ -513,38 +513,38 @@ function buildDownloadDisposition(rawName) {
     throw new TypeError("Invalid download filename");
   }
 
-  // Library chuyên dụng xử lý cú pháp Content-Disposition.
+  // Dedicated library handles Content-Disposition syntax.
   return contentDisposition(name, {
     type: "attachment"
   });
 }
 
-// Sau khi kiểm quyền tải tài liệu và tên file:
+// After checking document download permission and filename:
 res.setHeader(
   "Content-Disposition",
   buildDownloadDisposition(authorizedDocument.downloadName)
 );
 ~~~
 
-`content-disposition` là tên một thư viện ví dụ, **không phải thành phần tích hợp sẵn của Node.js**. Cần quản lý phiên bản và đọc tài liệu version thực tế. Hàm đã kiểm kiểu trước khi chuẩn hóa Unicode và kiểm lại các controls trên giá trị sau NFC. Có thể dùng builder tương đương của framework đang sử dụng; đầu ra vẫn phải được dùng qua `setHeader`/framework API và kiểm thử với các browser mà sản phẩm hỗ trợ.
+`content-disposition` is an example library name, **not a built-in Node.js module**. Manage versions and read the actual version's documentation. The function checks type before Unicode normalization and re-checks controls on the post-NFC value. An equivalent builder from your framework can be used; output must still pass through `setHeader`/framework APIs and be tested on product-supported browsers.
 
-## 15. Unicode filenames và RFC field-specific encoding
+## 15. Unicode Filenames and RFC Field-Specific Encoding
 
-Một số trường HTTP có quy tắc mã hóa riêng. Với `Content-Disposition`, tham số `filename*` thường dùng dạng extended value với charset UTF-8 và percent-encoding theo các RFC liên quan.
+Some HTTP fields have dedicated encoding rules. With `Content-Disposition`, the `filename*` parameter typically uses an extended value form with UTF-8 charset and percent-encoding per relevant RFCs.
 
-Ví dụ dạng minh họa:
+Illustrative example:
 
 ~~~http
 Content-Disposition: attachment; filename="report.pdf"; filename*=UTF-8''bao-cao.pdf
 ~~~
 
-Trong triển khai, một filename Unicode có thể cần mã hóa khác ASCII fallback; **không dùng trực tiếp hàm URL encoding hoặc HTML encoding cho toàn bộ field** mà không hiểu grammar `Content-Disposition`.
+In implementation, a Unicode filename may require encoding different from the ASCII fallback; **never apply URL encoding or HTML encoding directly to the entire field** without understanding `Content-Disposition` grammar.
 
-Không tự ghép `filename*` bằng `encodeURIComponent` rồi coi như hoàn chỉnh: một số ký tự được `encodeURIComponent` để nguyên nhưng có ý nghĩa khác trong extended parameter syntax. Dùng một thư viện header builder chuẩn sẽ giảm nguy cơ lỗi quoting, escaping và tương thích browser.
+Do not manually build `filename*` using `encodeURIComponent` and consider it complete: some characters left untouched by `encodeURIComponent` have different meanings in extended parameter syntax. Using a standard header builder library reduces quoting, escaping, and browser-compatibility bugs.
 
-### Tốt nhất: tạo tên từ server
+### Best Option: Server-Generated Names
 
-Nếu tên tải xuống không cần giữ nguyên user-provided title, một cách đơn giản là:
+If the download name does not need to preserve a user-provided title, a simpler approach is:
 
 ~~~javascript
 const downloadName = "report-" + parseReportId(reportId) + ".pdf";
@@ -554,26 +554,26 @@ res.setHeader(
 );
 ~~~
 
-Tên được tạo từ ID ký tự ASCII an toàn và hậu tố hằng số. Đây là thiết kế ít bề mặt hơn so với đưa mọi tên file của user vào header.
+The name is built from a safe ASCII ID and a constant suffix. This design has a smaller attack surface than putting arbitrary user filenames into headers.
 
-## 16. Cookies và Set-Cookie cần API chuyên dụng
+## 16. Cookies and `Set-Cookie` Require Dedicated APIs
 
-Cookie không phải một header string tùy ý. Các thành phần như cookie name, value, Path, Domain, SameSite, Secure và HttpOnly có cú pháp và tác động bảo mật khác nhau.
+Cookies are not arbitrary header strings. Components like cookie name, value, `Path`, `Domain`, `SameSite`, `Secure`, and `HttpOnly` have distinct syntax and security impacts.
 
-Mẫu lỗi cần tránh:
+Flawed pattern to avoid:
 
 ~~~javascript
-// SAI: cookie value chưa kiểm được nối vào cú pháp Set-Cookie.
+// WRONG: unchecked cookie value concatenated into Set-Cookie syntax.
 res.setHeader(
   "Set-Cookie",
   "session=" + req.body.session + "; Path=/; HttpOnly"
 );
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~javascript
-// Session token phải do server sinh, không lấy từ client.
+// Session token must be server-generated, never taken from client.
 const sessionToken = createCryptographicallySecureSessionToken();
 
 res.cookie("session", sessionToken, {
@@ -584,46 +584,46 @@ res.cookie("session", sessionToken, {
 });
 ~~~
 
-`createCryptographicallySecureSessionToken` là hàm giả định thuộc session management, không có sẵn trong Express. Trường `secure: true` yêu cầu HTTPS phù hợp; môi trường development khác có thể cần cấu hình riêng. Cookie API xử lý serialization, nhưng **authorization/session lifecycle** vẫn cần thiết kế đúng.
+`createCryptographicallySecureSessionToken` is a hypothetical session-management function, not built into Express. `secure: true` requires proper HTTPS; development environments may need separate config. Cookie APIs handle serialization, yet **authorization/session lifecycle** still requires proper design.
 
-Đừng cho client chọn cookie name, `Domain` hoặc security flags từ request nếu không có yêu cầu và chính sách rõ ràng. Reject controls là một lớp nhỏ; cookie injection, session fixation và quyền điều khiển cookie attributes là những vấn đề riêng.
+Do not let clients pick cookie names, `Domain`, or security flags from requests without clear requirements and policies. Rejecting controls is a small layer; cookie injection, session fixation, and authority over cookie attributes are separate issues.
 
-## 17. Header với cấu trúc phức tạp cần parser hoặc builder riêng
+## 17. Headers with Complex Structures Need Dedicated Parsers or Builders
 
-Một header value không đơn giản chỉ là text. Ví dụ:
+A header value is not simply plain text. Examples:
 
-| Header | Ý nghĩa/cú pháp | Hướng xử lý |
+| Header | Meaning / Syntax | Handling Approach |
 |---|---|---|
-| `Location` | URI reference | Route/URL allowlist và framework redirect API |
-| `Content-Disposition` | Disposition type và parameters | Builder có filename encoding |
-| `Set-Cookie` | Cookie-pair và attributes | Cookie/session API |
-| `Cache-Control` | Danh sách directives | Constants hoặc enum đã duyệt |
-| `Content-Type` | Media type và parameters | Enum chuẩn từ server |
-| `Access-Control-Allow-Origin` | Origin hoặc wildcard theo policy | CORS middleware/config rõ, không phản chiếu tùy ý |
-| `Content-Security-Policy` | Security directives | Static/server trusted policy, không lấy raw user text |
-| `Vary` | Header field names | Danh mục names do code xác định |
-| `Retry-After` | Delta seconds hoặc HTTP date | Integer/date serialization chính xác |
-| `X-Correlation-Id` | Opaque ID theo hợp đồng | UUID/token validation, không phản chiếu mọi request text |
+| `Location` | URI reference | Route/URL allowlist and framework redirect API |
+| `Content-Disposition` | Disposition type and parameters | Builder with filename encoding |
+| `Set-Cookie` | Cookie-pair and attributes | Cookie/session API |
+| `Cache-Control` | Directive list | Constants or approved enum |
+| `Content-Type` | Media type and parameters | Standard server-selected enum |
+| `Access-Control-Allow-Origin` | Origin or wildcard per policy | Explicit CORS middleware/config; never reflect arbitrarily |
+| `Content-Security-Policy` | Security directives | Static/server-trusted policy; no raw user text |
+| `Vary` | Header field names | List of names decided by code |
+| `Retry-After` | Delta seconds or HTTP date | Exact integer/date serialization |
+| `X-Correlation-Id` | Opaque ID per contract | UUID/token validation; never reflect arbitrary request text |
 
-Một header value **không chứa control characters** nhưng có cú pháp sai hoặc vi phạm quyền cấu hình vẫn có thể nguy hiểm. Ví dụ `Access-Control-Allow-Origin` được phản chiếu tùy tiện là một vấn đề **CORS policy**, không tự được giải quyết bởi regex chặn CR/LF.
+A header value **containing no control characters** can still be syntactically malformed or violate configuration policies. For example, an arbitrarily reflected `Access-Control-Allow-Origin` is a **CORS policy** issue, not solved by a CR/LF-blocking regex.
 
-## 18. HTTP/2 và HTTP/3 không dùng CRLF text framing như HTTP/1.1
+## 18. HTTP/2 and HTTP/3 Do Not Use HTTP/1.1 CRLF Text Framing
 
-HTTP/2 và HTTP/3 truyền header fields bằng các cơ chế binary/framed representations thay vì một chuỗi raw status/header lines phân tách bằng CRLF như HTTP/1.1.
+HTTP/2 and HTTP/3 transmit header fields via binary/framed representations rather than raw status/header lines separated by CRLF as in HTTP/1.1.
 
-Điều đó **không** có nghĩa cần bỏ validation:
+That **does not** mean validation can be skipped:
 
-- Các header fields vẫn có quy tắc value/name hợp lệ.
-- HTTP/2 có yêu cầu header names dạng lowercase và các ràng buộc với pseudo-headers; thư viện thường quản lý.
-- Một proxy hoặc load balancer có thể **chuyển đổi giao thức** giữa HTTP/2/3 và HTTP/1.1 ở một hop khác.
-- Dữ liệu người dùng có thể được dùng để tạo headers ở nhiều tầng mà implementation kiểm tra khác nhau.
-- Newline trong custom business value vẫn sai hợp đồng và có thể ảnh hưởng logs hoặc consumers sau đó.
+- Header fields still have valid value/name rules.
+- HTTP/2 requires lowercase header names and constrains pseudo-headers; libraries usually manage these.
+- A proxy or load balancer can **translate protocols** between HTTP/2/3 and HTTP/1.1 at another hop.
+- User data can be used to construct headers at multiple layers whose implementations check differently.
+- Newlines in custom business values still violate contracts and can affect downstream logs or consumers.
 
-Vì vậy chính sách **reject controls theo application field** vẫn có giá trị dù client dùng HTTP/2 hoặc HTTP/3. Không dựa vào giả định rằng “HTTP/2 không có CRLF nên input nào cũng hợp lệ”.
+Thus the **per-application-field reject controls** policy remains valuable even when clients use HTTP/2 or HTTP/3. Do not assume "HTTP/2 has no CRLF so any input is valid."
 
-## 19. Reverse proxy/CDN và khác biệt giữa các tầng
+## 19. Reverse Proxies/CDNs and Layer Discrepancies
 
-Một request/response có thể đi qua:
+A request/response can traverse:
 
 ~~~text
 Browser
@@ -634,26 +634,26 @@ Browser
   -> backend service
 ~~~
 
-Mỗi tầng có thể:
+Each layer can:
 
-- Normalize headers/whitespace khác nhau.
-- Từ chối, thay thế hoặc đồng nhất một số ký tự.
-- Giải mã URL ở vị trí khác.
-- Tạo lại `Location`, `Set-Cookie` hay cache fields.
-- Chuyển HTTP/2 ↔ HTTP/1.1.
-- Thêm headers thông qua config hoặc plugins.
+- Normalize headers/whitespace differently.
+- Reject, replace, or unify certain characters.
+- Decode URLs at different points.
+- Reconstruct `Location`, `Set-Cookie`, or cache fields.
+- Translate HTTP/2 ↔ HTTP/1.1.
+- Add headers via configuration or plugins.
 
-**Không dựa vào một tầng phía trước đã loại CRLF** làm bằng chứng mọi nơi tạo headers bên trong đều an toàn. Với values từ database/webhook, chúng thậm chí có thể không đi qua WAF cho tới khi được ghi ra response.
+**Never rely on an upstream layer having stripped CRLF** as proof that every internal header-creation point is safe. Values from databases/webhooks might not even pass through the WAF until written into a response.
 
-### Cache poisoning không tự xảy ra chỉ vì có CRLF
+### Cache Poisoning Does Not Happen Automatically Just Because CRLF Exists
 
-Nếu response splitting hoặc header pollution ảnh hưởng cách shared cache hiểu response, có thể phát sinh cache-related impact. Nhưng phải kiểm **cache key, caching directives, trạng thái authentication và parser thực tế**. Không mặc định mọi `X-Demo-Injected` thành công đều dẫn tới cache poisoning.
+If response splitting or header pollution affects how a shared cache interprets responses, cache-related impacts can arise. However, check the **cache key, caching directives, authentication state, and actual parser**. Do not assume every successful `X-Demo-Injected` leads to cache poisoning.
 
-Ưu tiên các framework/proxy versions được duy trì, không tự nối wire-format HTTP response và kiểm thử trực tiếp trên pipeline gần giống production.
+Prefer maintained framework/proxy versions, never manually concatenate wire-format HTTP responses, and test directly on a pipeline closely matching production.
 
-## 20. Python: kiểm tra ký tự điều khiển trước khi tạo header
+## 20. Python: Checking Control Characters Before Creating Headers
 
-Trong Python, một giá trị kiểu `str` có thể chứa các code points CR, LF, NUL, C1 hoặc Unicode separators. Một validator strict cho trường một dòng:
+In Python, a `str` value can contain CR, LF, NUL, C1, or Unicode separator code points. A strict validator for a single-line field:
 
 ~~~python
 import re
@@ -681,11 +681,11 @@ def parse_report_id(value: str):
     return value
 ~~~
 
-Ở đây `CONTROL_CHAR` mô tả **policy strict của bài**, không phải một parser tổng quát cho mọi trường HTTP. Lưu ý `\\Z` trong regex Python là anchor cuối chuỗi; `fullmatch` đã ràng buộc toàn bộ nội dung.
+Here `CONTROL_CHAR` describes **this lesson's strict policy**, not a general parser for all HTTP fields. Note `\Z` in Python regex anchors the true end of the string; `fullmatch` already constrains the entire content.
 
-Không trộn Unicode normalization, HTML escaping hoặc URL decoding vào hàm validate control chars mà không có hợp đồng rõ: mỗi bước đó giải quyết một bài toán riêng.
+Do not mix Unicode normalization, HTML escaping, or URL decoding into a control-char validator without an explicit contract: each step solves a separate problem.
 
-### Flask: response header là enum, không phải chuỗi tự do
+### Flask: Response Headers as Enums, Not Free-Form Strings
 
 ~~~python
 from flask import Flask, jsonify, request
@@ -705,7 +705,7 @@ def get_report(report_id):
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid request"}), 400
 
-    # get_authorized_report là hàm nghiệp vụ do ứng dụng triển khai.
+    # get_authorized_report is an app-implemented business function.
     report = get_authorized_report(request, report_id)
     if report is None:
         return jsonify({"error": "Not found"}), 404
@@ -720,15 +720,15 @@ def get_report(report_id):
     return response
 ~~~
 
-`get_authorized_report` phải kiểm user/tenant/permission. Flask/Werkzeug có cơ chế header serialization/validation riêng, nhưng **validation ở application layer** giúp lỗi không tới framework và đảm bảo đúng schema.
+`get_authorized_report` must check user/tenant/permissions. Flask/Werkzeug has its own header serialization/validation, yet **application-layer validation** prevents errors from reaching the framework and enforces the exact schema.
 
 ### Django
 
-Django có thể ném `BadHeaderError` nếu header value chứa CR hoặc LF. Đây là một chốt bảo vệ hữu ích nhưng **không thay thế** kiểm kiểu, enum, authorization và giá trị được phép của mỗi header. Đừng bắt `BadHeaderError` rồi thử “sửa” bằng cách strip CRLF để tiếp tục.
+Django may raise `BadHeaderError` if a header value contains CR or LF. That is a useful safety catch, yet **does not replace** type, enum, authorization, and permitted-value checks for each header. Never catch `BadHeaderError` and try to "fix" it by stripping CRLF to continue.
 
-## 21. Python: tải file bằng API framework thay vì ghép raw Content-Disposition
+## 21. Python: Downloading Files via Framework APIs Instead of Raw `Content-Disposition`
 
-Nếu cần trả một tài liệu, ưu tiên builder của framework:
+When returning a document, prefer the framework builder:
 
 ~~~python
 from pathlib import Path
@@ -737,12 +737,12 @@ from flask import send_file
 
 def send_authorized_pdf(user, report_id):
     report_id = parse_report_id(report_id)
-    # Hàm bên dưới phải trả về file đã được phép và thuộc tenant/user.
+    # Function below must return an authorized file belonging to tenant/user.
     allowed_path: Path = resolve_authorized_report_path(
         user, report_id
     )
 
-    # Tên server-generated; không nhận nguyên filename raw từ query.
+    # Server-generated name; never accept raw filenames from query.
     safe_name = f"report-{report_id}.pdf"
 
     return send_file(
@@ -753,15 +753,15 @@ def send_authorized_pdf(user, report_id):
     )
 ~~~
 
-`resolve_authorized_report_path` là hàm giả định. Nó phải kiểm resource authorization và giới hạn filesystem path; **không** lấy `report_id` nối trực tiếp vào một absolute path nếu không có policy.
+`resolve_authorized_report_path` is a hypothetical function. It must check resource authorization and constrain filesystem paths; **never** concatenate `report_id` directly into an absolute path without a policy.
 
-Hàm `send_file` của Flask/Werkzeug quản lý header theo API đã định nghĩa, thay vì người viết tự serialize `filename="..."`. Với filename từ user, vẫn cần kiểm controls, độ dài, cấu trúc tên file và các giả định nghiệp vụ.
+Flask/Werkzeug's `send_file` manages headers through its defined API instead of developers manually serializing `filename="..."`. For user-supplied filenames, still verify controls, length, filename structure, and business assumptions.
 
-Không sử dụng `send_file` để phục vụ một đường dẫn không tin cậy chỉ vì tên file đã được xử lý an toàn cho header.
+Never use `send_file` to serve an untrusted path simply because the display filename was safely handled for the header.
 
-## 22. Java: validator Unicode và header value có kiểu
+## 22. Java: Unicode Validators and Typed Header Values
 
-Ví dụ Java 17 kiểm control code points trước khi thêm custom response header:
+Java 17 example checking control code points before adding a custom response header:
 
 ~~~java
 public final class HeaderInputPolicy {
@@ -804,9 +804,9 @@ public final class HeaderInputPolicy {
 }
 ~~~
 
-Việc lặp trên **code points** giúp biểu diễn chính sách rõ ràng. Một số Unicode supplementary characters là surrogate pairs trong UTF-16; code ở đây không chủ đích từ chối mọi supplementary characters, vì mục tiêu là **control characters**. Nếu header cụ thể chỉ cho phép ASCII ID thì regex `reportId` mới là lớp giới hạn phù hợp.
+Iterating over **code points** expresses the policy cleanly. Some supplementary Unicode characters are surrogate pairs in UTF-16; this code does not intentionally reject all supplementary characters, since the goal is blocking **control characters**. When a specific header only allows an ASCII ID, the `reportId` regex serves as the restricting layer.
 
-### Spring MVC/ResponseEntity
+### Spring MVC / ResponseEntity
 
 ~~~java
 import org.springframework.http.HttpHeaders;
@@ -828,7 +828,7 @@ public class ReportController {
                 .body("Invalid mode");
         }
 
-        // Resource authorization bắt buộc ở service/controller:
+        // Resource authorization mandatory in service/controller:
         // reportAccess.requireCanRead(currentUser(), reportId);
 
         HttpHeaders headers = new HttpHeaders();
@@ -843,11 +843,11 @@ public class ReportController {
 }
 ~~~
 
-Đoạn Java trên chỉ minh họa policy header và cần triển khai **authorization thật**, xử lý validation exceptions thành mã lỗi `400` và xác thực report có tồn tại. Không gọi `HttpHeaders.add(request.getHeaderName(), request.getValue())` với names tùy ý.
+This Java snippet illustrates header policy only and requires real **authorization**, mapping validation exceptions to `400` status codes, and verifying the report exists. Never call `HttpHeaders.add(request.getHeaderName(), request.getValue())` with arbitrary names.
 
-### Content-Disposition builder của Spring
+### Spring's `Content-Disposition` Builder
 
-Trong Spring Framework versions có hỗ trợ API tương ứng:
+In Spring Framework versions supporting the API:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -866,11 +866,11 @@ HttpHeaders headers = new HttpHeaders();
 headers.setContentDisposition(disposition);
 ~~~
 
-Đây là ví dụ builder, không bao gồm phần đọc tài liệu. Nếu dự án sử dụng Spring version khác hoặc các HTTP clients đặc thù, cần kiểm API và serialization thực tế. **Không** ghép tên file chưa kiểm vào `"attachment; filename=..."`.
+This is a builder example, excluding file reading. If the project uses a different Spring version or specialized HTTP clients, test actual APIs and serialization. **Never** concatenate an unchecked filename into `"attachment; filename=..."`.
 
-## 23. Go net/http: kiểm trước khi gọi Header.Set
+## 23. Go `net/http`: Validate Before Calling `Header.Set`
 
-Trong Go, `net/http` có những quy tắc header validation và canonicalization riêng. Ứng dụng vẫn nên có **input policy** rõ:
+In Go, `net/http` has its own header validation and canonicalization rules. Applications should still define an explicit **input policy**:
 
 ~~~go
 package main
@@ -917,7 +917,7 @@ func reportHandler(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    // Kiểm authorization/report ID ở tầng nghiệp vụ.
+    // Check authorization/report ID at the business layer.
     w.Header().Set("X-Export-Mode", approved)
     w.Header().Set("Cache-Control", "private, no-store")
     w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -926,11 +926,11 @@ func reportHandler(w http.ResponseWriter, r *http.Request) {
 }
 ~~~
 
-Không dùng `w.Header().Set(rawName, rawValue)` cho arbitrary names/values do client quyết định. Một Go HTTP server có thể sửa/loại các header values không hợp lệ khi ghi ra wire, nhưng behavior đó không thay thế việc ứng dụng **từ chối input vi phạm schema**.
+Do not use `w.Header().Set(rawName, rawValue)` for arbitrary client-decided names/values. A Go HTTP server may strip/drop invalid header values when writing to the wire, yet that behavior does not replace the application **rejecting schema-violating input**.
 
-## 24. C#/.NET: header APIs và kiểm trường nghiệp vụ
+## 24. C#/.NET: Header APIs and Business Field Validation
 
-Một ASP.NET Core endpoint có thể dùng typed hoặc framework APIs để set headers, nhưng vẫn cần parse dữ liệu thành enum/ID trước:
+An ASP.NET Core endpoint can use typed or framework APIs to set headers, yet still needs to parse inputs into enums/IDs first:
 
 ~~~csharp
 app.MapGet("/api/export-mode", (HttpContext context) =>
@@ -958,18 +958,18 @@ app.MapGet("/api/export-mode", (HttpContext context) =>
 });
 ~~~
 
-Ví dụ trên dùng **exact enum**, do đó không có đường chấp nhận CR/LF hoặc các control chars khác. Thực tế triển khai phải kết hợp authentication/authorization nếu endpoint trả dữ liệu riêng, không dùng `Headers["..."] = requestString` tùy ý. API và cách validation ở framework/runtime cụ thể vẫn phải được kiểm thử với phiên bản đang dùng.
+This example uses an **exact enum**, leaving no path to accept CR/LF or other control chars. Production implementations must pair this with authentication/authorization when endpoints return private data, never assigning `Headers["..."] = requestString` arbitrarily. Exact framework/runtime APIs and validation behavior must still be tested on your deployed version.
 
-## 25. Không đưa arbitrary user text vào response headers nếu không cần
+## 25. Do Not Put Arbitrary User Text into Response Headers Unnecessarily
 
-Một API muốn trả tên hiển thị của người dùng có thể không cần custom header:
+An API returning a user's display name may not need a custom header at all:
 
 ~~~javascript
-// Không khuyến nghị nếu displayName là arbitrary Unicode text:
+// Not recommended when displayName is arbitrary Unicode text:
 res.setHeader("X-Display-Name", profile.displayName);
 ~~~
 
-Thay bằng JSON body:
+Use a JSON body instead:
 
 ~~~javascript
 res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -979,56 +979,56 @@ res.json({
 });
 ~~~
 
-JSON response có cơ chế serialization riêng và có thể chứa Unicode/newlines theo quy tắc JSON. Tuy nhiên nó **không tự chống XSS** nếu frontend đem `displayName` gán vào `innerHTML`; ở giao diện text nên dùng `textContent` hoặc framework escaping.
+JSON responses have their own serialization and can carry Unicode/newlines per JSON rules. Still, that **does not prevent XSS** if the frontend assigns `displayName` to `innerHTML`; in the UI, use `textContent` or framework escaping.
 
-Đặt dữ liệu vào body đúng kiểu sẽ giảm yêu cầu mã hóa field-specific headers và tránh phải “nhét mọi văn bản” vào một single-line transport field.
+Placing data into a properly typed body reduces the need for field-specific header encoding and avoids cramming arbitrary text into a single-line transport field.
 
-### Nếu cần truyền metadata trong header
+### If Metadata Must Travel in Headers
 
-Hãy cân nhắc một **opaque ID** hoặc enum theo schema:
+Consider an **opaque ID** or schema-bound enum:
 
 ~~~text
 X-Report-Id: report_42
 X-Export-Mode: summary
 ~~~
 
-Không cố encode toàn bộ tên người dùng chứa dấu xuống dòng vào một custom header nếu giao thức/application contract không định nghĩa cách biểu diễn an toàn.
+Do not try to encode entire usernames containing line breaks into a custom header when the protocol/application contract does not define a safe representation.
 
-## 26. Email header injection: nguyên tắc tương tự, giao thức khác
+## 26. Email Header Injection: Same Principle, Different Protocol
 
-Trong email, các field như `Subject`, `To`, `Cc` cũng có cú pháp header và newline có vai trò đặc biệt. Nếu ứng dụng tự nối user-provided subject/recipient vào raw SMTP message, dữ liệu có thể trở thành **email header injection** nếu không dùng API phù hợp.
+In email, fields like `Subject`, `To`, and `Cc` also have header syntax where newlines play a special role. If an application manually concatenates a user-provided subject/recipient into a raw SMTP message, data can become **email header injection** unless proper APIs are used.
 
-Nhưng HTTP headers và email headers **không giống hệt grammar**:
+However, HTTP headers and email headers **do not share identical grammar**:
 
-- Email hỗ trợ folding và encoded-word theo các RFC mail headers.
-- Một địa chỉ email phải được validate theo **mailbox/address grammar**, không chỉ reject CRLF.
-- Một email subject Unicode cần được mail library encode, không dùng HTTP `Content-Disposition` encoder.
-- `From`/`To`/`Bcc` có ngữ nghĩa quyền gửi và chính sách chống spoofing riêng.
+- Email supports folding and encoded-words per mail header RFCs.
+- Email addresses must be validated against **mailbox/address grammar**, not merely rejecting CRLF.
+- Unicode email subjects must be encoded by a mail library, not an HTTP `Content-Disposition` encoder.
+- `From`/`To`/`Bcc` have sender-authority semantics and anti-spoofing policies.
 
-Hãy dùng email message/SMTP library có builder phù hợp và validation ở boundary. Không dùng `subject.replace("\n", "")` rồi tự nối raw header lines.
+Use an email message/SMTP library with proper builders and boundary validation. Never write `subject.replace("\n", "")` and manually concatenate raw header lines.
 
-Điểm được tái sử dụng là **ngăn dữ liệu tùy ý điều khiển cú pháp header**, nhưng cách serialize là **theo giao thức đích**.
+The reusable principle is **preventing arbitrary data from controlling header syntax**, while serialization matches the **target protocol**.
 
-## 27. Log injection và cảnh báo khi ghi dữ liệu bị từ chối
+## 27. Log Injection and Alerts When Logging Rejected Data
 
-Nếu một request chứa CRLF và ứng dụng ghi nguyên:
+If a request contains CRLF and the application logs it verbatim:
 
 ~~~javascript
-// SAI: giá trị chưa tin cậy có thể tạo dòng log giả.
+// WRONG: untrusted value can create forged log lines.
 console.warn("Invalid header value: " + rawValue);
 ~~~
 
-Ký tự newline trong `rawValue` có thể làm bản ghi log dạng plain text bị tách thành nhiều dòng. Điều đó không tự là HTTP response splitting, nhưng là **log forging/log injection**, có thể gây nhầm lẫn khi điều tra.
+Newline characters in `rawValue` can split a plain-text log record into multiple lines. That is not HTTP response splitting itself, yet it is **log forging/log injection**, causing confusion during investigations.
 
-Các hướng phù hợp:
+Appropriate practices:
 
-- Log theo **structured fields** với encoder/formatter được duy trì.
-- Ghi field name, error category, request ID và user/tenant ID đã kiểm.
-- Không log raw header value chứa secret, token hoặc dữ liệu cá nhân.
-- Nếu bắt buộc lưu giá trị để điều tra, biểu diễn control code points dưới dạng **escaped visible text** trong kênh log giới hạn truy cập.
-- Giới hạn kích thước log field và tổng log volume; một attacker không được tạo log vô hạn chỉ bằng invalid input.
+- Log **structured fields** with a maintained encoder/formatter.
+- Record field name, error category, request ID, and verified user/tenant ID.
+- Never log raw header values containing secrets, tokens, or personal data.
+- If storing the value is mandatory for investigation, represent control code points as **visible escaped text** in an access-restricted log channel.
+- Limit log field size and total log volume; an attacker must not generate unbounded logs simply by sending invalid input.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 logger.warn({
@@ -1039,29 +1039,29 @@ logger.warn({
 });
 ~~~
 
-`logger` là structured logging API giả định. Một logger chỉ gắn `{key: value}` nhưng output cuối là plain-text interpolation không escape vẫn có thể có lỗi; cần xác minh **formatter và sink thực**.
+`logger` is a hypothetical structured logging API. A logger that accepts `{key: value}` yet writes unescaped plain-text interpolation at the end can still be flawed; verify the **actual formatter and sink**.
 
-## 28. Control characters trong HTML, CSV và body: bảo vệ khác header
+## 28. Control Characters in HTML, CSV, and Bodies: Different Defenses from Headers
 
-Không cần **xóa toàn bộ newline khỏi mọi nội dung người dùng** chỉ vì HTTP header phải một dòng. Một trường `comment.body` hoặc `message.text` có thể hợp lệ nếu chứa nhiều dòng. Phân biệt:
+Do not **strip all newlines from every user input** just because HTTP headers must be single-line. Fields like `comment.body` or `message.text` may validly contain multiple lines. Distinguish:
 
-| Dữ liệu đích | Newline có thể hợp lệ? | Bảo vệ chính |
+| Target Data | Can Newlines Be Valid? | Primary Defense |
 |---|---|---|
-| Custom header value dạng ID | Không, theo policy strict | Reject + regex/enum |
-| URL redirect target | Không cho controls; URL policy riêng | Route allowlist, URL parser |
-| Content-Disposition filename | Không, kèm name/parameter grammar | Reject + header builder |
-| JSON body `message` | Có thể, theo schema | JSON serializer + DOM text API khi hiển thị |
-| HTML text | Có thể | Contextual HTML encoding hoặc `textContent` |
-| CSV cell | Có thể nhưng cần chính sách CSV/formula | CSV serializer, spreadsheet formula injection defense |
-| Plain-text log entry | Thường phải kiểm/escape để chống giả log | Structured logging |
-| Email body | Có thể | Mail library, body encoding |
-| Email header | Chịu grammar riêng | Email header builder |
+| ID-style custom header value | No, under strict policy | Reject + regex/enum |
+| URL redirect target | No controls; separate URL policy | Route allowlist, URL parser |
+| `Content-Disposition` filename | No, plus name/parameter grammar | Reject + header builder |
+| JSON body `message` | Possibly, per schema | JSON serializer + DOM text API when displayed |
+| HTML text | Possibly | Contextual HTML encoding or `textContent` |
+| CSV cell | Possibly, but needs CSV/formula policy | CSV serializer, spreadsheet formula injection defense |
+| Plain-text log entry | Usually checked/escaped to stop log forging | Structured logging |
+| Email body | Possibly | Mail library, body encoding |
+| Email header | Follows separate grammar | Email header builder |
 
-**Đừng lấy rule của header áp đặt vô điều kiện cho mọi trường văn bản.** Validation tốt là **theo kiểu và nơi dữ liệu được sử dụng**, thay vì “cấm ký tự lạ” trên toàn ứng dụng.
+**Never unconditionally impose header rules on every text field.** Good validation is **by type and where data is used**, rather than "banning weird characters" app-wide.
 
-## 29. Unit tests Node.js: reject controls, giữ nguyên dữ liệu hợp lệ
+## 29. Node.js Unit Tests: Reject Controls, Preserve Valid Data
 
-Các bài test dưới đây sử dụng `node:test` và `node:assert/strict`, giả định những hàm `assertSingleLineValue`, `parseReportId`, `parseExportMode`, `approvedNextRoute` đã được export/import từ module ứng dụng.
+The tests below use `node:test` and `node:assert/strict`, assuming `assertSingleLineValue`, `parseReportId`, `parseExportMode`, and `approvedNextRoute` are exported/imported from the application module.
 
 ~~~javascript
 import test from "node:test";
@@ -1152,15 +1152,15 @@ test("export mode and route keys are exact allowlists", () => {
 });
 ~~~
 
-Test kiểm **policy trên chuỗi đã tạo**. Không cần và không nên dùng các payload đánh cắp session hoặc tác động tới tài nguyên thật; chỉ dùng ví dụ `X-Demo-Injected` để chứng minh ranh giới header.
+Tests verify **policy on constructed strings**. Never use payloads that steal sessions or affect real resources; use only examples like `X-Demo-Injected` to verify header boundaries.
 
-### Điểm đáng lưu ý
+### Important Note
 
-`assertSingleLineValue("Tên báo cáo")` có thể **đậu** vì đây là chuỗi Unicode không chứa control chars. Điều đó **không có nghĩa** có thể đưa chuỗi này vào mọi raw HTTP header. Một custom header chỉ cho ASCII có thể cần validator riêng; với filename, dùng `Content-Disposition` builder.
+`assertSingleLineValue("Tên báo cáo")` may **pass** because it is a Unicode string without control chars. That **does not mean** this string can be placed into any raw HTTP header. An ASCII-only custom header needs its own validator; for filenames, use a `Content-Disposition` builder.
 
-## 30. Kiểm thử decode: literal escape và control character là hai dữ liệu khác nhau
+## 30. Testing Decoding: Literal Escapes and Control Characters Are Two Different Data Forms
 
-Unit test cần thể hiện rõ **giá trị trước/sau decode**:
+Unit tests must clearly distinguish **pre-decode vs. post-decode values**:
 
 ~~~javascript
 import test from "node:test";
@@ -1180,13 +1180,13 @@ test("URL parser decodes percent-encoded CRLF", () => {
 test("literal percent signs are not CRLF by themselves", () => {
   const raw = "a%0D%0Ab";
 
-  // Chỉ là một string gồm ký tự in được tại thời điểm này.
+  // Merely a string of printable characters at this stage.
   assert.equal(
     assertSingleLineValue(raw, "sample"),
     raw
   );
 
-  // Nếu một bước sau giải mã, phải validate giá trị mới.
+  // If a later step decodes it, the new value must be validated.
   const decoded = decodeURIComponent(raw);
   assert.throws(
     () => assertSingleLineValue(decoded, "sample")
@@ -1210,17 +1210,17 @@ test("literal backslash-r and backslash-n are not line breaks", () => {
 });
 ~~~
 
-Đây là chỗ dễ xảy ra lỗi do **double decoding**. Một tầng kiểm soát có thể chỉ thấy `%0D%0A`, trong khi code dùng giá trị sau một vòng `decodeURIComponent`. Bài test nên phản ánh **đúng pipeline thực tế**, không chỉ một phép decode đơn lẻ được viết trong test.
+This is where **double decoding** bugs easily arise. One control layer might see only `%0D%0A`, while code uses the value after a `decodeURIComponent` pass. Tests should mirror the **real production pipeline**, not just a single decode written in isolation.
 
-### Có nên từ chối luôn chuỗi `%0D`?
+### Should `%0D` Strings Always Be Rejected?
 
-Nếu schema là **report ID** thì ký tự `%` không nằm trong allowlist và bị từ chối, dù nó chưa được decode. Nếu schema là một đoạn văn bản có ký hiệu phần trăm, việc từ chối mọi chuỗi `%0D` chỉ vì “có vẻ nguy hiểm” có thể không đúng nghiệp vụ.
+If the schema is a **report ID**, `%` is not in the allowlist and gets rejected even before decoding. If the schema is a text snippet allowing percent signs, rejecting every `%0D` string merely because it "looks suspicious" may break legitimate business cases.
 
-Quy tắc tốt hơn là **đừng decode thêm sau validation**, và validate trên **giá trị cuối cùng** đưa vào header.
+The better rule is **never decode again after validation**, and validate on the **final value** entering the header.
 
-## 31. Unit tests Python: control characters và grammar của ID
+## 31. Python Unit Tests: Control Characters and ID Grammar
 
-Ví dụ dùng `unittest`, giả định các hàm ở mục 20 đã được import vào test:
+Example using `unittest`, assuming functions from Section 20 are imported into the test:
 
 ~~~python
 import unittest
@@ -1279,30 +1279,30 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Các tests này xác minh validator, không xác minh HTTP serializer hoặc proxy. Một test tích hợp vẫn cần thiết để chứng minh **không có extra response headers** trong pipeline thực.
+These tests verify the validator, not the HTTP serializer or proxy. An integration test is still needed to prove **no extra response headers** appear in the real pipeline.
 
-## 32. Integration test: từ request tới HTTP response
+## 32. Integration Test: From Request to HTTP Response
 
-Đối với HTTP/1.1, một test end-to-end hợp lý là:
+For HTTP/1.1, a reasonable end-to-end test is:
 
 ~~~text
-Request với query param đã URL-encode CRLF
-  -> framework decode query
+Request with query param containing URL-encoded CRLF
+  -> framework decodes query
   -> application validation
-  -> trả 400, không set header từ input
-  -> browser/http client nhận một response hợp lệ
-  -> không xuất hiện header "X-Demo-Injected"
+  -> returns 400, sets no header from input
+  -> browser/HTTP client receives a valid response
+  -> no "X-Demo-Injected" header appears
 ~~~
 
-Ví dụ self-contained với Node.js `node:http` và `fetch` (Node version có hỗ trợ global `fetch`):
+Self-contained example with Node.js `node:http` and `fetch` (Node versions supporting global `fetch`):
 
 ~~~javascript
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
-// Ví dụ này sử dụng assertSingleLineValue của mục 11.
-// Cần import/khai báo nó trong test module.
+// This example uses assertSingleLineValue from Section 11.
+// Import/declare it in the test module.
 
 test("invalid control chars never become response headers", async () => {
   const server = createServer((req, res) => {
@@ -1344,152 +1344,152 @@ test("invalid control chars never become response headers", async () => {
 });
 ~~~
 
-Đây là test của một **server đơn giản có validator**. Với ứng dụng thật, gửi cùng case tới **endpoint thực**, qua môi trường staging có cấu hình reverse proxy/CDN tương đồng, và kiểm cả đường sử dụng dữ liệu đã lưu. Một test dùng `fetch` sẽ không cho thấy mọi chi tiết raw wire bytes; nếu cần xác minh parser ambiguity ở HTTP/1.x, hãy dùng kiểm thử wire-level được phê duyệt trong môi trường cô lập.
+This tests a **simple server with a validator**. In a real app, send the same cases to **real endpoints** through a staging environment configured similarly to production reverse proxies/CDNs, and also test paths consuming stored data. A test using `fetch` will not reveal every raw wire byte detail; if verifying HTTP/1.x parser ambiguity, use authorized wire-level testing in an isolated environment.
 
-### Không kiểm trên production bằng cách gửi payload nguy hiểm
+### Do Not Test Production by Sending Dangerous Payloads
 
-Để kiểm tra một lỗi thiết kế, dùng các giá trị marker vô hại như `X-Demo-Injected: yes` và một server/fixture do nhóm sở hữu. Tránh thử trên endpoint thực chứa tài khoản hoặc dữ liệu nhạy cảm nếu chưa có ủy quyền kiểm thử.
+To test a design flaw, use harmless marker values like `X-Demo-Injected: yes` and a team-owned server/fixture. Avoid testing real endpoints holding sensitive accounts or data unless authorized for testing.
 
-## 33. Kiểm thử framework và nhiều hop
+## 33. Testing Frameworks and Multiple Hops
 
-Một giá trị có thể được hệ thống từ chối ở một API nhưng lại được consumer khác dùng:
+A value might be rejected at one API yet still consumed elsewhere:
 
 ~~~text
 HTTP POST /documents
   -> database
-  -> worker xuất PDF
-  -> service sinh Content-Disposition
-  -> gateway đổi HTTP/2 thành HTTP/1.1
+  -> PDF export worker
+  -> Content-Disposition generation service
+  -> gateway translates HTTP/2 to HTTP/1.1
   -> browser
 ~~~
 
-Kiểm thử nên bao phủ:
+Testing should cover:
 
-1. **Đường ghi mới:** input điều khiển có bị từ chối trước khi lưu nếu schema không cho phép?
-2. **Dữ liệu cũ:** tên file trong database chứa CR/LF từ trước có được kiểm lại ở đường download?
-3. **Queue/job:** thông điệp từ third-party có bị kiểm trước khi tạo header?
-4. **Proxy/caching:** header set ở backend có bị thay đổi hoặc duplicate ở gateway không?
-5. **Client:** download filename, redirect và cookies có được hiển thị/xử lý đúng không?
-6. **Lỗi:** khi input bị từ chối, có header nào đã được set trước đó chứa dữ liệu không an toàn không?
-7. **Log:** có bị tách dòng hoặc lộ raw control characters khi ghi lý do từ chối không?
-8. **HTTP versions:** chạy các cấu hình HTTP/1.1 và HTTP/2/3 mà sản phẩm hỗ trợ, kể cả downgrade hops.
+1. **New writes:** are control inputs rejected before storage if schema disallows them?
+2. **Legacy data:** are pre-existing filenames in the database containing CR/LF re-checked on download?
+3. **Queues/jobs:** are messages from third parties checked before generating headers?
+4. **Proxies/caching:** are backend-set headers altered or duplicated at the gateway?
+5. **Clients:** are download filenames, redirects, and cookies rendered/handled properly?
+6. **Errors:** when input is rejected, did any previously set header already contain unsafe data?
+7. **Logs:** are lines split or raw control characters leaked when logging rejection reasons?
+8. **HTTP versions:** run across all HTTP/1.1 and HTTP/2/3 configurations supported by the product, including downgrade hops.
 
-### Công cụ quan sát phù hợp
+### Appropriate Observation Tools
 
-- Unit tests ở validators và field serializers.
-- Integration tests ở HTTP framework với `supertest`, Flask test client, Spring MockMvc hoặc Go `httptest`.
-- Raw HTTP/1.x framing tests trong lab khi cần xác minh message boundary; công cụ phải được dùng trong phạm vi được phép.
-- Proxy access logs, tracing và response header snapshots.
-- Test cases trên dữ liệu được lưu, file names, redirect targets và request headers được phản chiếu.
+- Unit tests on validators and field serializers.
+- HTTP framework integration tests via `supertest`, Flask test client, Spring `MockMvc`, or Go `httptest`.
+- Raw HTTP/1.x framing tests in a lab when verifying message boundaries; tools must stay within authorized scope.
+- Proxy access logs, tracing, and response header snapshots.
+- Test cases on stored data, filenames, redirect targets, and reflected request headers.
 
-Không kết luận “không có CRLF injection” chỉ vì `curl -I` cho một request đơn lẻ không hiện header lạ. Kết quả còn phụ thuộc decode pipeline và đường xử lý cụ thể.
+Do not conclude "no CRLF injection exists" just because `curl -I` on a single request showed no unexpected header. Outcomes also depend on the decode pipeline and specific processing paths.
 
-## 34. Ma trận kiểm thử Reject control characters
+## 34. Reject Control Characters Test Matrix
 
-| ID | Đầu vào/điều kiện | Kỳ vọng |
+| ID | Input / Condition | Expectation |
 |---|---|---|
-| RC-01 | `"report-42"` | Giá trị ASCII đúng schema được chấp nhận |
-| RC-02 | `"a\\r\\nb"` với **CR/LF thực** sau JSON decode | Từ chối |
-| RC-03 | `"a\\rb"` | Từ chối CR đứng riêng |
-| RC-04 | `"a\\nb"` | Từ chối LF đứng riêng |
-| RC-05 | String chứa `U+0000` | Từ chối NUL |
-| RC-06 | String chứa `U+0009` | Từ chối HTAB theo policy strict |
-| RC-07 | `U+000B` / `U+000C` | Từ chối VT/FF |
-| RC-08 | `U+007F` | Từ chối DEL |
-| RC-09 | `U+0085` | Từ chối C1 NEL |
-| RC-10 | `U+2028` hoặc `U+2029` | Từ chối theo single-line contract |
-| RC-11 | Literal `"%0D%0A"` chưa decode | Chưa phải CR/LF; field-specific allowlist quyết định |
-| RC-12 | URL-encoded `%0D%0A` qua query parser | Từ chối giá trị **sau decode** |
-| RC-13 | Double-encoded `%250D%250A` | Không decode lại sau validation; test downstream |
-| RC-14 | Literal hai ký tự `\\n` | Không nhầm với LF thực; schema quyết định |
-| RC-15 | JSON `\\u000D\\u000A` | JSON parse thành CRLF, từ chối |
-| RC-16 | Chuỗi rỗng | Từ chối nếu field bắt buộc |
-| RC-17 | `null`, object, array | Từ chối kiểu sai |
-| RC-18 | Chuỗi vượt max length | Từ chối |
-| RC-19 | Opaque ID chứa Unicode có dấu | Từ chối nếu ID chỉ cho ASCII |
-| RC-20 | Tên hiển thị Unicode trong JSON body | Chấp nhận theo text schema; không tự đưa vào raw header |
-| RC-21 | Custom header name từ request | Không được quyền chọn tên header |
-| RC-22 | `Location` chứa URL ngoài allowlist | Từ chối dù không chứa controls |
-| RC-23 | Route key `"constructor"` | Không cho lookup prototype/unknown key |
-| RC-24 | Filename có CR/LF | Từ chối trước `Content-Disposition` builder |
-| RC-25 | Filename có dấu nháy/Unicode hợp lệ | Dùng builder chuẩn, kiểm browser behavior |
-| RC-26 | Filename chứa path separators | Từ chối hoặc xử lý qua schema an toàn riêng |
-| RC-27 | Cookie value từ client | Không được tự viết `Set-Cookie` raw |
-| RC-28 | Correlation ID từ inbound header | Kiểm opaque ID format trước khi phản chiếu |
-| RC-29 | Data đã lưu từ phiên bản cũ có LF | Revalidate tại download/job |
-| RC-30 | Lỗi xảy ra sau khi set một header không an toàn | Test xác nhận validation diễn ra **trước** |
-| RC-31 | Header invalid trong HTTP/2/3 | App vẫn reject theo contract |
-| RC-32 | Proxy downgrade HTTP/2 → HTTP/1.1 | Không sinh extra headers/wire ambiguity |
-| RC-33 | Log chứa control chars | Formatter không tạo fake log entries |
-| RC-34 | Security header `CSP`/CORS có giá trị user-controlled | Chính sách ứng dụng không cho raw input điều khiển |
-| RC-35 | Người dùng không có quyền report | Từ chối resource dù `reportId` hợp lệ |
+| RC-01 | `"report-42"` | Schema-compliant ASCII value accepted |
+| RC-02 | `"a\\r\\nb"` with **actual CR/LF** after JSON decode | Rejected |
+| RC-03 | `"a\\rb"` | Lone CR rejected |
+| RC-04 | `"a\\nb"` | Lone LF rejected |
+| RC-05 | String containing `U+0000` | NUL rejected |
+| RC-06 | String containing `U+0009` | HTAB rejected per strict policy |
+| RC-07 | `U+000B` / `U+000C` | VT/FF rejected |
+| RC-08 | `U+007F` | DEL rejected |
+| RC-09 | `U+0085` | C1 NEL rejected |
+| RC-10 | `U+2028` or `U+2029` | Rejected per single-line contract |
+| RC-11 | Undecoded literal `"%0D%0A"` | Not yet CR/LF; field-specific allowlist decides |
+| RC-12 | URL-encoded `%0D%0A` via query parser | Rejected on **post-decode** value |
+| RC-13 | Double-encoded `%250D%250A` | Not re-decoded after validation; test downstream |
+| RC-14 | Two literal characters `\\n` | Not confused with actual LF; schema decides |
+| RC-15 | JSON `\\u000D\\u000A` | JSON parses to CRLF, rejected |
+| RC-16 | Empty string | Rejected if field is required |
+| RC-17 | `null`, object, array | Wrong type rejected |
+| RC-18 | String exceeding max length | Rejected |
+| RC-19 | Opaque ID containing accented Unicode | Rejected if ID allows only ASCII |
+| RC-20 | Unicode display name in JSON body | Accepted per text schema; never put raw into headers |
+| RC-21 | Custom header name from request | Not granted authority to choose header names |
+| RC-22 | `Location` with out-of-allowlist URL | Rejected even without controls |
+| RC-23 | Route key `"constructor"` | Prototype/unknown key lookup prevented |
+| RC-24 | Filename with CR/LF | Rejected before `Content-Disposition` builder |
+| RC-25 | Filename with valid quotes/Unicode | Standard builder used, browser behavior checked |
+| RC-26 | Filename with path separators | Rejected or handled via separate safe schema |
+| RC-27 | Cookie value from client | Never write raw `Set-Cookie` |
+| RC-28 | Correlation ID from inbound header | Opaque ID format verified before reflecting |
+| RC-29 | Legacy stored DB data containing LF | Re-validated at download/job |
+| RC-30 | Error occurs after setting an unsafe header | Test confirms validation runs **first** |
+| RC-31 | Invalid header in HTTP/2/3 | App still rejects per contract |
+| RC-32 | Proxy downgrade HTTP/2 → HTTP/1.1 | No extra headers/wire ambiguity emitted |
+| RC-33 | Logs containing control chars | Formatter creates no fake log entries |
+| RC-34 | Security header `CSP`/CORS with user-controlled value | App policy blocks raw input control |
+| RC-35 | User lacks permission for report | Resource denied even when `reportId` is valid |
 
-### Assertions bắt buộc cho kiểm thử tích hợp
+### Mandatory Assertions for Integration Tests
 
-- **Header names** ở response chỉ thuộc danh mục dự kiến, không có header do dữ liệu tạo.
-- Header value được framework serialize đúng contract, không chứa CR/LF đầu vào.
-- Với invalid input, response không vô tình phản chiếu lại input vào header lỗi, `Location` hoặc cookie.
-- Không có log entry giả và không lộ secret trong error response.
-- Nếu có cache/proxy, response không bị cache khi user data không được phép được chia sẻ.
-- Resource authorization được kiểm theo user/tenant ở cả đường ghi và đường đọc.
+- **Header names** on the response belong strictly to the expected list; no data-created headers exist.
+- Header values are serialized by the framework per contract, containing no input CR/LF.
+- On invalid input, the response does not accidentally reflect input into an error header, `Location`, or cookie.
+- No fake log entries appear and no secrets leak in error responses.
+- With caches/proxies, responses are not cached when private user data must not be shared.
+- Resource authorization is checked per user/tenant on both write and read paths.
 
-## 35. Các phản mẫu và cách thay thế
+## 35. Anti-Patterns and Replacements
 
-| Phản mẫu | Vấn đề | Cách thay |
+| Anti-Pattern | Problem | Replacement |
 |---|---|---|
-| `header = "X: " + raw + "\\r\\n"` | Dữ liệu tham gia cấu trúc header lines | Framework header API với value đã validate |
-| `res.setHeader(userName, userValue)` | User chọn header name và value | Tên cố định hoặc allowlist chính xác |
-| `raw.replace("\\r", "").replace("\\n", "")` | Silently strip, thiếu controls khác | Reject toàn bộ giá trị sai hợp đồng |
-| Chỉ tìm `"%0d%0a"` | Không kiểm chuỗi sau decode | Parse chuẩn rồi validate |
-| Tự `decodeURIComponent` sau validation | Có thể sinh CRLF muộn | Không double decode; revalidate nếu có transform |
-| Đưa mọi tên Unicode vào raw header | Vấn đề serializer/field grammar | JSON body hoặc header builder |
-| `redirect(req.query.next)` | Open redirect và input typing | Logical route enum, URL policy |
+| `header = "X: " + raw + "\\r\\n"` | Data enters header line structure | Framework header API with validated value |
+| `res.setHeader(userName, userValue)` | User picks header name and value | Fixed name or exact allowlist |
+| `raw.replace("\\r", "").replace("\\n", "")` | Silent strip, misses other controls | Reject all out-of-contract values |
+| Search only for `"%0d%0a"` | Misses post-decode string | Standard parse then validate |
+| Call `decodeURIComponent` after validation | Can produce CRLF late | No double decode; re-validate on transforms |
+| Put any Unicode name into raw headers | Serializer/field grammar issues | JSON body or header builder |
+| `redirect(req.query.next)` | Open redirect and input typing | Logical route enum, URL policy |
 | `filename="' + title + '"` | Quoting/Unicode/header grammar | `Content-Disposition` builder |
-| Dùng `send_file` với raw path | Path traversal/file disclosure | Resource ID + authorization |
-| `Set-Cookie: session=` + client value | Cookie/header injection, session fixation | Session API, token server-generated |
-| Phản chiếu `Origin` tùy ý | CORS policy lỗi dù không có CRLF | Origin allowlist + CORS middleware |
-| Chỉ tin Node/Django sẽ ném lỗi | Lỗi 500/khác biệt stack | Validation ở boundary + framework safeguard |
-| Từ chối trên POST nhưng không kiểm dữ liệu DB cũ | Second-order header injection | Revalidate ở mọi header sink |
-| Log raw giá trị bị từ chối | Log forging hoặc lộ token | Structured logging an toàn |
-| Cấm newline trên mọi form | Làm hỏng textarea/email body hợp lệ | Validation theo field và sink |
-| Chỉ kiểm response HTTP/1.1 đơn hop | Bỏ proxy/gateway, downgrade | Test pipeline/version thực tế |
+| Use `send_file` with raw path | Path traversal/file disclosure | Resource ID + authorization |
+| `Set-Cookie: session=` + client value | Cookie/header injection, session fixation | Session API, server-generated token |
+| Reflect `Origin` arbitrarily | Flawed CORS policy even without CRLF | Origin allowlist + CORS middleware |
+| Rely solely on Node/Django throwing | 500 errors / stack differences | Boundary validation + framework safeguard |
+| Reject on POST without checking old DB data | Second-order header injection | Re-validate at every header sink |
+| Log raw rejected values | Log forging or token exposure | Safe structured logging |
+| Ban newlines on every form | Breaks valid textarea/email bodies | Validate per field and sink |
+| Test only single-hop HTTP/1.1 responses | Misses proxies/gateways, downgrades | Test real pipeline/versions |
 
-## 36. Checklist code review dành cho Header và CRLF
+## 36. Code Review Checklist for Headers and CRLF
 
-1. **Nguồn:** mọi giá trị dùng để set header đến từ đâu — request, query, body, file metadata, database, queue, webhook hay AI output?
-2. Có đường nào tự viết HTTP response lines hoặc nối header strings không?
-3. Có chỗ nào gọi `setHeader`, `Header.Set`, `HttpHeaders.set`, `response.headers[` với tên từ user không?
-4. Với mỗi custom header, **field-specific grammar** có được định nghĩa không?
-5. Với dữ liệu một dòng, có reject CR, LF, NUL, HTAB, DEL và các controls khác theo hợp đồng không?
-6. Có phân biệt quy tắc strict của ứng dụng với syntax RFC (đặc biệt HTAB, obs-text) không?
-7. Input được parse/decode một lần đúng giao thức trước validation chứ?
-8. Có utility nào decode/normalize giá trị **sau validation** rồi đưa vào header không?
-9. URL `%0D%0A` có được kiểm sau khi query parser decode không?
-10. Literal `\\r\\n` có bị nhầm với CRLF thực không?
-11. Unicode normalization có được áp dụng thống nhất và kiểm lại trên giá trị cuối không?
-12. Có tránh silent strip/split controls chỉ để qua validation không?
-13. Redirect `Location` có route key/URL allowlist, không chỉ chặn CRLF không?
-14. Download filename có được kiểm controls, path components, độ dài và qua field builder không?
-15. Có tránh dùng file name như filesystem path không?
-16. Cookie/session headers có được tạo qua cookie API và server-managed tokens không?
-17. Security headers (CSP/CORS/cache) có nằm trong quyền quyết định của backend không?
-18. Có phản chiếu request header như `X-Request-Id` mà chưa kiểm format không?
-19. Framework/server đã có header validation như **lớp bổ sung**, không phải lớp duy nhất, đúng không?
-20. Với các shared services, có kiểm config proxy/CDN/HTTP versions và header normalization không?
-21. Có nguy cơ HTTP/2/3 downgrade sang HTTP/1.1 qua proxy cần kiểm không?
-22. Dữ liệu từ DB/cache/queue trước khi tạo header có được kiểm lại không?
-23. Lỗi validation có được trả dưới dạng response có header hằng, không mang raw input không?
-24. Logging có escape/structure controls và không lộ secret không?
-25. Unit tests có kiểm CR, LF đơn lẻ, CRLF, NUL, tab, DEL, C1, LS/PS và kiểu sai không?
-26. Tests có kiểm percent-encoded, double-encoded, JSON-escaped và literal backslashes không?
-27. Test HTTP tích hợp có xác nhận **không xuất hiện extra headers**, không chỉ mã `400` không?
-28. Có kiểm authorization/tenant/resource độc lập với header schema không?
-29. Nếu một field cần text nhiều dòng, nó có được đặt trong body thay vì nhồi vào header không?
-30. Có dấu hiệu dùng một hàm “sanitize mọi thứ” thay vì xử lý theo từng grammar không?
+1. **Sources:** where does every header-setting value originate — request, query, body, file metadata, database, queue, webhook, or AI output?
+2. Is there any path manually writing HTTP response lines or concatenating header strings?
+3. Are `setHeader`, `Header.Set`, `HttpHeaders.set`, or `response.headers[` called anywhere with a user-supplied name?
+4. For every custom header, is a **field-specific grammar** defined?
+5. For single-line data, are CR, LF, NUL, HTAB, DEL, and other controls rejected per contract?
+6. Is the application's strict rule clearly distinguished from RFC syntax (especially HTAB and `obs-text`)?
+7. Is input parsed/decoded once per protocol before validation?
+8. Does any utility decode/normalize values **after validation** before placing them into headers?
+9. Is URL `%0D%0A` checked after the query parser decodes it?
+10. Are literal `\\r\\n` strings distinguished from actual CRLF?
+11. Is Unicode normalization applied consistently and re-checked on the final value?
+12. Are silent control stripping/splitting tricks avoided when trying to pass validation?
+13. Does redirect `Location` enforce a route key/URL allowlist rather than only blocking CRLF?
+14. Are download filenames checked for controls, path components, and length, and passed through a field builder?
+15. Are filenames prevented from becoming filesystem paths?
+16. Are cookie/session headers generated via cookie APIs and server-managed tokens?
+17. Are security headers (CSP/CORS/cache) exclusively under backend control?
+18. Are request headers like `X-Request-Id` reflected without format checks?
+19. Is framework/server header validation treated as a **supplemental layer**, not the sole defense?
+20. For shared services, are proxy/CDN/HTTP versions and header normalization configs verified?
+21. Are HTTP/2/3-to-HTTP/1.1 proxy downgrade risks tested?
+22. Is data from DBs/caches/queues re-validated before creating headers?
+23. Are validation errors returned in responses with constant headers, carrying no raw input?
+24. Does logging escape/structure controls and avoid leaking secrets?
+25. Do unit tests cover CR, lone LF, CRLF, NUL, tab, DEL, C1, LS/PS, and wrong types?
+26. Do tests cover percent-encoded, double-encoded, JSON-escaped, and literal backslash cases?
+27. Do HTTP integration tests assert **no extra headers appear**, rather than only checking `400` status?
+28. Are authorization/tenant/resource checks verified independently of header schemas?
+29. When a field requires multiline text, is it placed in the body instead of stuffed into a header?
+30. Are there signs of using a single "sanitize everything" function instead of per-grammar handling?
 
-## 37. Bài tập tình huống: báo cáo tải xuống trong nền tảng nhiều tenant
+## 37. Case Exercise: Report Downloads in a Multi-Tenant Platform
 
-Một nền tảng báo cáo có ba endpoint:
+A reporting platform has three endpoints:
 
 ~~~text
 POST /reports
@@ -1497,17 +1497,17 @@ GET  /reports/{id}/download?format=pdf
 POST /continue
 ~~~
 
-Người dùng có thể nhập:
+Users can supply:
 
-- `report.title` — văn bản Unicode hiển thị trên giao diện.
-- `reportId` — opaque ID do server cấp.
-- `format` — chỉ `pdf` hoặc `csv`.
-- `next` — một route key sau khi xác nhận.
+- `report.title` — Unicode text displayed in the UI.
+- `reportId` — server-issued opaque ID.
+- `format` — only `pdf` or `csv`.
+- `next` — a post-confirmation route key.
 
-Nhóm phát triển hiện đang:
+The development team currently does:
 
 ~~~javascript
-// SAI: minh họa tổng hợp nhiều vấn đề.
+// WRONG: illustrates combining multiple flaws.
 app.get("/reports/:id/download", async (req, res) => {
   const report = await getReport(req.params.id);
   res.setHeader(
@@ -1523,20 +1523,20 @@ app.post("/continue", (req, res) => {
 });
 ~~~
 
-### Phân tích yêu cầu
+### Requirements Analysis
 
-1. **Phân quyền:** `getReport(id)` phải kiểm người gọi được phép đọc/export tài nguyên trong tenant, không chỉ ID tồn tại.
-2. **Title:** title là text; không bắt buộc xuất hiện trong custom header. Trả nó qua JSON metadata nếu cần giao diện hiển thị.
-3. **Content-Disposition:** dùng tên được tạo từ `reportId` hoặc builder chuyên dụng cho Unicode filename đã validate.
-4. **Format:** enum `pdf/csv`, không cho client chọn arbitrary MIME, extension hay serializer.
-5. **Redirect:** chỉ nhận route key `dashboard/reports/settings`, map sang path cố định.
-6. **Control characters:** từ chối các ký tự điều khiển trong trường sử dụng ở header, không tự xóa.
-7. **Dữ liệu cũ:** một title có newline vẫn có thể hợp lệ là **nội dung hiển thị**; không được đưa nó vào header tùy ý. Nếu sản phẩm cần download name từ title, phải áp dụng riêng một **filename contract** trước khi build header.
-8. **Logs:** khi request sai, không ghi thẳng raw title/query vào log text.
-9. **Headers:** `Content-Type`, `Cache-Control`, `Content-Disposition`, `X-Report-Id` do server quyết định và serialize qua framework.
-10. **Testing:** kiểm trường hợp title có nháy, dấu `<`, Unicode, CR/LF; report ID sai kiểu; external redirect; quyền khác tenant; filename đã lưu từ phiên bản cũ.
+1. **Authorization:** `getReport(id)` must verify the caller is allowed to read/export the resource within their tenant, not merely that the ID exists.
+2. **Title:** `title` is text; it does not need to appear in a custom header. Return it via JSON metadata when the UI needs to display it.
+3. **Content-Disposition:** use a name generated from `reportId` or a dedicated builder for validated Unicode filenames.
+4. **Format:** enum `pdf/csv`; never let clients choose arbitrary MIME types, extensions, or serializers.
+5. **Redirect:** accept only route keys `dashboard/reports/settings`, mapped to fixed paths.
+6. **Control characters:** reject control characters in header-used fields; never silently delete them.
+7. **Legacy data:** a title with a newline may still be valid as **display content**; never place it into an arbitrary header. If the product needs a download name from the title, apply a separate **filename contract** before building headers.
+8. **Logs:** on invalid requests, never write raw title/query directly into text logs.
+9. **Headers:** `Content-Type`, `Cache-Control`, `Content-Disposition`, and `X-Report-Id` are decided by the server and serialized by the framework.
+10. **Testing:** test titles containing quotes, `<`, Unicode, CR/LF; wrong-type report IDs; external redirects; cross-tenant access; and filenames stored from legacy versions.
 
-### Thiết kế request đề xuất
+### Proposed Request Design
 
 ~~~json
 {
@@ -1546,7 +1546,7 @@ app.post("/continue", (req, res) => {
 }
 ~~~
 
-Phần title được API metadata trả trong **JSON body**, không dùng để tạo header tự do:
+The title is returned by the metadata API in a **JSON body**, not used to build arbitrary headers:
 
 ~~~json
 {
@@ -1556,7 +1556,7 @@ Phần title được API metadata trả trong **JSON body**, không dùng để
 }
 ~~~
 
-### Hướng triển khai
+### Implementation Direction
 
 ~~~javascript
 async function downloadReport(req, res) {
@@ -1570,7 +1570,7 @@ async function downloadReport(req, res) {
     return res.status(400).json({ error: "Invalid request" });
   }
 
-  // Function giả định bắt buộc kiểm người dùng/tenant và tài liệu.
+  // Hypothetical function must verify user/tenant and document.
   const report = await getAuthorizedReport(
     req.auth,
     reportId
@@ -1579,7 +1579,7 @@ async function downloadReport(req, res) {
     return res.status(404).json({ error: "Not found" });
   }
 
-  // Download filename được tạo từ opaque ID hợp lệ.
+  // Download filename built from valid opaque ID.
   const filename = "report-" + reportId + ".pdf";
 
   res.setHeader("Content-Type", "application/pdf");
@@ -1593,61 +1593,61 @@ async function downloadReport(req, res) {
 }
 ~~~
 
-`getAuthorizedReport`, `buildAuthorizedPdf` là hàm nghiệp vụ cần được triển khai; `contentDisposition` là thư viện đã đề cập. **Handler minh họa này chỉ xử lý nhánh PDF**; để hỗ trợ `csv` cần nhánh hoặc handler riêng với renderer, MIME type, filename extension và quyền tương ứng được định nghĩa rõ. Trong thực tế cần xác thực cả kích thước dữ liệu, streaming/error handling và thời điểm gửi headers. Đây là minh họa một **luồng dữ liệu có kiểu** cho mục đích của bài.
+`getAuthorizedReport` and `buildAuthorizedPdf` are business functions to be implemented; `contentDisposition` is the previously mentioned library. **This illustrative handler handles only the PDF branch**; supporting `csv` requires a separate branch or handler with its own defined renderer, MIME type, filename extension, and permissions. In practice, also verify data sizes, streaming/error handling, and header-sending timing. This illustrates a **typed data flow** for the lesson's purpose.
 
-### Đầu vào kiểm thử
+### Test Inputs
 
 ~~~text
-reportId = "report_2048"               -> hợp lệ
-reportId = "report_2048\nX-Test: yes"  -> từ chối
-format = "pdf"                         -> hợp lệ
-format = "pdf\r\nX-Test: yes"          -> từ chối
-next = "reports"                       -> mapping cố định
-next = "https://unapproved.invalid/"   -> từ chối
-title = "Báo cáo <Q4>"                -> text JSON hợp lệ theo schema
-title = "Báo cáo\ntháng 12"           -> có thể hợp lệ như text,
-                                       nhưng không thành header value
+reportId = "report_2048"               -> valid
+reportId = "report_2048\nX-Test: yes"  -> rejected
+format = "pdf"                         -> valid
+format = "pdf\r\nX-Test: yes"          -> rejected
+next = "reports"                       -> fixed mapping
+next = "https://unapproved.invalid/"   -> rejected
+title = "Báo cáo <Q4>"                -> valid JSON text per schema
+title = "Báo cáo\ntháng 12"           -> valid as text,
+                                          but not as a header value
 ~~~
 
-Các dòng `\\n`/`\\r\\n` ở ví dụ trên biểu diễn **escape notation** cho newline trong dữ liệu kiểm thử; với test thực cần phân biệt rõ literal string và control code points sau parse.
+The `\n`/`\r\n` lines above represent **escape notation** for newlines in test data; real tests must distinguish literal strings from post-parse control code points.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-Một lời giải đạt yêu cầu khi nêu được **tại sao không xóa CRLF rồi tiếp tục**, thiết kế **enum/route mapping/filename builder**, kiểm quyền tài nguyên, và có integration test chứng minh **không phát sinh header mới dù dữ liệu đã đi qua database hoặc proxy**.
+A satisfactory solution explains **why CRLF must not be stripped and continued**, designs **enums/route mappings/filename builders**, enforces resource authorization, and includes integration tests proving **no new headers arise even when data traverses the database or proxies**.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-1. CR và LF là những code points/bytes nào?
-2. Vì sao cặp CRLF quan trọng trong HTTP/1.1 framing?
-3. `U+2028` có phải CR hoặc LF không? Vì sao vẫn có thể bị từ chối theo single-line contract?
-4. HTAB có luôn vi phạm HTTP syntax ở mọi vị trí không?
-5. C0, C1 và DEL khác nhau ở đâu?
-6. Vì sao một ứng dụng có thể chọn strict controls policy hơn mức RFC tối thiểu?
-7. Response splitting khác open redirect và request smuggling ở điểm nào?
-8. Vì sao `"a%0D%0Ab"` chưa chắc đã chứa CR/LF?
-9. JSON string `"a\\r\\nb"` sau `JSON.parse` có gì khác trước khi parse?
-10. Tại sao validation trên raw URL bytes có thể không bảo vệ dữ liệu sau URL decode?
-11. Vì sao không nên decode lần hai sau validation?
-12. Silent strip newline có những rủi ro gì ngoài việc bỏ sót vài ký tự khác?
-13. Vì sao tên HTTP header phải do backend quyết định?
-14. Reject controls có đủ ngăn open redirect không?
-15. Có thể dùng một tên file bất kỳ làm `Content-Disposition` value bằng string concatenation không?
-16. `filename*` có liên quan đến việc biểu diễn Unicode như thế nào?
-17. Cookie API giúp giảm nguy cơ nào mà `Set-Cookie` raw string không giải quyết?
-18. Vì sao arbitrary displayName thường nên đặt trong JSON body?
-19. Cấu hình `X-Export-Mode` từ enum có ích gì so với raw user string?
-20. Node.js `setHeader` có header validation thì còn cần input validation ở backend không?
-21. HTTP/2/3 có loại bỏ nhu cầu single-line business value policy không?
-22. Vai trò của reverse proxy và protocol downgrade đối với header validation là gì?
-23. Dữ liệu từ database đã lưu bằng SQL parameter binding có thể gây second-order header injection không?
-24. Vì sao log raw invalid input có thể gây log forging?
-25. Nếu app không muốn dùng Unicode trong một opaque ID, nên kiểm kiểu/format thế nào?
-26. Tại sao tên file an toàn cho header chưa chứng minh đường dẫn file được phép đọc?
-27. Unit test và HTTP integration test cung cấp những bằng chứng khác nhau nào?
-28. Vì sao chỉ assert HTTP status `400` chưa đủ để chứng minh không có extra headers?
-29. Nếu một textarea cần newline hợp lệ, nên truyền nội dung như thế nào?
-30. Khi một trường được sử dụng ở HTML/SQL/Email sau đó, có cần phòng vệ riêng không?
+1. What code points/bytes are CR and LF?
+2. Why is the CRLF pair important in HTTP/1.1 framing?
+3. Is `U+2028` CR or LF? Why can it still be rejected under a single-line contract?
+4. Does HTAB always violate HTTP syntax in every position?
+5. How do C0, C1, and DEL differ?
+6. Why might an application choose a stricter controls policy than the RFC minimum?
+7. How does response splitting differ from open redirect and request smuggling?
+8. Why might `"a%0D%0Ab"` not yet contain CR/LF?
+9. How does JSON string `"a\\r\\nb"` after `JSON.parse` differ from before parsing?
+10. Why can validating raw URL bytes fail to protect data after URL decoding?
+11. Why should you not decode a second time after validation?
+12. What risks does silently stripping newlines carry besides missing other characters?
+13. Why must HTTP header names be decided by the backend?
+14. Is rejecting controls enough to stop open redirects?
+15. Can any arbitrary filename be made a `Content-Disposition` value via string concatenation?
+16. How does `filename*` relate to representing Unicode?
+17. Which risks do cookie APIs reduce that raw `Set-Cookie` strings fail to address?
+18. Why should arbitrary `displayName` values usually go into a JSON body?
+19. How does configuring `X-Export-Mode` from an enum help compared to a raw user string?
+20. If Node.js `setHeader` validates headers, is backend input validation still needed?
+21. Do HTTP/2/3 eliminate the need for single-line business value policies?
+22. What role do reverse proxies and protocol downgrades play in header validation?
+23. Can database data stored via SQL parameter binding cause second-order header injection?
+24. Why can logging raw invalid input cause log forging?
+25. If an app rejects Unicode in an opaque ID, how should type/format be checked?
+26. Why does a header-safe filename not prove the file path is authorized to be read?
+27. What different evidence do unit tests and HTTP integration tests provide?
+28. Why is asserting only HTTP status `400` insufficient to prove no extra headers appeared?
+29. If a textarea needs valid newlines, how should the content be transmitted?
+30. When a field is later used in HTML/SQL/Email, are separate defenses needed?
 
-## Kết luận
+## Conclusion
 
-**Reject control characters** là lớp bảo vệ nền tảng tại ranh giới giữa **dữ liệu chưa tin cậy** và **HTTP header syntax**. Với những giá trị header một dòng do người dùng ảnh hưởng, cần từ chối CR, LF, NUL và các control code points trái hợp đồng **trên giá trị đã parse/decode thực sự**, thay vì âm thầm xóa newline, kiểm raw bytes không đầy đủ hoặc dựa duy nhất vào exception của framework. Nhưng **chặn control characters chỉ là một lớp**: `Location` còn cần URL/route allowlist, `Content-Disposition` cần filename builder, cookies cần session API, và header names/security policies phải do backend sở hữu. Phân biệt HTTP/1.1 với HTTP/2/3, body với headers và header injection với các lỗi khác giúp thiết kế kiểm soát đúng ngữ cảnh. Hãy kiểm thử toàn bộ đường **nguồn → decode → validate → tạo header → proxy/client**, bao gồm dữ liệu đã lưu, và xác nhận **không có header nào được tạo trái ý định**. Giữ dữ liệu trong vai trò giá trị đã được cấp quyền, không cho phép nó quyết định cấu trúc giao thức, là mục tiêu cốt lõi của phòng chống Header/CRLF injection.
+**Reject control characters** is a foundational protective layer at the boundary between **untrusted data** and **HTTP header syntax**. For user-influenced single-line header values, CR, LF, NUL, and out-of-contract control code points must be rejected **on the actually parsed/decoded value**, rather than silently deleting newlines, incompletely checking raw bytes, or relying solely on framework exceptions. Yet **blocking control characters is only one layer**: `Location` also needs a URL/route allowlist, `Content-Disposition` needs a filename builder, cookies need a session API, and header names/security policies must be backend-owned. Distinguishing HTTP/1.1 from HTTP/2/3, bodies from headers, and header injection from other flaws enables designing context-accurate controls. Test the entire path **source → decode → validate → create header → proxy/client**, including stored data, and confirm **no unintended header is ever emitted**. Keeping data in its authorized value role—never allowing it to dictate protocol structure—is the core goal of Header/CRLF injection prevention.

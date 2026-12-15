@@ -1,37 +1,37 @@
-# Thiết kế ABAC theo tenant
+# Designing Tenant-Scoped ABAC
 
-Trong hệ thống SaaS nhiều tenant, cùng một người có thể làm việc cho nhiều tổ chức với quyền khác nhau. Câu hỏi cần trả lời cho mỗi yêu cầu là: **chủ thể này, trong tenant đang hoạt động, có được thực hiện hành động này trên tài nguyên này với các điều kiện hiện tại hay không?**
+In multi-tenant SaaS systems, the same person can work for multiple organizations with different permissions. The question to answer for every request is: **is this subject, within the active tenant, permitted to perform this action on this resource under the current conditions?**
 
-ABAC (Attribute-Based Access Control) đánh giá quyền từ thuộc tính của chủ thể, tài nguyên, hành động và môi trường. Đây là mô hình khái niệm được mô tả trong [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final). Bài thực hành dưới đây tự xây dựng một thiết kế cụ thể cho ứng dụng quản lý hóa đơn; các vai trò, ngưỡng tiền và thời hạn MFA là quyết định của tình huống, không phải ngưỡng do NIST quy định.
+ABAC (Attribute-Based Access Control) evaluates permissions from attributes of the subject, resource, action, and environment. This is the conceptual model described in [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final). The practice lab below constructs a concrete design for an invoice management application; the roles, monetary thresholds, and MFA timeouts are scenario decisions, not thresholds prescribed by NIST.
 
-## 1. Đề bài và kết quả cần bàn giao
+## 1. Problem Statement and Deliverables
 
-Bạn thiết kế lớp phân quyền cho dịch vụ **LedgerCloud**, nơi mỗi công ty là một tenant. Tenant `alpha` và `beta` cùng dùng một ứng dụng, nhưng sở hữu hóa đơn, thành viên và cấu hình riêng.
+You design the authorization layer for the **LedgerCloud** service, where each company is a tenant. Tenants `alpha` and `beta` share one application, yet own separate invoices, members, and configurations.
 
-Một người dùng có thể đồng thời là `ANALYST` ở Alpha và `VIEWER` ở Beta. Chuyển tenant không làm thay đổi danh tính người đó, nhưng phải thay đổi tập quyền được áp dụng. Tài khoản dịch vụ xuất báo cáo cũng phải có danh tính, tenant và quyền riêng.
+One user can simultaneously be an `ANALYST` in Alpha and a `VIEWER` in Beta. Switching tenants does not change that person's identity, but must change the applicable permission set. Report-exporting service accounts must also have their own identity, tenant, and permissions.
 
-Phạm vi bài tập gồm bốn hành động:
+The exercise scope comprises four actions:
 
-| Hành động | Yêu cầu nghiệp vụ của bài tập |
+| Action | Business Requirement in the Exercise |
 | --- | --- |
-| `invoice.read` | Thành viên đang hoạt động có vai trò được phép xem và đủ mức truy cập dữ liệu |
-| `invoice.edit` | `ANALYST` sửa hóa đơn nháp do chính mình tạo |
-| `invoice.approve` | `APPROVER` duyệt hóa đơn đã gửi, không phải người tạo, trong hạn mức được giao, có MFA gần đây |
-| `invoice.export` | Có quyền `EXPORTER`, đáp ứng điều kiện dữ liệu và nghĩa vụ của chức năng xuất |
+| `invoice.read` | Active member holds a permitted read role and sufficient data access level |
+| `invoice.edit` | `ANALYST` edits draft invoices created by themselves |
+| `invoice.approve` | `APPROVER` approves submitted invoices, is not the creator, within assigned limit, with recent MFA |
+| `invoice.export` | Holds `EXPORTER` permission, meets data conditions and export obligations |
 
-Các điều kiện chung áp dụng cho cả bốn hành động: chủ thể hợp lệ, tài khoản và tư cách thành viên còn hoạt động, tenant của tài nguyên đúng với tenant đã được xác minh, hành động được hỗ trợ và các thuộc tính bắt buộc có giá trị hợp lệ.
+General conditions applying to all four actions: valid subject, active account and membership, resource tenant matches verified tenant, supported action, and mandatory attributes carry valid values.
 
-Bộ bàn giao cần có mô hình thuộc tính, chính sách quyết định quyền, vị trí thực thi trong ứng dụng, thiết kế truy vấn và cập nhật dữ liệu, ma trận kiểm thử, cùng một ví dụ audit event. Mục tiêu là chứng minh được cả trường hợp được phép và các đường truy cập bị từ chối.
+Deliverables need an attribute model, permission decision policy, enforcement points in the application, data query and update design, test matrix, plus an example audit event. The goal is to prove both allowed cases and denied access paths.
 
-## 2. Tách danh tính, tư cách thành viên và tenant đang hoạt động
+## 2. Separating Identity, Membership, and Active Tenant
 
-Một thiết kế dễ sai là đặt một `role=ADMIN` vào người dùng rồi áp dụng vai trò đó ở mọi nơi. Thay vào đó, cần phân biệt ba đối tượng:
+An error-prone design places a `role=ADMIN` on the user and applies that role everywhere. Instead, distinguish three objects:
 
-- **Principal:** người dùng hoặc workload đã được xác thực.
-- **Membership:** quan hệ của principal với một tenant, chứa trạng thái, vai trò và thuộc tính quyền tại tenant đó.
-- **Active tenant:** tenant được chọn và đã được máy chủ xác minh cho yêu cầu hiện tại.
+- **Principal:** authenticated human user or workload.
+- **Membership:** a principal's relationship with a tenant, holding status, roles, and permission attributes in that tenant.
+- **Active tenant:** the tenant selected and verified by the server for the current request.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -57,44 +57,44 @@ Ví dụ minh họa:
 }
 ```
 
-Khi yêu cầu đang chạy trong Beta, chỉ membership của Beta được đưa vào quyết định. Không hợp nhất vai trò của Alpha và Beta thành một tập chung. Nếu hệ thống nhận danh tính từ nhiều issuer, cần ánh xạ cặp `issuer + subject` đã xác minh sang định danh nội bộ, thay vì giả định `subject` luôn duy nhất toàn hệ thống.
+When a request runs in Beta, only Beta's membership enters the decision. Do not merge Alpha's and Beta's roles into a shared set. If the system accepts identities from multiple issuers, map the verified `issuer + subject` pair to an internal identifier rather than assuming `subject` is globally unique.
 
-Tenant trong đường dẫn, hostname hoặc header là đầu vào dùng để chọn ngữ cảnh. Máy chủ phải đối chiếu đầu vào đó với membership hoặc phạm vi được cấp cho workload. Một header `X-Tenant-ID: alpha` tự nó chưa chứng minh người gọi có quyền ở Alpha.
+Tenant in the path, hostname, or header is an input used to select context. The server must check that input against memberships or scopes granted to the workload. An `X-Tenant-ID: alpha` header by itself does not prove the caller has permissions in Alpha.
 
-Nguyên tắc gắn tenant với danh tính và quyền được máy chủ xác minh, kiểm soát truy cập theo từng đối tượng và áp dụng phạm vi tenant trên các đường truy cập là những điểm được nêu trong [OWASP Multi Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html). Các mục tiếp theo triển khai nguyên tắc đó thành thiết kế riêng cho bài tập LedgerCloud.
+Principles of binding tenant to server-verified identity and permissions, per-object access control, and enforcing tenant scope across access paths are outlined in [OWASP Multi Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html). The following sections turn those principles into a specific design for the LedgerCloud exercise.
 
-## 3. Xây dựng từ điển thuộc tính và nguồn tin cậy
+## 3. Building an Attribute Dictionary and Sources of Truth
 
-ABAC chỉ đáng tin khi thuộc tính đầu vào đáng tin. Trước khi viết điều kiện `allow`, hãy xác định ai tạo, ai được sửa và khi nào cần làm mới từng thuộc tính.
+ABAC is only as trustworthy as its input attributes. Before writing `allow` conditions, define who creates, who may edit, and when to refresh each attribute.
 
-| Nhóm | Thuộc tính | Nguồn có thẩm quyền trong bài tập | Lưu ý |
+| Group | Attribute | Authoritative Source in Exercise | Notes |
 | --- | --- | --- | --- |
-| Chủ thể | `principalId`, `principalType`, `enabled` | Lớp xác thực và kho danh tính nội bộ | Không lấy từ JSON do client gửi |
-| Membership | `tenantId`, `status`, `roles` | Kho thành viên theo tenant | Chỉ dùng membership của active tenant |
-| Membership | `clearance`, `approvalLimitVnd` | Quy trình cấp quyền đã phê duyệt | Người dùng không tự nâng thuộc tính |
-| Tài nguyên | `tenantId`, `createdBy`, `state` | Bản ghi hóa đơn trong kho dữ liệu | Không tin bản sao do client gửi |
-| Tài nguyên | `classification`, `amountVnd`, `version` | Kho dữ liệu và nghiệp vụ hóa đơn | Dữ liệu ảnh hưởng quyết định phải được bảo vệ |
-| Hành động | `invoice.read/edit/approve/export` | Ánh xạ tại service hoặc endpoint | Không nhận tùy ý một chuỗi “action” từ client |
-| Môi trường | `now`, `mfaAuthenticatedAt` | Đồng hồ máy chủ và ngữ cảnh xác thực được xác minh | Không dùng giờ hay cờ MFA trong request body |
-| Chính sách | `policyVersion`, `membershipVersion` | Kho chính sách, kho cấp quyền | Dùng để truy vết và kiểm soát dữ liệu cũ |
+| Subject | `principalId`, `principalType`, `enabled` | Authentication layer and internal identity store | Never take from client-sent JSON |
+| Membership | `tenantId`, `status`, `roles` | Per-tenant membership store | Use only active tenant's membership |
+| Membership | `clearance`, `approvalLimitVnd` | Approved permission-granting workflow | Users cannot self-elevate attributes |
+| Resource | `tenantId`, `createdBy`, `state` | Invoice record in data store | Do not trust client-sent copies |
+| Resource | `classification`, `amountVnd`, `version` | Data store and invoice business logic | Decision-affecting data must be protected |
+| Action | `invoice.read/edit/approve/export` | Mapped at service or endpoint | Do not accept an arbitrary "action" string from client |
+| Environment | `now`, `mfaAuthenticatedAt` | Server clock and verified auth context | Do not use timestamps or MFA flags in request body |
+| Policy | `policyVersion`, `membershipVersion` | Policy store, grant store | Used for traceability and stale-data control |
 
-Trong bài tập, phân loại dữ liệu có đúng hai mức theo thứ tự:
+In the exercise, data classification has exactly two ordered levels:
 
 ```text
 INTERNAL < CONFIDENTIAL
 ```
 
-Đây là thứ tự do ứng dụng định nghĩa. Không so sánh chuỗi theo bảng chữ cái để suy ra độ nhạy. Giá trị lạ như `TOP_SECRET`, giá trị thiếu hoặc sai kiểu phải bị từ chối tại bước chuẩn hóa thuộc tính.
+This is an application-defined ordering. Do not compare strings alphabetically to infer sensitivity. Unknown values like `TOP_SECRET`, missing values, or wrong types must be rejected during attribute normalization.
 
-Tiền được biểu diễn bằng số nguyên VND không âm. Hạn mức của approver cũng theo cùng đơn vị. Nếu mở rộng nhiều loại tiền, phải thiết kế quy tắc quy đổi và thời điểm áp dụng trước khi so sánh; không so sánh trực tiếp các số tiền khác đơn vị.
+Money is represented as non-negative integer VND. Approver limits use the same unit. If expanding to multiple currencies, conversion rules and rate-application timestamps must be designed before comparison; never directly compare amounts in different currencies.
 
-Các thuộc tính phục vụ phân quyền không phải dữ liệu hồ sơ tùy ý. Chẳng hạn, cho người dùng sửa `clearance` trong màn hình cập nhật profile sẽ biến một chính sách chặt chẽ thành cơ chế tự cấp quyền.
+Attributes used for authorization are not arbitrary profile data. For instance, letting users edit `clearance` in a profile update screen turns a strict policy into a self-granting mechanism.
 
-## 4. Xác định các điều kiện không được phép vượt qua
+## 4. Defining Non-Bypassable Guardrails
 
-Thiết kế chia quyết định thành điều kiện bắt buộc và quy tắc nghiệp vụ. Một vai trò có quyền nghiệp vụ rộng vẫn phải vượt qua điều kiện bắt buộc.
+The design splits decisions into mandatory guardrails and business rules. A role with broad business permissions must still pass mandatory guardrails.
 
-Đối với một tài nguyên thuộc tenant, cần giữ bất biến:
+For a tenant-owned resource, maintain these invariants:
 
 ```text
 verifiedActiveTenant == activeMembership.tenantId
@@ -103,59 +103,59 @@ principal.enabled == true
 activeMembership.status == ACTIVE
 ```
 
-Việc hai chuỗi tenant bằng nhau chưa đủ. Membership phải thực sự thuộc principal hiện tại, còn tài nguyên phải được tải từ nguồn có thẩm quyền. Client không được gửi cả `principal.tenantId` và `resource.tenantId` để máy chủ chỉ so sánh hai giá trị do cùng client tự khai.
+Two tenant strings being equal is insufficient. The membership must genuinely belong to the current principal, and the resource must be loaded from an authoritative source. Clients must not send both `principal.tenantId` and `resource.tenantId` so the server merely compares two self-declared values from the same client.
 
-Thiết kế của bài tập dùng các quy tắc kết hợp sau:
+The exercise design uses these combining rules:
 
-1. Thiếu, sai kiểu, không nhận diện được thuộc tính bắt buộc hoặc không lấy được dữ liệu quyền cần thiết: từ chối.
-2. Vi phạm điều kiện cách ly tenant hoặc trạng thái chủ thể: từ chối trước khi xét vai trò.
-3. Có điều kiện cấm cụ thể của hành động: từ chối.
-4. Có ít nhất một quy tắc cho phép phù hợp và mọi nghĩa vụ bắt buộc có thể thực thi: cho phép.
-5. Các trường hợp còn lại: từ chối mặc định.
+1. Missing, mistyped, unrecognized mandatory attribute, or inability to retrieve required permission data: deny.
+2. Violating tenant isolation or subject status conditions: deny before evaluating roles.
+3. Specific prohibiting condition for the action applies: deny.
+4. At least one matching allow rule applies and all mandatory obligations are enforceable: permit.
+5. All remaining cases: deny by default.
 
-Đây là semantics được chọn cho bài tập. Khi dùng một policy engine cụ thể, cần ánh xạ rõ kết quả `Permit`, `Deny`, `NotApplicable`, `Indeterminate` và thuật toán kết hợp của engine. Không giả định mọi engine tự có cùng quy tắc ưu tiên.
+These are the semantics chosen for the exercise. When using a specific policy engine, explicitly map `Permit`, `Deny`, `NotApplicable`, `Indeterminate` results and the engine's combining algorithm. Do not assume all engines share the same precedence rules.
 
-## 5. Viết chính sách nghiệp vụ
+## 5. Writing Business Policies
 
-### 5.1. Đọc và sửa hóa đơn
+### 5.1. Reading and Editing Invoices
 
-Trong LedgerCloud, các vai trò `VIEWER`, `ANALYST`, `APPROVER`, `EXPORTER`, `TENANT_ADMIN` được xem hóa đơn nếu đã vượt qua điều kiện chung và đủ clearance. Quyền xem không tự kéo theo quyền sửa, duyệt hoặc xuất.
+In LedgerCloud, roles `VIEWER`, `ANALYST`, `APPROVER`, `EXPORTER`, and `TENANT_ADMIN` may view invoices if they pass general conditions and hold sufficient clearance. View permission does not automatically imply edit, approve, or export permissions.
 
-Một analyst chỉ được sửa hóa đơn do chính mình tạo, khi hóa đơn còn ở trạng thái `DRAFT`. Các trường được sửa là những trường nghiệp vụ đã định nghĩa; không cho client sửa trực tiếp `tenantId`, `createdBy`, `classification`, `approvedBy` hoặc `version` qua cập nhật đại trà.
+An analyst may only edit invoices created by themselves while the invoice remains in `DRAFT` state. Editable fields are defined business fields; never let clients directly edit `tenantId`, `createdBy`, `classification`, `approvedBy`, or `version` via mass assignment.
 
-Nếu cần thay đổi phân loại dữ liệu, hãy thiết kế một hành động riêng như `invoice.reclassify` với quyền và kiểm toán riêng. Không dùng quyền sửa nội dung làm quyền hạ độ nhạy.
+If data classification needs changing, design a separate action like `invoice.reclassify` with its own permissions and auditing. Do not use content-editing permission as permission to downgrade sensitivity.
 
-### 5.2. Duyệt hóa đơn
+### 5.2. Approving Invoices
 
-Một lần duyệt cần đồng thời đáp ứng:
+An approval must simultaneously satisfy:
 
-- Có vai trò `APPROVER` trong tenant hiện tại.
-- Hóa đơn đang `SUBMITTED`.
-- Người duyệt khác người tạo.
-- Số tiền không vượt `approvalLimitVnd` của người duyệt tại tenant đó.
-- Người duyệt có MFA được xác minh trong 600 giây gần nhất.
+- Holds `APPROVER` role in current tenant.
+- Invoice is `SUBMITTED`.
+- Approver differs from creator.
+- Amount does not exceed the approver's `approvalLimitVnd` in that tenant.
+- Approver has verified MFA within the last 600 seconds.
 
-Khoảng 600 giây là lựa chọn của bài tập. Điều kiện tuổi MFA cần kiểm tra cả hai vế `0 <= now - mfaAuthenticatedAt <= 600 giây`; một thời điểm trong tương lai không được làm yêu cầu tự vượt kiểm tra. Nếu có chính sách dung sai đồng hồ, phải định nghĩa dung sai cụ thể.
+The 600-second window is an exercise choice. The MFA age condition must check both bounds `0 <= now - mfaAuthenticatedAt <= 600s`; a timestamp in the future must not let a request automatically pass. If a clock-skew policy exists, define exact skew tolerances.
 
-`createdBy` trong bài tập là principal nội bộ được máy chủ ghi khi tạo hóa đơn. Với hệ thống có ủy quyền hoặc người thao tác thay mặt người khác, cần mở rộng mô hình actor/delegation để điều kiện “khác người tạo” phản ánh đúng quy tắc tách nhiệm vụ.
+`createdBy` in the exercise is the internal principal recorded by the server on invoice creation. In systems with delegation or acting-on-behalf-of, expand the actor/delegation model so the "differs from creator" condition accurately reflects separation-of-duties rules.
 
-### 5.3. Xuất và xử lý dữ liệu nhạy cảm
+### 5.3. Exporting and Handling Sensitive Data
 
-Vai trò `EXPORTER` mới có quyền xuất. Với dữ liệu `CONFIDENTIAL`, bài tập còn yêu cầu MFA gần đây cho các hành động đọc, sửa và xuất; hành động duyệt đã luôn yêu cầu MFA.
+Only the `EXPORTER` role holds export permission. For `CONFIDENTIAL` data, the exercise additionally requires recent MFA for read, edit, and export actions; approval always requires MFA.
 
-Quyết định xuất có thể kèm nghĩa vụ: che trường tài khoản thanh toán, gắn tenant vào manifest kết quả và đặt thời hạn tải tệp. Nếu trình xuất không thực thi được một nghĩa vụ bắt buộc, yêu cầu xuất phải thất bại.
+An export decision may carry obligations: mask payment account fields, bind tenant into the result manifest, and set file download expiration. If the exporter cannot enforce a mandatory obligation, the export request must fail.
 
-Quyền export toàn bộ không được suy ra từ quyền đọc một hóa đơn. Xuất có thể làm tăng đáng kể lượng dữ liệu bị lấy ra trong một lần thao tác, nên có quyền, hạn mức khối lượng và dấu vết riêng.
+Bulk export permission must not be inferred from single-invoice read permission. Exporting can drastically increase the volume of data extracted in a single operation, hence requiring its own permission, volume quotas, and audit trail.
 
-### 5.4. Giới hạn của tenant administrator
+### 5.4. Limits of Tenant Administrators
 
-`TENANT_ADMIN` quản lý thành viên trong phạm vi tenant theo một chính sách quản trị riêng. Trong thiết kế này, vai trò đó được đọc dữ liệu nếu đủ clearance, nhưng không tự động được duyệt hoặc xuất.
+`TENANT_ADMIN` manages members within tenant scope under a dedicated governance policy. In this design, that role may read data if clearance suffices, yet is not automatically permitted to approve or export.
 
-Quy trình cấp `APPROVER`, tăng hạn mức hoặc cấp `EXPORTER` cần một chủ thể có thẩm quyền riêng. Tenant admin không được tự cấp cho mình các thuộc tính vượt phạm vi được nền tảng cho phép. Nếu không bảo vệ đường quản trị thuộc tính, các điều kiện trên hóa đơn có thể bị vô hiệu hóa từ phía quản trị.
+Workflows to grant `APPROVER`, raise limits, or grant `EXPORTER` require a separate authorized subject. Tenant admins must not self-grant attributes exceeding platform-permitted bounds. Without protecting attribute administration paths, invoice-level conditions can be neutralized from the admin side.
 
-## 6. Biểu diễn thuật toán quyết định
+## 6. Expressing the Decision Algorithm
 
-Đoạn dưới là **mã giả**, không phải cú pháp chạy trực tiếp của một policy engine. Các đối tượng đầu vào đã được máy chủ xác minh và chuẩn hóa.
+The snippet below is **pseudocode**, not runnable syntax for a policy engine. Input objects have already been verified and normalized by the server.
 
 ```text
 evaluate(principal, membership, resource, action, environment):
@@ -220,39 +220,39 @@ evaluate(principal, membership, resource, action, environment):
     return DENY("NO_APPLICABLE_RULE")
 ```
 
-`invoiceReaderRoles` là tập vai trò đọc đã liệt kê ở mục 5.1. `required_attributes_invalid()` kiểm tra thuộc tính theo hành động: ví dụ duyệt cần số tiền và hạn mức hợp lệ; đọc không cần một hạn mức duyệt không liên quan.
+`invoiceReaderRoles` is the set of reader roles listed in Section 5.1. `required_attributes_invalid()` checks attributes per action: for example, approval requires valid amount and limit; reading does not need an unrelated approval limit.
 
-Một kết quả `PERMIT` chỉ có giá trị cho đúng subject, tenant, resource, action và dữ liệu đầu vào của lần đánh giá đó. Nó không phải một giấy phép chung cho mọi thao tác tiếp theo trong cùng request.
+A `PERMIT` result is valid only for that exact subject, tenant, resource, action, and input data of that evaluation. It is not a blanket license for all subsequent operations within the same request.
 
-Mã lý do hỗ trợ kiểm thử và audit nội bộ. Phản hồi cho client có thể cần thống nhất để hạn chế lộ thông tin về tài nguyên tenant khác; không trả toàn bộ thuộc tính quyền và chi tiết quyết định ra ngoài.
+Reason codes support testing and internal auditing. Client-facing responses may need uniformity to limit disclosing other tenants' resource existence; do not return full permission attributes and decision details externally.
 
-## 7. Đặt điểm thực thi trên đường truy cập dữ liệu
+## 7. Placing Enforcement Points on Data Access Paths
 
-Có thể tách các thành phần theo trách nhiệm:
+Components can be separated by responsibility:
 
-- **PEP:** điểm chặn và thực thi quyết định trong ứng dụng.
-- **PDP:** thành phần đánh giá chính sách.
-- **Nguồn thuộc tính:** nơi lấy membership, thông tin tài nguyên và ngữ cảnh xác thực.
-- **Kho chính sách:** nơi quản lý phiên bản và quyền thay đổi chính sách.
+- **PEP:** point of interception and decision enforcement inside the application.
+- **PDP:** component evaluating the policy.
+- **Attribute sources:** where memberships, resource info, and authentication context are fetched.
+- **Policy store:** where policy versions and modification rights are managed.
 
 ```mermaid
 flowchart TD
-    A["Request"] --> B["Xác thực principal"]
-    B --> C["Xác minh active tenant và membership"]
-    C --> D["Tải tài nguyên trong phạm vi tenant"]
-    D --> E["Đánh giá điều kiện chung và chính sách"]
-    E --> F{"Được phép và thực thi được nghĩa vụ?"}
-    F -->|"Có"| G["Thực hiện nghiệp vụ với kiểm soát phiên bản"]
-    F -->|"Không"| H["Từ chối"]
-    G --> I["Ghi quyết định và kết quả thực thi"]
+    A["Request"] --> B["Authenticate principal"]
+    B --> C["Verify active tenant and membership"]
+    C --> D["Load resource within tenant scope"]
+    D --> E["Evaluate general conditions and policy"]
+    E --> F{"Allowed and obligations enforceable?"}
+    F -->|"Yes"| G["Execute business logic with version check"]
+    F -->|"No"| H["Deny"]
+    G --> I["Record decision and execution outcome"]
     H --> I
 ```
 
-Trong bài tập, service nghiệp vụ là điểm bắt buộc đi qua cho các thao tác hóa đơn. Gateway có thể kiểm tra token và tenant sơ bộ, nhưng chưa có đủ thuộc tính đối tượng để quyết định người gọi được duyệt hóa đơn nào.
+In the exercise, the business service is the mandatory choke point for invoice operations. Gateways can preliminarily check tokens and tenants, but lack sufficient object attributes to decide which invoices a caller may approve.
 
-Repository nhận `VerifiedTenantContext` do máy chủ tạo, thay vì nhận tùy ý tenant từ request body. Tên lớp chỉ giúp biểu đạt ý định; ứng dụng vẫn cần hạn chế cách tạo đối tượng và kiểm tra các đường gọi nội bộ.
+Repositories accept a server-constructed `VerifiedTenantContext`, rather than accepting arbitrary tenants from the request body. Class names only help express intent; the application must still restrict object construction and verify internal call paths.
 
-Một luồng đọc minh họa:
+An illustrative read flow:
 
 ```text
 principal = authenticate(request.credentials)
@@ -271,15 +271,15 @@ enforce(decision)
 return serializeOnlyAllowedFields(invoice, decision.obligations)
 ```
 
-Nếu truy vấn đã giới hạn tenant, hệ thống có thể không tải được tài nguyên ở tenant khác để sinh lý do `RESOURCE_TENANT_MISMATCH`. Khi đó trả “không tìm thấy trong phạm vi đã xác minh” là hợp lệ. Bất biến tenant vẫn cần ở policy và các đường gọi khác, đồng thời phải có kiểm thử trực tiếp cho bất biến đó.
+If queries already scope by tenant, the system may fail to load a cross-tenant resource to produce `RESOURCE_TENANT_MISMATCH`. In that case, returning "not found within verified scope" is valid. The tenant invariant is still needed in policy and other call paths, and must be directly tested.
 
-Các đường tải tệp, API nội bộ, endpoint quản trị, tác vụ nền và giao diện tìm kiếm đều phải có điểm thực thi tương ứng. Ẩn nút trên giao diện không tạo thành kiểm soát truy cập ở máy chủ.
+File download paths, internal APIs, admin endpoints, background jobs, and search UIs must all have corresponding enforcement points. Hiding a button in the UI does not constitute server-side access control.
 
-## 8. Giới hạn tenant trong truy vấn và cập nhật
+## 8. Constraining Tenant in Queries and Updates
 
-### 8.1. Truy vấn một tài nguyên
+### 8.1. Querying a Single Resource
 
-Ví dụ SQL dùng tham số ràng buộc:
+SQL example using bound parameters:
 
 ```sql
 SELECT id, tenant_id, created_by, state,
@@ -289,21 +289,21 @@ WHERE tenant_id = :verified_tenant_id
   AND id = :invoice_id;
 ```
 
-`:verified_tenant_id` là giá trị sau xác minh của máy chủ. Việc đặt tên tham số như trên không làm một giá trị do client tự khai trở nên đáng tin.
+`:verified_tenant_id` is the server-verified value. Naming the parameter this way does not make a client-supplied value trustworthy.
 
-Nếu schema dùng mã đối tượng chỉ duy nhất trong từng tenant, khóa và quan hệ giữa các bảng cần phản ánh phạm vi đó. Chẳng hạn tham chiếu dòng hóa đơn phải giữ cả `tenant_id` và `invoice_id`, tránh nối dòng của tenant này với hóa đơn tenant khác.
+If the schema uses object IDs unique only per tenant, keys and inter-table relationships must reflect that scope. For example, invoice line item references must retain both `tenant_id` and `invoice_id`, avoiding joining lines of one tenant to another tenant's invoice.
 
-### 8.2. Danh sách và tìm kiếm
+### 8.2. Lists and Search
 
-Một API danh sách cần truy vấn các dòng mà người gọi được phép xem, rồi mới tính count, phân trang hoặc tổng hợp. Trong thiết kế này, tenant và classification là hai điều kiện lọc chung quan trọng; các quy tắc đọc bổ sung cũng phải được phản ánh nếu chính sách thay đổi.
+A list API needs to query rows the caller is permitted to view before computing counts, pagination, or aggregates. In this design, tenant and classification are two key general filters; additional read rules must also be reflected if policies change.
 
-Lấy 100 dòng toàn hệ thống rồi loại các dòng trái phép trong ứng dụng dễ làm sai phân trang và làm lộ count hoặc số liệu tổng. Với tìm kiếm, facet, gợi ý và báo cáo tổng, cần xác định cả metadata nào được phép trả về.
+Fetching 100 system-wide rows and filtering unauthorized ones in application code easily breaks pagination and leaks counts or totals. For search, facets, suggestions, and summary reports, define which metadata may be returned.
 
-Nếu không thể biểu diễn chính sách đầy đủ bằng truy vấn, cần một phương án đánh giá và phân trang có giới hạn rõ ràng. Không tuyên bố API an toàn chỉ vì phần danh sách cuối cùng đã bị lọc.
+If the full policy cannot be expressed in queries, an evaluation and pagination plan with clear bounds is needed. Never declare an API secure merely because the final list slice was filtered.
 
-### 8.3. Tránh quyết định trên trạng thái đã thay đổi
+### 8.3. Avoiding Decisions on Stale State
 
-Giữa lúc policy cho phép và lúc ghi dữ liệu, hóa đơn có thể bị người khác duyệt, đổi số tiền hoặc đổi classification. Một cập nhật có điều kiện giúp phát hiện tài nguyên đã thay đổi:
+Between policy permission and writing data, an invoice could be approved by someone else, have its amount changed, or be reclassified. A conditional update detects modified resources:
 
 ```sql
 UPDATE invoice
@@ -316,31 +316,31 @@ WHERE tenant_id = :verified_tenant_id
   AND version = :evaluated_version;
 ```
 
-Chỉ coi thao tác thành công khi đúng một dòng được cập nhật. Nếu không, tải lại dữ liệu phù hợp và đánh giá lại hoặc trả xung đột theo contract API; không lặp lại ghi một cách mù quáng.
+Consider the operation successful only when exactly one row is updated. Otherwise, reload appropriate data and re-evaluate or return conflict per API contract; never blindly retry writes.
 
-Cách này giả định mọi thay đổi liên quan của hóa đơn đều tăng `version`. Nó chưa tự giải quyết việc membership hay chính sách bị thu hồi đồng thời. Thiết kế cần công bố cửa sổ chấp nhận dữ liệu quyền cũ, hoặc bổ sung cơ chế ràng buộc phiên bản quyền khi thao tác đòi hỏi thu hồi chặt hơn.
+This approach assumes all relevant invoice modifications increment `version`. It does not by itself solve concurrent membership or policy revocation. The design must declare an acceptance window for stale permission data, or add permission-version binding mechanisms when operations demand tighter revocation.
 
-## 9. Áp dụng cho workload, tác vụ xuất và cache
+## 9. Applying to Workloads, Exports, and Caches
 
-### 9.1. Workload không mượn quyền quản trị của người dùng
+### 9.1. Workloads Do Not Borrow User Admin Permissions
 
-Tài khoản dịch vụ xuất báo cáo có danh tính riêng, tenant được cấp riêng và tập hành động riêng. Nó không tự được dùng mọi membership của người đã bấm nút xuất.
+The report-exporting service account has its own identity, granted tenants, and action set. It does not automatically inherit all memberships of the user who clicked the export button.
 
-Nếu công việc chạy thay mặt người dùng, dữ liệu công việc cần xác định actor, principal yêu cầu, tenant, hành động, phạm vi tài nguyên và thời hạn. Consumer xác thực nguồn công việc và đánh giá lại điều kiện cần thiết tại thời điểm thực thi.
+If a job runs on behalf of a user, job metadata needs to identify actor, requesting principal, tenant, action, resource scope, and expiration. The consumer verifies job origin and re-evaluates necessary conditions at execution time.
 
-Mã giả chính sách ở mục 6 mô tả nhánh người dùng với MFA. Workload cần nhánh chính sách riêng; không điền thời gian MFA giả hoặc gắn vai trò admin để vượt điều kiện của nhánh người dùng. Có thể yêu cầu phê duyệt của người dùng trước khi tạo job và một quyền workload giới hạn để thực thi job đó.
+The policy pseudocode in Section 6 describes the human branch with MFA. Workloads need their own policy branch; do not fabricate fake MFA timestamps or attach admin roles to bypass the human branch's conditions. User approval before job creation and a restricted workload permission to execute that job can be required.
 
-### 9.2. Xuất bất đồng bộ
+### 9.2. Asynchronous Exports
 
-Bài tập chọn cách: lưu phạm vi yêu cầu, kiểm tra lại quyền khi bắt đầu chạy và kiểm soát quyền khi tải kết quả. Một job được chấp nhận hôm qua không mặc nhiên được chạy hôm nay sau khi thành viên đã bị vô hiệu hóa.
+The exercise selects this approach: store requested scope, recheck permissions when starting execution, and enforce permissions when downloading results. A job accepted yesterday must not automatically run today after the member has been disabled.
 
-Consumer lấy tài nguyên theo tenant, kiểm tra từng tài nguyên hoặc dùng truy vấn đã được chứng minh tương đương với chính sách. Nếu một phần batch không đủ quyền, cần chọn rõ cách thất bại toàn bộ hoặc kết quả từng phần. Không âm thầm ghi nhận “xuất tất cả thành công”.
+The consumer fetches resources by tenant, checks each resource or uses queries proven equivalent to policy. If part of a batch lacks permission, clearly choose full failure or partial output. Never silently record "exported all successfully."
 
-Tệp kết quả thuộc tenant và người yêu cầu. Endpoint tải phải thực thi quyền hiện tại. Nếu dùng liên kết tải đã ký, cần hiểu rằng người giữ liên kết có thể sử dụng nó trong thời hạn còn hiệu lực; điều đó khác với endpoint tái kiểm tra quyền mỗi lần tải. Chọn cơ chế phù hợp với yêu cầu thu hồi của bài tập và ghi rõ giới hạn.
+Output files belong to the tenant and requester. The download endpoint must enforce current permissions. If using signed download links, understand that anyone holding the link can use it while valid; that differs from an endpoint rechecking permissions on every download. Choose a mechanism matching the exercise's revocation requirements and document limitations.
 
-### 9.3. Cache quyết định
+### 9.3. Decision Caching
 
-Nếu có cache, một khóa chỉ gồm `userId + action` sẽ dùng sai quyền giữa các tenant và tài nguyên. Khóa cần phản ánh những đầu vào ảnh hưởng quyết định, ví dụ:
+If caching, a key containing only `userId + action` will apply wrong permissions across tenants and resources. Keys need to reflect decision-affecting inputs, for example:
 
 ```text
 principalId
@@ -352,15 +352,15 @@ principalId
 + policyVersion
 ```
 
-Danh sách trên chưa tự đủ cho mọi chính sách. Với MFA, thời hạn quyết định phải kết thúc không muộn hơn lúc cửa sổ MFA hết hiệu lực; các điều kiện môi trường khác cũng cần được xử lý.
+The list above is not automatically sufficient for every policy. With MFA, decision expiration must end no later than when the MFA window expires; other environmental conditions must also be handled.
 
-Lưu phiên bản trong khóa chỉ hiệu quả khi hệ thống lấy được phiên bản hiện hành một cách đáng tin. Nếu chính bước đọc `membershipVersion` cũng bị cache quá lâu, người đã bị thu hồi quyền vẫn có thể dùng quyết định cũ. Với bản đầu tiên của bài tập, có thể bỏ cache quyết định để làm rõ tính đúng đắn trước.
+Storing versions in the key works only when the system reliably obtains current versions. If reading `membershipVersion` itself is cached too long, users with revoked permissions can still rely on stale decisions. For the initial version of the exercise, decision caching can be omitted to prioritize clarity of correctness first.
 
-## 10. Chính sách theo tenant và đường truy cập đặc biệt
+## 10. Per-Tenant Policies and Special Access Paths
 
-Một nền tảng có thể cho tenant tùy chỉnh chính sách, nhưng phải giới hạn ngôn ngữ tùy chỉnh. Trong bài tập, tenant có thể giảm hạn mức duyệt, yêu cầu MFA thường xuyên hơn hoặc thu hẹp vai trò đọc. Tenant không được bỏ điều kiện cách ly, tự khai principal hoặc cho phép truy cập dữ liệu của tenant khác.
+A platform may let tenants customize policies, but must restrict the customization language. In the exercise, tenants can lower approval limits, require more frequent MFA, or narrow reader roles. Tenants must not remove isolation conditions, self-declare principals, or permit accessing another tenant's data.
 
-Một cách biểu diễn là:
+One way to represent this:
 
 ```text
 permit =
@@ -369,59 +369,59 @@ permit =
     AND tenantAdditionalRestrictions
 ```
 
-Đây là mô hình tenant chỉ được thu hẹp trong bài tập. Nếu sản phẩm cho phép tenant tự cấp quyền nghiệp vụ, cần thiết kế rõ phạm vi được cấp và giữ các điều kiện nền tảng ở lớp mà tenant không thể sửa.
+This is a tenant-restriction-only model in the exercise. If a product allows tenants to grant business permissions themselves, clearly design grantable scopes and keep platform conditions in a layer tenants cannot edit.
 
-Thao tác hỗ trợ xuyên tenant không được cài thành `if platformAdmin then allow` ở đầu policy thông thường. Hãy tạo một đường quản trị riêng với định danh đặc quyền, tenant đích rõ ràng, mục đích, phê duyệt khi cần, thời hạn và audit. Quyền admin của một tenant không phải quyền admin của nền tảng.
+Cross-tenant support operations must not be coded as `if platformAdmin then allow` at the top of normal policies. Build a separate admin path with a privileged identity, explicit target tenant, purpose, approval when needed, expiration, and audit. A tenant's admin permission is not platform admin permission.
 
-Trường hợp chia sẻ tài nguyên giữa hai tenant cũng cần một mô hình cấp quyền riêng. Không xử lý bằng cách bỏ phép so sánh tenant trong toàn bộ ứng dụng.
+Cross-tenant resource sharing also requires its own authorization model. Do not handle it by removing tenant comparisons across the entire application.
 
-## 11. Ma trận kiểm thử
+## 11. Test Matrix
 
-Dùng dữ liệu giả cố định:
+Use fixed synthetic data:
 
-- `user-42`: Alpha analyst, clearance confidential; Beta viewer, clearance internal.
-- `user-77`: Alpha approver, clearance confidential, hạn mức 100.000.000 VND.
-- `user-88`: Alpha tenant admin, clearance internal, không có exporter.
-- `invoice-a1`: Alpha, do `user-42` tạo, submitted, confidential, 80.000.000 VND.
-- `invoice-a2`: Alpha, do `user-42` tạo, draft, internal.
+- `user-42`: Alpha analyst, confidential clearance; Beta viewer, internal clearance.
+- `user-77`: Alpha approver, confidential clearance, 100,000,000 VND limit.
+- `user-88`: Alpha tenant admin, internal clearance, no exporter role.
+- `invoice-a1`: Alpha, created by `user-42`, submitted, confidential, 80,000,000 VND.
+- `invoice-a2`: Alpha, created by `user-42`, draft, internal.
 - `invoice-b1`: Beta, internal.
 
-Các ca dưới giả định chủ thể và membership đang hoạt động, thuộc tính còn lại hợp lệ, trừ khi ca kiểm thử thay đổi điều đó.
+The cases below assume subject and memberships are active and remaining attributes are valid, unless the test case modifies them.
 
-| Ca | Thao tác hoặc thay đổi | Kết quả kỳ vọng |
+| Case | Action or Mutation | Expected Result |
 | --- | --- | --- |
-| 1 | User 42 chọn Alpha, sửa a2 | Cho phép |
-| 2 | User 42 chọn Beta, sửa b1 bằng vai trò analyst của Alpha | Từ chối |
-| 3 | User 42 chọn Alpha, đọc b1 | Từ chối hoặc không tìm thấy trong phạm vi Alpha |
-| 4 | User 42 chọn Alpha, đọc a1 nhưng thiếu MFA gần đây | Từ chối |
-| 5 | User 77 duyệt a1, MFA cách 60 giây | Cho phép |
-| 6 | Đổi người tạo a1 thành user 77, rồi user 77 duyệt | Từ chối do tự duyệt |
-| 7 | Tăng tiền a1 lên 120.000.000 VND, user 77 duyệt | Từ chối do vượt hạn mức |
-| 8 | User 77 duyệt a1, MFA cách 601 giây | Từ chối |
-| 9 | User 77 duyệt a1, MFA có thời điểm trong tương lai | Từ chối |
-| 10 | User 88 đọc a1 | Từ chối vì clearance không đủ |
-| 11 | User 88 xuất a2 | Từ chối vì không có exporter |
-| 12 | Thu hồi membership Alpha trước yêu cầu đọc a2 | Từ chối |
-| 13 | Gửi action không được hỗ trợ | Từ chối mặc định |
-| 14 | Bỏ classification hoặc gửi classification không hợp lệ vào bộ đánh giá | Từ chối vì thuộc tính không hợp lệ |
-| 15 | Sửa tenant hoặc owner trong payload cập nhật a2 | Bị chặn bởi contract cập nhật, không đổi thuộc tính được bảo vệ |
-| 16 | Hai approver cùng duyệt một phiên bản a1 | Tối đa một cập nhật thành công |
-| 17 | Job export đã xếp hàng nhưng quyền bị thu hồi trước khi chạy | Không xuất theo quyền đã mất |
-| 18 | Đổi tenant giữa hai request có cache | Không dùng lại quyết định của tenant trước |
-| 19 | Tenant policy cố bỏ điều kiện cách ly | Cấu hình bị từ chối, không được kích hoạt |
-| 20 | Policy cho phép nhưng trình xuất không che được trường bắt buộc | Xuất thất bại |
+| 1 | User 42 selects Alpha, edits a2 | Allow |
+| 2 | User 42 selects Beta, edits b1 using Alpha's analyst role | Deny |
+| 3 | User 42 selects Alpha, reads b1 | Deny or not found within Alpha scope |
+| 4 | User 42 selects Alpha, reads a1 without recent MFA | Deny |
+| 5 | User 77 approves a1, MFA 60 seconds ago | Allow |
+| 6 | Change creator of a1 to user 77, then user 77 approves | Deny due to self-approval |
+| 7 | Raise a1 amount to 120,000,000 VND, user 77 approves | Deny due to exceeding limit |
+| 8 | User 77 approves a1, MFA 601 seconds ago | Deny |
+| 9 | User 77 approves a1, MFA timestamp in the future | Deny |
+| 10 | User 88 reads a1 | Deny due to insufficient clearance |
+| 11 | User 88 exports a2 | Deny because lacks exporter |
+| 12 | Revoke Alpha membership before requesting read of a2 | Deny |
+| 13 | Submit unsupported action | Deny by default |
+| 14 | Omit classification or pass invalid classification to evaluator | Deny due to invalid attribute |
+| 15 | Modify tenant or owner in a2 update payload | Blocked by update contract, protected attributes unchanged |
+| 16 | Two approvers simultaneously approve same version of a1 | At most one update succeeds |
+| 17 | Export job queued, then permission revoked before running | Does not export under lost permission |
+| 18 | Switch tenant between two cached requests | Does not reuse previous tenant's decision |
+| 19 | Tenant policy attempts to remove isolation guard | Configuration rejected, not activated |
+| 20 | Policy permits, but exporter fails to mask mandatory field | Export fails |
 
-Các fixture như đổi người tạo hoặc đổi classification phải được thiết lập trong bộ kiểm thử, không phải thông qua API vốn cấm sửa các trường đó.
+Fixtures such as changing creator or classification must be set up inside the test harness, not via APIs that rightly forbid modifying those fields.
 
-Nên có hai tầng kiểm thử: kiểm thử trực tiếp bộ đánh giá chính sách bằng thuộc tính, và kiểm thử tích hợp toàn đường API đến dữ liệu. Tầng đầu phát hiện sai logic; tầng sau phát hiện endpoint bỏ qua policy, lấy tenant từ sai nguồn hoặc repository thiếu điều kiện phạm vi.
+Two testing layers should exist: unit testing the policy evaluator directly with attributes, and integration testing the entire API-to-data path. The first catches logic bugs; the second catches endpoints bypassing policies, pulling tenants from wrong sources, or repositories missing scope filters.
 
-Đặc biệt kiểm tra list, count, tìm kiếm, tải tệp và endpoint nội bộ. Một bộ kiểm thử chỉ chạy trên `GET /invoices/{id}` không chứng minh được các đường còn lại có cùng bảo vệ.
+Specifically test lists, counts, searches, file downloads, and internal endpoints. A test suite running only against `GET /invoices/{id}` does not prove other paths share the same protection.
 
-## 12. Audit và tiêu chí hoàn thành thiết kế
+## 12. Auditing and Design Completion Criteria
 
-Mỗi quyết định quan trọng cần có dấu vết đủ để trả lời: ai yêu cầu, trong tenant nào, làm gì, trên tài nguyên nào, chính sách nào được dùng và thao tác thực tế có thành công không.
+Every critical decision needs an audit trail sufficient to answer: who requested, in which tenant, doing what, on which resource, which policy was used, and whether the actual operation succeeded.
 
-Ví dụ event sau là cấu trúc do bài tập định nghĩa:
+The example event below is a structure defined by the exercise:
 
 ```json
 {
@@ -440,18 +440,18 @@ Ví dụ event sau là cấu trúc do bài tập định nghĩa:
 }
 ```
 
-`PERMIT` và `executionOutcome=CONFLICT` có thể cùng xuất hiện: policy đã cho phép nhưng cập nhật có điều kiện thất bại vì tài nguyên thay đổi. Không ghi “đã duyệt” chỉ dựa trên kết quả phân quyền.
+`PERMIT` and `executionOutcome=CONFLICT` can appear together: policy permitted, yet conditional update failed because the resource changed. Never log "approved" based solely on authorization outcome.
 
-Giá trị actor và tenant trong event phải xuất phát từ ngữ cảnh được xác minh. Không ghi access token, bí mật xác thực hay toàn bộ hóa đơn vào log. Quyền xem audit của tenant phải có phạm vi tenant; việc đọc audit toàn nền tảng cần quyền riêng.
+Actor and tenant values in events must originate from verified context. Do not log access tokens, authentication secrets, or entire invoices. Tenant audit viewing permissions must be tenant-scoped; reading platform-wide audits requires a separate permission.
 
-Thiết kế đạt yêu cầu khi bạn giải thích và chứng minh được các điểm sau:
+The design passes when you can explain and prove these points:
 
-1. Một principal có nhiều membership nhưng mỗi yêu cầu chỉ sử dụng quyền của đúng tenant đã chọn.
-2. Thuộc tính ảnh hưởng quyền có nguồn có thẩm quyền và đường thay đổi được bảo vệ.
-3. Điều kiện tenant và trạng thái chủ thể luôn có hiệu lực trước các quyền nghiệp vụ.
-4. Đọc, sửa, duyệt và xuất có điều kiện riêng, bao gồm tách nhiệm vụ và hạn mức.
-5. API, truy vấn, cập nhật đồng thời, tác vụ nền và tải kết quả đều có điểm thực thi.
-6. Thu hồi quyền, cache và nghĩa vụ của quyết định có semantics rõ ràng.
-7. Các ca kiểm thử chéo tenant, dữ liệu thiếu và thay đổi trạng thái đều cho kết quả dự kiến.
+1. A principal holds multiple memberships, yet each request uses only the permissions of the exact selected tenant.
+2. Decision-affecting attributes have authoritative sources and protected mutation paths.
+3. Tenant isolation and subject status conditions always take precedence over business permissions.
+4. Reading, editing, approving, and exporting each have distinct conditions, including separation of duties and limits.
+5. APIs, queries, concurrent updates, background jobs, and result downloads all have enforcement points.
+6. Permission revocation, caching, and decision obligations have clear semantics.
+7. Cross-tenant, missing-data, and state-change test cases produce expected outcomes.
 
-Điểm quan trọng nhất của bài thực hành là biến “đúng tenant” thành một điều kiện có thể kiểm chứng ở mọi đường truy cập. ABAC cung cấp cách diễn đạt quyền theo thuộc tính; độ an toàn của thiết kế còn phụ thuộc vào nguồn thuộc tính, phạm vi quản trị và việc ứng dụng thực sự thi hành quyết định.
+The most important takeaway of this practice lab is turning "correct tenant" into a verifiable condition across every access path. ABAC provides a way to express permissions via attributes; design security still depends on attribute sources, administrative scope, and the application actually enforcing decisions.

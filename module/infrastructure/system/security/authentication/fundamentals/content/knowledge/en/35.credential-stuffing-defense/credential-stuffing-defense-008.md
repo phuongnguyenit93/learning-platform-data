@@ -1,251 +1,251 @@
-# Lockout trade-off — Cân bằng giữa chống đoán credential và nguy cơ khóa tài khoản
+# Lockout trade-off — Balancing credential guessing defense against account lockout risk
 
-## 1. Lockout trade-off là gì?
+## 1. What is the lockout trade-off?
 
-**Account lockout** là cơ chế tạm ngăn một tài khoản thực hiện một số lần đăng nhập sau khi phát hiện nhiều lần xác thực thất bại. Mục tiêu là làm chậm brute force và một số hình thức đoán mật khẩu. Tuy nhiên, nếu chỉ cần gửi mật khẩu sai là có thể khóa tài khoản, attacker có thể cố tình gây khóa tài khoản của người khác. Đây là **account lockout denial of service (DoS)**.
+**Account lockout** is a mechanism that temporarily prevents an account from making certain login attempts after multiple failed authentications are detected. The goal is to slow brute force and certain forms of password guessing. However, if simply submitting wrong passwords can lock an account, an attacker can intentionally trigger lockouts on other people's accounts. This is **account lockout denial of service (DoS)**.
 
-Vì vậy, thiết kế lockout luôn có một đánh đổi: kiểm soát càng cứng có thể làm attacker khó thử credential hơn, nhưng cũng có thể khiến người dùng hợp lệ mất quyền truy cập. Kiểm soát quá lỏng lại cho phép attacker thử nhiều mật khẩu hoặc dùng credential bị lộ. Bài toán không phải chọn một ngưỡng khóa duy nhất, mà là phối hợp throttling, phát hiện rủi ro, MFA, bảo vệ session và recovery sao cho phù hợp với loại tấn công.
+Therefore, lockout design always involves a trade-off: stricter controls make it harder for attackers to test credentials, yet can also lock legitimate users out of access. Overly loose controls allow attackers to try many passwords or use leaked credentials. The challenge is not picking a single lockout threshold, but coordinating throttling, risk detection, MFA, session protection, and recovery to match the attack type.
 
-Ví dụ: cổng nhân viên khóa tài khoản sau năm lần nhập sai mật khẩu. Attacker biết địa chỉ email của giám đốc và cố tình gửi năm request sai. Tài khoản bị khóa dù giám đốc chưa hề tương tác với hệ thống. Nếu attacker lặp lại với hàng trăm nhân viên, cơ chế chống brute force trở thành công cụ gây gián đoạn dịch vụ.
+Example: an employee portal locks accounts after five wrong password entries. An attacker knows an executive's email address and deliberately sends five wrong requests. The account locks even though the executive never touched the system. If the attacker repeats this for hundreds of employees, the anti-brute-force control becomes a service disruption tool.
 
-Trong chương **Chống đoán credential** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, chủ đề này kết nối mật khẩu, MFA, passkey, credential stuffing, session, token và account recovery. Người học cần mô hình hóa ranh giới tin cậy và cân bằng khả năng chống phishing, replay, lạm dụng đăng nhập với tính sẵn sàng của tài khoản.
+In the **Credential guessing defense** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this topic connects passwords, MFA, passkeys, credential stuffing, sessions, tokens, and account recovery. Learners must model trust boundaries and balance resistance against phishing, replay, and login abuse with account availability.
 
-## 2. Phân biệt brute force, password spraying và credential stuffing
+## 2. Distinguishing brute force, password spraying, and credential stuffing
 
-Ba kiểu tấn công có đặc điểm khác nhau, vì vậy một bộ đếm thất bại đơn giản có thể bỏ sót:
+The three attack types have distinct characteristics, so a simple failure counter can miss them:
 
-| Kiểu tấn công | Cách attacker thử | Vì sao lockout đơn giản có thể thất bại |
+| Attack type | How attackers probe | Why simple lockout can fail |
 | --- | --- | --- |
-| **Brute force** | Thử nhiều mật khẩu cho một tài khoản hoặc một số ít tài khoản. | Bộ đếm theo tài khoản có thể phát hiện, nhưng attacker cũng có thể cố tình khóa nạn nhân. |
-| **Password spraying** | Thử một vài mật khẩu phổ biến trên nhiều tài khoản. | Mỗi tài khoản chỉ có ít lần sai nên không chạm ngưỡng lockout. |
-| **Credential stuffing** | Dùng cặp username/password bị lộ từ dịch vụ khác. | Mỗi tài khoản có thể chỉ nhận một lần thử; nhiều cặp có thể được phân tán qua nhiều IP. |
+| **Brute force** | Tries many passwords for one account or a few accounts. | Per-account counters can detect it, yet attackers can also deliberately lock victims out. |
+| **Password spraying** | Tries a few common passwords across many accounts. | Each account sees only a few failures and never hits the lockout threshold. |
+| **Credential stuffing** | Uses username/password pairs leaked from other services. | Each account may receive only one attempt; pairs can be distributed across many IPs. |
 
-Credential stuffing đặc biệt nguy hiểm vì attacker không nhất thiết đoán mật khẩu. Họ thử thông tin đăng nhập đã từng hợp lệ ở một dịch vụ khác. Nếu người dùng tái sử dụng mật khẩu, một lần thử có thể thành công ngay.
+Credential stuffing is particularly dangerous because attackers are not necessarily guessing passwords. They test login credentials that were previously valid on another service. If users reuse passwords, a single attempt can succeed immediately.
 
-Lockout có thể làm chậm brute force tập trung, nhưng không thay thế mật khẩu duy nhất, kiểm tra mật khẩu bị lộ, MFA chống phishing, phát hiện đăng nhập bất thường và kiểm soát session.
+Lockouts can slow focused brute force, yet they do not replace unique passwords, breached-password screening, phishing-resistant MFA, anomalous login detection, and session controls.
 
-## 3. Hard lockout và rủi ro DoS
+## 3. Hard lockout and DoS risk
 
-**Hard lockout** thường khóa tài khoản sau một số lần thất bại cố định, buộc người dùng chờ hoặc liên hệ hỗ trợ. Cách này dễ hiểu và có thể hữu ích trong một số môi trường được kiểm soát, nhưng tạo một bề mặt DoS nếu attacker biết identifier của nạn nhân.
+**Hard lockout** typically locks an account after a fixed number of failures, forcing users to wait or contact support. This approach is easy to understand and can be useful in controlled environments, yet it creates a DoS surface whenever attackers know victims' identifiers.
 
-Các rủi ro:
+Risks:
 
-- Attacker có thể khóa tài khoản mà không cần biết mật khẩu.
-- Tài khoản đặc quyền hoặc tài khoản hỗ trợ khách hàng có thể bị khóa có chủ đích.
-- Password spraying có thể gây khóa hàng loạt khi ngưỡng thấp.
-- Người dùng hợp lệ có thể nhập sai do bàn phím, thiết bị hoặc password manager.
-- Helpdesk và recovery bị quá tải khi nhiều tài khoản bị khóa đồng thời.
-- Nếu thông báo cho biết rõ tài khoản bị khóa, hệ thống có thể tiết lộ trạng thái tài khoản.
+- Attackers can lock accounts without knowing passwords.
+- Privileged or customer support accounts can be targeted for deliberate lockout.
+- Password spraying can trigger mass lockouts when thresholds are low.
+- Legitimate users can mistype due to keyboards, devices, or password managers.
+- Helpdesks and recovery queues overload when many accounts lock simultaneously.
+- If messages explicitly state an account is locked, the system can leak account status.
 
-### Khi nào hard lockout có thể phù hợp?
+### When can hard lockout be appropriate?
 
-Hard lockout có thể được dùng như một lớp kiểm soát trong môi trường có danh tính đã xác minh, kênh hỗ trợ đáng tin và quy trình mở khóa an toàn. Ví dụ, một hệ thống nội bộ có thiết bị quản lý và helpdesk trực 24/7 có thể áp dụng suspension tạm thời cho tài khoản đặc quyền khi phát hiện dấu hiệu compromise rõ ràng.
+Hard lockout can serve as one control layer in environments with verified identities, trusted support channels, and secure unlock processes. For example, an internal system with managed devices and a 24/7 helpdesk might apply temporary suspension to privileged accounts when clear signs of compromise appear.
 
-Ngay cả trong trường hợp đó, cần phân biệt khóa do policy với lỗi credential thông thường, có audit, thông báo qua kênh độc lập và quy trình mở khóa có xác minh. Không nên dùng hard lockout làm biện pháp duy nhất chống mọi kiểu đoán credential.
+Even then, policy-driven locks must be separated from routine credential errors, audited, notified via independent channels, and backed by verified unlock procedures. Hard lockout should never be the sole defense against all forms of credential guessing.
 
-## 4. Soft lockout, throttling và progressive delay
+## 4. Soft lockout, throttling, and progressive delay
 
-Thay vì khóa cứng ngay, hệ thống có thể tăng dần chi phí của các lần thử:
+Rather than hard-locking immediately, systems can progressively raise attempt costs:
 
-- **Rate limiting:** giới hạn số request trong một khoảng thời gian.
-- **Throttling:** giảm tốc độ hoặc giới hạn hoạt động khi vượt ngưỡng.
-- **Progressive delay:** tăng thời gian chờ sau các lần thất bại liên tiếp.
-- **Risk hold:** tạm giữ yêu cầu có rủi ro cao để xác minh thêm.
-- **Challenge:** yêu cầu bước bổ sung như CAPTCHA có khả năng truy cập hoặc MFA phù hợp.
+- **Rate limiting:** limits requests within a time interval.
+- **Throttling:** slows down or restricts actions once thresholds are exceeded.
+- **Progressive delay:** increases wait times after consecutive failures.
+- **Risk hold:** temporarily holds high-risk requests for further verification.
+- **Challenge:** requires an extra step such as an accessible CAPTCHA or appropriate MFA.
 
-Ví dụ delay minh họa:
+Illustrative delay example:
 
 ~~~text
 delay = min(baseDelay * 2^consecutiveFailures, maximumDelay)
 delay = addRandomJitter(delay)
 ~~~
 
-Đây chỉ là một dạng backoff; không có một ngưỡng hoặc thời gian chờ phù hợp cho mọi hệ thống. Cần đặt trần để tránh người dùng hợp lệ phải chờ quá lâu, dùng jitter để giảm đồng bộ request và thực hiện delay bằng cơ chế không giữ worker/thread trong lúc chờ.
+This is just one form of backoff; no single threshold or wait duration fits all systems. Set an upper bound so legitimate users do not wait excessively, add jitter to reduce request synchronization, and implement delays without holding worker threads while waiting.
 
-### Soft lockout vẫn cần chống abuse
+### Soft lockout still needs abuse protection
 
-Nếu attacker có thể tạo vô hạn request khiến hệ thống thực hiện password hash đắt đỏ, soft lockout có thể không đủ bảo vệ tài nguyên. Cần rate limit ở nhiều lớp, bảo vệ endpoint, giới hạn tổng tải và giám sát bất thường. Đừng để một tài khoản bị khóa cứng chỉ vì attacker liên tục gửi request từ các nguồn khác nhau.
+If attackers can generate unlimited requests forcing the system to run expensive password hashes, soft lockout may not adequately protect resources. Multi-layered rate limiting, endpoint protections, aggregate load limits, and anomaly monitoring are needed. Never let an account become hard-locked solely because attackers keep firing requests from various sources.
 
-## 5. Chọn chiều đếm: account, source hay toàn hệ thống?
+## 5. Choosing counting dimensions: account, source, or system-wide?
 
-Không có một chiều đếm đơn lẻ nào đủ tốt:
+No single counting dimension suffices:
 
-| Chiều kiểm soát | Ưu điểm | Nhược điểm |
+| Control dimension | Advantages | Disadvantages |
 | --- | --- | --- |
-| **Theo account identifier** | Phát hiện nhiều lần thử vào cùng một tài khoản. | Dễ bị dùng để khóa nạn nhân; attacker có thể phân tán số lần thử. |
-| **Theo IP** | Hạn chế nguồn gửi quá nhiều request. | NAT, VPN, proxy và mạng di động có thể gom nhiều người dùng; botnet phân tán dễ né. |
-| **Theo subnet/ASN** | Phát hiện cụm nguồn hoặc hạ tầng đáng ngờ. | Có thể ảnh hưởng người dùng hợp lệ dùng chung nhà mạng hoặc tổ chức. |
-| **Theo device/session** | Bổ sung tín hiệu về client đã biết. | Fingerprint có thể thay đổi hoặc bị giả mạo; không phải định danh chắc chắn. |
-| **Theo client/application** | Bảo vệ endpoint và phát hiện một integration bị lạm dụng. | Không phát hiện mọi nguồn tấn công ngoài client đó. |
-| **Toàn hệ thống** | Bảo vệ capacity và phát hiện đợt tấn công diện rộng. | Cần tránh giới hạn quá mạnh gây ảnh hưởng diện rộng. |
+| **By account identifier** | Detects repeated attempts against one account. | Easily abused to lock victims; attackers can spread attempt counts. |
+| **By IP** | Throttles a source sending excessive requests. | NAT, VPNs, proxies, and mobile networks group many users; distributed botnets evade easily. |
+| **By subnet/ASN** | Spots suspicious source clusters or infrastructure. | Can affect legitimate users sharing a carrier or organization. |
+| **By device/session** | Adds signals about known clients. | Fingerprints can change or be spoofed; not definitive identity. |
+| **By client/application** | Protects endpoints and spots an abused integration. | Misses attack sources outside that client. |
+| **System-wide** | Protects capacity and spots broad attack waves. | Must avoid overly aggressive limits causing broad impact. |
 
-Thiết kế thực tế kết hợp nhiều chiều. Account counter giúp nhận diện thử tập trung; source counter giúp hạn chế một nguồn; distinct-account và distinct-source metrics giúp nhận diện spraying và brute force phân tán; global limit bảo vệ dịch vụ khỏi cạn tài nguyên.
+Practical designs combine multiple dimensions. Account counters catch focused probing; source counters restrict a single source; distinct-account and distinct-source metrics catch spraying and distributed brute force; global limits protect services from resource exhaustion.
 
-Không dùng IP hoặc browser fingerprint như bằng chứng danh tính. Chúng chỉ là tín hiệu rủi ro, có thể bị chia sẻ, thay đổi hoặc giả mạo.
+Never treat IPs or browser fingerprints as proof of identity. They are solely risk signals that can be shared, changed, or forged.
 
-## 6. Bộ đếm thất bại và cửa sổ thời gian
+## 6. Failure counters and time windows
 
-Một bộ đếm cần có semantics rõ ràng:
+A counter needs clear semantics:
 
-- Đếm loại thất bại nào: mật khẩu sai, MFA sai, challenge thất bại hay mọi lỗi?
-- Cửa sổ thời gian là cố định hay trượt?
-- Thành công có xóa bộ đếm không, hay chỉ giảm điểm rủi ro?
-- Bộ đếm áp dụng cho account, source, device, client hay kết hợp?
-- Bộ đếm có được chia sẻ nhất quán giữa các server instance?
-- Khi account không tồn tại, hệ thống có xử lý tương đương để tránh enumeration không?
+- Which failures are counted: wrong password, wrong MFA, failed challenge, or all errors?
+- Is the time window fixed or sliding?
+- Does success clear the counter, or merely lower a risk score?
+- Does the counter apply per account, source, device, client, or a combination?
+- Are counters shared consistently across server instances?
+- When an account does not exist, does the system handle it equivalently to avoid enumeration?
 
-### Fixed window và sliding window
+### Fixed window vs. sliding window
 
-| Cách đếm | Mô tả | Đánh đổi |
+| Counting method | Description | Trade-offs |
 | --- | --- | --- |
-| **Fixed window** | Đếm trong các khoảng thời gian cố định, sau đó reset. | Dễ triển khai nhưng attacker có thể tận dụng ranh giới hai cửa sổ để gửi nhiều request sát nhau. |
-| **Sliding window** | Chỉ tính các lần thử trong khoảng thời gian lùi từ thời điểm hiện tại. | Phản ánh hành vi gần đây tốt hơn nhưng cần lưu/ước lượng sự kiện và tốn tài nguyên hơn. |
-| **Token bucket/leaky bucket** | Điều tiết tốc độ request theo quota và khả năng tích lũy. | Hữu ích cho rate limit, nhưng không tự thay thế phân tích rủi ro theo account. |
+| **Fixed window** | Counts within fixed intervals, then resets. | Easy to implement, but attackers can exploit window boundaries to cluster requests closely. |
+| **Sliding window** | Counts only attempts within a trailing interval from the current time. | Reflects recent behavior better, but requires storing/estimating events and more resources. |
+| **Token bucket/leaky bucket** | Regulates request rate by quota and accumulation capacity. | Useful for rate limiting, but does not replace per-account risk analysis. |
 
-Bộ đếm phân tán cần thao tác nguyên tử hoặc cơ chế nhất quán phù hợp. Nếu mỗi node có bộ đếm riêng, attacker có thể phân phối request qua nhiều node để vượt ngưỡng. Nếu store bộ đếm lỗi, hệ thống cần hành vi fallback được định nghĩa thay vì vô tình bỏ qua mọi giới hạn.
+Distributed counters require atomic operations or appropriate consistency mechanisms. If each node maintains its own counter, attackers can spread requests across nodes to exceed thresholds. If the counter store fails, the system needs defined fallback behavior rather than accidentally dropping all limits.
 
-## 7. Không để lockout tiết lộ tài khoản
+## 7. Do not let lockouts leak accounts
 
-Thông báo công khai như “tài khoản đã bị khóa” có thể xác nhận identifier tồn tại. Kẻ tấn công có thể dùng nó để xác thực danh sách tài khoản hoặc xác định nạn nhân đang bị ảnh hưởng.
+Public messages like "account is locked" can confirm an identifier exists. Attackers can use that to validate account lists or verify which victims are impacted.
 
-Ở giao diện chưa xác thực, nên dùng phản hồi tổng quát như:
+On unauthenticated interfaces, use generic responses such as:
 
-> Không thể hoàn tất đăng nhập bằng thông tin đã cung cấp. Hãy thử lại sau hoặc sử dụng kênh hỗ trợ chính thức nếu bạn vẫn gặp sự cố.
+> Unable to complete sign-in with the provided information. Please try again later or use official support channels if you continue to experience issues.
 
-Thông tin cụ thể hơn có thể được cung cấp qua kênh đã xác minh hoặc sau khi người dùng chứng minh quyền kiểm soát tài khoản.
+More specific information can be delivered via verified channels or after users prove ownership of the account.
 
-### Side channel cần xem xét
+### Side channels to watch
 
-Không chỉ nội dung thông báo mới tiết lộ lockout:
+Message text is not the only way lockouts leak:
 
-- HTTP status code khác nhau giữa account tồn tại và không tồn tại.
-- Response body hoặc redirect khác nhau.
-- Thời gian phản hồi thay đổi rõ.
-- CAPTCHA/challenge chỉ xuất hiện khi account tồn tại.
-- Endpoint recovery hoặc resend OTP trả trạng thái khác.
-- Email/SMS được gửi chỉ với một nhóm identifier và phản hồi công khai xác nhận điều đó.
+- Different HTTP status codes between existing and nonexistent accounts.
+- Different response bodies or redirects.
+- Noticeable differences in response latency.
+- CAPTCHAs/challenges appearing only when accounts exist.
+- Recovery or OTP resend endpoints returning different statuses.
+- Emails/SMS sent only for one group of identifiers with public responses confirming it.
 
-Hãy kiểm thử toàn bộ luồng login, unlock, password reset, MFA recovery và resend. Không sửa riêng thông báo login rồi để endpoint khác tiết lộ account state.
+Test all login, unlock, password reset, MFA recovery, and resend flows. Do not fix only the login message while leaving another endpoint leaking account state.
 
-## 8. Lockout và credential stuffing: vì sao một ngưỡng không đủ?
+## 8. Lockout and credential stuffing: why one threshold is not enough?
 
-Giả sử policy khóa tài khoản sau sáu lần nhập sai trong 15 phút:
+Suppose a policy locks an account after six wrong attempts in 15 minutes:
 
-- Brute force tập trung có thể bị chặn sau sáu lần thử.
-- Password spraying thử một mật khẩu trên hàng nghìn tài khoản có thể không chạm ngưỡng.
-- Credential stuffing có thể thử một cặp bị lộ trên mỗi tài khoản; nếu thành công ngay, bộ đếm thất bại không tăng.
-- Attacker có thể cố ý gửi sáu mật khẩu sai cho từng tài khoản để khóa hàng loạt.
+- Focused brute force may stop after six attempts.
+- Password spraying trying one password across thousands of accounts may never hit the threshold.
+- Credential stuffing may try one leaked pair per account; if it succeeds right away, the failure counter never increments.
+- Attackers can deliberately send six wrong passwords per account to lock users out en masse.
 
-Vì vậy, cần các lớp kiểm soát bổ sung:
+Therefore, additional control layers are necessary:
 
-- Phát hiện nhiều account identifier bị thử từ cùng nguồn/cụm nguồn.
-- Phát hiện một account bị thử từ nhiều nguồn khác nhau.
-- Kiểm tra mật khẩu mới hoặc đang dùng có nằm trong danh sách bị lộ.
-- MFA, ưu tiên phương thức chống phishing cho tài khoản rủi ro cao.
-- Risk-based challenge và đánh giá sau đăng nhập thành công.
-- Session management, thông báo đăng nhập mới và khả năng revoke.
+- Detecting many account identifiers probed from the same source or source cluster.
+- Detecting one account probed from many different sources.
+- Checking whether new or active passwords appear on known leak lists.
+- MFA, preferring phishing-resistant methods for high-risk accounts.
+- Risk-based challenges and post-success login evaluation.
+- Session management, new-login notifications, and revocation capabilities.
 
-Credential stuffing có thể thành công bằng credential đúng. Do đó, chỉ theo dõi failed login không đủ; cần theo dõi cả successful login bất thường sau các pattern đáng ngờ.
+Credential stuffing can succeed using valid credentials. Hence, watching failed logins alone is insufficient; monitor anomalous successful logins following suspicious patterns as well.
 
-## 9. Risk-based authentication thay cho khóa cứng
+## 9. Risk-based authentication instead of hard locks
 
-Hệ thống có thể kết hợp nhiều tín hiệu để quyết định mức phản ứng:
+Systems can combine multiple signals to determine response levels:
 
-- Số lần thử và tốc độ thử.
-- Số account khác nhau được thử từ một nguồn.
-- Số nguồn khác nhau thử cùng một account.
-- Thiết bị mới, client bất thường hoặc thay đổi hành vi.
-- ASN, mạng hoặc vị trí khác biệt so với baseline.
-- Credential xuất hiện trong dữ liệu lộ lọt đã biết.
-- MFA bị từ chối nhiều lần hoặc push request bất thường.
-- Lịch sử đăng nhập thành công/thất bại gần đây.
+- Attempt counts and velocity.
+- Distinct accounts probed from one source.
+- Distinct sources probing the same account.
+- New devices, anomalous clients, or behavioral changes.
+- ASNs, networks, or locations diverging from baseline.
+- Credentials appearing in known breach data.
+- Repeatedly denied MFA prompts or unusual push requests.
+- Recent successful/failed login history.
 
-Các tín hiệu này không phải bằng chứng tuyệt đối. VPN, roaming, NAT và thiết bị dùng chung có thể tạo false positive. Policy nên kết hợp tín hiệu, có ngưỡng và khả năng review, không tự động khóa chỉ vì IP hoặc vị trí thay đổi.
+These signals are not absolute proof. VPNs, roaming, NAT, and shared devices can create false positives. Policies should combine signals, apply thresholds, and support review—never auto-locking solely because an IP or location changed.
 
-### Phản ứng theo mức rủi ro
+### Risk-tiered responses
 
-| Mức rủi ro | Phản ứng tham khảo |
+| Risk level | Reference response |
 | --- | --- |
-| Thấp | Cho phép thử bình thường, ghi nhận baseline. |
-| Tăng nhẹ | Backoff, rate limit hoặc challenge accessible. |
-| Trung bình | Yêu cầu MFA/step-up phù hợp, giảm tốc độ và tăng giám sát. |
-| Cao | Tạm giữ đăng nhập, xác minh qua kênh độc lập hoặc khóa credential nghi bị lộ. |
-| Đã xác nhận compromise | Revoke credential, session/token liên quan và thực hiện incident recovery. |
+| Low | Allow normal attempts, record baseline. |
+| Slightly elevated | Backoff, rate limit, or accessible challenge. |
+| Medium | Require appropriate MFA/step-up, throttle pace, and heighten monitoring. |
+| High | Temporarily hold login, verify via independent channel, or lock suspected compromised credential. |
+| Confirmed compromise | Revoke affected credentials, sessions/tokens, and execute incident recovery. |
 
-Risk engine cần giải thích được lý do nội bộ, ghi policy version và đo false positive. Không tiết lộ chi tiết ngưỡng hoặc rule cho attacker qua public response.
+The risk engine must be able to explain reasons internally, record policy versions, and measure false positives. Never expose threshold or rule details to attackers in public responses.
 
-## 10. MFA và passkey làm giảm nhu cầu hard lockout
+## 10. MFA and passkeys reduce the need for hard lockouts
 
-MFA giúp giảm khả năng mật khẩu bị đoán hoặc bị lộ đơn lẻ dẫn tới chiếm tài khoản. Tuy nhiên, mức bảo vệ phụ thuộc phương thức:
+MFA reduces the likelihood that a guessed or leaked password alone leads to account takeover. However, protection depends on the method:
 
-- **TOTP/SMS OTP:** bổ sung yếu tố nhưng có thể bị phishing hoặc chuyển tiếp.
-- **Push:** có nguy cơ MFA fatigue nếu không có number matching, cooldown và xác nhận ý định.
-- **Passkey/WebAuthn:** chống phishing tốt hơn nhờ ràng buộc origin/RP ID và chữ ký bằng khóa riêng.
-- **Security key:** có thể cung cấp yếu tố possession mạnh nếu enrollment và recovery được bảo vệ.
+- **TOTP/SMS OTP:** adds a factor, yet can be phished or forwarded.
+- **Push:** carries MFA fatigue risk without number matching, cooldowns, and intent confirmation.
+- **Passkey/WebAuthn:** offers stronger phishing resistance through origin/RP ID binding and private-key signatures.
+- **Security key:** provides a strong possession factor if enrollment and recovery are protected.
 
-MFA không loại bỏ nhu cầu rate limit. Attacker vẫn có thể spam login, làm cạn tài nguyên, gây push fatigue hoặc khai thác recovery. Passkey cũng không giúp nếu hệ thống có fallback yếu cho phép bypass.
+MFA does not eliminate the need for rate limiting. Attackers can still spam logins, exhaust resources, cause push fatigue, or exploit recovery. Passkeys also fail to protect if the system exposes weak fallback paths enabling bypasses.
 
-### Không khóa account vì MFA sai theo cách dễ bị lạm dụng
+### Do not lock accounts on wrong MFA in easily abused ways
 
-Giới hạn số lần nhập TOTP hoặc push approval nên áp dụng cho challenge/authenticator và nguồn gửi, kết hợp cooldown. Nếu attacker có thể yêu cầu challenge rồi cố ý nhập sai để khóa toàn bộ account, hệ thống lại tạo ra DoS. Có thể tạm dừng challenge hoặc yêu cầu recovery mà không vô hiệu hóa mọi credential hợp lệ khác.
+Attempt limits on TOTP or push approvals should apply per challenge/authenticator and source, paired with cooldowns. If attackers can request challenges and deliberately submit wrong inputs to lock the entire account, the system recreates a DoS vector. Challenges can be paused or recovery required without disabling all other valid credentials.
 
-## 11. Khi nào nên suspend credential thay vì khóa account?
+## 11. When to suspend a credential instead of locking an account?
 
-Nếu có bằng chứng rủi ro tập trung vào một credential hoặc thiết bị, suspend/revoke đúng đối tượng có thể giảm tác động:
+When risk evidence centers on a single credential or device, suspending/revoking that specific target reduces blast radius:
 
-- Mất một passkey: suspend credential ID cụ thể; giữ passkey dự phòng nếu policy cho phép.
-- TOTP secret bị lộ: revoke binding và yêu cầu enrollment mới.
-- API key bị đăng lên repository: suspend/revoke key ID, rotate key và rà soát workload.
-- Client certificate nghi bị lộ: kiểm tra PKI status và suspend/revoke certificate.
-- Password bị credential stuffing: buộc reset hoặc chặn password authentication theo policy; không nhất thiết khóa passkey độc lập.
+- Lost passkey: suspend the specific credential ID; retain backup passkeys if policy permits.
+- Exposed TOTP secret: revoke binding and require fresh enrollment.
+- API key pushed to a repository: suspend/revoke key ID, rotate keys, and audit workloads.
+- Suspected exposed client certificate: check PKI status and suspend/revoke the certificate.
+- Password hit by credential stuffing: mandate reset or block password auth per policy; do not necessarily lock independent passkeys.
 
-Tuy nhiên, nếu có dấu hiệu compromise toàn tài khoản, account-level suspension và thu hồi session/token có thể cần thiết. Phải xác định phạm vi từ bằng chứng và risk policy, không chỉ từ số lần đăng nhập sai.
+However, if signs point to full account compromise, account-level suspension and session/token revocation may be required. Scope must come from evidence and risk policy, not raw wrong-login counts alone.
 
-## 12. Recovery sau lockout
+## 12. Recovery after lockout
 
-Một người dùng hợp lệ cần con đường lấy lại quyền truy cập mà không phải nhờ helpdesk tắt toàn bộ kiểm soát:
+Legitimate users need a path to regain access without having a helpdesk turn off all controls:
 
-- Cho phép chờ hết throttling hoặc xác minh qua yếu tố độc lập còn active.
-- Password reset token phải ngắn hạn, purpose-bound và one-time.
-- Factor recovery cần bằng chứng phù hợp; không tự động hạ từ passkey xuống SMS/email.
-- Thông báo qua kênh đã xác minh trước đó.
-- Với tài khoản đặc quyền, dùng quy trình xác minh và phê duyệt mạnh hơn.
-- Sau khi xác nhận compromise, thu hồi credential, session và refresh token liên quan.
-- Không tiết lộ account existence hoặc trạng thái lockout trong trang recovery công khai.
+- Allow waiting out throttling or verifying via an active independent factor.
+- Password reset tokens must be short-lived, purpose-bound, and one-time.
+- Factor recovery requires commensurate proof; never silently downgrade from passkeys to SMS/email.
+- Notify via previously verified channels.
+- For privileged accounts, apply stronger verification and approval workflows.
+- Once compromise is confirmed, revoke associated credentials, sessions, and refresh tokens.
+- Never reveal account existence or lockout status on public recovery pages.
 
-Recovery không được biến thành đường vòng cho attacker. Nếu hard lockout có thể được kích hoạt từ xa, unlock cũng không nên chỉ dựa vào email hoặc số điện thoại vừa được thay đổi.
+Recovery must not turn into a bypass for attackers. If hard lockouts can be triggered remotely, unlocking should not rely solely on a recently altered email or phone number.
 
-## 13. Giám sát và phát hiện password spraying/credential stuffing
+## 13. Monitoring and detecting password spraying/credential stuffing
 
-Để đánh giá lockout policy, cần theo dõi nhiều chỉ số:
+To evaluate lockout policies, track multiple metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Failed attempts per account | Phát hiện thử tập trung vào một tài khoản. |
-| Distinct accounts per source | Phát hiện password spraying. |
-| Distinct sources per account | Phát hiện brute force phân tán. |
-| Successful logins after suspicious failures | Phát hiện credential stuffing hoặc thử credential có mục tiêu. |
-| Lockout/throttle rate | Đo mức ảnh hưởng của policy và nguy cơ DoS. |
-| Unlock/recovery volume | Phát hiện attacker đang cố khóa hàng loạt hoặc recovery flow bị lạm dụng. |
-| MFA denial/push rate | Phát hiện MFA fatigue và lạm dụng challenge. |
-| False-positive challenge rate | Đo tác động lên người dùng hợp lệ. |
-| Hash verification latency | Theo dõi chi phí CPU và khả năng bị DoS. |
+| Failed attempts per account | Detects focused attempts on one account. |
+| Distinct accounts per source | Detects password spraying. |
+| Distinct sources per account | Detects distributed brute force. |
+| Successful logins after suspicious failures | Detects credential stuffing or targeted credential probing. |
+| Lockout/throttle rate | Measures policy impact and DoS risk. |
+| Unlock/recovery volume | Detects attackers attempting mass lockouts or recovery flow abuse. |
+| MFA denial/push rate | Detects MFA fatigue and challenge abuse. |
+| False-positive challenge rate | Measures impact on legitimate users. |
+| Hash verification latency | Monitors CPU cost and DoS exposure. |
 
-Log cần có timestamp, correlation ID, account reference đã pseudonymize, client, source metadata đã giảm thiểu, outcome và policy version. Không ghi password, OTP, recovery code, cookie, access token hoặc refresh token.
+Logs must include timestamps, correlation IDs, pseudonymized account references, clients, minimized source metadata, outcomes, and policy versions. Never log passwords, OTPs, recovery codes, cookies, access tokens, or refresh tokens.
 
-### Cảnh báo và phản ứng
+### Alerts and responses
 
-- Tăng đột biến distinct accounts per source: xem xét spraying.
-- Tăng distinct sources per account: xem xét brute force phân tán.
-- Nhiều login thành công sau chuỗi thử bất thường: kiểm tra session, thiết bị và hành động tiếp theo.
-- Nhiều lockout/recovery request: xem xét DoS hoặc abuse recovery.
-- Tăng latency password hash: kiểm tra tải và giới hạn endpoint.
+- Sharp spike in distinct accounts per source: investigate spraying.
+- Spike in distinct sources per account: investigate distributed brute force.
+- Multiple successful logins after anomalous probing: inspect sessions, devices, and subsequent actions.
+- Surge in lockout/recovery requests: investigate DoS or recovery abuse.
+- Rising password hash latency: check load and endpoint limits.
 
-Không tự động khóa mọi tài khoản có liên quan tới một cảnh báo. Phản ứng phải dựa trên mức tin cậy của tín hiệu, phạm vi ảnh hưởng và khả năng gây gián đoạn.
+Never automatically lock every account tied to an alert. Responses must reflect signal confidence, impact scope, and disruption risk.
 
-## 14. Mã giả: kết hợp throttling và risk policy
+## 14. Pseudocode: combining throttling and risk policy
 
-Đoạn mã dưới đây minh họa luồng khái niệm, không phải cấu hình ngưỡng dùng trực tiếp trong production:
+The snippet below illustrates the conceptual flow, not thresholds to deploy directly in production:
 
 ~~~text
 handleLogin(identifier, source, device, password):
@@ -291,123 +291,123 @@ handleLogin(identifier, source, device, password):
     return success()
 ~~~
 
-Các nguyên tắc triển khai:
+Implementation principles:
 
-- Bộ đếm và rate limit cần hoạt động nhất quán giữa nhiều instance.
-- Account không tồn tại vẫn cần nhánh xử lý giảm timing enumeration.
-- Không khóa vĩnh viễn chỉ từ request không đáng tin.
-- MFA/pending challenge chưa hoàn tất không được tạo session authenticated.
-- Khi có dấu hiệu compromise, đánh giá session/token đã tồn tại và áp dụng revoke policy.
-- Thông báo công khai không tiết lộ account state hoặc rule nội bộ.
+- Counters and rate limits must behave consistently across multiple instances.
+- Nonexistent accounts still need a branch that curbs timing enumeration.
+- Never lock permanently solely from untrusted requests.
+- Incomplete MFA/pending challenges must never produce an authenticated session.
+- When compromise signs exist, evaluate existing sessions/tokens and enforce revocation policies.
+- Public messages must not disclose account state or internal rules.
 
-## 15. Tình huống thực tế: attacker cố tình khóa tài khoản nhân viên
+## 15. Practical scenario: attacker deliberately locks employee accounts
 
-Một ứng dụng nội bộ áp dụng hard lockout sau năm lần đăng nhập sai trong mười phút. Attacker có danh sách email nhân viên từ một nguồn công khai. Họ gửi năm request với mật khẩu sai cho mỗi email, phân tán qua nhiều IP.
+An internal application enforces a hard lockout after five failed logins within ten minutes. An attacker obtains employee emails from a public source. They send five wrong-password requests for each email, distributed across many IPs.
 
-### Hệ quả
+### Consequences
 
-- Nhiều tài khoản hợp lệ bị khóa dù không có credential nào bị đoán đúng.
-- Helpdesk nhận lượng lớn yêu cầu mở khóa.
-- Nhân viên không thể truy cập dịch vụ trong giờ làm việc.
-- Attacker có thể lặp lại sau khi tài khoản được mở khóa.
-- Nếu giao diện hiển thị “account locked”, attacker xác nhận được identifier tồn tại.
+- Many legitimate accounts lock even though no credentials were guessed.
+- The helpdesk receives a flood of unlock requests.
+- Employees cannot access services during business hours.
+- The attacker can repeat the cycle as soon as accounts are unlocked.
+- If the interface displays "account locked," the attacker confirms which identifiers exist.
 
-### Thiết kế thay thế
+### Alternative design
 
-1. Bỏ hard lockout cố định làm phản ứng duy nhất.
-2. Áp dụng progressive delay theo account cùng rate limit theo source, subnet và global capacity.
-3. Phát hiện distinct accounts per source và phân tích nguồn phân tán.
-4. Dùng MFA/passkey và risk challenge theo policy; không gửi push không giới hạn.
-5. Giữ thông báo công khai chung; cung cấp thông tin cụ thể qua kênh đã xác minh.
-6. Chỉ suspend credential hoặc account khi có bằng chứng/risk threshold phù hợp.
-7. Cung cấp recovery và session management an toàn.
-8. Theo dõi lockout rate, false positive, recovery volume và successful login sau chuỗi thử.
+1. Remove fixed hard lockout as the sole response.
+2. Apply per-account progressive delay alongside source, subnet, and global capacity rate limits.
+3. Detect distinct accounts per source and analyze distributed sources.
+4. Use MFA/passkeys and risk challenges per policy; do not send unlimited pushes.
+5. Keep public messages generic; deliver specific information over verified channels.
+6. Only suspend credentials or accounts when commensurate evidence/risk thresholds are met.
+7. Provide secure recovery and session management.
+8. Monitor lockout rates, false positives, recovery volume, and successful logins after attempt sequences.
 
-Kết quả mong muốn là attacker khó tiếp tục đoán credential và khó gây gián đoạn diện rộng, trong khi người dùng hợp lệ vẫn có cách đăng nhập hoặc khôi phục.
+The desired outcome is making continued credential guessing and widespread disruption difficult for attackers, while legitimate users retain ways to log in or recover access.
 
-## 16. Kiểm thử lockout policy
+## 16. Testing lockout policies
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Một account nhận nhiều mật khẩu sai từ một nguồn | Throttling/backoff tăng dần; không mặc định khóa vĩnh viễn. |
-| Một nguồn thử ít mật khẩu trên nhiều account | Phát hiện spraying qua distinct-account metrics. |
-| Nhiều nguồn thử một account | Phát hiện brute force phân tán; policy theo rủi ro. |
-| Một credential bị lộ được thử trên nhiều account | Phát hiện pattern stuffing và giám sát successful login. |
-| Attacker cố tình khóa nạn nhân | Không thể gây hard lockout chỉ bằng vài request không xác thực, trừ policy đặc biệt có kiểm soát. |
-| Nhiều người dùng chung NAT | Không khóa/challenge toàn bộ chỉ vì IP chung. |
-| Request phân tán qua nhiều app node | Bộ đếm và rate limit vẫn nhất quán theo thiết kế. |
-| Account không tồn tại | Response/status/timing không dễ phân biệt với account tồn tại. |
-| User nhập sai do lỗi gõ | Có thể thử lại sau backoff hợp lý; không bị đình chỉ dài vô cớ. |
-| MFA challenge bị spam | Cooldown/limit áp dụng; không tạo MFA fatigue. |
-| Passkey active, password bị throttled | Passkey vẫn hoạt động nếu account-level policy cho phép. |
-| Credential bị xác nhận compromise | Revoke/replace credential và xử lý session/token liên quan. |
-| Recovery request bị spam | Rate limit và không tiết lộ account existence. |
-| Rate-limit store không sẵn sàng | Fallback theo policy; không bỏ qua mọi kiểm soát một cách âm thầm. |
-| Password hash service quá tải | Bảo vệ capacity; không tạo hàng đợi vô hạn hoặc giữ worker bằng sleep. |
-| Người dùng hợp lệ bị false positive | Có đường xác minh/recovery phù hợp và audit. |
+| One account receives many wrong passwords from one source | Progressive throttling/backoff; no permanent lockout by default. |
+| One source tries a few passwords across many accounts | Spraying detected via distinct-account metrics. |
+| Many sources probe one account | Distributed brute force detected; risk-based policy applied. |
+| A leaked credential tested across accounts | Stuffing pattern detected and successful logins monitored. |
+| Attacker tries to lock victim out | Cannot trigger hard lockout solely with a few unauthenticated requests, absent special controlled policies. |
+| Many users share NAT | Does not lock/challenge everyone solely due to shared IP. |
+| Requests distributed across multiple app nodes | Counters and rate limits stay consistent by design. |
+| Nonexistent account | Response/status/timing not easily distinguished from existing account. |
+| User mistypes due to typo | Can retry after reasonable backoff; not suspended long-term needlessly. |
+| MFA challenges spammed | Cooldowns/limits apply; does not create MFA fatigue. |
+| Passkey active, password throttled | Passkey still functions if account-level policy permits. |
+| Credential confirmed compromised | Revokes/replaces credential and handles associated sessions/tokens. |
+| Recovery requests spammed | Rate-limited without leaking account existence. |
+| Rate-limit store unavailable | Falls back per policy; never silently drops all controls. |
+| Password hash service overloaded | Capacity protected; no unbounded queues or sleeping workers. |
+| Legitimate user hits false positive | Suitable verification/recovery path and auditing exist. |
 
-### Đánh giá hiệu quả và tác động
+### Evaluating effectiveness and impact
 
-Không chỉ đo số lần brute force bị chặn. Cần đánh giá:
+Do not measure only blocked brute force attempts. Evaluate:
 
-- Tỷ lệ đăng nhập hợp lệ bị throttled/blocked.
-- Thời gian người dùng hợp lệ lấy lại quyền truy cập.
-- Số tài khoản bị lockout theo từng nguồn và tenant.
-- Tỷ lệ phát hiện spraying/stuffing trước khi có đăng nhập thành công.
-- Tải CPU và latency của password hash verification.
-- Tỷ lệ challenge, MFA denial và false positive.
-- Khả năng xử lý khi một dependency như Redis, IdP hoặc notification service gặp lỗi.
+- Share of legitimate logins throttled/blocked.
+- Time required for legitimate users to regain access.
+- Number of locked accounts per source and tenant.
+- Rate of spraying/stuffing detection prior to successful logins.
+- CPU load and latency of password hash verification.
+- Challenge rates, MFA denials, and false positives.
+- Resilience when a dependency such as Redis, IdP, or the notification service fails.
 
-## 17. Checklist thiết kế lockout trade-off
+## 17. Lockout trade-off design checklist
 
-- [ ] Phân biệt brute force, password spraying và credential stuffing.
-- [ ] Không dùng hard lockout theo account làm biện pháp duy nhất.
-- [ ] Đánh giá nguy cơ account lockout DoS trước khi đặt ngưỡng.
-- [ ] Kết hợp rate limit theo account, source, subnet/ASN, device/client và toàn hệ thống.
-- [ ] Có progressive delay/backoff với trần và jitter phù hợp.
-- [ ] Bộ đếm có cửa sổ thời gian và semantics rõ ràng; cập nhật nguyên tử, dùng được trong môi trường phân tán.
-- [ ] Không dùng IP/fingerprint như bằng chứng danh tính duy nhất.
-- [ ] Phản hồi công khai chống account enumeration ở login, unlock và recovery.
-- [ ] Phát hiện spraying và brute force phân tán bằng distinct-account/source metrics.
-- [ ] Theo dõi cả successful login bất thường, không chỉ failed login.
-- [ ] Dùng MFA/passkey phù hợp; chống push fatigue và không fallback yếu.
-- [ ] Suspend/revoke đúng credential khi có bằng chứng compromise; phân biệt với account suspension.
-- [ ] Recovery có purpose binding, TTL, one-time use và xác minh độc lập.
-- [ ] Có session/token revocation policy sau compromise.
-- [ ] Audit đủ điều tra nhưng không ghi password, OTP, cookie hoặc token.
-- [ ] Đo false positive, lockout rate, recovery volume, latency và capacity.
-- [ ] Kiểm thử NAT, VPN, botnet, race condition, dependency failure và tấn công diện rộng.
+- [ ] Brute force, password spraying, and credential stuffing distinguished.
+- [ ] Hard per-account lockout not used as the sole control.
+- [ ] Account lockout DoS risk evaluated before setting thresholds.
+- [ ] Rate limits combined across account, source, subnet/ASN, device/client, and system-wide.
+- [ ] Progressive delay/backoff implemented with suitable caps and jitter.
+- [ ] Counters have clear windows and semantics; updated atomically and usable in distributed setups.
+- [ ] IP/fingerprints not treated as sole proof of identity.
+- [ ] Public responses curb account enumeration across login, unlock, and recovery.
+- [ ] Spraying and distributed brute force detected via distinct-account/source metrics.
+- [ ] Anomalous successful logins monitored alongside failed logins.
+- [ ] Appropriate MFA/passkeys used; push fatigue prevented and weak fallbacks disallowed.
+- [ ] Specific credentials suspended/revoked on compromise evidence; distinguished from account suspension.
+- [ ] Recovery enforces purpose binding, TTL, one-time use, and independent verification.
+- [ ] Post-compromise session/token revocation policy in place.
+- [ ] Audits support investigation without logging passwords, OTPs, cookies, or tokens.
+- [ ] False positives, lockout rates, recovery volume, latency, and capacity measured.
+- [ ] Tested against NAT, VPNs, botnets, race conditions, dependency failures, and broad attacks.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Vì sao hard lockout sau một số lần sai có thể trở thành DoS?
+**Question 1.** Why can hard lockout after a number of failures become a DoS?
 
-**Gợi ý:** Attacker chỉ cần biết identifier và gửi mật khẩu sai để khóa tài khoản mà không cần chiếm credential.
+**Hint:** Attackers only need the identifier and wrong passwords to lock accounts without compromising credentials.
 
-**Câu 2.** Vì sao một bộ đếm theo account có thể bỏ sót password spraying?
+**Question 2.** Why can a per-account counter miss password spraying?
 
-**Gợi ý:** Attacker thử ít mật khẩu trên nhiều tài khoản; từng tài khoản không chạm ngưỡng dù tổng số lần thử rất lớn.
+**Hint:** Attackers try few passwords across many accounts; no single account reaches the threshold despite large total attempt volume.
 
-**Câu 3.** Credential stuffing khác brute force ở điểm nào?
+**Question 3.** How does credential stuffing differ from brute force?
 
-**Gợi ý:** Credential stuffing dùng cặp username/password đã bị lộ; brute force thử đoán mật khẩu. Một lần stuffing có thể thành công ngay.
+**Hint:** Credential stuffing uses leaked username/password pairs; brute force tries to guess passwords. A single stuffing attempt can succeed immediately.
 
-**Câu 4.** Vì sao cần kết hợp giới hạn theo account và source?
+**Question 4.** Why must per-account and per-source limits be combined?
 
-**Gợi ý:** Account limit phát hiện thử tập trung nhưng dễ bị lợi dụng khóa nạn nhân; source limit giảm tốc một nguồn nhưng có thể bị botnet né và ảnh hưởng NAT.
+**Hint:** Account limits catch focused probing yet can be abused to lock victims; source limits slow one source yet can be evaded by botnets and impact NAT.
 
-**Câu 5.** Thành công đăng nhập sau chuỗi thử đáng ngờ có cần giám sát không?
+**Question 5.** Should successful logins following suspicious probe sequences be monitored?
 
-**Gợi ý:** Có. Credential stuffing có thể dùng đúng mật khẩu; cần đánh giá session, thiết bị và hành động sau đăng nhập.
+**Hint:** Yes. Credential stuffing can submit the right password; sessions, devices, and post-login actions must be evaluated.
 
-**Câu 6.** Khi password bị nghi lộ, có nhất thiết khóa toàn bộ account không?
+**Question 6.** When a password is suspected leaked, must the entire account always be locked?
 
-**Gợi ý:** Không luôn luôn. Có thể chặn/reset password credential, giữ passkey độc lập nếu policy cho phép, đồng thời kiểm tra session/token liên quan.
+**Hint:** Not always. Password credentials can be blocked/reset while keeping independent passkeys if policy allows, alongside inspecting associated sessions/tokens.
 
-**Câu 7.** Vì sao không nên hiển thị chi tiết “account locked” cho người chưa xác thực?
+**Question 7.** Why should detailed "account locked" messages not be shown to unauthenticated callers?
 
-**Gợi ý:** Nó có thể tiết lộ tài khoản tồn tại và trạng thái bảo mật; thông tin cụ thể nên đi qua kênh đã xác minh.
+**Hint:** They can disclose account existence and security status; specifics should travel over verified channels.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-**Lockout trade-off là bài toán cân bằng giữa làm chậm việc đoán credential và giữ khả năng truy cập của người dùng hợp lệ.** Hard lockout theo một ngưỡng account cố định có thể chặn brute force tập trung nhưng cũng cho phép attacker gây DoS và không đủ sức phát hiện password spraying hoặc credential stuffing phân tán. Thiết kế vững chắc kết hợp throttling đa chiều, progressive delay, risk-based challenge, MFA/passkey, phát hiện đăng nhập thành công bất thường và recovery an toàn. Trạng thái credential, account, session và token phải được quản lý riêng; mọi phản ứng cần dựa trên bằng chứng, hạn chế account enumeration, đo false positive và giữ đường khôi phục đủ tin cậy.
+**The lockout trade-off is the problem of balancing slowing credential guessing against preserving legitimate user access.** Hard lockout on a fixed per-account threshold can stop focused brute force, yet also enables attackers to cause DoS and cannot adequately detect password spraying or distributed credential stuffing. Robust designs combine multi-dimensional throttling, progressive delays, risk-based challenges, MFA/passkeys, anomalous successful login detection, and secure recovery. Credential, account, session, and token states must be managed separately; all responses must be evidence-driven, curb account enumeration, measure false positives, and preserve reliable recovery paths.

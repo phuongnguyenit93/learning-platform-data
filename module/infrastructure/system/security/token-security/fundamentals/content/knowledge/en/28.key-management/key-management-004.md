@@ -1,69 +1,69 @@
 # Key identifier
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Key management** của học phần **Token Security Fundamentals**, **key identifier** là định danh giúp bên phát hành và bên xác minh tìm đúng khóa mật mã giữa nhiều phiên bản, mục đích sử dụng và miền tin cậy. Trong JSON Object Signing and Encryption (JOSE), trường thường gặp nhất là **`kid` — Key ID**. Nó có thể nằm trong **JWS/JWE header** và trong từng **JSON Web Key (JWK)** thuộc một **JSON Web Key Set (JWKS)**.
+In the **Key management** chapter of the **Token Security Fundamentals** module, a **key identifier** is an identifier helping issuers and verifiers locate the right cryptographic key across multiple versions, usages, and trust domains. In JSON Object Signing and Encryption (JOSE), the most common field is **`kid` — Key ID**. It can appear in the **JWS/JWE header** and inside each **JSON Web Key (JWK)** of a **JSON Web Key Set (JWKS)**.
 
-Điểm cốt lõi: **`kid` chỉ là gợi ý để chọn khóa, không phải chữ ký, mật khẩu, bằng chứng khóa hợp lệ hay quyền truy cập tài nguyên**. Một token mang `kid=production-signing-key` không trở thành token tin cậy chỉ nhờ tên đó. Bên nhận vẫn phải chọn khóa từ **nguồn đã được tin cậy**, kiểm tra đúng thuật toán và loại khóa, xác minh chữ ký/chứng thực mật mã rồi kiểm tra claims và chính sách của token.
+Key point: **`kid` is only a hint for selecting a key — not a signature, password, proof of key validity, or resource access permission**. A token bearing `kid=production-signing-key` does not become trusted merely because of that name. The recipient must still select the key from a **trusted source**, verify the right algorithm and key type, verify the cryptographic signature/authentication, and then validate the token's claims and policies.
 
-Bài học liên hệ trực tiếp đến **JWT, opaque token, access token, refresh token, OAuth 2.0/OIDC**, quy trình phát hành, xác minh issuer/audience/scope, vòng đời khóa, lưu trữ, thu hồi và phòng chống token bị đánh cắp/phát lại. Trọng tâm được đặt vào cách quản lý **định danh khóa** an toàn, thay vì mô tả mọi thuật toán mã hóa nói chung.
+This lesson connects directly to **JWT, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC**, issuance workflows, issuer/audience/scope verification, key lifecycle, storage, revocation, and preventing token theft/replay. The focus is on managing **key identifiers** safely rather than describing every encryption algorithm in general.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc `kid` trong JWS/JWE protected header và JWK; mô tả cách verifier tra cứu khóa từ **trusted JWKS**.
-2. Phân biệt `kid` với **`jti`, `sub`, `client_id`, `iss`, `aud`, JWK thumbprint (RFC 7638), `x5t#S256`** và phiên bản khóa của KMS/HSM.
-3. Thiết kế phạm vi duy nhất của định danh theo **issuer, key set, tenant, key purpose và policy**, không dùng `kid` như ID toàn cầu.
-4. Chọn khóa đúng khi thiếu/trùng/không tìm thấy `kid`, hoặc khi issuer đang rotate khóa ký.
-5. Ngăn **key confusion, algorithm confusion, `kid` injection, `jku`/`x5u` SSRF và unknown-`kid` cache-refresh DoS**.
-6. Phân biệt key ID phục vụ **JWS signature**, **JWE encryption**, **Client authentication** và **DPoP/mTLS sender binding**.
-7. Thiết kế **khâu phát hành, public JWKS, cache, overlap, key compromise, auditing và disaster recovery**.
-8. Áp dụng Java/Spring Security và triển khai ma trận kiểm thử có cả trường hợp lỗi.
+1. Read `kid` in JWS/JWE protected headers and JWKs; describe how a verifier looks up keys from a **trusted JWKS**.
+2. Distinguish `kid` from **`jti`, `sub`, `client_id`, `iss`, `aud`, JWK thumbprint (RFC 7638), `x5t#S256`**, and KMS/HSM key versions.
+3. Design identifier uniqueness scoped by **issuer, key set, tenant, key purpose, and policy**, avoiding treating `kid` as a global ID.
+4. Select the right key when `kid` is missing, duplicated, or not found, or when the issuer is rotating signing keys.
+5. Prevent **key confusion, algorithm confusion, `kid` injection, `jku`/`x5u` SSRF, and unknown-`kid` cache-refresh DoS**.
+6. Distinguish key IDs serving **JWS signatures**, **JWE encryption**, **client authentication**, and **DPoP/mTLS sender binding**.
+7. Design **issuance, public JWKS, caching, overlap, key compromise, auditing, and disaster recovery**.
+8. Apply Java/Spring Security and implement a test matrix covering negative cases.
 
-## 1. Vì sao một khóa cần có định danh?
+## 1. Why does a key need an identifier?
 
-Authorization Server (AS) có thể ký token bằng nhiều khóa:
+An Authorization Server (AS) may sign tokens with multiple keys:
 
 ~~~text
 Issuer: https://auth.example.test
 
-Khóa A:
+Key A:
   kid = orders-signing-2026-09
-  thuật toán = RS256
-  trạng thái = verify-only (ngừng ký token mới)
+  algorithm = RS256
+  status = verify-only (stopped signing new tokens)
 
-Khóa B:
+Key B:
   kid = orders-signing-2026-11
-  thuật toán = PS256
-  trạng thái = active-signing
+  algorithm = PS256
+  status = active-signing
 
 Client/Resource Server:
-  nhận JWT header kid=orders-signing-2026-11
-  chọn public key B từ JWKS thuộc issuer đã tin
-  xác minh chữ ký và claims
+  receives JWT header kid=orders-signing-2026-11
+  selects public key B from JWKS belonging to trusted issuer
+  verifies signature and claims
 ~~~
 
-Không có định danh khóa, verifier phải xác định khóa bằng cách khác trong một tập khóa. Khi tập khóa lớn hoặc đang xoay vòng, điều này làm tăng độ phức tạp và có thể dẫn tới chọn sai. **`kid`** giúp **phân loại ứng viên**, giảm thử sai và hỗ trợ quan sát vòng đời khóa.
+Without a key identifier, the verifier has to identify the key by other means within a set of keys. When the key set is large or rotating, this adds complexity and risks choosing the wrong key. **`kid`** helps **narrow down candidates**, reduces trial-and-error, and aids key-lifecycle observability.
 
-Tuy nhiên, có hai điều cần phân biệt:
+However, two concepts must be distinguished:
 
-- **Định danh khóa:** câu trả lời cho “đang nói đến khóa nào?”.
-- **Tin cậy khóa:** câu trả lời cho “khóa đó có thuộc issuer/Client đáng tin và được phép dùng cho thao tác này không?”.
+- **Key identification:** the answer to “which key are we referring to?”.
+- **Key trust:** the answer to “does that key belong to a trusted issuer/Client and is it permitted for this operation?”.
 
-Không được suy từ câu trả lời thứ nhất ra câu trả lời thứ hai.
+You must never infer the second answer from the first.
 
-### Trong JOSE, `kid` có bắt buộc không?
+### In JOSE, is `kid` mandatory?
 
-Theo JOSE, `kid` là tham số **tùy chọn**. Một triển khai có thể chỉ có một khóa hợp lệ nên không cần `kid`; một profile hoặc quy ước tổ chức lại có thể **yêu cầu** `kid` để hỗ trợ nhiều khóa và rotation. Vì vậy:
+Per JOSE, `kid` is an **optional** parameter. A deployment may have only one valid key and thus omit `kid`; conversely, a profile or organizational convention may **require** `kid` to support multiple keys and rotation. Therefore:
 
-- Không tuyên bố tất cả JWT hợp lệ **bắt buộc** có `kid`.
-- Không suy rằng thiếu `kid` cho phép tự động chọn **bất kỳ** khóa nào.
-- Thống nhất quy tắc chọn khóa trong **issuer/client registration và verifier policy**.
+- Do not claim every valid JWT **must** carry `kid`.
+- Do not infer that omitting `kid` allows automatically picking **any** key.
+- Align key selection rules across **issuer/client registration and verifier policy**.
 
-## 2. `kid` xuất hiện ở đâu?
+## 2. Where does `kid` appear?
 
-### JWS — JWT được ký
+### JWS — signed JWT
 
-Một JWS Compact Serialization có ba phần:
+A JWS Compact Serialization has three parts:
 
 ~~~text
 BASE64URL(protected_header)
@@ -73,7 +73,7 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Protected header đã giải mã có thể là:
+The decoded protected header might look like:
 
 ~~~json
 {
@@ -83,9 +83,9 @@ Protected header đã giải mã có thể là:
 }
 ~~~
 
-Đây là ví dụ header của **JWT access token** theo một profile có yêu cầu nhận diện token type. `alg` mô tả thuật toán ký, `kid` gợi ý khóa, `typ` giúp phân biệt loại JWT theo hợp đồng; **cả ba chưa được tin trước khi verify**.
+This is an example header of a **JWT access token** under a profile requiring token-type identification. `alg` describes the signing algorithm, `kid` hints the key, `typ` distinguishes the JWT type per contract; **all three are untrusted before verification**.
 
-### JWK — từng khóa công bố trong JWKS
+### JWK — an individual key published in a JWKS
 
 ~~~json
 {
@@ -98,9 +98,9 @@ Protected header đã giải mã có thể là:
 }
 ~~~
 
-Chuỗi `n` ở trên là **placeholder**, không phải modulus hợp lệ để sử dụng trong hệ thống thật. Public JWK chỉ cần thông số **public key** cho việc verify; không được công bố RSA private `d`/`p`/`q`/`dp`/`dq`/`qi` hoặc những secret khác.
+The `n` string above is a **placeholder**, not a valid modulus for real systems. A public JWK only needs **public key** parameters for verification; never publish RSA private `d`/`p`/`q`/`dp`/`dq`/`qi` or other secrets.
 
-### JWKS — tập khóa của một nguồn tin cậy
+### JWKS — key set of a trusted source
 
 ~~~json
 {
@@ -125,11 +125,11 @@ Chuỗi `n` ở trên là **placeholder**, không phải modulus hợp lệ đ�
 }
 ~~~
 
-Thuộc tính `keys` chứa nhiều JWK. Hai `kid` ở ví dụ minh họa hai **phiên bản khóa khác nhau**; không có yêu cầu `kid` phải chứa ngày tháng hoặc tên dịch vụ. Dữ liệu private key không thuộc public JWKS.
+The `keys` property holds multiple JWKs. The two `kid`s illustrate two **different key versions**; there is no requirement that `kid` contain dates or service names. Private key data does not belong in a public JWKS.
 
-### JWE — token được mã hóa
+### JWE — encrypted token
 
-`kid` còn có thể giúp chọn khóa **mã hóa/giải mã** trong JWE:
+`kid` can also help select the **encryption/decryption** key in JWE:
 
 ~~~json
 {
@@ -140,11 +140,11 @@ Thuộc tính `keys` chứa nhiều JWK. Hai `kid` ở ví dụ minh họa hai *
 }
 ~~~
 
-Trong ví dụ JWE này, `alg` là thuật toán quản lý/bao bọc khóa, `enc` là thuật toán mã hóa nội dung. **`kid` có thể chỉ khóa recipient**, không phải signing key của AS. Không trộn khóa `use=enc` với `use=sig` nếu profile/policy không cho phép.
+In this JWE example, `alg` is the key management/wrapping algorithm and `enc` is the content encryption algorithm. **`kid` may refer to the recipient's key**, not the AS signing key. Never mix `use=enc` keys with `use=sig` unless profile/policy permits.
 
-## 3. `kid` không chứng minh chữ ký hoặc danh tính
+## 3. `kid` does not prove signature or identity
 
-Giả sử attacker tự tạo JWT header:
+Suppose an attacker crafts a JWT header:
 
 ~~~json
 {
@@ -153,7 +153,7 @@ Giả sử attacker tự tạo JWT header:
 }
 ~~~
 
-và payload:
+and payload:
 
 ~~~json
 {
@@ -165,14 +165,14 @@ và payload:
 }
 ~~~
 
-Nếu attacker **không có private signing key** của issuer, việc đoán được `kid` và viết đúng claims vẫn **không tạo ra chữ ký hợp lệ**. Public JWKS và tên `kid` vốn có thể được tải công khai; bảo mật phụ thuộc vào **private key** và quy tắc xác minh chứ không dựa vào `kid` bí mật.
+If the attacker **does not hold the issuer's private signing key**, guessing `kid` and crafting plausible claims still **cannot produce a valid signature**. Public JWKS and `kid` names can be downloaded publicly; security relies on the **private key** and verification rules, not keeping `kid` secret.
 
 ~~~text
-Sai:
+Wrong:
   if header.kid == "orders-signing-2026-11":
       trust(header.payload)
 
-Đúng (khái niệm):
+Right (conceptual):
   select expected issuer and token profile from trusted context
   check header alg against configured allowlist
   locate matching key within trusted issuer key set
@@ -180,48 +180,48 @@ Sai:
   validate claims, revocation state if required, authorization
 ~~~
 
-**`kid` là dữ liệu do token cung cấp** khi nằm trong header JWS/JWE của request. Mặc dù protected header sẽ được signature/MAC bảo vệ khi được xác minh thành công, verifier phải **đọc nó trước khi hoàn tất verify**; lúc đó mọi giá trị header vẫn là input chưa đáng tin.
+**`kid` is token-supplied data** when sitting in a request's JWS/JWE header. Although the protected header will be covered by the signature/MAC upon successful verification, the verifier must **read it before verification completes**; at that moment all header values are untrusted input.
 
-### Rủi ro khi coi `kid` là bí mật
+### Risks of treating `kid` as a secret
 
-- Che tên `kid` không ngăn attacker tạo JWT giả nếu verifier bỏ kiểm tra chữ ký.
-- Đổi `kid` nhưng **giữ nguyên compromised private key** không xử lý sự cố lộ khóa.
-- Dựa vào `kid` để thay `iss`, `aud` hoặc `sub` làm sai ranh giới tin cậy.
-- Log giá trị `kid` từ token chưa verify vào metric không giới hạn có thể gây **high-cardinality DoS**.
+- Hiding `kid` names does not stop attackers from forging JWTs if the verifier skips signature checks.
+- Changing `kid` while **keeping the same compromised private key** does not remediate key exposure.
+- Relying on `kid` instead of `iss`, `aud`, or `sub` breaks trust boundaries.
+- Logging unverified `kid` values into unbounded metrics can cause **high-cardinality DoS**.
 
-## 4. Phân biệt `kid` với những identifier khác
+## 4. Distinguishing `kid` from other identifiers
 
-| Trường/khái niệm | Định danh cái gì? | Ai đặt/kiểm tra? | Có thay `kid` không? |
+| Field/Concept | What does it identify? | Who sets/checks it? | Does it replace `kid`? |
 |---|---|---|---|
-| **`kid`** | Một **khóa mật mã**, thường trong key set cụ thể. | Issuer/Key manager tạo, verifier dùng làm hint. | Đây là trường đang xét. |
-| **`jti`** | **Một JWT cụ thể** (JWT ID). | Issuer đặt nếu profile dùng; RS/AS có thể dùng trong replay/denylist. | **Không.** Một khóa có thể ký hàng triệu JWT với `jti` khác nhau. |
-| **`iss`** | **Issuer** đã phát token. | AS/OP cung cấp; RP/RS đối chiếu exact trusted issuer. | Không. `kid` có thể trùng giữa hai issuer. |
-| **`sub`** | Subject/principal của token trong ngữ cảnh issuer. | AS/OP cung cấp, verifier kiểm tra theo profile. | Không. User có thể đổi token/key mà vẫn cùng `sub`. |
-| **`aud`** | Audience/người nhận của JWT. | AS/OP cấp, verifier kiểm tra token dành cho mình. | Không. Khóa có thể ký token cho nhiều audiences. |
-| **`client_id`** | OAuth Client đã đăng ký. | AS cấp/đăng ký; kiểm tra theo OAuth flow. | Không. Một Client có thể rotate nhiều khóa riêng. |
-| **`scope`** | Phạm vi quyền được cấp. | AS cấp theo Client/user/resource policy; RS enforce. | Không. `kid` không là permission. |
-| **`nonce`** | Liên kết giao dịch OIDC hoặc proof tùy profile. | Client/AS/RS dùng theo từng giao dịch. | Không. Nó không nhận diện signing key. |
-| **`cnf.jkt`** | Thumbprint của public JWK ràng buộc một token DPoP. | AS phát binding, RS kiểm tra proof và token. | Không. Là fingerprint key theo RFC 7638, không phải nhãn `kid`. |
-| **`x5t#S256`** | Thumbprint SHA-256 của chứng chỉ X.509. | JWK/JWS/mTLS profile dùng theo ngữ cảnh. | Không. Hash chứng chỉ khác `kid`. |
-| **KMS key version ID** | Phiên bản đối tượng khóa trong hạ tầng KMS/HSM. | Key management service. | Không mặc định; có thể được ánh xạ tới `kid`. |
-| **JWK thumbprint** | Fingerprint tính từ các thành phần JWK công khai được quy định. | Thư viện JOSE hoặc key manager tính theo RFC 7638. | Có thể dùng làm `kid` nếu thiết kế chọn, nhưng không bắt buộc. |
+| **`kid`** | A **cryptographic key**, usually within a specific key set. | Issuer/Key manager sets, verifier uses as a hint. | This is the field under study. |
+| **`jti`** | **A specific JWT** (JWT ID). | Issuer sets if profile uses; RS/AS may use for replay/denylist. | **No.** One key can sign millions of JWTs with distinct `jti`s. |
+| **`iss`** | **Issuer** that minted the token. | AS/OP supplies; RP/RS matches against exact trusted issuer. | No. `kid` can collide across two issuers. |
+| **`sub`** | Subject/principal of the token within issuer context. | AS/OP supplies, verifier checks per profile. | No. A user can rotate tokens/keys while keeping the same `sub`. |
+| **`aud`** | Audience/intended recipient of the JWT. | AS/OP grants, verifier checks token is meant for it. | No. One key can sign tokens for multiple audiences. |
+| **`client_id`** | Registered OAuth Client. | AS issues/registers; checked per OAuth flow. | No. One Client can rotate multiple keys of its own. |
+| **`scope`** | Scope of granted permissions. | AS grants per Client/user/resource policy; RS enforces. | No. `kid` is not a permission. |
+| **`nonce`** | OIDC transaction link or proof per profile. | Client/AS/RS use per transaction. | No. It does not identify the signing key. |
+| **`cnf.jkt`** | Thumbprint of the public JWK bound to a DPoP token. | AS issues binding, RS verifies proof and token. | No. RFC 7638 key fingerprint, not a `kid` label. |
+| **`x5t#S256`** | SHA-256 thumbprint of an X.509 certificate. | Used in JWK/JWS/mTLS profiles per context. | No. Certificate hash differs from `kid`. |
+| **KMS key version ID** | Version of a key object inside KMS/HSM infrastructure. | Key management service. | Not by default; can be mapped to `kid`. |
+| **JWK thumbprint** | Fingerprint computed from canonicalized required public JWK members. | JOSE library or key manager computes per RFC 7638. | May be chosen as `kid` by design, though not mandatory. |
 
-### Ví dụ phân biệt
+### Distinguishing example
 
 ~~~text
-Một user (sub=user-123)
-  đăng nhập qua Client (client_id=shop-web)
-  nhận 2 access tokens (jti=token-A, jti=token-B)
-  đều có audience orders-api
-  cùng được AS ký bằng private key K
-  => header của cả 2 token có thể cùng kid=signing-v4
+One user (sub=user-123)
+  logs in via Client (client_id=shop-web)
+  receives 2 access tokens (jti=token-A, jti=token-B)
+  both having audience orders-api
+  both signed by AS using private key K
+  => headers of both tokens can share kid=signing-v4
 ~~~
 
-Trong **logout/revocation**, `jti` hoặc grant/token-family state có thể dùng nhận diện token cần chặn. **`kid` không phù hợp để “logout user-123”**: gỡ signing key sẽ ảnh hưởng tất cả JWT dựa vào nó, không riêng người dùng này.
+In **logout/revocation**, `jti` or grant/token-family state can identify tokens to block. **`kid` is unsuitable for “logging out user-123”**: removing the signing key impacts all JWTs relying on it, not just this user.
 
-## 5. Chuỗi tin cậy: issuer → metadata → JWKS → `kid` → key
+## 5. Trust chain: issuer → metadata → JWKS → `kid` → key
 
-Đối với OpenID Connect, RP thường biết **trusted issuer** và có thể lấy Provider Configuration từ endpoint OIDC Discovery phù hợp. Metadata công bố `jwks_uri` của OP:
+For OpenID Connect, the RP typically knows the **trusted issuer** and can retrieve Provider Configuration from the appropriate OIDC Discovery endpoint. Metadata advertises the OP's `jwks_uri`:
 
 ~~~http
 GET /.well-known/openid-configuration HTTP/1.1
@@ -239,55 +239,55 @@ Accept: application/json
 }
 ~~~
 
-**Metadata trên là ví dụ**, không phải server có thật. Theo OIDC Discovery, RP kiểm tra issuer trong metadata **khớp issuer đã mong đợi**. Với OAuth JWT access tokens, RS có thể dùng metadata/`jwks_uri` theo hợp đồng AS/RS; không mặc định các thuật toán ID token được công bố cũng là chính sách của mọi API.
+**The metadata above is an example**, not a real server. Per OIDC Discovery, the RP checks that `issuer` in metadata **matches the expected issuer**. For OAuth JWT access tokens, RSs can use metadata/`jwks_uri` per the AS/RS contract; do not assume advertised ID token algorithms are the policy for every API.
 
 ~~~mermaid
 flowchart TD
-    A["Issuer tin cậy đã cấu hình"] --> B["Tải/kiểm tra metadata AS/OP qua HTTPS"]
-    B --> C{"metadata.issuer khớp expected issuer?"}
-    C -- Không --> X["Reject provider/token"]
-    C -- Có --> D["Chọn trusted jwks_uri"]
-    D --> E["Tải/cache JWK Set cho issuer đó"]
-    E --> F["Đọc JWT alg/kid như input chưa tin"]
-    F --> G{"Alg đúng allowlist; key đúng kid/kty/use?"}
-    G -- Không --> X
-    G -- Có --> H["Verify signature bằng public key đã tin"]
-    H --> I{"Signature hợp lệ?"}
-    I -- Không --> X
-    I -- Có --> J["Kiểm tra iss, aud, typ, exp, scope, nonce khi áp dụng"]
-    J --> K{"Policy cho phép?"}
-    K -- Không --> X
-    K -- Có --> L["Accept token cho mục đích cụ thể"]
+    A["Configured trusted issuer"] --> B["Fetch/check AS/OP metadata over HTTPS"]
+    B --> C{"metadata.issuer matches expected issuer?"}
+    C -- No --> X["Reject provider/token"]
+    C -- Yes --> D["Select trusted jwks_uri"]
+    D --> E["Fetch/cache JWK Set for that issuer"]
+    E --> F["Read JWT alg/kid as untrusted input"]
+    F --> G{"Alg in allowlist; key matches kid/kty/use?"}
+    G -- No --> X
+    G -- Yes --> H["Verify signature with trusted public key"]
+    H --> I{"Signature valid?"}
+    I -- No --> X
+    I -- Yes --> J["Check iss, aud, typ, exp, scope, nonce as applicable"]
+    J --> K{"Policy allows?"}
+    K -- No --> X
+    K -- Yes --> L["Accept token for specific purpose"]
 ~~~
 
-### Ranh giới quan trọng
+### Critical boundaries
 
-**Không** thực hiện:
+**Do NOT** do:
 
 ~~~text
-unverified JWT -> read iss -> tự tin issuer đó
-unverified JWT -> read jku -> tải JWKS của URL đó
-unverified JWT -> read kid -> tìm toàn Internet hoặc mọi KMS
-matching kid    -> bỏ verify signature
+unverified JWT -> read iss -> trust that issuer automatically
+unverified JWT -> read jku -> fetch JWKS from that URL
+unverified JWT -> read kid -> search the whole Internet or all KMSs
+matching kid    -> skip signature verification
 ~~~
 
-**Có thể** đọc một số header/claim chưa tin để **tra cứu ứng viên theo policy**, nhưng không được sử dụng chúng để **mở rộng tập issuer/khóa đáng tin**. Với nhiều issuer, nguồn tin cậy phải được lựa chọn từ cấu hình/transaction/resource context đã được phê duyệt, không từ chuỗi bất kỳ do caller gửi.
+You **may** read certain untrusted headers/claims to **look up candidates per policy**, never to **expand the set of trusted issuers/keys**. With multiple issuers, the trust source must be selected from approved config/transaction/resource context, never from an arbitrary caller-sent string.
 
-## 6. Bộ lọc chọn khóa: `kid` chỉ là một điều kiện
+## 6. Key selection filter: `kid` is only one condition
 
-Một JWS verifier an toàn thường cần kiểm tra:
+A secure JWS verifier typically checks:
 
-1. **Trusted issuer**: token được phép đến từ ai, theo endpoint/Client registration.
-2. **Token purpose**: ID token, JWT access token hay Client assertion.
-3. **Accepted algorithm**: ví dụ chỉ `RS256` hoặc `PS256` trong migration được quản trị.
-4. **Matching `kid`**: khóa trong tập tin cậy tương ứng có ID nào.
-5. **Key type**: `kty=RSA` cho RS*/PS*, `kty=EC` và đúng `crv` cho ES*, v.v.
-6. **Key usage**: `use=sig`, `key_ops=verify` nếu được công bố và đúng profile.
-7. **Key status**: key có còn được phép verify hay đã bị thu hồi/compromise.
-8. **Cryptographic verification**: signature/MAC phải hợp lệ.
-9. **Claims/profile validation**: `iss`, `aud`, `exp`, `nbf`, `typ`/`nonce`, scope và quyền nghiệp vụ.
+1. **Trusted issuer**: who may issue tokens for this endpoint/Client registration.
+2. **Token purpose**: ID token, JWT access token, or Client assertion.
+3. **Accepted algorithm**: e.g., only `RS256`, or `PS256` during a governed migration.
+4. **Matching `kid`**: which key in the matching trust set carries that ID.
+5. **Key type**: `kty=RSA` for RS*/PS*, `kty=EC` with the right `crv` for ES*, etc.
+6. **Key usage**: `use=sig`, `key_ops=verify` if advertised and matching profile.
+7. **Key status**: whether the key is still allowed to verify or has been revoked/compromised.
+8. **Cryptographic verification**: signature/MAC must be valid.
+9. **Claims/profile validation**: `iss`, `aud`, `exp`, `nbf`, `typ`/`nonce`, scope, and business permissions.
 
-### Pseudocode thuật toán chọn khóa
+### Key selection algorithm pseudocode
 
 ~~~text
 verifyIncomingJwt(token, endpointPolicy):
@@ -326,11 +326,11 @@ verifyIncomingJwt(token, endpointPolicy):
     authorizeUserOrClientOnRequestedObject()
 ~~~
 
-Mã trên là **pseudocode**, không phải thư viện verify JOSE. Việc phân giải nhiều issuer dựa trên claim chưa tin phải được **giới hạn trong tập issuer đã tin**, sau đó kiểm tra exact issuer **sau signature**. Một số profile cho phép kiểm tra nhiều khóa phù hợp khi thiếu `kid`; nếu làm vậy phải dùng thư viện/thuật toán đã pin và một chính sách không mơ hồ. **Không coi `kid` chọn được ứng viên là đã xác minh token**.
+The snippet above is **pseudocode**, not a JOSE verification library. Resolving among multiple issuers from an untrusted claim must be **constrained to the trusted issuer set**, followed by exact issuer validation **after signature verification**. Some profiles allow trying multiple matching keys when `kid` is absent; if so, use a pinned library/algorithm and an unambiguous policy. **Never treat finding a candidate via `kid` as having verified the token.**
 
-## 7. `kid` có thể trùng nhau không?
+## 7. Can `kid` collide?
 
-`kid` là một chuỗi dùng để phân biệt khóa trong một tập; JOSE không định nghĩa nó là **ID duy nhất toàn cầu**. Trong thực hành:
+`kid` is a string used to distinguish keys within a set; JOSE does not define it as a **globally unique ID**. In practice:
 
 ~~~text
 Issuer A:
@@ -339,11 +339,11 @@ Issuer A:
 Issuer B:
   JWKS B: {kid="key-1", publicKey=B1}
 
-Không có mâu thuẫn toàn cục nếu verifier luôn
-gắn khóa với issuer đúng và không trộn hai sets.
+No global conflict if the verifier always
+binds keys to the right issuer and never mixes the two sets.
 ~~~
 
-Ngược lại, một JWKS của **cùng issuer** có hai khóa ký khác nhau nhưng cùng `kid` có thể khiến selection mơ hồ:
+Conversely, a JWKS for the **same issuer** having two different signing keys with the same `kid` makes selection ambiguous:
 
 ~~~json
 {
@@ -354,19 +354,19 @@ Ngược lại, một JWKS của **cùng issuer** có hai khóa ký khác nhau n
 }
 ~~~
 
-Trong ví dụ này, `kid=signing-1` và `alg=RS256` **không phân biệt được khóa A và B**. Đây là một cấu hình lỗi cần sửa từ issuer/key management. Không chọn “JWK đầu tiên” theo thứ tự JSON hoặc thứ tự cache vốn có thể thay đổi.
+In this example, `kid=signing-1` and `alg=RS256` **cannot distinguish key A from key B**. That is a misconfiguration to fix in issuer/key management. Never pick “the first JWK” based on JSON or cache order, which can shift.
 
-### Khuyến nghị thiết kế uniqueness
+### Uniqueness design recommendations
 
-- Giữ `kid` **duy nhất cho các active/verify-eligible keys trong cùng key set** theo chính sách đơn giản, dù JOSE cho phép hệ thống phức tạp hơn.
-- Nếu tách nhiều purpose, phải quản lý rõ `(issuer, purpose, kid)`; tránh fallback purpose.
-- Không tái sử dụng `kid` cũ cho **key material mới** trong khi các verifier còn cache key cũ.
-- Không dùng `kid` đơn lẻ làm key của cache toàn hệ thống multi-issuer.
-- Phát hiện duplicate/ambiguous key IDs khi xuất bản JWKS và trong CI/monitoring.
+- Keep `kid` **unique across active/verify-eligible keys in the same key set** as a simple policy, even if JOSE allows more complex setups.
+- If separating multiple purposes, explicitly manage `(issuer, purpose, kid)`; avoid purpose fallback.
+- Never reuse an old `kid` for **new key material** while verifiers may still cache the old key.
+- Never use `kid` alone as the key of a global multi-issuer cache.
+- Detect duplicate/ambiguous key IDs at JWKS publication time and in CI/monitoring.
 
-## 8. Thiếu `kid` và unknown `kid`: xử lý khác nhau
+## 8. Missing `kid` and unknown `kid`: handle differently
 
-### Khi token không có `kid`
+### When the token has no `kid`
 
 JWS header:
 
@@ -377,15 +377,15 @@ JWS header:
 }
 ~~~
 
-`kid` vắng mặt **không đồng nghĩa token giả** theo đặc tả chung. Verifier có thể:
+An absent `kid` **does not mean the token is forged** per the general specification. The verifier can:
 
-1. **Từ chối**, nếu issuer/profile của ứng dụng yêu cầu `kid`.
-2. **Chọn một khóa phù hợp duy nhất** từ trusted key set khi profile cho phép và không mơ hồ.
-3. Thực hiện lựa chọn khác **chỉ khi** được profile/JOSE library hỗ trợ và bảo đảm không có key confusion.
+1. **Reject**, if the application's issuer/profile requires `kid`.
+2. **Select a single matching key** from the trusted key set when profile allows and there is no ambiguity.
+3. Perform other selection **only when** supported by the profile/JOSE library and free of key confusion.
 
-Không dùng hành vi “thử mọi khóa từ mọi nguồn đến khi có một chữ ký khớp”.
+Never fall back to “try every key from every source until a signature matches”.
 
-### Khi token có `kid` nhưng không có khóa tương ứng
+### When the token has a `kid` with no matching key
 
 ~~~text
 JWT header:
@@ -395,49 +395,49 @@ JWT header:
 Verifier cache:
   kid = signing-OLD
 
-Có thể là:
-  - AS vừa rotate khóa;
-  - cache đã hết hạn/chưa đồng bộ;
-  - token đến từ issuer sai;
-  - attacker đang gửi unknown kid để gây DoS.
+Possible causes:
+  - AS just rotated keys;
+  - cache expired/out of sync;
+  - token came from the wrong issuer;
+  - attacker is sending unknown kids to cause DoS.
 ~~~
 
-Xử lý an toàn:
+Safe handling:
 
-- Nếu cache policy cho phép, **refresh trusted JWKS có giới hạn**.
-- Lọc theo issuer/alg/key purpose và thử verify lại **theo policy**.
-- Nếu vẫn không thấy key hợp lệ, **từ chối**.
-- Không tải `jku`/`x5u` lạ do header chỉ định.
-- Không chuyển sang alg yếu hoặc bỏ kiểm tra signature để giảm tỷ lệ 401.
+- If cache policy allows, perform a **bounded refresh of the trusted JWKS**.
+- Filter by issuer/alg/key purpose and re-attempt verification **per policy**.
+- If still no valid key is found, **reject**.
+- Never fetch an unfamiliar `jku`/`x5u` specified in the header.
+- Never downgrade to a weak alg or skip signature checks to reduce 401 rates.
 
-### Khi có duplicate `kid`
+### When duplicate `kid`s exist
 
-Nếu hai khóa **cùng phù hợp** tạo selection mơ hồ, nên **báo lỗi issuer/JWKS** và từ chối theo policy. Một verifier không được tự coi duplicate ID là cơ hội thử từng khóa tuỳ tiện cho tới khi có kết quả; cách vận hành tốt hơn là **sửa uniqueness ở key registry**.
+If two **equally matching** keys create ambiguous selection, **flag an issuer/JWKS configuration error** and reject per policy. A verifier must not treat duplicate IDs as permission to arbitrarily loop through keys until one succeeds; the proper operational fix is **enforcing uniqueness in the key registry**.
 
-## 9. Đặt `kid`: tên phiên bản, random ID hay fingerprint?
+## 9. Naming `kid`: version name, random ID, or fingerprint?
 
-JOSE không bắt buộc một phương thức sinh `kid` duy nhất. Có ba nhóm phổ biến:
+JOSE does not mandate a single method to generate `kid`. Three common patterns exist:
 
-| Cách | Ví dụ | Ưu điểm | Rủi ro / lưu ý |
+| Approach | Example | Pros | Risks / Notes |
 |---|---|---|---|
-| **Version/label do issuer quản lý** | `signing-2026-11-v2` | Dễ audit và vận hành. | Tên có thể bị tái sử dụng/đánh sai; không được coi là secret. |
-| **Random opaque ID** | `k_q7m9...` | Giảm khả năng trùng nếu CSPRNG/độ dài đủ. | Cần registry để map tới key material và lifecycle. |
-| **Public JWK thumbprint** | Base64URL của digest theo RFC 7638. | Gắn định danh với public-key parameters cụ thể. | Thuật toán canonicalization/hash phải đúng; không tự là chứng nhận issuer hoặc key usage. |
+| **Issuer-managed version/label** | `signing-2026-11-v2` | Easy to audit and operate. | Name may be reused/mistyped; must not be treated as a secret. |
+| **Random opaque ID** | `k_q7m9...` | Reduces collision risk given sufficient CSPRNG/length. | Needs registry mapping to key material and lifecycle. |
+| **Public JWK thumbprint** | Base64URL digest per RFC 7638. | Ties identifier to exact public-key parameters. | Canonicalization/hash algorithm must match; does not certify issuer or key usage. |
 
-### Quy tắc lựa chọn thực tế
+### Practical selection rules
 
-1. **`kid` không phải mật khẩu**: không cần giấu, không nên mang bí mật nội bộ.
-2. Không chứa dữ liệu cá nhân (`email`, `sub`), private key hoặc token trong tên.
-3. Không mặc định prefix `prod-` hoặc số version chứng minh key đang active.
-4. Quản lý **mapping từ `kid` tới immutable key version**, không trỏ động tới alias bị đổi ngầm.
-5. Nếu key material thay đổi, cấp **`kid` mới** để tránh cache giữ giá trị cũ.
-6. Đảm bảo định danh hợp lệ với thư viện JSON/HTTP/log và không tạo đường đi đến filesystem, KMS hay database từ input chưa xác minh.
-7. Thời gian sống của `kid` nên phản ánh **identity của key material**, không phản ánh tuổi của một JWT hoặc session.
+1. **`kid` is not a password**: no need to hide it, and it should not carry internal secrets.
+2. Never include personal data (`email`, `sub`), private keys, or tokens in the name.
+3. Do not assume a `prod-` prefix or version number proves a key is currently active.
+4. Maintain a **mapping from `kid` to an immutable key version**, not a mutable alias silently remapped underneath.
+5. When key material changes, issue a **new `kid`** so caches do not retain stale values.
+6. Ensure identifiers are safe for JSON/HTTP/log libraries and never form paths to filesystems, KMSs, or databases from unverified input.
+7. A `kid`'s lifespan should reflect the **identity of the key material**, not the lifespan of a single JWT or session.
 
-### Ví dụ một bảng registry nội bộ
+### Example internal registry table
 
 ~~~yaml
-# Pseudodata: registry nội bộ, không phải chuẩn OAuth/JOSE.
+# Pseudodata: internal registry, not an OAuth/JOSE standard.
 issuer: https://auth.example.test
 key_records:
   - kid: signing-2026-09
@@ -452,13 +452,13 @@ key_records:
     status: active_signing
 ~~~
 
-**Không công bố `kms_key_version`/quyền truy cập KMS trong JWT hoặc public JWKS chỉ vì registry nội bộ có trường đó**. Public `kid` có thể được trình bày theo tên opaque; map từ `kid` tới key material nằm ở issuer/key manager và được kiểm soát.
+**Do not expose `kms_key_version`/KMS permissions in JWTs or public JWKS just because the internal registry stores that field.** The public `kid` can be an opaque name; the mapping from `kid` to key material stays inside the issuer/key manager under access control.
 
-## 10. JWK thumbprint không phải tự động là `kid`
+## 10. JWK thumbprint is not automatically `kid`
 
-**RFC 7638** định nghĩa cách tính **JWK Thumbprint** từ một tập các thành phần công khai **bắt buộc** của JWK, sau khi canonical hóa đối tượng JSON theo trình tự và quy tắc được đặc tả, rồi hash (thường SHA-256) và mã hóa thích hợp khi cần.
+**RFC 7638** defines how to compute a **JWK Thumbprint** from a set of **required** public JWK members after canonicalizing the JSON object per specified ordering and rules, then hashing (commonly SHA-256) and encoding appropriately.
 
-Ví dụ khái niệm cho RSA public JWK:
+Conceptual example for an RSA public JWK:
 
 ~~~json
 {
@@ -468,25 +468,25 @@ Ví dụ khái niệm cho RSA public JWK:
 }
 ~~~
 
-Để tạo thumbprint, **không đơn giản hash toàn bộ chuỗi JSON JWKS**. RFC 7638 yêu cầu chọn **các trường public bắt buộc**, sắp xếp/tạo biểu diễn đúng chuẩn và hash bytes chính xác. Những metadata như `kid`, `use`, `alg`, `x5c` **không phải thành phần dùng để tính thumbprint RSA theo RFC 7638**.
+To compute the thumbprint, **do not simply hash the raw JWKS JSON string**. RFC 7638 requires selecting the **required public members**, sorting/formatting canonically, and hashing the exact bytes. Metadata like `kid`, `use`, `alg`, and `x5c` **are excluded from the RSA thumbprint calculation under RFC 7638**.
 
-### Phân biệt ba giá trị
+### Distinguishing three values
 
-| Giá trị | Dựa trên dữ liệu nào? | Khi nào dùng? |
+| Value | Based on what data? | When used? |
 |---|---|---|
-| **`kid`** | Chuỗi ID do bên quản lý khóa chọn. | Key lookup trong đúng trust domain. |
-| **JWK thumbprint (RFC 7638)** | Các thành phần JWK public bắt buộc theo canonicalization. | Fingerprint public key; có thể được chọn làm `kid`, hoặc dùng trong DPoP `cnf.jkt`. |
-| **`x5t#S256`** | SHA-256 thumbprint của **chứng chỉ X.509 dạng DER**. | Liên kết với chứng chỉ trong JOSE/mTLS profile, không cùng nghĩa với JWK thumbprint. |
+| **`kid`** | ID string chosen by key manager. | Key lookup inside the right trust domain. |
+| **JWK thumbprint (RFC 7638)** | Canonicalized required public JWK members. | Public key fingerprint; may be chosen as `kid`, or used in DPoP `cnf.jkt`. |
+| **`x5t#S256`** | SHA-256 thumbprint of **DER-encoded X.509 certificate**. | Certificate binding in JOSE/mTLS profiles; not the same as JWK thumbprint. |
 
-**Cùng một public key** có thể được bọc trong nhiều certificate X.509 khác nhau nên certificate thumbprints có thể khác, trong khi JWK thumbprint của cùng public-key parameters vẫn như nhau. Ngược lại, **hai khóa khác nhau không được cố tình gán cùng `kid`** chỉ vì cùng vai trò “signing”.
+**The same public key** wrapped in different X.509 certificates can have different certificate thumbprints while its JWK thumbprint stays identical. Conversely, **two different keys must never deliberately share the same `kid`** just because both play a “signing” role.
 
-### Có nên dùng thumbprint làm `kid`?
+### Should thumbprint be used as `kid`?
 
-Có thể nếu key manager/verifier thống nhất: nó giúp tránh vô tình giữ cùng ID cho **public key material khác**. Nhưng nó **không chứng minh khóa thuộc issuer tin cậy**, vì attacker cũng tính thumbprint cho khóa của chính mình. Vẫn phải lấy khóa từ **trusted registry/JWKS** và kiểm tra issuer/algorithm/key usage.
+Yes, if the key manager and verifier agree: it prevents accidentally keeping the same ID for **different public key material**. However, it **does not prove the key belongs to a trusted issuer**, since an attacker can compute a thumbprint for their own key too. You must still retrieve keys from a **trusted registry/JWKS** and check issuer/algorithm/key usage.
 
-## 11. Sinh `kid` mới bằng Java
+## 11. Generating a new `kid` in Java
 
-Với một registry do tổ chức quản lý, có thể tạo **opaque `kid` ngẫu nhiên** rồi ghi kèm metadata/phiên bản khóa. Ví dụ Java dùng `SecureRandom` tạo 16 byte (128 bit) và mã hóa Base64URL không padding:
+For an organization-managed registry, you can generate an **opaque random `kid`** and record it alongside key metadata/version. Java example using `SecureRandom` for 16 bytes (128 bits) encoded as unpadded Base64URL:
 
 ~~~java
 import java.security.SecureRandom;
@@ -507,40 +507,40 @@ public final class KeyIdentifierGenerator {
 }
 ~~~
 
-### Giới hạn của ví dụ
+### Limitations of the example
 
-- **Randomness nhằm giảm xác suất trùng**, không nhằm tạo một secret. `kid` được dùng công khai.
-- 16 byte là **quyết định minh họa** cho không gian ID lớn; tổ chức có thể chọn format/length khác sau khi phân tích nhu cầu.
-- Phải có **unique constraint/check** tại trusted key registry cho đúng namespace; nếu gặp collision thì tạo lại, không ghi đè khóa hiện hữu.
-- **Sinh `kid` không sinh key pair**. Key material phải được sinh riêng trong KMS/HSM/keystore bằng CSPRNG và thuật toán/chính sách đã được duyệt.
-- Một `kid` chỉ nên được **gán một lần cho một phiên bản khóa bất biến**, không thay vì rotation thì sửa lại public key dưới cùng ID.
-- Đừng dùng `java.util.Random`, timestamp một mình, PID hoặc tên user làm security-sensitive identity; dù `kid` không bí mật, dễ trùng sẽ phá vận hành và key selection.
+- **Randomness is to avoid collisions**, not to make a secret. `kid` is used publicly.
+- 16 bytes is an **illustrative choice** for a large ID space; organizations may choose another format/length after analyzing needs.
+- Enforce a **uniqueness constraint/check** in the trusted key registry for the namespace; on collision, regenerate without overwriting an existing key.
+- **Generating a `kid` does not generate a key pair.** Key material must be generated separately inside KMS/HSM/keystore via CSPRNG and approved algorithms/policies.
+- Each `kid` should be **assigned once to an immutable key version** rather than mutating the public key under the same ID during rotation.
+- Never use `java.util.Random`, standalone timestamps, PIDs, or usernames for security-sensitive identifiers; even though `kid` is non-secret, easy collisions break operations and key selection.
 
-### Không cần hash private key
+### No need to hash the private key
 
-Không tạo `kid` bằng `SHA256(privateKeyBytes)` để rồi phải **xuất private key khỏi HSM**. Nếu muốn ID gắn với key material, dùng **public JWK thumbprint chuẩn RFC 7638**, hoặc gán opaque ID trong registry. Private key không cần ra khỏi nơi lưu chỉ để tạo tên khóa.
+Do not generate `kid` as `SHA256(privateKeyBytes)` and end up **exporting the private key from the HSM**. If you want an ID bound to key material, use a **standard RFC 7638 public JWK thumbprint** or assign an opaque ID in the registry. Private keys never need to leave storage just to create a key label.
 
-## 12. Phân biệt `kid` với KMS/HSM key ID, key version và alias
+## 12. Distinguishing `kid` from KMS/HSM key ID, key version, and alias
 
-Một dịch vụ có thể giữ khóa trong **KMS/HSM** thay vì file private key. KMS có thể cung cấp:
+A service may store keys inside a **KMS/HSM** rather than private key files. A KMS may expose:
 
 ~~~text
 KMS key name/ARN:
-  resource định danh một key object
+  resource identifier of a key object
 
 KMS key version:
-  phiên bản vật liệu khóa cụ thể
+  specific version of key material
 
 KMS alias:
-  tên thân thiện có thể được remap sang key/version khác
+  friendly name that can be remapped to another key/version
 
 JOSE kid:
-  identifier công bố cùng JWT/JWK để chọn key phù hợp
+  identifier published with JWT/JWK to select the matching key
 ~~~
 
-Các khái niệm phụ thuộc nhà cung cấp; **không giả định chúng là một**. Một KMS có thể dùng nội bộ ID/version dài, còn JOSE `kid` ngắn cho public verifier.
+Concepts depend on the provider; **do not assume they are identical**. A KMS may use long internal IDs/versions while JOSE `kid` stays concise for public verifiers.
 
-### Bảng ánh xạ có chủ sở hữu
+### Ownership-bound mapping table
 
 ~~~text
 AS Signing Registry
@@ -553,31 +553,31 @@ AS Signing Registry
   status: active-signing
 ~~~
 
-**Ánh xạ là dữ liệu vận hành nội bộ**, phải được phê duyệt, audit và không cho Client thay đổi. KMS key ARN/version có thể được giữ kín khỏi external JWKS dù không phải private key, để giảm phụ thuộc nội bộ và tránh lộ topology.
+**The mapping is internal operational data**, requiring approval, auditing, and immunity from Client modification. KMS key ARNs/versions can be kept out of external JWKS even though they are not private keys, reducing internal coupling and avoiding topology disclosure.
 
-### Lỗi alias trôi
+### Alias drift bug
 
 ~~~text
-Ngày 1:
+Day 1:
   JOSE kid=signing-live
   KMS alias=current -> key-A
 
-Ngày 30:
+Day 30:
   KMS alias=current -> key-B
-  JOSE kid vẫn signing-live
+  JOSE kid still signing-live
 
-Verifier đã cache:
+Cached verifier:
   kid=signing-live -> public key A
 
-AS bắt đầu ký bằng key-B dưới cùng kid.
-=> Verification failures hoặc selection mơ hồ.
+AS starts signing with key-B under the same kid.
+=> Verification failures or ambiguous selection.
 ~~~
 
-**Không gắn `kid` với một alias mutable mà bỏ qua phiên bản vật liệu khóa**. Sau key rotation, dùng `kid` mới và công bố public JWK tương ứng; giữ key cũ trong JWKS theo cửa sổ overlap nếu vẫn có token hợp lệ.
+**Never bind `kid` to a mutable alias while ignoring the key material version.** On key rotation, issue a new `kid` and publish its matching public JWK; retain the old key in JWKS during the overlap window if valid tokens remain.
 
-### Tại sao không để verifier tự gọi KMS bằng `kid` từ token?
+### Why shouldn't verifiers call KMS directly with a token's `kid`?
 
-Một `kid` chưa tin có thể mang giá trị kiểu:
+An untrusted `kid` could carry values such as:
 
 ~~~text
 ../../prod/admin-key
@@ -586,53 +586,53 @@ https://attacker.invalid/public-key
 some-key?version=latest
 ~~~
 
-Verifier không được dùng trực tiếp chuỗi này để **truy cập filesystem, KMS, database table, URL hoặc CLI** mà thiếu mapping/allowlist. Nếu cần tra registry, key lookup phải **theo issuer/purpose đã tin**, parameterized và giới hạn cardinality.
+Verifiers must never feed this string straight into **filesystem access, KMS calls, database tables, URLs, or CLIs** without mapping/allowlisting. When querying a registry, key lookup must be **scoped by trusted issuer/purpose**, parameterized, and cardinality-bounded.
 
-## 13. Khóa bất đối xứng và khóa đối xứng có cách nhận diện khác nhau
+## 13. Asymmetric and symmetric keys are identified differently
 
-### JWS bất đối xứng
+### Asymmetric JWS
 
-Với `RS256`, `PS256` hoặc `ES256`:
+For `RS256`, `PS256`, or `ES256`:
 
 ~~~text
 AS:
-  giữ PRIVATE signing key
-  tạo JWS signature
-  đặt kid của key pair đang dùng trong protected header
+  holds PRIVATE signing key
+  creates JWS signature
+  places kid of active key pair in protected header
 
 RP/RS:
-  tải trusted PUBLIC JWKS
-  chọn public key theo issuer + alg + kid + use
-  verify signature
+  fetches trusted PUBLIC JWKS
+  selects public key by issuer + alg + kid + use
+  verifies signature
 ~~~
 
-Public JWKS có thể được mọi người tải về; **private signing key không bao giờ nằm ở đó**.
+Public JWKS can be downloaded by anyone; **the private signing key never sits there**.
 
-### JWS đối xứng (HMAC)
+### Symmetric JWS (HMAC)
 
-Với `HS256`, các bên dùng cùng một shared secret để tạo và xác minh MAC. Điều này có hệ quả:
+With `HS256`, parties share the same secret to create and verify MACs. Consequences:
 
-- Bên giữ HMAC secret để verify **cũng có khả năng ký token mới**.
-- Một endpoint public JWKS **không được công bố secret `kty=oct`** để Client bên ngoài verify.
-- `kid` của HMAC key vẫn có thể dùng trong **registry nội bộ** để chọn secret phù hợp.
-- Key rotation và phân phối secret phải có kiểm soát, tránh dùng cùng secret giữa các issuer/Client hoặc môi trường thiếu lý do.
-- Không dùng RSA public key dưới dạng HMAC secret chỉ vì JWT header khai `alg=HS256`.
+- Any party holding the HMAC secret to verify **can also sign new tokens**.
+- A public JWKS endpoint **must never publish `kty=oct` secrets** for external Clients to verify.
+- An HMAC key's `kid` can still be used inside an **internal registry** to select the matching secret.
+- Key rotation and secret distribution require strict control; avoid sharing one secret across issuers/Clients or environments without justification.
+- Never treat an RSA public key as an HMAC secret just because the JWT header claims `alg=HS256`.
 
-### So sánh
+### Comparison
 
-| Câu hỏi | Asymmetric signature | HMAC signature |
+| Question | Asymmetric signature | HMAC signature |
 |---|---|---|
-| Bên xác minh cần gì? | Public key. | Shared secret. |
-| Có thể công bố verification material? | Thường có với public key. | **Không**, vì secret cũng dùng để ký. |
-| `kid` có phải secret? | Không. | Không. |
-| Có thể dùng JWKS public? | Có, công bố public JWK phù hợp. | Không công bố `oct` secret trên public endpoint. |
-| Key bị lộ nguy hiểm ra sao? | Lộ private key cho phép ký giả; lộ public key là bình thường. | Lộ shared secret cho phép ký giả. |
+| What does the verifier need? | Public key. | Shared secret. |
+| Can verification material be published? | Usually yes, as public key. | **No**, since the secret also signs. |
+| Is `kid` a secret? | No. | No. |
+| Can public JWKS be used? | Yes, publishing matching public JWK. | Never publish `oct` secrets on public endpoints. |
+| How dangerous is key exposure? | Private key leak enables forgery; public key exposure is normal. | Shared secret leak enables forgery. |
 
-Khi hệ thống có nhiều Resource Server độc lập, mô hình AS ký bất đối xứng và RS chỉ giữ public key thường dễ quản lý **ranh giới quyền ký** hơn việc chia HMAC secret cho mọi RS.
+When a system has multiple independent Resource Servers, AS asymmetric signing with RSs holding only public keys makes **signing privilege boundaries** far easier to govern than distributing an HMAC secret to every RS.
 
-## 14. `kid` ở OIDC ID token và JWT access token
+## 14. `kid` in OIDC ID tokens vs. JWT access tokens
 
-Một Authorization Server/OpenID Provider có thể dùng **cùng key pair** ký nhiều loại JWT, nhưng việc nhìn thấy cùng `kid` **không cho phép đổi mục đích token**.
+An Authorization Server/OpenID Provider might use the **same key pair** to sign multiple JWT types, yet seeing the same `kid` **never allows changing a token's purpose**.
 
 ### ID token
 
@@ -647,7 +647,7 @@ Một Authorization Server/OpenID Provider có thể dùng **cùng key pair** k�
 }
 ~~~
 
-ID token dành cho **Relying Party có `client_id=shop-web`**. RP phải xác minh signature/key cùng `iss`, `aud`, `exp`, `iat`, `azp` và `nonce` nếu áp dụng theo OIDC profile, không tạo session chỉ vì `kid` hợp lệ.
+The ID token is meant for **Relying Party `client_id=shop-web`**. The RP must verify signature/key along with `iss`, `aud`, `exp`, `iat`, `azp`, and `nonce` as applicable per OIDC profile — never create a session merely because `kid` is valid.
 
 ### JWT access token
 
@@ -665,9 +665,9 @@ ID token dành cho **Relying Party có `client_id=shop-web`**. RP phải xác mi
 }
 ~~~
 
-Access token ở ví dụ dành cho **Orders API**, không phải cho RP tạo session. Nếu sử dụng **RFC 9068 JWT Profile for OAuth 2.0 Access Tokens**, verifier phải xử lý token type (`typ=at+jwt` hoặc dạng tương đương theo profile) và claims bắt buộc. RS cũng kiểm tra audience, scope và quyền owner/tenant.
+This access token is meant for **Orders API**, not for an RP to start a login session. If using the **RFC 9068 JWT Profile for OAuth 2.0 Access Tokens**, the verifier must enforce token type (`typ=at+jwt` or profile equivalent) and required claims. RSs also enforce audience, scope, and owner/tenant permissions.
 
-### Cả hai có `kid=signing-2026-11` thì sao?
+### What if both carry `kid=signing-2026-11`?
 
 ~~~text
 ID token:
@@ -679,37 +679,37 @@ Access token:
   audience: orders-api
 
 Orders API:
-  chỉ nhận đúng access-token profile + aud=orders-api
-  REJECT ID token dù alg/kid/signature đều đúng.
+  accepts only access-token profile + aud=orders-api
+  REJECTS ID token even though alg/kid/signature are valid.
 ~~~
 
-**Key reuse không đồng nghĩa token interchangeability**. Nếu có thể, thiết kế key/typ/issuer/audience riêng theo token profile giúp giảm cross-JWT confusion, nhưng **chính sách xác minh token type vẫn bắt buộc**.
+**Key reuse does not imply token interchangeability.** Separating keys/typ/issuer/audience by token profile reduces cross-JWT confusion when feasible, while **token-type verification policy remains mandatory**.
 
-### Opaque token và refresh token
+### Opaque tokens and refresh tokens
 
-- **Opaque access token:** không có JWS header để RS đọc `kid`. RS kiểm tra qua introspection/trạng thái tin cậy theo hợp đồng.
-- **Refresh token:** thông thường là chuỗi AS quản lý; nếu được biểu diễn dạng JWT nội bộ thì key ID có thể phục vụ AS, **không phải quyền gọi API**.
-- **Authorization code:** không phải access token và không cần mang JOSE `kid` trong giao diện browser.
-- **PKCE `code_verifier`:** không phải signing key và không được dùng làm `kid`.
+- **Opaque access token:** has no JWS header for the RS to read `kid`. RSs validate via introspection/trusted state per contract.
+- **Refresh token:** typically an AS-managed string; if represented internally as a JWT, its key ID serves the AS, **never API authorization**.
+- **Authorization code:** not an access token and does not need to carry a JOSE `kid` in browser interfaces.
+- **PKCE `code_verifier`:** not a signing key and must never be used as `kid`.
 
-## 15. Client authentication bằng `private_key_jwt`
+## 15. Client authentication with `private_key_jwt`
 
-Một OAuth confidential Client có thể xác thực với AS tại token endpoint bằng **Client assertion JWT** thay vì gửi client secret.
+A confidential OAuth Client can authenticate to the AS at the token endpoint using a **Client assertion JWT** instead of sending a client secret.
 
 ~~~text
 Client billing-worker:
   private key K-client
   kid=client-billing-key-3
-  ký JWT assertion.
+  signs JWT assertion.
 
 AS:
-  biết client_id=billing-worker
-  có public keys đã đăng ký cho billing-worker
-  chọn đúng key theo issuer(Client)/registration + kid
-  verify assertion, aud/iss/sub/exp/jti theo profile.
+  knows client_id=billing-worker
+  holds registered public keys for billing-worker
+  selects right key by Client issuer/registration + kid
+  verifies assertion, aud/iss/sub/exp/jti per profile.
 ~~~
 
-### Header và payload minh họa
+### Illustrative header and payload
 
 ~~~json
 {
@@ -730,25 +730,25 @@ AS:
 }
 ~~~
 
-**Không dùng OP JWKS thay cho Client key registration**. Đây là hai quan hệ khác nhau:
+**Do not substitute the OP JWKS for Client key registration.** These are distinct trust relationships:
 
-| Việc xác minh | Bên ký | Nguồn key mà verifier được tin |
+| Verification Task | Signer | Trusted Key Source for Verifier |
 |---|---|---|
-| RP xác minh ID token | OP private signing key. | **OP JWKS** và OIDC trust. |
-| RS xác minh JWT access token | AS private signing key. | **AS JWKS**/trusted key set của issuer. |
-| AS xác minh `private_key_jwt` | Client private key. | **Public key/JWKS đã đăng ký cho đúng Client**. |
+| RP verifies ID token | OP private signing key. | **OP JWKS** and OIDC trust. |
+| RS verifies JWT access token | AS private signing key. | **AS JWKS**/issuer's trusted key set. |
+| AS verifies `private_key_jwt` | Client private key. | **Public key/JWKS registered for that exact Client**. |
 
-Nếu Client A và Client B cùng dùng `kid=key1` nhưng khóa khác nhau, AS phải namespace theo **registered client ID** và key store tương ứng. Đừng tạo một global `kid` map khiến Client A được xác thực bằng public key của Client B.
+If Client A and Client B both use `kid=key1` with different keys, the AS must namespace by **registered client ID** and its key store. Never create a global `kid` map where Client A could authenticate using Client B's public key.
 
-### Rotation Client assertion key
+### Rotating Client assertion keys
 
-Client có thể đăng ký công khai key mới `client-billing-key-4` trước khi bắt đầu ký assertions bằng private key tương ứng. AS chấp nhận hai khóa trong cửa sổ overlap có hạn, sau đó ngừng tin key cũ. Client registration, exact audience và replay protection **không biến mất** chỉ vì `kid` được thay.
+A Client can pre-register public key `client-billing-key-4` before signing assertions with its private key. The AS accepts both keys for a bounded overlap window, then stops trusting the old key. Client registration, exact audience, and replay protection **do not vanish** merely because `kid` changed.
 
-## 16. DPoP: `kid`, JWK thumbprint và `cnf.jkt`
+## 16. DPoP: `kid`, JWK thumbprint, and `cnf.jkt`
 
-**DPoP (RFC 9449)** sử dụng một JWS proof do Client ký để chứng minh khả năng sử dụng private key gắn với request. Proof header có thể chứa **public JWK**; key ID (nếu xuất hiện) không thay thế xác minh key binding.
+**DPoP (RFC 9449)** uses a Client-signed JWS proof to demonstrate possession of the private key bound to a request. The proof header may carry a **public JWK**; `kid` (if present) does not replace key-binding verification.
 
-### DPoP proof minh họa
+### Illustrative DPoP proof
 
 ~~~json
 {
@@ -763,7 +763,7 @@ Client có thể đăng ký công khai key mới `client-billing-key-4` trước
 }
 ~~~
 
-Payload proof có thể chứa:
+Proof payload may contain:
 
 ~~~json
 {
@@ -775,29 +775,30 @@ Payload proof có thể chứa:
 }
 ~~~
 
-**Khác biệt quan trọng:**
+**Key differences:**
 
-1. **`kid` trong JWS header** (khi được profile cho phép) chỉ gợi ý khóa; **không phải giá trị key binding** của DPoP access token.
-2. **`cnf.jkt`** trong access token DPoP-bound chứa **JWK thumbprint** theo RFC 7638 của public key được ràng buộc.
-3. RS xác minh chữ ký proof, đúng `htm`/`htu`/`iat`/`jti`/`ath` và nonce khi yêu cầu.
-4. RS phải **so khớp thumbprint của public JWK proof với `cnf.jkt`** của access token đã được xác minh.
-5. Một proof có chữ ký hợp lệ do **key bất kỳ của attacker** tạo **không chứng minh** attacker được phép dùng token DPoP-bound của người khác.
+1. **`kid` in the JWS header** (when profile permits) is only a key hint; **it is not the key-binding value** of a DPoP access token.
+2. **`cnf.jkt`** in a DPoP-bound access token holds the RFC 7638 **JWK thumbprint** of the bound public key.
+3. The RS verifies the proof signature, matching `htm`/`htu`/`iat`/`jti`/`ath`, and nonce if required.
+4. The RS must **match the proof's public JWK thumbprint against `cnf.jkt`** of the verified access token.
+5. A proof validly signed by **any arbitrary attacker key** **does not prove** the attacker may use someone else's DPoP-bound token.
 
-### Vì sao dùng thumbprint chứ không chỉ `kid`?
+### Why use a thumbprint instead of just `kid`?
 
-Hai Client có thể tự chọn cùng `kid=key1`. Key ID dễ trùng và không nhất thiết gắn với key material. **JWK thumbprint phản ánh những tham số public key cụ thể**, phù hợp với mục tiêu xác định key sở hữu proof theo DPoP. Tuy nhiên, thumbprint không tự chứng minh người cầm key đã được cấp đúng audience/scope; vẫn cần AS binding và RS authorization.
+Two Clients might independently pick `kid=key1`. Key IDs collide easily and do not inherently tie to key material. **A JWK thumbprint reflects exact public key parameters**, fitting DPoP's key-possession binding goal. Still, a thumbprint does not prove the holder was granted the right audience/scope; AS binding and RS authorization remain necessary.
 
-### Key rotation DPoP
+### DPoP key rotation
 
-Nếu Client tạo DPoP key pair mới, thumbprint thay đổi. Token đã được ràng buộc với key cũ **không mặc nhiên** có thể sử dụng bằng proof của key mới. Thường cần lấy token mới ràng buộc key mới, quản lý refresh-token binding theo profile và revoke/session cleanup khi cần.
+If a Client generates a new DPoP key pair, the thumbprint changes. Tokens bound to the old key **cannot automatically** be used with proofs from the new key. You typically need new tokens bound to the new key, refresh-token binding per profile, and revocation/session cleanup where needed.
 
-## 17. mTLS certificate thumbprint khác `kid`
+## 17. mTLS certificate thumbprint differs from `kid`
 
-Với **certificate-bound access token (RFC 8705)**, AS có thể ghi thông tin binding vào claim `cnf`:
+For **certificate-bound access tokens (RFC 8705)**, the AS can record binding details inside `cnf`:
 
 ~~~json
 {
   "iss": "https://auth.example.test",
+  "sub": "billing-worker",
   "aud": "orders-api",
   "cnf": {
     "x5t#S256": "<BASE64URL_SHA256_CERT_THUMBPRINT>"
@@ -805,113 +806,113 @@ Với **certificate-bound access token (RFC 8705)**, AS có thể ghi thông tin
 }
 ~~~
 
-Ở đây `x5t#S256` nhận diện **chứng chỉ Client được ràng buộc**, không phải tên signing key của AS. Một JWT vẫn có thể có:
+Here `x5t#S256` identifies the **bound Client certificate**, not the name of the AS signing key. A JWT can still have:
 
 ~~~text
 JWT header kid = as-signing-key-B
-JWT payload cnf.x5t#S256 = hash certificate Client C
+JWT payload cnf.x5t#S256 = Client C certificate hash
 ~~~
 
-RS phải xác minh **chữ ký access token bằng public key AS** và **certificate presenter binding** theo mTLS profile. **`kid` của AS không chứng minh Client đang giữ private key của chứng chỉ C**.
+The RS must verify **both the access token signature with the AS public key** and **the presenter's certificate binding** per the mTLS profile. **The AS's `kid` does not prove the Client holds the private key of certificate C.**
 
-### Ba vòng đời khác nhau
+### Three distinct lifecycles
 
-- **AS signing key**: phục vụ phát hành/verify JWT, `kid` thường ở header.
-- **Client mTLS certificate/key**: phục vụ TLS client authentication và sender binding.
-- **Access token**: credential được phát cho Client/resource/scope, có `exp` và có thể `cnf`.
+- **AS signing key**: serves JWT issuance/verification, `kid` usually in header.
+- **Client mTLS certificate/key**: serves TLS client authentication and sender binding.
+- **Access token**: credential issued for Client/resource/scope, carrying `exp` and optionally `cnf`.
 
-Đổi một thành phần không tự cập nhật hai thành phần còn lại. Khi Client thay certificate, token bound với certificate cũ có thể cần được cấp lại; khi AS đổi signing key, Client certificate có thể không đổi.
+Changing one does not automatically update the other two. When a Client replaces its certificate, tokens bound to the old certificate may need reissuance; when the AS rotates signing keys, Client certificates may stay unchanged.
 
-## 18. JWE key identifier: người nhận và khóa giải mã
+## 18. JWE key identifier: recipients and decryption keys
 
-Trong JWE, `kid` có thể nhận diện **recipient encryption key** để decrypt:
+In JWE, `kid` can identify the **recipient encryption key** used to decrypt:
 
 ~~~text
-Issuer gửi encrypted ID token tới Client shop-web:
+Issuer sends encrypted ID token to Client shop-web:
   JWE header:
     alg=RSA-OAEP-256
     enc=A256GCM
     kid=shop-web-enc-key-v2
 
 Client shop-web:
-  chọn PRIVATE decryption key v2 từ local protected keystore
-  thực hiện JWE decrypt + authentication tag verification
-  nếu nested signed JWT -> verify lớp JWS bên trong theo profile
-  validate iss/aud/exp/nonce và OIDC claims
+  selects PRIVATE decryption key v2 from local protected keystore
+  performs JWE decrypt + authentication tag verification
+  if nested signed JWT -> verifies inner JWS layer per profile
+  validates iss/aud/exp/nonce and OIDC claims
 ~~~
 
-**Không dùng `kid` của JWE recipient key để chọn AS signing key**. Nếu có nested JWT, lớp ngoài và lớp trong có thể có **hai protected headers và hai `kid` khác nhau**:
+**Never use the `kid` of a JWE recipient key to select the AS signing key.** With a nested JWT, outer and inner layers can have **two protected headers and two different `kid`s**:
 
 ~~~text
 Outer JWE kid = client-encryption-v2
 Inner JWS kid = op-signing-v5
 ~~~
 
-| Thành phần | Mục đích | Ai giữ private key? |
+| Component | Purpose | Who holds the private key? |
 |---|---|---|
-| **Outer JWE recipient key** | Mã hóa/giải mã cho người nhận. | Recipient/Client. |
-| **Inner JWS signing key** | Bảo vệ tính toàn vẹn và xác thực issuer. | OP/AS. |
+| **Outer JWE recipient key** | Encrypts/decrypts for recipient. | Recipient/Client. |
+| **Inner JWS signing key** | Protects integrity and authenticates issuer. | OP/AS. |
 
-Với multi-recipient JWE JSON Serialization, các recipient có thể có metadata khóa riêng theo cấu trúc JOSE. Không suy rằng mọi `kid` trong một message đều trỏ về một key store. Thư viện JWE/JWS phải xử lý đúng protected header, critical parameters và chính sách lớp mã hóa/ký.
+In multi-recipient JWE JSON Serialization, each recipient may have its own key metadata per JOSE structure. Never assume every `kid` in one message points to the same key store. JWE/JWS libraries must properly handle protected headers, critical parameters, and layer encryption/signing policies.
 
-### Không nhầm encryption với signature
+### Do not confuse encryption with signature
 
-Giải mã JWE thành công **không tự chứng minh nội dung đến từ AS đáng tin**, trừ khi profile/cơ chế bảo vệ thực sự cung cấp xác thực nguồn cần thiết. Với encrypted ID token theo profile yêu cầu JWS bên trong, phải verify chữ ký bên trong rồi kiểm tra claims. **`kid` không thay phần xác thực nào**.
+Successful JWE decryption **does not itself prove content came from a trusted AS**, unless the profile/mechanism actually provides the required origin authentication. For encrypted ID tokens under profiles requiring an inner JWS, verify the inner signature and then validate claims. **`kid` replaces zero verification steps.**
 
-## 19. Planned key rotation: định danh phải thay cùng key material
+## 19. Planned key rotation: identifiers must change with key material
 
-Vòng đời quay khóa có kế hoạch thường gồm:
+A planned rotation lifecycle typically includes:
 
 ~~~mermaid
 flowchart LR
-    A["Sinh key pair B với kid B"] --> B["Công bố public JWK B bên cạnh A"]
-    B --> C["Chờ JWKS cache/verifier biết B"]
-    C --> D["AS bắt đầu ký JWT mới bằng private B, header kid B"]
-    D --> E["Giữ public A khi JWT cũ ký bằng A còn hiệu lực"]
-    E --> F["Ngừng ký A, chờ TTL + propagation phù hợp"]
-    F --> G["Gỡ public A và retire private A"]
+    A["Generate key pair B with kid B"] --> B["Publish public JWK B alongside A"]
+    B --> C["Wait for JWKS cache/verifiers to learn B"]
+    C --> D["AS starts signing new JWTs with private B, header kid B"]
+    D --> E["Keep public A while old A-signed JWTs remain valid"]
+    E --> F["Stop signing A, wait appropriate TTL + propagation"]
+    F --> G["Remove public A and retire private A"]
 ~~~
 
-### Timeline minh họa
+### Illustrative timeline
 
-| Mốc | JWKS công bố | AS ký mới | Verifier chấp nhận | Lý do |
+| Milestone | JWKS Publishes | AS Signs New | Verifier Accepts | Reason |
 |---|---|---|---|---|
-| **T0** | A. | A. | A. | Trạng thái ban đầu. |
-| **T1** | A, B. | A. | A, B theo policy. | Verifier preload B. |
-| **T2** | A, B. | B. | A, B. | Token mới dùng B; token cũ dùng A. |
-| **T3** | A, B. | B. | A, B. | Chờ JWT A hết hạn và caches cập nhật. |
-| **T4** | B. | B. | B. | Hoàn tất planned retirement A. |
+| **T0** | A. | A. | A. | Initial state. |
+| **T1** | A, B. | A. | A, B per policy. | Verifiers preload B. |
+| **T2** | A, B. | B. | A, B. | New tokens use B; old tokens use A. |
+| **T3** | A, B. | B. | A, B. | Wait for A JWTs to expire and caches to sync. |
+| **T4** | B. | B. | B. | Planned retirement of A complete. |
 
-**T4 không có thời gian cố định cho mọi hệ thống.** Cần xét access/ID token TTL, clock skew, cache directives, propagation, external RPs/RSs và token signing profiles. Đừng dùng “giữ A 24 giờ” như quy luật không có chứng cứ.
+**T4 has no single fixed duration across all systems.** Account for access/ID token TTLs, clock skew, cache directives, propagation, external RPs/RSs, and token signing profiles. Never rely on “keep A for 24 hours” as an unverified rule of thumb.
 
-### Invariant quan trọng
+### Critical invariant
 
 ~~~text
 Signer active key material = private B
 Signer JWS header kid      = kid B
-Published JWKS key B       = public part của đúng private B
+Published JWKS key B       = public counterpart of exact private B
 Verifier key selection     = issuer + kid B + allowed alg/key use
 ~~~
 
-Nếu signer thực sự ký bằng B nhưng header vẫn mang `kid=A`, các verifier có thể báo invalid signature. Nếu public JWK B được xuất từ **sai key pair**, mọi token mới sẽ thất bại dù `kid`/algorithm trông chính xác.
+If the signer actually signs with B while the header still carries `kid=A`, verifiers will reject with invalid signature. If public JWK B was exported from the **wrong key pair**, all new tokens will fail even though `kid`/algorithm appear right.
 
-### Khóa cũ còn nằm trong JWKS không có nghĩa được quyền ký token mới
+### An old key remaining in JWKS does not mean it may sign new tokens
 
-Trong trạng thái **verify-only**, public key A còn được công bố để xác minh JWT đã phát. Chính sách signing service **không** được tiếp tục ký JWT mới bằng A. Cần phân biệt trạng thái:
+In **verify-only** state, public key A remains published to verify issued JWTs. Signing service policy must **not** continue signing new JWTs with A. Distinguish states:
 
 ~~~text
 prepublished -> active_signing -> verify_only -> retired
                          \
-                          -> compromised/revoked (không dùng overlap thường)
+                          -> compromised/revoked (skip normal overlap)
 ~~~
 
-Nếu key A bị lộ, chuyển sang quy trình **emergency revocation**, không chờ T4 theo kế hoạch.
+If key A is exposed, transition to the **emergency revocation** workflow rather than waiting for planned T4.
 
-## 20. JWKS caching và unknown-`kid` refresh storm
+## 20. JWKS caching and unknown-`kid` refresh storms
 
-RS/RP không nên gọi JWKS endpoint **mỗi khi nhận JWT**: độ trễ, phụ thuộc mạng và nguy cơ DoS đều tăng. Nhưng nếu cache bất biến, verifier có thể không nhận biết key mới khi AS rotate.
+RSs/RPs should not call the JWKS endpoint **on every incoming JWT**: latency, network dependency, and DoS exposure all rise. Yet if the cache is immutable, verifiers will miss new keys when the AS rotates.
 
-### Cơ chế cache hợp lý
+### Reasonable caching mechanism
 
 ~~~http
 GET /oauth2/jwks HTTP/1.1
@@ -926,11 +927,11 @@ ETag: "keys-v42"
 Cache-Control: public, max-age=300
 ~~~
 
-AS **có thể** hỗ trợ `ETag`/`Cache-Control` và các cơ chế HTTP cache, nhưng không bắt buộc mọi nhà cung cấp có cùng TTL. Verifier/library cần hiểu cache policy thực tế.
+The AS **may** support `ETag`/`Cache-Control` and HTTP caching mechanisms, though not all providers use the same TTL. Verifiers/libraries must understand actual cache behavior.
 
-### Unknown `kid` không được gây mạng vô hạn
+### Unknown `kid` must not cause unbounded network calls
 
-Attacker có thể gửi hàng nghìn token:
+An attacker can send thousands of tokens:
 
 ~~~text
 kid=random-000001
@@ -939,53 +940,53 @@ kid=random-000003
 ...
 ~~~
 
-Nếu mỗi token gọi một lần JWKS fetch, attacker gián tiếp gây quá tải AS/CDN và RP/RS.
+If each token triggers a JWKS fetch, the attacker indirectly overloads the AS/CDN and RP/RS.
 
-| Biện pháp | Ý nghĩa |
+| Defense | Meaning |
 |---|---|
-| **Bounded refresh** | Chỉ refresh trusted JWKS theo thời gian/quota đã cấu hình. |
-| **Single-flight** | Nhiều request cùng issuer/refresh window chia sẻ một công việc fetch. |
-| **Negative cache ngắn** | `kid` không tồn tại tạm được nhớ để tránh fetch lặp ngay. |
-| **Length/format limits** | `kid` quá dài/bất thường bị từ chối sớm và tránh log cardinality lớn. |
-| **Key-set size limits** | Tránh JWKS khổng lồ hoặc parser/CPU memory exhaustion. |
-| **Verified cache namespace** | Cache theo trusted issuer/key purpose, không global theo `kid`. |
-| **Purge khi compromise** | Kênh khẩn cấp invalidate key cũ ngoài TTL thông thường. |
+| **Bounded refresh** | Refresh trusted JWKS only per configured interval/quota. |
+| **Single-flight** | Coalesce concurrent refresh requests for the same issuer/window into one fetch. |
+| **Short negative cache** | Briefly remember nonexistent `kid`s to avoid immediate repeat fetches. |
+| **Length/format limits** | Reject overly long/malformed `kid`s early and avoid high-cardinality logs. |
+| **Key-set size limits** | Prevent giant JWKS payloads or parser CPU/memory exhaustion. |
+| **Verified cache namespace** | Cache by trusted issuer/key purpose, never globally by `kid`. |
+| **Purge on compromise** | Emergency channel to invalidate old keys outside normal TTLs. |
 
-### Tình huống endpoint lỗi
+### Endpoint failure handling
 
 ~~~text
-JWKS 503 + key đã cache và còn được policy tin:
-  Có thể verify bằng cached key theo chính sách availability.
+JWKS 503 + key already cached and still trusted by policy:
+  May verify with cached key per availability policy.
 
-JWKS 503 + kid mới hoàn toàn:
-  Không có public key tin cậy -> REJECT token.
+JWKS 503 + brand-new unknown kid:
+  No trusted public key -> REJECT token.
 
 JWT signature invalid:
-  Không được chuyển sang decode-only/alg=none.
+  Never fall back to decode-only/alg=none.
 ~~~
 
-Với rủi ro cao, cần xác định **max cache staleness** và sự kiện **key compromise** có ưu tiên cao hơn availability. Chỉ xóa key khỏi JWKS trên server **không bảo đảm** các verifier đã dừng tin key nằm trong cache của họ.
+For high-risk scenarios, define **max cache staleness** and prioritize **key compromise** over availability. Simply deleting a key from the server's JWKS **does not guarantee** verifiers have stopped trusting the key sitting in their caches.
 
-## 21. `kid` injection, key substitution và các tấn công liên quan
+## 21. `kid` injection, key substitution, and related attacks
 
-Không có lý do hợp lệ nào để biến một `kid` chưa được xác minh thành **đường dẫn filesystem, tên collection SQL, URL tùy ý hoặc lệnh gọi KMS với quyền của server**.
+There is never a valid reason to turn an unverified `kid` into a **filesystem path, SQL collection/table name, arbitrary URL, or privileged server KMS call**.
 
-### Các mô hình lỗi
+### Failure patterns
 
-| Lỗi | Cách attacker lợi dụng | Cách chống |
+| Bug | How Attackers Exploit It | Defense |
 |---|---|---|
-| **Filesystem path injection** | `kid=../../secrets/key.pem` được nối vào đường dẫn đọc public key. | Chỉ lookup qua registry đã chuẩn hóa và allowlist; không tạo path từ header. |
-| **SQL injection** | Ghép `kid` thẳng vào câu truy vấn. | Parameterized query/ORM, giới hạn độ dài và namespace theo issuer. |
-| **KMS key selector injection** | Dùng `kid` làm ARN/alias của khóa bất kỳ. | Mapping immutable `trusted kid → allowed key ref` với quyền tối thiểu. |
-| **`jku` / `x5u` SSRF** | JWT yêu cầu tải key/cert từ URL attacker hoặc IP nội bộ. | Không follow URL ngoài trust policy; nếu profile cần, allowlist + TLS + SSRF defense. |
-| **`jwk` header key substitution** | Token tự nhúng public JWK của attacker và được tin thay OP JWKS. | Không dùng attacker-provided key làm AS signing key; trừ profile cụ thể có proof/registration riêng. |
-| **Duplicate `kid`** | Verifier chọn khóa mơ hồ theo thứ tự JSON. | Xử lý ambiguous selection như lỗi cấu hình, không chọn ngẫu nhiên. |
-| **Unknown-`kid` flood** | Mỗi giá trị lạ kích hoạt fetch JWKS/KMS. | Bounded refresh, rate limit, single-flight, negative cache. |
-| **`alg=none` downgrade** | Verifier bỏ chữ ký vì header tự khai không dùng alg. | Pin thuật toán ký theo token profile. |
-| **RSA↔HMAC confusion** | Dùng RSA public key như HMAC secret với `HS256`. | Ràng buộc `alg`, `kty`, `use` và key material theo policy. |
-| **Cross-issuer mix-up** | Token issuer B dùng key ID trùng issuer A. | Cache namespace theo trusted issuer và exact `iss` validation. |
+| **Filesystem path injection** | `kid=../../secrets/key.pem` concatenated into public key file path. | Look up only via normalized registry and allowlist; never build paths from headers. |
+| **SQL injection** | Concatenating `kid` straight into a query string. | Parameterized queries/ORM, length caps, issuer namespacing. |
+| **KMS key selector injection** | Using `kid` as an arbitrary key ARN/alias. | Immutable mapping `trusted kid → allowed key ref` with least privilege. |
+| **`jku` / `x5u` SSRF** | JWT asks verifier to fetch key/cert from attacker URL or internal IP. | Do not follow URLs outside trust policy; if profile needs it, allowlist + TLS + SSRF defense. |
+| **`jwk` header key substitution** | Token embeds attacker's public JWK and is trusted instead of OP JWKS. | Never use attacker-provided keys as AS signing keys, barring profile-specific proof/registration. |
+| **Duplicate `kid`** | Verifier ambiguously picks by JSON order. | Treat ambiguous selection as a config error, never pick arbitrarily. |
+| **Unknown-`kid` flood** | Every unknown value triggers JWKS/KMS fetch. | Bounded refresh, rate limits, single-flight, negative cache. |
+| **`alg=none` downgrade** | Verifier skips signature because header claims no alg. | Pin signing algorithms per token profile. |
+| **RSA↔HMAC confusion** | Uses RSA public key as HMAC secret for `HS256`. | Bind `alg`, `kty`, `use`, and key material per policy. |
+| **Cross-issuer mix-up** | Token from issuer B uses key ID colliding with issuer A. | Namespace caches by trusted issuer and validate exact `iss`. |
 
-### Ví dụ anti-pattern nguy hiểm
+### Dangerous anti-pattern example
 
 ~~~text
 function verify(jwt):
@@ -994,9 +995,9 @@ function verify(jwt):
     return verifySignature(jwt, publicKey)
 ~~~
 
-Đoạn trên sai vì `kid` do caller khai, không có issuer namespace, không kiểm tra algorithm/key purpose và đưa chuỗi chưa tin vào filesystem path.
+This is broken because `kid` is caller-supplied, lacks issuer namespacing, omits algorithm/key-purpose checks, and feeds an untrusted string into a filesystem path.
 
-### Cách tiếp cận an toàn
+### Safe approach
 
 ~~~text
 function verify(jwt, trustedEndpointPolicy):
@@ -1016,15 +1017,15 @@ function verify(jwt, trustedEndpointPolicy):
     validateIssuerAudienceTypeLifetimeAndPermissions()
 ~~~
 
-**Không thay anti-pattern bằng một đoạn regex đơn giản** rồi tin tất cả. Regex/length limits giúp giảm injection/DoS, nhưng **nguồn key, crypto verification và token-specific policy** mới là điều kiện quyết định.
+**Do not replace the anti-pattern with a simple regex** and trust everything else. Regex/length limits help curb injection/DoS, yet **key source, crypto verification, and token-specific policy** remain decisive.
 
-### Header có `jku`/`x5u` là phải fail ngay?
+### Should headers with `jku`/`x5u` always fail immediately?
 
-Hành vi tùy profile. Với đa số OAuth/OIDC token validation phổ biến, verifier **không cần** fetch external `jku`/`x5u` từ token do Client gửi; có thể bỏ qua khi không liên quan hoặc từ chối theo chính sách strict. Nếu profile yêu cầu hỗ trợ, phải ràng buộc **đích URL, nguồn issuer, TLS, redirect, DNS/IP resolution và certificate/key association**. Dù chọn xử lý nào, header **không được tự mở rộng trust store**.
+Behavior depends on profile. For most standard OAuth/OIDC token validation, verifiers **never need** to fetch external `jku`/`x5u` from Client-sent tokens; they may ignore them when irrelevant or reject under strict policies. If a profile requires support, constrain **target URL, issuer origin, TLS, redirects, DNS/IP resolution, and certificate/key association**. Either way, headers **must never expand the trust store on their own**.
 
-## 22. Khi private key lộ: thay `kid` không đủ
+## 22. When a private key leaks: changing `kid` is not enough
 
-Giả sử private signing key A của AS bị xuất trái phép. Attacker có thể ký token mới bằng A và tự khai:
+Suppose AS private signing key A is exfiltrated. An attacker can sign new tokens with A and declare:
 
 ~~~json
 {
@@ -1033,40 +1034,40 @@ Giả sử private signing key A của AS bị xuất trái phép. Attacker có 
 }
 ~~~
 
-Nếu public key A vẫn được RP/RS tin, token giả **có thể có chữ ký toán học hợp lệ**. Xóa token local, thay `kid` trên signing service hoặc đổi tên `signing-A` thành `signing-B` mà không thay private key **không xử lý được lỗ hổng**.
+If public key A remains trusted by RPs/RSs, forged tokens **will carry mathematically valid signatures**. Deleting local tokens, changing `kid` on the signing service, or renaming `signing-A` to `signing-B` without replacing the private key **does not remediate the breach**.
 
-### Quy trình sự cố
+### Incident workflow
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện/nghi private signing key bị lộ"] --> B["Xác định issuer, key material, kid, token types bị ảnh hưởng"]
-    B --> C["Khóa quyền ký/không xuất thêm token bằng key bị lộ"]
-    C --> D["Tạo và kích hoạt key material mới an toàn + kid mới"]
-    D --> E["Cập nhật JWKS và trust policy, thông báo verifier"]
+    A["Detect/suspect private signing key exposure"] --> B["Identify affected issuer, key material, kid, token types"]
+    B --> C["Revoke signing permission / stop issuing tokens with leaked key"]
+    C --> D["Generate and activate secure new key material + new kid"]
+    D --> E["Update JWKS and trust policy, notify verifiers"]
     E --> F["Purge/invalidate cached compromised key"]
-    F --> G["Đánh giá thu hồi/cấp lại token và grant liên quan"]
-    G --> H["Test mọi RS/RP không còn nhận key cũ"]
-    H --> I["Forensic/audit và sửa nguyên nhân gốc"]
+    F --> G["Assess revoking/reissuing affected tokens and grants"]
+    G --> H["Test all RSs/RPs reject old key"]
+    H --> I["Forensics/audit and fix root cause"]
 ~~~
 
-### Hai sự kiện khác nhau
+### Two different events
 
-| Sự kiện | Điều cần làm | Điều không cần tự suy |
+| Event | What to Do | What NOT to Assume |
 |---|---|---|
-| **Lộ public JWK hoặc `kid`** | Thường không phải sự cố private key; public key vốn được công bố. Kiểm tra có vi phạm policy dữ liệu không. | Không cần revoke mọi token chỉ vì ai đó biết `kid`. |
-| **Lộ private signing key hoặc HMAC secret** | Kích hoạt incident; stop signing, rotate/revoke key, invalidate caches/trust, rà soát token. | Không đủ nếu chỉ đổi tên `kid`. |
+| **Public JWK or `kid` disclosed** | Usually not a private key incident; public keys are meant to be published. Check for data policy violations. | No need to revoke all tokens just because someone knows `kid`. |
+| **Private signing key or HMAC secret disclosed** | Trigger incident; stop signing, rotate/revoke key, invalidate caches/trust, review tokens. | Renaming `kid` alone is insufficient. |
 
-### Độ khó của revocation JWT
+### Challenges of JWT revocation
 
-Nếu RS verify JWT offline, nó có thể tiếp tục dùng **public key A được cache** dù AS đã gỡ A khỏi JWKS. Cần có cơ chế **invalidate key cache/trust state khẩn cấp**, denylist, token state hoặc cắt TTL theo policy. **Không giữ A trong JWKS chờ token cũ hết hạn** trong kịch bản đã xác nhận private key bị lộ như thể đây là planned rotation.
+If an RS verifies JWTs offline, it can keep using a **cached public key A** even after the AS drops A from JWKS. You need a mechanism to **urgently invalidate key caches/trust state**, a denylist, token state, or TTL cuts per policy. **Do not leave A in JWKS waiting for old tokens to expire** during a confirmed private key compromise as if it were planned rotation.
 
-### `kid` riêng cho signing key không tự thu hồi refresh token
+### A signing key's `kid` does not automatically revoke refresh tokens
 
-Refresh token có thể là opaque credential được quản lý qua authorization grant và token family. Một sự cố lộ signing private key không đồng nghĩa mọi refresh token đã bị lộ, nhưng tổ chức phải đánh giá **issuer trust compromise** và có thể cần revoke sessions/grants theo mức độ. Ngược lại, **refresh token bị sao chép** không phải lý do mặc định rotate toàn bộ signing key của AS.
+Refresh tokens may be opaque credentials managed via authorization grants and token families. A signing private key compromise does not automatically mean all refresh tokens leaked, though organizations must assess **issuer trust compromise** and may need to revoke sessions/grants depending on scope. Conversely, **copied refresh tokens** are not by default a reason to rotate the AS's entire signing key set.
 
-## 23. Multi-issuer, multi-tenant và nhiều miền khóa
+## 23. Multi-issuer, multi-tenant, and multiple key domains
 
-Một hệ thống đa tổ chức có thể tin nhiều issuer:
+A multi-organization system may trust multiple issuers:
 
 ~~~text
 Orders tenant A:
@@ -1080,36 +1081,36 @@ Orders tenant B:
     kid=key-v2 -> publicKey B2
 ~~~
 
-Hai issuer có thể dùng cùng `kid=key-v2`; điều này **không biến hai khóa thành một**.
+Two issuers can share `kid=key-v2`; that **does not make the two keys identical**.
 
-### Cache key sai
+### Wrong cache key
 
 ~~~text
 globalKeyCache[kid] = publicKey
 ~~~
 
-Nếu key cache không namespace theo issuer, một token của tenant B có thể bị kiểm tra nhầm bằng khóa A, gây lỗi xác minh hoặc mở đường cho **key/issuer confusion** trong code lỗi.
+If the key cache is not namespaced by issuer, a tenant B token can be verified wrongly against key A, causing verification failures or opening **key/issuer confusion** in buggy code.
 
-### Cache/trust đúng hướng
+### Proper cache/trust direction
 
 ~~~text
 trustedKeySets[issuer][keyPurpose] = JWKS verified for issuer
 
-trong từng key set:
+within each key set:
   select by kid + alg + key type + use
 ~~~
 
-### Một cấu hình nhiều issuer cần làm rõ
+### Multi-issuer configurations that must be explicit
 
-1. **Danh sách issuer** được phép đến từ policy/onboarding, không từ `iss` bất kỳ.
-2. Token issuer phải khớp **chính xác** giá trị issuer được tin sau verify.
-3. Token type, signing algorithms, audience và key sources có thể **khác nhau theo issuer**.
-4. `kid` không thay **`tenant_id`** hoặc quyền data ownership.
-5. Khi cùng một issuer có nhiều tenant dựa trên claims, cần thêm kiểm tra **tenant/resource/client context** sau signature.
-6. Nếu server xác minh OIDC response từ nhiều AS, cần bảo vệ **authorization server mix-up** bằng state/issuer binding theo profile, chẳng hạn các biện pháp RFC 9207 khi phù hợp.
-7. Không dùng `startsWith("https://auth.example.test")` thay exact issuer comparison.
+1. The **list of allowed issuers** comes from policy/onboarding, never from an arbitrary `iss`.
+2. The token's issuer must **exactly** match the trusted issuer after verification.
+3. Token types, signing algorithms, audiences, and key sources may **differ per issuer**.
+4. `kid` does not replace **`tenant_id`** or data ownership permissions.
+5. When one issuer serves multiple tenants via claims, also verify **tenant/resource/client context** after signature validation.
+6. If a server validates OIDC responses from multiple ASs, defend against **authorization server mix-up** using state/issuer binding per profile, such as RFC 9207 measures where applicable.
+7. Never use `startsWith("https://auth.example.test")` instead of exact issuer comparison.
 
-### Ví dụ token có signature đúng nhưng sai tenant
+### Example: valid signature, wrong tenant
 
 ~~~text
 JWT (valid signature using kid=key-v2):
@@ -1122,14 +1123,14 @@ Requested order:
   owner = user-999
   tenant = tenant-b
 
-=> DENY nếu không có explicit cross-tenant authorization.
+=> DENY unless explicit cross-tenant authorization exists.
 ~~~
 
-**`kid` là vấn đề tìm khóa; không phải vấn đề phân quyền object.** Cả khi issuer/key selection đúng, Resource Server vẫn phải kiểm tra quyền trên bản ghi và ngữ cảnh tài khoản.
+**`kid` is a key-lookup concern, not an object-authorization concern.** Even when issuer/key selection is right, the Resource Server must still verify record permissions and account context.
 
-## 24. Spring Security: JwtDecoder dùng trusted JWKS và kiểm tra audience
+## 24. Spring Security: JwtDecoder with trusted JWKS and audience check
 
-Trong Spring Security Resource Server, có thể cấu hình **issuer-based discovery** hoặc **trusted JWK Set URI**. Đoạn dưới minh họa một Orders API chỉ nhận JWT `RS256` từ issuer tin cậy với `aud=orders-api`.
+In Spring Security Resource Server, you can configure **issuer-based discovery** or a **trusted JWK Set URI**. Below illustrates an Orders API accepting only `RS256` JWTs from a trusted issuer with `aud=orders-api`.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -1176,29 +1177,29 @@ class OrdersJwtKeySelectionConfig {
 }
 ~~~
 
-### Tại sao không viết code `kid` lookup bằng tay?
+### Why not hand-write `kid` lookup code?
 
-Trong một JOSE library đáng tin, JWK selection dựa trên header, JWKS và compatible algorithm/key type được thực hiện theo các quy tắc được hỗ trợ. Ứng dụng có thể kiểm soát:
+In a trusted JOSE library, JWK selection based on headers, JWKS, and compatible algorithms/key types follows supported rules. The application controls:
 
-- **Nguồn JWKS**: URL được lấy từ trusted issuer/metadata hoặc cấu hình vận hành.
-- **Allowed signing algorithms**: ví dụ chỉ `RS256` ở đây; không tự bật `HS256` hoặc `none`.
-- **Issuer/audience validators**: phải đúng hợp đồng API.
-- **Token profile checks**: nếu dùng RFC 9068 thì cần validator token type (`typ=at+jwt`), claims và policy tương ứng.
-- **Scope/authority**: Spring có thể ánh xạ `scope` thành `SCOPE_...`, nhưng mapping phụ thuộc cấu hình.
-- **Authorization nghiệp vụ**: controller/service vẫn phải kiểm tra quyền theo owner/tenant/object.
+- **JWKS source**: URL taken from trusted issuer/metadata or operations configuration.
+- **Allowed signing algorithms**: e.g., `RS256` only here; never enable `HS256` or `none`.
+- **Issuer/audience validators**: must match the API contract.
+- **Token profile checks**: if using RFC 9068, add validators for token type (`typ=at+jwt`), claims, and matching policy.
+- **Scope/authorities**: Spring can map `scope` to `SCOPE_...`, though exact mapping depends on configuration.
+- **Business authorization**: controllers/services must still check owner/tenant/object permissions.
 
-Đoạn trên **không minh họa trực tiếp API lựa chọn `kid`**, mà ủy quyền phần JOSE selection/crypto cho thư viện. Để kiểm thử `kid`, tạo token bằng các cặp khóa hợp lệ/không hợp lệ, thay key ID và kiểm tra kết quả request.
+This snippet **does not directly demonstrate `kid` selection APIs**, instead delegating JOSE selection/cryptography to the library. To test `kid`, create tokens with valid/invalid key pairs, swap key IDs, and verify request outcomes.
 
-### Giới hạn ví dụ
+### Limitations of the example
 
-1. Đây là mã minh họa phong cách **Spring Security 6**, cần dependency/version phù hợp.
-2. `TRUSTED_JWKS` phải liên hệ đúng issuer đã được cấu hình; **không lấy từ `jku` hoặc `iss` chưa xác minh**.
-3. `RS256` chỉ là algorithm được chọn trong ví dụ; nếu AS dùng PS256/ES256 cần change control và cấu hình tương ứng.
-4. `JwtValidators.createDefaultWithIssuer` cung cấp một số validation mặc định; phần **audience** được thêm tường minh.
-5. Cần **token type RFC 9068, scope/permissions, sender constraint, revocation state và object-level policy** tùy kiến trúc. Chữ ký hợp lệ không đủ.
-6. Với **opaque access token**, dùng Resource Server opaque introspection, không dùng `NimbusJwtDecoder`.
+1. Written in **Spring Security 6** style; requires appropriate dependencies/versions.
+2. `TRUSTED_JWKS` must correspond to the configured issuer; **never read from `jku` or an unverified `iss`**.
+3. `RS256` is only the example algorithm; if the AS uses PS256/ES256, follow change control and configure accordingly.
+4. `JwtValidators.createDefaultWithIssuer` covers defaults; **audience** validation is explicitly added.
+5. **RFC 9068 token type, scopes/permissions, sender constraints, revocation state, and object-level policies** are still needed depending on architecture. Valid signatures alone are insufficient.
+6. For **opaque access tokens**, use Resource Server opaque introspection, not `NimbusJwtDecoder`.
 
-### Khi issuer-based configuration phù hợp hơn
+### When issuer-based configuration fits better
 
 ~~~yaml
 spring:
@@ -1209,11 +1210,11 @@ spring:
           issuer-uri: https://auth.example.test
 ~~~
 
-Issuer-based configuration giúp framework tìm key source qua metadata được hỗ trợ, nhưng **không mặc định giải quyết mọi audience/token-type authorization**. Khi lựa chọn giữa issuer-based discovery và trusted hardcoded JWKS, cần kiểm tra hành vi startup/cache/version/rotation của framework thật.
+Issuer-based configuration helps the framework locate the key source via supported metadata, yet **does not by default cover all audience/token-type authorization**. When choosing between issuer-based discovery and trusted hardcoded JWKS, test startup/cache/version/rotation behavior in the real framework version.
 
-## 25. Java: mô hình registry chống lựa chọn khóa mơ hồ
+## 25. Java: registry model preventing ambiguous key selection
 
-Một key registry nội bộ có thể quản lý **immutable key descriptors** để bảo đảm khi AS phát token, signing private key và `kid` thuộc đúng issuer/algorithm/purpose. Đây là **mô hình điều khiển policy**, không thay JOSE verifier hoặc KMS:
+An internal key registry can manage **immutable key descriptors** so that when the AS issues tokens, the signing private key and `kid` belong to the exact issuer/algorithm/purpose. This is a **policy control model**, not a replacement for a JOSE verifier or KMS:
 
 ~~~java
 import java.util.Map;
@@ -1255,8 +1256,8 @@ final class SigningKeyRegistry {
     SigningKeyRegistry(
             Map<SigningKeyLookup, SigningKeyDescriptor> source) {
         this.keys = Map.copyOf(source);
-        // Database/registry phải enforce uniqueness trước khi dựng map:
-        // Map.copyOf không tự phát hiện entry trùng bị overwrite trước đó.
+        // Database/registry must enforce uniqueness before building the map:
+        // Map.copyOf will not detect duplicate entries overwritten earlier.
     }
 
     SigningKeyDescriptor requireActiveSigner(
@@ -1280,15 +1281,15 @@ final class SigningKeyRegistry {
 }
 ~~~
 
-### Những gì registry chưa làm
+### What this registry does NOT yet do
 
-- Không sinh private key/không gọi KMS để ký; `immutableKmsVersionRef` phải được dùng trong một signing service đã kiểm soát.
-- Không verify JWT signature; đó là trách nhiệm thư viện JOSE và trusted public-key store.
-- Không đủ để enforce JSON Web Key `use`/`key_ops`, curve, key size, public-key fingerprint hoặc token claims.
-- Không chứng minh một response từ KMS đã thực sự ký bằng **key version có public JWK khớp**; cần integration tests.
-- Không xử lý trạng thái cập nhật đồng thời/DB transaction; production phải có uniqueness constraints, optimistic locking, change approval và audit.
+- Does not generate private keys or call KMS to sign; `immutableKmsVersionRef` must be used inside a controlled signing service.
+- Does not verify JWT signatures; that belongs to the JOSE library and trusted public-key store.
+- Does not suffice to enforce JWK `use`/`key_ops`, curve, key size, public-key fingerprint, or token claims.
+- Does not prove a KMS response actually signed with a **key version matching the published public JWK**; integration tests are required.
+- Does not handle concurrent updates/DB transactions; production requires uniqueness constraints, optimistic locking, change approvals, and auditing.
 
-### Một invariant cho issuer signing service
+### An invariant for the issuer signing service
 
 ~~~text
 activeSigningDescriptor.kid
@@ -1301,26 +1302,26 @@ signatureVerify(JWS, selected JWK from JWKS)
     == true
 ~~~
 
-Đây là **điều kiện cần về mật mã/vận hành**. Access token vẫn phải được AS phát với `iss`/`aud`/`scope`/TTL đúng policy, và RS còn phải kiểm tra quyền trên dữ liệu.
+This is a **cryptographic/operational necessary condition**. Access tokens must still be issued by the AS with policy-compliant `iss`/`aud`/`scope`/TTL, and RSs must still enforce data permissions.
 
-## 26. Vận hành, audit và khôi phục sau sự cố
+## 26. Operations, auditing, and incident recovery
 
-### Dashboard hữu ích cho key management
+### Useful dashboard metrics for key management
 
-| Chỉ số/sự kiện | Giúp trả lời câu hỏi | Điều cần tránh |
+| Metric/Event | Question It Helps Answer | What to Avoid |
 |---|---|---|
-| **JWT issued by issuer/profile/`kid`** | Signing service còn phát token bằng khóa cũ không? | Log raw JWT hoặc private key. |
-| **JWT verification success by trusted key version** | RP/RS có nhận đúng public key mới? | Dùng `kid` của token chưa verify làm nhãn không giới hạn. |
-| **Unknown `kid` rate** | Có rotation chậm cache hay attacker flood? | Refresh JWKS cho từng request. |
-| **Invalid signature by issuer/profile** | Public key và private signing key có khớp? | Bỏ verify khi lỗi tăng. |
-| **JWKS cache age / refresh errors** | Verifier có khả năng nhận khóa mới? | Coi stale key được tin vĩnh viễn. |
-| **Duplicate `kid` alert** | Key registry/AS có xuất bản ID mơ hồ? | Chọn key đầu tiên trong array. |
-| **Active key past retirement deadline** | Khóa/thuật toán cũ đã được loại? | Gia hạn vô hạn chỉ vì tương thích. |
-| **Compromised `kid` still accepted** | Có verifier chưa purge key bị lộ? | Chỉ xem JWKS hiện tại mà bỏ cache ở RS. |
-| **Signing KMS key version and public fingerprint** | Token được ký bằng key pair đúng như JWKS? | Xuất private material để so sánh. |
-| **Unexpected issuer/key association** | Có cross-tenant key confusion? | Cache key global dựa trên `kid`. |
+| **JWT issued by issuer/profile/`kid`** | Is the signing service still issuing tokens with old keys? | Logging raw JWTs or private keys. |
+| **JWT verification success by trusted key version** | Are RPs/RSs picking up the new public key? | Using unverified token `kid`s as unbounded labels. |
+| **Unknown `kid` rate** | Cache lag during rotation or attacker flood? | Refreshing JWKS on every request. |
+| **Invalid signature by issuer/profile** | Do public key and private signing key match? | Disabling verification when error rate rises. |
+| **JWKS cache age / refresh errors** | Can verifiers fetch new keys? | Treating stale keys as forever trusted. |
+| **Duplicate `kid` alert** | Is key registry/AS publishing ambiguous IDs? | Picking the first key in the array. |
+| **Active key past retirement deadline** | Have old keys/algorithms been retired? | Extending indefinitely just for compatibility. |
+| **Compromised `kid` still accepted** | Have some verifiers not purged the leaked key? | Checking only current JWKS while ignoring RS caches. |
+| **Signing KMS key version and public fingerprint** | Are tokens signed with the exact pair matching JWKS? | Exporting private material to compare. |
+| **Unexpected issuer/key association** | Is there cross-tenant key confusion? | Global key cache keyed by `kid`. |
 
-### Phân biệt log đã verify và log chưa verify
+### Separating verified vs. unverified logs
 
 ~~~json
 {
@@ -1335,198 +1336,198 @@ signatureVerify(JWS, selected JWK from JWKS)
 }
 ~~~
 
-`claimed_kid` và `claimed_alg` ở đây **chỉ là header value chưa xác minh**; phải được escape, giới hạn độ dài và gộp bucket cho thống kê. Không đưa chuỗi `kid` chưa tin trực tiếp vào Prometheus label có cardinality vô hạn.
+`claimed_kid` and `claimed_alg` here are **unverified header values only**; they must be escaped, length-capped, and bucketed for statistics. Never feed untrusted `kid` strings directly into unbounded-cardinality Prometheus labels.
 
-Sau khi verify thành công, có thể log **key version/fingerprint chuẩn do registry kiểm soát**, issuer/trust domain và kết quả claim validation theo chính sách quyền riêng tư. Không log toàn bộ JWT, refresh token, Authorization header, ID token, PKCE verifier, session cookie, client secret hoặc private key.
+After successful verification, log **registry-controlled key version/fingerprint**, issuer/trust domain, and claim validation results per privacy policy. Never log full JWTs, refresh tokens, Authorization headers, ID tokens, PKCE verifiers, session cookies, client secrets, or private keys.
 
-### Runbook khi token mới có unknown `kid`
+### Runbook when new tokens hit unknown `kid`
 
-1. Kiểm tra **issuer đã cấu hình** và khả năng token đến nhầm môi trường/tenant.
-2. So sánh `kid` theo **metadata/JWKS trusted source**, không dựa vào URL header.
-3. Kiểm tra AS signing key version, JWS `alg` và public JWK tương ứng.
-4. Kiểm tra JWKS cache age/ETag, TTL và khả năng mạng; bounded refresh nếu policy cho phép.
-5. Kiểm tra nhiều RS/RP có đang nhận key mới nhất quán không.
-6. Nếu rollout AS quá sớm, khôi phục bằng **signing key vẫn an toàn và verifier đã sẵn sàng** theo change control; không bypass signature.
-7. Nếu có bằng chứng compromise, dùng **runbook khẩn cấp**, không “quay lại khóa cũ” đã lộ.
+1. Check **configured issuer** and whether tokens arrived from the wrong environment/tenant.
+2. Compare `kid` against **trusted metadata/JWKS**, never a header-supplied URL.
+3. Verify AS signing key version, JWS `alg`, and matching public JWK.
+4. Inspect JWKS cache age/ETag, TTL, and network connectivity; perform bounded refresh if policy allows.
+5. Check whether RSs/RPs consistently receive the new key.
+6. If the AS rolled out too early, revert to a **still-safe signing key that verifiers already have** per change control; never bypass signatures.
+7. If evidence of compromise exists, follow the **emergency runbook**, never “roll back” to a leaked key.
 
-### Disaster recovery và backup
+### Disaster recovery and backup
 
-- Khi restore AS/KMS, cần bảo đảm **`kid` → immutable key version → public JWKS** nhất quán với token đang lưu hành.
-- Không phục hồi registry backup khiến **khóa đã bị revoke quay lại `active_signing`**.
-- Nếu public JWKS nằm sau CDN, xác nhận cache purge và version consistency giữa regions.
-- Thử **failover signing service** khi KMS region mất kết nối mà không ký token với key không có public JWK công bố.
-- Cần kiểm soát quyền xuất private key và backup theo phân quyền, audit, HSM policy; không mở secret để xử lý lỗi 401.
+- When restoring AS/KMS, ensure **`kid` → immutable key version → public JWKS** stays consistent with circulating tokens.
+- Never restore a registry backup that reverts a **revoked key back to `active_signing`**.
+- If public JWKS sits behind a CDN, verify cache purge and cross-region version consistency.
+- Test **signing service failover** when a KMS region disconnects without signing tokens under keys lacking published public JWKs.
+- Control private key export and backup access with RBAC, auditing, and HSM policies; never expose secrets to fix 401 errors.
 
-## 27. Ma trận kiểm thử Key identifier
+## 27. Key identifier test matrix
 
-Giả sử AS tin cậy là `https://auth.example.test`, đang ký JWT access token cho `orders-api` bằng khóa B, `kid=signing-B`, `alg=PS256`; khóa A cũ chỉ còn verify trong planned overlap. Một ứng dụng OIDC có `client_id=shop-web`, Client assertion `billing-worker` có registry riêng. Các ca bên dưới yêu cầu **thực sự verify chữ ký và claims bằng thư viện**, không chỉ kiểm tra chuỗi header.
+Assume trusted AS is `https://auth.example.test`, signing JWT access tokens for `orders-api` with key B, `kid=signing-B`, `alg=PS256`; old key A remains verify-only during planned overlap. An OIDC app has `client_id=shop-web`, and Client assertion `billing-worker` has its own registry. Cases below require **real signature and claim verification via libraries**, not string checks on headers alone.
 
-| # | Trường hợp | Kỳ vọng | Mục đích |
+| # | Case | Expected | Purpose |
 |---|---|---|---|
-| 1 | JWT có `kid=signing-B`, chữ ký B hợp lệ, đúng issuer/audience | Tiếp tục kiểm tra type/scope/expiry và quyền dữ liệu. | Luồng chuẩn. |
-| 2 | JWT có `kid=signing-B` nhưng chữ ký do private key A tạo | Từ chối. | `kid` không thay chữ ký. |
-| 3 | JWT có `kid=signing-B`, signature giả và `scope=admin` | Từ chối. | Không tin payload tự khai. |
-| 4 | JWT có `kid` đúng, `alg=none` | Từ chối nếu profile yêu cầu signed token. | Chống unsigned. |
-| 5 | JWT khai `HS256` với public RSA key làm HMAC secret | Từ chối. | Algorithm/key confusion. |
-| 6 | JWT khai `ES256` nhưng JWK thuộc `kty=RSA` | Từ chối. | Key type mismatch. |
-| 7 | JWK `use=enc` được chọn verify JWS | Từ chối nếu policy không cho phép. | Key purpose separation. |
-| 8 | JWK `key_ops` không cho `verify` | Từ chối dùng cho verify theo policy. | Key operation. |
-| 9 | JWT header có `kid` không nằm trong JWKS cache | Refresh có giới hạn rồi reject nếu vẫn unknown. | Rotation/unknown key. |
-| 10 | `kid` vắng mặt, profile bắt buộc có ID | Từ chối. | Profile enforcement. |
-| 11 | `kid` vắng mặt, profile cho phép một key ứng viên duy nhất | Có thể verify theo policy nếu key/alg đúng. | Optional `kid`. |
-| 12 | `kid` vắng mặt khi có nhiều key phù hợp gây mơ hồ | Từ chối/áp dụng profile an toàn. | Ambiguous selection. |
-| 13 | JWKS chứa hai public signing keys cùng `kid` và `alg` | Không chọn tùy ý; báo cấu hình lỗi. | Duplicate detection. |
-| 14 | Issuer A và issuer B cùng `kid=key-1` | Mỗi token chỉ dùng key của đúng issuer. | Cross-issuer isolation. |
-| 15 | JWT có `iss` khác trusted issuer nhưng `kid` trùng | Từ chối. | Exact issuer matching. |
-| 16 | JWT header `jku` trỏ tới host attacker | Không lấy làm trusted source. | Key substitution defense. |
-| 17 | JWT header `x5u` trỏ IP nội bộ/cloud metadata | Không request URL không tin. | SSRF defense. |
-| 18 | JWT nhúng public `jwk` của attacker | Không coi đây là AS signing key. | Trust-anchor enforcement. |
-| 19 | `kid=../../secret/private.pem` | Không dẫn tới file read hoặc traversal. | Path injection. |
-| 20 | `kid` chứa chuỗi SQL metacharacters | Lookup parameterized/giới hạn, không SQL injection. | Query safety. |
-| 21 | `kid` chứa một KMS ARN của tenant khác | Không làm server truy xuất key ngoài registry. | KMS confused deputy. |
-| 22 | `kid` dài hàng megabyte | Từ chối sớm, bounded parse/memory. | Resource exhaustion. |
-| 23 | Attacker gửi hàng nghìn unknown `kid` khác nhau | JWKS refresh bị rate-limit/single-flight. | Cache-refresh DoS. |
-| 24 | JWKS trả JSON quá lớn/nhiều keys | Bounded fetch/parse/reject. | JWKS resource limits. |
-| 25 | JWKS gặp lỗi 503 khi key B cached còn hợp lệ | Dùng cache theo policy hoặc fail closed; không mở trust. | Availability policy. |
-| 26 | JWKS 503 và token cần key C chưa biết | Từ chối. | No key, no verify. |
-| 27 | Public key B đã công bố, signer vẫn ký A | JWT A tiếp tục được verify trong overlap. | Prepublication. |
-| 28 | Signer bắt đầu ký B trước khi công bố B | Token mới bị từ chối; phát hiện rollout lỗi. | Migration ordering. |
-| 29 | Signer dùng private B nhưng header ghi `kid=A` | Verify thất bại. | Signer/header inconsistency. |
-| 30 | KMS alias chuyển A→B nhưng `kid` giữ nguyên | Test phát hiện public key mismatch. | Alias drift. |
-| 31 | Ngừng ký A nhưng JWKS giữ A tới khi token cũ hết hạn | Token A còn hợp lệ có thể verify trong planned overlap. | Safe retirement. |
-| 32 | Gỡ A sớm trước khi JWT A hết `exp` theo kế hoạch | Cảnh báo downtime, không bỏ signature. | TTL overlap. |
-| 33 | Private key A bị lộ và vẫn cached ở RS | Purge/deny key theo incident; test RS từ chối. | Emergency revocation. |
-| 34 | Kẻ ngoài biết `kid`/public key của AS | Không đủ ký JWT giả. | Public identifier semantics. |
-| 35 | JWK thumbprint thay đổi khi public material đổi | Kiểm thử theo RFC 7638 đúng canonicalization. | Fingerprint correctness. |
-| 36 | Metadata `alg`/`use` thay nhưng public key không đổi | Thumbprint theo RSA public key vẫn dựa trên mandatory members. | Thumbprint vs metadata. |
-| 37 | Hai certificates chứa cùng public key nhưng chứng chỉ khác | Có thể khác `x5t#S256`, không nhầm `kid`/JWK thumbprint. | X.509 distinction. |
-| 38 | JWT ID token `aud=shop-web` trình cho Orders API | Từ chối dù `kid`/signature hợp lệ. | Cross-token confusion. |
-| 39 | Access token `aud=billing-api` trình Orders | Từ chối. | Audience validation. |
-| 40 | Access token đúng `kid` nhưng hết `exp` | Từ chối. | Time validation. |
-| 41 | Access token đúng `kid`, thiếu `orders:read` | Từ chối request đọc orders. | Scope enforcement. |
-| 42 | Access token đúng mọi claim nhưng order thuộc tenant khác | Từ chối theo owner/tenant. | Object authorization. |
-| 43 | Client assertion A và B dùng cùng `kid=key1` | AS dùng Client registration đúng, không dùng khóa Client khác. | Client-key namespace. |
-| 44 | Client assertion có key đúng, `aud` token endpoint sai | AS từ chối. | Assertion claims. |
-| 45 | DPoP proof có JWK hợp lệ nhưng không khớp `cnf.jkt` | RS từ chối. | Token-key binding. |
-| 46 | DPoP proof có `jti` đã dùng lại | Từ chối theo replay policy. | Proof replay. |
-| 47 | mTLS-bound access token `cnf.x5t#S256` không khớp chứng chỉ trình | Từ chối. | Certificate binding. |
-| 48 | Outer JWE `kid` đúng recipient nhưng inner JWS signature sai | Từ chối nested JWT theo profile. | Encryption/signing separation. |
-| 49 | Opaque access token được gửi vào JWT/JWKS verifier | Không decode như JWT; dùng introspection theo profile. | Token format separation. |
-| 50 | Một node RS còn tin retired `kid` sau deadline | Phát hiện và sửa policy/cache ở node đó. | Consistent rollout. |
-| 51 | Invalid JWT header có `kid` chứa ký tự điều khiển/log newline | Không được tạo log injection; sanitize. | Telemetry safety. |
-| 52 | Đổi `kid` trong token mà không ký lại | Từ chối vì protected header/signature không khớp. | Header integrity. |
+| 1 | JWT with `kid=signing-B`, valid B signature, right issuer/audience | Proceed to type/scope/expiry and data permission checks. | Standard flow. |
+| 2 | JWT with `kid=signing-B` yet signed by private key A | Reject. | `kid` does not replace signature. |
+| 3 | JWT with `kid=signing-B`, forged signature, `scope=admin` | Reject. | Do not trust self-declared payload. |
+| 4 | JWT with valid `kid`, `alg=none` | Reject if profile requires signed token. | Anti-unsigned. |
+| 5 | JWT claims `HS256` using RSA public key as HMAC secret | Reject. | Algorithm/key confusion. |
+| 6 | JWT claims `ES256` while JWK is `kty=RSA` | Reject. | Key type mismatch. |
+| 7 | JWK `use=enc` selected to verify JWS | Reject if policy disallows. | Key purpose separation. |
+| 8 | JWK `key_ops` disallows `verify` | Reject for verification per policy. | Key operation. |
+| 9 | JWT header has `kid` missing from JWKS cache | Bounded refresh, then reject if still unknown. | Rotation/unknown key. |
+| 10 | `kid` absent, profile requires an ID | Reject. | Profile enforcement. |
+| 11 | `kid` absent, profile allows a unique candidate key | May verify per policy if key/alg match. | Optional `kid`. |
+| 12 | `kid` absent when multiple matching keys cause ambiguity | Reject/apply safe profile. | Ambiguous selection. |
+| 13 | JWKS holds two public signing keys with same `kid` and `alg` | Do not pick arbitrarily; report config error. | Duplicate detection. |
+| 14 | Issuer A and issuer B share `kid=key-1` | Each token uses only its issuer's key. | Cross-issuer isolation. |
+| 15 | JWT has `iss` outside trusted issuer despite matching `kid` | Reject. | Exact issuer matching. |
+| 16 | JWT header `jku` points to attacker host | Do not use as trusted source. | Key substitution defense. |
+| 17 | JWT header `x5u` points to internal/cloud metadata IP | Do not request untrusted URL. | SSRF defense. |
+| 18 | JWT embeds attacker's public `jwk` | Do not treat as AS signing key. | Trust-anchor enforcement. |
+| 19 | `kid=../../secret/private.pem` | Must not read files or traverse paths. | Path injection. |
+| 20 | `kid` contains SQL metacharacters | Parameterized/bounded lookup, no SQL injection. | Query safety. |
+| 21 | `kid` contains another tenant's KMS ARN | Must not make server access out-of-registry keys. | KMS confused deputy. |
+| 22 | `kid` is megabytes long | Reject early, bounded parse/memory. | Resource exhaustion. |
+| 23 | Attacker sends thousands of distinct unknown `kid`s | JWKS refresh is rate-limited/single-flighted. | Cache-refresh DoS. |
+| 24 | JWKS returns huge JSON/too many keys | Bounded fetch/parse/reject. | JWKS resource limits. |
+| 25 | JWKS returns 503 while cached key B remains valid | Use cache per policy or fail closed; never open trust. | Availability policy. |
+| 26 | JWKS 503 and token requires unknown key C | Reject. | No key, no verify. |
+| 27 | Public key B published while signer still signs A | JWT A continues verifying during overlap. | Prepublication. |
+| 28 | Signer starts signing B before publishing B | New tokens rejected; catches rollout bug. | Migration ordering. |
+| 29 | Signer uses private B while header records `kid=A` | Verification fails. | Signer/header inconsistency. |
+| 30 | KMS alias flips A→B while `kid` stays unchanged | Test catches public key mismatch. | Alias drift. |
+| 31 | Stop signing A while JWKS retains A until old tokens expire | Valid A tokens verify during planned overlap. | Safe retirement. |
+| 32 | Remove A early before A JWTs reach planned `exp` | Alerts on downtime, does not drop signatures. | TTL overlap. |
+| 33 | Private key A leaked while still cached at RS | Purge/deny key per incident; test RS rejects. | Emergency revocation. |
+| 34 | Outsider knows AS's `kid`/public key | Insufficient to forge JWTs. | Public identifier semantics. |
+| 35 | JWK thumbprint changes when public material changes | Test per RFC 7638 canonicalization. | Fingerprint correctness. |
+| 36 | Metadata `alg`/`use` changes while public key stays same | RSA public key thumbprint still uses mandatory members. | Thumbprint vs metadata. |
+| 37 | Two certificates carry the same public key on distinct certs | May differ in `x5t#S256`; do not confuse `kid`/JWK thumbprint. | X.509 distinction. |
+| 38 | JWT ID token `aud=shop-web` presented to Orders API | Reject despite valid `kid`/signature. | Cross-token confusion. |
+| 39 | Access token `aud=billing-api` presented to Orders | Reject. | Audience validation. |
+| 40 | Access token has valid `kid` but past `exp` | Reject. | Time validation. |
+| 41 | Access token has valid `kid`, lacks `orders:read` | Deny order read request. | Scope enforcement. |
+| 42 | Access token has valid claims yet order belongs to another tenant | Deny per owner/tenant. | Object authorization. |
+| 43 | Client assertions A and B share `kid=key1` | AS uses the right Client registration, never another Client's key. | Client-key namespace. |
+| 44 | Client assertion has valid key, wrong token endpoint `aud` | AS rejects. | Assertion claims. |
+| 45 | DPoP proof has valid JWK not matching `cnf.jkt` | RS rejects. | Token-key binding. |
+| 46 | DPoP proof reuses an already-seen `jti` | Reject per replay policy. | Proof replay. |
+| 47 | mTLS-bound access token `cnf.x5t#S256` mismatches presented cert | Reject. | Certificate binding. |
+| 48 | Outer JWE `kid` matches recipient while inner JWS signature is invalid | Reject nested JWT per profile. | Encryption/signing separation. |
+| 49 | Opaque access token passed to JWT/JWKS verifier | Do not decode as JWT; use introspection per profile. | Token format separation. |
+| 50 | One RS node still trusts retired `kid` past deadline | Detect and fix policy/cache on that node. | Consistent rollout. |
+| 51 | Invalid JWT header has `kid` with control/newline chars | Must not inject logs; sanitize. | Telemetry safety. |
+| 52 | Change `kid` in token without re-signing | Reject because protected header/signature mismatches. | Header integrity. |
 
-### Cách tổ chức kiểm thử
+### How to structure testing
 
-1. Chuẩn bị **test keys** riêng, không dùng private keys production trong CI.
-2. Tạo token hợp lệ bằng thư viện JOSE uy tín; sửa header/ký sai có chủ đích **chỉ trong môi trường kiểm thử cách ly**.
-3. Chạy qua **issuing service, metadata/JWKS endpoint, cache, RP/RS validation và token endpoint Client assertions** theo từng profile.
-4. Đo **success/failure theo issuer/key version/alg**; tránh log raw JWT hoặc các giá trị `kid` chưa được chuẩn hóa thành metric label.
-5. Mô phỏng **rotation, clock skew, cache expiry, JWKS outage, regional replication và key compromise**.
-6. Kiểm tra **negative cases** trước, trong và sau khi planned key overlap kết thúc.
-7. Xác minh **RS authorization sau crypto**, nhất là scope, audience, dữ liệu owner/tenant.
-8. Nếu production dùng **Spring Security**, xác nhận bằng integration test phần framework thực sự kiểm tra `iss`/`aud`/`typ`/scope theo cấu hình; không coi một unit test decoder là đủ.
+1. Prepare separate **test keys**; never put production private keys in CI.
+2. Mint valid tokens using a reputable JOSE library; tamper headers/signatures intentionally **only in isolated test environments**.
+3. Exercise **issuing service, metadata/JWKS endpoint, cache, RP/RS validation, and Client assertion token endpoint** per profile.
+4. Measure **success/failure by issuer/key version/alg**; avoid logging raw JWTs or unnormalized `kid`s as metric labels.
+5. Simulate **rotation, clock skew, cache expiry, JWKS outages, regional replication, and key compromise**.
+6. Run **negative cases** before, during, and after planned key overlap ends.
+7. Verify **post-crypto RS authorization**, especially scope, audience, and owner/tenant data.
+8. If production uses **Spring Security**, confirm via integration tests that the framework actually checks `iss`/`aud`/`typ`/scope as configured; do not treat a single decoder unit test as sufficient.
 
-## 28. Tình huống tự luyện
+## 28. Self-practice scenarios
 
-**Tình huống A — `kid` hợp lệ, chữ ký giả.** JWT có `kid=signing-B` giống JWKS của AS, payload `sub=admin`, nhưng attacker tự tạo signature. API có nhận không?
+**Scenario A — Valid `kid`, forged signature.** A JWT carries `kid=signing-B` matching the AS JWKS, payload `sub=admin`, yet an attacker forged the signature. Will the API accept it?
 
-**Giải thích:** Không. Tên khóa chỉ chọn public key B. Chữ ký phải được tạo bằng private key tương ứng và verify thành công; sau đó claims/audience/scope/quyền vẫn phải được kiểm tra.
+**Explanation:** No. The key name merely selects public key B. The signature must have been produced by the matching private key and verified successfully; afterward, claims/audience/scope/permissions still must pass.
 
-**Tình huống B — Mọi issuer dùng `kid=key1`.** Hai OP công bố khóa khác nhau cùng tên `key1`. Một RS dùng global cache `cache[kid]`. Có vấn đề gì?
+**Scenario B — Every issuer uses `kid=key1`.** Two OPs publish different keys both named `key1`. An RS uses a global cache `cache[kid]`. Is there a problem?
 
-**Giải thích:** Có. `kid` chỉ có ý nghĩa trong trust domain/key set cụ thể. Cache phải gắn trusted issuer và purpose; không lấy khóa của issuer khác để xác minh.
+**Explanation:** Yes. `kid` only has meaning within a specific trust domain/key set. Caches must be scoped by trusted issuer and purpose; never pick another issuer's key to verify.
 
-**Tình huống C — Không có `kid`.** Một ID token ký đúng RS256 nhưng header không có `kid`. Có phải mặc nhiên không hợp lệ?
+**Scenario C — No `kid`.** An ID token is validly signed with RS256, yet its header omits `kid`. Is it invalid by default?
 
-**Giải thích:** Không theo đặc tả JOSE chung vì `kid` tùy chọn. Nhưng **profile cụ thể có thể bắt buộc**; nếu không có ID, verifier phải có quy tắc an toàn lựa chọn khóa, thường chỉ chấp nhận khi không mơ hồ.
+**Explanation:** Not under the general JOSE spec since `kid` is optional. However, **specific profiles may mandate it**; if absent, the verifier needs a safe key-selection rule, usually accepting only when unambiguous.
 
-**Tình huống D — Trùng `kid` khi rotation.** AS công bố hai JWK có `kid=signing-live`, public keys khác nhau nhưng cùng `alg`. Verifier chọn bản ghi đầu tiên. Cần sửa gì?
+**Scenario D — `kid` collision during rotation.** The AS publishes two JWKs with `kid=signing-live`, different public keys, and the same `alg`. The verifier picks the first record. What needs fixing?
 
-**Giải thích:** Key management cần cấp ID mới cho key material mới, đồng thời verifier không được chọn key mơ hồ theo thứ tự. Có thể cần invalidate cache/điều phối chuyển tiếp nếu đã phát token sai.
+**Explanation:** Key management must assign a new ID for new key material, and the verifier must never arbitrarily pick an ambiguous key by order. Cache invalidation/coordinated transition may be required if wrong tokens were already issued.
 
-**Tình huống E — KMS alias đổi mà JOSE ID không đổi.** Alias `current` chuyển key-A sang key-B, nhưng JWT header tiếp tục `kid=A`. Vì sao API trả 401?
+**Scenario E — KMS alias changes while JOSE ID stays the same.** Alias `current` moves from key-A to key-B, yet JWT headers continue sending `kid=A`. Why does the API return 401?
 
-**Giải thích:** Key B ký token nhưng verifier dùng public key A theo `kid=A`, signature không khớp. Signing registry phải dùng immutable KMS version → đúng `kid` → đúng published public JWK.
+**Explanation:** Key B signed the token while verifiers load public key A for `kid=A`, causing a signature mismatch. The signing registry must map immutable KMS versions → exact `kid` → matching published public JWK.
 
-**Tình huống F — Dùng thumbprint làm `kid`.** Team tính SHA-256 trên chuỗi JSON JWK có cả `alg`/`use`/`kid`, rồi gọi đó là RFC 7638 thumbprint. Đúng không?
+**Scenario F — Using thumbprint as `kid`.** A team computes SHA-256 over a JWK JSON string including `alg`/`use`/`kid` and calls it an RFC 7638 thumbprint. Is that right?
 
-**Giải thích:** Không. RFC 7638 yêu cầu chọn đúng các mandatory public JWK members và canonicalization/serialization chuẩn. Dùng thư viện chuẩn, không hash JSON tùy ý.
+**Explanation:** No. RFC 7638 requires selecting only the mandatory public JWK members and standard canonicalization/serialization. Use a standard library rather than hashing arbitrary JSON.
 
-**Tình huống G — Lộ `kid`.** Developer thấy log chứa `kid=signing-B` và đề nghị rotate signing private key vì “ID khóa đã lộ”. Có cần không?
+**Scenario G — `kid` exposed.** A developer sees `kid=signing-B` in logs and proposes rotating the signing private key because “the key ID leaked”. Is that necessary?
 
-**Giải thích:** Thông thường không; `kid` vốn là public identifier. Chỉ cần xử lý key compromise nếu có bằng chứng **private material** bị lộ hoặc policy khác bị vi phạm.
+**Explanation:** Usually no; `kid` is inherently a public identifier. Key compromise response is only needed if evidence shows **private material** leaked or another policy was violated.
 
-**Tình huống H — Private key bị lộ.** Team đổi `kid=A` thành `kid=B` nhưng giữ nguyên private key. Đã khắc phục chưa?
+**Scenario H — Private key exposed.** A team renames `kid=A` to `kid=B` while keeping the same private key. Is the issue fixed?
 
-**Giải thích:** Chưa. Attacker vẫn ký được bằng private key cũ nếu verifier tin public key tương ứng. Cần key pair mới, trust/cache invalidation và xử lý tokens đã phát.
+**Explanation:** No. Attackers can still sign with the old private key while verifiers trust its public key. You need a new key pair, trust/cache invalidation, and handling for issued tokens.
 
-**Tình huống I — Unknown ID gây DoS.** Attacker gửi một triệu JWT với `kid=random-...`; RS fetch JWKS mỗi lần. Làm gì?
+**Scenario I — Unknown ID causes DoS.** An attacker sends one million JWTs with `kid=random-...`; the RS fetches JWKS each time. What should be done?
 
-**Giải thích:** Rate-limit/negative cache/single-flight JWKS refresh theo trusted issuer, giới hạn header/key IDs, và từ chối khi không có key hợp lệ. Không bỏ signature để giữ availability.
+**Explanation:** Rate-limit/negative-cache/single-flight JWKS refreshes per trusted issuer, bound header/key IDs, and reject when no valid key exists. Never drop signature checks for availability.
 
-**Tình huống J — Token ID gọi Orders API.** ID token và access token dùng cùng `kid` và key pair. ID token có `aud=shop-web`. Orders có thể nhận không?
+**Scenario J — ID token calls Orders API.** An ID token and an access token share the same `kid` and key pair. The ID token has `aud=shop-web`. May Orders accept it?
 
-**Giải thích:** Không. Orders yêu cầu access token đúng token profile và audience của API. `kid`/signature hợp lệ chỉ chứng minh lớp mật mã, không thay token purpose.
+**Explanation:** No. Orders requires an access token matching the API's token profile and audience. A valid `kid`/signature proves only the cryptographic layer, not token purpose.
 
-**Tình huống K — Client assertion sai registry.** Client A gửi `private_key_jwt` mang `kid=client-1`, AS dùng key của Client B vì cùng `kid`. Vì sao sai?
+**Scenario K — Client assertion uses wrong registry.** Client A sends `private_key_jwt` bearing `kid=client-1`, and the AS uses Client B's key because the `kid` matches. Why is this wrong?
 
-**Giải thích:** AS phải tìm keys trong **registration của Client A** và kiểm tra claims của assertion. `kid` không xác định Client toàn cục.
+**Explanation:** The AS must look up keys inside **Client A's registration** and validate assertion claims. `kid` does not globally identify a Client.
 
-**Tình huống L — DPoP proof ký đúng bằng khóa của attacker.** Attacker có access token DPoP-bound của nạn nhân nhưng không có private key tương ứng, tự tạo proof key khác và `kid` giống tên của nạn nhân. Token có dùng được không?
+**Scenario L — DPoP proof validly signed with attacker's key.** An attacker steals a victim's DPoP-bound access token without the corresponding private key, creates another proof key with the victim's `kid` name. Can the token be used?
 
-**Giải thích:** Không nếu RS enforce DPoP đúng: so thumbprint của public JWK proof với `cnf.jkt` từ token và xác minh request proof. Đặt tên `kid` giống không làm thumbprint khớp.
+**Explanation:** No, when the RS enforces DPoP properly: comparing the proof's public JWK thumbprint against `cnf.jkt` from the token and verifying the request proof. Matching `kid` names do not make thumbprints match.
 
-**Tình huống M — JWE đã decrypt.** Client chọn đúng decryption key nhờ outer `kid`, giải mã thành JWT nhưng bỏ verify inner signature. An toàn không?
+**Scenario M — JWE decrypted.** A client picks the right decryption key via outer `kid`, decrypts to a JWT, yet skips verifying the inner signature. Is that safe?
 
-**Giải thích:** Không khi profile yêu cầu JWT được ký bên trong. JWE key selection/decryption và JWS signature verification là hai lớp riêng, cần validate các claims OIDC/OAuth sau đó.
+**Explanation:** Not when the profile requires an inner signed JWT. JWE key selection/decryption and JWS signature verification are two separate layers, followed by OIDC/OAuth claim validation.
 
-**Tình huống N — Tái sử dụng `kid` đã retired.** Hai năm sau, AS đặt lại `kid=key-2024` cho một key khác vì “không còn token cũ”. Có nên?
+**Scenario N — Reusing a retired `kid`.** Two years later, the AS reassigns `kid=key-2024` to another key because “no old tokens remain”. Should this be done?
 
-**Giải thích:** Không khuyến khích. Caches/offline components/backups có thể còn mapping cũ; quản trị nhất quán hơn là cấp `kid` mới cho mỗi key material version.
+**Explanation:** Discouraged. Caches/offline components/backups may still retain the old mapping; consistent governance issues a fresh `kid` for every key material version.
 
-**Tình huống O — Đã revoke grant nhưng key còn trong JWKS.** Một user disconnect app, JWT access token của user còn hạn. Có cần gỡ `kid` signing key khỏi JWKS?
+**Scenario O — Grant revoked while key remains in JWKS.** A user disconnects an app while their JWT access token is unexpired. Should the signing key's `kid` be removed from JWKS?
 
-**Giải thích:** Không. Gỡ signing key tác động mọi token ký bằng key đó. User-level revocation cần grant/token state, denylist/introspection/TTL theo kiến trúc.
+**Explanation:** No. Removing the signing key affects every token signed by it. User-level revocation needs grant/token state, denylists/introspection/TTLs per architecture.
 
-**Tình huống P — Sai audience nhưng key đúng.** Một access token có `kid=B`, chữ ký đúng, `aud=billing-api`. Orders API có cho phép đọc đơn không?
+**Scenario P — Wrong audience despite right key.** An access token carries `kid=B`, valid signature, and `aud=billing-api`. Should Orders API allow reading orders?
 
-**Giải thích:** Không. Orders phải kiểm tra `aud=orders-api` cùng scope, thời hạn, issuer, token type và quyền object/tenant.
+**Explanation:** No. Orders must verify `aud=orders-api` along with scope, expiration, issuer, token type, and object/tenant permissions.
 
-## Checklist triển khai Key identifier
+## Key identifier implementation checklist
 
-1. **Nhớ ý nghĩa:** `kid` là key-selection hint, không phải chữ ký, bí mật, định danh user hay quyền truy cập.
-2. **Xác định trust anchor:** trusted issuer, Client registration và key source đã phê duyệt; không mở rộng từ URL/claim chưa verify.
-3. **Chọn key đúng namespace:** issuer, token purpose, alg/key type/use, rồi `kid`; không global map theo `kid`.
-4. **Quản lý uniqueness:** một `kid` đại diện một key material version; không trùng mơ hồ trong cùng key set, không reuse key ID khi rotate.
-5. **Lựa chọn cách sinh ID:** nhãn quản trị, random opaque ID hoặc JWK thumbprint chuẩn RFC 7638; không tạo ID bằng private key.
-6. **Phân biệt identifier:** `kid`, `jti`, `client_id`, `sub`, `iss`, `aud`, `cnf.jkt`, `x5t#S256` và KMS version có vai trò khác nhau.
-7. **Giữ private key bí mật:** public JWK được công bố phù hợp, không có RSA/EC private parameters hoặc HMAC secret trong public JWKS.
-8. **Pin thuật toán:** `alg` trong header chỉ được dùng khi nằm trong verifier allowlist của issuer/profile; không `none`/RS↔HS confusion.
-9. **Kiểm tra key usage:** `kty`, `crv`, `use`, `key_ops` và `alg`/key size phù hợp.
-10. **Chống injection/SSRF:** không dùng `kid` trực tiếp làm path/SQL/ARN; không fetch `jku`/`x5u` tùy ý, giới hạn độ dài/input.
-11. **Làm rõ missing/duplicate/unknown `kid`:** chính sách không mơ hồ, refresh có giới hạn, reject khi thiếu key tin cậy.
-12. **Thiết kế rotation:** publish new public JWK trước, ký bằng new key+new `kid`, giữ old key verify-only trong planned overlap phù hợp TTL.
-13. **Thiết kế key compromise:** stop compromised signer, replace material, purge verifier caches/trust, revoke/reissue tokens khi cần.
-14. **Cô lập client assertion keys:** `private_key_jwt` tìm khóa trong Client registration, không trong OP signing JWKS.
-15. **Phân biệt DPoP/mTLS:** `cnf.jkt` và `cnf.x5t#S256` là sender bindings, không là AS `kid`.
-16. **Phân biệt JWE/JWS:** outer `kid` có thể chọn recipient decryption key, inner `kid` chọn signing key; verify đúng các lớp.
-17. **Quản lý KMS/HSM version:** mapping bất biến và audit được, không để alias trôi làm signing header/JWKS lệch.
-18. **Cấu hình RP/RS đúng:** dùng JOSE library/Spring decoder, enforce trusted issuer, audience, type/profile, exp/nbf và scope.
-19. **RS vẫn phân quyền:** object owner/tenant, business rules, sender proof và revocation state khi thiết kế yêu cầu.
-20. **Vận hành không lộ credential:** log `kid`/alg được chuẩn hóa ở mức cần thiết, tránh high-cardinality và raw token/secret logs.
-21. **Kiểm thử end-to-end:** rotate, duplicate/missing ID, unknown ID flood, invalid signature, key injection, multi-issuer, JWE/DPoP/mTLS, JWT/opaque distinction.
-22. **Phân biệt hoàn thành kỹ thuật và kiểm định:** một JWKS trả 200 hoặc một `kid` có mặt không thay việc verify chữ ký và claims thật.
+1. **Remember its meaning:** `kid` is a key-selection hint, not a signature, secret, user identity, or access permission.
+2. **Establish the trust anchor:** trusted issuer, Client registration, and approved key sources; never expand from unverified URLs/claims.
+3. **Select keys in the right namespace:** issuer, token purpose, alg/key type/use, then `kid`; no global `kid` map.
+4. **Manage uniqueness:** one `kid` represents one key material version; no ambiguous collisions in the same key set, no reusing key IDs on rotation.
+5. **Choose ID generation:** governed label, random opaque ID, or RFC 7638 JWK thumbprint; never derive IDs from private keys.
+6. **Distinguish identifiers:** `kid`, `jti`, `client_id`, `sub`, `iss`, `aud`, `cnf.jkt`, `x5t#S256`, and KMS version serve different roles.
+7. **Keep private keys secret:** publish appropriate public JWKs with zero RSA/EC private parameters or HMAC secrets in public JWKS.
+8. **Pin algorithms:** header `alg` is accepted only if within the verifier's allowlist for that issuer/profile; no `none`/RS↔HS confusion.
+9. **Check key usage:** `kty`, `crv`, `use`, `key_ops`, and `alg`/key size match.
+10. **Prevent injection/SSRF:** never turn `kid` directly into paths/SQL/ARNs; never fetch arbitrary `jku`/`x5u`; bound input lengths.
+11. **Clarify missing/duplicate/unknown `kid`:** unambiguous policy, bounded refresh, reject when no trusted key exists.
+12. **Design rotation:** publish new public JWK first, sign with new key + new `kid`, retain old key verify-only for planned overlap matching TTLs.
+13. **Design key compromise:** stop compromised signer, replace material, purge verifier caches/trust, revoke/reissue tokens when needed.
+14. **Isolate client assertion keys:** `private_key_jwt` looks up keys in Client registration, never OP signing JWKS.
+15. **Distinguish DPoP/mTLS:** `cnf.jkt` and `cnf.x5t#S256` are sender bindings, not AS `kid`.
+16. **Distinguish JWE/JWS:** outer `kid` may choose recipient decryption key, inner `kid` chooses signing key; verify layers properly.
+17. **Manage KMS/HSM versions:** immutable, auditable mapping; prevent alias drift from desyncing signing headers and JWKS.
+18. **Configure RP/RS properly:** use JOSE library/Spring decoder enforcing trusted issuer, audience, type/profile, exp/nbf, and scope.
+19. **RS still authorizes:** object owner/tenant, business rules, sender proofs, and revocation state where required by design.
+20. **Operate without leaking credentials:** log normalized `kid`/alg only as needed, avoiding high-cardinality labels and raw token/secret logs.
+21. **Test end-to-end:** rotation, duplicate/missing IDs, unknown ID floods, invalid signatures, key injection, multi-issuer, JWE/DPoP/mTLS, JWT/opaque distinction.
+22. **Distinguish technical completion from verification:** a JWKS returning 200 or a `kid` being present does not replace real signature and claim verification.
 
-## Ghi nhớ
+## Key takeaways
 
-**Key identifier (`kid`) trả lời “dùng khóa nào?”, không trả lời “token có hợp lệ, đáng tin hoặc được quyền truy cập không?”.** Trong OAuth 2.0/OIDC, verifier phải bắt đầu từ **trusted issuer/Client registration**, lấy **key set đáng tin**, sử dụng `kid` như gợi ý chọn đúng JWK với thuật toán/loại khóa/mục đích tương thích, rồi **xác minh chữ ký hoặc cơ chế mật mã** trước khi tin claims. `kid` có thể trùng giữa các issuer, có thể vắng mặt theo JOSE profile và không là bí mật. Không nhầm nó với **`jti`, `client_id`, JWK thumbprint, certificate thumbprint, KMS key version hoặc sender binding**. Mỗi key material version mới nên có `kid` mới; rotation cần public-key prepublication và overlap có hạn, còn compromise cần cập nhật trust/cache khẩn cấp. Chống **unknown-`kid` DoS, path/SQL/KMS injection, `jku`/`x5u` SSRF, algorithm confusion và cross-issuer key mixing**. Dù `kid`/signature đúng, Resource Server vẫn phải kiểm tra **issuer, audience, token type, thời hạn, scope, revocation khi áp dụng và quyền trên từng dữ liệu/tenant**.
+**Key identifier (`kid`) answers “which key to use?”, not “is the token valid, trusted, or authorized?”.** In OAuth 2.0/OIDC, verifiers must start from the **trusted issuer/Client registration**, obtain the **trusted key set**, use `kid` as a hint to select the matching JWK with compatible algorithm/key type/usage, and **verify the signature or cryptographic mechanism** before trusting claims. `kid` can collide across issuers, can be omitted per JOSE profiles, and is not a secret. Never confuse it with **`jti`, `client_id`, JWK thumbprint, certificate thumbprint, KMS key version, or sender binding**. Every new key material version should receive a new `kid`; rotation needs public-key prepublication and bounded overlap, while compromise needs emergency trust/cache updates. Defend against **unknown-`kid` DoS, path/SQL/KMS injection, `jku`/`x5u` SSRF, algorithm confusion, and cross-issuer key mixing**. Even with valid `kid` and signature, the Resource Server must still check **issuer, audience, token type, expiration, scope, revocation when applicable, and per-record/tenant permissions**.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7515 — JSON Web Signature (JWS), Key ID header](https://www.rfc-editor.org/rfc/rfc7515)
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
-- [RFC 7517 — JSON Web Key (JWK), kid và key set](https://www.rfc-editor.org/rfc/rfc7517)
+- [RFC 7517 — JSON Web Key (JWK), kid and key set](https://www.rfc-editor.org/rfc/rfc7517)
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)
 - [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638)
@@ -1540,7 +1541,7 @@ Giả sử AS tin cậy là `https://auth.example.test`, đang ký JWT access to
 - [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009)
 - [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700)
 - [RFC 9207 — Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207)
-- [OpenID Connect Discovery 1.0 — Provider metadata và jwks_uri](https://openid.net/specs/openid-connect-discovery-1_0.html)
+- [OpenID Connect Discovery 1.0 — Provider metadata and jwks_uri](https://openid.net/specs/openid-connect-discovery-1_0.html)
 - [OpenID Connect Core 1.0 — ID token validation](https://openid.net/specs/openid-connect-core-1_0.html)
 - [OWASP — JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html)
 - [OWASP — OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html)

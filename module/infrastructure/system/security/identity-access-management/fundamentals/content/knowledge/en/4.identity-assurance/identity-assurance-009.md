@@ -1,244 +1,244 @@
 # AAL3
 
-Một người dùng có thể đã bật MFA nhưng vẫn bị lừa nhập mã vào trang giả. Một hệ thống có thể triển khai khóa bảo mật nhưng cho phép khôi phục account bằng một đường yếu hơn nhiều. Một ứng dụng có thể nhận token ghi “MFA” nhưng không biết phương thức nào đã được dùng hoặc kết quả đó còn đủ mới hay không.
+A user may have MFA enabled yet still be tricked into entering a code on a fake site. A system may deploy security keys yet allow account recovery via a much weaker path. An application may receive a token stating "MFA" without knowing which method was used or whether that result is still fresh enough.
 
-Những tình huống này cho thấy mức bảo đảm xác thực không được quyết định bằng số màn hình đăng nhập hoặc tên thiết bị.
+These scenarios demonstrate that authentication assurance level is not decided by the number of login screens or a device name.
 
-**Authentication Assurance Level 3 — AAL3** là mức bảo đảm xác thực cao trong khuôn khổ NIST được chọn cho bài. Nó gắn với một tập yêu cầu về authenticator, giao thức mật mã, nhiều yếu tố, khả năng chống giả mạo verifier và quản lý vòng đời. Một sản phẩm có chữ “hardware” hoặc “MFA” chưa đủ để tự gán nhãn AAL3.
+**Authentication Assurance Level 3 — AAL3** is the high authentication assurance level in the NIST framework chosen for this lesson. It ties to a set of requirements covering authenticators, cryptographic protocols, multiple factors, verifier impersonation resistance, and lifecycle management. A product labeled "hardware" or "MFA" is insufficient to self-assign the AAL3 label.
 
-## 1. Phạm vi và câu hỏi AAL3 trả lời
+## 1. Scope and the Question AAL3 Answers
 
-### 1.1. Ghi rõ chuẩn, phiên bản và profile
+### 1.1. State Standard, Version, and Profile Explicitly
 
-Bài này giải thích AAL3 theo góc nhìn kiến trúc của **NIST SP 800-63-3**, trong đó các yêu cầu xác thực được trình bày ở phần hướng dẫn SP 800-63B thuộc bộ tài liệu tương ứng.
+This lesson explains AAL3 from the architectural perspective of **NIST SP 800-63-3**, where authentication requirements are presented in the SP 800-63B guidance of the corresponding document suite.
 
-Bài không phải danh sách đầy đủ để xác nhận tuân thủ. Khi triển khai theo phiên bản hoặc profile khác, phải xác định lại các yêu cầu tương ứng, đặc biệt với authenticator, kiểm định mật mã, thời hạn phiên và cơ chế liên kết danh tính.
+This lesson is not an exhaustive compliance checklist. When deploying under another revision or profile, corresponding requirements must be re-determined—especially for authenticators, cryptographic validation, session limits, and federation mechanisms.
 
-Một nhãn assurance nên có căn cứ như:
+An assurance label should carry basis metadata such as:
 
 ```text
-Framework: khuôn khổ áp dụng
-Version: phiên bản
-Profile: tập yêu cầu triển khai nếu có
-Level: mức được đánh giá
-Basis: nguồn và căn cứ của kết quả
+Framework: applicable framework
+Version: version
+Profile: deployment requirement set if any
+Level: evaluated level
+Basis: source and basis of the result
 ```
 
-Không coi một giá trị `3` trong cấu hình là bằng chứng hệ thống đã đạt mức 3.
+Do not treat a `3` value in a configuration as proof that the system has achieved level 3.
 
-### 1.2. AAL tập trung vào xác thực
+### 1.2. AAL Focuses on Authentication
 
-AAL liên quan đến mức tin cậy rằng bên đang truy cập kiểm soát những authenticator được liên kết với account theo quy trình phù hợp.
+AAL relates to confidence that the accessing party controls the authenticators bound to the account per appropriate processes.
 
-Nó không tự chứng minh:
+It does not by itself prove:
 
-- Tên pháp lý của người dùng.
-- Quan hệ lao động hiện hành.
-- Quyền đại diện một tổ chức.
-- Quyền đọc một tài nguyên cụ thể.
-- Mọi thiết bị hoặc phiên sau đăng nhập đều không thể bị xâm phạm.
+- The user's legal name.
+- Current employment status.
+- Authority to represent an organization.
+- Permission to read a specific resource.
+- That all devices or post-login sessions cannot be compromised.
 
-Những câu hỏi về danh tính đời thực, quyền truy cập, thiết bị và phiên cần các căn cứ khác.
+Questions about real-world identity, access permissions, devices, and sessions require separate bases.
 
-### 1.3. Phân biệt AAL, IAL và FAL
+### 1.3. Distinguishing AAL, IAL, and FAL
 
-| Chiều bảo đảm | Trọng tâm | Ví dụ câu hỏi |
+| Assurance Dimension | Focus | Example Question |
 |---|---|---|
-| IAL | Identity proofing theo khuôn khổ áp dụng | Account được liên kết với danh tính được khai báo bằng quy trình nào? |
-| AAL | Xác thực và kiểm soát authenticator | Lần truy cập này chứng minh quyền kiểm soát authenticator ở mức nào? |
-| FAL | Bảo đảm trong liên kết danh tính | Kết quả xác thực được truyền và sử dụng qua quan hệ liên kết ra sao? |
+| IAL | Identity proofing per applicable framework | Through which process was the account bound to the claimed identity? |
+| AAL | Authentication and authenticator control | To what level does this access prove control of the authenticator? |
+| FAL | Assurance in identity federation | How is the authentication result conveyed and used across a federation relationship? |
 
-Các chiều có liên quan nhưng không thay thế nhau.
+The dimensions are related but do not substitute for one another.
 
-Một account có thể sử dụng xác thực mạnh mà ứng dụng không thu thập tên pháp lý. Ngược lại, một account đã được proofing vẫn cần bảo vệ đăng nhập và khôi phục.
+An account can use strong authentication without the application collecting legal names. Conversely, a proofed account still needs login and recovery protection.
 
-Không tự yêu cầu hoặc suy ra IAL3 chỉ vì một chức năng yêu cầu AAL3. Việc lựa chọn các mức phải dựa trên yêu cầu của hệ thống và khuôn khổ áp dụng.
+Do not automatically require or infer IAL3 simply because a feature requires AAL3. Selecting levels must rely on system requirements and the applicable framework.
 
-## 2. Những đặc tính cốt lõi của AAL3
+## 2. Core Properties of AAL3
 
-Trong phạm vi SP 800-63-3 của bài, AAL3 không chỉ là “thêm một yếu tố” so với một phương thức bất kỳ.
+Within the SP 800-63-3 scope of this lesson, AAL3 is not merely "adding one more factor" to an arbitrary method.
 
-### 2.1. Xác thực bằng giao thức mật mã
+### 2.1. Authentication via Cryptographic Protocol
 
-Bên xác thực cần có bằng chứng mật mã phù hợp về quyền kiểm soát khóa được liên kết với account.
+The authenticating party must provide appropriate cryptographic proof of control over a key bound to the account.
 
-Một mô hình khái niệm:
-
-```text
-Verifier tạo thử thách mới
-    ↓
-Authenticator sử dụng khóa bí mật theo giao thức
-    ↓
-Verifier kiểm tra bằng chứng với khóa hoặc quan hệ đã đăng ký
-    ↓
-Chấp nhận hoặc từ chối lần xác thực
-```
-
-Thử thách và ràng buộc giao thức giúp chống sử dụng lại bằng chứng cũ. Việc gửi lại một chuỗi tĩnh không có cùng tính chất.
-
-Tuy nhiên, có chữ ký chưa đủ. Chữ ký phải thuộc đúng giao thức, giao dịch, account và bên nhận dự kiến.
-
-### 2.2. Yếu tố và phần cứng phù hợp
-
-AAL3 trong phạm vi này yêu cầu nhiều yếu tố và việc sử dụng authenticator dựa trên phần cứng theo các cấu hình được chấp nhận.
-
-Yếu tố có thể được kết hợp trong một authenticator đa yếu tố hoặc qua một tổ hợp phù hợp. Không bắt buộc mọi cấu hình đều có cùng giao diện hoặc cùng số thiết bị.
-
-Điều quan trọng là chứng minh được các yếu tố và đặc tính cần thiết, không phải đếm số thao tác.
-
-Ví dụ:
-
-- Chạm thiết bị không nhất thiết là kiểm tra một yếu tố kiến thức hoặc sinh trắc.
-- Hai mật khẩu không tự trở thành hai loại yếu tố độc lập.
-- Có một thiết bị phần cứng không có nghĩa mọi giao thức mà thiết bị tạo ra đều chống phishing.
-- Một authenticator đa yếu tố có thể thực hiện kiểm tra cục bộ nhưng verifier vẫn cần xác minh kết quả theo cơ chế được hỗ trợ.
-
-### 2.3. Khóa được bảo vệ đúng đặc tính
-
-Một yêu cầu kiến trúc quan trọng là bảo vệ khóa xác thực bằng phần cứng và các kiểm soát phù hợp với mức đích.
-
-Cần biết khóa được tạo và lưu ở đâu, có thể bị xuất hoặc sao chép bằng cách nào, phần mềm nào có thể yêu cầu dùng khóa và kiểm soát kích hoạt là gì.
-
-Một tệp khóa riêng trong ổ đĩa không tự có cùng đặc tính với khóa được bảo vệ bởi authenticator phần cứng.
-
-Nếu một cơ chế cho phép xuất hoặc đồng bộ khóa, không được mặc định nó đáp ứng các yêu cầu bảo vệ khóa của profile AAL3. Phải đánh giá chính xác mô hình đó.
-
-### 2.4. Chống giả mạo verifier
-
-**Verifier impersonation resistance** là đặc tính quan trọng của AAL3 trong phạm vi bài: bằng chứng xác thực được ràng buộc để không thể chỉ chuyển tiếp tới một verifier giả rồi sử dụng như tại verifier thật.
-
-Một người dùng có thể bị lừa tương tác với trang giả. Giao thức chống kiểu giả mạo này giúp hạn chế việc authenticator tạo ra bằng chứng có thể dùng thành công ở sai bên nhận.
-
-HTTPS bảo vệ kết nối tới một tên miền, nhưng một trang phishing cũng có thể có HTTPS cho tên miền của nó. Chỉ thấy biểu tượng kết nối bảo mật không đủ để kết luận đang xác thực với đúng dịch vụ.
-
-### 2.5. Toàn bộ triển khai phải đáp ứng yêu cầu
-
-Ngoài các đặc tính dễ nhận thấy, khuôn khổ còn có các yêu cầu liên quan đến mật mã, authenticator, verifier, quản lý vòng đời và phiên.
-
-Các điều kiện về module mật mã hoặc kiểm định cần được đối chiếu theo đúng phiên bản và profile. Không suy rằng một thiết bị có giao diện tương thích là đã đáp ứng mọi yêu cầu.
-
-Bài tập trung giải thích cách suy luận, không thay việc kiểm tra hồ sơ kỹ thuật và yêu cầu đầy đủ của triển khai.
-
-## 3. Vì sao “MFA” chưa đủ để kết luận AAL3?
-
-### 3.1. Mật khẩu và mã một lần có giới hạn
-
-Mật khẩu kết hợp mã một lần có thể tạo một luồng nhiều yếu tố theo thiết kế phù hợp. Nhưng nếu người dùng có thể nhập cả hai vào một trang giả và mã được chuyển tiếp, luồng đó chưa có đặc tính chống giả mạo verifier cần cho AAL3.
-
-Mã chỉ tồn tại ngắn hoặc chỉ dùng một lần không tự ngăn được việc chuyển tiếp trong lúc nó còn hợp lệ.
-
-Một token phần cứng chỉ hiển thị mã OTP cũng không tự trở thành giao thức mật mã chống phishing. Cần xét cách bằng chứng được ràng buộc với bên nhận.
-
-### 3.2. Nhiều lần nhắc xác nhận không phải nhiều yếu tố hơn
-
-Ứng dụng có thể hỏi mật khẩu, gửi mã, yêu cầu bấm xác nhận rồi hỏi thêm thông tin hồ sơ.
-
-Số bước tăng không tự làm luồng đạt AAL3. Một số thông tin có thể cùng loại yếu tố, tự khai báo hoặc dễ bị chuyển tiếp.
-
-Các bước bổ sung cũng không bù được việc giao thức hoặc quản lý khóa không có đặc tính bắt buộc.
-
-### 3.3. Sinh trắc không tự là danh tính đời thực
-
-Một kiểm tra sinh trắc cục bộ có thể được dùng để kích hoạt authenticator theo thiết kế phù hợp. Nó không tự nói với RP rằng người dùng là một cá nhân có tên pháp lý cụ thể.
-
-Cần phân biệt:
-
-- Kiểm tra người dùng hoặc kích hoạt cục bộ.
-- Bằng chứng mật mã mà verifier nhận.
-- Kết quả identity proofing liên kết account với danh tính được khai báo.
-
-Không ghi “đã nhận diện đúng Nguyễn Lan” chỉ vì thiết bị báo kiểm tra sinh trắc thành công.
-
-## 4. Khóa bảo mật, passkey và các tín hiệu cần hiểu đúng
-
-### 4.1. Tên công nghệ không phải mức assurance
-
-WebAuthn và các cơ chế liên quan có thể hỗ trợ ràng buộc xác thực với phạm vi RP và origin theo thiết kế giao thức.
-
-Để đánh giá một triển khai, vẫn cần biết:
-
-- Authenticator thực tế thuộc loại nào.
-- Khóa được bảo vệ ra sao.
-- Yếu tố hoặc cơ chế kích hoạt nào được kiểm tra.
-- Verifier có kiểm tra đúng bằng chứng và các điều kiện giao thức không.
-- Mô hình đăng ký, khôi phục và quản trị có đáp ứng profile không.
-- Các yêu cầu kiểm định áp dụng có được đáp ứng không.
-
-Không gán AAL3 cho mọi thứ được giao diện gọi là “passkey” hoặc “security key”.
-
-### 4.2. User presence và user verification có ý nghĩa khác nhau
-
-Một thao tác chạm có thể cho biết người dùng đang hiện diện hoặc có ý định tương tác trong ngữ cảnh giao thức. Nó không nhất thiết kiểm tra PIN hoặc sinh trắc.
-
-Kiểm tra người dùng bằng PIN hoặc sinh trắc cục bộ lại có yêu cầu và kết quả riêng.
-
-Verifier phải kiểm tra các tín hiệu theo quy tắc của giao thức và profile, thay vì chỉ thấy authenticator trả một phản hồi có chữ ký.
-
-### 4.3. Sao lưu không nhất thiết phải sao chép cùng một khóa
-
-Có thể thiết kế phương tiện dự phòng bằng cách đăng ký các authenticator riêng biệt theo chính sách. Mỗi authenticator có khóa và vòng đời được quản lý riêng.
-
-Điều này khác với việc xuất cùng một khóa sang mọi thiết bị.
-
-Số authenticator dự phòng không tạo ra một mức “AAL4”. Nó giúp tính liên tục và khôi phục nếu từng phương tiện cùng quy trình quản lý đáp ứng yêu cầu liên quan.
-
-## 5. Đánh giá một lần xác thực thực tế
-
-### 5.1. Từ chính sách tới giao dịch
-
-Hệ thống cần xác định profile yêu cầu trước khi chấp nhận kết quả. Một cấu hình minh họa:
+Conceptual model:
 
 ```text
-Profile nội bộ: privileged-hardware-authentication
-Khuôn khổ đối chiếu: NIST SP 800-63-3
-Mức mục tiêu: AAL3
-
-Các nhóm căn cứ cần đánh giá:
-  authenticator và đặc tính bảo vệ khóa
-  yếu tố xác thực và cơ chế kích hoạt
-  giao thức và ràng buộc verifier
-  trạng thái đăng ký, thu hồi và quản lý vòng đời
-  yêu cầu mật mã và kiểm định áp dụng
-  chính sách phiên và xác thực lại
+Verifier generates fresh challenge
+    ↓
+Authenticator uses secret key per protocol
+    ↓
+Verifier checks evidence against registered key or relationship
+    ↓
+Accept or reject authentication attempt
 ```
 
-Profile nội bộ không tự chứng minh đã đáp ứng chuẩn. Nó phải được đối chiếu và vận hành đúng.
+Challenges and protocol bindings help prevent reuse of old evidence. Resending a static string does not share the same properties.
 
-Client không được tự gửi `aal=3` hoặc `hardware=true` rồi làm server chấp nhận nhãn đó.
+However, having a signature is insufficient. The signature must belong to the exact expected protocol, transaction, account, and recipient.
 
-### 5.2. Luồng minh họa dùng authenticator mật mã
+### 2.2. Appropriate Factors and Hardware
+
+AAL3 in this scope requires multiple factors and the use of hardware-based authenticators under accepted configurations.
+
+Factors may be combined within a single multi-factor authenticator or via a suitable combination. Not every configuration needs the same interface or the same number of devices.
+
+What matters is proving the necessary factors and properties, not counting interaction steps.
+
+For example:
+
+- Touching a device does not necessarily check a knowledge or biometric factor.
+- Two passwords do not automatically become two independent factor types.
+- Having a hardware device does not mean every protocol the device executes is phishing-resistant.
+- A multi-factor authenticator may perform local checks, yet the verifier still needs to verify results via supported mechanisms.
+
+### 2.3. Keys Protected with the Right Properties
+
+A crucial architectural requirement is protecting authentication keys via hardware and controls matching the target level.
+
+One must know where keys are generated and stored, how they can be exported or copied, which software can request key usage, and what activation controls apply.
+
+A private key file on disk does not inherently share the same properties as a key protected by a hardware authenticator.
+
+If a mechanism permits exporting or syncing keys, it must not be assumed to satisfy the key protection requirements of an AAL3 profile. That model must be evaluated accurately.
+
+### 2.4. Verifier Impersonation Resistance
+
+**Verifier impersonation resistance** is a critical property of AAL3 in this lesson's scope: authentication evidence is bound so that it cannot simply be relayed to a fake verifier and used as if at the real verifier.
+
+A user may be tricked into interacting with a fake site. Protocols resisting this form of impersonation help prevent the authenticator from producing evidence usable successfully at the wrong recipient.
+
+HTTPS protects the connection to a domain, yet a phishing site can also have HTTPS for its domain. Merely seeing a secure-connection icon is insufficient to conclude one is authenticating with the exact intended service.
+
+### 2.5. The Entire Deployment Must Satisfy Requirements
+
+Beyond visible traits, the framework includes requirements covering cryptography, authenticators, verifiers, lifecycle management, and sessions.
+
+Conditions regarding cryptographic modules or validation must be cross-checked against the exact revision and profile. Do not infer that a device with a compatible UI meets all requirements.
+
+This lesson focuses on explaining the line of reasoning; it does not substitute for inspecting technical dossiers and full deployment requirements.
+
+## 3. Why "MFA" Is Insufficient to Conclude AAL3
+
+### 3.1. Passwords and One-Time Codes Have Limits
+
+A password combined with a one-time code can form a multi-factor flow under an appropriate design. Yet if the user can enter both into a fake site and the code is relayed, that flow lacks the verifier impersonation resistance needed for AAL3.
+
+Short code lifetimes or single-use limits do not prevent relaying while the code remains valid.
+
+A hardware token merely displaying an OTP code also does not automatically become a phishing-resistant cryptographic protocol. How evidence binds to the recipient must be evaluated.
+
+### 3.2. Multiple Confirmation Prompts Are Not More Factors
+
+An application might ask for a password, send a code, prompt to click confirm, and ask extra profile information.
+
+Increasing step counts does not make a flow achieve AAL3. Some information may share the same factor type, be self-asserted, or be easily relayed.
+
+Extra steps also cannot compensate for protocols or key management lacking mandatory properties.
+
+### 3.3. Biometrics Are Not Real-World Identity
+
+A local biometric check can be used to activate an authenticator under an appropriate design. It does not automatically tell the RP that the user is an individual with a specific legal name.
+
+Must distinguish:
+
+- Local user check or activation.
+- Cryptographic evidence received by the verifier.
+- Identity proofing results binding the account to a claimed identity.
+
+Do not log "Correctly identified Nguyễn Lan" simply because the device reported a successful biometric check.
+
+## 4. Security Keys, Passkeys, and Signals to Understand Correctly
+
+### 4.1. Technology Names Are Not Assurance Levels
+
+WebAuthn and related mechanisms can support binding authentication to RP scope and origin per protocol design.
+
+To evaluate a deployment, one still needs to know:
+
+- What actual type the authenticator is.
+- How keys are protected.
+- Which activation factor or mechanism is checked.
+- Whether the verifier checks exact evidence and protocol conditions.
+- Whether the enrollment, recovery, and governance model satisfies the profile.
+- Whether applicable validation requirements are met.
+
+Do not assign AAL3 to everything the UI calls a "passkey" or "security key".
+
+### 4.2. User Presence and User Verification Have Different Meanings
+
+A touch may indicate the user is present or intends to interact within the protocol context. It does not necessarily check a PIN or biometric.
+
+Checking the user via local PIN or biometrics carries separate requirements and outcomes.
+
+The verifier must check signals according to protocol and profile rules, rather than merely seeing the authenticator return a signed response.
+
+### 4.3. Backups Do Not Necessarily Require Copying the Same Key
+
+Backup authenticators can be designed by enrolling separate authenticators per policy. Each authenticator has its own keys and managed lifecycle.
+
+This differs from exporting the same key to every device.
+
+Backup authenticator count does not create an "AAL4" level. It supports continuity and recovery if each authenticator and management process meets relevant requirements.
+
+## 5. Evaluating an Actual Authentication Event
+
+### 5.1. From Policy to Transaction
+
+The system must define the required profile before accepting results. An illustrative configuration:
+
+```text
+Internal profile: privileged-hardware-authentication
+Reference framework: NIST SP 800-63-3
+Target level: AAL3
+
+Evidence groups to evaluate:
+  authenticator and key protection properties
+  authentication factors and activation mechanism
+  protocol and verifier binding
+  enrollment status, revocation, and lifecycle management
+  applicable cryptographic and validation requirements
+  session and reauthentication policy
+```
+
+An internal profile does not by itself prove standard compliance. It must be mapped and operated properly.
+
+The client must not self-send `aal=3` or `hardware=true` and have the server accept that label.
+
+### 5.2. Illustrative Flow Using a Cryptographic Authenticator
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Authenticator
     participant V as Verifier
-    participant P as Ứng dụng và PEP
-    U->>V: Bắt đầu xác thực hoặc step-up
-    V->>V: Tạo giao dịch và thử thách có thời hạn
-    V-->>U: Gửi yêu cầu theo giao thức
-    U->>A: Kích hoạt theo cơ chế được yêu cầu
-    A-->>U: Tạo bằng chứng mật mã ràng buộc giao thức
-    U->>V: Trả bằng chứng
-    V->>V: Kiểm tra bằng chứng, giao dịch và credential
-    V->>V: Đánh giá profile thực sự được đáp ứng
-    V-->>P: Cung cấp ngữ cảnh xác thực đáng tin
-    P->>P: Kiểm tra độ mới, quyền và tài nguyên
+    participant P as Application and PEP
+    U->>V: Initiate authentication or step-up
+    V->>V: Create transaction and time-limited challenge
+    V-->>U: Send request per protocol
+    U->>A: Activate via required mechanism
+    A-->>U: Generate protocol-bound cryptographic evidence
+    U->>V: Return evidence
+    V->>V: Verify evidence, transaction, and credential
+    V->>V: Evaluate profile actually satisfied
+    V-->>P: Provide trusted authentication context
+    P->>P: Check freshness, permissions, and resource
 ```
 
-Sơ đồ không có nghĩa mọi thao tác trên giao diện đều trực tiếp được authenticator ký. Nếu ứng dụng cần xác nhận nội dung giao dịch cụ thể, đó là yêu cầu bổ sung phải được thiết kế rõ.
+The diagram does not mean every UI operation is directly signed by the authenticator. If an application needs to confirm specific transaction contents, that is an additional requirement that must be explicitly designed.
 
-### 5.3. Kiểm tra bằng thư viện giao thức phù hợp
+### 5.3. Checking via an Appropriate Protocol Library
 
-Với một triển khai WebAuthn minh họa, verifier cần kiểm tra các ràng buộc như thử thách, origin, phạm vi RP, bằng chứng mật mã, credential đã đăng ký và các tín hiệu mà chính sách yêu cầu.
+For an illustrative WebAuthn deployment, the verifier must check bindings such as challenge, origin, RP scope, cryptographic evidence, registered credential, and policy-required signals.
 
-Những kiểm tra đó nên do thư viện và cơ chế được hỗ trợ thực hiện theo cấu hình đúng. Không tự xác minh bằng cách nhìn vào một field `success=true` trong JSON do trình duyệt gửi.
+Those checks should be performed by supported libraries and mechanisms under proper configuration. Do not self-verify by looking at a `success=true` field in browser-sent JSON.
 
-Nếu dùng attestation hoặc metadata làm căn cứ cho loại và đặc tính authenticator, cần kiểm tra nguồn, chuỗi tin cậy và chính sách chấp nhận phù hợp. Nhãn thiết bị tự khai báo không thay thế căn cứ đó.
+If using attestation or metadata as a basis for authenticator type and properties, verify sources, trust chains, and appropriate acceptance policies. Self-asserted device labels do not replace that basis.
 
-Ngay cả khi bằng chứng giao thức hợp lệ, hệ thống vẫn cần xác định triển khai có đáp ứng profile AAL3 hay không. Một bằng chứng hợp lệ từ authenticator ngoài profile không tự được nâng mức.
+Even when protocol evidence is valid, the system must still determine whether the deployment meets the AAL3 profile. Valid evidence from an out-of-profile authenticator is not automatically elevated.
 
-### 5.4. Giả mã tách kiểm tra mật mã khỏi đánh giá assurance
+### 5.4. Pseudocode Separating Cryptographic Verification from Assurance Evaluation
 
 ```text
 function finishStrongAuthentication(request):
@@ -292,226 +292,226 @@ function finishStrongAuthentication(request):
     recordAuthenticationResult(account, achievedProfile)
 ```
 
-Đây là giả mã về trách nhiệm, không phải API của một thư viện cụ thể hoặc toàn bộ quy trình xác nhận tuân thủ.
+This is responsibility pseudocode, not an API of a specific library or a full compliance verification process.
 
-Việc tra cứu credential ứng viên chưa chứng minh danh tính. Danh tính chỉ được thiết lập sau khi bằng chứng được kiểm tra với liên kết đăng ký phù hợp.
+Looking up a candidate credential does not yet prove identity. Identity is established only after evidence is verified against an appropriate registered binding.
 
-Profile đạt được được tính từ căn cứ thực tế. Không lấy profile mà client yêu cầu làm profile đã hoàn tất.
+Achieved profile is computed from actual evidence. Do not treat the profile requested by the client as the completed profile.
 
-## 6. Dùng AAL3 trong quyết định truy cập
+## 6. Using AAL3 in Access Decisions
 
-### 6.1. Quyền và mức xác thực phải cùng được đáp ứng
+### 6.1. Permissions and Authentication Level Must Both Be Satisfied
 
-Một thao tác nhạy cảm có thể có chính sách:
+A sensitive operation might have a policy:
 
 ```text
-Cho phép thay cấu hình cấp quyền khi:
-  account đang hoạt động
-  và subject có permission phù hợp trong phạm vi tài nguyên
-  và authentication profile đáp ứng yêu cầu AAL3 đã xác định
-  và sự kiện xác thực còn đủ mới theo chính sách
-  và các điều kiện nghiệp vụ khác được đáp ứng
+Allow changing authorization configuration when:
+  account is active
+  and subject has appropriate permission within resource scope
+  and authentication profile meets the defined AAL3 requirement
+  and authentication event is still fresh enough per policy
+  and other business conditions are satisfied
 ```
 
-Hoàn tất AAL3 không cấp role quản trị. Một người không có quyền vẫn phải bị từ chối sau khi xác thực mạnh.
+Completing AAL3 does not grant an administrative role. Someone lacking permissions must still be denied after strong authentication.
 
-Ngược lại, quản trị viên có role phù hợp có thể cần step-up nếu phiên hiện tại chưa đáp ứng yêu cầu xác thực.
+Conversely, an administrator with the appropriate role may need step-up if the current session does not meet authentication requirements.
 
-PEP là nơi thực thi các điều kiện đó trước khi thao tác xảy ra.
+The PEP is where those conditions are enforced before the operation occurs.
 
-### 6.2. Account có authenticator mạnh không có nghĩa phiên đang dùng nó
+### 6.2. Having a Strong Authenticator on the Account Does Not Mean the Session Uses It
 
-Một account có thể đăng ký nhiều phương thức. Nếu người dùng đăng nhập bằng một phương thức yếu hơn, ứng dụng không được gán AAL3 chỉ vì account có sẵn khóa phần cứng.
+An account may have multiple methods enrolled. If the user logs in using a weaker method, the application must not assign AAL3 merely because the account owns a hardware key.
 
-Cần phân biệt:
+Must distinguish:
 
 ```text
 Capability:
-  account có thể thực hiện một phương thức mạnh
+  account can perform a strong method
 
 Event:
-  phương thức và điều kiện nào thực sự đã được đáp ứng
+  which method and conditions were actually satisfied
 
 Session:
-  ngữ cảnh nào đang được sử dụng và còn hiệu lực
+  which context is currently active and valid
 ```
 
-Field `security_key_registered=true` chỉ nói về khả năng hoặc trạng thái đăng ký, không chứng minh sự kiện hiện tại.
+A `security_key_registered=true` field only states capability or registration state; it does not prove the current event.
 
-### 6.3. Step-up phải giữ đúng subject và ý định giao dịch
+### 6.3. Step-Up Must Preserve the Exact Subject and Transaction Intent
 
-Khi một phiên đang hoạt động cần xác thực bổ sung, giao dịch step-up phải gắn với đúng account và ngữ cảnh.
+When an active session needs additional authentication, the step-up transaction must bind to the exact account and context.
 
-Không chấp nhận việc người dùng xác thực một account khác rồi gắn mức mạnh đó vào phiên cũ.
+Do not accept a user authenticating another account and attaching that strong level to the old session.
 
-Sau khi step-up thành công, ứng dụng cần đánh giá lại quyền cùng trạng thái tài nguyên. Trong lúc người dùng thực hiện xác thực, role có thể bị thu hồi hoặc tài nguyên có thể thay đổi.
+After successful step-up, the application must re-evaluate permissions and resource state. While the user was authenticating, a role may have been revoked or the resource may have changed.
 
-Nếu cần bảo vệ một hành động cụ thể, ứng dụng phải kiểm soát việc tham số hoặc tài nguyên đích bị thay sau bước xác thực. Không suy rằng AAL3 tự ký và xác nhận mọi dữ liệu nghiệp vụ.
+If protecting a specific action, the application must prevent target parameters or resources from changing after the authentication step. Do not assume AAL3 automatically signs and confirms all business data.
 
-### 6.4. Số lần xác nhận không thay thế quyết định quyền
+### 6.4. Number of Confirmations Does Not Replace Permission Decisions
 
-Yêu cầu người dùng chạm khóa nhiều lần không sửa được policy sai tenant hoặc quyền quản trị được cấp quá rộng.
+Requiring users to touch a key multiple times does not fix a wrong-tenant policy or overly broad administrative privileges.
 
-Ít quyền nhất vẫn phải giới hạn subject, action, resource và thời gian sử dụng đặc quyền theo mô hình của hệ thống.
+Least privilege must still constrain subject, action, resource, and privilege duration per the system's model.
 
-AAL3 cung cấp một phần căn cứ bảo mật, không làm những phần còn lại trở nên tùy chọn.
+AAL3 provides one piece of security basis; it does not make the remaining parts optional.
 
-## 7. Đăng ký, thay thế và khôi phục authenticator
+## 7. Registering, Replacing, and Recovering Authenticators
 
-### 7.1. Đăng ký khóa là thao tác bảo mật
+### 7.1. Key Registration Is a Security Operation
 
-Nếu kẻ tấn công chiếm được một phiên yếu rồi được tự do đăng ký khóa của mình vào account, các lần xác thực mật mã sau có thể hợp lệ nhưng thuộc về người không được phép.
+If an attacker hijacks a weak session and is allowed to freely register their own key onto the account, subsequent cryptographic authentications will be valid yet belong to an unauthorized person.
 
-Cần kiểm soát việc liên kết authenticator với đúng subscriber/account, các điều kiện đăng ký và quyền thực hiện thay đổi.
+Binding authenticators to the exact subscriber/account, enrollment conditions, and authority to make changes must be controlled.
 
-Tùy profile, có thể cần xác thực hiện có đủ mức, quy trình khôi phục hoặc các kiểm soát khác được chấp nhận. Không được bỏ qua yêu cầu này chỉ vì authenticator mới có đặc tính phần cứng mạnh.
+Depending on the profile, existing sufficient authentication, recovery workflows, or other accepted controls may be needed. Do not skip this requirement simply because the new authenticator has strong hardware properties.
 
-### 7.2. Quản lý phương tiện dự phòng
+### 7.2. Managing Backup Authenticators
 
-Phương tiện dự phòng cần được đăng ký và quản lý trước theo chính sách.
+Backup authenticators must be pre-registered and managed per policy.
 
-Một cơ chế dự phòng có thể bảo toàn đặc tính xác thực khi từng authenticator và quy trình liên kết đáp ứng yêu cầu. Nhưng một đường dự phòng yếu hơn không được âm thầm giữ nguyên nhãn AAL3.
+A backup mechanism can preserve authentication properties when each authenticator and binding workflow meets requirements. However, a weaker backup path must not silently retain the AAL3 label.
 
-Ví dụ, nếu người dùng mất khóa rồi truy cập bằng một phương thức khác, hệ thống phải ghi nhận profile thực sự được đáp ứng. Quyền nhạy cảm chỉ được mở khi đủ điều kiện.
+For example, if a user loses a key and accesses via another method, the system must record the profile actually satisfied. Sensitive permissions are unlocked only when conditions are met.
 
-Tính tiện dụng của khôi phục và yêu cầu bảo đảm cần được giải quyết bằng thiết kế rõ ràng, không bằng một nhãn assurance bất biến.
+Recovery usability and assurance requirements must be solved via explicit design, not an immutable assurance label.
 
-### 7.3. Bộ phận hỗ trợ không được tự bỏ qua ràng buộc
+### 7.3. Support Staff Must Not Arbitrarily Bypass Constraints
 
-Một cuộc gọi hỗ trợ hoặc thông tin hồ sơ dễ biết không tự đủ để cấp một authenticator mới có quyền điều khiển account đặc quyền.
+A support call or easily known profile info is insufficient to issue a new authenticator capable of controlling a privileged account.
 
-Cần có quy trình đã xác định, kiểm soát người thực hiện, các bước xác minh phù hợp và dấu vết thay đổi.
+Defined procedures, operator controls, appropriate verification steps, and change audit trails are required.
 
-Nếu quá trình khôi phục chưa tái lập đủ căn cứ, hệ thống có thể giới hạn quyền theo chính sách cho tới khi hoàn tất các yêu cầu cần thiết. Không cấp quyền nhạy cảm chỉ để người dùng “đăng nhập tạm”.
+If recovery has not re-established sufficient basis, the system can restrict permissions per policy until necessary requirements are completed. Do not grant sensitive permissions just to let a user "log in temporarily."
 
-### 7.4. Thu hồi không chỉ là xóa thiết bị khỏi giao diện
+### 7.4. Revocation Is Not Just Removing a Device from the UI
 
-Khi authenticator bị mất hoặc nghi bị lộ, cần xem xét:
+When an authenticator is lost or suspected compromised, inspect:
 
-- Trạng thái credential ở verifier.
-- Phiên đã được tạo bằng credential đó.
-- Refresh token và token truy cập liên quan.
-- Khả năng nhận hoặc liên kết authenticator mới.
-- Quyền đặc biệt đã kích hoạt.
-- Các hệ thống liên kết nhận kết quả xác thực trước đó.
+- Credential status at the verifier.
+- Sessions created using that credential.
+- Related refresh tokens and access tokens.
+- Ability to receive or bind new authenticators.
+- Activated special privileges.
+- Federated systems that received earlier authentication results.
 
-Vô hiệu hóa credential có thể chặn lần xác thực mới nhưng không mặc nhiên kết thúc mọi phiên đã phát hành.
+Disabling a credential blocks new sign-ins, yet does not implicitly terminate all issued sessions.
 
-Cần có cơ chế và giới hạn thời gian rõ ràng cho việc thu hồi. Giao diện bỏ tên thiết bị không đủ chứng minh các đường truy cập liên quan đều đã ngừng.
+Clear revocation mechanisms and timing bounds are needed. Removing a device name in the UI does not prove all related access paths have stopped.
 
-## 8. Phiên, xác thực lại và SSO
+## 8. Sessions, Reauthentication, and SSO
 
-### 8.1. Kết quả xác thực cần được giữ đúng ngữ cảnh
+### 8.1. Authentication Results Must Retain Proper Context
 
-Sau một lần xác thực, ứng dụng thường tạo phiên để người dùng không phải thực hiện lại toàn bộ giao thức cho từng request.
+After an authentication event, applications typically create sessions so users do not repeat the entire protocol for every request.
 
-Ngữ cảnh có thể cần lưu:
+Context may need to store:
 
-- Subject đã được xác thực.
-- Profile thực sự đạt được và căn cứ.
-- Thời điểm xác thực.
-- Các ràng buộc và thời hạn phiên.
-- Credential hoặc sự kiện tham chiếu khi cần thu hồi.
-- Nguồn cung cấp kết quả.
+- Authenticated subject.
+- Profile actually achieved and basis.
+- Authentication timestamp.
+- Session constraints and timeouts.
+- Credential or event reference for revocation if needed.
+- Source providing the result.
 
-Việc lưu này không thay thế yêu cầu bảo vệ phiên. Nếu cookie hoặc bearer token bị đánh cắp, kẻ khác có thể khai thác ngữ cảnh đã cấp trong phạm vi cơ chế cho phép.
+Storing this does not replace session protection requirements. If a cookie or bearer token is stolen, others can exploit the granted context within the mechanism's scope.
 
-Cần quản lý HTTPS, cookie/token, chống chiếm phiên, kết thúc phiên và các kiểm soát liên quan theo kiến trúc.
+HTTPS, cookies/tokens, session hijacking protection, session termination, and related controls must be managed per architecture.
 
-### 8.2. Thời hạn phiên khác với thời hạn token
+### 8.2. Session Lifetimes Differ from Token Lifetimes
 
-Một token có thể hết hạn trong khi phiên ứng dụng vẫn tồn tại, hoặc một phiên có thể bị chấm dứt trước khi token tới hạn.
+A token can expire while an application session persists, or a session can be terminated before a token reaches expiration.
 
-Chính sách AAL3 theo phiên bản áp dụng cần được chuyển thành giới hạn tổng thể, giới hạn không hoạt động và điều kiện xác thực lại phù hợp.
+AAL3 policy under the applicable revision must translate into appropriate overall limits, inactivity limits, and reauthentication conditions.
 
-Không để việc liên tục làm mới token kéo dài vô hạn một kết quả xác thực cũ.
+Do not allow continuous token refreshing to extend an old authentication result indefinitely.
 
-Tương tự, không tự xem token mới là bằng chứng người dùng vừa chạm khóa hoặc thực hiện lại yếu tố cần thiết.
+Similarly, do not treat a fresh token as proof that the user just touched a key or re-performed required factors.
 
-### 8.3. Phân biệt thời điểm phát hành và thời điểm xác thực
+### 8.3. Distinguishing Issuance Time from Authentication Time
 
-Trong hệ thống liên kết danh tính, thời điểm token được phát hành không nhất thiết là thời điểm người dùng vừa xác thực.
+In federated identity systems, token issuance time is not necessarily when the user just authenticated.
 
-RP phải sử dụng dữ liệu đã kiểm tra và có ý nghĩa phù hợp cho yêu cầu độ mới. Không lấy `iat` rồi mặc định đó là lần xác thực mới của người dùng.
+The RP must use verified data with appropriate semantics for freshness requirements. Do not take `iat` and assume it represents a fresh user authentication.
 
-Nếu khởi tạo một luồng xác thực lại, RP cần kiểm tra kết quả đáp ứng điều kiện mà nó yêu cầu. Việc chuyển hướng sang IdP rồi quay lại chưa chứng minh authenticator phần cứng vừa được sử dụng.
+If initiating a reauthentication flow, the RP must verify the outcome meets its requested condition. Redirecting to an IdP and returning does not prove a hardware authenticator was just used.
 
-### 8.4. RP cần hợp đồng rõ về mức assurance
+### 8.4. RPs Need Clear Assurance Contracts
 
-Một RP nhận kết quả từ IdP cần biết:
+An RP receiving results from an IdP needs to know:
 
-- IdP được tin cho profile nào.
-- Profile thuộc chuẩn và phiên bản nào.
-- Claim hoặc thông tin nào truyền kết quả.
-- Cách kiểm tra issuer, bên nhận và ràng buộc giao dịch.
-- Cách diễn giải phương thức cùng thời điểm xác thực.
-- Giới hạn phiên và thu hồi giữa các hệ thống.
+- Which profiles the IdP is trusted for.
+- Which standard and revision the profile belongs to.
+- Which claims or fields carry the result.
+- How issuer, recipient, and transaction bindings are verified.
+- How methods and authentication time are interpreted.
+- Session limits and cross-system revocation.
 
-Một chuỗi `acr` có số 3 không tự mang nghĩa AAL3. Chuỗi `amr` có từ “mfa” cũng không tự chứng minh toàn bộ yêu cầu.
+An `acr` string containing the number 3 does not automatically mean AAL3. An `amr` string containing "mfa" also does not prove full compliance.
 
-Nếu RP dựa vào IdP để xác nhận mức đạt được, phải có căn cứ và trách nhiệm phù hợp cho sự tin cậy đó. RP không trực tiếp quan sát authenticator của người dùng trong mọi kiến trúc.
+If an RP relies on an IdP to confirm the achieved level, appropriate basis and responsibility must support that trust. RPs do not directly observe the user's authenticator in every architecture.
 
-FAL và việc kiểm tra giao thức liên kết là các phần riêng cần được đáp ứng theo yêu cầu. Xác thực người dùng mạnh không sửa được việc RP nhận token sai audience hoặc gắn nhầm account.
+FAL and federation protocol validation are separate parts that must meet requirements. Strong user authentication does not fix an RP accepting tokens with the wrong audience or binding the wrong account.
 
-### 8.5. HSM ký token không đồng nghĩa người dùng đạt AAL3
+### 8.5. An HSM Signing Tokens Does Not Mean Users Achieve AAL3
 
-IdP có thể bảo vệ khóa ký token bằng phần cứng. Điều đó liên quan tới bảo vệ khóa của IdP và kết quả nó phát hành.
+An IdP may protect token-signing keys with hardware. That relates to protecting the IdP's keys and the results it issues.
 
-Nó không tự nói người dùng đã xác thực bằng phương thức nào.
+It does not state which method the user authenticated with.
 
-Cần phân biệt:
+Must distinguish:
 
 ```text
-Khóa ký token của IdP
-    → bảo vệ việc phát hành kết quả theo cơ chế của IdP
+IdP's token-signing key
+    → protects result issuance per IdP mechanisms
 
-Khóa xác thực của người dùng
-    → tham gia chứng minh quyền kiểm soát authenticator
+User's authentication key
+    → participates in proving authenticator control
 
-Quyền workload của một service
-    → bài toán danh tính phần mềm
+A service's workload permissions
+    → software identity problem
 ```
 
-Không dùng việc “hệ thống có HSM” để gán AAL3 cho mọi người dùng hoặc mọi service.
+Do not use "the system has an HSM" to assign AAL3 to all users or all services.
 
-## 9. AAL3 bảo vệ điều gì và còn giới hạn gì?
+## 9. What AAL3 Protects Against and Remaining Limits
 
-### 9.1. Các rủi ro được xử lý bằng những đặc tính cụ thể
+### 9.1. Risks Addressed by Specific Properties
 
-Một số mối liên hệ khái niệm:
+Conceptual relationships:
 
-| Rủi ro | Đặc tính hoặc kiểm soát liên quan |
+| Risk | Related Property or Control |
 |---|---|
-| Sao chép và sử dụng lại bằng chứng cũ | Thử thách, tính mới và ràng buộc giao thức |
-| Giả mạo verifier để lấy bằng chứng dùng tại nơi khác | Giao thức chống giả mạo verifier |
-| Đánh cắp một bí mật phần mềm dễ sao chép | Bảo vệ khóa bằng phần cứng và kiểm soát phù hợp |
-| Chỉ mất một yếu tố | Cấu hình nhiều yếu tố đáp ứng profile |
-| Gắn khóa của kẻ tấn công vào account | Kiểm soát đăng ký và thay authenticator |
-| Lấy lại account qua đường yếu hơn | Quy trình khôi phục không làm sai nhãn assurance |
+| Copying and reusing old evidence | Challenges, freshness, and protocol bindings |
+| Impersonating verifier to capture evidence for elsewhere | Verifier impersonation-resistant protocol |
+| Stealing easily copyable software secrets | Hardware key protection and appropriate controls |
+| Losing only one factor | Multi-factor configuration meeting profile |
+| Attaching an attacker's key to an account | Controlling authenticator registration and replacement |
+| Recovering account via a weaker path | Recovery process not falsifying assurance labels |
 
-Mỗi đặc tính giải quyết một nhóm rủi ro. Không nên dùng một biện pháp để kết luận mọi rủi ro khác đã biến mất.
+Each property solves a group of risks. Do not use one control to conclude all other risks have disappeared.
 
-### 9.2. Không thay thế bảo vệ ứng dụng và endpoint
+### 9.2. Does Not Replace Application and Endpoint Protection
 
-AAL3 không tự ngăn:
+AAL3 does not automatically prevent:
 
-- Một người có quyền cố tình lạm dụng.
-- Policy cho sai tenant hoặc cấp quá nhiều quyền.
-- Ứng dụng bị sửa để bỏ kiểm tra.
-- Thiết bị hoặc trình duyệt bị kiểm soát trong những cách nằm ngoài khả năng của authenticator.
-- Dữ liệu bị gửi sai đích sau khi đã được truy cập hợp lệ.
-- Phiên sau xác thực được bảo vệ không đúng.
-- Một giao dịch nghiệp vụ bị thay tham số ở phần ứng dụng.
+- Deliberate abuse by an authorized person.
+- Wrong-tenant policies or overly broad permissions.
+- Applications modified to bypass checks.
+- Devices or browsers compromised in ways beyond authenticator capabilities.
+- Data exfiltrated after legitimate access.
+- Improperly protected post-authentication sessions.
+- Business transactions having parameters tampered at the application layer.
 
-Cần duy trì ít quyền nhất, phân tách trách nhiệm, kiểm soát phiên, bảo vệ endpoint và kiểm toán tương ứng.
+Least privilege, separation of duties, session controls, endpoint protection, and auditing must still be maintained.
 
-Khả năng chống phishing của giao thức cũng không có nghĩa người dùng không thể bị lừa thực hiện một thao tác có hại trên chính ứng dụng thật. Xác thực đúng chủ thể và xác nhận đúng ý định nghiệp vụ vẫn là các việc cần phân tích riêng.
+Protocol phishing resistance also does not mean a user cannot be tricked into performing a harmful operation on the real application itself. Authenticating the right subject and confirming business intent remain separate analyses.
 
-## 10. Mô hình dữ liệu và kiểm toán
+## 10. Data Models and Auditing
 
-### 10.1. Lưu mức đạt được cùng căn cứ
+### 10.1. Storing Achieved Levels with Basis
 
-Một cấu trúc minh họa cho ngữ cảnh sau đánh giá:
+An illustrative structure for context after evaluation:
 
 ```json
 {
@@ -529,129 +529,129 @@ Một cấu trúc minh họa cho ngữ cảnh sau đánh giá:
 }
 ```
 
-Schema chỉ minh họa cách biểu diễn. Field `evaluated_level` chỉ được ghi khi có quy trình và căn cứ phù hợp cho toàn bộ mức đích; sự có mặt của field không chứng minh điều đó.
+The schema only illustrates representation. The `evaluated_level` field should only be written when a suitable process and basis exist for the entire target level; the field's presence does not prove it.
 
-Không cho client tự đặt các giá trị này. Nếu kết quả đến từ IdP, cần kiểm tra và ánh xạ theo hợp đồng được chấp nhận.
+Do not let clients set these values. If results arrive from an IdP, validate and map per accepted contracts.
 
-### 10.2. Phân biệt đăng ký, xác thực và sử dụng quyền
+### 10.2. Separating Enrollment, Authentication, and Permission Usage
 
-Những sự kiện khác nhau có thể gồm:
+Distinct events may include:
 
-- Đăng ký authenticator.
-- Thay hoặc thu hồi credential.
-- Bắt đầu và hoàn tất xác thực.
-- Không đáp ứng profile yêu cầu.
-- Step-up thành công.
-- Phiên hết hạn hoặc bị hủy.
-- Thao tác nhạy cảm được cho phép hoặc từ chối.
+- Authenticator enrollment.
+- Credential replacement or revocation.
+- Authentication start and completion.
+- Failure to meet required profile.
+- Step-up success.
+- Session expiration or cancellation.
+- Sensitive operations allowed or denied.
 
-Đăng ký khóa thành công không phải sự kiện xác thực mạnh cho mọi phiên sau đó. Step-up thành công cũng không phải kết quả cấp quyền cho mọi thao tác.
+Successful key registration is not a strong authentication event for all subsequent sessions. Step-up success is also not a permission grant for all operations.
 
-Log cần giữ được sự phân biệt này cùng request ID hoặc tham chiếu sự kiện phù hợp.
+Logs must preserve these distinctions alongside request IDs or appropriate event references.
 
-### 10.3. Giảm dữ liệu nhạy cảm trong log
+### 10.3. Minimizing Sensitive Data in Logs
 
-Không ghi:
+Do not log:
 
-- Khóa riêng hoặc bí mật kích hoạt.
-- PIN.
-- Mẫu sinh trắc.
-- Recovery code.
-- Session cookie hoặc toàn bộ access token.
-- Toàn bộ dữ liệu kỹ thuật của authenticator khi chỉ cần tham chiếu.
+- Private keys or activation secrets.
+- PINs.
+- Biometric templates.
+- Recovery codes.
+- Session cookies or full access tokens.
+- Full technical authenticator payloads when only a reference is needed.
 
-Trong mô hình sinh trắc cục bộ, RP không cần thu thập mẫu sinh trắc chỉ để ghi rằng một điều kiện xác thực đã được đáp ứng.
+In a local biometrics model, the RP does not need to collect biometric templates just to record that an authentication condition was satisfied.
 
-Attestation hoặc tham chiếu thiết bị có thể tạo dữ liệu liên kết nhạy cảm. Chỉ lưu và chia sẻ phần cần thiết, với quyền truy cập cùng thời hạn lưu phù hợp.
+Attestation or device references can create sensitive linkable data. Store and share only what is needed, with appropriate access permissions and retention limits.
 
-### 10.4. Kiểm soát cấu hình assurance
+### 10.4. Controlling Assurance Configurations
 
-Các thay đổi có thể làm giảm mức bảo đảm gồm:
+Changes that can degrade assurance levels include:
 
-- Cho phép loại authenticator mới.
-- Bỏ kiểm tra ràng buộc giao thức.
-- Thay nguồn metadata hoặc cấu hình tin cậy.
-- Chấp nhận một luồng khôi phục khác.
-- Đổi mapping claim thành mức assurance.
-- Nới thời hạn phiên hoặc yêu cầu xác thực lại.
-- Cho đăng ký khóa mới từ ngữ cảnh không đủ căn cứ.
+- Permitting new authenticator types.
+- Dropping protocol binding checks.
+- Changing metadata sources or trust configurations.
+- Accepting a different recovery flow.
+- Altering claim-to-assurance-level mappings.
+- Relaxing session timeouts or reauthentication rules.
+- Allowing new key registration from an insufficiently substantiated context.
 
-Các thay đổi này cần owner, dấu vết và cách đánh giá tác động. Không nên để tên profile giữ nguyên trong khi nội dung đã không còn đáp ứng mức được công bố.
+These changes require owners, audit trails, and impact assessments. Profile names should not remain unchanged while their contents no longer satisfy the declared level.
 
-## 11. Ví dụ và cách suy luận
+## 11. Examples and Reasoning
 
-### 11.1. Token OTP phần cứng
+### 11.1. Hardware OTP Token
 
-Một người dùng có thiết bị cầm tay hiển thị mã một lần rồi nhập mã vào website.
+A user has a handheld device displaying a one-time code and types the code into a website.
 
-**Phân tích:** có phần cứng nhưng phải xem giao thức. Nếu mã có thể được nhập vào verifier giả và chuyển tiếp, không thể chỉ dựa vào thiết bị để kết luận đáp ứng yêu cầu chống giả mạo verifier của AAL3.
+**Analysis:** hardware exists, yet the protocol must be inspected. If the code can be entered into a fake verifier and relayed, one cannot rely solely on the device to conclude AAL3 verifier impersonation resistance is satisfied.
 
-### 11.2. Khóa bảo mật đăng ký nhưng đăng nhập bằng phương thức khác
+### 11.2. Security Key Enrolled, Logged In via Another Method
 
-Account có khóa bảo mật, nhưng phiên hiện tại được tạo bằng một phương thức dự phòng không đáp ứng profile đích.
+An account has a security key, yet the current session was created via a fallback method not meeting the target profile.
 
-**Phân tích:** chỉ ghi mức thực sự đạt được. Với thao tác yêu cầu AAL3, cần luồng phù hợp trước khi cấp quyền. Khả năng của account không thay thế sự kiện của phiên.
+**Analysis:** record only the level actually achieved. For operations requiring AAL3, an appropriate flow is needed before granting access. Account capability does not replace the session event.
 
-### 11.3. Passkey có mô hình đồng bộ khóa
+### 11.3. Passkey with a Key-Syncing Model
 
-Ứng dụng hỗ trợ một credential có thể được đồng bộ giữa thiết bị.
+An application supports a credential syncable across devices.
 
-**Phân tích:** cần đánh giá mô hình xuất, sao chép và bảo vệ khóa theo profile áp dụng. Không gán AAL3 chỉ vì giao diện gọi nó là passkey hoặc phương thức đó chống một số kiểu phishing.
+**Analysis:** key export, copying, and protection models must be evaluated against the applicable profile. Do not assign AAL3 merely because the UI calls it a passkey or it resists certain phishing types.
 
-Khả năng chống phishing và yêu cầu phần cứng/bảo vệ khóa là các thuộc tính phải được đáp ứng đồng thời khi mức đích yêu cầu.
+Phishing resistance and hardware/key-protection requirements are properties that must be satisfied concurrently when required by the target level.
 
-### 11.4. IdP phát token mới mà không có xác thực lại
+### 11.4. IdP Issues a New Token Without Reauthentication
 
-RP nhận token mới nhưng người dùng không thực hiện lại phương thức xác thực.
+The RP receives a new token, yet the user did not re-execute the authentication method.
 
-**Phân tích:** token mới có thể phản ánh một phiên đang có. RP không dùng thời điểm phát hành để giả định một sự kiện xác thực mới. Cần kiểm tra thời điểm, profile và điều kiện theo hợp đồng.
+**Analysis:** the new token may reflect an existing session. The RP must not use issuance time to assume a fresh authentication event. Timestamp, profile, and contract conditions must be verified.
 
-### 11.5. Khôi phục bằng một kênh yếu nhưng vẫn ghi AAL3
+### 11.5. Recovery via a Weak Channel Yet Retaining AAL3
 
-Người dùng mất khóa. Bộ phận hỗ trợ cho vào account bằng một bước xác nhận khác rồi giữ nhãn AAL3 cho phiên.
+A user loses a key. Support lets them into the account via another confirmation step and keeps the AAL3 label on the session.
 
-**Phân tích:** nhãn đã không phản ánh căn cứ thực tế. Cần quy trình khôi phục phù hợp và giới hạn quyền cho tới khi các yêu cầu của mức đích được đáp ứng lại.
+**Analysis:** the label no longer reflects the actual basis. Appropriate recovery procedures and permission restrictions are needed until target-level requirements are re-satisfied.
 
-### 11.6. AAL3 thành công nhưng không có quyền tài nguyên
+### 11.6. AAL3 Succeeds Without Resource Permissions
 
-Lan hoàn tất xác thực theo profile AAL3 nhưng yêu cầu thay quyền trong một tenant mà Lan không quản trị.
+Lan completes authentication under an AAL3 profile yet requests permission changes in a tenant she does not administer.
 
-**Phân tích:** từ chối theo authorization. Xác thực mạnh không tạo membership hoặc permission còn thiếu.
+**Analysis:** deny per authorization. Strong authentication does not create missing memberships or permissions.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Appropriate Design |
 |---|---|---|
-| Đếm số bước MFA để gán AAL3 | Bỏ qua đặc tính giao thức và authenticator | Đánh giá toàn bộ profile theo phiên bản |
-| Có phần cứng thì coi đủ | Nhầm OTP, lưu khóa và giao thức chống giả mạo | Xác minh từng đặc tính yêu cầu |
-| Có chữ ký thì coi mọi kết quả đáng tin | Chấp nhận bằng chứng sai giao dịch hoặc bên nhận | Kiểm tra ràng buộc giao thức đầy đủ |
-| Tin flag assurance từ client | Tự nâng mức xác thực | Tạo ngữ cảnh từ verifier đáng tin |
-| Khóa đã đăng ký thì mọi phiên là AAL3 | Gán sai phương thức thực tế | Ghi và dùng kết quả từng sự kiện |
-| Dùng token refresh như xác thực mới | Kéo dài độ mới không có căn cứ | Giữ thời điểm xác thực và chính sách reauthentication |
-| Luồng khôi phục yếu nhưng nhãn không đổi | Đường vòng chiếm account đặc quyền | Quản lý khôi phục theo yêu cầu mức đích |
-| Nhầm HSM ký token với authenticator người dùng | Gán assurance sai lớp | Phân biệt khóa IdP, credential người dùng và workload |
-| AAL3 thì tự cho quyền quản trị | Mất ranh giới authorization | Kiểm tra role, scope và tài nguyên riêng |
-| Thu hồi khóa nhưng bỏ qua phiên | Truy cập cũ tiếp tục | Thiết kế thu hồi trên các ngữ cảnh liên quan |
+| Counting MFA steps to assign AAL3 | Overlooks protocol and authenticator properties | Evaluate the entire profile per version |
+| Having hardware is enough | Confuses OTP, key storage, and impersonation-resistant protocols | Verify each required property |
+| Having a signature makes all results trustworthy | Accepts evidence for wrong transaction or recipient | Check full protocol bindings |
+| Trusting assurance flags from client | Self-elevates authentication level | Build context from trusted verifiers |
+| Key registered means every session is AAL3 | Assigns wrong actual method | Record and use per-event outcomes |
+| Treating token refresh as fresh auth | Extends freshness without basis | Maintain authentication timestamps and reauthentication policy |
+| Weak recovery flow without changing label | Bypass to take over privileged accounts | Manage recovery per target level requirements |
+| Confusing token-signing HSM with user authenticators | Assigns assurance at wrong layer | Separate IdP keys, user credentials, and workloads |
+| AAL3 grants admin permissions automatically | Breaks authorization boundaries | Check roles, scopes, and resources separately |
+| Revoking keys while ignoring sessions | Old access persists | Design revocation across related contexts |
 
-## 13. Các câu hỏi thiết kế cần trả lời được
+## 13. Design Questions You Must Be Able to Answer
 
-1. AAL3 được áp dụng theo chuẩn, phiên bản và profile nào?
-2. Authenticator cùng giao thức đáp ứng những đặc tính cụ thể nào?
-3. Khóa được tạo, bảo vệ, kích hoạt và có thể sao chép ra sao?
-4. Các yếu tố thực sự được kiểm tra là gì?
-5. Verifier chống giả mạo và sử dụng lại bằng chứng bằng cơ chế nào?
-6. Căn cứ về loại authenticator, kiểm định và vòng đời được quản lý từ đâu?
-7. Kết quả đạt được của từng lần xác thực được tạo và bảo vệ ra sao?
-8. Step-up có gắn đúng subject và còn đủ mới cho thao tác không?
-9. Đăng ký, thay thế và khôi phục có giữ đúng mức bảo đảm không?
-10. Thu hồi credential ảnh hưởng tới phiên và token trong bao lâu?
-11. Nếu dùng SSO, RP tin claim và profile nào, theo hợp đồng nào?
-12. Role, membership và quyền tài nguyên có được kiểm tra độc lập không?
+1. Under which standard, version, and profile is AAL3 applied?
+2. Which specific properties do the authenticator and protocol satisfy?
+3. How are keys generated, protected, activated, and whether they can be copied?
+4. What factors are actually verified?
+5. By which mechanisms does the verifier resist impersonation and evidence reuse?
+6. From where is evidence of authenticator type, validation, and lifecycle managed?
+7. How are achieved results of each authentication event generated and protected?
+8. Does step-up bind to the exact subject and remain fresh enough for the operation?
+9. Do registration, replacement, and recovery preserve the right assurance level?
+10. Within what timeframe does credential revocation impact sessions and tokens?
+11. If using SSO, which claims and profiles does the RP trust, under which contract?
+12. Are roles, memberships, and resource permissions verified independently?
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Trong phạm vi NIST SP 800-63-3 của bài, AAL3 đòi hỏi một tập đặc tính về xác thực mật mã, nhiều yếu tố, authenticator dựa trên phần cứng và khả năng chống giả mạo verifier, cùng các yêu cầu triển khai và vòng đời liên quan.
+Within the NIST SP 800-63-3 scope of this lesson, AAL3 demands a set of properties covering cryptographic authentication, multiple factors, hardware-based authenticators, and verifier impersonation resistance, along with corresponding deployment and lifecycle requirements.
 
-MFA, khóa phần cứng, passkey hoặc HSM không tự là chứng nhận AAL3. Mức đạt được phải dựa trên authenticator, giao thức, sự kiện xác thực, quy trình quản lý và profile thực sự được đáp ứng.
+MFA, hardware keys, passkeys, or HSMs are not by themselves AAL3 certifications. Achieved levels must rely on authenticators, protocols, authentication events, management workflows, and the profile actually satisfied.
 
-AAL3 không thay IAL, FAL hay authorization. Hệ thống vẫn cần bảo vệ phiên, khôi phục, kiểm tra độ mới, áp dụng ít quyền nhất và ghi nhận đủ căn cứ để giải thích ai đã xác thực bằng cách nào trước khi thực hiện thao tác.
+AAL3 does not replace IAL, FAL, or authorization. Systems still need session protection, recovery, freshness checks, least privilege, and sufficient basis recorded to explain who authenticated and how before executing operations.

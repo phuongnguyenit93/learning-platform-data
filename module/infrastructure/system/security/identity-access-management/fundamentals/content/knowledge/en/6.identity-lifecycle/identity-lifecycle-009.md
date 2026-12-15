@@ -1,135 +1,135 @@
 # Identity archival
 
-## 1. Lưu được lịch sử mà không giữ lại quyền truy cập
+## 1. Retaining history without keeping access permissions
 
-Một nhà thầu kết thúc hợp đồng với doanh nghiệp. Người này không còn được đăng nhập vào cổng dự án, nhưng các quyết định phê duyệt trước đây vẫn cần giải thích được: ai đã phê duyệt, với tư cách gì và vào thời điểm nào. Nếu xóa ngay mọi bản ghi, lịch sử có thể mất liên kết với chủ thể. Nếu giữ nguyên tài khoản cùng credential và nhóm quyền, tổ chức lại để lại đường truy cập không còn cần thiết.
+A contractor finishes a contract with an enterprise. They can no longer log into the project portal, yet past approval decisions still need to be explainable: who approved, in what capacity, and when. Deleting every record immediately breaks the link between history and subject. Keeping the account intact with credentials and permission groups leaves an unneeded access path open.
 
-**Identity archival** là việc đưa hồ sơ danh tính đã kết thúc sử dụng sang chế độ lưu trữ có kiểm soát, giữ những thông tin cần thiết cho mục đích đã xác định trong thời hạn phù hợp. Hồ sơ lưu trữ phục vụ việc tra cứu lịch sử, kiểm toán hoặc xử lý một yêu cầu có căn cứ; nó không tiếp tục là nguồn cấp quyền sử dụng dịch vụ.
+**Identity archival** is placing an identity profile whose active use has ended into controlled storage, retaining necessary information for defined purposes within an appropriate period. Archived records support historical lookup, auditing, or justified inquiries; they do not remain a source granting service access.
 
-Trong IAM, archival nằm trong vòng đời danh tính và có quan hệ với đóng tài khoản, thu hồi quyền, quản lý credential, lưu giữ dữ liệu và xóa dữ liệu. Các công việc này cần phối hợp nhưng có mục tiêu khác nhau. Chuyển một dòng dữ liệu sang bảng `archived_users` chưa chứng minh tài khoản đã mất quyền hoặc dữ liệu đã được quản lý đúng.
+In IAM, archival sits within the identity lifecycle and relates to account closure, permission revocation, credential management, data retention, and data erasure. These activities must coordinate yet serve distinct goals. Moving a row to an `archived_users` table does not prove the account lost permissions or that data is properly governed.
 
-Bài học dùng ví dụ doanh nghiệp có IdP, directory, cổng dự án và kho kiểm toán. Tên trạng thái, schema và quy trình là thiết kế minh họa, không phải một định nghĩa archival bắt buộc của mọi hệ thống.
+This lesson uses an enterprise example with an IdP, directory, project portal, and audit store. State names, schemas, and workflows are illustrative designs, not a mandatory archival definition across all systems.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lưu trữ danh tính với đình chỉ, thu hồi quyền, xóa và backup.
-2. Xác định dữ liệu cần giữ, dữ liệu phải loại bỏ và cách bảo toàn liên kết lịch sử.
-3. Thiết kế điều kiện chuyển hồ sơ sang lưu trữ mà không để lại đường truy cập hoạt động.
-4. Quản lý quyền đọc kho lưu trữ, thời hạn giữ và trường hợp tạm dừng xóa có căn cứ.
-5. Ngăn đồng bộ, JIT hoặc khôi phục backup làm sống lại tài khoản đã kết thúc.
+1. Distinguish identity archival from suspension, permission revocation, deletion, and backups.
+2. Identify data to retain, data to remove, and how to preserve historical links.
+3. Design conditions to move profiles to archival without leaving active access paths behind.
+4. Manage archive read access, retention periods, and justified deletion holds.
+5. Prevent sync, JIT, or backup restores from reviving closed accounts.
 
-## 2. Phân biệt archival với các thao tác gần nhau
+## 2. Distinguish archival from closely related operations
 
-| Thao tác | Mục tiêu chính | Điều không thể tự suy ra |
+| Operation | Primary goal | What cannot be inferred |
 | --- | --- | --- |
-| Suspend hoặc disable | Tạm chặn việc sử dụng theo chính sách | Chưa chắc mọi phiên, token và tài khoản đích đã mất hiệu lực |
-| Deprovision | Loại bỏ hoặc chấm dứt các tài khoản, quan hệ và quyền không còn cần | Chưa tự xác định dữ liệu lịch sử nào phải giữ và đến khi nào |
-| Close hoặc terminate | Kết thúc quan hệ sử dụng tài khoản theo quy trình | Chưa đồng nghĩa mọi bản sao dữ liệu đã được xóa |
-| Archive | Giữ hồ sơ lịch sử cần thiết trong chế độ lưu trữ có kiểm soát | Không tạo quyền đăng nhập và không có nghĩa giữ vĩnh viễn |
-| Delete hoặc purge | Loại bỏ dữ liệu hoặc tài nguyên trong phạm vi đã xác định | Một kết quả API thành công chưa chứng minh xóa hết backup và bản sao ngoài phạm vi |
-| Backup | Có bản sao phục vụ khôi phục sau sự cố | Không thay thế hệ thống tra cứu lịch sử, retention hoặc kiểm soát quyền |
-| Pseudonymize | Giảm khả năng nhận diện trực tiếp bằng mã hoặc tham chiếu thay thế | Không tự làm dữ liệu trở thành vô danh nếu vẫn có thể liên kết lại |
+| Suspend or disable | Temporarily block usage per policy | Sessions, tokens, and target accounts are necessarily invalidated |
+| Deprovision | Remove or end unneeded accounts, relationships, and permissions | Which historical data must be kept and until when |
+| Close or terminate | End account usage relationship per workflow | All data copies have been erased |
+| Archive | Keep necessary historical records in controlled archival mode | Does not create login rights and does not mean permanent retention |
+| Delete or purge | Remove data or resources within defined scope | An API success does not prove backups and out-of-scope copies are erased |
+| Backup | Hold copies for disaster recovery | Does not replace historical lookup, retention, or access control systems |
+| Pseudonymize | Reduce direct identifiability via replacement codes or references | Does not make data anonymous if still linkable |
 
-NIST SP 800-63A-4 gắn việc xử lý thông tin sau khi kết thúc subscriber account với yêu cầu lưu giữ và hủy bỏ đã được tài liệu hóa. Vì vậy, đóng tài khoản không phải căn cứ mặc định để giữ mọi thông tin vô thời hạn. [NIST: Subscriber Account Suspension or Termination](https://pages.nist.gov/800-63-4/sp800-63a/accounts/#subscriber-account-suspension-or-termination).
+NIST SP 800-63A-4 ties handling post-termination subscriber account information to documented retention and disposal requirements. Thus, closing an account is not a default basis for keeping all information indefinitely. [NIST: Subscriber Account Suspension or Termination](https://pages.nist.gov/800-63-4/sp800-63a/accounts/#subscriber-account-suspension-or-termination).
 
-Một tài khoản bị khóa vì nghi ngờ xâm phạm có thể vẫn đang trong quan hệ sử dụng hợp lệ. Trường hợp đó không nên tự được diễn giải thành đã hoàn tất lưu trữ danh tính. Ngược lại, một hồ sơ đã archival không nên được mở lại chỉ vì người dùng hoàn tất một luồng reset mật khẩu.
+An account locked due to suspected compromise may still be in a valid usage relationship. That case should not automatically be interpreted as completed identity archival. Conversely, an archived profile must not reopen simply because someone completed a password reset flow.
 
-## 3. Xác định đúng phạm vi kết thúc
+## 3. Define the exact closure scope
 
-Một người có thể có nhiều quan hệ trong cùng tổ chức: nhân viên, đại diện một đối tác, thành viên dự án hoặc quản trị viên riêng. Kết thúc một quan hệ không luôn đồng nghĩa kết thúc mọi danh tính và tài khoản của người đó.
+One person may have multiple relationships in the same organization: employee, partner representative, project member, or separate administrator. Ending one relationship does not always mean ending all identities and accounts of that person.
 
-Với ví dụ nhà thầu, cần xác định:
+For the contractor example, establish:
 
-- Hợp đồng và membership dự án nào đã kết thúc.
-- Có quan hệ độc lập nào còn hiệu lực trong tenant không.
-- Những tài khoản nào thuộc phạm vi phải đóng.
-- Tài khoản quản trị hoặc quyền đặc biệt nào đi kèm quan hệ đã kết thúc.
-- Tài sản, công việc và phê duyệt đang chờ nào cần chuyển người chịu trách nhiệm.
-- Dữ liệu lịch sử nào cần giữ và nằm trong hệ thống nào.
+- Which contract and project memberships have ended.
+- Whether independent relationships remain valid in the tenant.
+- Which accounts belong in closure scope.
+- Which admin accounts or special privileges accompanied the ended relationship.
+- Which assets, tasks, and pending approvals need ownership transfer.
+- Which historical data must be kept and in which systems.
 
-Không dùng email làm căn cứ duy nhất để gom mọi tài khoản vào cùng một lần archival. Cần dựa vào định danh và mapping đã được quản lý, trong đúng tenant và miền tin cậy.
+Do not use email as the sole basis to sweep every account into one archival pass. Rely on managed identifiers and mappings within the right tenant and trust domain.
 
-Một workload cũng cần phân biệt với người từng tạo nó. Khi người sở hữu nghỉ việc, có thể phải chuyển trách nhiệm của service account còn cần thiết, thay credential liên quan hoặc chấm dứt workload đã hết mục đích. Không tự xóa một dịch vụ sản xuất chỉ vì tên người tạo có trong sự kiện kết thúc hợp đồng.
+Workloads must also be distinguished from the person who created them. When an owner leaves, still-needed service accounts may require ownership transfer, rotating related credentials, or closing out-of-purpose workloads. Never delete a production service just because its creator's name appeared in a contract termination event.
 
-Phạm vi rõ giúp tránh hai lỗi đối nghịch: bỏ sót tài khoản phải đóng và đóng nhầm một quan hệ vẫn hợp lệ.
+Clear scope prevents two opposite mistakes: missing accounts that must close, and erroneously closing a relationship that remains valid.
 
-## 4. Điều kiện để archival không để lại đường truy cập
+## 4. Conditions so archival leaves no active access path
 
-### 4.1. Thu hồi quyền là công việc phải có hiệu lực thực tế
+### 4.1. Permission revocation must take real effect
 
-Việc chặn truy cập cần bắt đầu theo thời điểm kết thúc hoặc quy trình xử lý rủi ro, không chờ kho lưu trữ hoàn tất. Khi cần giữ bằng chứng về quyền trước khi thu hồi, có thể ghi nhận trạng thái và sự kiện trong quy trình, nhưng không vì chờ xuất hồ sơ mà kéo dài quyền của người đã hết thẩm quyền.
+Access blocking must begin at termination time or risk-response workflow trigger, without waiting for archival storage to finish. When pre-revocation permission evidence is needed, record states and events in the workflow rather than extending access for someone whose authority ended just to finish exporting a record.
 
-Trước khi đánh dấu một hồ sơ đã hoàn tất archival, thiết kế phải có căn cứ về các đường truy cập thuộc phạm vi cam kết:
+Before marking a profile archival-complete, designs must verify access paths within the committed scope:
 
-| Đường hoặc đối tượng | Điều cần kiểm tra |
+| Path or object | What to verify |
 | --- | --- |
-| Đăng nhập tại IdP và directory | Trạng thái chặn có hiệu lực, các đường đăng nhập khác đã được xét |
-| Tài khoản cục bộ ở ứng dụng | Không còn đường dùng mật khẩu cục bộ để bỏ qua SSO đã bị chặn |
-| Phiên ứng dụng | Phiên bị thu hồi hoặc không còn được chấp nhận theo cơ chế thực thi đã chọn |
-| Access token và refresh token | Phạm vi, khả năng thu hồi và cửa sổ còn hiệu lực được xử lý theo chính sách |
-| API key, personal access token, SSH key | Credential gắn với tài khoản đã được xử lý tại đúng hệ thống đích |
-| Membership và quyền trực tiếp | Vai trò, group, quyền cấp trực tiếp và quyền đặc biệt đã được đánh giá |
-| Recovery và lời mời đang chờ | Không còn token hoặc luồng có thể mở lại quyền ngoài ý muốn |
-| Grant và ủy quyền cho ứng dụng | Các quyền truy cập được ủy quyền còn tồn tại đã được xét riêng |
+| Login at IdP and directory | Blocking state effective, alternative login paths reviewed |
+| Local accounts in applications | No local password path left to bypass blocked SSO |
+| Application sessions | Sessions revoked or no longer accepted per chosen enforcement mechanism |
+| Access tokens and refresh tokens | Scope, revocation capability, and validity windows handled per policy |
+| API keys, personal access tokens, SSH keys | Credentials attached to account handled at exact target systems |
+| Memberships and direct permissions | Roles, groups, direct grants, and special rights evaluated |
+| Pending recovery and invitations | No tokens or flows left capable of unexpectedly reopening access |
+| App grants and delegations | Existing delegated access permissions reviewed separately |
 
-Một JWT đã phát không tự thay đổi khi hồ sơ chuyển sang `ARCHIVED`. Xóa cookie ở một trình duyệt không đồng nghĩa token ở mọi thiết bị đã vô hiệu. Cơ chế thực thi có thể cần kiểm tra trạng thái hiện hành, thu hồi grant hoặc giới hạn thời gian token; lựa chọn phụ thuộc kiến trúc và yêu cầu độ trễ.
+An issued JWT does not alter itself when a profile becomes `ARCHIVED`. Clearing cookies in one browser does not invalidate tokens across devices. Enforcement may need current status checks, grant revocation, or token lifetime caps; choices depend on architecture and latency requirements.
 
-### 4.2. Lưu bằng chứng đóng quyền, không lưu quyền còn dùng được
+### 4.2. Store closure evidence, not still-usable entitlements
 
-Kho lưu trữ có thể giữ sự kiện rằng một vai trò từng được cấp và đã thu hồi, nếu có mục đích phù hợp. Nó không nên giữ một cấu hình membership có thể được đồng bộ ngược như trạng thái mong muốn đang hoạt động.
+The archive may store events stating a role was once granted and revoked, if an appropriate purpose exists. It must not store a membership configuration that could sync back as an active desired state.
 
-Tương tự, có thể giữ mã tham chiếu hoặc sự kiện thu hồi credential phục vụ kiểm toán. Không sao chép mật khẩu, seed OTP, recovery code, private key hoặc token còn dùng được vào gói archive chỉ để có “bản đầy đủ”.
+Similarly, credential reference IDs or revocation events can be kept for auditing. Never copy passwords, OTP seeds, recovery codes, private keys, or still-usable tokens into archive packages just to have a "complete copy."
 
-Nếu một hệ thống đích chưa xử lý xong, hồ sơ có thể được chuẩn bị lưu trữ và dữ liệu được bảo vệ, nhưng trạng thái hoàn tất phải phản ánh phần còn thiếu. Không đổi nhãn sang “đã archive an toàn” chỉ để đóng ticket trong khi một quyền quan trọng chưa được xác nhận hết hiệu lực.
+If a target system has not finished processing, the profile can be staged for archival and data protected, while completion status reflects missing items. Never flip a label to "safely archived" just to close a ticket while a critical permission remains unverified as ended.
 
-## 5. Chọn dữ liệu giữ lại theo mục đích
+## 5. Select retained data by purpose
 
-Nguyên tắc thực hành là xác định câu hỏi lịch sử cần trả lời, rồi chọn dữ liệu tối thiểu hỗ trợ câu trả lời đó. Không bắt đầu bằng việc sao chép toàn bộ bảng người dùng cùng mọi bảng liên quan.
+Practical guidance is to identify which historical questions need answering, then select minimal data supporting those answers. Never start by copying the entire users table and every joined table.
 
-| Nhóm dữ liệu | Cách cân nhắc trong hồ sơ lưu trữ | Lưu ý |
+| Data category | Considerations in archived profile | Notes |
 | --- | --- | --- |
-| Định danh nội bộ và phạm vi | Giữ tham chiếu đủ để liên kết sự kiện trong phạm vi cần thiết | Không dùng lại mã cho một chủ thể khác |
-| Thông tin kết thúc | Giữ thời điểm, nguồn quyết định, phạm vi và mã lý do phù hợp | Hạn chế chi tiết nhạy cảm không phục vụ mục đích tra cứu |
-| Lịch sử quyền | Giữ sự kiện hoặc bản tổng hợp có căn cứ về quyền đã từng tồn tại | Tách khỏi cấu hình cấp quyền đang hoạt động |
-| Mapping hệ thống đích | Giữ phần cần cho đối soát hoặc giải thích lịch sử | Xác định thời hạn, quyền đọc và cách loại bỏ khi không còn cần |
-| Thông tin cá nhân | Chỉ giữ thuộc tính thật sự cần với căn cứ và thời hạn đã xác định | Tên, email hoặc số định danh không mặc định phải đi cùng mọi sự kiện |
-| Bằng chứng proofing | Quản lý theo chính sách riêng của loại bằng chứng | Không mặc định sao chép ảnh giấy tờ hoặc sinh trắc học sang archive |
-| Credential và bí mật | Thu hồi và loại bỏ theo quy trình tương ứng | Không giữ bí mật để thuận tiện mở lại tài khoản |
-| Tài liệu nghiệp vụ | Xử lý theo quyền sở hữu và retention của hệ thống nghiệp vụ | Archive danh tính không tự xóa hợp đồng, hóa đơn hoặc thiết kế dự án |
+| Internal identifier and scope | Keep sufficient reference to link events within needed scope | Never reuse ID for another subject |
+| Termination details | Keep timestamp, decision source, scope, and appropriate reason code | Limit sensitive details not serving lookup purposes |
+| Permission history | Keep authoritative events or summaries of past permissions | Separate from active entitlement provisioning configs |
+| Target system mappings | Keep items needed for reconciliation or explaining history | Define retention, read permissions, and disposal when no longer needed |
+| Personal info | Keep only attributes truly needed with defined basis and period | Name, email, or ID numbers need not accompany every event by default |
+| Proofing evidence | Manage per specific evidence policy | Never copy ID photos or biometrics to archive by default |
+| Credentials and secrets | Revoke and purge per matching workflow | Never keep secrets for convenient account reopening |
+| Business documents | Handle per ownership and retention of business systems | Archiving an identity does not erase contracts, invoices, or project designs |
 
-Ví dụ, để biết ai phê duyệt bản thiết kế, có thể cần tham chiếu chủ thể, thời điểm, vai trò tại lúc phê duyệt và sự kiện phê duyệt. Không nhất thiết cần ảnh giấy tờ nhận dạng hoặc danh sách mọi số điện thoại người đó từng sử dụng.
+For instance, knowing who approved a design document may require the subject reference, timestamp, role at approval time, and approval event. It does not necessarily require ID document photos or a list of every phone number the person ever used.
 
-Dữ liệu ở một kho khác không mất trách nhiệm quản lý chỉ vì không nằm trong archive. Nếu bằng chứng proofing, mailbox hoặc nhật ký ứng dụng có chính sách lưu riêng, hồ sơ điều phối cần biết hệ thống nào chịu trách nhiệm, thay vì tuyên bố một gói archive đã bao phủ mọi dữ liệu về người dùng.
+Data in other stores does not lose governance responsibility just because it sits outside the archive. If proofing evidence, mailboxes, or application logs carry separate retention policies, orchestration records must know which system is responsible rather than claiming one archive package covers all user data.
 
-## 6. Bảo toàn lịch sử mà không gán nhầm cho người mới
+## 6. Preserve history without misattributing to new users
 
-### 6.1. Định danh lịch sử không được tái gán
+### 6.1. Historical identifiers must not be reassigned
 
-Một sự kiện cũ cần tiếp tục tham chiếu đúng chủ thể trong phạm vi của nó. Nếu mã người dùng cũ được cấp lại cho người mới, báo cáo có thể hiển thị người mới như người đã thực hiện các hành động trước đây.
+Past events must keep referencing the exact subject within their scope. If an old user ID is reassigned to a new hire, reports may display the new person as having performed past actions.
 
-Trong SCIM, RFC 7643 quy định `id` của resource là định danh ổn định và không được tái gán. Cần phân biệt điều đó với username hoặc email có thể chịu chính sách sử dụng lại khác. [RFC 7643: Common Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+In SCIM, RFC 7643 specifies resource `id` as a stable identifier that must not be reassigned. Distinguish that from usernames or emails, which may be subject to different reuse policies. [RFC 7643: Common Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-Quy tắc không tái gán định danh không đồng nghĩa phải giữ toàn bộ hồ sơ cá nhân mãi mãi. Có thể thiết kế mã không tái sử dụng cùng dữ liệu liên kết tối thiểu, và quản lý riêng việc giữ hoặc loại bỏ thuộc tính nhận diện theo mục đích.
+The non-reassignment rule does not mean keeping entire personal profiles forever. Non-reusable IDs can be maintained alongside minimal linking data while separately managing retention or removal of identifying attributes by purpose.
 
-### 6.2. Nhãn hiển thị lịch sử cần có phạm vi
+### 6.2. Historical display labels need scope
 
-Nếu báo cáo luôn tra tên hiện tại để hiển thị mọi sự kiện quá khứ, đổi tên hoặc xóa hồ sơ có thể làm báo cáo khó hiểu. Một thiết kế có thể giữ nhãn lịch sử cần thiết tại sự kiện hoặc dùng dịch vụ tra cứu lịch sử có quyền kiểm soát.
+If reports always look up current names to display all past events, name changes or profile deletions can make reports confusing. A design can capture necessary historical labels at event time or use an access-controlled historical lookup service.
 
-Tuy nhiên, một nhãn lịch sử vẫn có thể là dữ liệu cá nhân. Cần quyết định báo cáo nào thật sự cần tên và báo cáo nào chỉ cần mã chủ thể hoặc nhãn “tài khoản đã kết thúc”. Không sao chép tên và email đầy đủ vào mọi hệ thống chỉ để thuận tiện hiển thị.
+However, a historical label can still be personal data. Decide which reports genuinely need names and which need only a subject ID or a "closed account" label. Never copy full names and emails into every system merely for display convenience.
 
-Khi sửa một sai sót trong hồ sơ lưu trữ, giữ được dấu vết của việc sửa và lý do. Không lặng lẽ thay đổi tác giả của một sự kiện cũ để khớp người đang giữ cùng username hiện tại.
+When correcting an error in an archived record, preserve a trail of the correction and reason. Never silently alter the author of a past event to match whoever currently holds the same username.
 
-### 6.3. Pseudonymization không tự là anonymization
+### 6.3. Pseudonymization is not anonymization
 
-Nếu archive dùng mã thay thế nhưng còn một bảng ánh xạ có thể nhận diện lại người, dữ liệu vẫn có khả năng liên kết. Bảng ánh xạ cần quyền truy cập và vòng đời riêng.
+If an archive uses replacement codes yet a mapping table remains capable of re-identifying individuals, the data remains linkable. Mapping tables require dedicated access controls and lifecycles.
 
-Băm email hoặc số định danh không tự bảo đảm vô danh. Giá trị có thể đoán được hoặc được dùng giống nhau ở nhiều nơi vẫn tạo khả năng tra cứu và tương quan. Chọn biện pháp dựa trên mục tiêu giảm liên kết thực tế, không chỉ đổi tên cột thành `anonymous_id`.
+Hashing emails or ID numbers does not guarantee anonymity. Guessable values or values reused identically across systems still allow lookup and correlation. Choose measures based on actual linkability-reduction goals rather than merely renaming a column to `anonymous_id`.
 
-## 7. Thiết kế hồ sơ archive và dấu chặn ở hệ thống vận hành
+## 7. Designing archive records and operational blocking markers
 
-Không phải mọi hệ thống đều cần kho lưu trữ tách biệt. Tuy nhiên, cần tách về ý nghĩa giữa bản ghi phục vụ lịch sử và bản ghi có thể tham gia xác thực hoặc authorization.
+Not every system needs a physically separate archival store. However, semantically separate records serving history from records able to participate in authentication or authorization.
 
-Một cấu trúc minh họa bằng dữ liệu giả định:
+An illustrative structure using hypothetical data:
 
 ```json
 {
@@ -155,46 +155,46 @@ Một cấu trúc minh họa bằng dữ liệu giả định:
 }
 ```
 
-Đây là schema ứng dụng tự định nghĩa. Hệ thống thật còn cần thời điểm, người hoặc dịch vụ thực hiện, trạng thái từng đích, quy tắc tính hạn và thông tin kiểm tra toàn vẹn phù hợp. `accessState` là kết quả theo dõi; việc chặn thật vẫn phải được thực thi tại các điểm truy cập.
+This is a self-defined application schema. Real systems also need timestamps, acting person or service, per-target status, expiration rules, and appropriate integrity checks. `accessState` is a tracking result; actual blocking must still be enforced at access points.
 
-Một **tombstone** là bản ghi tối thiểu cho biết tài nguyên hoặc quan hệ đã kết thúc, cùng thông tin cần để xử lý tham chiếu và tác vụ đến muộn. Nó không phải bản sao hồ sơ đầy đủ và cũng cần chính sách dữ liệu phù hợp.
+A **tombstone** is a minimal record indicating a resource or relationship ended, alongside info needed to handle references and late tasks. It is not a full profile copy and still needs an appropriate data policy.
 
-Tombstone có thể giúp hệ thống từ chối một lệnh cập nhật cũ muốn đặt tài khoản trở lại hoạt động. Phải có mã thực thi quy tắc đó; sự tồn tại của một cột `archived_at` không tự ngăn các connector ghi đè trạng thái.
+Tombstones help reject stale update commands trying to set an account back to active. Code must enforce that rule; the mere presence of an `archived_at` column does not prevent connectors from overwriting state.
 
-## 8. Quy trình chuyển sang lưu trữ
+## 8. Archival transition workflow
 
 ```mermaid
 flowchart TD
-    A["Có quyết định kết thúc trong phạm vi đã xác định"] --> B["Chặn truy cập và xử lý các quyền liên quan"]
-    B --> C["Ghi nhận kết quả từng hệ thống và phần còn thiếu"]
-    C --> D["Chọn dữ liệu lịch sử theo mục đích và retention"]
-    D --> E["Tạo gói archive cùng manifest và tham chiếu"]
-    E --> F["Kiểm tra tính đầy đủ, toàn vẹn và khả năng đọc"]
-    F --> G{"Đủ điều kiện đóng quy trình?"}
-    G -->|"Chưa"| H["Giữ trạng thái chờ và xử lý phần thiếu"]
-    G -->|"Có"| I["Chốt archive và dấu chặn tại hệ thống vận hành"]
-    I --> J["Giảm hoặc loại bỏ dữ liệu vận hành theo kế hoạch"]
-    J --> K["Theo dõi truy cập, thời hạn và hold"]
-    K --> L["Xử lý dữ liệu khi đủ điều kiện kết thúc lưu giữ"]
+    A["Closure decision within defined scope"] --> B["Block access and handle related permissions"]
+    B --> C["Record per-system results and missing items"]
+    C --> D["Select historical data by purpose and retention"]
+    D --> E["Create archive package with manifest and references"]
+    E --> F["Verify completeness, integrity, and readability"]
+    F --> G{"Eligible to close workflow?"}
+    G -->|"No"| H["Hold pending state and resolve gaps"]
+    G -->|"Yes"| I["Seal archive and blocking markers in operational systems"]
+    I --> J["Minimize or purge operational data per plan"]
+    J --> K["Monitor access, expiration, and holds"]
+    K --> L["Dispose data once retention end criteria met"]
 ```
 
-### 8.1. Chốt một phạm vi và phiên bản có thể giải thích
+### 8.1. Lock down an explainable scope and version
 
-Gói archive cần biết nó phản ánh danh tính, quan hệ và thời điểm nào. Nếu quá trình kéo dài, có thể phát sinh thêm sự kiện thu hồi hoặc phát hiện tài khoản bị bỏ sót. Các sự kiện đó cần được bổ sung theo cơ chế có phiên bản, không làm mất ý nghĩa của bản ghi trước.
+An archive package must know which identity, relationship, and point in time it reflects. If the workflow spans a longer duration, additional revocation events or missed accounts may emerge. Append them using a versioned mechanism without invalidating the meaning of earlier records.
 
-Manifest có thể mô tả các phần được giữ, nguồn xuất, mã tham chiếu, phiên bản và kết quả kiểm tra. Không đưa bí mật vào manifest. Một dấu băm giúp phát hiện thay đổi khi có căn cứ đối chiếu đáng tin, nhưng dấu băm tự nó không chứng minh nguồn dữ liệu là đúng hoặc người xuất có thẩm quyền.
+A manifest can describe retained items, export source, reference IDs, versions, and check results. Never put secrets into manifests. A hash helps detect tampering when backed by a trusted comparison reference, yet a hash alone does not prove the data source was right or the exporter held authority.
 
-### 8.2. Không xóa nguồn trước khi kiểm tra bản lưu
+### 8.2. Do not delete source before verifying the archive
 
-Nếu quyết định di chuyển dữ liệu thay vì chỉ đánh dấu trạng thái, cần kiểm tra gói lưu trữ có đủ nội dung dự kiến và có thể đọc bằng công cụ được duy trì. Tệp có kích thước khác 0 chưa chứng minh đủ trường, đủ sự kiện hoặc có khóa giải mã dùng được.
+If opting to move data instead of only flagging state, verify the archive package contains expected contents and is readable using maintained tools. A non-zero file size does not prove all fields, events, or working decryption keys are present.
 
-Sau khi archive được chấp nhận, việc giảm dữ liệu trong hệ thống vận hành thực hiện theo kế hoạch riêng. Không xóa hàng loạt mọi quan hệ tham chiếu mà chưa xét ràng buộc dữ liệu nghiệp vụ.
+Once the archive is accepted, operational data minimization runs under its own plan. Never cascade-delete relational references without evaluating business data constraints.
 
-### 8.3. Xử lý tác vụ lặp và trạng thái thay đổi
+### 8.3. Handle duplicate tasks and state changes
 
-Giao dịch nội bộ có thể lưu quyết định archive, manifest đã chấp nhận, trạng thái tối thiểu và ý định đồng bộ. Các thao tác bên ngoài cần có cơ chế retry và đối soát; không giả định cả directory, object storage và mọi ứng dụng cùng một giao dịch.
+Local transactions can persist the archive decision, accepted manifest, minimal state, and sync intents. External operations require retries, idempotency, and reconciliation; never assume directory, object storage, and applications share one transaction.
 
-Mã giả minh họa bước chốt hồ sơ:
+Illustrative pseudocode for sealing the profile:
 
 ```text
 finalizeArchive(actor, tenant, request):
@@ -220,141 +220,141 @@ finalizeArchive(actor, tenant, request):
     return archiveResultWithTrackedFollowUp
 ```
 
-Mã giả không thực hiện xóa trực tiếp. Mỗi tác vụ cleanup phải kiểm tra lại chính sách và điều kiện hiện hành, đặc biệt khi xuất hiện yêu cầu giữ dữ liệu hoặc thay đổi phạm vi. Hoàn tất bước chốt không thay thế bằng chứng các tác vụ sau đã thực hiện.
+The pseudocode does not execute deletion directly. Each cleanup task must re-check current policy and conditions, especially if legal/data holds appear or scope changes. Completing the seal step does not replace evidence that subsequent tasks finished.
 
-## 9. Bảo vệ kho lưu trữ theo nguyên tắc ít quyền nhất
+## 9. Protecting the archive store by least privilege
 
-### 9.1. Đọc archive là một quyền riêng
+### 9.1. Reading the archive is a separate permission
 
-Nhân viên hỗ trợ có thể cần biết tài khoản đã kết thúc mà không cần xem toàn bộ lịch sử hoặc thông tin cá nhân. Người kiểm toán có thể cần một số sự kiện của một tenant và một vụ việc, không cần quyền tìm kiếm mọi hồ sơ.
+Support staff may need to know an account is closed without viewing full history or personal details. Auditors may need specific events of one tenant and case, without searching every profile.
 
-Có thể kết hợp RBAC với ABAC để giới hạn theo vai trò, tenant, mục đích, vụ việc và thời gian. Quyền đọc, xuất, giải mã, sửa chính sách retention và thực hiện purge nên được phân biệt theo trách nhiệm và mức rủi ro.
+RBAC and ABAC can combine to restrict by role, tenant, purpose, case, and time. Rights to read, export, decrypt, modify retention policies, and execute purges should be separated by accountability and risk.
 
-Một service account ghi archive không mặc nhiên cần quyền mở lại tài khoản. Một dịch vụ cấp quyền đăng nhập cũng không mặc nhiên cần quyền đọc giấy tờ hoặc dữ liệu trong kho lịch sử.
+A service account writing archives does not implicitly need permission to reopen accounts. A login authorization service also does not implicitly need permission to read documents or data inside historical storage.
 
-Mọi truy cập có ý nghĩa cần được ghi nhận phù hợp: ai đọc hoặc xuất, phạm vi nào, vì mục đích gì và kết quả ra sao. Link tải gói archive cần kiểm soát người nhận và hiệu lực; không dùng một URL chia sẻ lâu dài làm cơ chế phân quyền duy nhất.
+Meaningful access should be appropriately logged: who read or exported, which scope, for what purpose, and what outcome. Archive download links must control recipients and lifetime; never use a long-lived shared link as the sole access control mechanism.
 
-### 9.2. Giữ tính bí mật, toàn vẹn và khả năng sử dụng
+### 9.2. Preserve confidentiality, integrity, and usability
 
-Dữ liệu cần được bảo vệ khi truyền và khi lưu, với quản lý khóa và quyền giải mã tương ứng. Nếu kho dùng cơ chế bất biến hoặc chống sửa đổi, vẫn phải quản lý người có quyền cấu hình, thời hạn và các bản xuất ngoài kho.
+Data must be protected in transit and at rest with appropriate key management and decryption rights. If the store uses immutability or WORM/tamper-resistance, still govern who holds configuration rights, durations, and external exports.
 
-Tính bất biến không tự giải quyết quyền riêng tư. Một cấu hình giữ không thể sửa trong thời gian quá dài có thể khiến tổ chức không thực hiện được chính sách hủy đã chọn. Cần thiết kế đơn vị dữ liệu và thời hạn trước khi áp dụng cơ chế khóa lưu giữ.
+Immutability does not automatically solve privacy. Locking data against modification for too long can prevent executing chosen disposal policies. Design data units and retention lifetimes before applying retention locks.
 
-OWASP khuyến nghị hạn chế dữ liệu nhạy cảm trong log, bảo vệ quyền truy cập và kiểm soát vòng đời các bản sao. Áp dụng cùng cách suy nghĩ khi chọn phần nhật ký đưa vào hồ sơ archive: giữ căn cứ cần thiết mà không biến kho thành nơi tập trung bí mật. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP recommends minimizing sensitive data in logs, protecting access permissions, and governing copy lifecycles. Apply the same mindset when selecting log slices for archive records: retain needed evidence without turning the store into a concentration of secrets. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Kho lưu trữ cũng cần khả năng đọc về sau: định dạng, schema, khóa và công cụ tra cứu phải được quản lý. Một gói dữ liệu còn tồn tại nhưng không thể giải mã hoặc diễn giải không đáp ứng mục đích kiểm toán.
+Archives must also remain readable later: formats, schemas, keys, and lookup tools must be maintained. A surviving package that cannot be decrypted or parsed fails audit purposes.
 
-## 10. Thời hạn lưu và yêu cầu giữ dữ liệu có căn cứ
+## 10. Retention periods and justified hold requirements
 
-### 10.1. Đặt retention theo từng loại dữ liệu
+### 10.1. Set retention per data category
 
-Không có một thời hạn chung phù hợp cho mọi hồ sơ IAM. Chính sách phải dựa trên mục đích sử dụng và các yêu cầu áp dụng cho tổ chức, loại dữ liệu và hệ thống. Bài học không đặt số ngày hoặc năm cố định cho ví dụ.
+No single retention period fits all IAM records. Policies must reflect usage purpose and requirements applicable to the organization, data category, and system. This lesson avoids prescribing fixed day or year counts for examples.
 
-Một kế hoạch retention nên xác định:
+A retention plan should define:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Element | Questions to answer |
 | --- | --- |
-| Loại dữ liệu | Thông tin đóng tài khoản, lịch sử quyền, log hay bằng chứng proofing? |
-| Mục đích và căn cứ | Giữ để giải quyết nhu cầu cụ thể nào, ai chịu trách nhiệm xác nhận? |
-| Mốc tính thời hạn | Từ lúc quan hệ kết thúc, lúc phát sinh sự kiện hay mốc nghiệp vụ khác? |
-| Thời hạn và lần xem xét | Khi nào đủ điều kiện loại bỏ, khi nào cần đánh giá lại? |
-| Phạm vi bản sao | Kho chính, bản xuất, chỉ mục, cache, backup và hệ thống ngoài nào có liên quan? |
-| Cách kết thúc lưu giữ | Xóa, giảm trường, loại bỏ mapping hay biện pháp được chấp nhận khác? |
-| Bằng chứng thực hiện | Hệ thống lưu kết quả và phần chưa hoàn tất bằng cách nào? |
+| Data category | Account closure info, permission history, logs, or proofing evidence? |
+| Purpose and basis | Retained to serve what concrete need, and who is accountable for confirming it? |
+| Retention start trigger | From relationship end, event timestamp, or another business milestone? |
+| Duration and review | When is it eligible for removal, and when must it be re-evaluated? |
+| Copy scope | Which primary stores, exports, indices, caches, backups, and external systems apply? |
+| Disposal method | Deletion, field minimization, mapping removal, or another accepted measure? |
+| Execution evidence | How does the system store results and unfinished items? |
 
-Hai loại dữ liệu trong cùng hồ sơ có thể có thời hạn khác nhau. Không nên giữ ảnh giấy tờ chỉ vì một sự kiện kiểm toán còn cần tồn tại lâu hơn.
+Two categories in the same profile can have different periods. Never keep ID document photos just because an audit event needs to survive longer.
 
-OWASP nhấn mạnh việc xử lý thời hạn phải tính cả log, dữ liệu tạm và các bản sao hoặc bản xuất. Điều này giúp tránh tình trạng kho chính đã xóa nhưng cùng dữ liệu vẫn còn trong một báo cáo tải xuống không được quản lý. [OWASP: Disposal of Logs](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#disposal-of-logs).
+OWASP emphasizes that retention disposal must account for logs, temporary data, and copies or exports. This avoids leaving the same data sitting in an unmanaged downloaded report after purging the primary store. [OWASP: Disposal of Logs](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#disposal-of-logs).
 
-### 10.2. Hold là một trạng thái riêng, không phải gia hạn mọi dữ liệu mãi mãi
+### 10.2. Holds are a distinct state, not forever-retention for everything
 
-Một yêu cầu giữ dữ liệu có thẩm quyền, thường được gọi là hold, có thể tạm ngăn việc loại bỏ một phạm vi dữ liệu để phục vụ vụ việc hoặc nghĩa vụ cụ thể. Quy trình cần ghi người có thẩm quyền, phạm vi, lý do, thời điểm và điều kiện xem xét hoặc kết thúc.
+An authoritative data-retention demand, commonly called a hold, can temporarily pause disposal of a scoped set of data for a specific case or obligation. The workflow must record the authorizing party, scope, reason, timestamp, and review or termination conditions.
 
-Không diễn giải hold của một vụ việc thành quyền giữ mọi dữ liệu về người đó hoặc mọi tenant. Dữ liệu ngoài phạm vi vẫn được quản lý theo chính sách tương ứng. Hold cũng không khôi phục quyền đăng nhập của chủ thể.
+Never interpret a hold for one case as license to retain all data on that person or across all tenants. Out-of-scope data continues under its matching policy. Holds also never restore the subject's login rights.
 
-Khi hold kết thúc, tính lại điều kiện retention theo quy tắc được phê duyệt. Không tự bắt đầu lại toàn bộ thời hạn chỉ vì có thao tác cập nhật trạng thái, trừ khi chính sách có căn cứ quy định như vậy.
+When a hold ends, recompute retention eligibility per approved rules. Never automatically restart the entire retention clock merely due to a status update unless policy explicitly requires it on solid grounds.
 
-Nhóm IAM thực thi các quyết định giữ và loại bỏ trong phạm vi hệ thống; người chịu trách nhiệm về yêu cầu áp dụng phải xác nhận căn cứ. Không để một cờ tùy ý do người dùng cuối gửi lên vô hiệu hóa quy trình xóa vô thời hạn.
+The IAM team enforces hold and disposal decisions within systems; parties accountable for the underlying request must verify its basis. Never allow an arbitrary flag submitted by an end user to disable deletion indefinitely.
 
-## 11. Kết thúc lưu giữ và quản lý bản sao
+## 11. End of retention and copy management
 
-Đến hạn không có nghĩa có thể xóa ngay mà không kiểm tra. Trước khi loại bỏ, cần xác nhận đúng loại dữ liệu, chính sách hiện hành, các hold còn hiệu lực, quyền của tác vụ và phạm vi phải xử lý.
+Reaching expiration does not mean deleting immediately without checks. Before disposal, confirm data category, current policy, active holds, job authorization, and processing scope.
 
-Điều kiện phải được kiểm tra gần thời điểm thực hiện. Nếu có hold mới trong lúc tác vụ đang chạy, cần cơ chế phối hợp để chặn các bước tiếp theo theo phạm vi và ghi lại phần đã xử lý. Một kiểm tra boolean ở đầu tác vụ kéo dài không tự giải quyết xung đột này.
+Conditions must be checked close to execution time. If a new hold appears while a job runs, coordination mechanisms are needed to halt subsequent steps per scope and log processed parts. A single boolean check at the start of a long-running job fails to resolve this race.
 
-Xóa phân tán thường không có tính nguyên tử trên mọi hệ thống. Có thể phải theo dõi riêng:
+Distributed erasure is rarely atomic across all systems. Track separately:
 
-- Dữ liệu trong kho archive chính và các phiên bản đối tượng liên quan.
-- Chỉ mục tìm kiếm, cache, ảnh thu nhỏ hoặc dữ liệu đã trích xuất.
-- Bản xuất phục vụ một vụ việc và bản sao do đơn vị khác quản lý.
-- Dữ liệu tại nhà cung cấp dịch vụ trong phạm vi hợp đồng tích hợp.
-- Backup, snapshot và quy trình làm dữ liệu đến hạn không quay lại sử dụng.
+- Data in primary archive stores and related object versions.
+- Search indices, caches, thumbnails, or extracted data.
+- Case exports and copies managed by other units.
+- Data at service providers within integration contract scope.
+- Backups, snapshots, and workflows ensuring expired data does not return to active use.
 
-Không tuyên bố “đã xóa mọi dữ liệu” nếu chỉ xóa một bản ghi SQL. Báo cáo phải nêu phạm vi đã hoàn tất, phần chờ xử lý theo vòng đời bản sao và bằng chứng cần thiết để theo dõi.
+Never claim "all data deleted" after deleting one SQL row. Reporting must reflect completed scope, items pending per copy lifecycles, and needed tracking evidence.
 
-Nếu sử dụng kỹ thuật loại bỏ khóa mã hóa để làm dữ liệu không thể đọc, phải kiểm tra phạm vi khóa, các bản sao khóa và dữ liệu có thể tồn tại ở dạng khác. Không hủy khóa dùng chung cho nhiều hồ sơ hoặc dữ liệu còn cần giữ chỉ để xử lý một danh tính.
+If using cryptographic erasure to render data unreadable, verify key scope, key copies, and data existing in other forms. Never destroy a key shared across multiple profiles or retained data merely to dispose of one identity.
 
-Kết quả cuối có thể còn một dấu vết tối thiểu về việc đã thực hiện hủy, nếu có mục đích và thời hạn phù hợp. Dấu vết đó không nên tự tái tạo đầy đủ thông tin vừa bị loại bỏ.
+Final outcomes may leave a minimal trail noting disposal occurred, if backed by appropriate purpose and lifetime. That trail must not reconstruct the full removed information.
 
-## 12. Không để đồng bộ và khôi phục làm sống lại danh tính
+## 12. Prevent sync and restores from reviving identities
 
-### 12.1. SCIM DELETE không phải chứng nhận xóa toàn bộ dữ liệu
+### 12.1. SCIM DELETE is not proof of complete data erasure
 
-RFC 7644 cho phép service provider không xóa vật lý vĩnh viễn resource sau DELETE, nhưng phải xử lý tài nguyên đã xóa như không còn qua API theo yêu cầu của giao thức. Vì vậy, cần tìm hiểu retention và cơ chế xóa của hệ thống đích thay vì suy từ HTTP response. [RFC 7644: Deleting Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6).
+RFC 7644 allows a service provider not to permanently hard-delete resources upon DELETE, though deleted resources must be treated as gone via the API per protocol requirements. Therefore, check each target system's retention and erasure behavior rather than inferring it from HTTP responses. [RFC 7644: Deleting Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6).
 
-SCIM không định nghĩa một trạng thái archival chung cho mọi sản phẩm. `active: false`, DELETE và một tính năng archive riêng của nhà cung cấp có thể có tác động khác nhau. Connector phải có mapping và tiêu chí kiểm tra rõ ràng cho từng đích.
+SCIM defines no universal archival state across products. `active: false`, DELETE, and vendor-specific archive features can behave differently. Connectors need explicit mappings and verification criteria per target.
 
-### 12.2. Chặn tác vụ cũ và JIT ngoài ý muốn
+### 12.2. Block stale tasks and unintended JIT
 
-Sau khi kết thúc, một sự kiện HR cũ hoặc lệnh retry có thể còn mang trạng thái active. Worker cần kiểm tra trạng thái và phiên bản vòng đời hiện hành trước khi áp dụng; không để payload cũ ghi đè dấu kết thúc.
+After closure, an old HR event or retry job may still carry active status. Workers must check current lifecycle state and version before applying; never let stale payloads overwrite closure markers.
 
-Nếu người dùng còn đăng nhập được ở một IdP khác, JIT của ứng dụng không được tự tạo lại membership đã chấm dứt chỉ vì kết quả xác thực hợp lệ. Authentication thành công không tự chứng minh còn quan hệ được cấp quyền.
+If the user can still log in at another IdP, application JIT must not automatically recreate a terminated membership simply because authentication succeeded. Successful authentication does not prove an authorized relationship remains.
 
-Trường hợp người đó quay lại làm việc cần một quyết định nghiệp vụ mới và quy trình đối chiếu có kiểm soát. Có thể liên hệ với lịch sử cũ khi có căn cứ, nhưng quyền, thời hạn quan hệ và authenticator được đánh giá theo chính sách hiện hành. Không giải nén archive rồi khôi phục toàn bộ group và credential cũ.
+Returning to work requires a new business decision and a controlled reconciliation workflow. Historical links can be connected when justified, while permissions, relationship duration, and authenticators are evaluated under current policy. Never unpack an archive and restore all old groups and credentials.
 
-### 12.3. Khôi phục backup cần tái áp dụng trạng thái kết thúc
+### 12.3. Backup restores must reapply closure state
 
-Một backup được tạo trước khi đóng tài khoản có thể chứa trạng thái active và credential cũ. Nếu khôi phục trực tiếp vào môi trường phục vụ người dùng, tài khoản đã kết thúc có thể được mở lại.
+A backup created prior to account closure may contain active status and old credentials. Restoring directly into a user-serving environment can reopen closed accounts.
 
-Quy trình khôi phục cần vùng kiểm soát, nguồn quyết định vòng đời đủ mới và các bước đối soát trước khi mở dịch vụ. Các quyết định chặn, thu hồi và xử lý dữ liệu đến hạn phải được tái áp dụng trong phạm vi thích hợp.
+Recovery workflows need staging/control zones, sufficiently fresh lifecycle decision sources, and reconciliation steps before opening services. Blocking, revocation, and due-disposal decisions must be reapplied within appropriate scope.
 
-Nguồn chứa quyết định kết thúc hoặc danh sách xử lý dữ liệu cũng cần được bảo vệ và có phương án khôi phục; không dựa duy nhất vào chính bản backup cũ đang được khôi phục. Khóa giải mã có mặt trở lại cũng không phải lý do để đưa dữ liệu đã đến hạn xóa trở lại sử dụng.
+Sources holding closure decisions or data-disposal lists must also be protected and recoverable; never rely solely on the old backup currently being restored. Restoring decryption keys is also no reason to bring past-due data back into use.
 
-## 13. Ví dụ xuyên suốt: lưu trữ hồ sơ một nhà thầu
+## 13. End-to-end example: archiving a contractor profile
 
-Giả sử nhà thầu có định danh nội bộ `identity-demo-042`, tham gia dự án Alpha và từng phê duyệt một số thay đổi thiết kế. Sau khi hợp đồng kết thúc, doanh nghiệp vẫn cần tra cứu các phê duyệt trong phạm vi chính sách lưu giữ đã xác định.
+Suppose a contractor with internal identifier `identity-demo-042` participated in project Alpha and approved several design changes. After contract end, the enterprise still needs to look up those approvals within defined retention policy.
 
-| Sự kiện hoặc yêu cầu | Cách xử lý trong thiết kế ví dụ |
+| Event or request | Handling in illustrative design |
 | --- | --- |
-| Hợp đồng kết thúc | Chốt đúng quan hệ, chặn đường truy cập và điều phối thu hồi tài khoản liên quan |
-| Một ứng dụng vẫn còn phiên | Giữ phần việc chưa hoàn tất, xử lý hiệu lực phiên; không coi việc khóa IdP là đủ |
-| Cần giữ tác giả của phê duyệt cũ | Giữ tham chiếu lịch sử và thông tin tối thiểu cần thiết, với quyền đọc phù hợp |
-| Có ảnh giấy tờ trong hệ thống proofing | Xử lý theo chính sách riêng, không tự sao chép vào archive danh tính |
-| Nhà thầu từng tạo một pipeline còn được dùng | Chuyển trách nhiệm và xử lý credential liên quan theo quyết định quản lý workload |
-| Gói archive đã tạo và kiểm tra | Ghi manifest, phạm vi, phiên bản, retention và trạng thái đóng quyền; sau đó thực hiện cleanup được duyệt |
-| Một vụ việc yêu cầu giữ một nhóm sự kiện | Áp dụng hold đúng phạm vi, ghi căn cứ và không mở lại quyền của nhà thầu |
-| Có yêu cầu đọc lịch sử | Kiểm tra người đọc, tenant, mục đích và phạm vi; ghi nhận việc đọc hoặc xuất |
-| Sự kiện active cũ đến muộn | Từ chối hoặc bỏ qua theo phiên bản và trạng thái vòng đời, không tái cấp membership |
-| Nhà thầu quay lại ở hợp đồng mới | Thực hiện tiếp nhận mới, đối chiếu danh tính có căn cứ và cấp quyền theo nhu cầu hiện tại |
-| Một phần dữ liệu đến hạn loại bỏ | Kiểm tra hold và thực hiện xử lý theo từng loại dữ liệu, theo dõi cả bản sao |
+| Contract ends | Finalize exact relationship, block access paths, and orchestrate revocation of linked accounts |
+| One app retains active sessions | Keep incomplete status, handle session validity; never treat IdP lock as sufficient |
+| Need author of past approvals | Retain historical reference and minimal needed info, with appropriate read access |
+| ID document photos in proofing system | Handle per separate policy; never auto-copy into identity archive |
+| Contractor created a still-used pipeline | Transfer ownership and handle related credentials per workload management decision |
+| Archive package created and verified | Record manifest, scope, version, retention, and permission closure state; then run approved cleanup |
+| A case requires holding a set of events | Apply scoped hold, log basis, and do not reopen contractor permissions |
+| Historical lookup requested | Check reader, tenant, purpose, and scope; log read or export |
+| Stale active event arrives late | Reject or ignore by version and lifecycle state; do not re-grant membership |
+| Contractor returns under a new contract | Execute new onboarding, authoritative identity reconciliation, and permission grant for current needs |
+| Portion of data reaches disposal time | Check holds and process per data category, tracking copies as well |
 
-Kết quả mong muốn là lịch sử vẫn giải thích được trong thời gian cần thiết, quyền cũ không còn hiệu lực và dữ liệu không còn mục đích sẽ được xử lý theo chính sách. Ba kết quả này cần được đo riêng.
+The desired outcome is that history stays explainable as long as needed, old permissions hold no effect, and out-of-purpose data is disposed per policy. Measure these three outcomes separately.
 
-## 14. Tiêu chí hoàn tất và trách nhiệm vận hành
+## 14. Completion criteria and operational accountability
 
-Một quy trình archival cần có chủ sở hữu cho quyết định kết thúc, thu hồi ở từng ứng dụng, lưu dữ liệu, cấp quyền đọc và xử lý hết hạn. Nếu mọi việc được giao chung cho “IAM”, có thể không ai chịu trách nhiệm về bản xuất hoặc tài khoản nằm ngoài directory.
+An archival workflow needs owners for closure decisions, per-app revocation, data storage, read authorization, and expiration disposal. Assigning everything generically to "IAM" risks leaving exports or out-of-directory accounts unattended.
 
-Các tiêu chí thực hành trước khi đánh dấu hoàn tất gồm:
+Practical criteria before marking complete include:
 
-1. Phạm vi chủ thể, tenant và quan hệ đã kết thúc được xác định rõ.
-2. Các đường truy cập bắt buộc đã được kiểm tra, với phần thiếu được xử lý đúng mức rủi ro.
-3. Dữ liệu giữ lại có mục đích, loại retention và người chịu trách nhiệm.
-4. Gói archive có thể đọc, có tham chiếu nguồn và cơ chế kiểm tra toàn vẹn phù hợp.
-5. Credential không còn dùng được và không bị sao chép vào kho để mở lại thuận tiện.
-6. Quyền đọc, xuất và sửa chính sách kho được giới hạn và có kiểm toán.
-7. Đồng bộ, JIT và khôi phục backup có cách ngăn tái cấp quyền ngoài ý muốn.
-8. Dữ liệu vận hành, bản sao và dữ liệu đến hạn có kế hoạch xử lý có thể theo dõi.
+1. Scope of closed subject, tenant, and relationships is clearly defined.
+2. Mandatory access paths verified, with gaps handled proportional to risk.
+3. Retained data has clear purpose, retention class, and accountable owner.
+4. Archive package is readable, carries source references, and has appropriate integrity checks.
+5. Credentials are unusable and never copied into the store for convenient reopening.
+6. Permissions to read, export, and edit store policies are restricted and audited.
+7. Sync, JIT, and backup restores include safeguards against unintended re-granting.
+8. Operational data, copies, and due data have trackable disposal plans.
 
-Các chỉ báo hữu ích là số hồ sơ còn quyền chưa xác nhận thu hồi, số gói archive không đọc được, số lần truy cập không phù hợp, lượng dữ liệu quá hạn, hold thiếu người chịu trách nhiệm và sự kiện tái tạo tài khoản ngoài ý muốn.
+Useful indicators include profiles with unconfirmed permission revocation, unreadable archive packages, unauthorized access attempts, overdue data volumes, unowned holds, and unintended account recreation events.
 
-Identity archival hoàn thành mục tiêu khi tổ chức giữ được đúng lịch sử cần thiết, trong đúng phạm vi và thời gian, đồng thời tách lịch sử đó khỏi mọi cơ chế có thể cấp quyền hoạt động. Đây là một phần quản lý vòng đời dữ liệu và danh tính, cần được thiết kế cùng với thu hồi quyền và xử lý dữ liệu cuối kỳ.
+Identity archival achieves its goal when the organization keeps the exact history required, in the right scope and timeframe, while isolating that history from any mechanism capable of granting active permissions. It is part of data and identity lifecycle governance, requiring coordinated design alongside permission revocation and end-of-life data handling.

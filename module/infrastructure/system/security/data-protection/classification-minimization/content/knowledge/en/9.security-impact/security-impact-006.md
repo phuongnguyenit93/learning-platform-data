@@ -1,220 +1,220 @@
 # Financial impact
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **financial impact (tác động tài chính)** của rủi ro hoặc sự cố bảo mật dữ liệu và phân biệt nó với **giá trị thương mại của dữ liệu**, **chi phí triển khai bảo mật** hay chỉ riêng **mức tiền phạt**.
-- Phân tích tác động tài chính từ các tình huống ảnh hưởng đến **tính bí mật, tính toàn vẹn và tính sẵn sàng** của dữ liệu, bao gồm chi phí trực tiếp, gián tiếp, trước mắt và kéo dài.
-- Liên kết tác động tài chính với **loại dữ liệu, mức phân loại, khối lượng bản ghi, phạm vi người nhận, số bản sao, mục đích xử lý và thời gian lưu giữ**.
-- Xây dựng kịch bản rủi ro, xác định các thành phần tổn thất, ước lượng theo khoảng và nêu rõ giả định, độ không chắc chắn, nguy cơ tính trùng.
-- Vận dụng các kỹ thuật phân loại, tối thiểu hóa thu thập, masking, giới hạn chia sẻ, retention, xóa, kiểm soát log, backup và dữ liệu kiểm thử để giảm khả năng xảy ra hoặc mức tổn thất.
-- Trình bày một đánh giá tác động có thể rà soát, gồm owner, bằng chứng, hạn chế của số liệu và phương án xử lý.
+- Explain **financial impact** of a data security risk or incident and distinguish it from the **commercial value of data**, **security implementation costs**, or **regulatory fines** alone.
+- Analyze financial impact from scenarios affecting **confidentiality, integrity, and availability**, including direct, indirect, immediate, and long-term costs.
+- Connect financial impact to **data category, classification level, record volume, recipient scope, copy count, processing purpose, and retention duration**.
+- Construct risk scenarios, identify loss components, estimate using ranges, and explicitly state assumptions, uncertainty, and double-counting risks.
+- Apply classification, collection minimization, masking, sharing limits, retention, deletion, log controls, backups, and test data controls to reduce likelihood or loss magnitude.
+- Present a reviewable impact assessment including owner, evidence, data limitations, and treatment plan.
 
-## 1. Financial impact trong bảo vệ dữ liệu là gì?
+## 1. What is financial impact in data protection?
 
-**Financial impact** là **hậu quả có thể biểu diễn bằng tiền** đối với tổ chức hoặc các bên bị ảnh hưởng khi một rủi ro hoặc sự cố liên quan đến dữ liệu xảy ra. Hậu quả đó có thể phát sinh từ truy cập trái phép, tiết lộ, sửa đổi, phá hủy, thất lạc, sử dụng ngoài mục đích, mất khả dụng hoặc việc tổ chức không xử lý được dữ liệu đúng nghĩa vụ và quy trình áp dụng.
+**Financial impact** refers to **consequences expressible in monetary terms** for the organization or affected parties when a data-related risk or incident materializes. Such consequences can stem from unauthorized access, disclosure, modification, destruction, loss, out-of-purpose use, unavailability, or failure to process data in line with applicable obligations and procedures.
 
-Ví dụ, hệ thống bán hàng lưu tên, điện thoại và địa chỉ giao hàng. Một tệp CSV chứa thông tin của nhiều khách hàng bị chia sẻ tới nơi không được phép. Tác động có thể bao gồm chi phí điều tra, khoanh vùng dữ liệu, khắc phục quyền truy cập, hỗ trợ khách hàng, xử lý khiếu nại, làm việc với đối tác và những khoản tổn thất kinh doanh có thể chứng minh. **Tổng tác động không nhất thiết chỉ là giá trị của file CSV, số bản ghi hoặc một khoản phạt dự đoán**.
+For example, a sales system stores names, phone numbers, and shipping addresses. A CSV file holding many customers' details is shared with an unauthorized party. Impacts can include investigation costs, data containment, access remediation, customer support, handling complaints, partner coordination, and demonstrable business losses. **Total impact is not necessarily just the market value of the CSV file, a record count, or an assumed fine**.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, đánh giá tác động tài chính là đầu vào để quyết định:
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, financial impact assessment informs decisions on:
 
-1. Dữ liệu hoặc luồng nào cần được ưu tiên **kiểm kê và phân loại**.
-2. Trường, bản ghi hoặc bản sao nào nên **không thu thập hoặc không tạo ra**.
-3. Những nơi nào cần **masking, hạn chế truy cập, kiểm soát xuất/chia sẻ**.
-4. **Retention và xóa** thế nào để hạn chế dữ liệu tồn đọng mà vẫn đáp ứng mục đích và nghĩa vụ giữ.
-5. Chi phí đầu tư cho kiểm soát nào có thể hợp lý so với rủi ro đã được đánh giá.
+1. Which data or flows need priority for **inventory and classification**.
+2. Which fields, records, or copies should **not be collected or created**.
+3. Where **masking, access restrictions, and export/sharing controls** are needed.
+4. How to structure **retention and deletion** to limit lingering data while meeting purposes and retention duties.
+5. Which control investments are proportionate to assessed risk.
 
-**Tác động tài chính là một chiều của đánh giá rủi ro, không phải toàn bộ mức độ nghiêm trọng.** Tổn hại quyền riêng tư, an toàn cá nhân, niềm tin, quyền và lợi ích của chủ thể dữ liệu có thể rất lớn dù khó định giá. Không nên xếp một sự cố là ít nghiêm trọng chỉ vì chưa tính ra được khoản tiền.
+**Financial impact is one dimension of risk assessment, not the entirety of severity.** Harm to privacy, personal safety, trust, and data subjects' rights and interests can be huge even when hard to price. Never rank an incident as low severity merely because a dollar figure has not been calculated yet.
 
-### 1.1. Ba khái niệm cần tách biệt
+### 1.1. Three concepts to keep distinct
 
-| Khái niệm | Câu hỏi trọng tâm | Ví dụ |
+| Concept | Core question | Example |
 |---|---|---|
-| **Financial impact** | Nếu sự cố cụ thể xảy ra, tổn thất hoặc chi phí phát sinh có thể là gì? | Gián đoạn xử lý đơn, chi phí điều tra và khôi phục, khiếu nại |
-| **Likelihood / frequency** | Sự cố có khả năng hoặc tần suất xảy ra thế nào trong một khoảng thời gian? | Ước lượng số sự kiện của một kịch bản trong một năm |
-| **Financial risk / expected loss** | Kết hợp khả năng xảy ra với mức tổn thất có thể tạo ra phân bố rủi ro nào? | Tổn thất kỳ vọng hàng năm của một kịch bản đã nêu giả định |
+| **Financial impact** | If a specific incident occurs, what losses or costs could arise? | Order fulfillment outage, investigation and recovery costs, complaints |
+| **Likelihood / frequency** | How likely or frequent is the scenario over a time horizon? | Estimated number of occurrences of a scenario per year |
+| **Financial risk / expected loss** | What risk distribution emerges when combining likelihood with loss magnitude? | Annualized expected loss of a scenario with stated assumptions |
 
-Một sự cố có **tổn thất tiềm năng rất cao** nhưng ít khả năng xảy ra vẫn cần xem xét, nhất là khi hậu quả nghiêm trọng hoặc khó phục hồi. Một rủi ro có tác động từng lần thấp nhưng xảy ra thường xuyên cũng có thể gây thiệt hại tích lũy đáng kể.
+An incident with **very high potential loss** yet low likelihood still warrants attention, especially when consequences are severe or hard to reverse. A risk with low per-event impact occurring frequently can also accumulate substantial total losses.
 
-## 2. Tác động tài chính đến từ những đâu?
+## 2. Where does financial impact come from?
 
-Phân tích cần bám vào **kịch bản cụ thể**. Không phải mỗi sự cố đều có tất cả khoản dưới đây; chỉ đưa vào những khoản có đường nhân quả và căn cứ hợp lý.
+Analysis must stay anchored to a **concrete scenario**. Not every incident incurs every line item below; include only items with a plausible causal path and reasonable basis.
 
-| Nhóm | Khoản tác động có thể phát sinh | Cần kiểm tra để tránh ước lượng sai |
+| Category | Potential impact items | Check to avoid misestimation |
 |---|---|---|
-| **Ứng cứu và điều tra** | Phân tích nhật ký, forensics, huy động nhân sự, dịch vụ ứng cứu bên ngoài | Tính chi phí phát sinh thêm hay đã tính trong chi phí vận hành? |
-| **Khắc phục và phục hồi** | Sửa lỗi, thay khóa, vá hệ thống, phục hồi dữ liệu, xác minh toàn vẹn, kiểm thử lại | Chi phí sửa chữa có bao gồm cả nâng cấp dài hạn không? |
-| **Gián đoạn hoạt động** | Mất lợi nhuận đóng góp do đơn không thực hiện được, chậm giao, năng suất giảm | Phân biệt **doanh thu** với **phần lợi ích kinh tế mất thực sự** |
-| **Hỗ trợ và xử lý yêu cầu** | Tổng đài, chăm sóc khách hàng, xác minh khiếu nại, hoạt động khắc phục cho người bị ảnh hưởng | Chỉ đưa chi phí có khả năng phát sinh trong kịch bản |
-| **Nghĩa vụ pháp lý và hợp đồng** | Chi phí tư vấn, xử lý tranh chấp, bồi thường, chế tài nếu có căn cứ áp dụng | Không tự gán một mức phạt cố định hoặc coi mọi kịch bản đều bị phạt |
-| **Đối tác và nhà cung cấp** | Phối hợp điều tra, thay đổi tích hợp, xử lý yêu cầu hợp đồng, dịch vụ thay thế | Tránh tính trùng khoản bồi hoàn, phí dịch vụ và chi phí nội bộ |
-| **Mất khách hàng hoặc cơ hội** | Rời bỏ dịch vụ, giảm tỷ lệ mua lại, hủy hợp đồng, trì hoãn hợp tác | Cần mô hình giả định và bằng chứng; rất dễ phóng đại |
-| **Gian lận và tài sản** | Giao dịch giả, hoàn tiền, thất thoát hàng hóa, chi phí xác minh | Chỉ tính phần thiệt hại gắn với kịch bản, sau khi xét khả năng thu hồi |
-| **Dữ liệu sai hoặc bị hủy** | Gửi sai đơn, thanh toán sai, tái xử lý, đối soát, làm lại báo cáo | Kiểm tra rủi ro tác động lên tính toàn vẹn, không chỉ lộ thông tin |
-| **Chi phí dài hạn** | Đánh giá lại hệ thống, giám sát tăng cường, thay nhà cung cấp, khôi phục niềm tin | Tách khoản bắt buộc do sự cố với đầu tư phát triển dự kiến từ trước |
+| **Response and investigation** | Log analysis, forensics, staff mobilization, external IR retainers | Incremental extra cost vs. already budgeted baseline ops cost? |
+| **Remediation and recovery** | Bug fixes, key rotation, system patching, data restore, integrity verification, retesting | Do repair costs improperly bundle planned long-term upgrades? |
+| **Operational disruption** | Lost contribution margin from unfulfilled orders, delayed delivery, reduced productivity | Separate **gross revenue** from **actual lost economic benefit** |
+| **Support and claims handling** | Call centers, customer care, complaint verification, remediation support for affected people | Include only costs plausibly triggered by the scenario |
+| **Legal and contractual duties** | Advisory fees, dispute resolution, compensation, penalties where applicable | Never hardcode a fixed fine or assume every scenario triggers penalties |
+| **Partners and vendors** | Joint investigations, integration changes, contractual inquiries, fallback services | Avoid double-counting reimbursements, vendor fees, and internal costs |
+| **Lost customers or opportunities** | Churn, lower repeat purchase rates, canceled contracts, delayed deals | Needs modeled assumptions and evidence; very easy to exaggerate |
+| **Fraud and asset loss** | Fraudulent transactions, refunds, lost goods, verification expenses | Count only loss tied to the scenario, net of recoveries |
+| **Corrupted or destroyed data** | Misshipments, wrong payouts, reprocessing, reconciliation, rebuilding reports | Check integrity impact risks, not only leaks |
+| **Long-term costs** | Re-audits, heightened monitoring, vendor replacement, trust rebuilding | Separate incident-forced spend from previously planned roadmap investments |
 
-**Tổn hại cho cá nhân cũng cần được xem xét.** Người bị lộ dữ liệu có thể tốn thời gian, chi phí xử lý gian lận hoặc chịu tổn thất tài chính; tổ chức có thể có trách nhiệm hỗ trợ hay bồi thường tùy hoàn cảnh. Không nên xem chi phí của tổ chức là toàn bộ tác động lên người bị ảnh hưởng.
+**Harm to individuals must also be considered.** Exposed individuals may spend time, incur fraud-handling expenses, or suffer financial loss; organizations may bear support or compensation duties depending on circumstances. Never treat organizational costs as the totality of harm to affected people.
 
-### 2.1. Chi phí trực tiếp và gián tiếp
+### 2.1. Direct and indirect costs
 
-**Chi phí trực tiếp** thường gắn ngay với hoạt động ứng cứu/khắc phục: trả phí cho đơn vị ứng cứu, tăng ca, cấu hình lại hệ thống, khôi phục backup, triển khai hotline. Chúng thường dễ lập chứng từ hơn.
+**Direct costs** tie immediately to response/recovery activities: external IR fees, overtime, system reconfiguration, backup restoration, staffing a helpline. These are typically easier to document.
 
-**Chi phí gián tiếp** có thể là thời gian gián đoạn, mất đơn hàng, mất năng suất, chậm giao hoặc khách hàng ngừng sử dụng dịch vụ. Chúng thường cần ước lượng với giả định rõ: kỳ quan sát, tỷ lệ phục hồi đơn hàng, biên lợi nhuận đóng góp và hành vi khách hàng.
+**Indirect costs** include downtime, lost orders, lost productivity, delayed deliveries, or customer churn. They typically require explicit assumptions: observation window, order recovery rate, contribution margin, and customer behavior.
 
-Hai nhóm không phải lúc nào hoàn toàn tách biệt. Chi phí xử lý thủ công trong thời gian downtime có thể vừa là chi phí vận hành tăng thêm vừa liên quan đến năng suất mất. **Chỉ tính một lần cho cùng tác động kinh tế**.
+The two categories are not always cleanly disjoint. Manual workaround labor during downtime can be both added operational cost and related to lost productivity. **Count the same economic effect only once.**
 
-### 2.2. Ngắn hạn và dài hạn
+### 2.2. Short-term and long-term
 
-Một rủi ro dữ liệu có thể tạo chi phí trong nhiều giai đoạn:
+A data risk can generate costs across multiple phases:
 
-- **Ngay lúc phát hiện:** cô lập luồng, xác minh phạm vi, tắt export, điều tra log và backup.
-- **Sau đó:** phục hồi, xác định những bản sao bị ảnh hưởng, phối hợp đối tác, xử lý yêu cầu người dùng, cập nhật kiểm soát.
-- **Kéo dài:** giải quyết tranh chấp, khắc phục dữ liệu sai tồn đọng, giữ hoặc giảm khách hàng, bảo trì các biện pháp giám sát mới.
+- **Upon detection:** isolating flows, scoping exposure, disabling exports, inspecting logs and backups.
+- **Subsequently:** restoring systems, locating affected copies, coordinating with partners, handling user requests, updating controls.
+- **Prolonged:** resolving disputes, fixing lingering bad data, customer retention/churn effects, maintaining new monitoring controls.
 
-Phân tích nên xác định **khung thời gian** như 30 ngày, 12 tháng hoặc toàn bộ vòng đời sự cố; không cộng những khoản thuộc các kỳ khác nhau mà không nói rõ.
+Assessments should specify a **time horizon** such as 30 days, 12 months, or full incident lifecycle; do not add amounts across different horizons without stating so.
 
-## 3. Tác động theo tính bí mật, toàn vẹn và sẵn sàng
+## 3. Impacts across confidentiality, integrity, and availability
 
-Tác động tài chính không chỉ đến từ việc “rò rỉ” dữ liệu. Cùng một dataset có thể tạo rủi ro khác nhau khi bị đọc, sửa hoặc không thể sử dụng.
+Financial impact does not come solely from “leaking” data. The same dataset creates different risks when read, altered, or rendered unusable.
 
-| Chiều bị ảnh hưởng | Kịch bản ví dụ | Đường dẫn tới hậu quả tài chính |
+| Affected dimension | Example scenario | Pathway to financial consequence |
 |---|---|---|
-| **Confidentiality – tính bí mật** | Tệp thông tin người mua bị gửi ngoài phạm vi; log chứa token hoặc liên hệ | Điều tra, hỗ trợ, xử lý yêu cầu, tranh chấp và mất niềm tin |
-| **Integrity – tính toàn vẹn** | Địa chỉ giao hàng bị thay đổi sai; trường số tiền giao dịch bị sửa; báo cáo đối soát bị nhiễm dữ liệu sai | Gửi nhầm hàng, đối soát lại, hoàn tiền, làm lại công việc, nguy cơ gian lận |
-| **Availability – tính sẵn sàng** | Database đơn hàng không truy cập được; cache/backup hỏng khiến quá trình phục hồi kéo dài | Đơn không hoàn tất, vận hành ngừng trệ, phí xử lý thủ công và chi phí khôi phục |
-| **Purpose limitation – giới hạn mục đích** | Dữ liệu thu cho giao hàng bị dùng cho chiến dịch khác chưa được đánh giá | Chi phí điều chỉnh quy trình, xử lý khiếu nại và hậu quả từ sử dụng sai |
-| **Data lifecycle – vòng đời** | CSV, log hoặc staging còn bản sao hết nhu cầu; dữ liệu đã xóa xuất hiện lại sau restore | Phát hiện, loại bỏ bản sao, điều tra, kiểm tra lại, xử lý yêu cầu liên quan |
+| **Confidentiality** | Buyer info file sent out of scope; logs contain tokens or contacts | Investigation, support, request handling, disputes, and lost trust |
+| **Integrity** | Shipping address wrongly altered; transaction amount modified; reconciliation report poisoned | Misshipments, re-reconciliation, refunds, rework, fraud exposure |
+| **Availability** | Order DB inaccessible; corrupted cache/backups prolong recovery | Orders uncompleted, halted ops, manual processing fees, recovery spend |
+| **Purpose limitation** | Delivery data used for an unassessed campaign | Process rework costs, handling complaints, misuse consequences |
+| **Data lifecycle** | CSVs, logs, or staging keep unneeded copies; deleted data returns post-restore | Discovering, purging copies, investigating, re-verifying, handling requests |
 
-Để đánh giá, phải chọn **tài sản + luồng + hành vi sự cố + đối tượng tác động**. Câu “database khách hàng có impact cao” quá chung để dự trù chi phí hoặc chọn kiểm soát hợp lý.
+To evaluate, specify **asset + flow + incident event + affected party**. Saying “customer database has high impact” is too vague to budget costs or select right-sized controls.
 
-### 3.1. Một loại dữ liệu, nhiều kịch bản khác nhau
+### 3.1. One data type, multiple distinct scenarios
 
-Xét dữ liệu `recipient_phone`:
+Consider `recipient_phone`:
 
-- **Tiết lộ:** số điện thoại trong file xuất bị chia sẻ sai → hậu quả liên quan tới cá nhân và chi phí xử lý sự cố.
-- **Sửa sai:** số điện thoại bị thay thành giá trị không đúng → không liên hệ được để giao đơn, phát sinh giao lại và xử lý thủ công.
-- **Mất khả dụng:** dịch vụ truy xuất số điện thoại bị gián đoạn → có thể ảnh hưởng các đơn đang chờ giao.
-- **Lưu quá lâu:** bản xuất cũ còn ở thư mục chung → tăng phạm vi và thời gian phơi lộ khi có sự cố về sau.
+- **Disclosure:** phone numbers in an export file are shared wrongly → individual consequences and incident-response costs.
+- **Tampering/corruption:** phone number altered to an invalid value → courier cannot contact recipient, causing redelivery and manual handling.
+- **Unavailability:** phone-lookup service goes down → delays active pending deliveries.
+- **Over-retention:** old exports linger in a shared folder → widens scope and exposure duration in future incidents.
 
-Mỗi kịch bản cần **likelihood, phạm vi dữ liệu, chi phí và kiểm soát khác nhau**. Không nên lấy ước lượng của một kịch bản áp cho tất cả.
+Each scenario has **distinct likelihood, data scope, cost, and controls**. Never copy one scenario's estimate across all of them.
 
-## 4. Dữ liệu, bản sao và ngữ cảnh làm thay đổi financial impact
+## 4. How data, copies, and context alter financial impact
 
-Không có quy tắc “một bản ghi cá nhân tương đương một số tiền cố định”. Tác động phụ thuộc tính chất dữ liệu, quy mô, cách sử dụng và hoàn cảnh.
+There is no rule that “one personal record equals a fixed dollar amount.” Impact depends on data characteristics, scale, usage, and circumstances.
 
-### 4.1. Những yếu tố có thể khuếch đại tác động
+### 4.1. Factors that can amplify impact
 
-| Yếu tố | Vì sao quan trọng? | Câu hỏi cần xác minh |
+| Factor | Why it matters | Questions to verify |
 |---|---|---|
-| **Loại dữ liệu** | Một số loại tạo hậu quả nghiêm trọng hơn khi lộ hoặc bị sửa | Có thông tin liên hệ, chi tiết tài chính, dữ liệu rất riêng tư hay bí mật kinh doanh không? |
-| **Khả năng nhận diện** | Dữ liệu có thể liên kết với một người hoặc tài khoản | Có bảng mapping, khóa đối chiếu, dữ liệu bên nhận hỗ trợ tái nhận diện không? |
-| **Số bản ghi/chủ thể** | Phạm vi đối tượng chịu ảnh hưởng và khối lượng xử lý thay đổi | Có bao nhiêu bản ghi thực sự bị tác động, bao nhiêu người duy nhất? |
-| **Khối lượng bản sao** | Mỗi bản sao tạo thêm bề mặt phơi lộ và công việc điều tra/xóa | Có log, cache, queue, export, backup, test, đối tác nào giữ cùng dữ liệu? |
-| **Thời gian tồn tại** | Bản sao giữ lâu làm kéo dài cơ hội xảy ra sự cố | Mục đích còn hiệu lực, retention và cơ chế hết hạn có hoạt động không? |
-| **Quyền và phạm vi chia sẻ** | Càng nhiều người/hệ thống nhận, càng khó kiểm soát và khoanh vùng | Ai đọc hoặc tải được, có quyền chuyển tiếp không? |
-| **Khả năng phục hồi** | Dữ liệu sai hoặc downtime kéo dài làm tăng chi phí xử lý | RPO/RTO, khả năng restore và phát hiện sự cố thực tế là gì? |
-| **Phụ thuộc nghiệp vụ** | Một tài sản có thể nằm trên đường xử lý doanh thu hoặc vận hành quan trọng | Bao nhiêu giao dịch phụ thuộc, có phương án thay thế không? |
-| **Độ tin cậy của bằng chứng** | Không biết tài sản, owner hoặc luồng làm phạm vi tổn thất khó ước lượng | Inventory và data map có đầy đủ, cập nhật không? |
+| **Data type** | Some categories cause graver harm if leaked or altered | Are contact details, financial info, very private data, or trade secrets present? |
+| **Identifiability** | Data can link to a person or account | Do mapping tables, join keys, or recipient datasets enable re-identification? |
+| **Record/subject count** | Scope of affected parties and handling workload changes | How many records are truly affected, how many unique individuals? |
+| **Copy volume** | Each copy adds exposure surface and investigation/deletion work | Do logs, caches, queues, exports, backups, tests, or partners hold the same data? |
+| **Persistence duration** | Long-lived copies extend the window for incidents | Is the purpose still active, and do retention and expiry mechanisms work? |
+| **Permissions and sharing scope** | More readers/systems mean harder control and containment | Who can read or download, and can they forward? |
+| **Recoverability** | Bad data or prolonged downtime drives up remediation cost | What are real RPO/RTO, restore capability, and detection speed? |
+| **Business dependency** | An asset may sit on critical revenue or operational paths | How many transactions depend on it, and do workarounds exist? |
+| **Evidence reliability** | Missing asset, owner, or flow knowledge obscures loss scope | Are inventory and data maps complete and current? |
 
-**Số lượng bản sao không trực tiếp nhân tuyến tính số tiền thiệt hại.** Một số bản sao cùng chịu chung một sự cố; số người bị ảnh hưởng có thể trùng nhau. Mỗi bản sao vẫn làm thay đổi khả năng bị ảnh hưởng và mức độ khó khăn khi điều tra, khắc phục.
+**Copy count does not multiply dollar losses linearly.** Several copies may fail in the same event, and affected people often overlap. Still, each copy alters incident probability and investigation/remediation effort.
 
-### 4.2. Phân loại cấp trường và cấp tập dữ liệu
+### 4.2. Field-level and dataset-level classification
 
-Trường `order_status` đứng riêng có thể không nhạy cảm bằng tập kết hợp `customer_name + phone + delivery_address + purchase_history`. Khi xuất file kết hợp nhiều trường, tác động tiềm năng có thể khác đáng kể so với từng cột đơn lẻ.
+Standalone `order_status` may be far less sensitive than the combined set `customer_name + phone + delivery_address + purchase_history`. Exporting combined fields can produce a very different potential impact from single columns alone.
 
-Vì vậy, khi đánh giá financial impact cần kiểm tra:
+Therefore, when assessing financial impact, check:
 
-1. Nhãn ở cấp **field** có phản ánh đặc tính dữ liệu không?
-2. Dataset/bản export có làm tăng khả năng liên kết hoặc rủi ro lộ lọt không?
-3. Một bản sao được đưa vào môi trường có **quyền rộng hơn** nguồn không?
-4. Đối tác nhận dữ liệu có mục đích, trách nhiệm và thời hạn giữ được xác nhận không?
+1. Do **field-level** labels reflect data traits?
+2. Does the dataset/export increase linkability or leak risk?
+3. Is a copy placed in an environment with **broader privileges** than the source?
+4. Do receiving partners have verified purpose, responsibilities, and retention bounds?
 
-Không tự động áp mức cao nhất cho mọi dữ liệu cá nhân, cũng không hạ mức bảo vệ khi dữ liệu được hash hoặc masking mà vẫn có khả năng liên kết trở lại.
+Do not automatically apply the highest tier to all personal data, nor downgrade protections when hashed or masked data remains linkable.
 
-## 5. Quy trình đánh giá financial impact theo kịch bản
+## 5. Scenario-based financial impact assessment process
 
-Nên bắt đầu từ một **risk scenario** có thể kiểm chứng thay vì gán tiền cho từng bảng. Quy trình dưới đây có thể áp dụng cho một hệ thống nhỏ hoặc làm đầu vào cho đánh giá rủi ro cấp tổ chức.
+Start from a verifiable **risk scenario** rather than assigning dollar tags to tables. The workflow below works for a small system or feeds enterprise risk assessments.
 
-### Bước 1 — Mô tả kịch bản đầy đủ
+### Step 1 — Describe the complete scenario
 
-Một kịch bản nên nêu:
+A scenario should state:
 
-- **Tài sản/luồng:** dữ liệu nào và đi qua hệ thống nào.
-- **Sự kiện:** tiết lộ, sửa sai, xóa nhầm, mất truy cập hoặc sử dụng sai mục đích.
-- **Điểm phát sinh:** export, API, queue, log, backup, staging hay bên thứ ba.
-- **Phạm vi ảnh hưởng:** số bản ghi, thời gian, người/hệ thống bị ảnh hưởng và khả năng lan sang nơi khác.
-- **Kiểm soát hiện có:** quyền truy cập, masking, retention, giám sát, backup, quy trình xử lý.
-- **Đường tạo thiệt hại:** hoạt động kinh doanh hay chủ thể nào bị ảnh hưởng và phát sinh chi phí ra sao.
+- **Asset/flow:** which data and through which systems.
+- **Event:** disclosure, corruption, accidental deletion, loss of access, or purpose misuse.
+- **Origin point:** export, API, queue, log, backup, staging, or third party.
+- **Impact scope:** record count, duration, affected people/systems, and spread potential.
+- **Existing controls:** access controls, masking, retention, monitoring, backups, response workflows.
+- **Loss pathway:** which business activities or subjects are affected and how costs arise.
 
-Ví dụ: “Trong một lần chia sẻ sai quyền, bản CSV xuất từ quy trình giao hàng chứa tên, số điện thoại và địa chỉ của các đơn trong tuần có thể được người không được phép tải; tổ chức phải điều tra những bản copy và xử lý yêu cầu của người bị ảnh hưởng”.
+Example: “During a misconfigured permission change, a CSV export from the delivery flow holding names, phone numbers, and addresses for the week's orders becomes downloadable by unauthorized parties; the organization must trace copies and handle requests from affected individuals.”
 
-### Bước 2 — Tìm tài sản, bản sao và nguồn bằng chứng
+### Step 2 — Locate assets, copies, and evidence sources
 
-Dùng **data inventory** và **data map** để tìm bảng nguồn, job export, nơi lưu CSV, log thao tác, file tải về, backup và bên nhận. Khi không biết nơi nào đã nhận, ghi `needs_review` và giao owner; không ngầm coi phạm vi là “chỉ một file”.
+Use the **data inventory** and **data map** to trace source tables, export jobs, CSV storage, action logs, downloads, backups, and recipients. Where destinations are unknown, mark `needs_review` and assign an owner; never quietly assume scope is “just one file.”
 
-Bằng chứng phù hợp có thể là:
+Suitable evidence can include:
 
-- Schema và API contract chứng minh loại trường được xử lý.
-- Access policy và lịch sử thay đổi cấu hình chia sẻ.
-- Số bản ghi hoặc thống kê an toàn theo kỳ, không cần trích xuất dữ liệu thật.
-- Báo cáo hoạt động của job, chỉ số downtime và khối lượng đơn bị ảnh hưởng.
-- Báo giá dịch vụ ứng cứu, chi phí nhân sự và quy trình xử lý khiếu nại.
-- Thỏa thuận, nghĩa vụ và đánh giá của bộ phận phụ trách pháp lý/chính sách.
+- Schemas and API contracts proving which field types are processed.
+- Access policies and sharing configuration change history.
+- Record counts or safe period statistics, without extracting real data.
+- Job run reports, downtime metrics, and affected order volumes.
+- IR vendor quotes, labor rates, and complaint-handling workflows.
+- Agreements, obligations, and assessments from legal/policy teams.
 
-Dữ liệu kiểm kê và bằng chứng đánh giá **không nên chứa một bản sao dữ liệu cá nhân thô mới** chỉ nhằm tính tổn thất.
+Inventory and assessment evidence **should not create a fresh copy of raw personal data** merely to calculate losses.
 
-### Bước 3 — Phân nhóm hậu quả tài chính
+### Step 3 — Categorize financial consequences
 
-Đối với từng nhóm chi phí, ghi **cơ chế phát sinh**, **đơn vị đo**, **giả định**, **nguồn dữ liệu** và **owner ước lượng**.
+For each cost component, document **mechanism, measurement unit, assumptions, data source, and estimation owner**.
 
-| Thành phần | Đơn vị và công thức gợi ý | Nguồn kiểm chứng |
+| Component | Unit and suggested formula | Verification source |
 |---|---|---|
-| Giờ ứng cứu | Giờ công thực phát sinh × chi phí giờ công thích hợp | Incident ticket, timesheet, đơn giá nội bộ |
-| Dịch vụ ngoài | Phí thực tế hoặc báo giá phục vụ kịch bản | Hợp đồng, báo giá, hóa đơn |
-| Phục hồi vận hành | Số tác vụ phải làm lại × chi phí tăng thêm mỗi tác vụ | Báo cáo vận hành, lịch sử xử lý |
-| Mất đơn | Số đơn thực sự mất × **lợi nhuận đóng góp** mỗi đơn | Đơn hàng, tỷ lệ khôi phục, số liệu tài chính |
-| Khiếu nại/hỗ trợ | Số trường hợp dự kiến × chi phí tăng thêm mỗi trường hợp | Thống kê chăm sóc khách hàng |
-| Chi phí dài hạn | Mức thay đổi có căn cứ theo kịch bản và khung thời gian | Phân tích kinh doanh, quyết định quản trị |
+| Response hours | Actual incremental hours × appropriate hourly rate | Incident tickets, timesheets, internal rates |
+| External services | Actual fees or scenario quotes | Contracts, quotes, invoices |
+| Operational recovery | Reworked tasks × incremental cost per task | Ops reports, processing logs |
+| Lost orders | Permanently lost orders × **contribution margin** per order | Orders, recovery rate, financial figures |
+| Complaints/support | Expected cases × incremental cost per case | Customer care statistics |
+| Long-term costs | Well-founded shift per scenario and time horizon | Business analysis, governance decisions |
 
-Ví dụ không nên dùng **toàn bộ doanh thu** của đơn không xử lý để kết luận “thiệt hại” khi có thể giao lại sau đó hoặc tiết kiệm được chi phí biến đổi. Cần phân biệt doanh thu chậm thu, doanh thu mất thực, lợi nhuận đóng góp, chi phí tăng thêm và khoản đã tính ở nhóm khác.
+For example, never use **total gross revenue** of interrupted orders as “loss” when orders can be fulfilled later or variable costs are saved. Distinguish delayed revenue, permanently lost revenue, contribution margin, incremental costs, and items already counted elsewhere.
 
-### Bước 4 — Ước lượng theo khoảng hoặc theo các kịch bản
+### Step 4 — Estimate by ranges or scenario tiers
 
-Thông thường không đủ chứng cứ để cho ra một số duy nhất. Có thể lập **thấp / điển hình / cao** hoặc dùng khoảng có giải thích:
+Evidence rarely supports a single point estimate. Use **low / typical / high** or explained ranges:
 
-- **Mức thấp:** sự cố được phát hiện sớm, số bản sao hạn chế, ít gián đoạn.
-- **Mức điển hình:** phạm vi vừa phải theo những gì đã biết, điều tra và khắc phục thông thường.
-- **Mức cao:** dữ liệu lan rộng hơn, mất thời gian xác minh, gián đoạn kéo dài hoặc trách nhiệm phát sinh lớn hơn.
+- **Low:** early detection, limited copies, minimal disruption.
+- **Typical:** moderate scope per known facts, routine investigation and remediation.
+- **High:** wider spread, lengthy scoping, prolonged outage, or greater resulting liability.
 
-Ba mức chỉ là **giả định phục vụ phân tích**, không phải ba xác suất được mặc định bằng nhau hay một dự báo chính xác. Nên ghi rõ điều kiện nào dẫn tới mỗi mức.
+Three tiers are **analytical assumptions**, not three equally likely probabilities or an exact forecast. Document the conditions leading to each tier.
 
-### Bước 5 — Kiểm tra trùng lặp, bất định và yếu tố phi tài chính
+### Step 5 — Check for double-counting, uncertainty, and non-financial factors
 
-Tránh:
+Avoid:
 
-- Cộng **doanh thu mất** với **lợi nhuận đóng góp mất** cho cùng các đơn.
-- Cộng toàn bộ chi phí nhân viên cố định với chi phí thời gian tăng thêm mà không giải thích.
-- Tính một vụ khiếu nại ở cả “hỗ trợ” và “bồi thường” nếu hai con số đã bao gồm cùng một khoản.
-- Cộng nhiều sự cố tương quan như thể chúng độc lập.
-- Tự gán mức phạt, nghĩa vụ hoặc bồi thường pháp lý khi chưa có căn cứ.
-- Xem tác động quyền riêng tư hay an toàn cá nhân là bằng 0 chỉ vì chưa đổi được thành tiền.
+- Adding **lost revenue** and **lost contribution margin** for the same orders.
+- Adding full fixed salaries plus overtime without explanation.
+- Counting one complaint under both “support” and “compensation” if one already subsumes the other.
+- Summing correlated incidents as if independent.
+- Hardcoding fines, obligations, or legal damages without substantiation.
+- Treating privacy or personal safety impacts as zero merely because they are unpriced.
 
-Nếu thông tin quan trọng chưa biết, đưa vào phần **uncertainty / open question**, chọn biện pháp thận trọng phù hợp và giao người chịu trách nhiệm xác minh.
+Where critical data is unknown, list it under **uncertainty / open questions**, pick appropriately cautious measures, and assign verification owners.
 
-### Bước 6 — Chọn kiểm soát và đánh giá lại
+### Step 6 — Select controls and reassess
 
-Kiểm soát có thể giảm **khả năng xảy ra**, **phạm vi dữ liệu chịu ảnh hưởng**, **thời gian phát hiện**, **thời gian khôi phục** hoặc **mức thiệt hại mỗi lần**. Sau khi đề xuất biện pháp, đánh giá lại cùng kịch bản để so sánh trên một cơ sở nhất quán.
+Controls can lower **likelihood**, **affected data scope**, **detection time**, **recovery time**, or **loss per occurrence**. After proposing controls, re-evaluate the same scenario on a consistent baseline.
 
-Không khẳng định “đã giảm rủi ro” chỉ vì một tài liệu chính sách được xuất bản. Cần có config, quyền truy cập, code, test và bằng chứng vận hành hỗ trợ kết luận.
+Never claim “risk reduced” merely because a policy document was published. Configs, permissions, code, tests, and operational evidence must back the conclusion.
 
-## 6. Cách tính minh họa
+## 6. Illustrative calculation methods
 
-Các công thức dưới đây chỉ là **khung ước lượng**, không phải tiêu chuẩn bắt buộc hoặc con số dùng trực tiếp cho mọi doanh nghiệp.
+The formulas below are **estimation frameworks**, not mandatory standards or direct figures for every enterprise.
 
-### 6.1. Tổn thất của một sự kiện
+### 6.1. Single-event loss
 
-Có thể mô tả:
+Can be expressed as:
 
 ```text
 Loss_per_event
@@ -226,42 +226,42 @@ Loss_per_event
   + other_non_overlapping_costs
 ```
 
-Từng khoản cần cùng **đơn vị tiền**, khung thời gian, phạm vi và không tính trùng. Một số khoản có thể bằng 0 trong kịch bản; một số chưa thể biết nên phải để dạng khoảng hoặc “cần đánh giá thêm”.
+Every item must share the same **currency**, horizon, and scope without overlap. Some items may be 0 in a scenario; others are unknown and must be given as ranges or “needs further evaluation.”
 
-**Ví dụ thuần giả định** về một đợt gián đoạn và khôi phục dữ liệu giao dịch:
+**Purely hypothetical example** of a transaction data outage and recovery:
 
-| Khoản | Giả định trong bài tập | Giá trị minh họa |
+| Item | Exercise assumption | Illustrative value |
 |---|---|---:|
-| Điều tra và ứng cứu | Công sức bổ sung và hỗ trợ ngoài | 120 triệu VND |
-| Phục hồi và kiểm thử lại | Restore, kiểm tra toàn vẹn và xử lý dữ liệu | 180 triệu VND |
-| Thiệt hại kinh doanh | Lợi nhuận đóng góp từ các đơn thực sự mất | 260 triệu VND |
-| Hỗ trợ/đối soát tăng thêm | Vận hành thủ công và khách hàng | 90 triệu VND |
-| Chi phí liên quan khác | Chỉ tính các khoản không trùng và có căn cứ | 50 triệu VND |
-| **Tổng giả định** | | **700 triệu VND** |
+| Investigation and response | Incremental effort and external support | 120 million VND |
+| Recovery and retesting | Restore, integrity checks, and data repair | 180 million VND |
+| Business loss | Contribution margin from permanently lost orders | 260 million VND |
+| Extra support/reconciliation | Manual ops and customer care | 90 million VND |
+| Other related costs | Only non-overlapping, well-founded items | 50 million VND |
+| **Hypothetical total** | | **700 million VND** |
 
-Không có dữ liệu thực tế nào được dùng cho bảng trên. Đây không phải mức tổn thất trung bình, không hàm ý luôn phát sinh phí pháp lý hay chế tài. Trong dự án thật, từng dòng phải có **giải thích, nguồn, chủ sở hữu và giới hạn ước lượng**.
+No real incident data was used above. This is neither an average loss nor an implication that legal fees or penalties always arise. In real projects, each line needs **justification, source, owner, and estimation bounds**.
 
-### 6.2. Tổn thất kỳ vọng theo năm
+### 6.2. Expected annual loss
 
-Một phép tính đơn giản thường dùng khi đánh giá rủi ro:
+A simple calculation often used in risk assessment:
 
 ```text
 Expected_Annual_Loss = Annual_Event_Frequency × Average_Loss_Per_Event
 ```
 
-Nếu một kịch bản giả định có **tần suất kỳ vọng 0,2 sự kiện/năm** và **tổn thất kỳ vọng có điều kiện 1,5 tỷ VND/sự kiện**, ta có:
+If a hypothetical scenario has an **expected frequency of 0.2 events/year** and **conditional expected loss of 1.5 billion VND/event**, we get:
 
 ```text
-0,2 × 1,5 tỷ VND = 0,3 tỷ VND/năm
+0.2 × 1.5 billion VND = 0.3 billion VND/year
 ```
 
-Giá trị **300 triệu VND/năm** là kết quả tính toán theo giả định, **không có nghĩa mỗi năm chắc chắn mất 300 triệu** hoặc cứ 5 năm chính xác xảy ra một lần. Nó cũng không thể hiện đầy đủ sự kiện hiếm nhưng tổn thất rất lớn, rủi ro liên quan nhau hoặc thay đổi môi trường theo thời gian.
+**300 million VND/year** is a model output from assumptions; **it does not mean 300 million is definitely lost every year** or that an incident happens precisely every 5 years. Nor does it capture rare catastrophic tail events, correlated risks, or environmental shifts over time.
 
-Phép tính chỉ hợp lý khi định nghĩa kịch bản, tần suất, chi phí và thời kỳ thống nhất. Nếu không đủ căn cứ định lượng, hãy dùng **đánh giá định tính có chứng cứ**, thay vì đưa xác suất chính xác giả tạo.
+The math is meaningful only when scenario, frequency, costs, and horizon are defined consistently. Lacking quantitative backing, use **evidence-backed qualitative assessment** instead of spurious precision.
 
-### 6.3. Ước lượng downtime
+### 6.3. Downtime estimation
 
-Đối với hoạt động có giao dịch, có thể bắt đầu từ:
+For transaction-driven operations, start from:
 
 ```text
 Potential_Lost_Contribution
@@ -269,127 +269,127 @@ Potential_Lost_Contribution
     × Contribution_Per_Transaction
 ```
 
-Số giao dịch **bị hoãn** có thể được xử lý sau, nên không tự tính như giao dịch mất. Ngoài ra còn chi phí khôi phục, chuyển xử lý thủ công hoặc phí theo hợp đồng nếu thực sự áp dụng.
+**Delayed** transactions processed afterward do not automatically count as lost. Add recovery costs, manual workaround costs, or contractual fees where genuinely applicable.
 
-Ví dụ, nếu có 1.000 đơn bị ảnh hưởng nhưng 800 đơn được xử lý lại thành công, phần cơ sở ban đầu chỉ là **200 đơn mất**, cần xác minh xem đơn nào thật sự bị mất và giá trị đóng góp thực tế. Không dùng 1.000 đơn nhân doanh thu để mặc định là tổn thất.
+For instance, if 1,000 orders are impacted yet 800 are successfully reprocessed, the initial baseline is **200 lost orders**, verifying which orders truly dropped and their real contribution margin. Never multiply 1,000 orders by gross revenue as a default loss.
 
-## 7. Đánh giá mức tác động khi dữ liệu chưa đủ để quy ra tiền
+## 7. Assessing impact levels when data is insufficient to monetize
 
-Nhiều tổ chức dùng thang **Low – Medium – High – Critical** hoặc tên tương đương để sàng lọc. Đây là **thang nội bộ cần được định nghĩa và phê duyệt**, không có mức tiền tuyệt đối áp dụng cho mọi tổ chức.
+Many organizations use **Low – Medium – High – Critical** or equivalent scales for triage. These are **internal scales requiring definition and approval**, with no universal dollar thresholds across organizations.
 
-| Mức minh họa | Đặc điểm tài chính thường xét | Minh họa điều kiện |
+| Illustrative level | Typical financial characteristics | Illustrative condition |
 |---|---|---|
-| **Low** | Chi phí xử lý trong khả năng vận hành thông thường, ảnh hưởng kinh doanh hạn chế | Khoanh vùng nhanh, không mất giao dịch đáng kể |
-| **Medium** | Cần điều phối nhiều nhóm, chi phí khắc phục hoặc gián đoạn có ý nghĩa | Phải phục hồi một job và xử lý thủ công nhiều đơn |
-| **High** | Tổn thất lớn so với ngưỡng chịu đựng của đơn vị, nhiều tài sản hoặc đối tác ảnh hưởng | Quy trình doanh thu trọng yếu gián đoạn kéo dài, nhiều bản sao cần điều tra |
-| **Critical** | Có thể đe dọa khả năng duy trì hoạt động hoặc tạo hậu quả rất nghiêm trọng | Mất toàn vẹn dữ liệu trọng yếu, phục hồi phức tạp và tác động lan rộng |
+| **Low** | Handling cost within routine ops capacity, limited business impact | Rapidly contained, no significant transaction loss |
+| **Medium** | Multi-team coordination needed, meaningful remediation or disruption cost | Must recover a job and manually handle multiple orders |
+| **High** | Major loss relative to unit tolerance, multiple assets or partners affected | Core revenue process disrupted at length, multiple copies to investigate |
+| **Critical** | Could threaten operational continuity or trigger grave consequences | Loss of critical data integrity, complex recovery, widespread impact |
 
-Các ngưỡng cụ thể cần gắn với **quy mô doanh nghiệp, ngân sách, khả năng chịu đựng rủi ro và mức độ trọng yếu của dịch vụ**. Khi chỉ có tác động định tính, ghi rõ lý do và bằng chứng; không gán nhãn “Critical” chỉ do có từ khóa “personal data”.
+Specific thresholds must align with **enterprise size, budget, risk appetite, and service criticality**. When only qualitative impact exists, document rationale and evidence; never stamp “Critical” merely due to the keyword “personal data.”
 
-### 7.1. Vì sao phải xem thêm phi tài chính?
+### 7.1. Why non-financial dimensions must still be evaluated
 
-Có thể xảy ra tình huống chi phí điều tra chỉ ở mức thấp nhưng dữ liệu lộ ra gây nguy cơ đáng kể về an toàn, quyền riêng tư hoặc ảnh hưởng không cân xứng tới một nhóm người. Một ma trận chỉ dùng tiền sẽ bỏ sót các tác động ấy.
+Investigation costs might be low while exposed data creates severe safety risks or disproportionate harm to a group. A purely monetary matrix misses those impacts.
 
-Đánh giá mức phân loại và quyết định xử lý cần xem **nhiều chiều tác động**: tài chính, hoạt động, pháp lý/chính sách, uy tín, quyền và lợi ích cá nhân, an toàn và khả năng phục hồi. Điểm tổng hợp phải có quy tắc rõ, tránh để một tác động tài chính thấp xóa đi tác động phi tài chính cao.
+Classification and treatment decisions must examine **multiple impact dimensions**: financial, operational, legal/policy, reputational, individual rights and interests, safety, and recoverability. Overall ratings need clear rules so a low financial score never erases a high non-financial impact.
 
-## 8. Ví dụ xuyên suốt: bản xuất dữ liệu giao hàng
+## 8. End-to-end example: delivery data export
 
-Một nền tảng bán hàng có dữ liệu `order_id`, tên người nhận, điện thoại, địa chỉ và trạng thái giao hàng. Job tích hợp định kỳ tạo file CSV cho đối tác vận chuyển; nhân viên nội bộ cũng có quyền tải bản xuất. File không có TTL rõ ràng và một số bản cũ nằm trong thư mục chia sẻ.
+A commerce platform holds `order_id`, recipient name, phone number, address, and delivery status. A scheduled integration job produces CSV files for a shipping partner; internal staff can also download exports. Files lack clear TTLs and old copies sit in a shared directory.
 
-### 8.1. Kịch bản rủi ro
+### 8.1. Risk scenario
 
-**Sự kiện:** Một bản CSV cũ được chia sẻ sai người nhận hoặc thư mục có quyền đọc quá rộng.
+**Event:** An old CSV file is shared with the wrong recipient or sits in a folder with overly broad read permissions.
 
-**Tài sản bị ảnh hưởng:** Dữ liệu giao hàng, những bản CSV, log tải file và các bản sao có thể đã chuyển tiếp.
+**Affected assets:** Delivery data, CSV copies, download logs, and any forwarded copies.
 
-**Đường gây thiệt hại:** Điều tra nguồn và nơi nhận, dừng chia sẻ, rà soát quyền, hỗ trợ người bị ảnh hưởng theo quy trình, kiểm tra nghĩa vụ xử lý sự cố, dọn dữ liệu tồn đọng và xử lý hậu quả kinh doanh khi có căn cứ.
+**Loss pathway:** Investigating source and recipients, halting sharing, reviewing permissions, supporting affected individuals per workflow, checking incident-handling obligations, cleaning lingering data, and addressing substantiated business consequences.
 
-**Điểm bất định:** Không biết chính xác bao nhiêu file đã được tải, số người duy nhất trong các file, đối tác có lưu tiếp không, trách nhiệm hợp đồng ra sao. Những khoảng trống này cần owner xác minh, không thể tự điền bằng số ước lượng như thể đã có chứng cứ.
+**Uncertainties:** Exact download count, unique individuals across files, whether the partner retained copies, exact contractual liabilities. These gaps require owner verification—never backfill guesses as verified facts.
 
-### 8.2. Dùng inventory và data map để giới hạn phạm vi
+### 8.2. Using inventory and data map to bound scope
 
 ```mermaid
 flowchart LR
-    O[(Order DB)] -->|Thông tin giao hàng| J[Export Job]
-    J -->|CSV theo lô| S[(Object Storage)]
-    S -->|Download| U[Nhân viên được cấp quyền]
-    S -->|Tệp giao hàng| P[Đối tác vận chuyển]
-    J -->|Metadata lỗi| L[(Log Collector)]
-    S -->|Backup / Version| B[(Bản sao lưu)]
+    O[(Order DB)] -->|Delivery info| J[Export Job]
+    J -->|Batch CSV| S[(Object Storage)]
+    S -->|Download| U[Authorized Staff]
+    S -->|Delivery file| P[Shipping Partner]
+    J -->|Error metadata| L[(Log Collector)]
+    S -->|Backup / Version| B[(Backups)]
 ```
 
-Cần xác minh liệu có file tạm trên server, cache của trình duyệt, bản tải về của nhân viên, kho nhận của đối tác, object version hoặc backup. **Mỗi đường mới được phát hiện có thể làm thay đổi phạm vi điều tra và chi phí**, nhưng không được tự suy rằng tất cả đã bị lộ.
+Verify whether temp files on servers, browser caches, employee downloads, partner dropboxes, object versions, or backups exist. **Every newly discovered path can change investigation scope and cost**, though do not assume every path was breached without evidence.
 
-### 8.3. Hành động giảm financial impact
+### 8.3. Actions to reduce financial impact
 
-| Phát hiện | Kiểm soát đề xuất | Cơ chế giảm hậu quả |
+| Finding | Proposed control | Consequence-reduction mechanism |
 |---|---|---|
-| File chứa mọi đơn và nhiều trường dư | Chỉ xuất đơn đang giao, trường cần thiết; ưu tiên API truy vấn theo phạm vi nếu phù hợp | Giảm lượng dữ liệu có thể bị ảnh hưởng mỗi sự kiện |
-| Quyền tải file quá rộng | Phân quyền theo vai trò, đơn/phạm vi, ghi nhận truy cập ở mức cần thiết | Giảm khả năng tiếp cận ngoài nhu cầu và hỗ trợ khoanh vùng |
-| Bản xuất tồn tại vô thời hạn | Retention theo mục đích, TTL và quy trình hết hạn có kiểm chứng | Giảm số bản sao tồn đọng và thời gian phơi lộ |
-| Log ghi nguyên nội dung export | Redaction/không ghi payload, kiểm tra collector và retry | Tránh thêm một bản sao dữ liệu cá nhân ở hệ thống quan sát |
-| Staging dùng file CSV thật | Sinh dữ liệu kiểm thử tổng hợp hoặc biến đổi có đánh giá | Giảm khả năng sự cố lan sang môi trường có quyền khác |
-| Không rõ bên nhận và bản sao | Bổ sung inventory/lineage, owner, quy tắc chia sẻ và đầu mối xử lý | Giảm thời gian, nguồn lực và độ bất định khi điều tra |
-| Không có quy trình xóa khi hết hạn | Theo dõi xóa ở nguồn, export, cache và bên nhận theo chính sách | Giảm tích lũy bản sao và chi phí xử lý sau này |
+| Files hold all orders and excess fields | Export only active deliveries and needed fields; prefer scoped APIs where suitable | Shrinks data exposed per event |
+| Overly broad download access | Role-, order-, and scope-based permissions; log necessary access events | Cuts out-of-need access and aids containment |
+| Exports persist indefinitely | Purpose-based retention, TTLs, and verified expiration jobs | Shrinks lingering copies and exposure duration |
+| Logs record raw export contents | Redaction/no payload logging, check collectors and retries | Avoids extra personal data copies in observability |
+| Staging uses real CSV files | Synthetic test data or reviewed transformed fixtures | Limits incidents spreading across differently permissioned envs |
+| Unknown recipients and copies | Update inventory/lineage, owners, sharing rules, and contacts | Cuts investigation time, effort, and uncertainty |
+| No expiry deletion workflow | Track deletion across source, exports, caches, and recipients per policy | Prevents copy accumulation and future cleanup costs |
 
-Lưu ý: **minimization giúp giảm tổn thất tiềm năng nhưng không thay thế việc bảo vệ dữ liệu còn lại**. Một file chỉ có mười dòng nhưng chứa thông tin rất riêng tư vẫn có thể tạo tác động nghiêm trọng. Cần đánh giá cả mức nhạy cảm và quyền của người bị ảnh hưởng.
+Note: **minimization lowers potential loss but does not replace protecting remaining data**. A ten-row file containing highly private information can still cause severe impact. Consider both sensitivity and affected people's rights.
 
-## 9. So sánh rủi ro trước và sau kiểm soát
+## 9. Comparing pre-control and post-control risk
 
-Có thể lập bảng đánh giá một kịch bản bằng các tham số **được gắn nhãn giả định**. Ví dụ nội bộ sau không dựa trên dữ liệu sự cố thực:
+A scenario can be evaluated using **explicitly labeled hypothetical parameters**. The internal example below is not based on real incident data:
 
-| Tham số | Trước khi kiểm soát | Sau khi kiểm soát |
+| Parameter | Before controls | After controls |
 |---|---:|---:|
-| Tần suất kỳ vọng của kịch bản | 0,25 lần/năm | 0,08 lần/năm |
-| Tổn thất kỳ vọng có điều kiện mỗi sự kiện | 2 tỷ VND | 0,8 tỷ VND |
-| **Tổn thất kỳ vọng hàng năm** | **500 triệu VND** | **64 triệu VND** |
-| **Chênh lệch kỳ vọng** | | **436 triệu VND/năm** |
+| Expected scenario frequency | 0.25 /year | 0.08 /year |
+| Conditional expected loss per event | 2.0 billion VND | 0.8 billion VND |
+| **Expected annual loss** | **500 million VND** | **64 million VND** |
+| **Expected difference** | | **436 million VND/year** |
 
-Trong bảng, cả tần suất và tổn thất **đều giả định** để minh họa cách so sánh. Chênh lệch 436 triệu VND/năm không phải khoản tiết kiệm tiền mặt chắc chắn và không thể dùng để tuyên bố kiểm soát có hiệu quả thực tế khi chưa kiểm chứng tham số.
+In this table, both frequencies and losses **are hypothetical** to illustrate comparison. The 436 million VND/year difference is not guaranteed cash savings and cannot be cited as proven real-world control effectiveness until parameters are verified.
 
-Nếu muốn so sánh chi phí kiểm soát với tác động kinh tế, cần tính chi phí **triển khai, vận hành, duy trì, đánh giá lại, ảnh hưởng hiệu năng và tác dụng phụ** trong cùng kỳ. Một phương án giảm rủi ro kỳ vọng vẫn cần xem tổn thất cực đoan, nghĩa vụ bắt buộc và tác động phi tài chính.
+Comparing control costs to economic impact requires counting **implementation, operation, maintenance, reassessment, performance impact, and side-effect costs** over the same horizon. Even an expected-loss-reducing option must account for tail losses, mandatory obligations, and non-financial impacts.
 
-### 9.1. Kiểm soát tác động lên tham số nào?
+### 9.1. Which parameters do controls affect?
 
-- **Giới hạn field và bản ghi:** chủ yếu làm giảm phạm vi và mức tổn thất khi lộ/sử dụng sai.
-- **Phân quyền và xác thực:** có thể làm giảm khả năng truy cập sai; cần có test và giám sát.
-- **Giảm thời gian giữ và số bản sao:** giảm thời gian/điểm phơi lộ, làm việc xóa và khoanh vùng đơn giản hơn.
-- **Masking ở điểm hiển thị:** hạn chế lộ tình cờ; chỉ có giá trị khi API và bản xuất cũng được thiết kế đúng.
-- **Log redaction:** giảm việc tạo thêm bản sao nhạy cảm và nhu cầu xử lý log sau sự cố.
-- **Backup và thử nghiệm khôi phục:** có thể giảm thời gian downtime và tổn thất do mất khả dụng hoặc sai dữ liệu; phải duy trì số bản cần thiết.
-- **Incident response và data map:** có thể giảm thời gian phát hiện, điều tra và phục hồi.
+- **Field and record limits:** primarily shrink scope and loss magnitude upon leak/misuse.
+- **Permissions and authentication:** can lower unauthorized-access likelihood; require tests and monitoring.
+- **Shorter retention and fewer copies:** shrink exposure window/points, simplifying deletion and containment.
+- **Display masking:** curbs casual shoulder-surfing/UI exposure; effective only when APIs and exports are also properly designed.
+- **Log redaction:** avoids creating extra sensitive copies and post-incident log scrubbing.
+- **Backups and restore testing:** can cut downtime and losses from unavailability or corruption; keep only needed copies.
+- **Incident response and data maps:** can cut detection, investigation, and recovery time.
 
-Một biện pháp có thể ảnh hưởng nhiều tham số; tránh cộng “lợi ích” của các biện pháp chồng lặp như thể hoàn toàn độc lập.
+One safeguard can influence multiple parameters; avoid summing overlapping “benefits” as if completely independent.
 
-## 10. Những giới hạn và rủi ro khi ước lượng
+## 10. Limitations and pitfalls in estimation
 
-### 10.1. Tổn thất tài chính không thể suy trực tiếp từ số bản ghi
+### 10.1. Financial loss cannot be derived directly from record count
 
-Giả sử có 100.000 bản ghi bị đưa vào vùng lưu không đúng cấu hình. Chưa thể lấy một “đơn giá cho mỗi bản ghi” để kết luận thiệt hại. Cần kiểm tra loại dữ liệu, số người duy nhất, thời gian truy cập, khả năng bị tải, bên nhận, mức khai thác, nghĩa vụ áp dụng và chi phí thực tế hoặc có căn cứ.
+Suppose 100,000 records sit in a misconfigured bucket. You cannot apply a fixed “cost per record” to declare damages. Check data category, unique individuals, exposure duration, download evidence, recipients, exploitation level, applicable obligations, and actual or substantiated costs.
 
-Mức tổn thất không phải lúc nào tăng tuyến tính: hệ thống ứng cứu có chi phí cố định, còn chi phí hỗ trợ và điều tra có thể tăng theo quy mô. Khi số bản sao chồng lên nhau, đếm từng bản ghi của mọi bản copy sẽ **tính trùng số người**.
+Losses do not always scale linearly: IR setups carry fixed overheads, while support and investigation costs can scale with volume. When copies overlap, summing rows across every copy **double-counts individuals**.
 
-### 10.2. Không dùng “mức phạt tối đa” như tổn thất mặc định
+### 10.2. Do not use “maximum statutory fine” as default loss
 
-Mức phạt, bồi thường hoặc trách nhiệm hợp đồng phụ thuộc quy định, bối cảnh, hành vi, thẩm quyền và diễn biến cụ thể. Trong tài liệu kiến thức tổng quan, chỉ nên ghi **khoản cần đánh giá**; nếu định lượng phải có nguồn phù hợp và người chịu trách nhiệm kiểm chứng. Không suy đoán rằng mọi sự cố dữ liệu cá nhân đều dẫn đến cùng một khoản phạt.
+Fines, damages, or contractual liabilities depend on jurisdiction, context, conduct, authority, and concrete events. In general knowledge docs, mark only **items requiring evaluation**; if quantified, back with valid sources and qualified reviewers. Never assume every personal data event triggers the same fine.
 
-### 10.3. Không sử dụng con số chính xác giả tạo
+### 10.3. Avoid false precision
 
-Một phép tính có xác suất `0.000137` do người viết tự chọn thường **ít đáng tin hơn khoảng đánh giá có giải thích**. Khi thiếu lịch sử sự cố hoặc dữ liệu gần tương đồng, nên dùng khoảng và phân tích nhạy cảm: biến nào làm kết quả thay đổi mạnh nhất, giả định nào cần ưu tiên xác minh.
+A hand-picked probability like `0.000137` is usually **less credible than explained assessment ranges**. When historical or comparable incident data is scarce, use ranges and sensitivity analysis: which variable shifts the outcome most, and which assumption needs priority verification?
 
-### 10.4. Không gộp rủi ro sự cố với ngân sách bảo vệ
+### 10.4. Do not merge incident risk with security budgets
 
-Chi phí định kỳ để duy trì backup hoặc triển khai masking là **chi phí kiểm soát**. Tổn thất do dữ liệu sai hoặc bị lộ là **tác động sự cố**. Hai nhóm có thể được đặt cạnh nhau khi ra quyết định đầu tư, nhưng không tự trộn vào `Loss_per_event` khi báo cáo tổn thất.
+Recurring spend to maintain backups or run masking is a **control cost**. Losses from wrong or exposed data are **incident impacts**. The two belong side-by-side in investment decisions, never lumped into `Loss_per_event` when reporting incident loss.
 
-### 10.5. Không bỏ qua đối tượng bị ảnh hưởng
+### 10.5. Do not ignore affected parties
 
-Đánh giá tài chính từ góc nhìn doanh nghiệp chưa cho biết đầy đủ hậu quả với khách hàng, nhân viên hoặc đối tác. Cần xét tác động tới chủ thể dữ liệu và những quyền lợi không thể quy tiền đáng tin cậy, theo chính sách và nghĩa vụ áp dụng.
+A financial view from the enterprise's perspective understates consequences to customers, employees, or partners. Consider impacts on data subjects and rights/interests that cannot be reliably monetized, per applicable policies and obligations.
 
-## 11. Hồ sơ đánh giá financial impact và trách nhiệm
+## 11. Financial impact assessment records and accountability
 
-Một bản đánh giá có thể lưu cùng risk register hoặc data catalog, liên kết tới các mã tài sản, luồng và mục đích. Nên tách **giá trị giả định** khỏi **bằng chứng đã xác minh**.
+Assessments can live in a risk register or data catalog, linked to asset IDs, flows, and purposes. Separate **assumed values** from **verified evidence**.
 
-### 11.1. Ví dụ YAML minh họa
+### 11.1. Illustrative YAML example
 
 ```yaml
 assessment_id: RISK-SHIPPING-EXPORT-001
@@ -448,81 +448,81 @@ review_triggers:
   - retention_policy_change
 ```
 
-Bản ghi trên **không phải cấu hình chạy được**, không khẳng định sự cố đã xảy ra, không gán xác suất hoặc số tiền chưa có căn cứ và không tự xác định nghĩa vụ pháp lý. Tên mức `high`/`low` chỉ mô tả đánh giá mẫu; thang chính thức cần tham chiếu tiêu chí được tổ chức phê duyệt.
+The record above **is not an executable configuration**, does not claim an incident happened, assigns no unsubstantiated probabilities or amounts, and determines no legal duties. Terms like `high`/`low` only describe the sample rating; official scales must reference organizationally approved criteria.
 
-### 11.2. Bằng chứng và owner
+### 11.2. Evidence and owners
 
-| Phần cần xác nhận | Đầu mối thông thường | Ví dụ bằng chứng |
+| Area needing confirmation | Typical lead | Example evidence |
 |---|---|---|
-| Mục đích và phạm vi dữ liệu | Data/Business Owner | Purpose statement, yêu cầu nghiệp vụ, danh sách field |
-| Tài sản và bản sao | Engineering/Data Governance | Inventory, data map, schema, job/export config |
-| Bề mặt truy cập | Security/Engineering | IAM/ACL, kiểm tra quyền, audit metadata |
-| Ảnh hưởng vận hành | Operations/Finance | Thời gian downtime, số tác vụ làm lại, đơn mất thực |
-| Chi phí khắc phục | SRE/Incident Response | Hồ sơ ứng cứu, giờ công, báo giá |
-| Nghĩa vụ pháp lý và hợp đồng | Privacy/Legal/Vendor Management | Đánh giá theo quy định và thỏa thuận áp dụng |
-| Retention và xóa | Data Owner/SRE/Engineering | Lịch hết hạn, kết quả job, trạng thái ngoại lệ |
-| Quyết định chấp nhận hoặc xử lý rủi ro | Người có thẩm quyền theo quy trình | Risk decision, kế hoạch, thời hạn và kết quả kiểm chứng |
+| Purpose and data scope | Data/Business Owner | Purpose statement, business requirements, field list |
+| Assets and copies | Engineering/Data Governance | Inventory, data map, schemas, job/export configs |
+| Access surface | Security/Engineering | IAM/ACLs, permission tests, audit metadata |
+| Operational impact | Operations/Finance | Downtime duration, rework counts, permanently lost orders |
+| Remediation costs | SRE/Incident Response | IR logs, labor hours, vendor quotes |
+| Legal & contractual obligations | Privacy/Legal/Vendor Management | Reviews under applicable rules and agreements |
+| Retention and deletion | Data Owner/SRE/Engineering | Expiry schedules, job outcomes, exception statuses |
+| Risk acceptance or treatment | Authorized decision-maker per workflow | Risk decision, plan, deadline, and verification results |
 
-Khi một tham số thiếu căn cứ, ghi **pending** và giao trách nhiệm làm rõ. Một phép tính Excel hoặc YAML đẹp không thay thế bằng chứng.
+Where a parameter lacks backing, mark **pending** and assign clarification duties. A polished spreadsheet or YAML file never replaces evidence.
 
-## 12. Bài thực hành: đánh giá financial impact của lỗi log chứa dữ liệu cá nhân
+## 12. Practical exercise: assessing financial impact of a PII-logging bug
 
-**Tình huống:** Ứng dụng đặt hàng gửi `order_id`, tên người nhận, điện thoại và địa chỉ tới Shipping Worker. Sau một lần thay đổi cấu hình, đường xử lý lỗi ghi nguyên payload vào hệ thống log tập trung. Log có retention dài hơn nhu cầu phân tích lỗi và được một số nhóm nội bộ khác truy cập. Nhóm vận hành phát hiện vấn đề và đề xuất bật redaction, giảm trường trong event, rút ngắn retention của log theo mục đích đã phê duyệt và bổ sung test.
+**Scenario:** An ordering application sends `order_id`, recipient name, phone number, and address to Shipping Worker. After a config change, the error handler writes raw payloads into centralized logs. Logs have longer retention than error diagnostics require and are readable by several unrelated internal teams. Operations spots the bug and proposes enabling redaction, trimming event fields, shortening log retention to match approved purpose, and adding tests.
 
-### 12.1. Yêu cầu
+### 12.1. Requirements
 
-1. Viết **một risk scenario** chỉ rõ tài sản, sự kiện, nơi log được lưu, nhóm dữ liệu, đối tượng có thể truy cập và phạm vi chưa chắc chắn.
-2. Tách **financial impact** thành các thành phần: điều tra/khoanh vùng, chỉnh sửa cấu hình và code, kiểm tra lại, dọn dữ liệu theo chính sách, hỗ trợ hoặc hậu quả khác nếu có căn cứ.
-3. Giải thích vì sao **không thể tính ngay một khoản thiệt hại bằng số bản ghi log nhân một đơn giá cố định**.
-4. Phân tích ảnh hưởng tới tính bí mật, toàn vẹn, sẵn sàng, quyền riêng tư và tách chúng khỏi mức tiền chưa định lượng.
-5. Liệt kê những nơi bản sao có thể còn: log collector, archive, backup, export log và hệ thống của bên nhận nếu có.
-6. Đề xuất kiểm soát giảm **khả năng** hoặc **mức tổn thất**; xác định owner và bằng chứng kiểm tra.
-7. Dựa trên dữ liệu **giả định** bên dưới, tính tổn thất kỳ vọng trước/sau kiểm soát và nêu các giới hạn của kết luận.
+1. Write **one risk scenario** specifying asset, event, log storage, data categories, accessible parties, and uncertainties.
+2. Break **financial impact** into components: investigation/containment, code and config fixes, retesting, policy-aligned data cleanup, support, or other substantiated consequences.
+3. Explain why **a loss cannot be computed immediately by multiplying log record count by a fixed unit price**.
+4. Analyze impacts on confidentiality, integrity, availability, and privacy, keeping them distinct from unquantified monetary figures.
+5. List places where copies could linger: log collectors, archives, backups, log exports, and recipient systems if any.
+6. Propose controls reducing **likelihood** or **loss magnitude**; specify owners and verification evidence.
+7. Using the **hypothetical** figures below, compute pre-/post-control expected loss and state limitations of the conclusion.
 
-**Giả định chỉ dùng để luyện phép tính:** trước kiểm soát tần suất kỳ vọng 0,3 sự kiện/năm, tổn thất kỳ vọng có điều kiện 900 triệu VND/sự kiện; sau kiểm soát 0,1 sự kiện/năm và 400 triệu VND/sự kiện.
+**Assumptions for calculation practice only:** pre-control expected frequency 0.3 events/year, conditional expected loss 900 million VND/event; post-control 0.1 events/year and 400 million VND/event.
 
-### 12.2. Lời giải tham khảo
+### 12.2. Reference solution
 
-**Kịch bản:** “Ứng dụng gửi payload giao hàng chứa thông tin liên hệ tới kho log tập trung khi có lỗi; một nhóm không phục vụ xử lý giao hàng có thể truy cập log này, làm phát sinh nhu cầu điều tra, giới hạn quyền và xử lý các bản sao không còn mục đích”.
+**Scenario:** “The app sends delivery payloads containing contact info to centralized logging on error; a team unrelated to delivery operations can read those logs, triggering investigation, permission tightening, and cleanup of out-of-purpose copies.”
 
-**Những khoản cần đánh giá:** thời gian người phụ trách tìm phạm vi log, loại bỏ hoặc hạn chế dữ liệu theo quy trình; sửa code/config, kiểm tra các đường log; phối hợp nhóm chịu trách nhiệm và đối tác nếu thực sự có dữ liệu truyền ra; chi phí hỗ trợ hoặc xử lý nghĩa vụ khi xác định phát sinh. Không tự gán thêm “tiền phạt” khi chưa biết sự kiện và quy định áp dụng.
+**Items to evaluate:** staff hours scoping logs, removing or restricting data per procedure; code/config fixes, testing log paths; coordinating responsible teams and partners if data actually went external; support or obligation costs where substantiated. Do not tack on “fines” without knowing the facts and applicable law.
 
-**Phép tính theo giả định:**
+**Calculation under assumptions:**
 
 ```text
-Trước: 0,3 × 900 triệu = 270 triệu VND/năm
-Sau:   0,1 × 400 triệu =  40 triệu VND/năm
-Chênh lệch kỳ vọng:       230 triệu VND/năm
+Before: 0.3 × 900 million = 270 million VND/year
+After:  0.1 × 400 million =  40 million VND/year
+Expected difference:        230 million VND/year
 ```
 
-Kết quả **không chứng minh** kiểm soát sẽ tiết kiệm 230 triệu tiền mặt mỗi năm. Cả bốn tham số đều giả định; cần xác minh điều kiện, chi phí vận hành kiểm soát, rủi ro sự cố hiếm và tác động phi tài chính.
+The result **does not prove** controls save 230 million in cash annually. All four inputs are hypothetical; verify conditions, control operating costs, rare tail risks, and non-financial impacts.
 
-| Kiểm soát | Cơ chế giảm tác động | Bằng chứng nên có |
+| Control | Impact-reduction mechanism | Evidence to gather |
 |---|---|---|
-| Redaction tại điểm ghi log | Ngăn thêm bản sao thông tin liên hệ ở collector | Test log normal/error/retry, kiểm tra cấu hình phiên bản triển khai |
-| Giảm payload event theo mục đích | Giảm dữ liệu sẵn có để vô tình đi vào log | Event schema và contract test |
-| Quyền truy cập kho log | Giảm khả năng đọc ngoài nhu cầu công việc | Review IAM/ACL và test quyền |
-| Retention/hết hạn có kiểm chứng | Giảm thời gian tồn tại của log không còn cần thiết | Cấu hình lifecycle và báo cáo thực thi |
-| Inventory và data map cập nhật | Tìm log/archive/backup và owner xử lý nhanh hơn | Asset/flow mapping, review gần nhất |
-| Kiểm soát bản sao test | Tránh tái tạo lỗi ở môi trường ít kiểm soát hơn | Test fixtures tổng hợp và chính sách truy cập |
+| Redaction at log emission | Prevents adding contact copies to collector | Normal/error/retry log tests, deployed version config check |
+| Purpose-scoped event payloads | Reduces data available to leak into logs accidentally | Event schemas and contract tests |
+| Log store access controls | Curbs out-of-role reading | IAM/ACL review and permission tests |
+| Verified retention/expiry | Cuts persistence of unneeded logs | Lifecycle configs and execution reports |
+| Current inventory and data map | Speeds locating logs/archives/backups and owners | Asset/flow mapping, latest review |
+| Test copy controls | Prevents reproducing leaks in weaker environments | Synthetic test fixtures and access policy |
 
-### 12.3. Tiêu chí tự kiểm tra
+### 12.3. Self-check criteria
 
-Một bài làm đạt yêu cầu khi xác định được **kịch bản rõ**, **đường tạo thiệt hại tài chính**, **những phần chưa chắc chắn**, **các yếu tố phi tài chính**, **kiểm soát cụ thể cùng bằng chứng**, và **phân biệt số liệu giả định với dữ liệu thực**.
+A submission meets expectations when it identifies a **clear scenario**, **financial loss pathways**, **uncertainties**, **non-financial factors**, **concrete controls with evidence**, and **distinguishes hypothetical numbers from real data**.
 
-## 13. Checklist khi đánh giá tác động tài chính dữ liệu
+## 13. Financial impact assessment checklist
 
-- [ ] Có kịch bản rõ: tài sản, hành vi, nguồn, nơi nhận và đối tượng bị ảnh hưởng.
-- [ ] Đã xét tính bí mật, toàn vẹn, sẵn sàng, giới hạn mục đích và tác động vòng đời.
-- [ ] Đã xem dữ liệu ở cấp field, dataset và tập kết hợp, cùng nhãn phân loại.
-- [ ] Đã kiểm kê database, API, event, cache, log, export, BI, backup, test và bên thứ ba.
-- [ ] Các khoản tổn thất có cơ chế phát sinh, đơn vị, phạm vi thời gian, owner và nguồn dữ liệu.
-- [ ] Đã phân biệt chi phí ứng cứu, mất lợi ích kinh tế, chi phí kiểm soát và hậu quả dài hạn.
-- [ ] Không tính trùng người bị ảnh hưởng, bản sao, doanh thu và lợi nhuận đóng góp.
-- [ ] Không tự gán mức phạt hoặc nghĩa vụ pháp lý khi chưa có đánh giá theo quy định áp dụng.
-- [ ] Có khoảng giả định hoặc cách thể hiện độ không chắc chắn, nhất là khi dữ liệu ít.
-- [ ] Đã xác định tác động tới quyền và lợi ích cá nhân, kể cả khi khó quy đổi thành tiền.
-- [ ] Đã phân tích cách minimization, masking, quyền, retention, xóa, log redaction và backup tác động tới rủi ro.
-- [ ] Có trách nhiệm phê duyệt, quyết định xử lý, bằng chứng kiểm soát và lịch đánh giá lại.
+- [ ] Clear scenario: asset, event, origin, destination, and affected parties.
+- [ ] Examined confidentiality, integrity, availability, purpose limitation, and lifecycle impacts.
+- [ ] Examined data at field, dataset, and combined levels alongside classification labels.
+- [ ] Inventoried databases, APIs, events, caches, logs, exports, BI, backups, tests, and third parties.
+- [ ] Loss items state causal mechanism, units, time horizon, owner, and data source.
+- [ ] Distinguished response costs, lost economic benefit, control costs, and long-term consequences.
+- [ ] Avoided double-counting affected people, copies, revenue, and contribution margin.
+- [ ] Avoided hardcoding fines or legal duties without assessment under applicable law.
+- [ ] Included assumption ranges or uncertainty expressions, especially where data is sparse.
+- [ ] Identified impacts on individual rights and interests even when hard to monetize.
+- [ ] Analyzed how minimization, masking, permissions, retention, deletion, log redaction, and backups affect risk.
+- [ ] Assigned approval accountability, treatment decisions, control evidence, and reassessment schedules.
 
-**Ghi nhớ:** Financial impact giúp diễn giải hậu quả bảo mật dữ liệu thành các khoản có thể đánh giá bằng tiền, nhưng chỉ có giá trị khi **kịch bản, phạm vi, giả định và bằng chứng được trình bày rõ**. Kiểm kê, phân loại và tối thiểu hóa dữ liệu giúp giảm những gì có thể bị ảnh hưởng; kiểm soát truy cập, masking, retention, xóa và bảo vệ bản sao giúp hạn chế cả khả năng sự cố lẫn mức tổn thất trong toàn bộ vòng đời.
+**Remember:** Financial impact translates data security consequences into monetizable evaluation items, yet is valuable only when **scenarios, scope, assumptions, and evidence are clearly stated**. Inventory, classification, and data minimization shrink what can be affected; access controls, masking, retention, deletion, and copy protection curb both incident likelihood and loss magnitude across the entire lifecycle.

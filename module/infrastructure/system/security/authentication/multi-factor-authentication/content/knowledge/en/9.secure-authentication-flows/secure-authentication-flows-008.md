@@ -1,71 +1,71 @@
-# Tiêu thụ thử thách một lần và chống tranh chấp xác minh đồng thời
+# Single-Use Challenge Consumption and Preventing Concurrent Verification Races
 
-Giả sử một người dùng nhận mã xác thực dùng một lần (OTP), nhập đúng mã rồi nhấn **Xác nhận**. Trong lúc mạng chậm, trình duyệt tự gửi lại yêu cầu; đồng thời một yêu cầu khác từ thiết bị thứ hai cũng mang cùng mã. Nếu hai máy chủ đều kiểm tra “mã đúng, chưa sử dụng” trước khi một máy kịp cập nhật trạng thái, **cả hai có thể chấp nhận cùng bằng chứng**.
+Suppose a user receives a one-time code (OTP), enters the valid code, and clicks **Confirm**. Over a slow network, the browser automatically resends the request; simultaneously, another request from a second device carries the same code. If both servers check "code valid, unused" before either updates state, **both may accept the same proof**.
 
-Đó là lỗi **tranh chấp xác minh đồng thời (verification race)**. Nó không nhất thiết bắt nguồn từ thuật toán mật mã kém: mã OTP có thể đủ ngẫu nhiên, chữ ký WebAuthn có thể hợp lệ và thời hạn thử thách có thể ngắn. Lỗi xuất hiện ở bước chuyển **“bằng chứng hợp lệ” → “thử thách đã được tiêu thụ”** không được thực hiện một cách nhất quán.
+That is a **verification race** flaw. It does not necessarily stem from weak cryptography: the OTP may be sufficiently random, the WebAuthn signature may be valid, and the challenge lifetime may be short. The flaw occurs because transitioning **"valid proof" → "challenge consumed"** is not performed consistently.
 
-Bài học thuộc chương **Thiết kế luồng xác thực an toàn** của học phần về bản chất xác thực đa yếu tố (MFA). Nội dung phân tích nguyên tắc bảo mật chung cho mã một lần, ứng dụng xác thực, push và cơ chế mật mã có thử thách, **không phụ thuộc ngôn ngữ lập trình, hệ quản trị dữ liệu hay nhà cung cấp**.
+This lesson belongs to the **Secure Authentication Flow Design** chapter of the module on the nature of Multi-Factor Authentication (MFA). It analyzes general security principles for one-time codes, authenticator apps, push, and challenge-based cryptography, **independent of programming language, database engine, or vendor**.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Hiểu “dùng một lần” là một **quy tắc trạng thái của bên xác minh**, không chỉ là tính chất của chuỗi mã.
-- Phân biệt **thử thách (challenge)**, **bằng chứng xác thực (response/proof)**, **phiên đăng nhập (session)** và **credential**.
-- Nhận diện các lỗi replay, double-submit, race condition, TOCTOU và stale read trong hệ thống nhiều máy chủ.
-- Thiết kế trạng thái, điều kiện xác minh và **chuyển trạng thái nguyên tử** bằng giao dịch hoặc compare-and-swap.
-- Áp dụng nguyên tắc cho OTP gửi qua kênh liên lạc, TOTP, HOTP, WebAuthn và phê duyệt push.
-- Kiểm thử trường hợp đồng thời, retry, timeout, crash và chuyển vùng hạ tầng mà không cấp quyền hai lần.
+- Understand "single use" as a **verifier state rule**, not merely a property of a code string.
+- Distinguish **challenge**, **response/proof**, **login session**, and **credential**.
+- Identify replay, double-submit, race condition, TOCTOU, and stale-read flaws in multi-server systems.
+- Design states, verification preconditions, and **atomic state transitions** via transactions or compare-and-swap.
+- Apply principles to out-of-band OTPs, TOTP, HOTP, WebAuthn, and push approvals.
+- Test concurrency, retries, timeouts, crashes, and infrastructure failovers without granting privileges twice.
 
-## 1. “Thử thách dùng một lần” có nghĩa gì?
+## 1. What Does "Single-Use Challenge" Mean?
 
-Trong một luồng MFA, dịch vụ thường phát sinh một **yêu cầu xác minh cụ thể**. Yêu cầu này có thể mang:
+In an MFA flow, a service typically issues a **specific verification request**. This request may carry:
 
-- Một mã ngẫu nhiên để gửi tới phương tiện ngoài băng.
-- Một thử thách ngẫu nhiên để authenticator ký.
-- Một yêu cầu phê duyệt push gắn với phiên và hành động.
-- Một vị trí bộ đếm HOTP hoặc bước thời gian TOTP mà dịch vụ dự kiến.
+- A random code sent to an out-of-band channel.
+- A random challenge for an authenticator to sign.
+- A push approval prompt bound to a session and action.
+- An expected HOTP counter position or TOTP time step.
 
-Một thử thách được coi là **đã tiêu thụ** khi dịch vụ đã chấp nhận bằng chứng tương ứng và không cho cùng yêu cầu đó tiếp tục tạo ra một lần xác thực mới.
+A challenge is **consumed** once the service accepts corresponding proof and prevents that same request from generating any further authentication event.
 
-Điều này khác với tuyên bố “mã không bao giờ trùng nhau”. Mã 6 chữ số có không gian hữu hạn và có thể lặp lại ngẫu nhiên; với HOTP/TOTP, giá trị mã có thể trùng ở những bộ đếm hoặc thời điểm khác nhau. **Dùng một lần là điều kiện xác minh đối với đúng ngữ cảnh và trạng thái**, không phải cam kết mỗi chuỗi ký tự chỉ xuất hiện một lần trong lịch sử.
+This differs from claiming "codes never repeat." Six-digit codes have a finite space and can repeat randomly; in HOTP/TOTP, code values can match across different counters or times. **Single use is a verification condition tied to exact context and state**, not a promise that a character string appears once in history.
 
-### Bốn thực thể không được gộp làm một
+### Four Entities Never to Merge Into One
 
-| Thực thể | Công dụng | Điều cần kiểm soát |
+| Entity | Purpose | What Must Be Controlled |
 | --- | --- | --- |
-| **Challenge** | Một yêu cầu xác thực được phát hành cho một phiên/hành động | Đúng chủ thể, mục đích, hạn dùng, trạng thái, số lần thử |
-| **Proof/response** | OTP, chữ ký hoặc phản hồi xác nhận | Đúng phương thức, đúng challenge, không phát lại |
-| **Credential** | Khóa công khai/khóa riêng, secret TOTP/HOTP hoặc liên kết phương tiện | Đang hoạt động, chưa thu hồi, được cấp cho đúng tài khoản |
-| **Session/transaction** | Phiên đăng nhập hoặc thao tác cần bảo vệ | Chỉ được nâng trạng thái sau khi bằng chứng được chấp nhận hợp lệ |
+| **Challenge** | An authentication request issued for a session/action | Right subject, purpose, expiry, state, attempt count |
+| **Proof/response** | OTP, signature, or confirmation response | Right method, right challenge, no replay |
+| **Credential** | Public/private key, TOTP/HOTP secret, or device linkage | Active, unrevoked, issued to right account |
+| **Session/transaction** | Login session or protected operation | State elevated only after valid proof acceptance |
 
-Ví dụ **chữ ký WebAuthn hợp lệ về mật mã** vẫn phải bị từ chối nếu challenge đã được dùng. Ví dụ **mã SMS còn trong hạn** vẫn phải bị từ chối nếu lần xác minh trước đã tiêu thụ challenge.
+For example, a **cryptographically valid WebAuthn signature** must still be rejected if its challenge was already used. An **unexpired SMS code** must still be rejected if an earlier verification already consumed the challenge.
 
-## 2. Mô hình đe dọa: đối thủ muốn gì?
+## 2. Threat Model: What Does the Adversary Want?
 
-Mục tiêu của đối thủ có thể là:
+An adversary's goals may include:
 
-1. **Phát lại:** lấy một OTP hoặc thông điệp xác nhận từng hợp lệ rồi gửi lại.
-2. **Đua với người dùng thật:** chuyển tiếp mã từ trang phishing và xác minh trước người dùng.
-3. **Đua giữa hai yêu cầu:** gửi cùng bằng chứng gần như đồng thời nhằm làm cả hai được chấp nhận.
-4. **Đổi ngữ cảnh:** sử dụng bằng chứng được cấp cho phiên A để hoàn tất phiên B hoặc một giao dịch khác.
-5. **Khai thác trạng thái cũ:** gửi yêu cầu tới node đang đọc bản sao dữ liệu chưa nhận trạng thái đã tiêu thụ.
-6. **Khai thác lỗi phục hồi:** lợi dụng rollback, restart hoặc mất kết nối khiến dịch vụ tin rằng challenge chưa từng được dùng.
+1. **Replay:** capturing a once-valid OTP or confirmation message and resubmitting it.
+2. **Racing the real user:** relaying a code from a phishing site and verifying ahead of the user.
+3. **Racing two requests:** sending the same proof nearly simultaneously so both get accepted.
+4. **Switching context:** using proof issued for session A to complete session B or another transaction.
+5. **Exploiting stale state:** hitting a node reading a replica that has not yet received consumed state.
+6. **Exploiting recovery errors:** abusing rollbacks, restarts, or disconnects so the service thinks a challenge was never used.
 
-Những tình huống **không phải tấn công** cũng cần xử lý an toàn: người dùng bấm hai lần, mạng gửi lại request, ứng dụng di động retry sau timeout, webhook push đến lặp hoặc hai tab cùng xác minh.
+**Non-attack scenarios** must also be handled safely: users double-clicking, networks retrying requests, mobile apps retrying after timeouts, duplicate push webhooks, or two tabs verifying together.
 
-**Mục tiêu thiết kế:** dù nguyên nhân là tấn công hay mạng không ổn định, **chỉ một chuyển trạng thái xác minh được chấp nhận** cho mỗi ngữ cảnh phải dùng một lần.
+**Design goal:** whether caused by an attacker or flaky networks, **only one accepted verification transition** occurs per single-use context.
 
-## 3. Lỗi kinh điển: kiểm tra trước, ghi sau
+## 3. Classic Bug: Check First, Write Later
 
-Xét một dịch vụ lưu trạng thái:
+Consider a service storing state:
 
 ```text
 challenge = CH-42
 status    = PENDING
-expires   = còn hạn
+expires   = valid
 otp_match = true
 ```
 
-Một cách triển khai không an toàn:
+An unsafe implementation:
 
 ```text
 IF challenge.status == PENDING AND otp_is_correct:
@@ -74,71 +74,71 @@ IF challenge.status == PENDING AND otp_is_correct:
     save(challenge)
 ```
 
-Có hai yêu cầu `R1` và `R2` đến đồng thời:
+Two requests `R1` and `R2` arrive concurrently:
 
-| Thời điểm | Yêu cầu R1 trên máy A | Yêu cầu R2 trên máy B |
+| Time | Request R1 on Node A | Request R2 on Node B |
 | --- | --- | --- |
-| t1 | Đọc `PENDING` | |
-| t2 | | Đọc `PENDING` |
-| t3 | Kiểm OTP đúng | |
-| t4 | | Kiểm OTP đúng |
-| t5 | Tạo phiên xác thực thứ nhất | |
-| t6 | | Tạo phiên xác thực thứ hai |
-| t7 | Ghi `CONSUMED` | |
-| t8 | | Ghi `CONSUMED` |
+| t1 | Read `PENDING` | |
+| t2 | | Read `PENDING` |
+| t3 | Verify OTP valid | |
+| t4 | | Verify OTP valid |
+| t5 | Issue first authenticated session | |
+| t6 | | Issue second authenticated session |
+| t7 | Write `CONSUMED` | |
+| t8 | | Write `CONSUMED` |
 
-Kết quả cuối cùng trong kho dữ liệu có thể là `CONSUMED`, nhưng **hai phiên đã được cấp**. Nhìn bản ghi sau sự kiện dễ tưởng không có lỗi.
+The final database record may read `CONSUMED`, yet **two sessions were issued**. Inspecting the record afterward easily looks error-free.
 
-Đây là **time-of-check to time-of-use (TOCTOU)**: điều kiện được kiểm tra tại thời điểm đọc không còn chắc chắn đúng ở thời điểm thực hiện tác động.
+This is **time-of-check to time-of-use (TOCTOU)**: a condition checked at read time is no longer guaranteed true when the side effect occurs.
 
-**Cách sửa không phải “ghi nhanh hơn” hoặc “TTL ngắn hơn”**, mà là làm cho quyết định tiêu thụ có **một điểm chuyển trạng thái nguyên tử** và chỉ cấp kết quả xác thực dựa trên quyết định thắng cuộc đó.
+**The fix is not "write faster" or "shorter TTL,"** but giving the consumption decision **an atomic state-transition point** and issuing authentication outcomes strictly from that winning decision.
 
-## 4. Vòng đời một challenge
+## 4. Lifecycle of a Challenge
 
-Một mô hình tối thiểu:
+A minimal model:
 
 ```mermaid
 flowchart TD
     A["ISSUED"] --> B["PENDING"]
-    B --> C{"Xác minh"}
-    C -- "Sai, còn lượt" --> B
-    C -- "Đúng và commit thành công" --> D["CONSUMED"]
-    C -- "Vượt giới hạn thử" --> E["BLOCKED"]
-    B -- "Hết thời hạn" --> F["EXPIRED"]
-    B -- "Hủy hoặc thay" --> G["CANCELLED"]
-    D --> H["Không dùng lại"]
+    B --> C{"Verify"}
+    C -- "Wrong, retries left" --> B
+    C -- "Valid and commit succeeds" --> D["CONSUMED"]
+    C -- "Attempt limit exceeded" --> E["BLOCKED"]
+    B -- "Expired" --> F["EXPIRED"]
+    B -- "Canceled or replaced" --> G["CANCELLED"]
+    D --> H["Never reuse"]
     E --> H
     F --> H
     G --> H
 ```
 
-Các trạng thái minh họa:
+Illustrative states:
 
-| Trạng thái | Ý nghĩa | Có chấp nhận bằng chứng mới không? |
+| State | Meaning | Accept New Proof? |
 | --- | --- | --- |
-| `PENDING` | Chờ bằng chứng; còn hạn và chưa bị chặn | Có, nếu mọi điều kiện khác đạt |
-| `CONSUMED` | Đã có một quyết định xác minh thành công được ghi nhận | Không |
-| `EXPIRED` | Hết hạn theo đồng hồ dịch vụ | Không |
-| `CANCELLED` | Người dùng/dịch vụ hủy hoặc thay challenge | Không |
-| `BLOCKED` | Chính sách chống đoán mã hoặc chống lạm dụng đã chặn | Không |
+| `PENDING` | Awaiting proof; unexpired and unblocked | Yes, if all other conditions pass |
+| `CONSUMED` | One successful verification decision recorded | No |
+| `EXPIRED` | Past service-clock deadline | No |
+| `CANCELLED` | User/service canceled or replaced challenge | No |
+| `BLOCKED` | Anti-guessing or anti-abuse policy blocked | No |
 
-Không nhất thiết phải có trạng thái `ISSUED` riêng; hệ thống có thể tạo thẳng `PENDING`. Điều quan trọng là **trạng thái kết thúc không tự chuyển về PENDING** khi request lặp, node khởi động lại hoặc thông báo tới muộn.
+A separate `ISSUED` state is optional; systems may initialize straight to `PENDING`. What matters is that **terminal states never revert to PENDING** upon duplicate requests, node restarts, or delayed messages.
 
-### Bất biến (invariants) cần bảo vệ
+### Invariants to Protect
 
-- Một challenge chỉ được **chấp nhận thành công một lần**.
-- Chỉ bằng chứng **đúng tài khoản, phiên/hành động, credential và mục đích** mới có thể làm nó chuyển sang `CONSUMED`.
-- `CONSUMED`, `EXPIRED`, `CANCELLED` và `BLOCKED` không được sinh một xác thực mới từ cùng challenge.
-- Khi credential bị thu hồi hoặc tài khoản bị vô hiệu hóa, challenge còn chờ không được tự vượt chính sách.
-- Một challenge không được tiếp tục hợp lệ chỉ vì thay node, refresh trang hoặc gửi lại SMS.
-- Các giới hạn thử và chống lạm dụng phải được tính **nhất quán** kể cả khi nhiều yêu cầu sai cùng đến.
+- A challenge is **accepted successfully at most once**.
+- Only proof matching **right account, session/action, credential, and purpose** can move it to `CONSUMED`.
+- `CONSUMED`, `EXPIRED`, `CANCELLED`, and `BLOCKED` never yield a new authentication from the same challenge.
+- When a credential is revoked or account disabled, pending challenges must not bypass policy.
+- A challenge does not stay valid simply because of switching nodes, page reloads, or SMS resends.
+- Attempt limits and anti-abuse rules must count **consistently** even when many bad requests arrive together.
 
-## 5. Dữ liệu tối thiểu của challenge
+## 5. Minimum Data for a Challenge
 
-Một bản ghi logic có thể gồm:
+A logical record may include:
 
 ```yaml
-# Minh họa, không phải schema chuẩn của sản phẩm.
+# Illustrative, not a product standard schema.
 challenge_ref: "ch-example-42"
 account_ref: "acct-017"
 session_ref: "login-session-55"
@@ -152,65 +152,65 @@ version: 7
 consumed_at: null
 ```
 
-Những trường đó giúp ràng buộc:
+These fields bind:
 
-- **Account:** chủ tài khoản được phép hoàn tất.
-- **Session:** phiên đăng nhập hoặc ngữ cảnh thao tác đã phát sinh yêu cầu.
-- **Purpose:** mã đăng nhập không được dùng để xác nhận thêm phương tiện hoặc giao dịch khác.
-- **Credential:** bằng chứng xuất phát từ phương tiện đã được phép dùng.
-- **Deadline:** tính theo thời gian dịch vụ, không theo đồng hồ client.
-- **Status/version:** phục vụ quyết định dùng một lần và chống cập nhật chồng.
-- **Attempt counter:** kiểm soát đoán mã.
+- **Account:** owner authorized to complete.
+- **Session:** login session or operation context that spawned the request.
+- **Purpose:** login code cannot confirm adding a factor or another transaction.
+- **Credential:** proof comes from an authorized factor.
+- **Deadline:** evaluated by service time, not client clocks.
+- **Status/version:** supports single-use decision and prevents lost updates.
+- **Attempt counter:** controls code guessing.
 
-`challenge_ref` thường là **tham chiếu** để truy xuất yêu cầu; đừng coi chỉ biết tham chiếu này là đủ xác thực. Nếu một token chứa khả năng thực hiện hành động được dùng, nó phải được xử lý như bí mật và ràng buộc, giới hạn phù hợp.
+`challenge_ref` is usually a **reference** to look up the request; never treat knowing this reference alone as sufficient authentication. If an action-capable token is used, treat it as a secret and bind/limit it appropriately.
 
-**Không lưu OTP đang còn hiệu lực, secret TOTP, khóa riêng hoặc cookie phiên nguyên văn trong event audit.** Khi cần lưu dữ liệu kiểm chứng OTP ngẫu nhiên có không gian nhỏ, không mặc định rằng chỉ hash thông thường đã đủ bảo vệ trước dò ngoại tuyến sau khi cơ sở dữ liệu bị lộ. Cần cơ chế phù hợp như giá trị kiểm tra có khóa phía dịch vụ được bảo vệ, cùng TTL và giới hạn thử.
+**Never store live OTPs, TOTP secrets, private keys, or raw session cookies in audit events.** When storing verification material for small-space random OTPs, do not assume plain hashing protects against offline brute force if the database leaks. Use appropriate mechanisms such as protected server-keyed verifiers alongside TTL and attempt limits.
 
-## 6. Điều kiện xác minh: đúng bằng chứng chưa đủ
+## 6. Verification Conditions: Valid Proof Is Not Enough
 
-Một quyết định chấp nhận phải kiểm đồng thời:
+Acceptance must simultaneously verify:
 
-1. Challenge tồn tại và thuộc **đúng tài khoản/tenant** theo nguồn tin cậy.
-2. Phiên hoặc giao dịch đang yêu cầu đúng ngữ cảnh đã gắn với challenge.
-3. Mục đích và loại phương thức được phép theo chính sách.
-4. Challenge còn hạn theo **đồng hồ dịch vụ**.
-5. Trạng thái vẫn `PENDING` và không vượt ngân sách thử.
-6. Credential còn hoạt động, không bị thu hồi hoặc tạm khóa.
-7. OTP/chữ ký/phản hồi push được kiểm tra bằng **giao thức đúng loại**.
-8. Các điều kiện rủi ro, xác thực bổ sung và quyền thực hiện thao tác vẫn đạt tại thời điểm commit.
-9. Dịch vụ **tiêu thụ được trạng thái duy nhất** trước khi hoàn tất hiệu lực xác thực.
+1. Challenge exists and belongs to the **right account/tenant** per trusted source.
+2. Requesting session or transaction matches the context bound to the challenge.
+3. Purpose and method type are permitted by policy.
+4. Challenge is unexpired per **service clock**.
+5. Status remains `PENDING` and attempt budget is not exceeded.
+6. Credential is active, neither revoked nor temporarily locked.
+7. OTP/signature/push response passes **method-appropriate protocol checks**.
+8. Risk conditions, supplemental auth, and execution permissions still hold at commit time.
+9. The service **claims single-use consumption** before finalizing authentication effect.
 
-Một request có thể có bằng chứng hợp lệ nhưng thất bại ở bước 9 vì **request khác đã tiêu thụ challenge trước**. Trường hợp đó phải **từ chối khả năng xác thực mới**, không “thử chấp nhận lại cho thuận tiện”.
+A request can present valid proof yet fail step 9 because **another request already consumed the challenge**. That case must **deny creating a new authentication**, never "re-accept for convenience."
 
-### Thời hạn dùng một lần là hai điều kiện khác nhau
+### Expiration and Single Use Are Two Separate Conditions
 
-- **Expiry:** sau thời điểm `expires_at`, không được chấp nhận dù mã chưa dùng.
-- **Consumption:** ngay khi đã được xác minh thành công, không được chấp nhận lại dù TTL còn dài.
+- **Expiry:** after `expires_at`, reject even if the code was never used.
+- **Consumption:** once accepted successfully, reject reuse even if the TTL still has time left.
 
-Nếu chỉ kiểm expiry mà không kiểm consumption, một mã còn hạn có thể dùng nhiều lần. Nếu chỉ kiểm consumption mà không kiểm expiry, mã chưa dùng có thể tồn tại quá lâu.
+Checking expiry without consumption lets a live code work repeatedly. Checking consumption without expiry lets an unused code linger indefinitely.
 
-## 7. Chuyển trạng thái nguyên tử: điểm quyết định duy nhất
+## 7. Atomic State Transition: The Single Decision Point
 
-Ý tưởng cơ bản là chỉ một yêu cầu được phép biến `PENDING` thành `CONSUMED`.
+The core idea is that only one request may turn `PENDING` into `CONSUMED`.
 
-### Cách A — Giao dịch có khóa bản ghi
+### Approach A — Transaction with Record Locking
 
-Trong giao dịch dữ liệu phù hợp:
+Inside a suitable data transaction:
 
-1. Khóa bản ghi challenge hoặc kiểm soát đọc/ghi tương đương.
-2. Kiểm tra lại trạng thái, thời hạn, tài khoản, phiên và các điều kiện.
-3. Kiểm tra bằng chứng, hoặc xác nhận kết quả kiểm chứng còn hợp lệ với dữ liệu đã khóa.
-4. Ghi `CONSUMED` và thời gian, cùng kết quả được phép.
-5. Commit; chỉ request có commit hợp lệ mới được tiến tới tác động xác thực.
+1. Lock the challenge record or apply equivalent read/write control.
+2. Recheck status, expiration, account, session, and preconditions.
+3. Verify proof, or verify prior check remains valid for the locked data.
+4. Write `CONSUMED`, timestamp, and permitted outcome.
+5. Commit; only the request with a valid commit proceeds to authentication effects.
 
-Cách này có thể dễ giải thích nhưng việc giữ khóa khi thực hiện xử lý mật mã hoặc gọi mạng lâu có thể gây nghẽn. Với hệ thống lớn, nên tách phần tính toán có thể thực hiện trước và **tái kiểm tra dữ liệu có thể thay đổi ngay tại commit**.
+This is easy to reason about, though holding locks during slow cryptography or network calls can bottleneck. At scale, separate precomputation from **rechecking mutable state right at commit**.
 
-### Cách B — Compare-and-swap (CAS) hoặc cập nhật có điều kiện
+### Approach B — Compare-and-Swap (CAS) or Conditional Update
 
-Một phép cập nhật có điều kiện minh họa:
+An illustrative conditional update:
 
 ```sql
--- Ví dụ ý tưởng; cú pháp và bảo đảm phụ thuộc kho dữ liệu.
+-- Conceptual example; syntax and guarantees depend on data store.
 UPDATE auth_challenges
 SET status = 'CONSUMED',
     consumed_at = :server_now,
@@ -224,28 +224,28 @@ WHERE challenge_ref = :challenge_ref
   AND expires_at > :server_now;
 ```
 
-Sau lệnh:
+After execution:
 
-- Nếu **đúng một bản ghi được cập nhật thành công**, request thắng quyền tiêu thụ, *với điều kiện* việc xác minh bằng chứng và các kiểm tra khác đã đạt.
-- Nếu **không có bản ghi phù hợp**, không được cấp xác thực từ request này; có thể là đã bị dùng, hết hạn, hủy hoặc ngữ cảnh không khớp.
-- Nếu kho dữ liệu báo không rõ commit thành công hay chưa, **không đoán**, không tự cấp phiên. Cần đọc lại trạng thái theo cách nhất quán và xử lý retry.
+- If **exactly one row updated**, this request won consumption rights, *provided* proof verification and all other checks passed.
+- If **zero rows matched**, grant no authentication from this request; it was already used, expired, canceled, or context-mismatched.
+- If the data store returns an ambiguous commit result, **never guess** and never auto-issue a session. Read state consistently and handle retries.
 
-Đây là minh họa mô hình đồng bộ; một lệnh SQL đơn lẻ **không tự chứng minh toàn bộ giao thức an toàn**. Phải bảo đảm biến `:server_now` đáng tin và kiểm tra proof cũng như tài khoản/credential không bị thay đổi không an toàn giữa bước xác minh và commit.
+This illustrates a synchronization pattern; a single SQL statement **does not prove the entire protocol safe**. Ensure `:server_now` is trusted and neither proof nor account/credential changed unsafely between verification and commit.
 
-### Vì sao “khóa ở frontend” không đủ?
+### Why Is "Disabling on the Frontend" Insufficient?
 
-Vô hiệu hóa nút Xác nhận sau một lần bấm giúp trải nghiệm, nhưng:
+Disabling the Confirm button after one click helps UX, yet:
 
-- Một client khác vẫn có thể gửi request.
-- Kẻ tấn công có thể tự gọi API.
-- Ứng dụng có thể tự retry khi timeout.
-- Hai worker xử lý queue vẫn có thể chạy song song.
+- Another client can still send requests.
+- An attacker can call the API directly.
+- Apps may auto-retry on timeout.
+- Two queue workers may still run concurrently.
 
-**Tính dùng một lần phải được thực thi ở phía xác minh và kho trạng thái**, không chỉ ở màn hình.
+**Single-use must be enforced at the verifier and state store**, never solely on screen.
 
-## 8. Pseudocode xác minh an toàn với cạnh tranh đồng thời
+## 8. Pseudocode for Concurrency-Safe Verification
 
-Mô hình tổng quát:
+General pattern:
 
 ```text
 VERIFY_CHALLENGE(trusted_session, challenge_ref, proof):
@@ -264,7 +264,7 @@ VERIFY_CHALLENGE(trusted_session, challenge_ref, proof):
         ATOMICALLY_INCREMENT_FAILURE_COUNTERS()
         RETURN REJECT
 
-    # Một request khác có thể thay đổi trạng thái trong lúc tính toán.
+    # Another request may have changed state during computation.
     ATOMICALLY:
         current = RELOAD_AND_GUARD(challenge_ref)
         REQUIRE current.status == PENDING
@@ -283,274 +283,274 @@ VERIFY_CHALLENGE(trusted_session, challenge_ref, proof):
         RETURN REJECT_OR_SAFE_RETRY_STATUS
 ```
 
-Lưu ý:
+Notes:
 
-- Đây là **pseudocode giải thích nguyên lý**, không phải mã đầy đủ. Cách đếm thất bại nguyên tử, khóa, kiểm chứng chữ ký và tạo phiên phụ thuộc kiến trúc.
-- Đừng giữ một **khóa toàn tài khoản** trong mọi lần xác thực nếu không cần thiết; điều đó có thể gây nghẽn. Ưu tiên bảo vệ đúng đơn vị có tính dùng một lần.
-- Nếu proof được kiểm trước khi bắt đầu giao dịch, hãy bảo đảm trạng thái, credential, challenge và chính sách liên quan không bị thay đổi làm kết quả cũ trở nên không hợp lệ.
-- Không chấp nhận challenge chỉ vì request mang `proof_valid=true`. Giá trị đó phải do thành phần kiểm chứng đáng tin tính ra, không phải client tự khai.
+- This is **principle-level pseudocode**, not complete code. How failure counters increment atomically, locking, signature validation, and session creation depend on architecture.
+- Avoid taking a **whole-account lock** on every verification unless needed; that causes contention. Prefer locking/guarding the exact single-use unit.
+- If proof is verified before the transaction, ensure state, credential, challenge, and policy did not change in ways invalidating that check.
+- Never accept a challenge simply because the request carries `proof_valid=true`. That must be computed by a trusted verifier, never client-supplied.
 
-### Những gì phải nhất quán với nhau
+### What Must Be Consistent Together?
 
-Chuyển `PENDING → CONSUMED`, ghi nhận một quyết định xác thực được chấp nhận và việc tạo hiệu lực cho phiên/hành động phải có **một quan hệ đáng tin**. Nếu chúng nằm ở các kho khác nhau, cần thiết kế giao thức phối hợp hoặc bản ghi quyết định bền vững; không được giả định mọi thành phần đều có transaction chung.
+Transitioning `PENDING → CONSUMED`, recording one accepted authentication decision, and activating the session/action must share a **reliable consistency relationship**. If stored separately, design coordination protocols or durable decision logs; never assume separate components share a single transaction.
 
-## 9. Cấp phiên sau tiêu thụ: tránh hai lỗi đối nghịch
+## 9. Session Issuance After Consumption: Avoiding Two Opposite Bugs
 
-Giữa bước “tiêu thụ challenge” và “thiết lập phiên đã xác thực” có thể xảy ra sự cố.
+Failures can occur between "consuming challenge" and "establishing authenticated session."
 
-### Lỗi A — Cấp phiên trước khi commit
+### Bug A — Issuing Session Before Commit
 
-Nếu hệ thống tạo và gửi token/phiên mới rồi **mới** ghi `CONSUMED`, một lỗi lưu dữ liệu hoặc hai request song song có thể tạo nhiều kết quả xác thực được cấp từ cùng challenge.
+If the system mints and sends a new session/token **before** writing `CONSUMED`, a persistence failure or parallel request can yield multiple issued authentications from one challenge.
 
-**Nguyên tắc:** không công bố một phiên có hiệu lực chỉ dựa trên kết quả proof trước khi quyền tiêu thụ đã được xác lập chắc chắn.
+**Principle:** never publish a valid session from proof checking before consumption ownership is durably established.
 
-### Lỗi B — Tiêu thụ xong, crash trước khi phản hồi
+### Bug B — Consumed, Then Crash Before Responding
 
-Nếu trạng thái đã `CONSUMED` nhưng máy chủ crash trước khi gửi kết quả, người dùng có thể thấy timeout dù xác minh đã hoàn tất. Đây là vấn đề **độ tin cậy và trải nghiệm**, không phải lý do để tái chấp nhận proof.
+If state became `CONSUMED` yet the server crashes before replying, the user sees a timeout even though verification succeeded. This is a **reliability and UX** problem, not a reason to re-accept the proof.
 
-Các cách xử lý tùy kiến trúc:
+Architecture-dependent mitigations:
 
-- Lưu một **quyết định xác thực bền vững**, gắn với phiên/yêu cầu được phép, sau đó hoàn tất phát hành phiên theo quy trình nhất quán.
-- Cho cùng ngữ cảnh được ủy quyền **truy vấn trạng thái hoàn tất**, không cho người lạ đổi `CONSUMED` thành challenge mới.
-- Dùng khóa idempotency và kết quả có phạm vi giới hạn khi thiết kế cho phép; phải chống việc replay lấy thêm token hoặc tạo một session khác.
-- Đơn giản hơn, yêu cầu bắt đầu **challenge mới** nếu không thể khôi phục phản hồi an toàn.
+- Persist a **durable authentication decision** bound to the authorized session/request, then finalize session issuance consistently.
+- Let the exact authorized context **query completion status**, without letting strangers turn `CONSUMED` into a fresh challenge.
+- Use idempotency keys and tightly scoped outcomes where design permits; prevent replays from minting extra tokens or another session.
+- Simpler yet, require starting a **new challenge** if responses cannot be safely recovered.
 
-**Không đồng nghĩa:** “retry thành công” không phải “chấp nhận lại OTP”. Hệ thống có thể trả lời rằng **quyết định cũ đã hoàn tất** cho đúng chủ thể, nhưng không được thực hiện **một lần tiêu thụ hoặc cấp quyền mới** từ bằng chứng đã dùng.
+**"Retry succeeds" does not mean "re-accept the OTP."** The system may report that **the prior decision already completed** to the exact subject, without performing **another consumption or privilege grant** from used evidence.
 
-## 10. Idempotency và retry: cùng kết quả logic, không cấp quyền lặp
+## 10. Idempotency and Retries: Same Logical Outcome, Never Duplicate Privileges
 
-**Idempotency** là khả năng gọi lại một thao tác mà không tạo thêm tác động ngoài lần thực hiện đầu tiên. Trong xác thực, cần dùng khái niệm này cẩn thận.
+**Idempotency** means calling an operation repeatedly without causing effects beyond the first execution. In authentication, use this carefully.
 
-Ví dụ:
+Example:
 
-- Người dùng nhấn Xác nhận hai lần.
-- Request thứ nhất được chấp nhận và tạo quyết định xác thực.
-- Request thứ hai gửi cùng `challenge_ref` và `request_ref`.
+- User clicks Confirm twice.
+- First request succeeds and records an authentication decision.
+- Second request sends the same `challenge_ref` and `request_ref`.
 
-Thiết kế hợp lý có thể:
+Reasonable designs can:
 
-- Trả trạng thái “yêu cầu đã hoàn tất” cho **đúng phiên/yêu cầu được ràng buộc**, hoặc
-- Từ chối với trạng thái “challenge đã dùng” và hướng dẫn client kiểm tra phiên/bắt đầu lại.
+- Return "request already completed" to the **exact bound session/request**, or
+- Reject with "challenge already used" and instruct the client to check session state or restart.
 
-**Không được** để retry tạo thêm một phiên/tác động độc lập hoặc trả lại token nhạy cảm cho một caller chỉ tình cờ biết `request_ref`.
+**Never** let retries create a second independent session/effect or return sensitive tokens to a caller merely guessing `request_ref`.
 
-### Phân biệt ba lớp
+### Three Layers to Distinguish
 
-| Lớp | Tính chất mong muốn |
+| Layer | Desired Property |
 | --- | --- |
-| **Truyền tải request** | Có thể lặp khi mạng không ổn định |
-| **Quyết định tiêu thụ challenge** | Chỉ một quyết định thành công |
-| **Tác động sau xác thực** | Không nhân đôi phiên/giao dịch nếu cùng thao tác idempotent; yêu cầu khác phải được đánh giá riêng |
+| **Request transport** | May repeat over flaky networks |
+| **Challenge consumption decision** | Exactly one successful decision |
+| **Post-auth side effect** | Never duplicate sessions/transactions for the same idempotent operation; different requests evaluated separately |
 
-Không dùng idempotency key làm bằng chứng xác thực thứ hai. Khóa đó chỉ giúp nhận diện **một thao tác đã có**, không tự chứng minh người gọi có quyền.
+Never use an idempotency key as a second authentication factor. That key only identifies **an existing operation**, not caller authority.
 
-## 11. Multi-node, cache và nhiều vùng: nhất quán quan trọng hơn tốc độ đọc
+## 11. Multi-Node, Caches, and Multi-Region: Consistency Beats Read Speed
 
-Một dịch vụ có thể chạy trên nhiều node, dùng cache, replica hoặc nhiều vùng địa lý.
+A service may run across multiple nodes, caches, replicas, or geographic regions.
 
-Nguy cơ:
+Risks:
 
-- Node A đọc `PENDING` từ kho chính, xác minh và ghi `CONSUMED`.
-- Node B đọc **replica cập nhật chậm**, vẫn thấy `PENDING`.
-- Node B tiếp tục chấp nhận cùng bằng chứng vì tin bản sao cũ.
+- Node A reads `PENDING` from primary, verifies, and writes `CONSUMED`.
+- Node B reads a **lagging replica**, still seeing `PENDING`.
+- Node B accepts the same proof again due to stale data.
 
-Một cache vài giây trễ có thể đủ tạo cửa sổ replay.
+Even a few seconds of cache lag opens a replay window.
 
-### Nguyên tắc kiến trúc
+### Architectural Principles
 
-1. **Một nguồn quyết định tiêu thụ có tính nhất quán đủ mạnh** cho mỗi challenge.
-2. Đọc phục vụ quyết định và cập nhật trạng thái phải tránh chấp nhận dựa trên **stale read**.
-3. Nếu có cache, không dựa độc quyền vào cache để ra quyết định `PENDING → CONSUMED`.
-4. Các node phải cùng quan sát được trạng thái chặn và giới hạn thử theo phạm vi chính sách.
-5. Khi failover, rollback hoặc backup restore, không được tự làm sống lại challenge đã được chấp nhận.
-6. Nếu không thể xác lập chắc chắn trạng thái tiêu thụ, ưu tiên **từ chối tạm thời/fail closed**, kết hợp quy trình retry hoặc tạo challenge mới an toàn.
+1. **One sufficiently consistent consumption decision source** per challenge.
+2. Decision reads and state updates must avoid accepting based on **stale reads**.
+3. If caching exists, never rely exclusively on caches for `PENDING → CONSUMED` decisions.
+4. Nodes must share visibility of block states and attempt limits per policy scope.
+5. During failovers, rollbacks, or backup restores, never resurrect already-accepted challenges.
+6. When consumption state cannot be established reliably, prefer **temporary refusal/fail closed**, paired with safe retries or new challenge creation.
 
-**Không phải mọi kho dữ liệu có cú pháp CAS đều đem lại bảo đảm nguyên tử qua nhiều vùng.** Cần kiểm tra mức nhất quán, quyền ghi, cơ chế tranh chấp và thời điểm phản hồi commit của công nghệ thực tế.
+**Not every store offering CAS syntax guarantees multi-region atomicity.** Verify consistency levels, write authority, contention behavior, and commit acknowledgment semantics of your actual technology.
 
-### Redis hoặc kho key-value có dùng được không?
+### Can Redis or Key-Value Stores Be Used?
 
-Có thể, nếu thiết kế primitive cập nhật nguyên tử và cấu hình bền vững/phục hồi phù hợp với mức rủi ro. Nhưng một thao tác `GET` rồi `SET` rời rạc không đủ. Dùng `SETNX`, script nguyên tử hoặc transaction phải được đánh giá theo đúng **đơn vị trạng thái, TTL, replication và failover**.
+Yes, if atomic update primitives and durability/recovery settings fit the risk level. However, separate `GET` then `SET` is insufficient. `SETNX`, atomic scripts, or transactions must be evaluated against **state unit, TTL, replication, and failover**.
 
-Đừng lấy một ví dụ cú pháp duy nhất rồi suy ra mọi triển khai trên mọi cụm đều an toàn trước crash hoặc split-brain.
+Never extrapolate from a single syntax snippet that every cluster setup is safe against crashes or split-brain.
 
-## 12. Giới hạn số lần thử cũng có race condition
+## 12. Attempt Limits Have Race Conditions Too
 
-Một lỗi phổ biến: mỗi challenge cho phép tối đa năm lần sai, nhưng mười request sai đến đồng thời, cùng đọc `failed_attempts=0`. Nếu mỗi request chỉ ghi `failed_attempts=1`, bộ đếm thực tế **mất chín lần thử**.
+Common flaw: each challenge allows up to five wrong guesses, yet ten bad requests arrive concurrently, all reading `failed_attempts=0`. If each writes `failed_attempts=1`, the counter **loses nine failures**.
 
-Tác động:
+Impacts:
 
-- Đối thủ đoán được nhiều mã hơn ngân sách chính sách.
-- Đếm sai khiến cơ chế khóa/tạm dừng không hoạt động.
-- Việc tạo challenge mới có thể né hạn mức nếu chỉ đếm trong bản ghi đơn lẻ.
+- Adversaries guess more codes than policy permits.
+- Miscounts stop locks/pauses from firing.
+- Spawning new challenges can evade per-record limits.
 
-Cần:
+Required controls:
 
-- Tăng bộ đếm thất bại một cách **nguyên tử** hoặc dùng bộ đếm rate limit với bảo đảm đồng thời phù hợp.
-- Có giới hạn theo **challenge, tài khoản, phương tiện, đích nhận và nguồn yêu cầu** khi cần.
-- Không tự reset ngân sách rộng hơn mỗi lần người dùng bấm **gửi lại** hoặc tạo challenge mới.
-- Bảo đảm thứ tự xử lý rõ khi một request đúng và nhiều request sai đến cùng lúc.
-- Xử lý nguy cơ **tấn công khóa oan (DoS)** bằng giới hạn tăng dần và cơ chế phục hồi hợp lệ, thay vì khóa tài khoản vĩnh viễn sau vài lần sai do bên ngoài cố tình gây ra.
+- Increment failure counters **atomically** or use concurrency-safe rate-limit counters.
+- Limit across **challenge, account, factor, destination, and request source** as needed.
+- Never reset broader budgets whenever users click **resend** or create new challenges.
+- Maintain clear ordering when one valid request and many bad requests arrive together.
+- Mitigate **deliberate lockout DoS** via progressive limits and valid recovery paths, rather than permanent locks after a few outsider-induced failures.
 
-Cơ chế rate limiting trên từng node độc lập có thể cho phép tổng số request **cao hơn ngưỡng dự kiến** khi lưu lượng được phân phối đều. Cần đánh giá phạm vi và độ nhất quán của hệ thống giới hạn.
+Per-node in-memory rate limiters can permit total requests **far above intended thresholds** when traffic balances evenly. Evaluate scope and consistency of the limiting system.
 
-## 13. OTP gửi qua SMS/email: một lần trong đúng phiên
+## 13. SMS/Email OTPs: Single Use in the Exact Session
 
-Với mã ngẫu nhiên gửi qua kênh liên lạc, dịch vụ cần:
+For random codes sent over communication channels, the service must:
 
-- Sinh mã bằng nguồn ngẫu nhiên mật mã thích hợp.
-- Gắn mã với **challenge và tài khoản/phiên/mục đích**.
-- Có hạn dùng và ngân sách thử được thực thi phía server.
-- Định nghĩa rõ việc **gửi lại cùng mã** hay **phát mã mới và vô hiệu hóa mã cũ**.
-- Khi mã đúng, tiêu thụ challenge **nguyên tử**.
-- Không để mã cho đăng nhập tự dùng được cho đổi mật khẩu, thêm phương tiện hoặc xác nhận giao dịch.
+- Generate codes via suitable cryptographic randomness.
+- Bind codes to **challenge and account/session/purpose**.
+- Enforce server-side expiration and attempt budgets.
+- Clearly define **resending the same code** vs. **issuing a new code and invalidating the old one**.
+- When valid, consume the challenge **atomically**.
+- Never let login codes satisfy password changes, factor enrollment, or transaction confirmation.
 
-### Khi resend và verify xảy ra cùng lúc
+### When Resend and Verify Happen Together
 
-Giả sử challenge đang dùng mã A. Người dùng bấm gửi lại để có mã B; cùng lúc một request xác minh mã A đang chạy.
+Suppose a challenge currently holds code A. The user clicks resend for code B just as a verification request for code A runs.
 
-Phải quy định rõ **điểm hiệu lực** của việc thay mã:
+Define a clear **validity boundary** for code replacement:
 
-- Nếu mã A đã được xác minh và **commit tiêu thụ trước**, lệnh resend không được tạo mã B còn hiệu lực cho challenge đã hoàn tất.
-- Nếu việc thay A bằng B đã **commit trước**, mã A phải bị từ chối trong luồng đó.
-- Không để cả A và B cùng tạo hai kết quả xác thực từ một challenge vì hai node xử lý riêng.
+- If code A verified and **committed consumption first**, resend must not activate code B for an already-finished challenge.
+- If replacing A with B **committed first**, code A must be rejected in that flow.
+- Never let both A and B produce two authentication outcomes from one challenge across two nodes.
 
-Các trạng thái phiên bản mã hoặc challenge generation có thể được kiểm tra bằng CAS/transaction.
+Code versions or challenge generations can be guarded via CAS/transactions.
 
-### Giới hạn của kênh
+### Channel Limitations
 
-TTL ngắn và tiêu thụ nguyên tử không giải quyết **SIM swap**, chiếm email hoặc phishing chuyển tiếp mã. Những cơ chế đó giảm lỗi replay và race tại verifier, nhưng nếu đối thủ nhận được mã hợp lệ **trước người dùng**, họ vẫn có thể là request thắng.
+Short TTLs and atomic consumption do not solve **SIM swap**, email compromise, or real-time phishing relays. Those controls curb verifier-side replay and races, yet if an adversary obtains the valid code **before the user**, they can still win the race.
 
-Do đó cần cân nhắc phương thức chống phishing (như FIDO2/WebAuthn) cho yêu cầu rủi ro cao và bảo vệ đường thay phương tiện/khôi phục.
+Hence consider phishing-resistant methods (like FIDO2/WebAuthn) for high-risk requirements and protect factor-change/recovery paths.
 
-## 14. TOTP: không có challenge ngẫu nhiên cho từng mã như SMS
+## 14. TOTP: No Per-Code Random Challenge Like SMS
 
-**TOTP (Time-Based One-Time Password)** sử dụng bí mật được chia sẻ và bước thời gian. Với cùng credential và bước thời gian, authenticator thường tạo cùng một mã cho tới khi sang bước tiếp theo.
+**TOTP (Time-Based One-Time Password)** uses a shared secret and time step. For the same credential and time step, the authenticator outputs the same code until the next step.
 
-Điều này tạo khác biệt: dịch vụ có thể cho phép mã từ **cửa sổ thời gian lân cận** để dung sai lệch đồng hồ, nên một lúc có thể tồn tại **nhiều ứng viên bước thời gian**.
+This introduces a distinction: services may accept codes from **adjacent time-step windows** to tolerate clock skew, meaning **multiple candidate time steps** may exist simultaneously.
 
-Để chống chấp nhận lại:
+To prevent re-acceptance:
 
-- Xác định **bước thời gian thực sự đã khớp**, không chỉ “mã đúng”.
-- Ghi nhận và kiểm soát bước đã được chấp nhận cho credential và ngữ cảnh thích hợp.
-- Ngăn cùng một OTP/bước đã được tiêu thụ dùng lại trong thời gian hợp lệ.
-- Không cho hai request đồng thời cùng tiêu thụ cùng bước TOTP.
-- Giới hạn cửa sổ thời gian và số lần thử; không nới vô hạn để “dễ đăng nhập”.
+- Identify the **exact time step that matched**, not just "valid code."
+- Record and enforce accepted steps for the credential and appropriate context.
+- Block reusing the same consumed OTP/step within its validity window.
+- Prevent two concurrent requests from consuming the same TOTP step together.
+- Bound the time window and attempt counts; never widen indefinitely for "easier login."
 
-### Ví dụ
+### Example
 
 ```text
-Credential TOTP: cred-T
-Cửa sổ được xét: bước 500, 501, 502
-Request R1: mã khớp bước 501
-Request R2: cùng mã, cũng khớp bước 501
+TOTP Credential: cred-T
+Checked window: steps 500, 501, 502
+Request R1: code matches step 501
+Request R2: same code, also matches step 501
 
-Kết quả mong muốn:
-    Một quyết định có thể chấp nhận và ghi nhận bước 501.
-    Request còn lại không được chấp nhận lại từ cùng OTP/bước.
+Desired outcome:
+    One decision may accept and record step 501.
+    The other request must not re-accept the same OTP/step.
 ```
 
-Các hệ thống có thể dùng cách đánh dấu **last accepted step** hoặc tập bước đã tiêu thụ theo chính sách. Cần xử lý trường hợp mã **trùng số** ở các bước khác nhau, cửa sổ chồng lấn, nhiều phiên song song và thứ tự đồng bộ; không chỉ đơn giản so sánh chuỗi số.
+Systems may track **last accepted step** or a consumed-step set per policy. Handle **digit collisions** across distinct steps, overlapping windows, parallel sessions, and sync ordering; never simply compare digit strings naively.
 
-Nếu nhiều client sử dụng **cùng TOTP secret** đã sao chép, verifier không tự biết thiết bị vật lý nào tạo mã. Chính sách danh mục credential và giới hạn dùng lại vẫn áp dụng theo đúng credential đã đăng ký.
+If multiple clients hold **copies of the same TOTP secret**, the verifier cannot inherently tell which physical device generated the code. Credential policies and anti-reuse rules still apply to that registered credential.
 
-## 15. HOTP: cập nhật counter là một phần của quyết định tiêu thụ
+## 15. HOTP: Updating the Counter Is Part of Consumption
 
-**HOTP (HMAC-Based One-Time Password)** dùng khóa bí mật và **bộ đếm sự kiện**, không dựa trên đồng hồ. Dịch vụ có thể kiểm tra một cửa sổ nhìn trước để xử lý khi người dùng bấm tạo mã nhưng chưa nhập.
+**HOTP (HMAC-Based One-Time Password)** uses a secret key and an **event counter**, independent of clocks. Services can check a look-ahead window when users click generate without submitting.
 
-Ví dụ dịch vụ dự kiến counter 20 và chấp nhận cửa sổ 20–23. Mã nhập khớp counter 22.
+Suppose the service expects counter 20 and checks window 20–23. Entered code matches counter 22.
 
-Một lần chấp nhận phải **cập nhật counter dự kiến tiếp theo lên ít nhất 23** theo quy tắc đã định, đồng thời không cho các request khác dùng lại counter 22.
+One acceptance must **advance the next expected counter to at least 23** per defined rules, while blocking other requests from reusing counter 22.
 
-Nếu hai request cùng đọc counter 20 rồi đều khớp 22:
+If two requests read counter 20 concurrently and both match 22:
 
-- Không được cả hai cùng “đăng nhập thành công” chỉ vì đều tính ra mã đúng.
-- Quyết định chấp nhận và cập nhật counter phải **nguyên tử**.
-- Trạng thái chỉ được **tiến về phía trước**, không bị node ghi chậm kéo ngược lại.
-- Sau failover, bản sao dữ liệu không được hồi sinh các counter đã tiêu thụ.
+- Both must not "log in successfully" merely because both computed a matching code.
+- Acceptance and counter advancement must be **atomic**.
+- State may only **move forward**, never pulled back by lagging writers.
+- After failover, replicas must not resurrect already-consumed counters.
 
-Việc rollback bộ đếm về giá trị cũ với **cùng secret** để sửa lỗi đồng bộ có thể làm mã cũ hợp lệ lại. Khi không thể tin trạng thái, cần quy trình resynchronization được bảo vệ hoặc cấp lại secret/credential theo chính sách.
+Rolling a counter backward with the **same secret** to fix sync bugs makes old codes valid again. When state cannot be trusted, run a protected resynchronization flow or reissue secret/credential per policy.
 
-**Đếm đúng một lần** ở HOTP thường là tiêu thụ **vị trí bộ đếm**, không phải đánh dấu một chuỗi OTP là “không bao giờ được xuất hiện nữa”.
+**"Single use"** in HOTP usually means consuming **counter position**, not marking an OTP string "never to appear again."
 
-## 16. WebAuthn/FIDO2: challenge phải mới và không được dùng lại
+## 16. WebAuthn/FIDO2: Challenges Must Be Fresh and Never Reused
 
-Trong luồng WebAuthn, dịch vụ phát một **challenge ngẫu nhiên**. Authenticator tạo assertion ký dữ liệu xác thực liên quan tới challenge và relying party.
+In WebAuthn, the service issues a **random challenge**. The authenticator creates an assertion signing authentication data linked to the challenge and relying party.
 
-Một lần xác minh cần kiểm:
+Verification must check:
 
-- Challenge trong kết quả khớp với challenge **đã được server phát hành** cho đúng ngữ cảnh và chưa hết hạn/chưa tiêu thụ.
-- Origin, RP ID và các ràng buộc khác phù hợp giao thức/triển khai.
-- Chữ ký hợp lệ theo credential đã đăng ký và đang được phép.
-- Các yêu cầu user presence (UP), user verification (UV) được đáp ứng theo chính sách.
-- Chủ thể/tài khoản, phiên và mục đích được đối chiếu tại bên xác minh.
-- Challenge được **tiêu thụ một lần** sau quyết định xác thực thành công.
+- Challenge in response matches the challenge **issued by the server** for the exact context, unexpired and unconsumed.
+- Origin, RP ID, and other constraints match protocol/implementation rules.
+- Signature is valid for the registered, permitted credential.
+- User presence (UP) and user verification (UV) satisfy policy.
+- Subject/account, session, and purpose match on the verifier.
+- Challenge is **consumed once** upon successful authentication decision.
 
-### Tại sao chữ ký hợp lệ vẫn có thể bị từ chối?
+### Why Can a Valid Signature Still Be Rejected?
 
-Một assertion có chữ ký hợp lệ cho challenge của lần đăng nhập **trước** không có quyền dùng cho lần đăng nhập **mới**. Nếu server dùng challenge cố định hoặc cho phép dùng lại sau thành công, nó làm suy yếu cơ chế chống replay dù chữ ký hoàn toàn đúng.
+An assertion validly signed for a **previous** login challenge has no right to satisfy a **new** login. If a server uses static challenges or allows reuse post-success, anti-replay breaks despite an intact signature.
 
-Cũng cần tránh suy rằng **sign counter** của authenticator luôn là công cụ chống replay đáng tin cho mọi passkey: với một số authenticator hoặc passkey đồng bộ, giá trị counter có thể không tăng hoặc có hành vi khác nhau. **Challenge mới, đúng ngữ cảnh và tiêu thụ một lần ở server vẫn là lớp kiểm soát thiết yếu**.
+Also avoid assuming an authenticator's **sign counter** is universally reliable for anti-replay across all passkeys: on some authenticators or synced passkeys, counters may not increment or may behave differently. **Fresh context-bound challenges and server-side single-use consumption remain essential.**
 
-### Đừng nhầm chống phishing với chống chiếm phiên
+### Do Not Confuse Phishing Resistance with Session Hijack Protection
 
-FIDO2/WebAuthn có khả năng chống phishing nhờ ràng buộc với RP/origin, nhưng **không tự bảo vệ session cookie/token sau đăng nhập** nếu phần còn lại của hệ thống bị xâm nhập. Một challenge được tiêu thụ đúng không thay thế bảo vệ phiên, quản lý thiết bị, phân quyền và step-up cho hành động nhạy cảm.
+FIDO2/WebAuthn resists phishing via RP/origin binding, yet **does not protect post-login session cookies/tokens** if the rest of the system is compromised. Properly consuming a challenge does not replace session security, device management, authorization, or step-up for sensitive actions.
 
-## 17. Push approval: phản hồi lặp không được tạo hai quyết định
+## 17. Push Approval: Duplicate Callbacks Must Not Create Two Decisions
 
-Xác thực push có thể có hai luồng song song:
+Push authentication often has two parallel paths:
 
-1. Trình duyệt/ứng dụng chính đang chờ kết quả challenge.
-2. Thiết bị đã đăng ký gửi phản hồi **phê duyệt hoặc từ chối**.
+1. Primary browser/app awaiting challenge result.
+2. Registered device sending an **approve or deny** response.
 
-Lỗi có thể xảy ra khi:
+Bugs arise when:
 
-- Hệ thống nhận cùng callback phê duyệt hai lần.
-- Một phản hồi `approve` tới sau khi challenge đã hết hạn hoặc người dùng đã hủy.
-- Người dùng ấn từ chối nhưng callback chấp nhận ở node khác vẫn được xử lý dựa trên trạng thái cũ.
-- Hai thiết bị được đăng ký phản hồi cho cùng một challenge theo cách tạo nhiều phiên.
+- The system receives the same approval callback twice.
+- An `approve` response arrives after challenge expiration or user cancellation.
+- User taps deny, yet an approve callback on another node processes using stale state.
+- Two registered devices respond to one challenge in ways spawning multiple sessions.
 
-Cần ràng buộc phản hồi với **đúng challenge, tài khoản, thiết bị/credential và hành động**, kiểm tính toàn vẹn/xác thực của phản hồi, rồi cập nhật trạng thái theo quy tắc nguyên tử.
+Bind responses to the **exact challenge, account, device/credential, and action**, verify response integrity/authenticity, and update state atomically.
 
-Nếu challenge đã `CANCELLED` hoặc `CONSUMED` thì callback đến muộn **không được đổi trạng thái để tạo tác động mới**. Chính sách cần quy định cách xử lý approve/deny cạnh tranh và có thể coi **từ chối** là một trạng thái kết thúc cho yêu cầu đó.
+Once a challenge is `CANCELLED` or `CONSUMED`, late callbacks **must not flip state to create new effects**. Policy must define approve/deny race precedence and may treat **denial** as a terminal state for that request.
 
-**Number matching** có thể giúp giảm phê duyệt mù quáng, nhưng không thay thế việc xác minh nguồn phản hồi hoặc tiêu thụ challenge một lần.
+**Number matching** helps curb blind approvals, yet does not replace authenticating the response source or single-use challenge consumption.
 
-## 18. Khi có nhiều challenge cho cùng tài khoản
+## 18. When Multiple Challenges Exist for One Account
 
-Một tài khoản có thể đồng thời đăng nhập trên laptop và điện thoại. Nếu hai phiên tạo **hai challenge khác nhau**, không thể mặc định rằng chỉ một challenge trên toàn tài khoản được phép thành công.
+One account can simultaneously log in on a laptop and a phone. If two sessions create **two distinct challenges**, one cannot blindly assume only one challenge account-wide may succeed.
 
-Phân biệt:
+Distinguish:
 
-| Tình huống | Nguyên tắc |
+| Scenario | Principle |
 | --- | --- |
-| Hai request cùng dùng **một challenge** | Chỉ một quyết định tiêu thụ thành công |
-| Hai challenge độc lập của **hai phiên hợp lệ** | Có thể đều thành công nếu chính sách cho phép và từng challenge được xác minh riêng |
-| TOTP cùng credential/cùng bước thời gian được dùng trong hai challenge | Cần chính sách chống tái sử dụng OTP/bước đã chấp nhận trên phạm vi phù hợp |
-| Một challenge đăng nhập và một challenge đổi MFA | Không dùng chéo bằng chứng hoặc trạng thái |
-| Có tín hiệu chiếm tài khoản hoặc reset phương tiện | Chính sách có thể hủy các challenge/phiên đang chờ |
+| Two requests for the **same challenge** | Only one consumption decision succeeds |
+| Two independent challenges from **two legitimate sessions** | Both may succeed if policy allows and each is verified separately |
+| Same TOTP credential/time step used in two challenges | Enforce anti-reuse of accepted OTP/step at appropriate scope |
+| One login challenge and one MFA-change challenge | Never cross-use proofs or state |
+| Account takeover signal or factor reset | Policy may cancel pending challenges/sessions |
 
-**Không khóa toàn bộ tài khoản cho mọi challenge chỉ để sửa race**, vì điều đó có thể tạo tình trạng tắc nghẽn hoặc từ chối truy cập không cần thiết. Cần chọn đúng đơn vị dùng một lần: challenge, OTP time step, HOTP counter, credential hoặc giao dịch.
+**Never lock the entire account across all challenges solely to fix a race**, as that creates bottlenecks or needless denial of access. Choose the right single-use unit: challenge, OTP time step, HOTP counter, credential, or transaction.
 
-## 19. Audit và dấu vết để điều tra race/replay
+## 19. Audit Trails to Investigate Races and Replays
 
-Chỉ ghi “đăng nhập thành công” sẽ không giúp phân biệt một phiên hợp lệ với hai request cùng dùng mã.
+Logging only "login succeeded" will not distinguish one valid session from two requests reusing a code.
 
-Một sự kiện audit nên có metadata cần thiết:
+An audit event should carry necessary metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `event_ref` | Định danh sự kiện |
-| `challenge_ref` | Tương quan một thử thách qua các bước |
-| `account_ref` / `tenant_ref` | Tài khoản và phạm vi liên quan |
-| `session_ref` / `request_ref` | Phân biệt yêu cầu/phiên khi cần |
-| `credential_ref` | Phương tiện được sử dụng |
+| `event_ref` | Event identifier |
+| `challenge_ref` | Correlate one challenge across steps |
+| `account_ref` / `tenant_ref` | Related account and scope |
+| `session_ref` / `request_ref` | Distinguish requests/sessions when needed |
+| `credential_ref` | Factor used |
 | `event_type` | Created, failed, consumed, expired, cancelled, replay_rejected... |
-| `timestamp` | Thời điểm ở phía dịch vụ |
-| `result` / `reason_code` | Quyết định và lý do ở mức an toàn |
-| `state_version` hoặc tương đương | Điều tra cạnh tranh cập nhật |
-| `node_ref` / `correlation_ref` khi cần | Tương quan node và lần retry |
+| `timestamp` | Service-side timestamp |
+| `result` / `reason_code` | Decision and safe-level reason |
+| `state_version` or equivalent | Investigate update races |
+| `node_ref` / `correlation_ref` if needed | Correlate nodes and retries |
 
-Ví dụ log logic:
+Logical log example:
 
 ```yaml
 event_type: "challenge_consumed"
@@ -564,176 +564,176 @@ state_version: 8
 timestamp: "2026-01-01T10:01:15Z"
 ```
 
-Một request sau đó mang cùng challenge có thể tạo event **`replay_rejected`** hoặc **`already_consumed`**, không tạo thêm `challenge_consumed` thành công.
+A subsequent request carrying the same challenge may emit **`replay_rejected`** or **`already_consumed`**, never another successful `challenge_consumed`.
 
-**Không log OTP, chữ ký đầy đủ không cần thiết, credential secret, mã recovery, cookie hoặc access token**. Kể cả ID và metadata cũng cần giới hạn quyền đọc và thời gian lưu phù hợp quyền riêng tư.
+**Do not log OTPs, unnecessary full signatures, credential secrets, recovery codes, cookies, or access tokens.** Even IDs and metadata need read-access controls and privacy-compliant retention.
 
-### Phát hiện dấu hiệu lỗi
+### Detecting Bug Indicators
 
-Cần điều tra khi quan sát:
+Investigate when observing:
 
-- Hai sự kiện `challenge_consumed` thành công cho cùng challenge.
-- Hai phiên mới được cấp từ cùng quyết định mà không có quy trình idempotency hợp lệ.
-- Một challenge được chấp nhận sau `expires_at` hoặc sau khi `CANCELLED`.
-- Bộ đếm HOTP/TOTP bị lùi hoặc một bước đã tiêu thụ vẫn được chấp nhận.
-- Tỷ lệ `already_consumed` tăng đột biến, có thể do retry mạng hoặc replay có chủ đích.
-- Tăng mạnh số lần thử hoặc timeout giữa lúc xác minh và commit.
+- Two successful `challenge_consumed` events for the same challenge.
+- Two new sessions issued from the same decision without valid idempotency handling.
+- A challenge accepted after `expires_at` or after `CANCELLED`.
+- HOTP/TOTP counters moving backward or an already-consumed step accepted again.
+- Sudden spikes in `already_consumed`, whether from network retries or intentional replay.
+- Spikes in attempts or timeouts between verification and commit.
 
-Không mặc định mọi retry đều là tấn công; cần tương quan nguồn, phiên, thời điểm và hành vi để phân tích.
+Do not assume every retry is an attack; correlate source, session, timing, and behavior.
 
-## 20. Ma trận kiểm thử tính dùng một lần và đồng thời
+## 20. Single-Use and Concurrency Test Matrix
 
-Thử nghiệm chỉ thực hiện trong **môi trường và tài khoản được ủy quyền**, dùng credential thử nghiệm. Không cố phát lại mã/đánh cắp session của người khác.
+Run tests only in **authorized environments and accounts**, using test credentials. Never attempt replaying real users' codes or hijacking sessions.
 
-| Ca | Tình huống | Kết quả mong đợi |
+| Case | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Một challenge, một bằng chứng đúng, còn hạn | Chỉ một quyết định tiêu thụ thành công |
-| T02 | Dùng lại cùng OTP sau khi xác minh | Không được cấp xác thực mới |
-| T03 | Hai request đúng cùng đến trên một node | Chỉ một chuyển trạng thái thành công |
-| T04 | Hai request đúng đến hai node khác nhau | Chỉ một node thắng quyền tiêu thụ |
-| T05 | Retry cùng request sau timeout | Không cấp tác động mới; trả trạng thái an toàn |
-| T06 | Crash sau `CONSUMED` trước khi phản hồi | Không tái sử dụng proof; có đường khôi phục trải nghiệm an toàn |
-| T07 | Crash trước khi commit tiêu thụ | Không công bố phiên xác thực nếu commit chưa được xác lập |
-| T08 | Replica đọc trạng thái cũ | Không thể dùng stale read để tạo xác thực mới |
-| T09 | Failover sang node có bản sao trễ | Không hồi sinh challenge đã tiêu thụ |
-| T10 | Challenge hết hạn ngay lúc request tới | Quy tắc mốc thời gian/commit rõ; không chấp nhận sau hạn |
-| T11 | Hủy challenge trong khi request đúng đang xử lý | Có thứ tự quyết định nhất quán; hủy đã commit không bị vượt qua |
-| T12 | Resend thay mã A bằng B cùng lúc verify A | Chỉ mã đúng phiên bản còn hiệu lực được xem xét |
-| T13 | Hai request sai cùng tăng attempt counter | Không mất lượt sai do cập nhật đè |
-| T14 | Thử nhiều challenge để né ngân sách sai | Giới hạn theo tài khoản/phương tiện vẫn có hiệu lực |
-| T15 | OTP thuộc tài khoản A dùng cho B | Từ chối |
-| T16 | OTP dành cho đăng nhập dùng cho đổi phương tiện | Từ chối |
-| T17 | Credential bị thu hồi trước commit | Không được hoàn tất dựa trên credential đã bị thu hồi |
-| T18 | WebAuthn dùng lại assertion của challenge cũ | Từ chối dù chữ ký đúng đối với challenge cũ |
-| T19 | WebAuthn sai origin/RP hoặc UV không đạt chính sách | Từ chối theo giao thức/chính sách |
-| T20 | TOTP cùng bước được gửi đồng thời ở hai phiên | Không tái sử dụng cùng OTP/bước đã tiêu thụ |
-| T21 | HOTP khớp counter nhìn trước trong hai request | Counter tiến nguyên tử, không được lùi |
-| T22 | Push callback được gửi lặp | Không tạo hai quyết định hoặc hai phiên mới |
-| T23 | Push approve đến sau khi người dùng hủy | Không được hồi sinh challenge |
-| T24 | Hai challenge khác nhau của hai phiên hợp lệ | Hành vi đúng với chính sách, không khóa lẫn nhau sai |
-| T25 | Đồng bộ log bị chậm sau khi commit | Không có hai quyết định thành công; audit cuối cùng có thể đối soát |
-| T26 | Mất kết nối kho trạng thái | Không fail open bằng cách chấp nhận khi không kiểm chứng được |
-| T27 | TOTP hai bước thời gian tạo cùng chuỗi số | Không chỉ so sánh chuỗi; áp dụng chính sách bước/credential chính xác |
-| T28 | Client đổi `challenge_ref` hoặc `session_ref` | Không dùng bằng chứng của ngữ cảnh khác |
+| T01 | One challenge, one valid proof, unexpired | Exactly one successful consumption decision |
+| T02 | Reuse same OTP after verification | No new authentication granted |
+| T03 | Two valid requests arrive together on one node | Only one state transition succeeds |
+| T04 | Two valid requests arrive on two different nodes | Only one node wins consumption |
+| T05 | Retry same request after timeout | No new side effect; safe status returned |
+| T06 | Crash after `CONSUMED` before response | Do not reuse proof; safe UX recovery path |
+| T07 | Crash before committing consumption | Never publish authenticated session without confirmed commit |
+| T08 | Replica reads stale state | Cannot use stale read to mint new authentication |
+| T09 | Failover to lagging-replica node | Already-consumed challenge never resurrects |
+| T10 | Challenge expires right as request arrives | Clear timestamp/commit rule; never accept past expiry |
+| T11 | Cancel challenge while valid request is processing | Consistent decision order; committed cancel is not bypassed |
+| T12 | Resend replaces code A with B during verify A | Only active version's valid code is considered |
+| T13 | Two bad requests increment attempt counter concurrently | No lost failure increments from overwritten updates |
+| T14 | Spawn multiple challenges to bypass failure budget | Account/factor limits still hold |
+| T15 | Account A's OTP used for B | Rejected |
+| T16 | Login OTP used for changing factor | Rejected |
+| T17 | Credential revoked before commit | Cannot complete using revoked credential |
+| T18 | WebAuthn replays assertion from old challenge | Rejected even though signature matches old challenge |
+| T19 | WebAuthn wrong origin/RP or UV fails policy | Rejected per protocol/policy |
+| T20 | Same TOTP step sent concurrently in two sessions | Never reuse consumed OTP/step |
+| T21 | HOTP matches look-ahead counter in two requests | Counter advances atomically, never rolls back |
+| T22 | Push callback delivered twice | Does not create two decisions or two sessions |
+| T23 | Push approve arrives after user cancels | Must not resurrect challenge |
+| T24 | Two distinct challenges for two valid sessions | Behaves per policy without wrongful mutual blocking |
+| T25 | Log sync lags after commit | Still never two successful decisions; final audit reconcilable |
+| T26 | State store disconnects | Never fail open by accepting unverified state |
+| T27 | Two TOTP time steps produce identical digit string | Do not merely compare strings; enforce exact step/credential policy |
+| T28 | Client swaps `challenge_ref` or `session_ref` | Cannot apply proof from another context |
 
-**Quan sát tối thiểu:** trạng thái ở verifier, số lần chuyển `PENDING → CONSUMED`, kết quả cấp phiên, các bộ đếm và event audit. Đừng chỉ xem HTTP 200 hoặc thông báo “thành công” trên giao diện.
+**Minimum observations:** verifier state, `PENDING → CONSUMED` transition counts, session issuance outcomes, counters, and audit events. Do not inspect only HTTP 200 or UI "success" banners.
 
-### Cách mô phỏng tranh chấp có kiểm soát
+### How to Simulate Controlled Contention
 
-Một bộ kiểm thử có thể tạo hai yêu cầu trên **cùng challenge thử nghiệm**, cho chạy đồng thời bằng một điểm đồng bộ (“barrier”) để chúng đều tới gần thời điểm cập nhật.
+A test suite can construct two requests against the **same test challenge**, executing concurrently behind a synchronization barrier ("barrier") so both reach the update point together.
 
-Kỳ vọng:
+Expectation:
 
 ```text
-Challenge ch-42 trước test: PENDING
+Challenge ch-42 before test: PENDING
 
-R1: proof đúng -> commit tiêu thụ thành công
-R2: proof đúng -> commit tiêu thụ bị từ chối vì đã CONSUMED
+R1: valid proof -> consumption commit succeeds
+R2: valid proof -> consumption commit rejected because already CONSUMED
 
-Sau test:
+After test:
   challenge.status = CONSUMED
   successful_consumptions = 1
   independent_authenticated_effects = 1
 ```
 
-Nếu thứ tự R2/R1 đảo lại thì **request thắng có thể khác**, nhưng **bất biến chỉ một quyết định thắng** phải giữ nguyên.
+If R2/R1 timing reverses, **which request wins may swap**, yet the **invariant of only one winning decision** must hold.
 
-Không phụ thuộc vào việc “chạy một lần thấy ổn”: lỗi race có thể hiếm; kiểm thử nên lặp trong môi trường được phép với mức song song, thời điểm và lỗi giả lập khác nhau, đồng thời kiểm tra kiến trúc bảo đảm tính nguyên tử.
+Never rely on "ran once and looked fine": race bugs can be rare; repeat tests in authorized environments across varying concurrency, timing, and simulated failures while verifying architectural atomicity.
 
-## 21. Ba tình huống ra quyết định
+## 21. Three Decision Scenarios
 
-### Tình huống A — Người dùng bấm hai lần do mạng yếu
+### Scenario A — User Double-Clicks on a Slow Network
 
-**Hiện tượng:** request đầu đã tiêu thụ OTP nhưng trình duyệt không nhận được phản hồi; người dùng bấm lại.
+**Symptom:** first request consumed the OTP yet the browser lost the response; user clicks again.
 
-**Không nên:** cấp phiên thứ hai bằng cách chấp nhận lại mã chỉ vì “chắc người dùng thật”.
+**Do not:** issue a second session by re-accepting the code just because "it's probably the real user."
 
-**Nên:** kiểm tra kết quả bền vững của lần đầu qua đúng ngữ cảnh hoặc yêu cầu challenge mới; giao diện giải thích lỗi mạng và tránh làm người dùng nhập đi nhập lại mã đã dùng.
+**Do:** check the durable outcome of the first attempt in the exact context or request a new challenge; UI explains network error without forcing the user to repeatedly re-submit used codes.
 
-### Tình huống B — Hai node cùng chấp nhận TOTP
+### Scenario B — Two Nodes Accept the Same TOTP Together
 
-**Hiện tượng:** cùng một mã TOTP ở một bước thời gian được xác minh thành công trên hai node, tạo hai phiên.
+**Symptom:** one TOTP code in one time step verifies successfully on two nodes, minting two sessions.
 
-**Nguyên nhân có thể:** hai node cùng đọc `last_accepted_step` cũ; ghi lại sau khi cấp phiên, hoặc không có trạng thái chia sẻ.
+**Likely cause:** both nodes read stale `last_accepted_step`; wrote state after issuing sessions; or lacked shared state.
 
-**Cần sửa:** quản lý bước đã dùng và quyết định cập nhật nguyên tử theo credential, đồng thời áp dụng giới hạn thử. Chỉ thêm một biến `used` trong bộ nhớ mỗi node sẽ không giải quyết lỗi phân tán.
+**Fix needed:** manage used steps and atomic consumption decisions per credential alongside attempt limits. Adding a `used` variable in each node's local memory will not solve distributed bugs.
 
-### Tình huống C — Phê duyệt push tới sau khi người dùng hủy
+### Scenario C — Push Approval Arrives After User Canceled
 
-**Hiện tượng:** người dùng đóng phiên đăng nhập, nhưng callback approve từ thiết bị đến chậm.
+**Symptom:** user closes login session, yet the device's approve callback arrives late.
 
-**Không nên:** tạo phiên đăng nhập mới hoặc đổi `CANCELLED → CONSUMED`.
+**Do not:** create a new login session or transition `CANCELLED → CONSUMED`.
 
-**Nên:** verifier kiểm trạng thái challenge ngay tại commit; callback đến muộn bị từ chối hoặc chỉ ghi là sự kiện không còn hiệu lực.
+**Do:** verifier checks challenge state right at commit; late callback is rejected or logged only as an expired/stale event.
 
-## 22. Checklist thiết kế và review
+## 22. Design and Review Checklist
 
-- [ ] Mỗi challenge có tham chiếu/ngẫu nhiên phù hợp, **đúng account, session, purpose, credential**.
-- [ ] Có thời hạn kiểm ở server, giới hạn thử và trạng thái vòng đời rõ ràng.
-- [ ] **Proof hợp lệ** không tự đồng nghĩa **quyết định xác thực đã commit**.
-- [ ] Chỉ một phép cập nhật trạng thái nguyên tử có quyền tiêu thụ mỗi challenge.
-- [ ] Hai request song song không thể cùng tạo hiệu lực xác thực độc lập từ một challenge.
-- [ ] Có cơ chế kiểm/tiêu thụ dùng chung khi nhiều node hoặc nhiều vùng xử lý.
-- [ ] Không ra quyết định dựa trên replica/cache có thể đọc stale state.
-- [ ] Bản sao lưu/rollback/failover không làm sống lại challenge hay bộ đếm đã dùng.
-- [ ] Đã định nghĩa xử lý timeout/crash giữa tiêu thụ và cấp phiên; retry không cấp quyền lặp.
-- [ ] Ngân sách thử sai và giới hạn tần suất được cập nhật nhất quán khi có concurrency.
-- [ ] Resend/replace code và verify có thứ tự chuyển trạng thái rõ ràng.
-- [ ] TOTP chống dùng lại bước đã chấp nhận; HOTP tăng counter nguyên tử.
-- [ ] WebAuthn kiểm challenge mới, RP/origin, chữ ký, UV/UP theo chính sách và trạng thái tiêu thụ.
-- [ ] Push callback được xác thực, gắn đúng request và từ chối khi đến muộn.
-- [ ] Thêm/xóa authenticator, khóa tài khoản và thu hồi credential làm thay đổi chính sách các challenge đang chờ.
-- [ ] Audit đủ tương quan một challenge qua tạo, sai, tiêu thụ và từ chối replay nhưng **không lưu secret**.
-- [ ] Đã có kiểm thử race, replay, double-submit, crash, failover, expiry và cross-session.
-- [ ] Khi kho trạng thái không đáng tin hoặc tạm không sẵn sàng, không chấp nhận theo hướng fail open.
+- [ ] Every challenge has an appropriate reference/randomness, **bound to right account, session, purpose, credential**.
+- [ ] Server-enforced expiration, attempt limits, and explicit lifecycle states exist.
+- [ ] **Valid proof** never automatically implies **committed authentication decision**.
+- [ ] Only one atomic state update has authority to consume each challenge.
+- [ ] Two parallel requests cannot yield two independent authentication effects from one challenge.
+- [ ] Shared checking/consumption exists across multiple nodes or regions.
+- [ ] Decisions never rely on replicas/caches susceptible to stale reads.
+- [ ] Backups/rollbacks/failovers never resurrect consumed challenges or counters.
+- [ ] Timeout/crash handling between consumption and session issuance defined; retries never grant duplicate privileges.
+- [ ] Failure budgets and rate limits update consistently under concurrency.
+- [ ] Resend/replace code and verify follow clear state-transition ordering.
+- [ ] TOTP blocks reusing accepted steps; HOTP advances counter atomically.
+- [ ] WebAuthn verifies fresh challenge, RP/origin, signature, UV/UP per policy, and consumption state.
+- [ ] Push callbacks are authenticated, bound to exact request, and rejected when late.
+- [ ] Factor add/remove, account locks, and credential revocations update policy on pending challenges.
+- [ ] Audits correlate a challenge across creation, failure, consumption, and replay rejection **without storing secrets**.
+- [ ] Tested races, replays, double-submits, crashes, failovers, expirations, and cross-session misuse.
+- [ ] When the state store is untrusted or temporarily unavailable, never fail open.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bài 1 — Tìm TOCTOU.** Một đoạn thiết kế kiểm `PENDING`, so sánh OTP, cấp session rồi mới ghi `CONSUMED`. Hãy vẽ hai request xen kẽ và xác định chính xác thời điểm phát sinh hai tác động.
+**Exercise 1 — Spot the TOCTOU.** A design checks `PENDING`, compares OTP, issues a session, and then writes `CONSUMED`. Diagram two interleaved requests and pinpoint the exact moment two effects occur.
 
-**Bài 2 — Viết bất biến.** Với challenge đăng nhập, liệt kê ít nhất năm bất biến về trạng thái, TTL, account/session, credential và số quyết định xác thực được phép.
+**Exercise 2 — Write Invariants.** For a login challenge, list at least five invariants covering state, TTL, account/session, credential, and allowed authentication decisions.
 
-**Bài 3 — CAS.** Từ truy vấn cập nhật ở mục 7, giải thích ý nghĩa của điều kiện `status='PENDING'`, `version=:expected_version` và số hàng bị cập nhật. Điều gì xảy ra khi hai node cùng dùng version cũ?
+**Exercise 3 — CAS.** From the update query in Section 7, explain `status='PENDING'`, `version=:expected_version`, and affected row count. What happens when two nodes use the old version?
 
-**Bài 4 — Retry sau crash.** Thiết kế một quy trình xử lý khi commit tiêu thụ thành công nhưng client bị timeout. Làm thế nào để người dùng tiếp tục mà không chấp nhận lại proof?
+**Exercise 4 — Retry After Crash.** Design handling when consumption commit succeeds yet the client times out. How can the user proceed without re-accepting proof?
 
-**Bài 5 — TOTP đồng thời.** Hai phiên cùng gửi OTP cho một bước thời gian của cùng credential. Hãy chọn đơn vị trạng thái cần cập nhật nguyên tử và nêu cách tránh phát hành hai kết quả.
+**Exercise 5 — Concurrent TOTP.** Two sessions submit OTPs for the same time step of the same credential. Pick the state unit to update atomically and explain how to avoid issuing two outcomes.
 
-**Bài 6 — HOTP nhìn trước.** Counter dịch vụ đang ở 100, mã khớp 103. Một request khác cũng đang dùng mã ở 103. Hãy mô tả counter phải tiến ra sao và vì sao không cho node chậm ghi về 101.
+**Exercise 6 — HOTP Look-Ahead.** Service counter is at 100; code matches 103. Another request also submits the code at 103. Describe how the counter must advance and why a slow node must never write 101.
 
-**Bài 7 — WebAuthn replay.** Một assertion có chữ ký hợp lệ nhưng gắn với challenge cũ đã `CONSUMED`. Hãy giải thích tại sao verifier phải từ chối và vì sao sign counter không thay thế kiểm challenge.
+**Exercise 7 — WebAuthn Replay.** An assertion has a valid signature yet binds to an old `CONSUMED` challenge. Explain why the verifier must reject and why sign counters do not replace challenge checks.
 
-**Bài 8 — Resend race.** Người dùng gửi yêu cầu mã B thay A, trong lúc request xác minh A đến. Hãy định nghĩa quy tắc nào được ưu tiên theo thứ tự commit để không cho cả hai thành công.
+**Exercise 8 — Resend Race.** User requests code B replacing A while a verification for A arrives. Define a commit-order precedence rule so both never succeed.
 
-**Bài 9 — Multi-region.** Một vùng chỉ đọc bản sao dữ liệu cập nhật chậm. Đề xuất cách đảm bảo các quyết định tiêu thụ trên nhiều vùng có thứ tự tin cậy hoặc từ chối khi không thể xác minh trạng thái.
+**Exercise 9 — Multi-Region.** One region only reads lazily replicated data. Propose ways to ensure cross-region consumption decisions have trusted ordering or reject when state cannot be verified.
 
-**Bài 10 — Ma trận kiểm thử.** Chọn tám ca từ mục 20, viết điều kiện ban đầu, hai luồng request, trạng thái cuối và bằng chứng audit an toàn cần thu thập. Phân biệt “retry lành tính” với “phát lại do đối thủ” qua dữ liệu quan sát có giới hạn.
+**Exercise 10 — Test Matrix.** Pick eight cases from Section 20, write preconditions, two request streams, final states, and safe audit evidence to collect. Distinguish "benign retry" from "adversarial replay" via bounded telemetry.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao mã đúng chưa đủ để kết luận challenge được dùng một lần?
-2. TOCTOU xuất hiện như thế nào giữa đọc trạng thái và cấp phiên?
-3. Điểm chuyển trạng thái nguyên tử cần bảo vệ là gì?
-4. CAS dựa vào những điều kiện nào để chỉ một request thắng?
-5. Vì sao một nút xác nhận bị vô hiệu hóa ở frontend không giải quyết race?
-6. Challenge đã `CONSUMED` nhưng client timeout nên được xử lý thế nào?
-7. Idempotency khác chấp nhận lại OTP ở điểm nào?
-8. Vì sao stale read từ replica có thể làm sống lại challenge?
-9. Bộ đếm số lần thử sai cũng cần tính nguyên tử vì sao?
-10. Mã TOTP đúng ở một bước thời gian có thể bị dùng lại trong hai phiên không?
-11. Khi HOTP khớp trong cửa sổ nhìn trước, phải cập nhật counter ra sao?
-12. Vì sao WebAuthn cần challenge mới ngay cả khi chữ ký có thể kiểm hợp lệ?
-13. Có thể dùng sign counter của mọi passkey để thay thế challenge một lần không?
-14. Push approve đến sau khi người dùng hủy phải xử lý thế nào?
-15. Hai challenge khác nhau của cùng tài khoản có bắt buộc chỉ một được thành công không?
-16. Vì sao việc log đủ metadata nhưng không lưu OTP/secret là quan trọng?
+1. Why is a valid code insufficient to guarantee single-use challenge consumption?
+2. How does TOCTOU arise between reading state and issuing a session?
+3. What atomic state-transition point must be protected?
+4. Which conditions does CAS rely on so only one request wins?
+5. Why does disabling a Confirm button on the frontend fail to solve races?
+6. How should a `CONSUMED` challenge with client timeout be handled?
+7. How does idempotency differ from re-accepting an OTP?
+8. Why can stale reads from a replica resurrect challenges?
+9. Why do failure attempt counters also need atomicity?
+10. May a valid TOTP code in one time step be reused across two sessions?
+11. When HOTP matches in the look-ahead window, how must the counter update?
+12. Why does WebAuthn need fresh challenges even when signatures validate?
+13. Can every passkey's sign counter replace single-use challenges?
+14. How must a push approve arriving after user cancellation be handled?
+15. Must two distinct challenges for the same account allow only one to succeed?
+16. Why is logging sufficient metadata without storing OTPs/secrets important?
 
-## 24. Ghi nhớ
+## 24. Takeaways
 
-- **“Một lần” là bất biến trạng thái của verifier:** một challenge chỉ được sinh một quyết định chấp nhận hợp lệ, bất kể có bao nhiêu request đến.
-- **Bằng chứng đúng, challenge còn hạn và chưa được dùng là những điều kiện khác nhau.** Tất cả phải được kiểm tra trong đúng ngữ cảnh tài khoản, phiên và mục đích.
-- **Race/TOCTOU xuất hiện khi đọc `PENDING` và cấp quyền không gắn với một chuyển trạng thái nguyên tử.**
-- **CAS hoặc transaction là phương tiện thực thi**, nhưng bảo đảm an toàn còn phụ thuộc kho dữ liệu, failover và cách phát hành hiệu lực phiên.
-- **Retry sau timeout cần idempotency an toàn**, không mở lại challenge hay cấp thêm phiên chỉ từ cùng bằng chứng.
-- **TOTP tiêu thụ bước đã chấp nhận; HOTP tiến counter; WebAuthn tiêu thụ challenge; push kết thúc yêu cầu phê duyệt.** Cùng nguyên tắc nhưng trạng thái cần bảo vệ khác nhau.
-- **Giới hạn thử, chống replay, bảo vệ phiên, thu hồi credential và audit** phải vận hành nhất quán trên mọi node, không chỉ trong từng request đơn lẻ.
+- **"Single use" is a verifier state invariant:** one challenge yields at most one valid acceptance decision, regardless of how many requests arrive.
+- **Valid proof, unexpired challenge, and unconsumed state are distinct conditions.** All must be checked within the exact account, session, and purpose context.
+- **Races/TOCTOU arise when reading `PENDING` and granting access are not tied to one atomic transition.**
+- **CAS or transactions are enforcement tools**, yet safety also depends on the data store, failover behavior, and how session activation is issued.
+- **Retries after timeouts need safe idempotency**, never reopening challenges or minting extra sessions from the same proof.
+- **TOTP consumes accepted steps; HOTP advances counters; WebAuthn consumes challenges; push closes approval requests.** Same principle, different state units to protect.
+- **Attempt limits, anti-replay, session protection, credential revocation, and auditing** must operate consistently across all nodes, not solely inside isolated requests.

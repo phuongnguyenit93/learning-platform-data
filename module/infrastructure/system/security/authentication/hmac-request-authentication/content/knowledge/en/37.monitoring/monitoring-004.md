@@ -1,33 +1,33 @@
-# Metric replay
+# Replay Metrics
 
-**Metric replay** là nhóm chỉ số giúp quan sát khả năng phát hiện, từ chối và vận hành cơ chế **anti-replay** trong xác thực HTTP request bằng HMAC. Metric tốt trả lời được: một request đã có HMAC hợp lệ có bị gửi lại bằng cùng nonce hay không, replay authority có hoạt động đáng tin hay không, mức lỗi phân bố giữa các endpoint/client scope ra sao, và hệ thống có vô tình **cho qua request khi Redis/KMS/registry gặp lỗi** hay không.
+**Replay metrics** are a set of indicators that observe the detection, rejection, and operational health of **anti-replay** mechanisms in HMAC HTTP request authentication. Good metrics answer: whether a request with an already-valid HMAC is being resent using the same nonce, whether the replay authority is operating reliably, how errors distribute across endpoints/client scopes, and whether the system might inadvertently **let requests pass when Redis/KMS/registry fails**.
 
-Bài thuộc chương **Monitoring** của mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mô-đun thiết kế xác thực HTTP request bằng **shared-secret HMAC** và canonical request gồm method, URI, signed header hoặc body theo hợp đồng ký. Toàn hệ thống cần kiểm chữ ký, timestamp/nonce chống replay, key rotation, gateway/proxy, và giữ ranh giới giữa **authentication** với **authorization**.
+This lesson belongs to the **Monitoring** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module designs HTTP request authentication using **shared-secret HMAC** and a canonical request containing method, URI, signed headers, or body per the signing contract. The overall system must verify signatures, timestamps/nonces against replay, key rotation, gateways/proxies, and maintain the boundary between **authentication** and **authorization**.
 
-> **Phân biệt cốt lõi:** `REPLAY` là kết luận có căn cứ từ một **atomic nonce admission** sau khi HMAC và freshness đã được xác minh; `UNKNOWN` là không có kết luận đáng tin từ replay store, **không được coi là NEW hay REPLAY**. Một `REPLAY` có thể là **retry hợp pháp**, bản sao request bị đánh cắp hoặc lỗi điều phối, không tự động chứng minh attacker đã compromise shared secret. Metric không thay việc từ chối request theo security policy.
+> **Core distinction:** `REPLAY` is an authoritative finding from an **atomic nonce admission** after HMAC and freshness have been verified; `UNKNOWN` means no reliable conclusion from the replay store, and **must not be treated as NEW or REPLAY**. A `REPLAY` may be a **legitimate retry**, a captured request duplicate, or an orchestration bug—it does not automatically prove an attacker compromised the shared secret. Metrics do not substitute for rejecting requests under security policy.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **replay attack**, signed nonce, timestamp freshness và replay authority trong HMAC.
-2. Phân biệt `NEW`, `REPLAY`, `UNKNOWN`, malformed request, invalid MAC và stale timestamp.
-3. Xác định **ranh giới tăng metric**: chỉ đếm replay khi request đủ điều kiện và nonce store trả kết luận đáng tin.
-4. Đề xuất metric counters, timer, gauge và event/log/trace tương ứng.
-5. Định nghĩa **denominator** đúng cho replay rate, hiểu tại sao `replay_rate` khác `authentication_failure_rate`.
-6. Thiết kế metric names/labels dạng Micrometer/Prometheus mà không tạo **high cardinality** hoặc rò key IDs, nonce, signature.
-7. Sử dụng `Counter`, `Timer`, `MeterRegistry` trong Java 17/Micrometer theo lifecycle đơn giản, testable.
-8. Giải thích `rate()`, `increase()`, histogram/latency, counter resets và metric availability.
-9. Viết PromQL cho replay volume, share of replay, store UNKNOWN, store latency và SLO.
-10. Thiết lập cảnh báo có **volume gate**, tránh cảnh báo giả do traffic thấp, scraping lỗi hoặc retry deploy.
-11. Kiểm thử concurrent requests qua nhiều verifier nodes, Redis atomic claim, TTL, key rotation và failover.
-12. Phân biệt **security evidence**, diagnostic logs và business idempotency; thực hành incident runbook không làm lộ secret.
+1. Explain **replay attacks**, signed nonces, timestamp freshness, and the replay authority in HMAC.
+2. Distinguish `NEW`, `REPLAY`, `UNKNOWN`, malformed requests, invalid MACs, and stale timestamps.
+3. Identify **metric increment boundaries**: count replay only when an eligible request receives a trustworthy verdict from the nonce store.
+4. Propose corresponding metric counters, timers, gauges, and events/logs/traces.
+5. Define the right **denominator** for replay rates, and understand why `replay_rate` differs from `authentication_failure_rate`.
+6. Design Micrometer/Prometheus metric names and labels without creating **high cardinality** or leaking key IDs, nonces, or signatures.
+7. Use `Counter`, `Timer`, and `MeterRegistry` in Java 17/Micrometer with a simple, testable lifecycle.
+8. Explain `rate()`, `increase()`, histograms/latency, counter resets, and metric availability.
+9. Write PromQL queries for replay volume, replay share, store `UNKNOWN`, store latency, and SLOs.
+10. Configure alerts with a **volume gate**, avoiding false alarms from low traffic, scrape failures, or deployment retries.
+11. Test concurrent requests across multiple verifier nodes, Redis atomic claims, TTLs, key rotation, and failovers.
+12. Distinguish **security evidence**, diagnostic logs, and business idempotency; practice incident runbooks without leaking secrets.
 
-## 2. Vì sao phải giám sát replay trong HMAC?
+## 2. Why Monitor Replays in HMAC?
 
-Một signature HMAC chứng minh request bytes đã được ký bằng secret tương ứng, nhưng **không tự ngăn request đó bị gửi lại nguyên vẹn**. Nếu attacker thu được một HTTP request đã ký, họ có thể gửi lại trong khoảng timestamp còn hợp lệ.
+An HMAC signature proves the request bytes were signed with the corresponding secret, yet **does not inherently prevent the request from being resent intact**. If an attacker captures a signed HTTP request, they can resend it while the timestamp remains within the valid window.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /signed-api/orders HTTP/1.1
@@ -41,38 +41,38 @@ Content-Type: application/json
 {"orderId":"O42","amount":250000}
 ~~~
 
-Client ký method, URI, mandatory signed headers và digest của body theo canonical contract. Khi request đến:
+The client signs method, URI, mandatory signed headers, and body digest per the canonical contract. When the request arrives:
 
-1. Server parse metadata một cách strict.
-2. Tra **exact key ID** trong trusted credential registry.
-3. Kiểm key status, audience, validity và algorithm.
-4. Dựng canonical bytes từ HTTP request thật.
-5. Tính expected full HMAC tag và so với tag client.
-6. Kiểm signed timestamp theo server clock.
-7. Thử **atomic claim** nonce trong shared replay store.
-8. Chỉ khi claim trả `NEW` mới tạo trusted principal và đi tiếp authorization.
-9. Nếu claim trả `REPLAY`, từ chối request thứ hai.
-10. Nếu claim trả `UNKNOWN`/error, **fail closed**; không đoán nó mới.
+1. Server parses metadata strictly.
+2. Looks up the **exact key ID** in the trusted credential registry.
+3. Checks key status, audience, validity, and algorithm.
+4. Constructs canonical bytes from the real HTTP request.
+5. Computes expected full HMAC tag and compares with the client's tag.
+6. Verifies the signed timestamp against the server clock.
+7. Attempts an **atomic claim** on the nonce in the shared replay store.
+8. Only when the claim returns `NEW` does it create a trusted principal and proceed to authorization.
+9. If the claim returns `REPLAY`, reject the second request.
+10. If the claim returns `UNKNOWN`/error, **fail closed**; do not guess that it is new.
 
-Metric giúp biết các bước 7–10 đang hoạt động như thiết kế. Không có metric, hệ thống có thể âm thầm tăng 401 do gateway retry, replay store bị partition hoặc TTL cấu hình sai mà đội vận hành không phân biệt được.
+Metrics verify that steps 7–10 behave as designed. Without metrics, a system might silently suffer rising 401s from gateway retries, partitioned replay stores, or misconfigured TTLs while operations cannot tell them apart.
 
-### 2.1. Metric không được trở thành đường xác thực thứ hai
+### 2.1. Metrics Must Not Become a Second Authentication Path
 
-**Sai:** nếu `replay_total` thấp thì bỏ kiểm nonce để giảm latency. **Đúng:** nonce admission vẫn bắt buộc; metrics chỉ ghi lại kết quả **đã xảy ra**. Không xây một “risk score” dựa trên metrics rồi accept nonce khi Redis timeout, trừ khi toàn security model định nghĩa cơ chế khác có guarantee tương đương và được đánh giá độc lập.
+**Wrong:** skipping nonce checks when `replay_total` is low to save latency. **Right:** nonce admission remains mandatory; metrics only record outcomes **that already occurred**. Do not build a metric-based "risk score" to accept nonces on Redis timeouts unless the entire security model defines an alternative mechanism with equivalent guarantees that has been independently reviewed.
 
-### 2.2. Một lần claim NEW không có nghĩa business thành công
+### 2.2. One NEW Claim Does Not Mean Business Success
 
-Request có thể được authenticated với nonce `NEW`, nhưng sau đó:
+A request can authenticate with a `NEW` nonce, yet subsequently:
 
-- Principal không có quyền tenant/resource → `403`.
-- Validation JSON thất bại → `400`.
-- Order ID đã tồn tại → business idempotency từ chối duplicate.
-- Handler/DB lỗi sau admission → `5xx`.
-- Client mất kết nối và không thấy response.
+- Principal lacks tenant/resource permission → `403`.
+- JSON validation fails → `400`.
+- Order ID already exists → business idempotency rejects the duplicate.
+- Handler/DB errors after admission → `5xx`.
+- Client disconnects and never sees the response.
 
-Bởi vậy metric `nonce_claim_new` không phải số order tạo thành công; không dùng nó làm business success rate.
+Hence `nonce_claim_new` is not the count of successfully created orders; do not use it as a business success rate.
 
-## 3. State machine của request và điểm tăng replay metric
+## 3. Request State Machine and Replay Metric Increment Points
 
 ~~~mermaid
 flowchart TD
@@ -93,83 +93,83 @@ flowchart TD
     L --> Z[Authorization and business policy]
 ~~~
 
-**Bất biến quan trọng:**
+**Key invariants:**
 
-- Một request với **MAC sai** không được claim nonce và **không được đếm là replay**.
-- Một timestamp **ngoài cửa sổ** không được làm phát sinh replay-claim traffic, trừ khi protocol có thứ tự khác được thiết kế/công bố rõ.
-- Chỉ increment `REPLAY` khi shared authority có kết luận **duplicate** theo namespace/TTL.
-- Store outage, timeout, ambiguous acknowledgement, `Mono.empty()` hoặc unexpected null là `UNKNOWN`/infrastructure failure, không phải `REPLAY`.
-- `NEW` chỉ mô tả **nonce admission accepted**, không mô tả authorization/business outcome.
-- Counter/Timer instrumentation **không được ném lỗi khiến request fail open**. Nếu metrics backend hỏng, xử lý bảo mật vẫn dựa trên verifier và nonce authority.
+- A request with an **invalid MAC** must not claim a nonce and **must not be counted as a replay**.
+- A timestamp **outside the window** must not generate replay-claim traffic, unless the protocol explicitly specifies and publishes a different ordering.
+- Increment `REPLAY` only when the shared authority concludes **duplicate** within the namespace/TTL.
+- Store outages, timeouts, ambiguous acknowledgements, `Mono.empty()`, or unexpected nulls are `UNKNOWN`/infrastructure failures, not `REPLAY`.
+- `NEW` describes only **nonce admission accepted**, not authorization or business outcomes.
+- Counter/Timer instrumentation **must not throw errors causing requests to fail open**. If the metrics backend fails, security handling still depends solely on the verifier and nonce authority.
 
-### 3.1. Các biến khác nhau dễ bị nhầm
+### 3.1. Easily Confused Events
 
-| Sự kiện | Ý nghĩa | Đếm replay? |
+| Event | Meaning | Count as Replay? |
 | --- | --- | --- |
-| Missing nonce | Thiếu mandatory signed field | Không |
-| Malformed nonce | Nonce sai grammar/entropy policy | Không |
-| HMAC sai | Không có identity proof | Không |
-| Key revoked | Credential policy deny | Không |
-| Signed timestamp stale | Timestamp ngoài accepted window | Không |
-| Nonce `NEW` | Claim thành công lần đầu trong namespace còn lưu | Không, đếm `new` |
-| Nonce `REPLAY` | Atomic duplicate đã được xác định | Có |
-| Nonce `UNKNOWN` | Không xác định được claim outcome | Không, đếm `unknown` |
-| Valid HMAC + tenant denied | Authorization deny sau authentication | Không, trừ khi nonce là REPLAY |
-| Business duplicate operation ID | Idempotency domain | Không tự động |
-| Gateway retry cùng signed nonce | Request mới có thể được phát hiện là replay | Có nếu authority trả REPLAY |
-| Retry bằng nonce mới | Một HMAC admission mới | Không nếu nonce NEW, nhưng business idempotency vẫn cần |
+| Missing nonce | Missing mandatory signed field | No |
+| Malformed nonce | Nonce violates grammar/entropy policy | No |
+| Bad HMAC | Lacks identity proof | No |
+| Key revoked | Credential policy denial | No |
+| Stale signed timestamp | Timestamp outside accepted window | No |
+| Nonce `NEW` | First successful claim in retained namespace | No, count `new` |
+| Nonce `REPLAY` | Authoritative atomic duplicate confirmed | Yes |
+| Nonce `UNKNOWN` | Claim outcome could not be determined | No, count `unknown` |
+| Valid HMAC + tenant denied | Authorization denial after authentication | No, unless nonce was `REPLAY` |
+| Business duplicate operation ID | Idempotency domain | Not automatically |
+| Gateway retries same signed nonce | New request may be detected as replay | Yes if authority returns `REPLAY` |
+| Retry with fresh nonce | A new HMAC admission | No if nonce is `NEW`, though business idempotency still needed |
 
-## 4. Thế nào là một “replay attempt”?
+## 4. What Is a "Replay Attempt"?
 
-Trong vận hành, nên định nghĩa:
+In operations, define:
 
-> **Observed replay event** = một HMAC request thỏa exact-key, MAC và timestamp freshness, nhưng **atomic nonce claim** trong trust namespace trả `REPLAY`.
+> **Observed replay event** = an HMAC request passing exact-key, MAC, and timestamp freshness checks, where the **atomic nonce claim** in the trust namespace returns `REPLAY`.
 
-Đây là định nghĩa **quan sát được**. Nó không chứng minh động cơ xấu. Replay có thể phát sinh từ:
+This is an **observable** definition. It does not prove malicious intent. Replays can arise from:
 
-- Gateway tự retry request sau timeout.
-- Client SDK retry nguyên signed headers, signature và nonce.
-- Service mesh/load balancer gửi duplicate request.
-- Attacker chụp được một signed request và gửi lại.
-- Client bug dùng lại nonce với một body/method khác (nếu nonce namespace theo credential); request vẫn có MAC hợp lệ nếu client biết secret.
-- Các luồng retry đi qua nhiều pods hoặc regions với shared nonce authority.
+- Gateways automatically retrying requests after timeouts.
+- Client SDKs retrying with the exact same signed headers, signature, and nonce.
+- Service meshes/load balancers sending duplicate requests.
+- Attackers capturing a signed request and resending it.
+- Client bugs reusing a nonce with a different body/method (when nonce namespace is scoped by credential); the request still carries a valid MAC if the client holds the secret.
+- Retry flows spanning multiple pods or regions with a shared nonce authority.
 
-### 4.1. Đừng tuyên bố metric cho biết mọi replay đã bị ngăn
+### 4.1. Do Not Claim Metrics Prove All Replays Were Prevented
 
-`replay_detected_total` chỉ đếm **replay được authority nhận ra**. Nếu một vùng mất dữ liệu nonce do Redis failover hoặc replica lag, hệ thống có thể nhận cùng nonce như `NEW` hai lần mà metric `REPLAY` không tăng. Đó là **detection gap** và cần concurrency/failover tests, audit hoặc mô hình consistency mạnh hơn để đánh giá; không thể suy chỉ từ counter “replay thấp”.
+`replay_detected_total` only counts **replays recognized by the authority**. If a region loses nonce data due to Redis failover or replica lag, the system may admit the same nonce as `NEW` twice without incrementing `REPLAY`. That is a **detection gap** requiring concurrency/failover tests, audits, or stronger consistency models to evaluate; it cannot be inferred from a "low replay" counter alone.
 
-### 4.2. Event 401 không đồng nghĩa replay
+### 4.2. A 401 Event Does Not Equal a Replay
 
-401 cũng có thể do key ID unknown, bad MAC, stale timestamp hoặc key revoked. Nếu dùng một metric `http_server_requests_seconds_count{status="401"}` để suy replay, kết luận sẽ sai. Hãy instrument **nonce decision** với outcome rõ, và giữ HTTP result metrics như nhóm riêng.
+A 401 can also stem from an unknown key ID, bad MAC, stale timestamp, or revoked key. Inferring replay from `http_server_requests_seconds_count{status="401"}` leads to wrong conclusions. Instrument **nonce decisions** with explicit outcomes, and keep HTTP result metrics separate.
 
-## 5. Công thức timestamp freshness, TTL và metric liên quan
+## 5. Timestamp Freshness Formula, TTL, and Related Metrics
 
-Giả sử request ký timestamp `t_s`, thời gian server hiện tại `t_now`:
+Suppose a request signs timestamp `t_s` against current server time `t_now`:
 
 \[
 t_{\mathrm{now}}-A \le t_s \le t_{\mathrm{now}}+F
 \]
 
-Trong đó:
+Where:
 
-- `A` = maximum past age, ví dụ 300 giây.
-- `F` = maximum future clock skew, ví dụ 30 giây.
-- Signed timestamp và nonce **phải nằm trong canonical bytes**.
-- Nonce phải đủ khó trùng và có độ dài/grammar theo contract (ví dụ 16 random bytes encode 32 lowercase hexadecimal).
+- `A` = maximum past age, e.g., 300 seconds.
+- `F` = maximum future clock skew, e.g., 30 seconds.
+- Signed timestamp and nonce **must be inside the canonical bytes**.
+- The nonce must have sufficiently low collision probability and follow contract length/grammar (e.g., 16 random bytes encoded as 32 lowercase hex characters).
 
-Một bound retention đơn giản, bảo thủ khi lưu nonce từ thời điểm claim:
+A simple, conservative retention bound when storing the nonce at claim time:
 
 \[
 TTL_{\mathrm{nonce}}\ge A+F+M.
 \]
 
-Với `A=300s`, `F=30s`, `M=30s` ⇒ chọn TTL `360s` trong ví dụ. Việc đồng thời có future skew nghĩa là timestamp ký hơi “trong tương lai” có thể còn fresh lâu hơn 300 giây tính từ lần nhận đầu tiên.
+With `A=300s`, `F=30s`, `M=30s` ⇒ choose a `360s` TTL in this example. Allowing future skew means a slightly "future-dated" signed timestamp stays fresh for longer than 300 seconds from initial receipt.
 
-### 5.1. Ví dụ replay gap nếu TTL thiếu
+### 5.1. Example Replay Gap When TTL Is Insufficient
 
 ~~~text
 Policy: A=300s, F=30s
-TTL configured: 300s  (KHÔNG đủ cho mọi case)
+TTL configured: 300s  (NOT enough for every case)
 Request timestamp: server now + 30s at initial claim
 First nonce claim: T0, NEW
 Redis expires nonce: T0 + 300s
@@ -180,74 +180,74 @@ Retry at T0 + 310s:
   => wrong second NEW is possible
 ~~~
 
-Metric `REPLAY` có thể **không tăng** trong gap này. Vì thế bên cạnh replay ratio cần giám sát cấu hình TTL/window, verified redis expiry behavior và kiểm thử bound; không dùng metric replay “thấp” làm chứng cứ TTL đủ.
+The `REPLAY` metric may **not increment** inside this gap. Thus, alongside replay ratios, monitor TTL/window configs, verify Redis expiry behavior, and test bounds; never use a "low" replay metric as proof that TTL is sufficient.
 
-### 5.2. Cần phân biệt client clock skew và replay
+### 5.2. Distinguish Client Clock Skew from Replay
 
-Một request timestamp quá cũ bị freshness gate reject **trước nonce claim**. Nó phải tăng metric `timestamp_stale` thay vì `replay`. Nếu đồng hồ client lệch, stale failures có thể tăng mà replay count không đổi. Metrically tách lỗi clock giúp hỗ trợ đối tác chính xác, tránh đề nghị bỏ anti-replay.
+An overly old request timestamp is rejected by the freshness gate **before the nonce claim**. It must increment `timestamp_stale` rather than `replay`. If a client's clock drifts, stale failures rise while replay counts remain flat. Metrically separating clock errors enables accurate partner support instead of suggesting disabling anti-replay.
 
-### 5.3. Không gắn timestamp hoặc nonce vào metric labels
+### 5.3. Never Put Timestamps or Nonces into Metric Labels
 
-Giá trị timestamp và nonce thay đổi theo mỗi request, tạo **vô hạn series** và có thể giúp tái dựng request patterns; tuyệt đối không đưa raw `nonce`, `X-Signature` hoặc signed timestamp vào label. Nếu cần forensic trace, dùng server-generated correlation ID trong secure logs với retention/ACL, không phải label Prometheus.
+Timestamps and nonces change per request, creating **unbounded series** and enabling reconstruction of request patterns; never put raw `nonce`, `X-Signature`, or signed timestamps into labels. If forensic tracing is needed, use server-generated correlation IDs in secure logs with retention/ACLs, not Prometheus labels.
 
-## 6. Thiết kế bộ metrics: Counter, Timer, Gauge, logs và traces
+## 6. Designing the Metrics Suite: Counters, Timers, Gauges, Logs, and Traces
 
-Không có một loại metric nào trả lời mọi câu hỏi. Để quan sát **Metric replay**, cần đo số quyết định, độ trễ authority, lỗi hạ tầng và outcome HTTP:
+No single metric type answers every question. Observing **replay metrics** requires measuring decision counts, authority latency, infrastructure errors, and HTTP outcomes:
 
-| Tên Micrometer gợi ý | Loại | Tags được kiểm soát | Thời điểm ghi |
+| Suggested Micrometer Name | Type | Controlled Tags | When Recorded |
 | --- | --- | --- | --- |
-| `hmac.replay.claims` | Counter | `outcome=new|replay|unknown`, `route` | Một invocation đến shared replay authority đã được kết luận hoặc thất bại |
-| `hmac.replay.claim.duration` | Timer | `outcome`, `route` | Độ trễ gọi authority từ bắt đầu tới return/throw |
-| `hmac.replay.store.errors` | Counter | `reason=timeout|connection|uncertain|other` | Dependency lỗi, **không** phải duplicate đã xác định |
-| `hmac.replay.inflight` | Gauge | Bounded `route` nếu cần | Số claims đang chờ ở thời điểm scrape |
-| `hmac.auth.rejects` | Counter | `stage=syntax|key|mac|freshness|replay|dependency|authorization` | Một request bị từ chối theo stage đã định nghĩa |
-| `hmac.auth.admissions` | Counter | Bounded `route` | Authentication/admission thành công, **không** phải business success |
-| `hmac.timestamp.rejects` | Counter | `reason=old|future|malformed` | Timestamp không đạt policy trước nonce claim |
-| `hmac.replay.config.window` | Gauge/metadata | `kind=past|future|ttl` | Giá trị security policy theo giây từ trusted config |
-| Framework HTTP server requests | Timer/Counter | Bounded URI template, status | HTTP outcome cuối, **không thay replay decision** |
+| `hmac.replay.claims` | Counter | `outcome=new|replay|unknown`, `route` | An invocation to the shared replay authority concludes or fails |
+| `hmac.replay.claim.duration` | Timer | `outcome`, `route` | Latency calling the authority from start to return/throw |
+| `hmac.replay.store.errors` | Counter | `reason=timeout|connection|uncertain|other` | Dependency failure, **not** confirmed duplicate |
+| `hmac.replay.inflight` | Gauge | Bounded `route` if needed | Pending claims at scrape time |
+| `hmac.auth.rejects` | Counter | `stage=syntax|key|mac|freshness|replay|dependency|authorization` | Request rejected at a defined stage |
+| `hmac.auth.admissions` | Counter | Bounded `route` | Authentication/admission succeeded, **not** business success |
+| `hmac.timestamp.rejects` | Counter | `reason=old|future|malformed` | Timestamp failed policy prior to nonce claim |
+| `hmac.replay.config.window` | Gauge/metadata | `kind=past|future|ttl` | Security policy values in seconds from trusted config |
+| Framework HTTP server requests | Timer/Counter | Bounded URI template, status | Final HTTP outcome, **does not replace replay decision** |
 
-Tên trên là **observability contract của ví dụ**. Micrometer Counter `hmac.replay.claims` thường được export sang Prometheus thành `hmac_replay_claims_total`, còn Timer thường có `_seconds_count`/`_seconds_sum`; cần kiểm output thực tế theo phiên bản/registry.
+The names above are an **illustrative observability contract**. Micrometer Counter `hmac.replay.claims` typically exports to Prometheus as `hmac_replay_claims_total`, while Timers emit `_seconds_count`/`_seconds_sum`; check actual output per version/registry.
 
-### 6.1. Ba outcome của claim loại trừ nhau
+### 6.1. Three Mutually Exclusive Claim Outcomes
 
 ~~~text
-NEW      = atomic create-if-absent thành công
-REPLAY   = atomic create-if-absent xác nhận nonce đã tồn tại
+NEW      = atomic create-if-absent succeeded
+REPLAY   = atomic create-if-absent confirmed nonce already exists
 UNKNOWN  = timeout, connection error, ambiguous ack, empty/null
 ~~~
 
-Trong **cùng một tập requests thực sự tới authority**, nếu mỗi invocation có đúng một outcome event:
+Within the **same set of requests actually reaching the authority**, if every invocation emits one outcome event:
 
 \[
 N_{\mathrm{claim\ attempts}} =
 N_{\mathrm{new}} + N_{\mathrm{replay}} + N_{\mathrm{unknown}}.
 \]
 
-Không áp dụng đẳng thức này cho **tổng HTTP requests**: nhiều requests bị chặn trước nonce store vì key sai, MAC sai hoặc timestamp stale. `UNKNOWN` là không biết kết quả authoritative, **không** phải replay được xác định; phải fail closed.
+Do not apply this identity to **total HTTP requests**: many requests are blocked before the nonce store due to wrong keys, bad MACs, or stale timestamps. `UNKNOWN` means the authoritative outcome is unknown, **not** confirmed replay; fail closed.
 
-### 6.2. Thời gian claim, latency và saturations
+### 6.2. Claim Duration, Latency, and Saturation
 
-`claim.duration` đo từ trước call storage tới khi kết thúc/lỗi. Giúp phân biệt:
-- Replay tăng, store vẫn nhanh → tăng duplicate HTTP requests.
-- Unknown tăng cùng latency → replay store timeout/partition.
-- NEW tăng, latency tăng → load cao hoặc Redis hot partition.
-- HTTP latency tăng nhưng claim duration ổn → registry/body canonicalization/business.
+`claim.duration` measures from right before the storage call until completion/failure. It helps differentiate:
+- Replay rises while store stays fast → surge in duplicate HTTP requests.
+- Unknown rises alongside latency → replay store timeout/partition.
+- NEW rises with latency → high load or Redis hot partition.
+- HTTP latency rises while claim duration stays flat → registry/body canonicalization/business logic.
 
-`Gauge hmac.replay.inflight` cho biết số calls đang chờ, nhưng scrape có thể bỏ lỡ spike ngắn. Kết hợp Timer, throughput và queue saturation; không bật percentile histograms bừa bãi trên mọi tổ hợp labels vì chi phí time series.
+`Gauge hmac.replay.inflight` reports pending calls, though scrapes can miss brief spikes. Pair with Timers, throughput, and queue saturation; avoid blindly enabling percentile histograms on every label combination due to time-series cost.
 
-### 6.3. Counter cumulative và lifecycle
+### 6.3. Cumulative Counters and Lifecycle
 
-Counter tăng +1, không decrement. Sau pod restart counter có thể reset; PromQL `rate()`/`increase()` xử lý reset khi scrape đủ. Không lấy `counter.count()` trên một pod làm tổng lịch sử cluster. Retry đến pod khác được tính thành request observation khác, không nhất thiết business operation mới.
+Counters increment by +1 and never decrement. Upon pod restart, counters reset; PromQL `rate()`/`increase()` handles resets given sufficient scrapes. Never treat `counter.count()` on one pod as cluster historical totals. Retries landing on a different pod count as separate request observations, not necessarily new business operations.
 
-### 6.4. Logs và traces giúp điều tra
+### 6.4. Logs and Traces for Investigation
 
-Structured audit log có thể có server-generated `trace_id`, route family, trusted credential version sau auth, `decision`, verifier node và latency. Span `nonce.claim` chỉ nên ghi bounded outcome/error type.
+Structured audit logs can carry a server-generated `trace_id`, route family, trusted credential version post-auth, `decision`, verifier node, and latency. The `nonce.claim` span should only record bounded outcome/error types.
 
-**Không** log raw secret, signature, nonce, sensitive body hoặc full replayable signed request. Counters cốt lõi không nên sample nếu mục tiêu là volume chính xác; có thể sample logs/traces theo chính sách.
+**Do not** log raw secrets, signatures, nonces, sensitive bodies, or full replayable signed requests. Core counters should not be sampled when exact volumes are needed; logs/traces may be sampled per policy.
 
-## 7. Tách tầng đo: không gộp sai denominator
+## 7. Separating Measurement Layers: Avoid Mixing Wrong Denominators
 
-Một signed HTTP request đi qua:
+A signed HTTP request passes through:
 
 ~~~text
 HTTP ingress
@@ -260,71 +260,71 @@ HTTP ingress
   -> business operation
 ~~~
 
-| Tầng | Đơn vị quan sát | Không được suy diễn |
+| Layer | Observation Unit | What Must NOT Be Inferred |
 | --- | --- | --- |
-| HTTP framework | Một response/request | Không có nghĩa nonce đã được claim |
-| Parser | Syntax reject | Không có nghĩa replay |
-| HMAC verifier | Bad MAC | Không claim nonce hoặc replay counter |
-| Freshness | Too old/future | Không phải duplicate đã xác định |
-| Nonce NEW | Một accepted claim | Không phải HTTP 2xx hay order success |
-| Nonce REPLAY | Một duplicate decision | Không chứng minh actor ác ý |
-| Nonce UNKNOWN | Không có kết luận authority | Không được đổi thành REPLAY |
-| Authentication success | Một trusted principal admission | Còn authorization |
-| Authorization deny | Thiếu quyền tenant/action | Không phải lỗi anti-replay |
-| Domain idempotency duplicate | Operation ID đã xử lý | Không nhất thiết replay nonce |
+| HTTP framework | One response/request | Does not mean nonce was claimed |
+| Parser | Syntax reject | Does not mean replay |
+| HMAC verifier | Bad MAC | Do not claim nonce or increment replay counter |
+| Freshness | Too old/future | Not a confirmed duplicate |
+| Nonce NEW | One accepted claim | Not HTTP 2xx or order success |
+| Nonce REPLAY | One duplicate decision | Does not prove malicious actor |
+| Nonce UNKNOWN | No authority conclusion | Must not be converted to REPLAY |
+| Authentication success | One trusted principal admission | Authorization still remains |
+| Authorization deny | Missing tenant/action permission | Not an anti-replay failure |
+| Domain idempotency duplicate | Operation ID already processed | Not necessarily a nonce replay |
 
-### 7.1. Một metric hmac.replay.claims không phải tổng request
+### 7.1. `hmac.replay.claims` Is Not Total Requests
 
-Nếu có 1.000 HTTP requests:
+Out of 1,000 HTTP requests:
 - 150 malformed/key/mismatch/stale,
 - 800 nonce NEW,
 - 30 nonce REPLAY,
 - 20 nonce UNKNOWN,
 
-thì claim total = 850, không phải 1.000. Replay **share trong các claim có kết luận** là 30/(800+30), không phải 30/1000. Cả hai ratios có thể dùng cho mục tiêu khác nhưng phải ghi tên rõ.
+then claim total = 850, not 1,000. Replay **share among decided claims** is 30/(800+30), not 30/1000. Both ratios can serve different purposes, provided labels state them clearly.
 
-### 7.2. Phân biệt retry HTTP và idempotency business
+### 7.2. Distinguishing HTTP Retries from Business Idempotency
 
-Client có thể bị timeout sau một order thành công. Retry **cùng nonce** → nếu store còn record, `REPLAY`; retry với **nonce mới** → `NEW`, nhưng business operationId vẫn có thể duplicate. Đừng gọi `orders_idempotency_duplicate_total` là HMAC replay metric.
+A client may time out after a successful order. Retrying with the **same nonce** → while the record exists, `REPLAY`; retrying with a **new nonce** → `NEW`, though the business `operationId` may still be a duplicate. Do not call `orders_idempotency_duplicate_total` an HMAC replay metric.
 
-### 7.3. Không đo replay bằng mọi HTTP 401
+### 7.3. Do Not Measure Replays Using All HTTP 401s
 
-`http_server_requests_seconds_count{status="401"}` bao gồm bad MAC, unknown key, stale timestamp, revoked key và replay. Muốn biết anti-replay gate, phải đo **claim result**, không suy từ response code.
+`http_server_requests_seconds_count{status="401"}` includes bad MACs, unknown keys, stale timestamps, revoked keys, and replays. To monitor the anti-replay gate, measure **claim results**, never infer from response codes.
 
-## 8. Metric labels: cardinality và trust boundaries
+## 8. Metric Labels: Cardinality and Trust Boundaries
 
-Prometheus tạo một series cho mỗi metric name + tổ hợp labels. Nếu có 8 route families × 3 outcomes × 12 pods ⇒ khoảng 288 series trước khi tính histogram buckets. Thêm 10.000 client IDs thì series có thể tăng tới hàng triệu; label per nonce gần như tăng theo mỗi request.
+Prometheus creates a series per metric name + label combination. With 8 route families × 3 outcomes × 12 pods ⇒ roughly 288 series before counting histogram buckets. Adding 10,000 client IDs pushes series into the millions; per-nonce labels grow nearly per request.
 
-### 8.1. Labels chấp nhận được
+### 8.1. Acceptable Labels
 
-| Label | Ví dụ | Nguồn và giới hạn |
+| Label | Example | Source and Bounds |
 | --- | --- | --- |
 | `outcome` | `new`, `replay`, `unknown` | Fixed enum |
-| `route` | `orders_write`, `signed_webhook`, `other` | Server route registry, không raw URI |
-| `reason` | `timeout`, `connection`, `uncertain`, `other` | Fixed enum, không exception.message |
+| `route` | `orders_write`, `signed_webhook`, `other` | Server route registry, not raw URI |
+| `reason` | `timeout`, `connection`, `uncertain`, `other` | Fixed enum, not `exception.message` |
 | `audience_group` | `orders`, `billing` | Trusted config, bounded |
-| `region`, `environment` | `ap-southeast-1`, `prod` | Infrastructure labels, không caller |
-| `instance`/`pod` | Scrape target | Infrastructure identity, không per-request |
-| `policy_cohort` | Stable bounded release group | Không raw database revision mỗi lần |
+| `region`, `environment` | `ap-southeast-1`, `prod` | Infrastructure labels, not caller |
+| `instance`/`pod` | Scrape target | Infrastructure identity, not per-request |
+| `policy_cohort` | Stable bounded release group | Not raw database revision every update |
 
-### 8.2. Labels tuyệt đối tránh
+### 8.2. Labels to Strictly Avoid
 
 - `nonce`, `timestamp`, `signature`, `body_digest`, full canonical request.
-- Raw `X-Key-Id`, đặc biệt IDs không tồn tại do attacker tự sinh.
-- Raw `tenantId`/`clientId` nếu lượng giá trị lớn/nhạy cảm.
-- Raw path/query có order IDs hoặc biến động vô hạn.
-- `traceId`/`spanId`, exception.message, Redis nonce key.
-- Caller-provided `X-Role`, `X-Partner` hoặc source IP như unbounded label.
+- Raw `X-Key-Id`, especially attacker-generated nonexistent IDs.
+- Raw `tenantId`/`clientId` if values are numerous or sensitive.
+- Raw path/query containing order IDs or unbounded variations.
+- `traceId`/`spanId`, `exception.message`, Redis nonce key.
+- Caller-provided `X-Role`, `X-Partner`, or source IP as unbounded labels.
 
-### 8.3. Route phải được chuẩn hóa ở server
+### 8.3. Routes Must Be Normalized Server-Side
 
-`POST /v1/orders/9232` và `POST /v1/orders/9233` đều được gắn route family `orders_write`, **không** lấy `request.getURI().toString()`. Cần một allowlist/enum. Trước khi authenticate, caller có thể tự khai `X-Tenant-Id`; không gắn nó làm một trusted label.
+`POST /v1/orders/9232` and `POST /v1/orders/9233` both map to route family `orders_write`, **not** `request.getURI().toString()`. Use an allowlist/enum. Prior to authentication, callers can spoof `X-Tenant-Id`; never attach it as a trusted label.
 
-Nếu điều tra một client cụ thể, dùng secure audit logs/correlation ID và policy retention, thay vì tạo metric public per-client. Ngay cả after-auth per-tenant labels vẫn có cardinality/privacy cost.
+When investigating a specific client, use secure audit logs/correlation IDs with retention policies instead of creating public per-client metrics. Even post-auth per-tenant labels carry cardinality and privacy costs.
 
-## 9. Metric contract cụ thể cho Micrometer và Prometheus
+## 9. Concrete Metric Contract for Micrometer and Prometheus
 
-Định nghĩa chuẩn cho ví dụ:
+Standard contract for the example:
 
 ~~~text
 Micrometer source                        Prometheus name (typical)
@@ -335,9 +335,9 @@ hmac.replay.inflight       Gauge         hmac_replay_inflight
 hmac.auth.rejects          Counter       hmac_auth_rejects_total
 ~~~
 
-**Chú ý:** Nếu Micrometer/registry tự thêm hậu tố `_total`, không tự thêm vào tên nguồn Counter để tránh double suffix. `Timer` không tạo histogram buckets trừ khi cấu hình tương ứng; chỉ dùng PromQL `_bucket` khi hệ thống thực sự export buckets.
+**Note:** If Micrometer/registry automatically appends `_total`, do not include it in the source Counter name to avoid double suffixes. `Timer` does not emit histogram buckets unless configured; only use `_bucket` in PromQL if the system actually exports buckets.
 
-### 9.1. Ý nghĩa tags phải được chốt trước dashboard
+### 9.1. Lock Down Tag Semantics Before Building Dashboards
 
 ~~~text
 metric: hmac.replay.claims
@@ -354,11 +354,11 @@ tag: none (single aggregate gauge in demo)
 unit: pending claims
 ~~~
 
-Bản thân label `route=other` nên được kiểm soát để không che một HTTP endpoint mới đã vô tình bỏ matcher. Khi onboarding route mới, cập nhật route registry, tests và dashboards.
+Even `route=other` should be monitored so it does not mask a new HTTP endpoint that accidentally missed matchers. When onboarding new routes, update the route registry, tests, and dashboards.
 
-### 9.2. Counter increments một lần theo claim invocation
+### 9.2. Counter Increments Once Per Claim Invocation
 
-Với một replay-store operation, instrumentation phải phát tối đa **một** trong các events:
+For a replay-store operation, instrumentation must emit at most **one** of these events:
 
 ~~~text
 event route=orders_write outcome=new
@@ -366,15 +366,15 @@ event route=orders_write outcome=replay
 event route=orders_write outcome=unknown
 ~~~
 
-Nếu helper được dùng hai lần (một ở filter, một ở Redis adapter) cho cùng storage call, sẽ đếm trùng. Chọn **một owner** của replay claim metrics, ví dụ adapter quanh nonce store hoặc service orchestration; document ownership và test.
+If the helper is invoked twice (once in the filter, once in the Redis adapter) for the same storage call, it double-counts. Choose **one owner** of replay claim metrics—such as the adapter around the nonce store or the orchestrating service—document ownership, and test it.
 
-### 9.3. Timestamp freshness phải ghi riêng
+### 9.3. Timestamp Freshness Recorded Separately
 
-Nếu timestamp quá cũ, nonce store không được gọi. Khi đó `hmac.timestamp.rejects{reason="old"}` tăng nhưng `hmac.replay.claims` không tăng. Nếu client đồng hồ lệch, sẽ có freshness spike mà replay ratio bình thường; không nhầm clock drift thành attacker.
+If a timestamp is too old, the nonce store is not called. `hmac.timestamp.rejects{reason="old"}` increments while `hmac.replay.claims` does not. When a client's clock drifts, freshness spikes appear with normal replay ratios; do not mistake clock drift for an attacker.
 
-### 9.4. Denominator phải rõ khi vẽ phần trăm
+### 9.4. Specify the Denominator When Plotting Percentages
 
-Có ít nhất ba tỷ lệ khác nhau:
+There are at least three distinct ratios:
 
 \[
 \text{Observed replay share} =
@@ -393,13 +393,13 @@ Có ít nhất ba tỷ lệ khác nhau:
 \frac{N_{\mathrm{replay}}}{N_{\mathrm{HTTP\ requests}}}.
 \]
 
-Không dùng chung nhãn “replay rate” cho ba phép tính; phải chỉ rõ **ratio hay events/second** và sampling window. `NEW` cũng có thể tăng do signed retries **với nonce mới**, nên replay share không phản ánh toàn bộ duplicate business operations.
+Do not reuse the vague label "replay rate" for all three calculations; explicitly specify **ratio vs. events/second** and the sampling window. `NEW` can also rise from signed retries **using new nonces**, so replay share does not capture all duplicate business operations.
 
-## 10. Java 17 + Micrometer: replay metric recorder
+## 10. Java 17 + Micrometer: Replay Metric Recorder
 
-Dưới đây là **một recorder tự chứa về mặt API**, giả định project đã có Micrometer core và dependency injection tương ứng. Một số loại được khai báo trong cùng đoạn mã để làm rõ contract; khi dùng thật hãy tách public types thành files.
+Below is a **self-contained API recorder**, assuming the project already includes Micrometer core and appropriate dependency injection. Several types are declared together to clarify the contract; in real projects, split public types into separate files.
 
-### 10.1. Tập nhãn cố định bằng enum
+### 10.1. Fixed Label Sets via Enums
 
 ~~~java
 public enum HmacRouteGroupV1 {
@@ -433,9 +433,9 @@ public enum NonceClaimOutcomeV1 {
 }
 ~~~
 
-Cả hai enums do server định nghĩa, không parse raw key ID, nonce hoặc caller-supplied URL thành tags.
+Both enums are server-defined; never parse raw key IDs, nonces, or caller-supplied URLs into tags.
 
-### 10.2. Recorder pre-register counters và timers
+### 10.2. Recorder Pre-Registering Counters and Timers
 
 ~~~java
 import java.time.Duration;
@@ -519,23 +519,23 @@ public final class HmacReplayMetricsV1 {
 }
 ~~~
 
-**Vì sao pre-register?** Có đúng `3 route groups × 3 outcomes = 9` Counter series và 9 Timer tag sets cho demo, không tạo meter mới theo key ID hay nonce từ request. `EnumMap` truy cập nhanh và labels được kiểm soát.
+**Why pre-register?** There are exactly `3 route groups × 3 outcomes = 9` Counter series and 9 Timer tag sets for the demo, never creating new meters per request key ID or nonce. `EnumMap` gives fast lookups and controlled labels.
 
-### 10.3. Đồng hồ của Timer không phải client-signed timestamp
+### 10.3. Timer Clock Is Not the Client-Signed Timestamp
 
-Dùng `System.nanoTime()` để đo **elapsed duration**, không dùng `Instant.now()` rồi trừ signed timestamp client: client timestamp là input chưa xác minh trước MAC và chịu clock skew. `System.nanoTime` thích hợp cho duration trong cùng process.
+Use `System.nanoTime()` to measure **elapsed duration**, not `Instant.now()` minus the client-signed timestamp: the client timestamp is unverified input before MAC checks and suffers clock skew. `System.nanoTime` suits in-process duration measurement.
 
-### 10.4. Gauge inFlight cần finally
+### 10.4. InFlight Gauge Needs `finally`
 
-Nếu nonce store ném exception, counter inFlight phải giảm trong `finally`. Không giảm gauge trước khi operation kết thúc, không increment + decrement ở nơi khác khiến gauge âm. Giá trị là **gauge của instance hiện tại**; Prometheus có thể aggregate qua pods.
+If the nonce store throws an exception, `inFlight` must decrement inside `finally`. Do not decrement before the operation finishes, and do not increment/decrement elsewhere causing negative gauge values. This value is the **current instance's gauge**; Prometheus can aggregate across pods.
 
-### 10.5. Instrumentation phải không đổi quyết định bảo mật
+### 10.5. Instrumentation Must Not Alter Security Decisions
 
-Nếu metrics registry đang gặp lỗi, không được `return NEW` hoặc bỏ qua verifier để tiếp tục. Có thể thiết kế `safeRecord` bắt riêng nonfatal telemetry exception, báo qua fallback diagnostic logger với rate limit, còn nonce decision vẫn là kết quả từ authority. **Không** nuốt exception từ nonce store chung với exception của metric recorder.
+If the metrics registry fails, never `return NEW` or bypass the verifier to proceed. You can design `safeRecord` to catch only nonfatal telemetry exceptions, log via a rate-limited fallback diagnostic logger, while preserving the authority's nonce decision. **Never** catch nonce store exceptions alongside metric recorder exceptions.
 
-## 11. Java 17: instrument replay store tại đúng boundary
+## 11. Java 17: Instrumenting the Replay Store at the Exact Boundary
 
-Một interface cô lập shared nonce authority:
+An interface isolating the shared nonce authority:
 
 ~~~java
 import java.time.Duration;
@@ -547,7 +547,7 @@ public interface AtomicNonceStoreV1 {
 }
 ~~~
 
-Tại production, implementation phải dùng một **atomic create-if-absent + expiry**, chẳng hạn Redis `SET key value NX EX ttl`. Không dùng `GET` rồi `SET` riêng, và không reset TTL khi request lặp lại.
+In production, implementations must use an **atomic create-if-absent + expiry**, such as Redis `SET key value NX EX ttl`. Never use separate `GET` then `SET`, and never reset TTL on repeated requests.
 
 ### 11.1. ReplayClaimObserverV1
 
@@ -611,17 +611,17 @@ public final class ReplayClaimObserverV1 {
 }
 ~~~
 
-Một lần call `authority.claimOnce` → một `outcome` metric (nếu monitoring không mất event). Nếu authority ném RuntimeException, `finally` ghi `UNKNOWN` rồi **exception tiếp tục propagate**, không bị biến thành `NEW`. `metrics.beginClaim()`/`endClaim()` chỉ đo inflight; không phải security state.
+One call to `authority.claimOnce` → one `outcome` metric (assuming monitoring does not drop events). If the authority throws a `RuntimeException`, `finally` records `UNKNOWN` and **the exception continues to propagate**, never converted to `NEW`. `metrics.beginClaim()`/`endClaim()` only measure inflight calls; they are not security state.
 
-**Lưu ý nâng cao:** Ví dụ bắt nonfatal metrics failure quanh `record`; trong production nên có telemetry-failure indicator phù hợp và kiểm cách runtime xử lý unexpected fatal errors. Nếu `beginClaim` đã lỗi trước khi vào try, chưa có store call; đó là instrumentation malfunction và cần test riêng. Có thể bọc cả lifecycle vào một adapter đã được harden khi dùng production.
+**Advanced note:** The example catches nonfatal metrics failures around `record`; production should provide an appropriate telemetry-failure indicator and verify runtime handling of unexpected fatal errors. If `beginClaim` fails before entering `try`, no store call happened; that is an instrumentation malfunction and needs separate testing. In production, wrap the whole lifecycle in a hardened adapter.
 
-### 11.2. Nơi gọi observer
+### 11.2. Where to Call the Observer
 
 ~~~java
-// Chỉ sau khi đã kiểm:
-// 1) HTTP metadata/canonical request hợp lệ
-// 2) exact key record ACTIVE, đúng audience
-// 3) full HMAC tag khớp
+// Only after verifying:
+// 1) HTTP metadata/canonical request valid
+// 2) exact key record ACTIVE, right audience
+// 3) full HMAC tag matches
 // 4) signed timestamp fresh
 AtomicNonceStoreV1.Claim claim = observer.claimOnce(
         HmacRouteGroupV1.ORDERS_WRITE,
@@ -639,33 +639,33 @@ switch (claim) {
 }
 ~~~
 
-Code `switch` là **minh họa orchestration**, phải gắn vào verifier/Spring Security failure mapping đúng contract. `trustedReplayKey` được tạo từ trusted audience, exact key ID và **signed nonce**, không phải raw caller tenant ID.
+The `switch` code **illustrates orchestration** and must integrate into the verifier/Spring Security failure mapping per contract. `trustedReplayKey` is built from the trusted audience, exact key ID, and **signed nonce**, never a raw caller tenant ID.
 
-### 11.3. Counter không nên ở controller
+### 11.3. Counters Do Not Belong in Controllers
 
-Nếu chỉ tăng `replay` trong MVC/WebFlux controller, request bị anti-replay filter từ chối **trước controller** sẽ không bao giờ được đếm. Đặt recorder ngay tại replay claim decision, tách khỏi business endpoint. Authorization fail sau nonce NEW vẫn không làm `NEW` biến mất.
+If `replay` is incremented only inside MVC/WebFlux controllers, requests rejected by the anti-replay filter **before the controller** will never be counted. Place the recorder right at the replay claim decision, separate from business endpoints. Authorization failures after a `NEW` nonce still must not erase `NEW`.
 
-## 12. PromQL: đọc volume, replay share và store uncertainty
+## 12. PromQL: Reading Volume, Replay Share, and Store Uncertainty
 
-Các ví dụ giả định Prometheus nhìn thấy metric `hmac_replay_claims_total` với labels `route` và `outcome`. Trước khi dùng, kiểm tên/labels xuất thực tế từ `/actuator/prometheus` (nếu actuator endpoint đã được bảo vệ/cấu hình), registry version và scrape configuration. Không công khai metrics endpoint ra Internet nếu chưa có kiểm soát truy cập.
+These examples assume Prometheus scrapes `hmac_replay_claims_total` with `route` and `outcome` labels. Before use, verify actual exported names/labels from `/actuator/prometheus` (assuming the actuator endpoint is secured/configured), registry version, and scrape config. Do not expose metrics endpoints publicly to the Internet without access controls.
 
-### 12.1. Replay attempts trong 5 phút
+### 12.1. Replay Attempts Over 5 Minutes
 
 ~~~promql
 sum(increase(hmac_replay_claims_total{outcome="replay"}[5m]))
 ~~~
 
-`increase` ước lượng số increments của cumulative counter trong cửa sổ 5 phút, xử lý counter reset khi có đủ samples. Do scrape/extrapolation, kết quả có thể **không phải số nguyên tuyệt đối**, đừng dùng làm forensic ledger duy nhất.
+`increase` estimates cumulative counter increments over a 5-minute window, handling counter resets given enough samples. Due to scrape alignment/extrapolation, results may **not be exact integers**; do not use it as a sole forensic ledger.
 
-### 12.2. Replay attempts mỗi giây
+### 12.2. Replay Attempts Per Second
 
 ~~~promql
 sum(rate(hmac_replay_claims_total{outcome="replay"}[5m]))
 ~~~
 
-Unit ở đây là **observed replay decisions/second**, không phải phần trăm. Không gọi nó là “replay attack probability”.
+Units here are **observed replay decisions/second**, not percentages. Never label it "replay attack probability."
 
-### 12.3. Replay ratio theo route
+### 12.3. Replay Ratio by Route
 
 ~~~promql
 100 *
@@ -681,11 +681,11 @@ clamp_min(
 )
 ~~~
 
-Đây là **observed replay share (%) trong các claims có authoritative decision**. `UNKNOWN` không được đưa vào denominator “decided” vì store không biết kết quả; cần biểu đồ uncertainty riêng.
+This is the **observed replay share (%) among claims with an authoritative decision**. `UNKNOWN` is excluded from the "decided" denominator because the store could not determine the outcome; maintain a separate uncertainty chart.
 
-`clamp_min(...,1)` tránh chia số 0, nhưng với traffic thấp replay ratio vẫn dễ dao động. Trên dashboard, hiển thị thêm **decided attempts/10m**, và cảnh báo tỷ lệ phải có volume gate. Khi metric hoàn toàn missing do scrape down, không được đọc số trống như bảo mật hoàn toàn tốt.
+`clamp_min(...,1)` prevents division by zero, yet at low traffic replay ratios still fluctuate sharply. On dashboards, also show **decided attempts/10m**, and gate percentage alerts on volume. When metrics go completely missing due to scrape failure, never read an empty chart as clean security.
 
-### 12.4. Unknown count và unknown share
+### 12.4. Unknown Count and Unknown Share
 
 ~~~promql
 sum by (route) (
@@ -709,9 +709,9 @@ clamp_min(
 )
 ~~~
 
-Đây là **replay authority uncertainty**: request phải bị fail closed, nhưng client có thể thấy 5xx/401 theo contract và hệ thống mất availability. Không gộp unknown vào replay. Một network timeout có thể xảy ra **sau khi Redis đã ghi key**; không được dựa vào retry claim ngay lập tức để khẳng định event trước là replay attack.
+This measures **replay authority uncertainty**: requests must fail closed, so clients may see 5xx/401 per contract while the system loses availability. Never merge unknown into replay. A network timeout can occur **after Redis already wrote the key**; do not rely on a subsequent retry returning `REPLAY` to claim the first event was a replay attack.
 
-### 12.5. So sánh NEW, REPLAY, UNKNOWN trong Grafana
+### 12.5. Comparing NEW, REPLAY, and UNKNOWN in Grafana
 
 ~~~promql
 sum by (route, outcome) (
@@ -719,23 +719,23 @@ sum by (route, outcome) (
 )
 ~~~
 
-Stacked chart cho thấy trends theo route. Bổ sung:
-- Signed ingress request volume để biết có nhiều request bị chặn **trước** nonce gate.
-- HMAC failure và timestamp-stale counters.
-- HTTP response status và business idempotency duplicates.
+A stacked chart reveals trends by route. Supplement with:
+- Signed ingress request volume to see if many requests are blocked **before** the nonce gate.
+- HMAC failure and timestamp-stale counters.
+- HTTP response statuses and business idempotency duplicates.
 - Redis latency, evictions, node restarts, replicas/partitions.
 
-### 12.6. Tổng claims theo outcomes
+### 12.6. Total Claims Across Outcomes
 
 ~~~promql
 sum(increase(hmac_replay_claims_total[1h]))
 ~~~
 
-Không cộng tổng này với HTTP request total nếu không chứng minh sampling/stage semantics giống nhau.
+Do not add this total to HTTP request totals without proving identical sampling and stage semantics.
 
-### 12.7. Timer median/p95 và histogram
+### 12.7. Timer Median/p95 and Histograms
 
-Nếu chưa bật histogram, quan sát tổng latency/số calls:
+Without histograms enabled, observe total latency / call count:
 
 ~~~promql
 sum(rate(hmac_replay_claim_duration_seconds_sum[5m]))
@@ -746,9 +746,9 @@ clamp_min(
 )
 ~~~
 
-Đây là **mean claim duration (giây)**, không phải p95. Với traffic thấp denominator clamp làm mean bị chệch; hiển thị count để đọc đúng hoặc filter trên số lượng calls đủ lớn.
+This is **mean claim duration (seconds)**, not p95. At low traffic, denominator clamping skews the mean; display count alongside it or filter on sufficient call volume.
 
-Chỉ khi Micrometer Timer có histogram buckets:
+Only when the Micrometer Timer has histogram buckets enabled:
 
 ~~~promql
 histogram_quantile(
@@ -759,7 +759,7 @@ histogram_quantile(
 )
 ~~~
 
-Công thức này ước lượng **p95 claim latency** tổng các routes/outcomes, không phải p95 end-to-end HTTP. Nếu cần theo route:
+This formula estimates overall **p95 claim latency** across routes/outcomes, not end-to-end HTTP p95. To break down by route:
 
 ~~~promql
 histogram_quantile(
@@ -770,55 +770,55 @@ histogram_quantile(
 )
 ~~~
 
-Bật histogram có chi phí buckets × labels × instances; chọn SLO buckets rõ ràng. Không copy query `_bucket` sang dashboard khi exporter không phát metric đó.
+Enabling histograms costs buckets × labels × instances; choose explicit SLO buckets. Do not copy `_bucket` queries onto dashboards if the exporter does not emit that metric.
 
-### 12.8. Inflight pressure
+### 12.8. Inflight Pressure
 
 ~~~promql
 sum(hmac_replay_inflight)
 ~~~
 
-Gauge aggregate cho số claim calls đang chờ trên các instances; không cho biết chính xác đỉnh giữa scrapes và không tự thay thế Redis connection pool/queue metrics.
+An aggregate gauge showing pending claim calls across instances; it misses exact peaks between scrapes and does not replace Redis connection pool/queue metrics.
 
-### 12.9. Mất metrics không phải replay bằng zero
+### 12.9. Missing Metrics Do Not Equal Zero Replays
 
-Nếu cả `hmac_replay_claims_total` biến mất khi scrape down, biểu đồ có thể trở nên trống, NaN hoặc bị dashboard render thành 0. Phải giám sát scrape health bằng `up`, target count và ingestion/remote-write health. Nếu đã pre-register metric, `absent_over_time(hmac_replay_claims_total[15m])` có thể giúp phát hiện không có series, nhưng **nếu vốn không có traffic và meter chưa từng được register**, absence chưa chứng minh scrape lỗi.
+If `hmac_replay_claims_total` disappears entirely during a scrape outage, panels may go blank, show `NaN`, or render as 0. Monitor scrape health via `up`, target counts, and ingestion/remote-write health. When meters are pre-registered, `absent_over_time(hmac_replay_claims_total[15m])` helps spot missing series, though **if there was zero traffic and meters were never registered**, absence alone does not prove a scrape failure.
 
-## 13. Dashboard: một trang vận hành chống replay
+## 13. Dashboards: A Single Anti-Replay Operations View
 
-Một dashboard có ích nên trả lời ít nhất năm câu hỏi, không chỉ hiển thị một số “replay today”.
+A helpful dashboard should answer at least five questions, rather than merely displaying a single "replays today" number.
 
-| Hàng dashboard | Panel | Cách đọc |
+| Dashboard Row | Panels | How to Read |
 | --- | --- | --- |
-| 1 — Security outcomes | NEW/REPLAY/UNKNOWN events/s, replay share và volume | Có duplicate requests không? |
-| 2 — Replay authority | UNKNOWN count/share, latency p50/p95, inflight | Store có đáng tin/đang chậm không? |
-| 3 — Upstream signing | HMAC mismatch, malformed headers, timestamp old/future | Có lỗi client clock, canonicalization, key rollout không? |
-| 4 — HTTP effects | 401/403/429/5xx, retry counts, timeout | Replay rejection ảnh hưởng clients thế nào? |
-| 5 — Infrastructure | Redis health/eviction/memory, failover, network partitions | Có detection gap tiềm ẩn không? |
-| 6 — Cohorts/routes | Route family và controlled region/environment | Vấn đề cục bộ hay toàn cục? |
-| 7 — Business | Idempotency duplicates, operation outcomes | Signed retries có gây side effects không? |
-| 8 — Evidence | Links tới secure logs/traces theo trace ID | Có đủ dữ liệu điều tra không rò secret? |
+| 1 — Security outcomes | NEW/REPLAY/UNKNOWN events/s, replay share and volume | Are duplicate requests occurring? |
+| 2 — Replay authority | UNKNOWN count/share, latency p50/p95, inflight | Is the store reliable or slowing down? |
+| 3 — Upstream signing | HMAC mismatches, malformed headers, old/future timestamps | Are there client clock, canonicalization, or key rollout bugs? |
+| 4 — HTTP effects | 401/403/429/5xx, retry counts, timeouts | How are replay rejections affecting clients? |
+| 5 — Infrastructure | Redis health/eviction/memory, failovers, network partitions | Could a detection gap exist? |
+| 6 — Cohorts/routes | Route family and controlled region/environment | Is the issue localized or global? |
+| 7 — Business | Idempotency duplicates, operation outcomes | Are signed retries causing side effects? |
+| 8 — Evidence | Links to secure logs/traces by trace ID | Is there investigative data without leaking secrets? |
 
-### 13.1. Grafana dashboard “0 replay” cần xem thêm gì?
+### 13.1. What Else to Check When Grafana Shows "0 Replays"
 
-Nếu hiển thị:
+If panels show:
 - `REPLAY=0`,
 - `NEW=0`,
 - `UNKNOWN=0`,
 
-có thể đơn giản là endpoint không có traffic, metrics ingestion down, security filter bị bypass, hoặc tất cả requests bị chặn trước nonce. Kết luận “không có tấn công” **không đủ căn cứ**.
+the endpoint may simply have no traffic, metrics ingestion may be down, the security filter may be bypassed, or all requests are blocked before the nonce check. Concluding "there are no attacks" **lacks evidence**.
 
-Muốn tin dashboard, đối chiếu HTTP traffic, HMAC admissions và filter invocation/nonce claim counts. Dùng canary signed request trên một **test credential/route** được phê duyệt để xác nhận pipeline, không cố tình replay request production nhạy cảm để “kiểm thử dashboard”.
+To trust the dashboard, cross-check HTTP traffic, HMAC admissions, and filter invocation/nonce claim counts. Use a canary signed request on an approved **test credential/route** to verify the pipeline; never intentionally replay sensitive production requests to "test the dashboard."
 
-### 13.2. Dashboard không cần per-client labels
+### 13.2. Dashboards Do Not Need Per-Client Labels
 
-Khi incident liên quan partner cụ thể, người có thẩm quyền dùng secure logs / audit reference và trace ID để drill down. Dashboard tổng quan nên aggregate theo route, region hoặc trusted cohort nhỏ. Một panel hiển thị raw client/tenant IDs từ request chưa authenticated có thể vừa làm lộ metadata vừa tạo cardinality DoS.
+When an incident involves a specific partner, authorized personnel use secure logs / audit references and trace IDs to drill down. Overview dashboards should aggregate by route, region, or small trusted cohorts. A panel displaying raw client/tenant IDs from unauthenticated requests both leaks metadata and creates a cardinality DoS.
 
-## 14. Alerting: ngưỡng, volume gate và hành động cụ thể
+## 14. Alerting: Thresholds, Volume Gates, and Concrete Actions
 
-Alert cần chỉ rõ mục đích: phát hiện **duplicate spike**, **replay authority uncertainty**, **cấu hình TTL sai** hay **mất giám sát**. Các ngưỡng dưới đây chỉ là **điểm khởi đầu minh họa**; cần hiệu chỉnh theo traffic baseline, gateway retry policy, SLA và threat model.
+Alerts should clearly state their purpose: detecting a **duplicate spike**, **replay authority uncertainty**, **misconfigured TTLs**, or **loss of observability**. The thresholds below are **illustrative starting points**; calibrate to traffic baselines, gateway retry policies, SLAs, and threat models.
 
-### 14.1. Alert “ReplayDuplicateSurge” — không gọi thẳng là attack
+### 14.1. "ReplayDuplicateSurge" Alert — Do Not Automatically Call It an Attack
 
 ~~~promql
 (
@@ -841,11 +841,11 @@ sum by (route) (
 ) > 200
 ~~~
 
-Điều kiện: replay share `>15%` **và** có trên 200 decided claims/10 phút tại một route. Với 1 replay trên 2 requests không nên page ngay chỉ vì ratio 50%.
+Condition: replay share `>15%` **and** more than 200 decided claims/10 minutes on a route. Do not page on 1 replay out of 2 requests just because the ratio is 50%.
 
-Khi alert, kiểm retry settings, gateway timeout, client SDK deploys và scoped secure audit logs trước khi gắn nhãn malicious activity.
+When alerted, inspect retry settings, gateway timeouts, client SDK deploys, and scoped secure audit logs before labeling it malicious activity.
 
-### 14.2. Alert “ReplayAuthorityUncertain”
+### 14.2. "ReplayAuthorityUncertain" Alert
 
 ~~~promql
 sum by (route) (
@@ -853,11 +853,11 @@ sum by (route) (
 ) > 3
 ~~~
 
-Nếu một route sensitive có bất kỳ uncertainty nào, có thể dùng mức ngưỡng thấp hơn. Quan trọng là **fail-closed được giữ nguyên**; alert cho biết availability/reliability bị ảnh hưởng, không phải “cho phép tạm các requests”.
+For sensitive routes, any uncertainty may warrant a lower threshold. Crucially, **fail-closed behavior remains intact**; the alert signals impacted availability/reliability, not "temporarily allow requests."
 
-### 14.3. Alert “NonceStoreLatencyHigh”
+### 14.3. "NonceStoreLatencyHigh" Alert
 
-Nếu có histogram:
+When histograms are enabled:
 
 ~~~promql
 histogram_quantile(
@@ -868,20 +868,20 @@ histogram_quantile(
 ) > 0.2
 ~~~
 
-Ở đây 0.2 = **200 milliseconds**, chỉ là ví dụ. Trước khi page cần lượng mẫu đủ, xác nhận histogram buckets được bật, và so với store SLA thực tế.
+Here 0.2 = **200 milliseconds**, as an example only. Before paging, require sufficient samples, confirm histogram buckets are enabled, and compare against actual store SLAs.
 
-### 14.4. Alert cấu hình freshness/TTL
+### 14.4. Freshness/TTL Configuration Alert
 
-Config telemetry nên phát các giá trị `nonce_ttl_seconds`, `max_past_age_seconds`, `max_future_skew_seconds` với bounded labels. Một policy mismatch condition về nguyên tắc là:
+Config telemetry should emit `nonce_ttl_seconds`, `max_past_age_seconds`, and `max_future_skew_seconds` with bounded labels. In principle, a policy mismatch condition is:
 
 \[
 TTL_{\mathrm{nonce}} <
 A + F + M \Longrightarrow \text{configuration alert}.
 \]
 
-Các giá trị nên được kiểm từ cùng **trusted deployed policy**, không lấy từ client headers. Không chỉ giám sát config ở một pod nếu cluster có rollout nhiều versions; cần kiểm consistency xuyên nodes.
+Values must come from the same **trusted deployed policy**, never client headers. Do not inspect config on only one pod during multi-version cluster rollouts; verify consistency across nodes.
 
-### 14.5. Một Prometheus rule group minh họa
+### 14.5. Illustrative Prometheus Rule Group
 
 ~~~yaml
 groups:
@@ -918,15 +918,15 @@ groups:
           description: "Check gateway/client retries; not proof of attack."
 ~~~
 
-Prometheus rule examples cần xác nhận trong môi trường monitoring thực và hiệu chỉnh theo traffic. `for` làm hạn chế spikes ngắn nhưng có thể trì hoãn incident detection; chọn phù hợp operational risk.
+Prometheus rule examples must be validated in a real monitoring environment and tuned to traffic. `for` suppresses brief spikes but can delay incident detection; choose according to operational risk.
 
-### 14.6. Một alert phải có runbook link và safe action
+### 14.6. Every Alert Needs a Runbook Link and Safe Actions
 
-Đừng tạo alert chỉ nói “Replay attack!!” mà không có hướng xử lý. Cần gắn tài liệu kiểm gateway retries, signed-key policy, Redis failover/eviction, canonical protocol, từng route cohort, audit access và client communication. Không dùng alert như lệnh tự động tắt anti-replay.
+Never write an alert that merely shouts "Replay attack!!" with no remediation steps. Link documentation covering gateway retries, signed-key policies, Redis failover/eviction, canonical protocols, per-route cohorts, audit access, and client communication. Never use alerts to trigger automatic disabling of anti-replay.
 
-## 15. SLI/SLO và giới hạn diễn giải metric replay
+## 15. SLIs/SLOs and Interpretation Limits of Replay Metrics
 
-Một SLI operational phù hợp:
+A suitable operational SLI:
 
 \[
 \text{Replay authority decision availability}
@@ -934,30 +934,30 @@ Một SLI operational phù hợp:
 {N_{\mathrm{new}}+N_{\mathrm{replay}}+N_{\mathrm{unknown}}}.
 \]
 
-Ví dụ một mục tiêu nội bộ có thể là **99.99% authoritative decisions**, nhưng đây chỉ là minh họa. Chọn SLO thực dựa trên service tier, failure budget, redundancy và data consistency requirement.
+An internal target might be **99.99% authoritative decisions**, purely as an example. Choose real SLOs based on service tier, failure budget, redundancy, and data consistency requirements.
 
-### 15.1. Auth availability khác security effectiveness
+### 15.1. Auth Availability Differs from Security Effectiveness
 
-- **Availability SLI**: store trả `NEW` hoặc `REPLAY` có kết luận (không UNKNOWN).
-- **Security property**: không hai requests với cùng signed nonce/namespace được admit trong freshness window (theo consistency guarantee).
-- **Latency SLI**: p95/p99 store claim duration dưới ngưỡng.
-- **Observability SLI**: metrics scrape/ingestion không bị mất.
+- **Availability SLI**: store returns decisive `NEW` or `REPLAY` (not `UNKNOWN`).
+- **Security property**: no two requests with the same signed nonce/namespace are admitted within the freshness window (within consistency guarantees).
+- **Latency SLI**: p95/p99 store claim duration below threshold.
+- **Observability SLI**: metric scrapes/ingestion suffer no loss.
 
-Chỉ số availability có thể rất tốt nhưng security property vẫn hỏng do **eviction/replica failover tạo double NEW**. Không đánh đồng tỷ lệ UNKNOWN thấp với việc anti-replay chắc chắn hiệu quả.
+Availability can look great while the security property breaks due to **eviction/replica failover causing double `NEW`**. Never equate a low `UNKNOWN` rate with guaranteed anti-replay effectiveness.
 
-### 15.2. Error budget không phải giấy phép fail open
+### 15.2. Error Budgets Are Not a License to Fail Open
 
-Khi SLO store bị vi phạm, response có thể tạm giảm availability để bảo vệ integrity. Không chuyển `UNKNOWN` thành `NEW` chỉ vì “error budget đã hết”. Cần xử lý reliability của nonce authority (capacity, durable consistency, timeout, failover) thay vì loại bỏ security gate.
+When the store SLO is breached, responses may temporarily trade availability to protect integrity. Never convert `UNKNOWN` into `NEW` just because "the error budget is exhausted." Fix the nonce authority's reliability (capacity, durable consistency, timeouts, failover) rather than removing the security gate.
 
-### 15.3. SLO metric phải có cùng scope
+### 15.3. SLO Metrics Must Share the Same Scope
 
-Nếu replay claims được thu ở HMAC filter cho signed routes, đừng dùng HTTP traffic của toàn website (gồm login/session/public health) làm denominator. Gắn route family và so với request matcher thực tế, có test bảo đảm instrumentation coverage.
+If replay claims are collected in the HMAC filter for signed routes, never use site-wide HTTP traffic (including login/session/public health) as the denominator. Attach route families matching actual request matchers, with tests verifying instrumentation coverage.
 
-## 16. Retry qua gateway, client SDK và service mesh
+## 16. Retries Across Gateways, Client SDKs, and Service Meshes
 
-Một event `REPLAY` không tự đồng nghĩa attack. Khi có retry tự động, chỉ cần **cùng signed nonce** xuất hiện lại trong freshness window, store sẽ trả `REPLAY` dù caller ban đầu hoàn toàn hợp lệ.
+A `REPLAY` event does not automatically mean an attack. Under automatic retries, merely having the **exact same signed nonce** reappear inside the freshness window makes the store return `REPLAY` even when the original caller is completely legitimate.
 
-### 16.1. Timeline ví dụ
+### 16.1. Example Timeline
 
 ~~~mermaid
 sequenceDiagram
@@ -980,51 +980,51 @@ sequenceDiagram
     B-->>G: Generic authentication/replay reject
 ~~~
 
-Nếu operation đầu tiên đã commit nhưng response bị mất, một retry có thể bị anti-replay từ chối; điều đó **không chứng minh order chưa được tạo**. Client cần một business operation ID và endpoint truy vấn trạng thái, hoặc ký retry bằng nonce mới rồi để idempotency layer trả kết quả cũ.
+If the first operation committed before the response dropped, a retry can be rejected by anti-replay; that **does not prove the order was not created**. Clients need a business operation ID and a status-query endpoint, or must re-sign retries with a fresh nonce and let the idempotency layer return the prior result.
 
-### 16.2. Đọc dashboard cùng retry signals
+### 16.2. Reading Dashboards Alongside Retry Signals
 
-Khi replay tăng, so với:
-- `upstream_retry_attempts` của gateway/service mesh (nếu có và được cấu hình).
-- Timeouts, connection resets, 502/503/504.
-- Deployment/rollout của client SDK.
-- Latency của verifier, nonce store, backend handler.
-- `order_idempotency_duplicate_total` hoặc transaction retry metrics (tách tầng).
-- Unique source cohorts trong **secure logs** nếu được phép điều tra.
+When replays spike, compare against:
+- `upstream_retry_attempts` from gateways/service meshes (if available and configured).
+- Timeouts, connection resets, 502/503/504s.
+- Client SDK deployments/rollouts.
+- Latencies of the verifier, nonce store, and backend handlers.
+- `order_idempotency_duplicate_total` or transaction retry metrics (separate layer).
+- Unique source cohorts in **secure logs** when authorized to investigate.
 
-Không kết luận “adversarial replay” khi mọi dấu hiệu đều trùng với một gateway retry policy mới được rollout.
+Do not conclude "adversarial replay" when every signal aligns with a newly rolled-out gateway retry policy.
 
-### 16.3. Không làm mất anti-replay để sửa HTTP retry
+### 16.3. Do Not Break Anti-Replay to Fix HTTP Retries
 
-Các cách không an toàn:
-- Bỏ nonce kiểm tra nếu header `X-Retry: true` do caller gửi.
-- Cho cùng nonce pass `N` lần để hỗ trợ gateway.
-- Đặt TTL nonce bằng 10 giây để request retry sau 10 giây được phép.
-- Dùng local map trên mỗi pod để “giảm tranh chấp”.
-- Khi Redis timeout, tự coi nonce là NEW.
+Unsafe workarounds:
+- Skipping nonce checks if a caller sends `X-Retry: true`.
+- Letting the same nonce pass `N` times to accommodate gateways.
+- Setting nonce TTL to 10 seconds so retries after 10 seconds succeed.
+- Using a local map per pod to "reduce contention."
+- Automatically treating nonces as `NEW` on Redis timeouts.
 
-Các phương án an toàn hơn: client re-sign mỗi **HTTP attempt** bằng nonce mới, domain idempotency ổn định, status lookup, retry budget/timeouts và gateway retry policy rõ cho non-idempotent methods.
+Safer approaches: clients re-sign every **HTTP attempt** with a new nonce, stable domain idempotency, status lookups, retry budgets/timeouts, and clear gateway retry policies for non-idempotent methods.
 
-### 16.4. Metric không nên gọi retry là security incident chắc chắn
+### 16.4. Metrics Should Not Label Retries as Certain Security Incidents
 
-Đặt alert `ReplayDuplicateSurge` hoặc `SignedRequestDuplicateSpike`, với mô tả “check retries and potential abuse”. Việc tự động revoke toàn bộ key chỉ vì replay count tăng có thể gây gián đoạn rộng, đặc biệt khi gateway đang timeout.
+Name the alert `ReplayDuplicateSurge` or `SignedRequestDuplicateSpike`, with a description like "check retries and potential abuse." Automatically revoking all keys simply because replay counts rose can cause widespread outages, especially during gateway timeouts.
 
-## 17. Redis nonce authority: atomicity, TTL, eviction và failover
+## 17. Redis Nonce Authority: Atomicity, TTL, Eviction, and Failover
 
-Một replay store tốt phải có atomic claim và retention phù hợp. Với Redis, thao tác thường là:
+A sound replay store needs atomic claims and proper retention. In Redis, the typical operation is:
 
 ~~~redis
 SET hmac-replay:v1:orders-api:partner-a-k3:0123456789abcdef0123456789abcdef seen NX EX 360
 ~~~
 
-Kết quả:
-- SET thành công → `NEW`.
-- Key đã tồn tại và NX không ghi → `REPLAY`.
-- Timeout/connection error/ambiguous response → `UNKNOWN` và **fail closed**.
+Outcomes:
+- `SET` succeeds → `NEW`.
+- Key already exists and `NX` does not write → `REPLAY`.
+- Timeout/connection error/ambiguous response → `UNKNOWN` and **fail closed**.
 
-Không dùng `GET` rồi `SET`: hai requests song song có thể cùng thấy missing rồi cùng đi tiếp. Không dùng `SETNX` và `EXPIRE` thành hai operations thiếu transaction/atomicity, vì có thể ghi key không TTL hoặc gặp race.
+Never use `GET` followed by `SET`: two concurrent requests can both observe a miss and proceed. Never split `SETNX` and `EXPIRE` into two non-atomic operations, which risks writing a key with no TTL or hitting races.
 
-### 17.1. Java 17 với Spring Data Redis (Servlet/blocking)
+### 17.1. Java 17 with Spring Data Redis (Servlet/Blocking)
 
 ~~~java
 import java.time.Duration;
@@ -1057,39 +1057,39 @@ public final class RedisAtomicNonceStoreV1
 }
 ~~~
 
-Đây là ví dụ cho **Spring MVC/Servlet blocking service**. Không gọi đồng bộ `StringRedisTemplate` trên Netty event loop. Với **Spring WebFlux** dùng `ReactiveStringRedisTemplate`, kết hợp `Mono<Boolean>` bằng `flatMap`/`map`, đo duration theo reactive completion và không gọi `block()` trong request pipeline.
+This example is for **Spring MVC/Servlet blocking services**. Never call blocking `StringRedisTemplate` on the Netty event loop. In **Spring WebFlux**, use `ReactiveStringRedisTemplate`, compose `Mono<Boolean>` with `flatMap`/`map`, measure duration on reactive completion, and never call `block()` in the request pipeline.
 
-### 17.2. Dung lượng store phụ thuộc số nonce mới và TTL
+### 17.2. Store Capacity Depends on New Nonce Rate and TTL
 
-Một xấp xỉ cho số keys tồn tại trong steady state:
+An approximation for live keys at steady state:
 
 \[
 N_{\mathrm{live}}\approx\lambda_{\mathrm{new}}\times TTL
 \]
 
-Ví dụ `2.000 NEW nonce/giây` với TTL 360 giây ⇒ khoảng **720.000 nonce records đang sống**. Đây chỉ là số keys, không phải bytes; overhead thực tế phụ thuộc Redis encoding, allocator, key length, replication và workload.
+For example, `2,000 NEW nonces/second` with a 360-second TTL ⇒ roughly **720,000 live nonce records**. This counts keys only, not bytes; actual memory depends on Redis encoding, allocator, key length, replication, and workload.
 
-Nếu Redis dùng memory eviction và đẩy nonce key ra trước TTL, request cũ có thể bị accept lại như `NEW` trong khi timestamp vẫn fresh. Khi đó **replay metric không nhất thiết tăng**. Phải giám sát eviction, memory, maxmemory policy, key TTL correctness và replay consistency tests, không dựa chỉ vào `REPLAY`/`UNKNOWN`.
+If Redis uses memory eviction and drops nonce keys before TTL, old requests can be re-accepted as `NEW` while timestamps remain fresh. In that scenario, **the replay metric does not necessarily rise**. Monitor evictions, memory, `maxmemory` policy, key TTL correctness, and replay consistency tests rather than relying solely on `REPLAY`/`UNKNOWN`.
 
-### 17.3. Redis primary atomicity không tự bảo đảm mọi failover
+### 17.3. Redis Primary Atomicity Does Not Guarantee Every Failover
 
-Một Redis primary có thể chấp nhận claim `NEW` và gửi response, nhưng ghi chưa kịp replication trước failover. Replica trở thành primary mới có thể **không chứa nonce**, cho bản sao request tiếp theo lại `NEW`. Đây là **replay detection gap** có thể xảy ra dù mỗi `SET NX EX` riêng lẻ atomic trên một primary.
+A Redis primary may accept a `NEW` claim and return a response, yet fail to replicate the write before failing over. The promoted replica may **lack the nonce**, returning `NEW` for a subsequent duplicate request. This is a **replay detection gap** possible even when individual `SET NX EX` commands are atomic on a primary.
 
-Nếu security contract yêu cầu mạnh hơn, cân nhắc replay authority với consistency/durability phù hợp, retention reconciliation, fencing hoặc commit protocols. Cần xác minh thực tế qua failover tests; đừng suy “Redis cluster” nghĩa là exactly-once global.
+If the security contract demands stronger guarantees, consider a replay authority with matching consistency/durability, retention reconciliation, fencing, or commit protocols. Verify real behavior with failover tests; never assume "Redis cluster" means global exactly-once.
 
-### 17.4. Metrics hỗ trợ nhưng không quan sát trực tiếp false NEW
+### 17.4. Metrics Help, Yet Cannot Directly Observe False NEWs
 
-Một second `NEW` sai do mất key trông giống một `NEW` bình thường trong counter. Phát hiện cần:
-- Test duplicate nonce giữa nodes trước/sau failover.
-- Storage health metrics: failover, replication lag, evictions, persistence.
-- Structured audit/operation correlation cho security investigation nếu phù hợp.
-- Analysis of accepted operations/idempotency anomalies với quyền hạn và retention rõ.
+A false second `NEW` from a lost key looks identical to a normal `NEW` in counters. Detection requires:
+- Cross-node duplicate nonce tests before/after failover.
+- Storage health metrics: failovers, replication lag, evictions, persistence.
+- Structured audit/operation correlation for security investigations where appropriate.
+- Analysis of accepted operations/idempotency anomalies with clear authorization and retention.
 
-Không dùng `replay count = 0` làm chứng cứ datastore không mất record.
+Never use `replay count = 0` as proof that the datastore has not lost records.
 
-### 17.5. Timeout sau write thành công
+### 17.5. Timeout After a Successful Write
 
-Trường hợp khó:
+A tricky edge case:
 
 ~~~text
 Verifier sends SET NX EX.
@@ -1100,52 +1100,52 @@ Client retries same signed request.
 Redis responds REPLAY.
 ~~~
 
-Event đầu không được tự đổi thành `NEW` hay `REPLAY` dựa trên một response đến sau trong request khác. Security decision đã là **UNKNOWN** ở thời điểm cần quyết định, và response của client có thể là unavailable. Một `REPLAY` tiếp theo không chứng minh attacker; có thể là retry sau uncertain commit.
+The first event must not retroactively flip to `NEW` or `REPLAY` based on a later response arriving on another request. The security decision was **UNKNOWN** at the time a decision was needed, and the client response may have been unavailable. A subsequent `REPLAY` does not prove an attacker; it can simply be a retry following an uncertain commit.
 
-## 18. Multi-node, multi-region, tenants và credential rotation
+## 18. Multi-Node, Multi-Region, Tenants, and Credential Rotation
 
-### 18.1. Mọi verifier phải dùng chung nonce authority theo scope
+### 18.1. All Verifiers Must Share a Scoped Nonce Authority
 
-Nếu cùng key ID/audience có thể vào Pod A/B/C, chúng phải claim trên một authoritative namespace. Một local `HashSet` sẽ tạo ba independent `NEW` decisions cho cùng nonce. Metrics per-pod có thể cùng tăng NEW, nhưng không tự phát hiện lỗi nếu không có cross-pod duplicate tests.
+If the same key ID/audience can land on Pod A/B/C, they must claim against one authoritative namespace. Local per-pod `HashSet`s would produce three independent `NEW` decisions for the same nonce. Per-pod metrics would all increment `NEW`, failing to reveal the bug without cross-pod duplicate tests.
 
-### 18.2. Namespace phải có identity boundary ổn định
+### 18.2. Namespaces Need Stable Identity Boundaries
 
-Một key minh họa:
+An illustrative key:
 
 ~~~text
 hmac-replay:v1:orders-api:partner-a-k3:<signed-nonce>
 ~~~
 
-`v1` và `audience` đến từ trusted contract/config; `partner-a-k3` phải là **exact key ID** đã được parse/chọn theo trusted registry, còn nonce đã được signed. Không lấy raw `X-Tenant-Id` hoặc `X-Partner` từ unauthenticated caller làm namespace.
+`v1` and `audience` come from trusted contract/config; `partner-a-k3` must be the **exact key ID** parsed/resolved from the trusted registry, and the nonce is signed. Never take raw `X-Tenant-Id` or `X-Partner` from an unauthenticated caller as the namespace.
 
-Nếu key A và B độc lập cùng gửi chuỗi nonce giống nhau, đó **không nhất thiết** là replay khi namespace tách theo key. Nếu chung một secret được dùng dưới nhiều IDs, isolation đã yếu và cần xem lại key management.
+If independent keys A and B happen to send the same nonce string, that is **not necessarily** a replay when namespaces are separated by key. If a single shared secret is reused under multiple IDs, isolation is weakened and key management needs review.
 
-### 18.3. Key rotation làm thay đổi namespace
+### 18.3. Key Rotation Changes the Namespace
 
-Khi chuyển k2→k3, nonce của k2 và k3 nằm trong scopes khác nhau. Một k2 đã REVOKED không được accept chỉ vì nonce trên k2 NEW và chưa có key trong store. Key policy phải chặn **trước nonce claim**. Metrics key-policy rejects sẽ tăng, replay metric có thể không tăng.
+When migrating k2→k3, nonces for k2 and k3 sit in distinct scopes. A `REVOKED` k2 must never be accepted just because a nonce on k2 is `NEW` and absent from the store. Key policy must block **before the nonce claim**. Key-policy rejection metrics will rise while replay metrics may remain flat.
 
-Nếu partner dùng k3 key ID nhưng ký bằng secret k2, request fail MAC; **không đo là REPLAY**, không quét old secret để “giúp” retry.
+If a partner sends key ID k3 but signs with secret k2, the request fails the MAC check; **do not record as REPLAY**, and do not scan old secrets to "help" retries.
 
-### 18.4. Tenant authorization vẫn độc lập
+### 18.4. Tenant Authorization Remains Independent
 
-Một HMAC k3 có tag đúng và nonce `NEW` nhưng principal không có permission trên tenant B phải bị authorization deny. Replay metric ghi `NEW` (claim đã xảy ra); authorization metric ghi `denied`. Không xóa/revert nonce chỉ vì authorization sau đó thất bại: làm vậy có thể cho request giống hệt được admit lại và lặp work.
+An HMAC for k3 with a valid tag and `NEW` nonce whose principal lacks permission on tenant B must be denied by authorization. The replay metric records `NEW` (the claim occurred); the authorization metric records `denied`. Do not delete/revert the nonce merely because authorization later failed: doing so could allow an identical request to be re-admitted and repeat work.
 
-### 18.5. Multi-region consistency
+### 18.5. Multi-Region Consistency
 
-Nếu regions có nonce stores độc lập không đồng bộ, một signed request có thể `NEW` ở cả region A và B. Alert `REPLAY` thấp không chứng minh protection global. Architecture phải định nghĩa:
-- Traffic pinned một region hay global active-active?
-- Namespace/authority có shared consistency không?
-- Replica lag/failover window là bao nhiêu?
-- Partition khiến admission fail closed hay cho stale local claims?
-- Có operational runbook khi failover không?
+If regions run independent, unsynchronized nonce stores, a signed request can get `NEW` in both region A and B. A low `REPLAY` alert does not prove global protection. Architecture must define:
+- Is traffic pinned to one region or global active-active?
+- Do namespaces/authorities share consistency?
+- What is the replica lag/failover window?
+- Do partitions make admissions fail closed or allow stale local claims?
+- Is there an operational runbook for failovers?
 
-Tất cả câu trả lời cần gắn với **security guarantee thật**; không hứa global at-most-once khi backing store chỉ eventual-consistent.
+All answers must match **actual security guarantees**; never promise global at-most-once when the backing store is only eventually consistent.
 
-## 19. Spring Security MVC và WebFlux: đặt instrumentation đúng chỗ
+## 19. Spring Security MVC and WebFlux: Placing Instrumentation Correctly
 
 ### 19.1. Servlet / Spring MVC
 
-Trong MVC, một HMAC `AuthenticationFilter` hoặc custom `OncePerRequestFilter` có thể delegate tới verifier, và verifier gọi nonce adapter `ReplayClaimObserverV1` sau MAC/freshness. Controller không cần biết replay counter.
+In MVC, an HMAC `AuthenticationFilter` or custom `OncePerRequestFilter` can delegate to the verifier, and the verifier invokes the `ReplayClaimObserverV1` nonce adapter after MAC/freshness. Controllers need no knowledge of replay counters.
 
 ~~~text
 Servlet filter
@@ -1158,9 +1158,9 @@ Servlet filter
   -> controller
 ~~~
 
-**Không** tạo authenticated principal chỉ từ header key ID. Nếu filter ném exception trước `ExceptionTranslationFilter`, phải có failure handler/`AuthenticationEntryPoint` đúng vị trí; không catch mọi `Exception` rồi cho request qua.
+**Never** create an authenticated principal solely from a key ID header. If the filter throws an exception before `ExceptionTranslationFilter`, place a proper failure handler/`AuthenticationEntryPoint`; never catch generic `Exception` and let the request proceed.
 
-### 19.2. WebFlux / reactive
+### 19.2. WebFlux / Reactive
 
 Reactive chain:
 
@@ -1175,15 +1175,15 @@ ServerWebExchange
   -> authorization and handler
 ~~~
 
-Một lỗi lớn là gọi:
+A major bug is writing:
 
 ~~~java
-// SAI: subscription riêng có thể chạy sau handler.
+// WRONG: separate subscription can run after the handler.
 reactiveNonceStore.claimOnce(key, ttl).subscribe();
 return chain.filter(exchange);
 ~~~
 
-Một reactive adapter đúng phải compose claim trước handler, ví dụ minh họa:
+A correct reactive adapter composes the claim before the handler, as shown illustratively:
 
 ~~~java
 return reactiveNonceStore.claimOnce(key, ttl)
@@ -1203,27 +1203,27 @@ return reactiveNonceStore.claimOnce(key, ttl)
         });
 ~~~
 
-**Ví dụ chỉ minh họa control flow**: `Claim`, `BadCredentialsException`, `AuthenticationServiceException`, `authenticatedNextStep()` cần được cung cấp bởi project; metrics nên được ghi một lần tại authority adapter khi `Mono` phát result/error, không gọi `subscribe()` bên ngoài chain.
+**Example illustrates control flow only**: `Claim`, `BadCredentialsException`, `AuthenticationServiceException`, and `authenticatedNextStep()` must be supplied by the project; metrics should be recorded once at the authority adapter when the `Mono` emits its result/error, never calling `subscribe()` outside the chain.
 
-### 19.3. Reactive metrics không được tính khi xây Mono mà chưa subscribe
+### 19.3. Reactive Metrics Must Not Fire at Mono Assembly Time
 
-`Mono` là publisher. Một lệnh `counter.increment()` đặt khi **tạo** publisher có thể tăng metric dù HTTP request chưa thực thi; còn một `doOnNext` chỉ ghi khi có result và **bỏ sót exception/empty**. Dùng `Mono.defer`/`doFinally`/`materialize` hoặc thiết kế wrapper quanh publisher với state đảm bảo:
-- Đếm `NEW`/`REPLAY` khi authoritative result được phát.
-- Đếm `UNKNOWN` khi error/empty/cancel có outcome không rõ theo policy.
-- Không ghi hai events cho cùng claim invocation.
-- Không claim nonce lần hai khi client retries hoặc filter được subscribe lại ngoài dự kiến.
+`Mono` is a lazy publisher. Putting `counter.increment()` during publisher **construction** can increment metrics even when no HTTP request runs; using `doOnNext` alone records only emitted values and **misses exceptions/empty completions**. Use `Mono.defer`/`doFinally`/`materialize` or a stateful publisher wrapper ensuring:
+- `NEW`/`REPLAY` is counted when an authoritative result is emitted.
+- `UNKNOWN` is counted when errors/empty/cancellations leave the outcome indeterminate per policy.
+- Two events are never emitted for the same claim invocation.
+- Nonces are not claimed a second time when clients retry or filters are unexpectedly re-subscribed.
 
-Cancellation cần được xem riêng: nếu client hủy subscriber sau khi Redis đã ghi nhưng trước khi trả response, kết quả **có thể chưa xác định**. Đừng coi cancel là `REPLAY`; đồng thời nên có event metric cho cancellation nếu cần.
+Cancellations require special care: if a client cancels its subscription after Redis wrote the key but before a response returns, the outcome **may be indeterminate**. Do not treat cancellations as `REPLAY`; maintain a separate cancellation metric if needed.
 
-### 19.4. Giám sát filter invocation count
+### 19.4. Monitoring Filter Invocation Counts
 
-Nếu HMAC filter được đăng ký kép ở Servlet container và security chain, một request có thể verify/claim nonce hai lần; lần thứ hai tự tạo `REPLAY`. Khi replay spike sau deployment, kiểm filter chain order, duplicate registration và async/error dispatch, không chỉ Redis.
+If an HMAC filter is double-registered in both the Servlet container and the security chain, a single request may verify/claim the nonce twice; the second call creates a self-inflicted `REPLAY`. When replays spike after deployment, inspect filter chain ordering, duplicate registrations, and async/error dispatches—not just Redis.
 
-## 20. Java 17 + JUnit 5: kiểm thử recorder bằng SimpleMeterRegistry
+## 20. Java 17 + JUnit 5: Testing the Recorder with `SimpleMeterRegistry`
 
-Micrometer cung cấp `SimpleMeterRegistry` để test counters/timers trong một JVM mà không cần chạy Prometheus. Test phải khẳng định **mỗi claim invocation sinh đúng một outcome**, `NEW` và `REPLAY` tách biệt, `UNKNOWN` không biến thành `REPLAY`, và gauge không giữ số inflight sau lỗi.
+Micrometer provides `SimpleMeterRegistry` to test counters/timers in one JVM without running Prometheus. Tests must assert that **each claim invocation produces exactly one outcome**, `NEW` and `REPLAY` are distinct, `UNKNOWN` never becomes `REPLAY`, and gauges do not retain inflight counts after errors.
 
-### 20.1. Fake atomic store trong một JVM
+### 20.1. In-JVM Fake Atomic Store
 
 ~~~java
 import java.time.Duration;
@@ -1251,7 +1251,7 @@ public final class FakeAtomicNonceStoreV1
 }
 ~~~
 
-Fake này chỉ có atomicity **trong process**, không TTL hoặc Redis failover. Không dùng kết quả test này làm bằng chứng bảo vệ replay multi-region.
+This fake only provides **in-process** atomicity, with no TTL or Redis failover. Do not use these test results as proof of multi-region replay protection.
 
 ### 20.2. JUnit Jupiter: NEW → REPLAY
 
@@ -1317,9 +1317,9 @@ public final class HmacReplayMetricsV1Test {
 }
 ~~~
 
-**Ý nghĩa:** Test xác minh instrumentation owner và labels fixed; nó chưa kiểm verifier HMAC đặt claim sau MAC đúng. Thêm test integration của verifier orchestration để chắc chắn khi `BAD_MAC` hoặc `STALE_TIMESTAMP` thì observer **không được gọi**.
+**Significance:** This test verifies the instrumentation owner and fixed labels; it does not yet verify that the HMAC verifier places claims after a valid MAC. Add verifier orchestration integration tests ensuring that on `BAD_MAC` or `STALE_TIMESTAMP`, the observer **is never called**.
 
-### 20.3. JUnit: store outage tăng UNKNOWN và không “NEW”
+### 20.3. JUnit: Store Outage Increments UNKNOWN and Never "NEW"
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1365,7 +1365,7 @@ public final class ReplayUnknownMetricV1Test {
 }
 ~~~
 
-### 20.4. JUnit: null response cũng là UNKNOWN
+### 20.4. JUnit: Null Response Is Also UNKNOWN
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1399,24 +1399,24 @@ public final class ReplayEmptyDecisionMetricV1Test {
 }
 ~~~
 
-### 20.5. Những test vẫn cần ngoài unit recorder
+### 20.5. Tests Still Required Beyond Recorder Unit Tests
 
-- `Invalid HMAC` → nonce observer không được gọi; replay counters không tăng.
-- `Revoked credential` → không gọi store, key policy rejects tăng.
-- `Timestamp stale` → chỉ freshness metric tăng, không claim nonce.
-- `Valid HMAC + nonce NEW + authorization deny` → NEW tăng, authorization deny tăng riêng.
-- `Unknown replay store result` → không tạo principal, không gọi controller.
-- `Gateway retry cùng signed nonce` → second claim REPLAY, business không chạy lần hai.
-- `Two keys A/B cùng nonce text` → hai scoped keys khác nhau đều có thể NEW.
-- `Metrics disabled/backend outage` → security decision vẫn fail closed khi authority lỗi, không cho phép vì metrics không sẵn.
-- `Counter tag combinations` chỉ là cố định, không tồn tại label raw key ID/nonce.
-- `Pod restart` không làm dashboard hiểu counters giảm đột ngột thành âm traffic.
+- `Invalid HMAC` → nonce observer is never called; replay counters do not increment.
+- `Revoked credential` → store is never called; key policy rejections increment.
+- `Timestamp stale` → only freshness metric increments; nonce is not claimed.
+- `Valid HMAC + nonce NEW + authorization deny` → `NEW` increments, authorization denial increments separately.
+- `Unknown replay store result` → no principal created, controller never called.
+- `Gateway retry same signed nonce` → second claim is `REPLAY`, business logic does not run twice.
+- `Two keys A/B same nonce text` → two differently scoped keys can both return `NEW`.
+- `Metrics disabled/backend outage` → security decision still fails closed when authority fails; never permit due to unavailable metrics.
+- `Counter tag combinations` remain fixed; no raw key ID/nonce labels exist.
+- `Pod restart` does not cause dashboards to interpret counter drops as negative traffic.
 
-## 21. Concurrency, multi-pod và fault injection
+## 21. Concurrency, Multi-Pod, and Fault Injection
 
-### 21.1. Một trăm claims đồng thời cùng nonce
+### 21.1. One Hundred Concurrent Claims with the Same Nonce
 
-Một unit concurrency test có thể dùng barriers trên fake store:
+A concurrency unit test can use barriers against the fake store:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1495,405 +1495,400 @@ public final class ReplayConcurrentMetricV1Test {
 }
 ~~~
 
-**Lưu ý:** Đây là test trên `ConcurrentHashMap` JVM đơn, không chứng minh Redis/distributed durability. Nó cũng chỉ test behavior khi tất cả claims cùng một namespace; throughput/latency benchmark cần measurement environment riêng.
+**Note:** This tests a single-JVM `ConcurrentHashMap`, and does not prove Redis/distributed durability. It also only tests behavior when all claims target one namespace; throughput/latency benchmarks require a dedicated measurement environment.
 
-### 21.2. Integration qua hai hoặc nhiều pods
+### 21.2. Integration Across Two or More Pods
 
-Một test mạnh hơn:
+A stronger test:
 
-1. Dùng **cùng test credential** trong trusted registry cho hai pods A/B.
-2. Ký request đúng HMAC, timestamp fresh, nonce N.
-3. Gửi đồng thời tới A và B qua ingress/load balancer hoặc direct trusted test channels.
-4. Dùng shared replay authority thật với atomic create-if-absent.
-5. Đếm authoritative decisions: kỳ vọng **≤1 NEW** trong configured consistency guarantee.
-6. Đo metrics aggregate: một NEW, còn lại REPLAY hoặc UNKNOWN nếu có timeout.
-7. Kiểm không có duplicate business side effects; business idempotency vẫn là lớp riêng.
-8. Lặp khi network delay, Redis failover, pod restart, cache eviction và cross-region routing.
+1. Configure the **same test credential** in the trusted registry for two pods A and B.
+2. Sign a valid HMAC request with a fresh timestamp and nonce N.
+3. Send concurrently to A and B through an ingress/load balancer or trusted direct test channels.
+4. Use a real shared replay authority with atomic create-if-absent.
+5. Count authoritative decisions: expect **≤1 NEW** within the configured consistency guarantee.
+6. Measure aggregate metrics: one `NEW`, the rest `REPLAY` or `UNKNOWN` if timeouts occurred.
+7. Verify no duplicate business side effects; business idempotency remains a separate layer.
+8. Repeat under network delays, Redis failovers, pod restarts, cache evictions, and cross-region routing.
 
-Không suy “at most one global NEW” nếu authority chỉ đảm bảo primary-local atomicity hoặc failover có thể mất writes. Phải ghi kết quả test cùng topology/consistency assumptions.
+Do not claim "at most one global NEW" if the authority only guarantees primary-local atomicity or failovers can lose writes. Document test results alongside topology and consistency assumptions.
 
-### 21.3. Các fault injection cần test
+### 21.3. Fault Injections to Test
 
-| Fault | Metric mong đợi | Bất biến bảo mật |
+| Fault | Expected Metric | Security Invariant |
 | --- | --- | --- |
-| Redis timeout trước khi biết kết quả | UNKNOWN tăng | No business on uncertain claim |
-| Redis write applied nhưng response lost | UNKNOWN ở request đầu, retry có thể REPLAY | Không tự suy request đầu thành replay |
-| Redis returns existing key | REPLAY tăng | Request hiện tại bị deny |
-| Redis key evicted sớm | Có thể sai NEW | Cần phát hiện qua storage health/tests |
-| Key registry unavailable | Key dependency metric, không claim | No replay metric vì chưa tới gate |
-| Bad HMAC flood | HMAC mismatch tăng, replay không tăng | Không poison nonce |
-| Timestamp old | Freshness reject tăng | Không claim nonce |
-| Key REVOKED | Credential policy reject tăng | No principal |
-| Gateway retries same signed headers | REPLAY có thể tăng | Domain effects không double apply |
-| Client re-signs new nonce same operation | NEW tăng | Domain idempotency prevents double effect |
-| Cross-pod independent nonce maps | NEW có thể tăng trên nhiều pods | Violation; cần shared authority |
-| Clock drift after signed request | Stale/future rejects tăng | No mistaken replay classification |
+| Redis timeout before result known | `UNKNOWN` increments | No business execution on uncertain claim |
+| Redis write applied but response lost | `UNKNOWN` on first request, retry may `REPLAY` | Do not reclassify first request as replay |
+| Redis returns existing key | `REPLAY` increments | Current request denied |
+| Redis key evicted early | Possible false `NEW` | Must catch via storage health/tests |
+| Key registry unavailable | Key dependency metric, no claim | No replay metric since gate not reached |
+| Bad HMAC flood | HMAC mismatch increments, replay flat | Do not poison nonce |
+| Stale timestamp | Freshness reject increments | Do not claim nonce |
+| `REVOKED` key | Credential policy reject increments | No principal |
+| Gateway retries same signed headers | `REPLAY` may increment | Domain effects do not double-apply |
+| Client re-signs new nonce for same operation | `NEW` increments | Domain idempotency prevents double effect |
+| Cross-pod independent nonce maps | `NEW` may increment on multiple pods | Violation; shared authority required |
+| Clock drift after signed request | Stale/future rejects increment | No mistaken replay classification |
 | Metrics scrape down | Target up/absence alert | Security still enforced |
 
-### 21.4. Test non-blocking runtime riêng
+### 21.4. Testing Non-Blocking Runtimes Separately
 
-Trong Spring WebFlux, `SimpleMeterRegistry` operations là local in-process, nhưng Redis/JDBC/KMS clients có thể blocking. Dùng reactive store hoặc bounded offload cho các dependency blocking và đo event-loop latency/queue saturation. Không biến `Mono` thành blocking bằng `block()` hoặc tự `subscribe()` vì có thể làm request chạy business trước nonce decision.
+In Spring WebFlux, `SimpleMeterRegistry` operations are local in-process, whereas Redis/JDBC/KMS clients may block. Use reactive stores or bounded offloads for blocking dependencies and measure event-loop latency/queue saturation. Never convert `Mono` to blocking with `block()` or detach with `subscribe()`, which can let requests execute business logic before the nonce decision.
 
-## 22. Runbook: khi Metric replay tăng bất thường
+## 22. Runbook: When Replay Metrics Spike Unexpectedly
 
-Runbook phải tách **duplicate traffic**, **anti-replay dependency failure** và **security bypass**. Không coi mọi sự kiện REPLAY là tấn công, và không tắt nonce gate chỉ vì error rate tăng.
+Runbooks must separate **duplicate traffic**, **anti-replay dependency failures**, and **security bypasses**. Never assume every `REPLAY` event is an attack, and never disable the nonce gate because error rates climbed.
 
-### 22.1. Bước 1 — Xác minh monitoring còn sống
+### 22.1. Step 1 — Verify Monitoring Is Alive
 
-1. Kiểm `up`, scrape target counts, Prometheus ingestion lag/remote-write errors.
-2. Đối chiếu `http_server_requests` với `hmac.auth.admissions` và `hmac.replay.claims`.
-3. Kiểm route matcher, feature flags và security chain có chạy không.
-4. Xem deployments vừa thay instrumentation, renaming metric hoặc exporter registry.
-5. Xác nhận counters reset do pod restart được PromQL `increase/rate` xử lý.
-6. Nếu biểu đồ rỗng, không tự báo “replay = 0”.
+1. Check `up`, scrape target counts, and Prometheus ingestion lag/remote-write errors.
+2. Cross-check `http_server_requests` against `hmac.auth.admissions` and `hmac.replay.claims`.
+3. Verify route matchers, feature flags, and whether the security chain is active.
+4. Check recent deployments altering instrumentation, metric renaming, or exporter registries.
+5. Confirm counter resets from pod restarts are handled by PromQL `increase`/`rate`.
+6. If charts are blank, never report "replay = 0."
 
-### 22.2. Bước 2 — Phân loại spike
+### 22.2. Step 2 — Classify the Spike
 
-| Quan sát | Giả thuyết ban đầu | Cần xác minh |
+| Observation | Initial Hypothesis | What to Verify |
 | --- | --- | --- |
-| REPLAY tăng, UNKNOWN thấp | Retry hoặc deliberate duplicate | Gateway retry counts, signed request audit |
-| REPLAY tăng sau deploy gateway | Retry config/filter double registration | Rollout, chain ordering, timeouts |
-| UNKNOWN tăng, Timer latency tăng | Replay authority timeout | Redis/network/connection pool |
-| UNKNOWN tăng đột ngột không có REPLAY | Store outage | Health, partitions, exceptions |
-| REPLAY thấp, NEW tăng sau Redis failover | Có thể đã mất nonce records | Failover, replication lag, idempotency anomalies |
-| Key policy rejects tăng, REPLAY không đổi | Credential rotation/revocation | Trusted registry events |
-| Freshness rejects tăng, REPLAY thấp | Client clock skew/timestamp protocol | Client SDK time sync, server clock |
-| Bad MAC tăng, REPLAY thấp | Client signing mismatch, proxy rewrite hoặc attack | Golden canonical fixtures, gateway changes |
-| Authenticated NEW tăng nhưng order duplicates tăng | Idempotency issue | Domain operation IDs/transactions |
-| Replay rải rác trên một route | Client retry bug hoặc intermittent network | Safe cohort analysis qua secure logs |
+| REPLAY rises, UNKNOWN low | Retries or deliberate duplicates | Gateway retry counts, signed request audit |
+| REPLAY rises after gateway deploy | Retry config or filter double registration | Rollout, chain ordering, timeouts |
+| UNKNOWN rises, Timer latency rises | Replay authority timeouts | Redis/network/connection pools |
+| Sudden UNKNOWN spike without REPLAY | Store outage | Health, partitions, exceptions |
+| Low REPLAY, rising NEW after Redis failover | Nonce records may have been lost | Failover, replication lag, idempotency anomalies |
+| Key policy rejects rise, REPLAY flat | Credential rotation/revocation | Trusted registry events |
+| Freshness rejects rise, REPLAY low | Client clock skew/timestamp protocol | Client SDK time sync, server clock |
+| Bad MAC rises, REPLAY low | Client signing mismatch, proxy rewrite, or attack | Golden canonical fixtures, gateway changes |
+| Authenticated NEW rises with order duplicates | Idempotency bug | Domain operation IDs/transactions |
+| Scattered replays on one route | Client retry bug or intermittent network | Safe cohort analysis via secure logs |
 
-### 22.3. Bước 3 — Kiểm các security invariants
+### 22.3. Step 3 — Check Security Invariants
 
-1. HMAC full-tag verification vẫn bắt buộc và **đặt trước nonce claim**?
-2. Key ID exact lookup và credential status còn enforced?
-3. Signed timestamp/nonce có trong canonical request?
-4. Redis insert-if-absent + expiry thực hiện **atomic**?
-5. TTL đủ bao phủ `A+F+margin`?
-6. Unknown/outage có **fail closed**?
-7. Có eviction/replica failover/region partition gây false NEW không?
-8. Nhiều pods đang dùng cùng namespace/authority?
-9. Authorization tenant/resource còn enforced sau authentication?
-10. Domain idempotency vẫn ngăn duplicate side effects?
+1. Is full-tag HMAC verification still mandatory and **placed before nonce claim**?
+2. Are exact key ID lookup and credential status still enforced?
+3. Are signed timestamp/nonce inside the canonical request?
+4. Is Redis insert-if-absent + expiry executed **atomically**?
+5. Does TTL still cover `A+F+margin`?
+6. Do unknowns/outages **fail closed**?
+7. Are evictions/replica failovers/region partitions causing false `NEW`s?
+8. Are all pods sharing the same namespace/authority?
+9. Is tenant/resource authorization still enforced after authentication?
+10. Does domain idempotency still block duplicate side effects?
 
-Nếu một invariant bị vi phạm, ưu tiên containment, điều tra accepted requests và sửa root cause theo incident policy. Không chỉ chỉnh alert threshold để tắt cảnh báo.
+If an invariant is violated, prioritize containment, inspect accepted requests, and fix the root cause per incident policy. Never merely adjust alert thresholds to silence warnings.
 
-### 22.4. Bước 4 — Kiểm HTTP retry và gateway behavior
+### 22.4. Step 4 — Inspect HTTP Retries and Gateway Behavior
 
-- Client retry có reuse exact signature/nonce hay re-sign?
-- Gateway có retry non-idempotent methods như POST không?
-- Có HTTP 502/503/504, idle timeout hoặc connection reset tăng cùng lúc?
-- Service mesh có duplicate delivery/restart policy?
-- Một Servlet filter có bị registered cả trong container và Spring Security không?
-- WebFlux authentication publisher có bị subscribed lại trong error/async path không?
-- Host/URI rewrite có khiến clients tự retry do HMAC mismatch trước đó không?
+- Are client retries reusing exact signatures/nonces or re-signing?
+- Is the gateway retrying non-idempotent methods like POST?
+- Are HTTP 502/503/504s, idle timeouts, or connection resets rising concurrently?
+- Does the service mesh have duplicate delivery or restart policies?
+- Is a Servlet filter registered in both the container and Spring Security?
+- Is a WebFlux authentication publisher being re-subscribed on error/async paths?
+- Did a host/URI rewrite cause clients to auto-retry after prior HMAC mismatches?
 
-Nếu retry policy gây duplicate, sửa client/gateway/idempotency và test, không thay đổi anti-replay contract để accept cùng nonce.
+If retry policies cause duplicates, fix the client/gateway/idempotency layer and test; never weaken the anti-replay contract to accept duplicate nonces.
 
-### 22.5. Bước 5 — Điều tra hành vi đáng ngờ an toàn
+### 22.5. Step 5 — Investigate Suspicious Activity Safely
 
-Nếu spike không giải thích được bởi retries hoặc rollout:
+If a spike is not explained by retries or rollouts:
 
-- Correlate server-generated trace IDs và **trusted principal** sau MAC (nếu security/privacy policy cho phép).
-- Xem route/action/tenant scopes với authorization logs, không log raw nonce/signature.
-- Đánh giá unusual request rates, geographic/ASN patterns theo approved security process, không kết luận từ nguồn IP duy nhất.
-- Kiểm key compromise indicators (fresh signed requests bất thường, scope misuse); replay metric **không đủ** để kết luận secret leak.
-- Nếu nghi compromise, revoke key bị ảnh hưởng, cấp secret/key ID mới và rà soát accepted side effects.
-- Giữ evidence trong privileged audit store đúng retention/consent/company policy.
+- Correlate server-generated trace IDs and **trusted principals** post-MAC (if security/privacy policies allow).
+- Review route/action/tenant scopes in authorization logs without logging raw nonces/signatures.
+- Assess unusual request rates and geographic/ASN patterns under approved security processes, rather than concluding from single IP addresses.
+- Check key compromise indicators (unusual fresh signed requests, scope misuse); replay metrics **alone cannot** prove a secret leak.
+- If compromise is suspected, revoke affected keys, issue new secrets/key IDs, and audit accepted side effects.
+- Retain evidence in a privileged audit store per retention/consent/company policy.
 
-### 22.6. Bước 6 — Kết thúc sự cố
+### 22.6. Step 6 — Close the Incident
 
-1. Ghi rõ start/end time theo UTC và route/region scope.
-2. Phân loại nguyên nhân: client retry, gateway, Redis outage, TTL, failover, rotation, abuse hoặc unknown.
-3. Đánh giá có mất **availability** hay **security guarantee**, không gộp hai khái niệm.
-4. Đối chiếu business operations đã commit hoặc đang uncertain.
-5. Cập nhật thresholds, runbook, test matrix và client SDK guidance nếu phù hợp.
-6. Giữ các metric definitions ổn định để so trend trước/sau fix.
+1. Document exact UTC start/end times and route/region scope.
+2. Classify root cause: client retry, gateway, Redis outage, TTL, failover, rotation, abuse, or unknown.
+3. Assess whether **availability** or **security guarantees** were impacted, without conflating the two.
+4. Reconcile committed or uncertain business operations.
+5. Update thresholds, runbooks, test matrices, and client SDK guidance where appropriate.
+6. Keep metric definitions stable to compare pre/post-fix trends.
 
-## 23. Những sai lầm phổ biến khi giám sát replay
+## 23. Common Mistakes When Monitoring Replays
 
-### 23.1. “Replay count bằng 0 là hệ thống an toàn”
+### 23.1. "Replay count = 0 means the system is safe"
 
-Không. Một nonce store bị eviction hoặc replica failover có thể trả NEW lần hai. Metric thấp cũng có thể do security filter bypass hoặc không có traffic.
+No. An evicted nonce store or replica failover can return `NEW` twice. Low metrics can also result from a bypassed security filter or zero traffic.
 
-### 23.2. “Mọi 401 đều là replay”
+### 23.2. "Every 401 is a replay"
 
-Không. 401 có thể do unknown key ID, bad MAC, timestamp stale, revoked credential. Chỉ count REPLAY khi nonce authority trả authoritative duplicate.
+No. 401s can stem from unknown key IDs, bad MACs, stale timestamps, or revoked credentials. Only count `REPLAY` when the nonce authority returns an authoritative duplicate.
 
-### 23.3. “Redis timeout là replay”
+### 23.3. "A Redis timeout is a replay"
 
-Không. Timeout có thể xảy ra trước hoặc sau write; request hiện tại **không có quyết định chắc chắn**. Đếm UNKNOWN và fail closed.
+No. Timeouts can happen before or after a write; the current request has **no certain decision**. Count `UNKNOWN` and fail closed.
 
-### 23.4. “Metric nằm trong controller là đủ”
+### 23.4. "Putting the metric inside the controller is enough"
 
-Không. Request bị replay filter deny trước controller sẽ không tới handler. Đặt ở replay claim boundary; test invocation count.
+No. Requests denied by the replay filter before the controller never reach the handler. Place it at the replay claim boundary and test invocation counts.
 
-### 23.5. “Dùng nonce làm label giúp debug”
+### 23.5. "Using the nonce as a label helps debugging"
 
-Không. Nó tạo high-cardinality, có nguy cơ lộ signed metadata và làm Prometheus quá tải. Dùng secure correlation logs.
+No. It causes high cardinality, risks leaking signed metadata, and overloads Prometheus. Use secure correlation logs.
 
-### 23.6. “Client retry cùng nonce thì cứ cho qua lần hai”
+### 23.6. "If a client retries with the same nonce, let the second attempt pass"
 
-Không. Anti-replay và business idempotency là hai lớp độc lập. Điều chỉnh client re-sign/idempotency/retry policy, không phá replay guarantee.
+No. Anti-replay and business idempotency are independent layers. Fix client re-signing, idempotency, or retry policies without breaking replay guarantees.
 
-### 23.7. “Counter rate 20 nghĩa là 20%”
+### 23.7. "Counter rate 20 means 20%"
 
-Không. `rate(counter[5m])` là số sự kiện/giây. Tỷ lệ phần trăm cần numerator/denominator trong cùng scope và window.
+No. `rate(counter[5m])` is events/second. Percentages require a numerator and denominator within the same scope and window.
 
-### 23.8. “UNKNOWN có thể nhập vào REPLAY vì đều fail”
+### 23.8. "UNKNOWN can be merged into REPLAY since both fail"
 
-Không. Về availability/security evidence, chúng khác nhau. REPLAY là duplicate được xác nhận; UNKNOWN là dependency không cho kết luận.
+No. For availability and security evidence, they differ. `REPLAY` is a confirmed duplicate; `UNKNOWN` is an inconclusive dependency.
 
-### 23.9. “Mỗi tag route cứ lấy full URI”
+### 23.9. "Just use the full URI for the route tag"
 
-Không. Raw path/query chứa resource IDs và số biến vô hạn; chỉ dùng server-defined route family.
+No. Raw paths/queries contain resource IDs and unbounded variations; use only server-defined route families.
 
-### 23.10. “Pod A có 100 replay, pod B 0 là bất thường chắc chắn”
+### 23.10. "Pod A has 100 replays and Pod B has 0, so something is definitely broken"
 
-Có thể traffic bị load-balanced lệch, các retries được sticky hoặc pods có workloads khác nhau. Tổng hợp theo route/region, kiểm upstream routing trước khi kết luận. Nhưng nếu cùng nonce bị NEW trên cả hai pods, đó là vấn đề security cần điều tra.
+Traffic may be unevenly load-balanced, retries may be sticky, or pods may serve different workloads. Aggregate by route/region and check upstream routing before concluding. However, if the same nonce yields `NEW` on both pods, that is a security bug to investigate.
 
-### 23.11. “Observed replay share giảm sau failover là tốt”
+### 23.11. "Observed replay share dropped after failover, which is good"
 
-Có thể nonce records đã mất và duplicate requests đang bị nhận `NEW`. Xem failover, evictions, accepted operation anomalies và tests, không chỉ share.
+Nonce records may have been lost and duplicate requests may be getting `NEW`. Inspect failovers, evictions, accepted operation anomalies, and tests—not just shares.
 
-### 23.12. “P95 từ sum/count là đúng”
+### 23.12. "P95 from sum/count is accurate"
 
-`sum(rate(_sum))/sum(rate(_count))` là **mean**, không phải p95. Muốn p95 cần histogram buckets hoặc phương pháp quantile được triển khai đúng.
+`sum(rate(_sum))/sum(rate(_count))` is the **mean**, not p95. For p95, use properly configured histogram buckets or quantile methods.
 
-### 23.13. “Chỉ cần metric, không cần logs và audit”
+### 23.13. "Metrics alone are enough, no need for logs and audits"
 
-Counters không cung cấp request identity/causality. Secure logs/traces cho correlation và forensic, nhưng không được chứa secret hoặc full replayable HTTP request.
+Counters lack request identity and causality. Secure logs/traces provide correlation and forensics, provided they never store secrets or full replayable HTTP requests.
 
-### 23.14. “Khi metrics exporter lỗi thì tắt security verification để đỡ load”
+### 23.14. "When the metrics exporter fails, disable security verification to cut load"
 
-Instrumentation không được quyết định authentication. Sửa monitoring backend và bảo đảm security gates vẫn chạy; tránh để telemetry failure gây accept sai.
+Instrumentation must never dictate authentication. Fix the monitoring backend while keeping security gates active; prevent telemetry failures from causing false accepts.
 
-### 23.15. “REPLAY luôn có nghĩa secret bị lộ”
+### 23.15. "REPLAY always means the secret leaked"
 
-Một attacker có thể replay signed request bị lộ **mà không biết secret**, còn client/gateway retries có thể tạo REPLAY hợp pháp. Ngược lại attacker có secret bị lộ có thể ký **nonce mới**, không làm replay metric tăng. Cần threat model và nhiều signals.
+An attacker can replay a captured signed request **without knowing the secret**, and client/gateway retries produce legitimate `REPLAY`s. Conversely, an attacker holding a leaked secret can sign **new nonces**, leaving replay metrics flat. You need a threat model and multiple signals.
 
-### 23.16. “Không cần test TTL vì đã có SET NX”
+### 23.16. "No need to test TTL because we use SET NX"
 
-NX chỉ ngăn duplicate **khi key còn tồn tại**. TTL quá ngắn, eviction hoặc failover vẫn có detection gap; test freshness/retention/replication riêng.
+`NX` only blocks duplicates **while the key exists**. Too-short TTLs, evictions, or failovers still open detection gaps; test freshness, retention, and replication separately.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-### Bài tập 1 — Định nghĩa replay metric
+### Exercise 1 — Define the Replay Metric
 
-Cho request pipeline `parse → key → MAC → timestamp → nonce → authorization`. Xác định chính xác điểm increment `outcome=replay`. Giải thích vì sao bad MAC, stale timestamp, wrong tenant và nonce store outage **không** tự tăng replay counter.
+Given the pipeline `parse → key → MAC → timestamp → nonce → authorization`, pinpoint the exact spot to increment `outcome=replay`. Explain why bad MAC, stale timestamp, wrong tenant, and nonce store outage **do not** increment the replay counter.
 
-### Bài tập 2 — Đọc bảng số liệu
+### Exercise 2 — Interpret a Metrics Table
 
-Trong 10 phút, một route có 800 NEW, 160 REPLAY, 40 UNKNOWN. Tính:
-- Tổng claim attempts.
-- Replay share trong decided claims.
-- Unknown share trong all claims.
+Over 10 minutes, a route records 800 `NEW`, 160 `REPLAY`, and 40 `UNKNOWN`. Compute:
+- Total claim attempts.
+- Replay share among decided claims.
+- Unknown share among all claims.
 - Authority decision availability.
 
-So sánh với HTTP request total 1.400 và giải thích vì sao không được dùng 1.400 làm denominator mà không ghi rõ mục đích.
+Compare against 1,400 total HTTP requests and explain why 1,400 must not be used as the denominator without explicitly stating the purpose.
 
-### Bài tập 3 — PromQL có volume gate
+### Exercise 3 — PromQL with Volume Gate
 
-Viết query cảnh báo replay share >20% **chỉ nếu decided claims >100/10 phút**. Dùng `increase` và `clamp_min`; xác nhận biểu thức không nhầm events/s với phần trăm.
+Write an alert query for replay share >20% **only if decided claims >100/10 minutes**. Use `increase` and `clamp_min`; verify the expression does not confuse events/s with percentages.
 
-### Bài tập 4 — Chống high-cardinality
+### Exercise 4 — Prevent High Cardinality
 
-Một developer muốn thêm labels `keyId`, `nonce`, `rawPath` và `clientIP`. Tính các rủi ro cardinality và privacy, rồi thay bằng `route`, `outcome` và `reason` enums. Đề xuất cách drill down bằng secure audit logs.
+A developer wants to add `keyId`, `nonce`, `rawPath`, and `clientIP` labels. Assess the cardinality and privacy risks, then replace them with `route`, `outcome`, and `reason` enums. Propose how to drill down via secure audit logs.
 
-### Bài tập 5 — Java17 recorder
+### Exercise 5 — Java 17 Recorder
 
-Dùng `SimpleMeterRegistry` và `HmacReplayMetricsV1`. Gọi observer 1 NEW, 2 REPLAY, 1 UNKNOWN. Assert counts và `inflight=0`. Không dùng raw key ID làm label.
+Using `SimpleMeterRegistry` and `HmacReplayMetricsV1`, invoke the observer for 1 `NEW`, 2 `REPLAY`, and 1 `UNKNOWN`. Assert counts and `inflight=0`. Do not use raw key IDs as labels.
 
-### Bài tập 6 — Wrong MAC không poison nonce
+### Exercise 6 — Wrong MAC Does Not Poison Nonce
 
-Tạo verifier fake trả `BAD_MAC` trước replay stage; assert `hmac.auth.rejects{stage="mac"}` tăng, `hmac.replay.claims` không tăng và replay store không được gọi. Sau đó gửi MAC thật cùng nonce, assert NEW.
+Create a fake verifier returning `BAD_MAC` before the replay stage; assert `hmac.auth.rejects{stage="mac"}` increments, `hmac.replay.claims` does not increment, and the replay store is not called. Next, send a valid MAC with the same nonce and assert `NEW`.
 
-### Bài tập 7 — Gateway retry
+### Exercise 7 — Gateway Retry
 
-Cho gateway tự retry POST cùng signed nonce sau timeout. Vẽ hai requests A/B, đọc NEW/REPLAY counts, giải thích vì sao một 401 ở retry không chứng minh order chưa commit. Thiết kế operation ID/status lookup.
+Have a gateway automatically retry a POST with the same signed nonce after a timeout. Diagram requests A/B, read `NEW`/`REPLAY` counts, and explain why a 401 on retry does not prove the order failed to commit. Design an operation ID and status lookup.
 
-### Bài tập 8 — Clock skew
+### Exercise 8 — Clock Skew
 
-Dùng fixed server clock, `A=300`, `F=30`. Gửi timestamp quá cũ/tương lai và nonce mới. Đếm freshness rejects, không claim nonce. Kiểm exact boundary timestamps.
+Using a fixed server clock with `A=300` and `F=30`, send overly old and overly future timestamps with fresh nonces. Count freshness rejections without claiming nonces. Test exact boundary timestamps.
 
-### Bài tập 9 — TTL replay gap
+### Exercise 9 — TTL Replay Gap
 
-Dùng TTL 300s với `A=300`, `F=30`; minh họa nonce expire trước khi timestamp hết freshness. Đổi TTL ≥360s (có margin), lập test fake clock/store expiration.
+Use a 300s TTL with `A=300`, `F=30` to demonstrate nonce expiration before timestamp freshness ends. Change TTL to ≥360s (with margin) and write a test using a fake clock/store expiration.
 
-### Bài tập 10 — Redis eviction
+### Exercise 10 — Redis Eviction
 
-Giả lập nonce key bị eviction sớm. Cùng request có thể claim NEW lần hai. Giải thích vì sao replay metric không tăng, tìm những infrastructure/forensic signals cần thêm, đề xuất thay đổi memory/eviction policy.
+Simulate early eviction of a nonce key. The same request can claim `NEW` a second time. Explain why the replay metric does not rise, identify infrastructure/forensic signals to add, and recommend memory/eviction policy adjustments.
 
-### Bài tập 11 — Multi-pod concurrency
+### Exercise 11 — Multi-Pod Concurrency
 
-Gửi 100 signed requests cùng nonce qua hai pods dùng shared Redis authority. Kiểm at most one NEW theo configured guarantee. Lặp với intentionally broken local stores; so sánh metrics và accepted business operations.
+Send 100 signed requests with the same nonce across two pods sharing a Redis authority. Verify at most one `NEW` per configured guarantee. Repeat with intentionally broken local stores; compare metrics and accepted business operations.
 
-### Bài tập 12 — Redis failover
+### Exercise 12 — Redis Failover
 
-Đặt barrier sau khi primary chấp nhận SET NX nhưng trước replica replication; failover rồi retry same nonce. Quan sát possible false NEW, ghi rõ consistency assumptions và mitigation path. Không khẳng định atomic primary operation tự đảm bảo global durability.
+Insert a barrier after the primary accepts `SET NX` and before replica replication; trigger failover and retry the same nonce. Observe a possible false `NEW`, document consistency assumptions and mitigation paths. Do not claim an atomic primary operation guarantees global durability.
 
-### Bài tập 13 — Spring WebFlux
+### Exercise 13 — Spring WebFlux
 
-Dùng `ReactiveAuthenticationManager`/`ReactiveStringRedisTemplate` và `StepVerifier`; bảo đảm metrics ghi khi publisher được subscribe/completed, không khi dựng Mono, không tự `subscribe()`. Test timeout, cancellation và replay.
+Use `ReactiveAuthenticationManager`/`ReactiveStringRedisTemplate` and `StepVerifier`; ensure metrics record upon publisher subscription/completion, not at `Mono` construction, without manual `subscribe()`. Test timeouts, cancellations, and replays.
 
-### Bài tập 14 — Alert calibration
+### Exercise 14 — Alert Calibration
 
-Từ baseline traffic 500 requests/phút, gateway retries 2%, chọn warning thresholds cho duplicate surge và UNKNOWN. Thử low-traffic route 1 request/giờ; giải thích tại sao replay ratio 100% một sample không nên gọi pager ngay.
+Starting from a baseline of 500 requests/minute and 2% gateway retries, pick warning thresholds for duplicate surges and `UNKNOWN`. Test a low-traffic route at 1 request/hour and explain why a 100% replay ratio on one sample should not immediately page.
 
-### Bài tập 15 — Incident response
+### Exercise 15 — Incident Response
 
-Dashboard cho thấy REPLAY tăng sau client SDK release, UNKNOWN ổn, Redis latency bình thường, 504 tăng. Xây runbook kiểm retry code và business idempotency, không tự động rotate key khi chưa có dấu hiệu compromise.
+The dashboard shows `REPLAY` climbing after a client SDK release, `UNKNOWN` steady, Redis latency normal, and 504s increasing. Build a runbook to inspect retry code and business idempotency without automatically rotating keys when compromise indicators are absent.
 
-### Bài tập 16 — Secret compromise
+### Exercise 16 — Secret Compromise
 
-Một attacker có stolen secret ký request mới bằng nonce ngẫu nhiên khác nhau. Replay counter có thể vẫn thấp. Thiết kế các tín hiệu bổ sung: action rate, scope/tenant anomalies, credential revocation evidence và secure audit correlation.
+An attacker with a stolen secret signs new requests with distinct random nonces. The replay counter may remain low. Design supplementary signals: action rates, scope/tenant anomalies, credential revocation evidence, and secure audit correlation.
 
-## 25. Checklist triển khai Metric replay trong HMAC HTTP
+## 25. Implementation Checklist for Replay Metrics in HMAC HTTP
 
-### 25.1. Định nghĩa event chính xác
+### 25.1. Accurate Event Definition
 
-- [ ] Một replay event chỉ được ghi khi **shared atomic authority trả REPLAY**.
-- [ ] `NEW`, `REPLAY`, `UNKNOWN` loại trừ nhau cho một claim invocation.
-- [ ] MAC sai, key revoked/unknown và timestamp stale không được đếm là replay.
-- [ ] Claims metrics chỉ có scope **requests thực sự tới nonce store**, không phải mọi HTTP request.
-- [ ] `UNKNOWN` bao gồm timeout/empty/null/ambiguous commit; không bị đổi thành NEW hoặc REPLAY.
-- [ ] Nonce chỉ được claim **sau** exact key lookup, full HMAC tag và freshness checks.
-- [ ] Metric instrumentation là observer, không thay security decision.
-- [ ] Business idempotency duplicate có metric riêng, không dùng nonce metric thay thế.
-- [ ] Cách tính replay share, unknown share và claims per second được tài liệu hóa với denominator/window.
-- [ ] Metric names, units và export name Micrometer→Prometheus được kiểm trên runtime thật.
+- [ ] A replay event is recorded only when the **shared atomic authority returns REPLAY**.
+- [ ] `NEW`, `REPLAY`, and `UNKNOWN` are mutually exclusive for a claim invocation.
+- [ ] Bad MACs, revoked/unknown keys, and stale timestamps are never counted as replays.
+- [ ] Claims metrics scope only **requests actually reaching the nonce store**, not all HTTP requests.
+- [ ] `UNKNOWN` includes timeouts/empty/null/ambiguous commits; never converted into `NEW` or `REPLAY`.
+- [ ] Nonces are claimed **only after** exact key lookup, full HMAC tag, and freshness checks.
+- [ ] Metric instrumentation is an observer, never replacing security decisions.
+- [ ] Business idempotency duplicates have separate metrics rather than using nonce metrics.
+- [ ] Calculations for replay share, unknown share, and claims per second are documented with denominators/windows.
+- [ ] Metric names, units, and Micrometer→Prometheus exported names are verified on a live runtime.
 
-### 25.2. Anti-replay guarantee
+### 25.2. Anti-Replay Guarantee
 
-- [ ] Key ID, timestamp và nonce nằm trong signed canonical request.
-- [ ] Full HMAC tag được strict decode/compare trước nonce admission.
-- [ ] Server clock freshness window dùng max past age, future skew rõ.
-- [ ] Replay TTL ≥ `A + F + margin` theo contract và được test boundary.
-- [ ] Nonce store dùng atomic conditional insert + expiry.
-- [ ] Một shared authority hoặc topology phù hợp cho tất cả relevant verifier nodes.
-- [ ] Key namespace bao gồm trusted version/audience/exact key ID và signed nonce.
-- [ ] Redis failover, replica lag, eviction và early expiry được đánh giá.
-- [ ] Replay store lỗi/UNKNOWN fail closed; không cho business qua.
-- [ ] Key REVOKED bị deny dù MAC đúng và nonce NEW.
-- [ ] Tenant/action/resource authorization giữ tách biệt sau authentication.
-- [ ] Có tests multi-node/region tương ứng với consistency guarantee thực tế.
+- [ ] Key ID, timestamp, and nonce are inside the signed canonical request.
+- [ ] Full HMAC tags undergo strict decoding/comparison before nonce admission.
+- [ ] Server clock freshness window uses clear max past age and future skew.
+- [ ] Replay TTL ≥ `A + F + margin` per contract and boundary-tested.
+- [ ] Nonce store uses atomic conditional insert + expiry.
+- [ ] A single shared authority or proper topology serves all relevant verifier nodes.
+- [ ] Key namespace includes trusted version/audience/exact key ID and signed nonce.
+- [ ] Redis failover, replica lag, eviction, and early expiry are evaluated.
+- [ ] Replay store errors/`UNKNOWN` fail closed; business logic never runs.
+- [ ] `REVOKED` keys are denied even with valid MACs and `NEW` nonces.
+- [ ] Tenant/action/resource authorization remains separate after authentication.
+- [ ] Multi-node/region tests align with actual consistency guarantees.
 
-### 25.3. Metric cardinality và privacy
+### 25.3. Metric Cardinality and Privacy
 
-- [ ] `outcome` và `reason` là enums đóng.
-- [ ] `route` là server-defined family/template, không raw URI.
-- [ ] Không label bằng raw nonce, timestamp, signature, secret, key ID.
-- [ ] Không label bằng arbitrary client/tenant IDs hay user input chưa authenticated.
-- [ ] Không dùng trace ID/exception.message làm label.
-- [ ] Cấu hình `Gauge`/histogram buckets có memory/series budget.
-- [ ] Metrics endpoint có network/authz protections phù hợp.
-- [ ] Logs/traces có correlation ID nhưng không chứa replayable signed request.
-- [ ] Forensic client drill-down dùng privileged audit access và retention policy.
-- [ ] Không tạo negative-cache/metrics state vô hạn vì random key ID flood.
+- [ ] `outcome` and `reason` are closed enums.
+- [ ] `route` is a server-defined family/template, never a raw URI.
+- [ ] Never label with raw nonces, timestamps, signatures, secrets, or key IDs.
+- [ ] Never label with arbitrary client/tenant IDs or unauthenticated user inputs.
+- [ ] Never use trace IDs or `exception.message` as labels.
+- [ ] `Gauge`/histogram bucket configs fit within memory/series budgets.
+- [ ] Metrics endpoints have appropriate network/authz protections.
+- [ ] Logs/traces carry correlation IDs without storing replayable signed requests.
+- [ ] Forensic client drill-downs use privileged audit access and retention policies.
+- [ ] No unbounded negative-cache/metrics state created by random key ID floods.
 
-### 25.4. Dashboard, SLO và alerts
+### 25.4. Dashboards, SLOs, and Alerts
 
-- [ ] Dashboard hiển thị NEW, REPLAY, UNKNOWN counts/rates.
-- [ ] Replay share loại UNKNOWN khỏi **decided** denominator và gắn nhãn rõ.
-- [ ] Unknown share đo riêng replay authority reliability.
-- [ ] Store claim duration và inflight có units chính xác.
-- [ ] HTTP 401/403/5xx, freshness, MAC mismatch và key policy metrics được hiển thị riêng.
-- [ ] Redis evictions, memory, failovers, connection/replication health có panels.
-- [ ] Gateway retry/timeout signals có thể correlate với replay spike.
-- [ ] Business idempotency/operation metrics không bị đánh đồng với anti-replay.
-- [ ] Alert replay ratio có volume gate và baseline theo route.
-- [ ] Alert UNKNOWN ưu tiên fail-closed availability và có runbook.
-- [ ] Metrics missing/scrape down có alert riêng, không render thành “0 replay tốt”.
-- [ ] Không diễn giải replay spike là chứng cứ duy nhất của attack/secret compromise.
-- [ ] SLO availability và anti-replay security guarantee được phân biệt.
+- [ ] Dashboard displays `NEW`, `REPLAY`, and `UNKNOWN` counts/rates.
+- [ ] Replay share excludes `UNKNOWN` from the **decided** denominator and labels it clearly.
+- [ ] Unknown share separately measures replay authority reliability.
+- [ ] Store claim duration and inflight metrics use accurate units.
+- [ ] HTTP 401/403/5xx, freshness, MAC mismatch, and key policy metrics are displayed separately.
+- [ ] Redis evictions, memory, failovers, and connection/replication health have panels.
+- [ ] Gateway retry/timeout signals can be correlated with replay spikes.
+- [ ] Business idempotency/operation metrics are not conflated with anti-replay.
+- [ ] Replay ratio alerts have volume gates and per-route baselines.
+- [ ] `UNKNOWN` alerts prioritize fail-closed availability and include runbooks.
+- [ ] Missing metrics/scrape failures have separate alerts rather than rendering as "0 replays, all good."
+- [ ] Replay spikes are not interpreted as sole proof of attacks/secret compromise.
+- [ ] Availability SLOs and anti-replay security guarantees are clearly distinguished.
 
-### 25.5. Code và test coverage
+### 25.5. Code and Test Coverage
 
-- [ ] Một component chịu trách nhiệm duy nhất cho replay claim metric.
-- [ ] Java17 Micrometer tests dùng `SimpleMeterRegistry` cho NEW/REPLAY/UNKNOWN.
-- [ ] Timer đo monotonic elapsed time; không dùng client timestamp làm duration.
-- [ ] Gauge inflight được decrement trong `finally`.
-- [ ] Không sinh meter mới theo raw key/nonce mỗi request.
-- [ ] Metrics recording failure không thể tạo security bypass.
-- [ ] Test invalid MAC/stale timestamp không gọi replay store.
-- [ ] Test nonce NEW rồi REPLAY cho cùng namespace.
-- [ ] Test UNKNOWN/timeout không tạo principal và không vào business.
-- [ ] Test concurrent requests qua fake store rồi qua Redis/multi-pod thật.
-- [ ] Test TTL bound và early expiry/eviction/failover behavior.
-- [ ] Test gateway signed retries, client new-nonce retry và business idempotency.
-- [ ] Test Spring MVC filter order/duplicate registration hoặc WebFlux subscription lifecycle.
-- [ ] Test Prometheus metric names, labels, rule expressions và scrape health.
-- [ ] Incident drill không gửi signed production secrets hoặc replay sensitive requests.
+- [ ] Exactly one component owns replay claim metrics.
+- [ ] Java 17 Micrometer tests use `SimpleMeterRegistry` for `NEW`/`REPLAY`/`UNKNOWN`.
+- [ ] Timers measure monotonic elapsed time; never use client timestamps for duration.
+- [ ] Inflight gauge is decremented in `finally`.
+- [ ] No new meters generated per request raw key/nonce.
+- [ ] Metrics recording failures can never create a security bypass.
+- [ ] Tests confirm invalid MACs/stale timestamps do not call the replay store.
+- [ ] Tests confirm nonce `NEW` then `REPLAY` for the same namespace.
+- [ ] Tests confirm `UNKNOWN`/timeouts create no principal and never enter business logic.
+- [ ] Tests cover concurrent requests via fake store and real Redis/multi-pod setups.
+- [ ] Tests cover TTL bounds and early expiry/eviction/failover behavior.
+- [ ] Tests cover gateway signed retries, client new-nonce retries, and business idempotency.
+- [ ] Tests verify Spring MVC filter ordering/duplicate registration or WebFlux subscription lifecycle.
+- [ ] Tests verify Prometheus metric names, labels, rule expressions, and scrape health.
+- [ ] Incident drills never transmit live production secrets or replay sensitive requests.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. **Metric replay đo gì?** Những nonce claims được authority xác định là duplicate, cùng các outcome/health liên quan.
-2. **HMAC đúng có tự ngăn replay không?** Không, phải có freshness và shared nonce admission.
-3. **Khi nào ghi REPLAY?** Sau full MAC/freshness pass, store trả authoritative duplicate.
-4. **Bad MAC có làm replay counter tăng không?** Không, không claim nonce.
-5. **Timestamp stale có được coi là replay không?** Không; đó là freshness reject.
-6. **UNKNOWN nghĩa là gì?** Không có kết luận chắc từ store; phải fail closed.
-7. **Có được coi UNKNOWN là NEW khi cần availability không?** Không.
-8. **NEW nghĩa là order đã commit chưa?** Chưa, chỉ nonce admission.
-9. **Replay detected có đồng nghĩa hacker có secret không?** Không; replay một signed request không cần biết secret, retries cũng tạo duplicates.
-10. **Secret bị lộ nhưng attacker ký nonce mới có làm REPLAY tăng không?** Không nhất thiết.
-11. **Tại sao không dùng mọi 401 làm replay count?** 401 gồm nhiều authentication failures.
-12. **Công thức replay share decided là gì?** REPLAY/(NEW+REPLAY) trong cùng scope/window.
-13. **UNKNOWN nên ở đâu trong SLI?** Phần authority decision uncertainty, denominator availability gồm NEW+REPLAY+UNKNOWN.
-14. **`rate` trả gì?** Events/second cho cumulative counter.
-15. **`increase` trả gì?** Ước lượng số counter increments trong window, có xử lý resets.
-16. **Vì sao ratio cần volume gate?** Traffic nhỏ làm tỷ lệ biến động lớn.
-17. **Metric cardinality là gì?** Số series từ tổ hợp metric name+labels.
-18. **Nonce có nên là label không?** Không, unbounded và có rủi ro security/privacy.
-19. **Raw URI có nên làm route label không?** Không; dùng server-defined route template/family.
-20. **Có nên gắn unknown keyId thành Prometheus label?** Không, attacker tự tạo vô hạn IDs.
-21. **Timer `_sum / _count` là p95 không?** Không, đó là mean.
-22. **Khi nào `histogram_quantile` hợp lệ?** Khi exporter thực sự phát histogram buckets.
-23. **Counter có thể reset sau restart không?** Có; PromQL rate/increase xử lý theo scrape history.
-24. **Metric hoàn toàn missing có nghĩa zero replay không?** Không, cần scrape/ingestion health.
-25. **Hai pods local nonce maps có gì sai?** Cùng nonce có thể NEW ở cả hai.
-26. **SET NX EX bảo vệ gì?** Atomic conditional insert và expiry tại authority phù hợp.
-27. **Redis async failover có thể làm gì?** Mất nonce record và tạo false second NEW.
-28. **TTL bao phủ gì?** Cả past-age acceptance và future-skew window cộng margin.
-29. **Eviction khiến replay metric thay đổi thế nào?** Có thể gây false NEW mà REPLAY không tăng.
-30. **Gateway timeout có thể làm REPLAY tăng không?** Có, nếu retry nguyên signed nonce.
-31. **Retry nonce mới với cùng orderId có phải replay nonce không?** Không, nhưng có thể duplicate business operation.
-32. **Nên instrument trong controller không?** Không, bị replay reject trước controller.
-33. **Reactive WebFlux có nên tự subscribe nonce publisher không?** Không, compose vào security pipeline.
-34. **Làm sao test recorder mà không chạy Prometheus?** Micrometer `SimpleMeterRegistry`.
-35. **100 calls cùng nonce trên một atomic authority kỳ vọng gì?** At most one NEW; còn lại REPLAY/UNKNOWN theo outcomes thực.
-36. **Store outage có được làm authentication bypass không?** Không, fail closed.
-37. **HMAC success nhưng thiếu tenant grant được tính thế nào?** Nonce có thể NEW, authorization deny metric riêng.
-38. **Một replay spike nên tự revoke key ngay không?** Không; kiểm retries, traffic và compromise indicators trước theo runbook.
-39. **SLO decision availability có chứng minh anti-replay security không?** Không; false NEW do failover/eviction vẫn có thể xảy ra.
-40. **Bài học quan trọng nhất?** Đo chính xác authoritative nonce decisions, không biến quan sát thành quyền, và đối chiếu replay metrics với hạ tầng/retry/business trước khi kết luận.
+1. **What do replay metrics measure?** Nonce claims determined by the authority to be duplicates, alongside related outcomes/health.
+2. **Does a valid HMAC alone prevent replays?** No; freshness and shared nonce admission are required.
+3. **When is REPLAY recorded?** After passing full MAC/freshness checks, when the store returns an authoritative duplicate.
+4. **Does a bad MAC increment the replay counter?** No; the nonce is never claimed.
+5. **Is a stale timestamp treated as a replay?** No; that is a freshness rejection.
+6. **What does UNKNOWN mean?** No decisive conclusion from the store; must fail closed.
+7. **Can UNKNOWN be treated as NEW to preserve availability?** No.
+8. **Does NEW mean the order committed?** No, only nonce admission.
+9. **Does replay detected mean an attacker has the secret?** No; replaying a captured signed request requires no secret, and retries also create duplicates.
+10. **If a secret leaks and an attacker signs fresh nonces, will REPLAY rise?** Not necessarily.
+11. **Why not use all 401s as the replay count?** 401s cover many authentication failures.
+12. **What is the decided replay share formula?** `REPLAY / (NEW + REPLAY)` over the same scope and window.
+13. **Where does UNKNOWN belong in SLIs?** Under authority decision uncertainty; the availability denominator includes `NEW + REPLAY + UNKNOWN`.
+14. **What does `rate` return?** Events/second for a cumulative counter.
+15. **What does `increase` return?** Estimated counter increments over a window, accounting for resets.
+16. **Why do ratios need a volume gate?** Low traffic causes wide percentage swings.
+17. **What is metric cardinality?** The number of series produced by metric name + label combinations.
+18. **Should nonces be labels?** No; unbounded and carries security/privacy risks.
+19. **Should raw URIs be route labels?** No; use server-defined route templates/families.
+20. **Should unknown keyIds be Prometheus labels?** No; attackers can generate infinite IDs.
+21. **Is Timer `_sum / _count` the p95?** No, that is the mean.
+22. **When is `histogram_quantile` valid?** Only when the exporter actually emits histogram buckets.
+23. **Can counters reset after restarts?** Yes; PromQL `rate`/`increase` handles resets via scrape history.
+24. **Do completely missing metrics mean zero replays?** No; verify scrape and ingestion health.
+25. **What is wrong with two pods having local nonce maps?** The same nonce can return `NEW` on both.
+26. **What does `SET NX EX` protect?** Atomic conditional insertion and expiry at an appropriate authority.
+27. **What can Redis async failover do?** Lose nonce records and produce a false second `NEW`.
+28. **What must TTL cover?** Both past-age acceptance and future-skew windows plus a margin.
+29. **How does eviction affect replay metrics?** It can allow false `NEW`s without incrementing `REPLAY`.
+30. **Can gateway timeouts raise REPLAY?** Yes, if retries reuse the exact signed nonce.
+31. **Is a new-nonce retry with the same orderId a nonce replay?** No, though it may duplicate a business operation.
+32. **Should instrumentation sit inside controllers?** No; replay-rejected requests are blocked before controllers.
+33. **Should reactive WebFlux manually subscribe to the nonce publisher?** No; compose it into the security pipeline.
+34. **How can recorders be tested without running Prometheus?** Micrometer `SimpleMeterRegistry`.
+35. **What is expected for 100 calls with the same nonce on an atomic authority?** At most one `NEW`; the rest `REPLAY` or `UNKNOWN` depending on real outcomes.
+36. **Can store outages cause an authentication bypass?** No; fail closed.
+37. **How is a valid HMAC lacking a tenant grant recorded?** Nonce may be `NEW`, with a separate authorization denial metric.
+38. **Should a replay spike trigger immediate key revocation?** No; inspect retries, traffic, and compromise indicators per the runbook first.
+39. **Does the decision availability SLO prove anti-replay security?** No; false `NEW`s from failover/eviction can still happen.
+40. **What is the most important takeaway?** Measure authoritative nonce decisions accurately, never turn observations into permissions, and correlate replay metrics with infrastructure/retries/business layers before drawing conclusions.
 
-## 27. Tài liệu tham khảo và hướng đọc thêm
+## 27. References and Further Reading
 
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Nền tảng HMAC, sự khác biệt giữa message integrity và replay detection.
-- **RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors.** Known-answer tests cho primitive.
-- **RFC 9110 — HTTP Semantics.** HTTP request methods, authentication và error responses.
-- **RFC 9112 / RFC 9113 — HTTP/1.1 và HTTP/2.** Proxy, headers, framing và retry/conversion behavior.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** HMAC foundations and the difference between message integrity and replay detection.
+- **RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors.** Known-answer tests for the cryptographic primitive.
+- **RFC 9110 — HTTP Semantics.** HTTP request methods, authentication, and error responses.
+- **RFC 9112 / RFC 9113 — HTTP/1.1 and HTTP/2.** Proxies, headers, framing, and retry/conversion behavior.
 - **RFC 3986 — Uniform Resource Identifier Generic Syntax.** Canonical URI/path/query signing boundaries.
-- **Micrometer Reference — Counters, Timers, Gauges và MeterRegistry.** In-process measurements và lifecycle.
-- **Micrometer Prometheus Registry documentation.** Exported metric names, tags, units và scraping.
-- **Prometheus documentation — Querying, rate/increase, histogram_quantile, recording/alerting rules.** Phân tích cumulative counters và alerts.
-- **Prometheus best practices — Metric and label naming, instrumentation, alerting.** Cardinality/operational hygiene.
-- **Grafana documentation — Dashboards, variables và alerts.** Visualization/alert workflow.
-- **Redis command reference — SET NX EX, key expiration, eviction, persistence/replication.** Atomic nonce operations và giới hạn durable failover.
-- **Spring Security Reference — Servlet Filters và Reactive WebFlux Authentication.** Đặt replay instrumentation đúng security boundary.
-- **Reactor Reference — Mono/Flux, cancellation, doFinally, Context và StepVerifier.** Reactive lifecycle và đo outcomes.
-- **Java SE 17 — SecureRandom, Clock, Instant và System.nanoTime.** Random nonce/time/latency primitives.
-- **OWASP API Security, Authentication và Secrets Management guidance.** Key rotation, replay threat model, audit/log hygiene và authorization.
+- **Micrometer Reference — Counters, Timers, Gauges, and MeterRegistry.** In-process measurements and lifecycles.
+- **Micrometer Prometheus Registry documentation.** Exported metric names, tags, units, and scraping.
+- **Prometheus documentation — Querying, rate/increase, histogram_quantile, recording/alerting rules.** Analyzing cumulative counters and alerts.
+- **Prometheus best practices — Metric and label naming, instrumentation, alerting.** Cardinality and operational hygiene.
+- **Grafana documentation — Dashboards, variables, and alerts.** Visualization and alerting workflows.
+- **Redis command reference — SET NX EX, key expiration, eviction, persistence/replication.** Atomic nonce operations and durable failover limits.
+- **Spring Security Reference — Servlet Filters and Reactive WebFlux Authentication.** Placing replay instrumentation at the right security boundary.
+- **Reactor Reference — Mono/Flux, cancellation, doFinally, Context, and StepVerifier.** Reactive lifecycles and outcome measurement.
+- **Java SE 17 — SecureRandom, Clock, Instant, and System.nanoTime.** Random nonce, time, and latency primitives.
+- **OWASP API Security, Authentication, and Secrets Management guidance.** Key rotation, replay threat models, audit/log hygiene, and authorization.
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Metric replay không phải chỉ là một bộ đếm HTTP 401.** Nó là một hợp đồng quan sát rõ về **atomic nonce claim** sau HMAC verification và timestamp freshness: `NEW` cho nonce được admit lần đầu, `REPLAY` cho duplicate được xác định và `UNKNOWN` cho kết quả không chắc khi authority lỗi. Cả ba cần được đo riêng bằng counters/timers có labels ít giá trị, không rò secret, key ID, nonce hoặc replayable request.
+**Replay metrics are not merely an HTTP 401 counter.** They form an explicit observability contract around **atomic nonce claims** after HMAC verification and timestamp freshness: `NEW` for first-time nonce admission, `REPLAY` for confirmed duplicates, and `UNKNOWN` for indeterminate verdicts when the authority fails. All three must be measured separately using low-cardinality labeled counters/timers without leaking secrets, key IDs, nonces, or replayable requests.
 
-Một dashboard đúng phải kết hợp replay share với **số lượng quyết định**, unknown share/latency, HTTP error metrics, clock/credential failures, gateway retries, Redis eviction/failover và business idempotency. Replay spike có thể là retry hợp pháp hoặc abuse; replay count thấp không chứng minh không có replay gap. **Không bao giờ đổi UNKNOWN thành NEW để “giữ availability”**: nếu nonce authority không quyết định được, hệ thống phải fail closed theo chính sách đã thiết kế.
+A sound dashboard pairs replay share with **decision volume**, unknown share/latency, HTTP error metrics, clock/credential failures, gateway retries, Redis evictions/failovers, and business idempotency. Replay spikes can represent legitimate retries or abuse; low replay counts do not prove the absence of replay gaps. **Never convert `UNKNOWN` to `NEW` to "preserve availability"**: if the nonce authority cannot decide, the system must fail closed as designed.
 
-Khi dùng Java 17/Micrometer, đặt instrumentation tại đúng replay claim boundary, pre-register bounded labels, kiểm bằng `SimpleMeterRegistry`/JUnit 5, rồi test thật multi-node/gateway/failover. Mục tiêu cuối cùng là vừa có **security evidence đáng tin**, vừa có signals để vận hành sửa đúng root cause mà không làm yếu HMAC authentication, authorization hoặc business integrity.
-
-
-
-
-
+With Java 17/Micrometer, place instrumentation right at the replay claim boundary, pre-register bounded labels, verify with `SimpleMeterRegistry`/JUnit 5, and run real multi-node/gateway/failover tests. The ultimate goal is having both **trustworthy security evidence** and operational signals to fix root causes without weakening HMAC authentication, authorization, or business integrity.

@@ -1,121 +1,121 @@
 # Workload identity federation
 
-## 1. Bài toán: workload cần quyền nhưng không nên giữ khóa dài hạn
+## 1. The problem: workloads need permissions without holding long-lived keys
 
-Một pipeline triển khai cần đẩy image vào registry. Một dịch vụ chạy trên Kubernetes cần đọc object trong kho lưu trữ. Một tiến trình ở trung tâm dữ liệu cần gọi API trên nền tảng khác. Trong cả ba trường hợp, bên nhận phải biết chương trình nào đang yêu cầu truy cập và chương trình đó được phép làm gì.
+A deployment pipeline needs to push images to a registry. A service running on Kubernetes needs to read objects in storage. A process in a data center needs to call an API on another platform. In all three cases, the receiving party must know which program is requesting access and what that program is allowed to do.
 
-Cách triển khai đơn giản là cấp một API key hoặc khóa của tài khoản dịch vụ, lưu vào secret của pipeline hay máy chủ rồi sử dụng nhiều lần. Tuy nhiên, khóa có thể bị sao chép sang môi trường khác, khó phân biệt từng lần chạy và tiếp tục có giá trị sau khi workload ban đầu đã kết thúc. Việc luân chuyển khóa cũng cần phối hợp giữa nơi cấp, nơi lưu và mọi nơi sử dụng.
+A simple implementation is issuing an API key or service account key, storing it in pipeline or server secrets, and reusing it repeatedly. However, keys can be copied to other environments, make individual runs hard to distinguish, and remain valid after the original workload terminates. Key rotation also requires coordination among the issuer, storage locations, and every consumer.
 
-**Workload identity federation** là cơ chế để miền đích tin cậy bằng chứng danh tính do một miền nguồn phát hành cho workload. Miền đích kiểm tra bằng chứng, xác định principal tương ứng và áp dụng chính sách của mình. Một cách triển khai phổ biến là đổi token nguồn lấy credential ngắn hạn dùng tại hệ thống đích.
+**Workload identity federation** is a mechanism allowing a target domain to trust identity evidence issued by a source domain for a workload. The target domain verifies the evidence, determines the corresponding principal, and applies its own policies. A common implementation exchanges the source token for short-lived credentials used at the target system.
 
-Workload có thể sử dụng danh tính đã được nền tảng chạy của nó xác nhận, thay vì phải mang sẵn một khóa dài hạn của miền đích. Điều này giảm nhu cầu phân phối khóa đến từng workload; nó không loại bỏ mọi khóa ký, token hay thành phần cần bảo vệ trong hệ thống IAM.
+Workloads can use an identity already confirmed by their runtime platform instead of carrying a pre-provisioned long-lived key for the target domain. This reduces the need to distribute keys to individual workloads; it does not eliminate all signing keys, tokens, or components requiring protection in the IAM system.
 
-Trong phạm vi IAM, cần tách ba câu hỏi:
+Within IAM, separate three questions:
 
-- **Nguồn xác nhận điều gì?** Chẳng hạn một job thuộc dự án nào, hoặc workload đang chạy dưới service account nào.
-- **Đích chấp nhận bằng chứng nào?** Issuer, audience, subject và điều kiện ngữ cảnh phải khớp cấu hình tin cậy.
-- **Principal được làm gì?** Quyền đối với API và tài nguyên vẫn do cơ chế phân quyền tại đích quyết định.
+- **What does the source confirm?** For instance, which project a job belongs to, or which service account a workload runs under.
+- **What evidence does the target accept?** Issuer, audience, subject, and context conditions must match trust configuration.
+- **What may the principal do?** Permissions on APIs and resources are still determined by authorization at the target.
 
-## 2. Các thành phần và ranh giới tin cậy
+## 2. Components and trust boundaries
 
-| Thành phần | Vai trò trong federation | Ví dụ minh họa |
+| Component | Role in federation | Illustrative example |
 | --- | --- | --- |
-| Workload | Chương trình cần truy cập tài nguyên bên ngoài miền chạy | Job triển khai, pod, tiến trình xử lý dữ liệu |
-| Issuer nguồn | Xác nhận danh tính workload và phát hành bằng chứng | Hệ thống CI hoặc nền tảng điều phối workload |
-| Bằng chứng nguồn | Token hoặc assertion chứng minh danh tính, có thời hạn và đối tượng nhận cụ thể | JWT được ký dành cho một broker |
-| Bên nhận tin cậy | Kiểm tra bằng chứng và ánh xạ danh tính | Federation endpoint, broker hoặc security token service |
-| Principal tại đích | Danh tính mà hệ thống đích dùng để phân quyền | Federated principal, role session hoặc tài khoản dịch vụ được phép sử dụng |
-| Resource server | Thực thi quyền đối với tài nguyên | Registry, object storage, API nội bộ |
+| Workload | Program needing access to resources outside its runtime domain | Deployment job, pod, data-processing process |
+| Source issuer | Confirms workload identity and issues evidence | CI system or workload orchestrator |
+| Source evidence | Token or assertion proving identity, with specific lifetime and recipient | Signed JWT intended for a broker |
+| Trusted receiver | Verifies evidence and maps identity | Federation endpoint, broker, or security token service |
+| Target principal | Identity the target system uses for authorization | Federated principal, role session, or permitted service account |
+| Resource server | Enforces permissions on resources | Registry, object storage, internal API |
 
-Trong bài này, **broker** là tên gọi chung cho thành phần tiếp nhận bằng chứng và cấp credential tại đích. Nó có thể là dịch vụ riêng hoặc một phần của hệ thống IAM. Không phải kiến trúc federation nào cũng có đủ các thành phần dưới dạng dịch vụ độc lập.
+In this lesson, **broker** is a general term for the component receiving evidence and issuing target credentials. It may be a standalone service or part of the IAM system. Not every federation architecture exposes all components as independent services.
 
-Việc tin cậy issuer không có nghĩa là tin cậy mọi danh tính mà issuer có thể xác nhận. Ví dụ, một nền tảng CI phục vụ hàng nghìn repository không nên khiến mọi pipeline trên nền tảng đó có quyền triển khai production của doanh nghiệp.
+Trusting an issuer does not mean trusting every identity that issuer can attest. For example, a CI platform serving thousands of repositories should not allow every pipeline on that platform to hold enterprise production deployment permissions.
 
-Mỗi quan hệ tin cậy cần thu hẹp đến đúng nhóm workload dự kiến. Quyền quản trị issuer nguồn, cấu hình federation và policy đích vì vậy đều thuộc chuỗi kiểm soát truy cập.
+Every trust relationship must be narrowed to the exact intended workload group. Permissions to administer the source issuer, federation configuration, and target policies therefore all belong to the access control chain.
 
-## 3. Luồng truy cập điển hình
+## 3. Typical access flow
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
-    participant I as Issuer nguồn
-    participant B as Broker tại đích
+    participant I as Source issuer
+    participant B as Target broker
     participant R as Resource server
-    W->>I: Xin bằng chứng cho audience của broker
-    I-->>W: Token nguồn có chữ ký và thời hạn
-    W->>B: Gửi token nguồn và yêu cầu credential
-    Note over B: Xác minh token, điều kiện tin cậy và ánh xạ principal
-    B-->>W: Credential ngắn hạn theo policy
-    W->>R: Gọi API bằng credential đích
-    Note over R: Xác thực credential và kiểm tra quyền trên tài nguyên
-    R-->>W: Kết quả hoặc từ chối truy cập
+    W->>I: Request evidence for broker audience
+    I-->>W: Signed, time-limited source token
+    W->>B: Send source token and request credential
+    Note over B: Verify token, trust conditions, and principal mapping
+    B-->>W: Short-lived credential per policy
+    W->>R: Call API using target credential
+    Note over R: Authenticate credential and check resource permissions
+    R-->>W: Result or access denial
 ```
 
-Luồng này có hai cổng quyết định khác nhau:
+This flow has two distinct decision gates:
 
-1. **Cổng federation:** workload có được chấp nhận làm principal tại đích hoặc được phép sử dụng danh tính đích đã chọn hay không.
-2. **Cổng tài nguyên:** principal đó có được thực hiện hành động cụ thể trên tài nguyên cụ thể hay không.
+1. **Federation gate:** whether the workload is accepted as a target principal or permitted to use the selected target identity.
+2. **Resource gate:** whether that principal is allowed to perform the specific action on the specific resource.
 
-Đổi token thành công nhưng gọi API bị từ chối có thể là hành vi đúng: danh tính được chấp nhận nhưng chưa có quyền cho thao tác đang yêu cầu. Ngược lại, việc gắn quyền vào một tài khoản đích chưa đủ để workload bên ngoài có thể sử dụng tài khoản đó; còn cần quan hệ tin cậy và quyền chuyển sang danh tính đó nếu kiến trúc yêu cầu.
+Successfully exchanging a token yet having the API call denied can be correct behavior: the identity was accepted but lacks permission for the requested operation. Conversely, attaching permissions to a target account is not enough for an external workload to use that account; a trust relationship and permission to switch to that identity are also needed if the architecture requires them.
 
-Một giao thức liên quan là OAuth 2.0 Token Exchange, cho phép yêu cầu token từ security token service bằng token đầu vào. Đây là một cơ chế có thể dùng để xây dựng luồng trên, không phải tên gọi chung cho mọi giao thức federation. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)
+A related protocol is OAuth 2.0 Token Exchange, which enables requesting a token from a security token service using an input token. This is one mechanism that can be used to build the flow above, not a generic name for all federation protocols. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)
 
-## 4. Kiểm tra bằng chứng nguồn
+## 4. Verifying source evidence
 
-Với mô hình sử dụng JWT, đọc được payload không có nghĩa là đã xác thực được danh tính. Một JWT có chữ ký thường vẫn có thể đọc nội dung; chữ ký bảo vệ tính toàn vẹn và chứng minh nguồn ký, không tự bảo mật nội dung payload.
+In JWT-based models, being able to read the payload does not mean the identity has been authenticated. A signed JWT can usually still have its contents read; the signature protects integrity and proves the signing source, rather than encrypting payload contents.
 
-Các giá trị quan trọng thường bao gồm:
+Important values typically include:
 
-| Giá trị | Ý nghĩa cần đối chiếu |
+| Value | Meaning to cross-check |
 | --- | --- |
-| `iss` | Issuer chính xác đã được cấu hình tin cậy |
-| `sub` | Subject trong không gian danh tính của issuer đó |
-| `aud` | Bên nhận mà token được phát hành để sử dụng |
-| `exp`, `nbf` | Khoảng thời gian được chấp nhận theo profile token |
-| Thuộc tính bổ sung | Dự án, môi trường, workflow hoặc thông tin workload mà policy yêu cầu |
+| `iss` | Exact issuer configured as trusted |
+| `sub` | Subject within that issuer's identity namespace |
+| `aud` | Recipient for which the token was issued |
+| `exp`, `nbf` | Accepted time window per token profile |
+| Additional attributes | Project, environment, workflow, or workload details required by policy |
 
-Broker phải xác minh chữ ký bằng khóa gắn với issuer đã tin cậy và chỉ chấp nhận thuật toán được cấu hình cho loại token đó. Việc kiểm tra issuer, audience và quy tắc dành riêng cho từng loại JWT giúp tránh chấp nhận nhầm token được phát hành cho ngữ cảnh khác. [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html)
+The broker must verify the signature using keys bound to the trusted issuer and accept only algorithms configured for that token type. Checking issuer, audience, and rules specific to each JWT type helps prevent mistakenly accepting tokens issued for another context. [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html)
 
-Trong thiết kế thực tế còn cần chú ý những điểm sau:
+In practical design, pay attention to the following points as well:
 
-- Không ghép subject từ hai issuer khác nhau thành một danh tính chỉ vì chuỗi `sub` giống nhau. Cặp issuer và subject tạo nên ngữ cảnh định danh.
-- Không sử dụng một claim trước khi token đã được xác minh để ra quyết định cấp quyền. Payload do bên gọi tự tạo có thể có hình thức giống payload hợp lệ.
-- Không để một URL khóa tùy ý trong token tự trở thành nguồn khóa tin cậy. Việc lấy khóa phải đi theo cấu hình và cơ chế discovery đã được kiểm soát.
-- Claim phục vụ điều kiện truy cập phải do nguồn có thẩm quyền xác nhận. Một nhãn do người gửi job tự điền không mặc nhiên có độ tin cậy ngang với định danh dự án do nền tảng phát hành.
-- Claim bắt buộc bị thiếu phải dẫn tới từ chối, thay vì tự gán một giá trị rộng hơn hoặc giá trị của môi trường production.
+- Do not merge subjects from two different issuers into one identity simply because their `sub` strings match. The pair of issuer and subject establishes the identifying context.
+- Do not use any claim before the token is verified to make authorization decisions. A caller-crafted payload can mimic the structure of a valid payload.
+- Do not allow an arbitrary key URL inside a token to become a trusted key source. Key retrieval must follow controlled configuration and discovery mechanisms.
+- Claims used for access conditions must be confirmed by an authoritative source. A label filled in by the job submitter does not inherently carry the same trustworthiness as a project identifier issued by the platform.
+- Missing required claims must result in denial rather than defaulting to a broader value or a production environment value.
 
-### Hai audience có thể khác nhau
+### The two audiences can differ
 
-Trong luồng đổi token, token nguồn có thể dành cho broker, còn credential đầu ra dành cho API đích. Đây là hai lần sử dụng token với hai bên nhận khác nhau.
+In a token-exchange flow, the source token may target the broker, while the output credential targets the destination API. These are two token usages with two different recipients.
 
-Ví dụ, token nguồn có `aud = urn:example:artifact-broker` không mặc nhiên là token truy cập registry. Registry cũng không nên chấp nhận token đó chỉ vì issuer nguồn nằm trong một danh sách tin cậy ở nơi khác. Mỗi bên nhận cần kiểm tra loại credential và audience theo hợp đồng của chính mình.
+For example, a source token with `aud = urn:example:artifact-broker` is not automatically a registry access token. The registry must also not accept that token merely because the source issuer appears on a trust list elsewhere. Each receiver must check credential type and audience according to its own contract.
 
-## 5. Ánh xạ danh tính và cấp quyền
+## 5. Identity mapping and authorization
 
-Sau khi xác minh bằng chứng, hệ thống cần quyết định các thuộc tính nguồn tương ứng với principal nào tại đích. Có hai kiểu bố trí thường gặp:
+After verifying evidence, the system must decide which target principal the source attributes correspond to. Two common arrangements exist:
 
-| Kiểu bố trí | Cách phân quyền | Điểm cần kiểm soát |
+| Arrangement | Authorization approach | Controls needed |
 | --- | --- | --- |
-| Phân quyền trực tiếp cho federated principal | Policy tài nguyên tham chiếu danh tính hoặc tập danh tính liên kết | Phạm vi tập danh tính và điều kiện thuộc tính |
-| Sử dụng role hoặc tài khoản dịch vụ tại đích | Workload được phép nhận một phiên hoặc credential của danh tính đích | Quyền được sử dụng danh tính đích và quyền mà danh tính đó đang có |
+| Direct authorization for federated principal | Resource policies reference federated identities or identity sets | Identity set scope and attribute conditions |
+| Using a target role or service account | Workload is allowed to obtain a session or credential for the target identity | Permission to use the target identity and permissions held by that identity |
 
-Hai kiểu này phụ thuộc khả năng của nền tảng. Không nên giả định rằng mọi sản phẩm dùng cùng thuật ngữ hay có cùng bước trung gian.
+These two patterns depend on platform capabilities. Do not assume all products use identical terminology or the same intermediate steps.
 
-Nếu dùng một tài khoản dịch vụ tại đích, cần xét riêng:
+If using a target service account, evaluate separately:
 
-- **Ai được sử dụng tài khoản?** Chỉ workload khớp quan hệ tin cậy đã xác định.
-- **Tài khoản được làm gì?** Chỉ các thao tác và tài nguyên cần cho nhiệm vụ.
-- **Hành vi có truy vết được về nguồn không?** Log cần giữ đủ thông tin về danh tính nguồn và phiên đích theo khả năng hệ thống.
+- **Who may use the account?** Only workloads matching defined trust relationships.
+- **What may the account do?** Only operations and resources needed for the task.
+- **Can actions be traced back to the source?** Logs must retain sufficient info about source identity and target session per system capability.
 
-Gộp nhiều workload vào một tài khoản quản trị chung có thể khiến federation vẫn hoạt động nhưng mất lợi ích cô lập quyền. Chẳng hạn pipeline build chỉ cần ghi artifact, còn pipeline release cần triển khai một dịch vụ. Hai nhiệm vụ này không nên mặc nhiên nhận cùng quyền quản trị toàn bộ dự án.
+Consolidating many workloads into one shared administrative account can keep federation working while losing permission isolation. For instance, a build pipeline only needs to write artifacts, while a release pipeline needs to deploy a service. Those two tasks should not implicitly receive the same project-wide admin permissions.
 
-## 6. Ví dụ: pipeline chỉ được ghi artifact của một ứng dụng
+## 6. Example: pipeline allowed only to write one application's artifacts
 
-Giả sử doanh nghiệp có repository chứa ứng dụng `invoice-api`. Chỉ workflow release của repository đó, chạy trong môi trường release đã được bảo vệ, được ghi artifact vào vùng lưu trữ riêng của ứng dụng. Workflow kiểm tra pull request không có quyền này.
+Suppose an enterprise has a repository containing the `invoice-api` application. Only the release workflow of that repository, running in a protected release environment, is allowed to write artifacts into that application's dedicated storage area. Pull-request check workflows do not have this permission.
 
-Ví dụ sau sử dụng **claim và policy giả định để diễn giải**, không phải cấu hình có thể chép nguyên vào một nhà cung cấp. Tên claim, định dạng subject, cơ chế bảo vệ môi trường và cách ánh xạ phải được đối chiếu với nền tảng triển khai.
+The following example uses **hypothetical claims and policies for illustration**, not configuration to copy verbatim into a provider. Claim names, subject formatting, environment protection mechanisms, and mapping rules must match the deployment platform.
 
-Payload nguồn minh họa:
+Illustrative source payload:
 
 ```json
 {
@@ -130,12 +130,12 @@ Payload nguồn minh họa:
 }
 ```
 
-Các mốc thời gian chỉ minh họa một khoảng hiệu lực năm phút. Payload này không chứa chữ ký và không phải credential để sử dụng thực tế.
+Timestamps illustrate only a five-minute validity window. This payload contains no signature and is not a credential for real use.
 
-Một policy ở mức ý tưởng có thể diễn đạt như sau:
+A conceptual policy can be expressed as follows:
 
 ```yaml
-# Pseudoconfiguration: không phải schema của một sản phẩm.
+# Pseudoconfiguration: not a product schema.
 trustedSource:
   issuer: https://ci.example.org/oidc
   acceptedAudience: urn:example:artifact-broker
@@ -153,108 +153,108 @@ credentialPolicy:
   allowPrivilegeExpansion: false
 ```
 
-`artifact.upload` và đường dẫn tài nguyên ở trên cũng là ký hiệu minh họa. Khi triển khai phải dùng quyền, resource identifier và điều kiện hỗ trợ thực tế của hệ thống đích.
+`artifact.upload` and the resource path above are also illustrative symbols. In deployment, use the actual permissions, resource identifiers, and conditions supported by the target system.
 
-Policy này có ý nghĩa chỉ khi nền tảng CI thực sự bảo đảm các claim nói trên. Cần kiểm soát ai được sửa workflow release, ai được phê duyệt môi trường và loại job nào có thể xin token mang các thuộc tính đó. Chỉ kiểm tra tên nhánh `main` trong khi người không được tin cậy có thể sửa workflow hoặc giả lập nhãn môi trường sẽ không tạo ra ranh giới triển khai đáng tin cậy.
+This policy is meaningful only if the CI platform genuinely guarantees the claims above. Control who can edit the release workflow, who can approve the environment, and which job types can request tokens with those attributes. Checking only the `main` branch name while untrusted users can modify workflows or spoof environment labels will not create a trustworthy deployment boundary.
 
-Định danh ổn định như ID repository thường hữu ích hơn tên hiển thị dễ đổi hoặc tái sử dụng. Tuy vậy, ID ổn định cũng không thay thế việc quản trị quyền trong repository: người chiếm quyền điều khiển nguồn vẫn có thể làm cho nền tảng phát hành một token hợp lệ cho workload nguy hiểm.
+Stable identifiers like repository IDs are generally more reliable than mutable or reusable display names. Still, a stable ID does not replace repository permission governance: someone who takes control of the source can cause the platform to issue a valid token for a malicious workload.
 
-### Các yêu cầu phải bị từ chối
+### Requests that must be denied
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Cùng issuer nhưng repository khác | Không nhận được credential của `invoice-api` |
-| Đúng repository nhưng là workflow kiểm tra pull request | Không vượt qua điều kiện release |
-| Đúng subject nhưng audience dành cho hệ thống khác | Bị từ chối tại cổng federation |
-| Token hết hạn hoặc bị sửa payload | Bị từ chối khi xác thực bằng chứng |
-| Đổi token hợp lệ rồi ghi sang vùng artifact của ứng dụng khác | Bị từ chối tại cổng tài nguyên |
-| Token thiếu claim môi trường bắt buộc | Bị từ chối, không tự suy ra production |
+| Same issuer but different repository | Does not receive `invoice-api` credentials |
+| Right repository but pull-request check workflow | Fails release condition |
+| Right subject but audience intended for another system | Denied at federation gate |
+| Expired token or tampered payload | Denied during evidence verification |
+| Exchanges valid token then writes to another application's artifact area | Denied at resource gate |
+| Token missing required environment claim | Denied, does not infer production |
 
-Bảng này giúp phân biệt việc kiểm tra danh tính với việc kiểm tra phạm vi quyền. Một thiết kế đầy đủ cần cả hai lớp.
+This table helps separate identity verification from permission scope checks. A complete design needs both layers.
 
-## 7. Ví dụ khác: workload Kubernetes truy cập hệ thống bên ngoài
+## 7. Another example: Kubernetes workload accessing external systems
 
-Trong một kiến trúc có hỗ trợ, pod có thể nhận token của service account với audience dành cho bên nhận federation. Bên nhận xác minh issuer của cluster, audience và danh tính service account rồi cấp quyền tại hệ thống bên ngoài.
+In a supported architecture, a pod can receive a service account token with an audience intended for a federation receiver. The receiver verifies the cluster's issuer, audience, and service account identity, then grants permissions in the external system.
 
-Subject có dạng `system:serviceaccount:namespace:name` thường biểu diễn danh tính service account trong Kubernetes. Tuy nhiên, cùng chuỗi subject có thể xuất hiện ở những cluster khác nhau. Vì vậy, chỉ kiểm tra namespace và tên service account mà bỏ qua issuer của cluster sẽ làm mất một phần ngữ cảnh danh tính.
+Subjects formatted as `system:serviceaccount:namespace:name` typically represent a ServiceAccount identity in Kubernetes. However, the same subject string can appear across different clusters. Checking only namespace and service account name while ignoring the cluster issuer loses part of the identity context.
 
-Cũng cần phân biệt **tên logic** với **thực thể có vòng đời cụ thể**. Nếu xóa rồi tạo lại service account cùng tên, quan hệ federation dựa riêng vào tên có thể tiếp tục khớp. Khi cần ràng buộc đến đúng thực thể, phải xem hệ thống nguồn có cung cấp định danh bất biến phù hợp và bên nhận có hỗ trợ kiểm tra nó hay không. Không tự giả định rằng đổi hoặc xóa một đối tượng ở nguồn sẽ tức thì vô hiệu mọi credential đã cấp ở đích.
+Also distinguish **logical name** from **entity with a specific lifecycle**. Deleting and recreating a service account with the same name may allow a name-based federation relationship to keep matching. When binding to an exact entity is required, check whether the source system provides an appropriate immutable identifier and whether the receiver supports checking it. Do not assume changing or deleting an object at the source immediately invalidates all credentials already issued at the target.
 
-Quyền tạo pod hoặc chạy mã dưới service account được tin cậy là quyền có tác động đến truy cập bên ngoài cluster. Một người có thể không có quyền trực tiếp trên object storage nhưng vẫn tiếp cận được nó nếu được tùy ý tạo workload sử dụng danh tính đã liên kết với quyền lưu trữ.
+Permission to create pods or run code under a trusted service account is a permission that impacts external cluster access. Someone lacking direct object storage permissions can still reach it if permitted to freely create workloads using an identity federated with storage permissions.
 
-Federation vì thế kéo dài chuỗi tin cậy từ miền đích về cơ chế quản trị workload tại miền nguồn.
+Federation therefore extends the trust chain from the target domain back to workload governance at the source domain.
 
-## 8. Vòng đời token và khả năng thu hồi
+## 8. Token lifecycle and revocation capability
 
-Federation thường đi kèm credential ngắn hạn, nhưng cần quản lý ít nhất hai vòng đời: bằng chứng nguồn và credential đích. Hai credential có thể có thời điểm hết hạn khác nhau.
+Federation usually involves short-lived credentials, yet at least two lifecycles must be managed: source evidence and target credentials. The two credentials can have different expiration times.
 
-Ví dụ, token nguồn còn hiệu lực hai phút có thể được dùng để yêu cầu credential đích sống thêm mười phút nếu chính sách của dịch vụ cho phép. Không được suy luận rằng credential đầu ra tự động hết hạn cùng token đầu vào. Thiết kế cần quy định rõ giới hạn thời gian và chấp nhận rủi ro tương ứng với nhiệm vụ.
+For example, a source token with two minutes left might be used to request a target credential living ten more minutes if service policy permits. Do not infer that output credentials automatically expire at the same time as input tokens. The design must explicitly specify time limits and accept risks appropriate to the task.
 
-Khi vận hành:
+During operation:
 
-- Chỉ xin credential khi cần; giữ trong bộ nhớ hoặc cơ chế lưu trữ runtime được bảo vệ thay vì ghi vào repository hay artifact.
-- Khi cần gia hạn, lấy bằng chứng mới từ nền tảng nguồn theo cơ chế được hỗ trợ. Không giả định token nguồn hoặc credential đích luôn có refresh token.
-- Nếu cache credential, tách cache theo danh tính nguồn, danh tính đích, audience, phạm vi và ngữ cảnh phân quyền cần thiết. Một cache chung có thể vô tình đưa credential production cho một workload khác.
-- Làm mới trước thời điểm hết hạn với khoảng đệm hợp lý, đồng thời tránh để nhiều instance cùng xin token vào một thời điểm.
-- Khi issuer hoặc broker gặp sự cố, giới hạn retry và báo lỗi rõ ràng. Không tự động quay về một khóa quản trị dài hạn chỉ để duy trì luồng truy cập.
+- Request credentials only when needed; keep them in memory or protected runtime storage instead of writing them into repositories or artifacts.
+- When renewal is needed, obtain fresh evidence from the source platform via supported mechanisms. Do not assume source tokens or target credentials always have refresh tokens.
+- If caching credentials, partition caches by source identity, target identity, audience, scope, and necessary authorization context. A shared cache can accidentally hand production credentials to another workload.
+- Renew before expiration with a reasonable buffer while avoiding having many instances request tokens simultaneously.
+- When the issuer or broker fails, bound retries and surface clear errors. Do not fall back to a long-lived administrative key just to keep access flowing.
 
-Xóa một binding federation thường nhằm chặn các lần nhận credential tiếp theo. Credential đã cấp có thể vẫn dùng được tới khi hết hạn, trừ khi hệ thống có cơ chế thu hồi hoặc kiểm tra policy khiến nó mất hiệu lực sớm hơn. Hiệu quả của việc xóa quyền tài nguyên cũng phụ thuộc cách đích đánh giá quyền và độ trễ lan truyền cấu hình.
+Deleting a federation binding generally blocks subsequent credential acquisitions. Already issued credentials may remain usable until expiration unless the system has revocation or policy checks that invalidate them earlier. The effect of removing resource permissions also depends on how the target evaluates permissions and configuration propagation latency.
 
-Kế hoạch ứng phó cần phân biệt chặn phát hành mới, vô hiệu phiên hiện có và chặn hành động tại tài nguyên. Chỉ sửa một phía có thể chưa đạt mục tiêu dừng truy cập ngay.
+Response plans must distinguish blocking new issuance, invalidating existing sessions, and blocking actions at resources. Fixing only one side may not achieve immediate access termination.
 
-## 9. Rủi ro thường bị bỏ sót
+## 9. Commonly overlooked risks
 
-### Tin cậy quá rộng
+### Overly broad trust
 
-Điều kiện kiểu “mọi token từ nền tảng CI này” hoặc “mọi workload trong namespace này” chỉ phù hợp khi toàn bộ phạm vi đó thực sự có cùng mức tin cậy. Một namespace dùng chung cho nhiều nhóm thường không phải ranh giới đủ hẹp cho quyền production.
+Conditions like “any token from this CI platform” or “any workload in this namespace” are appropriate only when that entire scope genuinely shares the same trust level. A namespace shared across multiple teams is rarely a narrow enough boundary for production permissions.
 
-### Nhầm kiểm soát môi trường chạy với bảo vệ credential
+### Confusing runtime controls with credential protection
 
-Token ngắn hạn vẫn là credential. Nếu là bearer token, người lấy được nó có thể sử dụng trong thời gian còn hiệu lực theo điều kiện mà bên nhận áp dụng. Không in token vào log, không nhúng vào thông báo lỗi và không chuyển nó qua artifact dùng chung.
+Short-lived tokens are still credentials. If it is a bearer token, whoever obtains it can use it while valid under conditions enforced by the receiver. Do not print tokens in logs, embed them in error messages, or pass them through shared artifacts.
 
-Federation cũng không chứng minh workload đang chạy mã an toàn. Nếu runtime bị chiếm quyền, kẻ tấn công có thể tận dụng quyền xin token hợp lệ của runtime đó. Cần kết hợp cô lập workload, quyền triển khai, bảo vệ mã nguồn và quyền tài nguyên tối thiểu.
+Federation also does not prove a workload runs safe code. If the runtime is compromised, an attacker can leverage that runtime's legitimate token-acquisition rights. Combine workload isolation, deployment permissions, source protection, and least-privilege resource permissions.
 
-### Confused deputy và yêu cầu danh tính đích tùy ý
+### Confused deputy and arbitrary target identity requests
 
-Một broker có quyền cấp nhiều loại phiên có thể bị lợi dụng nếu chỉ xác thực token rồi làm theo mọi role hoặc tài khoản do bên gọi yêu cầu. Broker phải kiểm tra quan hệ giữa danh tính nguồn và danh tính đích được phép sử dụng. Bên gọi không được tự quyết rằng token hợp lệ của workload A đủ để nhận credential của tài khoản quản trị B.
+A broker authorized to mint multiple session types can be abused if it merely verifies a token and follows whatever role or account the caller asks for. The broker must verify the relationship between the source identity and permitted target identities. Callers must not unilaterally decide that a valid token for workload A suffices to receive credentials for administrative account B.
 
-### Ánh xạ mất ngữ cảnh
+### Mapping that loses context
 
-Nếu mọi pipeline đều trở thành principal `ci-runner`, hệ thống có thể khó tách quyền và điều tra nguồn truy cập. Cần bảo toàn hoặc ghi nhận những thuộc tính cần thiết như issuer, ID dự án, loại workload và phiên thực thi, đồng thời tránh đưa dữ liệu nhạy cảm không cần thiết vào token hay log.
+If every pipeline collapses into a `ci-runner` principal, the system may struggle to separate permissions and trace access sources. Preserve or record necessary attributes such as issuer, project ID, workload type, and execution run while avoiding placing unnecessary sensitive data into tokens or logs.
 
-## 10. Quan sát và chẩn đoán lỗi theo từng cổng
+## 10. Observability and diagnosing errors gate by gate
 
-Log hữu ích nên nối được sự kiện phát hành bằng chứng, yêu cầu federation và lần truy cập tài nguyên. Có thể ghi thời điểm, issuer, subject hoặc định danh đã chuẩn hóa, principal đích, kết quả policy, correlation ID và tài nguyên được yêu cầu. Dữ liệu cụ thể còn phụ thuộc tính năng và chính sách riêng tư của nền tảng.
+Useful logs should correlate evidence issuance events, federation requests, and resource access events. Record timestamp, issuer, subject or normalized identifier, target principal, policy outcome, correlation ID, and requested resource. Specific fields depend on platform capabilities and privacy policies.
 
-Không ghi toàn bộ token hay credential. Chỉ cần thông tin đủ để liên kết sự kiện và phân biệt nguyên nhân.
+Do not log full tokens or credentials. Only enough information is needed to correlate events and distinguish causes.
 
-| Biểu hiện | Câu hỏi chẩn đoán phù hợp |
+| Symptom | Appropriate diagnostic question |
 | --- | --- |
-| Workload không lấy được bằng chứng nguồn | Runtime có quyền xin đúng loại token và audience không? |
-| Broker từ chối issuer hoặc chữ ký | Cấu hình issuer, nguồn khóa và quá trình đổi khóa có khớp không? |
-| Broker từ chối điều kiện | Subject và claim thực tế có đúng với binding đã cấu hình không? |
-| Token bị xem là hết hạn hoặc chưa có hiệu lực | Đồng hồ và cách tính thời hạn có phù hợp không? |
-| Đổi token thành công nhưng API từ chối | Principal thực tế có quyền trên đúng tài nguyên và thao tác không? |
-| Truy cập hoạt động rồi thất bại sau một khoảng thời gian | Credential có được làm mới đúng cách, cache có giữ token hết hạn không? |
+| Workload cannot obtain source evidence | Does the runtime have permission to request the right token type and audience? |
+| Broker rejects issuer or signature | Do issuer configuration, key source, and key rotation state match? |
+| Broker rejects conditions | Do actual subject and claims match the configured binding? |
+| Token treated as expired or not yet valid | Are clocks and lifetime calculations aligned? |
+| Token exchange succeeds but API denies | Does the actual principal have permission on the exact resource and operation? |
+| Access works then fails after a while | Are credentials renewed properly, or is a cache holding expired tokens? |
 
-Khi claim thực tế khác kỳ vọng, cần tìm nguyên nhân trong hợp đồng danh tính nguồn hoặc cấu hình ánh xạ. Nới điều kiện để chấp nhận mọi subject có thể che lỗi trước mắt nhưng đồng thời mở rộng quyền cho workload ngoài dự kiến.
+When actual claims differ from expectations, find the root cause in the source identity contract or mapping configuration. Loosening conditions to accept every subject may mask an immediate error while opening permissions to unintended workloads.
 
-## 11. Đưa federation vào vòng đời quản trị IAM
+## 11. Integrating federation into the IAM governance lifecycle
 
-Một binding federation là một đường cấp quyền cần có chủ sở hữu và mục đích rõ ràng, tương tự một role binding hoặc quyền sử dụng tài khoản dịch vụ. Khi đưa workload vào vận hành, cần xác định nguồn phát hành, danh tính được chấp nhận, tài nguyên cần dùng, thời hạn credential và cách truy vết.
+A federation binding is a permission-granting path that needs a clear owner and purpose, just like a role binding or service account usage permission. When onboarding a workload, define the issuing source, accepted identity, required resources, credential lifetime, and audit trail.
 
-Khi workload thay đổi, cần đánh giá tác động của việc chuyển repository, đổi cluster, đổi workflow, thay quyền quản trị nguồn hoặc dùng môi trường release mới. Một thay đổi nhỏ ở nguồn có thể làm mất khả năng truy cập hoặc làm cho một tập workload khác khớp điều kiện tin cậy.
+When a workload changes, evaluate the impact of moving repositories, switching clusters, changing workflows, altering source administration permissions, or introducing new release environments. A small change at the source can break access or cause a different set of workloads to match trust conditions.
 
-Khi workload ngừng hoạt động, thu hồi binding không còn cần thiết, dọn quyền đích không còn người sử dụng và kiểm tra các credential đang tồn tại theo cơ chế mà nền tảng hỗ trợ. Không giữ một quan hệ tin cậy không có chủ sở hữu chỉ vì chưa thấy hoạt động gần đây.
+When a workload is retired, revoke unneeded bindings, clean up unused target permissions, and handle existing credentials using platform-supported mechanisms. Do not leave an unowned trust relationship intact simply because no recent activity was observed.
 
-Các tài khoản quản trị có thể sửa issuer, cấu hình federation hoặc quyền của principal đích cần được bảo vệ tương xứng. Workload không thực hiện MFA như con người; thay vào đó, độ tin cậy đến từ nền tảng chạy, cơ chế cấp bằng chứng và các kiểm soát quản trị bảo vệ chuỗi đó.
+Administrative accounts capable of modifying issuers, federation configurations, or target principal permissions must be protected commensurately. Workloads do not perform interactive MFA like humans; instead, assurance comes from the runtime platform, evidence-issuance mechanisms, and administrative controls protecting that chain.
 
-## 12. Tự kiểm tra mức hiểu
+## 12. Self-check questions
 
-1. Tại sao chỉ xác minh chữ ký token chưa đủ để cho workload truy cập production?
-2. Nếu cùng issuer phát hành token cho hai repository, policy nào ngăn repository còn lại nhận quyền của ứng dụng này?
-3. Vì sao token dành cho broker không mặc nhiên dùng được tại API tài nguyên?
-4. Điều gì còn có thể xảy ra sau khi xóa một binding federation nếu credential đích chưa hết hạn?
-5. Quyền tạo workload dưới một service account có liên hệ thế nào với quyền trên hệ thống bên ngoài?
+1. Why is verifying a token signature alone insufficient to grant a workload production access?
+2. If the same issuer mints tokens for two repositories, which policy prevents the other repository from receiving this application's permissions?
+3. Why is a token intended for the broker not automatically usable at the resource API?
+4. What can still happen after deleting a federation binding if target credentials have not expired?
+5. How does permission to create workloads under a service account relate to permissions on external systems?
 
-Một thiết kế federation có thể giải thích rõ danh tính nguồn, điều kiện tin cậy, principal đích, phạm vi hành động và vòng đời credential. Nếu một mắt xích chưa rõ, việc loại bỏ khóa dài hạn tự nó chưa đủ để bảo đảm quyền truy cập được giới hạn đúng.
+A sound federation design clearly explains source identity, trust conditions, target principal, action scope, and credential lifecycle. If any link is unclear, eliminating long-lived keys alone does not guarantee access permissions are properly constrained.

@@ -1,75 +1,75 @@
-# Policy condition theo device posture
+# Device Posture Policy Conditions
 
-## 1. Device posture là đầu vào của quyết định cấp quyền
+## 1. Device Posture Is an Input to Authorization Decisions
 
-Device posture là tập thông tin về trạng thái của thiết bị tại một thời điểm, được dùng để đánh giá thiết bị có đáp ứng điều kiện bảo mật cho một công việc hay không. Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), các điều kiện này có thể áp dụng khi đăng nhập, kích hoạt quyền JIT, lấy credential hoặc mở phiên quản trị.
+Device posture is the set of information about a device's state at a point in time, used to evaluate whether the device meets security conditions for a task. In Privileged Access Management (PAM), these conditions may apply at login, JIT privilege activation, credential retrieval, or opening administrative sessions.
 
-Ví dụ, tổ chức có thể chỉ cho phép khởi động lại dịch vụ production từ thiết bị thuộc quản lý, đáp ứng baseline bảo mật, có bằng chứng đủ mới và không mang trạng thái rủi ro bị cấm.
+For example, an organization may permit restarting a production service only from a managed device that meets a security baseline, has sufficiently fresh evidence, and carries no prohibited risk state.
 
-Device posture không thay thế xác thực người dùng hoặc quyết định quyền theo tài nguyên. Một máy đạt baseline không làm mọi người sử dụng máy đó trở thành quản trị viên. Ngược lại, một người đã hoàn thành MFA vẫn có thể đang sử dụng thiết bị không phù hợp cho tác vụ nhạy cảm.
+Device posture does not replace user authentication or resource-level access decisions. A compliant host does not make every person using that host an administrator. Conversely, someone who completed MFA may still be using an unsuitable device for a sensitive operation.
 
-NIST SP 800-207 nêu rằng không cấp niềm tin ngầm chỉ dựa trên vị trí mạng hoặc quyền sở hữu tài sản. Điều này nhắc người thiết kế PAM rằng “máy công ty” và “đang trong VPN” không đủ để đại diện toàn bộ yêu cầu thiết bị. [NIST về kiến trúc Zero Trust](https://csrc.nist.gov/pubs/sp/800/207/final).
+NIST SP 800-207 states that no implicit trust is granted based solely on network location or asset ownership. This reminds PAM designers that "corporate laptop" and "on VPN" are insufficient to represent full device requirements. [NIST on Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
 
-Sau bài học, người học có thể chọn tín hiệu posture phù hợp, xác định nguồn đáng tin, viết điều kiện theo mức nhạy cảm của tác vụ và kiểm thử cách xử lý trạng thái không đạt, chưa rõ hoặc quá hạn.
+After this lesson, learners can select suitable posture signals, identify trusted sources, author conditions aligned with task sensitivity, and test handling of non-compliant, unknown, or stale states.
 
-## 2. Tình huống: thiết bị đã đăng ký nhưng chưa đủ điều kiện
+## 2. Scenario: Registered Device Not Yet Eligible
 
-An dùng laptop được cấp phát để yêu cầu quyền restart payment-worker trên một máy production. Thiết bị tồn tại trong danh mục quản lý, nhưng agent bảo vệ đã ngừng báo cáo từ trước ca trực. Một báo cáo cũ vẫn ghi trạng thái tốt.
+An uses an issued laptop to request `payment-worker` restart privileges on a production host. The device exists in the management inventory, yet its protection agent stopped reporting before the shift. An older report still records a healthy state.
 
-Nếu PAM chỉ kiểm tra `managed = true`, yêu cầu có thể được cho phép dù tổ chức chưa biết trạng thái bảo vệ hiện tại. Nếu chỉ lấy bản ghi tốt gần nhất mà không xét độ mới, điều kiện “agent đang hoạt động” cũng chưa được chứng minh.
+If PAM checks only `managed = true`, the request may be permitted even though the organization does not know current protection state. If it takes only the latest healthy record without checking freshness, the condition "agent active" is also unverified.
 
-Một thiết kế đúng cần phân biệt: đã được quản lý, đã được đánh giá, kết quả đánh giá là gì, kết quả thuộc đúng thiết bị nào và còn đủ mới cho tác vụ hay không.
+A sound design must distinguish: managed, evaluated, what the evaluation result is, which exact device the result belongs to, and whether it remains fresh enough for the task.
 
-Sau khi thiết bị được khắc phục và có bằng chứng mới, PAM có thể đánh giá lại yêu cầu. Không cần gắn nhãn thiết bị vĩnh viễn không đáng tin chỉ vì một lần mất kết nối, nhưng cũng không nên cho quyền trong lúc bằng chứng bắt buộc còn thiếu.
+Once the device is remediated and has fresh evidence, PAM can re-evaluate the request. There is no need to mark the device permanently untrusted due to one disconnection, nor should access be granted while mandatory evidence is missing.
 
-## 3. Phân biệt các thuộc tính dễ bị gộp chung
+## 3. Distinguishing Commonly Conflated Attributes
 
-| Thuộc tính | Điều nó có thể cho biết | Điều chưa thể suy ra |
+| Attribute | What It May Indicate | What Cannot Be Inferred |
 |---|---|---|
-| Registered | Thiết bị đã có danh tính trong hệ thống đăng ký | Hiện còn thuộc quản lý hoặc đáp ứng baseline |
-| Managed | Thiết bị thuộc phạm vi quản lý được xác định | Mọi cấu hình đều đạt yêu cầu |
-| Compliant | Thiết bị đáp ứng policy của nguồn đánh giá | Policy đó đủ nghiêm cho mọi tác vụ PAM |
-| Risk state | Nguồn phát hiện đã đánh giá một mức rủi ro | Không có phát hiện đồng nghĩa chắc chắn không có xâm nhập |
-| Fresh evidence | Bằng chứng nằm trong giới hạn độ mới | Mọi tín hiệu bên trong đều vừa được đo lại |
-| Device-bound proof | Client chứng minh sử dụng khóa được liên kết | Thiết bị đang sạch mã độc hoặc người dùng có quyền với tài nguyên |
+| Registered | Device has an identity in the registration system | Still actively managed or meets baseline |
+| Managed | Device falls within a defined management scope | Every configuration meets requirements |
+| Compliant | Device meets the evaluation source's policy | That policy is strict enough for all PAM tasks |
+| Risk state | Detection source assessed a risk level | Zero detections guarantees zero compromise |
+| Fresh evidence | Evidence is within freshness bounds | Every underlying signal was just re-measured |
+| Device-bound proof | Client proves use of a bound key | Device is malware-free or user has resource rights |
 
-Trong Microsoft Intune, compliance được đánh giá theo các rule và điều kiện do tổ chức cấu hình; kết quả có thể được tích hợp với Microsoft Entra Conditional Access. Vì vậy, một cờ compliant cần được hiểu cùng policy và phạm vi đánh giá của nguồn, không phải một chứng nhận an toàn tuyệt đối. [Tài liệu về device compliance](https://learn.microsoft.com/en-us/intune/device-security/compliance/overview).
+In Microsoft Intune, compliance is evaluated against rules and conditions configured by the organization; results can integrate with Microsoft Entra Conditional Access. Therefore, a `compliant` flag must be understood alongside the source's policy and evaluation scope, not as an absolute safety certification. [Device Compliance Documentation](https://learn.microsoft.com/en-us/intune/device-security/compliance/overview).
 
-Đối với PAM, cần biết baseline nào tạo ra trạng thái compliant. Baseline cho thiết bị đọc tài liệu nội bộ chưa chắc đáp ứng yêu cầu của máy quản trị production.
+For PAM, it is necessary to know which baseline produced the compliant status. A baseline for reading internal documents may fall short of requirements for production administration hosts.
 
-## 4. Chọn tín hiệu theo rủi ro và khả năng quan sát
+## 4. Selecting Signals by Risk and Observability
 
-Không cần thu thập mọi thông tin của thiết bị. Chọn những tín hiệu liên quan đến rủi ro của công việc và có thể được đánh giá đáng tin trên nền tảng đang dùng.
+Not all device information needs to be collected. Choose signals relevant to the task's risk and reliably measurable on the platform in use.
 
-| Nhóm tín hiệu | Ví dụ điều kiện | Điểm phải làm rõ |
+| Signal Group | Example Condition | Points to Clarify |
 |---|---|---|
-| Quản lý tài sản | Thuộc nhóm máy quản trị được phép | Nguồn quản lý, chủ thể được dùng và trạng thái thu hồi |
-| Hệ điều hành | Phiên bản được tổ chức hỗ trợ, đáp ứng baseline vá lỗi | Cách so sánh phiên bản và ý nghĩa của trạng thái đạt |
-| Bảo vệ lưu trữ | Mã hóa ổ đĩa theo yêu cầu | Nguồn kiểm tra và nền tảng hỗ trợ |
-| Bảo vệ khởi động | Đáp ứng yêu cầu khởi động an toàn nếu có | Cơ chế quan sát hoặc attestation phù hợp |
-| Bảo vệ endpoint | Agent hoạt động và trạng thái rủi ro trong phạm vi cho phép | Có báo cáo đủ mới, lỗi agent được biểu diễn thế nào |
-| Toàn vẹn nền tảng | Không có trạng thái bị cấm như root/jailbreak theo policy | Khả năng phát hiện thực tế trên từng nền tảng |
-| Độ mới | Kết quả cần thiết chưa quá hạn | Thời điểm đo, thời điểm tổng hợp và giới hạn dùng lại |
+| Asset management | Belongs to allowed admin workstation group | Management source, allowed subjects, and revocation state |
+| Operating system | Organizationally supported version, meets patch baseline | How versions compare and meaning of passing state |
+| Storage protection | Disk encryption per requirement | Verification source and platform support |
+| Boot protection | Meets secure boot requirement if applicable | Appropriate observation or attestation mechanism |
+| Endpoint protection | Agent active and risk state within bounds | Fresh reporting exists, how agent errors are represented |
+| Platform integrity | No prohibited states like root/jailbreak per policy | Actual detection capability per platform |
+| Freshness | Required results have not expired | Measurement time, aggregation time, and reuse limits |
 
-Không so sánh số phiên bản hệ điều hành như chuỗi văn bản tùy ý. Cần chuẩn hóa theo nền tảng và quy tắc baseline. Cũng không dùng “đã cài antivirus” thay cho yêu cầu agent đang hoạt động, được cập nhật và có nguồn báo cáo đáng tin nếu công việc đòi hỏi những điều đó.
+Do not compare OS version numbers as arbitrary text strings. Normalize by platform and baseline rules. Also do not substitute "antivirus installed" for requirements that the agent be active, updated, and reported from a trusted source when the job demands them.
 
-Một kiểm tra không được hỗ trợ phải có trạng thái rõ. Không biến `not supported` thành đạt yêu cầu chỉ để các nền tảng cùng xuất một cờ xanh. Có thể thiết kế profile riêng hoặc giới hạn loại tác vụ được phép trên nền tảng đó.
+An unsupported check must have an explicit state. Do not turn `not supported` into passing just so all platforms emit a green flag. Separate profiles or task restrictions can be designed for that platform.
 
-## 5. Nguồn dữ liệu và liên kết với đúng thiết bị
+## 5. Data Sources and Binding to the Exact Device
 
-Nguồn posture có thể là MDM, EDR, dịch vụ đánh giá thiết bị hoặc một thành phần attestation. Mỗi nguồn cần có trách nhiệm và ranh giới tin cậy rõ ràng.
+Posture sources can be MDM, EDR, a device assessment service, or an attestation component. Each source needs clear responsibility and trust boundaries.
 
-Không nhận `device_compliant: true` từ biểu mẫu hoặc header do client tự gửi như kết quả đã xác minh. PAM cần nhận thông tin qua tích hợp được bảo vệ hoặc truy vấn nguồn có thẩm quyền, rồi kiểm tra đúng ngữ cảnh.
+Do not accept `device_compliant: true` from a client-sent form or header as a verified result. PAM must receive information via protected integrations or queries to authoritative sources, then verify exact context.
 
-Đặc biệt, phải liên kết posture với thiết bị đang thực hiện yêu cầu. Nếu client có thể gửi định danh của một máy khác đang đạt baseline, policy sẽ đánh giá đúng trạng thái nhưng sai đối tượng.
+In particular, posture must be bound to the device making the request. If a client can send the identifier of another machine meeting the baseline, policy will evaluate the right state for the wrong object.
 
-Danh tính thiết bị, bằng chứng xác thực và posture có thể do các thành phần khác nhau cung cấp. Thiết kế cần quy tắc ánh xạ giữa các định danh và cách xử lý trùng, thay máy, đăng ký lại hoặc chuyển chủ sở hữu. Hostname, IP và tên hiển thị chỉ nên là dữ liệu hỗ trợ khi chúng không có khả năng chứng minh quan hệ cần thiết.
+Device identity, authentication evidence, and posture may come from different components. Design needs identifier mapping rules and handling for duplicates, hardware replacement, re-enrollment, or ownership transfer. Hostname, IP, and display name should only serve as supporting data when they cannot prove the required relationship.
 
-Nếu có nhiều nguồn, xác định nguồn nào có thẩm quyền cho từng thuộc tính. Không chọn ngẫu nhiên bản ghi thuận lợi nhất khi MDM báo đạt còn EDR báo rủi ro cao. Cần policy giải quyết xung đột và lưu được căn cứ.
+If multiple sources exist, define which source is authoritative per attribute. Do not arbitrarily pick the most favorable record when MDM reports compliant while EDR reports high risk. Conflict-resolution policy and preservable rationale are required.
 
-## 6. Hợp đồng bằng chứng và độ mới
+## 6. Evidence Contracts and Freshness
 
-Mỗi bằng chứng dùng để cấp quyền nên cho biết thiết bị, nguồn, baseline, kết quả và thời gian liên quan. Ví dụ sau là schema minh họa của một dịch vụ chuẩn hóa, không phải payload của sản phẩm cụ thể:
+Each piece of evidence used for authorization should identify device, source, baseline, outcome, and relevant timestamps. The example below is an illustrative schema from a normalization service, not a concrete product payload:
 
 ```json
 {
@@ -92,51 +92,51 @@ Mỗi bằng chứng dùng để cấp quyền nên cho biết thiết bị, ngu
 }
 ```
 
-Các giá trị thời gian chỉ là ví dụ. Giới hạn năm phút không phải yêu cầu chung cho mọi nguồn hoặc mọi tác vụ. Nguồn thực tế có thể không cung cấp đủ field trên; khi đó phải xác định cách tạo dữ liệu chuẩn hóa và mức bảo đảm còn lại.
+Timestamps are examples only. A five-minute limit is not a universal requirement for every source or task. Real sources may omit some fields above; in that case, define how normalized data is constructed and what assurance remains.
 
-Phân biệt thời điểm quan sát trạng thái với thời điểm nhận bản ghi. Nhận một bản ghi lúc 14:00 không có nghĩa trạng thái bên trong được đo lúc 14:00. Việc thiết bị vừa check-in cũng chưa chứng minh mọi phép kiểm tra đã được chạy lại.
+Distinguish state observation time from record receipt time. Receiving a record at 14:00 does not mean the internal state was measured at 14:00. A device checking in also does not prove every check was re-run.
 
-Nếu các tín hiệu có thời điểm khác nhau, điều kiện cần xét độ mới của từng tín hiệu bắt buộc hoặc cách tổng hợp đã được định nghĩa. Không dùng timestamp mới của một trường không liên quan để làm mới toàn bộ posture.
+If signals have different timestamps, conditions must examine freshness per mandatory signal or use a defined aggregation rule. Do not use a fresh timestamp from an unrelated field to refresh all of posture.
 
-PAM dùng thời gian server và quy tắc sai lệch đồng hồ được xác định. Bản ghi có thời điểm bất thường, quá hạn hoặc không xác minh được nguồn cần được xử lý rõ, thay vì kéo dài hiệu lực mặc định.
+PAM uses server time and defined clock-skew rules. Records with anomalous timestamps, expired windows, or unverified provenance must be handled explicitly rather than extending validity by default.
 
-## 7. Thiết kế profile theo loại tác vụ PAM
+## 7. Designing Profiles by PAM Task Type
 
-Một điều kiện posture duy nhất cho mọi công việc thường quá rộng hoặc quá khó đáp ứng. Có thể tổ chức profile theo mức nhạy cảm và đường truy cập.
+A single posture condition for all work is often either too broad or too hard to meet. Profiles can be organized by sensitivity and access path.
 
-| Profile minh họa | Công việc | Ý định kiểm soát |
+| Illustrative Profile | Work | Control Intent |
 |---|---|---|
-| Chẩn đoán lab | Đọc dữ liệu chẩn đoán không nhạy cảm đã được giới hạn | Đủ điều kiện thiết bị cho phạm vi lab; không mở rộng sang dữ liệu nhạy cảm |
-| Vận hành production | Restart một dịch vụ theo change | Thiết bị quản trị được phép, baseline tương ứng và bằng chứng đủ mới |
-| Quản trị nền tảng PAM | Sửa policy, cấu hình vault hoặc tích hợp xác thực | Profile chuyên biệt, xác thực và kiểm soát thay đổi tương xứng |
+| Lab diagnostics | Read restricted, non-sensitive diagnostic data | Sufficient device conditions for lab scope; no expansion to sensitive data |
+| Production operations | Restart a service under change | Allowed admin workstation, corresponding baseline, and fresh evidence |
+| PAM platform admin | Edit policies, vault config, or auth integrations | Specialized profile, authentication, and commensurate change controls |
 
-Bảng là ví dụ phân tích rủi ro, không phải công thức chung rằng đọc luôn ít rủi ro. Đọc credential hoặc dữ liệu nhạy cảm có thể cần yêu cầu rất cao.
+The table is a risk-analysis example, not a universal formula that reads are always low risk. Reading credentials or sensitive data may demand very high assurance.
 
-Các profile nên chỉ rõ thuộc tính bắt buộc, độ mới, nguồn được chấp nhận, hành vi với trạng thái không rõ và điểm kiểm tra lại. Điều kiện thiết bị phải kết hợp với quyền chủ thể, phạm vi tài nguyên, MFA và phê duyệt nếu công việc yêu cầu.
+Profiles should specify mandatory attributes, freshness, accepted sources, handling of unknown states, and re-check points. Device conditions must combine with subject permissions, resource scope, MFA, and approval if work requires them.
 
-Không viết điều kiện kiểu “thiết bị đạt posture **hoặc** người dùng là quản trị viên” khi ý định là quản trị viên cũng phải dùng thiết bị đạt yêu cầu. Tương tự, xác thực lại không tự sửa được một thiết bị đã có trạng thái bị cấm.
+Do not write conditions like "device meets posture **or** user is an administrator" when the intent is that administrators must also use compliant devices. Similarly, re-authenticating does not fix a device holding a prohibited state.
 
-## 8. Biểu diễn PASS, FAIL và UNKNOWN
+## 8. Representing PASS, FAIL, and UNKNOWN
 
-Một mô hình chuẩn hóa có thể dùng ba trạng thái:
+A normalized model can use three states:
 
-| Trạng thái | Ý nghĩa | Tác động khi đây là điều kiện bắt buộc |
+| State | Meaning | Impact When Mandatory Condition |
 |---|---|---|
-| `PASS` | Có bằng chứng hợp lệ đáp ứng yêu cầu cụ thể | Được tiếp tục đánh giá các điều kiện còn lại |
-| `FAIL` | Có bằng chứng cho thấy không đáp ứng yêu cầu | Không cấp quyền theo nhánh yêu cầu điều kiện đó |
-| `UNKNOWN` | Thiếu, quá hạn, lỗi hoặc không xác minh được | Chờ xác minh hoặc xử lý theo nhánh được thiết kế; chưa cấp quyền |
+| `PASS` | Valid evidence satisfying specific requirement | May proceed to evaluate remaining conditions |
+| `FAIL` | Evidence showing requirement is not met | Do not grant access under branch requiring that condition |
+| `UNKNOWN` | Missing, expired, errored, or unverifiable | Wait for verification or handle via designed branch; do not grant access yet |
 
-Tên và số trạng thái của nguồn có thể khác. Cần ánh xạ có chủ đích, đặc biệt với trạng thái đang khắc phục, chưa đánh giá, không áp dụng hoặc còn trong thời gian gia hạn.
+Source names and state counts may vary. Intentional mapping is needed, especially for remediating, unevaluated, not-applicable, or grace-period states.
 
-Một nguồn có thể cho phép grace period đối với công việc thông thường. Điều đó không tự có nghĩa PAM chấp nhận cùng grace period cho mọi thao tác đặc quyền. Nếu tổ chức cho phép, phải mô tả rõ những tác vụ, phạm vi và thời gian được áp dụng.
+A source may allow a grace period for ordinary work. That does not automatically mean PAM accepts the same grace period for all privileged operations. If allowed by the organization, document which tasks, scope, and durations apply.
 
-Cũng cần kiểm tra cách hệ thống nguồn xử lý thiết bị không được gán policy. Không suy rằng cờ compliant luôn có nghĩa đã chạy đúng baseline quản trị mà PAM yêu cầu.
+Also check how the source system handles devices with no assigned policy. Do not infer that a `compliant` flag always means the exact administrative baseline PAM requires was run.
 
-Trong profile production của ví dụ, yêu cầu tất cả kiểm tra bắt buộc đều `PASS` và đủ mới. Đây là lựa chọn của mô hình bài học; hệ thống thật phải diễn đạt lựa chọn đó thành policy có thể kiểm thử.
+In this example's production profile, all mandatory checks must be `PASS` and sufficiently fresh. That is a choice of the lesson model; real systems must translate that choice into testable policies.
 
-## 9. Mã giả đánh giá điều kiện thiết bị
+## 9. Pseudocode for Evaluating Device Conditions
 
-Ví dụ dưới đây chỉ mô tả logic nghiệp vụ. Nó không thay bộ xác minh giao thức, bằng chứng thiết bị hoặc SDK của nhà cung cấp:
+The example below describes business logic only. It does not replace protocol verifiers, device attestation, or vendor SDKs:
 
 ```text
 function evaluatePostureCondition(request, trustedContext, policy):
@@ -177,117 +177,117 @@ function evaluatePostureCondition(request, trustedContext, policy):
     )
 ```
 
-`CONDITION_SATISFIED` không phải quyết định cho phép toàn bộ yêu cầu PAM. Hệ thống vẫn phải đánh giá hành động, tài nguyên, thời lượng, quyền người dùng, yêu cầu xác thực và workflow liên quan.
+`CONDITION_SATISFIED` is not a full authorization decision for the entire PAM request. The system must still evaluate action, resource, duration, user permissions, authentication requirements, and related workflows.
 
-`WAIT_OR_DENY` cần trở thành trạng thái cụ thể theo chính sách triển khai. Trong khi chờ, không được kích hoạt quyền đang cần bằng chứng. Nếu muốn đi theo ngoại lệ, dùng một nhánh có thẩm quyền và điều kiện riêng, không đổi kết quả unknown thành pass.
+`WAIT_OR_DENY` must map to concrete states per implementation policy. While waiting, privileges requiring that evidence must not activate. If an exception path is desired, use a branch with separate authority and conditions rather than turning `unknown` into `pass`.
 
-Kiểm tra kiểu dữ liệu và miền giá trị ở đầu vào. Chuỗi `"false"`, giá trị trống hoặc trạng thái chưa biết không được phép trở thành boolean đúng do chuyển đổi kiểu dễ dãi.
+Validate data types and value domains on inputs. The string `"false"`, blank values, or unknown states must not become boolean true via permissive type coercion.
 
-## 10. Nơi áp dụng điều kiện và giới hạn của từng điểm
+## 10. Where Conditions Apply and Limits of Each Point
 
 ```mermaid
 flowchart LR
-    D[Thiết bị và nguồn posture] --> V[Xác minh và chuẩn hóa bằng chứng]
-    V --> P[Đánh giá policy PAM]
-    U[Danh tính và yêu cầu công việc] --> P
-    P --> G[Cấp grant hoặc mở phiên đúng phạm vi]
-    G --> E[Điểm thực thi tại API, proxy hoặc đích]
-    D --> R[Sự kiện thay đổi và kiểm tra lại]
+    D[Device and posture sources] --> V[Verify and normalize evidence]
+    V --> P[PAM policy evaluation]
+    U[Identity and work request] --> P
+    P --> G[Issue scoped grant or open session]
+    G --> E[Enforcement point at API, proxy, or target]
+    D --> R[Change events and re-checks]
     R --> E
 ```
 
-Điểm kiểm tra có thể là IdP, gateway PAM, API kích hoạt hoặc proxy phiên. Cần biết chính xác công việc nào được điểm đó bảo vệ.
+Checkpoints may be the IdP, PAM gateway, activation API, or session proxy. Know accurately which work is protected by that point.
 
-Một ví dụ sản phẩm là dùng compliance của Intune trong Microsoft Entra Conditional Access để yêu cầu thiết bị compliant khi truy cập tài nguyên được policy bảo vệ. Điều này cần policy compliance và cấu hình phạm vi phù hợp; không tự làm mọi giao thức hoặc máy chủ ngoài đường tích hợp đều có kiểm tra tương đương. [Hướng dẫn yêu cầu device compliance](https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance).
+A product example is using Intune compliance in Microsoft Entra Conditional Access to require a compliant device when accessing policy-protected resources. This requires appropriate compliance policies and scope configuration; it does not automatically give every protocol or host outside that integration path equivalent checks. [Guide to Requiring Device Compliance](https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-all-users-device-compliance).
 
-Nếu chỉ kiểm tra posture lúc đăng nhập buổi sáng, quyết định đó chưa chứng minh thiết bị còn đạt yêu cầu khi kích hoạt quyền nhạy cảm nhiều giờ sau. Phải xác định khi nào cần đánh giá lại và thời gian được dùng lại kết quả cũ.
+Checking posture only at morning login does not prove the device still meets requirements when activating sensitive privileges hours later. Define when re-evaluation is required and how long old results may be reused.
 
-Nếu vault giao một mật khẩu có thể dùng ngoài thiết bị, posture lúc checkout không tự ràng buộc mọi lần sử dụng mật khẩu sau đó. Cần thiết kế đường truy cập, vòng đời credential và điểm thực thi phù hợp với cam kết.
+If a vault hands out a password usable off-device, posture at checkout does not bind subsequent uses of that password. Design access paths, credential lifecycles, and enforcement points aligned with commitments.
 
-## 11. Thiết bị đổi trạng thái sau khi được cấp quyền
+## 11. Device State Changes After Granting Access
 
-Tình trạng endpoint có thể thay đổi sau quyết định: agent ngừng hoạt động, thiết bị bị đánh dấu rủi ro, mất quản lý hoặc bị thu hồi. Chính sách cần nêu hành vi đối với cả hoạt động mới và hoạt động đang diễn ra.
+Endpoint posture can change after a decision: an agent stops running, the device is flagged risky, loses management, or is revoked. Policy must specify behavior for both new and ongoing activity.
 
-Có thể phân biệt:
+Distinguish:
 
-- Chặn yêu cầu hoặc grant mới.
-- Chặn kích hoạt một quyết định đã duyệt nhưng chưa sử dụng.
-- Ngừng cho phép thêm hoạt động trên phiên đang mở.
-- Thu hồi token, lease hoặc phiên theo cơ chế hỗ trợ.
-- Xử lý tác vụ đã chạy tại đích nếu có yêu cầu và khả năng tương ứng.
+- Blocking new requests or grants.
+- Blocking activation of an approved but unused decision.
+- Stopping further operations on an open session.
+- Revoking tokens, leases, or sessions per supported mechanisms.
+- Handling already-running tasks on targets if corresponding requirements and capabilities exist.
 
-Không cam kết dừng tức thì mọi hoạt động nếu kiến trúc chỉ đánh giá khi cấp token. Phiên SSH, phiên ứng dụng và tiến trình nền có vòng đời khác nhau; đóng một lớp không tự chứng minh các lớp khác đã dừng.
+Do not promise immediate termination of all activity if architecture evaluates only at token issuance. SSH sessions, application sessions, and background processes have different lifecycles; closing one layer does not prove other layers stopped.
 
-Cần đo độ trễ từ lúc nguồn quan sát thay đổi đến lúc PAM nhận, đánh giá và thực thi. Nếu có khoảng kiểm tra định kỳ, chọn theo rủi ro và khả năng nguồn; không gọi đó là giám sát liên tục không có độ trễ.
+Measure latency from when the observation source changes to when PAM receives, evaluates, and enforces. If periodic polling is used, choose intervals based on risk and source capability; do not call it zero-latency continuous monitoring.
 
-Một snapshot giúp giải thích căn cứ lúc cấp quyền, nhưng không đóng băng trạng thái thực tế. Ngược lại, dữ liệu mới phải được đối chiếu đúng thiết bị và grant để tránh thu hồi nhầm.
+A snapshot explains the basis at grant time, but does not freeze actual state. Conversely, new data must be reconciled to the exact device and grant to avoid erroneous revocations.
 
-## 12. Cache, gián đoạn nguồn và khắc phục
+## 12. Caching, Source Outages, and Remediation
 
-Cache có thể cần cho hiệu năng. Thời hạn dùng lại phải phù hợp với các quan sát bắt buộc, phiên bản baseline, trạng thái thu hồi và profile tác vụ. Không giữ kết quả đạt vô hạn chỉ vì nguồn mới đang lỗi.
+Caching may be needed for performance. Reuse limits must align with mandatory observations, baseline versions, revocation state, and task profiles. Do not keep a passing result indefinitely simply because fresh source lookups are failing.
 
-Khi nguồn không phản hồi, không dùng giá trị mặc định “healthy”. Có thể chờ, retry có giới hạn, thông báo hướng khắc phục hoặc chuyển một nhánh ngoại lệ được cho phép. Phải phân biệt lỗi tích hợp với bằng chứng thiết bị thực sự không đạt.
+When a source fails to respond, do not default to "healthy." One can wait, retry with bounds, surface remediation guidance, or route to a permitted exception branch. Distinguish integration errors from evidence that the device actually failed.
 
-Thiết kế đường khắc phục để người dùng cập nhật, đồng bộ hoặc liên hệ đúng đội hỗ trợ mà không cần được cấp trước quyền production. Hướng dẫn nên nêu lý do đủ để hành động, chẳng hạn bằng chứng quá hạn hoặc baseline chưa được gán; tránh phát tán chi tiết nhạy cảm về hệ thống phát hiện.
+Design remediation paths so users can update, sync, or contact the right support team without being pre-granted production privileges. Guidance should state actionable reasons, such as expired evidence or unassigned baseline, while avoiding leakage of sensitive detection-system details.
 
-Không yêu cầu người dùng tự sửa bản ghi, tắt agent hay đổi nhãn thiết bị để vượt điều kiện. Nếu có lỗi mapping hoặc nguồn đánh giá sai, sửa tại thành phần có trách nhiệm và lưu bằng chứng thay đổi.
+Do not tell users to edit records themselves, disable agents, or alter device tags to bypass conditions. If mapping bugs or inaccurate evaluations occur, fix them at the responsible component and keep change evidence.
 
-Với phiên đang chạy khi nguồn bị gián đoạn, cần quy tắc riêng. Chính sách có thể khác giữa một lần timeout ngắn và việc mất khả năng quan sát kéo dài, nhưng phải được định nghĩa và kiểm thử thay vì để mỗi node tự xử lý.
+For running sessions during source outages, separate rules are needed. Policy may differ between a brief timeout and prolonged loss of observability, yet must be defined and tested rather than letting each node improvise.
 
-## 13. Ngoại lệ và đường truy cập đặc biệt
+## 13. Exceptions and Special Access Paths
 
-Ngoại lệ device posture cần xác định chủ thể, thiết bị hoặc loại đường truy cập, tác vụ, tài nguyên, thời hạn, người có thẩm quyền và điều kiện bù đắp. Một nhóm tên `posture-excluded` không có ngày xem lại dễ trở thành đường truy cập thường trực ngoài policy.
+Device posture exceptions must define subject, device or access-path type, task, resource, duration, authorizing party, and compensating controls. A `posture-excluded` group lacking a review date easily becomes a permanent bypass outside policy.
 
-Không xem mọi ngoại lệ là cho phép toàn bộ công việc. Thiết bị đang chờ cập nhật có thể được phép vào kênh khắc phục nhưng không được lấy credential quản trị nhạy cảm.
+Do not treat every exception as permitting all tasks. A device awaiting updates might be allowed into a remediation channel without being allowed to retrieve sensitive administrative credentials.
 
-Tài khoản khẩn cấp, workload và VDI cần mô hình riêng theo ranh giới tin cậy của chúng. Một workload không có laptop người dùng không nên bị ép giả lập cờ posture của người; thay vào đó, đánh giá danh tính và môi trường chạy phù hợp.
+Emergency accounts, workloads, and VDI need separate models matching their trust boundaries. A workload without a user laptop should not be forced to spoof human posture flags; instead, evaluate appropriate runtime identity and environment.
 
-Trong VDI, phải xác định đang kiểm tra desktop ảo hay máy local kết nối vào. Nếu chính sách yêu cầu cả hai, cần nguồn và điểm thực thi cho cả hai. Không suy rằng trạng thái tốt của desktop ảo chứng minh máy vật lý của người dùng cũng đạt yêu cầu.
+In VDI, clarify whether checks apply to the virtual desktop or the connecting local machine. If policy requires both, sources and enforcement points are needed for both. Do not infer that a healthy virtual desktop proves the user's physical machine also meets requirements.
 
-Mọi lần sử dụng ngoại lệ cần được ghi nhận và đối chiếu sau đó. Khi ngoại lệ hết hạn, kiểm tra cấu hình và quyền thực tế đã được đóng, không chỉ đóng hồ sơ công việc.
+Every exception usage must be recorded and reconciled afterward. When an exception expires, verify actual configuration and access closure rather than merely closing a work ticket.
 
-## 14. Quản trị baseline và quan sát hiệu lực policy
+## 14. Baseline Governance and Observing Policy Effectiveness
 
-Baseline posture là cấu hình ảnh hưởng đến cấp quyền, nên quyền sửa baseline, nhóm gán policy và mapping trạng thái đều nhạy cảm. Một thay đổi làm nguồn đánh giá dễ đạt hơn có thể mở rộng truy cập dù rule PAM không đổi.
+Posture baselines affect authorization, making permissions to edit baselines, policy-assignment groups, and state mappings sensitive. A change making an evaluation source easier to pass can widen access even though PAM rules stay unchanged.
 
-Quy trình thay đổi nên có chủ sở hữu, phiên bản, tập ca thử, đánh giá tác động và phương án khôi phục. Triển khai theo nhóm nhỏ giúp phát hiện nền tảng không được hỗ trợ hoặc dữ liệu chưa đủ trước khi ảnh hưởng toàn bộ quản trị viên.
+Change processes should have owners, versions, test suites, impact assessment, and rollback plans. Rolling out to small cohorts helps uncover unsupported platforms or missing data before affecting all administrators.
 
-Có thể chạy đánh giá shadow hoặc report-only để quan sát tác động dự kiến. Phải phân biệt kết quả đánh giá với thực thi thật; một rule ở chế độ quan sát chưa chặn thiết bị không đạt.
+Shadow or report-only evaluation can observe expected impact. Distinguish evaluation results from real enforcement; a rule in observe mode has not yet blocked non-compliant devices.
 
-Sự kiện quyết định nên lưu chủ thể, thiết bị, thao tác, phạm vi, profile, phiên bản policy, tham chiếu posture, mốc thời gian và mã lý do. Sau đó liên kết tới grant, phiên và kết quả thu hồi. Không cần lưu toàn bộ dữ liệu endpoint hay thông tin nhạy cảm không phục vụ quyết định.
+Decision events should store subject, device, operation, scope, profile, policy version, posture reference, timestamps, and reason codes. Then link to grants, sessions, and revocation outcomes. Storing full endpoint telemetry or unrelated sensitive details is unnecessary.
 
-Theo dõi riêng tỷ lệ fail, unknown, stale và lỗi nguồn. Nếu gộp tất cả vào một số “bị chặn”, khó biết cần khắc phục thiết bị, sửa tích hợp hay điều chỉnh baseline. Việc rule đột nhiên không chặn ai cũng cần xem lại khả năng thu thập và phạm vi áp dụng.
+Track `fail`, `unknown`, `stale`, and source-error rates separately. Grouping everything under one "blocked" count makes it hard to know whether to remediate devices, fix integrations, or tune baselines. A rule suddenly blocking no one also warrants checking collection health and scope coverage.
 
-## 15. Bộ kiểm thử chấp nhận trong lab
+## 15. Lab Acceptance Test Suite
 
-Chỉ dùng thiết bị, tài khoản và dữ liệu lab được phép. Có thể mô phỏng bằng chứng từ nguồn thử nghiệm để kiểm tra policy; không tắt bảo vệ endpoint production chỉ để tạo trạng thái thất bại.
+Use only authorized lab devices, accounts, and data. Evidence from test sources can be simulated to test policies; do not disable production endpoint protection merely to create failure states.
 
-| Tình huống | Kết quả mong đợi trong profile production của bài |
+| Scenario | Expected Outcome in This Lesson's Production Profile |
 |---|---|
-| Đúng thiết bị, baseline và mọi quan sát còn đủ mới | Điều kiện posture đạt; tiếp tục kiểm tra quyền khác |
-| Client tự gửi cờ compliant | Không coi là bằng chứng đã xác minh |
-| Bằng chứng thuộc một thiết bị khác | Từ chối do không khớp đối tượng |
-| Thiết bị managed nhưng không có baseline phù hợp | Không tự suy ra đạt posture |
-| Một kiểm tra bắt buộc là FAIL | Không cấp quyền theo profile yêu cầu kiểm tra đó |
-| Một kiểm tra bắt buộc là UNKNOWN | Chờ hoặc từ chối theo policy, chưa cấp quyền |
-| Bản ghi vừa nhận nhưng quan sát đã quá hạn | Không dùng thời điểm nhận để làm mới trạng thái |
-| Nguồn MDM và EDR có kết quả mâu thuẫn | Xử lý theo quy tắc nguồn và xung đột đã định |
-| Thuộc tính có kiểu sai hoặc giá trị không biết | Không diễn giải thành trạng thái đạt |
-| Thiết bị không còn active sau khi quyết định được duyệt | Kiểm tra lại và xử lý trước kích hoạt theo policy |
-| Posture chuyển xấu khi phiên đang mở | Thực thi đúng hành vi và độ trễ đã cam kết |
-| Nguồn posture gián đoạn | Không mặc định healthy; thể hiện nhánh suy giảm rõ |
-| Gọi CLI/API ngoài UI | Vẫn đáp ứng điều kiện trên đường được bảo vệ |
-| Ngoại lệ hết hạn | Không tiếp tục dùng ngoại lệ để cấp quyền mới |
-| Rule chỉ ở chế độ quan sát | Báo đúng chưa thực thi, không coi kết quả mô phỏng là đã chặn |
+| Right device, baseline, and all observations fresh | Posture condition satisfied; proceed to other authorization checks |
+| Client self-sends compliant flag | Not treated as verified evidence |
+| Evidence belongs to another device | Denied due to object mismatch |
+| Managed device lacking matching baseline | Do not infer posture satisfied |
+| A mandatory check is FAIL | Do not grant access under profile requiring that check |
+| A mandatory check is UNKNOWN | Wait or deny per policy, do not grant access yet |
+| Record just received but observation expired | Do not use receipt time to refresh state |
+| MDM and EDR sources return conflicting results | Handle per defined source and conflict rules |
+| Attribute has wrong type or unknown value | Do not interpret as passing state |
+| Device no longer active after decision approved | Re-check and handle before activation per policy |
+| Posture degrades while session is open | Enforce committed behavior and latency |
+| Posture source disrupted | Do not default healthy; reflect explicit degraded branch |
+| CLI/API called outside UI | Conditions still enforced on protected paths |
+| Exception expired | Do not continue using exception for new grants |
+| Rule in observe-only mode | Report accurately as unenforced, do not treat simulation as blocked |
 
-Kiểm thử cả ranh giới thời gian: ngay trước, đúng mốc và sau giới hạn độ mới. Với nhiều node, kiểm tra kết quả cache và sự kiện thu hồi có được áp dụng nhất quán trong giới hạn đã công bố hay không.
+Test time boundaries too: just before, right at, and past freshness limits. Across multiple nodes, verify cached results and revocation events apply consistently within published limits.
 
-Đầu ra cần gồm dữ liệu nguồn, policy, quyết định, quyền thực tế và kết quả phiên. Một cờ compliant màu xanh trên dashboard không thay thế bằng chứng rằng điều kiện đã được áp dụng cho đúng lần truy cập.
+Outputs should include source data, policy, decision, effective privileges, and session results. A green compliant badge on a dashboard does not substitute for proof that conditions were enforced on the exact access event.
 
-## 16. Bài thực hành thiết kế một profile posture
+## 16. Lab Exercise: Designing a Posture Profile
 
-Chọn một công việc PAM cụ thể, ví dụ restart dịch vụ lab giả lập production. Xác định các tín hiệu thiết bị cần thiết theo rủi ro, nguồn có thẩm quyền và cách liên kết tới thiết bị đang yêu cầu.
+Choose a specific PAM task, such as restarting a lab service simulating production. Identify required device signals by risk, authoritative sources, and binding to the requesting device.
 
-Viết hợp đồng độ mới, mapping PASS/FAIL/UNKNOWN, hành vi khi nguồn lỗi và các điều kiện kiểm tra lại. Kết hợp profile với danh tính người dùng, phạm vi quyền, MFA, phê duyệt và thời hạn JIT; không để posture trở thành một rule cho phép độc lập mở rộng mọi quyền.
+Write freshness contracts, `PASS`/`FAIL`/`UNKNOWN` mappings, source-failure behavior, and re-check conditions. Combine the profile with user identity, privilege scope, MFA, approvals, and JIT durations; do not let posture become an independent rule widening all privileges.
 
-Sau đó kiểm thử một trường hợp đạt, một trường hợp quá hạn, một trường hợp sai thiết bị và một lần thay đổi trạng thái khi đã có phiên. Bản thiết kế hoàn chỉnh phải giải thích được vì sao quyền được cấp, thiết bị nào được đánh giá, bằng chứng còn hợp lệ đến đâu và hệ thống xử lý thế nào khi các điều kiện không còn đúng.
+Then test a passing case, a stale case, a wrong-device case, and a state change during an active session. A complete design must explain why access was granted, which device was evaluated, how long evidence remained valid, and how the system responds when conditions cease to hold.

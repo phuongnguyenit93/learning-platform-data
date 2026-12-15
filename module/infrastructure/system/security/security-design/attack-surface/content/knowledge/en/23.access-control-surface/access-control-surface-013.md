@@ -1,83 +1,83 @@
 # Administrative bypass
 
-Administrative bypass là tình huống một người gọi có thể truy cập chức năng quản trị mà không đi qua đầy đủ các bước xác thực, kiểm tra quyền, kiểm soát thiết bị hoặc quy trình phê duyệt mà hệ thống yêu cầu. Bypass có thể xuất hiện ở một route quản trị bị thiếu middleware, một API cũ không được bảo vệ, một hostname nội bộ có thể truy cập từ Internet, một header tin cậy do client tự đặt, hoặc một luồng hỗ trợ khẩn cấp được cấu hình quá rộng.
+An administrative bypass occurs when a caller can access administrative functionality without passing through all authentication, permission checks, device controls, or approval workflows required by the system. Bypasses can arise from an admin route missing middleware, an unprotected legacy API, an internal hostname reachable from the Internet, a client-set trusted header, or an overly broadly configured emergency support flow.
 
-Chức năng quản trị thường có tác động lớn: thay đổi người dùng và vai trò, đọc dữ liệu nhạy cảm, sửa cấu hình, tạo credential, quản lý tenant, điều khiển workload, triển khai phần mềm hoặc thay đổi chính sách bảo mật. Vì vậy, chỉ một đường truy cập quản trị bị bỏ sót cũng có thể làm mất hiệu lực của các lớp kiểm soát chính. Một trang admin không có liên kết trên giao diện vẫn có thể được gọi trực tiếp; một backend chỉ dự kiến nhận traffic từ gateway vẫn có thể bị truy cập qua load balancer, service port hoặc đường mạng khác.
+Administrative functions carry high impact: modifying users and roles, reading sensitive data, altering configurations, issuing credentials, managing tenants, controlling workloads, deploying software, or changing security policies. Consequently, even a single overlooked administrative access path can render primary controls ineffective. An admin page with no UI link can still be called directly; a backend expecting traffic only from a gateway can still be reached via a load balancer, service port, or alternate network path.
 
-Cần phân biệt administrative bypass với một cơ chế truy cập khẩn cấp được thiết kế và phê duyệt. Break-glass access có thể cần thiết khi hệ thống identity chính gặp sự cố, nhưng phải có điều kiện kích hoạt, danh tính riêng, phạm vi quyền giới hạn, thời hạn ngắn, audit độc lập và quy trình thu hồi. Một tài khoản dùng chung, mật khẩu tĩnh hoặc header đặc biệt không có giám sát không phải là break-glass control an toàn.
+Distinguish administrative bypasses from intentionally designed and approved emergency access mechanisms. Break-glass access may be necessary when primary identity systems fail, yet it requires activation conditions, dedicated identities, bounded privilege scope, short durations, independent auditing, and revocation procedures. A shared account, static password, or unmonitored special header is not a safe break-glass control.
 
-Trong quản lý attack surface, cần xem chức năng quản trị như một nhóm tài sản và điểm vào có mức đặc quyền cao. Bài học này hướng dẫn cách kiểm kê mọi đường truy cập quản trị; phân loại principal và quyền; bảo vệ gateway, backend, network và control plane; phát hiện trust confusion, alternate route, debug interface và support impersonation; thiết kế step-up authentication, privileged access management, break-glass và audit; đồng thời kiểm thử các đường bypass trong phạm vi được phê duyệt.
+In attack surface management, administrative functions must be treated as a high-privilege group of assets and entry points. This lesson guides how to inventory every administrative access path; classify principals and permissions; protect gateways, backends, networks, and control planes; detect trust confusion, alternate routes, debug interfaces, and support impersonation; design step-up authentication, privileged access management, break-glass, and auditing; and test bypass paths within an approved scope.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích administrative bypass và phân biệt với break-glass access được kiểm soát.
-- Xác định chức năng, route, API, host, port và control plane có quyền quản trị.
-- Lập inventory theo principal, permission, authentication, authorization và entry point.
-- Nhận diện bypass qua gateway, reverse proxy, direct backend, alternate hostname và legacy API.
-- Đánh giá rủi ro từ trusted header, forwarded identity và network-based trust.
-- Thiết kế default-deny, explicit admin policy và separation of duties.
-- Áp dụng MFA, step-up authentication, privileged access management và just-in-time access.
-- Bảo vệ support impersonation, service account và emergency access.
-- Kiểm soát admin session, credential, token, device và network context.
-- Ghi audit event có thể truy vết và cảnh báo hành vi đặc quyền bất thường.
-- Kiểm thử admin route với anonymous, user thường, token thiếu scope và alternate path.
-- Xây dựng quy trình containment và review khi phát hiện bypass.
+- Explain administrative bypass and distinguish it from controlled break-glass access.
+- Identify functions, routes, APIs, hosts, ports, and control planes carrying administrative privileges.
+- Build an inventory by principal, permission, authentication, authorization, and entry point.
+- Detect bypasses via gateways, reverse proxies, direct backends, alternate hostnames, and legacy APIs.
+- Assess risks from trusted headers, forwarded identities, and network-based trust.
+- Design default-deny, explicit admin policies, and separation of duties.
+- Apply MFA, step-up authentication, privileged access management, and just-in-time access.
+- Protect support impersonation, service accounts, and emergency access.
+- Control admin sessions, credentials, tokens, devices, and network context.
+- Record traceable audit events and alert on anomalous privileged behavior.
+- Test admin routes using anonymous, regular user, insufficient-scope token, and alternate-path requests.
+- Establish containment and review workflows when a bypass is discovered.
 
-## 1. Administrative bypass trong attack surface
+## 1. Administrative bypass in the attack surface
 
-Administrative bypass xảy ra khi caller đạt được khả năng quản trị mà không thỏa mãn policy dự kiến. Bypass có thể là hoàn toàn không cần xác thực, hoặc chỉ cần một điều kiện yếu hơn đáng kể so với yêu cầu như MFA, role cụ thể, tenant boundary hay approval.
+Administrative bypass occurs when a caller achieves administrative capability without satisfying the intended policy. A bypass may require no authentication at all, or require significantly weaker conditions than mandated—such as missing MFA, specific roles, tenant boundaries, or approvals.
 
-Ví dụ về chức năng quản trị:
+Examples of administrative functions:
 
-- Tạo, khóa, xóa hoặc khôi phục tài khoản.
-- Gán role, permission hoặc membership.
-- Đọc dữ liệu người dùng hoặc tenant khác.
-- Thay đổi billing, payment, quota hoặc subscription.
-- Tạo API key, service account hoặc certificate.
-- Thay đổi cấu hình security, network hoặc identity provider.
-- Xem log, trace, backup hoặc dữ liệu vận hành.
-- Chạy command, job, migration hoặc deployment.
-- Quản lý container, cluster, cloud resource hoặc database.
-- Bật feature flag, tắt kiểm soát hoặc thay đổi release channel.
+- Creating, locking, deleting, or recovering accounts.
+- Assigning roles, permissions, or memberships.
+- Reading other users' or tenants' data.
+- Modifying billing, payments, quotas, or subscriptions.
+- Creating API keys, service accounts, or certificates.
+- Modifying security, network, or identity provider configurations.
+- Viewing logs, traces, backups, or operational data.
+- Running commands, jobs, migrations, or deployments.
+- Managing containers, clusters, cloud resources, or databases.
+- Toggling feature flags, disabling controls, or switching release channels.
 
-### 1.1. Administrative surface rộng hơn trang admin
+### 1.1. The administrative surface is broader than the admin page
 
-Không chỉ giao diện web admin mới là điểm vào quản trị. Inventory cần bao gồm:
+Web admin interfaces are not the only administrative entry points. The inventory must include:
 
-- Admin UI và API mà UI gọi.
-- API version cũ và endpoint tương thích ngược.
-- Internal API và service management endpoint.
-- CLI, automation endpoint và deployment interface.
-- Cloud console, control plane và provider API.
-- Kubernetes API, dashboard, admission webhook và operator.
-- Database management endpoint và backup console.
-- Identity provider, SSO administration và directory sync.
-- Support portal, impersonation và account recovery.
-- Debug, diagnostics, profiling và maintenance endpoint.
-- Job runner, scheduler, message broker và task management.
-- Feature flag, remote configuration và secret management.
+- Admin UIs and the APIs those UIs call.
+- Legacy API versions and backward-compatibility endpoints.
+- Internal APIs and service management endpoints.
+- CLIs, automation endpoints, and deployment interfaces.
+- Cloud consoles, control planes, and provider APIs.
+- Kubernetes APIs, dashboards, admission webhooks, and operators.
+- Database management endpoints and backup consoles.
+- Identity providers, SSO administration, and directory syncs.
+- Support portals, impersonation, and account recovery flows.
+- Debug, diagnostics, profiling, and maintenance endpoints.
+- Job runners, schedulers, message brokers, and task management.
+- Feature flags, remote configuration, and secret management.
 
-Một giao diện admin có thể gọi nhiều service phía sau. Mỗi service và từng API action cần có policy riêng; không suy luận rằng quyền truy cập vào UI tự động chứng minh mọi backend call đã được bảo vệ.
+A single admin UI may call numerous backend services. Every service and individual API action needs its own policy; never infer that access to the UI automatically proves every backend call is protected.
 
-### 1.2. Các dạng bypass
+### 1.2. Bypass patterns
 
-| Dạng bypass | Ví dụ | Nguyên nhân thường gặp |
+| Bypass pattern | Example | Common cause |
 |---|---|---|
-| Missing authentication | API quản trị nhận request không token | Middleware thiếu hoặc route bị mount ngoài nhóm bảo vệ |
-| Missing authorization | User đã đăng nhập gọi được admin action | Chỉ kiểm tra authenticated, không kiểm tra permission |
-| Alternate route | API cũ hoặc host phụ bỏ qua policy | Inventory không đầy đủ |
-| Gateway bypass | Truy cập trực tiếp backend | Backend tin gateway nhưng network vẫn cho truy cập |
-| Header trust | Client tự gửi header xác nhận admin | Tin forwarded identity không có nguồn xác thực |
-| Network trust | Bất kỳ host nội bộ nào cũng được xem là admin | Dựa vào vị trí mạng thay identity |
-| Session bypass | Token cũ hoặc session yếu vẫn thực hiện thao tác nhạy cảm | Không step-up hoặc revoke đúng |
-| Support impersonation | Nhân viên support truy cập tài khoản mà không có approval | Quyền impersonation rộng và audit thiếu |
-| Emergency access abuse | Tài khoản khẩn cấp tồn tại lâu dài | Break-glass không có expiry và review |
-| Control-plane exposure | Admin port hoặc management API public | Network boundary hoặc firewall sai |
-| Configuration bypass | Feature flag tắt kiểm tra quyền | Cấu hình thay đổi không có policy guard |
+| Missing authentication | Admin API accepts tokenless requests | Missing middleware or route mounted outside protected group |
+| Missing authorization | Logged-in user invokes admin action | Checks authenticated state only, omits permission check |
+| Alternate route | Legacy API or secondary host skips policy | Incomplete inventory |
+| Gateway bypass | Direct access to backend | Backend trusts gateway while network permits direct access |
+| Header trust | Client sends self-asserted admin headers | Trusts forwarded identity without authenticated origin |
+| Network trust | Any internal host treated as admin | Relies on network location instead of identity |
+| Session bypass | Stale token or weak session executes sensitive action | Missing step-up or improper revocation |
+| Support impersonation | Support staff accesses accounts without approval | Broad impersonation rights and missing audits |
+| Emergency access abuse | Emergency accounts persist indefinitely | Break-glass lacks expiry and review |
+| Control-plane exposure | Admin port or management API public | Misconfigured network boundary or firewall |
+| Configuration bypass | Feature flag disables permission checks | Config changes lack policy guards |
 
-### 1.3. Bypass có thể nằm ở nhiều lớp
+### 1.3. Bypasses can exist across multiple layers
 
 ~~~mermaid
 flowchart LR
@@ -99,72 +99,72 @@ flowchart LR
     L <-->|Events| S
 ~~~
 
-Nếu gateway yêu cầu MFA nhưng backend cho phép request trực tiếp dựa trên header do client gửi, policy ở gateway không còn là hàng rào đủ tin cậy. Tương tự, nếu UI ẩn một chức năng nhưng API không kiểm tra quyền, việc ẩn nút không ngăn được caller gọi API.
+If a gateway enforces MFA while the backend accepts direct requests trusting client-sent headers, the gateway policy is no longer a reliable barrier. Likewise, if the UI hides a function while the API fails to check permissions, hiding the button does not stop callers from calling the API.
 
-## 2. Xác định chức năng và principal quản trị
+## 2. Identifying administrative functions and principals
 
-Bắt đầu bằng việc xác định hành động nào được xem là administrative. Phân loại theo tác động và phạm vi quyền thay vì chỉ dựa trên tên route hoặc role label.
+Begin by identifying which actions count as administrative. Classify by impact and privilege scope rather than relying solely on route names or role labels.
 
-### 2.1. Nhóm hành động
+### 2.1. Action categories
 
-| Nhóm | Ví dụ | Mức nhạy cảm cần xem xét |
+| Category | Examples | Sensitivity considerations |
 |---|---|---|
-| Identity administration | Tạo user, reset MFA, gán role | Có thể chiếm hoặc mở rộng tài khoản |
-| Tenant administration | Đổi owner, cấu hình tenant, export dữ liệu | Có thể vượt ranh giới tenant |
-| Security configuration | Thay policy, allowlist, auth setting | Có thể vô hiệu hóa kiểm soát |
-| Data administration | Query, export, restore, delete | Có thể đọc hoặc phá dữ liệu lớn |
-| Infrastructure administration | Quản lý host, network, cluster | Có thể kiểm soát workload |
-| Release administration | Deploy, rollback, sign, publish | Có thể đưa code vào production |
-| Financial administration | Refund, payout, billing adjustment | Có thể gây tổn thất tài chính |
-| Support operations | Impersonate, unlock, recover | Có thể truy cập dữ liệu user |
-| Observability administration | Log search, trace, profiler | Có thể lộ secret hoặc dữ liệu cá nhân |
+| Identity administration | Create user, reset MFA, assign roles | Can hijack or expand accounts |
+| Tenant administration | Change owner, configure tenant, export data | Can cross tenant boundaries |
+| Security configuration | Modify policies, allowlists, auth settings | Can disable security controls |
+| Data administration | Query, export, restore, delete | Can read or destroy data at scale |
+| Infrastructure administration | Manage hosts, networks, clusters | Can control workloads |
+| Release administration | Deploy, roll back, sign, publish | Can push code into production |
+| Financial administration | Refund, payout, billing adjustments | Can cause financial loss |
+| Support operations | Impersonate, unlock, recover | Can access user data |
+| Observability administration | Log search, tracing, profilers | Can expose secrets or personal data |
 
-### 2.2. Principal và quyền
+### 2.2. Principals and permissions
 
-Các principal có thể bao gồm:
+Principals can include:
 
 - Human administrator.
-- Operator hoặc site reliability engineer.
+- Operator or site reliability engineer.
 - Security responder.
 - Support agent.
 - Tenant administrator.
 - Workload/service identity.
 - CI/CD deployment identity.
-- Cloud role hoặc federated principal.
+- Cloud role or federated principal.
 - Emergency/break-glass identity.
-- Automation bot hoặc scheduled job.
+- Automation bot or scheduled job.
 
-Mỗi principal cần có owner, purpose, authentication method, permission scope, environment, expiry hoặc review cycle. Không gộp mọi loại principal vào một nhóm admin chung. Support agent có thể cần xem trạng thái ticket nhưng không cần export dữ liệu toàn tenant; deployment identity có thể cần cập nhật một service nhưng không cần thay IAM policy.
+Each principal requires an owner, purpose, authentication method, permission scope, environment, and expiration or review cycle. Avoid lumping all principal types into one generic admin group. A support agent may need to view ticket status without needing to export all tenant data; a deployment identity may need to update one service without altering IAM policies.
 
-### 2.3. Role không phải policy đầy đủ
+### 2.3. Roles are not complete policies
 
-Role-based access control (RBAC) có thể giúp quản lý quyền theo nhóm, nhưng role label không đủ để quyết định mọi hành động. Cần xét:
+Role-based access control (RBAC) helps manage permissions by group, yet a bare role label is insufficient for every action. Evaluate:
 
 - Action: read, create, update, delete, approve, deploy.
 - Resource: user, tenant, project, cluster, secret.
-- Scope: một object, một tenant, một region hay toàn tổ chức.
+- Scope: single object, single tenant, region, or organization-wide.
 - Context: environment, device posture, network, time, ticket.
 - Relationship: ownership, delegated administration, approval.
-- State: action có đang trong trạng thái cho phép hay không.
+- State: whether the action is currently permitted.
 
-Một user có role admin ở tenant A không tự động có quyền admin tenant B hoặc toàn hệ thống.
+A user holding an admin role in tenant A does not automatically hold admin rights in tenant B or across the entire system.
 
 ## 3. Administrative route inventory
 
-Inventory phải bao gồm đường đi thực tế của request, không chỉ route được khai báo trong một repository.
+The inventory must capture the actual request paths, not solely routes declared in a single repository.
 
-### 3.1. Trường dữ liệu cần ghi
+### 3.1. Data fields to record
 
-| Nhóm | Trường |
+| Group | Fields |
 |---|---|
 | Route | ID, host, path, method, version |
-| Function | Hành động quản trị và business impact |
+| Function | Administrative action and business impact |
 | Entry point | UI, API, gateway, ingress, CLI, provider API |
 | Backend | Service, port, protocol, direct reachability |
 | Identity | Principal type, issuer, audience, auth method |
 | Authorization | Role, permission, scope, resource policy |
 | Step-up | MFA, re-authentication, approval requirement |
-| Network | Allowed source, private endpoint, service mesh |
+| Network | Allowed sources, private endpoints, service mesh |
 | Credential | Token type, secret reference, lifetime |
 | Session | Idle timeout, absolute timeout, revocation |
 | Audit | Event type, actor, target, outcome, correlation ID |
@@ -172,62 +172,62 @@ Inventory phải bao gồm đường đi thực tế của request, không chỉ
 | Lifecycle | Active, deprecated, emergency, last review |
 | Test | Anonymous test, low-privilege test, bypass test |
 
-Không lưu mật khẩu, token, private key hoặc session cookie trong inventory. Dùng reference tới secret manager hoặc principal identifier.
+Never store passwords, tokens, private keys, or session cookies in the inventory. Use references to secret managers or principal identifiers.
 
-### 3.2. Thu thập từ nhiều nguồn
+### 3.2. Collecting from multiple sources
 
-Đối chiếu:
+Cross-reference:
 
-- Application router và controller.
-- OpenAPI/GraphQL schema.
-- API gateway, ingress và reverse proxy configuration.
-- Cloud IAM policy và provider control-plane API.
-- Kubernetes RBAC, RoleBinding, ClusterRoleBinding và admission policy.
+- Application routers and controllers.
+- OpenAPI/GraphQL schemas.
+- API gateway, ingress, and reverse proxy configurations.
+- Cloud IAM policies and provider control-plane APIs.
+- Kubernetes RBAC, `RoleBinding`, `ClusterRoleBinding`, and admission policies.
 - Admin UI network calls.
-- CLI command và automation workflow.
-- Support portal và impersonation flow.
-- CI/CD workflow, deployment job và runner identity.
-- Firewall, security group, private endpoint và service mesh.
-- Runtime access log và network flow log.
+- CLI commands and automation workflows.
+- Support portals and impersonation flows.
+- CI/CD workflows, deployment jobs, and runner identities.
+- Firewalls, security groups, private endpoints, and service meshes.
+- Runtime access logs and network flow logs.
 
-Static route inventory có thể bỏ sót route được tạo động, plugin endpoint, cloud API hoặc endpoint do framework tự cung cấp. Runtime evidence giúp phát hiện đường truy cập chưa được ghi trong source manifest.
+Static route inventories can miss dynamically registered routes, plugin endpoints, cloud APIs, or framework-provided endpoints. Runtime evidence helps uncover access paths missing from source manifests.
 
 ### 3.3. Access matrix
 
-Ma trận mẫu:
+Sample matrix:
 
-| Hành động | Anonymous | User thường | Support | Tenant admin | Platform admin |
+| Action | Anonymous | Regular user | Support | Tenant admin | Platform admin |
 |---|---:|---:|---:|---:|---:|
-| Đọc nội dung public | Allow | Allow | Allow | Allow | Allow |
-| Đọc hồ sơ của chính mình | Deny | Own | Theo ticket | Theo tenant | Theo policy |
-| Đọc hồ sơ tenant khác | Deny | Deny | Có approval, giới hạn | Deny | Có kiểm soát |
-| Gán role platform admin | Deny | Deny | Deny | Deny | Approval riêng |
-| Xem secret production | Deny | Deny | Deny | Deny | JIT, audited |
-| Deploy service | Deny | Deny | Deny | Theo scope | Deployment permission |
-| Dùng break-glass | Deny | Deny | Deny | Deny | Điều kiện khẩn cấp |
+| Read public content | Allow | Allow | Allow | Allow | Allow |
+| Read own profile | Deny | Own | Per ticket | Per tenant | Per policy |
+| Read another tenant's profile | Deny | Deny | Approved, limited | Deny | Controlled |
+| Grant platform admin role | Deny | Deny | Deny | Deny | Separate approval |
+| View production secrets | Deny | Deny | Deny | Deny | JIT, audited |
+| Deploy service | Deny | Deny | Deny | Within scope | Deployment permission |
+| Use break-glass | Deny | Deny | Deny | Deny | Emergency conditions |
 
-Các giá trị trong bảng là ví dụ. Phải xác định quyền theo nhiệm vụ thực tế, resource scope và approval workflow. Không nên cấp quyền rộng chỉ vì một nhóm cần xử lý một số ticket hiếm gặp.
+Values in the table are illustrative. Permissions must be defined by actual duties, resource scopes, and approval workflows. Avoid granting broad standing rights merely because one team occasionally handles rare tickets.
 
-## 4. Default-deny và policy enforcement
+## 4. Default-deny and policy enforcement
 
-Administrative access nên mặc định bị từ chối nếu không có policy cho phép rõ ràng. Policy phải được áp dụng tại nơi thực thi hành động, kể cả khi đã có gateway hoặc UI enforcement.
+Administrative access should default to deny unless explicitly allowed by policy. Policies must be enforced where actions execute, even when gateway or UI enforcement already exists.
 
-### 4.1. Nguyên tắc
+### 4.1. Principles
 
-- Mỗi admin action có permission cụ thể.
-- Không có policy hoặc policy lookup lỗi thì từ chối.
-- Không dùng role name từ request body để quyết định quyền.
-- Không tin thông tin identity do client tự gửi.
-- Backend tự xác minh identity hoặc xác minh assertion được ký từ issuer tin cậy.
-- Tách permission đọc, sửa, xóa, approve và deploy.
-- Kiểm tra tenant/resource scope tại thời điểm thực thi.
-- Thay đổi quyền đặc quyền cần audit và review.
-- Không để feature flag thông thường tắt authorization.
-- Policy change phải được version hóa và kiểm thử.
+- Every admin action has a granular permission.
+- Missing policies or policy lookup failures result in denial.
+- Never use role names from the request body to decide permissions.
+- Never trust client-sent identity claims.
+- Backends independently verify identities or verify signed assertions from trusted issuers.
+- Separate read, modify, delete, approve, and deploy permissions.
+- Verify tenant/resource scope at execution time.
+- Privileged permission changes require auditing and review.
+- Never allow ordinary feature flags to disable authorization.
+- Policy changes must be versioned and tested.
 
-### 4.2. Kiểm tra tại handler/service layer
+### 4.2. Checking at the handler/service layer
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 function updateAdminSetting(request):
@@ -250,520 +250,520 @@ function updateAdminSetting(request):
     applyChange(request.body)
 ~~~
 
-Đây là logic tham chiếu, không phải code dùng trực tiếp. Hàm verifyIdentity phải kiểm tra chữ ký, issuer, audience, expiry và các ràng buộc liên quan. Policy phải được thực thi phía server và không phụ thuộc trạng thái nút hoặc menu trên giao diện.
+This is reference logic, not production-ready code. `verifyIdentity` must verify signature, issuer, audience, expiry, and relevant constraints. Policies must execute server-side and never depend on UI button or menu state.
 
 ### 4.3. Separation of duties
 
-Một số hành động cần người tạo và người phê duyệt khác nhau, ví dụ:
+Certain actions require separate creators and approvers, for example:
 
-- Tạo và phê duyệt quyền platform administrator.
-- Tạo secret và phê duyệt việc đưa secret vào production.
-- Đề xuất và thực hiện thay đổi IAM policy.
-- Tạo release và phê duyệt production deployment.
-- Yêu cầu export dữ liệu lớn và chấp thuận export.
-- Kích hoạt break-glass và review phiên truy cập.
+- Creating and approving platform administrator privileges.
+- Creating secrets and approving their promotion into production.
+- Proposing and executing IAM policy changes.
+- Creating releases and approving production deployments.
+- Requesting large data exports and approving those exports.
+- Activating break-glass and reviewing the access session.
 
-Không để cùng một principal tự tạo, tự phê duyệt và tự xóa dấu vết của hành động nhạy cảm.
+Never permit the same principal to create, self-approve, and erase trails of sensitive actions.
 
-## 5. Bypass qua gateway, reverse proxy và backend
+## 5. Bypasses via gateways, reverse proxies, and backends
 
-Một gateway có thể xác thực user, áp dụng MFA hoặc kiểm tra role trước khi chuyển request. Tuy nhiên, nếu backend có đường truy cập khác, attacker có thể bỏ qua gateway.
+A gateway may authenticate users, enforce MFA, or check roles before forwarding requests. However, if the backend exposes another access path, attackers can bypass the gateway.
 
 ### 5.1. Direct backend access
 
-Kiểm tra:
+Check:
 
-- Backend có public IP hoặc public load balancer không.
-- Service port có thể truy cập từ subnet không cần thiết không.
-- Kubernetes NodePort, LoadBalancer hoặc ingress phụ có mở không.
-- Internal DNS có thể resolve từ mạng ngoài không.
-- Alternate hostname hoặc legacy listener có cùng handler không.
-- Admin service có bind trên mọi interface không.
-- Firewall/security group có allow source quá rộng không.
-- Service mesh có policy xác thực workload identity không.
+- Does the backend have a public IP or public load balancer?
+- Are service ports reachable from unnecessary subnets?
+- Are secondary Kubernetes NodePorts, LoadBalancers, or ingresses exposed?
+- Does internal DNS resolve from external networks?
+- Do alternate hostnames or legacy listeners share the same handlers?
+- Does the admin service bind on all interfaces?
+- Do firewalls/security groups allow overly broad sources?
+- Does the service mesh enforce workload identity authentication policies?
 
-Backend cần xác minh identity và authorization độc lập theo threat model. Nếu gateway phát hành assertion cho backend, backend chỉ chấp nhận assertion được ký bởi issuer đã cấu hình, kiểm tra audience/service target, expiry và chống replay. Không chấp nhận một header tên như X-Admin-User chỉ vì request đến từ một địa chỉ IP được cho là nội bộ.
+Backends must verify identity and authorization independently per threat model. If the gateway issues assertions to the backend, the backend accepts only assertions signed by a configured issuer, checking audience/service target, expiry, and replay protection. Never accept a header like `X-Admin-User` merely because the request arrives from a supposedly internal IP address.
 
-### 5.2. Gateway policy mismatch
+### 5.2. Gateway policy mismatches
 
-Một route có thể được bảo vệ ở gateway nhưng không được bảo vệ ở backend do:
+A route can be protected at the gateway yet unprotected at the backend due to:
 
-- Path rewrite trước hoặc sau khi policy được đánh giá.
-- Method override.
-- Route wildcard hoặc alias.
-- Khác biệt trailing slash, percent-encoding hoặc case.
-- Host-based routing không đồng nhất.
-- Một gateway instance có cấu hình cũ.
-- Header identity bị giữ nguyên từ client.
-- Backend chấp nhận request không có gateway signature.
+- Path rewrites occurring before or after policy evaluation.
+- Method overrides.
+- Route wildcards or aliases.
+- Differences in trailing slashes, percent-encoding, or casing.
+- Inconsistent host-based routing.
+- A gateway instance running stale configuration.
+- Client identity headers left intact.
+- Backends accepting requests lacking gateway signatures.
 
-Kiểm tra request path ở từng lớp và xác định canonical route/method mà application thực sự xử lý.
+Inspect request paths at each layer and verify the canonical route/method the application actually processes.
 
-### 5.3. Internal network không đồng nghĩa trusted
+### 5.3. Internal network does not equate to trusted
 
-Một máy trong corporate network, VPN hoặc cluster có thể bị compromise. Network location chỉ nên là một tín hiệu context, không thay thế identity, authorization và workload authentication. Dùng segmentation, mTLS hoặc workload identity, egress controls và policy theo service.
+A machine on the corporate network, VPN, or cluster can be compromised. Network location should be only a contextual signal, never a replacement for identity, authorization, and workload authentication. Apply segmentation, mTLS or workload identity, egress controls, and per-service policies.
 
-## 6. Bypass qua trusted header và identity propagation
+## 6. Bypasses via trusted headers and identity propagation
 
-Một số hệ thống dùng reverse proxy để xác thực rồi truyền identity tới backend bằng header. Thiết kế này chỉ an toàn nếu backend chỉ nhận traffic từ proxy tin cậy và header được proxy ghi đè.
+Some systems authenticate at a reverse proxy and propagate identity to backends via headers. This design is safe only if the backend accepts traffic solely from trusted proxies and headers are overwritten by the proxy.
 
-### 6.1. Rủi ro header spoofing
+### 6.1. Header spoofing risks
 
-Các header nhạy cảm có thể gồm:
+Sensitive headers can include:
 
-- X-Authenticated-User.
-- X-User-Id.
-- X-Role hoặc X-Admin.
-- X-Forwarded-User.
-- X-Remote-User.
-- X-Original-URL.
-- X-Forwarded-For và X-Forwarded-Host.
+- `X-Authenticated-User`.
+- `X-User-Id`.
+- `X-Role` or `X-Admin`.
+- `X-Forwarded-User`.
+- `X-Remote-User`.
+- `X-Original-URL`.
+- `X-Forwarded-For` and `X-Forwarded-Host`.
 
-Nếu client có thể gửi header này và backend tin giá trị đó, caller có thể tự nhận là admin hoặc thay đổi context được dùng trong authorization.
+If clients can supply these headers and the backend trusts their values, callers can claim admin status or alter context used in authorization.
 
-### 6.2. Kiểm soát
+### 6.2. Controls
 
-- Proxy phải xóa header identity do client gửi trước khi ghi header đã xác minh.
-- Backend chỉ chấp nhận traffic từ proxy/service identity được xác thực.
-- Dùng signed assertion hoặc token có audience dành riêng cho backend khi phù hợp.
-- Xác minh issuer, signature, audience, expiry và key rotation.
-- Không dùng source IP đơn lẻ làm bằng chứng identity.
-- Tách header dùng cho logging khỏi claim dùng cho authorization.
-- Không cho client chọn user ID hoặc role trong header để thay principal.
-- Kiểm tra mọi đường truy cập backend ngoài proxy.
+- Proxies must strip client-sent identity headers before writing verified headers.
+- Backends accept traffic only from authenticated proxy/service identities.
+- Use signed assertions or backend-audience tokens where appropriate.
+- Verify issuer, signature, audience, expiry, and key rotation.
+- Never use source IP alone as proof of identity.
+- Separate headers used for logging from claims used for authorization.
+- Never allow clients to select user IDs or roles in headers to override principals.
+- Inspect every backend access path outside the proxy.
 
-### 6.3. Forwarded header và trusted proxy chain
+### 6.3. Forwarded headers and trusted proxy chains
 
-Chỉ tin số hop và proxy đã cấu hình. Nếu ứng dụng chọn phần tử đầu tiên của X-Forwarded-For mà không xác định proxy chain, client có thể giả source IP. Không dùng forwarded IP để cấp quyền admin. Có thể dùng nó cho rate limit hoặc điều tra khi nguồn header được xác minh đúng.
+Trust only configured hop counts and proxies. If an application picks the first element of `X-Forwarded-For` without validating the proxy chain, clients can spoof source IPs. Never use forwarded IPs to grant admin rights. They may inform rate limiting or investigation once header provenance is properly verified.
 
-## 7. Alternate host, path, port và protocol
+## 7. Alternate hosts, paths, ports, and protocols
 
-Administrative bypass thường xuất hiện ở entry point ít được biết đến hơn.
+Administrative bypasses frequently emerge on lesser-known entry points.
 
-Các biến thể cần inventory:
+Variants to inventory:
 
-- admin.example.test và api.example.test.
-- Host cũ còn trỏ tới backend.
-- HTTP listener bên cạnh HTTPS.
-- Port management hoặc debug.
-- Internal DNS name.
-- Service IP, node IP hoặc pod port.
-- API version cũ.
-- Path alias hoặc rewrite.
-- GraphQL endpoint dùng chung.
-- RPC/gRPC management method.
-- WebSocket hoặc streaming admin channel.
-- CLI/automation endpoint.
-- Provider-specific management API.
+- `admin.example.test` and `api.example.test`.
+- Legacy hosts still pointing to the backend.
+- HTTP listeners alongside HTTPS.
+- Management or debug ports.
+- Internal DNS names.
+- Service IPs, node IPs, or pod ports.
+- Legacy API versions.
+- Path aliases or rewrites.
+- Shared GraphQL endpoints.
+- RPC/gRPC management methods.
+- WebSocket or streaming admin channels.
+- CLI/automation endpoints.
+- Provider-specific management APIs.
 
-### 7.1. Host header và virtual host
+### 7.1. Host headers and virtual hosts
 
-Không cho Host header tùy ý chọn virtual host hoặc tenant context. Chỉ chấp nhận host được cấu hình; xử lý redirect canonical rõ ràng. Kiểm tra reverse proxy và application không diễn giải host khác nhau. Không dùng hostname không công khai như bằng chứng xác thực.
+Do not allow arbitrary `Host` headers to select virtual hosts or tenant contexts. Accept only configured hosts; handle canonical redirects cleanly. Verify reverse proxies and applications do not interpret hosts differently. Never treat an unlisted hostname as authentication evidence.
 
-### 7.2. HTTP và TLS
+### 7.2. HTTP and TLS
 
-Management endpoint cần TLS và cấu hình certificate phù hợp. Không để HTTP nội bộ không xác thực chỉ vì traffic nằm trong subnet riêng. Nếu dùng mTLS, quản lý certificate issuance, identity mapping, expiry, rotation và revocation.
+Management endpoints require TLS and proper certificate configuration. Never leave internal HTTP unauthenticated simply because traffic traverses a private subnet. When using mTLS, govern certificate issuance, identity mapping, expiry, rotation, and revocation.
 
 ### 7.3. Path normalization
 
-Test slash kép, encoded separator, dot segment, case sensitivity, Unicode normalization và rewrite. Các lớp phải thống nhất cách chuẩn hóa và không được áp policy trên một path nhưng dispatch tới handler khác.
+Test double slashes, encoded separators, dot segments, case sensitivity, Unicode normalization, and rewrites. Layers must agree on normalization and never evaluate policy on one path while dispatching to another handler.
 
-## 8. Admin UI, API và frontend-only restriction
+## 8. Admin UI, APIs, and frontend-only restrictions
 
-Ẩn menu, nút hoặc route trên frontend chỉ cải thiện trải nghiệm. Nó không phải access control.
+Hiding menus, buttons, or routes in the frontend improves UX only. It is not access control.
 
-### 8.1. Frontend không phải enforcement point
+### 8.1. Frontend is not an enforcement point
 
-Không dựa vào:
+Do not rely on:
 
-- Menu chỉ hiện với role admin.
-- Nút disabled trong browser.
-- JavaScript kiểm tra role trước khi gửi request.
-- Route guard phía client.
-- URL khó đoán.
-- Hidden field hoặc local storage flag.
-- Feature flag chỉ được kiểm tra ở UI.
+- Menus displayed only to admin roles.
+- Disabled buttons in the browser.
+- JavaScript checking roles before sending requests.
+- Client-side route guards.
+- Hard-to-guess URLs.
+- Hidden fields or local storage flags.
+- Feature flags checked only in the UI.
 
-Attacker có thể gọi API trực tiếp hoặc thay đổi client state. Mọi thao tác phải được kiểm tra ở server.
+Attackers can call APIs directly or alter client state. Every operation must be verified on the server.
 
-### 8.2. Admin API
+### 8.2. Admin APIs
 
-Mỗi API action cần permission riêng. Không dùng một quyền admin chung cho toàn bộ endpoint nếu các hành động có tác động khác nhau. Đặc biệt, các thao tác đọc dữ liệu nhạy cảm, thay đổi role, export, delete, deploy và quản lý credential cần được phân quyền riêng.
+Each API action needs a distinct permission. Do not use one blanket admin permission across all endpoints when actions differ in impact. In particular, reading sensitive data, modifying roles, exporting, deleting, deploying, and managing credentials must be separately authorized.
 
-### 8.3. GraphQL và RPC
+### 8.3. GraphQL and RPC
 
-Với GraphQL, bảo vệ từng resolver/mutation và object, không chỉ endpoint /graphql. Với gRPC/RPC, áp dụng policy theo service/method và xác minh metadata identity. Một endpoint chung có thể chứa cả thao tác public lẫn admin; kiểm tra route-level đơn thuần không đủ.
+For GraphQL, protect individual resolvers/mutations and objects, not merely `/graphql`. For gRPC/RPC, enforce policy per service/method and verify identity metadata. A single shared endpoint may expose both public and admin operations; route-level checks alone are insufficient.
 
-## 9. Privileged session và step-up authentication
+## 9. Privileged sessions and step-up authentication
 
-Admin session có thể tồn tại lâu hoặc được dùng cho nhiều hành động. Cần kiểm soát vòng đời session và yêu cầu xác thực mạnh hơn khi thực hiện hành động nhạy cảm.
+Admin sessions may persist for long durations or perform diverse actions. Manage session lifecycles and require stronger authentication for sensitive actions.
 
-### 9.1. MFA và step-up
+### 9.1. MFA and step-up
 
-Yêu cầu MFA hoặc re-authentication theo risk và mức ảnh hưởng, ví dụ:
+Require MFA or re-authentication proportionate to risk and impact, such as:
 
-- Thay đổi MFA, email hoặc phương thức recovery.
-- Gán role admin hoặc tạo service principal.
-- Đọc/export dữ liệu nhạy cảm quy mô lớn.
-- Thay đổi security policy hoặc identity provider.
-- Xem hoặc rotate production secret.
-- Thực hiện payout, refund hoặc thay đổi billing quan trọng.
-- Deploy hoặc rollback production.
-- Kích hoạt break-glass.
+- Modifying MFA, email, or recovery methods.
+- Assigning admin roles or creating service principals.
+- Reading/exporting sensitive data at scale.
+- Altering security policies or identity providers.
+- Viewing or rotating production secrets.
+- Issuing payouts, refunds, or major billing adjustments.
+- Deploying or rolling back production.
+- Activating break-glass.
 
-Step-up cần gắn với hành động cụ thể, có thời hạn ngắn và được ghi audit. Không xem việc đã đăng nhập từ đầu phiên là đủ cho mọi hành động đặc quyền.
+Step-up must bind to the specific action, carry a short lifetime, and be audited. Do not treat initial login authentication as sufficient for all subsequent privileged actions.
 
 ### 9.2. Session controls
 
-- Idle timeout và absolute lifetime.
-- Re-authentication cho hành động rủi ro cao.
-- Token audience và scope giới hạn.
-- Secure, HttpOnly, SameSite cookie phù hợp.
-- Session revocation khi role thay đổi hoặc thiết bị bị mất.
-- Không dùng chung session admin giữa nhiều người.
-- Kiểm soát concurrent session.
-- Gắn session với principal, device và authentication strength.
-- Không ghi session token vào log hoặc URL.
+- Idle timeouts and absolute lifetimes.
+- Re-authentication for high-risk actions.
+- Constrained token audiences and scopes.
+- Appropriate `Secure`, `HttpOnly`, and `SameSite` cookies.
+- Session revocation upon role changes or device loss.
+- No sharing of admin sessions among multiple individuals.
+- Concurrency controls on sessions.
+- Bind sessions to principal, device, and authentication strength.
+- Never write session tokens into logs or URLs.
 
-### 9.3. Device và context
+### 9.3. Device and context
 
-Có thể yêu cầu thiết bị được quản lý, posture phù hợp, VPN hoặc trusted access proxy cho một số hành động. Các tín hiệu này bổ sung cho identity và authorization. Nếu device posture service không khả dụng, quyết định fail-safe phải được xác định trước; không tự động hạ quyền mà không audit.
+Managed devices, compliant posture, VPN, or trusted access proxies may be mandated for certain actions. These signals supplement identity and authorization. If a device posture service is unavailable, fail-safe behavior must be predefined; never silently downgrade requirements without auditing.
 
-## 10. Privileged Access Management và just-in-time access
+## 10. Privileged Access Management and just-in-time access
 
-Privileged Access Management (PAM) giúp kiểm soát việc cấp, sử dụng và thu hồi quyền cao. Just-in-time (JIT) access cấp quyền trong khoảng thời gian cần thiết thay vì duy trì quyền thường trực.
+Privileged Access Management (PAM) governs granting, using, and revoking elevated privileges. Just-in-time (JIT) access provides privileges strictly for the required duration rather than maintaining standing privileges.
 
 ### 10.1. JIT workflow
 
-1. Người dùng yêu cầu quyền với resource và action cụ thể.
-2. Hệ thống kiểm tra identity, role nền và điều kiện truy cập.
-3. Người phê duyệt xem lý do, scope và thời lượng.
-4. Policy engine cấp quyền ngắn hạn.
-5. Session được ghi audit và theo dõi.
-6. Quyền tự hết hạn hoặc bị thu hồi khi công việc kết thúc.
-7. Review sau truy cập nếu hành động có rủi ro cao.
+1. User requests permissions for a specific resource and action.
+2. System verifies identity, baseline role, and access conditions.
+3. Approver reviews justification, scope, and duration.
+4. Policy engine grants short-lived permissions.
+5. Session is audited and monitored.
+6. Permissions expire automatically or are revoked when work finishes.
+7. Post-access review if the action carries high risk.
 
-### 10.2. Giới hạn JIT
+### 10.2. Bounding JIT
 
-- Scope theo resource, action, tenant và environment.
-- Expiry ngắn, có thể gia hạn qua approval.
-- Không cấp quyền rộng hơn ticket hoặc change request.
-- Revoke khi user rời nhóm hoặc incident kết thúc.
-- Không cho requester tự approve quyền của chính mình.
-- Ghi lý do và reference tới ticket/change.
-- Theo dõi quyền thực tế đã sử dụng.
+- Scope by resource, action, tenant, and environment.
+- Short expiration, renewable only via approval.
+- Never grant broader permissions than the ticket or change request requires.
+- Revoke when the user leaves the team or the incident closes.
+- Prevent requesters from self-approving their own permissions.
+- Record rationale and ticket/change reference.
+- Monitor actual permissions exercised.
 
-### 10.3. Privileged workstation và session broker
+### 10.3. Privileged workstations and session brokers
 
-Với quyền quản trị hạ tầng, có thể dùng privileged access workstation, bastion hoặc session broker. Kiểm soát cần gồm identity, device posture, MFA, session recording phù hợp, command policy, egress restriction và audit. Bastion chỉ là điểm kiểm soát bổ sung; không biến mọi kết nối từ bastion thành đáng tin mà bỏ qua authorization ở target.
+For infrastructure administration, use privileged access workstations, bastions, or session brokers. Controls should include identity, device posture, MFA, appropriate session recording, command policies, egress restrictions, and auditing. Bastions are supplemental checkpoints; never trust all connections arriving from a bastion while skipping authorization on targets.
 
-## 11. Support impersonation và delegated administration
+## 11. Support impersonation and delegated administration
 
-Support staff đôi khi cần xem trải nghiệm của người dùng hoặc hỗ trợ tenant admin. Đây là chức năng nhạy cảm vì có thể cho phép truy cập dữ liệu dưới danh nghĩa người khác.
+Support staff occasionally need to view a user's experience or assist tenant admins. This capability is sensitive because it permits accessing data under another person's identity.
 
-### 11.1. Rủi ro
+### 11.1. Risks
 
-- Impersonation không cần ticket hoặc approval.
-- Support role có quyền đọc quá rộng.
-- Không có banner cho biết đang impersonate.
-- Session impersonation không hết hạn.
-- Có thể thực hiện giao dịch hoặc thay đổi credential.
-- Actor gốc không được ghi trong audit.
-- User bị impersonate không được thông báo khi policy yêu cầu.
-- Support có thể thay đổi quyền hoặc xóa dấu vết.
+- Impersonation without tickets or approvals.
+- Support roles with overly broad read rights.
+- No banner indicating active impersonation.
+- Impersonation sessions that never expire.
+- Ability to execute transactions or alter credentials.
+- Original actor omitted from audits.
+- Impersonated users not notified when policy requires it.
+- Support able to alter permissions or erase trails.
 
-### 11.2. Kiểm soát
+### 11.2. Controls
 
-- Yêu cầu ticket, purpose và approval phù hợp.
-- Giới hạn tenant, user, data field và thời lượng.
-- Ưu tiên read-only impersonation.
-- Chặn hành động nhạy cảm như thay password, MFA, payout hoặc gán role.
-- Hiển thị rõ trạng thái impersonation.
-- Ghi cả support principal và target principal.
-- Audit mọi read/write và export.
-- Có thể kết thúc session và revoke ngay.
-- Review mẫu và phát hiện hành vi bất thường.
-- Thông báo cho khách hàng theo chính sách và cam kết dịch vụ.
+- Require tickets, purpose, and appropriate approvals.
+- Restrict tenant, user, data fields, and duration.
+- Prefer read-only impersonation.
+- Block sensitive actions such as changing passwords, MFA, payouts, or assigning roles.
+- Clearly display impersonation status.
+- Record both support principal and target principal.
+- Audit all reads/writes and exports.
+- Ability to terminate sessions and revoke immediately.
+- Sample reviews and anomaly detection.
+- Notify customers per policy and service commitments.
 
 ### 11.3. Delegated administration
 
-Tenant admin có thể được phép quản lý user trong tenant của mình. Authorization phải ràng buộc tenant từ identity đã xác minh và resource relationship, không lấy tenant ID tùy ý từ request. Không để delegated admin dùng endpoint global hoặc sửa membership của tenant khác.
+Tenant admins may manage users within their own tenant. Authorization must bind the tenant from verified identity and resource relationships, never arbitrary tenant IDs from requests. Prevent delegated admins from calling global endpoints or altering memberships of other tenants.
 
-## 12. Break-glass và emergency access
+## 12. Break-glass and emergency access
 
-Break-glass là cơ chế dự phòng cho tình huống hệ thống xác thực hoặc quy trình thường ngày không khả dụng. Cơ chế này cần được thiết kế trước, diễn tập và audit.
+Break-glass is a fallback mechanism when primary authentication or routine workflows are unavailable. It must be pre-designed, rehearsed, and audited.
 
-### 12.1. Điều kiện thiết kế
+### 12.1. Design criteria
 
-- Chỉ dùng cho tình huống được định nghĩa.
-- Có owner và người phê duyệt hoặc cơ chế dual control.
-- Credential riêng, không dùng chung hằng ngày.
-- MFA hoặc hardware-backed factor nếu có thể.
-- Credential được lưu trong vault có kiểm soát.
-- Thời hạn ngắn và rotate sau khi dùng.
-- Alert tức thời khi kích hoạt.
-- Log gửi tới hệ thống audit độc lập.
-- Scope tối thiểu để khôi phục dịch vụ.
-- Review sau sự kiện và xác nhận thu hồi.
+- Restricted solely to defined scenarios.
+- Has an owner and approver or dual control mechanism.
+- Dedicated credentials, never shared daily.
+- MFA or hardware-backed factors where possible.
+- Credentials stored in a controlled vault.
+- Short lifetime and rotated after use.
+- Immediate alerts upon activation.
+- Logs shipped to an independent audit system.
+- Minimal scope needed for service recovery.
+- Post-incident review and confirmed revocation.
 
-### 12.2. Emergency identity
+### 12.2. Emergency identities
 
-Emergency identity không nên là một account admin thường trực được dùng thay cho SSO. Nếu cần credential offline, bảo quản theo quy trình kiểm soát vật lý, dual custody và kiểm tra định kỳ. Không đặt password trong wiki, source code, script hoặc file cấu hình.
+Emergency identities should not be standing admin accounts used in place of SSO. If offline credentials are needed, store under physical security controls, dual custody, and periodic checks. Never place passwords in wikis, source code, scripts, or config files.
 
-### 12.3. Khi identity provider bị lỗi
+### 12.3. When the identity provider fails
 
-Quy trình cần xác định:
+Procedures must define:
 
-- Điều kiện xác nhận outage.
-- Người có thẩm quyền kích hoạt.
-- Hệ thống và action được phép.
-- Cách xác minh người sử dụng emergency identity.
-- Cách ghi audit khi log trung tâm không khả dụng.
-- Cách đồng bộ evidence sau khi hệ thống phục hồi.
-- Cách rotate/revoke credential.
-- Điều kiện kết thúc break-glass.
+- Conditions confirming an outage.
+- Authorities permitted to activate.
+- Permitted systems and actions.
+- How emergency identity users are verified.
+- How audits are captured when central logging is unavailable.
+- How evidence is reconciled once systems recover.
+- How credentials are rotated/revoked.
+- Criteria for ending break-glass.
 
-Không biến outage tạm thời thành lý do mở admin API công khai hoặc tắt authorization toàn hệ thống.
+Never use temporary outages as grounds to expose admin APIs publicly or disable authorization system-wide.
 
-## 13. Cloud control plane và infrastructure administration
+## 13. Cloud control planes and infrastructure administration
 
-Cloud control plane có thể thay đổi identity, network, compute, storage, key management và logging. Bảo vệ application admin UI mà bỏ qua cloud IAM vẫn để lại đường quản trị quan trọng.
+Cloud control planes can alter identities, networks, compute, storage, key management, and logging. Protecting an application admin UI while neglecting cloud IAM still leaves critical administrative paths exposed.
 
 ### 13.1. Cloud IAM
 
-- Dùng role theo nhiệm vụ thay quyền owner/admin toàn account.
-- Hạn chế wildcard action và resource.
-- Dùng federation/SSO thay credential dài hạn khi phù hợp.
-- Bật MFA cho human privileged access.
-- Dùng workload identity cho automation.
-- Giới hạn cross-account/tenant trust.
-- Review trust policy và assume-role condition.
-- Ghi audit cho policy change và privilege escalation.
-- Dùng permission boundary hoặc guardrail phù hợp.
-- Tách quyền quản lý log/audit khỏi quyền quản trị workload.
+- Use duty-specific roles instead of account-wide owner/admin roles.
+- Restrict wildcard actions and resources.
+- Use federation/SSO instead of long-lived credentials where appropriate.
+- Enforce MFA for human privileged access.
+- Use workload identities for automation.
+- Restrict cross-account/tenant trusts.
+- Review trust policies and assume-role conditions.
+- Audit policy changes and privilege escalation.
+- Apply permission boundaries or appropriate guardrails.
+- Separate log/audit administration from workload administration.
 
-### 13.2. Cloud metadata và instance identity
+### 13.2. Cloud metadata and instance identities
 
-Không để application hoặc SDK có thể lấy credential đặc quyền không cần thiết từ metadata service. Dùng role riêng cho workload, giới hạn action/resource và bảo vệ metadata endpoint theo khuyến nghị nền tảng. Kiểm tra SSRF hoặc local access có thể lấy credential.
+Prevent applications or SDKs from fetching unneeded privileged credentials from metadata services. Use dedicated workload roles, restrict actions/resources, and harden metadata endpoints per platform guidance. Check for SSRF or local access capable of reading credentials.
 
-### 13.3. Control plane endpoint
+### 13.3. Control-plane endpoints
 
-Management API, console, database admin và cloud provider endpoint cần identity, scope và audit. Private endpoint giúp giới hạn network exposure nhưng không thay thế IAM. Không dùng IP allowlist làm kiểm soát duy nhất cho quyền quản trị.
+Management APIs, consoles, database admins, and cloud provider endpoints require identity, scope, and auditing. Private endpoints reduce network exposure without replacing IAM. Never use IP allowlists as the sole control for administrative privileges.
 
-## 14. Kubernetes và container administration
+## 14. Kubernetes and container administration
 
-Kubernetes API là control plane có thể tạo workload, mount secret, thay đổi RBAC và truy cập node. Quyền cluster-admin cần được cấp rất hạn chế.
+The Kubernetes API is a control plane capable of launching workloads, mounting secrets, altering RBAC, and accessing nodes. `cluster-admin` privileges must be tightly restricted.
 
-Rà soát:
+Review:
 
-- API server endpoint và network reachability.
-- Authentication mode và identity provider.
-- Role/ClusterRole và binding.
-- Service account token và automount.
-- Admission controller và policy.
-- Secrets access và namespace scope.
-- Node access, kubelet và debug endpoint.
-- Dashboard, metrics và management add-on.
-- CI/CD deploy identity.
-- Break-glass kubeconfig và certificate.
-- Audit policy và retention.
+- API server endpoints and network reachability.
+- Authentication modes and identity providers.
+- `Role`/`ClusterRole` definitions and bindings.
+- Service account tokens and automounting.
+- Admission controllers and policies.
+- Secrets access and namespace scope.
+- Node access, kubelet, and debug endpoints.
+- Dashboards, metrics, and management add-ons.
+- CI/CD deployment identities.
+- Break-glass kubeconfigs and certificates.
+- Audit policies and retention.
 
-Không cấp cluster-admin cho pipeline chỉ để deploy một workload. Dùng Role theo namespace, action và resource; giới hạn quyền tạo pod nếu điều đó có thể dẫn tới mount secret hoặc dùng service account mạnh hơn.
+Never grant `cluster-admin` to a pipeline merely to deploy one workload. Use namespace-scoped `Role`s by action and resource; restrict pod creation permissions if doing so enables mounting secrets or using stronger service accounts.
 
-## 15. Service account và automation identity
+## 15. Service accounts and automation identities
 
-Service account thường chạy lâu dài và không có người theo dõi trực tiếp. Một service identity có quyền admin rộng có thể trở thành đường bypass khó phát hiện.
+Service accounts are typically long-lived and operate without direct human oversight. A service identity with broad admin rights can become a hard-to-detect bypass path.
 
-### 15.1. Quy tắc
+### 15.1. Rules
 
-- Một identity cho một workload hoặc purpose khi có thể.
-- Không chia sẻ key giữa môi trường dev, staging và production.
-- Dùng short-lived token hoặc federation.
-- Giới hạn audience, scope, action và resource.
-- Rotate/revoke credential theo policy.
-- Ghi owner, consumer và expiry.
-- Không dùng human admin token trong CI.
-- Không để service identity tự cấp thêm quyền.
-- Theo dõi hành vi ngoài baseline.
-- Xóa identity khi workload ngừng hoạt động.
+- One identity per workload or purpose where feasible.
+- Never share keys across dev, staging, and production environments.
+- Use short-lived tokens or federation.
+- Restrict audience, scope, action, and resource.
+- Rotate/revoke credentials per policy.
+- Document owner, consumers, and expiry.
+- Never use human admin tokens in CI.
+- Prevent service identities from granting themselves additional privileges.
+- Monitor for off-baseline behavior.
+- Delete identities when workloads are decommissioned.
 
 ### 15.2. CI/CD privileged access
 
-Tách pipeline build, test, sign, publish và deploy. Job chạy code từ pull request không tin cậy không được truy cập signing key hoặc production deployment token. Dùng protected environment, approval, workload identity và artifact provenance.
+Separate build, test, sign, publish, and deploy pipelines. Jobs executing untrusted pull request code must not access signing keys or production deployment tokens. Use protected environments, approvals, workload identities, and artifact provenance.
 
-## 16. Credential, token và secret của admin
+## 16. Admin credentials, tokens, and secrets
 
-Credential quản trị có giá trị cao vì có thể mở rộng quyền. Cần quản lý vòng đời và tránh rò rỉ qua log, browser, CLI, shell history hoặc artifact.
+Administrative credentials carry high value because they can expand privileges. Manage lifecycles and prevent leakage via logs, browsers, CLIs, shell history, or artifacts.
 
-Kiểm soát:
+Controls:
 
-- Không hardcode admin password/API key.
-- Dùng secret manager hoặc PAM vault.
-- Token ngắn hạn và audience cụ thể.
-- Tách credential theo user, service, environment.
-- Không gửi secret qua query string.
-- Không lưu token trong local storage nếu có lựa chọn phù hợp hơn.
-- Redact Authorization header, cookie và command output.
-- Rotate khi có nghi ngờ compromise.
-- Revoke session và refresh token khi role bị thu hồi.
-- Theo dõi key creation, access và deletion.
-- Không cho phép token admin dùng như token ứng dụng thông thường.
+- Never hardcode admin passwords/API keys.
+- Use secret managers or PAM vaults.
+- Short-lived tokens with dedicated audiences.
+- Separate credentials by user, service, and environment.
+- Never pass secrets in query strings.
+- Avoid storing tokens in local storage when safer options exist.
+- Redact `Authorization` headers, cookies, and command outputs.
+- Rotate upon suspected compromise.
+- Revoke sessions and refresh tokens when roles are revoked.
+- Monitor key creation, access, and deletion.
+- Prevent admin tokens from acting as regular application tokens.
 
 ### 16.1. Credential discovery
 
-Kiểm tra source repository, build artifact, container image, CI variable, log, crash dump, backup và local configuration theo quy trình được phê duyệt. Khi phát hiện secret, coi nó là đã lộ cho tới khi xác minh được phạm vi; revoke/rotate theo incident process và tìm nơi credential đã được sử dụng.
+Inspect source repositories, build artifacts, container images, CI variables, logs, crash dumps, backups, and local configs under approved procedures. When a secret is found, treat it as exposed until scope is verified; revoke/rotate under incident processes and trace where the credential was used.
 
-## 17. Audit trail và detection
+## 17. Audit trails and detection
 
-Administrative action phải có audit event đủ để trả lời: ai thực hiện, dùng identity nào, hành động gì, trên resource nào, từ đâu, khi nào, theo approval nào và kết quả ra sao.
+Administrative actions require audit events answering: who acted, using which identity, what action, on which resource, from where, when, under which approval, and with what outcome.
 
 ### 17.1. Audit fields
 
-- Event ID và timestamp đồng bộ.
-- Actor principal và actor type.
-- Target resource và tenant.
-- Action và permission được đánh giá.
-- Authentication strength và step-up result.
-- Source entry point, device/session reference.
+- Event ID and synchronized timestamp.
+- Actor principal and actor type.
+- Target resource and tenant.
+- Action and evaluated permission.
+- Authentication strength and step-up result.
+- Source entry point and device/session reference.
 - Request/correlation ID.
 - Approval/ticket/change reference.
-- Before/after summary đã giảm nhạy cảm.
-- Outcome, error code và reason.
-- Service identity hoặc delegated actor nếu có.
+- Sensitivity-reduced before/after summary.
+- Outcome, error code, and reason.
+- Service identity or delegated actor, if applicable.
 
-Không ghi password, token, private key hoặc raw secret. Before/after record cần loại bỏ dữ liệu nhạy cảm không cần cho audit.
+Never log passwords, tokens, private keys, or raw secrets. Before/after records must strip sensitive data unnecessary for auditing.
 
-### 17.2. Audit độc lập
+### 17.2. Independent auditing
 
-Admin không nên có quyền sửa hoặc xóa audit trail của chính hành động mình thực hiện. Gửi log tới hệ thống tách biệt, có access control, retention và integrity protection. Cảnh báo khi log pipeline ngừng hoạt động hoặc có khoảng trống.
+Admins should not hold permissions to modify or delete audit trails of their own actions. Ship logs to a separate system with access controls, retention, and integrity protection. Alert when log pipelines stop or develop gaps.
 
 ### 17.3. Detection signals
 
-| Tín hiệu | Điều cần xác minh |
+| Signal | Condition to verify |
 |---|---|
-| Admin action từ anonymous principal | Có thể thiếu authentication |
-| User thường gọi admin API thành công | Authorization bypass |
-| Admin API được gọi từ host/port mới | Alternate entry point |
-| Trusted identity header từ client | Header spoofing |
-| Direct backend access ngoài gateway | Gateway bypass |
-| Role được nâng đột ngột | Privilege escalation hoặc workflow lỗi |
-| Break-glass được kích hoạt | Emergency access cần review |
-| Support impersonation ngoài ticket | Misuse hoặc approval gap |
-| Service account gọi action lạ | Credential compromise |
-| Audit event bị thiếu hoặc gián đoạn | Tampering hoặc logging failure |
-| Admin session kéo dài bất thường | Session control weakness |
-| Cloud IAM wildcard policy mới | Privilege expansion |
+| Admin action from anonymous principal | Possible missing authentication |
+| Regular user succeeds on admin API | Authorization bypass |
+| Admin API called from new host/port | Alternate entry point |
+| Client-sent trusted identity headers | Header spoofing |
+| Direct backend access outside gateway | Gateway bypass |
+| Sudden role elevation | Privilege escalation or workflow bug |
+| Break-glass activated | Emergency access requiring review |
+| Support impersonation without ticket | Misuse or approval gap |
+| Service account calls unusual action | Credential compromise |
+| Audit events missing or disrupted | Tampering or logging failure |
+| Unusually long admin session | Weak session controls |
+| New cloud IAM wildcard policy | Privilege expansion |
 
-## 18. Kiểm thử administrative bypass trong phạm vi được duyệt
+## 18. Testing administrative bypass within approved scope
 
-Kiểm thử phải dùng environment, test identities, target và action đã được phê duyệt. Ưu tiên kiểm tra policy bằng request vô hại và resource test; không thử thay đổi tài khoản, secret hoặc cấu hình production.
+Testing must use approved environments, test identities, targets, and actions. Prefer verifying policies with benign requests and test resources; never alter production accounts, secrets, or configurations.
 
 ### 18.1. Principal matrix
 
-Với mỗi admin route/action, kiểm tra:
+For each admin route/action, test:
 
 - Anonymous caller.
-- User thường đã đăng nhập.
-- Tenant admin ở tenant khác.
-- Support principal không có ticket/approval.
-- Service identity không đúng audience.
-- Token hết hạn hoặc bị revoke.
-- Token hợp lệ nhưng thiếu scope.
-- Admin principal không có step-up cho action yêu cầu.
-- Break-glass identity ngoài điều kiện kích hoạt.
+- Logged-in regular user.
+- Tenant admin from another tenant.
+- Support principal lacking ticket/approval.
+- Service identity with wrong audience.
+- Expired or revoked token.
+- Valid token lacking scope.
+- Admin principal lacking step-up for an action requiring it.
+- Break-glass identity outside activation conditions.
 
-Xác minh mỗi trường hợp bị từ chối hoặc chỉ được phép trong scope đã định.
+Verify each case is denied or allowed strictly within defined scope.
 
-### 18.2. Alternate entry point
+### 18.2. Alternate entry points
 
-Trong test environment, so sánh:
+In a test environment, compare:
 
-- Request qua gateway.
-- Request tới backend qua đường test được phép.
-- Hostname chính và alias.
-- API version mới và legacy.
-- HTTP method khác nhau.
-- Route rewrite và trailing slash.
-- Management port và internal listener.
-- Admin UI request và direct API call.
+- Requests through the gateway.
+- Requests to the backend via permitted test paths.
+- Primary hostnames and aliases.
+- New and legacy API versions.
+- Different HTTP methods.
+- Route rewrites and trailing slashes.
+- Management ports and internal listeners.
+- Admin UI requests vs. direct API calls.
 
-Không dò quét host hoặc port ngoài scope. Chỉ dùng danh sách entry point đã được cung cấp hoặc xác nhận.
+Do not scan out-of-scope hosts or ports. Use only the provided or confirmed list of entry points.
 
 ### 18.3. Header trust tests
 
-Gửi request test có header identity giả như X-User-Id hoặc X-Admin. Xác minh proxy xóa/ghi đè header và backend không coi giá trị client cung cấp là principal. Test cả đường direct backend nếu nằm trong scope.
+Send test requests carrying forged identity headers such as `X-User-Id` or `X-Admin`. Verify the proxy strips/overwrites headers and the backend does not treat client-supplied values as principals. Test direct backend paths as well if within scope.
 
-### 18.4. Session và step-up tests
+### 18.4. Session and step-up tests
 
-- Token hết hạn không thể thực hiện admin action.
-- Role bị thu hồi làm session/token không còn quyền theo policy.
-- Action nhạy cảm yêu cầu step-up đúng cách.
-- Step-up hết hiệu lực sau thời gian cấu hình.
-- Session logout/revoke chặn request tiếp theo.
-- Device hoặc context không đạt policy bị từ chối.
+- Expired tokens cannot execute admin actions.
+- Revoked roles strip session/token privileges per policy.
+- Sensitive actions properly require step-up.
+- Step-up expires after configured duration.
+- Session logout/revocation blocks subsequent requests.
+- Non-compliant devices or contexts are denied.
 
-### 18.5. Support và break-glass tests
+### 18.5. Support and break-glass tests
 
-Dùng test identity và ticket giả lập:
+Using test identities and synthetic tickets:
 
-- Impersonation cần approval.
-- Read-only mode không thể thay đổi dữ liệu.
-- Scope và expiry được thực thi.
-- Actor và target đều được ghi audit.
-- Break-glass tạo alert và yêu cầu review.
-- Credential được rotate/revoke sau bài diễn tập.
+- Impersonation requires approval.
+- Read-only mode cannot modify data.
+- Scope and expiry are enforced.
+- Both actor and target are audited.
+- Break-glass generates alerts and requires review.
+- Credentials are rotated/revoked after exercises.
 
 ### 18.6. Audit tests
 
-Xác minh success, denial, approval, role change, secret access và emergency access đều tạo audit event. Thử tình huống log sink unavailable trong môi trường test để kiểm tra hành vi fail-safe và khả năng phục hồi evidence.
+Verify successes, denials, approvals, role changes, secret access, and emergency access all emit audit events. Simulate an unavailable log sink in a test environment to verify fail-safe behavior and evidence recovery.
 
-### 18.7. Điều kiện dừng
+### 18.7. Stopping conditions
 
-Dừng kiểm thử nếu phát hiện truy cập được dữ liệu hoặc chức năng production ngoài scope, thay đổi quyền thật, tạo credential thật, deploy workload, xóa dữ liệu, hoặc làm gián đoạn control plane. Dừng khi test request tạo side effect ngoài dự kiến. Ghi route/action ID, principal test, source path, correlation ID và thời điểm; không lưu secret. Báo đầu mối theo Rules of Engagement.
+Stop testing if you gain access to out-of-scope production data or functions, modify real permissions, create real credentials, deploy workloads, delete data, or disrupt control planes. Stop immediately if test requests trigger unintended side effects. Record route/action ID, test principal, source path, correlation ID, and timestamp; do not store secrets. Report to the point of contact per Rules of Engagement.
 
-## 19. Ứng phó khi phát hiện administrative bypass
+## 19. Responding when an administrative bypass is discovered
 
-Khi xác nhận một đường truy cập quản trị bỏ qua policy, cần ngăn sử dụng và giữ evidence để xác định phạm vi ảnh hưởng.
+When an administrative path bypassing policy is confirmed, immediately block usage and preserve evidence to determine impact scope.
 
 ### 19.1. Containment
 
-1. Xác định route, host, method, service và resource bị ảnh hưởng.
-2. Chặn đường truy cập ngoài dự kiến ở gateway, firewall hoặc service policy.
-3. Bổ sung authorization tại backend nếu thiếu.
-4. Thu hồi token, session, key hoặc certificate có thể bị lạm dụng.
-5. Tạm dừng support impersonation hoặc emergency path nếu cần.
-6. Bảo toàn gateway, application, identity và cloud audit logs.
-7. Không xóa log hoặc cache trước khi thu thập evidence.
+1. Identify affected routes, hosts, methods, services, and resources.
+2. Block unintended access paths at the gateway, firewall, or service policy.
+3. Add backend authorization if missing.
+4. Revoke potentially abused tokens, sessions, keys, or certificates.
+5. Pause support impersonation or emergency paths if needed.
+6. Preserve gateway, application, identity, and cloud audit logs.
+7. Never delete logs or caches before collecting evidence.
 
 ### 19.2. Scope analysis
 
-- Xác định thời gian bypass tồn tại.
-- Tìm request anonymous hoặc principal không đủ quyền đã thành công.
-- Xác định action và resource đã bị truy cập.
-- Tìm role/permission được thay đổi.
-- Kiểm tra service account, API key và session được tạo.
-- Xác định tenant, user và dữ liệu bị ảnh hưởng.
-- Tìm downstream service và cloud resource.
-- Kiểm tra audit trail có khoảng trống không.
+- Determine how long the bypass existed.
+- Find successful anonymous or under-privileged requests.
+- Identify accessed actions and resources.
+- Check for modified roles/permissions.
+- Check for newly created service accounts, API keys, and sessions.
+- Identify affected tenants, users, and data.
+- Trace downstream services and cloud resources.
+- Check audit trails for gaps.
 
 ### 19.3. Recovery
 
-- Sửa policy và loại bỏ alternate entry point.
-- Rotate/revoke credential liên quan.
-- Revalidate admin role và service identity.
-- Rebuild hoặc redeploy cấu hình đã sửa theo change process.
-- Re-test gateway và direct backend.
-- Kiểm tra support, break-glass và JIT workflow.
-- Theo dõi hành vi sau remediation.
-- Cập nhật inventory, threat model và incident record.
+- Fix policies and remove alternate entry points.
+- Rotate/revoke related credentials.
+- Revalidate admin roles and service identities.
+- Rebuild or redeploy fixed configurations via change control.
+- Retest both gateway and direct backend.
+- Verify support, break-glass, and JIT workflows.
+- Monitor post-remediation behavior.
+- Update inventories, threat models, and incident records.
 
 ### 19.4. Lessons learned
 
-Xác định nguyên nhân gốc: thiếu inventory, middleware order, header trust, network exposure, permission quá rộng, session yếu, emergency process hay audit gap. Tạo action có owner và deadline; thêm test tự động để ngăn lỗi tái diễn.
+Determine root causes: missing inventory, middleware order, header trust, network exposure, overly broad permissions, weak sessions, emergency process flaws, or audit gaps. Create action items with owners and deadlines; add automated tests to prevent regressions.
 
-## 20. Ví dụ: bảo vệ admin API
+## 20. Example: protecting an admin API
 
-Một service có API cập nhật cấu hình hệ thống. Chỉ platform administrator được phép thay đổi, và thao tác production cần step-up cùng change approval.
+A service exposes an API to update system configuration. Only platform administrators may make changes, and production operations require step-up authentication alongside change approval.
 
 ~~~yaml
 admin_route:
@@ -800,76 +800,76 @@ admin_route:
   owner: platform-security
 ~~~
 
-Các field là metadata tham chiếu. Cần ánh xạ sang identity provider, API gateway, backend policy, access proxy, approval system và audit platform thực tế. Một cấu hình YAML không tự bảo vệ route nếu application không thực thi các policy đó.
+Fields are reference metadata. They must map to real identity providers, API gateways, backend policies, access proxies, approval systems, and audit platforms. A YAML config does not protect routes by itself unless applications enforce those policies.
 
 ### 20.1. Request flow
 
-1. Admin truy cập qua managed access proxy.
-2. Identity provider xác thực principal và MFA.
-3. Gateway xác minh token, audience, host và route.
-4. Backend xác minh assertion/token và policy.
-5. Policy engine kiểm tra permission và environment scope.
-6. Step-up xác nhận còn hiệu lực.
-7. Approval workflow kiểm tra change reference và separation of duties.
-8. Handler validate business rule và thực hiện thay đổi.
-9. Audit event được gửi tới sink độc lập.
-10. Session và JIT permission hết hạn theo policy.
+1. Admin connects through a managed access proxy.
+2. Identity provider authenticates principal and MFA.
+3. Gateway verifies token, audience, host, and route.
+4. Backend verifies assertion/token and policy.
+5. Policy engine checks permission and environment scope.
+6. Step-up validity is confirmed.
+7. Approval workflow checks change reference and separation of duties.
+8. Handler validates business rules and applies the change.
+9. Audit event is shipped to an independent sink.
+10. Sessions and JIT permissions expire per policy.
 
 ### 20.2. Failure behavior
 
-Nếu identity, policy hoặc approval service không khả dụng, action production cần bị từ chối theo fail-safe policy đã định. Không tự động bỏ qua step-up hoặc approval để giữ tính sẵn sàng. Nếu cần emergency access, dùng break-glass workflow riêng có audit.
+If identity, policy, or approval services are unavailable, production actions must be denied under defined fail-safe policies. Never automatically bypass step-up or approvals to preserve availability. When emergency access is needed, use a dedicated audited break-glass workflow.
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-**Chỉ ẩn admin UI.** API vẫn có thể được gọi trực tiếp. Bảo vệ từng backend action.
+**Hiding only the admin UI.** APIs can still be called directly. Protect every backend action.
 
-**Tin rằng internal network là đủ.** Host nội bộ có thể bị compromise. Xác thực workload và kiểm tra quyền ở service.
+**Assuming an internal network is enough.** Internal hosts can be compromised. Authenticate workloads and verify permissions at the service.
 
-**Tin header X-Admin do proxy hoặc client gửi.** Header có thể bị spoof nếu không xóa/ghi đè và giới hạn đường truy cập. Dùng signed identity assertion hoặc token đã xác minh.
+**Trusting `X-Admin` headers from proxies or clients.** Headers can be spoofed unless stripped/overwritten and access paths restricted. Use signed identity assertions or verified tokens.
 
-**Chỉ bảo vệ gateway.** Alternate host hoặc direct backend có thể bỏ qua gateway. Hạn chế network path và enforce policy tại backend.
+**Protecting only the gateway.** Alternate hosts or direct backends can skip the gateway. Constrain network paths and enforce policies at the backend.
 
-**Dùng một role admin cho mọi hành động.** Một quyền rộng tạo blast radius lớn. Tách permission theo action/resource/scope.
+**Using one admin role for every action.** Broad rights create large blast radii. Separate permissions by action/resource/scope.
 
-**Không kiểm tra legacy API.** Route cũ có thể không có middleware mới. Inventory và test mọi version/alias.
+**Overlooking legacy APIs.** Old routes may lack new middleware. Inventory and test all versions/aliases.
 
-**Cấp quyền thường trực cho automation.** Credential lâu dài có thể bị lạm dụng. Dùng workload identity, scope hẹp và token ngắn hạn.
+**Granting standing privileges to automation.** Long-lived credentials can be abused. Use workload identities, narrow scopes, and short-lived tokens.
 
-**Support impersonation không có audit.** Khó xác định ai đã truy cập dữ liệu. Ghi actor gốc, target, ticket, scope và thời gian.
+**Support impersonation without auditing.** Obscures who accessed data. Record original actor, target, ticket, scope, and timestamp.
 
-**Break-glass là tài khoản dùng chung.** Không thể quy trách nhiệm và credential dễ tồn tại lâu. Dùng identity riêng, dual control, expiry và review.
+**Break-glass as a shared account.** Eliminates accountability and encourages stale credentials. Use dedicated identities, dual control, expiry, and reviews.
 
-**MFA chỉ ở lúc đăng nhập.** Session dài có thể thực hiện hành động nhạy cảm sau nhiều giờ. Dùng step-up theo hành động.
+**MFA only at login.** Long sessions can run sensitive actions hours later. Enforce action-bound step-up.
 
-**Admin có thể xóa log của chính mình.** Evidence không độc lập. Tách quyền audit và gửi log tới sink bảo vệ.
+**Admins able to delete their own logs.** Evidence lacks independence. Separate audit permissions and ship logs to protected sinks.
 
-**Cloud private endpoint được xem như authorization.** Network privacy không chứng minh principal có quyền. Enforce IAM và resource policy.
+**Treating cloud private endpoints as authorization.** Network privacy does not prove principal permissions. Enforce IAM and resource policies.
 
-**Kubernetes deploy pipeline có cluster-admin.** Compromise build có thể chiếm toàn cluster. Dùng Role tối thiểu và tách release identity.
+**Kubernetes deploy pipelines holding `cluster-admin`.** Build compromises take over the entire cluster. Use minimal `Role`s and separate release identities.
 
-**Không kiểm tra thay đổi permission.** Quyền có thể tăng qua role binding hoặc policy update. Audit và cảnh báo privilege expansion.
+**Not monitoring permission changes.** Privileges can grow via role bindings or policy updates. Audit and alert on privilege expansion.
 
-## 22. Quy trình rà soát administrative bypass
+## 22. Administrative bypass review checklist
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can proceed in this order:
 
-1. Liệt kê mọi chức năng quản trị và mức ảnh hưởng của từng action.
-2. Thu thập route, API, host, port, control plane, CLI, support và automation entry point.
-3. Phân loại human, support, tenant, service, CI/CD và emergency principal.
-4. Lập access matrix theo action, resource, tenant, environment và context.
-5. Kiểm tra default-deny, backend authorization và separation of duties.
-6. Rà soát gateway, reverse proxy, direct backend, alternate host/path/port và legacy API.
-7. Kiểm tra trusted header, forwarded identity, host rewrite và network trust.
-8. Đánh giá MFA, step-up, session lifetime, JIT/PAM và credential storage.
-9. Review support impersonation, delegated administration và break-glass.
-10. Kiểm tra cloud IAM, Kubernetes RBAC, service account và CI/CD privilege.
-11. Xác minh audit trail độc lập, detection và alert cho admin action.
-12. Kiểm thử anonymous, low-privilege, invalid token, alternate path và header spoofing trong scope.
-13. Khắc phục bypass, revoke credential, xác định impact và cập nhật inventory.
-14. Đưa test policy vào CI hoặc security regression suite.
+1. List all administrative functions and each action's impact level.
+2. Collect routes, APIs, hosts, ports, control planes, CLIs, support, and automation entry points.
+3. Classify human, support, tenant, service, CI/CD, and emergency principals.
+4. Build an access matrix by action, resource, tenant, environment, and context.
+5. Verify default-deny, backend authorization, and separation of duties.
+6. Inspect gateways, reverse proxies, direct backends, alternate hosts/paths/ports, and legacy APIs.
+7. Verify trusted headers, forwarded identities, host rewrites, and network trust.
+8. Evaluate MFA, step-up, session lifetimes, JIT/PAM, and credential storage.
+9. Review support impersonation, delegated administration, and break-glass.
+10. Inspect cloud IAM, Kubernetes RBAC, service accounts, and CI/CD privileges.
+11. Verify independent audit trails, detection, and alerting for admin actions.
+12. Test anonymous, low-privilege, invalid token, alternate path, and header spoofing scenarios within scope.
+13. Remediate bypasses, revoke credentials, determine impact, and update inventories.
+14. Add policy tests to CI or security regression suites.
 
-Mỗi administrative action cần có owner, permission, resource scope, authentication strength, approval requirement, entry point và audit evidence. Khi inventory quản trị được đối chiếu giữa application, gateway, network, cloud control plane và runtime logs, tổ chức có thể tìm ra các đường truy cập thay thế trước khi chúng trở thành điểm leo thang đặc quyền.
+Every administrative action needs an owner, permission, resource scope, authentication strength, approval requirement, entry point, and audit evidence. When administrative inventories are reconciled across applications, gateways, networks, cloud control planes, and runtime logs, organizations uncover alternate access paths before they become privilege escalation vectors.
 
-## Kết luận
+## Conclusion
 
-Administrative bypass xảy ra khi chức năng quản trị có thể được gọi qua một đường không thực thi đầy đủ identity, authorization hoặc các kiểm soát đặc quyền đã định. Nguyên nhân thường nằm ở alternate route, direct backend access, trusted header, network trust, legacy API, support impersonation, service account hoặc break-glass không được quản lý. Phòng vệ cần inventory đầy đủ, default-deny tại backend, permission theo action/resource, MFA và step-up, JIT/PAM, separation of duties, emergency access có thời hạn, cùng audit độc lập. Kiểm thử phải bao gồm cả entry point thay thế và principal không đủ quyền. Khi mọi đường quản trị được quản lý như một phần của attack surface, tổ chức có thể giảm nguy cơ vượt quyền và giới hạn tác động khi một lớp kiểm soát bị cấu hình sai.
+Administrative bypass occurs when administrative functions can be invoked through a path failing to enforce all intended identity, authorization, or privileged controls. Root causes typically reside in alternate routes, direct backend access, trusted headers, network trust, legacy APIs, support impersonation, service accounts, or unmanaged break-glass flows. Defense requires a complete inventory, backend default-deny, action/resource permissions, MFA and step-up, JIT/PAM, separation of duties, time-bound emergency access, and independent auditing. Testing must cover alternate entry points and under-privileged principals. When every administrative path is managed as part of the attack surface, organizations reduce privilege bypass risks and limit impact when any single control layer is misconfigured.

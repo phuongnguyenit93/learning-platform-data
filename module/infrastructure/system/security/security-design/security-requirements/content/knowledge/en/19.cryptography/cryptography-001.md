@@ -1,145 +1,145 @@
-# Yêu cầu dùng cryptography
+# Cryptography Usage Requirements
 
-## 1. Yêu cầu mật mã bắt đầu từ tài sản và rủi ro
+## 1. Cryptographic Requirements Start from Assets and Risks
 
-Cryptography cung cấp những cơ chế như mã hóa, xác thực thông điệp, chữ ký số, hàm băm và sinh giá trị ngẫu nhiên. Trong thiết kế yêu cầu bảo mật, nhiệm vụ đầu tiên không phải chọn một tên thuật toán, mà là xác định dữ liệu cần bảo vệ, đối thủ có khả năng gì và thuộc tính nào phải được giữ.
+Cryptography provides mechanisms such as encryption, message authentication, digital signatures, hash functions, and random value generation. In security requirements design, the first task is not choosing an algorithm name, but identifying the data that needs protection, what capabilities the adversary has, and which properties must be preserved.
 
-Một yêu cầu như “hệ thống phải dùng AES-256” chưa trả lời dữ liệu nào được mã hóa, khóa nằm ở đâu, ai được giải mã, dữ liệu bị sửa thì xử lý thế nào hoặc khi mất khóa có phục hồi được không. Có thể đáp ứng câu chữ đó bằng cách mã hóa một file bằng khóa hard-code ngay cạnh file, nhưng không đạt mục tiêu giảm rủi ro mong muốn.
+A requirement such as "the system must use AES-256" does not answer which data is encrypted, where the key is stored, who is allowed to decrypt, how tampered data is handled, or whether data can be recovered if the key is lost. One could satisfy those exact words by encrypting a file with a hard-coded key stored right next to the file, yet completely fail to achieve the desired risk reduction goal.
 
-Ngược lại, một yêu cầu có ý nghĩa có thể bắt đầu như sau:
+Conversely, a meaningful requirement can start like this:
 
-> Bản xuất kết quả học tập phải giữ bí mật khi bản sao lưu cơ sở dữ liệu bị đọc trái phép, trong giả định bên đọc không có quyền sử dụng dịch vụ khóa của ứng dụng.
+> Learning outcome exports must remain confidential if a database backup is read without authorization, under the assumption that the reader does not have permission to use the application's key service.
 
-Từ mục tiêu này mới xác định lớp mã hóa, phân tách quyền khóa, định dạng lưu trữ và bằng chứng nghiệm thu. Nếu đối thủ đã chiếm được process được cấp quyền giải mã, cùng cơ chế đó không tự bảo vệ được plaintext mà process hợp lệ có thể đọc.
+From this goal, one can then determine the encryption layer, key permission separation, storage format, and acceptance evidence. If an adversary has already compromised a process granted decryption permissions, that same mechanism does not on its own protect the plaintext that the legitimate process can read.
 
-OWASP khuyến nghị bắt đầu từ threat model và chọn lớp mã hóa phù hợp; mã hóa ở phần cứng, filesystem, database hay ứng dụng bảo vệ những ranh giới khác nhau. [OWASP: Cryptographic Storage](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#architectural-design).
+OWASP recommends starting from a threat model and choosing the appropriate encryption layer; encryption at the hardware, filesystem, database, or application layer protects different boundaries. [OWASP: Cryptographic Storage](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#architectural-design).
 
-Bài học tập trung vào cách đặc tả và kiểm chứng việc sử dụng mật mã trong hệ thống. Các tên thuật toán và giới hạn minh họa cần được đưa vào profile đã duyệt của dự án trước khi dùng thật, không phải cấu hình production sẵn có của module học tập.
+This lesson focuses on how to specify and verify the use of cryptography in a system. Illustrative algorithm names and limits must be placed into the project's approved profile before actual use, rather than being treated as ready-made production configurations from the learning module.
 
-## 2. Lập ma trận tài sản, đối thủ và thuộc tính cần giữ
+## 2. Building an Asset, Adversary, and Required Property Matrix
 
-Với một nền tảng học tập, có thể phân tích các trường hợp sau:
+For a learning platform, the following cases can be analyzed:
 
-| Tài sản hoặc luồng | Khả năng của đối thủ trong tình huống | Thuộc tính cần giữ |
+| Asset or flow | Adversary capability in the scenario | Property to preserve |
 | --- | --- | --- |
-| Thông tin đăng nhập qua mạng | Quan sát hoặc can thiệp đường truyền | Bí mật, toàn vẹn, xác thực đầu bên kia theo giao thức |
-| Bản xuất kết quả học tập trong backup | Đọc được bản sao lưu nhưng không được dùng khóa | Bí mật của nội dung |
-| Báo cáo đã mã hóa trong storage | Sửa byte hoặc tráo blob giữa các bản ghi | Phát hiện sửa đổi và sai ngữ cảnh |
-| Mật khẩu tài khoản | Đọc được kho verifier | Tăng chi phí đoán offline; không lưu mật khẩu có thể khôi phục |
-| Chứng chỉ khóa học phát cho bên ngoài | Có thể sửa nội dung file | Xác minh chữ ký và mối liên hệ tới bên phát hành được tin |
-| Reset token | Có thể đoán hoặc thử nhiều token | Tính khó đoán, giới hạn thời gian và chống dùng lại theo nghiệp vụ |
-| Kết nối giữa service và KMS | Có thể gọi từ workload không được cấp quyền | Xác thực workload và giới hạn thao tác khóa |
+| Credentials over the network | Observing or interfering with the transmission path | Confidentiality, integrity, and peer authentication per protocol |
+| Learning outcome export in backup | Reading the backup without permission to use keys | Content confidentiality |
+| Encrypted report in storage | Modifying bytes or swapping blobs between records | Tamper and context-mismatch detection |
+| Account password | Reading the verifier store | Increasing offline guessing cost; not storing recoverable passwords |
+| Course certificate issued externally | Able to modify file contents | Signature verification and linkage to a trusted issuer |
+| Reset token | Able to guess or try multiple tokens | Unpredictability, time limits, and business-level anti-reuse |
+| Connection between service and KMS | Able to call from an unauthorized workload | Workload authentication and restriction of key operations |
 
-Mỗi hàng cần ghi cả giả định. Ví dụ “storage bị đọc” khác “ứng dụng bị chiếm quyền”, và “file có chữ ký hợp lệ” khác “người giữ private key chưa từng bị xâm nhập”. Không dùng một cơ chế để công bố những bảo đảm nằm ngoài ranh giới của nó.
+Each row must also state its assumptions. For example, "storage is read" is different from "the application is compromised," and "a file has a valid signature" is different from "the private key holder has never been compromised." Do not use a single mechanism to claim guarantees that fall outside its boundaries.
 
-Trước khi bảo vệ bằng mật mã, nên hỏi dữ liệu có cần lưu hay không, có thể giảm độ chi tiết hoặc thời hạn tồn tại không. Không lưu một bí mật không cần thiết thường giảm rủi ro và chi phí quản lý khóa tốt hơn việc giữ nó rồi bổ sung một lớp mã hóa.
+Before protecting data with cryptography, one should ask whether the data needs to be stored at all, and whether its granularity or retention period can be reduced. Not storing an unnecessary secret usually reduces risk and key management cost better than keeping it and adding an encryption layer.
 
-## 3. Chọn cơ chế theo mục tiêu, không dùng một công cụ cho mọi việc
+## 3. Choosing Mechanisms by Objective, Not Using One Tool for Everything
 
-| Cơ chế | Mục tiêu phù hợp | Điều nó không tự cung cấp |
+| Mechanism | Suitable objective | What it does not provide on its own |
 | --- | --- | --- |
-| TLS | Bảo vệ kênh truyền giữa các đầu cuối được xác thực theo cấu hình | Không tự mã hóa dữ liệu trong database hoặc phân quyền nghiệp vụ |
-| Mã hóa có xác thực, như một AEAD profile được duyệt | Bí mật và phát hiện sửa đổi của dữ liệu, cùng associated data nếu có | Không tự ngăn replay hay cấp quyền giải mã cho actor |
-| Hàm băm mật mã | Digest và các cấu trúc cần thuộc tính hash phù hợp | Một digest không được bảo vệ không chứng minh ai tạo thông điệp |
-| Password hashing/KDF chuyên dụng | Lưu verifier mật khẩu với salt và chi phí đoán phù hợp | Không thay rate limit, MFA hoặc chất lượng mật khẩu |
-| MAC/HMAC | Toàn vẹn và xác thực thông điệp giữa các bên giữ khóa chung | Không giữ bí mật nội dung và không phân biệt được bên nào trong nhóm giữ khóa đã tạo MAC |
-| Chữ ký số | Xác minh thông điệp bằng public key với mô hình tin cậy đã chốt | Không tự che nội dung hay chứng minh quyền nghiệp vụ hiện tại |
-| Bộ sinh ngẫu nhiên mật mã | Khóa, token hoặc nonce theo yêu cầu của giao thức | Giá trị ngẫu nhiên không tự có TTL, scope hoặc quyền sử dụng |
-| Base64, hex, encoding dữ liệu | Chuyển cách biểu diễn byte | Không phải mã hóa bảo mật và không giữ bí mật |
+| TLS | Protecting the transmission channel between endpoints authenticated per configuration | Does not automatically encrypt data in the database or enforce business authorization |
+| Authenticated encryption, such as an approved AEAD profile | Confidentiality and tamper detection of data, plus associated data if present | Does not automatically prevent replay or grant decryption permission to an actor |
+| Cryptographic hash function | Digests and constructions requiring appropriate hash properties | An unprotected digest does not prove who created the message |
+| Dedicated password hashing / KDF | Storing password verifiers with salt and appropriate guessing cost | Does not replace rate limiting, MFA, or password quality |
+| MAC/HMAC | Integrity and message authentication among parties sharing a key | Does not keep content confidential and cannot distinguish which key-holding party created the MAC |
+| Digital signature | Verifying a message with a public key under an established trust model | Does not automatically hide content or prove current business permissions |
+| Cryptographic random generator | Keys, tokens, or nonces as required by the protocol | A random value does not automatically carry a TTL, scope, or usage permission |
+| Base64, hex, data encoding | Changing byte representation | Not security encryption and does not preserve confidentiality |
 
-### 3.1. Hash thông thường không thay MAC
+### 3.1. Plain Hashes Do Not Replace MACs
 
-Nếu kẻ sửa dữ liệu cũng sửa được digest lưu cạnh dữ liệu, việc so sánh hash mới với hash đó không tạo bằng chứng xác thực nguồn. MAC dùng khóa bí mật chung cho một mục tiêu khác. Không tự chế MAC bằng cách ghép khóa vào dữ liệu rồi gọi hash; dùng cơ chế chuẩn với profile được duyệt. [RFC 2104: HMAC](https://www.rfc-editor.org/rfc/rfc2104.html).
+If an attacker who alters data can also alter the digest stored next to the data, comparing a newly computed hash with that digest provides no evidence of origin authenticity. A MAC uses a shared secret key for a different objective. Do not invent a custom MAC by concatenating a key with data and calling a hash; use a standard mechanism with an approved profile. [RFC 2104: HMAC](https://www.rfc-editor.org/rfc/rfc2104.html).
 
-Tương tự, một email hoặc mã định danh có miền giá trị nhỏ có thể bị đoán bằng cách tính hash hàng loạt. Hash một giá trị không mặc định làm nó trở thành bí mật khó khôi phục.
+Similarly, an email address or identifier with a small value domain can be guessed by computing hashes in bulk. Hashing a value does not by default turn it into a hard-to-recover secret.
 
-### 3.2. Mật khẩu cần cơ chế chuyên dụng
+### 3.2. Passwords Require a Dedicated Mechanism
 
-Đối với đăng nhập bằng mật khẩu, mục tiêu thông thường là xác minh mà không cần khôi phục mật khẩu gốc. OWASP khuyến nghị password hashing thích ứng như Argon2id, với phương án phù hợp khi có ràng buộc triển khai khác. Không dùng hash nhanh đơn thuần như một cơ chế lưu mật khẩu. [OWASP: Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+For password-based login, the usual objective is verification without needing to recover the original password. OWASP recommends adaptive password hashing such as Argon2id, with appropriate alternatives when different deployment constraints apply. Do not use a plain fast hash as a password storage mechanism. [OWASP: Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-Yêu cầu phải chốt cách chọn tham số theo tài nguyên, chính sách hiện hành, tải đăng nhập và kế hoạch nâng cấp verifier. Không ghi “có salt” rồi bỏ qua chi phí tính toán hoặc hành vi rehash khi profile thay đổi.
+Requirements must lock down how parameters are chosen based on resources, current policy, login load, and verifier upgrade plans. Do not merely state "salted" while ignoring computational cost or rehash behavior when the profile changes.
 
-### 3.3. Chữ ký không đồng nghĩa nội dung được giấu
+### 3.3. A Signature Does Not Mean Content Is Hidden
 
-Một tài liệu hoặc token chỉ được ký vẫn có thể đọc được nội dung nếu không có lớp mã hóa riêng. Chữ ký hợp lệ cũng cần được kiểm tra với đúng public key, bên phát hành, ngữ cảnh và hiệu lực mà ứng dụng tin cậy.
+A document or token that is only signed can still have its content read if there is no separate encryption layer. A valid signature also needs to be verified against the right public key, issuer, context, and validity period trusted by the application.
 
-Không mô tả chữ ký như bằng chứng tuyệt đối rằng một cá nhân đã hiểu hoặc chấp thuận giao dịch. Quản lý private key, nhận diện chủ thể, flow xác nhận và bằng chứng vận hành đều ảnh hưởng cách hệ thống diễn giải kết quả xác minh.
+Do not describe a signature as absolute proof that an individual understood or approved a transaction. Private key management, subject identification, confirmation flows, and operational evidence all affect how the system interprets verification results.
 
-## 4. Xác định ranh giới bảo vệ: khi truyền, khi lưu và khi sử dụng
+## 4. Defining Protection Boundaries: In Transit, at Rest, and in Use
 
-### 4.1. Khi truyền
+### 4.1. In Transit
 
-Yêu cầu TLS cần mô tả từng chặng: browser tới edge, edge tới service, service tới database, object storage hoặc KMS. Việc edge dùng HTTPS không tự chứng minh chặng phía sau có bảo vệ phù hợp.
+TLS requirements must describe each hop: browser to edge, edge to service, service to database, object storage, or KMS. The edge using HTTPS does not by itself prove that downstream hops have appropriate protection.
 
-Profile TLS cần quy định giao thức/cipher suite được phép, kiểm tra certificate và hostname, quản lý trust store, gia hạn và hành vi khi xác minh thất bại. Không tắt certificate verification để khắc phục một lỗi tích hợp. Hướng dẫn OWASP hiện khuyến nghị TLS 1.3 và chỉ duy trì TLS 1.2 khi cần tương thích với cấu hình phù hợp. [OWASP: Transport Layer Security](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html).
+A TLS profile must specify allowed protocols/cipher suites, certificate and hostname checks, trust store management, renewal, and behavior when verification fails. Do not disable certificate verification to work around an integration error. Current OWASP guidance recommends TLS 1.3 and maintaining TLS 1.2 only when needed for compatibility with an appropriate configuration. [OWASP: Transport Layer Security](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html).
 
-Với thao tác có tác dụng phụ, các đặc tính như replay của early data cần được xét theo giao thức và hành vi endpoint. Đừng suy rằng “đã qua TLS” có nghĩa mọi request đều chỉ được xử lý một lần.
+For operations with side effects, characteristics such as replay of early data must be evaluated according to the protocol and endpoint behavior. Do not assume that "over TLS" means every request is processed only once.
 
-### 4.2. Khi lưu
+### 4.2. At Rest
 
-Mã hóa ổ đĩa có thể phù hợp với rủi ro mất thiết bị. Database encryption có thể bảo vệ file dữ liệu hoặc backup theo mô hình triển khai. Application-level encryption có thể giữ ciphertext trong database và tách quyền dùng khóa khỏi quyền đọc database.
+Disk encryption can be suitable for device loss risks. Database encryption can protect data files or backups depending on the deployment model. Application-level encryption can keep ciphertext in the database and separate key usage permissions from database read permissions.
 
-Lựa chọn lớp mã hóa phải khớp đối thủ trong ma trận tài sản. Nếu database được giải mã minh bạch cho một tài khoản query, lớp đó không tự ngăn tài khoản query đọc nội dung. Nếu ứng dụng được quyền giải mã mọi tenant, một process ứng dụng bị chiếm vẫn là ranh giới rủi ro lớn.
+The choice of encryption layer must match the adversary in the asset matrix. If the database decrypts transparently for a query account, that layer does not by itself prevent the query account from reading the content. If the application is allowed to decrypt every tenant, a compromised application process remains a major risk boundary.
 
-### 4.3. Khi sử dụng
+### 4.3. In Use
 
-Để xử lý một báo cáo, process hợp lệ thường cần plaintext trong bộ nhớ. Yêu cầu cần giới hạn nơi plaintext xuất hiện, thời gian lưu tạm và các bản sao qua log, trace, crash dump, cache hoặc file tạm.
+To process a report, a legitimate process typically needs plaintext in memory. Requirements must restrict where plaintext appears, temporary retention duration, and copies via logs, traces, crash dumps, caches, or temporary files.
 
-Không công bố bảo đảm xóa sạch mọi bản sao trong bộ nhớ chỉ vì đã gán một biến thành null. Đặc điểm runtime, thư viện và hạ tầng phải được xét nếu mô hình đe dọa yêu cầu bảo vệ dữ liệu đang sử dụng ở mức sâu hơn.
+Do not claim a guarantee that every copy in memory is wiped simply because a variable was set to null. Runtime, library, and infrastructure characteristics must be considered if the threat model requires deeper protection of data in use.
 
-## 5. Một yêu cầu mật mã đầy đủ cần những thành phần nào?
+## 5. What Components Does a Complete Cryptographic Requirement Need?
 
-Một mẫu đặc tả có thể gồm:
+A specification template may include:
 
 ```text
-Mục tiêu: thuộc tính bảo mật và rủi ro cần giảm
-Tài sản/phạm vi: dữ liệu, luồng và môi trường áp dụng
-Giả định: đối thủ có và không có quyền gì
-Crypto profile: giao thức/thuật toán, mode, tham số và thư viện được duyệt
-Khóa: nguồn sinh, owner, quyền dùng, vòng đời, backup và xử lý compromise
-Định dạng/ngữ cảnh: version, metadata, AAD hoặc nội dung được xác minh
-Lỗi: hành vi khi xác thực thất bại, khóa không sẵn có hoặc format lạ
-Vận hành: giới hạn sử dụng, rotation, migration và khả năng phục hồi
-Bằng chứng: cấu hình, kiểm thử, quyền thực tế và diễn tập
+Objective: security property and risk to reduce
+Asset/scope: data, flows, and applicable environment
+Assumptions: what permissions the adversary does and does not have
+Crypto profile: approved protocol/algorithm, mode, parameters, and library
+Keys: generation source, owner, usage permissions, lifecycle, backup, and compromise handling
+Format/context: version, metadata, AAD, or verified content
+Errors: behavior on authentication failure, unavailable keys, or unknown format
+Operations: usage limits, rotation, migration, and recoverability
+Evidence: configuration, testing, effective permissions, and drills
 ```
 
-Ví dụ yêu cầu cho báo cáo học tập:
+Example requirement for learning reports:
 
-> Bản báo cáo thuộc nhóm dữ liệu đã phân loại phải được bảo vệ bằng authenticated encryption theo profile được duyệt trước khi lưu vào kho báo cáo. Quyền đọc database đơn thuần không được cấp quyền dùng khóa. Khi dữ liệu hoặc ngữ cảnh xác thực không hợp lệ, hệ thống không trả plaintext và không ghi bản thay thế chưa mã hóa.
+> Reports belonging to classified data must be protected with authenticated encryption under an approved profile before being stored in the report repository. Plain database read permission must not grant key usage permission. When data or authentication context is invalid, the system must not return plaintext and must not write an unencrypted fallback copy.
 
-Yêu cầu này cần được bổ sung profile cụ thể, phạm vi kho dữ liệu, quyền KMS và tiêu chí lỗi. Nó tốt hơn một khẩu hiệu về thuật toán vì liên kết được mục tiêu với ranh giới thực thi và bằng chứng cần thu thập.
+This requirement must be supplemented with the specific profile, data store scope, KMS permissions, and error criteria. It is better than an algorithm slogan because it links the objective to enforcement boundaries and evidence to be collected.
 
-Các điều khoản vận hành như thời hạn xử lý sự cố, RTO/RPO hoặc cryptoperiod cần được dự án chốt theo rủi ro và khả năng hệ thống. Không dùng một con số chung cho mọi khóa chỉ để hoàn thành biểu mẫu.
+Operational clauses such as incident response timelines, RTO/RPO, or cryptoperiod must be finalized by the project based on risk and system capability. Do not apply a single generic number to every key just to fill out a form.
 
-## 6. Với AEAD, phải đặc tả cả nonce, associated data và lỗi
+## 6. For AEAD, Nonce, Associated Data, and Errors Must All Be Specified
 
-AEAD kết hợp mã hóa với xác thực dữ liệu và có thể xác thực thêm associated data không bị mã hóa. Khi xác thực thất bại, phía sử dụng không được nhận plaintext như một kết quả hợp lệ. [RFC 5116: Authenticated Encryption](https://www.rfc-editor.org/rfc/rfc5116.html).
+AEAD combines encryption with data authentication and can additionally authenticate unencrypted associated data. When authentication fails, the consumer must not receive plaintext as a valid result. [RFC 5116: Authenticated Encryption](https://www.rfc-editor.org/rfc/rfc5116.html).
 
-Một profile mẫu có thể dùng AES-GCM với khóa 256 bit, nonce 96 bit và tag 128 bit. Đây là lựa chọn minh họa cần được xác nhận trong crypto standard của dự án, không phải kết luận rằng mọi hệ thống đều buộc dùng đúng bộ tham số đó. NIST SP 800-38D mô tả GCM như một cơ chế authenticated encryption với associated data. [NIST: SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final).
+A sample profile might use AES-GCM with a 256-bit key, 96-bit nonce, and 128-bit tag. This is an illustrative choice that must be confirmed in the project's crypto standard, not a conclusion that every system is forced to use that exact parameter set. NIST SP 800-38D describes GCM as an authenticated encryption with associated data mechanism. [NIST: SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final).
 
-### 6.1. Nonce không chỉ là một trường có đủ độ dài
+### 6.1. A Nonce Is Not Just a Field of Sufficient Length
 
-Với GCM, tính duy nhất của nonce theo cùng khóa là điều kiện quan trọng. Yêu cầu phải nêu chiến lược sinh và giới hạn sử dụng profile, bao gồm nhiều process, nhiều node, retry và phục hồi từ snapshot. Không tái dùng một cặp key–nonce để mã hóa lại chỉ vì bản ghi hoặc plaintext giống nhau.
+With GCM, nonce uniqueness under the same key is a critical condition. Requirements must state the generation strategy and profile usage limits, covering multiple processes, multiple nodes, retries, and snapshot restores. Never reuse a key–nonce pair to re-encrypt merely because the record or plaintext is identical.
 
-Nếu dùng nonce ngẫu nhiên, phải xét giới hạn số lần dùng khóa và xác suất trùng theo thiết kế được duyệt. Nếu dùng bộ đếm, phải giữ tính duy nhất qua đồng thời, restart và restore. Một bài test sinh vài nghìn giá trị không trùng không tự chứng minh invariant cho cả hệ thống.
+If using random nonces, key usage limits and collision probability must be evaluated under the approved design. If using a counter, uniqueness must be preserved across concurrency, restarts, and restores. A test that generates a few thousand unique values does not by itself prove the invariant for the entire system.
 
-### 6.2. Ràng buộc ciphertext với đúng tài nguyên
+### 6.2. Binding Ciphertext to the Correct Resource
 
-Giả sử cùng một dịch vụ mã hóa báo cáo của nhiều tenant. Nếu chỉ xác thực nội dung blob mà không ràng buộc ngữ cảnh, một ciphertext hợp lệ có thể bị chép sang vị trí khác rồi được giải mã dưới một ý nghĩa không dự định.
+Suppose the same service encrypts reports for multiple tenants. If only the blob contents are authenticated without binding context, a valid ciphertext could be copied to another location and decrypted under an unintended meaning.
 
-AAD của tình huống có thể gồm tenant ID, report ID, mục đích `learning-report` và format version. Những giá trị này phải được lấy hoặc đối chiếu với ngữ cảnh server có thẩm quyền, không chỉ tin metadata đi cùng blob. Cách serialize AAD phải ổn định và không mơ hồ; không ghép chuỗi bằng dấu phân cách tùy ý rồi bỏ qua collision về biểu diễn.
+AAD for the scenario may include tenant ID, report ID, purpose `learning-report`, and format version. These values must be obtained from or checked against authoritative server context, rather than merely trusting metadata accompanying the blob. AAD serialization must be stable and unambiguous; do not concatenate strings with arbitrary delimiters while ignoring representation collisions.
 
-AAD được xác thực nhưng không được AEAD giữ bí mật. Nếu metadata tự nó nhạy cảm, cần chọn cách đặt hoặc bảo vệ metadata theo một quyết định riêng.
+AAD is authenticated, not kept confidential by AEAD. If metadata itself is sensitive, decide how to place or protect the metadata as a separate decision.
 
-### 6.3. Toàn vẹn mật mã chưa phải chống rollback nghiệp vụ
+### 6.3. Cryptographic Integrity Is Not Business Anti-Rollback
 
-Một ciphertext cũ hợp lệ vẫn có thể vượt qua xác thực nếu được đưa lại đúng ngữ cảnh. Nếu cần phát hiện quay về một báo cáo cũ, hệ thống phải có version, thời hạn hoặc trạng thái chống replay/rollback có thẩm quyền.
+An old valid ciphertext can still pass authentication if resubmitted in the right context. If reverting to an older report must be detected, the system must have an authoritative version, expiration, or anti-replay/rollback state.
 
-Chỉ đặt version bên trong blob không đủ nếu đối thủ có thể quay lại cả blob lẫn version mà hệ thống dùng làm nguồn chuẩn. Mô hình đe dọa phải chỉ ra trạng thái nào được tin và cách xác minh tính mới của dữ liệu.
+Simply placing a version inside the blob is insufficient if an adversary can roll back both the blob and the version the system uses as its source of truth. The threat model must indicate which state is trusted and how data freshness is verified.
 
-## 7. Ví dụ Java: tách quyền nghiệp vụ khỏi dịch vụ mật mã
+## 7. Java Example: Separating Business Authorization from the Cryptographic Service
 
-Ví dụ Java 17 sau mô tả ranh giới sử dụng cryptography, không tự triển khai thuật toán. Interface `ReportCrypto` phải được hiện thực bằng thư viện/dịch vụ đã được duyệt và đáp ứng hợp đồng được ghi trong comment.
+The following Java 17 example illustrates the boundary of cryptography usage without implementing algorithms directly. The `ReportCrypto` interface must be implemented using an approved library/service and fulfill the contract documented in the comments.
 
 ```java
 import java.util.Objects;
@@ -184,12 +184,12 @@ public final class ProtectedReports {
     }
 
     public interface ReportCrypto {
-        // Chỉ dùng profile/key được phép; ràng buộc Context vào AAD.
-        // Thất bại thì báo lỗi, không trả payload plaintext thay thế.
+        // Use only allowed profile/key; bind Context into AAD.
+        // Fail on error; do not return a plaintext payload fallback.
         Envelope seal(Context context, byte[] plaintext);
 
-        // Giới hạn format/suite/keyRef theo registry tin cậy.
-        // Chỉ trả plaintext sau khi xác thực toàn bộ thành công.
+        // Restrict format/suite/keyRef against trusted registry.
+        // Return plaintext only after full authentication succeeds.
         byte[] open(Context expectedContext, Envelope envelope);
     }
 
@@ -235,219 +235,219 @@ public final class ProtectedReports {
 }
 ```
 
-Actor phải xuất phát từ ngữ cảnh xác thực server, không được deserialize tùy ý từ request. `AccessPolicy` vẫn chịu trách nhiệm kiểm tra object, tenant và thao tác; possession của một ciphertext hoặc key reference không cấp quyền đọc báo cáo.
+`Actor` must originate from server-side authentication context and must not be deserialized arbitrarily from the request. `AccessPolicy` remains responsible for checking object, tenant, and operation; possession of a ciphertext or key reference does not grant permission to read a report.
 
-Giới hạn một MiB là policy minh họa cho báo cáo nhỏ, không phải hạn mức bảo mật phổ quát. `Repository` phải thực thi tenant scoping và những điều kiện đồng thời/giao dịch cần thiết. Code trên không thay các điều kiện domain đó.
+The one-MiB limit is an illustrative policy for small reports, not a universal security threshold. `Repository` must enforce tenant scoping and necessary concurrency/transactional conditions. The code above does not replace those domain constraints.
 
-`Envelope.payload` là biểu diễn do crypto provider định nghĩa, chứa các thành phần cần thiết như ciphertext/nonce/tag theo format được duyệt. Metadata trong envelope không được phép tự chọn một thuật toán lạ, tải khóa từ URL tùy ý hoặc bật một fallback không xác thực.
+`Envelope.payload` is a representation defined by the crypto provider containing necessary components such as ciphertext/nonce/tag according to the approved format. Metadata in the envelope must not be allowed to arbitrarily choose an unfamiliar algorithm, fetch a key from an arbitrary URL, or enable an unauthenticated fallback.
 
-Các interface giúp bài kiểm tra xác định rõ: actor trái quyền không được gọi đường giải mã; lỗi seal không được dẫn tới lưu plaintext; lỗi xác thực không được trả một phần báo cáo. Chúng không tự chứng minh implementation mật mã đã đúng — phần đó cần cấu hình, review và bằng chứng riêng của provider.
+These interfaces help tests clearly verify: an unauthorized actor cannot invoke the decryption path; a seal failure does not lead to storing plaintext; and an authentication failure does not return a partial report. They do not by themselves prove the cryptographic implementation is correct—that part requires separate provider configuration, review, and evidence.
 
-## 8. Quản lý khóa là một phần của yêu cầu, không phải chi tiết triển khai phụ
+## 8. Key Management Is Part of the Requirement, Not a Secondary Implementation Detail
 
-Khóa cần có owner, mục đích và vòng đời từ lúc sinh tới khi ngừng sử dụng hoặc hủy. OWASP nhấn mạnh cả bảo vệ key material, mối liên hệ giữa khóa với mục đích sử dụng và kế hoạch khi khóa bị compromise. [OWASP: Key Management](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
+A key needs an owner, purpose, and lifecycle from generation to retirement or destruction. OWASP emphasizes protecting key material, binding keys to their intended purpose, and planning for key compromise. [OWASP: Key Management](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
 
-### 8.1. Phân biệt các giá trị thường bị gọi chung là secret
+### 8.1. Distinguishing Values Often Lumped Together as Secrets
 
-| Giá trị | Vai trò | Yêu cầu cần chốt |
+| Value | Role | Requirements to establish |
 | --- | --- | --- |
-| Khóa đối xứng/private key | Thực hiện thao tác mật mã có quyền | Bí mật, entropy, scope sử dụng và vòng đời |
-| Public key | Xác minh hoặc tham gia giao thức theo loại khóa | Tính xác thực của liên kết key–chủ thể/mục đích |
-| Salt của password verifier | Phân biệt việc xử lý các mật khẩu | Quy tắc sinh/lưu theo password hashing scheme; thường không cần giữ bí mật |
-| Nonce/IV | Tham số của mode hoặc giao thức | Tính duy nhất, khó đoán hoặc điều kiện khác theo đúng cơ chế |
-| Authentication tag/MAC | Bằng chứng kiểm tra toàn vẹn theo khóa | Kiểm tra đúng trước khi chấp nhận dữ liệu |
-| Key reference/version | Chọn khóa trong registry được phép | Không cho metadata tự mở rộng quyền dùng khóa |
+| Symmetric key / private key | Perform privileged cryptographic operations | Confidentiality, entropy, usage scope, and lifecycle |
+| Public key | Verify or participate in a protocol per key type | Authenticity of the key–subject/purpose binding |
+| Password verifier salt | Differentiate processing of passwords | Generation/storage rules per password hashing scheme; usually does not need confidentiality |
+| Nonce/IV | Mode or protocol parameter | Uniqueness, unpredictability, or other conditions per the exact mechanism |
+| Authentication tag/MAC | Keyed integrity verification evidence | Proper verification before accepting data |
+| Key reference/version | Select an allowed key in the registry | Prevent metadata from expanding key usage permissions |
 
-Không thay nonce bằng salt chỉ vì cả hai có byte ngẫu nhiên. Không dùng mật khẩu người dùng trực tiếp như khóa AES. Nếu một thiết kế thực sự cần tạo khóa từ mật khẩu, phải có KDF và profile riêng cho mục tiêu đó, không tự tái sử dụng một đoạn hash từ flow đăng nhập.
+Do not replace a nonce with a salt merely because both contain random bytes. Do not use a user's password directly as an AES key. If a design genuinely needs to derive a key from a password, it must have a dedicated KDF and profile for that goal rather than reusing a hash slice from the login flow.
 
-### 8.2. Quyền dùng khóa và quyền đọc storage phải được phân tách
+### 8.2. Key Usage Permissions and Storage Read Permissions Must Be Separated
 
-Trong tình huống backup báo cáo, quyền tải backup không được kéo theo quyền unwrap hoặc decrypt. Tách service identity, policy KMS, môi trường và mục đích sử dụng để một quyền vận hành đơn lẻ không tự có toàn bộ khả năng đọc plaintext.
+In the report backup scenario, permission to download a backup must not imply permission to unwrap or decrypt. Separate service identities, KMS policies, environments, and usage purposes so a single operational permission does not automatically hold full plaintext-reading capability.
 
-Không lưu khóa plaintext cùng ciphertext, trong source code hoặc trong artifact có cùng quyền đọc với kho dữ liệu. Một biến môi trường cũng có thể bị lộ qua cấu hình, dump hay công cụ vận hành; nó không mặc định tương đương một KMS/HSM với quyền sử dụng và audit được kiểm soát.
+Do not store plaintext keys alongside ciphertext, in source code, or in artifacts sharing the same read permissions as the data store. An environment variable can also be exposed via configuration, dumps, or operational tools; it is not by default equivalent to a KMS/HSM with controlled usage permissions and auditing.
 
-KMS/HSM không tự cấp đúng quyền nghiệp vụ cho mọi request. Một workload được phép giải mã quá rộng vẫn có thể trở thành đường đọc dữ liệu của nhiều tenant. Cần giới hạn identity, key scope, mục đích, context và quyền của caller tại lớp ứng dụng.
+A KMS/HSM does not automatically enforce business authorization for every request. A workload allowed to decrypt too broadly can still become a read path for multiple tenants. Identity, key scope, purpose, context, and caller permissions must be restricted at the application layer.
 
-### 8.3. Vòng đời registry mẫu
+### 8.3. Sample Registry Lifecycle
 
-Một registry ứng dụng có thể biểu diễn trạng thái sử dụng như sau:
+An application registry may represent usage states as follows:
 
-| Trạng thái trong thiết kế mẫu | Hành vi được phép |
+| State in sample design | Allowed behavior |
 | --- | --- |
-| Chuẩn bị | Sinh, kiểm tra và cấu hình quyền; chưa dùng cho dữ liệu mới |
-| Active for write/read | Được dùng bảo vệ dữ liệu mới và mở dữ liệu hợp lệ theo policy |
-| Read-only historical | Không mã hóa mới, chỉ giải mã dữ liệu cũ cần được giữ |
-| Suspended/restricted | Ngừng hoặc giới hạn thao tác để điều tra theo policy |
-| Compromised | Xử lý theo kế hoạch sự cố; không tiếp tục coi như khóa active bình thường |
-| Destroyed | Không còn key material để thực hiện thao tác theo phạm vi hủy đã xác minh |
+| Prepared | Generated, verified, and permissions configured; not yet used for new data |
+| Active for write/read | Allowed to protect new data and open valid data per policy |
+| Read-only historical | No new encryption; only decrypts old data that must be retained |
+| Suspended/restricted | Operations halted or restricted for investigation per policy |
+| Compromised | Handled under incident plan; no longer treated as a normal active key |
+| Destroyed | Key material no longer exists to perform operations within the verified destruction scope |
 
-Đây là mô hình hành vi của registry minh họa, không phải một danh sách thay thế mọi trạng thái của tiêu chuẩn quản lý khóa. Mỗi triển khai phải ánh xạ đúng trạng thái của nhà cung cấp và policy tổ chức.
+This is an illustrative registry behavior model, not a list replacing every state in key management standards. Each deployment must map accurately to provider states and organizational policy.
 
-Cryptoperiod và giới hạn dùng khóa cần phụ thuộc mức nhạy cảm, profile, khối lượng dữ liệu, rủi ro compromise và khả năng vận hành. Không chờ một ngày rotation theo lịch nếu đã tới giới hạn dùng của mode hoặc đã có dấu hiệu khóa bị lộ.
+Cryptoperiod and key usage limits should depend on sensitivity, profile, data volume, compromise risk, and operational capability. Do not wait for a scheduled rotation date if mode usage limits have been reached or there are signs of key exposure.
 
-## 9. Envelope encryption và khả năng phục hồi
+## 9. Envelope Encryption and Recoverability
 
-Một kiến trúc thường dùng là tách data encryption key (DEK) khỏi key encryption key (KEK):
+A common architecture separates the data encryption key (DEK) from the key encryption key (KEK):
 
 ```text
-Plaintext báo cáo
-  └── AEAD bằng DEK + context
-      └── ciphertext và tham số xác thực
+Report plaintext
+  └── AEAD using DEK + context
+      └── ciphertext and authentication parameters
 
 DEK
-  └── bảo vệ bằng cơ chế key wrapping được duyệt dưới KEK
+  └── protected by approved key wrapping mechanism under KEK
       └── wrapped DEK
 
-Kho dữ liệu giữ ciphertext, tham số, wrapped DEK và key reference.
-KEK/key material có thẩm quyền được quản lý ngoài quyền đọc kho dữ liệu.
+Data store holds ciphertext, parameters, wrapped DEK, and key reference.
+Authoritative KEK/key material is managed outside data store read permissions.
 ```
 
-Sơ đồ là mô hình khái niệm. Cách KMS sinh, unwrap hoặc sử dụng DEK cụ thể phụ thuộc API và profile đã chọn. Không dùng việc có hai tên khóa để suy rằng dữ liệu đã được bảo vệ nếu quyền unwrap vẫn mở cho bất kỳ người đọc database nào.
+The diagram is a conceptual model. How a KMS specifically generates, unwraps, or uses a DEK depends on the chosen API and profile. Do not use having two key names to infer that data is protected if unwrap permissions remain open to any database reader.
 
-### 9.1. Rotation không phải lúc nào cũng là cùng một tác vụ
+### 9.1. Rotation Is Not Always the Same Operation
 
-Đổi KEK có thể cho phép rewrap DEK mà không mã hóa lại toàn bộ nội dung, tùy kiến trúc/provider. Đổi DEK hoặc đổi cipher profile thường đòi hỏi xử lý lại ciphertext theo kế hoạch migration tương ứng.
+Changing a KEK may allow rewrapping DEKs without re-encrypting all content, depending on architecture/provider. Changing a DEK or changing a cipher profile usually requires reprocessing ciphertext according to a corresponding migration plan.
 
-Yêu cầu cần ghi rõ dữ liệu mới dùng key version nào, dữ liệu cũ còn được mở bằng version nào, tiến độ migration đo ra sao và khi nào có thể ngừng quyền với khóa cũ. “Rotation thành công” không đủ nếu vẫn chưa biết bao nhiêu blob phụ thuộc key version sắp bị hủy.
+Requirements must specify which key version new data uses, which versions old data can still be opened with, how migration progress is measured, and when permissions on old keys can be retired. "Rotation succeeded" is not enough if it is still unknown how many blobs depend on the key version about to be destroyed.
 
-Một batch migration phải bảo toàn context, quyền tenant và tính toàn vẹn. Ghi ciphertext mới cùng metadata theo cơ chế nhất quán; khi lỗi không được để một bản ghi trỏ đến key version mới trong khi payload vẫn thuộc format cũ.
+A batch migration must preserve context, tenant permissions, and integrity. Write new ciphertext together with metadata consistently; on failure, never leave a record pointing to the new key version while the payload remains in the old format.
 
-### 9.2. Backup khóa phải khớp nhu cầu khôi phục dữ liệu
+### 9.2. Key Backups Must Match Data Recovery Needs
 
-Backup dữ liệu đã mã hóa nhưng mất đường phục hồi khóa có thể dẫn đến mất khả năng đọc dữ liệu hợp lệ. Ngược lại, một bản sao khóa không được bảo vệ có thể vô hiệu hóa mục tiêu bảo mật của backup.
+Backing up encrypted data while losing the key recovery path can lead to losing the ability to read valid data. Conversely, an unprotected copy of keys can defeat the security objective of backups.
 
-Cần diễn tập restore trong môi trường được phép với quyền tách biệt: nạp đúng data snapshot, khôi phục registry/key reference cần thiết, xác thực một số dữ liệu kiểm soát và chứng minh bên chỉ có backup không tự có quyền decrypt.
+Restore drills must be conducted in an authorized environment with separated permissions: load the proper data snapshot, restore the necessary registry/key references, validate control data, and prove that a party holding only the backup does not automatically have decryption permission.
 
-Nếu nonce dựa trên trạng thái có thể rollback khi restore, kế hoạch phục hồi phải ngăn lặp cặp key–nonce sau đó. Phục hồi được plaintext cũ chưa đủ để chứng minh hệ thống có thể tiếp tục mã hóa dữ liệu mới an toàn.
+If nonces rely on state that can roll back upon restore, the recovery plan must prevent subsequent repetition of a key–nonce pair. Recovering old plaintext is not enough to prove the system can continue encrypting new data safely.
 
-### 9.3. Hủy khóa không tự xóa mọi dấu vết của dữ liệu
+### 9.3. Key Destruction Does Not Automatically Erase All Traces of Data
 
-Cryptographic erasure cần mô tả những bản sao khóa, DEK đã cache/wrap, replica và backup nào nằm trong phạm vi. Plaintext đã export, log hoặc gửi cho người nhận không biến mất chỉ vì một khóa ở KMS bị xóa.
+Cryptographic erasure must describe which key copies, cached/wrapped DEKs, replicas, and backups are in scope. Plaintext already exported, logged, or sent to recipients does not disappear simply because a key in KMS is deleted.
 
-Không hủy key version còn cần cho dữ liệu phải giữ khi chưa hoàn tất kiểm tra phụ thuộc và thẩm quyền xử lý. Việc hủy dữ liệu, retention và legal hold của một dự án cần quy trình riêng; một tác vụ crypto migration không tự có quyền quyết định các nghĩa vụ đó.
+Do not destroy a key version still needed for data that must be retained before completing dependency checks and processing approvals. Data deletion, retention, and legal holds for a project require separate procedures; a crypto migration job does not automatically have authority to decide those obligations.
 
-## 10. Lỗi mật mã không được chuyển thành plaintext hoặc bỏ xác minh
+## 10. Cryptographic Errors Must Not Degrade into Plaintext or Skip Verification
 
-Các lỗi cần có hành vi xác định gồm: tag không hợp lệ, AAD không khớp, key reference không được phép, format không hỗ trợ, KMS timeout, certificate sai và khóa ở trạng thái không được dùng.
+Errors requiring deterministic behavior include: invalid tag, AAD mismatch, unauthorized key reference, unsupported format, KMS timeout, invalid certificate, and key in a disallowed state.
 
-| Lỗi | Hành vi cần giữ trong tình huống |
+| Error | Behavior to preserve in the scenario |
 | --- | --- |
-| Xác thực ciphertext thất bại | Không trả plaintext hoặc một phần plaintext; lỗi ngoài không lộ chi tiết nhạy cảm |
-| Key reference ngoài registry | Không tự tải key/URL ngoài policy và không thử khóa tùy ý |
-| Crypto provider không sẵn có | Không lưu plaintext thay thế, không báo thành công giả |
-| Certificate/hostname không hợp lệ | Không tắt verify hoặc chuyển sang kênh không bảo vệ |
-| Format hoặc suite lạ | Từ chối theo contract; không suy đoán một mode yếu hơn |
-| Khóa bị hạn chế/thu hồi | Tuân policy trạng thái, kể cả các cache hoặc worker nền liên quan |
+| Ciphertext authentication failure | Do not return plaintext or partial plaintext; external error does not leak sensitive details |
+| Key reference outside registry | Do not fetch out-of-policy keys/URLs and do not try arbitrary keys |
+| Crypto provider unavailable | Do not store plaintext fallback, do not report false success |
+| Invalid certificate/hostname | Do not disable verification or switch to an unprotected channel |
+| Unknown format or suite | Reject per contract; do not guess a weaker mode |
+| Restricted/revoked key | Enforce state policy, including related caches or background workers |
 
-Fail-closed không có nghĩa bỏ qua yêu cầu availability. Cần chốt timeout, retry có giới hạn, circuit breaker, RTO/RPO và cơ chế phục hồi phù hợp. Một hàng đợi tạm giữ plaintext ngoài policy không phải giải pháp availability chấp nhận được chỉ vì KMS đang lỗi.
+Fail-closed does not mean ignoring availability requirements. Timeouts, bounded retries, circuit breakers, RTO/RPO, and appropriate recovery mechanisms must be settled. A temporary queue holding plaintext outside policy is not an acceptable availability workaround just because KMS is failing.
 
-Nếu có cache key/DEK, phải quy định scope, thời gian tồn tại, giới hạn kích thước, bảo vệ bộ nhớ phù hợp và hành vi khi quyền khóa thay đổi. Không hứa “thu hồi có hiệu lực ngay” nếu đường cache vẫn tiếp tục dùng key material theo một TTL chưa được xét.
+If key/DEK caching is used, scope, lifetime, size limits, appropriate memory protection, and behavior when key permissions change must be specified. Do not promise "immediate revocation takes effect" if the cache path continues using key material under an unexamined TTL.
 
-Các thông báo bên ngoài có thể được gom theo error contract để giảm lộ trạng thái nhạy cảm; audit nội bộ vẫn cần đủ reason code để điều tra. Không đưa key bytes, password, plaintext báo cáo hoặc toàn bộ payload nhạy cảm vào log để chẩn đoán lỗi.
+External messages can be grouped under an error contract to reduce sensitive state exposure; internal auditing still needs sufficient reason codes for investigation. Do not put key bytes, passwords, report plaintext, or full sensitive payloads into logs to diagnose errors.
 
-## 11. Crypto agility cần có kiểm soát
+## 11. Crypto Agility Needs Control
 
-Thuật toán, giao thức, provider hoặc ràng buộc vận hành có thể thay đổi. Hệ thống cần biết dữ liệu đang dùng profile nào, ở đâu và còn phụ thuộc key version nào để có thể thay đổi có kế hoạch.
+Algorithms, protocols, providers, or operational constraints can change. The system needs to know which profile data uses, where it resides, and which key versions it still depends on in order to change in a planned manner.
 
-Một envelope có version và suite ID giúp lựa chọn implementation đã duyệt. Nhưng nó không phải quyền cho client cung cấp tùy ý tên thuật toán, tag length hoặc key URL. Reader cần allowlist format/profile và kế hoạch ngừng đọc format cũ, không tự fallback sau lỗi xác thực.
+An envelope with a version and suite ID helps select an approved implementation. However, it is not license for a client to arbitrarily supply algorithm names, tag lengths, or key URLs. Readers need a format/profile allowlist and a deprecation plan for old formats, without falling back automatically after authentication failures.
 
-Khi chuyển profile, phân biệt “không viết mới bằng profile cũ” với “không còn đọc dữ liệu cũ”. Có thể cần giai đoạn đọc có giới hạn để migrate, nhưng phải biết thời hạn, owner và rủi ro; không giữ parser cũ vô thời hạn chỉ vì còn một metadata version.
+When transitioning profiles, distinguish "stop writing new data with the old profile" from "stop reading old data." A bounded read period may be needed for migration, but its deadline, owner, and risk must be known; do not keep old parsers indefinitely just because one metadata version remains.
 
-Với dữ liệu cần giữ bí mật lâu hoặc chữ ký cần được xác minh nhiều năm, thời hạn bảo vệ là đầu vào để chuyên gia và owner chọn lộ trình công nghệ phù hợp, kể cả đánh giá thay đổi tiêu chuẩn. Không tự sáng tác thuật toán hoặc tự kết hợp các primitive để giải quyết một yêu cầu tương lai chưa được phân tích.
+For data requiring long-term confidentiality or signatures needing verification for many years, the protection lifetime is an input for specialists and owners to choose an appropriate technology roadmap, including evaluating standard changes. Do not invent algorithms or combine primitives on your own to solve an unanalyzed future requirement.
 
-Profile đã duyệt nên ghi revision, cơ sở lựa chọn, provider, tham số, giới hạn dùng và thời điểm rà soát. Một yêu cầu dài hạn tham chiếu profile theo cơ chế quản trị rõ ràng thường dễ duy trì hơn việc rải hằng số thuật toán không có owner trong nhiều service.
+Approved profiles should record revision, selection rationale, provider, parameters, usage limits, and review schedule. A long-term requirement referencing a profile through a clear governance mechanism is usually easier to maintain than scattering algorithm constants with no owner across multiple services.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 12. Verifiable Security Requirements Set
 
-| ID | Yêu cầu mẫu | Bằng chứng nghiệm thu |
+| ID | Sample requirement | Acceptance evidence |
 | --- | --- | --- |
-| SR-CR-01 | Mỗi use case mật mã có tài sản, mục tiêu, đối thủ và giả định trust boundary được ghi rõ | Ma trận threat model và liên kết kiến trúc |
-| SR-CR-02 | Dữ liệu phải bảo vệ khi lưu được xử lý ở lớp đáp ứng đúng đối thủ đã xác định | Kiểm tra data flow, storage/backup và quyền thực tế |
-| SR-CR-03 | Giao thức, thuật toán, tham số và thư viện tuân crypto profile đã duyệt; không dùng lựa chọn từ client ngoài registry | Readback cấu hình/provider và ca metadata lạ |
-| SR-CR-04 | Khóa và token cần tính khó đoán được tạo bằng CSPRNG theo scheme; không hard-code key material | Kiểm tra nguồn sinh và đường provisioning |
-| SR-CR-05 | Khóa không nằm trong cùng quyền đọc với ciphertext; identity chỉ có thao tác key cần thiết | Ma trận quyền storage/KMS và thử workload bị từ chối |
-| SR-CR-06 | AEAD xác thực ciphertext và context trước khi trả plaintext; lỗi không có fallback không bảo vệ | Ca sửa payload, tag, nonce hoặc AAD và kiểm tra hiệu ứng |
-| SR-CR-07 | Invariant nonce theo key được giữ qua đồng thời, retry, restart và restore | Thiết kế nguồn nonce, giới hạn dùng và kiểm tra lifecycle |
-| SR-CR-08 | Mật khẩu dùng password hashing profile thích hợp, có salt/tham số và đường nâng cấp verifier | Cấu hình cùng kiểm tra verifier/rehash theo policy |
-| SR-CR-09 | Lỗi KMS/provider/TLS không dẫn tới plaintext storage hoặc bỏ xác minh | Fault injection có kiểm soát và đọc lại trạng thái |
-| SR-CR-10 | Khóa có owner, mục đích, trạng thái, cryptoperiod, giới hạn dùng và kế hoạch compromise | Registry cùng quy trình/diễn tập tương ứng |
-| SR-CR-11 | Backup/restore giữ được quyền đọc hợp lệ mà không phá điều kiện mật mã sau phục hồi | Diễn tập restore dữ liệu, key dependency và tiếp tục ghi |
-| SR-CR-12 | Rotation/migration có version, tiến độ và gate trước khi ngừng/hủy khóa cũ | Đối soát envelope/key version và kết quả migration |
-| SR-CR-13 | Plaintext, password và key material không đi vào log/trace/file tạm ngoài policy | Kiểm tra các kênh quan sát bằng dữ liệu canary |
-| SR-CR-14 | Authorization, replay/rollback và business invariants được xử lý riêng khỏi xác thực mật mã | Ca actor trái quyền, tráo ngữ cảnh và phát lại dữ liệu hợp lệ |
+| SR-CR-01 | Each cryptographic use case has explicitly documented assets, objectives, adversaries, and trust boundary assumptions | Threat model matrix and architecture links |
+| SR-CR-02 | Data requiring protection at rest is handled at a layer addressing the identified adversary | Data flow review, storage/backup inspection, and effective permissions |
+| SR-CR-03 | Protocols, algorithms, parameters, and libraries follow the approved crypto profile; no client-supplied choices outside the registry | Configuration/provider readback and unknown metadata cases |
+| SR-CR-04 | Keys and tokens requiring unpredictability are generated with a CSPRNG per scheme; no hard-coded key material | Generation source review and provisioning path |
+| SR-CR-05 | Keys do not share read permissions with ciphertext; identities have only necessary key operations | Storage/KMS permission matrix and denied workload tests |
+| SR-CR-06 | AEAD authenticates ciphertext and context before returning plaintext; errors have no unprotected fallback | Payload, tag, nonce, or AAD tampering cases and side-effect checks |
+| SR-CR-07 | Per-key nonce invariant holds across concurrency, retries, restarts, and restores | Nonce source design, usage limits, and lifecycle checks |
+| SR-CR-08 | Passwords use an appropriate password hashing profile with salt/parameters and a verifier upgrade path | Configuration and policy-based verifier/rehash checks |
+| SR-CR-09 | KMS/provider/TLS failures do not lead to plaintext storage or skipped verification | Controlled fault injection and state readback |
+| SR-CR-10 | Keys have an owner, purpose, status, cryptoperiod, usage limits, and compromise plan | Registry and corresponding procedures/drills |
+| SR-CR-11 | Backup/restore preserves legitimate readability without breaking cryptographic conditions after recovery | Data restore drill, key dependencies, and continued writes |
+| SR-CR-12 | Rotation/migration has versioning, progress tracking, and gates before retiring/destroying old keys | Envelope/key version reconciliation and migration results |
+| SR-CR-13 | Plaintext, passwords, and key material do not enter logs/traces/temp files outside policy | Observability channel checks using canary data |
+| SR-CR-14 | Authorization, replay/rollback, and business invariants are handled separately from cryptographic verification | Unauthorized actor, context swap, and valid data replay cases |
 
-Các yêu cầu phải gắn với phạm vi thật. Nếu một endpoint không dùng mật khẩu, SR-CR-08 không tự buộc thêm password flow. Nếu một use case chỉ cần chữ ký chứ không cần bí mật, phải đặc tả đúng quyền ký/xác minh thay vì thêm encryption không có mục tiêu.
+Requirements must tie to actual scope. If an endpoint does not use passwords, SR-CR-08 does not force adding a password flow. If a use case only needs signatures rather than confidentiality, specify proper signing/verification permissions instead of adding pointless encryption.
 
-Một yêu cầu như “mọi dữ liệu đều được mã hóa” cần được chia theo nơi xuất hiện: database, object storage, cache, export, backup và telemetry. Mỗi vị trí có quyền và lifecycle riêng; một cấu hình mã hóa database không tự bao phủ tất cả.
+A requirement such as "all data is encrypted" must be broken down by where it appears: database, object storage, cache, exports, backups, and telemetry. Each location has its own permissions and lifecycle; a single database encryption setting does not automatically cover all of them.
 
-## 13. Thiết kế bằng chứng kiểm chứng
+## 13. Designing Verification Evidence
 
-Phần này mô tả cách xác minh một triển khai sản phẩm; không khẳng định các kiểm thử dưới đây đã được chạy trong bài học.
+This section describes how to verify a product implementation; it does not claim that the tests below have been run in this lesson.
 
-### 13.1. Chứng minh mục tiêu và giới hạn
+### 13.1. Proving Objectives and Limits
 
-Với báo cáo mẫu, có thể đặt một nội dung canary không nhạy cảm vào dữ liệu thử, rồi quan sát representation trong những kho thuộc phạm vi. Canary giúp tìm plaintext bị lưu hoặc log ngoài ý muốn, nhưng “không tìm thấy canary” không thay review quyền khóa và độ đúng của profile.
+For sample reports, a non-sensitive canary string can be placed in test data, and its representation observed across in-scope stores. Canaries help locate unintended plaintext storage or logging, but "canary not found" does not replace reviewing key permissions and profile correctness.
 
-Một phép thử encrypt rồi decrypt thành công chỉ chứng minh đường happy path khôi phục dữ liệu đó. Nó chưa chứng minh hệ thống phát hiện sửa đổi, ràng buộc tenant hoặc giữ key material ngoài quyền đọc storage.
+A successful encrypt-then-decrypt test only proves the happy path recovers that data. It does not prove the system detects tampering, binds tenants, or keeps key material outside storage read permissions.
 
-### 13.2. Ma trận ca kiểm thử
+### 13.2. Test Case Matrix
 
-| Ca | Điều kiện/thao tác | Kỳ vọng |
+| Case | Condition/operation | Expectation |
 | --- | --- | --- |
-| K1 | Actor đúng quyền ghi và đọc báo cáo | Dữ liệu khôi phục đúng; storage giữ biểu diễn được bảo vệ |
-| K2 | Actor khác tenant yêu cầu đọc | Bị chặn theo quyền, không được plaintext chỉ vì có report ID |
-| K3 | Thay một phần ciphertext hoặc tag | Xác thực thất bại; không trả dữ liệu một phần |
-| K4 | Đổi nonce hoặc context kỳ vọng | Không chấp nhận như báo cáo hợp lệ |
-| K5 | Chép envelope tenant A sang vị trí tenant B | Không giải mã thành dữ liệu hợp lệ dưới context B |
-| K6 | Trả keyRef hoặc suiteId không được phép | Từ chối, không truy cập endpoint/key tùy ý |
-| K7 | KMS timeout hoặc deny thao tác | Không lưu plaintext, không báo cập nhật thành công giả |
-| K8 | Nhiều node/retry/restart cùng tạo dữ liệu | Invariant nonce theo key được giữ theo chiến lược thiết kế |
-| K9 | Restore snapshot rồi ghi dữ liệu mới | Không rollback nguồn nonce vào một trạng thái gây tái dùng |
-| K10 | Rotate profile/key theo kế hoạch | Dữ liệu mới dùng version mới; dữ liệu cũ đọc/migrate đúng policy |
-| K11 | Khóa không được dùng hoặc bị thu hồi | Các đường trực tiếp/cache/worker hành xử theo gate đã chốt |
-| K12 | Đưa lại envelope cũ nhưng hợp lệ | Kết quả theo policy replay/rollback, không suy từ tag hợp lệ |
+| K1 | Authorized actor writes and reads report | Data recovers accurately; storage holds protected representation |
+| K2 | Actor from a different tenant requests read | Blocked by permissions; does not get plaintext merely by having report ID |
+| K3 | Alter part of ciphertext or tag | Authentication fails; no partial data returned |
+| K4 | Change nonce or expected context | Not accepted as a valid report |
+| K5 | Copy tenant A's envelope into tenant B's slot | Does not decrypt as valid data under context B |
+| K6 | Return unauthorized keyRef or suiteId | Rejected; does not access arbitrary endpoint/key |
+| K7 | KMS timeout or operation denied | Does not store plaintext; does not report false update success |
+| K8 | Multiple nodes/retries/restarts generate data concurrently | Per-key nonce invariant preserved per design strategy |
+| K9 | Restore snapshot then write new data | Does not roll back nonce source into a state causing reuse |
+| K10 | Rotate profile/key per plan | New data uses new version; old data reads/migrates per policy |
+| K11 | Key disabled or revoked | Direct/cache/worker paths behave per established gates |
+| K12 | Resubmit old yet valid envelope | Outcome follows replay/rollback policy, not inferred from valid tag |
 
-Với K3–K6, phân biệt lỗi format, lỗi integrity và lỗi quyền ở telemetry nội bộ mà vẫn giữ error contract bên ngoài. Không đưa raw payload hay key bytes vào test report có thể được lưu rộng rãi.
+For K3–K6, distinguish format errors, integrity errors, and authorization errors in internal telemetry while maintaining the external error contract. Do not put raw payloads or key bytes into broadly stored test reports.
 
-### 13.3. Kiểm tra quyền có thẩm quyền
+### 13.3. Checking Authoritative Permissions
 
-Cần thử bằng các identity đại diện: bên chỉ đọc backup, service có quyền crypto đúng scope, workload sai môi trường và actor ứng dụng không có quyền đọc đối tượng. Kiểm tra một file config có ghi “least privilege” không thay việc service thật sự bị KMS từ chối khi gọi ngoài scope.
+Test with representative identities: a backup-only reader, a service with properly scoped crypto permissions, a workload in the wrong environment, and an application actor lacking read permission on the object. Checking a config file that says "least privilege" does not replace verifying that KMS actually denies the service when called out of scope.
 
-Nếu hệ thống quản lý khóa theo tenant hoặc purpose, ca quyền phải kiểm tra cả mapping key/context, không chỉ quyền gọi một API KMS chung. Một identity có quyền dùng tất cả key vẫn là một phạm vi rủi ro cần được ghi nhận và giải thích.
+If the system manages keys per tenant or purpose, permission cases must also verify key/context mapping, not just permission to call a general KMS API. An identity permitted to use all keys remains a risk scope that must be documented and justified.
 
-### 13.4. Giới hạn của bằng chứng ngẫu nhiên và thuật toán
+### 13.4. Limits of Randomness and Algorithm Evidence
 
-Không trùng nonce trong một sample chỉ là tín hiệu của sample đó. Bằng chứng chính còn là chiến lược tạo nonce, phân phối trạng thái, giới hạn dùng key và cách phục hồi. Tương tự, kiểm tra ciphertext trông “khó đọc” không cho biết nó dùng AEAD hay đã xác minh tag đúng.
+No nonce collisions in a sample is only a signal of that sample. Primary evidence also includes the nonce generation strategy, state distribution, key usage limits, and recovery method. Similarly, checking that ciphertext looks "unreadable" does not show whether it uses AEAD or verifies tags properly.
 
-Không tự xây bộ test để chứng minh một thuật toán tự chế an toàn. Chọn primitive/giao thức chuẩn, dùng implementation đã được quản lý và kiểm tra cách ứng dụng cấu hình/sử dụng chúng. Nếu có yêu cầu certification hoặc môi trường đặc thù, bằng chứng phải đúng module/provider và chế độ hoạt động liên quan.
+Do not build a test suite to prove a homegrown algorithm is secure. Choose standard primitives/protocols, use managed implementations, and test how the application configures/uses them. If certification or specific environmental requirements apply, evidence must match the relevant module/provider and operating mode.
 
-## 14. Các giả định cần loại bỏ khi viết yêu cầu
+## 14. Assumptions to Eliminate When Writing Requirements
 
-**“Thuật toán mạnh thì hệ thống tự mạnh.”** Khóa hard-code, nonce lặp, bỏ tag hoặc cấp quyền giải mã rộng có thể làm mất mục tiêu dù primitive được chọn đúng.
+**"A strong algorithm makes the system strong automatically."** Hard-coded keys, repeated nonces, ignored tags, or overly broad decryption permissions can defeat the objective even when the primitive is chosen correctly.
 
-**“Đã mã hóa nên người có quyền database không đọc được.”** Điều đó phụ thuộc lớp mã hóa và đường sử dụng khóa. Mã hóa minh bạch cho chính tài khoản query không tự chặn tài khoản đó đọc dữ liệu.
+**"It is encrypted, so database users cannot read it."** That depends on the encryption layer and key usage path. Encryption transparent to the query account itself does not stop that account from reading the data.
 
-**“MAC/chữ ký hợp lệ nghĩa là không cần authorization.”** Kết quả mật mã chỉ có ý nghĩa trong context và mô hình khóa đã chốt; quyền trên đối tượng và thao tác vẫn phải được kiểm tra.
+**"A valid MAC/signature means authorization is unnecessary."** Cryptographic results are meaningful only within the established context and key model; object and operation permissions must still be checked.
 
-**“Rotation khắc phục được mọi dữ liệu đã lộ.”** Khóa mới có thể bảo vệ dữ liệu về sau, nhưng không lấy lại plaintext hoặc ciphertext/key đã bị sao chép. Cần xác định phạm vi sự cố và hành động phục hồi tương ứng.
+**"Rotation fixes all exposed data."** A new key can protect future data, but it cannot recall plaintext or copied ciphertext/keys. Incident scope and corresponding recovery actions must be determined.
 
-**“Hash hoặc Base64 là anonymization/mã hóa.”** Base64 chỉ đổi biểu diễn; hash của dữ liệu dễ đoán có thể được thử hàng loạt. Quyết định giảm khả năng nhận diện cần phân tích riêng theo dữ liệu và đối thủ.
+**"Hashing or Base64 is anonymization/encryption."** Base64 only changes representation; hashes of predictable data can be brute-forced in bulk. Decisions to reduce identifiability require separate analysis by data and adversary.
 
-**“Không có KMS thì lưu tạm plaintext cho khỏi mất request.”** Hành vi lỗi không được phá mục tiêu bảo mật. Availability cần phương án có kiểm soát và giới hạn, không phải fallback bỏ bảo vệ.
+**"If KMS is down, temporarily store plaintext so requests aren't lost."** Failure behavior must not violate security goals. Availability requires controlled, bounded solutions, not protection-bypassing fallbacks.
 
-**“Hủy một key là xóa hết dữ liệu.”** Phải xét mọi bản sao key, wrapped key, cache, backup và plaintext đã ra ngoài phạm vi mã hóa.
+**"Deleting a key erases all data."** All key copies, wrapped keys, caches, backups, and plaintext already outside the encryption boundary must be considered.
 
-## 15. Bài tập vận dụng
+## 15. Applied Exercise
 
-Một nền tảng học tập cần lưu bản xuất điểm, xác minh mật khẩu, phát chứng chỉ có thể kiểm tra bên ngoài và bảo vệ kết nối tới nhà cung cấp email. Đội phát triển đề xuất dùng cùng một khóa bí mật hard-code cho mọi nhu cầu để đơn giản vận hành.
+A learning platform needs to store grade exports, verify passwords, issue externally verifiable certificates, and protect connections to an email provider. The development team proposes using a single hard-coded secret key for all needs to simplify operations.
 
-Hãy thiết kế bộ yêu cầu thay thế:
+Design an alternative set of requirements:
 
-1. Lập ma trận tài sản–đối thủ–thuộc tính cần giữ cho bốn nhu cầu, chỉ rõ mỗi cơ chế thích hợp.
-2. Chọn ranh giới bảo vệ của bản xuất điểm, bao gồm storage, backup, context và quyền dùng khóa.
-3. Đặc tả vòng đời khóa cho dữ liệu và khóa ký chứng chỉ, không mặc định hai mục đích có cùng policy.
-4. Viết yêu cầu lỗi cho KMS không sẵn có, tag sai và certificate không hợp lệ.
-5. Đề xuất ba ca nghiệm thu chứng minh quyền, integrity và khả năng restore, thay vì chỉ encrypt/decrypt round-trip.
-6. Chỉ rõ những rủi ro còn lại khi một process hợp lệ đã được quyền xem plaintext bị chiếm quyền.
+1. Build an asset–adversary–property matrix for the four needs, specifying each appropriate mechanism.
+2. Choose protection boundaries for grade exports, including storage, backup, context, and key usage permissions.
+3. Specify key lifecycles for data keys and certificate signing keys without assuming both purposes share the same policy.
+4. Write failure requirements for KMS unavailability, invalid tags, and invalid certificates.
+5. Propose three acceptance cases proving authorization, integrity, and restore capability rather than only an encrypt/decrypt round-trip.
+6. Identify residual risks when a legitimate process already authorized to view plaintext is compromised.
 
-Kết quả cần liên kết được mục tiêu rủi ro, cơ chế, quyền khóa và bằng chứng kiểm chứng. Một yêu cầu dùng cryptography đầy đủ mô tả cả điều được bảo vệ, các điều kiện để bảo vệ có hiệu lực và cách hệ thống hành xử khi những điều kiện đó không còn đúng.
+The output must link risk objectives, mechanisms, key permissions, and verification evidence. A complete cryptography requirement describes both what is protected, the conditions for protection to hold, and how the system behaves when those conditions no longer hold.

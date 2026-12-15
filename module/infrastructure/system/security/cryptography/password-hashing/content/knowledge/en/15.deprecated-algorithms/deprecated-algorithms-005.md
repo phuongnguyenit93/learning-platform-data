@@ -1,20 +1,20 @@
-# Hash không có salt: rủi ro và cách loại bỏ thiết kế lỗi thời
+# Unsalted Hashing: Risks and How to Eliminate the Deprecated Design
 
-**Hash không có salt** (*unsalted password hash*) là cách lưu giá trị dẫn xuất từ mật khẩu mà **không kết hợp một salt ngẫu nhiên riêng cho mỗi lần tạo hash**. Ví dụ, một hệ thống cũ có thể lưu trực tiếp `SHA256(password)` hoặc `MD5(password)`. Cùng một mật khẩu đầu vào được xử lý giống nhau sẽ tạo ra cùng một digest, bất kể mật khẩu đó thuộc tài khoản nào.
+**Unsalted password hashing** is a method of storing a value derived from a password **without combining a unique random salt for each hash creation**. For example, a legacy system might directly store `SHA256(password)` or `MD5(password)`. The same input password processed identically yields the exact same digest, regardless of which account owns that password.
 
-Thiết kế này đặc biệt nguy hiểm khi kẻ tấn công lấy được bản sao cơ sở dữ liệu. Họ có thể dùng **một phép tính cho mỗi ứng viên mật khẩu** để đối chiếu với nhiều bản ghi không salt, phát hiện các tài khoản có cùng digest, tận dụng từ điển có sẵn và thậm chí dùng những bảng tra cứu đã tính trước. Nếu thuật toán còn là hash nhanh như MD5, SHA-1 hoặc SHA-256 trực tiếp, mỗi phép đoán cũng rất rẻ.
+This design is especially dangerous when an attacker obtains a copy of the database. They can use **one computation per candidate password** to match against many unsalted records, spot accounts sharing identical digests, leverage off-the-shelf wordlists, and even use precomputed lookup tables. If the algorithm is also a fast hash like direct MD5, SHA-1, or SHA-256, each guess is also very cheap.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu không chỉ là làm cho mật khẩu “khó đọc” trong database, mà là **lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến**, phân biệt password hashing với mã hóa thông thường, biết sử dụng salt, chọn chi phí tính toán và nâng cấp hash. Bài thuộc chương **Thuật toán lỗi thời**, tập trung vào **hash không có salt**, cách nhận diện, tác động khi bị lộ và kế hoạch chuyển sang Argon2id, bcrypt, scrypt hoặc PBKDF2-HMAC được cấu hình đúng.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the goal is not merely making passwords "unreadable" in the database, but **storing and verifying passwords against offline guessing**, distinguishing password hashing from standard encryption, knowing how to use salts, selecting computational costs, and upgrading hashes. This lesson belongs to the **Deprecated Algorithms** chapter and focuses on **unsalted hashing**, how to identify it, its impact upon exposure, and planning a transition to properly configured Argon2id, bcrypt, scrypt, or PBKDF2-HMAC.
 
-## 1. Hash không có salt hoạt động thế nào?
+## 1. How Does Unsalted Hashing Work?
 
-Giả sử hệ thống cũ dùng:
+Suppose a legacy system uses:
 
 ~~~text
 stored_hash = SHA256(UTF8(password))
 ~~~
 
-Khi hai tài khoản có cùng mật khẩu, đầu ra sẽ giống nhau:
+When two accounts have the same password, their outputs are identical:
 
 ~~~text
 Alice: password = "MatKhauViDu!" --> H(password) = d1
@@ -27,25 +27,25 @@ Database:
   Carol -> d2
 ~~~
 
-Giá trị `d1`, `d2` chỉ là ký hiệu minh họa, không phải hash thật. Trong sơ đồ này, việc thấy hai digest bằng nhau là dấu hiệu rất mạnh rằng hai người dùng đã đưa vào cùng chuỗi byte, mặc dù về mặt toán học các hàm hash có thể có **va chạm** giữa các đầu vào khác nhau. Không nên nói một digest luôn xác định duy nhất mật khẩu gốc.
+The values `d1` and `d2` are illustrative symbols, not real hashes. In this scheme, seeing two equal digests strongly indicates that two users entered the same byte sequence, although mathematically hash functions can exhibit **collisions** between different inputs. One should not claim that a digest always uniquely identifies the original password.
 
-Hệ thống không có bước `decrypt(hash)`: hash mật mã học là phép dẫn xuất một chiều, khác mã hóa có khóa giải mã. Nhưng không có khả năng giải mã **không đồng nghĩa** mật khẩu được bảo vệ tốt. Đối thủ chỉ cần thử một ứng viên:
+The system has no `decrypt(hash)` step: cryptographic hashing is a one-way derivation, unlike encryption with a decryption key. Yet the absence of decryption **does not mean** the password is well protected. An adversary only needs to test a candidate:
 
 ~~~text
 candidate = "MatKhauViDu!"
 digest = SHA256(UTF8(candidate))
 
-nếu digest trùng một hoặc nhiều giá trị lưu:
-    ứng viên có thể được bộ xác minh chấp nhận cho các bản ghi đó
+if digest matches one or more stored values:
+    the candidate may be accepted by the verifier for those records
 ~~~
 
-Không cần phá thuật toán SHA-256 để thực hiện kiểu dò đoán này. Khó khăn thực tế phụ thuộc vào **phân bố mật khẩu người dùng**, chi phí kiểm tra một ứng viên và số bản ghi có thể tái sử dụng kết quả.
+Breaking SHA-256 is unnecessary to perform this kind of guessing. Practical difficulty depends on the **user password distribution**, the cost of checking one candidate, and the number of records across which results can be reused.
 
-## 2. Salt là gì và thay đổi kết quả ra sao?
+## 2. What Is a Salt and How Does It Change the Output?
 
-**Salt** là dữ liệu ngẫu nhiên được tạo bằng **CSPRNG** (*cryptographically secure pseudorandom number generator*) cho **mỗi lần tạo password hash**. Salt không phải mật khẩu bổ sung và **không cần giữ bí mật**. Nó được lưu cùng bản ghi để hệ thống có thể xác minh mật khẩu người dùng nhập sau này.
+A **salt** is random data generated via a **CSPRNG** (*cryptographically secure pseudorandom number generator*) for **each password hash creation**. A salt is not an extra password and **does not need to be kept secret**. It is stored alongside the record so the system can verify user-entered passwords later.
 
-Một password KDF đúng thiết kế có dạng logic:
+A properly designed password KDF has the logical form:
 
 ~~~text
 salt_A = secureRandomBytes(16)
@@ -55,115 +55,115 @@ salt_B = secureRandomBytes(16)
 hash_B = PasswordKDF(password_B, salt_B, approved_cost)
 ~~~
 
-Nếu `password_A` và `password_B` giống nhau, nhưng `salt_A` và `salt_B` khác nhau, hai hash thường khác nhau. Điều quan trọng là hệ thống không còn xác minh tất cả tài khoản bằng **một phép tính chung cho một ứng viên** khi salt khác nhau.
+If `password_A` and `password_B` are identical while `salt_A` and `salt_B` differ, the two hashes normally differ. Crucially, the system no longer verifies all accounts with **one shared computation per candidate** when salts differ.
 
-| Đặc điểm | Hash không có salt | Hash với salt ngẫu nhiên riêng |
+| Characteristic | Unsalted Hash | Hash with Unique Random Salt |
 |---|---|---|
-| Hai tài khoản cùng mật khẩu | Thường cho cùng hash nếu cùng thuật toán/cách mã hóa | Thường cho hash khác nhau |
-| Bảng tra cứu hash đã tính sẵn cho mật khẩu phổ biến | Dễ áp dụng lại cho mọi bản ghi tương thích | Không áp dụng trực tiếp cho các salt mới |
-| Kết quả tính một ứng viên cho tài khoản A | Có thể đối chiếu trực tiếp với B | Phải tính với salt của B khi muốn đối chiếu B |
-| Salt có thể được lưu cùng hash? | Không có salt | **Có; đây là hành vi bình thường** |
-| Mật khẩu yếu có trở nên khó đoán? | Không | **Không** |
-| Đối thủ có hash và salt có thể thử ứng viên ngoại tuyến? | Có | **Có**, nhưng phải trả chi phí phù hợp cho mỗi salt/phép thử |
+| Two accounts with the same password | Usually produce the same hash under the same algorithm/encoding | Usually produce different hashes |
+| Precomputed hash lookup tables for common passwords | Easily reused across all compatible records | Cannot be directly applied to fresh salts |
+| Result of computing a candidate for account A | Can be directly compared against B | Must be recomputed with B's salt to test against B |
+| Can the salt be stored alongside the hash? | No salt present | **Yes; this is normal behavior** |
+| Does a weak password become hard to guess? | No | **No** |
+| Can an adversary with hash and salt test candidates offline? | Yes | **Yes**, but must pay the appropriate cost per salt/guess |
 
-Salt giúp ngăn tái sử dụng tính toán và làm phân biệt các bản ghi. **Salt không bổ sung entropy vào mật khẩu gốc** và không làm cho một mật khẩu cực kỳ phổ biến trở nên an toàn. Vì vậy salt phải đi cùng **password KDF chuyên dụng có work factor** chứ không thay thế KDF.
+Salts prevent computational reuse and differentiate records. **A salt does not add entropy to the underlying password** and does not make an ultra-common password secure. Therefore, a salt must accompany a **dedicated password KDF with a work factor**, not substitute for a KDF.
 
-### Salt “riêng” nghĩa là gì?
+### What Does a "Unique" Salt Mean?
 
-Salt nên được tạo mới cho mỗi thao tác tạo hash: **đăng ký, đổi mật khẩu, đặt lại mật khẩu và rehash sau đăng nhập hợp lệ**. Không nên dùng lại một salt cố định cho toàn hệ thống, một salt theo email, hoặc giữ một salt bất biến theo tài khoản qua mọi lần đổi mật khẩu.
+A new salt should be generated for every hash creation event: **registration, password change, password reset, and rehash after valid login**. Never reuse a single static system-wide salt, an email-derived salt, or an immutable per-account salt across password changes.
 
-Một giá trị ngẫu nhiên **16 byte (128 bit)** là lựa chọn phổ biến khi thuật toán/thư viện hỗ trợ, nhưng cấu hình cụ thể cần tuân theo yêu cầu của KDF. Ví dụ bcrypt chuẩn chứa salt 128 bit trong chuỗi hash; Argon2id, scrypt và PBKDF2 cũng cần salt theo API và chính sách được chọn.
+A random **16-byte (128-bit)** value is a common choice when supported by the algorithm/library, though exact sizing must follow the KDF's specification. For example, standard bcrypt embeds a 128-bit salt inside the hash string; Argon2id, scrypt, and PBKDF2 also require salts per the chosen API and policy.
 
-Salt nằm cùng password hash là hành vi **đúng**; một bí mật máy chủ như **pepper** (nếu có) mới cần lưu tách biệt. Nhầm salt với pepper dễ dẫn đến hai lỗi: cố “giấu salt” không cần thiết và dùng **một secret chung** thay cho salt riêng.
+Storing the salt alongside the password hash is **correct** behavior; only a server-side secret like a **pepper** (if used) needs separate storage. Confusing salts with peppers commonly causes two mistakes: unnecessarily trying to "hide the salt" and using a **single shared secret** instead of unique salts.
 
-## 3. Không có salt tạo lợi thế gì cho kẻ tấn công?
+## 3. What Advantages Does Having No Salt Give an Attacker?
 
-### 3.1. So sánh các bản ghi có cùng digest
+### 3.1. Comparing Records with Identical Digests
 
-Với hash không salt và cách mã hóa đầu vào nhất quán, hai tài khoản dùng cùng mật khẩu thường tạo cùng digest. Nếu bảng bị lộ, đối thủ có thể nhóm theo digest để nhận ra những giá trị được sử dụng lặp lại, dù chưa biết plaintext.
+With unsalted hashes and consistent input encoding, two accounts using the same password usually generate the same digest. If the table leaks, an adversary can group by digest to spot repeated values even before recovering any plaintext.
 
-Nhóm digest trùng **không phải bằng chứng duy nhất để kết luận chủ tài khoản đã chia sẻ mật khẩu**, vì vẫn tồn tại khả năng va chạm và khác biệt triển khai. Tuy nhiên, nhóm trùng cho thấy vấn đề bảo mật lớn: đối thủ có thể ưu tiên một giá trị xuất hiện nhiều lần trong kế hoạch dò đoán.
+Matching digest groups **are not absolute proof that account holders shared a password**, as collisions and implementation differences remain possible. Nonetheless, duplicate groups indicate a major security flaw: an adversary can prioritize high-frequency digests in their cracking plan.
 
-### 3.2. Một phép đoán có thể kiểm tra rất nhiều tài khoản
+### 3.2. One Guess Can Test Many Accounts Simultaneously
 
-Giả sử có **100.000** hash không salt cùng định dạng và thuật toán. Đối thủ chọn **10.000** mật khẩu phổ biến làm danh sách thử:
+Suppose there are **100,000** unsalted hashes sharing format and algorithm. An adversary picks **10,000** common passwords as a test list:
 
 ~~~text
-Hash không salt:
-  ~10.000 phép hash ứng viên
-  tra cứu kết quả trong tập 100.000 digest đã lưu
+Unsalted hashes:
+  ~10,000 candidate hash computations
+  look up results against the set of 100,000 stored digests
 
-Hash với 100.000 salt khác nhau:
-  tối đa 100.000 * 10.000 = 1.000.000.000
-  phép dẫn xuất theo từng cặp (tài khoản, ứng viên)
-  nếu muốn thử toàn bộ danh sách trên mọi tài khoản
+Hashes with 100,000 distinct salts:
+  up to 100,000 * 10,000 = 1,000,000,000
+  derivations across every (account, candidate) pair
+  to test the full list against every account
 ~~~
 
-Đây là **mô hình đếm số phép dẫn xuất**, không phải dự báo chính xác thời gian hoặc chi phí phần cứng. Đối thủ có thể chọn chỉ một số tài khoản, dừng khi đã tìm được mật khẩu, dùng dữ liệu rò rỉ hoặc chiến lược tối ưu khác. Một hệ thống cũng có thể chia sẻ chi phí chuẩn bị dữ liệu hoặc thực hiện nhiều phép thử song song.
+This is a **derivation-count model**, not an exact prediction of runtime or hardware expense. An adversary might target only a subset of accounts, stop once a password is found, use breached wordlists, or apply other optimizations. A system might also share setup work or parallelize guesses.
 
-Dù vậy, chênh lệch cốt lõi vẫn đúng: **salt riêng làm giảm lợi ích của việc tính một ứng viên rồi đối chiếu nguyên kết quả trên tất cả tài khoản**.
+Even so, the core difference holds: **unique salts eliminate the gain of hashing a candidate once and matching that single output across all accounts**.
 
-### 3.3. Bảng mật khẩu phổ biến và rainbow tables
+### 3.3. Common Password Tables and Rainbow Tables
 
-Đối thủ có thể tính hash của các mật khẩu thường gặp trước khi có database bị lộ. Khi database không salt, các kết quả ấy có thể được dùng lại trên nhiều hệ thống có cùng thuật toán và quy tắc chuyển mật khẩu thành byte. Các dạng **precomputed tables** và **rainbow tables** là những kỹ thuật đánh đổi lưu trữ/tính toán để hỗ trợ tra cứu.
+An adversary can precompute hashes of common passwords before any database is leaked. When a database is unsalted, those results can be reused across many systems sharing the same algorithm and byte-conversion rules. **Precomputed tables** and **rainbow tables** are time-memory trade-off techniques supporting fast lookups.
 
-Khi mỗi tài khoản có salt ngẫu nhiên, bảng được tính trước cho một salt **không khớp trực tiếp** với salt khác. Muốn bao phủ nhiều salt, đối thủ cần xử lý nhiều trường hợp hơn, thường làm phương án tính trước trở nên kém hấp dẫn về tài nguyên.
+When each account has a random salt, a table precomputed for one salt **does not directly match** other salts. Covering many salts requires handling far more cases, typically making precomputation unattractive in storage and compute resources.
 
-**Đừng hiểu nhầm:** Rainbow table không phải cách duy nhất để bẻ khóa mật khẩu. Trong nhiều tình huống hiện đại, đối thủ chỉ đơn giản thử từ điển ứng viên bằng công cụ chuyên dụng. Salt chống tái sử dụng phép tính giữa các salt; **work factor của password KDF** mới khiến mỗi phép thử tiêu tốn nhiều tài nguyên.
+**Do not misunderstand:** Rainbow tables are not the only way to crack passwords. In many modern scenarios, adversaries simply run dictionary attacks with dedicated cracking tools. Salts stop work reuse across salts; a **password KDF's work factor** is what makes each individual test resource-intensive.
 
-## 4. Phân biệt “không salt” với “hash quá nhanh”
+## 4. Distinguishing "Unsalted" from "Too Fast"
 
-Hai lỗi thường xuất hiện cùng nhau nhưng về mặt thiết kế **khác nhau**:
+These two flaws often appear together, yet architecturally they are **distinct**:
 
-1. **Không có salt riêng:** làm lộ các mẫu trùng và cho phép tái sử dụng giá trị dẫn xuất giữa tài khoản.
-2. **Dùng hàm hash nhanh để lưu mật khẩu:** khiến mỗi phép thử ứng viên rất rẻ ngay cả khi chỉ tấn công **một** bản ghi.
+1. **No unique salt:** exposes duplicate patterns and enables reusing derived values across accounts.
+2. **Using a fast hash function for password storage:** makes each candidate check very cheap even when attacking **a single** record.
 
-| Cách lưu mật khẩu | Salt riêng? | Có chi phí chuyên dụng chống đoán? | Đánh giá |
+| Password Storage Method | Unique Salt? | Dedicated Guessing-Resistance Cost? | Assessment |
 |---|---|---|---|
-| `MD5(password)` | Không | Không | **Không phù hợp** |
-| `SHA1(password)` | Không | Không | **Không phù hợp** |
-| `SHA256(password)` | Không | Không | **Không phù hợp** |
-| `SHA256(salt || password)` | Có nếu salt được tạo đúng | Không, vì SHA-256 vẫn rất nhanh | **Không đủ cho lưu mật khẩu** |
-| PBKDF2-HMAC với **salt cố định** cho mọi tài khoản | Không có salt riêng | Có chi phí vòng lặp | **Sai cấu hình**, cần salt mới cho mỗi hash |
-| bcrypt với cost được kiểm chứng và salt do thư viện sinh | Có | Có | Có thể phù hợp, lưu ý giới hạn đầu vào và hiệu năng |
-| Argon2id với salt ngẫu nhiên, m/t/p được benchmark | Có | Có cả CPU và memory cost | Thường được ưu tiên cho hệ thống mới |
-| scrypt/PBKDF2-HMAC có salt riêng và tham số phù hợp | Có | Có, theo đặc điểm từng KDF | Có thể phù hợp với ràng buộc triển khai |
+| `MD5(password)` | No | No | **Unsuitable** |
+| `SHA1(password)` | No | No | **Unsuitable** |
+| `SHA256(password)` | No | No | **Unsuitable** |
+| `SHA256(salt || password)` | Yes, if salt is generated properly | No, because SHA-256 is still very fast | **Insufficient for password storage** |
+| PBKDF2-HMAC with a **fixed salt** for all accounts | No unique salt | Has iteration cost | **Misconfigured**; needs a fresh salt per hash |
+| bcrypt with vetted cost and library-generated salt | Yes | Yes | Can be suitable; mind input limits and performance |
+| Argon2id with random salt, benchmarked m/t/p | Yes | Has both CPU and memory cost | Typically preferred for new systems |
+| scrypt/PBKDF2-HMAC with unique salt and proper params | Yes | Yes, per each KDF's characteristics | Can be suitable under deployment constraints |
 
-SHA-256 vẫn là **hàm hash mật mã học hữu ích** trong những tác vụ khác, ví dụ xử lý thông điệp hoặc digest của **token ngẫu nhiên có entropy cao** theo thiết kế thích hợp. Không nên kết luận “SHA-256 hoàn toàn lỗi thời” chỉ vì nó **quá nhanh để dùng trực tiếp với mật khẩu con người**.
+SHA-256 remains a **useful cryptographic hash function** in other tasks, such as processing messages or digesting **high-entropy random tokens** under an appropriate design. Do not conclude "SHA-256 is completely obsolete" just because it is **too fast to use directly on human passwords**.
 
-MD5 và SHA-1 còn có vấn đề đã biết về khả năng chống **va chạm** trong các ngữ cảnh bảo mật liên quan. Tuy nhiên, nguyên nhân dễ thấy nhất khi dùng MD5/SHA-1/SHA-256 trực tiếp làm password hash là **chi phí thử mật khẩu quá thấp**, ngay cả khi không khai thác một lỗ hổng collision nào.
+MD5 and SHA-1 also suffer from known **collision resistance** weaknesses in relevant security contexts. However, the most immediate reason not to use MD5/SHA-1/SHA-256 directly as password hashes is **excessively low candidate-testing cost**, even without exploiting any collision flaw.
 
-## 5. Salt công khai có giúp được gì khi database bị lộ?
+## 5. How Does a Public Salt Help When a Database Leaks?
 
-Có. Một thiết kế password hashing đúng không dựa vào việc giấu thuật toán, salt hoặc work factor. Khi đối thủ lấy toàn bộ bảng credential, họ có thể biết:
+Yes, it does. A sound password hashing design never relies on hiding the algorithm, salt, or work factor. When an adversary dumps the entire credential table, they can read:
 
 ~~~text
 algorithm = argon2id
 params    = m=65536,t=3,p=1
-salt      = <giá trị công khai từ bản ghi>
-hash      = <giá trị dẫn xuất>
+salt      = <public value from record>
+hash      = <derived value>
 ~~~
 
-Những thông tin này cho phép đối thủ kiểm tra ứng viên ngoại tuyến. Lợi ích của salt không phải làm đối thủ **không biết tính thế nào**, mà là khiến mỗi bản ghi có một phép dẫn xuất độc lập và khó dùng lại công việc trên nhiều salt. Chi phí Argon2id với bộ nhớ/thời gian được phê duyệt làm các phép thử tốn tài nguyên.
+These details let the adversary test candidates offline. A salt's benefit is not keeping the adversary **ignorant of how to compute**, but forcing an independent derivation per record and preventing work reuse across salts. Argon2id's approved memory/time cost makes those guesses resource-intensive.
 
-Đừng nói “salt tăng entropy mật khẩu thêm 128 bit”: đối thủ thường **biết salt**, và entropy của mật khẩu vẫn phụ thuộc cách người dùng chọn. Salt 128 bit cũng không biến một PIN sáu chữ số thành bí mật có độ khó đoán 128 bit.
+Never say "a salt adds 128 bits of entropy to the password": the adversary normally **knows the salt**, and password entropy still comes from how the user chose the password. Nor does a 128-bit salt turn a 6-digit PIN into a secret with 128 bits of guessing resistance.
 
-Pepper là một khái niệm khác: **bí mật phía ứng dụng** được quản lý ngoài bảng hash, có thể tăng bảo vệ khi chỉ database bị lộ. Pepper không thay thế salt riêng, và nếu đối thủ chiếm được cả ứng dụng lẫn pepper, lợi ích bổ sung có thể mất.
+A pepper is a different concept: an **application-side secret** managed outside the hash table, which can increase protection when only the database leaks. A pepper does not replace a unique salt, and if an adversary compromises both the application and the pepper, the added protection can be lost.
 
-## 6. Nhận diện hệ thống đang lưu hash không có salt
+## 6. Identifying Systems Storing Unsalted Hashes
 
-Trong quá trình kiểm kê hệ thống cũ, nên xác định:
+During a legacy system inventory, determine:
 
-- **Định dạng lưu:** cột chỉ chứa 32 ký tự hex, 40 ký tự hex hay 64 ký tự hex có thể gợi ý MD5/SHA-1/SHA-256, nhưng **độ dài không đủ để kết luận chắc chắn**; có thể là giá trị dẫn xuất khác hoặc encoding khác.
-- **Hợp đồng xác minh:** code path thực sự tạo hash như thế nào; có salt, pepper, vòng lặp, HMAC hay cấu trúc phiên bản nào không?
-- **Nguồn gốc và thời kỳ triển khai:** bản ghi nào sử dụng thuật toán cũ, bản ghi nào dùng KDF hiện hành và liệu có các biến thể encoding không tương thích?
-- **Tính lặp giữa bản ghi:** tỷ lệ digest trùng có thể là dấu hiệu, không phải phương pháp xác định thuật toán thay cho kiểm tra thiết kế.
-- **Cách lưu metadata:** có trường algorithm/version/iterations/salt không, hay chỉ dựa vào độ dài chuỗi?
-- **Phạm vi lộ dữ liệu:** backup, bản sao đọc, công cụ phân tích và quyền truy cập có thể chứa các hash cũ đã bị sao chép.
+- **Storage format:** a column containing 32, 40, or 64 hex characters may suggest MD5/SHA-1/SHA-256, but **length alone is inconclusive**; it could be a different derived value or encoding.
+- **Verification contract:** how the code path actually builds the hash; are there salts, peppers, iterations, HMACs, or versioned structures?
+- **Origin and deployment era:** which records use legacy algorithms, which use a modern KDF, and whether incompatible encoding variants exist.
+- **Cross-record duplication:** duplicate digest rates can serve as a clue, not a substitute for verifying the actual design.
+- **Metadata storage:** are there algorithm/version/iterations/salt columns, or does it rely solely on string length?
+- **Exposure scope:** backups, read replicas, analytics tools, and access controls that may hold copies of legacy hashes.
 
-Không nên **tự suy thuật toán chỉ từ chiều dài** rồi thực hiện chuyển đổi hàng loạt. Khi không chắc một bản ghi được tạo thế nào, cần lấy bằng chứng từ hợp đồng triển khai lịch sử, test vector được phép hoặc kế hoạch đặt lại mật khẩu, thay vì thử tùy tiện nhiều công thức trên mật khẩu người dùng.
+Do not **guess the algorithm solely from length** and run batch conversions. When uncertain how a record was created, obtain evidence from historical deployment contracts, authorized test vectors, or a password reset plan rather than trying arbitrary formulas against user passwords.
 
-### Ví dụ định dạng có phiên bản
+### Example of a Versioned Format
 
 ~~~text
 credential record A:
@@ -176,47 +176,47 @@ credential record B:
   hash      = "$argon2id$v=19$m=...$salt$derived"
 ~~~
 
-Đây là dữ liệu mô phỏng. Cách biểu diễn rõ thuật toán giúp giới hạn đường xác minh legacy, nhận biết bản ghi cần nâng cấp và tránh tình trạng ứng dụng đoán phiên bản qua chuỗi không đáng tin.
+This is illustrative data. Explicitly representing the algorithm helps scope legacy verification paths, identify records needing upgrades, and avoid guessing versions from unreliable strings.
 
-## 7. Chuyển từ hash không salt sang password KDF an toàn
+## 7. Migrating from Unsalted Hashes to a Secure Password KDF
 
-**Không thể giải mã hash cũ để lấy mật khẩu gốc**. Do đó việc chuyển đổi phải dựa trên **mật khẩu người dùng cung cấp hợp lệ** hoặc một quy trình đặt lại mật khẩu được bảo vệ.
+**Legacy hashes cannot be decrypted to recover original passwords.** Consequently, migration must rely on **valid user-supplied passwords** or a protected password reset flow.
 
-Một kế hoạch an toàn có thể triển khai theo các giai đoạn:
+A safe plan can proceed in phases:
 
-### Giai đoạn A — Ngừng tạo hash không salt mới
+### Phase A — Stop Creating New Unsalted Hashes
 
-Chọn thuật toán mục tiêu được tổ chức phê duyệt, thường **Argon2id** nếu hệ sinh thái hỗ trợ. Với hệ thống có ràng buộc, có thể dùng bcrypt, scrypt hoặc PBKDF2-HMAC theo chính sách. Benchmark tham số KDF trên hạ tầng thực và lưu salt riêng bằng CSPRNG.
+Select an organization-approved target algorithm, typically **Argon2id** if the ecosystem supports it. Where constraints exist, bcrypt, scrypt, or PBKDF2-HMAC can be used per policy. Benchmark KDF parameters on real infrastructure and generate unique salts via CSPRNG.
 
-Mọi **đăng ký, đổi mật khẩu và đặt lại mật khẩu mới** phải tạo hash theo chính sách mới. Không đợi toàn bộ tài khoản cũ chuyển đổi xong rồi mới ngừng tạo hash yếu.
+All **new registrations, password changes, and password resets** must hash under the new policy. Do not wait until all old accounts migrate before stopping weak hash creation.
 
-### Giai đoạn B — Đưa phiên bản vào dữ liệu credential
+### Phase B — Introduce Versioning to Credential Records
 
-Mỗi bản ghi cần có thể xác định cách verify, gồm thuật toán, salt, cost và phiên bản nếu liên quan. Những hash Argon2id/bcrypt có thể sử dụng định dạng tự mô tả; hash cũ cần một dấu hiệu legacy rõ ràng. Chỉ chấp nhận thuật toán/phiên bản nằm trong **allowlist** được kiểm soát.
+Every record must unambiguously specify how to verify it, including algorithm, salt, cost, and version where relevant. Argon2id/bcrypt hashes can use self-describing formats; legacy hashes need an explicit legacy marker. Accept only algorithms/versions on a controlled **allowlist**.
 
-### Giai đoạn C — Verify legacy và rehash sau đăng nhập hợp lệ
+### Phase C — Verify Legacy and Rehash After Valid Login
 
-Luồng điển hình:
+Typical flow:
 
 ~~~mermaid
 flowchart TD
-    A["Đăng nhập qua TLS"] --> B["Rate limit, kiểm tra đầu vào"]
-    B --> C["Đọc bản ghi có phiên bản"]
-    C --> D{"Loại hash?"}
-    D -->|Legacy không salt| E["Verify bằng thuật toán lịch sử được phép"]
-    D -->|KDF hiện hành| F["Verify theo hash, salt và tham số lưu"]
-    E --> G{"Đúng mật khẩu?"}
+    A["Login over TLS"] --> B["Rate limit, validate input"]
+    B --> C["Read versioned record"]
+    C --> D{"Hash type?"}
+    D -->|Unsalted legacy| E["Verify with allowed historical algorithm"]
+    D -->|Current KDF| F["Verify using stored hash, salt, and params"]
+    E --> G{"Password correct?"}
     F --> G
-    G -->|Không| H["Từ chối với thông báo chung"]
-    G -->|Có| I{"Cần nâng cấp hash?"}
-    I -->|Không| J["Kiểm tra MFA, trạng thái tài khoản"]
-    I -->|Có| K["Tạo hash mới từ mật khẩu vừa nhập, salt mới"]
-    K --> L["Cập nhật có điều kiện, chống ghi đè"]
+    G -->|No| H["Reject with generic message"]
+    G -->|Yes| I{"Hash upgrade needed?"}
+    I -->|No| J["Check MFA, account status"]
+    I -->|Yes| K["Create new hash from submitted password, fresh salt"]
+    K --> L["Conditional update, prevent overwrites"]
     L --> J
-    J --> M["Cấp phiên sau xác thực đầy đủ"]
+    J --> M["Issue session after full authentication"]
 ~~~
 
-Mã giả để mô tả **hợp đồng xử lý**, không phải API của thư viện cụ thể:
+Pseudocode illustrating the **processing contract**, not a specific library API:
 
 ~~~text
 function verifyAndUpgrade(accountId, suppliedPassword):
@@ -243,7 +243,7 @@ function verifyAndUpgrade(accountId, suppliedPassword):
         return genericAuthenticationFailure()
 
     if needsUpgrade:
-        # Tạo salt mới và cost hiện hành; không hash chính chuỗi hash cũ.
+        # Generate a fresh salt and current cost; never hash the old hash string.
         newHash = passwordHasher.hash(
             encodeAccordingToCurrentPasswordPolicy(suppliedPassword),
             currentPolicy
@@ -254,100 +254,100 @@ function verifyAndUpgrade(accountId, suppliedPassword):
     return authenticatedSessionAfterAllChecks()
 ~~~
 
-**Chỉ dùng nhánh SHA-256 không salt cho bản ghi legacy đã được xác định chắc chắn**, và đặt kế hoạch ngừng hỗ trợ. Không viết endpoint cho phép client tự chọn thuật toán hoặc cost. `constantTimeEqual` chỉ là một yêu cầu với phép so sánh digest có độ dài hợp lệ; nó không thay thế kiểm soát rò rỉ thông tin tài khoản từ phản hồi/timing hoặc rate limit.
+**Use the unsalted SHA-256 branch only for confirmed legacy records**, and establish a retirement plan. Never expose an endpoint letting clients choose the algorithm or cost. `constantTimeEqual` is just one requirement for comparing properly sized digests; it does not replace controls against account enumeration via responses/timing or rate limiting.
 
-Với tài khoản không tồn tại, cần phản hồi xác thực chung và cân nhắc đường tính giả có kiểm soát để giảm chênh lệch thời gian. Trong giai đoạn chuyển đổi, **legacy hash nhanh** và **KDF mới chậm** có thể tạo tín hiệu thời gian khác nhau; phải đánh giá nguy cơ phân biệt loại tài khoản, nhưng không chạy tác vụ KDF không giới hạn chỉ để che thời gian.
+For non-existent accounts, return a generic authentication failure and consider bounded dummy computation to reduce timing differences. During migration, a **fast legacy hash** and a **slow new KDF** may introduce timing discrepancies; assess the risk of distinguishing account types, without running unbounded KDF work solely to mask timing.
 
-### Giai đoạn D — Xử lý tài khoản không đăng nhập
+### Phase D — Handling Accounts That Never Log In
 
-Những tài khoản không quay lại sẽ **không cung cấp mật khẩu gốc để rehash**. Tùy rủi ro và thời hạn chuyển đổi, tổ chức có thể:
+Accounts that do not return will **never supply the original password for rehashing**. Depending on risk and migration deadlines, an organization can:
 
-1. Giữ nhánh xác minh legacy trong thời gian ngắn, có giám sát và giới hạn rõ ràng.
-2. Yêu cầu đặt lại mật khẩu qua kênh khôi phục đã xác minh, token ngẫu nhiên đủ entropy, hết hạn và chỉ dùng một lần.
-3. Khi có sự cố lộ bảng legacy hoặc rủi ro cao, áp dụng kế hoạch bắt buộc đặt lại mật khẩu, thu hồi phiên và thông báo người dùng phù hợp.
-4. Sau thời hạn chuyển đổi, loại bỏ cơ chế tạo/xác minh legacy khi không còn bản ghi cần dùng hoặc có đường reset thay thế.
+1. Keep the legacy verification branch for a short, monitored, clearly bounded window.
+2. Require password resets via a verified recovery channel using sufficiently random, expiring, single-use tokens.
+3. After a legacy table leak or under high risk, enforce mandatory password resets, session revocation, and appropriate user notifications.
+4. After the migration deadline, remove legacy creation/verification code once no needed records remain or a reset path covers them.
 
-Không nên “nâng cấp” bằng cách chạy Argon2id trên **digest SHA-256 cũ** rồi coi kết quả là Argon2id(password). Cách băm nối tiếp có thể tạo giao thức xác minh đặc biệt với rủi ro tương thích và không cứu được bản sao hash yếu nếu đối thủ đã lấy trước đó. Mục tiêu chuyển đổi chuẩn là **tạo hash mới từ mật khẩu do người dùng cung cấp**, hoặc từ mật khẩu mới khi reset.
+Do not "upgrade" by running Argon2id over the **old SHA-256 digest** and treating the result as `Argon2id(password)`. Chaining hashes creates a bespoke verification protocol with compatibility risks and does not salvage weak hash copies if an adversary obtained them earlier. The standard migration goal is **creating a new hash from the user-supplied password**, or from a new password upon reset.
 
-## 8. Vì sao nâng cấp sau sự cố không sửa được bản sao hash cũ?
+## 8. Why Post-Incident Upgrades Do Not Fix Old Hash Copies
 
-Giả sử đối thủ đã sao chép bảng `SHA256(password)` không salt vào thời điểm T0. Tại T1, ứng dụng chuyển tất cả các tài khoản hoạt động sang Argon2id có salt riêng.
+Suppose an adversary copied the unsalted `SHA256(password)` table at time T0. At T1, the application migrates all active accounts to Argon2id with unique salts.
 
-**Tại T1**, dữ liệu đang lưu trong hệ thống đã được cải thiện. Nhưng bản sao không salt ở phía đối thủ **không tự biến thành Argon2id**. Đối thủ vẫn có thể dùng dữ liệu T0 để đoán những mật khẩu chưa đổi, và nếu người dùng vẫn dùng lại mật khẩu đó ở nơi khác thì rủi ro tiếp diễn.
+**At T1**, data currently stored in the system has improved. However, the unsalted copy held by the adversary **does not turn into Argon2id**. The adversary can still use the T0 data to guess unchanged passwords, and if users reused those passwords elsewhere, the risk persists.
 
-Vì vậy, phản ứng sự cố không chỉ là thay thuật toán:
+Thus, incident response goes beyond swapping algorithms:
 
-- Xác định phạm vi, thời điểm và khả năng hash bị lấy.
-- Đánh giá độ phổ biến của mật khẩu và mức độ dễ đoán dựa trên chính sách cũ.
-- Quyết định tài khoản nào cần đặt lại mật khẩu; bảo đảm người dùng **thay mật khẩu**, không đơn thuần băm lại cùng mật khẩu đã có thể bị đoán.
-- Xem xét thu hồi phiên/refresh token, MFA và tín hiệu chiếm quyền.
-- Thông báo, giám sát và xử lý dữ liệu backup/hash cũ theo chính sách pháp lý và an toàn thông tin.
+- Determine the scope, timeframe, and likelihood of hash exfiltration.
+- Assess password popularity and guessability under the prior policy.
+- Decide which accounts require password resets; ensure users **change their passwords**, rather than merely rehashing the same potentially compromised password.
+- Consider revoking sessions/refresh tokens, strengthening MFA, and checking compromise indicators.
+- Notify, monitor, and handle backups/legacy hashes per legal and information security policies.
 
-Chuyển sang KDF mạnh là cần thiết cho lưu trữ **từ thời điểm chuyển đổi trở đi**, nhưng không thể làm đối thủ “quên” dữ liệu đã bị lộ.
+Moving to a strong KDF is essential for storage **from the migration onward**, but cannot make an adversary "forget" leaked data.
 
-## 9. Thực hành nhận xét một thiết kế lưu trữ
+## 9. Practice Reviewing Storage Designs
 
-### Trường hợp A — “MD5 không có salt nhưng khó giải mã”
+### Case A — "Unsalted MD5 Is Still Hard to Decrypt"
 
-Một ứng dụng có cột `password_md5` chứa MD5 của mật khẩu người dùng và không có salt.
+An application has a `password_md5` column holding unsalted MD5 digests of user passwords.
 
-**Đánh giá:** Không phù hợp. MD5 vừa có các vấn đề an toàn mật mã học trong nhiều ngữ cảnh, vừa là hàm hash nhanh và không có salt riêng. Việc không có API giải mã không ngăn đối thủ thử từ điển. Cần dừng tạo MD5 hash mới, lên kế hoạch xác minh legacy và rehash sang KDF mạnh, hoặc reset tài khoản theo mức rủi ro.
+**Assessment:** Unsuitable. MD5 has cryptographic security issues in many contexts, is a fast hash, and lacks a unique salt. Having no decryption API does not stop dictionary attacks. Stop creating new MD5 hashes, plan legacy verification and rehashing to a strong KDF, or reset accounts based on risk.
 
-### Trường hợp B — “Đã thêm salt nhưng vẫn dùng SHA-256 trực tiếp”
+### Case B — "We Added a Salt, Still Using Direct SHA-256"
 
-Nhóm triển khai `SHA256(salt || password)` với 16 byte salt ngẫu nhiên.
+A team implements `SHA256(salt || password)` with a 16-byte random salt.
 
-**Đánh giá:** Salt đã giải quyết một phần việc tái sử dụng kết quả giữa tài khoản. Tuy nhiên SHA-256 vẫn xử lý nhanh nên nếu đối thủ chỉ nhắm một hash, họ có thể thử rất nhiều ứng viên trong ngân sách tính toán. Phải dùng password KDF có work factor được kiểm chứng, không chỉ thêm salt vào hash nhanh.
+**Assessment:** The salt partially addresses work reuse across accounts. However, SHA-256 remains fast, so an adversary targeting a single hash can test vast numbers of candidates within a compute budget. A dedicated password KDF with a vetted work factor must be used, not just adding a salt to a fast hash.
 
-### Trường hợp C — “Dùng cùng chuỗi salt = tên ứng dụng”
+### Case C — "Using the Same Salt String = Application Name"
 
-Mọi tài khoản được lưu bằng PBKDF2-HMAC với `salt="my-app"` và số vòng lặp lớn.
+All accounts are stored using PBKDF2-HMAC with `salt="my-app"` and a high iteration count.
 
-**Đánh giá:** Dù có vòng lặp, salt cố định **không độc lập theo lần tạo hash**. Hai người dùng cùng mật khẩu/cấu hình sẽ tạo cùng giá trị; đối thủ có thể tái sử dụng công việc trên các tài khoản chung salt. Cần sinh salt ngẫu nhiên mới cho từng hash và lưu cùng kết quả.
+**Assessment:** Even with iterations, a static salt is **not independent per hash creation**. Two users with identical passwords/configs produce identical outputs; an adversary can reuse computations across accounts sharing the salt. Generate a fresh random salt for each hash and store it alongside the result.
 
-### Trường hợp D — “Thấy nhiều digest bằng nhau nên chắc là SHA-256 không salt”
+### Case D — "Many Digests Are Equal, So It Must Be Unsalted SHA-256"
 
-Một nhóm chỉ đọc database và nhận thấy nhiều digest trùng.
+A team inspects only the database and notices many identical digests.
 
-**Đánh giá:** Đây là tín hiệu cần điều tra, chưa đủ để xác định thuật toán. Có thể là bản ghi trùng, dữ liệu giả, salt cố định hoặc một cấu trúc khác. Cần đọc hợp đồng tạo/xác minh hiện có từ nguồn triển khai có thẩm quyền trước khi quyết định migration. Không thử chuyển đổi bằng cách đoán công thức dựa trên chiều dài hash.
+**Assessment:** This is a clue warranting investigation, not sufficient to identify the algorithm. It could be duplicate records, synthetic test data, a static salt, or another construction. Review the actual creation/verification contract from authoritative implementation sources before deciding on migration. Never attempt migration by guessing a formula from hash length.
 
-### Trường hợp E — “Hash lại mọi digest bằng Argon2id là đã xong”
+### Case E — "Rehashing Every Digest with Argon2id Is Good Enough"
 
-Nhóm lấy `legacyDigest` rồi lưu `Argon2id(legacyDigest, newSalt)`, nhưng vẫn xác minh bằng cách tính legacy digest trước.
+A team takes `legacyDigest` and stores `Argon2id(legacyDigest, newSalt)`, still verifying by computing the legacy digest first.
 
-**Đánh giá:** Đây là **giao thức hai tầng có phụ thuộc vào thuật toán legacy**, không phải thay thế một cách minh bạch bằng Argon2id(password). Nó có thể gây bẫy tương thích, và nếu digest legacy đã lộ trước đó, đối thủ vẫn có thể đoán trên bản sao cũ. Phương án được khuyến nghị là nâng cấp khi có mật khẩu hợp lệ hoặc reset an toàn, không dùng lớp bọc hash như sự thay thế tự động cho quá trình đổi mật khẩu.
+**Assessment:** This is a **two-layer protocol dependent on the legacy algorithm**, not a clean replacement with `Argon2id(password)`. It can cause compatibility traps, and if `legacyDigest` leaked earlier, an adversary can still crack against the old copy. The recommended approach is upgrading with a valid password or a secure reset, not wrapping hashes as an automatic substitute for password rotation.
 
-## 10. Kiểm thử nghiệm thu cho quá trình loại bỏ hash không salt
+## 10. Acceptance Testing for Eliminating Unsalted Hashing
 
-| Tình huống kiểm thử | Hành vi mong đợi |
+| Test Case | Expected Behavior |
 |---|---|
-| Tạo hai password hash mới với cùng mật khẩu | Salt mới mỗi lần; chuỗi hash thường khác nhau và đều verify đúng |
-| Cùng mật khẩu trên nhiều tài khoản mới | Không thể đối chiếu hash nguyên xi để suy ra dùng cùng mật khẩu |
-| Đăng ký/đổi/reset sau khi đổi chính sách | Chỉ tạo hash bằng KDF hiện hành và salt mới |
-| Đăng nhập bản ghi legacy xác định, mật khẩu đúng | Xác minh bằng thuật toán lịch sử đã cho phép, rồi rehash bằng chính mật khẩu vừa nhập |
-| Đăng nhập bản ghi legacy, mật khẩu sai | Từ chối; không tạo hash mới hoặc đánh dấu tài khoản đã nâng cấp |
-| Tài khoản dùng KDF mới | Xác minh theo salt/cost đã lưu; không sinh salt mới ở bước verify thông thường |
-| Hash legacy/hệ mới không đúng định dạng | Fail closed; không đoán thuật toán tùy tiện, không gây crash hoặc dùng cost bất thường |
-| Hai request đổi mật khẩu và rehash cùng lúc | Không ghi đè credential mới hơn, cập nhật có điều kiện |
-| Chênh lệch timing legacy/new và tài khoản không tồn tại | Phản hồi không lộ trạng thái tài khoản dễ dàng; giới hạn tải tính KDF |
-| Tài khoản chưa bao giờ đăng nhập lại | Có chính sách reset hoặc kết thúc hỗ trợ legacy, không bỏ mặc vĩnh viễn |
-| Giả lập sự cố lộ database cũ | Đánh giá riêng bản sao legacy đã lộ; không coi migration là khôi phục an toàn cho dữ liệu quá khứ |
-| Kiểm tra log, backup, hàng đợi, telemetry | Không có plaintext mật khẩu, pepper hoặc chi tiết nhạy cảm không cần thiết |
-| Kiểm thử Unicode, encoding và độ dài | Hệ cũ xác minh tương thích theo quy tắc lịch sử; hash mới dùng chính sách byte/Unicode rõ ràng |
+| Create two new password hashes for the same password | Fresh salt each time; hash strings normally differ and both verify |
+| Same password across multiple new accounts | Cannot match raw hashes to infer identical passwords |
+| Register / change / reset after policy update | Creates hashes exclusively with the current KDF and fresh salts |
+| Login on verified legacy record, right password | Verifies via permitted historical algorithm, then rehashes from the submitted password |
+| Login on legacy record, wrong password | Rejects; never creates a new hash or marks the account upgraded |
+| Account on new KDF | Verifies using stored salt/cost; does not generate a new salt during normal verification |
+| Malformed legacy or modern hash | Fails closed; never guesses algorithm, crashes, or runs unbounded cost |
+| Concurrent password change and rehash | Does not overwrite newer credential; conditional update applies |
+| Timing delta between legacy/new and non-existent accounts | Responses do not easily leak account state; KDF load is bounded |
+| Accounts that never log in again | Reset policy or legacy sunset plan exists; not left indefinitely |
+| Simulated legacy DB leak | Evaluates exposed legacy copy separately; does not treat migration as retroactive remediation |
+| Inspect logs, backups, queues, telemetry | No plaintext passwords, peppers, or unnecessary sensitive details |
+| Unicode, encoding, and length tests | Legacy path preserves historical rules; new hashes enforce clear byte/Unicode policy |
 
-## 11. Checklist để loại bỏ thiết kế hash không salt
+## 11. Checklist for Removing Unsalted Hash Designs
 
-- [ ] Đã nhận diện chính xác hash không salt từ hợp đồng tạo/xác minh, **không chỉ dựa vào độ dài digest**.
-- [ ] Dừng tạo hash mới bằng MD5/SHA-1/SHA-256 trực tiếp hoặc KDF dùng salt cố định/chung.
-- [ ] Chọn password KDF chuyên dụng (Argon2id, bcrypt, scrypt hoặc PBKDF2-HMAC) theo chính sách phê duyệt.
-- [ ] Sinh salt ngẫu nhiên mới cho từng hash bằng CSPRNG, lưu đủ thuật toán/salt/chi phí/phiên bản.
-- [ ] Không cộng entropy của salt vào entropy mật khẩu; hiểu rằng salt **không ngăn mọi dò đoán ngoại tuyến**.
-- [ ] Đã benchmark work factor và đặt giới hạn tài nguyên cho đăng ký, đăng nhập, đổi/reset mật khẩu.
-- [ ] Có nhánh xác minh legacy được giới hạn và có kế hoạch loại bỏ; rehash chỉ sau khi mật khẩu hợp lệ.
-- [ ] Không hash lại digest cũ rồi gọi đó là hash của plaintext; tài khoản không hoạt động có chính sách reset.
-- [ ] Có bảo vệ chống liệt kê tài khoản, rate limit, MFA và xử lý phiên theo chính sách.
-- [ ] Migration có cập nhật có điều kiện, tránh ghi đè thông tin xác thực được đổi đồng thời.
-- [ ] Nếu từng lộ bảng legacy, có kế hoạch ứng phó riêng; không cho rằng thay thuật toán xóa được bản sao đã lộ.
-- [ ] Đã kiểm thử tương thích Unicode/encoding, hash lỗi định dạng, dữ liệu cũ, và không log plaintext.
+- [ ] Accurately identified unsalted hashes from creation/verification contracts, **not just digest length**.
+- [ ] Stopped creating new hashes with direct MD5/SHA-1/SHA-256 or KDFs using static/shared salts.
+- [ ] Selected a dedicated password KDF (Argon2id, bcrypt, scrypt, or PBKDF2-HMAC) per approved policy.
+- [ ] Generating a fresh random salt per hash via CSPRNG, storing full algorithm/salt/cost/version metadata.
+- [ ] Not adding salt entropy to password entropy; recognizing salts **do not prevent all offline guessing**.
+- [ ] Benchmarked work factors and enforced resource limits for registration, login, and password changes/resets.
+- [ ] Scoped legacy verification path with a retirement plan; rehashing only after valid password verification.
+- [ ] Not rehashing legacy digests and calling them plaintext hashes; inactive accounts covered by a reset policy.
+- [ ] Protections against account enumeration, rate limits, MFA, and policy-compliant session handling in place.
+- [ ] Migration uses conditional updates to avoid overwriting concurrent credential changes.
+- [ ] If legacy tables were ever leaked, a separate incident response plan exists; not assuming an algorithm change invalidates leaked copies.
+- [ ] Tested Unicode/encoding compatibility, malformed hashes, legacy data, and verified plaintext is never logged.
 
-**Kết luận:** Hash không có salt là một thiết kế lưu mật khẩu lỗi thời vì cùng một mật khẩu có thể tạo cùng digest ở nhiều tài khoản, để lộ sự trùng lặp và cho phép đối thủ tái sử dụng các phép tính hoặc bảng tra cứu. Nếu còn dùng hash nhanh như MD5, SHA-1 hoặc SHA-256 trực tiếp, rủi ro dò đoán ngoại tuyến càng nghiêm trọng. Giải pháp bền vững là **password KDF có salt ngẫu nhiên riêng và work factor phù hợp**, cộng với kế hoạch **xác minh hash cũ rồi rehash từ mật khẩu hợp lệ** hoặc **đặt lại mật khẩu an toàn** cho tài khoản không thể chuyển đổi. Salt, chi phí KDF và kiểm soát đăng nhập là các lớp bảo vệ bổ sung, không thay thế nhau.
+**Conclusion:** Unsalted hashing is a deprecated password storage design because identical passwords produce identical digests across accounts, exposing duplicates and letting adversaries reuse computations or lookup tables. When paired with fast hashes like direct MD5, SHA-1, or SHA-256, offline guessing risk becomes severe. The sustainable solution is a **password KDF with unique random salts and an appropriate work factor**, combined with a plan to **verify legacy hashes and rehash from valid passwords** or **securely reset passwords** for accounts that cannot migrate. Salts, KDF cost, and login protections are complementary layers—not substitutes for one another.

@@ -1,130 +1,130 @@
-# Authenticator enrollment: đăng ký và quản lý phương thức xác thực
+# Authenticator enrollment: registering and managing authentication methods
 
-> **Chương:** Enrollment  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào vòng đời đăng ký authenticator: xác minh người yêu cầu, liên kết authenticator với đúng tài khoản, kiểm tra bằng chứng đăng ký, quản lý recovery và thu hồi phương thức đã mất hoặc không còn tin cậy.
+> **Chapter:** Enrollment  
+> **Scope:** The **SECURITY_AUTHENTICATION_FUNDAMENTALS** module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. This lesson focuses on the authenticator enrollment lifecycle: verifying the requester, binding the authenticator to the right account, validating registration proof, managing recovery, and revoking methods that are lost or no longer trusted.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích authenticator enrollment và phân biệt đăng ký phương thức mới với đăng nhập bằng phương thức đã đăng ký.
-2. Mô hình hóa các ranh giới tin cậy khi một tài khoản thêm passkey, khóa bảo mật, TOTP hoặc phương thức dự phòng.
-3. Thiết kế bootstrap và step-up để ngăn attacker đã chiếm một phiên yếu tự đăng ký authenticator của họ.
-4. Mô tả WebAuthn registration ceremony và các kiểm tra server phải thực hiện trước khi lưu credential.
-5. Thiết kế TOTP enrollment an toàn, bảo vệ shared secret và xác minh mã trước khi kích hoạt.
-6. Quản lý recovery codes, thông báo, thiết bị, đổi tên, thu hồi và xóa authenticator.
-7. Ngăn enrollment hijacking, CSRF, replay, race condition, account recovery abuse và lockout.
-8. Triển khai enrollment flow trong Java/Spring bằng thư viện xác thực đã được kiểm chứng và xây dựng ma trận kiểm thử.
+1. Explain authenticator enrollment and distinguish registering a new method from signing in with an already-registered method.
+2. Model trust boundaries when an account adds a passkey, security key, TOTP, or backup method.
+3. Design bootstrap and step-up controls to prevent an attacker who compromised a weak session from enrolling their own authenticator.
+4. Describe the WebAuthn registration ceremony and the checks the server must perform before storing a credential.
+5. Design secure TOTP enrollment, protecting the shared secret and verifying a code before activation.
+6. Manage recovery codes, notifications, devices, renaming, revocation, and removal of authenticators.
+7. Prevent enrollment hijacking, CSRF, replay, race conditions, account recovery abuse, and lockout.
+8. Implement an enrollment flow in Java/Spring using a proven authentication library and build a testing matrix.
 
-## 2. Authenticator enrollment là gì?
+## 2. What is authenticator enrollment?
 
-**Authenticator enrollment** là quy trình liên kết một authenticator mới với một tài khoản đã được xác định. Sau khi enrollment hoàn tất, hệ thống có thể chấp nhận bằng chứng từ authenticator đó trong các lần xác thực tiếp theo.
+**Authenticator enrollment** is the process of binding a new authenticator to an identified account. Once enrollment completes, the system can accept proof from that authenticator in subsequent authentication attempts.
 
-Authenticator có thể là:
+An authenticator may be:
 
-- **Passkey/WebAuthn credential:** cặp khóa mật mã gắn với relying party; private key được giữ bởi authenticator, public key được server lưu.
-- **Security key:** thiết bị FIDO2/WebAuthn như khóa USB/NFC/Bluetooth.
-- **TOTP authenticator:** ứng dụng tạo mã dựa trên shared secret và thời gian.
-- **Push authenticator:** ứng dụng đã đăng ký nhận và phản hồi challenge.
-- **Client certificate:** chứng chỉ và private key được provision cho user/device theo mô hình PKI.
-- **Recovery code:** bằng chứng dự phòng dùng khi mất phương thức chính; thường là mã dùng một lần, không nên xem là authenticator chính tương đương passkey.
+- **Passkey/WebAuthn credential:** a cryptographic key pair bound to a relying party; the private key is held by the authenticator, and the public key is stored by the server.
+- **Security key:** a FIDO2/WebAuthn device such as a USB/NFC/Bluetooth key.
+- **TOTP authenticator:** an app that generates codes based on a shared secret and time.
+- **Push authenticator:** a registered app that receives and responds to challenges.
+- **Client certificate:** a certificate and private key provisioned for a user/device under a PKI model.
+- **Recovery code:** backup proof used when primary methods are lost; typically a single-use code, and should not be treated as a primary authenticator equivalent to a passkey.
 
-Enrollment khác login:
+Enrollment differs from login:
 
-| Hoạt động | Mục tiêu | Bằng chứng chính |
+| Activity | Goal | Primary proof |
 |---|---|---|
-| **Enrollment** | Liên kết authenticator mới với account | Phiên hiện tại đủ tin cậy và bằng chứng sở hữu authenticator mới |
-| **Authentication** | Xác minh người dùng đang kiểm soát authenticator đã đăng ký | Assertion/OTP/challenge hợp lệ |
-| **Re-authentication** | Xác minh lại gần thời điểm thao tác | Authenticator hiện có, theo freshness policy |
-| **Recovery** | Khôi phục quyền truy cập khi mất authenticator | Bằng chứng recovery theo assurance policy |
-| **Removal/revocation** | Ngừng tin cậy authenticator | Xác thực lại, policy kiểm soát và cập nhật trạng thái server |
+| **Enrollment** | Bind a new authenticator to an account | A sufficiently trusted current session and proof of possession of the new authenticator |
+| **Authentication** | Verify the user controls a registered authenticator | Valid assertion/OTP/challenge |
+| **Re-authentication** | Re-verify close to the time of the operation | Existing authenticator, per freshness policy |
+| **Recovery** | Restore access when an authenticator is lost | Recovery proof per assurance policy |
+| **Removal/revocation** | Stop trusting an authenticator | Re-authentication, policy controls, and server state update |
 
-Enrollment là thao tác bảo mật nhạy cảm. Nếu attacker đã chiếm một phiên đăng nhập yếu và có thể tự thêm authenticator, họ có thể duy trì quyền truy cập ngay cả khi chủ tài khoản đổi mật khẩu hoặc đăng xuất các phiên khác.
+Enrollment is a security-sensitive operation. If an attacker compromises a weak login session and can add their own authenticator, they can maintain access even if the account owner changes their password or signs out of other sessions.
 
-## 3. Mô hình tin cậy của enrollment
+## 3. Enrollment trust model
 
-Enrollment có hai câu hỏi khác nhau:
+Enrollment asks two distinct questions:
 
-1. **Ai đang yêu cầu đăng ký?** Hệ thống phải xác định account và mức tin cậy của phiên hiện tại.
-2. **Authenticator mới có thực sự được tạo và kiểm soát trong giao dịch này không?** Server phải xác minh challenge/response theo giao thức.
+1. **Who is requesting the registration?** The system must determine the account and the trust level of the current session.
+2. **Was the new authenticator actually created and controlled within this transaction?** The server must verify the challenge/response according to the protocol.
 
 ~~~mermaid
 flowchart TD
     U["User / existing account"] --> S["Authenticated session"]
     S --> R["Re-authentication / step-up policy"]
-    R --> P{"Session đủ tin cậy?"}
-    P -->|"No"| X["Deny hoặc recovery flow"]
+    R --> P{"Is session sufficiently trusted?"}
+    P -->|"No"| X["Deny or recovery flow"]
     P -->|"Yes"| C["Create one-time enrollment challenge"]
     C --> A["New authenticator"]
     A --> V["Server verifies registration proof"]
-    V --> Q{"Proof hợp lệ và đúng account?"}
+    V --> Q{"Is proof valid and for the right account?"}
     Q -->|"No"| X
     Q -->|"Yes"| D["Persist credential as pending/active"]
     D --> N["Notify account owner"]
     N --> E["Audit and monitor"]
 ~~~
 
-Ranh giới tin cậy:
+Trust boundaries:
 
-- Browser/app là môi trường phía client; không tin user ID, credential ID hoặc trạng thái enrollment do client tự khai.
-- Session hiện tại phải được xác minh ở server và gắn với account đúng.
-- Challenge phải do server tạo, có entropy, hết hạn và chỉ dùng một lần.
-- Authenticator verifier phải kiểm tra phản hồi theo chuẩn giao thức.
-- Credential store phải lưu public key hoặc secret đã bảo vệ cùng metadata cần thiết.
-- Thông báo và audit phải giúp phát hiện enrollment trái phép.
+- The browser/app is a client-side environment; do not trust user IDs, credential IDs, or enrollment status self-reported by the client.
+- The current session must be verified on the server and bound to the right account.
+- The challenge must be generated by the server, have sufficient entropy, expire, and be single-use.
+- The authenticator verifier must validate the response according to the protocol specification.
+- The credential store must persist the public key or protected secret along with required metadata.
+- Notifications and auditing must help detect unauthorized enrollment.
 
-## 4. Xác minh người yêu cầu trước khi thêm authenticator
+## 4. Verifying the requester before adding an authenticator
 
-Không nên cho phép bất kỳ phiên đăng nhập nào cũng tự thêm authenticator mới. Đặc biệt, một phiên vừa được khôi phục bằng email hoặc vừa đăng nhập bằng mật khẩu có thể chưa đủ assurance để thay đổi gốc tin cậy của tài khoản.
+Not every authenticated session should be allowed to add a new authenticator. In particular, a session recently recovered via email or freshly logged in with only a password may lack sufficient assurance to alter the account's root of trust.
 
-Các kiểm soát thường dùng:
+Common controls include:
 
-- Yêu cầu xác thực lại bằng authenticator hiện có, nhất là khi thêm passkey/khóa bảo mật hoặc thay đổi phương thức recovery.
-- Kiểm tra thời điểm xác thực gần nhất (freshness) và mức assurance của phiên.
-- Với tài khoản đặc quyền, yêu cầu phương thức chống phishing hoặc phê duyệt bổ sung theo policy.
-- Nếu user vừa recovery, vừa đổi mật khẩu hoặc có tín hiệu compromise, áp dụng delay/hold hoặc hạn chế enrollment.
-- Ràng buộc thao tác với đúng session, principal, account và mục đích enrollment.
-- Yêu cầu CSRF protection nếu browser dùng cookie tự động gửi.
+- Require re-authentication with an existing authenticator, especially when adding a passkey/security key or changing recovery methods.
+- Check the most recent authentication timestamp (freshness) and the session's assurance level.
+- For privileged accounts, require phishing-resistant methods or additional approval per policy.
+- If the user recently performed recovery, changed their password, or triggered compromise signals, apply a delay/hold or restrict enrollment.
+- Bind the operation to the right session, principal, account, and enrollment purpose.
+- Require CSRF protection if the browser relies on automatically sent cookies.
 
-Nếu đây là lần enrollment đầu tiên của tài khoản mới, hệ thống cần bootstrap trust bằng quy trình tạo tài khoản đã xác minh, invitation có ràng buộc, danh tính được kiểm tra hoặc quy trình provisioning đáng tin cậy. Không thể dùng một authenticator chưa đăng ký để tự chứng minh rằng nó thuộc về đúng người.
+If this is the first enrollment of a new account, the system must bootstrap trust through a verified account creation workflow, a bound invitation, verified identity checks, or a trusted provisioning process. An unregistered authenticator cannot be used to prove on its own that it belongs to the right person.
 
-### Vì sao email/SMS không nên là bằng chứng duy nhất cho enrollment mạnh?
+### Why shouldn't email/SMS be the sole proof for strong enrollment?
 
-Email hoặc SMS có thể hữu ích trong bootstrap hoặc recovery theo mô hình rủi ro, nhưng chúng có thể bị chiếm qua email takeover, SIM swap, chuyển tiếp mã, phishing hoặc quy trình nhà mạng. Nếu một attacker kiểm soát email yếu có thể thêm passkey mới, mọi bảo vệ mạnh hơn phía sau có thể bị vô hiệu hóa.
+Email or SMS may be useful in bootstrap or recovery under a risk model, but they can be compromised via email takeover, SIM swap, code forwarding, phishing, or carrier processes. If an attacker who controls a weak email account can add a new passkey, every stronger protection behind it can be bypassed.
 
-Chọn phương thức enrollment dựa trên assurance của tài khoản và tác động nếu authenticator bị gắn nhầm. Với admin hoặc tài khoản có dữ liệu nhạy cảm, cần quy trình bootstrap và recovery mạnh hơn.
+Choose enrollment methods based on the account's assurance requirements and the impact if an authenticator is misbound. For admins or accounts with sensitive data, stronger bootstrap and recovery processes are required.
 
-## 5. Vòng đời enrollment
+## 5. Enrollment lifecycle
 
-Một flow hoàn chỉnh thường gồm:
+A complete flow typically consists of:
 
-1. **Start:** user mở trang quản lý bảo mật và chọn loại authenticator.
-2. **Authorize:** server xác minh session, quyền thay đổi credential, freshness, step-up và CSRF.
-3. **Challenge:** server tạo challenge ngẫu nhiên, gắn với account/session/type và deadline.
-4. **Register:** browser/app giao tiếp với authenticator để tạo credential hoặc lấy shared secret theo giao thức.
-5. **Verify:** server kiểm tra response, challenge, origin/RP ID, chữ ký/attestation hoặc mã OTP.
-6. **Persist:** lưu credential record với trạng thái, owner, metadata và thời điểm tạo.
-7. **Activate:** chỉ đánh dấu active sau khi bằng chứng đăng ký hợp lệ; với TOTP, phải xác minh mã đầu tiên trước khi kích hoạt.
-8. **Notify:** thông báo qua kênh đã xác minh và hiển thị thời điểm/thiết bị vừa thêm.
-9. **Audit:** ghi sự kiện enrollment, loại phương thức, kết quả và session/device context cần thiết.
-10. **Maintain:** cho phép xem, đổi tên, thu hồi, recovery và kiểm tra phương thức còn hoạt động.
+1. **Start:** the user opens the security management page and selects an authenticator type.
+2. **Authorize:** the server verifies the session, credential modification permission, freshness, step-up, and CSRF.
+3. **Challenge:** the server generates a random challenge bound to the account/session/type and a deadline.
+4. **Register:** the browser/app communicates with the authenticator to create a credential or obtain a shared secret per protocol.
+5. **Verify:** the server checks the response, challenge, origin/RP ID, signature/attestation, or OTP code.
+6. **Persist:** store the credential record with status, owner, metadata, and creation timestamp.
+7. **Activate:** mark active only after valid registration proof; for TOTP, the first code must be verified before activation.
+8. **Notify:** notify via a verified channel and display the timestamp/device just added.
+9. **Audit:** log the enrollment event, method type, outcome, and necessary session/device context.
+10. **Maintain:** allow viewing, renaming, revoking, recovering, and checking whether methods remain active.
 
-Không lưu authenticator ở trạng thái active chỉ vì client gửi yêu cầu bắt đầu enrollment. Chỉ bằng chứng đã được xác minh mới hoàn tất liên kết.
+Never store an authenticator as active merely because the client sent an enrollment start request. Only verified proof completes the binding.
 
 ## 6. WebAuthn/passkey registration ceremony
 
-WebAuthn đăng ký một public-key credential gắn với relying party. Trong registration, authenticator tạo credential key pair; private key được giữ ở authenticator và public key được gửi về server để lưu.
+WebAuthn registers a public-key credential bound to a relying party. During registration, the authenticator generates a credential key pair; the private key stays on the authenticator and the public key is sent to the server for storage.
 
-### Các bước chính
+### Main steps
 
-1. User đã xác thực vào RP và được phép thêm authenticator.
-2. Server tạo challenge ngẫu nhiên, lưu trạng thái pending với account, session, RP và thời hạn.
-3. Server gửi PublicKeyCredentialCreationOptions tới browser, gồm challenge, rp, user, algorithms, timeout và authenticator selection policy.
-4. Browser gọi WebAuthn API; authenticator tạo credential và trả attestation object cùng client data.
-5. Browser gửi response tới server.
-6. Server xác minh challenge, origin, RP ID hash, type, flags, attestation theo policy, credential ID và public key.
-7. Server lưu credential ID, public key, user handle, sign counter/backup metadata nếu áp dụng và thời điểm đăng ký.
-8. Server đánh dấu enrollment hoàn tất và thông báo cho user.
+1. The user is authenticated to the RP and permitted to add an authenticator.
+2. The server generates a random challenge, storing a pending state with the account, session, RP, and expiration.
+3. The server sends `PublicKeyCredentialCreationOptions` to the browser, including challenge, rp, user, algorithms, timeout, and authenticator selection policy.
+4. The browser invokes the WebAuthn API; the authenticator creates the credential and returns an attestation object along with client data.
+5. The browser sends the response to the server.
+6. The server verifies the challenge, origin, RP ID hash, type, flags, attestation per policy, credential ID, and public key.
+7. The server stores the credential ID, public key, user handle, sign counter/backup metadata if applicable, and registration timestamp.
+8. The server marks enrollment complete and notifies the user.
 
 ~~~mermaid
 sequenceDiagram
@@ -145,201 +145,201 @@ sequenceDiagram
     RP-->>User: Enrollment complete + notification
 ~~~
 
-### Những gì server phải xác minh
+### What the server must verify
 
-- **Challenge:** khớp challenge đang chờ của đúng account/session, chưa hết hạn và chưa dùng.
-- **Type:** client data type phải là webauthn.create.
-- **Origin:** đúng origin được RP cho phép, bao gồm scheme/host/port theo quy tắc.
-- **RP ID hash:** khớp RP ID đã cấu hình.
-- **Credential ID:** hợp lệ, không trùng hoặc gắn sai user.
-- **Attestation object:** parse và xác minh theo policy; nếu yêu cầu attestation, kiểm tra chain/format phù hợp.
-- **Public key:** lấy từ authenticator data và lưu theo định dạng chuẩn.
-- **User presence / user verification:** kiểm tra các flags theo yêu cầu RP; không mặc định mọi registration đều đã có user verification mạnh.
-- **Algorithm:** chỉ chấp nhận thuật toán/curve được cấu hình và hỗ trợ.
-- **Challenge lifecycle:** response không được replay trong enrollment khác hoặc account khác.
+- **Challenge:** matches the pending challenge of the right account/session, unexpired and unused.
+- **Type:** client data type must be `webauthn.create`.
+- **Origin:** matches an origin permitted by the RP, including scheme/host/port per rules.
+- **RP ID hash:** matches the configured RP ID.
+- **Credential ID:** valid, not duplicated or bound to the wrong user.
+- **Attestation object:** parsed and verified per policy; if attestation is required, verify the appropriate chain/format.
+- **Public key:** extracted from authenticator data and stored in a standard format.
+- **User presence / user verification:** check flags per RP requirements; do not assume every registration already had strong user verification.
+- **Algorithm:** accept only configured and supported algorithms/curves.
+- **Challenge lifecycle:** the response cannot be replayed in another enrollment or another account.
 
-Không tự viết parser hoặc chữ ký WebAuthn. Dùng thư viện server-side được duy trì và kiểm thử theo WebAuthn conformance.
+Do not write your own WebAuthn parser or signature verifier. Use a maintained server-side library tested for WebAuthn conformance.
 
-### Attestation và quyền riêng tư
+### Attestation and privacy
 
-Attestation có thể cung cấp bằng chứng về loại authenticator hoặc nguồn gốc thiết bị theo format và trust model. Tuy nhiên, yêu cầu attestation quá chi tiết có thể tạo khả năng fingerprint người dùng hoặc làm giảm khả năng tương thích.
+Attestation can provide evidence about the authenticator type or device provenance depending on format and trust model. However, requiring overly detailed attestation may enable user fingerprinting or reduce compatibility.
 
-RP nên chọn policy:
+An RP should choose a policy:
 
-- Không yêu cầu attestation khi use case không cần xác minh model/vendor.
-- Dùng attestation phù hợp khi quản lý thiết bị doanh nghiệp hoặc yêu cầu assurance cụ thể.
-- Xác định metadata/roots tin cậy và cách cập nhật.
-- Tránh lưu dữ liệu thiết bị dư thừa hoặc dùng attestation như bằng chứng duy nhất về danh tính con người.
+- Do not require attestation when the use case does not need model/vendor verification.
+- Use appropriate attestation for enterprise device management or specific assurance requirements.
+- Define trusted metadata/roots and how they are updated.
+- Avoid storing excessive device data or using attestation as the sole proof of human identity.
 
-### Discoverable credential và user verification
+### Discoverable credentials and user verification
 
-Passkey có thể là discoverable credential để authenticator chọn account mà không cần user nhập username trước. User verification (UV) có thể dùng PIN hoặc sinh trắc học cục bộ của authenticator để xác nhận user đang kiểm soát thiết bị.
+A passkey can be a discoverable credential so the authenticator can select the account without requiring the user to enter a username first. User verification (UV) can use a PIN or local biometrics on the authenticator to confirm the user controls the device.
 
-RP cần đặt authenticator selection và userVerification requirement theo use case. UV là thao tác xác minh cục bộ trên authenticator; server không nhận dữ liệu sinh trắc học thô.
+The RP must configure authenticator selection and `userVerification` requirements per use case. UV is a local verification operation on the authenticator; the server does not receive raw biometric data.
 
 ## 7. TOTP enrollment
 
-TOTP tạo mã ngắn hạn dựa trên shared secret và thời gian. Khác WebAuthn, TOTP enrollment phải chuyển shared secret tới ứng dụng authenticator, thường qua QR code hoặc URI provisioning.
+TOTP generates short-lived codes based on a shared secret and time. Unlike WebAuthn, TOTP enrollment must transfer the shared secret to an authenticator app, typically via a QR code or provisioning URI.
 
-### Quy trình
+### Process
 
-1. User đã vượt qua step-up policy.
-2. Server tạo shared secret ngẫu nhiên bằng CSPRNG.
-3. Server lưu secret ở trạng thái pending, được mã hóa bằng cơ chế bảo vệ khóa phù hợp.
-4. Server hiển thị QR code/URI provisioning qua kênh TLS; chỉ hiển thị trong phiên enrollment.
-5. User quét QR bằng authenticator app.
-6. User nhập mã TOTP đầu tiên.
-7. Server xác minh mã theo time window policy, chống replay theo yêu cầu.
-8. Sau khi hợp lệ, server chuyển secret sang trạng thái active và thông báo.
+1. The user has passed the step-up policy.
+2. The server generates a random shared secret using a CSPRNG.
+3. The server stores the secret in a pending state, encrypted with an appropriate key-protection mechanism.
+4. The server displays the QR code/provisioning URI over a TLS channel; display it only during the enrollment session.
+5. The user scans the QR with an authenticator app.
+6. The user enters the first TOTP code.
+7. The server verifies the code per time window policy, with replay protection as required.
+8. Once valid, the server transitions the secret to active status and sends a notification.
 
-Ví dụ URI provisioning có dạng:
+An example provisioning URI looks like:
 
 ~~~text
 otpauth://totp/Example:an@example.test?secret=BASE32_SECRET&issuer=Example&algorithm=SHA1&digits=6&period=30
 ~~~
 
-Đây là chuỗi mẫu, không phải secret sử dụng thật. QR code chứa shared secret tương đương thông tin bí mật; ai chụp hoặc lấy được QR có thể tạo mã trong tương lai. Không ghi URI/QR hoặc secret vào log, analytics, screenshot hay ticket.
+This is a sample string, not a real secret in use. A QR code contains a shared secret equivalent to secret credentials; anyone who captures or obtains the QR can generate future codes. Never write the URI/QR or secret to logs, analytics, screenshots, or tickets.
 
-### Bảo vệ TOTP seed
+### Protecting the TOTP seed
 
-- Sinh secret ngẫu nhiên với độ dài phù hợp thư viện/chuẩn.
-- Mã hóa khi lưu bằng khóa được quản lý riêng; giới hạn quyền giải mã.
-- Không lưu seed dạng plaintext trong log hoặc database nếu có thể bảo vệ bằng envelope encryption.
-- Chỉ hiển thị QR trong luồng enrollment có TLS và session đủ tin cậy.
-- Không để seed pending tồn tại vô thời hạn; hết hạn thì hủy.
-- Không cho phép nhiều request đồng thời tạo seed mới rồi kích hoạt nhầm seed.
-- Khi xóa authenticator, hủy seed và bản sao/cache theo chính sách.
+- Generate a random secret with length appropriate for the library/standard.
+- Encrypt at rest with a separately managed key; restrict decryption privileges.
+- Do not store seeds in plaintext in logs or databases when they can be protected with envelope encryption.
+- Display the QR only in an enrollment flow over TLS with a sufficiently trusted session.
+- Do not let pending seeds persist indefinitely; expire and discard them.
+- Prevent concurrent requests from generating a new seed and activating the wrong seed.
+- When removing an authenticator, destroy the seed and any copies/caches per policy.
 
-### Time window và replay
+### Time window and replay
 
-TOTP verifier có thể chấp nhận một cửa sổ thời gian nhỏ để bù lệch đồng hồ. Cửa sổ càng rộng, thời gian mã có thể được chấp nhận càng dài. Chọn skew hợp lý và giới hạn số lần thử.
+A TOTP verifier may accept a small time window to compensate for clock skew. The wider the window, the longer a code can remain valid. Choose a reasonable skew and limit retry attempts.
 
-Một mã hợp lệ không nên được dùng lại để hoàn tất nhiều lần enrollment hoặc xác thực trong cùng time step nếu policy chống replay yêu cầu. Có thể lưu time step đã chấp nhận gần nhất cho credential để ngăn replay, tùy cách triển khai TOTP.
+A valid code should not be reused to complete multiple enrollments or authentications within the same time step if anti-replay policy requires it. You can store the most recently accepted time step for the credential to prevent replay, depending on the TOTP implementation.
 
-## 8. Push authenticator và thiết bị di động
+## 8. Push authenticators and mobile devices
 
-Push enrollment thường yêu cầu ứng dụng di động tạo hoặc nhận diện một device credential, đăng ký public key/device binding hoặc token push. Push notification chỉ là kênh thông báo; việc nhận push không tự chứng minh người dùng đã xác thực.
+Push enrollment typically requires a mobile app to generate or identify a device credential, register a public key/device binding, or register a push token. Push notification is only a delivery channel; receiving a push does not by itself prove the user authenticated.
 
-Một flow an toàn cần:
+A secure flow requires:
 
-- Step-up trước khi liên kết thiết bị mới.
-- Challenge một lần gắn với account, device registration và giao dịch.
-- Xác minh proof-of-possession của private key/device credential nếu thiết kế dùng khóa.
-- Ràng buộc push approval với phiên, request và nội dung cần xác nhận.
-- Chống push bombing bằng rate limit, number matching/context và cơ chế từ chối.
-- Không coi push token/APNs/FCM device token là authenticator secret đủ mạnh.
-- Hỗ trợ thu hồi thiết bị bị mất và xoay khóa khi cần.
+- Step-up before linking a new device.
+- A one-time challenge bound to the account, device registration, and transaction.
+- Proof-of-possession verification of the private key/device credential if the design uses keys.
+- Binding push approval to the session, request, and content being confirmed.
+- Preventing push bombing via rate limits, number matching/context, and a deny mechanism.
+- Never treating a push token/APNs/FCM device token as a sufficiently strong authenticator secret.
+- Supporting revocation of lost devices and key rotation when needed.
 
-Nếu ứng dụng mobile lưu private key, cần dùng secure hardware/keystore phù hợp nền tảng khi có thể; không hardcode khóa trong binary hoặc chỉ dựa vào obfuscation.
+If the mobile app stores a private key, use platform-appropriate secure hardware/keystore whenever possible; do not hardcode keys in the binary or rely solely on obfuscation.
 
 ## 9. Enrollment recovery codes
 
-Recovery codes giúp người dùng truy cập khi mất authenticator chính. Chúng là phương thức dự phòng có thể mang rủi ro cao vì thường là bearer secret.
+Recovery codes help users regain access when they lose their primary authenticator. They are a backup method that can carry high risk because they are typically bearer secrets.
 
-Quy trình cấp:
+Issuance process:
 
-1. Yêu cầu xác thực đủ mạnh hoặc recovery policy được phê duyệt.
-2. Sinh một tập mã ngẫu nhiên với entropy đủ lớn.
-3. Hiển thị một lần và yêu cầu người dùng lưu ở nơi an toàn.
-4. Chỉ lưu verifier/hash của từng mã, không lưu plaintext để đọc lại.
-5. Đánh dấu từng mã đã dùng và không cho dùng lại.
-6. Khi tạo lại bộ mã, vô hiệu toàn bộ mã cũ.
-7. Thông báo khi recovery code được dùng hoặc bộ mã được tạo lại.
+1. Require sufficiently strong authentication or an approved recovery policy.
+2. Generate a set of random codes with sufficient entropy.
+3. Display once and instruct the user to store them safely.
+4. Store only a verifier/hash of each code, never plaintext for re-reading.
+5. Mark each code as used and disallow reuse.
+6. When regenerating a set of codes, invalidate all old codes.
+7. Notify when a recovery code is used or the code set is regenerated.
 
-Không gửi recovery code qua email hoặc chat. Không log mã trong audit. Không dùng recovery code để âm thầm thêm authenticator mới mà không áp dụng step-up/recovery policy tương ứng.
+Do not send recovery codes via email or chat. Do not log codes in audits. Do not use a recovery code to silently add a new authenticator without applying the corresponding step-up/recovery policy.
 
-## 10. Enrollment hijacking và các đường tấn công
+## 10. Enrollment hijacking and attack paths
 
-### 10.1. Attacker đã chiếm phiên yếu
+### 10.1. Attacker compromises a weak session
 
-Attacker lấy mật khẩu hoặc cookie phiên yếu, sau đó mở trang bảo mật và đăng ký passkey của chính họ. Từ đây, attacker có thể quay lại bằng passkey ngay cả khi nạn nhân đổi mật khẩu.
+An attacker obtains a password or weak session cookie, then opens the security page and registers their own passkey. From there, the attacker can return using the passkey even if the victim changes their password.
 
-Kiểm soát:
+Controls:
 
-- Re-authentication bằng phương thức hiện có.
-- MFA/step-up mạnh cho enrollment.
-- Notification tới kênh đã xác minh.
-- Delay hoặc hold nếu tài khoản vừa recovery hoặc có risk signals.
-- Hiển thị danh sách authenticator và lịch sử enrollment để user phát hiện.
+- Re-authentication with an existing method.
+- Strong MFA/step-up for enrollment.
+- Notification to a verified channel.
+- Delay or hold if the account just underwent recovery or has risk signals.
+- Display the authenticator list and enrollment history so the user can detect anomalies.
 
 ### 10.2. CSRF enrollment
 
-Nếu endpoint enrollment dùng cookie session tự động gửi và không có CSRF protection, website độc hại có thể cố gắng kích hoạt thao tác thay đổi trạng thái dưới phiên của user.
+If the enrollment endpoint relies on automatically sent session cookies and lacks CSRF protection, a malicious website can attempt to trigger state-changing operations under the user's session.
 
-Kiểm soát:
+Controls:
 
-- CSRF token hoặc cơ chế chống CSRF phù hợp framework.
-- SameSite cookie theo luồng ứng dụng.
-- Kiểm tra Origin/Referer khi phù hợp.
-- Challenge được tạo và xác minh ở server, không chấp nhận dữ liệu client tự dựng.
-- Endpoint kích hoạt enrollment không dùng GET và không thay đổi trạng thái khi chỉ tải trang.
+- CSRF tokens or framework-appropriate anti-CSRF mechanisms.
+- `SameSite` cookies matching the application flow.
+- Origin/Referer checks where appropriate.
+- Challenges generated and verified on the server, never accepting client-constructed data.
+- Enrollment initiation endpoints must not use GET and must not mutate state merely on page load.
 
-### 10.3. Challenge replay hoặc cross-account binding
+### 10.3. Challenge replay or cross-account binding
 
-Nếu challenge không gắn với account/session, attacker có thể gửi response của mình trong phiên hoặc tài khoản khác.
+If a challenge is not bound to an account/session, an attacker can submit their response in a different session or for another account.
 
-Kiểm soát:
+Controls:
 
-- Challenge ngẫu nhiên, có hạn dùng, một lần.
-- Lưu quan hệ challenge → account → session → loại authenticator.
-- Tiêu thụ challenge theo thao tác nguyên tử sau khi verify.
-- Không cho phép response của challenge đã hoàn tất được dùng lại.
+- Random, expiring, single-use challenges.
+- Persist the relationship `challenge -> account -> session -> authenticator type`.
+- Consume the challenge atomically after verification.
+- Disallow reusing responses from already-completed challenges.
 
-### 10.4. Race condition
+### 10.4. Race conditions
 
-Hai request cùng hoàn tất enrollment hoặc một request remove chạy đồng thời với một request login có thể tạo trạng thái không nhất quán.
+Two requests completing enrollment simultaneously or a remove request running concurrently with a login request can produce inconsistent state.
 
-Kiểm soát:
+Controls:
 
-- Giao dịch DB và unique constraint cho credential ID.
-- Optimistic locking/version trên account authenticator set.
-- Challenge chỉ chuyển trạng thái pending → consumed một lần.
-- Kiểm tra trạng thái account và authenticator trong cùng giao dịch phù hợp.
-- Audit sự kiện xung đột và không tự khôi phục trạng thái active từ request cũ.
+- DB transactions and a unique constraint on credential ID.
+- Optimistic locking/versioning on the account authenticator set.
+- Challenges transition `pending -> consumed` only once.
+- Check account and authenticator state within the same appropriate transaction.
+- Audit conflict events and never restore active state from a stale request.
 
 ### 10.5. Account recovery abuse
 
-Attacker có thể dùng recovery yếu để reset MFA rồi đăng ký authenticator của họ. Recovery phải có assurance tương xứng và có giám sát; nếu không, MFA enrollment trở thành điểm bypass của toàn bộ hệ thống.
+An attacker may abuse weak recovery to reset MFA and then enroll their own authenticator. Recovery must have commensurate assurance and monitoring; otherwise, MFA enrollment becomes a bypass point for the entire system.
 
-## 11. Quản lý nhiều authenticator
+## 11. Managing multiple authenticators
 
-Người dùng có thể đăng ký nhiều passkey/khóa bảo mật và một số phương thức dự phòng. UI quản lý nên hiển thị:
+Users may register multiple passkeys/security keys and some backup methods. The management UI should display:
 
-- Tên do user đặt, loại authenticator và thời điểm đăng ký.
-- Thời điểm sử dụng gần nhất nếu có dữ liệu đáng tin.
-- Trạng thái active, pending, revoked hoặc expired.
-- Thiết bị/metadata ở mức tối thiểu cần thiết.
-- Cách thu hồi từng phương thức và hậu quả nếu đó là phương thức cuối cùng.
+- User-assigned name, authenticator type, and registration timestamp.
+- Last used timestamp if reliable data is available.
+- Status: active, pending, revoked, or expired.
+- Minimal necessary device/metadata.
+- How to revoke each method and the consequences if it is the last method.
 
-Không hiển thị credential secret hoặc private key. Với WebAuthn, credential ID có thể được dùng làm định danh kỹ thuật nhưng vẫn cần bảo vệ theo chính sách dữ liệu.
+Never display credential secrets or private keys. For WebAuthn, the credential ID may be used as a technical identifier but still requires protection per data policy.
 
-### Đổi tên thiết bị
+### Renaming devices
 
-Đổi tên thiết bị chủ yếu là thay đổi metadata. Vẫn cần xác thực session và kiểm tra account ownership; tên thiết bị do user nhập phải được escape khi hiển thị và giới hạn độ dài.
+Renaming a device is primarily a metadata change. It still requires session authentication and account ownership verification; user-entered device names must be escaped on display and length-limited.
 
-### Xóa authenticator
+### Removing an authenticator
 
-- Yêu cầu xác thực lại/step-up theo mức nhạy cảm.
-- Kiểm tra còn phương thức thay thế hoặc recovery hợp lệ.
-- Nếu xóa phương thức cuối cùng, yêu cầu quy trình recovery/enrollment khác hoặc từ chối theo policy.
-- Đánh dấu revoked ở server ngay; không chỉ xóa khỏi UI/browser.
-- Với TOTP, hủy seed; với WebAuthn, đánh dấu credential không còn được chấp nhận.
-- Thông báo qua kênh liên hệ đã xác minh và ghi audit.
+- Require re-authentication/step-up commensurate with sensitivity.
+- Verify that an alternative method or valid recovery remains.
+- If removing the last method, require another recovery/enrollment process or deny per policy.
+- Mark revoked on the server immediately; do not only remove from the UI/browser.
+- For TOTP, destroy the seed; for WebAuthn, mark the credential as no longer accepted.
+- Notify via a verified contact channel and log an audit event.
 
-## 12. Thiết kế trạng thái credential
+## 12. Credential state design
 
-Không nên chỉ có boolean enrolled. Một credential có thể trải qua nhiều trạng thái:
+Do not use only a boolean `enrolled` flag. A credential can go through multiple states:
 
-| Trạng thái | Ý nghĩa | Được dùng đăng nhập? |
+| State | Meaning | Usable for login? |
 |---|---|---|
-| pending | Đã bắt đầu enrollment nhưng chưa xác minh xong | Không |
-| active | Bằng chứng hợp lệ, liên kết với account | Có, theo policy |
-| suspended | Tạm ngừng do risk/incident hoặc yêu cầu quản trị | Không |
-| revoked | Đã thu hồi; không còn được chấp nhận | Không |
-| expired | Hết hạn theo policy hoặc chứng chỉ | Không |
-| replaced | Đã thay bằng credential mới | Không |
+| pending | Enrollment started but verification not yet complete | No |
+| active | Valid proof, bound to account | Yes, per policy |
+| suspended | Temporarily paused due to risk/incident or admin request | No |
+| revoked | Revoked; no longer accepted | No |
+| expired | Expired per policy or certificate | No |
+| replaced | Replaced by a new credential | No |
 
-Chuyển trạng thái phải được thực hiện phía server với kiểm soát concurrency. Không tin trạng thái do browser gửi lên.
+State transitions must be executed server-side with concurrency control. Never trust state sent by the browser.
 
 ~~~mermaid
 stateDiagram-v2
@@ -355,59 +355,59 @@ stateDiagram-v2
     revoked --> [*]
 ~~~
 
-## 13. Lưu trữ và bảo vệ credential record
+## 13. Storing and protecting credential records
 
-Một bản ghi authenticator có thể gồm:
+An authenticator record may include:
 
-| Trường | Ví dụ/ý nghĩa |
+| Field | Example/meaning |
 |---|---|
-| credential_id | Định danh credential do giao thức cấp |
-| account_id | Account sở hữu credential |
+| credential_id | Protocol-issued credential identifier |
+| account_id | Account owning the credential |
 | type | webauthn, totp, push, certificate |
 | status | pending, active, suspended, revoked |
-| public_key | Public key với WebAuthn nếu có |
-| encrypted_secret | TOTP seed đã mã hóa nếu có |
-| created_at | Thời điểm enrollment |
-| last_used_at | Lần sử dụng gần nhất nếu được ghi nhận |
-| display_name | Tên thiết bị do user đặt |
-| authenticator_metadata | AAGUID/backup flags/metadata cần thiết theo policy |
-| revoked_at | Thời điểm thu hồi |
+| public_key | Public key for WebAuthn if applicable |
+| encrypted_secret | Encrypted TOTP seed if applicable |
+| created_at | Enrollment timestamp |
+| last_used_at | Most recent usage if recorded |
+| display_name | User-assigned device name |
+| authenticator_metadata | AAGUID/backup flags/metadata required by policy |
+| revoked_at | Revocation timestamp |
 
-Nguyên tắc:
+Principles:
 
-- Không lưu private key WebAuthn của user; server chỉ lưu public key.
-- TOTP seed phải được mã hóa và giới hạn quyền giải mã.
-- Không lưu recovery code plaintext; chỉ lưu verifier/hash.
-- Bảo vệ credential store bằng quyền truy cập tối thiểu, audit và backup.
-- Không log public key/credential metadata quá mức nếu không cần; không bao giờ log secret.
-- Dùng unique constraint phù hợp để tránh credential ID bị gắn cho nhiều account.
-- Có quy trình backup/restore không làm sống lại credential đã revoked.
+- Never store a user's WebAuthn private key; the server stores only the public key.
+- TOTP seeds must be encrypted with restricted decryption access.
+- Never store plaintext recovery codes; store only verifiers/hashes.
+- Protect the credential store with least-privilege access, auditing, and backups.
+- Do not excessively log public keys/credential metadata if unnecessary; never log secrets.
+- Use appropriate unique constraints to prevent a credential ID from being bound to multiple accounts.
+- Maintain backup/restore procedures that do not resurrect revoked credentials.
 
-## 14. Thông báo và audit enrollment
+## 14. Enrollment notifications and auditing
 
-Sau khi thêm, xóa hoặc thay đổi authenticator, người dùng nên nhận thông báo qua kênh liên hệ đã xác minh. Thông báo nên bao gồm:
+After adding, removing, or modifying an authenticator, the user should receive a notification via a verified contact channel. The notification should include:
 
-- Loại thao tác: authenticator mới được thêm, bị xóa hoặc bị thu hồi.
-- Thời gian và ứng dụng/account liên quan.
-- Tên thiết bị do user đặt hoặc mô tả tối thiểu nếu có.
-- Hướng dẫn báo cáo nếu user không thực hiện.
-- Liên kết tới trang quản lý bảo mật; không đưa secret hoặc token vào link.
+- Operation type: new authenticator added, removed, or revoked.
+- Timestamp and affected application/account.
+- User-assigned device name or minimal description if available.
+- Instructions to report if the user did not perform the action.
+- Link to the security management page; do not include secrets or tokens in the link.
 
-Audit event nên ghi:
+Audit events should record:
 
-- account/principal nội bộ.
-- loại authenticator và trạng thái trước/sau.
-- thời gian, session ID/correlation ID và actor.
-- kết quả, reason code, policy version và nguồn request cần thiết.
-- dấu hiệu risk được dùng ở mức tối thiểu.
+- Internal account/principal.
+- Authenticator type and before/after status.
+- Timestamp, session ID/correlation ID, and actor.
+- Outcome, reason code, policy version, and necessary request source.
+- Minimal risk signals used.
 
-Không ghi TOTP seed, QR provisioning URI, OTP, recovery code, private key, access token hoặc cookie session.
+Never log TOTP seeds, QR provisioning URIs, OTPs, recovery codes, private keys, access tokens, or session cookies.
 
-Thông báo là cơ chế phát hiện và phản ứng; nó không thay thế xác minh enrollment. Nếu người dùng báo thao tác lạ, cần quy trình revoke session/credential và điều tra.
+Notifications are a detection and response mechanism; they do not replace enrollment verification. If a user reports an unrecognized operation, a process is needed to revoke sessions/credentials and investigate.
 
-## 15. Java/Spring: tổ chức enrollment service
+## 15. Java/Spring: structuring an enrollment service
 
-Ví dụ sau minh họa một service điều phối enrollment WebAuthn. Các thành phần giao thức phải được thực hiện bởi thư viện WebAuthn server-side đã được kiểm chứng; không tự triển khai crypto hoặc parser.
+The following example illustrates a service orchestrating WebAuthn enrollment. Protocol components must be executed by a proven server-side WebAuthn library; do not implement crypto or parsers yourself.
 
 ~~~java
 enum EnrollmentStatus {
@@ -475,9 +475,9 @@ class AuthenticatorEnrollmentService {
 }
 ~~~
 
-Đây là ví dụ khung. Repository phải lưu challenge và trạng thái pending có TTL, liên kết account/session/type; service phải chống CSRF ở web layer. Hàm createRegistrationOptions cần dùng thư viện WebAuthn để tạo options đúng RP ID/origin/algorithm.
+This is a skeleton example. The repository must persist the challenge and pending state with a TTL, bound to account/session/type; the service must protect against CSRF at the web layer. The `createRegistrationOptions` function must use a WebAuthn library to generate options with the right RP ID/origin/algorithms.
 
-### Xác minh và kích hoạt
+### Verification and activation
 
 ~~~java
 @Transactional
@@ -511,11 +511,11 @@ void complete(
 }
 ~~~
 
-Mã trên minh họa trình tự; cần bảo đảm consumeChallenge là thao tác nguyên tử, challenge chưa bị dùng, unique credential constraint được áp dụng và toàn bộ thay đổi nằm trong transaction thích hợp. Không gọi hàm verifyRegistration tự viết; thư viện phải kiểm tra challenge, origin, RP ID, attestation và authenticator data theo WebAuthn.
+The code above illustrates the sequence; ensure `consumeChallenge` is an atomic operation, the challenge is unused, a unique credential constraint is enforced, and all changes occur within an appropriate transaction. Never call a hand-rolled `verifyRegistration` function; the library must check challenge, origin, RP ID, attestation, and authenticator data per WebAuthn.
 
 ### TOTP activation
 
-Với TOTP, không chuyển trạng thái sang active cho tới khi mã đầu tiên được xác minh:
+For TOTP, do not transition state to active until the first code is verified:
 
 ~~~java
 void confirmTotp(UUID accountId, String submittedCode) {
@@ -529,117 +529,117 @@ void confirmTotp(UUID accountId, String submittedCode) {
 }
 ~~~
 
-Đoạn mã chỉ là pseudocode ở mức ứng dụng; verifier phải giải mã seed trong vùng tin cậy, áp dụng time window/rate limit/replay policy và không log code/seed. Cần xử lý đồng thời để một pending seed không thể bị thay thế giữa lúc xác minh và kích hoạt.
+This snippet is application-level pseudocode; the verifier must decrypt the seed within a trusted boundary, enforce time window/rate limit/replay policies, and never log the code/seed. Concurrency must be handled so a pending seed cannot be replaced between verification and activation.
 
-## 16. Các sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho phép enrollment chỉ bằng phiên mật khẩu cũ | Attacker có phiên bị chiếm tự thêm authenticator | Step-up và freshness policy |
-| Kích hoạt TOTP ngay khi tạo QR | Seed chưa được chứng minh đã cài đúng | Yêu cầu mã TOTP đầu tiên |
-| Tin credential ID do browser gửi | Có thể gắn credential giả hoặc của account khác | Xác minh WebAuthn response ở server |
-| Không ràng buộc challenge với account/session | Cross-account binding hoặc replay | Challenge one-time, account/session-bound |
-| Không kiểm tra origin/RP ID | Credential có thể được đăng ký từ origin không tin cậy | Verify WebAuthn origin và RP ID hash |
-| Lưu TOTP seed plaintext | DB leak làm lộ authenticator | Mã hóa seed và hạn chế giải mã |
-| Log QR/OTP/recovery code | Tạo thêm bản sao của bí mật | Redact và không log secret |
-| Email là bằng chứng duy nhất để thêm passkey | Email takeover dẫn đến MFA takeover | Bootstrap/recovery assurance phù hợp |
-| Không có notification | User khó phát hiện authenticator lạ | Thông báo enrollment/removal |
-| Cho xóa authenticator cuối cùng mà không recovery | Tạo lockout hoặc bypass policy | Kiểm tra phương thức thay thế |
-| Xóa credential chỉ ở browser | Server vẫn chấp nhận credential cũ | Revoke trong credential store |
-| Không xử lý race condition | Credential duplicate hoặc challenge dùng nhiều lần | Transaction, lock và unique constraint |
-| Không thu hồi credential downstream sau compromise | Attacker vẫn dùng phiên/token đã tạo | Incident review và revoke liên quan |
+| Allowing enrollment with only an old password session | An attacker with a hijacked session adds their own authenticator | Step-up and freshness policy |
+| Activating TOTP immediately when generating QR | Seed is not proven to be installed properly | Require the first TOTP code |
+| Trusting credential ID sent by browser | Can attach forged or another account's credential | Verify WebAuthn response on the server |
+| Not binding challenge to account/session | Cross-account binding or replay | One-time, account/session-bound challenge |
+| Not checking origin/RP ID | Credential can be registered from an untrusted origin | Verify WebAuthn origin and RP ID hash |
+| Storing TOTP seed in plaintext | DB leak compromises authenticators | Encrypt seeds and restrict decryption |
+| Logging QR/OTP/recovery codes | Creates extra copies of secrets | Redact and never log secrets |
+| Using email as sole proof to add a passkey | Email takeover leads to MFA takeover | Appropriate bootstrap/recovery assurance |
+| No notifications | Hard for users to detect unauthorized authenticators | Notify on enrollment/removal |
+| Allowing removal of last authenticator without recovery | Causes lockout or policy bypass | Check for alternative methods |
+| Removing credential only in the browser | Server still accepts the old credential | Revoke in the credential store |
+| Not handling race conditions | Duplicate credentials or multi-use challenges | Transactions, locks, and unique constraints |
+| Not revoking downstream credentials after compromise | Attacker continues using issued sessions/tokens | Incident review and revoke related artifacts |
 
-## 17. Ma trận kiểm thử authenticator enrollment
+## 17. Authenticator enrollment test matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| User chưa đăng nhập bắt đầu enrollment | Từ chối |
-| Session account A gửi request thêm authenticator cho account B | Từ chối |
-| Session quá cũ hoặc thiếu step-up theo policy | Yêu cầu xác thực lại |
-| CSRF request thử thêm authenticator bằng cookie | Bị chặn |
-| WebAuthn challenge sai/hết hạn/đã dùng | Từ chối |
-| WebAuthn origin hoặc RP ID hash sai | Từ chối |
-| WebAuthn response có chữ ký/attestation không hợp lệ | Từ chối |
-| Credential ID đã gắn với account khác | Từ chối và audit |
-| WebAuthn user verification không đạt requirement | Từ chối |
-| TOTP QR được tạo nhưng chưa xác minh mã | Credential vẫn pending |
-| TOTP code sai hoặc hết time window | Từ chối |
-| TOTP code bị replay theo policy | Từ chối |
-| TOTP seed pending hết hạn | Hủy pending secret |
-| Hai request hoàn tất cùng challenge | Chỉ một request thành công |
-| Hai account cùng đăng ký một credential ID | Unique constraint ngăn liên kết trùng |
-| Recovery code đã dùng | Từ chối lần dùng tiếp theo |
-| Tạo bộ recovery code mới | Bộ cũ bị vô hiệu |
-| Xóa authenticator cuối cùng | Yêu cầu recovery/phương thức thay thế hoặc từ chối |
-| User vừa recovery rồi thêm passkey | Áp dụng delay/hold/step-up theo policy |
-| Notification enrollment | Gửi thông báo không chứa secret |
-| Audit enrollment | Có actor, account, type, result; không có OTP/seed/private key |
-| Revoke authenticator | Credential bị từ chối ở lần xác thực tiếp theo |
-| Backup restore sau revoke | Không làm sống lại credential đã thu hồi |
+| Unauthenticated user initiates enrollment | Rejected |
+| Session of account A submits request to add authenticator for account B | Rejected |
+| Session too old or missing required step-up per policy | Re-authentication required |
+| CSRF request attempts to add authenticator using cookie | Blocked |
+| WebAuthn challenge invalid/expired/already used | Rejected |
+| WebAuthn origin or RP ID hash incorrect | Rejected |
+| WebAuthn response has invalid signature/attestation | Rejected |
+| Credential ID already bound to another account | Rejected and audited |
+| WebAuthn user verification does not meet requirement | Rejected |
+| TOTP QR generated but code not yet verified | Credential remains pending |
+| TOTP code wrong or outside time window | Rejected |
+| TOTP code replayed per policy | Rejected |
+| Pending TOTP seed expires | Pending secret discarded |
+| Two requests complete the same challenge | Only one request succeeds |
+| Two accounts register the same credential ID | Unique constraint prevents duplicate binding |
+| Already-used recovery code | Rejected on subsequent use |
+| Generate new recovery code set | Old set invalidated |
+| Remove the last authenticator | Require recovery/alternative method or reject |
+| User recently recovered then adds passkey | Apply delay/hold/step-up per policy |
+| Enrollment notification | Notification sent without secrets |
+| Enrollment audit | Contains actor, account, type, result; no OTP/seed/private key |
+| Revoke authenticator | Credential rejected on next authentication |
+| Backup restore after revoke | Does not resurrect revoked credentials |
 
-Kiểm thử bằng authenticator, account và secret giả lập trong môi trường test. Không dùng QR, seed TOTP, passkey credential hoặc recovery code thật của người dùng trong fixture công khai.
+Test using simulated authenticators, accounts, and secrets in a test environment. Never use real user QRs, TOTP seeds, passkey credentials, or recovery codes in public fixtures.
 
-## 18. Tình huống phân tích
+## 18. Analysis scenarios
 
-### Tình huống A: attacker thêm passkey sau khi lấy mật khẩu
+### Scenario A: attacker adds a passkey after obtaining password
 
-An dùng mật khẩu để đăng nhập trên một máy lạ. Attacker đã có mật khẩu và chiếm được session cookie. Ứng dụng cho phép thêm passkey mà không yêu cầu xác thực lại.
+An uses a password to sign in on an unfamiliar machine. An attacker already has the password and hijacks the session cookie. The application allows adding a passkey without requiring re-authentication.
 
-**Phân tích:** attacker có thể liên kết passkey của mình và giữ quyền truy cập sau khi mật khẩu được đổi. Cần step-up bằng authenticator hiện có, session rotation, notification, risk checks và quy trình thu hồi mọi phiên/credential không nhận diện.
+**Analysis:** the attacker can bind their own passkey and retain access after the password is changed. Requires step-up using an existing authenticator, session rotation, notifications, risk checks, and a process to revoke all unrecognized sessions/credentials.
 
-### Tình huống B: QR TOTP bị ghi vào log
+### Scenario B: TOTP QR is written to logs
 
-Ứng dụng tạo URI provisioning rồi ghi toàn bộ URI vào debug log để hỗ trợ người dùng.
+An application generates a provisioning URI and writes the full URI to debug logs for user support.
 
-**Phân tích:** log đã trở thành bản sao của TOTP seed. Cần ngừng ghi log, đánh giá quyền truy cập/retention, thu hồi seed cũ, tạo seed mới và xác minh mã mới trước khi kích hoạt.
+**Analysis:** the log has become a copy of the TOTP seed. Must stop logging, assess log access/retention, revoke the old seed, generate a new seed, and verify a new code before activation.
 
-### Tình huống C: WebAuthn challenge được dùng lại
+### Scenario C: WebAuthn challenge is reused
 
-Server không đánh dấu challenge đã hoàn tất. Một response registration hợp lệ được gửi hai lần và tạo hai credential record.
+The server fails to mark a challenge as completed. A valid registration response is submitted twice and creates two credential records.
 
-**Phân tích:** challenge phải được tiêu thụ nguyên tử một lần và ràng buộc với account/session. Dùng transaction/lock, unique constraint và idempotency policy rõ ràng.
+**Analysis:** challenges must be atomically consumed once and bound to the account/session. Use transactions/locks, unique constraints, and a clear idempotency policy.
 
-### Tình huống D: user mất authenticator cuối cùng
+### Scenario D: user loses their last authenticator
 
-Người dùng chỉ có một khóa bảo mật và muốn xóa nó vì thiết bị hỏng, nhưng chưa có phương thức thay thế.
+A user has only one security key and wants to remove it because the device is broken, without having an alternative method yet.
 
-**Phân tích:** cần recovery flow có assurance tương xứng. Không cho xóa credential cuối cùng bằng một phiên yếu; sau recovery phải thông báo, kiểm tra rủi ro và đăng ký phương thức mới.
+**Analysis:** requires a recovery flow with commensurate assurance. Do not allow removing the last credential via a weak session; after recovery, notify, perform risk checks, and enroll a new method.
 
-### Tình huống E: email bị chiếm và recovery MFA
+### Scenario E: email is compromised and MFA is recovered
 
-Attacker chiếm email của user, dùng link recovery để xóa TOTP rồi đăng ký passkey mới.
+An attacker compromises a user's email, uses a recovery link to remove TOTP, and then enrolls a new passkey.
 
-**Phân tích:** recovery là một phần của authenticator lifecycle. Cần đánh giá độ mạnh của kênh recovery, yêu cầu bằng chứng bổ sung, delay cho thay đổi bảo mật và cảnh báo qua các kênh đã xác minh khác.
+**Analysis:** recovery is part of the authenticator lifecycle. Must assess the strength of the recovery channel, require additional proof, enforce delays on security changes, and alert via other verified channels.
 
-## 19. Quy trình thiết kế và vận hành
+## 19. Design and operations checklist
 
-Trước khi phát hành enrollment flow, hãy xác định:
+Before releasing an enrollment flow, determine:
 
-1. Loại authenticator nào được hỗ trợ và assurance/giới hạn của từng loại?
-2. Ai có thể bắt đầu enrollment; session và step-up yêu cầu mức nào?
-3. Bootstrap trust cho account mới dựa trên bằng chứng nào?
-4. Challenge được tạo, lưu, gắn account/session, hết hạn và tiêu thụ một lần ra sao?
-5. WebAuthn origin, RP ID, attestation và user verification policy được cấu hình thế nào?
-6. TOTP seed được sinh, hiển thị, mã hóa, xác minh, kích hoạt và hủy ra sao?
-7. Recovery code được cấp, lưu verifier, dùng một lần và tạo lại thế nào?
-8. Credential record có trạng thái pending/active/suspended/revoked/expired không?
-9. Thông báo enrollment/removal được gửi qua kênh nào và có tránh chứa secret không?
-10. Xóa authenticator cuối cùng, mất thiết bị hoặc account recovery được xử lý ra sao?
-11. Có bảo vệ CSRF, replay, race condition, duplicate credential và cross-account binding không?
-12. Log/audit có đủ điều tra nhưng không chứa seed, OTP, private key, recovery code hoặc session token không?
-13. Khi credential bị compromise, có thể revoke ngay và kiểm tra session/token downstream không?
-14. Có diễn tập enrollment hijacking, recovery abuse và restore sau revoke không?
+1. Which authenticator types are supported and what are the assurance/limits of each?
+2. Who can initiate enrollment; what session and step-up levels are required?
+3. What evidence does bootstrap trust for new accounts rely on?
+4. How are challenges generated, stored, bound to account/session, expired, and consumed once?
+5. How are WebAuthn origin, RP ID, attestation, and user verification policies configured?
+6. How are TOTP seeds generated, displayed, encrypted, verified, activated, and destroyed?
+7. How are recovery codes issued, stored as verifiers, used once, and regenerated?
+8. Do credential records support pending/active/suspended/revoked/expired states?
+9. Through which channels are enrollment/removal notifications sent, and do they avoid containing secrets?
+10. How are removing the last authenticator, lost devices, or account recovery handled?
+11. Are there protections against CSRF, replay, race conditions, duplicate credentials, and cross-account binding?
+12. Are logs/audits sufficient for investigation without containing seeds, OTPs, private keys, recovery codes, or session tokens?
+13. When a credential is compromised, can it be revoked immediately and downstream sessions/tokens inspected?
+14. Are enrollment hijacking, recovery abuse, and post-revocation restore drills conducted?
 
-## 20. Ghi nhớ trọng tâm
+## 20. Key takeaways
 
-- **Enrollment là thao tác thay đổi gốc tin cậy của tài khoản.** Phải xác minh người yêu cầu và bằng chứng sở hữu authenticator mới.
-- **Phiên yếu không được tự thêm authenticator mạnh.** Dùng step-up, freshness, CSRF defense và risk controls.
-- **WebAuthn registration cần kiểm tra challenge, origin, RP ID, type, credential và attestation theo policy.** Dùng thư viện server-side đã được kiểm chứng.
-- **TOTP chỉ active sau khi mã đầu tiên được xác minh.** Seed/QR là bí mật tương đương authenticator và phải được bảo vệ.
-- **Recovery code là bearer secret dùng một lần.** Lưu verifier, không log và vô hiệu mã cũ khi tạo lại.
-- **Authenticator có vòng đời và trạng thái.** Pending không được đăng nhập; revoked/expired không được chấp nhận.
-- **Xóa credential phải thu hồi ở server.** Kiểm tra phương thức cuối cùng và yêu cầu recovery phù hợp.
-- **Thông báo và audit giúp phát hiện enrollment trái phép**, nhưng không thay thế xác minh giao thức.
-- **Recovery và enrollment phải được thiết kế cùng nhau.** Một đường recovery yếu có thể vô hiệu toàn bộ MFA.
+- **Enrollment is an operation that modifies the account's root of trust.** Both the requester and proof of possession of the new authenticator must be verified.
+- **Weak sessions must not add strong authenticators.** Use step-up, freshness, CSRF defense, and risk controls.
+- **WebAuthn registration must verify challenge, origin, RP ID, type, credential, and attestation per policy.** Use a proven server-side library.
+- **TOTP becomes active only after the first code is verified.** The seed/QR is a secret equivalent to the authenticator and must be protected.
+- **Recovery codes are single-use bearer secrets.** Store verifiers, never log them, and invalidate old codes upon regeneration.
+- **Authenticators have lifecycles and states.** Pending credentials cannot log in; revoked/expired credentials must not be accepted.
+- **Removing a credential must revoke it on the server.** Check for the last method and require appropriate recovery.
+- **Notifications and audits help detect unauthorized enrollment**, but do not replace protocol verification.
+- **Recovery and enrollment must be designed together.** A weak recovery path can nullify all MFA.
 
-Authenticator enrollment an toàn là một giao dịch có xác minh: đúng người, đúng account, đúng session, đúng challenge và đúng authenticator. Khi mỗi bước được ràng buộc và có thể thu hồi, hệ thống giảm nguy cơ attacker tự gắn credential của họ vào tài khoản nạn nhân.
+Secure authenticator enrollment is a verified transaction: the right person, right account, right session, right challenge, and right authenticator. When every step is bound and revocable, the system reduces the risk of attackers attaching their own credentials to a victim's account.

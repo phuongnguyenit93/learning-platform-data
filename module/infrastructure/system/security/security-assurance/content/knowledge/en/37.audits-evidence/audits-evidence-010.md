@@ -1,109 +1,109 @@
-# Theo dõi audit
+# Audit Tracking
 
-Một nền tảng SaaS quản lý tài liệu đang chuẩn bị đợt đánh giá bảo mật nội bộ. Nhóm kiểm toán yêu cầu bằng chứng về phân quyền production, nhật ký thay đổi quyền quản trị, việc kiểm thử khôi phục backup và lịch sử khắc phục lỗ hổng. Platform team gửi ảnh chụp cấu hình IAM ở staging; SOC cung cấp dashboard có dữ liệu nhưng không xác nhận đủ các account; SRE gửi báo cáo backup thành công nhưng chưa thử restore; một finding nghiêm trọng từ kỳ audit trước được đánh dấu “Done” vì pull request đã merge, dù policy chưa triển khai vào môi trường chính.
+A document-management SaaS platform is preparing for an internal security assessment. The audit team requests evidence of production access controls, administrative privilege change logs, backup restore testing, and vulnerability remediation history. The platform team submits staging IAM configuration screenshots; the SOC provides a dashboard showing data without confirming full account coverage; SRE sends successful backup reports without testing restoration; and a critical finding from the prior audit is marked "Done" because a pull request merged, even though the policy has not deployed to the main environment.
 
-Nếu chỉ đếm số tài liệu đã tải lên, dự án audit có thể trông “đạt 95% tiến độ”. Nhưng không ai chứng minh được rằng **bằng chứng đúng phạm vi, đúng kỳ, đáng tin và hỗ trợ kết luận**. Vấn đề không phải thiếu một bảng tính để đánh dấu việc đã làm: tổ chức đang thiếu quy trình **theo dõi audit** từ yêu cầu đến bằng chứng, phát hiện, hành động khắc phục và xác nhận cuối cùng.
+If you merely count uploaded documents, the audit project might look "95% complete." Yet nobody can prove **the evidence matches scope, covers the period, is trustworthy, and supports conclusions**. The issue is not missing a spreadsheet to check off tasks: the organization lacks an **audit tracking** process connecting requests to evidence, findings, remediation actions, and final verification.
 
-**Theo dõi audit (audit tracking / audit follow-up management)** là quá trình ghi nhận, giám sát và truy vết **kế hoạch kiểm tra, phạm vi, yêu cầu, người chịu trách nhiệm, thu thập và đánh giá bằng chứng, phát hiện, remediation, ngoại lệ, thời hạn và kết quả xác minh** của một cuộc audit hoặc chương trình audit liên tục. Nó giúp trả lời: **đang kiểm gì, dựa trên tiêu chí nào, ai sở hữu, bằng chứng hiện ở đâu và có đáng tin không, finding nào còn mở, hành động nào đã có hiệu lực và kết luận nào có thể được bảo vệ bằng bằng chứng?**
+**Audit tracking (audit follow-up management)** is the process of recording, monitoring, and tracing **test plans, scope, requests, accountable owners, evidence collection and evaluation, findings, remediation, exceptions, deadlines, and verification outcomes** across an audit or continuous assurance program. It answers: **what is being inspected, against which criteria, who owns it, where is the evidence and is it reliable, which findings remain open, which actions are verified effective, and which conclusions can be defended with evidence?**
 
-Trong chương **Audit và evidence** của module **SECURITY_SECURITY_ASSURANCE**, theo dõi audit góp phần xây dựng **niềm tin có căn cứ** rằng hệ thống đáp ứng các mục tiêu bảo mật, từ risk/security requirement và controls đến kiểm thử, audit và khắc phục phát hiện. Hành trình cần có truy vết: **risk → objective → requirement/control → audit test → evidence → finding → remediation → retest → scoped assurance decision → continuous monitoring**.
+In the **Audit and Evidence** chapter of the **SECURITY_SECURITY_ASSURANCE** module, audit tracking helps establish **grounded confidence** that systems meet security objectives—from risks/security requirements and controls to testing, auditing, and finding remediation. The workflow requires end-to-end traceability: **risk → objective → requirement/control → audit test → evidence → finding → remediation → retest → scoped assurance decision → continuous monitoring**.
 
-Bài này mô tả cách tổ chức **audit tracker**, không coi một mẫu quản trị hoặc báo cáo kiểm toán là bằng chứng tuân thủ tự thân. Mọi dữ liệu, mã định danh, trạng thái và thời hạn minh họa đều là ví dụ học thuật và phải được điều chỉnh theo chính sách, hợp đồng và quy định áp dụng.
+This lesson describes how to structure an **audit tracker**, without treating any governance template or audit report as self-proving compliance evidence. All illustrative data, IDs, statuses, and timelines are educational examples and must be adapted to applicable policies, contracts, and regulations.
 
-## 1. Theo dõi audit nhằm đạt điều gì?
+## 1. What Does Audit Tracking Achieve?
 
-Một hệ thống theo dõi audit tốt phải tạo ra sáu khả năng:
+A sound audit tracking system delivers six capabilities:
 
-1. **Visibility:** nhìn thấy cuộc audit, controls, yêu cầu evidence, owners, tiến độ và các điểm nghẽn.
-2. **Traceability:** liên kết tiêu chí audit đến bằng chứng, findings, hành động và kết quả test.
-3. **Accountability:** phân biệt ai cung cấp evidence, ai thực hiện fix, ai phê duyệt ngoại lệ và ai có quyền xác nhận đã đạt.
-4. **Evidence quality:** không coi file được upload là control được chứng minh; đánh giá tính phù hợp, đầy đủ, đáng tin, kịp thời và toàn vẹn.
-5. **Risk-based follow-up:** ưu tiên findings theo tác động và exposure; kiểm soát thời hạn và rủi ro còn lại.
-6. **Continual assurance:** biết khi nào kết quả audit lỗi thời do cấu hình, assets, threats hoặc chính sách thay đổi.
+1. **Visibility:** visibility into active audits, controls, evidence requests, owners, progress, and bottlenecks.
+2. **Traceability:** linking audit criteria to evidence, findings, actions, and test results.
+3. **Accountability:** distinguishing who supplies evidence, who implements fixes, who approves exceptions, and who holds authority to verify compliance.
+4. **Evidence quality:** never equating an uploaded file with a proven control; assessing relevance, sufficiency, reliability, timeliness, and integrity.
+5. **Risk-based follow-up:** prioritizing findings by impact and exposure; governing deadlines and residual risks.
+6. **Continual assurance:** knowing when audit conclusions go stale due to configuration, asset, threat, or policy changes.
 
-### 1.1. Những câu hỏi tracker phải trả lời được
+### 1.1. Questions a Tracker Must Answer
 
-- Những cuộc audit nào đang mở, áp dụng môi trường, account và thời kỳ nào?
-- Requirement/control nào đã có phép kiểm chứng và requirement nào còn gap?
-- Mỗi evidence request có owner, deadline và định nghĩa “đủ” chưa?
-- Bằng chứng đến từ hệ thống nào, được thu lúc nào, có đúng kỳ không?
-- Khi auditor từ chối evidence, lý do và phiên bản thay thế được ghi ở đâu?
-- Finding nghiêm trọng đang ở `OPEN`, `IN_PROGRESS`, `DEPLOYED` hay `VERIFIED_FIXED`?
-- Action đã trễ bao lâu, có escalation và risk owner chưa?
-- Ngoại lệ đã được phê duyệt bởi ai, áp dụng cho tài sản nào, còn hiệu lực không?
-- Ai đã xác nhận hiệu lực control sau thay đổi production?
-- Đợt audit trước có finding tương tự nào tái xuất hiện?
-- Kết quả được báo cho leadership có phân biệt **đã cung cấp evidence** và **đã chứng minh đạt** không?
+- Which audits are open, covering which environments, accounts, and periods?
+- Which requirements/controls have verification tests, and which retain gaps?
+- Does every evidence request have an owner, deadline, and definition of "sufficient"?
+- From which system did evidence originate, when was it collected, and does it cover the period?
+- When an auditor rejects evidence, where are the reason and replacement version logged?
+- Are critical findings in `OPEN`, `IN_PROGRESS`, `DEPLOYED`, or `VERIFIED_FIXED`?
+- How overdue is an action, and are escalation and risk owners assigned?
+- Who approved an exception, to which assets does it apply, and is it still valid?
+- Who verified control effectiveness post-production change?
+- Have any findings from the prior audit recurred?
+- Does leadership reporting distinguish **evidence supplied** from **compliance proven**?
 
-### 1.2. Đừng nhầm ba loại “đã xong”
+### 1.2. Never Confuse Three Types of "Done"
 
-| Việc được đánh dấu hoàn thành | Nó chứng minh gì? | Chưa chứng minh gì? |
-| --- | --- | --- |
-| Evidence request đã được gửi | Một hiện vật đã được nộp hoặc dẫn chiếu | Hiện vật đúng scope và đủ chứng minh |
-| Remediation ticket đã được đóng | Một workflow vận hành ghi hoàn tất | Control đã triển khai và hoạt động |
-| Audit finding đã verified closed | Bằng chứng và phép thử đáp ứng closure criteria trong phạm vi xác định | Không còn bất kỳ rủi ro hay biến thể nào |
+| Marked Complete | What It Proves | What It Does Not Yet Prove |
+|---|---|---|
+| Evidence request submitted | An artifact was uploaded or referenced | Artifact matches scope and suffices as proof |
+| Remediation ticket closed | An operational workflow recorded completion | Control is deployed and operating |
+| Audit finding verified closed | Evidence and tests meet closure criteria within defined scope | Zero remaining risks or variants exist |
 
-**Đóng ticket, đóng finding và đóng cuộc audit là ba quyết định khác nhau**. Tracker phải giữ riêng các trạng thái này.
+**Closing a ticket, closing a finding, and closing an audit are three distinct decisions.** The tracker must keep their statuses separate.
 
-## 2. Phân biệt audit tracking, audit logging và continuous monitoring
+## 2. Distinguishing Audit Tracking, Audit Logging, and Continuous Monitoring
 
-Từ “audit” thường dùng cho những hoạt động khác nhau.
+The word "audit" covers distinct activities.
 
-| Khái niệm | Đối tượng | Ví dụ |
-| --- | --- | --- |
-| **Audit tracking** | Vòng đời kiểm toán, yêu cầu, phát hiện, action và follow-up | Finding IAM quá rộng được gắn owner và retest |
-| **Audit evidence management** | Thu thập, lưu giữ, phân quyền và kiểm tra hiện vật chứng minh | Lưu IAM snapshot, test run, metadata, hash |
-| **Audit logging** | Ghi dấu các hành động hệ thống/người dùng | Cloud audit event đổi IAM role |
-| **Continuous control monitoring** | Theo dõi trạng thái control và drift theo thời gian | Báo rule network bị mở lại |
-| **Compliance tracking** | Đối chiếu với nghĩa vụ/điều khoản/chuẩn áp dụng | Mapping một control với yêu cầu hợp đồng |
-| **Incident tracking** | Quản lý phát hiện, containment, recovery và IR actions | Incident credential leak và lessons learned |
+| Concept | Subject | Example |
+|---|---|---|
+| **Audit tracking** | Lifecycle of audits, requests, findings, actions, and follow-up | Over-broad IAM finding assigned owner and retest |
+| **Audit evidence management** | Collecting, storing, restricting, and checking evidence artifacts | Storing IAM snapshots, test runs, metadata, hashes |
+| **Audit logging** | Recording system/user actions | Cloud audit events for IAM role modifications |
+| **Continuous control monitoring** | Tracking control posture and drift over time | Alerting when a network rule reopens |
+| **Compliance tracking** | Mapping against applicable obligations/clauses/standards | Mapping a control to a contract requirement |
+| **Incident tracking** | Managing detection, containment, recovery, and IR actions | Credential leak incident and lessons learned |
 
-Các quá trình có dữ liệu chung nhưng **không thay thế nhau**. Một hệ thống lưu audit logs rất tốt có thể vẫn không có ai chịu trách nhiệm khắc phục finding. Ngược lại, một bảng audit tracker có đủ cột “Completed” không chứng minh log nguồn được bảo vệ khỏi sửa hoặc mất.
+These processes share data yet **never replace each other**. A system with great audit logs may still lack anyone accountable for fixing findings. Conversely, a tracker spreadsheet full of "Completed" columns does not prove underlying logs are protected from tampering or loss.
 
-### 2.1. Một audit observation khác security incident
+### 2.1. An Audit Observation Differs from a Security Incident
 
-Audit có thể phát hiện một thiết kế không đạt baseline mà chưa quan sát thấy attacker khai thác. Nó là **finding/control deficiency**, không mặc định là incident. Nếu review phát hiện compromise hoặc đường đang bị khai thác, phải **chuyển theo quy trình ứng cứu có thẩm quyền**, không chờ kết thúc kỳ audit mới xử lý.
+An audit may discover a design failing baseline without observing active exploitation. That is a **finding/control deficiency**, not automatically an incident. If review uncovers compromise or an actively exploited path, **escalate immediately via authorized incident response procedures** rather than waiting for audit close.
 
-### 2.2. Audit kết thúc nhưng remediation còn mở
+### 2.2. Audit Ends While Remediation Remains Open
 
-Một báo cáo audit cuối kỳ có thể đã phát hành dù tổ chức vẫn còn findings đang khắc phục. Điều quan trọng là tracker giữ **action register** hoạt động, owner và verifier, thay vì biến mọi finding thành closed để “đóng hồ sơ”.
+A period-end audit report may be issued even while the organization still has open findings in remediation. What matters is keeping the **action register** active with owners and verifiers, rather than flipping open findings to closed just to "wrap up the file."
 
-## 3. Các loại audit và phạm vi sử dụng tracker
+## 3. Audit Types and Tracker Scope
 
-- **Internal security audit:** đánh giá controls của tổ chức theo chính sách hoặc framework.
-- **External/independent audit:** đánh giá do bên độc lập thực hiện với quyền và phạm vi đã thống nhất.
-- **Customer/third-party audit:** khách hàng hoặc vendor yêu cầu chứng minh control được thỏa thuận.
-- **Regulatory/contractual audit:** xem xét nghĩa vụ áp dụng; cần legal/compliance xác định tiêu chí.
-- **Technical control audit:** tập trung IAM, hardening, logging, change/release, backup, DR.
-- **Process audit:** xem change approvals, exception management, IR, review permissions.
-- **Continuous assurance review:** các controls được kiểm chứng theo cadence hoặc event triggers.
-- **Follow-up audit:** xác minh findings kỳ trước đã được giải quyết hiệu quả.
+- **Internal security audit:** assesses organizational controls against policies or frameworks.
+- **External/independent audit:** executed by an independent party under agreed authority and scope.
+- **Customer/third-party audit:** customers or vendors require evidence of agreed controls.
+- **Regulatory/contractual audit:** inspects applicable obligations; requires legal/compliance to confirm criteria.
+- **Technical control audit:** focuses on IAM, hardening, logging, change/release, backups, DR.
+- **Process audit:** examines change approvals, exception management, IR, access reviews.
+- **Continuous assurance review:** controls verified on cadence or event triggers.
+- **Follow-up audit:** verifies prior-period findings were effectively resolved.
 
-### 3.1. Scope phải được khóa phiên bản và cập nhật có kiểm soát
+### 3.1. Scope Must Be Version-Locked and Controlled
 
-Ví dụ audit “production cloud IAM” không tự bao phủ:
-- các sandbox dùng production credentials;
-- region DR;
-- service accounts của Kubernetes;
+For example, auditing "production cloud IAM" does not automatically cover:
+- sandboxes holding production credentials;
+- DR regions;
+- Kubernetes service accounts;
 - database roles;
-- account mới tạo giữa kỳ;
-- quyền của nhà thầu phụ;
-- temporary emergency roles ngoài giờ hành chính.
+- accounts created mid-period;
+- subcontractor permissions;
+- after-hours temporary emergency roles.
 
-Nếu scope thay đổi, cần ghi **scope revision, lý do, người phê duyệt và tác động tới evidence/tests**. Không âm thầm mở rộng kết luận cho những tài sản chưa được kiểm.
+When scope changes, record **scope revision, rationale, approver, and impact on evidence/tests**. Never silently stretch conclusions to uninspected assets.
 
-### 3.2. Kỳ đánh giá và thời điểm thu thập
+### 3.2. Assessment Period and Collection Timing
 
-Một control có thể cần chứng minh:
-- **Point-in-time:** cấu hình production tại một thời điểm.
-- **Period-of-time:** tất cả thay đổi/hoạt động trong một kỳ.
-- **Event-based:** hành vi khi xuất hiện grant, incident, deploy hoặc restore.
-- **Periodic:** có thực hiện review/rotation/restore theo chu kỳ đã phê duyệt.
-- **Continuous:** phát hiện drift hay vi phạm khi xảy ra.
+A control may require proving:
+- **Point-in-time:** production configuration at a timestamp.
+- **Period-of-time:** all changes/activities across a duration.
+- **Event-based:** behavior upon grant, incident, deploy, or restore events.
+- **Periodic:** reviews/rotations/restores executed on approved schedule.
+- **Continuous:** drift or violations detected upon occurrence.
 
-**Một screenshot hôm nay không tự chứng minh control hoạt động xuyên suốt quý trước.** Tracker phải ghi loại assertion và kỳ đánh giá tương ứng.
+**Today's screenshot does not prove a control operated throughout last quarter.** Trackers must record the assertion type and corresponding evaluation period.
 
-## 4. Mô hình tổng thể của audit tracking
+## 4. Overall Audit Tracking Model
 
 ```mermaid
 flowchart TD
@@ -124,144 +124,144 @@ flowchart TD
     M --> B
 ```
 
-**Bằng chứng là đầu vào để kiểm**, không phải bằng chứng đã được kiểm. Khi finding được khắc phục, cần kiểm tra lại đúng control và cập nhật conclusion trong phạm vi; không tự biến mọi câu trả lời “đã sửa” thành PASS.
+**Evidence is an input to inspection**, not proof already verified. When a finding is remediated, retest that exact control and update scoped conclusions; never turn "fixed" replies into automatic PASS.
 
-### 4.1. Các thực thể cần lưu
+### 4.1. Core Entities to Track
 
-Một hệ thống đơn giản tối thiểu có:
-1. `Audit` — chương trình/đợt đánh giá.
+At minimum, a simple system models:
+1. `Audit` — assessment program/engagement.
 2. `ScopeItem` — asset, environment, team, period, exclusions.
-3. `Criterion/Requirement` — tiêu chí có version.
-4. `Control` — biện pháp cần xác minh.
-5. `AuditTest` — cách thử và expected behavior.
-6. `EvidenceRequest` — yêu cầu hiện vật.
-7. `EvidenceArtifact` — hiện vật, nguồn, thời điểm, quyền, hash.
-8. `EvidenceReview` — quyết định sufficiency/relevance và lý do.
-9. `Finding` — sai lệch, risk, severity và evidence.
-10. `Action` — khắc phục/phòng ngừa/kiểm chứng.
-11. `Exception/RiskDecision` — chấp nhận residual risk có hạn.
-12. `VerificationRun` — test sau remediation.
-13. `AuditDecision` — kết luận có giới hạn.
-14. `AuditTrailEvent` — ai tạo/sửa/duyệt/chuyển trạng thái, khi nào.
+3. `Criterion/Requirement` — versioned benchmark.
+4. `Control` — safeguard to verify.
+5. `AuditTest` — test procedure and expected behavior.
+6. `EvidenceRequest` — artifact request.
+7. `EvidenceArtifact` — artifact, source, timestamps, permissions, hash.
+8. `EvidenceReview` — sufficiency/relevance verdict and rationale.
+9. `Finding` — deviation, risk, severity, and evidence.
+10. `Action` — corrective/preventive/verification tasks.
+11. `Exception/RiskDecision` — time-bound acceptance of residual risk.
+12. `VerificationRun` — post-remediation test.
+13. `AuditDecision` — scoped conclusion.
+14. `AuditTrailEvent` — who created/edited/approved/transitioned what and when.
 
-Không nhất thiết tạo 14 bảng riêng trong mọi tổ chức; đây là **mô hình trách nhiệm và quan hệ logic**.
+Not every organization needs 14 separate database tables; this represents **logical responsibilities and relationships**.
 
-## 5. Liên kết audit với mục tiêu, risk và control
+## 5. Linking Audits to Objectives, Risks, and Controls
 
-Theo dõi audit chỉ có giá trị assurance khi có chuỗi lý do: **vì sao kiểm control này?**
+Audit tracking delivers assurance value only with a clear chain of justification: **why inspect this control?**
 
-### 5.1. Ví dụ mapping
+### 5.1. Mapping Example
 
-| Mã | Nội dung |
-| --- | --- |
-| `OBJ-SEC-01` | Chỉ danh tính được cấp phép mới đọc dữ liệu nhạy cảm |
-| `RISK-IAM-04` | Workload credential bị lộ có thể truy cập ngoài phạm vi |
-| `REQ-IAM-07` | Production workload identity tuân least privilege |
-| `CTRL-IAM-12` | Quyền cloud/Kubernetes được cấp theo service và scope cụ thể |
-| `TEST-IAM-09` | Positive/negative access tests cùng effective-permission review |
-| `EV-IAM-032` | Cloud IAM snapshot + test results đúng environment |
-| `FIND-IAM-006` | Export worker có quyền đọc bucket ngoài nhiệm vụ |
-| `ACT-IAM-008` | Thu hẹp quyền và thêm policy-as-code check |
-| `VR-IAM-003` | Retest sau deploy, deny ngoài scope và allow nghiệp vụ hợp lệ |
-| `DEC-IR-001` | Control verified trong scope, residual risk được nêu |
+| ID | Content |
+|---|---|
+| `OBJ-SEC-01` | Only authorized identities read sensitive data |
+| `RISK-IAM-04` | Compromised workload credentials could access out-of-scope data |
+| `REQ-IAM-07` | Production workload identities enforce least privilege |
+| `CTRL-IAM-12` | Cloud/Kubernetes permissions scoped to specific service and boundaries |
+| `TEST-IAM-09` | Positive/negative access tests plus effective-permission reviews |
+| `EV-IAM-032` | Cloud IAM snapshot + test outputs from the right environment |
+| `FIND-IAM-006` | Export worker has read access to buckets outside its remit |
+| `ACT-IAM-008` | Narrow permissions and add policy-as-code checks |
+| `VR-IAM-003` | Post-deploy retest: deny out-of-scope, allow legitimate business path |
+| `DEC-IR-001` | Control verified within scope; residual risk disclosed |
 
-Nếu không có `REQ-IAM-07` và `TEST-IAM-09`, một snapshot IAM có thể tồn tại nhưng chưa biết **đúng là thế nào** và dựa vào tiêu chí nào để kết luận.
+Without `REQ-IAM-07` and `TEST-IAM-09`, an IAM snapshot may sit on file with no clear definition of **what passing looks like** or basis for conclusions.
 
-### 5.2. Many-to-many mapping
+### 5.2. Many-to-Many Mapping
 
-Một control có thể đáp ứng nhiều requirements; một requirement cũng có thể cần nhiều controls. Ví dụ bảo vệ audit logs có thể cần IAM, encryption, immutable retention, health monitoring và tested restore. Tracker phải hỗ trợ **nhiều quan hệ** mà không nhân đôi artifact tùy tiện hoặc làm mất ownership.
+One control can satisfy multiple requirements; one requirement can rely on multiple controls. Protecting audit logs may span IAM, encryption, immutable retention, health monitoring, and tested restores. Trackers must support **many-to-many relationships** without arbitrarily duplicating artifacts or losing ownership.
 
-### 5.3. Framework IDs không chứng minh enforcement
+### 5.3. Framework IDs Do Not Prove Enforcement
 
-Việc đánh dấu “Mapped to ISO 27001/NIST/CIS” cho một control là **chỉ dẫn mapping**, không phải kiểm tra đã đạt. Phải ghi version và applicability; security standards thay đổi theo thời gian. Không khẳng định một framework cụ thể bắt buộc cho mọi tổ chức khi chưa xét phạm vi và nghĩa vụ.
+Tagging a control "Mapped to ISO 27001/NIST/CIS" is **mapping metadata**, not a passing verification check. Record version and applicability; security standards evolve over time. Never claim a specific framework is mandatory for all organizations without checking scope and obligations.
 
-## 6. Lập kế hoạch audit theo rủi ro
+## 6. Risk-Based Audit Planning
 
-Trước khi gửi bằng chứng, audit lead cần xác định:
+Before dispatching evidence requests, the audit lead must define:
 
-- Audit objective và tiêu chí đánh giá.
-- Risk register/threat scenarios liên quan.
+- Audit objectives and evaluation criteria.
+- Relevant risk register entries/threat scenarios.
 - Systems, applications, data classification, accounts, regions, tenants, suppliers.
-- Audit period và cut-off dates.
-- Audit team, independent reviewer, owners và escalation.
-- Controls/tests cần thực hiện và nguồn dữ liệu dự kiến.
-- Evidence delivery mechanism, confidentiality và retention.
-- Sampling methodology (nếu có).
-- Thời hạn/ưu tiên cho requests và findings.
-- Các giới hạn về quyền, hoạt động kiểm thử có thể tác động và ROE.
-- Điều kiện kết thúc fieldwork, phát hành report và follow-up.
-- Quy trình sửa scope hoặc disputed findings.
+- Audit period and cut-off timestamps.
+- Audit team, independent reviewers, owners, and escalation paths.
+- Controls/tests to execute and expected data sources.
+- Evidence delivery channels, confidentiality, and retention.
+- Sampling methodology (where applicable).
+- Deadlines/priorities for requests and findings.
+- Access constraints, potentially disruptive tests, and Rules of Engagement (ROE).
+- Exit conditions for fieldwork, report issuance, and follow-up.
+- Procedures for scope revisions or disputed findings.
 
-### 6.1. Audit plan minh họa
+### 6.1. Illustrative Audit Plan
 
-| Hạng mục | Phạm vi | Cách kiểm | Owner | Ghi chú |
-| --- | --- | --- | --- | --- |
-| Admin access | Cloud production accounts | Effective role inventory, approval và test | IAM | Kể cả break-glass |
-| Deployment changes | Production releases trong kỳ | Sample releases, approval, digest, gate results | DevSecOps | Evidence theo period |
-| Logging | IAM, KMS, object access audit | End-to-end event canary, retention | SOC/SRE | Coverage theo account/region |
-| Backup/DR | Critical database + object storage | Restore test, RPO/RTO và security checks | SRE | Không chỉ backup jobs |
-| Security vulnerabilities | Critical assets | Findings, patch SLAs, deployed-state tests | AppSec/Platform | Exceptions tách riêng |
-| Vendor assurance | Data-processing vendor | Contract, notice test, report, data handling | Vendor owner | Shared responsibility |
+| Area | Scope | Verification Approach | Owner | Notes |
+|---|---|---|---|---|
+| Admin access | Cloud production accounts | Effective role inventory, approvals, tests | IAM | Include break-glass |
+| Deployment changes | In-period production releases | Sample releases, approvals, digests, gate results | DevSecOps | Period evidence |
+| Logging | IAM, KMS, object access audits | End-to-end event canaries, retention | SOC/SRE | Coverage by account/region |
+| Backup/DR | Critical DBs + object storage | Restore drills, RPO/RTO, security checks | SRE | Not just backup jobs |
+| Security vulnerabilities | Critical assets | Findings, patch SLAs, deployed-state checks | AppSec/Platform | Track exceptions separately |
+| Vendor assurance | Data-processing vendor | Contracts, notice tests, reports, data handling | Vendor owner | Shared responsibility |
 
-### 6.2. Sample selection không chỉ chọn case đẹp
+### 6.2. Sample Selection Must Avoid Cherry-Picking
 
-Nếu audit 50 releases trong một kỳ, không nhất thiết kiểm tất cả; có thể dùng mẫu theo risk, ngẫu nhiên hoặc judgmental selection. Nhưng phải ghi:
-- population hoàn chỉnh;
-- cách xác định và loại trừ records;
-- kỳ và môi trường;
-- sample size và logic selection;
-- liệu critical/emergency changes được ưu tiên không;
-- các giới hạn suy rộng từ sample;
-- exceptions và kết quả của từng phần tử được chọn.
+When auditing 50 releases in a period, checking all 50 is not always necessary; risk-based, random, or judgmental sampling may apply. Record:
+- complete population;
+- inclusion and exclusion rules;
+- period and environment;
+- sample size and selection logic;
+- whether critical/emergency changes were prioritized;
+- extrapolation limits from the sample;
+- exceptions and per-item outcomes.
 
-**Mẫu năm releases có test PASS không chứng minh mọi release trong năm đều đạt**, nhất là nếu population bị thiếu emergency changes.
+**Five passing normal releases do not prove every release all year passed**, especially if the population omitted emergency changes.
 
-## 7. Roles, trách nhiệm và separation of duties
+## 7. Roles, Responsibilities, and Separation of Duties
 
-| Vai trò | Trách nhiệm | Không nên mặc định |
-| --- | --- | --- |
-| **Audit sponsor/risk owner** | Phê duyệt mandate và mức risk | Tự biến finding thành closed không cần evidence |
-| **Audit lead** | Kế hoạch, scope, phân công và báo cáo | Trực tiếp sửa mọi control |
-| **Auditor/reviewer** | Xác định test, đánh giá evidence, findings | Chỉ nhận lời giải thích không có nguồn |
-| **Control owner** | Vận hành control và giải trình trạng thái | Tự xác nhận độc lập mọi kết quả |
-| **Evidence custodian** | Thu thập, phân quyền, bảo vệ hiện vật | Có quyền đọc mọi dữ liệu tùy ý |
-| **Action owner** | Thực hiện remediation và cập nhật tiến độ | Đóng finding cuối cùng thay reviewer |
-| **Verifier** | Retest và xác nhận hiệu lực control | Chỉ xem PR merge |
-| **Compliance/legal/privacy** | Tiêu chí nghĩa vụ, dữ liệu và disclosure | Giả định mọi nguồn được chia sẻ tự do |
-| **Platform/SRE/SOC** | Cấp technical evidence, runtime health | “Dashboard xanh” thay test |
-| **Third-party owner** | Nhận vendor assurance evidence | Chứng nhận thay quyền kiểm chứng customer config |
-| **Audit program manager** | Tổng hợp tracker, SLA, escalation, overdue | Thay nội dung đánh giá chuyên môn |
+| Role | Responsibility | Must Not Assume |
+|---|---|---|
+| **Audit sponsor/risk owner** | Approves mandate and risk tolerance | Can close findings without evidence |
+| **Audit lead** | Planning, scope, assignments, reporting | Directly fixes every control |
+| **Auditor/reviewer** | Defines tests, evaluates evidence, logs findings | Accepts verbal claims without sources |
+| **Control owner** | Operates controls and explains posture | Independently signs off all own results |
+| **Evidence custodian** | Collects, restricts, and protects artifacts | Holds unrestricted read access to all data |
+| **Action owner** | Executes remediation and updates status | Signs final finding closure in place of verifier |
+| **Verifier** | Retests and confirms control effectiveness | Relies solely on merged PRs |
+| **Compliance/legal/privacy** | Obligation criteria, data limits, disclosures | All sources can be freely shared |
+| **Platform/SRE/SOC** | Supplies technical evidence, runtime health | "Green dashboard" replaces tests |
+| **Third-party owner** | Collects vendor assurance evidence | Certificates replace verifying customer configs |
+| **Audit program manager** | Aggregates tracker, SLAs, escalation, overdue items | Overrides technical assessment conclusions |
 
-### 7.1. Trách nhiệm phải ở cấp bản ghi
+### 7.1. Accountability Must Live at the Record Level
 
-Một finding thường có **một accountable action owner**, dù nhiều teams phải phối hợp. Audit lead không nên phải đoán owner từ email thread. Khi đổi owner, ghi **actor, time, lý do và người tiếp nhận**, giữ lịch sử để đánh giá trễ hạn.
+Each finding usually has **one accountable action owner**, even across multi-team efforts. Audit leads should never hunt through email threads to guess ownership. On owner handoffs, log **actor, timestamp, reason, and accepting owner**, preserving history for overdue tracking.
 
-### 7.2. Independence theo risk
+### 7.2. Risk-Aligned Independence
 
-Đối với control trọng yếu, reviewer xác nhận closure nên có mức độc lập phù hợp với người triển khai fix. Tổ chức nhỏ có thể kiêm nhiệm nhưng cần peer review/approval và audit trail rõ; không mặc định người đã sửa quyền quá rộng có thể tự bấm `VERIFIED_FIXED` mà không kiểm chứng.
+For critical controls, the verifier signing off closure should hold appropriate independence from whoever implemented the fix. Small organizations may share roles provided clear peer review/approvals and audit trails exist; never let someone who fixed over-broad permissions self-click `VERIFIED_FIXED` without verification.
 
-## 8. Quản lý Evidence Request Register
+## 8. Managing the Evidence Request Register
 
-**Evidence request** là yêu cầu cung cấp hiện vật để trả lời một hoặc nhiều audit tests. Nó không phải bản thân bằng chứng.
+An **evidence request** asks for artifacts answering one or more audit tests. It is not the evidence itself.
 
-### 8.1. Trường tối thiểu
+### 8.1. Minimum Fields
 
-| Trường | Mục đích |
-| --- | --- |
-| `request_id` | Định danh bất biến và liên kết trong tracker |
-| `audit_id / control_id` | Audit và tiêu chí cần chứng minh |
-| `requested_assertion` | Điều cần được hỗ trợ (design/operation/effectiveness) |
-| `scope + period` | Account/region/service và kỳ |
+| Field | Purpose |
+|---|---|
+| `request_id` | Immutable identifier for tracker linking |
+| `audit_id / control_id` | Target audit and criterion to substantiate |
+| `requested_assertion` | Target claim layer (design/operation/effectiveness) |
+| `scope + period` | Account/region/service and timeframe |
 | `requested_evidence_type` | API snapshot, access review, approval log, test result |
-| `required_fields` | Tối thiểu event IDs/timestamps/approver/version |
-| `owner / reviewer` | Người cung cấp và người kiểm |
-| `requested_at / due_at` | Deadline có quy tắc |
+| `required_fields` | Minimum event IDs/timestamps/approvers/versions |
+| `owner / reviewer` | Provider and assessor |
+| `requested_at / due_at` | Rule-governed deadlines |
 | `status` | Open, submitted, under review, insufficient, accepted |
-| `artifact_refs` | Tham chiếu hiện vật, không raw sensitive payload |
-| `decision_reason` | Vì sao accepted hoặc rejected |
-| `history` | Chuyển owner/status và phiên bản evidence |
+| `artifact_refs` | Artifact references, never raw sensitive payloads |
+| `decision_reason` | Why accepted or rejected |
+| `history` | Owner/status changes and evidence versions |
 
-### 8.2. Lifecycle của Evidence Request
+### 8.2. Evidence Request Lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -280,139 +280,139 @@ stateDiagram-v2
     ACCEPTED --> [*]
 ```
 
-Trạng thái chỉ là **mô hình minh họa**, cần phù hợp workflow cụ thể. `ACCEPTED` nghĩa là hiện vật được chấp nhận cho một assertion/tiêu chí, không tự nghĩa control toàn diện PASS.
+Statuses are an **illustrative model**; tailor to specific workflows. `ACCEPTED` means the artifact satisfies the request for an assertion/criterion, not automatically that the broader control PASSes.
 
-### 8.3. Request ví dụ
+### 8.3. Example Request
 
-> **REQ-EV-004:** Cung cấp bằng chứng rằng tất cả privileged human accounts trong production account `acct-prod-01` đã được review ít nhất một lần trong kỳ Q3 giả định: inventory tài khoản, trạng thái quyền tại cut-off, approver records, exceptions, actions thu hồi và runtime readback. Owner: IAM lead. Reviewer: audit lead. Tránh xuất nội dung token, password, private key.
+> **REQ-EV-004:** Provide evidence that all privileged human accounts in production account `acct-prod-01` were reviewed at least once during hypothetical Q3: account inventory, permissions at cut-off, approver records, exceptions, revocation actions, and runtime readback. Owner: IAM lead. Reviewer: audit lead. Exclude tokens, passwords, and private keys.
 
-Không thể đáp ứng bằng screenshot “3 tài khoản admin ở staging” vì **sai môi trường, thiếu population và thiếu kỳ**.
+A screenshot showing "3 admin accounts in staging" fails this request due to **wrong environment, missing population, and missing period**.
 
-### 8.4. Overdue không đồng nghĩa control fail
+### 8.4. Overdue Does Not Equal Control Failure
 
-Một request quá hạn có thể vì owner chưa gửi bằng chứng dù control thực tế đang hoạt động; ngược lại, một request đúng hạn có thể chứa dữ liệu sai. Báo cáo riêng:
-- **Evidence delivery status** — tiến độ công việc.
-- **Evidence sufficiency status** — chất lượng/chứng minh.
-- **Control evaluation** — kết quả đánh giá control.
-- **Risk/finding status** — hậu quả và xử lý.
+An overdue request may mean the owner has not uploaded evidence yet while the control operates fine; conversely, an on-time submission can contain broken data. Report separately:
+- **Evidence delivery status** — task progress.
+- **Evidence sufficiency status** — proof quality.
+- **Control evaluation** — control outcome.
+- **Risk/finding status** — impact and treatment.
 
-## 9. Evidence inventory và metadata cần lưu
+## 9. Evidence Inventory and Required Metadata
 
-**Evidence Artifact** là hiện vật cụ thể: một snapshot, một report, một test run, một log bundle, một approval record hoặc một xác nhận từ nguồn hợp lệ.
+An **Evidence Artifact** is a concrete item: snapshot, report, test run, log bundle, approval record, or valid source attestation.
 
-### 9.1. Metadata tối thiểu
+### 9.1. Minimum Metadata
 
-- Evidence ID và loại hiện vật.
+- Evidence ID and artifact type.
 - Source system, resource IDs, account/region/cluster/tenant scope.
-- Thời điểm tạo ở nguồn (*event/source time*), thời điểm thu thập (*collection time*), thời điểm nhận vào tracker.
-- Kỳ dữ liệu mà hiện vật đại diện.
-- Query/tool phiên bản, tham số và quyền người thu.
-- Source path/API ref và bản copy đã được quản trị (nếu cần).
-- Hash/signature/integrity metadata phù hợp.
-- Classification, owner và access rules.
-- Retention/expiry và cách xử lý legal hold khi áp dụng.
-- Links tới criteria/tests/requests/findings.
-- Reviewer, review result và giới hạn.
-- Evidence version hoặc superseded-by để tránh mất lịch sử.
+- Source creation time (*event/source time*), collection time, and tracker intake time.
+- Time period represented by the artifact.
+- Query/tool version, parameters, and collector permissions.
+- Source path/API reference and governed copy location (if applicable).
+- Appropriate hash/signature/integrity metadata.
+- Classification, owner, and access rules.
+- Retention/expiry and legal hold handling where applicable.
+- Links to criteria/tests/requests/findings.
+- Reviewer, review verdict, and limitations.
+- Evidence version or `superseded-by` link to retain history.
 
-### 9.2. Ví dụ evidence khác loại
+### 9.2. Examples Across Evidence Types
 
-| Loại evidence | Điều có thể hỗ trợ | Giới hạn |
-| --- | --- | --- |
-| Source code/IaC | Control được thiết kế/khai báo | Runtime có thể drift |
-| CI test result | Test đã chạy trên build cụ thể | Không tự bao phủ production state |
-| Cloud API readback | Cấu hình hiệu lực tại thời điểm | Chưa chứng minh xuyên kỳ |
-| Audit log | Hành động được ghi ở nguồn | Phụ thuộc coverage/retention/integrity |
-| Approval ticket | Có phê duyệt theo workflow | Người triển khai có thể bypass |
-| Access review record | Review đã được ghi nhận | Cần xác minh population/action thực hiện |
-| Vulnerability scan | Findings theo scope và tool version | False negatives, scope mismatch |
-| Restore test report | Khả năng phục hồi theo scenario | Chưa bao phủ mọi disaster |
-| Vendor attestation | Nhận định được bên thứ ba xác nhận | Không thay customer-side control verification |
-| Screenshot | Trạng thái UI được nhìn thấy tại một thời điểm | Khó tái dựng nguồn/filters/version |
+| Evidence Type | What It Can Support | Limitations |
+|---|---|---|
+| Source code/IaC | Control designed/declared | Runtime may drift |
+| CI test result | Tests ran on specific build | Does not cover production runtime |
+| Cloud API readback | Effective configuration at timestamp | Does not prove full period |
+| Audit log | Actions recorded at source | Depends on coverage/retention/integrity |
+| Approval ticket | Workflow approval recorded | Implementers might bypass |
+| Access review record | Review recorded | Must verify population and revocation execution |
+| Vulnerability scan | Findings per scope and tool version | False negatives, scope mismatches |
+| Restore test report | Recoverability for tested scenario | Does not cover every disaster |
+| Vendor attestation | Third-party confirmed assertions | Does not replace customer-side checks |
+| Screenshot | UI state observed at timestamp | Hard to verify source/filters/version |
 
-### 9.3. Không dùng tên file làm provenance duy nhất
+### 9.3. Never Use Filenames as Sole Provenance
 
-Một file có tên `prod-iam-approved-final-v3.pdf` không tự chứng minh nó đến từ production hoặc đã được phê duyệt. Metadata, source reference, time, version và reviewer mới giúp kiểm chứng provenance. Nếu dữ liệu dùng trong tranh chấp/pháp chứng, cần các biện pháp bảo toàn và chain of custody tương xứng.
+A file named `prod-iam-approved-final-v3.pdf` does not prove it came from production or was approved. Metadata, source references, timestamps, versions, and reviewers substantiate provenance. For disputes/forensics, add commensurate preservation and chain-of-custody controls.
 
-## 10. Kiểm tra chất lượng evidence trước khi kết luận
+## 10. Pre-Conclusion Evidence Quality Checks
 
-Có thể áp dụng năm câu hỏi căn bản:
+Apply five foundational questions:
 
-1. **Relevance:** bằng chứng có nói đúng control/requirement và asset không?
-2. **Sufficiency:** số lượng, kỳ, population và phương pháp có đủ hỗ trợ assertion không?
-3. **Reliability:** nguồn có đáng tin, người thu có đúng quyền, dữ liệu có thể bị sửa không?
-4. **Timeliness/freshness:** evidence phản ánh thời gian cần đánh giá và còn áp dụng?
-5. **Integrity/traceability:** artifact có nguyên vẹn và tái kiểm được đường nguồn→kết luận?
+1. **Relevance:** does evidence address the right control/requirement and asset?
+2. **Sufficiency:** are count, period, population, and method enough to support the assertion?
+3. **Reliability:** is the source trustworthy, collector properly scoped, and data tamper-protected?
+4. **Timeliness/freshness:** does evidence match the evaluation window and remain current?
+5. **Integrity/traceability:** is the artifact intact and traceable from source → conclusion?
 
-### 10.1. Ma trận ví dụ
+### 10.1. Example Quality Matrix
 
-| Evidence | Relevance | Sufficiency | Reliability | Nhận định |
-| --- | --- | --- | --- | --- |
-| Screenshot IAM staging để đánh giá production | Thấp | Không đủ | Không rõ | REJECT / request đúng scope |
-| Cloud IAM snapshot production lúc cuối quý | Cao cho point-in-time | Có thể đủ cho snapshot | Cần source metadata | ACCEPT có giới hạn |
-| 5 releases thuận tiện trong 50 releases | Có liên quan | Không chứng minh full period nếu sample sai | Tùy nguồn | NEEDS_MORE |
-| Audit log archive có signed manifest + filters | Cao nếu đúng event types | Phụ thuộc log coverage/period | Tương đối mạnh trong trust model | REVIEW |
-| Mẫu restore test trên DR region với RPO/RTO | Cao cho scenario đã thử | Chỉ đủ scenario và kỳ đó | Cần verify test output | ACCEPT có giới hạn |
-| Vendor tự nói “SOC 2 compliant” | Có thể liên quan | Không đủ nếu thiếu report scope | Self-attested | REQUEST independent report/controls |
+| Evidence | Relevance | Sufficiency | Reliability | Decision |
+|---|---|---|---|---|
+| Staging IAM screenshot for production review | Low | Insufficient | Unclear | REJECT / request right scope |
+| Production cloud IAM snapshot at quarter-end | High for point-in-time | May suffice for snapshot | Needs source metadata | ACCEPT with limits |
+| 5 convenient releases out of 50 | Relevant | Insufficient for full period if biased | Source-dependent | NEEDS_MORE |
+| Audit log archive with signed manifest + filters | High if right events | Depends on coverage/period | Strong within trust model | REVIEW |
+| DR region restore test with RPO/RTO | High for tested scenario | Covers only that scenario/period | Verify test output | ACCEPT with limits |
+| Vendor self-claims "SOC 2 compliant" | Potentially relevant | Insufficient without scoped report | Self-attested | REQUEST independent report/controls |
 
-### 10.2. Evidence failure modes
+### 10.2. Evidence Failure Modes
 
-- **Stale:** hiện vật quá cũ so với thay đổi hạ tầng.
-- **Wrong environment:** nhầm staging/prod/DR hoặc account khác.
-- **Incomplete population:** thiếu assets, vendors hoặc releases.
-- **Unverified query:** filter loại records có vấn đề.
-- **Source health unknown:** không biết log pipeline có bị mất dữ liệu.
-- **Redaction removes critical fields:** không còn actor/target/timestamp để kiểm.
-- **Sensitive disclosure:** tài liệu chứa secrets hoặc customer content không cần.
-- **Unreproducible:** không biết API endpoint/query/version đã dùng.
-- **Contradictory:** hai nguồn dữ liệu mâu thuẫn mà chưa có adjudication.
-- **Temporally misaligned:** evidence chỉ point-in-time khi cần chứng minh period.
+- **Stale:** artifact outdated relative to infrastructure changes.
+- **Wrong environment:** staging/prod/DR or wrong account mixed up.
+- **Incomplete population:** omitted assets, vendors, or releases.
+- **Unverified query:** filters accidentally drop problematic records.
+- **Source health unknown:** unclear whether log pipeline dropped data.
+- **Redaction removes critical fields:** strips actor/target/timestamp needed for verification.
+- **Sensitive disclosure:** exposes unnecessary secrets or customer data.
+- **Unreproducible:** API endpoint/query/version undocumented.
+- **Contradictory:** two sources conflict without adjudication.
+- **Temporally misaligned:** point-in-time evidence offered for period claims.
 
-Không sửa lỗi evidence bằng cách **hạ tiêu chí đánh giá im lặng**. Nếu không thể thu đủ, ghi gap và làm risk decision phù hợp.
+Never fix evidence defects by **silently lowering criteria**. When full collection fails, log the gap and execute an appropriate risk decision.
 
-## 11. Population, sampling và kiểm tra tính đại diện
+## 11. Population, Sampling, and Representativeness Checks
 
-### 11.1. Population mới là mẫu số thực
+### 11.1. Population Is the True Denominator
 
-Khi kiểm “mọi production deployment trong quý được approved”, population có thể lấy từ deployment controller/audit logs, không chỉ danh sách release tickets. Những emergency deployments, manual hotfix, rollback/roll-forward và alternate pipelines phải được xem xét nếu thuộc scope.
+When testing "all production deployments in Q3 were approved," draw population from deployment controllers/audit logs—not merely release ticket lists. Emergency deployments, manual hotfixes, rollbacks/roll-forwards, and alternate pipelines belong in scope if applicable.
 
-Nếu có 45 tickets nhưng deployment audit cho thấy 50 releases, cần reconcile 5 records còn thiếu **trước khi tuyên bố sample size hoặc tỷ lệ đạt**.
+If 45 tickets exist yet deployment audits record 50 releases, reconcile the 5 missing records **before stating sample size or pass rates**.
 
-### 11.2. Các kiểu sample
+### 11.2. Sample Types
 
-- **Random:** chọn ngẫu nhiên từ population hoàn chỉnh nhằm giảm bias.
-- **Risk-weighted:** cố tình ưu tiên privileged changes, production incidents và emergency releases.
-- **Stratified:** chia theo team, region, control type, severity hoặc thời kỳ.
-- **Judgmental:** chọn tình huống đặc biệt cần kiểm tra, không đại diện thống kê mặc định.
-- **Full population:** kiểm tất cả khi số lượng nhỏ hoặc automated control thích hợp.
+- **Random:** randomly chosen from complete population to cut bias.
+- **Risk-weighted:** intentionally prioritizes privileged changes, production incidents, and emergency releases.
+- **Stratified:** partitions by team, region, control type, severity, or period.
+- **Judgmental:** inspects targeted anomalies; not statistically representative by default.
+- **Full population:** checks 100% when counts are small or automated controls fit.
 
-Tracker nên ghi **method**, seed/logic nếu cần tái dựng, selection time, excluded records và kết luận chỉ trong phạm vi sample/approach. Không suy xác suất/thống kê nếu cách chọn không hỗ trợ điều đó.
+Trackers should record **method**, seed/logic if reproducibility matters, selection timestamp, excluded items, and conclusions bounded to sample/approach. Never extrapolate statistically if selection method does not support it.
 
-### 11.3. Boundary cases là nguồn học quan trọng
+### 11.3. Boundary Cases Reveal Key Lessons
 
-Một audit về offboarding nên có record chuyển vai trò, service account, break-glass và contractor exits trong kỳ nếu phù hợp, thay vì chỉ chọn trường hợp nghỉ việc chuẩn. Một audit về release gate phải xét emergency bypass và khi scanner failed, không chỉ các release xanh.
+An offboarding audit should test role transfers, service accounts, break-glass, and contractor exits during the period rather than only clean standard resignations. A release-gate audit must check emergency bypasses and failed-scanner overrides, not just green pipelines.
 
-## 12. Theo dõi finding: từ observation đến verified closure
+## 12. Finding Tracking: From Observation to Verified Closure
 
-**Finding** là bản ghi sai lệch hoặc thiếu hụt có căn cứ so với requirement/control. Nó có thể xuất phát từ audit test FAIL, thiếu evidence quan trọng, runtime drift hoặc kiểm tra một kỳ trước.
+A **finding** records a grounded deviation or deficiency relative to a requirement/control. It can stem from a failing audit test, missing critical evidence, runtime drift, or carry-over from a prior period.
 
-### 12.1. Các trạng thái cần phân biệt
+### 12.1. Statuses to Separate
 
-| Trạng thái | Định nghĩa |
-| --- | --- |
-| `DRAFT_OBSERVATION` | Phát hiện sơ bộ chưa xác minh |
-| `UNDER_VALIDATION` | Đang kiểm evidence, scope và triage |
-| `CONFIRMED_OPEN` | Finding có căn cứ, owner, mức risk |
-| `REMEDIATION_PLANNED` | Có plan/approval/deadline |
-| `IN_PROGRESS` | Đang triển khai fix |
-| `DEPLOYED_PENDING_VERIFICATION` | Thay đổi đã deploy, chờ test |
-| `VERIFIED_FIXED` | Effective state và test đáp ứng closure criteria |
-| `RISK_ACCEPTED_TIME_BOUND` | Có quyết định chấp nhận có hạn; **không** là fixed |
-| `FALSE_POSITIVE_WITH_EVIDENCE` | Phát hiện sai được giải thích và duyệt |
-| `INCONCLUSIVE` | Thiếu thông tin, chưa kết luận |
-| `REOPENED` | Evidence mới cho thấy lỗi chưa sửa hoặc tái xuất hiện |
+| Status | Definition |
+|---|---|
+| `DRAFT_OBSERVATION` | Preliminary unverified observation |
+| `UNDER_VALIDATION` | Inspecting evidence, scope, and triaging |
+| `CONFIRMED_OPEN` | Grounded finding with owner and risk tier |
+| `REMEDIATION_PLANNED` | Approved plan and deadline exist |
+| `IN_PROGRESS` | Fix underway |
+| `DEPLOYED_PENDING_VERIFICATION` | Change deployed, awaiting test |
+| `VERIFIED_FIXED` | Effective state and tests meet closure criteria |
+| `RISK_ACCEPTED_TIME_BOUND` | Time-bound acceptance approved; **not** fixed |
+| `FALSE_POSITIVE_WITH_EVIDENCE` | Disproven with documented, approved evidence |
+| `INCONCLUSIVE` | Insufficient data to conclude |
+| `REOPENED` | New evidence shows defect unfixed or recurred |
 
-### 12.2. Lưu lịch sử chuyển trạng thái
+### 12.2. Tracking State Transitions
 
 ```mermaid
 stateDiagram-v2
@@ -432,246 +432,247 @@ stateDiagram-v2
     REOPENED --> IN_PROGRESS
 ```
 
-Một workflow có thể có nhiều trạng thái hơn, nhưng nên **không hợp nhất “đã triển khai” với “đã kiểm chứng”**. Với những finding thiếu bằng chứng mà không xác định control fail, trạng thái nên phản ánh `ASSURANCE_GAP` thay vì tự gán misconfiguration.
+Workflows may add statuses, yet **must never merge "deployed" with "verified."** For findings caused by missing evidence without proven control failure, assign `ASSURANCE_GAP` rather than assuming misconfiguration.
 
-### 12.3. Mẫu finding cụ thể
+### 12.3. Concrete Finding Example
 
 **Finding ID:** `FIND-IAM-006`
 
-**Asset/scope:** production export worker, cloud account `acct-prod-01`, review period và config snapshot được định nghĩa.
+**Asset/scope:** production export worker, cloud account `acct-prod-01`, defined review period and config snapshot.
 
-**Requirement:** `REQ-IAM-07` — workload chỉ có quyền cần cho nhiệm vụ.
+**Requirement:** `REQ-IAM-07` — workloads hold only permissions needed for their task.
 
-**Expected:** worker identity không thể đọc bucket ngoài phạm vi export.
+**Expected:** worker identity cannot read buckets outside export remit.
 
-**Observed:** effective IAM policy cho phép đọc test bucket ngoài scope; controlled negative access test trả `ALLOW` dù baseline yêu cầu `DENY`.
+**Observed:** effective IAM policy allows reading an out-of-scope test bucket; controlled negative access test returns `ALLOW` against baseline requirement `DENY`.
 
-**Risk:** khi worker credential bị compromise, phạm vi dữ liệu truy cập có thể lớn hơn nhiệm vụ.
+**Risk:** if worker credentials compromise, accessible data scope exceeds operational task.
 
-**Evidence:** IAM API snapshot, principal/resource refs, policy version, test ID và thời gian.
+**Evidence:** IAM API snapshot, principal/resource refs, policy version, test ID, and timestamp.
 
-**Remediation:** tách permissions và resource policy, triển khai theo change control.
+**Remediation:** separate permissions and resource policies; deploy under change control.
 
-**Closure criteria:** worker đọc được test object được phép; bị từ chối ngoài scope; deployment/IAM readback đúng production account; audit events có thể tra.
+**Closure criteria:** worker reads authorized test object; denied on out-of-scope bucket; production deployment/IAM readback matches; audit events traceable.
 
-**Residual risk:** xem các worker khác dùng chung role và các identity paths chưa kiểm.
+**Residual risk:** inspect sibling workers sharing roles and untested identity paths.
 
-### 12.4. Finding trùng và finding tái phát
+### 12.4. Duplicate and Recurring Findings
 
-Hai scanners có thể tạo hai observations về cùng underlying control; cần deduplicate có giải thích, không xóa raw records. Một finding được verified rồi tái phát sau thay đổi khác phải có **recurrence link** để báo systemic problem, không tự ghi thành issue hoàn toàn mới không liên quan.
+Two scanners may flag observations on the same underlying control; deduplicate with explanation without deleting raw records. A verified finding that recurs after another change requires a **recurrence link** flagging systemic issues rather than appearing as an unrelated brand-new defect.
 
-## 13. Phân loại rủi ro và ưu tiên follow-up
+## 13. Risk Classification and Follow-Up Prioritization
 
-Một audit không nên ưu tiên chỉ theo ngày gửi evidence request hoặc số lượng check FAIL.
+Audits must not prioritize solely by evidence request date or FAIL counts.
 
-### 13.1. Severity kỹ thuật khác business risk
+### 13.1. Technical Severity Differs from Business Risk
 
-Ví dụ một wildcard IAM permission ở account production chứa dữ liệu nhạy cảm có thể tạo rủi ro lớn hơn một tài liệu vận hành thiếu nhãn. Nhưng một account sandbox dùng CI credentials production cũng có thể high risk. Nên xét:
+A wildcard IAM permission in a sensitive production account poses higher risk than an unlabeled operations doc. Yet a sandbox account holding production CI credentials can also be high risk. Evaluate:
 - Confidentiality/integrity/availability impact.
-- Asset/data criticality và tenant scope.
-- Effective permissions/exposure, exploitability và threat activity.
-- Khả năng phát hiện và containment hiện tại.
-- Blast radius và dependencies.
-- Compensating controls đã được kiểm chứng.
-- Độ tin cậy evidence, known unknowns.
-- Yêu cầu pháp lý/hợp đồng cụ thể nếu áp dụng.
+- Asset/data criticality and tenant scope.
+- Effective permissions/exposure, exploitability, and threat activity.
+- Current detection and containment capability.
+- Blast radius and dependencies.
+- Verified compensating controls.
+- Evidence confidence and known unknowns.
+- Specific legal/contractual obligations where applicable.
 
-### 13.2. Risk acceptance không phải fix
+### 13.2. Risk Acceptance Is Not a Fix
 
-Nếu business quyết định trì hoãn một finding, phải ghi:
-1. Finding/requirement/scope cụ thể.
-2. Risk scenario, impact và evidence hiện có.
-3. Risk owner và approver có thẩm quyền.
-4. Control bù, phạm vi và kết quả test.
-5. Ngày bắt đầu/hết hạn, trigger review.
-6. Kế hoạch remediation/exit nếu có.
-7. Monitoring và escalation khi điều kiện thay đổi.
-8. Assurance claim nào bị hạn chế.
+If the business defers a finding, document:
+1. Specific finding/requirement/scope.
+2. Risk scenario, impact, and current evidence.
+3. Risk owner and authorized approver.
+4. Compensating controls, scope, and test outputs.
+5. Start/expiration dates and review triggers.
+6. Remediation/exit plan if applicable.
+7. Monitoring and escalation when conditions shift.
+8. Which assurance claims become limited.
 
-**RISK_ACCEPTED_TIME_BOUND không đồng nghĩa VERIFICATION PASS.** Tracker không được che những exception quá hạn trong biểu đồ hoàn tất.
+**RISK_ACCEPTED_TIME_BOUND does not equal VERIFICATION PASS.** Trackers must never hide overdue exceptions inside completion charts.
 
-### 13.3. Nonconformity và observation
+### 13.3. Nonconformities vs. Observations
 
-Mỗi tổ chức có thể phân loại major/minor nonconformity, observation hoặc opportunity for improvement theo phương pháp kiểm toán. Không tự suy từ điểm CVSS ra nhãn kiểm toán cụ thể; phải nêu policy và criteria áp dụng.
+Organizations may categorize major/minor nonconformities, observations, or improvement opportunities per audit methodology. Never map CVSS scores directly into formal audit classifications arbitrarily; cite governing policy and criteria.
 
-## 14. Remediation Action Register và deadline
+## 14. Remediation Action Register and Deadlines
 
-Một finding có thể cần nhiều actions; một action có thể xử lý nhiều findings cùng root cause. Vì vậy đừng ép quan hệ một-một.
+One finding may need multiple actions; one action may cure multiple findings sharing a root cause. Avoid forcing rigid one-to-one links.
 
-### 14.1. Action metadata
+### 14.1. Action Metadata
 
-| Field | Mục đích |
-| --- | --- |
-| `action_id` | Định danh để trace và theo dõi |
-| `linked_findings` | Findings được hỗ trợ, không mất context |
+| Field | Purpose |
+|---|---|
+| `action_id` | Identifier for tracing and follow-up |
+| `linked_findings` | Supported findings, preserving context |
 | `action_type` | Containment, corrective, preventive, detective, recovery |
-| `owner/accountable` | Người có trách nhiệm kết quả |
+| `owner/accountable` | Person accountable for the outcome |
 | `priority + due_at` | Risk-based deadline |
-| `dependencies` | Teams/services/approvals cần hoàn thành trước |
-| `planned_change` | Sửa code/IaC/IAM/runbook/scan |
+| `dependencies` | Prerequisite teams/services/approvals |
+| `planned_change` | Code/IaC/IAM/runbook/scan edits |
 | `acceptance_criteria` | Positive/negative tests, effective readback |
-| `deployment_ref` | Artifact/config/version và environment |
-| `verification_run_ref` | Kết quả test sau sửa |
-| `status + history` | Tiến độ và thời điểm chuyển |
-| `residual_risk / exception` | Chỗ chưa đạt |
-| `last_update + reviewer` | Ai xác nhận bằng chứng và khi nào |
+| `deployment_ref` | Artifact/config/version and environment |
+| `verification_run_ref` | Post-fix test results |
+| `status + history` | Progress and transition timestamps |
+| `residual_risk / exception` | Unresolved gaps |
+| `last_update + reviewer` | Who verified evidence and when |
 
-### 14.2. Hành động “yếu” và hành động có thể kiểm chứng
+### 14.2. "Weak" Actions vs. Verifiable Actions
 
-| Action yếu | Vì sao chưa đủ | Viết lại |
-| --- | --- | --- |
-| “Sửa IAM” | Không biết asset/quyền/test | Thu hẹp role X, test allow/deny trên resource A/B |
-| “Làm tốt logging” | Không có event/coverage | Bật cloud audit cho all in-scope accounts; test canary |
-| “Đào tạo developer” | Không sửa root control | Cập nhật async authorization contract + CI negative tests; đào tạo hỗ trợ |
-| “Bổ sung backup” | Không biết phục hồi được không | Restore drill theo RPO/RTO, verify IAM và integrity |
-| “Cập nhật tài liệu” | Không chứng minh hành vi | Runbook có operator drill, audit test và sign-off |
-| “Đã merge PR” | Chưa phản ánh runtime | Deploy đúng digest, runtime readback, retest |
-| “Đã trao đổi với vendor” | Không có commitment/evidence | Vendor response ID, action SLA, follow-up và validation |
+| Weak Action | Why Insufficient | Rewritten Action |
+|---|---|---|
+| "Fix IAM" | Missing asset/permission/test | Narrow Role X; test allow/deny on resources A/B |
+| "Improve logging" | No events/coverage | Enable cloud audits for all in-scope accounts; test canary |
+| "Train developers" | Leaves root control broken | Update async authz contract + CI negative tests; supplemental training |
+| "Add backups" | Unclear if restorable | Restore drill within RPO/RTO; verify IAM and integrity |
+| "Update docs" | Does not prove behavior | Runbook with operator drill, audit tests, and sign-off |
+| "Merged PR" | Does not reflect runtime | Deploy exact digest, runtime readback, retest |
+| "Talked to vendor" | Lacks commitment/evidence | Vendor response ID, action SLA, follow-up, validation |
 
-### 14.3. Deadline, SLA và escalation
+### 14.3. Deadlines, SLAs, and Escalation
 
-Tracker nên tính:
-- `due_at` theo policy/risk acceptance;
-- ngày bắt đầu, trạng thái và mốc xác minh;
-- số ngày overdue so với deadline;
-- blocker/dependency có được ghi hay không;
-- người nhận escalation (owner manager, risk owner, audit sponsor);
-- ngoại lệ gia hạn được phê duyệt và lý do;
-- tác động của việc gia hạn tới residual risk.
+Trackers should compute:
+- `due_at` per policy/risk acceptance;
+- start date, status, and verification checkpoints;
+- days overdue vs. deadline;
+- logged blockers/dependencies;
+- escalation recipients (owner manager, risk owner, audit sponsor);
+- approved deadline extensions and rationale;
+- extension impact on residual risk.
 
-Không dùng “đang chờ vendor” vô thời hạn như lý do bỏ overdue; thay vào đó cần **owner chịu trách nhiệm phối hợp và escalation**.
+Never allow indefinite "waiting on vendor" as an excuse to ignore overdue status; assign an **internal owner accountable for coordination and escalation**.
 
-## 15. Kiểm chứng remediation trước khi đóng finding
+## 15. Verifying Remediation Before Closing Findings
 
-### 15.1. Ba tầng chứng cứ
+### 15.1. Three Layers of Proof
 
-1. **Change intent:** thiết kế/PR/IaC/policy đổi đúng chỗ.
-2. **Effective implementation:** môi trường đang dùng config/artifact đã sửa; không còn đường bypass.
-3. **Behavior verification:** positive/negative regression tests xác nhận điều kiện đã khắc phục.
+1. **Change intent:** design/PR/IaC/policy changes target the right spot.
+2. **Effective implementation:** target environment actually runs fixed config/artifact with no bypass paths.
+3. **Behavior verification:** positive/negative regression tests confirm the condition is fixed.
 
-Ví dụ code chặn đọc object ngoài tenant đã merge nhưng production worker đang chạy image cũ. Theo tầng 1, công việc source hoàn thành; theo tầng 2, control **chưa được triển khai**. Audit finding vẫn không được VERIFIED_FIXED.
+For example, code blocking cross-tenant reads merged, yet production workers still run the old image. Layer 1 passed; Layer 2 shows the control is **not deployed**. The audit finding cannot become `VERIFIED_FIXED`.
 
-### 15.2. Test lại đúng failure mode
+### 15.2. Retesting the Exact Failure Mode
 
-Với worker IAM quá rộng:
-- **Positive:** worker hợp lệ đọc object test được phép.
-- **Negative:** worker không đọc được object test ngoài scope.
-- **Independent evidence:** effective IAM policy, resource policy và test result.
-- **Runtime scope:** đúng account/region/service identity đã có finding.
-- **Monitoring:** audit event hoặc drift rule phát hiện quyền rộng trở lại.
-- **Limitations:** chưa kiểm mọi role assumption path thì phải ghi.
+For overly broad worker IAM:
+- **Positive:** legitimate worker reads authorized test object.
+- **Negative:** worker fails to read out-of-scope test object.
+- **Independent evidence:** effective IAM policies, resource policies, and test outcomes.
+- **Runtime scope:** exact account/region/service identity from the finding.
+- **Monitoring:** audit events or drift rules detect permission re-expansion.
+- **Limitations:** if not every role assumption path was tested, disclose it.
 
-Negative test thất bại vì bucket không tồn tại hoặc network outage **không chứng minh least privilege**. Positive control xác nhận endpoint và credential hợp lệ.
+A negative test failing because the bucket did not exist or network timed out **does not prove least privilege**. Positive controls confirm endpoint and credentials function properly.
 
-### 15.3. Closure record
+### 15.3. Closure Record
 
-Một closure decision nên có:
-- finding ID và acceptance criteria version;
+A closure decision should record:
+- finding ID and acceptance criteria version;
 - actual affected asset/config/release;
-- time of deployment và effective readback;
-- test run IDs và expected/actual outcomes;
-- reviewer identity và timestamp;
-- known limitations và residual risk;
-- link tới evidence store;
+- deployment timestamp and effective readback;
+- test run IDs and expected/actual outcomes;
+- reviewer identity and timestamp;
+- known limitations and residual risk;
+- evidence store link;
 - reopen triggers.
 
-**Người đóng finding nên xác nhận bằng chứng có thể tái kiểm, không chỉ tin một trạng thái `DONE` từ hệ thống ticket.**
+**Closing authorities must verify reproducible evidence rather than trusting `DONE` ticket statuses.**
 
-## 16. Theo dõi rủi ro kéo dài qua nhiều kỳ audit
+## 16. Tracking Prolonged Risks Across Multiple Audit Cycles
 
-Một finding chưa khắc phục có thể chuyển từ kỳ audit trước sang kỳ sau. Cần bảo tồn lịch sử, không reset deadline để trông như mới.
+Unremediated findings carry forward from one audit period to the next. Preserve history—never reset deadlines to make old findings look fresh.
 
-### 16.1. Carry-forward findings
+### 16.1. Carry-Forward Findings
 
-- Giữ original finding ID hoặc liên kết lineage.
-- Ghi original detection date, due date và mọi approved extensions.
-- Đối chiếu evidence mới với expected state ban đầu.
-- Cập nhật severity/risk nếu exposure hoặc exploitability thay đổi.
-- Phân biệt old risk, mitigated risk và remaining gap.
-- Nếu scope tăng (thêm account/tenant), ghi bản revision phù hợp.
+- Retain original finding ID or lineage link.
+- Preserve original detection date, due date, and all approved extensions.
+- Compare new evidence against original expected state.
+- Update severity/risk if exposure or exploitability changed.
+- Distinguish legacy risk, mitigated risk, and remaining gaps.
+- When scope grows (new accounts/tenants), log appropriate revisions.
 - Report separate counts: newly opened, carried forward, verified closed, reopened.
 
-### 16.2. Audit findings cần trend, không chỉ snapshot
+### 16.2. Audit Findings Need Trends, Not Just Snapshots
 
-Một dashboard 0 critical open hôm nay có thể là do các records bị đổi sang accepted risk hoặc loại khỏi scope. Dashboard nên cho thấy **lịch sử trạng thái, lý do chuyển, maturity của verification và kỳ báo cáo** để risk owner hiểu thực chất.
+A dashboard reading "0 critical open" today may reflect records flipped to accepted risk or carved out of scope. Dashboards must display **status history, transition reasons, verification maturity, and reporting periods** so risk owners see reality.
 
-### 16.3. Quản lý evidence lifecycle
+### 16.3. Managing Evidence Lifecycles
 
-Khi audit period kết thúc, bằng chứng phải được lưu theo retention/record policy và quyền tương ứng. Nếu dữ liệu bị xóa theo lịch hoặc privacy obligation, phải biết **claims nào không thể reverify** sau thời điểm đó. Không tự giữ raw PII vô thời hạn chỉ vì “audit có thể cần”.
-## 17. Continuous audit tracking và control monitoring
+When an audit period closes, retain evidence per retention/record policies and permissions. If data expires per schedule or privacy obligations, track **which claims can no longer be re-verified** afterward. Never hoard raw PII indefinitely solely because "an audit might ask."
 
-Không phải mọi audit đều chỉ là một hoạt động theo quý/năm. Hạ tầng cloud, Kubernetes, CI/CD và các vendors thay đổi liên tục; bằng chứng đúng ở một thời điểm có thể không còn đại diện sau thay đổi.
+## 17. Continuous Audit Tracking and Control Monitoring
 
-### 17.1. Nguồn trigger đánh giá lại
+Audits need not be strictly quarterly/annual snapshots. Cloud infrastructure, Kubernetes, CI/CD, and vendors evolve constantly; point-in-time evidence goes stale after changes.
 
-- Tạo hoặc xóa cloud account, project, cluster, production namespace.
-- Thay privileged IAM role, service account, trust policy hoặc break-glass.
-- Thay ingress/egress, network policy, security group hoặc data sharing.
-- Thay KMS key, secret handling, encryption policy hoặc cert trust.
-- Bật/tắt audit logging, thay SIEM destination/retention, parser hoặc alert routing.
-- Thay CI/CD policy, build runner, artifact signing, registry.
-- Thay database version, backup job, restore capability hoặc DR region.
-- Một control exception hết hạn hoặc compensating control bị vô hiệu hóa.
-- Vendor/subprocessor đổi phạm vi quyền hoặc xử lý dữ liệu.
-- Incident, vulnerability hoặc finding tương tự xuất hiện.
-- Audit criterion/framework/security requirement được sửa.
-- Evidence bị phát hiện sai scope, thiếu population hoặc có mâu thuẫn.
+### 17.1. Re-Evaluation Triggers
 
-Một trigger không nhất thiết bắt đầu lại **toàn bộ** audit; cần tính **impact analysis** tới claims, tests và bằng chứng đã dùng.
+- Creating or deleting cloud accounts, projects, clusters, production namespaces.
+- Changing privileged IAM roles, service accounts, trust policies, or break-glass paths.
+- Altering ingress/egress, network policies, security groups, or data sharing.
+- Changing KMS keys, secret handling, encryption policies, or cert trust.
+- Enabling/disabling audit logging, changing SIEM destinations/retention, parsers, or alert routing.
+- Changing CI/CD policies, build runners, artifact signing, registries.
+- Upgrading database versions, backup jobs, restore mechanisms, or DR regions.
+- Control exception expiry or disabled compensating controls.
+- Vendor/subprocessor permission or data-handling scope shifts.
+- Incidents, vulnerabilities, or sibling findings emerging.
+- Revisions to audit criteria/frameworks/security requirements.
+- Evidence found out-of-scope, missing population, or internally inconsistent.
 
-### 17.2. Continuous control monitoring khác kết luận của auditor
+A trigger need not restart the **entire** audit; perform **impact analysis** on affected claims, tests, and evidence.
 
-Có thể dùng automated checks để giảm thao tác lặp:
+### 17.2. Continuous Control Monitoring Differs from Auditor Conclusions
 
-| Automated signal | Điều nó hỗ trợ | Điều chưa thể suy ra |
-| --- | --- | --- |
-| IaC policy check PASS | Một manifest/plan đáp ứng rule tại lúc kiểm | Production chưa drift |
-| IAM diff alert | Quyền thay đổi sau baseline | Thay đổi chắc chắn trái policy |
-| Logging canary success | Một luồng event tới archive | Tất cả source/event types đầy đủ |
-| Vulnerability scan | Một số findings theo coverage và phiên bản scanner | Mọi risk được phát hiện |
-| Control evidence age | Hiện vật đã cũ so với cadence | Control chắc chắn FAIL |
-| Backup job success | Backup task báo hoàn tất | Data restore được với integrity |
-| Restore drill PASS | Scenario cụ thể phục hồi theo tiêu chí | Mọi disaster đều phục hồi |
-| Access review workflow completed | Review record tồn tại | Quyền bất thường đã được thu hồi |
+Automated checks reduce repetitive effort:
 
-Một continuous monitor có thể đặt `NEEDS_REVIEW` khi có drift; auditor vẫn phải đánh giá thực trạng, impact và bằng chứng. Không tự gán verdict “Control PASS” chỉ vì job scheduler chạy thành công.
+| Automated Signal | What It Supports | What Cannot Be Inferred Yet |
+|---|---|---|
+| IaC policy check PASS | Manifest/plan meets rules at check time | Production has not drifted |
+| IAM diff alert | Permissions shifted from baseline | Change necessarily violates policy |
+| Logging canary success | One test stream reaches archive | All sources/event types complete |
+| Vulnerability scan | Findings within scanner coverage and version | All risks detected |
+| Control evidence age | Artifact exceeds cadence | Control definitely FAILED |
+| Backup job success | Backup task reported completion | Data restores with integrity |
+| Restore drill PASS | Specific scenario meets recovery criteria | Every disaster recovers cleanly |
+| Access review workflow completed | Review record exists | Anomalous permissions were revoked |
 
-### 17.3. Revalidation theo lineage
+Continuous monitors can flag `NEEDS_REVIEW` upon drift; auditors still evaluate context, impact, and evidence. Never emit "Control PASS" solely because a scheduled job completed.
 
-Mỗi change event nên dẫn tới:
-1. Xác định asset/environment và affected control IDs.
-2. Tìm evidence/test/assertions dựa trên control đó.
-3. Xem kết quả cũ còn áp dụng không.
-4. Nếu không, đặt evidence `SUPERSEDED` hoặc `NEEDS_REVALIDATION` thay vì xóa lịch sử.
-5. Giao owner và yêu cầu evidence mới.
-6. Chạy test ở scope thay đổi.
-7. Cập nhật risk, finding và kết luận có giới hạn.
-8. Lưu dấu thời gian cùng người/automation tạo quyết định.
+### 17.3. Lineage-Based Revalidation
 
-### 17.4. Audit review cadence theo rủi ro
+Each change event should trigger:
+1. Identifying affected assets/environments and control IDs.
+2. Locating evidence/tests/assertions relying on those controls.
+3. Checking whether prior results remain valid.
+4. If not, marking evidence `SUPERSEDED` or `NEEDS_REVALIDATION` instead of deleting history.
+5. Assigning owners and requesting fresh evidence.
+6. Running tests across the changed scope.
+7. Updating risks, findings, and scoped conclusions.
+8. Logging timestamps alongside the human/automation actor making decisions.
 
-Một privileged access control có thể cần kiểm tra sau mỗi IAM change và định kỳ; DR có thể cần drills theo kỳ và mỗi khi dependency thay đổi. Không có chu kỳ duy nhất phù hợp mọi hệ thống. Quan trọng là xác định **cadence, trigger, owner, evidence expiry và escalation** từ risk/control baseline.
+### 17.4. Risk-Based Review Cadence
 
-## 18. Audit trail của chính hệ thống theo dõi audit
+Privileged access controls may require checks after every IAM change plus periodic reviews; DR may need scheduled drills plus checks after dependency changes. No single cadence fits all systems. Define **cadence, triggers, owners, evidence expiry, and escalation** from risk/control baselines.
 
-Một tracker dùng để chứng minh accountability **cũng phải có accountability**. Nếu người quản lý dễ dàng thay ngày due, xóa finding hoặc ghi đè verdict không lưu vết, báo cáo audit có thể bị làm sai lệch.
+## 18. Audit Trail of the Audit Tracking System Itself
 
-### 18.1. Những hành vi cần audit
+A tracker enforcing accountability **must itself remain accountable**. If managers can silently push due dates, delete findings, or overwrite verdicts unlogged, audit integrity collapses.
 
-- Tạo/sửa scope hoặc audit criteria.
-- Tạo/đóng evidence request và đổi owner/deadline.
-- Upload/thay thế/xóa hoặc supersede evidence.
-- Chấp nhận/từ chối evidence và lý do.
-- Ghi nhận/đổi severity hoặc trạng thái finding.
-- Cập nhật remediation plan, deadline, extensions.
-- Phê duyệt risk acceptance/exception.
-- Đổi người được chỉ định verifier.
-- Đóng/reopen finding, thay conclusion/report.
-- Thay role/permissions của tracker và retention settings.
-- Export/download evidence nhạy cảm.
-- Đồng bộ tự động từ CI, cloud APIs hoặc ticketing.
+### 18.1. Actions Requiring Audit Trails
 
-### 18.2. Event schema gợi ý
+- Creating/editing scope or audit criteria.
+- Creating/closing evidence requests and changing owners/deadlines.
+- Uploading/replacing/deleting or superseding evidence.
+- Accepting/rejecting evidence and reasons.
+- Logging/changing finding severity or statuses.
+- Updating remediation plans, deadlines, extensions.
+- Approving risk acceptances/exceptions.
+- Reassigning verifiers.
+- Closing/reopening findings; altering conclusions/reports.
+- Modifying tracker roles/permissions and retention settings.
+- Exporting/downloading sensitive evidence.
+- Automated syncs from CI, cloud APIs, or ticketing.
+
+### 18.2. Suggested Event Schema
 
 ```json
 {
@@ -693,144 +694,145 @@ Một tracker dùng để chứng minh accountability **cũng phải có account
 }
 ```
 
-**Ví dụ giả lập** này không chứa secret hoặc dữ liệu khách hàng. Khi triển khai thực, cần bảo vệ actor IDs, timestamps và record contents theo chính sách bảo mật. Không tự cho rằng log là bất biến chỉ vì trường `event_id` tồn tại.
+This **synthetic example** holds no secrets or customer data. In production, protect actor IDs, timestamps, and record payloads per security policy. Never assume logs are immutable merely because an `event_id` field exists.
 
-### 18.3. Audit trail append-only và bảo vệ thay đổi
+### 18.3. Append-Only Audit Trails and Tamper Protection
 
-Đối với dữ liệu critical, có thể dùng:
-- role-based access control và separation of duties;
-- version history/append-only event ledger;
-- retention/immutability khi phù hợp;
-- integrity hashes/signatures hoặc trusted timestamps;
-- log forwarding tới archive tách quyền khỏi người sửa tracker;
-- cảnh báo khi tắt logging, đổi access hoặc xóa evidence;
-- backup/restore của tracker và independent verification;
-- periodic reconciliation với source tickets/CI/cloud.
+For critical records, combine:
+- role-based access control and separation of duties;
+- version history/append-only event ledgers;
+- retention/immutability where appropriate;
+- integrity hashes/signatures or trusted timestamps;
+- log forwarding to an archive isolated from tracker editors;
+- alerts on disabled logging, permission changes, or evidence deletion;
+- tracker backups/restores and independent verification;
+- periodic reconciliation against source tickets/CI/cloud.
 
-**Hash bảo vệ tính nhất quán với bản đã hash, không tự chứng minh nguồn nội dung ban đầu đúng.** Tính tin cậy cần thêm trusted source, control người thu và cơ chế quản trị.
+**Hashes protect consistency with the hashed snapshot, not truthfulness of original inputs.** Trustworthiness also requires trusted sources, collection controls, and governance.
 
-### 18.4. Xóa hoặc sửa dữ liệu do privacy/retention
+### 18.4. Deleting or Editing Data for Privacy/Retention
 
-Một hệ thống append-only không có nghĩa phải giữ mọi PII vô thời hạn. Phải có chính sách retention, redaction, xử lý quyền riêng tư và legal hold nếu áp dụng. Có thể duy trì record metadata về việc xóa theo thẩm quyền mà không tiếp tục lưu nội dung nhạy cảm không còn được phép.
+Append-only auditing does not mean retaining all PII forever. Maintain policies for retention, redaction, privacy rights, and legal holds where applicable. Retain metadata recording authorized deletions without keeping prohibited sensitive payloads.
 
-## 19. Bảo mật và quyền riêng tư của kho audit evidence
+## 19. Security and Privacy of the Audit Evidence Vault
 
-Kho bằng chứng audit thường là **mục tiêu giá trị cao**: nó chứa cấu hình nội bộ, báo cáo lỗ hổng, sơ đồ network, quyền IAM, incident timelines, dữ liệu nhân viên và có thể cả dữ liệu khách hàng.
+Audit evidence repositories are **high-value targets**: they hold internal configs, vulnerability reports, network maps, IAM rights, incident timelines, employee data, and potentially customer data.
 
-### 19.1. Classification và least privilege
+### 19.1. Classification and Least Privilege
 
-- **Public/low sensitivity:** tài liệu chính sách đã công bố.
+- **Public/low sensitivity:** published policy documents.
 - **Internal:** control descriptions, process records.
-- **Confidential:** IAM snapshot, system diagrams, vulnerability findings.
-- **Restricted/highly sensitive:** incident evidence, raw logs có PII, secret-related metadata, privileged configuration.
-- **Special handling:** dữ liệu khách hàng hoặc tài liệu phải quản lý theo hợp đồng/quy định cụ thể.
+- **Confidential:** IAM snapshots, system diagrams, vulnerability findings.
+- **Restricted/highly sensitive:** incident evidence, raw logs with PII, secret-adjacent metadata, privileged configs.
+- **Special handling:** customer data or contract/regulation-bound records.
 
-Phân loại là ví dụ; dùng data classification nội bộ. Không gộp mọi evidence vào một thư mục chia sẻ không phân quyền.
+Classifications are illustrative; follow internal data classification standards. Never dump all evidence into one open shared folder.
 
-### 19.2. Mô hình quyền truy cập
+### 19.2. Access Control Model
 
-| Vai trò | Quyền cần | Quyền cần hạn chế |
-| --- | --- | --- |
-| Auditor | Xem evidence đúng scope, annotate và verdict | Sửa raw source evidence |
-| Evidence owner | Nộp/thay phiên bản của hiện vật thuộc sở hữu | Tự duyệt độc lập mọi hiện vật |
-| Control owner | Xem findings và remediation tasks của mình | Xem bí mật của team/tenant khác |
-| Remediation owner | Đăng change/test refs và tiến độ | Xóa lịch sử finding |
-| Risk approver | Xem rủi ro, exception/evidence summary | Tự chỉnh findings không audit |
-| External auditor | Truy cập time-bound tối thiểu theo hợp đồng | Truy cập trực tiếp production secrets |
-| Automation identity | Upload data từ nguồn cụ thể | Admin toàn tracker hoặc đọc mọi dữ liệu |
-| Evidence custodian | Retention, access, integrity operations | Tự quyết định control pass |
+| Role | Required Permissions | Restricted Permissions |
+|---|---|---|
+| Auditor | Read in-scope evidence, annotate, issue verdicts | Modify raw source evidence |
+| Evidence owner | Submit/version owned artifacts | Unilaterally approve all artifacts |
+| Control owner | View own findings and remediation tasks | Read other teams'/tenants' secrets |
+| Remediation owner | Post change/test refs and progress | Delete finding history |
+| Risk approver | View risks, exceptions/evidence summaries | Edit findings outside audit process |
+| External auditor | Contractually bounded time-limited read access | Direct production secrets access |
+| Automation identity | Upload data from designated sources | Tracker-wide admin or unrestricted read |
+| Evidence custodian | Retention, access, integrity operations | Decide control passes unilaterally |
 
-### 19.3. Data minimization
+### 19.3. Data Minimization
 
-Không thu một full database dump để chứng minh rằng 10 tài khoản đã được review IAM. Thay vào đó dùng:
+Never pull a full database dump just to prove 10 accounts passed IAM review. Instead use:
 - sanitized access review exports;
-- redacted event records đủ actor/action/time;
-- query results ở dạng counts/IDs theo scope;
-- test canaries và synthetic fixtures;
-- protected refs tới raw evidence khi cần;
-- audit-specific view có giới hạn thay vì export toàn bộ.
+- redacted event records keeping actor/action/time;
+- scoped query counts/IDs;
+- test canaries and synthetic fixtures;
+- protected references to raw evidence where needed;
+- scoped audit views rather than full exports.
 
-**Redaction không được phá các trường cần kiểm chứng**. Nếu xóa actor/resource IDs khiến không thể nối sự kiện, cần thiết kế pseudonymization hoặc cross-reference có kiểm soát.
+**Redaction must not break required verification fields.** If stripping actor/resource IDs breaks event correlation, design controlled pseudonymization or cross-references.
 
-### 19.4. Vòng đời evidence và secure deletion
+### 19.4. Evidence Lifecycle and Secure Deletion
 
-Một policy phải nêu:
-- collection và classification;
-- ai được download/forward;
-- encryption at rest/in transit và key ownership;
-- thời gian retention theo yêu cầu áp dụng;
-- cách xử lý khi audit kết thúc/contract expires;
-- legal hold khi hợp lệ;
-- secure deletion hoặc expiration theo khả năng hệ thống;
-- log của hoạt động export/deletion;
-- vendor/subprocessor copies được xử lý ra sao.
+Policy should specify:
+- collection and classification;
+- download/forwarding permissions;
+- encryption at rest/in transit and key ownership;
+- retention durations per applicable obligations;
+- post-audit/contract-expiry handling;
+- valid legal holds;
+- secure deletion or expiration per system capabilities;
+- export/deletion logging;
+- handling of vendor/subprocessor copies.
 
-## 20. Theo dõi evidence từ nhà cung cấp và inherited controls
+## 20. Tracking Vendor Evidence and Inherited Controls
 
-Third-party assurance thường phải dựa vào audit reports/attestations do vendor hoặc independent auditor cung cấp, vì khách hàng không được truy cập hạ tầng nội bộ.
+Third-party assurance typically relies on vendor-supplied or independent audit reports/attestations since customers lack internal infrastructure access.
 
-### 20.1. Kiểm tra tính áp dụng
+### 20.1. Checking Applicability
 
-| Thuộc tính | Ví dụ câu hỏi |
-| --- | --- |
-| Tổ chức/dịch vụ | Report có bao gồm đúng SaaS/service tier đang dùng? |
-| Thời kỳ | Period của report có phù hợp kỳ audit và những thay đổi sau kỳ? |
-| Scope địa lý | Region và data center nào được bao phủ? |
-| Control set | Những requirements của khách hàng có mapping? |
-| Findings/exclusions | Có ngoại lệ, complementary user-entity controls không? |
-| Subprocessors | Nhà thầu phụ có trong scope hay carve-out? |
-| Report assurance level | Methodology, auditor independence và type of report? |
-| Customer-owned settings | Phần nào khách hàng vẫn phải tự kiểm? |
-| Material changes | Có bridge letter/change notice khi phù hợp? |
-| Evidence access | Báo cáo có ràng buộc NDA, lưu trữ và quyền? |
+| Attribute | Example Questions |
+|---|---|
+| Organization/service | Does the report cover the exact SaaS/service tier in use? |
+| Period | Does report period align with audit window and post-period changes? |
+| Geographic scope | Which regions and datacenters are covered? |
+| Control set | Do customer requirements map properly? |
+| Findings/exclusions | Are there exceptions or complementary user-entity controls? |
+| Subprocessors | Are subcontractors in scope or carved out? |
+| Report assurance level | What methodology, auditor independence, and report type? |
+| Customer-owned settings | What must the customer still verify directly? |
+| Material changes | Are bridge letters/change notices provided where appropriate? |
+| Evidence access | Is the report governed by NDA, storage, and access controls? |
 
-### 20.2. Không suy ra “vendor chứng nhận = customer control PASS”
+### 20.2. Never Infer "Vendor Certified = Customer Control PASS"
 
-Ví dụ provider có evidence rằng hạ tầng storage được vận hành theo controls đã đánh giá, nhưng khách hàng vẫn có thể cấu hình bucket public, chọn key policy quá rộng hoặc tắt data access logs. Tracker phải **phân biệt inherited vendor control** và **customer-side implementation control**.
+A provider may evidence strong storage infrastructure controls, yet the customer can still make a bucket public, pick overly broad key policies, or turn off data access logs. Trackers must **separate inherited vendor controls** from **customer-side implementation controls**.
 
-### 20.3. Vendor evidence không đủ
+### 20.3. When Vendor Evidence Is Insufficient
 
-Nếu vendor không thể cung cấp logs hoặc report trong scope:
-- ghi yêu cầu, thời hạn, lý do/giới hạn;
-- kiểm tra bằng chứng thay thế có tính tin cậy;
-- đánh giá rủi ro về inability to verify;
-- yêu cầu contractual escalation khi phù hợp;
-- ghi accepted exception có hạn nếu thẩm quyền cho phép;
-- cân nhắc giảm data exposure hoặc đổi vendor nếu rủi ro không chấp nhận được.
+If a vendor cannot supply scoped logs or reports:
+- log requests, deadlines, reasons/constraints;
+- inspect trustworthy alternative evidence;
+- assess risk of inability to verify;
+- pursue contractual escalation where warranted;
+- execute time-bound accepted exceptions if authority permits;
+- consider reducing data exposure or switching vendors if risk is unacceptable.
 
-Không tự tạo bằng chứng hoặc ghi vendor PASS chỉ dựa trên một câu quảng cáo.
+Never fabricate evidence or mark vendors PASS based solely on marketing claims.
 
-## 21. Audit readiness package: từ tracker tới tập hồ sơ có thể review
+## 21. Audit Readiness Package: From Tracker to Reviewable Dossier
 
-Trước cuộc họp auditor hoặc khi cần đánh giá nhanh, có thể dựng **audit readiness package** từ những record đã kiểm chứng.
+Prior to auditor kickoff or rapid reviews, assemble an **audit readiness package** from verified records.
 
-### 21.1. Thành phần đề xuất
+### 21.1. Recommended Contents
 
-1. Audit purpose, objectives, scope, evaluation period và exclusions.
-2. Applicable criteria/framework versions và requirement mapping.
-3. Asset inventory, data flow/trust boundary và ownership.
-4. Control inventory và testing methodology.
-5. Evidence request register, accepted/rejected/overdue statuses.
-6. Evidence index gồm source, timestamp, hash, access/retention và references.
-7. Coverage matrix theo asset/control/period.
-8. Exceptions, false positives và inconclusive items.
-9. Findings register và risk priorities.
-10. Remediation register, owner, deadlines, retest evidence.
-11. Audit trail của thay đổi critical và approval decisions.
-12. Assurance claim, limitations và residual risks.
-13. Contact/escalation và reporting/attestation signatures phù hợp.
-14. Follow-up plan sau khi phát hành report.
+1. Audit purpose, objectives, scope, evaluation period, and exclusions.
+2. Applicable criteria/framework versions and requirement mappings.
+3. Asset inventory, data flows/trust boundaries, and ownership.
+4. Control inventory and testing methodology.
+5. Evidence request register with accepted/rejected/overdue statuses.
+6. Evidence index covering source, timestamp, hash, access/retention, and references.
+7. Asset/control/period coverage matrix.
+8. Exceptions, false positives, and inconclusive items.
+9. Findings register and risk priorities.
+10. Remediation register, owners, deadlines, and retest evidence.
+11. Audit trail of critical changes and approval decisions.
+12. Assurance claims, limitations, and residual risks.
+13. Contact/escalation list and appropriate sign-off/attestation signatures.
+14. Post-report follow-up plan.
 
-### 21.2. “Readiness” khác “đã đạt”
+### 21.2. "Readiness" Differs from "Compliant"
 
-Có đủ các danh mục hồ sơ giúp auditor làm việc hiệu quả; nó không có nghĩa mọi control đạt. Một package tốt phải thể hiện **open findings và thiếu evidence** rõ ràng, không loại chúng để tạo báo cáo đẹp.
+Having organized records helps auditors work efficiently; it does not mean every control passes. A strong package surfaces **open findings and missing evidence** transparently rather than stripping them to look tidy.
 
-### 21.3. Tránh “file dump”
+### 21.3. Avoid "File Dumps"
 
-Một kho chứa hàng nghìn ảnh chụp không có index tạo chi phí audit lớn và có nguy cơ lộ thông tin. Nên cung cấp **evidence manifest** và phân quyền theo control/request, chỉ truy cập nội dung nhạy cảm khi cần.
-## 22. Mẫu dữ liệu Audit Tracking bằng YAML
+A folder holding thousands of unindexed screenshots creates huge audit overhead and leak risk. Provide an **evidence manifest** with role-restricted access per control/request, accessing sensitive contents only as needed.
 
-Mẫu YAML bên dưới là **schema minh họa cho việc học**, không phải định dạng của một phần mềm audit cụ thể. Nó diễn tả các quan hệ cần có. Những placeholder không phải hiện vật thực.
+## 22. Audit Tracking Data Model in YAML
+
+The YAML below is an **illustrative learning schema**, not a specific audit software format. It expresses necessary relationships; placeholders are not live artifacts.
 
 ```yaml
 audit_tracking:
@@ -942,19 +944,19 @@ audit_tracking:
     event_history_ref: "<protected-audit-trail>"
 ```
 
-### 22.1. Tại sao evidence có trạng thái `needs-more`?
+### 22.1. Why Does Evidence Have a `needs-more` Status?
 
-Một file có thể hợp lệ nhưng không đủ population hoặc sai kỳ. Tracker cho phép nhận và bảo vệ artifact, đồng thời **không giả vờ rằng control đã được chứng minh**. Nếu một evidence request đã submit và reviewer cần thêm, action bổ sung không được xóa phiên bản cũ; nên giữ lineage.
+A file may be valid yet cover an incomplete population or wrong period. The tracker accepts and protects the artifact while **refusing to pretend the control is proven**. When a submitted request needs supplements, preserve prior versions and lineage rather than deleting them.
 
-### 22.2. Không lưu raw secret trong YAML
+### 22.2. Never Store Raw Secrets in YAML
 
-Các refs trỏ tới evidence vault được phân quyền. Metadata đủ để truy xuất/đối chiếu; raw logs chứa PII, credentials hoặc customer documents phải nằm trong quy trình bảo vệ phù hợp.
+References point into access-controlled evidence vaults. Metadata enables retrieval and reconciliation; raw logs holding PII, credentials, or customer files stay inside protected storage controls.
 
-## 23. Mô hình quan hệ và truy vấn audit tracker
+## 23. Relational Model and Audit Tracker Queries
 
-Một tổ chức dùng database có thể mô hình các thực thể chính bằng bảng có khóa tham chiếu. Dưới đây là **SQL PostgreSQL minh họa**, nhằm giải thích quan hệ và chỉ số; không phải migration script production và không được thực thi trong bài học này.
+Database-backed systems can model core entities with foreign-keyed tables. Below is **illustrative PostgreSQL SQL** explaining relationships and queries—not a production migration script, and not executed in this lesson.
 
-### 23.1. Bảng cốt lõi giản lược
+### 23.1. Simplified Core Tables
 
 ```sql
 -- PostgreSQL example schema (teaching only).
@@ -1019,9 +1021,9 @@ CREATE TABLE remediation_action (
 );
 ```
 
-**Giới hạn thiết kế:** schema rút gọn có quan hệ một action→một finding; mô hình thực thường cần bảng trung gian nhiều-nhiều. Chưa có tables về scope, exceptions, immutable event history, roles, retention, approved extensions, evidence version, foreign-key đến requirements hoặc row-level access; **không dùng nguyên bản cho hệ thống thật**.
+**Design limitations:** this simplified schema models one action → one finding; real systems typically need many-to-many join tables. It omits tables for scope, exceptions, immutable event history, roles, retention, approved extensions, evidence versions, foreign keys to requirements, and row-level access—**do not deploy verbatim in production**.
 
-### 23.2. Truy vấn requests quá hạn
+### 23.2. Querying Overdue Requests
 
 ```sql
 -- PostgreSQL example. Keep overdue separate from control result.
@@ -1038,9 +1040,9 @@ WHERE er.due_at < CURRENT_TIMESTAMP
 ORDER BY er.due_at ASC;
 ```
 
-Query này đơn giản và cố ý **không** tính business calendar hoặc approved extension; môi trường thật cần dùng deadline đã có hiệu lực, timezone và trạng thái được chuẩn hóa. Không tự biến `OVERDUE` thành finding control FAIL.
+This query intentionally omits business calendars and approved extensions; live systems must check effective deadlines, timezones, and normalized statuses. Never automatically flip `OVERDUE` into a control FAIL finding.
 
-### 23.3. Truy vấn findings chưa được verified fixed
+### 23.3. Querying Findings Not Yet Verified Fixed
 
 ```sql
 -- Accepted risk is not the same as verified remediation.
@@ -1065,9 +1067,9 @@ ORDER BY
     f.current_due_at ASC;
 ```
 
-Khi đánh giá overdue findings, cần xử lý risk acceptance, approved extensions, reopens và timezone theo chính sách. Query này **không** chứng minh rằng finding không có trong bảng là không tồn tại.
+When evaluating overdue findings, account for risk acceptances, approved extensions, reopens, and timezones per policy. This query **does not prove** absent findings do not exist.
 
-### 23.4. Truy vấn evidence theo request và review result
+### 23.4. Querying Evidence by Request and Review Status
 
 ```sql
 SELECT
@@ -1086,169 +1088,170 @@ WHERE er.audit_id = 'AUD-SEC-2026-EXAMPLE'
 ORDER BY er.request_id, ea.collected_at;
 ```
 
-Một request có nhiều evidence versions: trong production cần link `supersedes` và reviewer decision version. Không chọn “bản mới nhất” bằng timestamp khi chưa chắc nó bao phủ đúng kỳ hoặc đúng control.
+One request can accumulate multiple evidence versions; production schemas link `supersedes` and reviewer decision versions. Never pick "latest by timestamp" blindly without verifying it covers the target period and control.
 
-## 24. Automation và kiểm soát tính đúng của dashboard
+## 24. Automation and Controlling Dashboard Accuracy
 
-Automation có thể giảm thời gian thu thập bằng chứng, nhưng **không được tự hợp thức hóa kết luận**.
+Automation speeds evidence collection, yet **must never self-legitimize conclusions**.
 
-### 24.1. Nguồn tích hợp thường gặp
+### 24.1. Common Integration Sources
 
-- Ticketing/issue tracker: findings, actions, due dates, approvals.
+- Ticketing/issue trackers: findings, actions, due dates, approvals.
 - Git/CI/CD: commits, reviews, builds, release gates, deployed digests.
-- Cloud APIs/IaC: effective resources, IAM, network, logging configuration.
-- IAM/IdP: user lifecycle, role changes, access review records.
+- Cloud APIs/IaC: effective resources, IAM, network, logging configurations.
+- IAM/IdP: user lifecycles, role changes, access review records.
 - SIEM/observability: audit events, parser/source health, canary results.
-- Vulnerability scanners: asset/finding inventory và tool coverage.
+- Vulnerability scanners: asset/finding inventories and tool coverage.
 - Backup/DR systems: backup records, restore drills, RPO/RTO evidence.
-- Vendor management platform: contracts, audit reports, obligations.
-- Evidence vault: artifacts, access, integrity, retention, upload history.
-- Risk register: approved exceptions, residual risk và escalation.
+- Vendor management platforms: contracts, audit reports, obligations.
+- Evidence vaults: artifacts, access, integrity, retention, upload history.
+- Risk registers: approved exceptions, residual risks, escalations.
 
-### 24.2. Bảo vệ độ chính xác khi đồng bộ
+### 24.2. Protecting Accuracy During Sync
 
-- Source ID và update version để không tạo duplicate findings.
-- Data type/enum mapping được versioned, có schema validation.
-- UTC timestamps và precision khi liên kết các nguồn.
-- Idempotent imports và retry không phát sinh nhiều bản ghi.
-- Reconciliation giữa inventory và records đang theo dõi.
-- Không overwrite quyết định thủ công có thẩm quyền bằng trạng thái ticket `Done`.
-- Automation identities có least privilege và không đọc raw secrets.
-- Failure alerts khi connector không hoạt động hoặc scope giảm.
-- Audit trail của những field được automation sửa.
-- Phương án replay/backfill có giới hạn và xử lý events đến muộn.
-- Conflict resolution khi dữ liệu vendor/customer mâu thuẫn.
-- Review thử trên môi trường test trước khi sửa workflow quan trọng.
+- Source IDs and update versions to prevent duplicate findings.
+- Versioned data type/enum mappings with schema validation.
+- UTC timestamps and consistent precision when joining sources.
+- Idempotent imports and retries without spawning duplicate records.
+- Reconciliation between asset inventory and tracked records.
+- Never overwrite authorized human decisions with a ticket `Done` status.
+- Least-privilege automation identities blocked from reading raw secrets.
+- Failure alerts when connectors die or scope shrinks.
+- Audit trails tracking fields modified by automation.
+- Bounded replay/backfill handling late-arriving events.
+- Conflict resolution when vendor/customer data disagrees.
+- Staging tests before modifying critical workflows.
 
-### 24.3. Missing data phải hiện rõ
+### 24.3. Missing Data Must Be Surfaced Clearly
 
-Một connector cloud báo lỗi authentication, nhưng dashboard vẫn giữ số evidence PASS từ lần trước. Trạng thái đúng cần thể hiện **stale evidence/source degraded**, không tự coi control tiếp tục đạt. Có thể dùng `SOURCE_UNHEALTHY`, `SYNC_DELAYED`, `INCOMPLETE` và `NEEDS_REVALIDATION`.
+Suppose a cloud connector fails authentication yet the dashboard still displays last week's PASS count. Accurate posture must show **stale evidence/source degraded**, never pretending the control keeps passing. Use statuses like `SOURCE_UNHEALTHY`, `SYNC_DELAYED`, `INCOMPLETE`, and `NEEDS_REVALIDATION`.
 
-### 24.4. Tự động đóng finding là quyết định có rủi ro
+### 24.4. Auto-Closing Findings Is High Risk
 
-Một rule “scanner không còn báo finding thì auto-close” có thể sai khi scanner mất quyền, asset đã bị loại khỏi scope hoặc policy bị disable. Auto-closure chỉ nên dùng khi **nguồn, coverage, expected behavior và reviewer/approval policy** đã được thiết kế, test và audit.
+A rule saying "scanner stopped reporting finding → auto-close" misfires if the scanner lost permissions, the asset exited scope, or policy was disabled. Auto-closure is safe only when **source, coverage, expected behavior, and reviewer/approval policies** are rigorously designed, tested, and audited.
 
-## 25. KPI, metrics và nguyên tắc không làm đẹp báo cáo
+## 25. KPIs, Metrics, and Never Polishing Reports
 
-### 25.1. Phân biệt tiến độ với assurance
+### 25.1. Separating Progress from Assurance
 
-| Chỉ số | Diễn giải hữu ích | Không được suy diễn |
-| --- | --- | --- |
-| Evidence request completion | Bao nhiêu yêu cầu đã được nộp | Tất cả controls đạt |
-| Evidence acceptance rate | Bao nhiêu hiện vật được reviewer chấp nhận | Mọi assertion/period đã được test |
-| Control verification coverage | Bao nhiêu in-scope controls có test/evidence hợp lệ | Zero unknowns khi inventory thiếu |
-| Open critical findings | Số findings trọng yếu chưa verified fixed | Findings không ghi nhận chắc chắn không tồn tại |
-| Median/P95 overdue age | Finding nào trễ và mức trễ | Trễ nhiều luôn đồng nghĩa severity cao |
-| Verified remediation rate | Bao nhiêu actions có retest phù hợp | Không có recurrence trong tương lai |
-| Repeat finding rate | Lỗi từng đóng có tái xuất hiện? | Không thấy không có nghĩa không xảy ra |
-| Evidence freshness | Hiện vật phản ánh thay đổi mới nhất? | Control không thể drift ngoài sources |
-| Source/connector health | Có thể thu thập evidence liên tục? | Có events là đủ mọi category |
-| Exception expiry debt | Ngoại lệ quá hạn, không có owner | Accepted risk = fixed |
-| Scope completeness | Inventory asset/control đã được reconcile? | Shadow assets hoàn toàn không còn |
-| Audit lead time | Từ request đến review/decision mất bao lâu | Quyết định nhanh là quyết định đúng |
-| Closure verification latency | Từ deploy fix đến retest mất bao lâu | Deploy đồng nghĩa fix |
-| Audit response reproducibility | Có thể tái dựng nguồn, query và kết luận? | Tài liệu dài nghĩa là chất lượng cao |
+| Metric | Useful Interpretation | Must Not Infer |
+|---|---|---|
+| Evidence request completion | How many requests were submitted | All controls pass |
+| Evidence acceptance rate | How many artifacts passed reviewer checks | Every assertion/period tested |
+| Control verification coverage | How many in-scope controls have valid tests/evidence | Zero unknowns when inventory lacks items |
+| Open critical findings | Critical findings not yet verified fixed | Unlogged findings do not exist |
+| Median/P95 overdue age | Which findings lag and by how much | Greater lag always equals higher severity |
+| Verified remediation rate | Actions with passing retests | Zero future recurrence |
+| Repeat finding rate | Previously closed flaws that recurred | Unseen means unoccurred |
+| Evidence freshness | Artifacts reflect latest changes | Controls cannot drift outside sources |
+| Source/connector health | Can evidence be collected continuously | Having events means all categories covered |
+| Exception expiry debt | Overdue exceptions lacking owners | Accepted risk = fixed |
+| Scope completeness | Asset/control inventories reconciled | Shadow assets eliminated |
+| Audit lead time | Request to review/decision cycle time | Fast decisions are accurate decisions |
+| Closure verification latency | Fix deploy to retest elapsed time | Deployed equals fixed |
+| Audit response reproducibility | Can reproduce source, query, and conclusion | Lengthy documents equal high quality |
 
-### 25.2. Công thức tỷ lệ nộp bằng chứng
+### 25.2. Evidence Submission Rate Formula
 
 \[
 \text{Submission rate} =
-\frac{\text{Số evidence requests đã SUBMITTED hoặc được review}}
-{\text{Tổng evidence requests thuộc kỳ}}
+\frac{\text{Evidence requests SUBMITTED or under review}}
+{\text{Total in-period evidence requests}}
 \times 100\%
 \]
 
-Đây là **tiến độ cung cấp evidence**, không phải tỷ lệ controls compliant. Phải định nghĩa rõ request bị hủy, duplicate, re-opened và yêu cầu bổ sung được tính thế nào để không làm biến dạng mẫu số.
+This measures **evidence delivery progress**, not control compliance rate. Define how cancelled, duplicate, reopened, and supplemental requests enter the denominator to prevent distortion.
 
-### 25.3. Công thức coverage kiểm chứng control
+### 25.3. Control Verification Coverage Formula
 
 \[
 \text{Verified coverage} =
-\frac{\text{Số control-scope-period assertions có evidence và test đạt yêu cầu}}
-{\text{Tổng control-scope-period assertions bắt buộc}}
+\frac{\text{Control-scope-period assertions with satisfactory evidence and tests}}
+{\text{Total mandatory control-scope-period assertions}}
 \times 100\%
 \]
 
-Việc sử dụng **control-scope-period assertion** làm đơn vị giúp tránh một control được kiểm trên staging nhưng được báo đạt cho production, hoặc một test point-in-time được tính thay cho kỳ sáu tháng.
+Using **control-scope-period assertion** as the counting unit prevents a staging test from counting as production PASS, or a point-in-time test from standing in for a six-month interval.
 
-Ngay cả tỷ lệ này cũng **không chứng minh controls không có lỗi chưa biết**, vì phụ thuộc inventory, sampling, nguồn và quy tắc coverage.
+Even this ratio **does not prove controls have zero unknown flaws**, since it depends on inventory, sampling, sources, and coverage rules.
 
-### 25.4. Metric overdue không được reset bằng extension
+### 25.4. Overdue Metrics Must Never Reset on Extensions
 
-Một finding mở ngày 01/02 có due ban đầu 01/03, được gia hạn tới 01/04. Nên báo riêng:
-- age kể từ lúc mở;
-- overdue so với due ban đầu;
-- overdue so với due đã phê duyệt hiện tại;
-- số lần extensions, approvers và lý do;
-- thời gian còn exposure và control bù.
+A finding opened Feb 1 due Mar 1 and extended to Apr 1 should report separately:
+- age since opened;
+- overdue vs. original due date;
+- overdue vs. current approved due date;
+- extension count, approvers, and reasons;
+- remaining exposure duration and compensating controls.
 
-Không xóa `original_due_at` để tránh trách nhiệm với tiến độ ban đầu.
+Never overwrite `original_due_at` to hide slippage against initial commitments.
 
-### 25.5. Dashboard nên nêu những phần không thể kết luận
+### 25.5. Dashboards Should Expose Inconclusive Items
 
-Một báo cáo dạng:
+Sample table format:
 
-| Nhóm | Số lượng minh họa | Ý nghĩa |
-| --- | ---: | --- |
-| In-scope control assertions | 120 | Mẫu số theo scope đã duyệt |
-| Verified pass | 85 | Bằng chứng và test đủ trong scope |
-| Verified fail | 12 | Đã xác nhận không đạt |
-| Inconclusive/missing | 17 | Cần evidence hoặc xử lý source |
-| Approved risk exceptions | 6 | Có hạn/owner, không được tính PASS |
-| Critical findings đang mở | 3 | Cần remediation và escalation |
-| Overdue evidence requests | 9 | Chậm cung cấp, không tự là FAIL |
+| Group | Illustrative Count | Meaning |
+|---|---|---|
+| In-scope control assertions | 120 | Approved scope denominator |
+| Verified pass | 85 | Sufficient evidence and passing tests in scope |
+| Verified fail | 12 | Confirmed non-conforming |
+| Inconclusive/missing | 17 | Needs evidence or source repair |
+| Approved risk exceptions | 6 | Owned/dated, never counted as PASS |
+| Open critical findings | 3 | Needs remediation and escalation |
+| Overdue evidence requests | 9 | Late delivery, not automatically FAIL |
 
-Đây là **số liệu ví dụ**, không phải số liệu vận hành thật. Bốn hàng kết quả assertion (verified pass, verified fail, inconclusive/missing, approved risk exceptions) cộng lại thành 120; hàng in-scope assertions chỉ là **tổng số**, còn critical findings và overdue requests là **đơn vị đếm khác**, không được cộng vào 120.
+These are **example figures**, not live operational data. The four assertion outcome rows (verified pass, verified fail, inconclusive/missing, approved risk exceptions) sum to 120; in-scope assertions is the **total**, whereas critical findings and overdue requests are **different counting units** and must never be added into 120.
 
-## 26. Lịch họp, review và escalation
+## 26. Cadence, Reviews, and Escalation
 
-### 26.1. Cadence theo vòng đời
+### 26.1. Lifecycle Cadence
 
-- **Preparation:** chốt scope, controls, requests và reviewer.
-- **Fieldwork cadence:** theo dõi evidence requests, blockers, missing sources.
-- **Finding triage:** xem mức risk, owner và containment khi phát hiện nghiêm trọng.
-- **Remediation governance:** xem due dates, dependencies, exceptions, re-test.
-- **Report review:** đối chiếu kết luận với evidence và những unknowns.
-- **Post-audit follow-up:** theo dõi open findings sau khi phát hành report.
-- **Continuous reassessment:** reopen khi drift/thay đổi làm mất validity của claim.
+- **Preparation:** lock scope, controls, requests, and reviewers.
+- **Fieldwork cadence:** monitor evidence requests, blockers, missing sources.
+- **Finding triage:** assess risk, owners, and containment for critical discoveries.
+- **Remediation governance:** review due dates, dependencies, exceptions, retests.
+- **Report review:** reconcile conclusions against evidence and unknowns.
+- **Post-audit follow-up:** track open findings after report issuance.
+- **Continuous reassessment:** reopen when drift/changes invalidate claims.
 
-### 26.2. Cách trình bày status update
+### 26.2. Structuring Status Updates
 
-Một bản cập nhật ngắn nên nêu:
-- Audit scope và period.
-- Controls chưa có evidence, controls test FAIL.
-- Open high/critical findings, age và owners.
-- Những quyết định cần sponsor/risk owner.
-- Việc nào đang bị blocked bởi vendor/access/tool.
-- Retest gần nhất và kết quả.
-- Dự kiến release/report milestone và risk còn lại.
-- Evidence/điều kiện khiến conclusion cũ cần thay đổi.
+A concise status update states:
+- Audit scope and period.
+- Controls lacking evidence; controls failing tests.
+- Open high/critical findings, age, and owners.
+- Decisions needed from sponsors/risk owners.
+- Items blocked by vendors/access/tools.
+- Latest retests and outcomes.
+- Target report milestones and residual risks.
+- Evidence/conditions forcing prior conclusions to change.
 
-### 26.3. Escalation theo tác động
+### 26.3. Impact-Based Escalation
 
-Một request ảnh chụp policy chậm một ngày có thể không cần emergency escalation. Nhưng finding xác nhận privileged access vượt mức trên production có nguy cơ hoạt động, hoặc log archive bị xóa/tắt, có thể cần security incident process. Quyết định escalation cần dựa trên **risk scenario**, không chỉ số ngày quá hạn.
+A policy screenshot arriving one day late may not need emergency escalation. Yet a finding confirming excessive production privileges with active exposure, or disabled/deleted log archives, may trigger security incident procedures. Base escalation on **risk scenarios**, not days overdue alone.
 
-### 26.4. Không dùng báo cáo để gây áp lực che lỗi
+### 26.4. Avoid Reporting Targets That Incentivize Hiding Defects
 
-Nếu mục tiêu là “100% audit requests đóng đúng hạn”, team có thể gửi bằng chứng vô nghĩa hoặc chuyển mọi yêu cầu khó sang `CANCELLED`. Metrics phải có **quality gates, reopened counts và missing evidence visibility** để chống động cơ báo cáo sai.
-## 27. Case study: theo dõi audit cho SaaS đa tenant
+Setting a goal of "100% of audit requests closed on time" drives teams to upload junk evidence or mark hard requests `CANCELLED`. Pair metrics with **quality gates, reopened counts, and missing-evidence visibility** to deter gaming.
 
-Giả sử tổ chức vận hành một nền tảng SaaS cho thuê không gian lưu trữ tài liệu, có tenant A và tenant B. Dịch vụ gồm API gateway, document API, queue, export worker, object storage, IdP bên ngoài và cloud audit logging. Cuộc audit trong kỳ nhằm xác minh các controls liên quan **phân tách dữ liệu tenant, quyền workload, logging và khôi phục**.
+## 27. Case Study: Audit Tracking for a Multi-Tenant SaaS
 
-### 27.1. Scope và risk hypotheses
+Assume an organization operates a multi-tenant document storage SaaS serving Tenant A and Tenant B. Components include API gateway, document API, queue, export worker, object storage, external IdP, and cloud audit logging. The in-period audit verifies controls for **tenant data isolation, workload permissions, logging, and recovery**.
 
-| Thành phần | Rủi ro | Yêu cầu audit | Evidence dự kiến |
-| --- | --- | --- | --- |
-| Document API | B đọc tài liệu của A qua object ID | Deny cross-tenant access | Trusted authz logs + positive/negative tests |
-| Export worker | B tạo job để lấy object A | Re-authorize ở execution boundary | Worker authz tests + job trace |
-| Cloud IAM | Worker credential đọc mọi bucket | Least privilege cho service | Effective policy + access test |
-| Object storage | File public hoặc cross-account readable | Private resources, scoped access | Resource policy snapshot + test |
-| IdP | Dormant privileged user còn quyền | Joiner/mover/leaver và admin review | IdP export + review actions |
-| Audit pipeline | Thiếu worker/security events | Event delivery/retention | Test canary, source health, archive |
-| Backup/DR | Chỉ backup DB, không restore object versions | Recovery/integrity/tenant access | Restore drill + cross-system consistency |
-| Third-party processor | Vendor lưu file quá hạn | Data handling/retention obligation | Contract + deletion/retention evidence |
+### 27.1. Scope and Risk Hypotheses
 
-### 27.2. Audit tracking flow
+| Component | Risk | Audit Requirement | Expected Evidence |
+|---|---|---|---|
+| Document API | Tenant B reads A's docs via object ID | Deny cross-tenant access | Trusted authz logs + positive/negative tests |
+| Export worker | B queues job fetching A's object | Re-authorize at execution boundary | Worker authz tests + job traces |
+| Cloud IAM | Worker credentials read all buckets | Least privilege for service | Effective policies + access tests |
+| Object storage | Public or cross-account readable files | Private resources, scoped access | Resource policy snapshots + tests |
+| IdP | Dormant privileged user keeps rights | Joiner/mover/leaver and admin reviews | IdP exports + review actions |
+| Audit pipeline | Missing worker/security events | Event delivery/retention | Test canaries, source health, archives |
+| Backup/DR | DB backed up without object versions | Recovery/integrity/tenant access | Restore drill + cross-system consistency |
+| Third-party processor | Vendor retains files past expiry | Data handling/retention obligation | Contract + deletion/retention evidence |
+
+### 27.2. Audit Tracking Flow
 
 ```mermaid
 sequenceDiagram
@@ -1274,98 +1277,98 @@ sequenceDiagram
     AU-->>AL: Update control conclusion and residual risk
 ```
 
-### 27.3. Evidence Request Register mẫu
+### 27.3. Sample Evidence Request Register
 
-| ID | Control / request | Owner | Evidence status | Reviewer nhận định |
-| --- | --- | --- | --- | --- |
-| `REQ-EV-001` | API negative authz test theo tenant | AppSec | Accepted | Đúng release, test A/B hợp lệ |
-| `REQ-EV-002` | Worker authorization log trong kỳ | Backend/SOC | Needs more | Chưa chứng minh collector tới archive |
-| `REQ-EV-003` | Cloud resource access policy | IAM | Accepted with limits | Chỉ snapshot, chưa chứng minh cả kỳ |
-| `REQ-EV-004` | Effective worker least privilege | IAM | Under review | Negative test phát hiện quá quyền |
-| `REQ-EV-005` | DR restore và integrity | SRE | Incomplete | Có backup job, thiếu restore evidence |
-| `REQ-EV-006` | Third-party deletion evidence | Vendor owner | Overdue | Chờ provider, cần risk escalation |
+| ID | Control / Request | Owner | Evidence Status | Reviewer Assessment |
+|---|---|---|---|---|
+| `REQ-EV-001` | Tenant-scoped API negative authz test | AppSec | Accepted | Matches release; valid A/B tests |
+| `REQ-EV-002` | In-period worker authorization logs | Backend/SOC | Needs more | Unproven collector reaches archive |
+| `REQ-EV-003` | Cloud resource access policies | IAM | Accepted with limits | Snapshot only; does not prove full period |
+| `REQ-EV-004` | Effective worker least privilege | IAM | Under review | Negative test caught excessive permissions |
+| `REQ-EV-005` | DR restore and integrity | SRE | Incomplete | Backup jobs present; missing restore evidence |
+| `REQ-EV-006` | Third-party deletion evidence | Vendor owner | Overdue | Waiting on provider; needs risk escalation |
 
-**Đây chỉ là dữ liệu giả định**. Một item Accepted with limits không đồng nghĩa control hoàn toàn PASS; evaluator phải nêu assertion nó đủ hỗ trợ và những phần chưa được kiểm.
+**This is purely hypothetical data.** An item `Accepted with limits` does not make the control fully PASS; evaluators must disclose which assertion it supports and what remains untested.
 
-### 27.4. Finding lifecycle trong ví dụ
+### 27.4. Finding Lifecycle in the Example
 
-1. Auditor nhận `EV-IAM-032` và xác minh từ cloud API rằng service identity `svc-export-7` có quyền đọc ngoài bucket của nó.
-2. Test với **test buckets và quyền được cấp** cho thấy hành vi ngoài scope được ALLOW.
-3. Finding `FIND-IAM-006` chuyển `CONFIRMED_OPEN`, có risk assessment, owner và hạn.
-4. IAM team tạo PR thu hẹp quyền. Status chỉ là `IN_PROGRESS`.
-5. PR được merge, IAM policy được deploy vào account production. Status thành `DEPLOYED_PENDING_VERIFICATION`.
-6. Verifier kiểm tra runtime permission bindings, test object hợp lệ vẫn đọc được, test object ngoài scope bị DENY.
-7. Kết quả test và timestamps vào evidence vault; reviewer xác nhận `VERIFIED_FIXED` trong scope.
-8. Sau đó continuous IAM monitoring báo role bị mở rộng trở lại. Finding được `REOPENED` với liên kết đến drift event.
-9. Nếu còn account phụ chưa test, phải ghi **coverage limitation**, không tuyên bố mọi workload đã đạt.
+1. Auditor receives `EV-IAM-032` and verifies via cloud API that service identity `svc-export-7` holds read access outside its assigned bucket.
+2. Tests with **test buckets and authorized permissions** show out-of-scope reads return ALLOW.
+3. Finding `FIND-IAM-006` moves to `CONFIRMED_OPEN`, assigned risk assessment, owner, and deadline.
+4. IAM team creates a PR narrowing permissions. Status is only `IN_PROGRESS`.
+5. PR merges and IAM policy deploys to production account. Status transitions to `DEPLOYED_PENDING_VERIFICATION`.
+6. Verifier checks runtime permission bindings; legitimate test objects remain readable while out-of-scope test objects return DENY.
+7. Test outcomes and timestamps enter the evidence vault; reviewer confirms `VERIFIED_FIXED` within scope.
+8. Later, continuous IAM monitoring alerts that the role expanded again. The finding flips to `REOPENED` linked to the drift event.
+9. If secondary accounts remain untested, record a **coverage limitation** rather than declaring all workloads pass.
 
-### 27.5. Ranh giới giữa business authorization và cloud IAM
+### 27.5. Boundary Between Business Authorization and Cloud IAM
 
-Ngay cả khi worker IAM được giới hạn theo bucket, tổ chức vẫn phải test **object-level authorization** ở application/workflow layer. Một worker có quyền đọc toàn bộ object hợp lệ trong bucket không chứng minh user B không truy cập được object A. Audit tracking nên giữ hai controls riêng và chỉ kết luận về từng security invariant được thử.
+Even when worker IAM is restricted per bucket, the organization must still test **object-level authorization** at the application/workflow layer. A worker permitted to read valid objects in a bucket does not prove User B cannot access User A's object. Audit tracking keeps both controls distinct and concludes strictly per tested security invariant.
 
-### 27.6. Dashboard trong case study
+### 27.6. Dashboard in the Case Study
 
-Một dashboard có thể trình bày theo nhóm:
+A dashboard may organize sections for:
 - Evidence requests: submitted/under review/insufficient/accepted.
 - Control assertions: pass/fail/inconclusive/exception.
 - Findings: new/open/deployed pending verification/verified/reopened.
-- High-risk gaps: IAM exposure, logging blind spot và DR restore.
-- Evidence freshness/coverage theo account/tenant/period.
-- Follow-up actions: owners, due dates, blockers và risk decisions.
+- High-risk gaps: IAM exposure, logging blind spots, DR restores.
+- Evidence freshness/coverage by account/tenant/period.
+- Follow-up actions: owners, due dates, blockers, and risk decisions.
 
-**Không hiển thị phần trăm “audit complete” đơn lẻ** mà che finding critical đang mở.
+**Never display a lone "audit complete" percentage** that masks open critical findings.
 
-## 28. Claim – Argument – Evidence cho theo dõi audit
+## 28. Claim – Argument – Evidence for Audit Tracking
 
-Một assurance case giúp trả lời: **vì sao dữ liệu tracker đủ hỗ trợ kết luận về chất lượng theo dõi audit và khả năng kiểm chứng controls?**
+An assurance case answers: **why is tracker data sufficient to support conclusions about audit tracking quality and control verifiability?**
 
-### 28.1. Claim có giới hạn
+### 28.1. Scoped Claim
 
-> **CLM-AUD-TRACK-01:** Đối với những đợt audit, tài sản, controls và kỳ đánh giá đã xác định, tổ chức duy trì sổ theo dõi yêu cầu bằng chứng, kết quả đánh giá control, findings, khắc phục và xác minh; mỗi kết luận trọng yếu có liên kết tới nguồn evidence có thể truy xuất, chủ sở hữu, lịch sử thay đổi, giới hạn và quyết định rủi ro còn lại.
+> **CLM-AUD-TRACK-01:** For defined audits, assets, controls, and evaluation periods, the organization maintains a tracking ledger linking evidence requests, control assessment outcomes, findings, remediations, and verifications; each material conclusion ties to traceable evidence sources, accountable owners, change history, limitations, and residual-risk decisions.
 
-Claim này **không** nói:
-- tất cả controls trên toàn tổ chức đều đạt;
-- không có lỗ hổng chưa phát hiện;
-- mọi dữ liệu được thu thập đều đầy đủ nếu thiếu inventory;
-- một screenshot đúng nghĩa là control hoạt động suốt cả kỳ;
-- mọi finding đã đóng vĩnh viễn;
-- chứng nhận vendor loại bỏ nghĩa vụ khách hàng.
+This claim does **not** assert:
+- all controls organization-wide pass;
+- zero undiscovered vulnerabilities exist;
+- collected data is complete if inventories lack assets;
+- one screenshot proves full-period control operation;
+- closed findings stay fixed forever;
+- vendor certificates eliminate customer obligations.
 
 ### 28.2. Argument
 
-1. Audit mandates, scope và evaluation periods có phê duyệt và version.
-2. Requirements/control inventory có owners và traceability.
-3. Audit tests phù hợp risk và có expected/actual results.
-4. Evidence requests rõ scope, owner, deadline và required assertions.
-5. Evidence artifacts được quản lý nguồn, integrity, freshness, classification.
-6. Reviewer đánh giá relevance, sufficiency, reliability và limits trước khi chấp nhận.
-7. Findings có evidence, risk, ownership, priority và deadlines.
-8. Actions theo dõi intent→deployed→verified, không đóng bằng ticket status.
-9. Exceptions được phê duyệt theo thẩm quyền, có hạn và không bị tính là fixed.
-10. Có audit trail và separation of duties cho thay đổi dữ liệu critical.
-11. Có monitoring phát hiện evidence stale, source unhealthy và control drift.
-12. Báo cáo phân biệt PASS, FAIL, INCONCLUSIVE, NOT_RUN và ACCEPTED_RISK.
-13. Claims và conclusions giới hạn vào đúng môi trường/kỳ và được cập nhật khi có thay đổi.
-14. Audit results/lessons learned chuyển thành remediation/requirements/tests mới.
+1. Audit mandates, scope, and evaluation periods are approved and versioned.
+2. Requirements/control inventories carry owners and traceability.
+3. Audit tests match risks with expected/actual outcomes.
+4. Evidence requests define scope, owners, deadlines, and required assertions.
+5. Evidence artifacts govern provenance, integrity, freshness, and classification.
+6. Reviewers check relevance, sufficiency, reliability, and limits prior to acceptance.
+7. Findings capture evidence, risk, ownership, priority, and deadlines.
+8. Actions track intent → deployed → verified, never closing purely on ticket status.
+9. Exceptions are authorized, time-bound, and never counted as fixed.
+10. Audit trails and separation of duties protect critical data modifications.
+11. Monitoring detects stale evidence, unhealthy sources, and control drift.
+12. Reports distinguish PASS, FAIL, INCONCLUSIVE, NOT_RUN, and ACCEPTED_RISK.
+13. Claims and conclusions stay bounded to tested environments/periods and update on change.
+14. Audit outcomes/lessons feed back into new remediations, requirements, and tests.
 
-### 28.3. Evidence matrix
+### 28.3. Evidence Matrix
 
-| Evidence ID | Hiện vật | Claim được hỗ trợ | Giới hạn |
-| --- | --- | --- | --- |
-| `EV-AUD-01` | Audit charter, scope và plan có approval | Kỳ, tiêu chí, quyền rõ | Không chứng minh control hoạt động |
-| `EV-AUD-02` | Asset/control inventory có owner | Biết population kiểm | Shadow assets có thể tồn tại |
-| `EV-AUD-03` | Control–requirement–risk mapping | Biết vì sao thử | Mapping không thay behavior test |
-| `EV-AUD-04` | Evidence request register | Giao việc và theo dõi đúng người | Request submitted chưa chắc đủ |
-| `EV-AUD-05` | Vault manifests/hash/source metadata | Hiện vật có lineage/integrity | Hash không chứng minh source đúng |
-| `EV-AUD-06` | Review decisions và rejected evidence reasons | Quality gate được áp dụng | Reviewer cũng cần kiểm soát quyền |
-| `EV-AUD-07` | Audit test runs, sampling/population | Control assertions được thử | Không suy vượt sample/period |
-| `EV-AUD-08` | Finding/action/exception register | Risk và follow-up được quản trị | Open findings chưa được fix |
-| `EV-AUD-09` | Deployment evidence + independent retest | Remediation hiệu lực trong scope | Có thể drift sau snapshot |
-| `EV-AUD-10` | Audit trail của edit/status/approval | Accountability và lịch sử | Độ tin cậy tùy bảo vệ source |
-| `EV-AUD-11` | Monitoring/diff/source-health records | Phát hiện thay đổi/coverage gap | Không bao phủ mọi thay đổi |
-| `EV-AUD-12` | Signed review conclusion + limitations | Kết luận có thẩm quyền và scope | Không bảo đảm không có unknown threats |
+| Evidence ID | Artifact | Supported Claim | Limitations |
+|---|---|---|---|
+| `EV-AUD-01` | Approved audit charter, scope, and plan | Clear period, criteria, authority | Does not prove controls operate |
+| `EV-AUD-02` | Owned asset/control inventory | Defines test population | Shadow assets may exist |
+| `EV-AUD-03` | Control–requirement–risk mapping | Explains test rationale | Mapping does not replace behavior tests |
+| `EV-AUD-04` | Evidence request register | Assigns and tracks accountability | Submitted request may still lack sufficiency |
+| `EV-AUD-05` | Vault manifests/hashes/source metadata | Establishes artifact lineage/integrity | Hashes do not prove truthful sources |
+| `EV-AUD-06` | Review decisions and rejection reasons | Quality gates enforced | Reviewers also require access controls |
+| `EV-AUD-07` | Audit test runs, sampling/population | Control assertions tested | Cannot extrapolate past sample/period |
+| `EV-AUD-08` | Finding/action/exception registers | Risk and follow-up governed | Open findings remain unfixed |
+| `EV-AUD-09` | Deployment evidence + independent retests | Remediation effective in scope | May drift post-snapshot |
+| `EV-AUD-10` | Audit trail of edits/statuses/approvals | Accountability and history | Reliability depends on source protection |
+| `EV-AUD-11` | Monitoring/diff/source-health records | Detects shifts/coverage gaps | Does not catch every change |
+| `EV-AUD-12` | Signed review conclusion + limitations | Authoritative scoped conclusion | Cannot guarantee zero unknown threats |
 
-### 28.4. Sơ đồ traceability
+### 28.4. Traceability Diagram
 
 ```mermaid
 flowchart LR
@@ -1382,259 +1385,253 @@ flowchart LR
     MON --> CTRL
 ```
 
-### 28.5. Khi nào không đủ để hỗ trợ claim?
+### 28.5. When Evidence Fails to Support the Claim
 
-- Khóa scope bị thay nhưng report chưa cập nhật.
-- Evidence request overdue được coi compliant.
-- Findings critical có owner trống hoặc due dates đã bị xóa lịch sử.
-- Audit trail không ghi người thay exception.
-- External report thiếu kỳ kiểm tra hoặc phạm vi dịch vụ.
-- Retest được thực hiện trên staging khác production.
-- Scanner mất quyền nhưng dashboard vẫn “0 issues”.
-- Không có source evidence để kiểm lại lời xác nhận “đã sửa”.
-- Những exception hết hạn vẫn được báo PASS.
+- Locked scope changed without updating the report.
+- Overdue evidence requests counted as compliant.
+- Critical findings lack owners or have erased due-date histories.
+- Audit trail omits who modified exceptions.
+- External reports lack test periods or service scope.
+- Retests executed on staging diverging from production.
+- Scanners lost permissions yet dashboards still read "0 issues."
+- No source evidence exists to verify "fixed" claims.
+- Expired exceptions continue reporting PASS.
 
-Khi đó có thể kết luận **audit-tracking process gap**, đồng thời đánh giá mức ảnh hưởng tới từng control claim.
+In these cases, conclude an **audit-tracking process gap** while assessing impact on individual control claims.
 
-## 29. Phê duyệt kết luận và công bố báo cáo
+## 29. Approving Conclusions and Publishing Reports
 
-### 29.1. Các trạng thái đánh giá
+### 29.1. Assessment Statuses
 
-| Verdict | Diễn giải |
-| --- | --- |
-| `PASS` | Assertion đủ evidence và test đạt trong scope |
-| `FAIL` | Sai lệch so với tiêu chí đã xác minh |
-| `INCONCLUSIVE` | Evidence/method/source không đủ kết luận |
-| `NOT_RUN` | Phép thử chưa được thực hiện |
-| `OUT_OF_SCOPE` | Không thuộc phạm vi đã phê duyệt |
-| `PARTIAL` | Một phần phạm vi hoặc điều kiện đạt |
-| `ACCEPTED_RISK` | Rủi ro được chấp nhận theo thẩm quyền, không phải PASS |
-| `SUPERSEDED` | Evidence/kết luận đã lỗi thời do revision/change |
-| `NEEDS_REVALIDATION` | Có trigger yêu cầu kiểm lại |
+| Verdict | Interpretation |
+|---|---|
+| `PASS` | Assertion backed by sufficient evidence and passing tests in scope |
+| `FAIL` | Verified deviation against criteria |
+| `INCONCLUSIVE` | Evidence/method/source insufficient to conclude |
+| `NOT_RUN` | Test not yet executed |
+| `OUT_OF_SCOPE` | Outside approved scope |
+| `PARTIAL` | Subset of scope or conditions passed |
+| `ACCEPTED_RISK` | Risk accepted per authority; not PASS |
+| `SUPERSEDED` | Evidence/conclusion outdated due to revision/change |
+| `NEEDS_REVALIDATION` | Trigger requires re-verification |
 
-### 29.2. Report cut-off
+### 29.2. Report Cut-Off
 
-Audit lead có thể chốt fieldwork tại một thời điểm, nhưng records đến muộn cần cách xử lý:
-- bằng chứng bổ sung có ảnh hưởng conclusions không;
-- thay finding status sau report release có cần addendum không;
-- material new incident/drift có làm report cần reissue không;
-- ai phê duyệt thay đổi phiên bản báo cáo;
-- lưu bản trước với history thay vì chỉnh âm thầm.
+An audit lead may freeze fieldwork at a cut-off date, yet late-arriving records need clear rules:
+- whether supplemental evidence alters conclusions;
+- whether post-release finding status changes trigger an addendum;
+- whether material new incidents/drift require report reissue;
+- who approves report version revisions;
+- retaining prior versions with history rather than silent edits.
 
-### 29.3. Audit conclusion không được giả định toàn bộ tổ chức
+### 29.3. Audit Conclusions Never Default to the Whole Organization
 
-Một audit scoped production IAM trong một account không hỗ trợ kết luận “doanh nghiệp hoàn toàn đạt mọi yêu cầu bảo mật”. Người ký báo cáo phải nêu **phương pháp, tiêu chí, nguồn, giới hạn, kỳ và residual risk**.
+An audit scoped to production IAM in one account cannot support "the enterprise meets all security requirements." Signatories must state **methodology, criteria, sources, limitations, period, and residual risks**.
 
-### 29.4. Thông tin dành cho từng audience
+### 29.4. Tailored Views per Audience
 
 - **Engineering:** finding details, failed controls, fix/retest criteria.
-- **SOC/IR:** log/detection coverage, escalations và risk đang hoạt động.
-- **Risk/Leadership:** priority, owner, overdue, accepted risks, residual risk.
-- **Audit/Compliance:** scope, criteria, evidence quality, tests và conclusion.
-- **Vendor:** những phần thuộc trách nhiệm và bằng chứng có quyền xem.
-- **External stakeholders:** thông tin được phê duyệt theo chính sách/hợp đồng, không tự tiết lộ lỗ hổng nhạy cảm.
-
-## 30. Anti-pattern thường gặp khi theo dõi audit
-
-| Anti-pattern | Rủi ro | Cách cải thiện |
-| --- | --- | --- |
-| Audit tracker chỉ có cột Done/Not done | Không phân biệt evidence và verification | Trạng thái độc lập cho request, control, finding |
-| Evidence upload là PASS | Sai phạm vi hoặc thiếu nguồn | Relevance/sufficiency review |
-| Screenshot staging thay production | Kết luận sai môi trường | Scope checks + trusted source |
-| Một snapshot dùng cho toàn kỳ | Bỏ mọi thay đổi giữa kỳ | Period testing + audit trails |
-| “0 findings” khi scanner lỗi | False assurance | Source-health và INCONCLUSIVE |
-| Chọn mẫu chỉ từ records đẹp | Sampling bias | Population reconciliation + selection method |
-| PR merged = finding closed | Runtime chưa sửa | Deployed-state verification |
-| Negative test không có positive control | Outage bị hiểu thành deny | Check preconditions cả hai đường |
-| Accepted risk được tính verified | Che residual risk | Status, owner và expiry riêng |
-| Cập nhật deadline xóa lịch sử | Che overdue | Original/current due + approval event |
-| Duplicate findings bị xóa không có lineage | Mất bằng chứng tái diễn | Dedup mapping và record history |
-| Một auditor tự sửa dữ liệu và tự ký kết luận | Conflict of interest | Separation of duties |
-| Kho audit chứa secrets và PII thừa | Lộ dữ liệu thứ cấp | Data minimization + restricted vault |
-| Evidence thiếu timestamp hoặc source | Khó tái kiểm | Required metadata |
-| Hash được coi là proof of truth | Nguồn vẫn có thể sai | Provenance và reviewer |
-| Retention vô thời hạn | Privacy/cost/risks | Retention + legal hold workflow |
-| Vendor certificate thay customer configuration | Shared responsibility gap | Mapping + direct tests |
-| Dashboard không công khai missing population | Metrics lạc quan | Coverage denominator và unknowns |
-| Auto-close vì scanner không thấy nữa | Scanner mất scope cũng đóng | Verification health checks |
-| Không theo dõi recurrence sau closure | Lỗi quay lại không ai nhận ra | Drift/reopen triggers |
-| Giao mọi việc cho compliance không có owners | Fix thiếu trách nhiệm kỹ thuật | RACI và action owner |
-| Quá hạn evidence được gọi control fail | Lẫn tiến độ với effectiveness | Hai trục trạng thái riêng |
-| Chỉ tối ưu số ticket đóng | Khuyến khích che lỗi | Risk-weighted metrics + QA |
-| Không kiểm DR region và cloud account phụ | Scope omission | Asset inventory reconciliation |
-| Gửi report thô cho người ngoài | Lộ kiến trúc/customer data | Need-to-know, redaction và approval |
+- **SOC/IR:** log/detection coverage, escalations, and active exposures.
+- **Risk/Leadership:** priorities, owners, overdue counts, accepted risks, residual risk.
+- **Audit/Compliance:** scope, criteria, evidence quality, tests, and conclusions.
+- **Vendors:** portions within vendor responsibility and authorized evidence.
+- **External stakeholders:** policy/contract-approved disclosures without leaking sensitive vulnerabilities.
+
+## 30. Common Anti-Patterns in Audit Tracking
+
+| Anti-Pattern | Risk | Remedy |
+|---|---|---|
+| Tracker has only Done/Not Done columns | Conflates evidence upload with verification | Separate statuses for requests, controls, findings |
+| Evidence upload = PASS | Wrong scope or missing provenance | Relevance/sufficiency review gates |
+| Staging screenshot substituted for production | Misleading environment conclusions | Scope checks + trusted sources |
+| One snapshot representing full period | Misses mid-period changes | Period testing + audit trails |
+| "0 findings" when scanner errors | False assurance | Source-health checks and INCONCLUSIVE |
+| Sampling only clean records | Sampling bias | Population reconciliation + selection method |
+| Merged PR = finding closed | Runtime unfixed | Deployed-state verification |
+| Negative test without positive control | Outage mistaken for deny | Verify preconditions on both paths |
+| Accepted risk counted as verified | Hides residual risk | Separate status, owner, and expiry |
+| Updating deadlines overwrites history | Masks overdue duration | Original/current due + approval events |
+| Deleting duplicate findings without lineage | Loses recurrence evidence | Dedup mapping and record history |
+| Auditor edits data and signs own conclusion | Conflict of interest | Separation of duties |
+| Audit vault stores secrets and excess PII | Secondary data leak | Data minimization + restricted vault |
+| Evidence lacks timestamps or sources | Unreproducible | Mandatory metadata |
+| Hashes treated as proof of truth | Source may still be wrong | Provenance and reviewer checks |
+| Indefinite retention | Privacy/cost/exposure risks | Retention + legal hold workflows |
+| Vendor certificates substitute for customer configs | Shared responsibility blind spots | Mapping + direct tests |
+| Dashboards hide missing populations | Overly rosy metrics | Coverage denominators and unknowns |
+| Auto-closing when scanner stops reporting | Scanner blind spots close open defects | Verification health checks |
+| Ignoring recurrence post-closure | Regressions go unnoticed | Drift/reopen triggers |
+| Dumping everything on compliance with no technical owners | Fixes lack engineering accountability | RACI and action owners |
+| Calling overdue evidence a control failure | Confuses delivery lag with effectiveness | Two separate status axes |
+| Optimizing strictly for ticket closure counts | Incentivizes hiding flaws | Risk-weighted metrics + QA |
+| Omitting DR regions and secondary cloud accounts | Scope blind spots | Asset inventory reconciliation |
+| Sending raw reports externally | Leaks architecture/customer data | Need-to-know, redaction, approvals |
 
-## 31. Checklist triển khai theo dõi audit
+## 31. Audit Tracking Implementation Checklist
 
-- [ ] Audit objective, scope, criteria version, audit period và exclusions được phê duyệt.
-- [ ] Asset inventory, data classification, vendor dependencies và owners đã reconcile.
-- [ ] Mỗi risk/security requirement có mapping tới control và audit test phù hợp.
-- [ ] Có phân biệt point-in-time, period-of-time và continuous assertions.
-- [ ] Population và sampling method được xác định, các exclusions được công bố.
-- [ ] Control owners, audit reviewers, evidence custodians và risk approvers được ghi.
-- [ ] Evidence requests có ID, scope, period, owner, due, expected fields.
-- [ ] Có status riêng cho request vs evidence sufficiency vs control verdict.
-- [ ] Evidence artifacts có source, collection time, resource ID, type và phiên bản.
-- [ ] Evidence có integrity/provenance metadata và storage classification phù hợp.
-- [ ] Vault và tracker có RBAC, least privilege, audit trail, backup và retention.
-- [ ] Không đưa raw credentials, customer data không cần thiết vào audit tracker.
-- [ ] Reviewer xác minh relevance, sufficiency, reliability, timeliness và integrity.
-- [ ] Event logs có coverage và pipeline-health evidence khi cần chứng minh period.
-- [ ] Missing logs/fields/scanner errors không bị coi PASS.
-- [ ] Findings có expected/observed state, evidence, risk, owner và priority.
-- [ ] Findings lưu original/current deadlines, lịch sử gia hạn và lý do.
-- [ ] Actions có acceptance criteria, deployment refs và verifier phù hợp.
-- [ ] Mọi critical fix được retest trên đúng scope và có positive/negative tests.
-- [ ] RISK_ACCEPTED có approver, expiry, control bù và monitoring.
-- [ ] False positives được bác bỏ bằng evidence, không chỉ bằng lời nói.
-- [ ] Repeat findings/reopened findings được liên kết với lịch sử.
-- [ ] Approved scope/criteria changes không xóa kết luận cũ.
-- [ ] Third-party/inherited controls ghi rõ shared responsibility và giới hạn report.
-- [ ] Dashboard phân biệt progress, verification coverage, findings và evidence gaps.
-- [ ] Mọi KPI có mẫu số, định nghĩa đơn vị, kỳ và data completeness.
-- [ ] Connector/source health có giám sát, không dùng dữ liệu stale để tạo PASS mới.
-- [ ] Thay đổi IAM/CI/network/logging/DR có trigger revalidation.
-- [ ] Audit trail bảo vệ status/deadline/approval changes.
-- [ ] Các audit findings critical có escalation khi cần ứng cứu ngay.
-- [ ] Report nêu limitations, residual risks, scope và phương pháp.
-- [ ] Action register tiếp tục hoạt động sau khi report đã phát hành.
-- [ ] Có kế hoạch recheck và knowledge transfer tới control owners.
-- [ ] Audit conclusion gắn evidence/period/time, không rộng hơn phạm vi test.
+- [ ] Audit objectives, scope, criteria versions, audit period, and exclusions are approved.
+- [ ] Asset inventory, data classification, vendor dependencies, and owners are reconciled.
+- [ ] Every risk/security requirement maps to controls and suitable audit tests.
+- [ ] Point-in-time, period-of-time, and continuous assertions are distinguished.
+- [ ] Population and sampling methods are defined; exclusions disclosed.
+- [ ] Control owners, audit reviewers, evidence custodians, and risk approvers are assigned.
+- [ ] Evidence requests specify ID, scope, period, owner, due date, and expected fields.
+- [ ] Separate statuses exist for request vs. evidence sufficiency vs. control verdict.
+- [ ] Evidence artifacts record source, collection time, resource IDs, type, and version.
+- [ ] Evidence carries integrity/provenance metadata and proper storage classification.
+- [ ] Vaults and trackers enforce RBAC, least privilege, audit trails, backups, and retention.
+- [ ] Raw credentials and unnecessary customer data are kept out of audit trackers.
+- [ ] Reviewers verify relevance, sufficiency, reliability, timeliness, and integrity.
+- [ ] Event logs carry coverage and pipeline-health evidence for period assertions.
+- [ ] Missing logs/fields/scanner errors are never marked PASS.
+- [ ] Findings specify expected/observed states, evidence, risk, owner, and priority.
+- [ ] Findings preserve original/current deadlines, extension history, and rationale.
+- [ ] Actions include acceptance criteria, deployment refs, and assigned verifiers.
+- [ ] All critical fixes retest in-scope with positive/negative checks.
+- [ ] `RISK_ACCEPTED` specifies approver, expiry, compensating controls, and monitoring.
+- [ ] False positives are refuted with evidence, never verbal claims alone.
+- [ ] Repeat/reopened findings link back to prior history.
+- [ ] Approved scope/criteria revisions preserve older conclusions.
+- [ ] Third-party/inherited controls document shared responsibilities and report limits.
+- [ ] Dashboards separate progress, verification coverage, findings, and evidence gaps.
+- [ ] Every KPI states denominators, counting units, period, and data completeness.
+- [ ] Connector/source health is monitored; stale data never generates fresh PASS.
+- [ ] IAM/CI/network/logging/DR changes trigger revalidation.
+- [ ] Audit trails protect status/deadline/approval edits.
+- [ ] Critical findings escalate immediately when active response is needed.
+- [ ] Reports disclose limitations, residual risks, scope, and methodology.
+- [ ] Action registers remain active post-report issuance.
+- [ ] Recheck schedules and knowledge transfer to control owners exist.
+- [ ] Audit conclusions align strictly with evidence/period/scope tested.
 
-## 32. Tình huống vận dụng
+## 32. Application Scenarios
 
-### Tình huống A — Snapshot sai môi trường
+### Scenario A — Wrong-Environment Snapshot
 
-Auditor yêu cầu effective IAM permissions của production, đội phát triển gửi screenshot staging đúng role name. Có chấp nhận evidence?
+An auditor requests effective production IAM permissions; engineering sends a staging screenshot showing the exact role name. Accept as evidence?
 
-**Không tự động.** Role name giống không chứng minh production permissions giống. Yêu cầu source/scope/resource IDs đúng, runtime readback và phép thử theo criterion.
+**Not automatically.** Identical role names do not prove identical production permissions. Require accurate source/scope/resource IDs, runtime readback, and criterion-based tests.
 
-### Tình huống B — Request quá hạn, control có thể vẫn hoạt động
+### Scenario B — Overdue Request While Control May Still Operate
 
-Một evidence request chưa được trả lời sau deadline, nhưng control owner nói policy đang enforce. Có đánh dấu control FAIL ngay?
+An evidence request passes its deadline unanswered, yet the control owner insists policy is enforced. Immediately mark the control FAIL?
 
-**Chưa đủ căn cứ.** Đánh dấu evidence request OVERDUE và control `INCONCLUSIVE/NOT_TESTED` nếu thiếu dữ liệu; escalation phù hợp. Nếu có bằng chứng riêng chứng minh policy fail thì mới ghi finding FAIL theo criterion.
+**Insufficient basis.** Mark the evidence request OVERDUE and control `INCONCLUSIVE/NOT_TESTED` due to missing data; escalate appropriately. Mark FAIL only if separate evidence proves the policy actually failed the criterion.
 
-### Tình huống C — Đóng finding khi merge PR
+### Scenario C — Closing Findings on PR Merge
 
-PR thu hẹp IAM merged, nhưng policy production chưa deploy. Status verified fixed đúng chưa?
+A PR narrowing IAM permissions merged, yet production policies have not deployed. Is `VERIFIED_FIXED` accurate?
 
-**Chưa.** Phải xác minh effective permissions, scope, allowed/denied tests, artifact/config revision. Trạng thái phù hợp hơn là pending deployment/verification.
+**No.** Verify effective permissions, scope, allow/deny tests, and artifact/config revisions. A status like pending deployment/verification fits better.
 
-### Tình huống D — Một control PASS ở staging
+### Scenario D — Control PASSes in Staging
 
-Kiểm thử authorization tenant A/B đạt trên staging, production dùng deployment khác và CDN config mới. Có thể ghi production PASS?
+Tenant A/B authorization tests pass in staging, while production uses a different deployment and updated CDN config. Can production be marked PASS?
 
-**Không tự động.** Cần đối chiếu release/config và test được phê duyệt trên môi trường tương ứng hoặc ghi limits.
+**Not automatically.** Reconcile release/config parity and run authorized checks in the target environment, or explicitly disclose limitations.
 
-### Tình huống E — Logging bị ngắt giữa kỳ
+### Scenario E — Logging Interrupted Mid-Period
 
-Cloud audit chỉ có logs từ đầu và cuối quý; pipeline mất một tuần. Auditor muốn đánh giá mọi privileged changes trong cả quý. Kết luận?
+Cloud audits cover only quarter-start and quarter-end; the pipeline dropped one week mid-quarter. The auditor wants to evaluate all privileged changes across the entire quarter. Conclusion?
 
-**Coverage gap.** Cần evidence thay thế đáng tin, đánh giá impact, ghi INCONCLUSIVE cho khoảng thiếu, không diễn giải query rỗng là không có thay đổi.
+**Coverage gap.** Seek reliable alternative evidence, assess impact, mark the missing interval INCONCLUSIVE, and never treat empty query results as zero changes.
 
-### Tình huống F — Sample size nhỏ và lệch
+### Scenario F — Small and Biased Sample
 
-Có 60 production releases, audit chọn 5 releases bình thường, bỏ hết emergency deployments. Có thể tuyên bố mọi release đã tuân thủ gate?
+Out of 60 production releases, the audit checks 5 routine releases, skipping all emergency deployments. Can it claim all releases obeyed release gates?
 
-**Không đủ.** Cần population reconciliation và sampling theo risk/cadence, nêu giới hạn suy rộng. Emergency paths thường cần được xét theo threat model.
+**Insufficient.** Reconcile the population, sample by risk/cadence, and disclose extrapolation limits. Emergency paths usually demand explicit threat-model scrutiny.
 
-### Tình huống G — Mất bản gốc evidence
+### Scenario G — Original Evidence Lost
 
-Một evidence report được sửa trong thư mục chia sẻ, không có version history hoặc hash, nhưng tên file vẫn “final”. Có thể coi nguyên vẹn?
+An evidence report was edited inside a shared folder lacking version history or hashes, yet its filename still reads "final." Can it be treated as intact?
 
-**Không có căn cứ đầy đủ.** Cần provenance, versioning và trusted source. Khôi phục bản gốc có thẩm quyền nếu còn; ghi thiếu sót quản trị evidence.
+**No sufficient basis.** Provenance, versioning, and trusted sources are missing. Recover authoritative originals if possible; log an evidence-governance deficiency.
 
-### Tình huống H — Vendor có chứng nhận
+### Scenario H — Vendor Holds Certification
 
-Nhà cung cấp object storage gửi chứng nhận bảo mật, khách hàng không kiểm tra bucket public access settings. Điều gì thiếu?
+An object storage vendor supplies a security certificate, yet the customer never checked bucket public-access settings. What is missing?
 
-**Shared responsibility.** Báo cáo vendor có thể hỗ trợ inherited controls, nhưng bucket policy là customer control cần runtime evidence.
+**Shared responsibility.** Vendor reports support inherited controls, yet bucket policies are customer controls requiring runtime evidence.
 
-### Tình huống I — Scanner trả 0 findings khi token hết hạn
+### Scenario I — Scanner Returns 0 Findings When Token Expires
 
-Dashboard cho thấy không còn vulnerability, nhưng scanner credential đã hết hạn. Có thể auto-close 8 findings không?
+The dashboard shows zero vulnerabilities because the scanner credential expired. Can 8 open findings auto-close?
 
-**Không.** Cần đánh dấu source unhealthy và khôi phục kiểm tra; không lấy absence of findings làm proof of remediation.
+**No.** Flag the source unhealthy and restore scanning; never equate absence of findings with proof of remediation.
 
-### Tình huống J — Overdue được reset
+### Scenario J — Overdue Date Reset
 
-Một finding due tháng 3 được gia hạn tháng 5, hệ thống ghi đè original date. Rủi ro?
+A finding due in March is extended to May, overwriting the original date. What is the risk?
 
-Mất khả năng đo actual exposure/overdue và accountability. Cần lưu original/current due, lý do, approver và audit trail cho từng extension.
+Loss of true exposure/overdue measurement and accountability. Preserve original/current due dates, rationale, approvers, and extension audit trails.
 
-### Tình huống K — Risk acceptance bị gọi pass
+### Scenario K — Risk Acceptance Labeled Pass
 
-Risk owner chấp nhận service account quyền rộng trong 30 ngày, có control bù. Dashboard chuyển finding sang VERIFIED_FIXED. Có đúng?
+The risk owner accepts a broad service-account permission for 30 days with compensating controls. The dashboard flips the finding to `VERIFIED_FIXED`. Correct?
 
-**Không.** Phải ghi accepted risk có hạn và residual exposure; việc control bù được kiểm chứng không tự xóa finding.
+**No.** Record time-bound accepted risk and residual exposure; verified compensating controls do not erase the underlying finding.
 
-### Tình huống L — External auditor yêu cầu raw customer data
+### Scenario L — External Auditor Demands Raw Customer Data
 
-Một external auditor cần xác minh data isolation và đòi full production DB dump. Có phải đưa ngay?
+An external auditor verifying data isolation asks for a full production DB dump. Hand it over immediately?
 
-**Không.** Phải xét quyền, privacy và data minimization. Có thể dùng test fixtures, redacted refs, scoped query hoặc controlled access. Bằng chứng phải đủ, nhưng không mở dữ liệu tùy ý.
+**No.** Assess authorization, privacy, and data minimization. Use test fixtures, redacted references, scoped queries, or controlled access. Evidence must suffice without exposing arbitrary customer data.
 
-### Tình huống M — Evidence được thay mới nhưng kỳ cũ mất
+### Scenario M — Evidence Replaced and Prior Period Lost
 
-Một access-review report cũ được thay bằng file cùng tên với nội dung mới, không giữ version. Làm sao chứng minh compliance trong kỳ trước?
+An old access-review report was overwritten under the same filename with new content and no versioning. How do you prove last period's compliance?
 
-Không thể chỉ dùng file mới; cần lịch sử của source/report hoặc record bảo toàn. Tracker nên dùng immutable IDs, supersession links và retention phù hợp.
+You cannot rely solely on the new file; you need source/report history or preserved records. Trackers should enforce immutable IDs, supersession links, and proper retention.
 
-### Tình huống N — Control PASS nhưng audit trail thiếu
+### Scenario N — Control PASSes Yet Audit Trail Is Missing
 
-IAM controls đã được test đạt, nhưng reviewer có thể sửa findings và verdict không lưu log. Chất lượng audit tracking thế nào?
+IAM controls tested passing, yet reviewers can edit findings and verdicts unlogged. How strong is audit tracking?
 
-**Có governance/control gap của tracker.** Security control có thể đạt trong scope, nhưng accountability của assurance process chưa được chứng minh; cần tracker access/audit trail controls.
+**Tracker governance/control gap.** Security controls may pass within scope, yet assurance accountability remains unproven; add tracker access and audit-trail controls.
 
-### Tình huống O — Finding tái diễn sau khi đóng
+### Scenario O — Finding Recurs Post-Closure
 
-Một network rule được sửa, verified fixed; sau hai tuần controller cũ mở rule lại. Hành động?
+A network rule was fixed and verified; two weeks later an old controller reopened it. Action?
 
-Reopen finding/đánh dấu recurrence, điều tra automation drift, sửa root cause, thực hiện retest và cập nhật monitoring. Không coi kết luận cũ luôn còn hiệu lực.
+Reopen finding/flag recurrence, investigate automation drift, fix root cause, retest, and upgrade monitoring. Never assume old verdicts stay valid indefinitely.
 
-### Tình huống P — Report cut-off và bằng chứng đến muộn
+### Scenario P — Report Cut-Off vs. Late Evidence
 
-Sau khi báo cáo audit đã duyệt, source log mới cho thấy một control FAIL ở ngày cuối kỳ. Có thể không sửa vì report đã đóng?
+After the audit report is approved, new source logs show a control FAILED on the final day of the period. Ignore it because the report closed?
 
-**Không nên bỏ qua bằng chứng trọng yếu.** Cần policy xử lý subsequent information, đánh giá ảnh hưởng, addendum/reissue khi cần và giữ lịch sử report.
+**Never ignore material evidence.** Follow subsequent-information policies, assess impact, issue addenda/reissues where warranted, and preserve report version history.
 
-### Tình huống Q — Một reviewer duyệt chính mình
+### Scenario Q — Reviewer Self-Approves
 
-Control owner nộp screenshot, đánh ACCEPTED và verified đóng finding mà không có reviewer riêng trong case critical. Có rủi ro gì?
+A control owner uploads a screenshot, marks ACCEPTED, and verifies finding closure without an independent reviewer on a critical case. What is the risk?
 
-Conflict of interest và thiếu independent verification. Cần separation of duties hoặc peer review được phê duyệt phù hợp với rủi ro.
+Conflict of interest and lack of independent verification. Enforce separation of duties or risk-appropriate approved peer review.
 
-### Tình huống R — Backup thành công nhưng không restore
+### Scenario R — Backups Succeed Without Restores
 
-SRE đưa 30 backup-success events cho control “phục hồi dịch vụ trong RTO/RPO”. Có đủ không?
+SRE provides 30 backup-success events for "service recovers within RTO/RPO." Sufficient?
 
-**Chưa.** Events chỉ hỗ trợ backup creation; cần restore test, consistency, business/security verification và timing theo scenario.
+**Not yet.** Events prove only backup creation; require restore tests, consistency checks, business/security validation, and scenario timing.
 
-### Tình huống S — Giao việc cho owner đã nghỉ
+### Scenario S — Assigned to Departed Owner
 
-Finding high-risk có owner thuộc team cũ đã rời tổ chức, dashboard vẫn báo “In progress”. Giải quyết?
+A high-risk finding's owner left the organization, while the dashboard still reads "In progress." Resolution?
 
-Cần ownership reconciliation, reassignment có history, escalation và risk assessment. Không nên chờ SLA trễ mới xác định owner.
+Reconcile ownership, reassign with audit history, escalate, and reassess risk. Do not wait for SLA breaches to verify owners.
 
-### Tình huống T — 95% evidence requests nộp đủ
+### Scenario T — 95% of Evidence Requests Submitted
 
-Mọi team báo tiến độ 95%, nhưng một finding critical IAM đang xác nhận và sáu control assertions chưa có data. Có thể công bố “audit đạt 95%” không?
+All teams report 95% progress, yet a critical IAM finding is confirmed and six control assertions lack data. Can you announce "audit 95% compliant"?
 
-Chỉ có thể mô tả **tỷ lệ request submission theo định nghĩa**, không suy thành compliance hay security posture. Báo riêng critical findings, gaps, evidence quality và assurance conclusions.
+Report only **request submission rate per its definition**—never extrapolate into compliance or security posture. Disclose critical findings, gaps, evidence quality, and scoped conclusions separately.
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Theo dõi audit** là năng lực quản trị toàn bộ vòng đời đánh giá và bằng chứng bảo mật: từ **scope, tiêu chí, kế hoạch, evidence requests, reviewer decisions đến findings, remedial actions, retests và quyết định rủi ro**. Một tracker tốt giúp biết ai đang chịu trách nhiệm, bằng chứng có phù hợp và còn hiệu lực không, thời hạn nào đang trễ, control nào thực sự đã được xác minh và kết luận nào cần xem lại sau thay đổi.
+**Audit tracking** is the capability governing the entire security assessment and evidence lifecycle: from **scope, criteria, plans, evidence requests, and reviewer decisions to findings, remediation actions, retests, and risk decisions**. A strong tracker reveals who is accountable, whether evidence is relevant and current, which deadlines lag, which controls are genuinely verified, and which conclusions need re-evaluation after changes.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, audit tracking hỗ trợ **evidence-based security assurance**: kiểm tra yêu cầu và controls dựa trên thông tin có thể truy vết, không đánh đồng việc upload file với PASS, việc merge PR với verified remediation, việc chấp nhận ngoại lệ với fix, hay thiếu dữ liệu với không có vi phạm. Bằng chứng cần đi cùng metadata, provenance, classification, version, thời điểm, phạm vi và reviewer. Mọi kết luận cần công khai phần chưa được kiểm chứng và residual risk.
+Within **SECURITY_SECURITY_ASSURANCE**, audit tracking underpins **evidence-based security assurance**: verifying requirements and controls through traceable facts without equating file uploads with PASS, merged PRs with verified fixes, accepted exceptions with remediation, or missing data with zero violations. Evidence must travel with metadata, provenance, classification, versions, timestamps, scope, and reviewers. Every conclusion must transparently disclose untested boundaries and residual risks.
 
-Một chương trình trưởng thành kết hợp kiểm toán theo kỳ với **continuous control monitoring**, phát hiện drift, tự động hóa có kiểm soát, lịch sử không bị ghi đè, phương pháp sampling rõ và xử lý findings đến khi có test/evidence chứng minh. Khi hệ thống, vendor, asset hoặc threat model thay đổi, các claims liên quan phải được đánh giá lại.
+A mature program blends periodic audits with **continuous control monitoring**, drift detection, governed automation, non-overwritten history, explicit sampling methods, and tracking findings through to test-backed closure. Whenever systems, vendors, assets, or threat models shift, re-evaluate linked claims.
 
-**Theo dõi audit chỉ tạo được niềm tin có căn cứ khi mỗi kết luận quan trọng đều nối được tới yêu cầu, bằng chứng phù hợp, người chịu trách nhiệm, phép kiểm chứng hiệu lực và quyết định về rủi ro còn lại — trong đúng phạm vi và thời gian đã đánh giá.**
-
-
-
-
-
-
+**Audit tracking creates grounded confidence only when every material conclusion links back to a requirement, appropriate evidence, an accountable owner, effectiveness verification, and authorized residual-risk decisions—strictly within the evaluated scope and timeframe.**

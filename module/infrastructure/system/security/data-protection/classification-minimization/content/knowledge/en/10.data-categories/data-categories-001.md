@@ -1,68 +1,68 @@
 # Identity data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **identity data (dữ liệu định danh)** và phân biệt định danh trực tiếp, gián tiếp, định danh tài khoản, dữ liệu xác minh danh tính, dữ liệu xác thực và dữ liệu sinh trắc học.
-- Nhận ra rủi ro **liên kết nhiều thuộc tính để xác định một người**, kể cả khi từng thuộc tính riêng lẻ có vẻ không nhạy cảm.
-- Phân loại identity data theo **loại dữ liệu, ngữ cảnh, mục đích, khả năng liên kết, mức độ tác động** và chính sách áp dụng.
-- Thiết kế luồng kiểm kê, thu thập tối thiểu, kiểm soát truy cập, masking, redaction, tokenization/pseudonymization, retention và xóa.
-- Phát hiện dữ liệu định danh bị nhân bản vào log, bản sao, dữ liệu kiểm thử, báo cáo, bộ máy tìm kiếm và hệ thống AI/RAG.
-- Kiểm tra chính sách bằng các ca được phép/bị từ chối, xử lý dữ liệu chưa được phân loại và đánh giá rủi ro tái định danh.
+- Explain **identity data** and distinguish between direct identifiers, indirect identifiers, account identifiers, identity verification data, authentication data, and biometric data.
+- Recognize the risk of **linking multiple attributes to identify a person**, even when each individual attribute appears non-sensitive.
+- Classify identity data by **data category, context, purpose, linkability, impact level**, and applicable policy.
+- Design workflows for inventory, minimal collection, access control, masking, redaction, tokenization/pseudonymization, retention, and deletion.
+- Detect identity data duplicated into logs, copies, test data, reports, search engines, and AI/RAG systems.
+- Test policies using allowed/denied cases, handle unclassified data, and assess re-identification risk.
 
-Bài thuộc chương **Nhóm dữ liệu** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**: thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích và phạm vi chia sẻ, rồi bảo vệ toàn bộ vòng đời.
+This lesson belongs to the **Data Categories** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module: designing data classification and minimization policies from inventory and sensitivity labeling to defining purpose and sharing scope, and protecting the entire lifecycle.
 
-## 1. Identity data là gì?
+## 1. What is identity data?
 
-**Identity data** là tập thông tin có thể dùng để **nhận biết, phân biệt, xác minh, liên hệ hoặc liên kết** một cá nhân với hồ sơ, tài khoản, giao dịch hay hoạt động. Dữ liệu có thể định danh trực tiếp một người, hoặc chỉ có ý nghĩa định danh khi kết hợp với thông tin khác.
+**Identity data** is information that can be used to **recognize, distinguish, verify, contact, or link** an individual with a profile, account, transaction, or activity. The data may directly identify a person, or only become identifying when combined with other information.
 
-Ví dụ:
+Examples:
 
-- Họ tên đầy đủ kèm một số định danh, giấy tờ hoặc địa chỉ có thể cho phép xác định một người cụ thể.
-- Mã người dùng (`user_id`), cookie đăng nhập hoặc mã thiết bị có thể liên kết một loạt hành vi đến một tài khoản, dù không chứa tên hiển thị.
-- Địa chỉ IP, vị trí, thời điểm truy cập hoặc đặc điểm thiết bị có thể trở thành dữ liệu liên quan đến cá nhân khi kết hợp với nhật ký và bảng liên kết.
-- Ảnh giấy tờ tùy thân có thể chứa đồng thời tên, ảnh chân dung, số giấy tờ, ngày sinh, địa chỉ và metadata.
-- Mẫu sinh trắc học được dùng để nhận dạng hoặc xác thực có thể có rủi ro riêng vì khó thay đổi đặc điểm cơ thể nếu bị lộ.
+- A full name accompanied by an identifier number, document, or address may allow identifying a specific person.
+- A user ID (`user_id`), login cookie, or device ID can link a series of behaviors to an account, even without containing a display name.
+- An IP address, location, access timestamp, or device characteristics can become data related to an individual when combined with logs and linkage tables.
+- A photo of an identity document may simultaneously contain a name, portrait photo, document number, date of birth, address, and metadata.
+- A biometric template used for identification or authentication can carry distinct risks because physical characteristics are difficult to change if exposed.
 
-**Dữ liệu cá nhân**, **identity data** và **dữ liệu nhạy cảm** là những khái niệm có liên hệ nhưng không hoàn toàn đồng nghĩa. Một dữ liệu định danh có thể là dữ liệu cá nhân; mức bảo vệ và điều kiện xử lý cụ thể còn phụ thuộc ngữ cảnh, mục đích, khả năng liên kết, nguy cơ gây hại và quy định pháp luật áp dụng. Không tự coi toàn bộ identity data thuộc cùng một nhãn, cũng không hạ thấp rủi ro chỉ vì một giá trị không có tên người.
+**Personal data**, **identity data**, and **sensitive data** are related concepts, though not completely synonymous. An item of identity data may be personal data; the specific protection level and processing conditions still depend on context, purpose, linkability, risk of harm, and applicable laws. Do not automatically treat all identity data as having the same label, nor downplay the risk simply because a value lacks a person's name.
 
-### Ba câu hỏi nền tảng
+### Three Foundational Questions
 
-1. Dữ liệu có thể **nhận ra ai** khi đứng một mình hoặc kết hợp với nguồn thông tin hợp lý có sẵn?
-2. Dữ liệu giúp **xác minh/chiếm quyền** danh tính hay chỉ là khóa tham chiếu? Có hậu quả gì nếu bị lộ hoặc sửa?
-3. Nghiệp vụ có **thực sự cần thu thập, giữ và chia sẻ** toàn bộ dữ liệu này cho mục đích đã phê duyệt không?
+1. Can the data **identify someone** on its own or when combined with reasonably available information sources?
+2. Does the data help **verify/take over** an identity, or is it merely a reference key? What are the consequences if it is exposed or altered?
+3. Does the business **genuinely need to collect, retain, and share** all of this data for the approved purpose?
 
-Trả lời ba câu hỏi giúp chọn biện pháp bảo vệ và phạm vi xử lý phù hợp, thay vì phân loại theo tên cột hoặc đuôi file.
+Answering these three questions helps select appropriate safeguards and processing scope, rather than classifying solely by column name or file extension.
 
-## 2. Các nhóm identity data thường gặp
+## 2. Common Identity Data Categories
 
-| Nhóm | Ví dụ | Vai trò và rủi ro điển hình |
+| Category | Examples | Typical Role and Risks |
 | --- | --- | --- |
-| **Định danh trực tiếp** | Họ tên kết hợp ngữ cảnh, số giấy tờ định danh, số hộ chiếu, mã định danh có gắn một người | Có thể nhận ra hoặc tra cứu cá nhân trực tiếp; bị lộ có thể dẫn đến giả mạo hoặc xâm phạm riêng tư |
-| **Thông tin liên hệ** | Email cá nhân, số điện thoại, địa chỉ giao nhận, tài khoản liên hệ | Cho phép liên lạc/nhắm mục tiêu và liên kết với tài khoản, giao dịch |
-| **Định danh tài khoản** | `account_id`, `user_id`, mã khách hàng, số hồ sơ | Có thể là định danh gián tiếp nếu tổ chức có bảng ánh xạ tới cá nhân |
-| **Định danh trực tuyến** | Cookie ID, advertising ID, device ID, địa chỉ IP, session ID | Có thể liên kết hoạt động trong hoặc giữa các dịch vụ; session ID có thể là bí mật xác thực |
-| **Dữ liệu xác minh danh tính** | Ảnh chụp giấy tờ, kết quả đối chiếu, selfie dùng cho kiểm tra | Chứa nhiều thuộc tính; có thể bị sao chép hoặc dùng sai mục đích |
-| **Sinh trắc học** | Mẫu khuôn mặt, vân tay, giọng nói dùng để nhận dạng/xác thực | Rủi ro nếu bị lộ/tái sử dụng; mức bảo vệ phụ thuộc cách xử lý và pháp luật |
-| **Dữ liệu xác thực và khôi phục** | Mật khẩu, hash mật khẩu, token, khóa đăng nhập, mã OTP, recovery code | Có thể cho phép truy cập hoặc chiếm quyền tài khoản; cần quản trị như credential/secret |
-| **Thuộc tính bổ trợ nhận dạng** | Ngày sinh, giới tính khi được ghi nhận, vị trí, nghề nghiệp, lịch sử giao dịch | Có thể làm tăng khả năng tái định danh khi kết hợp với dữ liệu khác |
-| **Dữ liệu quan hệ** | Mã hộ gia đình, người đại diện, quan hệ nhân sự, nhóm sử dụng chung | Có thể tiết lộ hoặc suy ra danh tính của nhiều người |
-| **Bản dẫn xuất** | OCR giấy tờ, bản tóm tắt hồ sơ, kết quả matching, embedding, search index | Vẫn có thể tiết lộ thông tin hoặc liên kết về nguồn, dù định dạng thay đổi |
+| **Direct identifiers** | Full name combined with context, ID document number, passport number, identifier assigned to a person | Can identify or look up an individual directly; exposure can lead to impersonation or privacy violations |
+| **Contact information** | Personal email, phone number, delivery address, contact account | Enables communication/targeting and linkage to accounts and transactions |
+| **Account identifiers** | `account_id`, `user_id`, customer code, profile number | Can be an indirect identifier if the organization holds a mapping table to individuals |
+| **Online identifiers** | Cookie ID, advertising ID, device ID, IP address, session ID | Can link activity within or across services; a session ID can also be an authentication secret |
+| **Identity verification data** | Document photos, matching results, selfies used for verification | Contains multiple attributes; can be copied or misused |
+| **Biometrics** | Facial, fingerprint, or voice templates used for identification/authentication | Distinct risk if exposed/reused; protection level depends on processing method and law |
+| **Authentication and recovery data** | Passwords, password hashes, tokens, login keys, OTP codes, recovery codes | Can grant access or enable account takeover; must be governed as credentials/secrets |
+| **Supporting identification attributes** | Date of birth, recorded gender, location, occupation, transaction history | Can increase re-identification likelihood when combined with other data |
+| **Relational data** | Household ID, legal representative, HR relationships, shared usage groups | Can reveal or infer the identities of multiple people |
+| **Derived artifacts** | Document OCR, profile summaries, matching results, embeddings, search indexes | Can still disclose information or link back to the source, even when the format changes |
 
-Tên nhóm ở đây phục vụ **kiểm kê kỹ thuật và học tập**; một dữ liệu có thể thuộc nhiều nhóm. Ví dụ số điện thoại là thông tin liên hệ, nhưng trong một số hệ thống đồng thời là định danh đăng nhập và đầu vào khôi phục tài khoản.
+The category names here serve **technical inventory and learning**; a single data item may belong to multiple categories. For example, a phone number is contact information, yet in some systems it also serves as a login identifier and an account recovery input.
 
-### Đừng nhầm định danh với bí mật xác thực
+### Do Not Confuse Identifiers with Authentication Secrets
 
-`user_id` thường chỉ là khóa tham chiếu; bản thân nó không nhất thiết cho phép đăng nhập. Ngược lại `session_token` hoặc `api_key` có thể đóng vai trò **thông tin chứng thực**: nếu bị lộ, người khác có thể sử dụng quyền của chủ tài khoản hoặc dịch vụ trong một số điều kiện.
+`user_id` is typically only a reference key; by itself it does not necessarily grant login access. Conversely, `session_token` or `api_key` can act as **authentication credentials**: if exposed, someone else may exercise the account owner's or service's permissions under certain conditions.
 
-Vì vậy, phải quản lý **cả hai** lớp rủi ro: liên kết tới cá nhân và khả năng chiếm quyền. Một token không chứa tên cá nhân vẫn phải được bảo vệ như secret; một user ID không phải secret vẫn có thể là dữ liệu liên quan đến cá nhân khi liên kết với hành vi hoặc hồ sơ.
+Therefore, **both** risk classes must be managed: linkage to an individual and takeover capability. A token that contains no personal name must still be protected as a secret; a user ID that is not a secret can still be personal-related data when linked to behavior or profiles.
 
-## 3. Định danh trực tiếp, gián tiếp và khả năng tái định danh
+## 3. Direct Identifiers, Indirect Identifiers, and Re-identification Potential
 
-Một thuộc tính không trực tiếp tiết lộ tên người vẫn có thể cho phép xác định hoặc phân biệt người đó nếu có khả năng **liên kết với bảng tham chiếu, nhiều sự kiện hoặc dữ liệu bên ngoài**.
+An attribute that does not directly reveal a person's name can still allow identifying or distinguishing that person if it can be **linked with reference tables, multiple events, or external data**.
 
-Ví dụ hệ thống ghi:
+For example, a system records:
 
 ```text
 visitor_id: V-EXAMPLE-8F42
@@ -71,107 +71,107 @@ city: Example City
 page: /support/identity-verification
 ```
 
-`visitor_id` không phải họ tên; tuy nhiên nếu bảng account mapping liên kết nó tới một khách hàng, hoặc nhiều sự kiện được gom lại thành một hồ sơ hành vi, dữ liệu có thể trở thành thông tin liên quan đến cá nhân. Bỏ cột `name` khỏi bảng không đủ bảo đảm ẩn danh.
+`visitor_id` is not a full name; however, if an account mapping table links it to a customer, or if multiple events are aggregated into a behavioral profile, the data can become information related to an individual. Dropping the `name` column from a table is not sufficient to guarantee anonymity.
 
-### Ba mức nhận diện thực tế
+### Three Practical Identification Levels
 
-- **Định danh trực tiếp:** một giá trị hoặc tổ hợp nhỏ thông tin cho phép nhận ra một người với nguồn đối chiếu sẵn có.
-- **Định danh gián tiếp/liên kết:** mã giả, cookie, thiết bị hoặc đặc điểm có thể nối các sự kiện thành hồ sơ; bảng ánh xạ hoặc thông tin phụ trợ có thể tìm ra người.
-- **Thông tin đã được tổng hợp/ẩn danh hóa phù hợp:** kết quả được thiết kế nhằm không còn khả năng nhận dạng cá nhân theo ngữ cảnh và các phương tiện hợp lý có thể sử dụng; vẫn cần đánh giá nguy cơ nhóm nhỏ, suy luận và liên kết ngược.
+- **Direct identifier:** a single value or small combination of information that allows recognizing a person using readily available reference sources.
+- **Indirect/linkable identifier:** pseudonyms, cookies, devices, or characteristics that can stitch events into a profile; a mapping table or auxiliary information can trace back to the person.
+- **Properly aggregated/anonymized information:** output designed so that individuals are no longer identifiable given the context and reasonably usable means; small-group, inference, and reverse-linkage risks still need evaluation.
 
-**Pseudonymization (giả danh hóa)** thay định danh bằng mã, nhưng **không tự động tạo dữ liệu ẩn danh**. Nếu khóa ánh xạ còn tồn tại, dữ liệu vẫn có khả năng liên kết. Cần bảo vệ khóa ánh xạ tách biệt, hạn chế truy cập, giới hạn mục đích và retention.
+**Pseudonymization** replaces identifiers with codes, but **does not automatically produce anonymous data**. As long as the mapping key exists, the data remains linkable. The mapping key must be protected separately, with restricted access, purpose limitation, and retention controls.
 
-### Rủi ro qua tổ hợp thuộc tính
+### Risk via Attribute Combinations
 
-Giả sử một báo cáo chia sẻ dữ liệu không có tên hay số điện thoại nhưng giữ **ngày sinh, mã bưu chính, thời điểm giao dịch chính xác và cửa hàng**. Những thuộc tính có vẻ không trực tiếp định danh có thể trở nên hiếm khi kết hợp. Nếu bên nhận có thông tin giao dịch bổ sung, một cá nhân có thể bị xác định.
+Suppose a shared data report omits names and phone numbers but retains **date of birth, postal code, exact transaction timestamp, and store**. Attributes that do not look directly identifying can become unique when combined. If the recipient holds supplementary transaction data, an individual may be identified.
 
-Không thể kết luận “đã ẩn danh” chỉ dựa vào việc loại bỏ ba cột cố định. Cần đánh giá:
+You cannot conclude data is "anonymized" solely by removing three fixed columns. You must evaluate:
 
-1. Những nguồn đối chiếu có thể tiếp cận, bao gồm bảng ánh xạ nội bộ và dữ liệu có thể được bên nhận nắm giữ.
-2. Tính hiếm của tổ hợp thuộc tính, kích thước nhóm và độ chi tiết không gian/thời gian.
-3. Quyền/khả năng kết hợp dữ liệu qua các hệ thống, đối tác hoặc thời điểm.
-4. Khả năng suy luận lại người hoặc thông tin nhạy cảm từ kết quả tổng hợp.
-5. Khả năng trạng thái ẩn danh suy yếu khi có dữ liệu mới trong tương lai.
+1. Accessible reference sources, including internal mapping tables and data the recipient may hold.
+2. Uniqueness of attribute combinations, group sizes, and spatial/temporal granularity.
+3. Permissions/capabilities to combine data across systems, partners, or points in time.
+4. Likelihood of inferring individuals or sensitive information from aggregated results.
+5. Potential for anonymity to weaken when new data becomes available in the future.
 
-Không có phương pháp khử định danh duy nhất phù hợp mọi trường hợp. Đánh giá phải gắn với mục đích, tập dữ liệu, đối tượng nhận và mức rủi ro được chấp nhận.
+No single de-identification method fits every case. Assessment must be tied to purpose, dataset, recipient, and acceptable risk level.
 
-## 4. Nhận diện identity data trong dữ liệu có cấu trúc và phi cấu trúc
+## 4. Identifying Identity Data in Structured and Unstructured Data
 
-Identity data không chỉ nằm trong bảng `customers`. Nó thường xuất hiện ở những nơi hệ thống không gắn nhãn sẵn.
+Identity data does not live solely in the `customers` table. It frequently appears in places where the system has not pre-labeled it.
 
-| Nguồn | Ví dụ dữ liệu định danh ẩn | Cách kiểm kê/phát hiện |
+| Source | Examples of Hidden Identity Data | Inventory/Detection Approach |
 | --- | --- | --- |
-| Bảng quan hệ, NoSQL | `full_name`, `phone`, `identity_number`, khóa tham chiếu | Data dictionary, schema, lineage, sample giả/được phép kiểm tra |
-| Form và API | Request body, query string, header, response JSON | Xem schema, field allowlist, contract tests |
-| Email/chat/ticket | Thân thư, chữ ký, tin nhắn trích dẫn, file đính kèm | Parser, phát hiện entity, nhận diện attachment |
-| PDF/DOCX/spreadsheet | Văn bản, bảng, comment, metadata, file nhúng | Trích xuất nhiều lớp; kiểm tra các trang scan |
-| Ảnh và bản scan | Họ tên, ảnh, giấy tờ, mã QR, metadata ảnh | OCR, kiểm tra metadata và rà soát độ tin cậy |
-| Audio/video | Lời nói, phụ đề, thông tin nhận dạng trong khung hình | ASR, kiểm tra transcript/video với quyền hợp lệ |
-| Log/trace/error report | URL, token, cookie, payload, exception message | Kiểm tra template log, pipeline sanitizer và bản sao |
-| Analytics/telemetry | User ID, device ID, IP, event properties | Audit SDK và data flow tới nhà cung cấp |
-| AI/RAG | Prompt, OCR output, chunk, embedding, summary, cache | Liên kết nguồn, nhãn, quyền và nơi lưu dẫn xuất |
-| Backup/test/archive | Bản sao của những nguồn trên | Kiểm tra nơi lưu, quyền, thời hạn và quy trình phục hồi/xóa |
+| Relational tables, NoSQL | `full_name`, `phone`, `identity_number`, reference keys | Data dictionary, schema, lineage, synthetic/authorized inspection samples |
+| Forms and APIs | Request body, query string, headers, JSON responses | Schema inspection, field allowlists, contract tests |
+| Email/chat/tickets | Message body, signatures, quoted messages, attachments | Parsers, entity detection, attachment inspection |
+| PDF/DOCX/spreadsheets | Text, tables, comments, metadata, embedded files | Multi-layer extraction; inspect scanned pages |
+| Images and scans | Names, photos, ID documents, QR codes, image metadata | OCR, metadata inspection, and confidence review |
+| Audio/video | Speech, subtitles, identifying details in video frames | ASR, authorized transcript/video review |
+| Logs/traces/error reports | URLs, tokens, cookies, payloads, exception messages | Inspect log templates, pipeline sanitizers, and copies |
+| Analytics/telemetry | User ID, device ID, IP, event properties | Audit SDKs and data flows to providers |
+| AI/RAG | Prompts, OCR outputs, chunks, embeddings, summaries, caches | Link sources, labels, permissions, and derived storage locations |
+| Backups/tests/archives | Copies of the above sources | Review storage locations, permissions, retention, and restore/deletion procedures |
 
-### Bộ phát hiện chỉ là một nguồn tín hiệu
+### Detectors Are Only One Signal Source
 
-Có thể kết hợp regex, bộ kiểm tra định dạng, từ điển thuật ngữ, NER, nhận diện bí mật, OCR và phân loại ngữ cảnh. Nhưng:
+You can combine regex, format validators, term dictionaries, NER, secret detection, OCR, and contextual classification. However:
 
-- Một dãy số phù hợp định dạng giấy tờ có thể là dữ liệu giả hoặc mã không liên quan.
-- Dữ liệu thật có thể có dấu cách, ký tự OCR sai, cách viết rút gọn hoặc thiếu cấu trúc.
-- Họ tên phổ biến không tự đủ để xác định một cá nhân; kết hợp với địa chỉ, thời điểm, số hồ sơ có thể thay đổi đánh giá.
-- Một ảnh scan không OCR được **không có nghĩa** không chứa identity data.
-- Dữ liệu định danh trong log có thể xuất hiện ở một trường mới sau khi nâng cấp SDK hoặc đổi cấu trúc API.
+- A digit sequence matching an ID document format may be synthetic data or an unrelated code.
+- Real data may contain spaces, OCR character errors, abbreviations, or lack structure.
+- A common name alone is insufficient to identify an individual; combining it with an address, timestamp, and case number can change the assessment.
+- A scanned image that fails OCR **does not mean** it contains no identity data.
+- Identity data in logs can appear in a new field after an SDK upgrade or API structure change.
 
-Khi phân loại tự động có độ tin cậy thấp, đưa vào trạng thái `REVIEW_REQUIRED` và giới hạn việc xuất/chia sẻ theo chính sách. Không tự gắn nhãn `PUBLIC` chỉ vì bộ quét không phát hiện kết quả.
+When automated classification has low confidence, place the asset in `REVIEW_REQUIRED` status and restrict export/sharing per policy. Never automatically assign `PUBLIC` simply because a scanner returned no findings.
 
-## 5. Phân loại mức bảo vệ cho identity data
+## 5. Classifying Protection Levels for Identity Data
 
-**Nhóm dữ liệu** và **nhãn bảo mật** là hai trục khác nhau. “Identity data” mô tả **nội dung/khả năng nhận dạng**; nhãn `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` chỉ là ví dụ mức bảo vệ do tổ chức định nghĩa.
+**Data category** and **security classification label** are two distinct axes. "Identity data" describes **content/identifiability**; labels such as `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, and `RESTRICTED` are merely example protection levels defined by an organization.
 
-| Loại/hoàn cảnh | Phân tích rủi ro | Biện pháp thường cần xem xét |
+| Type/Context | Risk Analysis | Controls Commonly Requiring Consideration |
 | --- | --- | --- |
-| Tên người liên hệ đã được công bố hợp lệ trong danh bạ công khai | Có thể được dùng công khai trong đúng phạm vi đã phê duyệt; không vì vậy có quyền tái sử dụng vô hạn | Quản lý mục đích, nguồn công bố và tính cập nhật |
-| Email/số điện thoại khách hàng trong ticket | Có thể định danh/liên hệ cá nhân và liên kết hồ sơ | Giới hạn theo nhiệm vụ, không gửi vượt mục đích, masking khi hiển thị |
-| Mã tài khoản trong log cùng nhiều sự kiện | Có thể liên kết hành vi dù không có tên | Giới hạn truy cập log, thời gian giữ và khả năng tra ngược |
-| Ảnh giấy tờ định danh có số giấy tờ, chân dung và địa chỉ | Có nguy cơ cao nếu lộ và bị sử dụng sai | Quyền theo hồ sơ, masking/redaction, giới hạn download/export |
-| Sinh trắc học dùng nhận dạng/xác thực | Có rủi ro độc đáo do mẫu nhận dạng liên quan đặc điểm cơ thể | Đánh giá mục đích và nghĩa vụ riêng, bảo vệ mẫu/template, hạn chế tái sử dụng |
-| Token phiên và recovery code | Có thể cho phép truy cập tài khoản hoặc khôi phục quyền | Bảo vệ secret, không ghi log, vòng đời/ngắt hiệu lực phù hợp |
-| Dữ liệu được tổng hợp từ hàng nghìn hồ sơ | Có thể giảm khả năng nhận dạng nếu thiết kế đúng; nhóm nhỏ vẫn gây suy luận | Kiểm tra re-identification, hạn chế mức chi tiết và quyền xuất |
+| Contact person's name lawfully published in a public directory | May be used publicly within the approved scope; does not grant unlimited reuse rights | Manage purpose, publication source, and currency |
+| Customer email/phone number in a ticket | Can identify/contact an individual and link records | Limit by duty, do not send beyond purpose, mask on display |
+| Account ID in logs alongside many events | Can link behavior even without a name | Restrict log access, retention duration, and reverse-lookup capability |
+| Photo of ID document with document number, portrait, and address | High risk if exposed and misused | Case-scoped access, masking/redaction, download/export restrictions |
+| Biometrics used for identification/authentication | Unique risk because recognition templates relate to physical traits | Separate purpose and obligation assessment, template protection, reuse limits |
+| Session tokens and recovery codes | Can grant account access or recover privileges | Protect as secrets, do not log, appropriate lifecycle/revocation |
+| Data aggregated from thousands of records | Can reduce identifiability if properly designed; small groups still cause inference | Re-identification checks, granularity limits, and export controls |
 
-Nhãn cuối cùng phải dựa trên **chính sách tổ chức và đánh giá tình huống**, không lấy bảng này làm quy tắc pháp lý. Khi một tài liệu có nhiều phần, nếu xuất nguyên file thì kiểm soát theo phần nhạy cảm nhất mà bên nhận có thể tiếp cận; khi tạo **bản redaction an toàn**, có thể đánh giá và cấp nhãn riêng cho bản dẫn xuất sau kiểm tra.
+Final labels must be based on **organizational policy and situational assessment**, rather than treating this table as a legal rule. When a document has multiple sections, exporting the whole file requires controls matching the most sensitive section accessible to the recipient; when creating a **safely redacted version**, the derived output can be evaluated and labeled separately after verification.
 
-### Nền tảng bảo mật: tính bí mật, toàn vẹn, sẵn sàng
+### Security Foundations: Confidentiality, Integrity, Availability
 
-Identity data cần quan tâm:
+For identity data, consider:
 
-- **Confidentiality:** rò rỉ dẫn tới xâm phạm riêng tư, quấy rối, giả mạo hoặc chiếm quyền tài khoản.
-- **Integrity:** gán nhầm một giấy tờ cho tài khoản khác, sửa tên/thuộc tính, hoặc mapping sai có thể khiến xử lý yêu cầu sai người.
-- **Availability:** khi không thể xác minh danh tính, quy trình hỗ trợ/giao dịch có thể bị đình trệ; mức quan trọng phụ thuộc nghiệp vụ.
+- **Confidentiality:** leakage leads to privacy violations, harassment, impersonation, or account takeover.
+- **Integrity:** misassociating a document with another account, altering names/attributes, or incorrect mapping can cause requests to be processed for the wrong person.
+- **Availability:** when identity cannot be verified, support/transaction workflows may stall; criticality depends on the business function.
 
-Không nên chỉ tập trung mã hóa dữ liệu mà bỏ qua **ghép sai danh tính** và quy trình sửa/đối soát. Dữ liệu định danh chính xác nhưng được gửi sai người vẫn là vấn đề chia sẻ; dữ liệu được giữ bí mật nhưng **sai chủ thể** cũng có thể gây thiệt hại.
+Do not focus solely on encrypting data while overlooking **identity mismatch** and correction/reconciliation processes. Accurate identity data sent to the wrong person is still a sharing incident; data kept confidential yet tied to the **wrong subject** can also cause harm.
 
-## 6. Data inventory cho identity data
+## 6. Data Inventory for Identity Data
 
-Để áp dụng phân loại và tối thiểu hóa, trước tiên phải biết **dữ liệu định danh nào tồn tại và được xử lý ở đâu**. Mỗi tài sản nên có owner, mục đích và các liên kết đến activity, hệ thống, bên nhận và vòng đời.
+Before applying classification and minimization, you must know **what identity data exists and where it is processed**. Each asset should have an owner, purpose, and links to activities, systems, recipients, and lifecycle rules.
 
-| Nhóm metadata | Trường gợi ý | Ý nghĩa |
+| Metadata Group | Suggested Fields | Meaning |
 | --- | --- | --- |
-| Định danh tài sản | `asset_id`, `asset_type`, `owner_team` | Truy vết dữ liệu qua hệ thống |
-| Hoạt động/mục đích | `activity_id`, `allowed_purposes`, `prohibited_reuses` | Ngăn sử dụng sai mục đích |
-| Chủ thể dữ liệu | `data_subject_categories` | Khách hàng, nhân viên, đối tác, người liên quan |
-| Danh mục | `identity_categories`, `required_fields`, `optional_fields` | Xác định trường cần và trường dư |
-| Nhãn | `classification`, `classification_status`, `risk_reason` | Áp kiểm soát phù hợp mức rủi ro |
-| Nguồn và bản sao | `source_system`, `source_of_truth`, `derived_assets` | Tìm cả OCR, cache, log, chỉ mục và bản test |
-| Truy cập/chia sẻ | `roles`, `tenant_scope`, `recipient_categories`, `processors` | Kiểm soát người nhận và quyền theo hồ sơ |
-| Biến đổi | `masking_rules`, `tokenization_ref`, `redaction_ref` | Xác định bản nào còn dữ liệu gốc |
-| Vòng đời | `retention_policy_ref`, `deletion_trigger`, `deletion_targets` | Thực hiện hạn chế lưu và xóa |
-| Kiểm chứng | `evidence_ref`, `last_reviewed`, `policy_version` | Rà soát khi thay đổi hệ thống |
+| Asset identification | `asset_id`, `asset_type`, `owner_team` | Trace data across systems |
+| Activity/purpose | `activity_id`, `allowed_purposes`, `prohibited_reuses` | Prevent misuse beyond purpose |
+| Data subjects | `data_subject_categories` | Customers, employees, partners, related persons |
+| Categories | `identity_categories`, `required_fields`, `optional_fields` | Identify required vs. redundant fields |
+| Labels | `classification`, `classification_status`, `risk_reason` | Apply controls matching risk level |
+| Sources and copies | `source_system`, `source_of_truth`, `derived_assets` | Locate OCR, caches, logs, indexes, and test copies |
+| Access/sharing | `roles`, `tenant_scope`, `recipient_categories`, `processors` | Control recipients and case-scoped permissions |
+| Transformations | `masking_rules`, `tokenization_ref`, `redaction_ref` | Identify which copies still retain raw data |
+| Lifecycle | `retention_policy_ref`, `deletion_trigger`, `deletion_targets` | Enforce storage limitation and deletion |
+| Verification | `evidence_ref`, `last_reviewed`, `policy_version` | Re-review when systems change |
 
-**Không đưa số giấy tờ, token hoặc mật khẩu thật vào metadata inventory.** Inventory cần mô tả **loại trường** và liên kết tới nguồn được phân quyền. Có thể sử dụng dữ liệu giả trong ví dụ và kiểm thử.
+**Do not put real document numbers, tokens, or passwords into inventory metadata.** The inventory should describe **field types** and link to authorized sources. Synthetic data can be used in examples and tests.
 
-### Mẫu bản ghi YAML giả lập
+### Illustrative YAML Record Template
 
-Ví dụ quản trị sau không phải cấu hình chuẩn của một sản phẩm DLP/IAM; các giá trị và tên hệ thống được dựng để minh họa:
+The following governance example is not a standard configuration for a specific DLP/IAM product; values and system names are fabricated for illustration:
 
 ```yaml
 asset_id: IDENTITY-SUPPORT-ATTACHMENT-01
@@ -238,115 +238,115 @@ review:
   evidence_ref: null
 ```
 
-Các giá trị `REVIEW_REQUIRED`, `OCR-VENDOR-REVIEW-PENDING`, `PENDING` nhắc rằng hồ sơ **chưa đủ điều kiện phê duyệt**. Đừng hiểu `permitted_actions` hoặc `original_export` là hệ thống đã thực sự cưỡng chế quyền; phải liên kết với cấu hình, code, contract tests và quy trình xét duyệt. `retention.policy_ref` chỉ tham chiếu chính sách, không mặc định một số ngày.
+Values like `REVIEW_REQUIRED`, `OCR-VENDOR-REVIEW-PENDING`, and `PENDING` signal that the record **does not yet qualify for approval**. Do not interpret `permitted_actions` or `original_export` as meaning the system actually enforces permissions; they must be tied to configuration, code, contract tests, and approval workflows. `retention.policy_ref` merely references a policy and does not imply a default number of days.
 
-## 7. Data map: từ thu thập tới bản dẫn xuất
+## 7. Data Map: From Collection to Derived Artifacts
 
-Một trường identity data có thể đi qua nhiều luồng. Cần ghi **điểm nhập**, **điểm xuất**, **người nhận**, **mục đích**, **loại dữ liệu thực gửi** và những bản sao được tạo ra. Các luồng thường bị bỏ sót là log, email thông báo, backup, môi trường test và công cụ AI.
+An identity data field can travel through multiple flows. You must record **entry points**, **exit points**, **recipients**, **purpose**, **actual data types transmitted**, and any copies created. Commonly overlooked flows include logs, notification emails, backups, test environments, and AI tools.
 
 ```mermaid
 flowchart LR
-  USER["Khách hàng"] -->|Biểu mẫu / file scan| PORTAL["Cổng tiếp nhận"]
-  PORTAL -->|Tài liệu gốc| STORE["Kho attachment bảo vệ"]
-  PORTAL -->|Thông tin ticket tối thiểu| CASE["Ticket service"]
-  STORE -->|Chỉ khi được duyệt| OCR["Processor OCR"]
-  OCR -->|Văn bản trích xuất| VERIFY["Dịch vụ xác minh"]
-  VERIFY -->|Trạng thái| CASE
-  CASE -->|Bản masked| AGENT["Nhân viên được phân công"]
-  CASE -->|Kết quả tối thiểu| PARTNER["Bên nhận hợp lệ"]
-  VERIFY -. "Audit metadata" .-> AUDIT["Audit / monitoring"]
-  STORE -. "Backup" .-> BACKUP["Kho phục hồi"]
-  CASE -->|Đúng retention| DELETE["Xóa / hạn chế theo chính sách"]
+  USER["Customer"] -->|Form / scanned file| PORTAL["Intake Portal"]
+  PORTAL -->|Original document| STORE["Protected Attachment Store"]
+  PORTAL -->|Minimal ticket info| CASE["Ticket Service"]
+  STORE -->|Only when approved| OCR["OCR Processor"]
+  OCR -->|Extracted text| VERIFY["Verification Service"]
+  VERIFY -->|Status| CASE
+  CASE -->|Masked view| AGENT["Assigned Staff"]
+  CASE -->|Minimal result| PARTNER["Authorized Recipient"]
+  VERIFY -. "Audit metadata" .-> AUDIT["Audit / Monitoring"]
+  STORE -. "Backup" .-> BACKUP["Recovery Storage"]
+  CASE -->|Per retention| DELETE["Policy-based Deletion / Restriction"]
   STORE --> DELETE
   OCR --> DELETE
   AUDIT --> DELETE
   BACKUP --> DELETE
 ```
 
-Trong sơ đồ, việc gửi scan tới OCR là **điểm xuất dữ liệu** sang bên nhận khác, cần xác minh vai trò processor, subprocessor, nơi xử lý, chính sách sử dụng dữ liệu và việc lưu/xóa. Kết quả OCR cũng có thể có mức nhạy cảm tương tự ảnh nguồn. Khi chỉ cần gửi “đã xác minh”, tránh xuất cả ảnh và văn bản định danh.
+In the diagram, sending scans to OCR is a **data egress point** to another recipient, requiring verification of processor role, subprocessors, processing region, data usage policies, and retention/deletion practices. OCR output can also carry sensitivity similar to the source image. When only a "verified" result is needed, avoid exporting both the image and the identifying text.
 
-Một hệ thống có thể lưu cả `identity_document_image`, `ocr_text`, `portrait_crop`, `search_index` và `case_summary`. Những tài sản này cần **liên kết nguồn gốc và nhãn**, để yêu cầu thu hồi quyền, thay đổi chính sách hoặc xóa không chỉ tác động vào bản gốc.
+A system may store `identity_document_image`, `ocr_text`, `portrait_crop`, `search_index`, and `case_summary` simultaneously. These assets must **link back to their provenance and labels**, so that permission revocation, policy changes, or deletion requests do not affect only the original copy.
 
-## 8. Purpose limitation: xác định mục đích xử lý identity data
+## 8. Purpose Limitation: Defining Identity Data Processing Purposes
 
-Trước khi thu thập hoặc dùng identity data, định nghĩa **mục đích đủ cụ thể** và quyền sử dụng tương ứng.
+Before collecting or using identity data, define a **sufficiently specific purpose** and corresponding usage permissions.
 
-| Hoạt động | Identity data có thể cần | Dữ liệu nên tránh nếu không có lý do rõ |
+| Activity | Identity Data Potentially Needed | Data to Avoid Without Clear Justification |
 | --- | --- | --- |
-| Đăng ký tài khoản | Định danh tài khoản, kênh liên hệ cần cho dịch vụ | Bản scan giấy tờ chỉ để tạo một tài khoản cơ bản nếu không thực sự cần |
-| Gửi thông báo trạng thái đơn | Địa chỉ gửi thông báo và mã/trạng thái cần hiển thị | Toàn bộ hồ sơ, số giấy tờ, lịch sử hỗ trợ |
-| Xác minh yêu cầu nhạy cảm | Thông tin dùng để đối chiếu đúng chủ thể theo quy trình | Thu thập trọn bộ dữ liệu nếu chỉ cần một kết quả có xác minh |
-| Hỗ trợ khách hàng | Mã ticket, thông tin liên hệ tối thiểu, trạng thái xử lý | Bản identity document gốc ở mọi bước hỗ trợ |
-| Phân tích hiệu quả dịch vụ | Số lượng, tỷ lệ, chỉ số tổng hợp | Danh sách định danh đầy đủ không cần cho thống kê |
-| Marketing | Dữ liệu liên hệ trong phạm vi được phép, đúng lựa chọn và điều kiện áp dụng | Mượn thông tin giấy tờ/hồ sơ xác minh hoặc log để nhắm mục tiêu |
-| Phát hiện gian lận | Tín hiệu được đánh giá cần thiết theo chính sách/rủi ro | Thu thập vô hạn mọi thiết bị, vị trí, danh tính không có phạm vi |
-| Kiểm thử phần mềm | Dữ liệu giả với cấu trúc và bất biến đủ kiểm tra | Sao chép production chứa định danh thật chỉ vì thuận tiện |
+| Account registration | Account identifier, contact channel needed for the service | Scanned ID documents just to create a basic account if not genuinely required |
+| Sending order status notifications | Notification address and order code/status to display | Full profile, ID document numbers, support history |
+| Verifying sensitive requests | Information used to match the right subject per procedure | Collecting a full data bundle when only a verified result is needed |
+| Customer support | Ticket ID, minimal contact details, processing status | Original identity document at every support step |
+| Service effectiveness analytics | Counts, ratios, aggregate metrics | Full lists of identifiers unnecessary for statistics |
+| Marketing | Contact data within permitted scope, proper choices, and applicable conditions | Borrowing ID document/verification data or logs for targeting |
+| Fraud detection | Signals assessed as necessary per policy/risk | Unlimited collection of all devices, locations, and identities without scope |
+| Software testing | Synthetic data with sufficient structure and invariants for testing | Copying production data containing real identifiers merely for convenience |
 
-Một trường có thể cần thiết cho **activity A** nhưng không phù hợp với **activity B**. Việc người dùng đã cung cấp email để nhận xác nhận giao dịch không tự động cho phép dùng email đó cho hoạt động tiếp thị. Điều kiện cho phép xử lý cần được đánh giá theo quy định và ngữ cảnh thực tế.
+A field may be necessary for **activity A** yet inappropriate for **activity B**. The fact that a user provided an email to receive transaction confirmations does not automatically permit using that email for marketing. Lawful/permissible processing conditions must be assessed against applicable regulations and real-world context.
 
-**Không xem “purpose” do client tự gửi là bằng chứng quyền sử dụng.** Hệ thống cần gắn purpose với activity/workflow đã duyệt, vai trò, người được phân công và điều kiện thực thi; yêu cầu mục đích mới phải qua rà soát.
+**Never treat a client-supplied "purpose" as proof of authorization.** The system must bind purpose to an approved activity/workflow, role, assigned personnel, and execution conditions; requests for new purposes must go through review.
 
-## 9. Data minimization: giảm đúng dữ liệu tại từng giai đoạn
+## 9. Data Minimization: Reducing the Right Data at Each Stage
 
-Nguyên tắc tối thiểu hóa yêu cầu **chỉ thu thập, xử lý, sử dụng, chia sẻ và lưu giữ dữ liệu cần thiết cho mục đích hợp lệ đã xác định**. Quyền bảo vệ tốt không thể bù đắp hoàn toàn việc thu thập một file hoặc thuộc tính vốn không cần thiết.
+The minimization principle requires **collecting, processing, using, sharing, and retaining only the data necessary for a defined, valid purpose**. Strong access controls cannot fully compensate for collecting a file or attribute that was unnecessary to begin with.
 
-### Thu thập
+### Collection
 
-- Thiết kế biểu mẫu theo mục đích và nhóm người dùng; chỉ yêu cầu các trường thật sự cần.
-- Khi có thể, **dùng kết quả xác minh** thay vì luôn lưu bản scan giấy tờ.
-- Không yêu cầu ảnh giấy tờ, giọng nói hay thông tin sinh trắc học chỉ vì API hỗ trợ tải lên.
-- Giới hạn kích thước, định dạng, số lượng file, vùng cần OCR và phạm vi trường được xử lý.
-- Giải thích mục đích và việc chia sẻ với bên xử lý theo điều kiện áp dụng.
+- Design forms around the purpose and user group; request only genuinely needed fields.
+- Where possible, **use verification outcomes** instead of persistently storing scanned ID documents.
+- Do not demand document photos, voice recordings, or biometric info simply because an API supports file uploads.
+- Restrict file size, format, file count, OCR target regions, and the scope of fields processed.
+- Explain the purpose and sharing with processors in accordance with applicable conditions.
 
-### Lưu trữ và xử lý
+### Storage and Processing
 
-- Phân tách dữ liệu liên hệ, hồ sơ xác minh và dữ liệu nghiệp vụ khi điều đó giúp kiểm soát quyền.
-- Ưu tiên **tham chiếu tới tài sản gốc** thay vì sao chép nguyên bản đến mỗi microservice.
-- Bảo vệ khóa ánh xạ nếu dùng mã giả; không đặt khóa ánh xạ cùng quyền với bảng dữ liệu giả danh.
-- Hạn chế quá trình tự tạo bản trích xuất, thumbnail, preview, cache không có vòng đời.
-- Kiểm soát dữ liệu tạm của OCR/ASR, hệ thống tìm kiếm và hàng đợi lỗi.
+- Separate contact data, verification records, and business data when doing so helps enforce access control.
+- Prefer **references to the authoritative asset** rather than copying raw documents to every microservice.
+- Protect mapping keys when using pseudonyms; do not assign the same permissions to mapping keys as to the pseudonymized table.
+- Curb processes that automatically spawn lifecycle-less extractions, thumbnails, previews, and caches.
+- Control temporary OCR/ASR data, search indexes, and error queues.
 
-### Hiển thị, xuất và chia sẻ
+### Display, Export, and Sharing
 
-- Dùng **field allowlist** ở backend; không trả toàn bộ hồ sơ rồi chỉ ẩn trường bằng frontend.
-- Chỉ hiển thị phần cần cho nhiệm vụ: ví dụ trạng thái đã xác minh thay cho số giấy tờ.
-- Phân biệt quyền `read_masked` với quyền `read_original`, `download` và `export_original`.
-- Với đối tác, gửi đúng kết quả/trường mà hợp đồng và mục đích cho phép.
-- Không gửi toàn bộ document/CSV sang BI khi chỉ cần số liệu tổng hợp.
+- Use a **field allowlist** in the backend; do not return the entire profile and merely hide fields in the frontend.
+- Display only what the task requires: e.g., verified status instead of the document number.
+- Distinguish `read_masked` permissions from `read_original`, `download`, and `export_original`.
+- For partners, send only the exact results/fields permitted by contract and purpose.
+- Do not send full documents/CSVs to BI when only aggregate figures are needed.
 
-### Kết thúc mục đích
+### End of Purpose
 
-- Xác định sự kiện đóng hồ sơ và chính sách lưu cho từng loại dữ liệu/bản sao.
-- Xóa file tạm, trích xuất, cache, bản sao processor và bản dẫn xuất theo phạm vi/nghĩa vụ.
-- Hạn chế dữ liệu còn phải giữ vì nghĩa vụ khác; không tiếp tục dùng cho mục đích đã hoàn tất.
-- Lưu bằng chứng về thao tác xóa và ngoại lệ nhưng không chép nguyên identity data vào audit.
+- Define case-closure events and retention policies for each data type/copy.
+- Delete temporary files, extractions, caches, processor copies, and derived artifacts per scope/obligations.
+- Restrict data that must still be retained for other obligations; do not continue using it for the completed purpose.
+- Record evidence of deletion operations and exceptions without copying raw identity data into the audit log.
 
-## 10. Masking, redaction, pseudonymization và tokenization
+## 10. Masking, Redaction, Pseudonymization, and Tokenization
 
-Những kỹ thuật này **khác nhau về tác động tới dữ liệu gốc**, vì vậy không thể dùng thay thế tùy ý.
+These techniques **differ in their impact on source data**, so they cannot be substituted interchangeably.
 
-| Kỹ thuật | Ý nghĩa thực tế | Ví dụ giả lập | Giới hạn quan trọng |
+| Technique | Practical Meaning | Illustrative Example | Key Limitations |
 | --- | --- | --- | --- |
-| **Masking** | Che một phần hoặc toàn bộ giá trị khi hiển thị | `***-***-1234` | Bản gốc có thể vẫn tồn tại ở backend, log, response khác |
-| **Redaction** | Loại bỏ nội dung khỏi **bản được chia sẻ** | PDF xóa hẳn vùng số giấy tờ và text layer | Che bằng hình chữ nhật lên PDF không đủ nếu vẫn copy được chữ |
-| **Pseudonymization** | Thay định danh bằng mã, giữ khả năng tái liên kết có kiểm soát | `customer_42` → `PSEUDO-8F42` | Còn bảng ánh xạ hoặc khả năng liên kết khác nên chưa chắc ẩn danh |
-| **Tokenization** | Thay giá trị bằng token và lưu mapping trong dịch vụ/vault | Thay số định danh bằng token nghiệp vụ | Token và vault cần phân quyền, kiểm soát purpose, retention |
-| **Hashing** | Chuyển dữ liệu thành giá trị băm một chiều nếu triển khai đúng | `HMAC(identity, secret_key)` | Hash dữ liệu ít entropy có thể bị dò đoán; hash không tự ẩn danh |
-| **Aggregation** | Tổng hợp dữ liệu thành số liệu nhóm | Số ticket theo tuần | Nhóm quá nhỏ hoặc kết hợp nhiều thống kê vẫn có thể gây suy luận |
+| **Masking** | Hiding part or all of a value on display | `***-***-1234` | The original may still exist in the backend, logs, or other responses |
+| **Redaction** | Removing content from the **shared copy** | PDF with document number region and text layer permanently removed | Drawing a rectangle over a PDF is insufficient if text can still be copied |
+| **Pseudonymization** | Replacing identifiers with codes while preserving controlled re-linkability | `customer_42` -> `PSEUDO-8F42` | Mapping table or other linkage paths remain, so it is not necessarily anonymous |
+| **Tokenization** | Replacing values with tokens and storing mappings in a service/vault | Replacing ID number with a business token | Tokens and vaults require access control, purpose checks, and retention |
+| **Hashing** | Converting data into a one-way digest when properly implemented | `HMAC(identity, secret_key)` | Low-entropy data hashes can be guessed; hashing does not automatically anonymize |
+| **Aggregation** | Summarizing data into group metrics | Ticket count per week | Small groups or combining multiple statistics can still cause inference |
 
-### Khi nào nên dùng kỹ thuật nào?
+### When Should Each Technique Be Used?
 
-- **Nhân viên hỗ trợ xem hồ sơ:** thường chỉ cần masking hoặc một kết quả xác minh đã giảm dữ liệu; hệ thống nguồn vẫn cần bảo vệ bản gốc.
-- **Gửi tài liệu cho bên nhận không cần số giấy tờ:** tạo bản **redaction thật**, kiểm tra lớp ẩn và chỉ chia sẻ bản xuất sau phê duyệt.
-- **Phân tích xu hướng theo khách hàng mà hạn chế định danh trực tiếp:** cân nhắc mã giả và kiểm soát bảng mapping; đánh giá liệu việc liên kết dài hạn có thật cần.
-- **Đối chiếu giá trị từ nhiều nguồn mà không muốn phát tán raw identifier:** tokenization hoặc phép đối chiếu bảo mật phù hợp có thể giảm phơi lộ nhưng vẫn phải phân tích nguy cơ liên kết và quyền dùng.
-- **Test dữ liệu:** ưu tiên tạo dữ liệu giả hoàn toàn; việc masking một số trường không tự bảo đảm bản production đã trở thành synthetic hoặc anonymous.
+- **Support staff viewing a case:** usually only need masking or a data-reduced verification result; the source system must still protect the original.
+- **Sending documents to a recipient who does not need the document number:** produce a **true redacted copy**, inspect hidden layers, and share the export only after approval.
+- **Analyzing customer trends while limiting direct identifiers:** consider pseudonyms and control the mapping table; evaluate whether long-term linkage is truly necessary.
+- **Matching values across multiple sources without spreading raw identifiers:** tokenization or suitable privacy-preserving matching can reduce exposure, though linkage risks and usage permissions must still be analyzed.
+- **Test data:** prefer generating completely synthetic data; masking a few fields does not automatically guarantee a production copy has become synthetic or anonymous.
 
-Không nên dùng **mã hóa** thay cho minimization. Dữ liệu đã mã hóa vẫn được giải mã ở điểm sử dụng, và bên nhận có quyền giải mã vẫn có thể nhận dữ liệu vượt mục đích. Cần bảo vệ cả **đường đi dữ liệu** lẫn người nhận và vòng đời.
+Do not use **encryption** as a substitute for minimization. Encrypted data is still decrypted at the point of use, and a recipient with decryption rights can still receive data beyond the intended purpose. Both the **data path** and the recipients/lifecycle must be protected.
 
-## 11. Access control theo tài sản, hành động và mục đích
+## 11. Asset-, Action-, and Purpose-Based Access Control
 
-Nhãn `RESTRICTED` hoặc tên nhóm “identity data” chỉ là thuộc tính đầu vào. Quyền truy cập phải kiểm tra **ai, tài sản nào, hành động gì, trong ngữ cảnh nào và cho mục đích nào**.
+A `RESTRICTED` label or the "identity data" category is merely an input attribute. Access control must evaluate **who, which asset, which action, in what context, and for what purpose**.
 
 ```text
 Decision = Policy(
@@ -356,24 +356,24 @@ Decision = Policy(
 )
 ```
 
-Ví dụ đối với ảnh giấy tờ của ticket:
+Example for a ticket's ID document photo:
 
-| Subject/action | Quyết định minh họa | Lý do |
+| Subject/Action | Illustrative Decision | Rationale |
 | --- | --- | --- |
-| Nhân viên được phân công xem trạng thái xác minh | `ALLOW` | Cần trạng thái phục vụ nghiệp vụ, đúng ticket/tenant |
-| Nhân viên được phân công xem trường định danh đã che | `ALLOW_MASKED` nếu workflow cho phép | Chỉ hiện những phần cần thiết |
-| Nhân viên cùng vai trò nhưng không phụ trách ticket đọc ảnh | `DENY` | Thiếu quan hệ nghiệp vụ |
-| Người rà soát danh tính có quyền xem bản gốc | `ALLOW` có điều kiện | Có thể cần xác thực bổ sung và mục đích đúng quy trình |
-| Người được phép xem masked tải file gốc từ object URL | `DENY` | Quyền xem bị che không đồng nghĩa quyền tải bản gốc |
-| Job BI xuất bản scan sang báo cáo tổng hợp | `DENY` | Dữ liệu không cần cho mục đích thống kê |
-| Service AI gửi ảnh ra ngoài theo tích hợp chưa duyệt | `DENY/REVIEW` | Chưa xác minh bên nhận, mục đích, kiểm soát và retention |
+| Assigned staff viewing verification status | `ALLOW` | Status is needed for the workflow, matching ticket/tenant |
+| Assigned staff viewing masked identifier fields | `ALLOW_MASKED` if workflow permits | Shows only necessary parts |
+| Staff with same role but unassigned to the ticket reading the image | `DENY` | Lacks business relationship |
+| Identity reviewer authorized to view original | Conditional `ALLOW` | May require step-up authentication and valid workflow purpose |
+| User authorized for masked view downloading original file from object URL | `DENY` | Masked view permission does not grant original download permission |
+| BI job exporting scanned documents to an aggregate report | `DENY` | Data unnecessary for statistical purpose |
+| AI service sending images externally via an unapproved integration | `DENY/REVIEW` | Recipient, purpose, controls, and retention unverified |
 
-Đây là chính sách ví dụ; quyền và điều kiện cụ thể phải được định nghĩa bởi owner có thẩm quyền. **Phải kiểm tra tại backend, nơi phục vụ dữ liệu và tại điểm xuất**, không chỉ ẩn nút trên giao diện. Khi cấp URL tạm cho tài sản, cần giới hạn scope, thời hạn, người nhận và khả năng thu hồi theo chính sách.
+This is an example policy; specific permissions and conditions must be defined by an authoritative owner. **Checks must be enforced in the backend, at data-serving endpoints, and at export points**, not merely by hiding UI buttons. When issuing temporary URLs for assets, limit scope, expiration, recipient, and revocation capability per policy.
 
-### Pseudocode cho API xem identity data
+### Pseudocode for an Identity Data View API
 
 ```python
-# Mã giả: mô tả thứ tự kiểm tra, không phải mã production.
+# Pseudocode: illustrates check ordering, not production code.
 def get_identity_view(subject, case_id, requested_view, purpose):
     case = cases.load_authoritative(case_id)
     if case is None or not subject.authenticated:
@@ -405,213 +405,213 @@ def get_identity_view(subject, case_id, requested_view, purpose):
     return "DENY"
 ```
 
-Trong triển khai thật cần kiểm tra khả năng thay đổi quyền trong lúc xử lý, giới hạn response, chống IDOR/BOLA, audit metadata, ngăn cache cross-user và bảo vệ việc trả lỗi. Trường `purpose` do client gửi phải được đối chiếu với **workflow thực tế**; không cho tự khai mục đích hợp lệ rồi bỏ qua chính sách.
+In a real implementation, you must also handle permission changes during processing, response limits, IDOR/BOLA prevention, audit metadata, cross-user cache prevention, and safe error handling. A `purpose` field sent by the client must be validated against the **actual workflow**; never let clients self-assert a valid purpose to bypass policy.
 
-## 12. Retention và xóa identity data theo vòng đời
+## 12. Retention and Lifecycle Deletion for Identity Data
 
-Identity data không nên được lưu vĩnh viễn chỉ vì “sẽ có ích sau này”. Thời hạn giữ tùy **mục đích, nghĩa vụ hợp lệ, rủi ro và chính sách được phê duyệt**, không suy từ nhãn đơn lẻ.
+Identity data should not be kept forever simply because "it might be useful later." Retention duration depends on **purpose, valid obligations, risk, and approved policy**, rather than being inferred from a single label.
 
-Một bản ghi retention cần thể hiện:
+A retention record should specify:
 
-1. **Activity/purpose:** vì sao thu thập và dùng dữ liệu?
-2. **Sự kiện bắt đầu tính:** nhận yêu cầu, hoàn tất xác minh, đóng ticket hoặc mốc khác được quy định.
-3. **Loại dữ liệu:** số định danh, file gốc, kết quả xác minh, OCR text, audit metadata, mapping token...
-4. **Thời hạn/điều kiện:** tham chiếu chính sách và ngoại lệ được phép; tránh tự đặt số ngày.
-5. **Đích và bản dẫn xuất:** API, SaaS, object storage, backup, cache, search index, log, bản xuất trên thiết bị.
-6. **Trách nhiệm:** data owner, processor, subprocessor, người vận hành xóa và người xác minh.
-7. **Bằng chứng:** tác vụ xử lý, kết quả, ngoại lệ, giới hạn kỹ thuật và lịch kiểm tra lại.
+1. **Activity/purpose:** why the data is collected and used.
+2. **Trigger event:** request receipt, verification completion, ticket closure, or another defined milestone.
+3. **Data types:** ID numbers, original files, verification outcomes, OCR text, audit metadata, token mappings, etc.
+4. **Duration/conditions:** references to approved policies and permitted exceptions; avoid picking arbitrary day counts.
+5. **Destinations and derived copies:** APIs, SaaS, object storage, backups, caches, search indexes, logs, and device exports.
+6. **Responsibilities:** data owner, processor, subprocessor, deletion operator, and verifier.
+7. **Evidence:** execution jobs, outcomes, exceptions, technical constraints, and re-verification schedules.
 
-### Đồ thị xóa minh họa
+### Illustrative Deletion Flow Graph
 
 ```mermaid
 flowchart TD
-  A["Yêu cầu kết thúc/xóa dữ liệu theo chính sách"] --> B["Xác định asset và activity liên quan"]
-  B --> C["Kiểm tra nghĩa vụ giữ/ngoại lệ hợp lệ"]
-  C --> D["Xóa hoặc hạn chế bản gốc"]
-  D --> E["OCR, preview, summary, cache, search index"]
+  A["Policy-based data termination/deletion request"] --> B["Identify related assets and activities"]
+  B --> C["Check retention obligations / valid exceptions"]
+  C --> D["Delete or restrict original copy"]
+  D --> E["OCR, previews, summaries, caches, search indexes"]
   D --> F["Processor/subprocessor copies"]
-  D --> G["Log và backup theo quy tắc riêng"]
-  E --> H["Kiểm tra kết quả và truy vết"]
+  D --> G["Logs and backups per separate rules"]
+  E --> H["Verify results and trace execution"]
   F --> H
   G --> H
-  H --> I["Đóng yêu cầu theo phạm vi đã xác minh"]
+  H --> I["Close request within verified scope"]
 ```
 
-Nếu backup không hỗ trợ xóa ngay từng bản ghi, cần ghi chính xác **phạm vi xóa đã thực hiện, chính sách xóa theo chu kỳ, bảo vệ quyền truy cập và quy trình xử lý sau restore**. Không hứa “đã xóa mọi bản sao” khi còn dữ liệu tồn tại theo ngoại lệ hoặc giới hạn đã được phê duyệt.
+If backups do not support immediate per-record deletion, accurately document **the executed deletion scope, periodic backup expiration policy, access controls, and post-restore reconciliation procedures**. Never promise "all copies deleted" when data still persists under approved exceptions or technical constraints.
 
-Trường hợp **xóa nhầm mapping định danh** có thể làm hệ thống mất khả năng đối soát hợp lệ. Vì vậy, cần hiểu quan hệ giữa các khóa, giao dịch và nghĩa vụ còn hiệu lực trước khi thiết kế xóa; minimization là giảm dư thừa có căn cứ, không xóa ngẫu nhiên những trường ít được hiển thị.
+**Accidental deletion of identity mappings** can cause the system to lose legitimate reconciliation capability. Therefore, understand key relationships, transactions, and active obligations before designing deletion; minimization is justified reduction of redundancy, not randomly deleting rarely displayed fields.
 
-## 13. Log, backup, test và bản sao: nơi identity data dễ bị bỏ sót
+## 13. Logs, Backups, Tests, and Copies: Where Identity Data Is Easily Overlooked
 
-### Log và telemetry
+### Logs and Telemetry
 
-Identity data có thể lọt vào:
+Identity data can leak into:
 
-- URL path/query, request body, response, header, cookie hoặc access token.
-- Exception message, stack trace, HTTP client debug log.
-- Analytics event, trace attribute, crash report hoặc session replay.
-- Hàng đợi retry/dead-letter, bản dump lỗi, file tạm phục vụ chẩn đoán.
+- URL paths/queries, request bodies, responses, headers, cookies, or access tokens.
+- Exception messages, stack traces, and HTTP client debug logs.
+- Analytics events, trace attributes, crash reports, or session replays.
+- Retry/dead-letter queues, error dumps, and temporary diagnostic files.
 
-Ưu tiên ghi **mã tương quan, loại hành động, trạng thái, thời điểm, mã lỗi và quyết định policy**. Nếu cần định danh tương quan, cân nhắc mã giả có quản lý khóa/đường ánh xạ; không dùng raw số giấy tờ làm khóa log. Bộ lọc phải đặt **trước khi dữ liệu đi tới collector**, vì che dữ liệu trong UI monitoring không xóa được dữ liệu raw đã gửi.
+Prefer logging **correlation IDs, action types, statuses, timestamps, error codes, and policy decisions**. If a correlation identifier is needed, consider pseudonyms with managed keys/mapping paths; never use raw ID document numbers as log keys. Filters must be placed **before data reaches the collector**, since masking data in a monitoring UI does not remove raw data already ingested.
 
-### Backup và restore
+### Backup and Restore
 
-Backup chứa bản gốc hoặc bảng ánh xạ cũng là tài sản cần phân loại. Quyền restore, export và chia sẻ backup phải được hạn chế theo nhiệm vụ, mã hóa và kiểm thử khôi phục phù hợp. Khi dữ liệu bị xóa, ngăn việc restore đưa lại bản đã bị xóa/hạn chế vào sản xuất mà không áp quy trình xử lý liên quan.
+Backups containing original records or mapping tables are also assets requiring classification. Restore, export, and sharing permissions must be restricted by duty, encrypted, and appropriately tested for recovery. When data is deleted, prevent restores from reintroducing deleted or restricted records into production without applying relevant remediation steps.
 
-### Môi trường kiểm thử
+### Testing Environments
 
-Để kiểm tra chức năng định danh, nên tạo **danh tính giả, số định danh giả có định dạng được hệ thống hỗ trợ, tài liệu giả và ảnh minh họa không thuộc người thật**. Không lấy một tập sản xuất rồi chỉ thay tên hiển thị nếu email, địa chỉ, lịch sử giao dịch, metadata và bảng mapping vẫn có thể liên kết tới cá nhân.
+To test identity functionality, generate **synthetic identities, synthetic ID numbers in system-supported formats, mock documents, and illustration photos not belonging to real people**. Do not take a production dataset and merely replace display names if emails, addresses, transaction histories, metadata, and mapping tables can still link back to individuals.
 
-Nếu một trường hợp đặc biệt cần dùng dữ liệu thật, phải đánh giá riêng mục đích, quyền, mức biến đổi, đối tượng nhận, thời gian tồn tại, log, backup và khả năng tái định danh; không tự coi môi trường staging là phạm vi nội bộ an toàn tương đương production.
+If an exceptional case requires using real data, separately evaluate purpose, permissions, transformation level, recipients, lifespan, logs, backups, and re-identification risk; never assume staging is an internal perimeter equally secure as production.
 
-### Processor và subprocessor
+### Processors and Subprocessors
 
-Dịch vụ OCR, nhận diện tài liệu, gửi email, analytics, monitoring và lưu trữ có thể nhận identity data trong những activity cụ thể. Cần ghi nhận **loại dữ liệu thực nhận, mục đích, địa điểm xử lý, quyền nhân viên hỗ trợ, subprocessors, retention, xóa/trả và các bằng chứng**. Nếu provider dùng dữ liệu cho mục đích riêng, vai trò và điều kiện cho hoạt động đó phải được đánh giá, không mặc định chỉ là processor.
+OCR services, document verification providers, email senders, analytics, monitoring, and storage vendors may receive identity data within specific activities. Record **actual data types received, purpose, processing location, support staff access, subprocessors, retention, deletion/return, and evidence**. If a provider uses data for its own purposes, its role and legal conditions for that activity must be evaluated rather than assumed to be purely a processor.
 
-## 14. Identity data trong AI, OCR và RAG
+## 14. Identity Data in AI, OCR, and RAG
 
-Tài liệu định danh có thể đi từ ảnh tới OCR text, từ text tới embedding, rồi tới chunk tìm kiếm hoặc summary. Những bản dẫn xuất này có thể vẫn tiết lộ danh tính. Việc dữ liệu đã được biến đổi thành vector hoặc tóm tắt **không đồng nghĩa được ẩn danh hóa**.
+Identity documents can flow from image to OCR text, from text to embeddings, and then to search chunks or summaries. These derived artifacts can still disclose identities. Transforming data into vectors or summaries **does not equal anonymization**.
 
-### Những điểm kiểm soát thiết yếu
+### Essential Control Points
 
-1. **Trước khi gọi model/provider:** xác định activity và purpose được duyệt, quyền truy cập nguồn, nhãn và bên nhận; loại dữ liệu không cần hoặc bí mật truy cập.
-2. **Trong request:** chỉ gửi trang/trường cần xử lý, dùng redaction phù hợp nếu tác vụ vẫn khả thi, không đưa toàn bộ kho danh tính vào ngữ cảnh.
-3. **Tại provider:** xác minh điều kiện sử dụng đầu vào/đầu ra, retention, subprocessors, nơi xử lý và các tùy chọn training/logging.
-4. **Khi tạo dẫn xuất:** giữ `source_asset_id`, `classification`, `tenant_id`, quyền, purpose và version/retention trên chunk/summary khi cần.
-5. **Khi retrieval:** lọc quyền tài liệu trước khi lấy chunk vào prompt; không dựa vào lời nhắc “đừng tiết lộ”.
-6. **Khi nguồn đổi hoặc xóa:** cập nhật/xóa những bản dẫn xuất và cache liên quan theo chính sách.
+1. **Before calling the model/provider:** verify approved activity and purpose, source access rights, labels, and recipients; strip unnecessary data and access secrets.
+2. **In the request:** send only the pages/fields needed for processing, apply redaction where feasible without breaking the task, and never load the entire identity repository into context.
+3. **At the provider:** verify terms for input/output usage, retention, subprocessors, processing locations, and training/logging options.
+4. **When creating derivations:** preserve `source_asset_id`, `classification`, `tenant_id`, permissions, purpose, and version/retention metadata on chunks/summaries as needed.
+5. **At retrieval:** filter document permissions before injecting chunks into prompts; do not rely on prompt instructions like "do not disclose."
+6. **When the source changes or is deleted:** update/delete related derived artifacts and caches per policy.
 
-### Tình huống minh họa
+### Illustrative Scenario
 
-Nhân viên hỗ trợ hỏi chatbot: “Hồ sơ `CASE-123` đã được xác minh chưa?”. Nếu nhân viên thuộc đúng tenant và được phân công, hệ thống có thể trả **trạng thái xác minh**. Không cần đưa tên đầy đủ, ảnh giấy tờ và OCR text vào prompt nếu các trường đó không phục vụ câu hỏi.
+A support agent asks a chatbot: "Has case `CASE-123` been verified?" If the agent belongs to the correct tenant and is assigned to the case, the system may return the **verification status**. There is no need to inject the full name, document photo, and OCR text into the prompt when those fields do not serve the question.
 
-Nếu một nhân viên khác không có quyền truy cập `CASE-123` đặt cùng câu hỏi, chatbot phải từ chối hoặc không tiết lộ thông tin ngoài quyền, kể cả khi vector search khớp chính xác. Nếu chunk chứa thông tin định danh nhưng thiếu metadata quyền, phải hạn chế truy xuất và đưa vào review thay vì tự coi chunk được phép.
+If another employee without access to `CASE-123` asks the same question, the chatbot must deny or avoid disclosing out-of-scope information, even when vector search finds an exact match. If a chunk contains identifying information yet lacks permission metadata, restrict retrieval and route it for review rather than assuming access is allowed.
 
-### Nguy cơ kết hợp dữ liệu trong mô hình phân tích
+### Data Combination Risk in Analytical Models
 
-Việc kết hợp nhiều dấu hiệu như vị trí, thời gian, tần suất truy cập và device ID có thể tái tạo đường đi hay hành vi của một người. Một mô hình có thể tạo ra dự đoán về một cá nhân ngay cả khi input thiếu tên. Khi lập activity mới cho phân tích, phải xem lại **khả năng tái định danh hoặc suy luận**, phạm vi sử dụng, quyền đối tượng liên quan và yêu cầu đánh giá tác động khi phù hợp.
+Combining multiple signals such as location, timestamp, access frequency, and device ID can reconstruct a person's movements or behavior. A model can generate predictions about an individual even when inputs lack a name. When establishing a new analytical activity, review **re-identification or inference risk**, usage scope, data subject rights, and impact assessment requirements where applicable.
 
-## 15. Quy trình phân loại và kiểm soát identity data
+## 15. Identity Data Classification and Control Workflow
 
-Một pipeline có thể tổ chức theo các bước sau:
+A pipeline can be organized into the following steps:
 
 ```mermaid
 flowchart TD
-  A["Kiểm kê nguồn và mục đích"] --> B["Phát hiện loại identity data"]
-  B --> C["Đánh giá khả năng liên kết, ngữ cảnh và tác động"]
-  C --> D{"Đủ tin cậy để gắn nhãn?"}
-  D -- "Không" --> E["REVIEW_REQUIRED, giới hạn truy cập"]
-  D -- "Có" --> F["Ghi nhãn và provenance"]
+  A["Inventory sources and purposes"] --> B["Detect identity data types"]
+  B --> C["Assess linkability, context, and impact"]
+  C --> D{"Sufficient confidence to label?"}
+  D -- "No" --> E["REVIEW_REQUIRED, restrict access"]
+  D -- "Yes" --> F["Record labels and provenance"]
   E --> F
-  F --> G["Gắn policy theo purpose, action, tenant, role"]
-  G --> H["Giảm dữ liệu, masking/redaction trước điểm xuất"]
-  H --> I["Gắn retention, bản sao và đường xóa"]
-  I --> J["Audit, test, rà soát khi thay đổi"]
+  F --> G["Attach policy by purpose, action, tenant, role"]
+  G --> H["Minimize data, mask/redact before egress"]
+  H --> I["Attach retention, copies, and deletion paths"]
+  I --> J["Audit, test, review on change"]
 ```
 
-**Lưu ý:** đường từ `REVIEW_REQUIRED` tới gắn nhãn cần đi qua đánh giá của người/cơ chế có thẩm quyền và đủ bằng chứng. Sơ đồ rút gọn không hàm ý hệ thống tự động phê duyệt một dữ liệu chưa được xác minh.
+**Note:** the path from `REVIEW_REQUIRED` to labeling must go through review by an authorized person/mechanism with sufficient evidence. The simplified diagram does not imply the system automatically approves unverified data.
 
-### Các trigger rà soát lại
+### Re-review Triggers
 
-- Thêm trường `phone`, `national_id`, ảnh selfie hoặc ID từ nhà cung cấp mới.
-- Sử dụng email/ticket cho marketing hoặc purpose khác với khi thu thập.
-- Bắt đầu cho phép export CSV, thêm consumer của event, triển khai analytics SDK hoặc AI.
-- Thay đổi hệ thống xác minh, OCR provider, subprocessor hoặc vùng lưu/xử lý.
-- Đổi cách tạo pseudonym/token, nơi lưu mapping hoặc quyền người dùng.
-- Thay đổi retention, backup, môi trường test hoặc phát hiện identity data trong log.
-- Một tập dữ liệu trước đây được coi đã ẩn danh nay có thể liên kết với nguồn mới.
+- Adding `phone`, `national_id`, selfie photos, or IDs from a new provider.
+- Using emails/tickets for marketing or a purpose different from collection.
+- Enabling CSV exports, adding event consumers, or deploying analytics SDKs or AI.
+- Changing verification systems, OCR providers, subprocessors, or storage/processing regions.
+- Changing pseudonym/token generation, mapping storage locations, or user permissions.
+- Changing retention, backups, test environments, or discovering identity data in logs.
+- A dataset previously considered anonymized can now be linked with a new source.
 
-Mỗi thay đổi cần đánh giá impact lên **nhãn, quyền, dữ liệu tối thiểu, bên nhận và vòng đời**. Không chờ tới kỳ kiểm toán mới điều chỉnh một đường dữ liệu đã vượt phạm vi.
+Every change requires assessing impact on **labels, permissions, minimal data, recipients, and lifecycle**. Do not wait for an audit cycle to fix a data flow that has exceeded its scope.
 
-## 16. Kiểm thử với dữ liệu định danh giả lập
+## 16. Testing with Synthetic Identity Data
 
-Nên tạo tập test gồm thông tin giả, định dạng lỗi, dữ liệu cấu trúc/phi cấu trúc, tài liệu có nhiều mức nhạy cảm và các trường hợp liên kết gián tiếp.
+Create a test suite covering synthetic information, malformed inputs, structured/unstructured data, multi-sensitivity documents, and indirect linkage cases.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Bảng khách hàng có tên, email, số liên hệ và mã hồ sơ | Nhận diện danh mục identity data, gắn owner, purpose, quyền và retention |
-| Chỉ có `user_id` nhưng bảng mapping nội bộ còn tồn tại | Đánh giá tính liên kết, không tự tuyên bố dữ liệu ẩn danh |
-| API trả full `customer` trong khi UI chỉ cần trạng thái | Backend field allowlist loại bỏ trường dư; contract test phát hiện sai lệch |
-| Nhân viên được phân công xem bản masking | `ALLOW_MASKED` theo policy, không tiết lộ raw ở response khác |
-| Cùng người cố tải ảnh giấy tờ gốc khi thiếu quyền export | `DENY`, kể cả qua object URL trực tiếp |
-| Người đúng vai trò nhưng thuộc tenant khác | `DENY` theo tenant/quan hệ hồ sơ |
-| PDF scan có text layer nhạy cảm bên dưới hình chữ nhật che | Redaction test phát hiện phần văn bản có thể khôi phục |
-| OCR lỗi hoặc tài liệu chưa parse được | `REVIEW_REQUIRED`, không tự gắn nhãn thấp |
-| Log chứa token và request body giả lập | Bộ lọc loại bỏ secret và dữ liệu định danh dư trước monitoring |
-| Event chỉ cần trạng thái nhưng gửi thêm số giấy tờ | Payload/schema check chặn hoặc loại trường không cần |
-| Bản test thay tên nhưng còn bảng mapping chính xác | Phát hiện rủi ro tái định danh; yêu cầu synthetic data/biện pháp phù hợp |
-| RAG truy xuất chunk thuộc hồ sơ ngoài quyền | Chunk không được đưa vào prompt, câu trả lời hoặc citation |
-| Đã xóa bản gốc nhưng OCR text còn ở cache/index | Test vòng đời phát hiện sai lệch và xử lý bản dẫn xuất |
-| Processor mới nhận identity data khi chưa được duyệt | Luồng egress bị chặn/chờ review theo chính sách |
-| Dùng định danh liên hệ cho mục đích mới | Cần đánh giá purpose và điều kiện xử lý riêng trước khi triển khai |
+| Customer table containing name, email, contact number, and profile code | Identify identity data category, attach owner, purpose, permissions, and retention |
+| Only `user_id` present while internal mapping table exists | Assess linkability; do not declare data anonymous |
+| API returns full `customer` while UI only needs status | Backend field allowlist strips extra fields; contract test catches drift |
+| Assigned staff views masked copy | `ALLOW_MASKED` per policy; no raw exposure in other responses |
+| Same person attempts to download original document photo without export permission | `DENY`, including via direct object URL |
+| User with matching role but in another tenant | `DENY` by tenant/case relationship |
+| Scanned PDF with sensitive text layer beneath masking rectangle | Redaction test detects recoverable text |
+| OCR errors or unparseable document | `REVIEW_REQUIRED`, do not auto-assign low sensitivity |
+| Logs containing mock tokens and request bodies | Sanitizer strips secrets and excess identifiers before monitoring |
+| Event only needs status yet sends document number | Payload/schema check blocks or strips unnecessary fields |
+| Test copy replaces names yet retains exact mapping table | Detect re-identification risk; require synthetic data/appropriate controls |
+| RAG retrieves chunks from out-of-scope cases | Chunks excluded from prompt, answer, and citations |
+| Original deleted while OCR text remains in cache/index | Lifecycle test detects mismatch and processes derived artifacts |
+| New processor receives identity data before approval | Egress flow blocked/held for review per policy |
+| Using contact identifiers for a new purpose | Requires separate purpose and processing condition assessment before launch |
 
-Bộ kiểm thử phải gồm **test dương** để bảo đảm nghiệp vụ hợp lệ vẫn hoạt động: gửi thông báo đúng người nhận với trường tối thiểu, xác minh hồ sơ cho người được ủy quyền, hoặc xuất số liệu tổng hợp không làm lộ cá nhân. Chỉ kiểm tra các đường bị từ chối không đủ để đánh giá chất lượng vận hành.
+The test suite must include **positive tests** to ensure legitimate business workflows still function: sending notifications to the right recipient with minimal fields, verifying cases for authorized personnel, or exporting aggregate figures without exposing individuals. Testing only denied paths is insufficient to assess operational quality.
 
-### Chỉ số chất lượng chính sách
+### Policy Quality Metrics
 
-- Tỷ lệ tài sản identity data có owner, loại dữ liệu, nhãn, purpose và retention.
-- Tỷ lệ luồng export/API/log thực thi minimization và phân quyền theo resource/action.
-- Số trường dư bị loại khỏi response, event và báo cáo sau rà soát.
-- Tỷ lệ tài sản có liên kết tới bản OCR, index, backup, processor và đường xóa.
-- Số lần phát hiện dữ liệu định danh/secret trong log hoặc môi trường test.
-- Thời gian xử lý `REVIEW_REQUIRED` và cập nhật policy khi schema hoặc vendor thay đổi.
-- Độ chính xác/độ bao phủ của bộ phát hiện theo nguồn và ngôn ngữ; theo dõi đặc biệt việc bỏ lọt các trường nhạy cảm.
+- Percentage of identity data assets with owner, data category, label, purpose, and retention.
+- Percentage of export/API/log flows enforcing minimization and resource/action authorization.
+- Number of redundant fields removed from responses, events, and reports after review.
+- Percentage of assets linked to OCR copies, indexes, backups, processors, and deletion paths.
+- Number of incidents detecting identity data/secrets in logs or test environments.
+- Resolution time for `REVIEW_REQUIRED` items and policy updates when schemas or vendors change.
+- Detector precision/recall by source and language; pay special attention to missed sensitive fields.
 
-Không tối ưu một con số tổng duy nhất. Ví dụ bộ phát hiện đạt accuracy cao trên tập nhiều tài liệu công khai vẫn có thể bỏ lọt một tỷ lệ đáng lo ngại trong ảnh giấy tờ scan.
+Do not optimize a single aggregate metric. For example, a detector achieving high accuracy on a corpus mostly made of public documents may still miss an alarming proportion of scanned ID documents.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Pitfalls
 
-1. **Chỉ tìm tên hoặc số giấy tờ trong một bảng:** bỏ qua user ID, cookie, device ID, bảng mapping, OCR, log và dữ liệu dẫn xuất.
-2. **Gọi mọi giá trị đã thay tên là anonymous:** mã giả có thể tái liên kết hoặc kết hợp với nguồn ngoài.
-3. **Đồng nhất identifier với credential:** để lộ session token vì nghĩ đó chỉ là ID, hoặc gán mọi user ID là secret mà không xét chức năng.
-4. **Phân loại theo tên cột mà không xem ngữ cảnh:** một chuỗi số giống số định danh có thể là mã giả; dữ liệu thực lại có thể nằm trong câu tự do.
-5. **Thu thập giấy tờ chỉ vì có khả năng:** không chứng minh vì sao cần bản scan, dù chỉ cần trạng thái xác minh.
-6. **Masking ở frontend:** API, log, cache hoặc endpoint download vẫn trả dữ liệu gốc.
-7. **Redaction bằng hình chữ nhật:** text layer, comment, metadata hoặc ảnh nhúng vẫn chứa thông tin cần loại bỏ.
-8. **Sao chép production sang test:** thay tên hiển thị nhưng giữ email, địa chỉ và bảng mapping có thể xác định người.
-9. **Dùng dữ liệu định danh cho mục đích mới mà không review:** quyền đọc cho hỗ trợ không tự cho phép marketing hoặc training.
-10. **Không tính bản sao:** bản scan bị xóa nhưng OCR text, thumbnail, chunk, log hoặc backup vẫn lưu.
-11. **Tin rằng mã hóa giải quyết toàn bộ:** dữ liệu được gửi đúng TLS nhưng sai bên nhận hoặc vượt mục đích vẫn là vấn đề.
-12. **Tự đặt retention từ nhãn:** dữ liệu nhạy cảm phải được bảo vệ mạnh, nhưng thời hạn lưu cần theo mục đích/nghĩa vụ.
-13. **Để người dùng tự khai nhãn/tenant/purpose:** attacker có thể gửi metadata giả nếu server không kiểm chứng.
-14. **Không kiểm tra cập nhật và xóa mapping:** khóa định danh và mã giả có thể tồn tại lâu hơn mục đích, tạo khả năng tái liên kết ngoài dự kiến.
+1. **Searching only for names or document numbers in one table:** overlooking user IDs, cookies, device IDs, mapping tables, OCR, logs, and derived data.
+2. **Calling any name-replaced dataset anonymous:** pseudonyms can still be re-linked or combined with external sources.
+3. **Conflating identifiers with credentials:** exposing session tokens under the assumption they are just IDs, or treating every user ID as a secret without considering function.
+4. **Classifying by column name without context:** a digit string resembling an ID number might be a pseudonym; real data may reside in free-text sentences.
+5. **Collecting ID documents simply because it is possible:** failing to justify why a scan is needed when a verification status suffices.
+6. **Masking in the frontend:** APIs, logs, caches, or download endpoints still return the original data.
+7. **Redacting with black rectangles:** text layers, comments, metadata, or embedded images still contain the information meant to be removed.
+8. **Copying production to test:** replacing display names while keeping emails, addresses, and mapping tables can still identify people.
+9. **Using identity data for new purposes without review:** read access for support does not automatically permit marketing or training.
+10. **Ignoring copies:** scanned documents are deleted while OCR text, thumbnails, chunks, logs, or backups remain.
+11. **Believing encryption solves everything:** data sent over valid TLS to the wrong recipient or beyond purpose remains an issue.
+12. **Inferring retention solely from labels:** sensitive data requires strong protection, but storage duration must follow purpose/obligations.
+13. **Letting users self-declare labels/tenants/purposes:** attackers can send forged metadata if the server does not verify it.
+14. **Failing to verify mapping updates and deletions:** identifier keys and pseudonyms can outlive their purpose, creating unintended re-linkage capability.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Practice Exercise
 
-Một công ty vận hành cổng hỗ trợ với những tài sản sau:
+A company operates a support portal with the following assets:
 
-- **A — `account_id` và email khách hàng:** dùng để xác thực tài khoản và liên lạc khi xử lý ticket.
-- **B — Ảnh giấy tờ định danh:** chỉ nhận khi cần đối chiếu trong một số yêu cầu nhạy cảm.
-- **C — Bản OCR:** được tạo bởi dịch vụ bên ngoài, chứa tên và số giấy tờ trong văn bản.
-- **D — Event analytics:** lưu `user_id`, device ID, thời gian, trang được xem và hành động.
-- **E — Dashboard hỗ trợ:** quản lý chỉ cần số lượng ticket được giải quyết.
-- **F — Log lỗi và bản sao staging:** hiện chứa request body, token và một phần dữ liệu khách hàng.
-- **G — RAG index:** lưu chunk tóm tắt ticket nhưng chưa có nhãn hoặc metadata tenant.
+- **A — `account_id` and customer email:** used to authenticate accounts and communicate during ticket handling.
+- **B — Identity document photos:** collected only when matching is required for certain sensitive requests.
+- **C — OCR output:** generated by an external service, containing names and document numbers in text form.
+- **D — Analytics events:** storing `user_id`, device ID, timestamp, viewed page, and action.
+- **E — Support dashboard:** managers only need counts of resolved tickets.
+- **F — Error logs and staging copy:** currently contain request bodies, tokens, and partial customer data.
+- **G — RAG index:** stores ticket summary chunks without labels or tenant metadata.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại từng tài sản theo nhóm identity data và rủi ro liên kết/chiếm quyền; giải thích vì sao những trường không có tên người vẫn cần đánh giá.
-2. Xác định activity, purpose, data owner, điểm nhập/xuất và các bên nhận liên quan; nêu trường nào không cần chuyển sang dashboard E.
-3. Đề xuất nơi đặt masking/redaction, phân quyền đọc gốc, quyền export, kiểm soát log và chính sách dữ liệu test.
-4. Thiết kế luồng xử lý khi B hết nhu cầu: loại dữ liệu, processor, OCR text, preview, cache, RAG, backup và bằng chứng.
-5. Xây dựng hai test được phép và bốn test phải từ chối/phát hiện lỗi.
+1. Classify each asset by identity data category and linkage/takeover risk; explain why fields without personal names still require assessment.
+2. Identify the activity, purpose, data owner, ingress/egress points, and relevant recipients; state which fields do not need to flow to dashboard E.
+3. Propose where to place masking/redaction, original-read authorization, export controls, log controls, and test data policies.
+4. Design the handling flow when B reaches end-of-need: data types, processor, OCR text, previews, caches, RAG, backups, and evidence.
+5. Construct two allowed tests and four deny/failure-detection tests.
 
-### Gợi ý đáp án
+### Suggested Solution
 
-| Tài sản | Đánh giá | Biện pháp ưu tiên |
+| Asset | Assessment | Priority Controls |
 | --- | --- | --- |
-| **A** | Email là thông tin liên hệ; `account_id` có thể liên kết tới một cá nhân | Chỉ dùng trong workflow đã duyệt, phân quyền theo tenant và quan hệ |
-| **B** | Giấy tờ định danh nhiều trường nhạy cảm, có rủi ro giả mạo | Chỉ thu khi cần; giới hạn bản gốc, masking cho người hỗ trợ, retention rõ |
-| **C** | OCR có thể giữ độ nhạy cảm tương tự B | Quản lý processor/subprocessor, quyền, nơi lưu, log và xóa output |
-| **D** | ID và thời gian có thể liên kết hành vi; tăng rủi ro khi ghép với bảng account | Giới hạn event field, mục đích analytics, retention và khả năng tái định danh |
-| **E** | Dashboard cần số lượng, không cần raw hồ sơ | Xuất số liệu tổng hợp, tránh chia sẻ định danh chi tiết |
-| **F** | Token có thể gây chiếm quyền, body chứa identity data; staging rộng quyền | Ngăn raw payload vào log, xử lý dữ liệu đã có, ưu tiên dữ liệu giả cho test |
-| **G** | Chunk/tóm tắt vẫn có thể chứa identity data hoặc suy ra người | Gắn source, nhãn, tenant, quyền và cơ chế xóa/reindex |
+| **A** | Email is contact info; `account_id` can link to an individual | Use only within approved workflows; authorize by tenant and relationship |
+| **B** | ID document carries multiple sensitive fields and impersonation risk | Collect only when needed; restrict original access, mask for support staff, clear retention |
+| **C** | OCR can retain sensitivity similar to B | Govern processor/subprocessor, permissions, storage locations, logs, and output deletion |
+| **D** | IDs and timestamps can link behavior; risk rises when joined with account tables | Limit event fields, analytics purpose, retention, and re-identification risk |
+| **E** | Dashboard needs counts, not raw records | Export aggregate figures; avoid sharing detailed identifiers |
+| **F** | Tokens enable takeover, bodies hold identity data; staging has broad access | Block raw payloads from logs, remediate existing logs, prefer synthetic data for test |
+| **G** | Chunks/summaries can still contain identity data or infer individuals | Attach source, label, tenant, permissions, and deletion/reindex mechanisms |
 
-**Test dương:** nhân viên được phân công xem trạng thái và bản masking đúng ticket; hệ thống BI nhận chỉ số tổng hợp đã loại bỏ định danh theo policy. **Test âm:** nhân viên khác tenant truy cập B; người chỉ có quyền masked tải B gốc; log nhận token/raw request; RAG trả chunk từ ticket ngoài quyền. Có thể thêm test redaction PDF có text layer và test xóa C/G sau khi xóa B.
+**Positive tests:** assigned staff views status and masked view for the right ticket; BI receives aggregate metrics with identifiers stripped per policy. **Negative tests:** staff from another tenant accesses B; user with masked-only permission downloads raw B; logs receive tokens/raw requests; RAG returns chunks from out-of-scope tickets. Additional tests can check PDF redaction with a text layer and deletion of C/G after deleting B.
 
-Khi xử lý xóa B, không được tự cho rằng mọi bản sao biến mất ngay lập tức. Cần áp chính sách cho file gốc, OCR, log, cache, index, backup và processor trong phạm vi có thể và nghĩa vụ hợp lệ, ghi tình trạng thực hiện cùng giới hạn kỹ thuật.
+When processing deletion of B, do not assume every copy vanishes immediately. Apply policy to the original file, OCR, logs, caches, indexes, backups, and processors within feasible scope and valid obligations, recording execution status alongside technical constraints.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Identity data là nhóm thông tin có thể trực tiếp hoặc gián tiếp nhận dạng, liên hệ, xác minh hoặc liên kết một người với tài khoản/hồ sơ/hành vi.** Cần xem cả khả năng tái định danh, nguy cơ chiếm quyền với credential và dữ liệu dẫn xuất, thay vì chỉ tìm họ tên hay số giấy tờ. Một chính sách hiệu quả luôn kết hợp **mục đích rõ ràng, dữ liệu tối thiểu, phân loại theo ngữ cảnh, quyền theo hành động, masking/redaction phù hợp, kiểm soát người nhận, retention và xóa bản sao**. Inventory và data map phải bao quát nguồn, OCR, log, backup, test, processor và AI/RAG để bảo vệ identity data trong toàn bộ vòng đời.
+**Identity data is information that can directly or indirectly identify, contact, verify, or link a person to an account, profile, or behavior.** Consider re-identification potential, credential takeover risks, and derived data rather than looking only for names or document numbers. An effective policy always combines **clear purpose, minimal data, contextual classification, action-based permissions, proper masking/redaction, recipient controls, retention, and copy deletion**. Inventory and data maps must cover sources, OCR, logs, backups, tests, processors, and AI/RAG to protect identity data across its entire lifecycle.

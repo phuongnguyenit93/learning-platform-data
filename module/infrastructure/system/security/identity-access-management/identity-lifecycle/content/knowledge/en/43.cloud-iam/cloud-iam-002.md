@@ -1,65 +1,65 @@
 # Cloud account
 
-**Chương:** Cloud IAM  
-**Bài học:** Cloud account  
-**Phạm vi:** Tài khoản và ranh giới quản trị trong môi trường cloud, đặc biệt là cách tạo, sở hữu, phân quyền, chuyển giao, rà soát và chấm dứt quyền truy cập theo vòng đời danh tính **Joiner–Mover–Leaver (JML)**.
+**Chapter:** Cloud IAM  
+**Lesson:** Cloud account  
+**Scope:** Accounts and administrative boundaries in cloud environments—specifically how to create, own, authorize, transfer, review, and terminate access under the **Joiner–Mover–Leaver (JML)** identity lifecycle.
 
-## 1. Cloud account là gì?
+## 1. What is a cloud account?
 
-**Cloud account** là thuật ngữ có thể chỉ tài khoản đăng nhập của một người hoặc một đơn vị quản trị tài nguyên cloud, tùy ngữ cảnh. Khi thiết kế **Identity and Access Management (IAM)**, phải xác định chính xác đối tượng đang nói tới trước khi cấp hoặc thu hồi quyền:
+**Cloud account** is a term that can refer to a person's sign-in account or an administrative unit for cloud resources, depending on context. When designing **Identity and Access Management (IAM)**, you must identify the exact object being discussed before granting or revoking permissions:
 
-1. **Tài khoản định danh (identity/user account):** Bản ghi đại diện cho người dùng tại Identity Provider (IdP), thư mục danh tính hoặc trong cloud, dùng để đăng nhập và liên kết với quyền truy cập.
-2. **Tài khoản quản trị tài nguyên (cloud resource account):** Ranh giới logic chứa hoặc quản lý tài nguyên, chính sách, hạn mức và chi phí. Ví dụ: AWS account; những đơn vị có vai trò tương tự nhưng không đồng nhất là Azure subscription và Google Cloud project.
-3. **Tài khoản máy (service/workload account):** Danh tính cho ứng dụng, pipeline hoặc workload, có thể được gắn quyền API mà không cần người dùng đăng nhập tương tác.
-4. **Tài khoản sở hữu và thanh toán (organization/billing account):** Đối tượng gắn quản trị tổ chức, hợp đồng hoặc thanh toán; có thể có quan hệ với các đơn vị tài nguyên nhưng **không đồng nghĩa** với danh tính cá nhân.
+1. **Identity/user account:** A record representing a user at an Identity Provider (IdP), directory, or within the cloud, used for signing in and associating access permissions.
+2. **Cloud resource account:** A logical boundary that contains or manages resources, policies, quotas, and costs. Examples: an AWS account; units serving similar (though not identical) roles are an Azure subscription and a Google Cloud project.
+3. **Machine account (service/workload account):** An identity for an application, pipeline, or workload that can be assigned API permissions without interactive user sign-in.
+4. **Organization/billing account:** An entity associated with organizational administration, contracts, or billing; it may relate to resource units, **but is not synonymous** with an individual identity.
 
-Bài học tập trung vào **cloud resource account** như một ranh giới quản trị, sau đó nối với **vòng đời của các danh tính được quyền truy cập**. Việc tạo mới một AWS account hoặc Azure subscription **không tự động** tạo tài khoản định danh cho nhân viên; ngược lại, khi một nhân viên rời công ty, tổ chức thường chỉ cần thu hồi quyền của nhân viên đó khỏi các cloud account liên quan, không đóng mọi cloud account mà nhân viên từng truy cập.
+This lesson focuses on the **cloud resource account** as an administrative boundary, and then connects it to **the lifecycle of identities authorized to access it**. Creating a new AWS account or Azure subscription **does not automatically** create user identity accounts for employees; conversely, when an employee leaves the company, the organization typically only needs to revoke that employee's permissions from the relevant cloud accounts rather than closing every cloud account the employee ever accessed.
 
-### 1.1. Tại sao account boundary quan trọng?
+### 1.1. Why do account boundaries matter?
 
-Ranh giới account giúp tách môi trường dev/staging/production, nhóm sản phẩm, đơn vị kinh doanh, chủ sở hữu và phạm vi bảo mật. Sự tách biệt này làm giảm phạm vi tác động khi bị lộ quyền và giúp áp chính sách quản trị, hạn mức, giám sát, chi phí phù hợp.
+Account boundaries separate dev/staging/production environments, product teams, business units, owners, and security scopes. This separation reduces the blast radius when credentials or permissions are compromised and helps enforce appropriate governance policies, quotas, monitoring, and cost controls.
 
-Ví dụ, đội thanh toán và đội học tập cùng sử dụng cloud nhưng có tập dữ liệu nhạy cảm khác nhau. Tổ chức có thể cấp các đơn vị cloud riêng cho từng workload/môi trường. Người dùng được đăng nhập tập trung qua IdP, sau đó đảm nhận vai trò với phạm vi giới hạn tại đúng đơn vị được phân công.
+For example, the payments team and the learning team share cloud infrastructure but hold datasets with different sensitivities. The organization can provision separate cloud units per workload/environment. Users sign in centrally via the IdP and then assume scoped roles in the exact unit assigned to them.
 
-**Phân biệt cốt lõi:** Cloud account xác định một phạm vi quản lý hoặc truy cập; **principal/identity** cho biết ai hoặc workload nào đang yêu cầu; **role/policy** quyết định principal được làm gì trên tài nguyên nào. Một account không tự mang ý nghĩa “mọi nhân viên đều được truy cập”.
+**Core distinction:** A cloud account defines a management or access scope; the **principal/identity** specifies who or which workload is making a request; the **role/policy** determines what the principal may do on which resources. An account does not inherently mean "every employee gets access."
 
-## 2. So sánh mô hình account của AWS, Azure và Google Cloud
+## 2. Comparing account models in AWS, Azure, and Google Cloud
 
-| Khía cạnh | AWS | Microsoft Azure | Google Cloud |
+| Dimension | AWS | Microsoft Azure | Google Cloud |
 | --- | --- | --- | --- |
-| Ranh giới quản trị tài nguyên tiêu biểu | **AWS account** | **Subscription**; resource group tổ chức tài nguyên trong subscription | **Project**; folder và organization tổ chức project |
-| Cấu trúc quản trị cao hơn | AWS Organizations, Organizational Unit (OU) | Microsoft Entra tenant, management group | Organization, folder |
-| Phạm vi quyền truy cập | IAM policy, role và resource policy; có thể bị giới hạn bởi cơ chế quản trị cấp tổ chức | Azure RBAC role assignment tại management group, subscription, resource group hoặc resource | Google Cloud IAM binding tại organization, folder, project hoặc tài nguyên hỗ trợ |
-| Phân tách chi phí | Tài khoản và cơ chế billing hợp nhất, phân bổ theo dữ liệu chi phí | Subscription, billing scope và nhãn phân bổ chi phí | Project liên kết với Cloud Billing account, nhãn phân bổ chi phí |
-| Cấp quyền người dùng tổ chức | IAM Identity Center hoặc cơ chế federation/role, tùy kiến trúc | Microsoft Entra ID kết hợp Azure RBAC | Google identity và/hoặc federation kết hợp Google Cloud IAM |
-| Quyền đặc biệt cần chú ý | Root user của AWS account; role có quyền quản trị | Quyền cao trong tenant và Azure RBAC Owner/User Access Administrator | Organization Admin, Project Owner và các IAM role nhạy cảm khác |
+| Typical resource management boundary | **AWS account** | **Subscription**; resource groups organize resources within a subscription | **Project**; folders and organization organize projects |
+| Higher-level governance structure | AWS Organizations, Organizational Unit (OU) | Microsoft Entra tenant, management group | Organization, folder |
+| Access permission scope | IAM policies, roles, and resource policies; can be constrained by organization-level governance controls | Azure RBAC role assignments at management group, subscription, resource group, or resource | Google Cloud IAM bindings at organization, folder, project, or supported resources |
+| Cost separation | Accounts and consolidated billing, allocated via cost data | Subscriptions, billing scopes, and cost allocation tags | Projects linked to a Cloud Billing account, cost allocation labels |
+| Organization user access provisioning | IAM Identity Center or federation/role mechanisms, depending on architecture | Microsoft Entra ID combined with Azure RBAC | Google identity and/or federation combined with Google Cloud IAM |
+| Special privileges to watch | AWS account root user; administrative roles | High-privilege tenant roles and Azure RBAC Owner/User Access Administrator | Organization Admin, Project Owner, and other sensitive IAM roles |
 
-Các khái niệm trên **tương đồng về mục đích quản trị**, nhưng không hoán đổi trực tiếp. Azure resource group không giống AWS account; Google Cloud Billing account không đồng nghĩa Google Cloud project. Chi tiết của kế thừa quyền, policy chặn quyền, giới hạn tổ chức và phân quyền dịch vụ cần kiểm tra theo nhà cung cấp.
+These concepts are **similar in governance purpose**, but not directly interchangeable. An Azure resource group is not like an AWS account; a Google Cloud Billing account is not a Google Cloud project. Details of permission inheritance, deny policies, organizational constraints, and service authorization must be verified per provider.
 
-### 2.1. Các ranh giới cần ghi nhớ
+### 2.1. Boundaries to keep in mind
 
-- **Organization/tenant:** Nơi quản trị danh tính tổ chức, chính sách cấp cao hoặc cấu trúc tài nguyên, tùy nhà cung cấp.
-- **Account/subscription/project:** Đơn vị tài nguyên cần người sở hữu, vòng đời vận hành, kiểm soát quyền và giám sát riêng.
-- **Resource group/folder/OU:** Cấu trúc gom nhóm để tổ chức, thừa kế chính sách hoặc áp quy tắc quản trị; ngữ nghĩa khác nhau giữa các hệ thống.
-- **User, role, service account, workload principal:** Các danh tính hoặc vai trò có thể được đánh giá khi truy cập tài nguyên.
-- **Billing account/scope:** Đơn vị tài chính có thể liên quan tới nhiều đơn vị tài nguyên; quyền truy cập tài chính và quyền truy cập tài nguyên cần kiểm soát riêng.
+- **Organization/tenant:** Where organizational identities, high-level policies, or resource hierarchies are governed, depending on the provider.
+- **Account/subscription/project:** A resource unit requiring an owner, operational lifecycle, access controls, and dedicated monitoring.
+- **Resource group/folder/OU:** Grouping structures for organization, policy inheritance, or governance rules; semantics differ across systems.
+- **User, role, service account, workload principal:** Identities or roles that may be evaluated when accessing resources.
+- **Billing account/scope:** A financial unit that may relate to multiple resource units; financial access and resource access require separate controls.
 
-Trong tài liệu vận hành, nên dùng cụm từ chính xác như “AWS production account”, “Azure subscription của sản phẩm A”, “Google Cloud project staging”, tránh ghi chung “cloud account” khi đang phân công quyền hoặc đóng môi trường.
+In operational documentation, use precise phrasing such as "AWS production account", "Azure subscription for Product A", or "Google Cloud staging project", avoiding generic "cloud account" wording when assigning permissions or decommissioning environments.
 
-## 3. Quan hệ giữa cloud account và cloud identity
+## 3. Relationship between cloud accounts and cloud identities
 
-Giả sử có ba principal: kỹ sư phát triển, nhân viên kiểm toán và pipeline triển khai. Ba principal có thể cần truy cập cùng một AWS account, nhưng mỗi người hoặc workload phải nhận quyền khác nhau. Quan hệ truy cập không được suy ra từ việc cả ba đều thuộc chung công ty.
+Suppose there are three principals: a software engineer, an auditor, and a deployment pipeline. All three may need access to the same AWS account, yet each person or workload must receive different permissions. Access relationships cannot be inferred merely from all three belonging to the same company.
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS / nguồn danh tính và trạng thái nhân sự"] --> IGA["Identity Lifecycle / IGA<br/>Joiner - Mover - Leaver"]
-    IGA --> IDP["IdP / Directory<br/>User, group, MFA"]
-    IGA --> PROV["Provisioning / API / SCIM<br/>Đồng bộ tài khoản đích"]
-    IDP --> FED["SSO / Federation<br/>SAML hoặc OIDC"]
+    HR["HRIS / identity source and HR status"] --> IGA["Identity Lifecycle / IGA<br/>Joiner - Mover - Leaver"]
+    IGA --> IDP["IdP / Directory<br/>Users, groups, MFA"]
+    IGA --> PROV["Provisioning / API / SCIM<br/>Target account sync"]
+    IDP --> FED["SSO / Federation<br/>SAML or OIDC"]
     FED --> AUTH["Cloud IAM<br/>Principal, role, policy"]
-    WORK["Workload registry / CI-CD<br/>Owner, issuer, môi trường"] --> WF["Workload identity / federation"]
+    WORK["Workload registry / CI-CD<br/>Owner, issuer, environment"] --> WF["Workload identity / federation"]
     WF --> AUTH
-    PROV --> APP["Tài khoản đích hỗ trợ provisioning"]
+    PROV --> APP["Target accounts supporting provisioning"]
     AUTH --> A["Account / Subscription / Project A<br/>Dev"]
     AUTH --> B["Account / Subscription / Project B<br/>Production"]
     A --> AUD["Audit logs / Security monitoring"]
@@ -67,222 +67,222 @@ flowchart TD
     IGA --> AUD
 ~~~
 
-Sơ đồ là mô hình logic, không tuyên bố mọi cloud đều có cùng cấu trúc hoặc hỗ trợ SCIM cho tất cả account. **SCIM** chủ yếu hỗ trợ quản lý user/group ở các hệ thống đích có tích hợp; việc **tạo AWS account, Azure subscription hoặc Google Cloud project** thường cần workflow và API provisioning tài nguyên riêng.
+This diagram is a logical model; it does not claim every cloud shares the same structure or supports SCIM for all accounts. **SCIM** primarily manages users/groups in integrated target systems; **creating an AWS account, Azure subscription, or Google Cloud project** typically requires separate resource provisioning workflows and APIs.
 
-### 3.1. Ai xác thực, ai quyết định quyền?
+### 3.1. Who authenticates, and who decides permissions?
 
-Một luồng truy cập người dùng tiêu biểu:
+A typical user access flow:
 
-1. Hệ thống nhân sự xác nhận người dùng đang có tư cách làm việc hợp lệ.
-2. IGA/lifecycle đưa người dùng vào các nhóm phù hợp và ghi nhận quyền cần phê duyệt.
-3. Người dùng đăng nhập IdP qua SSO; các chính sách xác thực như MFA, thiết bị hoặc rủi ro được áp dụng.
-4. Hệ thống cloud tin cậy danh tính theo federation đã cấu hình và xác định principal/role/session tương ứng.
-5. Cloud IAM đánh giá quyền thực tế trên account/subscription/project và tài nguyên đích theo chính sách của nền tảng.
-6. Sự kiện đăng nhập, thay đổi quyền, thao tác quản trị và kết quả rà soát được ghi lại.
+1. The HR system confirms the user holds valid employment status.
+2. IGA/lifecycle places the user into appropriate groups and records permissions requiring approval.
+3. The user signs in to the IdP via SSO; authentication policies such as MFA, device posture, or risk checks are applied.
+4. The cloud system trusts the identity per configured federation and determines the corresponding principal/role/session.
+5. Cloud IAM evaluates effective permissions on the target account/subscription/project and resources per platform policies.
+6. Sign-in events, permission changes, administrative actions, and review outcomes are logged.
 
-**SSO giải quyết đăng nhập**, còn quyền truy cập cloud được quản lý bằng role, policy, assignment hoặc binding. Nếu người dùng bị khóa ở IdP, những session/token đã tồn tại có thể vẫn hiệu lực trong một khoảng thời gian tùy nền tảng; cần cơ chế thu hồi hoặc kiểm tra hiệu lực riêng khi xử lý sự kiện khẩn cấp và Leaver.
+**SSO handles sign-in**, whereas cloud access is governed by roles, policies, assignments, or bindings. If a user is locked in the IdP, existing sessions/tokens may remain valid for some period depending on the platform; dedicated revocation or validity checks are needed during emergency response and Leaver events.
 
-### 3.2. Tài khoản nội bộ cloud và danh tính tập trung
+### 3.2. Cloud-local accounts and centralized identities
 
-Cloud có thể tồn tại những danh tính ngoài IdP: user nội bộ, root/owner đặc biệt, guest, service account, access key, role dành cho bên thứ ba hoặc danh tính khẩn cấp. Chúng không tự biến mất khi xóa một người khỏi directory.
+Clouds may contain identities outside the IdP: local users, special root/owner principals, guests, service accounts, access keys, third-party roles, or emergency identities. They do not automatically disappear when a person is removed from the directory.
 
-Vì thế, quản lý cloud account phải có **inventory các đường truy cập**, bao gồm cả quyền gắn trực tiếp, quyền qua nhóm, role assumption, resource-based access, danh tính workload và cơ chế quyền cấp tổ chức. Một cuộc rà soát chỉ nhìn danh sách user trong IdP là chưa đủ.
+Therefore, cloud account management must maintain an **inventory of access paths**, including direct grants, group-based access, role assumptions, resource-based access, workload identities, and organization-level permission mechanisms. A review that inspects only the IdP user list is insufficient.
 
-## 4. Thiết kế cloud account trong tổ chức
+## 4. Designing cloud accounts in an organization
 
-Một account mới cần được coi như một tài nguyên có **owner và vòng đời rõ ràng**, không phải chỉ là thao tác cấp một “sandbox” vô danh.
+A new account should be treated as a resource with a **clear owner and lifecycle**, not merely as provisioning an anonymous "sandbox".
 
-| Thuộc tính quản trị | Nội dung cần quản lý | Giá trị ví dụ |
+| Governance attribute | Content to manage | Example value |
 | --- | --- | --- |
-| Định danh account | ID do nhà cung cấp cấp và loại đối tượng | AWS account ID, Azure subscription ID, GCP project ID |
-| Phạm vi | Nhà cung cấp, tenant/organization, OU/folder/management group | Org chính, nhóm platform |
-| Ownership | Owner nghiệp vụ, owner kỹ thuật, người thay thế | Product Lead, Platform Team |
-| Môi trường | Dev, test, staging, production hoặc sandbox | production |
-| Mục đích | Sản phẩm/dịch vụ, dữ liệu và ranh giới kinh doanh | payment-api |
-| Độ nhạy dữ liệu | Phân loại dữ liệu, yêu cầu lưu trữ hoặc mã hóa | confidential |
-| Phân bổ chi phí | Cost center, billing reference, giới hạn ngân sách | CC-PLATFORM-07 |
-| Chính sách truy cập | Nhóm được phép, role chuẩn, cơ chế quyền cao | platform-operators, JIT admin |
-| Trạng thái vòng đời | Requested, provisioning, active, retiring, closed | active |
-| Bằng chứng kiểm soát | Thời điểm tạo, phê duyệt, baseline, log, kỳ rà soát | CHG-2401, audit record |
+| Account identifier | Provider-issued ID and object type | AWS account ID, Azure subscription ID, GCP project ID |
+| Scope | Provider, tenant/organization, OU/folder/management group | Main org, platform group |
+| Ownership | Business owner, technical owner, delegate | Product Lead, Platform Team |
+| Environment | Dev, test, staging, production, or sandbox | production |
+| Purpose | Product/service, data, and business boundary | payment-api |
+| Data sensitivity | Data classification, retention or encryption requirements | confidential |
+| Cost allocation | Cost center, billing reference, budget limits | CC-PLATFORM-07 |
+| Access policy | Allowed groups, standard roles, elevated access mechanism | platform-operators, JIT admin |
+| Lifecycle state | Requested, provisioning, active, retiring, closed | active |
+| Control evidence | Creation timestamp, approvals, baseline, logs, review cadence | CHG-2401, audit record |
 
-**Định danh được provider cấp** phải là khóa quản lý đáng tin cậy, vì tên và email gắn với account có thể thay đổi. Metadata như owner hoặc cost center cũng cần có lịch sử thay đổi.
+**The provider-issued identifier** must be the authoritative management key, because names and emails associated with an account can change. Metadata such as owner or cost center also requires change history.
 
-### 4.1. Account strategy và ranh giới cô lập
+### 4.1. Account strategy and isolation boundaries
 
-Các cách tổ chức thường gặp:
+Common organizational patterns:
 
-- **Tách theo môi trường:** Production được bảo vệ bằng ranh giới và chính sách khác dev/test; rủi ro ở môi trường thử nghiệm ít ảnh hưởng sản xuất hơn.
-- **Tách theo workload hoặc sản phẩm:** Mỗi dịch vụ trọng yếu có account/subscription/project được gắn owner; dễ kiểm kê tài nguyên và phân bổ chi phí.
-- **Tách theo mức dữ liệu/tuân thủ:** Workload xử lý dữ liệu nhạy cảm nhận chính sách và quyền vận hành riêng.
-- **Tách chức năng nền tảng:** Logging, security tooling, network hub hoặc các dịch vụ chung có ranh giới chuyên trách nếu kiến trúc yêu cầu.
+- **Separation by environment:** Production is protected by different boundaries and policies than dev/test; risks in test environments have less impact on production.
+- **Separation by workload or product:** Each critical service gets an account/subscription/project with an assigned owner; simplifies resource inventory and cost allocation.
+- **Separation by data/compliance tier:** Workloads handling sensitive data receive dedicated policies and operational permissions.
+- **Separation of platform functions:** Logging, security tooling, network hubs, or shared services have dedicated boundaries where architecture warrants it.
 
-Không có một số lượng account tối ưu cho mọi tổ chức. Quá ít ranh giới dễ mở rộng quyền và phạm vi sự cố; quá nhiều ranh giới thiếu quản trị tạo account mồ côi và phát sinh chi phí. Thiết kế cần đi cùng khả năng tự động hóa, kiểm kê và decommission.
+There is no single optimal number of accounts for every organization. Too few boundaries widen permissions and incident blast radius; too many boundaries without governance create orphan accounts and overhead. Design must be paired with automation, inventory, and decommissioning.
 
-### 4.2. Baseline khi tạo account
+### 4.2. Account creation baseline
 
-Mỗi account nên được áp chính sách nền tảng ngay khi cấp phát:
+Each account should have foundational policies applied immediately upon provisioning:
 
-1. Đặt account vào đúng organizational hierarchy và nhóm chính sách quản trị.
-2. Liên kết billing/cost center, thiết lập giám sát ngân sách và nhãn bắt buộc nếu được hỗ trợ.
-3. Bật audit log, tập trung lưu trữ log có chính sách bảo vệ và thời hạn lưu.
-4. Áp chính sách an toàn mặc định về IAM, vị trí triển khai, mã hóa, mạng và khóa nếu phù hợp.
-5. Cấu hình group/role chuẩn để truy cập qua federation và tránh phân phát key tĩnh.
-6. Thiết lập danh tính khẩn cấp và quyền quản trị đặc biệt theo quy trình được kiểm soát.
-7. Đăng ký owner, inventory resource và thời điểm rà soát tiếp theo.
+1. Place the account into the correct organizational hierarchy and governance policy group.
+2. Link billing/cost center, configure budget monitoring, and apply mandatory tags if supported.
+3. Enable audit logs and centralize log storage with protection policies and retention periods.
+4. Apply secure defaults for IAM, deployment regions, encryption, networking, and keys where appropriate.
+5. Configure standard groups/roles for federated access and avoid issuing static keys.
+6. Establish emergency identities and privileged administrative access under controlled procedures.
+7. Register the owner, resource inventory, and next review date.
 
-Không nên cho triển khai workload production trước khi baseline cần thiết đã được áp dụng và kiểm chứng.
+Production workloads should not be deployed before the required baseline has been applied and verified.
 
-## 5. Vòng đời của một cloud resource account
+## 5. Lifecycle of a cloud resource account
 
-Vòng đời account tài nguyên và vòng đời người dùng liên quan nhưng **khác nhau**. Một account thường sống lâu hơn nhiệm kỳ của nhân viên. Mô hình trạng thái có thể triển khai như sau:
+A resource account's lifecycle and a user's lifecycle are related but **distinct**. An account typically outlives an individual employee's tenure. A state model can be implemented as follows:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Provisioning: Được duyệt
-    Requested --> Rejected: Từ chối
-    Provisioning --> Active: Baseline và kiểm chứng PASS
-    Provisioning --> Failed: Tạo hoặc kiểm chứng lỗi
-    Failed --> Provisioning: Khắc phục / retry
-    Active --> Restricted: Phát hiện rủi ro
-    Restricted --> Active: Xử lý, xác minh
-    Active --> Retiring: Đã duyệt dừng sử dụng
-    Restricted --> Retiring: Chấm dứt
-    Retiring --> Closed: Di trú dữ liệu / đóng quyền / kiểm chứng
+    Requested --> Provisioning: Approved
+    Requested --> Rejected: Rejected
+    Provisioning --> Active: Baseline and verification PASS
+    Provisioning --> Failed: Creation or verification failed
+    Failed --> Provisioning: Remediate / retry
+    Active --> Restricted: Risk detected
+    Restricted --> Active: Remediated, verified
+    Active --> Retiring: Decommission approved
+    Restricted --> Retiring: Terminated
+    Retiring --> Closed: Data migrated / access closed / verified
     Rejected --> [*]
     Closed --> [*]
 ~~~
 
-| Trạng thái | Điều kiện cần | Kiểm soát quan trọng |
+| State | Prerequisites | Key controls |
 | --- | --- | --- |
-| Requested | Có yêu cầu, người phê duyệt và owner | Kiểm tra trùng account, phạm vi, ngân sách và phân loại dữ liệu |
-| Provisioning | Yêu cầu hợp lệ đang được thực hiện | API và IaC có idempotency, log thao tác, baseline bảo mật |
-| Active | Đã tạo và xác minh đủ điều kiện sử dụng | Quyền tối thiểu, rà soát, giám sát, ownership rõ |
-| Restricted | Phát hiện rủi ro hoặc vi phạm cần hạn chế hoạt động | Chặn/giới hạn quyền theo mức độ; bảo tồn bằng chứng |
-| Retiring | Được phê duyệt chấm dứt hoặc thay thế account | Lập danh sách tài nguyên, dependencies, dữ liệu, access path |
-| Closed | Đã xử lý dữ liệu và quyền theo quy trình, có xác minh | Lưu bằng chứng đóng; bảo đảm không còn đường truy cập ngoài ý muốn |
+| Requested | Request, approver, and owner present | Check for duplicate accounts, scope, budget, and data classification |
+| Provisioning | Approved request currently executing | Idempotent APIs and IaC, operation logs, security baseline |
+| Active | Created and verified ready for use | Least privilege, reviews, monitoring, clear ownership |
+| Restricted | Risk or violation detected requiring operational restriction | Block/restrict permissions as appropriate; preserve evidence |
+| Retiring | Approved for termination or account replacement | Inventory resources, dependencies, data, and access paths |
+| Closed | Data and permissions handled per procedure with verification | Retain closure evidence; ensure no unintended access paths remain |
 
-Các tên trạng thái chỉ là mô hình quản trị nội bộ. Nhà cung cấp có quy trình đóng tài khoản, xóa subscription/project và thời gian khôi phục hoặc lưu giữ khác nhau. Không được coi việc “đánh dấu Closed trong CMDB” là bằng chứng nhà cung cấp đã hoàn tất thao tác tương ứng.
+State names represent an internal governance model only. Providers differ in account closure procedures, subscription/project deletion, and recovery or retention windows. Do not treat "marking Closed in the CMDB" as proof that the provider has completed the corresponding operation.
 
-### 5.1. Account vending: cấp phát có kiểm soát
+### 5.1. Account vending: controlled provisioning
 
-**Account vending** là luồng tự phục vụ có kiểm duyệt để tạo account/subscription/project theo tiêu chuẩn. Yêu cầu đầu vào có thể gồm tên workload, owner, mục đích, môi trường, loại dữ liệu, yêu cầu mạng, vùng, cost center và nhóm truy cập.
+**Account vending** is a governed self-service workflow to create accounts/subscriptions/projects to standard templates. Input fields may include workload name, owner, purpose, environment, data class, networking needs, region, cost center, and access groups.
 
 ~~~mermaid
 sequenceDiagram
-    participant R as Người yêu cầu
+    participant R as Requester
     participant P as Portal / Workflow
-    participant A as Người phê duyệt
+    participant A as Approver
     participant V as Account provisioning / IaC
     participant C as Cloud provider
     participant G as Governance / Inventory
-    R->>P: Tạo yêu cầu + owner + môi trường
-    P->>A: Duyệt ngân sách và quyền sở hữu
-    A-->>P: Quyết định và điều kiện
-    P->>V: Tạo theo mẫu đã duyệt
-    V->>C: Tạo account / subscription / project
-    C-->>V: ID và kết quả
-    V->>C: Cấu hình IAM, logging, policy, billing
-    V->>G: Đăng ký account, owner, baseline
-    V->>C: Đọc lại cấu hình và quyền
-    C-->>V: Trạng thái thực tế
-    V-->>P: Kết quả PASS hoặc cần xử lý
+    R->>P: Submit request + owner + environment
+    P->>A: Approve budget and ownership
+    A-->>P: Decision and conditions
+    P->>V: Provision from approved template
+    V->>C: Create account / subscription / project
+    C-->>V: ID and result
+    V->>C: Configure IAM, logging, policies, billing
+    V->>G: Register account, owner, baseline
+    V->>C: Read back configuration and permissions
+    C-->>V: Actual state
+    V-->>P: PASS or remediation required
 ~~~
 
-Hệ thống phải xử lý được trường hợp tạo account thành công nhưng cấu hình baseline thất bại: trạng thái khi đó **chưa thể là Active**. Cần phát hiện tài nguyên tạo dở, khóa tương quan để tránh tạo trùng khi retry, và người chịu trách nhiệm xử lý.
+The system must handle the case where account creation succeeds but baseline configuration fails: the state **cannot yet become Active**. Half-created resources must be detected, correlation keys used to prevent duplicates on retry, and an owner assigned to remediate.
 
-### 5.2. Thay đổi account đang hoạt động
+### 5.2. Modifying an active account
 
-Khi account chuyển sản phẩm, team, tổ chức, môi trường hoặc mức dữ liệu, quy trình cập nhật ít nhất:
+When an account changes product, team, organizational unit, environment, or data classification, the update process should cover at least:
 
-- Owner, cost center, policy hierarchy và người chịu trách nhiệm vận hành.
-- Nhóm được truy cập và role assignment/binding thực tế.
-- Trust với account khác, provider khác hoặc bên thứ ba.
-- Tài khoản máy, pipeline, secret, hạ tầng mạng và khóa mã hóa liên quan.
-- Yêu cầu giám sát, backup, lưu trữ và kiểm toán.
+- Owner, cost center, policy hierarchy, and operational point of contact.
+- Authorized access groups and actual role assignments/bindings.
+- Trust relationships with other accounts, other providers, or third parties.
+- Machine accounts, pipelines, secrets, network infrastructure, and related encryption keys.
+- Monitoring, backup, retention, and audit requirements.
 
-Nếu account được chuyển giao từ đội A sang đội B, quyền của đội A cần được thu hồi sau khi chuyển giao những phụ thuộc được phép giữ lại. Chỉ đổi nhãn owner mà không rà soát quyền là một lỗi quản trị thường gặp.
+If an account is handed over from Team A to Team B, Team A's permissions must be revoked after transferring authorized dependencies. Changing only the owner label without reviewing permissions is a common governance failure.
 
-### 5.3. Chấm dứt account và xử lý tài nguyên
+### 5.3. Terminating an account and handling resources
 
-Account chứa workload có thể có database, bucket, DNS, khóa mã hóa, snapshot, log, secret, service account và kết nối mạng liên account. Trước khi đóng, phải xác nhận phạm vi dữ liệu cần lưu/di trú, thời hạn lưu giữ, trách nhiệm ứng dụng và đường truy cập vận hành.
+An account hosting workloads may contain databases, buckets, DNS records, encryption keys, snapshots, logs, secrets, service accounts, and cross-account network links. Before closing, confirm data retention/migration scope, retention periods, application responsibilities, and operational access paths.
 
-Luồng khuyến nghị:
+Recommended flow:
 
-1. Phê duyệt nghỉ sử dụng và xác định account/tenant/project ID chính xác.
-2. Khảo sát workload, tài nguyên, data dependency, network peering, trust, role và IAM binding.
-3. Chuyển dữ liệu hoặc lưu giữ theo chính sách; cập nhật DNS, pipeline, monitoring và phụ thuộc liên vùng/liên account.
-4. Chặn triển khai mới; thu hồi người dùng, workload credentials, cross-account access và quyền bên thứ ba.
-5. Xác minh không còn traffic/chi phí hoặc sự phụ thuộc chưa được xử lý, theo mức độ kiểm soát có thể thực hiện.
-6. Thực hiện thao tác đóng/xóa theo khả năng nhà cung cấp; ghi nhận trạng thái xác nhận và thời hạn có thể khôi phục nếu có.
-7. Giữ log và bằng chứng kiểm toán ở vị trí không bị xóa cùng account theo chính sách tổ chức.
+1. Approve retirement and identify the exact account/tenant/project ID.
+2. Survey workloads, resources, data dependencies, network peering, trusts, roles, and IAM bindings.
+3. Migrate or archive data per policy; update DNS, pipelines, monitoring, and cross-region/cross-account dependencies.
+4. Block new deployments; revoke users, workload credentials, cross-account access, and third-party permissions.
+5. Verify no unhandled traffic, charges, or dependencies remain, to the extent controllable.
+6. Execute provider closure/deletion procedures; record confirmation status and any recovery window.
+7. Retain logs and audit evidence in a location not deleted with the account, per organizational policy.
 
-**Không xóa account một cách máy móc** khi có dữ liệu cần lưu, yêu cầu pháp lý hoặc ứng dụng chưa được chuyển giao. Chấm dứt vòng đời phải kết hợp kiểm soát quyền và bảo toàn dữ liệu cần thiết.
+**Do not delete an account mechanically** when data must be preserved, legal requirements apply, or applications have not yet been handed over. Lifecycle termination must combine access control with preservation of required data.
 
-## 6. Joiner–Mover–Leaver đối với quyền truy cập cloud account
+## 6. Joiner–Mover–Leaver for cloud account access
 
-Mô hình JML được áp dụng cho **các danh tính có quyền truy cập account**, còn account tài nguyên có vòng đời ở phần trên. Hai luồng phải liên kết qua inventory và hồ sơ quyền:
+The JML model applies to **identities holding account access**, whereas resource accounts follow the lifecycle described above. The two flows link through inventory and entitlement records:
 
-| Giai đoạn | Sự kiện nguồn | Công việc trên account đích | Kết quả cần xác minh |
+| Phase | Source event | Work on target accounts | Result to verify |
 | --- | --- | --- | --- |
-| **Joiner** | Nhân viên mới, đối tác được chấp thuận | Liên kết identity với nhóm/role; cấp phạm vi account đúng công việc và thời hạn | Người dùng chỉ có quyền cần thiết trên account được duyệt |
-| **Mover** | Đổi team, chức vụ, dự án, môi trường | Thu hồi role và nhóm ở account cũ; cấp quyền account mới theo phê duyệt; rà soát access path trực tiếp | Không còn quyền cũ hoặc xung đột quyền chưa được chấp thuận |
-| **Leaver** | Nghỉ việc, hết hợp đồng, tài khoản bị đình chỉ | Khóa IdP, thu hồi quyền IAM tại mọi account liên quan, xử lý key/token/session, guest, ownership | Không còn đường truy cập hợp lệ được xác định ở account đích |
+| **Joiner** | New employee, approved partner | Link identity to groups/roles; grant job-appropriate account scope and duration | User holds only required permissions on approved accounts |
+| **Mover** | Change of team, title, project, environment | Revoke roles and groups on old accounts; grant new account permissions upon approval; review direct access paths | No old permissions or unapproved conflicting access remain |
+| **Leaver** | Offboarding, contract end, account suspension | Lock IdP, revoke IAM permissions across all related accounts, handle keys/tokens/sessions, guests, ownership | No valid identified access paths remain at target accounts |
 
-### 6.1. Joiner: ghép đúng identity và đúng account
+### 6.1. Joiner: match the right identity and the right account
 
-Một nhân viên mới cần được gắn **immutable identity ID** từ nguồn đáng tin cậy, thay vì dùng email làm khóa duy nhất. Email có thể thay đổi, và địa chỉ đã ngừng sử dụng có thể tái cấp.
+A new employee must be assigned an **immutable identity ID** from a trusted source rather than using email as the sole key. Emails can change, and retired addresses can be reissued.
 
-Ví dụ, hồ sơ nhân sự có ID **EMP-2874**. Người dùng được tạo trên IdP và tham gia nhóm **data-readers** sau khi có phê duyệt; nhóm này chỉ ánh xạ đến role đọc tại **GCP project analytics-dev**. Không có lý do để cấp quyền Owner trên toàn organization.
+For example, an HR record has ID **EMP-2874**. The user is created in the IdP and added to the **data-readers** group after approval; that group maps solely to a read role in **GCP project analytics-dev**. There is no justification for granting Owner across the entire organization.
 
-Tại thời điểm cấp quyền, nên lưu identity ID, loại principal, account ID, resource scope, role, căn cứ phê duyệt, owner phê duyệt, thời điểm hiệu lực và ngày hết hạn nếu có. Những thông tin này tạo nền tảng cho rà soát và Leaver.
+At grant time, record the identity ID, principal type, account ID, resource scope, role, approval basis, approving owner, effective time, and expiration date if applicable. These fields form the foundation for reviews and Leaver processing.
 
-### 6.2. Mover: chấm dứt quyền thuộc vai trò cũ
+### 6.2. Mover: terminate permissions belonging to the old role
 
-Nhân viên chuyển từ vận hành payment-production sang phân tích dữ liệu. Quy trình đúng cần thực hiện đồng thời **tính quyền mới và thu hồi quyền cũ**:
+An employee transfers from payment-production operations to data analytics. The proper process must simultaneously **compute new permissions and revoke old permissions**:
 
-1. Nhận sự kiện thay đổi từ HRIS hoặc nguồn được ủy quyền.
-2. Tính quyền mong muốn cho role/team mới, bao gồm quyền được duyệt có thời hạn.
-3. Truy vấn quyền thực tế ở các account đích: nhóm, role, policy, tài khoản local, resource policy, trust, key và session liên quan.
-4. Thu hồi quyền quản trị payment-production và cấp quyền analytics đúng phạm vi.
-5. Kiểm tra lại effective access; xử lý ngoại lệ và quyền xung đột theo nguyên tắc separation of duties.
+1. Receive the change event from the HRIS or authorized source.
+2. Compute desired access for the new role/team, including time-bound approved exceptions.
+3. Query actual access at target accounts: groups, roles, policies, local accounts, resource policies, trusts, keys, and relevant sessions.
+4. Revoke payment-production administrative access and grant appropriately scoped analytics permissions.
+5. Re-verify effective access; resolve exceptions and conflicting permissions under the separation of duties principle.
 
-Việc thêm nhóm mới mà giữ mọi quyền cũ gây **privilege accumulation**, đặc biệt nguy hiểm với những tài khoản quản trị production.
+Adding a new group while keeping all old permissions causes **privilege accumulation**, which is especially dangerous for production administrative accounts.
 
-### 6.3. Leaver: kiểm soát mọi đường truy cập
+### 6.3. Leaver: control every access path
 
-Một thao tác “disable user ở IdP” thường chặn đăng nhập SSO mới nhưng chưa bảo đảm:
+A single "disable user in IdP" action typically blocks new SSO sign-ins but does not guarantee that:
 
-- Các access key hoặc credential độc lập đã bị vô hiệu hóa.
-- Phiên truy cập/tạm quyền đã cấp bị hủy ngay, nếu nhà cung cấp hỗ trợ thu hồi.
-- Quyền trực tiếp tại account, project, subscription hoặc tài nguyên đã được xóa.
-- Guest account, tài khoản local, quyền bên thứ ba và role đặc biệt đã được rà soát.
-- Pipeline và service account do người rời đi quản lý đã có owner mới và secret liên quan được thay đổi khi cần.
+- Independent access keys or credentials have been disabled.
+- Issued access sessions/temporary privileges have been terminated immediately, if the provider supports revocation.
+- Direct permissions at the account, project, subscription, or resource level have been removed.
+- Guest accounts, local accounts, third-party access, and special roles have been reviewed.
+- Pipelines and service accounts managed by the departing person have been assigned a new owner and related secrets rotated where necessary.
 
-Leaver cần lấy account inventory để biết nhân viên hiện có quyền ở đâu; điều này quan trọng hơn việc kiểm tra danh sách những nơi nhân viên từng “đăng nhập gần đây”.
+Leaver processing must consult the account inventory to know where the employee currently holds access; this is more reliable than checking only where the employee "recently signed in."
 
-## 7. Cấp quyền bên trong và giữa các cloud account
+## 7. Authorization within and across cloud accounts
 
 ### 7.1. Role-Based Access Control (RBAC)
 
-RBAC đóng gói quyền theo chức trách, ví dụ **Developer**, **ReadOnlyAuditor**, **DeploymentOperator**, **BillingViewer**. Quyền phải giới hạn theo môi trường và đơn vị tài nguyên.
+RBAC packages permissions by job function—for example, **Developer**, **ReadOnlyAuditor**, **DeploymentOperator**, **BillingViewer**. Permissions must be constrained by environment and resource unit.
 
-| Vai trò nghiệp vụ | Phạm vi minh họa | Quyền ví dụ | Điều kiện bổ sung |
+| Business role | Illustrative scope | Example permissions | Additional conditions |
 | --- | --- | --- | --- |
-| Developer | Project dev của nhóm | Đọc log, quản lý tài nguyên phát triển cần thiết | Không có quyền thay đổi IAM production |
-| Deployment operator | Một account production đã xác định | Thực hiện deployment đã duyệt | Phiên ngắn hạn, có bằng chứng triển khai |
-| Security auditor | Nhiều account theo phạm vi audit | Xem chính sách, cấu hình và log phù hợp | Quyền đọc, tránh thao tác ghi nếu không cần |
-| Billing analyst | Billing scope/cost center được phân công | Xem phân bổ chi phí, ngân sách | Không suy ra quyền đọc dữ liệu ứng dụng |
-| Account owner | Một account/subscription/project | Điều phối vận hành và phê duyệt quyền | Quyền kỹ thuật admin chỉ cấp khi thật sự cần |
+| Developer | Team's dev project | Read logs, manage necessary dev resources | No permission to modify production IAM |
+| Deployment operator | A defined production account | Execute approved deployments | Short-lived session, deployment evidence |
+| Security auditor | Multiple accounts within audit scope | View relevant policies, configurations, and logs | Read-only; avoid write operations unless needed |
+| Billing analyst | Assigned billing scope/cost center | View cost allocation and budgets | Does not imply permission to read application data |
+| Account owner | One account/subscription/project | Coordinate operations and approve access | Technical admin permissions granted only when truly needed |
 
-**Owner nghiệp vụ** không nhất thiết cần role IAM cao nhất. Người chịu trách nhiệm chi phí, dữ liệu hoặc vòng đời account có thể quản trị quy trình thông qua phê duyệt trong khi đội platform thực thi thay đổi kỹ thuật.
+A **business owner** does not necessarily need the highest IAM role. Someone accountable for costs, data, or account lifecycle can govern through approvals while the platform team executes technical changes.
 
 ### 7.2. Attribute-Based Access Control (ABAC)
 
-ABAC có thể dùng thuộc tính principal, tài nguyên và ngữ cảnh để ra quyết định khi hệ thống hỗ trợ. Ví dụ, một chính sách cho phép nhóm phát triển thao tác trên resource có nhãn **environment=dev** và **team=learning** với điều kiện phù hợp.
+ABAC can use principal, resource, and context attributes to make decisions when supported by the system. For example, a policy allows a development group to operate on resources tagged **environment=dev** and **team=learning** under appropriate conditions.
 
 ~~~yaml
-# Giả mã chính sách, không phải cú pháp IAM của nhà cung cấp cụ thể
+# Policy pseudocode, not a specific provider's IAM syntax
 principal:
   employmentStatus: active
   department: platform
@@ -298,67 +298,67 @@ policy:
     - resource.environment == dev
 ~~~
 
-Thuộc tính ảnh hưởng quyền cần có nguồn đáng tin cậy và quy tắc cập nhật. Một nhãn do người dùng tự sửa có thể không phù hợp để làm điều kiện bảo mật. Hơn nữa, ABAC không tự thu hồi mọi role gắn trực tiếp; hệ thống JML vẫn phải đối soát.
+Attributes that affect authorization require a trusted source and update rules. A tag that users can edit themselves may not be suitable as a security condition. Furthermore, ABAC does not automatically revoke directly attached roles; the JML system must still reconcile.
 
-### 7.3. Phân quyền và trust giữa account
+### 7.3. Cross-account authorization and trust
 
-Một workload ở account A có thể cần truy cập tài nguyên trong account B. Cách thiết lập cụ thể phụ thuộc nhà cung cấp và dịch vụ, thường có quan hệ trust/federation, role hoặc resource policy. Điều cần kiểm tra:
+A workload in account A may need to access resources in account B. Exact setup depends on the provider and service, typically involving trust/federation relationships, roles, or resource policies. Items to check:
 
-- **Ai được tin cậy:** Principal nguồn, nhà phát hành token (issuer), account/tenant nguồn, audience và điều kiện subject nếu phù hợp.
-- **Được làm gì:** Action và resource cụ thể, tránh cấp quyền toàn cục.
-- **Khi nào:** Thời hạn credential/session, môi trường được dùng và các điều kiện ngữ cảnh.
-- **Ai phê duyệt và sở hữu:** Owner ở cả nguồn lẫn đích, ngày hết hạn nếu là tích hợp tạm thời.
-- **Thu hồi ra sao:** Xóa trust và grant cả ở những đường phù hợp, thu hồi credential, kiểm chứng request không còn được cấp phép.
+- **Who is trusted:** Source principal, token issuer, source account/tenant, audience, and subject conditions where appropriate.
+- **What is allowed:** Specific actions and resources, avoiding global permissions.
+- **When:** Credential/session lifetime, allowed environment, and contextual conditions.
+- **Who approves and owns:** Owners on both source and target sides, plus expiration date if a temporary integration.
+- **How it is revoked:** Remove trust and grants across applicable paths, revoke credentials, and verify requests are no longer permitted.
 
-Ví dụ, pipeline CI/CD tại repository đã duyệt dùng OIDC federation để nhận quyền deploy vào một account staging. Trust nên giới hạn issuer/audience và claim của repository/nhánh/môi trường nếu nền tảng hỗ trợ, thay vì chấp nhận mọi token của một tổ chức CI/CD.
+For example, a CI/CD pipeline in an approved repository uses OIDC federation to obtain deployment permissions in a staging account. The trust should restrict issuer/audience and repository/branch/environment claims if supported by the platform, rather than accepting every token across an entire CI/CD organization.
 
-### 7.4. Quyền thực tế không chỉ đến từ một role
+### 7.4. Effective access comes from more than a single role
 
-Trong hệ thống phức tạp, effective access có thể chịu ảnh hưởng của nhiều lớp: quyền qua nhóm, policy được gắn trực tiếp, resource policy, role assumption, quyền kế thừa, explicit deny, hạn chế cấp tổ chức và điều kiện đăng nhập. Một hệ thống không có quyền ở một lớp vẫn có thể được cấp qua đường khác; ngược lại, quyền được gắn chưa chắc có hiệu lực nếu bị policy cấp trên ngăn.
+In complex environments, effective access can be influenced by multiple layers: group permissions, directly attached policies, resource policies, role assumptions, inherited permissions, explicit denies, organization-level restrictions, and sign-in conditions. Absence of permission in one layer may still be granted via another path; conversely, an attached permission may not take effect if blocked by a higher-level policy.
 
-Vì thế, kiểm tra Leaver/Mover cần đánh giá **tập đường truy cập thực sự tồn tại**, không chỉ đếm số lượng role gắn với một user.
+Therefore, Leaver/Mover checks must evaluate **the set of access paths that actually exist**, rather than merely counting roles attached to a user.
 
-## 8. Service account và workload identity trong cloud account
+## 8. Service accounts and workload identities in cloud accounts
 
-Service account và workload principal được dùng cho ứng dụng, job, máy ảo, container, function, automation hoặc CI/CD. Những danh tính này phải được quản trị độc lập với tài khoản đăng nhập của người phát triển.
+Service accounts and workload principals are used for applications, jobs, virtual machines, containers, functions, automation, or CI/CD. These identities must be governed independently of developer login accounts.
 
-| Cách xác thực workload | Ví dụ áp dụng | Lưu ý quản trị |
+| Workload authentication method | Example use case | Governance notes |
 | --- | --- | --- |
-| Managed identity / instance role | Ứng dụng chạy trong cloud gọi API cloud | Giới hạn quyền theo workload và tài nguyên; kiểm tra owner khi workload đổi nhóm |
-| Workload identity federation | Pipeline hoặc nền tảng bên ngoài trao đổi token lấy credential ngắn hạn | Ràng buộc trust với issuer, audience, subject và môi trường |
-| Service account với token ngắn hạn | Job hoặc container được cấp token qua nền tảng | Quản lý gắn kết với workload; ghi log và quyền tối thiểu |
-| Key/secret tĩnh khi bắt buộc | Tích hợp cũ chưa hỗ trợ federation | Lưu trong secret manager, rotation, giám sát và kế hoạch thay thế |
+| Managed identity / instance role | Cloud-hosted application calling cloud APIs | Scope permissions by workload and resource; verify owner when workload changes teams |
+| Workload identity federation | External pipeline or platform exchanging a token for short-lived credentials | Bind trust to issuer, audience, subject, and environment |
+| Service account with short-lived tokens | Job or container issued a token by the platform | Manage workload binding; log usage and enforce least privilege |
+| Static key/secret when unavoidable | Legacy integration lacking federation support | Store in secret manager, rotate, monitor, and plan replacement |
 
-**Không dùng chung tài khoản người thật cho automation.** Nếu script triển khai chạy bằng user cá nhân, nghỉ việc có thể khiến pipeline ngừng hoạt động; tệ hơn, credential cũ có thể tiếp tục tồn tại ngoài quy trình Leaver.
+**Do not share human accounts for automation.** If a deployment script runs under a personal user account, offboarding can halt the pipeline; worse, old credentials may persist outside the Leaver workflow.
 
-Danh tính workload nên có: ID, account/project/subscription được phép truy cập, mục đích, owner chính/phụ, môi trường, code repository/pipeline liên quan, quyền, phương thức xác thực, hạn dùng và kỳ rà soát.
+A workload identity should record: ID, authorized accounts/projects/subscriptions, purpose, primary/backup owner, environment, associated code repository/pipeline, permissions, authentication method, expiration, and review schedule.
 
-Vòng đời workload:
+Workload lifecycle:
 
-1. **Joiner:** Tạo danh tính qua workflow/IaC được duyệt; gắn owner, phạm vi, policy và log.
-2. **Mover:** Khi service đổi account, nhóm hoặc môi trường, cập nhật role/trust, vô hiệu hóa credential cũ và kiểm chứng quyền thực tế.
-3. **Leaver:** Khi service, pipeline hoặc tích hợp bị hủy, thu hồi danh tính/role/trust/secret và xác minh không còn API call hợp lệ.
+1. **Joiner:** Create the identity via an approved workflow/IaC; attach owner, scope, policies, and logging.
+2. **Mover:** When a service changes account, team, or environment, update roles/trust, disable old credentials, and verify effective permissions.
+3. **Leaver:** When a service, pipeline, or integration is decommissioned, revoke identities/roles/trusts/secrets and verify no valid API calls remain.
 
-## 9. Quyền quản trị cao, root và break-glass
+## 9. High-privilege access, root, and break-glass
 
-Cloud account thường có những đường truy cập rất mạnh: root user, role Owner, global/privileged admin hoặc quyền thay đổi IAM. Đây là đối tượng kiểm soát đặc biệt:
+Cloud accounts often have very powerful access paths: root user, Owner role, global/privileged admin, or IAM modification privileges. These require special controls:
 
-- Ưu tiên quản trị theo phiên tạm thời, phê duyệt và just-in-time privileged access nếu nền tảng có cơ chế phù hợp.
-- Dùng phương thức xác thực chống phishing cho danh tính người có quyền cao và bảo vệ thiết bị/trạm quản trị theo chính sách.
-- Giới hạn phạm vi; không dùng quyền cao cho tác vụ thường ngày hoặc automation.
-- Bảo vệ và kiểm tra danh tính root, tài khoản khẩn cấp và phương thức khôi phục; thiết lập cảnh báo khi sử dụng.
-- Có đường xử lý sự cố khi IdP/federation không hoạt động, được kiểm thử có kiểm soát và có audit trail.
-- Rà soát quyền có khả năng gán/sửa role: quyền quản lý IAM có thể gián tiếp dẫn tới nâng đặc quyền.
+- Prefer temporary session-based administration, approvals, and just-in-time privileged access where the platform provides suitable mechanisms.
+- Enforce phishing-resistant authentication for privileged human identities and protect administrative workstations/devices per policy.
+- Restrict scope; do not use high privileges for routine tasks or automation.
+- Protect and monitor root identities, emergency accounts, and recovery methods; configure usage alerts.
+- Maintain a tested, controlled, audit-logged contingency path when IdP/federation is unavailable.
+- Review permissions capable of assigning/modifying roles: IAM management permissions can indirectly lead to privilege escalation.
 
-**Break-glass** là quyền truy cập khẩn cấp, nên được dùng trong tình huống đã định nghĩa và được ghi nhận đầy đủ. Để giảm rủi ro, không dùng tài khoản khẩn cấp làm đường truy cập vận hành thường xuyên.
+**Break-glass** is emergency access that should be used only in defined scenarios and fully logged. To reduce risk, do not use emergency accounts as a routine operational access path.
 
-## 10. Rà soát quyền và phát hiện truy cập tồn dư
+## 10. Access reviews and detecting residual access
 
-Một hệ thống quản lý quyền tốt phải biết đồng thời:
+A sound access management system must simultaneously know:
 
-- **Desired access:** Quyền được phép dựa trên trạng thái nhân sự, chức trách, owner, phê duyệt, mục đích và thời hạn.
-- **Actual access:** Quyền đang cấu hình tại cloud account/tenant/project, bao gồm đường truy cập trực tiếp, kế thừa, qua nhóm, trust, service account và key.
-- **Effective access:** Quyền thực tế được IAM cho phép sau khi xét các lớp policy và ngữ cảnh phù hợp.
+- **Desired access:** Permitted access based on HR status, duties, owner, approvals, purpose, and duration.
+- **Actual access:** Permissions currently configured in the cloud account/tenant/project, including direct, inherited, group-based, trust, service account, and key paths.
+- **Effective access:** Actual actions allowed by IAM after evaluating applicable policy layers and context.
 
 ~~~text
 identity = resolveStableIdentityId(sourceEvent)
@@ -376,62 +376,62 @@ for target in targets:
     recordResultOrEscalate(identity, target)
 ~~~
 
-Đây là **giả mã quy trình**, không phải công thức tính được mọi loại effective access. Vì IAM có deny, quyền kế thừa và điều kiện khác nhau giữa nhà cung cấp, bước xác minh có thể cần truy vấn policy, mô phỏng quyền hoặc thực hiện thử nghiệm truy cập được cho phép.
+This is **process pseudocode**, not a universal formula for calculating every type of effective access. Because IAM includes denies, inherited permissions, and provider-specific conditions, verification may require policy queries, permission simulation, or authorized access testing.
 
-### 10.1. Access review định kỳ
+### 10.1. Periodic access reviews
 
-Một đợt review nên cung cấp cho owner đủ ngữ cảnh để quyết định:
+A review cycle should give owners enough context to decide:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Principal ID và loại danh tính | Biết đây là nhân viên, guest, đối tác, service account hay workload |
-| Account ID và phạm vi quyền | Xác định cloud và tài nguyên bị ảnh hưởng |
-| Role/policy/binding cụ thể | Hiểu quyền có thể thực hiện |
-| Nguồn cấp quyền | Group, assignment trực tiếp, federation, resource policy hoặc cơ chế khác |
-| Lý do và người phê duyệt | Xác nhận nhu cầu nghiệp vụ còn hợp lệ |
-| Lần sử dụng gần nhất nếu có | Một tín hiệu để xem xét, không phải bằng chứng duy nhất |
-| Ngày bắt đầu, hết hạn, lần review cuối | Hỗ trợ xử lý quyền tồn tại quá lâu |
-| Quyết định và bằng chứng thu hồi | Chứng minh thay đổi thực sự có hiệu lực |
+| Principal ID and identity type | Know whether it is an employee, guest, partner, service account, or workload |
+| Account ID and permission scope | Identify affected cloud and resources |
+| Specific role/policy/binding | Understand executable permissions |
+| Grant source | Group, direct assignment, federation, resource policy, or other mechanism |
+| Justification and approver | Confirm ongoing business need remains valid |
+| Last used timestamp if available | A signal for consideration, not sole proof |
+| Start date, expiration, last review | Help address long-lived permissions |
+| Decision and revocation evidence | Prove changes actually took effect |
 
-Tần suất review nên căn cứ mức rủi ro. Quyền quản trị production, external access, tài khoản khẩn cấp và key tĩnh thường cần kiểm soát chặt hơn quyền đọc ở môi trường thử nghiệm.
+Review frequency should be risk-based. Production administrative privileges, external access, emergency accounts, and static keys typically require tighter oversight than read access in test environments.
 
-### 10.2. Quy trình xử lý sai lệch
+### 10.2. Discrepancy remediation workflow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận sự kiện JML hoặc lịch rà soát"] --> B["Truy vấn principal và account inventory"]
-    B --> C["Tính desired / actual access"]
-    C --> D{"Có grant không còn hợp lệ?"}
-    D -->|Không| E["Lưu kết quả kiểm chứng"]
-    D -->|Có| F["Thu hồi grant / trust / credential"]
-    F --> G["Đọc lại trạng thái ở cloud target"]
-    G --> H{"Quyền cũ đã hết hiệu lực?"}
-    H -->|Có| E
-    H -->|Không| I["Cảnh báo, ghi ngoại lệ có owner và thời hạn"]
+    A["Receive JML event or review schedule"] --> B["Query principal and account inventory"]
+    B --> C["Compute desired / actual access"]
+    C --> D{"Any invalid grants present?"}
+    D -->|No| E["Store verification result"]
+    D -->|Yes| F["Revoke grant / trust / credential"]
+    F --> G["Read back state at target cloud"]
+    G --> H{"Old permissions invalidated?"}
+    H -->|Yes| E
+    H -->|No| I["Alert, record exception with owner and deadline"]
     I --> G
 ~~~
 
-Việc gửi API thu hồi thành công chưa đủ để ghi “hoàn tất” nếu chưa xác minh trạng thái đích. Khi một số phiên truy cập không thể thu hồi ngay, cần ghi rõ giới hạn, thời hạn hết hiệu lực dự kiến và biện pháp giảm rủi ro đã áp dụng.
+A successful revocation API call alone is insufficient to mark "complete" without verifying target state. When certain sessions cannot be revoked immediately, record the limitation, expected expiration time, and applied risk mitigations.
 
-## 11. Tình huống thực tế: chuyển nhóm rồi rời công ty
+## 11. Practical scenario: team transfer then offboarding
 
-Một công ty vận hành ba đơn vị cloud:
+A company operates three cloud units:
 
-| Đối tượng | Mục đích | Owner |
+| Object | Purpose | Owner |
 | --- | --- | --- |
-| AWS account **prod-payments** | Dịch vụ thanh toán production | Payment Platform |
-| Azure subscription **data-dev** | Hạ tầng phát triển phân tích dữ liệu | Data Platform |
-| GCP project **audit-reporting** | Tập hợp dữ liệu log đã chọn cho báo cáo | Security Operations |
+| AWS account **prod-payments** | Production payment services | Payment Platform |
+| Azure subscription **data-dev** | Data analytics development infrastructure | Data Platform |
+| GCP project **audit-reporting** | Aggregates selected log data for reporting | Security Operations |
 
-Nhân viên **An** (identity ID nội bộ **EMP-2874**) đang làm việc ở đội Payment Platform.
+Employee **An** (internal identity ID **EMP-2874**) works on the Payment Platform team.
 
-**Joiner:** HRIS kích hoạt hồ sơ của An; IdP tạo/đồng bộ danh tính. An được vào nhóm vận hành thanh toán và nhận role đọc log ở prod-payments. Việc can thiệp production yêu cầu phiên được duyệt có thời hạn. Hệ thống ghi nhận idempotent grant và kiểm tra account thực tế.
+**Joiner:** HRIS activates An's record; the IdP creates/syncs the identity. An joins the payment operations group and receives a log-reader role in prod-payments. Intervening in production requires an approved time-bound session. The system records an idempotent grant and checks the actual account.
 
-**Mover:** An chuyển sang Data Platform. Nhóm Data Platform duyệt quyền phù hợp tại data-dev. Workflow **thu hồi** quyền đọc log và quyền vận hành đã cấp ở prod-payments, xóa membership của nhóm Payment Platform, kiểm tra grant trực tiếp còn sót; sau đó cấp quyền mới ở data-dev. Account prod-payments vẫn tiếp tục vận hành với owner Payment Platform.
+**Mover:** An transfers to Data Platform. Data Platform approves appropriate permissions in data-dev. The workflow **revokes** log-reading and operational permissions granted in prod-payments, removes Payment Platform group membership, and checks for remaining direct grants; it then grants the new permissions in data-dev. The prod-payments account continues operating under owner Payment Platform.
 
-**Leaver:** HRIS thông báo An nghỉ việc. IdP disable danh tính, các cloud target thu hồi assignment/binding còn lại. Workflow rà soát session, key, guest account và ngoại lệ. Nếu An là owner khai báo của một pipeline, Data Platform chuyển ownership sang nhóm vận hành phù hợp và thay credential liên quan khi cần. Kiểm chứng cuối cùng không còn quyền truy cập cloud của An.
+**Leaver:** HRIS reports An's offboarding. The IdP disables the identity, and target clouds revoke remaining assignments/bindings. The workflow reviews sessions, keys, guest accounts, and exceptions. If An was the registered owner of a pipeline, Data Platform transfers ownership to the appropriate operations group and rotates related credentials where needed. Final verification confirms An retains no cloud access.
 
-Ví dụ sự kiện audit từ hệ thống lifecycle (dữ liệu giả định):
+Example audit event from the lifecycle system (fictional data):
 
 ~~~json
 {
@@ -449,95 +449,95 @@ Ví dụ sự kiện audit từ hệ thống lifecycle (dữ liệu giả địn
 }
 ~~~
 
-Trạng thái **verification_pending** chỉ cho biết đã ghi nhận yêu cầu đang đợi xác minh. Khi quyền cũ đã thực sự bị thu hồi ở đích, hệ thống mới ghi kết quả verified cùng thời điểm và bằng chứng tương ứng.
+The **verification_pending** status only indicates the request was recorded awaiting verification. Only once old permissions are actually revoked at the target does the system record `verified` with the timestamp and corresponding evidence.
 
-### 11.1. Trường hợp account bị chuyển giao hoặc ngừng sử dụng
+### 11.1. When an account is transferred or decommissioned
 
-Sau một năm, công ty quyết định hợp nhất các workload dev và đóng subscription data-dev. Đây là **vòng đời của đơn vị tài nguyên**, độc lập với việc An đã nghỉ. Đội platform phải di chuyển các workload còn sống, kiểm kê secret và role, cập nhật billing, thu hồi trust, lưu các audit log cần thiết rồi thực hiện quy trình đóng subscription theo provider.
+A year later, the company decides to consolidate dev workloads and close the `data-dev` subscription. This is the **resource unit's lifecycle**, independent of An having left. The platform team must migrate active workloads, inventory secrets and roles, update billing, revoke trusts, preserve required audit logs, and then execute the provider's subscription closure process.
 
-Ví dụ này minh họa hai luồng khác nhau nhưng liên kết dữ liệu: **JML của người dùng** và **lifecycle của account tài nguyên**. Account inventory và quyền thực tế ở đích là cầu nối để bảo đảm không còn truy cập tồn dư.
+This example illustrates two distinct yet data-linked flows: **user JML** and **resource account lifecycle**. Account inventory and actual target permissions bridge the two to ensure no residual access remains.
 
-## 12. Các sự cố quản trị cloud account thường gặp
+## 12. Common cloud account governance incidents
 
-| Sự cố | Hậu quả có thể xảy ra | Kiểm soát thực tế |
+| Incident | Potential consequence | Practical control |
 | --- | --- | --- |
-| **Shadow account** được tạo ngoài account vending | Không có owner, billing và chính sách nền tảng | Khám phá account định kỳ, kiểm soát tạo mới, đối soát inventory |
-| **Tài khoản mồ côi** sau thay đổi tổ chức | Không ai nhận trách nhiệm cấp/thu hồi quyền hoặc chi phí | Bắt buộc owner chính/phụ, workflow chuyển giao |
-| **Stale role** sau Mover | Nhân viên giữ quyền ở team/account cũ | JML truy vấn actual access và thu hồi có xác minh |
-| **Cloud-local user** nằm ngoài SSO | Lỗ hổng khi disable IdP, khó audit | Hạn chế tài khoản local, quản lý inventory và quy trình Leaver |
-| **Cross-account trust quá rộng** | Danh tính ngoài phạm vi nhận được quyền | Giới hạn principal, issuer/audience và ngữ cảnh |
-| **Access key dài hạn hoặc dùng chung** | Credential còn hiệu lực sau nghỉ việc, dễ rò rỉ | Federation/managed identity, rotation, owner, expiry |
-| **Role quá rộng ở account production** | Phạm vi ảnh hưởng lớn khi bị chiếm quyền | Least privilege, giới hạn scope và quyền cao có thời hạn |
-| **Đóng account khi chưa di chuyển dữ liệu** | Mất dịch vụ, đứt tích hợp, rủi ro mất dữ liệu | Checklist dependency, migration và phê duyệt đóng |
-| **Log chỉ nằm trong account sắp xóa** | Mất bằng chứng để điều tra và kiểm toán | Tập trung log độc lập với vòng đời account nguồn |
-| **Sao chép role giữa cloud theo tên** | Áp quyền sai vì ngữ nghĩa và scope khác nhau | Đánh giá action/resource/provider cụ thể |
+| **Shadow account** created outside account vending | Lacks owner, billing, and baseline policies | Periodic account discovery, creation controls, inventory reconciliation |
+| **Orphan account** after organizational change | No one accountable for granting/revoking access or costs | Mandatory primary/backup owner, handover workflow |
+| **Stale role** after Mover | Employee retains permissions in previous team/account | JML queries actual access and revokes with verification |
+| **Cloud-local user** outside SSO | Gap when disabling IdP, difficult to audit | Restrict local accounts, maintain inventory and Leaver procedures |
+| **Overly broad cross-account trust** | Out-of-scope identities receive permissions | Restrict principal, issuer/audience, and context |
+| **Long-lived or shared access keys** | Credentials remain valid after offboarding, high leak risk | Federation/managed identity, rotation, owner, expiry |
+| **Overly broad role in production account** | Large blast radius if compromised | Least privilege, narrow scope, time-bound high privileges |
+| **Closing account before data migration** | Service outage, broken integrations, data loss risk | Dependency checklist, migration, and closure approval |
+| **Logs stored only inside account being deleted** | Loss of investigation and audit evidence | Centralize logs independently of source account lifecycle |
+| **Copying roles across clouds by name** | Wrong permissions applied because semantics and scopes differ | Evaluate provider-specific actions and resources |
 
-## 13. Kiểm toán, vận hành và chỉ số
+## 13. Auditing, operations, and metrics
 
-Cloud account governance cần hai lớp bằng chứng:
+Cloud account governance requires two layers of evidence:
 
-**Bằng chứng quản trị account:** Ai yêu cầu và phê duyệt account; account ID; đơn vị sở hữu; vị trí trong tổ chức; baseline cấu hình; liên kết billing; trạng thái; lịch sử đổi owner và đóng account.
+**Account governance evidence:** Who requested and approved the account; account ID; owning unit; organizational placement; baseline configuration; billing link; lifecycle state; owner change and account closure history.
 
-**Bằng chứng truy cập:** Ai hoặc workload nào được cấp quyền; nguồn quyền; thời điểm phê duyệt; giới hạn phạm vi/thời gian; đăng nhập hoặc sử dụng key; thay đổi IAM; sự kiện JML; kết quả thu hồi và xác minh.
+**Access evidence:** Which human or workload was granted permissions; grant source; approval time; scope/time constraints; sign-ins or key usage; IAM changes; JML events; revocation and verification results.
 
-Một số chỉ số phù hợp:
+Suitable metrics include:
 
-- **Tỷ lệ account có owner hợp lệ:** Account đang hoạt động có owner chính/phụ, cost center và kỳ rà soát xác định.
-- **Tỷ lệ baseline compliance:** Account có đủ log, guardrail, phân loại và cấu hình bắt buộc.
-- **Số account shadow/orphan:** Account chưa có nguồn tạo hợp lệ, owner hoặc lý do tồn tại.
-- **Thời gian hoàn tất JML:** Từ hiệu lực sự kiện nguồn tới khi tất cả cloud target xác minh quyền tương ứng.
-- **Tỷ lệ quyền tồn dư:** Grant còn tồn tại sau Mover/Leaver so với tập quyền phải thu hồi.
-- **Số credential dài hạn chưa có owner/rotation:** Ưu tiên credential của tài khoản máy và privileged principal.
-- **Tỷ lệ review hoàn tất có bằng chứng:** Quyết định review được đối chiếu bằng trạng thái thật tại đích.
+- **Percentage of accounts with valid owners:** Active accounts with primary/backup owners, cost center, and defined review cadence.
+- **Baseline compliance rate:** Accounts equipped with required logging, guardrails, classification, and configurations.
+- **Shadow/orphan account count:** Accounts lacking a valid creation source, owner, or justification.
+- **JML completion time:** From source event effective time until all target clouds verify corresponding permissions.
+- **Residual access rate:** Grants remaining after Mover/Leaver relative to the set of permissions requiring revocation.
+- **Long-lived credentials lacking owner/rotation:** Prioritize credentials of machine accounts and privileged principals.
+- **Evidence-backed review completion rate:** Review decisions reconciled against actual target state.
 
-Chỉ số nên được phân nhóm theo môi trường và độ nhạy cảm, bởi một stale admin grant ở production nghiêm trọng hơn một quyền đọc hạn chế ở sandbox.
+Metrics should be grouped by environment and sensitivity, because a stale admin grant in production is far more severe than a restricted read permission in a sandbox.
 
-### 13.1. Kiểm tra và xử lý sự cố
+### 13.1. Investigation and incident response
 
-Khi nghi ngờ account bị chiếm quyền hoặc bị cấp quyền trái phép:
+When suspecting an account compromise or unauthorized permission grant:
 
-1. Xác định account/subscription/project ID, principal và thời điểm nghi vấn.
-2. Bảo toàn log và dấu vết liên quan; truy vấn thay đổi IAM, trust, credential và API activity.
-3. Chặn hoặc giới hạn các đường truy cập bị ảnh hưởng theo quy trình ứng cứu.
-4. Rà soát cả principal người và workload, kể cả cross-account trust và quyền cấp qua resource policy.
-5. Xác minh effective access sau thay đổi, ghi nhận phạm vi ảnh hưởng và theo dõi phục hồi dịch vụ.
+1. Identify the account/subscription/project ID, principal, and suspected timeframe.
+2. Preserve relevant logs and traces; query IAM, trust, credential, and API activity changes.
+3. Block or restrict affected access paths per incident response procedures.
+4. Review both human and workload principals, including cross-account trusts and permissions granted via resource policies.
+5. Verify effective access after changes, document impact scope, and monitor service recovery.
 
-Các bước trên là khung kiểm soát; hành động thực thi trên từng nhà cung cấp cần dựa vào công cụ, kiến trúc và quy trình ứng cứu đã được tổ chức phê duyệt.
+These steps provide a control framework; specific execution on each provider must follow the organization's approved tools, architecture, and incident response procedures.
 
-## 14. Checklist thực hành
+## 14. Practical checklist
 
-Khi được giao mở hoặc quản lý một cloud account, hãy kiểm tra:
+When tasked with opening or managing a cloud account, verify:
 
-1. **Đúng định nghĩa:** Đây là AWS account, Azure subscription, Google Cloud project hay tài khoản danh tính/user/service account?
-2. **Đúng owner:** Có owner nghiệp vụ và kỹ thuật, môi trường, mục đích, cost center và thông tin liên hệ không?
-3. **Đúng chính sách:** Đã áp guardrail, logging, giám sát, phân loại dữ liệu và yêu cầu mạng/mã hóa phù hợp chưa?
-4. **Đúng đường đăng nhập:** Người dùng sử dụng IdP/SSO và xác thực mạnh khi cần; tài khoản local, break-glass được kiểm kê.
-5. **Đúng quyền:** Role/ABAC giới hạn theo nguyên tắc ít quyền nhất; các quyền đặc biệt có phê duyệt và thời hạn khi phù hợp.
-6. **Đúng workload identity:** Ứng dụng có principal riêng, owner và credential ngắn hạn/federation khi khả thi.
-7. **Đúng JML:** Joiner cấp quyền theo nhiệm vụ; Mover thu hồi quyền cũ; Leaver kiểm tra toàn bộ account liên quan và đường truy cập tồn dư.
-8. **Đúng đối soát:** Có thể đọc desired/actual access, kiểm tra quyền gắn trực tiếp, quyền qua nhóm, trust và credential.
-9. **Đúng kiểm toán:** Lưu quyết định phê duyệt, thay đổi, kết quả thực thi, readback và ngoại lệ.
-10. **Đúng kết thúc:** Khi account ngừng hoạt động, đã xử lý dependencies, dữ liệu, quyền, log và xác nhận provider trước khi đánh dấu Closed.
+1. **Right definition:** Is this an AWS account, Azure subscription, Google Cloud project, or an identity/user/service account?
+2. **Right owners:** Are business and technical owners, environment, purpose, cost center, and contact details recorded?
+3. **Right policies:** Are guardrails, logging, monitoring, data classification, and appropriate network/encryption requirements applied?
+4. **Right sign-in path:** Do users sign in via IdP/SSO with strong authentication where required; are local and break-glass accounts inventoried?
+5. **Right permissions:** Are roles/ABAC constrained by least privilege; do elevated privileges require approval and time limits where appropriate?
+6. **Right workload identities:** Do applications have dedicated principals, owners, and short-lived credentials/federation where feasible?
+7. **Right JML:** Does Joiner grant job-appropriate permissions; Mover revoke old permissions; Leaver check all related accounts and residual access paths?
+8. **Right reconciliation:** Can you read desired/actual access and inspect direct grants, group grants, trusts, and credentials?
+9. **Right auditing:** Are approval decisions, changes, execution outcomes, readbacks, and exceptions stored?
+10. **Right termination:** When an account is retired, have dependencies, data, permissions, logs, and provider confirmation been completed before marking Closed?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**1. Một người nghỉ việc, có nên đóng AWS account mà họ từng quản trị không?**  
-Không. AWS account có thể đang chứa dịch vụ của doanh nghiệp; cần thu hồi quyền và credential của người rời đi, chuyển owner/quyền vận hành cần thiết. Chỉ đóng account khi workload và nghiệp vụ của chính account đó được chấm dứt theo quy trình riêng.
+**1. When an employee leaves, should we close the AWS account they used to administer?**  
+No. The AWS account may host business services; revoke the departing person's permissions and credentials, and transfer ownership/required operational access. Close the account only when the workloads and business functions of that account itself are decommissioned under a separate process.
 
-**2. Có SSO thì còn cần SCIM và cloud IAM không?**  
-Có. SSO xử lý đăng nhập liên kết; SCIM hoặc provisioning API cập nhật account/user/group ở những hệ thống có hỗ trợ; cloud IAM quyết định quyền trên tài nguyên. Không cơ chế nào một mình đảm bảo deprovision mọi quyền và token tồn dư.
+**2. If we have SSO, do we still need SCIM and cloud IAM?**  
+Yes. SSO handles federated sign-in; SCIM or provisioning APIs update accounts/users/groups in supported systems; cloud IAM governs resource permissions. No single mechanism alone guarantees deprovisioning all residual permissions and tokens.
 
-**3. Azure subscription có tương đương Google Cloud Billing account không?**  
-Không. Subscription là đơn vị quản trị tài nguyên trong Azure; Google Cloud Billing account là đối tượng thanh toán có thể liên kết nhiều project. Khi so sánh ranh giới tài nguyên, Google Cloud project thường gần với vai trò tổ chức tài nguyên mà một subscription đảm nhiệm, nhưng các cơ chế vẫn khác nhau.
+**3. Is an Azure subscription equivalent to a Google Cloud Billing account?**  
+No. A subscription is a resource management unit in Azure; a Google Cloud Billing account is a financial entity that can link to multiple projects. When comparing resource boundaries, a Google Cloud project is closer to the resource-organization role a subscription plays, though mechanisms still differ.
 
-**4. Tại sao cần đối soát actual access sau sự kiện Mover?**  
-Vì người dùng có thể còn quyền gắn trực tiếp, session, tài khoản local hoặc trust ngoài nhóm IdP đã thay đổi. Chỉ đọc nhóm mới trong IdP không chứng minh tất cả account đã thu hồi quyền cũ.
+**4. Why must actual access be reconciled after a Mover event?**  
+Because a user may retain direct grants, sessions, local accounts, or trusts outside the changed IdP group. Reading only the updated IdP group does not prove all target accounts revoked old permissions.
 
-**5. Khi một pipeline ngừng hoạt động, ai chịu trách nhiệm thu hồi role và secret?**  
-Owner workload cùng quy trình quản trị IAM/cloud account; không nên dựa vào tài khoản cá nhân của người từng viết pipeline. Cần xóa hoặc vô hiệu hóa trust, grant, credential và xác minh không còn đường truy cập hợp lệ.
+**5. When a pipeline is decommissioned, who is responsible for revoking roles and secrets?**  
+The workload owner together with the IAM/cloud account governance process; do not rely on the personal account of whoever originally wrote the pipeline. Revoke or disable trusts, grants, and credentials, and verify no valid access paths remain.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Cloud account** là một đơn vị quan trọng để tổ chức tài nguyên và ranh giới quản trị, còn **cloud identity** biểu diễn những chủ thể được phép yêu cầu truy cập. Doanh nghiệp phải quản lý cả **vòng đời account tài nguyên** (tạo, vận hành, chuyển giao, chấm dứt) lẫn **vòng đời quyền truy cập của con người và workload** theo Joiner–Mover–Leaver.
+A **cloud account** is a fundamental unit for organizing resources and administrative boundaries, while a **cloud identity** represents the subjects permitted to request access. Organizations must manage both the **resource account lifecycle** (creation, operation, transfer, termination) and the **access lifecycle for humans and workloads** under Joiner–Mover–Leaver.
 
-Để giảm quyền truy cập tồn dư, mọi thay đổi vai trò hoặc nghỉ việc phải được phản ánh tại đúng AWS account, Azure subscription, Google Cloud project và các hệ thống liên quan. Quy trình chỉ hoàn tất khi **quyền thực tế đã được xác minh**, các ngoại lệ có người chịu trách nhiệm và bằng chứng kiểm toán được bảo lưu.
+To reduce residual access, every role change or offboarding must be reflected in the exact AWS account, Azure subscription, Google Cloud project, and related systems. The process is complete only when **actual permissions have been verified**, exceptions have accountable owners, and audit evidence is preserved.

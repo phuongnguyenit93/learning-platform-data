@@ -1,376 +1,376 @@
-# Dữ liệu cần lưu giữ
+# Data Requiring Retention
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Phân loại dữ liệu**, “cần lưu giữ” mô tả yêu cầu duy trì một tập dữ liệu trong một khoảng thời gian hoặc đến khi một điều kiện được thỏa mãn. Đây là đầu vào quan trọng của thiết kế bảo mật: hệ thống phải ngăn xóa sớm, bảo vệ tính toàn vẹn, giữ khả năng truy xuất và xử lý dữ liệu đúng lúc khi việc lưu giữ kết thúc.
+In the **Data Classification** chapter, "requiring retention" describes the requirement to preserve a dataset for a duration or until a condition is satisfied. This is an important input to security design: the system must prevent premature deletion, protect integrity, preserve retrievability, and dispose of data on time once retention ends.
 
-Không thể đặc tả đầy đủ chỉ bằng câu “lưu dữ liệu lâu dài”. Nhóm phát triển cần biết dữ liệu nào, vì sao phải giữ, thời điểm bắt đầu tính, ai được đọc, ai được sửa, bản sao nào nằm trong phạm vi và bằng chứng nào chứng minh yêu cầu đã được đáp ứng.
+You cannot specify completely with just "retain data long-term." Development teams need to know which data, why it must be kept, when the clock starts, who may read, who may edit, which copies fall in scope, and what evidence proves the requirement is met.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện dữ liệu cần lưu giữ từ mục đích nghiệp vụ, cam kết và quyết định quản trị đã được xác nhận.
-- Phân biệt lưu giữ với sao lưu, lưu trữ dài hạn và khả năng truy cập trực tuyến.
-- Xây dựng lịch lưu giữ với thời hạn, sự kiện bắt đầu, ngoại lệ và điều kiện kết thúc rõ ràng.
-- Chuyển nguy cơ mất, sửa, xóa sớm hoặc giữ quá lâu thành yêu cầu bảo mật có thể kiểm chứng.
-- Liên kết yêu cầu với kiến trúc, phân quyền, logging, phục hồi và kiểm thử trong vòng đời phát triển.
+- Identify data requiring retention from business purposes, commitments, and confirmed governance decisions.
+- Distinguish retention from backup, long-term archiving, and online accessibility.
+- Construct retention schedules with clear durations, start events, exceptions, and end conditions.
+- Translate risks of loss, tampering, premature deletion, or over-retention into verifiable security requirements.
+- Link requirements to architecture, authorization, logging, recovery, and testing across the development lifecycle.
 
-Các thời hạn và ngưỡng trong bài là **giả định phục vụ học tập**. Không dùng chúng để suy ra thời hạn bắt buộc cho một loại hồ sơ thực tế. Căn cứ áp dụng phải được người có thẩm quyền của tổ chức xác nhận trước khi trở thành yêu cầu của hệ thống.
+Durations and thresholds in this lesson are **study assumptions**. Do not use them to infer mandatory retention periods for real record types. Applicable bases must be confirmed by an authorized person in the organization before becoming system requirements.
 
-## 2. “Cần lưu giữ” có nghĩa gì?
+## 2. What does "requiring retention" mean?
 
-**Dữ liệu cần lưu giữ** là dữ liệu đã được xác định phải được bảo toàn trong phạm vi, thời hạn và điều kiện cụ thể để phục vụ một mục đích được chấp thuận.
+**Data requiring retention** is data identified as needing preservation within a specific scope, timeframe, and set of conditions to serve an approved purpose.
 
-Ví dụ:
+Examples:
 
-| Nhóm dữ liệu | Mục đích lưu giữ có thể có | Điều cần xác định thêm |
-| --- | --- | --- |
-| Hồ sơ xử lý yêu cầu hoàn tiền | Đối chiếu quyết định và giải quyết tranh chấp | Thời điểm hồ sơ kết thúc, phiên bản quyết định, tài liệu cần giữ |
-| Chứng từ giao dịch | Đối soát và chứng minh giao dịch | Bản có giá trị tham chiếu, tính toàn vẹn và cách truy xuất |
-| Nhật ký kiểm toán | Điều tra hành động và kiểm chứng kiểm soát | Loại sự kiện, trường bắt buộc, thời hạn và người được xem |
-| Hợp đồng và phụ lục | Chứng minh nội dung đã thỏa thuận | Phiên bản có hiệu lực, sự kiện bắt đầu tính và quan hệ giữa các bản |
-| Hồ sơ sự cố | Phân tích nguyên nhân và theo dõi xử lý | Phạm vi bằng chứng, tính xác thực và quyền tiếp cận |
-| Dữ liệu nghiên cứu đã được chấp thuận | Tái hiện hoặc kiểm tra kết quả | Mục đích sử dụng, định dạng và điều kiện tiếp tục giữ |
+| Data group | Potential retention purpose | Additional details to define |
+|---|---|---|
+| Refund request handling records | Reconciling decisions and resolving disputes | Case closure time, decision version, documents to preserve |
+| Transaction vouchers | Reconciliation and transaction proof | Authoritative copy, integrity, and retrieval method |
+| Audit logs | Investigating actions and verifying controls | Event types, mandatory fields, duration, and permitted viewers |
+| Contracts and addenda | Proving agreed terms | Effective version, start trigger event, and relationships between copies |
+| Incident records | Root-cause analysis and remediation tracking | Evidence scope, authenticity, and access permissions |
+| Approved research data | Reproducing or verifying results | Usage purpose, format, and conditions for continued retention |
 
-Không phải mọi trường trong cùng một bảng đều cần giữ như nhau. Một hồ sơ giao dịch có thể cần giữ quyết định và mã đối chiếu nhưng không cần giữ toàn bộ nội dung chẩn đoán hoặc dữ liệu tạm đã thu thập trong quá trình xử lý.
+Not all fields in the same table need identical retention. A transaction record may need to retain the decision and reconciliation ID without needing full diagnostic payloads or temporary data collected during processing.
 
-### 2.1. Phân loại theo thời hạn độc lập với phân loại theo độ bí mật
+### 2.1. Retention classification is independent of confidentiality classification
 
-Một dữ liệu có thể đồng thời:
+A piece of data can simultaneously be:
 
-- Là bí mật vì chỉ một nhóm được phép đọc.
-- Cần toàn vẹn cao vì dùng làm bằng chứng.
-- Cần lưu giữ nhiều năm vì một mục đích đã được phê duyệt.
-- Chỉ cần truy xuất theo yêu cầu, thay vì luôn sẵn có trên màn hình nghiệp vụ.
+- Confidential because only one group may read it.
+- High-integrity because it serves as evidence.
+- Retained for multiple years for an approved purpose.
+- Retrievable on demand rather than permanently live on operational screens.
 
-Ngược lại, một dữ liệu rất nhạy cảm có thể chỉ cần tồn tại trong thời gian ngắn. Giữ lâu không đồng nghĩa quan trọng hơn, và dữ liệu công khai vẫn có thể cần bảo toàn để chứng minh nội dung đã công bố tại một thời điểm.
+Conversely, highly sensitive data may only need to exist briefly. Keeping data longer does not equate to higher criticality, and public data may still require preservation to prove what content was published at a given point in time.
 
-Không suy thời hạn từ nhãn “bí mật”, “quan trọng” hoặc tên bảng. Cần quyết định riêng về thời gian và mục đích lưu giữ.
+Never infer retention duration from "confidential," "critical," or table names. Decide retention duration and purpose separately.
 
-### 2.2. Phân biệt các khái niệm dễ nhầm
+### 2.2. Distinguishing easily confused concepts
 
-| Khái niệm | Câu hỏi chính | Giới hạn |
-| --- | --- | --- |
-| Lưu giữ dữ liệu | Phải giữ dữ liệu gì, đến khi nào và dưới điều kiện nào? | Không tự quyết định nơi lưu hoặc công nghệ |
-| Lưu trữ dài hạn | Giữ dữ liệu ít sử dụng ở đâu và đọc lại thế nào? | Chuyển sang kho lưu trữ không tự đáp ứng quyền, toàn vẹn hoặc xóa đúng hạn |
-| Sao lưu | Khôi phục dữ liệu sau mất mát hoặc sai hỏng bằng cách nào? | Backup theo vòng quay có thể không giữ đủ lịch sử của một hồ sơ |
-| Khả năng sẵn sàng | Khi cần thì truy cập hoặc phục hồi trong bao lâu? | Dữ liệu còn tồn tại nhưng không thể đọc vẫn có thể không đáp ứng nhu cầu |
-| Bảo toàn tạm thời | Trường hợp nào phải tạm dừng việc xóa theo lịch? | Phải có phạm vi, thẩm quyền, theo dõi và điều kiện giải phóng |
-| Xóa hoặc hủy | Khi nào và bằng cách nào kết thúc việc lưu giữ? | Xóa kho chính chưa chứng minh đã xử lý mọi bản sao |
+| Concept | Core question | Limitation |
+|---|---|---|
+| Data retention | What data must be kept, until when, and under what conditions? | Does not itself decide storage locations or technology |
+| Long-term archiving | Where is infrequently used data kept and how is it read back? | Moving to an archive does not automatically satisfy permissions, integrity, or timely deletion |
+| Backup | How is data restored after loss or corruption? | Rotating backups may not retain sufficient history for a record |
+| Availability | When needed, how fast can it be accessed or recovered? | Data that still exists yet cannot be read may fail to meet needs |
+| Temporary hold | Under what circumstances must scheduled deletion be paused? | Must have scope, authority, tracking, and release conditions |
+| Deletion or destruction | When and how does retention end? | Deleting the primary store does not prove all copies were handled |
 
-Một bản backup tồn tại không đủ để kết luận hồ sơ đã được lưu giữ đúng. Có thể backup không chứa phiên bản cần thiết, không tìm được hồ sơ, thiếu khóa giải mã hoặc đã bị ghi đè trước thời hạn.
+An existing backup is insufficient to conclude a record has been properly retained. The backup might lack the required version, fail to locate the record, lack decryption keys, or have been overwritten prior to expiration.
 
-## 3. Nhận diện phạm vi và căn cứ lưu giữ
+## 3. Identifying retention scope and basis
 
-### 3.1. Bắt đầu bằng mục đích và người chịu trách nhiệm
+### 3.1. Start with purpose and accountable owners
 
-Với từng tập dữ liệu, cần trả lời:
+For each dataset, answer:
 
-1. Mục đích nào đòi hỏi phải giữ dữ liệu?
-2. Ai có thẩm quyền xác nhận mục đích và thời hạn?
-3. Căn cứ nào đã được chấp thuận: nhu cầu nghiệp vụ, cam kết, quy định nội bộ hoặc nghĩa vụ đã được bộ phận phụ trách xác minh?
-4. Dữ liệu nào thực sự cần thiết cho mục đích đó?
-5. Cần giữ bản gốc, bản chốt, lịch sử sửa đổi hay bản dẫn xuất?
-6. Thời hạn tính từ sự kiện nào và ai xác nhận sự kiện?
-7. Dữ liệu phải đọc lại được nhanh đến mức nào?
-8. Khi hết hạn, phải xóa, ẩn danh, bàn giao hay tiếp tục giữ theo một quyết định khác?
+1. Which purpose requires keeping the data?
+2. Who holds authority to confirm the purpose and duration?
+3. Which basis has been approved: business need, commitments, internal policy, or obligations verified by the responsible unit?
+4. Which data is actually necessary for that purpose?
+5. Must the original, finalized version, revision history, or derived version be retained?
+6. From which event does the period start, and who confirms the event?
+7. How quickly must the data be readable again?
+8. Upon expiration, must it be deleted, anonymized, handed over, or kept under another decision?
 
-Không để nhóm kỹ thuật tự đặt thời hạn chỉ vì công cụ có sẵn một giá trị mặc định. Công cụ hiện thực hóa quyết định, không thay thế người có thẩm quyền quyết định.
+Do not let engineering teams pick a retention period merely because a tool has a built-in default. Tools implement decisions; they do not replace authorized decision-makers.
 
-### 3.2. Xác định đúng đơn vị lưu giữ
+### 3.2. Defining the right retention unit
 
-Đơn vị có thể là một hồ sơ, một giao dịch, một tài liệu, một loại sự kiện hoặc một tập dữ liệu đã chốt.
+The unit may be a case file, a transaction, a document, an event type, or a finalized dataset.
 
-Ví dụ, hồ sơ hoàn tiền có thể gồm:
+For example, a refund record might include:
 
-- Quyết định xử lý cuối cùng.
-- Bằng chứng cần thiết cho quyết định.
-- Mã liên kết giao dịch.
-- Danh tính người phê duyệt và thời điểm phê duyệt.
-- Các phiên bản trước đó nếu chính sách yêu cầu giữ lịch sử.
+- Final processing decision.
+- Evidence supporting the decision.
+- Transaction correlation ID.
+- Approver identity and approval timestamp.
+- Prior versions if policy requires retaining history.
 
-Tệp tạm dùng để chuyển đổi tài liệu hoặc dữ liệu hỗ trợ không cần thiết không tự động được hưởng cùng thời hạn. Cần xác định riêng để tránh sao chép toàn bộ dữ liệu rồi giữ lâu hơn mục đích cho phép.
+Temporary files used for document conversion or unnecessary support data do not automatically inherit the same duration. Define them separately to avoid copying everything and retaining it longer than permitted by purpose.
 
-### 3.3. Phân biệt bản tham chiếu và các bản sao
+### 3.3. Distinguishing authoritative records from copies
 
-Cần chỉ rõ:
+Specify clearly:
 
-- **Bản hồ sơ chính thức:** phiên bản được dùng làm căn cứ khi đối chiếu.
-- **Bản sao vận hành:** phục vụ đọc nhanh, tìm kiếm hoặc xử lý nghiệp vụ.
-- **Bản sao bảo vệ:** phục vụ phục hồi theo kịch bản đã xác định.
-- **Bản xuất hoặc bản dẫn xuất:** có thể mang dữ liệu sang nơi quản lý khác.
+- **Authoritative record:** the version used as reference during reconciliation.
+- **Operational copies:** serving fast reads, search, or business processing.
+- **Protection copies:** serving recovery per defined scenarios.
+- **Exports or derived copies:** may carry data into other management boundaries.
 
-Các bản sao không nhất thiết có cùng lịch xóa, nhưng mỗi lịch đều phải có căn cứ. Bản xuất không được trở thành đường giữ dữ liệu vô thời hạn chỉ vì đã ra khỏi cơ sở dữ liệu chính.
+Copies do not necessarily share the exact same deletion schedule, yet every schedule needs justification. Exports must not become an indefinite retention path merely because they left the primary database.
 
-## 4. Thiết kế lịch lưu giữ rõ ràng
+## 4. Designing clear retention schedules
 
-Một **lịch lưu giữ** mô tả cách tính và thực thi thời gian giữ cho một nhóm dữ liệu.
+A **retention schedule** describes how retention duration is calculated and enforced for a group of data.
 
-| Thành phần | Nội dung cần đặc tả |
-| --- | --- |
-| Mã chính sách và phiên bản | Xác định bộ quy tắc áp dụng cho hồ sơ |
-| Phạm vi | Loại dữ liệu, trường, bản ghi, tài liệu và bản sao liên quan |
-| Căn cứ và người phê duyệt | Vì sao có thời hạn và ai chịu trách nhiệm xác nhận |
-| Sự kiện bắt đầu | Tạo giao dịch, kết thúc hồ sơ, hết hiệu lực hợp đồng hoặc sự kiện khác |
-| Mốc thời gian đáng tin cậy | Nguồn thời gian, cách ghi nhận và quyền sửa |
-| Thời hạn tối thiểu | Trước mốc nào không được xóa nếu chính sách yêu cầu |
-| Giới hạn lưu giữ | Khi nào phải kết thúc hoặc rà soát; khoảng xử lý cho phép |
-| Yêu cầu truy xuất | Thời gian đáp ứng, định dạng và điều kiện đọc lại |
-| Quy tắc bảo toàn tạm thời | Ai được tạm dừng xóa, phạm vi và thời điểm hiệu lực |
-| Hành động khi hết hạn | Xóa, hủy, ẩn danh hoặc bàn giao theo quyết định cụ thể |
-| Phạm vi backup | Vòng đời bản sao và cách ngăn tái sử dụng dữ liệu đã hết hạn |
-| Bằng chứng | Sự kiện kiểm toán, báo cáo xử lý và kết quả kiểm thử |
+| Element | Content to specify |
+|---|---|
+| Policy ID and version | Identifies the rule set applied to the record |
+| Scope | Data types, fields, records, documents, and related copies |
+| Basis and approver | Why the duration exists and who is accountable for confirming it |
+| Trigger event | Transaction creation, case closure, contract expiration, or other event |
+| Trusted timestamp | Time source, recording method, and edit permissions |
+| Minimum retention | Prior to which milestone deletion is prohibited if policy requires |
+| Retention limit | When retention must end or be reviewed; allowed processing window |
+| Retrieval requirements | Response time, format, and re-read conditions |
+| Hold rules | Who may pause deletion, scope, and effective timing |
+| Expiration action | Delete, destroy, anonymize, or hand over per specific decision |
+| Backup scope | Copy lifecycle and how expired data reuse is prevented |
+| Evidence | Audit events, processing reports, and test results |
 
-### 4.1. Thời hạn tối thiểu và giới hạn tối đa là hai ràng buộc khác nhau
+### 4.1. Minimum retention and maximum limits are two different constraints
 
-Giả sử một chính sách yêu cầu giữ ít nhất 24 tháng kể từ khi hồ sơ kết thúc. Điều này ngăn xóa sớm, nhưng chưa trả lời có được giữ 10 năm hay không.
+Suppose a policy requires keeping records for at least 24 months after case closure. This prevents premature deletion, yet does not answer whether keeping them for 10 years is allowed.
 
-Nếu chính sách còn yêu cầu xóa khỏi kho trực tuyến trong 24 giờ sau khi đủ điều kiện, cần đặc tả thêm:
+If policy also requires deleting from online stores within 24 hours after becoming eligible, additionally specify:
 
-- “Đủ điều kiện” bao gồm hết thời hạn và không còn lệnh bảo toàn hợp lệ.
-- Kho nào được coi là trực tuyến.
-- Bản sao nào có lịch riêng.
-- Cách xử lý lỗi khiến tác vụ xóa chậm.
-- Ai nhận cảnh báo và chịu trách nhiệm khắc phục.
+- "Eligible" includes expiration reached and no active valid holds remaining.
+- Which stores count as online.
+- Which copies have separate schedules.
+- How errors delaying deletion jobs are handled.
+- Who receives alerts and owns remediation.
 
-Khi hai căn cứ đưa ra yêu cầu không tương thích, không tự chọn thời hạn dài nhất hoặc ngắn nhất. Cần ghi nhận xung đột và yêu cầu vai trò có thẩm quyền xác nhận cách xử lý trước khi cấu hình quy tắc chính thức.
+When two bases produce incompatible requirements, never pick the longest or shortest duration unilaterally. Record the conflict and require an authorized role to confirm resolution before configuring official rules.
 
-### 4.2. Tính thời hạn từ sự kiện đã được xác định
+### 4.2. Calculating deadlines from a defined event
 
-Công thức khái niệm:
+Conceptual formula:
 
-> **Mốc hết thời hạn cơ sở = thời điểm sự kiện bắt đầu + khoảng lưu giữ theo chính sách.**
+> **Base expiration milestone = trigger event timestamp + policy retention duration.**
 
-Phải xác định rõ:
+Clarify:
 
-- “Tháng” là tháng lịch hay số ngày cố định.
-- Mốc được hiểu theo múi giờ nào.
-- Cách xử lý ngày cuối tháng và năm nhuận.
-- So sánh tại đúng thời điểm hết hạn như thế nào.
-- Hồ sơ chưa có sự kiện kết thúc sẽ ở trạng thái nào.
+- Whether "months" means calendar months or a fixed day count.
+- Which timezone governs the milestone.
+- How month-end dates and leap years are handled.
+- How comparisons behave at the exact expiration instant.
+- What state records without a closing event occupy.
 
-Không dùng `updatedAt` làm mốc thay thế nếu chính sách nói tính từ lúc hồ sơ kết thúc. Một lần sửa lỗi chính tả có thể thay `updatedAt` và vô tình kéo dài thời hạn.
+Never substitute `updatedAt` if policy specifies calculating from case closure. A typo fix could update `updatedAt` and inadvertently extend retention.
 
-Nếu hồ sơ được mở lại, cần quy tắc riêng: giữ mốc cũ, xác nhận sự kiện kết thúc mới hay tạo hồ sơ liên quan. Không để hành vi này phát sinh ngầm từ cách cập nhật bản ghi.
+If a case is reopened, establish an explicit rule: preserve the old milestone, confirm a new closing event, or create a linked record. Never let this behavior emerge implicitly from record update mechanics.
 
-### 4.3. Phiên bản chính sách và thay đổi hồi tố
+### 4.3. Policy versions and retroactive changes
 
-Khi chính sách thay đổi, cần biết:
+When policies change, define:
 
-- Hồ sơ mới áp dụng từ ngày nào.
-- Hồ sơ cũ có được tính lại hay không.
-- Thay đổi làm rút ngắn thời hạn có được phép áp dụng ngay không.
-- Lệnh bảo toàn đang hiệu lực có bị ảnh hưởng không.
-- Bằng chứng quyết định và lịch sử thời hạn cũ được lưu ở đâu.
+- Effective date for new records.
+- Whether existing records are recalculated.
+- Whether shortening durations may apply immediately.
+- Whether active holds are affected.
+- Where decision evidence and old duration histories are stored.
 
-Một thay đổi cấu hình có thể làm hàng triệu hồ sơ đồng thời đủ điều kiện xóa. Vì vậy, thay đổi chính sách cần có đánh giá tác động, phê duyệt theo mức rủi ro và khả năng kiểm tra trước danh sách bị ảnh hưởng.
+A single configuration change can make millions of records eligible for deletion simultaneously. Policy changes therefore need impact assessment, risk-appropriate approval, and previewing affected record lists beforehand.
 
-## 5. Mô hình trạng thái và bảo toàn tạm thời
+## 5. State model and temporary holds
 
-Một mô hình đơn giản có thể gồm:
+A simple model might include:
 
 ```mermaid
 flowchart TD
-    A["Đang xử lý nghiệp vụ"] --> B["Đã chốt: bắt đầu lưu giữ"]
-    B --> C["Đang trong thời hạn"]
-    C --> D["Đủ điều kiện kết thúc lưu giữ"]
-    C --> H["Đang được bảo toàn"]
+    A["Active business processing"] --> B["Finalized: retention starts"]
+    B --> C["Within retention period"]
+    C --> D["Eligible for disposition"]
+    C --> H["On hold"]
     D --> H
-    H --> R["Giải phóng bảo toàn"]
+    H --> R["Hold released"]
     R --> C
     R --> D
-    D --> E["Kiểm tra điều kiện và thực hiện xóa"]
-    E --> F["Hoàn tất và ghi bằng chứng"]
-    E --> G["Lỗi: cảnh báo và xử lý lại"]
+    D --> E["Verify conditions and execute deletion"]
+    E --> F["Completed and evidence recorded"]
+    E --> G["Error: alert and retry"]
 ```
 
-Hai nhánh sau khi giải phóng bảo toàn phụ thuộc thời hạn cơ sở đã hết hay chưa. Giải phóng bảo toàn không mặc nhiên bắt đầu lại toàn bộ thời hạn.
+The two branches after hold release depend on whether the base retention period has expired. Releasing a hold does not automatically restart the entire retention clock.
 
-**Bảo toàn tạm thời** là quyết định tạm dừng xóa đối với dữ liệu xác định, chẳng hạn khi đang điều tra hoặc xử lý một vụ việc. Hồ sơ quyết định cần có:
+**Temporary hold (legal/investigative hold)** is a decision pausing deletion for identified data, such as during an investigation or dispute. Decision records need:
 
-- Người hoặc vai trò ban hành.
-- Căn cứ và mã vụ việc.
-- Phạm vi dữ liệu đủ chính xác.
-- Thời điểm có hiệu lực.
-- Lịch rà soát hoặc điều kiện kết thúc.
-- Người được phép giải phóng và bằng chứng quyết định.
+- Issuing person or role.
+- Basis and case reference.
+- Sufficiently precise data scope.
+- Effective timestamp.
+- Review schedule or termination condition.
+- Who may release and decision evidence.
 
-Bảo toàn không tự cấp thêm quyền đọc. Một hồ sơ đang được giữ để điều tra vẫn phải tuân thủ các giới hạn truy cập.
+Holds do not automatically grant additional read permissions. A record held for investigation must still obey access restrictions.
 
-Đặc biệt, phải xử lý tình huống tác vụ xóa đã vào hàng đợi rồi lệnh bảo toàn mới được ghi nhận. Việc đủ điều kiện khi xếp hàng chưa đủ: trước hành động xóa không thể đảo ngược, hệ thống phải kiểm tra điều kiện hiện tại và phối hợp để không bỏ qua lệnh đã có hiệu lực.
+Specifically, handle the race where a deletion job is queued and a new hold is recorded afterward. Being eligible at queue time is insufficient: before irreversible deletion, the system must check current eligibility and coordinate so active holds are not ignored.
 
-## 6. Ví dụ: hồ sơ hoàn tiền đã kết thúc
+## 6. Example: closed refund cases
 
-Xét một hệ thống giả định quản lý hồ sơ hoàn tiền cho nhiều tổ chức. Dữ liệu `DATA-REF-001` gồm quyết định cuối cùng, tài liệu làm căn cứ, mã giao dịch liên quan và dấu vết phê duyệt.
+Consider a hypothetical multi-organization refund management system. Dataset `DATA-REF-001` includes final decision, supporting documents, related transaction IDs, and approval trails.
 
-Chủ sở hữu nghiệp vụ đã chấp thuận chính sách minh họa:
+The business owner has approved an illustrative policy:
 
-| Thuộc tính | Quyết định giả định |
-| --- | --- |
-| Đơn vị lưu giữ | Một hồ sơ đã chốt cùng tài liệu cần thiết của nó |
-| Sự kiện bắt đầu | Dịch vụ ghi nhận hồ sơ kết thúc bằng một sự kiện được kiểm soát |
-| Thời hạn cơ sở | 24 tháng lịch kể từ sự kiện kết thúc |
-| Tham chiếu thời gian | UTC; quy tắc ngày cuối tháng được ghi trong chính sách |
-| Sửa hồ sơ đã chốt | Tạo bản bổ sung có liên kết, không ghi đè nội dung đã chốt |
-| Truy cập | Chỉ người có nhiệm vụ và đúng phạm vi tổ chức |
-| Bảo toàn | Tạm dừng xóa khi có quyết định còn hiệu lực áp dụng cho hồ sơ |
-| Khi đủ điều kiện | Xử lý bản hồ sơ và bản sao phục vụ lưu giữ trong tối đa 24 giờ |
-| Backup theo vòng quay | Thời hạn riêng 35 ngày từ lúc tạo, xử lý hết hạn trong tối đa 24 giờ |
-| Khả năng phục hồi | Phục hồi kho hồ sơ trong 4 giờ với kịch bản mất kho chính đã xác định |
-| Kết thúc phục hồi | Hồ sơ đọc được, kiểm tra toàn vẹn đạt, quyền và trạng thái bảo toàn được áp dụng |
+| Attribute | Hypothetical decision |
+|---|---|
+| Retention unit | One finalized case alongside its essential documents |
+| Start event | Service records case closure via a controlled event |
+| Base duration | 24 calendar months from closure event |
+| Time reference | UTC; month-end rule recorded in policy |
+| Editing finalized records | Create linked addenda; never overwrite finalized content |
+| Access | Only personnel with duty and matching organization scope |
+| Holds | Pause deletion while an active hold applies to the record |
+| When eligible | Process record and retention-serving copies within at most 24 hours |
+| Rotating backups | Separate 35-day lifetime from creation; process expiration within at most 24 hours |
+| Recoverability | Recover record store within 4 hours for defined primary-store-loss scenario |
+| Recovery completion | Records readable, integrity checks pass, current permissions and holds applied |
 
-Trong chính sách này, lịch backup đã được phê duyệt riêng. Vì vậy, thời điểm xóa khỏi kho phục vụ truy cập không đồng nghĩa mọi bản backup đã biến mất ngay. Nếu căn cứ áp dụng yêu cầu xóa mọi bản sao trước một hạn tuyệt đối, thiết kế backup phải đáp ứng hạn đó; không được dùng lịch backup làm lý do tự kéo dài.
+In this policy, the backup schedule was approved separately. Thus, deletion from serving stores does not mean all backups vanish immediately. If applicable bases require deleting every copy before a hard deadline, backup design must meet that deadline; never use backup schedules as an excuse to self-extend retention.
 
-### 6.1. Ví dụ tính mốc
+### 6.1. Milestone calculation example
 
-Một hồ sơ kết thúc lúc `2026-01-15T00:00:00Z`. Với thời hạn 24 tháng lịch:
+A case closes at `2026-01-15T00:00:00Z`. With a 24-calendar-month duration:
 
-- Mốc hết thời hạn cơ sở là `2028-01-15T00:00:00Z`.
-- Trước mốc đó, tác vụ xóa theo lịch không được xóa hồ sơ.
-- Từ đúng mốc đó, nếu không còn điều kiện giữ khác, hồ sơ đủ điều kiện kết thúc lưu giữ.
-- Bản hồ sơ và bản sao phục vụ lưu giữ phải được xử lý trong 24 giờ tiếp theo theo chính sách giả định.
+- Base expiration milestone is `2028-01-15T00:00:00Z`.
+- Before that milestone, scheduled deletion jobs must not delete the case.
+- From that exact milestone, absent other retention conditions, the case becomes eligible for disposition.
+- The record and retention copies must be processed within the next 24 hours per the hypothetical policy.
 
-Nếu có lệnh bảo toàn hiệu lực đến `2028-03-01T10:00:00Z`, hồ sơ chưa đủ điều kiện xóa trong thời gian lệnh còn hiệu lực. Sau khi giải phóng lệnh và xác nhận không còn căn cứ giữ khác, thời hạn xử lý 24 giờ bắt đầu từ thời điểm hồ sơ thực sự đủ điều kiện.
+If a hold is effective until `2028-03-01T10:00:00Z`, the case is ineligible for deletion while the hold stands. After releasing the hold and confirming no other retention bases remain, the 24-hour processing window begins when the record actually becomes eligible.
 
-Không cộng thêm 24 tháng kể từ lúc giải phóng lệnh, trừ khi một chính sách đã được phê duyệt yêu cầu rõ như vậy.
+Do not add another 24 months from hold release unless an approved policy explicitly requires it.
 
-### 6.2. Những đe dọa cần đưa vào thiết kế
+### 6.2. Threats to bring into design
 
-| Mã | Kịch bản | Hậu quả |
-| --- | --- | --- |
-| T-RET-01 | Người có quyền sửa ứng dụng đổi mốc kết thúc để hồ sơ hết hạn sớm | Mất dữ liệu trước thời hạn |
-| T-RET-02 | Người vận hành ghi đè tài liệu hoặc xóa trực tiếp qua đường quản trị kho lưu | Không còn bằng chứng đúng với hồ sơ đã chốt |
-| T-RET-03 | Tác vụ xóa dùng danh sách cũ, bỏ qua lệnh bảo toàn vừa có hiệu lực | Xóa dữ liệu đang được yêu cầu bảo toàn |
-| T-RET-04 | Mất kho chính và các bản sao nằm cùng miền sự cố | Không khôi phục được hồ sơ cần giữ |
-| T-RET-05 | Dữ liệu còn nhưng khóa giải mã hoặc phần mềm đọc không còn | Không thể truy xuất dù tệp vẫn tồn tại |
-| T-RET-06 | Khôi phục backup làm dữ liệu hết hạn xuất hiện trở lại | Giữ hoặc cung cấp dữ liệu vượt chính sách |
-| T-RET-07 | Quyền đọc kho lưu trữ rộng hơn quyền đọc kho nghiệp vụ | Lộ hồ sơ qua đường lưu trữ dài hạn |
-| T-RET-08 | Cấu hình thời hạn mới bị áp dụng sai hàng loạt | Xóa sớm hoặc giữ quá lâu trên diện rộng |
+| ID | Scenario | Consequence |
+|---|---|---|
+| T-RET-01 | User with app-edit rights changes closing timestamp to expire records early | Premature data loss |
+| T-RET-02 | Operator overwrites documents or deletes directly via store admin paths | Evidence no longer matches finalized record |
+| T-RET-03 | Deletion job uses stale list, ignoring newly active hold | Deletes data ordered to be preserved |
+| T-RET-04 | Loss of primary store and copies sharing the same failure domain | Cannot recover records requiring retention |
+| T-RET-05 | Data remains, yet decryption keys or reader software are gone | Unable to retrieve despite file existence |
+| T-RET-06 | Backup restore brings expired data back into service | Retains or serves data beyond policy |
+| T-RET-07 | Archive read permissions are broader than business-store read permissions | Exposes records via long-term archive path |
+| T-RET-08 | New duration configuration misapplied in bulk | Premature deletion or over-retention at scale |
 
-Một chuỗi truy vết cụ thể:
+A concrete traceability chain:
 
-> **Tài sản dữ liệu:** DATA-REF-001.  
-> **Mục tiêu:** bảo toàn hồ sơ đã chốt trong thời hạn được chấp thuận.  
-> **Đe dọa:** T-RET-03.  
-> **Rủi ro:** lệnh bảo toàn không ngăn được tác vụ xóa đã xếp hàng.  
-> **Quyết định kiến trúc:** lưu trạng thái bảo toàn có kiểm soát và phối hợp nó với bước quyết định xóa cuối cùng.  
-> **Yêu cầu:** lệnh bảo toàn đã được xác nhận hiệu lực trước điểm cam kết xóa phải ngăn xóa hồ sơ.  
-> **Kiểm thử:** xếp hồ sơ vào hàng đợi, xác nhận lệnh bảo toàn, sau đó cho tác vụ tiếp tục.  
-> **Bằng chứng:** hồ sơ còn nguyên, tác vụ ghi nhận đã bỏ qua vì đang được bảo toàn.
+> **Data asset:** DATA-REF-001.  
+> **Objective:** preserve finalized records for the approved duration.  
+> **Threat:** T-RET-03.  
+> **Risk:** hold fails to stop an already-queued deletion job.  
+> **Architectural decision:** store controlled hold state and coordinate it with the final deletion-commit step.  
+> **Requirement:** holds confirmed effective before the deletion commit point must prevent record deletion.  
+> **Test:** queue record for deletion, confirm hold, then let the job proceed.  
+> **Evidence:** record remains intact; job records skipped due to active hold.
 
-## 7. Các quyết định kiến trúc ảnh hưởng trực tiếp đến lưu giữ
+## 7. Architectural decisions directly affecting retention
 
-### 7.1. Bảo toàn nội dung và tính xác thực
+### 7.1. Preserving content and authenticity
 
-Cần phân biệt ba việc:
+Distinguish three tasks:
 
-- **Phát hiện thay đổi:** nội dung hiện tại có khác nội dung đã chốt không?
-- **Xác định nguồn gốc:** ai tạo hoặc phê duyệt phiên bản này?
-- **Chứng minh trình tự quản lý:** dữ liệu đã được tiếp nhận, chuyển và truy cập như thế nào?
+- **Tamper detection:** does current content differ from finalized content?
+- **Provenance determination:** who created or approved this version?
+- **Chain-of-custody proof:** how was data ingested, transferred, and accessed?
 
-Giá trị băm có thể hỗ trợ phát hiện khác biệt khi giá trị tham chiếu được bảo vệ. Nó không tự chứng minh ai tạo dữ liệu hoặc nội dung đó đúng sự thật. Nếu người sửa tệp cũng sửa được giá trị băm tham chiếu, phép so sánh không còn bảo vệ trước người đó.
+Hashes can help detect differences when reference digests are protected. They do not by themselves prove who created data or that content is truthful. If someone able to alter the file can also alter the reference hash, comparison no longer protects against that actor.
 
-Chữ ký có thể hỗ trợ xác minh chủ thể ký và nội dung đã ký khi mô hình tin cậy được thiết kế đúng. Vẫn phải quản lý danh tính ký, khóa, thời gian, bằng chứng xác minh và khả năng đọc lại trong thời gian lưu giữ.
+Signatures can support verifying signers and signed content when trust models are properly designed. Signing identities, keys, timestamps, verification evidence, and readability throughout retention must still be managed.
 
-Với hồ sơ đã chốt, cách sửa phù hợp có thể là tạo phiên bản bổ sung và liên kết với bản trước. Không ghi đè bản gốc rồi chỉ giữ lại thời điểm “cập nhật cuối”.
+For finalized records, appropriate corrections may create linked addenda rather than overwriting the original and keeping only a "last modified" timestamp.
 
-### 7.2. Chống xóa sớm không đồng nghĩa khóa vô thời hạn
+### 7.2. Preventing premature deletion does not mean locking forever
 
-Cơ chế hạn chế ghi đè hoặc xóa trước một mốc có thể giúp bảo vệ hồ sơ. Trước khi áp dụng phải hiểu:
+Mechanisms restricting overwrites or deletion before a milestone can help protect records. Before applying them, understand:
 
-- Phạm vi nào bị khóa: một đối tượng, phiên bản hay toàn bộ kho?
-- Danh tính nào còn khả năng bỏ qua hoặc thay đổi quy tắc?
-- Mốc khóa có khớp thời hạn đã được phê duyệt không?
-- Lệnh bảo toàn tác động thế nào?
-- Sau khi hết hạn, làm sao thực thi việc xóa?
+- Which scope is locked: an object, version, or entire bucket?
+- Which identities retain ability to bypass or alter rules?
+- Does the lock milestone match the approved duration?
+- How do holds interact?
+- After expiration, how is deletion executed?
 
-Khóa dữ liệu lâu hơn thời hạn được phép có thể tạo vấn đề mới. Cần kiểm tra cấu hình trước khi ghi dữ liệu vào một cơ chế khó đảo ngược.
+Locking data longer than permitted creates new issues. Verify configurations before writing data into hard-to-reverse mechanisms.
 
-### 7.3. Tách các quyền có khả năng phá vỡ chính sách
+### 7.3. Separating permissions capable of breaking policy
 
-Những quyền cần xem xét riêng gồm:
+Permissions to evaluate separately include:
 
-- Đọc nội dung hồ sơ.
-- Sửa nội dung trước khi chốt.
-- Phê duyệt hoặc xác nhận chốt.
-- Sửa chính sách lưu giữ.
-- Ban hành hoặc giải phóng lệnh bảo toàn.
-- Thực hiện xóa theo chính sách.
-- Quản lý khóa giải mã.
-- Sửa hoặc xóa bằng chứng kiểm toán.
+- Reading record content.
+- Editing content before finalization.
+- Approving or confirming finalization.
+- Modifying retention policies.
+- Issuing or releasing holds.
+- Executing policy-driven deletion.
+- Managing decryption keys.
+- Editing or deleting audit evidence.
 
-Một tác vụ tự động được phép xóa hồ sơ đủ điều kiện không cần quyền tự rút ngắn thời hạn hoặc giải phóng lệnh bảo toàn.
+An automated job authorized to delete eligible records does not need permission to shorten durations or release holds unilaterally.
 
-Các thao tác đặc quyền có thể cần xác thực bổ sung, phê duyệt độc lập và quyền có thời hạn. Quy tắc cụ thể phải tương xứng rủi ro và bao phủ cả giao diện quản trị, API và đường truy cập kho dữ liệu trực tiếp.
+Privileged operations may require extra authentication, independent approval, and time-bounded privileges. Concrete rules must match risk and cover admin UIs, APIs, and direct data-store access paths.
 
-### 7.4. Giữ khả năng đọc lại và phục hồi
+### 7.4. Maintaining readability and recoverability
 
-Lưu giữ dài hạn phải xét:
+Long-term retention must consider:
 
-- Định dạng dữ liệu và phần mềm đọc.
-- Phiên bản lược đồ, mã hóa ký tự và quan hệ giữa các tài liệu.
-- Chỉ mục hoặc danh mục giúp tìm đúng hồ sơ.
-- Khóa giải mã và bằng chứng xác thực cần thiết.
-- Bản sao nằm ngoài miền sự cố đang được xem xét.
-- Năng lực chuyển dữ liệu khi hệ thống hoặc nhà cung cấp thay đổi.
+- Data formats and reader software.
+- Schema versions, character encodings, and inter-document relationships.
+- Indexes or catalogs enabling locating the exact record.
+- Decryption keys and verification evidence needed.
+- Copies residing outside the failure domain under review.
+- Migration capability when systems or vendors change.
 
-Khi chuyển định dạng, cần kiểm tra nội dung và ý nghĩa có được giữ đúng không. Hai tệp có băm khác nhau sau chuyển đổi chưa chắc là sai, nhưng cần bằng chứng khác để đối chiếu tính đầy đủ, nội dung và quan hệ với bản nguồn.
+When converting formats, verify content and meaning remain intact. Two files having different hashes after conversion are not necessarily wrong, yet other evidence is needed to reconcile completeness, content, and relation to source.
 
-Trong ví dụ, nếu yêu cầu không mất hồ sơ đã xác nhận lưu khi kho chính bị mất, hệ thống chỉ được xác nhận hoàn tất sau khi bản sao phục hồi trong miền sự cố độc lập đã được ghi và kiểm tra theo thiết kế. Chỉ đặt mục tiêu mất dữ liệu bằng không trong tài liệu mà không thay đổi điều kiện xác nhận ghi là chưa đủ.
+In the example, if zero loss of confirmed finalized records is required upon primary-store loss, the system may confirm completion only after the independent recovery copy in a separate failure domain is written and checked per design. Setting a zero-data-loss goal in docs without changing write-acknowledgement conditions is insufficient.
 
-### 7.5. Quản lý khóa trong suốt thời hạn
+### 7.5. Key management across the retention period
 
-Phải giữ khả năng giải mã cho dữ liệu còn cần dùng mà không cấp quyền đọc rộng hơn mức cần thiết.
+Maintain decryption capability for data still in use without granting broader read rights than necessary.
 
-Thay khóa cần có cách bảo đảm các dữ liệu và bản sao còn trong thời hạn vẫn đọc được: giữ khóa cũ được kiểm soát, chuyển bọc khóa hoặc mã hóa lại theo thiết kế. Mỗi phương án cần kiểm thử phục hồi tương ứng.
+Key rotation needs a way to ensure data and copies still within retention remain readable: controlled retention of old keys, key re-wrapping, or re-encryption per design. Each approach requires corresponding recovery testing.
 
-Không hủy một khóa dùng chung chỉ vì một số hồ sơ đã hết hạn. Khóa đó có thể còn bảo vệ hồ sơ đang trong thời hạn hoặc đang được bảo toàn. Quyết định hủy khóa phải xét đúng phạm vi dữ liệu, mọi bản sao khóa và các dữ liệu rõ liên quan.
+Never destroy a shared key merely because some records expired. That key might still protect records within retention or under hold. Key destruction decisions must examine exact data scope, all key copies, and related plaintext copies.
 
-## 8. Bộ yêu cầu bảo mật minh họa
+## 8. Illustrative security requirement set
 
-Mẫu viết:
+Writing template:
 
-> **Đối tượng + điều kiện áp dụng + hành vi bắt buộc + ngưỡng hoặc kết quả + bằng chứng kiểm chứng.**
+> **Subject + applicable condition + mandatory behavior + threshold or outcome + verification evidence.**
 
-Bảng dưới dùng chính sách giả định ở mục 6. Nó không thiết lập thời hạn cho bất kỳ hệ thống thực tế nào.
+The table below uses the hypothetical policy in Section 6. It does not establish durations for any real system.
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận và bằng chứng |
-| --- | --- | --- |
-| SR-RET-01 | Mỗi hồ sơ DATA-REF-001 được chốt phải gắn với chính sách có phiên bản, sự kiện kết thúc và thời điểm hết thời hạn cơ sở | Thử chốt khi thiếu từng trường hoặc dùng chính sách không được duyệt; hệ thống không xác nhận hoàn tất lưu hồ sơ |
-| SR-RET-02 | Các đường thao tác trong phạm vi kiểm soát không được xóa hồ sơ trước thời hạn cơ sở hoặc khi còn lệnh bảo toàn hiệu lực | Thử xóa qua API nghiệp vụ, tác vụ định kỳ và các quyền quản trị kho đã xác định; thao tác trái quy tắc bị chặn |
-| SR-RET-03 | Nội dung đã chốt và sự kiện làm căn cứ tính hạn không được sửa ghi đè; điều chỉnh phải tạo bản bổ sung liên kết | Thử sửa trực tiếp bằng vai trò nghiệp vụ và tác vụ vận hành thông thường; bản chốt giữ nguyên, lịch sử bổ sung truy vết được |
-| SR-RET-04 | Người đọc chỉ được truy xuất hồ sơ trong tổ chức và phạm vi nhiệm vụ được cấp, kể cả qua kho lưu trữ và chức năng tải tài liệu | Tài khoản đúng phạm vi đọc được; tài khoản khác tổ chức hoặc không có nhiệm vụ không nhận nội dung |
-| SR-RET-05 | Hệ thống chỉ xác nhận lưu thành công một hồ sơ đã chốt khi bản dữ liệu phục hồi độc lập với kho chính được ghi và kiểm tra theo thiết kế | Mô phỏng lỗi ghi bản sao; hệ thống không trả xác nhận lưu thành công; sau mất kho chính, mọi hồ sơ đã được xác nhận trong tập thử đều phục hồi được |
-| SR-RET-06 | Lệnh bảo toàn được xác nhận hiệu lực trước điểm cam kết xóa phải ngăn xóa, kể cả khi hồ sơ đã có trong hàng đợi | Kiểm thử xen kẽ hai tác vụ; hồ sơ còn nguyên và sự kiện ghi đúng lý do bỏ qua |
-| SR-RET-07 | Hồ sơ hết thời hạn, không còn căn cứ giữ khác, phải được xử lý khỏi bản hồ sơ và các bản sao phục vụ lưu giữ trong tối đa 24 giờ | Dùng đồng hồ kiểm thử để đi qua mốc; đối chiếu kho, bản sao và chỉ mục; bản đang được bảo toàn không nằm trong kết quả xóa |
-| SR-RET-08 | Danh tính tác vụ xóa không được sửa chính sách, thay sự kiện kết thúc hoặc giải phóng bảo toàn | Thử ba nhóm thao tác bằng danh tính tác vụ; tất cả bị từ chối và có dấu vết theo chính sách |
-| SR-RET-09 | Mọi thay đổi chính sách, ban hành hoặc giải phóng bảo toàn, xóa và phục hồi phải tạo sự kiện kiểm toán liên kết được với hồ sơ hoặc phạm vi tác động | Sự kiện có chủ thể, thời gian, hành động, chính sách, kết quả và mã liên kết; không ghi nội dung tài liệu không cần thiết |
-| SR-RET-10 | Với một hồ sơ không quá 10 MiB, hệ thống phải trả nội dung được phép trong 2 phút ở phép thử 10 yêu cầu đồng thời trên tập 10.000 hồ sơ | Đo từ lúc dịch vụ nhận yêu cầu hợp lệ đến khi nhận đủ nội dung; mọi phản hồi đúng hồ sơ, quyền và kiểm tra toàn vẹn |
-| SR-RET-11 | Trong kịch bản mất kho chính đã xác định, dịch vụ lưu giữ phải phục hồi trong 4 giờ và không mất hồ sơ đã xác nhận lưu trong tập kiểm thử | Đo từ lúc tuyên bố bắt đầu phục hồi đến khi đạt các kiểm tra bắt buộc; đối chiếu danh sách hồ sơ đã xác nhận trước sự cố |
-| SR-RET-12 | Backup theo vòng quay hết hạn sau 35 ngày từ lúc tạo và phải được xử lý trong 24 giờ; dữ liệu đã hết hạn không được mở lại cho truy cập nghiệp vụ sau phục hồi | Kiểm tra tuổi bản backup; diễn tập phục hồi có dữ liệu hết hạn và xác nhận đã áp dụng trạng thái xóa trước khi mở dịch vụ |
-| SR-RET-13 | Khi thay khóa hoặc chuyển định dạng, dữ liệu còn cần lưu phải giữ khả năng truy xuất và bằng chứng toàn vẹn phù hợp | Đối chiếu hồ sơ trước và sau thay đổi, thử các phiên bản thuộc phạm vi và khôi phục từ bản sao sử dụng khóa hoặc định dạng liên quan |
+| ID | Requirement | Acceptance criteria and evidence |
+|---|---|---|
+| SR-RET-01 | Every finalized DATA-REF-001 record must bind to a versioned policy, closing event, and base expiration timestamp | Attempt finalizing with each field missing or using unapproved policy; system does not acknowledge record completion |
+| SR-RET-02 | Controlled operation paths must not delete records before base expiration or while an effective hold stands | Attempt deletion via business APIs, scheduled jobs, and defined store admin roles; out-of-rule operations are blocked |
+| SR-RET-03 | Finalized content and events anchoring deadline calculation must not be overwritten; adjustments must create linked addenda | Attempt direct edits via business roles and routine ops jobs; finalized copy stays intact, addendum history is traceable |
+| SR-RET-04 | Readers may retrieve records only within their assigned organization and duty scope, including via archive stores and document download features | In-scope accounts read successfully; other-org or no-duty accounts receive no content |
+| SR-RET-05 | The system acknowledges saving a finalized record only when an independent recovery copy separate from the primary store is written and verified per design | Simulate replica write failure; system returns no save acknowledgement; after primary store loss, all acknowledged records in test set recover |
+| SR-RET-06 | Holds confirmed effective before the deletion commit point must stop deletion, even when the record is already queued | Interleave both tasks; record stays intact and event logs the accurate skip reason |
+| SR-RET-07 | Expired records with no remaining retention basis must be disposed from records and retention copies within at most 24 hours | Advance test clock past milestone; reconcile stores, copies, and indexes; held records are excluded from deletion results |
+| SR-RET-08 | Deletion job identities must not edit policies, alter closing events, or release holds | Attempt all three operation groups using job identity; all denied and audited per policy |
+| SR-RET-09 | All policy changes, hold issuances/releases, deletions, and recoveries must emit audit events linkable to affected records or scope | Events contain actor, time, action, policy, result, and correlation ID; no unnecessary document content logged |
+| SR-RET-10 | For a record up to 10 MiB, the system must return authorized content within 2 minutes under a test of 10 concurrent requests across 10,000 records | Measure from valid request receipt to full content receipt; all responses match record, permissions, and integrity checks |
+| SR-RET-11 | In the defined primary-store-loss scenario, the retention service must recover within 4 hours with zero loss of confirmed saved records in the test set | Measure from recovery start declaration until mandatory checks pass; reconcile against pre-incident confirmed record list |
+| SR-RET-12 | Rotating backups expire 35 days after creation and must be processed within 24 hours; expired data must not reopen for business access after recovery | Inspect backup ages; run recovery drill with expired data and confirm deletion states applied before reopening service |
+| SR-RET-13 | Upon key rotation or format migration, data still requiring retention must preserve retrievability and appropriate integrity evidence | Reconcile records before and after change, test in-scope versions, and restore from copies using affected keys or formats |
 
-Ngưỡng truy xuất ở SR-RET-10 chỉ có ý nghĩa trong điều kiện đo đã nêu. Khi cần cam kết cho tải hoặc kích thước khác, phải bổ sung điều kiện và thử nghiệm tương ứng.
+The retrieval threshold in SR-RET-10 applies only under the stated measurement conditions. To commit to different loads or sizes, add corresponding conditions and tests.
 
-SR-RET-11 cũng có phạm vi sự cố cụ thể: mất kho chính trong khi bản phục hồi độc lập và các thành phần cần thiết còn khả dụng. Không suy ra khả năng chịu mọi thảm họa từ một diễn tập như vậy.
+SR-RET-11 also has a specific incident scope: primary store loss while the independent recovery copy and needed components remain available. Do not infer resilience against every disaster from one such drill.
 
-### 8.1. Đặc tả lỗi và điều kiện không rõ
+### 8.1. Specifying errors and ambiguous conditions
 
-Cần nêu hành vi khi:
+Specify behavior when:
 
-- Không tìm thấy phiên bản chính sách.
-- Thiếu mốc sự kiện hoặc mốc có dấu hiệu bị sửa.
-- Không xác định được lệnh bảo toàn có áp dụng không.
-- Kho lưu trữ hoặc nơi ghi bằng chứng không sẵn sàng.
-- Chỉ một phần trong nhiều bản sao được xóa thành công.
-- Không còn khóa hoặc công cụ đọc cần thiết.
+- Policy version cannot be found.
+- Event milestone is missing or shows signs of tampering.
+- Whether a hold applies cannot be determined.
+- Archive store or evidence-logging sink is unavailable.
+- Only some of multiple copies delete successfully.
+- Required keys or reader tools are missing.
 
-Với thao tác xóa trong ví dụ, không xác định được điều kiện đủ thì không được tiếp tục xóa. Hệ thống phải ghi nhận trạng thái cần xử lý và cảnh báo, tránh vừa xóa nhầm vừa giữ dữ liệu quá hạn mà không ai biết.
+For deletion in the example, if eligibility cannot be conclusively confirmed, deletion must not proceed. The system must record a needs-attention state and alert, avoiding both accidental deletion and silent indefinite over-retention.
 
-Khi xóa một phần thất bại, không đánh dấu toàn bộ hồ sơ đã được xử lý xong. Cần theo dõi từng phạm vi bản sao và chỉ báo hoàn tất theo tiêu chí đã đặc tả.
+When partial deletion fails, do not mark the whole record as completely processed. Track each copy scope and report completion only per specified criteria.
 
-## 9. Biểu diễn chính sách và hồ sơ lưu giữ
+## 9. Representing retention policies and records
 
-Ví dụ YAML sau minh họa một chính sách thiết kế, không phải cấu hình dùng chung cho mọi hệ thống:
+The YAML example below illustrates a design policy, not a universal configuration for every system:
 
 ```yaml
 policyId: RET-REFUND-001
@@ -430,9 +430,9 @@ requirementReferences:
   - SR-RET-12
 ```
 
-Theo quy tắc ngày cuối tháng trong ví dụ, cộng tháng vào một ngày không tồn tại ở tháng đích sẽ dùng ngày hợp lệ cuối cùng của tháng đích. Quy tắc phải được thực hiện nhất quán và kiểm thử, thay vì phụ thuộc ngầm vào thư viện ngày giờ.
+Under the example end-of-month rule, adding months to a day that does not exist in the target month uses the last valid day of the target month. The rule must be implemented consistently and tested rather than relying implicitly on date library quirks.
 
-Một bản ghi hồ sơ có thể tham chiếu chính sách như sau:
+A record may reference the policy as follows:
 
 ```yaml
 recordId: REF-DEMO-001
@@ -448,13 +448,13 @@ holdReferences: []
 recoveryCopyReference: RECOVERY-DEMO-001
 ```
 
-Các định danh đều là dữ liệu giả. Bản ghi quản lý cần được bảo vệ vì sửa thời điểm kết thúc, phiên bản chính sách hoặc danh sách bảo toàn có thể làm thay đổi quyết định xóa.
+All identifiers are synthetic data. Management records must be protected because altering closing time, policy version, or hold lists can change deletion decisions.
 
-Không coi trường thời điểm hết hạn là nguồn chân lý duy nhất nếu không kiểm tra được nó được tính từ đâu. Phải truy được chính sách và sự kiện làm căn cứ.
+Do not treat the expiration timestamp field as the sole source of truth without verifying how it was calculated. The policy and triggering event must remain traceable.
 
-### 9.1. Quyết định đủ điều kiện và thực hiện xóa là hai bước
+### 9.1. Eligibility decision and deletion execution are two steps
 
-Mã giả sau mô tả bước đánh giá; đây không phải chương trình xóa dữ liệu hoàn chỉnh:
+The pseudocode below describes the evaluation step; it is not a complete data-deletion program:
 
 ```text
 evaluateDisposition(record, now):
@@ -480,167 +480,167 @@ evaluateDisposition(record, now):
     return ELIGIBLE_FOR_DISPOSITION
 ```
 
-Kết quả đủ điều kiện có thể hết hiệu lực trước lúc tác vụ thực sự chạy. Bước thực hiện phải phối hợp với trạng thái chính sách và bảo toàn hiện tại theo một cơ chế nhất quán.
+Eligibility results can become invalid before the job actually runs. Execution must coordinate with current policy and hold states via a consistent mechanism.
 
-Chỉ “kiểm tra thêm một lần” mà không xử lý khả năng lệnh bảo toàn xuất hiện giữa kiểm tra và xóa vẫn có thể để lại khoảng tranh chấp. Thiết kế phải xác định điểm mà hệ thống cam kết xóa và điểm mà hệ thống xác nhận lệnh bảo toàn có hiệu lực.
+Simply "checking one more time" without handling holds arriving between check and delete can still leave a race window. Design must define the exact deletion commit point and the point where holds are confirmed effective.
 
-Nếu xóa đã hoàn tất trước khi nhận lệnh mới, không được báo lệnh đã bảo toàn thành công một dữ liệu không còn tồn tại. Phải trả kết quả đúng và chuyển tình huống tới quy trình xử lý phù hợp.
+If deletion completes before receiving a new hold, never report that the hold succeeded on data that no longer exists. Return an accurate result and route the situation to the appropriate handling workflow.
 
-## 10. Ma trận kiểm thử và bằng chứng
+## 10. Test matrix and evidence
 
-### 10.1. Kiểm thử mốc thời gian
+### 10.1. Testing time milestones
 
-Dùng nguồn thời gian có thể điều khiển trong môi trường kiểm thử, tránh phải chờ thời hạn thật.
+Use a controllable clock in test environments to avoid waiting real durations.
 
-| Tình huống | Kết quả mong đợi |
-| --- | --- |
-| Một giây trước mốc hết thời hạn cơ sở | Chưa đủ điều kiện xóa |
-| Đúng mốc hết thời hạn, không có căn cứ giữ khác | Đủ điều kiện theo chính sách |
-| Sau mốc hết thời hạn nhưng lệnh bảo toàn còn hiệu lực | Không xóa |
-| Giải phóng một lệnh nhưng còn lệnh khác áp dụng | Vẫn không xóa |
-| Giải phóng lệnh cuối cùng trước khi hết thời hạn cơ sở | Tiếp tục giữ đến mốc cơ sở |
-| Giải phóng lệnh cuối cùng sau mốc cơ sở | Đánh giá đủ điều kiện và bắt đầu giới hạn xử lý tương ứng |
-| Mốc sự kiện rơi vào ngày cuối tháng hoặc năm nhuận | Tính hạn đúng quy tắc đã đặc tả |
-| Thay đổi múi giờ trên máy chạy tác vụ | Không làm thay đổi mốc đã được chính sách xác định |
-| Hồ sơ chưa được xác nhận kết thúc | Không tự suy ra thời hạn từ ngày sửa gần nhất |
+| Scenario | Expected result |
+|---|---|
+| One second before base expiration milestone | Not yet eligible for deletion |
+| At exact expiration milestone, no other retention basis | Eligible per policy |
+| Past expiration milestone while hold is active | Not deleted |
+| One hold released while another hold still applies | Still not deleted |
+| Last hold released before base expiration | Continue retaining until base milestone |
+| Last hold released after base expiration | Evaluated eligible and corresponding processing window starts |
+| Event timestamp lands on month-end or leap year | Deadline calculated per specified rule |
+| Timezone change on job runner host | Does not alter policy-defined milestone |
+| Record not yet confirmed closed | Never infer deadline from last-modified date |
 
-Cần thử cả trường hợp dữ liệu đến muộn, hồ sơ được mở lại và chính sách có phiên bản mới. Mỗi trường hợp phải theo quy tắc đã phê duyệt, không mặc nhiên đặt lại đồng hồ.
+Also test late-arriving data, reopened cases, and new policy versions. Each case must follow approved rules rather than silently resetting clocks.
 
-### 10.2. Kiểm thử quyền, tranh chấp và lỗi một phần
+### 10.2. Testing permissions, races, and partial failures
 
-| Tình huống | Kết quả mong đợi | Bằng chứng cần lưu |
-| --- | --- | --- |
-| Người dùng nghiệp vụ sửa sự kiện kết thúc | Bị chặn hoặc đi qua quy trình điều chỉnh được phép | Sự kiện từ chối hoặc lịch sử điều chỉnh |
-| Tác vụ xóa tự giải phóng bảo toàn | Bị từ chối | Kiểm tra quyền và dấu vết thao tác |
-| Hồ sơ vào hàng đợi rồi được bảo toàn trước điểm cam kết xóa | Không bị xóa | Thứ tự thời gian, trạng thái lệnh và kết quả tác vụ |
-| Xóa hoàn tất trước khi có yêu cầu bảo toàn mới | Không báo bảo toàn thành công cho dữ liệu đã mất | Phản hồi chính xác và sự kiện xử lý |
-| Một kho bản sao không sẵn sàng khi xóa | Không đánh dấu đã xử lý toàn bộ | Trạng thái từng nơi lưu và lịch xử lý lại |
-| Chạy lại tác vụ đã hoàn tất một phần | Không xóa nhầm hồ sơ khác hoặc tạo kết quả mâu thuẫn | Mã tác vụ, danh sách mục tiêu và kết quả từng lần |
-| Không ghi được bằng chứng bắt buộc | Tác vụ không đi tiếp nếu chưa có cơ chế ghi nhận bền vững đã được duyệt | Trạng thái lỗi, cảnh báo và bằng chứng xử lý lại |
-| Người dùng khác tổ chức tải hồ sơ trong kho lưu | Không nhận nội dung | Kết quả kiểm thử quyền tại đường đọc thực tế |
+| Scenario | Expected result | Evidence to retain |
+|---|---|---|
+| Business user edits closing event | Blocked or routed through authorized adjustment workflow | Denial event or adjustment history |
+| Deletion job releases hold itself | Denied | Permission checks and operation trail |
+| Record queued then placed on hold before deletion commit point | Not deleted | Chronological order, hold state, and job result |
+| Deletion completes before new hold request arrives | Never report hold succeeded for lost data | Accurate response and handling event |
+| One copy store unavailable during deletion | Do not mark entire job completed | Per-store status and retry schedule |
+| Re-running partially completed job | Does not delete wrong records or produce conflicting state | Job ID, target list, and per-run results |
+| Mandatory evidence cannot be recorded | Job stops absent an approved durable logging fallback | Error state, alerts, and retry evidence |
+| User from another org downloads record from archive | Receives no content | Permission test results at real read paths |
 
-Việc xóa nội dung và việc ghi sự kiện có thể nằm ở các hệ thống khác nhau. Cần thiết kế cách ghi nhận ý định, kết quả và đối chiếu để một sự cố giữa hai thao tác không làm mất dấu vết. Không chờ đến sau hành động không thể đảo ngược mới phát hiện không có cách lưu bằng chứng.
+Deleting content and logging events may span different systems. Design intent logging, outcome recording, and reconciliation so a crash between operations does not lose audit trails. Do not wait until after an irreversible action to discover evidence could not be saved.
 
-### 10.3. Kiểm thử phục hồi
+### 10.3. Recovery testing
 
-Một diễn tập có ý nghĩa cần:
+A meaningful drill needs:
 
-1. Chuẩn bị tập hồ sơ có phiên bản, chính sách, thời hạn và trạng thái bảo toàn đã biết.
-2. Có cả hồ sơ còn hạn, hết hạn, đang được bảo toàn và có bản bổ sung.
-3. Ghi danh sách hồ sơ đã được hệ thống xác nhận lưu thành công.
-4. Mô phỏng mất kho chính theo đúng phạm vi sự cố.
-5. Khôi phục dữ liệu, khóa, chỉ mục, chính sách và trạng thái bảo toàn từ nguồn được thiết kế.
-6. Đối chiếu nội dung, số lượng, quan hệ phiên bản và quyền truy cập.
-7. Xử lý trạng thái xóa hoặc hết hạn trước khi mở lại truy cập nghiệp vụ.
-8. Đo thời gian và ghi nhận những phần chưa đạt.
+1. Prepare a test set with known versions, policies, durations, and hold states.
+2. Include active, expired, held, and addendum-bearing records.
+3. Record the list of records acknowledged by the system as successfully saved.
+4. Simulate primary store loss matching exact incident scope.
+5. Restore data, keys, indexes, policies, and hold states from designed sources.
+6. Reconcile content, counts, version relationships, and access permissions.
+7. Process deletion or expiration states before reopening business access.
+8. Measure duration and document gaps.
 
-Nếu trạng thái xóa chỉ nằm trong chính backup cũ, thông tin xóa xảy ra sau thời điểm backup có thể bị mất khi phục hồi. Cần có nguồn hoặc cơ chế đủ bền vững để áp dụng lại các thay đổi đó trong kịch bản sự cố.
+If deletion state lived only inside the old backup, deletions occurring after the backup timestamp may be lost on restore. A sufficiently durable source or mechanism is needed to reapply those changes in incident scenarios.
 
-Tương tự, lệnh bảo toàn cần tồn tại và được áp dụng đúng sau phục hồi. Không được dùng một bản trạng thái cũ để kết luận hồ sơ không còn bị giữ.
+Likewise, holds must survive and apply properly after recovery. Never use an old state snapshot to conclude a record is no longer held.
 
-### 10.4. Bằng chứng không cần chứa toàn bộ nội dung hồ sơ
+### 10.4. Evidence need not contain full record contents
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Phiên bản chính sách và quyết định phê duyệt.
-- Định danh hồ sơ hoặc tham chiếu phạm vi đã được bảo vệ.
-- Thời điểm nhận, chốt, thay đổi trạng thái và thực hiện tác vụ.
-- Kết quả kiểm tra toàn vẹn và nguồn tham chiếu.
-- Kết quả xử lý ở từng nơi lưu.
-- Lỗi, hành động xử lý lại và người chịu trách nhiệm.
+- Policy version and approval decision.
+- Record IDs or protected scope references.
+- Timestamps of intake, finalization, state changes, and job execution.
+- Integrity check results and reference sources.
+- Per-store processing outcomes.
+- Errors, remediation actions, and accountable owners.
 
-Nhật ký chứng minh một hồ sơ đã được xóa không nên sao chép toàn bộ hồ sơ đó vào chính nhật ký. Nhật ký cũng cần phân loại, quyền truy cập và lịch lưu giữ riêng; không giải quyết việc xóa dữ liệu bằng cách chuyển dữ liệu sang một nơi được giữ vô thời hạn.
+Logs proving a record was deleted should not copy the entire record into the log itself. Logs also need their own classification, access permissions, and retention schedule; never solve data deletion by moving data into an indefinitely retained location.
 
-## 11. Vận hành và cập nhật trong vòng đời phát triển
+## 11. Operations and updates across the development lifecycle
 
-### 11.1. Các chỉ số hữu ích
+### 11.1. Useful metrics
 
-| Chỉ số | Mục đích | Điểm cần lưu ý |
-| --- | --- | --- |
-| Số hồ sơ thiếu chính sách hoặc mốc bắt đầu | Tìm dữ liệu chưa có quyết định lưu giữ đầy đủ | Không tự coi là đã hết hạn |
-| Số hồ sơ đủ điều kiện nhưng xử lý quá hạn | Phát hiện việc giữ lâu hơn chính sách | Tách lỗi kỹ thuật với trường hợp chưa rõ căn cứ |
-| Số bản sao chưa đối chiếu được | Tìm điểm mù về nơi lưu | Gồm cả kho lưu trữ, bản xuất và nơi tìm kiếm |
-| Số lệnh bảo toàn quá kỳ rà soát | Tránh giữ không kiểm soát | Quá kỳ rà soát không đồng nghĩa được tự giải phóng |
-| Tỷ lệ hồ sơ truy xuất đạt yêu cầu | Kiểm tra khả năng sử dụng dữ liệu đã giữ | Nêu tập kiểm thử, định dạng và điều kiện đo |
-| Kết quả diễn tập phục hồi | Kiểm tra thời gian và mức mất dữ liệu | Ghi rõ kịch bản và những thành phần còn khả dụng |
+| Metric | Purpose | Note |
+|---|---|---|
+| Records missing policy or start milestone | Find data lacking full retention decisions | Do not treat as expired by default |
+| Eligible records overdue for disposition | Detect retaining longer than policy | Separate technical bugs from unclear bases |
+| Unreconciled copies | Find blind spots in storage locations | Include archives, exports, and search stores |
+| Holds past review period | Prevent uncontrolled retention | Past review does not mean auto-release |
+| Retrieval success rate | Check usability of retained data | State test set, format, and measurement conditions |
+| Recovery drill results | Verify recovery time and data loss | State scenario and remaining available components |
 
-Một chỉ số bao phủ có thể là:
+A coverage metric can be:
 
-> Tỷ lệ hồ sơ có lịch lưu giữ hợp lệ = số hồ sơ trong phạm vi có chính sách, mốc tính và chủ sở hữu đã xác nhận / tổng số hồ sơ phát hiện trong cùng phạm vi và thời điểm.
+> Percentage of records with valid retention schedules = in-scope records with confirmed policy, calculation milestone, and owner / total records discovered in the same scope and point in time.
 
-Mẫu số cần dựa trên nơi dữ liệu thực sự tồn tại, không chỉ những hồ sơ đã được đăng ký. Phải ghi nhận giới hạn phát hiện nếu chưa kiểm kê đủ.
+The denominator must reflect where data actually resides, not merely registered records. Record discovery limitations if inventory is incomplete.
 
-### 11.2. Những sự kiện phải xem xét lại yêu cầu
+### 11.2. Events requiring requirement review
 
-- Thêm loại hồ sơ, tài liệu hoặc trường dữ liệu.
-- Đổi quy trình kết thúc, mở lại hoặc điều chỉnh hồ sơ.
-- Thay chính sách và căn cứ lưu giữ.
-- Thêm hệ thống phân tích, kho tìm kiếm hoặc đường xuất dữ liệu.
-- Đổi nơi lưu, nhà cung cấp, khóa hoặc định dạng.
-- Thay mô hình quyền và danh tính vận hành.
-- Xuất hiện vụ việc cần bảo toàn.
-- Diễn tập hoặc sự cố cho thấy không thể phục hồi đúng.
-- Ngừng một ứng dụng nhưng dữ liệu vẫn còn thời hạn.
+- Adding record types, documents, or data fields.
+- Changing case closure, reopening, or adjustment workflows.
+- Updating retention policies and bases.
+- Adding analytics systems, search stores, or export paths.
+- Changing storage locations, vendors, keys, or formats.
+- Changing permission models and operational identities.
+- Emergence of an incident requiring a hold.
+- Drills or incidents revealing inability to recover properly.
+- Decommissioning an application while data still has remaining retention.
 
-Ngừng phần mềm không tự kết thúc nghĩa vụ lưu giữ dữ liệu đã được chấp thuận. Cần bàn giao quyền sở hữu, dữ liệu, công cụ đọc, khóa và bằng chứng sang phương án tiếp tục quản lý.
+Decommissioning software does not end approved data retention obligations. Hand over ownership, data, reader tools, keys, and evidence to a continuing management plan.
 
-### 11.3. Ngoại lệ phải được quản lý rõ
+### 11.3. Exceptions must be managed clearly
 
-Một ngoại lệ cần có phạm vi, lý do, rủi ro, người chấp thuận, biện pháp bù, thời hạn và điều kiện đóng.
+An exception needs scope, reason, risk, approver, compensating controls, expiration, and closure criteria.
 
-Ví dụ, một kho chưa thể xóa tự động có thể cần xử lý thủ công được giám sát trong thời gian chuyển đổi. Điều đó không có nghĩa đổi thời hạn chính sách để che phần chưa đáp ứng.
+For example, a store lacking automated deletion may need supervised manual processing during a transition period. That does not mean changing policy durations to hide unmet requirements.
 
-Lệnh bảo toàn đối với một vụ việc cũng không mặc nhiên kéo dài mọi bản backup của hệ thống. Cần bảo toàn đúng dữ liệu cần thiết trong phương án đã chấp thuận. Nếu một bản backup cụ thể chính là đối tượng cần bảo toàn, phải ghi nhận riêng phạm vi và cách xử lý xung đột với lịch backup.
+A hold for an incident also does not automatically extend every system backup. Preserve the exact needed data under an approved plan. If a specific backup itself is the object requiring preservation, separately record scope and how conflicts with backup rotation are handled.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
-| --- | --- | --- |
-| Giữ mọi dữ liệu vô thời hạn để phòng khi cần | Tăng phạm vi tiết lộ, chi phí và dữ liệu khó quản lý | Xác định mục đích, phạm vi và điều kiện kết thúc |
-| Đồng nhất backup với lưu giữ hồ sơ | Không tìm hoặc khôi phục được đúng phiên bản | Thiết kế hồ sơ chính thức, khả năng tra cứu và lịch bản sao |
-| Tính hạn từ ngày sửa gần nhất | Kéo dài hoặc rút ngắn sai thời hạn | Dùng sự kiện đã được chính sách xác định |
-| Chỉ bảo vệ nội dung, bỏ qua metadata thời hạn | Người sửa metadata có thể gây xóa sớm | Bảo vệ sự kiện, chính sách và trạng thái bảo toàn |
-| Gắn khóa chống xóa dài hơn mức được phép | Khó thực hiện việc kết thúc lưu giữ đúng hạn | Đánh giá mốc và phạm vi khóa trước khi ghi |
-| Chỉ kiểm tra bảo toàn khi xếp hàng | Bỏ qua lệnh đến trong lúc chờ | Phối hợp kiểm tra tại điểm quyết định xóa cuối cùng |
-| Cho tác vụ xóa sửa chính sách | Một danh tính có thể tự tạo điều kiện xóa | Tách quyền và kiểm thử đường quản trị |
-| Giữ tệp nhưng bỏ khóa hoặc phần mềm đọc | Dữ liệu còn mà không sử dụng được | Duy trì và kiểm thử toàn bộ phụ thuộc truy xuất |
-| Xóa kho chính rồi báo đã hoàn tất mọi bản sao | Bản sao tiếp tục tồn tại không được theo dõi | Theo dõi phạm vi và kết quả từng nơi lưu |
-| Phục hồi rồi mở dịch vụ ngay | Dữ liệu hết hạn hoặc sai quyền xuất hiện lại | Áp dụng trạng thái và kiểm tra trước khi mở truy cập |
-| Ghi toàn bộ dữ liệu vào bằng chứng xóa | Tạo bản sao mới không được quản lý | Dùng thông tin chứng minh tối thiểu phù hợp |
-| Tự chọn thời hạn dài nhất khi có xung đột | Có thể vi phạm một ràng buộc khác | Đưa xung đột tới người có thẩm quyền quyết định |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Keeping all data indefinitely "just in case" | Increases exposure scope, cost, and unmanageable data | Define purpose, scope, and ending conditions |
+| Equating backups with record retention | Cannot locate or restore the exact version | Design authoritative records, lookup capability, and copy schedules |
+| Calculating deadlines from last-modified date | Wrongly extends or shortens deadlines | Use policy-defined trigger events |
+| Protecting content only, ignoring deadline metadata | Altering metadata can cause premature deletion | Protect events, policies, and hold states |
+| Applying deletion locks longer than permitted | Hard to execute disposition on time | Verify milestones and lock scopes before writing |
+| Checking holds only at queue time | Misses holds arriving while queued | Coordinate checks at final deletion commit point |
+| Letting deletion jobs edit policies | One identity can manufacture deletion eligibility | Separate permissions and test admin paths |
+| Keeping files while discarding keys or readers | Data remains yet is unusable | Maintain and test all retrieval dependencies |
+| Deleting primary store and reporting all copies done | Copies persist untracked | Track scope and outcome per storage location |
+| Restoring and immediately reopening service | Expired data or wrong permissions reappear | Apply states and verify before opening access |
+| Writing full data into deletion evidence | Creates an unmanaged new copy | Record minimal suitable proof details |
+| Picking longest duration automatically on conflict | May violate another constraint | Escalate conflicts to authorized decision-makers |
 
-## 13. Bài tập vận dụng
+## 13. Practice exercise
 
-Một hệ thống giữ hồ sơ khiếu nại trong 18 tháng sau khi kết thúc. Kho chính cho phép quản trị viên xóa trực tiếp. Backup giữ 14 ngày. Tác vụ xóa chỉ kiểm tra thời hạn lúc tạo danh sách vào đầu ngày.
+A system keeps complaint records for 18 months after closure. The primary store lets administrators delete directly. Backups are kept 14 days. The deletion job checks expiration only when generating the daily list at start of day.
 
-Một hồ sơ kết thúc đã 18 tháng và được xếp vào danh sách xóa lúc 01:00. Lúc 09:00, một lệnh bảo toàn có hiệu lực được xác nhận. Tác vụ dự kiến xóa lúc 10:00. Hệ thống cũng chưa lưu lịch sử thay đổi mốc kết thúc.
+One record closed 18 months ago and entered the deletion list at 01:00. At 09:00, an effective hold is confirmed. Deletion is scheduled for 10:00. The system also does not store change history for closing timestamps.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Xác định ba rủi ro đối với tính toàn vẹn và khả năng lưu giữ.
-2. Giải thích vì sao backup 14 ngày chưa chứng minh khả năng giữ hồ sơ 18 tháng.
-3. Viết yêu cầu xử lý trường hợp lệnh bảo toàn xuất hiện sau khi xếp hàng.
-4. Viết một yêu cầu bảo vệ mốc kết thúc và một yêu cầu phục hồi.
-5. Xác định bằng chứng cần có trước khi báo một hồ sơ đã được xử lý hết hạn hoàn tất.
+1. Identify three risks to integrity and retention capability.
+2. Explain why 14-day backups do not prove capability to retain records for 18 months.
+3. Write a requirement handling holds arriving after queueing.
+4. Write one requirement protecting closing timestamps and one recovery requirement.
+5. Identify evidence required before reporting an expired record as completely disposed.
 
-### Gợi ý tự đối chiếu
+### Self-check hints
 
-- Rủi ro gồm xóa trực tiếp trước hạn, sửa mốc kết thúc không để lại lịch sử và tác vụ dùng danh sách cũ bỏ qua lệnh bảo toàn.
-- Backup theo vòng quay chỉ cung cấp các điểm khôi phục trong phạm vi của nó. Nếu hồ sơ đã mất mà không được phát hiện trước khi backup bị thay thế, có thể không còn nguồn phục hồi. Cần phương án bảo toàn và phát hiện mất mát phù hợp với toàn bộ thời hạn.
-- Yêu cầu về lệnh bảo toàn phải xác định thứ tự hiệu lực với điểm cam kết xóa. Kiểm thử cho lệnh có hiệu lực lúc 09:00 rồi chạy tác vụ lúc 10:00 phải giữ nguyên hồ sơ và ghi lý do không xóa.
-- Mốc kết thúc cần được ghi từ sự kiện có kiểm soát, không cho sửa ghi đè ngoài quy trình; mọi điều chỉnh phải truy vết được.
-- Yêu cầu phục hồi cần nêu kịch bản mất mát, thời gian, mức mất dữ liệu chấp nhận và phụ thuộc cần khôi phục. Không tự lấy thời hạn 18 tháng để suy ra các ngưỡng này.
-- Bằng chứng hoàn tất cần đối chiếu đúng chính sách, điều kiện không còn bảo toàn, phạm vi bản sao và kết quả xử lý từng nơi lưu. Backup có lịch riêng phải được phản ánh đúng, không báo đã xóa khỏi mọi nơi khi thực tế chưa đạt.
+- Risks include direct premature deletion, untracked edits to closing timestamps, and jobs using stale lists ignoring holds.
+- Rotating backups provide restore points only within their window. If a record is lost undetected before backups rotate out, no recovery source remains. Preservation and loss-detection mechanisms must cover the entire retention period.
+- Hold requirements must define effective precedence against the deletion commit point. Tests issuing a hold at 09:00 then running the job at 10:00 must keep the record intact and log the reason for skipping.
+- Closing timestamps must be written from controlled events without untracked overwrites; adjustments must be traceable.
+- Recovery requirements must state loss scenarios, recovery time, acceptable data loss, and dependencies to restore. Never infer these thresholds from the 18-month retention period.
+- Completion evidence must reconcile policy, absence of holds, copy scope, and per-store processing results. Backups on separate schedules must be reflected accurately rather than claiming deletion everywhere before achieved.
 
-## 14. Sản phẩm đầu ra của bài học
+## 14. Lesson deliverables
 
-Khi áp dụng cho một tập dữ liệu, người học cần tạo được:
+When applying this lesson to a dataset, learners should produce:
 
-1. Hồ sơ phân loại theo nhu cầu lưu giữ, có mục đích, phạm vi và chủ sở hữu.
-2. Lịch lưu giữ có căn cứ, mốc bắt đầu, thời hạn, lịch bản sao và điều kiện kết thúc.
-3. Mô hình trạng thái thể hiện bảo toàn, đủ điều kiện, xử lý lỗi và hoàn tất.
-4. Các yêu cầu bảo vệ nội dung, metadata, quyền, khóa, truy xuất và phục hồi.
-5. Liên kết từ đe dọa tới yêu cầu, kiểm thử và bằng chứng.
-6. Quy trình thay đổi chính sách, xử lý ngoại lệ và bàn giao khi hệ thống ngừng dùng.
+1. A retention classification record with purpose, scope, and owner.
+2. A retention schedule with basis, start milestone, duration, copy schedules, and end conditions.
+3. A state model depicting holds, eligibility, error handling, and completion.
+4. Requirements protecting content, metadata, permissions, keys, retrieval, and recovery.
+5. Links from threats to requirements, tests, and evidence.
+6. Procedures for policy changes, exception handling, and handoff upon system retirement.
 
-Kết quả phải trả lời được: **dữ liệu nào cần giữ, giữ vì sao và đến khi nào, ai được quyết định, làm sao biết dữ liệu còn đúng và đọc được, và dùng bằng chứng gì để xác nhận đã kết thúc lưu giữ đúng điều kiện**.
+The outcome must answer: **which data must be kept, why and until when, who decides, how we know it stays accurate and readable, and what evidence confirms retention ended under proper conditions**.

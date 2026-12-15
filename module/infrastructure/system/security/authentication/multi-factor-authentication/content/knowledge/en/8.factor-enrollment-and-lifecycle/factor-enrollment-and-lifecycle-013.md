@@ -1,519 +1,519 @@
-# Luân chuyển bí mật, khóa và thông tin đăng ký khi nghi ngờ lộ
+# Rotating Secrets, Keys, and Enrollment Data Upon Suspected Exposure
 
-## 1. Vì sao không thể chỉ “đổi mật khẩu” khi MFA gặp sự cố?
+## 1. Why Can't You Just "Change the Password" When MFA Has an Incident?
 
-Một người dùng nghi ứng dụng sinh mã TOTP đã bị sao chép dữ liệu, hoặc điện thoại chứa passkey vừa bị mất. Họ đổi mật khẩu tài khoản rồi tiếp tục làm việc. Nhưng nếu **bí mật TOTP đã bị lộ**, người khác vẫn có thể sinh mã hợp lệ trong tương lai; nếu **credential FIDO2 hoặc phiên đăng nhập** đã bị chiếm, việc đổi mật khẩu chưa chắc làm chúng mất hiệu lực.
+A user suspects their TOTP code generator app's data was copied, or their phone holding a passkey was just lost. They change their account password and resume work. Yet if **the TOTP secret was exposed**, someone else can still generate valid future codes; if **the FIDO2 credential or sign-in session** was compromised, changing the password does not necessarily invalidate them.
 
-Đây là bài toán **luân chuyển và thu hồi yếu tố xác thực** (*authenticator rotation and revocation*) khi nghi có lộ lọt. Nó không chỉ là tạo một bí mật mới, mà là **chuyển quyền xác thực từ trạng thái không còn tin cậy sang một yếu tố mới đã được kiểm chứng**, đồng thời bảo vệ chủ tài khoản khỏi bị chiếm đoạt qua đường khôi phục.
+This is the problem of **authenticator rotation and revocation** upon suspected exposure. It is not just generating a new secret, but **transitioning authentication authority from an untrusted state to a verified new factor**, while protecting the account owner from takeover via recovery paths.
 
-Bài nằm trong chương **Đăng ký và vòng đời yếu tố**, thuộc module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, hướng tới mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Các nguyên tắc sau áp dụng cho **bảo mật hệ thống nói chung**, không gắn với ngôn ngữ lập trình hay một sản phẩm cụ thể.
+This lesson sits in the **Factor Enrollment and Lifecycle** chapter of module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to **understand the nature of multi-factor authentication and related factors**. The principles below apply to **general system security**, independent of programming languages or specific products.
 
-> **Nguyên tắc trung tâm:** Khi một yếu tố bị nghi lộ, phải đánh giá **bí mật/khóa nào không còn đáng tin**, **ai đang kiểm soát tài khoản**, **những yếu tố và phiên nào phải bị thu hồi**, và **làm cách nào gắn yếu tố mới đúng người**. Chỉ thay vật liệu mật mã mà vẫn giữ đường phục hồi yếu hoặc phiên đã bị chiếm thì chưa giải quyết sự cố.
+> **Core principle:** When a factor is suspected exposed, evaluate **which secrets/keys are no longer trustworthy**, **who currently controls the account**, **which factors and sessions must be revoked**, and **how to bind the new factor to the right person**. Replacing cryptographic material while leaving weak recovery paths or hijacked sessions intact does not resolve the incident.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Hoàn thành bài học, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Phân biệt **rotation**, **replacement**, **revocation**, **re-enrollment**, **recovery** và **session invalidation**.
-2. Nhận diện khi nào cần luân chuyển **TOTP/HOTP secret**, thay **credential FIDO2/passkey**, làm mới **khóa ứng dụng push**, hoặc cập nhật **số điện thoại và recovery codes**.
-3. Đánh giá sự khác nhau giữa **lộ bằng chứng**, **mất thiết bị**, **chiếm tài khoản đồng bộ** và **chỉ có cảnh báo bất thường**.
-4. Thiết kế chuỗi **phát hiện → cô lập → xác minh danh tính → cấp mới → kiểm chứng → thu hồi → hậu kiểm**.
-5. Tránh dùng chính yếu tố đang nghi bị chiếm làm **bằng chứng duy nhất** để cấp một yếu tố mới.
-6. Hiểu vì sao **đổi TOTP secret** khác **phát mã TOTP mới**, và **thay passkey** không phải chỉ sửa khóa công khai phía máy chủ.
-7. Xử lý **các phiên/token đã tồn tại**, phương thức dự phòng, thiết bị đồng bộ và thông báo độc lập.
-8. Xây dựng checklist kiểm thử để chứng minh yếu tố cũ bị vô hiệu thật, không chỉ hiển thị “Đã xóa”.
+1. Distinguish **rotation**, **replacement**, **revocation**, **re-enrollment**, **recovery**, and **session invalidation**.
+2. Identify when to rotate **TOTP/HOTP secrets**, replace **FIDO2/passkey credentials**, refresh **push app keys**, or update **phone numbers and recovery codes**.
+3. Evaluate differences between **evidence exposure**, **lost device**, **sync account compromise**, and **anomalous alerts alone**.
+4. Design the sequence **detect -> contain -> verify identity -> issue new -> verify -> revoke -> post-check**.
+5. Avoid using the suspected-compromised factor itself as **sole proof** to issue a new factor.
+6. Understand why **changing a TOTP secret** differs from **generating a new TOTP code**, and **replacing a passkey** is not merely editing a server-side public key.
+7. Handle **existing sessions/tokens**, backup methods, synced devices, and independent notifications.
+8. Build a test checklist proving old factors are truly invalidated rather than just displaying "Removed."
 
-## 3. Từ điển thao tác: đổi cái gì, để làm gì?
+## 3. Operation Glossary: Change What, and For What Purpose?
 
-| Thao tác | Ý nghĩa | Ví dụ |
+| Operation | Meaning | Example |
 |---|---|---|
-| **Rotation – Luân chuyển** | Tạo bí mật/khóa mới thay cho bí mật/khóa cũ | Thay hạt giống TOTP bằng secret mới |
-| **Replacement – Thay thế authenticator** | Đăng ký yếu tố mới, kết thúc quyền dùng yếu tố cũ | Thêm khóa bảo mật FIDO2 mới rồi thu hồi khóa mất |
-| **Revocation – Thu hồi** | Làm verifier từ chối vật liệu xác thực cũ | Vô hiệu hóa credential ID bị nghi lộ |
-| **Re-enrollment – Đăng ký lại** | Thực hiện nghi thức gắn yếu tố vào tài khoản | Tạo WebAuthn credential mới theo challenge |
-| **Recovery – Khôi phục tài khoản** | Chứng minh quyền tài khoản khi không còn yếu tố đáng tin để đăng nhập | Quy trình hỗ trợ kiểm tra danh tính và phê duyệt cấp lại |
-| **Session invalidation – Chấm dứt phiên** | Thu hồi/đòi xác thực lại các phiên hoặc token còn hoạt động | Đăng xuất thiết bị lạ và thu hồi refresh token |
-| **Reset – Đặt lại** | Thuật ngữ chung; **không tự nói rõ thao tác bảo mật nào** | Nút “Reset MFA” phải được giải thích thực chất |
+| **Rotation** | Generate a new secret/key replacing the old secret/key | Replacing a TOTP seed with a new secret |
+| **Replacement** | Enroll a new factor and end permission to use the old factor | Adding a new FIDO2 security key then revoking the lost key |
+| **Revocation** | Make the verifier reject old authentication material | Disabling a suspected-exposed credential ID |
+| **Re-enrollment** | Perform the ceremony binding a factor to an account | Creating a new WebAuthn credential against a challenge |
+| **Recovery** | Prove account ownership when no trusted sign-in factors remain | Support workflow checking identity and approving re-issuance |
+| **Session invalidation** | Revoke/require reauthentication for active sessions or tokens | Signing out unfamiliar devices and revoking refresh tokens |
+| **Reset** | Generic term; **does not specify which security action** | A "Reset MFA" button must be defined concretely |
 
-**Không nhầm vật liệu với bằng chứng:**
+**Do not confuse material with evidence:**
 
-- **TOTP secret:** bí mật dài hạn dùng để sinh nhiều OTP theo thời gian. Khi lộ secret, hết hạn một mã sáu chữ số **không** xử lý được rủi ro.
-- **OTP hiện tại:** mã ngắn hạn; chờ sang mã mới không phải rotation của TOTP secret.
-- **HOTP secret/counter:** secret dài hạn và bộ đếm; tăng hoặc đồng bộ counter **không** sửa được việc secret đã bị lộ.
-- **Passkey/FIDO2 credential:** liên kết **credential ID – khóa công khai ở RP – khóa riêng được authenticator sử dụng**. Thay credential thường cần **tạo cặp khóa/credential mới**, không thể chỉ thay chuỗi public key ở hồ sơ.
-- **Số điện thoại/email khôi phục:** địa chỉ liên lạc và phương thức điều hướng thử thách, không mặc nhiên là khóa mật mã; việc thay chúng là **thay đường truy cập/khôi phục** nên vẫn là sự kiện bảo mật quan trọng.
-- **Recovery code:** bí mật dùng một lần hoặc theo chính sách dự phòng, cần thu hồi/tạo lại khi có nguy cơ bị sao chép.
+- **TOTP secret:** long-term secret generating many OTPs over time. When the secret leaks, waiting for one six-digit code to expire **does not** resolve the risk.
+- **Current OTP:** short-lived code; waiting for the next code is not TOTP secret rotation.
+- **HOTP secret/counter:** long-term secret and counter; incrementing or syncing the counter **does not** fix an exposed secret.
+- **Passkey/FIDO2 credential:** association of **credential ID – public key at RP – private key used by authenticator**. Replacing a credential usually requires **creating a new key pair/credential**, rather than editing the public key string in a profile.
+- **Recovery phone/email:** contact address and challenge routing method, not inherently a cryptographic key; changing them **alters access/recovery paths** and remains a critical security event.
+- **Recovery codes:** single-use or policy-backed backup secrets requiring revocation/regeneration upon copying risk.
 
-## 4. Nhận diện sự cố: nghi ngờ lộ không có nghĩa đã xác nhận bị chiếm
+## 4. Incident Detection: Suspected Exposure Does Not Always Mean Confirmed Takeover
 
-Những tín hiệu dưới đây nên kích hoạt **đánh giá rủi ro**, nhưng không phải lúc nào cũng chứng minh có kẻ tấn công.
+The signals below should trigger **risk evaluation**, though they do not always prove an attacker succeeded.
 
-| Tín hiệu | Giả thuyết cần kiểm tra | Phản ứng ban đầu |
+| Signal | Hypothesis to Check | Initial Response |
 |---|---|---|
-| Ảnh chụp QR thiết lập TOTP xuất hiện ở nơi không kiểm soát | Secret TOTP có thể đã bị sao chép | Tạm ngưng dùng secret cũ, yêu cầu xác minh và cấp secret khác |
-| Điện thoại có passkey bị mất | Thiết bị, phiên hoặc khóa đồng bộ có thể bị lạm dụng | Bảo vệ thiết bị, phiên, credential và tài khoản đồng bộ |
-| Khóa bảo mật bị mất | Người khác có thể cầm authenticator thật | Đánh giá UP/UV/PIN, thu hồi credential liên quan theo rủi ro |
-| Tài khoản quản lý passkey đồng bộ báo đăng nhập lạ | Có thể bị thêm thiết bị mới hoặc lộ bản sao khóa | Bảo vệ tài khoản đồng bộ và kiểm kê credential/thiết bị |
-| Có yêu cầu “thêm MFA” mà chủ tài khoản phủ nhận | Kẻ gian có thể chiếm phiên hoặc recovery | Khóa luồng đăng ký, kiểm tra toàn bộ yếu tố và phiên |
-| Điện thoại mất sóng đột ngột kèm cảnh báo đổi SIM | Có thể có SIM swap/port-out, hoặc sự cố nhà mạng | Xác minh qua nhà mạng chính thức và bảo vệ tài khoản phụ thuộc SMS |
-| Recovery codes bị đưa vào tài liệu/chia sẻ sai quyền | Có khả năng bị sao chép | Thu hồi bộ mã và phát bộ khác qua quy trình đáng tin |
-| Nhiều lần OTP sai hoặc push lạ | Phishing, dò mã, MFA fatigue; chưa chắc lộ secret | Giới hạn thử, cảnh báo, xem log và ngữ cảnh |
+| TOTP setup QR screenshot appears in uncontrolled location | TOTP secret may have been copied | Suspend old secret, require verification, issue another secret |
+| Phone holding passkey lost | Device, sessions, or synced keys may be abused | Protect device, sessions, credentials, and sync account |
+| Security key lost | Someone else may physically hold the authenticator | Evaluate UP/UV/PIN, revoke affected credentials per risk |
+| Passkey sync account reports unfamiliar sign-in | New device may have been added or key copy exposed | Secure sync account and audit credentials/devices |
+| "Add MFA" request denied by account owner | Attacker may have hijacked session or recovery | Lock enrollment flow, inspect all factors and sessions |
+| Phone suddenly loses signal alongside SIM-change alert | Possible SIM swap/port-out, or carrier outage | Verify via official carrier channel and secure SMS-dependent accounts |
+| Recovery codes placed in documents / shared improperly | May have been copied | Revoke code set and issue another via trusted workflow |
+| Repeated wrong OTPs or unfamiliar pushes | Phishing, guessing, MFA fatigue; not necessarily leaked secret | Rate-limit, alert, inspect logs and context |
 
-### Khi nào cần cô lập khẩn cấp?
+### When Is Immediate Containment Needed?
 
-Ưu tiên **thu hồi/chặn ngay** khi có bằng chứng đáng tin cho thấy một yếu tố dùng được đã bị đối tượng khác kiểm soát, hoặc quyền của tài khoản rất cao và hậu quả sử dụng sai vượt ngưỡng chấp nhận. Với tín hiệu chưa rõ, vẫn phải **bảo vệ phiên và hành động nhạy cảm** trong khi xác minh.
+Prioritize **immediate revocation/blocking** when trustworthy evidence shows a usable factor is controlled by someone else, or account privileges are very high and misuse impact exceeds tolerance. For unclear signals, still **protect sessions and sensitive actions** while verifying.
 
-Không nên vì sợ khóa người dùng mà tiếp tục tin một bí mật **đã xác nhận bị lộ**. Ngược lại, không nên coi mọi người đổi điện thoại hợp pháp là kẻ gian và khóa vĩnh viễn không có đường giải quyết.
+Never keep trusting a **confirmed-exposed** secret out of fear of locking users out. Conversely, never treat every legitimate phone upgrade as an attacker and lock users out permanently with no resolution path.
 
-## 5. Mô hình đe dọa và phạm vi cần kiểm kê
+## 5. Threat Model and Inventory Scope
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện nghi lộ"] --> B{"Đối tượng nào có thể không còn tin cậy?"}
-    B --> C["Bí mật TOTP/HOTP, recovery code"]
-    B --> D["Khóa/passkey hoặc thiết bị"]
-    B --> E["Số/ứng dụng nhận OTP, push"]
-    B --> F["Phiên/token hoặc account recovery"]
-    C --> G["Chặn authenticator cũ + cấp vật liệu mới"]
+    A["Suspected exposure event"] --> B{"Which objects may no longer be trusted?"}
+    B --> C["TOTP/HOTP secrets, recovery codes"]
+    B --> D["Key/passkey or device"]
+    B --> E["OTP/push-receiving number/app"]
+    B --> F["Sessions/tokens or account recovery"]
+    C --> G["Block old authenticator + issue new material"]
     D --> G
     E --> G
-    F --> H["Thu hồi phiên/token + bảo vệ kênh recovery"]
-    G --> I["Xác minh chủ tài khoản + kiểm soát binding mới"]
+    F --> H["Revoke sessions/tokens + protect recovery channels"]
+    G --> I["Verify account owner + control new binding"]
     H --> I
-    I --> J["Thử yếu tố mới, kiểm tra cũ bị từ chối"]
-    J --> K["Audit, thông báo, theo dõi"]
+    I --> J["Test new factor, confirm old rejected"]
+    J --> K["Audit, notify, monitor"]
 ~~~
 
-**Các ranh giới tin cậy:**
+**Trust boundaries:**
 
-- **Người dùng ↔ hệ thống cấp yếu tố:** phải xác minh người yêu cầu thay authenticator thực sự có quyền quản lý tài khoản.
-- **Thiết bị/authenticator ↔ verifier:** phải chứng minh quyền kiểm soát **vật liệu mới** trước khi kích hoạt.
-- **IdP ↔ ứng dụng/RP:** thu hồi MFA tại IdP **không tự động** thu hồi mọi phiên hoặc token tại ứng dụng.
-- **Dịch vụ ↔ tài khoản đồng bộ/nhà mạng:** một hệ thống không tự kiểm soát mọi bản sao passkey hay quá trình cấp lại số điện thoại ở bên khác.
-- **Helpdesk ↔ người dùng:** cơ chế hỗ trợ có thể trở thành đường vòng nếu chỉ hỏi thông tin dễ biết hoặc gửi mã đến địa chỉ mới tự khai.
+- **User <-> factor issuance system:** verify the person requesting an authenticator change genuinely holds account management rights.
+- **Device/authenticator <-> verifier:** prove control of **new material** prior to activation.
+- **IdP <-> applications/RPs:** revoking MFA at the IdP **does not automatically** revoke every session or token at applications.
+- **Service <-> sync account / carrier:** one system does not directly control every passkey copy or phone-number reassignment elsewhere.
+- **Helpdesk <-> user:** support can become a bypass if asking only easy-to-find info or sending codes to newly self-declared addresses.
 
-Phạm vi điều tra cần trả lời **bốn nhóm đối tượng**: (1) tài khoản và quyền, (2) các authenticator đã đăng ký, (3) phiên/tokens còn hiệu lực, (4) kênh và thông tin recovery.
+Investigation scope must cover **four object groups**: (1) account and privileges, (2) enrolled authenticators, (3) active sessions/tokens, and (4) recovery channels and details.
 
-## 6. Quy trình tổng quát: cô lập trước, gắn mới có kiểm chứng
+## 6. General Workflow: Contain First, Bind New with Verification
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Suspected: Nhận cảnh báo nghi lộ
-    Suspected --> Contained: Chặn hoặc hạn chế theo rủi ro
-    Contained --> IdentityVerified: Xác minh đúng chủ tài khoản
-    IdentityVerified --> NewPending: Tạo yếu tố thay thế đang chờ
-    NewPending --> NewVerified: Chứng minh kiểm soát yếu tố mới
-    NewVerified --> OldRevoked: Kích hoạt mới / thu hồi cũ theo chính sách
-    OldRevoked --> Audited: Kiểm tra phiên, quyền và hậu kiểm
+    [*] --> Suspected: Receive suspected exposure alert
+    Suspected --> Contained: Block or restrict per risk
+    Contained --> IdentityVerified: Verify right account owner
+    IdentityVerified --> NewPending: Create pending replacement factor
+    NewPending --> NewVerified: Prove control of new factor
+    NewVerified --> OldRevoked: Activate new / revoke old per policy
+    OldRevoked --> Audited: Check sessions, privileges, and post-check
     Audited --> [*]
-    NewPending --> Cancelled: Hết hạn / bằng chứng không đạt
+    NewPending --> Cancelled: Expired / proof failed
     Cancelled --> Contained
 ~~~
 
-Đây là sơ đồ **trạng thái nghiệp vụ**, không áp đặt một thứ tự cố định cho mọi sự cố.
+This is a **business state diagram**, not imposing one rigid sequence on every incident.
 
-**Ngoại lệ quan trọng:** nếu authenticator cũ **đã xác nhận lộ**, phải **thu hồi hoặc chặn việc sử dụng ngay khi phát hiện**, kể cả trước khi có yếu tố thay thế. Thứ tự “thêm mới rồi xóa cũ” chỉ phù hợp khi yếu tố cũ **vẫn còn đáng tin** hoặc rủi ro chuyển tiếp đã được chấp nhận rõ ràng. Không để một “thời gian song song” ngầm kéo dài nhằm tránh gián đoạn.
+**Critical exception:** if the old authenticator is **confirmed exposed**, **revoke or block its use immediately upon detection**, even before a replacement factor exists. "Add new then delete old" suits only situations where the old factor **remains trustworthy** or transition risk is explicitly accepted. Never let an implicit "overlap period" drag on just to avoid friction.
 
-### Các bước thực hiện
+### Execution Steps
 
-1. **Tiếp nhận và phân loại:** ghi thời điểm, tài khoản, loại yếu tố, nguồn tín hiệu, mức rủi ro và người chịu trách nhiệm.
-2. **Cô lập:** tạm khóa yếu tố nghi lộ; hạn chế thao tác nhạy cảm; chấm dứt các phiên/token đáng ngờ; nếu cần khóa tài khoản cho đến khi xác minh.
-3. **Xác minh lại người được cấp quyền:** dùng **yếu tố khác còn tin cậy**; khi không còn, áp dụng account recovery có kiểm soát, không dùng chính yếu tố nghi lộ làm chứng cứ duy nhất.
-4. **Cấp vật liệu mới trên môi trường đáng tin:** tạo secret/credential mới có bảo vệ, không tái dùng seed cũ hoặc sao chép credential nghi bị chiếm.
-5. **Chứng minh kiểm soát yếu tố mới:** mã TOTP/HOTP đúng từ seed mới, thử thách WebAuthn hợp lệ, binding mã thiết bị OOB hoặc kiểm tra kênh liên lạc theo loại yếu tố.
-6. **Chuyển trạng thái an toàn:** chỉ kích hoạt khi yêu cầu thuộc đúng tài khoản, còn hạn, chưa sử dụng, đủ quyền và không vượt giới hạn thử.
-7. **Thu hồi/đối soát:** kiểm tra mọi bản ghi yếu tố cũ, các bản sao và đường dự phòng. Không dùng “xóa giao diện” làm bằng chứng thu hồi phía verifier.
-8. **Hậu kiểm và thông báo:** thử nghiệm âm tính với yếu tố cũ, thử đăng nhập mới, kiểm tra phiên/token, gửi thông báo độc lập và theo dõi bất thường.
+1. **Intake and triage:** record timestamp, account, factor type, signal source, risk level, and owner.
+2. **Contain:** suspend the suspected factor; restrict sensitive operations; terminate suspicious sessions/tokens; lock the account until verified if needed.
+3. **Re-verify authorized owner:** use **another still-trusted factor**; if none remain, apply controlled account recovery—never use the suspected factor as sole proof.
+4. **Issue new material in a trusted environment:** generate protected new secret/credential; never reuse old seeds or clone suspected credentials.
+5. **Prove control of new factor:** valid TOTP/HOTP code from new seed, valid WebAuthn challenge, OOB device binding code, or channel check per factor type.
+6. **Safe state transition:** activate only if request matches exact account, is unexpired, unused, authorized, and within attempt limits.
+7. **Revoke/reconcile:** inspect all old factor records, copies, and backup paths. Never treat "UI delete" as verifier-side revocation proof.
+8. **Post-check and notify:** negative-test old factor, test new login, check sessions/tokens, send independent notification, and monitor anomalies.
 
-Trong sự cố đang diễn ra, một số bước phải thực hiện **song song** (ví dụ liên hệ nhà mạng, khóa tài khoản và thu hồi phiên); chỉ số thứ tự trong danh sách không phải nghĩa phải đợi hoàn tất bước trước để bắt đầu biện pháp bảo vệ khẩn cấp.
+During an active incident, some steps must run **in parallel** (e.g., contacting the carrier, locking the account, and revoking sessions); list numbers do not imply waiting for the prior step to finish before starting emergency protective measures.
 
-## 7. Luân chuyển TOTP: thay hạt giống, không phải đợi mã đổi
+## 7. Rotating TOTP: Replace the Seed, Not Wait for the Code to Change
 
-**TOTP** được tính từ **bí mật chia sẻ lâu dài** và bước thời gian, theo RFC 6238. Mã thường thay sau một khoảng ngắn; nhưng nếu seed bị lộ, người có seed **có thể tạo các mã tương lai**.
+**TOTP** is computed from a **long-term shared secret** and time step per RFC 6238. Codes change quickly; however, if the seed leaks, anyone holding the seed **can compute future codes**.
 
-### Khi nghi lộ QR hoặc seed
+### When QR or Seed Exposure Is Suspected
 
-1. **Đánh dấu authenticator TOTP cũ là nghi bị chiếm.** Nếu có dấu hiệu mạnh hoặc tài khoản nhạy cảm, chặn ngay theo chính sách.
-2. **Xác minh người yêu cầu đổi** bằng factor độc lập còn tin cậy hoặc recovery được phê duyệt.
-3. **Tạo seed TOTP hoàn toàn mới**, dùng nguồn ngẫu nhiên mật mã thích hợp; không tái dùng secret cũ, không lấy “mã sáu chữ số hiện tại” làm seed.
-4. Hiển thị/cung cấp seed qua kênh đăng ký được bảo vệ, **không ghi QR hoặc seed vào log, email, analytics hay biên bản hỗ trợ**.
-5. Đặt bản ghi mới ở trạng thái `pending`; yêu cầu người dùng nhập một mã TOTP **được sinh từ seed mới**.
-6. Verifier kiểm tra mã, cửa sổ lệch đồng hồ hữu hạn, thời hạn đăng ký, hạn mức thử và tình trạng chưa dùng.
-7. **Kích hoạt mới và bảo đảm seed cũ không còn được chấp nhận**. Nếu seed cũ đã lộ, bước chặn cũ phải được thực hiện sớm, không chờ người dùng hoàn tất khi rủi ro còn tồn tại.
-8. Thu hồi phiên đáng ngờ, kiểm tra các authenticator khác; gửi thông báo qua kênh độc lập.
+1. **Flag the old TOTP authenticator as suspected compromised.** If strong signs exist or the account is sensitive, block immediately per policy.
+2. **Verify the requester** using an independent still-trusted factor or approved recovery.
+3. **Generate a completely new TOTP seed** from a cryptographic random source; never reuse the old secret or treat "the current six-digit code" as a seed.
+4. Display/deliver the seed over a protected enrollment channel; **never put QR or seed into logs, emails, analytics, or support notes**.
+5. Place the new record in `pending` state; require the user to enter a TOTP code **generated from the new seed**.
+6. Verifier validates the code, finite clock-skew window, enrollment expiry, attempt limit, and unused status.
+7. **Activate the new one and ensure the old seed is no longer accepted**. If the old seed was exposed, block the old one early rather than waiting while risk persists.
+8. Revoke suspicious sessions, inspect other authenticators, and send an independent notification.
 
 ~~~text
-Trước sự cố:
-  Tài khoản A -> TOTP-S1 (active, nghi lộ)
-Sau cô lập:
-  TOTP-S1 -> revoked hoặc blocked
-Đăng ký thay thế:
+Before incident:
+  Account A -> TOTP-S1 (active, suspected exposed)
+After containment:
+  TOTP-S1 -> revoked or blocked
+Replacement enrollment:
   TOTP-S2 (new random seed, pending)
-  Người dùng nhập mã sinh từ S2 -> verifier kiểm tra -> verified
-Sau xác nhận:
+  User enters code from S2 -> verifier checks -> verified
+After confirmation:
   TOTP-S2 -> active
-  TOTP-S1 -> vẫn revoked, tuyệt đối không được phục hồi
+  TOTP-S1 -> remains revoked, strictly never restored
 ~~~
 
-**Lỗi phải tránh:**
+**Mistakes to avoid:**
 
-- Đợi 30 giây để có OTP khác rồi báo đã “đổi khóa”.
-- Tạo seed mới nhưng vẫn cho xác thực bằng seed cũ do quên đồng bộ giữa các máy chủ.
-- Cho phép **một mã TOTP đã chấp nhận thành công** được dùng lại trong cửa sổ thời gian.
-- Thêm seed mới vào **cùng tài khoản bị chiếm phiên** mà không xác thực lại.
-- Chỉ xóa QR khỏi màn hình: người từng sao chép seed vẫn có thể sử dụng nó nếu verifier còn chấp nhận.
+- Waiting 30 seconds for another OTP and claiming the "key was changed."
+- Generating a new seed while still accepting the old seed due to server sync gaps.
+- Allowing **one successfully accepted TOTP code** to be reused within the time window.
+- Adding a new seed to **the same hijacked session** without reauthenticating.
+- Merely removing the QR from screen: anyone who copied the seed can keep using it if the verifier still accepts it.
 
-**Kiểm thử quyết định:** sau thu hồi, mã tạo từ `S1` phải **không thể đăng nhập**; mã từ `S2` chỉ dùng được sau khi đăng ký thành công và vẫn tuân thủ chính sách dùng một lần/giới hạn thử.
+**Decisive test:** post-revocation, codes generated from `S1` must **fail to sign in**; codes from `S2` work only after successful enrollment and still obey single-use/attempt-limit policies.
 
-## 8. HOTP: đổi bí mật khác với đồng bộ bộ đếm
+## 8. HOTP: Changing Secrets vs. Synchronizing Counters
 
-HOTP dùng **bí mật chia sẻ** và một **counter**, theo RFC 4226. Khi thiết bị nhấn tạo mã ngoài đồng bộ, verifier có thể phải điều chỉnh counter trong một cửa sổ hữu hạn.
+HOTP uses a **shared secret** and a **counter** per RFC 4226. When a device advances codes out of sync, the verifier may need to resynchronize the counter within a finite window.
 
-**Nhưng nếu bí mật HOTP bị nghi lộ:**
+**However, if the HOTP secret is suspected exposed:**
 
-- **Tăng counter hoặc resynchronize không phải rotation**; người có secret vẫn có thể sinh các giá trị theo counter phù hợp.
-- Cần **thu hồi secret/credential cũ**, tạo và gắn seed mới qua quy trình tin cậy.
-- Xác minh mã đầu tiên từ seed/counter mới, quản lý phạm vi đồng bộ hữu hạn và rate limiting.
-- Đảm bảo counter cũ không được sử dụng để hợp thức hóa mã của authenticator đã thu hồi.
-- Với phần cứng không hỗ trợ nạp seed mới một cách bảo mật, có thể phải **thay cả token**; không ép nhập secret bằng tay qua kênh không được bảo vệ.
+- **Incrementing or resynchronizing the counter is not rotation**; anyone holding the secret can still compute values for matching counters.
+- **Revoke the old secret/credential**, generate and bind a new seed through a trusted workflow.
+- Verify the first code from the new seed/counter, managing finite sync bounds and rate limiting.
+- Ensure old counters cannot validate codes from the revoked authenticator.
+- For hardware lacking secure re-seeding, you may need to **replace the entire token**; never force manual secret entry over unprotected channels.
 
-Phân biệt **lệch counter** (lỗi vận hành có thể xử lý bằng đồng bộ) với **lộ secret** (vấn đề tin cậy đòi thay bí mật/thiết bị). Hai sự cố có triệu chứng nhập mã thất bại giống nhau nhưng biện pháp hoàn toàn khác.
+Distinguish **counter drift** (operational issue fixable via sync) from **secret exposure** (trust issue requiring secret/device replacement). Both show failing code symptoms yet demand completely different actions.
 
-## 9. Passkey/FIDO2: tạo credential mới, thu hồi credential cũ
+## 9. Passkey/FIDO2: Create a New Credential, Revoke the Old Credential
 
-Với WebAuthn, RP thường giữ **credential ID và khóa công khai**, còn authenticator sử dụng **khóa riêng** để ký thử thách đăng nhập. Khi mất thiết bị hoặc nghi khóa bị xâm phạm, biện pháp thông thường là **đăng ký một credential/cặp khóa mới rồi thu hồi credential bị ảnh hưởng tại RP**.
+With WebAuthn, the RP typically holds **credential ID and public key**, while the authenticator uses its **private key** to sign login challenges. When a device is lost or key compromise is suspected, the standard action is **enrolling a new credential/key pair and revoking the affected credential at the RP**.
 
-### Quy trình thay passkey/khóa bảo mật
+### Passkey / Security Key Replacement Workflow
 
-1. Xác định **credential nào bị ảnh hưởng**: credential ID, loại authenticator, ngày thêm, các thiết bị/bản sao nếu có dữ liệu được phép truy cập.
-2. Nếu có nguy cơ bị dùng trái phép, **chặn đăng nhập bằng credential nghi lộ** hoặc hạn chế tài khoản, không chờ người dùng có khóa thay thế.
-3. Xác minh chủ tài khoản bằng authenticator khác còn tin cậy hoặc quy trình account recovery.
-4. Chạy **nghi thức đăng ký WebAuthn mới**: challenge mới, origin/RP ID hợp lệ, kiểm tra kết quả đăng ký, cờ xác minh người dùng (UV) theo chính sách.
-5. Lưu **credential ID và khóa công khai mới** cho đúng tài khoản; không “đổi tên” khóa công khai của credential cũ thành mới.
-6. Có thể yêu cầu **một lần xác thực thử** bằng credential mới trước khi coi nó sẵn sàng, đặc biệt trong quá trình thay thế có kiểm soát.
-7. Thu hồi credential cũ tại RP, kiểm tra rằng một authentication assertion được ký bằng khóa cũ **không còn được chấp nhận**, kể cả khi chữ ký hợp lệ về mặt mật mã.
-8. Xem lại các phiên/token đã được cấp trước sự cố, thiết bị và đường recovery, sau đó gửi thông báo.
+1. Identify **which credential is affected**: credential ID, authenticator type, enrollment date, and devices/copies if authorized data exists.
+2. If unauthorized use is possible, **block logins using the suspected credential** or restrict the account without waiting for a replacement key.
+3. Verify the account owner using another trusted authenticator or account recovery.
+4. Run a **new WebAuthn registration ceremony**: fresh challenge, valid origin/RP ID, validate registration output, and User Verification (UV) flag per policy.
+5. Save the **new credential ID and public key** to the right account; never "rename" the old credential's public key into the new one.
+6. Optionally require a **test authentication** with the new credential before treating it as ready, especially during controlled replacement.
+7. Revoke the old credential at the RP, verifying that an authentication assertion signed by the old key **is rejected**, even when cryptographically valid.
+8. Review pre-incident sessions/tokens, devices, and recovery paths, then send notifications.
 
-**Không có khái niệm phổ quát “cập nhật private key tại RP”.** RP không sở hữu private key để xoay trực tiếp; passkey mới thường được tạo bằng nghi thức đăng ký mới.
+**There is no universal concept of "updating the private key at the RP."** The RP does not own the private key to rotate directly; new passkeys are normally created via a fresh registration ceremony.
 
-### Device-bound và synced passkey
+### Device-Bound vs. Synced Passkeys
 
-| Loại credential | Rủi ro khi mất thiết bị | Hướng xử lý |
+| Credential Type | Risk on Device Loss | Handling Direction |
 |---|---|---|
-| **Device-bound** | Khóa có thể gắn với thiết bị/khóa bảo mật bị mất | Thu hồi credential tương ứng tại RP; đăng ký credential mới bằng thiết bị đáng tin |
-| **Synced passkey** | Một credential có thể đã được sao lưu/đồng bộ tới nhiều thiết bị | Kiểm tra **tài khoản đồng bộ**, thiết bị được ủy quyền, credential tại RP và quy trình recovery |
-| **Credential dùng trên thiết bị chung** | Người khác có thể kiểm soát phiên, PIN hoặc môi trường kích hoạt | Đánh giá UP/UV, đăng xuất/thu hồi, không giữ passkey cá nhân trên profile dùng chung |
+| **Device-bound** | Key may reside on lost device/security key | Revoke corresponding credential at RP; enroll new credential with trusted device |
+| **Synced passkey** | One credential may be backed up/synced across devices | Inspect **sync account**, authorized devices, RP credentials, and recovery flows |
+| **Credential on shared device** | Others may control session, PIN, or activation environment | Evaluate UP/UV, sign out/revoke; never keep personal passkeys on shared profiles |
 
-**Cảnh báo:** với synced passkey, RP có thể chỉ thấy **một credential** và không thể thu hồi **riêng một bản sao trên thiết bị bị mất** mà giữ các bản sao cùng credential vẫn hoạt động. Khi đã nghi bản sao bị xâm phạm, có thể phải **thu hồi toàn bộ credential đó ở RP** và đăng ký credential mới. Tính năng “xóa passkey khỏi một thiết bị” trên nền tảng không tự thay thế việc thu hồi tại dịch vụ.
+**Warning:** for synced passkeys, the RP may see only **one credential** and cannot revoke **solely the copy on the lost device** while keeping other copies of that credential working. When a copy is suspected compromised, you may have to **revoke that entire credential at the RP** and enroll a fresh credential. Platform "delete passkey from one device" features do not substitute for service-side revocation.
 
-### Khóa công khai không phải bí mật
+### Public Keys Are Not Secrets
 
-Lộ **khóa công khai** lưu tại RP, nếu không đi kèm việc sửa trái phép hồ sơ hoặc lộ khóa riêng, **không tương đương** lộ credential. Không tự thu hồi mọi passkey chỉ vì một log chứa public key: trước hết xác định có thật sự lộ private key, quyền đăng ký credential, phiên hoặc dữ liệu nhạy cảm khác không.
+Exposing a **public key** stored at the RP, without unauthorized profile tampering or private key exposure, **does not equal** credential compromise. Do not automatically revoke every passkey just because a log contains a public key: first determine whether private keys, enrollment privileges, sessions, or other sensitive data were actually exposed.
 
-Nếu hệ thống quản lý credential của RP bị sửa trái phép, cần xem cả nguy cơ **thêm/thay public key gian lận**, không chỉ nguy cơ trộm private key.
+If the RP's credential store was tampered with, investigate **fraudulent public key addition/swapping**, not merely private key theft.
 
-## 10. Sinh trắc học, PIN và trộm thiết bị: nên “xoay” cái gì?
+## 10. Biometrics, PINs, and Device Theft: What Should Be "Rotated"?
 
-Trong WebAuthn/passkey thông thường, **PIN hoặc sinh trắc được kiểm tra cục bộ** để kích hoạt thao tác ký; RP nhận kết quả/chữ ký và cờ UV chứ **không nhận mẫu vân tay/khuôn mặt thô**.
+In standard WebAuthn/passkeys, **PINs or biometrics are checked locally** to unlock signing; the RP receives the signature/result and UV flag, **never raw fingerprint/face templates**.
 
-Khi thiết bị bị mất, cần phân biệt:
+When a device is lost, distinguish:
 
-- **Mất thiết bị nhưng PIN/UV chưa bị lộ:** nguy cơ có thể được giảm nhờ kiểm tra người dùng, nhưng vẫn cần thu hồi credential theo chính sách, bảo vệ phiên và tài khoản đồng bộ.
-- **Mất thiết bị và PIN bị nhìn trộm:** kẻ cầm thiết bị có thể vượt bước UV bằng PIN; mức khẩn cấp cao hơn.
-- **Thiết bị bị can thiệp sâu:** khóa hoặc phiên có thể bị lạm dụng theo khả năng thực tế của thiết bị; cần đánh giá thêm thay vì chỉ đổi PIN.
-- **Mẫu sinh trắc bị lộ:** không thể “đổi khuôn mặt/vân tay” như đổi mật khẩu. Ưu tiên đánh giá việc lộ mẫu nằm ở đâu, tăng bảo vệ authenticator và chuyển sang phương thức khác khi cần.
+- **Device lost without PIN/UV exposed:** risk may be mitigated by user verification, yet credential revocation per policy, session protection, and sync account protection remain necessary.
+- **Device lost and PIN shoulder-surfed:** whoever holds the device can pass UV with the PIN; urgency is higher.
+- **Device deeply tampered with:** keys or sessions may be abused per real device capabilities; evaluate further instead of just changing PIN.
+- **Biometric template leaked:** you cannot "change your face/fingerprint" like a password. Prioritize assessing where templates leaked, strengthen authenticator protection, and switch methods when needed.
 
-**Đổi mã PIN không tự tạo credential WebAuthn mới**; **đăng ký lại vân tay không tự thu hồi mọi phiên RP**. Khi nghi khóa/passkey bị lạm dụng, phải xử lý credential tại dịch vụ theo mô hình rủi ro.
+**Changing a PIN does not automatically create a new WebAuthn credential**; **re-enrolling a fingerprint does not automatically revoke RP sessions**. When key/passkey abuse is suspected, handle credentials at the service per risk model.
 
-Đối với tài khoản đặc quyền, yêu cầu UV, phần cứng bảo vệ khóa, đánh giá synced/device-bound và chính sách thu hồi phải tương xứng quyền truy cập.
+For privileged accounts, UV requirements, hardware key protection, synced/device-bound assessment, and revocation policies must match access privileges.
 
-## 11. Ứng dụng push/OOB: thay thiết bị và khóa kênh phụ
+## 11. Push/OOB Apps: Replacing Devices and Locking Side Channels
 
-Một ứng dụng push MFA có thể được gắn với thiết bị qua khóa hoặc credential riêng. Khi nghi điện thoại bị chiếm, **gửi thử một push mới** không chứng minh thiết bị cũ đã an toàn.
+A push MFA app may bind to a device via dedicated keys or credentials. When a phone is suspected compromised, **sending a test push** does not prove the old device is safe.
 
-Quy trình hợp lý:
+Sound workflow:
 
-1. Thu hồi hoặc tạm dừng **đăng ký push của thiết bị bị nghi lộ**; chặn các yêu cầu còn chờ.
-2. Xác minh chủ tài khoản bằng yếu tố **khác còn tin cậy** hoặc recovery.
-3. Đăng ký ứng dụng trên thiết bị mới qua **quy trình pairing/binding**, có challenge ngắn hạn, kênh bảo vệ và chứng minh khả năng dùng khóa mới.
-4. Không chỉ chấp nhận thông báo “Thiết bị đã nhận push” hoặc một nút `Approve` để hoàn tất đăng ký.
-5. Xác minh **khóa/credential mới** và ràng buộc với đúng tài khoản, thiết bị và yêu cầu.
-6. Thu hồi khóa/endpoint cũ và kiểm tra các push đến endpoint đó không thể hoàn tất đăng nhập.
-7. Giới hạn push liên tục để tránh MFA fatigue, cảnh báo đăng ký yếu tố mới qua kênh độc lập.
+1. Revoke or suspend the **suspected-exposed device's push enrollment**; block pending requests.
+2. Verify the account owner using **another trusted factor** or recovery.
+3. Enroll the app on the new device via a **pairing/binding workflow** with a short-lived challenge, protected channel, and proof of using the new key.
+4. Never accept only "Device received push" or an `Approve` button to finish enrollment.
+5. Verify the **new key/credential** and bind it to the exact account, device, and request.
+6. Revoke the old key/endpoint and verify pushes to that endpoint cannot finish sign-in.
+7. Throttle consecutive pushes to prevent MFA fatigue; alert new factor enrollment via an independent channel.
 
-**Khác với TOTP:** ứng dụng push có thể có cả khóa thiết bị, token thông báo và phiên ứng dụng. Đổi token phân phối thông báo **không nhất thiết** thay được credential xác thực gắn với thiết bị. Phải xác định thành phần nào thực sự quyết định việc verifier tin một câu trả lời push.
+**Unlike TOTP:** push apps may hold device keys, notification tokens, and app sessions. Rotating a notification delivery token **does not necessarily** replace the device-bound authentication credential. Identify which component actually decides whether the verifier trusts a push reply.
 
-## 12. SMS/thoại và email: thay kênh không phải luân chuyển khóa mật mã
+## 12. SMS/Voice and Email: Changing Channels Is Not Rotating Cryptographic Keys
 
-Khi nghi số điện thoại bị SIM swap/port-out hoặc email khôi phục đã bị chiếm:
+When SIM swap/port-out or recovery email compromise is suspected:
 
-- **Thay số nhận SMS/thoại** là thay thông tin đăng ký cho phương thức liên quan; không phải cập nhật một khóa mật mã tương đương passkey.
-- **Nhận được OTP ở số mới** chỉ chứng minh khả năng nhận thông điệp tại số đó, **không chứng minh quyền sở hữu tài khoản cũ**.
-- Đổi số đã đăng ký nhận mã OOB phải được xem là **gắn authenticator mới** và cần kiểm soát binding tương xứng.
-- Khi nghi đang bị chiếm số, không gửi toàn bộ thông báo/đường khôi phục **chỉ tới số đang bị chiếm**.
-- Với email bị chiếm, cần bảo vệ tài khoản email và các phiên của nó; không dùng link email từ hộp thư nghi bị chiếm làm bằng chứng duy nhất để gắn MFA mới.
-- **Email code không được NIST SP 800-63B-4 chấp nhận như OOB authentication**; xác minh email và một số hoạt động recovery là mục đích khác, không tự được gọi là MFA đạt chuẩn.
+- **Changing SMS/voice number** updates enrollment details for that method; it is not rotating a cryptographic key equivalent to a passkey.
+- **Receiving an OTP at the new number** proves only message receipt at that number, **not ownership of the existing account**.
+- Changing the registered OOB number must be treated as **binding a new authenticator** with matching binding controls.
+- When number hijacking is suspected, never route all alerts/recovery paths **solely to the potentially hijacked number**.
+- For compromised email, secure the email account and its sessions; never use email links from a suspected-compromised mailbox as sole proof to bind new MFA.
+- **Email codes are not accepted by NIST SP 800-63B-4 as OOB authentication**; email checks and certain recovery actions serve different purposes and do not qualify as compliant MFA.
 
-Ưu tiên **phương thức độc lập với PSTN** và, khi mức rủi ro yêu cầu, xác thực mật mã **chống phishing**. SMS/thoại có thể giúp nhiều người dùng hơn chỉ dùng mật khẩu, nhưng có rủi ro chuyển số và phishing nên được NIST phân loại là **restricted authenticator**.
+Prioritize **PSTN-independent methods** and, where risk demands, **phishing-resistant** cryptographic authentication. SMS/voice helps more users than passwords alone, yet carries porting and phishing risks and is classified by NIST as a **restricted authenticator**.
 
-### Tình huống chuyển số hợp pháp
+### Legitimate Number Porting Scenarios
 
-Người dùng thay SIM/eSIM hoặc chuyển mạng giữ số có thể tạo tín hiệu tương tự hành vi gian lận. Đừng mặc định mọi thay đổi hợp pháp đều là tấn công. Hãy kiểm tra sự kiện với nhà cung cấp qua kênh chính thức, yêu cầu xác thực độc lập khi cần và có đường hỗ trợ rõ ràng.
+Users swapping SIM/eSIM or porting numbers can emit signals resembling fraud. Never assume every change is an attack. Verify events with providers via official channels, demand independent authentication when needed, and maintain clear support paths.
 
-## 13. Recovery codes: đổi cả tập khi nghi bị sao chép
+## 13. Recovery Codes: Replace the Entire Set Upon Suspected Copying
 
-Bộ mã dự phòng thường được phát cho người dùng để khôi phục khi thiết bị chính không có sẵn.
+Backup code sets are normally issued to recover when primary devices are unavailable.
 
-Khi nghi bộ mã bị lộ:
+When set exposure is suspected:
 
-1. Hạn chế hoặc **thu hồi các mã cũ** theo mức độ khẩn cấp.
-2. Xác minh quyền người yêu cầu bằng factor khác còn tin cậy hoặc recovery có kiểm soát.
-3. Tạo **bộ mã mới** bằng nguồn ngẫu nhiên mật mã; không tái sử dụng mã cũ.
-4. Cung cấp qua phiên/kênh bảo vệ, tránh gửi mã nguyên văn trong email hoặc nhật ký hỗ trợ.
-5. Lưu mã ở dạng được bảo vệ và kiểm tra **mỗi mã được dùng một lần**.
-6. Vô hiệu hóa **toàn bộ mã cũ** khi bộ mới thay thế; ghi audit và thông báo độc lập.
-7. Hướng dẫn lưu trữ bộ mới an toàn, tránh một bản duy nhất trên thiết bị có thể bị mất.
+1. Restrict or **revoke old codes** according to urgency.
+2. Verify requester authority using another trusted factor or controlled recovery.
+3. Generate a **new code set** via cryptographic randomness; never reuse old codes.
+4. Deliver over a protected session/channel; avoid plaintext codes in emails or support logs.
+5. Store codes securely and enforce **single-use per code**.
+6. Invalidate **all old codes** when the new set replaces them; log audit and send independent notice.
+7. Guide secure storage of the new set, avoiding a single copy on an easily lost device.
 
-**Không nhầm mã dự phòng với mã OTP đăng nhập hiện tại.** “Làm mới mã TOTP” không thu hồi các recovery codes đã phát hành trước đó; phải kiểm kê chúng **riêng**.
+**Do not confuse backup codes with live login OTPs.** "Refreshing TOTP codes" does not revoke previously issued recovery codes; inventory them **separately**.
 
-Nếu một recovery code đã được sử dụng trong giai đoạn nghi lộ, điều tra xem có authenticator mới, mật khẩu mới hoặc phiên nào đã được thiết lập thông qua đường đó không.
+If a recovery code was used during the suspected-exposure window, investigate whether new authenticators, new passwords, or sessions were established via that path.
 
-## 14. Phiên/token: luân chuyển yếu tố không tự chấm dứt truy cập cũ
+## 14. Sessions/Tokens: Rotating Factors Does Not Automatically End Old Access
 
-Các đối tượng cần xét riêng:
+Objects requiring separate attention:
 
-| Đối tượng | Khi yếu tố bị nghi lộ cần làm gì? | Giới hạn |
+| Object | What to Do When Factor Exposure Is Suspected? | Limitation |
 |---|---|---|
-| **Phiên IdP** | Kiểm kê, chấm dứt hoặc buộc xác thực lại phiên đáng ngờ | Các RP có thể quản lý phiên riêng |
-| **Phiên ứng dụng/RP** | Revoke/logout theo cơ chế ứng dụng, đánh giá timeout và quyền | Khóa IdP chưa chắc chấm dứt session RP |
-| **Access token** | Xác định thời hạn, phạm vi và cơ chế thu hồi | Token tự chứa có thể tồn tại đến hạn nếu RP không đánh giá lại |
-| **Refresh token** | Thu hồi và kiểm tra các token đã phát hành | Nếu còn hiệu lực có thể tiếp tục lấy token truy cập |
-| **Personal/API token** | Rà soát token do tài khoản phát hành, thu hồi nếu ảnh hưởng | Có thể không đi qua MFA ở mỗi lần dùng |
-| **Thiết bị được nhớ/“trusted”** | Xóa hoặc đánh giá lại trạng thái tin cậy theo nguy cơ | Không đồng nghĩa credential passkey |
-| **Yếu tố dự phòng khác** | Kiểm tra có bị thay/đăng ký thêm không | “Đổi một MFA” không kiểm kê toàn bộ yếu tố |
+| **IdP session** | Inventory, terminate, or force reauthentication of suspicious sessions | RPs may manage sessions independently |
+| **App/RP session** | Revoke/logout via app mechanism; review timeouts and privileges | Locking IdP may not terminate RP sessions |
+| **Access token** | Check lifetime, scope, and revocation mechanism | Self-contained tokens may survive until expiry if RP skips revocation checks |
+| **Refresh token** | Revoke and inspect issued tokens | While valid, can keep minting access tokens |
+| **Personal/API tokens** | Audit account-issued tokens; revoke if affected | May bypass MFA on each request |
+| **Remembered / "trusted" devices** | Remove or re-evaluate trust state per risk | Distinct from passkey credentials |
+| **Other backup factors** | Check if altered or newly enrolled | "Changing one MFA" does not audit all factors |
 
-Ví dụ: kẻ gian dùng TOTP bị lộ để đăng nhập vào một ứng dụng, rồi được cấp cookie dài hạn. Sau đó chủ tài khoản đổi TOTP seed. Nếu ứng dụng vẫn cho phép cookie cũ hoạt động, kẻ gian có thể tiếp tục truy cập mà **không cần nhập OTP**. Đây là lý do phải kết hợp **factor rotation với session containment**.
+Example: an attacker uses a leaked TOTP to sign into an app and receives a long-lived cookie. Later the owner rotates the TOTP seed. If the app still honors the old cookie, the attacker can continue accessing **without entering an OTP**. That is why **factor rotation must pair with session containment**.
 
-Không thể thu hồi dữ liệu đã được sao chép trước sự cố chỉ bằng đổi yếu tố; cần phối hợp với phân quyền, bảo vệ thiết bị, giám sát truy cập và quy trình xử lý dữ liệu.
+Data already exfiltrated before the incident cannot be retrieved solely by changing factors; coordinate access controls, device protection, access monitoring, and data-incident procedures.
 
-## 15. Khi nào có thể chuyển tiếp có khoảng song song?
+## 15. When Can Transition Include an Overlap Period?
 
-Trong **luân chuyển định kỳ không có dấu hiệu lộ**, một khoảng chuyển tiếp ngắn giữa yếu tố cũ và mới có thể giúp người dùng không bị khóa khỏi tài khoản, với điều kiện:
+During **routine scheduled rotation with no exposure signs**, a brief overlap between old and new factors can keep users from locking themselves out, provided:
 
-- Mỗi yếu tố có định danh/trạng thái riêng và phạm vi được xác định.
-- Có **thời hạn rõ**, người phê duyệt và theo dõi hiệu lực.
-- Mỗi yếu tố phải được đăng ký/kiểm chứng đúng quy trình.
-- Yếu tố cũ được thu hồi sau khi dùng thử yếu tố mới thành công.
-- Có thông báo và kiểm tra quyền đăng nhập bằng yếu tố đã thu hồi.
+- Each factor has a distinct identifier/state and defined scope.
+- Clear **expiration**, approver, and validity monitoring exist.
+- Each factor is enrolled/verified through the proper workflow.
+- The old factor is revoked after successfully testing the new factor.
+- Notifications are sent and logins with the revoked factor are checked.
 
-**Khi nghi lộ thực sự**, mô hình khác: không nên cho yếu tố cũ tiếp tục active chỉ để tránh bất tiện. Nếu rủi ro cao hoặc đã có bằng chứng lộ, **chặn cũ ngay**, chấp nhận khóa tạm và khôi phục có kiểm soát. Trường hợp tín hiệu chưa xác thực, có thể áp dụng hạn chế bổ sung trong khi điều tra và quyết định theo chính sách.
+**During genuine suspected exposure**, the model differs: never leave the old factor active just to avoid inconvenience. If risk is high or evidence of exposure exists, **block the old one immediately**, accepting temporary lockout and controlled recovery. Where signals are unconfirmed, apply extra restrictions while investigating and deciding per policy.
 
-| Trường hợp | Yếu tố cũ | Yếu tố mới | Chốt an toàn |
+| Case | Old Factor | New Factor | Safety Latch |
 |---|---|---|---|
-| Luân chuyển kế hoạch, yếu tố cũ còn tin cậy | Có thể chuyển tiếp có giới hạn | Pending → verified → active | Đảm bảo không vượt thời gian song song |
-| Secret TOTP lộ rõ | **Chặn/thu hồi sớm** | Cấp mới sau xác minh chủ tài khoản | Không dùng lại S1 kể cả mã vẫn đúng |
-| Khóa bảo mật bị mất, có PIN/UV | Đánh giá rồi thu hồi theo rủi ro | Đăng ký khóa/credential khác | Kiểm tra đăng nhập cũ bị từ chối |
-| Tài khoản sync passkey bị chiếm | Bảo vệ sync account, chặn credential nếu ảnh hưởng | Tạo credential sạch | Đánh giá mọi bản sao và recovery |
-| Không còn yếu tố tin cậy | Khóa đường bị nghi | Phải qua account recovery | Không lấy yếu tố bị nghi làm xác minh duy nhất |
+| Planned rotation; old factor still trusted | Bounded transition possible | Pending -> verified -> active | Ensure overlap never exceeds time limit |
+| Clear TOTP seed leak | **Block/revoke early** | Issue new after verifying owner | Never reuse S1 even if codes still match |
+| Security key lost, protected by PIN/UV | Evaluate then revoke per risk | Enroll another key/credential | Verify old logins are rejected |
+| Passkey sync account hijacked | Secure sync account, block credential if affected | Create clean credential | Audit all copies and recovery |
+| No trusted factor remains | Lock suspected path | Must go through account recovery | Never use suspected factor as sole verification |
 
-## 16. Ràng buộc cấp mới: không để kẻ gian “tự thay MFA” hộ nạn nhân
+## 16. Binding New Material: Never Let Attackers "Rotate MFA" for the Victim
 
-**Thay yếu tố** là một dạng **đăng ký authenticator mới**. Người làm thay phải chứng minh họ có quyền làm thế và kiểm soát yếu tố mới.
+**Replacing a factor** is a form of **enrolling a new authenticator**. The person making the replacement must prove both authority to do so and control of the new factor.
 
-### Hai cổng bắt buộc
+### Two Mandatory Gates
 
-**Cổng A – Quyền đối với tài khoản:**
+**Gate A – Authority Over the Account:**
 
-- Đã xác thực lại ở mức phù hợp và đủ mới?
-- Có authenticator đã đăng ký **không bị nghi lộ** để làm bằng chứng?
-- Nếu không, có quy trình **chứng minh danh tính/khôi phục** với trách nhiệm phê duyệt và audit?
-- Có xác thực đúng chủ tài khoản, không chỉ đúng email hoặc số điện thoại mới tự khai?
+- Reauthenticated at an appropriate level and recency?
+- Is there an enrolled authenticator **not suspected exposed** to serve as proof?
+- Otherwise, is there an **identity verification / recovery** workflow with accountable approval and auditing?
+- Verified the true account owner, not just a newly self-declared email or phone number?
 
-**Cổng B – Kiểm chứng yếu tố mới:**
+**Gate B – Verification of the New Factor:**
 
-- TOTP/HOTP: có mã sinh **từ secret mới**?
-- FIDO2: có kết quả đăng ký WebAuthn hợp lệ và, khi cần, một lần dùng thử với challenge mới?
-- Push: có pairing và bằng chứng từ **khóa mới**, đúng yêu cầu?
-- SMS/thoại: có xác minh quyền nhận số, nhưng **không dùng điều đó thay Cổng A**?
-- Recovery code: có phát hành và quản lý tiêu thụ mã mới đúng chính sách?
+- TOTP/HOTP: code generated **from the new seed**?
+- FIDO2: valid WebAuthn registration result and, when needed, a test assertion against a fresh challenge?
+- Push: pairing and proof from **the new key**, matching the request?
+- SMS/voice: verified receipt at the number, yet **never substituting that for Gate A**?
+- Recovery codes: issued and single-use consumption managed per policy?
 
-Trong giai đoạn `pending`, authenticator mới **chưa được dùng để đăng nhập hay thay yếu tố khác**. Các bằng chứng chỉ được chấp nhận khi đúng tài khoản, đúng thử thách, chưa hết hạn, chưa dùng, trong hạn mức thử và được đánh dấu hoàn tất **nguyên tử**.
+While `pending`, the new authenticator **must not be usable to sign in or change other factors**. Evidence is accepted only when matching the exact account and challenge, unexpired, unused, within attempt limits, and **atomically** marked complete.
 
-### Cảnh báo độc lập
+### Independent Alerts
 
-Sau khi gắn authenticator mới, gửi thông báo qua **cơ chế độc lập với giao dịch binding** theo hướng dẫn NIST. Không chỉ gửi cảnh báo đến **số/ứng dụng vừa được thêm**, vì đó có thể là kênh do kẻ gian kiểm soát.
+After binding a new authenticator, notify via a **mechanism independent of the binding transaction** per NIST guidance. Never alert solely to **the newly added number/app**, as that may be an attacker-controlled channel.
 
-## 17. Mất mọi yếu tố: không thể “xoay” khi chưa xác minh được chủ tài khoản
+## 17. Losing All Factors: Cannot "Rotate" Before Verifying the Account Owner
 
-Nếu người dùng mất khóa chính, điện thoại dự phòng và recovery codes, hệ thống không có yếu tố cũ đáng tin để thực hiện reauthentication. Đó là **account recovery**, không phải trường hợp chỉ cần nút “Đổi MFA”.
+If a user loses their primary key, backup phone, and recovery codes, the system has no trustworthy old factor for reauthentication. That is **account recovery**, not simply clicking "Change MFA."
 
-Các kiểm soát cần xét:
+Controls to consider:
 
-1. **Xác định danh tính** phù hợp mức rủi ro, qua nguồn đã được kiểm chứng và kênh hỗ trợ chính thức.
-2. **Không dùng thông tin dễ tìm** như ngày sinh, số nhân viên, câu hỏi bí mật hoặc số mới tự khai làm chứng cứ duy nhất.
-3. **Phân quyền hỗ trợ:** người tiếp nhận, người phê duyệt, thời hạn quyết định, kiểm toán và cảnh báo; tài khoản đặc quyền có thể cần phê duyệt kép.
-4. **Đường tạm được giới hạn:** chỉ cho các thao tác cần để cấp authenticator mới, có thời hạn và ngăn leo thang quyền.
-5. **Xác minh yếu tố mới** như một lần đăng ký mới, không gắn thẳng không qua thử thách.
-6. **Thu hồi yếu tố cũ** đã mất/nghi lộ, xử lý các phiên và token theo phạm vi sự cố.
-7. **Thông báo và hậu kiểm** để người dùng phát hiện thêm yếu tố trái phép hoặc tài khoản đã bị truy cập.
+1. **Identify the subject** commensurate with risk via vetted sources and official support channels.
+2. **Never use easily found data** like birth date, employee ID, security questions, or a newly self-declared number as sole proof.
+3. **Support authorization:** intake agent, approver, decision deadline, auditing, and alerts; privileged accounts may need dual approval.
+4. **Scoped temporary path:** permits only actions required to enroll a new authenticator, time-limited and blocking privilege escalation.
+5. **Verify the new factor** like a fresh enrollment, never attaching straight through without challenges.
+6. **Revoke old factors** that were lost/suspected exposed; handle sessions and tokens per incident scope.
+7. **Notify and post-check** so users spot unauthorized factor additions or account access.
 
-Đừng để sự thuận tiện của recovery **hạ độ mạnh của toàn bộ MFA**. Nếu không thể xác minh đủ tin cậy, cần **tạm khóa thay đổi** và chuyển luồng xử lý có kiểm soát, thay vì cấp ngay quyền cho người có thể là kẻ mạo danh.
+Never let recovery convenience **lower the strength of all MFA**. If reliable verification is unavailable, **freeze changes** and escalate to a controlled workflow rather than immediately granting access to a potential impersonator.
 
-## 18. Ba tình huống thực tế
+## 18. Three Real-World Scenarios
 
-### Tình huống A — Lộ ảnh QR TOTP trong cuộc họp
+### Scenario A — TOTP QR Photo Exposed During a Meeting
 
-**Dữ kiện:** nhân viên A đã bật TOTP; trong bản ghi màn hình bị chia sẻ công khai có ảnh QR đã dùng để cài authenticator.
+**Facts:** employee A had TOTP enabled; a publicly shared screen recording captured the QR image used to set up the authenticator.
 
-**Phân tích:** QR thiết lập có thể chứa **secret dài hạn**. Nếu QR đúng là của yếu tố đang active, người ngoài có thể sinh mã tiếp theo. Không chỉ xóa bản ghi hay chờ mã OTP thay sau 30 giây.
+**Analysis:** setup QRs can hold the **long-term secret**. If the QR belongs to the active factor, outsiders can generate future codes. Do not just delete the recording or wait 30 seconds for the OTP to change.
 
-**Xử lý:** giới hạn truy cập tài khoản và thu hồi TOTP nghi lộ; xác minh A bằng phương thức khác, cấp seed mới, nhập mã từ seed mới, bật yếu tố mới, thu hồi mọi nơi còn chấp nhận seed cũ; kiểm tra đăng nhập lạ/phiên, thu hồi nếu cần, thông báo và lưu bằng chứng đã làm lộ.
+**Handling:** restrict account access and revoke the suspected-exposed TOTP; verify A via another method, issue a new seed, enter code from the new seed, enable the new factor, revoke everywhere the old seed was accepted; check unfamiliar logins/sessions, revoke if needed, notify, and preserve exposure evidence.
 
-### Tình huống B — Mất điện thoại chứa synced passkey
+### Scenario B — Losing a Phone Containing a Synced Passkey
 
-**Dữ kiện:** B mất điện thoại nhưng còn laptop đã đồng bộ passkey. Tài khoản đồng bộ cũng có cảnh báo đăng nhập lạ.
+**Facts:** B loses their phone yet still has a laptop with the synced passkey. The sync account also shows an unfamiliar login alert.
 
-**Phân tích:** rủi ro không chỉ là điện thoại vật lý. Cần đánh giá **thiết bị mất, tài khoản sync, bản sao credential, phiên RP và thông tin recovery**. Một passkey cùng credential trên nhiều máy không thể luôn bị thu hồi chỉ riêng bản sao điện thoại tại RP.
+**Analysis:** risk extends beyond the physical phone. Assess **lost device, sync account, credential copies, RP sessions, and recovery details**. One passkey sharing a credential across machines cannot always be revoked solely on the phone copy at the RP.
 
-**Xử lý:** bảo vệ/khóa thiết bị, xác minh hoạt động tài khoản đồng bộ, thu hồi thiết bị lạ/phiên lạ, cân nhắc thu hồi credential bị ảnh hưởng ở từng RP, dùng thiết bị còn tin cậy để đăng ký passkey mới, kiểm tra backup/recovery và các hành động bất thường.
+**Handling:** secure/lock device, verify sync account activity, revoke unfamiliar devices/sessions, consider revoking affected credentials at each RP, use a still-trusted device to enroll a new passkey, audit backups/recovery and anomalous actions.
 
-### Tình huống C — Helpdesk bị gọi giả mạo để “đổi MFA”
+### Scenario C — Helpdesk Spoofed to "Swap MFA"
 
-**Dữ kiện:** C là quản trị viên sử dụng khóa FIDO2. Một người gọi hỗ trợ tự nhận đã mất khóa, đề nghị thay bằng số SMS mới.
+**Facts:** C is an administrator using a FIDO2 key. Someone calls support claiming a lost key and asks to switch to a new SMS number.
 
-**Phân tích:** người gọi có thể kiểm soát số mới và vượt kiểm tra SMS, nhưng điều đó **không chứng minh họ là C**. Đường helpdesk có nguy cơ trở thành bypass của FIDO2.
+**Analysis:** the caller can control the new number and pass SMS checks, yet that **does not prove they are C**. Helpdesk risks becoming a FIDO2 bypass.
 
-**Xử lý:** không dùng số mới làm bằng chứng duy nhất; áp dụng quy trình account recovery đã phê duyệt cho quyền cao, ghi audit/phê duyệt, cấp authenticator mới có UV và bảo đảm phù hợp, thông báo độc lập, thu hồi khóa cũ nghi bị chiếm và đánh giá phiên/token.
+**Handling:** never use the new number as sole proof; apply approved high-privilege account recovery, record audits/approvals, issue a new authenticator with appropriate UV and assurance, send independent alerts, revoke the suspected old key, and review sessions/tokens.
 
-## 19. Kiểm toán, thông báo và bảo vệ dữ liệu khi luân chuyển
+## 19. Auditing, Notifications, and Data Protection During Rotation
 
-Một sự kiện rotation/recovery cần đủ dấu vết để trả lời **ai yêu cầu, điều kiện nào được thỏa, hệ thống đã chặn gì và yếu tố mới có thật sự hoạt động không**.
+A rotation/recovery event needs enough trail to answer **who requested it, which conditions passed, what the system blocked, and whether the new factor actually works**.
 
-| Sự kiện | Dữ liệu nên lưu | Không nên lưu |
+| Event | Data Worth Storing | Never Store |
 |---|---|---|
-| Báo nghi lộ | Account ID, loại yếu tố, nguồn/timestamp, mức rủi ro | Mã OTP, secret, dữ liệu sinh trắc thô |
-| Quyết định chặn/thu hồi | Credential/factor reference, thời điểm, tác nhân có quyền | Private key, TOTP seed hoặc recovery code |
-| Reauthentication/recovery | Phương thức, kết quả, mức bảo đảm, người phê duyệt | Mã dùng một lần, ảnh giấy tờ không cần thiết |
-| Đăng ký mới | Enrollment reference, loại yếu tố, thời gian, trạng thái | QR TOTP hoặc vật liệu khóa riêng |
-| Kiểm chứng thành công | Yếu tố mới đã active, hạn dùng thử thách và kết quả | Toàn bộ challenge bí mật dạng rõ |
-| Thu hồi phiên/token | Loại, phạm vi và kết quả thu hồi | Access/refresh token nguyên văn |
-| Thông báo độc lập | Kênh, thời gian gửi, mã tham chiếu | Link reset không giới hạn hoặc bí mật |
-| Hậu kiểm | Kết quả thử yếu tố cũ/mới, ngoại lệ, người xử lý | Dữ liệu xác thực không cần cho audit |
+| Exposure report | Account ID, factor type, source/timestamp, risk level | OTPs, secrets, raw biometric data |
+| Block/revoke decision | Credential/factor reference, timestamp, authorized actor | Private keys, TOTP seeds, or recovery codes |
+| Reauthentication/recovery | Method, outcome, assurance level, approver | Single-use codes, unnecessary ID photos |
+| New enrollment | Enrollment reference, factor type, time, status | TOTP QRs or private key material |
+| Successful verification | New factor active, challenge expiry, and outcome | Full plaintext secret challenges |
+| Session/token revocation | Type, scope, and revocation result | Raw access/refresh tokens |
+| Independent notification | Channel, send time, reference ID | Unlimited reset links or secrets |
+| Post-check | Old/new factor test results, exceptions, handler | Auth data unneeded for auditing |
 
-**Không đồng nhất “đã gửi cảnh báo” với “người dùng đã nhận và xác nhận”.** Với sự kiện rủi ro cao, cần chính sách theo dõi không phản hồi và kênh thông báo phù hợp, đồng thời không tiết lộ dữ liệu tài khoản cho bên không có quyền.
+**Never equate "alert sent" with "user received and confirmed."** For high-risk events, maintain policies for non-response tracking and proper notification channels without leaking account details to unauthorized parties.
 
-Nhật ký cũng là dữ liệu nhạy cảm: phân quyền người xem, lưu theo thời hạn và bảo vệ khỏi sửa/xóa trái phép.
+Logs are also sensitive data: restrict viewers, enforce retention, and protect against unauthorized modification/deletion.
 
-## 20. Bộ kiểm thử chấp nhận an toàn
+## 20. Security Acceptance Test Suite
 
-Chỉ kiểm thử trên **tài khoản, thiết bị và hệ thống được cấp quyền**. Không tạo yêu cầu reset giả mạo hoặc thử đoán MFA trên tài khoản thực của người khác.
+Test only on **authorized accounts, devices, and systems**. Never send fake reset requests or guess MFA on others' real accounts.
 
-| Kiểm thử | Kết quả bắt buộc |
+| Test | Mandatory Outcome |
 |---|---|
-| Đăng nhập bằng seed TOTP **đã thu hồi** | **Từ chối**, kể cả mã tính toán đúng |
-| Mã TOTP từ seed mới nhưng enrollment còn `pending` | **Từ chối đăng nhập** |
-| Nhập đúng mã TOTP mới trong enrollment còn hạn | Có thể chuyển `verified/active` sau đủ điều kiện |
-| Một mã TOTP vừa dùng thành công được dùng lại | **Từ chối replay** |
-| Chỉ tăng HOTP counter nhưng không đổi seed bị lộ | **Không được coi là đã luân chuyển an toàn** |
-| Assertion WebAuthn ký đúng bằng **credential đã thu hồi** | **Từ chối** dù chữ ký khớp khóa cũ |
-| Đăng ký WebAuthn từ origin/RP ID sai | Từ chối |
-| Chính sách yêu cầu UV nhưng credential mới không đáp ứng | Không được kích hoạt theo chính sách |
-| Một synced passkey bị thu hồi ở RP | Tất cả bản sao của **credential đó** bị RP từ chối |
-| Bị chiếm phiên nhưng không còn yếu tố đáng tin | Không được tự thêm MFA mới chỉ nhờ cookie |
-| Yếu tố mới chứng minh quyền kiểm soát nhưng không chứng minh quyền sửa tài khoản | Không kích hoạt |
-| Người dùng thay số bằng OTP gửi đến số mới | Không bỏ qua xác thực quyền đối với tài khoản |
-| Bộ recovery codes cũ sau tái cấp | Tất cả mã bị thu hồi đều bị từ chối |
-| Yêu cầu binding hết hạn hoặc dùng lại | Không được kích hoạt |
-| Hai phản hồi đồng thời cho một yêu cầu binding | Tối đa một lần hoàn tất hợp lệ |
-| Thu hồi factor rồi giữ nguyên một phiên RP đáng ngờ | Phải được xử lý theo chính sách sự cố, không coi đã xong |
-| Sau khi gắn yếu tố mới | Có thông báo qua **kênh độc lập**, không chỉ tới yếu tố mới |
-| Log/audit xuất file | Không chứa secret, private key, QR hay mã dự phòng |
-| Người hợp lệ mất mọi yếu tố | Có recovery đủ tin cậy; không mở bypass không giám sát |
+| Sign in with **revoked** TOTP seed | **Rejected**, even if code computes accurately |
+| TOTP code from new seed while enrollment still `pending` | **Sign-in rejected** |
+| Valid new TOTP code during unexpired enrollment | Transitions to `verified/active` once all conditions pass |
+| Just-accepted TOTP code replayed | **Replay rejected** |
+| Incrementing HOTP counter without changing exposed seed | **Never considered safe rotation** |
+| Valid WebAuthn assertion signed by **revoked credential** | **Rejected** even though signature matches old key |
+| WebAuthn registration from wrong origin/RP ID | Rejected |
+| Policy mandates UV yet new credential lacks it | Must not activate per policy |
+| Synced passkey revoked at RP | All copies of **that credential** rejected by RP |
+| Hijacked session with no trusted factor left | Cannot self-add new MFA via cookie alone |
+| New factor proves control yet requester lacks edit authority | Does not activate |
+| User swaps numbers via OTP sent to new number | Never skips verifying authority over account |
+| Old recovery codes after re-issuance | All revoked codes rejected |
+| Expired or reused binding request | Cannot activate |
+| Two concurrent responses for one binding request | At most one valid completion |
+| Factor revoked yet suspicious RP session kept alive | Must be handled per incident policy; not marked done |
+| After binding new factor | Notification sent via **independent channel**, not solely to new factor |
+| Exported logs/audits | Contain no secrets, private keys, QRs, or backup codes |
+| Legitimate user loses all factors | Trustworthy recovery exists; no unsupervised bypass |
 
-**Tiêu chí hoàn tất sự cố:** yếu tố nghi lộ **không còn xác thực được**, yếu tố mới **được chứng minh và gắn đúng chủ tài khoản**, phiên/token đã được đánh giá/xử lý, đường phục hồi không bị hạ bảo đảm, và có bằng chứng hậu kiểm.
+**Incident closure criteria:** suspected factor **can no longer authenticate**, new factor **is verified and bound to the right owner**, sessions/tokens have been evaluated/handled, recovery paths suffered no assurance downgrade, and post-check evidence exists.
 
-## 21. Bài tập và câu hỏi tự đánh giá
+## 21. Exercises and Self-Assessment Questions
 
-### Bài 1 — Đổi mã hay đổi bí mật?
+### Exercise 1 — Changing Codes vs. Changing Secrets?
 
-Một người nói: “TOTP cứ 30 giây đổi mã, nên sau khi ảnh QR bị lộ chỉ cần đợi một phút.” Phân tích vì sao nhận định sai; ghi lại các bước cần có để luân chuyển TOTP an toàn.
+Someone says: "TOTP changes codes every 30 seconds, so after a QR screenshot leaks you only need to wait one minute." Analyze why that claim is false; list the steps required for safe TOTP rotation.
 
-### Bài 2 — Thu hồi passkey đồng bộ
+### Exercise 2 — Revoking a Synced Passkey
 
-Một tài khoản có passkey đồng bộ trên ba thiết bị. Một thiết bị bị mất, tài khoản sync cũng đáng ngờ. Phân biệt **xóa passkey cục bộ**, **thu hồi credential tại RP** và **bảo vệ tài khoản đồng bộ**. Đề xuất thứ tự xử lý.
+An account has a passkey synced across three devices. One device is lost and the sync account looks suspicious. Distinguish **deleting the passkey locally**, **revoking the credential at the RP**, and **securing the sync account**. Propose a handling order.
 
-### Bài 3 — Đường khôi phục yếu
+### Exercise 3 — Weak Recovery Path
 
-Nhân viên có khóa bảo mật mạnh nhưng helpdesk cho reset MFA bằng mã gửi tới số vừa tự khai. Thiết kế hai cổng: **quyền đổi tài khoản** và **quyền kiểm soát số mới**; thêm các biện pháp audit và thông báo.
+An employee has a strong security key yet helpdesk lets them reset MFA with a code sent to a newly self-declared number. Design two gates—**authority to modify account** and **control of new number**—and add auditing and notification controls.
 
-### Bài 4 — Session tồn tại sau rotation
+### Exercise 4 — Session Surviving Rotation
 
-Sau khi một user đổi TOTP seed, ứng dụng vẫn chấp nhận cookie được cấp trong giai đoạn nghi bị chiếm. Tại sao rotation không tự xóa cookie? Đội bảo mật phải kiểm tra loại phiên/token nào?
+After a user rotates a TOTP seed, the app still accepts a cookie issued during the suspected compromise window. Why doesn't rotation clear cookies automatically? Which session/token types must security inspect?
 
-### Bài 5 — Luân chuyển có kế hoạch và do sự cố
+### Exercise 5 — Planned vs. Incident Rotation
 
-So sánh khi nào cho phép yếu tố cũ và mới tồn tại song song, khi nào cần **chặn cũ trước**. Chỉ ra rủi ro của phương án “luôn để cũ thêm 7 ngày cho tiện”.
+Compare when old and new factors may coexist in parallel versus when **blocking the old one first** is required. Point out the risk of "always keeping the old one for 7 days for convenience."
 
-### Bài 6 — Chứng minh đã xử lý xong
+### Exercise 6 — Proving Complete Remediation
 
-Bạn nhận một báo cáo “Đã reset MFA thành công”. Viết tối thiểu sáu câu hỏi kiểm chứng: secret/credential cũ có bị thu hồi thật không, người được cấp mới là ai, session/token ra sao, recovery có yếu đi không, và log có chứa bí mật không?
+You receive a report: "MFA reset completed successfully." Write at least six verification questions: were old secrets/credentials truly revoked, who received the new one, what happened to sessions/tokens, did recovery weaken, and do logs hold secrets?
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Rotation khác revocation như thế nào?
-2. Vì sao mã TOTP thay đổi không làm seed bị lộ trở nên an toàn?
-3. Counter HOTP tăng lên có thay thế việc đổi secret không?
-4. RP có sở hữu private key để “chỉnh sửa passkey” không?
-5. Synced passkey khác device-bound trong quy trình thu hồi ở đâu?
-6. Đổi PIN thiết bị có tự thu hồi WebAuthn credential không?
-7. Nhận OTP tại số mới chứng minh quyền gì, chưa chứng minh điều gì?
-8. Vì sao recovery codes cần được kiểm kê riêng?
-9. Vì sao yếu tố `pending` không được dùng đăng nhập?
-10. Khi yếu tố cũ đã lộ rõ, có nên luôn đợi cấp mới rồi mới thu hồi cũ?
-11. Tại sao không dùng một cookie đã bị nghi chiếm làm bằng chứng duy nhất để thêm MFA?
-12. Luân chuyển yếu tố có chấm dứt phiên RP/token đã phát hành không?
-13. Vì sao phải thông báo qua kênh độc lập sau khi thêm yếu tố?
-14. Kiểm thử nào chứng minh credential cũ thực sự không được chấp nhận?
-15. Trường hợp mất mọi yếu tố cần quy trình gì thay vì reset đơn giản?
+1. How does rotation differ from revocation?
+2. Why doesn't TOTP code rotation make an exposed seed safe?
+3. Does incrementing an HOTP counter substitute for changing the secret?
+4. Does an RP own the private key to "edit a passkey"?
+5. How do synced passkeys differ from device-bound ones in revocation workflows?
+6. Does changing a device PIN automatically revoke WebAuthn credentials?
+7. What right does receiving an OTP at a new number prove, and what does it fail to prove?
+8. Why must recovery codes be inventoried separately?
+9. Why must `pending` factors not be usable for login?
+10. When an old factor is clearly exposed, should you always wait to issue a new one before revoking the old?
+11. Why must a suspected-hijacked cookie never be sole proof to add MFA?
+12. Does factor rotation terminate previously issued RP sessions/tokens?
+13. Why must notifications go via an independent channel after adding a factor?
+14. Which test proves an old credential is genuinely rejected?
+15. What workflow is needed when all factors are lost instead of a simple reset?
 
-**Gợi ý đáp án:** (1) tạo vật liệu thay thế so với vô hiệu vật liệu cũ; (2) secret còn sinh mã tương lai; (3) không; (4) không, RP chỉ dùng khóa công khai; (5) một credential có thể có nhiều bản sao và cần xét sync account; (6) không; (7) nhận thông điệp hiện tại, không chứng minh chủ tài khoản cũ; (8) là đường dự phòng độc lập; (9) chưa đủ chứng minh; (10) không; (11) kẻ chiếm phiên có thể tự gắn yếu tố; (12) không tự động; (13) phát hiện đăng ký trái phép; (14) dùng bằng chứng cũ trong môi trường test phải bị từ chối; (15) account recovery có xác minh danh tính và phê duyệt.
+**Suggested answers:** (1) generating replacement material vs. invalidating old material; (2) secret still generates future codes; (3) no; (4) no, RP only uses public key; (5) one credential may have multiple copies and sync account must be reviewed; (6) no; (7) receiving current messages, not proving prior account owner; (8) independent backup path; (9) insufficient proof; (10) no; (11) session hijacker could bind their own factor; (12) not automatically; (13) detect unauthorized enrollment; (14) using old evidence in test environment must be rejected; (15) account recovery with identity verification and approval.
 
-## 22. Những ngộ nhận cần tránh
+## 22. Misconceptions to Avoid
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 |---|---|
-| “TOTP tự đổi mã nên không cần đổi seed.” | Seed bị lộ có thể sinh mã mới về sau |
-| “Xóa QR khỏi email đủ để thu hồi TOTP.” | Secret có thể đã bị sao chép; phải thu hồi ở verifier |
-| “Tăng counter HOTP là rotation.” | Counter không thay secret |
-| “Đổi mật khẩu là thu hồi mọi yếu tố MFA.” | Authenticator và phiên/token có vòng đời riêng |
-| “Đổi public key trong hồ sơ là thay passkey.” | Phải có credential mới và nghi thức gắn tin cậy |
-| “Xóa passkey trên điện thoại là vô hiệu mọi bản sao đồng bộ.” | Phụ thuộc sync, credential RP và các bản sao khác |
-| “Sinh trắc lộ thì chỉ cần đăng ký lại cùng vân tay.” | Sinh trắc không thể luân chuyển như mật khẩu |
-| “Số mới nhận SMS đúng thì người đó là chủ tài khoản.” | Chỉ chứng minh kiểm soát kênh hiện tại |
-| “Bật yếu tố mới rồi giữ cũ vô thời hạn là an toàn.” | Đường cũ có thể vẫn là điểm xâm nhập |
-| “Thu hồi yếu tố cũ đồng thời đăng xuất mọi ứng dụng.” | Session/token cần xử lý riêng |
-| “Recovery là thao tác hỗ trợ không cần xác minh mạnh.” | Đây là đường thay đổi quyền truy cập dài hạn |
-| “Đã thấy status ‘revoked’ tức verifier thật sự từ chối.” | Phải kiểm tra kết quả xác thực âm tính ở mọi đường liên quan |
+| "TOTP changes codes automatically so no need to change the seed." | Exposed seeds can generate future codes |
+| "Deleting the QR from email suffices to revoke TOTP." | Secret may have been copied; must revoke at verifier |
+| "Incrementing the HOTP counter is rotation." | Counters do not replace secrets |
+| "Changing password revokes all MFA factors." | Authenticators and sessions/tokens have separate lifecycles |
+| "Changing public key in profile replaces a passkey." | Requires new credential and trusted binding ceremony |
+| "Deleting passkey on phone invalidates all synced copies." | Depends on sync, RP credentials, and other copies |
+| "If biometrics leak, just re-enroll the same fingerprint." | Biometrics cannot be rotated like passwords |
+| "New number received valid SMS so that person owns the account." | Proves only current channel control |
+| "Enabling new factor and keeping old indefinitely is safe." | Old path can remain an entry vector |
+| "Revoking old factor logs out every app at once." | Sessions/tokens need separate handling |
+| "Recovery is a support action needing no strong verification." | It is a path altering long-term access rights |
+| "Seeing 'revoked' status means the verifier truly rejects it." | Must run negative auth tests across all relevant paths |
 
-## 23. Tổng kết
+## 23. Summary
 
-Khi nghi một yếu tố MFA bị lộ, điều quan trọng nhất là **phục hồi sự tin cậy**, không phải làm mới một giao diện hay phát lại mã OTP:
+When an MFA factor is suspected exposed, the priority is **restoring trust**, not refreshing a UI or resending an OTP:
 
-- **TOTP/HOTP:** phải thay **bí mật gốc** nếu seed lộ; mã/counter mới không khắc phục được secret cũ.
-- **FIDO2/passkey:** đăng ký **credential mới** và thu hồi credential bị ảnh hưởng tại dịch vụ; xem cả khóa đồng bộ, thiết bị, UV và account recovery.
-- **Push, SMS, email, recovery code:** phải hiểu chính xác khóa/kênh/bộ mã nào bị ảnh hưởng và bảo vệ quy trình thay chúng.
-- **Quyền tài khoản:** chỉ người được xác minh đủ tin cậy mới có thể thêm yếu tố mới; bằng chứng kiểm soát yếu tố mới **không thay** chứng minh quyền sở hữu tài khoản.
-- **Phiên và quyền:** thu hồi authenticator **không tự** thu hồi session, API token hoặc dữ liệu đã bị sao chép.
-- **Hậu kiểm:** xác minh **cũ bị từ chối, mới hoạt động đúng, thông báo độc lập đã được phát**, và không còn đường fallback yếu chưa được xử lý.
+- **TOTP/HOTP:** replace **the root secret** if the seed leaks; new codes/counters do not fix old secrets.
+- **FIDO2/passkey:** enroll a **new credential** and revoke the affected credential at the service; inspect synced keys, devices, UV, and account recovery too.
+- **Push, SMS, email, recovery codes:** identify exactly which key/channel/code set was affected and protect the replacement workflow.
+- **Account authority:** only a sufficiently verified person can add a new factor; proving control of a new factor **does not replace** proving account ownership.
+- **Sessions and privileges:** revoking an authenticator **does not automatically** revoke sessions, API tokens, or copied data.
+- **Post-check:** confirm **old is rejected, new works properly, independent notifications were sent**, and no weak fallback paths remain unhandled.
 
-**Một lần rotation hoàn thành** khi hệ thống không còn tin vật liệu nghi lộ, chỉ tin yếu tố mới đã được gắn hợp lệ cho đúng tài khoản, và có bằng chứng kiểm chứng thực tế cho quyết định đó.
+**A rotation is complete** when the system no longer trusts suspected-exposed material, trusts only the new factor validly bound to the right account, and has concrete verification evidence supporting that state.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [NIST SP 800-63B-4 – Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): gắn, thay, thu hồi authenticator; thông báo độc lập và account recovery.
-- [NIST SP 800-63B-4 – Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): OTP/OOB, passkey, bảo vệ bí mật, thiết bị và vòng đời.
-- [RFC 6238 – TOTP](https://www.rfc-editor.org/rfc/rfc6238): secret, bước thời gian và điều kiện chấp nhận mã TOTP.
-- [RFC 4226 – HOTP](https://www.rfc-editor.org/rfc/rfc4226): secret, counter, giới hạn thử và đồng bộ.
-- [W3C – Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/): WebAuthn registration/authentication, credential, origin/RP ID và kiểm tra chữ ký.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): thay yếu tố, khôi phục, chống bypass và cảnh báo thay đổi.
-- [FIDO Alliance – Passkeys](https://fidoalliance.org/passkeys/): synced/device-bound passkeys, khóa mật mã và trải nghiệm phục hồi.
+- [NIST SP 800-63B-4 – Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): binding, replacing, revoking authenticators; independent notifications and account recovery.
+- [NIST SP 800-63B-4 – Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): OTP/OOB, passkeys, secret protection, devices, and lifecycle.
+- [RFC 6238 – TOTP](https://www.rfc-editor.org/rfc/rfc6238): secret, time step, and TOTP code acceptance rules.
+- [RFC 4226 – HOTP](https://www.rfc-editor.org/rfc/rfc4226): secret, counter, attempt limits, and synchronization.
+- [W3C – Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/): WebAuthn registration/authentication, credentials, origin/RP ID, and signature verification.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): factor replacement, recovery, anti-bypass, and change alerts.
+- [FIDO Alliance – Passkeys](https://fidoalliance.org/passkeys/): synced/device-bound passkeys, cryptographic keys, and recovery experiences.

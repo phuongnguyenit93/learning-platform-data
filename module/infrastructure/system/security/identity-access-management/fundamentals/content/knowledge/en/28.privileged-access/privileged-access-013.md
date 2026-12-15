@@ -1,187 +1,187 @@
-# Tách tài khoản admin và user
+# Separating Admin and User Accounts
 
-## 1. Vì sao một người cần hai tài khoản?
+## 1. Why Does One Person Need Two Accounts?
 
-Một kỹ sư có thể vừa trả lời email, đọc tài liệu, tham gia họp, vừa quản trị máy chủ hoặc thay đổi chính sách truy cập. Những hoạt động này thuộc cùng một người nhưng không nên luôn mang cùng mức quyền.
+An engineer may reply to email, read documents, and attend meetings while also administering servers or modifying access policies. These activities belong to the same person, yet should not always carry the same level of privilege.
 
-Nếu tài khoản dùng hằng ngày đồng thời có quyền quản trị, một thao tác tưởng như bình thường — mở tệp đính kèm, đăng nhập vào trang giả mạo hoặc cài tiện ích trình duyệt — có thể tạo điểm xuất phát cho việc lạm dụng đặc quyền. Vấn đề không chỉ là mật khẩu mạnh hay yếu: phần mềm độc hại có thể sử dụng phiên đang đăng nhập, token đang có hoặc các quyền mà tài khoản được cấp sẵn.
+If a daily-use account simultaneously holds administrative permissions, an ordinary action—opening an attachment, signing into a phishing site, or installing a browser extension—can become the starting point for privilege abuse. The issue is not only password strength: malware can leverage signed-in sessions, existing tokens, or pre-assigned account permissions.
 
-**Tách tài khoản admin và user** là sử dụng các tài khoản riêng biệt cho hoạt động thông thường và hoạt động quản trị. Hai tài khoản gắn với cùng một con người để truy vết trách nhiệm, nhưng có tập quyền, điều kiện truy cập và phiên làm việc khác nhau.
+**Separating admin and user accounts** means using distinct accounts for regular activities and administrative activities. Both accounts tie to the same individual for accountability tracing, yet hold different permission sets, access conditions, and work sessions.
 
-Ví dụ, kỹ sư Lan có:
+For example, engineer Lan has:
 
-- `lan`: đọc email, sử dụng công cụ cộng tác và truy cập ứng dụng nghiệp vụ.
-- `lan-admin`: thực hiện những tác vụ quản trị đã được cho phép, trong phạm vi cần thiết.
+- `lan`: reads email, uses collaboration tools, and accesses business applications.
+- `lan-admin`: performs authorized administrative tasks within necessary scope.
 
-Mục tiêu là để việc sử dụng đặc quyền trở thành một hành động có chủ đích, có kiểm soát và có bằng chứng, thay vì là trạng thái mặc định trong cả ngày làm việc.
+The goal is making privilege usage an intentional, controlled, and evidenced action rather than the default state throughout the workday.
 
-## 2. Tách tài khoản khác với đổi tên hiển thị
+## 2. Separating Accounts Differs from Renaming Display Names
 
-Hai tên đăng nhập chưa đủ tạo ra sự phân tách có ý nghĩa. Cần xem xét cả danh tính, quyền, thông tin xác thực và ngữ cảnh sử dụng.
+Two usernames alone are not enough to create meaningful separation. Identities, permissions, authentication credentials, and usage contexts must all be examined.
 
-| Thành phần | Tài khoản user | Tài khoản admin |
-| --- | --- | --- |
-| Mục đích | Công việc thông thường | Tác vụ quản trị xác định trước |
-| Quyền | Quyền nghiệp vụ theo công việc | Quyền quản trị theo tài nguyên và nhiệm vụ |
-| Trạng thái đặc quyền | Không có quyền quản trị thường trực | Ưu tiên kích hoạt quyền có thời hạn khi cần |
-| Hoạt động thường ngày | Email, tài liệu, cộng tác | Không dùng cho các hoạt động này |
-| Điều kiện đăng nhập | Theo chính sách chung của tổ chức | Chính sách chặt hơn, phù hợp độ nhạy của tài nguyên |
-| Phiên và token | Dành cho ứng dụng thông thường | Phiên riêng, thời hạn phù hợp, kiểm soát việc lưu token |
-| Kiểm toán | Ghi nhận hoạt động sử dụng | Gắn với tác vụ, lần kích hoạt quyền và thay đổi thực tế |
+| Component | User account | Admin account |
+|---|---|---|
+| Purpose | Regular work | Predefined administrative tasks |
+| Permissions | Business permissions per job | Administrative permissions per resource and task |
+| Privilege state | No standing administrative permissions | Prefer time-limited permission activation when needed |
+| Daily activities | Email, documents, collaboration | Not used for these activities |
+| Sign-in conditions | Per general organizational policy | Stricter policies matching resource sensitivity |
+| Sessions and tokens | For ordinary applications | Separate sessions, appropriate lifetimes, token-storage controls |
+| Auditing | Records regular usage activity | Tied to tasks, permission activations, and actual changes |
 
-Nếu cả hai tài khoản dùng chung mật khẩu, cùng giữ vai trò quản trị thường trực và đăng nhập lẫn lộn trên cùng một môi trường không đáng tin cậy, giá trị bảo vệ sẽ giảm đáng kể.
+If both accounts share passwords, retain standing administrative roles, and log in indiscriminately within the same untrusted environment, protective value drops sharply.
 
-Sự phân tách cần đi xuyên suốt luồng IAM: cấp phát danh tính, xác thực, cấp quyền, quản lý phiên, thu hồi quyền và kiểm toán. Tên có hậu tố `-admin` chỉ giúp nhận diện; nó không tự tạo ra chính sách bảo mật.
+Separation must run across the entire IAM flow: identity provisioning, authentication, authorization, session management, permission revocation, and auditing. A `-admin` suffix aids identification; it does not enforce a security policy by itself.
 
-## 3. Giảm phạm vi ảnh hưởng khi tài khoản bị chiếm đoạt
+## 3. Reducing Blast Radius When an Account Is Compromised
 
-### 3.1. Khi chỉ có một tài khoản
+### 3.1. With Only One Account
 
-Giả sử tài khoản `lan` có quyền đọc email và quản trị môi trường production. Khi kẻ tấn công chiếm được phiên phù hợp, chúng có thể tìm cách sử dụng các quyền đang có để thay đổi cấu hình, tạo danh tính mới hoặc cấp thêm quyền.
+Suppose account `lan` holds permissions to read email and administer production. When an attacker hijacks a suitable session, they can attempt to use existing permissions to alter configurations, create new identities, or grant more permissions.
 
-Trong mô hình này, công việc ít nhạy cảm và quyền rất nhạy cảm cùng nằm trên một danh tính. Sai sót trong tác vụ thông thường có thể dẫn đến hậu quả vượt xa phạm vi tác vụ đó.
+In this model, low-sensitivity work and highly sensitive permissions sit on one identity. Mistakes during ordinary tasks can lead to consequences far beyond the scope of those tasks.
 
-### 3.2. Khi có tài khoản quản trị riêng
+### 3.2. With a Separate Administrative Account
 
-Nếu `lan` không có quyền quản trị, việc chiếm tài khoản này không tự động mang lại quyền của `lan-admin`. Kẻ tấn công phải vượt qua thêm những ranh giới như thông tin xác thực riêng, điều kiện thiết bị, bước xác thực bổ sung hoặc quy trình kích hoạt quyền.
+If `lan` holds no administrative permissions, compromising this account does not automatically yield `lan-admin`'s permissions. Attackers must cross additional boundaries such as separate credentials, device conditions, step-up authentication, or permission-activation workflows.
 
-Tuy nhiên, tách tài khoản không bảo đảm rằng sự cố ở tài khoản user không bao giờ ảnh hưởng tài khoản admin. Ranh giới có thể bị phá vỡ nếu:
+However, separating accounts does not guarantee an incident on the user account can never affect the admin account. Boundaries can break if:
 
-- Phiên admin được mở trên thiết bị đã bị kiểm soát.
-- Tài khoản user được phép tự đặt lại thông tin xác thực cho tài khoản admin.
-- Mật khẩu, mã khôi phục hoặc khóa của admin nằm trong nơi mà tài khoản user có thể đọc.
-- Cơ chế liên kết hoặc chuyển đổi tài khoản cấp đặc quyền mà không đánh giá lại điều kiện truy cập.
-- Token quản trị được sao chép vào công cụ dùng hằng ngày.
+- Admin sessions are opened on an already-compromised device.
+- The user account is allowed to self-reset credentials for the admin account.
+- Admin passwords, recovery codes, or keys reside somewhere the user account can read.
+- Account-linking or account-switching mechanisms grant privileges without re-evaluating access conditions.
+- Administrative tokens are copied into daily-use tools.
 
-Vì vậy, phải bảo vệ cả đường đăng nhập, đường khôi phục tài khoản và môi trường thực hiện quản trị.
+Therefore, protect login paths, account recovery paths, and the environment where administration is performed.
 
-## 4. Thiết kế tài khoản theo người, nhiệm vụ và phạm vi
+## 4. Designing Accounts Around People, Tasks, and Scope
 
-### 4.1. Mỗi tài khoản quản trị phải có chủ thể chịu trách nhiệm
+### 4.1. Every Admin Account Must Have an Accountable Subject
 
-Tài khoản quản trị cá nhân cần liên kết được với người sở hữu. Một bản ghi quản lý có thể thể hiện:
-
-```text
-Người sở hữu: employee-1042
-Tài khoản thường: lan
-Tài khoản quản trị: lan-admin
-Phạm vi được xét cấp: hệ thống ứng dụng A
-Vai trò đủ điều kiện kích hoạt: application-operator
-Người phê duyệt: chủ sở hữu hệ thống A
-Ngày rà soát tiếp theo: theo chu kỳ quản trị quyền của tổ chức
-```
-
-Đây là ví dụ dữ liệu quản lý, không phải định dạng bắt buộc của một sản phẩm IAM.
-
-Không nên thay tài khoản quản trị cá nhân bằng một tài khoản dùng chung mà mọi người đều biết mật khẩu. Tài khoản dùng chung làm khó việc xác định ai thực hiện thay đổi, ai đã tiết lộ thông tin xác thực và phải thu hồi quyền của ai khi một người rời nhóm.
-
-Nếu một hệ thống cũ buộc phải dùng tài khoản đích dùng chung, cần cơ chế trung gian phù hợp để gắn từng phiên sử dụng với người thực hiện, kiểm soát cấp phát thông tin xác thực và lưu bằng chứng. Hạn chế của tài khoản đích vẫn phải được ghi nhận.
-
-### 4.2. Không mặc định tài khoản admin là toàn quyền
-
-Tách tài khoản chỉ là một phần của nguyên tắc ít quyền nhất. Một người vận hành ứng dụng không đương nhiên cần quản trị danh tính, sửa chính sách bảo mật hoặc quản trị mọi hệ thống khác.
-
-Có thể phân chia quyền theo các chiều:
-
-- **Tài nguyên:** chỉ ứng dụng A hoặc một nhóm máy chủ được giao.
-- **Môi trường:** development, staging và production.
-- **Hành động:** xem cấu hình, khởi động lại dịch vụ, cập nhật cấu hình hoặc quản lý quyền.
-- **Thời gian:** chỉ trong khoảng thực hiện nhiệm vụ.
-- **Điều kiện:** thiết bị quản trị đáp ứng chính sách, phiên xác thực phù hợp, yêu cầu thay đổi hợp lệ.
-
-RBAC giúp gom các quyền thành vai trò công việc. Chính sách dựa trên thuộc tính hoặc điều kiện có thể giới hạn thêm ngữ cảnh sử dụng. Không nên dùng một vai trò `admin` quá rộng để thay cho việc xác định nhu cầu thực tế.
-
-### 4.3. Có thể cần nhiều ranh giới quản trị
-
-Một tài khoản quản trị duy nhất cho mọi hệ thống vẫn có thể tạo phạm vi ảnh hưởng quá lớn. Quản trị nền tảng danh tính, quản trị máy chủ và quản trị ứng dụng có thể cần các tài khoản hoặc ranh giới phiên riêng, tùy mức độ tin cậy và mức độ ảnh hưởng.
-
-Ví dụ, tài khoản có quyền thay đổi hệ thống xác thực trung tâm không nên được dùng để đăng nhập vào một máy thử nghiệm có độ tin cậy thấp. Nếu thông tin xác thực đặc quyền cao bị lộ tại đó, sự phân tách giữa các tầng có thể mất tác dụng.
-
-Không cần tạo nhiều tài khoản một cách máy móc. Mỗi ranh giới phải có lý do rõ ràng, người sở hữu, quy trình sử dụng và khả năng quản lý vòng đời.
-
-## 5. Một phiên quản trị nên diễn ra như thế nào?
-
-Một quy trình mẫu cho tác vụ thay đổi cấu hình production:
-
-1. Lan dùng tài khoản user để tiếp nhận yêu cầu và xác định nhiệm vụ.
-2. Yêu cầu thay đổi ghi rõ hệ thống, hành động, thời gian và cách khôi phục nếu thay đổi không đạt kết quả.
-3. Lan mở môi trường quản trị được tổ chức cho phép và đăng nhập bằng tài khoản quản trị.
-4. Hệ thống kiểm tra trạng thái tài khoản, phương thức xác thực, điều kiện thiết bị và các điều kiện cấp quyền.
-5. Vai trò cần thiết được kích hoạt trong khoảng thời gian đã xác định, có phê duyệt nếu chính sách yêu cầu.
-6. Lan thực hiện đúng tác vụ, kiểm tra kết quả và ghi nhận bằng chứng.
-7. Khi công việc kết thúc, quyền tạm thời bị thu hồi và phiên quản trị được kết thúc theo khả năng của hệ thống.
-
-Luồng khái quát:
+Personal administrative accounts must link to an owner. A governance record might show:
 
 ```text
-Tài khoản user tiếp nhận công việc
-                |
-                v
-Yêu cầu tác vụ và xác định phạm vi
-                |
-                v
-Tài khoản admin đăng nhập trong môi trường quản trị
-                |
-                v
-Đánh giá điều kiện + kích hoạt quyền có thời hạn
-                |
-                v
-Thực hiện tác vụ + ghi nhật ký
-                |
-                v
-Thu hồi quyền + kết thúc phiên + đóng yêu cầu
+Owner: employee-1042
+Regular account: lan
+Admin account: lan-admin
+Eligible scope: application system A
+Eligible roles: application-operator
+Approver: owner of system A
+Next review date: per organization's permission governance cycle
 ```
 
-Tách tài khoản không có nghĩa là một yêu cầu hợp lệ sẽ tự động được thực hiện. Người dùng vẫn cần được xác thực và được ủy quyền cho đúng hành động trên đúng tài nguyên ở thời điểm thực hiện.
+This is an example of governance data, not a mandatory format for an IAM product.
 
-SSO có thể giúp giảm số lần nhập thông tin xác thực, nhưng việc chuyển sang ngữ cảnh quản trị phải tuân thủ chính sách dành cho tài khoản quản trị. Không mặc định rằng phiên user hiện có đã đáp ứng mọi điều kiện của phiên admin.
+Do not replace personal administrative accounts with a shared account whose password everyone knows. Shared accounts make it hard to tell who made changes, who leaked credentials, and whose access to revoke when someone leaves the team.
 
-## 6. Tách phiên làm việc và thông tin xác thực
+If a legacy system forces a shared target account, use appropriate intermediary mechanisms to tie each session to the actor, control credential issuance, and preserve evidence. Limitations of the target account still must be documented.
 
-### 6.1. Bảo vệ phương thức xác thực và khôi phục
+### 4.2. Do Not Assume Admin Accounts Hold Full Permissions
 
-Không dùng chung mật khẩu giữa tài khoản thường và tài khoản quản trị. Tài khoản quản trị cần phương thức xác thực mạnh phù hợp với rủi ro; ưu tiên phương thức có khả năng chống lừa đảo khi hạ tầng hỗ trợ.
+Account separation is only part of least privilege. Someone operating an application does not automatically need to administer identities, edit security policies, or administer every other system.
 
-Cần đánh giá toàn bộ chuỗi khôi phục. Ví dụ, nếu chỉ cần đọc hộp thư của tài khoản user là có thể đặt lại mật khẩu admin mà không có kiểm soát bổ sung, hộp thư đó trở thành đường gián tiếp để chiếm đặc quyền.
+Permissions can be partitioned along these dimensions:
 
-Không phải mọi tổ chức đều phải cấp hai thiết bị xác thực vật lý khác nhau cho một người. Điều cần xác định là một sự cố đơn lẻ có thể làm mất những phương thức nào, tài khoản nào sẽ bị ảnh hưởng và quy trình khôi phục được kiểm soát ra sao.
+- **Resources:** only application A or an assigned server group.
+- **Environments:** development, staging, and production.
+- **Actions:** viewing configs, restarting services, updating configs, or managing permissions.
+- **Time:** only during the window for performing the task.
+- **Conditions:** policy-compliant admin device, suitable authenticated session, valid change request.
 
-### 6.2. Tách môi trường sử dụng theo mức rủi ro
+RBAC helps group permissions into job roles. Attribute-based or conditional policies can further constrain usage context. Do not use one overly broad `admin` role as a substitute for identifying actual needs.
 
-Tài khoản admin không nên được dùng để đọc email, duyệt web thông thường, tải phần mềm tùy ý hoặc tham gia công cụ cộng tác không phục vụ tác vụ quản trị.
+### 4.3. Multiple Administrative Boundaries May Be Needed
 
-Các biện pháp có thể gồm môi trường quản trị chuyên dụng, máy trạm quản trị được kiểm soát, máy trung gian hoặc công cụ quản lý phiên đặc quyền. Thiết kế cụ thể phụ thuộc vào tài nguyên và mô hình vận hành.
+A single admin account across all systems can still create an overly wide blast radius. Identity platform administration, server administration, and application administration may need separate accounts or session boundaries depending on trust and impact levels.
 
-Một hồ sơ trình duyệt riêng có thể giảm nhầm lẫn cookie và tài khoản, nhưng không tạo mức cách ly tương đương một thiết bị hay môi trường quản trị được bảo vệ riêng. Phần mềm độc hại trên thiết bị có thể ảnh hưởng nhiều hồ sơ hoặc phiên.
+For instance, an account permitted to alter the central authentication system should not be used to sign into a low-trust test host. If high-privilege credentials are exposed there, separation across tiers loses effectiveness.
 
-### 6.3. Quản lý token, khóa và phiên lệnh
+Avoid creating many accounts mechanically. Every boundary needs a clear reason, owner, usage workflow, and lifecycle management capability.
 
-Tài khoản đã tách nhưng token quản trị vẫn tồn tại lâu dài trong terminal hoặc công cụ phát triển thì đặc quyền vẫn có thể bị sử dụng ngoài ý muốn.
+## 5. How Should an Administrative Session Proceed?
 
-Cần xem xét:
+A sample workflow for a production configuration-change task:
 
-- Token đang đại diện cho tài khoản và vai trò nào.
-- Token có quyền trên môi trường nào, còn hiệu lực bao lâu.
-- Công cụ có lưu thông tin xác thực hoặc tự gia hạn phiên không.
-- Quy trình kết thúc công việc có xóa thông tin xác thực tạm hoặc kết thúc phiên theo thiết kế không.
-- Những phiên hoặc token nào có thể bị vô hiệu hóa khi có sự cố.
+1. Lan uses the user account to receive the request and define the task.
+2. The change request specifies system, action, duration, and rollback plan if results fall short.
+3. Lan opens an organization-approved administrative environment and signs in with the admin account.
+4. The system verifies account status, authentication factor, device conditions, and authorization conditions.
+5. The needed role is activated for the defined duration, with approval if policy requires.
+6. Lan performs only the task, checks results, and records evidence.
+7. When work ends, temporary permissions are revoked and the admin session terminates per system capability.
 
-Việc gỡ vai trò hoặc khóa tài khoản không luôn làm mọi token đã phát hành mất hiệu lực ngay lập tức. Cần hiểu cơ chế của từng hệ thống và kết hợp thời hạn token, thu hồi phiên, đánh giá quyền tại tài nguyên cùng các kiểm soát có sẵn.
+High-level flow:
 
-## 7. Ví dụ phân quyền cho nhóm vận hành ứng dụng
+```text
+User account receives work
+                |
+                v
+Request task and define scope
+                |
+                v
+Admin account signs in within admin environment
+                |
+                v
+Evaluate conditions + activate time-limited permissions
+                |
+                v
+Execute task + record logs
+                |
+                v
+Revoke permissions + end session + close request
+```
 
-Nhóm vận hành có nhiệm vụ theo dõi và khởi động lại ứng dụng A ở production. Họ không có nhiệm vụ tạo tài khoản mới hoặc sửa chính sách IAM.
+Account separation does not mean a valid request executes automatically. The user still must authenticate and be authorized for the right action on the right resource at execution time.
 
-Một thiết kế minh họa:
+SSO can reduce repeated credential prompts, yet switching into an administrative context must satisfy policies dedicated to admin accounts. Never assume an existing user session satisfies all conditions of an admin session.
 
-| Tài khoản/ngữ cảnh | Quyền được cấp | Điều kiện và giới hạn |
-| --- | --- | --- |
-| `lan` | Đọc tài liệu, tạo yêu cầu vận hành | Không có quyền thay đổi production |
-| `lan-admin` trước kích hoạt | Đăng nhập cổng quản trị, gửi yêu cầu kích hoạt vai trò | Chưa có quyền vận hành production tương ứng |
-| `lan-admin` khi kích hoạt `application-operator` | Xem trạng thái và khởi động lại ứng dụng A | Có thời hạn, đúng tài nguyên và yêu cầu hợp lệ |
-| `lan-admin` sau kết thúc | Trở về trạng thái không có quyền tạm thời | Kiểm tra việc thu hồi và xử lý phiên còn tồn tại |
+## 6. Separating Sessions and Authentication Credentials
 
-Mã giả sau thể hiện ý tưởng đánh giá quyền, không phải cấu hình triển khai:
+### 6.1. Protect Authentication Factors and Recovery
+
+Never share passwords between regular and administrative accounts. Admin accounts need strong authentication commensurate with risk; prefer phishing-resistant methods where infrastructure supports them.
+
+Evaluate the entire recovery chain. For example, if reading the user account's mailbox allows resetting the admin password without extra controls, that mailbox becomes an indirect path to hijack privileges.
+
+Not every organization must issue two distinct physical hardware authenticators to one person. What must be determined is which factors a single incident can compromise, which accounts would be affected, and how recovery workflows are controlled.
+
+### 6.2. Separate Usage Environments by Risk Level
+
+Admin accounts should not be used to read email, browse the regular web, download arbitrary software, or join collaboration tools unrelated to administrative tasks.
+
+Measures can include dedicated administrative environments, controlled administrative workstations, jump hosts, or privileged session-management tools. Specific designs depend on resources and operational models.
+
+A separate browser profile reduces cookie and account mix-ups, yet does not provide isolation equivalent to a dedicated protected device or administrative environment. Malware on the host can affect multiple profiles or sessions.
+
+### 6.3. Manage Tokens, Keys, and Command Sessions
+
+Accounts separated while administrative tokens linger long-term in terminals or developer tools still leave privileges exposed to unintended use.
+
+Examine:
+
+- Which account and role the token represents.
+- On which environments the token holds permissions, and for how long it remains valid.
+- Whether tools cache credentials or auto-refresh sessions.
+- Whether task-completion workflows clear temporary credentials or end sessions as designed.
+- Which sessions or tokens can be invalidated during an incident.
+
+Removing a role or locking an account does not always invalidate all issued tokens immediately. Understand each system's mechanisms and combine token lifetimes, session revocation, permission checks at resources, and available controls.
+
+## 7. Permission Separation Example for Application Operations Team
+
+The operations team handles monitoring and restarting application A in production. They have no duties creating new accounts or editing IAM policies.
+
+An illustrative design:
+
+| Account/context | Granted permissions | Conditions and limits |
+|---|---|---|
+| `lan` | Read docs, create operational requests | No production modification rights |
+| `lan-admin` before activation | Sign into admin portal, submit role activation requests | Does not yet hold production operations permissions |
+| `lan-admin` with `application-operator` active | View status and restart application A | Time-limited, exact resource, and valid request |
+| `lan-admin` after completion | Returns to state without temporary permissions | Verify revocation and handling of remaining sessions |
+
+The pseudocode below illustrates authorization evaluation ideas, not deployment configuration:
 
 ```text
 allow(request):
@@ -199,95 +199,95 @@ otherwise:
     return false
 ```
 
-Hậu tố của tên đăng nhập không xuất hiện trong quyết định cấp quyền. Hệ thống phải dựa vào dữ liệu danh tính và chính sách đáng tin cậy. Trường `account.type` trong ví dụ cũng phải do hệ thống quản lý, không lấy từ giá trị mà người gọi tự khai báo.
+The username suffix does not appear in the authorization decision. The system must rely on trustworthy identity data and policies. The `account.type` field in the example must also be system-managed rather than taken from a caller-declared value.
 
-Nếu Lan cần thay đổi chính sách IAM, vai trò vận hành ứng dụng không đáp ứng yêu cầu đó. Cần một quy trình và quyền riêng thay vì mở rộng vai trò hiện có cho tiện.
+If Lan needs to modify IAM policies, the application-operator role does not satisfy that requirement. A separate workflow and permission are needed rather than expanding the existing role for convenience.
 
-## 8. Tách tài khoản không thay thế phân tách nhiệm vụ
+## 8. Account Separation Does Not Replace Separation of Duties
 
-**Tách tài khoản** tập trung vào việc một người sử dụng các ngữ cảnh quyền khác nhau. **Phân tách nhiệm vụ** tập trung vào việc phân bổ những trách nhiệm không nên do cùng một người tự hoàn tất.
+**Account separation** focuses on one person using distinct privilege contexts. **Separation of duties** focuses on distributing responsibilities that should not be completed solely by the same person.
 
-Ví dụ:
+For example:
 
-- Lan dùng `lan` để tạo yêu cầu và `lan-admin` để thực hiện thay đổi: đây là tách tài khoản.
-- Minh xét duyệt yêu cầu của Lan trước khi Lan kích hoạt quyền: đây là một dạng phân tách nhiệm vụ.
+- Lan uses `lan` to create a request and `lan-admin` to apply the change: this is account separation.
+- Minh reviews and approves Lan's request before Lan activates permissions: this is a form of separation of duties.
 
-Nếu Lan dùng hai tài khoản của chính mình để vừa yêu cầu vừa tự phê duyệt, việc có hai tài khoản không tạo ra sự phê duyệt độc lập. Hệ thống cần liên kết các tài khoản với cùng người sở hữu để đánh giá các ràng buộc này.
+If Lan uses two of their own accounts to both request and self-approve, having two accounts creates no independent approval. Systems must link accounts to the same owner to evaluate such constraints.
 
-Điều tương tự áp dụng cho rà soát quyền: người sở hữu tài khoản admin không nên được coi là người rà soát độc lập chỉ vì họ dùng tài khoản user để xác nhận quyền của mình.
+The same applies to permission reviews: an admin account owner should not be considered an independent reviewer merely by using their user account to certify their own permissions.
 
-## 9. Quản lý vòng đời cả hai tài khoản
+## 9. Managing the Lifecycle of Both Accounts
 
-### 9.1. Khi cấp phát
+### 9.1. Provisioning
 
-Tài khoản quản trị cần có lý do nghiệp vụ, chủ sở hữu, phạm vi quyền và cơ chế rà soát. Không tự động cấp tài khoản admin cho mọi nhân viên kỹ thuật chỉ vì họ thuộc một phòng ban rộng.
+Administrative accounts need business justification, owner, permission scope, and review mechanisms. Do not automatically provision admin accounts to every technical employee solely for belonging to a broad department.
 
-Quy trình cấp phát phải liên kết tài khoản user và tài khoản admin với cùng một định danh nhân sự hoặc chủ thể quản lý ổn định. Mối liên kết này phục vụ kiểm toán, chống tự phê duyệt và thu hồi đầy đủ khi có thay đổi nhân sự.
+Provisioning workflows must link user and admin accounts to the same stable HR identifier or managed subject. This link supports auditing, anti-self-approval, and comprehensive revocation upon personnel changes.
 
-### 9.2. Khi chuyển vị trí hoặc đổi nhiệm vụ
+### 9.2. Role Transfer or Duty Changes
 
-Quyền quản trị cũ cần được rà soát và thu hồi theo nhiệm vụ mới. Giữ lại tài khoản chỉ vì có thể cần trong tương lai dễ dẫn đến tích lũy đặc quyền.
+Old administrative permissions must be reviewed and revoked per new duties. Retaining accounts merely because they might be useful later easily causes privilege accumulation.
 
-Cần kiểm tra cả quyền trực tiếp, nhóm, vai trò đủ điều kiện kích hoạt, quyền trên hệ thống đích và thông tin xác thực còn tồn tại. Việc xóa một nhóm ở hệ thống danh tính trung tâm chưa chắc xử lý hết các tài khoản cục bộ đã tạo trước đó.
+Check direct permissions, groups, eligible roles, permissions on target systems, and remaining credentials. Removing a group in the central identity system does not guarantee previously created local accounts are handled.
 
-### 9.3. Khi nghỉ việc hoặc xảy ra sự cố
+### 9.3. Offboarding or Incidents
 
-Không chỉ khóa tài khoản user rồi giả định tài khoản admin cũng đã bị khóa. Quy trình phải xử lý mọi tài khoản liên quan, quyền đủ điều kiện, phiên, phương thức xác thực, khóa cá nhân và thông tin khôi phục trong phạm vi quản lý.
+Never lock only the user account and assume the admin account is also locked. Workflows must handle all linked accounts, eligible rights, sessions, authentication factors, personal keys, and recovery info within management scope.
 
-Nếu nghi ngờ thiết bị user bị chiếm quyền, cần đánh giá liệu phiên admin từng hoạt động trên thiết bị đó có bị ảnh hưởng không. Kết quả điều tra sẽ quyết định phạm vi thu hồi phiên, thay thông tin xác thực và kiểm tra các thay đổi đặc quyền.
+If a user device is suspected compromised, assess whether admin sessions that ever ran on that device were impacted. Investigation findings dictate scope of session revocation, credential replacement, and checking privileged changes.
 
-### 9.4. Với tài khoản khẩn cấp và workload
+### 9.4. Emergency Accounts and Workloads
 
-Tài khoản khẩn cấp phục vụ tình huống cơ chế quản trị thông thường không hoạt động cần được quản lý riêng, giám sát chặt và kiểm tra định kỳ. Không dùng tài khoản khẩn cấp làm tài khoản admin hằng ngày để bỏ qua quy trình.
+Emergency accounts serving situations where normal administrative mechanisms fail must be managed separately, tightly monitored, and periodically tested. Never use emergency accounts as daily admin accounts to skip workflows.
 
-Ứng dụng, tác vụ tự động và pipeline nên sử dụng danh tính workload hoặc cơ chế dành cho tự động hóa phù hợp. Không đưa mật khẩu hay token của tài khoản admin cá nhân vào script chạy định kỳ. Cách làm đó gắn quyền của hệ thống tự động với vòng đời một người và làm khó việc truy vết ai thực hiện tác vụ.
+Applications, automated jobs, and pipelines should use workload identities or mechanisms suited to automation. Never embed personal admin account passwords or tokens into scheduled scripts. Doing so ties automated system permissions to one person's lifecycle and obscures who executes tasks.
 
-## 10. Kiểm toán: từ con người đến hành động thực tế
+## 10. Auditing: From Human to Actual Action
 
-Nhật ký hữu ích cần cho phép liên kết được:
+Useful logs should allow linking:
 
 ```text
-Người sở hữu
-    -> Tài khoản admin
-    -> Sự kiện xác thực / phiên
-    -> Lần kích hoạt quyền
-    -> Yêu cầu công việc
-    -> Hành động trên tài nguyên
-    -> Kết quả và thời điểm kết thúc
+Owner
+    -> Admin account
+    -> Authentication / session event
+    -> Permission activation
+    -> Work request
+    -> Action on resource
+    -> Outcome and end time
 ```
 
-Chỉ ghi “admin đã đăng nhập” là chưa đủ để giải thích ai đã đổi chính sách hoặc vì sao một dịch vụ bị khởi động lại. Ngược lại, chỉ có yêu cầu thay đổi đã được duyệt cũng chưa chứng minh thay đổi thực tế đúng phạm vi.
+Logging only "admin signed in" cannot explain who changed policies or why a service restarted. Conversely, an approved change request alone does not prove actual changes stayed within scope.
 
-Những trường dữ liệu thường hữu ích gồm định danh chủ thể ổn định, tài khoản thực hiện, tài nguyên đích, hành động, thời gian, vai trò đang hoạt động, kết quả và mã tương quan. Không đưa mật khẩu, mã xác thực hay token vào nhật ký.
+Typically useful data fields include stable principal ID, executing account, target resource, action, timestamp, active role, outcome, and correlation ID. Never place passwords, verification codes, or tokens in logs.
 
-Các dấu hiệu cần xem xét có thể gồm tài khoản admin xuất hiện trong ứng dụng email, đăng nhập từ thiết bị không dành cho quản trị, sử dụng sau khi nhiệm vụ kết thúc, kích hoạt quyền bất thường hoặc thay đổi đường khôi phục tài khoản. Ý nghĩa của từng dấu hiệu cần được đánh giá trong bối cảnh vận hành cụ thể.
+Indicators to inspect can include admin accounts appearing in email apps, logins from non-admin devices, usage after tasks finish, unusual permission activations, or changes to account recovery paths. Meaning of each signal must be judged in concrete operational context.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
-| --- | --- | --- |
-| Tạo tên `-admin` nhưng giữ cùng quyền và mật khẩu | Ranh giới chủ yếu tồn tại trên tên gọi | Tách thông tin xác thực, vai trò và điều kiện sử dụng |
-| Dùng tài khoản admin để đọc email | Đưa đặc quyền vào hoạt động tiếp xúc nhiều nội dung bên ngoài | Dùng tài khoản user cho hoạt động thường ngày |
-| Cho user tự đặt lại admin qua một đường khôi phục yếu | Tạo đường vòng để chiếm đặc quyền | Đánh giá đường khôi phục như một phần của kiểm soát admin |
-| Cho mọi admin quyền quản trị toàn hệ thống | Một tài khoản bị lạm dụng gây ảnh hưởng rộng | Giới hạn quyền theo nhiệm vụ, tài nguyên và thời gian |
-| Dùng tài khoản quản trị chung không truy vết | Khó gắn thay đổi với người thực hiện | Ưu tiên tài khoản cá nhân; quản lý phiên trung gian khi có hạn chế hệ thống cũ |
-| Đăng nhập đặc quyền cao vào môi trường ít tin cậy | Có thể lộ thông tin xác thực có giá trị cao | Thiết kế ranh giới quản trị theo mức độ tin cậy |
-| Thu hồi vai trò nhưng bỏ qua phiên và token | Quyền có thể còn sử dụng được trong một khoảng thời gian | Kiểm tra cơ chế hiệu lực, thu hồi và thời hạn của từng hệ thống |
-| Khóa tài khoản thường khi nhân viên nghỉ việc | Tài khoản quản trị liên quan có thể vẫn hoạt động | Thu hồi theo người sở hữu và toàn bộ danh tính liên kết |
+| Mistake | Consequence | Remediation |
+|---|---|---|
+| Creating `-admin` names while keeping same rights and passwords | Boundaries exist largely in name only | Separate credentials, roles, and usage conditions |
+| Using admin accounts to read email | Exposes privileges to high external-content contact | Use user accounts for daily activities |
+| Letting user accounts self-reset admin via weak recovery | Creates a bypass to capture privileges | Evaluate recovery paths as part of admin controls |
+| Granting every admin system-wide administration | One abused account causes broad impact | Scope permissions by task, resource, and duration |
+| Using untraceable shared admin accounts | Hard to attribute changes to actors | Prefer personal accounts; manage brokered sessions when legacy limits apply |
+| Signing high privileges into low-trust environments | Can expose high-value credentials | Design admin boundaries per trust tier |
+| Revoking roles while ignoring sessions and tokens | Permissions remain usable for a period | Inspect validity, revocation, and lifetime mechanics per system |
+| Locking only regular accounts on offboarding | Linked admin accounts may remain active | Revoke by owner and all linked identities |
 
-## 12. Triển khai theo một phạm vi có thể kiểm chứng
+## 12. Deploying in a Verifiable Scope
 
-Bắt đầu với một nhóm quản trị và một nhóm tài nguyên có chủ sở hữu rõ ràng. Kiểm kê ai đang có quyền quản trị, qua tài khoản nào, quyền đến từ đâu và thông tin xác thực được sử dụng ở đâu.
+Start with one administrative group and one resource group with clear owners. Inventory who currently holds administrative permissions, via which accounts, where permissions originate, and where credentials are used.
 
-Sau đó xác định mô hình tài khoản, quyền nền, quyền có thể kích hoạt và môi trường quản trị. Cần chuẩn bị quy trình tác nghiệp đủ rõ để người vận hành thực hiện được công việc hợp lệ, kể cả tình huống khẩn cấp đã xác định.
+Then define the account model, baseline permissions, activatable permissions, and administrative environment. Prepare clear enough operational procedures so operators can complete legitimate work, including defined emergency scenarios.
 
-Trước khi mở rộng, kiểm chứng bằng các tình huống cụ thể:
+Before expanding, verify with concrete scenarios:
 
-- Tài khoản user không thể thực hiện tác vụ quản trị thuộc phạm vi đã tách.
-- Tài khoản admin chỉ có quyền đúng nhiệm vụ, tài nguyên và điều kiện được cấp.
-- Một người không thể dùng hai tài khoản của mình để vượt qua yêu cầu phê duyệt độc lập.
-- Kết thúc thời hạn kích hoạt dẫn đến kết quả thu hồi quyền và xử lý phiên đúng thiết kế.
-- Khi chuyển vị trí hoặc nghỉ việc, mọi tài khoản và quyền liên quan đều được xử lý.
-- Nhật ký cho phép truy từ hành động trên tài nguyên về đúng người và yêu cầu công việc.
+- User accounts cannot perform administrative tasks within the separated scope.
+- Admin accounts hold only permissions matching granted tasks, resources, and conditions.
+- One person cannot use both of their own accounts to bypass independent approval requirements.
+- Ending activation duration yields designed permission revocation and session handling.
+- On role transfer or offboarding, all related accounts and permissions are handled.
+- Logs trace from resource actions back to the exact person and work request.
 
-Thành công của việc tách tài khoản được thể hiện ở các ranh giới này, không nằm ở số lượng tài khoản mới được tạo. Một mô hình tốt giúp người dùng làm việc thông thường với quyền thấp, sử dụng đặc quyền đúng lúc và để lại dấu vết đủ rõ cho vận hành lẫn kiểm toán.
+Success in account separation shows in these boundaries, not in the count of newly created accounts. A good model lets users perform normal work with low privileges, apply privileges at the right moment, and leave clear trails for both operations and auditing.

@@ -1,42 +1,42 @@
-# Action attributes
+# Action Attributes
 
-## 1. Thuộc tính của hành động trong một quyết định ABAC
+## 1. Attributes of an Action in an ABAC Decision
 
-Một người có thể được đọc tài liệu nhưng không được xuất tài liệu ra tệp, chia sẻ ra ngoài hoặc đổi chủ sở hữu. Nếu hệ thống chỉ biết danh tính người gọi và ID tài liệu, nó chưa đủ dữ kiện để phân biệt những yêu cầu này.
+A user may be allowed to read a document, yet not allowed to export the document to a file, share it externally, or transfer ownership. If the system only knows the caller's identity and the document ID, it lacks sufficient facts to distinguish these requests.
 
-Trong ABAC, **action attributes** là những thuộc tính mô tả hành động đang được yêu cầu. Chúng giúp policy trả lời: thao tác cụ thể là gì, tác động thuộc loại nào và những đặc điểm nào của thao tác có liên quan đến quyền truy cập.
+In ABAC, **action attributes** are properties describing the requested operation. They help policies answer: what is the specific operation, what category of impact does it have, and which characteristics of the operation are relevant to access permissions?
 
 ```text
-Subject:  Lan, thành viên project-a trong org-a
-Resource: tài liệu doc-18, thuộc org-a, có phân loại nội bộ
-Action:   document.export, đưa dữ liệu ra một tệp tải xuống
-Context:  phiên hiện tại đáp ứng điều kiện xác thực cần thiết
+Subject:  Lan, member of project-a in org-a
+Resource: document doc-18, belonging to org-a, classified internal
+Action:   document.export, outputting data to a downloadable file
+Context:  current session meets required authentication conditions
 ```
 
-Action không chỉ là một nhãn để ghi log. Nó là đầu vào của quyết định cấp phép và phải khớp hành động mà hệ thống thực sự thực hiện sau khi được cho phép.
+An action is not merely a label for logging. It is an input to the authorization decision and must match the action the system actually executes after authorization is granted.
 
-NIST mô tả ABAC là cách đánh giá thuộc tính liên quan đến chủ thể, đối tượng, thao tác được yêu cầu và điều kiện môi trường theo policy. Thuộc tính hành động là phần mô tả thao tác trong bức tranh đó. [Tham khảo: NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+NIST describes ABAC as evaluating attributes related to subjects, objects, requested operations, and environmental conditions against policies. Action attributes are the part describing the operation in that picture. [Reference: NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-## 2. Phân biệt action với các nhóm dữ kiện khác
+## 2. Distinguishing Action from Other Fact Groups
 
-Giả sử policy xét việc xuất báo cáo:
+Suppose a policy evaluates exporting a report:
 
-| Nhóm dữ kiện | Ví dụ | Ý nghĩa |
+| Fact group | Example | Meaning |
 |---|---|---|
-| Subject | Tài khoản đang hoạt động, được giao nhiệm vụ kiểm toán | Ai đang yêu cầu? |
-| Resource | Báo cáo của org-a, phân loại nội bộ | Dữ liệu hoặc đối tượng nào bị tác động? |
-| Action | `report.export`, có đặc điểm đưa dữ liệu ra tệp | Muốn thực hiện nghiệp vụ gì? |
-| Environment/context | Thời điểm hiện tại, phiên đã xác thực bổ sung | Điều kiện của lần truy cập là gì? |
+| Subject | Active account, assigned auditing task | Who is requesting? |
+| Resource | Report of org-a, internal classification | Which data or object is affected? |
+| Action | `report.export`, characterized by outputting data to a file | What business operation is desired? |
+| Environment/context | Current time, session with step-up authentication | What are the conditions of the access attempt? |
 
-Trạng thái của báo cáo không phải thuộc tính của hành động. Vai trò của người dùng cũng không phải đặc tính của `report.export`. Giữ rõ các nhóm dữ kiện giúp policy dễ đọc và tránh sử dụng nhầm nguồn.
+The state of the report is not an attribute of the action. The user's role is not a property of `report.export` either. Keeping fact groups distinct makes policies easier to read and avoids misusing sources.
 
-Một trường như `requestedFormat=CSV` có thể được đặt trong nhóm dữ liệu thao tác của ứng dụng. Tuy nhiên, vị trí của trường trong JSON không quyết định nó có đáng tin cậy hay không. Mỗi thuộc tính vẫn cần định nghĩa, nguồn và cách kiểm tra riêng.
+A field like `requestedFormat=CSV` might be placed in the application's operation data group. However, a field's location in JSON does not determine whether it is trustworthy. Each attribute still needs its own definition, source, and validation.
 
-## 3. Action ID: định danh chính xác thao tác
+## 3. Action ID: Precisely Identifying the Operation
 
-### 3.1. Đặt tên theo nghiệp vụ
+### 3.1. Business-Oriented Naming
 
-Một ứng dụng tài liệu có thể định nghĩa:
+A document application might define:
 
 ```text
 document.read
@@ -48,63 +48,63 @@ document.transferOwnership
 document.archive
 ```
 
-Tên cần đủ cụ thể để policy phân biệt những thẩm quyền khác nhau. `document.updateContent` không tự cho phép sửa tenant của tài liệu, thay danh sách quyền hoặc chuyển chủ sở hữu.
+Names must be specific enough for policies to distinguish different authorities. `document.updateContent` does not automatically allow editing the document's tenant, changing permission lists, or transferring ownership.
 
-Ngược lại, không cần tạo action riêng cho mọi nút giao diện nếu chúng cùng thực hiện một nghiệp vụ có cùng yêu cầu quyền. Action nên bám vào ý nghĩa và tác động của thao tác, thay vì tên màn hình hoặc chi tiết triển khai có thể đổi thường xuyên.
+Conversely, there is no need to create a separate action for every UI button if they perform the same business operation with the same permission requirements. Actions should follow the operation's meaning and impact rather than screen names or implementation details that change frequently.
 
-### 3.2. Namespace và phiên bản ngữ nghĩa
+### 3.2. Namespace and Semantic Versioning
 
-Nếu nhiều ứng dụng đều có action `approve`, cần phân biệt duyệt đề nghị, duyệt nội dung hay phê duyệt gán quyền. Có thể dùng namespace ứng dụng hoặc một định danh đầy đủ phù hợp với hệ thống.
+If multiple applications have an `approve` action, distinguish approving a request, approving content, or approving a permission assignment. Application namespaces or a fully qualified identifier suited to the system can be used.
 
-Action ID cũng cần ý nghĩa ổn định. Nếu `document.export` ban đầu chỉ xuất một tài liệu nhưng sau đó xuất cả workspace, đó là thay đổi về thẩm quyền thực tế. Cần đánh giá lại policy, hoặc định nghĩa action khác khi ranh giới quyền đã thay đổi.
+Action IDs also need stable semantics. If `document.export` initially exports one document but later exports the entire workspace, that is a change in effective authority. Policies must be re-evaluated, or a different action defined when permission boundaries have changed.
 
-Không nên giữ nguyên một nhãn cũ rồi mở rộng tác động mà không rà soát những principal đang được cấp quyền cho nhãn ấy.
+Do not keep an old label while expanding its impact without reviewing principals already granted that label.
 
-### 3.3. Không tự suy ra quyền giữa các action
+### 3.3. Do Not Infer Permissions Across Actions
 
-Các quan hệ sau không phải quy tắc mặc định:
+The following relationships are not default rules:
 
 ```text
-được đọc      → được xuất dữ liệu
-được cập nhật → được chia sẻ ra ngoài
-được tạo      → được chuyển chủ sở hữu
-được đọc một  → được liệt kê mọi đối tượng
+can read   -> can export data
+can update -> can share externally
+can create -> can transfer ownership
+can read one -> can list all objects
 ```
 
-Nếu ứng dụng muốn một action bao hàm action khác, quan hệ đó phải được thiết kế rõ và kiểm chứng. Việc hai thao tác cùng dùng câu truy vấn đọc không làm chúng có cùng yêu cầu bảo mật.
+If an application wants one action to imply another, that relationship must be explicitly designed and verified. Two operations using the same read query does not give them the same security requirements.
 
-## 4. Metadata có thể mô tả thêm điều gì?
+## 4. What Additional Metadata Can Describe
 
-Ngoài action ID, một catalogue phía server có thể lưu những thuộc tính phục vụ policy:
+Besides the action ID, a server-side catalog can store attributes supporting policies:
 
-| Thuộc tính minh họa | Giá trị ví dụ | Cách sử dụng có thể có |
+| Illustrative attribute | Example value | Possible usage |
 |---|---|---|
-| `action.id` | `document.export` | Chọn policy cho đúng nghiệp vụ |
-| `action.family` | `document` | Giới hạn nhóm nghiệp vụ được policy xử lý |
-| `action.effect` | `READ`, `MUTATE`, `ADMINISTER` | Áp dụng điều kiện chung theo loại tác động |
-| `action.dataEgress` | `true` | Nhận diện thao tác đưa dữ liệu ra ngoài luồng xem thông thường |
-| `action.sensitivity` | `ELEVATED` | Yêu cầu thêm điều kiện nếu policy quy định |
-| `action.catalogVersion` | `actions-v3` | Truy vết định nghĩa metadata đã dùng |
+| `action.id` | `document.export` | Select policy for the right business operation |
+| `action.family` | `document` | Limit the group of operations handled by a policy |
+| `action.effect` | `READ`, `MUTATE`, `ADMINISTER` | Apply common conditions by impact type |
+| `action.dataEgress` | `true` | Identify operations moving data outside normal viewing flows |
+| `action.sensitivity` | `ELEVATED` | Require additional conditions if specified by policy |
+| `action.catalogVersion` | `actions-v3` | Trace the metadata definition used |
 
-Các tên và giá trị trong bảng là schema minh họa của ứng dụng, không phải bộ thuộc tính mà mọi hệ thống ABAC đều phải sử dụng.
+The names and values in the table are an illustrative application schema, not a required set of attributes every ABAC system must use.
 
-### Metadata không thay cho permission
+### Metadata Does Not Replace Permissions
 
-`action.sensitivity=ELEVATED` chỉ mô tả một đặc điểm do ứng dụng định nghĩa. Nó chưa trả lời người gọi có được làm thao tác đó hay không. Policy vẫn cần kiểm tra quyền, phạm vi và đối tượng.
+`action.sensitivity=ELEVATED` only describes a characteristic defined by the application. It does not answer whether the caller may perform that operation. The policy still needs to check permissions, scope, and target object.
 
-Tương tự, `action.effect=READ` không chứng minh hành động ít rủi ro. Xuất toàn bộ dữ liệu có thể không sửa bản ghi nào nhưng vẫn ảnh hưởng lớn đến tính bí mật. Vì thế, nhiều đặc điểm có thể cùng tồn tại: một action vừa đọc dữ liệu vừa có `dataEgress=true`.
+Similarly, `action.effect=READ` does not prove an action is low risk. Exporting all data may modify no records yet still heavily affect confidentiality. Thus, multiple characteristics can coexist: an action can both read data and have `dataEgress=true`.
 
-### Tránh biến kết quả chính sách thành dữ kiện tự khẳng định
+### Avoid Turning Policy Outcomes into Self-Asserted Facts
 
-Một trường `isAuthorized=true` do request gửi lên không phải thuộc tính hữu ích để quyết định chính request ấy có được phép hay không. Nếu một thành phần đã quyết định quyền thay cho thành phần khác, cần hợp đồng ủy quyền và cơ chế bảo vệ quyết định đó, không chỉ một cờ boolean trong payload.
+An `isAuthorized=true` field sent by a request is not a useful attribute for deciding whether that very request is allowed. If one component decides permissions on behalf of another, a delegation contract and mechanism to protect that decision are needed, not just a boolean flag in the payload.
 
-Các điều kiện như có cần xác thực bổ sung hay phê duyệt hai người thường nên được quyết định trong policy từ những dữ kiện có thẩm quyền. Không để client tự khai thao tác của mình là “không nhạy cảm” để bỏ qua điều kiện.
+Conditions such as whether step-up authentication or two-person approval is needed should generally be decided in policies from authoritative facts. Do not let the client self-declare its operation as "non-sensitive" to bypass conditions.
 
-## 5. Lấy action attributes từ nguồn đáng tin cậy
+## 5. Obtaining Action Attributes from Trustworthy Sources
 
-### 5.1. Action do nhánh nghiệp vụ phía server xác định
+### 5.1. Action Determined by Server-Side Business Branch
 
-Giả sử server cung cấp endpoint chia sẻ tài liệu ra ngoài. Hành động cần kiểm tra phải là `document.shareExternal`, bất kể body có khai một action khác hay không.
+Suppose the server provides an endpoint to share a document externally. The action to check must be `document.shareExternal`, regardless of whether the body declares another action.
 
 ```http
 POST /documents/doc-18/share-external
@@ -117,36 +117,36 @@ Content-Type: application/json
 }
 ```
 
-Nếu service lấy `action` và `sensitivity` từ body để xin phép rồi vẫn thực hiện chia sẻ, người gọi đã có thể hạ nhãn của thao tác. Catalogue server và nhánh xử lý thực tế phải xác lập metadata dùng cho quyết định.
+If the service reads `action` and `sensitivity` from the body to ask permission yet still executes sharing, the caller could downgrade the operation's label. The server catalog and actual execution branch must establish the metadata used for the decision.
 
-Client có thể lựa chọn một nghiệp vụ thông qua route hoặc một command hợp lệ. Điều đó không đồng nghĩa client được tự định nghĩa các đặc điểm bảo mật của nghiệp vụ được chọn.
+The client may select a business operation via a route or valid command. That does not mean the client gets to define the security properties of the chosen operation.
 
-### 5.2. HTTP method chỉ là dữ kiện giao thức
+### 5.2. HTTP Methods Are Only Protocol Facts
 
-| Request minh họa | Action nghiệp vụ có thể cần kiểm tra |
+| Illustrative request | Business action that may need checking |
 |---|---|
 | `GET /documents/doc-18` | `document.read` |
 | `POST /documents/doc-18/export` | `document.export` |
 | `POST /documents/doc-18/transfer-owner` | `document.transferOwnership` |
-| `PATCH /documents/doc-18` | Action tương ứng các thay đổi thực sự được chấp nhận |
+| `PATCH /documents/doc-18` | Action(s) corresponding to changes actually accepted |
 
-Một `POST` có thể chỉ khởi tạo tác vụ xuất; một `GET` có thể trả dữ liệu rất nhạy cảm. Không dùng công thức “GET luôn cho phép, POST luôn là write” thay cho việc xác định action nghiệp vụ.
+A `POST` might just initiate an export task; a `GET` might return highly sensitive data. Do not use a formula like "GET is always allowed, POST is always write" instead of identifying the business action.
 
-Tính idempotent cũng không phải bằng chứng người gọi có quyền. Thao tác lặp lại không đổi kết quả vẫn có thể gây xóa dữ liệu hoặc tiết lộ thông tin trái phép.
+Idempotency is also not proof that the caller has permission. Repeated operations that do not alter results can still delete data or leak confidential information unauthorizedly.
 
-### 5.3. Catalogue là dữ liệu điều khiển quyền
+### 5.3. The Catalog Is Permission-Controlling Data
 
-Nếu metadata `dataEgress` hoặc `sensitivity` làm thay đổi policy, quyền sửa catalogue phải được bảo vệ. Thay một action từ `ELEVATED` sang `NORMAL` có thể mở đường truy cập mới dù không sửa role hoặc permission nào.
+If `dataEgress` or `sensitivity` metadata alters policies, permissions to edit the catalog must be protected. Changing an action from `ELEVATED` to `NORMAL` can open a new access path without modifying any role or permission.
 
-Nên có khả năng truy vết thay đổi catalogue, kiểm tra cấu hình thiếu và xác nhận phiên bản mà điểm thực thi cùng bộ đánh giá policy đang sử dụng.
+It should be possible to trace catalog changes, detect missing configurations, and confirm the version used by both enforcement points and policy evaluators.
 
-## 6. Thuộc tính tĩnh và tham số động của thao tác
+## 6. Static Attributes and Dynamic Parameters of an Operation
 
-### 6.1. Dữ kiện tĩnh theo loại action
+### 6.1. Static Facts by Action Type
 
-Những đặc điểm như “chia sẻ ra ngoài” hoặc “chuyển chủ sở hữu” thường có thể xác định từ định nghĩa action phía server. Chúng không cần được suy đoán lại từ từng request.
+Characteristics like "external sharing" or "ownership transfer" can usually be determined from the server-side action definition. They do not need to be guessed anew from each request.
 
-Một nhánh xử lý cố định có thể sử dụng metadata cố định:
+A fixed execution branch can use fixed metadata:
 
 ```text
 document.shareExternal
@@ -155,49 +155,49 @@ document.shareExternal
   sensitivity = ELEVATED
 ```
 
-Đây vẫn là lựa chọn phân loại của ứng dụng. Các đặc điểm phải phản ánh tác động thực tế; việc đặt nhãn không tự làm thao tác tuân thủ policy.
+This remains an application classification choice. Characteristics must reflect real impact; assigning a label does not by itself make the operation policy-compliant.
 
-### 6.2. Dữ kiện động theo kế hoạch thực thi
+### 6.2. Dynamic Facts by Execution Plan
 
-Một thao tác có thể cần thêm dữ kiện như định dạng xuất, tập trường yêu cầu, đích chia sẻ hoặc số đối tượng được xử lý. Những giá trị này không nhất thiết đều thuộc nhóm action trong mọi schema, nhưng phải được giải quyết đúng trước khi dùng làm điều kiện quyền.
+An operation may require additional facts such as export format, requested field set, share target, or number of objects processed. These values do not necessarily all sit in the action group in every schema, but must be resolved properly before being used in permission conditions.
 
-Ví dụ, client có thể yêu cầu `visibility=PUBLIC`. Server cần kiểm tra giá trị hợp lệ và đánh giá quyền chuyển sang trạng thái công khai. Nếu client khai `targetCount=1` nhưng executor sẽ xử lý 10.000 bản ghi, không thể dùng con số client khai để áp dụng policy cho một đối tượng.
+For example, the client may request `visibility=PUBLIC`. The server needs to validate the value and evaluate permission to transition to public state. If the client claims `targetCount=1` while the executor will process 10,000 records, the client-claimed count cannot be used to apply a single-object policy.
 
-Kế hoạch thực thi và dữ kiện xin phép phải thống nhất. Có thể chuẩn hóa request thành một command hoặc execution plan rồi sử dụng cùng dữ liệu ấy cho cả đánh giá quyền và thực hiện, kèm kiểm tra những điều kiện có thể thay đổi.
+The execution plan and the facts used for authorization must match. The request can be normalized into a command or execution plan and the exact same data used for both authorization evaluation and execution, along with checks for conditions that could change.
 
-### 6.3. Phân biệt preview và thực thi
+### 6.3. Distinguishing Preview from Execution
 
-`dryRun=true` chỉ có ý nghĩa nếu nhánh được thực thi thực sự không tạo tác động bị cấm. Một preview vẫn có thể tiết lộ dữ liệu, số lượng đối tượng hoặc kết quả xử lý nhạy cảm, nên vẫn cần policy phù hợp.
+`dryRun=true` is meaningful only if the executed branch truly produces no prohibited side effects. A preview can still leak data, object counts, or sensitive processing outcomes, so it still needs an appropriate policy.
 
-Không được cho phép một request dưới nhãn preview rồi bỏ cờ hoặc đổi nhánh sang thao tác thật sau khi kiểm tra quyền.
+A request must not be permitted under a preview label and then have the flag dropped or branch switched to a real operation after the permission check.
 
-## 7. Kết hợp action attributes trong policy
+## 7. Combining Action Attributes in Policies
 
-Giả sử ứng dụng cho phép xuất tài liệu khi đồng thời đáp ứng:
+Suppose an application allows exporting a document when all of the following are simultaneously met:
 
 ```text
-action.id là document.export;
-subject có permission xuất tài liệu trong đúng tổ chức;
-subject có quyền trên chính tài liệu được chọn;
-tài liệu cho phép xuất theo phân loại hiện hành;
-phiên đáp ứng điều kiện xác thực bổ sung do policy yêu cầu.
+action.id is document.export;
+subject has document export permission in the right organization;
+subject has permission on the exact selected document;
+document allows export under current classification;
+session satisfies step-up authentication conditions required by policy.
 ```
 
-Một quy tắc đọc tài liệu thông thường có thể không cần điều kiện xác thực bổ sung, nhưng vẫn phải kiểm tra đối tượng và phạm vi. Khác biệt được xác định theo từng action và đặc điểm thực tế, không theo việc hai handler có cùng sử dụng một repository.
+A regular document-read rule may not require step-up authentication, yet still must check the object and scope. Differences are determined per action and actual characteristics, not by whether two handlers share the same repository.
 
-| Dữ kiện của yêu cầu | Kết quả theo policy minh họa |
+| Request facts | Result under illustrative policy |
 |---|---|
-| Có quyền đọc tài liệu, action là `document.read` | Có thể cho phép nếu thỏa các điều kiện còn lại |
-| Chỉ có quyền đọc, action là `document.export` | Từ chối vì chưa có quyền xuất |
-| Có quyền xuất nhưng tài liệu bị cấm xuất | Từ chối theo thuộc tính resource |
-| Có quyền xuất đúng đối tượng nhưng phiên chưa đáp ứng điều kiện | Chưa cho thực hiện xuất |
-| Có quyền xuất ở org-a nhưng tài liệu thuộc org-b | Từ chối vì sai phạm vi |
+| Has read permission, action is `document.read` | Can be permitted if remaining conditions hold |
+| Only has read permission, action is `document.export` | Deny due to lacking export permission |
+| Has export permission, but document forbids export | Deny per resource attribute |
+| Has export permission on right object, but session fails condition | Export not yet permitted |
+| Has export permission in org-a, but document belongs to org-b | Deny due to scope mismatch |
 
-Một policy kiểm tra `action.family=document` để áp dụng điều kiện chung vẫn cần tránh mở quyền cho mọi action mới trong family. Các action như `transferOwnership` hoặc `shareExternal` có thể yêu cầu những thẩm quyền riêng.
+A policy checking `action.family=document` to apply common conditions still needs to avoid opening permissions for every new action in the family. Actions like `transferOwnership` or `shareExternal` may require separate authorities.
 
-## 8. Minh họa Java: metadata action do server quản lý
+## 8. Java Illustration: Server-Managed Action Metadata
 
-Ví dụ dưới đây dùng Java 17. Mỗi quyền trong `tenantGrants` chỉ có hiệu lực tại `tenantId` của subject. Catalogue phân loại đọc thông thường và xuất dữ liệu; action xuất cần phiên đáp ứng bước xác thực bổ sung và tài liệu được phép xuất.
+The example below uses Java 17. Each permission in `tenantGrants` is valid only within the subject's `tenantId`. The catalog classifies normal reading and data exporting; export requires a session satisfying step-up authentication and a document allowed to be exported.
 
 ```java
 import java.util.Map;
@@ -284,21 +284,21 @@ public final class ActionAttributePolicy {
 }
 ```
 
-Nhánh nghiệp vụ xuất tài liệu phải truyền `ActionId.DOCUMENT_EXPORT` do server xác định. Không để client chọn `DOCUMENT_READ` cho cùng thao tác xuất, và không cho body thay giá trị metadata trong `CATALOG`.
+The document-export business branch must pass `ActionId.DOCUMENT_EXPORT` as determined by the server. Do not let the client pick `DOCUMENT_READ` for the same export operation, and do not let the body alter metadata values in `CATALOG`.
 
-`recentStrongAuthentication` là một dữ kiện đã được phần quản lý phiên đánh giá theo yêu cầu của ứng dụng, gắn với đúng principal và phiên. Nó không phải cờ `mfa=true` được tin trực tiếp từ request. Code không triển khai xác thực, tính thời gian hiệu lực hay cơ chế kích hoạt bước xác thực bổ sung.
+`recentStrongAuthentication` is a fact evaluated by session management according to application requirements, bound to the exact principal and session. It is not an `mfa=true` flag trusted directly from the request. The code does not implement authentication, validity duration calculation, or step-up challenge triggers.
 
-`exportAllowed` cũng cần được suy ra từ metadata tài nguyên có thẩm quyền theo hợp đồng đã định. Người gọi không được tự đặt tài liệu của mình thành “được xuất” bằng một trường trong request xin phép.
+`exportAllowed` must also be derived from authoritative resource metadata per the defined contract. Callers must not mark their own document as "exportable" via a field in the authorization request.
 
-Ví dụ giả định permission theo tổ chức đã đủ giới hạn tập tài liệu cho bài toán đơn giản này. Nếu tài liệu còn riêng tư theo dự án hoặc chủ sở hữu, phải thêm kiểm tra đúng đối tượng. Catalogue action không thay thế các điều kiện resource ấy.
+The example assumes organization-wide permissions sufficiently scope documents for this simple problem. If documents are also private by project or owner, object-specific checks must be added. The action catalog does not replace those resource conditions.
 
-Đây là policy minh họa trả boolean, không phải một bộ máy ABAC hoàn chỉnh. Khi thêm action hoặc đổi metadata, cần đánh giá cả điều kiện của action và nghiệp vụ sẽ sử dụng kết quả; không chỉ thêm một phần tử vào enum để mặc nhiên mở đường thực thi.
+This is an illustrative boolean-returning policy, not a complete ABAC engine. When adding actions or changing metadata, evaluate both the action's conditions and the business logic using the outcome; do not merely add an enum element to open execution paths by default.
 
-## 9. Action attributes trong XACML
+## 9. Action Attributes in XACML
 
-XACML 3.0 có category dành cho action. Định danh `action-id` biểu diễn hành động được yêu cầu; các ứng dụng có thể định nghĩa thêm thuộc tính theo hợp đồng của mình.
+XACML 3.0 includes a category for actions. The `action-id` identifier represents the requested action; applications can define additional attributes per their contract.
 
-Fragment XML sau chỉ minh họa phần action trong request context, không phải toàn bộ một request:
+The following XML fragment illustrates only the action part in a request context, not an entire request:
 
 ```xml
 <Attributes
@@ -312,108 +312,108 @@ Fragment XML sau chỉ minh họa phần action trong request context, không ph
 </Attributes>
 ```
 
-Đặc tả XACML mô tả category action và các định danh action attributes ở phần request context và phụ lục B.6. Những metadata như `dataEgress` trong ví dụ Java là thuộc tính do ứng dụng lựa chọn, không phải tất cả đều được XACML định nghĩa sẵn. [Tham khảo: OASIS — XACML Version 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
+The XACML specification describes the action category and action attribute identifiers in the request context section and Appendix B.6. Metadata such as `dataEgress` in the Java example are application-chosen attributes, not all predefined by XACML. [Reference: OASIS — XACML Version 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
 
-Việc đưa một thuộc tính vào request context không tự xác minh nguồn của nó. Thành phần xây dựng context cần lấy đúng action và metadata từ những nguồn đã được tin cậy.
+Putting an attribute into a request context does not verify its source. The component constructing the context must retrieve the exact action and metadata from trusted sources.
 
-Một bộ đánh giá có thể phân biệt kết quả cho phép, từ chối, không có policy áp dụng hoặc không đánh giá được. Tích hợp phải xác định cách xử lý các kết quả ấy và chỉ thực hiện khi có kết quả cho phép phù hợp. Không biến “không tìm thấy action” hoặc “thiếu thuộc tính bắt buộc” thành quyền đọc mặc định.
+An evaluator can distinguish permit, deny, not-applicable, or indeterminate results. Integration must specify how those results are handled and execute only when an appropriate permit decision exists. Do not turn "action not found" or "missing required attribute" into default read permission.
 
-Nếu quyết định cho phép đi kèm nghĩa vụ bắt buộc, chẳng hạn che trường hoặc giới hạn dữ liệu trả về, điểm thực thi phải thực hiện được nghĩa vụ trước khi trả kết quả. Có nhãn action đúng nhưng bỏ qua phần thực thi vẫn có thể tiết lộ dữ liệu ngoài quyền.
+If a permit decision comes with mandatory obligations, such as masking fields or limiting returned data, the enforcement point must fulfill those obligations before returning results. Having the right action label while skipping enforcement can still leak unauthorized data.
 
-## 10. Gắn quyết định với thao tác thật
+## 10. Binding Decisions to Real Operations
 
-Một luồng thực thi có thể được tổ chức như sau:
+An execution flow can be organized as follows:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Service
-    participant A as Catalogue action
-    participant P as Bộ đánh giá policy
-    participant E as Phần thực thi nghiệp vụ
-    C->>S: Yêu cầu xuất tài liệu
-    S->>S: Chuẩn hóa command và xác định document.export
-    S->>A: Lấy metadata action từ nguồn tin cậy
-    A-->>S: Metadata và phiên bản catalogue
+    participant A as Action catalog
+    participant P as Policy evaluator
+    participant E as Business execution
+    C->>S: Request document export
+    S->>S: Normalize command and identify document.export
+    S->>A: Fetch action metadata from trusted source
+    A-->>S: Metadata and catalog version
     S->>P: Subject, resource, action, context
-    P-->>S: Quyết định và điều kiện thực thi
-    alt Được cho phép và điều kiện còn đúng
-        S->>E: Thực hiện đúng command đã được kiểm tra
-        E-->>C: Kết quả trong phạm vi được phép
-    else Không được phép hoặc không thể xác nhận
-        S-->>C: Chặn thao tác
+    P-->>S: Decision and execution constraints
+    alt Permitted and conditions still hold
+        S->>E: Execute exact checked command
+        E-->>C: Results within permitted scope
+    else Not permitted or unable to verify
+        S-->>C: Block operation
     end
 ```
 
-### 10.1. Đổi action sau kiểm tra làm mất giá trị quyết định
+### 10.1. Changing the Action After Checking Invalidates the Decision
 
-Nếu service kiểm tra quyền `document.read` rồi gọi chức năng `shareExternal`, kết quả cho phép đọc không cấp thẩm quyền cho chia sẻ. Tương tự, kiểm tra xuất một tài liệu không tự cho phép mở rộng thành xuất toàn bộ thư mục.
+If the service checks permission for `document.read` and then calls `shareExternal`, the read permit does not grant sharing authority. Similarly, checking export for one document does not allow expanding to export the entire folder.
 
-Việc truyền một command đã chuẩn hóa giúp giảm khả năng action hoặc tham số bị đổi giữa hai bước. Tuy nhiên, những dữ kiện như trạng thái tài liệu hoặc membership vẫn có thể thay đổi đồng thời; cần cơ chế phối hợp thích hợp tại thời điểm thực thi.
+Passing a normalized command helps reduce the chance that the action or parameters change between steps. However, facts like document state or membership can still change concurrently; appropriate coordination mechanisms are needed at execution time.
 
-### 10.2. Một request có thể chứa nhiều action
+### 10.2. One Request Can Contain Multiple Actions
 
-Một `PATCH` cập nhật cả tiêu đề và chủ sở hữu có thể yêu cầu hai thẩm quyền khác nhau. Chỉ kiểm tra `document.updateContent` rồi áp dụng toàn bộ body sẽ bỏ qua quyền chuyển chủ sở hữu.
+A `PATCH` updating both title and owner may require two distinct authorities. Checking only `document.updateContent` and applying the entire body would skip ownership-transfer permissions.
 
-Có thể tách command theo nghiệp vụ, từ chối trường không được hỗ trợ hoặc lập một tập action cần được cấp phép. Nếu thao tác chỉ được chạy khi mọi điều kiện đều đạt, phải kiểm tra đủ toàn bộ action và tài nguyên liên quan trước khi tạo tác động.
+Commands can be split by business operation, unsupported fields rejected, or a set of actions built that all require authorization. If an operation may run only when all conditions are met, all relevant actions and resources must be checked before producing side effects.
 
-Với batch, không lấy action và tài nguyên của một phần tử đại diện để xin phép cho cả lô. Nếu sản phẩm hỗ trợ kết quả từng phần, phải xác định rõ phần nào được thực hiện và bảo đảm đối tượng bị từ chối không bị thay đổi hay tiết lộ dữ liệu trái phép.
+For batches, do not use the action and resource of one representative item to authorize the entire batch. If the product supports partial results, define clearly which parts run and ensure denied objects are neither modified nor leaked unauthorizedly.
 
-### 10.3. Các đường vào khác vẫn cần cùng ngữ nghĩa
+### 10.3. Other Entry Points Still Need the Same Semantics
 
-Một action có thể được gọi qua REST, GraphQL, lịch chạy hoặc consumer. Tên operation do client đặt hoặc tên message không tự chứng minh nghiệp vụ bên trong chỉ là đọc.
+An action can be invoked via REST, GraphQL, scheduled jobs, or message consumers. A client-chosen operation name or message name does not prove the underlying operation is read-only.
 
-Mỗi đường vào cần ánh xạ đúng hành động thực sự. Khi consumer nhận yêu cầu có bảo vệ nguồn và context, nó vẫn cần xác nhận action được hỗ trợ, phạm vi và quyền còn phù hợp với thời điểm xử lý.
+Each entry point must map to the actual action. When a consumer receives a request with source and context protection, it still must verify that the action is supported, within scope, and authorized at processing time.
 
-## 11. Action attributes trong IAM phân tán
+## 11. Action Attributes in Distributed IAM
 
-### 11.1. Permission hoặc scope trong token khác với action đang yêu cầu
+### 11.1. Token Permissions or Scopes Differ from the Requested Action
 
-Token có thể chứa một scope hoặc claim biểu diễn thẩm quyền được cấp. Action trong lần gọi API mô tả việc người gọi muốn thực hiện. Service phải ánh xạ và kiểm tra chúng theo hợp đồng của API.
+A token may carry a scope or claim representing granted authorities. The action in an API call describes what the caller wants to perform. The service must map and verify them per the API contract.
 
-Không lấy permission mạnh nhất trong token làm action cho mọi request. Cũng không cho rằng đăng nhập SSO thành công đã cho phép mọi action của ứng dụng. Danh tính, quyền được cấp và hành động được yêu cầu là các dữ kiện cần được kết hợp.
+Do not take the strongest permission in a token as the action for every request. Nor assume successful SSO login grants every action in the application. Identity, granted permissions, and requested action are facts that must be combined.
 
-### 11.2. Workload gọi thay mặt người dùng
+### 11.2. Workloads Calling on Behalf of Users
 
-Một service có thể có quyền kỹ thuật để tạo tệp xuất, nhưng người dùng mà service đang đại diện chưa chắc có quyền xuất tài liệu đó. Thiết kế cần giữ rõ bên gọi thực tế, principal được đại diện, action, resource và phạm vi ủy quyền.
+A service may have technical permission to create an export file, yet the user the service represents might not have permission to export that document. Designs must keep clear the acting caller, represented principal, action, resource, and delegation scope.
 
-Nếu action ở bước đầu là xem tài liệu nhưng downstream tự chuyển sang tạo tệp tải xuống, phải đánh giá thẩm quyền cho tác động mới. Quyền mạnh của workload không tự thay cho quyền của người dùng.
+If the initial action is viewing a document but downstream switches to generating a downloadable file, authority for the new impact must be evaluated. A workload's strong privileges do not substitute for the user's permissions.
 
-### 11.3. Catalogue và policy có thể lệch phiên bản
+### 11.3. Catalogs and Policies Can Skew in Version
 
-Một service mới có thể định nghĩa `document.exportAll`, trong khi policy engine cũ chỉ biết `document.export`. Không nên dùng một phép fallback tên gần giống để tiếp tục cho phép.
+A new service may define `document.exportAll`, while an older policy engine knows only `document.export`. Do not fall back to a similar-sounding name just to keep allowing access.
 
-Hợp đồng giữa producer, điểm thực thi và bộ đánh giá cần định nghĩa action được hỗ trợ, metadata bắt buộc và cách xử lý phiên bản chưa tương thích. Khi chưa xác nhận được quyền cho thao tác mới, phải chặn thao tác ấy.
+The contract between producer, enforcement point, and evaluator must define supported actions, required metadata, and handling for incompatible versions. When permission for the new operation cannot be confirmed, block that operation.
 
-### 11.4. Cache phải phân biệt action và metadata liên quan
+### 11.4. Caches Must Distinguish Actions and Related Metadata
 
-Một kết quả cho phép đọc tài liệu không được tái sử dụng cho xuất dữ liệu chỉ vì subject và resource trùng nhau. Cache quyết định cần phản ánh action cùng những dữ kiện có thể làm đổi kết quả, như phạm vi, phiên bản policy/catalogue, metadata tài nguyên và điều kiện phiên liên quan.
+A permit result to read a document must not be reused for exporting data just because subject and resource match. Decision caches must reflect the action alongside any facts that can alter the outcome, such as scope, policy/catalog version, resource metadata, and relevant session conditions.
 
-Đưa action ID vào cache key cũng chưa đủ nếu metadata của action vừa thay đổi. Cần cơ chế hết hạn hoặc vô hiệu hóa đáp ứng yêu cầu hiệu lực của chính sách.
+Putting the action ID in the cache key is still insufficient if the action's metadata just changed. Expiration or invalidation mechanisms meeting policy freshness requirements are needed.
 
-## 12. Kiểm chứng và truy vết
+## 12. Verification and Traceability
 
-### 12.1. Những tình huống cần kiểm chứng
+### 12.1. Scenarios to Verify
 
-| Thay đổi so với yêu cầu được phép | Điều cần xác nhận |
+| Change from a permitted request | What to verify |
 |---|---|
-| Đổi action từ đọc sang xuất | Quyền đọc không tự cấp quyền xuất |
-| Client gửi metadata action có độ nhạy thấp hơn | Metadata do server quản lý vẫn được sử dụng |
-| Action không có trong catalogue | Không được fallback thành một action nhẹ hơn |
-| Tài liệu cấm xuất nhưng vẫn cho đọc | Policy phân biệt hai action đúng yêu cầu |
-| Một request cập nhật cả nội dung và chủ sở hữu | Không bỏ sót quyền chuyển chủ sở hữu |
-| Tăng tập đối tượng sau bước xin phép | Quyết định cũ không cấp phép cho phần mở rộng |
-| Cùng nghiệp vụ được gọi qua consumer | Vẫn kiểm tra đúng action, scope và nguồn context |
-| Cache có kết quả đọc trước đó | Không dùng kết quả ấy cho action xuất |
-| Policy yêu cầu nghĩa vụ nhưng executor không thực hiện được | Không trả dữ liệu ngoài điều kiện được cho phép |
+| Change action from read to export | Read permission does not automatically grant export permission |
+| Client sends lower-sensitivity action metadata | Server-managed metadata is still used |
+| Action absent from catalog | Does not fall back to a lighter action |
+| Document forbids export yet allows read | Policy distinguishes the two actions per requirements |
+| Request updates both content and owner | Ownership-transfer permission is not missed |
+| Expand object set after authorization step | Old decision does not authorize the expansion |
+| Same business operation invoked via consumer | Still checks right action, scope, and context source |
+| Cache holds prior read result | Result is not used for export action |
+| Policy requires obligation but executor cannot fulfill it | Does not return data outside permitted conditions |
 
-Các tình huống này phục vụ việc kiểm chứng khi tích hợp. Chúng không thay thế quyết định nghiệp vụ về ai được thực hiện action nào và dữ liệu nào được phép đưa ra ngoài.
+These scenarios serve integration verification. They do not replace business decisions on who may perform which action and what data may leave the system.
 
-OWASP khuyến nghị kiểm tra quyền trên mọi request và thực thi ở phía server hoặc thành phần tin cậy phù hợp. Việc chuẩn hóa action phải được áp dụng trên các đường vào nghiệp vụ cần bảo vệ. [Tham khảo: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends checking permissions on every request and enforcing them on the server or appropriate trusted components. Action normalization must be applied across all protected business entry points. [Reference: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 12.2. Log đủ để giải thích quyết định
+### 12.2. Logs Sufficient to Explain Decisions
 
-Một bản ghi có thể chứa:
+A log record might contain:
 
 ```text
 requestId       = req-814
@@ -427,20 +427,20 @@ decision        = DENY
 reasonCode      = EXPORT_NOT_ALLOWED_FOR_RESOURCE
 ```
 
-Nếu metadata action quyết định một nhánh policy quan trọng, cần có cách khôi phục được định nghĩa tương ứng với phiên bản đã ghi. Chỉ lưu `document.export` nhưng không biết metadata tại thời điểm xử lý có thể gây khó khi điều tra thay đổi chính sách.
+If action metadata determines an important policy branch, there must be a way to reconstruct the definition matching the logged version. Storing only `document.export` without knowing the metadata at processing time makes investigating policy changes difficult.
 
-Không cần ghi access token hoặc nội dung đầy đủ của tài liệu để giải thích action. Các tham số như người nhận, tập trường và đích xuất cũng có thể nhạy cảm; chỉ lưu phần cần thiết trong phạm vi truy cập log được kiểm soát.
+Access tokens or full document contents do not need to be logged to explain an action. Parameters like recipient, field sets, and export targets can also be sensitive; store only what is necessary within controlled log access boundaries.
 
-## 13. Bài tập vận dụng
+## 13. Practical Exercise
 
-Một ứng dụng nhân sự có ba chức năng: xem hồ sơ của chính mình, tải báo cáo của nhóm và xuất toàn bộ danh sách nhân viên của tổ chức. Cả ba đều đọc dữ liệu, nhưng số đối tượng, trường dữ liệu và khả năng đưa dữ liệu ra ngoài khác nhau.
+An HR application has three features: viewing one's own profile, downloading a team report, and exporting the entire organization's employee directory. All three read data, yet object counts, data fields, and external data egress differ.
 
-Hãy thiết kế:
+Design:
 
-1. Action ID cho từng nghiệp vụ và metadata do server quản lý.
-2. Những thuộc tính thuộc subject, resource hoặc context cần kết hợp với action.
-3. Cách ngăn client khai `action=profile.readSelf` khi yêu cầu xuất toàn tổ chức.
-4. Cách xử lý một request vừa sửa hồ sơ vừa đổi role của người dùng.
-5. Các dữ kiện cần lưu để giải thích vì sao một lần xuất bị từ chối.
+1. Action IDs for each business operation and server-managed metadata.
+2. Subject, resource, or context attributes to combine with the action.
+3. How to prevent clients from declaring `action=profile.readSelf` when requesting a full-organization export.
+4. How to handle a request that both edits a profile and changes a user's role.
+5. Facts to store to explain why an export attempt was denied.
 
-Khi phân tích, không dùng đặc điểm “chỉ đọc dữ liệu” làm điều kiện cấp phép chung cho cả ba chức năng. Hãy chỉ rõ ranh giới của từng hành động và cách service bảo đảm phần thực thi không vượt khỏi quyết định đã được đưa ra.
+When analyzing, do not use the property "read-only" as a shared allow condition across all three features. Specify the boundaries of each action and how the service ensures execution does not exceed the decision made.

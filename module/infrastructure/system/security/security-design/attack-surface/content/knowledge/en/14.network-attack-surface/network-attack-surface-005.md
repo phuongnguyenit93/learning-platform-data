@@ -1,532 +1,532 @@
-# DNS resolver
+# DNS Resolver
 
-DNS (Domain Name System) giúp ứng dụng tìm địa chỉ IP và các thông tin dịch vụ từ tên miền. Khi người dùng mở một website hoặc một workload gọi API, thiết bị thường gửi truy vấn tới một DNS resolver để tìm câu trả lời. Resolver có thể trả kết quả từ cache, hỏi các máy chủ DNS khác hoặc chuyển truy vấn tới một forwarder được cấu hình.
+DNS (Domain Name System) helps applications locate IP addresses and service information from domain names. When a user opens a website or a workload calls an API, the device typically sends a query to a DNS resolver to find the answer. The resolver may return a cached result, query other DNS servers, or forward the query to a configured forwarder.
 
-**DNS resolver** là thành phần nhận truy vấn DNS từ client hoặc workload, tìm câu trả lời bằng cách sử dụng cache, truy vấn các máy chủ DNS có thẩm quyền hoặc chuyển tiếp truy vấn tới resolver khác. Resolver là một phần quan trọng của network attack surface vì nó ảnh hưởng đến nơi ứng dụng kết nối, dữ liệu tên miền được tiết lộ, cách phân tách mạng nội bộ và khả năng truy cập dịch vụ.
+A **DNS resolver** is the component that receives DNS queries from clients or workloads and finds answers using its cache, querying authoritative DNS servers, or forwarding queries to another resolver. Resolvers are a critical part of the network attack surface because they influence where applications connect, which domain names are disclosed, how internal networks are separated, and service availability.
 
-Một resolver cấu hình sai có thể cho phép truy vấn đệ quy từ Internet, bị lợi dụng để khuếch đại lưu lượng, làm lộ tên miền nội bộ, trả kết quả sai do cache poisoning hoặc giúp một yêu cầu SSRF tiếp cận địa chỉ mạng không mong muốn. Vì vậy, cần quản lý resolver như một dịch vụ hạ tầng có owner, chính sách truy cập, logging, giám sát và quy trình thay đổi rõ ràng.
+A misconfigured resolver can allow recursive queries from the Internet, be abused for traffic amplification, leak internal domain names, return forged results via cache poisoning, or enable an SSRF request to reach unintended network addresses. Therefore, resolvers must be managed as infrastructure services with clear owners, access policies, logging, monitoring, and change processes.
 
-## 1. Vai trò của DNS resolver
+## 1. Role of the DNS resolver
 
-DNS là hệ thống phân tán dùng để ánh xạ tên miền và các tên dịch vụ sang dữ liệu như địa chỉ IPv4, IPv6, máy chủ mail hoặc thông tin dịch vụ. Resolver giúp client không cần tự truy vấn toàn bộ hệ thống DNS.
+DNS is a distributed system used to map domain names and service names to data such as IPv4 addresses, IPv6 addresses, mail servers, or service metadata. Resolvers spare clients from querying the entire DNS hierarchy themselves.
 
-Các loại thành phần thường gặp:
+Common component types:
 
-- **Stub resolver:** thành phần trên máy trạm hoặc hệ điều hành nhận yêu cầu từ ứng dụng và gửi truy vấn tới recursive resolver được cấu hình.
-- **Recursive resolver:** nhận truy vấn từ client, tìm câu trả lời thay cho client bằng cách dùng cache và truy vấn các máy chủ DNS khác.
-- **Forwarder:** resolver chuyển truy vấn tới một resolver upstream đã chỉ định thay vì tự thực hiện toàn bộ quá trình phân giải.
-- **Authoritative DNS server:** máy chủ có thẩm quyền trả lời cho một zone cụ thể. Nó cung cấp dữ liệu DNS đã được quản lý cho zone đó.
-- **Caching resolver:** lưu câu trả lời trong thời gian TTL để giảm độ trễ và số truy vấn upstream.
+- **Stub resolver:** the component on a workstation or OS that receives application requests and sends queries to a configured recursive resolver.
+- **Recursive resolver:** receives queries from clients and resolves answers on their behalf using its cache and querying other DNS servers.
+- **Forwarder:** a resolver that forwards queries to a designated upstream resolver rather than performing the full resolution process itself.
+- **Authoritative DNS server:** the server with authority to answer for a specific zone. It serves managed DNS data for that zone.
+- **Caching resolver:** stores answers for their TTL duration to reduce latency and upstream query volume.
 
-Một hệ thống có thể kết hợp nhiều vai trò. Ví dụ, workload gửi truy vấn tới resolver nội bộ của VPC; resolver nội bộ chuyển tiếp một số zone tới DNS doanh nghiệp và các truy vấn Internet tới upstream resolver.
+A system may combine multiple roles. For example, workloads query a VPC internal resolver; the internal resolver forwards certain zones to corporate DNS and Internet queries to an upstream resolver.
 
-### 1.1. Resolver khác authoritative server
+### 1.1. Resolvers vs. authoritative servers
 
-Authoritative server trả lời dữ liệu có thẩm quyền cho zone mà nó quản lý. Recursive resolver tìm câu trả lời cho client và thường không phải nguồn gốc dữ liệu của zone.
+Authoritative servers provide authoritative answers for the zones they host. Recursive resolvers look up answers for clients and are usually not the origin of zone data.
 
-Không nên mở recursion trên máy chủ authoritative công khai nếu không có nhu cầu và thiết kế riêng. Một authoritative server công khai thường chỉ cần trả lời các truy vấn cho zone của mình; recursive resolver nội bộ nên được giới hạn cho client được phép.
+Do not leave recursion open on public authoritative servers without a specific requirement and dedicated design. A public authoritative server generally needs to answer queries only for its own zones; internal recursive resolvers should be restricted to permitted clients.
 
-### 1.2. DNS không chỉ trả về địa chỉ IP
+### 1.2. DNS returns more than IP addresses
 
-Resolver có thể xử lý nhiều loại record:
+Resolvers handle many record types:
 
-- A và AAAA: địa chỉ IPv4 và IPv6.
-- CNAME: bí danh trỏ tới tên khác.
-- MX: máy chủ nhận thư.
-- NS: máy chủ tên của zone.
-- TXT: dữ liệu văn bản, có thể phục vụ xác minh và chính sách email.
-- SRV: thông tin dịch vụ và cổng.
-- PTR: tra cứu ngược địa chỉ.
-- CAA: chính sách tổ chức được phép cấp chứng thư cho tên miền.
-- HTTPS/SVCB: thông tin kết nối dịch vụ và endpoint theo khả năng hỗ trợ.
+- A and AAAA: IPv4 and IPv6 addresses.
+- CNAME: alias pointing to another name.
+- MX: mail exchange server.
+- NS: zone name servers.
+- TXT: text data, used for verification and email policies.
+- SRV: service location and port information.
+- PTR: reverse address lookup.
+- CAA: policy specifying which CAs may issue certificates for a domain.
+- HTTPS/SVCB: service connection and endpoint capability metadata.
 
-Một truy vấn DNS có thể tiết lộ tên service, môi trường, nhà cung cấp hoặc cấu trúc nội bộ ngay cả khi không trả về địa chỉ IP nhạy cảm.
+A DNS query can disclose service names, environments, vendors, or internal structure even without returning sensitive IP addresses.
 
-## 2. Luồng phân giải DNS
+## 2. DNS resolution flow
 
-Một luồng phổ biến bắt đầu từ ứng dụng, đi qua stub resolver và recursive resolver:
+A typical flow starts at an application, passes through a stub resolver, and reaches a recursive resolver:
 
 ~~~mermaid
 sequenceDiagram
-  participant App as Ứng dụng
+  participant App as Application
   participant Stub as Stub resolver
   participant Rec as Recursive resolver
   participant Root as Root DNS
   participant TLD as TLD DNS
   participant Auth as Authoritative DNS
-  App->>Stub: Yêu cầu phân giải tên
+  App->>Stub: Name resolution request
   Stub->>Rec: DNS query
-  alt Cache còn hiệu lực
-    Rec-->>Stub: Trả câu trả lời từ cache
+  alt Cache valid
+    Rec-->>Stub: Return cached answer
   else Cache miss
-    Rec->>Root: Hỏi root
-    Root-->>Rec: Referral tới TLD
-    Rec->>TLD: Hỏi TLD
-    TLD-->>Rec: Referral tới authoritative
-    Rec->>Auth: Hỏi authoritative
-    Auth-->>Rec: Câu trả lời có thẩm quyền
-    Rec->>Rec: Cache theo TTL và policy
-    Rec-->>Stub: Trả câu trả lời
+    Rec->>Root: Query root
+    Root-->>Rec: Referral to TLD
+    Rec->>TLD: Query TLD
+    TLD-->>Rec: Referral to authoritative
+    Rec->>Auth: Query authoritative
+    Auth-->>Rec: Authoritative answer
+    Rec->>Rec: Cache per TTL and policy
+    Rec-->>Stub: Return answer
   end
-  Stub-->>App: Trả kết quả phân giải
+  Stub-->>App: Return resolution result
 ~~~
 
-Luồng thực tế có thể khác khi dùng forwarder, DNS nội bộ, split-horizon DNS, DoT hoặc DoH. Ứng dụng cũng có thể dùng thư viện resolver riêng hoặc kết nối tới DNS-over-HTTPS endpoint thay vì dùng resolver hệ điều hành.
+Actual flows may vary when using forwarders, internal DNS, split-horizon DNS, DoT, or DoH. Applications may also use custom resolver libraries or connect directly to DNS-over-HTTPS endpoints instead of the OS resolver.
 
-### 2.1. Cache và TTL
+### 2.1. Cache and TTL
 
-Resolver lưu câu trả lời theo TTL (Time to Live). Cache giúp giảm độ trễ và giảm tải cho authoritative server, nhưng cũng tạo ra trạng thái cần quản lý.
+Resolvers cache answers according to their TTL (Time to Live). Caching reduces latency and authoritative server load, while also introducing state that must be managed.
 
-Các điểm cần hiểu:
+Key points:
 
-- Câu trả lời chỉ nên được sử dụng trong thời gian TTL còn hiệu lực, theo quy tắc của resolver.
-- TTL thấp có thể làm tăng truy vấn upstream và độ trễ khi upstream chậm.
-- TTL cao có thể kéo dài thời gian một thay đổi DNS được nhìn thấy ở client.
-- Negative caching có thể lưu kết quả không tồn tại trong thời gian được xác định.
-- Một số resolver có cơ chế serve-stale để trả dữ liệu cache cũ khi upstream tạm thời không sẵn sàng; cần hiểu policy và giới hạn của nó.
+- Answers should be used only while the TTL remains valid per resolver rules.
+- Low TTLs increase upstream queries and latency when upstreams are slow.
+- High TTLs prolong the time before a DNS change becomes visible to clients.
+- Negative caching stores non-existence responses for a defined duration.
+- Some resolvers support serve-stale to return expired cache entries when upstreams are temporarily unavailable; understand its policy and limits.
 
-Không nên dùng DNS TTL như cơ chế thu hồi quyền truy cập duy nhất. DNS cache có thể tồn tại ở nhiều lớp và không thay thế kiểm tra danh tính, authorization hoặc chính sách kết nối.
+Do not rely on DNS TTL as the sole access revocation mechanism. DNS caches can exist across multiple layers and do not replace identity verification, authorization, or connection policies.
 
-### 2.2. UDP và TCP
+### 2.2. UDP and TCP
 
-DNS thường dùng UDP cổng 53 cho truy vấn thông thường, nhưng TCP cũng cần thiết, ví dụ khi phản hồi bị truncate hoặc trong một số hoạt động truyền dữ liệu DNS. DNS-over-TLS thường dùng TCP cổng 853; DNS-over-HTTPS dùng HTTPS, thường qua TCP 443 hoặc transport HTTP/3 tùy triển khai.
+DNS normally uses UDP port 53 for standard queries, but TCP is also required—for example, when responses are truncated or during certain DNS data transfers. DNS-over-TLS typically uses TCP port 853; DNS-over-HTTPS uses HTTPS, typically over TCP 443 or HTTP/3 transport depending on implementation.
 
-Firewall cần phản ánh đúng giao thức và vai trò. Không nên mở DNS từ mọi nguồn chỉ vì một máy chủ cần phân giải tên. Client chỉ nên truy cập resolver được chỉ định; resolver chỉ được phép truy vấn upstream cần thiết.
+Firewalls must reflect the exact protocols and roles. Do not open DNS from all sources simply because one host needs name resolution. Clients should reach only designated resolvers; resolvers should query only necessary upstreams.
 
-## 3. Các mô hình resolver trong doanh nghiệp và cloud
+## 3. Enterprise and cloud resolver models
 
-### 3.1. Resolver nội bộ
+### 3.1. Internal resolvers
 
-Resolver nội bộ phục vụ máy trạm, server, container hoặc workload trong mạng tổ chức. Nó có thể phân giải tên miền nội bộ và chuyển tiếp truy vấn Internet.
+Internal resolvers serve workstations, servers, containers, or workloads inside an organizational network. They can resolve internal domains and forward Internet queries.
 
-Cần xác định:
+Determine:
 
-- Dải mạng hoặc workload nào được phép truy vấn.
-- Zone nội bộ nào được resolver phục vụ.
-- Upstream nào được tin cậy.
-- Client có được truy vấn đệ quy hay chỉ được truy vấn zone cụ thể.
-- Cách xác thực, phân vùng và ghi log.
+- Which network ranges or workloads are allowed to query.
+- Which internal zones the resolver serves.
+- Which upstreams are trusted.
+- Whether clients get full recursion or only specific zones.
+- How authentication, segmentation, and logging are handled.
 
-### 3.2. Forwarding resolver
+### 3.2. Forwarding resolvers
 
-Forwarder chuyển truy vấn tới một upstream resolver. Mô hình này giúp áp dụng policy tập trung, lọc tên miền, logging hoặc dùng dịch vụ DNS bảo mật của nhà cung cấp.
+Forwarders pass queries to an upstream resolver. This model enables centralized policy enforcement, domain filtering, logging, or using a provider's protective DNS service.
 
-Rủi ro gồm upstream bị cấu hình sai, truy vấn nội bộ bị gửi ra ngoài, vòng lặp forwarding và phụ thuộc vào một điểm lỗi. Cần xác định rõ zone nào đi tới upstream nào và kiểm thử khi upstream mất kết nối.
+Risks include misconfigured upstreams, internal queries leaking externally, forwarding loops, and single points of failure. Clearly define which zones route to which upstreams and test upstream outage behavior.
 
 ### 3.3. Split-horizon DNS
 
-Split-horizon DNS trả lời khác nhau tùy nguồn truy vấn hoặc view mạng. Ví dụ, tên service nội bộ có thể phân giải thành địa chỉ private trong mạng doanh nghiệp và không được công bố hoặc có câu trả lời khác từ Internet.
+Split-horizon DNS returns different answers depending on query source or network view. For example, an internal service name may resolve to a private address on the corporate network while being unpublished or returning a different answer from the Internet.
 
-Thiết kế này hữu ích nhưng cần tránh:
+This design is useful, but avoid:
 
-- Câu trả lời nội bộ bị gửi ra resolver công cộng.
-- Client ở sai network view nhận địa chỉ không thể truy cập.
-- DNS search suffix làm lộ hoặc phân giải nhầm tên nội bộ.
-- Cấu hình khác nhau giữa môi trường khiến kiểm thử không phản ánh production.
-- Một resolver có thể truy cập zone mà client không được phép biết.
+- Sending internal answers to public resolvers.
+- Clients in the wrong network view receiving unreachable addresses.
+- DNS search suffixes leaking or misresolving internal names.
+- Environment configuration differences causing tests to diverge from production.
+- A resolver accessing zones that the client is not authorized to discover.
 
-### 3.4. Resolver trong cloud
+### 3.4. Cloud resolvers
 
-Cloud provider thường cung cấp resolver nội bộ cho VPC/VNet, private zone và kết nối hybrid. Một số môi trường cho phép cấu hình forwarding rule, inbound endpoint hoặc outbound endpoint.
+Cloud providers typically offer internal resolvers for VPCs/VNets, private zones, and hybrid connectivity. Some environments allow configuring forwarding rules, inbound endpoints, or outbound endpoints.
 
-Phải quản lý resolver cùng với cloud account, network, IAM và private DNS zone. Quyền tạo hoặc sửa forwarding rule có thể thay đổi nơi workload kết nối, vì vậy đó là một quyền hạ tầng nhạy cảm.
+Manage resolvers alongside cloud accounts, networks, IAM, and private DNS zones. Permission to create or edit forwarding rules can redirect where workloads connect, making it a sensitive infrastructure privilege.
 
-## 4. DNS resolver là một phần của attack surface
+## 4. DNS resolvers as part of the attack surface
 
-Resolver có ảnh hưởng tới cả chiều vào và chiều ra của mạng:
+Resolvers influence both inbound and outbound network paths:
 
-- Client gửi truy vấn tới resolver.
-- Resolver gửi truy vấn tới upstream.
-- Resolver lưu cache và trả câu trả lời cho client.
-- Client sử dụng địa chỉ nhận được để mở kết nối.
-- Công cụ quản trị thay đổi zone, forwarder, policy và cache.
+- Clients send queries to the resolver.
+- The resolver sends queries to upstreams.
+- The resolver caches and returns answers to clients.
+- Clients open connections to the returned addresses.
+- Admin tools modify zones, forwarders, policies, and caches.
 
-Các thành phần liên quan cần được đưa vào inventory:
+Components to include in the inventory:
 
-- Resolver endpoint và địa chỉ IP.
-- Listener UDP/TCP và DoT/DoH endpoint.
-- ACL hoặc network policy cho client.
-- Forwarder và upstream resolver.
-- Private zone và split-horizon view.
-- Cache, DNSSEC validation và negative caching.
-- Log, telemetry và DNS filtering policy.
-- Cloud IAM và tài khoản quản trị DNS.
-- DHCP, VPN, endpoint configuration và resolver distribution.
+- Resolver endpoints and IP addresses.
+- UDP/TCP listeners and DoT/DoH endpoints.
+- Client ACLs or network policies.
+- Forwarders and upstream resolvers.
+- Private zones and split-horizon views.
+- Caches, DNSSEC validation, and negative caching.
+- Logs, telemetry, and DNS filtering policies.
+- Cloud IAM and DNS admin accounts.
+- DHCP, VPN, endpoint configs, and resolver distribution.
 
-Ranh giới tin cậy không chỉ ở cổng 53. Một máy trạm có thể dùng resolver khác do DHCP, VPN, proxy, browser hoặc cấu hình ứng dụng; cần xác minh đường truy vấn thực tế.
+Trust boundaries do not exist solely at port 53. A workstation may use a different resolver via DHCP, VPN, proxy, browser, or application configuration; verify the actual query path.
 
-## 5. Các rủi ro bảo mật thường gặp
+## 5. Common security risks
 
-### 5.1. Open recursive resolver
+### 5.1. Open recursive resolvers
 
-Open recursive resolver là resolver cho phép client không được kiểm soát trên Internet gửi truy vấn đệ quy. Nếu bị lạm dụng, nó có thể trở thành nguồn phản xạ/khuếch đại DNS hoặc bị dùng để tiêu thụ tài nguyên.
+An open recursive resolver allows uncontrolled Internet clients to send recursive queries. If abused, it can act as a DNS reflection/amplification source or be used to exhaust resources.
 
-Biện pháp:
+Controls:
 
-- Chỉ bật recursion cho dải mạng hoặc identity được phép.
-- Tách recursive resolver nội bộ khỏi authoritative DNS công khai.
-- Dùng ACL và firewall ở cả host lẫn network.
-- Không cho Internet truy cập resolver nội bộ.
-- Kiểm thử từ các vùng mạng được phê duyệt để xác nhận recursion bị từ chối với nguồn không được phép.
-- Theo dõi lưu lượng truy vấn bất thường và số lượng client.
+- Enable recursion only for authorized address ranges or identities.
+- Separate internal recursive resolvers from public authoritative DNS.
+- Enforce ACLs and firewalls at both host and network layers.
+- Block Internet access to internal resolvers.
+- Test from approved network zones to confirm recursion is refused for unauthorized sources.
+- Monitor anomalous query volume and client counts.
 
-### 5.2. DNS reflection và amplification
+### 5.2. DNS reflection and amplification
 
-DNS có thể bị lợi dụng trong tấn công phản xạ/khuếch đại: kẻ tấn công giả mạo địa chỉ nguồn trong truy vấn tới resolver hoặc authoritative server, khiến phản hồi lớn được gửi tới nạn nhân.
+DNS can be abused in reflection/amplification attacks: attackers spoof the source address in queries to resolvers or authoritative servers, directing large responses at a victim.
 
-Các kiểm soát gồm:
+Controls include:
 
-- Không vận hành open recursive resolver.
-- Giới hạn recursion theo nguồn tin cậy.
-- Áp dụng response rate limiting trên authoritative server khi phù hợp.
-- Dùng network anti-spoofing/egress filtering ở hạ tầng.
-- Theo dõi kích thước và tỷ lệ truy vấn/phản hồi bất thường.
-- Phối hợp với nhà cung cấp khi có lưu lượng DDoS.
+- Never run open recursive resolvers.
+- Restrict recursion to trusted sources.
+- Apply response rate limiting on authoritative servers where appropriate.
+- Enforce network anti-spoofing/egress filtering at the infrastructure layer.
+- Monitor anomalous query/response sizes and ratios.
+- Coordinate with providers during DDoS traffic events.
 
-Rate limiting không thay thế cấu hình ACL đúng. Cần tránh làm ảnh hưởng truy vấn hợp lệ hoặc các resolver dùng chung.
+Rate limiting does not replace proper ACLs. Avoid disrupting legitimate queries or shared resolvers.
 
 ### 5.3. Cache poisoning
 
-DNS cache poisoning là việc làm resolver lưu câu trả lời giả hoặc không hợp lệ, khiến client nhận thông tin phân giải sai. Kết quả có thể chuyển người dùng hoặc workload tới máy chủ do kẻ tấn công kiểm soát.
+DNS cache poisoning causes a resolver to store forged or invalid answers, returning erroneous resolution data to clients. This can redirect users or workloads to attacker-controlled servers.
 
-Các lớp phòng vệ:
+Defense layers:
 
-- Dùng resolver được duy trì và cập nhật.
-- Bật DNSSEC validation khi phù hợp.
-- Bảo đảm resolver dùng transaction ID và source port entropy theo triển khai hiện đại.
-- Áp dụng bailiwick checking và quy tắc chấp nhận dữ liệu bổ sung đúng chuẩn.
-- Giới hạn truy vấn recursion từ client.
-- Theo dõi thay đổi bất thường của record và upstream.
-- Không tự xây dựng DNS resolver hoặc cache nếu không có năng lực duy trì an toàn.
+- Run maintained, patched resolver software.
+- Enable DNSSEC validation where appropriate.
+- Ensure resolvers use transaction ID and source port entropy per modern implementations.
+- Enforce bailiwick checking and standards-compliant handling of additional records.
+- Restrict recursive queries from unauthorized clients.
+- Monitor unusual record and upstream changes.
+- Do not build custom DNS resolvers or caches without the capability to maintain them securely.
 
-DNSSEC giúp xác minh tính xác thực và toàn vẹn của dữ liệu DNS đã ký; nó không bảo vệ mọi tên miền và không thay thế TLS, xác thực ứng dụng hoặc kiểm soát endpoint.
+DNSSEC helps verify authenticity and integrity of signed DNS data; it does not protect all domains and does not replace TLS, application authentication, or endpoint controls.
 
 ### 5.4. DNS rebinding
 
-DNS rebinding là kỹ thuật trong đó một tên miền có thể trả về các địa chỉ IP khác nhau theo thời gian hoặc theo truy vấn. Trong một số kịch bản, trình duyệt hoặc dịch vụ có thể ban đầu truy cập một địa chỉ công khai rồi sau đó kết nối tới địa chỉ private hoặc localhost dưới cùng tên miền.
+DNS rebinding is a technique where a domain returns different IP addresses over time or across queries. In certain scenarios, a browser or service may initially access a public address and then connect to a private address or localhost under the same domain name.
 
-Rủi ro đặc biệt liên quan tới ứng dụng có thể fetch URL do người dùng cung cấp, preview link, webhook validator, image proxy hoặc document converter. Đây là một con đường dẫn tới SSRF.
+This risk particularly affects applications that fetch user-supplied URLs, link previews, webhook validators, image proxies, or document converters—serving as a vector for SSRF.
 
-Biện pháp:
+Controls:
 
-- Chỉ cho phép scheme và host theo allowlist khi chức năng có thể fetch URL.
-- Resolve tên miền và kiểm tra tất cả địa chỉ A/AAAA trả về.
-- Chặn loopback, link-local, private, multicast, unspecified và dải địa chỉ dành riêng theo policy.
-- Kiểm tra lại đích sau mỗi redirect và trước khi mở kết nối.
-- Giữ kết nối gắn với địa chỉ đã xác minh hoặc dùng egress proxy có policy để giảm DNS time-of-check/time-of-use.
-- Không cho parser hoặc worker truy cập trực tiếp cloud metadata endpoint.
-- Không dựa vào kiểm tra URL string hoặc một lần DNS lookup duy nhất.
+- Enforce scheme and host allowlists when functionality fetches URLs.
+- Resolve domains and inspect all returned A/AAAA addresses.
+- Block loopback, link-local, private, multicast, unspecified, and reserved ranges per policy.
+- Re-validate destinations after every redirect and before opening connections.
+- Pin connections to the validated IP address or route through policy-enforcing egress proxies to mitigate DNS time-of-check/time-of-use gaps.
+- Block parsers or workers from directly accessing cloud metadata endpoints.
+- Never rely solely on URL string checks or a single DNS lookup.
 
-Việc chặn dải private cần phù hợp kiến trúc: một service nội bộ có thể cần truy cập private service được phê duyệt. Trong trường hợp đó, dùng allowlist cụ thể thay vì cho phép toàn bộ private network.
+Blocking private ranges must fit the architecture: an internal service may need to call approved private services. In such cases, use specific allowlists rather than permitting the entire private network.
 
-### 5.5. DNS tunneling và exfiltration
+### 5.5. DNS tunneling and exfiltration
 
-DNS tunneling có thể mã hóa dữ liệu trong tên truy vấn hoặc dùng phản hồi DNS để truyền dữ liệu. Kỹ thuật này có thể bị dùng để điều khiển malware hoặc đưa dữ liệu ra ngoài qua một kênh mà firewall cho phép.
+DNS tunneling can encode data inside query names or use DNS responses to transport data. It can be used for malware command-and-control or exfiltrating data over a firewall-permitted channel.
 
-Dấu hiệu có thể gồm:
+Indicators may include:
 
-- Tên truy vấn dài hoặc có entropy cao bất thường.
-- Số lượng truy vấn TXT hoặc truy vấn tới một domain hiếm tăng đột biến.
-- Subdomain duy nhất xuất hiện với tần suất cao.
-- Tỷ lệ NXDOMAIN hoặc truy vấn bất thường tăng.
-- Một workload truy vấn nhiều domain mới hoặc domain có tuổi đời thấp.
-- Kích thước và tần suất truy vấn không phù hợp hành vi ứng dụng.
+- Unusually long query names or high entropy.
+- Spikes in TXT queries or queries to rare domains.
+- High frequency of unique subdomains.
+- Elevated NXDOMAIN rates or anomalous queries.
+- A workload querying many newly observed or recently registered domains.
+- Query sizes and frequencies inconsistent with application behavior.
 
-Biện pháp:
+Controls:
 
-- Buộc workload dùng resolver được quản lý.
-- Hạn chế DNS outbound trực tiếp tới Internet từ workload.
-- Theo dõi query log và áp dụng detection theo baseline.
-- Dùng DNS filtering hoặc policy cho domain rủi ro.
-- Giới hạn loại record hoặc kích thước theo policy nếu không ảnh hưởng nghiệp vụ.
-- Điều tra theo host, workload identity và thời điểm thay đổi.
+- Force workloads to use managed resolvers.
+- Restrict direct outbound DNS to the Internet from workloads.
+- Monitor query logs and apply baseline-driven detection.
+- Apply DNS filtering or policies for risky domains.
+- Restrict record types or sizes per policy without breaking business operations.
+- Investigate by host, workload identity, and change timestamps.
 
-Không nên chặn TXT toàn cục chỉ vì một số hoạt động tunneling dùng TXT; nhiều dịch vụ hợp lệ cần TXT cho SPF, DKIM, xác minh domain và các chức năng khác.
+Do not globally block TXT records merely because some tunneling uses TXT; many legitimate services depend on TXT for SPF, DKIM, domain verification, and other functions.
 
-### 5.6. Rò rỉ tên miền nội bộ
+### 5.6. Internal domain leakage
 
-Tên máy, service, môi trường và zone nội bộ có thể bị tiết lộ qua:
+Internal hostnames, services, environments, and zones can leak via:
 
-- Truy vấn bị gửi tới resolver công cộng do cấu hình sai.
-- Search suffix và truy vấn tên ngắn.
-- Log DNS được chia sẻ quá rộng.
-- Zone transfer hoặc authoritative server cấu hình sai.
-- Certificate transparency và dữ liệu công khai khác kết hợp với DNS.
-- Tên miền trong email, log hoặc tài liệu.
+- Misconfigured queries sent to public resolvers.
+- Search suffixes and short-name queries.
+- Overly broadly shared DNS logs.
+- Misconfigured zone transfers or authoritative servers.
+- Certificate transparency and other public datasets combined with DNS.
+- Domain names exposed in emails, logs, or documentation.
 
-Biện pháp:
+Controls:
 
-- Dùng private zone cho tên nội bộ.
-- Không gửi truy vấn nội bộ tới upstream công cộng nếu không cần.
-- Giới hạn quyền xem query log.
-- Hạn chế AXFR/IXFR cho secondary DNS được phép.
-- Không dựa vào tính bí mật của hostname như một biện pháp authorization.
+- Use private zones for internal names.
+- Prevent internal queries from forwarding to public upstreams unnecessarily.
+- Restrict read access to query logs.
+- Limit AXFR/IXFR transfers to authorized secondary DNS servers.
+- Never rely on hostname secrecy as an authorization control.
 
-### 5.7. Dangling DNS và subdomain takeover
+### 5.7. Dangling DNS and subdomain takeover
 
-Một record CNAME hoặc record tương tự có thể tiếp tục trỏ tới dịch vụ cloud/SaaS đã bị xóa hoặc không còn được tổ chức kiểm soát. Nếu bên khác có thể đăng ký lại tài nguyên đích, họ có thể chiếm quyền phục vụ nội dung dưới subdomain của tổ chức.
+A CNAME or similar record may continue pointing to a cloud/SaaS resource that was deleted or left organizational control. If a third party can re-register that target resource, they can serve content under the organization's subdomain.
 
-Biện pháp:
+Controls:
 
-- Inventory DNS record và dependency đích.
-- Khi ngừng dịch vụ, xóa hoặc cập nhật record liên quan.
-- Theo dõi CNAME trỏ tới resource không còn tồn tại.
-- Xác minh ownership của dịch vụ đích trước khi tạo record.
-- Gắn owner và quy trình decommission cho mỗi record.
+- Inventory DNS records and their target dependencies.
+- Remove or update related records when decommissioning services.
+- Monitor for CNAMEs pointing to nonexistent resources.
+- Verify ownership of target services before creating records.
+- Assign an owner and decommission workflow to every record.
 
-### 5.8. DNS hijacking và thay đổi trái phép
+### 5.8. DNS hijacking and unauthorized changes
 
-Kẻ tấn công có thể thay đổi record, nameserver, registrar setting, forwarding rule hoặc cấu hình resolver nếu chiếm được tài khoản quản trị.
+Attackers can alter records, nameservers, registrar settings, forwarding rules, or resolver configs if they compromise administrative accounts.
 
-Biện pháp:
+Controls:
 
-- Bảo vệ registrar, DNS hosting account và cloud IAM bằng MFA.
-- Dùng quyền tối thiểu và tách vai trò sửa zone, quản lý billing và quản trị tài khoản.
-- Bật audit log và cảnh báo thay đổi record/NS/DS.
-- Dùng change approval cho zone quan trọng.
-- Khóa chuyển registrar và quản lý domain renewal.
-- Có quy trình khôi phục zone và xác minh bản ghi chuẩn.
+- Protect registrar, DNS hosting accounts, and cloud IAM with MFA.
+- Enforce least privilege and separate roles for zone edits, billing, and account administration.
+- Enable audit logs and alerts for record/NS/DS changes.
+- Require change approvals for critical zones.
+- Enable registrar transfer locks and manage domain renewals.
+- Maintain zone recovery procedures and verified record baselines.
 
 ## 6. DNSSEC validation
 
-DNSSEC bổ sung chữ ký số cho dữ liệu DNS để resolver xác minh dữ liệu nhận được có nguồn gốc hợp lệ và không bị sửa đổi trên đường truyền hoặc trong quá trình phân giải.
+DNSSEC adds digital signatures to DNS data so resolvers can verify received records originate legitimately and were not altered in transit or during resolution.
 
-### 6.1. Các khái niệm cơ bản
+### 6.1. Core concepts
 
-- **DNSKEY:** record chứa khóa công khai của zone.
-- **RRSIG:** chữ ký số cho một tập record.
-- **DS:** record ở zone cha liên kết với khóa của zone con.
-- **NSEC/NSEC3:** cơ chế chứng minh một tên hoặc record không tồn tại theo DNSSEC.
-- **Trust anchor:** điểm bắt đầu mà validator tin cậy để xây dựng chuỗi xác thực.
-- **Validating resolver:** resolver thực hiện kiểm tra DNSSEC trước khi trả kết quả.
+- **DNSKEY:** record containing the zone's public key.
+- **RRSIG:** digital signature covering a record set.
+- **DS:** record in the parent zone linking to the child zone's key.
+- **NSEC/NSEC3:** mechanisms proving a name or record does not exist under DNSSEC.
+- **Trust anchor:** starting point trusted by a validator to build the authentication chain.
+- **Validating resolver:** a resolver performing DNSSEC checks before returning results.
 
-### 6.2. DNSSEC bảo vệ điều gì?
+### 6.2. What DNSSEC protects
 
-DNSSEC giúp phát hiện dữ liệu DNS giả mạo hoặc bị thay đổi đối với zone đã ký và chuỗi trust được cấu hình đúng. Nó không mã hóa truy vấn, không che tên miền khỏi người quan sát và không chứng minh website hoặc dịch vụ đích an toàn.
+DNSSEC detects forged or tampered DNS data for signed zones with properly configured trust chains. It does not encrypt queries, hide domain names from observers, or prove that a target website or service is benign.
 
-DNSSEC cũng không ngăn chủ sở hữu một domain hợp lệ công bố địa chỉ IP private hoặc thay đổi record theo chính sách của họ. Vì vậy, ứng dụng chống SSRF vẫn cần kiểm tra địa chỉ đích.
+DNSSEC also does not stop a legitimate domain owner from publishing private IP addresses or altering records per their policy. Therefore, SSRF-defending applications must still inspect target addresses.
 
-### 6.3. Triển khai và vận hành
+### 6.3. Deployment and operations
 
-- Xác định zone nào cần ký và resolver nào thực hiện validation.
-- Quản lý khóa ký, DS record và lịch rotation.
-- Theo dõi trạng thái hết hạn chữ ký.
-- Kiểm thử trust chain sau khi thay đổi registrar hoặc DNS provider.
-- Theo dõi SERVFAIL tăng đột biến do lỗi DNSSEC.
-- Có kế hoạch xử lý khi rollover hoặc DS configuration sai.
+- Identify which zones need signing and which resolvers perform validation.
+- Manage signing keys, DS records, and rotation schedules.
+- Monitor signature expiration status.
+- Test trust chains after registrar or DNS provider changes.
+- Monitor spikes in SERVFAIL caused by DNSSEC errors.
+- Maintain runbooks for misconfigured rollovers or DS records.
 
-Không nên tắt DNSSEC validation toàn cục để khắc phục một domain cấu hình lỗi. Hãy xác định zone và chuỗi trust bị ảnh hưởng, sửa dữ liệu hoặc áp dụng ngoại lệ có phạm vi, owner và thời hạn rõ ràng.
+Do not disable DNSSEC validation globally to work around a single misconfigured domain. Identify the affected zone and trust chain, fix the records, or grant a scoped exception with an owner and expiration date.
 
-## 7. DNS encryption: DoT và DoH
+## 7. DNS encryption: DoT and DoH
 
-DNS truyền thống thường không mã hóa truy vấn trên đường truyền. DNS-over-TLS (DoT) và DNS-over-HTTPS (DoH) bảo vệ kênh giữa client và resolver bằng TLS.
+Traditional DNS does not encrypt queries in transit. DNS-over-TLS (DoT) and DNS-over-HTTPS (DoH) protect the channel between client and resolver using TLS.
 
-### 7.1. Lợi ích và giới hạn
+### 7.1. Benefits and limitations
 
-DoT/DoH giúp giảm khả năng bên trung gian trên đường truyền đọc hoặc sửa truy vấn DNS. Tuy nhiên:
+DoT/DoH reduce the ability of network intermediaries to read or modify DNS queries. However:
 
-- Resolver vẫn nhìn thấy truy vấn mà nó xử lý.
-- Metadata về kết nối vẫn có thể quan sát ở một số lớp.
-- DoH có thể dùng chung HTTPS với lưu lượng web, gây khó khăn cho policy mạng nếu không có quản lý endpoint.
-- Malware hoặc ứng dụng có thể tự chọn resolver ngoài policy nếu egress không được kiểm soát.
-- Mã hóa không xác minh rằng domain đích an toàn hoặc phù hợp nghiệp vụ.
+- The resolver still sees the queries it processes.
+- Connection metadata can still be observed at certain layers.
+- DoH shares HTTPS ports with web traffic, complicating network policy enforcement without endpoint management.
+- Malware or applications may select unauthorized resolvers if egress is uncontrolled.
+- Encryption does not verify that a destination domain is safe or business-approved.
 
-### 7.2. Quản lý resolver được phép
+### 7.2. Managing permitted resolvers
 
-Tổ chức cần quyết định:
+Organizations must decide:
 
-- Client có được dùng DoH/DoT công cộng tùy ý không?
-- Resolver nào được phép cho từng nhóm thiết bị và workload?
-- Cách quản lý browser secure DNS và resolver riêng của ứng dụng.
-- Cách xử lý thiết bị roaming hoặc làm việc từ xa.
-- Logging và retention ở resolver nào.
-- Cách ngăn bypass DNS filtering bằng kết nối trực tiếp tới resolver khác.
+- Whether clients may use arbitrary public DoH/DoT resolvers.
+- Which resolvers are authorized per device group and workload.
+- How browser secure DNS and application-specific resolvers are managed.
+- How roaming or remote devices are handled.
+- Which resolver handles logging and retention.
+- How to prevent bypassing DNS filtering via direct connections to other resolvers.
 
-Không nên chặn DoH/DoT một cách tùy tiện nếu tổ chức cần chúng để bảo vệ quyền riêng tư. Hãy quản lý endpoint, identity, policy và logging nhất quán.
+Do not block DoH/DoT arbitrarily if organizational privacy policies require them. Manage endpoints, identities, policies, and logging consistently.
 
-## 8. DNS forwarding và split-horizon an toàn
+## 8. Secure DNS forwarding and split-horizon
 
-### 8.1. Quy tắc forwarding theo zone
+### 8.1. Forwarding rules by zone
 
-Xác định zone nào được chuyển tới upstream nào. Ví dụ:
+Specify which zones forward to which upstreams. Example:
 
-| Zone | Resolver đích | Mục đích |
+| Zone | Target resolver | Purpose |
 |---|---|---|
-| Zone nội bộ doanh nghiệp | Corporate DNS | Phân giải tên nội bộ |
-| Private zone cloud | Cloud VPC resolver | Phân giải workload trong cloud |
-| Public Internet | Approved recursive upstream | Phân giải domain công cộng |
-| Zone đối tác | Resolver/endpoint theo kết nối riêng | Tích hợp đã phê duyệt |
+| Enterprise internal zone | Corporate DNS | Internal name resolution |
+| Cloud private zone | Cloud VPC resolver | Cloud workload resolution |
+| Public Internet | Approved recursive upstream | Public domain resolution |
+| Partner zone | Dedicated interconnect resolver/endpoint | Approved integration |
 
-Tránh cấu hình forwarding quá rộng khiến truy vấn nội bộ bị gửi ra upstream không phù hợp. Cần phát hiện forwarding loop và xác định hành vi khi upstream lỗi.
+Avoid overly broad forwarding rules that send internal queries to inappropriate upstreams. Detect forwarding loops and define upstream failure behavior.
 
-### 8.2. Split-horizon và view
+### 8.2. Split-horizon and views
 
-Nếu dùng nhiều view, xác định tiêu chí chọn view: source network, client identity, interface hoặc policy. Tránh dựa trên một địa chỉ nguồn có thể bị giả mạo nếu kiến trúc không bảo đảm nguồn đó.
+When using multiple views, define selection criteria: source network, client identity, interface, or policy. Avoid relying on spoofable source addresses when the architecture cannot guarantee source integrity.
 
-Kiểm thử từ từng vùng mạng và loại client để xác nhận nhận đúng câu trả lời. Ghi lại trường hợp cùng tên có kết quả khác nhau để tránh nhầm khi điều tra sự cố.
+Test from every network zone and client type to verify accurate responses. Document cases where identical names yield different answers to avoid confusion during incident investigations.
 
-### 8.3. DNS search suffix
+### 8.3. DNS search suffixes
 
-Search suffix giúp client phân giải tên ngắn bằng cách thêm suffix. Cấu hình quá rộng hoặc không cần thiết có thể khiến hostname nội bộ được gửi tới resolver ngoài tổ chức, gây rò rỉ thông tin và tạo cơ hội cho domain bên ngoài trả lời tên chưa tồn tại.
+Search suffixes help clients resolve short names by appending suffixes. Overly broad or unnecessary suffixes can cause internal hostnames to be sent to external resolvers, leaking information and allowing external domains to answer for nonexistent names.
 
-Giới hạn suffix theo môi trường và domain nội bộ; tránh danh sách suffix dài hoặc có tên miền không thuộc tổ chức.
+Restrict suffixes to specific environments and internal domains; avoid long suffix lists or domains outside organizational control.
 
-## 9. Hardening resolver
+## 9. Hardening resolvers
 
-### 9.1. Giới hạn client và recursion
+### 9.1. Restricting clients and recursion
 
-- Chỉ cho phép subnet, interface hoặc workload được phê duyệt truy vấn resolver nội bộ.
-- Tắt recursion trên listener công khai nếu không cần.
-- Tách resolver nội bộ và authoritative public DNS.
-- Chặn truy cập trực tiếp tới resolver khác từ workload nếu policy yêu cầu tập trung.
-- Dùng firewall, ACL và security group để giới hạn UDP/TCP 53, DoT và DoH endpoint.
-- Giới hạn truy vấn theo client và áp dụng rate limit phù hợp.
+- Allow only approved subnets, interfaces, or workloads to query internal resolvers.
+- Disable recursion on public listeners unless required.
+- Separate internal resolvers from authoritative public DNS.
+- Block direct workload access to external resolvers if policy mandates centralized DNS.
+- Use firewalls, ACLs, and security groups to restrict UDP/TCP 53, DoT, and DoH endpoints.
+- Limit per-client queries and enforce appropriate rate limits.
 
-### 9.2. Bảo vệ resolver host và service
+### 9.2. Protecting resolver hosts and services
 
-- Cập nhật phần mềm resolver và hệ điều hành.
-- Chạy bằng tài khoản không đặc quyền.
-- Giới hạn filesystem, capability và service permission.
-- Tắt module hoặc plugin không cần.
-- Bảo vệ file cấu hình, zone transfer key và DNSSEC key.
-- Quản lý secret bằng kho phù hợp.
-- Giới hạn management interface vào mạng quản trị.
-- Đồng bộ thời gian để hỗ trợ log và DNSSEC validation.
+- Patch resolver software and operating systems.
+- Run under unprivileged accounts.
+- Restrict filesystem access, capabilities, and service permissions.
+- Disable unnecessary modules or plugins.
+- Protect configuration files, zone transfer keys, and DNSSEC keys.
+- Store secrets in appropriate vaults.
+- Restrict management interfaces to the management network.
+- Synchronize clocks to support logging and DNSSEC validation.
 
-### 9.3. Cache và response policy
+### 9.3. Cache and response policies
 
-- Dùng resolver có cache implementation được duy trì.
-- Bật DNSSEC validation khi phù hợp.
-- Theo dõi cache hit/miss, SERVFAIL và NXDOMAIN.
-- Không cho client tùy ý flush cache toàn cục.
-- Có quy trình xử lý record sai hoặc thay đổi khẩn cấp.
-- Dùng response rate limiting trên authoritative server khi phù hợp.
-- Xác định policy cho serve-stale và negative caching.
+- Use resolvers with actively maintained cache implementations.
+- Enable DNSSEC validation where appropriate.
+- Monitor cache hit/miss, SERVFAIL, and NXDOMAIN rates.
+- Prohibit arbitrary clients from flushing the global cache.
+- Maintain workflows for incorrect records or emergency changes.
+- Enable response rate limiting on authoritative servers when appropriate.
+- Define policies for serve-stale and negative caching.
 
-### 9.4. Quản trị và thay đổi
+### 9.4. Administration and changes
 
-- MFA cho registrar và DNS hosting account.
-- Role riêng cho thay đổi zone, nameserver và resolver config.
-- Phê duyệt thay đổi đối với domain quan trọng.
-- Audit mọi thay đổi record, forwarding rule, ACL và DNSSEC.
-- Backup zone và cấu hình resolver.
-- Kiểm thử restore định kỳ.
-- Có quy trình khẩn cấp khi tài khoản DNS bị chiếm.
+- Require MFA for registrar and DNS hosting accounts.
+- Separate roles for editing zones, nameservers, and resolver configs.
+- Require change approvals for critical domains.
+- Audit all record, forwarding rule, ACL, and DNSSEC changes.
+- Back up zones and resolver configurations.
+- Test restores periodically.
+- Maintain emergency procedures for compromised DNS accounts.
 
-## 10. Kiểm soát DNS trong ứng dụng và workload
+## 10. Controlling DNS in applications and workloads
 
-Không phải mọi truy vấn đều đi qua resolver hệ điều hành. Một số runtime, browser, agent hoặc ứng dụng có thể dùng DNS client riêng.
+Not all queries traverse the OS resolver. Certain runtimes, browsers, agents, or applications use built-in DNS clients.
 
-### 10.1. Quản lý DNS egress
+### 10.1. Managing DNS egress
 
-Nếu tổ chức cần kiểm soát truy vấn tập trung:
+If the organization requires centralized query control:
 
-- Chỉ cho workload truy vấn resolver được chỉ định.
-- Chặn DNS trực tiếp tới Internet từ subnet không cần.
-- Quản lý DoH/DoT endpoint qua policy.
-- Theo dõi ứng dụng dùng resolver riêng.
-- Xác minh DNS qua VPN và khi thiết bị roaming.
+- Allow workloads to query only designated resolvers.
+- Block direct DNS to the Internet from subnets that do not need it.
+- Govern DoH/DoT endpoints via policy.
+- Monitor applications using embedded resolvers.
+- Verify DNS behavior over VPNs and when devices roam.
 
-### 10.2. DNS và SSRF
+### 10.2. DNS and SSRF
 
-Khi backend fetch URL, kiểm soát DNS cần nằm trong cùng policy với kiểm soát HTTP:
+When backends fetch URLs, DNS controls must sit alongside HTTP controls:
 
-1. Parse URL và chỉ chấp nhận scheme cần thiết.
-2. Xác minh hostname theo allowlist nếu nghiệp vụ có thể.
-3. Resolve A và AAAA.
-4. Kiểm tra tất cả địa chỉ trả về với policy IP.
-5. Kết nối tới địa chỉ đã xác minh, tránh resolve lại không kiểm soát.
-6. Kiểm tra lại khi redirect hoặc mở kết nối mới.
-7. Giới hạn port, thời gian, số lần redirect và kích thước phản hồi.
-8. Dùng egress proxy hoặc network policy để thực thi giới hạn ở lớp mạng.
+1. Parse URLs and accept only required schemes.
+2. Validate hostnames against allowlists where business logic permits.
+3. Resolve both A and AAAA records.
+4. Check all returned addresses against IP policies.
+5. Connect directly to the validated address to avoid uncontrolled re-resolution.
+6. Re-validate upon redirects or opening new connections.
+7. Limit ports, timeouts, redirect counts, and response sizes.
+8. Use egress proxies or network policies to enforce limits at the network layer.
 
-Không chỉ kiểm tra hostname bằng regex. DNS có thể trả nhiều địa chỉ, CNAME chain và kết quả khác theo thời gian.
+Do not validate hostnames using regex alone. DNS can return multiple addresses, CNAME chains, and changing answers over time.
 
 ### 10.3. Service discovery
 
-Microservice có thể dùng DNS để tìm service nội bộ. Cần:
+Microservices can use DNS to locate internal services. Ensure:
 
-- Đặt tên service và zone theo quy ước.
-- Giới hạn ai có thể tạo hoặc sửa record.
-- Đồng bộ lifecycle của service với record.
-- Kiểm tra record stale khi workload bị xóa.
-- Không dùng hostname như bằng chứng authorization.
-- Xác thực service identity ở lớp kết nối hoặc ứng dụng.
+- Service names and zones follow naming conventions.
+- Write access to create or edit records is restricted.
+- Service lifecycles stay synchronized with records.
+- Stale records are checked when workloads terminate.
+- Hostnames are never treated as proof of authorization.
+- Service identity is authenticated at the connection or application layer.
 
-## 11. DNS logging và giám sát
+## 11. DNS logging and monitoring
 
-DNS query log có thể tiết lộ người dùng, workload, ứng dụng và hoạt động nghiệp vụ. Vì vậy, logging phải cân bằng khả năng điều tra với quyền riêng tư.
+DNS query logs can expose users, workloads, applications, and business activity. Logging must balance investigative utility with privacy.
 
-### 11.1. Trường log hữu ích
+### 11.1. Useful log fields
 
-- Thời điểm và resolver instance.
-- Client IP hoặc workload identity theo policy.
-- Query name và query type.
-- Response code và answer category.
-- Upstream hoặc forwarding rule được sử dụng.
+- Timestamp and resolver instance.
+- Client IP or workload identity per policy.
+- Query name and query type.
+- Response code and answer category.
+- Upstream or forwarding rule used.
 - DNSSEC validation status.
-- Latency, cache hit/miss và retry.
-- Policy action: allow, block, sinkhole hoặc rate limited.
-- Correlation ID hoặc workload metadata nếu có.
+- Latency, cache hit/miss, and retries.
+- Policy action: allow, block, sinkhole, or rate limited.
+- Correlation ID or workload metadata if available.
 
-Không nên lưu query log vô thời hạn hoặc chia sẻ rộng. Đặt retention, masking, access control và quy trình cung cấp log cho điều tra.
+Do not retain query logs indefinitely or share them broadly. Set retention, masking, access controls, and investigative disclosure workflows.
 
-### 11.2. Chỉ số vận hành
+### 11.2. Operational metrics
 
-- Query volume theo resolver và client.
+- Query volume per resolver and client.
 - Cache hit ratio.
 - Latency p50/p95/p99.
-- SERVFAIL, NXDOMAIN và timeout rate.
+- SERVFAIL, NXDOMAIN, and timeout rates.
 - Upstream availability.
-- DNSSEC validation failure.
-- Số client truy vấn resolver ngoài policy.
-- Số lượng query dài hoặc entropy cao.
-- Tỷ lệ domain mới hoặc domain bị policy block.
-- Lưu lượng UDP/TCP 53 và DoT/DoH.
+- DNSSEC validation failures.
+- Number of clients querying unauthorized resolvers.
+- Volume of long or high-entropy queries.
+- Rate of newly observed or policy-blocked domains.
+- UDP/TCP 53 vs. DoT/DoH traffic volumes.
 
-### 11.3. Phát hiện bất thường
+### 11.3. Anomaly detection
 
-Theo dõi:
+Monitor for:
 
-- Một client tạo số lượng truy vấn tăng đột biến.
-- Truy vấn liên tục tới domain ngẫu nhiên hoặc subdomain dài.
-- Một workload truy vấn resolver không được phê duyệt.
-- Thay đổi record quan trọng ngoài change window.
-- CNAME trỏ tới dịch vụ không còn tồn tại.
-- Resolver trả lời đệ quy cho nguồn Internet không được phép.
-- DNSSEC validation failure tăng bất thường.
-- Query log chứa tên nội bộ bị gửi tới upstream công cộng.
+- A single client generating sudden spikes in query volume.
+- Continuous queries to random domains or long subdomains.
+- A workload querying unapproved resolvers.
+- Changes to critical records outside change windows.
+- CNAMEs pointing to decommissioned services.
+- Resolvers answering recursively for unauthorized Internet sources.
+- Unusual spikes in DNSSEC validation failures.
+- Query logs showing internal names sent to public upstreams.
 
-Một tín hiệu đơn lẻ không đủ kết luận có tấn công. Cần kết hợp identity, process, network flow, thời điểm deploy và baseline nghiệp vụ.
+A single signal is insufficient to conclude an attack. Correlate identity, process, network flows, deployment times, and business baselines.
 
-## 12. Inventory cho DNS resolver
+## 12. DNS resolver inventory
 
-Inventory cần bao phủ resolver, upstream, zone, client, policy và quyền quản trị.
+The inventory must cover resolvers, upstreams, zones, clients, policies, and administrative permissions.
 
-### 12.1. Trường thông tin nên có
+### 12.1. Fields to include
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Resolver ID | Định danh resolver |
-| Role | Stub, recursive, forwarding hoặc authoritative |
-| Endpoint | IP, hostname, interface và port |
-| Network scope | Subnet, VPC/VNet, region hoặc site |
-| Allowed clients | Dải mạng hoặc identity được phép |
-| Recursion policy | Client nào được recursion |
-| Forwarding rules | Zone và upstream tương ứng |
-| Private zones/views | Zone nội bộ và tiêu chí chọn view |
-| DNSSEC | Validation, signing và trust anchor |
-| Transport | UDP/TCP 53, DoT hoặc DoH |
-| Cache policy | TTL, negative cache và serve-stale |
-| Logging | Query log, retention và access control |
-| Admin access | IAM role, account và management network |
-| Software version | Resolver version và patch status |
-| Owner | Nhóm chịu trách nhiệm |
-| Last reviewed | Ngày rà soát và bằng chứng |
+| Resolver ID | Resolver identifier |
+| Role | Stub, recursive, forwarding, or authoritative |
+| Endpoint | IP, hostname, interface, and port |
+| Network scope | Subnet, VPC/VNet, region, or site |
+| Allowed clients | Permitted network ranges or identities |
+| Recursion policy | Which clients may perform recursion |
+| Forwarding rules | Zones and corresponding upstreams |
+| Private zones/views | Internal zones and view selection criteria |
+| DNSSEC | Validation, signing, and trust anchors |
+| Transport | UDP/TCP 53, DoT, or DoH |
+| Cache policy | TTL, negative cache, and serve-stale |
+| Logging | Query logs, retention, and access control |
+| Admin access | IAM roles, accounts, and management network |
+| Software version | Resolver version and patch status |
+| Owner | Accountable team |
+| Last reviewed | Review date and evidence |
 
-### 12.2. Ví dụ bản ghi resolver
+### 12.2. Example resolver record
 
-Ví dụ YAML minh họa:
+Illustrative YAML example:
 
 ~~~yaml
 resolver_id: corp-recursive-prod-01
@@ -552,190 +552,190 @@ owner: network-platform-team
 status: active
 ~~~
 
-Giá trị chỉ mang tính minh họa. Không đưa secret, private key hoặc thông tin nhạy cảm không cần thiết vào inventory.
+Values are illustrative only. Do not include secrets, private keys, or unnecessary sensitive data in the inventory.
 
-## 13. Quy trình triển khai hoặc thay đổi resolver
+## 13. Resolver deployment or change workflow
 
-### Bước 1: Xác định nhu cầu
+### Step 1: Identify requirements
 
-Xác định client, workload, zone, loại truy vấn, độ sẵn sàng và yêu cầu quyền riêng tư. Phân biệt nhu cầu recursive, forwarding và authoritative.
+Identify clients, workloads, zones, query types, availability, and privacy requirements. Distinguish recursive, forwarding, and authoritative needs.
 
-### Bước 2: Xác định network và client scope
+### Step 2: Define network and client scope
 
-Liệt kê subnet, VPC/VNet, site, VPN và workload được phép truy vấn. Xác định các nguồn không được phép và nơi cần chặn DNS outbound trực tiếp.
+List subnets, VPCs/VNets, sites, VPNs, and workloads permitted to query. Identify unauthorized sources and where direct outbound DNS must be blocked.
 
-### Bước 3: Thiết kế upstream và forwarding
+### Step 3: Design upstreams and forwarding
 
-Chọn upstream có owner, SLA và chính sách phù hợp. Tạo quy tắc theo zone, tránh forwarding loop và bảo đảm zone nội bộ không bị gửi ra ngoài ngoài ý muốn.
+Select upstreams with clear owners, SLAs, and suitable policies. Create zone-specific rules, prevent forwarding loops, and ensure internal zones do not leak externally.
 
-### Bước 4: Cấu hình recursion, cache và DNSSEC
+### Step 4: Configure recursion, caching, and DNSSEC
 
-Chỉ bật recursion cho client được phép. Xác định cache policy, negative caching, serve-stale và DNSSEC validation. Có kế hoạch xử lý lỗi trust chain.
+Enable recursion only for authorized clients. Define cache policies, negative caching, serve-stale, and DNSSEC validation. Prepare runbooks for trust chain failures.
 
-### Bước 5: Bảo vệ transport và quản trị
+### Step 5: Secure transport and administration
 
-Chọn DoT/DoH khi phù hợp, bảo vệ endpoint quản trị, giới hạn quyền sửa cấu hình và bật audit. Đồng bộ thời gian và bảo vệ khóa.
+Select DoT/DoH where appropriate, protect admin endpoints, restrict configuration edit permissions, and enable auditing. Synchronize clocks and safeguard keys.
 
-### Bước 6: Kiểm thử
+### Step 6: Testing
 
-Kiểm thử phân giải hợp lệ, truy vấn bị từ chối, cache, DNSSEC, split-horizon, upstream failure và khả năng chống open recursion. Kiểm tra cả IPv4 và IPv6.
+Test legitimate resolution, denied queries, caching, DNSSEC, split-horizon, upstream failure, and resistance to open recursion. Verify both IPv4 and IPv6.
 
-### Bước 7: Triển khai có giám sát
+### Step 7: Monitored rollout
 
-Triển khai theo nhóm client hoặc vùng mạng, theo dõi latency, lỗi, query volume và policy action. Có rollback configuration đã kiểm chứng.
+Roll out by client group or network zone while monitoring latency, errors, query volume, and policy actions. Keep a validated rollback configuration ready.
 
-### Bước 8: Ghi inventory và xác nhận owner
+### Step 8: Record inventory and confirm owner
 
-Lưu endpoint, client scope, upstream, zone, version, policy, owner và bằng chứng kiểm thử.
+Store endpoints, client scope, upstreams, zones, versions, policies, owners, and test evidence.
 
-## 14. Kiểm thử DNS resolver có kiểm soát
+## 14. Controlled DNS resolver testing
 
-Chỉ kiểm thử resolver và vùng mạng được tổ chức cho phép. Dùng domain thử nghiệm do tổ chức kiểm soát, tránh tạo lưu lượng phản xạ tới bên thứ ba hoặc gửi truy vấn thử nghiệm vào hạ tầng không thuộc phạm vi.
+Test only resolvers and network zones authorized by the organization. Use test domains controlled by the organization, avoiding reflection traffic toward third parties or sending test queries into out-of-scope infrastructure.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Testing matrix
 
-| Hạng mục | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 |---|---|---|
-| Allowed client | Client thuộc subnet được phép truy vấn | Nhận câu trả lời theo policy |
-| Denied client | Nguồn không được phép yêu cầu recursion | Bị từ chối |
-| Open recursion | Kiểm tra từ vùng Internet hoặc test network được phê duyệt | Resolver không cung cấp recursion công khai |
-| Forwarding | Truy vấn từng zone | Được chuyển đúng upstream |
-| Split horizon | Cùng tên từ hai network view | Trả đúng câu trả lời theo view |
-| Cache | Truy vấn lặp trong TTL | Cache hoạt động đúng |
-| Negative cache | Truy vấn tên không tồn tại | Hành vi và TTL đúng policy |
-| DNSSEC valid | Zone thử nghiệm có chữ ký hợp lệ | Validation thành công |
-| DNSSEC invalid | Zone thử nghiệm có chuỗi chữ ký lỗi | Resolver từ chối theo policy |
-| Upstream failure | Upstream không sẵn sàng trong lab | Hành vi failover/serve-stale đúng thiết kế |
-| IPv6 | Truy vấn và kết nối qua AAAA | Không bỏ qua policy IPv6 |
-| DNS egress | Workload cố dùng resolver ngoài policy | Bị chặn hoặc phát cảnh báo |
-| Rebinding defense | URL thử nghiệm đổi giữa IP public và private | Fetcher không kết nối tới IP bị cấm |
-| Query logging | Truy vấn thử nghiệm | Log đủ thông tin và không lộ quá mức |
-| Admin change | Thay record hoặc forwarding rule | Có phê duyệt và audit |
-| Dangling record | Dependency đích đã bị xóa trong lab | Phát hiện record không còn owner |
+| Allowed client | Client in permitted subnet queries | Receives answers per policy |
+| Denied client | Unauthorized source requests recursion | Rejected |
+| Open recursion | Test from Internet or approved test network | Resolver does not provide public recursion |
+| Forwarding | Query each zone | Forwarded to the right upstream |
+| Split horizon | Same name from two network views | Returns view-appropriate answer |
+| Cache | Repeated queries within TTL | Caching operates properly |
+| Negative cache | Query nonexistent name | Behavior and TTL follow policy |
+| DNSSEC valid | Test zone with valid signature | Validation succeeds |
+| DNSSEC invalid | Test zone with broken signature chain | Resolver rejects per policy |
+| Upstream failure | Upstream unavailable in lab | Failover/serve-stale matches design |
+| IPv6 | Queries and connections via AAAA | IPv6 policies not bypassed |
+| DNS egress | Workload attempts unauthorized resolver | Blocked or triggers alert |
+| Rebinding defense | Test URL switches between public and private IP | Fetcher refuses forbidden IP |
+| Query logging | Test queries | Logs capture sufficient data without overexposing |
+| Admin change | Modify record or forwarding rule | Approved and audited |
+| Dangling record | Target dependency deleted in lab | Ownerless record detected |
 
-### 14.2. Kiểm thử DNSSEC
+### 14.2. Testing DNSSEC
 
-Dùng zone thử nghiệm có trạng thái hợp lệ và trạng thái lỗi được kiểm soát. Xác minh resolver trả kết quả đúng theo validation policy và log cho biết lý do khi validation thất bại. Không tạo lỗi DNSSEC trên zone production để thử nghiệm.
+Use test zones with valid and controlled broken states. Verify the resolver returns results matching its validation policy and logs failure reasons. Never break DNSSEC on production zones to test.
 
-### 14.3. Kiểm thử rebinding và SSRF
+### 14.3. Testing rebinding and SSRF
 
-Sử dụng hostname và endpoint do tổ chức kiểm soát trong lab. Xác minh ứng dụng kiểm tra cả A và AAAA, chặn địa chỉ không được phép, kiểm tra redirect và không resolve lại tới đích khác sau khi đã phê duyệt.
+Use organization-controlled hostnames and endpoints in a lab. Verify the application checks both A and AAAA records, blocks disallowed addresses, re-validates redirects, and does not re-resolve to a different target after approval.
 
-### 14.4. Kiểm thử vận hành
+### 14.4. Operational testing
 
-Đo latency, cache hit ratio, timeout, SERVFAIL và khả năng xử lý khi một upstream ngừng hoạt động. Kiểm tra resolver mới không tạo vòng lặp forwarding hoặc làm lộ truy vấn nội bộ.
+Measure latency, cache hit ratios, timeouts, SERVFAIL rates, and handling when an upstream fails. Verify new resolvers do not create forwarding loops or leak internal queries.
 
-## 15. Ứng phó sự cố DNS
+## 15. DNS incident response
 
-### 15.1. Khi nghi ngờ DNS hijacking
+### 15.1. Suspected DNS hijacking
 
-1. Xác định domain, zone, resolver và record bị ảnh hưởng.
-2. Bảo toàn audit log từ registrar, DNS provider, cloud control plane và resolver.
-3. Xác minh tài khoản, MFA, API key và principal đã thay đổi cấu hình.
-4. So sánh record hiện tại với zone baseline đã xác minh.
-5. Khôi phục record và nameserver theo quy trình có kiểm soát.
-6. Thu hồi credential bị lộ và bảo vệ registrar/hosting account.
-7. Xử lý cache theo kế hoạch, lưu ý resolver downstream có thể còn giữ câu trả lời cũ.
-8. Kiểm tra certificate, TLS endpoint và traffic đã đi tới địa chỉ nào.
-9. Thông báo cho owner dịch vụ và các bên chịu ảnh hưởng.
-10. Cập nhật inventory, finding và biện pháp phòng ngừa.
+1. Identify affected domains, zones, resolvers, and records.
+2. Preserve audit logs from registrar, DNS provider, cloud control plane, and resolvers.
+3. Identify accounts, MFA, API keys, and principals that modified configurations.
+4. Compare current records against verified zone baselines.
+5. Restore records and nameservers using controlled procedures.
+6. Revoke compromised credentials and secure registrar/hosting accounts.
+7. Handle caches per plan, noting downstream resolvers may retain stale answers.
+8. Inspect certificates, TLS endpoints, and where traffic was routed.
+9. Notify service owners and affected parties.
+10. Update inventories, findings, and preventive controls.
 
-### 15.2. Khi nghi ngờ DNS tunneling
+### 15.2. Suspected DNS tunneling
 
-- Xác định client/workload tạo truy vấn bất thường.
-- Liên kết query log với process, user, container và network flow.
-- Cách ly workload theo quy trình nếu có dấu hiệu compromise.
-- Chặn domain hoặc resolver liên quan bằng policy có phạm vi.
-- Kiểm tra dữ liệu có thể đã được đưa ra ngoài.
-- Thu hồi credential nếu workload bị xâm phạm.
-- Giữ log và mẫu truy vấn cần thiết theo chính sách bảo toàn chứng cứ.
+- Identify the client/workload generating anomalous queries.
+- Correlate query logs with processes, users, containers, and network flows.
+- Isolate the workload per procedure if compromise indicators exist.
+- Block involved domains or resolvers with scoped policies.
+- Assess what data may have been exfiltrated.
+- Revoke credentials if the workload was compromised.
+- Retain necessary logs and query samples per evidence preservation policies.
 
-### 15.3. Khi resolver bị quá tải hoặc lạm dụng
+### 15.3. Resolver overload or abuse
 
-- Xác định nguồn truy vấn và loại traffic.
-- Giới hạn client không hợp lệ và chặn recursion công khai.
-- Áp dụng rate limit phù hợp.
-- Phối hợp với upstream/provider để giảm lưu lượng tấn công.
-- Bảo đảm resolver dự phòng và không thay đổi policy một cách tùy tiện.
-- Theo dõi cache, queue, CPU, network và latency trong quá trình phục hồi.
+- Identify query sources and traffic types.
+- Restrict invalid clients and block public recursion.
+- Apply appropriate rate limits.
+- Coordinate with upstreams/providers to mitigate attack traffic.
+- Ensure redundant resolvers and avoid arbitrary policy relaxation.
+- Monitor caches, queues, CPU, network, and latency during recovery.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-- **Mở recursion cho mọi nguồn:** biến resolver thành mục tiêu lạm dụng hoặc amplification.
-- **Dùng authoritative server làm recursive resolver công khai:** trộn vai trò và tăng rủi ro.
-- **Không quản lý upstream:** truy vấn nội bộ có thể rò rỉ hoặc đi qua resolver không tin cậy.
-- **Chỉ kiểm tra DNS một lần trong SSRF defense:** bỏ qua rebinding, redirect và nhiều địa chỉ trả về.
-- **Cho rằng DNSSEC ngăn mọi DNS attack:** DNSSEC không mã hóa truy vấn và không thay thế kiểm tra IP hoặc TLS.
-- **Cho phép ứng dụng dùng resolver tùy ý:** bypass DNS filtering và logging tập trung.
-- **Không kiểm tra IPv6:** policy chỉ chặn IPv4 nhưng bỏ sót đường kết nối IPv6.
-- **Lưu query log quá rộng hoặc quá lâu:** làm lộ hành vi người dùng và tên service nội bộ.
-- **Không rà soát dangling record:** tạo cơ hội subdomain takeover.
-- **Không audit thay đổi DNS:** khó xác định ai đã sửa record hoặc forwarding rule.
-- **Dùng DNS TTL làm cơ chế authorization:** cache cũ có thể tiếp tục tồn tại sau thay đổi.
-- **Chặn record type một cách máy móc:** gây gián đoạn các dịch vụ hợp lệ như email và xác minh domain.
+- **Opening recursion to all sources:** turns the resolver into an abuse or amplification target.
+- **Using an authoritative server as a public recursive resolver:** mixes roles and raises risk.
+- **Neglecting upstream governance:** internal queries can leak or pass through untrusted resolvers.
+- **Checking DNS once in SSRF defense:** misses rebinding, redirects, and multiple returned addresses.
+- **Assuming DNSSEC prevents all DNS attacks:** DNSSEC does not encrypt queries and does not replace IP or TLS checks.
+- **Allowing applications to choose arbitrary resolvers:** bypasses DNS filtering and centralized logging.
+- **Overlooking IPv6:** policies block IPv4 while leaving IPv6 connection paths open.
+- **Storing query logs too broadly or too long:** exposes user behavior and internal service names.
+- **Failing to review dangling records:** creates subdomain takeover opportunities.
+- **Failing to audit DNS changes:** makes it hard to identify who altered records or forwarding rules.
+- **Using DNS TTL as an authorization mechanism:** stale caches can persist after changes.
+- **Mechanically blocking record types:** breaks legitimate services like email and domain verification.
 
-## 17. Checklist thiết kế và vận hành
+## 17. Design and operations checklist
 
-Trước khi đưa resolver vào vận hành, hãy kiểm tra:
+Before putting a resolver into operation, verify:
 
-- [ ] Resolver có role và owner rõ ràng.
-- [ ] Listener chỉ mở trên interface và network cần thiết.
-- [ ] Recursion chỉ được phép từ client đã phê duyệt.
-- [ ] Recursive resolver được tách khỏi authoritative public DNS khi phù hợp.
-- [ ] Upstream và forwarding rule có owner, mục đích và policy.
-- [ ] Private zone và split-horizon được kiểm thử từ từng network view.
-- [ ] DNSSEC validation được bật và có quy trình quản lý trust chain khi phù hợp.
-- [ ] Cache, negative caching và serve-stale có policy rõ.
-- [ ] UDP/TCP 53, DoT và DoH được quản lý theo network policy.
-- [ ] Workload không thể tùy ý bypass resolver đã chọn.
-- [ ] Ứng dụng fetch URL có biện pháp chống DNS rebinding và SSRF.
-- [ ] IPv4 và IPv6 đều được bao phủ bởi policy.
-- [ ] Query log có retention, access control và privacy policy.
-- [ ] Resolver software, host và management plane được cập nhật, harden.
-- [ ] Registrar, DNS provider và cloud IAM có MFA, least privilege và audit.
-- [ ] Có inventory zone, record, upstream, client scope và dependency.
-- [ ] Có kiểm thử open recursion, forwarding, DNSSEC, cache và upstream failure.
-- [ ] Có quy trình ứng phó DNS hijacking, tunneling và resolver abuse.
+- [ ] The resolver has a clear role and owner.
+- [ ] Listeners are open only on required interfaces and networks.
+- [ ] Recursion is permitted only from approved clients.
+- [ ] Recursive resolvers are separated from public authoritative DNS where appropriate.
+- [ ] Upstreams and forwarding rules have owners, purposes, and policies.
+- [ ] Private zones and split-horizon views are tested from every network view.
+- [ ] DNSSEC validation is enabled with trust-chain management workflows where appropriate.
+- [ ] Caching, negative caching, and serve-stale have clear policies.
+- [ ] UDP/TCP 53, DoT, and DoH are governed by network policy.
+- [ ] Workloads cannot arbitrarily bypass the designated resolver.
+- [ ] URL-fetching applications implement defenses against DNS rebinding and SSRF.
+- [ ] Both IPv4 and IPv6 are covered by policies.
+- [ ] Query logs have retention, access control, and privacy policies.
+- [ ] Resolver software, hosts, and management planes are patched and hardened.
+- [ ] Registrars, DNS providers, and cloud IAM enforce MFA, least privilege, and auditing.
+- [ ] An inventory exists for zones, records, upstreams, client scopes, and dependencies.
+- [ ] Testing covers open recursion, forwarding, DNSSEC, caching, and upstream failures.
+- [ ] Incident response procedures exist for DNS hijacking, tunneling, and resolver abuse.
 
-## 18. Ví dụ thực hành: resolver cho workload cloud
+## 18. Practical example: resolver for cloud workloads
 
-Giả sử một nền tảng chạy trong hai VPC: production và staging. Workload cần phân giải service nội bộ, private database endpoint và domain Internet.
+Suppose a platform runs across two VPCs: production and staging. Workloads need to resolve internal services, private database endpoints, and Internet domains.
 
-### 18.1. Thiết kế
+### 18.1. Design
 
-1. Mỗi VPC dùng resolver nội bộ của nền tảng cloud hoặc resolver doanh nghiệp đã phê duyệt.
-2. Production và staging có private zone riêng hoặc view được phân tách rõ.
-3. Truy vấn zone doanh nghiệp được forward tới corporate DNS qua kết nối riêng.
-4. Truy vấn Internet đi qua upstream resolver được quản lý.
-5. Workload không được gửi UDP/TCP 53 trực tiếp tới resolver Internet.
-6. DNSSEC validation được bật ở resolver phù hợp với mô hình upstream.
-7. Quyền sửa forwarding rule và private zone chỉ cấp cho platform DNS role.
-8. Query log được lưu theo retention policy và giới hạn người xem.
-9. Service discovery record được tạo/xóa cùng vòng đời workload.
-10. Backend fetch URL dùng egress proxy và kiểm tra địa chỉ đích để chống SSRF.
+1. Each VPC uses the cloud platform's internal resolver or an approved enterprise resolver.
+2. Production and staging maintain separate private zones or cleanly separated views.
+3. Enterprise zone queries forward to corporate DNS over a private link.
+4. Internet queries pass through managed upstream resolvers.
+5. Workloads are blocked from sending UDP/TCP 53 directly to Internet resolvers.
+6. DNSSEC validation is enabled on resolvers compatible with the upstream model.
+7. Permission to edit forwarding rules and private zones is limited to the platform DNS role.
+8. Query logs follow retention policies with restricted read access.
+9. Service discovery records are created and deleted alongside workload lifecycles.
+10. URL-fetching backends use an egress proxy and validate destination addresses against SSRF.
 
-### 18.2. Kiểm thử
+### 18.2. Testing
 
-- Workload production phân giải được service production nhưng không tự động nhìn thấy service staging.
-- Workload staging không truy cập private zone production nếu không có yêu cầu được phê duyệt.
-- Truy vấn từ subnet không được phép không nhận recursion.
-- Resolver không gửi zone nội bộ tới public upstream.
-- Workload không thể bypass resolver qua DNS trực tiếp.
-- IPv6 không tạo đường đi ngoài policy.
-- Thay đổi record và forwarding rule có audit.
-- Backend fetcher từ chối endpoint private hoặc metadata không được phép, kể cả khi hostname đổi IP qua các lần phân giải.
+- Production workloads resolve production services without automatically seeing staging services.
+- Staging workloads cannot reach production private zones without an approved requirement.
+- Queries from unauthorized subnets receive no recursion.
+- Resolvers do not forward internal zones to public upstreams.
+- Workloads cannot bypass resolvers via direct DNS queries.
+- IPv6 creates no out-of-policy paths.
+- Record and forwarding rule changes are audited.
+- Backend fetchers reject disallowed private or metadata endpoints even when hostnames change IPs across resolutions.
 
-Ví dụ cho thấy resolver cần được thiết kế cùng network segmentation, identity, cloud IAM và egress control. DNS cung cấp khả năng tìm dịch vụ; quyền truy cập vẫn phải được xác minh ở lớp mạng và ứng dụng.
+This example demonstrates that resolvers must be designed alongside network segmentation, identity, cloud IAM, and egress controls. DNS enables service discovery; access rights must still be verified at the network and application layers.
 
-## 19. Tự kiểm tra
+## 19. Self-check
 
-1. Recursive resolver khác authoritative DNS server ở điểm nào?
-2. Vì sao open recursive resolver có thể bị dùng trong DNS amplification?
-3. DNSSEC bảo vệ dữ liệu nào và không giải quyết những rủi ro nào?
-4. DNS rebinding liên quan tới SSRF như thế nào?
-5. Vì sao split-horizon DNS cần được kiểm thử từ nhiều network view?
-6. Những dấu hiệu nào có thể gợi ý DNS tunneling?
-7. Vì sao cần kiểm soát cả UDP/TCP 53, DoT, DoH và IPv6?
-8. DNS inventory cần ghi những thông tin nào để xác định owner và đường truy vấn?
+1. How does a recursive resolver differ from an authoritative DNS server?
+2. Why can an open recursive resolver be exploited in DNS amplification?
+3. What data does DNSSEC protect, and which risks does it not solve?
+4. How does DNS rebinding relate to SSRF?
+5. Why must split-horizon DNS be tested from multiple network views?
+6. What indicators may suggest DNS tunneling?
+7. Why must UDP/TCP 53, DoT, DoH, and IPv6 all be controlled?
+8. What information should a DNS inventory record to identify owners and query paths?
 
-DNS resolver ảnh hưởng trực tiếp tới cách ứng dụng tìm và kết nối dịch vụ, đồng thời có thể tiết lộ thông tin về hệ thống qua truy vấn. Một thiết kế an toàn xác định rõ role, client scope, upstream, forwarding, cache và DNSSEC; ngăn open recursion; kiểm soát DNS egress; chống rebinding ở ứng dụng; bảo vệ quyền quản trị và theo dõi thay đổi. Inventory và kiểm thử định kỳ giúp phát hiện cấu hình lệch, dependency cũ và đường phân giải không còn phù hợp với ranh giới mạng.
+DNS resolvers directly influence how applications locate and connect to services while potentially exposing system details through queries. A secure design defines clear roles, client scopes, upstreams, forwarding, caching, and DNSSEC; prevents open recursion; controls DNS egress; defends against rebinding in applications; protects administrative privileges; and monitors changes. Regular inventories and testing help uncover configuration drift, stale dependencies, and resolution paths no longer aligned with network boundaries.

@@ -1,66 +1,66 @@
-# Static role trong RBAC: Vai trò được định nghĩa sẵn và quản lý theo vòng đời danh tính
+# Static Roles in RBAC: Predefined Roles Managed Across the Identity Lifecycle
 
-**Static role** (vai trò tĩnh) trong **Role-Based Access Control (RBAC)** là vai trò có **tên, mục đích và tập quyền được định nghĩa trước** trong một danh mục được quản trị (*role catalog*). Thay vì gán từng quyền lẻ cho mỗi người, tổ chức gán một hoặc nhiều vai trò hợp lệ cho danh tính, sau đó hệ thống dùng những vai trò này để đánh giá những hành động nào được phép.
+A **static role** in **Role-Based Access Control (RBAC)** is a role with a **predefined name, purpose, and permission set** inside a governed directory (*role catalog*). Instead of assigning individual permissions to every person, the organization assigns one or more valid roles to an identity, and the system uses those roles to evaluate which actions are permitted.
 
-Ví dụ, vai trò `inventory-viewer` có thể gồm `inventory.read` và `warehouse.list`, còn `inventory-editor` có thêm `inventory.update`. Nếu nhân viên được gán `inventory-viewer`, họ chỉ có căn cứ sử dụng tập quyền đó, sau khi thỏa các giới hạn bổ sung về trạng thái tài khoản, phạm vi tài nguyên và chính sách bảo mật.
+For example, the `inventory-viewer` role may include `inventory.read` and `warehouse.list`, while `inventory-editor` adds `inventory.update`. If an employee is assigned `inventory-viewer`, they only have grounds to exercise that permission set, subject to additional limits on account status, resource scope, and security policies.
 
-**Điểm cần ghi nhớ:** *static* nói về **định nghĩa trước của role** hoặc, trong một số ngữ cảnh, về **assignment tường minh**; nó **không có nghĩa người dùng phải giữ role vĩnh viễn**. Thành viên có thể được thêm/gỡ tự động theo HR đã xác minh. Ngay cả tập permission của role cũng có thể được sửa thông qua thay đổi được phê duyệt. Cần nêu rõ cách dùng thuật ngữ trong từng hệ thống để không nhầm lẫn.
+**Key takeaway:** *static* refers to the **predefinition of the role** or, in some contexts, an **explicit assignment**; it **does not mean the user must keep the role forever**. Memberships can be added or removed automatically based on verified HR events. Even a role's permission set can be updated through approved changes. State clearly how the term is used in each system to avoid confusion.
 
-Bài thuộc chương **RBAC** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, gắn static role với **Joiner–Mover–Leaver (JML)**, Identity Provider (**IdP**), SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, đối soát và kiểm toán. Mục tiêu là cấp đúng quyền khi gia nhập, gỡ quyền cũ khi đổi vai trò và giảm **quyền truy cập tồn dư** khi quan hệ làm việc kết thúc.
+This lesson belongs to the **RBAC** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module, connecting static roles with **Joiner–Mover–Leaver (JML)**, Identity Provider (**IdP**), SSO, SCIM, RBAC/ABAC, service accounts, reconciliation, and auditing. The goal is to grant the right permissions upon joining, revoke old ones upon role changes, and reduce **residual access** when working relationships end.
 
-Sau bài học, bạn có thể phân biệt role và permission, mô hình hóa quan hệ user–role–permission, thiết kế role catalog, kiểm soát kế thừa và phân tách nhiệm vụ, tính tập quyền mong đợi, và giải thích cách static role được quản lý xuyên suốt JML.
+After this lesson, you can distinguish roles and permissions, model user–role–permission relations, design a role catalog, control inheritance and separation of duties, compute expected permission sets, and explain how static roles are governed throughout JML.
 
-## 1. Vì sao cần static role?
+## 1. Why Are Static Roles Needed?
 
-Giả sử doanh nghiệp có hàng trăm nhân viên sử dụng ứng dụng đơn hàng. Nếu quản trị viên gán riêng từng quyền `order.read`, `order.create`, `order.approve` và `refund.execute` cho mỗi người, sẽ khó biết ai đang giữ quyền gì, ai duyệt và quyền nào cần thu hồi khi nhân viên đổi công việc.
+Suppose an enterprise has hundreds of employees using an order management application. If an administrator assigns `order.read`, `order.create`, `order.approve`, and `refund.execute` individually to each person, it becomes difficult to know who holds what access, who approved it, and which permissions must be revoked when an employee changes jobs.
 
-Static role chuyển việc đó thành **những gói quyền được duyệt và dễ gọi tên**:
+Static roles turn that into **approved, easily named permission bundles**:
 
-| Static role | Nhiệm vụ | Permission minh họa |
+| Static Role | Duty | Illustrative Permissions |
 | --- | --- | --- |
-| `order-viewer` | Xem đơn hàng | `order.read` |
-| `order-creator` | Tạo và xem đơn | `order.create`, `order.read` |
-| `order-approver` | Phê duyệt đơn hợp lệ | `order.approve`, `order.read` |
-| `refund-operator` | Thực hiện hoàn tiền đã được duyệt | `refund.execute`, `refund.read` |
-| `audit-reader` | Đọc báo cáo và audit | `audit.read`, `report.read` |
+| `order-viewer` | View orders | `order.read` |
+| `order-creator` | Create and view orders | `order.create`, `order.read` |
+| `order-approver` | Approve valid orders | `order.approve`, `order.read` |
+| `refund-operator` | Execute approved refunds | `refund.execute`, `refund.read` |
+| `audit-reader` | Read reports and audits | `audit.read`, `report.read` |
 
-Đây là **quy ước minh họa**, không phải các quyền mặc định của sản phẩm IAM. Từng permission phải được ánh xạ đến đúng ứng dụng, action và tài nguyên trong môi trường thực.
+These are **illustrative conventions**, not default permissions of an IAM product. Every permission must map to the exact application, action, and resource in the real environment.
 
-Lợi ích là nhất quán, dễ kiểm toán, kiểm thử và tái sử dụng. Tuy nhiên, nếu `order-creator` bị cấu hình chứa `refund.execute`, mọi người giữ role đó đều có nguy cơ được cấp quyền quá mức. **Role được định nghĩa trước không tự bảo đảm nguyên tắc quyền tối thiểu**; role catalog phải có owner và quy trình rà soát.
+The benefits are consistency, auditability, testability, and reusability. However, if `order-creator` is misconfigured to include `refund.execute`, everyone holding that role risks being over-privileged. **Predefined roles do not automatically guarantee least privilege**; the role catalog requires owners and a review process.
 
-## 2. Phân biệt các khái niệm RBAC
+## 2. Distinguishing RBAC Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Identity / subject** | Người hoặc workload yêu cầu truy cập | `iam-user-1042`, `report-sync-prod` |
-| **Permission** | Khả năng thực hiện một hành động trên một loại tài nguyên/phạm vi | `invoice.read`, `invoice.approve` |
-| **Static role** | Tập permission được định nghĩa trước, có tên và mục đích | `invoice-approver` |
-| **User–role assignment (UA)** | Danh tính nào được gán role nào | An → `invoice-approver` |
-| **Permission–role assignment (PA)** | Role chứa những permission nào | `invoice-approver` → `invoice.approve` |
-| **Group** | Tập hợp thành viên trong directory hoặc IdP | `finance-approvers` |
-| **Entitlement** | Quyền được cấp thực tế trong hệ thống đích | Group membership, application role, API grant |
-| **Session / activated role** | Những role được kích hoạt theo ngữ cảnh truy cập nếu hệ thống hỗ trợ | Một phiên chỉ dùng vai trò kiểm toán |
-| **Policy / constraint** | Quy tắc điều kiện hoặc xung đột khi gán/sử dụng role | SoD, thời hạn, trạng thái HR, MFA |
+| **Identity / subject** | Person or workload requesting access | `iam-user-1042`, `report-sync-prod` |
+| **Permission** | Capability to perform an action on a resource type/scope | `invoice.read`, `invoice.approve` |
+| **Static role** | Predefined permission set with a name and purpose | `invoice-approver` |
+| **User–role assignment (UA)** | Which identity is assigned which role | An → `invoice-approver` |
+| **Permission–role assignment (PA)** | Which permissions a role contains | `invoice-approver` → `invoice.approve` |
+| **Group** | Collection of members in a directory or IdP | `finance-approvers` |
+| **Entitlement** | Actual right provisioned in a target system | Group membership, application role, API grant |
+| **Session / activated role** | Roles activated in an access context if supported by the system | A session using only an auditor role |
+| **Policy / constraint** | Conditional or conflict rules when assigning/using roles | SoD, validity window, HR status, MFA |
 
-**Group không đồng nghĩa role**. Nhóm trong IdP có thể được ánh xạ sang một hoặc nhiều application role. Ngược lại, ứng dụng có thể quản lý role trực tiếp mà không dùng group directory. Phải kiểm tra **ánh xạ đã được phê duyệt**, không suy ra quyền chỉ từ tên nhóm.
+**A group is not synonymous with a role**. An IdP group may be mapped to one or more application roles. Conversely, an application may manage roles directly without directory groups. Check **approved mappings**, rather than inferring permissions solely from group names.
 
-**Permission không đồng nghĩa role**. Permission nói về một hành động; role biểu diễn nhóm quyền và trách nhiệm công việc. Nếu mỗi người được tạo một role riêng để chứa quyền tùy ý, hệ thống dễ rơi vào *role explosion* và mất lợi ích quản trị.
+**A permission is not synonymous with a role**. A permission describes one action; a role represents a bundle of permissions and job responsibilities. If a separate role is created for every person to hold arbitrary permissions, the system falls into *role explosion* and loses governance value.
 
-## 3. Mô hình user–role–permission và quyền sơ bộ
+## 3. User–Role–Permission Model and Baseline Permissions
 
-Trong RBAC cơ bản, có hai quan hệ nhiều–nhiều:
+In basic RBAC, there are two many-to-many relations:
 
-- **UA (User Assignment):** từ danh tính tới role.
-- **PA (Permission Assignment):** từ role tới permission.
+- **UA (User Assignment):** from identities to roles.
+- **PA (Permission Assignment):** from roles to permissions.
 
-Tập quyền sơ bộ của chủ thể có thể mô tả:
+A subject's baseline permission set can be described as:
 
 \[
 Roles(u)=\{r\mid (u,r)\in UA\}, \qquad
 Permissions(u)=\bigcup_{r\in Roles(u)} PA(r).
 \]
 
-Ví dụ:
+Example:
 
 ```text
 PA(order-viewer)  = {order.read}
@@ -69,47 +69,47 @@ PA(audit-reader)  = {audit.read, report.read}
 
 UA(An) = {order-creator, audit-reader}
 
-Quyền sơ bộ của An:
+An's baseline permissions:
     {order.read, order.create, audit.read, report.read}
 ```
 
-**Đây chỉ là tập quyền ở mức RBAC sơ bộ.** Quyết định Permit cuối còn cần xét trạng thái account, tenant, tài nguyên cụ thể, session, SoD, deny, ABAC và thời điểm hiệu lực.
+**This is only the baseline RBAC permission set.** Final Permit decisions also depend on account status, tenant, specific resources, session, SoD, deny rules, ABAC, and effective time.
 
-Nếu An bị gỡ `order-creator` nhưng vẫn giữ `audit-reader`, các quyền kiểm toán không được thu hồi. Nếu một permission đến từ **hai role hợp lệ**, chỉ thu hồi permission đó khi **không còn bất kỳ căn cứ hợp lệ nào**, bao gồm role còn lại hoặc ngoại lệ được duyệt.
+If An loses `order-creator` while retaining `audit-reader`, audit permissions must not be revoked. If a permission comes from **two valid roles**, revoke it only when **no valid basis remains**, including remaining roles or approved exceptions.
 
-### Static role có thể được gán tự động
+### Static Roles Can Be Assigned Automatically
 
-Chính sách có thể quy định: nếu HR xác nhận `employmentStatus=ACTIVE` và `department=sales`, IAM gán `sales-agent` theo quy trình phê duyệt. `sales-agent` vẫn là static role vì **tập quyền được định nghĩa trước**. Cơ chế assignment tự động không khiến nó trở thành một tập quyền ABAC động.
+Policy may specify: if HR confirms `employmentStatus=ACTIVE` and `department=sales`, IAM assigns `sales-agent` under an approved workflow. `sales-agent` remains a static role because **its permission set is predefined**. Automatic assignment does not turn it into a dynamic ABAC permission bundle.
 
-Nên phân biệt:
+Distinguish:
 
-1. **Role definition:** role có ý nghĩa gì và bao gồm permission nào?
-2. **Role eligibility:** danh tính nào đủ điều kiện giữ role?
-3. **Role assignment:** role nào thực sự được gán, có hiệu lực khi nào?
-4. **Role activation:** role nào được sử dụng trong phiên, nếu hệ thống hỗ trợ?
-5. **Authorization decision:** một yêu cầu cụ thể được Permit hay Deny sau toàn bộ kiểm soát?
+1. **Role definition:** what does the role mean and which permissions does it include?
+2. **Role eligibility:** which identities are eligible to hold the role?
+3. **Role assignment:** which roles are actually assigned, and when do they take effect?
+4. **Role activation:** which roles are used within a session, if supported by the system?
+5. **Authorization decision:** is a specific request Permitted or Denied after all controls?
 
-## 4. Thiết kế static role catalog
+## 4. Designing a Static Role Catalog
 
-Một role catalog có quản trị nên chứa ít nhất:
+A governed role catalog should include at least:
 
-| Thuộc tính | Mục đích | Ví dụ |
+| Attribute | Purpose | Example |
 | --- | --- | --- |
-| `roleId` | ID ổn định, không dựa vào tên hiển thị | `order-approver` |
-| Tên và mô tả | Nhiệm vụ mà role phục vụ | “Phê duyệt đơn đúng hạn mức” |
-| Owner | Người hoặc đội chịu trách nhiệm | `order-operations` |
-| Entitlement mapping | Quyền ở từng ứng dụng đích | `order.approve` ở OrderHub |
-| Điều kiện đủ tư cách | Trạng thái, bộ phận, chức năng, dự án | ACTIVE, đã được giao nhiệm vụ duyệt |
-| Rủi ro và phê duyệt | Mức nhạy cảm, ai được duyệt gán role | Owner approval |
-| SoD | Tổ hợp role hoặc hành động xung đột | Không tự tạo và duyệt đơn |
-| Thời hạn và review | Bắt đầu, kết thúc, chu kỳ kiểm tra | Ngoại lệ 7 ngày, review theo quý |
-| Phiên bản | Truy vết thay đổi định nghĩa quyền | `catalogVersion=12` |
+| `roleId` | Stable ID, independent of display name | `order-approver` |
+| Name and description | Duties served by the role | "Approve orders within threshold" |
+| Owner | Person or team accountable | `order-operations` |
+| Entitlement mapping | Rights in each target application | `order.approve` in OrderHub |
+| Eligibility conditions | Status, department, function, project | ACTIVE, assigned approval duty |
+| Risk and approval | Sensitivity level, who may approve assignments | Owner approval |
+| SoD | Conflicting role or action combinations | Cannot both create and approve orders |
+| Duration and review | Start, end, review cadence | 7-day exception, quarterly review |
+| Version | Trace changes to permission definitions | `catalogVersion=12` |
 
-Ví dụ cấu hình **minh họa**:
+**Illustrative** configuration example:
 
 ```yaml
 roleId: order-approver
-displayName: Người phê duyệt đơn
+displayName: Order Approver
 ownerTeam: order-operations
 risk: high
 eligibility:
@@ -130,17 +130,17 @@ reviewCadence: quarterly
 catalogVersion: 12
 ```
 
-Đây **không phải schema mặc định của IdP hay policy engine**. Một thuộc tính như `cannotApproveOwnOrder: true` **chỉ có hiệu lực** nếu API/PDP/PEP thực sự kiểm tra người tạo giao dịch trước khi duyệt.
+This **is not a default IdP or policy engine schema**. An attribute like `cannotApproveOwnOrder: true` **only takes effect** if the API/PDP/PEP actually checks the transaction creator prior to approval.
 
-### Quyền tối thiểu và mức hạt role
+### Least Privilege and Role Granularity
 
-Role nên phản ánh **nhiệm vụ ổn định**, không phải quyền cao nhất mà một phòng ban từng cần. `order-viewer` không cần xóa đơn; `order-approver` không đương nhiên cần tạo đơn. Role đặc quyền nên được tách khỏi quyền cơ sở và có phê duyệt, MFA/JIT khi phù hợp.
+Roles should reflect **stable duties**, not the highest privilege any department member ever needed. `order-viewer` does not need order deletion; `order-approver` does not inherently need order creation. Privileged roles should be separated from baseline access and gated by approval and MFA/JIT where appropriate.
 
-Mặt khác, nếu tạo role mới cho từng chi nhánh, dự án, chức danh và trạng thái, catalog sẽ rất khó bảo trì. Hãy cân bằng **role cho chức năng** với **ABAC hoặc phạm vi tài nguyên** cho điều kiện động, khi ứng dụng thực sự hỗ trợ.
+On the other hand, creating a new role for every branch, project, title, and status makes the catalog unmaintainable. Balance **roles for functions** with **ABAC or resource scopes** for dynamic conditions, when actually supported by applications.
 
-## 5. Role hierarchy và quyền kế thừa
+## 5. Role Hierarchy and Inherited Permissions
 
-Một số mô hình RBAC hỗ trợ **role hierarchy**: role cấp cao hơn trong một quan hệ thứ bậc được phép kế thừa quyền của role thấp hơn.
+Some RBAC models support **role hierarchy**: a higher role in a hierarchy inherits permissions from lower roles.
 
 ```text
           order-viewer
@@ -148,32 +148,32 @@ Một số mô hình RBAC hỗ trợ **role hierarchy**: role cấp cao hơn tro
 order-creator     order-approver
 ```
 
-Trong sơ đồ minh họa này, `order-creator` và `order-approver` đều có quyền đọc từ `order-viewer`; chúng **không mặc nhiên kế thừa quyền của nhau**. Quy ước chiều kế thừa phải được định nghĩa rõ trong hệ thống cụ thể.
+In this illustrative diagram, both `order-creator` and `order-approver` inherit read permissions from `order-viewer`; they **do not inherently inherit each other's permissions**. Inheritance direction conventions must be explicitly defined in each specific system.
 
-| Quan hệ | Tác dụng mong đợi | Rủi ro cần kiểm tra |
+| Relationship | Expected Effect | Risk to Check |
 | --- | --- | --- |
-| Creator kế thừa Viewer | Có thể đọc đơn trước khi sửa | Phạm vi dữ liệu không bị mở rộng |
-| Approver kế thừa Viewer | Có thể đọc trước khi duyệt | Không tự nhận quyền tạo hoặc xóa |
-| Admin kế thừa nhiều role | Giảm lặp permission | Có thể gây đặc quyền rộng hoặc SoD conflict |
-| Nhóm lồng nhau tại IdP | Có thể cấp membership gián tiếp | Không nhất thiết có cùng semantics với RBAC hierarchy |
+| Creator inherits Viewer | Can read orders before editing | Data scope is not broadened |
+| Approver inherits Viewer | Can read before approving | Does not receive creation or deletion rights |
+| Admin inherits multiple roles | Reduces duplicate permissions | Can cause broad privileges or SoD conflicts |
+| Nested groups in IdP | Can grant indirect memberships | Does not necessarily share RBAC hierarchy semantics |
 
-**Nested group và RBAC role hierarchy không phải luôn đồng nghĩa.** Nhóm lồng nhau là cơ chế directory; quyền kế thừa ở ứng dụng phụ thuộc cách ứng dụng đọc và ánh xạ nhóm đó.
+**Nested groups and RBAC role hierarchies are not always synonymous.** Nested groups are a directory mechanism; inherited permissions in an app depend on how the app reads and maps those groups.
 
-Khi đối soát entitlement, phải xét cả quyền đến từ hierarchy, group lồng nhau và cấp trực tiếp, không chỉ những role xuất hiện ngay trong UI.
+When reconciling entitlements, account for rights from hierarchies, nested groups, and direct grants—not just roles visible immediately in the UI.
 
-## 6. Static Separation of Duties và Dynamic Separation of Duties
+## 6. Static Separation of Duties and Dynamic Separation of Duties
 
-**Separation of Duties (SoD)** nhằm ngăn một chủ thể tự thực hiện một chuỗi công việc rủi ro, như vừa tạo vừa duyệt khoản chi.
+**Separation of Duties (SoD)** prevents one subject from executing a risky sequence of tasks alone, such as creating and approving an expense.
 
-| Ràng buộc | Kiểm soát | Ví dụ |
+| Constraint | Control | Example |
 | --- | --- | --- |
-| **Static SoD (SSD)** | Hạn chế **gán đồng thời** các role xung đột | Không gán cả `payment-maker` và `payment-checker` |
-| **Dynamic SoD (DSD)** | Hạn chế **kích hoạt đồng thời** các role trong cùng phiên/ngữ cảnh khi hệ thống hỗ trợ | Người dùng được gán hai role nhưng chỉ kích hoạt một |
-| **Object-level SoD** | Kiểm tra thao tác trên **giao dịch cụ thể** | Không được duyệt khoản thanh toán do chính mình tạo |
+| **Static SoD (SSD)** | Restricts **simultaneous assignment** of conflicting roles | Cannot assign both `payment-maker` and `payment-checker` |
+| **Dynamic SoD (DSD)** | Restricts **simultaneous activation** of roles in the same session/context when supported | User is assigned two roles yet activates only one |
+| **Object-level SoD** | Checks operations on a **specific transaction** | Cannot approve a payment created by oneself |
 
-**Static role không đồng nghĩa Static SoD.** Role có thể là static nhưng không có bất kỳ ràng buộc SSD nào. Việc role được gán cố định cũng **không tự bảo đảm** rằng người dùng không có xung đột khi sử dụng.
+**Static roles do not imply Static SoD.** Roles can be static without any SSD constraints. Fixed role assignment also **does not guarantee** a user has no usage conflicts.
 
-Giả mã SSD:
+SSD pseudocode:
 
 ```text
 assignRole(user, candidateRole):
@@ -184,143 +184,143 @@ assignRole(user, candidateRole):
         requireApprovalsAndAssign(candidateRole)
 ```
 
-Nếu role hierarchy hoặc group lồng nhau có thể cấp quyền xung đột, SSD phải tính đến **quyền kế thừa**, không chỉ so tên hai role trực tiếp.
+If role hierarchies or nested groups can convey conflicting rights, SSD must evaluate **inherited permissions**, not just compare two direct role names.
 
-### Vì sao DSD chưa đủ để chống tự duyệt xuyên phiên?
+### Why Is DSD Insufficient Against Cross-Session Self-Approval?
 
-Một người có thể tạo giao dịch khi kích hoạt role Maker, đăng xuất, rồi kích hoạt Checker ở phiên sau để duyệt lại chính giao dịch đó. DSD theo phiên không ngăn được hành vi này nếu ứng dụng không kiểm tra `createdBy`. Vì vậy, **SoD dựa trên dữ liệu nghiệp vụ** vẫn cần PEP tại API.
+Someone could create a transaction while activating Maker, log out, and later activate Checker in another session to approve that exact transaction. Session-scoped DSD cannot prevent this if the app does not check `createdBy`. Therefore, **business-data-based SoD** still requires a PEP at the API.
 
-## 7. Static RBAC kết hợp ABAC
+## 7. Combining Static RBAC with ABAC
 
-**RBAC** trả lời tương đối tốt câu hỏi “người này làm loại công việc nào?”. **ABAC** bổ sung các điều kiện thay đổi theo chủ thể, tài nguyên và môi trường.
+**RBAC** answers "what kind of job does this person perform?" reasonably well. **ABAC** adds conditions that vary by subject, resource, and environment.
 
-| Câu hỏi | Static RBAC | ABAC/điều kiện bổ sung |
+| Question | Static RBAC | ABAC / Additional Conditions |
 | --- | --- | --- |
-| Ai được dùng chức năng xem khách hàng? | `sales-agent` cho `customer.read` | Chỉ trong khu vực được giao |
-| Ai được duyệt giao dịch? | `payment-approver` cho `payment.approve` | Hạn mức, người tạo, tổ chức |
-| Có được truy cập API production? | `prod-operator` | Phiên JIT, thiết bị, MFA mạnh |
-| Người đã nghỉ việc còn quyền không? | Role cũ có thể vẫn được lưu | Trạng thái Leaver, account và thời điểm |
-| Quyền áp dụng cho tenant nào? | Role nghiệp vụ | `resource.tenantId == subject.tenantId` |
+| Who may use the view-customers feature? | `sales-agent` grants `customer.read` | Only within assigned regions |
+| Who may approve transactions? | `payment-approver` grants `payment.approve` | Threshold, creator, organization |
+| Allowed to access production APIs? | `prod-operator` | JIT session, device, strong MFA |
+| Do terminated workers still have access? | Old role might still be stored | Leaver status, account state, and timestamp |
+| Which tenant does the permission apply to? | Business role | `resource.tenantId == subject.tenantId` |
 
-Ví dụ logic kiểm tra ở API:
+Example API check logic:
 
 ```text
-PERMIT customer.read khi tất cả điều kiện đúng:
+PERMIT customer.read when all conditions hold:
     subject.accountEnabled == true
     AND subject.employmentStatus == ACTIVE
     AND subject.hasRole("sales-agent")
     AND resource.type == "customer"
     AND resource.region IN subject.allowedRegions
     AND resource.tenantId == subject.tenantId
-    AND không có deny/SoD áp dụng
+    AND no applicable deny/SoD applies
 
-DENY nếu thiếu căn cứ cần thiết.
+DENY if any necessary basis is missing.
 ```
 
-Đây là **giả mã**. Nếu client có thể tự gửi `allowedRegions` hoặc `tenantId` mà API không kiểm chứng, chính sách vẫn có thể bị vượt. Dữ liệu quyết định phải đến từ **nguồn tin cậy** và gắn với đối tượng tài nguyên thực tế.
+This is **pseudocode**. If the client can supply its own `allowedRegions` or `tenantId` without API verification, the policy can still be bypassed. Decision data must come from **trusted sources** and bind to the real resource object.
 
-**Chỉ kiểm tra role ở giao diện là không đủ.** Người dùng có thể gọi endpoint trực tiếp hoặc sửa resource ID trong URL. PEP/API phải xác minh hành động, tài nguyên và phạm vi để tránh lỗi kiểm soát truy cập cấp đối tượng (BOLA/IDOR).
+**Checking roles only in the UI is insufficient.** Users can call endpoints directly or alter resource IDs in URLs. The PEP/API must verify action, resource, and scope to prevent object-level authorization flaws (BOLA/IDOR).
 
-## 8. Vai trò tĩnh đi qua IdP, SSO và SCIM như thế nào?
+## 8. How Static Roles Flow Through IdP, SSO, and SCIM
 
-Business role trong IAM không nhất thiết giống application role ở SaaS. Cần **mapping có owner và phiên bản**:
+Business roles in IAM do not necessarily match application roles in SaaS. Maintain **mappings with owners and versions**:
 
-| Business role | Đích | Entitlement/role được đồng bộ | Điều kiện bổ sung |
+| Business Role | Target | Synced Entitlement/Role | Additional Condition |
 | --- | --- | --- | --- |
-| `employee-basic` | Portal | `portal-user` | Quan hệ HR còn hiệu lực |
-| `sales-agent` | CRM | `crm-sales-read` | Giới hạn khu vực |
-| `order-approver` | OrderHub | `order-approval` | SoD và hạn mức |
-| `audit-reader` | Reporting | `report-readonly` | Phạm vi báo cáo |
+| `employee-basic` | Portal | `portal-user` | Active HR relationship |
+| `sales-agent` | CRM | `crm-sales-read` | Region limit |
+| `order-approver` | OrderHub | `order-approval` | SoD and threshold |
+| `audit-reader` | Reporting | `report-readonly` | Report scope |
 
 ```mermaid
 flowchart TD
-    HR[HRIS hoặc nguồn nhân sự có thẩm quyền] --> IAM[IAM / quản lý role]
-    CATALOG[Role catalog + phê duyệt + SoD] --> IAM
-    IAM --> DECIDE[Tính role và entitlement kỳ vọng]
+    HR[HRIS or authoritative workforce source] --> IAM[IAM / role management]
+    CATALOG[Role catalog + approvals + SoD] --> IAM
+    IAM --> DECIDE[Compute expected roles and entitlements]
     DECIDE --> IDP[IdP / Directory Groups]
-    DECIDE --> CONN[SCIM / API / connector]
-    IDP --> SSO[SSO / xác thực]
-    CONN --> APP[Ứng dụng đích]
+    DECIDE --> CONN[SCIM / API / connectors]
+    IDP --> SSO[SSO / authentication]
+    CONN --> APP[Target application]
     SSO --> APP
-    APP --> PEP[API / PEP thực thi RBAC-ABAC]
-    IDP --> REC[Đối soát và audit]
+    APP --> PEP[API / PEP enforcing RBAC-ABAC]
+    IDP --> REC[Reconciliation and audit]
     APP --> REC
     REC --> IAM
 ```
 
-**IdP/SSO giải quyết xác thực**, không bảo đảm quyền nghiệp vụ đúng. **SCIM** có thể đồng bộ người dùng, nhóm và một số thuộc tính/quyền theo tính năng của hệ thống đích; không phải ứng dụng nào cũng hỗ trợ provision application role đầy đủ bằng SCIM.
+**IdP/SSO solves authentication**, not business permission accuracy. **SCIM** can sync users, groups, and some attributes/roles depending on target capabilities; not every app supports full application-role provisioning via SCIM.
 
-Khi một nhóm IdP được ánh xạ thành application role, cần xác minh mapping **ở ứng dụng**. Một ứng dụng vẫn có thể có role cục bộ hoặc entitlement cấp trực tiếp ngoài IAM.
+When an IdP group maps to an app role, verify the mapping **inside the application**. An app may still carry local roles or direct entitlements provisioned outside IAM.
 
-### Role claim và token có thể lỗi thời
+### Role Claims and Tokens Can Go Stale
 
-Một OIDC/SAML session có thể mang claims chứa role/group tại thời điểm phát token. Sau Mover, token cũ có thể vẫn còn role không hợp lệ. Với API nhạy cảm, cần giới hạn lifetime hoặc kiểm tra quyền mới, làm mới cache/session và xử lý thu hồi theo rủi ro.
+An OIDC/SAML session may carry claims containing roles/groups from token issuance time. After Mover, an old token may still hold invalid roles. For sensitive APIs, bound lifetimes or verify current permissions, refresh caches/sessions, and handle revocation according to risk.
 
-**ID token OIDC không phải access token để gọi API.** Resource server phải kiểm tra access token đúng audience, issuer và quyền trên tài nguyên cụ thể.
+**An OIDC ID token is not an access token for calling APIs.** Resource servers must validate access tokens with the right audience, issuer, and permissions for the specific resource.
 
-## 9. Joiner: cấp role đúng người và đúng thời điểm
+## 9. Joiner: Granting Roles to the Right Person at the Right Time
 
-**Tình huống:** HRIS xác nhận nhân viên mới bắt đầu làm việc ở bộ phận bán hàng lúc 09:00 ngày 01/12. Role catalog đã có `employee-basic` và `sales-agent`.
+**Scenario:** HRIS confirms a new employee starts in Sales at 09:00 on December 1. The role catalog defines `employee-basic` and `sales-agent`.
 
-1. **Xác minh nguồn:** lấy ID người, trạng thái, bộ phận và `effectiveAt` từ HRIS/nguồn đáng tin.
-2. **Liên kết danh tính:** gắn HR person ID với `identityId` ổn định và các account. Không chỉ dựa vào tên hoặc email.
-3. **Tính eligibility:** role nào hợp công việc và điều kiện hiện hành? Có cần owner phê duyệt không?
-4. **Kiểm tra SoD:** không gán vai trò xung đột; role nhạy cảm có thể cần phê duyệt bổ sung.
-5. **Provisioning:** cấp group/application role qua IdP, SCIM hoặc API đích.
-6. **Đúng thời điểm:** tài khoản có thể được chuẩn bị trước nhưng quyền sử dụng dữ liệu chỉ có hiệu lực khi được phép.
-7. **Xác minh:** đọc lại account/entitlement ở đích và kiểm tra không thừa hoặc thiếu quyền.
+1. **Verify source:** obtain person ID, status, department, and `effectiveAt` from HRIS/trusted source.
+2. **Correlate identity:** link HR person ID with a stable `identityId` and accounts. Do not rely solely on name or email.
+3. **Compute eligibility:** which roles fit the job and current conditions? Is owner approval needed?
+4. **Check SoD:** avoid assigning conflicting roles; sensitive roles may need additional approval.
+5. **Provisioning:** grant groups/application roles via IdP, SCIM, or target API.
+6. **Exact timing:** accounts may be staged early, yet data-access permissions take effect only when allowed.
+7. **Verify:** read back accounts/entitlements at the target and check for neither excess nor missing access.
 
-Đừng gán role admin “cho chắc” khi nhân viên chưa có quyền cần dùng. Nếu quyền thiếu, sửa mapping, dữ liệu nguồn hoặc quy trình phê duyệt thay vì nới rộng role cơ sở cho cả phòng ban.
+Do not assign an admin role "just to be safe" when an employee lacks needed permissions. If access is missing, fix the mapping, source data, or approval flow rather than broadening baseline roles for the whole department.
 
-## 10. Mover: role ổn định nhưng assignment thay đổi
+## 10. Mover: Roles Stay Stable While Assignments Change
 
-Khi An chuyển từ bán hàng sang kiểm toán, **định nghĩa static role không nhất thiết thay đổi**, nhưng **assignment phải thay đổi theo vai trò mới**.
+When An transfers from Sales to Audit, **the static role definitions do not necessarily change**, yet **assignments must change to match the new duties**.
 
-| Thành phần | Trước Mover | Sau Mover | Hành động |
+| Component | Before Mover | After Mover | Action |
 | --- | --- | --- | --- |
-| `employee-basic` | Có | Có | Giữ lại |
-| `sales-agent` | Có | Không | Gỡ vai trò và entitlement không còn căn cứ |
-| `audit-reader` | Không | Có | Cấp sau khi đáp ứng phê duyệt |
-| `portal.read` được nhiều role yêu cầu | Có | Có | Không thu hồi nhầm |
-| Quyền CRM cấp trực tiếp | Có thể có | Phải rà soát | Xử lý grant source và ngoại lệ |
-| SoD, tenant, hạn mức | Theo công việc cũ | Theo công việc mới | Tính lại và kiểm tra |
+| `employee-basic` | Yes | Yes | Retain |
+| `sales-agent` | Yes | No | Remove unjustified role and entitlements |
+| `audit-reader` | No | Yes | Grant after satisfying approval |
+| `portal.read` required by multiple roles | Yes | Yes | Do not erroneously revoke |
+| Directly granted CRM rights | Possible | Must review | Address grant source and exceptions |
+| SoD, tenant, thresholds | Per old job | Per new job | Recompute and check |
 
-### Tính lại desired state thay vì “gỡ hết quyền role cũ”
+### Recomputing Desired State Instead of "Removing Everything from the Old Role"
 
-Giả sử `sales-agent` và `audit-reader` đều yêu cầu `portal.read`. Nếu gỡ role cũ bằng cách xóa mọi entitlement mà role đó từng cấp, `portal.read` có thể bị thu hồi nhầm. Thay vào đó, tính **tập quyền kỳ vọng từ tất cả role/ngoại lệ còn hợp lệ**, rồi so với quyền thực tế.
+Suppose both `sales-agent` and `audit-reader` require `portal.read`. Removing the old role by deleting every entitlement it ever granted could mistakenly revoke `portal.read`. Instead, compute the **expected entitlement set across all remaining valid roles/exceptions**, then compare against actual permissions.
 
-Khi chuyển từ vai trò tạo thanh toán sang duyệt thanh toán, cần giải quyết SoD và **xác minh đã thu hồi quyền cũ trước khi kích hoạt quyền mới** nếu việc giữ đồng thời bị cấm. Quyền bàn giao tạm phải có owner, phạm vi và ngày hết hạn.
+When moving from payment creation to payment approval, resolve SoD and **verify old rights are revoked before activating new ones** if holding both is forbidden. Temporary handover rights need an owner, scope, and expiration date.
 
-### Privilege creep
+### Privilege Creep
 
-**Privilege creep** xảy ra khi người dùng tích lũy quyền qua nhiều lần Mover. Nó có thể đến từ group cũ, quyền cấp trực tiếp, role kế thừa hoặc ngoại lệ hết hạn. Đối soát Mover cần kiểm tra cả **quyền được gán và khả năng truy cập thực tế**, không chỉ danh sách role ở IAM.
+**Privilege creep** happens as users accumulate permissions across multiple Moves. It can come from old groups, direct grants, inherited roles, or expired exceptions. Mover reconciliation must check both **assigned roles and actual access capability**, not merely IAM role lists.
 
-## 11. Leaver: thu hồi assignment, không xóa định nghĩa role dùng chung
+## 11. Leaver: Revoking Assignments, Not Shared Role Definitions
 
-Khi một người nghỉ việc, role dựa trên quan hệ làm việc đó không còn hợp lệ. Quy trình nên:
+When someone leaves, roles tied to that employment relationship are no longer valid. The workflow should:
 
-1. Nhận sự kiện Leaver có thẩm quyền, xác minh danh tính và `effectiveAt`.
-2. Chặn đăng nhập mới tại IdP/directory theo chính sách, xử lý khẩn cấp khi cần.
-3. Kết thúc những **role assignment** không còn căn cứ.
-4. Gỡ application role, group và quyền trực tiếp ở từng đích qua SCIM/API hoặc quy trình thủ công có kiểm soát.
-5. Xem xét session, refresh token, access token và credential khác theo khả năng nền tảng.
-6. Đối soát trạng thái đích, xử lý lỗi và ghi bằng chứng kiểm toán.
+1. Receive an authoritative Leaver event, verify identity and `effectiveAt`.
+2. Block new logins at IdP/directory per policy, handling emergencies promptly.
+3. Terminate **role assignments** that are no longer justified.
+4. Remove application roles, groups, and direct permissions at each target via SCIM/API or controlled manual workflows.
+5. Address sessions, refresh tokens, access tokens, and other credentials per platform capability.
+6. Reconcile target state, handle errors, and record audit evidence.
 
-**Không xóa role catalog `sales-agent` chỉ vì An nghỉ việc**: role còn dùng cho nhiều nhân viên khác. Cái cần kết thúc là **quan hệ cấp role cho An** và các quyền còn hiệu lực liên quan.
+**Do not delete the `sales-agent` catalog role just because An left**: the role still serves many other employees. What must end is **An's role-assignment relationship** and associated active access.
 
-### Vì sao IdP disabled chưa đủ?
+### Why Is Disabling the IdP Insufficient?
 
-Sau khi IdP khóa user, một ứng dụng có thể vẫn có session cục bộ hoặc API còn chấp nhận access token tự chứa chưa hết hạn. SSO logout, SCIM deactivate và gỡ group **không thay thế nhau**. Muốn tuyên bố Leaver đã hoàn tất, phải xác minh từng đường truy cập phù hợp với chính sách.
+After the IdP locks a user, an application may retain a local session or an API may still accept unexpired self-contained access tokens. SSO logout, SCIM deactivation, and group removal **do not replace one another**. To declare Leaver complete, verify each relevant access path per policy.
 
-## 12. Tính quyền kỳ vọng và đối soát từng đích
+## 12. Computing Expected Access and Reconciling Per Target
 
-Đối soát nên phân biệt ba lớp:
+Reconciliation should distinguish three layers:
 
-- **Desired state:** role và entitlement danh tính **được phép có** từ HR, catalog, phê duyệt, thời điểm, SoD.
-- **Observed state:** account, group, application role **được ghi nhận tại đích**.
-- **Effective access:** hành động chủ thể **thực sự có thể thực hiện**, có xét token/session, deny, ABAC, group kế thừa.
+- **Desired state:** roles and entitlements the identity **is permitted to hold** from HR, catalog, approvals, timing, SoD.
+- **Observed state:** accounts, groups, and application roles **recorded at the target**.
+- **Effective access:** actions the subject **can actually perform**, accounting for tokens/sessions, denies, ABAC, and inherited groups.
 
-Ví dụ YAML **minh họa** sau một Mover:
+**Illustrative** YAML example after a Mover:
 
 ```yaml
 identityId: iam-user-1042
@@ -340,9 +340,9 @@ findings:
     grantSource: stale-group
 ```
 
-An đã có role mới, nhưng role cũ vẫn tồn tại tại đích. Đây là sai lệch phải xác minh và xử lý. Không coi Mover hoàn tất chỉ vì đã cấp xong role mới.
+An received the new role, yet the old role persists at the target. This discrepancy must be verified and resolved. Do not consider Mover complete merely because the new role was granted.
 
-### Giả mã reconciliation
+### Reconciliation Pseudocode
 
 ```text
 reconcileStaticRoles(identityId, asOf):
@@ -372,135 +372,135 @@ reconcileStaticRoles(identityId, asOf):
     auditAndTrackRemainingFindings()
 ```
 
-Đây là **giả mã khái niệm**, không phải thuật toán production đầy đủ. Cần xử lý phân trang, quyền từ nhiều nguồn, role hierarchy, retry/idempotency, SoD, phiên/token, thời điểm, và quyền tài nguyên có scope khác nhau. Phép trừ tập hợp chỉ chính xác khi permission đã được chuẩn hóa cùng ngữ nghĩa.
+This is **conceptual pseudocode**, not a full production algorithm. Implementations must handle pagination, multi-source access, role hierarchies, retries/idempotency, SoD, sessions/tokens, timestamps, and differently scoped resource permissions. Set difference is accurate only once permissions are normalized to identical semantics.
 
-### Sự kiện đến muộn
+### Late-Arriving Events
 
-Nếu Mover cũ đến sau Leaver đã thực thi, hệ thống không được tái cấp role rồi mở lại tài khoản. Cần kiểm tra **version/snapshot mới nhất từ nguồn có thẩm quyền**, không chỉ thứ tự nhận event. Thao tác phải **idempotent**: chạy lại không tạo assignment trùng hoặc đảo ngược quyết định thu hồi.
+If an old Mover arrives after an executed Leaver, the system must not re-grant roles and reopen the account. Check the **latest version/snapshot from authoritative sources**, not just event arrival order. Operations must be **idempotent**: reruns must not duplicate assignments or undo revocations.
 
-## 13. Static role cho tài khoản dịch vụ và đặc quyền JIT
+## 13. Static Roles for Service Accounts and JIT Privileges
 
-RBAC cũng áp dụng với **workload identity, service principal và tài khoản dịch vụ**. Ví dụ:
+RBAC also applies to **workload identities, service principals, and service accounts**. Example:
 
-| Danh tính máy | Role phù hợp | Kiểm soát |
+| Machine Identity | Appropriate Role | Control |
 | --- | --- | --- |
-| `report-sync-prod` | `report-writer` | Chỉ ghi đúng API và môi trường |
-| `backup-job` | `backup-executor` | Chỉ kho dữ liệu được giao |
-| `deployment-worker` | `deploy-stage` | Không mặc định có quyền production |
-| Tài khoản quản trị khẩn cấp | Role đặc quyền chuyên biệt | Bảo vệ credential, giám sát và phê duyệt |
+| `report-sync-prod` | `report-writer` | Write only to approved API and environment |
+| `backup-job` | `backup-executor` | Only assigned storage repositories |
+| `deployment-worker` | `deploy-stage` | No default production access |
+| Emergency admin account | Dedicated privileged role | Protected credentials, monitoring, and approval |
 
-Mỗi danh tính kỹ thuật cần **owner, mục đích, môi trường, phạm vi, credential và ngày rà soát**. Khi nhân viên sở hữu ứng dụng nghỉ việc, phải chuyển owner và đánh giá những bí mật họ từng biết; không tự xóa workload còn vận hành quan trọng.
+Each technical identity needs an **owner, purpose, environment, scope, credentials, and review date**. When the owning employee leaves, transfer ownership and assess secrets they knew; do not delete critical running workloads.
 
-**Role có thể tĩnh nhưng quyền không phải tồn tại vĩnh viễn.** Role `prod-deployer` có thể được định nghĩa trước, rồi chỉ gán/kích hoạt qua **Privileged Access Management (PAM)** hoặc **Just-in-Time (JIT)** theo nhiệm vụ, phê duyệt và thời hạn. Khi hết thời gian, entitlement hoặc session đặc quyền phải được thu hồi/kiểm tra.
+**Roles can be static while access is not permanent.** A `prod-deployer` role may be predefined, then assigned/activated only via **Privileged Access Management (PAM)** or **Just-in-Time (JIT)** per task, approval, and duration. Upon expiry, privileged entitlements or sessions must be revoked and verified.
 
-## 14. Những lỗi static RBAC thường gặp
+## 14. Common Static RBAC Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Hiểu static role là không bao giờ gỡ | Quyền tồn dư sau Mover/Leaver | Assignment có thời hạn, phản ánh JML |
-| Gộp mọi quyền phòng ban vào một role | Cấp thừa | Chia theo nhiệm vụ, duyệt đặc quyền riêng |
-| Kế thừa role sai chiều | Vừa tạo vừa duyệt giao dịch | Kiểm thử hierarchy và SoD |
-| Chỉ kiểm tra role, không xét resource | Truy cập sai tenant/bản ghi | ABAC/PEP ở API |
-| Gỡ group IdP là đủ | App role trực tiếp vẫn còn | Đối soát từng hệ thống |
-| Gỡ mọi quyền của role cũ | Thu hồi nhầm quyền role khác vẫn cần | Tính desired từ toàn bộ role |
-| Không có SSD/DSD | Người dùng giữ role xung đột | Kiểm soát assignment, activation, object-level |
-| Ngoại lệ không hết hạn | Quyền tạm thành vĩnh viễn | Owner, approval, `validUntil` |
-| Claim/token được cache lâu | Role cũ vẫn có hiệu lực | TTL/invalidation, kiểm tra quyền hiện hành |
-| Không có role owner | Catalog lỗi thời | Version, owner, review định kỳ |
-| Tạo role cho mỗi người/chi nhánh nhỏ | Role explosion | Role theo nhiệm vụ + ABAC cho phạm vi |
-| Tin connector thành công là quyền đã được áp | Không phát hiện drift | Readback và xác minh effective access |
+| Treating static roles as never removed | Residual access after Mover/Leaver | Time-bound assignments reflecting JML |
+| Packing all department permissions into one role | Over-provisioning | Split by duty; approve privileges separately |
+| Wrong role hierarchy direction | Both create and approve transactions | Test hierarchy and SoD |
+| Checking only role, ignoring resource | Wrong tenant/record access | ABAC/PEP at API |
+| Assuming IdP group removal is enough | Direct app roles remain | Reconcile per system |
+| Removing all permissions of old role | Accidentally strips access needed by remaining role | Compute desired from all roles |
+| Missing SSD/DSD | Users hold conflicting roles | Controls at assignment, activation, object level |
+| Non-expiring exceptions | Temporary access becomes permanent | Owner, approval, `validUntil` |
+| Long-lived cached claims/tokens | Old roles stay valid | TTL/invalidation, current permission checks |
+| Missing role owners | Stale catalog | Versioning, owners, periodic reviews |
+| Creating roles per person/small branch | Role explosion | Duty-based roles + ABAC for scope |
+| Trusting connector success as applied access | Drift goes undetected | Readback and effective-access verification |
 
-### Role drift khác policy drift
+### Role Drift vs. Policy Drift
 
-**Role drift** là role assignment hoặc entitlement thực tế không còn khớp trạng thái được duyệt. **Policy drift** là chính sách tại ứng dụng/API cho phép hành vi khác điều đã thiết kế. Một user có đúng `order-viewer` nhưng API vẫn chấp nhận `order.delete` là lỗi phân quyền, dù danh sách group không lệch.
+**Role drift** is when actual role assignments or entitlements no longer match approved state. **Policy drift** is when app/API policy permits actions differing from design. A user holding exactly `order-viewer` while the API accepts `order.delete` is an authorization bug even with zero group drift.
 
-Bởi vậy, cần kiểm thử **hành động thực tế trên tài nguyên**, không chỉ danh sách tên role.
+Therefore, test **actual operations on resources**, not merely lists of role names.
 
-## 15. Audit, access review và chỉ số vận hành
+## 15. Auditing, Access Reviews, and Operational Metrics
 
-Một static role có lợi thế cho **access certification**: owner có thể rà soát người giữ role và permission mà role đem lại.
+Static roles aid **access certification**: owners can review both who holds a role and which permissions that role confers.
 
-Dấu vết tối thiểu của thay đổi role nên có identity ID ổn định, target account ID, role ID, phiên bản mapping, căn cứ HR hoặc approval, thời điểm hiệu lực/hết hạn, kết quả SoD, trạng thái connector, người xử lý và kết quả xác minh ở đích.
+A minimal role-change trail should capture stable identity ID, target account ID, role ID, mapping version, HR or approval basis, effective/expiration timestamps, SoD result, connector status, operator, and target verification outcome.
 
-**Không ghi password, access token, refresh token, client secret hoặc dữ liệu HR không cần thiết vào log.** Hạn chế người được xem audit và lưu theo chính sách.
+**Do not log passwords, access tokens, refresh tokens, client secrets, or unnecessary HR data.** Restrict audit viewing and retain per policy.
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Role không có owner/phê duyệt | Phát hiện assignment không có căn cứ |
-| Entitlement thừa sau Mover | Đo privilege creep |
-| Leaver còn role hoặc account active | Đo residual access |
-| Xung đột SSD/DSD/SoD | Kiểm soát gian lận và đặc quyền |
-| Quyền trực tiếp ngoài catalog | Tìm grant không quản lý |
-| Role không được rà soát đúng hạn | Phát hiện thiết kế lỗi thời |
-| Role ít sử dụng hoặc số lượng tăng bất thường | Kiểm soát role explosion |
-| Tỷ lệ provision/revoke đạt SLA | Đo hiệu quả thực thi JML |
-| Sai lệch giữa desired/observed/effective | Đánh giá chất lượng đối soát |
+| Roles lacking owner/approval | Detect unjustified assignments |
+| Excess entitlements post-Mover | Measure privilege creep |
+| Leaver active roles or accounts | Measure residual access |
+| SSD/DSD/SoD conflicts | Control fraud and privilege |
+| Direct grants outside catalog | Find unmanaged grants |
+| Roles overdue for review | Detect stale designs |
+| Rarely used roles or sudden role growth | Control role explosion |
+| Provision/revoke SLA attainment | Measure JML execution efficiency |
+| Desired/observed/effective discrepancies | Evaluate reconciliation quality |
 
-Không chỉ đo **số lượng role**: ít role có thể cấp quá rộng, còn quá nhiều role gây chi phí quản trị. Cần kết hợp **least privilege, SoD, độ phủ và thời gian thu hồi thực tế**.
+Do not measure only **role count**: too few roles can over-grant, while too many impose governance overhead. Combine **least privilege, SoD, coverage, and real revocation latency**.
 
-## 16. Tình huống tổng hợp: Một nhân viên đi qua ba giai đoạn
+## 16. Synthesis Scenario: An Employee Across Three Stages
 
-Giả sử An dùng IdP, OrderHub và Reporting. Role được quản lý ở IAM, ánh xạ một phần qua SCIM/API.
+Suppose An uses the IdP, OrderHub, and Reporting. Roles are managed in IAM and partially mapped via SCIM/APIs.
 
-| Giai đoạn | Sự kiện | Role mong đợi | Kết quả |
+| Stage | Event | Expected Roles | Outcome |
 | --- | --- | --- | --- |
-| Trước Joiner | HR đã tạo hồ sơ, chưa đến ngày bắt đầu | Không có quyền nghiệp vụ hiệu lực | Không truy cập dữ liệu sớm |
-| Joiner | An làm bán hàng | `employee-basic`, `sales-agent` | Đọc/tạo đơn đúng vùng, không admin |
-| Mover | An chuyển sang kiểm toán | `employee-basic`, `audit-reader` | Gỡ quyền bán hàng, giữ quyền còn căn cứ |
-| Nhu cầu tạm | Đọc báo cáo nhạy cảm 7 ngày | Ngoại lệ hoặc role được duyệt có hạn | Hết hạn thì thu hồi |
-| Leaver | Hợp đồng chấm dứt | Không còn role theo hợp đồng | Chặn IdP, đích, quyền và phiên |
-| Rehire | Quay lại vai trò khác | Tính lại từ chính sách hiện hành | Không tự khôi phục role cũ |
+| Pre-Joiner | HR record created, before Start date | No active business permissions | No early data access |
+| Joiner | An joins Sales | `employee-basic`, `sales-agent` | Read/create orders in assigned region, no admin |
+| Mover | An moves to Audit | `employee-basic`, `audit-reader` | Sales rights removed; justified access kept |
+| Temp need | Read sensitive report for 7 days | Approved time-bound exception or role | Revoked on expiry |
+| Leaver | Contract terminates | No contract-based roles left | Block IdP, targets, rights, and sessions |
+| Rehire | Returns in another role | Recomputed from current policy | No auto-restore of old roles |
 
-**Lỗi 1:** An đã Mover, nhưng token còn chứa `sales-agent` nên API vẫn cho tạo đơn. Cần chặn quyền cũ theo cơ chế authorization và session phù hợp.
+**Error 1:** An moved, yet tokens still hold `sales-agent` so the API lets them create orders. Block old access via proper authorization and session controls.
 
-**Lỗi 2:** `portal.read` do hai role yêu cầu, nhưng connector xóa quyền khi gỡ role bán hàng. Cần tính tập entitlement cuối, không gỡ theo từng role biệt lập.
+**Error 2:** `portal.read` is required by two roles, yet the connector deletes it when removing the Sales role. Compute final entitlement sets rather than revoking per role in isolation.
 
-**Lỗi 3:** Quản trị viên gán `order-creator` và `order-approver` cho một người “để tiện”. Nếu SSD cấm, IAM phải chặn assignment. Nếu policy cho phép dùng hai role theo phiên, vẫn cần kiểm tra không tự duyệt giao dịch xuyên phiên.
+**Error 3:** An admin assigns `order-creator` and `order-approver` to one person "for convenience." If SSD forbids it, IAM must block the assignment. Even if policy allows both across sessions, verify no cross-session self-approval occurs.
 
-**Lỗi 4:** Leaver đã bị gỡ group IdP nhưng còn quyền trực tiếp trong ứng dụng. Cần deprovision và đối soát tại đích, bao gồm phiên và token còn hạn.
+**Error 4:** Leaver had their IdP group removed yet retained direct app permissions. Deprovision and reconcile at the target, including unexpired sessions and tokens.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-1. Vai trò có được định nghĩa theo **nhiệm vụ ổn định**, thay vì theo từng cá nhân không?
-2. Mỗi role có ID ổn định, owner, permission mapping, phiên bản và lịch review không?
-3. Đã phân biệt **definition, eligibility, assignment, activation và authorization decision** chưa?
-4. Role hierarchy có chiều kế thừa rõ và được kiểm thử không?
-5. Có SSD, DSD và SoD trên giao dịch cụ thể khi cần không?
-6. Static role có tuân theo **least privilege**, giới hạn phạm vi và ngoại lệ có hạn không?
-7. API có kiểm tra tenant, resource và ABAC bên cạnh role không?
-8. HR, IAM, IdP và ứng dụng có ánh xạ **identity ID ổn định** không?
-9. Joiner có nhận quyền đúng `effectiveAt` và được kiểm chứng ở đích không?
-10. Mover có gỡ quyền cũ, giữ quyền còn căn cứ và xử lý cache/token không?
-11. Leaver có disable account, thu hồi entitlement và xử lý session/token không?
-12. Service account có owner, scope và quy trình luân chuyển credential không?
-13. Có audit, kiểm thử và đối soát để phát hiện role drift, SoD và role explosion không?
+1. Are roles defined by **stable duties**, rather than per individual?
+2. Does every role have a stable ID, owner, permission mapping, version, and review schedule?
+3. Have you separated **definition, eligibility, assignment, activation, and authorization decision**?
+4. Do role hierarchies have clear inheritance direction and tests?
+5. Are SSD, DSD, and transaction-level SoD present where required?
+6. Do static roles obey **least privilege**, scope limits, and time-bound exceptions?
+7. Do APIs check tenant, resource, and ABAC alongside roles?
+8. Do HR, IAM, IdP, and apps correlate using **stable identity IDs**?
+9. Does Joiner receive access at the exact `effectiveAt` and get verified at the target?
+10. Does Mover remove old roles, retain justified ones, and handle caches/tokens?
+11. Does Leaver disable accounts, revoke entitlements, and handle sessions/tokens?
+12. Do service accounts have owners, scopes, and credential rotation workflows?
+13. Are audits, tests, and reconciliation in place to catch role drift, SoD, and role explosion?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Static role có phải luôn được gán thủ công và tồn tại vĩnh viễn với một người dùng?
+**Question 1.** Must static roles always be manually assigned and remain with a user forever?
 
-**Trả lời:** Không. Role thường được **định nghĩa trước**, còn assignment có thể tự động và phải thay đổi theo JML. Tập permission cũng có thể được cập nhật qua quản trị thay đổi.
+**Answer:** No. Roles are generally **predefined**, whereas assignments can be automated and must change with JML. Permission sets can also be updated through change governance.
 
-**Câu 2.** Có role `order-approver` có nghĩa được duyệt bất kỳ đơn hàng nào không?
+**Question 2.** Does holding `order-approver` mean someone can approve any order?
 
-**Trả lời:** Không. Cần kiểm tra tenant, hạn mức, người tạo, trạng thái đơn và SoD/ABAC tại API.
+**Answer:** No. Tenant, threshold, creator, order status, and SoD/ABAC must be verified in the API.
 
-**Câu 3.** SSD khác DSD ở điểm nào?
+**Question 3.** How does SSD differ from DSD?
 
-**Trả lời:** SSD hạn chế **gán đồng thời** các role xung đột; DSD hạn chế **kích hoạt đồng thời** theo phiên/ngữ cảnh. Để chống tự duyệt xuyên phiên, cần kiểm tra dữ liệu giao dịch.
+**Answer:** SSD restricts **simultaneous assignment** of conflicting roles; DSD restricts **simultaneous activation** per session/context. Preventing cross-session self-approval requires checking transaction data.
 
-**Câu 4.** Một entitlement đến từ hai static role. Khi gỡ một role, có nên gỡ ngay entitlement đó?
+**Question 4.** An entitlement comes from two static roles. When removing one role, should that entitlement be removed immediately?
 
-**Trả lời:** Không nếu role còn lại hoặc ngoại lệ hợp lệ vẫn yêu cầu nó. Phải tính lại tập quyền mong đợi từ mọi căn cứ còn hiệu lực.
+**Answer:** Not if the remaining role or a valid exception still requires it. Recompute the expected permission set from all valid bases.
 
-**Câu 5.** Vì sao sau Mover, IdP đã gỡ group mà ứng dụng vẫn có thể cho thao tác cũ?
+**Question 5.** Why, after Mover, might an application still allow old operations even though the IdP removed the group?
 
-**Trả lời:** Ứng dụng có thể giữ role cấp trực tiếp, session/cache hoặc access token chứa claim cũ. Cần xác minh quyền hiệu lực tại ứng dụng.
+**Answer:** The app may hold directly assigned roles, session/cache entries, or access tokens containing old claims. Verify effective permissions at the application.
 
-**Câu 6.** Người sở hữu service account nghỉ việc. Có nên xóa ngay mọi role và account kỹ thuật của ứng dụng đó?
+**Question 6.** A service account owner leaves. Should all roles and the technical account for that app be deleted immediately?
 
-**Trả lời:** Không mặc định. Cần chặn quyền cá nhân, chuyển owner, đánh giá phụ thuộc, luân chuyển credential và thu hồi quyền workload theo rủi ro và kế hoạch vận hành.
+**Answer:** Not by default. Block personal access, transfer ownership, assess dependencies, rotate credentials, and revoke workload access according to risk and operational plans.
 
-## Kết luận
+## Conclusion
 
-**Static role** là một cách tổ chức những tập permission được định nghĩa trước trong RBAC, giúp cấp quyền nhất quán, có thể phê duyệt và kiểm toán. **Vai trò có định nghĩa ổn định không có nghĩa assignment tồn tại vĩnh viễn**: Joiner cần được gán đúng quyền, Mover phải gỡ vai trò không còn căn cứ và Leaver cần bị chặn các đường truy cập liên quan. **Role hierarchy**, **SSD/DSD**, các điều kiện **ABAC**, kiểm soát ở **PEP/API**, cùng tích hợp **IdP/SSO/SCIM** giúp hệ thống tránh quyền cấp thừa hoặc sai phạm vi. Đối soát **desired–observed–effective access**, quản lý danh tính dịch vụ và kiểm toán là những phần bổ sung cần thiết để bảo đảm static RBAC tiếp tục đúng trong suốt vòng đời danh tính.
+**Static roles** organize predefined permission sets in RBAC, enabling consistent, approvable, and auditable access provisioning. **Stable role definitions do not mean permanent assignments**: Joiner needs exact initial grants, Mover must remove unjustified roles, and Leaver must block relevant access paths. **Role hierarchy**, **SSD/DSD**, **ABAC** conditions, **PEP/API** enforcement, and **IdP/SSO/SCIM** integration protect systems against over-provisioning and scope violations. Reconciling **desired–observed–effective access**, managing service identities, and auditing are essential complements to keep static RBAC accurate throughout the identity lifecycle.

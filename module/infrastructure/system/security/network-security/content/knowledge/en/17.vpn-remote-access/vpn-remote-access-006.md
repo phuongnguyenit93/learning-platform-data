@@ -1,69 +1,69 @@
-# Kiểm soát thiết bị khi kết nối từ xa qua VPN và ZTNA
+# Device control for remote access over VPN and ZTNA
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **xác thực người dùng**, **nhận diện thiết bị**, **đánh giá trạng thái bảo mật thiết bị (device posture)** và **phân quyền truy cập tài nguyên** trong một phiên kết nối từ xa.
-2. Giải thích vì sao **MFA thành công hoặc VPN kết nối thành công không có nghĩa thiết bị an toàn**, và vì sao thiết bị công ty cũng không được mặc định có toàn quyền mạng nội bộ.
-3. Thiết kế quy trình kiểm tra **trước kết nối**, khi thiết lập phiên và **liên tục trong phiên** bằng IdP, MDM/UEM, EDR, PKI, VPN/ZTNA gateway, NAC và các điểm thực thi chính sách.
-4. Xây dựng chính sách khác nhau cho **thiết bị được quản lý, BYOD, nhà thầu, thiết bị tạm thời và thiết bị mất tuân thủ**, có ngoại lệ giới hạn rõ ràng.
-5. Xử lý những rủi ro của **split tunneling, full tunneling, DNS/IPv6, local LAN, roaming, mạng Wi-Fi không tin cậy, NAT và mất kết nối với dịch vụ kiểm tra posture**.
-6. Đề xuất cơ chế **cấp phát, gia hạn, thu hồi chứng thư thiết bị, quản lý vòng đời enrollment**, giới hạn đặc quyền, logging và phản ứng khi thiết bị bị mất hoặc nghi xâm nhập.
-7. Thực hiện **bài lab ra quyết định truy cập hoàn toàn ngoại tuyến** và lập ma trận kiểm thử có cả tình huống được phép, bị từ chối, trạng thái cũ, sự cố và thu hồi phiên.
+1. Distinguish **user authentication**, **device identification**, **device posture evaluation**, and **resource authorization** within a remote access session.
+2. Explain why **successful MFA or a connected VPN does not mean the device is safe**, and why corporate devices must not receive full internal network access by default.
+3. Design **pre-connect**, session-establishment, and **continuous in-session** checks using IdP, MDM/UEM, EDR, PKI, VPN/ZTNA gateways, NAC, and policy enforcement points.
+4. Build differentiated policies for **managed devices, BYOD, contractors, temporary devices, and non-compliant devices**, with tightly bounded exceptions.
+5. Handle risks involving **split tunneling, full tunneling, DNS/IPv6, local LAN, roaming, untrusted Wi-Fi, NAT, and posture-service outages**.
+6. Propose mechanisms for **device certificate issuance, renewal, revocation, enrollment lifecycle**, privilege minimization, logging, and response when a device is lost or suspected compromised.
+7. Complete a **fully offline access-decision lab** and create a test matrix covering allowed, denied, stale-state, outage, and session-revocation scenarios.
 
-## 1. Bài toán: ai đang kết nối, từ thiết bị nào, để làm gì?
+## 1. Problem: who is connecting, from which device, to do what?
 
-Một nhân viên dùng laptop ở nhà để kết nối vào ứng dụng nội bộ. Hệ thống xác thực đúng tài khoản và MFA, nhưng laptop có thể:
+An employee uses a home laptop to connect to internal applications. Authentication passes with valid credentials and MFA, yet the laptop might:
 
-- Chưa cập nhật bản vá quan trọng hoặc đã tắt firewall.
-- Bị phần mềm độc hại kiểm soát, dù người dùng vẫn đăng nhập thật.
-- Là máy cá nhân chưa được tổ chức quản lý.
-- Dùng chứng thư/cấu hình VPN đã được sao chép hoặc bị lộ.
-- Đang kết nối qua Wi-Fi công cộng hoặc một mạng có cấu hình DNS/route không đáng tin.
-- Từ lâu không báo trạng thái về EDR/MDM nhưng vẫn còn phiên VPN hoạt động.
+- Lack critical security patches or have its host firewall turned off.
+- Be controlled by malware while the legitimate user still signs in.
+- Be an unmanaged personal machine.
+- Use a copied or leaked VPN certificate/profile.
+- Sit on public Wi-Fi or a network with untrusted DNS/route configurations.
+- Have stopped reporting health to EDR/MDM long ago while holding an active VPN session.
 
-**Kiểm soát thiết bị khi kết nối từ xa** là quá trình xác định **thiết bị nào đang xin truy cập, mức độ tin cậy và tuân thủ của thiết bị tại thời điểm nào, và nó chỉ được đến tài nguyên nào trong bao lâu**.
+**Device control for remote access** is the process of determining **which device is requesting access, its level of trust and compliance at a given point in time, and precisely which resources it may reach for how long**.
 
-Trong module `SECURITY_NETWORK_SECURITY`, đây là lớp bảo vệ kết hợp **VPN, xác thực kết nối, segmentation, firewall, IDS/IPS, bảo vệ DNS, wireless security và các tài nguyên cloud**. Mục tiêu không chỉ là tạo đường hầm mã hóa, mà còn **giữ ranh giới bảo mật** khi endpoint nằm ngoài mạng doanh nghiệp.
+In the `SECURITY_NETWORK_SECURITY` module, this defense layer integrates **VPN, connection authentication, segmentation, firewalls, IDS/IPS, DNS protection, wireless security, and cloud resources**. The goal is not just building an encrypted tunnel, but **maintaining security boundaries** when endpoints operate outside corporate networks.
 
-> **Nguyên tắc:** Không cấp quyền chỉ vì kết nối đến từ “một IP VPN” hay “một tài khoản có MFA”. Quyết định cần xét đồng thời **người dùng, thiết bị, ngữ cảnh phiên và tài nguyên đích**, rồi được thực thi và kiểm chứng tại điểm truy cập phù hợp.
+> **Principle:** Never grant access solely because a connection originates from "a VPN IP" or "an MFA-authenticated account." Decisions must evaluate **user, device, session context, and target resource** together, then enforce and verify them at the right access point.
 
-### 1.1. Những khái niệm thường bị đánh đồng
+### 1.1. Concepts commonly conflated
 
-| Khái niệm | Câu hỏi được trả lời | Điều chưa thể suy ra |
+| Concept | Question answered | What cannot be inferred |
 |---|---|---|
-| **User authentication** | Ai đang chứng minh quyền dùng tài khoản? | Thiết bị đã đủ an toàn hay chưa |
-| **Device identity** | Thiết bị/khóa/chứng thư nào được nhận diện? | Hệ điều hành không bị xâm nhập |
-| **Enrollment/management** | Thiết bị có nằm trong phạm vi MDM/UEM quản lý không? | Thiết bị hiện vẫn tuân thủ mọi yêu cầu |
-| **Device posture/compliance** | Tại một mốc thời gian, tín hiệu nào đạt yêu cầu? | Tình trạng sẽ luôn đúng trong mọi phút của phiên |
-| **MFA** | Có thêm bằng chứng xác thực người dùng? | Người dùng không bị lừa hoặc phiên không bị chiếm |
-| **VPN tunnel established** | Client/gateway đã thiết lập đường truyền bảo vệ? | Client được vào toàn bộ subnet nội bộ |
-| **Authorization** | Ai/thiết bị nào được thực hiện hành động nào trên tài nguyên? | Kết nối đến IP/port tương đương quyền trong ứng dụng |
-| **Segmentation** | Luồng nào có thể qua ranh giới mạng? | Mọi yêu cầu ứng dụng đều hợp lệ |
-| **Continuous access evaluation** | Có xem xét lại điều kiện khi phiên đang mở? | Mọi hành động sẽ bị thu hồi tức thời nếu thiếu enforcement |
-| **ZTNA** | Truy cập theo danh tính và tài nguyên qua điểm thực thi | Thiết bị mặc nhiên an toàn nếu đang dùng ZTNA |
+| **User authentication** | Who is proving right to use the account? | Whether the device is safe enough |
+| **Device identity** | Which device/key/certificate is identified? | That the OS is uncompromised |
+| **Enrollment/management** | Is the device under MDM/UEM management? | That the device currently meets every requirement |
+| **Device posture/compliance** | At a given timestamp, which signals pass? | That status stays valid for every minute of the session |
+| **MFA** | Is there additional proof of user authentication? | That the user wasn't tricked or the session hijacked |
+| **VPN tunnel established** | Did client/gateway establish a protected transport path? | That client may enter all internal subnets |
+| **Authorization** | Who/which device may perform which actions on which resource? | IP/port reachability equals in-app permissions |
+| **Segmentation** | Which flows may cross network boundaries? | That every application request is valid |
+| **Continuous access evaluation** | Are conditions re-checked while the session stays open? | That every action halts instantly without enforcement |
+| **ZTNA** | Identity- and resource-based access via enforcement point | That a device is automatically safe just for using ZTNA |
 
-## 2. Mô hình tin cậy của truy cập từ xa
+## 2. Trust model of remote access
 
-### 2.1. Các thành phần
+### 2.1. Components
 
-- **Endpoint:** laptop, điện thoại hoặc thiết bị truy cập; có thể là managed, BYOD hay thiết bị của đối tác.
-- **VPN client / ZTNA agent / browser:** phần mềm thiết lập phiên hoặc yêu cầu đến tài nguyên được bảo vệ.
-- **Identity Provider (IdP):** xác thực người dùng và hỗ trợ các yêu cầu như MFA, rủi ro đăng nhập, điều kiện phiên.
-- **MDM/UEM:** quản lý thiết bị, cấu hình, kiểm tra tuân thủ, cấp/chặn quyền và vòng đời enrollment.
-- **EDR/XDR hoặc endpoint security:** giám sát bảo mật endpoint, cảnh báo và có thể cung cấp trạng thái rủi ro/quarantine.
-- **PKI/CA:** cấp phát và quản lý chứng thư, khóa, thời hạn, trạng thái thu hồi cho thiết bị hay dịch vụ.
-- **Policy Decision Point (PDP):** kết hợp các tín hiệu để quyết định cho phép, từ chối, yêu cầu xác minh hoặc giới hạn quyền.
-- **Policy Enforcement Point (PEP):** VPN concentrator, ZTNA connector/gateway, firewall, proxy hoặc application gateway thực thi quyết định.
-- **AAA/RADIUS/TACACS+ tùy kiến trúc:** phục vụ xác thực, cấp quyền và accounting cho các thành phần tương ứng; không phải mọi sản phẩm VPN đều dùng cùng giao thức.
-- **SIEM/SOC/asset inventory:** lưu telemetry, đối chiếu phiên và kiểm tra việc thực thi, phục vụ điều tra/ứng phó.
+- **Endpoint:** laptop, phone, or access device; may be managed, BYOD, or partner-owned.
+- **VPN client / ZTNA agent / browser:** software establishing sessions or requests to protected resources.
+- **Identity Provider (IdP):** authenticates users and supports MFA, sign-in risk, and session conditions.
+- **MDM/UEM:** manages devices, configurations, compliance checks, permissions, and enrollment lifecycle.
+- **EDR/XDR or endpoint security:** monitors endpoint security, alerts, and can supply risk/quarantine state.
+- **PKI/CA:** issues and manages certificates, keys, lifetimes, and revocation status for devices or services.
+- **Policy Decision Point (PDP):** combines signals to allow, deny, require verification, or restrict rights.
+- **Policy Enforcement Point (PEP):** VPN concentrator, ZTNA connector/gateway, firewall, proxy, or app gateway enforcing decisions.
+- **AAA/RADIUS/TACACS+ per architecture:** handles authentication, authorization, and accounting for respective components; not all VPN products use the same protocol.
+- **SIEM/SOC/asset inventory:** stores telemetry, correlates sessions, verifies enforcement, and supports investigation/response.
 
-### 2.2. Sơ đồ luồng tin cậy
+### 2.2. Trust flow diagram
 
 ```mermaid
 flowchart LR
-    E["Remote endpoint\\nVPN/ZTNA client"] --> G["Access gateway / PEP"]
+    E["Remote endpoint\nVPN/ZTNA client"] --> G["Access gateway / PEP"]
     E -. "Enrollment / posture" .-> M["MDM / UEM / EDR"]
     G <--> I["IdP / MFA"]
     G <--> P["Policy decision"]
@@ -80,244 +80,244 @@ flowchart LR
     M --> L
 ```
 
-Luồng **quyết định chính sách** không nhất thiết chạy qua tất cả mũi tên mỗi lần packet đi qua. Một số nền tảng dùng token/claims có hạn, dữ liệu cache hoặc tín hiệu đẩy bất đồng bộ. Cần biết **ai thực thi và ở thời điểm nào** chứ không chỉ vẽ danh sách dịch vụ.
+The **policy decision** flow does not necessarily traverse every arrow on every packet. Platforms may use bounded tokens/claims, cached data, or asynchronous pushed signals. Know **who enforces and when**, rather than merely drawing a list of services.
 
-### 2.3. Security invariant cần giữ
+### 2.3. Security invariants to preserve
 
-Ví dụ một doanh nghiệp đặt các bất biến:
+For example, an enterprise sets these invariants:
 
-1. **Chỉ thiết bị managed, compliant, có chứng thư hợp lệ** mới được vào đường quản trị nhạy cảm; còn người dùng phải có vai trò được cấp và MFA phù hợp.
-2. **BYOD không được route trực tiếp** tới mạng máy chủ/management; chỉ được dùng ứng dụng được duyệt qua browser/ZTNA/VDI.
-3. **Guest/contractor** được cấp quyền theo hợp đồng, tài nguyên, thời hạn và người phê duyệt; không mặc nhiên có quyền ngang nhân viên.
-4. **Khi không thể chứng minh điều kiện thiết yếu**, không cấp thêm đặc quyền cao; các trường hợp fallback phải có phạm vi và thời hạn.
-5. **Khi thiết bị mất tin cậy**, việc thu hồi cần tác động lên phiên mạng và phiên ứng dụng tương ứng, không chỉ ghi trạng thái “blocked” trong MDM.
+1. **Only managed, compliant devices with valid certificates** may enter sensitive administrative paths; users must also hold assigned roles and appropriate MFA.
+2. **BYOD must not route directly** to server/management networks; allowed only into approved apps via browser/ZTNA/VDI.
+3. **Guests/contractors** receive access scoped by contract, resource, duration, and approver; never default employee rights.
+4. **When essential conditions cannot be proven**, grant no elevated privileges; fallback cases must be time- and scope-limited.
+5. **When a device loses trust**, revocation must act on active network and application sessions, not merely mark "blocked" in MDM.
 
-## 3. Phân loại thiết bị trước khi cấp quyền
+## 3. Classifying devices before granting permissions
 
-### 3.1. Các nhóm thông dụng
+### 3.1. Common groups
 
-| Nhóm thiết bị | Ví dụ | Dữ liệu xác minh | Hướng kiểm soát |
+| Device group | Example | Verification data | Control approach |
 |---|---|---|---|
-| **Corporate managed** | Laptop công ty có MDM/EDR | Asset ID, chứng thư, enrollment, posture | Cho các ứng dụng phù hợp vai trò; không mở mọi subnet |
-| **Corporate managed nhưng non-compliant** | Laptop lỗi patch hoặc EDR không khỏe | MDM/EDR report, policy version, last check | Deny/limited remediation; chỉ khôi phục khi đạt điều kiện |
-| **BYOD** | Laptop/điện thoại cá nhân | User identity, app session, tùy chọn đăng ký thiết bị | Browser/ZTNA/VDI hoặc app allowlist với quyền hẹp |
-| **Contractor/vendor** | Máy của đơn vị đối tác | Sponsor, chứng thư/điều kiện hợp đồng, account expiry | JIT/least privilege, brokered access, ghi audit |
-| **Privileged admin** | Máy quản trị chuyên dụng | Managed + attestation/EDR + strong MFA + admin role | Bastion/PAM, chỉ đến tài sản đúng scope |
-| **Temporary/incident device** | Máy thay thế trong sự cố | Phê duyệt ngoại lệ, kiểm tra thủ công, hạn dùng | Mạng/vùng hoặc ứng dụng hạn chế, giám sát tăng cường |
-| **Unknown/unmanaged** | Endpoint không có danh tính thiết bị xác minh được | Thiếu enrollment/chứng thư và owner | Deny nội bộ hoặc đưa vào onboarding |
-| **Headless/automation** | Máy dịch vụ cần remote support | Workload/device identity, service account, giới hạn thời gian | Kênh hỗ trợ chuyên dụng, không dùng VPN account dùng chung |
+| **Corporate managed** | Company laptop with MDM/EDR | Asset ID, certificate, enrollment, posture | Access role-appropriate apps; never open all subnets |
+| **Corporate managed but non-compliant** | Laptop missing patches or unhealthy EDR | MDM/EDR report, policy version, last check | Deny/limited remediation; restore only once compliant |
+| **BYOD** | Personal laptop/phone | User identity, app session, optional device registration | Browser/ZTNA/VDI or tightly scoped app allowlist |
+| **Contractor/vendor** | Partner-owned machine | Sponsor, certificate/contract terms, account expiry | JIT/least privilege, brokered access, audit logging |
+| **Privileged admin** | Dedicated admin workstation | Managed + attestation/EDR + strong MFA + admin role | Bastion/PAM, strictly scoped targets only |
+| **Temporary/incident device** | Replacement machine during outage | Exception approval, manual checks, expiry | Restricted network/zone or apps, heightened monitoring |
+| **Unknown/unmanaged** | Endpoint lacking verifiable device identity | Missing enrollment/cert and owner | Deny internal access or direct to onboarding |
+| **Headless/automation** | Service host needing remote support | Workload/device identity, service account, time limit | Dedicated support channel; no shared human VPN accounts |
 
-Không nên đưa toàn bộ các nhóm vào cùng một `vpn-users` với quyền truy cập RFC1918 mặc định. Quyền phải gắn với **resource**, không chỉ với việc có thể kết nối đến gateway.
+Never dump all groups into one `vpn-users` group with default RFC1918 reachability. Permissions must bind to **resources**, not merely gateway connectivity.
 
-### 3.2. Managed không đồng nghĩa trusted vĩnh viễn
+### 3.2. Managed does not mean permanently trusted
 
-Một máy có MDM vẫn có thể bị mất, bị cài phần mềm không mong muốn hoặc chỉ mới gửi telemetry cách đây nhiều ngày. Nên lưu:
+An MDM-enrolled laptop can still be lost, run unwanted software, or have checked in days ago. Track:
 
-- `device_id` hoặc `asset_id` do quản lý cấp.
-- `enrollment_status` và chủ sở hữu.
-- `compliance_state` và **thời điểm đánh giá**.
-- `edr_health/risk` và thời điểm gửi dữ liệu.
-- `certificate_status`, serial và validity.
-- `policy_version` đã áp.
-- `last_seen_at`, nguồn tin, chất lượng dữ liệu và vùng truy cập đang được cấp.
+- Admin-issued `device_id` or `asset_id`.
+- `enrollment_status` and owner.
+- `compliance_state` and **evaluation timestamp**.
+- `edr_health/risk` and report timestamp.
+- `certificate_status`, serial, and validity.
+- Applied `policy_version`.
+- `last_seen_at`, source, data quality, and currently granted access zone.
 
-**“Không nhận được kết quả” không được tự dịch thành “compliant”**. Hệ thống cần một trạng thái riêng như `UNKNOWN`, `STALE` hoặc `UNAVAILABLE`.
+**"No signal received" must never translate to "compliant".** Systems need explicit states such as `UNKNOWN`, `STALE`, or `UNAVAILABLE`.
 
-## 4. Device identity: biết thiết bị nào đang kết nối
+## 4. Device identity: knowing which device is connecting
 
-### 4.1. Định danh thiết bị không dựa mỗi IP hoặc hostname
+### 4.1. Device identification cannot rely on IP or hostname alone
 
-Một địa chỉ IP VPN có thể bị tái cấp; một máy có nhiều interface hoặc tunnel. Hostname dễ bị đổi; MAC ở Wi-Fi có thể randomize hoặc giả mạo. Vì vậy, **IP/MAC/hostname hữu ích để quan sát và hỗ trợ correlation, nhưng không phải bằng chứng xác thực mạnh**.
+A VPN IP can be reassigned; one machine has multiple interfaces or tunnels. Hostnames are trivial to rename; Wi-Fi MAC addresses can randomize or be spoofed. Hence **IP/MAC/hostname help observation and correlation, yet are weak authentication proof**.
 
-Tín hiệu đáng tin hơn khi được triển khai đúng:
+Stronger signals when properly implemented:
 
-- **Chứng thư client** riêng cho thiết bị, do CA tin cậy cấp và được gateway kiểm tra.
-- **Khóa riêng bảo vệ bằng phần cứng** (TPM/Secure Enclave/secure element) khi nền tảng hỗ trợ, giảm khả năng trích xuất.
-- **MDM/UEM device ID** có nguồn phát và quy trình enrollment đáng tin.
-- **Hardware-backed key attestation** khi sản phẩm/threat model yêu cầu và hỗ trợ, với verification đúng chuỗi tin cậy.
-- **EDR/asset identity** được nối với trạng thái endpoint và phiên xác thực.
-- **Cloud instance/workload identity** cho workload thay vì dùng MAC/IP tạm thời.
+- **Dedicated client certificate** per device, issued by a trusted CA and verified by the gateway.
+- **Hardware-protected private key** (TPM/Secure Enclave/secure element) where supported, reducing extraction risk.
+- **MDM/UEM device ID** tied to an authoritative source and trusted enrollment workflow.
+- **Hardware-backed key attestation** when required by threat model and supported, verifying full trust chains.
+- **EDR/asset identity** linked to endpoint state and auth sessions.
+- **Cloud instance/workload identity** for workloads instead of ephemeral MACs/IPs.
 
-**Device certificate chứng minh quyền sở hữu khóa theo chính sách PKI**, không chứng minh thiết bị không bị mã độc điều khiển. Attestation cũng phản ánh các thuộc tính cụ thể ở một thời điểm, không bảo đảm mọi phần mềm/phiên luôn sạch.
+**A device certificate proves key possession per PKI policy**, not that the machine is free of malware. Attestation likewise reflects specific properties at a point in time, not permanent software cleanliness.
 
-### 4.2. Vòng đời chứng thư thiết bị
+### 4.2. Device certificate lifecycle
 
-1. **Enroll:** asset được duyệt, gắn người quản lý và loại thiết bị.
-2. **Generate key:** tạo khóa trên thiết bị hoặc module bảo mật theo quy trình, hạn chế xuất private key.
-3. **Issue:** CA cấp chứng thư với identity, purpose, validity và scope thích hợp.
-4. **Distribute/configure:** client được cấu hình để sử dụng chứng thư đúng gateway/SSID/ứng dụng.
-5. **Verify:** gateway kiểm tra đường chứng thư, hiệu lực thời gian, mục đích sử dụng, danh tính, trạng thái thu hồi theo chính sách.
-6. **Rotate/renew:** gia hạn trước hết hạn, thay khóa định kỳ hoặc sau thay đổi rủi ro.
-7. **Revoke:** mất thiết bị, đổi chủ, compromise hoặc nghỉ việc thì thu hồi theo playbook.
-8. **Retire:** xóa enrollment/quyền, xử lý cấu hình cũ, cập nhật inventory và lưu audit cần thiết.
+1. **Enroll:** asset approved, linked to custodian and device class.
+2. **Generate key:** keypair created on device or security module per workflow, restricting private key export.
+3. **Issue:** CA issues certificate with appropriate identity, purpose, validity, and scope.
+4. **Distribute/configure:** client configured to use certificate for the right gateway/SSID/app.
+5. **Verify:** gateway checks cert chain, validity window, intended purpose, identity, and revocation status per policy.
+6. **Rotate/renew:** renew prior to expiration; rotate keys periodically or after risk changes.
+7. **Revoke:** on loss, transfer, compromise, or offboarding, revoke per playbook.
+8. **Retire:** remove enrollment/permissions, clean old configs, update inventory, and retain needed audits.
 
-Cơ chế **CRL/OCSP** có thể hỗ trợ kiểm tra thu hồi tùy sản phẩm. Tuy nhiên, **thu hồi chứng thư không tự cắt mọi session hiện hữu ngay lập tức** nếu phiên đã được cấp token/tunnel và gateway chưa revalidate. Quy trình incident phải bao gồm **đóng session tại PEP**, thu hồi token và kiểm tra kết quả.
+**CRL/OCSP** mechanisms support revocation checking depending on the product. However, **revoking a certificate does not automatically drop all live sessions** if tunnels/tokens were already issued and the gateway does not revalidate. Incident procedures must include **terminating sessions at the PEP**, revoking tokens, and verifying results.
 
-### 4.3. Chứng thư người dùng khác chứng thư thiết bị
+### 4.3. User certificates differ from device certificates
 
-Một hệ thống có thể yêu cầu:
+A system may require:
 
-- User có tài khoản IdP phù hợp và MFA.
-- Device có chứng thư được cấp bởi PKI doanh nghiệp.
-- Device posture còn hiệu lực.
-- User/role được cấp tài nguyên mục tiêu.
+- User has a valid IdP account and MFA.
+- Device holds an enterprise-PKI-issued certificate.
+- Device posture is current and valid.
+- User/role is authorized for the target resource.
 
-Nếu chỉ có một client certificate có thể sao chép cho nhiều người hoặc nhiều máy, hệ thống khó phân biệt thiết bị. Nếu dùng **user certificate**, đừng nhầm đó với việc đã nhận dạng thiết bị theo asset ID. Cần định nghĩa **subject/claims, mapping và enrollment authority** cho từng loại.
+If a single client certificate can be copied across people or machines, the system cannot distinguish devices. If using a **user certificate**, do not confuse it with identifying the physical device by asset ID. Define **subject/claims, mappings, and enrollment authority** separately for each type.
 
-## 5. Những tín hiệu posture thường được kiểm tra
+## 5. Posture signals commonly inspected
 
-Posture là **tập điều kiện kỹ thuật cần đạt theo rủi ro**, không phải một cờ “antivirus installed”.
+Posture is a **set of technical conditions aligned to risk**, not a single "antivirus installed" flag.
 
-| Tín hiệu | Cách diễn giải | Giới hạn |
+| Signal | Interpretation | Limitation |
 |---|---|---|
-| **OS version/build** | Có nằm trong danh sách hệ điều hành còn hỗ trợ | Version có thể được báo sai khi không có nguồn tin cậy |
-| **Security patches** | Có đạt mốc cập nhật theo chính sách | Không thể từ một số patch suy hệ thống không lỗ hổng |
-| **EDR installed/healthy** | Agent chạy và có heartbeat/telemetry phù hợp | Agent hiện diện không chứng minh host không bị xâm nhập |
-| **EDR risk state** | Sự kiện/đánh giá rủi ro hiện tại | Có độ trễ và false positive; cần phân cấp xử lý |
-| **Disk encryption** | Bảo vệ dữ liệu khi thiết bị mất/cướp | Không bảo vệ endpoint đang mở khóa bị chiếm |
-| **Local firewall** | Tường lửa máy đang bật và dùng policy đúng | Có thể bị ghi đè; không thay thế segmentation |
-| **Secure Boot / measured boot** | Tín hiệu boot integrity khi hỗ trợ | Mỗi nền tảng có cơ chế và phạm vi kiểm chứng khác |
-| **Screen lock / idle timeout** | Giảm rủi ro truy cập tại chỗ | Không chống malware hoặc session hijack |
-| **MDM compliance/enrollment** | Thiết bị thuộc quản lý và đạt bộ rule | Cần kiểm tra tuổi kết quả và version policy |
-| **Jailbreak/root/debug status** | Dấu hiệu thiết bị mobile bị thay đổi trust boundary | Có false negative, tùy năng lực agent |
-| **Endpoint certificate validity** | Khóa/chứng thư còn đủ điều kiện dùng để xác thực | Không bảo đảm thiết bị đang khỏe |
-| **Device risk/asset lifecycle** | Mất thiết bị, retired, suspicious login, compromised | Phụ thuộc cập nhật sự kiện từ nguồn có thẩm quyền |
+| **OS version/build** | Within supported OS list | Version can be misreported without a trusted source |
+| **Security patches** | Meets patch recency policy | Selected patches do not guarantee zero vulnerabilities |
+| **EDR installed/healthy** | Agent runs with fresh heartbeat/telemetry | Agent presence does not prove host is uncompromised |
+| **EDR risk state** | Current risk events/assessment | Has latency and false positives; needs tiered handling |
+| **Disk encryption** | Protects data on lost/stolen device | Does not protect unlocked, compromised endpoints |
+| **Local firewall** | Host firewall enabled with right policy | Can be overridden; does not replace segmentation |
+| **Secure Boot / measured boot** | Boot integrity signals where supported | Platform-specific mechanisms and verification scope |
+| **Screen lock / idle timeout** | Reduces walk-up physical risk | Does not stop malware or session hijacking |
+| **MDM compliance/enrollment** | Managed device passing rule set | Must check result age and policy version |
+| **Jailbreak/root/debug status** | Signs mobile trust boundary was altered | False negatives possible depending on agent capability |
+| **Endpoint certificate validity** | Key/cert remains eligible for auth | Does not prove device is currently healthy |
+| **Device risk/asset lifecycle** | Lost, retired, suspicious login, compromised | Depends on timely updates from authoritative sources |
 
-Không dùng một bảng posture giống hệt cho mọi môi trường. Máy quản trị quyền cao có thể cần điều kiện chặt hơn laptop chỉ đọc cổng thông tin; BYOD có thể cần đường truy cập **không yêu cầu agent giám sát toàn bộ máy cá nhân**.
+Do not apply an identical posture table across all contexts. Privileged admin machines may need stricter rules than portal-only laptops; BYOD may need access paths **not requiring full personal-machine monitoring agents**.
 
-### 5.1. Tính mới (freshness) của posture
+### 5.1. Posture freshness
 
-Một bản ghi `compliant=true` từ 14 ngày trước không đủ để cho phép phiên nhạy cảm hôm nay.
+A `compliant=true` record from 14 days ago is insufficient to authorize a sensitive session today.
 
-Ví dụ policy giả định:
+Hypothetical policy example:
 
 ```text
 Device-managed access:
-  MDM compliance phải được đánh giá trong 8 giờ gần nhất.
-  EDR heartbeat tối đa 30 phút tuổi.
-  Certificate còn hạn và không bị đánh dấu revoked.
-  User sign-in risk nằm trong ngưỡng cho phép.
+  MDM compliance evaluated within the past 8 hours.
+  EDR heartbeat at most 30 minutes old.
+  Certificate valid and not marked revoked.
+  User sign-in risk within permitted threshold.
 
 Privileged access:
-  Yêu cầu posture tươi hơn và revalidation khi bắt đầu thao tác đặc quyền.
+  Requires fresher posture and revalidation when starting privileged tasks.
 ```
 
-**8 giờ/30 phút là số liệu minh họa**, không phải thời hạn chuẩn hóa chung. Ngưỡng phải chọn theo **rủi ro, khả năng telemetry, độ ổn định mạng và tác động vận hành**.
+**8 hours / 30 minutes are illustrative figures**, not universal standards. Choose thresholds based on **risk, telemetry capability, network stability, and operational impact**.
 
-### 5.2. Không có tín hiệu là một trạng thái riêng
+### 5.2. Missing signals are a distinct state
 
 ```text
-PASS       : nhận được tín hiệu đáng tin, đủ mới và đáp ứng policy.
-FAIL       : nhận được tín hiệu đáng tin, không đáp ứng policy.
-UNKNOWN    : không đủ bằng chứng.
-STALE      : bằng chứng quá cũ.
-UNAVAILABLE: dịch vụ lấy tín hiệu không hoạt động hoặc kết nối lỗi.
+PASS       : trusted signal received, fresh enough, meets policy.
+FAIL       : trusted signal received, fails policy.
+UNKNOWN    : insufficient evidence.
+STALE      : evidence too old.
+UNAVAILABLE: signal service unreachable or connection failed.
 ```
 
-**UNKNOWN/STALE/UNAVAILABLE không được tự động chuyển thành PASS.** Cần chính sách fallback rõ ràng: deny với tài nguyên nhạy cảm, chỉ cấp quyền sửa lỗi ở vùng remediation hoặc dùng grace period có giới hạn cho phiên đã xác thực khi thực sự được phê duyệt.
+**UNKNOWN/STALE/UNAVAILABLE must never auto-convert to PASS.** Define explicit fallback rules: deny sensitive resources, restrict to a remediation zone, or apply a tightly bounded grace period for already-authenticated sessions only when formally approved.
 
-## 6. Quy trình ra quyết định trước khi kết nối
+## 6. Pre-connect decision workflow
 
-### 6.1. Luồng đề xuất
+### 6.1. Proposed flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / Endpoint
+    participant U as User / Endpoint
     participant V as VPN / ZTNA Gateway
     participant I as IdP / MFA
     participant M as MDM / EDR / PKI
     participant P as Policy Engine
     participant A as Internal app PEP
-    U->>V: Yêu cầu truy cập tài nguyên
-    V->>I: Xác thực user và risk
+    U->>V: Request resource access
+    V->>I: Authenticate user and risk
     I-->>V: User claims / session
-    V->>M: Kiểm tra device identity + posture
+    V->>M: Check device identity + posture
     M-->>V: Signed/validated assertions + timestamps
     V->>P: User + device + resource + context
     P-->>V: Deny / Remediate / Scoped allow
-    alt Đủ điều kiện
-        V-->>U: Cấp phiên giới hạn
-        U->>V: Request ứng dụng
-        V->>A: Forward theo policy
-        A-->>U: Kết quả theo app authorization
-    else Không đủ điều kiện
-        V-->>U: Từ chối hoặc chỉ đến remediation
+    alt Eligible
+        V-->>U: Grant time-bounded session
+        U->>V: Application request
+        V->>A: Forward per policy
+        A-->>U: Result per app authorization
+    else Not eligible
+        V-->>U: Deny or redirect to remediation only
     end
 ```
 
-Sơ đồ mô tả **luồng logic**, không bắt buộc mỗi implementation thực hiện một API call MDM/EDR trên mỗi yêu cầu. Claims/tokens/caches phải có **integrity, thời hạn, scope và quy tắc revalidation** phù hợp.
+The diagram shows **logical flow**; implementations do not necessarily execute live MDM/EDR API calls on every request. Cached claims/tokens must maintain **integrity, expirations, scopes, and revalidation rules**.
 
-### 6.2. Những bước không thể bỏ qua
+### 6.2. Non-skippable steps
 
-1. Xác định **tài nguyên được xin**, không chỉ “kết nối vào công ty”.
-2. Xác thực user bằng IdP và MFA phù hợp với rủi ro; ưu tiên cơ chế chống phishing khi khả thi.
-3. Xác minh device identity bằng chứng thư hoặc phương pháp đáng tin được tổ chức cấp.
-4. Lấy posture từ nguồn được phê duyệt và kiểm tra **timestamp/policy version**.
-5. Kết hợp role người dùng, loại thiết bị, rủi ro phiên, ứng dụng đích và ngữ cảnh.
-6. Ra quyết định **deny, allow có scope, yêu cầu remediation hoặc step-up authentication**.
-7. Thiết lập tunnel/token/session có thời hạn, áp route/ACL/app policy đúng scope.
-8. Log policy decision, PEP action và đường tương quan với user/device/session.
-9. Theo dõi trạng thái sau khi kết nối, xử lý sự kiện mất compliant và thu hồi.
+1. Identify the **requested resource**, not just "connect to company."
+2. Authenticate user with IdP and risk-appropriate MFA; prefer phishing-resistant methods where feasible.
+3. Verify device identity via organization-issued certificates or trusted mechanisms.
+4. Retrieve posture from authoritative sources and verify **timestamps/policy version**.
+5. Combine user role, device class, session risk, target app, and context.
+6. Decide **deny, scoped allow, remediation, or step-up authentication**.
+7. Establish time-limited tunnel/token/session and enforce scoped routes/ACLs/app policies.
+8. Log policy decision, PEP action, and correlation across user/device/session.
+9. Monitor post-connect state, handle compliance loss, and revoke when needed.
 
-**Lưu ý:** MFA bằng OTP/push thông thường có thể bị phishing hoặc mệt mỏi vì thông báo; phương thức chống phishing như chứng thực gắn với origin (ví dụ FIDO2/WebAuthn đúng cấu hình) giúp giảm một số rủi ro. Nhưng vẫn phải kiểm soát **thiết bị** và **phiên ứng dụng**.
+**Note:** Standard OTP/push MFA can fall to real-time phishing or push fatigue; origin-bound phishing-resistant methods (like properly configured FIDO2/WebAuthn) mitigate certain threats. Yet **devices** and **application sessions** still require protection.
 
-## 7. VPN và ZTNA kiểm soát thiết bị theo cách nào?
+## 7. How do VPN and ZTNA control devices?
 
-### 7.1. VPN mạng so với truy cập ứng dụng
+### 7.1. Network VPN vs. application access
 
-| Thuộc tính | Network VPN | Application-based ZTNA / app gateway |
+| Attribute | Network VPN | Application-based ZTNA / app gateway |
 |---|---|---|
-| **Phạm vi kết nối** | Có thể cấp route đến các dải mạng/zone được chọn | Thường giới hạn theo ứng dụng/tài nguyên cụ thể |
-| **Điểm thực thi** | VPN concentrator + firewall/ACL + ứng dụng | Gateway/connector/proxy + policy identity/app |
-| **Xác thực** | Client/cert, user IdP/AAA, MFA tùy sản phẩm | IdP, device context, broker/session tùy nền tảng |
-| **Posture** | Có thể là pre-login/post-login assessment hoặc tích hợp NAC | Có thể đánh giá tại app access và liên tục theo policy |
-| **Rủi ro chính** | Split routing/ACL sai mở lateral movement | Bypass connector, connector privilege hoặc ứng dụng tự cấp quyền quá rộng |
-| **Quản trị phiên** | Tunnel timeout, rekey, disconnect, route/NAT/state | Token/session TTL, reauthorization, application logout |
-| **Không tự bảo đảm** | VPN encryption ≠ endpoint healthy | ZTNA label ≠ least privilege đã được thực thi |
+| **Connection scope** | Can grant routes to selected network ranges/zones | Usually restricted to specific apps/resources |
+| **Enforcement point** | VPN concentrator + firewall/ACL + applications | Gateway/connector/proxy + identity/app policies |
+| **Authentication** | Client/cert, user IdP/AAA, MFA per product | IdP, device context, broker/session per platform |
+| **Posture** | Pre-login/post-login checks or NAC integration | Evaluated at app access and continuously per policy |
+| **Primary risk** | Misconfigured split routing/ACLs opening lateral movement | Connector bypass, excessive connector rights, or weak app AuthZ |
+| **Session governance** | Tunnel timeouts, rekeys, disconnects, routes/NAT/state | Token/session TTL, reauthorization, application logout |
+| **Does not guarantee** | VPN encryption ≠ healthy endpoint | ZTNA label ≠ enforced least privilege |
 
-Cả hai có thể đáp ứng kiến trúc an toàn khi thiết kế đúng. **Không có sản phẩm hoặc tên công nghệ nào tự biến một endpoint thành thiết bị đáng tin**.
+Either can satisfy secure architecture when properly designed. **No product or technology name automatically makes an endpoint trustworthy.**
 
-### 7.2. Những giao thức VPN có thể gặp
+### 7.2. VPN protocols encountered
 
-- **IKEv2/IPsec:** cơ chế đàm phán và bảo vệ lưu lượng IP; việc dùng chứng thư, EAP, gateway/route và cấu hình endpoint phụ thuộc triển khai.
-- **TLS-based remote access VPN:** thường dùng TLS cho kênh điều khiển/transport theo sản phẩm; cần kiểm tra xác thực server, client, cipher và policy phiên.
-- **WireGuard-based VPN:** sử dụng public-key identity/peer configuration; kiểm soát user, MDM/posture, MFA và authorization thường nằm ở **lớp orchestration/gateway bổ sung**, không mặc định có chỉ nhờ WireGuard.
-- **Browser-based access / reverse proxy:** có thể không cấp route tới toàn bộ mạng nhưng vẫn cần kiểm soát user/device/session/app authorization.
-- **VDI/remote desktop broker:** ứng dụng chạy trên môi trường quản lý, dữ liệu có thể ít được tải trực tiếp xuống BYOD; vẫn cần chính sách clipboard, file transfer, printing, session recording và broker security.
+- **IKEv2/IPsec:** negotiates and protects IP traffic; certificate, EAP, gateway/route, and endpoint behavior depend on implementation.
+- **TLS-based remote access VPN:** typically uses TLS for control/transport per product; inspect server/client auth, ciphers, and session policies.
+- **WireGuard-based VPN:** uses public-key peer configuration; user control, MDM/posture, MFA, and authorization usually sit in **an added orchestration/gateway layer**, not WireGuard alone.
+- **Browser-based access / reverse proxy:** may avoid full network routes yet still demands user/device/session/app authorization controls.
+- **VDI/remote desktop broker:** apps execute inside a managed environment with fewer files landing on BYOD; still needs clipboard, file transfer, printing, session recording, and broker security policies.
 
-**Dùng đường hầm mã hóa không giải quyết tự động mọi vấn đề client malware, đánh cắp phiên, quyền ứng dụng hoặc rủi ro từ mạng nội bộ.**
+**Using an encrypted tunnel does not automatically solve client malware, session theft, app permissions, or internal network risks.**
 
-### 7.3. Chứng thư server phải được xác thực
+### 7.3. Server certificates must be validated
 
-Client phải tin **đúng máy chủ/gateway**, không chỉ “TLS có khóa”. Cần xác minh tên, CA, thời hạn và cấu hình bảo vệ chống kết nối sai endpoint; không khuyến khích người dùng bấm bỏ qua cảnh báo chứng thư để tiếp tục VPN.
+Clients must trust **the exact right server/gateway**, not merely "TLS with a lock icon." Verify hostname, CA, validity, and protections against connecting to rogue endpoints; never encourage users to click past certificate warnings to proceed with VPN.
 
-Nếu môi trường dùng profile VPN được phân phối bằng MDM, profile nên được **ký/quản lý**, ngăn người dùng âm thầm chuyển sang gateway lạ, nhưng phải có quy trình thay đổi và rollback khi chứng thư server/CA được xoay vòng.
+When VPN profiles are deployed via MDM, profiles should be **signed/managed**, stopping users from silently pointing to unknown gateways, while keeping change and rollback plans for server/CA cert rotations.
 
-## 8. Quyết định quyền theo người dùng, thiết bị và tài nguyên
+## 8. Access decisions by user, device, and resource
 
-### 8.1. Ma trận mẫu
+### 8.1. Sample matrix
 
-| User/role | Thiết bị và posture | Tài nguyên được xin | Quyết định gợi ý |
+| User/role | Device and posture | Requested resource | Suggested decision |
 |---|---|---|---|
-| Employee | Managed + compliant + cert hợp lệ | Cổng thông tin nội bộ | Allow theo session có hạn |
-| Employee | Managed + compliant | Ứng dụng tài chính nhạy cảm | Allow khi role đủ quyền và MFA/step-up phù hợp |
-| Employee | Managed nhưng EDR high-risk | Cổng nội bộ | Deny hoặc chỉ remediation theo chính sách |
-| Employee | BYOD/unmanaged | SaaS công ty được hỗ trợ BYOD | App/browser access có điều kiện |
-| Employee | BYOD/unmanaged | Database production trực tiếp | Deny |
-| Contractor | Managed được phê duyệt + sponsor còn hạn | App trong phạm vi hợp đồng | Allow theo app và thời hạn |
-| Contractor | Managed nhưng sponsor đã hết hạn | App hợp đồng | Deny và đóng session |
-| Admin | Privileged managed + compliant + MFA mạnh | Bastion/PAM | Allow theo ticket/role/JIT |
-| Admin | Privileged managed | SSH trực tiếp mọi server | Deny; đi qua bastion/PEP theo scope |
-| Any | Chứng thư thiết bị revoked | Nội bộ | Deny, revoke session khi có thể |
-| Any | Không lấy được posture mới | App nhạy cảm | Deny/step-up/remediation tùy mức tin cậy |
-| Incident responder | Thiết bị emergency đã phê duyệt | Công cụ khôi phục được chỉ định | Tạm cấp scope nhỏ, giám sát tăng, hết hạn tự động |
+| Employee | Managed + compliant + valid cert | Internal portal | Allow with bounded session |
+| Employee | Managed + compliant | Sensitive finance app | Allow when role authorized and MFA/step-up satisfied |
+| Employee | Managed but EDR high-risk | Internal portal | Deny or remediation-only per policy |
+| Employee | BYOD/unmanaged | BYOD-supported corporate SaaS | Conditional app/browser access |
+| Employee | BYOD/unmanaged | Direct production database | Deny |
+| Contractor | Approved managed + active sponsor | Contract-scoped app | Allow scoped by app and expiry |
+| Contractor | Managed but expired sponsor | Contract app | Deny and terminate session |
+| Admin | Privileged managed + compliant + strong MFA | Bastion/PAM | Allow per ticket/role/JIT |
+| Admin | Privileged managed | Direct SSH to all servers | Deny; route through scoped bastion/PEP |
+| Any | Revoked device certificate | Internal | Deny; terminate active sessions where possible |
+| Any | Fresh posture unavailable | Sensitive app | Deny/step-up/remediation per trust tier |
+| Incident responder | Approved emergency device | Designated recovery tools | Temporary narrow scope, heightened monitoring, auto-expiry |
 
-Đây là **mô hình nghiệp vụ**; decision engine cần được biến thành policy có thể thực thi. Không áp tất cả user cùng một rule `allow 10.0.0.0/8` vì đã qua MFA.
+This is a **business model**; the decision engine must translate it into enforceable policies. Never put all users into one `allow 10.0.0.0/8` rule simply because they passed MFA.
 
-### 8.2. Quy tắc chính sách ở dạng pseudocode
+### 8.2. Policy rules in pseudocode
 
 ```yaml
-# PSEUDOCODE - KHÔNG phải cấu hình trực tiếp cho thiết bị VPN.
+# PSEUDOCODE - NOT direct configuration for a VPN appliance.
 policy_id: remote-device-access-v1
 default_action: DENY
 
@@ -376,137 +376,137 @@ logging:
   record_decision_and_enforcement: true
 ```
 
-Các field như `any_device_risk_high` hay `pam_grant` chỉ là **ngữ nghĩa minh họa**. Phải xác minh sản phẩm VPN/ZTNA thực sự nhận được tín hiệu, không cho phép spoof dữ liệu client và có thể áp lại policy trong phiên.
+Fields like `any_device_risk_high` or `pam_grant` represent **illustrative semantics**. Verify the actual VPN/ZTNA product receives genuine signals, prevents client-side spoofing, and re-enforces policies mid-session.
 
-## 9. Pre-connect và continuous posture
+## 9. Pre-connect and continuous posture
 
-### 9.1. Kiểm tra một lần là chưa đủ
+### 9.1. Checking once is not enough
 
-Một phiên VPN có thể kéo dài nhiều giờ. Trong thời gian đó:
+A VPN session can stay open for hours. During that window:
 
-- EDR báo malware sau khi kết nối.
-- Người dùng tắt local firewall hoặc thay cấu hình thiết bị.
-- MDM chuyển từ compliant sang non-compliant.
-- Chứng thư bị thu hồi hoặc tài khoản bị khóa.
-- Người dùng chuyển sang mạng không tin cậy, IP thay đổi hoặc thiết bị bị mất.
-- Admin grant hết thời hạn hoặc quyền truy cập ứng dụng bị thu hồi.
+- EDR detects malware post-connect.
+- A user disables local firewall or alters device settings.
+- MDM flips from compliant to non-compliant.
+- A certificate is revoked or the account is locked.
+- The user moves to an untrusted network, changes IP, or loses the device.
+- An admin grant expires or app access is revoked.
 
-Nếu posture chỉ được đọc một lần tại login, **quyền có thể sống lâu hơn điều kiện cho phép**.
+If posture is read only once at login, **access outlives its authorization conditions**.
 
-### 9.2. Mô hình đánh giá liên tục
+### 9.2. Continuous evaluation model
 
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_CONNECTED
-    NOT_CONNECTED --> EVALUATING: Yêu cầu truy cập
-    EVALUATING --> ACTIVE: User + device + resource đạt policy
-    EVALUATING --> REMEDIATION: Device không đạt điều kiện có thể sửa
-    EVALUATING --> DENIED: Không đủ quyền / identity
+    NOT_CONNECTED --> EVALUATING: Access request
+    EVALUATING --> ACTIVE: User + device + resource meet policy
+    EVALUATING --> REMEDIATION: Device fails remediable conditions
+    EVALUATING --> DENIED: Insufficient privileges / identity
     ACTIVE --> REEVALUATE: TTL / event / resource change
-    REEVALUATE --> ACTIVE: Điều kiện vẫn đạt
-    REEVALUATE --> RESTRICTED: Risk tăng / grant thay đổi
+    REEVALUATE --> ACTIVE: Conditions still met
+    REEVALUATE --> RESTRICTED: Risk rises / grant changes
     REEVALUATE --> TERMINATED: Compromise / revoked / deny
-    REMEDIATION --> EVALUATING: Posture mới được xác minh
-    RESTRICTED --> TERMINATED: Không khôi phục điều kiện
-    RESTRICTED --> ACTIVE: Đánh giá và cấp quyền lại
+    REMEDIATION --> EVALUATING: Fresh posture verified
+    RESTRICTED --> TERMINATED: Conditions not restored
+    RESTRICTED --> ACTIVE: Re-evaluated and re-authorized
     ACTIVE --> TERMINATED: Logout / timeout / explicit revoke
     DENIED --> [*]
     TERMINATED --> [*]
 ```
 
-Không phải mọi sản phẩm đều hỗ trợ thay đổi quyền **ngay giữa phiên**. Có nền tảng chỉ đánh giá lại khi reauthentication, reconnect hoặc hết token. Khi thiết kế phải ghi **thời gian phát hiện**, **thời gian ra quyết định** và **thời gian PEP thực sự chặn luồng**.
+Not every product supports changing permissions **immediately mid-session**. Some platforms re-evaluate only upon reauthentication, reconnect, or token expiry. Document **time to detect**, **time to decide**, and **time for the PEP to actually block the flow**.
 
-### 9.3. Một số trigger hữu ích
+### 9.3. Useful triggers
 
-- **Định kỳ:** posture TTL, session TTL, token renewal, thiết bị check-in.
-- **Sự kiện an ninh:** EDR high severity, device lost, credential compromise, cert revocation, user disabled.
-- **Sự kiện vận hành:** MDM unenrolled, OS end of support, agent unhealthy, CA policy change.
-- **Ngữ cảnh:** nguồn truy cập bất thường, thiết bị đổi định danh, truy cập app có dữ liệu nhạy cảm, step-up JIT.
-- **Policy update:** admin thay rule, sponsor rút quyền, change ticket hết hạn.
+- **Periodic:** posture TTL, session TTL, token renewal, device check-in.
+- **Security events:** high-severity EDR, lost device, credential compromise, cert revocation, disabled user.
+- **Operational events:** MDM unenrolled, OS end-of-support, unhealthy agent, CA policy change.
+- **Contextual:** anomalous source, device identity shift, sensitive data app access, JIT step-up.
+- **Policy updates:** admin rule edits, sponsor revokes access, change ticket expires.
 
-Đặt ngưỡng để tránh flapping: một lần heartbeat trễ vài giây không nhất thiết phải ngắt toàn bộ phiên nếu risk thấp. Nhưng **thiết bị đã bị xác nhận compromise** không nên được tiếp tục dùng quyền cao chỉ vì đang trong grace period.
+Set hysteresis to avoid flapping: one heartbeat delayed by a few seconds need not kill every low-risk session. Yet **confirmed compromised devices** must never retain elevated access under a grace period.
 
-## 10. Full tunnel, split tunnel và local traffic
+## 10. Full tunnel, split tunnel, and local traffic
 
-### 10.1. Khái niệm
+### 10.1. Concepts
 
-**Full tunnel:** phần lớn traffic được client đưa qua VPN gateway theo cấu hình route/chính sách. Mục tiêu thường là áp egress policy tập trung, nhưng có chi phí băng thông/độ trễ và nguy cơ tạo bottleneck.
+**Full tunnel:** most traffic is sent by the client through the VPN gateway per route/policy settings. Usually aims for centralized egress policies, at the cost of bandwidth/latency and potential bottlenecks.
 
-**Split tunnel:** một tập đích được định tuyến qua VPN, các đích khác đi thẳng qua mạng cục bộ/Internet. Có thể tăng hiệu năng nhưng cần phân tích bảo mật của đường direct và khả năng tạo **bridge** giữa các miền mạng.
+**Split tunnel:** selected targets route over VPN while remaining destinations exit directly via the local network/Internet. Can improve performance, yet requires evaluating security of direct paths and potential **bridging** across network domains.
 
 ```text
-Full tunnel (minh họa):
+Full tunnel (illustrative):
 Endpoint ---> VPN tunnel ---> Corporate gateway ---> Apps / Internet
 
-Split tunnel (minh họa):
+Split tunnel (illustrative):
 Endpoint ---> VPN tunnel ---> Approved internal apps
          \-> Local Internet ---> Public services
 ```
 
-**“Full” không có nghĩa mọi byte sẽ được bảo vệ** trong mọi hệ điều hành: có thể có traffic trước khi tunnel kết nối, ngoại lệ route, captive portal, mạng local, IPv6 hoặc DNS path khác. Phải kiểm thử theo client OS, VPN profile và route thực tế.
+**"Full" does not mean every byte is protected** across all OSes: pre-tunnel traffic, route exceptions, captive portals, local LAN, IPv6, or alternate DNS paths can exist. Test per client OS, VPN profile, and live routes.
 
-### 10.2. So sánh rủi ro
+### 10.2. Risk comparison
 
-| Vấn đề | Full tunnel | Split tunnel |
+| Issue | Full tunnel | Split tunnel |
 |---|---|---|
-| **Corporate egress inspection** | Có thể tập trung hơn nếu toàn bộ traffic thực sự đi qua gateway | Phải bổ sung endpoint/web/DNS protection cho đường direct |
-| **Băng thông gateway** | Tải lớn hơn, nhất là video/cloud SaaS | Giảm backhaul cho một số lưu lượng |
-| **Latency** | Có thể tăng nếu đi vòng về trụ sở | Thường tốt hơn cho dịch vụ cloud gần client |
-| **DNS policy** | Dễ tập trung nếu ép resolver đúng và chặn bypass | Cần kiểm soát split DNS, DoH/DoT và resolver route |
-| **Lateral movement risk** | Vẫn có nếu VPN cấp subnet rộng | Có thể tăng nếu endpoint có đường local và internal cùng lúc |
-| **Availability** | Gateway outage ảnh hưởng nhiều traffic | Một số dịch vụ ngoài VPN có thể tiếp tục |
-| **Privacy/BYOD** | Có thể thu nhiều dữ liệu cá nhân hơn mức cần thiết | Dễ giới hạn traffic công việc theo ứng dụng/đích |
+| **Corporate egress inspection** | More centralized if all traffic genuinely crosses gateway | Must add endpoint/web/DNS protection on direct path |
+| **Gateway bandwidth** | Higher load, especially video/cloud SaaS | Reduces backhaul for selected traffic |
+| **Latency** | Can increase if tromboning via HQ | Usually better for cloud services near client |
+| **DNS policy** | Easier to centralize if resolvers enforced and bypass blocked | Needs split DNS, DoH/DoT, and resolver route control |
+| **Lateral movement risk** | Persists if VPN grants broad subnets | Can rise if endpoint bridges local and internal simultaneously |
+| **Availability** | Gateway outage disrupts broad traffic | Out-of-VPN services can keep working |
+| **Privacy/BYOD** | May capture more personal traffic than necessary | Easier to scope work traffic by app/destination |
 
-**Không tuyên bố split tunnel luôn không an toàn hoặc full tunnel luôn tốt hơn.** Lựa chọn phụ thuộc threat model, loại thiết bị, khả năng endpoint security, tài nguyên và chính sách tổ chức.
+**Never declare split tunnel always unsafe or full tunnel always better.** Choose based on threat model, device class, endpoint security capability, resources, and corporate policy.
 
-### 10.3. IPv6, DNS và tuyến bypass
+### 10.3. IPv6, DNS, and bypass routes
 
-Với remote client dual-stack:
+For dual-stack remote clients:
 
-- Client có thể nhận **IPv4 route qua VPN** nhưng IPv6 đi thẳng Internet.
-- DNS query có thể dùng **resolver hệ điều hành, browser DoH, DNS trong tunnel hoặc local resolver** tùy cấu hình.
-- Các dải **RFC1918 không bao phủ tất cả mạng doanh nghiệp**, bao gồm IPv6 ULA, cloud private networks, shared address space hoặc địa chỉ đã NAT.
-- DNS split-horizon có thể trả các địa chỉ khác nhau cho cùng FQDN tùy resolver.
-- Các tuyến qua **proxy, cloud tunnel, Wi-Fi, mobile hotspot, virtual adapters** và mạng gia đình cần được xét.
-- **Local LAN access** có thể cần cho máy in hoặc captive portal nhưng cũng là đường cần kiểm soát khi phiên VPN đang mở.
+- Clients may get **IPv4 routes over VPN** while IPv6 exits straight to the Internet.
+- DNS queries may hit **OS resolvers, browser DoH, in-tunnel DNS, or local resolvers** depending on config.
+- **RFC1918 ranges do not cover all enterprise networks**, including IPv6 ULAs, cloud private networks, shared address space, or NATed addresses.
+- Split-horizon DNS may return different answers for the same FQDN by resolver.
+- Paths across **proxies, cloud tunnels, Wi-Fi, mobile hotspots, virtual adapters**, and home LANs must be checked.
+- **Local LAN access** may be needed for printers or captive portals yet opens a path requiring control during active VPN sessions.
 
-Một thiết bị có thể có **nhiều interface/upstream**. Cần kiểm tra routing table và giao diện thực, không chỉ nhìn nút “VPN connected”.
+One device can hold **multiple interfaces/upstreams**. Check routing tables and active interfaces rather than trusting a "VPN connected" button.
 
-### 10.4. Kill switch và xử lý mất tunnel
+### 10.4. Kill switch and tunnel loss handling
 
-Một số client có tính năng **kill switch** hoặc always-on VPN để hạn chế traffic khi tunnel ngắt. Tính năng này có thể có ngoại lệ (captive portal, onboarding, DNS, mạng quản lý) và hành vi tùy hệ điều hành.
+Some clients support **kill switches** or always-on VPN to restrict traffic if the tunnel drops. Behavior varies by OS and may include exceptions (captive portals, onboarding, DNS, management networks).
 
-Câu hỏi quan trọng:
+Key questions:
 
-1. Khi VPN drop, app nhạy cảm có còn truy cập được trực tiếp?
-2. Khi đổi Wi-Fi sang mobile network, những session nào tự kết nối lại?
-3. Kill switch có áp cho **IPv4 và IPv6** không?
-4. Các route tới internal IP có bị xóa hoặc còn tồn tại lỗi thời không?
-5. DNS resolver có đổi về local, làm rò tên miền nội bộ hoặc mất phân giải không?
-6. Khi VPN reconnect, client có buộc **reauthenticate/re-evaluate posture** không?
+1. When VPN drops, do sensitive apps become directly reachable?
+2. Switching Wi-Fi to cellular, which sessions auto-reconnect?
+3. Does the kill switch cover **both IPv4 and IPv6**?
+4. Are internal IP routes cleaned up or left stale?
+5. Do DNS resolvers flip to local, leaking internal names or breaking resolution?
+6. Upon VPN reconnect, does the client force **reauthentication/posture re-evaluation**?
 
-Không bật kill switch trên hàng loạt BYOD hoặc thiết bị phục vụ tình huống khẩn cấp mà chưa kiểm tra ảnh hưởng. Cần hướng dẫn khôi phục, ngoại lệ tối thiểu và đường hỗ trợ nếu thiết bị mất toàn bộ truy cập mạng.
+Do not enable kill switches broadly across BYOD or emergency-response devices without impact testing. Provide recovery guides, minimal exceptions, and support channels if a device loses all network connectivity.
 
-## 11. Segmentation sau khi VPN kết nối
+## 11. Post-connect segmentation
 
-### 11.1. VPN pool không phải một trust zone duy nhất
+### 11.1. A VPN pool is not a single trust zone
 
-Nhiều VPN concentrator cấp IP từ các pool tập trung. Nếu mọi remote user cùng pool và firewall cho phép pool đó tới toàn bộ nội bộ, bất kỳ thiết bị được cho kết nối VPN cũng có **lateral movement surface lớn**.
+Many VPN concentrators allocate IPs from shared pools. If all remote users share a pool allowed to reach the entire internal network, any authenticated device gains a **wide lateral movement surface**.
 
-Phân vùng theo:
+Segment by:
 
 - User/device role: employee, contractor, admin, BYOD.
-- Managed/compliance state và các tín hiệu risk.
-- Tài nguyên: SaaS, web app, database, bastion, management interface.
-- Khung thời gian và session grant.
+- Managed/compliance state and risk signals.
+- Resource tier: SaaS, web apps, databases, bastions, management interfaces.
+- Time windows and session grants.
 - Site/project/tenant/VRF/VPN profile.
-- Điều kiện ứng dụng và workload identity.
+- Application context and workload identity.
 
-**Mỗi loại có thể dùng pool, group policy, VLAN/VRF, identity-aware firewall hoặc ZTNA connector khác nhau**, không nhất thiết cần một concentrator riêng.
+**Each tier can use distinct pools, group policies, VLANs/VRFs, identity-aware firewalls, or ZTNA connectors**, without necessarily needing separate concentrators.
 
-### 11.2. Ví dụ ma trận kết nối
+### 11.2. Sample connection matrix
 
-Giả sử các IP **dành cho tài liệu** trong lab:
+Using **documentation-reserved IPs** in the lab:
 
 ```text
 VPN managed clients:    192.0.2.0/26
@@ -518,116 +518,116 @@ Database service:       203.0.113.20:5432
 Remediation portal:     203.0.113.30:443
 ```
 
-| Source identity/zone | Destination | Service | Kỳ vọng |
+| Source identity/zone | Destination | Service | Expected |
 |---|---|---|---|
-| Managed employee compliant | Approved web app | HTTPS/443 | Allow theo user role |
-| Managed employee compliant | Admin bastion | HTTPS/443 | Deny nếu không có admin/JIT role |
-| Managed employee compliant | Database trực tiếp | TCP/5432 | Deny trừ service account/đường đặc biệt |
-| Contractor approved | Assigned app | Đích/port được phê duyệt | Allow có thời hạn |
-| Contractor approved | Other internal subnets | Any | Deny |
-| BYOD | Approved browser SaaS | HTTPS qua policy ứng dụng | Allow app-only, không có full LAN route |
-| BYOD | Database và management | Any | Deny |
-| Non-compliant managed | Remediation portal | HTTPS/443 | Allow remediation-only |
+| Compliant managed employee | Approved web app | HTTPS/443 | Allow per user role |
+| Compliant managed employee | Admin bastion | HTTPS/443 | Deny without admin/JIT role |
+| Compliant managed employee | Direct database | TCP/5432 | Deny except service account/special path |
+| Approved contractor | Assigned app | Approved target/port | Time-bounded Allow |
+| Approved contractor | Other internal subnets | Any | Deny |
+| BYOD | Approved browser SaaS | HTTPS per app policy | App-only Allow; no full LAN route |
+| BYOD | Database and management | Any | Deny |
+| Non-compliant managed | Remediation portal | HTTPS/443 | Remediation-only Allow |
 | Non-compliant managed | Production app | Any | Deny |
-| Privileged admin compliant | Bastion/PAM | HTTPS/443 | Allow khi có strong MFA + JIT grant |
-| Privileged admin | Production hosts trực tiếp | SSH/RDP | Deny ngoài kênh quản trị được duyệt |
-| Revoked device | Bất kỳ protected resource | Any | Deny, cắt phiên hiện có |
+| Compliant privileged admin | Bastion/PAM | HTTPS/443 | Allow with strong MFA + JIT grant |
+| Privileged admin | Direct production hosts | SSH/RDP | Deny outside approved admin path |
+| Revoked device | Any protected resource | Any | Deny; drop existing sessions |
 
-**Trạng thái PEP thực tế** mới có giá trị. Nếu gateway gán group `noncompliant` nhưng firewall vẫn cho pool đó đi vào database, thiết kế không đáp ứng mục tiêu.
+**Actual PEP state** is what counts. If the gateway assigns group `noncompliant` while the firewall still lets that pool hit databases, the design fails its objective.
 
-## 12. BYOD, nhà thầu và truy cập đặc quyền
+## 12. BYOD, contractors, and privileged access
 
-### 12.1. BYOD: giảm quyền, không bắt buộc giám sát mọi thứ
+### 12.1. BYOD: restrict permissions, avoid monitoring everything
 
-Đối với thiết bị cá nhân, doanh nghiệp cần cân nhắc **an ninh và quyền riêng tư**:
+For personal devices, organizations must balance **security and privacy**:
 
-- Chỉ truy cập ứng dụng qua browser, ZTNA hoặc managed app khi phù hợp.
-- Dùng session/token ngắn, kiểm soát download/copy khi có yêu cầu bảo vệ dữ liệu.
-- Áp MFA và các điều kiện tối thiểu; không yêu cầu agent thu thập dữ liệu vượt mục đích đã thông báo.
-- Có tùy chọn **VDI/remote app** cho ứng dụng nhạy cảm mà không đưa raw network access xuống thiết bị.
-- Giới hạn logging, retention và khả năng remote wipe theo thỏa thuận rõ ràng.
-- Khi thiết bị không đủ điều kiện, cung cấp phương án thay thế thay vì bỏ qua security policy.
+- Grant app access only via browser, ZTNA, or managed apps where suitable.
+- Use short sessions/tokens and control downloads/copying when data protection requires.
+- Enforce MFA and minimal conditions without installing agents collecting data beyond disclosed purposes.
+- Offer **VDI/remote apps** for sensitive apps without exposing raw network access to the device.
+- Scope logging, retention, and remote-wipe abilities under clear agreements.
+- When a device fails eligibility, offer an approved alternative rather than bypassing security policy.
 
-**Managed app trên BYOD không đồng nghĩa thiết bị đạt tư cách corporate managed**; phải xác định đúng phạm vi kiểm soát dữ liệu và posture nào được xác nhận.
+**A managed app on BYOD does not make the device corporate-managed**; verify exact data scopes and attested posture signals.
 
-### 12.2. Contractor và third-party access
+### 12.2. Contractor and third-party access
 
-Thiết kế quyền truy cập theo **đối tác, tài nguyên, thời gian và người bảo trợ**:
+Design access by **partner, resource, time window, and sponsor**:
 
-1. Tài khoản riêng theo cá nhân, không dùng chung account `vendor`.
-2. Sponsor phê duyệt scope và thời gian, có lịch rà soát.
-3. MFA phù hợp, device identity hoặc remote session broker tùy mức độ nhạy cảm.
-4. Chỉ vào máy/app được chỉ định; quản trị qua bastion/PAM thay vì route cả subnet.
-5. Khi hết hợp đồng, tự động hết grant và hủy session, thu hồi token/chứng thư nếu thuộc tổ chức.
-6. Audit lệnh/truy cập khi cần và phù hợp chính sách, không ghi thông tin nhạy cảm quá mức.
+1. Individual named accounts; never share a generic `vendor` account.
+2. Sponsor approves scope and timeframe, with scheduled reviews.
+3. Appropriate MFA, device identity, or remote session broker based on sensitivity.
+4. Access only designated hosts/apps; administer via bastion/PAM rather than routing entire subnets.
+5. At contract end, auto-expire grants, close sessions, and revoke organization-issued tokens/certs.
+6. Audit commands/access as authorized by policy without capturing excessive sensitive payloads.
 
 ### 12.3. Privileged access
 
-Với hệ thống sản xuất và management plane, một **admin laptop chuyên dụng** có thể cần:
+For production systems and management planes, a **dedicated admin laptop** may require:
 
-- Managed, patch/EDR khỏe, certificate/attestation phù hợp.
-- Phương thức MFA chống phishing; tách tài khoản admin khỏi tài khoản công việc thường ngày.
-- Bastion/PAM/JIT access theo ticket, có giới hạn thời gian.
-- Host/app/port allowlist; không cho broad admin network route.
-- Session recording hoặc command auditing theo thẩm quyền và luật định.
-- OOB/break-glass được bảo vệ cho trường hợp mất VPN/IdP, không biến thành backdoor thường trực.
+- Managed, patched, healthy EDR, valid certificate/attestation.
+- Phishing-resistant MFA; admin account separate from daily work account.
+- Ticketed bastion/PAM/JIT access with time limits.
+- Host/app/port allowlists; no broad admin network routes.
+- Session recording or command auditing per authority and law.
+- Protected OOB/break-glass for VPN/IdP outages, never turned into an always-on backdoor.
 
-**Break-glass** là quy trình khẩn cấp có chủ sở hữu, xác thực, cảnh báo và hậu kiểm; không phải một tài khoản không mật khẩu hoặc VPN profile `allow all`.
+**Break-glass** is an emergency procedure with owners, strong auth, alerting, and post-use audit—not a passwordless account or `allow all` VPN profile.
 
-## 13. Các điều kiện lỗi và hành vi fallback
+## 13. Failure conditions and fallback behavior
 
-Thiết kế tốt phải trả lời điều gì xảy ra khi một thành phần không khỏe.
+Good designs answer what happens when a dependency turns unhealthy.
 
-| Failure mode | Rủi ro | Hướng xử lý cần thiết kế |
+| Failure mode | Risk | Fallback behavior to design |
 |---|---|---|
-| **IdP/MFA unavailable** | Không thể xác thực user mới, người dùng bị outage | HA và kênh khôi phục được kiểm soát; không mặc định bỏ MFA |
-| **MDM API unavailable** | Không lấy được compliance mới | Stale/unknown policy, hạn cache, deny resource nhạy cảm |
-| **EDR agent offline** | Không biết endpoint khỏe hay bị tắt agent | Xem last heartbeat và risk; remediation/deny tùy policy |
-| **Certificate validation/CRL/OCSP lỗi** | Không xác minh được trạng thái chứng thư | Quy tắc rõ theo độ nhạy; tránh bỏ qua validation âm thầm |
-| **VPN gateway/node down** | Phiên ngắt hoặc route failover | HA với cùng policy, session/state handling và route validation |
-| **PDP unreachable** | Không lấy decision mới | Fallback local policy/last-known-good có TTL, ưu tiên deny quyền mới cao |
-| **Tunnel drops** | Client có thể gửi direct traffic, rò DNS | Kill switch/route clean-up, reconnect/re-evaluate |
-| **Policy sync khác giữa node** | Failover có thể mở quyền không mong đợi | Policy parity, version check, không promote node thiếu policy khi có thể |
-| **Logging collector down** | Không còn evidence nhưng traffic vẫn chạy | Buffer, health alert, nguồn telemetry độc lập |
-| **Clock skew** | Cert/token hết hạn giả, correlation sai | NTP bảo vệ, UTC, kiểm tra drift |
-| **Offline device nhiều ngày** | Thông tin posture quá cũ, revoke chưa áp | Re-enrollment/revalidation trước khi cấp quyền |
-| **MDM unenrollment** | Thiết bị thoát quản lý nhưng còn session | Event-driven revoke, session teardown tại PEP |
+| **IdP/MFA unavailable** | Cannot authenticate new users; outage | HA and controlled recovery paths; never disable MFA by default |
+| **MDM API unavailable** | Cannot fetch fresh compliance | Stale/unknown policy, cache bounds, deny sensitive resources |
+| **EDR agent offline** | Unknown if endpoint is healthy or tampered | Check last heartbeat and risk; remediation/deny per policy |
+| **Cert validation/CRL/OCSP error** | Cannot verify cert revocation status | Explicit soft-fail/hard-fail rules by sensitivity; avoid silent bypass |
+| **VPN gateway/node down** | Sessions drop or routes fail over | HA with policy parity, session/state handling, route validation |
+| **PDP unreachable** | Cannot obtain new decision | Bounded-TTL local/last-known-good fallback; deny new high privileges |
+| **Tunnel drops** | Client may leak direct traffic or DNS | Kill switch/route cleanup, reconnect/re-evaluate |
+| **Policy drift across nodes** | Failover opens unintended permissions | Policy parity, version checks, avoid promoting stale nodes |
+| **Logging collector down** | Traffic runs without evidence | Buffering, health alerts, independent telemetry sources |
+| **Clock skew** | False cert/token expiry, broken correlation | Protected NTP, UTC, drift monitoring |
+| **Device offline for days** | Posture too stale; revocations unapplied | Re-enrollment/revalidation before granting access |
+| **MDM unenrollment** | Device leaves management with active session | Event-driven revocation, session teardown at PEP |
 
-### 13.1. Grace period không phải quyền mặc định
+### 13.1. Grace periods are not default entitlements
 
-Một sản phẩm có thể giữ **last-known-good posture** cho phiên đang mở trong một khoảng ngắn khi service quản lý bị gián đoạn. Điều này có thể hỗ trợ availability nhưng cần quy tắc:
+A product may retain **last-known-good posture** briefly for active sessions during management-service outages. This aids availability but requires strict rules:
 
-- Chỉ cho **quyền đã cấp trước đó**, không cấp tài nguyên mới nhạy cảm.
-- TTL có giới hạn và được kiểm tra tại PEP.
-- Không áp grace cho thiết bị đã **confirmed compromised/revoked**.
-- Audit lý do sử dụng cache và thời gian hết hạn.
-- Có health alert để kỹ thuật viên biết đang dùng thông tin cũ.
-- Khi hết TTL, yêu cầu revalidation hoặc thu hồi quyền.
+- Applies only to **previously granted permissions**, never new sensitive resources.
+- Bounded TTL enforced at the PEP.
+- Never grant grace to devices **confirmed compromised/revoked**.
+- Audit cache usage and expiration times.
+- Trigger health alerts so operators know stale posture is in play.
+- Once TTL expires, mandate revalidation or revoke access.
 
-Một máy **chưa từng chứng minh tuân thủ** không được suy ra compliant từ việc MDM đang lỗi.
+A machine that **never proved compliance** must not become compliant merely because MDM is down.
 
-### 13.2. Fail-open và fail-closed phải gắn với lưu lượng
+### 13.2. Fail-open and fail-closed must be scoped to traffic
 
-Gateway mất liên hệ PDP nhưng tiếp tục xử lý các phiên trước đó trong TTL và deny phiên mới: đây là **fallback hỗn hợp**, không phải fail-open/fail-closed tuyệt đối. Cần nêu riêng **new sessions, existing tunnels, ứng dụng nhạy cảm, user revoked và certificate revoked**.
+A gateway losing PDP connectivity yet preserving prior sessions within TTL while denying new sessions is a **hybrid fallback**, not absolute fail-open or fail-closed. Specify behavior separately for **new sessions, existing tunnels, sensitive apps, revoked users, and revoked certificates**.
 
-## 14. Telemetry và bằng chứng về phiên
+## 14. Telemetry and session evidence
 
-### 14.1. Cần log những gì?
+### 14.1. What should be logged?
 
-| Nguồn | Dữ liệu có ích |
+| Source | Useful data |
 |---|---|
-| **VPN gateway/ZTNA PEP** | Session ID, user/device mapping, gateway, assigned IP, tunnel start/end, policy, route/allowed apps |
+| **VPN gateway/ZTNA PEP** | Session ID, user/device mapping, gateway, assigned IP, tunnel start/end, policy, routes/allowed apps |
 | **IdP/MFA** | Principal, auth method, risk, sign-in time, step-up/challenge, token issuance |
 | **MDM/UEM** | Device ID, enrollment, compliance state, evaluated-at, policy version |
 | **EDR/XDR** | Agent health, risk, quarantine/containment, last heartbeat, event ID |
 | **PKI/CA** | Certificate serial, validity, issuance, revocation event, device mapping |
-| **Firewall/NetFlow/IPFIX** | Source/destination IP/port, route/zone, allow/deny, timing, session/NAT metadata |
-| **DNS/proxy** | Queries, protected DNS actions, app destinations theo phạm vi được phép |
-| **PAM/bastion/app logs** | Tài nguyên đích, user role, authorization, privileged session |
+| **Firewall/NetFlow/IPFIX** | Source/dest IP/port, route/zone, allow/deny, timing, session/NAT metadata |
+| **DNS/proxy** | Queries, protected DNS actions, app targets within authorized scope |
+| **PAM/bastion/app logs** | Target resource, user role, authorization, privileged session |
 | **CMDB/asset inventory** | Owner, asset lifecycle, permitted access profile, ticket |
 | **Gateway/control plane health** | Policy sync, IdP/PDP/MDM connectivity, cache age, HA state, logging gaps |
 
-### 14.2. Một alert mẫu
+### 14.2. Sample alert
 
 ```json
 {
@@ -657,11 +657,11 @@ Gateway mất liên hệ PDP nhưng tiếp tục xử lý các phiên trước �
 }
 ```
 
-Đây là dữ liệu **giả lập**. `action_verified=true` chỉ được ghi khi có bằng chứng PEP đã thực hiện, không phải ngay khi PDP gửi lệnh. Token/serial hoặc địa chỉ client trong log không nên bị công khai nếu có thể dùng để tái sử dụng truy cập.
+This is **synthetic data**. `action_verified=true` should only be logged once PEP enforcement is confirmed, not merely when the PDP sends a directive. Tokens/serials or client addresses should not be exposed publicly if reusable for access.
 
-### 14.3. Correlate IP theo thời điểm
+### 14.3. Correlating IPs by time window
 
-Một VPN pool có thể tái sử dụng `192.0.2.42` cho hai phiên ở thời điểm khác nhau. Khi điều tra flow:
+A VPN pool can reuse `192.0.2.42` for two sessions at different times. When investigating flows:
 
 ```text
 2026-11-28 09:00-09:30 UTC:
@@ -671,109 +671,109 @@ Một VPN pool có thể tái sử dụng `192.0.2.42` cho hai phiên ở thời
   192.0.2.42 -> session-B -> device-B -> user-B
 ```
 
-Không quy cả hai cho một user chỉ vì cùng IP. Cần **VPN assigned-IP history, site/VRF, NAT mapping, session ID, IdP và device identity** theo time window. Đối với ZTNA browser proxy, địa chỉ thấy ở backend có thể là **connector/proxy**, nên backend logs cần identity-aware context hoặc correlation ID.
+Never attribute both to one user solely from matching IPs. Rely on **VPN assigned-IP history, site/VRF, NAT mappings, session IDs, IdP, and device identity** per time window. For ZTNA browser proxies, backend logs may see the **connector/proxy address**, requiring identity-aware headers or correlation IDs.
 
-### 14.4. Bảo vệ quyền riêng tư và dữ liệu thiết bị
+### 14.4. Protecting privacy and device data
 
-Posture và EDR có thể chứa thông tin về phần mềm, vị trí kết nối, tài khoản và hành vi người dùng. Chính sách nên:
+Posture and EDR records may capture installed software, approximate location, accounts, and user activity. Policies should:
 
-- Giới hạn **trường thu thập** theo mục đích bảo mật.
-- Tách dữ liệu BYOD cá nhân với hoạt động công việc khi có thể.
-- Phân quyền truy cập, mã hóa log, xác thực nguồn và theo dõi thay đổi.
-- Quy định retention và cơ chế tiếp cận dữ liệu phù hợp quy định.
-- Tránh ghi private key, bearer token, session cookies, passwords, recovery codes vào SIEM.
-- Đảm bảo audit của người truy cập log và kiểm tra timestamp UTC/clock skew.
+- Limit **collected fields** strictly to security purposes.
+- Separate personal BYOD data from work activity where feasible.
+- Restrict access, encrypt logs, verify sources, and track edits.
+- Set retention and access rules compliant with regulations.
+- Avoid writing private keys, bearer tokens, session cookies, passwords, or recovery codes to SIEM.
+- Audit log viewers and monitor UTC timestamps/clock skew.
 
-## 15. Threat modeling: những cách kiểm soát thiết bị có thể thất bại
+## 15. Threat modeling: how device controls can fail
 
-| Tình huống | Nguy cơ | Lớp phòng vệ |
+| Scenario | Threat | Defense layers |
 |---|---|---|
-| Tài khoản bị phishing | User auth bị sử dụng trái phép | MFA chống phishing, IdP risk, token/session controls |
-| Chứng thư thiết bị bị đánh cắp | Mạo danh thiết bị nếu private key có thể xuất | Non-exportable key, revocation, attestation khi phù hợp |
-| Endpoint managed bị malware | Tunnel hợp lệ trở thành đường truy cập nội bộ | EDR, device risk, least privilege, app authorization |
-| MDM/EDR chỉ báo “healthy” quá cũ | Quyền dựa trên tình trạng không còn đúng | Freshness TTL, continuous evaluation, deny/limited fallback |
-| BYOD được cấp route sản xuất | Lateral movement và rò dữ liệu | ZTNA/app-only, VDI, restricted network |
-| Split tunnel cấu hình sai | Route/DNS bypass, kết nối hai vùng mạng | Route/IPv6/DNS tests, endpoint firewall, resource scope |
-| VPN pool được firewall tin tuyệt đối | Một account có quyền đến nhiều server | Identity-aware ACL, segmentation, bastion |
-| Gateway policy sync sai | Failover mở quyền rộng | Version parity, failover tests, separate health alerts |
-| Admin dùng profile VPN thường ngày | Token/phiên admin bị phơi rộng | PAM/JIT, dedicated device, privileged access isolation |
-| Certificate revoked nhưng session vẫn chạy | Thiết bị mất/compromised còn truy cập | Session termination tại VPN/PEP và app token revoke |
-| Unknown device tự khai hostname/OS | Bỏ qua posture bằng claim client-side | Verify assertion từ nguồn tin cậy, signed/nonce-bound khi hỗ trợ |
-| Mất log/clock lệch | Khó quy sự cố đúng user/thiết bị | UTC/NTP, centralized logs, health monitoring |
-| Mạng công cộng/captive portal giả | User bị lừa nối gateway sai hoặc rò dữ liệu | Server validation, managed VPN profile, user training |
-| Contractor access không hết hạn | Quyền tồn tại sau hợp đồng | Sponsor review, grant expiration, automated offboarding |
+| Account phished | Unauthorized user auth | Phishing-resistant MFA, IdP risk, token/session controls |
+| Device certificate stolen | Device impersonation if private key exportable | Non-exportable keys, revocation, attestation where suitable |
+| Managed endpoint malware | Valid tunnel used to access internal network | EDR, device risk, least privilege, app authorization |
+| Stale MDM/EDR "healthy" flag | Decisions based on outdated condition | Freshness TTL, continuous evaluation, deny/limited fallback |
+| BYOD routed to prod network | Lateral movement and data leaks | ZTNA/app-only, VDI, restricted networks |
+| Misconfigured split tunnel | Route/DNS bypasses, dual-network bridging | Route/IPv6/DNS tests, endpoint firewalls, resource scopes |
+| Firewall blindly trusts VPN pool | Single account accesses many servers | Identity-aware ACLs, segmentation, bastions |
+| Gateway policy sync skew | Failover widens access | Version parity, failover tests, separate health alerts |
+| Admin uses standard VPN profile | Elevated tokens/sessions exposed broadly | PAM/JIT, dedicated admin devices, privileged isolation |
+| Revoked cert with active session | Lost/compromised device retains access | Terminate VPN/PEP session and revoke app tokens |
+| Unknown device spoofs hostname/OS | Bypasses posture via client claims | Verify assertions from authoritative sources, signed/nonce-bound |
+| Lost logs/clock drift | Hard to attribute incident to right user/device | UTC/NTP, centralized logs, pipeline health monitoring |
+| Fake captive portal/public Wi-Fi | User tricked into wrong gateway or leaks data | Server validation, managed VPN profiles, user training |
+| Contractor access never expires | Access lingers post-contract | Sponsor reviews, grant expiry, automated offboarding |
 
-Một policy tốt đặt **nhiều lớp độc lập** để một lỗi đơn lẻ không biến thành truy cập toàn bộ mạng.
+Sound policies stack **independent layers** so a single control failure does not open the entire network.
 
-## 16. Onboarding, thay thiết bị và offboarding
+## 16. Onboarding, device replacement, and offboarding
 
-### 16.1. Quy trình cấp quyền cho thiết bị mới
+### 16.1. Provisioning a new device
 
-1. Xác định loại device và owner (managed laptop, BYOD, contractor, admin, automation).
-2. Đăng ký asset và phê duyệt mức truy cập cần, dựa trên role/ứng dụng.
-3. Enroll MDM/UEM nếu thuộc phạm vi, cài EDR/endpoint controls và profile firewall.
-4. Cấp chứng thư/device credential qua PKI, không gửi private key trong email hoặc chat.
-5. Cấu hình client VPN/ZTNA, xác thực server, IdP/MFA và trusted network policy.
-6. Kiểm tra OS patch, disk encryption, agent health, certificate và time sync.
-7. Chạy **allow/deny tests** cho các tài nguyên đúng scope, kể cả IPv4/IPv6.
-8. Ghi baseline posture, session, policy version, owner và điều kiện thu hồi.
-9. Chỉ chuyển từ onboarding/remediation sang role thường khi có xác minh thực tế.
+1. Identify device class and owner (managed laptop, BYOD, contractor, admin, automation).
+2. Register asset and approve needed access tier by role/application.
+3. Enroll in MDM/UEM if in scope; install EDR/endpoint controls and firewall profiles.
+4. Issue device certificates/credentials via PKI; never send private keys via email or chat.
+5. Configure VPN/ZTNA client, server validation, IdP/MFA, and trusted network policy.
+6. Verify OS patches, disk encryption, agent health, certificates, and time sync.
+7. Run **allow/deny tests** across scoped resources, including IPv4/IPv6.
+8. Record baseline posture, session, policy version, owner, and revocation triggers.
+9. Transition from onboarding/remediation to standard role only after real verification.
 
-### 16.2. Khi người dùng đổi máy hoặc mất thiết bị
+### 16.2. When a user replaces or loses a device
 
-- Tài khoản người dùng có thể giữ, nhưng **device identity cũ phải được xử lý riêng**.
-- Thu hồi chứng thư/cấu hình và xóa hoặc khóa device enrollment theo chính sách.
-- Xác nhận ngắt các phiên VPN/connector đang mở, thu hồi app sessions/tokens liên quan.
-- Cập nhật IPAM/CMDB, asset owner, lịch sử thiết bị và log điều tra.
-- Với lost device, kích hoạt MDM lock/wipe khi thuộc quyền và chính sách, cảnh báo SOC.
-- Không tái sử dụng credential cũ cho máy mới “để đỡ phải cấp lại”.
+- User accounts may persist, yet **the old device identity must be handled independently**.
+- Revoke certificates/profiles and delete or lock device enrollment per policy.
+- Confirm open VPN/connector sessions are terminated and related app sessions/tokens revoked.
+- Update IPAM/CMDB, asset owners, device history, and investigation logs.
+- For lost devices, trigger MDM lock/wipe as authorized by policy and alert SOC.
+- Never reuse old credentials on a replacement machine "to save re-issuance effort."
 
-### 16.3. Exception/JIT access
+### 16.3. Exceptions/JIT access
 
-Ngoại lệ như **thiết bị thay thế chưa có EDR** phải có:
+Exceptions such as a **loaner device temporarily lacking EDR** require:
 
-- **Lý do và người phê duyệt**.
-- **Resource allowlist** đủ hẹp.
-- **Thời hạn kết thúc** tự động.
-- **Kiểm soát bù:** browser-only/VDI, chỉ đọc, giám sát phiên, MFA mạnh.
-- **Cách thu hồi/rollback**, đánh giá ảnh hưởng.
-- **Hậu kiểm** và không chuyển exception tạm thời thành chính sách mặc định.
+- **Justification and named approver**.
+- Tight **resource allowlist**.
+- Automatic **expiration**.
+- **Compensating controls:** browser-only/VDI, read-only, session monitoring, strong MFA.
+- **Revocation/rollback procedure** and impact review.
+- **Post-review** so temporary exceptions never solidify into default policy.
 
-## 17. Khi thiết bị bị compromise: runbook ứng phó
+## 17. When a device is compromised: response runbook
 
-### Bước A — Xác minh và phân loại
+### Phase A — Verification and triage
 
-1. Xác định **device ID, user, session ID, gateway, posture timestamp và tài nguyên đã truy cập**.
-2. Xác minh tín hiệu EDR/MDM/IdP: cảnh báo thật hay false positive, thiết bị có bị mất hay bị revoke?
-3. Xác định mức độ nhạy của ứng dụng và những luồng đang hoạt động.
-4. Thu thập evidence và thời gian UTC từ gateway/PEP, IdP, EDR, firewall, DNS, bastion/app logs.
-5. Không suy từ IP VPN đơn thuần rằng đã xác định được thiết bị/người dùng.
+1. Identify **device ID, user, session ID, gateway, posture timestamp, and accessed resources**.
+2. Verify EDR/MDM/IdP alerts: true positive vs. false positive, lost device, or already revoked?
+3. Assess sensitivity of target apps and currently active flows.
+4. Collect evidence and UTC timestamps from gateway/PEP, IdP, EDR, firewalls, DNS, bastion/app logs.
+5. Never conclude user/device identity solely from a VPN IP.
 
-### Bước B — Ngăn nguy cơ lan rộng
+### Phase B — Containment
 
-6. Nếu risk xác nhận, **cô lập endpoint** bằng EDR/NAC/MDM theo quyền và runbook.
-7. **Terminate VPN/ZTNA session** ở gateway/PEP; xác nhận session/state đã không còn được phép.
-8. Thu hồi hoặc khóa **device certificate, user token, refresh token, app session và JIT grant** theo phạm vi phù hợp.
-9. Áp deny ở firewall/app PEP để chặn phiên còn treo hoặc tuyến thay thế, có thời hạn/quy trình rõ.
-10. Với thiết bị quan trọng, tính đến **khả năng mất kết nối làm gián đoạn thu thập forensic** và phối hợp đội ứng cứu.
+6. If risk is confirmed, **isolate the endpoint** via EDR/NAC/MDM per authority and runbook.
+7. **Terminate VPN/ZTNA sessions** at the gateway/PEP; confirm sessions/state are gone.
+8. Revoke or disable **device certificates, user tokens, refresh tokens, app sessions, and JIT grants** within scope.
+9. Apply firewall/app PEP denies for lingering sessions or alternate paths with clear scope/expiry.
+10. For critical assets, weigh **disconnecting forensic access** and coordinate with incident responders.
 
-### Bước C — Kiểm chứng và khôi phục
+### Phase C — Verification and recovery
 
-11. Thử **new-session deny** cho device đã revoked bằng tài khoản/lab được phép; kiểm tra existing sessions đã ngừng.
-12. Đánh giá những phiên, kết nối hoặc tài nguyên đã bị truy cập trong thời gian rủi ro.
-13. Remediate/reimage khi cần, cập nhật bản vá, xác minh EDR/MDM, rotate key/cert.
-14. Chỉ re-enable khi identity và posture được xác minh lại; không chỉ chờ một nút “compliant”.
-15. Ghi timeline, rule/credential đã thay, impact, rollback và bài học phòng ngừa.
+11. Test **new-session deny** for the revoked device using authorized lab/test steps; confirm existing sessions ceased.
+12. Assess sessions, connections, or resources accessed during the exposure window.
+13. Remediate/reimage as needed, patch, verify EDR/MDM, and rotate keys/certs.
+14. Re-enable only once identity and posture are re-verified; never merely wait for a "compliant" flag.
+15. Document timeline, changed rules/credentials, impact, rollback, and preventive lessons.
 
-**Đóng cửa sổ VPN không tự đồng nghĩa application token đã bị hủy**. Với ứng dụng SaaS hoặc phiên browser đang mở, cần làm rõ quy tắc session/token và cách revoke tại IdP/app.
+**Closing the VPN window does not automatically cancel application tokens.** For SaaS or open browser sessions, enforce IdP/app-level session and token revocation rules.
 
-## 18. Lab an toàn: mô phỏng quyết định truy cập ngoại tuyến
+## 18. Safe lab: offline access decision simulation
 
-Bài lab dùng **dữ liệu tự tạo**. Không kết nối VPN thật, không quét mạng, không gửi yêu cầu tới gateway và không dùng thông tin đăng nhập thực.
+This lab uses **synthetic data**. It connects to no real VPN, scans no networks, sends no requests to gateways, and uses no real credentials.
 
-### 18.1. Định nghĩa môi trường lab
+### 18.1. Defining the lab environment
 
-Giả sử hệ thống có:
+Suppose the environment has:
 
 ```text
 Users:
@@ -785,7 +785,7 @@ Devices:
   corp-024  : managed, compliant, certificate valid
   corp-025  : managed, EDR stale
   byod-002  : unmanaged
-  lost-003  : managed nhưng certificate revoked
+  lost-003  : managed but certificate revoked
 
 Resources:
   employee_portal
@@ -795,9 +795,9 @@ Resources:
   remediation_portal
 ```
 
-Mục đích: so sánh **user role**, **device state**, **MFA**, **tính mới của posture**, **tài nguyên xin truy cập** và **session grant**.
+Goal: evaluate **user role**, **device state**, **MFA**, **posture freshness**, **requested resource**, and **session grant**.
 
-### 18.2. Pseudocode Python chỉ tính quyết định
+### 18.2. Decision-only Python pseudocode
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -806,7 +806,7 @@ NOW = datetime(2026, 11, 28, 10, 0, tzinfo=timezone.utc)
 MAX_POSTURE_AGE = timedelta(minutes=30)
 
 def decision(user_role, device, resource, mfa_ok, jit_ok=False):
-    # Demo offline: danh tính thiết bị và kết quả posture đã được xác minh giả định.
+    # Offline demo: assumes device identity and posture signals are already authenticated.
     if device["certificate"] != "VALID":
         return "DENY_CERTIFICATE"
 
@@ -887,279 +887,279 @@ for role, device, resource, mfa, jit, expected in cases:
     print(role, resource, observed)
 ```
 
-**Giới hạn quan trọng của mô hình:** Trong ví dụ, `device["certificate"]`, `managed` và `posture_checked_at` là dữ liệu **đã được giả định tin cậy**. Trong hệ thống thật, không được tin JSON/flag client tự gửi; phải có xác thực chứng thư/token, nguồn API tin cậy, chống sửa dữ liệu, time sync, revocation và enforcement thực tế.
+**Critical model limitation:** Here `device["certificate"]`, `managed`, and `posture_checked_at` are **assumed trustworthy**. In real systems, never trust client-supplied JSON/flags; verify certificates/tokens, authoritative APIs, anti-tampering, time sync, revocation, and real enforcement.
 
-### 18.3. Bài tập mở rộng trong lab
+### 18.3. Lab extension exercises
 
-1. Đổi `posture_checked_at` thành thời gian tương lai: detector cần đánh dấu **clock/data error**, không coi là fresh.
-2. Đổi `risk` thành `HIGH`: thử policy có chặn cả user/ứng dụng được phép không.
-3. Tạo thiết bị `managed=true` nhưng `compliant=false`: kiểm tra đường chỉ đến remediation.
-4. Thêm `contract_expired=true` và rule hạn quyền nhà thầu.
-5. Thêm `device_lost=true`: phải deny và mô tả hành động terminate sessions.
-6. Thay `employee_portal` bằng ứng dụng finance: yêu cầu managed + fresh + role đủ quyền thay vì browser-only.
-7. Mô phỏng PDP unavailable: quyết định có được cấp quyền mới không, hay chỉ giữ phiên cache có TTL?
-8. Ghi output `decision + reason + source timestamps + policy version`, không chỉ một boolean.
+1. Set `posture_checked_at` to a future timestamp: the detector should flag a **clock/data error**, not treat it as fresh.
+2. Set `risk` to `HIGH`: test whether policy blocks even authorized users/apps.
+3. Create a device with `managed=true` and `compliant=false`: verify only the remediation path works.
+4. Add `contract_expired=true` and contractor expiration rules.
+5. Add `device_lost=true`: must deny and state session-termination actions.
+6. Replace `employee_portal` with a finance app: require managed + fresh + authorized role instead of browser-only.
+7. Simulate PDP unavailable: should new grants be issued, or only cached sessions held within TTL?
+8. Output `decision + reason + source timestamps + policy version`, rather than a bare boolean.
 
-Những thay đổi này có thể được phân tích trên giấy hoặc trong môi trường chạy Python riêng đã được cấp phép; **bài học không yêu cầu thử đánh sập VPN hoặc tắt EDR trên thiết bị thật**.
+These changes can be analyzed on paper or in a dedicated authorized Python environment; **the lesson does not ask you to take down real VPNs or disable EDR on real machines**.
 
-## 19. Ma trận nghiệm thu cho VPN device control
+## 19. Acceptance matrix for VPN device control
 
-| Kịch bản | Điều kiện kiểm thử | Kết quả mong đợi |
+| Scenario | Test condition | Expected result |
 |---|---|---|
-| Managed + compliant | Cert hợp lệ, MFA, posture mới | Đúng ứng dụng/role được phép; không mở cả mạng |
-| Managed non-compliant | Agent báo lỗi bảo mật | Deny app nhạy cảm, có remediation có hạn |
-| Unmanaged BYOD | User đúng và MFA | Chỉ app/browser/VDI được phê duyệt |
-| Cert revoked | Device đã mất/thu hồi | Deny new connection và terminate existing khi chính sách yêu cầu |
-| Cert expired | Validity quá hạn | Không cho VPN/cấp quyền mới bằng cert đó |
-| EDR stale | Heartbeat quá TTL | Không tự coi healthy; áp fallback rõ |
-| MDM API down | Compliance không lấy được | Deny quyền mới nhạy cảm; cảnh báo telemetry |
-| User MFA fail | Device compliant | Deny truy cập, vì device không thay user auth |
-| User role denied | Device compliant + MFA OK | Deny app không được cấp |
-| Contractor grant hết hạn | Session cũ vẫn hoạt động | Revoke/reauthorize và chặn tài nguyên |
-| Admin không có JIT | Privileged account nhưng grant inactive | Deny bastion/privileged operations |
-| Privileged device risk HIGH | User/role đúng | Deny, terminate và alert SOC |
-| VPN pool segmentation | Corp/contractor cùng gateway | Chỉ route/ACL đúng role, không lateral movement |
-| IPv6 routing | VPN profile có IPv4 + IPv6 | Không có đường IPv6 đi vào zone bị cấm |
-| Split tunnel | Internet direct, corp qua VPN | Đúng DNS/route policy, không bridge local-to-corp |
-| Full tunnel | Mất tunnel/Wi-Fi đổi mạng | Kill switch/fallback theo profile; không bypass nhạy cảm |
-| DNS split horizon | Tên internal từ remote endpoint | Resolve qua resolver đúng zone, không lộ dữ liệu ngoài policy |
-| Gateway HA failover | Node active mất kết nối | Node khác giữ policy tương đương, không mở route mới |
-| App session after VPN revoke | VPN bị cắt, token app còn | Kiểm tra token/session revocation theo threat model |
-| Log collector outage | VPN và app hoạt động | Alert mất telemetry, buffer/nguồn độc lập khi có |
-| Device retired then reappears | Enrollment cũ bị vô hiệu | Không tự tái cấp quyền |
-| Policy rollback | Rule mới gây false positive | Revert có audit; kiểm tra positive và negative cases |
+| Managed + compliant | Valid cert, MFA, fresh posture | Only permitted apps/roles; never open entire network |
+| Managed non-compliant | Agent reports security failure | Deny sensitive apps; bounded remediation path |
+| Unmanaged BYOD | Valid user and MFA | Only approved app/browser/VDI |
+| Revoked cert | Lost/revoked device | Deny new connections and terminate existing per policy |
+| Expired cert | Validity elapsed | Disallow VPN/new grants with that cert |
+| Stale EDR | Heartbeat past TTL | Never assume healthy; apply explicit fallback |
+| MDM API down | Cannot retrieve compliance | Deny sensitive new rights; alert telemetry gap |
+| User MFA fail | Compliant device | Deny access; device does not replace user auth |
+| User role denied | Compliant device + MFA OK | Deny unauthorized app |
+| Contractor grant expired | Old session still active | Revoke/reauthorize and block resource |
+| Admin lacking JIT | Privileged account, inactive grant | Deny bastion/privileged operations |
+| Privileged device HIGH risk | Valid user/role | Deny, terminate, and alert SOC |
+| VPN pool segmentation | Corp/contractor share gateway | Role-scoped routes/ACLs only; no lateral movement |
+| IPv6 routing | VPN profile with IPv4 + IPv6 | No IPv6 path entering forbidden zones |
+| Split tunnel | Direct Internet, corp via VPN | Correct DNS/route policies; no local-to-corp bridging |
+| Full tunnel | Tunnel loss/Wi-Fi switch | Kill switch/fallback per profile; no sensitive bypass |
+| Split-horizon DNS | Internal name from remote endpoint | Resolves via right zone resolver; no out-of-policy leaks |
+| Gateway HA failover | Active node drops | Peer maintains equivalent policy; opens no new routes |
+| App session post-VPN revoke | VPN cut, app token remains | Verify token/session revocation per threat model |
+| Log collector outage | VPN and apps running | Telemetry loss alert; buffer/independent source if supported |
+| Retired device reappears | Old enrollment disabled | Cannot automatically regain access |
+| Policy rollback | New rule causes false positives | Audited revert; verify positive and negative cases |
 
-**Test thành công đòi hỏi bằng chứng tại PEP**, không chỉ nhãn quyết định ở IdP/MDM. Một TCP connection timeout cũng có thể vì server down, DNS sai hoặc route lỗi; cần test traffic hợp lệ đến listener khỏe và đọc policy logs.
+**Successful tests require evidence at the PEP**, not just decision labels in IdP/MDM. A TCP timeout can also mean the server is down, DNS failed, or routing broke; test valid traffic to a healthy listener and inspect policy logs.
 
-## 20. Phương pháp kiểm tra cấu hình trên client và gateway
+## 20. Checking configuration on clients and gateways
 
-Trong **lab được cấp phép**, trên client Linux có thể quan sát các thông tin không phá hoại:
+In an **authorized lab**, non-destructive checks on a Linux client include:
 
 ```bash
-# Địa chỉ, giao diện và route hiện có:
+# Current addresses, interfaces, and routes:
 ip -br addr
 ip route
 ip -6 route
 
-# Kiểm tra địa chỉ DNS resolver trên máy sử dụng systemd-resolved:
+# Check DNS resolvers on systems using systemd-resolved:
 resolvectl status
 
-# Đúng dịch vụ được phép trong lab:
+# Test an authorized lab service:
 curl --head --connect-timeout 3 --max-time 6 https://portal.lab.example.test
 
-# Thử đường đến một host lab bị deny theo policy:
+# Test reachability to a policy-denied lab host:
 nc -vz -w 3 198.51.100.30 443
 
-# Ghi thời gian UTC cho sự kiện/đối chiếu log:
+# Record UTC timestamp for event/log correlation:
 date -u +'%Y-%m-%dT%H:%M:%SZ'
 ```
 
-Tên `portal.lab.example.test` và địa chỉ ví dụ phải được thiết lập trong **DNS/lab riêng**; không mặc định tồn tại hoặc truy cập được trên Internet.
+`portal.lab.example.test` and example IPs must be provisioned in **private lab DNS/routing**; they do not exist or route on the public Internet by default.
 
-Đọc kết quả:
+Interpreting results:
 
-- `curl` nhận `401/403` nghĩa là đã đến **lớp HTTP** và bị ứng dụng từ chối; không chứng minh VPN/firewall đã deny packet ở L3/L4.
-- `nc` thành công chỉ chứng minh kết nối TCP cơ bản, **không chứng minh tài khoản có quyền ứng dụng**.
-- `nc` timeout có thể do firewall, route, listener hoặc upstream; cần PEP logs và packet/flow counters.
-- Nếu `ip -6 route` có đường direct IPv6, đánh giá policy thực tế thay vì suy IPv6 đã qua VPN.
-- DNS resolver ở máy có thể khác resolver của browser/DoH hoặc từng interface; cần kiểm tra theo sản phẩm và chính sách.
-- Tránh các lệnh **disable EDR/firewall, dump credential, quét subnet hoặc phá tunnel production** để thử chính sách.
+- `curl` returning `401/403` means traffic reached the **HTTP layer** and the app rejected it; it does not prove VPN/firewall denied packets at L3/L4.
+- `nc` succeeding proves only basic TCP connectivity, **not application authorization**.
+- `nc` timing out may stem from firewall, routing, listener, or upstream; check PEP logs and packet/flow counters.
+- If `ip -6 route` shows a direct IPv6 route, assess real policy rather than assuming IPv6 enters VPN.
+- Machine DNS resolvers may differ from browser/DoH or per-interface resolvers; inspect per product and policy.
+- Avoid commands that **disable EDR/firewalls, dump credentials, scan subnets, or break production tunnels** to test policy.
 
-### 20.1. Kiểm tra phiên mới và phiên cũ
+### 20.1. Testing new and existing sessions
 
-Khi thu hồi device certificate, cần thử tối thiểu:
+When revoking a device certificate, test at minimum:
 
-1. **Phiên VPN mới** của thiết bị đã revoked có bị từ chối không?
-2. **Phiên VPN đang mở** có bị terminate đúng thời hạn không?
-3. **Token/app session cũ** có còn dùng được tài nguyên được bảo vệ không?
-4. **Đường qua proxy/connector khác** có thực thi cùng trạng thái không?
-5. **Route và firewall state** đã cập nhật chưa, có conntrack giữ phiên ngoài mong muốn không?
-6. **User/device khác hợp lệ** còn truy cập được không?
+1. Are **new VPN sessions** from the revoked device denied?
+2. Are **already-open VPN sessions** terminated within the SLA?
+3. Can **existing app tokens/sessions** still access protected resources?
+4. Do **alternate proxy/connector paths** enforce the same revocation?
+5. Have **routes and firewall state** updated without stale conntrack entries?
+6. Can **other valid users/devices** still connect normally?
 
-Nếu chỉ test số 1, không thể khẳng định đã thu hồi hoàn toàn.
+Testing only item 1 cannot prove complete revocation.
 
-## 21. Troubleshooting những trường hợp thường gặp
+## 21. Troubleshooting common scenarios
 
-### 21.1. User xác thực thành công nhưng VPN bị từ chối
+### 21.1. User authenticates yet VPN is denied
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-- IdP/MFA success, user account và entitlement.
+- IdP/MFA success, account status, and entitlements.
 - Device identity mapping, certificate chain/validity/revocation.
-- MDM enrollment/compliance evaluated-at và posture policy version.
-- EDR heartbeat/risk, time sync và trạng thái agent.
-- Gateway group policy, session limit, network reachability và log reason code.
-- Có sự cố PDP/MDM/CA hoặc cache bị quá TTL không.
+- MDM enrollment/compliance `evaluated-at` and posture policy version.
+- EDR heartbeat/risk, time sync, and agent health.
+- Gateway group policy, session limits, network reachability, and reason code logs.
+- PDP/MDM/CA outage or expired cache TTL.
 
-**Không chữa bằng cách tắt yêu cầu device certificate hoặc bỏ posture cho toàn bộ người dùng.** Nếu cần exception, phải có phạm vi, người duyệt và expiry.
+**Never fix by disabling device certificate checks or skipping posture for all users.** Any exception needs scope, approver, and expiry.
 
-### 21.2. VPN connected nhưng không vào được ứng dụng
+### 21.2. VPN connected yet applications unreachable
 
-Có thể do:
+Possible causes:
 
-- Không có route đúng destination/VRF hoặc split tunnel sai.
-- DNS trả IP không phù hợp từ resolver/view.
-- Firewall/PEP chặn role hiện tại hoặc IPv6 route không đúng.
-- App authorization từ chối user dù mạng đã kết nối.
-- MTU/PMTUD, NAT, proxy, certificate validation hoặc gateway failover.
-- Device bị đổi policy giữa phiên và app token chưa được renew.
-- Server đích offline hoặc listener không hoạt động.
+- Missing destination/VRF routes or wrong split tunnel.
+- DNS returning wrong IPs from resolver/view.
+- Firewall/PEP blocking active role or misrouted IPv6.
+- Application authorization rejecting user despite network reachability.
+- MTU/PMTUD, NAT, proxy, certificate validation, or gateway failover.
+- Device policy changed mid-session while app token remained unrefreshed.
+- Target server offline or listener down.
 
-Đối chiếu **session role, route table, firewall policy ID, app logs, DNS answer và health**. Phân biệt network-layer drop với HTTP `401/403` hoặc TLS handshake error.
+Inspect **session role, route tables, firewall policy ID, app logs, DNS answers, and health**. Separate network-layer drops from HTTP `401/403` or TLS handshake errors.
 
-### 21.3. Client kết nối được nhưng lưu lượng đi ngoài VPN
+### 21.3. Client connects yet traffic bypasses VPN
 
-Cần xem:
+Inspect:
 
-- Split/full tunnel profile được thiết lập đúng chưa.
-- Route metrics, VPN interface/virtual adapter, local LAN exceptions và IPv6 routing.
-- DNS policy và browser DoH/DoT.
-- Per-app VPN routing, platform-specific exclusions hoặc cloud SaaS breakout.
-- Có gateway/proxy khác đang phục vụ traffic không.
-- Kiểm thử bằng flow logs từ gateway và điểm quan sát được cho phép.
+- Whether split/full tunnel profile is properly applied.
+- Route metrics, VPN interface/virtual adapter, local LAN exceptions, and IPv6 routing.
+- DNS policy and browser DoH/DoT.
+- Per-app VPN routing, platform exclusions, or cloud SaaS breakouts.
+- Whether another gateway/proxy carries the traffic.
+- Verify via authorized gateway flow logs and observation points.
 
-**Một giao diện VPN đang “up” không chứng minh tất cả traffic nhạy cảm thực sự đi qua nó.**
+**An "up" VPN interface does not prove all sensitive traffic crosses it.**
 
-### 21.4. Device bị chặn do posture stale trong lúc mất mạng
+### 21.4. Device blocked due to stale posture during network loss
 
-Khả năng:
+Possibilities:
 
-- MDM/EDR agent không check-in vì mất Internet/DNS/PKI.
-- Đồng hồ máy lệch khiến timestamp hoặc chứng thư được đánh giá sai.
-- Endpoint có proxy/captive portal chưa được phép truy cập dịch vụ xác minh.
-- Token posture đã hết hạn và gateway không thể refresh.
-- RADIUS/PDP/gateway HA đang dùng policy khác.
+- MDM/EDR agent couldn't check in due to lost Internet/DNS/PKI.
+- Clock skew caused invalid timestamps or cert checks.
+- Endpoint proxy/captive portal blocked access to verification services.
+- Posture token expired and gateway could not refresh.
+- RADIUS/PDP/gateway HA nodes hold differing policies.
 
-Khôi phục qua **remediation path** được giới hạn, không mở truy cập production để cập nhật agent. Sau đó re-evaluate và xác minh rule đúng trở lại.
+Recover via a tightly scoped **remediation path**, never opening production access to update agents. Re-evaluate afterward and confirm normal rules resume.
 
-## 22. Những sai lầm thường gặp
+## 22. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Hướng sửa |
+| Mistake | Why it is dangerous | Remedy |
 |---|---|---|
-| **MFA thành công = thiết bị an toàn** | Tài khoản thật có thể dùng endpoint compromised | Device identity + posture + least privilege |
-| **Có client cert = compliant** | Cert chứng minh khóa/identity, không chứng minh patch/EDR | Kết hợp PKI với MDM/EDR |
-| **Managed = trusted mãi** | Thiết bị có thể bị mất compliance | Freshness TTL, continuous evaluation |
-| **VPN connected = được vào mọi subnet** | Mở lateral movement | Resource/role-based policy, segmentation |
-| **Tin hostname/MAC do client khai** | Dễ đổi/giả, IP thay đổi | Verified device ID/cert, correlation theo phiên |
-| **Dựa trên posture boolean không timestamp** | Bằng chứng quá cũ | Store evaluated-at, policy version, source |
-| **MDM lỗi thì mặc định allow** | Mất điểm quyết định thành mở quyền | Fail-closed/limited fallback có TTL |
-| **EDR installed = host không bị xâm nhập** | Agent có thể bị bypass hoặc chưa báo | Risk signals nhiều lớp và ứng phó |
-| **Không thu hồi existing sessions** | Thiết bị bị mất vẫn còn quyền | Terminate VPN + app token/session revoke |
-| **BYOD nhận full network VPN** | Thiết bị không quản lý vào LAN | Browser/VDI/ZTNA app-only |
-| **Contractor dùng chung VPN account** | Không quy được người dùng và khó thu hồi | Named identity, sponsor, JIT expiry |
-| **Admin đăng nhập bằng VPN user thường** | Quyền cao không được cách ly | Dedicated privileged path, bastion/PAM |
-| **Chỉ kiểm tra IPv4** | IPv6/DNS/overlay bypass policy | Dual-stack/route/DNS negative tests |
-| **Split tunnel bị coi luôn sai** | Dẫn đến backhaul quá mức hoặc BYOD monitoring quá rộng | Threat model và egress controls phù hợp |
-| **Full tunnel được coi bảo vệ tất cả** | Vẫn có exception, local routes, traffic trước tunnel | Quan sát thực tế route và PEP |
-| **Không kiểm tra device lost/offboarding** | Credential cũ tồn tại sau nghỉ việc | Lifecycle, revoke cert/tokens/roles |
-| **Quarantine mọi thiết bị có EDR heartbeat trễ** | False positive gây outage | Grace phân tầng và remediation có giới hạn |
-| **Log token/private key vào SIEM** | Tạo rủi ro lộ bí mật truy cập | Redaction, RBAC, secure storage |
-| **Tin policy decision đã thi hành** | Gateway/firewall chưa cập nhật rule | Readback PEP/session và kiểm tra lưu lượng |
-| **Cho route tới management để tiện support** | Phơi management plane trên endpoint yếu | Bastion, JIT, admin role và deny direct |
-| **Không có runbook lúc IdP/MDM mất** | Dễ tạo bypass khẩn cấp không kiểm soát | HA, break-glass bảo vệ, staged recovery |
-| **Chỉ test luồng allow** | Không phát hiện đường truy cập trái quyền | Positive + negative + existing-session tests |
+| **MFA success = safe device** | Real accounts can log in from compromised endpoints | Device identity + posture + least privilege |
+| **Has client cert = compliant** | Cert proves key/identity, not patches/EDR | Combine PKI with MDM/EDR |
+| **Managed = trusted forever** | Devices fall out of compliance | Freshness TTL, continuous evaluation |
+| **VPN connected = reach any subnet** | Opens lateral movement | Resource/role-based policy, segmentation |
+| **Trust client-reported hostname/MAC** | Trivial to spoof/change; IPs shift | Verified device ID/cert, session correlation |
+| **Posture boolean without timestamp** | Stale evidence | Store evaluated-at, policy version, source |
+| **MDM failure defaults to allow** | Lost decision point opens access | Fail-closed/bounded TTL fallback |
+| **EDR installed = uncompromised host** | Agents can be bypassed or lag | Layered risk signals and response |
+| **Failing to revoke existing sessions** | Lost device keeps working | Terminate VPN + revoke app tokens/sessions |
+| **BYOD gets full network VPN** | Unmanaged devices enter LAN | Browser/VDI/ZTNA app-only |
+| **Contractors share one VPN account** | No attribution; hard to revoke | Named identities, sponsors, JIT expiry |
+| **Admins sign in via standard VPN profile** | High privileges exposed broadly | Dedicated privileged path, bastion/PAM |
+| **Testing only IPv4** | IPv6/DNS/overlays bypass policy | Dual-stack/route/DNS negative tests |
+| **Assuming split tunnel is always wrong** | Forces excessive backhaul or broad BYOD spying | Align with threat model and egress controls |
+| **Assuming full tunnel protects everything** | Exceptions, local routes, pre-tunnel leaks exist | Inspect live routes and PEP enforcement |
+| **Ignoring lost device/offboarding checks** | Old credentials survive departures | Lifecycle management, revoke certs/tokens/roles |
+| **Quarantining on any delayed EDR heartbeat** | False positives trigger outages | Tiered grace and bounded remediation |
+| **Logging tokens/private keys to SIEM** | Exposes access secrets | Redaction, RBAC, secure storage |
+| **Assuming policy decision was enforced** | Gateway/firewall missed rule update | Read back PEP/sessions and verify traffic |
+| **Opening management routes for convenience** | Exposes management plane to weak endpoints | Bastions, JIT, admin roles, direct deny |
+| **No runbook for IdP/MDM outages** | Sparks ad-hoc unsafe bypasses | HA, protected break-glass, staged recovery |
+| **Testing only allow flows** | Fails to catch unauthorized paths | Positive + negative + existing-session tests |
 
-## 23. Câu hỏi ôn tập và đáp án
+## 23. Review questions and answers
 
-**Câu 1 — User đã MFA.** Một nhân viên dùng laptop cá nhân không có EDR, xác thực MFA thành công. Có nên cấp quyền vào toàn bộ VPN subnet corporate?
+**Q1 — User passed MFA.** An employee uses a personal laptop lacking EDR and passes MFA. Should they receive access to the entire corporate VPN subnet?
 
-**Đáp án:** **Không**. MFA xác thực người dùng, không chứng minh thiết bị đáp ứng posture. Dùng BYOD app-only/browser/VDI theo policy; từ chối đường trực tiếp tới mạng nhạy cảm.
+**Answer:** **No**. MFA authenticates the user, not device posture. Use BYOD app-only/browser/VDI per policy; deny direct routes to sensitive networks.
 
-**Câu 2 — Device certificate.** Laptop có chứng thư client hợp lệ nhưng EDR báo high-risk. Cho kết nối chỉ vì cert hợp lệ có đúng không?
+**Q2 — Device certificate.** A laptop holds a valid client certificate yet EDR reports high-risk. Is allowing connection solely for the valid cert right?
 
-**Đáp án:** **Không** nếu policy yêu cầu device risk thấp. Chứng thư chứng minh một khía cạnh identity/key; posture/risk là điều kiện riêng. Cần deny/containment và điều tra.
+**Answer:** **No** if policy requires low device risk. A cert proves one identity/key aspect; posture/risk is an independent gate. Deny/contain and investigate.
 
-**Câu 3 — Posture stale.** MDM ghi compliant lúc 08:00; bây giờ 16:00, policy chỉ cho dữ liệu tối đa 2 giờ tuổi. Quyết định?
+**Q3 — Stale posture.** MDM recorded compliant at 08:00; it is now 16:00 and policy permits max 2-hour-old data. Decision?
 
-**Đáp án:** Trạng thái **STALE**, không đủ bằng chứng để cấp quyền mới nhạy cảm; yêu cầu check-in/revalidation hoặc remediation theo policy. Không tự coi true vì lần cuối là compliant.
+**Answer:** State is **STALE**, insufficient to grant new sensitive access; require check-in/revalidation or remediation per policy. Never assume true because the last check passed.
 
-**Câu 4 — Thu hồi thiết bị.** CA đã revoke cert của laptop bị mất, nhưng tunnel cũ vẫn hoạt động. Vì sao và cần làm gì?
+**Q4 — Device revocation.** CA revoked a lost laptop's cert, yet the existing tunnel stays active. Why, and what to do?
 
-**Đáp án:** Gateway có thể đã xác thực ở lúc kết nối và chưa kiểm tra lại. Cần **terminate existing VPN/ZTNA session tại PEP, revoke app tokens/JIT grants, áp deny và kiểm chứng**.
+**Answer:** The gateway may have authenticated only at connect time without re-checking. **Terminate the existing VPN/ZTNA session at the PEP, revoke app tokens/JIT grants, enforce deny, and verify**.
 
-**Câu 5 — Split tunnel.** Một remote employee truy cập SaaS trực tiếp Internet, app nội bộ qua VPN. Đây có mặc định là lỗi bảo mật?
+**Q5 — Split tunnel.** A remote employee reaches SaaS directly over Internet and internal apps over VPN. Is this automatically a security flaw?
 
-**Đáp án:** Không. Có thể là cấu hình hợp lệ nếu resource scope, endpoint controls, DNS/IPv6, local LAN và egress policy được đánh giá. Cần kiểm thử đường thực.
+**Answer:** No. It can be valid if resource scope, endpoint controls, DNS/IPv6, local LAN, and egress policies are evaluated. Verify live paths.
 
-**Câu 6 — IPv6.** VPN cấp IPv4 corporate route, nhưng laptop có direct IPv6 route tới một tài nguyên IPv6 nội bộ có thể truy cập từ ngoài. Kết luận?
+**Q6 — IPv6.** VPN pushes IPv4 corporate routes, yet the laptop has a direct IPv6 route to an externally reachable IPv6 internal resource. Conclusion?
 
-**Đáp án:** Ranh giới bảo mật có thể thiếu IPv6 policy. Cần kiểm tra **IPv6 routing, firewall/PEP và application authorization**, không dựa vào rule IPv4.
+**Answer:** The security boundary may lack IPv6 policy. Check **IPv6 routing, firewalls/PEPs, and application authorization** instead of relying on IPv4 rules.
 
-**Câu 7 — RADIUS Access-Accept.** VPN nhận user role từ AAA nhưng firewall cho pool VPN truy cập mọi zone. Role-based access có hiệu lực chưa?
+**Q7 — RADIUS Access-Accept.** VPN receives user roles from AAA, yet the firewall lets the VPN pool reach all zones. Is role-based access active?
 
-**Đáp án:** Chưa. PEP phải thực thi rule theo role/device/resource. Cần kiểm tra gateway ACL, firewall group mapping và thử cả đích bị deny.
+**Answer:** Not yet. The PEP must enforce rules by role/device/resource. Check gateway ACLs, firewall group mappings, and test denied targets.
 
-**Câu 8 — MDM downtime.** MDM API lỗi trong 20 phút. Có nên chuyển tất cả unknown posture thành compliant để giảm ticket?
+**Q8 — MDM downtime.** MDM API fails for 20 minutes. Should all unknown postures be flipped to compliant to cut tickets?
 
-**Đáp án:** **Không**. Dùng HA/telemetry, cache có thời hạn cho quyền đã cấp khi phù hợp, deny quyền mới nhạy cảm và cung cấp remediation/break-glass được kiểm soát.
+**Answer:** **No**. Use HA/telemetry, bounded cache for existing grants if appropriate, deny new sensitive privileges, and offer controlled remediation/break-glass.
 
-**Câu 9 — Contractor.** Nhà thầu được vào một hệ thống trong 3 ngày. Cấu hình VPN cho phép cả subnet production trong 6 tháng có phù hợp không?
+**Q9 — Contractor.** A contractor needs one system for 3 days. Is a 6-month VPN profile covering the whole production subnet appropriate?
 
-**Đáp án:** Không. Quyền phải theo **đúng ứng dụng/host, thời hạn, sponsor, user identity và điều kiện device**, với log và tự thu hồi.
+**Answer:** No. Scope permissions by **exact app/host, duration, sponsor, user identity, and device conditions**, with logging and auto-revocation.
 
-**Câu 10 — Device ID.** Hai phiên VPN dùng cùng địa chỉ `192.0.2.42` vào hai thời điểm. Có thể coi từ cùng laptop không?
+**Q10 — Device ID.** Two VPN sessions use `192.0.2.42` at different times. Were they from the same laptop?
 
-**Đáp án:** Không. IP VPN có thể tái sử dụng. Cần session ID, assigned-IP history, device identity, user claims và timestamp.
+**Answer:** Cannot conclude that. VPN IPs are reused. Check session ID, assigned-IP history, device identity, user claims, and timestamps.
 
-**Câu 11 — Browser access.** BYOD chỉ được truy cập web app qua ZTNA. Có cần application authorization nữa không?
+**Q11 — Browser access.** BYOD accesses web apps strictly through ZTNA. Is application authorization still needed?
 
-**Đáp án:** Có. Gateway giới hạn đường tới ứng dụng nhưng app vẫn phải kiểm tra user role, quyền đối với dữ liệu, session và hành động. ZTNA không thay thế authorization ở ứng dụng.
+**Answer:** Yes. The gateway restricts paths to the app, while the app must still verify user roles, data permissions, sessions, and actions. ZTNA does not replace in-app authorization.
 
-**Câu 12 — Privileged access.** Admin dùng laptop compliant nhưng không có PAM/JIT grant, cố vào bastion. Quyết định?
+**Q12 — Privileged access.** An admin uses a compliant laptop without a PAM/JIT grant and tries entering the bastion. Decision?
 
-**Đáp án:** **Deny** theo chính sách minh họa. Device compliance không cấp đặc quyền; cần admin role, xác thực mạnh và grant đúng tài nguyên/thời gian.
+**Answer:** **Deny** per illustrative policy. Device compliance does not grant privilege; require admin role, strong auth, and active resource/time-scoped grant.
 
-**Câu 13 — Kill switch.** Một client được bật kill switch nhưng DNS vẫn gửi tới resolver bên ngoài khi tunnel chưa lên. Có thể khẳng định không rò dữ liệu không?
+**Q13 — Kill switch.** A client enables kill switch, yet DNS still reaches external resolvers while the tunnel is down. Can we claim zero data leaks?
 
-**Đáp án:** Không. Cần kiểm thử DNS/IPv4/IPv6 và ngoại lệ trước/trong/sau reconnect, thay vì chỉ tin tên tùy chọn.
+**Answer:** No. Test DNS/IPv4/IPv6 and exceptions before/during/after reconnects instead of trusting an option label.
 
-**Câu 14 — Incident containment.** EDR cách ly laptop nhưng phiên SaaS còn active trên browser khác. Đã hoàn tất containment chưa?
+**Q14 — Incident containment.** EDR isolates a laptop while a SaaS session remains active in another browser. Is containment complete?
 
-**Đáp án:** Chưa chắc. Cần xác định phạm vi identity/session và **revoke token, app sessions, device credentials** phù hợp, rồi xác minh hậu quả, không dựa vào một thao tác EDR.
+**Answer:** Not necessarily. Scope all active identities/sessions and **revoke tokens, app sessions, and device credentials** as appropriate, then verify impact rather than stopping at one EDR action.
 
-## 24. Checklist thiết kế và nghiệm thu
+## 24. Design and acceptance checklist
 
-- [ ] Định nghĩa rõ loại user và device: managed, BYOD, contractor, privileged, temporary và automation.
-- [ ] Có danh mục tài nguyên/ứng dụng, owner, dữ liệu nhạy cảm và access roles theo least privilege.
-- [ ] Mỗi thiết bị có identifier có nguồn tin cậy và vòng đời enrollment/asset record rõ.
-- [ ] PKI/certificate có enrollment, private-key protection, expiry, revocation, renewal và kiểm tra tại gateway.
-- [ ] User authentication/MFA phù hợp mức rủi ro; client xác thực đúng server/gateway.
-- [ ] MDM/UEM/EDR posture gồm patch, OS support, encryption, firewall, agent health, risk và evaluated-at.
-- [ ] Không coi trạng thái **UNKNOWN, STALE, UNAVAILABLE** như compliant mặc định.
-- [ ] Policy đánh giá user + device + resource + context; PEP thực thi đúng scope.
-- [ ] BYOD/contractor có app-only/VDI hoặc policy hẹp; không có broad internal route mặc định.
-- [ ] Privileged access qua bastion/PAM/JIT, có strong MFA và admin device criteria phù hợp.
-- [ ] VPN pool/VRF/ACL/firewall/identity-aware segmentation được kiểm tra end-to-end.
-- [ ] Split/full tunnel, DNS, IPv4/IPv6, local LAN, mobile roaming, proxy/DoH có test phù hợp.
-- [ ] Có session TTL, reauthentication, continuous evaluation hoặc cơ chế thu hồi tương đương.
-- [ ] Device lost/compromised/revoked dẫn đến deny **new và existing sessions** theo mục tiêu chính sách.
-- [ ] Fallback khi IdP/MDM/EDR/PDP/gateway lỗi có TTL, giới hạn scope và audit.
-- [ ] Remediation path hoạt động mà không cần mở quyền vào production.
-- [ ] Có nguồn log IdP, VPN, MDM, EDR, PKI, firewall, ứng dụng và correlation ID theo UTC.
-- [ ] Privacy/retention/RBAC cho dữ liệu thiết bị và người dùng; không log private key hay access token.
-- [ ] Policy version, change ticket, owner, exception expiry và rollback được ghi lại.
-- [ ] Test đầy đủ allow, deny, BYOD, non-compliance, stale posture, certificate revoke, user disabled và JIT expiry.
-- [ ] Kiểm thử HA/failover, DNS/route sau VPN reconnect và các đường bypass tiềm ẩn trong lab.
-- [ ] Hệ thống đo **thực thi tại PEP**, không chỉ nhận quyết định từ IdP/PDP.
-- [ ] Có runbook phản ứng endpoint compromised, rút quyền app sessions và khôi phục an toàn.
-- [ ] Offboarding xử lý đồng thời user access, device certificates, MDM enrollment, VPN profiles và asset lifecycle.
+- [ ] Clearly defined user and device classes: managed, BYOD, contractor, privileged, temporary, and automation.
+- [ ] Cataloged resources/apps, owners, data sensitivity, and least-privilege access roles.
+- [ ] Every device has a trusted-source identifier and explicit enrollment/asset record lifecycle.
+- [ ] PKI/certificates cover enrollment, private-key protection, expiry, revocation, renewal, and gateway validation.
+- [ ] User authentication/MFA matches risk level; clients authenticate the genuine server/gateway.
+- [ ] MDM/UEM/EDR posture covers patches, OS support, encryption, firewall, agent health, risk, and `evaluated-at`.
+- [ ] Never treat **UNKNOWN, STALE, or UNAVAILABLE** as compliant by default.
+- [ ] Policies evaluate user + device + resource + context; PEPs enforce exact scope.
+- [ ] BYOD/contractors use app-only/VDI or narrow policies; no broad default internal routes.
+- [ ] Privileged access goes via bastion/PAM/JIT with strong MFA and admin device criteria.
+- [ ] VPN pools/VRFs/ACLs/firewalls/identity-aware segmentation tested end-to-end.
+- [ ] Split/full tunnel, DNS, IPv4/IPv6, local LAN, mobile roaming, and proxy/DoH tested properly.
+- [ ] Session TTLs, reauthentication, continuous evaluation, or equivalent revocation mechanisms exist.
+- [ ] Lost/compromised/revoked devices result in denying **new and existing sessions** per policy goals.
+- [ ] Fallbacks during IdP/MDM/EDR/PDP/gateway outages have TTLs, scoped limits, and auditing.
+- [ ] Remediation paths work without opening access to production.
+- [ ] Logs span IdP, VPN, MDM, EDR, PKI, firewalls, and apps with UTC correlation IDs.
+- [ ] Privacy/retention/RBAC protect device and user data; never log private keys or access tokens.
+- [ ] Policy versions, change tickets, owners, exception expiries, and rollbacks are recorded.
+- [ ] Full testing covers allow, deny, BYOD, non-compliance, stale posture, cert revocation, disabled users, and JIT expiry.
+- [ ] Lab tests cover HA/failover, DNS/routes post-reconnect, and potential bypass paths.
+- [ ] System verifies **enforcement at the PEP**, not merely decisions emitted by IdP/PDP.
+- [ ] Playbooks exist for endpoint compromise, app session revocation, and safe recovery.
+- [ ] Offboarding simultaneously handles user access, device certs, MDM enrollment, VPN profiles, and asset lifecycle.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [NIST SP 800-46 Rev. 2 — Guide to Enterprise Telework, Remote Access, and Bring Your Own Device (BYOD) Security](https://csrc.nist.gov/pubs/sp/800/46/r2/final): quản trị an ninh truy cập từ xa, thiết bị cá nhân và môi trường telework.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): quyết định truy cập theo user, thiết bị, tài nguyên, PDP/PEP và không mặc định tin cậy chỉ vì vị trí mạng.
-- [NIST SP 800-124 Rev. 2 — Guidelines for Managing the Security of Mobile Devices in the Enterprise](https://csrc.nist.gov/pubs/sp/800/124/r2/final): quản lý thiết bị mobile và những yêu cầu liên quan MDM/UEM.
-- [NIST SP 800-77 Rev. 1 — Guide to IPsec VPNs](https://csrc.nist.gov/pubs/sp/800/77/r1/final): giao thức IPsec, kiến trúc, VPN security và triển khai.
-- [NIST SP 800-113 — Guide to SSL VPNs](https://csrc.nist.gov/pubs/sp/800/113/final): mô hình SSL/TLS VPN, quản lý gateway/client và các vấn đề an ninh.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): các nhóm kiểm soát truy cập, định danh, kiểm toán, hệ thống và truyền thông.
-- [RFC 7296 — Internet Key Exchange Protocol Version 2 (IKEv2)](https://www.rfc-editor.org/rfc/rfc7296): đàm phán và xác thực của IPsec VPN.
-- [RFC 4301 — Security Architecture for the Internet Protocol](https://www.rfc-editor.org/rfc/rfc4301): các cơ chế và chính sách bảo vệ lưu lượng IP.
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): nền tảng TLS cho các giải pháp truy cập dựa trên TLS.
-- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): cấu hình TLS/DTLS bảo mật.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): chứng thư và CRL.
-- [RFC 6960 — X.509 Internet PKI Online Certificate Status Protocol (OCSP)](https://www.rfc-editor.org/rfc/rfc6960): kiểm tra trạng thái chứng thư.
-- [RFC 5176 — Dynamic Authorization Extensions to RADIUS](https://www.rfc-editor.org/rfc/rfc5176): một cơ chế điều khiển quyền và disconnect session trong triển khai hỗ trợ.
-- [RFC 9190 — EAP-TLS 1.3](https://www.rfc-editor.org/rfc/rfc9190): cơ sở EAP-TLS trong các mô hình xác thực liên quan.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): tham khảo nhóm phương thức xác thực chống phishing theo ngữ cảnh triển khai.
+- [NIST SP 800-46 Rev. 2 — Guide to Enterprise Telework, Remote Access, and Bring Your Own Device (BYOD) Security](https://csrc.nist.gov/pubs/sp/800/46/r2/final): managing security for remote access, personal devices, and telework environments.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): access decisions by user, device, resource, PDP/PEP, avoiding implicit network-location trust.
+- [NIST SP 800-124 Rev. 2 — Guidelines for Managing the Security of Mobile Devices in the Enterprise](https://csrc.nist.gov/pubs/sp/800/124/r2/final): mobile device security management and MDM/UEM requirements.
+- [NIST SP 800-77 Rev. 1 — Guide to IPsec VPNs](https://csrc.nist.gov/pubs/sp/800/77/r1/final): IPsec protocols, architecture, VPN security, and deployment.
+- [NIST SP 800-113 — Guide to SSL VPNs](https://csrc.nist.gov/pubs/sp/800/113/final): SSL/TLS VPN models, gateway/client administration, and security considerations.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): access control, identification, auditing, and system/communications protection families.
+- [RFC 7296 — Internet Key Exchange Protocol Version 2 (IKEv2)](https://www.rfc-editor.org/rfc/rfc7296): IPsec VPN negotiation and authentication.
+- [RFC 4301 — Security Architecture for the Internet Protocol](https://www.rfc-editor.org/rfc/rfc4301): mechanisms and policies protecting IP traffic.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS foundation for TLS-based access solutions.
+- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): secure TLS/DTLS configuration.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): certificates and CRLs.
+- [RFC 6960 — X.509 Internet PKI Online Certificate Status Protocol (OCSP)](https://www.rfc-editor.org/rfc/rfc6960): certificate status checking.
+- [RFC 5176 — Dynamic Authorization Extensions to RADIUS](https://www.rfc-editor.org/rfc/rfc5176): authorization updates and session disconnect in supporting deployments.
+- [RFC 9190 — EAP-TLS 1.3](https://www.rfc-editor.org/rfc/rfc9190): EAP-TLS foundation in related authentication models.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): reference for phishing-resistant authentication methods by deployment context.
 
-**Ghi nhớ:** **Bảo mật truy cập từ xa không kết thúc ở việc VPN đã kết nối.** Một quyết định đáng tin cần xác minh **người dùng, danh tính và posture thiết bị, tài nguyên xin truy cập, độ mới của bằng chứng và trạng thái phiên**; sau đó được thực thi tại **VPN/ZTNA gateway, firewall và ứng dụng**. Quyền phải **tối thiểu, có hạn, giám sát được và có thể thu hồi thực sự**, kể cả khi thiết bị thay đổi trạng thái hoặc dịch vụ kiểm soát gặp lỗi.
+**Remember:** **Remote access security does not end when the VPN connects.** A trustworthy decision verifies **the user, device identity and posture, requested resource, evidence freshness, and session state**, then enforces them at the **VPN/ZTNA gateway, firewalls, and applications**. Access must remain **minimal, time-bounded, observable, and genuinely revocable**, even when a device changes state or control services fail.

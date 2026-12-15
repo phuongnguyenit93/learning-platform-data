@@ -1,115 +1,115 @@
-# Magic link — Đăng nhập không mật khẩu bằng liên kết dùng một lần
+# Magic link — Passwordless sign-in with single-use links
 
-> **Chương:** Passwordless  
-> **Chủ đề:** Magic link  
-> **Phạm vi:** Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tìm hiểu xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào liên kết đăng nhập gửi qua email, ranh giới tin cậy của hộp thư, bảo vệ token, chống phát lại và quản lý phiên an toàn.
+> **Chapter:** Passwordless  
+> **Topic:** Magic link  
+> **Scope:** Lesson in the SECURITY_AUTHENTICATION_FUNDAMENTALS module covering identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. This lesson focuses on email-delivered sign-in links, mailbox trust boundaries, token protection, replay resistance, and secure session management.
 
-## 1. Magic link là gì?
+## 1. What is a magic link?
 
-**Magic link** là một liên kết chứa hoặc tham chiếu đến một token có thể được dùng để hoàn tất một hành động xác thực mà không yêu cầu người dùng nhập mật khẩu. Ứng dụng thường gửi liên kết đến địa chỉ email người dùng đã khai báo; khi người dùng mở và xác nhận liên kết, server kiểm tra token rồi tạo phiên đăng nhập hoặc hoàn thành một tác vụ đã định nghĩa.
+A **magic link** is a link containing or referencing a token that can complete an authentication action without requiring the user to enter a password. The application typically sends the link to an email address provided by the user; when the user opens and confirms the link, the server validates the token and creates a login session or completes a defined task.
 
-Ví dụ, người dùng nhập `mai@example.org` ở màn hình đăng nhập. Server tạo yêu cầu đăng nhập ngắn hạn và gửi email có nút “Đăng nhập”. Người dùng mở email trên thiết bị của mình, nhấn liên kết và hoàn tất bước xác nhận. Nếu token hợp lệ, chưa hết hạn, đúng mục đích và chưa được dùng, server có thể xác định account tương ứng và tạo session.
+For example, a user enters `mai@example.org` on the sign-in screen. The server creates a short-lived sign-in request and sends an email with a "Sign in" button. The user opens the email on their device, clicks the link, and completes the confirmation step. If the token is valid, unexpired, matches the intended purpose, and has not been used, the server can identify the corresponding account and create a session.
 
-Magic link thường được gọi là **passwordless sign-in**, nhưng cần hiểu chính xác bằng chứng được kiểm tra: server đang dựa vào khả năng kiểm soát hộp thư hoặc kênh nhận liên kết tại thời điểm sử dụng. Nó **không tự chứng minh danh tính pháp lý**, không chứng minh người bấm link là một cá nhân cụ thể, và không tự động là MFA.
+Magic links are often called **passwordless sign-in**, but it is important to understand the exact proof being verified: the server relies on control of the mailbox or delivery channel at the time of use. It **does not by itself prove legal identity**, does not prove the person clicking the link is a specific individual, and is not automatically MFA.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích magic link chứng minh điều gì và giới hạn của bằng chứng đó.
-2. Phân biệt liên kết đăng nhập, xác minh email, khôi phục tài khoản và liên kết danh tính.
-3. Thiết kế token ngẫu nhiên, thời hạn, mục đích, account binding và cơ chế sử dụng một lần.
-4. Xử lý email scanner/link preview mà không vô tình tiêu thụ token khi chỉ tải trang.
-5. Ngăn replay, enumeration, open redirect, rò rỉ token và lạm dụng gửi email.
-6. Tạo phiên sau xác thực và tích hợp magic link với MFA, passkey, tenant và chính sách rủi ro.
+1. Explain what a magic link proves and the limits of that evidence.
+2. Distinguish between sign-in links, email verification, account recovery, and identity linking.
+3. Design random tokens with expiration, purpose, account binding, and single-use consumption.
+4. Handle email scanners/link previews without accidentally consuming tokens on page load.
+5. Prevent replay, enumeration, open redirects, token leakage, and email-sending abuse.
+6. Establish sessions post-authentication and integrate magic links with MFA, passkeys, tenancy, and risk policies.
 
-## 2. Magic link chứng minh điều gì?
+## 2. What does a magic link prove?
 
-Một liên kết đăng nhập thường là một **bearer credential**: bên nào nắm được token hợp lệ đều có khả năng sử dụng token trong phạm vi và thời hạn được cấp. Khi server chấp nhận liên kết gửi qua email, kết luận hợp lý là:
+A sign-in link is usually a **bearer credential**: whoever holds the valid token can use it within its granted scope and lifetime. When a server accepts an email-delivered link, the reasonable conclusion is:
 
-> Bên đang hoàn tất giao dịch đã kiểm soát được token được gửi tới hộp thư gắn với yêu cầu đăng nhập, theo các kiểm soát của hệ thống.
+> The party completing the transaction controlled the token sent to the mailbox associated with the sign-in request, subject to the system's controls.
 
-Kết luận này phụ thuộc vào nhiều giả định: email được gửi tới đúng địa chỉ, hộp thư chưa bị chiếm, token chưa bị chuyển tiếp hoặc đánh cắp, URL không bị rò rỉ và server kiểm tra đúng giao dịch. Nếu hộp thư bị chiếm, kẻ tấn công có thể lấy liên kết và đăng nhập mà không cần biết mật khẩu của tài khoản ứng dụng.
+This conclusion depends on several assumptions: the email went to the right address, the mailbox has not been compromised, the token was not forwarded or stolen, the URL did not leak, and the server verified the transaction properly. If the mailbox is compromised, an attacker can grab the link and sign in without knowing an application password.
 
-| Điều được kiểm tra | Điều không thể tự suy ra |
+| What is checked | What cannot be inferred automatically |
 | --- | --- |
-| Token đúng với yêu cầu server đã tạo | Người bấm link là chủ thể pháp lý có tên trong hồ sơ. |
-| Token được dùng trong thời hạn cho phép | Hộp thư sẽ luôn do cùng một người kiểm soát. |
-| Token gắn với một account hoặc yêu cầu cụ thể | Người dùng đã chứng minh yếu tố độc lập thứ hai. |
-| Token chưa bị sử dụng và chưa bị thu hồi | Thiết bị hiện tại không có mã độc hoặc không bị chia sẻ. |
-| Người dùng có thể truy cập email nhận liên kết tại thời điểm đó | Phiên sau đăng nhập sẽ an toàn mãi mãi. |
+| Token matches a server-generated request | The person clicking the link is the legal subject named in the profile. |
+| Token is used within its allowed lifetime | The mailbox will always remain controlled by the same person. |
+| Token is bound to a specific account or request | The user has proven a second independent factor. |
+| Token has not been used or revoked | The current device is free of malware or is not shared. |
+| The user could access the receiving email at that moment | The post-login session will stay safe forever. |
 
-**Magic link thường là một phương thức xác thực dựa trên quyền truy cập email**, không phải một cơ chế MFA độc lập theo mặc định. Nếu hộp thư được bảo vệ bằng mật khẩu và MFA, điều đó có thể làm tăng bảo vệ của kênh email, nhưng ứng dụng RP không nên tự khẳng định đã xác minh các yếu tố đó nếu không có bằng chứng và quan hệ tin cậy tương ứng.
+**A magic link is typically an authentication method based on email access**, not an independent MFA mechanism by default. If the mailbox itself is protected by a password and MFA, that strengthens the email channel, but the relying party application should not claim it verified those factors unless it has corresponding proof and trust relationships.
 
-## 3. Phân biệt các loại liên kết có thể gửi qua email
+## 3. Distinguishing types of links sent via email
 
-Một URL có thể trông giống nhau nhưng phục vụ mục đích bảo mật khác nhau. Server phải lưu rõ **purpose** và không cho token của mục đích này sử dụng ở mục đích khác.
+URLs can look similar while serving very different security purposes. The server must store an explicit **purpose** and never allow a token for one purpose to be used for another.
 
-| Loại liên kết | Mục đích | Kết quả khi hoàn tất |
+| Link type | Purpose | Outcome on completion |
 | --- | --- | --- |
-| **Magic link sign-in** | Chứng minh khả năng truy cập hộp thư gắn với yêu cầu đăng nhập | Tạo phiên đăng nhập hoặc hoàn thành xác thực theo policy. |
-| **Email verification** | Xác nhận địa chỉ email có thể nhận liên kết | Đánh dấu địa chỉ đã xác minh; không nhất thiết đăng nhập. |
-| **Password reset** | Cho phép thay credential mật khẩu đã quên | Đổi/reset mật khẩu; có thể thu hồi phiên và yêu cầu đăng nhập lại. |
-| **Account recovery** | Phục hồi quyền kiểm soát tài khoản khi mất authenticator | Chạy quy trình phục hồi với mức bằng chứng riêng. |
-| **Identity linking** | Gắn email/IdP/credential mới vào account đang tồn tại | Tạo quan hệ danh tính sau khi xác thực các phía cần thiết. |
-| **Invitation** | Mời một người tham gia tenant hoặc workspace | Tạo membership theo lời mời, vai trò và policy đã được duyệt. |
+| **Magic link sign-in** | Prove ability to access the mailbox tied to a sign-in request | Creates a login session or completes authentication per policy. |
+| **Email verification** | Confirm an email address can receive links | Marks the address verified; does not necessarily sign the user in. |
+| **Password reset** | Allow replacing a forgotten password credential | Changes/resets password; may revoke sessions and require re-login. |
+| **Account recovery** | Restore account control when authenticators are lost | Runs a recovery workflow with its own evidence standards. |
+| **Identity linking** | Attach a new email/IdP/credential to an existing account | Creates an identity link after authenticating required parties. |
+| **Invitation** | Invite someone to join a tenant or workspace | Creates membership per the approved invite, role, and policy. |
 
-Không nên tạo một loại token chung kiểu `valid=true` rồi để endpoint quyết định diễn giải tùy ý. Một token xác minh email không được phép trở thành token reset mật khẩu; token đăng nhập không được dùng để thêm IdP; invitation không được cấp quyền ngoài tenant hoặc vai trò trong lời mời.
+Do not issue a generic `valid=true` token and let endpoints interpret it arbitrarily. An email verification token must never act as a password reset token; a sign-in token must not be usable to add an IdP; an invitation must not grant permissions outside the invited tenant or role.
 
-**Purpose binding** cần được thực thi ở server. URL hoặc tham số `purpose=login` do client gửi không thể thay thế mục đích đã lưu trong bản ghi token.
+**Purpose binding** must be enforced server-side. Client-supplied URL or `purpose=login` parameters cannot override the purpose stored in the token record.
 
-## 4. Luồng magic link từ yêu cầu đến phiên đăng nhập
+## 4. Magic link flow from request to login session
 
-Một luồng điển hình có hai giai đoạn: **yêu cầu liên kết** và **hoàn tất liên kết**.
+A typical flow has two phases: **requesting the link** and **completing the link**.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập email"] --> B["Server chuẩn hóa theo policy và giới hạn lạm dụng"]
-    B --> C["Tạo giao dịch token ngẫu nhiên, ngắn hạn"]
-    C --> D["Gửi email qua kênh đã cấu hình"]
-    D --> E["Người dùng mở liên kết"]
-    E --> F["GET hiển thị trang xác nhận, chưa tiêu thụ token"]
-    F --> G["Người dùng chủ động nhấn Continue"]
-    G --> H["POST token + giao dịch xác nhận"]
-    H --> I{"Token đúng, còn hạn, đúng purpose/account, chưa dùng?"}
-    I -- "Không" --> J["Từ chối an toàn"]
-    I -- "Có" --> K["Tiêu thụ nguyên tử token"]
-    K --> L["Tạo principal và session mới"]
-    L --> M["Chuyển tới trang đích đã cho phép"]
+    A["User enters email"] --> B["Server normalizes per policy and limits abuse"]
+    B --> C["Create short-lived random token transaction"]
+    C --> D["Send email via configured channel"]
+    D --> E["User opens link"]
+    E --> F["GET renders confirmation page without consuming token"]
+    F --> G["User actively clicks Continue"]
+    G --> H["POST token + confirmation transaction"]
+    H --> I{"Token valid, unexpired, right purpose/account, unused?"}
+    I -- "No" --> J["Reject safely"]
+    I -- "Yes" --> K["Atomically consume token"]
+    K --> L["Create principal and fresh session"]
+    L --> M["Redirect to allowed destination"]
 ~~~
 
-### Giai đoạn 1: yêu cầu gửi liên kết
+### Phase 1: requesting the link
 
-1. Người dùng cung cấp identifier, thường là email.
-2. Server kiểm tra cú pháp và áp dụng quy tắc chuẩn hóa email nhất quán.
-3. Server áp dụng rate limit và kiểm soát gửi thư theo account, địa chỉ, IP, thiết bị và tổng lưu lượng.
-4. Nếu account đủ điều kiện, server tạo token mới, lưu thông tin xác minh và gửi email qua một origin đáng tin cậy.
-5. Client nhận phản hồi chung, không tiết lộ account có tồn tại hay không.
+1. The user supplies an identifier, usually an email address.
+2. The server validates syntax and applies consistent email normalization rules.
+3. The server applies rate limits and sending controls per account, address, IP, device, and global traffic.
+4. If the account is eligible, the server generates a new token, stores verification details, and sends the email using a trusted origin.
+5. The client receives a generic response that does not reveal whether the account exists.
 
-### Giai đoạn 2: hoàn tất liên kết
+### Phase 2: completing the link
 
-1. Trình duyệt tải trang đích qua HTTPS.
-2. Server kiểm tra sơ bộ và hiển thị trang xác nhận; request GET không tự tiêu thụ token.
-3. Người dùng chủ động xác nhận hành động.
-4. Server nhận POST, xác minh token và giao dịch theo account, purpose, expiry và trạng thái đã dùng.
-5. Server tiêu thụ token theo thao tác nguyên tử, tạo principal từ account ID nội bộ và cấp session mới.
-6. Server chuyển hướng tới trang nội bộ đã được cho phép, không dựa vào URL tùy ý từ query string.
+1. The browser loads the landing page over HTTPS.
+2. The server performs preliminary checks and renders a confirmation page; the GET request does not consume the token.
+3. The user explicitly confirms the action.
+4. The server receives the POST, verifies the token and transaction against account, purpose, expiry, and used state.
+5. The server consumes the token atomically, creates the principal from the internal account ID, and issues a fresh session.
+6. The server redirects to an allowed internal route rather than an arbitrary URL from a query string.
 
-### Vì sao GET không nên tự đăng nhập?
+### Why shouldn't GET automatically sign in?
 
-Các hệ thống email thường dùng **link scanner, safe-link rewriting, preview bot hoặc proxy** để kiểm tra URL trước khi người dùng mở. Một số trình duyệt và ứng dụng cũng tải trước liên kết. Nếu chỉ một GET đã tiêu thụ token, scanner có thể sử dụng liên kết trước người dùng, khiến liên kết hết hiệu lực hoặc thậm chí tạo phiên ở môi trường không mong muốn.
+Email systems frequently run **link scanners, safe-link rewriting, preview bots, or proxies** to inspect URLs before users open them. Some browsers and apps also prefetch links. If a single GET consumes the token, a scanner can burn the link before the user clicks it, invalidating the link or even establishing a session in an unintended environment.
 
-Thiết kế nên dùng GET để hiển thị trang xác nhận, sau đó cần một thao tác POST có chủ đích để hoàn tất. Điều này giảm rủi ro do prefetch/scanner, nhưng không phải bảo đảm tuyệt đối trước mọi bot có khả năng mô phỏng tương tác. Hệ thống có rủi ro cao có thể cần thêm bước xác nhận, mã phụ hoặc ràng buộc giao dịch phù hợp.
+The design should use GET to render a confirmation page, followed by an intentional POST action to complete. This reduces prefetch/scanner risk, though it is not an absolute guarantee against advanced bots that simulate clicks. Higher-risk systems may need an extra confirmation step, secondary code, or appropriate transaction binding.
 
-## 5. Thiết kế token: ngẫu nhiên, ngắn hạn, một lần và đúng mục đích
+## 5. Token design: random, short-lived, single-use, and purpose-bound
 
-Magic link an toàn bắt đầu từ token có entropy đủ lớn và cách lưu trữ đúng.
+Secure magic links begin with tokens of sufficient entropy and proper storage.
 
-### 5.1. Sinh token bằng bộ sinh số ngẫu nhiên mật mã
+### 5.1. Generating tokens with a cryptographic RNG
 
-Token cần được tạo bằng CSPRNG (cryptographically secure pseudorandom number generator), không dùng timestamp, số tăng dần, username, UUID phiên bản không phù hợp hoặc `Math.random()`.
+Tokens must be generated by a CSPRNG (cryptographically secure pseudorandom number generator)—never timestamps, incrementing counters, usernames, unsuitable UUID versions, or `Math.random()`.
 
-Ví dụ khái niệm: tạo 32 byte ngẫu nhiên (256 bit), mã hóa Base64URL không padding để đưa vào URL. Độ dài token cần đủ để chống đoán trực tuyến; hệ thống vẫn phải rate limit và kiểm tra token ở server.
+Conceptual example: generate 32 random bytes (256 bits) and encode them with unpadded Base64URL for safe URL transport. Token length must resist online guessing; the server must still enforce rate limits and validation.
 
 ~~~java
 byte[] randomBytes = new byte[32];
@@ -120,28 +120,28 @@ String token = Base64.getUrlEncoder()
     .encodeToString(randomBytes);
 ~~~
 
-Đây là ví dụ Java minh họa. Trong ứng dụng thực, dùng CSPRNG được cung cấp bởi nền tảng hoặc thư viện đã được kiểm chứng.
+This is an illustrative Java snippet. In production applications, use the platform-provided CSPRNG or a vetted library.
 
-### 5.2. Không lưu token thô trong database
+### 5.2. Do not store raw tokens in the database
 
-Vì token có thể dùng trực tiếp như bearer credential, database không nên lưu bản rõ nếu không cần. Có thể lưu digest của token rồi so sánh digest khi người dùng gửi lại. Với token ngẫu nhiên có entropy cao, SHA-256 phù hợp để tra cứu/so khớp digest; có thể cân nhắc HMAC với khóa server khi kiến trúc yêu cầu thêm lớp bảo vệ.
+Because the token acts directly as a bearer credential, the database should not store it in plaintext unnecessarily. Store a digest of the token and compare digests when the user submits it. For high-entropy random tokens, SHA-256 is suitable for digest lookup/matching; HMAC with a server key can be considered when architecture requires an extra layer of protection.
 
 ~~~text
-Raw token:    chỉ được tạo để đưa vào email và nhận từ client
-Stored value: SHA-256(raw token) hoặc HMAC(server_key, raw token)
+Raw token:    generated solely to include in email and receive from client
+Stored value: SHA-256(raw token) or HMAC(server_key, raw token)
 
-Không log:
+Never log:
   raw token
   full magic-link URL
-  email body chứa token
-  session cookie / bearer token sau đăng nhập
+  email body containing token
+  post-login session cookie / bearer token
 ~~~
 
-Không nhầm token magic link với mật khẩu người dùng: mật khẩu có entropy khó dự đoán hơn nhiều trong thực tế và cần password hashing có salt/chi phí như Argon2id; token ngẫu nhiên có entropy cao có thể được lưu bằng digest nhanh để tra cứu.
+Do not confuse magic link tokens with user passwords: user passwords have far lower real-world entropy and require salted/costly password hashing like Argon2id; high-entropy random tokens can be stored via a fast digest for lookup.
 
-### 5.3. Token phải gắn với account và purpose
+### 5.3. Tokens must be bound to an account and purpose
 
-Một bản ghi token nên có các trường tương đương:
+A token record should contain fields equivalent to:
 
 ~~~json
 {
@@ -158,30 +158,30 @@ Một bản ghi token nên có các trường tương đương:
 }
 ~~~
 
-Đây là schema minh họa; không bắt buộc mọi hệ thống phải có tất cả trường. Các nguyên tắc cần giữ:
+This is an illustrative schema; not every system needs every field. Principles to preserve:
 
-- **accountId:** token gắn với account đã được server xác định khi phát hành.
-- **purpose:** chỉ cho phép đúng một loại hành động.
-- **issuedAt / expiresAt:** có thời hạn rõ ràng và được kiểm tra theo đồng hồ server.
-- **consumedAt:** ngăn dùng lại.
-- **revokedAt:** cho phép vô hiệu hóa khi account, email hoặc policy thay đổi.
-- **emailVersion:** tùy thiết kế, có thể làm token cũ mất hiệu lực khi địa chỉ liên hệ thay đổi.
-- **tenantId:** nếu luồng login đã chọn tenant hoặc token chỉ có ý nghĩa trong tenant cụ thể, phải ràng buộc và kiểm tra lại.
-- **redirectKey:** tham chiếu tới route nội bộ đã cho phép thay vì lưu URL tùy ý.
+- **accountId:** the token is bound to the server-resolved account at issuance.
+- **purpose:** permits only a single action type.
+- **issuedAt / expiresAt:** explicit lifetime checked against server time.
+- **consumedAt:** prevents reuse.
+- **revokedAt:** allows invalidation when account, email, or policy changes.
+- **emailVersion:** depending on design, invalidates pending tokens if the contact address changes.
+- **tenantId:** if the sign-in flow selected a tenant or the token is scoped to a specific tenant, bind and re-verify it.
+- **redirectKey:** references an allowed internal route instead of storing an arbitrary URL.
 
-Không lấy account ID hoặc purpose từ body POST để ghi đè thông tin token đã lưu. Server phải tìm token digest và dùng bản ghi tin cậy để xác định account, mục đích và phạm vi.
+Never take an account ID or purpose from a POST body to override stored token data. The server must look up the token digest and rely on the trusted record for account, purpose, and scope.
 
-### 5.4. Thời hạn và số token đang hoạt động
+### 5.4. Lifetime and number of active tokens
 
-Liên kết đăng nhập thường có thời hạn ngắn, ví dụ vài phút đến khoảng mười lăm phút tùy rủi ro và trải nghiệm. Đây là lựa chọn chính sách, không phải một con số chuẩn cho mọi hệ thống. Thời hạn quá dài làm tăng cửa sổ sử dụng nếu email hoặc URL bị lộ; quá ngắn gây khó khăn khi email đến trễ hoặc người dùng chuyển thiết bị.
+Sign-in links usually have short lifetimes, such as a few minutes to around fifteen minutes depending on risk and UX. This is a policy choice rather than a universal constant. Too long widens the window if an email or URL leaks; too short causes friction when email delivery lags or users switch devices.
 
-Khi gửi liên kết mới, có thể thu hồi các token cũ cùng account và purpose hoặc giữ một số lượng nhỏ theo chính sách. Nếu cho nhiều token cùng tồn tại, phải xác định rõ token nào được chấp nhận và cách thu hồi. Không để một liên kết cũ tiếp tục đăng nhập sau khi người dùng đã yêu cầu liên kết mới nếu policy quy định chỉ giữ token mới nhất.
+When sending a new link, you can revoke older tokens for the same account and purpose or keep a small bounded count per policy. If multiple tokens may coexist, define clearly which tokens are accepted and how they are revoked. Do not allow an old link to keep signing in after the user requests a newer link if policy mandates keeping only the latest token.
 
-## 6. Tiêu thụ token đúng một lần và chống replay
+## 6. Single-use consumption and replay protection
 
-Một token hết hạn hoặc đã được sử dụng phải bị từ chối. Quan trọng hơn, thao tác tiêu thụ phải **nguyên tử**: hai request đến gần như đồng thời không được cùng hoàn tất một token.
+An expired or already-used token must be rejected. More importantly, consumption must be **atomic**: two nearly simultaneous requests must never both redeem the same token.
 
-Một cách triển khai SQL khái niệm:
+A conceptual SQL implementation:
 
 ~~~sql
 UPDATE magic_link_tokens
@@ -194,251 +194,251 @@ WHERE token_digest = :digest
 RETURNING account_id, tenant_id, redirect_key;
 ~~~
 
-Nếu câu lệnh trả về đúng một hàng, request đã giành quyền tiêu thụ token. Nếu không có hàng, token sai, hết hạn, đã dùng hoặc bị thu hồi. Cần thực hiện các bước liên quan trong transaction phù hợp và đảm bảo chỉ một request thành công.
+If the statement returns exactly one row, that request won the right to consume the token. If no row is returned, the token is invalid, expired, already used, or revoked. Perform related steps in an appropriate transaction and guarantee only one request succeeds.
 
-Không làm theo kiểu:
+Do not do this:
 
-1. SELECT token thấy `consumed_at IS NULL`.
-2. Tạo session.
-3. UPDATE token thành consumed.
+1. SELECT token and see `consumed_at IS NULL`.
+2. Create session.
+3. UPDATE token to consumed.
 
-Hai request song song có thể cùng đọc trạng thái chưa dùng và tạo hai session. Hãy dùng atomic update/row lock/transaction hoặc primitive tương đương được database bảo đảm.
+Two parallel requests can both read the unused state and create two sessions. Use an atomic update, row lock, transaction, or equivalent database-enforced primitive.
 
-### Các điều kiện phải kiểm tra
+### Conditions to verify
 
-- Token tồn tại và digest khớp.
-- Purpose đúng với endpoint hiện tại.
-- Chưa hết hạn theo thời gian server.
-- Chưa bị consume hoặc revoke.
-- Account vẫn hoạt động và được phép đăng nhập.
-- Email/account binding vẫn còn hợp lệ theo policy.
-- Tenant, nếu có, vẫn active và account còn membership.
-- Giao dịch hoàn tất đúng flow và không bị thay đổi giữa các bước.
+- Token exists and digest matches.
+- Purpose matches the current endpoint.
+- Unexpired according to server time.
+- Neither consumed nor revoked.
+- Account remains active and permitted to sign in.
+- Email/account binding remains valid per policy.
+- Tenant, if any, remains active and the account still holds membership.
+- Transaction completes within the expected flow without tampering between steps.
 
-**Replay** có thể xảy ra khi token bị copy từ email, log, browser history, proxy hoặc thiết bị dùng chung. One-time use và atomic consumption làm giảm khả năng sử dụng lại sau lần thành công đầu tiên, nhưng không ngăn kẻ tấn công sử dụng token bị đánh cắp **trước** người dùng hợp lệ. Cần bảo vệ toàn bộ đường truyền và nơi token xuất hiện.
+**Replay** can happen when a token is copied from email, logs, browser history, proxies, or shared devices. Single-use and atomic consumption stop reuse after the first success, but they do not stop an attacker from redeeming a stolen token **before** the legitimate user does. You must protect the full delivery path and everywhere the token appears.
 
-## 7. Link scanner, preview và trình duyệt: xử lý an toàn
+## 7. Link scanners, previews, and browsers: safe handling
 
-Magic link thường bị quét trước khi người dùng mở. Thiết kế sai có thể biến công cụ bảo vệ email thành tác nhân tiêu thụ token.
+Magic links are often scanned before the user opens them. Poor design turns email security tools into actors that burn tokens.
 
-### 7.1. GET chỉ hiển thị trang xác nhận
+### 7.1. GET only displays a confirmation page
 
-Một pattern an toàn hơn:
+A safer pattern:
 
 ~~~text
 GET /auth/magic/confirm?token=<opaque-token>
-  - Không tạo session
-  - Không consume token
-  - Không thay đổi email/account/credential
-  - Hiển thị nút xác nhận hoặc thông tin hướng dẫn
-  - Không tải analytics/third-party script có thể nhận URL
+  - Do not create a session
+  - Do not consume the token
+  - Do not change email/account/credentials
+  - Render a confirm button or guidance
+  - Do not load analytics/third-party scripts that could receive the URL
 
 POST /auth/magic/complete
-  - Nhận token từ form hoặc request body
-  - Xác minh CSRF/origin và giao dịch
-  - Consume token nguyên tử
-  - Tạo session mới
-  - Redirect sang route nội bộ đã cho phép
+  - Receive token from form or request body
+  - Verify CSRF/origin and transaction
+  - Atomically consume the token
+  - Create a fresh session
+  - Redirect to an allowed internal route
 ~~~
 
-Không đặt token trong request log, analytics event, exception message, tracing span hoặc thông báo lỗi. Cần cấu hình reverse proxy/CDN để loại bỏ query parameter nhạy cảm khỏi access log. Nếu framework tự ghi URL đầy đủ, phải điều chỉnh middleware hoặc dùng thiết kế truyền token tránh log.
+Never put tokens in request logs, analytics events, exception messages, tracing spans, or error messages. Configure reverse proxies/CDNs to strip sensitive query parameters from access logs. If your framework logs full URLs by default, adjust middleware or design token transport to avoid logging.
 
-### 7.2. Bảo vệ trang xác nhận
+### 7.2. Protecting the confirmation page
 
-- Chỉ dùng HTTPS và origin cố định đã cấu hình.
-- Thiết lập `Referrer-Policy: no-referrer` cho trang chứa token; hạn chế nội dung bên thứ ba, pixel tracking và script không cần thiết.
-- Áp dụng Content Security Policy phù hợp và tránh nhúng widget/analytics nhận URL.
-- Sau khi lấy token vào giao dịch xác nhận, có thể chuyển sang URL sạch để giảm token nằm trong thanh địa chỉ/lịch sử; cần đảm bảo không làm lộ token qua log hoặc redirect.
-- Không tự động submit form chỉ vì trang vừa tải.
-- Kiểm tra CSRF/origin theo mô hình ứng dụng; token magic link là bearer secret, nên endpoint hoàn tất cần được thiết kế cẩn thận để website khác không thể ép trình duyệt dùng giao dịch không mong muốn.
-- Không phản chiếu token vào HTML, error page hoặc nội dung trả về.
+- Use HTTPS and a fixed configured origin only.
+- Set `Referrer-Policy: no-referrer` on pages holding tokens; avoid third-party content, tracking pixels, and unnecessary scripts.
+- Apply an appropriate Content Security Policy and avoid embedding widgets/analytics that inspect URLs.
+- After capturing the token into a confirmation transaction, you can transition to a clean URL to minimize token exposure in the address bar/history, ensuring the transition itself does not leak the token via logs or redirects.
+- Do not auto-submit the form simply because the page loaded.
+- Verify CSRF/origin according to your application model; since a magic link token is a bearer secret, the completion endpoint must be carefully designed so other sites cannot force a browser into executing an unwanted transaction.
+- Never reflect the token into HTML, error pages, or response bodies.
 
-GET không consume giúp chống scanner phổ biến nhưng **không đủ để chống mọi bot**. Có scanner thực hiện tương tác nâng cao; nếu rủi ro yêu cầu, có thể dùng mã xác nhận bổ sung, user interaction rõ ràng hoặc phương thức chống phishing mạnh hơn.
+GET without consumption mitigates common scanners, **but does not stop every bot**. Some scanners perform deeper interaction; where risk warrants, add a secondary confirmation code, explicit user interaction, or a stronger phishing-resistant method.
 
-### 7.3. Link rewriting và URL bị biến đổi
+### 7.3. Link rewriting and modified URLs
 
-Một số hệ thống email bọc URL qua dịch vụ kiểm tra an toàn. Ứng dụng nên kiểm thử liên kết trong các môi trường email mục tiêu, đảm bảo token không bị cắt, giải mã sai hoặc biến đổi encoding. Token Base64URL tránh một số ký tự gây vấn đề trong query string, nhưng vẫn cần encode đúng theo URL và kiểm tra giới hạn độ dài.
+Some email gateways wrap URLs through safe-link inspection services. Applications should test links across target email environments to ensure tokens are not truncated, mis-decoded, or broken by encoding changes. Base64URL tokens avoid certain query-string hazards, yet proper URL encoding and length limits still need verification.
 
-## 8. Bảo vệ email và kênh gửi liên kết
+## 8. Protecting email and the link delivery channel
 
-Email là một phần của ranh giới tin cậy. Server có thể bảo vệ token tốt nhưng vẫn gửi đến sai địa chỉ, bị lộ qua dịch vụ email hoặc cho phép gửi hàng loạt.
+Email is part of the trust boundary. A server may protect tokens well yet still send to the wrong address, leak via the email provider, or allow mass sending.
 
-Các kiểm soát:
+Controls:
 
-- Gửi từ domain và địa chỉ được cấu hình, có SPF, DKIM và DMARC phù hợp để giảm giả mạo domain gửi.
-- Dùng template rõ ràng: tên dịch vụ, yêu cầu đăng nhập vừa được tạo, thời hạn, nút/link chính thức và cách báo cáo nếu không phải người yêu cầu.
-- Hiển thị domain đích dễ nhận biết; không dùng URL rút gọn hoặc redirect qua domain không liên quan.
-- Không đưa password, OTP, token phụ hoặc thông tin cá nhân không cần thiết vào email.
-- Có rate limit và quota cho mỗi email, account, IP, tenant và toàn hệ thống; ngăn attacker gửi hàng trăm link làm phiền nạn nhân.
-- Gửi thông báo khi có yêu cầu đăng nhập bất thường theo policy, nhưng tránh tiết lộ account tồn tại cho người yêu cầu chưa xác thực.
-- Xử lý bounce, email sai, email bị thay đổi và sự kiện deliverability; không coi “đã gửi thành công” là “người dùng đã nhận”.
-- Có cơ chế chống gửi lại liên tục và cooldown hợp lý, nhưng tránh để attacker khóa vĩnh viễn người dùng hợp lệ bằng cách spam request.
+- Send from a configured domain and address with proper SPF, DKIM, and DMARC to reduce sender spoofing.
+- Use clear templates: service name, notice that a sign-in request was just made, lifetime, official button/link, and how to report if the user did not request it.
+- Display a recognizable destination domain; avoid URL shorteners or redirects through unrelated domains.
+- Never include passwords, OTPs, secondary tokens, or unnecessary personal data in the email.
+- Enforce rate limits and quotas per email, account, IP, tenant, and globally; prevent attackers from sending hundreds of links to harass victims.
+- Notify on unusual sign-in requests per policy, while avoiding revealing account existence to unauthenticated requesters.
+- Handle bounces, invalid addresses, changed emails, and deliverability events; never treat "sent successfully" as "user received it."
+- Enforce resend throttling and reasonable cooldowns, while avoiding letting attackers permanently lock out valid users via request flooding.
 
-SPF/DKIM/DMARC giúp xác thực domain gửi theo các cơ chế email, nhưng không bảo vệ khi hộp thư thật bị chiếm, token bị forward hoặc người dùng bị lừa nhấn link giả. Chúng là lớp bảo vệ kênh gửi, không thay thế token security.
+SPF/DKIM/DMARC help authenticate the sending domain under email standards, but they do not protect against a compromised real mailbox, forwarded tokens, or users tricked into clicking spoofed links. They protect the delivery channel and do not replace token security.
 
-## 9. Phishing và giới hạn chống phishing của magic link
+## 9. Phishing and the phishing-resistance limits of magic links
 
-Magic link thường dễ dùng nhưng **không mặc định phishing-resistant**. Kẻ tấn công có thể:
+Magic links are convenient, **but not phishing-resistant by default**. An attacker can:
 
-1. Gửi email giả với nút đăng nhập trỏ đến website giả.
-2. Thuyết phục người dùng mở một link đăng nhập giả hoặc chuyển tiếp email thật.
-3. Thu token hoặc URL chứa token mà người dùng copy/paste.
-4. Sử dụng token trước khi hết hạn nếu nó chưa được consume.
+1. Send a spoofed email whose sign-in button points to a fake website.
+2. Persuade the user to open a spoofed sign-in link or forward the real email.
+3. Capture the token or token-bearing URL that the user copies and pastes.
+4. Use the token before expiration if it has not yet been consumed.
 
-Một link thật có domain đúng giúp người dùng nhận biết, nhưng không ngăn mọi kỹ thuật social engineering. Token là bearer credential; người có token có thể sử dụng trong phạm vi nó cho phép.
+A real link with a recognizable domain helps users spot fakes, but it cannot stop all social engineering. The token is a bearer credential; anyone holding it can redeem whatever scope it permits.
 
-| Rủi ro | Ví dụ | Kiểm soát |
+| Risk | Example | Control |
 | --- | --- | --- |
-| Email giả mạo | Email trông như từ dịch vụ thật | SPF/DKIM/DMARC, template rõ ràng, domain dễ nhận biết, cảnh báo. |
-| Link giả | Nút trỏ tới domain gần giống | Hiển thị domain chính thức, không dùng URL rút gọn, giáo dục người dùng. |
-| Token bị forward | Người dùng gửi email đăng nhập cho người khác | Cảnh báo không chia sẻ; token ngắn hạn, một lần; đánh giá thêm ràng buộc theo rủi ro. |
-| Mailbox takeover | Kẻ tấn công kiểm soát email | Bảo vệ account email, recovery mạnh, hỗ trợ passkey hoặc MFA trong ứng dụng. |
-| Token theft | URL bị lộ trong log/history/analytics | Redact log, no-referrer, HTTPS, không script bên thứ ba, consume một lần. |
-| AiTM | Proxy thu token và chuyển tiếp | Magic link không tự chống AiTM; ưu tiên WebAuthn/passkey cho yêu cầu phishing resistance. |
+| Spoofed email | Email crafted to look like the real service | SPF/DKIM/DMARC, clear template, recognizable domain, warnings. |
+| Fake link | Button points to a lookalike domain | Show official domain, avoid shorteners, educate users. |
+| Forwarded token | User forwards sign-in email to someone else | Warn against sharing; short-lived, single-use tokens; evaluate extra binding based on risk. |
+| Mailbox takeover | Attacker controls the email account | Protect email account, strong recovery, offer passkeys or in-app MFA. |
+| Token theft | URL leaked in logs/history/analytics | Redact logs, `no-referrer`, HTTPS, no third-party scripts, single-use consumption. |
+| AiTM | Proxy harvests and relays tokens | Magic links do not inherently stop AiTM; prefer WebAuthn/passkeys when phishing resistance is required. |
 
-Nếu nghiệp vụ đòi hỏi chống phishing mạnh, **passkey/WebAuthn** thường phù hợp hơn vì chữ ký được ràng buộc với RP ID/origin. Có thể giữ magic link làm phương án truy cập dự phòng cho nhóm rủi ro thấp, nhưng phải định nghĩa rõ phương thức dự phòng không được dùng để vượt chính sách bắt buộc cho tài khoản nhạy cảm.
+When business requirements demand strong phishing resistance, **passkey/WebAuthn** is generally more suitable because signatures are bound to the RP ID/origin. Magic links can remain as a backup access option for low-risk groups, provided policy explicitly prevents using backup methods to bypass mandatory controls on sensitive accounts.
 
-## 10. Cùng thiết bị và khác thiết bị
+## 10. Same-device and cross-device behavior
 
-Người dùng có thể mở email trên cùng thiết bị đang đăng nhập hoặc trên thiết bị khác.
+Users may open the email on the same device where they started sign-in, or on a different device.
 
-### Cùng thiết bị
+### Same device
 
-Browser nhận token, hiển thị trang xác nhận và hoàn tất trong cùng môi trường. Trải nghiệm thuận tiện, có thể kết hợp với giao dịch pending trong cookie ngắn hạn. Tuy nhiên cookie không phải bằng chứng độc lập nếu thiết bị đã bị chiếm.
+The browser receives the token, renders the confirmation page, and finishes in the same environment. This provides a smooth experience and can be paired with a pending transaction in a short-lived cookie. However, a cookie is not independent proof if the device is already compromised.
 
-### Khác thiết bị
+### Cross-device
 
-Người dùng yêu cầu link trên laptop nhưng mở email trên điện thoại. Nếu token là bearer, điện thoại có thể hoàn tất đăng nhập cho browser hoặc thiết bị đã yêu cầu, tùy thiết kế. Không nên giả định IP hoặc thiết bị mở link giống thiết bị khởi tạo.
+The user requests the link on a laptop and opens the email on a phone. If the token is a pure bearer token, the phone can complete sign-in for itself or for the requesting browser, depending on design. Never assume the IP or device opening the link matches the initiating device.
 
-Một số thiết kế ràng buộc yêu cầu đăng nhập với browser ban đầu bằng cookie giao dịch hoặc mã phụ hiển thị trên màn hình. Cách này có thể giảm nguy cơ token bị forward, nhưng làm mất trải nghiệm cross-device và không phải lúc nào cũng phù hợp. Nếu sử dụng, phải mô tả rõ cho người dùng và có phương án dự phòng an toàn.
+Some designs bind the sign-in request to the original browser using a transaction cookie or a secondary code displayed on screen. This reduces forwarded-token risk, but breaks seamless cross-device sign-in and is not always appropriate. If used, explain it clearly to users and provide a safe fallback.
 
-**Không nên ràng buộc token bằng IP đơn thuần**: mạng di động, VPN và NAT khiến IP có thể thay đổi hợp lệ; IP không phải bằng chứng sở hữu account.
+**Do not bind tokens solely by IP address:** mobile networks, VPNs, and NAT cause legitimate IP changes; an IP address is not proof of account ownership.
 
-### Lựa chọn theo rủi ro
+### Risk-based selection
 
-- Ứng dụng nội dung ít nhạy cảm: có thể chấp nhận cross-device với token ngắn hạn, một lần, kiểm soát email và session.
-- Ứng dụng chứa dữ liệu cá nhân: cân nhắc xác thực bổ sung khi thiết bị/ngữ cảnh mới hoặc hành động nhạy cảm.
-- Quản trị viên hoặc tác vụ tài chính: không dựa vào magic link đơn lẻ nếu policy đòi hỏi phương thức chống phishing; yêu cầu passkey, security key hoặc quy trình xác thực mạnh hơn.
+- Low-sensitivity content apps: cross-device flows with short-lived, single-use tokens, email protections, and session controls can be acceptable.
+- Apps holding personal data: consider extra verification on new devices/contexts or before sensitive actions.
+- Administrators or financial operations: do not rely on a standalone magic link if policy mandates phishing resistance; require passkeys, security keys, or stronger authentication.
 
-## 11. Enumeration, rate limiting và chống lạm dụng
+## 11. Enumeration, rate limiting, and anti-abuse
 
-Khi người dùng nhập email, phản hồi khác nhau theo việc account có tồn tại có thể giúp attacker dò danh sách người dùng.
+When users enter an email address, differing responses based on whether an account exists let attackers enumerate users.
 
-**Không nên trả:**
+**Do not return:**
 
-- “Email này chưa có tài khoản” khi không tồn tại.
-- “Đã gửi link” khi tồn tại.
-- “Tài khoản bị khóa” trước khi người yêu cầu xác thực.
+- "No account exists for this email" when absent.
+- "Link sent" when present.
+- "Account is locked" before the requester has authenticated.
 
-Có thể dùng thông điệp chung như:
+Use a generic message such as:
 
-> Nếu địa chỉ này đủ điều kiện đăng nhập, hướng dẫn sẽ được gửi tới hộp thư.
+> If this address is eligible to sign in, instructions will be sent to the inbox.
 
-Thông điệp chung cần đi cùng xử lý thời gian phản hồi hợp lý, rate limit và giám sát; nó không phải biện pháp duy nhất.
+Generic messaging must be paired with balanced response timing, rate limits, and monitoring; it is not a standalone defense.
 
-### Các chiều rate limit
+### Rate-limiting dimensions
 
-| Phạm vi | Mục đích |
+| Scope | Purpose |
 | --- | --- |
-| Email đã chuẩn hóa | Ngăn spam một người nhận và enumeration qua gửi thư. |
-| Account ID | Giới hạn tạo nhiều token cho cùng tài khoản. |
-| IP/ASN hoặc nguồn mạng | Giảm tự động hóa từ một nguồn, có cân nhắc NAT/VPN. |
-| Device/session/request | Hạn chế lặp yêu cầu từ một client. |
-| Tenant | Ngăn một tenant tiêu thụ hết quota gửi email chung. |
-| Toàn hệ thống | Bảo vệ nhà cung cấp email, chi phí và khả năng gửi thư. |
+| Normalized email | Prevent spamming one recipient and email-based enumeration. |
+| Account ID | Limit issuing many tokens for the same account. |
+| IP/ASN or network source | Reduce automation from a single source, accounting for NAT/VPN. |
+| Device/session/request | Throttle repeated requests from a single client. |
+| Tenant | Prevent one tenant from exhausting shared email quotas. |
+| Global system | Protect email provider reputation, cost, and deliverability. |
 
-Cần giới hạn cả **yêu cầu gửi link**, **gửi lại email**, **hoàn tất token sai** và **đổi trạng thái account**. Đặt quota quá chặt có thể bị lợi dụng để khóa người dùng; nên có progressive throttling, cooldown và hỗ trợ hợp lệ.
+Rate-limit **link requests**, **email resends**, **invalid token completions**, and **account status switches**. Overly strict quotas can be abused to lock users out; use progressive throttling, cooldowns, and legitimate support paths.
 
-## 12. Account binding, email change và liên kết danh tính
+## 12. Account binding, email changes, and identity linking
 
-Magic link phải được gắn với một account đã được server xác định. Không nhận account ID từ client sau khi token được tạo rồi dùng nó làm chủ thể đăng nhập.
+A magic link must bind to a server-determined account. Never accept an account ID from the client after token creation and treat it as the sign-in principal.
 
-### Địa chỉ email thay đổi
+### Changing email addresses
 
-Giả sử token được tạo cho `mai@old.example`, sau đó account đổi email sang `mai@new.example`. Token cũ không nên đăng nhập một cách vô điều kiện. Có thể lưu email version hoặc identifier snapshot để vô hiệu hóa token đang chờ khi địa chỉ thay đổi. Nếu token gắn với account ID và policy cho phép tiếp tục, phải quyết định rõ và audit; không để một email cũ vừa được chuyển cho người khác trở thành đường vào account.
+Suppose a token is created for `mai@old.example`, and then the account changes its email to `mai@new.example`. The old token must not sign in unconditionally. Store an email version or identifier snapshot to invalidate pending tokens whenever the address changes. If a token is bound to an account ID and policy permits continuing, make that decision explicit and audit it; never let an old reassigned email become an entry path into the account.
 
-### Email trùng ở nhiều tenant
+### Duplicate emails across multiple tenants
 
-Trong ứng dụng multi-tenant, cùng email có thể thuộc hai tenant hoặc hai account theo policy. Khi tạo magic link cần biết tenant context nếu flow yêu cầu tenant cụ thể. Token có thể gắn với tenant ID và phải kiểm tra membership còn hiệu lực khi hoàn tất. Không chọn tenant bằng một query parameter chưa xác minh rồi cấp phiên có quyền trong tenant đó.
+In multi-tenant applications, the same email may belong to two tenants or two accounts per policy. Creating a magic link requires knowing the tenant context if the flow is tenant-scoped. Tokens can bind to a tenant ID and must re-verify active membership at completion. Never pick a tenant from an unverified query parameter and grant a privileged session in that tenant.
 
-### Tự động liên kết account là nguy hiểm
+### Automatic account linking is dangerous
 
-Một người đăng nhập bằng magic link tới email trùng với một account đã có thể chưa đủ để tự động gộp danh tính ngoài, đặc biệt khi account được tạo qua SSO hoặc có dữ liệu nhạy cảm. Dùng internal account ID ổn định; nếu thêm IdP hoặc credential mới, yêu cầu phiên account hiện tại và xác thực danh tính mới theo policy. Với OIDC, mapping nên dựa trên cặp issuer + subject đã xác minh, không chỉ email.
+Signing in via magic link to an email matching an existing account is rarely sufficient to automatically merge external identities, especially when an account was created via SSO or holds sensitive data. Use a stable internal account ID; adding a new IdP or credential should require an active session on the existing account plus authentication of the new identity per policy. For OIDC, mapping should rely on a verified `issuer + subject` pair, not email alone.
 
-## 13. Tạo session sau khi magic link thành công
+## 13. Creating a session after magic link success
 
-Magic link chỉ hoàn tất **một sự kiện xác thực**. Ứng dụng cần tạo session riêng với chính sách bảo vệ phù hợp.
+A magic link only completes **a single authentication event**. The application must create a dedicated session with proper protections.
 
-Các bước nên có:
+Recommended steps:
 
-1. Kiểm tra account active, không bị khóa hoặc bị suspend.
-2. Kiểm tra tenant và membership nếu luồng có tenant scope.
-3. Xác định authentication context: phương thức magic link, thời điểm xác thực, purpose và mức bảo đảm theo policy.
-4. Tiêu thụ token một cách nguyên tử.
-5. Tạo session ID mới, ngẫu nhiên và khó đoán; không tái sử dụng session ID do client chọn trước đăng nhập.
-6. Gắn session với account ID, tenant context (nếu có), thời điểm xác thực và trạng thái thu hồi.
-7. Thiết lập cookie Secure, HttpOnly và SameSite phù hợp; bảo vệ CSRF cho thao tác thay đổi trạng thái.
-8. Chuyển hướng tới route nội bộ được allowlist.
-9. Ghi audit không chứa token hoặc cookie bí mật.
+1. Verify the account is active, not locked or suspended.
+2. Verify the tenant and membership if the flow is tenant-scoped.
+3. Establish the authentication context: magic link method, authentication timestamp, purpose, and policy assurance level.
+4. Atomically consume the token.
+5. Generate a fresh, random, unpredictable session ID; never reuse a pre-login client-chosen session ID.
+6. Bind the session to the account ID, tenant context (if any), authentication timestamp, and revocation state.
+7. Set `Secure`, `HttpOnly`, and appropriate `SameSite` cookies; enforce CSRF protection for state-changing operations.
+8. Redirect to an allowlisted internal route.
+9. Record an audit entry containing no tokens or secret cookies.
 
-Nếu dùng access token, API phải xác minh chữ ký/introspection, issuer, audience, expiry, scope và trạng thái cần thiết. Token mới được phát hành không tự chứng minh người dùng đã thực hiện thêm yếu tố xác thực.
+If issuing access tokens, APIs must verify signature/introspection, issuer, audience, expiry, scope, and required state. Newly issued tokens do not by themselves prove the user completed an additional authentication factor.
 
-### Không giữ phiên cũ qua ranh giới xác thực
+### Do not preserve pre-auth sessions across login boundaries
 
-Sau khi magic link thành công, cần rotate session ID để chống session fixation. Nếu người dùng đã có phiên chưa xác thực hoặc pending MFA, server không nên nâng quyền một session ID có thể đã bị attacker biết. Có thể tạo session mới rồi thu hồi session tạm.
+After magic link success, rotate the session ID to prevent session fixation. If the user had an unauthenticated or MFA-pending session, the server must never promote a session ID that an attacker may already know. Create a fresh session and revoke the temporary one.
 
-### Magic link có thể không đủ cho step-up
+### Magic links may be insufficient for step-up
 
-Nếu user đã đăng nhập rồi muốn đổi mật khẩu, gỡ MFA hoặc cấp quyền quản trị, việc gửi magic link tới email không nhất thiết đáp ứng yêu cầu step-up. Chính sách có thể yêu cầu passkey hoặc authenticator đã đăng ký; không dùng cùng email làm con đường mặc định để bỏ qua một yếu tố mạnh hơn.
+If a signed-in user wants to change a password, remove MFA, or grant admin roles, sending a magic link to email does not necessarily meet step-up requirements. Policy may require a registered passkey or authenticator; never use the same email as a default bypass around a stronger factor.
 
-## 14. Tích hợp MFA và passwordless
+## 14. Integrating MFA and passwordless
 
-Magic link có thể là một trong nhiều phương thức đăng nhập của sản phẩm. Cần xác định rõ cách nó kết hợp với các phương thức khác.
+Magic links may be one of several sign-in methods in a product. Define clearly how they interact with other methods.
 
-| Thiết kế | Ý nghĩa | Điều cần chú ý |
+| Design | Meaning | Watch-outs |
 | --- | --- | --- |
-| Magic link là phương thức đăng nhập duy nhất | Người dùng đăng nhập bằng quyền truy cập email | Hộp thư là điểm lỗi trọng yếu; bảo vệ email/recovery và token. |
-| Magic link thay mật khẩu, passkey là phương thức mạnh hơn | Người dùng có lựa chọn tiện lợi hoặc phishing-resistant | Policy phải ngăn fallback yếu cho tác vụ bắt buộc chống phishing. |
-| Magic link + yếu tố thứ hai | Email link hoàn thành bước đầu, authenticator khác xác minh bước sau | Hai yếu tố phải thực sự độc lập theo mô hình và giao dịch. |
-| Magic link chỉ xác minh email | Xác nhận địa chỉ, chưa cấp session | Không tự biến email verification thành login hoặc recovery. |
-| Magic link phục hồi tài khoản | Cho phép bắt đầu recovery | Phải có assurance policy riêng; không tự coi recovery là login bình thường. |
+| Magic link as sole login method | Users sign in using email access | The mailbox is a critical failure point; protect email/recovery and tokens. |
+| Magic link replacing passwords, passkey as stronger option | Users get convenience or phishing resistance | Policy must block weak fallbacks on operations requiring phishing resistance. |
+| Magic link + second factor | Email link finishes step one; another authenticator verifies step two | Both factors must be genuinely independent in model and transaction. |
+| Magic link for email verification only | Confirms address without issuing a session | Never let email verification turn into login or recovery. |
+| Magic link for account recovery | Initiates recovery | Requires its own assurance policy; never treat recovery as ordinary login. |
 
-Không gọi email magic link cộng email OTP gửi cùng một hộp thư là hai yếu tố độc lập. Cả hai dựa trên cùng quyền kiểm soát mailbox và có thể bị chiếm cùng lúc.
+Never call an email magic link plus an email OTP sent to the same mailbox two independent factors. Both rely on control of the same mailbox and can be compromised together.
 
-**Passwordless không đồng nghĩa phishing-resistant.** Passkey/WebAuthn cung cấp ràng buộc theo RP ID/origin; magic link là bearer URL và có thể bị chuyển tiếp. Chọn phương thức theo threat model, không theo tên gọi marketing.
+**Passwordless does not mean phishing-resistant.** Passkey/WebAuthn provides RP ID/origin binding; a magic link is a bearer URL that can be relayed. Select methods based on your threat model, not marketing labels.
 
-## 15. Redirect, URL và các lỗi triển khai thường gặp
+## 15. Redirects, URLs, and common implementation bugs
 
-Magic link thường kết thúc bằng redirect. Tham số đích không được trở thành open redirect.
+Magic links often end with a redirect. The destination parameter must never become an open redirect.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~text
 https://app.example/auth/magic?token=...&next=https://attacker.example
 ~~~
 
-Nếu server chấp nhận `next` tùy ý, attacker có thể dùng domain thật để tạo link đáng tin rồi chuyển người dùng tới domain giả sau khi xác thực. Hãy dùng route key nội bộ hoặc allowlist origin/path; từ chối scheme lạ, protocol-relative URL, hostname không thuộc danh sách và các dạng encoding gây bypass.
+If the server accepts arbitrary `next` values, an attacker can leverage the real domain to craft a trusted-looking link that bounces users to a fake domain after authentication. Use an internal route key or an allowlist of origins/paths; reject unexpected schemes, protocol-relative URLs, unlisted hostnames, and encoding bypasses.
 
-Các lỗi khác:
+Other common bugs:
 
-| Lỗi | Hậu quả | Cách sửa |
+| Bug | Consequence | Fix |
 | --- | --- | --- |
-| Token đoán được | Brute force đăng nhập | CSPRNG, entropy cao, rate limit. |
-| Token lưu bản rõ | Database/log bị lộ kéo theo khả năng đăng nhập | Lưu digest/HMAC, redaction. |
-| Token dùng nhiều lần | Replay | Atomic one-time consumption. |
-| GET tự consume | Scanner/prefetch làm hỏng link | GET chỉ hiển thị, POST xác nhận. |
-| Token không có purpose | Token xác minh email dùng để login/reset | Purpose binding server-side. |
-| Token không gắn account | Dùng token với account do client chọn | Account binding ở record server. |
-| Host header quyết định link | Host poisoning, email link trỏ domain attacker | Dùng origin cấu hình cố định. |
-| Redirect tùy ý | Open redirect/phishing | Allowlist route nội bộ. |
-| URL bị log hoặc gửi qua Referer | Rò bearer token | Redact, no-referrer, không third-party script. |
-| Không giới hạn gửi link | Email bombing, chi phí và từ chối dịch vụ | Quota/rate limit/cooldown. |
-| Phản hồi khác nhau theo account tồn tại | Enumeration | Response chung và giám sát. |
-| Không rotate session sau login | Session fixation | Cấp session ID mới và thu hồi session tạm. |
+| Predictable tokens | Brute-force sign-in | CSPRNG, high entropy, rate limits. |
+| Plaintext tokens stored | Database/log leak grants login access | Store digest/HMAC, redact logs. |
+| Reusable tokens | Replay | Atomic single-use consumption. |
+| GET auto-consumes | Scanners/prefetch burn links | GET only renders; POST confirms. |
+| No token purpose | Email verification token used for login/reset | Server-side purpose binding. |
+| Token not account-bound | Token redeemed for a client-chosen account | Account binding in server record. |
+| `Host` header decides link | Host poisoning sends email links to attacker domain | Use a fixed configured origin. |
+| Arbitrary redirects | Open redirect/phishing | Allowlist internal routes. |
+| URL logged or leaked via `Referer` | Bearer token exposure | Redact, `no-referrer`, no third-party scripts. |
+| No send rate limit | Email bombing, cost, and DoS | Quotas/rate limits/cooldowns. |
+| Different responses per account existence | Enumeration | Generic responses and monitoring. |
+| No session rotation post-login | Session fixation | Issue new session ID and revoke temporary session. |
 
-## 16. Vòng đời token và trạng thái giao dịch
+## 16. Token lifecycle and transaction states
 
-Một mô hình trạng thái đơn giản:
+A simple state model:
 
 ~~~text
 CREATED
@@ -459,24 +459,24 @@ CONSUMED
 COMPLETED
 ~~~
 
-Nếu token đã consume nhưng việc tạo session thất bại do lỗi hạ tầng, người dùng có thể phải yêu cầu link mới. Điều này có thể gây bất tiện nhưng tránh việc token đã dùng lại. Nếu muốn retry an toàn, thiết kế idempotency phải gắn với đúng giao dịch và không cho phép một token tạo nhiều session ngoài ý muốn.
+If a token is consumed but session creation fails due to an infrastructure error, the user may have to request a new link. This introduces minor friction, yet prevents reusing consumed tokens. If safe retries are desired, idempotency must bind strictly to that transaction without allowing one token to mint multiple unintended sessions.
 
-Không để trạng thái `PENDING` tồn tại vô hạn. Cần job dọn bản ghi hết hạn theo policy, nhưng vẫn giữ audit tối thiểu phù hợp. Không log raw token trong quá trình dọn hoặc điều tra.
+Do not let `PENDING` records accumulate forever. Run cleanup jobs for expired records per policy while retaining appropriate minimal audit records. Never log raw tokens during cleanup or investigation.
 
-### Hủy token khi có sự kiện bảo mật
+### Revoking tokens on security events
 
-Có thể thu hồi token pending khi:
+Pending tokens can be revoked when:
 
-- Người dùng yêu cầu link mới theo policy.
-- Email liên hệ thay đổi.
-- Account bị khóa, suspend hoặc đóng.
-- Tenant bị suspend hoặc membership bị thu hồi nếu link gắn tenant.
-- Phát hiện yêu cầu đăng nhập đáng ngờ hoặc user báo không phải mình.
-- Chính sách bảo mật thay đổi làm token cũ không còn đủ điều kiện.
+- The user requests a newer link per policy.
+- The contact email changes.
+- The account is locked, suspended, or closed.
+- The tenant is suspended or membership is revoked for tenant-scoped links.
+- Suspicious login requests are detected or the user reports "not me."
+- Security policy changes make older tokens ineligible.
 
-## 17. Ví dụ thiết kế endpoint và giả mã
+## 17. Endpoint design example and pseudocode
 
-Ví dụ API khái niệm:
+Conceptual API example:
 
 ~~~http
 POST /auth/magic/request
@@ -485,14 +485,14 @@ Content-Type: application/json
 {"email":"mai@example.org"}
 ~~~
 
-Server trả phản hồi chung, ví dụ:
+The server returns a generic response, e.g.:
 
 ~~~http
 202 Accepted
-{"message":"Nếu địa chỉ đủ điều kiện, hướng dẫn đăng nhập sẽ được gửi."}
+{"message":"If this address is eligible, sign-in instructions will be sent."}
 ~~~
 
-Khi người dùng mở link, trang xác nhận gửi:
+When the user opens the link, the confirmation page sends:
 
 ~~~http
 POST /auth/magic/complete
@@ -501,14 +501,14 @@ Content-Type: application/json
 {"token":"<opaque-token>"}
 ~~~
 
-Giả mã Java:
+Java pseudocode:
 
 ~~~java
 MagicResult completeMagicLink(String rawToken, RequestContext request) {
     String digest = tokenHasher.sha256(rawToken);
 
-    // Atomic consume: trả về record chỉ khi đúng purpose,
-    // chưa hết hạn, chưa dùng và chưa bị revoke.
+    // Atomic consume: returns record only when purpose matches,
+    // unexpired, unused, and unrevoked.
     MagicTokenRecord record =
         tokenRepository.consumeOnce(digest, "MAGIC_LINK_SIGN_IN", clock.now())
             .orElseThrow(GenericInvalidLinkException::new);
@@ -529,89 +529,89 @@ MagicResult completeMagicLink(String rawToken, RequestContext request) {
         .purpose("MAGIC_LINK_SIGN_IN")
         .build();
 
-    // Tạo session ID mới; không nâng session chưa xác thực.
+    // Create a fresh session ID; never promote an unauthenticated session.
     Session session = sessionService.createFreshSession(auth);
 
     return new MagicResult(session, redirectPolicy.resolve(record.redirectKey()));
 }
 ~~~
 
-Đây là giả mã minh họa, chưa phải code production. Thứ tự transaction giữa consume token, kiểm tra trạng thái account và tạo session cần được thiết kế cẩn thận: nếu token bị consume nhưng account đã bị khóa thì không được cấp session; nếu session creation thất bại thì phải có chính sách retry an toàn. Có thể dùng transaction/outbox/idempotency theo kiến trúc, nhưng không được làm mất tính một lần của token.
+This is illustrative pseudocode, not production code. Transaction ordering between consuming the token, checking account status, and creating the session must be designed carefully: if a token is consumed while the account is locked, no session may be granted; if session creation fails, a safe retry policy must exist. Transactions, outbox patterns, or idempotency may be used depending on architecture, without breaking single-use guarantees.
 
-Một cách tiếp cận khác là khóa/đọc record trong transaction, xác minh account và membership, sau đó consume và tạo session trong một transaction hoặc workflow có trạng thái rõ ràng. Không để hai request song song cùng hoàn tất.
+Another approach is locking/reading the record inside a transaction, verifying the account and membership, and then consuming and creating the session within one transaction or explicit state workflow. Never let two concurrent requests both complete.
 
-## 18. Quan sát và kiểm thử bảo mật
+## 18. Observability and security testing
 
-Magic link cần được kiểm thử cả luồng bình thường và các trường hợp scanner, replay, enumeration, redirect và lạm dụng.
+Magic links must be tested across normal flows as well as scanners, replay, enumeration, redirects, and abuse.
 
-| Ca thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Email hợp lệ, account active, token mới | Có thể hoàn tất sau xác nhận chủ động. |
-| Email không tồn tại | Phản hồi công khai không tiết lộ account tồn tại. |
-| Token sai hoặc bị sửa một ký tự | Từ chối chung; không tạo session. |
-| Token hết hạn | Từ chối và yêu cầu link mới. |
-| Token đã consume | Từ chối; không tạo session thứ hai. |
-| Hai POST cùng token đồng thời | Chỉ một request tiêu thụ thành công. |
-| GET từ email scanner | Không consume token, không tạo session, không đổi trạng thái. |
-| Người dùng chủ động POST xác nhận | Consume token một lần và tạo session mới nếu policy cho phép. |
-| Token purpose là EMAIL_VERIFICATION gửi tới endpoint login | Từ chối. |
-| Account bị khóa sau khi link được gửi | Không tạo session. |
-| Email đổi sau khi link được gửi | Token cũ bị vô hiệu theo policy/version. |
-| Tenant bị suspend hoặc membership bị thu hồi | Không cấp tenant-scoped session. |
-| Client sửa accountId hoặc tenantId trong POST | Không thay đổi account/tenant gắn với token. |
-| next redirect trỏ domain ngoài | Từ chối hoặc dùng route mặc định. |
-| Host header giả | Email link vẫn dùng origin cấu hình tin cậy. |
-| URL chứa token xuất hiện trong access log | Kiểm thử logging xác nhận token được redacted. |
-| Trang xác nhận tải analytics bên thứ ba | CSP/no-referrer và kiểm tra network đảm bảo không rò URL/token. |
-| Gửi link liên tục | Rate limit/cooldown hoạt động, không gây email bombing. |
-| Token bị dùng từ thiết bị khác | Xử lý theo policy cross-device; không suy IP là danh tính. |
-| Session cũ được tạo trước login | Session ID được rotate hoặc session cũ bị thu hồi. |
-| Người dùng yêu cầu link mới | Token cũ bị revoke hoặc xử lý theo quy tắc số token đang hoạt động. |
+| Valid email, active account, fresh token | Completes after intentional confirmation. |
+| Non-existent email | Public response does not reveal account existence. |
+| Invalid or single-character modified token | Generic rejection; no session created. |
+| Expired token | Rejected; prompt for a new link. |
+| Already consumed token | Rejected; no second session created. |
+| Two concurrent POSTs with same token | Only one request consumes successfully. |
+| GET from email scanner | Does not consume token, create session, or alter state. |
+| User actively POSTs confirmation | Atomically consumes token once and creates fresh session if policy permits. |
+| `EMAIL_VERIFICATION` token sent to login endpoint | Rejected. |
+| Account locked after link was sent | No session created. |
+| Email changed after link was sent | Old token invalidated per policy/version. |
+| Tenant suspended or membership revoked | Do not issue tenant-scoped session. |
+| Client modifies `accountId` or `tenantId` in POST | Does not alter account/tenant bound to the token. |
+| `next` redirect pointing to external domain | Rejected or defaults to safe route. |
+| Spoofed `Host` header | Email link still uses trusted configured origin. |
+| URL with token appears in access logs | Logging tests confirm token is redacted. |
+| Confirmation page loads third-party analytics | CSP/`no-referrer` and network checks verify no URL/token leaks. |
+| Repeated link requests | Rate limits/cooldowns engage; prevents email bombing. |
+| Token used from another device | Handled per cross-device policy; IP is not treated as identity. |
+| Pre-login session existed | Session ID rotated or old session revoked. |
+| User requests new link | Old token revoked or handled per active-token limit rules. |
 
-### Log và chỉ số vận hành
+### Operational logs and metrics
 
-Có thể ghi: request ID, account ID nội bộ sau khi xác định được, tenant ID đã xác minh, thời điểm yêu cầu, trạng thái gửi, reason code chung, kết quả consume, loại client và kết quả session creation. Tránh ghi email đầy đủ nếu không cần; có thể dùng giá trị đã mask hoặc định danh phục vụ điều tra theo policy.
+Log fields can include: request ID, internal account ID once resolved, verified tenant ID, request timestamp, delivery status, generic reason codes, consume outcome, client type, and session creation outcome. Avoid logging full email addresses unnecessarily; use masked values or investigation IDs per policy.
 
-Không log raw token, URL có token, cookie, session ID bí mật, nội dung email đầy đủ hoặc recovery secret. Các chỉ số hữu ích gồm tỷ lệ yêu cầu/hoàn tất, token hết hạn, token bị replay, scanner GET, resend, bounce, rate-limit, session creation failure và báo cáo phishing. Theo dõi false positive và thời gian người dùng hoàn tất để cân bằng bảo mật với khả năng sử dụng.
+Never log raw tokens, token-bearing URLs, cookies, secret session IDs, full email bodies, or recovery secrets. Useful metrics include request/completion rates, expired tokens, replayed tokens, scanner GET hits, resends, bounces, rate-limit hits, session creation failures, and phishing reports. Track false positives and completion times to balance security with usability.
 
-## 19. Bài tập tình huống
+## 19. Scenario exercise
 
-Một nền tảng đào tạo cho phép đăng nhập bằng magic link. Người học nhập email trên laptop, email được gửi đến hộp thư công ty. Gateway bảo mật của công ty tự động mở mọi URL để kiểm tra trước khi giao email. Hệ thống hiện tại tiêu thụ token ngay khi nhận GET. Một số người dùng báo link đã hết hiệu lực trước khi họ nhấn vào.
+A training platform supports magic link sign-in. Learners enter their email on a laptop, and the email goes to a corporate mailbox. The company's security gateway automatically opens every URL to scan it before delivering the email. The current system consumes tokens immediately upon GET. Some users report that links expire before they ever click them.
 
-Một ngày khác, kẻ tấn công gửi email giả với nút “Đăng nhập lại”, dụ người dùng copy link magic thật vào một cuộc trò chuyện. Kẻ tấn công sử dụng token trước người dùng. Một số link còn chứa tham số `next` do client cung cấp và redirect tới bất kỳ domain nào.
+Another day, an attacker sends a spoofed email with a "Sign in again" button, tricking a user into pasting a real magic link into a chat. The attacker redeems the token before the user does. Some links also include a client-supplied `next` parameter that redirects to any domain.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Giải thích vì sao email scanner làm token bị consume trước người dùng.
-2. Đề xuất flow GET/POST để tránh prefetch phổ biến.
-3. Chỉ ra vì sao one-time token không ngăn được attacker sử dụng trước người dùng.
-4. Thiết kế token record có account, purpose, expiry, consumed/revoked và tenant binding nếu cần.
-5. Đề xuất cách xử lý redirect và logging để không làm lộ token.
-6. Quyết định khi nào magic link không đủ và cần passkey hoặc step-up.
+1. Explain why the email scanner consumes tokens before the user does.
+2. Propose a GET/POST flow to avoid common prefetch issues.
+3. Point out why a one-time token does not stop an attacker from redeeming it before the user.
+4. Design a token record including account, purpose, expiry, consumed/revoked state, and tenant binding where needed.
+5. Propose redirect and logging protections so tokens do not leak.
+6. Decide when magic links are insufficient and passkeys or step-up are required.
 
-**Hướng phân tích:** GET chỉ hiển thị trang xác nhận, POST có chủ đích mới consume token. Token phải ngẫu nhiên, ngắn hạn, digest trong database, gắn account/purpose và consume nguyên tử. One-time chỉ ngăn dùng lại sau lần thành công đầu tiên; nó không ngăn kẻ đánh cắp dùng token trước chủ tài khoản. Không chấp nhận redirect tùy ý; dùng route key/allowlist. Redact URL ở proxy/log, đặt no-referrer và loại script bên thứ ba. Với tài khoản nhạy cảm hoặc yêu cầu chống phishing, ưu tiên passkey/WebAuthn và dùng magic link chỉ trong phạm vi policy cho phép.
+**Analysis guide:** GET should only display a confirmation page; only an intentional POST consumes the token. Tokens must be random, short-lived, stored as digests in the database, bound to account/purpose, and consumed atomically. Single-use only prevents reuse after the first success; it does not stop a thief from using a stolen token ahead of the owner. Reject arbitrary redirects; use route keys/allowlists. Redact URLs in proxies/logs, set `no-referrer`, and strip third-party scripts. For sensitive accounts or phishing-resistance requirements, prefer passkey/WebAuthn and restrict magic links to policy-approved scopes.
 
-## 20. Checklist review
+## 20. Review checklist
 
-- [ ] Magic link được mô tả đúng là bằng chứng kiểm soát kênh email tại thời điểm sử dụng, không phải danh tính pháp lý.
-- [ ] Token được tạo bằng CSPRNG, có entropy cao, thời hạn và purpose rõ ràng.
-- [ ] Database chỉ lưu digest/HMAC phù hợp, không lưu token thô.
-- [ ] Token gắn với account ID và tenant/purpose nếu cần; không tin account ID do client gửi.
-- [ ] Token chỉ dùng một lần, consume nguyên tử và có kiểm soát replay.
-- [ ] GET không tự consume hoặc tạo session; có bước xác nhận chủ động.
-- [ ] Trang chứa token dùng HTTPS, no-referrer, CSP và không gửi URL đến analytics bên thứ ba.
-- [ ] Reverse proxy, CDN, application log và tracing redacts token/URL.
-- [ ] Origin email dùng cấu hình cố định; không dựa Host header không tin cậy.
-- [ ] Redirect được giới hạn vào route/origin đã cho phép.
-- [ ] Phản hồi request link không làm lộ account enumeration.
-- [ ] Rate limit và quota bảo vệ email, account, IP, tenant và toàn hệ thống.
-- [ ] Account, email version, tenant và membership được kiểm tra lại trước khi cấp phiên.
-- [ ] Session ID được tạo mới sau xác thực; cookie/token được bảo vệ và có khả năng thu hồi.
-- [ ] Recovery và step-up không dùng magic link yếu để bỏ qua yêu cầu bảo đảm mạnh hơn.
-- [ ] Có kiểm thử scanner GET, replay đồng thời, redirect, log redaction và token purpose.
+- [ ] Magic link is accurately described as proof of email channel control at time of use, not legal identity.
+- [ ] Tokens are generated via CSPRNG with high entropy, explicit lifetime, and clear purpose.
+- [ ] Database stores only appropriate digests/HMACs, never raw tokens.
+- [ ] Tokens bind to account ID and tenant/purpose as needed; never trust client-submitted account IDs.
+- [ ] Tokens are single-use, atomically consumed, and protected against replay.
+- [ ] GET never consumes tokens or creates sessions; requires an active confirmation step.
+- [ ] Token pages use HTTPS, `no-referrer`, CSP, and send no URLs to third-party analytics.
+- [ ] Reverse proxies, CDNs, app logs, and tracing redact tokens/URLs.
+- [ ] Email origin uses a fixed configuration; never relies on untrusted `Host` headers.
+- [ ] Redirects are restricted to allowlisted routes/origins.
+- [ ] Link-request responses do not leak account enumeration.
+- [ ] Rate limits and quotas protect emails, accounts, IPs, tenants, and the overall system.
+- [ ] Account, email version, tenant, and membership are re-verified before issuing a session.
+- [ ] Session ID is regenerated post-authentication; cookies/tokens are protected and revocable.
+- [ ] Recovery and step-up do not use weak magic links to bypass stronger assurance requirements.
+- [ ] Tests cover scanner GETs, concurrent replay, redirects, log redaction, and token purpose.
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-**Magic link là một cách passwordless tiện lợi dựa trên token bearer gửi qua một kênh như email.** Thiết kế an toàn cần token ngẫu nhiên, ngắn hạn, gắn account và purpose, lưu digest, xác nhận có chủ đích, consume nguyên tử, chống enumeration, bảo vệ URL và tạo session mới. Hệ thống phải xem hộp thư là một ranh giới tin cậy có thể bị chiếm, và không nhầm magic link với MFA hay xác thực chống phishing.
+**A magic link is a convenient passwordless method built on a bearer token delivered over a channel such as email.** Secure design requires random, short-lived, account- and purpose-bound tokens stored as digests, intentional confirmation, atomic consumption, anti-enumeration, URL protection, and fresh session issuance. Systems must treat the mailbox as a potentially compromisable trust boundary, and never mistake a magic link for MFA or phishing-resistant authentication.
 
-Khi review một luồng, hãy hỏi: **Token chứng minh quyền kiểm soát điều gì? Nó được gắn với account và mục đích nào? Scanner có thể dùng nó trước người dùng không? Kẻ khác có thể đánh cắp hoặc phát lại token không? URL có rò qua log/redirect không? Phiên được cấp có đủ bảo đảm cho hành động tiếp theo không?**
+When reviewing a flow, ask: **What control does the token prove? Which account and purpose is it bound to? Can a scanner burn it before the user? Can someone steal or replay the token? Does the URL leak via logs or redirects? Does the resulting session carry enough assurance for subsequent actions?**

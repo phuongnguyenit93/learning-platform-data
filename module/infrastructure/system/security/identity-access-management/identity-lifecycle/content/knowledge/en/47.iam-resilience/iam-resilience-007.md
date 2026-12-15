@@ -1,246 +1,246 @@
-# Backup IAM: Sao lưu và khôi phục dữ liệu danh tính an toàn
+# IAM Backup: Backing Up and Safely Recovering Identity Data
 
-## 1. Vì sao IAM cần một chiến lược backup riêng?
+## 1. Why Does IAM Need Its Own Backup Strategy?
 
-**Identity and Access Management (IAM)** lưu và điều phối những trạng thái quyết định **ai là ai**, **được xác thực bằng cách nào**, **có quyền gì** và **khi nào quyền phải bị thu hồi**. Trong quản lý vòng đời **Joiner – Mover – Leaver (JML)**, dữ liệu này trải qua xác minh danh tính, tạo tài khoản, cấp quyền, thay đổi vai trò, rà soát định kỳ và offboarding.
+**Identity and Access Management (IAM)** stores and orchestrates states that determine **who someone is**, **how they authenticate**, **what permissions they hold**, and **when permissions must be revoked**. In **Joiner – Mover – Leaver (JML)** lifecycle management, this data moves through identity proofing, account creation, permission grants, role transitions, periodic reviews, and offboarding.
 
-Khi mất dữ liệu IAM, hậu quả có thể đồng thời xảy ra ở hai chiều:
+When IAM data is lost, consequences can strike in two directions simultaneously:
 
-- **Gián đoạn dịch vụ:** nhân viên không đăng nhập qua IdP/SSO, API không nhận token, SCIM không tạo được tài khoản, tài khoản dịch vụ không lấy được credential.
-- **Mất kiểm soát quyền:** một bản backup cũ có thể chứa user còn `ACTIVE` dù họ đã nghỉ việc, hoặc lưu nhóm đặc quyền đã bị thu hồi sau thời điểm backup.
+- **Service disruption:** employees cannot log in via IdP/SSO, APIs fail to accept tokens, SCIM fails to provision accounts, and service accounts cannot retrieve credentials.
+- **Loss of access control:** an older backup may contain a user still marked `ACTIVE` even though they already departed, or retain privileged groups revoked after the backup timestamp.
 
-Ví dụ, bản backup lúc 01:00 có tài khoản nhân viên A đang hoạt động. Đến 02:00, HR ghi nhận A nghỉ việc và IAM disable tài khoản, thu hồi role. Lúc 03:00, directory gặp lỗi nghiêm trọng. Nếu khôi phục nguyên trạng từ 01:00 rồi ngay lập tức mở truy cập, A có thể được **tái kích hoạt ngoài ý muốn**. Vì thế, hoàn tất restore về mặt kỹ thuật **không đồng nghĩa** khôi phục trạng thái truy cập đúng và an toàn.
+For example, a 01:00 backup shows employee A's account as active. At 02:00, HR records A's departure and IAM disables the account and revokes roles. At 03:00, the directory suffers a critical failure. If you restore verbatim from 01:00 and immediately reopen access, A may be **unintentionally reactivated**. Thus, technical restore completion **does not equal** restoring accurate, secure access state.
 
-**Backup IAM** là việc tạo, bảo vệ, kiểm tra và duy trì những bản sao có thể dùng để phục hồi trạng thái và cấu hình IAM theo một điểm khôi phục có thể giải thích được. Backup là một phần của **IAM resilience** bên cạnh high availability, failover, monitoring, runbook, break-glass và diễn tập thảm họa.
+**IAM backup** means creating, protecting, testing, and maintaining copies capable of restoring IAM state and configuration to a defensible recovery point. Backup is one pillar of **IAM resilience** alongside high availability, failover, monitoring, runbooks, break-glass, and disaster drills.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt backup, replication, snapshot, point-in-time recovery (PITR), high availability và disaster recovery (DR).
-2. Lập danh mục dữ liệu cần bảo vệ ở HR/IAM, directory, IdP, SSO, SCIM, RBAC/ABAC, audit và tài khoản dịch vụ.
-3. Thiết kế RTO, RPO, lịch backup, encryption, tính toàn vẹn và quyền truy cập bản sao.
-4. Viết trình tự restore và **reconcile JML** để không làm sống lại tài khoản/đặc quyền đã thu hồi.
-5. Xây dựng kiểm thử khôi phục, tiêu chí nghiệm thu và bằng chứng kiểm toán.
+1. Distinguish backup, replication, snapshots, point-in-time recovery (PITR), high availability, and disaster recovery (DR).
+2. Catalog data needing protection across HR/IAM, directory, IdP, SSO, SCIM, RBAC/ABAC, auditing, and service accounts.
+3. Design RTO, RPO, backup schedules, encryption, integrity checks, and backup access controls.
+4. Author restore sequences and **JML reconciliation** so revoked accounts/privileges are never resurrected.
+5. Build recovery testing, acceptance criteria, and audit evidence.
 
-## 2. Backup khác replication, HA và DR như thế nào?
+## 2. How Does Backup Differ from Replication, HA, and DR?
 
-| Cơ chế | Mục đích | Giải quyết tốt | Không tự giải quyết |
+| Mechanism | Purpose | Solves Well | Does Not Solve Automatically |
 |---|---|---|---|
-| **High availability (HA)** | Giữ dịch vụ phục vụ khi một thành phần lỗi | Mất một node/zone khi có dự phòng phù hợp | Xóa nhầm lan sang mọi replica; logic cấu hình sai |
-| **Replication** | Duy trì bản sao dữ liệu đang cập nhật | Đọc/ghi ở topology được hỗ trợ, failover | Lỗi/xóa dữ liệu có thể lan truyền; replica chưa chắc là backup |
-| **Snapshot** | Ghi lại trạng thái tại một thời điểm | Khôi phục nhanh một tập dữ liệu nhất định | Chưa chắc nhất quán ứng dụng, chưa chắc nằm ngoài vùng lỗi |
-| **Backup** | Lưu bản sao có khả năng khôi phục, với retention và kiểm tra | Mất dữ liệu, lỗi vận hành, một số kịch bản xâm nhập | Không bảo đảm phục vụ liên tục; có thể cần replay sự kiện |
-| **PITR** | Khôi phục tới một thời điểm từ base backup + log | Giảm khoảng mất dữ liệu của database | Không tự đồng bộ các hệ thống khác tại cùng thời điểm |
-| **Disaster recovery (DR)** | Khôi phục chức năng toàn hệ thống sau sự cố lớn | Mất vùng/hệ thống, phục hồi các phụ thuộc | Không hiệu quả nếu thiếu kế hoạch backup, failover, quyền và kiểm chứng |
+| **High availability (HA)** | Keep services running when a component fails | Loss of a node/zone with proper redundancy | Accidental deletes propagating to all replicas; bad config logic |
+| **Replication** | Maintain continuously updated data copies | Read/write scaling in supported topologies, failover | Corruption/deletes can replicate; replicas are not backups |
+| **Snapshot** | Capture state at a point in time | Fast recovery of a specific dataset | Not guaranteed app-consistent or outside the failure domain |
+| **Backup** | Retain recoverable copies with retention and verification | Data loss, operator errors, certain intrusion scenarios | Does not ensure uninterrupted serving; may require event replay |
+| **PITR** | Recover to a specific timestamp from base backup + logs | Shrinks database data-loss window | Does not automatically align external systems at that exact instant |
+| **Disaster recovery (DR)** | Restore full system capabilities after a major incident | Regional/system loss, dependency recovery | Fails without backup, failover, permission, and verification plans |
 
-**Replication không phải backup.** Một thao tác xóa hàng loạt hoặc một thay đổi quyền sai có thể nhanh chóng được nhân bản sang mọi node. Cần các recovery points được bảo vệ, đủ độc lập và có retention phù hợp.
+**Replication is not a backup.** Mass deletions or bad permission changes rapidly replicate to every node. Protected, sufficiently independent recovery points with proper retention are required.
 
-**Backup thành công không phải restore thành công.** Tệp còn tồn tại, checksum khớp và job báo `SUCCESS` chỉ chứng minh một phần. Khả năng sử dụng thực tế phải được kiểm tra bằng restore vào môi trường được kiểm soát và thực hiện các hành vi xác thực/ủy quyền đại diện.
+**A successful backup is not a successful restore.** File existence, matching checksums, and job status `SUCCESS` prove only part of the chain. Actual usability must be verified by restoring into a controlled environment and executing representative authentication/authorization flows.
 
-## 3. Lập bản đồ dữ liệu IAM cần phục hồi
+## 3. Mapping the IAM Data That Must Be Recovered
 
-Trước khi chọn công cụ backup, phải biết **dữ liệu nào là nguồn chuẩn**, dữ liệu nào là bản sao có thể tái tạo, và dữ liệu nào nằm ngoài quyền quản lý trực tiếp của tổ chức.
+Before choosing backup tools, identify **which data is authoritative**, which is reproducible copy, and which sits outside direct organizational control.
 
-| Nhóm tài sản | Ví dụ dữ liệu | Lưu ý khi backup/restore |
+| Asset Group | Example Data | Backup/Restore Considerations |
 |---|---|---|
-| **Nguồn nhân sự và JML** | Employee ID, ngày gia nhập/chuyển vai trò/nghỉ việc, sự kiện có thời điểm hiệu lực | Nguồn HR có thể nằm bên ngoài IAM; phải giữ được cách đọc lại quyết định mới nhất |
-| **Directory / AD / LDAP** | Account, trạng thái disable, group, DN, thuộc tính, trust/config | Backup và restore theo hướng dẫn sản phẩm; có nguy cơ replication dữ liệu cũ |
-| **IdP / Authorization Server** | Tenant/realm, clients, redirect URI, role mapping, authentication flows, sessions | Database, cấu hình và secrets có thể ở nhiều nơi; export cấu hình chưa chắc đủ |
-| **SSO / Federation** | OIDC client registration, issuer metadata, SAML SP/IdP trust, certificates | Phải khớp issuer/audience, redirect/ACS và nguồn khóa khi phục hồi |
-| **Cryptographic material** | Signing keys, encryption keys, recovery metadata, certificate references | Private keys có thể không export được từ HSM; phải có thủ tục key recovery được hỗ trợ |
-| **RBAC / ABAC** | Role definitions, policies, attribute mappings, policy version | Khôi phục policy cũ có thể cấp lại quyền không còn hợp lệ |
-| **SCIM / Provisioning** | Target mapping, external IDs, connector state, retry/dead-letter, reconciliation cursor | Đối chiếu dữ liệu thực ở target; không coi bản sao local là trạng thái SaaS hiện tại |
-| **Credential lifecycle** | Service account owner, secret references, rotation state, expiry | Tránh đưa secret thô vào bản backup thiếu bảo vệ; xác minh đường khôi phục |
-| **Revocation / session** | Denylist, revoked refresh tokens, logout events, disabled state | Khôi phục session cũ có thể mở lại truy cập; thường cần invalidation hoặc nguồn trạng thái mới |
-| **Audit / Evidence** | Admin actions, JML decisions, authentication/revocation logs | Cần toàn vẹn, retention và tính độc lập; audit không được chỉ nằm trong cache dễ mất |
-| **Configuration as Code** | IaC, IdP config khai báo, SCIM mapping, policy code | Source control giúp tái tạo cấu hình, nhưng không thay thế backup state/keys |
-| **Recovery operations** | Runbook, ownership, break-glass custody, dependency map | Phải sẵn có khi SSO/PAM hoặc hệ thống tài liệu chính ngừng hoạt động |
+| **HR source and JML** | Employee ID, hire/transfer/termination dates, effective-dated events | HR source may sit outside IAM; preserve ability to re-read latest decisions |
+| **Directory / AD / LDAP** | Accounts, disabled states, groups, DNs, attributes, trusts/config | Back up and restore per vendor guidance; risk of replicating stale data |
+| **IdP / Authorization Server** | Tenants/realms, clients, redirect URIs, role mappings, auth flows, sessions | Databases, configs, and secrets may live in multiple places; config export alone may be insufficient |
+| **SSO / Federation** | OIDC client registrations, issuer metadata, SAML SP/IdP trust, certificates | Issuer/audience, redirect/ACS, and key sources must align upon recovery |
+| **Cryptographic material** | Signing keys, encryption keys, recovery metadata, certificate references | Private keys may not be exportable from HSMs; use supported key recovery procedures |
+| **RBAC / ABAC** | Role definitions, policies, attribute mappings, policy versions | Restoring old policies can re-grant no-longer-valid permissions |
+| **SCIM / Provisioning** | Target mappings, external IDs, connector state, retry/dead-letter, reconciliation cursors | Reconcile against live target state; never treat local copies as current SaaS state |
+| **Credential lifecycle** | Service account owners, secret references, rotation states, expirations | Avoid placing raw secrets in under-protected backups; verify recovery paths |
+| **Revocation / sessions** | Denylists, revoked refresh tokens, logout events, disabled states | Restoring old sessions can reopen access; usually requires invalidation or fresh state sources |
+| **Audit / Evidence** | Admin actions, JML decisions, auth/revocation logs | Needs integrity, retention, and independence; audits must never live solely in volatile caches |
+| **Configuration as Code** | IaC, declarative IdP configs, SCIM mappings, policy code | Source control reconstructs config, but does not replace state/key backups |
+| **Recovery operations** | Runbooks, ownership, break-glass custody, dependency maps | Must remain accessible when SSO/PAM or primary docs fail |
 
-Một số dữ liệu, như session ngắn hạn hoặc cache JWKS, có thể **không cần restore từng entry** nếu có thể tái tạo an toàn. Tuy nhiên, quyết định bỏ qua phải dựa trên kiểm tra hậu quả đối với login, thu hồi và tính liên tục của dịch vụ.
+Some data, such as short-lived sessions or JWKS caches, may **not need entry-by-entry restoration** if safely regenerable. Any decision to skip them must follow impact checks on logins, revocation, and service continuity.
 
-### 3.1 Backup theo dependency, không chỉ theo tên sản phẩm
+### 3.1 Back Up by Dependency, Not Just by Product Name
 
-Một IdP có thể gồm database, object storage, secrets manager, KMS/HSM, directory, MFA provider và cấu hình SSO. Chỉ sao lưu database nhưng không khôi phục được khóa giải mã hoặc signing key thì dữ liệu có thể không sử dụng được. Ngược lại, có đủ cấu hình realm nhưng thiếu dữ liệu tài khoản/role cũng không tạo được một hệ thống IAM đúng.
+An IdP may span a database, object storage, secrets manager, KMS/HSM, directory, MFA provider, and SSO configuration. Backing up only the database without recovering decryption or signing keys can render data unusable. Conversely, having realm configs without account/role data fails to rebuild a working IAM system.
 
 ```mermaid
 flowchart TB
-    HR["HR: trạng thái JML mới nhất"] --> ORCH["IAM Orchestrator + Event Journal"]
+    HR["HR: latest JML state"] --> ORCH["IAM Orchestrator + Event Journal"]
     ORCH --> DIR["Directory / AD / LDAP"]
     ORCH --> IDP["IdP / SSO / Token Service"]
-    ORCH --> SCIM["SCIM + target mapping"]
-    SCIM --> APP["Ứng dụng / SaaS target"]
+    ORCH --> SCIM["SCIM + target mappings"]
+    SCIM --> APP["Applications / SaaS targets"]
     DIR --> IDP
     IDP --> API["API / Policy Enforcement"]
     POLICY["RBAC / ABAC Policy"] --> API
-    KMS["KMS/HSM + signing/encryption key"] --> IDP
+    KMS["KMS/HSM + signing/encryption keys"] --> IDP
     ORCH --> AUDIT["Audit / Incident Ledger"]
     IDP --> AUDIT
-    BACKUP["Backup repository bảo vệ độc lập"] -. "recovery points" .-> DIR
+    BACKUP["Independently protected backup repository"] -. "recovery points" .-> DIR
     BACKUP -. "state/config" .-> IDP
     BACKUP -. "journal/policy" .-> ORCH
     BACKUP -. "policy/config" .-> POLICY
-    BACKUP -. "mapping" .-> SCIM
+    BACKUP -. "mappings" .-> SCIM
     RECOVERY["DR Controller / Runbook"] --> BACKUP
     RECOVERY --> HR
     RECOVERY --> AUDIT
 ```
 
-Các mũi tên sao lưu trong sơ đồ là **logic**; phương thức thực tế có thể là backup database, system-state backup, snapshot được hỗ trợ, export cấu hình, lưu event log bền vững hoặc backup của nhà cung cấp. Không giả định backup repository có thể trực tiếp lấy private key ra khỏi HSM.
+Backup arrows in the diagram are **logical**; actual mechanisms may be database backups, system-state backups, supported snapshots, config exports, durable event logs, or provider backups. Never assume a backup repository can directly extract private keys out of an HSM.
 
-## 4. Định nghĩa mục tiêu phục hồi: RTO, RPO và security invariants
+## 4. Defining Recovery Objectives: RTO, RPO, and Security Invariants
 
-### 4.1 RTO và RPO
+### 4.1 RTO and RPO
 
-- **Recovery Time Objective (RTO):** thời gian mục tiêu để khôi phục một chức năng sau sự cố. Ví dụ: từ khi mất SSO tới khi thực hiện thành công giao dịch đăng nhập mới.
-- **Recovery Point Objective (RPO):** lượng mất dữ liệu theo thời gian tối đa có thể chấp nhận trong phạm vi recovery. Ví dụ: backup database cuối cùng cách thời điểm lỗi 15 phút.
-- **Recovery Time Actual / Recovery Point Actual:** giá trị đo từ diễn tập hoặc sự cố thực tế, cần so với mục tiêu.
+- **Recovery Time Objective (RTO):** target time to restore a function after an incident. Example: from losing SSO until a new login transaction succeeds.
+- **Recovery Point Objective (RPO):** maximum acceptable data loss measured in time within recovery scope. Example: latest database backup is 15 minutes older than the failure time.
+- **Recovery Time Actual / Recovery Point Actual:** actual values measured from drills or real incidents, compared against targets.
 
-Không nên đặt duy nhất một RTO/RPO cho toàn IAM. Đăng nhập mới, API validation, directory writes, Leaver revocation, SCIM provisioning và audit có mức độ ưu tiên khác nhau.
+Never assign one single RTO/RPO to all of IAM. New logins, API validation, directory writes, Leaver revocation, SCIM provisioning, and auditing carry different priorities.
 
-| Chức năng | Mục tiêu recovery cần xem xét | Rủi ro nếu phục hồi chậm/sai |
+| Function | Recovery Target to Consider | Risk if Recovered Slowly or Incorrectly |
 |---|---|---|
-| IdP login | RTO theo ảnh hưởng người dùng và hệ thống quan trọng | Không có phiên mới, chặn truy cập nghiệp vụ |
-| Token issuance cho dịch vụ | RTO và dự phòng issuer/credential | M2M không lấy token mới, lỗi lan qua API |
-| Directory account updates | RTO write path và RPO trạng thái account | Không thể cấp/chuyển/thu hồi quyền |
-| Leaver disable/revocation | Deadline **thực thi thu hồi** theo từng enforcement point | Quyền truy cập tồn dư |
-| RBAC/ABAC policy | Tính mới của chính sách và thời gian khôi phục PDP | Cấp quyền sai hoặc gián đoạn truy cập |
-| SCIM propagation | Độ tuổi backlog, deadline theo từng target | SaaS thiếu user hoặc giữ role cũ |
-| Audit trail | Mức mất/gián đoạn bằng chứng chấp nhận được | Không thể chứng minh ai đã thao tác |
+| IdP login | RTO based on user impact and critical systems | No new sessions, business access blocked |
+| Service token issuance | RTO and issuer/credential redundancy | M2M cannot get fresh tokens, cascading API failures |
+| Directory account updates | Write-path RTO and account-state RPO | Unable to grant, transfer, or revoke permissions |
+| Leaver disable/revocation | **Revocation enforcement** deadline per enforcement point | Residual access |
+| RBAC/ABAC policies | Policy freshness and PDP recovery time | Mis-granted permissions or access outages |
+| SCIM propagation | Backlog age, per-target deadlines | SaaS missing users or holding stale roles |
+| Audit trail | Acceptable evidence loss/gap | Cannot prove who performed actions |
 
-Các giá trị như “RTO 30 phút”, “RPO 5 phút” chỉ có ý nghĩa khi được phê duyệt, kiểm thử và có đủ phụ thuộc. Không được suy ra **RPO = 0** chỉ vì database có nhiều replica.
+Targets like "30-minute RTO" and "5-minute RPO" carry meaning only when approved, tested, and backed by all dependencies. Never deduce **RPO = 0** merely because a database has multiple replicas.
 
-### 4.2 Backup consistency không tự bằng business consistency
+### 4.2 Backup Consistency Does Not Automatically Equal Business Consistency
 
-Một backup database có thể **transaction-consistent** tại thời điểm T, nhưng các hệ thống bên ngoài như SCIM target, SaaS sessions hoặc HR source đã ở trạng thái T+1. Muốn restore an toàn, cần:
+A database backup may be **transaction-consistent** at time T, while external systems such as SCIM targets, SaaS sessions, or HR sources have moved to state T+1. Safe restoration requires:
 
-1. Chọn **điểm khôi phục nhất quán** theo khả năng của từng hệ thống.
-2. Xác định các thay đổi đã xảy ra sau điểm khôi phục, đặc biệt **disable Leaver** và **remove privileged role**.
-3. Áp dụng lại thay đổi có thẩm quyền bằng journal/event/desired-state reconciliation.
-4. Chỉ đưa đường xác thực/quyền vào hoạt động khi các điều kiện bảo mật bắt buộc đã được xác minh.
+1. Selecting a **consistent recovery point** per each system's capabilities.
+2. Identifying changes occurring after the recovery point, especially **Leaver disablements** and **privileged role removals**.
+3. Re-applying authoritative changes via journal/event/desired-state reconciliation.
+4. Opening authentication/authorization paths only after mandatory security conditions pass verification.
 
-### 4.3 Security invariants khi restore
+### 4.3 Security Invariants During Restore
 
-Trước và sau mọi lần restore, phải giữ được những yêu cầu cốt lõi:
+Before and after every restore, preserve core requirements:
 
-- Tài khoản đã **TERMINATED/DISABLED** theo quyết định mới nhất không được vô tình trở về ACTIVE.
-- Quyền đặc quyền đã bị thu hồi không được phục hồi chỉ vì backup có role cũ.
-- Issuer, audience, certificate và signing key được kiểm soát; không chấp nhận token sai chỉ để tăng availability.
-- Phải biết phiên/token nào còn hợp lệ, phiên/token nào đã bị thu hồi; không phục hồi dữ liệu session một cách mù quáng.
-- Dữ liệu tenant và ánh xạ subject không bị trộn giữa các tổ chức hoặc nguồn danh tính.
-- Có audit về người thực hiện restore, nguồn backup, thời điểm, dữ liệu và những thay đổi sau khôi phục.
+- Accounts marked **TERMINATED/DISABLED** by latest decisions must never accidentally revert to ACTIVE.
+- Revoked privileged roles must never be restored merely because the backup holds old roles.
+- Issuers, audiences, certificates, and signing keys stay controlled; never accept invalid tokens merely to boost availability.
+- Know which sessions/tokens remain valid vs. revoked; never restore session state blindly.
+- Tenant data and subject mappings never mix across organizations or identity sources.
+- Audit records capture who ran the restore, backup source, timestamps, data scope, and post-restore changes.
 
-Nếu chưa thể chứng minh các điều kiện này, có thể giữ một phần chức năng ở **chế độ hạn chế** và từ chối thao tác nhạy cảm theo chính sách đã duyệt.
+If these conditions cannot yet be proven, keep part of the system in **restricted mode** and deny sensitive operations under approved policy.
 
-## 5. Thiết kế backup bảo vệ khỏi lỗi và xâm nhập
+## 5. Designing Backups Protected Against Failures and Intrusion
 
-### 5.1 Các bản sao độc lập và khả năng chống sửa/xóa
+### 5.1 Independent Copies and Tamper/Deletion Resistance
 
-Một chiến lược thực tế thường kết hợp:
+A practical strategy usually combines:
 
-- Bản sao gần nguồn để phục hồi nhanh khi mất một máy hoặc lỗi vận hành nhỏ.
-- Bản sao ở failure domain khác (tài khoản bảo vệ khác, vùng khác hoặc phương tiện offline phù hợp) để ứng phó mất vùng và lỗi lan truyền.
-- **Retention/immutability** được cấu hình và thử nghiệm cho những recovery points quan trọng.
-- Giới hạn quyền **xóa hoặc thay đổi backup**, độc lập với quyền quản trị IdP/directory thường ngày khi có thể.
-- Cảnh báo khi backup job thất bại, bị tắt, retention bị rút ngắn hoặc repository bị truy cập bất thường.
+- Near-source copies for fast recovery from single-host loss or minor operator mistakes.
+- Copies in a separate failure domain (separate security account, separate region, or appropriate offline media) to survive regional loss and cascading faults.
+- Configured and tested **retention/immutability** for critical recovery points.
+- Restricted **backup deletion/modification rights**, independent of routine IdP/directory admin rights whenever possible.
+- Alerts on backup job failures, disabled jobs, shortened retention, or anomalous repository access.
 
-Các quy tắc phổ biến như “nhiều bản sao, nhiều loại phương tiện, một bản sao ngoài site/offline” có thể hữu ích làm điểm khởi đầu. Cần điều chỉnh theo kiến trúc, dữ liệu nhạy cảm và yêu cầu phục hồi thay vì chỉ đếm bản sao.
+Common heuristics such as "multiple copies, multiple media types, one offsite/offline copy" serve as useful starting points. Tailor them to architecture, data sensitivity, and recovery requirements rather than merely counting copies.
 
-### 5.2 Encryption, key custody và khả năng giải mã
+### 5.2 Encryption, Key Custody, and Decryption Capability
 
-Backup IAM thường chứa **thông tin đặc biệt nhạy cảm**: hồ sơ tài khoản, liên kết danh tính, group admin, cấu hình recovery, secrets hoặc material liên quan xác thực. Yêu cầu tối thiểu:
+IAM backups typically contain **highly sensitive information**: account profiles, identity bindings, admin groups, recovery settings, secrets, or authentication material. Minimum requirements:
 
-1. Mã hóa khi truyền và khi lưu, theo cơ chế được tổ chức phê duyệt.
-2. Phân quyền đọc, ghi, quản lý retention và restore riêng biệt; log mọi lần truy xuất.
-3. Chìa khóa giải mã và recovery material phải **còn lấy được khi IdP/KMS chính gặp sự cố**.
-4. Bảo vệ khóa khỏi bị export trái phép; backup private key chỉ khi sản phẩm và chính sách hỗ trợ.
-5. Diễn tập khôi phục bằng quyền/phương thức của **đường khẩn cấp**, không chỉ tài khoản admin đang đăng nhập sẵn.
+1. Encryption in transit and at rest via organization-approved mechanisms.
+2. Segregated permissions for read, write, retention management, and restore; log every access.
+3. Decryption keys and recovery material must **remain retrievable when the primary IdP/KMS fails**.
+4. Protect keys against unauthorized export; back up private keys only where product and policy support it.
+5. Drill recovery using **emergency-path credentials/methods**, not solely an already-logged-in admin account.
 
-Nếu backup được mã hóa bằng khóa không thể khôi phục khi KMS mất kết nối, bản sao trên đĩa có thể hoàn toàn vô dụng. Không giải quyết vấn đề bằng cách lưu bản khóa giải mã dưới dạng rõ trong repository hoặc runbook.
+If a backup is encrypted with a key unrecoverable when KMS loses connectivity, the copy on disk becomes useless. Never solve this by storing plaintext decryption keys inside repositories or runbooks.
 
-### 5.3 Immutability và quyền xóa
+### 5.3 Immutability and Deletion Controls
 
-Các dạng bảo vệ như object lock/WORM, retention lock, offline escrow hoặc backup copy độc lập giúp giảm nguy cơ một tài khoản bị xâm nhập xóa tất cả recovery points. Tuy nhiên, **immutable backup không mặc nhiên là backup sạch**: snapshot sau khi attacker sửa policy hoặc tạo admin trái phép vẫn giữ nguyên dữ liệu nguy hiểm. Phải có cách chọn điểm khôi phục đáng tin cậy và đối soát.
+Protections such as object lock/WORM, retention locks, offline escrow, or isolated backup copies reduce the risk of a compromised account wiping all recovery points. However, **an immutable backup is not automatically a clean backup**: a snapshot taken after an attacker altered policies or created a rogue admin preserves malicious data. You still need a way to choose a trustworthy recovery point and reconcile.
 
-### 5.4 Data minimization và retention
+### 5.4 Data Minimization and Retention
 
-Không backup nhiều hơn nhu cầu phục hồi. Các trường định danh nhạy cảm, bằng chứng xác minh danh tính, dữ liệu nhân sự và audit logs có chính sách retention khác nhau. Việc có backup không phải lý do để giữ thông tin cá nhân vô hạn.
+Do not back up more than recovery requires. Sensitive identifiers, identity proofing evidence, HR data, and audit logs carry different retention rules. Keeping backups does not justify retaining personal data indefinitely.
 
-Cần định nghĩa thời gian giữ bản sao, quyền truy xuất, cách xóa bản sao hết hạn, yêu cầu pháp lý, data residency và phương án xử lý xóa thông tin ở các bản backup trong phạm vi khả thi. Với backup immutable, chính sách retention phải được thiết kế trước để tránh mâu thuẫn với yêu cầu dữ liệu.
+Define copy retention periods, access controls, expired-copy deletion, legal obligations, data residency, and erasure handling in backups where feasible. With immutable backups, design retention policies upfront so they do not conflict with data governance rules.
 
-## 6. Backup từng thành phần IAM: chọn phương pháp đúng
+## 6. Backing Up Each IAM Component: Choosing the Right Method
 
-### 6.1 Directory và Active Directory
+### 6.1 Directory and Active Directory
 
-Với **Active Directory Domain Services (AD DS)**, cần sử dụng phương thức backup và recovery được hỗ trợ cho domain controller/system state, cùng các quy trình chuyên biệt như khôi phục một DC, authoritative/non-authoritative restore hoặc forest recovery khi thích hợp. Không đơn giản sao chép file database đang mở và coi như bản backup transaction-consistent.
+For **Active Directory Domain Services (AD DS)**, use supported backup and recovery methods for domain controllers/system state along with specialized procedures—single-DC recovery, authoritative/non-authoritative restore, or forest recovery as appropriate. Never simply copy open database files and treat them as transaction-consistent backups.
 
-Cần quan tâm:
+Pay attention to:
 
-- AD DS replication, DNS và các vai trò phụ thuộc.
-- Account disabled, group membership, service principals và trust.
-- Lựa chọn recovery source đủ sạch, tránh rollback trạng thái quyền.
-- Khả năng một DC cũ tái kết nối và phát lại dữ liệu không mong muốn.
-- Runbook riêng cho hạ tầng directory và kiểm chứng sau restore.
+- AD DS replication, DNS, and dependent roles.
+- Disabled accounts, group memberships, service principals, and trusts.
+- Selecting a clean recovery source to avoid rolling back permission states.
+- The risk of an old DC reconnecting and replicating unwanted stale data.
+- Dedicated directory infrastructure runbooks and post-restore verification.
 
-Với **LDAP directory khác**, cơ chế export/snapshot/restore phụ thuộc backend, replication topology, schema và hỗ trợ của sản phẩm. Đọc được LDIF export chưa chứng minh khôi phục được toàn bộ ACL, internal metadata, credentials hoặc trạng thái replication.
+For **other LDAP directories**, export/snapshot/restore mechanisms depend on backend, replication topology, schema, and vendor support. Obtaining a readable LDIF export does not prove you can restore all ACLs, internal metadata, credentials, or replication state.
 
-### 6.2 IdP, Authorization Server và SSO
+### 6.2 IdP, Authorization Server, and SSO
 
-Cần xác định sản phẩm IdP cần những gì để khôi phục trọn vẹn:
+Identify everything the IdP product needs for complete restoration:
 
-- Tenant/realm, user federation, client IDs, redirect URI, allowed grants và claim mappings.
-- Authentication flows, MFA configuration, policies và trusted federation metadata.
-- Database/state storage, signing/encryption keys, certificates và secrets references.
-- OAuth/OIDC issuer, JWKS publication, token endpoints, SAML trust và session behavior.
-- Log/metadata của các quyết định revoke, user disable và role changes.
+- Tenants/realms, user federation, client IDs, redirect URIs, allowed grants, and claim mappings.
+- Authentication flows, MFA configuration, policies, and trusted federation metadata.
+- Database/state storage, signing/encryption keys, certificates, and secret references.
+- OAuth/OIDC issuers, JWKS publication, token endpoints, SAML trust, and session behavior.
+- Logs/metadata of revocation decisions, user disablements, and role changes.
 
-**Export realm/configuration không đồng nghĩa backup đầy đủ IdP**. Nếu dữ liệu user, credential, key hoặc session nằm ở kho khác, phải phục hồi theo hợp đồng của sản phẩm. Với managed IdP, nhiều phần không thể backup trực tiếp: cần phương án export được hỗ trợ, configuration as code, metadata inventory, nhà cung cấp và runbook khôi phục đúng khả năng dịch vụ.
+**Exporting realm/configuration does not equal a complete IdP backup.** If users, credentials, keys, or sessions live in other stores, restore according to product contracts. With managed IdPs, many internals cannot be backed up directly: rely on supported exports, configuration as code, metadata inventories, vendor capabilities, and service-aligned recovery runbooks.
 
-### 6.3 RBAC, ABAC và policy engine
+### 6.3 RBAC, ABAC, and Policy Engines
 
-Lưu phiên bản rõ ràng cho role definitions, policy, attribute mappings, nhóm được phép cấp quyền và mapping từ HR/IdP. Có thể kết hợp source control, change approvals và state backup.
+Maintain explicit versioning for role definitions, policies, attribute mappings, grantable groups, and HR/IdP mappings. Combine source control, change approvals, and state backups.
 
-Sau restore, policy engine cần được kiểm bằng các trường hợp **allow và deny**, nhất là role vừa bị thu hồi. Đừng chỉ kiểm rằng policy file có cùng số dòng hoặc engine đã khởi động.
+After restore, verify the policy engine with both **allow and deny** test cases, especially recently revoked roles. Do not merely check that policy files have the same line count or that the engine process started.
 
-### 6.4 SCIM và ứng dụng đích
+### 6.4 SCIM and Target Applications
 
-Backup IAM không khôi phục trực tiếp dữ liệu của mọi SaaS. Một ứng dụng bên ngoài có thể tiếp tục nhận thay đổi trong khi IdP/source bị lỗi. Cần giữ:
+IAM backups do not directly restore every SaaS app's data. External apps may continue receiving changes while the IdP/source is down. Preserve:
 
-- Stable `externalId` / target mapping và connector configuration.
-- Trạng thái xử lý event, idempotency keys, cursor/checkpoints và retry/dead-letter.
-- Desired lifecycle state của từng subject/target.
-- Quyền đọc lại target để xác minh account/groups sau khi phục hồi.
+- Stable `externalId` / target mappings and connector configs.
+- Event processing state, idempotency keys, cursors/checkpoints, and retry/dead-letter state.
+- Desired lifecycle state for each subject/target.
+- Read-back capability against targets to verify accounts/groups post-recovery.
 
-Nếu replay một sự kiện `Create User` mà không đối chiếu target ID, có thể sinh tài khoản trùng. Nếu restore mapping cũ rồi replay `activate` sau một sự kiện Leaver, có thể tái cấp quyền. Cần xử lý sự kiện theo trạng thái cuối có thẩm quyền và kiểm tra từng target.
+Replaying a `Create User` event without checking target IDs can spawn duplicate accounts. Restoring an old mapping and replaying `activate` after a Leaver event can re-grant access. Process events against the latest authoritative state and verify every target.
 
-### 6.5 Tài khoản dịch vụ, workload identity và secrets
+### 6.5 Service Accounts, Workload Identities, and Secrets
 
-Danh tính máy có owner, scope, rotation schedule, issuer trust, certificate references và secret versions. Phục hồi trạng thái **không có nghĩa được tái dùng credential đã bị thu hồi vì compromise**.
+Machine identities have owners, scopes, rotation schedules, issuer trusts, certificate references, and secret versions. Restoring state **must never reuse credentials revoked due to compromise**.
 
-Nếu KMS/HSM quản lý key không xuất được, backup cần bao gồm metadata và **quy trình phục hồi theo sản phẩm** (ví dụ re-provision, key restore hoặc re-key), không giả định sao chép bytes private key là khả thi. Kiểm tra tác động của key rotation đến JWT, SAML, mTLS, encrypted config và các verifier đang tin cậy khóa cũ.
+If KMS/HSM manages non-exportable keys, backups must cover metadata and **product-supported recovery workflows** (such as re-provisioning, key restoration, or re-keying), without assuming raw private key bytes can be copied. Assess key-rotation impact on JWT, SAML, mTLS, encrypted configs, and verifiers trusting older keys.
 
-### 6.6 Audit và bằng chứng
+### 6.6 Auditing and Evidence
 
-Đảm bảo có cách truy xuất các sự kiện quan trọng như disable user, remove role, session revoke, thay đổi chính sách và admin access sau khi cơ sở dữ liệu gốc bị lỗi. Audit sink nên độc lập hợp lý với IAM control plane.
+Ensure critical events—user disablement, role removal, session revocation, policy changes, and admin access—remain retrievable even if the primary database fails. Audit sinks should be reasonably independent of the IAM control plane.
 
-Không thay thế event journal bằng log không đầy đủ hoặc dùng audit làm bản ghi trạng thái duy nhất khi schema/retention không đáp ứng. Ngược lại, đừng bỏ qua audit chỉ vì database và directory đã phục hồi.
+Never replace event journals with incomplete logs or treat audit logs as the sole state store if schema/retention is inadequate. Conversely, never ignore auditing just because databases and directories came back up.
 
-## 7. Tạo recovery point nhất quán
+## 7. Creating Consistent Recovery Points
 
-### 7.1 Quiesce, snapshot, transaction logs và application consistency
+### 7.1 Quiescing, Snapshots, Transaction Logs, and Application Consistency
 
-Tùy sản phẩm, backup có thể sử dụng:
+Depending on the product, backups may use:
 
-1. **Application-aware backup** hoặc snapshot nhất quán giao dịch do database/storage hỗ trợ.
-2. **Base backup + transaction logs/PITR**, nếu khả năng phục hồi tới thời điểm xác định được bảo đảm.
-3. **Export cấu hình có kiểm soát**, kết hợp backup state/credential store riêng.
-4. **Event journal/outbox** bền vững để replay những thay đổi JML đã phát sinh sau recovery point.
+1. **Application-aware backups** or database/storage-supported transaction-consistent snapshots.
+2. **Base backup + transaction logs/PITR**, where point-in-time consistency is guaranteed.
+3. **Controlled configuration exports** paired with separate state/credential store backups.
+4. **Durable event journals/outboxes** to replay post-recovery-point JML changes.
 
-Mục tiêu là hiểu rõ **backup tạo lúc nào, chứa trạng thái đến đâu và có thể restore ở đâu**. Nếu snapshot lấy database lúc T1, export cấu hình lúc T2 và key metadata lúc T3, cần kiểm tra các thành phần có tương thích khi khôi phục cùng nhau hay không.
+The objective is knowing **when a backup was taken, what state it captures, and where it can be restored**. If database snapshots happen at T1, config exports at T2, and key metadata at T3, verify those components remain compatible when restored together.
 
-### 7.2 Manifest cho mỗi backup set
+### 7.2 Manifest for Every Backup Set
 
-Một manifest giúp operator biết bản backup gồm gì. Ví dụ (schema minh họa, không phải cấu hình triển khai sẵn):
+A manifest tells operators exactly what a backup contains. Example (illustrative schema, not ready-to-run config):
 
 ```yaml
 backupSet:
@@ -269,15 +269,15 @@ backupSet:
     restoreTestReference: "test-run-reference"
 ```
 
-Trong production, manifest phải tham chiếu bằng chứng thực tế, digest và định danh recovery point chính xác, tránh lộ endpoint nội bộ, mật khẩu hoặc khóa giải mã. Các timestamp trong ví dụ không đảm bảo snapshot đa hệ thống nhất quán tuyệt đối; cần bằng chứng từ cơ chế backup.
+In production, manifests must reference real evidence, digests, and exact recovery-point IDs while avoiding exposing internal endpoints, passwords, or decryption keys. Timestamps in the example do not guarantee cross-system atomic snapshot consistency; rely on backup-mechanism guarantees.
 
-### 7.3 Kiểm tính toàn vẹn không đủ để chứng minh dữ liệu sạch
+### 7.3 Integrity Checks Are Not Enough to Prove Clean Data
 
-Checksum hoặc chữ ký manifest giúp phát hiện thay đổi nội dung ngoài ý muốn. Tuy nhiên, chúng không chứng minh snapshot không chứa policy bị xâm nhập hoặc user admin được tạo trái phép **trước lúc backup**. Khi nghi compromise, cần xác định thời điểm thay đổi độc hại, kiểm tra lịch sử quyền, sự kiện JML và chọn recovery point sạch hơn.
+Checksums or manifest signatures catch accidental corruption. They do not prove a snapshot is free of tampered policies or rogue admin users created **prior to the backup**. When compromise is suspected, pinpoint when malicious changes occurred, inspect permission histories and JML events, and select a cleaner recovery point.
 
-## 8. Restore và replay JML: điều kiện bắt buộc khi khôi phục
+## 8. Restore and JML Replay: Mandatory Conditions During Recovery
 
-### 8.1 Dòng thời gian điển hình
+### 8.1 Typical Timeline
 
 ```mermaid
 sequenceDiagram
@@ -290,50 +290,50 @@ sequenceDiagram
     HR->>IAM: Leaver(U), T1 > T0
     IAM->>IAM: Persist desired U = DISABLED, version 42
     IAM->>DIR: Disable U
-    DIR-->>IAM: ACK trước khi outage
-    Note over DIR: Sự cố mất dữ liệu tại T2
-    BK->>DIR: Restore snapshot T0 (U = ACTIVE trong bản sao)
-    IAM->>DIR: Reconcile trạng thái mới nhất v42
+    DIR-->>IAM: ACK before outage
+    Note over DIR: Data loss incident at T2
+    BK->>DIR: Restore snapshot T0 (U = ACTIVE in copy)
+    IAM->>DIR: Reconcile latest state v42
     DIR-->>IAM: U = DISABLED, readback
     IAM->>API: Revoke / reconcile sessions, roles, target state
     API-->>IAM: Target confirmation
-    Note over IAM,API: Chỉ mở luồng nhạy cảm sau security checks
+    Note over IAM,API: Open sensitive flows only after security checks
 ```
 
-Điểm quan trọng nhất: **backup T0 không phải nguồn quyết định cuối về quyền hiện tại** nếu HR/IAM đã có quyết định mới hơn. Việc cho traffic trở lại trước khi áp dụng lại các thay đổi thu hồi có thể tạo cửa sổ truy cập trái phép.
+Most crucial point: **backup T0 is not the final authority on current permissions** if HR/IAM recorded newer decisions. Reopening traffic before reapplying revocations creates an unauthorized access window.
 
-### 8.2 Phân biệt restore dữ liệu và xác nhận quyền
+### 8.2 Separating Data Restoration from Access Verification
 
-Một quy trình khôi phục nên chia thành các cổng:
+Split recovery into explicit gates:
 
-1. **Technical restore pass:** dữ liệu, config, khóa và dịch vụ phục hồi được ở môi trường có kiểm soát.
-2. **Identity consistency pass:** định danh, tenant, object ID, group và phiên bản trạng thái khớp nguồn có thẩm quyền.
-3. **Security correctness pass:** Leaver không thể login, Mover không còn role cũ, policy và revocation đúng.
-4. **Application integration pass:** OIDC/SAML, SCIM, API, service account và audit có thể hoạt động đúng.
-5. **Traffic release pass:** chỉ mở traffic theo phạm vi đã xác nhận; theo dõi sai lệch liên tục.
+1. **Technical restore pass:** data, configs, keys, and services restored in a controlled environment.
+2. **Identity consistency pass:** identifiers, tenants, object IDs, groups, and state versions match authoritative sources.
+3. **Security correctness pass:** Leavers cannot log in, Movers lack old roles, policies and revocations hold.
+4. **Application integration pass:** OIDC/SAML, SCIM, APIs, service accounts, and audits work properly.
+5. **Traffic release pass:** open traffic strictly within verified scope; monitor continuously for drift.
 
-Một cổng có thể hoàn thành trong khi cổng sau chưa đạt. Trong lúc chờ, hệ thống có thể áp dụng giới hạn truy cập hoặc fail-closed cho thao tác nhạy cảm.
+An earlier gate can pass while a later gate fails. Until passed, enforce access restrictions or fail closed for sensitive operations.
 
-### 8.3 Replay phải chống trùng và sai thứ tự
+### 8.3 Replay Must Prevent Duplicates and Out-of-Order Execution
 
-Khi replay JML events, cần:
+When replaying JML events, require:
 
-- Event ID ổn định và **idempotent processing** để không tạo trùng account.
-- Version/sequence đáng tin cậy theo subject hoặc quy tắc xác định trạng thái mới nhất.
-- Bảo vệ chống một event `ACTIVE` cũ ghi đè `DISABLED` mới.
-- Đối soát desired state và actual state cho từng hệ thống đích.
-- Theo dõi event chưa thực hiện, lỗi retry, dead-letter, thời hạn xử lý và owner escalation.
-- Kiểm tra các thao tác có hệ quả khác biệt (tạo account, cấp role, revoke, rotate secret) trước khi retry sau timeout.
+- Stable event IDs and **idempotent processing** to avoid duplicate accounts.
+- Reliable per-subject versions/sequences or rules determining latest state.
+- Protection against stale `ACTIVE` events overwriting newer `DISABLED` states.
+- Desired-state vs. actual-state reconciliation for every target system.
+- Tracking pending events, retry errors, dead letters, SLAs, and owner escalation.
+- Checking operations with distinct side effects (account creation, role grant, revocation, secret rotation) before retrying after ambiguous timeouts.
 
-Không mặc định dùng **last message received wins**: hàng đợi và SCIM có thể giao lại hoặc đảo thứ tự event. Cần đánh giá hợp đồng và khả năng của từng connector.
+Never default to **last message received wins**: queues and SCIM can redeliver or reorder events. Evaluate the contract and capabilities of each connector.
 
-### 8.4 Pseudocode điều kiện ngăn tái kích hoạt
+### 8.4 Pseudocode Preventing Accidental Reactivation
 
 ```text
 for each subject in restored_identity_store:
     authoritative = read_latest_desired_state(subject)
     if authoritative is unavailable for a sensitive action:
-        keep_restricted(subject)  # không tự cho phép đặc quyền
+        keep_restricted(subject)  # never auto-grant privileges
         escalate_for_reconciliation(subject)
         continue
 
@@ -348,321 +348,321 @@ for each subject in restored_identity_store:
     release_subject_access_only_if_required_checks_pass(subject)
 ```
 
-Đây là pseudocode để giải thích các cổng kiểm soát, không phải công cụ có thể chạy trực tiếp. Trong thực tế, quy tắc version, trạng thái phục hồi khi mất nguồn HR, tính atomic, concurrency và deadline phải được triển khai theo kiến trúc cụ thể.
+This pseudocode illustrates control gates, not an executable tool. In production, versioning rules, degraded behavior when HR is unreachable, atomicity, concurrency, and deadlines must match the specific architecture.
 
-## 9. Ảnh hưởng phục hồi theo từng giai đoạn JML
+## 9. Recovery Impact Across Each JML Stage
 
-### 9.1 Joiner: tránh duplicate identity sau restore
+### 9.1 Joiner: Avoiding Duplicate Identities After Restore
 
-Một user được tạo sau snapshot có thể **biến mất khỏi directory khôi phục**, trong khi ứng dụng đích vẫn giữ user SCIM đã tạo. Nếu worker replay sự kiện Joiner mà không kiểm `externalId`, target có thể xuất hiện hai tài khoản.
+A user created after the snapshot may **disappear from the restored directory** while the target app still holds the SCIM-created user. If workers replay Joiner events without checking `externalId`, the target may end up with two accounts.
 
-Giải pháp gồm định danh ổn định (ví dụ subject/employee ID đã xác minh), mapping target có thể tái dựng, create/upsert idempotent theo khả năng API, tìm kiếm trước khi create và readback. Không tuyên bố provisioning hoàn tất nếu chỉ có message trong queue.
+Solutions include stable identifiers (such as verified subject/employee IDs), reconstructible target mappings, idempotent create/upsert per API capability, lookup-before-create, and readback. Never mark provisioning complete just because a message entered a queue.
 
-### 9.2 Mover: tránh khôi phục role hoặc ABAC attribute cũ
+### 9.2 Mover: Preventing Old Roles or ABAC Attributes from Returning
 
-Một nhân viên đã chuyển khỏi nhóm `finance-approver` sau T0. Restore snapshot T0 có thể đưa nhóm đó trở lại. Reconciliation cần cập nhật **group membership, role bindings, policy attribute và session/token** ở các điểm thực thi. Đối với role đặc quyền, có thể tạm chặn thao tác quan trọng cho đến khi thấy trạng thái đủ mới.
+An employee transferred out of `finance-approver` after T0. Restoring snapshot T0 brings that group back. Reconciliation must update **group memberships, role bindings, policy attributes, and sessions/tokens** across enforcement points. For privileged roles, block critical actions until sufficiently fresh state is confirmed.
 
-### 9.3 Leaver: không hồi sinh account đã nghỉ việc
+### 9.3 Leaver: Never Resurrect Departed Accounts
 
-Leaver là kiểm tra ưu tiên cao nhất:
+Leaver checks carry highest priority:
 
-1. Lấy danh sách subject đã có hiệu lực nghỉ việc/disable sau recovery point.
-2. Chặn tạo token/phiên mới theo đường có thể kiểm soát.
-3. Áp dụng disable ở directory/IdP và target liên quan; không tin trạng thái `ACTIVE` từ bản restore cũ.
-4. Revoke refresh token, session, role và credential liên quan theo khả năng từng hệ thống.
-5. Xác minh request login và request tài nguyên phù hợp bị từ chối.
-6. Ghi residual access window; đích chưa xác nhận phải có trạng thái pending và escalation.
+1. Pull the list of subjects with effective termination/disablement after the recovery point.
+2. Block new token/session issuance across controllable paths.
+3. Apply disablement at directory/IdP and relevant targets; never trust `ACTIVE` from an old restore.
+4. Revoke refresh tokens, sessions, roles, and related credentials per system capability.
+5. Verify login and resource requests are appropriately denied.
+6. Record the residual access window; unconfirmed targets stay pending with escalation.
 
-**Không có lệnh “restore database” nào tự thu hồi JWT đã phát hành**. JWT có chữ ký còn hợp lệ tới `exp` nếu API chỉ xác minh offline và không có cơ chế revocation bổ sung. Cửa sổ tồn dư phải được giới hạn bằng token lifetime, deny events, session revocation hoặc các biện pháp phù hợp với tài nguyên.
+**No "restore database" command automatically revokes already-issued JWTs.** Validly signed JWTs persist until `exp` if APIs only validate offline without extra revocation mechanisms. Bound residual windows using token lifetimes, deny events, session revocation, or resource-appropriate controls.
 
-### 9.4 Tài khoản đối tác và máy
+### 9.4 Partner and Machine Accounts
 
-Đối tác có thời hạn hợp đồng/sponsor; restore backup cũ có thể bỏ mất sự kiện hết hạn. Service account có secret, owner và rotation state; khôi phục phiên bản secret đã revoke có thể tái tạo đường truy cập ngoài chính sách. Cần reconcile với inventory và nguồn quyết định có thẩm quyền, không dùng mỗi backup như trạng thái hiện hành.
+Contractors have contract/sponsor end dates; restoring old backups can drop expiration events. Service accounts carry secrets, owners, and rotation states; restoring a revoked secret version can reopen policy-violating access. Reconcile against inventories and authoritative sources rather than treating backups as current truth.
 
-## 10. Khóa ký, phiên SSO và rủi ro khi phục hồi
+## 10. Signing Keys, SSO Sessions, and Recovery Risks
 
-### 10.1 JWT/JWKS và vòng đời signing key
+### 10.1 JWT/JWKS and Signing Key Lifecycle
 
-Khi restore IdP, phải kiểm tra:
+When restoring the IdP, check:
 
-- IdP có còn private signing key tương ứng với public key mà resource server tin cậy?
-- `kid` mới/cũ được phân phối đúng qua JWKS không?
-- `iss`, `aud`, OIDC discovery và client configuration có đổi không?
-- Token đã revoke hoặc ký bằng khóa bị nghi compromise có còn bị chấp nhận sai không?
-- Quy trình key recovery có được nhà cung cấp/HSM cho phép và kiểm toán không?
+- Does the IdP still hold the private signing key matching public keys trusted by resource servers?
+- Are new/old `kid`s properly distributed via JWKS?
+- Have `iss`, `aud`, OIDC discovery, or client configurations changed?
+- Could revoked tokens or tokens signed with suspected-compromised keys still be improperly accepted?
+- Are key recovery workflows permitted and audited by the provider/HSM?
 
-Nếu khôi phục khóa cũ không còn tin cậy, có thể phải **re-key, điều phối rotation hoặc thu hồi token** theo quy trình sự cố. Không tùy tiện mở chấp nhận mọi khóa hoặc bỏ signature verification để tránh lỗi.
+If restored older keys are no longer trustworthy, **re-key, coordinate rotation, or revoke tokens** per incident procedure. Never arbitrarily accept all keys or disable signature verification to avoid errors.
 
-### 10.2 SAML certificate và trust
+### 10.2 SAML Certificates and Trust
 
-Khôi phục SAML federation cần đồng bộ certificate/metadata, endpoint, audience/recipient, thời gian hiệu lực và Service Provider trust. Một SP vẫn lưu metadata mới trong khi IdP được phục hồi về cấu hình cũ có thể từ chối assertion. Phải kiểm tra end-to-end từ các SP đại diện; không chỉ mở được trang quản trị IdP.
+Restoring SAML federation requires aligning certificates/metadata, endpoints, audience/recipient, validity windows, and Service Provider trust. An SP holding newer metadata while the IdP rolls back to older configuration will reject assertions. Test end-to-end from representative SPs, not merely opening the IdP admin UI.
 
-### 10.3 Session và refresh token
+### 10.3 Sessions and Refresh Tokens
 
-Khôi phục toàn bộ session store từ thời điểm cũ có thể làm **sống lại các phiên đã logout/revoke**. Tùy sản phẩm, lựa chọn an toàn hơn có thể là **không phục hồi session ngắn hạn**, buộc xác thực lại sau khi IdP khỏe, hoặc nhập lại trạng thái revocation từ nguồn bền vững. Cần đánh giá tác động trải nghiệm và bảo mật trước khi quyết định.
+Restoring the entire session store from an earlier point can **resurrect logged-out/revoked sessions**. Depending on the product, a safer option may be **not restoring short-lived sessions**, forcing users to re-authenticate once the IdP is healthy, or re-importing revocation states from a durable source. Weigh user experience against security before deciding.
 
-### 10.4 MFA registration và recovery methods
+### 10.4 MFA Registrations and Recovery Methods
 
-MFA enrollment, passkey registration, recovery codes và thiết bị đã bị xóa/đăng ký sau recovery point có thể bị mất hoặc đảo lại. Khôi phục một yếu tố đã bị đánh dấu mất/lộ tạo rủi ro account takeover. Phải có quy trình **xác minh lại** người dùng theo mức bảo đảm cần thiết, không tự bật lại yếu tố khôi phục cũ chỉ vì snapshot chứa nó.
+MFA enrollments, passkey registrations, recovery codes, and devices added or deleted after the recovery point can be lost or reverted. Restoring a factor marked lost/compromised invites account takeover. Require **user re-verification** at appropriate assurance rather than re-enabling old recovery factors just because a snapshot held them.
 
-## 11. Runbook backup định kỳ
+## 11. Periodic Backup Runbook
 
-### Giai đoạn A — Chuẩn bị
+### Phase A — Preparation
 
-1. Cập nhật inventory hệ thống IAM, owner, môi trường, data classification và dependency.
-2. Xác định RTO/RPO, backup scope, lịch, retention, độ bảo vệ và quy trình phục hồi.
-3. Kiểm tra credential thực hiện backup và quyền đọc tối thiểu; tách quyền xóa/restore khi có thể.
-4. Xác minh repository và encryption keys có đường recovery độc lập với SSO đang cần cứu.
-5. Chuẩn bị manifest, policy và người nhận cảnh báo khi backup thất bại.
+1. Update inventory of IAM systems, owners, environments, data classification, and dependencies.
+2. Define RTO/RPO, backup scope, schedules, retention, protections, and recovery workflows.
+3. Verify backup credentials and least-privilege read permissions; separate delete/restore rights where possible.
+4. Verify repositories and encryption keys have recovery paths independent of the SSO being rescued.
+5. Prepare manifests, policies, and alert recipients for backup failures.
 
-### Giai đoạn B — Tạo backup
+### Phase B — Creating Backups
 
-1. Thực hiện backup được sản phẩm hỗ trợ, với application/database consistency phù hợp.
-2. Lưu snapshot/config/export và mốc event journal theo hợp đồng.
-3. Ghi manifest: thành phần, recovery point, phiên bản schema, kết quả, digest, dependencies và thời gian.
-4. Sao chép sang vùng/tài khoản backup dự phòng theo chính sách.
-5. Xác minh tính toàn vẹn, khả năng truy xuất, retention/immutability và trạng thái mã hóa.
+1. Execute vendor-supported backups with appropriate application/database consistency.
+2. Save snapshots/configs/exports and event journal checkpoints per contract.
+3. Write manifest: components, recovery point, schema versions, status, digests, dependencies, and timestamps.
+4. Replicate to backup region/account per policy.
+5. Verify integrity, retrievability, retention/immutability, and encryption status.
 
-### Giai đoạn C — Đánh giá sau job
+### Phase C — Post-Job Review
 
-1. Kiểm tra trạng thái backup theo **từng thành phần**, không chỉ tổng job.
-2. Cảnh báo nếu backup age vượt mục tiêu hoặc có component quan trọng chưa có điểm khôi phục.
-3. Kiểm thử restore theo lịch; ghi bằng chứng từng cổng.
-4. Rà soát quyền repository, thất bại job, thay đổi key/retention, chi phí và dữ liệu được giữ.
+1. Verify backup status **per component**, not just overall job status.
+2. Alert if backup age exceeds targets or any critical component lacks a recovery point.
+3. Execute scheduled restore tests; record evidence at every gate.
+4. Review repository permissions, job failures, key/retention changes, costs, and retained data.
 
-Một đợt backup thiếu dữ liệu revocation hoặc không có key recovery procedure phải được coi là **coverage gap**, dù backup file không lỗi checksum.
+A backup run missing revocation data or lacking a key recovery procedure must be treated as a **coverage gap**, even if backup files pass checksums.
 
-## 12. Runbook khôi phục sau sự cố lớn
+## 12. Major Incident Recovery Runbook
 
-### Bước 1 — Xác minh nguyên nhân và khoanh vùng
+### Step 1 — Verify Root Cause and Scope
 
-- Phân loại sự cố: mất node, hỏng database, xóa nhầm, ransomware/compromise, lỗi config hay failover thất bại.
-- Xác định data path và trust boundary nào có thể không còn tin cậy.
-- Bảo toàn bằng chứng theo quy trình an ninh nếu nghi xâm nhập.
-- Chỉ định incident commander, IAM operator, security owner, database/directory owner và người phê duyệt restore.
+- Classify incident: node loss, database corruption, accidental deletion, ransomware/compromise, config error, or failed failover.
+- Identify which data paths and trust boundaries may no longer be trustworthy.
+- Preserve evidence per security procedures if intrusion is suspected.
+- Assign incident commander, IAM operator, security owner, database/directory owner, and restore approver.
 
-### Bước 2 — Chọn recovery point
+### Step 2 — Choose the Recovery Point
 
-- Xác định **thời điểm dữ liệu còn tin cậy** và khả năng phục hồi cho từng thành phần.
-- Kiểm tra backup manifest, checksum, công cụ và quyền giải mã.
-- Xác định các JML/role/key changes phát sinh **sau** recovery point.
-- Đánh giá RPO thực tế và những sự kiện phải replay/reconcile.
+- Identify **when data was last trustworthy** and recoverability per component.
+- Verify backup manifests, checksums, tooling, and decryption access.
+- Identify JML/role/key changes occurring **after** the recovery point.
+- Assess actual RPO and events requiring replay/reconciliation.
 
-### Bước 3 — Chuẩn bị môi trường recovery
+### Step 3 — Prepare the Recovery Environment
 
-- Ưu tiên phục hồi trong môi trường cô lập hoặc recovery environment được kiểm soát.
-- Chuẩn bị infrastructure, DNS, database, directory, key service, network path và break-glass.
-- Giữ traffic và các thao tác admin không cần thiết ngoài môi trường chưa xác minh.
-- Đảm bảo các bản ghi mới sau sự cố không bị ghi đè bởi job restore hoặc replica cũ.
+- Prefer restoring in an isolated or controlled recovery environment.
+- Prepare infrastructure, DNS, databases, directories, key services, network paths, and break-glass access.
+- Keep live traffic and non-essential admin actions away from unverified environments.
+- Ensure post-incident records are not overwritten by restore jobs or stale replicas.
 
-### Bước 4 — Restore kỹ thuật
+### Step 4 — Technical Restore
 
-- Dùng **quy trình chính thức của từng sản phẩm** để khôi phục database, directory, IdP, policy và config.
-- Khôi phục/thiết lập khóa, certificate, trust và secrets references đúng trạng thái cho phép.
-- Kiểm schema compatibility, application health và đường truy xuất cơ bản.
-- Xác nhận status theo component thay vì chỉ thấy process `RUNNING`.
+- Use **official product procedures** to restore databases, directories, IdPs, policies, and configs.
+- Restore/establish keys, certificates, trusts, and secret references in permitted states.
+- Verify schema compatibility, application health, and basic read/write access.
+- Confirm per-component status rather than just seeing processes `RUNNING`.
 
-### Bước 5 — Reconcile JML và quyền
+### Step 5 — Reconcile JML and Permissions
 
-- Lấy **trạng thái HR/IAM có thẩm quyền mới nhất**; replay các event thiếu theo thứ tự/version an toàn.
-- Ưu tiên disable/revoke Leaver và remove privilege của Mover.
-- Đọc lại account, group, policy, ID mappings và SCIM target.
-- Đối chiếu session/token/credential và các thay đổi MFA/SSO sau snapshot.
-- Giữ các account/tài nguyên nhạy cảm ở chế độ hạn chế nếu chưa chứng minh trạng thái quyền.
+- Pull **latest authoritative HR/IAM state**; replay missing events in safe order/version.
+- Prioritize Leaver disablements/revocations and Mover privilege removals.
+- Read back accounts, groups, policies, ID mappings, and SCIM targets.
+- Reconcile sessions/tokens/credentials and post-snapshot MFA/SSO changes.
+- Keep sensitive accounts/resources restricted until permission state is proven.
 
-### Bước 6 — Xác minh trước mở traffic
+### Step 6 — Verify Before Opening Traffic
 
-Kiểm các hành vi **tích cực và tiêu cực**:
+Verify both **positive and negative** behaviors:
 
-- Người dùng hợp lệ được đăng nhập qua OIDC/SAML và MFA đúng chính sách.
-- Leaver/disabled user bị từ chối.
-- User Mover không còn role cũ/đặc quyền đã thu hồi.
-- API chấp nhận JWT hợp lệ nhưng từ chối sai `iss`, `aud`, chữ ký và hạn dùng.
-- M2M/service account đúng scope; credential đã bị thu hồi không dùng được.
-- SCIM updates được xử lý idempotent và audit đến được nơi lưu bền vững.
+- Valid users log in via OIDC/SAML and MFA per policy.
+- Leavers/disabled users are rejected.
+- Mover users lack old/revoked privileged roles.
+- APIs accept valid JWTs while rejecting wrong `iss`, `aud`, signatures, and expired tokens.
+- M2M/service accounts hold proper scopes; revoked credentials fail.
+- SCIM updates process idempotently and audits reach durable storage.
 
-### Bước 7 — Chuyển traffic và theo dõi
+### Step 7 — Shift Traffic and Monitor
 
-- Cutover theo kế hoạch, có rollback/failback và điều kiện dừng.
-- Theo dõi synthetic login, token issuance, directory read/write, SCIM backlog, policy decision, revocation latency và audit.
-- Kiểm tra trạng thái sau khi chuyển, phòng tránh replica cũ ghi đè hoặc client giữ cache/metadata cũ.
+- Execute planned cutover with rollback/failback paths and stop conditions.
+- Monitor synthetic logins, token issuance, directory read/write, SCIM backlogs, policy decisions, revocation latency, and audits.
+- Verify post-cutover state to prevent stale replicas from overwriting or clients holding stale caches/metadata.
 
-### Bước 8 — Đóng incident
+### Step 8 — Close the Incident
 
-- Chỉ đóng khi **technical restore, identity consistency, security correctness và application integration** đạt cổng yêu cầu.
-- Thu hồi break-glass và temporary privileges, xoay credential theo chính sách.
-- Xử lý event còn tồn, audit gap, quyền tồn dư và target reconciliation.
-- Lưu timeline, RTO/RPO thực tế, restore point, digests, test result và các quyết định exception.
-- Cập nhật runbook, lịch backup hoặc kiến trúc từ bài học sự cố.
+- Close only when **technical restore, identity consistency, security correctness, and application integration** pass required gates.
+- Revoke break-glass and temporary privileges; rotate credentials per policy.
+- Clear remaining backlogs, audit gaps, residual access, and target reconciliation.
+- Record timeline, actual RTO/RPO, restore point, digests, test outcomes, and approved exceptions.
+- Update runbooks, backup schedules, or architecture from incident lessons.
 
-## 13. Kiểm thử restore theo nhiều cấp
+## 13. Multi-Tier Restore Testing
 
-| Cấp kiểm thử | Câu hỏi | Bằng chứng cần lưu |
+| Test Tier | Question | Evidence to Retain |
 |---|---|---|
-| **Integrity test** | Backup object có thể đọc và digest đúng không? | Manifest, checksum, repository access |
-| **Component restore** | Có phục hồi directory/IdP database/config theo sản phẩm không? | Job/result, schema, consistency checks |
-| **Cryptographic recovery** | Có thể giải mã, dùng signing key/certificate đúng không? | Key recovery test, JWKS/SAML validation |
-| **IAM functional test** | Login/refresh/policy/SCIM có hoạt động không? | Synthetic OIDC/SAML, API, provisioning result |
-| **JML correctness test** | Joiner/Mover/Leaver mới hơn snapshot có được áp lại không? | Event/version reconciliation, target readback |
-| **Security negative test** | Account disabled, revoked role/token/secret bị từ chối? | Deny outcomes và audit |
-| **Disaster game day** | Có đạt RTO/RPO khi mất một site/tenant control plane? | End-to-end timeline, owner actions |
-| **Compromise recovery test** | Có tìm điểm sạch, cô lập và thu hồi khóa/phiên nguy hiểm? | Incident security review, clean state evidence |
+| **Integrity test** | Are backup objects readable with valid digests? | Manifests, checksums, repository access |
+| **Component restore** | Can directory/IdP DB/configs restore per vendor docs? | Job results, schemas, consistency checks |
+| **Cryptographic recovery** | Can data be decrypted and signing keys/certs used properly? | Key recovery test, JWKS/SAML validation |
+| **IAM functional test** | Do login/refresh/policy/SCIM work? | Synthetic OIDC/SAML, API, provisioning results |
+| **JML correctness test** | Are Joiners/Movers/Leavers newer than snapshot reapplied? | Event/version reconciliation, target readbacks |
+| **Security negative test** | Are disabled accounts and revoked roles/tokens/secrets denied? | Deny outcomes and audits |
+| **Disaster game day** | Are RTO/RPO met when losing a site/tenant control plane? | End-to-end timeline, owner actions |
+| **Compromise recovery test** | Can a clean point be chosen, isolated, and risky keys/sessions revoked? | Incident security review, clean-state evidence |
 
-### 13.1 Một tình huống diễn tập JML bắt buộc
+### 13.1 Mandatory JML Drill Scenario
 
-1. Tạo danh tính thử nghiệm `U`, cho quyền `finance-approver` và xác minh truy cập.
-2. Tạo recovery point `T0`.
-3. Ở `T1`, ghi event Mover bỏ `finance-approver`; ở `T2`, ghi event Leaver disable `U`.
-4. Khôi phục snapshot `T0` trong môi trường thử nghiệm cô lập.
-5. Replay/reconcile từ nguồn JML có thẩm quyền với event/version đã lưu.
-6. Kiểm `U` vẫn bị disabled và không còn role Finance ở directory, IdP, PDP và các target liên quan.
-7. Thử login và request quyền đặc biệt: hệ thống phải từ chối; audit phải ghi nhận.
-8. Ghi thời gian recovery, các lệnh/đích lỗi và cửa sổ residual access đo được.
+1. Create test identity `U`, grant `finance-approver`, and confirm access.
+2. Take recovery point `T0`.
+3. At `T1`, record a Mover event removing `finance-approver`; at `T2`, record a Leaver event disabling `U`.
+4. Restore snapshot `T0` into an isolated test environment.
+5. Replay/reconcile from the authoritative JML source using stored events/versions.
+6. Verify `U` remains disabled and lacks Finance roles across directory, IdP, PDP, and targets.
+7. Attempt login and privileged requests: the system must deny; audits must record.
+8. Record recovery duration, any failing commands/targets, and measured residual access window.
 
-Nếu chỉ kiểm rằng `U` tồn tại trong directory sau restore, bài thử **chưa chứng minh được an toàn**.
+Merely checking that `U` exists in the directory post-restore **does not prove safety**.
 
-### 13.2 Diễn tập mất key và hạ tầng quản trị
+### 13.2 Key and Management-Plane Loss Drill
 
-Một game day khác nên mô phỏng trường hợp backup repository còn nguyên nhưng **SSO/PAM/KMS chính không dùng được**. Đội vận hành phải chứng minh có thể:
+Another game day should simulate backup repositories remaining intact while **primary SSO/PAM/KMS are unusable**. Operators must prove they can:
 
-- Xác minh người được phép và kích hoạt break-glass theo quy trình.
-- Lấy quyền truy cập recovery repository, giải mã theo đường được hỗ trợ.
-- Restore ở môi trường tách biệt và tạo lại trust được phê duyệt.
-- Kiểm OIDC/SAML signing, JWKS và khả năng revoke token cũ.
-- Thu hồi quyền khẩn cấp sau khi xong.
+- Verify authorized personnel and activate break-glass per procedure.
+- Access the recovery repository and decrypt via supported paths.
+- Restore in an isolated environment and re-establish approved trust.
+- Verify OIDC/SAML signing, JWKS, and ability to revoke older tokens.
+- Revoke emergency privileges upon completion.
 
-Điều này phát hiện vòng phụ thuộc điển hình: muốn khôi phục IdP phải vào vault, nhưng muốn vào vault lại cần login qua IdP bị lỗi.
+This uncovers classic dependency loops: to restore the IdP you need the vault, yet entering the vault requires logging in via the broken IdP.
 
-## 14. Monitoring, SLI/SLO cho backup IAM
+## 14. Monitoring and SLIs/SLOs for IAM Backups
 
-Các metric quan trọng:
+Key metrics:
 
-| Metric | Ý nghĩa | Gợi ý cảnh báo |
+| Metric | Meaning | Alert Suggestion |
 |---|---|---|
-| **Backup success by component** | Từng kho quan trọng có backup hợp lệ | Một thành phần bắt buộc chưa có recovery point |
-| **Last successful backup age** | Recovery point gần nhất cũ bao nhiêu | Vượt RPO thiết kế |
-| **Backup integrity / restore verification** | Bản sao đã kiểm tra đọc/restore được | Checksum hoặc restore drill FAIL |
-| **Restore test coverage** | Thành phần và tình huống đã diễn tập | Có critical dependency chưa được thử |
-| **Actual RTO/RPO** | Đo từ game day/incident | Vượt mục tiêu đã phê duyệt |
-| **Key recovery availability** | Mở được khóa theo đường khẩn cấp? | Không thể giải mã hoặc issuer trust lỗi |
-| **JML events after recovery point** | Lượng thay đổi phải replay | Backlog tăng, event thiếu version |
-| **Leaver revocation reconciliation** | Leaver đã xác nhận disabled trên target nào | Một đích quá deadline hoặc trạng thái không rõ |
-| **Privileged role drift** | Role/permission khác nguồn chuẩn sau restore | Quyền đã thu hồi bị hồi sinh |
-| **SCIM replay duplicate/failure** | Replay có idempotent, target đã hội tụ chưa | Duplicate account, retries, DLQ |
-| **Audit continuity** | Bằng chứng hoạt động trước/sau restore | Audit gap, sink không nhận log |
-| **Backup access and deletion attempts** | An ninh repository | Xóa trái phép, truy cập bất thường |
+| **Backup success by component** | Each critical store has valid backups | A mandatory component lacks a recovery point |
+| **Last successful backup age** | Age of newest recovery point | Exceeds designed RPO |
+| **Backup integrity / restore verification** | Copy verified readable/restorable | Checksum or restore drill FAIL |
+| **Restore test coverage** | Components and scenarios rehearsed | Critical dependency untested |
+| **Actual RTO/RPO** | Measured from game days/incidents | Exceeds approved targets |
+| **Key recovery availability** | Keys unlockable via emergency path? | Cannot decrypt or broken issuer trust |
+| **JML events after recovery point** | Volume of changes needing replay | Growing backlog, unversioned events |
+| **Leaver revocation reconciliation** | Which targets confirmed Leavers disabled | Target past deadline or unknown status |
+| **Privileged role drift** | Roles/permissions differ from authoritative source post-restore | Revoked permissions resurrected |
+| **SCIM replay duplicate/failure** | Was replay idempotent and did targets converge? | Duplicate accounts, retries, DLQ |
+| **Audit continuity** | Pre/post-restore activity evidence | Audit gaps, sink dropping logs |
+| **Backup access and deletion attempts** | Repository security | Unauthorized deletes, anomalous access |
 
-Ví dụ, một job hằng ngày báo `SUCCESS` nhưng **restore test chưa thực hiện trong 12 tháng** là dấu hiệu rủi ro. Ngược lại, một bản backup được kiểm trong lab vẫn cần diễn tập khôi phục thật khi directory, IdP, KMS và SCIM cùng phụ thuộc nhau.
+For example, a daily job reporting `SUCCESS` while **no restore test ran in 12 months** signals major risk. Conversely, a backup tested only in a lab still needs full drills covering directory, IdP, KMS, and SCIM interdependencies.
 
-### SLO phục hồi phải gồm kết quả bảo mật
+### Recovery SLOs Must Include Security Outcomes
 
-Ngoài “IdP hoạt động lại trong X phút”, cần mục tiêu như:
+Beyond "IdP back up within X minutes," include targets such as:
 
-- Tỷ lệ sự kiện Leaver/Mover sau recovery point được replay và xác nhận.
-- Thời gian tối đa privileged role có thể còn sai trước khi chặn/khắc phục.
-- Không có trường hợp account đã disabled theo nguồn chuẩn lại được cấp quyền trái chính sách sau restore.
-- Mọi session break-glass và temporary credential được đánh giá/thu hồi đúng hạn.
+- Percentage of post-recovery-point Leaver/Mover events replayed and confirmed.
+- Maximum duration privileged roles may remain drifted before blocking/remediation.
+- Zero cases of source-disabled accounts receiving unauthorized access post-restore.
+- All break-glass sessions and temporary credentials reviewed/revoked on schedule.
 
-Đây là những mục tiêu cần được thương lượng với Security, IAM, HR và chủ ứng dụng; không nên gắn một SLA tùy ý không có khả năng đo.
+These targets must be negotiated among Security, IAM, HR, and app owners; avoid setting arbitrary SLAs with no way to measure them.
 
-## 15. Các anti-pattern thường gặp
+## 15. Common Anti-Patterns
 
-**“Có hai replica thì đã có backup.”** Xóa nhầm và thay đổi policy sai có thể lan sang replica. Cần recovery point độc lập và retention.
+**"Having two replicas means we have a backup."** Accidental deletions and bad policy edits replicate across nodes. Independent recovery points and retention are required.
 
-**“Export cấu hình IdP là đủ để khôi phục.”** User/credentials, directory, secrets, signing keys, session/revocation và SCIM mapping có thể nằm ở các kho khác.
+**"Exporting IdP config is enough to recover."** Users/credentials, directories, secrets, signing keys, sessions/revocations, and SCIM mappings may live in other stores.
 
-**“Khôi phục bản backup mới nhất ngay lập tức.”** Nếu snapshot đã bị ảnh hưởng bởi sự cố an ninh hoặc chứa quyền sai, bản mới nhất chưa chắc là bản đáng tin cậy.
+**"Restore the latest backup immediately."** If a snapshot was already impacted by a security incident or holds bad permissions, the newest copy may not be trustworthy.
 
-**“Bật lại login ngay khi restore xong database.”** Leaver/role removal mới hơn recovery point có thể chưa được áp dụng, tạo quyền tồn dư.
+**"Re-enable logins as soon as the database restore finishes."** Post-recovery-point Leavers/role removals may not be applied yet, creating residual access.
 
-**“Phục hồi session từ backup để người dùng không cần đăng nhập lại.”** Có thể làm sống lại các phiên đã revoke. Cần đánh giá theo cơ chế session thực tế.
+**"Restore sessions from backup so users don't have to log in again."** Can resurrect revoked sessions. Evaluate against actual session mechanics.
 
-**“Sao chép private key ra ổ chung để dễ cứu.”** Làm tăng nguy cơ lộ khóa ký hoặc khóa giải mã. Dùng key-management recovery được phê duyệt và kiểm toán.
+**"Copy private keys to a shared drive for easy rescue."** Raises exposure risk for signing or decryption keys. Use approved, audited key-management recovery.
 
-**“Backup có mã hóa thì không cần thử giải mã.”** Nếu KMS/escrow không truy cập được khi disaster, bản backup không dùng được.
+**"Backups are encrypted, so no need to test decryption."** If KMS/escrow is unreachable during a disaster, backups become unusable.
 
-**“Replay mọi event bằng thứ tự nhận message.”** Duplicates và out-of-order có thể tái kích hoạt user hoặc tạo tài khoản trùng. Cần idempotency và version.
+**"Replay all events in arrival order."** Duplicates and out-of-order delivery can reactivate users or create duplicate accounts. Enforce idempotency and versioning.
 
-**“SCIM target sẽ tự theo trạng thái IAM sau restore.”** Hệ thống đích có thể giữ account/session độc lập. Phải đọc lại và reconcile từng target.
+**"SCIM targets will automatically match IAM state after restore."** Targets may retain independent accounts/sessions. Read back and reconcile per target.
 
-**“Restore tốt nghĩa là audit đầy đủ.”** Cần kiểm riêng log pipeline, retention và bằng chứng của thao tác admin/JML.
+**"A clean restore means auditing is complete."** Independently verify log pipelines, retention, and evidence of admin/JML actions.
 
-**“Chỉ quản trị viên IAM được xóa backup là đủ bảo vệ.”** Nếu cùng credential bị compromise, attacker có thể phá cả hệ thống sản xuất và recovery points. Cần phân quyền độc lập, cảnh báo và immutable retention khi phù hợp.
+**"Only IAM admins can delete backups, so they're safe."** If those credentials are compromised, an attacker can wipe both production and recovery points. Enforce separate permissions, alerting, and immutable retention where appropriate.
 
-**“Đã có runbook thì không cần diễn tập.”** Quy trình có thể phụ thuộc quyền, mạng, khóa hoặc con người không còn sẵn. Phải thử end-to-end định kỳ.
+**"We have runbooks, so no need to drill."** Procedures may rely on permissions, networks, keys, or personnel no longer ready. Test end-to-end regularly.
 
-## 16. Checklist thiết kế và vận hành Backup IAM
+## 16. IAM Backup Design and Operations Checklist
 
-### Trước khi sự cố xảy ra
+### Before an Incident Occurs
 
-- [ ] Có inventory source-of-truth và dependency của HR, directory, IdP, SSO, SCIM, RBAC/ABAC, secrets, audit?
-- [ ] Mỗi thành phần có RTO, RPO, owner, backup/restore method và retention được phê duyệt?
-- [ ] Snapshot/export có application consistency và recovery manifest?
-- [ ] Có bản sao bảo vệ độc lập, encryption, giới hạn quyền xóa và cảnh báo bất thường?
-- [ ] Có phương án lấy khóa giải mã khi IdP/PAM/KMS chính không khả dụng?
-- [ ] Có event journal/desired-state để replay Joiner, Mover, Leaver theo version/idempotency?
-- [ ] Có runbook restore riêng cho AD DS/LDAP/IdP và tích hợp SaaS?
-- [ ] Có test định kỳ, bao gồm security negative cases và break-glass?
+- [ ] Inventory sources of truth and dependencies across HR, directory, IdP, SSO, SCIM, RBAC/ABAC, secrets, and auditing?
+- [ ] Every component has approved RTO, RPO, owner, backup/restore method, and retention?
+- [ ] Snapshots/exports ensure application consistency and have recovery manifests?
+- [ ] Independently protected copies, encryption, restricted deletion rights, and anomaly alerts?
+- [ ] Path to retrieve decryption keys when primary IdP/PAM/KMS are unavailable?
+- [ ] Event journal/desired state supports versioned/idempotent replay for Joiner, Mover, Leaver?
+- [ ] Dedicated restore runbooks for AD DS/LDAP/IdP and SaaS integrations?
+- [ ] Periodic tests covering security negative cases and break-glass?
 
-### Khi thực hiện restore
+### During Restoration
 
-- [ ] Đã xác định nguyên nhân, phạm vi và recovery point đủ tin cậy?
-- [ ] Đã khoanh vùng đường xác thực/quyền chưa được xác minh?
-- [ ] Đã khôi phục config, dữ liệu, certificate/key và dependencies theo sản phẩm?
-- [ ] Đã áp lại Leaver/role revocation mới hơn backup trước khi mở traffic nhạy cảm?
-- [ ] Đã kiểm SCIM target, session/token và account mapping thực tế?
-- [ ] Đã kiểm chứng denied login của disabled user và denied access của revoked role?
+- [ ] Root cause, scope, and trustworthy recovery point confirmed?
+- [ ] Unverified authentication/authorization paths isolated?
+- [ ] Config, data, certificates/keys, and dependencies restored per product docs?
+- [ ] Post-backup Leaver/role revocations reapplied before opening sensitive traffic?
+- [ ] SCIM targets, sessions/tokens, and real account mappings verified?
+- [ ] Denied logins for disabled users and denied access for revoked roles verified?
 
-### Sau khôi phục
+### After Recovery
 
-- [ ] Có đủ bằng chứng technical restore, identity consistency, security correctness, integration?
-- [ ] Đã xử lý backlog JML, audit gap, duplicate accounts và privileged role drift?
-- [ ] Đã thu hồi break-glass, temporary permissions và credential theo chính sách?
-- [ ] Đã ghi actual RTO/RPO, residual access và trạng thái owner escalation?
-- [ ] Đã cập nhật kế hoạch backup/restore dựa trên những lỗi phát hiện trong game day/incident?
+- [ ] Evidence collected for technical restore, identity consistency, security correctness, and integration?
+- [ ] JML backlogs, audit gaps, duplicate accounts, and privileged role drift resolved?
+- [ ] Break-glass, temporary permissions, and credentials revoked per policy?
+- [ ] Actual RTO/RPO, residual access, and owner escalation statuses recorded?
+- [ ] Backup/restore plan updated from defects uncovered during game days/incidents?
 
-## 17. Bài tập tình huống
+## 17. Case Studies
 
-### Tình huống A — Backup cũ hồi sinh Leaver
+### Case A — Old Backup Resurrects a Leaver
 
-01:00, directory backup chứa user `alex` còn `ACTIVE`. 02:00, HR quyết định nghỉ việc, IAM disable user và thu hồi nhóm admin. 03:00, lỗi storage làm mất directory; lúc 03:20 đội vận hành restore snapshot 01:00.
+At 01:00, a directory backup captures user `alex` as `ACTIVE`. At 02:00, HR records termination; IAM disables the user and removes admin groups. At 03:00, storage fails and wipes the directory; at 03:20, operations restores the 01:00 snapshot.
 
-**Câu hỏi:** Những cổng kiểm tra nào phải đạt trước khi mở login? Làm sao chứng minh `alex` không được cấp lại quyền ở IdP và ứng dụng?
+**Question:** Which verification gates must pass before opening logins? How do you prove `alex` is not re-granted access in the IdP and applications?
 
-*Gợi ý:* HR/IAM journal, trạng thái mới nhất, replay version, target confirmation, session/token revocation và negative login test.
+*Hint:* HR/IAM journal, latest state, version replay, target confirmations, session/token revocation, and negative login tests.
 
-### Tình huống B — Key không khôi phục được
+### Case B — Unrecoverable Decryption Key
 
-Database IdP backup hợp lệ và checksum đúng nhưng toàn bộ key decryption chỉ có trong một KMS của region đã mất. Đội vận hành không đăng nhập được vault vì vault dùng chính SSO đang outage.
+The IdP database backup is valid with matching checksums, but all decryption keys live inside a KMS in the lost region. Operators cannot enter the vault because the vault relies on the broken SSO.
 
-**Câu hỏi:** Đây là lỗi kỹ thuật nào trong kế hoạch backup? Cần thiết kế custodian, key recovery và break-glass ra sao để phục hồi được mà không lộ secret?
+**Question:** What technical flaw exists in this backup plan? How should custodianship, key recovery, and break-glass be designed to recover without exposing secrets?
 
-*Gợi ý:* Failure domain, independence, mã hóa và thử giải mã trong game day.
+*Hint:* Failure domains, independence, encryption, and decryption drills in game days.
 
-### Tình huống C — SCIM duplicate sau replay
+### Case C — SCIM Duplicates After Replay
 
-Một Joiner được tạo ở SaaS sau snapshot. IAM mất database và khôi phục mapping cũ; khi chạy lại event, connector thấy chưa có mapping nên gửi `POST Create` thêm lần nữa.
+A Joiner was created in SaaS after the snapshot. IAM loses its database and restores older mappings; upon replaying events, the connector sees no mapping and sends `POST Create` a second time.
 
-**Câu hỏi:** Làm sao ngăn duplicate user, tìm lại external ID và xác nhận trạng thái đúng mà không dựa vào trạng thái cache?
+**Question:** How do you prevent duplicate users, recover external IDs, and verify accurate state without relying on cached state?
 
-*Gợi ý:* Stable ID, idempotency, lookup/readback target, desired/actual state và reconciliation.
+*Hint:* Stable IDs, idempotency, target lookup/readback, desired/actual state, and reconciliation.
 
-### Tình huống D — Restore policy cũ mở quyền Finance
+### Case D — Restoring Old Policy Reopens Finance Access
 
-Policy backup từ một tuần trước cho phép nhóm `finance-leads` phê duyệt giao dịch lớn. Hôm qua vai trò đó bị thu hồi theo quyết định bảo mật. Sau restore, API lại trả `allow`.
+A week-old policy backup allowed `finance-leads` to approve large transactions. Yesterday that role was revoked by a security decision. After restore, the API starts returning `allow` again.
 
-**Câu hỏi:** Cần bảo quản những version nào, dùng kiểm thử negative case ra sao và tại sao API trả 200 không chứng minh recovery thành công?
+**Question:** Which versions must be preserved, how should negative tests be applied, and why does an API returning 200 not prove recovery succeeded?
 
-*Gợi ý:* Policy version, RBAC/ABAC source, audit approval, security correctness, deny test.
+*Hint:* Policy versions, RBAC/ABAC sources, audit approvals, security correctness, and deny tests.
 
-### Tình huống E — Backup bị xóa trong incident
+### Case E — Backups Deleted During an Incident
 
-Attacker có quyền admin IdP và phát hiện backup repository dùng cùng credential quản trị và cùng tenant. Họ xóa các bản backup gần nhất trước khi gây outage.
+An attacker gains IdP admin rights and discovers the backup repository uses the same admin credentials and tenant. They delete recent backups before triggering an outage.
 
-**Câu hỏi:** Những biện pháp kiến trúc và vận hành nào giúp bảo vệ recovery points? Trong quá trình khôi phục, làm sao chọn bản còn tin cậy?
+**Question:** Which architectural and operational controls protect recovery points? During recovery, how do you select a still-trustworthy copy?
 
-*Gợi ý:* Independent access, immutable/offline copy, audit, clean recovery point và security incident response.
+*Hint:* Independent access, immutable/offline copies, auditing, clean recovery points, and security incident response.
 
-## 18. Điều cần ghi nhớ
+## 18. Key Takeaways
 
-**Backup IAM** là khả năng phục hồi **dữ liệu danh tính, cấu hình xác thực, chính sách quyền và bằng chứng vòng đời** sau khi nguồn bị lỗi hoặc không còn tin cậy. Một bản sao chỉ thực sự có giá trị khi **đọc được, giải mã được, khôi phục được và cho ra trạng thái truy cập đúng**. Trong mô hình **Joiner–Mover–Leaver**, khôi phục phải đi cùng **đối soát những quyết định mới hơn snapshot**, nhất là disable Leaver và thu hồi role đặc quyền. Hãy đánh giá thành công bằng cả **RTO/RPO, tính toàn vẹn backup, khả năng phục hồi login** và **bằng chứng không tái cấp những quyền đã bị thu hồi**.
+**IAM backup** is the capability to recover **identity data, authentication configurations, permission policies, and lifecycle evidence** after sources fail or lose trust. A backup holds real value only when it is **readable, decryptable, restorable, and yields accurate access state**. In the **Joiner–Mover–Leaver** model, recovery must pair with **reconciling decisions newer than the snapshot**, especially Leaver disablements and privileged role revocations. Judge success by **RTO/RPO, backup integrity, login restoration**, and **proof that revoked permissions are never re-granted**.

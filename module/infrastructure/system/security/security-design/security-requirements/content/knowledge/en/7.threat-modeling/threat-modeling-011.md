@@ -1,672 +1,672 @@
-# Threat model review
+# Threat Model Review
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson Objectives and Scope
 
-**Threat model review** là hoạt động rà soát một mô hình đe dọa để xác định mô hình có phản ánh đúng phần hệ thống đang xét, đã xem xét các đường gây hại quan trọng và đã liên kết chúng với biện pháp xử lý cùng bằng chứng phù hợp hay chưa.
+A **threat model review** is the activity of reviewing a threat model to determine whether it accurately reflects the examined system slice, considers key harm paths, and links them with appropriate treatments and evidence.
 
-Một sơ đồ đẹp hoặc một danh sách đe dọa dài chưa đủ để kết luận mô hình có ích. Người rà soát cần hiểu các giả định, đường dữ liệu, quyền và giới hạn của kết luận.
+A neat diagram or a long list of threats is insufficient to conclude a model is useful. Reviewers must understand assumptions, data flows, privileges, and limits of conclusions.
 
-Trong chương **Threat modeling** của module yêu cầu bảo mật, hoạt động này giúp nối:
+In the **Threat modeling** chapter of the security requirements module, this activity connects:
 
-- Mục tiêu bảo vệ với tài sản và hậu quả nghiệp vụ.
-- Kiến trúc với nguồn đe dọa, điều kiện và đường gây hại.
-- Đe dọa với yêu cầu bảo mật cụ thể, đo được.
-- Yêu cầu với cấu hình, phép kiểm thử và bằng chứng.
-- Rủi ro còn lại với trách nhiệm và quyết định xử lý.
+- Protection goals with assets and business consequences.
+- Architecture with threat sources, preconditions, and harm paths.
+- Threats with concrete, measurable security requirements.
+- Requirements with configurations, tests, and evidence.
+- Residual risks with accountability and treatment decisions.
 
-Sau bài học, bạn có thể chuẩn bị một gói rà soát, dẫn dắt việc xem xét có cấu trúc, ghi phát hiện đúng phạm vi và xác định điều kiện xác minh lại. Bài cũng làm rõ vì sao “đã review threat model” chưa đồng nghĩa “hệ thống đã an toàn”.
+After this lesson, you can prepare a review package, lead structured reviews, document properly scoped findings, and define re-verification conditions. This lesson also clarifies why "threat model reviewed" does not equate to "the system is secure."
 
-Các vai trò, mức xử lý và ngưỡng thời gian trong ví dụ là **quy ước minh họa**, cần được tổ chức xác nhận trước khi áp dụng.
+Roles, severity levels, and time thresholds in examples are **illustrative conventions** requiring organizational confirmation before adoption.
 
-## 2. Rà soát điều gì và kết luận đến đâu?
+## 2. What to Review and How Far Conclusions Reach
 
-### 2.1. Bốn nhóm câu hỏi
+### 2.1. Four Question Groups
 
-Một cách tổ chức việc rà soát:
+One way to structure a review:
 
-| Nhóm | Câu hỏi chính | Kết quả mong muốn |
+| Group | Core Question | Desired Output |
 | --- | --- | --- |
-| Đúng đối tượng | Mô hình có mô tả đúng hệ thống, phiên bản và phạm vi không? | Phạm vi, thành phần, luồng và giả định rõ |
-| Đủ đường gây hại | Có bỏ sót tác nhân, tài sản, quyền hoặc luồng quan trọng không? | Kịch bản đe dọa có căn cứ và khoảng trống được ghi nhận |
-| Xử lý phù hợp | Kiểm soát có giải quyết đúng cơ chế gây hại không? | Yêu cầu, nơi thực hiện và giới hạn rõ |
-| Đủ bằng chứng | Dựa vào đâu để tin yêu cầu đã được đáp ứng? | Phép kiểm chứng, bằng chứng và phần chưa xác minh |
+| Right target | Does the model describe the exact system, version, and scope? | Clear scope, components, flows, and assumptions |
+| Sufficient harm paths | Were key actors, assets, privileges, or flows missed? | Justified threat scenarios and documented gaps |
+| Fit treatment | Do controls address the actual harm mechanism? | Clear requirements, enforcement points, and limits |
+| Sufficient evidence | On what basis do we trust requirements are met? | Verification tests, evidence, and unverified portions |
 
-Đây là cách nhóm câu hỏi thực hành trong bài, không phải một quy trình chứng nhận bắt buộc.
+This is a practical grouping used in this lesson, not a mandatory certification process.
 
-### 2.2. Phân biệt review với các hoạt động khác
+### 2.2. Distinguishing Reviews from Other Activities
 
-| Hoạt động | Trọng tâm | Giới hạn |
+| Activity | Focus | Limits |
 | --- | --- | --- |
-| Threat model review | Độ phù hợp và tính đầy đủ có căn cứ của mô hình cùng cách xử lý đe dọa | Không tự chứng minh mọi kiểm soát đã chạy đúng |
-| Code review | Thiết kế và hành vi thể hiện trong mã | Có thể chưa thấy cấu hình, dữ liệu và đường vận hành thực tế |
-| Kiểm thử bảo mật | Hành vi quan sát được trong điều kiện thử | Không tự bao phủ mọi đường hoặc phiên bản |
-| Kiểm tra cấu hình | Trạng thái của cơ chế đã triển khai | Chưa đủ chứng minh logic nghiệp vụ hoặc tính bao phủ |
-| Diễn tập vận hành | Phát hiện, ứng phó, phục hồi trong kịch bản | Kết luận cần giữ đúng điều kiện và loại sự cố |
-| Quyết định phát hành | Có cho phép triển khai trong điều kiện đã định không | Phụ thuộc thẩm quyền và cơ chế quản trị của dự án |
+| Threat model review | Fit and justified completeness of the model and threat treatments | Does not prove every control runs accurately |
+| Code review | Design and behavior expressed in code | May miss live configs, data, and operational routes |
+| Security testing | Behavior observed under test conditions | Does not automatically cover all paths or versions |
+| Configuration review | State of deployed mechanisms | Insufficient to prove business logic or full coverage |
+| Operational drills | Detection, response, recovery in scenarios | Conclusions must stay bound to tested conditions and incident types |
+| Release decision | Whether deployment is allowed under defined conditions | Depends on project governance and authority |
 
-Các hoạt động hỗ trợ nhau. Một review có thể yêu cầu bổ sung kiểm thử hoặc kiểm tra cấu hình, nhưng không được ghi rằng đã có kết quả khi công việc đó chưa thực hiện.
+These activities support each other. A review may request extra tests or configuration checks, yet must never record passing outcomes before that work runs.
 
-### 2.3. Tách ba mức kết luận
+### 2.3. Separating Three Conclusion Levels
 
-1. **Mô hình có cơ sở về thiết kế:** các đường và yêu cầu đã được giải thích trong phạm vi.
-2. **Kiểm soát có bằng chứng thực hiện:** đã có cấu hình hoặc triển khai liên quan.
-3. **Hành vi được xác minh:** các phép thử và diễn tập có kết quả trong điều kiện nêu rõ.
+1. **Design-grounded model:** paths and requirements are explained within scope.
+2. **Evidence of control implementation:** relevant configurations or implementations exist.
+3. **Verified behavior:** tests and drills show outcomes under explicitly stated conditions.
 
-Ví dụ, sơ đồ có nút “kiểm tra quyền” hỗ trợ hiểu thiết kế. Nó chưa chứng minh mọi endpoint đều gọi cơ chế đó.
+For example, a diagram node saying "check permissions" aids understanding design. It does not prove every endpoint invokes that check.
 
-Kết luận review phải nêu đang ở mức nào, bằng chứng nào đã xem và phần nào chưa được xác minh.
+Review conclusions must state which level has been reached, which evidence was inspected, and what remains unverified.
 
-## 3. Khi nào cần rà soát?
+## 3. When Should a Review Occur?
 
-Có thể thực hiện tại những thời điểm:
+Reviews can happen at these milestones:
 
-- Khi có thiết kế ban đầu đủ để phân tích.
-- Trước thay đổi về danh tính, quyền hoặc dữ liệu nhạy cảm.
-- Khi thêm API, đường tải, xuất, worker hoặc tích hợp.
-- Khi thay đổi miền quản trị, mạng, lưu trữ hay nhà cung cấp.
-- Khi đổi phương án backup và phục hồi.
-- Trước một mốc phát hành theo cơ chế của dự án.
-- Sau sự cố hoặc phát hiện cho thấy mô hình đã bỏ sót đường gây hại.
-- Theo chu kỳ phù hợp với mức thay đổi và hậu quả.
+- When initial design is concrete enough to analyze.
+- Before changes to identity, permissions, or sensitive data.
+- When adding APIs, download paths, exports, workers, or integrations.
+- When changing administrative domains, networks, storage, or providers.
+- When changing backup and recovery plans.
+- Before release milestones per project governance.
+- After incidents or findings show the model missed a harm path.
+- Periodically proportionate to rate of change and impact.
 
-Không cần chờ hệ thống hoàn thiện mới review. Review sớm có thể tìm ra yêu cầu còn thiếu trước khi kiến trúc khó thay đổi.
+Do not wait until the system is finished to review. Early reviews uncover missing requirements before architecture hardens.
 
-Ngược lại, kết quả review của thiết kế cũ không tự áp dụng cho một đường dữ liệu mới. Cần xác định thay đổi nào làm kết luận phải được xem xét lại.
+Conversely, review conclusions on an old design do not automatically cover a new data path. Define which changes invalidate conclusions and trigger re-review.
 
-## 4. Chuẩn bị gói đầu vào
+## 4. Preparing the Input Package
 
-### 4.1. Những thông tin cần có
+### 4.1. Required Information
 
-| Đầu vào | Nội dung tối thiểu | Vì sao cần |
+| Input | Minimum Content | Why Needed |
 | --- | --- | --- |
-| Phạm vi và phiên bản | Chức năng, môi trường, dữ liệu, phần nằm ngoài phạm vi | Ngăn kết luận vượt đối tượng đã xem |
-| Use case và quy tắc nghiệp vụ | Ai được làm gì, với tài nguyên nào, trong trạng thái nào | Xác định hành vi hợp lệ và hành vi ngoài quyền |
-| Tài sản và phân loại | Dữ liệu, danh tính, cấu hình, log, backup và chủ sở hữu | Xác định hậu quả và nhu cầu bảo vệ |
-| DFD hoặc mô tả tương đương | Thành phần, kho, luồng và ranh giới tin cậy | Tìm đường vào, đường ra và nơi đổi quyền |
-| Danh sách đe dọa | Nguồn, sự kiện, điều kiện, tài sản và tác động | Tránh chỉ có tên kỹ thuật tấn công |
-| Kiểm soát và yêu cầu | Mã, phạm vi, nơi thực hiện, tiêu chí | Đánh giá tính phù hợp và khả năng kiểm chứng |
-| Giả định và phụ thuộc | Danh tính, khóa, thời gian, dịch vụ dùng chung, vận hành | Nhận diện điều kiện làm mô hình mất hiệu lực |
-| Bằng chứng hiện có | Cấu hình, kết quả thử, diễn tập, giới hạn | Phân biệt thiết kế với trạng thái đã xác minh |
-| Thay đổi từ lần trước | Luồng mới, quyền mới, dữ liệu mới, phát hiện đã sửa | Tập trung vào phần có thể thay đổi rủi ro |
-| Công việc và quyết định còn mở | Chủ sở hữu, thời hạn, ngoại lệ và chấp nhận rủi ro | Biết điều gì chưa được giải quyết |
+| Scope and version | Features, environment, data, exclusions | Prevents conclusions exceeding inspected target |
+| Use cases and business rules | Who can do what, on which resources, in which states | Separates valid behavior from out-of-scope behavior |
+| Assets and classification | Data, identities, configs, logs, backups, owners | Establishes consequences and protection needs |
+| DFD or equivalent | Components, stores, flows, trust boundaries | Locates entry, exit, and privilege-shift points |
+| Threat list | Source, event, preconditions, asset, impact | Avoids bare lists of attack-technique names |
+| Controls and requirements | IDs, scope, enforcement points, criteria | Evaluates fit and verifiability |
+| Assumptions and dependencies | Identities, keys, time, shared services, operations | Identifies conditions that could break the model |
+| Existing evidence | Configs, test results, drills, limits | Distinguishes design intent from verified status |
+| Changes since last time | New flows, new rights, new data, fixed findings | Focuses effort where risk shifted |
+| Open tasks and decisions | Owners, deadlines, exceptions, risk acceptances | Clarifies unresolved items |
 
-Không cần mọi tài liệu đều dài. Cần đủ thông tin để trả lời các câu hỏi trọng tâm và liên kết được với nhau.
+Not every document needs to be lengthy. Provide enough information to answer core questions and connect items together.
 
-### 4.2. Xử lý đầu vào thiếu
+### 4.2. Handling Missing Inputs
 
-Nếu thiếu nguồn quyền hoặc đường tải chưa được mô tả, có thể tiếp tục các phần độc lập, đồng thời ghi giới hạn và công việc cần bổ sung.
+If permission sources or download routes lack descriptions, proceed with independent sections while recording gaps and follow-up actions.
 
-Không ép toàn bộ review thành một kết luận đạt chỉ để hoàn thành cuộc họp. Cũng không cần dừng mọi phân tích chỉ vì một thông tin phụ chưa rõ.
+Never force an entire review to "pass" just to wrap up a meeting. Also do not stall all analysis solely because a minor detail is unclear.
 
-Phần thiếu ảnh hưởng trực tiếp đến kết luận phải được nêu trong báo cáo. Ví dụ:
+Missing inputs directly affecting conclusions must appear in the report. Example:
 
-> Chưa thể kết luận về thu hồi quyền đầu cuối vì chưa có mô tả giao diện cung cấp tệp từ kho xuất.
+> Cannot conclude on end-to-end permission revocation because the export store's file-serving interface lacks documentation.
 
-### 4.3. Bảo vệ tài liệu review
+### 4.3. Protecting Review Artifacts
 
-Threat model và phát hiện có thể tiết lộ cấu trúc hệ thống, điểm yếu và phạm vi quyền. Cần phân quyền người xem, giữ phiên bản và không đưa giá trị bí mật thật vào hồ sơ.
+Threat models and findings can expose system structure, weaknesses, and privilege scopes. Restrict viewer access, keep version control, and omit live secrets from records.
 
-Bằng chứng nên dùng dữ liệu tổng hợp hoặc tham chiếu đã lọc. Token, mật khẩu và khóa riêng không cần xuất hiện trong tài liệu để chứng minh một điểm thiết kế.
+Evidence should use synthetic data or sanitized references. Tokens, passwords, and private keys never need to appear in documentation to prove a design point.
 
-## 5. Phân công vai trò và trách nhiệm
+## 5. Assigning Roles and Responsibilities
 
-| Vai trò | Đóng góp chính |
+| Role | Key Contribution |
 | --- | --- |
-| Chủ sở hữu nghiệp vụ hoặc dữ liệu | Xác nhận tài sản, hậu quả và quy tắc sử dụng |
-| Người thiết kế, phát triển | Giải thích luồng, ràng buộc và nơi thực hiện kiểm soát |
-| Vận hành, nền tảng | Làm rõ cấu hình, quyền thực tế, giám sát và phục hồi |
-| Kiểm thử | Đề xuất phép thử, dữ liệu và bằng chứng |
-| Người rà soát bảo mật | Đặt câu hỏi về giả định, đường gây hại và độ phù hợp kiểm soát |
-| Người chịu trách nhiệm xử lý rủi ro | Theo dõi hành động và đề xuất quyết định |
-| Vai trò có thẩm quyền quyết định | Chấp nhận phạm vi, rủi ro hoặc điều kiện theo quy chế dự án |
+| Business or data owner | Confirms assets, consequences, and usage rules |
+| Designers, developers | Explain flows, constraints, and control enforcement points |
+| Operations, platform | Clarify configs, actual privileges, monitoring, and recovery |
+| Testing | Proposes tests, data, and evidence |
+| Security reviewer | Challenges assumptions, harm paths, and control adequacy |
+| Risk treatment owner | Tracks actions and proposes decisions |
+| Authorized decision maker | Accepts scope, risk, or conditions per project governance |
 
-Không nhất thiết mỗi vai trò là một người riêng ở mọi nhóm. Tuy nhiên, phần có hậu quả lớn cần mức kiểm tra độc lập phù hợp với cơ chế quản trị đã xác định.
+Each role need not map to a separate individual in every team. High-consequence areas still need appropriate independence per defined governance.
 
-Người review không tự trở thành chủ sở hữu mọi rủi ro. Người phát triển cũng không mặc nhiên có thẩm quyền chấp nhận mọi hậu quả nghiệp vụ.
+Reviewers do not become owners of every risk. Developers also do not automatically hold authority to accept every business consequence.
 
-Mỗi phát hiện cần biết ai xử lý, ai xác minh và ai quyết định nếu còn rủi ro chưa giải quyết.
+Every finding needs an assignee, verifier, and decision maker if residual risk remains.
 
-## 6. Thực hiện review theo các bước có cấu trúc
+## 6. Conducting a Structured Review
 
-### 6.1. Xác nhận phạm vi trước
+### 6.1. Confirm Scope First
 
-Nêu rõ đang review thiết kế hay môi trường đã triển khai, phiên bản nào và thay đổi nào đang xét.
+State explicitly whether reviewing design or deployed environments, which version, and which changes.
 
-Kiểm tra mục tiêu bảo vệ và quy tắc. Nếu “người chấm được xem kết quả” chưa nêu lớp, kỳ đánh giá hoặc phân công, cần làm rõ trước khi kết luận cơ chế quyền đủ.
+Verify protection goals and rules. If "graders can view results" omits class, grading period, or assignment rules, clarify before concluding permission mechanisms suffice.
 
-### 6.2. Đi theo luồng dữ liệu
+### 6.2. Trace Data Flows
 
-Đi từ đầu vào tới xử lý, lưu, đầu ra và các luồng hỗ trợ:
+Follow inputs through processing, storage, outputs, and support flows:
 
-- Ai cung cấp dữ liệu và có thể sửa trường nào?
-- Danh tính được kiểm chứng ở đâu?
-- Quyền gắn với hành động và tài nguyên nào?
-- Thành phần nào có thể gọi trực tiếp, bỏ qua lớp trước?
-- Dữ liệu được lưu thêm ở cache, bản tạm, log hoặc bản xuất nào?
-- Có đường nào không được vẽ nhưng vẫn tồn tại?
-- Khi dữ liệu được phục hồi, điều gì trở lại từ quá khứ?
+- Who supplies data and which fields can they alter?
+- Where is identity verified?
+- Which actions and resources bind to permissions?
+- Which components can be called directly, bypassing prior tiers?
+- Where else is data stored—caches, temp files, logs, or exports?
+- Do undocumented paths exist in practice?
+- When restoring data, what returns from the past?
 
-DFD là đầu vào hữu ích, nhưng tên mũi tên không phải bằng chứng kiểm soát. “Yêu cầu đã được xác thực” cần được giải thích bằng cơ chế và nguồn đáng tin cậy.
+DFDs are helpful inputs, yet arrow labels are not proof of controls. "Authenticated request" requires explaining the mechanism and trusted source.
 
-### 6.3. Xem xét tác nhân và điều kiện
+### 6.3. Examine Actors and Preconditions
 
-Không chỉ xem người ngoài chưa đăng nhập. Cần cân nhắc người dùng đúng vai trò nhưng ngoài phạm vi, phiên bị chiếm, danh tính dịch vụ, người vận hành thao tác nhầm và phụ thuộc hỏng.
+Look beyond unauthenticated outsiders. Consider users holding valid roles operating out of scope, hijacked sessions, service identities, operator mistakes, and failing dependencies.
 
-Với mỗi kịch bản, hỏi tác nhân cần quyền gì và có thể tiếp cận đường nào. Không mặc định mọi tác nhân có quyền quản trị hoặc mọi thành phần nội bộ đều đáng tin.
+For each scenario, ask what privileges the actor needs and which paths they can reach. Never assume every actor holds admin rights or every internal component is trustworthy.
 
-### 6.4. Đánh giá cách xử lý
+### 6.4. Evaluate Treatments
 
-Mỗi biện pháp cần gắn với cơ chế gây hại:
+Tie each measure to the harm mechanism:
 
-- Ngăn điều gì?
-- Giới hạn phạm vi nào?
-- Phát hiện hoặc phục hồi phần nào?
-- Phụ thuộc gì để có hiệu lực?
-- Hành vi nào vẫn còn khả thi?
+- What does it prevent?
+- Which scope does it limit?
+- Which part does it detect or recover?
+- What does its effectiveness depend on?
+- Which behaviors remain feasible?
 
-Mã hóa không sửa phân quyền sai. Audit không tự chặn lần truy cập đầu tiên. Backup không thu hồi dữ liệu đã lộ. Review cần chỉ ra các giới hạn này trong lập luận xử lý.
+Encryption does not fix broken authorization. Auditing does not block the first unauthorized access. Backups do not retract disclosed data. Reviews must surface these limits in treatment rationales.
 
-### 6.5. Kết thúc bằng công việc và giới hạn rõ
+### 6.5. Close with Concrete Actions and Bounds
 
-Không chỉ kết thúc bằng “mọi người đồng ý”. Cần tổng hợp:
+Never end merely with "everyone agrees." Summarize:
 
-- Phạm vi đã xem và phần chưa xem.
-- Phát hiện, giả định và câu hỏi còn mở.
-- Yêu cầu hoặc thay đổi cần thực hiện.
-- Người xử lý và tiêu chí xác minh.
-- Rủi ro còn lại và nơi quyết định.
-- Phiên bản mô hình cần cập nhật.
+- Reviewed scope and unreviewed portions.
+- Findings, assumptions, and open questions.
+- Required requirements or changes.
+- Assignees and verification criteria.
+- Residual risks and decision venues.
+- Model version needing updates.
 
-## 7. Bộ câu hỏi rà soát theo chủ đề
+## 7. Topic-Based Review Question Set
 
-| Chủ đề | Câu hỏi cần hỏi | Dấu hiệu cần phân tích thêm |
+| Topic | Questions to Ask | Warning Signs Needing Deeper Analysis |
 | --- | --- | --- |
-| Tài sản và dữ liệu | Có thông tin xác thực, dữ liệu cá nhân, cấu hình hoặc bản sao nào bị bỏ sót? | Chỉ liệt kê cơ sở dữ liệu chính |
-| Danh tính | Ai cấp, kiểm chứng và thu hồi; các điểm tiếp nhận có cùng ý nghĩa không? | Chỉ ghi “dùng đăng nhập tập trung” |
-| Phân quyền | Quyền theo tài nguyên, hành động và thời điểm nào? | Chỉ kiểm tra vai trò chung hoặc chỉ ở giao diện |
-| Danh tính dịch vụ | Quyền kỹ thuật có mở rộng yêu cầu của người khởi tạo không? | Worker có quyền rộng nhưng không có phạm vi tác vụ |
-| Luồng bất đồng bộ | Điều gì xảy ra khi quyền đổi lúc công việc đang chờ hoặc chạy? | Chỉ kiểm tra lúc tạo tác vụ |
-| Dữ liệu đầu ra | Có tiêu đề, bản xem trước, cache, tệp xuất hoặc đường tải trực tiếp không? | DFD kết thúc ở API mà không mô tả nơi cung cấp tệp |
-| Audit | Sự kiện gì được ghi, ở đâu, trong bao lâu và ai sửa được? | “Log đầy đủ” nhưng không có danh sách trường |
-| Giới hạn tài nguyên | Có giới hạn theo yêu cầu, người dùng, tác vụ và toàn hệ thống không? | Chỉ giới hạn kích thước đầu ra |
-| Phục hồi | Dữ liệu, khóa và quyền có trở lại đúng trạng thái không? | Chỉ xác nhận có backup |
-| Phụ thuộc | Một lỗi chung có làm mất cả phòng ngừa và phục hồi không? | Cùng danh tính có thể phá dữ liệu chính và mọi bản sao |
-| Bằng chứng | Kết quả có đúng phiên bản, môi trường và đường đang xét không? | Dùng kết quả cũ cho luồng mới |
-| Rủi ro còn lại | Phần nào vẫn gây hại và ai quyết định? | Chỉ có nhãn “thấp”, không có lý do hoặc điều kiện |
+| Assets and data | Were credentials, personal data, configs, or copies missed? | Only primary databases listed |
+| Identity | Who issues, verifies, and revokes; do intake points share semantics? | Only says "uses central login" |
+| Authorization | Permissions by what resource, action, and timing? | Checks only generic role or UI only |
+| Service identities | Can technical rights expand an initiator's request? | Worker holds broad rights without job scope |
+| Async flows | What happens if permissions change while queued or running? | Checked only at job creation |
+| Output data | Are there headers, previews, caches, exports, or direct download routes? | DFD ends at API without depicting file delivery |
+| Audit | Which events log, where, for how long, and who can edit? | "Full logging" with no field list |
+| Resource limits | Limits per request, user, job, and system-wide? | Caps only output size |
+| Recovery | Do data, keys, and permissions return to accurate states? | Confirms only backup existence |
+| Dependencies | Could one shared fault defeat both prevention and recovery? | Same identity can wipe live data and backups |
+| Evidence | Do results match examined version, environment, and path? | Reuses old results for new flows |
+| Residual risk | What can still cause harm and who decides? | Labeled only "low" without rationale or conditions |
 
-Bảng này hỗ trợ đặt câu hỏi, không thay thế phân tích theo hệ thống cụ thể. Không cần tạo một phát hiện cho mọi dòng nếu đã có câu trả lời và bằng chứng phù hợp.
+This table aids questioning rather than replacing system-specific analysis. You do not need a finding for every row if clear answers and evidence exist.
 
-### 7.1. Xem lại cách đánh giá rủi ro
+### 7.1. Reviewing Risk Assessments
 
-Với mỗi kịch bản, kiểm tra:
+For each scenario, check:
 
-- Tác động có gắn với nghiệp vụ và phân loại dữ liệu không?
-- Khả năng xảy ra có nêu điều kiện tiếp cận và kiểm soát hiện có không?
-- Đã tách trạng thái hiện tại khỏi mức dự kiến sau sửa chưa?
-- Có tính một kiểm soát hai lần cho cùng tác dụng không?
-- Mức thấp có dựa trên bằng chứng hay chỉ vì chưa biết?
-- Kết luận có tính đến phụ thuộc và rủi ro kết hợp không?
+- Are impacts tied to business and data classification?
+- Does likelihood state reachability and existing controls?
+- Is current state separated from expected post-fix state?
+- Is one control double-counted for the same effect?
+- Are low ratings backed by evidence or merely lack of knowledge?
+- Do conclusions account for dependencies and combined risks?
 
-Nếu dùng điểm thứ bậc, cần giữ đúng quy ước. Không diễn giải điểm như xác suất thực hoặc tỷ lệ giảm rủi ro khi chưa có mô hình phù hợp.
+When using ordinal scores, uphold definitions. Never interpret scores as real probabilities or risk-reduction percentages without proper models.
 
-### 7.2. Xem lại giả định
+### 7.2. Reviewing Assumptions
 
-Một giả định nên có:
+An assumption should state:
 
-- Nội dung cụ thể.
-- Vì sao quan trọng.
-- Bằng chứng hoặc cách xác minh.
-- Người chịu trách nhiệm.
-- Điều gì xảy ra nếu giả định sai.
+- Concrete content.
+- Why it matters.
+- Evidence or verification method.
+- Accountable owner.
+- Impact if false.
 
-Ví dụ, “worker chỉ đọc dữ liệu được giao” cần được giải thích bằng cơ chế cấp phạm vi và kiểm tra. Không chấp nhận nó chỉ vì worker nằm trong mạng nội bộ.
+For example, "worker reads only assigned data" requires explaining scoping and check mechanisms. Never accept it simply because the worker runs on an internal network.
 
-## 8. Ví dụ xuyên suốt: review thay đổi chức năng xuất báo cáo
+## 8. Running Example: Reviewing a Report Export Change
 
-### 8.1. Bối cảnh
+### 8.1. Context
 
-Một nền tảng học tập có chức năng xuất kết quả. Phiên bản thiết kế mới chuyển từ xử lý trực tiếp sang:
+A learning platform includes grade-export functionality. A new design transitions from synchronous delivery to:
 
-1. API tạo tác vụ.
-2. Hàng đợi.
-3. Worker tạo tệp.
-4. Kho lưu bản xuất.
-5. Giao diện tải kết quả.
+1. Job-creation API.
+2. Queue.
+3. File-generation worker.
+4. Export storage repository.
+5. Download interface.
 
-Tập báo cáo có kết quả học tập và một số thông tin nhận diện học viên. Nhân viên chỉ được xuất dữ liệu trong phạm vi được phân công.
+Reports include academic grades and some learner identifiers. Staff may export data only within assigned scope.
 
-Mọi mô tả, mã tài liệu và phát hiện trong ví dụ là **giả định phục vụ bài học**, không phải kết quả rà soát một hệ thống thực tế.
+All descriptions, IDs, and findings here are **hypothetical for learning purposes**, not real system review outputs.
 
-Gói đầu vào giả định gồm:
+Assumed input package:
 
-- Mô hình cũ chỉ mô tả API trả báo cáo trực tiếp.
-- Thiết kế mới bổ sung hàng đợi, worker và đường tải.
-- Yêu cầu quyền hiện tại chủ yếu nói đến thời điểm tạo tác vụ.
-- Định dạng công việc chưa giải thích đầy đủ nguồn người khởi tạo và phạm vi.
-- Một mô tả logging dùng cụm “ghi toàn bộ yêu cầu để gỡ lỗi”.
-- Mục tiêu phục hồi đã được nêu, nhưng nguồn quyền hiện hành sau phục hồi chưa rõ.
+- Old model showed only the API returning reports directly.
+- New design adds queue, worker, and download path.
+- Existing permission requirements focus mainly on job creation time.
+- Job format does not fully specify initiator origin and scope.
+- A logging note says "log entire requests for debugging."
+- Recovery targets exist, yet post-recovery current-permission sources are unclear.
 
-Như vậy, review không chỉ xem nội dung mô hình cũ. Cần đối chiếu với thay đổi và xác định phần cần mô hình hóa lại.
+Thus, review must go beyond reading the old model. Compare against changes and identify parts needing re-modeling.
 
-### 8.2. Sơ đồ cần dùng để đặt câu hỏi
+### 8.2. Diagram for Prompting Questions
 
 ```mermaid
 flowchart LR
-    U["Người dùng"]
-    I["Dịch vụ danh tính"]
-    A["P1 API tạo tác vụ"]
-    Q[("Hàng đợi")]
+    U["User"]
+    I["Identity service"]
+    A["P1 Job-creation API"]
+    Q[("Queue")]
     W["P2 Worker"]
-    D[("D1 Kết quả và phân công")]
-    S[("D2 Kho bản xuất")]
-    T["P3 Giao diện tải"]
-    L["Dịch vụ audit"]
+    D[("D1 Grades and assignments")]
+    S[("D2 Export store")]
+    T["P3 Download interface"]
+    L["Audit service"]
 
-    U -->|"F01 Phiên và phạm vi yêu cầu"| A
-    A -->|"F02 Yêu cầu kiểm chứng"| I
-    I -->|"F03 Kết quả kiểm chứng"| A
-    A -->|"F04 Truy vấn quyền"| D
-    D -->|"F05 Phân công"| A
-    A -->|"F06 Công việc"| Q
-    Q -->|"F07 Công việc và ngữ cảnh"| W
-    W -->|"F08 Truy vấn báo cáo"| D
-    D -->|"F09 Dữ liệu báo cáo"| W
-    W -->|"F10 Tệp xuất"| S
-    A -->|"F11 Mã tác vụ và tham chiếu tải"| U
-    U -->|"F12 Phiên và yêu cầu tải"| T
-    T -->|"F13 Yêu cầu tệp"| S
-    S -->|"F14 Nội dung tệp"| T
-    T -->|"F15 Báo cáo"| U
-    A -->|"F16 Audit tạo tác vụ"| L
-    W -->|"F17 Audit xử lý"| L
-    T -->|"F18 Audit tải"| L
+    U -->|"F01 Session and request scope"| A
+    A -->|"F02 Verification request"| I
+    I -->|"F03 Verification result"| A
+    A -->|"F04 Permission query"| D
+    D -->|"F05 Assignments"| A
+    A -->|"F06 Job"| Q
+    Q -->|"F07 Job and context"| W
+    W -->|"F08 Report query"| D
+    D -->|"F09 Report data"| W
+    W -->|"F10 Export file"| S
+    A -->|"F11 Job ID and download ref"| U
+    U -->|"F12 Session and download request"| T
+    T -->|"F13 File request"| S
+    S -->|"F14 File content"| T
+    T -->|"F15 Report"| U
+    A -->|"F16 Job-creation audit"| L
+    W -->|"F17 Processing audit"| L
+    T -->|"F18 Download audit"| L
 ```
 
-Sơ đồ tập trung vào chuỗi xuất. Quản trị, giữ dữ liệu và phục hồi cần mô tả bổ sung trong phạm vi review tương ứng.
+The diagram focuses on the export chain. Admin, retention, and recovery require additional description within respective review scopes.
 
-Không có mũi tên kiểm tra quyền từ P3 trong hình không tự chứng minh P3 bỏ kiểm tra khi chạy. Nó cho thấy mô hình chưa giải thích nguồn và cơ chế đó. Người review phải hỏi, xác nhận rồi cập nhật mô hình hoặc ghi phát hiện.
+Omitting a permission-check arrow from P3 in the diagram does not prove P3 skips runtime checks. It shows the model fails to explain that source and mechanism. Reviewers must ask, confirm, then update the model or log a finding.
 
-Tên F07 có “ngữ cảnh” nhưng chưa nói ai tạo, có thể bị sửa không và được kiểm chứng thế nào. Đây là câu hỏi quan trọng khi worker có quyền kỹ thuật để đọc dữ liệu rộng hơn người khởi tạo.
+F07 mentions "context" without saying who creates it, whether it can be tampered with, and how it is verified. That is critical when the worker holds broader technical read access than the initiator.
 
-### 8.3. Đi qua các thời điểm thay đổi quyền
+### 8.3. Walking Through Permission-Change Timings
 
-Người dùng có thể mất quyền:
+Users can lose privileges:
 
-- Trước khi tác vụ được đưa vào hàng đợi.
-- Trong lúc công việc đang chờ.
-- Trong lúc worker đọc và tạo báo cáo.
-- Sau khi tệp đã được lưu nhưng trước khi tải.
-- Khi vẫn giữ phiên hoặc tham chiếu tải cũ.
+- Before jobs enter the queue.
+- While jobs sit queued.
+- While workers read data and build reports.
+- After files are stored yet prior to download.
+- While holding stale sessions or download references.
 
-Review cần xác định quyền được kiểm tra ở đâu và giới hạn thu hồi có hiệu lực tại điểm thật sự cung cấp dữ liệu hay không.
+Reviews must establish where permissions are checked and whether revocation deadlines hold at points actually serving data.
 
-Câu “đã kiểm tra quyền ở API tạo tác vụ” chưa trả lời các giai đoạn sau.
+Saying "checked permissions at job-creation API" leaves subsequent stages unanswered.
 
-### 8.4. Những phát hiện có thể ghi nhận
+### 8.4. Hypothetical Findings
 
-| Mã | Quan sát giả định | Loại phát hiện | Vì sao quan trọng |
+| ID | Hypothetical Observation | Finding Type | Why It Matters |
 | --- | --- | --- | --- |
-| RV-01 | Mô hình cũ không có F06 đến F15 | Mô hình chưa phản ánh thay đổi | Có thể bỏ sót quyền, bản sao và đường cung cấp kết quả |
-| RV-02 | Yêu cầu chỉ kiểm tra quyền khi tạo tác vụ | Thiếu đặc tả theo thời điểm | Người mất quyền có thể vẫn nhận báo cáo nếu các điểm sau không kiểm tra |
-| RV-03 | Nguồn người khởi tạo và phạm vi trong F07 chưa được định nghĩa | Giả định thiết kế cần giải quyết | Worker có thể tin dữ liệu không có thẩm quyền hoặc mở rộng phạm vi |
-| RV-04 | Logging chưa giới hạn trường được thu thập | Thiếu yêu cầu bảo vệ dữ liệu audit | Có thể sao chép phiên, token hoặc nội dung vào log |
-| RV-05 | Chưa có phương án áp dụng quyền hiện hành sau phục hồi | Khoảng trống thiết kế và kiểm chứng | Bản sao cũ có thể làm sống lại quyền đã thu hồi |
+| RV-01 | Old model lacks F06 through F15 | Model lags behind changes | May miss permissions, copies, and delivery paths |
+| RV-02 | Requirements check permissions only at job creation | Missing timing specification | Revoked users may still receive reports if later points skip checks |
+| RV-03 | Initiator origin and scope in F07 undefined | Unresolved design assumption | Worker might trust unverified data or broaden scope |
+| RV-04 | Logging does not restrict collected fields | Missing audit data-protection requirement | Sessions, tokens, or contents could copy into logs |
+| RV-05 | No plan to apply current permissions post-recovery | Design and verification gap | Old backups could revive revoked permissions |
 
-Bảng này không khẳng định đã có rò rỉ, worker đang tin dữ liệu giả hoặc P3 chắc chắn không kiểm tra quyền. Các kết luận đó cần bằng chứng triển khai hoặc thử nghiệm.
+This table does not assert leaks exist, workers trust forged data, or P3 skips checks. Those conclusions require implementation or test evidence.
 
-RV-01 có thể được xử lý bằng cập nhật mô hình, nhưng việc đó chưa tự đóng RV-02 và RV-03. Mỗi phát hiện có nguyên nhân và điều kiện xác minh riêng.
+RV-01 can close by updating the model, which does not close RV-02 and RV-03. Each finding carries its own cause and verification criteria.
 
-## 9. Ghi phát hiện để người khác xử lý được
+## 9. Writing Actionable Findings
 
-### 9.1. Cấu trúc một phát hiện
+### 9.1. Structure of a Finding
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Mã và tiêu đề | Vấn đề cụ thể, tránh chỉ ghi “chưa an toàn” |
-| Phạm vi | Thành phần, luồng, phiên bản và môi trường |
-| Quan sát | Điều đã thấy trong tài liệu, cấu hình hoặc thử nghiệm |
-| Bằng chứng | Tham chiếu, điều kiện và giới hạn |
-| Kịch bản và tác động | Điều có thể xảy ra và hậu quả |
-| Phần chưa biết | Những điều chưa thể khẳng định |
-| Yêu cầu hoặc thay đổi | Hành vi cần bảo đảm |
-| Mức xử lý | Theo tiêu chí dự án, có lý do |
-| Chủ sở hữu | Người hoặc nhóm xử lý |
-| Điều kiện xác minh | Bằng chứng đủ để kết luận đã xử lý |
-| Trạng thái | Mới, đang xử lý, chờ xác minh hoặc đã kết thúc theo lý do |
+| ID and title | Concrete issue, avoiding bare "insecure" |
+| Scope | Component, flow, version, and environment |
+| Observation | What was seen in docs, configs, or tests |
+| Evidence | References, conditions, and bounds |
+| Scenario and impact | What could happen and consequences |
+| Unknowns | What cannot yet be confirmed |
+| Requirement or change | Behavior needing assurance |
+| Priority | Per project criteria, with rationale |
+| Owner | Person or team resolving |
+| Verification criteria | Evidence sufficient to conclude resolution |
+| Status | New, in progress, awaiting verification, or closed with reason |
 
-Cần phân biệt “tài liệu chưa mô tả” với “chức năng đã xác nhận không thực hiện”. Hai loại có thể liên quan nhưng không cùng bằng chứng.
+Distinguish "undocumented in design" from "confirmed missing in behavior." Both may connect yet require different evidence.
 
-### 9.2. Ví dụ phát hiện RV-02
+### 9.2. Example Finding RV-02
 
-> **Quan sát:** yêu cầu của chức năng xuất chỉ nêu kiểm tra quyền khi tạo công việc. Chưa có điều kiện cho F07, F12 đến F15 khi quyền thay đổi sau thời điểm đó.
+> **Observation:** export requirements specify checking permissions only at job creation. No rules exist for F07 and F12–F15 when permissions change afterward.
 >
-> **Rủi ro:** một người từng có quyền có thể nhận kết quả sau khi bị thu hồi nếu worker hoặc giao diện tải chỉ dựa vào quyết định cũ.
+> **Risk:** a formerly authorized user could receive outputs post-revocation if the worker or download interface relies solely on stale decisions.
 >
-> **Giới hạn:** chưa có kết quả thử hoặc cấu hình chứng minh hành vi thực tế.
+> **Limits:** no test results or configs yet prove actual runtime behavior.
 >
-> **Yêu cầu xử lý:** xác định nguồn quyền, các điểm kiểm tra và giới hạn thu hồi đầu cuối; bổ sung yêu cầu cùng thiết kế cho tác vụ và đường tải.
+> **Action required:** define permission sources, checkpoints, and end-to-end revocation bounds; add requirements and design for jobs and download routes.
 >
-> **Xác minh:** thử thu hồi ở các giai đoạn chờ, chạy và sau khi tạo tệp; dùng cả phiên, tham chiếu tải cũ; đối chiếu kết quả tại mọi điểm cung cấp dữ liệu.
+> **Verification:** test revocations while queued, running, and post-generation; test stale sessions and download refs; check behavior at all delivery points.
 
-Cách ghi này làm rõ công việc cần làm mà không khẳng định quá mức.
+This framing clarifies needed work without overclaiming.
 
-### 9.3. Ưu tiên xử lý
+### 9.3. Prioritizing Resolution
 
-Có thể phân nhóm theo cơ chế của dự án:
+Group according to project governance:
 
-- Vấn đề phải giải quyết trước khi kết luận phạm vi liên quan đáp ứng điều kiện.
-- Vấn đề cần xác minh thêm để đánh giá tác động hoặc khả năng.
-- Cải tiến tài liệu giúp mô hình rõ và dễ duy trì hơn.
+- Issues blocking compliance conclusions within affected scope.
+- Issues needing further verification to gauge impact or feasibility.
+- Documentation improvements making models clearer and maintainable.
 
-Không dùng cách nhóm này như một thang chuẩn áp dụng cho mọi tổ chức. Quyết định phát hành và thẩm quyền chấp nhận cần theo quy chế đã xác định.
+Do not treat this grouping as a universal standard across all organizations. Release decisions and acceptance authority must follow established governance.
 
-Một thiếu sót tài liệu có thể che giấu hậu quả lớn. Ngược lại, không phải mọi lỗi trình bày đều mang cùng mức rủi ro với một đường truy cập ngoài quyền.
+A documentation omission can mask major impact. Conversely, not every wording flaw equals an unauthorized access path.
 
-## 10. Biến phát hiện thành yêu cầu bảo mật có thể kiểm chứng
+## 10. Turning Findings into Verifiable Security Requirements
 
-### 10.1. Tiêu chí của một yêu cầu tốt
+### 10.1. Criteria for a Good Requirement
 
-Yêu cầu cần có:
+Requirements should state:
 
-- Phạm vi dữ liệu, chức năng và môi trường.
-- Chủ thể hoặc thành phần chịu trách nhiệm.
-- Hành vi phải thực hiện hoặc phải ngăn.
-- Điều kiện và kết quả có thể quan sát.
-- Ngưỡng nếu liên quan thời gian, dung lượng hoặc số lượng.
-- Phương pháp kiểm chứng và bằng chứng.
-- Liên kết tới đe dọa hoặc phát hiện.
+- Data, functional, and environmental scope.
+- Responsible actor or component.
+- Mandatory or prohibited behavior.
+- Observable conditions and outcomes.
+- Thresholds for timing, size, or counts where relevant.
+- Verification methods and evidence.
+- Links to threats or findings.
 
-Một mẫu:
+Template:
 
-> Với [phạm vi], [thành phần] phải [hành vi] khi [điều kiện], đạt [kết quả hoặc ngưỡng]. Kiểm chứng bằng [phép thử] và lưu [bằng chứng].
+> For [scope], [component] must [behavior] when [condition], achieving [outcome or threshold]. Verify by [tests] and store [evidence].
 
-Người review không cần áp đặt mọi chi tiết triển khai. Nhưng phải bảo đảm mục tiêu và điều kiện đạt đủ rõ để các phương án có thể được đánh giá.
+Reviewers need not dictate every implementation detail. Ensure objectives and pass criteria are clear enough to evaluate options.
 
-### 10.2. REQ-TR-01 — Xác thực và thu hồi tại mọi điểm cung cấp dữ liệu
+### 10.2. REQ-TR-01 — Authentication and Revocation at All Data Delivery Points
 
-P1 và P3 phải kiểm chứng danh tính, trạng thái và mục đích sử dụng thông tin xác thực trên mọi đường không được phê duyệt công khai.
+P1 and P3 must verify identity, status, and credential usage purpose on every path not approved as public.
 
-Trong ví dụ, sau khi phiên bị thu hồi tại nguồn có thẩm quyền, mọi đường cung cấp báo cáo phải ngừng chấp nhận phiên trong tối đa 5 phút. Thời gian được đo từ mốc thu hồi đó tới hành vi thực tế tại điểm tiếp nhận.
+In the example, once a session is revoked at the authoritative source, all report delivery routes must stop accepting it within at most 5 minutes. Measure from that revocation timestamp to live enforcement at intake points.
 
-- Liên quan: RV-01, RV-02.
-- Kiểm chứng: phiên không hợp lệ, hết hạn, bị thu hồi; phiên cũ và tham chiếu tải cũ ở P3.
-- Kết quả đạt: không có điểm nào cung cấp dữ liệu sau giới hạn.
-- Bằng chứng: danh sách điểm tiếp nhận, cấu hình, mốc thu hồi và kết quả thử.
+- Related: RV-01, RV-02.
+- Verification: invalid, expired, revoked sessions; stale sessions and download refs at P3.
+- Passing result: zero endpoints serve data past the bound.
+- Evidence: intake list, configuration, revocation timestamps, and test outcomes.
 
-Thời hạn token hoặc cache riêng lẻ chưa chứng minh đạt giới hạn đầu cuối. Khoảng từ khi phiên bị chiếm tới khi phát hiện cũng không nằm trong giới hạn 5 phút nếu chưa có yêu cầu riêng.
+Individual token or cache lifetimes alone do not prove end-to-end bounds. Time between session hijack and detection also sits outside the 5-minute bound unless covered by separate requirements.
 
-### 10.3. REQ-TR-02 — Giữ đúng quyền qua tác vụ và giao kết quả
+### 10.3. REQ-TR-02 — Preserving Accurate Permissions Across Jobs and Delivery
 
-P1 phải xác định người khởi tạo từ danh tính đã kiểm chứng. Phạm vi công việc phải được ràng buộc với quyền trên dữ liệu và trường báo cáo được phép, từ nguồn có thẩm quyền.
+P1 must establish initiator from verified identity. Job scope must bind to permissions over allowed data and report fields from authoritative sources.
 
-P2 phải dùng danh tính dịch vụ để thực hiện đúng phạm vi được phép, không tự mở rộng yêu cầu bằng quyền kỹ thuật của mình. P3 phải xác nhận người nhận còn quyền với dữ liệu tương ứng trước khi cung cấp kết quả, theo giới hạn thu hồi đã xác định.
+P2 must use service credentials solely within permitted scope, never expanding requests via technical privileges. P3 must verify recipient still holds permission for corresponding data before delivery, per defined revocation bounds.
 
-- Liên quan: RV-02, RV-03.
-- Kiểm chứng: sửa trường người khởi tạo, yêu cầu dữ liệu ngoài phân công, thay quyền lúc công việc chờ hoặc chạy và trước lúc tải.
-- Kết quả đạt: dữ liệu, trường hoặc người nhận ngoài quyền không được cung cấp; tác vụ hợp lệ vẫn hoàn tất theo chính sách.
-- Bằng chứng: hợp đồng công việc, nguồn quyền, ma trận thử và trạng thái kết quả.
+- Related: RV-02, RV-03.
+- Verification: tamper with initiator field, request unassigned data, alter permissions while queued/running and prior to download.
+- Passing result: out-of-scope data, fields, or recipients receive nothing; valid jobs finish per policy.
+- Evidence: job contract, permission source, test matrix, and output state.
 
-Nếu quyền đổi trong lúc tạo tệp, phải xác định cách hủy, bỏ hoặc giới hạn kết quả. Chỉ xóa tác vụ khỏi danh sách giao diện chưa đủ nếu đường tải vẫn hoạt động.
+If permissions change during file generation, define cancellation, discarding, or output restriction. Removing jobs solely from UI lists fails if download paths stay active.
 
-### 10.4. REQ-TR-03 — Bảo vệ bản xuất và vòng đời dữ liệu
+### 10.4. REQ-TR-03 — Protecting Exports and Data Lifecycle
 
-Tệp ở D2 phải được lưu trong hệ thống được phê duyệt, bảo vệ khi lưu và khi truyền theo chính sách đã xác nhận. Truy cập phải gắn với danh tính và quyền phù hợp; không có đường công khai trái phạm vi sử dụng.
+Files in D2 must reside in approved systems protected at rest and in transit per confirmed policy. Access must tie to appropriate identity and permissions; no public routes outside usage scope.
 
-Thời hạn giữ, cách xử lý bản tạm, cache và tệp quá hạn phải được xác định theo mục đích dữ liệu. Tham chiếu tải không được làm lộ token hoặc bí mật không cần thiết.
+Retention, temp-file cleanup, caches, and expired files must follow data-purpose rules. Download references must never expose unnecessary tokens or secrets.
 
-- Liên quan: RV-01, RV-02.
-- Kiểm chứng: truy cập trực tiếp ngoài quyền, dùng tham chiếu từ người khác, thử cache và kiểm tra cấu hình tại nơi lưu.
-- Kết quả đạt: không cung cấp bản xuất ngoài chính sách; vòng đời thực tế khớp yêu cầu.
-- Bằng chứng: danh mục nơi lưu, chính sách hiệu lực và kết quả.
+- Related: RV-01, RV-02.
+- Verification: unauthorized direct access, using another user's reference, cache tests, and inspecting storage configs.
+- Passing result: zero out-of-policy exports served; actual lifecycles match requirements.
+- Evidence: storage inventory, active policies, and results.
 
-Review cần phân biệt bảo vệ lưu trữ với phân quyền nghiệp vụ. Bật mã hóa không chứng minh người ngoài phân công không nhận được báo cáo.
+Reviews must distinguish storage protection from business authorization. Enabling encryption does not stop unassigned staff from receiving reports.
 
-### 10.5. REQ-TR-04 — Audit chọn lọc và đủ bằng chứng
+### 10.5. REQ-TR-04 — Selective Auditing and Sufficient Evidence
 
-F16, F17 và F18 phải tạo sự kiện chứa danh tính tham chiếu, mã tác vụ hoặc tài nguyên, hành động, thời điểm và kết quả. Không ghi token đầy đủ, mật khẩu hoặc toàn bộ nội dung báo cáo.
+F16, F17, and F18 must emit events containing reference identity, job or resource ID, action, timestamp, and outcome. Omit full tokens, passwords, and full report contents.
 
-Trong ví dụ, sự kiện phải có ở kho trung tâm trong tối đa 5 phút. Các quyền sửa, xóa audit phải tách khỏi danh tính vận hành ứng dụng thông thường theo chính sách được xác nhận.
+In the example, events reach the central store within at most 5 minutes. Audit edit and delete rights must be separated from routine application-ops identities per confirmed policy.
 
-- Liên quan: RV-04.
-- Kiểm chứng: thao tác thành công, bị từ chối và lỗi giữa đường; dùng dữ liệu tổng hợp có dấu nhận biết để tìm nội dung không được phép trong log.
-- Thử ngừng chuyển tiếp để xác nhận cơ chế đệm, cảnh báo và hành vi của thao tác liên quan theo yêu cầu đã chọn.
-- Bằng chứng: danh sách trường, kết quả đo, kiểm tra quyền và kết quả xử lý lỗi.
+- Related: RV-04.
+- Verification: valid, denied, and mid-flight error operations; use tagged synthetic canary data to hunt disallowed log contents.
+- Test halting forwarders to confirm buffering, alerts, and behavior of affected operations per chosen requirements.
+- Evidence: field lists, timing measurements, permission checks, and fault outcomes.
 
-Cụm “ghi toàn bộ yêu cầu” cần được thay bằng hợp đồng sự kiện có mục đích. Đồng thời phải xét proxy, trace và công cụ báo lỗi, không chỉ log của ứng dụng.
+Replace "log full requests" with purposeful event contracts. Inspect proxies, traces, and error reporters too—not only application logs.
 
-### 10.6. REQ-TR-05 — Phục hồi đúng dữ liệu và trạng thái quyền
+### 10.6. REQ-TR-05 — Restoring Accurate Data and Permission States
 
-Với kịch bản mất kho dữ liệu chính đã thống nhất trong ví dụ, dịch vụ phải đạt RPO không quá 15 phút và RTO không quá 60 phút, đồng thời áp dụng quyền hiện hành trước khi mở lại đường cung cấp dữ liệu.
+Under the example's agreed primary-store loss scenario, the service must meet an RPO of at most 15 minutes and RTO of at most 60 minutes while enforcing current permissions before reopening data delivery paths.
 
-RPO là mục tiêu về khoảng dữ liệu có thể mất trước sự cố. RTO ở đây đo từ lúc công bố sự cố đến khi chức năng hợp lệ hoạt động với dữ liệu và quyền đã được kiểm tra.
+RPO targets maximum pre-incident data loss. RTO here measures from incident declaration until valid functions operate with verified data and permissions.
 
-Nguồn xác định tài khoản, phân công, phiên và tham chiếu tải còn hợp lệ phải được mô tả. Không tự coi quyền cũ trong backup là đúng khi chưa xác minh.
+Sources establishing valid accounts, assignments, sessions, and download references must be described. Never assume old backup permissions are valid unverified.
 
-- Liên quan: RV-05.
-- Kiểm chứng: tạo bản sao, thu hồi quyền, vô hiệu phiên và thay dữ liệu thử rồi phục hồi từ bản sao cũ.
-- Kết quả đạt: quyền đã thu hồi không hoạt động; dữ liệu đúng phạm vi; thời gian và khoảng mất dữ liệu nằm trong mục tiêu của kịch bản.
-- Bằng chứng: thiết kế nguồn quyền, phụ thuộc khóa, biên bản diễn tập, mốc thời gian và ma trận quyền sau phục hồi.
+- Related: RV-05.
+- Verification: take backup, revoke permissions, invalidate sessions, modify mock data, and restore from old backup.
+- Passing result: revoked rights fail; data matches scope; timing and data loss stay within scenario targets.
+- Evidence: permission-source design, key dependencies, drill logs, timestamps, and post-recovery permission matrices.
 
-Nếu chưa có nguồn trạng thái đáng tin cậy, cần chọn phương án xác nhận lại hoặc hạn chế phù hợp. Không mở quyền rộng chỉ để đạt mục tiêu thời gian.
+Without trustworthy state sources, adopt approved re-confirmation or restriction methods. Never broaden privileges just to meet recovery time targets.
 
-## 11. Xác định bằng chứng cần có
+## 11. Defining Required Evidence
 
-### 11.1. Các lớp bằng chứng
+### 11.1. Evidence Layers
 
-| Lớp | Ví dụ trong chức năng xuất | Điều cần tránh |
+| Layer | Example in Export Feature | What to Avoid |
 | --- | --- | --- |
-| Thiết kế | DFD mới, nguồn người khởi tạo, điểm kiểm tra quyền | Coi mũi tên “đã kiểm tra” là bằng chứng thực thi |
-| Triển khai | Các điểm tiếp nhận và xử lý có cơ chế cần thiết | Chỉ xem một đường mà bỏ đường tải khác |
-| Cấu hình | Quyền kho xuất, danh tính worker, cache và thời hạn | Dùng cấu hình dự kiến thay cấu hình đang chạy |
-| Hành vi | Thử quyền ở lúc tạo, chạy và tải | Chỉ thử trường hợp hợp lệ |
-| Vận hành | Thu hồi, mất luồng audit, phục hồi | Suy rộng một lần diễn tập cho mọi sự cố |
+| Design | Updated DFD, initiator origin, permission checkpoints | Treating "checked" arrow labels as proof of execution |
+| Implementation | Intake and processing points enforce needed mechanisms | Inspecting one route while missing alternate download paths |
+| Configuration | Export store rights, worker identity, caches, lifetimes | Substituting planned config for running config |
+| Behavior | Permission tests at creation, execution, and download | Testing only happy paths |
+| Operations | Revocation, audit drops, recovery | Generalizing one drill to every disaster |
 
-Bằng chứng có thể dùng chung cho nhiều phát hiện, nhưng phải nói rõ phần nào được hỗ trợ. Một kết quả thử P3 không tự xác minh nguồn phạm vi trong F07.
+Evidence can support multiple findings, provided supported portions are explicit. One P3 test result does not verify F07 scope provenance.
 
-### 11.2. Ma trận kiểm chứng cho thay đổi quyền
+### 11.2. Verification Matrix for Permission Changes
 
-| Tình huống | Điểm cần quan sát | Kết quả mong đợi |
+| Scenario | Points to Observe | Expected Result |
 | --- | --- | --- |
-| Người ngoài phân công tạo yêu cầu | P1 và dữ liệu công việc | Không tạo công việc ngoài quyền |
-| Người dùng sửa trường người khởi tạo | P1, F06 và F07 | Không được giả mạo chủ thể |
-| Quyền mất khi công việc đang chờ | P2 và P3 | Không cung cấp dữ liệu ngoài quyết định hiện hành |
-| Quyền mất khi worker đang chạy | Tệp tạo, trạng thái và P3 | Xử lý kết quả theo chính sách; không giao trái quyền |
-| Quyền mất sau khi tệp đã có | P3, tham chiếu và cache cũ | Thu hồi đạt giới hạn đầu cuối |
-| Người có quyền hợp lệ tải | P3 và nội dung trả về | Nhận đúng dữ liệu, không bị mở rộng phạm vi |
-| Phục hồi từ backup cũ | Nguồn quyền, phiên và P3 | Không kích hoạt lại quyền đã thu hồi |
+| Unassigned user creates request | P1 and job data | Zero out-of-scope jobs created |
+| User alters initiator field | P1, F06, and F07 | Principal spoofing prevented |
+| Access lost while job queued | P2 and P3 | Zero data delivered outside active decisions |
+| Access lost while worker runs | Generated file, status, and P3 | Output handled per policy; zero unauthorized delivery |
+| Access lost after file exists | P3, old references, and caches | Revocation meets end-to-end limits |
+| Authorized user downloads | P3 and returned content | Receives exact data without scope expansion |
+| Restored from stale backup | Permission source, sessions, and P3 | Revoked privileges do not reactivate |
 
-Các phép thử phải dùng dữ liệu tổng hợp và môi trường được phép. Hồ sơ cần giữ mốc thời gian, phiên bản và điều kiện để người khác hiểu kết quả.
+Tests must use synthetic data and permitted environments. Records preserve timestamps, versions, and conditions so others can interpret results.
 
-### 11.3. Bằng chứng còn thiếu phải được ghi rõ
+### 11.3. Missing Evidence Must Be Explicitly Noted
 
-Có thể kết luận một phát hiện đã được giải quyết về **tài liệu thiết kế**, trong khi phần hành vi vẫn chờ kiểm thử.
+A finding may be resolved regarding **design documentation**, while runtime behavior still awaits testing.
 
-Ví dụ:
+Example:
 
-> RV-01 đã có DFD mới bao phủ worker, kho xuất và giao diện tải. RV-02 còn chờ xác minh thu hồi quyền trên đường tải; chưa có cơ sở kết luận REQ-TR-01 đạt trong môi trường phát hành.
+> RV-01 has an updated DFD covering worker, export store, and download interface. RV-02 awaits revocation verification on download paths; insufficient basis to conclude REQ-TR-01 is met in release environments.
 
-Không ghép hai trạng thái thành “tất cả đã đạt”. Cần giữ điều kiện chấp nhận của từng yêu cầu.
+Never merge both into "all passed." Preserve each requirement's acceptance conditions.
 
-### 11.4. Khi có ý kiến khác nhau
+### 11.4. Handling Disagreements
 
-Nếu một bên cho rằng quyền của worker là đủ, còn bên khác lo ngại người khởi tạo bị giả mạo, hãy tách:
+If one side argues worker rights suffice while another worries initiator spoofing, separate:
 
-- Quan sát đã xác nhận.
-- Giả định khác nhau.
-- Hậu quả nếu giả định sai.
-- Phép kiểm tra hoặc thay đổi cần để giải quyết.
+- Confirmed observations.
+- Divergent assumptions.
+- Impact if assumptions fail.
+- Tests or changes needed to resolve.
 
-Không dùng biểu quyết thay cho bằng chứng về hành vi. Cũng không cần chờ mọi người đồng ý về mọi chi tiết mới ghi được công việc còn mở.
+Never substitute voting for behavioral evidence. Also do not block logging open tasks while waiting for unanimous agreement on every detail.
 
-## 12. Tổng hợp kết quả review
+## 12. Summarizing Review Results
 
-### 12.1. Báo cáo nên có những gì?
+### 12.1. What Should a Report Contain?
 
-Một báo cáo ngắn nhưng đủ gồm:
+A concise yet complete report includes:
 
-1. Mã, phiên bản và ngày rà soát.
-2. Phạm vi, môi trường và thay đổi.
-3. Thành phần tham gia và vai trò.
-4. Tài liệu, cấu hình hoặc kết quả đã xem.
-5. Giả định quan trọng và phần ngoài phạm vi.
-6. Phát hiện, công việc, chủ sở hữu và điều kiện xác minh.
-7. Yêu cầu đã có bằng chứng và yêu cầu chưa đủ bằng chứng.
-8. Rủi ro còn lại, ngoại lệ hoặc quyết định cần thực hiện theo thẩm quyền.
-9. Kết luận đúng giới hạn cùng điều kiện phải rà soát lại.
+1. Review ID, version, and date.
+2. Scope, environment, and changes.
+3. Participants and roles.
+4. Reviewed docs, configs, or results.
+5. Key assumptions and exclusions.
+6. Findings, tasks, owners, and verification conditions.
+7. Requirements backed by evidence vs. lacking sufficient evidence.
+8. Residual risks, exceptions, or decisions needing authorized resolution.
+9. Properly scoped conclusion and re-review triggers.
 
-Không cần chép toàn bộ threat model vào báo cáo. Cần tham chiếu đúng phiên bản để tránh người đọc dùng kết luận với mô hình khác.
+Avoid copying the entire threat model into the report. Reference exact versions so readers do not apply conclusions to other models.
 
-### 12.2. Các cách kết luận có thể dùng
+### 12.2. Usable Conclusion Statements
 
-Tùy cơ chế dự án, có thể ghi:
+Depending on project governance, state:
 
-| Kết luận minh họa | Ý nghĩa |
+| Illustrative Conclusion | Meaning |
 | --- | --- |
-| Đã rà soát trong phạm vi, có bằng chứng đáp ứng các điều kiện đã xác định | Nêu rõ điều kiện, bằng chứng và rủi ro còn lại |
-| Đã rà soát, còn công việc ảnh hưởng kết luận | Liệt kê chính xác yêu cầu, phạm vi và xác minh còn thiếu |
-| Chỉ rà soát được một phần | Chưa đủ đầu vào để kết luận phần quan trọng còn lại |
-| Cần sửa đáng kể mô hình rồi rà soát tiếp | Mô hình hiện tại không giải thích được hệ thống hoặc thay đổi |
+| Reviewed within scope; evidence satisfies defined conditions | Explicitly states conditions, evidence, and residual risk |
+| Reviewed; open items impact conclusion | Lists exact missing requirements, scope, and verifications |
+| Partially reviewed | Insufficient inputs to conclude on key remaining areas |
+| Significant model rework required before continuing review | Current model fails to explain system or changes |
 
-Đây không phải các trạng thái chứng nhận dùng chung. Một dự án có thể dùng tên khác, nhưng phải giữ rõ mức độ và giới hạn.
+These are not universal certification statuses. Projects may use different labels while keeping limits and coverage explicit.
 
-### 12.3. Ví dụ kết luận phù hợp
+### 12.3. Example Appropriate Conclusion
 
-> Đã rà soát thay đổi xuất bất đồng bộ ở mức thiết kế, gồm API tạo công việc, worker, kho xuất và giao diện tải. Mô hình cần bổ sung nguồn người khởi tạo, các điểm kiểm tra quyền khi quyền thay đổi và chính sách audit. Chưa có bằng chứng hành vi để kết luận giới hạn thu hồi đầu cuối đã đạt. Phục hồi quyền hiện hành còn là câu hỏi thiết kế mở. Các yêu cầu REQ-TR-01 đến REQ-TR-05 và điều kiện xác minh được dùng để theo dõi xử lý.
+> Reviewed async export changes at the design level, covering job-creation API, worker, export store, and download interface. The model needs initiator provenance, permission checkpoints across privilege changes, and audit policies. No behavioral evidence yet proves end-to-end revocation bounds are met. Restoring current permissions remains an open design question. Requirements REQ-TR-01 through REQ-TR-05 and verification criteria track resolution.
 
-Kết luận này không nói đã phát hiện một vụ rò rỉ hoặc đã xác nhận mọi điểm yếu có thể khai thác. Nó nêu đúng phần đã xem và công việc tiếp theo.
+This conclusion neither claims a live leak was found nor asserts all exploitable flaws are confirmed. It accurately states what was inspected and next steps.
 
-### 12.4. Rủi ro còn lại và ngoại lệ
+### 12.4. Residual Risk and Exceptions
 
-Một số đường gây hại vẫn có thể tồn tại sau kiểm soát. Cần nêu rõ:
+Some harm paths may persist after controls. Explicitly state:
 
-- Đường nào còn khả thi.
-- Hậu quả và điều kiện.
-- Bằng chứng cùng độ tin cậy.
-- Ai chịu trách nhiệm và ai có thẩm quyền quyết định.
-- Điều kiện theo dõi và thời hạn rà soát.
+- Which paths remain feasible.
+- Consequences and conditions.
+- Evidence and confidence level.
+- Accountable owner and decision authority.
+- Monitoring conditions and review expiration.
 
-Chấp nhận rủi ro không làm kiểm thử chưa đạt thành đạt. Ngoại lệ có thời hạn, nếu cơ chế dự án cho phép, phải được liên kết riêng với yêu cầu, phạm vi và điều kiện.
+Accepting risk does not turn failing tests into passes. Time-bound exceptions, if permitted by governance, must link explicitly to requirements, scope, and conditions.
 
-Người review cung cấp nhận định và bằng chứng, không tự miễn một điều kiện vượt thẩm quyền.
+Reviewers supply assessments and evidence; they do not unilaterally waive conditions beyond their authority.
 
-## 13. Theo dõi xử lý và rà soát lại
+## 13. Tracking Resolution and Re-Reviewing
 
-### 13.1. Xác minh theo điều kiện của từng phát hiện
+### 13.1. Verifying Against Each Finding's Criteria
 
-Một chu trình xử lý:
+A resolution loop:
 
-1. Nhóm được giao cập nhật thiết kế, yêu cầu, mã hoặc cấu hình.
-2. Ghi phiên bản và phần thay đổi.
-3. Cung cấp bằng chứng theo điều kiện xác minh.
-4. Người được phân công xem lại đúng phạm vi.
-5. Cập nhật trạng thái, giới hạn và rủi ro còn lại.
+1. Assigned team updates design, requirements, code, or config.
+2. Records version and changed portions.
+3. Supplies evidence per verification criteria.
+4. Assigned reviewer checks exact scope.
+5. Updates status, limits, and residual risk.
 
-Không đóng phát hiện chỉ vì công việc phát triển đã hoàn thành. Cũng không cần lặp lại toàn bộ review nếu một thay đổi nhỏ không ảnh hưởng phần khác và không có mối quan ngại chưa giải quyết.
+Never close findings merely because dev tasks finished. Also avoid repeating the entire review if a minor edit affects nothing else and leaves no open concerns.
 
-Phạm vi xác minh lại cần theo thay đổi và phụ thuộc. Nếu sửa nguồn quyền làm thay đổi cả API lẫn worker, phải xem cả hai thay vì chỉ kiểm tra đường tải.
+Re-verification scope must follow changes and dependencies. If fixing a permission source alters both API and worker, inspect both rather than checking only the download path.
 
-### 13.2. Ví dụ truy vết việc đóng
+### 13.2. Example Closure Traceability
 
-| Phát hiện | Công việc | Bằng chứng để xác minh | Kết luận phải giữ giới hạn |
+| Finding | Action | Verification Evidence | Bounds to Preserve in Conclusion |
 | --- | --- | --- | --- |
-| RV-01 | Cập nhật mô hình và bảng luồng | DFD đúng phiên bản, bao phủ đường mới | Xử lý khoảng trống mô hình, chưa chứng minh hành vi |
-| RV-02 | Đặc tả và thực thi kiểm tra theo thời điểm | Ma trận thu hồi ở giai đoạn chờ, chạy và tải | Chỉ kết luận cho các điểm và điều kiện đã thử |
-| RV-03 | Xác định nguồn chủ thể và phạm vi tác vụ | Hợp đồng, nguồn quyền, thử giả mạo và vượt phạm vi | Không coi quyền dịch vụ rộng là quyền của mọi người dùng |
-| RV-04 | Thay chính sách logging | Danh sách trường, thử lỗi, kiểm tra các tầng thu thập | Không chỉ xem log ứng dụng |
-| RV-05 | Hoàn thiện phục hồi quyền | Nguồn trạng thái, diễn tập và ma trận quyền | Không suy rộng một kịch bản cho mọi thảm họa |
+| RV-01 | Update model and flow table | Versioned DFD covering new paths | Closes model gap; does not prove behavior |
+| RV-02 | Specify and implement timed checks | Revocation matrix across queued, running, and download | Concludes only for tested points and conditions |
+| RV-03 | Establish principal origin and job scope | Contracts, permission sources, spoofing and scope tests | Never treat broad service rights as universal user rights |
+| RV-04 | Change logging policy | Field list, fault tests, inspect collection tiers | Do not check app logs alone |
+| RV-05 | Complete permission recovery | State sources, drills, permission matrices | Never generalize one scenario to all disasters |
 
-Nếu bằng chứng không đủ, ghi lý do cụ thể và công việc còn thiếu. Tránh trạng thái mơ hồ như “gần xong” hoặc “đã xử lý phần lớn”.
+If evidence falls short, state exact reasons and missing work. Avoid vague statuses like "nearly done" or "mostly addressed."
 
-### 13.3. Khi nào cần mở lại review?
+### 13.3. When Must a Review Reopen?
 
-- Một đường cung cấp dữ liệu mới xuất hiện.
-- Quyền dịch vụ hoặc nhóm người dùng được mở rộng.
-- Dữ liệu hoặc hậu quả nghiệp vụ thay đổi.
-- Cơ chế danh tính, cache hoặc thu hồi khác thiết kế.
-- Nhà cung cấp, miền quản trị hoặc phụ thuộc dùng chung thay đổi.
-- Có sai lệch giữa mô hình và cấu hình thực tế.
-- Có sự cố, kết quả thử hoặc phát hiện mới làm giả định cũ không còn đúng.
-- Điều kiện ngoại lệ hoặc chấp nhận rủi ro hết hiệu lực.
+- A new data-delivery path emerges.
+- Service privileges or user groups expand.
+- Data sensitivity or business impact shifts.
+- Identity, caching, or revocation differs from design.
+- Providers, admin domains, or shared dependencies change.
+- Drift emerges between model and live config.
+- Incidents, tests, or findings invalidate old assumptions.
+- Exceptions or risk-acceptance terms expire.
 
-Bằng chứng có thể vẫn đúng về lịch sử nhưng không còn đại diện cho trạng thái mới. Không có một thời hạn cố định làm mọi bằng chứng đồng loạt mất giá trị; cần xét loại thay đổi và điều kiện.
+Evidence may remain historically accurate yet fail to represent current state. No fixed calendar timer invalidates all evidence simultaneously; assess change types and conditions.
 
-## 14. Đánh giá chất lượng hoạt động review
+## 14. Evaluating Review Quality
 
-Các chỉ báo có thể hữu ích:
+Helpful indicators:
 
-| Chỉ báo | Giá trị sử dụng | Không tự chứng minh |
+| Indicator | Value | What It Does Not Prove |
 | --- | --- | --- |
-| Luồng có tài sản, quyền và yêu cầu liên kết trong phạm vi đã liệt kê | Phát hiện chỗ thiếu truy vết | Đã biết mọi luồng có thể tồn tại |
-| Giả định có người và cách xác minh | Giảm việc bỏ quên điều chưa biết | Giả định đã đúng |
-| Phát hiện có điều kiện đóng | Giúp giao việc và xác minh | Đã xử lý hiệu quả |
-| Yêu cầu có bằng chứng đúng phiên bản | Đánh giá độ tin cậy của kết luận | Không còn mọi đường gây hại |
-| Mô hình được cập nhật sau thay đổi quan trọng | Giảm sai lệch theo thời gian | Cấu hình luôn đúng thiết kế |
-| Phát hiện lặp lại ở đường mới | Nhận diện cơ chế dùng chung cần cải thiện | Chỉ cần tăng số lượng review |
+| Flows link assets, privileges, and requirements within listed scope | Spots missing traceability | That every possible flow is known |
+| Assumptions have verification owners and methods | Reduces forgotten unknowns | That assumptions are true |
+| Findings carry closure criteria | Aids assignment and verification | That fixes are effective |
+| Requirements have version-matched evidence | Gauges conclusion confidence | That zero harm paths remain |
+| Model updates after significant changes | Reduces drift over time | That configs always match design |
+| Recurring findings on new paths | Highlights shared mechanisms needing improvement | That simply running more reviews suffices |
 
-Số lượng đe dọa không phải mục tiêu chất lượng. Một danh sách dài có nhiều mục chung chung có thể kém hữu ích hơn vài kịch bản được liên kết đúng với yêu cầu và bằng chứng.
+Threat counts are not quality metrics. A long list of generic items can be less useful than a few scenarios tied accurately to requirements and evidence.
 
-Không đặt mục tiêu “không còn phát hiện” theo cách khuyến khích giấu vấn đề hoặc hạ mức. Mục tiêu là các kết luận có căn cứ và công việc quan trọng được xử lý đúng.
+Never set "zero findings" targets that incentivize hiding issues or downgrading severity. The aim is justified conclusions and proper handling of critical work.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ xem sơ đồ trình bày | Bỏ quy tắc, giả định và trạng thái thực tế | Đi theo dữ liệu, quyền, kiểm soát và bằng chứng |
-| Dùng mô hình cũ cho luồng mới | Bỏ đường tải, worker hoặc bản sao | Đối chiếu thay đổi trước khi review |
-| Chỉ nghĩ tới người ngoài | Bỏ lạm dụng quyền và danh tính bị chiếm | Xem các mức quyền và tác nhân nội bộ |
-| Biến mọi câu hỏi thành lỗ hổng đã xác nhận | Kết luận sai mức bằng chứng | Tách câu hỏi, thiếu sót thiết kế và phát hiện thực tế |
-| Có tên kiểm soát là coi đã xử lý | Không biết kiểm soát giải quyết đường nào | Gắn tác dụng, nơi thực hiện và giới hạn |
-| Chỉ thử trường hợp hợp lệ | Không biết hành vi ngoài quyền có bị chặn | Thử cả bị cấm, phiên cũ và thay đổi trạng thái |
-| Đánh giá mức còn lại dựa vào kế hoạch | Hạ rủi ro hiện tại khi chưa có hiệu lực | Tách hiện tại và dự kiến |
-| Gộp đóng tài liệu với đóng lỗi kỹ thuật | Đánh mất phần xác minh hành vi | Giữ điều kiện của từng phát hiện |
-| Review xong nhưng không có chủ sở hữu | Công việc không được xử lý | Giao người, thời hạn và người xác minh |
-| Đồng thuận được coi như bằng chứng | Ý kiến thay thế kết quả kiểm tra | Nêu điều khác nhau và cách xác minh |
-| Kết luận “an toàn” không giới hạn | Người khác áp dụng cho mọi phiên bản, môi trường | Ghi rõ phạm vi, điều kiện và phần chưa xem |
-| Đưa bí mật thật vào hồ sơ | Tạo thêm nơi rò rỉ | Dùng dữ liệu tổng hợp và tham chiếu đã lọc |
+| Reviewing only presentation diagrams | Misses rules, assumptions, and real state | Trace data, privileges, controls, and evidence |
+| Using old models for new flows | Omits downloads, workers, or copies | Compare changes before reviewing |
+| Considering only outsiders | Misses privilege abuse and hijacked identities | Examine privilege tiers and internal actors |
+| Turning every question into a confirmed flaw | Conclusions exceed evidence | Separate questions, design gaps, and live findings |
+| Treating control names as solved issues | Unclear which paths controls address | Attach effects, enforcement points, and limits |
+| Testing only valid cases | Unknown if unauthorized behaviors block | Test forbidden cases, stale sessions, and state shifts |
+| Rating residual risk from plans | Understates current risk lacking effect | Separate current state from target plans |
+| Merging doc closure with technical closure | Loses behavioral verification | Maintain each finding's own criteria |
+| Finishing reviews without owners | Work stalls | Assign owner, deadline, and verifier |
+| Treating consensus as evidence | Opinions replace test outcomes | State divergences and verification methods |
+| Concluding "secure" unbounded | Others extrapolate across all versions and environments | State scope, conditions, and unreviewed parts |
+| Placing real secrets in records | Creates extra exposure points | Use synthetic data and sanitized references |
 
-## 16. Bài tập tự thực hành
+## 16. Self-Practice Exercise
 
-Một ứng dụng quản lý tài liệu chuyển sang tạo bản xuất bằng worker. Gói review có các thông tin:
+A document-management app transitions to worker-based exports. The review package provides:
 
-- DFD chỉ thể hiện người dùng, API và cơ sở dữ liệu.
-- Worker có quyền kỹ thuật đọc nhiều nhóm dữ liệu.
-- API kiểm tra quyền khi tạo tác vụ.
-- Đường tải dùng tham chiếu có hiệu lực 30 phút.
-- Yêu cầu thu hồi quyền là 5 phút.
-- Log lỗi có thể thu thập toàn bộ yêu cầu.
-- Có backup, nhưng chưa có kết quả phục hồi quyền.
+- DFD shows only user, API, and database.
+- Worker holds technical rights to read many team datasets.
+- API checks permissions at job creation.
+- Download path uses a reference valid for 30 minutes.
+- Permission revocation requirement is 5 minutes.
+- Error logs may collect entire requests.
+- Backups exist without permission-recovery test results.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định thông tin còn thiếu để hiểu phạm vi.
-2. Vẽ các luồng mới cần bổ sung và ranh giới liên quan.
-3. Viết ít nhất ba kịch bản đe dọa có điều kiện và hậu quả.
-4. Ghi ba phát hiện theo cấu trúc quan sát, rủi ro, giới hạn và công việc.
-5. Phân biệt điều đã biết với giả định cần xác minh.
-6. Viết yêu cầu cho quyền của worker, thu hồi ở đường tải và logging.
-7. Xây dựng ma trận kiểm chứng ở các giai đoạn của tác vụ.
-8. Viết kết luận review không vượt bằng chứng.
-9. Nêu điều kiện đóng từng phát hiện.
-10. Nêu thay đổi khiến phải mở lại review.
+1. Identify missing info needed to understand scope.
+2. Sketch needed new flows and related boundaries.
+3. Write at least three threat scenarios with preconditions and consequences.
+4. Document three findings structured as observation, risk, limits, and actions.
+5. Separate known facts from assumptions needing verification.
+6. Write requirements for worker privileges, download-path revocation, and logging.
+7. Build a verification matrix across job stages.
+8. Write a review conclusion staying within evidence bounds.
+9. State closure criteria for each finding.
+10. State changes requiring re-opening the review.
 
-Một phát hiện có thể diễn đạt:
+One finding could be phrased as:
 
-> Chưa có mô tả cách đường tải kiểm tra quyền hiện hành và tương tác với giới hạn thu hồi 5 phút. Tham chiếu có hiệu lực 30 phút tạo câu hỏi về khả năng tiếp tục truy cập, nhưng chưa đủ để khẳng định vượt quyền thực tế. Cần xác định cơ chế kiểm tra và thử bằng người đã bị thu hồi quyền, trên mọi đường tải và cache liên quan.
+> Missing description of how the download path checks current permissions and interacts with the 5-minute revocation bound. A 30-minute reference raises questions about continued access, yet is insufficient to confirm actual privilege bypass. Define the check mechanism and test with revoked users across all download routes and caches.
 
-Tự kiểm tra:
+Self-check:
 
-- Tôi có đang review đúng phiên bản và môi trường không?
-- Mô hình có phản ánh những luồng đang được phát triển hoặc sử dụng không?
-- Mỗi phát hiện có quan sát và giới hạn rõ không?
-- Có nhận định nào biến việc chưa mô tả thành lỗi đã được chứng minh không?
-- Kiểm soát có giải quyết đúng cơ chế gây hại không?
-- Yêu cầu có kết quả đo được và người chịu trách nhiệm không?
-- Bằng chứng có đủ cho kết luận, hay vẫn là công việc dự kiến?
-- Rủi ro còn lại có người quyết định và điều kiện rà soát không?
-- Kết luận có phân biệt sửa mô hình, triển khai kiểm soát và xác minh hành vi không?
+- Am I reviewing the exact version and environment?
+- Does the model reflect flows actually being built or used?
+- Does every finding clearly separate observation and limits?
+- Do any statements turn missing docs into proven bugs?
+- Do controls address actual harm mechanisms?
+- Do requirements have measurable outcomes and owners?
+- Does evidence support conclusions, or remain planned work?
+- Do residual risks have decision makers and review triggers?
+- Do conclusions separate model fixes, control implementation, and behavioral verification?
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key Takeaways
 
-Threat model review kiểm tra mối liên hệ giữa hệ thống, tài sản, đe dọa, kiểm soát, yêu cầu và bằng chứng. Nó có giá trị khi làm rõ giả định, tìm đường bị bỏ sót và tạo công việc có thể xác minh.
+Threat model reviews examine links across systems, assets, threats, controls, requirements, and evidence. They create value by surfacing assumptions, spotting missed paths, and generating verifiable work.
 
-Một kết luận tốt nêu đúng phạm vi và mức bằng chứng, phân biệt thiếu mô tả với lỗi đã xác nhận, đồng thời giữ trách nhiệm xử lý và quyết định rủi ro rõ ràng. Review cần được nối với thay đổi của hệ thống và kết quả xác minh, thay vì trở thành một dấu hoàn thành tách khỏi phát triển và vận hành.
+A sound conclusion states exact scope and evidence depth, separates missing documentation from confirmed flaws, and keeps resolution and risk decisions accountable. Reviews must tie to system changes and verification outcomes rather than becoming a rubber-stamp detached from engineering and operations.

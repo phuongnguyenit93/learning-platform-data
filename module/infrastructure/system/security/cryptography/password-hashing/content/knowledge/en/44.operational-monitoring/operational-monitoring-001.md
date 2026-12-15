@@ -1,128 +1,128 @@
-# Đo thời gian verify: theo dõi độ trễ xác minh password KDF
+# Measuring Verify Time: Monitoring Password KDF Verification Latency
 
-## 1. Vì sao phải đo thời gian verify?
+## 1. Why Measure Verify Time?
 
-Mỗi lần người dùng đăng nhập, hệ thống phải lấy credential record, đọc thuật toán và tham số đã lưu, rồi chạy password hashing/key derivation function (KDF) để xác minh password ứng viên. Với Argon2id, bcrypt, scrypt và PBKDF2, phép tính được cố ý làm tốn tài nguyên để tăng chi phí dò đoán ngoại tuyến. Vì vậy, thời gian verify ảnh hưởng trực tiếp đến trải nghiệm đăng nhập và khả năng phục vụ của authentication service.
+Every time a user logs in, the system must fetch the credential record, read the stored algorithm and parameters, and run the password hashing/key derivation function (KDF) to verify the candidate password. For Argon2id, bcrypt, scrypt, and PBKDF2, the computation is intentionally resource-intensive to increase the cost of offline guessing. Therefore, verify time directly affects login experience and the serving capacity of the authentication service.
 
-Nếu không đo riêng thời gian KDF, một endpoint login chậm có thể bị quy nhầm cho database, network, MFA hoặc session store. Ngược lại, nếu chỉ đo tổng thời gian request, nhóm vận hành sẽ không biết profile Argon2id mới, record bcrypt legacy, hàng đợi KDF hay một backend lỗi đang gây ra độ trễ.
+Without measuring KDF time separately, a slow login endpoint might be misattributed to the database, network, MFA, or session store. Conversely, if only total request time is measured, the operations team will not know whether a new Argon2id profile, legacy bcrypt records, the KDF queue, or a failing backend is causing the latency.
 
-**Đo thời gian verify** là ghi nhận khoảng thời gian thực tế từ lúc bắt đầu đến lúc kết thúc phép xác minh password, sau đó tổng hợp theo thuật toán, profile và kết quả ở mức không định danh. Số đo cần đủ chính xác để phát hiện regression, nhưng không được làm lộ password, hash record, salt, pepper hoặc token.
+**Measuring verify time** means recording the actual elapsed time from the start to the end of a password verification operation, then aggregating it by algorithm, profile, and outcome at a non-identifying level. The measurement must be accurate enough to detect regressions, yet must never expose passwords, hash records, salts, peppers, or tokens.
 
-Bài **“Đo thời gian verify”** thuộc chương **Giám sát vận hành** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module giúp lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt và PBKDF2; thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Bài này tập trung vào **đo lường, phân tích và cảnh báo độ trễ xác minh password** trong môi trường thực tế.
+The lesson **"Measuring Verify Time"** belongs to the **Operational Monitoring** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. This module covers storing and verifying passwords securely against offline guessing threats, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, and practicing salting, cost tuning, hash upgrades, and login flow protection. This lesson focuses on **measuring, analyzing, and alerting on password verification latency** in production environments.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt KDF verify duration với queue wait, database lookup, rehash, MFA và end-to-end login latency.
-- Dùng đồng hồ monotonic để đo thời gian xử lý một phép verify.
-- Thiết kế histogram, bucket và percentile p50/p95/p99.
-- Gắn metric với scheme/profile/outcome có cardinality thấp.
-- Instrument Argon2id, bcrypt, scrypt và PBKDF2 mà không ghi dữ liệu bí mật.
-- So sánh benchmark với production telemetry và phát hiện regression.
-- Đo riêng rehash, admission wait, KDF execution và tổng login flow.
-- Thiết lập dashboard, alert và runbook dựa trên SLO.
-- Kiểm thử tính đúng đắn của instrumentation, kể cả các nhánh mismatch và exception.
+- Distinguish KDF verify duration from queue wait, database lookup, rehash, MFA, and end-to-end login latency.
+- Use a monotonic clock to measure the processing time of a verification operation.
+- Design histograms, buckets, and p50/p95/p99 percentiles.
+- Tag metrics with low-cardinality scheme/profile/outcome labels.
+- Instrument Argon2id, bcrypt, scrypt, and PBKDF2 without logging secret data.
+- Compare benchmarks with production telemetry and detect regressions.
+- Measure rehash, admission wait, KDF execution, and overall login flow separately.
+- Set up SLO-based dashboards, alerts, and runbooks.
+- Test instrumentation correctness, including mismatch and exception branches.
 
-## 2. Định nghĩa chính xác khoảng thời gian cần đo
+## 2. Precisely Defining the Interval to Measure
 
-Thời gian verify là khoảng thời gian thư viện KDF dùng để xác minh password ứng viên với một credential record. Để số đo có ý nghĩa, phải xác định rõ điểm bắt đầu và kết thúc.
+Verify time is the duration the KDF library spends verifying a candidate password against a credential record. For the measurement to be meaningful, the start and end points must be clearly defined.
 
 \[
 T_{\text{verify}} = T_{\text{KDF end}} - T_{\text{KDF start}}
 \]
 
-Ví dụ:
+For example:
 
-1. Ứng dụng đã đọc credential record và kiểm tra định dạng.
-2. Ứng dụng gọi hàm verify của thư viện.
-3. Thư viện parse record, lấy salt và tham số, chạy KDF và so sánh verifier.
-4. Hàm verify trả kết quả hoặc ném exception.
-5. Ứng dụng ghi nhận duration rồi xử lý kết quả.
+1. The application has read the credential record and validated its format.
+2. The application calls the library's verify function.
+3. The library parses the record, extracts the salt and parameters, runs the KDF, and compares the verifier.
+4. The verify function returns a result or throws an exception.
+5. The application records the duration and then processes the result.
 
-Có thể đo bao gồm chi phí parse/dispatch của thư viện nếu đó là boundary tự nhiên của API verify. Điều quan trọng là giữ boundary nhất quán giữa các lần đo và ghi rõ định nghĩa trong metric documentation.
+Measurement can include library parse/dispatch overhead if that is the natural boundary of the verify API. What matters is keeping the boundary consistent across measurements and clearly documenting the definition in the metric documentation.
 
-### Đừng gộp mọi thời gian vào một metric
+### Do Not Lump All Times into One Metric
 
-| Khoảng thời gian | Bắt đầu/kết thúc | Metric nên có |
+| Interval | Start / End | Recommended Metric |
 | --- | --- | --- |
-| Credential lookup | Bắt đầu query đến khi có record hoặc not found. | credential lookup duration. |
-| KDF admission wait | Bắt đầu chờ semaphore/slot đến khi có slot hoặc timeout. | KDF queue wait duration. |
-| KDF verify | Gọi verifier đến khi verifier trả kết quả/exception. | password verify duration. |
-| Rehash | Bắt đầu tạo verifier theo writer profile đến khi tạo xong. | password rehash duration. |
-| Credential write | Bắt đầu update/CAS đến khi commit hoặc conflict. | credential update duration. |
-| MFA | Bắt đầu verify factor đến khi có kết quả. | MFA verify duration. |
-| Login end-to-end | Bắt đầu xử lý request ở service đến khi hoàn tất response nội bộ. | login request duration. |
+| Credential lookup | Query start until record retrieved or not found. | credential lookup duration. |
+| KDF admission wait | Start waiting for semaphore/slot until slot acquired or timeout. | KDF queue wait duration. |
+| KDF verify | Verifier call until verifier returns result/exception. | password verify duration. |
+| Rehash | Start generating verifier using writer profile until generation finishes. | password rehash duration. |
+| Credential write | Start update/CAS until commit or conflict. | credential update duration. |
+| MFA | Start verifying factor until result is obtained. | MFA verify duration. |
+| Login end-to-end | Start processing request in service until internal response completes. | login request duration. |
 
-Ví dụ một login có thể mất 350 ms, trong đó database lookup 20 ms, queue wait 40 ms, KDF verify 180 ms, rehash 70 ms và phần còn lại 40 ms. Nếu chỉ ghi một metric login duration, nhóm vận hành không thể biết KDF hay queue đang chiếm phần lớn thời gian.
+For example, a login might take 350 ms, consisting of 20 ms database lookup, 40 ms queue wait, 180 ms KDF verify, 70 ms rehash, and 40 ms remaining processing. If only one login duration metric is recorded, the operations team cannot tell whether the KDF or the queue accounts for most of the time.
 
-### Trường hợp không chạy KDF
+### When KDF Does Not Run
 
-Nếu account không tồn tại và hệ thống không chạy dummy verification, request không có KDF verify duration. Ghi nhận login outcome ở metric login flow; không tạo một quan sát KDF giả bằng 0 giây.
+If the account does not exist and the system does not run dummy verification, the request has no KDF verify duration. Record the login outcome in the login flow metric; do not create a synthetic 0-second KDF observation.
 
-Nếu hệ thống có dummy verification để giảm account enumeration, đó là một KDF job thực tế. Có thể đo duration với profile dummy được allowlist và outcome nội bộ phù hợp, nhưng không tiết lộ trạng thái account qua response hoặc telemetry có quyền truy cập rộng.
+If the system uses dummy verification to mitigate account enumeration, that is an actual KDF job. Its duration can be measured with an allowlisted dummy profile and an appropriate internal outcome, without revealing account status through responses or broadly accessible telemetry.
 
-## 3. Dùng monotonic clock, không dùng wall clock
+## 3. Use a Monotonic Clock, Not a Wall Clock
 
-Để đo duration, dùng **đồng hồ monotonic**: đồng hồ chỉ tiến về phía trước và không bị thay đổi bởi đồng bộ NTP, người dùng chỉnh giờ hoặc thay đổi múi giờ.
+To measure duration, use a **monotonic clock**: a clock that only moves forward and is unaffected by NTP synchronization, manual clock adjustments, or timezone changes.
 
-Trong Python, dùng:
+In Python, use:
 
-- **time.perf_counter_ns()** để đo khoảng thời gian với độ phân giải cao.
-- **time.perf_counter()** nếu cần số giây dạng float.
+- **time.perf_counter_ns()** to measure intervals with high resolution.
+- **time.perf_counter()** if seconds as a float are needed.
 
-Không dùng **time.time()** để tính duration vì wall clock có thể nhảy tiến/lùi. Wall clock vẫn phù hợp để gắn timestamp cho event, nhưng không phải nguồn đo elapsed time.
+Do not use **time.time()** to compute duration because the wall clock can jump forward or backward. Wall clock time remains appropriate for timestamping events, but it is not a source for measuring elapsed time.
 
-Ví dụ:
+Example:
 
 ~~~python
 from time import perf_counter_ns
 
 
 started_ns = perf_counter_ns()
-# Thực hiện một phép verify.
+# Execute one verification operation.
 elapsed_seconds = (perf_counter_ns() - started_ns) / 1_000_000_000
 ~~~
 
-Đồng hồ monotonic không cho biết thời điểm lịch thực tế. Nó chỉ dùng để tính khoảng thời gian trong cùng một process/clock domain.
+A monotonic clock does not indicate real-world calendar time. It is only used to compute elapsed intervals within the same process/clock domain.
 
-### Quy tắc đo
+### Measurement Rules
 
-- Bắt đầu ngay trước khi gọi verifier.
-- Kết thúc ngay sau khi verifier trả về hoặc ném exception.
-- Đo cả mismatch và lỗi thực thi; phân loại outcome riêng.
-- Không bắt đầu timer trước khi chờ semaphore nếu metric chỉ muốn đo KDF.
-- Nếu cần đo queue wait, dùng timer riêng.
-- Không trừ timestamp từ hai process hoặc hai máy khác nhau.
-- Dùng cùng đơn vị cho toàn metric, ưu tiên giây trong telemetry.
-- Không làm tròn quá sớm trước khi đưa vào histogram.
+- Start immediately before calling the verifier.
+- End immediately after the verifier returns or throws an exception.
+- Measure both mismatches and execution errors; classify outcomes separately.
+- Do not start the timer before waiting on a semaphore if the metric is intended to measure only the KDF.
+- If queue wait needs to be measured, use a separate timer.
+- Do not subtract timestamps from two different processes or two different machines.
+- Use the same unit across the entire metric, preferring seconds in telemetry.
+- Do not round prematurely before recording into a histogram.
 
-## 4. Thời gian verify của từng thuật toán
+## 4. Verify Time Across Algorithms
 
-Các thuật toán khác nhau về cách sử dụng CPU, RAM và tham số. Không nên gộp tất cả thành một đường latency mà không có nhãn scheme/profile.
+Algorithms differ in how they use CPU, RAM, and parameters. All of them should not be merged into a single latency line without scheme/profile labels.
 
-| Thuật toán | Tham số có thể ảnh hưởng duration | Điều cần theo dõi |
+| Algorithm | Parameters That Can Affect Duration | What to Monitor |
 | --- | --- | --- |
-| **Argon2id** | Memory cost m, time cost t, parallelism p, phiên bản và implementation. | Duration, peak RSS, memory pressure, CPU throttling và concurrency. |
-| **bcrypt** | Cost factor, variant, implementation và giới hạn input. | Duration theo cost/legacy profile, CPU và worker saturation. |
-| **scrypt** | N, r, p, max memory và implementation. | Duration, peak memory, allocation failure và CPU/memory bandwidth. |
-| **PBKDF2** | PRF, iteration count, derived-key length và implementation. | Duration theo iteration profile và CPU saturation. |
+| **Argon2id** | Memory cost m, time cost t, parallelism p, version, and implementation. | Duration, peak RSS, memory pressure, CPU throttling, and concurrency. |
+| **bcrypt** | Cost factor, variant, implementation, and input limit. | Duration by cost/legacy profile, CPU, and worker saturation. |
+| **scrypt** | N, r, p, max memory, and implementation. | Duration, peak memory, allocation failure, and CPU/memory bandwidth. |
+| **PBKDF2** | PRF, iteration count, derived-key length, and implementation. | Duration by iteration profile and CPU saturation. |
 
-### Không có một ngưỡng thời gian chung cho mọi hệ thống
+### There Is No Single Time Threshold for All Systems
 
-Một profile Argon2id có thể mất thời gian khác nhau giữa máy developer, container production, CPU quota khác nhau hoặc thư viện được build khác nhau. Bcrypt cost cao hơn thường làm verify chậm hơn; PBKDF2 nhiều iterations cũng làm thời gian tăng. Với scrypt, N/r/p và cách implementation lập lịch ảnh hưởng cả memory lẫn thời gian.
+An Argon2id profile can take different amounts of time across a developer machine, a production container, different CPU quotas, or differently built libraries. Higher bcrypt cost generally makes verification slower; more PBKDF2 iterations also increase time. For scrypt, N/r/p and how the implementation schedules work affect both memory and time.
 
-Hãy xác định profile hiện hành theo hướng dẫn bảo mật, sau đó benchmark trên phần cứng và giới hạn tài nguyên gần production. **Không hạ KDF cost chỉ vì dashboard báo chậm** trước khi tìm nguyên nhân và đánh giá rủi ro.
+Determine the active profile according to security guidance, then benchmark on hardware and resource limits close to production. **Do not lower the KDF cost just because a dashboard reports slowness** before finding the root cause and evaluating the risk.
 
-### Record legacy
+### Legacy Records
 
-Credential database có thể đồng thời chứa Argon2id profile mới, Argon2id profile cũ, bcrypt, scrypt và PBKDF2. Verifier phải dùng tham số lưu trong record đã được validate. Vì thế, latency có thể có nhiều cụm phân bố.
+A credential database may simultaneously contain a new Argon2id profile, an old Argon2id profile, bcrypt, scrypt, and PBKDF2. The verifier must use the parameters stored in the validated record. Therefore, latency can exhibit multiple distribution clusters.
 
-Gắn metric với một profile ID nội bộ, ví dụ argon2id_current hoặc bcrypt_legacy. Không gắn nguyên PHC/MCF string hay tham số tùy ý lấy từ record vào label.
+Tag the metric with an internal profile ID, such as `argon2id_current` or `bcrypt_legacy`. Do not put the raw PHC/MCF string or arbitrary parameters extracted from the record into labels.
 
-## 5. Instrumentation: đo đúng boundary của verifier
+## 5. Instrumentation: Measuring the Exact Verifier Boundary
 
-Ví dụ sau minh họa với Python, Prometheus client và thư viện argon2-cffi. Profile ID phải được phân loại từ một allowlist đã validate; không nhận label tùy ý từ request hoặc hash record.
+The following example illustrates this with Python, the Prometheus client, and the `argon2-cffi` library. The profile ID must be classified from a validated allowlist; do not accept arbitrary labels from requests or hash records.
 
 ~~~python
 from time import perf_counter_ns
@@ -189,25 +189,25 @@ def verify_argon2id(
             pass
 ~~~
 
-### Vì sao dùng finally?
+### Why Use finally?
 
-Nếu chỉ observe duration khi verify thành công, dashboard sẽ bỏ qua các lần password mismatch và backend exception. Những nhánh này vẫn tiêu tốn thời gian và có thể là tín hiệu của credential stuffing, record hỏng hoặc lỗi hạ tầng.
+If duration is only observed on successful verification, dashboards will miss password mismatches and backend exceptions. Those branches still consume time and can signal credential stuffing, corrupted records, or infrastructure failures.
 
-Trong ví dụ, mismatch là một kết quả xác minh bình thường; record không hợp lệ và backend error được ném lại sau khi metric đã ghi. Ứng dụng thật cần ánh xạ exception theo đúng phiên bản thư viện và giữ nguyên semantics của authentication flow.
+In this example, mismatch is a normal verification outcome; invalid records and backend errors are re-raised after the metric is recorded. A real application needs to map exceptions accurately for its library version and preserve the semantics of the authentication flow.
 
-### Điều cần hoàn thiện trong production
+### What Must Be Hardened in Production
 
-- Phân loại profile trước khi gọi hàm, bằng parser/allowlist có giới hạn.
-- Không log stored_phc, candidate_password, salt hoặc digest.
-- Chỉ dùng các giá trị label cố định.
-- Đặt histogram registration một lần ở cấp module/process.
-- Tránh tạo metric object mới cho mỗi request.
-- Đảm bảo metric exporter không công khai endpoint cho người dùng không có quyền.
-- Kiểm tra lỗi metric backend không làm thay đổi kết quả xác thực.
+- Classify the profile before calling the function, using a bounded parser/allowlist.
+- Never log `stored_phc`, `candidate_password`, salt, or digest.
+- Only use fixed label values.
+- Register the histogram once at module/process level.
+- Avoid creating new metric objects per request.
+- Ensure the metric exporter does not expose endpoints publicly to unauthorized users.
+- Verify that metrics backend failures do not alter the authentication result.
 
-## 6. Đo queue wait và KDF duration riêng biệt
+## 6. Measuring Queue Wait and KDF Duration Separately
 
-Nếu service dùng semaphore để giới hạn KDF concurrency, request có thể phải chờ trước khi bắt đầu verify. Thời gian chờ này không phải thời gian tính toán password hash.
+If the service uses a semaphore to cap KDF concurrency, requests may have to wait before starting verification. This wait time is not password hash computation time.
 
 ~~~python
 from time import perf_counter_ns
@@ -229,43 +229,43 @@ def acquire_kdf_slot(semaphore, queue_wait_histogram, timeout_seconds):
     return acquired
 ~~~
 
-Một request có thể có:
+A request may show:
 
-- Queue wait thấp, KDF duration cao: profile KDF hoặc CPU/memory behavior cần xem xét.
-- Queue wait cao, KDF duration ổn định: concurrency hoặc traffic vượt capacity.
-- Queue wait và KDF duration cùng tăng: có thể do resource contention hoặc CPU throttling.
-- KDF duration ổn định nhưng login duration tăng: điều tra DB, MFA, session, network hoặc downstream service.
+- Low queue wait, high KDF duration: the KDF profile or CPU/memory behavior needs inspection.
+- High queue wait, stable KDF duration: concurrency or traffic exceeds capacity.
+- Both queue wait and KDF duration increasing together: likely resource contention or CPU throttling.
+- Stable KDF duration but increasing login duration: investigate DB, MFA, session, network, or downstream services.
 
-Không đặt timer quanh cả semaphore và KDF rồi gắn nhãn đó là password verify duration. Làm vậy sẽ khiến việc phân tích cost của thuật toán sai lệch.
+Do not wrap a single timer around both the semaphore and the KDF and label it as password verify duration. Doing so distorts analysis of algorithm cost.
 
-## 7. Histogram và percentile p50/p95/p99
+## 7. Histograms and p50/p95/p99 Percentiles
 
-Một metric duration nên dùng **histogram** để giữ phân bố quan sát. Histogram ghi số lượng observation vào các bucket; từ đó hệ thống telemetry có thể ước lượng percentile trên một cửa sổ thời gian.
+A duration metric should use a **histogram** to preserve the distribution of observations. A histogram records observation counts into buckets, from which the telemetry system can estimate percentiles over a time window.
 
-- **p50:** một nửa số lần verify nhanh hơn hoặc bằng mức này.
-- **p95:** khoảng 95% số lần verify nằm ở hoặc dưới mức này.
-- **p99:** khoảng 99% số lần verify nằm ở hoặc dưới mức này; hữu ích để theo dõi tail latency.
-- **max:** lần chậm nhất trong tập đo, rất nhạy với outlier và không thay thế percentile.
-- **count/rate:** số phép verify và tốc độ phát sinh observation.
+- **p50:** half of verifications are faster than or equal to this level.
+- **p95:** approximately 95% of verifications are at or below this level.
+- **p99:** approximately 99% of verifications are at or below this level; useful for tracking tail latency.
+- **max:** the slowest sample in the measurement set, very sensitive to outliers and does not replace percentiles.
+- **count/rate:** number of verify operations and rate at which observations occur.
 
-Ví dụ, p50 là 80 ms nhưng p99 là 900 ms có thể cho thấy phần lớn request bình thường trong khi một nhóm nhỏ bị queue, throttling hoặc contention.
+For example, a p50 of 80 ms alongside a p99 of 900 ms can indicate that most requests are normal while a small subset experiences queueing, throttling, or contention.
 
-### Bucket phải dựa trên profile thật
+### Buckets Must Be Based on Actual Profiles
 
-Một bộ bucket minh họa có thể bao phủ từ 10 ms đến 2 giây, nhưng không phải cấu hình mặc định cho mọi service. Hãy:
+An illustrative bucket set might span from 10 ms to 2 seconds, but that is not a default configuration for every service. Do the following:
 
-1. Benchmark profile KDF hiện hành trên đúng runtime.
-2. Xem phân bố production baseline.
-3. Đặt bucket dày hơn quanh vùng SLO và nơi cần phát hiện regression.
-4. Có bucket đủ lớn để nhận diện outlier.
-5. Giữ cấu trúc bucket ổn định để so sánh theo thời gian.
-6. Kiểm tra số observation và traffic trước khi kết luận từ percentile.
+1. Benchmark the active KDF profile on the target runtime.
+2. Inspect the production baseline distribution.
+3. Place denser buckets around the SLO region and where regressions must be detected.
+4. Include large enough buckets to identify outliers.
+5. Keep bucket structure stable for comparison over time.
+6. Check observation counts and traffic before drawing conclusions from percentiles.
 
-Nếu bucket quá rộng ở vùng latency thường gặp, p95/p99 sẽ kém chính xác. Nếu quá nhiều bucket, chi phí telemetry và storage tăng.
+If buckets are too wide in the typical latency region, p95/p99 will be inaccurate. If there are too many buckets, telemetry and storage costs increase.
 
-### Prometheus query minh họa
+### Illustrative Prometheus Queries
 
-p95 theo scheme/profile:
+p95 by scheme/profile:
 
 ~~~promql
 histogram_quantile(
@@ -287,7 +287,7 @@ histogram_quantile(
 )
 ~~~
 
-Throughput verify theo profile:
+Verify throughput by profile:
 
 ~~~promql
 sum by (scheme, profile) (
@@ -295,20 +295,20 @@ sum by (scheme, profile) (
 )
 ~~~
 
-Các query chỉ là ví dụ cho Prometheus classic histogram. Tên metric và label phải khớp instrumentation thực tế.
+These queries are examples for Prometheus classic histograms. Metric names and labels must match the actual instrumentation.
 
-### Histogram và Summary
+### Histogram vs. Summary
 
-| Loại | Đặc điểm | Khi phù hợp |
+| Type | Characteristics | When Appropriate |
 | --- | --- | --- |
-| Histogram | Lưu bucket counts, có thể tổng hợp qua nhiều instance. | Thường phù hợp cho percentile service-wide. |
-| Summary | Có thể tính quantile ở client/process. | Hữu ích cho quan sát cục bộ nhưng quantile không cộng gộp đơn giản qua replicas. |
+| Histogram | Stores bucket counts; can be aggregated across multiple instances. | Usually appropriate for service-wide percentiles. |
+| Summary | Can compute quantiles on the client/process. | Useful for local observation, but quantiles cannot be simply summed across replicas. |
 
-Nếu service có nhiều replica, đừng cộng p99 Summary của từng pod để suy ra p99 toàn fleet. Dùng histogram bucket counts và tính quantile sau khi aggregate.
+If a service has multiple replicas, do not average or sum per-pod Summary p99 values to infer fleet-wide p99. Use histogram bucket counts and compute quantiles after aggregation.
 
-## 8. OpenTelemetry: dùng đơn vị giây và attributes có giới hạn
+## 8. OpenTelemetry: Use Seconds Unit and Bounded Attributes
 
-Nếu hệ thống dùng OpenTelemetry, tạo Histogram instrument với unit s và mô tả boundary. Ví dụ pseudo-code:
+If the system uses OpenTelemetry, create a Histogram instrument with unit `s` and document the boundary. Pseudo-code example:
 
 ~~~python
 meter = meter_provider.get_meter("auth-service")
@@ -329,337 +329,337 @@ verify_duration.record(
 )
 ~~~
 
-Tên API cụ thể phụ thuộc SDK và ngôn ngữ. Điều quan trọng là attributes phải có cardinality thấp, được chuẩn hóa và không chứa dữ liệu người dùng.
+Exact API names depend on the SDK and language. What matters is that attributes have low cardinality, are standardized, and contain no user data.
 
-### Không đưa các trường sau vào attributes
+### Do Not Put These Fields into Attributes
 
-- Password, password fragment hoặc password-derived digest.
-- PHC/MCF record, salt hoặc pepper.
-- Username, email, account ID hoặc phone.
-- Session ID, access/refresh token, reset token.
-- Raw IP hoặc user-agent nếu không có policy và mục đích riêng.
-- Exception message hoặc request body.
-- Cost parameters tùy ý từ record chưa validate.
+- Password, password fragment, or password-derived digest.
+- PHC/MCF record, salt, or pepper.
+- Username, email, account ID, or phone number.
+- Session ID, access/refresh token, or reset token.
+- Raw IP or user-agent unless governed by a dedicated policy and purpose.
+- Exception message or request body.
+- Arbitrary cost parameters from unvalidated records.
 
-Dùng profile ID allowlist thay cho nguyên chuỗi hash. Nếu cần điều tra một account cụ thể, dùng quy trình audit có quyền hạn riêng; không biến account identifier thành metric label.
+Use an allowlisted profile ID instead of the raw hash string. If a specific account needs to be investigated, use a separately authorized audit workflow; do not turn account identifiers into metric labels.
 
-## 9. Đo theo outcome nhưng không tiết lộ danh tính
+## 9. Measuring by Outcome Without Revealing Identity
 
-Thời gian verify có thể được tổng hợp theo một tập outcome nhỏ:
+Verify duration can be aggregated across a small set of outcomes:
 
-| Outcome | Ý nghĩa | Có KDF duration? |
+| Outcome | Meaning | Has KDF Duration? |
 | --- | --- | --- |
-| matched | Password khớp với record. | Có. |
-| mismatch | Password không khớp; KDF đã chạy. | Có. |
-| invalid_record | Record hỏng hoặc không hợp lệ. | Có thể rất ngắn nếu bị từ chối trước KDF; nên tách parser metric. |
-| backend_error | KDF library/resource/backend phát sinh lỗi. | Có nếu lỗi xảy ra sau khi bắt đầu verifier. |
-| capacity_rejected | Không có slot hoặc admission bị từ chối trước KDF. | Không; ghi admission/queue metric. |
-| account_not_found | Không có credential record và không chạy dummy KDF. | Không; ghi login flow outcome. |
+| matched | Password matches the record. | Yes. |
+| mismatch | Password does not match; KDF ran. | Yes. |
+| invalid_record | Record is corrupted or invalid. | May be very short if rejected before KDF; separate parser metric recommended. |
+| backend_error | KDF library/resource/backend raised an error. | Yes if the error occurred after starting the verifier. |
+| capacity_rejected | No slot available or admission rejected before KDF. | No; record admission/queue metric. |
+| account_not_found | No credential record and dummy KDF did not run. | No; record login flow outcome. |
 
-Đừng dùng username, email hoặc account ID làm label để biết ai thường đăng nhập chậm. Các label đó tạo cardinality rất lớn và tăng nguy cơ lộ dữ liệu cá nhân.
+Do not use username, email, or account ID as labels to see who regularly experiences slow logins. Those labels create huge cardinality and increase the risk of exposing personal data.
 
-Nếu hệ thống có dummy verification, đó là một phép KDF thật và có thể được đo bằng profile dummy đã allowlist. Tuy vậy, metric không được đưa trạng thái account vào telemetry có quyền truy cập rộng.
+If the system uses dummy verification, it is a real KDF operation and can be measured using an allowlisted dummy profile. Even so, metrics must not expose account state into broadly accessible telemetry.
 
-## 10. Tách verify duration khỏi rehash duration
+## 10. Separating Verify Duration from Rehash Duration
 
-Khi một password đúng được xác minh bằng profile cũ, ứng dụng có thể tạo verifier mới với profile hiện hành. Một login như vậy thực hiện hai KDF operations:
+When a valid password is verified using an old profile, the application may generate a new verifier with the current profile. Such a login performs two KDF operations:
 
-1. Verify password bằng scheme/profile trong record cũ.
-2. Rehash password vừa xác minh bằng writer profile hiện hành.
-3. Cập nhật credential record bằng transaction hoặc CAS.
+1. Verify the password using the scheme/profile in the old record.
+2. Rehash the newly verified password using the current writer profile.
+3. Update the credential record via a transaction or CAS.
 
-Nên có metric riêng:
+Separate metrics should exist:
 
-- auth_password_verify_duration_seconds
-- auth_password_rehash_duration_seconds
-- auth_credential_update_duration_seconds
-- auth_login_duration_seconds
+- `auth_password_verify_duration_seconds`
+- `auth_password_rehash_duration_seconds`
+- `auth_credential_update_duration_seconds`
+- `auth_login_duration_seconds`
 
-Nếu gộp rehash vào verify duration, profile cũ có thể bị đánh giá chậm hơn thực tế. Ngược lại, nếu chỉ đo verify, dashboard có thể bỏ sót việc rehash làm login latency tăng.
+If rehash is folded into verify duration, the old profile may appear slower than it actually is. Conversely, if only verify is measured, dashboards may miss that rehash is increasing login latency.
 
-### Khi rehash bị hoãn
+### When Rehash Is Deferred
 
-Nếu password verify và MFA đã hoàn tất nhưng rehash được hoãn theo policy vì capacity, ghi outcome migration riêng như rehash_deferred. Không ghi nó thành verifier error hoặc password mismatch.
+If password verification and MFA complete but rehash is deferred by policy due to capacity, record a separate migration outcome such as `rehash_deferred`. Do not record it as a verifier error or password mismatch.
 
-Nếu KDF verify không chạy được do backend/capacity hoặc pepper không truy cập được, không được giả lập một kết quả verify thành công. Metric phải phản ánh đúng giai đoạn thất bại.
+If KDF verification cannot run due to backend/capacity issues or an unreachable pepper, never simulate a successful verification result. Metrics must accurately reflect the failing stage.
 
-## 11. So sánh production telemetry với benchmark
+## 11. Comparing Production Telemetry with Benchmarks
 
-Benchmark trả lời câu hỏi: một profile chạy nhanh/chậm thế nào trong điều kiện thử nghiệm đã kiểm soát? Production telemetry trả lời: người dùng thực tế đang trải nghiệm gì dưới traffic, concurrency và hạ tầng hiện tại?
+Benchmarks answer: how fast/slow does a profile run under controlled test conditions? Production telemetry answers: what are real users experiencing under current traffic, concurrency, and infrastructure?
 
-| Khía cạnh | Benchmark | Production telemetry |
+| Aspect | Benchmark | Production Telemetry |
 | --- | --- | --- |
-| Mục tiêu | So sánh profile và capacity. | Phát hiện regression và sự cố đang xảy ra. |
-| Workload | Có thể cố định password giả và record test. | Traffic thật nhưng không thu password. |
-| Phần cứng | Cần ghi rõ CPU/RAM/runtime. | Phản ánh nhiều host class và contention. |
-| Concurrency | Do test harness điều khiển. | Thay đổi theo traffic và autoscaling. |
-| Đo lường | p50/p95/p99, throughput, RSS, CPU. | Histogram duration, queue, error, resource metrics. |
-| Giới hạn | Không đại diện toàn bộ production. | Không tự chứng minh nguyên nhân nếu thiếu phân rã. |
+| Goal | Compare profiles and capacity. | Detect regressions and ongoing incidents. |
+| Workload | Can fix synthetic passwords and test records. | Real traffic without collecting passwords. |
+| Hardware | Must document CPU/RAM/runtime explicitly. | Reflects multiple host classes and contention. |
+| Concurrency | Controlled by the test harness. | Varies with traffic and autoscaling. |
+| Measurements | p50/p95/p99, throughput, RSS, CPU. | Duration histograms, queues, errors, resource metrics. |
+| Limitations | Not fully representative of all production conditions. | Cannot prove root cause on its own without breakdown. |
 
-### Quy trình benchmark có thể lặp lại
+### Repeatable Benchmark Procedure
 
-- Chạy warm-up để thư viện và runtime ổn định.
-- Dùng password và credential records giả.
-- Test từng scheme/profile legacy và hiện hành.
-- Giữ cùng CPU quota, memory limit, runtime và dependency version.
-- Đo một job, tải thông thường và burst.
-- Tách verify mismatch, verify matched và rehash.
-- Ghi p50/p95/p99, throughput, peak RSS, CPU throttling và lỗi.
-- Lặp lại đủ nhiều lần, ghi rõ phiên bản build và môi trường.
-- Không chạy profile memory-hard quá nặng trên shared production mà chưa có capacity approval.
+- Run warm-up iterations so the library and runtime stabilize.
+- Use synthetic passwords and synthetic credential records.
+- Test each legacy and current scheme/profile.
+- Keep CPU quota, memory limit, runtime, and dependency versions consistent.
+- Measure single-job latency, normal load, and bursts.
+- Separate verify mismatch, verify matched, and rehash.
+- Record p50/p95/p99, throughput, peak RSS, CPU throttling, and errors.
+- Repeat sufficiently, documenting build version and environment.
+- Do not run overly heavy memory-hard profiles on shared production without capacity approval.
 
-Không dùng một con số benchmark từ laptop làm SLO production.
+Do not use a benchmark number from a laptop as a production SLO.
 
-## 12. Phân tích nguyên nhân khi verify chậm
+## 12. Root Cause Analysis When Verify Is Slow
 
-Khi p95/p99 tăng, kiểm tra theo thứ tự để khoanh vùng:
+When p95/p99 rises, inspect in order to isolate the cause:
 
-| Quan sát | Khả năng cần điều tra | Metric đối chiếu |
+| Observation | Likely Cause to Investigate | Correlating Metrics |
 | --- | --- | --- |
-| Verify duration tăng, queue wait ổn định | CPU quota, memory bandwidth, profile cost, library build. | CPU throttling, RSS, profile distribution. |
-| Queue wait tăng, verify duration ổn định | KDF concurrency cap, traffic burst, worker pool. | In-flight jobs, queue depth, admission rejection. |
-| Chỉ một profile chậm | Legacy cost khác, parser, implementation hoặc record population. | Scheme/profile histogram. |
-| Chỉ một region chậm | Host class, node pressure, network dependency hoặc deployment drift. | Region/instance class, CPU/RAM, build. |
-| Verify bình thường, login chậm | DB lookup, MFA, session, downstream services. | Component durations, end-to-end latency. |
-| Rehash tăng, login p99 tăng | Tỷ lệ legacy records hoặc writer profile mới nặng hơn. | Rehash count/duration, profile age. |
-| Error tăng cùng duration | KDF allocation failure, malformed records, dependency errors. | Outcome counts, exception code, OOM. |
-| Duration có spikes rời rạc | GC, noisy neighbor, autoscaling, cold start. | Runtime pauses, node metrics, deployment events. |
+| Verify duration increases, queue wait stable | CPU quota, memory bandwidth, profile cost, library build. | CPU throttling, RSS, profile distribution. |
+| Queue wait increases, verify duration stable | KDF concurrency cap, traffic burst, worker pool. | In-flight jobs, queue depth, admission rejection. |
+| Only one profile is slow | Different legacy cost, parser, implementation, or record population. | Scheme/profile histogram. |
+| Only one region is slow | Host class, node pressure, network dependency, or deployment drift. | Region/instance class, CPU/RAM, build. |
+| Verify normal, login slow | DB lookup, MFA, session, downstream services. | Component durations, end-to-end latency. |
+| Rehash increases, login p99 increases | Ratio of legacy records or heavier new writer profile. | Rehash count/duration, profile age. |
+| Errors increase alongside duration | KDF allocation failure, malformed records, dependency errors. | Outcome counts, exception code, OOM. |
+| Duration has discrete spikes | GC, noisy neighbor, autoscaling, cold start. | Runtime pauses, node metrics, deployment events. |
 
-Đừng lập tức giảm time/memory cost. Trước hết xác định liệu latency đến từ profile, queue, CPU/RAM contention, record legacy hay dependency ngoài KDF.
+Do not immediately lower time/memory cost. First determine whether the latency stems from the profile, queue, CPU/RAM contention, legacy records, or dependencies outside the KDF.
 
-## 13. Dashboard vận hành cho password verify
+## 13. Operational Dashboard for Password Verify
 
-Một dashboard hữu ích có thể chia thành bốn hàng:
+A useful dashboard can be organized into four rows:
 
-**Hàng 1 — Latency**
-- KDF verify p50/p95/p99 theo scheme/profile.
+**Row 1 — Latency**
+- KDF verify p50/p95/p99 by scheme/profile.
 - Login end-to-end p50/p95/p99.
 - Queue wait p95/p99.
-- Rehash duration và credential update duration.
+- Rehash duration and credential update duration.
 
-**Hàng 2 — Volume và outcome**
+**Row 2 — Volume and Outcome**
 - Verify operations/second.
-- Matched, mismatch, invalid record và backend error rates.
-- Admission rejected và queue timeout.
-- Rehash needed, committed, deferred và CAS conflict.
+- Matched, mismatch, invalid record, and backend error rates.
+- Admission rejected and queue timeout.
+- Rehash needed, committed, deferred, and CAS conflict.
 
-**Hàng 3 — Resource**
-- CPU utilization và throttling.
-- Process RSS/peak RSS và container memory working set.
+**Row 3 — Resources**
+- CPU utilization and throttling.
+- Process RSS/peak RSS and container memory working set.
 - OOM/restarts.
-- KDF jobs in-flight và queue depth.
+- KDF jobs in-flight and queue depth.
 - Worker/thread pool saturation.
 
-**Hàng 4 — Change context**
+**Row 4 — Change Context**
 - Release/build version.
 - KDF writer profile version.
-- Tỷ lệ record legacy theo scheme/profile.
-- Region và instance class.
-- Thời điểm rollout, config change và autoscaling.
+- Proportion of legacy records by scheme/profile.
+- Region and instance class.
+- Timestamps of rollouts, config changes, and autoscaling.
 
-Giữ dashboard aggregate. Không tạo panel cho từng account hoặc hiển thị password record trong exemplar/trace.
+Keep dashboards aggregated. Do not build per-account panels or display password records in exemplars/traces.
 
-## 14. Cảnh báo và SLO
+## 14. Alerting and SLOs
 
-Alert cần dựa trên SLO của authentication service và baseline đã đo. Không có một p95/p99 threshold đúng cho mọi ứng dụng.
+Alerts should be based on the authentication service's SLO and measured baseline. There is no single p95/p99 threshold right for every application.
 
-Ví dụ policy minh họa:
+Illustrative policy examples:
 
-- p95 verify vượt ngưỡng đã phê duyệt liên tục trong một cửa sổ đủ dài.
-- p99 login tăng cùng queue wait hoặc CPU throttling.
-- KDF admission rejection tăng bất thường.
-- OOM hoặc memory allocation failure xuất hiện.
-- Backend error rate tăng theo scheme/profile.
-- Tỷ lệ rehash deferred tăng kéo dài.
-- Một profile legacy tạo tail latency lớn hơn baseline.
-- Metric ngừng gửi hoặc histogram count về 0 bất thường trong khi login traffic vẫn tồn tại.
+- Verify p95 exceeds the approved threshold continuously over a sufficiently long window.
+- Login p99 increases alongside queue wait or CPU throttling.
+- KDF admission rejections spike abnormally.
+- OOM or memory allocation failures appear.
+- Backend error rate rises by scheme/profile.
+- Rate of deferred rehashes stays elevated for an extended period.
+- A legacy profile generates higher tail latency than baseline.
+- Metrics stop arriving or histogram counts drop to 0 abnormally while login traffic persists.
 
-### Alert tránh nhiễu
+### Avoiding Alert Noise
 
-- Dùng cửa sổ thời gian đủ để loại bỏ một spike ngắn.
-- Kết hợp latency với traffic/error/resource signals.
-- Tách alert per region khi cần để khoanh vùng.
-- Không alert theo username hoặc account ID.
-- Có no-data alert cho pipeline metrics quan trọng.
-- Ghi runbook link và hành động đầu tiên cho mỗi alert.
-- Không tự động downgrade KDF cost chỉ vì alert latency.
+- Use time windows long enough to filter out brief spikes.
+- Combine latency with traffic/error/resource signals.
+- Split alerts per region when needed to isolate scope.
+- Never alert by username or account ID.
+- Include no-data alerts for critical telemetry pipelines.
+- Include runbook links and first actions for every alert.
+- Never automatically downgrade KDF cost just because of a latency alert.
 
-## 15. Timing và bảo mật: không biến metric thành kênh rò rỉ
+## 15. Timing and Security: Do Not Turn Metrics into a Leak Channel
 
-Thời gian xử lý có thể phụ thuộc thuật toán, cost profile, tình trạng cache, CPU load và loại record. Nếu công khai metric chi tiết, attacker có thể suy luận một số thông tin về hệ thống hoặc trạng thái tài khoản.
+Processing time can depend on algorithm, cost profile, cache state, CPU load, and record type. If detailed metrics are exposed publicly, an attacker may infer details about the system or account state.
 
-Các nguyên tắc:
+Principles:
 
-- Metrics endpoint chỉ truy cập từ monitoring network/identity được phép.
-- Không expose per-account verify latency.
-- Không trả profile ID hoặc nguyên nhân nội bộ cho client.
-- Giữ thông báo login failure công khai chung theo policy.
-- Không dùng duration để phân biệt username tồn tại/không tồn tại ở public response.
-- Nếu dùng dummy verification để giảm account enumeration, kiểm soát KDF budget và đo nội bộ.
-- Dùng constant-time comparison khi ứng dụng tự so sánh derived key.
-- Không kỳ vọng toàn bộ login flow có thời gian hoàn toàn constant-time; giảm timing signal theo threat model và tránh lộ thông tin trực tiếp.
+- Metrics endpoints are accessible only from authorized monitoring networks/identities.
+- Do not expose per-account verify latency.
+- Do not return profile IDs or internal reasons to the client.
+- Keep public login failure messages generic per policy.
+- Do not allow duration to distinguish existing vs. non-existing usernames in public responses.
+- If using dummy verification to reduce account enumeration, control KDF budget and measure internally.
+- Use constant-time comparison when the application compares derived keys itself.
+- Do not expect the entire login flow to be strictly constant-time; reduce timing signals according to the threat model and avoid direct information leaks.
 
-Một KDF có thể cần thời gian khác nhau khi record dùng profile khác nhau. Điều đó không phải lý do để sửa tham số trong record. Verifier phải xác minh theo profile đã lưu và được allowlist.
+A KDF may take different times when records use different profiles. That is not a reason to alter parameters inside stored records. The verifier must verify according to the stored, allowlisted profile.
 
-## 16. Sampling, overhead và độ tin cậy của metric
+## 16. Sampling, Overhead, and Metric Reliability
 
-Histogram metric thường ghi một observation cho mỗi phép verify; số lượng này thường phù hợp nếu instrumentation nhẹ. Trace sampling có thể được dùng để giảm chi phí trace, nhưng không nên dựa vào trace sampling làm nguồn duy nhất cho percentile của KDF.
+Histogram metrics typically record one observation per verification; this volume is usually appropriate if instrumentation is lightweight. Trace sampling can be used to reduce tracing cost, but trace sampling should not be relied upon as the sole source for KDF percentiles.
 
-- Histogram là nguồn tổng hợp chính cho latency distribution.
-- Trace giúp phân rã một request cụ thể khi cần, với sampling và quyền truy cập phù hợp.
-- Log event có thể ghi outcome/profile, không cần ghi mọi duration nếu histogram đã đủ.
-- Nếu sample log, không sample theo password hoặc account ID.
-- Đo overhead instrumentation trong benchmark; không serialize object lớn trong hot path.
-- Không gọi network exporter đồng bộ trên thread đang chạy KDF.
-- Dùng batch exporter/async pipeline theo cấu hình an toàn.
-- Khi metrics backend lỗi, authentication không được thay đổi kết quả chỉ vì metric không gửi được.
+- Histograms are the primary aggregated source for latency distributions.
+- Traces help break down a specific request when needed, with appropriate sampling and access controls.
+- Log events can record outcome/profile without needing to log every duration if histograms suffice.
+- If sampling logs, never sample by password or account ID.
+- Measure instrumentation overhead in benchmarks; do not serialize large objects on the hot path.
+- Do not make synchronous network exporter calls on the thread executing the KDF.
+- Use batch exporters/async pipelines with safe configurations.
+- When the metrics backend fails, authentication must not change its outcome just because a metric failed to send.
 
-### Cardinality là một phần của độ tin cậy
+### Cardinality Is Part of Reliability
 
-Nếu mỗi account tạo một label riêng, metric store có thể phình ra và mất khả năng truy vấn. Dùng tập scheme/profile/outcome nhỏ, ổn định; không đưa raw parameters hoặc request identifiers vào label.
+If each account creates a separate label, the metric store can bloat and become unqueryable. Use a small, stable set of scheme/profile/outcome values; do not put raw parameters or request identifiers into labels.
 
-## 17. Kiểm thử instrumentation
+## 17. Testing Instrumentation
 
-Cần kiểm tra cả độ chính xác của timer và nội dung metric.
+Both timer accuracy and metric contents must be verified.
 
-| Test | Cách kiểm tra | Kết quả mong đợi |
+| Test | How to Verify | Expected Result |
 | --- | --- | --- |
-| Monotonic timer | Mock clock hoặc đo function stub có delay kiểm soát. | Duration không âm và gần khoảng delay theo sai số test. |
-| Success | Verify password đúng. | Một observation với outcome matched. |
-| Mismatch | Verify password sai. | Một observation với outcome mismatch. |
-| Invalid record | Cấp record malformed. | Outcome invalid_record/parser error được phân loại đúng. |
-| Backend exception | Giả lập KDF library error. | Observation được ghi trong finally; exception vẫn được xử lý đúng. |
-| Capacity reject | Không cấp KDF slot. | Queue/admission metric tăng; không có KDF observation giả. |
-| Queue wait | Giữ semaphore trong test. | Queue wait được đo riêng với verify duration. |
-| Rehash | Profile cũ cần nâng. | Verify và rehash có metric riêng. |
-| CAS conflict | Update credential đồng thời. | Rehash conflict metric, không tính là verify mismatch. |
-| Profile legacy | Verify record từ scheme cũ. | Label profile đúng allowlist. |
-| Label validation | Cấp profile/outcome ngoài allowlist. | Không tạo label mới tùy ý. |
-| Secret hygiene | Tìm canary trong metrics/logs/traces. | Không có password, PHC, salt, pepper hoặc token. |
-| Multi-replica aggregation | Tổng hợp histogram từ nhiều instance. | p95/p99 được tính từ bucket aggregate. |
-| No traffic | Không có verify operation. | Dashboard thể hiện no data/zero count rõ ràng. |
-| Exporter failure | Làm metrics exporter lỗi trong test. | Authentication vẫn tuân theo verifier result và policy. |
+| Monotonic timer | Mock clock or measure a stub function with controlled delay. | Non-negative duration close to the delay within test tolerance. |
+| Success | Verify a correct password. | One observation with `matched` outcome. |
+| Mismatch | Verify an incorrect password. | One observation with `mismatch` outcome. |
+| Invalid record | Supply a malformed record. | `invalid_record`/parser error outcome classified properly. |
+| Backend exception | Simulate a KDF library error. | Observation recorded in `finally`; exception still handled properly. |
+| Capacity reject | Deny a KDF slot. | Queue/admission metric increments; no synthetic KDF observation. |
+| Queue wait | Hold semaphore in test. | Queue wait measured separately from verify duration. |
+| Rehash | Old profile needs upgrade. | Verify and rehash have separate metrics. |
+| CAS conflict | Concurrent credential update. | Rehash conflict metric incremented, not counted as verify mismatch. |
+| Legacy profile | Verify record from old scheme. | Profile label matches allowlist. |
+| Label validation | Supply profile/outcome outside allowlist. | No arbitrary new labels created. |
+| Secret hygiene | Search for canary values in metrics/logs/traces. | No password, PHC, salt, pepper, or token found. |
+| Multi-replica aggregation | Aggregate histograms from multiple instances. | p95/p99 computed from aggregated buckets. |
+| No traffic | No verify operations. | Dashboard clearly shows no data/zero count. |
+| Exporter failure | Force metrics exporter failure in test. | Authentication still follows verifier result and policy. |
 
-Không test timer bằng sleep dài trong unit suite. Dùng fake clock hoặc stub có thời gian điều khiển được; benchmark hiệu năng là một loại test riêng.
+Do not test timers using long sleeps in the unit suite. Use fake clocks or stubs with controllable timing; performance benchmarking is a separate test category.
 
-## 18. Tình huống thực hành
+## 18. Practical Scenarios
 
-**Tình huống A — Login p99 tăng nhưng KDF p99 ổn định.** Người dùng báo đăng nhập chậm sau khi thêm một bước MFA.
+**Scenario A — Login p99 increases while KDF p99 remains stable.** Users report slow logins after adding an MFA step.
 
-*Phân tích:* KDF không phải nguyên nhân chính. So sánh login end-to-end với MFA duration, session lookup và downstream latency.
+*Analysis:* KDF is not the primary cause. Compare end-to-end login with MFA duration, session lookup, and downstream latency.
 
-**Tình huống B — Argon2id verify duration tăng sau khi tăng memory cost.** CPU không tăng nhiều nhưng container memory pressure cao.
+**Scenario B — Argon2id verify duration increases after raising memory cost.** CPU does not rise much, but container memory pressure is high.
 
-*Phân tích:* Kiểm tra profile mới, concurrency, RSS, cgroup memory và node placement. Xác nhận KDF admission vẫn giữ cap; không nhân memory cost với lanes khi ước lượng cơ bản.
+*Analysis:* Check the new profile, concurrency, RSS, cgroup memory, and node placement. Confirm KDF admission still enforces the cap; do not multiply memory cost by lanes for basic estimation.
 
-**Tình huống C — Queue wait tăng, KDF duration không đổi.** Nhiều request chờ semaphore trong giờ cao điểm.
+**Scenario C — Queue wait rises while KDF duration stays unchanged.** Many requests wait on the semaphore during peak hours.
 
-*Phân tích:* Traffic/concurrency vượt capacity. Xem queue depth, in-flight jobs, rate limit, replica và node capacity; không kết luận KDF profile chậm.
+*Analysis:* Traffic/concurrency exceeds capacity. Check queue depth, in-flight jobs, rate limits, replicas, and node capacity; do not conclude the KDF profile is slow.
 
-**Tình huống D — Bcrypt legacy có tail latency cao.** Một nhóm record dùng cost factor cũ cao hơn phần còn lại.
+**Scenario D — Legacy bcrypt has high tail latency.** A subset of records uses an older higher cost factor than the rest.
 
-*Phân tích:* Tách profile distribution, xác minh record theo cost đã lưu và lập kế hoạch rehash sau login thành công. Không sửa cost trực tiếp trong record.
+*Analysis:* Separate profile distributions, verify records at their stored cost, and plan rehashing after successful login. Do not edit costs directly in stored records.
 
-**Tình huống E — Dashboard chỉ ghi duration khi password đúng.** Tỷ lệ login sai tăng mạnh nhưng KDF load không xuất hiện.
+**Scenario E — Dashboard only records duration on correct passwords.** Wrong-password rate spikes sharply, yet KDF load does not show up.
 
-*Phân tích:* Instrumentation bỏ qua mismatch. Ghi duration trong finally cho mọi lần verifier thực sự chạy; phân loại mismatch riêng.
+*Analysis:* Instrumentation skips mismatches. Record duration in `finally` whenever the verifier actually runs; classify mismatches separately.
 
-**Tình huống F — Metric label chứa username.** Mỗi lần login tạo một time series mới.
+**Scenario F — Metric labels contain username.** Every login creates a new time series.
 
-*Phân tích:* Cardinality cao và rò rỉ dữ liệu cá nhân. Loại username/email/account ID khỏi labels; dùng profile/outcome enum.
+*Analysis:* High cardinality and personal data leakage. Remove username/email/account ID from labels; use profile/outcome enums.
 
-**Tình huống G — Metric ghi 0 ms khi KDF slot đầy.** Hệ thống đặt duration bằng 0 cho request không chạy verify.
+**Scenario G — Metric records 0 ms when KDF slots are full.** The system records duration as 0 for requests that did not run verify.
 
-*Phân tích:* Đây không phải một phép verify. Ghi admission rejection và queue wait; không đưa observation giả vào KDF histogram.
+*Analysis:* This is not a verification operation. Record admission rejection and queue wait; do not inject synthetic observations into the KDF histogram.
 
-**Tình huống H — Rehash làm tăng login duration nhưng verify dashboard không đổi.** Người dùng legacy đều rehash sau login.
+**Scenario H — Rehash increases login duration while verify dashboard stays unchanged.** Legacy users all rehash after login.
 
-*Phân tích:* Đây là hành vi mong đợi khi metrics được tách đúng. Xem rehash duration, tỷ lệ record cần nâng và credential update latency.
+*Analysis:* This is expected behavior when metrics are properly separated. Check rehash duration, proportion of records needing upgrade, and credential update latency.
 
-**Tình huống I — Một region chậm hơn sau rollout.** Các region khác giữ baseline.
+**Scenario I — One region is slower after a rollout.** Other regions remain at baseline.
 
-*Phân tích:* So sánh build, CPU class, quota, memory limit, profile config và node pressure. Không gộp fleet ngay nếu cần khoanh vùng.
+*Analysis:* Compare build, CPU class, quota, memory limit, profile config, and node pressure. Do not aggregate fleet-wide immediately if isolation is needed.
 
-**Tình huống J — p99 nhảy do ít traffic.** Chỉ có vài request trong cửa sổ 5 phút.
+**Scenario J — p99 jumps due to low traffic.** Only a few requests occurred in the 5-minute window.
 
-*Phân tích:* Percentile từ mẫu ít không ổn định. Xem histogram count, mở rộng cửa sổ và dùng no-data/low-volume handling trong alert.
+*Analysis:* Percentiles from small samples are unstable. Check histogram count, widen the window, and use no-data/low-volume handling in alerts.
 
-**Tình huống K — Account không tồn tại có login latency ngắn hơn.** Hệ thống không chạy dummy KDF.
+**Scenario K — Non-existent accounts have shorter login latency.** The system does not run a dummy KDF.
 
-*Phân tích:* Có thể tạo timing signal về account existence. Đánh giá threat model, response uniformity và dummy verification có kiểm soát; không công khai per-account timing.
+*Analysis:* May create a timing signal about account existence. Evaluate threat model, response uniformity, and controlled dummy verification; do not expose per-account timing.
 
-**Tình huống L — Metrics exporter lỗi làm login thất bại.** Code instrumentation ném exception khi backend metrics không sẵn sàng.
+**Scenario L — Metrics exporter failure causes logins to fail.** Instrumentation code throws an exception when the metrics backend is unavailable.
 
-*Phân tích:* Telemetry phải fail independently theo policy. Bắt lỗi exporter ở adapter, không làm thay đổi kết quả KDF hoặc cấp session sai.
+*Analysis:* Telemetry must fail independently per policy. Catch exporter errors in the adapter, without changing the KDF result or issuing invalid sessions.
 
-## 19. Ma trận kiểm thử vận hành
+## 19. Operational Test Matrix
 
-| ID | Ca kiểm thử | Kết quả mong đợi |
+| ID | Test Case | Expected Result |
 | --- | --- | --- |
-| VM-01 | Verify Argon2id đúng | Duration được ghi với profile và matched outcome. |
-| VM-02 | Verify Argon2id sai | Duration được ghi với mismatch outcome. |
-| VM-03 | Verify bcrypt legacy | Duration gắn đúng profile legacy. |
-| VM-04 | Verify scrypt | Duration được ghi; resource metrics theo dõi riêng. |
-| VM-05 | Verify PBKDF2 | Duration phản ánh iteration profile. |
-| VM-06 | Malformed credential record | Không ghi duration giả nếu KDF chưa bắt đầu; parser error được ghi riêng. |
-| VM-07 | Backend exception sau khi bắt đầu | Duration vẫn được quan sát; lỗi được phân loại. |
-| VM-08 | KDF capacity rejection | Không có KDF duration observation; admission metric tăng. |
-| VM-09 | Queue wait có kiểm soát | Queue duration khác verify duration. |
-| VM-10 | Rehash sau verify | Verify, rehash và update có metric riêng. |
-| VM-11 | Multi-replica histogram | Percentile tổng hợp từ bucket counts. |
-| VM-12 | Low traffic | Dashboard hiển thị count/no-data để tránh kết luận sai. |
-| VM-13 | Profile rollout | Có thể so sánh trước/sau theo profile và build. |
-| VM-14 | CPU throttling | Correlate với verify duration và queue wait. |
-| VM-15 | Memory pressure/OOM | Có resource alert và runbook phù hợp. |
-| VM-16 | Mismatch burst | Duration, outcome và rate-limit metrics phản ánh tải. |
-| VM-17 | Account not found | Login metric được ghi; không tạo KDF observation nếu không chạy KDF. |
-| VM-18 | Dummy verification | Chỉ ghi KDF duration khi dummy KDF thực sự chạy. |
-| VM-19 | Label cardinality | Không có username, email, token hoặc raw record trong labels. |
-| VM-20 | Exporter outage | Authentication vẫn tuân theo verifier result và security policy. |
-| VM-21 | Monotonic clock | Duration không bị ảnh hưởng bởi wall-clock adjustment. |
-| VM-22 | Metrics endpoint access | Chỉ monitoring identity/network được phép truy cập. |
-| VM-23 | p95/p99 alert | Alert chỉ kích hoạt theo ngưỡng và cửa sổ đã phê duyệt. |
-| VM-24 | Secret scan | Không tìm thấy password, PHC/MCF, salt/digest pair, pepper hoặc token. |
+| VM-01 | Verify correct Argon2id password | Duration recorded with profile and `matched` outcome. |
+| VM-02 | Verify wrong Argon2id password | Duration recorded with `mismatch` outcome. |
+| VM-03 | Verify legacy bcrypt | Duration tagged with correct legacy profile. |
+| VM-04 | Verify scrypt | Duration recorded; resource metrics tracked separately. |
+| VM-05 | Verify PBKDF2 | Duration reflects iteration profile. |
+| VM-06 | Malformed credential record | No synthetic duration recorded if KDF did not start; parser error tracked separately. |
+| VM-07 | Backend exception after starting | Duration still observed; error classified. |
+| VM-08 | KDF capacity rejection | No KDF duration observation; admission metric increments. |
+| VM-09 | Controlled queue wait | Queue duration separated from verify duration. |
+| VM-10 | Rehash after verify | Verify, rehash, and update have separate metrics. |
+| VM-11 | Multi-replica histogram | Percentiles aggregated from bucket counts. |
+| VM-12 | Low traffic | Dashboard displays count/no-data to prevent false conclusions. |
+| VM-13 | Profile rollout | Before/after comparison possible by profile and build. |
+| VM-14 | CPU throttling | Correlates with verify duration and queue wait. |
+| VM-15 | Memory pressure/OOM | Appropriate resource alerts and runbook exist. |
+| VM-16 | Mismatch burst | Duration, outcome, and rate-limit metrics reflect the load. |
+| VM-17 | Account not found | Login metric recorded; no KDF observation created if KDF did not run. |
+| VM-18 | Dummy verification | KDF duration recorded only when dummy KDF actually runs. |
+| VM-19 | Label cardinality | No username, email, token, or raw record in labels. |
+| VM-20 | Exporter outage | Authentication still adheres to verifier result and security policy. |
+| VM-21 | Monotonic clock | Duration unaffected by wall-clock adjustments. |
+| VM-22 | Metrics endpoint access | Accessible only by authorized monitoring identities/networks. |
+| VM-23 | p95/p99 alert | Alert triggers only per approved thresholds and windows. |
+| VM-24 | Secret scan | No password, PHC/MCF, salt/digest pair, pepper, or token found. |
 
-## 20. Checklist triển khai production
+## 20. Production Deployment Checklist
 
-- [ ] Định nghĩa rõ boundary của password verify duration.
-- [ ] Dùng monotonic clock để đo elapsed time.
-- [ ] Đo queue wait, credential lookup, verify, rehash, MFA và end-to-end riêng.
-- [ ] Ghi duration cho matched, mismatch và exception sau khi verifier đã bắt đầu.
-- [ ] Không tạo KDF observation giả cho account not found hoặc capacity reject.
-- [ ] Gắn metric với scheme/profile/outcome từ allowlist có cardinality thấp.
-- [ ] Không đưa username, email, account ID, IP, token, password, PHC string hoặc salt vào labels.
-- [ ] Dùng histogram và bucket dựa trên benchmark/SLO thực tế.
-- [ ] Aggregate histogram buckets trước khi tính percentile fleet-wide.
-- [ ] Đọc p50/p95/p99 cùng count, throughput, queue wait và error rate.
-- [ ] Đo rehash duration và credential update riêng.
-- [ ] Benchmark trên CPU/RAM quota, runtime và library build gần production.
-- [ ] So sánh profile legacy/current trước và sau rollout.
-- [ ] Theo dõi CPU throttling, RSS, memory pressure, in-flight jobs và OOM.
-- [ ] Có dashboard theo region/instance class/build mà không lộ định danh cá nhân.
-- [ ] Alert theo SLO và baseline, không dùng một ngưỡng chung cho mọi KDF.
-- [ ] Kiểm tra low traffic/no-data để tránh percentile gây hiểu nhầm.
-- [ ] Metrics exporter lỗi không được làm thay đổi authentication result.
-- [ ] Metrics endpoint được bảo vệ bằng network/identity controls.
-- [ ] Có test cho success, mismatch, malformed record, exception, capacity reject và rehash.
-- [ ] Có runbook phân biệt KDF slowdown, queue saturation và downstream latency.
-- [ ] Không giảm work factor hoặc đổi record parameters chỉ để làm dashboard xanh.
+- [ ] Clearly define the boundary of password verify duration.
+- [ ] Use a monotonic clock to measure elapsed time.
+- [ ] Measure queue wait, credential lookup, verify, rehash, MFA, and end-to-end separately.
+- [ ] Record duration for matched, mismatch, and exceptions after the verifier has started.
+- [ ] Do not create synthetic KDF observations for account not found or capacity reject.
+- [ ] Tag metrics with scheme/profile/outcome from a low-cardinality allowlist.
+- [ ] Never put username, email, account ID, IP, token, password, PHC string, or salt in labels.
+- [ ] Use histograms and buckets based on real benchmarks/SLOs.
+- [ ] Aggregate histogram buckets before calculating fleet-wide percentiles.
+- [ ] Read p50/p95/p99 alongside count, throughput, queue wait, and error rate.
+- [ ] Measure rehash duration and credential updates separately.
+- [ ] Benchmark under production-like CPU/RAM quotas, runtime, and library builds.
+- [ ] Compare legacy/current profiles before and after rollout.
+- [ ] Monitor CPU throttling, RSS, memory pressure, in-flight jobs, and OOMs.
+- [ ] Have dashboards by region/instance class/build without exposing personal identities.
+- [ ] Alert based on SLOs and baselines, not a single threshold across all KDFs.
+- [ ] Account for low traffic/no-data to avoid misleading percentiles.
+- [ ] Metrics exporter failures must not alter authentication results.
+- [ ] Protect metrics endpoints with network/identity controls.
+- [ ] Have tests covering success, mismatch, malformed record, exception, capacity reject, and rehash.
+- [ ] Have a runbook distinguishing KDF slowdown, queue saturation, and downstream latency.
+- [ ] Never lower work factors or modify record parameters just to make dashboards green.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Đo thời gian verify phải đo riêng phép KDF, dùng đồng hồ monotonic và tổng hợp bằng histogram theo scheme/profile/outcome có cardinality thấp.** Queue wait, database lookup, rehash, MFA và tổng login duration là những khoảng khác nhau; nếu trộn chúng, nhóm vận hành sẽ khó tìm nguyên nhân khi latency tăng.
+**Measuring verify time must isolate the KDF operation, use a monotonic clock, and aggregate using histograms with low-cardinality scheme/profile/outcome labels.** Queue wait, database lookup, rehash, MFA, and total login duration are distinct intervals; mixing them makes it difficult for operations to pinpoint root causes when latency rises.
 
-Theo dõi p50/p95/p99 cùng throughput, count, resource pressure và error rate. Benchmark profile trên môi trường gần production, nhưng dùng telemetry để hiểu tải thực tế. Không ghi password, salt, PHC/MCF record, pepper hoặc token vào metric/log/trace; không tạo label theo account. Khi verify chậm, kiểm tra profile, queue, CPU/RAM và downstream trước khi cân nhắc thay đổi cost. **Mục tiêu là phát hiện và giải thích độ trễ mà vẫn giữ nguyên tính an toàn của password verifier.**
+Monitor p50/p95/p99 alongside throughput, count, resource pressure, and error rates. Benchmark profiles in a production-like environment, but rely on telemetry to understand actual load. Never log passwords, salts, PHC/MCF records, peppers, or tokens in metrics/logs/traces; never create per-account labels. When verify is slow, check profile, queue, CPU/RAM, and downstream dependencies before considering cost changes. **The goal is to detect and explain latency while preserving the security of password verifiers.**
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — lựa chọn KDF, salt, pepper và work factor.
-- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id và các tham số KDF.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — KDF selection, salt, pepper, and work factors.
+- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id and KDF parameters.
 - RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt parameters.
-- Prometheus, [Histograms and summaries](https://prometheus.io/docs/practices/histograms/) — histogram, bucket và percentile.
-- Prometheus, [Metric types](https://prometheus.io/docs/concepts/metric_types/) — counter, gauge, histogram và summary.
-- OpenTelemetry, [Metrics API](https://opentelemetry.io/docs/specs/otel/metrics/api/) — histogram instrument, attributes và unit.
+- Prometheus, [Histograms and summaries](https://prometheus.io/docs/practices/histograms/) — histograms, buckets, and percentiles.
+- Prometheus, [Metric types](https://prometheus.io/docs/concepts/metric_types/) — counters, gauges, histograms, and summaries.
+- OpenTelemetry, [Metrics API](https://opentelemetry.io/docs/specs/otel/metrics/api/) — histogram instrument, attributes, and units.
 - Python, [time — Time access and conversions](https://docs.python.org/3/library/time.html) — monotonic/performance counter clocks.
-- Python, [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/) — API tạo và xác minh Argon2id.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — bảo vệ password verifier và xác thực.
+- Python, [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/) — API for creating and verifying Argon2id hashes.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — protecting password verifiers and authentication.

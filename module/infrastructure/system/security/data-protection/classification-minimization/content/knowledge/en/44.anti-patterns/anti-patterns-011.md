@@ -1,33 +1,33 @@
-# Không review classification — Anti-pattern khiến nhãn dữ liệu mất hiệu lực trong toàn bộ vòng đời
+# Skipping Classification Review — An Anti-Pattern That Invalidates Data Labels Across the Entire Lifecycle
 
-## 1. Anti-pattern “Không review classification” là gì?
+## 1. What Is the “Skipping Classification Review” Anti-Pattern?
 
-**Không review classification** là cách tổ chức **gắn một mức phân loại dữ liệu tại một thời điểm rồi mặc nhiên xem mức đó đúng mãi**, không kiểm tra lại khi nội dung, mục đích, nguồn, bên nhận, rủi ro, luật/hợp đồng, công nghệ hoặc quyền truy cập thay đổi. Một dạng khác là **không bao giờ có người chịu trách nhiệm phê duyệt nhãn**, chỉ dựa vào tên bảng, tên file, regex hoặc metadata ban đầu và để các hệ thống tự thực thi quyền dựa trên nhãn đó.
+**Skipping classification review** occurs when an organization **assigns a data classification level once and implicitly treats it as valid forever**, failing to re-examine it when content, purpose, source, recipients, risk, laws/contracts, technology, or access rights change. Another variant is **never assigning accountable label approvers**, relying solely on table names, filenames, regexes, or initial metadata while letting systems enforce permissions automatically from those stale tags.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, classification là đầu vào cho **kiểm kê dữ liệu, đánh giá nhạy cảm, xác định purpose, masking, access minimization, sharing, retention, xóa dữ liệu, bảo vệ logs, backups, test datasets và vendor/AI egress**. Nếu nhãn sai hoặc lỗi thời, một chuỗi controls có thể đồng loạt đưa ra quyết định sai: dữ liệu thực tế Restricted lại được xuất như Internal, bản sao trong QA mất metadata về PII, hoặc data subject deletion request bỏ sót downstream copies.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, classification feeds **data inventory, sensitivity assessment, purpose definition, masking, access minimization, sharing, retention, data deletion, protecting logs, backups, test datasets, and vendor/AI egress**. When a label is wrong or stale, downstream controls fail in lockstep: genuinely Restricted data is exported as Internal, QA copies lose PII metadata, or data-subject deletion workflows miss downstream copies.
 
-Một nhãn `Public` từng đúng với tài liệu quảng cáo có thể trở thành sai nếu file cùng tên được ghi đè bằng bản chứa hợp đồng và danh sách khách hàng. Một dataset `Confidential` từng cần giữ cho hỗ trợ có thể đã hết purpose và chuyển sang retention-restricted state. **Review classification** phải xét không chỉ “nhãn cao hay thấp” mà cả **độ chính xác, căn cứ, mục đích, context, lineage và tác động chính sách**.
+A `Public` label that was once accurate for promotional material becomes wrong if the same filename is overwritten with contracts and customer lists. A `Confidential` dataset kept for support may lose its purpose and transition to a retention-restricted state. **Classification review** must examine not merely “high vs. low label” but also **accuracy, rationale, purpose, context, lineage, and policy impact**.
 
-### 1.1. Hai lỗi cốt lõi
+### 1.1. Two Core Failure Modes
 
-1. **Không có review:** Nhãn không có owner, review history, next review trigger hoặc evidence; không ai kiểm tra khi dữ liệu đổi.
-2. **Review hình thức:** Một checklist được tick, nhưng không xem content, lineage, purpose, recipient, control impact hay exceptions; quyết định không thể giải thích hoặc tái tạo.
+1. **No review at all:** Labels lack owners, review history, next review triggers, or evidence; nobody re-checks when data evolves.
+2. **Rubber-stamp review:** A checklist gets ticked without inspecting content, lineage, purpose, recipients, control impact, or exceptions; decisions cannot be explained or reproduced.
 
-Cả hai có thể tạo **classification drift**: chênh lệch giữa độ nhạy cảm/giới hạn thực tế của dữ liệu và nhãn đang được hệ thống sử dụng.
+Both produce **classification drift**: divergence between the real sensitivity/constraints of data and the label enforced by systems.
 
-### 1.2. Ví dụ ngắn
+### 1.2. Short Example
 
 ~~~text
-Ngày 1:
+Day 1:
   Dataset public_campaign_report.csv
   Contains: public approved campaign aggregates
   Label: PUBLIC (reviewed)
 
-Ngày 20:
+Day 20:
   Pipeline appends customer-level rows and free-text notes
   Metadata label stays PUBLIC; public share link remains active
 
-Ngày 30:
+Day 30:
   No review; downstream BI and AI export inherit PUBLIC
   Result: sensitive content distributed beyond approved audience
 
@@ -39,103 +39,103 @@ Correct approach:
   -> verify controls, recipients and evidence
 ~~~
 
-### 1.3. Mục tiêu học tập
+### 1.3. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện dấu hiệu của anti-pattern “không review classification”.
-2. Phân biệt nhãn lúc tạo và nhãn còn hiệu lực ở thời điểm hiện tại.
-3. Hiểu vì sao review phải xem **content + context + purpose + recipients + lineage + obligations**, không chỉ regex.
-4. Thiết kế taxonomy và metadata review có owner, evidence, version và expiry/trigger.
-5. Nhận biết sự khác nhau giữa **scheduled periodic review** và **event-driven reclassification**.
-6. Xây workflow xử lý nhãn `UNKNOWN`, `UNREVIEWED`, `STALE`, `REVIEW_PENDING` và `APPROVED`.
-7. Đưa classification review vào API, databases, exports, BI, SaaS, cloud storage, AI/LLM, logs, backups và QA.
-8. Đánh giá rủi ro khi nâng/hạ nhãn, kể cả các bản sao đã phát sinh.
-9. Thiết kế bảng quyết định, policy as code, kiểm thử và evidence.
-10. Đo nhãn lỗi thời và hiệu quả review mà không làm lộ dữ liệu.
-11. Xây kịch bản ứng phó khi tìm thấy nguồn `Public` thực tế chứa Restricted data.
-12. Phân biệt khắc phục classification metadata và khắc phục exposure/dữ liệu đã được sao chép.
+1. Spot indicators of the “skipping classification review” anti-pattern.
+2. Distinguish creation-time labels from currently valid labels.
+3. Understand why reviews must assess **content + context + purpose + recipients + lineage + obligations**, not regexes alone.
+4. Design taxonomies and review metadata carrying owners, evidence, versions, and expiries/triggers.
+5. Differentiate **scheduled periodic reviews** from **event-driven reclassification**.
+6. Build workflows handling `UNKNOWN`, `UNREVIEWED`, `STALE`, `REVIEW_PENDING`, and `APPROVED` states.
+7. Embed classification reviews across APIs, databases, exports, BI, SaaS, cloud storage, AI/LLM, logs, backups, and QA.
+8. Evaluate risks of upgrades/downgrades, including existing copies.
+9. Design decision tables, policy-as-code, tests, and evidence structures.
+10. Measure stale labels and review effectiveness without leaking raw data.
+11. Build response playbooks when a `Public` source actually holds Restricted data.
+12. Separate remediating classification metadata from remediating exposure/copied data.
 
-## 2. Classification là một quyết định có bối cảnh, không phải thuộc tính vĩnh viễn
+## 2. Classification Is a Contextual Decision, Not a Permanent Attribute
 
-### 2.1. Dữ liệu và cách sử dụng đều thay đổi
+### 2.1. Both Data and Usage Change Over Time
 
-Nội dung có thể được sửa, thêm trường, kết hợp nhiều nguồn, nhập records mới, chuyển purpose, chia sẻ sang nhà cung cấp hoặc trở thành mẫu train/evaluation AI. Một nhãn có thể chính xác tại thời điểm gắn nhưng không phản ánh **risk hiện hành**.
+Contents can be edited, fields added, sources combined, new rows ingested, purposes shifted, records shared with vendors, or pulled into AI training/evaluation. A label accurate at tagging time may fail to reflect **current risk**.
 
-| Tình huống thay đổi | Vì sao cần review |
+| Change event | Why review is required |
 |---|---|
-| Schema thêm `government_id` | Data category nhạy cảm mới |
-| Free-text bắt đầu chứa tên/email | Detection dựa schema cũ bỏ sót |
-| Source đổi từ synthetic sang production-derived | Provenance và linkability thay đổi |
-| Merge hai datasets | Tổ hợp tạo re-identification risk |
-| Biến đổi từ raw sang aggregate | Cần kiểm granularities và khả năng suy ra người |
-| Dữ liệu đã mask nhưng vẫn giữ stable IDs | Linkability vẫn có |
-| Public document bị overwrite | Content mới có thể không public |
-| Vendor mới nhận dữ liệu | Recipient/purpose/contract thay đổi |
-| Team mở anyone-link | Effective audience đổi |
-| Retention/legal hold thay đổi | Usage/disposition constraints mới |
-| Backfill dữ liệu lịch sử | Scope/volume và obligations đổi |
-| Restore snapshot cũ | Labels/ACL có thể quay về policy cũ |
-| DLP phát hiện thông tin nhạy cảm bất ngờ | Bằng chứng cần review classification |
-| Policy taxonomy thay đổi | Label mapping và controls cần đồng bộ |
+| Schema adds `government_id` | New sensitive data category |
+| Free text begins carrying names/emails | Legacy schema-only detection misses it |
+| Source switches from synthetic to production-derived | Provenance and linkability changed |
+| Two datasets merge | Combined attributes create re-identification risk |
+| Transformation from raw to aggregate | Must check granularity and individual inference |
+| Masked data retains stable IDs | Linkability still holds |
+| Public document overwritten | New content may not be public |
+| New vendor receives data | Recipient/purpose/contract shifted |
+| Team enables anyone-link | Effective audience expanded |
+| Retention/legal hold changes | New usage/disposition limits |
+| Historical data backfill | Scope/volume and obligations changed |
+| Old snapshot restored | Labels/ACLs may revert to legacy policy |
+| DLP detects unexpected sensitive content | Concrete evidence forcing classification review |
+| Policy taxonomy updated | Label mappings and controls need resync |
 
-### 2.2. Classification và exposure không phải một khái niệm
+### 2.2. Classification and Exposure Are Distinct Concepts
 
-Một database có nhãn `Restricted` nhưng vô tình public vẫn là Restricted; sự cố ở đây gồm classification đúng nhưng access control sai. Ngược lại, một dataset bị gắn `Public` dù chứa credentials là lỗi classification. Cũng có trường hợp cả hai sai.
+A database labeled `Restricted` that is accidentally public remains Restricted—that incident combines an accurate classification with broken access control. Conversely, a dataset tagged `Public` despite holding credentials is a classification error. Both can also fail simultaneously.
 
-Cần tách:
-- **Intrinsic/in-context sensitivity:** Nội dung và khả năng gây hại.
-- **Classification decision:** Nhãn theo taxonomy và policy của tổ chức.
-- **Handling requirements:** Controls cần có: IAM, masking, encryption, share restrictions, retention...
-- **Observed exposure:** Ai đã hoặc có thể truy cập, qua kênh nào.
-- **Approval state:** Quyết định được review, chờ hoặc hết hiệu lực.
+Separate clearly:
+- **Intrinsic/in-context sensitivity:** Content nature and potential harm.
+- **Classification decision:** Label per organizational taxonomy and policy.
+- **Handling requirements:** Required controls—IAM, masking, encryption, sharing restrictions, retention, etc.
+- **Observed exposure:** Who accessed or could access data, and over which channels.
+- **Approval state:** Reviewed, pending, or expired decision status.
 
-### 2.3. Một nhãn không đủ mô tả mọi nghĩa vụ
+### 2.3. One Label Cannot Describe Every Obligation
 
-Một record có thể vừa chứa PII vừa chứa dữ liệu hợp đồng; nhãn Confidential là mức xử lý tổng quan, còn purpose, consent/contract, retention, jurisdiction, legal hold và recipient restriction là **metadata liên quan nhưng độc lập**. Review classification không được tự thay bước legal/records review.
+A record may contain both PII and contractual commercial terms; Confidential sets baseline handling, whereas purpose, consent/contract, retention, jurisdiction, legal hold, and recipient restrictions constitute **related yet independent metadata**. Classification reviews must not replace legal/records reviews.
 
-### 2.4. Không có nhãn không đồng nghĩa Public
+### 2.4. Missing Label Does Not Equal Public
 
-Nếu asset không có `classification`, không thể mặc định mở chia sẻ. Phải có state `UNCLASSIFIED` hoặc `UNKNOWN`, owner để xử lý và handling policy bảo thủ phù hợp risk; tránh “ẩn trên dashboard nên coi an toàn”.
+If an asset lacks a `classification`, never default it to open sharing. Enforce `UNCLASSIFIED` or `UNKNOWN` states, assign an owner to resolve, and apply conservative risk-aligned handling; avoid “invisible on the dashboard means safe.”
 
-## 3. Các biến thể phổ biến của anti-pattern
+## 3. Common Anti-Pattern Variants
 
-| Biến thể | Biểu hiện | Hậu quả |
+| Variant | Symptom | Consequence |
 |---|---|---|
-| Set-and-forget | Nhãn từ ngày tạo không có lịch review | Drift không bị phát hiện |
-| Filename-based | `public.csv` luôn được Public | Content bị bỏ qua |
-| Table-name-based | Bảng `orders` luôn Internal | PII/finance fields bị bỏ sót |
-| Ownerless classification | Không ai được giao review | Không ai nhận trách nhiệm |
-| Checkbox review | “Reviewed” nhưng không có phạm vi/evidence | Assurance giả |
-| Auto-downgrade | Mask một cột rồi tự đổi Public | Linkable data vẫn lộ |
-| Regex-only | Không match email là non-sensitive | Free text/IDs/derived combinations |
-| Static label propagation | Derivative kế thừa mãi label gốc | Transformations/joins thay risk |
-| No propagation | Target và exports mất label | Controls không thực thi |
-| No copy feedback | Review source, quên vendor/QA/log copies | Exposure còn |
-| No version control | Policy đổi nhưng metadata không biết version | Không tái tạo quyết định |
-| Approval forever | Ngoại lệ chia sẻ không có expiry | Purpose/recipient drift |
-| Silent downgrade | Label từ Restricted xuống Public không review | Public release sai |
-| Excessive classification | Mọi dataset Restricted vô thời hạn | Friction và shadow exports |
-| No multi-tenant distinction | Shared dataset một nhãn, bỏ affected scope | Lộ hoặc xóa nhầm tenant |
-| Review only after breach | Đợi DLP incident rồi mới làm | Phát hiện quá muộn |
-| DLP = classification | Chỉ tin detector alerts | Miss và false positives |
-| Retention ignored | Nhãn đúng nhưng giữ dữ liệu quá hạn | Vi phạm minimization |
-| Copy metadata loss | Export qua CSV/PDF không mang label | Recipient xử lý sai |
-| AI trust shortcut | “Model đã redact” nên Public | Prompt/embedding/output còn rủi ro |
+| Set-and-forget | Creation-day label with zero review schedule | Unnoticed drift |
+| Filename-based | `public.csv` always marked Public | Actual content ignored |
+| Table-name-based | `orders` table always marked Internal | PII/finance fields missed |
+| Ownerless classification | Nobody assigned review ownership | Zero accountability |
+| Checkbox review | Marked “Reviewed” with no scope/evidence | False assurance |
+| Auto-downgrade | Masks one column and flips Public | Linkable data still exposed |
+| Regex-only | No email regex match means non-sensitive | Free text/IDs/derived joins missed |
+| Static label propagation | Derivatives inherit source label forever | Joins/transforms shift risk |
+| No propagation | Targets and exports drop labels | Controls unenforced |
+| No copy feedback | Reviews source while forgetting vendor/QA/log copies | Exposure persists |
+| No version control | Policy shifts without tracking version in metadata | Non-reproducible decisions |
+| Approval forever | Sharing exceptions carry no expiry | Purpose/recipient drift |
+| Silent downgrade | Restricted dropped to Public unreviewed | Erroneous public release |
+| Excessive classification | Every dataset pinned Restricted forever | Friction and shadow exports |
+| No multi-tenant distinction | Single shared dataset label ignores tenant scopes | Wrong-tenant exposure or deletion |
+| Review only after breach | Waiting for a DLP incident before reviewing | Discovered too late |
+| DLP = classification | Trusting detector alerts blindly | Blind spots and false positives |
+| Retention ignored | Right label kept past retention limit | Minimization failure |
+| Copy metadata loss | CSV/PDF exports drop labels | Recipients mishandle data |
+| AI trust shortcut | “Model already redacted it” so mark Public | Prompts/embeddings/outputs stay risky |
 
-### 3.1. Review thiếu thường bị che bởi “nhãn mặc định”
+### 3.1. Insufficient Review Masked by “Default Labels”
 
-Một hệ tạo mọi object với `Internal` có thể trông tốt hơn không nhãn, nhưng nếu dữ liệu chứa credential hay health/finance identifiers, `Internal` có thể thiếu bảo vệ. Default là một **starting condition**, không thay review.
+A system initializing every object as `Internal` looks better than no labels, yet if data holds credentials or health/finance identifiers, `Internal` under-protects it. Defaults are **starting conditions**, never substitutes for reviews.
 
-### 3.2. Review quá mức cũng là anti-pattern lân cận
+### 3.2. Over-Reviewing Is an Adjacent Anti-Pattern
 
-Nếu mỗi lần sửa whitespace phải lập hội đồng 10 người review, team dễ tránh hệ thống chính thức. Cần **risk-tiered triggers, tự động phát hiện thay đổi vật chất và approval với quyền hợp lý**. Không biến review thành nút thắt vô nghĩa.
+If every whitespace tweak convenes a ten-person board, teams will route around governance. Implement **risk-tiered triggers, automated material-change detection, and proportionate approval authority** instead of turning reviews into senseless bottlenecks.
 
-### 3.3. Có policy nhưng không có integration
+### 3.3. Policy Without System Integration
 
-Một trang wiki nói "review mỗi năm" không bảo đảm data catalog, IAM, pipelines, SaaS exports và deletion workflows biết label nào đang quá hạn. Governance phải **có operational hooks và monitoring**, không dừng ở chính sách văn bản.
+A wiki page saying “review annually” does not tell data catalogs, IAM, pipelines, SaaS exports, or deletion workflows which labels went stale. Governance demands **operational hooks and monitoring**, not paper rules alone.
 
-## 4. Chuỗi hậu quả: một nhãn lỗi thời gây nhiều lỗi khác
+## 4. Consequence Chain: One Stale Label Triggers Cascading Failures
 
 ~~~mermaid
 flowchart TD
@@ -156,66 +156,66 @@ flowchart TD
   K --> L["Remediation + reclassification evidence"]
 ~~~
 
-### 4.1. Access minimization thất bại
+### 4.1. Access Minimization Breaks
 
-Nếu bảng chứa full customer profiles vẫn `Internal` trong khi đáng ra `Confidential`, một broad analytics role có thể có quyền truy cập nhiều hơn mục đích cần. Review label phải trigger access grants/RLS/column policy review, nhưng không tự xem label thay thế authorization.
+When a table holding full customer profiles remains `Internal` instead of `Confidential`, a broad analytics role gains more access than purpose justifies. Label reviews must trigger grant/RLS/column policy reviews without treating labels themselves as authorization.
 
-### 4.2. Masking và log safety thất bại
+### 4.2. Masking and Log Safety Break
 
-Một field mới `customer_mobile` không được classifier nhận ra có thể bị serialize trong API output, CSV export hoặc error logs. Review phải kích hoạt **schema diff, output contract tests và logging allowlists**; sửa nhãn không tự chặn đường lộ.
+A new `customer_mobile` field missed by classifiers can serialize into API payloads, CSV exports, or error logs. Reviews must invoke **schema diffs, output contract tests, and logging allowlists**; editing a label alone blocks no leak paths.
 
-### 4.3. Data minimization và retention thất bại
+### 4.3. Data Minimization and Retention Break
 
-Khi dataset đổi purpose sang reporting aggregate nhưng vẫn giữ full raw source vì nhãn cũ “Internal”, organization có thể tiếp tục lưu copies không cần thiết. Review cần kiểm **necessity, retention clock, deletion eligibility**, không chỉ tăng nhãn.
+When a dataset shifts purpose to aggregate reporting yet keeps full raw sources under an old “Internal” tag, organizations accumulate unneeded copies. Reviews must inspect **necessity, retention clocks, and deletion eligibility**, not merely bump sensitivity tiers.
 
-### 4.4. DLP incident count bị hiểu sai
+### 4.4. DLP Incident Counts Get Misread
 
-Sai nhãn có thể khiến DLP không tạo alert, hoặc tạo nhiều false positives nếu nhãn quá cao. **0 alerts** không chứng minh không có sensitive data. Tỷ lệ DLP alerts giảm sau downgrade không phải bằng chứng rủi ro giảm.
+Wrong labels can suppress DLP alerts or flood teams with false positives when over-labeled. **Zero alerts** never proves zero sensitive data. A drop in DLP alerts after a label downgrade is not evidence that risk declined.
 
-### 4.5. Backups, QA và AI giữ nhãn cũ
+### 4.5. Backups, QA, and AI Retain Old Labels
 
-Một snapshot được restore có thể mang metadata cũ; một prompt AI đã gửi tới provider không thể thu hồi bằng đổi nhãn source. Cần reconciling copy/recipient graph và tạo controls tại điểm phát sinh dữ liệu.
+Restored snapshots carry old metadata; an AI prompt sent to a provider cannot be recalled by editing a source tag. Reconcile copy/recipient graphs and enforce controls at origination points.
 
-## 5. Taxonomy: phân loại theo policy và nghĩa vụ kèm theo
+## 5. Taxonomy: Categorizing by Policy and Accompanying Obligations
 
-### 5.1. Ví dụ bốn mức tham khảo
+### 5.1. Illustrative Four-Tier Reference
 
-| Mức | Tài sản ví dụ | Handling định hướng |
+| Level | Example assets | Handling guidance |
 |---|---|---|
-| **Public** | Nội dung đã approved phát hành | Chỉ public theo version và purpose được duyệt |
-| **Internal** | Quy trình nội bộ không chứa dữ liệu nhạy cảm đáng kể | Audience nội bộ theo need-to-know |
-| **Confidential** | Customer contacts, restricted business reports | Hạn chế role, tenant, masking, sharing |
-| **Restricted** | Credentials, critical financial/identity records | Bảo vệ chặt, explicit approval và monitoring |
+| **Public** | Content approved for release | Public only under approved version and purpose |
+| **Internal** | Internal workflows lacking substantial sensitive data | Internal audience on a need-to-know basis |
+| **Confidential** | Customer contacts, restricted business reports | Role/tenant limits, masking, sharing controls |
+| **Restricted** | Credentials, critical financial/identity records | Strict protection, explicit approvals, monitoring |
 
-Đây là taxonomy **minh họa**, không phải chuẩn bắt buộc cho mọi ngành. Một tổ chức có thể dùng nhiều nhãn hoặc dimensions theo regulation, contractual scope, residency, data subject categories.
+This is an **illustrative taxonomy**, not a universal standard across all industries. Organizations may layer additional tiers or dimensions covering regulation, contractual terms, residency, and data-subject categories.
 
-### 5.2. Classification là kết quả review, không phải tên thuộc tính duy nhất
+### 5.2. Classification Is a Review Record, Not a Standalone Attribute Name
 
-Một asset nên giữ:
-- Label value và taxonomy version.
-- Reason và categories (PII, secrets, financial, health, employee, ...).
-- Source/lineage và transformation status.
-- Data owner và steward.
+Each asset should track:
+- Label value and taxonomy version.
+- Rationale and categories (PII, secrets, financial, health, employee, etc.).
+- Source/lineage and transformation status.
+- Data owner and steward.
 - Purpose/recipient/retention/hold references.
-- Effective timestamp và review history.
-- Evidence reference và confidence/caveats.
+- Effective timestamp and review history.
+- Evidence references and confidence/caveats.
 - State `reviewed / pending / stale / unknown`.
 
-### 5.3. Khi nhiều nguồn có nhãn khác nhau
+### 5.3. Combining Sources with Different Labels
 
-Join Public product metrics và Confidential customer data có thể tạo derived dataset Confidential hoặc cao hơn, **nhưng không nhất thiết luôn lấy maximum label một cách máy móc**. Một transform được review và xác minh không còn khả năng tái nhận diện có thể tạo output ít nhạy cảm hơn; phải có evidence và approved declassification rule, không automatic downgrade.
+Joining Public product metrics with Confidential customer records can produce a Confidential or higher derived dataset, **though taking the strict maximum label mechanically is not always right**. A reviewed transformation verified to strip re-identifiability can output a lower-sensitivity product, provided evidence and approved declassification rules exist—never via automatic downgrades.
 
-### 5.4. Classification không quyết định retention một mình
+### 5.4. Classification Does Not Decide Retention Alone
 
-Hai datasets cùng Confidential có thể có thời hạn lưu khác vì purpose/record obligation. **Không** dùng `label=Confidential` làm điều kiện duy nhất để xóa hoặc giữ lâu. Review classification nên liên kết owners của retention policy, không tự ký thay legal/records.
+Two Confidential datasets may follow different retention clocks due to business purposes or record obligations. **Never** use `label=Confidential` as the sole criterion for purging or retaining data. Classification reviews should connect retention policy owners without signing off on legal/records rules unilaterally.
 
-### 5.5. Access policy xử lý default khi chưa có review
+### 5.5. Default Access Policy Before Review Completes
 
-Unreviewed/unknown sensitive assets có thể cần restrict hoặc block risky export theo policy. Trường hợp không thể dừng hệ critical, thiết kế governed temporary exception với scope/TTL/audit; không âm thầm coi unknown như approved Public.
+Unreviewed/unknown sensitive assets may require restricting or blocking risky exports per policy. When critical systems cannot halt, issue governed temporary exceptions with scope/TTL/audit—never silently treat unknown as approved Public.
 
-## 6. Review classification là vòng đời, không phải một buổi họp
+## 6. Classification Review Is a Lifecycle, Not a Single Meeting
 
-### 6.1. Vòng đời khuyến nghị
+### 6.1. Recommended Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
@@ -232,11 +232,11 @@ stateDiagram-v2
   Retired --> ReviewRequired: restore/recreation
 ~~~
 
-Lược đồ là state design gợi ý; trạng thái dữ liệu còn hay đã xóa phải được theo dõi riêng với review state. `Retired` không tự là `verified physical erased`.
+This diagram sketches a suggested state model; whether physical data remains or was deleted must be tracked separately from review state. `Retired` does not mean `verified physically erased`.
 
-### 6.2. Sự khác nhau giữa classification và review state
+### 6.2. Distinction Between Classification and Review State
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | `classification` | Confidential |
 | `review_state` | REVIEW_PENDING |
@@ -248,99 +248,98 @@ Lược đồ là state design gợi ý; trạng thái dữ liệu còn hay đã
 | `trigger_ref` | Schema change alert |
 | `policy_version` | classification-policy-v4 |
 
-Không xóa classification value ngay khi review pending nếu làm controls default về Public. Giữ **effective handling không yếu hơn yêu cầu đã biết**, tách nhãn dự kiến/đang review.
+Never wipe the existing classification value during pending review if doing so defaults controls to Public. Keep **effective handling at least as strict as known requirements** while isolating pending/proposed labels.
 
-### 6.3. Periodic review là lưới an toàn, không thay event-driven
+### 6.3. Periodic Reviews Are a Safety Net, Not a Substitute for Event-Driven Checks
 
-Có thể lên lịch kiểm tra theo risk tier, nhưng dữ liệu đổi ngay hôm nay không nên đợi đến kỳ kiểm quý sau mới được xử lý. Event-driven review kích hoạt khi có schema/content/lineage/purpose/recipient change. Tần suất cụ thể do data risk và policy, **không có con số áp dụng chung**.
+Risk-tiered schedules help, yet data changing today cannot wait until next quarter's audit. Event-driven reviews fire on schema/content/lineage/purpose/recipient changes. Exact cadences follow data risk and policy—**no universal number fits all**.
 
-### 6.4. Review cần đóng vòng phản hồi
+### 6.4. Closing the Feedback Loop
 
-Quyết định mới phải được propagate tới catalog, access, DLP, masking, export/BI, data sharing, retention/deletion và archived/derived representations. Nếu update chỉ ở data catalog mà objects vẫn public, vòng đời review chưa hoàn tất.
+New decisions must propagate to catalogs, access controls, DLP, masking, exports/BI, data sharing, retention/deletion, and archived/derived copies. Updating only a data catalog while objects stay public leaves the review lifecycle incomplete.
 
-## 7. Khi nào bắt buộc hoặc nên review lại classification?
+## 7. When Is Re-Review Mandatory or Recommended?
 
-### 7.1. Material-change triggers
+### 7.1. Material-Change Triggers
 
-| Trigger | Dấu hiệu | Ưu tiên |
+| Trigger | Signal | Priority |
 |---|---|---|
-| New sensitive field | Schema diff có contact/ID/secret | Cao |
-| Free-text semantics change | Ticket/chat nội dung mới | Theo exposure |
-| New dataset ingestion | Data from vendor/prod imported | Cao khi unknown |
-| New join/derivative | Correlatable IDs/rare groups | Theo risk |
-| New recipient | SaaS, cloud account, partner, LLM provider | Cao |
-| Public/anyone share | Audience vượt approved scope | Cao |
-| New data processing purpose | Marketing/AI từ support data | Cao |
-| Legal/contract/retention update | New obligations | Theo effective date |
-| Tenant/data residency change | Scope thay đổi | Cao |
-| DLP finding/incident | Sensitive content found unexpectedly | Ưu tiên investigation |
-| New API/export/BI endpoint | Data leaving trust boundary | Cao |
-| Backup/restore old snapshot | Label metadata có thể lỗi thời | Cao trước serving |
-| Synthetic→production data swap | Source provenance đổi | Cao |
-| Pseudonymization/masking change | Linkability có thể đổi | Theo risk |
-| Policy taxonomy revision | New mapping/handling | Có kế hoạch |
-| Owner/organization change | Accountability/permissions đổi | Review định kỳ/trigger |
-| Review due expired | Time-based requirement | Theo policy |
-| Vendor contract expired | Recipient may no longer be approved | Cao |
-| New external data detection capability | Scanner phát hiện data trước đó bỏ sót | Re-evaluate affected scope |
+| New sensitive field | Schema diff adds contact/ID/secret | High |
+| Free-text semantics shift | Tickets/chats carry new content | Proportional to exposure |
+| New dataset ingestion | Vendor/prod data imported | High if unknown |
+| New join/derivative | Correlatable IDs/rare groups | Risk-based |
+| New recipient | SaaS, cloud account, partner, LLM provider | High |
+| Public/anyone share | Audience exceeds approved scope | High |
+| New processing purpose | Support data reused for marketing/AI | High |
+| Legal/contract/retention update | New obligations | By effective date |
+| Tenant/data residency shift | Scope shifted | High |
+| DLP finding/incident | Unexpected sensitive data detected | Priority investigation |
+| New API/export/BI endpoint | Data crosses trust boundary | High |
+| Backup/old snapshot restore | Tag metadata may be stale | High before serving |
+| Synthetic→production swap | Provenance shifted | High |
+| Pseudonymization/masking change | Linkability may change | Risk-based |
+| Policy taxonomy revision | New mappings/handling | Planned |
+| Owner/org change | Accountability/permissions shifted | Scheduled/triggered review |
+| Review due expired | Time-based requirement | Per policy |
+| Vendor contract expired | Recipient may no longer be approved | High |
+| New discovery capability | Scanners detect previously missed data | Re-evaluate affected scope |
 
-### 7.2. Một trigger không nhất thiết dẫn đến đổi nhãn
+### 7.2. Not Every Trigger Forces a Label Change
 
-Một trường được thêm có tên `test_email` có thể là synthetic, còn một thay đổi chỉ sửa kiểu `VARCHAR(100)` lên `VARCHAR(150)` không làm sensitivity đổi. Trigger chỉ yêu cầu **assessment**, không auto-upgrade hoặc auto-downgrade bằng một regex. Có thể giữ nhãn cũ với rationale và evidence rõ.
+An added `test_email` column might be purely synthetic, and widening `VARCHAR(100)` to `VARCHAR(150)` leaves sensitivity unchanged. Triggers mandate **assessment**, not regex-driven auto-upgrades or auto-downgrades. Retaining the prior label with clear rationale and evidence is valid.
 
-### 7.3. Review "khi xuất dữ liệu" không thể chỉ là prompt
+### 7.3. “At-Export” Review Cannot Be Just a Prompt
 
-User không nên tự override classification trên download form. Nếu asset chưa review hoặc recipient mới, workflow phải áp policy enforcement; có owner decision và approved exception, không chỉ checkbox “Tôi hiểu rủi ro”.
+Users must not override classifications via download forms. When an asset is unreviewed or a recipient is new, workflows must enforce policy—requiring owner decisions and approved exceptions, never an “I understand the risk” checkbox.
 
-### 7.4. Trigger khi copy rời khỏi hệ có nhãn
+### 7.4. Triggers When Copies Leave Label-Aware Systems
 
-File CSV/PDF/export có thể không mang catalog tags, nhưng vẫn chứa data. Hệ thống nên ghi immutable source lineage, classification metadata bên cạnh object hoặc export registry, và re-evaluate khi content/version thay. Không tự cho downstream recipient hưởng quyền unrestricted vì file không còn label.
+CSV/PDF/export files often lack catalog tags while keeping raw values. Systems should store immutable source lineage and classification metadata alongside objects or inside export registries, re-evaluating upon content/version changes. Never assume downstream recipients enjoy unrestricted access merely because a file lacks tags.
 
-## 8. Ai có quyền review? RACI và separation of duties
+## 8. Who Has Review Authority? RACI and Separation of Duties
 
-### 8.1. Các bên liên quan
+### 8.1. Stakeholders
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Data asset owner | Chịu trách nhiệm quyết định nội dung và purpose sử dụng |
-| Data steward | Tổ chức review, duy trì metadata, lineage và evidence |
-| Privacy/records | Nghĩa vụ dữ liệu cá nhân, retention/hold, disclosure |
+| Data asset owner | Accountable for content and purpose decisions |
+| Data steward | Runs reviews; maintains metadata, lineage, and evidence |
+| Privacy/records | Personal-data obligations, retention/holds, disclosures |
 | Security team | Threat/exposure assessment, DLP, control mapping |
-| Application/API owner | Fields, output contracts và runtime enforcement |
+| Application/API owner | Fields, output contracts, and runtime enforcement |
 | Platform/SRE | Cloud IAM, snapshots, object access, backup/restore |
-| Analytics/ML owner | Aggregation, feature/RAG/training derivatives |
-| Vendor management | Approved recipients, DPA/subprocessors và changes |
-| Business process owner | Thực tế mục đích và phạm vi nghiệp vụ |
-| Audit/assurance | Đánh giá evidence và tính tái tạo quyết định |
-| User/worker | Báo nội dung sai nhãn, không tự public hóa |
+| Analytics/ML owner | Aggregation and feature/RAG/training derivatives |
+| Vendor management | Approved recipients, DPAs/subprocessors, and changes |
+| Business process owner | Operational purpose and business scope realities |
+| Audit/assurance | Evaluates evidence and decision reproducibility |
+| User/worker | Reports mislabeled content; never self-publishes |
 
-### 8.2. Ma trận RACI minh họa
+### 8.2. Illustrative RACI Matrix
 
-| Hoạt động | Accountable | Responsible | Consulted | Informed |
+| Activity | Accountable | Responsible | Consulted | Informed |
 |---|---|---|---|---|
-| Nhãn asset gốc | Data owner | Data steward | Security/Privacy | Consumers |
-| Đánh giá new raw PII field | Data owner | Steward + app owner | Privacy/Security | API/BI teams |
+| Original asset label | Data owner | Data steward | Security/Privacy | Consumers |
+| Review new raw PII field | Data owner | Steward + app owner | Privacy/Security | API/BI teams |
 | Review derived AI dataset | ML/data owner | ML/data steward | Privacy/Security | Platform |
-| Downgrade restricted/public | Authorized data owner | Steward | Security/Privacy/records | DLP/recipients |
-| Cập nhật public access policy | System/data owner | Platform/IAM | Security | Consumers |
+| Downgrade Restricted/Public | Authorized data owner | Steward | Security/Privacy/records | DLP/recipients |
+| Update public access policy | System/data owner | Platform/IAM | Security | Consumers |
 | Retention/legal hold | Records/privacy owner | Records operator | Data owner | Platform |
-| Propagate label to copies | Data platform owner | Integrations/engineering | Data governance | Downstream teams |
-| Review incident mismatch | Security incident owner | SOC/Forensics | Data/privacy owners | Affected services |
+| Propagate labels to copies | Data platform owner | Integrations/engineering | Data governance | Downstream teams |
+| Review mismatch incident | Security incident owner | SOC/Forensics | Data/privacy owners | Affected services |
 
-Không tự dùng một RACI cho mọi tổ chức: tổ chức phải chọn A rõ theo charter. Nhưng một classifier tự động **không thể là người chịu trách nhiệm business purpose**, và một user có quyền cloud admin không tự thành data owner có quyền downgrade.
+Never apply a template RACI blindly to every organization: each organization must assign `A` explicitly by charter. Regardless, automated classifiers **cannot be accountable for business purposes**, and a cloud admin role does not make someone a data owner authorized to downgrade data.
 
-### 8.3. Four-eyes review cho quyết định rủi ro cao
+### 8.3. Four-Eyes Review for High-Risk Decisions
 
-Khi chuyển từ Restricted sang Public hoặc phát hành dữ liệu có thể liên kết cá nhân ra bên ngoài, nên dùng independent assessment theo policy. Người chuẩn bị dữ liệu không tự cấp exemption cho mình mà không có owner/authority cần thiết.
+Moving Restricted to Public or publishing individually linkable external data should require independent assessment per policy. Data preparers cannot grant themselves exemptions without proper owner/authority approval.
 
-### 8.4. Review phải có thời hạn và escalation
+### 8.4. Reviews Need Deadlines and Escalation
 
-Một ticket pending không được tự expired thành Public. Nếu chưa có review đúng hạn, giữ control hạn chế phù hợp, xác định business impact, escalate owner/alternate reviewer. Đặt deadline theo risk và policy, không tự xem một SLA minh họa là nghĩa vụ pháp lý.
+Pending tickets must never auto-expire into Public. When reviews run past due, preserve appropriate restrictive controls, evaluate business impact, and escalate to owners/alternate reviewers. Base SLAs on risk and policy rather than treating illustrative numbers as legal mandates.
 
+## 9. An Auditable Classification Review Workflow
 
-## 9. Một quy trình review classification có thể kiểm toán
-
-### 9.1. Workflow tham khảo
+### 9.1. Reference Workflow
 
 ~~~mermaid
 flowchart TD
@@ -361,32 +360,32 @@ flowchart TD
  L -->|"Yes"| N["Close case, schedule next trigger"]
 ~~~
 
-### 9.2. Bước 1 — Xác định asset và phạm vi
+### 9.2. Step 1 — Identify Asset and Scope
 
-- Asset hiện ở account/region/workspace/DB schema nào?
-- Owner, business process, intended audience và tenants là ai?
-- Content hoặc schema version nào đang được review?
-- Dữ liệu là source, derivative hay copy?
-- Có data categories nhạy cảm, free text, attachments hoặc credentials?
-- Có public/export/vendor paths, logs, backups và snapshots không?
-- Policy taxonomy/contract phiên bản nào áp dụng?
+- Which account/region/workspace/DB schema currently hosts the asset?
+- Who are the owners, business processes, intended audience, and tenants?
+- Which content or schema version is under review?
+- Is this a source, derivative, or copy?
+- Are sensitive data categories, free text, attachments, or credentials present?
+- Which public/export/vendor paths, logs, backups, and snapshots exist?
+- Which policy taxonomy/contract version governs it?
 
-Nếu không đủ inventory, không thể review một cách chính xác. Nhưng **không cần tải raw customer dataset** về máy người review; ưu tiên protected metadata, schema, bounded samples do chính sách cho phép và review trong môi trường an toàn.
+Accurate review fails without sufficient inventory. Still, **reviewers do not need raw customer datasets downloaded to laptops**; favor protected metadata, schemas, and policy-bounded samples inside secure environments.
 
-### 9.3. Bước 2 — Xem thay đổi vật chất so với lần review trước
+### 9.3. Step 2 — Compare Material Changes Against Prior Review
 
-Review thay đổi nội dung quan trọng:
-- Column/field additions, deletions, type and semantic changes.
-- PII/sensitive data detection signals.
-- Source/target lineage, joins, enrichments và transformations.
-- Recipient, access group, public links và contract change.
-- Purpose, retention/hold và data residency change.
-- Temporal scope, data volume, small cohorts và reidentification.
-- New integration, AI prompt/vector usage hoặc test/production provenance.
+Examine significant shifts:
+- Column/field additions, removals, type changes, and semantic changes.
+- PII/sensitive discovery signals.
+- Source/target lineage, joins, enrichments, and transformations.
+- Recipients, access groups, public links, and contract revisions.
+- Purpose, retention/hold, and data-residency updates.
+- Time range, record volume, small cohorts, and re-identification risks.
+- New integrations, AI prompts/vector usage, or test/prod provenance.
 
-Một diff chỉ thấy schema giống nhau không chứng minh nội dung không đổi, nhất là free text/JSON blobs/file attachments.
+An identical schema diff does not guarantee unchanged content—especially across free text, JSON blobs, and attachments.
 
-### 9.4. Bước 3 — Đưa ra quyết định có căn cứ
+### 9.4. Step 3 — Make Evidence-Backed Decisions
 
 ~~~yaml
 classification_review_decision:
@@ -423,45 +422,45 @@ classification_review_decision:
   source_payload_in_review: false
 ~~~
 
-Ví dụ YAML chỉ là cấu trúc học tập. Trường ngày và owner là giả lập, không xác nhận một policy thực đang tồn tại.
+This YAML is solely an educational template; dates and owners are simulated and attest to no real policy deployment.
 
-### 9.5. Bước 4 — Approval không đủ nếu hệ thống chưa áp dụng
+### 9.5. Step 4 — Approval Is Incomplete Until Systems Enforce It
 
-Một nhãn đã được phê duyệt trong catalog nhưng một CDN vẫn public hoặc BI vẫn cho download raw data là remediation chưa hoàn tất. Cần **deployment state và verification state riêng** cho từng control/copy target.
+A catalog-approved tag while CDNs remain public or BI still serves raw downloads leaves remediation incomplete. Maintain **distinct deployment and verification states** for every control and copy target.
 
-### 9.6. Bước 5 — Đóng vòng review với evidence giới hạn
+### 9.6. Step 5 — Close Review with Scoped Evidence
 
-Review case có thể đóng theo nghĩa “label approved” nhưng vẫn còn các workstreams xử lý copies và incident mở. Phải nêu rõ **label decision completed** không đồng nghĩa **all derived copies reconciled**. Với risk cao, không đóng program-wide remediation trước khi required verification hoàn tất.
+A review case may close regarding “label approved” while copy cleanup and incident workstreams stay open. Explicitly separate **label decision completed** from **all derived copies reconciled**. For high-risk exposures, keep program-wide remediation open until required verifications succeed.
 
-## 10. Metadata để quản lý “nhãn đã review chưa?”
+## 10. Metadata to Track “Has This Label Been Reviewed?”
 
-### 10.1. Các trường bắt buộc theo hợp đồng dữ liệu
+### 10.1. Required Fields Under Data Contracts
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
 | `asset_ref` | Opaque immutable asset identity |
-| `asset_version_ref` | Schema/content epoch được review |
-| `source_provenance_ref` | Dữ liệu synthetic, prod, vendor, derivative |
-| `classification` | Label hiện hành |
-| `classification_taxonomy_version` | Cách hiểu label |
-| `review_state` | Mức đã xác minh của quyết định |
-| `review_trigger_codes` | Vì sao phải review |
-| `last_reviewed_at` | Mốc review cuối |
-| `reviewed_asset_version_ref` | Có còn khớp current asset không |
-| `review_owner_ref` | Người chịu trách nhiệm |
-| `review_decision_ref` | Chứng cứ/decision record |
-| `classification_reason_codes` | Lý do có cấu trúc |
-| `confidence_and_unknowns` | Phạm vi không chắc chắn |
-| `next_review_due_at` | Lịch review theo policy |
+| `asset_version_ref` | Reviewed schema/content epoch |
+| `source_provenance_ref` | Synthetic, prod, vendor, or derivative origin |
+| `classification` | Active label |
+| `classification_taxonomy_version` | Interpretation baseline for the label |
+| `review_state` | Verification status of the decision |
+| `review_trigger_codes` | Why review was triggered |
+| `last_reviewed_at` | Timestamp of last review |
+| `reviewed_asset_version_ref` | Whether review still matches current asset |
+| `review_owner_ref` | Accountable owner |
+| `review_decision_ref` | Evidence/decision pointer |
+| `classification_reason_codes` | Structured justification |
+| `confidence_and_unknowns` | Documented uncertainty scope |
+| `next_review_due_at` | Scheduled policy review date |
 | `purpose_ref` | Approved processing purpose |
-| `recipient_scope_ref` | Audience/contract |
-| `retention_policy_ref` | Obligation liên quan |
-| `legal_hold_state` | Hold review ở nơi có thẩm quyền |
-| `derived_copy_refs` | Những outputs có liên quan |
-| `propagation_status` | Hệ nào đã nhận nhãn mới |
-| `effective_handling_profile` | Controls áp dụng ngay |
+| `recipient_scope_ref` | Audience/contract scope |
+| `retention_policy_ref` | Applicable retention obligation |
+| `legal_hold_state` | Authoritative hold status |
+| `derived_copy_refs` | Linked downstream outputs |
+| `propagation_status` | Which systems applied the updated label |
+| `effective_handling_profile` | Actively enforced controls |
 
-### 10.2. Review state độc lập với label
+### 10.2. Review State Independent of Label Value
 
 ~~~text
 Asset X:
@@ -480,45 +479,45 @@ After review:
   propagation = PARTIAL (vendor copy pending)
 ~~~
 
-Không chuyển asset đang pending sang Public để người dùng “tiếp tục làm việc”. Quyết định default khi thiếu evidence nên dựa policy/trust boundary, thường là restrict risky actions và escalate.
+Never flip a pending asset to Public so users can “keep working.” Default handling during missing evidence should follow trust-boundary policy—generally restricting risky exports and escalating.
 
-### 10.3. Asset identity phải ổn định khi rename
+### 10.3. Keep Asset Identity Stable Across Renames
 
-Nếu object `customer-list.csv` được đổi thành `contacts-old.csv` nhưng content không đổi, đó thường không phải asset mới. Nhưng nếu cùng key được overwrite bằng contents khác, phải ghi **new asset version/material change**. Không dùng mutable pathname duy nhất để bảo đảm review đúng target.
+If `customer-list.csv` is renamed to `contacts-old.csv` with identical content, that is usually not a brand-new asset. Conversely, overwriting the same key with new content requires recording a **new asset version/material change**. Never rely solely on mutable pathnames to anchor reviews.
 
-### 10.4. Không ghi thông tin định danh người thật vào metrics
+### 10.4. Never Put Real Person Identifiers Into Metrics
 
-`review_owner_ref` có thể là opaque ID; dashboard tổng hợp dùng role/team theo quyền phù hợp, không đưa email người phụ trách hoặc path chứa customer ID vào public labels. Chính metadata classification cũng cần classification và retention riêng.
+Use opaque IDs for `review_owner_ref`; aggregate dashboards by role/team under proper permissions rather than exposing owner emails or customer-ID paths in public labels. Classification metadata itself needs classification and retention rules.
 
-## 11. Detect classification drift: tín hiệu từ hệ thống nào?
+## 11. Detecting Classification Drift: Which Signals Feed In?
 
-### 11.1. Asset registry và schema evolution
+### 11.1. Asset Registry and Schema Evolution
 
-Catalog nên nhận events từ database migrations, schema registries, object version changes, new blob fields và ingestion jobs. Một column `details_json` không đổi schema vẫn có thể bắt đầu chứa PII; cần content-aware hoặc lineage-based sampling trong môi trường có quyền.
+Catalogs should ingest events from database migrations, schema registries, object version updates, new blob paths, and ingestion jobs. Even an unchanged `details_json` column can start storing PII, requiring content-aware or lineage-based sampling inside authorized boundaries.
 
-### 11.2. Discovery/classifier signals là bằng chứng, không phải phán quyết tuyệt đối
+### 11.2. Discovery/Classifier Signals Are Evidence, Not Final Verdicts
 
-Một DLP regex có thể nhầm synthetic identifier thành PII hoặc bỏ sót free text nhạy cảm. Một ML classifier có confidence score nhưng vẫn có false positives/negatives. Review cần quản lý **detection confidence vs classification decision confidence**, con người/approved policy xác nhận khi rủi ro yêu cầu.
+A DLP regex can mistake synthetic markers for PII or miss sensitive free text. ML classifiers emit confidence scores yet still produce false positives/negatives. Separate **detection confidence** from **classification decision confidence**, engaging human/policy sign-off when risk warrants.
 
-### 11.3. Data lineage và consumer contracts
+### 11.3. Data Lineage and Consumer Contracts
 
-Khi dataset được join, exported, indexed hoặc đưa vào LLM/RAG, upstream data categories và restrictions phải được xét ở output. Cần versioned transformations và destination refs, không chỉ copy label từ parent mà không có ngữ cảnh.
+When datasets are joined, exported, indexed, or passed into LLM/RAG pipelines, upstream categories and restrictions must be re-evaluated at outputs. Require versioned transformations and destination references rather than copying parent tags blindly without context.
 
-### 11.4. Runtime/DLP/incident alerts
+### 11.4. Runtime/DLP/Incident Alerts
 
-Các signals:
-- DLP phát hiện contact details trong dataset labeled Public.
-- Access logs ghi anonymous downloads của object Confidential.
-- API contract test thấy field mới không nằm trong allowlist.
-- BI dashboard có sensitive raw drill-through.
-- SIEM logs có synthetic private marker từ CI.
-- AI prompt monitoring thấy restricted reference bị gửi tới external provider.
-- Vendor báo nhận fields ngoài contract.
-- User báo screenshot chứa PII trong tài liệu công khai.
+Warning signs:
+- DLP detects contact details in a Public-labeled dataset.
+- Access logs record anonymous downloads of Confidential objects.
+- API contract tests catch new fields outside allowlists.
+- BI dashboards expose raw sensitive drill-through rows.
+- SIEM logs contain CI synthetic private markers.
+- AI prompt monitoring flags restricted references shipped to external providers.
+- Vendors report receiving extra uncontracted fields.
+- Users report screenshots containing PII inside public docs.
 
-Không tự kết luận mọi signal thành confirmed breach; dùng triage và evidence, nhưng **mismatch đủ để xem xét nhãn và controls khẩn cấp**.
+Do not declare every signal a confirmed breach automatically; apply triage and evidence, yet treat **mismatches as urgent triggers for label and control review**.
 
-### 11.5. Một pipeline phát hiện drift
+### 11.5. Drift Detection Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -535,59 +534,59 @@ flowchart LR
  K --> L["Coverage/evidence dashboard"]
 ~~~
 
-### 11.6. Không theo dõi drift bằng cách copy toàn bộ nội dung
+### 11.6. Never Monitor Drift by Copying Entire Payloads
 
-Một scanner có thể xuất metadata/type/category, sampled risk signals, protected evidence refs và confidence; tránh gửi raw customer fields sang monitoring SaaS mới không approved. Scanning là processing purpose và data transfer cần governance riêng.
+Scanners can emit metadata, types, categories, sampled risk signals, protected evidence refs, and confidence scores; avoid shipping raw customer fields to unapproved monitoring SaaS tools. Scanning itself constitutes processing and transfer requiring governance.
 
-## 12. Kinh nghiệm thiết kế review triggers theo mức độ rủi ro
+## 12. Designing Risk-Tiered Review Triggers
 
-### 12.1. Chia triggers thành nhóm
+### 12.1. Grouping Triggers
 
-| Nhóm | Ví dụ | Phản ứng |
+| Group | Example | Response |
 |---|---|---|
-| **Immediate protection** | Public object vừa chứa restricted customer data | Restrict access theo authority, incident triage |
-| **High-priority review** | New sensitive field, external vendor recipient | Quarantine high-risk export until owner review |
-| **Policy transition** | Taxonomy labels đổi | Versioned remapping + regression |
-| **Periodic assurance** | Owner review due, unchanged asset | Reconfirm basis and scope |
-| **Informational** | Harmless metadata rename | Record without expensive full review |
-| **Exception review** | Temporary access exemption expires | Renew with scope/justification or revoke |
-| **Lifecycle review** | Purpose ended, retention hit | Evaluate disposition and legal hold |
+| **Immediate protection** | Public object just received restricted customer data | Restrict access per authority, start incident triage |
+| **High-priority review** | New sensitive field, external vendor recipient | Quarantine high-risk exports pending owner review |
+| **Policy transition** | Taxonomy tier definitions changed | Versioned remapping + regressions |
+| **Periodic assurance** | Owner review due, asset unchanged | Reconfirm basis and scope |
+| **Informational** | Harmless metadata rename | Record without heavy review |
+| **Exception review** | Temporary access exemption expires | Renew with scope/rationale or revoke |
+| **Lifecycle review** | Purpose ended, retention reached | Evaluate disposition and legal holds |
 
-### 12.2. Không xây rule “nếu regex match thì Restricted vĩnh viễn”
+### 12.2. Avoid “Regex Match = Forever Restricted” Rules
 
-Một synthetic fixture có dummy numbers có thể bị nhận là payment data. Mỗi signal nên dẫn tới review có bằng chứng; với trường hợp high risk có thể áp temporary restrictive handling. Khi review kết luận false positive, ghi reason/test fixture để giảm noise mà không tạo blanket bypass.
+Synthetic test fixtures carrying dummy numbers can look like payment data. Route signals to evidence-backed reviews, applying temporary restrictive handling for high-risk cases. When reviews confirm false positives, document the test fixture rationale to cut noise without creating blanket bypasses.
 
-### 12.3. Không auto-downgrade vì một classifier báo “không thấy PII”
+### 12.3. Never Auto-Downgrade Because a Classifier Found “Zero PII”
 
-Absence of evidence không bằng evidence of absence. Free text, metadata, external recipient state, historic snapshots và linkability có thể chứa sensitive information dù regex không phát hiện. Declassification cần evaluation of transformation and reidentification risk, approval và propagation.
+Absence of evidence is not evidence of absence. Free text, metadata, external recipient state, legacy snapshots, and linkability can still carry sensitivity even when regexes return zero hits. Declassification demands transformation/re-identification evaluation, approvals, and propagation.
 
-### 12.4. Dấu hiệu review trở nên stale
+### 12.4. Signs a Review Has Gone Stale
 
-Nếu `reviewed_asset_version_ref=v3` nhưng production asset hiện `v8`, review trước có thể không còn hiệu lực. Tuy vậy, không cần review lại mọi deploy vô hại; trigger engine nên biết **material changes** và thay đổi exposure, thay vì chỉ so mỗi số version.
+If `reviewed_asset_version_ref=v3` while production holds `v8`, the prior review may no longer hold. Even so, avoid re-reviewing every benign deployment; trigger engines should inspect **material changes** and exposure shifts rather than version counters alone.
 
-### 12.5. Không bỏ qua thời hạn review với data “ít dùng”
+### 12.5. Do Not Skip Review Deadlines for “Low-Traffic” Data
 
-Legacy archives, backups và old BI exports có thể ít traffic nhưng vẫn chứa personal data và access grants. Scheduled review/retention assessment không chỉ dựa activity logs. Một dataset không ai dùng trong tháng không mặc nhiên an toàn hoặc có thể xóa ngay nếu hold còn.
+Legacy archives, backups, and old BI exports may see low traffic while retaining personal data and active permissions. Scheduled reviews/retention checks cannot rely on activity logs alone. Zero recent reads never proves an asset is safe—nor automatically deletable if holds apply.
 
-## 13. Phân loại dữ liệu có cấu trúc: schema là điểm khởi đầu, không đủ
+## 13. Classifying Structured Data: Schemas Are Only the Starting Point
 
-### 13.1. Những trường dễ bị bỏ sót
+### 13.1. Frequently Overlooked Fields
 
-- JSON blobs chứa contact/address tùy case.
+- JSON blobs dynamically carrying contact/address details per case.
 - Free-text ticket notes.
-- Payment/reference IDs và financial event metadata.
-- Password reset tokens hoặc API keys được nhúng trong diagnostic fields.
-- Stable subject identifiers không có tên.
-- Session/device identifiers kết hợp timestamp.
-- Attachments lưu ngoài bảng và được tham chiếu bằng URL.
-- Legacy columns có tên mã hóa khó hiểu.
-- Enum values có thể tiết lộ trạng thái nhạy cảm.
-- Small-group outputs dễ suy danh tính.
+- Payment/reference IDs and financial event metadata.
+- Password reset tokens or API keys embedded in diagnostic strings.
+- Nameless yet stable subject identifiers.
+- Session/device identifiers paired with timestamps.
+- Off-table attachments referenced via URLs.
+- Cryptic legacy column names.
+- Enum values disclosing sensitive statuses.
+- Small-group outputs permitting individual inference.
 
-### 13.2. Ví dụ schema diff
+### 13.2. Schema Diff Example
 
 ~~~sql
--- Schema giả lập dùng để giải thích review, không tạo prod table.
+-- Simulated schema to explain review mechanics, not for creating prod tables.
 CREATE TABLE support_case_demo (
   tenant_ref text NOT NULL,
   case_ref text NOT NULL,
@@ -598,17 +597,17 @@ CREATE TABLE support_case_demo (
   PRIMARY KEY (tenant_ref, case_ref)
 );
 
--- Sau này team bổ sung:
+-- Later the team adds:
 -- ALTER TABLE support_case_demo ADD COLUMN customer_contact text;
 -- ALERT: new contact data category, labels/output contracts review required.
 ~~~
 
-Nếu mã chỉ cập nhật database schema mà không cập nhật classification, API serializer có thể tự bao gồm cột mới. Cần review migrations như **data-contract changes** và tests chặn raw output.
+If application code updates DB schemas without triggering classification reviews, API serializers may auto-expose the new column. Review migrations as **data-contract changes** backed by tests blocking raw leaks.
 
-### 13.3. Ví dụ nhận diện dữ liệu nhạy cảm trong SQL metadata
+### 13.3. Querying SQL Metadata to Detect Drift
 
 ~~~sql
--- Dùng metadata giả lập để tìm assets có schema version mới hơn review.
+-- Using simulated metadata to find assets whose schema version outpaced review.
 CREATE TEMP TABLE class_review_asset_test (
   asset_ref text PRIMARY KEY,
   classification text NOT NULL,
@@ -628,54 +627,54 @@ WHERE reviewed_schema_version IS NULL
    OR current_schema_version IS DISTINCT FROM reviewed_schema_version;
 ~~~
 
-Query chỉ dùng version mismatch làm **tín hiệu**; không chứng minh mọi version change là material hay mọi unchanged schema đều an toàn.
+This query uses version mismatch strictly as a **signal**; it neither proves every schema bump is material nor guarantees unchanged schemas remain safe.
 
-### 13.4. Kiểm row/tenant context
+### 13.4. Check Row/Tenant Context
 
-Một schema cùng tên có thể chứa dữ liệu của nhiều tenants với obligations/permissions khác nhau. Review nên có coverage theo tenant/source region và dữ liệu đã join để tránh “cả bảng Internal” khi một subset có Restricted data. Handling profile có thể phải xử lý theo row/column/tenant ngoài coarse dataset label.
+A single named schema can span multiple tenants carrying distinct obligations/permissions. Reviews should cover tenant/source regions and joined datasets so “the whole table is Internal” does not mask Restricted subsets. Handling profiles may need row/column/tenant granularity beyond dataset-wide labels.
 
-### 13.5. Data quality cũng quan trọng
+### 13.5. Data Quality Matters Too
 
-Nếu source ghi phone vào trường `internal_note` do validation lỗi, classifier dựa column name sẽ bỏ sót. Policy review nên liên kết data quality issues với sensitivity discovery, không chỉ schema migrations.
+If a bug writes phone numbers into `internal_note`, column-name classifiers miss them. Connect data-quality anomaly tracking with sensitivity discovery alongside schema migrations.
 
-## 14. Dữ liệu phi cấu trúc: nguy cơ classification không được review cao hơn
+## 14. Unstructured Data: Higher Risk of Unreviewed Classification Drift
 
-### 14.1. Không thể dựa nhãn thư mục
+### 14.1. Never Rely on Folder Names
 
-Một folder `marketing-assets` chứa ảnh public nhưng cũng có PDF hợp đồng, screenshot invoice hoặc chat export. Nhiều file không có column metadata; classification phải xét content/provenance, owner, intended audience và effective permissions.
+A `marketing-assets` folder holding public images can also accumulate contract PDFs, invoice screenshots, or chat exports. Many files lack column schemas; classify by inspecting content/provenance, owner, intended audience, and effective ACLs.
 
-### 14.2. Ví dụ OCR và PDF redaction
+### 14.2. OCR and PDF Redaction Pitfalls
 
-Một PDF có hộp đen che số định danh nhưng text layer vẫn chứa giá trị gốc có thể bị copy/extract. Review chỉ nhìn ảnh thumbnail rồi downgrade Public là nguy hiểm. Dùng **true redaction verification** và kiểm metadata/attachments, không chỉ visual inspection.
+A PDF bearing black boxes over national IDs may still hold copyable underlying text layers. Downgrading to Public after eyeing a thumbnail is dangerous. Enforce **true redaction verification** plus metadata/attachment checks rather than visual inspection alone.
 
-### 14.3. Một chatbot transcript thay đổi nội dung liên tục
+### 14.3. Continuously Evolving Chatbot Transcripts
 
-Chat/collaboration channels ban đầu chỉ thảo luận product có thể nhận raw ticket, tokens, contact PII về sau. Classification của workspace/channel có thể cần minimum handling, nhưng nội dung mới vẫn cần review và preventive controls; không giữ label Public của ngày tạo.
+Collaboration/chat channels started for product talk can accumulate raw tickets, tokens, and contact PII over time. Channel tags may establish floor handling, yet incoming content still needs scanning and preventive guardrails instead of inheriting day-one Public labels.
 
-### 14.4. Multimedia, voice và screenshots
+### 14.4. Multimedia, Voice, and Screenshots
 
-Ảnh/video có thể chứa ID cards, profile screens, QR codes, location, names; audio có contact details. Review workflow cần content modality coverage và explicit unknown khi công cụ chưa hỗ trợ. Không dùng “không đọc được file” như căn cứ kết luận an toàn.
+Images/videos may capture ID cards, profile screens, QR codes, locations, and names; audio carries spoken contacts. Workflows require modality-aware coverage reporting and explicit unknowns when tools lack visibility. Never equate “scanner cannot parse file” with “safe.”
 
-### 14.5. Thời hạn lưu và lịch sử sửa
+### 14.5. Retention Windows and Edit History
 
-Một file public đã bị thay bằng nội dung hợp lệ không có nghĩa old versions/history/downloaded copies hết rủi ro. Review asset versions và disposal/copy registry, đặc biệt nếu error xảy ra trong khoảng trước khi sửa.
+Replacing an erroneous public file with clean content does not undo risk across prior versions, revision histories, or downloaded copies. Review object versions and copy/disposition registries—especially covering the window prior to correction.
 
-## 15. Derived datasets, BI và machine learning: khi review nguồn vẫn chưa đủ
+## 15. Derived Datasets, BI, and Machine Learning: Source Review Alone Is Insufficient
 
-### 15.1. Một transformation có thể thay đổi risk
+### 15.1. Transformations Alter Risk Profiles
 
-- Join two data sources → ability to re-identify increases.
-- Aggregate rare groups → small-cell disclosure.
-- Hash subject ID → reversible via dictionary/linked tables.
-- Tokenize with protected lookup → still linkable.
+- Joining two sources → higher re-identification risk.
+- Aggregating rare cohorts → small-cell disclosure.
+- Hashing subject IDs → dictionary/join reversibility.
+- Tokenizing with protected lookups → persistent linkability.
 - Feature extraction → sensitive behavioral scores.
-- RAG chunks → retain raw text excerpts.
-- Embeddings → potentially encode private features/metadata.
-- Notebook output → accidental source-level data copy.
-- Training/evaluation sample → sensitive prompts/labels.
-- CSV/dashboard exports → recipient/retention scope changes.
+- RAG chunks → raw text excerpt retention.
+- Embeddings → latent encoding of private features/metadata.
+- Notebook outputs → accidental source-level snapshots.
+- Training/eval samples → sensitive prompts/labels.
+- CSV/dashboard exports → shifted recipient/retention boundaries.
 
-### 15.2. Ví dụ aggregation nguy hiểm
+### 15.2. Dangerous Aggregation Example
 
 ~~~text
 Source: 100,000 orders with customer attributes (Confidential)
@@ -691,25 +690,25 @@ Required:
   audience, purpose and actual output/version before downgrade.
 ~~~
 
-### 15.3. Data product contracts nên mang lineage metadata
+### 15.3. Data Product Contracts Must Carry Lineage Metadata
 
-Một derived output cần refs tới source classifications, transformation/version, category constraints, approved downstream audience và review evidence. Tránh chỉ copy `classification=Public` từ một parent nếu outputs join thêm dữ liệu khác.
+Derived outputs need references to source classifications, transformation/version, category constraints, approved downstream audiences, and review evidence. Never copy `classification=Public` from one parent when outputs join extra datasets.
 
-### 15.4. Trained model không tự là bản sao raw dataset đơn giản
+### 15.4. Trained Models Are Not Simple Raw Copies
 
-Nếu có sensitive training records, cần đánh giá threat model, output leakage, membership risk, vendor terms và governance; model weights không nhất thiết tương đương raw file, nhưng **xóa training file không chứng minh model “quên” thông tin**. Classification review phải bao gồm model/evaluation assets theo risk, không suy đơn giản.
+Where sensitive training sets exist, assess threat models, output leakage, membership inference, vendor contracts, and governance; model weights are not raw files, yet **deleting training files never proves models “forgot” the data**. Bring **model artifacts, provenance, and output exposure** into scope systematically.
 
-### 15.5. BI reports có thể là external disclosure dù nguồn được bảo vệ
+### 15.5. BI Reports Can Expose External Data Even When Sources Are Locked Down
 
-Một source DB được label Confidential, nhưng public dashboard embed vô tình cho drill-through raw rows. Review labels/control impacts phải đến **điểm phục vụ**: export/download, cache, filters, row-level permissions, signed links, small cohorts.
+A source DB properly marked Confidential can still leak via public embedded dashboards permitting raw drill-throughs. Control verification must follow the serving path: exports/downloads, caches, filters, row-level ACLs, signed URLs, and small cohorts.
 
-## 16. Label propagation và nguy cơ “review xong nhưng downstream không biết”
+## 16. Label Propagation and “Reviewed Upstream, Unknown Downstream”
 
-### 16.1. Propagation không phải tự động copy một chuỗi
+### 16.1. Propagation Is Not Blindly Copying One String
 
-Nhãn cần theo flow qua ETL/CDC/events/exports, nhưng transformation có thể làm dữ liệu đổi sensitivity. Cần **policy-aware classification propagation**, explicit data lineage và cơ chế để downstream nhận thay đổi hoặc đánh dấu review required.
+Labels should flow across ETL/CDC/events/exports, yet transformations alter sensitivity. Design **policy-aware classification propagation**, explicit lineage, and alerts requiring downstream review when labels or transforms shift.
 
-### 16.2. Ví dụ event schema
+### 16.2. Event Schema Example
 
 ~~~json
 {
@@ -736,63 +735,61 @@ Nhãn cần theo flow qua ETL/CDC/events/exports, nhưng transformation có th�
 }
 ~~~
 
-Sự kiện ở trên là schema minh họa. Mỗi consumer cần verify source/signature/authorization, idempotency, out-of-order handling và tenant scope trước khi thực thi.
+This event is an illustrative schema. Consumers must authenticate sources/signatures, enforce idempotency, tolerate out-of-order delivery, and preserve tenant scoping before applying changes.
 
-### 16.3. Khi propagation thất bại
+### 16.3. When Propagation Fails
 
-| Lỗi | Hậu quả | Phản ứng |
+| Failure | Impact | Response |
 |---|---|---|
-| Event queue mất message | Downstream label cũ | Retry + reconciliation |
-| Export connector bỏ metadata | External copy bị hiểu Public | Include sidecar/export manifest and contract |
-| Object overwrite giữ tag cũ | Content mới public | Version/content trigger and restrict |
-| Search index không reindex | Old snippets accessible | Rebuild/restrict index |
-| SaaS không hỗ trợ label | Vendor nhận raw dữ liệu | Contractual access/recipient controls |
-| BI materialized view không invalidated | Sensitive data cached | Refresh with authorization |
-| Kafka replay old label | Controls rollback | Monotonic versions |
-| Target catalog chỉ nhận lower-case unknown | Mapping failure | Schema validation |
-| Restore backup chứa old ACL | Public access trở lại | Current policy restore gate |
-| Multi-tenant shared output | Nhãn chỉ của tenant A | Membership-aware review |
+| Event queue drops message | Downstream stays stale | Retry + reconciliation |
+| Export connector strips metadata | External copy assumed Public | Include sidecar/export manifests and contracts |
+| Object overwrite keeps legacy tag | Sensitive content served public | Version/content triggers and restriction |
+| Search index misses reindex | Old snippets stay searchable | Rebuild/restrict index |
+| SaaS ignores custom labels | Vendor holds raw fields | Contractual access/recipient controls |
+| BI materialized view uninvalidated | Sensitive rows stay cached | Authorized refresh |
+| Kafka replay restores old label | Controls roll back | Monotonic version guards |
+| Target catalog accepts lower-case only | Mapping failure | Schema validation |
+| Snapshot restore revives legacy ACL | Public links reopen | Current-policy restore gate |
+| Shared multi-tenant output | Tag reflects tenant A only | Membership-aware review |
 
-### 16.4. Không dùng propagation ack làm bằng chứng an toàn tuyệt đối
+### 16.4. Never Treat Propagation ACKs as Absolute Safety Proof
 
-Một service trả "label updated" có thể chưa revoke old public links, chưa xóa downloaded files hoặc chưa invalidate CDN cache. **Ack, enforcement verification và external copy disposition** là các bằng chứng khác nhau.
+A service returning “label updated” may not have revoked legacy public links, purged downloaded files, or invalidated CDN caches. **ACK, enforcement verification, and external copy disposition** are separate forms of evidence.
 
-### 16.5. Governance cho dữ liệu đã rời tổ chức
+### 16.5. Governing Data That Has Left the Organization
 
-Khi data đến external recipient, tổ chức có thể không update label trực tiếp trên vendor's physical replicas. Cần contractual classification/handling obligations, notification of material changes, recipient inventory và follow-up. Không tự coi mọi downstream đã được sửa nhãn vì internal catalog đổi.
+Once records reach external recipients, organizations cannot directly flip labels inside vendor replicas. Enforce contractual handling terms, change notifications, recipient inventories, and follow-ups—never assuming internal catalog edits relabeled external systems automatically.
 
+## 17. API Responses, Masking, and Authorization When Classification Goes Unreviewed
 
+### 17.1. APIs Translate Data Labels Into Output Policies
 
-## 17. API response, masking và authorization khi classification không được review
+Applications often read data catalogs to decide which fields to serialize, mask, or drop per role/tenant. If new columns or embedded JSON fields miss reviews, **default ORM serialization** leaks fields despite legacy contracts returning minimal attributes.
 
-### 17.1. API là nơi nhãn dữ liệu chuyển thành output policy
-
-Một application có thể dùng data catalog để quyết định fields nào được serialize, mask hoặc chặn theo role/tenant. Nếu có cột mới hoặc embedded JSON được thêm nhưng không trigger review, **default ORM serialization** có thể làm lộ thông tin dù API contract cũ chỉ trả vài fields.
-
-### 17.2. Ví dụ anti-pattern
+### 17.2. Anti-Pattern Example
 
 ~~~java
-// ANTI-PATTERN minh họa: không dùng trong production.
+// Illustrative ANTI-PATTERN: do not use in production.
 @GetMapping("/customers/{id}")
 public CustomerEntity getCustomer(@PathVariable String id) {
-    // Trả toàn bộ entity sau khi schema có trường nhạy cảm mới.
+    // Returns entire entity after new sensitive fields are added to schema.
     return repository.findById(id).orElseThrow();
 }
 ~~~
 
-Rủi ro không chỉ ở nhãn: authorization và field projection cũng thiếu. Sửa classification metadata nhưng vẫn trả nguyên entity có thể không ngăn lộ dữ liệu.
+Here both classification review and field projection/authorization are absent. Fixing catalog metadata without dropping raw entity responses fails to stop leakage.
 
-### 17.3. Thiết kế có review gate và DTO allowlist
+### 17.3. Review Gates and DTO Allowlists
 
 ~~~java
-// Pseudocode Spring Boot theo hướng contract, không phải app hoàn chỉnh.
+// Contract-oriented Spring Boot pseudocode, not a complete application.
 record CustomerSummary(String customerRef, String status, String phoneHint) {}
 
 CustomerSummary getSummary(String customerRef, AuthContext auth) {
     CustomerRecord record = store.findAuthorizedForTenantAndAssignment(
         auth.tenantRef(), auth.actorRef(), customerRef);
 
-    // Field mapping cố định theo approved purpose/role contract.
+    // Fixed field mapping aligned with approved purpose/role contract.
     return new CustomerSummary(
         record.opaqueCustomerRef(),
         record.status(),
@@ -801,40 +798,40 @@ CustomerSummary getSummary(String customerRef, AuthContext auth) {
 }
 ~~~
 
-Dù DTO an toàn hơn, backend vẫn phải enforce **tenant/row authorization** trước mapping. Nếu actor tenant A không có quyền record B thì không được trả cả masked B. Classifier/review state có thể làm gate cho export/API contract changes.
+Even with safer DTOs, backends must enforce **tenant/row authorization** prior to mapping. A tenant A caller unauthorized for record B must never see even masked B. Review states can also gate export/API contract updates.
 
-### 17.4. Bài kiểm thử bắt buộc khi schema đổi
+### 17.4. Mandatory Tests on Schema Evolution
 
-- Field mới không tự xuất hiện trong JSON/GraphQL/CSV/PDF.
-- Role không được phép không thấy raw column hay embedded data.
-- Tenant A không đọc record B.
-- Error responses, cache, tracing và audit không lưu raw value.
-- Export endpoint dùng cùng approved minimization contract.
-- Classification pending không mở bypass ngoài purpose.
-- Generated SDK/schema có tránh expose new sensitive field hay không.
-- Regression test dùng synthetic private markers, không production samples.
+- New fields do not auto-appear in JSON/GraphQL/CSV/PDF responses.
+- Unauthorized roles see neither raw columns nor embedded blobs.
+- Tenant A cannot read tenant B records.
+- Error bodies, caches, traces, and audits omit raw sensitive values.
+- Export endpoints obey identical minimization contracts.
+- Pending classifications create no out-of-purpose bypasses.
+- Generated SDKs/schemas expose no new sensitive fields unintentionally.
+- Regressions run on synthetic markers rather than production rows.
 
-### 17.5. Không để review metadata làm gián đoạn hệ không cần thiết
+### 17.5. Avoid Needless Outages During Review Metadata Blips
 
-Nếu một catalog service tạm mất kết nối, API serving path cần policy/cached signed effective handling phù hợp để không mặc định Public. Khi độ mới của nhãn không đủ cho high-risk export, có thể block/review; với critical operational read phải có documented fail-safe và limited exposure. Thiết kế theo risk, không biến mỗi request thành một cuộc họp.
+If catalog services briefly disconnect, API paths need signed cached handling profiles so controls never fail open to Public. For high-risk exports when label freshness is uncertain, block or queue for review; critical operational reads need documented bounded fail-safes. Design by risk tier rather than gating every request on manual approval.
 
-## 18. Cloud/SaaS, sharing và external recipients: nhãn sai đi xa hơn dữ liệu gốc
+## 18. Cloud/SaaS, Sharing, and External Recipients: Wrong Labels Travel Farther Than Sources
 
-### 18.1. Public sharing quyết định bởi effective access
+### 18.1. Effective Access Determines True Public Exposure
 
-Một Google Drive/SaaS folder, S3 object, Blob container hoặc CDN có thể có ACL, inheritance, signed link và anonymous access khác nhau. Đổi label `Internal` thành `Restricted` không tự revoke mọi public access.
+Google Drive/SaaS folders, S3 objects, Blob containers, and CDNs combine ACLs, inheritance, signed URLs, and anonymous access. Switching a label from `Internal` to `Restricted` does not auto-revoke open links.
 
-**Review impact** cần đánh giá:
-- Effective access của current object/version.
+**Review impact checks** must cover:
+- Effective permissions on current objects/versions.
 - Parent/group/inherited grants.
-- Named external users và guests.
-- Link-based anonymous access.
-- Export/download history nếu có.
-- External copies, vendors và subprocessors.
-- Caches, search indexes và previews.
-- Retention/hold khi muốn xử lý bản đã lộ.
+- Named external users and guests.
+- Link-based anonymous sharing.
+- Export/download logs where available.
+- External copies, vendors, and subprocessors.
+- Caches, search indexes, and preview thumbnails.
+- Retention/holds before cleaning leaked files.
 
-### 18.2. Hệ quả của delayed review
+### 18.2. Consequences of Delayed Reviews
 
 ~~~text
 T0: Folder contains approved public marketing images; classification PUBLIC.
@@ -846,112 +843,112 @@ T5: Public link remains active until separate access remediation.
 T6: Vendor copy/preview/download scope still needs reconciliation.
 ~~~
 
-Kết luận T4 "đã sửa nhãn" là đúng về metadata nhưng không đồng nghĩa xử lý hết rủi ro T1–T3.
+Saying at T4 “label fixed” describes metadata truthfully yet misses exposure across T1–T3.
 
-### 18.3. External vendors cần contract và purpose review
+### 18.3. External Vendors Require Contract and Purpose Reviews
 
-Một vendor được duyệt nhận shipment details không tự được nhận customer marketing profiles. Classification review khi data categories đổi phải trigger **recipient-purpose compatibility** và thỏa thuận xử lý dữ liệu; không chỉ cập nhật tên label.
+A vendor cleared for shipment tracking is not implicitly cleared for customer marketing profiles. Whenever data categories shift, classification reviews must trigger **recipient-purpose compatibility** and DPA checks—not mere label edits.
 
-### 18.4. DLP không phải oracle
+### 18.4. DLP Is Not an Oracle
 
-CASB/DLP scanner có thể phát hiện sensitivity và ngăn outbound, nhưng không đủ bằng chứng mọi dữ liệu đã được chặn hoặc mọi external copies đã xóa. Nếu DLP policy dựa label stale, chính sensor cũng có blind spot. Kết hợp data catalog, telemetry, approved sharing policy và independent tests.
+CASB/DLP scanners spot patterns and block transfers, yet neither prove zero leaked payloads nor verify external deletions. Stale catalog labels blind DLP policies too. Pair data catalogs, telemetry, sharing policies, and independent tests.
 
-### 18.5. Không auto-revoke bừa mọi links khi label đổi
+### 18.5. Never Blindly Auto-Revoke Every Link on Label Edits
 
-Một nhãn bị nâng nhầm do regex false positive có thể tác động service critical. High-risk policy nên ưu tiên safe restriction/containment trong authority; khi incident response cần có event triage, scope và rollback strategy. Automation phải tránh xóa dữ liệu ngoài approved scope.
+A regex false positive raising a tier could disrupt critical services. High-risk automation should enforce bounded containment within authority alongside triage, impact scoping, and rollback safety—never deleting out-of-scope data automatically.
 
-## 19. AI/LLM và RAG: classification drift đi vào prompt, index và output
+## 19. AI/LLM and RAG: Classification Drift Enters Prompts, Indexes, and Outputs
 
-### 19.1. Một tài liệu Internal có thể trở nên Restricted sau ingest
+### 19.1. An Internal Document Can Turn Restricted Post-Ingestion
 
-Một RAG index đã ingest document v3; document v4 được cập nhật với thông tin khách hàng nhưng nhãn không review. Nếu retrieval policy chỉ kiểm nhãn document cũ, assistant có thể trích dữ liệu cho users không đủ quyền.
+A RAG index ingests document v3; document v4 adds customer data without classification review. If retrieval checks stale document tags, assistants leak sensitive snippets to under-privileged users.
 
-### 19.2. Các đại diện cần kiểm
+### 19.2. Artifacts Requiring Classification Checks
 
 | Asset | Classification question |
 |---|---|
-| Source documents | Có PII/secrets hoặc changing policy? |
-| Extracted chunks | Chunks có raw nội dung hay metadata? |
-| Embeddings | Có khả năng liên kết hoặc membership risk? |
-| Vector metadata | Tenant, ACL, title, source refs có nhạy cảm? |
-| Prompt templates | Có placeholders đưa raw fields không? |
-| Tool calls | Có gọi API/export vượt authorized scope? |
-| Conversation history | Được lưu/đồng bộ/retained ở đâu? |
-| Model evaluation data | Real prompt/expected answer hay synthetic? |
-| Vendor training/log copies | Điều khoản và downstream processors? |
-| Cached responses | Output có phản ánh classification mới? |
+| Source documents | Contain PII/secrets or shifting policies? |
+| Extracted chunks | Preserve raw text or sensitive metadata? |
+| Embeddings | Carry linkability or membership risk? |
+| Vector metadata | Are tenant, ACL, titles, or source refs sensitive? |
+| Prompt templates | Do placeholders inject raw fields? |
+| Tool calls | Can APIs/exports exceed authorized scope? |
+| Conversation history | Where is it logged/synced/retained? |
+| Model evaluation sets | Real prompts/answers or synthetic? |
+| Vendor training/log copies | Contractual terms and subprocessors? |
+| Cached responses | Do cached outputs reflect revised classifications? |
 
-### 19.3. Nhãn đúng chưa đủ, retrieval phải kiểm quyền
+### 19.3. Correct Labels Alone Fail Unless Retrieval Checks Permissions
 
-Một vector index gắn label Confidential nhưng tìm kiếm vẫn trả snippets của tenant B cho user A là **authorization failure**, không đơn thuần classification. Review phải kiểm control propagation cùng row-level ACL và filtering có source lineage/trusted identity.
+A Confidential-labeled vector index returning tenant B snippets to user A is an **authorization failure**, not merely a labeling miss. Reviews must verify control propagation alongside row-level ACLs anchored in source lineage and trusted identities.
 
-### 19.4. Không coi “anonymized prompt” chỉ vì đã xóa tên
+### 19.4. Never Call a Prompt “Anonymized” Merely After Dropping Names
 
-Prompts có thể chứa stable account IDs, timestamps, location combinations hoặc free text gợi lại người thật. Cần review linkage và purpose/recipient; ưu tiên approved tool, scoped context, synthetic examples và data minimization trước egress.
+Prompts often retain stable account IDs, timestamps, location combos, or narrative details identifying real subjects. Assess linkability and purpose/recipient alignment; prefer approved tools, bounded context, synthetic illustrations, and pre-egress minimization.
 
-### 19.5. Khi phát hiện nhãn cũ trong RAG
+### 19.5. Responding to Stale RAG Labels
 
-1. Restrict retrieval paths theo authority nếu có exposure risk.
-2. Xác định source versions và derived chunk/index references.
-3. Re-evaluate classification trên source và derivatives.
-4. Cập nhật ACL/filtering, reindex/invalidate cached outputs theo requirement.
-5. Review vendor prompt/log retention và existing copies.
-6. Test unauthorized user/tenant queries bằng synthetic fixtures.
-7. Ghi outstanding unknowns, không tuyên bố model đã “quên” dữ liệu vì index được xóa.
+1. Restrict retrieval routes under proper authority when exposure risk exists.
+2. Identify source versions and derived chunk/index pointers.
+3. Re-evaluate classifications on both sources and derivatives.
+4. Update ACLs/filters and reindex or purge stale cached outputs.
+5. Inspect vendor prompt/log retention and existing copies.
+6. Verify cross-user/cross-tenant denials using synthetic fixtures.
+7. Document open unknowns rather than claiming models “forgot” deleted index rows.
 
-### 19.6. Model training data không phải một file có thể xóa là xong
+### 19.6. Model Training Data Cannot Simply Be “File-Deleted”
 
-Xóa training extract có thể giảm raw data copies nhưng không chứng minh dữ liệu không ảnh hưởng model weights. Cần separate model privacy assessment và legal/contract evaluation theo risk. Classification review nên đưa **model artifact, data provenance và output exposure** vào scope một cách có căn cứ.
+Purging a training extract cuts raw copy sprawl yet proves nothing about memorization inside weights. Run dedicated model privacy assessments and legal/contract checks proportional to risk, bringing **model artifacts, provenance, and output exposure** under documented review.
 
-## 20. Retention/deletion: nhãn sai có thể làm giữ quá lâu hoặc xóa sai
+## 20. Retention/Deletion: Wrong Labels Cause Over-Retention or Premature Deletion
 
-### 20.1. Hai kiểu sai đối nghịch
+### 20.1. Two Opposite Failure Modes
 
-**Overretention:** Nhãn/owner/purpose cũ khiến data vô tình được giữ lâu hơn approved retention và sao sang backups/analytics. **Premature deletion:** Một hồ sơ thuộc hold hoặc audit nghĩa vụ nhưng bị đổi nhãn/retention type sai, làm pipeline xóa sớm. Review classification phải liên kết retention policy owners và decision evidence, không tự xác định retention duration chỉ từ label.
+**Over-retention:** Stale labels/owners/purposes leave records retained past approved windows and synced to backups/analytics. **Premature deletion:** Records under legal hold or audit mandates get mistagged or assigned wrong retention rules, triggering early purges. Classification reviews must connect retention policy owners and legal evidence rather than deriving retention periods from sensitivity labels alone.
 
-### 20.2. Data purpose đổi nhưng review không chạy
+### 20.2. Purposes Change Without Triggering Review
 
-Một contact list ban đầu cần cho support bị chuyển dùng marketing; người dùng có thể nghĩ vì classification vẫn Internal nên mọi reuse hợp lệ. **Classification không cấp purpose authorization.** Review khi purpose thay đổi nên tạo riêng purpose/recipient/legal assessment và control changes.
+A contact list collected for support is repurposed for marketing; staff assume that because the label stayed Internal, reuse is fine. **Classification grants no purpose authorization.** Purpose changes require independent purpose/recipient/legal reviews and control updates.
 
-### 20.3. Bảng quyết định
+### 20.3. Decision Table
 
-| Review finding | Điều cần xử lý | Điều không tự suy |
+| Review finding | Action required | Must not infer |
 |---|---|---|
-| Nhãn tăng do PII | Access/masking/DLP kiểm lại | Mọi bản copy đã được bảo vệ |
-| Nhãn giảm sau true anonymization | Document transformation evidence | Mọi historical copy đều anonymous |
-| Purpose kết thúc | Retention/deletion eligibility review | Xóa ngay mọi backups |
-| Legal hold được áp | Restricted retention, access review | Ai cũng được đọc |
-| Subject deletion approved | Copies/recipient/restore ledger | Chỉ source row cần xóa |
-| Vendor contract hết hạn | Recipient/export/deletion workflow | Provider đã xóa backups |
-| Source migrate | Label/retention propagation tới target | Retention reset ngày migrate |
-| Snapshot restore | Current classification, ACL, deletion ledger | Old labels còn hiệu lực |
+| Tier raised due to PII | Re-verify access/masking/DLP | All copies already protected |
+| Tier lowered post true anonymization | Record transform evidence | Historical copies are anonymous too |
+| Purpose ended | Review retention/deletion eligibility | Immediate blanket backup wipe |
+| Legal hold applied | Restricted retention and access review | Open read access for everyone |
+| Subject deletion approved | Check copies/recipients/restore ledger | Source row alone needs deletion |
+| Vendor contract expired | Run recipient/export/deletion workflow | Provider purged all backups |
+| Source migrated | Propagate labels/retention to target | Retention clock resets at migration |
+| Snapshot restored | Apply current classification, ACLs, deletion ledger | Legacy labels remain valid |
 
-### 20.4. Tác động tới metrics
+### 20.4. Impact on Metrics
 
-Một báo cáo `expired_sensitive_copies=0` có thể là sai vì các source chưa được review và không được phân loại sensitive. Đo quality/coverage của classification inventory cùng retention eligibility. Không xem “zero unapproved copies” là chắc chắn khi label coverage thấp.
+Reporting `expired_sensitive_copies=0` may be false whenever unreviewed sources went untagged as sensitive. Pair inventory classification quality/coverage with retention eligibility; never boast zero unapproved copies when label coverage lags.
 
-### 20.5. Có legal hold không có nghĩa bỏ review
+### 20.5. Legal Holds Do Not Suspend Reviews
 
-Một source bị hold có thể vẫn được truy cập quá rộng; phải review classification, effective permissions, encryption, retention và evidence scope để giữ đúng. Không dùng hold như lý do giữ full raw data ở public bucket.
+Held sources can remain over-exposed; verify classification, effective permissions, encryption, retention, and evidence scope carefully. Never invoke legal holds to justify leaving full raw data in open buckets.
 
-## 21. Backups, migration và restore: review không được dừng ở live database
+## 21. Backups, Migrations, and Restores: Reviews Cannot Stop at Live Databases
 
-### 21.1. Tại sao backup làm khó classification review?
+### 21.1. Why Backups Complicate Classification Reviews
 
-Snapshots thường phản ánh state tại thời điểm tạo và mang labels/ACL versions cũ. Một dữ liệu nguồn đã được nâng nhãn hoặc subject đã bị xóa có thể vẫn tồn tại trong backup đến retention expiry. Review source hiện tại không tự cập nhật plaintext/object metadata bên trong historical snapshot.
+Snapshots capture point-in-time state carrying legacy labels and ACL versions. Upgraded sources or deleted subjects persist inside backups until retention expiry. Updating live source tags never updates historical snapshot metadata inside backups.
 
-### 21.2. Khi migration thay schema và purpose
+### 21.2. Migrations Altering Schemas and Purposes
 
-Legacy CRM có field chứa contact/identity, target CRM chỉ nhận một phần. Review cần xác định:
-- Source categories/labels nào được giữ, bỏ hoặc transform.
-- Target data classifications theo contract.
-- Retention clocks/holds có được propagate không.
-- Historical versions/copies có còn active?
-- QA/test clones từ legacy có được kiểm soát?
-- Old APIs, data exports, CDC streams có còn consumer?
-- Restore có thể reintroduce deleted records hoặc labels cũ không?
+A legacy CRM carries contact/identity fields while a target CRM takes only a subset. Reviews must confirm:
+- Which source categories/labels stay, drop, or transform.
+- Target data classifications under updated contracts.
+- Whether retention clocks/holds propagate properly.
+- Whether historical versions/copies stay live.
+- Whether legacy QA/test clones remain controlled.
+- Whether deprecated APIs, exports, or CDC streams keep serving consumers.
+- Whether restores risk reintroducing deleted subjects or old tags.
 
-### 21.3. Restore gate minh họa
+### 21.3. Illustrative Restore Gate
 
 ~~~text
 Backup restored to isolated quarantine
@@ -964,50 +961,50 @@ Backup restored to isolated quarantine
   -> register new restored copy and approved retention/TTL
 ~~~
 
-Không tự coi old snapshot `Public` là quyền phục vụ public khi hiện tại nó chứa sensitive data hoặc policy đã đổi.
+Never treat an old `Public` tag inside a snapshot as authorization to serve publicly when contents or policies changed.
 
-### 21.4. Không giữ QA clone vì “chỉ là bản test”
+### 21.4. Never Keep QA Clones “Because They Are Only Test Copies”
 
-Một production-derived QA dataset có thể thiếu nhãn và bị xem synthetic. Classification review phải xem data provenance, linkability, storage, access, retention. Dùng synthetic-first; nếu production-derived exception cần phê duyệt và cleanup evidence.
+Production-derived QA dumps often strip labels and masquerade as synthetic data. Reviews must check provenance, linkability, storage, access, and retention. Default to synthetic-first; exceptions for production-derived fixtures need sign-off and verified cleanup.
 
-### 21.5. Không xóa backup chỉ vì nhãn tăng
+### 21.5. Never Wipe Backups Simply Because a Tier Increased
 
-Nhãn Restricted có thể yêu cầu controls nghiêm hơn, không đồng nghĩa mọi backup phải xóa trái DR/records obligations. Review classification có thể kích hoạt restricted restore rights, retention policy review và eventual disposition, không thay legal/DR approvals.
+Raising data to Restricted tightens controls without authorizing illegal backup destruction against DR/records rules. Reviews guide restricted restore permissions, retention alignment, and eventual disposition alongside legal/DR owners.
 
-## 22. Cơ chế xử lý nhãn UNKNOWN/STALE trong hệ thống
+## 22. Mechanisms for Handling UNKNOWN/STALE Labels
 
-### 22.1. State machine phải phân biệt kết quả kỹ thuật
+### 22.1. State Machine Separating Technical Outcomes
 
-| State | Ý nghĩa | Quy tắc minh họa |
+| State | Meaning | Illustrative rule |
 |---|---|---|
-| `UNCLASSIFIED` | Asset mới chưa có nhãn | Register owner và restrict high-risk egress |
-| `PROVISIONAL` | Nhãn tạm từ heuristics | Dùng conservative handling, request review |
-| `REVIEW_REQUIRED` | Material trigger đã xảy ra | Chặn risky changes theo risk policy |
-| `IN_REVIEW` | Đang thu evidence | Không cho downgrade tự động |
-| `APPROVED` | Decision có thẩm quyền cho asset version | Áp controls và theo dõi triggers |
-| `STALE` | Review không còn phù hợp version/current risk | Re-evaluate |
-| `CONFLICTED` | Hai systems gắn nhãn khác | Resolve authority, restrictive interim profile |
-| `PROPAGATION_PENDING` | Catalog đã cập nhật, consumers chưa | Đặt incomplete assurance |
-| `REMEDIATION_PENDING` | Label đúng, exposure/copies còn sai | Incident/data-copy action |
-| `RETIRED` | Asset đã hết use, disposition workflow | Không tự là physical erased |
+| `UNCLASSIFIED` | New asset lacking label | Assign owner and restrict high-risk egress |
+| `PROVISIONAL` | Heuristic preliminary label | Enforce conservative handling; queue review |
+| `REVIEW_REQUIRED` | Material trigger fired | Block risky changes per risk policy |
+| `IN_REVIEW` | Evidence gathering active | Block auto-downgrades |
+| `APPROVED` | Authorized decision for asset version | Apply controls; monitor triggers |
+| `STALE` | Review outpaced by version/current risk | Re-evaluate |
+| `CONFLICTED` | Two systems disagree on tier | Authoritative resolution; strict interim tier |
+| `PROPAGATION_PENDING` | Catalog updated; consumers lagging | Mark assurance incomplete |
+| `REMEDIATION_PENDING` | Label accurate; exposure/copies misaligned | Execute incident/copy remediation |
+| `RETIRED` | Asset retired into disposition workflow | Never assume physically erased |
 
-### 22.2. Unknown không có nghĩa auto-Restricted mọi nơi một cách vô thời hạn
+### 22.2. Unknown Does Not Mean Forever Frozen Across All Uses
 
-Đặt policy interim handling theo contextual risk và business criticality. Hệ thống có thể hạn chế public/export và cho đọc nội bộ có audit, trong khi owner review khẩn. Nếu mọi resource unknown bị khóa không có đường resolve, team có thể tạo shadow exports. **Bảo thủ nhưng khả dụng, có trách nhiệm và review deadline** là mục tiêu.
+Set interim handling around contextual risk and criticality: block public/external exports while allowing audited internal reads during urgent owner review. Freezing every unknown asset indefinitely without clear resolution drives teams to shadow exports. Aim for **conservative yet workable, accountable, deadline-bound** controls.
 
-### 22.3. Trust boundaries quan trọng hơn tin user-set label
+### 22.3. Trust Boundaries Override Client-Supplied Labels
 
-Một upload API có field `classification:"public"` do client gửi không được xem là authoritative. Cần validate against source data, actor authorization, recipient policy và server-side classification decision. User có thể đề xuất nhãn, không tự cấp quyền downgrade ngoài authorization.
+An upload API payload asserting `classification:"public"` from a client is never authoritative. Validate against source content, caller permissions, recipient policy, and server-side review authorities. Users may suggest labels; they cannot authorize downgrades outside authority.
 
-### 22.4. Conflict resolution
+### 22.4. Conflict Resolution
 
-Nếu catalog nói Internal, DLP nói Confidential và vendor says Restricted, không chỉ lấy nhãn vừa đến sau cùng. So sánh evidence, taxonomy versions, data categories, source scope, whether DLP false positive và policy authority. Trong lúc chưa giải quyết, áp handling đủ bảo vệ theo risk và escalate; tránh override câm lặng.
+If the catalog reports Internal, DLP flags Confidential, and a vendor contract states Restricted, never rely on last-write-wins. Inspect evidence, taxonomy versions, data categories, source scope, potential DLP false positives, and governing authorities. Enforce the safer risk-aligned tier and escalate until resolved—no silent overrides.
 
-### 22.5. Không được xóa historical decision khi quyết định mới có hiệu lực
+### 22.5. Preserve Historical Decisions When New Ones Take Effect
 
-Review evidence cần audit trail và policy version để giải thích “tại sao hôm trước file Public, hôm nay Confidential”. Khi một public link đã tồn tại trong khoảng cũ, historical state quan trọng cho incident impact assessment.
+Evidence needs immutable audit trails and policy versions to explain why a file moved from Public yesterday to Confidential today. Whenever public links operated previously, historical state is vital for incident impact scoping.
 
-## 23. Policy as code: ngăn anti-pattern ở điểm ra quyết định
+## 23. Policy as Code: Blocking the Anti-Pattern at Decision Time
 
 ~~~yaml
 classification_review_policy:
@@ -1083,26 +1080,26 @@ classification_review_policy:
     publication_reports_include_coverage_and_staleness: true
 ~~~
 
-Đây là **cấu trúc policy minh họa**, không phải bộ quy tắc có thể chạy sẵn trong một DLP/data catalog vendor. Triển khai cần authoritative asset registry, policy engine, connectors, IAM enforcement, review workflow và tests; không chỉ thêm YAML rồi xem mọi dữ liệu đã được kiểm soát.
+This is an **illustrative policy schema**, not a turnkey rule pack for a DLP/catalog vendor. Real enforcement requires authoritative asset registries, policy engines, connectors, IAM guards, review workflows, and automated tests rather than YAML alone.
 
-### 23.1. Không dùng label làm thẻ toàn năng
+### 23.1. Never Treat Labels as Master Keys
 
-`classification=Restricted` không tự xác định lawful purpose, legal hold, allowed recipients hay data subject deletion result. Policy phải truy vấn các decision sources liên quan, không suy tất cả từ một enum.
+`classification=Restricted` neither defines lawful purposes nor reveals legal holds, approved recipients, or data-subject deletion outcomes. Query dedicated authorities rather than overloading one enum.
 
-### 23.2. Định nghĩa downgrade nghiêm ngặt
+### 23.2. Strict Rules Around Downgrades
 
-Auto-upgrade theo high-confidence sensitive discovery có thể hợp lý như **temporary handling** theo risk policy. Nhưng downgrade từ Restricted xuống Public cần proof of transformation, reidentification assessment, output exact version, approved audience và independent review thích hợp. Không dùng một nút `make_public=true` tự do.
+High-confidence sensitive discoveries can justify automatic temporary protective upgrades under risk policy. Dropping Restricted to Public, however, demands verified transformation proofs, re-identification checks, exact output version pins, approved audiences, and independent sign-off—never an unchecked `make_public=true` toggle.
 
-### 23.3. Exception có hạn
+### 23.3. Time-Bound Exceptions
 
-Một nghiệp vụ critical cần export trong lúc catalog outage có thể dùng time-bound, scoped, audited exception với authority. Exception không được trở thành permanent `ignore_classification_review=true`. Dashboard cần theo dõi số exceptions còn active và đã hết hạn.
+Urgent exports during catalog outages may use temporary, scoped, audited exceptions under authority. Never let exceptions harden into permanent `ignore_classification_review=true` flags; monitor active and expired counts on dashboards.
 
-## 24. Data review register và SQL để phát hiện backlog
+## 24. Review Registers and SQL Queries for Surfacing Backlogs
 
-### 24.1. Lược đồ metadata PostgreSQL minh họa
+### 24.1. Illustrative PostgreSQL Metadata Schema
 
 ~~~sql
--- Mẫu dùng opaque IDs; không phải migration schema production.
+-- Example using opaque IDs; not a production schema migration.
 CREATE TABLE classification_assets (
   asset_ref text PRIMARY KEY,
   asset_version_ref text NOT NULL,
@@ -1145,9 +1142,9 @@ CREATE TABLE classification_propagation_targets (
 );
 ~~~
 
-Schema này phục vụ bài học. Cần thêm ownership, RLS/tenant filtering, identity mapping, immutable decision history và retention/audit, tùy architecture. `reviewed_asset_version_ref` phải được cập nhật theo approved decision, không đặt bằng current version trước khi review.
+This schema serves educational clarity. Production systems need ownership bindings, RLS/tenant scoping, identity mapping, immutable decision histories, and retention/audit policies. Update `reviewed_asset_version_ref` only alongside approved decisions rather than syncing it eagerly before review.
 
-### 24.2. Tìm asset review đã stale
+### 24.2. Detecting Stale Asset Reviews
 
 ~~~sql
 SELECT
@@ -1166,9 +1163,9 @@ WHERE review_state <> 'approved'
    );
 ~~~
 
-Đây là **review candidate query**, không phải xác nhận asset sai nhãn: version mismatch có thể nonmaterial, owner có thể được ánh xạ ở registry khác. Với production, dùng trusted data cutoffs, policy trigger metadata và type-specific criteria.
+This returns **review candidates**, not definitive proof of mislabeling: version mismatches might be non-material, and owners might live in an external directory. Production queries should use trusted cutoffs, trigger metadata, and asset-type criteria.
 
-### 24.3. Tìm propagation chưa hoàn tất
+### 24.3. Finding Incomplete Propagations
 
 ~~~sql
 SELECT
@@ -1184,45 +1181,44 @@ WHERE r.review_state = 'approved'
 GROUP BY r.review_ref, r.asset_ref;
 ~~~
 
-Nếu không có hàng nào trong `classification_propagation_targets`, `COUNT(*) FILTER` có thể = 0 dù chưa lập inventory consumers. **Không xem 0 pending là success nếu expected targets chưa được khai báo**. Cần so against required consumers trong data catalog/policy, kiểm missing-target coverage.
+If `classification_propagation_targets` has zero rows for a review, `COUNT(*) FILTER` returns 0 despite missing consumer tracking. **Never mistake 0 pending for success when required targets were never registered**. Validate against mandatory consumer expectations in catalogs/policies.
 
-### 24.4. Đừng query raw records để đo review
+### 24.4. Never Query Raw Records to Measure Review Progress
 
-`review_count` và `stale_label_count` lấy từ metadata. Nếu cần content detection quality, dùng approved protected scanners và summary signals; không đưa PII samples vào SQL analytics exports hoặc metrics labels.
+Compute `review_count` and `stale_label_count` from metadata. To measure detection quality, use authorized protected scanners and summary signals without exporting PII samples into analytics queries or telemetry labels.
 
-### 24.5. Audit quyết định
+### 24.5. Decision Auditability
 
-Một state update `approved` không đủ nếu không có reviewer, policy version, asset version, timestamp, reasoning và evidence. Dùng append-only history hoặc snapshot strategy để tái tạo decisions; current-row tables không tự mô tả historical exposure.
+Updating state to `approved` proves little without reviewer, policy version, asset version, timestamp, rationale, and evidence. Maintain append-only histories or immutable snapshots to reconstruct past exposure; current-state rows alone erase historical context.
 
+## 25. Metrics: Tracking Review Coverage, Stale Labels, and Conclusion Quality
 
-## 25. Metrics: review coverage, stale labels và chất lượng kết luận
+### 25.1. Do Not Count Tag Presence Alone
 
-### 25.1. Không đo mỗi số lượng labels
+Reporting 100% tagged assets while 30% predated schema/lineage/recipient changes, 20% lack owners, and 10% keep unreviewed public links makes `label_coverage=100%` meaningless regarding trustworthiness.
 
-Một tổ chức có 100% assets gắn nhãn nhưng 30% nhãn được quyết định trước khi schema/lineage/recipient thay đổi, 20% không có owner và 10% public links chưa kiểm. Chỉ số `label_coverage=100%` không nói gì về mức tin cậy của các nhãn đó.
+### 25.2. Essential Metrics
 
-### 25.2. Các chỉ số quan trọng
-
-| Metric | Đơn vị | Ý nghĩa | Cạm bẫy |
+| Metric | Unit | Meaning | Pitfall |
 |---|---|---|---|
-| `classified_asset_coverage` | % known assets có nhãn | Kiểm sự hiện diện metadata | Không đo độ đúng |
-| `reviewed_current_asset_coverage` | % eligible assets có approved review đúng current version | Độ mới quyết định | Denominator inventory phải đầy đủ |
-| `unreviewed_sensitive_assets` | Count | Assets nhạy cảm chưa có review hợp lệ | Scanner missing categories |
-| `stale_classification_count` | Count | Nhãn bị trigger/material version mismatch | Trigger false positives |
-| `classification_owner_missing` | Count | Assets thiếu người chịu trách nhiệm | Owner mapping stale |
-| `review_backlog` | Count | Cases pending | Hệ classification có thể ít phát hiện |
-| `review_lag` | Time | Từ trigger tới decision | Cần severity/risk context |
-| `classification_change_count` | Count | Label changes | Tăng có thể là kiểm soát tốt hơn |
-| `critical_downgrade_requests` | Count | Các yêu cầu downgrade rủi ro cao | Không tự là malicious |
-| `propagation_pending_count` | Count | Consumers chưa nhận/xác minh label mới | Required-target inventory gaps |
-| `unexpected_public_sensitive_assets` | Count | Mismatch nhãn/permission nghiêm trọng | Coverage của public-share scanner |
-| `data_copy_review_gap_count` | Count | Known copies thiếu current handling metadata | External replicas unknown |
-| `review_exception_age` | Time | Exception tạm còn lâu | Policy-driven SLA |
-| `classification_disagreement_count` | Count | Scanner/catalog/vendor có mâu thuẫn | Không biết bên nào đúng |
-| `post_review_incident_rate` | Scope-aligned rate | Vẫn xảy ra lỗi sau review? | Không đo causality đơn giản |
-| `sensor_inventory_coverage` | % known targets | Có bao phủ nơi dữ liệu nằm? | Unknown shadow copies |
+| `classified_asset_coverage` | % known assets tagged | Measures metadata presence | Does not measure correctness |
+| `reviewed_current_asset_coverage` | % eligible assets approved at current version | Decision freshness | Requires complete denominator inventory |
+| `unreviewed_sensitive_assets` | Count | Sensitive assets awaiting valid review | Scanner category blind spots |
+| `stale_classification_count` | Count | Labels triggered or mismatched in version | Trigger false positives |
+| `classification_owner_missing` | Count | Assets lacking accountable owners | Stale owner mappings |
+| `review_backlog` | Count | Open pending cases | Classifier may under-detect |
+| `review_lag` | Time | Elapsed from trigger to decision | Needs severity/risk weighting |
+| `classification_change_count` | Count | Label changes | Spikes can reflect improved oversight |
+| `critical_downgrade_requests` | Count | High-risk downgrade requests | Not inherently malicious |
+| `propagation_pending_count` | Count | Consumers awaiting new label verification | Missing required targets |
+| `unexpected_public_sensitive_assets` | Count | Severe label/ACL mismatch | Public-share scanner coverage limits |
+| `data_copy_review_gap_count` | Count | Known copies lacking current handling tags | External replicas unobserved |
+| `review_exception_age` | Time | Age of temporary exemptions | Needs policy SLA bounds |
+| `classification_disagreement_count` | Count | Scanner/catalog/vendor conflicts | Unclear authoritative source |
+| `post_review_incident_rate` | Scope-aligned rate | Do leaks persist post-review? | Avoid naive causality |
+| `sensor_inventory_coverage` | % known targets | Are storage/data locations scanned? | Shadow copies omitted |
 
-### 25.3. Công thức review coverage
+### 25.3. Review Coverage Formula
 
 \[
 \text{CurrentReviewCoverage}
@@ -1232,25 +1228,25 @@ Một tổ chức có 100% assets gắn nhãn nhưng 30% nhãn được quyết 
 \times 100\%
 \]
 
-Cần định nghĩa:
-- Eligible assets là gì; data assets cũ đã disposed có thuộc denominator không?
-- Review current material state là thế nào khi schema version đổi nhưng không ảnh hưởng sensitivity?
-- Scope bao gồm cloud accounts, SaaS workspaces, logs, databases, on-prem assets nào?
-- Unknown inventory có được báo riêng không?
-- Khi denominator = 0, trả N/A thay vì tự 100%.
+Clearly define:
+- What qualifies as an eligible asset; do disposed legacy assets sit in the denominator?
+- What constitutes current material state when a schema version changes without sensitivity impact?
+- Which cloud accounts, SaaS tools, logs, databases, and on-prem stores enter scope?
+- Are unknown/unmonitored stores reported separately?
+- Return N/A when the denominator equals 0 rather than 100%.
 
-### 25.4. Một nhãn không bị đổi không phải bằng chứng review thất bại
+### 25.4. Unchanged Labels Do Not Imply Failed Reviews
 
-Một asset Confidential có thể được review năm nay và **giữ nguyên nhãn**, đó là outcome hợp lệ. Không đặt KPI “mỗi năm phải đổi 20% nhãn” hoặc “review success = số nhãn nâng cấp”.
+Confirming a Confidential asset remains Confidential after annual review is a valid outcome. Never incentivize quotas like “reclassify 20% annually” or measure review value strictly by upgrade counts.
 
-### 25.5. Review count tăng có thể là tin tốt
+### 25.5. Rising Review Counts Can Reflect Better Visibility
 
-Nếu team phát hiện nhiều assets chưa phân loại, số stale reviews và incidents có thể tăng sau khi cải thiện coverage. Cần xem **detection coverage, confidence, risks resolved, access outcomes**, không đánh giá người review kém chỉ vì số ticket tăng.
+Better discovery surfaces unreviewed assets, temporarily increasing stale counts and findings. Assess **detection coverage, confidence, mitigated risks, and actual access outcomes** rather than penalizing reviewers when backlogs initially grow.
 
-### 25.6. Prometheus/OpenTelemetry minh họa
+### 25.6. Illustrative Prometheus/OpenTelemetry Metrics
 
 ~~~text
-# Số liệu và labels đều là ví dụ, không phải dữ liệu thực.
+# Counts and labels are illustrative examples, not real telemetry.
 classification_assets_known{environment="prod",asset_class="dataset"} 1200
 classification_assets_reviewed_current{environment="prod",asset_class="dataset"} 950
 classification_assets_review_required{classification_band="confidential"} 120
@@ -1265,83 +1261,83 @@ classification_inventory_last_success_timestamp_seconds{provider_class="cloud"} 
 classification_inventory_scan_errors_total{provider_class="saas",reason="permission_denied"} 2
 ~~~
 
-Tránh raw asset IDs, object key có PII, customer emails, full URLs, review case refs và recipient identifiers trong metric labels. Dùng bounded dimensions; protected drilldown trong registry có RBAC.
+Keep raw asset IDs, PII-bearing object keys, emails, full URLs, case refs, and recipient names out of metric labels. Use bounded dimensions and enforce RBAC for detailed registry drilldowns.
 
-### 25.7. Dashboard có thể trình bày
+### 25.7. Dashboard Views Worth Building
 
-- Review coverage và known inventory gaps.
-- Stale/unreviewed assets theo classification, source, owner và purpose.
-- New schema/purpose/recipient triggers chưa xử lý.
+- Review coverage alongside known inventory gaps.
+- Stale/unreviewed assets by classification, source, owner, and purpose.
+- Unresolved schema/purpose/recipient triggers.
 - High-risk Public/Confidential mismatches.
-- Median/percentile time-to-review theo severity, không che tail rủi ro cao.
-- Propagation success per consumer và verification pending.
-- External recipient/vendor copies còn unknown.
-- Downgrade approval history và expired exceptions.
-- DLP/incident findings linked to classification errors.
-- Retention/deletion decisions blocked vì unknown classification.
-- Last successful scans/data cutoff/policy version.
+- Median/tail review latency by severity, never hiding high-risk tails.
+- Propagation progress per consumer and pending verifications.
+- External recipient/vendor copies still unknown.
+- Downgrade history and expired exceptions.
+- DLP/incident findings rooted in classification misses.
+- Retention/deletion workflows blocked by unknown classification.
+- Last successful scan timestamps, data cutoffs, and policy versions.
 
-Dashboard không được mặc nhiên cho mọi người xem raw assets của tenants khác hoặc tên nhân viên đã mắc lỗi.
+Never allow dashboards to leak raw cross-tenant assets or publicly name individual staff involved in mistakes.
 
-## 26. Từ anti-pattern tới remediation roadmap theo giai đoạn
+## 26. Phased Remediation Roadmap Away from the Anti-Pattern
 
-### 26.1. Không thể sửa bằng một batch “set tất cả Restricted”
+### 26.1. You Cannot Fix This via a Batch “Mark Everything Restricted” Script
 
-Một batch thay labels mà không có review có thể làm dịch vụ ngừng hoạt động, shadow export tăng và không sửa nguyên nhân. Dù interim restrictive handling có ích với risk cao, cần **owner decisions, trusted lineage và tests** để tránh classification quá rộng hoặc sai.
+Bulk-relabeling assets without review breaks production workflows, encourages shadow exports, and leaves root causes untouched. While interim restrictions protect high-risk gaps, **owner decisions, trusted lineage, and tests** prevent both under- and over-classification.
 
-### 26.2. Bốn giai đoạn
+### 26.2. Four Phases
 
-| Giai đoạn | Mục đích | Deliverable |
+| Phase | Goal | Deliverable |
 |---|---|---|
-| Discover | Tìm unlabeled/stale/unknown assets và current recipients | Inventory có coverage/unknowns |
-| Prioritize | Đánh giá risk, exposed paths và material changes | Risk-ranked review backlog |
-| Decide | Review evidence, classification/purpose/handling | Versioned approved decision |
-| Enforce/verify | Propagate controls, cleanup copies và test | Per-target evidence + follow-ups |
+| Discover | Locate unlabeled/stale/unknown assets and active recipients | Inventory stating coverage and unknowns |
+| Prioritize | Assess exposure risk, open paths, and material changes | Risk-ranked review backlog |
+| Decide | Review evidence, classification/purpose/handling | Versioned approved decisions |
+| Enforce/verify | Propagate controls, reconcile copies, and run tests | Per-target evidence + follow-ups |
 
-### 26.3. Phase A — Baseline và containment
+### 26.3. Phase A — Baseline and Containment
 
-1. Tìm assets với label unknown/stale, thiếu owner hoặc public permissions.
-2. Xác định sensitive contents/tenants/recipients qua metadata/safe discovery.
-3. Triage ngay các đường public/active egress có rủi ro cao.
-4. Áp interim restrictive controls theo quyền và incident process.
-5. Ghi unknowns, coverage và người chịu trách nhiệm.
-6. Không tự xóa raw data hoặc tắt service critical khi chưa kiểm obligations/dependencies.
+1. Locate assets with unknown/stale labels, missing owners, or open public ACLs.
+2. Identify sensitive contents, tenants, and recipients via safe metadata/discovery.
+3. Immediately triage high-risk public or active egress flows.
+4. Apply interim restrictive controls under incident/change authority.
+5. Record unknowns, scanner coverage, and assigned owners.
+6. Never blindly purge raw records or shut down critical services without checking holds/dependencies.
 
-### 26.4. Phase B — Thiết kế review contract
+### 26.4. Phase B — Design Review Contracts
 
-- Taxonomy version và handling matrix.
-- Material triggers theo source/schema/purpose/recipient.
-- Owner/steward workflow và independent approval khi downgrade.
-- Evidence schema và protected review history.
-- Policy change/exception governance.
-- Integration mapping tới IAM, API/masking, DLP, retention và copy registry.
+- Define taxonomy versions and handling matrices.
+- Establish material triggers across sources, schemas, purposes, and recipients.
+- Implement owner/steward workflows and independent downgrade approvals.
+- Specify evidence schemas and immutable review histories.
+- Govern policy updates and timed exceptions.
+- Map integrations to IAM, APIs/masking, DLP, retention, and copy registries.
 
-### 26.5. Phase C — Automated discovery và workflow
+### 26.5. Phase C — Automate Discovery and Routing
 
-Dùng catalog events, schema registry, DLP signals, CI checks, vendor integration changes để mở review cases; classifier đề xuất chứ không tự quyết mọi vấn đề. Giữ queue dedup, idempotency, review deadlines và backlog metrics. Không tạo full copies để scan nếu metadata/sampling theo policy đủ.
+Wire catalog events, schema registries, DLP alerts, CI checks, and vendor onboarding into review cases; classifiers recommend rather than decide unilaterally. Build queue deduplication, idempotency, review SLAs, and backlog alerts—preferring metadata/policy-bounded sampling over full payload copies.
 
-### 26.6. Phase D — Enforce và verify
+### 26.6. Phase D — Enforce and Verify
 
-Sau decision:
-- Update authoritative catalog và effective handling.
-- Revalidate API/CSV/BI outputs; field/row allowlists.
-- Propagate controls tới object version, search, AI/RAG và data products.
-- Restrict public/external grants không còn approved.
-- Review retention, legal hold, subject deletion implications.
-- Track existing downstream copies, recipient confirmations và restore gates.
-- Test with synthetic fixtures và capture per-target evidence.
+Post-decision:
+- Update authoritative catalogs and active handling profiles.
+- Revalidate API/CSV/BI outputs alongside field/row allowlists.
+- Propagate controls to object versions, search indexes, AI/RAG, and data products.
+- Revoke unapproved public/external shares.
+- Re-check retention, legal holds, and subject deletion queues.
+- Reconcile downstream copies, recipient confirmations, and restore gates.
+- Validate via synthetic tests and record per-target evidence.
 
-### 26.7. Khắc phục hàng loạt phải có giới hạn
+### 26.7. Put Clear Bounds on Bulk Remediation
 
-Có thể xử lý theo assets/cohorts/owners ưu tiên, nhưng mỗi batch cần exact scope, monitoring và stop conditions. Không auto-relabel mọi `.csv` là Public hoặc mọi `.pdf` là Restricted. Tối ưu để **giảm stale labels có risk thực**, không chạy chiến dịch đổi nhãn chỉ để đạt KPI.
+Prioritize batches by owner, risk tier, or cohort with explicit scopes, monitoring, and stop criteria. Never auto-mark every `.csv` Public or every `.pdf` Restricted. Optimize for **shrinking genuine stale-label risk** rather than cosmetic KPI wins.
 
-## 27. Runbook khi phát hiện nhãn sai gây exposure
+## 27. Runbook: Misclassification Causing Sensitive Exposure
 
-### 27.1. Kịch bản khởi phát
+### 27.1. Trigger Scenario
 
-DLP phát hiện file được label Public có full customer contacts và public share link. Không biết file đã bị tải về chưa; object có nhiều versions, BI dashboard đang embed preview, vendor connector nhận link.
+DLP detects customer contacts inside a Public-tagged file carrying an active public share link. Download volume is unknown; multiple object versions exist, a BI dashboard embeds previews, and a vendor connector reads the link.
 
-### 27.2. Quy trình phản ứng
+### 27.2. Incident Response Flow
 
 ~~~text
 Unexpected sensitive content under low classification
@@ -1358,44 +1354,44 @@ Unexpected sensitive content under low classification
   -> update trigger detection and regression tests
 ~~~
 
-### 27.3. Điều phải xác minh ngay
+### 27.3. Immediate Questions to Answer
 
-| Câu hỏi | Vì sao quan trọng |
+| Question | Why it matters |
 |---|---|
-| Nhãn cũ bắt nguồn từ ai/system nào? | Root cause |
-| Content/version nào chứa PII? | Impact window |
-| Link có public thực không? | Effective access |
-| Có delivery/download logs không? | Evidence quality |
-| Data categories, affected tenants là gì? | Severity, obligations |
-| Có derived copies/BI/search không? | Scope vượt source |
-| Có vendor/subprocessor không? | External follow-up |
-| Có retention/hold không? | Safe disposition |
-| DLP đã block hay chỉ alert? | Không tự suy no leak |
-| Nhãn mới đã propagate tới đâu? | Enforcement completion |
+| Which actor/system set the old tag? | Root cause |
+| Which versions/content carry PII? | Exposure window |
+| Was the link genuinely publicly reachable? | Effective access |
+| Do access/download logs exist? | Evidence strength |
+| Which categories and tenants are affected? | Severity and obligations |
+| Do derived BI/search copies exist? | Scope beyond source |
+| Are vendors/subprocessors involved? | External follow-up |
+| Do retention rules/legal holds apply? | Safe disposition |
+| Did DLP block or merely alert? | Never assume no leak |
+| How far did the new label propagate? | Enforcement completion |
 
-### 27.4. Không tự động nói “đã có breach” từ một regex match
+### 27.4. Never Automatically Declare a “Confirmed Breach” from One Regex Hit
 
-Regex PII detector có false positives; cần xác minh content/provenance và recipients. Nhưng cũng không trì hoãn containment khi file thực sự restricted đang public. Incident classification và legal notification decisions độc lập với việc đổi catalog label.
+Regex PII detectors have false positives; verify content, provenance, and recipients carefully. Yet never delay containment while genuine restricted files remain public. Incident severity and legal notice decisions stand apart from catalog label updates.
 
-### 27.5. Không lạm dụng quyền xóa
+### 27.5. Do Not Abuse Deletion Authority
 
-Khi public object chứa confidential data, revoke access có thể giảm exposure, nhưng xóa object đang hold/DR hoặc thuộc tenant B ngoài scope có thể gây mất dữ liệu. Xử lý access và retention/deletion thành workflows riêng, có approval.
+Revoking public access curbs ongoing leakage immediately, whereas deleting objects under hold/DR rules or belonging to unaffected tenant B destroys required data. Separate access containment from retention/deletion workflows with explicit sign-off.
 
-### 27.6. Khi review phát hiện nguồn không sai nhưng derivative sai
+### 27.6. When Source Tags Are Correct Yet Derivatives Leak
 
-Ví dụ raw CRM được label Confidential đúng; report công khai vốn chỉ aggregate đã thêm raw drill-through. Phải sửa classification **của derived output và execution path**, không tự nâng nhãn toàn source rồi xem đã chữa xong lỗi. Root cause có thể là export contract hoặc BI privilege.
+For example, the CRM source is correctly Confidential, yet an aggregated public report added raw drill-through rows. Fix **derived output classification and execution controls** rather than merely bumping the source label and declaring victory. Root cause typically sits in export contracts or BI grants.
 
-### 27.7. Kết thúc trung thực
+### 27.7. Honest Closeout Summary
 
-Có thể kết luận: “Nhãn file v8 đã được nâng và public link đã thu hồi, API/BI policies đã kiểm; còn external downloaded copies chưa đủ evidence nên case copy reconciliation vẫn mở.” Không viết “100% mọi dữ liệu đã an toàn” nếu còn unknowns.
+A grounded summary reads: “File v8 was upgraded, public links were revoked, and API/BI controls were verified; external downloads lack full telemetry so copy reconciliation remains open.” Never announce “100% of all data is safe” while unknowns endure.
 
-## 28. Synthetic lab: tự quan sát classification drift mà không dùng dữ liệu thật
+## 28. Synthetic Lab: Observing Classification Drift Without Real Customer Data
 
-### 28.1. Mục tiêu lab
+### 28.1. Lab Objectives
 
-Người học cần nhận biết khi schema/content đổi thì classification review phải chạy, nêu đúng owner và scope, không tự downgrade khi đã mask, và kiểm sau khi review labels được áp ở các output paths. Mọi dữ liệu đều synthetic và môi trường được cô lập.
+Learners observe how schema/content changes demand classification reviews, identify owners and scopes, avoid auto-downgrading masked payloads, and verify propagated output enforcement across isolated synthetic environments.
 
-### 28.2. Dataset v1 — public approved aggregates
+### 28.2. Dataset v1 — Public Approved Aggregates
 
 ~~~yaml
 dataset:
@@ -1412,7 +1408,7 @@ dataset:
   no_raw_subjects: true
 ~~~
 
-### 28.3. Dataset v2 — thêm thông tin liên kết
+### 28.3. Dataset v2 — Adding Linkable Fields
 
 ~~~yaml
 dataset:
@@ -1438,29 +1434,29 @@ dataset:
     evaluate_classification_and_output_contract: true
 ~~~
 
-Nội dung là synthetic nhưng mô phỏng **hình dạng và lineage của dữ liệu có thể nhận diện**. Trong hệ thật, classification phụ thuộc provenance/actual data, không coi mọi test email là personal data thật.
+Values are synthetic yet mirror **identifiable schema shape and lineage**. In real systems, classification tracks actual provenance/contents without misclassifying every test fixture email as real personal data.
 
-### 28.4. Bài tập từng bước
+### 28.4. Step-by-Step Exercises
 
-1. Đọc v1 và v2, chỉ ra material changes.
-2. Giải thích vì sao v1 approval không đủ cho v2.
-3. Dựng review case và xác định owner.
-4. Đề xuất handling trong khi review pending.
-5. Chọn cách tạo public-safe aggregate không chứa stable IDs/contacts.
-6. Đánh giá reidentification/small cohorts trước downgrade.
-7. Cập nhật policy versions và evidence refs.
-8. Verify output JSON/CSV/dashboard không có synthetic private marker.
-9. Test access tenant A/B nếu data nhiều tenant.
-10. Giả lập object versions: v1 public, v2 restricted; kiểm current và historical exposure.
-11. Giả lập provider `202 Accepted` khi xóa test object: state phải pending.
-12. Giả lập scanner không thấy file do thiếu IAM: unknown, không safe.
-13. Đánh giá QA clone và logs chứa v2 marker.
-14. Viết report nêu đúng những gì verified và pending.
+1. Compare v1 and v2 and highlight material shifts.
+2. Explain why v1's approval fails to cover v2.
+3. Open a review case and assign ownership.
+4. Define interim safe handling while review stays pending.
+5. Design a public-safe aggregate excluding stable IDs/contacts.
+6. Assess re-identification/small-cohort risk prior to any downgrade.
+7. Update policy versions and evidence references.
+8. Verify JSON/CSV/dashboard outputs hold no synthetic private markers.
+9. Test tenant A/B isolation where datasets span tenants.
+10. Simulate object versions (v1 public, v2 restricted) across live and historical reads.
+11. Simulate provider `202 Accepted` on delete—confirming state remains pending.
+12. Simulate scanner IAM permission error—recording unknown rather than safe.
+13. Trace QA clones and logs holding v2 markers.
+14. Write a closeout summary clearly separating verified items from pending follow-ups.
 
-### 28.5. Bài code review: nguy cơ trả toàn entity
+### 28.5. Code Review Exercise: Risk of Exposing Full Entities
 
 ~~~java
-// Pseudocode cho bài tập, không có database production.
+// Exercise pseudocode with no production database.
 record ExportRequest(String purposeRef, String recipientRef, String tenantRef) {}
 
 ExportResponse exportCampaign(ExportRequest request, AuthContext auth) {
@@ -1470,135 +1466,135 @@ ExportResponse exportCampaign(ExportRequest request, AuthContext auth) {
 
     requireApprovedRecipientAndHandling(decision, request.recipientRef());
 
-    // Chỉ chọn các trường đã nằm trong contract.
+    // Select only fields permitted inside the approved contract.
     return aggregateReportWithApprovedFields(
         request.tenantRef(), decision.approvedOutputContractRef());
 }
 ~~~
 
-Đây là mô hình ý tưởng: cần server-side authz, trusted request processing, query-level minimization và tests. Không tự coi `classificationRegistry.requireCurrentApprovedDecision` là thành phần có sẵn của Spring Boot.
+This illustrates a conceptual design demanding server-side authz, trusted request bindings, query minimization, and automated tests—do not treat `classificationRegistry.requireCurrentApprovedDecision` as a built-in Spring Boot feature.
 
-### 28.6. Tiêu chí pass lab
+### 28.6. Lab Passing Criteria
 
-| Tiêu chí | Kết quả mong đợi |
+| Criterion | Expected result |
 |---|---|
-| Material trigger | Phát hiện field có khả năng linkable |
-| Owner/governance | Có approval hợp lệ, không client-set label |
-| Correct handling | Public export v2 chưa được phép trước review |
-| Data minimization | Output public là aggregate đã review |
-| Access | Tenant/role restriction đúng |
-| Copy inventory | Old versions và exports được ghi nhận |
-| Evidence | Không chứa raw customer data |
-| Verification | Metadata update và access tests đều pass |
-| Unknowns | Không xem provider/sensor outage là safe |
-| Reflection | Nhận ra regex/synthetic false positives cần triage |
+| Material trigger | Linkable field changes caught |
+| Owner/governance | Valid sign-off, no client-supplied label trust |
+| Correct handling | v2 public exports blocked pending review |
+| Data minimization | Public output limited to reviewed aggregates |
+| Access | Tenant/role restrictions verified |
+| Copy inventory | Prior versions and exports tracked |
+| Evidence | Zero raw customer values embedded |
+| Verification | Both metadata updates and access tests pass |
+| Unknowns | Provider/scanner outages not treated as safe |
+| Reflection | Recognizes need to triage regex/synthetic false positives |
 
-### 28.7. Không nên test bằng file khách thật
+### 28.7. Never Test Using Real Customer Files
 
-Dùng synthetic markers, fake domains và sandbox resources; không paste ảnh customer ID hoặc secret sống vào course, CI output hay chatbot. Nếu phát hiện real sensitive data trong sandbox ngoài dự kiến, chuyển incident workflow, không copy tiếp để làm ví dụ.
+Rely on synthetic markers, reserved test domains, and isolated sandboxes; never paste customer IDs or live secrets into courses, CI logs, or chat prompts. Should real sensitive records ever appear inside a sandbox unexpectedly, enter the incident workflow instead of cloning them as examples.
 
-## 29. Ma trận kiểm thử toàn diện cho chương trình classification review
+## 29. Comprehensive Test Matrix for Classification Review Programs
 
-### 29.1. Review triggers và identity
+### 29.1. Review Triggers and Asset Identity
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| New field contains personal contact | Schema/data category đổi | REVIEW_REQUIRED |
-| Filename rename only | Identity/content unchanged | Không tự public/downgrade |
-| Key reused with new object generation | Content new | Review new version |
-| Content changed but schema same | New free text | Content-aware trigger |
+| New field contains personal contact | Schema/data category changed | REVIEW_REQUIRED |
+| Filename rename only | Identity/content unchanged | Do not auto-public/downgrade |
+| Key reused with new object version | New contents | Review updated version |
+| Content changed under identical schema | New free text injected | Content-aware trigger fires |
 | Source provenance changed | Synthetic → production-derived | Re-evaluate |
-| New join added | Two formerly separate sources | Re-evaluate linkability |
-| New AI use purpose | Ticket input to LLM provider | Purpose/recipient review |
-| New vendor recipient | CRM contacts to third party | Recipient contract review |
-| Unapproved public share | Anyone-link for sensitive object | Contain and review |
-| Policy taxonomy revised | Old enum value retired | Version migration |
-| Legal hold changed | Retention semantics altered | Records review, not auto-delete |
-| Owner changed | Prior decision lacks current accountability | Confirm/reassign |
-| Review past due | No trigger event detected | Scheduled review backlog |
-| Data volume increases | Cohort now highly granular | Contextual risk review |
-| New external region | Residency/contract scope change | Review |
-| Source version unknown | Catalog stale | Restrictive pending/unknown |
-| Unsupported content type | Scanner cannot inspect image/PDF | Coverage gap |
-| Duplicate trigger events | Same material change repeated | Idempotent case handling |
-| Out-of-order version event | Old label update arrives late | Current version dominates |
-| Malicious client-set Public label | User has no review authority | Reject |
+| New join added | Two formerly separate sources merged | Re-evaluate linkability |
+| New AI use purpose | Support tickets routed to LLM provider | Purpose/recipient review |
+| New vendor recipient | CRM contacts shared externally | Recipient contract review |
+| Unapproved public share | Anyone-link active on sensitive asset | Contain and review |
+| Policy taxonomy revised | Legacy tier retired | Version migration |
+| Legal hold changed | Retention semantics shifted | Records review, block auto-purge |
+| Owner changed | Prior sign-off lacks live owner | Confirm/reassign |
+| Review past due | Zero schema triggers detected | Scheduled backlog alert |
+| Data volume climbs | Narrow cohorts become granular | Contextual risk review |
+| New external region | Residency/contract boundary changed | Review |
+| Source version unknown | Stale catalog metadata | Restrictive pending/unknown |
+| Unsupported content type | Scanner fails to read PDF/image | Coverage gap flagged |
+| Duplicate trigger events | Identical material event fires twice | Idempotent case handling |
+| Out-of-order version event | Stale tag update arrives late | Current version wins |
+| Malicious client-set Public label | Caller lacks review authority | Reject |
 
-### 29.2. Classification decisions và governance
+### 29.2. Classification Decisions and Governance
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Existing Confidential reviewed unchanged | Evidence supports label | Valid approved review |
-| Downgrade from Restricted to Public | No independent approval | Block |
-| Auto-downrank after regex negative | Free text unseen | Block/no automatic downgrade |
-| Proposed upgrade from sensitive signal | High confidence | Safe handling + review |
-| False PII match synthetic fixture | Authorized test dataset | Review false positive with evidence |
-| No owner | Asset sensitive | Escalate, not auto-approve |
-| Self-approved high-risk exception | Same requester/reviewer | Reject |
-| Review of stale version v3 | Current asset v8 | Re-evaluate v8 |
-| Decision lacks evidence | Public release requested | Reject/require approval |
-| Conflicting catalog/vendor labels | No authoritative resolution | CONFLICTED |
-| Expired exception | External share still active | Revoke/review |
-| Legal hold present | Asset purpose ended | Retain restricted, don't delete |
-| Handling restriction mismatch | Label Confidential, public ACL | Fail control verification |
-| No approved recipient | Export to unknown domain | Deny/escalate |
-| Contract purpose no longer valid | Same data/recipient | Reassess |
-| Effective access still broad | Label upgraded | Remediation pending |
-| Review completion but consumers unknown | Propagation no targets | Coverage failure |
-| Unsupported legal interpretation | Rules not clarified | Privacy/records escalation |
+| Existing Confidential confirmed unchanged | Evidence supports tier | Valid approved review |
+| Downgrade Restricted to Public | Lacks independent approval | Block |
+| Auto-downrank after zero regex hits | Free text unscanned | Block automatic downgrade |
+| Upgrade triggered by sensitive signal | High confidence | Safe containment + review |
+| False PII alert on synthetic fixture | Approved test dataset | Close as false positive with evidence |
+| Ownerless asset | Asset contains sensitivity | Escalate, never auto-approve |
+| Self-approved high-risk exception | Requester matches reviewer | Reject |
+| Review references stale v3 | Current asset at v8 | Re-evaluate v8 |
+| Decision lacks evidence | Public release requested | Reject/require evidence |
+| Conflicting catalog/vendor tags | No authoritative resolution | CONFLICTED |
+| Expired exception | External share remains live | Revoke/review |
+| Active legal hold | Business purpose ended | Keep restricted; do not delete |
+| Handling vs. ACL mismatch | Tagged Confidential yet ACL public | Control verification FAIL |
+| Unapproved recipient | Export targets unknown domain | Deny/escalate |
+| Expired contractual purpose | Same data and recipient | Reassess |
+| Broad effective permissions persist | Catalog upgraded | Remediation pending |
+| Review closes with zero consumers | Unlisted downstream targets | Coverage failure |
+| Ambiguous legal interpretation | Rules need clarity | Escalate to Privacy/Records |
 
-### 29.3. API, storage, pipeline và AI regressions
+### 29.3. API, Storage, Pipeline, and AI Regressions
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| New ORM field auto-serialized | Sensitive column added | DTO allowlist test fails |
-| Tenant A reads B | RLS/authorization missing | Deny, not merely mask |
-| Error log includes contact | Exception path | Sanitization test fails |
-| CSV export includes raw phone | UI masks but export not | Fail |
-| Kafka event loses label | Consumer treats Public | Propagation gap |
-| CDC replay old label | Newer policy exists | Reject downgrade |
-| Object version v2 sensitive | Old Public tag persisted | Review, restrict |
-| SaaS copies absent catalog | Vendor sync known | External inventory gap |
-| Public CDN cached copy | Link already revoked | Copy/exposure follow-up |
-| BI small cell | Group size=1 | Risk review |
-| RAG chunk returns tenant B | Retrieval ACL missing | Deny and incident |
-| AI prompt to unapproved provider | Internal user sends restricted | Egress control test fails |
-| Embeddings keep linkable metadata | Source was masked | Review derivative |
-| QA clone from production | Label synthetic claimed | Provenance test fails |
-| Restore old snapshot | ACL and classification stale | Current policy restore gate |
-| Backup legal-held | User tries erase because label changed | Protect hold |
-| Deletion API 202 | Accepted, not verified | Pending |
-| Search index still accessible | Source label updated | Remediation incomplete |
-| Vendor acknowledged label change | Subprocessor copies unknown | Partial evidence |
-| New sensor permission denied | Discovery count drops | Coverage alert |
-| Audit trail overwritten | Historical label lost | Fail traceability |
+| New ORM column auto-serialized | Sensitive column added | DTO allowlist test fails |
+| Tenant A reads B | Missing RLS/authorization | Deny, never merely mask |
+| Error log dumps contact info | Exception handler path | Sanitization test fails |
+| CSV export emits raw phones | Masked in UI, raw in export | Fail |
+| Kafka event omits label | Consumer treats as Public | Propagation gap |
+| CDC replays legacy label | Newer policy active | Reject downgrade |
+| Object v2 turns sensitive | Old Public tag lingers | Review and restrict |
+| SaaS copies omitted from catalog | Sync known externally | External inventory gap |
+| CDN caches stale public copy | Origin link revoked | Follow up on cached exposure |
+| BI small cell | Cohort size = 1 | Inference risk review |
+| RAG chunk leaks tenant B | Retrieval ACL missing | Deny + incident response |
+| Prompt sent to unapproved AI provider | User submits restricted note | Egress guard test fails |
+| Embeddings preserve linkable metadata | Source was masked | Review derived output |
+| QA clone pulled from prod | Claimed synthetic | Provenance check fails |
+| Restored legacy snapshot | Stale ACLs and tags | Current policy restore gate |
+| Hold covers backup | User requests wipe after label change | Honor legal hold |
+| Deletion API returns 202 | Accepted, unverified | Mark pending |
+| Search index stays accessible | Source label tightened | Incomplete remediation |
+| Vendor ACKs label change | Subprocessor copies unobserved | Partial evidence |
+| Scanner loses permissions | Detected hits drop | Coverage gap alert |
+| Audit log overwritten | Historical tag erased | Traceability FAIL |
 
-### 29.4. Reporting, privacy và negative tests
+### 29.4. Reporting, Privacy, and Negative Tests
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Label coverage 100%, reviewed 60% | Dashboard says all safe | Reject claim |
-| Review current version changed | Event received late | Staleness updated |
-| Zero pending due no consumers registered | Inventory incomplete | Not verified |
-| Multiple tenants share asset | Group counts double global | Distinct asset metric |
-| Raw email in metrics label | PII/high cardinality | Reject |
-| Untrusted review webhook | Forged approved event | Reject |
-| Same review decision resent | Duplicate callback | Idempotent |
-| Last scanner success old | Dashboard shows fresh | Stale warning |
-| Scanner outage counts as zero risk | No observations | Unknown |
-| Fake public file used in test | No real customer | Synthetic-only |
-| Reviewer accesses raw production file without need | Evidence collection overbroad | Minimize/escalate |
-| Historic downgrade deleted | Exposure trace missing | Append-only history |
-| View without authorization | Tenant A sees B review | Deny |
-| Review backlog age high | No owner escalation | Process failure |
-| Scorecard punishes number of upgrades | Wrong incentive | Risk-context metrics |
-| Report says no incident | DLP lacks channel coverage | Qualified statement |
-| Post-review link still public | Label changed only | Fail enforcement gate |
-| Disposition claim all copies gone | Vendor backups pending | Fail overclaim |
-| Auto-delete on label change | Shared DR snapshot under hold | Block |
-| Policy update and old JIT hint | UI still says Public | Change-release test fails |
+| 100% tagged, only 60% reviewed | Dashboard proclaims everything safe | Reject overclaim |
+| Reviewed version superseded | Late schema event arrives | Mark stale promptly |
+| Zero pending with no targets listed | Incomplete consumer registry | Mark unverified |
+| Multi-tenant shared asset | Counts double-counted globally | Distinct asset counting |
+| Raw email in Prometheus labels | PII + high cardinality | Reject |
+| Untrusted review webhook | Forged approval event | Reject |
+| Duplicate review callback | Identical decision resent | Idempotent handling |
+| Outdated last scanner timestamp | Dashboard shows green fresh state | Stale warning |
+| Scanner outage counts as 0 risk | Zero observations captured | Report Unknown |
+| Fake public file used in test | Zero real subjects | Synthetic-only |
+| Reviewer browses raw prod unnecessarily | Over-broad evidence collection | Minimize/escalate |
+| Historic downgrade purged | Exposure timeline lost | Append-only history |
+| Unauthorized cross-tenant review read | Tenant A views B's review | Deny |
+| Aging review backlog | Missing owner escalation | Process gap |
+| Scorecard penalizes upgrade spikes | Perverse incentive | Risk-context metrics |
+| Report claims zero incidents | DLP lacks channel visibility | Qualify statement by scope |
+| Post-review link stays public | Only catalog updated | Fail enforcement gate |
+| Claim all copies erased | Vendor backups pending | Reject overclaim |
+| Auto-wipe triggered by label change | Shared DR snapshot held | Block |
+| Policy revised while UI hints lag | UI still displays Public | Change-release check fails |
 
-### 29.5. Synthetic fixture
+### 29.5. Synthetic Test Fixture
 
 ~~~yaml
 classification_review_test_fixture:
@@ -1649,15 +1645,15 @@ classification_review_test_fixture:
     late_provider_ack_implies_everything_safe: false
 ~~~
 
-### 29.6. Điều kiện đạt kiểm thử
+### 29.6. Test Exit Criteria
 
-Không chỉ kiểm unit review-case logic; bắt buộc test **runtime handling** ở API/export/BI/RAG/cloud share, copy inventory, record retention, restore replay và authentic approval. Không phát hành policy mới nếu các critical paths còn dùng stale label mà không có remediation hoặc exception được quản trị.
+Do not test review-case unit state alone; validate **runtime handling** across APIs, exports, BI, RAG, cloud shares, copy inventories, retention, restore replays, and authoritative approvals. Block policy releases whenever critical paths still rely on stale labels without governed remediation or timed exceptions.
 
-## 30. Case study: file “Public” trở thành kho dữ liệu khách hàng đa tenant
+## 30. Case Study: A “Public” Report Turns Into a Multi-Tenant Customer Repository
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Một nền tảng thương mại có hai tenants A/B. Nhóm marketing lưu một file báo cáo campaign aggregate, được approved Public. Sau một sprint, pipeline BI mới thêm customer references, email và free-text support metadata. File vẫn cùng key trong cloud object storage, dashboard đang public embed, AI document assistant index file và export job gửi tới vendor campaign analysis.
+A commerce platform serves tenants A and B. Marketing stores a campaign aggregate file approved as Public. After one sprint, a new BI job adds customer references, emails, and free-text support metadata under the exact same cloud object key, while public dashboards embed it, an AI assistant indexes it, and an export job feeds a campaign analytics vendor.
 
 ~~~mermaid
 flowchart TD
@@ -1675,73 +1671,73 @@ flowchart TD
   M --> N["Restrict, relabel, propagate and reconcile"]
 ~~~
 
-### 30.2. Dòng thời gian giả lập
+### 30.2. Simulated Timeline
 
-| Mốc | Thay đổi | Hệ quả |
+| Milestone | Event | Impact |
 |---|---|---|
-| T0 | Report v1 aggregate, approved Public | Hợp lệ trong scope |
-| T1 | Pipeline v2 thêm IDs, emails và ticket notes | Material classification trigger |
-| T2 | Không review, label v1 được kế thừa | Anti-pattern xuất hiện |
-| T3 | Public dashboard/CSV tiếp tục serving v2 | Potential exposure |
-| T4 | Vendor campaign tool nhận v2 | New recipient/copy |
-| T5 | AI/RAG index ingest v2 | Derived copies/queries |
-| T6 | DLP phát hiện contact pattern | Review + incident triage |
-| T7 | Owner xác nhận v2 Confidential | Label decision |
-| T8 | Public share bị restrict, exports paused, RAG reindexed | Control remediation |
-| T9 | Vendor/downloaded copies còn cần xác minh | Không claim “all safe” |
+| T0 | Report v1 aggregated, approved Public | Compliant in scope |
+| T1 | Pipeline v2 appends IDs, emails, and ticket notes | Material classification trigger |
+| T2 | No review; v1 label inherited | Anti-pattern triggered |
+| T3 | Public dashboard/CSV keep serving v2 | Potential exposure |
+| T4 | Campaign vendor ingests v2 | New recipient/copy |
+| T5 | AI/RAG index ingests v2 | Derived copies/queries |
+| T6 | DLP flags contact patterns | Review + incident triage |
+| T7 | Owner upgrades v2 to Confidential | Label decision |
+| T8 | Public shares locked, exports paused, RAG reindexed | Control remediation |
+| T9 | Vendor/downloaded copies still need verification | Cannot claim “all safe” |
 
-### 30.3. Phân tích nguyên nhân gốc
+### 30.3. Root Cause Analysis
 
-1. Asset ID gắn theo object key, không phân biệt content versions.
-2. Schema change event không tạo classification review.
-3. Catalog label Public được phép propagate vô hạn.
-4. Export/BI không có allowlist và purpose-aware validation.
-5. Public share controls không kiểm current label version.
-6. Vendor integration nhận mọi fields từ BI payload.
-7. RAG indexing không re-evaluate sensitive free text.
-8. Không có owner cho review trên derived data.
-9. Dashboard chỉ đo `label_coverage`, không đo `reviewed_current_coverage`.
-10. Review case không liên kết action về external copies.
+1. Asset ID bound to mutable object key rather than content versions.
+2. Schema change events fired no classification reviews.
+3. Public catalog label propagated indefinitely.
+4. Exports/BI lacked allowlists and purpose validation.
+5. Public share controls omitted label-version checks.
+6. Vendor connector ingested all BI columns blindly.
+7. RAG indexing skipped re-evaluating sensitive free text.
+8. Derived outputs had no designated review owner.
+9. Dashboards measured `label_coverage` instead of `reviewed_current_coverage`.
+10. Review cases lacked linkage to external copy actions.
 
-### 30.4. Các quyết định an toàn theo từng bước
+### 30.4. Step-by-Step Safe Decisions
 
-| Hạng mục | Việc nên làm | Việc không nên kết luận |
+| Item | Recommended action | Prohibited conclusion |
 |---|---|---|
-| Current public link | Restrict/revoke theo authority và kiểm effective access | Chưa chắc có download |
-| Content v2 | Assess categories/tenants/lineage | Filename Public không đủ |
-| Classification | Owner approve Confidential với version/evidence | DLP regex không tự là final decision |
-| BI export | Field/row minimization, authorized delivery | Chỉ đổi label là đủ |
-| RAG | Remove/restrict sensitive chunks, ACL tests | Model tự quên khi xóa index |
-| Vendor copy | Confirm receipt, scope, retention/subprocessors | Vendor đã xóa vì source đổi nhãn |
-| Object versions | Reconcile v1/v2/replicas/caches | 404 current key = all erased |
-| Retention/deletion | Review purpose/holds và disposal | Xóa toàn dataset dù records hold |
-| DLP incident | Distinguish signal/validated incident/disclosure | Auto “confirmed breach” |
-| Final report | State verified vs pending/unknown | “100% all copies secure” |
+| Current public link | Restrict/revoke under authority and verify effective ACLs | Do not assume zero downloads |
+| Content v2 | Assess categories/tenants/lineage | Public filename proves nothing |
+| Classification | Owner approves Confidential with version/evidence | Regex DLP is not the final verdict |
+| BI export | Field/row minimization, authorized delivery | Changing tag alone suffices |
+| RAG | Strip/restrict sensitive chunks, run ACL tests | Models forget once index purges |
+| Vendor copy | Confirm receipt, scope, retention/subprocessors | Vendor deleted because source label changed |
+| Object versions | Reconcile v1/v2/replicas/caches | 404 on current key = all erased |
+| Retention/deletion | Review purpose/holds and disposition | Wipe held datasets indiscriminately |
+| DLP incident | Separate raw signal, validated incident, confirmed disclosure | Auto “confirmed breach” |
+| Final report | Distinguish verified vs. pending/unknown | “100% all copies secure” |
 
-### 30.5. Bài tập
+### 30.5. Exercises
 
-1. Chỉ ra lúc nào nhãn v1 hết hiệu lực cho v2.
-2. Xác định owner của source CRM, BI derivative và public release.
-3. Lập một `classification_review_case` cho object v2.
-4. Xác định tentative safe handling trong khi chưa quyết định.
-5. Ghi taxonomy/version và legal/purpose metadata cần kiểm.
-6. Thiết kế schema change detection cho new contact fields.
-7. Viết SQL từ metadata registry để tìm reviewed version mismatch.
-8. Kiểm Public/Confidential source và derived join có same classification không.
-9. Viết API/export negative test cho field email/ticket notes.
-10. Thiết kế tenant A/B authorization test.
-11. Chỉ ra DLP alert khác confirmed data disclosure ở chỗ nào.
-12. Xây phương án revoke access không phá catalog v1 public hợp lệ.
-13. Tìm các copies có thể còn ở CDN, BI, RAG, vendor, downloads.
-14. Nêu vì sao không thể tự xem xóa current object là physical purge.
-15. Đặt review triggers cho AI provider mới và purpose marketing thay đổi.
-16. Thiết kế role separation khi request Public downgrade.
-17. Tạo dashboard với `reviewed_current_coverage` và propagation pending.
-18. Viết report có data cutoff, confidence, unknown vendor copies.
-19. Đề xuất fix ở source để field minimization trước export.
-20. Xây regression tests để v3 không lặp lại anti-pattern.
+1. Pinpoint when label v1 lost validity for v2.
+2. Identify owners for CRM source, BI derivative, and public distribution.
+3. Draft a `classification_review_case` for object v2.
+4. Specify tentative safe handling pending final decision.
+5. List taxonomy/version and legal/purpose metadata requiring verification.
+6. Design schema-drift detection catching new contact columns.
+7. Write SQL querying metadata registries for reviewed-version mismatches.
+8. Check whether Public/Confidential sources and joined outputs should share classifications.
+9. Write API/export negative tests blocking email/ticket-note leakage.
+10. Design tenant A/B authorization checks.
+11. Contrast a DLP alert against confirmed external data disclosure.
+12. Plan access revocation without breaking valid Public v1 assets.
+13. Trace candidate copies across CDN, BI, RAG, vendors, and downloads.
+14. Explain why deleting the current object does not equal physical erasure.
+15. Add review triggers for new AI providers and shifting marketing purposes.
+16. Define role separation for Public downgrade approvals.
+17. Design a dashboard displaying `reviewed_current_coverage` and pending propagations.
+18. Draft a report stating data cutoffs, confidence, and unknown vendor copies.
+19. Propose source-side field minimization ahead of export.
+20. Build regression tests ensuring v3 never repeats the anti-pattern.
 
-### 30.6. Báo cáo minh họa
+### 30.6. Illustrative Report
 
 ~~~yaml
 classification_incident_review:
@@ -1773,255 +1769,254 @@ classification_incident_review:
     all_copies_eradicated: not_claimed
 ~~~
 
-### 30.7. Kết luận case study
+### 30.7. Case Study Conclusion
 
-Kết quả có thể công bố: **“Nhãn v2 đã được review và nâng, các đường public/BI đã được restrict hoặc sửa trong scope xác minh; RAG/vendor/object versions và downloaded copies còn follow-up.”** Đó là một kết luận có ích và trung thực. Không kết luận “vì update label thành công nên không có data exposure” khi đã có thời gian file nhạy cảm phục vụ ngoài scope.
+A trustworthy conclusion states: **“v2 labels were reviewed and upgraded, and public/BI paths were restricted or corrected within verified scope; RAG, vendor, object versions, and downloaded copies remain under follow-up.”** Never claim “updating the tag succeeded so zero exposure occurred” after sensitive files operated outside scope.
 
+## 31. Preventing Recurrence: People, Processes, and Architecture
 
-## 31. Ngăn anti-pattern tái diễn: cải tiến con người, quy trình và kiến trúc
+### 31.1. Never Reduce Incidents to “Someone Forgot to Review”
 
-### 31.1. Không biến mỗi incident thành “nhân viên quên review”
+Systems often expect humans to remember reviews while **failing to alert on content shifts**, omitting owners, allowing public exports despite stale reviews, and lacking delegated approval roles. Whenever incidents happen, ask **what design flaw made skipping review easier than doing the right thing**.
 
-Một hệ thống có thể yêu cầu người dùng nhớ review nhưng **không gửi thông báo khi content đổi**, không có owner, không chặn public exports khi review stale và không phân quyền review. Khi sự cố xảy ra, cần xem **quy trình/thiết kế nào khiến việc bỏ review trở nên dễ hơn việc làm đúng**.
+### 31.2. Root-Cause Diagnostic Questions
 
-### 31.2. Root-cause questions
+- Do assets carry stable identities/versions and accountable owners?
+- Do schema pipelines emit events when sensitive columns land?
+- Do scanners inspect free text, attachments, and images?
+- Who can apply or lower labels, and is there an audit trail?
+- Do review decisions cover sources, derived copies, and affected tenants?
+- Do runtime access/export policies enforce **current** approved classifications?
+- Do UIs clearly show active labels and owner review hooks?
+- When policies shift, are DLP/BI/RAG/APIs notified and tested?
+- Are backups, old versions, vendors, and downloads inventoried?
+- When catalog/scanner permissions fail, how cleanly do pipelines fail closed?
+- Do users have safe alternatives avoiding raw exports?
+- Do metrics track current review coverage and verification, not just tag counts?
+- Do retention/deletion workflows check legal holds and purposes?
+- Where do reviews stall from missing time or unclear authority?
+- Do tests catch v1 tags surviving onto v2 payloads?
 
-- Data asset có stable identity/version và data owner không?
-- Schema pipeline có phát event khi thêm sensitive fields?
-- Content scanning có bao phủ free text, attachments và images không?
-- Ai được phép đặt/hạ nhãn, có audit trail không?
-- Review decision có gắn source/derived copies và affected tenants không?
-- Runtime access/export policy có phụ thuộc **current** approved classification không?
-- UI có hiển thị current label và owner review action không?
-- Khi policy đổi, DLP/BI/RAG/API có được notified và tested không?
-- Backups, old versions, vendors và downloads có được inventory không?
-- Khi missing catalog/sensor IAM, system fail như thế nào?
-- Có safe alternative để users không phải chia sẻ raw data không?
-- Metrics đo coverage và verification hay chỉ số assets có labels?
-- Retention/deletion workflow có kiểm legal holds và purposes không?
-- Review bị tắc vì ai không có thời gian/thẩm quyền?
-- Đã có tests cảnh báo label v1 được áp cho content v2 chưa?
+### 31.3. Safe-by-Default Design Reduces Manual Reliance
 
-### 31.3. Thiết kế safe-by-default để giảm quyết định thủ công
-
-| Anti-pattern gốc | Giải pháp hệ thống |
+| Underlying anti-pattern | Systemic fix |
 |---|---|
-| Gắn nhãn một lần | Material-change triggers + periodic review |
-| Owner không rõ | Asset ownership registry + escalation |
-| User tự chọn Public | Trusted server-side classification authority |
-| No schema change review | CI/data-contract policy gate |
-| Copy không mang nhãn | Lineage + metadata/event propagation |
-| Export API trả toàn entity | DTO/field allowlist + authorization |
-| Public link quá dễ bật | Named-user default + risk-aware approval |
-| RAG không dùng ACL | Retrieval-time tenant/role checks |
-| QA clone từ prod không nhãn | Synthetic-first + clone register/TTL |
-| Backup restore nhãn cũ | Restore gate + current policy/ledger |
-| Vendor copies không được rà | Recipient inventory + obligations |
-| No review metrics | Current-review coverage, pending/unknowns |
-| Evidence chứa PII | Protected metadata-only audit |
-| Label update được xem hoàn tất | Per-consumer enforcement verification |
-| Classification quyết định retention | Separate obligation/hold policy |
+| Label once forever | Material-change triggers + periodic reviews |
+| Unclear ownership | Asset ownership registry + escalation |
+| Users pick Public freely | Trusted server-side classification authority |
+| Unreviewed schema edits | CI/data-contract policy gates |
+| Copies strip labels | Lineage + metadata/event propagation |
+| Export APIs serialize Entities | DTO/field allowlists + authorization |
+| Public links too easy to flip | Named-user defaults + risk-aware approvals |
+| ACL-free RAG indexes | Retrieval-time tenant/role checks |
+| Unlabeled QA prod clones | Synthetic-first + clone registries/TTLs |
+| Restores bring back stale tags | Restore gates + current policy/ledger checks |
+| Untracked vendor copies | Recipient inventories + contractual controls |
+| Missing review metrics | Current-review coverage, pending/unknown tracking |
+| Evidence contains PII | Protected metadata-only audits |
+| Tag edits assumed sufficient | Per-consumer enforcement verification |
+| Labels dictate retention | Independent obligation/hold policies |
 
-### 31.4. Đào tạo phải bám thao tác thực tế
+### 31.4. Practical Role-Based Training
 
-Employee cần biết báo mislabeled data, không tự public; developer phải biết không expose new ORM field; data analyst phải kiểm small-group/linkability; vendor manager phải xác minh recipients; SRE phải hiểu backup/restore label propagation. Tránh một lớp học chung nhiều slides nhưng không thay default-safe controls.
+Staff should know how to flag mislabeled items without re-sharing them publicly; developers how to keep new ORM fields out of serializers; analysts how to inspect small-group/linkability exposure; vendor managers how to vet recipients; and SREs how to reconcile backup/restore labels. Skip vague slide decks in favor of default-safe engineering guardrails.
 
-### 31.5. Review performance phải đo với workload và risk
+### 31.5. Evaluate Review Performance with Workload and Risk Context
 
-Một team có nhiều data transformations sẽ phát sinh nhiều review cases hơn; không nên bị coi “kém tuân thủ” chỉ vì count cao. Đo **mức tồn đọng quá hạn, risk-weighted coverage, precision of triggers, propagation failures và control outcomes**, kiểm cả khả năng sản phẩm khiến users tìm đến shadow workflows.
+Teams running frequent data transforms naturally generate more review cases; high counts never signify poor compliance on their own. Track **overdue backlogs, risk-weighted coverage, trigger precision, propagation failures, and verified control outcomes**, watching for friction pushing teams toward shadow tooling.
 
-### 31.6. Khắc phục trước khi nâng cấp taxonomy
+### 31.6. Fix Governance Before Expanding Taxonomies
 
-Nếu existing data assets chưa có owner và versions, việc thay bốn nhãn thành tám nhãn không tự sửa drift. Ưu tiên authoritative catalog, review workflow, data lineage và control integration trước khi thêm độ phức tạp.
+Splitting four tiers into eight fixes zero drift if existing assets lack owners and versions. Prioritize authoritative catalogs, review workflows, lineage, and control hooks ahead of taxonomy complexity.
 
-## 32. Các quyết định thường khó: cách review đúng thay vì cực đoan
+## 32. Difficult Decisions: Balanced Reviews Instead of Extremes
 
-### 32.1. Có nên auto-upgrade từ Internal lên Restricted?
+### 32.1. Should Internal Auto-Upgrade to Restricted?
 
-Có thể áp **temporary restrictive handling** theo high-confidence evidence và risk policy khi phát hiện credential/secret, nhưng cần theo dõi classification decision, owner, due date và false-positive handling. Không tự gắn nhãn vĩnh viễn mà không review, cũng không cho raw secret tiếp tục public vì “chờ xác nhận”.
+Applying **temporary restrictive handling** on high-confidence credential/secret detections aligns with risk policy, provided review cases open with owners, due dates, and false-positive workflows. Neither lock labels permanently without human review nor keep live secrets public while “awaiting confirmation.”
 
-### 32.2. Có nên tự downgrade một dataset đã aggregate?
+### 32.2. Should Aggregated Datasets Auto-Downgrade?
 
-Chỉ khi output exact version và transformation được kiểm: aggregation granularity, small groups, differencing attacks, linked data, stable IDs, metadata và intended recipient. Một phép `GROUP BY` không tự tạo dữ liệu anonymous. Có thể phê duyệt Public output trong khi source vẫn Confidential; decisions phải độc lập.
+Downgrade only after checking the exact output version and transformation: aggregation granularity, small cohorts, differencing vectors, linkable attributes, stable IDs, metadata, and intended recipients. A `GROUP BY` alone never establishes anonymity. An aggregate output can clear Public release while its source remains Confidential; keep decisions independent.
 
-### 32.3. Có nên khóa mọi access khi asset review quá hạn?
+### 32.3. Should Every Overdue Review Block All Access?
 
-Không có một câu trả lời chung: xem risk tier, data audience, purpose và availability. Đối với external/public export sensitive asset, tạm block/review thường hợp lý; critical internal read có thể cần bounded fallback theo policy. Tuyệt đối không tự chuyển qua Public khi catalog outage, và không cho exception vô thời hạn.
+No blanket rule applies: weigh risk tier, audience, purpose, and availability. Blocking external/public exports of overdue sensitive assets is generally justified, whereas critical internal operational reads may follow bounded policy fallbacks. Never silently default to Public during catalog outages, and forbid open-ended exemptions.
 
-### 32.4. Có nên xóa dữ liệu khi classification thay đổi?
+### 32.4. Should Data Be Deleted When Classification Changes?
 
-Một nhãn tăng không là lệnh delete; một nhãn giảm không là lệnh retain. Deletion căn cứ purpose/retention/hold/subject requests, scope/copies và verified execution; classification là một đầu vào của risk/handling decision.
+Higher sensitivity does not command deletion; lower sensitivity does not command permanent retention. Purge decisions stem from purpose, retention clocks, holds, and verified subject requests across copies—with classification serving solely as a risk/handling input.
 
-### 32.5. Có nên tin cùng một review cho source và mọi derivatives?
+### 32.5. Should Sources and Derivatives Share One Review?
 
-Không mặc định. Source review giúp biết categories/obligations, nhưng join, aggregation, tokenization, RAG extraction, export và vendor copies có thể có context/recipient khác. Dùng lineage và policy rules để chọn trường hợp inheritance hợp lý, cùng conditions khiến output cần independent review.
+Never by default. Source reviews clarify baseline categories and obligations, whereas joins, aggregates, tokenization, RAG chunks, exports, and vendor feeds alter contexts and recipients. Define clear inheritance rules and explicit triggers demanding independent derivative reviews.
 
-### 32.6. Nếu reviewer không thể xem raw data?
+### 32.6. What If Reviewers Lack Access to Raw Data?
 
-Có thể dùng schema metadata, protected classifier findings, approved samples, provenance/lineage, statistical risk indicators và decision support. Nếu vẫn thiếu evidence, trạng thái unknown/pending và các controls bảo thủ, không ép reviewer mở raw dump hoặc tự tick “approved”.
+Use schema metadata, protected classifier alerts, bounded policy-approved samples, provenance/lineage, statistical risk scores, and decision support. Where evidence remains inadequate, keep unknown/pending states and conservative controls rather than handing out raw dumps or rubber-stamping “approved”.
 
-### 32.7. Nếu scanners mâu thuẫn?
+### 32.7. What If Two Scanners Conflict?
 
-Không dùng last-write-wins. Verify taxonomy mappings, classifier confidence, content modality, approval scope và asset versions. Đưa mâu thuẫn tới owner/subject-matter reviewer, giữ historical evidence và không mở rộng quyền trong khi chưa phân xử.
+Reject last-write-wins. Check taxonomy mappings, classifier confidence, content modalities, approval scopes, and asset versions. Route conflicts to owners/subject reviewers, keep audit trails intact, and hold permissions strict pending resolution.
 
-### 32.8. Khi nào có thể coi review hoàn thành?
+### 32.8. When Is a Review Considered Complete?
 
-Tách hai milestones:
-1. **Classification decision complete:** người có thẩm quyền duyệt nhãn/handling cho exact asset version.
-2. **Remediation complete:** tất cả required controls và copy/recipient workstreams đạt scope verification hoặc có approved retained/pending exception.
+Track two distinct milestones:
+1. **Classification decision complete:** Authorized owners approved label/handling for the exact asset version.
+2. **Remediation complete:** All required controls and copy/recipient streams passed scope verification or hold governed pending/retained exceptions.
 
-Một dashboard nên hiện hai milestones thay vì một checkbox duy nhất.
+Dashboards should expose both milestones instead of collapsing them into a single checkbox.
 
-## 33. Bài tập nâng cao và câu hỏi tự kiểm tra
+## 33. Advanced Exercises and Self-Assessment Questions
 
-### 33.1. Bài tập A — Report đổi schema nhưng giữ tên
+### 33.1. Exercise A — Schema Shifts Under Same Filename
 
-Dataset `weekly_public_campaign` có output v1 là 1000 aggregate rows, v2 thêm per-user `account_ref` và `contact_email`. Catalog ghi Public v1, cloud key không đổi. Hãy:
-1. Nêu trigger và lý do v1 decision không áp v2.
-2. Đề xuất effective handling trong review pending.
-3. Chỉ ra consumers cần cập nhật: BI, CSV export, CDN, AI và vendor.
-4. Viết test cho export allowlist và public effective audience.
-5. Xác định evidence đủ để phân biệt actual download và configured access.
+Dataset `weekly_public_campaign` emitted 1,000 aggregate rows in v1; v2 adds per-user `account_ref` and `contact_email` under the identical object key labeled Public v1. Tasks:
+1. State the trigger and why v1 approval cannot extend to v2.
+2. Specify interim safe handling while under review.
+3. List affected consumers: BI, CSV exports, CDN, AI, and vendors.
+4. Write allowlist and effective public-audience tests.
+5. Define evidence separating actual downloads from configured access.
 
-### 33.2. Bài tập B — Data pseudonymized được xin công bố
+### 33.2. Exercise B — Pseudonymized Data Proposed for Public Release
 
-Nhóm data science đổi customer IDs bằng `SHA256(email)` rồi yêu cầu Public. Hãy giải thích dictionary/linkability risks, approved recipient/purpose, alternative aggregation, independent risk assessment và quyền downgrade. Không dùng raw production email để thử tấn công trong bài học.
+Data science hashed customer IDs via `SHA256(email)` and requested Public release. Explain dictionary/linkability risks, purpose/recipient gates, aggregate alternatives, independent risk review, and downgrade authority—using no real production emails.
 
-### 33.3. Bài tập C — Không có schema change nhưng content đổi
+### 33.3. Exercise C — Unchanged Schema Yet Shifted Content
 
-Một text field `note` trước chỉ chứa issue categories, nay nhân viên nhập phone và địa chỉ. Schema detector không phát hiện. Hãy thiết kế bounded content detection, review trigger, training/support UI adjustments và safe sample collection.
+A `note` column previously storing issue categories begins capturing customer phones and street addresses unnoticed by schema monitors. Design bounded content detection, review triggers, support-UI/training improvements, and safe sampling.
 
-### 33.4. Bài tập D — Legal hold và retention conflict
+### 33.4. Exercise D — Legal Hold vs. Retention Conflict
 
-Một Confidential dataset hết purpose reporting, có subset đang hold và một QA clone còn public nội bộ. Classification review phải xử lý gì? Phân biệt holding/access, disposition eligibility và tenant scope. Không tự drop shared backup vì thấy record hết hạn.
+A Confidential dataset ended reporting purpose while a subset sits under legal hold and an internal QA clone stays wide open. What must classification review address? Separate hold preservation, disposition eligibility, and tenant scopes without purging shared backups improperly.
 
-### 33.5. Bài tập E — RAG trả tài liệu tenant khác
+### 33.5. Exercise E — RAG Leaks Cross-Tenant Docs
 
-Document v2 được đánh label Confidential đúng, nhưng retrieval endpoint không có tenant filter. Hãy nêu vì sao chỉ review classification không sửa authorization, và viết các negative tests cần có ở source index, vector metadata, API retrieval và output.
+Document v2 carries an accurate Confidential tag, yet retrieval omits tenant filtering. Explain why classification review alone fails to repair authorization, and write negative tests spanning source indexes, vector metadata, retrieval APIs, and outputs.
 
-### 33.6. Bài tập F — Chính sách mới nhưng dashboard vẫn cũ
+### 33.6. Exercise F — Updated Policy vs. Stale Dashboards
 
-Data governance đã đổi taxonomy từ `Internal` sang `Confidential` cho customer contacts. DLP policy và dashboard vẫn dùng nhãn cũ. Hãy thiết kế versioned change event, required consumer acknowledgments, false-complete detection và report annotation.
+Governance shifted customer contact categories from `Internal` to `Confidential`, yet DLP policies and dashboards still inspect legacy tags. Design versioned change events, consumer acknowledgments, false-complete alerts, and dashboard caveats.
 
-### 33.7. Bài tập G — DLP phát hiện 100 alerts ở file synthetic
+### 33.7. Exercise G — DLP Fires 100 Alerts on Synthetic Files
 
-Một QA fixture chứa chuỗi giống mã thanh toán, gây 100 alerts. Hãy phân biệt event/alert count với validated classification issues, thiết kế signal triage và regression tests mà không tắt broad detectors.
+A QA fixture mimicking card formats generates 100 alerts. Distinguish alert counts from validated classification defects, and design signal triage and regressions without disabling broad detectors.
 
-### 33.8. Bài tập H — Public label do user gửi qua API
+### 33.8. Exercise H — Caller Submits Public Tag via API
 
-Một API nhận request `{"asset_ref":"X","classification":"public"}`, actor chỉ có quyền editor tài liệu. Hãy đề xuất trust boundary, authorization, owner review, history/evidence, và cách từ chối downgrade không hợp lệ.
+An editor submits `{"asset_ref":"X","classification":"public"}` through an API. Define trust boundaries, authorization, owner approvals, audit history, and invalid-downgrade rejection rules.
 
-### 33.9. Bài tập I — Data đã đổi nhãn nhưng backup vẫn như cũ
+### 33.9. Exercise I — Snapshots Pre-Date Reclassification
 
-Restore snapshot tháng trước đưa file từng Public nhưng hiện chứa Restricted context vào staging. Hãy mô tả quarantine, current policy reconciliation, deletion ledger, tenant isolation, restricted access và copy lifecycle.
+Restoring last month's backup loads an object once Public yet now containing Restricted context into staging. Specify quarantine, current policy checks, deletion ledgers, tenant isolation, restricted access, and copy lifecycle.
 
-### 33.10. Bài tập J — Đánh giá hiệu quả cải tiến
+### 33.10. Exercise J — Assessing Remediation Program Outcomes
 
-Sau khi triển khai review triggers, số stale assets tăng gấp hai rồi giảm, DLP incidents tăng và review completion rate đạt 95%. Hãy phân tích:
-- Là detection coverage thay đổi hay behavior thay đổi?
-- Có bao nhiêu high-risk Public mismatches được remediate?
-- Bao nhiêu copies chưa verified?
-- Review denominator có tính assets vừa onboard không?
-- Có giảm exposed duration hay chỉ đổi label?
-- Có regression tests chứng minh prevention mới không?
+Post-rollout of triggers, stale asset counts double then decline, DLP alerts rise, and review completion hits 95%. Analyze:
+- Did detection coverage improve or did user behavior change?
+- How many high-risk Public mismatches actually closed?
+- How many copies remain unverified?
+- Does the review denominator include newly onboarded assets?
+- Did actual exposure duration drop, or only tags?
+- Do regression tests prove ongoing prevention?
 
-### 33.11. Sản phẩm bài nộp
+### 33.11. Deliverables Package
 
-Dựng một **synthetic classification-review package** gồm:
-- Data inventory và asset versions.
+Compile a **synthetic classification-review package** containing:
+- Data inventory and asset versions.
 - Taxonomy/handling matrix.
 - Source/derived/recipient lineage graph.
-- Material-change triggers và case routing.
-- Decision record có owner/evidence.
-- Policy YAML và review state machine.
-- Five negative tests về label/ACL/tenant/copy propagation.
-- Dashboard metadata mẫu có coverage và unknown.
-- Remediation plan với external copy follow-up.
-- Kết luận phân biệt decision approval và verified enforcement.
+- Material-change triggers and case routing.
+- Decision record with owners/evidence.
+- YAML policy and review state machine.
+- Five negative tests across labels, ACLs, tenants, and copy propagation.
+- Sample metadata dashboard showing coverage and unknowns.
+- Remediation plan including external copy follow-up.
+- Summary distinguishing decision approval from verified enforcement.
 
-### 33.12. Rubric đánh giá
+### 33.12. Grading Rubric
 
-| Tiêu chí | Yêu cầu đạt |
+| Criterion | Standard |
 |---|---|
-| Anti-pattern diagnosis | Chỉ ra gốc không review và những yếu tố tạo drift |
-| Scope | Đúng version, content, tenant, recipient, copies |
-| Decision | Label/handling có căn cứ và authority |
-| Risk balance | Không auto-Public/auto-delete và không khóa bừa |
-| Propagation | Có controls và per-consumer evidence |
-| Security/privacy | Không copy raw PII vào bài nộp |
-| Technical tests | Bắt được stale label, authz, API/BI/RAG, restores |
-| Reporting | Có cutoff, version, coverage, unknowns |
-| Governance | Owner, review cadence/triggers, exception |
-| Outcome | Khắc phục đường lộ, không chỉ sửa catalog |
+| Anti-pattern diagnosis | Identifies root review gaps and drift drivers |
+| Scope | Covers versions, contents, tenants, recipients, and copies |
+| Decision | Grounded labels/handling under clear authority |
+| Risk balance | Avoids auto-Public/auto-purge and blanket lockouts |
+| Propagation | Controls verified with per-consumer evidence |
+| Security/privacy | Zero raw PII pasted into submission |
+| Technical tests | Catches stale labels, authz gaps, API/BI/RAG, restores |
+| Reporting | States cutoffs, versions, coverage, and unknowns |
+| Governance | Owners, review cadences/triggers, exception controls |
+| Outcome | Remediates leak paths rather than catalog tags alone |
 
-## 34. Checklist chống anti-pattern “Không review classification”
+## 34. Checklist Against “Skipping Classification Review”
 
-### 34.1. Inventory và baseline
+### 34.1. Inventory and Baseline
 
-- [ ] Asset inventory bao gồm structured/unstructured/cloud/SaaS/data products.
-- [ ] Có source provenance, classification, source/derived lineage.
-- [ ] Có stable asset identity và version/generation.
-- [ ] Có data categories và chủ sở hữu nhãn.
-- [ ] Biết assets nào unknown/unreviewed/stale/conflicted.
-- [ ] Có tenant/account/region/recipient scope cho mỗi asset cần thiết.
-- [ ] Có last review, policy/taxonomy version và review evidence.
-- [ ] Có planned review due và material-change triggers.
-- [ ] Không mặc định unknown thành Public.
-- [ ] Không coi filename/extension là bằng chứng sensitivity.
+- [ ] Asset inventory spans structured/unstructured/cloud/SaaS/data products.
+- [ ] Source provenance, classifications, and source/derived lineage tracked.
+- [ ] Stable asset identities and versions/generations maintained.
+- [ ] Data categories and label owners assigned.
+- [ ] Unknown/unreviewed/stale/conflicted assets surfaced.
+- [ ] Tenant/account/region/recipient scopes documented where applicable.
+- [ ] Last review timestamps, taxonomy versions, and review evidence recorded.
+- [ ] Scheduled review due dates and material-change triggers active.
+- [ ] Unknown never defaults to Public.
+- [ ] Filenames/extensions never treated as proof of sensitivity.
 
-### 34.2. Review workflow và quyền phê duyệt
+### 34.2. Review Workflow and Approval Authority
 
-- [ ] Có owner/steward và escalation cho asset không có owner.
-- [ ] Review ghi lý do, asset version, quyết định và evidence.
-- [ ] Có phân quyền downgrade và independent review cho rủi ro cao.
-- [ ] User-supplied label không tự có thẩm quyền.
-- [ ] Không auto-downgrade khi chỉ không phát hiện PII.
-- [ ] Dữ liệu mask/aggregate được đánh giá linkability.
-- [ ] Review xét purpose, recipients, retention/hold, không suy từ label.
-- [ ] Periodic review bổ sung cho event-driven review.
-- [ ] Review cũ không tự áp current content version khi có material change.
-- [ ] Decisions và overrides có audit/history, không overwrite câm lặng.
-- [ ] Exceptions có scope, owner, expiry và justification.
-- [ ] High-risk unknown/pending có handling phù hợp.
+- [ ] Owners/stewards assigned alongside ownerless-asset escalation.
+- [ ] Reviews log rationale, asset versions, decisions, and evidence.
+- [ ] Downgrade rights and independent high-risk reviews enforced.
+- [ ] Client-supplied labels carry no authority.
+- [ ] Absence of PII detections never triggers auto-downgrades.
+- [ ] Masked/aggregated data assessed for linkability.
+- [ ] Reviews verify purposes, recipients, retention/holds rather than inferring from tags.
+- [ ] Periodic reviews complement event-driven triggers.
+- [ ] Prior approvals cannot apply silently after material content changes.
+- [ ] Decisions and overrides preserve immutable audit trails instead of silent overwrites.
+- [ ] Exceptions require scope, owner, expiry, and justification.
+- [ ] High-risk unknown/pending items carry conservative handling.
 
-### 34.3. Controls và propagation
+### 34.3. Controls and Propagation
 
-- [ ] API/JSON/GraphQL/CSV/PDF dùng approved field projections.
-- [ ] Authorization row/tenant independent với masking.
-- [ ] Schema changes trigger tests/label review.
-- [ ] Public/anyone sharing có current classification enforcement.
-- [ ] IAM/recipient/DLP/BI/exports nhận metadata mới.
-- [ ] Search indexes, caches và object versions được xem xét.
-- [ ] AI/RAG/source chunks/vector metadata có ACL/classification review.
-- [ ] Third-party SaaS và vendor copies thuộc recipient inventory.
-- [ ] Backups/restore áp current labels, access và deletion ledger.
-- [ ] Dev/test/CI datasets không tự coi synthetic nếu production-derived.
-- [ ] Logs/telemetry không ghi raw sensitive data mới phát hiện.
-- [ ] Label propagation ack được phân biệt với access verification.
-- [ ] Incident remediation và copy disposition có workstreams riêng.
+- [ ] API/JSON/GraphQL/CSV/PDF outputs use approved field projections.
+- [ ] Row/tenant authorization operates independently from masking.
+- [ ] Schema shifts trigger contract tests and label reviews.
+- [ ] Public/anyone sharing enforces active classification versions.
+- [ ] IAM/recipients/DLP/BI/exports receive propagated metadata.
+- [ ] Search indexes, caches, and object versions included in reviews.
+- [ ] AI/RAG sources, chunks, and vector metadata pass ACL/classification checks.
+- [ ] Third-party SaaS and vendor copies tracked in recipient inventories.
+- [ ] Backups/restores reconcile active labels, permissions, and deletion ledgers.
+- [ ] Production-derived dev/test/CI datasets never masquerade as synthetic.
+- [ ] Logs/telemetry exclude newly discovered raw sensitive values.
+- [ ] Propagation ACKs verified separately from enforced access changes.
+- [ ] Incident remediation and copy disposition run dedicated workstreams.
 
-### 34.4. Metrics, assurance và sự cố
+### 34.4. Metrics, Assurance, and Incidents
 
-- [ ] Đo current-review coverage, không chỉ label presence.
-- [ ] Có backlog, stale/unknown và review owner missing metrics.
-- [ ] Có per-consumer propagation coverage và errors.
-- [ ] Scan health/freshness được hiển thị cùng số assets.
-- [ ] Critical Public/sensitive mismatches được triage ưu tiên.
-- [ ] Không suy 0 DLP alerts là không có sensitive data.
-- [ ] Data quality/false-positive/false-negative được đánh giá.
-- [ ] Không công bố raw PII, signed URLs, IDs trong metrics labels.
-- [ ] Có runbook containment khi mislabeled public exposure.
-- [ ] Incident classification tách khỏi label decision.
-- [ ] External copies và download history được xem xét theo evidence.
-- [ ] Không claim all copies safe/erased khi còn unknowns.
-- [ ] Có regression tests cho API/export/BI/RAG, labels, restores.
-- [ ] Có các test authz/tenant để bảo đảm không cross-tenant.
-- [ ] Governance review dẫn tới sửa default controls, không chỉ đào tạo lại.
-- [ ] Report nêu policy version, cutoff, coverage, reviewed scope và pending actions.
+- [ ] Track current-review coverage rather than mere tag presence.
+- [ ] Track backlogs, stale/unknown counts, and ownerless assets.
+- [ ] Monitor per-consumer propagation coverage and failures.
+- [ ] Pair scanner health/freshness metrics alongside asset counts.
+- [ ] Triage critical Public/sensitive mismatches first.
+- [ ] Never equate zero DLP alerts with zero sensitive data.
+- [ ] Evaluate detection quality across false positives/negatives.
+- [ ] Omit raw PII, signed URLs, and direct IDs from metric labels.
+- [ ] Maintain containment runbooks for mislabeled public exposures.
+- [ ] Separate incident severity evaluation from label edits.
+- [ ] Reconcile external copies and download telemetry against evidence.
+- [ ] Never claim all copies safe/erased while unknowns remain.
+- [ ] Maintain regression suites across APIs/exports/BI/RAG, tags, and restores.
+- [ ] Enforce tenant authz tests preventing cross-tenant access.
+- [ ] Drive governance reviews into safer defaults rather than retraining alone.
+- [ ] Reports state policy versions, cutoffs, coverage, reviewed scope, and open tasks.
 
-## 35. Tổng kết: review classification là cơ chế giữ cho chính sách bám thực tế
+## 35. Summary: Classification Review Keeps Policy Grounded in Reality
 
-Anti-pattern **“Không review classification”** xảy ra khi tổ chức coi **nhãn dữ liệu là giá trị bất biến**, trong khi nguồn, nội dung, mục đích, khả năng liên kết, người nhận và cách lưu trữ luôn thay đổi. Một lần gắn nhãn đúng không bảo đảm nó vẫn đúng sau migration, BI join, public share, schema change, AI ingestion hay restore. Một nhãn sai có thể đồng thời làm **IAM quá rộng, API/exports không mask, DLP bỏ sót, retention lệch, copies QA/cloud/SaaS không được quản lý và dữ liệu bị công bố sai phạm vi**.
+The **“Skipping Classification Review”** anti-pattern takes hold when organizations treat **data labels as immutable constants** while sources, contents, purposes, linkability, recipients, and storage continuously shift. An accurate day-one label guarantees nothing after migrations, BI joins, public links, schema updates, AI ingestion, or snapshot restores. One stale tag simultaneously widens **IAM grants, breaks API/export masking, blinds DLP, warps retention, leaves QA/cloud/SaaS copies ungoverned, and exposes sensitive assets outside bounds**.
 
 ~~~text
 Inventory + provenance + data categories
@@ -2036,16 +2031,6 @@ Inventory + provenance + data categories
   -> continuous improvement of controls and review rules
 ~~~
 
-**Điểm cần nhớ:** *“Đã có nhãn” không đồng nghĩa “nhãn đang đúng”; “review đã approved” không đồng nghĩa “mọi access path đã an toàn”; “đã sửa label” không thu hồi dữ liệu đã tải; và “không có cảnh báo” không chứng minh không còn dữ liệu nhạy cảm.* Review hữu ích phải **đúng asset version, có owner và lý do, được kích hoạt khi thay đổi vật chất, có quyết định xử lý trong lúc chờ, truyền tới các downstream controls và được xác minh bằng evidence**.
+**Key Takeaway:** *“Tagged” does not mean “accurately tagged”; “review approved” does not mean “every access path secured”; “label updated” recalls zero downloaded files; and “no alerts” proves zero absence of sensitive data.* Effective reviews bind **exact asset versions, accountable owners and rationales, material-change triggers, safe interim handling, downstream control propagation, and verifiable evidence**.
 
-Mục tiêu cuối cùng là khiến **thông tin nhạy cảm được đối xử đúng với rủi ro và purpose hiện tại**, không ép mọi thứ thành Restricted hay công bố Public một cách tùy tiện. Khi có nhãn không chắc chắn, cần **giảm exposure rủi ro, xin review theo thẩm quyền, kiểm tra bản sao và nói rõ unknowns** thay vì tiếp tục cho qua như không có gì thay đổi.
-
-
-
-
-
-
-
-
-
-
+Ultimately, the goal is treating **sensitive information proportionally to current risk and purpose**—neither stamping everything Restricted nor flipping Public recklessly. Whenever labels turn uncertain, **reduce exposure risk, escalate for authorized review, inspect copies, and state unknowns transparently** rather than waving workflows through unchanged.

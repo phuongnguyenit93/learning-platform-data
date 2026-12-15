@@ -1,137 +1,137 @@
-# Key material và key metadata
+# Key Material and Key Metadata
 
-Trong một hệ thống mã hóa, câu hỏi “khóa đang ở đâu?” chỉ mới giải quyết một nửa vấn đề. Hệ thống còn phải biết **đó là khóa nào, dùng cho mục đích gì, phiên bản nào đang có hiệu lực, ai được phép dùng và khi nào phải ngừng dùng**. Phần bí mật hoặc giá trị mật mã thật sự được gọi là **key material**; phần thông tin mô tả và điều khiển việc quản lý khóa được gọi là **key metadata**.
+In an encrypted system, answering "where is the key?" only solves half the problem. The system also needs to know **which key it is, what purpose it serves, which version is active, who is allowed to use it, and when it must be retired**. The actual secret or cryptographic value is called **key material**; the information that describes and governs key management is called **key metadata**.
 
-Đây là hai khái niệm nền tảng của **key management**. Hiểu ranh giới giữa chúng giúp thiết kế đúng quy trình tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy khóa; đồng thời liên kết mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+These are two foundational concepts of **key management**. Understanding the boundary between them helps design proper processes for generating, provisioning, storing, using, rotating, revoking, and destroying keys; while connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện key material, kể cả khi vật liệu khóa được mã hóa hoặc chỉ được tham chiếu qua KMS/HSM.
-2. Phân loại key metadata và phân biệt metadata của **khóa** với metadata của **một lần mã hóa**.
-3. Mô tả cách khóa và metadata phối hợp trong mã hóa dữ liệu, chữ ký số, xoay vòng và thu hồi.
-4. Thiết kế cấu trúc lưu trữ và kiểm soát truy cập hạn chế rò rỉ khóa, chọn nhầm phiên bản khóa hoặc bị sửa metadata.
+1. Identify key material, even when key material is encrypted or referenced only through a KMS/HSM.
+2. Classify key metadata and distinguish **key** metadata from **per-encryption** metadata.
+3. Describe how keys and metadata work together in data encryption, digital signatures, rotation, and revocation.
+4. Design storage structures and access controls that reduce key leakage, wrong key version selection, or metadata tampering.
 
-## 2. Key material là gì?
+## 2. What Is Key Material?
 
-**Key material** là các giá trị mật mã được dùng trực tiếp, hoặc được dùng để tạo ra, một khóa phục vụ phép toán mật mã. Tùy thuật toán, đó có thể là chuỗi byte của khóa đối xứng, thành phần khóa riêng, thành phần khóa công khai, seed sinh khóa hoặc mảnh khóa trong cơ chế chia sẻ bí mật.
+**Key material** consists of the cryptographic values used directly as, or used to generate, a key for cryptographic operations. Depending on the algorithm, this can be the byte sequence of a symmetric key, private key components, public key components, a key-generation seed, or key shares in a secret-sharing scheme.
 
-Không phải mọi key material đều cần giữ bí mật:
+Not all key material needs to be kept secret:
 
-| Loại | Ví dụ | Yêu cầu bảo vệ chính |
+| Type | Example | Primary Protection Requirement |
 |---|---|---|
-| **Khóa đối xứng** | Khóa AES-256 mã hóa dữ liệu (DEK); khóa HMAC | Giữ bí mật, chống thay đổi trái phép, hạn chế số nơi tồn tại bản rõ |
-| **Khóa riêng bất đối xứng** | Private key RSA, EC hoặc Ed25519 để giải mã/ký | Giữ bí mật, chống dùng trái phép, ưu tiên thao tác trong KMS/HSM |
-| **Khóa công khai** | Public key RSA/EC để mã hóa hoặc kiểm tra chữ ký | Không cần giữ bí mật, nhưng phải xác thực **nguồn gốc và tính toàn vẹn** |
-| **Vật liệu tạo khóa** | Seed bí mật, khóa gốc của KDF, key share | Bảo vệ theo mức độ nhạy cảm; việc lộ seed có thể làm lộ nhiều khóa dẫn xuất |
-| **Khóa đã được bọc** | DEK được mã hóa dưới KEK (wrapped DEK) | Vẫn là **key material ở dạng được bảo vệ**, không phải “chỉ là metadata” |
+| **Symmetric key** | AES-256 key encrypting data (DEK); HMAC key | Keep secret, prevent unauthorized modification, limit places where plaintext exists |
+| **Asymmetric private key** | RSA, EC, or Ed25519 private key for decryption/signing | Keep secret, prevent unauthorized use, prefer operations inside KMS/HSM |
+| **Asymmetric public key** | RSA/EC public key for encryption or signature verification | Does not require secrecy, but **provenance and integrity** must be authenticated |
+| **Key-generation material** | Secret seed, KDF root key, key share | Protect according to sensitivity; exposing a seed can compromise many derived keys |
+| **Wrapped key** | DEK encrypted under a KEK (wrapped DEK) | Still **key material in protected form**, not "just metadata" |
 
-Ví dụ, một khóa AES-256 có 256 bit (32 byte) giá trị khóa. Chuỗi tên như **customer-data-key** không phải 32 byte này; nó chỉ là tên/định danh dẫn đến khóa. Tương tự, đường dẫn KMS và ID đối tượng HSM là **tham chiếu** đến vật liệu khóa, không phải vật liệu khóa bản rõ.
+For example, an AES-256 key has 256 bits (32 bytes) of key value. A name string like **customer-data-key** is not those 32 bytes; it is merely a name/identifier pointing to the key. Likewise, a KMS path and an HSM object ID are **references** to key material, not plaintext key material.
 
-### 2.1. DEK, KEK và nguyên tắc phân tách nhiệm vụ
+### 2.1. DEK, KEK, and the Principle of Separation of Duties
 
-- **Data Encryption Key (DEK):** khóa thực hiện mã hóa/giải mã dữ liệu ứng dụng; thường dùng thuật toán đối xứng như AES-GCM.
-- **Key Encryption Key (KEK):** khóa dùng để bảo vệ (wrap/unwrap) DEK hoặc các khóa khác. Nhiều thiết kế để KEK trong KMS/HSM và không xuất bản rõ ra ngoài.
-- **Signing key:** khóa riêng dùng tạo chữ ký số; thường có mục đích và chính sách khác với khóa mã hóa.
+- **Data Encryption Key (DEK):** the key that performs encryption/decryption of application data; typically uses a symmetric algorithm like AES-GCM.
+- **Key Encryption Key (KEK):** the key used to protect (wrap/unwrap) DEKs or other keys. Many designs keep KEKs inside KMS/HSM and never export them in plaintext.
+- **Signing key:** a private key used to generate digital signatures; usually has a different purpose and policy from an encryption key.
 
-Không nên dùng một khóa cho nhiều chức năng không liên quan chỉ vì độ dài khóa giống nhau. Chính sách “mỗi khóa một mục đích” làm giảm tác động khi một dịch vụ hoặc khóa bị xâm phạm.
+A single key should not be used for multiple unrelated functions simply because the key length matches. A "one key per purpose" policy limits impact when a service or key is compromised.
 
-### 2.2. Những thứ dễ bị gọi nhầm là key material
+### 2.2. Things Commonly Mistaken for Key Material
 
-**Salt** dùng cho hàm dẫn xuất khóa thường không bí mật và không tự nó là khóa. **Nonce/IV** là tham số của lần mã hóa, cũng không phải khóa; với AES-GCM, nonce phải **không trùng dưới cùng một khóa**. **Authentication tag** giúp xác minh bản mã, không phải khóa. **Chứng thư số (certificate)** là cấu trúc chứa khóa công khai và thông tin ràng buộc danh tính được ký bởi bên phát hành; khóa riêng tương ứng không nằm trong chứng thư.
+A **salt** used for a key derivation function is usually not secret and is not itself a key. A **nonce/IV** is an encryption-operation parameter, also not a key; with AES-GCM, nonces must be **unique under the same key**. An **authentication tag** verifies ciphertext integrity, not a key. A **digital certificate** is a structure containing a public key and identity-binding information signed by an issuer; the corresponding private key is not inside the certificate.
 
-Mật khẩu, API token và access token đều là bí mật có thể cần bảo vệ nghiêm ngặt, nhưng không tự động được coi là khóa mật mã theo định nghĩa trên. Tránh áp dụng nhầm quy trình kỹ thuật chỉ vì mọi thứ đều được gọi chung là “secret”.
+Passwords, API tokens, and access tokens are all secrets that may require strict protection, but they are not automatically considered cryptographic keys under the definition above. Avoid applying the wrong engineering workflow just because everything is generically called a "secret".
 
-## 3. Key metadata là gì?
+## 3. What Is Key Metadata?
 
-**Key metadata** là thông tin mô tả, định danh, phân loại và điều khiển cách hệ thống quản lý/sử dụng một khóa. Nó không thay thế phép toán mật mã, nhưng quyết định hệ thống có chọn **đúng khóa** và thực thi **đúng chính sách** hay không.
+**Key metadata** is the information that describes, identifies, classifies, and controls how the system manages/uses a key. It does not replace cryptographic operations, but it determines whether the system selects the **right key** and enforces the **right policy**.
 
-| Nhóm metadata | Trường minh họa | Ý nghĩa |
+| Metadata Group | Illustrative Fields | Meaning |
 |---|---|---|
-| Định danh | **keyId**, **keyVersion**, alias | Xác định khóa/phiên bản cụ thể; alias có thể trỏ sang phiên bản khác theo thời gian |
-| Thuộc tính mật mã | **algorithm**, **keySize**, key type, purpose | Phân biệt AES, RSA, EC; dùng cho mã hóa, MAC, ký hay wrapping |
-| Nguồn gốc và lưu trữ | origin, KMS/HSM reference, provider, region, **exportable** | Khóa được tạo/nhập ở đâu; có được xuất vật liệu khóa không |
-| Vòng đời | state, createdAt, activatedAt, retiredAt, destroyAfter | Theo dõi khi nào khóa được phép dùng, ngừng dùng hoặc chờ hủy |
-| Quyền và trách nhiệm | owner, tenant, policyId, allowed operations | Gắn khóa với chủ sở hữu, phạm vi dữ liệu và quyền truy cập |
-| Quản trị/kiểm toán | rotation policy, audit reference, change reason | Hỗ trợ điều tra, xoay vòng và đáp ứng yêu cầu kiểm soát |
+| Identification | **keyId**, **keyVersion**, alias | Identifies a specific key/version; an alias may point to different versions over time |
+| Cryptographic attributes | **algorithm**, **keySize**, key type, purpose | Distinguishes AES, RSA, EC; used for encryption, MAC, signing, or wrapping |
+| Origin and storage | origin, KMS/HSM reference, provider, region, **exportable** | Where the key was created/imported; whether key material may be exported |
+| Lifecycle | state, createdAt, activatedAt, retiredAt, destroyAfter | Tracks when the key is allowed for use, retired, or pending destruction |
+| Permissions and accountability | owner, tenant, policyId, allowed operations | Ties the key to an owner, data scope, and access permissions |
+| Governance/auditing | rotation policy, audit reference, change reason | Supports investigation, rotation, and control compliance |
 
-Các tên trường là **mô hình minh họa**, không phải schema bắt buộc của mọi KMS. Chẳng hạn, mỗi nhà cung cấp có mô hình version, alias, trạng thái và khóa do nhà cung cấp quản lý khác nhau. Trường **createdAt** không có nghĩa khóa tự động hết hiệu lực nếu chưa có chính sách quy định.
+The field names are an **illustrative model**, not a mandatory schema for every KMS. For example, each provider has different models for versions, aliases, states, and provider-managed keys. A **createdAt** field does not mean a key expires automatically unless governed by a defined policy.
 
-### 3.1. Metadata của khóa và metadata của một lần mã hóa
+### 3.1. Key Metadata vs. Per-Encryption Metadata
 
-Hai loại thường xuất hiện cạnh nhau nhưng có phạm vi khác nhau:
+The two types often appear side by side but have different scopes:
 
-| Thuộc khóa/phiên bản khóa | Thuộc bản mã/lần mã hóa |
+| Belongs to Key / Key Version | Belongs to Ciphertext / Encryption Operation |
 |---|---|
 | keyId, keyVersion, key purpose, lifecycle state | nonce/IV, authentication tag, AAD/context |
-| Thuật toán được phép, chính sách IAM/KMS, nguồn gốc khóa | Thuật toán/chế độ đã dùng cho bản mã, định dạng bản mã |
-| Quyền sử dụng khóa, thời điểm kích hoạt/hủy | Định danh khóa và phiên bản **đã thực sự dùng** để mã hóa bản ghi |
+| Permitted algorithms, IAM/KMS policy, key origin | Algorithm/mode actually used for ciphertext, ciphertext format |
+| Key usage permissions, activation/destruction times | Identifier and version of the key **actually used** to encrypt the record |
 
-Ví dụ: **nonce** không phải thuộc tính cố định của một khóa AES; mỗi lần mã hóa GCM cần nonce riêng. Ngược lại, key ID và version liên kết bản mã với một khóa cụ thể. Lưu key ID trong bản ghi không tự chứng minh bản ghi được tạo bởi khóa đó; tính xác thực phải dựa trên kiểm soát truy cập, xác minh mật mã và cơ chế ràng buộc phù hợp.
+For example: a **nonce** is not a fixed attribute of an AES key; each GCM encryption requires its own nonce. Conversely, key ID and version link a ciphertext to a specific key. Storing a key ID in a record does not by itself prove the record was created by that key; authenticity must rely on access control, cryptographic verification, and appropriate binding mechanisms.
 
-### 3.2. Metadata không nhất thiết vô hại
+### 3.2. Metadata Is Not Necessarily Harmless
 
-Metadata thường không cần giữ bí mật như private key, nhưng vẫn có thể tiết lộ sơ đồ tổ chức, danh tính tenant, tên dịch vụ, vùng lưu trữ, thời điểm triển khai và lịch sử xoay vòng. Hơn nữa, kẻ tấn công có quyền sửa metadata có thể:
+Metadata usually does not need to be kept secret like a private key, yet it can still reveal org charts, tenant identities, service names, storage regions, deployment timestamps, and rotation history. Furthermore, an attacker with permission to modify metadata can:
 
-- Đổi tham chiếu key ID/version khiến dữ liệu không giải mã được hoặc trỏ đến khóa sai.
-- Sửa trạng thái/chính sách để cố dùng khóa đã bị vô hiệu hóa.
-- Đổi thuật toán hoặc context ở nơi ứng dụng thiếu kiểm tra, gây lỗi xác minh hoặc mở đường cho hành vi thay thế khóa.
-- Xóa dấu vết owner và lịch sử thay đổi, làm suy giảm khả năng kiểm toán.
+- Change the key ID/version reference so data fails to decrypt or points to the wrong key.
+- Alter status/policy to attempt using a disabled key.
+- Swap the algorithm or context where the application lacks validation, causing verification errors or opening paths to key substitution.
+- Erase owner trails and change history, degrading auditability.
 
-Vì vậy, metadata cần **kiểm soát quyền đọc/ghi, kiểm tra tính toàn vẹn, quản lý phiên bản và audit**, dù phần lớn trường không phải bí mật mật mã.
+Therefore, metadata requires **read/write access control, integrity checks, version management, and auditing**, even though most fields are not cryptographic secrets.
 
-## 4. Quan hệ giữa material, metadata và KMS/HSM
+## 4. Relationship Between Material, Metadata, and KMS/HSM
 
-Một thiết kế tốt tách **nơi thực thi các phép toán trên khóa** khỏi **nơi ứng dụng lưu định danh, chính sách và bản mã**:
+A good design separates **where operations on keys execute** from **where the application stores identifiers, policies, and ciphertexts**:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng"] -->|"Gửi key ID và yêu cầu được cấp quyền"| K["KMS/HSM"]
-    K -->|"Thực thi bằng KEK/khóa riêng được bảo vệ"| K
-    K -->|"Kết quả được phép: wrapped DEK, chữ ký, plaintext DEK nếu API hỗ trợ"| A
-    A -->|"Lưu bản mã + dữ liệu cần thiết để giải mã"| D[("Kho dữ liệu")]
-    M[("Metadata/policy/audit")] <-->|"Định danh, vòng đời, quyền, sự kiện"| K
-    A -->|"Tham chiếu key ID/version"| M
+    A["Application"] -->|"Sends key ID and authorized request"| K["KMS/HSM"]
+    K -->|"Executes with protected KEK/private key"| K
+    K -->|"Permitted result: wrapped DEK, signature, plaintext DEK if API supports"| A
+    A -->|"Stores ciphertext + data needed for decryption"| D[("Data Store")]
+    M[("Metadata/policy/audit")] <-->|"Identity, lifecycle, permissions, events"| K
+    A -->|"References key ID/version"| M
 ~~~
 
-**KMS (Key Management Service)** cung cấp API quản lý và sử dụng khóa, kiểm soát truy cập, trạng thái và thường tích hợp audit. **HSM (Hardware Security Module)** là ranh giới phần cứng chuyên dụng bảo vệ khóa và thực thi thao tác mật mã theo thiết kế thiết bị. Một KMS có thể dùng HSM ở tầng dưới; chúng không đồng nghĩa và không có nghĩa mọi API đều cho phép xuất khóa bản rõ.
+A **KMS (Key Management Service)** provides APIs for managing and using keys, access control, states, and usually integrated auditing. An **HSM (Hardware Security Module)** is a dedicated hardware boundary that protects keys and executes cryptographic operations per device design. A KMS can use an HSM underneath; they are not synonymous, and neither implies every API allows exporting plaintext keys.
 
-Ví dụ, với một khóa riêng **non-exportable**, ứng dụng gửi dữ liệu cần ký hoặc digest theo API được hỗ trợ rồi nhận chữ ký. Ứng dụng không thấy private key; nó dùng **key ID/handle** để chỉ định đối tượng và cần quyền thực hiện thao tác **Sign**. Public key được phát hành để kiểm tra chữ ký nhưng phải được liên kết đúng danh tính/nguồn phát hành, tránh bị thay thế.
+For example, with a **non-exportable** private key, the application sends the data or digest to be signed via a supported API and receives the signature. The application never sees the private key; it uses a **key ID/handle** to designate the object and requires permission to perform the **Sign** operation. The public key is published for signature verification, but must be accurately bound to the issuer/identity to prevent substitution.
 
-### 4.1. Envelope encryption: đâu là key material, đâu là metadata?
+### 4.1. Envelope Encryption: Which Part Is Key Material, Which Is Metadata?
 
-Envelope encryption thường dùng một **DEK** mã hóa dữ liệu và một **KEK** bảo vệ DEK:
+Envelope encryption typically uses a **DEK** to encrypt data and a **KEK** to protect the DEK:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant KMS as KMS/KEK
-    participant DB as Kho lưu trữ
+    participant DB as Storage
     App->>KMS: GenerateDataKey(key reference, context)
     KMS-->>App: plaintext DEK + wrapped DEK
-    Note over App: Dùng plaintext DEK tạm thời để AES-GCM
+    Note over App: Use plaintext DEK temporarily for AES-GCM
     App->>DB: ciphertext + nonce + tag + wrapped DEK + key reference
-    Note over App: Giảm thời gian DEK bản rõ tồn tại trong bộ nhớ
-    App->>KMS: Decrypt/Unwrap(wrapped DEK, context) khi cần
-    KMS-->>App: plaintext DEK nếu được cấp quyền
-    App->>DB: Đọc bản mã để giải mã trong ứng dụng
+    Note over App: Minimize plaintext DEK lifetime in memory
+    App->>KMS: Decrypt/Unwrap(wrapped DEK, context) when needed
+    KMS-->>App: plaintext DEK if authorized
+    App->>DB: Read ciphertext to decrypt in application
 ~~~
 
-Phân loại thành phần lưu trong bản ghi:
+Classification of components stored in a record:
 
-| Thành phần | Phân loại | Lưu ý |
+| Component | Classification | Notes |
 |---|---|---|
-| **plaintext DEK** | Key material bản rõ, **bí mật** | Chỉ tồn tại tạm thời trong nơi xử lý tin cậy; không ghi log, DB hoặc telemetry |
-| **wrapped DEK** | Key material đã mã hóa | Có thể lưu cùng bản mã, nhưng vẫn cần kiểm soát truy cập, integrity và KEK an toàn |
-| **KEK** | Key material bí mật | Ưu tiên ở KMS/HSM với quyền wrap/unwrap riêng |
-| **keyId/keyVersion** | Metadata tham chiếu | Lưu đủ thông tin để tìm lại đúng khóa hoặc đúng phiên bản khi giải mã |
-| **nonce, tag, AAD, format version** | Metadata của lần mã hóa hoặc thành phần xác thực | Nonce không cần bí mật, nhưng GCM đòi hỏi tính duy nhất theo khóa; AAD phải trùng khi giải mã |
-| **ciphertext** | Dữ liệu đã mã hóa | Không phải key material; bản mã và tag cần được bảo vệ khỏi thay đổi trái phép |
+| **plaintext DEK** | Plaintext key material, **secret** | Exists only temporarily in trusted processing; never write to logs, DB, or telemetry |
+| **wrapped DEK** | Encrypted key material | May be stored with ciphertext, yet still requires access control, integrity, and a secure KEK |
+| **KEK** | Secret key material | Prefer keeping in KMS/HSM with distinct wrap/unwrap permissions |
+| **keyId/keyVersion** | Reference metadata | Store enough info to locate the right key or version during decryption |
+| **nonce, tag, AAD, format version** | Per-encryption metadata or authentication component | Nonce need not be secret, but GCM requires per-key uniqueness; AAD must match on decryption |
+| **ciphertext** | Encrypted data | Not key material; ciphertext and tag must be protected from unauthorized modification |
 
-Trong Java/JCA, kết quả **AES/GCM/NoPadding** của **doFinal** thường chứa ciphertext nối với authentication tag. Nếu dùng định dạng này, không lưu thêm một tag giả hoặc giả định tag đã tự được tách thành field.
+In Java/JCA, the **AES/GCM/NoPadding** output from **doFinal** normally contains the ciphertext concatenated with the authentication tag. When using this format, do not store a dummy extra tag or assume the tag has automatically been split into a separate field.
 
-Ví dụ định dạng lưu trữ mang tính minh họa (các giá trị mã hóa dưới đây là placeholder, **không phải khóa thật**):
+Illustrative storage record example (the encoded values below are placeholders, **not real keys**):
 
 ~~~json
 {
@@ -149,11 +149,11 @@ Ví dụ định dạng lưu trữ mang tính minh họa (các giá trị mã h�
 }
 ~~~
 
-Ở bản ghi này, **wrappedDek** không được chuyển thành “metadata thường” chỉ vì nó được lưu dưới dạng chuỗi Base64. Base64 chỉ là mã hóa biểu diễn, không phải biện pháp bảo mật. **aadContext** chứa các dữ liệu được xác thực nhưng không mã hóa bởi AEAD; chỉ đặt thông tin không bí mật vào AAD. Cần xác định cách mã hóa byte AAD **nhất quán, không nhập nhằng** giữa lúc encrypt và decrypt, tránh phụ thuộc thứ tự key tùy ý trong JSON.
+In this record, **wrappedDek** does not turn into "ordinary metadata" merely because it is stored as a Base64 string. Base64 is only a representational encoding, not a security control. **aadContext** holds data authenticated but not encrypted by AEAD; place only non-secret data in AAD. Define a **consistent, unambiguous** byte encoding for AAD between encryption and decryption, avoiding reliance on arbitrary JSON key ordering.
 
-## 5. Ví dụ Java: vật liệu khóa nằm trong bộ nhớ, metadata đi cùng bản mã
+## 5. Java Example: Key Material in Memory, Metadata Accompanying Ciphertext
 
-Đoạn mã dùng Java 17+ và thư viện chuẩn để **minh họa ranh giới dữ liệu**, chưa phải trình quản lý khóa cho production. **SecretKey** là key material được truyền vào hàm. **EncryptedPayload** chỉ chứa định danh, phiên bản và các giá trị cần thiết để đọc bản mã.
+This code uses Java 17+ and the standard library to **illustrate data boundaries**, not a production key manager. **SecretKey** is key material passed into the method. **EncryptedPayload** holds only identifiers, version, and values needed to read the ciphertext.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -214,7 +214,7 @@ public final class KeyMaterialExample {
         cipher.init(Cipher.DECRYPT_MODE, correctDek,
                 new GCMParameterSpec(TAG_BITS, nonce));
         cipher.updateAAD(tenantId.getBytes(StandardCharsets.UTF_8));
-        return cipher.doFinal(ciphertextWithTag); // Sai tag/AAD => thất bại
+        return cipher.doFinal(ciphertextWithTag); // Wrong tag/AAD => fails
     }
 
     public static void main(String[] args) throws Exception {
@@ -224,112 +224,112 @@ public final class KeyMaterialExample {
 
         EncryptedPayload stored = encrypt(
                 exampleDek, "local-demo-key", "v1",
-                "Thông tin cần bảo vệ".getBytes(StandardCharsets.UTF_8),
+                "Sensitive information to protect".getBytes(StandardCharsets.UTF_8),
                 "tenant-42");
 
         byte[] restored = decrypt(exampleDek, stored, "tenant-42");
         System.out.println(new String(restored, StandardCharsets.UTF_8));
-        // Không in exampleDek.getEncoded() hay plaintext DEK ra log.
+        // Never print exampleDek.getEncoded() or plaintext DEK to logs.
     }
 }
 ~~~
 
-**Điểm cần hiểu khi chuyển sang production:**
+**Points to understand when moving to production:**
 
-1. **keyId** và **keyVersion** trong ví dụ chỉ là nhãn. Hàm **decrypt** nhận sẵn **correctDek**; bản thân chuỗi nhãn **không xác minh** đó là khóa đúng. Trong hệ thống thực, tầng KMS/repository phải ánh xạ và xác thực ID/version theo chính sách.
-2. Khóa sinh bằng **KeyGenerator** phù hợp để minh họa Java/JCA. Với envelope encryption thực tế, DEK có thể được KMS sinh và cung cấp cùng **wrapped DEK**, hoặc được tạo trong một thiết kế được kiểm soát tương đương. Không duy trì plaintext DEK vĩnh viễn trong cấu hình ứng dụng.
-3. Nonce ngẫu nhiên 96 bit cần **duy nhất trên mỗi lần mã hóa với cùng một DEK**. Khi khối lượng mã hóa lớn, cần phân tích xác suất trùng nonce, giới hạn lượng dữ liệu/operation theo khóa và cân nhắc cơ chế cấp nonce tránh trùng; không dùng bộ đếm tự reset khi nhiều instance dùng chung khóa.
-4. **AES-GCM** xác minh tag khi giải mã. Sai khóa, nonce, ciphertext, tag hoặc AAD thường khiến xác minh thất bại; không tự động “thử mọi khóa” hoặc bỏ qua xác minh để lấy plaintext.
-5. Ví dụ sử dụng **tenantId** làm AAD để ràng buộc bản mã với tenant. Với nhiều trường AAD, hãy dùng định dạng tuần tự hóa chuẩn hóa và có version, xác định rõ mọi thành phần nào được bảo vệ. Chính sách truy cập tenant vẫn phải được kiểm tra độc lập.
+1. **keyId** and **keyVersion** in the example are only labels. The **decrypt** method receives **correctDek** directly; the label strings themselves **do not verify** that it is the right key. In a real system, the KMS/repository layer must map and validate ID/version against policy.
+2. Generating a key via **KeyGenerator** is suitable for illustrating Java/JCA. In real envelope encryption, the DEK can be generated by the KMS and supplied alongside **wrapped DEK**, or generated within an equivalently controlled design. Never persist plaintext DEKs in application configuration.
+3. A 96-bit random nonce must be **unique for each encryption with the same DEK**. At high encryption volume, analyze nonce collision probability, limit data/operation count per key, and consider collision-free nonce allocation mechanisms; do not use an auto-resetting counter when multiple instances share a key.
+4. **AES-GCM** verifies the tag on decryption. A wrong key, nonce, ciphertext, tag, or AAD normally causes verification failure; never automatically "try every key" or skip verification to obtain plaintext.
+5. The example uses **tenantId** as AAD to bind ciphertext to a tenant. With multiple AAD fields, use a canonical, versioned serialization format clearly specifying every protected component. Tenant access policies must still be checked independently.
 
-## 6. Metadata giúp điều khiển vòng đời khóa như thế nào?
+## 6. How Does Metadata Control the Key Lifecycle?
 
-Một khóa có thể đi qua các trạng thái khái niệm sau; tên và tính hợp lệ của chuyển trạng thái phụ thuộc KMS:
+A key can pass through the following conceptual states; exact state names and valid transitions depend on the KMS:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Created: Tạo/nhập vật liệu khóa
-    Created --> Active: Kích hoạt theo policy
-    Active --> Disabled: Vô hiệu hóa
-    Disabled --> Active: Kích hoạt lại nếu được phép
-    Active --> Retired: Ngừng dùng cho dữ liệu mới
-    Retired --> Disabled: Chặn toàn bộ thao tác
-    Disabled --> PendingDeletion: Lên lịch hủy
-    PendingDeletion --> Destroyed: Hoàn tất thời gian chờ
+    [*] --> Created: Create/import key material
+    Created --> Active: Activate per policy
+    Active --> Disabled: Disable
+    Disabled --> Active: Re-enable if permitted
+    Active --> Retired: Stop using for new data
+    Retired --> Disabled: Block all operations
+    Disabled --> PendingDeletion: Schedule destruction
+    PendingDeletion --> Destroyed: Waiting period completes
     Destroyed --> [*]
 ~~~
 
-Đây là sơ đồ **khái niệm**, không phải cam kết API của nhà cung cấp. Một số nền tảng không có trạng thái **Retired** riêng; hệ thống có thể thực hiện bằng alias/policy và giữ phiên bản cũ ở quyền **decrypt-only**.
+This is a **conceptual** diagram, not a vendor API guarantee. Some platforms do not have a separate **Retired** state; the system can implement it via aliases/policies and keep old versions under **decrypt-only** permissions.
 
-| Sự kiện | Material có thay đổi không? | Metadata/chính sách cần làm gì? |
+| Event | Does Material Change? | What Must Metadata/Policy Do? |
 |---|---|---|
-| Tạo khóa | Có, phát sinh material mới | Ghi key ID, thuật toán, mục đích, owner, nơi lưu, trạng thái khởi tạo |
-| Kích hoạt | Thường không | Cho phép đúng thao tác và principal, đánh dấu thời điểm hiệu lực |
-| Sử dụng | Không nhất thiết | Kiểm tra quyền, trạng thái và mục đích; ghi audit tương ứng |
-| Xoay DEK | **Có**, tạo DEK mới | Bản mã mới tham chiếu DEK mới; dữ liệu cũ cần re-encrypt nếu muốn thay khóa thực sự |
-| Xoay KEK | **Có**, tạo KEK/version mới | Có thể re-wrap DEK mà không mã hóa lại toàn bộ payload, tùy thiết kế |
-| Thu hồi/vô hiệu hóa | Có thể **không** | Chặn các thao tác tương ứng; xem xét tác động đến dữ liệu cũ và bản sao lưu |
-| Hủy khóa | Có, material bị hủy/không thể sử dụng | Ghi nhận hủy, bằng chứng audit; dữ liệu cần khóa đó có thể không giải mã lại được |
+| Key creation | Yes, new material is generated | Record key ID, algorithm, purpose, owner, storage location, initial state |
+| Activation | Usually no | Permit the right operations and principals, record effective timestamp |
+| Usage | Not necessarily | Check permissions, state, and purpose; write corresponding audit entry |
+| Rotate DEK | **Yes**, creates new DEK | New ciphertexts reference the new DEK; old data needs re-encryption if truly changing keys |
+| Rotate KEK | **Yes**, creates new KEK/version | Can rewrap DEKs without re-encrypting entire payloads, depending on design |
+| Revoke/disable | Possibly **no** | Block corresponding operations; assess impact on legacy data and backups |
+| Destroy key | Yes, material is destroyed/unusable | Record destruction, audit evidence; data requiring that key may become unrecoverable |
 
-**Rotation không giống revocation và destruction.** Xoay vòng đưa vật liệu khóa hoặc phiên bản khóa mới vào sử dụng; thu hồi/vô hiệu hóa chặn quyền sử dụng; hủy làm mất khả năng sử dụng material, thường không thể đảo ngược. Chỉ đổi tên alias từ **v2** sang **v3** không tự mã hóa lại dữ liệu đã tạo bằng **v2**.
+**Rotation is not the same as revocation or destruction.** Rotation introduces new key material or a new key version into service; revocation/disabling blocks usage permissions; destruction renders material unusable, usually irreversibly. Simply renaming an alias from **v2** to **v3** does not automatically re-encrypt data created with **v2**.
 
-Ngoài ra, thời gian mã hóa dữ liệu mới bằng khóa cũ có thể ngừng trước thời điểm vô hiệu hóa khả năng giải mã. Đây là lý do metadata cần biểu diễn **quyền sử dụng theo mục đích và trạng thái**, chứ không chỉ một cờ **active=true/false**.
+Additionally, the period for encrypting new data with an old key may end before the time decryption capability is disabled. This is why metadata needs to represent **usage rights by purpose and state**, rather than just an **active=true/false** flag.
 
-## 7. Hai tình huống cần đặc biệt phân biệt
+## 7. Two Scenarios Requiring Special Distinction
 
-### 7.1. Ký số: public key cũng là material
+### 7.1. Digital Signatures: Public Keys Are Material Too
 
-Giả sử dịch vụ hóa đơn có signing key phiên bản **sign-7**. Private key ở HSM; dịch vụ ký thông qua API. Public key được công bố để bên nhận kiểm tra chữ ký.
+Suppose the invoice service has signing key version **sign-7**. The private key sits in an HSM; the service signs via API. The public key is published so recipients can verify signatures.
 
 - **Material:** private key, public key.
-- **Metadata khóa:** key ID, version, thuật toán ký, mục đích **sign**, trạng thái hiệu lực, owner, tham chiếu HSM.
-- **Metadata chữ ký/tài liệu:** key ID dùng để kiểm tra, thuật toán theo định dạng được chấp thuận, chữ ký và thông tin chứng thư nếu có.
+- **Key metadata:** key ID, version, signing algorithm, **sign** purpose, validity state, owner, HSM reference.
+- **Signature/document metadata:** key ID used for verification, algorithm in an accepted format, signature, and certificate information if present.
 
-Người xác minh phải lấy public key từ nguồn **đáng tin cậy** và kiểm tra sự ràng buộc giữa khóa, tổ chức ký và chính sách; chỉ tin vào một giá trị **kid** lấy từ header không đáng tin cậy có thể dẫn đến **key substitution**. Khi chuyển sang signing key mới, hệ thống thường vẫn cần phương án xác minh chữ ký lịch sử bằng khóa công khai cũ, theo chính sách lưu trữ và thời hạn xác thực.
+Verifiers must fetch the public key from a **trusted** source and validate the binding between the key, signing organization, and policy; blindly trusting a **kid** value taken from an untrusted header can lead to **key substitution**. When switching to a new signing key, the system typically still needs a way to verify historical signatures with the old public key, per retention policies and verification validity periods.
 
-### 7.2. Multi-tenant: ID, AAD và quyền truy cập phải nhất quán
+### 7.2. Multi-Tenant: ID, AAD, and Access Permissions Must Align
 
-Giả sử hai tenant dùng hai KEK khác nhau. Hệ thống phải đảm bảo:
+Suppose two tenants use two different KEKs. The system must ensure:
 
-- Tenant A chỉ có quyền gọi **GenerateDataKey/Decrypt** đối với tài nguyên khóa được phép cho A.
-- Bản mã của A lưu **đúng tham chiếu khóa/phiên bản và wrapped DEK**; không cho request từ B tự do chọn tham chiếu của A.
-- Tenant identity và các thông tin nghiệp vụ cần ràng buộc được đưa vào **AAD/encryption context** theo API, sau đó được kiểm tra lại lúc giải mã.
-- Quản trị viên chỉ được sửa các field vòng đời/owner/policy theo quyền rõ ràng; thay đổi được audit.
+- Tenant A only has permission to call **GenerateDataKey/Decrypt** on key resources authorized for A.
+- A's ciphertext stores the **correct key/version reference and wrapped DEK**; requests from B must not be allowed to freely choose A's reference.
+- Tenant identity and required business binding details are passed into **AAD/encryption context** per API, and re-verified on decryption.
+- Administrators may only modify lifecycle/owner/policy fields per explicit permissions; changes are audited.
 
-**AAD không thay IAM**, và IAM không thay việc xác thực bản mã. Một kiểm soát bảo vệ quyền gọi dịch vụ; kiểm soát còn lại bảo vệ sự ràng buộc mật mã của dữ liệu.
+**AAD does not replace IAM**, and IAM does not replace ciphertext authentication. One control protects permission to call the service; the other protects the cryptographic binding of the data.
 
-## 8. Nguy cơ thường gặp và cách phòng vệ
+## 8. Common Risks and Defenses
 
-| Lỗi thiết kế | Hậu quả | Kiểm soát ưu tiên |
+| Design Flaw | Consequence | Priority Control |
 |---|---|---|
-| Lưu raw AES key/private key trong Git, biến môi trường bị lộ, log hoặc DB thông thường | Lộ material, giải mã/ký giả mạo | Sử dụng KMS/HSM/secret store phù hợp; hạn chế export; tuyệt đối không log material |
-| Nghĩ rằng Base64 hoặc wrapped DEK là “không cần bảo vệ” | Rò rỉ bản mã khóa và thông tin hỗ trợ tấn công | Phân loại wrapped key là dữ liệu nhạy cảm; bảo vệ KEK, quyền đọc và tính toàn vẹn |
-| Chỉ lưu alias hiện tại, không lưu thông tin đủ để tìm lại khóa đã dùng | Không giải mã được bản ghi cũ sau rotation | Lưu tham chiếu phiên bản/định danh đúng theo hợp đồng KMS và wrapped DEK |
-| Tái sử dụng nonce AES-GCM với cùng khóa | Phá vỡ bảo đảm bảo mật và xác thực của GCM | Thiết kế nonce duy nhất theo khóa; phân bổ an toàn qua nhiều instance |
-| Cho phép thay keyId, algorithm hoặc AAD tùy ý | Lỗi giải mã, chọn nhầm khóa hoặc tấn công thay thế khóa | Validate thuật toán, kiểm soát tham chiếu, ràng buộc AAD và kiểm tra quyền |
-| Dùng chung key cho encryption và signing hoặc nhiều tenant không tách quyền | Tăng phạm vi ảnh hưởng khi lộ khóa | Tách khóa theo mục đích/tenant/độ nhạy; nguyên tắc least privilege |
-| Hủy KEK trước khi xử lý dữ liệu cũ | Mất khả năng unwrap DEK, gây mất dữ liệu | Lập kế hoạch re-wrap/khôi phục, kiểm thử dữ liệu và backup trước khi hủy |
-| Không audit thao tác sử dụng và thay đổi policy | Khó phát hiện sử dụng trái phép, khó truy vết | Log actor, action, resource ID/version, thời gian, kết quả; loại bỏ secret và plaintext |
+| Storing raw AES keys/private keys in Git, exposed env vars, logs, or regular DBs | Material leakage, forged decryption/signing | Use proper KMS/HSM/secret store; restrict export; never log material |
+| Thinking Base64 or wrapped DEKs "need no protection" | Key-ciphertext leakage and info aiding attacks | Classify wrapped keys as sensitive data; protect KEK, read access, and integrity |
+| Storing only the current alias, without enough info to find the key used | Cannot decrypt legacy records after rotation | Store version/identifier references per KMS contract alongside wrapped DEK |
+| Reusing AES-GCM nonces with the same key | Breaks GCM confidentiality and integrity guarantees | Design per-key unique nonces; allocate safely across instances |
+| Allowing arbitrary changes to keyId, algorithm, or AAD | Decryption errors, wrong key selection, or key substitution attacks | Validate algorithms, constrain references, bind AAD, and check permissions |
+| Sharing one key for encryption and signing or across tenants without isolation | Increases blast radius on key compromise | Separate keys by purpose/tenant/sensitivity; least privilege |
+| Destroying a KEK before handling legacy data | Inability to unwrap DEKs, causing data loss | Plan rewrap/recovery, test data and backups before destruction |
+| Not auditing usage and policy changes | Hard to detect unauthorized use, hard to trace | Log actor, action, resource ID/version, time, outcome; strip secrets and plaintext |
 
-Lưu ý: “non-exportable” là một đặc tính giúp thu hẹp bề mặt rò rỉ **material**, nhưng không ngăn người được cấp quyền **Sign/Decrypt** lạm dụng khóa. Vì vậy cần kiểm soát quyền sử dụng, hạn mức, phân tách vai trò và theo dõi bất thường, bên cạnh việc giữ khóa trong HSM.
+Note: "non-exportable" is a property that narrows the exposure surface for **material**, but it does not stop a principal granted **Sign/Decrypt** permission from abusing the key. Therefore, usage permission controls, quotas, role separation, and anomaly monitoring are needed alongside keeping keys in an HSM.
 
-## 9. Checklist khi thiết kế một key registry
+## 9. Checklist When Designing a Key Registry
 
-Trước khi đưa một kho quản lý khóa vào sử dụng, hãy kiểm tra:
+Before putting a key management store into service, verify:
 
-1. **Định nghĩa rõ loại khóa:** symmetric/asymmetric, DEK/KEK/signing, kích thước, thuật toán và mục đích được phép.
-2. **Không nhầm tham chiếu với material:** key ID, alias, handle không phải khóa bản rõ; wrapped key vẫn là material đã mã hóa.
-3. **Định danh ổn định:** lưu đủ key ID, phiên bản và thông tin wrapping để giải mã/kiểm tra chữ ký lịch sử; xác định ngữ nghĩa alias khi rotation.
-4. **Chính sách vòng đời rõ ràng:** ai được tạo, kích hoạt, xoay, vô hiệu hóa, lên lịch hủy; lúc nào khóa cũ còn được decrypt/verify.
-5. **Quyền tối thiểu:** tách quản trị chính sách với quyền sử dụng khóa; tách wrap, unwrap, sign, verify nếu dịch vụ cho phép.
-6. **Ràng buộc dữ liệu:** bảo đảm nonce duy nhất khi dùng GCM, xác thực AAD/encryption context và kiểm tra key reference ở lớp ứng dụng.
-7. **Audit có thể điều tra:** ghi ID tài nguyên, hành động, principal, timestamp, trạng thái thành công/thất bại; không ghi material, plaintext hay secret-bearing context.
-8. **Khôi phục và hủy:** nắm rõ backup, thời gian chờ xóa, phạm vi ảnh hưởng của việc hủy KEK và khả năng giải mã dữ liệu tồn lưu.
+1. **Clearly define key types:** symmetric/asymmetric, DEK/KEK/signing, size, algorithm, and permitted purposes.
+2. **Do not confuse references with material:** key IDs, aliases, and handles are not plaintext keys; wrapped keys are still encrypted material.
+3. **Stable identifiers:** store sufficient key ID, version, and wrapping info to decrypt/verify historical signatures; define alias semantics during rotation.
+4. **Clear lifecycle policies:** who can create, activate, rotate, disable, and schedule destruction; when old keys may still decrypt/verify.
+5. **Least privilege:** separate policy administration from key usage permissions; separate wrap, unwrap, sign, and verify if the service allows.
+6. **Data binding:** ensure unique nonces when using GCM, validate AAD/encryption context, and validate key references at the application layer.
+7. **Investigatable auditing:** record resource ID, action, principal, timestamp, success/failure status; never log material, plaintext, or secret-bearing context.
+8. **Recovery and destruction:** understand backups, deletion waiting periods, impact scope of KEK destruction, and decryption capability for retained data.
 
-## 10. Tự kiểm tra bằng một tình huống
+## 10. Self-Check with a Scenario
 
-Một dịch vụ lưu **ciphertext**, **nonce**, **wrapped DEK**, **keyId** và **keyVersion** trong bảng dữ liệu. Sau sáu tháng, quản trị viên đổi alias KEK sang phiên bản mới; dịch vụ vẫn phải đọc được dữ liệu cũ.
+A service stores **ciphertext**, **nonce**, **wrapped DEK**, **keyId**, and **keyVersion** in a data table. After six months, an administrator updates the KEK alias to a new version; the service must still read old data.
 
-**Phân tích:** ciphertext là dữ liệu đã mã hóa; nonce là tham số lần mã hóa; wrapped DEK là **vật liệu khóa ở dạng được bảo vệ**; keyId và keyVersion là **metadata tham chiếu**. Đổi alias không có nghĩa wrapped DEK cũ được tự động bọc lại. Dịch vụ cần giữ khả năng unwrap bằng đúng KEK cũ hoặc thực hiện **re-wrap** có kiểm soát rồi cập nhật tham chiếu/phiên bản tương ứng. Chỉ sau khi xác minh dữ liệu và đường khôi phục mới nên lên lịch vô hiệu hóa/hủy khóa cũ.
+**Analysis:** ciphertext is encrypted data; nonce is an encryption-operation parameter; wrapped DEK is **key material in protected form**; keyId and keyVersion are **reference metadata**. Changing an alias does not mean old wrapped DEKs are automatically rewrapped. The service must retain the ability to unwrap with the right old KEK or perform a controlled **rewrap** and update corresponding references/versions. Only after verifying data and recovery paths should disabling/destroying the old key be scheduled.
 
-**Điều cần ghi nhớ:** Bảo vệ key material giữ bí mật và năng lực mật mã; quản lý key metadata giúp hệ thống chọn đúng khóa, áp đúng quyền, theo dõi vòng đời và khôi phục dữ liệu. Cả hai đều là thành phần an ninh của hệ thống.
+**Key takeaway:** Protecting key material preserves secrecy and cryptographic capability; managing key metadata ensures the system selects the right key, enforces the right permissions, tracks the lifecycle, and recovers data. Both are security components of the system.

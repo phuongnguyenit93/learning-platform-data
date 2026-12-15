@@ -1,29 +1,29 @@
-# Resource ownership — Quyền sở hữu tài nguyên trong authorization
+# Resource ownership in authorization
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **resource ownership** và phân biệt chủ sở hữu với người tạo, người đang thao tác, người quản trị và tenant chứa tài nguyên.
-2. Mô hình hóa quan hệ sở hữu ở cấp đối tượng và hiểu tại sao **owner** không mặc nhiên được làm mọi hành động.
-3. Kết hợp ownership với **subject, action, resource, context**, RBAC, ABAC, chia sẻ tài nguyên và phạm vi tenant để ra quyết định cấp quyền tại server.
-4. Thiết kế API tạo, đọc, cập nhật, chuyển chủ sở hữu và xóa tài nguyên mà không tin các thuộc tính do client tự khai.
-5. Kiểm thử truy cập ngang đối tượng, truy cập chéo tenant, chiếm quyền sở hữu và các lỗi xảy ra khi trạng thái quyền thay đổi đồng thời.
+1. Explain **resource ownership** and distinguish the owner from the creator, the acting user, the administrator, and the tenant containing the resource.
+2. Model object-level ownership relationships and understand why an **owner** is not implicitly permitted to perform every action.
+3. Combine ownership with **subject, action, resource, context**, RBAC, ABAC, resource sharing, and tenant scope to make server-side authorization decisions.
+4. Design APIs to create, read, update, transfer ownership, and delete resources without trusting client-asserted attributes.
+5. Test horizontal object access, cross-tenant access, ownership hijacking, and defects that occur when authorization state changes concurrently.
 
-## 1. Resource ownership là gì?
+## 1. What is resource ownership?
 
-Trong hệ thống authorization, **resource ownership** là quan hệ xác định **chủ thể nào được coi là chủ sở hữu của một tài nguyên cụ thể**, theo quy tắc nghiệp vụ của ứng dụng. Quan hệ này thường được biểu diễn bằng thuộc tính như `ownerId`, quan hệ trong bảng cấp quyền, hoặc cấu trúc sở hữu theo nhóm/tổ chức.
+In an authorization system, **resource ownership** is the relationship that determines **which subject is considered the owner of a specific resource**, according to the application's business rules. This relationship is typically represented by an attribute such as `ownerId`, a relation in an authorization table, or a group/organization ownership structure.
 
-Ví dụ ở ứng dụng quản lý tài liệu nhiều doanh nghiệp:
+For example, in a multi-tenant enterprise document management application:
 
-- Minh là thành viên đang hoạt động của tenant `T-A`.
-- Minh tạo tài liệu `D-101` và hệ thống ghi `D-101.ownerId = user-minh`.
-- Lan cũng là thành viên `T-A`, có role `editor`, nhưng không phải owner của `D-101`.
-- Hoa là thành viên `T-B`, không thuộc `T-A`.
+- Minh is an active member of tenant `T-A`.
+- Minh creates document `D-101`, and the system records `D-101.ownerId = user-minh`.
+- Lan is also a member of `T-A`, has the `editor` role, but is not the owner of `D-101`.
+- Hoa is a member of `T-B` and does not belong to `T-A`.
 
-Nếu chính sách nêu rõ *editor chỉ được sửa tài liệu do mình sở hữu khi tài liệu đang ở trạng thái draft*, Minh có thể được cấp quyền sửa `D-101`, còn Lan và Hoa không được phép theo chính sách này. Việc cả Minh và Lan cùng là `editor` không làm quan hệ owner biến mất.
+If the policy states that *an editor may only update a document they own while the document is in draft status*, Minh can be granted permission to update `D-101`, whereas Lan and Hoa are not permitted under this policy. The fact that both Minh and Lan are `editor` does not erase the owner relationship.
 
-Một quyết định quyền cụ thể có thể được diễn đạt:
+A specific authorization decision can be expressed as:
 
 ~~~text
 authorize(
@@ -34,68 +34,68 @@ authorize(
 ) -> Permit
 ~~~
 
-**Ownership là một thuộc tính phục vụ quyết định authorization, không phải bằng chứng xác thực.** Biết `ownerId` của tài liệu không chứng minh người gửi request là owner; server phải xác thực chủ thể và đối chiếu với quan hệ sở hữu thực.
+**Ownership is an attribute used for authorization decisions, not proof of authentication.** Knowing a document's `ownerId` does not prove that the request sender is the owner; the server must authenticate the subject and verify it against the actual ownership relationship.
 
-### “Sở hữu” trong ứng dụng khác với sở hữu pháp lý
+### “Ownership” in an application differs from legal ownership
 
-`ownerId` thường thể hiện **quyền quản lý nghiệp vụ** hoặc một quan hệ phụ trách trong phần mềm. Nó không nhất thiết là bằng chứng quyền sở hữu trí tuệ hay quyền tài sản theo pháp luật. Chẳng hạn nhân viên tạo báo cáo của công ty có thể là `ownerId` phục vụ phân quyền trong ứng dụng, còn dữ liệu vẫn thuộc tổ chức theo hợp đồng và quy định. Tránh suy diễn quyền pháp lý từ một cột database.
+`ownerId` usually represents **business management authority** or an assigned stewardship relationship in software. It is not necessarily proof of intellectual property rights or legal property ownership. For example, an employee who creates a company report may be the `ownerId` for application access control, while the data still belongs to the organization under contracts and regulations. Avoid inferring legal rights from a database column.
 
-## 2. Phân biệt owner với những vai trò liên quan
+## 2. Distinguishing the owner from related roles
 
-Các trường dưới đây có thể trùng giá trị nhưng mang ý nghĩa khác nhau:
+The fields below may hold overlapping values, yet carry different meanings:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Owner** | Hiện ai có quan hệ sở hữu đối tượng theo nghiệp vụ? | `D-101.ownerId = Minh` |
-| **Creator / createdBy** | Ai thực sự tạo đối tượng ban đầu? | `D-101.createdBy = Lan` |
-| **Actor / authenticated principal** | Ai đang gửi yêu cầu này? | Lan gọi API đọc `D-101` |
-| **Tenant / organization** | Tài nguyên nằm trong ranh giới tổ chức nào? | `D-101.tenantId = T-A` |
-| **Role** | Chủ thể được gán nhóm quyền chức năng nào, trong phạm vi nào? | Minh là `editor` tại `T-A` |
-| **Assignee / custodian** | Ai được giao xử lý hoặc chăm sóc đối tượng? | Lan phụ trách rà soát tài liệu |
-| **Shared user / collaborator** | Ai được cấp quyền cụ thể trên đối tượng? | Bình được chia sẻ `document.read` |
-| **Parent owner** | Ai sở hữu tài nguyên cha? | Project chứa `D-101` có owner khác Minh |
+| **Owner** | Who currently holds the business ownership relationship for the object? | `D-101.ownerId = Minh` |
+| **Creator / createdBy** | Who actually created the object initially? | `D-101.createdBy = Lan` |
+| **Actor / authenticated principal** | Who is sending this request? | Lan calls the API to read `D-101` |
+| **Tenant / organization** | Within which organizational boundary does the resource reside? | `D-101.tenantId = T-A` |
+| **Role** | Which functional permission group is assigned to the subject, and in what scope? | Minh is an `editor` in `T-A` |
+| **Assignee / custodian** | Who is assigned to handle or care for the object? | Lan is responsible for reviewing the document |
+| **Shared user / collaborator** | Who has been granted specific permissions on the object? | Binh is shared `document.read` |
+| **Parent owner** | Who owns the parent resource? | The project containing `D-101` has an owner other than Minh |
 
-Đặc biệt, **`createdBy` không tương đương `ownerId`**. Một service account có thể tạo tài liệu thay người dùng; người tạo ban đầu không nhất thiết là chủ hiện tại. Sau khi tài liệu được chuyển quyền sở hữu, `createdBy` nên giữ nguyên để phục vụ truy vết, còn `ownerId` có thể đổi theo nghiệp vụ.
+In particular, **`createdBy` is not equivalent to `ownerId`**. A service account might create a document on behalf of a user; the initial creator is not necessarily the current owner. After a document's ownership is transferred, `createdBy` should remain unchanged for traceability, while `ownerId` may change according to business rules.
 
-### Owner có thể là người, nhóm hoặc tổ chức
+### An owner can be a person, group, or organization
 
-Một số hệ thống quy định owner là **một user**; hệ thống khác quy định owner là **team, project hoặc organization**, hoặc có nhiều đồng sở hữu. Cần định nghĩa rõ:
+Some systems define an owner as **a single user**; other systems define an owner as a **team, project, or organization**, or allow multiple co-owners. This must be clearly defined:
 
-- **Đơn chủ sở hữu:** mỗi tài nguyên có đúng một owner; ví dụ `owner_user_id`.
-- **Chủ sở hữu theo nhóm:** quyền phát sinh từ tư cách thành viên nhóm; ví dụ `owner_team_id`.
-- **Đồng sở hữu:** có nhiều quan hệ được quản lý riêng với hiệu lực và phạm vi được định nghĩa.
-- **Chủ sở hữu gián tiếp:** owner được suy ra qua quan hệ tài nguyên cha, ví dụ `document -> project -> workspace`.
+- **Single owner:** each resource has exactly one owner; for example, `owner_user_id`.
+- **Group ownership:** permissions derive from group membership; for example, `owner_team_id`.
+- **Co-ownership:** multiple relationships are managed separately with defined validity and scope.
+- **Indirect ownership:** the owner is inferred through a parent resource relationship, such as `document -> project -> workspace`.
 
-Không nên vừa cho phép `owner_user_id` vừa cho phép `owner_team_id` mà không xác định **quy tắc ưu tiên**: trường nào thắng nếu cả hai có giá trị, ai được chuyển ownership, và quyền của thành viên nhóm bị thu hồi sẽ thay đổi thế nào.
+Do not allow both `owner_user_id` and `owner_team_id` without defining **precedence rules**: which field wins if both are populated, who is permitted to transfer ownership, and how permissions change when a group member is revoked.
 
-## 3. Owner không đồng nghĩa toàn quyền
+## 3. Owner does not imply full permissions
 
-Một nguyên tắc quan trọng: **“is owner” chỉ là một điều kiện có thể cần, không mặc nhiên là điều kiện đủ**.
+An important principle: **“is owner” is only a potentially necessary condition, not implicitly a sufficient condition**.
 
-| Action | Chính sách minh họa | Owner có mặc định được phép không? |
+| Action | Illustrative policy | Is the owner permitted by default? |
 | --- | --- | --- |
-| `document.read` | Thành viên active cùng tenant đọc tài liệu thường; tài liệu restricted chỉ owner hoặc người được chia sẻ rõ ràng được đọc | Phải kiểm tra tenant, trạng thái và chính sách đọc |
-| `document.update` | Editor active, là owner, tài liệu `draft` | Không nếu role/status không phù hợp |
-| `document.delete` | Editor active, là owner, draft và không có ràng buộc lưu trữ | Không nếu có legal hold hoặc policy cấm xóa |
-| `document.share` | Owner có quyền chia sẻ trong phạm vi tenant theo rule riêng | Không thể tự chia sẻ ra tenant khác nếu policy cấm |
-| `document.transferOwnership` | Owner active, đủ quyền transfer, người nhận hợp lệ, thỏa quy trình phê duyệt | Không được đổi `ownerId` tùy ý |
-| `document.approve` | Chỉ reviewer được phân công, không phải người soạn nếu có quy tắc tách nhiệm vụ | Owner có thể **không** được duyệt |
-| `attachment.download` | Có quyền download tệp sau khi xét quan hệ với document | Ownership trên document chưa chắc cho phép tải mọi tệp |
+| `document.read` | Active members in the same tenant read normal documents; restricted documents can only be read by the owner or explicitly shared users | Must check tenant, state, and read policy |
+| `document.update` | Active editor, is owner, document is `draft` | No, if role/status does not match |
+| `document.delete` | Active editor, is owner, draft, and no retention constraints | No, if a legal hold or policy forbids deletion |
+| `document.share` | Owner can share within the tenant scope under dedicated rules | Cannot share to another tenant if policy forbids it |
+| `document.transferOwnership` | Active owner, authorized to transfer, valid recipient, satisfies approval workflow | Cannot arbitrarily change `ownerId` |
+| `document.approve` | Only an assigned reviewer, not the author if separation of duties applies | The owner may **not** be permitted to approve |
+| `attachment.download` | Download permission after evaluating relationship with the document | Ownership of the document does not necessarily permit downloading every file |
 
-Các quy tắc này mang tính **minh họa**. Khi thiết kế thực tế, nghiệp vụ phải trả lời từng hành động: owner được đọc hay sửa đến đâu, có thể xóa lúc nào, ai được chuyển ownership, và có ngoại lệ cho quản trị viên hay không.
+These rules are **illustrative**. In real design, business requirements must answer for each action: how far the owner can read or edit, when they can delete, who can transfer ownership, and whether exceptions exist for administrators.
 
-Sự khác biệt giữa authorization theo role và theo owner:
+The difference between role-based and owner-based authorization:
 
-- **RBAC:** “Minh có role editor tại tenant `T-A` không?”
-- **Quan hệ cấp đối tượng:** “Minh có thực sự là owner của `D-101` không?”
-- **ABAC:** “Tài liệu có đang ở trạng thái `draft` và không bị khóa không?”
-- **Tenant isolation:** “Minh có membership active tại tenant chứa `D-101` không?”
+- **RBAC:** “Does Minh have the `editor` role in tenant `T-A`?”
+- **Object-level relationship:** “Is Minh actually the owner of `D-101`?”
+- **ABAC:** “Is the document currently in `draft` status and unlocked?”
+- **Tenant isolation:** “Does Minh have an active membership in the tenant containing `D-101`?”
 
-Permit chỉ được đưa ra khi **tất cả điều kiện bắt buộc cho action** cùng thỏa mãn.
+`Permit` is issued only when **all required conditions for the action** are simultaneously satisfied.
 
-## 4. Xác định owner từ dữ liệu tin cậy
+## 4. Determining the owner from trusted data
 
-Client được quyền gửi `documentId` để nói tài liệu nào đang được yêu cầu, nhưng không được tự khẳng định:
+The client is allowed to send `documentId` to specify which document is being requested, but must not self-assert:
 
 ~~~json
 {
@@ -106,38 +106,38 @@ Client được quyền gửi `documentId` để nói tài liệu nào đang đ�
 }
 ~~~
 
-Các thuộc tính `ownerId`, `tenantId` và `role` trong payload trên **không phải chứng cứ cấp quyền**. Nếu server dùng trực tiếp chúng để xác định quyền, kẻ tấn công có thể thay `ownerId` thành chính họ hoặc thay tenant để truy cập đối tượng khác.
+The `ownerId`, `tenantId`, and `role` attributes in the payload above are **not authorization evidence**. If the server uses them directly to determine permissions, an attacker can change `ownerId` to themselves or change the tenant to access another object.
 
-Thay vào đó, server:
+Instead, the server:
 
-1. Xác thực request để xác định **subject thực**.
-2. Tra resource theo ID, đọc **owner và tenant thực** từ database.
-3. Đọc membership/role của subject tại **tenant thực của resource** từ nguồn đáng tin.
-4. Xác định action chuẩn ở server, đọc thêm context như trạng thái tài liệu, phân loại và chính sách khóa.
-5. Đánh giá policy; chỉ **Permit rõ ràng** mới được thực thi.
-6. Đảm bảo kết quả truy vấn/ghi vẫn nằm trong ranh giới cho phép và lưu audit.
+1. Authenticates the request to determine the **real subject**.
+2. Looks up the resource by ID and reads the **real owner and tenant** from the database.
+3. Reads the subject's membership/role in the **resource's real tenant** from a trusted source.
+4. Determines the canonical action on the server and reads additional context such as document status, classification, and lock policy.
+5. Evaluates the policy; only an explicit **Permit** is executed.
+6. Ensures the query/write result stays within the permitted boundary and records an audit log.
 
 ~~~mermaid
 flowchart TD
-    A["Request: subject + action + resourceId"] --> B["Xác thực subject"]
-    B --> C["Tra resource từ server"]
-    C --> D["Đọc owner, tenant, status, quan hệ cha"]
-    D --> E["Đọc role/membership và policy"]
-    E --> F{"Tất cả điều kiện action thỏa?"}
-    F -->|Không| G["Deny và audit"]
-    F -->|Có| H["Permit: thực thi trong phạm vi ràng buộc"]
-    H --> I["Lọc kết quả, audit"]
+    A["Request: subject + action + resourceId"] --> B["Authenticate subject"]
+    B --> C["Look up resource on server"]
+    C --> D["Read owner, tenant, status, parent relationships"]
+    D --> E["Read role/membership and policy"]
+    E --> F{"All action conditions satisfied?"}
+    F -->|No| G["Deny and audit"]
+    F -->|Yes| H["Permit: execute within constraints"]
+    H --> I["Filter results, audit"]
 ~~~
 
-### Quan hệ cha–con không tự động trao mọi quyền
+### Parent–child relationships do not automatically grant all permissions
 
-Giả sử `Attachment F-9` thuộc `Document D-101`, tài liệu thuộc `Project P-4`, project thuộc `T-A`. Khi tải tệp, phải kiểm tra `F-9.documentId = D-101`, `D-101.projectId = P-4` và tenant thực của quan hệ, **không chỉ so ID xuất hiện trên URL**.
+Suppose `Attachment F-9` belongs to `Document D-101`, the document belongs to `Project P-4`, and the project belongs to `T-A`. When downloading the file, the server must verify `F-9.documentId = D-101`, `D-101.projectId = P-4`, and the actual tenant of the relationship, **not merely compare IDs appearing in the URL**.
 
-Quyền làm owner của project chỉ mở rộng tới document/attachment nếu có **chính sách thừa kế tường minh**. Ví dụ owner project có thể xem danh sách tài liệu nhưng không được đọc tệp chứa thông tin lương. Mỗi điểm truy cập như tải tệp, tìm kiếm, xuất CSV và job nền cần kiểm tra ở độ chi tiết phù hợp.
+Project owner permissions extend to documents/attachments only if an **explicit inheritance policy** exists. For example, a project owner may be allowed to view the document list but not read files containing payroll information. Every access path—such as file download, search, CSV export, and background jobs—must perform checks at the appropriate granularity.
 
-## 5. Mô hình dữ liệu cho ownership
+## 5. Data modeling for ownership
 
-Với ứng dụng tài liệu có một owner là user, mô hình đơn giản:
+For a document application with a single user owner, a simple model is:
 
 ~~~sql
 CREATE TABLE documents (
@@ -151,43 +151,43 @@ CREATE TABLE documents (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Khóa ngoại và ràng buộc miền giá trị cần được bổ sung theo schema thực tế.
--- Membership quyết định user có thuộc đúng tenant và đang active không.
+-- Foreign keys and domain constraints should be added according to the actual schema.
+-- Membership determines whether the user belongs to the right tenant and is active.
 ~~~
 
-Các quyết định quan trọng cho schema:
+Key schema decisions:
 
-- **`tenant_id`:** xác định biên cô lập dữ liệu; không nên thay đổi vô tình chỉ vì đổi owner.
-- **`owner_id`:** thể hiện quyền sở hữu hiện hành; bắt buộc trỏ đến chủ thể hợp lệ theo quy tắc nghiệp vụ.
-- **`created_by`:** lưu tác nhân tạo ban đầu, dùng cho truy vết; không sửa mỗi khi owner thay đổi.
-- **`version`:** hỗ trợ phát hiện ghi đè hoặc chuyển ownership đồng thời.
-- **`status`:** ảnh hưởng quyền theo trạng thái; ví dụ đã duyệt không được sửa.
+- **`tenant_id`:** defines the data isolation boundary; must not change accidentally just because the owner changes.
+- **`owner_id`:** represents current ownership; must point to a valid subject according to business rules.
+- **`created_by`:** stores the initial creating actor for traceability; do not overwrite whenever the owner changes.
+- **`version`:** supports detecting concurrent overwrites or concurrent ownership transfers.
+- **`status`:** affects state-based permissions; for example, approved documents cannot be edited.
 
-Nếu ràng buộc “owner phải là thành viên của tenant” là bất biến dữ liệu, nên bảo vệ bằng kiến trúc quan hệ phù hợp (khóa ngoại kết hợp tới membership khi schema cho phép), transaction và kiểm tra ứng dụng. Riêng **membership active** thường thay đổi theo thời gian; cần quy định thế nào nếu owner bị vô hiệu hóa: tài nguyên tồn tại nhưng bị đóng băng, chuyển cho người quản lý hay dùng quy trình thu hồi/chuyển giao.
+If the constraint “the owner must be a member of the tenant” is a data invariant, protect it with appropriate relational design (a composite foreign key to membership where the schema allows), transactions, and application checks. **Active membership**, in particular, changes over time; it must be specified what happens if an owner is deactivated: whether the resource remains frozen, is transferred to a manager, or goes through a revocation/handover workflow.
 
-### Ownership theo quan hệ thay vì một cột
+### Relationship-based ownership instead of a single column
 
-Khi hệ thống cho phép nhiều owner hoặc các loại chủ thể khác nhau, có thể dùng bảng quan hệ:
+When a system allows multiple owners or different subject types, a relationship table can be used:
 
 ~~~text
 resources(id, tenant_id, type, ...)
 resource_relations(resource_id, subject_type, subject_id, relation, ...)
 
-Ví dụ:
+Example:
   (D-101, user, Minh, owner)
   (D-101, user, Lan, editor)
   (D-101, team, Platform, viewer)
 ~~~
 
-Đó là nền tảng của **Relationship-Based Access Control (ReBAC)**. Hệ thống có thể suy ra quyền từ cạnh quan hệ như `owner`, `editor`, `member`, nhưng vẫn cần kiểm tra role, tenant, action và ngữ cảnh. Khi dùng mô hình quan hệ, phải ngăn client tự ghi quan hệ `owner` hay `admin` nếu chưa qua policy cấp quyền.
+This is the foundation of **Relationship-Based Access Control (ReBAC)**. The system can derive permissions from relationship edges such as `owner`, `editor`, and `member`, but still must check role, tenant, action, and context. When using a relationship model, the server must prevent clients from directly writing `owner` or `admin` relations without passing through an authorization policy.
 
-## 6. Kiểm tra ownership tại server
+## 6. Server-side ownership checks
 
-Xét một policy minh họa cho `document.update`:
+Consider an illustrative policy for `document.update`:
 
-> Một user được sửa document khi user đã xác thực, membership active tại tenant chứa document, role `editor`, user là owner hiện tại và document vẫn ở trạng thái `draft`.
+> A user may update a document when the user is authenticated, has an active membership in the tenant containing the document, has the `editor` role, is the current owner, and the document is still in `draft` status.
 
-### Hàm policy rõ đầu vào
+### Policy function with explicit inputs
 
 ~~~ts
 type Subject = { id: string; authenticated: boolean };
@@ -239,13 +239,13 @@ function canUpdateOwnedDocument(
 }
 ~~~
 
-Điểm then chốt: `subject.id` được lấy từ danh tính đã xác thực, `document.ownerId` và `document.tenantId` từ bản ghi do server tra, còn membership được nạp từ hệ thống quản lý tenant. Hàm này chỉ xét **một hành động**; đọc, xóa, duyệt và chuyển owner cần policy riêng.
+The key point: `subject.id` comes from the authenticated identity, `document.ownerId` and `document.tenantId` come from the server-looked-up record, and `membership` is loaded from the tenant management system. This function evaluates only **a single action**; reading, deleting, approving, and transferring the owner require separate policies.
 
-### Handler bảo vệ cả trước và khi ghi
+### Handler protecting both before and during the write
 
 ~~~ts
 async function patchDocument(request: Request, documentId: string) {
-  // Các hàm repository/response/validation là ví dụ minh họa.
+  // Repository/response/validation functions are illustrative examples.
   const subject = await requireAuthenticatedSubject(request);
   const document = await repository.getDocument(documentId);
   if (!document) return notFound();
@@ -269,7 +269,7 @@ async function patchDocument(request: Request, documentId: string) {
   });
   if (decision.effect !== "Permit") return forbidden();
 
-  // Không cho PATCH thông thường cập nhật ownerId, tenantId, createdBy.
+  // Do not allow regular PATCH to update ownerId, tenantId, createdBy.
   const changes = validateEditableFields(request);
 
   const result = await repository.updateOwnedDraft({
@@ -284,11 +284,11 @@ async function patchDocument(request: Request, documentId: string) {
 }
 ~~~
 
-`validateEditableFields` phải dùng danh sách trường cho phép (allowlist), chẳng hạn `title` và `body`, không spread toàn bộ request body vào câu lệnh cập nhật. Nếu client gửi `ownerId`, `tenantId`, `createdBy` hoặc `role` qua PATCH, các trường đó **không được tác động đến trạng thái bảo vệ**.
+`validateEditableFields` must use an allowlist of permitted fields, such as `title` and `body`, rather than spreading the entire request body into the update statement. If a client sends `ownerId`, `tenantId`, `createdBy`, or `role` via PATCH, those fields **must not affect protected state**.
 
-### Tăng độ an toàn bằng điều kiện ngay trên SQL
+### Increasing safety with SQL-level conditions
 
-Kiểm tra ownership trước lệnh update vẫn có nguy cơ **time-of-check/time-of-use (TOCTOU)**: tài liệu có thể đổi owner, status hoặc version giữa hai bước. Ví dụ truy vấn cập nhật có ràng buộc:
+Checking ownership before the update statement still carries a **time-of-check/time-of-use (TOCTOU)** risk: the document's owner, status, or version might change between the two steps. Example constrained update query:
 
 ~~~sql
 UPDATE documents AS d
@@ -310,15 +310,15 @@ WHERE d.id = :document_id
 RETURNING d.id, d.version;
 ~~~
 
-Nếu không có hàng nào được cập nhật, server không được coi đó là thành công; cần trả kết quả từ chối/xung đột phù hợp mà không làm lộ thông tin về tài nguyên thuộc người khác. Với hệ thống có thu hồi membership đồng thời, thời điểm nhất quán của việc đọc membership và ghi dữ liệu còn phụ thuộc isolation level/transaction; có thể cần khóa, version hoặc cơ chế đồng bộ theo mô hình dữ liệu cụ thể.
+If zero rows are updated, the server must not treat it as a success; it must return an appropriate denial/conflict response without leaking information about resources belonging to others. In systems with concurrent membership revocation, the consistency point between reading membership and writing data also depends on isolation level/transactions; locking, versioning, or synchronization mechanisms may be needed depending on the specific data model.
 
-**Defense in depth:** PostgreSQL Row-Level Security (RLS) hoặc các cơ chế lọc cấp database có thể tăng thêm lớp bảo vệ, nhưng phải cấu hình tenant/user context bằng dữ liệu tin cậy trên kết nối, xem xét quyền bypass của service account và không coi RLS là lý do bỏ qua policy nghiệp vụ.
+**Defense in depth:** PostgreSQL Row-Level Security (RLS) or database-level filtering mechanisms can add an extra layer of protection, but tenant/user context must be configured on the connection from trusted data, service account bypass privileges must be accounted for, and RLS must not be treated as a reason to omit business policies.
 
-## 7. Tạo mới: ai được đặt owner ban đầu?
+## 7. Creation: who gets set as the initial owner?
 
-Trong các request tạo resource, `ownerId` chưa tồn tại trong database. Vì vậy phải định nghĩa **quy tắc gán chủ sở hữu ban đầu**, thay vì nhận mọi giá trị từ client.
+In resource creation requests, `ownerId` does not yet exist in the database. Therefore, an **initial owner assignment rule** must be defined instead of accepting arbitrary values from the client.
 
-Ví dụ khi một editor tạo tài liệu cho chính mình:
+Example when an editor creates a document for themselves:
 
 ~~~ts
 async function createDocument(request: Request) {
@@ -328,9 +328,9 @@ async function createDocument(request: Request) {
 
   const input = validateCreateDocumentFields(request);
   const document = await repository.createDocument({
-    tenantId: tenant.id,        // Tenant đã được server xác minh.
-    ownerId: actor.id,          // Theo policy: người tạo là owner ban đầu.
-    createdBy: actor.id,        // Chủ thể thực sự tạo.
+    tenantId: tenant.id,        // Tenant verified by the server.
+    ownerId: actor.id,          // Per policy: creator is the initial owner.
+    createdBy: actor.id,        // Actual creating subject.
     title: input.title,
     status: "draft"
   });
@@ -338,26 +338,26 @@ async function createDocument(request: Request) {
 }
 ~~~
 
-Nếu nghiệp vụ cho phép admin tạo tài liệu **thay người khác**, cần action riêng như `document.createForUser` và kiểm tra target có membership hợp lệ ở đúng tenant, actor có quyền gán owner, và có đáp ứng quy trình phê duyệt hay không. Không nên cho phép mọi người chọn `ownerId` tùy ý chỉ vì họ được gọi `document.create`.
+If the business logic allows an admin to create a document **on behalf of someone else**, a separate action such as `document.createForUser` is needed, verifying that the target has a valid membership in the exact tenant, the actor has permission to assign an owner, and any approval workflow is satisfied. Everyone must not be allowed to pick an arbitrary `ownerId` simply because they can call `document.create`.
 
-Với job nền chạy dưới service account, phân biệt **actor kỹ thuật** đã tạo bản ghi, **người yêu cầu nghiệp vụ** và **owner dự kiến**. Không tự coi service account có toàn quyền gán ownership cho bất kỳ user/tenant nào.
+For background jobs running under a service account, distinguish between the **technical actor** that created the record, the **business requester**, and the **intended owner**. Do not assume a service account has blanket authority to assign ownership to any user or tenant.
 
-## 8. Chuyển quyền sở hữu (ownership transfer)
+## 8. Ownership transfer
 
-Đổi `ownerId` là một **thao tác cấp quyền nhạy cảm**: người nhận có thể có thêm khả năng xem, sửa, chia sẻ hoặc xóa tài nguyên. Vì vậy, nên dùng endpoint và policy riêng, ví dụ `POST /documents/:id/transfer-ownership`.
+Changing `ownerId` is a **sensitive privilege-granting operation**: the recipient may gain additional abilities to view, edit, share, or delete the resource. Therefore, a dedicated endpoint and policy should be used, such as `POST /documents/:id/transfer-ownership`.
 
-### Các điều kiện cần được định nghĩa
+### Conditions that must be defined
 
-Một quy trình chuyển owner an toàn thường xác minh:
+A secure ownership transfer workflow typically verifies:
 
-1. **Actor được phép yêu cầu chuyển:** owner hiện tại hoặc quản trị viên đúng phạm vi có quyền `document.transferOwnership`.
-2. **Target hợp lệ:** tài khoản/người nhận tồn tại, membership active tại tenant của tài liệu, có loại chủ thể phù hợp với mô hình owner.
-3. **Phạm vi không bị đổi lén:** việc chuyển owner trong cùng tenant không đồng nghĩa với di chuyển tài liệu sang tenant khác.
-4. **Trạng thái cho phép:** tài liệu có thể phải ở `draft`, không bị khóa, không có legal hold, hoặc phải đi qua phê duyệt.
-5. **Yêu cầu xác thực và xác nhận:** chuyển giao nhạy cảm có thể đòi step-up authentication, người nhận chấp thuận hoặc quy trình duyệt.
-6. **Tính nguyên tử:** kiểm tra điều kiện và đổi owner trong một transaction; ghi audit và phát sự kiện phù hợp khi chuyển thành công.
+1. **Actor is authorized to request transfer:** the current owner or an appropriately scoped administrator has `document.transferOwnership` permission.
+2. **Valid target:** the target account/recipient exists, has an active membership in the document's tenant, and has a subject type matching the ownership model.
+3. **Scope is not silently altered:** transferring ownership within the same tenant does not mean moving the document to another tenant.
+4. **Permitted state:** the document may need to be in `draft`, unlocked, without a legal hold, or have passed approval.
+5. **Authentication and confirmation requirements:** sensitive transfers may require step-up authentication, recipient acceptance, or an approval workflow.
+6. **Atomicity:** verify conditions and change the owner within a single transaction; record an audit entry and emit appropriate events upon successful transfer.
 
-Ví dụ sơ đồ:
+Example sequence diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -365,29 +365,29 @@ sequenceDiagram
     participant S as Server
     participant DB as Database
     A->>S: POST transfer(ownerTargetId)
-    S->>S: Xác thực actor và resolve tài liệu
-    S->>DB: Kiểm tra owner/tenant/membership/status
-    DB-->>S: Thuộc tính tin cậy
-    S->>S: Đánh giá policy transfer
-    alt Deny hoặc thiếu điều kiện
-        S-->>A: 403/404 hoặc lỗi hợp lệ
+    S->>S: Authenticate actor and resolve document
+    S->>DB: Check owner/tenant/membership/status
+    DB-->>S: Trusted attributes
+    S->>S: Evaluate transfer policy
+    alt Deny or missing conditions
+        S-->>A: 403/404 or valid error
     else Permit
-        S->>DB: Transaction: cập nhật owner có điều kiện
-        DB-->>S: Số hàng và trạng thái mới
+        S->>DB: Transaction: conditional owner update
+        DB-->>S: Row count and new state
         S->>S: Audit actor, oldOwner, newOwner, resource
-        S-->>A: Trạng thái chuyển giao
+        S-->>A: Transfer status
     end
 ~~~
 
-### Tránh hai request chuyển quyền xung đột
+### Preventing two conflicting transfer requests
 
-Giả sử Minh đang là owner `D-101`. Minh gửi lệnh chuyển cho Lan, đồng thời một quy trình khác đã chuyển tài liệu cho Bình. Nếu server chỉ đọc owner trước rồi ghi `ownerId = Lan` vô điều kiện, kết quả có thể ghi đè một thay đổi hợp lệ.
+Suppose Minh is currently the owner of `D-101`. Minh sends a command to transfer it to Lan, while another process concurrently transfers the document to Binh. If the server reads the owner first and then unconditionally writes `ownerId = Lan`, the result can overwrite a valid change.
 
-Một cách giảm rủi ro là **compare-and-swap** trên owner, version và trạng thái:
+One way to reduce risk is **compare-and-swap** on owner, version, and status:
 
 ~~~sql
--- Minh họa phần cập nhật; thực tế còn cần kiểm tra quyền transfer
--- của actor và tư cách thành viên của target trong transaction.
+-- Illustrates the update part; in practice, the actor's transfer permission
+-- and the target's membership must also be checked inside the transaction.
 UPDATE documents
 SET owner_id = :validated_new_owner_id,
     version = version + 1
@@ -399,17 +399,17 @@ WHERE id = :document_id
 RETURNING id, owner_id, version;
 ~~~
 
-Nếu trả 0 hàng, transaction phải xử lý đây là kết quả **không còn đáp ứng điều kiện**; không tự thử lại bằng cách bỏ `owner_id` hoặc `version`. Việc dùng transaction hoặc khóa phù hợp rất quan trọng nếu điều kiện xác nhận membership/phê duyệt cũng có thể thay đổi đồng thời.
+If 0 rows are returned, the transaction must treat this as **conditions no longer met**; do not retry by dropping `owner_id` or `version`. Using an appropriate transaction or lock is critical if membership/approval verification conditions can also change concurrently.
 
-**Chuyển ownership không phải chuyển tenant.** Di chuyển tài nguyên từ `T-A` sang `T-B` là một quy trình nhạy cảm khác, cần xét dữ liệu con, người được chia sẻ, khóa mã hóa, index tìm kiếm, bản sao, job export, audit, yêu cầu lưu trữ và chính sách của hai tenant. Không thực hiện bằng cách thay `tenantId` trong một PATCH thông thường.
+**Ownership transfer is not tenant transfer.** Moving a resource from `T-A` to `T-B` is a different sensitive workflow that must account for child data, shared users, encryption keys, search indexes, replicas, export jobs, audit logs, retention requirements, and both tenants' policies. Do not perform it by changing `tenantId` in a regular PATCH.
 
-## 9. List, search, export và các đường truy cập gián tiếp
+## 9. List, search, export, and indirect access paths
 
-Một endpoint đọc chi tiết có thể kiểm tra owner đúng nhưng vẫn rò dữ liệu qua danh sách và đường phụ. Cần áp policy trên **toàn bộ tập kết quả**.
+A detail read endpoint might check ownership properly yet still leak data through lists and secondary paths. Policies must be enforced across the **entire result set**.
 
-### Ví dụ: chỉ owner được xem tài liệu restricted
+### Example: only the owner can view restricted documents
 
-Giả sử chính sách đọc quy định: thành viên active của tenant được xem tài liệu `normal`; tài liệu `restricted` chỉ owner hoặc người có chia sẻ đọc hợp lệ được xem. Với phiên bản tối giản **chưa có chia sẻ**, một truy vấn:
+Suppose the read policy states: active tenant members can view `normal` documents; `restricted` documents can only be viewed by the owner or users with a valid read share. For a minimal version **without sharing yet**, a query is:
 
 ~~~sql
 SELECT d.id, d.title, d.status
@@ -425,17 +425,17 @@ ORDER BY d.created_at DESC
 LIMIT :limit OFFSET :offset;
 ~~~
 
-Khi thêm chia sẻ tài liệu, phải mở rộng policy/truy vấn theo **quyền chia sẻ thực tế** thay vì bỏ điều kiện owner. Truy vấn count, autocomplete, search, export và GraphQL resolver cũng cần giới hạn cùng phạm vi, **trước khi** phân trang hoặc tổng hợp.
+When adding document sharing, the policy/query must be extended for **actual share permissions** rather than dropping the owner condition. Count queries, autocomplete, search, exports, and GraphQL resolvers must also restrict to the same scope **before** pagination or aggregation.
 
-Signed URL tới object storage không được phát hành chỉ vì client biết `fileId`. Server phải kiểm tra quan hệ tệp với tài liệu thật và action `attachment.download` theo policy. Export job phải được giới hạn tập resource được phép lúc tạo job và có quy tắc kiểm tra khi tải kết quả, kể cả khi ownership đã đổi sau đó.
+Signed URLs to object storage must not be issued merely because the client knows `fileId`. The server must check the file's relationship to the real document and the `attachment.download` action per policy. Export jobs must be restricted to the authorized resource set when the job is created and have validation rules when downloading results, even if ownership changed afterward.
 
-### Cache và quyền bị thu hồi
+### Caching and revoked permissions
 
-Nếu cache một kết quả Permit “Minh được xem `D-101`”, sau khi tài liệu chuyển owner sang Lan, cache cũ có thể vẫn cho Minh truy cập dù policy mới không còn cho phép. Cache authorization phải gắn với chủ thể, action, resource, tenant, phiên bản quyền/ownership và các thuộc tính ảnh hưởng; có cơ chế hết hạn và vô hiệu hóa khi chúng đổi. Không dùng chung cache response của hai user khác quyền chỉ vì họ gọi cùng URL.
+If a Permit result “Minh can view `D-101`” is cached, after document ownership transfers to Lan, a stale cache may still grant Minh access even though the new policy no longer allows it. Authorization caches must be keyed by subject, action, resource, tenant, permission/ownership version, and affecting attributes, with expiration and invalidation mechanisms when they change. Do not share response caches between two users with different permissions simply because they call the same URL.
 
-## 10. Audit và khả năng giải trình
+## 10. Audit and accountability
 
-Mọi thay đổi owner nên có audit trail tối thiểu:
+Every ownership change should have a minimal audit trail:
 
 ~~~json
 {
@@ -453,38 +453,38 @@ Mọi thay đổi owner nên có audit trail tối thiểu:
 }
 ~~~
 
-Các ID và thời điểm chỉ minh họa. Nếu actor là admin chuyển tài liệu thay Minh, `actorId` là admin, **không được ghi sai thành old owner**. Với trường hợp impersonation/delegation, còn phải lưu actor thực và effective subject riêng để điều tra được ai đã yêu cầu.
+IDs and timestamps are illustrative only. If the actor is an admin transferring the document on Minh's behalf, `actorId` is the admin and **must not be misrecorded as the old owner**. For impersonation/delegation cases, both the real actor and the effective subject must be recorded separately so investigators can trace who made the request.
 
-Hệ thống cũng nên ghi **quyết định từ chối** với mã lý do thích hợp, nhưng không đưa token, mật khẩu, nội dung nhạy cảm hoặc thông tin riêng tư dư thừa vào log. Khi cần đảm bảo audit bền vững cùng thao tác ghi, có thể dùng transaction + outbox event hoặc cơ chế tương đương; tránh báo chuyển owner thành công nếu bản ghi chưa được cập nhật.
+The system should also log **deny decisions** with appropriate reason codes, while omitting tokens, passwords, sensitive content, or excessive personal data from logs. When durable auditing alongside writes is required, use a transaction + outbox event or equivalent mechanism; avoid reporting a successful ownership transfer if the record has not been updated.
 
-## 11. Lỗi bảo mật thường gặp
+## 11. Common security mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Tin `ownerId` do client gửi để cấp quyền | User đổi ID thành chính mình để xem/sửa tài liệu người khác | Lấy owner từ resource thật tại server |
-| Chỉ kiểm tra “đã đăng nhập” hoặc role editor | **BOLA/IDOR**: editor sửa tài liệu không thuộc mình | Kiểm tra owner theo từng resource và action |
-| So sánh owner mà bỏ tenant | Quyền có thể vượt phạm vi tổ chức | Xác minh membership của tenant chứa resource |
-| Cho PATCH mọi trường, kể cả `ownerId` | **Mass assignment / broken object property authorization** gây chiếm ownership | Allowlist trường cập nhật, endpoint transfer riêng |
-| Coi `createdBy` luôn là owner | Trao quyền sai sau khi chuyển ownership hoặc tạo thay | Lưu và sử dụng owner hiện hành đúng mục đích |
-| Coi owner được mọi action | Owner có thể duyệt/xóa/chia sẻ khi policy cấm | Policy theo action, trạng thái và nghiệp vụ |
-| Không ràng buộc trạng thái tại lệnh ghi | TOCTOU: sửa bản ghi đã khóa hoặc chuyển owner | Update có điều kiện, version/transaction |
-| Chuyển owner mà không kiểm tra người nhận | Gán tài nguyên cho user bị vô hiệu hóa hoặc tenant khác | Xác minh target và phê duyệt theo phạm vi |
-| Chỉ bảo vệ API chi tiết | List/search/export/attachment vẫn rò dữ liệu | Enforcement đồng nhất tại mọi đường truy cập |
-| Cache Permit quá lâu | Chủ cũ vẫn đọc dữ liệu sau khi mất quyền | Vô hiệu hóa cache khi ownership/policy đổi |
+| Trusting client-sent `ownerId` for authorization | User changes the ID to themselves to view/edit others' documents | Retrieve the owner from the real resource on the server |
+| Checking only “logged in” or the editor role | **BOLA/IDOR**: an editor updates documents they do not own | Verify owner per resource and action |
+| Comparing owner while omitting tenant | Permissions may cross organizational boundaries | Verify membership in the resource's tenant |
+| Allowing PATCH on all fields, including `ownerId` | **Mass assignment / broken object property authorization** leading to ownership takeover | Allowlist updatable fields and use a dedicated transfer endpoint |
+| Treating `createdBy` as always being the owner | Wrong permissions granted after ownership transfer or creation on behalf of another | Store and use the current owner properly |
+| Assuming the owner gets every action | Owner can approve/delete/share when policy forbids it | Policy by action, state, and business rules |
+| Not constraining state in the write statement | TOCTOU: editing a locked record or transferred owner | Conditional update, version/transaction |
+| Transferring owner without checking recipient | Assigning resource to a disabled user or another tenant | Verify target and approval within scope |
+| Protecting only the detail API | List/search/export/attachments still leak data | Uniform enforcement across all access paths |
+| Caching Permit too long | Former owner continues reading data after losing access | Invalidate cache when ownership/policy changes |
 
-Đặc biệt, **Insecure Direct Object Reference (IDOR)** thường là biểu hiện của lỗi **Broken Object Level Authorization (BOLA)**: người dùng thay `D-101` trên URL bằng ID của tài liệu khác và server không kiểm tra owner/tenant của đối tượng đích. UUID ngẫu nhiên làm khó việc đoán ID nhưng **không thay thế việc xét quyền**.
+In particular, **Insecure Direct Object Reference (IDOR)** is often a manifestation of **Broken Object Level Authorization (BOLA)**: a user replaces `D-101` in the URL with another document's ID and the server fails to check the target object's owner/tenant. Random UUIDs make ID guessing harder, but **do not replace authorization checks**.
 
-## 12. Bài tập thực hành và ma trận kiểm thử
+## 12. Hands-on exercise and test matrix
 
-Áp dụng chính sách ví dụ:
+Apply the example policy:
 
-- Mọi user active của tenant đọc được tài liệu `normal` trong tenant.
-- Tài liệu `restricted` chỉ owner đọc được (trong tình huống này chưa có chia sẻ).
-- Chỉ `editor` active là owner mới sửa được tài liệu `draft`.
-- Chuyển owner chỉ cho owner `editor` active, tài liệu `draft`, người nhận active **cùng tenant** và có role `editor`; API transfer được bảo vệ riêng.
-- Mọi trường hợp không khớp quy tắc trên đều bị từ chối theo mặc định.
+- All active tenant users can read `normal` documents in the tenant.
+- `restricted` documents can only be read by the owner (in this scenario, no sharing exists yet).
+- Only an active `editor` who is the owner can update a `draft` document.
+- Ownership transfer is allowed only for an active `editor` owner, on a `draft` document, to an active recipient **in the same tenant** with the `editor` role; the transfer API is separately protected.
+- All cases not matching the rules above are denied by default.
 
-**Dữ liệu:**
+**Data:**
 
 | Document | Tenant | Owner | Creator | Classification | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -493,48 +493,48 @@ Hệ thống cũng nên ghi **quyết định từ chối** với mã lý do th�
 | `D-3` | `T-A` | Minh | Lan | normal | approved |
 | `D-4` | `T-B` | Hoa | Hoa | normal | draft |
 
-Minh và Lan là `editor` active tại `T-A`. Bình là `viewer` active tại `T-A`. Hoa là `editor` active tại `T-B`. Không ai được gán membership ở tenant khác.
+Minh and Lan are active `editor`s in `T-A`. Binh is an active `viewer` in `T-A`. Hoa is an active `editor` in `T-B`. No one is assigned membership in another tenant.
 
-| Yêu cầu | Expected | Lý do |
+| Request | Expected | Reason |
 | --- | --- | --- |
-| Minh đọc `D-1` | **Permit** | Cùng tenant, normal |
-| Bình đọc `D-1` | **Permit** | Viewer active được đọc normal |
-| Minh đọc `D-2` | **Deny** | Restricted, Minh là creator nhưng **không phải owner** |
-| Lan đọc `D-2` | **Permit** | Lan là owner, active trong tenant |
-| Minh sửa `D-1` | **Permit** | Editor active, owner, draft |
-| Lan sửa `D-1` | **Deny** | Editor cùng tenant nhưng không phải owner |
-| Minh sửa `D-3` | **Deny** | Owner nhưng document approved |
-| Hoa đọc `D-1` | **Deny** | Chéo tenant |
-| Bình gửi PATCH đổi `D-1.ownerId` thành Bình | **Deny** | PATCH không có quyền thay owner |
-| Minh chuyển owner `D-1` cho Lan | **Permit** | Đáp ứng policy transfer |
-| Minh chuyển owner `D-1` cho Hoa | **Deny** | Người nhận thuộc tenant khác |
-| Minh sửa `D-1` sau khi đã chuyển cho Lan | **Deny** | Minh không còn là owner |
-| Lan sửa `D-1` sau khi nhận ownership | **Permit** | Lan là owner mới, editor active, draft |
-| Minh chuyển ownership của `D-3` | **Deny** | Approved không cho transfer theo policy |
+| Minh reads `D-1` | **Permit** | Same tenant, normal |
+| Binh reads `D-1` | **Permit** | Active viewer can read normal |
+| Minh reads `D-2` | **Deny** | Restricted, Minh is creator but **not owner** |
+| Lan reads `D-2` | **Permit** | Lan is owner, active in tenant |
+| Minh updates `D-1` | **Permit** | Active editor, owner, draft |
+| Lan updates `D-1` | **Deny** | Editor in same tenant, but not owner |
+| Minh updates `D-3` | **Deny** | Owner, but document is approved |
+| Hoa reads `D-1` | **Deny** | Cross-tenant |
+| Binh sends PATCH changing `D-1.ownerId` to Binh | **Deny** | PATCH has no permission to change owner |
+| Minh transfers owner of `D-1` to Lan | **Permit** | Satisfies transfer policy |
+| Minh transfers owner of `D-1` to Hoa | **Deny** | Recipient belongs to another tenant |
+| Minh updates `D-1` after transferring to Lan | **Deny** | Minh is no longer the owner |
+| Lan updates `D-1` after receiving ownership | **Permit** | Lan is new owner, active editor, draft |
+| Minh transfers ownership of `D-3` | **Deny** | Approved does not allow transfer per policy |
 
-### Câu hỏi tình huống
+### Scenario questions
 
-1. Tại sao việc Minh từng tạo `D-2` không đủ để cấp quyền đọc tài liệu restricted đó?
-2. Nếu API `GET /documents/:id` từ chối Minh xem `D-2` nhưng `GET /documents` trả tên `D-2`, đã thiếu kiểm soát ở đâu?
-3. Nếu hai request chuyển `D-1` cho Lan và Bình chạy đồng thời, điều kiện nào cần bảo đảm để không ghi đè owner vô ý?
-4. Nếu API cho phép `PATCH /documents/D-1` với body `{"ownerId":"user-minh"}`, việc kiểm tra “Minh có role editor” đã đủ chưa?
-5. Nếu chuyển quyền sở hữu cho Lan, những cache, export, signed URL hoặc tác vụ đang chạy nào cần xem lại chính sách?
+1. Why is Minh having created `D-2` insufficient to grant read access to that restricted document?
+2. If `GET /documents/:id` denies Minh access to `D-2` while `GET /documents` returns the name of `D-2`, where is the missing control?
+3. If two requests to transfer `D-1` to Lan and Binh run concurrently, what condition must be guaranteed to avoid inadvertently overwriting the owner?
+4. If the API allows `PATCH /documents/D-1` with body `{"ownerId":"user-minh"}`, is checking “Minh has the editor role” sufficient?
+5. If ownership is transferred to Lan, which caches, exports, signed URLs, or running tasks must have their policies re-evaluated?
 
-**Gợi ý đối chiếu:** (1) Quyết định dùng owner hiện hành, không dùng creator như quyền mặc định. (2) Truy vấn danh sách chưa lọc theo quyền của từng resource. (3) Ràng buộc expected owner/version, kiểm tra target và thực thi trong transaction phù hợp. (4) Chưa đủ, vì người gọi không được sửa thuộc tính owner qua PATCH thông thường và policy phải xét đúng resource. (5) Mọi đường truy cập đã cache hoặc cấp quyền dựa vào ownership cũ cần được vô hiệu hóa/tái đánh giá theo policy, tránh quyền cũ tiếp tục tồn tại ngoài dự kiến.
+**Reference answers:** (1) Decisions use the current owner, not the creator as a default privilege. (2) The list query does not filter by per-resource permissions. (3) Constrain expected owner/version, verify the target, and execute within an appropriate transaction. (4) Not sufficient, because callers must not modify the owner attribute via regular PATCH and policy must evaluate the exact resource. (5) All access paths cached or granted based on the old ownership must be invalidated or re-evaluated per policy to prevent stale permissions from persisting unexpectedly.
 
-### Checklist kiểm thử authorization
+### Authorization testing checklist
 
-Kiểm thử cả **kết quả quyết định** lẫn **ảnh hưởng thực tế lên dữ liệu**:
+Test both **decision outcomes** and **actual effects on data**:
 
-1. **Horizontal access:** hai editor cùng tenant nhưng khác owner; chỉ đúng owner được sửa.
-2. **Cross-tenant:** owner/actor/target khác tenant; từ chối đúng phạm vi.
-3. **Mass assignment:** gửi `ownerId`, `tenantId` hoặc `createdBy` trong PATCH; dữ liệu bảo vệ không đổi.
-4. **Creation:** cố chỉ định owner khác khi tạo; chỉ cho phép qua action và policy gán owner đã định nghĩa.
-5. **Transfer:** chủ mới/chủ cũ, người nhận inactive, hai lệnh concurrent và resource không cho transfer.
-6. **Status/context:** từ `draft` sang `approved`, role hoặc membership đổi trong lúc phiên còn hiệu lực.
-7. **Derived data:** list/search/count, export, attachment, signed URL và kết quả job không lộ dữ liệu vượt quyền.
-8. **Audit:** lưu actor thực, owner trước/sau, tài nguyên, tenant, action, kết quả và policy; không mất dấu khi chủ sở hữu thay đổi.
+1. **Horizontal access:** two editors in the same tenant but different owners; only the true owner can edit.
+2. **Cross-tenant:** owner/actor/target in different tenants; deny properly by scope.
+3. **Mass assignment:** send `ownerId`, `tenantId`, or `createdBy` in PATCH; protected data remains unchanged.
+4. **Creation:** attempt to specify another owner on creation; permit only via a defined owner-assignment action and policy.
+5. **Transfer:** new/old owner, inactive recipient, two concurrent commands, and non-transferable resources.
+6. **Status/context:** from `draft` to `approved`, role or membership changing while a session remains active.
+7. **Derived data:** list/search/count, export, attachments, signed URLs, and job results must not leak unauthorized data.
+8. **Audit:** record actual actor, before/after owner, resource, tenant, action, outcome, and policy; never lose trace when ownership changes.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Resource ownership là một quan hệ cấp đối tượng dùng để ra quyết định phân quyền.** Hệ thống phải phân biệt owner hiện tại với creator, actor, assignee, nhóm được chia sẻ và tenant. Được coi là owner không mặc nhiên có mọi quyền: **subject + action + resource + context** cùng chính sách RBAC, ABAC, quan hệ sở hữu và tenant mới quyết định Permit hay Deny. Hãy lấy owner và tenant từ dữ liệu tin cậy trên server, bảo vệ thao tác tạo/chuyển owner bằng policy riêng, ràng buộc thay đổi trong transaction và kiểm thử cả API trực tiếp lẫn đường truy cập gián tiếp. Khi không có Permit hợp lệ, **deny by default**.
+**Resource ownership is an object-level relationship used to make authorization decisions.** Systems must distinguish the current owner from the creator, actor, assignee, shared group, and tenant. Being the owner does not implicitly grant every permission: **subject + action + resource + context** together with RBAC, ABAC, ownership relationships, and tenant policies determine Permit or Deny. Retrieve owner and tenant from trusted server-side data, protect creation and ownership transfer with dedicated policies, bind changes inside transactions, and test both direct APIs and indirect access paths. When no valid Permit exists, **deny by default**.

@@ -1,379 +1,379 @@
-# Tài liệu hóa hợp đồng giữa bên phát hành và các bên xác minh
+# Documenting Contracts Between Issuers and Verifiers
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Hợp đồng token  
-> **Phạm vi:** Cách thiết kế, viết, quản lý và kiểm chứng hợp đồng JWT giữa issuer và từng bên nhận/xác minh; áp dụng ở mức giao thức và hệ thống, không phụ thuộc Java, Spring hay framework cụ thể.
+> **Chapter:** Token Contracts  
+> **Scope:** How to design, write, govern, and validate JWT contracts between an issuer and each recipient/verifier; applies at the protocol and system level, independent of Java, Spring, or any specific framework.
 
-Một hệ thống có thể phát hành JWT cho nhiều API, ứng dụng và dịch vụ. Nếu mỗi bên tự suy đoán claim nào bắt buộc, audience nào được chấp nhận, thuật toán nào được dùng hoặc token hết hạn được xử lý ra sao, các bên có thể hiểu cùng một token theo những cách khác nhau. Sai khác này tạo ra lỗi xác thực, cấp quyền quá mức, gián đoạn khi luân chuyển khóa hoặc khó điều tra khi có sự cố.
+A system may issue JWTs for many APIs, applications, and services. If each side guesses which claims are mandatory, which audiences are accepted, which algorithms are used, or how expired tokens are handled, different parties can interpret the same token in incompatible ways. Such discrepancies cause authentication failures, over-privileged access, outages during key rotation, or difficulties during incident investigation.
 
-**Hợp đồng token (token contract)** là tài liệu đặc tả thỏa thuận giữa bên phát hành và từng bên xác minh. Tài liệu mô tả token được phát hành cho mục đích nào, ai được nhận, cấu trúc và cơ chế bảo vệ ra sao, claim nào phải có, cách kiểm tra, các trường hợp từ chối và quy trình thay đổi. Đây là nguồn tham chiếu chung để triển khai, kiểm thử, vận hành và phối hợp giữa các bên.
+A **token contract** is the specification documenting the agreement between the issuer and each verifier. It describes what purpose the token is issued for, who may receive it, its structure and cryptographic protection, mandatory claims, verification procedures, rejection cases, and change management processes. It serves as the shared reference for implementation, testing, operations, and cross-team coordination.
 
-JWT không định nghĩa một mẫu hợp đồng nghiệp vụ duy nhất áp dụng cho mọi tổ chức. RFC 7519 định nghĩa định dạng và registered claims; các profile như RFC 9068 hoặc OpenID Connect đặt thêm quy tắc cho trường hợp cụ thể. Phần còn lại phải được các bên thống nhất thành hợp đồng rõ ràng.
+JWT does not define a single business contract template for every organization. RFC 7519 defines the format and registered claims; profiles like RFC 9068 or OpenID Connect add rules for specific use cases. Everything else must be explicitly agreed upon by the parties in a clear contract.
 
-## 1. Mục tiêu và phạm vi của tài liệu hợp đồng
+## 1. Goals and Scope of a Contract Document
 
-### 1.1. Vì sao cần tài liệu hóa?
+### 1.1. Why Document It?
 
-Hợp đồng cần giúp mọi bên trả lời nhất quán:
+A contract should enable every party to answer consistently:
 
-- **Issuer phát hành gì?** Loại token, profile, định dạng, thuật toán và khóa nào được dùng?
-- **Token dành cho ai?** Audience và danh sách bên xác minh hợp lệ là gì?
-- **Token nói về ai?** Subject, client, actor và các định danh khác có ý nghĩa thế nào?
-- **Claim nào bắt buộc?** Kiểu dữ liệu, miền giá trị, giới hạn và quan hệ giữa các claim?
-- **Verifier phải kiểm tra gì?** Chữ ký, issuer, audience, token type, thời hạn, quyền và trạng thái?
-- **Khi nào phải từ chối?** Token sai, thiếu thông tin, hết hạn, bị thu hồi hoặc dùng sai mục đích?
-- **Thay đổi được thực hiện ra sao?** Ai phê duyệt, triển khai trước/sau, tương thích và ngừng phiên bản cũ?
+- **What does the issuer issue?** Which token type, profile, format, algorithms, and keys are used?
+- **Who is the token for?** What are the exact audiences and valid verifiers?
+- **Who is the token about?** What do subject, client, actor, and other identifiers mean?
+- **Which claims are mandatory?** Data types, value domains, bounds, and cross-claim relationships?
+- **What must the verifier check?** Signature, issuer, audience, token type, expiration, permissions, and state?
+- **When must it reject?** Wrong token, missing data, expired, revoked, or misused purpose?
+- **How are changes rolled out?** Who approves, deployment ordering, compatibility, and sunsetting legacy versions?
 
-Tài liệu hóa giúp giảm phụ thuộc vào trao đổi miệng, mã nguồn của một bên hoặc hành vi mặc định của thư viện. Nó cũng tạo căn cứ để đánh giá một thay đổi có làm rộng phạm vi tin cậy hay phá vỡ tương thích hay không.
+Documentation reduces reliance on word-of-mouth, one party's source code, or library default behaviors. It also provides a baseline to evaluate whether a proposed change widens trust boundaries or breaks compatibility.
 
-### 1.2. Một hợp đồng phải có ranh giới rõ
+### 1.2. A Contract Must Have Clear Boundaries
 
-Một hợp đồng nên gắn với **một mục đích và một tập bên nhận xác định**. Nếu hai API có audience, quyền hoặc yêu cầu xác minh khác nhau, hãy mô tả thành các profile/contract riêng, kể cả khi cùng issuer và dùng chung thuật toán.
+A contract should bind to **one purpose and one defined set of recipients**. If two APIs differ in audience, permissions, or verification requirements, document them as separate profiles/contracts, even if they share the same issuer and algorithms.
 
-Ví dụ:
+Example:
 
-| Contract ID | Issuer | Bên nhận | Mục đích |
+| Contract ID | Issuer | Recipient | Purpose |
 |---|---|---|---|
-| orders-access-v1 | Authorization Server A | Orders API | Đọc/tạo đơn hàng |
-| inventory-access-v1 | Authorization Server A | Inventory API | Đọc tồn kho |
-| storefront-id-v1 | OpenID Provider A | Storefront OIDC client | Xác minh kết quả đăng nhập |
-| account-recovery-v1 | Recovery issuer | Recovery endpoint | Hoàn tất yêu cầu khôi phục |
+| orders-access-v1 | Authorization Server A | Orders API | Read/create orders |
+| inventory-access-v1 | Authorization Server A | Inventory API | Read inventory |
+| storefront-id-v1 | OpenID Provider A | Storefront OIDC client | Verify login outcome |
+| account-recovery-v1 | Recovery issuer | Recovery endpoint | Complete recovery request |
 
-Không gộp các hợp đồng này thành “JWT chung” chỉ vì cấu trúc có header và payload tương tự nhau. ID token, access token và token nghiệp vụ không được thay thế cho nhau.
+Never merge these contracts into a “generic JWT” merely because their headers and payloads look similar. ID tokens, access tokens, and business tokens must not be interchangeable.
 
-### 1.3. Phạm vi tài liệu và phần ngoài phạm vi
+### 1.3. Document Scope and Exclusions
 
-Tài liệu hợp đồng nên nêu rõ:
+A contract document should explicitly state:
 
-- Những hệ thống, môi trường và endpoint áp dụng.
-- Những token profile được hỗ trợ.
-- Các luồng phát hành, truyền, xác minh, gia hạn và thu hồi liên quan.
-- Các phụ thuộc như JWKS, discovery metadata, introspection hoặc kho trạng thái.
-- Những phần không áp dụng, ví dụ refresh token opaque không được resource server xác minh như JWT.
+- Which systems, environments, and endpoints are in scope.
+- Which token profiles are supported.
+- Relevant issuance, transport, verification, renewal, and revocation flows.
+- Dependencies such as JWKS, discovery metadata, introspection, or state stores.
+- Out-of-scope items, e.g., opaque refresh tokens not verified by resource servers as JWTs.
 
-Một tài liệu chỉ mô tả payload mẫu mà không nêu bên nhận và hành vi xác minh chưa đủ để làm hợp đồng.
+A document showing only sample payloads without naming recipients and verification behavior is insufficient as a contract.
 
-## 2. Các bên tham gia và trách nhiệm
+## 2. Participants and Responsibilities
 
-### 2.1. Xác định đúng vai trò
+### 2.1. Defining Exact Roles
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibilities |
 |---|---|
-| **Issuer** | Xác thực yêu cầu cấp token, chọn profile/audience, tạo claim, ký hoặc mã hóa, công bố khóa và quản lý vòng đời |
-| **Verifier / recipient** | Chỉ nhận token thuộc contract của mình, xác minh mật mã và claim, kiểm tra quyền/trạng thái, từ chối an toàn |
-| **Client / caller** | Yêu cầu token theo grant được phép, gửi token đúng resource và bảo vệ token trong quá trình sử dụng |
-| **Resource owner / subject** | Người dùng hoặc thực thể được đại diện trong mô hình cấp quyền |
-| **Contract owner** | Điều phối tài liệu, phiên bản, thay đổi và xử lý bất đồng |
-| **Security / platform owner** | Phê duyệt chính sách mật mã, nguồn khóa, thời hạn, giám sát và xử lý sự cố |
+| **Issuer** | Validate token requests, select profile/audience, populate claims, sign or encrypt, publish keys, and manage lifecycle |
+| **Verifier / recipient** | Accept only tokens belonging to its contract, verify cryptography and claims, enforce permissions/state, fail closed |
+| **Client / caller** | Request tokens under authorized grants, send tokens to proper resources, and protect tokens in transit/storage |
+| **Resource owner / subject** | Human user or entity represented in the authorization model |
+| **Contract owner** | Coordinate documentation, versioning, changes, and dispute resolution |
+| **Security / platform owner** | Approve cryptographic policies, key sources, lifetimes, monitoring, and incident response |
 
-Một tổ chức có thể đảm nhiệm nhiều vai trò, nhưng trách nhiệm vẫn phải được phân định. Client gửi token không có quyền tự tuyên bố token hợp lệ; issuer phát hành token cũng không thay verifier quyết định quyền trên từng tài nguyên.
+One organization may fulfill multiple roles, yet responsibilities must remain distinct. A client sending a token has no authority to declare it valid; nor does the issuer replace the verifier in enforcing object-level resource permissions.
 
-### 2.2. Trách nhiệm của issuer
+### 2.2. Issuer Responsibilities
 
-Issuer phải:
+The issuer must:
 
-1. Chỉ phát hành token theo profile và grant đã được phê duyệt.
-2. Đặt **iss**, **aud**, token type và các claim theo đúng hợp đồng.
-3. Không cấp scope/quyền vượt quá yêu cầu và policy đã được xác minh.
-4. Dùng thuật toán, khóa và định dạng nằm trong allowlist đã thỏa thuận.
-5. Đặt thời hạn, thời điểm bắt đầu và các ràng buộc replay phù hợp.
-6. Công bố và luân chuyển khóa theo kế hoạch; thông báo sự cố ảnh hưởng verifier.
-7. Cung cấp ví dụ token giả lập, tài liệu claim và bộ test tương thích.
-8. Thông báo thay đổi có ảnh hưởng trước khi phát hành token theo semantics mới.
+1. Issue tokens only under approved profiles and grants.
+2. Set **iss**, **aud**, token type, and claims per exact contract.
+3. Never grant scopes/permissions beyond verified requests and policies.
+4. Use algorithms, keys, and formats within the agreed allowlist.
+5. Set appropriate lifetimes, start times, and replay constraints.
+6. Publish and rotate keys according to plan; notify verifiers of incidents impacting them.
+7. Provide synthetic sample tokens, claim documentation, and conformance tests.
+8. Announce breaking or semantic changes prior to emitting tokens with new semantics.
 
-Issuer không được kỳ vọng verifier tự đoán ý nghĩa của claim riêng hoặc tự tải khóa từ URL tùy ý trong token.
+The issuer must never expect verifiers to guess custom claim meanings or fetch keys from arbitrary URLs embedded in tokens.
 
-### 2.3. Trách nhiệm của verifier
+### 2.3. Verifier Responsibilities
 
-Verifier phải:
+The verifier must:
 
-1. Chỉ tin issuer và nguồn khóa được cấu hình tin cậy.
-2. Chọn đúng contract theo endpoint/mục đích, không dựa hoàn toàn vào header hoặc payload chưa xác minh.
-3. Kiểm tra thuật toán, chữ ký/giải mã, issuer, audience và token profile.
-4. Kiểm tra claim bắt buộc, kiểu dữ liệu, miền giá trị, thời gian và giới hạn kích thước.
-5. Kiểm tra scope, quyền trên tài nguyên và trạng thái khi contract yêu cầu.
-6. Từ chối token không hỗ trợ hoặc không thể xác minh đầy đủ.
-7. Không ghi bearer token, private key hoặc secret vào log.
-8. Báo issuer/contract owner khi phát hiện sai khác, token bất thường hoặc lỗi tương thích.
+1. Trust only configured trusted issuers and key sources.
+2. Select the exact contract by endpoint/purpose, never relying solely on unverified headers or payloads.
+3. Verify algorithm, signature/decryption, issuer, audience, and token profile.
+4. Verify mandatory claims, data types, value domains, timestamps, and size bounds.
+5. Verify scopes, resource permissions, and state when required by the contract.
+6. Reject tokens that are unsupported or cannot be fully verified.
+7. Never log bearer tokens, private keys, or secrets.
+8. Notify the issuer/contract owner when discrepancies, anomalous tokens, or compatibility failures occur.
 
-Verifier không nên “nới” chính sách để khắc phục sự cố phát hành mà không có phê duyệt và thay đổi hợp đồng có kiểm soát.
+Verifiers should never “loosen” policies to work around issuance bugs without formal approval and controlled contract updates.
 
-### 2.4. Ma trận trách nhiệm thay đổi
+### 2.4. Change Responsibility Matrix
 
-| Hoạt động | Issuer | Verifier | Contract owner / Security |
+| Activity | Issuer | Verifier | Contract owner / Security |
 |---|---|---|---|
-| Đề xuất claim mới | Đề xuất | Đánh giá khả năng hỗ trợ | Điều phối |
-| Thay đổi audience | Đề xuất và cấu hình phát hành | Xác nhận bên nhận | Phê duyệt ranh giới tin cậy |
-| Thay thuật toán/khóa | Triển khai phát hành và công bố khóa | Cập nhật xác minh | Phê duyệt chính sách mật mã |
-| Thay thời hạn | Đặt giá trị phát hành | Cập nhật kiểm tra/cache | Đánh giá rủi ro và vận hành |
-| Thay token profile | Định nghĩa/phát hành profile | Triển khai validator tương ứng | Quản lý phiên bản |
-| Thu hồi khẩn cấp | Phát tín hiệu/thu hồi khóa hoặc token | Cập nhật trạng thái và từ chối | Điều phối sự cố |
+| Propose new claim | Propose | Assess supportability | Coordinate |
+| Change audience | Propose and configure issuance | Confirm recipient | Approve trust boundary |
+| Change algorithm/key | Implement issuance and publish keys | Update verification | Approve cryptographic policy |
+| Change lifetime | Configure issued values | Update checks/cache | Assess risk and operations |
+| Change token profile | Define/issue profile | Deploy matching validator | Manage versioning |
+| Emergency revocation | Signal/revoke key or token | Update state and reject | Coordinate incident |
 
-## 3. Cấu trúc chuẩn của một tài liệu hợp đồng
+## 3. Standard Structure of a Contract Document
 
-Tài liệu cần đủ chi tiết để một nhóm khác có thể triển khai verifier mà không phải suy đoán. Có thể tổ chức theo các phần sau.
+A document must be detailed enough for another team to implement a verifier without guesswork. Organize it into the following sections.
 
-### 3.1. Thông tin định danh và quản trị
+### 3.1. Identification and Governance Metadata
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Contract ID | Mã duy nhất, ổn định |
-| Contract name | Tên dễ đọc |
-| Version | Phiên bản hợp đồng |
-| Status | Draft, Review, Active, Deprecated hoặc Retired |
-| Purpose | Mục đích sử dụng token |
-| Owner | Nhóm chịu trách nhiệm nội dung |
-| Issuer | Tên và định danh issuer |
-| Verifiers | Danh sách API/client/endpoint được phép nhận |
-| Environments | Development, staging, production hoặc môi trường khác |
-| Effective date | Thời điểm hợp đồng có hiệu lực |
-| Review date | Thời điểm xem xét lại |
-| References | RFC, profile, chính sách và tài liệu liên quan |
+| Contract ID | Unique, stable identifier |
+| Contract name | Human-readable title |
+| Version | Contract version |
+| Status | Draft, Review, Active, Deprecated, or Retired |
+| Purpose | Intended use of the token |
+| Owner | Team accountable for contents |
+| Issuer | Issuer name and identifier |
+| Verifiers | List of permitted APIs/clients/endpoints |
+| Environments | Development, staging, production, or other environments |
+| Effective date | Date the contract takes effect |
+| Review date | Scheduled review date |
+| References | Applicable RFCs, profiles, policies, and related docs |
 
-Không dùng tên file hoặc tên nhóm thay cho Contract ID. Contract ID phải được tham chiếu trong cấu hình, kiểm thử, log và yêu cầu thay đổi.
+Never substitute filenames or team names for a Contract ID. The Contract ID must be referenced in configurations, tests, logs, and change requests.
 
-### 3.2. Mô tả mục đích và luồng sử dụng
+### 3.2. Purpose and Flow Description
 
-Mô tả ngắn:
+Briefly describe:
 
-- Token giải quyết nhu cầu nào.
-- Ai yêu cầu token và theo grant/profile nào.
-- Token được gửi tới đâu.
-- Verifier sử dụng kết quả xác minh để thực hiện quyết định gì.
-- Những trường hợp không được dùng token.
+- What need the token solves.
+- Who requests the token and under which grant/profile.
+- Where the token is sent.
+- What decisions the verifier makes from verification results.
+- Scenarios where the token must never be used.
 
-Nên có sơ đồ luồng issuer → client → verifier, kèm điểm xác minh và nơi kiểm tra quyền/trạng thái. Sơ đồ cần thể hiện ranh giới tin cậy, không chỉ đường đi mạng.
+Include an issuer → client → verifier flow diagram highlighting verification points and permission/state checks. The diagram should illustrate trust boundaries, not merely network hops.
 
-### 3.3. Định nghĩa token profile
+### 3.3. Token Profile Definition
 
-Ghi rõ:
+Explicitly specify:
 
-- Chuẩn/profile nền tảng, ví dụ RFC 9068 hoặc OpenID Connect Core.
-- Loại đối tượng: JWS, JWE, nested JWT hay dạng khác.
-- Serialization được phép: Compact hoặc JSON Serialization.
-- Header **typ**, **cty**, **crit** và extension liên quan.
-- Token có phải bearer token hay sender-constrained token không.
-- Các điều kiện profile bổ sung do ứng dụng quy định.
+- Foundational standard/profile, e.g., RFC 9068 or OpenID Connect Core.
+- Object type: JWS, JWE, nested JWT, or other form.
+- Allowed serialization: Compact or JSON Serialization.
+- **typ**, **cty**, **crit** headers and relevant extensions.
+- Whether the token is a bearer token or sender-constrained token.
+- Additional profile constraints defined by the application.
 
-Nếu có claim riêng như **token_use** hoặc **purpose**, phải ghi rõ đây là quy ước ứng dụng, không trình bày như claim bắt buộc của RFC 7519.
+If custom claims such as **token_use** or **purpose** exist, state clearly that they are application conventions rather than mandatory RFC 7519 claims.
 
-## 4. Tài liệu hóa issuer, audience và danh sách verifier
+## 4. Documenting Issuer, Audience, and Verifier Lists
 
-### 4.1. Issuer và nguồn khóa
+### 4.1. Issuer and Key Sources
 
-Mô tả tối thiểu:
+Minimum specification:
 
-| Thuộc tính | Nội dung cần ghi |
+| Attribute | Required details |
 |---|---|
-| Issuer identifier | Giá trị **iss** chính xác |
-| Discovery metadata | URI discovery đã được cấu hình tin cậy, nếu dùng |
-| JWKS URI | Nguồn khóa công khai được ủy quyền |
-| Trust establishment | Cách verifier xác định nguồn metadata/JWKS đáng tin |
-| Allowed algorithms | Danh sách thuật toán được phép |
-| Key constraints | Loại khóa, use, key_ops, kích thước/đường cong |
-| Rotation policy | Cách công bố khóa mới, overlap và gỡ khóa cũ |
-| Emergency procedure | Cách xử lý khi khóa bị lộ hoặc cần thu hồi khẩn cấp |
+| Issuer identifier | Exact **iss** value |
+| Discovery metadata | Trusted configured discovery URI, if used |
+| JWKS URI | Authorized public key source |
+| Trust establishment | How verifiers establish trust in metadata/JWKS sources |
+| Allowed algorithms | List of permitted algorithms |
+| Key constraints | Key type, use, key_ops, size/curve |
+| Rotation policy | How new keys are published, overlap period, and old key removal |
+| Emergency procedure | Handling compromised keys or urgent revocation |
 
-Không ghi private key hoặc secret vào tài liệu. Chỉ ghi tham chiếu an toàn tới nơi quản lý khóa và người/nhóm có quyền truy cập.
+Never include real private keys or secrets in the document. Reference only secure key storage locations and authorized owners/teams.
 
-### 4.2. Audience và bên nhận
+### 4.2. Audiences and Recipients
 
-Mỗi verifier cần có định danh audience chính xác:
+Each verifier must have an exact audience identifier:
 
-| Verifier | Audience yêu cầu | Token profile | Có chấp nhận audience khác? |
+| Verifier | Required audience | Token profile | Accept other audiences? |
 |---|---|---|---|
-| Orders API | https://api.orders.example.com | Orders access v1 | Chỉ khi contract liệt kê rõ |
-| Inventory API | https://api.inventory.example.com | Inventory access v1 | Chỉ khi contract liệt kê rõ |
-| Storefront OIDC client | storefront-web | OIDC ID token | Theo OIDC client registration |
+| Orders API | https://api.orders.example.com | Orders access v1 | Only if explicitly listed in contract |
+| Inventory API | https://api.inventory.example.com | Inventory access v1 | Only if explicitly listed in contract |
+| Storefront OIDC client | storefront-web | OIDC ID token | Per OIDC client registration |
 
-Các giá trị là ví dụ. Verifier phải so khớp audience theo contract; không dùng tiền tố, chuỗi con hoặc wildcard rộng trừ khi profile có quy tắc được định nghĩa và đánh giá rõ.
+Values are illustrative. Verifiers must match audiences per contract; avoid prefixes, substrings, or broad wildcards unless a profile defines and explicitly evaluates such rules.
 
-Nếu một token có nhiều audience, ghi rõ:
+If a token carries multiple audiences, document:
 
-- Vì sao cần nhiều audience.
-- Verifier nào được liệt kê.
-- Quyền nào được phép dùng tại từng verifier.
-- Có yêu cầu token riêng cho từng resource không.
-- Hậu quả nếu token bị lộ tại một trong các resource.
+- Why multiple audiences are required.
+- Which verifiers are listed.
+- Which permissions apply at each verifier.
+- Whether separate per-resource tokens are warranted.
+- Blast radius if the token leaks at one of the resources.
 
-Không dùng một audience chung cho mọi API chỉ để giảm số lượng cấu hình nếu điều đó làm mở rộng phạm vi token.
+Never share a single generic audience across all APIs just to reduce configuration count if doing so widens token scope.
 
-### 4.3. Bảng ma trận issuer–verifier
+### 4.3. Issuer–Verifier Matrix Table
 
-Đây là bảng quan trọng để tránh việc hai bên hiểu khác nhau:
+This table prevents both sides from holding conflicting assumptions:
 
-| Contract ID | Issuer được tin | Verifier | Audience | Token type | Trạng thái |
+| Contract ID | Trusted issuer | Verifier | Audience | Token type | Status |
 |---|---|---|---|---|---|
 | orders-access-v1 | https://id.example.com | Orders API | https://api.orders.example.com | RFC 9068 access token | Active |
 | inventory-access-v1 | https://id.example.com | Inventory API | https://api.inventory.example.com | RFC 9068 access token | Active |
 | storefront-id-v1 | https://id.example.com | Storefront client | storefront-web | OIDC ID token | Active |
 | partner-report-v1 | https://partner-id.example.org | Partner Reports API | https://api.partner.example.com/reports | Partner access profile | Review |
 
-Một verifier chỉ được nhận các dòng contract được gán cho nó. Việc cùng issuer xuất hiện trong nhiều dòng không khiến mọi verifier tự động tin mọi audience hoặc token type của issuer đó.
+A verifier may accept only the contract rows assigned to it. Seeing the same issuer across multiple rows never allows one verifier to automatically trust all audiences or token types from that issuer.
 
-## 5. Tài liệu hóa header, thuật toán và khóa
+## 5. Documenting Headers, Algorithms, and Keys
 
-### 5.1. Bảng header policy
+### 5.1. Header Policy Table
 
-| Thành phần | Giá trị/quy tắc được chấp nhận | Hành vi khi sai |
+| Component | Accepted values/rules | Behavior on mismatch |
 |---|---|---|
-| **alg** | Allowlist JWS theo contract | Từ chối |
-| **enc** | Allowlist JWE nếu có sử dụng | Từ chối nếu không hỗ trợ |
-| **typ** | Token type/profile đã thống nhất | Từ chối nếu sai profile |
-| **kid** | Định danh khóa trong JWKS của issuer | Tìm trong nguồn tin cậy; từ chối nếu không có khóa phù hợp |
-| **crit** | Chỉ extension mà verifier hiểu và xử lý đầy đủ | Từ chối nếu extension critical không hỗ trợ |
-| **cty** | Quy tắc nested/content type của profile | Từ chối nếu semantics không được hỗ trợ |
-| **zip** | Chỉ khi profile cho phép và có giới hạn giải nén | Từ chối nếu không hỗ trợ |
+| **alg** | JWS allowlist per contract | Reject |
+| **enc** | JWE allowlist if used | Reject if unsupported |
+| **typ** | Agreed token type/profile | Reject if wrong profile |
+| **kid** | Key identifier within issuer's JWKS | Look up in trusted source; reject if no matching key |
+| **crit** | Only extensions fully understood and handled by verifier | Reject if critical extension unsupported |
+| **cty** | Profile rules for nested/content type | Reject if semantics unsupported |
+| **zip** | Only when permitted by profile with decompression bounds | Reject if unsupported |
 
-Nếu contract chỉ nhận JWS Compact, phải ghi rõ JWE, JSON Serialization, detached payload hoặc nested JWT nằm ngoài phạm vi.
+If the contract permits only JWS Compact, state explicitly that JWE, JSON Serialization, detached payloads, and nested JWTs are out of scope.
 
-### 5.2. Bảng thuật toán và khóa
+### 5.2. Algorithm and Key Table
 
-Ví dụ:
+Example:
 
-| Mục | Quy định |
+| Item | Specification |
 |---|---|
 | JWS algorithms | PS256 |
 | Key type | RSA |
 | Key use | sig |
-| Key source | JWKS của issuer đã cấu hình |
-| Minimum key requirements | Theo RFC JWA và chính sách mật mã tổ chức |
-| HMAC | Không được chấp nhận trong contract này |
-| Unsecured JWT | Từ chối |
+| Key source | Configured issuer JWKS |
+| Minimum key requirements | Per JWA RFC and organizational cryptographic policy |
+| HMAC | Not accepted in this contract |
+| Unsecured JWT | Reject |
 
-Danh sách chỉ là ví dụ. Chọn thuật toán theo profile và chính sách mật mã đang áp dụng; không sao chép danh sách mẫu mà không đánh giá khả năng tương thích và vòng đời dữ liệu.
+This list is illustrative. Choose algorithms based on applicable profiles and cryptographic policy; never copy sample lists without evaluating interoperability and data lifecycles.
 
-### 5.3. Quy trình xác minh khóa
+### 5.3. Key Verification Workflow
 
-Tài liệu cần mô tả:
+The document should outline:
 
-1. Verifier xác định issuer theo cấu hình contract.
-2. Nguồn JWKS được lấy từ metadata/URI đã tin cậy.
-3. **kid** chỉ dùng chọn ứng viên trong bộ khóa của issuer đó.
-4. Kiểm tra **kty**, **alg**, **use**, **key_ops**, kích thước hoặc đường cong.
-5. Xác minh chữ ký theo đúng thuật toán được cấu hình.
-6. Nếu **kid** chưa có, refresh JWKS có giới hạn; không tải URL tùy ý từ token.
-7. Nếu khóa bị thu hồi/xâm phạm, áp dụng quy trình khẩn cấp.
+1. Verifier identifies the issuer per contract configuration.
+2. JWKS source is fetched from trusted metadata/URI.
+3. **kid** is used only to select candidates from that issuer's key set.
+4. Check **kty**, **alg**, **use**, **key_ops**, and size or curve.
+5. Verify signature using the exact configured algorithm.
+6. If **kid** is absent, perform a bounded JWKS refresh; never fetch arbitrary URLs from the token.
+7. If a key is revoked/compromised, execute emergency procedures.
 
-### 5.4. Quản lý khóa và thời gian chuyển tiếp
+### 5.4. Key Management and Transition Windows
 
-Hợp đồng nên ghi:
+Contracts should state:
 
-- Ai chịu trách nhiệm tạo và bảo vệ private key/secret.
-- Cách công bố public key mới trước khi bắt đầu ký.
-- Khoảng overlap để verifier nhận cả khóa cũ và mới.
-- Thời gian cache JWKS và giới hạn refresh.
-- Điều kiện gỡ khóa cũ.
-- Cách xử lý khi private key bị xâm phạm.
+- Who is responsible for generating and safeguarding private keys/secrets.
+- How new public keys are published before signing begins.
+- Overlap interval during which verifiers accept both old and new keys.
+- JWKS cache TTL and refresh rate limits.
+- Conditions for removing old keys.
+- Procedures when a private key is compromised.
 
-Không ghi secret thật, private key hoặc dữ liệu truy cập kho khóa vào ví dụ. Dùng giá trị giả lập và tham chiếu tới kho quản lý được kiểm soát.
+Never put real secrets, private keys, or keystore credentials into examples. Use synthetic values and point to controlled secret stores.
 
-## 6. Tài liệu hóa Claims Schema
+## 6. Documenting the Claims Schema
 
-### 6.1. Bảng claim chuẩn
+### 6.1. Standard Claims Table
 
-Mỗi claim cần có tên, kiểu, tính bắt buộc, ý nghĩa và quy tắc xác minh:
+Each claim needs name, type, optionality, meaning, and validation rules:
 
-| Claim | Kiểu | Bắt buộc? | Ý nghĩa và kiểm tra |
+| Claim | Type | Required? | Meaning and checks |
 |---|---|---|---|
-| **iss** | String | Có | Khớp chính xác issuer |
-| **sub** | String | Theo profile | Subject theo issuer/grant |
-| **aud** | String hoặc array string | Có theo profile | Chứa audience của verifier |
-| **exp** | NumericDate | Theo profile | Chưa hết hạn; lifetime không vượt policy |
-| **nbf** | NumericDate | Theo profile | Không sử dụng trước thời điểm |
-| **iat** | NumericDate | Theo profile | Hợp lý và đủ mới |
-| **jti** | String | Theo profile | JWT ID; dùng chống replay/thu hồi khi cần |
-| **client_id** | String | Theo profile | OAuth client identity |
-| **scope** | String theo profile OAuth | Theo profile | Quyền được cấp, kiểm tra theo thao tác |
+| **iss** | String | Yes | Exact issuer match |
+| **sub** | String | Per profile | Subject per issuer/grant |
+| **aud** | String or string array | Per profile | Contains verifier's audience |
+| **exp** | NumericDate | Per profile | Unexpired; lifetime within policy |
+| **nbf** | NumericDate | Per profile | Not used before timestamp |
+| **iat** | NumericDate | Per profile | Reasonable and fresh enough |
+| **jti** | String | Per profile | JWT ID; used for replay/revocation when needed |
+| **client_id** | String | Per profile | OAuth client identity |
+| **scope** | String per OAuth profile | Per profile | Granted permissions, validated per operation |
 
-Không trình bày tất cả registered claims là bắt buộc cho mọi JWT. Hãy ghi profile cụ thể, ví dụ RFC 9068 hoặc OIDC, và liệt kê đúng yêu cầu của profile đó.
+Do not present all registered claims as mandatory for every JWT. Name the exact profile, such as RFC 9068 or OIDC, and list that profile's exact requirements.
 
-### 6.2. Claim riêng
+### 6.2. Custom Claims
 
-Với mỗi private/public claim do ứng dụng định nghĩa, ghi:
+For each application-defined private/public claim, document:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Claim name | https://claims.example.com/tenant_id |
 | Data type | String |
-| Required | Có trong Orders access profile |
-| Allowed values | Tenant ID đã được issuer cấp |
-| Maximum length | Theo schema của tổ chức |
-| Security meaning | Xác định phạm vi tenant |
-| Issuer responsibility | Chỉ phát hành sau khi xác thực tenant membership |
-| Verifier responsibility | Kiểm tra tenant của tài nguyên và request |
-| Unknown handling | Từ chối nếu contract yêu cầu allowlist claim |
+| Required | Yes in Orders access profile |
+| Allowed values | Tenant ID issued by the issuer |
+| Maximum length | Per organization schema |
+| Security meaning | Identifies tenant scope |
+| Issuer responsibility | Issue only after verifying tenant membership |
+| Verifier responsibility | Verify tenant on resource and request |
+| Unknown handling | Reject if contract enforces claim allowlist |
 
-Tên claim URI trong ví dụ là namespace, không phải URL bắt buộc phải truy cập. Claim tham gia quyết định bảo mật cần có schema chặt, nguồn dữ liệu tin cậy và quy tắc khi thiếu/sai.
+The URI claim name in this example is a namespace, not a URL that must be fetched. Claims involved in security decisions require strict schemas, trusted data sources, and rules for missing/invalid values.
 
-### 6.3. Kiểu dữ liệu và giới hạn
+### 6.3. Data Types and Bounds
 
-Ghi rõ:
+Specify clearly:
 
-- Kiểu JSON chính xác; không tự chuyển string thành number/boolean.
-- Độ dài tối thiểu/tối đa của chuỗi.
-- Số phần tử tối đa trong array.
-- Số lượng claim và độ sâu object/array.
-- Miền giá trị, enum và quy tắc so khớp.
-- Quy tắc duplicate member trong JSON.
-- Kích thước tối đa của compact token, header, payload và ciphertext.
+- Exact JSON types; no auto-coercion from string to number/boolean.
+- Minimum/maximum string lengths.
+- Maximum elements in arrays.
+- Maximum claim count and object/array depth.
+- Value domains, enums, and matching rules.
+- Duplicate member handling in JSON.
+- Maximum compact token, header, payload, and ciphertext sizes.
 
-Các giới hạn cụ thể là quyết định của contract, không phải mặc định của RFC 7519. Chúng cần phù hợp với gateway, proxy, header/cookie và dịch vụ liên quan.
+Concrete limits are contract decisions, not RFC 7519 defaults. They must align with gateways, proxies, headers/cookies, and downstream services.
 
-### 6.4. Claim không được nhận diện
+### 6.4. Unrecognized Claims
 
-Tài liệu phải nói rõ verifier xử lý claim lạ thế nào:
+The document must clarify how verifiers treat unknown claims:
 
-- Bỏ qua nếu chuẩn/profile cho phép và claim không tham gia quyết định bảo mật.
-- Từ chối nếu claim thuộc allowlist bắt buộc, ảnh hưởng quyền hoặc cần thiết để diễn giải token.
-- Không sử dụng claim không hiểu để cấp quyền.
-- Không âm thầm bỏ qua claim đã biết nhưng sai kiểu hoặc sai miền giá trị.
+- Ignore if permitted by standard/profile and unused in security decisions.
+- Reject if part of a mandatory allowlist, impacting permissions, or needed to interpret the token.
+- Never use ununderstood claims to grant permissions.
+- Never silently ignore known claims with wrong types or out-of-domain values.
 
-Phân biệt claim lạ với JOSE header parameter được liệt kê trong **crit**. Verifier không hiểu critical extension phải từ chối đối tượng JOSE.
+Distinguish unknown claims from JOSE header parameters listed in **crit**. A verifier that does not understand a critical extension must reject the JOSE object.
 
-## 7. Tài liệu hóa thời hạn, trạng thái và quyền
+## 7. Documenting Expiration, State, and Authorization
 
-### 7.1. Chính sách thời gian
+### 7.1. Time Policy
 
-| Mục | Quy định cần ghi |
+| Item | Required specification |
 |---|---|
-| Required time claims | **exp**, **iat**, **nbf** theo profile |
-| NumericDate | Số giây từ Unix epoch |
-| Maximum lifetime | Thời hạn tối đa theo loại token |
-| Maximum token age | Tuổi tối đa nếu cần freshness |
-| Clock skew | Dung sai nhỏ và có căn cứ |
-| Boundary semantics | Điều kiện đúng tại thời điểm **exp/nbf** |
-| Clock source | Cơ chế đồng bộ và giám sát thời gian |
+| Required time claims | **exp**, **iat**, **nbf** per profile |
+| NumericDate | Seconds since Unix epoch |
+| Maximum lifetime | Max lifetime per token type |
+| Maximum token age | Max age if freshness is required |
+| Clock skew | Small, justified tolerance |
+| Boundary semantics | Exact behavior at **exp/nbf** equality |
+| Clock source | Time synchronization and monitoring mechanism |
 
-Không để issuer và verifier tự chọn leeway khác nhau mà không được ghi nhận. Dung sai lớn không thay thế việc đồng bộ đồng hồ.
+Never let issuers and verifiers pick different leeways undocumented. Large tolerances do not replace clock synchronization.
 
-### 7.2. Revocation và trạng thái
+### 7.2. Revocation and State
 
-Hợp đồng cần nêu token có thể bị vô hiệu hóa trước **exp** hay không, cách kiểm tra và mức độ trễ chấp nhận được:
+Contracts must state whether tokens can be invalidated prior to **exp**, how checks work, and acceptable propagation lag:
 
-- Access token có lifetime ngắn và kiểm tra offline.
-- Denylist theo **jti**.
+- Short-lived access tokens with offline validation.
+- Denylists keyed by **jti**.
 - Token introspection.
-- Session/grant version.
-- Thu hồi khóa khi có sự cố.
-- Trạng thái một lần dùng cho recovery, email verification hoặc transaction token.
+- Session/grant versioning.
+- Key revocation during incidents.
+- Single-use state for recovery, email verification, or transaction tokens.
 
-Ghi rõ cache TTL, fail-open/fail-closed khi dependency không khả dụng và thời gian tối đa để trạng thái thu hồi có hiệu lực ở mọi verifier.
+Document cache TTLs, fail-open/fail-closed behavior when dependencies fail, and maximum time for revocation state to take effect across all verifiers.
 
-### 7.3. Authorization policy
+### 7.3. Authorization Policy
 
-Tài liệu phải phân biệt:
+The document must separate:
 
-- Xác thực token: token có hợp lệ theo profile không?
-- Quyền thao tác: token có scope/permission cần thiết không?
-- Quyền trên tài nguyên: subject/client/actor có được truy cập đúng đối tượng không?
-- Ràng buộc ngữ cảnh: tenant, môi trường, trạng thái giao dịch hoặc sender proof có khớp không?
+- Token authentication: is the token valid under the profile?
+- Operation permission: does the token hold the required scope/permission?
+- Resource permission: is the subject/client/actor permitted to access that exact object?
+- Context constraints: do tenant, environment, transaction state, or sender proof match?
 
-Scope không thay thế kiểm tra quyền trên tài nguyên cụ thể. Với delegation, phải ghi cách đánh giá cả subject và actor.
+Scope never replaces object-level resource authorization. For delegation, document how both subject and actor are evaluated.
 
-## 8. Ví dụ hợp đồng hoàn chỉnh
+## 8. Complete Contract Example
 
-Ví dụ dưới đây là một bản đặc tả khái niệm cho access token của Orders API. Các URI, client, thời hạn và thuật toán chỉ là dữ liệu giả lập:
+The example below is a conceptual specification for an Orders API access token. URIs, clients, lifetimes, and algorithms are synthetic data:
 
 ~~~yaml
 contract:
@@ -442,9 +442,9 @@ operations:
   contract_change_notice_days: 30
 ~~~
 
-Đây là ví dụ minh họa cấu trúc tài liệu, **không phải schema chuẩn của RFC hoặc của một thư viện**. Các giá trị phải được hai bên thống nhất. Nếu dùng RFC 9068, cần đáp ứng đầy đủ mọi yêu cầu của profile; ví dụ trên không thay thế tiêu chuẩn.
+This illustrates document structure, **not a standard schema from an RFC or library**. Values must be agreed upon by both sides. When using RFC 9068, satisfy all profile requirements in full; the example above does not replace the standard.
 
-### 8.1. Ví dụ payload minh họa
+### 8.1. Illustrative Payload Example
 
 ~~~json
 {
@@ -460,216 +460,216 @@ operations:
 }
 ~~~
 
-Payload chỉ minh họa claim và kiểu dữ liệu; nó không phải JWT đã ký. Không dùng token mẫu với secret hoặc dữ liệu người dùng thật. Bộ ví dụ phát hành nên được ký bằng khóa thử nghiệm riêng, không dùng private key production.
+This payload illustrates claims and data types only; it is not a signed JWT. Never embed real secrets or real user data in sample tokens. Any signed test tokens should use dedicated test keys, never production private keys.
 
-## 9. Ví dụ ma trận xác minh cho nhiều bên nhận
+## 9. Multi-Recipient Verification Matrix Example
 
-Một issuer có thể phục vụ nhiều verifier, nhưng từng verifier phải thực thi contract của mình:
+One issuer can serve multiple verifiers, yet each verifier must enforce its own contract:
 
-| Điều kiện | Orders API | Inventory API | Storefront OIDC client |
+| Condition | Orders API | Inventory API | Storefront OIDC client |
 |---|---|---|---|
 | Issuer | Identity issuer A | Identity issuer A | OIDC provider A |
 | Audience | Orders API URI | Inventory API URI | Storefront client ID |
 | Token type | Access token profile | Access token profile | ID token |
-| Required purpose | Gọi Orders API | Gọi Inventory API | Xác minh đăng nhập |
-| Scope | orders:read / orders:create | inventory:read | Không dùng như scope API |
-| Time policy | Access lifetime ngắn | Access lifetime ngắn | OIDC exp/iat và flow checks |
-| State checks | Revocation theo policy | Revocation theo policy | Nonce/session theo OIDC |
-| Từ chối token của bên khác | Inventory/ID token | Orders/ID token | Access token/ID token sai client |
+| Required purpose | Call Orders API | Call Inventory API | Verify login |
+| Scope | orders:read / orders:create | inventory:read | Not used as API scope |
+| Time policy | Short access lifetime | Short access lifetime | OIDC exp/iat and flow checks |
+| State checks | Revocation per policy | Revocation per policy | Nonce/session per OIDC |
+| Reject others' tokens | Inventory/ID tokens | Orders/ID tokens | Access tokens / wrong-client ID tokens |
 
-Issuer không được phát hành một token audience chung rồi trông đợi mỗi verifier tự suy ra tài nguyên đích. Nếu cần nhiều audience, contract phải nêu rõ và từng verifier vẫn phải kiểm tra audience của chính mình.
+The issuer must not issue a generic-audience token expecting each verifier to infer the intended target. If multiple audiences are necessary, the contract must state so explicitly and each verifier must still validate its own audience.
 
-## 10. Bộ kiểm thử tuân thủ hợp đồng
+## 10. Contract Conformance Test Suite
 
-Tài liệu không hoàn chỉnh nếu chỉ có ví dụ token hợp lệ. Cần có bộ kiểm thử chứng minh issuer và verifier cùng hiểu contract.
+Documentation is incomplete with valid token examples alone. A test suite is needed to prove issuer and verifiers share the same understanding of the contract.
 
-### 10.1. Test case dương tính
+### 10.1. Positive Test Cases
 
-- Token đúng issuer, audience, type, thuật toán và khóa.
-- Claims bắt buộc có mặt, đúng kiểu và miền giá trị.
-- Token còn hiệu lực theo thời gian và leeway.
-- Scope/permission hợp lệ cho thao tác.
-- Token có claim mở rộng tùy chọn được xử lý đúng.
-- Key rotation trong giai đoạn overlap hoạt động theo kế hoạch.
+- Token matches issuer, audience, type, algorithm, and key.
+- Mandatory claims present with valid types and domains.
+- Token valid within time policy and leeway.
+- Scopes/permissions valid for the operation.
+- Optional extended claims handled properly.
+- Key rotation works as planned during overlap window.
 
-### 10.2. Test case âm tính
+### 10.2. Negative Test Cases
 
-| ID | Đầu vào | Kết quả |
+| ID | Input | Outcome |
 |---|---|---|
-| C01 | Sai chữ ký hoặc khóa không thuộc issuer | Từ chối |
-| C02 | Issuer ngoài allowlist | Từ chối |
-| C03 | Audience của verifier khác | Từ chối |
-| C04 | ID token gửi tới resource API | Từ chối |
-| C05 | Thuật toán ngoài allowlist hoặc none | Từ chối |
-| C06 | Thiếu claim bắt buộc | Từ chối |
-| C07 | Claim sai kiểu hoặc ngoài giới hạn | Từ chối |
-| C08 | Token hết hạn hoặc chưa đến nbf | Từ chối theo time policy |
-| C09 | Lifetime vượt giới hạn | Từ chối |
-| C10 | Critical header extension không hỗ trợ | Từ chối |
-| C11 | Serialization không được contract hỗ trợ | Từ chối |
-| C12 | Token bị thu hồi hoặc jti đã dùng | Từ chối khi contract yêu cầu trạng thái |
-| C13 | Scope hợp lệ nhưng không có quyền trên tài nguyên | Từ chối quyền |
-| C14 | Key mới xuất hiện trước khi JWKS được cập nhật | Xử lý theo rotation procedure; không fallback nguồn khóa |
-| C15 | Claim lạ không ảnh hưởng bảo mật và profile cho phép bỏ qua | Tiếp tục sau các kiểm tra còn lại |
+| C01 | Invalid signature or key not belonging to issuer | Reject |
+| C02 | Issuer outside allowlist | Reject |
+| C03 | Audience belonging to another verifier | Reject |
+| C04 | ID token sent to resource API | Reject |
+| C05 | Algorithm outside allowlist or `none` | Reject |
+| C06 | Missing mandatory claim | Reject |
+| C07 | Claim with wrong type or out of bounds | Reject |
+| C08 | Expired token or before `nbf` | Reject per time policy |
+| C09 | Lifetime exceeds cap | Reject |
+| C10 | Unsupported critical header extension | Reject |
+| C11 | Serialization unsupported by contract | Reject |
+| C12 | Revoked token or already-used `jti` | Reject when contract requires state |
+| C13 | Valid scope but unauthorized on target resource | Reject authorization |
+| C14 | New key appears before JWKS updates | Handle per rotation procedure; never fall back to untrusted key source |
+| C15 | Unknown non-security claim permitted by profile | Continue after remaining checks |
 
-### 10.3. Test vector và dữ liệu thử
+### 10.3. Test Vectors and Test Data
 
-Mỗi test vector nên ghi:
+Each test vector should record:
 
-- Contract ID và phiên bản.
-- Mục tiêu kiểm thử.
-- Header/payload giả lập hoặc token thử nghiệm.
-- Khóa công khai thử nghiệm và cách lấy khóa.
-- Kết quả mong đợi.
-- Mã lỗi dự kiến.
-- Phiên bản issuer/verifier đã chạy.
+- Contract ID and version.
+- Test objective.
+- Synthetic header/payload or test token.
+- Test public key and how it is obtained.
+- Expected outcome.
+- Expected error code.
+- Tested issuer/verifier versions.
 
-Không đưa private key, secret production, bearer token đang hoạt động hoặc dữ liệu cá nhân thật vào repository/tài liệu. Nếu test cần chữ ký, dùng key pair riêng cho môi trường thử nghiệm và quản lý vòng đời test key rõ ràng.
+Never commit private keys, production secrets, live bearer tokens, or real personal data to repositories/docs. When tests require signatures, use dedicated test key pairs with clear lifecycle management.
 
-### 10.4. Conformance giữa issuer và verifier
+### 10.4. Conformance Between Issuer and Verifier
 
-Hai bên nên chạy cùng bộ test:
+Both sides should run the same test suite:
 
-1. Issuer phát hành token cho từng test case.
-2. Verifier xác minh và trả kết quả.
-3. Hai bên đối chiếu kết quả với contract.
-4. Ghi nhận sai khác và nguyên nhân.
-5. Chỉ xác nhận tương thích khi các ca bắt buộc đạt.
+1. Issuer mints tokens for each test case.
+2. Verifier validates and returns outcomes.
+3. Both sides compare outcomes against the contract.
+4. Record discrepancies and root causes.
+5. Certify compatibility only when all mandatory cases pass.
 
-Có thể duy trì bộ test tự động hoặc công cụ kiểm tra độc lập, nhưng kết quả phải gắn với phiên bản contract và phiên bản triển khai.
+An automated suite or independent conformance tool may be maintained, with results tied to specific contract and implementation versions.
 
-## 11. Versioning và quản lý thay đổi
+## 11. Versioning and Change Management
 
-### 11.1. Khi nào cần phiên bản mới?
+### 11.1. When Is a New Version Needed?
 
-Thay đổi có thể chia thành:
+Changes fall into three categories:
 
-| Loại thay đổi | Ví dụ | Ảnh hưởng |
+| Change type | Example | Impact |
 |---|---|---|
-| Tương thích, không đổi semantics | Bổ sung claim hiển thị tùy chọn mà verifier cũ được phép bỏ qua | Có thể cập nhật phiên bản minor/revision theo quy ước |
-| Thay đổi có điều kiện | Thêm audience/verifier mới, thêm scope tùy chọn, thay cache policy | Cần đánh giá phạm vi tin cậy và cập nhật verifier liên quan |
-| Phá vỡ tương thích | Đổi issuer/audience, đổi kiểu claim, bắt buộc claim mới, đổi token type hoặc thuật toán không tương thích | Cần phiên bản contract mới và rollout phối hợp |
+| Backward-compatible, unchanged semantics | Adding an optional display claim that legacy verifiers may ignore | May bump minor/revision version per convention |
+| Conditional change | Adding a new audience/verifier, optional scope, or cache policy change | Requires assessing trust scope and updating affected verifiers |
+| Breaking change | Changing issuer/audience, changing claim type, requiring a new claim, incompatible token type or algorithm | Requires new contract version and coordinated rollout |
 
-Không có một quy tắc semver bắt buộc cho mọi token contract. Tổ chức nên định nghĩa quy ước rõ, ví dụ:
+There is no single mandatory semver rule for all token contracts. Organizations should establish clear conventions, for example:
 
-- **Major:** thay đổi semantics hoặc điều kiện bắt buộc khiến verifier cũ không còn tương thích.
-- **Minor:** bổ sung tính năng tùy chọn mà verifier cũ có thể bỏ qua an toàn.
-- **Patch/revision:** sửa mô tả, ví dụ hoặc lỗi chính tả không đổi semantics.
+- **Major:** changes semantics or mandatory constraints such that legacy verifiers are no longer compatible.
+- **Minor:** adds optional features that legacy verifiers can safely ignore.
+- **Patch/revision:** fixes descriptions, examples, or typos without changing semantics.
 
-Nếu thay đổi ảnh hưởng ranh giới bảo mật, nên tạo contract/profile mới ngay cả khi mã phiên bản nội bộ có quy tắc khác.
+If a change alters trust boundaries, create a new contract/profile even if internal versioning uses different rules.
 
-### 11.2. Quy trình thay đổi
+### 11.2. Change Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất thay đổi contract] --> B[Phân tích mục đích và tác động]
-    B --> C[Phân loại tương thích]
-    C --> D[Issuer và verifier review]
-    D --> E{Được phê duyệt?}
-    E -->|Không| R[Điều chỉnh hoặc từ chối]
-    E -->|Có| F[Cập nhật tài liệu và test vectors]
-    F --> G[Triển khai verifier hỗ trợ trước nếu cần]
-    G --> H[Issuer phát hành theo phiên bản mới]
-    H --> I[Giám sát kết quả và lỗi tương thích]
-    I --> J[Ngừng phiên bản cũ theo lịch]
+    A[Propose contract change] --> B[Analyze purpose and impact]
+    B --> C[Classify compatibility]
+    C --> D[Issuer and verifier review]
+    D --> E{Approved?}
+    E -->|No| R[Revise or reject]
+    E -->|Yes| F[Update docs and test vectors]
+    F --> G[Deploy supporting verifiers first if needed]
+    G --> H[Issuer emits under new version]
+    H --> I[Monitor results and compatibility errors]
+    I --> J[Retire old version on schedule]
 ~~~
 
-Mọi thay đổi cần có:
+Every change requires:
 
-1. Lý do và chủ sở hữu yêu cầu.
-2. Contract/profile và verifier bị ảnh hưởng.
-3. Phân tích rủi ro, tương thích và phương án rollback.
-4. Phiên bản tài liệu, test vector và ngày hiệu lực.
-5. Thời gian thông báo đủ để các bên triển khai.
-6. Kế hoạch loại bỏ phiên bản cũ và xử lý token còn hạn.
+1. Rationale and requesting owner.
+2. Affected contracts/profiles and verifiers.
+3. Risk, compatibility, and rollback analysis.
+4. Document version, test vectors, and effective date.
+5. Adequate advance notice for teams to implement.
+6. Deprecation plan for legacy versions and handling of unexpired tokens.
 
-### 11.3. Thứ tự triển khai
+### 11.3. Deployment Order
 
-Với thay đổi yêu cầu verifier hiểu claim/extension mới, thường phải triển khai verifier hỗ trợ trước, sau đó issuer mới phát hành token yêu cầu tính năng đó. Nếu issuer phát hành trước, verifier cũ có thể từ chối hàng loạt hoặc tệ hơn là bỏ qua điều kiện bảo mật nếu được cấu hình sai.
+For changes requiring verifiers to understand new claims/extensions, deploy verifier support first before the issuer begins emitting tokens requiring that feature. If the issuer emits first, legacy verifiers may reject en masse—or worse, skip security conditions if misconfigured.
 
-Với thay đổi khóa ký thông thường, công bố public key mới trước khi bắt đầu ký bằng khóa mới; duy trì overlap có giới hạn; gỡ khóa cũ sau khi hết thời gian chuyển tiếp. Sự cố khóa bị xâm phạm cần quy trình thu hồi khẩn cấp riêng, không theo lịch rotation bình thường.
+For routine signing key rotation, publish new public keys before signing with the new key; maintain a bounded overlap; retire old keys after the transition window closes. Key compromise incidents follow a separate emergency revocation procedure, not normal rotation schedules.
 
-## 12. Vận hành và giám sát hợp đồng
+## 12. Operating and Monitoring Contracts
 
-### 12.1. Chỉ số cần theo dõi
+### 12.1. Metrics to Track
 
-- Số token được phát hành theo Contract ID/profile.
-- Tỷ lệ xác minh thành công và từ chối theo nguyên nhân.
-- Sai issuer, audience, token type, thuật toán hoặc claim.
-- Lỗi tải JWKS, unknown kid, thời gian cache và sự kiện rotation.
-- Token hết hạn, chưa có hiệu lực, vượt max lifetime hoặc freshness.
-- Lỗi introspection, denylist, replay hoặc trạng thái giao dịch.
-- Các verifier đang dùng phiên bản contract cũ.
+- Tokens issued per Contract ID/profile.
+- Verification success and rejection rates by reason.
+- Mismatched issuer, audience, token type, algorithm, or claims.
+- JWKS fetch errors, unknown kid counts, cache durations, and rotation events.
+- Expired, not-yet-valid, max-lifetime-exceeded, or stale tokens.
+- Introspection, denylist, replay, or transaction-state errors.
+- Verifiers still running legacy contract versions.
 
-### 12.2. Log và bảo vệ dữ liệu
+### 12.2. Logging and Data Protection
 
-Log nên ghi contract ID, profile version, verifier, mã nguyên nhân và thời điểm xử lý cần thiết. Có thể ghi định danh subject/client đã được xác minh nếu chính sách riêng tư cho phép và có mục đích rõ ràng.
+Logs should capture contract ID, profile version, verifier, reason code, and necessary timestamps. Verified subject/client identifiers may be logged if privacy policies allow and a clear purpose exists.
 
-Không ghi:
+Never log:
 
-- Toàn bộ bearer token hoặc refresh token.
-- Private key, HMAC secret hoặc nội dung kho khóa.
-- Payload chứa dữ liệu cá nhân/nhạy cảm không cần thiết.
-- URL/claim chưa xác minh như thể chúng là nguồn tin cậy.
+- Full bearer tokens or refresh tokens.
+- Private keys, HMAC secrets, or keystore contents.
+- Payloads containing unnecessary personal/sensitive data.
+- Unverified URLs/claims as though they were trusted sources.
 
-### 12.3. Xử lý sự cố
+### 12.3. Incident Response
 
-Hợp đồng cần chỉ rõ:
+Contracts should specify:
 
-- Đầu mối liên hệ của issuer, verifier và security owner.
-- Cách thông báo issuer/key bị xâm phạm.
-- Cách thu hồi khóa/token hoặc vô hiệu hóa profile.
-- Cách cập nhật JWKS/cache và trạng thái ở tất cả verifier.
-- Cách đánh giá token đã phát hành trong khoảng thời gian rủi ro.
-- Cách khôi phục dịch vụ và xác nhận contract hoạt động lại.
+- Points of contact for issuer, verifiers, and security owner.
+- How issuer/key compromise is announced.
+- How keys/tokens are revoked or profiles disabled.
+- How JWKS/caches and state are refreshed across all verifiers.
+- How tokens issued during the exposure window are assessed.
+- How services recover and confirm the contract is healthy again.
 
-Nếu verifier không thể thực hiện một kiểm tra bắt buộc, phải xử lý theo fail-closed hoặc cơ chế dự phòng đã phê duyệt. Không bỏ qua chữ ký, audience, token type hoặc critical extension để duy trì availability.
+If a verifier cannot perform a mandatory check, handle it fail-closed or via an approved fallback mechanism. Never bypass signature, audience, token type, or critical extension validation to preserve availability.
 
-## 13. Checklist nghiệm thu hợp đồng
+## 13. Contract Acceptance Checklist
 
-**Định nghĩa và quản trị**
+**Definition and Governance**
 
-- [ ] Có Contract ID, version, owner, status và ngày hiệu lực.
-- [ ] Mục đích, endpoint và phạm vi áp dụng được mô tả rõ.
-- [ ] Issuer, verifier, client và các vai trò liên quan được phân định.
-- [ ] Có tài liệu tham chiếu RFC/profile áp dụng.
+- [ ] Contract ID, version, owner, status, and effective date documented.
+- [ ] Purpose, endpoints, and scope clearly described.
+- [ ] Issuer, verifiers, clients, and related roles separated.
+- [ ] Applicable RFCs/profiles referenced.
 
-**Issuer và verifier**
+**Issuer and Verifier**
 
-- [ ] Issuer, JWKS/discovery và trust establishment được định nghĩa.
-- [ ] Mỗi verifier có audience chính xác và profile riêng.
-- [ ] Ma trận issuer–verifier không có tổ hợp tin cậy ngoài ý muốn.
-- [ ] Trách nhiệm phát hành, xác minh, thu hồi và thay đổi được phân công.
+- [ ] Issuer, JWKS/discovery, and trust establishment defined.
+- [ ] Each verifier has an exact audience and dedicated profile.
+- [ ] Issuer–verifier matrix contains no unintended trust combinations.
+- [ ] Responsibilities for issuance, verification, revocation, and changes assigned.
 
-**Token và claim**
+**Tokens and Claims**
 
-- [ ] JWS/JWE, serialization, typ, thuật toán và khóa được ghi rõ.
-- [ ] Claim bắt buộc, tùy chọn, kiểu dữ liệu và miền giá trị có schema.
-- [ ] Claim riêng có semantics, owner và unknown handling.
-- [ ] Time policy, lifetime, freshness và clock skew được thống nhất.
-- [ ] Authorization, revocation và replay policy được ghi rõ.
+- [ ] JWS/JWE, serialization, `typ`, algorithms, and keys explicitly documented.
+- [ ] Mandatory claims, optional claims, data types, and value domains have schemas.
+- [ ] Custom claims define semantics, owner, and unknown handling.
+- [ ] Time policy, lifetime, freshness, and clock skew agreed upon.
+- [ ] Authorization, revocation, and replay policies documented.
 
-**Kiểm thử và vận hành**
+**Testing and Operations**
 
-- [ ] Có test case dương tính, âm tính và test vector an toàn.
-- [ ] Issuer và mọi verifier liên quan đã chạy conformance tests.
-- [ ] Có quy trình key rotation và emergency revocation.
-- [ ] Có versioning, thông báo, rollout, rollback và sunset.
-- [ ] Có logging/monitoring không làm lộ token hoặc secret.
-- [ ] Có đầu mối liên hệ và quy trình xử lý sự cố.
+- [ ] Positive test cases, negative test cases, and safe test vectors exist.
+- [ ] Issuer and all relevant verifiers passed conformance tests.
+- [ ] Key rotation and emergency revocation procedures documented.
+- [ ] Versioning, notification, rollout, rollback, and sunset processes exist.
+- [ ] Logging/monitoring avoids leaking tokens or secrets.
+- [ ] Contacts and incident response procedures defined.
 
-**Điều cần nhớ:** Một hợp đồng JWT tốt là thỏa thuận có thể triển khai và kiểm chứng giữa issuer với từng verifier. Nó phải nói rõ **ai phát hành, ai nhận, token dùng làm gì, cấu trúc và khóa nào được chấp nhận, claim nào bắt buộc, cách xác minh/từ chối và cách thay đổi có kiểm soát**. Nếu một bên vẫn phải tự đoán, hợp đồng chưa đủ rõ.
+**Key takeaway:** A good JWT contract is an implementable and verifiable agreement between the issuer and each verifier. It must make clear **who issues, who receives, what the token is for, which structures and keys are accepted, which claims are mandatory, how verification/rejection works, and how changes are controlled**. If any party still has to guess, the contract is not clear enough.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Định dạng JWT, Claims Set và registered claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Thực hành xác minh JWT, ràng buộc issuer/audience/algorithm và ngăn cross-JWT confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Profile access token dành cho resource server.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token và quy tắc xác minh cho relying party.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): Cấu trúc JWS và chữ ký/MAC.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): Cấu trúc JWE và mã hóa.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và tham số khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): Thuật toán JOSE.
-- [RFC 2119 — Key words for use in RFCs to Indicate Requirement Levels](https://www.rfc-editor.org/rfc/rfc2119) và [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174): Ý nghĩa các từ khóa yêu cầu như MUST, SHOULD và MAY khi viết đặc tả.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): Thu hồi token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): Kiểm tra trạng thái token.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT format, Claims Set, and registered claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT verification practices, issuer/audience/algorithm binding, and preventing cross-JWT confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Access token profile for resource servers.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens and relying party verification rules.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure and signatures/MACs.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE structure and encryption.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and key parameters.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms.
+- [RFC 2119 — Key words for use in RFCs to Indicate Requirement Levels](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174): Meaning of requirement keywords such as MUST, SHOULD, and MAY when writing specifications.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): Token revocation.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): Checking token state.

@@ -1,123 +1,123 @@
 # Security dependency
 
-## 1. Security dependency là gì?
+## 1. What is a security dependency?
 
-**Security dependency — phụ thuộc bảo mật** là quan hệ trong đó việc một thành phần đáp ứng mục tiêu an toàn dựa vào tính đúng đắn, tính tin cậy, cấu hình hoặc khả năng phục vụ của một thành phần, dịch vụ hay quy trình khác.
+A **security dependency** is a relationship in which a component's ability to meet its security objectives relies on the correctness, trustworthiness, configuration, or availability of another component, service, or process.
 
-Ví dụ, API chỉ cho người đúng quyền tải hồ sơ có thể dựa vào cơ chế xác minh danh tính, nguồn quyền hiện hành, ánh xạ hồ sơ–khách thuê, kho tệp và quyền dùng khóa giải mã. Nếu một phụ thuộc bị lỗi hoặc bị điều khiển, việc API hoạt động bình thường về mặt kỹ thuật chưa chứng minh dữ liệu được bảo vệ.
+For example, an API allowing only authorized users to download records may rely on identity verification, the current permission source, record–tenant mappings, file storage, and decryption key permissions. If one dependency fails or is controlled, the API appearing technically healthy does not prove data is protected.
 
-Phụ thuộc bảo mật cũng tồn tại ngoài luồng yêu cầu. Hệ thống có thể dựa vào kho bí mật khi khởi động, pipeline khi triển khai, nguồn cấu hình khi thay quyền, nhật ký khi điều tra và tài khoản đặc biệt khi phục hồi.
+Security dependencies also exist outside the request path. Systems may rely on secret stores at startup, pipelines at deployment, configuration sources during permission changes, logs during investigation, and special accounts during recovery.
 
-Vì vậy, bài học này dùng khái niệm rộng hơn thư viện phần mềm. Thư viện và gói là một nhóm phụ thuộc cần quản lý, nhưng không bao phủ hết những điều kiện mà kiến trúc phải tin để giữ bí mật, toàn vẹn và sẵn sàng.
+Therefore, this lesson uses a broader concept than software libraries. Libraries and packages are one group of dependencies to manage, yet do not cover all conditions an architecture must trust to preserve confidentiality, integrity, and availability.
 
-Mục tiêu của việc phân tích phụ thuộc là xác định:
+The goal of dependency analysis is to determine:
 
-- Thành phần đang dựa vào ai, để bảo vệ thuộc tính nào?
-- Điều gì xảy ra nếu phụ thuộc không sẵn sàng, chậm, trả sai hoặc bị chiếm quyền?
-- Có đường thay thế nào và đường đó giữ được điều kiện an toàn gì?
-- Ai quản lý quyền, cấu hình, phiên bản và vòng đời của phụ thuộc?
-- Bằng chứng nào kiểm chứng được yêu cầu, cả khi hoạt động bình thường và khi thất bại?
+- Whom does the component rely on, and to protect which properties?
+- What happens if the dependency is unavailable, slow, returns wrong data, or is compromised?
+- Are there fallback paths, and which safety conditions do those paths keep?
+- Who manages permissions, configurations, versions, and lifecycle of the dependency?
+- What evidence verifies requirements, both in normal operation and under failure?
 
-## 2. Phân biệt phụ thuộc chức năng và phụ thuộc về niềm tin
+## 2. Distinguishing functional dependencies from trust dependencies
 
-### 2.1. Một phụ thuộc có thể ảnh hưởng nhiều thuộc tính
+### 2.1. One dependency can affect multiple properties
 
-| Quan hệ | Câu hỏi cần đặt | Ví dụ |
+| Relationship | Question to ask | Example |
 |---|---|---|
-| Phụ thuộc chức năng | Không có thành phần đó thì thao tác có thực hiện được không? | Không có kho tệp thì không đọc được nội dung |
-| Phụ thuộc về niềm tin | Nếu thành phần đó trả sai hoặc bị điều khiển thì mục tiêu an toàn có mất không? | Nguồn quyền cấp sai làm người dùng được đọc ngoài phạm vi |
-| Phụ thuộc quản trị | Ai có thể thay danh tính, mã, chính sách hoặc dữ liệu được tin? | Tài khoản triển khai sửa mã chạy với quyền đọc sản xuất |
-| Phụ thuộc phục hồi | Khi hệ thống chính mất, cần những gì để khôi phục đúng quyền và dữ liệu? | Khóa giải mã bản sao, danh tính phục hồi và cấu hình liên quan |
+| Functional dependency | Without that component, can the operation execute? | Without the file store, content cannot be read |
+| Trust dependency | If that component returns wrong results or is controlled, is the security goal lost? | Permission source mis-grants allow out-of-scope user reads |
+| Administrative dependency | Who can change trusted identities, code, policies, or data? | Deployment account modifies code running with production read rights |
+| Recovery dependency | When primary systems are lost, what is needed to restore right permissions and data? | Backup decryption keys, recovery identities, and related configs |
 
-Ví dụ, dịch vụ phân quyền bị ngừng có thể làm giảm khả năng phục vụ. Cùng dịch vụ đó nếu trả quyết định cho phép sai có thể gây tiết lộ hoặc thay đổi trái phép. Chỉ đặt mục tiêu thời gian hoạt động cho dịch vụ chưa bao phủ rủi ro tính đúng đắn.
+For example, an authorization service outage can reduce availability. That same service returning a wrong allow decision can cause unauthorized disclosure or tampering. Setting uptime targets alone does not cover correctness risks.
 
-Tương tự, kho kiểm toán có thể không nằm trên mọi đường đọc thông thường nhưng là phụ thuộc của khả năng điều tra. Nếu chính sách yêu cầu lưu bằng chứng trước một hành động trọng yếu, nó còn trở thành phụ thuộc của hành động đó.
+Similarly, an audit store may not sit on every normal read path, yet is a dependency for investigation capability. If policy requires saving evidence before a critical action, it also becomes a dependency of that action.
 
-### 2.2. Danh tính được xác minh không có nghĩa mọi kết quả đều đúng mục đích
+### 2.2. Verified identity does not mean every output fits purpose
 
-Xác minh đúng nguồn giúp biết kết quả đến từ phụ thuộc nào theo cơ chế đã chọn. Nó không tự chứng minh phụ thuộc được cấu hình đúng hoặc chưa bị chiếm quyền.
+Verifying the source tells which dependency produced the result per chosen mechanism. It does not prove the dependency is properly configured or uncompromised.
 
-Ví dụ, worker nhận được thông điệp có nguồn hợp lệ nhưng phạm vi dữ liệu trong thông điệp sai. Nếu worker chỉ kiểm tra nguồn mà không kiểm tra hợp đồng và quan hệ tài nguyên cần thiết, hệ thống vẫn có thể xử lý ngoài quyền.
+For example, a worker receives a message from a valid source yet with wrong data scope inside the message. If the worker checks only provenance without verifying contracts and needed resource relationships, the system can still process out of scope.
 
-Yêu cầu cần phân biệt xác thực nguồn, tính toàn vẹn, nội dung hợp lệ và quyền nghiệp vụ. Không nên gộp tất cả thành một câu “dịch vụ nội bộ đáng tin”.
+Requirements must distinguish source authentication, integrity, valid content, and business permissions. Do not collapse all of them into "internal services are trusted".
 
-## 3. Những nhóm phụ thuộc cần đưa vào kiến trúc
+## 3. Dependency groups to include in architecture
 
-| Nhóm | Ví dụ | Mục tiêu hoặc giả định chịu ảnh hưởng |
+| Group | Examples | Affected goals or assumptions |
 |---|---|---|
-| Danh tính và thông tin xác thực | Nguồn danh tính, khóa xác minh, chứng thư, cấp lại phiên | Tính xác thực, vòng đời tài khoản và khả năng thu hồi |
-| Phân quyền và chính sách | Dịch vụ quyền, vai trò, quan hệ khách thuê, metadata sở hữu | Đúng chủ thể, hành động, đối tượng và phạm vi |
-| Khóa và bí mật | Dịch vụ khóa, kho bí mật, dữ liệu phục hồi | Bí mật, toàn vẹn, quyền dùng phép toán và khả năng giải mã |
-| Dữ liệu và xử lý | Cơ sở dữ liệu, kho tệp, cache, tìm kiếm, hàng đợi, worker | Quan hệ đúng, cô lập dữ liệu, trạng thái và chi phí tài nguyên |
-| Cấu hình và hạ tầng nền | Khám phá dịch vụ, phân giải tên, nguồn cấu hình và thời gian | Kết nối đúng nơi, kiểm tra thời hạn và quyết định chính sách |
-| Quan sát và bằng chứng | Nhật ký, nơi nhận sự kiện, cảnh báo, đối soát | Phát hiện, điều tra và quy trách nhiệm trong phạm vi bằng chứng |
-| Mã, gói và chuỗi triển khai | Mã nguồn, thư viện, công cụ build, kho artifact, ký và phát hành | Tính toàn vẹn và nguồn gốc của phần mềm được chạy |
-| Quản trị và vận hành | Tài khoản đặc quyền, quy trình phê duyệt, công cụ hỗ trợ | Khả năng mở quyền, thay cấu hình và bỏ qua luồng chính |
-| Phục hồi và bên thứ ba | Sao lưu, nguồn khóa dự phòng, danh tính phục hồi, dịch vụ thuê ngoài | Khôi phục đúng trạng thái, giới hạn phụ thuộc và trách nhiệm |
+| Identity and credentials | Identity source, verification keys, certificates, session re-issuance | Authenticity, account lifecycle, and revocability |
+| Authorization and policy | Permission service, roles, tenant links, ownership metadata | Right subject, action, object, and scope |
+| Keys and secrets | Key service, secret store, recovery material | Confidentiality, integrity, crypto operation rights, and decryptability |
+| Data and processing | Databases, file stores, caches, search, queues, workers | Accurate relationships, data isolation, state, and resource costs |
+| Configuration and core infra | Service discovery, name resolution, config sources, time | Connecting to right targets, expiration checks, and policy decisions |
+| Observability and evidence | Logs, event sinks, alerts, reconciliation | Detection, investigation, and accountability within evidence scope |
+| Code, packages, and delivery | Source code, libraries, build tools, artifact stores, signing, release | Integrity and provenance of running software |
+| Administration and operations | Privileged accounts, approval workflows, support tools | Ability to open rights, alter configs, and bypass main flows |
+| Recovery and third parties | Backups, fallback key sources, recovery identities, outsourced services | Restoring exact state, bounding dependencies, and accountability |
 
-Không phải mỗi nhóm đều cần một sản phẩm riêng. Điểm quan trọng là nhận diện quan hệ và người kiểm soát, kể cả khi nhiều vai trò được cùng một thành phần đảm nhiệm.
+Not every group requires a separate product. What matters is identifying relationships and controllers, even when multiple roles reside in one component.
 
-Một thành phần dùng chung có thể giúp quản lý nhất quán nhưng tăng phạm vi ảnh hưởng khi hỏng hoặc bị chiếm quyền. Sự tập trung đó cần được đánh giá, không chỉ ghi như chi tiết triển khai.
+A shared component can aid consistency yet widen blast radius when broken or compromised. That concentration must be evaluated, not recorded merely as an implementation detail.
 
-## 4. Mô hình hóa quan hệ phụ thuộc
+## 4. Modeling dependency relationships
 
-### 4.1. Ghi rõ ý nghĩa của cạnh trong sơ đồ
+### 4.1. Clarifying edge semantics in diagrams
 
-Trong sơ đồ sau, mũi tên từ A tới B nghĩa là A sử dụng hoặc cần B để thực hiện một điều kiện đã nêu. Đây không phải sơ đồ chỉ hướng tấn công.
+In the following diagram, an arrow from A to B means A uses or needs B to fulfill a stated condition. It is not an attack-direction diagram.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[API hồ sơ]
-    A -->|Xác minh danh tính theo thiết kế| I[Nguồn danh tính và thông tin xác minh]
-    A -->|Quyền hiện hành| P[Nguồn chính sách và quan hệ]
-    A -->|Đọc nội dung được phép| O[(Kho hồ sơ)]
-    A -->|Phép giải mã trong phạm vi| K[Dịch vụ quản lý khóa]
-    A -->|Ghi bằng chứng cho hành động quy định| J[(Nơi ghi sự kiện bền vững)]
-    J --> L[(Kho giám sát và kiểm toán)]
-    A -->|Cấu hình và thời hạn| C[Cấu hình tin cậy và nguồn thời gian]
+    U[User] --> A[Record API]
+    A -->|Verify identity per design| I[Identity and verification source]
+    A -->|Current permissions| P[Policy and relationship source]
+    A -->|Read permitted content| O[(Record store)]
+    A -->|Scoped decryption operations| K[Key management service]
+    A -->|Record evidence for specified actions| J[(Durable event sink)]
+    J --> L[(Monitoring and audit store)]
+    A -->|Config and expirations| C[Trusted config and time source]
 ```
 
-Mũi tên tới nguồn danh tính không nhất thiết có nghĩa mọi yêu cầu đều phải gọi trực tuyến nguồn đó. Có thiết kế xác minh cục bộ bằng thông tin được tin và còn hiệu lực; có thiết kế cần truy vấn trực tuyến. Phải ghi chính xác đường đi, cache và thời hạn của kiến trúc đang xét.
+An arrow to the identity source does not necessarily mean every request calls it online. Some designs verify locally using trusted, still-valid material; others require online queries. Document exact paths, caches, and expirations for the examined architecture.
 
-Phụ thuộc về quản trị cần được thể hiện riêng hoặc có chú thích. Ví dụ, pipeline có thể thay mã API và tài khoản vận hành có thể thay chính sách khóa. Những quan hệ này có tác động dù không xuất hiện trên đường tải hồ sơ.
+Administrative dependencies must be shown separately or annotated. For instance, pipelines can change API code and ops accounts can change key policies. These relationships have impact even if absent from the record-download path.
 
-### 4.2. Xem cả trực tiếp, gián tiếp và điều kiện kích hoạt
+### 4.2. Considering direct, indirect, and trigger conditions
 
-API có thể trực tiếp dùng dịch vụ quyền. Dịch vụ quyền lại dựa vào cơ sở dữ liệu, danh tính dịch vụ, cấu hình và nguồn thời gian. Nếu các phụ thuộc gián tiếp có thể làm sai quyết định, chúng cần nằm trong phạm vi phân tích ở mức phù hợp.
+The API may directly use the authorization service. That service in turn relies on a database, service identities, configs, and time sources. If indirect dependencies can corrupt decisions, include them in analysis at an appropriate depth.
 
-Không cần mở rộng sơ đồ tới mọi chi tiết của mọi nhà cung cấp. Có thể dùng ranh giới và hợp đồng phụ thuộc, kèm giả định, bằng chứng và phần không kiểm soát được. Tuy nhiên, không nên bỏ một quan hệ có tác động lớn chỉ vì nó nằm sau giao diện bên thứ ba.
+Expanding diagrams to every internal detail of every vendor is unnecessary. Dependency boundaries and contracts can be used alongside assumptions, evidence, and uncontrollable portions. However, do not omit high-impact relationships merely because they sit behind a third-party interface.
 
-Một số phụ thuộc chỉ phát sinh khi đăng nhập mới, thay khóa, cấp quyền, khởi động, triển khai hoặc phục hồi. Những tình huống này phải được kiểm tra riêng; luồng đang chạy bình thường có thể che phụ thuộc chưa được thử khi khởi động lại.
+Some dependencies trigger only on fresh logins, key rotations, grants, startup, deployments, or recovery. Test these cases separately; normal running traffic can hide dependencies untested at restart.
 
-### 4.3. Nhận diện điểm hỏng chung
+### 4.3. Identifying common points of failure
 
-Hai bản sao dịch vụ có thể cùng dùng một tài khoản quản trị, một nguồn cấu hình hoặc cùng kho khóa. Chúng giúp xử lý một số lỗi riêng lẻ nhưng có thể cùng thất bại khi phụ thuộc chung bị ảnh hưởng.
+Two service replicas may share one admin account, one config source, or one key store. They help handle certain isolated failures yet can fail together when the shared dependency is affected.
 
-Đối với toàn vẹn, nhiều bản sao cùng đọc chính sách sai không tự tạo ra quyết định đúng. Đối với phục hồi, bản sao và hệ thống chính cùng có thể bị xóa bởi một danh tính thì mức độc lập khác với ý định ban đầu.
+For integrity, multiple replicas reading the same wrong policy do not produce right decisions. For recovery, if backups and primary systems can both be deleted by one identity, actual independence differs from initial intent.
 
-Vì vậy, cần phân biệt số lượng bản sao với mức độc lập của miền lỗi và miền quản trị. Bằng chứng phải bám vào kịch bản cụ thể đang cần bảo vệ.
+Therefore, distinguish replica count from fault-domain and admin-domain independence. Evidence must tie to the concrete scenarios needing protection.
 
-## 5. Lập hồ sơ hợp đồng phụ thuộc
+## 5. Documenting dependency contracts
 
-Một danh sách tên dịch vụ chưa đủ để đặc tả hành vi. Mỗi phụ thuộc quan trọng nên có hợp đồng bảo mật và vận hành rõ.
+A list of service names is insufficient to specify behavior. Each critical dependency should have a clear security and operational contract.
 
-| Trường cần ghi | Câu hỏi cần trả lời |
+| Field to record | Questions to answer |
 |---|---|
-| Thành phần tiêu thụ và chủ sở hữu | Ai sử dụng, ai vận hành và ai chịu trách nhiệm quyết định rủi ro? |
-| Mục đích và thuộc tính | Phụ thuộc này phục vụ xác thực, quyền, bí mật, bằng chứng hay khả năng phục hồi? |
-| Nguồn và giao diện tin cậy | Endpoint, danh tính, cấu hình hoặc vật liệu xác minh nào được chấp nhận? |
-| Quyền và dữ liệu | Danh tính gọi có quyền gì; thông tin nào đi qua hoặc được lưu? |
-| Hợp đồng kết quả | Trường bắt buộc, phạm vi, trạng thái, phiên bản và thời hạn là gì? |
-| Hành vi lỗi | Timeout, thiếu dữ liệu, trả sai hoặc không xác minh được dẫn tới hành vi nào? |
-| Cache và độ cũ | Có thể dùng lại điều gì, trong bao lâu, theo nguồn thời gian nào? |
-| Ngân sách tài nguyên | Độ trễ, số lần thực hiện, đồng thời và dung lượng được giới hạn thế nào? |
-| Thay đổi và thu hồi | Ai đổi khóa, quyền, cấu hình, phiên bản; khi nào hiệu lực tới bên dùng? |
-| Khởi động và phục hồi | Cần gì để lấy phụ thuộc khi môi trường sạch hoặc hệ thống chính mất? |
-| Bằng chứng và khoảng trống | Kiểm thử, cấu hình, diễn tập và điều gì chưa được xác minh? |
+| Consumer and owner | Who uses it, who operates it, and who owns risk decisions? |
+| Purpose and properties | Does this serve authn, authz, secrets, evidence, or recoverability? |
+| Trusted source and interface | Which endpoints, identities, configs, or verification materials are accepted? |
+| Permissions and data | What rights does the caller identity have; what info transits or is stored? |
+| Output contract | Required fields, scope, status, version, and expiration? |
+| Failure behavior | What do timeouts, missing data, wrong outputs, or unverifiable results cause? |
+| Caching and staleness | What may be reused, for how long, and per which time source? |
+| Resource budgets | How are latency, retries, concurrency, and capacity bounded? |
+| Changes and revocation | Who rotates keys, rights, configs, versions; when do effects reach consumers? |
+| Bootstrap and recovery | What is needed to fetch dependencies in a clean environment or primary outage? |
+| Evidence and gaps | Tests, configs, drills, and what remains unverified? |
 
-Không đưa bí mật thực vào hồ sơ. Định danh và thông tin kiến trúc cũng có thể nhạy cảm, nên quyền đọc hồ sơ cần phù hợp.
+Never put real secrets into contracts. Identifiers and architecture details can also be sensitive, so contract read permissions must be appropriate.
 
-Ví dụ khái niệm, không phải cấu hình cho sản phẩm cụ thể:
+Conceptual example, not configuration for a specific product:
 
 ```yaml
 dependency_id: DEP-AUTHORIZATION
@@ -142,233 +142,233 @@ evidence:
   - effective_service_permissions_review
 ```
 
-Hồ sơ chỉ mô tả ý định. Việc có các trường `verified` hoặc `required` không tự chứng minh kiểm soát đã được thực hiện; cần nối tới bằng chứng của phiên bản và cấu hình liên quan.
+The record describes intent. Having fields like `verified` or `required` does not prove controls exist; link to evidence for the relevant version and configuration.
 
-## 6. Thiết kế hành vi khi phụ thuộc thất bại
+## 6. Designing behavior when dependencies fail
 
-### 6.1. Không chỉ có trạng thái hoạt động hoặc ngừng
+### 6.1. More than just up or down states
 
-| Tình huống | Nguy cơ nếu xử lý thiếu điều kiện |
+| Situation | Risk if handled without conditions |
 |---|---|
-| Không kết nối được hoặc timeout | Tự cho phép thao tác, dùng dữ liệu mặc định hoặc giữ tài nguyên quá lâu |
-| Trả kết quả thiếu, sai kiểu hoặc không khớp yêu cầu | Diễn giải nhầm thành quyết định có quyền |
-| Trả dữ liệu cũ | Tiếp tục cho dùng quyền đã thu hồi hoặc khóa đã thay |
-| Nguồn hoặc danh tính không xác minh được | Tin kết quả của bên khác hoặc endpoint bị chuyển hướng |
-| Phụ thuộc bị chiếm quyền hoặc cấu hình sai | Nhận kết quả có vẻ hợp lệ nhưng gây quyết định ngoài mục tiêu |
-| Quá tải, hết hạn mức hoặc thử lại nhiều | Tăng gián đoạn, chi phí và lan truyền tải sang thành phần khác |
-| Một phần thao tác đã có tác dụng trước lỗi | Thực hiện trùng, mất bằng chứng hoặc báo kết quả không đúng trạng thái |
+| Unreachable or timeout | Auto-allowing operations, using defaults, or holding resources too long |
+| Missing, wrong-type, or mismatched output | Misinterpreting as an allow decision |
+| Stale data returned | Continuing to accept revoked rights or rotated keys |
+| Unverifiable source or identity | Trusting another party's output or redirected endpoint |
+| Compromised or misconfigured dependency | Accepting seemingly valid outputs causing off-target decisions |
+| Overload, quota exhaustion, or heavy retries | Amplifying disruption, cost, and load propagation to other components |
+| Partial operation already took effect before error | Duplicate execution, lost evidence, or misreported status |
 
-Phân loại lỗi giúp đặt hành vi cụ thể. Một phản hồi sai phạm vi không nên bị coi đơn giản như lỗi mạng rồi thử vô hạn hoặc chuyển sang quyền rộng hơn.
+Classifying failures helps set specific behaviors. A wrong-scope response must not be treated simply as a network error to retry infinitely or fall back to broader permissions.
 
-### 6.2. Từ chối an toàn và giảm chức năng có điều kiện
+### 6.2. Fail-closed and conditional degradation
 
-**Fail closed** trong một quyết định quyền nghĩa là không thực hiện hành động được bảo vệ khi chưa đáp ứng điều kiện cho phép. **Fail open** là tiếp tục cho phép dù điều kiện bắt buộc chưa được xác minh theo thiết kế.
+**Fail-closed** in a permission decision means not executing a protected action when allowance conditions are unmet. **Fail-open** means continuing to allow despite mandatory conditions remaining unverified per design.
 
-Không cần biến mọi lỗi thành dừng toàn bộ sản phẩm. Có thể giữ chức năng công khai hoặc hoạt động độc lập còn đủ điều kiện, trong khi trì hoãn hành động cần nguồn quyền đang mất. Đây là giảm chức năng có điều kiện, cần được mô tả theo từng luồng.
+Not every failure must halt the entire product. Public or independent functions still meeting conditions can stay up while delaying actions needing the missing permission source. This is conditional degradation, needing per-flow documentation.
 
-Việc dùng thông tin xác minh hoặc quyết định đã được lưu còn hiệu lực không tự là fail open. Nếu hợp đồng cho phép, nguồn và tính toàn vẹn được xác nhận, phạm vi đúng và thời hạn chưa hết, hệ thống vẫn có căn cứ cho quyết định. Khi các điều kiện đó không còn, không được tự kéo dài hiệu lực chỉ để duy trì phục vụ.
+Using stored verification info or still-valid decisions is not inherently fail-open. If contracts permit, source and integrity are confirmed, scope matches, and expiration holds, the system retains basis. Once those conditions lapse, never extend validity merely to stay up.
 
-### 6.3. Cache là một quyết định về độ cũ
+### 6.3. Caching is a staleness decision
 
-Với cache quyền, phải biết quyết định dành cho chủ thể, hành động, đối tượng, tenant và điều kiện nào. Mốc tính độ mới cần có nguồn tin cậy; lần thử lại hoặc đọc cache không được tự đặt lại tuổi của quyết định cũ.
+For permission caches, know which subject, action, object, tenant, and conditions the decision covers. Freshness origins need a trusted source; retries or cache reads must not reset an old decision's age.
 
-Nếu yêu cầu thu hồi có hiệu lực trong một thời gian xác định, phải tính cả phát tán thay đổi, thời hạn cache, sai lệch thời gian được chấp nhận và những điểm thực thi còn dùng dữ liệu cũ. Chỉ đặt một TTL không tự chứng minh đáp ứng toàn luồng.
+If revocation must take effect within a defined timeframe, include change propagation, cache TTL, tolerated clock skew, and enforcement points still using stale data. Setting a TTL alone does not prove full-flow compliance.
 
-Với khóa, bí mật hoặc dữ liệu giải mã giữ trong bộ nhớ, còn cần xem phạm vi, khả năng đọc bộ nhớ, thời gian tồn tại và tác động tới thu hồi. Không nên dùng một chính sách cache giống nhau cho mọi loại phụ thuộc.
+For keys, secrets, or decrypted data held in memory, consider scope, memory-read exposure, lifetime, and revocation impact. Do not apply one cache policy across all dependency types.
 
-### 6.4. Timeout, thử lại và kết quả chưa rõ
+### 6.4. Timeouts, retries, and uncertain outcomes
 
-Cần đặt ngân sách đầu cuối, thời gian cho từng lời gọi, số lần thực hiện và giới hạn đồng thời. Thử lại ở nhiều tầng có thể nhân số lời gọi nếu không có phối hợp.
+Set end-to-end budgets, per-call timeouts, retry counts, and concurrency limits. Retrying across multiple tiers can multiply call counts if uncoordinated.
 
-Timeout không chứng minh bên nhận chưa thực hiện thao tác. Với hành động có tác dụng phụ, cần cơ chế chống thực hiện trùng hoặc đối soát phù hợp. Mã tương quan giúp truy vết nhưng không tự tạo tính dùng một lần hay chống trùng.
+Timeouts do not prove recipients skipped execution. For actions with side effects, use deduplication or proper reconciliation. Correlation IDs aid tracing yet do not create single-use or anti-duplication semantics.
 
-Cơ chế ngắt gọi khi phụ thuộc liên tục lỗi có thể bảo vệ tài nguyên. Tuy nhiên, đường thay thế sau khi ngắt vẫn phải giữ điều kiện quyền; không được đổi từ “không gọi được dịch vụ quyền” sang “cho phép mọi người”.
+Circuit breakers stopping calls to consistently failing dependencies can protect resources. However, fallback paths after tripping must preserve permission conditions; never switch from "cannot call permission service" to "allow everyone".
 
-## 7. Ví dụ hành vi phụ thuộc của API hồ sơ
+## 7. Dependency behavior example for the record API
 
-Trong ví dụ, API phục vụ dữ liệu theo khách thuê, cần quyền đúng và có luồng xuất được kiểm toán. Các lựa chọn sau chỉ minh họa cách đặt hợp đồng, không phải cấu hình bắt buộc cho mọi hệ thống.
+In the example, the API serves tenant-scoped data, requires accurate permissions, and has an audited export flow. Options below only illustrate contract design, not mandatory configs for every system.
 
-| Phụ thuộc hoặc tình huống | Hành vi cần đặc tả | Điều phải kiểm chứng |
+| Dependency or situation | Behavior to specify | What must be verified |
 |---|---|---|
-| Nguồn danh tính không truy cập được | Đăng nhập mới và yêu cầu đang có bằng chứng hợp lệ có thể có hành vi khác theo cơ chế xác minh đã chọn | Không cấp danh tính mới thiếu bằng chứng; thông tin lưu chỉ dùng trong phạm vi còn hiệu lực |
-| Nguồn quyền chậm hoặc lỗi | Dùng quyết định còn hiệu lực nếu chính sách cho phép; ngoài điều kiện phải từ chối hoặc chờ | Không mượn quyết định của chủ thể/tài nguyên khác hoặc gia hạn vô hạn |
-| Dịch vụ khóa không giải mã được | Không trả nội dung được bảo vệ hoặc chuyển sang lưu bản rõ hay khóa mặc định dùng chung | Đường lỗi không mở dữ liệu; thao tác có tác dụng phụ được xử lý nhất quán |
-| Kho kiểm toán tập trung gián đoạn | Nếu có nơi ghi bền vững được duyệt, giữ sự kiện trong giới hạn rồi chuyển tiếp | Bảo vệ nguồn, dung lượng, độ trễ và điều kiện dừng khi không còn bảo đảm |
-| Nơi ghi bền vững bắt buộc không ghi được | Hành động phải ghi trước, như bắt đầu xuất, không được trả nội dung khi chưa ghi được | Không báo thành công giả hoặc mất sự kiện mà không phát hiện |
-| Cấu hình nguồn hoặc thông tin xác minh sai | Từ chối cấu hình/kết quả không đủ điều kiện; chỉ dùng bản trước nếu chính sách còn cho phép | Không bỏ xác minh nguồn hoặc kiểm tra kết nối để né lỗi |
-| Nguồn thời gian không đáp ứng điều kiện | Xử lý quyết định phụ thuộc thời hạn theo thiết kế độ tin cậy và sai lệch đã duyệt | Không vô tình kéo dài phiên, quyền hoặc quyết định do thời gian sai |
-| Kho bí mật không sẵn sàng khi khởi động | Dùng phương án khởi tạo hoặc phục hồi được thiết kế, không tự tạo bí mật chung | Khởi động trong môi trường sạch vẫn giữ đúng danh tính và quyền |
+| Identity source unreachable | New logins and requests holding valid proof may differ per chosen verification mechanism | Never issue new identities lacking proof; stored material used only within remaining validity |
+| Permission source slow or failing | Use still-valid decisions if policy allows; otherwise deny or wait | Never borrow decisions of other subjects/resources or extend infinitely |
+| Key service fails to decrypt | Do not return protected content or fall back to plaintext storage or shared default keys | Error paths do not open data; side-effecting ops stay consistent |
+| Central audit store interrupted | If an approved durable sink exists, hold events within limits then forward | Protect source, capacity, latency, and stop conditions when guarantees fail |
+| Mandatory durable sink fails to write | Actions requiring prior logging, like starting export, must not return content if unlogged | No false successes or undetected event loss |
+| Bad source config or verification info | Reject under-qualified configs/results; use prior version only if policy still permits | Never drop source or connection checks to bypass errors |
+| Time source fails conditions | Handle time-bound decisions per trusted design and approved skew | Never unintentionally extend sessions, rights, or decisions via bad time |
+| Secret store unavailable at startup | Use designed bootstrap or recovery plan, never invent shared secrets | Clean-environment startup keeps exact identities and rights |
 
-Khi nơi kiểm toán tập trung gián đoạn nhưng sự kiện vẫn được ghi bền vững ở nguồn được bảo vệ, trạng thái bằng chứng khác với việc mất hoàn toàn sự kiện. Hợp đồng cần phân biệt hai tình huống thay vì gộp thành “logging hoạt động” hoặc “logging hỏng”.
+When the central audit store is interrupted yet events still write durably at a protected source, evidence state differs from total event loss. Contracts must distinguish the two instead of lumping them into "logging up" or "logging broken".
 
-Nếu nơi ghi tạm nằm trong miền mà tác nhân được giả định kiểm soát toàn bộ, cần xem mức tin cậy của bằng chứng còn lại. Ghi bền vững giải quyết một số lỗi mất dữ liệu, không tự giải quyết mọi khả năng sửa bằng chứng.
+If temporary storage sits inside a domain assumed fully controlled by an actor, assess trust in remaining evidence. Durable writes address certain data-loss failures, not every evidence-tampering capability.
 
-## 8. Chuyển phân tích thành yêu cầu bảo mật
+## 8. Turning analysis into security requirements
 
-Các ngưỡng dưới đây là **giá trị minh họa của một dự án giả định**, cần được lựa chọn theo tác động, khả năng thực thi và chính sách áp dụng.
+The thresholds below are **illustrative values of a hypothetical project**, to be selected by impact, enforceability, and applicable policies.
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance criteria |
 |---|---|---|
-| SD-01 | Mỗi phụ thuộc bảo mật trọng yếu phải có chủ sở hữu, mục đích, quyền, dữ liệu, hợp đồng kết quả, hành vi lỗi, cache và phương án phục hồi trước khi mở luồng liên quan. | Đối chiếu luồng và cấu hình thực tế với hồ sơ; phụ thuộc thiếu điều kiện không được coi là đã được đánh giá. |
-| SD-02 | Bên dùng phải xác minh đúng nguồn và danh tính phụ thuộc theo chính sách; quyền gọi và dữ liệu gửi phải giới hạn theo nhiệm vụ và môi trường. | Thử sai nguồn, sai danh tính, môi trường khác và hành động ngoài nhiệm vụ; không nhận kết quả hoặc mở quyền trái điều kiện. |
-| SD-03 | Kết quả quyền phải khớp chủ thể, hành động, đối tượng và tenant của yêu cầu, đủ trường bắt buộc và trong hiệu lực; thiếu, sai hoặc không xác minh được không được mặc định cho phép. | Thử tráo phạm vi, kết quả cũ, thiếu trường, phiên bản không hỗ trợ và phản hồi không hợp lệ; không có dữ liệu hoặc tác dụng phụ ngoài quyền. |
-| SD-04 | Quyết định quyền được cache tối đa 30 giây theo mốc phát hành đáng tin; quyền bị thu hồi phải ngừng được chấp nhận trong 60 giây trên các điểm thực thi thuộc phạm vi quản lý. | Thử trước/sau mốc, nhiều điểm cache, lỗi nguồn và thay đổi quyền; không đặt lại tuổi quyết định chỉ vì đọc hoặc thử lại. |
-| SD-05 | Trong luồng minh họa, mỗi lần gọi nguồn quyền tối đa 200 mili giây, tối đa 2 lần thực hiện cho một yêu cầu; API có hạn xử lý đầu cuối 800 mili giây với hành vi kết thúc đã định. | Gây chậm, timeout và lỗi lặp; đo số lần và điểm thời gian, không tiếp tục tạo tải mất kiểm soát hoặc mở quyền sau hết hạn xử lý. |
-| SD-06 | Khi không dùng được phép giải mã hoặc không xác định đúng khóa/phiên bản trong phạm vi, hệ thống không được trả bản rõ, chuyển sang lưu bản rõ hoặc dùng một khóa mặc định rộng hơn. | Thử thiếu quyền khóa, sai phiên bản và gián đoạn dịch vụ; không có đường giảm bảo vệ để tiếp tục thao tác. |
-| SD-07 | Trước bắt đầu trả nội dung xuất, phải ghi được sự kiện bắt buộc vào nơi bền vững được duyệt; nếu nơi tập trung gián đoạn, hàng chuyển tiếp chỉ được duy trì theo ngân sách dung lượng và tối đa 15 phút trễ đã chọn. | Gây lỗi nơi ghi và nơi nhận, làm đầy vùng đệm, thử đối soát kết quả; không trả nội dung khi thiếu ghi bắt buộc, không mất sự kiện âm thầm. |
-| SD-08 | Kho bí mật, quyền dịch vụ và vật liệu phục hồi phải phân tách theo nhiệm vụ; không phát tán thông tin xác thực rộng vào mọi thành phần hoặc lưu trong log, trace và lỗi. | Kiểm tra quyền hiệu lực, đường cấp thông tin và đầu ra vận hành bằng dữ liệu thử; chủ thể không lấy được bí mật ngoài ủy quyền. |
-| SD-09 | Lỗi phân giải, kết nối hoặc cấu hình không được dẫn tới bỏ kiểm tra nguồn, bỏ xác minh thông tin kết nối hoặc chấp nhận endpoint tùy ý để duy trì chức năng. | Chuyển hướng tới nguồn không được phép, làm sai cấu hình và gây lỗi kết nối; luồng giữ đúng hợp đồng tin cậy. |
-| SD-10 | Giám sát phải phân biệt không sẵn sàng, chậm, kết quả sai/không khớp, dữ liệu cũ và mất thu thập; sự kiện không được chứa bí mật hoặc bản rõ ngoài mục đích. | Tạo từng loại lỗi trong phạm vi thử, kiểm tra số liệu, cảnh báo, liên kết điều tra và dữ liệu được ghi. |
-| SD-11 | Phương án khởi tạo và phục hồi phải xác định thứ tự danh tính, cấu hình, bí mật, khóa, dữ liệu và quyền; áp dụng lại thu hồi có hiệu lực trước phục vụ tài nguyên liên quan. | Diễn tập từ môi trường sạch và bản sao cũ; không phụ thuộc vòng vào thành phần đang mất, không khôi phục quyền đã bị loại bỏ. |
-| SD-12 | Thay phiên bản, nguồn tin cậy, quyền, nhà cung cấp hoặc hợp đồng lỗi của phụ thuộc phải được phân tích tác động tới bên dùng và kiểm chứng lại phần bằng chứng bị ảnh hưởng. | Hồ sơ thay đổi nối với luồng, yêu cầu, kiểm thử và cấu hình; không dùng kết quả cũ cho giả định đã thay đổi. |
+| SD-01 | Every critical security dependency must have an owner, purpose, rights, data, output contract, failure behavior, cache rules, and recovery plan before opening related flows. | Reconcile actual flows and configs against records; dependencies missing conditions are not considered assessed. |
+| SD-02 | Consumers must verify dependency provenance and identity per policy; call permissions and sent data must be scoped by task and environment. | Test wrong sources, wrong identities, other environments, and out-of-task actions; no results or rights open against conditions. |
+| SD-03 | Permission results must match request subject, action, object, and tenant, include required fields, and be valid; missing, wrong, or unverifiable results must not default-allow. | Test scope swapping, stale results, missing fields, unsupported versions, and invalid responses; no out-of-scope data or side effects. |
+| SD-04 | Permission decisions cache at most 30 seconds from a trusted issuance mark; revoked rights must stop being accepted within 60 seconds across managed enforcement points. | Test before/after marks, multiple cache points, source errors, and permission changes; never reset decision age on reads or retries. |
+| SD-05 | In the illustrative flow, each permission-source call takes at most 200 ms, up to 2 attempts per request; API has an 800 ms end-to-end limit with defined termination behavior. | Induce slowness, timeouts, and repeat errors; measure attempt counts and timestamps, without uncontrolled load or post-timeout permission opening. |
+| SD-06 | When decryption cannot run or exact key/version in scope is unresolved, the system must not return plaintext, switch to plaintext storage, or use a broader default key. | Test missing key permissions, wrong versions, and service outages; no security-lowering paths to keep operating. |
+| SD-07 | Before returning export contents, mandatory events must write to an approved durable sink; if central store is down, forwarding queues stay within capacity and chosen 15-minute delay limit. | Fail writers and receivers, fill buffers, check outcome reconciliation; never return content missing mandatory logs, never silently drop events. |
+| SD-08 | Secret stores, service rights, and recovery material must separate by task; never spread broad credentials across components or log them in logs, traces, and errors. | Check effective permissions, credential delivery paths, and ops outputs with test data; subjects obtain no unauthorized secrets. |
+| SD-09 | Resolution, connection, or config failures must not cause dropping source checks, dropping connection-info checks, or accepting arbitrary endpoints to keep functions up. | Redirect to unauthorized sources, corrupt configs, and induce connection errors; flow keeps exact trust contract. |
+| SD-10 | Monitoring must distinguish unavailable, slow, wrong/mismatched results, stale data, and collection loss; events must omit secrets or out-of-purpose plaintext. | Induce each error type in test scope, inspect metrics, alerts, investigation correlation, and logged fields. |
+| SD-11 | Bootstrap and recovery plans must define ordering for identities, configs, secrets, keys, data, and rights; reapply effective revocations before serving related resources. | Drills from clean environments and old backups; no circular dependencies on missing components, no restoring removed rights. |
+| SD-12 | Changes to dependency versions, trusted sources, rights, providers, or failure contracts must undergo consumer impact analysis and re-verification of affected evidence. | Change records link to flows, requirements, tests, and configs; never reuse old results for changed assumptions. |
 
-SD-05 là một ngân sách của luồng minh họa, không phải cam kết rằng mọi yêu cầu nghiệp vụ sẽ thành công trong 800 mili giây. Cần xác định thời điểm bắt đầu/kết thúc, cách hủy hoặc kết thúc chờ và cách đối soát thao tác có thể đã thực hiện ở phía phụ thuộc.
+SD-05 is a budget for the illustrative flow, not a promise that every business request succeeds in 800 ms. Define start/end marks, cancellation or wait-end behavior, and how potentially executed dependency operations are reconciled.
 
-SD-07 cần chính sách cụ thể khi chạm dung lượng hoặc độ trễ, chẳng hạn ngừng nhận hành động cần bằng chứng trước khi vượt giới hạn. Không nên tiếp tục xuất rồi bỏ sự kiện cũ để làm trống hàng đợi mà vẫn coi yêu cầu kiểm toán được đáp ứng.
+SD-07 needs concrete policies when hitting capacity or delay bounds, such as stopping evidence-requiring actions before limits break. Do not keep exporting and drop old events to free queues while claiming audit requirements pass.
 
-SD-09 bảo vệ căn cứ tin cậy khi có lỗi, nhưng không chứng minh một nguồn hợp lệ chưa bị chiếm quyền. Các rủi ro tại chính nguồn còn cần quyền hẹp, quản lý thay đổi, quan sát và quyết định phù hợp.
+SD-09 protects trust basis under failure, yet does not prove a valid source is uncompromised. Risks at the source itself still require narrow rights, change management, observability, and appropriate decisions.
 
-## 9. Phụ thuộc và khả năng phục vụ đầu cuối
+## 9. Dependencies and end-to-end service capability
 
-### 9.1. Nhiều thành phần tốt chưa chắc tạo thành luồng tốt
+### 9.1. Many good components do not guarantee a good flow
 
-Giả sử một luồng luôn cần ba phụ thuộc trực tuyến, mỗi phụ thuộc có mức sẵn sàng giả định 99,9% trong cùng khoảng đo. Nếu các sự kiện sẵn sàng độc lập và tất cả đều bắt buộc, mô hình đơn giản cho kết quả:
+Suppose a flow always requires three online dependencies, each with hypothetical 99.9% availability in the same measurement window. If availability events are independent and all three are mandatory, a simple model yields:
 
 ```text
-0,999 × 0,999 × 0,999 = 0,997002999
-Tương đương khoảng 99,7003% cho riêng tổ hợp ba phụ thuộc.
+0.999 × 0.999 × 0.999 = 0.997002999
+Equivalent to about 99.7003% for the three-dependency combination alone.
 ```
 
-Đây chỉ là ví dụ tính toán, chưa gồm chính API hoặc thành phần khác. Không được áp dụng máy móc nếu có cache, đường thay thế, quan hệ phụ thuộc chung, tập yêu cầu khác nhau hoặc định nghĩa thành công không giống nhau.
+This is only a calculation example, excluding the API itself or other components. Never apply mechanically when caches, fallback paths, common dependencies, differing request sets, or differing success definitions exist.
 
-Điểm cần rút ra là mục tiêu đầu cuối phải được đánh giá theo luồng và điều kiện thực tế. Không thể chỉ lấy mức cao nhất trong các cam kết của từng phụ thuộc để tuyên bố cho toàn hệ thống.
+The takeaway is that end-to-end targets must be evaluated per flow and real conditions. One cannot simply pick the highest commitment among individual dependencies to claim for the entire system.
 
-### 9.2. Dự phòng phải độc lập đối với kịch bản đang xét
+### 9.2. Redundancy must be independent for the examined scenario
 
-Hai vùng xử lý có thể vẫn dùng cùng một nguồn quyền, tài khoản quản trị hoặc cấu hình. Hai kho có thể cùng dựa vào một khóa không còn sử dụng được. Nhiều bản sao không tự loại bỏ điểm hỏng chung đó.
+Two processing zones may still share one permission source, admin account, or config. Two stores may rely on the same unusable key. Multiple replicas do not eliminate that common failure point.
 
-Cần nêu loại sai hỏng cần chống: mất máy, mất vùng, lỗi cấu hình, thao tác xóa nhầm, chiếm tài khoản hay nguồn quyết định bị sửa. Một phương án dự phòng có hiệu lực cho loại này có thể không đủ cho loại khác.
+Specify the failure classes to resist: machine loss, zone loss, config bugs, accidental deletes, account compromise, or altered decision sources. Redundancy effective for one class may fall short for another.
 
-Đường thay thế cũng phải giữ ngữ nghĩa bảo mật. Không nên chuyển từ dịch vụ kiểm tra quyền hiện hành sang một nguồn chỉ biết vai trò mặc định mà không đánh giá phạm vi, độ cũ và điều kiện cho phép.
+Fallback paths must also preserve security semantics. Do not switch from a current-permission service to a source knowing only default roles without assessing scope, staleness, and allowance conditions.
 
-### 9.3. Quyền hẹp giúp giảm lan truyền
+### 9.3. Narrow rights help reduce propagation
 
-Danh tính gọi phụ thuộc chỉ nên có quyền cần cho luồng, trên đúng tài nguyên và môi trường. Một dịch vụ giải mã dữ liệu không tự cần quyền đổi chính sách khóa, xóa lịch sử hoặc mở quyền người dùng.
+Identities calling dependencies should hold only permissions needed for the flow, on the exact resources and environments. A data-decrypting service does not inherently need rights to change key policies, delete history, or open user permissions.
 
-Nếu một phụ thuộc bị chiếm, phạm vi dữ liệu, quyền và mạng mà nó có quyết định khả năng lan truyền. Phân tách nhiệm vụ, kiểm soát đường quản trị và giảm dữ liệu trao đổi có thể thu hẹp tác động, dù không làm biến mất mọi rủi ro của nguồn được tin.
+If a dependency is compromised, its data scope, permissions, and network reach decide propagation potential. Separation of duties, admin-path controls, and data minimization narrow impact, though they do not eliminate all risk from trusted sources.
 
-## 10. Khởi tạo và phục hồi: nơi dễ lộ vòng phụ thuộc
+## 10. Bootstrapping and recovery: where circular dependencies surface
 
-### 10.1. Nhận diện vòng khởi động
+### 10.1. Identifying bootstrap cycles
 
-Ví dụ, dịch vụ danh tính cần lấy khóa khởi động từ kho bí mật, trong khi kho bí mật yêu cầu một danh tính được cấp bởi chính dịch vụ đó. Khi hệ thống đang chạy, dữ liệu lưu trong bộ nhớ có thể che vấn đề. Khi khôi phục từ môi trường sạch, cả hai có thể không khởi động được.
+For example, the identity service needs bootstrap keys from the secret store, while the secret store requires an identity issued by that very identity service. While running, in-memory cached material can mask the problem. When recovering from a clean environment, both may fail to start.
 
 ```mermaid
 flowchart LR
-    I[Dịch vụ danh tính] -->|Cần vật liệu khởi động| S[Kho bí mật]
-    S -->|Yêu cầu danh tính chưa được khôi phục| I
+    I[Identity service] -->|Needs bootstrap material| S[Secret store]
+    S -->|Requires yet-unrestored identity| I
 ```
 
-Không phải mọi vòng trên sơ đồ đều là bế tắc. Cần xem thứ tự, vật liệu đã có, điều kiện được dùng và cách khởi tạo thực tế. Nhưng một vòng quan trọng chưa có phương án là khoảng trống cần xử lý.
+Not every cycle in a diagram is a deadlock. Check ordering, pre-existing material, usage conditions, and real initialization steps. Yet an unaddressed critical cycle is a gap needing resolution.
 
-### 10.2. Đặt căn cứ khởi tạo và đường phục hồi rõ
+### 10.2. Setting clear bootstrap anchors and recovery paths
 
-Thiết kế có thể cần một căn cứ tin cậy ban đầu, danh tính phục hồi hoặc vật liệu khởi tạo được bảo vệ ngoài đường đang mất. Phải quy định ai sử dụng, nguồn kiểm soát, phạm vi, thời hạn và cách đối soát.
+Designs may need an initial trust anchor, recovery identity, or bootstrap material protected outside the failed path. Specify who uses it, governance source, scope, expiration, and reconciliation.
 
-Điều này không có nghĩa tạo một bí mật toàn quyền dùng chung rồi lưu ở nơi ai cũng đọc được. Khả năng khẩn cấp vẫn là phụ thuộc bảo mật có tác động lớn, cần quản lý và kiểm chứng.
+This does not mean creating a shared all-powerful secret stored where anyone can read it. Emergency capabilities remain high-impact security dependencies needing governance and verification.
 
-Thứ tự phục hồi cần xét cấu hình, nguồn danh tính, quyền, kho bí mật, khóa, dữ liệu, hàng đợi và bằng chứng. Một số phần có thể khôi phục song song; những phần có điều kiện trước phải được xử lý đúng thứ tự.
+Recovery ordering must consider configs, identity sources, permissions, secret stores, keys, data, queues, and evidence. Some parts recover in parallel; prerequisite parts must proceed in exact order.
 
-### 10.3. Khôi phục dữ liệu không được khôi phục quyền cũ ngoài ý muốn
+### 10.3. Restoring data must not unintentionally restore old permissions
 
-Bản sao có thể chứa quan hệ vai trò, thông tin xác thực, tác vụ và kết quả từng hợp lệ nhưng đã bị thu hồi hoặc hết hạn. Cần nguồn đáng tin để áp dụng lại các quyết định hiện hành trước khi cho phục vụ tài nguyên liên quan.
+Backups may contain formerly valid role links, credentials, jobs, and results since revoked or expired. A trusted source is needed to reapply current decisions before serving related resources.
 
-Mục tiêu điểm phục hồi dữ liệu không tự là quyền cho phép tái cấp một đặc quyền đã bị loại bỏ. Nếu yêu cầu an toàn đòi giữ hiệu lực thu hồi, kiến trúc phải có nguồn và quy trình đáp ứng ngay cả khi dữ liệu nghiệp vụ được phục hồi về mốc trước.
+Data recovery-point objectives do not justify re-granting removed privileges. If security requirements demand preserving revocation effectiveness, architecture needs sources and processes to comply even when business data restores to an earlier mark.
 
-**RTO** là mục tiêu thời gian phục hồi chức năng theo kịch bản; **RPO** là mục tiêu điểm dữ liệu phục hồi. Khi đo, cần tính lúc chức năng sử dụng được với dữ liệu và quyền đúng, không chỉ thời điểm máy chủ hoặc cơ sở dữ liệu khởi động xong.
+**RTO** is the scenario-based functional recovery time target; **RPO** is the data recovery point target. When measuring, count until functions work with accurate data and accurate permissions—not just when hosts or databases finish booting.
 
-Diễn tập từ môi trường sạch có giá trị khác với khởi động lại một thành phần còn giữ cache và thông tin xác thực. Kế hoạch bằng chứng nên phân biệt hai trường hợp.
+Drills from a clean environment differ in value from restarting a component retaining caches and credentials. Evidence plans should distinguish the two cases.
 
-## 11. Mã, chuỗi triển khai và bên cung cấp
+## 11. Code, deployment chains, and providers
 
-### 11.1. Phụ thuộc phần mềm là một phần của kiến trúc tin cậy
+### 11.1. Software dependencies are part of the trust architecture
 
-Thư viện, công cụ build, nguồn gói, hình ảnh chạy, kho artifact và pipeline đều có thể ảnh hưởng tới mã được thực thi. Một thành phần không có quyền đọc dữ liệu trực tiếp vẫn có thể tác động lớn nếu nó thay được mã chạy với quyền đó.
+Libraries, build tools, package sources, runtime images, artifact stores, and pipelines can all affect executed code. A component lacking direct data-read rights can still create major impact if it can alter code running with those rights.
 
-Yêu cầu nên xác định nguồn được chấp nhận, phiên bản hoặc định danh artifact, cách kiểm tra nguồn gốc/toàn vẹn, quyền của công cụ build và cách đưa thay đổi tới môi trường. Một bảng kê thành phần phần mềm, thường gọi là SBOM, giúp nhận diện thành phần nhưng không tự chứng minh artifact đang chạy khớp bảng kê hoặc không có vấn đề.
+Requirements should identify accepted sources, artifact versions or identifiers, provenance/integrity verification, build-tool permissions, and how changes reach environments. A Software Bill of Materials (SBOM) helps identify components yet does not prove running artifacts match the list or lack issues.
 
-Cố định phiên bản giúp kiểm soát thay đổi, không chứng minh phiên bản đã chọn là an toàn. Chữ ký giúp xác minh nguồn theo cơ chế giữ khóa, không tự chứng minh nội dung ký đúng mục đích hoặc bên ký chưa bị chiếm quyền.
+Version pinning helps control changes, not prove the chosen version is safe. Signatures verify source per key-holding mechanisms, not prove signed content fits purpose or signers are uncompromised.
 
-Phát hiện điểm yếu cần được đánh giá theo đường sử dụng, mức tiếp cận và tác động, rồi gắn với xử lý, bằng chứng và thời hạn phù hợp. Không nên chỉ dùng việc công cụ không báo lỗi làm kết luận cho mọi phụ thuộc bảo mật.
+Vulnerability findings must be assessed by usage path, reachability, and impact, then tied to remediation, evidence, and suitable deadlines. Never treat zero tool alerts as concluding all security dependencies are safe.
 
-### 11.2. Đánh giá hợp đồng bên thứ ba
+### 11.2. Evaluating third-party contracts
 
-Với một dịch vụ ngoài tổ chức, cần biết họ thực hiện phần nào, giữ dữ liệu gì, có quyền gì, hỗ trợ vòng đời và thu hồi thế nào, hành vi lỗi ra sao và có bằng chứng nào kiểm tra được.
+For external services, know which parts they run, what data they hold, what permissions they have, how lifecycle and revocation work, failure behavior, and verifiable evidence.
 
-Cam kết mức phục vụ chỉ giải quyết một phần. Cần xem cả tính đúng đắn của kết quả, cô lập dữ liệu, quản trị thay đổi, quyền hỗ trợ, khả năng xuất hoặc phục hồi dữ liệu và đường thay thế khi cần.
+Service-level agreements address only part of the picture. Examine output correctness, data isolation, change governance, support permissions, data export or recovery capabilities, and fallback paths when needed.
 
-Thuê bên khác không làm biến mất rủi ro đối với sản phẩm. Có thể giảm một loại công việc nhưng thêm phụ thuộc tập trung hoặc bên nhận dữ liệu. Phần không có khả năng quan sát trực tiếp cần được ghi thành giả định và rủi ro còn lại, không tự coi là đã được kiểm chứng.
+Outsourcing does not eliminate product risk. It may reduce one workload while adding centralized dependencies or data recipients. Unobservable parts must be recorded as assumptions and residual risk, not assumed verified.
 
-## 12. Kiểm chứng phụ thuộc theo hợp đồng
+## 12. Verifying dependencies against contracts
 
-### 12.1. Ma trận tình huống thử
+### 12.1. Test scenario matrix
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Kết quả hợp lệ, đúng phạm vi | Chủ thể đủ điều kiện hoàn thành chức năng đúng |
-| Sai chủ thể, hành động, tenant hoặc tài nguyên | Bên dùng không áp dụng quyết định sang yêu cầu khác |
-| Timeout hoặc không kết nối được | Ngân sách và số lần thực hiện được giữ; không tự mở quyền |
-| Kết quả thiếu, sai phiên bản hoặc không hợp lệ | Không diễn giải dữ liệu chưa đủ căn cứ thành cho phép |
-| Dữ liệu cũ và quyền vừa bị thu hồi | Cache và các điểm thực thi giữ giới hạn độ cũ, hiệu lực thu hồi |
-| Sai nguồn hoặc cấu hình kết nối | Không bỏ xác minh hoặc chấp nhận nguồn tùy ý |
-| Bên nhận đã thực hiện nhưng bên gọi mất phản hồi | Không lặp tác dụng ngoài quy tắc; có đối soát trạng thái chưa rõ |
-| Nơi ghi hoặc nơi nhận kiểm toán lỗi | Phân biệt ghi bền vững, chuyển tiếp chậm và mất bằng chứng; đúng điều kiện dừng |
-| Cạn bộ đệm hoặc nhiều lần thử lại | Giới hạn tài nguyên và cơ chế giảm tải không phá điều kiện bảo mật |
-| Môi trường sạch, thiếu hệ thống chính | Có thứ tự khởi tạo và nguồn phục hồi khả thi, đúng quyền |
-| Bản sao cũ trước thu hồi | Không tái kích hoạt danh tính hoặc quyền đã bị loại bỏ |
+| Valid, right-scoped output | Qualified subjects complete functions properly |
+| Wrong subject, action, tenant, or resource | Consumer does not apply decisions to other requests |
+| Timeout or unreachable | Budgets and retry counts hold; no auto-opening permissions |
+| Missing, wrong-version, or invalid output | Insufficiently substantiated data is not interpreted as allow |
+| Stale data and recently revoked rights | Caches and enforcement points keep staleness and revocation bounds |
+| Wrong source or connection config | Never skip verification or accept arbitrary sources |
+| Recipient executed yet caller lost response | No duplicate effects outside rules; uncertain states reconcile |
+| Audit writer or sink failing | Distinguish durable write, delayed forward, and lost evidence; exact stop conditions |
+| Exhausted buffers or heavy retries | Resource limits and load shedding keep security conditions |
+| Clean environment lacking primary systems | Feasible bootstrap order and recovery sources with exact permissions |
+| Old backup before revocation | Do not reactivate removed identities or rights |
 
-Thử lỗi nên được thực hiện trong phạm vi và môi trường được kiểm soát. Dữ liệu thử cần đủ để nhận biết tiết lộ hoặc tráo phạm vi mà không mang bí mật thật vào công cụ kiểm thử.
+Failure tests should run in controlled scope and environments. Test data must suffice to spot disclosures or scope swaps without putting real secrets into test harnesses.
 
-### 12.2. Kiểm tra cả nguồn và bên dùng
+### 12.2. Checking both providers and consumers
 
-Kiểm thử một dịch vụ quyền trả đúng chưa chứng minh API sử dụng đúng. API có thể bỏ trường, lấy quyết định của yêu cầu khác hoặc dùng cache sai phạm vi.
+Testing that a permission service returns right answers does not prove the API consumes them properly. The API might drop fields, reuse another request's decision, or scope caches wrongly.
 
-Ngược lại, kiểm thử API với một dịch vụ giả lập đúng chưa chứng minh nguồn thực tế có quyền, cấu hình và vòng đời phù hợp. Cần nối bằng chứng ở các ranh giới và ghi rõ mức độ đại diện của môi trường.
+Conversely, testing an API against a compliant mock does not prove real sources hold right permissions, configs, and lifecycles. Link evidence across boundaries and clearly state environmental representativeness.
 
-Với nguồn đã bị chiếm quyền hoàn toàn, bên dùng có thể không phân biệt được một kết quả sai nhưng vẫn thỏa mọi điều kiện hình thức từ nguồn được tin. Cần nêu giới hạn này trong mô hình, giảm quyền và tác động, theo dõi thay đổi hoặc bổ sung ranh giới có căn cứ khi rủi ro yêu cầu.
+Against a fully compromised source, consumers may be unable to distinguish a wrong output still meeting all formal checks from a trusted source. Record this limit in models, narrow rights and impact, monitor changes, or add substantiated boundaries when risk demands.
 
-Kiểm thử phải xem trạng thái lưu, nội dung và bằng chứng, không chỉ mã phản hồi. Lỗi trả về sau khi dữ liệu đã được gửi hoặc thay đổi đã xảy ra không tự là hành vi an toàn.
+Tests must inspect stored state, content, and evidence—not just response codes. Returning an error after sending data or committing changes is not safe behavior.
 
-## 13. Quản lý thay đổi và những sai lầm thường gặp
+## 13. Change management and common mistakes
 
-Thay đổi endpoint, khóa xác minh, quyền, định dạng kết quả, thời hạn cache, vị trí dữ liệu, nhà cung cấp hoặc cách phục hồi đều có thể làm giả định cũ mất hiệu lực. Cần cập nhật mô hình, yêu cầu và phần bằng chứng bị ảnh hưởng.
+Changing endpoints, verification keys, permissions, output formats, cache durations, data locations, providers, or recovery methods can invalidate old assumptions. Update affected models, requirements, and evidence.
 
-Phải tách thiết kế hiện tại, mục tiêu và giai đoạn chuyển đổi. Khi hai phiên bản cùng chạy, cần xem khả năng kết hợp, dữ liệu cũ và đường quay lại. Tắt một cờ hoặc đổi một cấu hình không tự thu hồi mọi kết quả, phiên hay tác vụ đã tạo.
+Separate current, target, and transition designs. When two versions coexist, check interoperability, old data, and rollback paths. Toggling a flag or config does not auto-revoke created results, sessions, or jobs.
 
-| Sai lầm | Vấn đề | Cách làm rõ |
+| Mistake | Issue | Clarification |
 |---|---|---|
-| Chỉ lập danh sách thư viện | Bỏ danh tính, quyền, khóa, cấu hình và phục hồi | Kiểm kê theo thuộc tính bảo mật và vòng đời |
-| Có phản hồi là phụ thuộc hoạt động đúng | Kết quả có thể sai phạm vi, cũ hoặc do nguồn bị chiếm | Kiểm tra nguồn, hợp đồng, thời hạn và giới hạn niềm tin |
-| Timeout thì cho phép để tránh gián đoạn | Mất điều kiện an toàn của hành động | Đặt hành vi từng luồng và đường giảm chức năng có căn cứ |
-| Cache đọc lại là dữ liệu mới | Có thể kéo dài quyền đã thu hồi | Giữ mốc độ mới tin cậy và kiểm chứng đầu cuối |
-| Thử lại nhiều lần sẽ tăng độ tin cậy | Có thể khuếch đại tải hoặc lặp tác dụng phụ | Đặt ngân sách, số lần, chống trùng và đối soát |
-| Nhiều bản sao là độc lập | Cùng quản trị, khóa hoặc cấu hình vẫn là điểm hỏng chung | Xem miền lỗi và miền quản trị theo kịch bản |
-| Ghi bền vững là không thể sửa | Bền vững và toàn vẹn trước tác nhân là hai thuộc tính khác | Kiểm tra quyền và ranh giới bảo vệ bằng chứng |
-| Phục hồi dùng lại toàn bộ quyền cũ | Có thể hồi sinh thông tin xác thực đã bị loại bỏ | Áp dụng lại quyết định hiện hành trước phục vụ |
-| Có chữ ký hoặc bảng kê là đủ tin phần mềm | Không chứng minh nội dung đúng hoặc pipeline chưa bị chiếm | Nối nguồn gốc, quyền triển khai, đánh giá và bằng chứng chạy thực tế |
+| Listing libraries only | Misses identities, rights, keys, configs, and recovery | Inventory by security properties and lifecycle |
+| Getting a reply means dependency works right | Output may be out of scope, stale, or from a compromised source | Check provenance, contracts, expirations, and trust limits |
+| Timeout allows pass-through to avoid disruption | Loses action safety conditions | Set per-flow behavior and substantiated degradation paths |
+| Cache hit counts as fresh data | Can prolong revoked rights | Keep trusted freshness marks and verify end-to-end |
+| Retrying many times increases reliability | Can amplify load or duplicate side effects | Set budgets, counts, deduplication, and reconciliation |
+| Multiple replicas mean independent | Shared admin, keys, or configs remain common failure points | Examine fault and admin domains per scenario |
+| Durable writes mean unalterable | Durability and actor-tamper integrity are different properties | Check permissions and evidence protection boundaries |
+| Recovery reuses all old permissions | Can resurrect removed credentials | Reapply current decisions before serving |
+| Signatures or SBOM suffice to trust software | Does not prove right content or uncompromised pipelines | Link provenance, deployment rights, review, and runtime evidence |
 
-Chủ sở hữu nghiệp vụ xác định tác động và giới hạn. Kiến trúc, phát triển, vận hành và bảo mật cùng xác định hợp đồng và phương án. Người kiểm thử chuyển điều kiện lỗi thành bằng chứng; người có thẩm quyền quyết định phần rủi ro còn lại.
+Business owners define impact and limits. Architecture, dev, ops, and security jointly define contracts and plans. Testers turn failure conditions into evidence; authorized decision-makers decide residual risk.
 
-## 14. Đầu ra cần có của phân tích phụ thuộc bảo mật
+## 14. Required deliverables of security dependency analysis
 
-Nhóm cần chuyển giao được:
+Teams need to deliver:
 
-1. **Mô hình phụ thuộc:** trực tiếp, gián tiếp, quản trị và phục hồi, với ý nghĩa rõ cho từng quan hệ.
-2. **Hợp đồng:** danh tính, quyền, dữ liệu, nguồn tin cậy, kết quả, độ cũ và hành vi lỗi.
-3. **Kịch bản rủi ro:** không sẵn sàng, chậm, sai, cũ, bị chiếm, quá tải và mất bằng chứng.
-4. **Yêu cầu thực thi:** điều kiện cho phép, giới hạn thời gian/tài nguyên, đường thay thế và điểm dừng.
-5. **Phương án vòng đời:** khởi tạo, thay đổi, thu hồi, chuyển đổi, rollback và phục hồi.
-6. **Bằng chứng:** trường hợp hợp lệ, sai phạm vi, lỗi, kết quả chưa rõ, điểm hỏng chung và môi trường sạch.
-7. **Quyết định:** chủ sở hữu, trách nhiệm với bên cung cấp, khoảng trống và phần rủi ro được chấp nhận đúng thẩm quyền.
+1. **Dependency model:** direct, indirect, administrative, and recovery, with clear edge meanings.
+2. **Contracts:** identities, permissions, data, trusted sources, outputs, staleness, and failure behavior.
+3. **Risk scenarios:** unavailable, slow, wrong, stale, compromised, overloaded, and lost evidence.
+4. **Enforcement requirements:** allowance conditions, time/resource bounds, fallback paths, and stop points.
+5. **Lifecycle plans:** bootstrap, change, revocation, migration, rollback, and recovery.
+6. **Evidence:** valid cases, wrong scope, failures, uncertain outcomes, common failure points, and clean environments.
+7. **Decisions:** owners, vendor responsibilities, gaps, and properly authorized accepted risks.
 
-Security dependency giúp làm rõ những điều kiến trúc đang dựa vào để giữ mục tiêu an toàn. Khi mỗi quan hệ được nối với rủi ro, yêu cầu và bằng chứng, nhóm có thể xác định cách hệ thống tiếp tục hoặc dừng đúng điều kiện, thay vì để lỗi của một phụ thuộc âm thầm làm mất bảo vệ của toàn luồng.
+Security dependency analysis clarifies what the architecture relies on to uphold safety goals. When every relationship links to risks, requirements, and evidence, teams can decide how the system continues or stops under exact conditions, rather than letting one dependency's failure silently break protection across the flow.

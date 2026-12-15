@@ -1,261 +1,261 @@
-# Client secret rotation cùng khoảng chuyển tiếp
+# Client Secret Rotation with a Grace Period
 
-Client secret là credential để một confidential client xác thực với Keycloak. Khi secret bị thay đổi, mọi thành phần còn dùng giá trị cũ có thể mất khả năng gọi những endpoint yêu cầu client authentication. Trong một hệ thống có nhiều replica, job nền và nhiều vùng triển khai, thay secret vì vậy là một thay đổi cần phối hợp giữa máy chủ danh tính và tất cả bên sử dụng credential.
+A client secret is a credential for a confidential client to authenticate with Keycloak. When a secret changes, any component still using the old value can lose the ability to call endpoints requiring client authentication. In a system with multiple replicas, background jobs, and multiple deployment regions, rotating a secret is therefore a change requiring coordination between the identity server and all credential consumers.
 
-**Khoảng chuyển tiếp** là giai đoạn được kiểm soát mà secret mới đã dùng được trong khi secret cũ vẫn còn được chấp nhận theo chính sách. Mục tiêu là chuyển hết workload sang credential mới, sau đó chấm dứt rõ ràng khả năng sử dụng credential cũ.
+A **grace period** (transition window) is a controlled phase during which the new secret already works while the old secret remains accepted under policy. The goal is to migrate all workloads to the new credential, then explicitly terminate acceptance of the old credential.
 
-Bài học thuộc chương **Khóa và bí mật**, áp dụng cho các confidential client của Keycloak như ứng dụng web chạy phía máy chủ, service account, gateway và dịch vụ nền. Nội dung không phụ thuộc ngôn ngữ lập trình hoặc một framework cụ thể.
+This lesson belongs to the **Keys and Secrets** chapter and applies to Keycloak confidential clients such as server-side web applications, service accounts, gateways, and background services. The content does not depend on a specific programming language or framework.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt client secret với khóa ký realm và các token đã phát hành.
-- Thiết kế quá trình thay secret có khoảng chuyển tiếp và tiêu chí kết thúc.
-- Phối hợp chính sách Keycloak, secret manager và rollout workload.
-- Nhận biết lỗi khi vẫn còn job, replica hoặc môi trường sử dụng secret cũ.
-- Xử lý thay secret khẩn cấp khi secret đã bị lộ.
+- Distinguish client secrets from realm signing keys and already-issued tokens.
+- Design a secret rotation process with a transition window and exit criteria.
+- Coordinate Keycloak policy, secret managers, and workload rollouts.
+- Recognize failures when jobs, replicas, or environments still use the old secret.
+- Handle emergency secret rotation when a secret is compromised.
 
-## 1. Client secret bảo vệ điều gì?
+## 1. What Does a Client Secret Protect?
 
-Client secret chứng minh danh tính của client tại các endpoint và phương thức xác thực được cấu hình để sử dụng nó. Secret không phải mật khẩu người dùng, không phải access token và không phải private key ký realm.
+A client secret proves a client's identity at endpoints and authentication methods configured to use it. The secret is not a user password, not an access token, and not the realm signing private key.
 
-Ví dụ, một dịch vụ dùng `client_credentials` có thể gửi client ID và secret tới token endpoint. Sau khi xác thực client và kiểm tra các điều kiện liên quan, Keycloak phát hành access token chứa quyền được cấu hình cho client/service account.
+For example, a service using `client_credentials` can send its client ID and secret to the token endpoint. After authenticating the client and checking relevant conditions, Keycloak issues an access token containing permissions configured for the client/service account.
 
 ```mermaid
 sequenceDiagram
-    participant APP as Dịch vụ nền
+    participant APP as Background service
     participant SM as Secret manager
     participant KC as Keycloak
-    participant API as API nghiệp vụ
-    APP->>SM: Đọc phiên bản credential được cấp quyền
+    participant API as Business API
+    APP->>SM: Read authorized credential version
     SM-->>APP: Client secret
     APP->>KC: Token request + client authentication
     KC-->>APP: Access token
-    APP->>API: Gọi API bằng access token
-    Note over APP,KC: Rotation thay credential xác thực client
-    Note over APP,API: Access token có vòng đời riêng
+    APP->>API: Call API with access token
+    Note over APP,KC: Rotation changes client authentication credential
+    Note over APP,API: Access tokens have a separate lifecycle
 ```
 
-Đối với ứng dụng web dùng authorization code, client secret thường tham gia bước đổi authorization code lấy token. Người dùng có thể vẫn đang đăng nhập ở trình duyệt nhưng ứng dụng gặp lỗi khi cần thực hiện một lần đổi code hoặc làm mới token có yêu cầu xác thực client.
+For web applications using authorization code flow, the client secret typically participates in the step exchanging the authorization code for tokens. Users may still appear logged in at the browser while the application fails when it needs to perform a code exchange or token refresh requiring client authentication.
 
-### Điều gì không tự xảy ra khi thay secret?
+### What Does Not Happen Automatically When Rotating a Secret?
 
-| Đối tượng | Tác động cần hiểu |
+| Item | Impact to understand |
 |---|---|
-| Access token đã cấp | Không tự mất hiệu lực chỉ vì client secret thay đổi; phụ thuộc cách xác thực token, thời hạn và chính sách thu hồi |
-| Refresh token | Khả năng sử dụng tiếp phụ thuộc refresh token, session, client và phương thức client authentication đang áp dụng |
-| Phiên SSO của người dùng | Không đồng nghĩa với secret của ứng dụng; người dùng vẫn có thể có SSO session trong khi ứng dụng xác thực client thất bại |
-| Khóa ký realm/JWKS | Không bị thay cùng client secret nếu không có thao tác riêng |
-| Client ID, role, scope | Không cần đổi chỉ để cập nhật secret, nhưng quyền liên quan vẫn phải được rà soát nếu có sự cố |
-| Bản sao credential trong workload | Không tự thay theo giá trị mới trong Keycloak hoặc secret manager |
+| Already-issued access tokens | Do not automatically lose validity just because the client secret changed; depends on token validation method, expiration, and revocation policy |
+| Refresh tokens | Continued usability depends on the refresh token, session, client, and active client authentication method |
+| User SSO session | Not synonymous with application secret; users may still hold an SSO session while application client auth fails |
+| Realm signing keys / JWKS | Not changed alongside client secret unless a separate action is taken |
+| Client ID, roles, scopes | Need not change just to update a secret, though associated permissions must still be reviewed during incidents |
+| Credential copies in workloads | Do not automatically update to new values in Keycloak or secret managers |
 
-Do đó, việc token mới bắt đầu thất bại có thể xuất hiện muộn hơn thời điểm đổi secret. Dịch vụ còn access token trong cache vẫn gọi API được, rồi mới gặp `invalid_client` khi cần xin token tiếp theo.
+Accordingly, failures to get new tokens may appear later than the time the secret changed. A service still holding cached access tokens can still call APIs, then hit `invalid_client` only when requesting the next token.
 
-## 2. Hai chế độ thay secret
+## 2. Two Modes of Secret Replacement
 
-### 2.1. Thay và chấm dứt secret cũ ngay
+### 2.1. Replace and Terminate Old Secret Immediately
 
-Keycloak chấp nhận secret mới, còn secret cũ không còn dùng được. Cách này có thể phù hợp với client có ít bên sử dụng hoặc tình huống cần chặn credential cũ khẩn cấp.
+Keycloak accepts the new secret, while the old secret immediately stops working. This approach can suit clients with few consumers or situations requiring emergency blocking of the old credential.
 
-Rủi ro vận hành là các workload không được cập nhật đồng thời có thể gián đoạn. Khi dùng cách này, cần có kế hoạch phối hợp, kiểm soát thời điểm và chấp nhận rõ tác động dịch vụ.
+The operational risk is that workloads not updated simultaneously can suffer disruption. When using this mode, coordinate plans, control timing, and explicitly accept service impact.
 
-### 2.2. Thay với khoảng chuyển tiếp
+### 2.2. Replace with a Grace Period
 
-Trong các phiên bản và cấu hình Keycloak hỗ trợ chính sách client secret rotation tương ứng, có thể có secret hiện tại và secret trước đó còn hợp lệ trong một khoảng thời gian giới hạn. Khả năng này cần được cấu hình và kiểm chứng; không mặc định rằng mọi lần chọn thao tác tạo secret mới đều giữ secret cũ hoạt động.
+In Keycloak versions and configurations supporting a corresponding client secret rotation policy, both a current secret and a previous secret can remain valid for a limited duration. This capability must be configured and verified; do not assume every action generating a new secret keeps the old one working.
 
-Trong tài liệu và mô hình vận hành có thể gọi:
+In documentation and operational models, these can be called:
 
-- **S0:** secret cũ đang được workload sử dụng.
-- **S1:** secret mới được tạo để thay S0.
-- **T0:** thời điểm S1 bắt đầu được chấp nhận.
-- **Tend:** thời điểm S0 thực sự hết được chấp nhận theo cấu hình và thao tác thu hồi.
+- **S0:** old secret currently used by workloads.
+- **S1:** new secret generated to replace S0.
+- **T0:** time when S1 begins to be accepted.
+- **Tend:** time when S0 actually stops being accepted per configuration and revocation action.
 
-Trong cửa sổ từ T0 đến Tend, cả S0 và S1 có thể được dùng để xác thực cùng một client nếu cơ chế chuyển tiếp đã được bật đúng.
+In the window from T0 to Tend, both S0 and S1 can authenticate the same client if the transition mechanism has been enabled properly.
 
 ```mermaid
 flowchart LR
-    A[Chỉ S0 được dùng] --> B[Tạo S1 và xác nhận khoảng chuyển tiếp]
-    B --> C[S0 và S1 cùng được chấp nhận]
-    C --> D[Chuyển toàn bộ workload sang S1]
-    D --> E[Vô hiệu hoặc chờ hết hạn S0 theo kế hoạch]
-    E --> F[Chỉ S1 được chấp nhận]
+    A[Only S0 used] --> B[Create S1 and confirm grace period]
+    B --> C[Both S0 and S1 accepted]
+    C --> D[Migrate all workloads to S1]
+    D --> E[Invalidate or wait for S0 expiry per plan]
+    E --> F[Only S1 accepted]
 ```
 
-Giữ hai secret có hiệu lực kéo dài thời gian chuyển đổi được hỗ trợ, đồng thời giữ lại một đường xác thực bằng S0. Khoảng chuyển tiếp phải đủ để triển khai an toàn nhưng có thời điểm kết thúc và có người chịu trách nhiệm xác nhận.
+Keeping two secrets valid extends the supported migration window while leaving an authentication path open via S0. The transition window must be sufficient for safe rollout yet have a clear end time and an owner responsible for confirming it.
 
-## 3. Chính sách Keycloak và những điểm cần xác minh
+## 3. Keycloak Policy and Points to Verify
 
-Keycloak có cơ chế client policies và thành phần thực thi chính sách liên quan đến secret rotation trong các phiên bản hỗ trợ. Các tùy chọn cụ thể và cách thao tác cần đối chiếu với phiên bản đang chạy.
+Keycloak provides client policies and policy executors related to secret rotation in supported versions. Specific options and procedures must be checked against the running version.
 
-Trước khi lên lịch rotation, phải trả lời được các câu hỏi sau trong môi trường thử nghiệm:
+Before scheduling rotation, answer these questions in a test environment:
 
-1. Client dùng phương thức xác thực nào? `client_secret_basic`, `client_secret_post`, hay một phương thức khác?
-2. Client có thực sự thuộc phạm vi chính sách rotation không? Điều kiện chọn client có khớp chính xác không?
-3. Thao tác nào thực sự tạo secret mới? Việc chỉnh policy hoặc đặt thời hạn không đồng nghĩa mọi workload tự có secret mới.
-4. Secret cũ có được giữ làm rotated/previous secret hay bị vô hiệu ngay?
-5. Secret hiện tại và secret đã xoay có thời hạn riêng như thế nào?
-6. Thời điểm kết thúc chấp nhận S0 được tính ra sao theo cấu hình thực tế?
-7. Có thao tác vô hiệu sớm secret đã xoay không, và đã kiểm thử thao tác đó chưa?
-8. Nếu xoay tiếp khi lần trước chưa kết thúc, hệ thống giữ được bao nhiêu thế hệ secret?
+1. Which authentication method does the client use? `client_secret_basic`, `client_secret_post`, or another method?
+2. Is the client actually within the rotation policy's scope? Do client selection conditions match accurately?
+3. What action actually generates a new secret? Editing a policy or setting lifetimes does not automatically give workloads a new secret.
+4. Is the old secret retained as a rotated/previous secret or invalidated immediately?
+5. How do separate lifetimes for the current secret and rotated secret work?
+6. How is the end of S0 acceptance calculated under actual configuration?
+7. Is there an action to invalidate the rotated secret early, and has it been tested?
+8. If rotating again before the previous cycle finishes, how many secret generations does the system retain?
 
-Không giả định có thể tích lũy S0, S1, S2 và nhiều thế hệ cùng hợp lệ. Một cơ chế chỉ giữ secret hiện tại và một secret trước đó có thể làm một vòng rotation tiếp theo vô hiệu credential mà một workload vẫn đang dùng.
+Do not assume you can accumulate S0, S1, S2, and many generations simultaneously valid. A mechanism holding only the current secret and one previous secret can cause a subsequent rotation to invalidate a credential a workload is still using.
 
-### Ba thời hạn dễ bị nhầm
+### Three Easily Confused Lifetimes
 
-| Thời hạn | Điều khiển điều gì? | Không thay thế cho điều gì? |
+| Lifetime | What does it govern? | What does it not replace? |
 |---|---|---|
-| Thời hạn secret hiện tại | Giới hạn sử dụng credential hiện tại theo chính sách được áp dụng | Thời gian rollout workload |
-| Thời hạn secret trước đó | Giới hạn chấp nhận credential cũ trong chuyển tiếp | Thu hồi các access token đã phát hành |
-| Vòng đời access token | Thời gian token có thể được chấp nhận theo các kiểm tra liên quan | Thời gian sống của client secret |
+| Current secret lifetime | Limits usage of the current credential under applied policy | Workload rollout duration |
+| Previous secret lifetime | Limits acceptance of the old credential during transition | Revocation of already-issued access tokens |
+| Access token lifecycle | How long a token may be accepted under relevant checks | Client secret lifetime |
 
-Thời điểm ghi trong secret manager có thể chỉ là metadata nội bộ. Nó không tự thay đổi trạng thái chấp nhận credential của Keycloak. Tương tự, đổi nhãn `current` tại secret manager không đồng nghĩa các process đang chạy đã đọc lại giá trị.
+Timestamps recorded in a secret manager may be purely internal metadata. They do not automatically change Keycloak's credential acceptance state. Similarly, switching a `current` label in the secret manager does not mean running processes have reloaded the value.
 
-### Khi môi trường chưa hỗ trợ khoảng chuyển tiếp cần dùng
+### When the Environment Does Not Support the Needed Grace Period
 
-Có thể thực hiện một đợt thay credential được phối hợp với cửa sổ gián đoạn rõ ràng. Nếu cân nhắc dùng client thứ hai để chuyển dịch, cần đánh giá riêng danh tính client, service account, audience, role, scope, redirect URI và quyền của hai client.
+A coordinated credential replacement can be performed with a clear maintenance window. If considering using a second client to migrate, separately evaluate client identity, service account, audience, roles, scopes, redirect URIs, and permissions of both clients.
 
-Client thứ hai không phải bản sao trong suốt của client cũ. Việc chuyển client có thể làm thay đổi `azp`, `client_id`, subject của service account và các chính sách phía API. Không tự tạo client tạm chỉ để mô phỏng hai secret mà bỏ qua các khác biệt đó.
+A second client is not a transparent clone of the old client. Switching clients can change `azp`, `client_id`, the service account's subject, and API-side policies. Do not create temporary clients just to simulate two secrets while ignoring those differences.
 
-## 4. Thiết kế khoảng chuyển tiếp từ hành vi thật của workload
+## 4. Designing the Grace Period from Real Workload Behavior
 
-Một mốc “24 giờ” chỉ có ý nghĩa khi mọi bên sử dụng có thể hoàn tất chuyển đổi trong thời gian đó. Trước khi chọn khoảng chuyển tiếp, kiểm kê:
+A "24-hour" milestone is meaningful only if all consumers can finish migrating within that time. Before picking a transition window, inventory:
 
-- Replica ứng dụng, vùng triển khai và nhóm máy chủ.
-- Job theo lịch, worker xử lý hàng đợi, tác vụ chỉ chạy cuối ngày/cuối tuần.
-- Công cụ vận hành và quy trình khôi phục thảm họa.
-- Môi trường dự phòng có thể được bật khi hệ thống chính gặp sự cố.
-- Đối tác hoặc đội khác cùng dùng client credential.
-- Tệp cấu hình, biến môi trường, secret mount và cơ chế đọc lại credential.
+- Application replicas, deployment regions, and host groups.
+- Scheduled jobs, queue workers, and tasks running only end-of-day or weekends.
+- Operational tooling and disaster recovery procedures.
+- Standby environments that might be activated if primary systems fail.
+- Partners or other teams sharing the client credential.
+- Config files, environment variables, secret mounts, and credential reload mechanisms.
 
-Một process đọc secret lúc khởi động có thể giữ S0 trong bộ nhớ dù secret store đã chứa S1. Secret được mount thành file cũng không bảo đảm ứng dụng tự đọc lại hoặc thư viện xác thực tự thay credential.
+A process reading secrets at startup can hold S0 in memory even though the secret store already holds S1. Secrets mounted as files also do not guarantee applications re-read them or authentication libraries swap credentials automatically.
 
-### Ước lượng thời gian cần thiết
+### Estimating Required Duration
 
-Có thể dùng mô hình kế hoạch sau:
+A planning model can be used:
 
 ```text
-W_kế_hoạch >= T_phân_phối + T_rollout + T_kiểm_chứng + B_dự_phòng
+W_planned >= T_distribution + T_rollout + T_verification + B_contingency
 ```
 
-Trong đó:
+Where:
 
-- `T_phân_phối`: thời gian đưa S1 tới đúng hệ thống quản lý secret và đúng vùng.
-- `T_rollout`: thời gian cập nhật/reload/restart hết workload cần thiết.
-- `T_kiểm_chứng`: thời gian buộc các đường sử dụng quan trọng thực hiện client authentication bằng S1.
-- `B_dự_phòng`: phần dự trữ cho khắc phục lỗi triển khai đã được chấp thuận.
+- `T_distribution`: time to deliver S1 to the right secret management systems and regions.
+- `T_rollout`: time to update/reload/restart all necessary workloads.
+- `T_verification`: time to force critical usage paths to perform client authentication with S1.
+- `B_contingency`: approved buffer for resolving deployment errors.
 
-Đây là mô hình lập kế hoạch, không phải công thức Keycloak tự áp dụng. Hãy dùng thời điểm hết chấp nhận S0 được xác minh trên hệ thống làm giới hạn thực thi.
+This is a planning model, not a formula Keycloak automatically enforces. Use the verified system timestamp when S0 stops being accepted as the execution boundary.
 
-Với job chạy mỗi tuần, có hai lựa chọn rõ ràng: thử job có kiểm soát trong cửa sổ ngắn hơn, hoặc lên lịch khoảng chuyển tiếp đủ dài với rủi ro được chấp nhận. Không để credential cũ sống vô hạn chỉ vì chưa quan sát được một workload ít chạy.
+For weekly jobs, there are two clear choices: run a controlled test of the job within a shorter window, or schedule a long enough transition window with accepted risk. Never leave old credentials alive indefinitely merely because an infrequent workload has not been observed.
 
-## 5. Quản lý secret trong quá trình phân phối
+## 5. Managing Secrets During Distribution
 
-Nên phân biệt **giá trị bí mật** với **phiên bản cấu hình không bí mật**. Ví dụ, một workload có thể báo rằng nó đã nạp phiên bản `credential-v42`, nhưng không ghi client secret vào log.
+Separate the **secret value** from **non-secret configuration versions**. For instance, a workload can report it loaded version `credential-v42` without logging the client secret.
 
-Một mô hình triển khai:
+A deployment model:
 
 ```text
 Keycloak:         S0 = previous, S1 = current
 Secret manager:   credential-v41 = S0, credential-v42 = S1
-Deployment:       đích cần dùng = credential-v42
-Workload health:  đã nạp credential-v42, đã xin token thành công
+Deployment:       target version = credential-v42
+Workload health:  loaded credential-v42, obtained token successfully
 ```
 
-Mô hình trên chỉ là nhãn quản trị. Nhãn phải được liên kết chính xác với giá trị đã tạo và với client/realm đúng, tránh trường hợp gắn nhãn mới nhưng vẫn triển khai S0.
+This model is just management labeling. Labels must map accurately to generated values and the right client/realm, avoiding cases where a new label is applied while still deploying S0.
 
-### Nguyên tắc phân phối
+### Distribution Principles
 
-- Lưu S1 trong secret manager phù hợp, cấp quyền đọc theo workload và môi trường.
-- Không đưa secret vào Git, image, manifest công khai, ticket hoặc ảnh chụp màn hình.
-- Giới hạn bên có quyền tạo, đọc và vô hiệu secret; ghi audit cho các thao tác này.
-- Chuyển credential bằng kênh đã được kiểm soát thay vì sao chép vào chat.
-- Theo dõi những bản sao cũ trong pipeline, bản cấu hình dự phòng và quy trình phục hồi.
+- Store S1 in an appropriate secret manager, granting read access per workload and environment.
+- Never put secrets into Git, images, public manifests, tickets, or screenshots.
+- Restrict who can create, read, and invalidate secrets; audit these operations.
+- Transfer credentials through controlled channels rather than pasting into chat.
+- Track stale copies in pipelines, fallback configurations, and recovery procedures.
 
-Nếu secret được truyền bằng biến môi trường, cần hiểu khả năng đọc của người quản trị, crash dump và công cụ chẩn đoán. Tránh in toàn bộ environment khi thu thập thông tin về lỗi rotation.
+If secrets are passed via environment variables, understand readability by administrators, crash dumps, and diagnostic tools. Avoid printing the full environment when gathering information on rotation errors.
 
-### Bản sao lưu và rollback triển khai
+### Backups and Deployment Rollbacks
 
-Một bản rollback ứng dụng có thể mang theo tham chiếu S0. Nếu rollback sau Tend, phiên bản ứng dụng cũ sẽ mất khả năng xác thực client.
+An application rollback may bring back a reference to S0. If rolled back after Tend, the old application version loses client authentication capability.
 
-Thiết kế tốt hơn là phiên bản ứng dụng và phiên bản credential có thể được lựa chọn độc lập khi phù hợp. Ít nhất, quy trình rollback phải xác nhận nó tiếp tục dùng S1, thay vì phục hồi nguyên cấu hình chứa S0.
+A better design lets application versions and credential versions be selected independently when appropriate. At minimum, rollback procedures must confirm they continue using S1 rather than restoring an entire configuration containing S0.
 
-## 6. Quy trình rotation có khoảng chuyển tiếp
+## 6. Rotation Procedure with a Grace Period
 
-### Bước 1: Chuẩn bị bản kê và tiêu chí thành công
+### Step 1: Prepare Inventory and Success Criteria
 
-Ghi rõ realm, client ID, phương thức client authentication, chủ sở hữu, các workload liên quan và khoảng thời gian dự kiến.
+Specify realm, client ID, client authentication method, owner, affected workloads, and expected timeframe.
 
-Ví dụ bản kê:
+Example inventory:
 
-| Thành phần | Cách đọc secret | Cách cập nhật | Bằng chứng cần có |
+| Component | How secret is read | Update method | Required evidence |
 |---|---|---|---|
-| Web backend, 6 replica | Đọc lúc khởi động | Rolling restart | Mọi replica nạp phiên bản mới; đổi code lấy token thành công |
-| Worker, 3 replica | Đọc từ secret agent | Reload theo cơ chế đã kiểm thử | Xin token mới bằng S1 thành công |
-| Job tổng hợp mỗi đêm | Đọc khi job khởi động | Cập nhật tham chiếu secret | Chạy thử có kiểm soát với S1 |
-| Cụm dự phòng | Cấu hình triển khai | Đồng bộ và kiểm thử | Không còn tham chiếu S0 ở cấu hình kích hoạt |
+| Web backend, 6 replicas | Read at startup | Rolling restart | All replicas load new version; code exchange for token succeeds |
+| Worker, 3 replicas | Read from secret agent | Tested reload mechanism | New token request with S1 succeeds |
+| Nightly batch job | Read at job startup | Update secret reference | Controlled test run with S1 |
+| Standby cluster | Deployment config | Sync and test | No S0 reference remains in active config |
 
-Tiêu chí thành công phải bao gồm xác nhận S0 bị từ chối sau chuyển đổi. “Chưa có người dùng phàn nàn” không phải bằng chứng đủ.
+Success criteria must include confirming S0 is rejected post-cutover. "No users have complained" is insufficient evidence.
 
-### Bước 2: Xác nhận cơ chế chuyển tiếp trước khi tạo secret
+### Step 2: Confirm Transition Mechanism Before Creating the Secret
 
-Trong môi trường thử nghiệm, xác nhận cùng loại client và chính sách có thể:
+In a test environment, confirm the same client type and policy can:
 
-1. Xác thực bằng S0 trước rotation.
-2. Tạo S1 theo đúng thao tác đã chọn.
-3. Xác thực bằng S1 sau rotation.
-4. Tiếp tục xác thực bằng S0 trong khoảng chuyển tiếp đã cấu hình.
-5. Từ chối S0 khi secret trước đó hết hiệu lực hoặc bị vô hiệu chủ động.
+1. Authenticate with S0 before rotation.
+2. Generate S1 using the chosen operation.
+3. Authenticate with S1 after rotation.
+4. Continue authenticating with S0 during the configured transition window.
+5. Reject S0 once the previous secret expires or is proactively invalidated.
 
-Nếu bước 4 thất bại, không triển khai theo giả định có grace period. Phải sửa kế hoạch trước khi thực hiện trên môi trường vận hành.
+If step 4 fails, do not deploy assuming a grace period exists. Fix the plan before executing in production.
 
-### Bước 3: Tạo S1 và ghi nhận thời điểm
+### Step 3: Generate S1 and Record Timestamps
 
-Tạo secret mới bằng cơ chế được Keycloak hỗ trợ và chính sách đã kiểm chứng. Ghi nhận thời điểm bắt đầu chấp nhận S1, thời điểm S0 dự kiến hết được chấp nhận và người thực hiện.
+Generate the new secret via Keycloak's supported mechanism and verified policy. Record when S1 begins acceptance, when S0 is expected to stop being accepted, and the operator.
 
-Không in giá trị S0/S1 vào log tự động hóa. Nếu API quản trị trả về secret trong response, response đó phải được xử lý như dữ liệu nhạy cảm, có quyền truy cập và thời gian lưu phù hợp.
+Do not print S0/S1 values into automation logs. If an admin API returns the secret in a response, handle that response as sensitive data with appropriate access controls and retention.
 
-### Bước 4: Phân phối S1 và triển khai theo nhóm
+### Step 4: Distribute S1 and Deploy in Batches
 
-Đưa S1 vào secret manager, sau đó triển khai từng nhóm workload. Bắt đầu từ một nhóm đại diện để phát hiện lỗi sai client, sai realm, sai phương thức xác thực hoặc lỗi đọc secret.
+Put S1 into the secret manager, then roll out batches of workloads. Start with a representative group to catch wrong client, wrong realm, wrong auth method, or secret-read errors.
 
-Sau khi nhóm đầu thành công, tiếp tục các replica, vùng triển khai, job và cụm dự phòng. Nếu cần restart để đọc lại secret, phải thực hiện thao tác đó thay vì chỉ sửa secret store.
+Once the first group succeeds, continue with remaining replicas, regions, jobs, and standby clusters. If a restart is required to reload secrets, perform it rather than only editing the secret store.
 
-Không dùng cơ chế thử S1 rồi âm thầm fallback về S0 vô thời hạn. Fallback như vậy có thể che giấu việc S1 bị triển khai sai và khiến hệ thống chỉ hỏng khi S0 hết hiệu lực. Nếu có fallback tạm thời, phải có quan sát rõ, điều kiện loại bỏ và thời hạn.
+Do not implement a mechanism that tries S1 and silently falls back to S0 indefinitely. Such fallback can mask broken S1 deployment and cause the system to fail only when S0 expires. If temporary fallback exists, it must have clear observability, removal conditions, and an expiration deadline.
 
-### Bước 5: Buộc kiểm chứng đường lấy token mới
+### Step 5: Force Verification of New Token Acquisition Paths
 
-Quan sát API nghiệp vụ trả `200` chưa chắc chứng minh S1 đúng vì ứng dụng có thể đang dùng access token đã cache.
+Observing business APIs return `200` does not prove S1 works, because applications may be using cached access tokens.
 
-Cần kiểm chứng bằng một thao tác thực sự yêu cầu client authentication mới, phù hợp với flow của client:
+Verify with an operation genuinely requiring fresh client authentication matching the client's flow:
 
-- Với `client_credentials`, thực hiện token request mới bằng S1 từ workload đại diện.
-- Với ứng dụng web, kiểm thử đổi authorization code theo một phiên đăng nhập mới.
-- Với refresh flow, kiểm thử việc làm mới token với credential mới theo cấu hình client.
-- Với endpoint khác yêu cầu client authentication, kiểm thử chính đường sử dụng đó nếu nằm trong phạm vi.
+- For `client_credentials`, execute a new token request using S1 from a representative workload.
+- For web apps, test authorization code exchange on a fresh login session.
+- For refresh flows, test token refresh with the new credential per client configuration.
+- For other endpoints requiring client authentication, test that exact path if in scope.
 
-Không đổi production grant hay cấp thêm quyền chỉ để tạo một phép thử thuận tiện. Chọn kiểm thử tương ứng với cấu hình thực tế.
+Do not alter production grants or add extra permissions solely to create a convenient test. Choose tests aligned with actual configuration.
 
-### Bước 6: Kết thúc S0
+### Step 6: Terminate S0
 
-Khi toàn bộ thành phần đã có bằng chứng chuyển sang S1, vô hiệu secret trước đó theo cơ chế được hỗ trợ hoặc để nó hết hạn đúng mốc đã kiểm chứng, tùy kế hoạch.
+Once all components have evidence of migrating to S1, invalidate the previous secret via supported mechanisms or let it expire at the verified milestone, depending on the plan.
 
-Sau thời điểm này, kiểm tra:
+After this point, check:
 
-- S1 vẫn xác thực thành công.
-- S0 bị từ chối tại token endpoint và các đường client authentication liên quan.
-- Tất cả node/vùng phục vụ yêu cầu đều có hành vi nhất quán.
-- Các workload ít chạy đã được kiểm chứng hoặc đã được chặn không sử dụng S0.
+- S1 still authenticates successfully.
+- S0 is rejected at the token endpoint and related client authentication paths.
+- All nodes/regions serving requests behave consistently.
+- Infrequent workloads have been verified or blocked from using S0.
 
-Sau đó loại bỏ bản sao S0 khỏi các nơi không còn cần giữ theo chính sách. Xóa một phiên bản secret trong secret manager không tự vô hiệu giá trị đang được Keycloak chấp nhận; hai thao tác có mục đích khác nhau.
+Then remove S0 copies from places where retention is no longer required by policy. Deleting a secret version in the secret manager does not automatically invalidate a value still accepted by Keycloak; those two actions serve different purposes.
 
-### Bước 7: Theo dõi qua một chu kỳ hoạt động phù hợp
+### Step 7: Monitor Over an Appropriate Operational Cycle
 
-Tiếp tục theo dõi lỗi xác thực client, lỗi đổi code, lỗi refresh và job thất bại. Chu kỳ theo dõi nên bao phủ hành vi quan trọng đã kiểm kê, thay vì chỉ vài phút lưu lượng tương tác.
+Continue monitoring client authentication errors, code-exchange errors, refresh errors, and job failures. The monitoring window should cover important inventoried behaviors rather than just a few minutes of interactive traffic.
 
-Nếu một workload vẫn dùng S0 sau khi kết thúc, cập nhật nó sang S1 và tìm nguyên nhân bị bỏ sót. Không tự kéo dài hoặc phục hồi secret cũ mà bỏ qua đánh giá rủi ro và trạng thái sự cố.
+If a workload still uses S0 after closure, migrate it to S1 and find why it was missed. Never extend or restore an old secret while bypassing risk assessment and incident status.
 
-## 7. Kiểm thử mà không làm lộ credential
+## 7. Testing Without Exposing Credentials
 
-Ví dụ dưới đây là mã giả, dùng các hàm trừu tượng để tránh đưa secret lên command line hay in response chứa token:
+The example below is pseudocode using abstract functions to avoid passing secrets on command lines or printing token-bearing responses:
 
 ```text
 s1 = secret_manager.read(client_secret_version_new)
@@ -270,8 +270,8 @@ result_new = token_endpoint.authenticate(
 assert result_new.is_success
 record("new_credential_authentication", "PASS", workload_id)
 
-# Chỉ chạy phép thử credential cũ trong phạm vi được phép.
-# Sau khi kết thúc chuyển tiếp, kết quả phải là thất bại xác thực client.
+# Run old credential test only within authorized scope.
+# After transition ends, result must be client authentication failure.
 s0 = restricted_incident_store.read(previous_secret_reference)
 result_old = token_endpoint.authenticate(
     issuer = expected_issuer,
@@ -283,146 +283,146 @@ result_old = token_endpoint.authenticate(
 assert result_old.is_client_authentication_failure
 record("previous_credential_rejected", "PASS", verifier_endpoint)
 
-# Không ghi s0, s1, Authorization header, access token hoặc refresh token.
+# Never log s0, s1, Authorization headers, access tokens, or refresh tokens.
 ```
 
-Cần phân biệt “credential bị từ chối” với “request lỗi vì nguyên nhân khác”. Một request sai grant, sai redirect URI hoặc lỗi kết nối không chứng minh S0 đã mất hiệu lực. Phép thử phải đúng cú pháp, đúng endpoint và đúng flow để kết quả có ý nghĩa.
+Distinguish "credential rejected" from "request failed for another reason". A request with the wrong grant, wrong redirect URI, or connection error does not prove S0 lost validity. Tests must use valid syntax, right endpoint, and right flow for results to be meaningful.
 
-Nếu kiểm thử rotation theo vòng đời, có thể lưu bảng kết quả sau:
+When testing lifecycle rotation, the following result table can be recorded:
 
-| Giai đoạn | S0 | S1 | Điều cần chứng minh |
+| Phase | S0 | S1 | What to prove |
 |---|---|---|---|
-| Trước tạo S1 | Thành công | Chưa tồn tại | Baseline đúng client và đúng flow |
-| Trong chuyển tiếp | Thành công | Thành công | Cơ chế chấp nhận hai credential hoạt động |
-| Sau kết thúc | Thất bại xác thực | Thành công | Credential cũ đã bị loại bỏ, dịch vụ vẫn hoạt động |
+| Before creating S1 | Succeeds | Does not exist | Baseline for right client and flow |
+| During transition | Succeeds | Succeeds | Dual-credential acceptance works |
+| Post-closure | Auth failure | Succeeds | Old credential removed; service stays healthy |
 
-Tùy chính sách, khoảng chuyển tiếp có thể kết thúc sớm. Khi đó kết quả mong đợi cũng phải bám vào trạng thái thực tế đã chọn, không tiếp tục kỳ vọng S0 còn dùng được.
+Depending on policy, the transition window may close early. Expected results must then track the actual selected state rather than continuing to expect S0 to work.
 
-## 8. Quan sát và chẩn đoán lỗi
+## 8. Observability and Troubleshooting
 
-Nên theo dõi cả phía Keycloak và phía workload:
+Monitor both the Keycloak side and workload side:
 
-- Số yêu cầu token thành công/thất bại theo client và môi trường.
-- Lỗi client authentication, lỗi refresh và lỗi đổi authorization code.
-- Replica/job đang chạy phiên bản cấu hình nào.
-- Thời điểm lần cuối xác thực thành công bằng credential mới tại từng nhóm.
-- Các hoạt động quản trị tạo/vô hiệu secret và thay đổi client policy.
+- Successful/failed token requests by client and environment.
+- Client authentication errors, refresh errors, and authorization code exchange errors.
+- Which configuration version each replica/job is running.
+- Timestamp of last successful authentication with the new credential per group.
+- Admin activities creating/invalidating secrets and changing client policies.
 
-Không mặc định log Keycloak sẽ luôn cho biết rõ request sử dụng secret hiện tại hay secret trước đó. Khả năng quan sát phụ thuộc phiên bản, loại sự kiện và cấu hình. Kết hợp metadata phiên bản ở workload với các phép thử chủ động; không bổ sung secret vào log để phân biệt.
+Do not assume Keycloak logs always explicitly state whether a request used the current secret or previous secret. Observability depends on version, event type, and configuration. Combine workload version metadata with active tests; never add secrets to logs to tell them apart.
 
-| Triệu chứng | Nguyên nhân có thể có | Cách khoanh vùng |
+| Symptom | Possible cause | How to isolate |
 |---|---|---|
-| Một số replica có `invalid_client` | Chưa đọc S1, tham chiếu sai secret hoặc rollout chưa hoàn tất | Kiểm tra phiên bản credential không nhạy cảm và lần khởi động/reload |
-| Mọi replica lỗi ngay sau tạo S1 | S0 bị vô hiệu ngay hoặc S1 phân phối sai | Xác minh chính sách chuyển tiếp và thử có kiểm soát bằng S1 |
-| API vẫn hoạt động rồi lỗi sau vài phút | Access token cũ trong cache đã hết hạn | Kiểm tra lần xin token mới, không chỉ request API |
-| Web chỉ lỗi khi đăng nhập mới | Đường đổi authorization code dùng credential cũ | Kiểm tra cấu hình backend xử lý callback |
-| Job ban đêm thất bại dù web bình thường | Job dùng bản sao S0 hoặc môi trường secret khác | Đối chiếu inventory và secret reference của job |
-| S0 vẫn xác thực sau Tend dự kiến | Sai chính sách, sai client/realm, chưa vô hiệu hoặc thời điểm tính sai | Đọc trạng thái thực tế và kiểm tra các node/endpoint liên quan |
-| S1 thành công trên môi trường thử nhưng lỗi production | Khác client policy, phương thức xác thực hoặc nội dung secret | So khớp cấu hình liên quan mà không in giá trị bí mật |
+| Some replicas get `invalid_client` | Have not loaded S1, wrong secret reference, or incomplete rollout | Check non-sensitive credential version and restart/reload time |
+| All replicas fail right after creating S1 | S0 invalidated immediately or S1 misdistributed | Verify transition policy and run controlled test with S1 |
+| API keeps working then fails after minutes | Old cached access tokens expired | Check fresh token acquisition requests, not just API requests |
+| Web fails only on new logins | Callback code-exchange path uses old credential | Check backend configuration handling callbacks |
+| Nightly job fails while web works | Job uses copy of S0 or different secret environment | Reconcile inventory and job secret references |
+| S0 still authenticates past expected Tend | Wrong policy, wrong client/realm, not invalidated, or miscalculated time | Read live state and check relevant nodes/endpoints |
+| S1 succeeds in staging but fails in prod | Different client policy, auth method, or secret content | Diff relevant configs without printing secret values |
 
-Lỗi `invalid_client` cần được diễn giải trong ngữ cảnh response và log máy chủ. Không suy ra mọi lỗi ở token endpoint đều do secret sai.
+`invalid_client` errors must be interpreted in context of server responses and logs. Do not deduce every token endpoint failure stems from a wrong secret.
 
-## 9. Rollback trong và sau khoảng chuyển tiếp
+## 9. Rollback During and After the Grace Period
 
-Rollback không chỉ là đưa ứng dụng về phiên bản trước. Nó phải giữ một tổ hợp ứng dụng, cấu hình và credential được Keycloak chấp nhận.
+Rollback is not merely reverting application code. It must preserve a combination of application, configuration, and credentials accepted by Keycloak.
 
-### Trong khoảng chuyển tiếp, secret cũ chưa bị coi là lộ
+### During the Grace Period, Old Secret Not Considered Compromised
 
-Nếu bản ứng dụng mới có lỗi, có thể rollback mã ứng dụng nhưng vẫn giữ S1 trong cấu hình, miễn phiên bản ứng dụng cũ hỗ trợ cùng phương thức xác thực. Nếu cần dùng lại S0 tạm thời, phải xác nhận S0 còn hiệu lực và mốc Tend vẫn cho phép hoàn thành lại rollout.
+If the new application release has bugs, you can roll back application code while retaining S1 in configuration, provided the old app version supports the same authentication method. If temporarily reverting to S0 is needed, confirm S0 remains valid and Tend still allows completing rollout again.
 
-Không tạo thêm S2 một cách phản xạ khi S1 chưa được phân phối đúng. Vòng rotation tiếp theo có thể thay đổi trạng thái secret trước đó và làm mất khả năng sử dụng S0 sớm hơn dự kiến.
+Do not reflexively generate S2 when S1 has not yet been distributed properly. A subsequent rotation can alter which secret is kept as previous and cause S0 to stop working earlier than expected.
 
-### Sau khi S0 đã bị vô hiệu
+### After S0 Has Been Invalidated
 
-Cách xử lý ưu tiên là sửa tham chiếu credential, reload/restart workload hoặc khắc phục cấu hình để dùng S1. Không giả định secret cũ có thể được phục hồi hoặc thao tác “generate” sẽ quay lại giá trị cũ.
+The preferred remediation is fixing credential references, reloading/restarting workloads, or correcting configuration to use S1. Never assume the old secret can be restored or that clicking "generate" returns the old value.
 
-Nếu cần một credential tiếp theo, hãy xem đó là một vòng rotation mới với kế hoạch riêng. Trước khi tạo S2, đánh giá tác động tới workload còn dùng S1 và cơ chế giữ secret trước đó.
+If a subsequent credential is needed, treat it as a new rotation cycle with its own plan. Before generating S2, assess impact on workloads still using S1 and on previous-secret retention mechanics.
 
-### Khi S0 đã bị lộ
+### When S0 Is Compromised
 
-Không dùng S0 làm đường rollback để phục hồi dịch vụ. Chọn triển khai lại ứng dụng với credential an toàn, chuyển lưu lượng, giảm chức năng tạm thời hoặc phương án khôi phục đã được đánh giá.
+Never use S0 as a rollback path to restore service. Choose redeploying the application with a safe credential, shifting traffic, temporary feature degradation, or another evaluated recovery plan.
 
-Vận hành cần phân biệt rõ lỗi của bản ứng dụng với lỗi quản lý credential. Một lỗi nghiệp vụ trong phiên bản mới không tự tạo lý do để tin lại một bí mật đã bị lộ.
+Operations must separate application release bugs from credential management errors. A business bug in a new release is never a reason to re-trust a compromised secret.
 
-## 10. Rotation định kỳ và rotation khẩn cấp có ưu tiên khác nhau
+## 10. Routine Rotation and Emergency Rotation Have Different Priorities
 
-| Khía cạnh | Rotation định kỳ | Secret đã bị lộ hoặc có dấu hiệu bị lạm dụng |
+| Aspect | Routine rotation | Compromised or suspected abused secret |
 |---|---|---|
-| Mục tiêu tức thời | Giảm tuổi credential, duy trì hoạt động | Chặn khả năng mạo danh client càng sớm càng tốt |
-| Khoảng chuyển tiếp | Theo thời gian rollout được đo và giới hạn rõ | Rút ngắn hoặc bỏ nếu rủi ro yêu cầu |
-| Chấp nhận S0 | Tạm thời theo kế hoạch | Mỗi phút chấp nhận S0 còn giữ đường khai thác |
-| Kiểm tra quyền | Rà soát định kỳ | Kiểm tra ngay quyền/grant có thể bị lạm dụng |
-| Token đã cấp | Theo chính sách thông thường | Phải đánh giá token, session và hoạt động đã phát sinh |
-| Điều tra | Audit thay đổi | Thêm phạm vi truy cập, nguồn yêu cầu và tác động nghiệp vụ |
+| Immediate goal | Reduce credential age, maintain continuity | Block client impersonation as soon as possible |
+| Transition window | Sized to measured rollout duration with clear limits | Shorten or eliminate if risk requires |
+| Accepting S0 | Temporary per plan | Every minute S0 remains accepted keeps the exploit path open |
+| Permission check | Periodic review | Immediately audit grants/permissions that could be abused |
+| Issued tokens | Follow normal policy | Must assess tokens, sessions, and resulting actions |
+| Investigation | Change audit | Add access scope, request origins, and business impact |
 
-Khi S0 bị lộ, chỉ thay secret không bảo đảm chấm dứt mọi truy cập. Kẻ tấn công có thể đã lấy được access token còn hiệu lực, refresh token trong flow phù hợp, hoặc tạo ra thay đổi nghiệp vụ và credential khác.
+When S0 is compromised, merely changing the secret does not guarantee ending all access. An attacker may have obtained valid access tokens, refresh tokens in eligible flows, or created business changes and other credentials.
 
-Cần đánh giá tối thiểu:
+At minimum, evaluate:
 
-- Những grant và quyền service account mà client có thể sử dụng.
-- Token và phiên liên quan có thể cần thu hồi theo khả năng của hệ thống.
-- API xác thực access token cục bộ có biết việc thu hồi hay không.
-- Hoạt động đặc quyền, truy cập dữ liệu hoặc thay cấu hình trong cửa sổ lộ secret.
-- Nguồn rò rỉ có còn cho phép đọc S1 sau khi được tạo không.
+- Grants and service account permissions the client can use.
+- Related tokens and sessions that may require revocation within system capabilities.
+- Whether locally validating access-token APIs recognize revocations.
+- Privileged actions, data access, or config changes within the exposure window.
+- Whether the leak vector could still expose S1 after it is created.
 
-Nếu nguyên nhân là pipeline hoặc secret store bị chiếm quyền, đưa S1 vào cùng đường phân phối chưa được khôi phục có thể khiến secret mới cũng bị lộ.
+If the root cause was a compromised pipeline or secret store, pushing S1 through the same unrecovered distribution path can expose the new secret too.
 
-## 11. Ví dụ triển khai với thời gian cụ thể
+## 11. Implementation Example with Concrete Timestamps
 
-Một nền tảng học tập có client `grade-sync` dùng service account để đồng bộ điểm. Client được sử dụng bởi bốn worker và một job tổng hợp lúc 23:00.
+A learning platform has client `grade-sync` using a service account to sync grades. The client is used by four workers and an aggregation job running at 23:00.
 
-Kế hoạch rotation định kỳ:
+Routine rotation plan:
 
-| Thời điểm | Hoạt động | Bằng chứng |
+| Time | Activity | Evidence |
 |---|---|---|
-| 09:00 | Tạo S1; xác nhận S0 còn được chấp nhận trong chuyển tiếp | Hai phép thử client authentication đều thành công |
-| 09:10 | Lưu S1 thành phiên bản mới tại secret manager | Audit lưu phiên bản và quyền đọc đúng |
-| 09:20 | Cập nhật một worker đại diện | Token request mới bằng S1 thành công |
-| 09:40 | Hoàn thành bốn worker | Mọi worker báo phiên bản credential mới và có lần xin token mới thành công |
-| 10:00 | Chạy thử job tổng hợp trong phạm vi kiểm soát | Job nạp S1 và xác thực được |
-| 10:30 | Vô hiệu S0 sau khi đủ tiêu chí | S0 thất bại xác thực; S1 tiếp tục thành công |
-| Sau đó | Theo dõi qua lịch chạy bình thường | Không có lỗi xác thực do bản sao S0 bị bỏ sót |
+| 09:00 | Generate S1; confirm S0 remains accepted in transition | Both client auth checks succeed |
+| 09:10 | Store S1 as new version in secret manager | Audit shows version saved and right read permissions |
+| 09:20 | Update one representative worker | New token request using S1 succeeds |
+| 09:40 | Complete all four workers | All workers report new credential version and succeed obtaining new tokens |
+| 10:00 | Run controlled test of aggregation job | Job loads S1 and authenticates |
+| 10:30 | Invalidate S0 once criteria are met | S0 fails auth; S1 continues succeeding |
+| Afterward | Monitor across normal run schedule | No auth errors from missed S0 copies |
 
-Điểm quyết định là chạy thử job thay vì giữ S0 đến đêm chỉ vì job chưa chạy. Nếu không thể kiểm thử job an toàn, cần chọn lại thời gian và cửa sổ theo yêu cầu vận hành, đồng thời ghi nhận rủi ro giữ S0 lâu hơn.
+The key decision is proactively testing the job rather than leaving S0 until night solely because the job had not run yet. If the job cannot be safely tested, reschedule timing and windows per operational needs while documenting the risk of retaining S0 longer.
 
-Trong một lần khác, nếu S0 xuất hiện trên kho mã công khai lúc 09:00, lịch trên không được dùng máy móc. Đội xử lý phải ưu tiên chặn S0 và nguồn rò rỉ, phối hợp rollout nhanh, chấp nhận gián đoạn cần thiết và đánh giá token/hoạt động mà kẻ tấn công có thể đã thực hiện.
+In another scenario, if S0 appears in a public repository at 09:00, the schedule above must not be followed mechanically. Responders must prioritize blocking S0 and the leak source, coordinating fast rollout, accepting necessary disruption, and assessing tokens/actions the attacker may have performed.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### Cho rằng đặt expiration là đã tự động rotation toàn hệ thống
+### Assuming Setting Expiration Automates System-Wide Rotation
 
-Expiration chỉ có tác dụng theo cơ chế đã cấu hình. Không có việc ứng dụng tự biết S1 nếu chưa có quá trình tạo, phân phối và cập nhật credential.
+Expiration only acts per configured mechanisms. Applications do not automatically learn S1 without a process to create, distribute, and update credentials.
 
-### Giữ secret cũ vô hạn để phòng rollback
+### Keeping the Old Secret Indefinitely for Rollback Safety
 
-Điều này biến khoảng chuyển tiếp thành trạng thái thường trực. Hệ thống phải tiếp tục bảo vệ cả hai credential, còn các workload lỗi cấu hình có thể không bao giờ được phát hiện.
+This turns the transition window into a permanent state. The system must continue protecting both credentials, while misconfigured workloads may never be discovered.
 
-### Chỉ kiểm thử đăng nhập người dùng hoặc API đang có token cache
+### Testing Only User Logins or APIs with Cached Tokens
 
-Các thao tác đó có thể không đi qua client authentication mới. Phải kiểm thử đúng điểm sử dụng secret.
+Those operations may not traverse fresh client authentication. Test at the exact point where the secret is used.
 
-### Xoay nhiều lần vì nghi ngờ lần trước chưa thành công
+### Rotating Repeatedly When Suspecting the Previous Run Failed
 
-Một lần tạo secret mới nữa có thể làm thay đổi credential nào được giữ là previous. Cần đọc trạng thái và xác định lỗi trước khi tạo thêm thế hệ secret.
+Another secret generation can alter which credential is kept as previous. Read state and diagnose failures before creating another secret generation.
 
-### Chia sẻ một client credential cho quá nhiều dịch vụ
+### Sharing One Client Credential Across Too Many Services
 
-Số bên cần phối hợp tăng lên, quyền và phạm vi sự cố cũng khó phân tách. Nên xác định danh tính client theo ranh giới phù hợp để mỗi credential có chủ sở hữu và tập quyền rõ ràng.
+More parties require coordination, and permissions and incident scopes become hard to isolate. Define client identities along appropriate boundaries so each credential has a clear owner and permission set.
 
-### Xóa S0 ở secret manager rồi coi như đã thu hồi
+### Deleting S0 in the Secret Manager and Calling It Revoked
 
-Workload có thể đã giữ S0 trong bộ nhớ, còn Keycloak vẫn chấp nhận nó. Muốn chấm dứt sử dụng credential cũ phải thực hiện ở bên xác thực, sau đó dọn các bản sao phân phối.
+Workloads may already hold S0 in memory, while Keycloak still accepts it. Ending old credential usage must happen at the authenticating server, followed by cleaning up distributed copies.
 
-## 13. Tiêu chí hoàn thành một vòng rotation
+## 13. Completion Criteria for a Rotation Cycle
 
-Một vòng rotation có khoảng chuyển tiếp chỉ hoàn tất khi:
+A rotation cycle with a grace period is complete only when:
 
-- S1 được tạo bằng cơ chế đã kiểm chứng và được lưu/phân phối an toàn.
-- Tất cả workload trong phạm vi, bao gồm job và cụm dự phòng, đã chuyển sang S1.
-- Có bằng chứng xác thực client mới thành công, không chỉ bằng chứng gọi API bằng token cũ.
-- S0 đã hết được chấp nhận và đã có phép thử đúng để xác nhận.
-- Quy trình rollback không vô tình phục hồi cấu hình S0.
-- Các bản sao S0 không còn cần thiết đã được loại bỏ theo chính sách.
-- Giám sát và audit đủ để phát hiện thành phần bị bỏ sót.
+- S1 is created via a verified mechanism and stored/distributed securely.
+- All in-scope workloads, including jobs and standby clusters, have migrated to S1.
+- There is proof of successful fresh client authentication, not merely API calls using old tokens.
+- S0 is no longer accepted and an accurate test confirmed rejection.
+- Rollback procedures do not inadvertently restore S0 configuration.
+- Unneeded copies of S0 have been removed per policy.
+- Monitoring and auditing are sufficient to catch missed components.
 
-Khoảng chuyển tiếp hữu ích vì cho phép triển khai có thứ tự. Giá trị bảo mật của rotation chỉ được hiện thực hóa khi việc sử dụng secret cũ thực sự kết thúc và mọi bên sử dụng đã chuyển sang credential mới.
+Grace periods are useful because they allow orderly rollout. The security value of rotation is realized only when old secret usage truly ends and every consumer has moved to the new credential.

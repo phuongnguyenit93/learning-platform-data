@@ -1,102 +1,102 @@
-# Token trong secret manager
+# Tokens in a Secret Manager
 
-Một backend cần gọi Invoice API bằng OAuth 2.0 access token. Để lấy token, backend phải chứng minh danh tính với Authorization Server (AS), chẳng hạn bằng **client secret** hoặc một khóa riêng. Có nên lưu access token, refresh token, client secret và khóa ký JWT chung vào một secret manager rồi đọc lại ở mỗi API request?
+A backend needs to call the Invoice API using an OAuth 2.0 access token. To obtain that token, the backend must authenticate to the Authorization Server (AS), for example using a **client secret** or a private key. Should access tokens, refresh tokens, client secrets, and JWT signing keys all be stored together in a secret manager and read on every API request?
 
-**Không nên mặc định làm vậy.** Secret manager là công cụ hữu ích để **lưu, phân quyền, cấp phát và kiểm toán bí mật**, nhưng mỗi loại token có **vòng đời, mức độ nhạy cảm và đặc tính truy cập khác nhau**. Một access token chỉ sống vài phút thường thích hợp để cache ngắn hạn trong bộ nhớ của service; một client secret ít đổi có thể phù hợp với secret manager; một refresh token theo từng phiên người dùng có thể cần kho dữ liệu giao dịch mã hóa và cơ chế rotation nguyên tử; còn khóa riêng dùng ký JWT có thể nên **ở trong KMS/HSM** để ứng dụng gọi chức năng ký mà không xuất khóa ra ngoài.
+**By default, no.** A secret manager is useful for **storing, authorizing, distributing, and auditing secrets**, yet each token type has **different lifetimes, sensitivity levels, and access patterns**. An access token living only minutes belongs cached briefly in service memory; a rarely changing client secret fits well in a secret manager; per-user session refresh tokens often belong in an encrypted transactional datastore with atomic rotation; and JWT private signing keys often belong **inside a KMS/HSM** so applications invoke signing operations without exporting the key.
 
-Trong chương **Token storage** của module **Security Token Security Fundamentals**, bài học này tập trung vào câu hỏi: **bí mật nào nên nằm trong secret manager, ai được đọc, đọc khi nào, bảo vệ vòng đời ra sao và giới hạn của giải pháp này là gì?** Kiến thức liên quan trực tiếp đến JWT, opaque token, access token, refresh token, OAuth 2.0/OIDC, issuer/audience/scope, thu hồi và phòng chống đánh cắp hoặc phát lại token.
+In the **Token storage** chapter of the **Security Token Security Fundamentals** module, this lesson examines: **which secrets belong in a secret manager, who may read them, when they are read, how their lifecycles are protected, and what the limits of this solution are.** This connects directly to JWTs, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC, issuer/audience/scope, revocation, and defending against token theft or replay.
 
-## 1. Secret manager làm gì và không làm gì?
+## 1. What Does a Secret Manager Do and Not Do?
 
-**Secret manager** là dịch vụ/quy trình quản lý bí mật của ứng dụng, thường cung cấp một số khả năng như:
+A **secret manager** is an application secret-management service/workflow that typically provides capabilities such as:
 
-- **Lưu trữ bảo vệ:** mã hóa dữ liệu khi lưu, bảo vệ khi truyền, kiểm soát truy cập theo danh tính.
-- **Phân quyền:** chỉ workload/nhân sự được phép mới có quyền đọc hoặc cập nhật một secret cụ thể.
-- **Versioning:** có thể lưu các phiên bản secret và hỗ trợ chuyển đổi khi rotation.
-- **Audit:** ghi nhận ai/ứng dụng nào truy cập bí mật, ở đâu, khi nào, bằng quyền gì.
-- **Lifecycle:** hỗ trợ tạo, cập nhật, vô hiệu hóa, xóa hoặc phối hợp rotation tùy loại secret và sản phẩm.
-- **Tích hợp workload identity:** service có thể xác thực với secret manager bằng danh tính máy/chạy ứng dụng thay cho một mật khẩu lâu dài.
+- **Protected storage:** encryption at rest, encryption in transit, identity-based access control.
+- **Authorization:** only permitted workloads/personnel may read or update a given secret.
+- **Versioning:** storing secret versions to assist transitions during rotation.
+- **Auditing:** recording which user/workload accessed a secret, from where, when, and under what permissions.
+- **Lifecycle:** creating, updating, disabling, deleting, or coordinating rotation depending on secret type and product.
+- **Workload identity integration:** allowing services to authenticate to the secret manager using machine/workload identity instead of a long-lived password.
 
-Đây là **các khả năng có thể có**, không phải lời hứa mọi sản phẩm secret manager đều tự động thực hiện tất cả. Cần kiểm năng lực cụ thể và ràng buộc vận hành của giải pháp đã chọn.
+These are **potential capabilities**, not a guarantee that every secret manager automatically handles all of them. Verify the specific capabilities and operational constraints of your chosen solution.
 
-### Secret manager không phải các thành phần này
+### What a Secret Manager Is Not
 
-| Thành phần | Nhiệm vụ chính | Khác gì với secret manager? |
+| Component | Primary Responsibility | How It Differs from a Secret Manager |
 |---|---|---|
-| **Authorization Server (AS)** | Cấp, kiểm grant và có thể thu hồi OAuth token | Secret manager **không tự quyết định** client được cấp `scope`/`aud` nào |
-| **Resource Server (RS)** | Kiểm token và quyền ở từng API | Việc token nằm trong vault không khiến API tự cho phép truy cập |
-| **KMS/HSM** | Quản lý khóa và thao tác mật mã như ký/giải mã | Có thể giữ khóa **không xuất được**; secret manager chủ yếu trả giá trị secret nếu được phép |
-| **Token cache** | Giữ access token ngắn hạn để không xin lại liên tục | Thường là bộ nhớ process/cache có TTL; không cần bền vững như secret manager |
-| **Session/refresh-grant database** | Lưu phiên, grant, trạng thái rotation, token family | Cần giao dịch/compare-and-set/reuse detection; secret versioning không mặc nhiên thay thế |
-| **Introspection endpoint** | AS cho RS biết token còn active và ngữ cảnh phù hợp hay không | Kho bí mật **không thay** kiểm trạng thái token |
-| **Configuration store** | Quản lý cấu hình không nhạy cảm | Audience identifier hay endpoint public không nhất thiết là bí mật |
+| **Authorization Server (AS)** | Issues, validates grants, and can revoke OAuth tokens | A secret manager **does not decide** which `scope`/`aud` a client receives |
+| **Resource Server (RS)** | Validates tokens and permissions on each API | Storing a token in a vault does not cause APIs to authorize access |
+| **KMS/HSM** | Manages cryptographic keys and operations like signing/decryption | Can keep keys **non-exportable**; secret managers mostly return secret values if allowed |
+| **Token cache** | Holds short-lived access tokens to avoid requesting them repeatedly | Typically process/cache memory with TTL; needs no durable secret manager storage |
+| **Session/refresh-grant database** | Stores sessions, grants, rotation state, token families | Needs transactions/compare-and-set/reuse detection; secret versioning does not inherently replace it |
+| **Introspection endpoint** | Lets AS tell RS whether a token is active and its context | A secret vault **does not replace** token status verification |
+| **Configuration store** | Manages non-sensitive configuration | Audience identifiers or public endpoints are not necessarily secrets |
 
-**Quy tắc:** Secret manager bảo vệ **dữ liệu bí mật khi lưu và khi cấp cho workload được phép**, không tự bảo vệ việc ứng dụng sử dụng bí mật đúng giao thức sau khi đã nhận được nó.
+**Rule:** A secret manager protects **secret data at rest and during delivery to authorized workloads**; it does not enforce that the application uses the secret properly under the protocol once received.
 
-## 2. Phân loại dữ liệu: lưu gì ở đâu?
+## 2. Data Classification: What Goes Where?
 
-Một sai lầm thường gặp là gọi mọi chuỗi liên quan OAuth là “token” và cho chúng cùng một chính sách lưu trữ.
+A common mistake is calling every OAuth-related string a "token" and applying one identical storage policy.
 
-| Dữ liệu | Thời hạn & đối tượng sử dụng | Vị trí lưu thường hợp lý | Cảnh báo |
+| Data | Lifetime & Consumer | Typically Appropriate Storage | Warning |
 |---|---|---|---|
-| **OAuth client secret** của confidential client | Thường dài hơn access token; backend dùng xác thực với AS | **Secret manager**, workload được quyền đọc | Cần rotation và không dùng trong SPA/mobile public client như bí mật đáng tin |
-| **Khóa riêng cho `private_key_jwt` hoặc mTLS client** | Credential của service để xác thực với AS | **KMS/HSM hoặc keystore được quản trị**, tùy thiết kế | Ưu tiên không xuất khóa nếu có cơ chế ký phù hợp; quản trị chứng chỉ/khóa riêng |
-| **Khóa riêng ký JWT của AS** | Khóa mật mã có tác động tới mọi token do issuer phát hành | **KMS/HSM hoặc key store bảo vệ chặt** | Không đặt trong cấu hình client/RS; khóa công khai JWKS là câu chuyện khác |
-| **Access token JWT/opaque ngắn hạn của service** | Thường phút; dùng gọi RS | **Cache bộ nhớ có TTL**, xin mới qua AS khi cần | Không ghi log, không truy xuất secret manager cho mỗi API call |
-| **Refresh token dài hơn của một backend cố định** | Bí mật cấp quyền xin access token mới | **Secret manager** có thể phù hợp nếu vòng đời và concurrency đơn giản | Phải xử lý rotation, token bị đánh cắp và cập nhật phiên bản an toàn |
-| **Refresh token riêng cho hàng nghìn người dùng/BFF** | Gắn từng grant/phiên, đổi thường xuyên | **Session/grant store mã hóa** với KMS, chính sách phân quyền và giao dịch | Secret manager theo từng user không mặc nhiên tối ưu cho throughput/atomic rotation |
-| **Digest refresh token phía AS** | AS tra cứu và phát hiện reuse | **Database trạng thái grant/family**, lưu hash/HMAC phù hợp | AS thường không cần lưu plaintext opaque refresh token |
-| **DPoP private key** | Khóa chứng minh người gửi token | Keystore/secure element phù hợp với client | Không cho workload khác đọc hoặc dùng key tùy tiện |
-| **ID token OIDC** | Thông tin xác thực trả cho client | Session/auth context theo kiến trúc | Không lưu như credential chung để gọi API nghiệp vụ |
-| **JWKS public keys / `kid` / `aud` config** | Metadata công khai hoặc không bí mật | Cache/config được quản trị và kiểm tin cậy | Public key không trở thành secret chỉ vì nằm trong JWT flow |
+| **OAuth client secret** of a confidential client | Usually longer-lived than access tokens; backend uses to authenticate to AS | **Secret manager**, readable by authorized workloads | Needs rotation; never put in SPA/mobile public clients as a trusted secret |
+| **Private key for `private_key_jwt` or mTLS client** | Service credential for authenticating to AS | **KMS/HSM or managed keystore**, per design | Prefer non-exportable keys if signing APIs exist; manage certificates/private keys |
+| **AS JWT private signing key** | Cryptographic key affecting every token issued by the issuer | **KMS/HSM or tightly protected key store** | Never place in client/RS configs; public JWKS keys are a separate matter |
+| **Short-lived service JWT/opaque access token** | Typically minutes; used to call RS | **In-memory cache with TTL**, fetched fresh from AS when needed | Never log; never hit the secret manager on every API call |
+| **Longer-lived refresh token for one fixed backend** | Secret authorizing new access token requests | **Secret manager** may fit if lifecycle and concurrency are simple | Must handle rotation, stolen tokens, and consistent version updates |
+| **Per-user refresh tokens for thousands of users/BFF** | Bound to individual grants/sessions, changed frequently | **Encrypted session/grant store** with KMS, authorization, and transactions | Per-user secret manager entries are usually not optimal for throughput/atomic rotation |
+| **AS-side refresh token digest** | Used by AS to look up and detect reuse | **Grant/family state database**, storing appropriate hash/HMAC | AS generally does not need to store plaintext opaque refresh tokens |
+| **DPoP private key** | Sender proof-of-possession key | Client-appropriate keystore/secure element | Prevent other workloads from reading or abusing the key |
+| **OIDC ID token** | Authentication assertion returned to client | Session/auth context per architecture | Do not store as a general credential to call business APIs |
+| **JWKS public keys / `kid` / `aud` config** | Public or non-secret metadata | Managed and trust-verified cache/config | Public keys do not become secrets merely by appearing in JWT flows |
 
-Đây là **gợi ý kiến trúc theo đặc tính dữ liệu**, không phải yêu cầu của OAuth rằng các loại secret phải nằm ở một công nghệ cố định. Ví dụ, một hệ thống chỉ có vài service với refresh token được luân phiên không thường xuyên có thể lưu trong vault, nhưng cần thiết kế cập nhật nhất quán; hệ thống có hàng triệu phiên người dùng có thể dùng DB mã hóa và khóa do KMS quản trị.
+These are **architectural recommendations driven by data characteristics**, not an OAuth mandate pinning each secret to one fixed product. For instance, a system with only a few services and infrequently rotated refresh tokens might store them in a vault with consistent updates, whereas a system with millions of user sessions can use an encrypted DB with KMS-managed keys.
 
-## 3. Threat model: secret manager giải quyết rủi ro nào?
+## 3. Threat Model: Which Risks Does a Secret Manager Mitigate?
 
-Hãy theo dõi vòng đời một client secret:
+Follow the lifecycle of a client secret:
 
 ~~~mermaid
 flowchart LR
     I["Workload identity"] --> M["Secret manager / KMS"]
-    M -->|"Read theo IAM và TLS"| A["Backend trong runtime"]
+    M -->|"Read via IAM and TLS"| A["Backend at runtime"]
     A -->|"Client authentication"| AS["Authorization Server"]
     AS -->|"Access token"| A
     A -->|"Bearer access token"| RS["Resource Server"]
 ~~~
 
-Secret manager có thể giảm rủi ro **secret nằm rải rác trong source code, file cấu hình, CI/CD variables và bản sao trên nhiều host**. Nhưng từ lúc secret được trả về cho backend, bí mật có thể xuất hiện trong **RAM, request đến AS, error dump, log, APM, proxy hoặc thư viện HTTP**. Nếu process bị chiếm quyền với đúng danh tính workload, attacker có thể đọc secret hoặc **gọi trực tiếp secret manager bằng quyền của process**.
+A secret manager reduces the risk of **secrets scattered across source code, config files, CI/CD variables, and copies on multiple hosts**. Yet once returned to the backend, the secret can appear in **RAM, requests to the AS, error dumps, logs, APM, proxies, or HTTP libraries**. If a process is compromised with that workload identity, an attacker can read the secret or **call the secret manager directly using the process's permissions**.
 
-### Mô hình rủi ro theo lớp
+### Layered Risk Model
 
-| Tấn công/sự cố | Secret manager có giúp? | Điều kiện bảo vệ thêm |
+| Attack / Incident | Does a Secret Manager Help? | Additional Controls Needed |
 |---|---|---|
-| Secret vô tình được commit vào Git | Giúp chuyển secret ra khỏi repo | Scan secret, vô hiệu hóa credential đã lộ, bảo vệ CI |
-| Developer đọc được mọi secret production | IAM/RBAC có thể ngăn | Tách quyền deploy, vận hành, debug và break-glass |
-| Ổ đĩa/backup của kho secret bị truy cập trái phép | Encryption at rest có thể giảm rủi ro | Quản trị khóa, quyền decrypt, backup/retention |
-| Hacker có quyền chạy mã trong workload được phép | **Không đủ** | Giới hạn workload IAM, cô lập runtime, egress control, giám sát |
-| JWT bearer access token bị lấy từ RAM | **Không chặn** sau khi token đã được cấp | TTL ngắn, scope/audience hẹp, DPoP/mTLS khi phù hợp, RS authorization |
-| Refresh token bị lộ và bị đổi tại AS | Kho bảo vệ giúp giảm khả năng lộ, nhưng không tự chặn replay | Rotation/reuse detection, client binding, revoke grant |
-| Service vô tình ghi Authorization header ra log | **Không tự sửa log** | Redaction ở SDK, gateway, tracer, APM, exception |
-| Token hết hạn hoặc `aud` sai | **Không liên quan** tới cất giữ secret | AS/RS xác minh theo OAuth profile |
-| Tài khoản quản trị secret manager bị chiếm | Có thể ảnh hưởng rất rộng | MFA, JIT access, approval, audit, phân vùng môi trường |
+| Secret accidentally committed to Git | Helps keep secrets out of repositories | Secret scanning, revoking exposed credentials, securing CI |
+| Developers able to read all production secrets | IAM/RBAC can prevent this | Separate deploy, ops, debug, and break-glass privileges |
+| Secret store disk/backups accessed without authorization | Encryption at rest can mitigate | Key management, decrypt permissions, backups/retention |
+| Attacker gains code execution inside authorized workload | **Insufficient** | Bound workload IAM, runtime isolation, egress controls, monitoring |
+| JWT bearer access token stolen from RAM | **Does not block** post-issuance | Short TTLs, narrow scope/audience, DPoP/mTLS where suitable, RS authorization |
+| Refresh token leaked and exchanged at AS | Vault reduces leak likelihood, does not block replay itself | Rotation/reuse detection, client binding, grant revocation |
+| Service accidentally logs Authorization header | **Does not sanitize logs** | Redaction in SDKs, gateways, tracers, APM, exceptions |
+| Token expired or wrong `aud` | **Unrelated** to secret storage | AS/RS verification per OAuth profile |
+| Secret manager admin account compromised | Blast radius can be huge | MFA, JIT access, approvals, auditing, environment isolation |
 
-**Bảo vệ tốt khi lưu không đồng nghĩa an toàn sau khi sử dụng.** Với bearer token, ai có chuỗi token hợp lệ có thể xuất trình nó tại resource server được phép mà không cần truy cập lại secret manager.
+**Good protection at rest does not mean safety in use.** With bearer tokens, anyone holding a valid token string can present it at an authorized resource server without ever contacting the secret manager.
 
-## 4. Secret zero: ứng dụng xác thực với secret manager bằng gì?
+## 4. Secret Zero: How Does the App Authenticate to the Secret Manager?
 
-Nếu ứng dụng phải có một **mật khẩu dài hạn để mở secret manager**, ta lại cần tìm chỗ cất mật khẩu đó — đây là bài toán **secret zero**.
+If an application needs a **long-lived password to unlock the secret manager**, you are back to storing that password—the **secret zero** problem.
 
-### Ưu tiên workload identity
+### Prefer Workload Identity
 
-Thay vì chép một `VAULT_ROOT_TOKEN` hoặc cloud access key vào environment variable, có thể cho workload chứng minh danh tính bằng cơ chế được môi trường chạy hỗ trợ, ví dụ:
+Rather than copying a `VAULT_ROOT_TOKEN` or static cloud access key into environment variables, let the workload prove its identity through runtime-supported mechanisms, such as:
 
-- **Managed workload identity** gắn với ứng dụng chạy trên cloud hoặc máy ảo.
-- **OIDC workload identity federation** trong pipeline/deployment, có ràng buộc issuer, audience, subject và điều kiện tin cậy.
-- **Service identity** được xác thực bằng mTLS/certificate, cơ chế SPIFFE/SPIRE hoặc hệ thống tương đương khi đã thiết kế đúng.
-- **Kubernetes service account token có audience ràng buộc**, thời hạn và cách kiểm được secret manager tin cậy, thay vì token mặc định có quyền quá rộng.
+- **Managed workload identities** bound to cloud-hosted apps or virtual machines.
+- **OIDC workload identity federation** in pipelines/deployments, constrained by issuer, audience, subject, and trust conditions.
+- **Service identities** authenticated via mTLS/certificates, SPIFFE/SPIRE, or equivalent properly designed systems.
+- **Audience-bound Kubernetes service account tokens** with short lifetimes trusted by the secret manager, rather than overly broad default tokens.
 
-Luồng truy cập lý tưởng:
+Ideal access flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -105,38 +105,38 @@ sequenceDiagram
     participant Vault as Secret Manager
     participant AS as OAuth Authorization Server
     participant API as Invoice API
-    App->>ID: Lấy bằng chứng danh tính workload ngắn hạn
-    ID-->>App: Identity assertion phù hợp audience
-    App->>Vault: Authenticate / read secret được phép
-    Vault->>Vault: Kiểm danh tính, IAM policy, audit
-    Vault-->>App: Client credential được phép
+    App->>ID: Fetch short-lived workload identity proof
+    ID-->>App: Audience-matching identity assertion
+    App->>Vault: Authenticate / read permitted secret
+    Vault->>Vault: Verify identity, IAM policy, audit
+    Vault-->>App: Permitted client credential
     App->>AS: Client authentication + grant/scope/resource
-    AS-->>App: Access token ngắn hạn
-    App->>API: Gọi API bằng token
-    API->>API: Kiểm issuer, aud, exp, scope và quyền dữ liệu
+    AS-->>App: Short-lived access token
+    App->>API: Call API with token
+    API->>API: Validate issuer, aud, exp, scope, and data permissions
 ~~~
 
-**Giới hạn quyền ở cả hai chặng:** workload identity cho phép đọc **một secret cụ thể**, còn AS quyết định client được cấp **scope/audience nào**. Đọc được client secret không làm AS bỏ kiểm grant; access token đúng chữ ký không làm RS bỏ kiểm tenant/object permission.
+**Bound permissions at both hops:** workload identity authorizes reading **one specific secret**, while the AS decides which **scopes/audiences** the client receives. Reading a client secret does not let the AS skip grant checks; a validly signed access token does not let the RS skip tenant/object permission checks.
 
-### Những điều cần cấm trong bootstrap
+### Bootstrap Practices to Forbid
 
-1. Không nhúng **root/admin vault token** vào image, init script, Helm values hoặc file được commit.
-2. Không để service production đọc secret của mọi environment/tenant.
-3. Không tin một `client_id` hoặc service-account name do HTTP caller tự gửi làm workload identity.
-4. Không ghi identity assertion, access token để gọi vault hoặc credential AS vào log.
-5. Không đặt quyền `list/read/update/delete` chung khi workload chỉ cần **read**; tách writer/rotation actor.
+1. Never bake **root/admin vault tokens** into container images, init scripts, Helm values, or committed files.
+2. Never let a production service read secrets for every environment or tenant.
+3. Never trust a `client_id` or service-account name supplied by an HTTP caller as workload identity.
+4. Never log identity assertions, vault access tokens, or AS credentials.
+5. Never grant blanket `list/read/update/delete` when a workload only needs **read**; separate writer/rotation actors.
 
-Credential truy cập secret manager cũng có **TTL, refresh, revoke và audit riêng**. Việc dùng workload identity không có nghĩa service được quyền tự nâng vai trò.
+Credentials used to access the secret manager also have their own **TTLs, refreshes, revocation, and auditing**. Using workload identity does not allow a service to escalate its own privileges.
 
-## 5. Thiết kế namespace, IAM và môi trường
+## 5. Designing Namespaces, IAM, and Environments
 
-Hãy giả định hệ thống có môi trường `dev`, `staging` và `prod`; mỗi môi trường có Billing Worker và Payment Worker. Một tổ chức nhiều tenant còn có dữ liệu theo khách hàng.
+Suppose a system has `dev`, `staging`, and `prod` environments, each running a Billing Worker and a Payment Worker. A multi-tenant organization also holds per-customer data.
 
 ~~~text
 prod/
   billing-worker/
     oauth-client-credential
-    trusted-issuer-config  (không nhất thiết là secret)
+    trusted-issuer-config  (not necessarily a secret)
   payment-worker/
     oauth-client-credential
 
@@ -145,99 +145,99 @@ staging/
     oauth-client-credential
 ~~~
 
-Tên chỉ minh họa cách phân tách. Một chính sách tối thiểu:
+Names merely illustrate separation. A least-privilege policy:
 
-| Principal | Resource | Quyền cần cấp |
+| Principal | Resource | Permissions to Grant |
 |---|---|---|
 | `prod/billing-worker` | `prod/billing-worker/oauth-client-credential` | **Read** |
 | `prod/payment-worker` | `prod/payment-worker/oauth-client-credential` | **Read** |
-| `prod/billing-worker` | Secret của Payment Worker | **Deny** |
-| `staging/billing-worker` | Secret production | **Deny** |
-| Rotation controller được ủy quyền | Secret cụ thể cần rotate | **Write/version** theo quy trình, không mặc nhiên quyền toàn vault |
-| Security auditor | Access/event metadata được phân quyền | **Read audit**, không cần xem plaintext secret |
+| `prod/billing-worker` | Payment Worker's secrets | **Deny** |
+| `staging/billing-worker` | Production secrets | **Deny** |
+| Authorized rotation controller | Specific secret requiring rotation | **Write/version** per workflow, not default vault-wide access |
+| Security auditor | Authorized access/event metadata | **Read audit**, without reading plaintext secrets |
 
-Tách **danh tính thực thi**, **danh tính deploy**, **nhân viên đọc log** và **nhân viên quản trị secret**. Một pipeline CI có quyền deploy không nhất thiết được phép tải mọi plaintext secret production. Có thể cần break-glass, dual control và alert khi truy cập ngoài giờ, nhưng không cấp những quyền đó cho ứng dụng thông thường.
+Separate **runtime identities**, **deployment identities**, **log viewers**, and **secret administrators**. A CI pipeline with deployment rights does not automatically need to download all production plaintext secrets. Break-glass, dual control, and off-hours access alerts may be appropriate, yet never grant those privileges to normal application workloads.
 
-### Multi-tenant không chỉ là đặt tên khác nhau
+### Multi-Tenancy Is More Than Naming Conventions
 
-Với hàng nghìn tenant, không nên dựa vào việc ứng dụng tự nối chuỗi `tenantId` từ URL rồi đọc một secret bất kỳ:
+With thousands of tenants, do not let an application concatenate a URL-supplied `tenantId` to read arbitrary secrets:
 
 ~~~text
 UNSAFE:
   secretName = "prod/" + request.query.tenantId + "/token"
 ~~~
 
-Đầu vào HTTP không chứng minh quyền tenant. Phải kiểm danh tính caller, quyền gắn tenant và ánh xạ tenant → secret đã được kiểm soát **trước** khi chọn secret; IAM của workload còn phải hạn chế phạm vi được đọc. Nếu một service cần đọc secret nhiều tenant, phải thiết kế broker/policy kiểm quyền ở cấp tài nguyên chứ không cấp quyền wildcard rồi tin frontend chọn đúng tenant.
+HTTP input does not prove tenant authorization. Verify caller identity, tenant membership, and a controlled tenant-to-secret mapping **before** selecting a secret; workload IAM must also restrict readable scopes. If a service legitimately accesses multiple tenants' secrets, build a broker/policy enforcing resource-level authorization rather than granting wildcard permissions and trusting the frontend to pass the right tenant.
 
-## 6. Mã hóa khi lưu, khi truyền và trong bộ nhớ
+## 6. Encryption at Rest, in Transit, and in Memory
 
-### Encryption at rest không phải toàn bộ bí mật
+### Encryption at Rest Is Not the Whole Story
 
-Secret manager thường mã hóa secret khi lưu, có thể dùng KMS và envelope encryption. Ý tưởng:
+Secret managers typically encrypt secrets at rest, often using KMS and envelope encryption. Concept:
 
 ~~~text
 plaintext secret
-    -> encrypt với data encryption key (DEK)
-    -> ciphertext lưu trong secret manager
-    -> DEK được bảo vệ bởi key-encryption key (KEK)/KMS
+    -> encrypt with data encryption key (DEK)
+    -> store ciphertext in secret manager
+    -> DEK protected by key-encryption key (KEK)/KMS
 ~~~
 
-Khả năng kỹ thuật cụ thể tùy sản phẩm. Bảo mật phải xét cả người được quyền gọi **decrypt/read**; nếu principal bị chiếm đã có quyền đó, việc ciphertext được mã hóa trên ổ đĩa không ngăn được việc lấy plaintext qua API hợp pháp.
+Technical details depend on the product. Security must also account for who is allowed to call **decrypt/read**; if a compromised principal holds that permission, on-disk encryption does not stop it from retrieving plaintext via legitimate API calls.
 
-### Encryption in transit
+### Encryption in Transit
 
-Kênh application → secret manager và application → AS phải dùng **TLS được xác minh đúng**; tránh bỏ kiểm chứng chứng chỉ để xử lý lỗi môi trường. Các hop nội bộ/proxy cũng thuộc threat model. Dữ liệu secret không nên xuất hiện trong URL/query, nơi dễ bị lưu bởi access log, lịch sử hoặc tracing.
+Application -> secret manager and application -> AS channels must use **properly verified TLS**; avoid disabling certificate checks to work around environment issues. Internal hops/proxies belong in the threat model too. Secrets must never appear in URLs/query strings where access logs, history, or tracing can capture them.
 
-### Plaintext trong runtime
+### Plaintext at Runtime
 
-Sau khi lấy secret, ứng dụng phải dùng nó để xác thực hoặc ký. Khi đó plaintext/key material có thể xuất hiện trong RAM:
+After fetching a secret, the app must use it to authenticate or sign, bringing plaintext/key material into RAM:
 
-- Không xuất secret ra `stdout`/`stderr`, exception message, heap dump được chia sẻ hoặc hệ thống APM.
-- Giới hạn thời gian giữ trong RAM và khả năng truy cập giữa các module.
-- Ưu tiên thư viện nhận mảng byte/char hoặc **signing handle** thay vì tự chuyển bí mật qua nhiều immutable string.
-- Nếu dùng `byte[]` hoặc `char[]`, có thể xóa mảng khi xong; nhưng **không bảo đảm** mọi bản sao trong HTTP library/JVM đã biến mất.
-- Không đưa secret vào environment variable chỉ vì nó “không ở trong Git”: process inspection, child process, diagnostic dump hoặc cấu hình container có thể làm lộ tùy môi trường.
+- Never print secrets to `stdout`/`stderr`, exception messages, shared heap dumps, or APM systems.
+- Minimize RAM lifetime and cross-module visibility.
+- Prefer APIs accepting byte/char arrays or **signing handles** over passing secrets through multiple immutable strings.
+- When using `byte[]` or `char[]`, zero arrays after use; still, **do not promise** all copies in HTTP libraries/the JVM are gone.
+- Never dump secrets into environment variables merely because "they aren't in Git": process inspection, child processes, diagnostic dumps, or container configs can expose them depending on the environment.
 
-**Không nên tuyên bố “secret manager bảo đảm token không bao giờ bị lộ”**. Nó giảm vùng lộ khi cất giữ và kiểm soát truy cập, trong khi bảo vệ lúc sử dụng là trách nhiệm của ứng dụng và hạ tầng chạy.
+**Never claim "a secret manager guarantees tokens can never leak."** It limits exposure during storage and access control, whereas protection during use remains the application's and runtime's responsibility.
 
-## 7. Token access ngắn hạn: cache ở runtime thay vì đọc vault mọi request
+## 7. Short-Lived Access Tokens: Cache at Runtime Instead of Reading Vault per Request
 
-Với một confidential client gọi API bằng `client_credentials`:
+For a confidential client calling APIs via `client_credentials`:
 
 ~~~text
 Billing Worker --(workload identity)--> Secret Manager
-      lấy OAuth client credential khi cần
+      fetches OAuth client credential when needed
 Billing Worker --(token request)------> Authorization Server
-      nhận access token expires_in=900
+      receives access token expires_in=900
 Billing Worker --(bearer)------------> Invoice API
-      tái sử dụng access token tới gần hết hạn
+      reuses access token until near expiration
 ~~~
 
-**Vì sao không lưu access token vào secret manager cho từng request?**
+**Why not store access tokens in the secret manager per request?**
 
-1. Access token có TTL ngắn, thường chỉ cần dùng trong **một runtime hoặc một tập workload**.
-2. Mỗi lần đọc secret manager có latency, quota, phí vận hành và dependency tới một dịch vụ trung tâm.
-3. Token bị lộ vẫn có thể được dùng tại RS nếu là bearer; vault không làm token trở thành sender-constrained.
-4. Phân phối một access token cho quá nhiều workload làm **tăng số nơi token có thể bị sao chép**.
-5. Việc cache trong RAM với hạn ngắn có thể đơn giản hơn và giảm tải AS/vault.
+1. Access tokens have short TTLs and usually serve only **one runtime or workload set**.
+2. Every secret manager read adds latency, quota usage, cost, and a dependency on a central service.
+3. A leaked bearer token remains usable at the RS; the vault does not make the token sender-constrained.
+4. Distributing one access token across too many workloads **increases the number of places it can be copied**.
+5. Caching in RAM with short TTLs is simpler and reduces load on both the AS and vault.
 
-**Cần tránh cực đoan ngược lại:** Nếu nhiều replica liên tục xin token mới, AS có thể bị `token issuance storm`. Có thể dùng cache/single-flight **trong từng process**, jitter khi refresh, giới hạn request theo client và cơ chế chia sẻ có kiểm soát khi thực sự cần. Chia sẻ access token giữa tất cả replica chỉ nên làm sau khi đánh giá bề mặt rò rỉ, quyền workload và kiến trúc sender binding.
+**Avoid the opposite extreme:** if many replicas constantly request fresh tokens, the AS can suffer a `token issuance storm`. Use **per-process** caches/single-flight, refresh jitter, per-client rate limits, and controlled sharing only when genuinely required. Sharing an access token across all replicas should be done only after assessing leakage surface, workload privileges, and sender-binding architecture.
 
-### Nguyên tắc cache
+### Caching Principles
 
-| Điều kiện | Chính sách gợi ý |
+| Condition | Recommended Policy |
 |---|---|
-| **Thời hạn** | Cache không vượt `expires_in` hoặc `exp` thực tế; refresh trước hạn bằng khoảng đệm và jitter |
-| **Khóa cache** | Phân biệt issuer, client, resource/audience, scope và loại token; không dùng một token cho mọi API |
-| **Lỗi AS** | Nếu token cache còn hợp lệ và policy cho phép có thể tiếp tục dùng; không dùng token đã hết hạn |
-| **Lỗi secret manager** | Không tự fallback sang secret hardcode; dùng credential/cache đang hợp lệ trong giới hạn định sẵn hoặc fail safely |
-| **Đồng thời** | Single-flight/token acquisition lock để nhiều request không đồng loạt xin token |
-| **Đổi secret** | Refresh credential cache theo version/TTL và xử lý phiên bản cũ trong quá trình rotation |
-| **Log** | Ghi correlation ID, expiry/rate và mã lỗi; không ghi access token |
+| **Expiration** | Never cache beyond actual `expires_in` or `exp`; refresh early with a buffer and jitter |
+| **Cache key** | Key by issuer, client, resource/audience, scope, and token type; never share one token across all APIs |
+| **AS failure** | If cached token is still valid and policy permits, continue using it; never use expired tokens |
+| **Secret manager failure** | Never fall back to hardcoded secrets; use valid cached credentials within bounds or fail safely |
+| **Concurrency** | Single-flight/acquisition lock so concurrent requests do not stampede token requests |
+| **Secret change** | Refresh cached credentials by version/TTL and handle older versions during rotation |
+| **Logging** | Log correlation IDs, expiry/rates, and error codes; never log access tokens |
 
-### Tại resource server
+### At the Resource Server
 
-Invoice API không quan tâm client cất credential trong vault hay memory. Nó cần xác minh **chính access token nhận được**:
+Invoice API does not care whether the client kept credentials in a vault or memory. It must verify **the received access token itself**:
 
 ~~~json
 {
@@ -250,16 +250,16 @@ Invoice API không quan tâm client cất credential trong vault hay memory. Nó
 }
 ~~~
 
-JWT trên chỉ là payload minh họa, **không phải token được ký**. API cần xác minh chữ ký/khóa, issuer, audience, thời gian, đúng access-token profile, scope và quyền nghiệp vụ. Với **opaque access token**, API có thể dùng introspection của AS. Token lấy từ secret manager **không được tự tin tưởng hơn** token lấy qua kênh phát hành hợp lệ khác.
+This JWT is an illustrative payload only, **not a signed token**. The API must verify signature/keys, issuer, audience, timestamps, proper access-token profile, scope, and business permissions. For **opaque access tokens**, the API can use AS introspection. A token fetched via a secret manager **must never be trusted more** than a token obtained via any other valid issuance path.
 
-## 8. Java: một TokenProvider dùng secret manager an toàn
+## 8. Java: A TokenProvider Using a Secret Manager Safely
 
-Ví dụ sau dùng **Java 17 và interface giả định** để biểu diễn cách tích hợp. Đây là **mã minh họa về kiến trúc**, không phải SDK của một cloud/vendor. Token provider xin access token theo `client_credentials`, cache ngắn hạn và chỉ đọc secret khi cần cấp token mới.
+The following example uses **Java 17 and hypothetical interfaces** to illustrate integration structure. It is **architectural demonstration code**, not a cloud/vendor SDK. The provider acquires access tokens via `client_credentials`, caches them briefly, and reads the secret only when minting a new token.
 
 ~~~java
 interface SecretReader {
-    // Implementation dùng workload identity trong SDK/sidecar.
-    // Không nhận arbitrary credentials từ HTTP request để chọn quyền đọc.
+    // Implementation uses workload identity inside SDK/sidecar.
+    // Never accept arbitrary credentials from HTTP requests to choose read permissions.
     SecretValue read(String allowedSecretName);
 }
 
@@ -294,7 +294,7 @@ final class ServiceAccessTokenProvider {
         this.clock = clock;
     }
 
-    // synchronized = single-flight trong MỘT process, không qua nhiều pod.
+    // synchronized = single-flight within ONE process, not across pods.
     synchronized String tokenForInvoiceApi() {
         Instant now = clock.instant();
         if (cache != null &&
@@ -329,19 +329,19 @@ final class ServiceAccessTokenProvider {
 }
 ~~~
 
-**Các giới hạn của ví dụ cần hiểu đúng:**
+**Important limitations of this example:**
 
-- `OAuthClient` phải thực hiện client authentication và token endpoint HTTPS đúng chuẩn, kiểm AS tin cậy, xử lý OAuth error, retry/backoff và `resource` **chỉ khi AS hỗ trợ**. `resource` là Resource Indicators theo RFC 8707, không phải tên claim tự khai.
-- Đơn vị `expiresInSeconds` là giây; lấy thời điểm nhận response làm mốc cache chỉ là **xấp xỉ**, production nên tính thêm latency, clock skew và hạn sử dụng thực tế đã được AS cam kết.
-- `synchronized` chỉ đồng bộ trong **một JVM**. Nhiều replica có cache riêng; rate limit và jitter cần được cân nhắc để không flood AS.
-- `char[]` được xóa giúp giảm thời gian tồn tại một bản sao credential, nhưng SDK/HTTP client vẫn có thể tạo bản sao khác. `String accessToken` trong JVM không dễ xóa trước GC; phải giảm khả năng dump/lộ và giữ TTL thích hợp.
-- Token response không tự chứng minh quyền đối tượng; **Invoice API** vẫn phải kiểm `aud` và `scope`, cùng quyền dữ liệu. Client provider không thể dùng `expires_in` để kết luận server đã chấp nhận access token.
-- Tên secret cố định nằm trong code chỉ là **identifier**, không phải credential. Trong triển khai thật, nên cấu hình danh sách tên được phép và có review/IAM policy.
-- Nếu AS yêu cầu `private_key_jwt` hoặc mTLS, nên dùng cơ chế ký/keystore phù hợp thay vì kéo private key vào `char[]` theo cách này.
+- `OAuthClient` must perform standards-compliant client authentication and HTTPS token endpoint requests, verify the trusted AS, handle OAuth errors, retry/backoff, and pass `resource` **only when supported by the AS**. `resource` refers to Resource Indicators (RFC 8707), not a self-invented claim name.
+- `expiresInSeconds` is in seconds; anchoring cache lifetime to response receipt time is only an **approximation**. Production code must account for latency, clock skew, and actual AS-committed expiration.
+- `synchronized` synchronizes within **one JVM**. Multiple replicas have separate caches; rate limits and jitter are needed to avoid flooding the AS.
+- Zeroing `char[]` shortens the lifetime of one credential copy, yet SDKs/HTTP clients may still allocate other copies. `String accessToken` in the JVM is not easily wiped before GC; minimize dumps/leaks and keep TTLs short.
+- A token response does not prove object-level permissions; **Invoice API** must still check `aud`, `scope`, and data permissions. The client provider cannot infer server acceptance from `expires_in`.
+- The fixed secret name in code is only an **identifier**, not a credential. In real deployments, configure an allowlist of secret names with reviews/IAM policies.
+- If the AS requires `private_key_jwt` or mTLS, use proper signing APIs/keystores instead of pulling private keys into a `char[]` like this.
 
-## 9. Refresh token: vì sao secret manager có thể chưa đủ?
+## 9. Refresh Tokens: Why a Secret Manager May Still Fall Short
 
-Giả sử BFF giữ refresh token để gọi API thay mặt người dùng. Sau mỗi lần refresh thành công, AS sử dụng **refresh token rotation**:
+Suppose a BFF holds a refresh token to call APIs on a user's behalf. After each successful refresh, the AS enforces **refresh token rotation**:
 
 ~~~text
 R0 --refresh--> access token A1 + refresh token R1
@@ -349,7 +349,7 @@ R0 = USED
 R1 = ACTIVE
 ~~~
 
-Nếu BFF lưu R0 trong secret manager nhưng **không cập nhật nguyên tử** sang R1, nhiều instance có thể đọc cùng R0 và gọi token endpoint đồng thời:
+If the BFF stores R0 in a secret manager yet **updates to R1 non-atomically**, multiple instances can read R0 simultaneously and call the token endpoint concurrently:
 
 ~~~mermaid
 sequenceDiagram
@@ -360,238 +360,238 @@ sequenceDiagram
     B1->>V: Read refresh token R0
     B2->>V: Read refresh token R0
     B1->>AS: Refresh R0
-    AS-->>B1: A1 + R1, R0 đã USED
+    AS-->>B1: A1 + R1, R0 now USED
     B2->>AS: Refresh R0
     AS-->>B2: invalid_grant / reuse detected
-    Note over V,AS: AS có thể revoke cả family do reuse
+    Note over V,AS: AS may revoke entire family due to reuse
 ~~~
 
-**Versioning secret không mặc nhiên là compare-and-set đúng nghĩa**. Có sản phẩm quản lý version/label nhưng không hỗ trợ thao tác **đọc version N → cập nhật N+1 nếu N vẫn hiện hành** như một giao dịch ứng dụng. Và kể cả khi vault cập nhật atomically, **AS đã tiêu thụ R0 trong một hệ thống khác**, nên hai bước không nằm trong cùng một transaction phân tán.
+**Secret versioning is not inherently true compare-and-set.** Some products manage versions/labels without offering an application-level **read version N -> write N+1 only if N is still current** transaction. Even when a vault updates atomically, **the AS consumed R0 in a separate system**, so the two steps do not share one distributed transaction.
 
-### Những yêu cầu tối thiểu khi lưu refresh token phía client
+### Minimum Requirements When Storing Refresh Tokens Client-Side
 
-1. **Mỗi phiên/grant có owner rõ:** Client ID, user/session, token family/grant, scope và quyền liên quan phải được liên kết từ nguồn tin cậy.
-2. **Mã hóa secret tại nơi lưu:** Có phân quyền tách biệt giữa người dùng/tenant và workload; không lưu plaintext trong log hoặc backup tùy tiện.
-3. **Single-flight refresh:** Chỉ một worker/instance được gọi AS với refresh token hiện hành cho một phiên, sử dụng lock/lease/CAS đáng tin.
-4. **Cập nhật token mới cẩn thận:** Sau khi AS trả R1, ứng dụng phải lưu R1 một cách nhất quán, tránh mất response/ghi lỗi.
-5. **Không replay R0 vô hạn:** `invalid_grant` phải dẫn đến xử lý phiên không còn hợp lệ hoặc flow xác thực lại theo chính sách.
-6. **Revocation và incident handling:** Logout, reuse, thay quyền hoặc nghi bị đánh cắp phải dừng refresh và có thể revoke family tại AS.
-7. **Retention:** Xóa giá trị cũ/backup theo chính sách, đồng thời không phá cơ chế reuse detection phía AS.
+1. **Clear owner per session/grant:** Client ID, user/session, token family/grant, scope, and associated privileges must link from trusted sources.
+2. **Encrypt secrets at rest:** Separate permissions across users/tenants and workloads; never dump plaintext in logs or arbitrary backups.
+3. **Single-flight refresh:** Only one worker/instance calls the AS with the current refresh token per session, using reliable locks/leases/CAS.
+4. **Update new tokens carefully:** Once the AS returns R1, persist R1 consistently, handling lost responses/write errors.
+5. **Never replay R0 indefinitely:** `invalid_grant` must transition to session invalidation or reauthentication per policy.
+6. **Revocation and incident handling:** Logout, reuse, permission changes, or suspected theft must halt refreshes and revoke the family at the AS when applicable.
+7. **Retention:** Purge old values/backups per policy without breaking AS-side reuse detection.
 
-Với số lượng phiên người dùng lớn, giải pháp phổ biến về **đặc tính dữ liệu** là **session/refresh-grant DB có transaction**, mã hóa giá trị refresh token bằng key do KMS quản lý, và cache/lock theo từng phiên. Secret manager có thể quản lý **khóa mã hóa**, còn DB lưu ciphertext có khóa tra cứu và version. Lựa chọn này cần đánh giá năng lực đội ngũ, quy mô và yêu cầu pháp lý/vận hành; không phải cứ là DB mã hóa thì an toàn hơn vault.
+For large user session counts, a common data-appropriate design is a **transactional session/refresh-grant DB**, encrypting refresh token values with KMS-managed keys plus per-session caching/locking. The secret manager/KMS handles **encryption keys**, while the DB holds ciphertext alongside lookup keys and version numbers. Evaluate team capability, scale, and compliance/operational needs; an encrypted DB is not automatically safer than a vault without proper design.
 
-### Khác biệt giữa phía client và Authorization Server
+### Client Side vs. Authorization Server Side
 
-| Thành phần | Cần làm gì với refresh token? | Cách lưu có thể phù hợp |
+| Component | What Must It Do with Refresh Tokens? | Suitable Storage Pattern |
 |---|---|---|
-| **Client/BFF** | Cần lấy **giá trị token thực** để gửi tới `/token` lần tới | Secret được mã hóa có thể giải mã khi cần, với concurrency control |
-| **Authorization Server** | Cần tra token đã phát hành, xác định trạng thái ACTIVE/USED/REVOKED, lineage | Token opaque entropy cao có thể lưu **hash/HMAC digest** và metadata family trong DB; không cần plaintext |
+| **Client/BFF** | Must retrieve the **actual token value** to send to `/token` next time | Encrypted secret decryptable when needed, with concurrency control |
+| **Authorization Server** | Must look up issued tokens and track ACTIVE/USED/REVOKED state and lineage | High-entropy opaque tokens can be stored as **hash/HMAC digests** and family metadata in a DB; plaintext not required |
 
-Phía AS cần **phát hiện reuse và revoke token hậu duệ**, không chỉ cất giữ bí mật. Chuyển tất cả refresh token sang secret manager không thay thế mô hình grant/family của AS.
+The AS must **detect reuse and revoke descendant tokens**, not merely store secrets. Dumping all refresh tokens into a secret manager does not replace the AS's grant/family state machine.
 
-## 10. Quản lý rotation và versioning của secret đúng cách
+## 10. Managing Secret Rotation and Versioning Properly
 
-**Secret rotation** (đổi client secret/khóa) và **refresh token rotation** (đổi token sau mỗi refresh) có cơ chế khác nhau.
+**Secret rotation** (rotating client secrets/keys) and **refresh token rotation** (replacing tokens on every refresh) operate differently.
 
-### Client secret rotation
+### Client Secret Rotation
 
-Một trình tự khả thi khi AS hỗ trợ **hai credential chồng lấn**:
+A practical sequence when the AS supports **two overlapping credentials**:
 
-1. Tạo **client secret mới** hoặc credential mới ở AS theo quyền được phép.
-2. Lưu secret mới thành một version trong secret manager; quyền đọc vẫn chỉ cho đúng workload.
-3. Deploy/refresh client để dùng version mới; kiểm request token endpoint có thành công không.
-4. Giám sát lỗi `invalid_client` và khả năng các replica đã chuyển sang secret mới.
-5. Vô hiệu secret cũ ở AS khi các client đã chuyển; giới hạn khoảng chồng lấn.
-6. Loại bỏ quyền đọc/version cũ theo retention và kiểm lại log/audit.
+1. Create a **new client secret** or credential at the AS under authorized permissions.
+2. Save the new secret as a new version in the secret manager; keep read access restricted to the exact workload.
+3. Deploy/refresh the client to pick up the new version; verify token endpoint requests succeed.
+4. Monitor `invalid_client` errors and confirm all replicas have switched to the new secret.
+5. Disable/delete the old secret at the AS once clients have migrated; bound the overlap window.
+6. Clean up old version access/retention and audit logs.
 
-**Nếu AS không hỗ trợ chồng lấn**, cần một kế hoạch cutover có phối hợp/downtime hoặc chiến lược khác. Không giả định mọi OAuth AS cho nhiều client secret đồng thời; không đổi secret trong vault trước rồi mong AS tự nhận bản mới.
+**If the AS does not support overlapping credentials**, plan a coordinated cutover/downtime window or alternative strategy. Never assume every OAuth AS allows multiple simultaneous client secrets, and never rotate the vault secret first expecting the AS to discover it automatically.
 
-### Signing key rotation
+### Signing Key Rotation
 
-Đối với AS ký JWT bằng khóa bất đối xứng, nên xét:
+For an AS signing JWTs with asymmetric keys, consider:
 
-- **Khóa riêng** được quản lý trong HSM/KMS hoặc hệ thống key storage thích hợp; ưu tiên ký qua API mà không export key.
-- **Khóa công khai/JWKS** cần được công bố cho RS và có thể được cache theo policy; đây **không phải secret**.
-- Thời điểm đổi `kid`/khóa ký phải tính tới **các access token còn hạn** và caching JWKS tại resource server.
-- Không xóa khóa xác minh cũ quá sớm khiến token hợp lệ bị từ chối ngoài kế hoạch, trừ trường hợp **khóa đã bị xâm phạm** cần xử lý khẩn cấp.
-- Đổi khóa ký **không tự thu hồi refresh token** hay thay thế quản trị grant.
+- **Private keys** managed in an HSM/KMS or proper key storage; prefer signing via API without exporting keys.
+- **Public keys/JWKS** published to RSs and cached per policy; these are **not secrets**.
+- Timing of `kid`/signing-key rotation must account for **unexpired access tokens** and JWKS caching at resource servers.
+- Never retire old verification keys too early and break valid tokens unexpectedly, unless an **emergency key compromise** demands immediate cutoff.
+- Rotating signing keys **does not revoke refresh tokens** or replace grant management.
 
-### Rotation secret không đồng nghĩa revoke token đã phát hành
+### Rotating a Secret Does Not Revoke Issued Tokens
 
-Nếu client secret bị lộ và được thay:
+If a client secret leaks and is rotated:
 
-- Secret cũ nên bị vô hiệu ở AS theo chính sách.
-- **Access token đã phát hành** trước đó có thể vẫn hợp lệ cho tới `exp` hoặc đến khi RS kiểm revocation.
-- **Refresh token** có thể cần bị revoke, rebind hoặc áp dụng chính sách mới để không tiếp tục cấp access token cho phiên bị nghi xâm phạm.
+- Invalidate the old secret at the AS per policy.
+- **Previously issued access tokens** may remain valid until `exp` or until the RS checks revocation.
+- **Refresh tokens** may need revocation, rebinding, or policy enforcement so compromised sessions cannot keep minting access tokens.
 
-Tương tự, xóa version chứa bearer access token trong secret manager **không khiến resource server đang xác minh token đó tự động từ chối**. Phải xử lý trạng thái token ở AS/RS.
+Similarly, deleting a version containing a bearer access token from a secret manager **does not cause resource servers validating that token to reject it**. Token state must be handled at the AS/RS.
 
-## 11. Khi secret manager không khả dụng: cache, fallback và circuit breaker
+## 11. When the Secret Manager Is Unavailable: Caching, Fallbacks, and Circuit Breakers
 
-Một backend có thể phụ thuộc vào cả secret manager và AS. Nếu bí mật chỉ tồn tại trong vault còn vault bị gián đoạn, việc xin token mới có thể thất bại, dù cache access token hiện hành vẫn còn hạn.
+A backend may depend on both a secret manager and an AS. If credentials live only in the vault and the vault suffers an outage, minting new tokens can fail even while cached access tokens remain valid.
 
-| Tình huống | Hành vi gợi ý | Điều không nên làm |
+| Scenario | Recommended Behavior | What Not to Do |
 |---|---|---|
-| Vault outage nhưng có access token hợp lệ trong cache | Có thể dùng tiếp **đến hạn được phép**, theo policy | Kéo dài `exp` hoặc bỏ kiểm token ở RS |
-| Vault outage, access token đã hết hạn | Fail safely hoặc retry có backoff/circuit breaker | Dùng token hết hạn hoặc hardcode emergency secret trong code |
-| AS outage nhưng token còn hạn | Tiếp tục request với token hiện hành nếu RS chấp nhận | Flood AS bằng refresh request trên mỗi API call |
-| AS outage khi refresh token rotation đang xử lý | Bảo toàn trạng thái phiên, xử lý timeout/retry theo policy | Giả định request chưa được AS xử lý và replay R0 liên tục |
-| Secret version bị revoke | Ngừng dùng credential đã bị vô hiệu, invalidate cache cần thiết | Giữ secret cũ trong memory vô hạn |
-| KMS/keystore không ký được | Chặn phát hành token/credential liên quan theo chính sách, cảnh báo | Tắt xác minh signature hoặc chuyển sang khóa mặc định không an toàn |
+| Vault outage, valid access token still cached | Continue using **within valid lifetime** per policy | Extend `exp` artificially or skip RS token checks |
+| Vault outage, access token expired | Fail safely or retry with backoff/circuit breaker | Use expired tokens or hardcode emergency secrets in code |
+| AS outage while token unexpired | Keep sending requests with current token if RS accepts | Flood AS with refresh requests on every API call |
+| AS outage during refresh token rotation | Preserve session state, handle timeout/retry per policy | Assume AS never processed the request and replay R0 endlessly |
+| Secret version revoked | Stop using disabled credential, invalidate caches as needed | Keep old secret in memory indefinitely |
+| KMS/keystore unable to sign | Block affected token/credential issuance per policy, alert | Disable signature verification or fall back to an insecure default key |
 
-**Fail-open** ở tầng “được đọc secret” hoặc “cho phép sử dụng token chưa xác minh” thường biến outage thành lỗ hổng. Khác với một quota phụ trợ, **xác thực và phân quyền cốt lõi không được bỏ qua** chỉ để duy trì availability.
+**Failing open** at "secret access" or "accepting unverified tokens" turns an availability outage into a security vulnerability. Unlike secondary quotas, **core authentication and authorization must never be bypassed** to preserve availability.
 
-### Cân bằng cache với rotation và revoke
+### Balancing Caching Against Rotation and Revocation
 
-Cache credential trong process giúp giảm latency nhưng làm chậm việc nhận ra secret mới hoặc secret bị thu hồi. Nên có:
+In-process credential caching lowers latency but delays noticing fresh or revoked secrets. Include:
 
-- TTL cache **hữu hạn** và cơ chế invalidate theo sự kiện khi khả thi.
-- Giám sát `secret_version`/thời điểm refresh cache mà **không log secret**.
-- Kế hoạch khi version cũ bị revoke đột ngột: xoá cache và thử đọc version mới qua danh tính hợp lệ, không lặp vô hạn.
-- Quota và jitter khi nhiều replica cùng lấy secret hoặc cùng xin access token sau một sự cố.
-- Phân biệt lỗi **không được phép đọc secret (403)** với **lỗi mạng (timeout/5xx)** để không retry vô hạn một chính sách IAM từ chối.
+- **Finite** cache TTLs and event-driven invalidation where feasible.
+- Monitoring of `secret_version` and cache refresh timestamps **without logging secrets**.
+- Handling sudden old-version revocation: clear cache and attempt reading the new version under valid identity without looping infinitely.
+- Quotas and jitter when many replicas fetch secrets or access tokens together after recovery.
+- Distinguishing **permission denied (403)** from **network/transient errors (timeout/5xx)** so IAM denials are not retried forever.
 
-## 12. Quan sát, audit và phân quyền cho vận hành
+## 12. Observability, Auditing, and Operational Authorization
 
-Một hệ thống có secret manager nên ghi nhận **truy cập secret** chứ không ghi **giá trị secret**:
+A system using a secret manager should log **secret access**, not **secret values**:
 
-| Sự kiện | Có thể ghi | Không nên ghi |
+| Event | Safe to Log | Never Log |
 |---|---|---|
-| Workload đọc secret | Workload ID, tên/ID secret, version, thời gian, kết quả, correlation ID | Plaintext client secret, refresh token, private key |
-| Rotation credential | Actor có quyền, version cũ/mới, trạng thái cutover, rollback plan | Chuỗi secret mới trong ticket/chat/log |
-| Cấp access token | Client ID đã xác minh, grant type, resource, scope dạng metadata có kiểm soát, expiry, request ID | Toàn bộ access token/refresh token |
-| Secret access bị từ chối | Principal, policy reason ở log nội bộ, resource, tần suất | Secret plaintext, dữ liệu tenant khác |
-| Refresh reuse | Grant/family ID nội bộ, loại sự kiện, correlation ID | Refresh token đã bị phát lại |
-| Incident revoke | Secret/token/grant scope, actor, lý do, thời điểm và hệ thống bị ảnh hưởng | Khóa riêng hoặc token trong báo cáo sự cố |
+| Workload reads secret | Workload ID, secret name/ID, version, timestamp, outcome, correlation ID | Plaintext client secret, refresh token, private key |
+| Credential rotation | Authorized actor, old/new versions, cutover status, rollback plan | New secret string in tickets/chats/logs |
+| Access token issuance | Verified Client ID, grant type, resource, controlled scope metadata, expiry, request ID | Full access token/refresh token |
+| Secret access denied | Principal, internal policy reason, resource, frequency | Plaintext secret, other tenants' data |
+| Refresh reuse | Internal grant/family ID, event type, correlation ID | Replayed refresh token |
+| Incident revocation | Secret/token/grant scope, actor, reason, timestamp, affected systems | Private keys or tokens in incident reports |
 
-Lưu ý **metadata cũng có thể nhạy cảm**: tên secret có thể tiết lộ sản phẩm/tenant; subject ID có thể là dữ liệu cá nhân. Hạn chế truy cập audit log, đặt retention hợp lý và tránh metric labels có số lượng cực lớn theo từng session/token.
+Note that **metadata can also be sensitive**: secret names might reveal products/tenants; subject IDs can be personal data. Restrict access to audit logs, set sensible retention, and avoid ultra-high-cardinality per-session/per-token metric labels.
 
-### Kiểm tra đặc quyền tối thiểu có đang được thực thi?
+### Checking Whether Least Privilege Is Truly Enforced
 
-1. Một service chỉ cần **đọc** credential của mình có bị từ chối khi thử **update/delete** không?
-2. Một service staging có bị từ chối đọc secret production không?
-3. Một tenant/workload có đọc được token hoặc secret của tenant khác qua thay ID/path không?
-4. Một nhân viên chỉ có quyền xem log có đọc được plaintext secret hoặc backup không?
-5. Khi workload identity hết hạn, bị revoke hoặc đổi audience, secret manager có từ chối không?
-6. Khi secret version cũ bị vô hiệu, hệ thống có ngừng sử dụng sau TTL/invalidation hợp lý không?
+1. Is a service needing only **read** access to its credential denied when trying **update/delete**?
+2. Is a staging service denied when requesting production secrets?
+3. Can a tenant/workload read another tenant's tokens or secrets by changing an ID/path?
+4. Can staff with log-read permissions extract plaintext secrets or backups?
+5. When a workload identity expires, is revoked, or switches audience, does the secret manager deny access?
+6. When an old secret version is disabled, does the system stop using it after a reasonable TTL/invalidation?
 
-**Secret access log** hữu ích để phát hiện workload đột nhiên đọc nhiều secret không liên quan. Tuy nhiên, audit phải được bảo vệ để tránh chính log trở thành điểm lộ thông tin.
+**Secret access logs** help detect workloads suddenly reading unrelated secrets. Yet audit stores themselves must be locked down so logs do not become an exposure vector.
 
-## 13. Sự cố token/secret bị lộ: cần revoke ở đúng nơi
+## 13. Token/Secret Leak Incidents: Revoke at the Right Layer
 
-Giả sử một nhân viên vô tình đưa **client secret** của Billing Worker lên ticket công khai. Cách xử lý không phải chỉ “xóa ticket và secret khỏi vault”.
+Suppose someone accidentally posts Billing Worker's **client secret** in a public ticket. Remediation is not merely "delete the ticket and remove the secret from the vault."
 
-### Quy trình ứng phó theo lớp
+### Layered Response Procedure
 
-1. **Ngăn tiếp tục lộ:** gỡ khỏi nơi công khai, chặn logging, kiểm tra image/config/CI; giả định secret đã có thể bị sao chép.
-2. **Xác định loại bí mật:** OAuth client secret, refresh token, access token hay private key? Ai được quyền dùng và tác động có thể đến đâu?
-3. **Vô hiệu tại hệ thống phát hành/xác thực:** đổi/revoke client secret tại AS, revoke refresh grant/token family nếu cần, vô hiệu khóa bị xâm phạm theo quy trình khóa.
-4. **Cập nhật secret manager:** tạo version mới, ràng buộc workload IAM, xóa/vô hiệu version cũ đúng trình tự để không phá dịch vụ một cách vô ý.
-5. **Xử lý token đã phát hành:** xem xét TTL, audience/scope, introspection/denylist hoặc chính sách thu hồi tại RS. Chỉ xóa secret khỏi vault **không đủ**.
-6. **Rà soát audit:** ai đã đọc secret, các request cấp token nào bất thường, có access token nào được dùng trái phép, dữ liệu tài nguyên nào bị truy cập.
-7. **Phục hồi và phòng ngừa:** secrets scanning, least privilege, không log, rate limit issuance, kiểm tenant, rehearsal rotation.
+1. **Stop further exposure:** scrub from public tickets, stop logging, check images/configs/CI; assume the secret was copied.
+2. **Identify the secret type:** OAuth client secret, refresh token, access token, or private key? Who could use it and how wide is the blast radius?
+3. **Invalidate at the issuing/verifying authority:** rotate/revoke the client secret at the AS, revoke refresh grants/token families if needed, disable compromised keys via key-management procedures.
+4. **Update the secret manager:** create a new version, verify workload IAM bindings, disable/delete the old version in sequence to avoid unplanned outages.
+5. **Address issued tokens:** evaluate TTLs, audience/scope, introspection/denylist, or RS revocation policies. Deleting the secret from the vault alone **is insufficient**.
+6. **Audit review:** who read the secret, were there anomalous token issuances, were access tokens misused, what resource data was accessed?
+7. **Recover and prevent recurrence:** secret scanning, least privilege, log redaction, issuance rate limits, tenant checks, rotation drills.
 
-Một **khóa ký JWT bị lộ** có thể cho phép kẻ tấn công tạo token giả mà RS tin cậy nếu khóa vẫn được chấp nhận; mức độ nghiêm trọng khác với một access token của một client bị lộ. Do đó phạm vi revoke và phản ứng cần **phân loại theo bí mật và trust boundary**.
+A **compromised JWT signing key** allows attackers to mint forged tokens trusted by RSs while the key remains accepted; its severity differs from a single client's access token leaking. Scope revocation and response according to the **secret type and trust boundary**.
 
-### Ai có quyền “xem secret” khi xử lý sự cố?
+### Who Gets to "View the Secret" During Incident Response?
 
-Không nên tự động yêu cầu đội hỗ trợ chụp màn hình hoặc gửi plaintext secret qua chat/ticket. Khi cần điều tra, ưu tiên **secret ID, version, audit event, fingerprint hoặc timestamp**, cấp quyền tạm thời có phê duyệt nếu thực sự phải xem dữ liệu, và thu hồi quyền sau đó.
+Never routinely ask support teams to screenshot or paste plaintext secrets into chat/tickets. During investigation, rely on **secret IDs, versions, audit events, fingerprints, or timestamps**; grant time-bounded, approved break-glass read access only if genuinely required, then revoke afterward.
 
-## 14. Kiểm thử: đừng chỉ xác nhận “đọc được secret”
+## 14. Testing: Do Not Verify Only "Can Read Secret"
 
-| Kịch bản | Thiết lập | Kết quả kỳ vọng |
+| Scenario | Setup | Expected Result |
 |---|---|---|
-| **Workload hợp lệ** | Billing Worker dùng identity đúng, đọc credential của mình | Thành công qua TLS, chỉ secret được phép |
-| **Workload khác quyền** | Payment Worker xin secret Billing | **Deny**, có audit, không trả giá trị |
-| **Sai môi trường** | Staging identity xin prod secret | **Deny** |
-| **Dữ liệu tenant không hợp lệ** | Client đổi `tenant_id` trong request để chọn secret | Không đọc secret tenant khác |
-| **Identity giả/expired** | Bằng chứng workload sai issuer/audience/expiry | Secret manager từ chối authentication |
-| **Token access ngắn hạn** | Nhiều API request khi token còn hạn | Dùng cache theo policy, không đọc vault/request token liên tục |
-| **Access token sai audience** | Token `aud=report-api` gọi Invoice API | RS từ chối, bất kể secret từng nằm trong vault |
-| **Access token hết hạn** | Vault/AS không khả dụng nhưng token cũ hết `exp` | Không gọi API bằng token hết hạn |
-| **Vault bị gián đoạn** | Timeout/5xx khi đọc secret | Backoff/circuit breaker; không fallback secret hardcode |
-| **Client secret rotation** | AS và vault có version cũ/mới theo cutover | Client chuyển đúng, không tạo outage ngoài kế hoạch; old credential được revoke |
-| **Đổi secret ở vault nhưng quên AS** | Version vault mới chưa được AS đăng ký | Không giả định thay đổi ở vault làm AS chấp nhận |
-| **Xóa secret cũ** | Access token đã phát hành vẫn đang sống | RS tuân thủ token expiry/revocation riêng, không coi vault deletion là revoke |
-| **Refresh rotation đồng thời** | Hai BFF replica cùng đọc R0 | Không tạo hai nhánh refresh trái chính sách; single-flight/CAS/AS reuse detection |
-| **Response R1 bị mất** | AS đã dùng R0 nhưng BFF không lưu R1 | Không replay R0 vô hạn; recovery/reauth phù hợp |
-| **Secret dump/log leak** | Kiểm access log, tracer, crash report được phép | Không có token/secret plaintext |
-| **KMS ký JWT không xuất khóa** | AS gọi sign bằng handle | Ứng dụng không cần quyền export private key |
-| **Lỗi IAM** | Quyền read bị thu hồi | Workload không tiếp tục đọc bằng identity đã revoke |
-| **Secret manager bị chiếm danh tính đọc** | Kiểm phạm vi quyền của workload | Chỉ có thể đọc tập secret tối thiểu, có cảnh báo/anomaly detection |
-| **DPoP/mTLS binding** | Attacker lấy token string nhưng không có khóa | API/AS từ chối theo profile sender-constrained |
-| **Cross-region outage** | Một region secret manager lỗi | Fallback/khả dụng theo policy mà không bỏ xác thực |
+| **Valid workload** | Billing Worker uses right identity, reads its own credential | Succeeds over TLS, accesses only permitted secret |
+| **Unauthorized workload** | Payment Worker requests Billing secret | **Deny**, audited, returns no value |
+| **Wrong environment** | Staging identity requests prod secret | **Deny** |
+| **Manipulated tenant input** | Client alters `tenant_id` in request to pick secret | Cannot read another tenant's secret |
+| **Forged/expired identity** | Workload proof has wrong issuer/audience/expiry | Secret manager rejects authentication |
+| **Short-lived access token** | Multiple API calls while token unexpired | Served from cache per policy; no continuous vault/AS calls |
+| **Access token wrong audience** | Token with `aud=report-api` calls Invoice API | RS rejects regardless of secret origin in vault |
+| **Expired access token** | Vault/AS unavailable while cached token passed `exp` | Never calls API with expired token |
+| **Vault outage** | Timeout/5xx reading secret | Backoff/circuit breaker; no hardcoded fallback secret |
+| **Client secret rotation** | AS and vault carry old/new versions during cutover | Client transitions cleanly with no unplanned outage; old credential revoked |
+| **Rotated vault, forgot AS** | New vault version unregistered at AS | Does not assume vault update forces AS acceptance |
+| **Deleted old secret** | Already-issued access tokens remain active | RS follows independent expiry/revocation; vault deletion is not revocation |
+| **Concurrent refresh rotation** | Two BFF replicas both read R0 | No parallel policy-breaking branches; single-flight/CAS/AS reuse detection |
+| **Lost R1 response** | AS consumed R0 yet BFF failed to save R1 | No infinite R0 replay; clean recovery/reauth |
+| **Secret dump/log leak** | Inspect allowed access logs, tracers, crash reports | Zero plaintext tokens/secrets |
+| **Non-exportable KMS JWT signing** | AS signs via handle | App needs no private-key export permission |
+| **IAM revocation** | Read permission revoked | Workload stops reading with revoked identity |
+| **Compromised secret-manager read identity** | Check blast radius of workload's permissions | Readable secret set is minimal; alerts/anomaly detection fire |
+| **DPoP/mTLS binding** | Attacker steals token string without key | API/AS rejects per sender-constrained profile |
+| **Cross-region outage** | One secret manager region fails | Fallback/availability per policy without dropping auth |
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Hệ thống có ba thành phần:
+A system has three components:
 
 ~~~text
 Billing Worker:
   OAuth client_id = billing-worker
   Client secret   = prod/billing/oauth-client-secret
-  Access token    = aud=invoice-api, scope=invoice:read, TTL=15 phút
+  Access token    = aud=invoice-api, scope=invoice:read, TTL=15 minutes
 
 Invoice API:
-  Chấp nhận token aud=invoice-api
+  Accepts tokens with aud=invoice-api
 
 Auth Server:
-  Cấp access token bằng client_credentials
+  Issues access tokens via client_credentials
 ~~~
 
-**Câu 1. Nên lưu access token 15 phút làm secret manager version mới sau mỗi lần cấp không?**
+**Question 1. Should the 15-minute access token be stored as a new secret manager version on every issuance?**
 
-**Thường không cần.** Billing Worker nên cache access token theo TTL/expiry trong runtime, xin mới khi gần hết hạn. Cấp hàng loạt version access token làm tăng trạng thái bí mật, độ trễ và nguy cơ lộ mà không tự tăng bảo mật.
+**Usually no.** Billing Worker should cache the access token in runtime memory per TTL/expiry and request a new one when nearing expiration. Creating versions for every short-lived access token adds secret sprawl, latency, and exposure risk without improving security.
 
-**Câu 2. Nếu Billing Worker cần client secret để xin token, lấy bí mật bằng cách nào?**
+**Question 2. If Billing Worker needs the client secret to request tokens, how should it fetch it?**
 
-Dùng **workload identity đã được xác thực**, IAM read đúng secret, kênh TLS được kiểm và cache credential theo giới hạn phù hợp. Không gắn root vault token vào container để “dễ chạy”.
+Use a **verified workload identity**, secret-specific IAM read access, verified TLS, and bounded credential caching. Never embed a root vault token in containers for "convenience."
 
-**Câu 3. Nếu attacker đánh cắp access token hiện hành trong RAM, việc client secret ở vault có cứu được không?**
+**Question 3. If an attacker steals the active access token from RAM, does keeping the client secret in the vault save you?**
 
-**Không trực tiếp.** Với bearer access token, attacker vẫn có thể dùng token tại Invoice API trong thời gian hiệu lực và phạm vi được cấp. Cần giới hạn scope/audience/TTL, sender-binding khi phù hợp, rate limit và quyền dữ liệu tại RS.
+**Not directly.** With a bearer access token, the attacker can still call Invoice API within its validity window and granted scope. You need tight scope/audience/TTL, sender-binding where appropriate, rate limits, and data authorization at the RS.
 
-**Câu 4. Nếu client secret bị lộ, chỉ xóa secret manager version cũ có đủ không?**
+**Question 4. If the client secret leaks, is deleting the old secret manager version sufficient?**
 
-**Không.** Phải vô hiệu credential cũ tại **AS**, triển khai credential mới đúng trình tự, xem xét revoke token/grant liên quan và điều tra audit.
+**No.** You must disable the old credential at the **AS**, deploy the new credential in proper sequence, evaluate revoking related tokens/grants, and review audit logs.
 
-**Câu 5. Nếu thay grant của Billing Worker bằng refresh token R0 được rotation, có thể cho nhiều replica tự đọc R0 từ vault rồi cùng refresh không?**
+**Question 5. If Billing Worker's grant were switched to a rotated refresh token R0, could multiple replicas read R0 from the vault and refresh simultaneously?**
 
-**Không nên.** Cần coordination/single-flight và cập nhật token theo trạng thái. Vault versioning không bảo đảm AS refresh rotation được thực hiện một lần trên toàn hệ thống; race có thể kích hoạt reuse detection và thu hồi family.
+**No.** You need coordination/single-flight and stateful token updates. Vault versioning does not guarantee single-use AS refresh rotation cluster-wide; races can trigger reuse detection and family revocation.
 
-**Câu 6. Với hệ thống một triệu phiên người dùng, có bắt buộc đặt từng refresh token trong secret manager không?**
+**Question 6. In a system with one million user sessions, must every refresh token live inside the secret manager?**
 
-**Không.** Cần một thiết kế lưu trữ có khả năng kiểm soát quyền, mã hóa, giao dịch và xử lý rotation; DB ciphertext có khóa KMS quản trị là một lựa chọn, nhưng phải đánh giá quy mô, retention và threat model. AS cần lưu trạng thái grant/family theo cách phù hợp để chống replay.
+**No.** You need a storage design with access control, encryption, transactions, and rotation support; a ciphertext DB using KMS-managed keys is one option, evaluated against scale, retention, and threat model. The AS must track grant/family state appropriately to stop replay.
 
-## 15. Checklist thiết kế token trong secret manager
+## 15. Design Checklist for Tokens in Secret Managers
 
-1. **Phân loại đúng bí mật:** Access token, refresh token, client secret, private key, ID token hay metadata công khai? Có phân biệt JWT/opaque và bearer/sender-constrained?
-2. **Chọn kho theo vòng đời:** Access token ngắn hạn có cần cache RAM; refresh grant động có cần DB giao dịch; private key có nên ở KMS/HSM?
-3. **Giải bài toán secret zero:** Workload dùng managed identity/federation thay vì hardcode root vault token?
-4. **Least privilege:** IAM read/write tách biệt; service, môi trường và tenant được cô lập; không wildcard không cần thiết?
-5. **Bảo vệ khi lưu/truyền:** Encryption at rest, KMS key policy, TLS, backup và log redaction có đúng trust boundary?
-6. **Bảo vệ lúc runtime:** Giảm thời gian giữ plaintext, tránh heap/log/crash exposure, cô lập process và egress?
-7. **Cache hợp lý:** Token cache gắn issuer/client/audience/scope và expiry, không đọc vault/AS trên mọi request?
-8. **Rotation an toàn:** Client secret/key rotation phối hợp AS, có version/cutover, không nhầm với refresh token rotation?
-9. **Refresh token dynamic:** Có single-flight, transaction/CAS, reuse detection và kế hoạch lost-response/reauth?
-10. **Revoke đúng chỗ:** Xóa secret khỏi vault có đi kèm vô hiệu tại AS/RS khi cần, không giả định vault tự revoke OAuth token?
-11. **Không bỏ token validation:** RS vẫn kiểm `iss`, chữ ký/introspection, `aud`, `exp`, scope, token profile và quyền đối tượng?
-12. **Availability không đổi lấy bypass:** Outage vault/KMS có backoff, cache hợp lệ, circuit breaker và fail safely?
-13. **Audit không lộ secret:** Chỉ log metadata cần thiết; giới hạn người được xem audit và retention?
-14. **Thử đường tấn công:** IAM sai môi trường/tenant, workload bị chiếm, access token bị đánh cắp, concurrent refresh, revoked version và logging leak?
+1. **Classify secrets accurately:** access token, refresh token, client secret, private key, ID token, or public metadata? Distinguished JWT/opaque and bearer/sender-constrained?
+2. **Match storage to lifecycle:** short-lived access tokens cached in RAM; dynamic refresh grants in transactional DB; private keys in KMS/HSM?
+3. **Solve secret zero:** do workloads use managed identity/federation instead of hardcoded root vault tokens?
+4. **Least privilege:** separate IAM read/write; isolate services, environments, and tenants; avoid unnecessary wildcards?
+5. **Protect at rest and in transit:** encryption at rest, KMS key policies, TLS, backups, and log redaction along trust boundaries?
+6. **Protect at runtime:** minimize plaintext lifetime, prevent heap/log/crash exposure, isolate processes and egress?
+7. **Cache sensibly:** key token caches by issuer/client/audience/scope and expiry, avoiding vault/AS reads on every API call?
+8. **Safe rotation:** coordinate client secret/key rotation with AS, use versioning/cutover, avoid confusing it with refresh token rotation?
+9. **Dynamic refresh tokens:** enforce single-flight, transactions/CAS, reuse detection, and lost-response/reauth plans?
+10. **Revoke in the right place:** pair vault secret deletion with AS/RS invalidation where needed; never assume the vault revokes OAuth tokens?
+11. **Keep token validation:** does the RS still check `iss`, signature/introspection, `aud`, `exp`, scope, token profile, and object permissions?
+12. **Do not trade security for availability:** vault/KMS outages handled with backoff, valid caches, circuit breakers, and fail-safe behavior?
+13. **Secret-free auditing:** log only necessary metadata; restrict audit viewers and retention?
+14. **Test attack paths:** cross-environment/tenant IAM misuse, compromised workload, stolen access token, concurrent refresh, revoked versions, and logging leaks?
 
-**Ghi nhớ:** Secret manager là **một lớp bảo vệ cho việc cất giữ và phân phối bí mật**, không phải nơi mặc định phải chứa **mọi token**. Để lựa chọn đúng, hãy bắt đầu từ **loại token, ai được sử dụng, tuổi thọ, tần suất thay đổi và yêu cầu giao dịch**. Credential dài hạn của backend có thể nằm trong secret manager; khóa ký quan trọng có thể cần KMS/HSM; access token ngắn hạn thường nên được cache với TTL; refresh token theo phiên cần bảo vệ rotation và trạng thái grant. Sau cùng, **OAuth AS phải cấp quyền đúng**, **Resource Server phải xác minh token và phân quyền**, và **xóa secret trong vault không thay thế việc revoke token ở nơi có thẩm quyền**.
+**Remember:** A secret manager is **one protective layer for storing and distributing secrets**, not a default bucket for **every token**. Choose based on **token type, consumer, lifetime, churn rate, and transactional needs**. Long-lived backend credentials fit well in a secret manager; critical signing keys often belong in KMS/HSM; short-lived access tokens usually belong in a TTL cache; per-session refresh tokens require rotation protection and grant state. Ultimately, **the OAuth AS must issue properly**, **the Resource Server must verify tokens and authorize**, and **deleting a secret in a vault never replaces revoking tokens at the authoritative server**.
 
-### Chuẩn và tài liệu tham khảo
+### Standards and References
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** access token, refresh token, client authentication và token endpoint.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** quyền sử dụng bearer token khi có chuỗi token và các rủi ro lưu/truyền.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ OAuth, public client, refresh token rotation và giảm nguy cơ lộ token.
-- **RFC 7519 — JSON Web Token (JWT):** claims `iss`, `aud`, `exp` và xác minh JWT.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile JWT access token và các claims OAuth.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm trạng thái và ngữ cảnh token tại Resource Server.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** cơ chế vô hiệu token/grant, khác việc xóa bản sao trong secret manager.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** xác định resource dự kiến khi yêu cầu token.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** xác thực client và access token ràng buộc chứng chỉ.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** ràng buộc token với khóa người gửi.
-- **OWASP Secrets Management Cheat Sheet:** các nguyên tắc bảo vệ secret, phân quyền, rotation, logging và xử lý vòng đời.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** access tokens, refresh tokens, client authentication, and the token endpoint.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer token rights upon possession and storage/transport risks.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** OAuth protections, public clients, refresh token rotation, and mitigating token leakage.
+- **RFC 7519 — JSON Web Token (JWT):** `iss`, `aud`, `exp` claims and JWT verification.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access token profile and OAuth claims.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** checking token status and context at Resource Servers.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token/grant invalidation mechanism, distinct from deleting copies in a secret manager.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** specifying target resources when requesting tokens.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client auth and certificate-bound access tokens.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** binding tokens to sender keys.
+- **OWASP Secrets Management Cheat Sheet:** principles for secret protection, authorization, rotation, logging, and lifecycle handling.

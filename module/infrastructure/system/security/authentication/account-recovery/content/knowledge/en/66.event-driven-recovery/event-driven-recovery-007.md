@@ -1,70 +1,70 @@
-# Recovery event ordering: bảo toàn thứ tự trong luồng khôi phục tài khoản
+# Recovery event ordering: preserving order in account recovery flows
 
-## 1. Vì sao thứ tự sự kiện là vấn đề an ninh?
+## 1. Why is event ordering a security issue?
 
-Một luồng khôi phục có thể đi qua nhiều thành phần: tiếp nhận yêu cầu, phát hành challenge, gửi thông điệp, xác minh bằng chứng, phê duyệt, thay đổi thông tin xác thực và kiểm soát session. Các thành phần thường trao đổi bằng sự kiện để giảm phụ thuộc và xử lý bất đồng bộ.
+A recovery flow can pass through many components: intake, challenge issuance, message delivery, evidence verification, approval, credential changes, and session control. Components often communicate via events to reduce coupling and process asynchronously.
 
-Tuy nhiên, sự kiện có thể đến trễ, được giao lại, được xử lý đồng thời hoặc xuất hiện ở consumer theo thứ tự khác với thay đổi nghiệp vụ. Nếu consumer coi “thông điệp vừa nhận” là “trạng thái mới nhất”, một bằng chứng cũ có thể được dùng sau khi luồng đã bị hủy.
+However, events can arrive late, be redelivered, be processed concurrently, or appear at consumers in an order different from business changes. If a consumer treats “the message just received” as “the latest state”, old evidence could be used after the flow was canceled.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. **Recovery event ordering** là việc xác định và bảo toàn những quan hệ trước sau cần thiết để các thành phần diễn giải đúng quá trình khôi phục, đồng thời ngăn tác vụ cũ vượt qua quyết định an ninh hiện tại.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, users may lose a password, MFA, passkey, or authentication device. **Recovery event ordering** is defining and preserving the before-and-after relationships necessary for components to interpret the recovery process accurately while preventing stale tasks from overriding current security decisions.
 
-Ví dụ, challenge C1 bị thay bằng C2. Một sự kiện xác minh C1 đến muộn không được làm C1 có hiệu lực trở lại. Tương tự, một sự kiện phê duyệt đến sau khi luồng đã bị hủy không tự cho phép gỡ MFA.
+For example, challenge C1 is replaced by C2. A late verification event for C1 must not make C1 valid again. Similarly, an approval event arriving after the flow was canceled must not allow removing MFA.
 
-Hai yêu cầu cần được phân biệt:
+Two requirements must be distinguished:
 
 ```text
-Đọc đúng lịch sử:
-  Hiểu các thay đổi đã xảy ra theo contract của nguồn nghiệp vụ.
+Read history accurately:
+  Understand changes that occurred per the business source's contract.
 
-Thực hiện đúng hành động hiện tại:
-  Chỉ gây tác dụng khi quyền, bằng chứng và trạng thái hiện hành còn cho phép.
+Execute current actions accurately:
+  Only produce side effects when authority, evidence, and current state still permit.
 ```
 
-Một consumer dựng lịch sử đúng vẫn có thể gây hại nếu cứ xử lý mỗi sự kiện lịch sử bằng cách gửi lại email hoặc thực hiện lại reset.
+A consumer that builds history accurately can still cause harm if it reacts to every historical event by resending emails or re-executing resets.
 
-## 2. Những loại thứ tự khác nhau
+## 2. Different types of ordering
 
-| Loại thứ tự | Câu hỏi nó trả lời | Giới hạn |
+| Order type | Question it answers | Limitations |
 | --- | --- | --- |
-| Thứ tự nghiệp vụ | Thay đổi nào đã được chấp nhận trước trong cùng đối tượng? | Phụ thuộc cổng ghi có thẩm quyền |
-| Thứ tự commit | Giao dịch nào đã được lưu bền vững trước trong phạm vi xác định? | Không tự tạo thứ tự chung giữa các cơ sở dữ liệu |
-| Thứ tự publish | Producer hoặc relay đã gửi bản ghi nào trước? | Có thể khác commit nếu có nhiều publisher |
-| Thứ tự trên broker | Bản ghi nào đứng trước trong cùng partition hoặc nhóm có bảo đảm? | Không nhất thiết bao trùm mọi partition, topic và vùng |
-| Thứ tự nhận | Consumer đọc được thông điệp nào trước? | Không bảo đảm tác vụ xử lý xong trước |
-| Thứ tự hoàn tất | Tác vụ hoặc lời gọi bên ngoài nào kết thúc trước? | Dễ bị đảo khi có thread pool, retry hoặc timeout |
-| Quan hệ nhân quả | Sự kiện hoặc quyết định nào là điều kiện của hành động sau? | Không thể suy ra đầy đủ chỉ bằng timestamp |
+| Business order | Which change was accepted earlier on the same object? | Depends on the authoritative write gate |
+| Commit order | Which transaction was durably stored first in a defined scope? | Does not create a shared order across databases |
+| Publish order | Which record did the producer or relay send first? | Can differ from commit order with multiple publishers |
+| Broker order | Which record comes first within the same partition or guaranteed group? | Does not necessarily span all partitions, topics, and regions |
+| Receive order | Which message did the consumer read first? | Does not guarantee tasks finish in that order |
+| Completion order | Which task or external call finished first? | Easily inverted by thread pools, retries, or timeouts |
+| Causal relationship | Which event or decision was a precondition for a later action? | Cannot be fully inferred from timestamps alone |
 
-Một consumer đọc E1 rồi E2 nhưng giao chúng cho hai thread độc lập có thể hoàn tất E2 trước E1. Giữ thứ tự đọc chưa đủ nếu những cập nhật vào cùng trạng thái không được tuần tự hóa hoặc kiểm tra phiên bản.
+A consumer reading E1 then E2 and handing them to two independent threads can finish E2 before E1. Preserving read order is insufficient if updates to the same state are not serialized or version-checked.
 
-`occurredAt`, `publishedAt` và `receivedAt` phục vụ giải thích độ trễ, nhưng không thay thế số thứ tự nghiệp vụ. Đồng hồ có thể lệch, hai sự kiện có thể cùng độ phân giải thời gian và việc giao lại có thể xảy ra rất lâu sau lúc phát sinh.
+`occurredAt`, `publishedAt`, and `receivedAt` help explain latency, but do not replace business sequence numbers. Clocks can drift, two events can share the same time resolution, and redelivery can happen long after origination.
 
-Event ID duy nhất cũng không mặc nhiên là thứ tự. Một UUID hoặc ID có thành phần thời gian có thể giúp tra cứu, nhưng chỉ được dùng để sắp xếp nghiệp vụ nếu contract thực sự bảo đảm điều đó trong phạm vi cần thiết.
+Unique event IDs also do not imply ordering by default. A UUID or time-prefixed ID can help lookup, but may only be used for business ordering if the contract genuinely guarantees that within the required scope.
 
-## 3. Chọn phạm vi sắp thứ tự theo điều kiện cần bảo vệ
+## 3. Choosing ordering scope by what invariant needs protection
 
-Không phải mọi sự kiện của nền tảng đều cần một thứ tự toàn cục. Cần chọn đơn vị tuần tự hóa theo điều kiện bất biến của nghiệp vụ.
+Not every platform event needs a global total order. Choose serialization units based on business invariants.
 
-| Điều kiện cần bảo vệ | Phạm vi có thể cần |
+| Invariant to protect | Scope likely needed |
 | --- | --- |
-| Một luồng không quay từ đã hủy về chờ xác minh | Tenant và recovery ID |
-| Challenge cũ không thay thế challenge mới | Luồng, challenge ID và generation |
-| Hai luồng cùng tài khoản không cùng dùng một quyền reset | Chủ thể xác thực và cơ chế cạnh tranh tại cổng thay đổi credential |
-| Phiên cũ không có hiệu lực lại sau thu hồi | Chủ thể hoặc phạm vi phiên cùng security epoch |
-| Nhân viên tenant A không thao tác danh tính của B | Phạm vi tenant, authority và tài nguyên được cấp quyền |
+| A flow does not revert from canceled back to awaiting verification | Tenant and recovery ID |
+| Old challenge does not replace new challenge | Flow, challenge ID, and generation |
+| Two flows for the same account do not share one reset authority | Authentication subject and concurrency control at credential change gate |
+| Old sessions do not become valid again after revocation | Subject or session scope plus security epoch |
+| Tenant A staff cannot act on B's identity | Tenant scope, authority, and authorized resources |
 
-Ví dụ, có thể dùng khóa stream:
+For example, a stream key can be used:
 
 ```text
 streamId = (tenantId, recoveryId)
 ```
 
-Khóa này giúp sắp thứ tự các thay đổi trong một luồng. Nó không tự giải quyết việc cùng một principal có hai luồng khôi phục đồng thời. Cổng thay đổi thông tin xác thực vẫn cần kiểm tra phiên bản credential, operation ID hoặc một quy tắc cạnh tranh phù hợp với chính chủ thể đó.
+This key helps order changes within one flow. It does not by itself resolve the same principal having two concurrent recovery flows. The credential-changing gate still needs to check credential version, operation ID, or a concurrency rule tailored to that principal.
 
-Một principal toàn nền tảng có thể thuộc nhiều tenant. Số thứ tự của luồng thuộc tenant A không cấp cho A quyền thay mật khẩu toàn cục và không thể so trực tiếp với số thứ tự của một luồng ở B để chọn “bên thắng”. Nguồn quản lý xác thực phải quyết định các ràng buộc toàn cục.
+A platform-wide principal may belong to multiple tenants. Sequence numbers in tenant A's flow do not grant A authority to change passwords globally, and cannot be compared directly with sequence numbers of a flow in B to pick a “winner”. The authoritative authentication source must enforce global constraints.
 
-## 4. Contract cho một stream có phiên bản
+## 4. Contract for a versioned stream
 
-Ví dụ trong bài dùng một stream nghiệp vụ cho mỗi luồng khôi phục. Quy ước minh họa là **mỗi chuyển trạng thái được chấp nhận phát đúng một event của stream**, và `streamVersion` tăng liên tiếp từ phiên bản trước đó.
+This lesson uses one business stream per recovery flow. The illustrative convention is **each accepted state transition emits exactly one stream event**, and `streamVersion` increments contiguously from the prior version.
 
 ```json
 {
@@ -87,93 +87,93 @@ Ví dụ trong bài dùng một stream nghiệp vụ cho mỗi luồng khôi ph�
 }
 ```
 
-Đây là contract tự đề xuất để giải thích cơ chế, không phải schema chuẩn bắt buộc của mọi sản phẩm. Payload không có token, OTP, backup code, cookie hoặc tài liệu xác minh thô.
+This is a self-proposed contract to explain the mechanism, not a mandatory standard schema for every product. The payload contains no tokens, OTPs, backup codes, cookies, or raw verification documents.
 
-| Trường | Tác dụng | Không được suy diễn |
+| Field | Purpose | Must not be inferred |
 | --- | --- | --- |
-| `eventId` | Nhận diện cùng một event logic khi giao lại | ID mới hơn luôn có quyền cao hơn |
-| `streamId` và `tenantId` | Xác định phạm vi thứ tự | Stream ID là quyền đọc hoặc quyền reset |
-| `streamVersion` | Thứ tự liên tiếp theo contract của stream này | So lớn nhỏ với version của stream khác |
-| `schemaVersion` | Phiên bản cách biểu diễn thông điệp | Thứ tự xảy ra của nghiệp vụ |
-| `challengeGeneration` | Phân biệt thế hệ challenge | Luôn bằng `streamVersion` |
-| `causationId` | Liên kết tới nguyên nhân được ghi nhận | Tự chứng minh đã đủ mọi điều kiện nhân quả |
-| `decisionReference` | Tham chiếu một quyết định nghiệp vụ | Quyết định đó còn hiệu lực mãi mãi |
-| `occurredAt` | Ghi nhận thời gian nghiệp vụ | Là căn cứ duy nhất để ghi đè trạng thái |
+| `eventId` | Identifies the same logical event on redelivery | Newer ID always has higher authority |
+| `streamId` and `tenantId` | Defines ordering scope | Stream ID grants read or reset permission |
+| `streamVersion` | Contiguous order per this stream's contract | Comparable against version of a different stream |
+| `schemaVersion` | Version of message representation | Business occurrence order |
+| `challengeGeneration` | Distinguishes challenge generations | Always equals `streamVersion` |
+| `causationId` | Links to recorded cause | Proves all causal conditions were met on its own |
+| `decisionReference` | References a business decision | That the decision remains valid forever |
+| `occurredAt` | Records business time | Sole basis for overwriting state |
 
-Nếu một lần chuyển trạng thái phát nhiều event, không được gán tùy tiện cùng một version rồi vẫn yêu cầu consumer nhận đúng một event cho mỗi version. Có thể dùng một sequence riêng cho event hoặc cặp `(aggregateVersion, eventIndex)` với contract đầy đủ. Consumer phải biết có bao nhiêu bản ghi và khi nào một chuyển trạng thái được coi là đã nhận đủ.
+If one state transition emits multiple events, do not arbitrarily assign the same version while still requiring consumers to receive one event per version. Use a dedicated per-event sequence or `(aggregateVersion, eventIndex)` with a complete contract. Consumers must know how many records to expect and when a transition is considered fully received.
 
-Một stream bị lọc theo loại sự kiện cũng có thể không còn liên tiếp. Consumer chỉ subscribe `ChallengeVerified` không thể đòi mọi số version đều xuất hiện. Thuật toán chờ phiên bản kế tiếp chỉ áp dụng khi consumer được bảo đảm nhận đầy đủ stream hoặc có giao thức baseline và lấp khoảng trống tương ứng.
+A stream filtered by event type can also become non-contiguous. A consumer subscribing only to `ChallengeVerified` cannot demand every version number appear. Algorithms waiting for the next consecutive version apply only when the consumer is guaranteed the full stream or has a corresponding baseline and gap-filling protocol.
 
-## 5. Cấp số thứ tự tại nguồn ghi có thẩm quyền
+## 5. Assigning sequence numbers at the authoritative write source
 
-Version cần được cấp đồng bộ với thay đổi nghiệp vụ. Không lấy `MAX(version) + 1` ngoài transaction hoặc để mỗi instance tự tăng một biến đếm trong bộ nhớ.
+Versions must be assigned atomically with business changes. Do not compute `MAX(version) + 1` outside a transaction or let each instance increment an in-memory counter.
 
-Một transaction khái niệm có thể thực hiện:
+A conceptual transaction might execute:
 
 ```text
 BEGIN
-  Nạp recovery trong đúng tenant tại version V.
-  Kiểm tra lệnh, bằng chứng, trạng thái, mục đích và quyền hiện tại.
-  Cập nhật trạng thái với điều kiện version vẫn là V.
-  Gán version mới V + 1.
-  Ghi event có streamVersion V + 1 vào outbox.
+  Load recovery in the right tenant at version V.
+  Verify command, evidence, state, purpose, and current authority.
+  Update state conditionally while version is still V.
+  Assign new version V + 1.
+  Write event with streamVersion V + 1 to the outbox.
 COMMIT
 ```
 
-Nếu hai lệnh cạnh tranh cùng đọc V, cơ chế khóa hoặc optimistic concurrency phải bảo đảm không cùng chấp nhận hai chuyển trạng thái trái nhau. Lệnh thua phải nạp lại trạng thái và đánh giá lại, không chỉ lấy số kế tiếp rồi tiếp tục hành động đã dự tính.
+If two concurrent commands both read V, locking or optimistic concurrency must ensure they do not accept two conflicting transitions. The losing command must reload state and re-evaluate, rather than merely grabbing the next number and continuing its intended action.
 
-Ràng buộc duy nhất trên `(tenant_id, stream_id, stream_version)` giúp phát hiện hai event tranh cùng vị trí. Nó bổ trợ cho việc tuần tự hóa cập nhật; chỉ có unique constraint mà không kiểm tra nghiệp vụ vẫn có thể chấp nhận một hành động sai ở phiên bản khác.
+A unique constraint on `(tenant_id, stream_id, stream_version)` helps detect two events contending for the same slot. It complements serializing updates; a unique constraint alone without business checks can still accept a wrong action at another version.
 
-[AWS Prescriptive Guidance về transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) mô tả cách ghi thay đổi nghiệp vụ cùng bản ghi outbox trong một transaction và lưu ý vấn đề thứ tự cùng giao nhận trùng. Áp dụng vào ví dụ, rollback phải làm cả thay đổi recovery lẫn event của nó không xuất hiện như một kết quả thành công.
+[AWS Prescriptive Guidance on transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) describes writing business changes and outbox records in one transaction and notes ordering and duplicate delivery concerns. Applied to the example, a rollback must prevent both the recovery change and its event from appearing as a succeeded outcome.
 
-Outbox không tự làm mọi relay publish theo version. Nếu worker A đang gửi V=33 nhưng worker B gửi V=34 nhanh hơn, broker vẫn có thể nhận 34 trước 33. Có thể tuần tự hóa relay theo stream hoặc để consumer phát hiện khoảng trống; cần nêu rõ lựa chọn và giới hạn thay vì chỉ nói “đã dùng outbox”.
+An outbox does not automatically make all relays publish in version order. If worker A is sending V=33 while worker B sends V=34 faster, the broker can still receive 34 before 33. You can serialize relays per stream or let consumers detect gaps; state the chosen option and its limits explicitly instead of just saying “we used an outbox”.
 
-## 6. Broker hỗ trợ thứ tự trong phạm vi nào?
+## 6. Within what scope do brokers support ordering?
 
-Ví dụ với Kafka, có thể dùng khóa bản ghi dựa trên tenant và recovery để các event của cùng luồng đi vào cùng partition theo chiến lược phân vùng đã thống nhất. Tài liệu [Apache Kafka: Introduction](https://kafka.apache.org/41/getting-started/introduction/) mô tả thứ tự đọc trong cùng topic-partition theo thứ tự ghi vào partition đó.
+With Kafka, for example, you can use a record key based on tenant and recovery so events of the same flow go to the same partition under an agreed partitioning strategy. [Apache Kafka: Introduction](https://kafka.apache.org/41/getting-started/introduction/) describes read order within the same topic-partition following write order into that partition.
 
-Điều này không tạo ra thứ tự nghiệp vụ nếu relay đã gửi sai trước khi broker nhận. Nó cũng không tạo thứ tự chung giữa hai topic, hai partition hoặc một lời gọi tới dịch vụ session bên ngoài.
+This does not create business ordering if the relay already sent out of order before the broker received it. Nor does it create shared ordering across two topics, two partitions, or a call to an external session service.
 
-Những điểm cần quyết định trong thiết kế gồm:
+Design points to decide include:
 
-- Producer nào có quyền ghi stream và dùng cùng quy tắc chọn partition.
-- Cách các relay phối hợp khi cùng đọc outbox.
-- Cách consumer duy trì thứ tự hoàn tất cho cùng khóa khi chạy song song.
-- Cách xử lý rebalance, retry và tác vụ còn chạy sau khi quyền sở hữu partition thay đổi.
-- Cách giữ ràng buộc khi thay số partition, thay chiến lược hash hoặc chuyển topic.
+- Which producers have authority to write the stream and follow the same partition selection rule.
+- How relays coordinate when reading the outbox concurrently.
+- How consumers preserve completion order for the same key when running in parallel.
+- How rebalances, retries, and in-flight tasks are handled after partition ownership changes.
+- How constraints are preserved when changing partition counts, hashing strategies, or topics.
 
-Thay cách ánh xạ khóa có thể khiến event cũ và mới của cùng luồng nằm ở hai partition trong giai đoạn chuyển tiếp. Cần kế hoạch drain, barrier hoặc cơ chế version ở consumer đủ để xử lý; không giả định một khóa luôn nằm cùng vị trí qua mọi thay đổi hạ tầng.
+Changing key mapping can put old and new events of the same flow into two partitions during transition. Plan drains, barriers, or consumer version mechanisms sufficient to handle it; do not assume a key stays in the same place across all infrastructure changes.
 
-Giữ thứ tự cho từng luồng cho phép nhiều luồng khác nhau chạy song song. Không nhất thiết dừng toàn bộ khôi phục của mọi tenant chỉ vì một stream đang thiếu một sự kiện.
+Keeping per-flow ordering allows different flows to run in parallel. There is no need to halt recovery for all tenants merely because one stream is missing an event.
 
-## 7. Ví dụ sự kiện đến sai thứ tự
+## 7. Out-of-order event example
 
-Giả sử consumer đã có baseline hợp lệ tới version 30. Nguồn nghiệp vụ chấp nhận chuỗi sau:
+Suppose a consumer already has a valid baseline up to version 30. The business source accepts the following sequence:
 
-| Version | Sự kiện | Ý nghĩa trong ví dụ |
+| Version | Event | Meaning in example |
 | --- | --- | --- |
-| 31 | `ChallengeIssued(C1, generation=1)` | C1 đang chờ bằng chứng |
-| 32 | `ChallengeReplaced(C1, C2, generation=2)` | Thay C1 và phát hành C2 trong cùng chuyển trạng thái |
-| 33 | `ChallengeVerified(C2)` | Bằng chứng của C2 được chấp nhận |
-| 34 | `RecoveryCancelled` | Luồng bị hủy trước bước thay đổi credential |
+| 31 | `ChallengeIssued(C1, generation=1)` | C1 awaiting evidence |
+| 32 | `ChallengeReplaced(C1, C2, generation=2)` | Replaced C1 and issued C2 in the same transition |
+| 33 | `ChallengeVerified(C2)` | Evidence for C2 accepted |
+| 34 | `RecoveryCancelled` | Flow canceled before non-cancelable credential change step |
 
-Policy của ví dụ cho phép hủy sau bước xác minh nếu chưa bắt đầu bước thay credential không thể hủy theo contract. Event 32 chứa đủ thông tin để mô tả chuyển trạng thái thay challenge; không có một khoảng giữa “bỏ C1” và “chưa tạo C2” bị che giấu bởi cùng một version.
+The example policy allows cancellation after verification if the non-cancelable credential change step has not started per contract. Event 32 contains enough data to describe the challenge-replacement transition; there is no gap between “drop C1” and “not yet created C2” hidden under the same version.
 
-Consumer nhận theo thứ tự:
+The consumer receives in order:
 
 ```text
-34 -> 32 -> 33 -> 31 -> 33 (giao lại)
+34 -> 32 -> 33 -> 31 -> 33 (redelivered)
 ```
 
-Nếu dùng cách “event đến sau ghi đè trước”, trạng thái cuối có thể trở thành `CHALLENGE_VERIFIED`, dù nguồn nghiệp vụ đã hủy luồng. Nếu đặt con trỏ lên 34 ngay khi vừa thấy nó rồi bỏ mọi event nhỏ hơn, consumer dựng lịch sử tăng dần cũng mất những chuyển trạng thái cần thiết.
+With a “last arrived overwrites prior” approach, the final state could become `CHALLENGE_VERIFIED`, even though the business source canceled the flow. If advancing the cursor to 34 immediately upon seeing it and dropping all smaller events, a consumer building incremental history also loses necessary transitions.
 
-Đối với một projection cần đầy đủ lịch sử, consumer có thể giữ 34, 32 và 33 ở trạng thái chờ. Khi nhận 31, nó áp dụng lần lượt 31, 32, 33, 34, rồi nhận ra bản giao lại của 33 không cần áp dụng thêm.
+For a projection needing complete history, the consumer can hold 34, 32, and 33 in pending state. Upon receiving 31, it applies 31, 32, 33, 34 in order, then recognizes the redelivery of 33 needs no further application.
 
-Trong lúc projection còn chờ, cổng reset vẫn phải đọc hoặc kiểm tra nguồn quyền có thẩm quyền và thấy luồng đã bị hủy. Không để độ trễ dựng lịch sử trì hoãn hiệu lực thu hồi quyền.
+While the projection lags, the reset gate must still read or check the authoritative authority source and see the flow was canceled. Do not let history-building lag delay the effectiveness of authority revocation.
 
-## 8. Consumer: phân biệt nhận, chờ và áp dụng
+## 8. Consumer: separating received, pending, and applied
 
-Một consumer cần stream liên tiếp có thể lưu riêng:
+A consumer needing a contiguous stream can store separately:
 
 ```text
 projection_cursor
@@ -188,47 +188,47 @@ recovery_projection
   tenant_id, stream_id, projected_state, projected_version
 ```
 
-`payload_identity` là thông tin để đối chiếu event theo một quy tắc ổn định, có xét schema. Nếu dùng digest, phải định nghĩa cách chuẩn hóa dữ liệu; không so tùy tiện chuỗi JSON có thứ tự thuộc tính khác nhau.
+`payload_identity` is information for comparing events under a stable, schema-aware rule. If using digests, define canonicalization; do not arbitrarily compare raw JSON strings whose property order may differ.
 
-Thuật toán khái niệm cho consumer dựng projection:
+Conceptual algorithm for a projection-building consumer:
 
 ```text
-1. Kiểm tra nguồn phát, quyền đọc, tenant, schema và cấu trúc event.
+1. Verify emitter, read permission, tenant, schema, and event structure.
 
-2. Trong transaction cục bộ, khóa cursor của đúng consumer và stream.
+2. Inside a local transaction, lock the cursor for the exact consumer and stream.
 
-3. Nếu đã có cùng event ID:
-     Đối chiếu danh tính và nội dung theo contract.
-     Nếu APPLIED: không áp dụng lại.
-     Nếu PENDING: vẫn giữ khả năng áp dụng khi hết khoảng trống.
-     Nếu có mâu thuẫn: cách ly và báo lỗi toàn vẹn.
+3. If the same event ID already exists:
+     Compare identity and content per contract.
+     If APPLIED: do not apply again.
+     If PENDING: keep eligible to apply once gaps close.
+     If conflicting: quarantine and report integrity error.
 
-4. Nếu version > lastApplied + 1:
-     Lưu PENDING bền vững với ràng buộc duy nhất phù hợp.
-     Không nâng cursor vượt phần còn thiếu.
+4. If version > lastApplied + 1:
+     Persist PENDING durably with an appropriate unique constraint.
+     Do not advance cursor past missing versions.
 
-5. Nếu version = lastApplied + 1:
-     Kiểm tra chuyển trạng thái theo contract của projection.
-     Cập nhật projection, đánh dấu APPLIED và nâng cursor cùng transaction.
-     Tiếp tục với các event PENDING liên tiếp đã có, trong giới hạn xử lý.
+5. If version = lastApplied + 1:
+     Validate state transition per projection contract.
+     Update projection, mark APPLIED, and advance cursor in the same transaction.
+     Continue with consecutive existing PENDING events within processing bounds.
 
-6. Nếu version <= lastApplied:
-     Không ghi đè projection bằng trạng thái cũ.
-     Xác định đây là bản cũ, bản trùng hoặc xung đột theo lịch sử còn lưu
-     và baseline đã được xác minh.
+6. If version <= lastApplied:
+     Do not overwrite projection with stale state.
+     Classify as stale, duplicate, or conflict based on stored history
+     and verified baseline.
 
-7. Commit dữ liệu cần giữ trước khi ACK hoặc commit offset tương ứng.
+7. Commit persisted data before ACKing or committing the corresponding offset.
 ```
 
-Một event đã lưu `PENDING` chưa phải là đã thực hiện nghiệp vụ. Không dùng một bảng `processed_event` chỉ có cờ true rồi bỏ qua vĩnh viễn event đang đợi phiên bản trước nó.
+An event saved as `PENDING` has not yet been executed in business terms. Do not use a `processed_event` table with only a boolean true flag that permanently skips an event waiting on a prior version.
 
-Nếu ACK sau khi lưu pending, kho pending và cursor phải có độ bền cùng cơ chế phục hồi phù hợp; chúng không còn là cache có thể tùy ý xóa. Nếu dùng checkpoint theo offset chung của partition, chỉ commit qua vùng bản ghi đã được lưu hoặc xử lý an toàn theo chiến lược của consumer, tránh bỏ mất một tác vụ còn dang dở.
+If ACKing after saving pending, the pending store and cursor must have durability and proper recovery; they are no longer disposable caches. If checkpointing by shared partition offset, only commit past records that have been durably saved or handled safely per the consumer's strategy, avoiding dropping an unfinished task.
 
-Quyền khóa cursor cũng phải bao gồm việc khởi tạo cursor lần đầu. Hai worker không được cùng tạo trạng thái ban đầu không nhất quán. Consumer mới cần baseline được xác định rõ; không mặc định version 0 nếu nguồn chỉ giữ lịch sử từ version 100.
+Cursor locking must also cover initial cursor creation. Two workers must not simultaneously create inconsistent initial states. New consumers need a clearly defined baseline; do not default to version 0 if the source only retains history starting from version 100.
 
-## 9. Ví dụ Java: phân loại vị trí của event
+## 9. Java example: classifying event position
 
-Đoạn mã dưới đây chỉ minh họa cách phân biệt phiên bản cũ, phiên bản kế tiếp và khoảng trống trong cùng stream. Nó không phải toàn bộ consumer và không thay cho transaction hoặc phân quyền.
+The snippet below only illustrates distinguishing old versions, next versions, and gaps within the same stream. It is not a full consumer and does not replace transactions or authorization.
 
 ```java
 import java.util.Objects;
@@ -274,128 +274,128 @@ final class RecoveryEventOrder {
 }
 ```
 
-Với `lastAppliedVersion=30`, version 31 là `NEXT`, version 34 là `GAP`. Sau khi đã áp dụng tới 34, version 33 thuộc `BEHIND_OR_DUPLICATE`.
+With `lastAppliedVersion=30`, version 31 is `NEXT`, and version 34 is `GAP`. After applying up to 34, version 33 falls under `BEHIND_OR_DUPLICATE`.
 
-Tên kết quả cuối cùng cố ý không nói chắc “duplicate”. Hai event khác nhau có cùng version có thể là lỗi nguồn hoặc dấu hiệu giả mạo. Consumer cần đối chiếu event ID, nguồn và nội dung đã lưu; so số version chỉ đủ để biết không nên ghi đè trạng thái hiện tại bằng bản đó.
+The last result name intentionally avoids asserting “duplicate”. Two different events sharing a version can indicate a source bug or spoofing. Consumers must compare stored event ID, source, and content; comparing version numbers alone only tells us not to overwrite current state with that entry.
 
-Kiểm tra tenant ở đây là đối chiếu giá trị giữa hai đối tượng. `expectedStream` vẫn phải đến từ phạm vi đã được máy chủ cấp quyền; nếu cả hai đều do client tự khai thì phép so sánh không chứng minh quyền truy cập.
+Tenant checking here compares values between two objects. `expectedStream` must still come from a server-authorized scope; if both come from client declarations, comparing them proves no access permission.
 
-## 10. Xử lý khoảng trống và thông điệp độc hại
+## 10. Handling gaps and poison messages
 
-Một khoảng trống không nhất thiết chứng minh event đã mất. Nguyên nhân có thể là relay chậm, retry bị chuyển sang topic khác, consumer subscribe thiếu loại sự kiện, schema không đọc được hoặc lịch sử đã hết retention.
+A gap does not necessarily prove an event was lost. Causes may include relay lag, retries routed to another topic, missing event-type subscriptions, unreadable schemas, or history past retention.
 
-Không giữ pending trong bộ nhớ vô hạn. Cần giới hạn số event, kích thước dữ liệu, độ xa version và thời gian chờ theo stream cùng tổng tài nguyên. Một nguồn không đáng tin gửi `streamVersion` cực lớn không được khiến hệ thống cấp bộ nhớ để tạo mọi vị trí còn thiếu.
+Do not buffer pending events unboundedly in memory. Cap event count, data size, version distance, and wait time per stream and globally. An untrusted source sending an enormous `streamVersion` must not make the system allocate memory to materialize every missing slot.
 
-Các hướng phục hồi có thể gồm:
+Recovery paths can include:
 
-- Đọc lại phạm vi event còn thiếu từ nguồn lịch sử được cấp quyền.
-- Yêu cầu relay kiểm tra bản ghi chưa publish hoặc kết quả gửi chưa chắc chắn.
-- Sửa schema hoặc cấu hình subscription, rồi đưa lại event theo quy trình.
-- Lấy snapshot có thẩm quyền nếu mục tiêu chỉ là projection trạng thái hiện tại.
-- Cách ly stream lỗi trong khi cho các stream độc lập tiếp tục xử lý.
+- Reading the missing event range from an authorized historical source.
+- Asking the relay to check unpublished records or uncertain send results.
+- Fixing schemas or subscription configs, then re-feeding events per procedure.
+- Fetching an authoritative snapshot if the goal is solely a current-state projection.
+- Quarantining the broken stream while allowing independent streams to keep processing.
 
-Không tự bỏ version 32 chỉ để làm 33 chạy được nếu projection cần đầy đủ mọi chuyển trạng thái. Nếu event 32 chứa việc thay challenge hoặc thu hồi quyền, bỏ nó có thể làm sai diễn giải những event sau.
+Do not arbitrarily skip version 32 just to let 33 run if the projection needs every transition. If event 32 involved replacing a challenge or revoking authority, skipping it can corrupt interpretation of later events.
 
-Một consumer chỉ giữ trạng thái hiện tại có thể có chiến lược khác: dùng snapshot thay vì replay từng event. Snapshot phải chứa trạng thái và version của cùng một lần đọc nhất quán, thuộc đúng tenant và nguồn có thẩm quyền. Việc cài snapshot cũng cần bảo vệ cạnh tranh để một snapshot cũ không ghi đè trạng thái đã tiến xa hơn.
+A consumer keeping only current state may use a different strategy: snapshots instead of replaying every event. Snapshots must hold state and version from one consistent read, belonging to the right tenant and authoritative source. Installing a snapshot also needs concurrency protection so an old snapshot does not overwrite state that has progressed further.
 
-Cài snapshot tới version 34 không đồng nghĩa các side effect của 31 đến 34 đã được thực hiện. Tiến độ gửi email, thay credential hoặc thu hồi phiên phải có sổ theo dõi operation và kết quả riêng.
+Installing a snapshot up to version 34 does not mean side effects from 31 to 34 were executed. Email delivery, credential changes, or session revocations must have their own operation ledgers and outcomes.
 
-## 11. Thứ tự giữa recovery, credential và session
+## 11. Ordering across recovery, credentials, and sessions
 
-Các dịch vụ có thể sở hữu stream riêng. `recoveryVersion=34`, `credentialVersion=12` và `sessionEpoch=18` không phải ba số trong một dãy chung. Không thể lấy số lớn nhất để kết luận tác vụ nào đã hoàn tất trước.
+Services may own separate streams. `recoveryVersion=34`, `credentialVersion=12`, and `sessionEpoch=18` are not three numbers in a shared sequence. You cannot take the highest number to conclude which task finished first.
 
-Một chuỗi phụ thuộc minh họa:
+An illustrative dependency chain:
 
 ```mermaid
 flowchart LR
-    A[Quyết định khôi phục được chấp nhận] --> B[Lệnh thay credential với operation ID]
-    B --> C[Credential được thay tại nguồn có thẩm quyền]
-    C --> D[Áp dụng chính sách phiên cho security epoch mới]
-    D --> E[Xác nhận các điều kiện hoàn tất theo policy]
+    A[Recovery decision accepted] --> B[Credential change command with operation ID]
+    B --> C[Credential changed at authoritative source]
+    C --> D[Apply session policy for new security epoch]
+    D --> E[Confirm completion conditions per policy]
 ```
 
-Mỗi mũi tên là điều kiện nghiệp vụ cần được xác nhận, không chỉ là thứ tự mong muốn trên một dashboard. Quyết định có thể kèm recovery ID, challenge generation, phạm vi hành động, phiên bản hoặc digest của kế hoạch được phê duyệt và thời hạn thực thi.
+Each arrow is a business condition requiring confirmation, not just a desired order on a dashboard. Decisions can carry recovery ID, challenge generation, action scope, approved plan version or digest, and execution deadline.
 
-Dịch vụ credential phải kiểm tra operation còn được phép và xử lý chống trùng tại chính nơi thay đổi credential. Một event phê duyệt được phát đúng thứ tự vẫn có thể tới sau khi quyền đã hết hạn hoặc bị thu hồi.
+The credential service must check that the operation is still permitted and handle deduplication right where credentials change. An approval event emitted in order can still arrive after authority expired or was revoked.
 
-Kiểm tra quyền ở dịch vụ recovery rồi gọi credential từ xa tạo ra khoảng đua nếu thu hồi và thực thi nằm ở hai transaction độc lập. Với tác vụ nhạy cảm, cần điểm quyết định có khả năng tuần tự hóa quyền thực thi với việc thu hồi, hoặc giao thức claim/commit có trạng thái và kết quả rõ ràng. Chỉ “đọc lại trước khi gọi” không tự loại bỏ cuộc đua phân tán.
+Checking authority at the recovery service and calling credentials remotely creates a race window if revocation and execution reside in two independent transactions. For sensitive tasks, use a decision point capable of serializing execution authority against revocation, or a claim/commit protocol with explicit state and outcomes. Merely “re-reading before calling” does not eliminate distributed races.
 
-Nếu một operation đã bắt đầu bước không thể hủy theo contract, yêu cầu hủy có thể phải chuyển sang chờ kết quả hoặc quy trình xử lý hậu quả. Không trả `CANCELLED` với ý nghĩa “chắc chắn không có credential nào thay đổi” khi một dịch vụ khác vẫn có thể commit tác vụ đã nhận.
+If an operation has begun a step that cannot be canceled per contract, a cancellation request may need to transition to awaiting results or post-action remediation. Do not return `CANCELLED` meaning “certainly no credentials changed” when another service can still commit the received task.
 
-Đối với session, một epoch thu hồi chỉ có tác dụng khi nơi xác thực phiên thực sự thực thi nó. Nếu gateway dùng cache cũ, việc phát event `SessionsRevocationRequested` không chứng minh mọi phiên cũ đã bị từ chối. Contract cần nêu cách kiểm tra epoch, giới hạn độ trễ và điều kiện cho phép báo hoàn tất.
+For sessions, a revocation epoch only takes effect when session verification actually enforces it. If gateways use stale caches, emitting `SessionsRevocationRequested` does not prove all old sessions were rejected. Contracts must state how epochs are checked, delay bounds, and conditions allowing completion reporting.
 
-Các dịch vụ có thể phối hợp bằng operation ID cùng receipt thể hiện kết quả đã được lưu bền vững. `correlationId` giúp truy vết, nhưng việc nhiều log cùng correlation ID không thay cho receipt nghiệp vụ hoặc bằng chứng quyền hiện hành.
+Services can coordinate via operation IDs and receipts indicating durably saved results. `correlationId` aids tracing, but multiple logs sharing a correlation ID do not replace business receipts or proof of current authority.
 
-## 12. Quy tắc đơn điệu và ranh giới của nó
+## 12. Monotonic rules and their boundaries
 
-Một số dữ liệu an ninh có thể được thiết kế để chỉ tiến theo một chiều, nhờ vậy xử lý event cũ đơn giản hơn. Ví dụ, một security epoch của đúng chủ thể và đúng authority không được giảm khi nhận lại thông báo cũ.
+Some security data can be designed to move in only one direction, simplifying stale-event handling. For example, a security epoch for the right subject and authority must not decrease when receiving old notices again.
 
 ```text
 localRevocationEpoch = max(localRevocationEpoch, incomingEpoch)
 ```
 
-Công thức này chỉ phù hợp nếu epoch cùng thuộc một miền số có thẩm quyền, nguồn event đã được xác thực và semantics thực sự là mốc thu hồi tăng dần. Nó không thay việc kiểm tra phiên và không thích hợp để hợp nhất hai miền epoch độc lập.
+This formula only fits when epochs belong to one authoritative numeric domain, the event source is authenticated, and semantics are genuinely an increasing revocation watermark. It does not replace session verification and is unsuitable for merging two independent epoch domains.
 
-Không áp dụng cùng công thức cho mọi trạng thái recovery. `CANCELLED`, `VERIFIED` và `COMPLETED` là các trạng thái nghiệp vụ, không phải số có thể gán thứ hạng rồi lấy max. Quan hệ chuyển trạng thái phải do state machine và quyền hiện hành quyết định.
+Do not apply the same formula to all recovery states. `CANCELLED`, `VERIFIED`, and `COMPLETED` are business states, not numbers that can be ranked and maxed. State transitions must be governed by the state machine and current authority.
 
-Những ràng buộc hữu ích khác gồm:
+Other useful constraints include:
 
-| Ràng buộc | Ý nghĩa |
+| Constraint | Meaning |
 | --- | --- |
-| Challenge đã bị thay không được có hiệu lực lại do event cũ | Thế hệ challenge phải khớp dữ liệu hiện hành khi xác minh |
-| Quyền dùng một lần đã tiêu thụ không được cấp lại do replay | Consumption được lưu và bảo vệ cạnh tranh tại cổng thực thi |
-| Policy đã thu hồi không được khôi phục chỉ vì nhận lại phê duyệt | Event mô tả lịch sử không thay quyết định hiện tại |
-| Projection không lùi version khi nhận bản cũ | Cập nhật trạng thái và cursor có điều kiện, nhất quán |
+| Superseded challenge cannot regain validity from old event | Challenge generation must match current data upon verification |
+| Consumed single-use authority cannot be reissued by replay | Consumption is persisted and concurrency-protected at the execution gate |
+| Revoked policy cannot be restored merely by redelivered approval | Historical event does not alter current decision |
+| Projection does not regress version on stale delivery | State and cursor updates are conditional and consistent |
 
-Các ràng buộc này cần được thực thi ở dịch vụ sở hữu nghiệp vụ. Một bảng read model có thể hỗ trợ giao diện nhưng không nên là nguồn duy nhất cấp quyền reset nếu nó có độ trễ không được kiểm soát.
+These constraints must be enforced at the service owning business logic. A read-model table can support UIs, but should not be the sole source granting reset authority if it has uncontrolled lag.
 
-## 13. Nhiều vùng, failover và quyền ghi cũ
+## 13. Multi-region, failover, and stale write authority
 
-Khi có nhiều vùng hoặc nhiều writer, một counter trong từng vùng có thể tạo hai event cùng version nhưng nội dung khác nhau. Dùng timestamp để chọn một bản thắng không giải quyết được trường hợp cả hai đã gây side effect.
+With multiple regions or writers, per-region counters can produce two events with the same version but different contents. Using timestamps to pick a winner does not solve cases where both already caused side effects.
 
-Cần quyết định ai có quyền ghi stream tại một thời điểm và điều kiện nào cho phép chuyển quyền. Có thể dùng một cơ chế lưu trữ có bảo đảm nhất quán phù hợp hoặc một giao thức sở hữu có fencing được thực thi ở nơi nhận ghi.
+Decide who holds write authority for a stream at a given time and under what conditions ownership transfers. Use storage with appropriate consistency guarantees or a fenced ownership protocol enforced at the write target.
 
-Một `writerTerm` có thể giúp nhận diện thế hệ writer, nhưng chỉ có giá trị khi cơ sở dữ liệu hoặc cổng thực thi từ chối writer đã mất quyền. Gắn `writerTerm` vào JSON mà vẫn cho writer cũ commit không tạo ra fencing.
+A `writerTerm` can help identify writer generations, but only has value when the database or execution gate rejects writers that lost authority. Putting `writerTerm` into JSON while still letting old writers commit provides no fencing.
 
-Khi failover, không đặt lại stream version về 1 rồi coi các sự kiện cũ là thuộc luồng khác một cách ngầm định. Nếu mô hình có stream incarnation hoặc epoch ghi mới, contract và consumer phải xác định rõ quan hệ với lịch sử trước đó.
+During failover, do not reset stream versions to 1 and implicitly treat old events as belonging to a different flow. If the model has stream incarnations or new write epochs, contracts and consumers must explicitly define the relationship with prior history.
 
-Trong lúc không thể xác lập quyền ghi hoặc trạng thái hiện hành cho một tác vụ cấp quyền nhạy cảm, cần giữ chờ hoặc từ chối tác vụ theo policy. Không tăng khả dụng bằng cách cho một vùng tự chấp nhận reset từ dữ liệu phê duyệt có thể đã bị thu hồi ở vùng còn lại.
+While write authority or current state cannot be established for a sensitive authorization task, hold or reject the task per policy. Do not increase availability by letting one region accept resets from approval data that may have been revoked in the other region.
 
-## 14. Replay và vận hành không được làm sống lại quyền cũ
+## 14. Replay and operations must not revive stale authority
 
-Replay để dựng lại projection là việc đọc lại sự thật lịch sử. Replay để thực hiện lại hành động là một quyết định nghiệp vụ khác.
+Replaying to rebuild projections means re-reading historical facts. Replaying to re-execute actions is a different business decision.
 
-Consumer dựng lịch sử có thể cần áp dụng `ChallengeIssued` cũ để hiển thị dòng thời gian. Consumer gửi phải kiểm tra challenge hiện hành và thời hạn; nó không được gửi lại token đã hết hạn chỉ vì event đang được đọc trong một đợt dựng dữ liệu.
+History-building consumers may need to apply old `ChallengeIssued` events to display a timeline. Delivery consumers must check current challenges and lifetimes; they must not resend expired tokens merely because events are being read during a data rebuild.
 
-Nên tách quyền và đường xử lý replay của projection khỏi consumer tạo side effect. Tác vụ vận hành cần xác định mục tiêu, phạm vi tenant, stream, phiên bản baseline và cách đối soát kết quả. Không có một nút “replay all” được mặc định cấp quyền reset lại mọi tài khoản.
+Separate permissions and replay paths for projections from side-effecting consumers. Operational tasks must specify target, tenant scope, stream, baseline version, and result reconciliation. There is no “replay all” button implicitly authorized to re-reset all accounts.
 
-DLQ có thể làm thứ tự bị đứt: event 32 bị cách ly trong khi 33 tiếp tục tới consumer. Việc đưa 32 trở lại cần phối hợp với pending và cursor; không chỉ đẩy một bản sao tùy ý vào topic rồi coi stream đã lành.
+DLQs can break ordering: event 32 is quarantined while 33 keeps going to consumers. Reintroducing 32 must coordinate with pending items and cursors; do not arbitrarily push a copy into the topic and consider the stream healed.
 
-Các chỉ số có ích gồm tuổi khoảng trống, số stream đang chờ, số phiên bản đã nhận nhưng chưa áp dụng, lỗi xung đột version và độ trễ thực thi chính sách phiên. Không chỉ nhìn consumer lag rồi kết luận trạng thái an ninh đã đồng bộ.
+Useful metrics include gap age, waiting streams, received-but-unapplied versions, version conflict errors, and session policy enforcement latency. Do not look solely at consumer lag and conclude security state is synchronized.
 
-Audit có thể giữ event ID, tenant, recovery ID, version, generation, loại consumer và lý do bỏ hoặc cách ly. Không thêm token, OTP hoặc payload bí mật vào log khi điều tra sai thứ tự. Các định danh này cũng cần phân quyền, retention và cách tra cứu phù hợp.
+Audit logs can keep event ID, tenant, recovery ID, version, generation, consumer type, and skip/quarantine reason. Do not add tokens, OTPs, or secret payloads to logs when investigating ordering issues. These identifiers also need appropriate access control, retention, and lookup controls.
 
-## 15. Tình huống xuyên suốt và kết quả cần đạt
+## 15. End-to-end walkthrough and target outcomes
 
-Linh mất thiết bị MFA. Hệ thống mở một luồng khôi phục và phát hành C1. Sau khi điều kiện phát hành lại được chấp nhận, C2 thay C1. Linh chứng minh được quyền với C2 nhưng phát hiện yêu cầu ban đầu có dấu hiệu bất thường nên hủy luồng trước bước thay credential.
+Linh loses her MFA device. The system opens a recovery flow and issues C1. After re-issuance conditions are accepted, C2 replaces C1. Linh proves control of C2, then notices anomalies in the initial request and cancels the flow before credential change.
 
-Nguồn nghiệp vụ lưu các thay đổi thành version 31 đến 34. Relay và consumer gặp lỗi mạng nên read model nhận 34 trước, rồi 32, 33 và cuối cùng là 31. Read model giữ những event còn thiếu tiền nhiệm, sau đó dựng lại đúng lịch sử và kết thúc ở `CANCELLED`.
+The business source saves changes as versions 31 through 34. Relays and consumers hit network errors, so the read model receives 34 first, then 32, 33, and finally 31. The read model holds events missing predecessors, then reconstructs exact history and ends in `CANCELLED`.
 
-Trong suốt thời gian read model chậm, dịch vụ credential không dùng dòng hiển thị “đã xác minh” để gỡ MFA. Cổng thực thi kiểm tra quyền có thẩm quyền và từ chối operation của luồng đã hủy theo giao thức thực thi đang áp dụng.
+While the read model lags, the credential service does not use a “verified” UI row to remove MFA. The execution gate checks authoritative authority and rejects the canceled flow's operation under the active execution protocol.
 
-Một tác vụ gửi C1 chạy muộn cũng không làm C1 hoạt động lại. Dịch vụ xác minh đối chiếu challenge generation, trạng thái, thời hạn, mục đích và giới hạn thử. Việc email tới muộn chỉ là vấn đề giao nhận; nó không tạo lại bằng chứng hợp lệ.
+A late C1 delivery job also does not reactivate C1. The verification service checks challenge generation, state, lifetime, purpose, and attempt limits. A late-arriving email is only a delivery issue; it does not recreate valid evidence.
 
-Nếu có một luồng khôi phục khác cho cùng principal, cổng credential giải quyết cạnh tranh ở phạm vi chủ thể xác thực. Nó không lấy version cao hơn của một recovery stream bất kỳ làm quyền thắng cuộc.
+If there is another recovery flow for the same principal, the credential gate resolves contention at the authentication-subject scope. It does not treat a higher version of an arbitrary recovery stream as the winning authority.
 
-| Thiết kế dễ sai | Hệ quả | Nguyên tắc xử lý |
+| Fragile design | Consequence | Handling principle |
 | --- | --- | --- |
-| Event đến sau luôn ghi đè | Luồng đã hủy quay về đã xác minh | Áp dụng theo contract version và trạng thái có thẩm quyền |
-| Timestamp lớn hơn là quyết định mới hơn | Lệch đồng hồ làm đảo quyết định | Dùng thứ tự có phạm vi cùng quan hệ nhân quả rõ ràng |
-| Nhận version lớn thì nâng cursor ngay | Bỏ mất thay đổi ở giữa | Giữ pending hoặc dùng snapshot đúng mục tiêu |
-| Đánh dấu PENDING là đã xử lý | Event không bao giờ được áp dụng khi khoảng trống được lấp | Tách nhận, chờ, áp dụng và cách ly |
-| Broker đúng thứ tự thì thread pool tự đúng | Tác vụ sau hoàn tất trước tác vụ trước | Tuần tự hóa cùng khóa hoặc kiểm tra cạnh tranh tại nơi ghi |
-| Hai stream có version so sánh được | Chọn sai quyền giữa các dịch vụ hoặc tenant | Dùng operation, dependency và authority đúng phạm vi |
-| Snapshot chứng minh mọi side effect đã xong | Báo hoàn tất khi credential hoặc session chưa được xử lý | Đối soát operation và receipt riêng |
-| Replay lịch sử được phép gây lại mọi tác dụng | Gửi mã cũ hoặc thực hiện lại reset | Tách projection với thực thi nghiệp vụ hiện tại |
+| Last-arriving event always wins | Canceled flow reverts to verified | Apply per version contract and authoritative state |
+| Larger timestamp means newer decision | Clock skew flips decisions | Use scoped ordering with explicit causal relationships |
+| Advance cursor immediately on high version | Drops intermediate changes | Hold pending or use purpose-built snapshots |
+| Mark PENDING as processed | Events never apply once gaps fill | Separate receive, wait, apply, and quarantine |
+| Ordered broker means thread pool is ordered | Later task finishes before earlier task | Serialize by key or check concurrency at write site |
+| Two streams have comparable versions | Picks wrong authority across services or tenants | Use operation, dependencies, and scoped authority |
+| Snapshot proves all side effects done | Reports completed while credentials or sessions unhandled | Reconcile operations and receipts separately |
+| History replay allowed to re-trigger all effects | Sends old codes or re-executes resets | Separate projections from live business execution |
 
-Thứ tự tốt giúp các thành phần kể cùng một lịch sử. An toàn khôi phục còn đòi hỏi mỗi hành động nhạy cảm phải kiểm tra được quyền hiện tại, đúng thế hệ bằng chứng và đúng phạm vi tài khoản tại nơi thực sự thay đổi dữ liệu hoặc chấp nhận phiên.
+Good ordering helps components tell the same history. Recovery safety further requires every sensitive action to verify current authority, exact evidence generation, and account scope right where data actually changes or sessions are accepted.

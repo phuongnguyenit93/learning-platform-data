@@ -1,218 +1,218 @@
 # Data steward
 
-## 1. Data steward là ai trong inventory dữ liệu?
+## 1. Who is the data steward in a data inventory?
 
-**Data steward (người quản trị nghiệp vụ dữ liệu)** là vai trò giúp dữ liệu được **hiểu đúng, mô tả đúng, phân loại nhất quán, sử dụng đúng mục đích và quản lý theo chính sách**. Data steward kết nối người tạo dữ liệu, nhóm nghiệp vụ, chủ sở hữu dữ liệu, kỹ sư hệ thống và các bộ phận an toàn thông tin/quyền riêng tư. Đối tượng mà steward quản lý không chỉ là một bảng database, mà còn là ý nghĩa, nguồn gốc, cách sử dụng và vòng đời của dữ liệu đó.
+A **data steward** is the role that ensures data is **accurately understood, properly described, consistently classified, used for authorized purposes, and governed according to policy**. Data stewards bridge data creators, business teams, data owners, system engineers, and security/privacy functions. What a steward manages is not merely a database table, but also the meaning, provenance, usage, and lifecycle of that data.
 
-Trong chương **Inventory dữ liệu** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, data steward đặc biệt quan trọng vì muốn áp dụng chính sách phân loại và tối thiểu hóa thì tổ chức phải biết: **đang có dữ liệu gì, nằm ở đâu, ai chịu trách nhiệm, vì sao thu thập, được chia sẻ cho ai, lưu bao lâu và xóa thế nào**. Công việc kiểm kê là nền để triển khai gắn nhãn nhạy cảm, hạn chế thu thập, masking, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời.
+In the **Data Inventory** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, the data steward is especially critical because enforcing classification and minimization policies requires knowing: **what data exists, where it resides, who is accountable, why it is collected, who it is shared with, how long it is kept, and how it is deleted**. Inventory work forms the basis for sensitivity labeling, collection limits, masking, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle.
 
-Data steward thường **điều phối và duy trì chất lượng quản trị**, chứ không mặc nhiên sở hữu dữ liệu hoặc có quyền quyết định mọi hoạt động xử lý. Quyền phê duyệt chính thức phải được quy định trong chính sách và phân quyền của tổ chức.
+Data stewards typically **coordinate and maintain governance quality**, rather than owning the data by default or holding unilateral authority to approve every processing activity. Formal approval authority must be defined in organizational policy and access governance.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt trách nhiệm của **data steward**, **data owner**, **data custodian** và các vai trò liên quan.
-2. Xác định bộ metadata tối thiểu để duy trì **data inventory** hữu dụng cho quản trị bảo mật.
-3. Thiết kế quy trình data steward tiếp nhận, xác minh, phân loại, cập nhật và rà soát tài sản dữ liệu.
-4. Kết nối inventory với **mục đích sử dụng, phạm vi chia sẻ, thời hạn lưu giữ và quy trình xóa**.
-5. Phát hiện chỗ thiếu chủ sở hữu, luồng dữ liệu không rõ ràng, bản sao không quản lý hoặc dữ liệu thử nghiệm chứa thông tin thật.
-6. Đo chất lượng inventory bằng những chỉ số có thể kiểm chứng và xử lý ngoại lệ theo đúng thẩm quyền.
+1. Distinguish the responsibilities of **data steward**, **data owner**, **data custodian**, and related roles.
+2. Define the minimum metadata set required to maintain a **data inventory** useful for security governance.
+3. Design workflows for data stewards to intake, verify, classify, update, and review data assets.
+4. Connect the inventory to **usage purpose, sharing scope, retention period, and deletion procedures**.
+5. Detect missing owners, unclear data flows, unmanaged copies, or test environments containing real information.
+6. Measure inventory quality with verifiable metrics and handle exceptions under proper authority.
 
-## 2. Data stewardship là chức năng quản trị, không chỉ là một chức danh
+## 2. Data stewardship is a governance function, not just a job title
 
-Một doanh nghiệp có thể có data steward chuyên trách, steward kiêm nhiệm trong nhóm nghiệp vụ hoặc một mạng lưới steward theo từng miền dữ liệu. Cách bố trí khác nhau, nhưng các **trách nhiệm cần tồn tại**:
+An enterprise may have dedicated data stewards, embedded stewards within business units, or a federated network of domain stewards. Organizational setups differ, but the following **responsibilities must exist**:
 
-- **Diễn giải dữ liệu:** tên trường có nghĩa gì, đơn vị tính, cách sinh giá trị, quy tắc nghiệp vụ và ai được sử dụng?
-- **Duy trì metadata:** tài sản, chủ sở hữu, nguồn, hệ thống lưu, nhãn phân loại, mục đích, người nhận, luồng và lịch giữ dữ liệu.
-- **Kiểm tra sự phù hợp:** trường hoặc bản sao có còn cần cho mục đích đã duyệt không; việc chia sẻ có đúng phạm vi không?
-- **Phối hợp bảo vệ:** xác định vị trí cần masking, nơi không nên log dữ liệu gốc, cách dùng dữ liệu giả trong test và cách dữ liệu được xóa.
-- **Quản lý vấn đề:** ghi nhận tài sản chưa rõ chủ, trường nhạy cảm chưa gắn nhãn, chất lượng kém, bản sao ngoài kiểm soát; theo dõi tới khi có người chịu trách nhiệm xử lý.
-- **Cung cấp bằng chứng:** giúp chứng minh inventory được cập nhật, quyết định đã được phê duyệt và kiểm soát có thể kiểm tra lại.
+- **Interpreting data:** what does a field name mean, what are the units, how are values generated, what are the business rules, and who may use it?
+- **Maintaining metadata:** assets, owners, sources, storage systems, classification labels, purposes, recipients, flows, and retention schedules.
+- **Checking fitness and compliance:** is a field or copy still necessary for the approved purpose; is sharing within scope?
+- **Coordinating protection:** identifying where masking is needed, where raw data must not be logged, how dummy data is used in tests, and how data is deleted.
+- **Managing issues:** recording unowned assets, unlabeled sensitive fields, poor quality, or uncontrolled copies; tracking them until an accountable party resolves them.
+- **Providing evidence:** helping prove that the inventory is up to date, decisions were approved, and controls are verifiable.
 
-Điểm cốt lõi là **steward làm cho chính sách có dữ liệu để thực thi**. Ví dụ chính sách yêu cầu “không ghi dữ liệu liên hệ khách hàng vào log”; steward phải biết trường nào là dữ liệu liên hệ, nằm trong các payload nào, đi qua dịch vụ nào và nhóm nào phụ trách chỉnh sửa.
+The key point is that **stewards give policies the data needed for enforcement**. For example, if policy states "do not log customer contact data," the steward must know which fields count as contact data, which payloads carry them, which services they traverse, and which teams are responsible for remediation.
 
-## 3. Phân biệt các vai trò liên quan
+## 3. Distinguishing related roles
 
-Tên gọi có thể thay đổi theo tổ chức, nhưng bảng dưới giúp phân định trách nhiệm để tránh việc không ai quyết định hoặc nhiều người cùng nghĩ người khác sẽ xử lý.
+Titles vary across organizations, but the table below clarifies boundaries so decisions are neither abandoned nor assumed to belong to someone else.
 
-| Vai trò | Trách nhiệm chính | Quyết định hoặc đầu ra điển hình |
+| Role | Primary responsibility | Typical decision or output |
 | --- | --- | --- |
-| **Data owner (chủ sở hữu dữ liệu)** | Chịu trách nhiệm quản trị và mức rủi ro của tập dữ liệu trong phạm vi được giao | Phê duyệt phân loại, mục đích, quyền chia sẻ và ngoại lệ theo thẩm quyền |
-| **Data steward** | Diễn giải quy tắc nghiệp vụ, duy trì inventory và chất lượng metadata, điều phối thực thi chính sách | Đề xuất nhãn, kiểm tra căn cứ sử dụng, ghi nhận và theo dõi vấn đề |
-| **Data custodian (bên vận hành/lưu giữ kỹ thuật)** | Quản lý hạ tầng, hệ thống lưu, bảo vệ, sao lưu, kiểm soát truy cập kỹ thuật | Thực thi cấu hình quyền, mã hóa, backup, lịch xóa, ghi log |
-| **Data producer (bên tạo/cung cấp dữ liệu)** | Tạo hoặc cập nhật dữ liệu, mô tả thay đổi schema và chất lượng đầu vào | Cung cấp định nghĩa trường, nguồn, tần suất và kiểm thử thay đổi |
-| **Data consumer (bên sử dụng dữ liệu)** | Sử dụng dữ liệu đúng mục đích, đúng quyền và báo lỗi chất lượng | Mô tả nhu cầu trường/bản ghi, không chia sẻ vượt phạm vi |
-| **Nhóm an toàn thông tin** | Thiết kế hoặc rà soát biện pháp kiểm soát dựa trên rủi ro | Khuyến nghị bảo vệ, đánh giá kỹ thuật, phối hợp xử lý sự cố |
-| **Nhóm quyền riêng tư/pháp chế** | Diễn giải nghĩa vụ xử lý dữ liệu và các yêu cầu áp dụng theo bối cảnh | Tư vấn mục đích, chia sẻ, lưu giữ, quyền của chủ thể dữ liệu |
+| **Data owner** | Accountable for governance and risk level of the dataset within delegated scope | Approves classification, purposes, sharing rights, and exceptions within authority |
+| **Data steward** | Interprets business rules, maintains inventory and metadata quality, coordinates policy execution | Proposes labels, checks usage basis, logs and tracks issues |
+| **Data custodian** | Manages infrastructure, storage systems, protections, backups, technical access controls | Implements permission configs, encryption, backups, deletion jobs, logging |
+| **Data producer** | Creates or updates data, documents schema changes and input quality | Supplies field definitions, sources, cadence, and change testing |
+| **Data consumer** | Uses data within authorized purpose and permissions, reports quality issues | Describes field/record needs, does not share beyond scope |
+| **Information security team** | Designs or reviews risk-based security controls | Recommends protections, performs technical reviews, coordinates incident response |
+| **Privacy/legal team** | Interprets data processing obligations and applicable requirements by context | Advises on purpose, sharing, retention, and data subject rights |
 
-**Phân biệt quan trọng:** steward có thể **đề xuất** nâng nhãn một bảng do phát hiện trường thông tin mới, nhưng việc **phê duyệt** thường thuộc data owner hoặc người được ủy quyền theo chính sách. Custodian có thể cấu hình xóa file sau một thời hạn được duyệt, nhưng không tự đặt thời hạn khi chưa rõ yêu cầu nghiệp vụ và pháp lý.
+**Key distinction:** a steward may **propose** raising a table's label upon discovering a new sensitive field, but **approval** generally rests with the data owner or a policy-authorized delegate. A custodian can configure file deletion after an approved period, but does not independently set retention periods without understanding business and legal requirements.
 
-Trong tổ chức nhỏ, một người có thể đảm nhiệm nhiều vai trò. Tuy nhiên, hệ thống vẫn nên lưu **vai trò và quyền quyết định**, tránh chỉ ghi tên người mà không biết ai có thẩm quyền phê duyệt.
+In small organizations, one person may wear multiple hats. Nevertheless, the system should track **roles and decision authority**, rather than recording only a person's name without showing who holds approval power.
 
-### 3.1. Ví dụ RACI theo hoạt động
+### 3.1. Example RACI by activity
 
-RACI: **R (Responsible)** là người thực hiện; **A (Accountable)** là người chịu trách nhiệm/phê duyệt cuối cùng; **C (Consulted)** là người được tham vấn; **I (Informed)** là người được thông báo.
+RACI: **R (Responsible)** executes the task; **A (Accountable)** holds final accountability/approval; **C (Consulted)** is consulted; **I (Informed)** is informed.
 
-| Hoạt động | Data owner | Data steward | Custodian/Engineering | Security/Privacy |
+| Activity | Data owner | Data steward | Custodian/Engineering | Security/Privacy |
 | --- | --- | --- | --- | --- |
-| Đăng ký tài sản và cập nhật data catalog | A | **R** | C | I |
-| Xác định định nghĩa nghiệp vụ và mục đích | A | **R** | C | C |
-| Đề xuất nhãn nhạy cảm | A | **R** | C | C |
-| Phê duyệt quyền chia sẻ mới | **A/R** | C | C | C |
-| Thực thi giới hạn quyền và masking | A | C | **R** | C |
-| Chọn lịch giữ/xóa theo yêu cầu áp dụng | **A** | **R** (điều phối) | C | C |
-| Chạy xóa theo lịch và xác minh kỹ thuật | A | C | **R** | C |
-| Rà soát độ đầy đủ và tính đúng của inventory | A | **R** | C | C |
+| Register asset and update data catalog | A | **R** | C | I |
+| Define business definitions and purposes | A | **R** | C | C |
+| Propose sensitivity labels | A | **R** | C | C |
+| Approve new sharing permissions | **A/R** | C | C | C |
+| Enforce access limits and masking | A | C | **R** | C |
+| Select retention/deletion schedule per applicable requirements | **A** | **R** (coordinates) | C | C |
+| Run scheduled deletion and verify technically | A | C | **R** | C |
+| Review inventory completeness and accuracy | A | **R** | C | C |
 
-Đây là **ma trận minh họa**, cần điều chỉnh theo quy mô, ủy quyền và cơ cấu quản trị của hệ thống thực tế. RACI không có nghĩa steward tự phê duyệt mục đích mới hoặc bỏ qua yêu cầu pháp lý.
+This is an **illustrative matrix** and must be tailored to organizational scale, delegations, and governance structure. RACI does not mean a steward may self-approve new purposes or bypass legal requirements.
 
-## 4. Steward cần quản lý những gì trong data inventory?
+## 4. What must stewards manage in the data inventory?
 
-**Data inventory** là danh mục có cấu trúc về các tài sản và luồng dữ liệu, kết hợp metadata nghiệp vụ với metadata kỹ thuật đủ để đưa ra quyết định và vận hành kiểm soát. Một inventory tốt phải giúp truy ra **nguồn, người chịu trách nhiệm, nơi lưu, điểm đến, phạm vi truy cập và vòng đời**.
+A **data inventory** is a structured catalog of data assets and flows, combining business metadata with enough technical metadata to drive decisions and operate controls. A good inventory allows tracing **source, accountable parties, storage locations, destinations, access scope, and lifecycle**.
 
-Không nên chỉ liệt kê tên database hoặc tên bảng. Một bản ghi inventory có thể biểu diễn ở nhiều mức:
+Do not stop at listing database or table names. An inventory record can be modeled at multiple levels:
 
-| Cấp độ | Ví dụ | Tác dụng |
+| Level | Examples | Purpose |
 | --- | --- | --- |
-| **Hệ thống** | Order Service, CRM, kho BI | Xác định ranh giới vận hành và đội phụ trách |
-| **Tài sản logic** | Hồ sơ khách hàng, lịch sử giao nhận | Thống nhất ý nghĩa nghiệp vụ giữa nhiều hệ thống |
-| **Tài sản vật lý** | Bảng `orders`, object `shipments/*.parquet`, topic sự kiện | Tìm vị trí kỹ thuật cần thực thi kiểm soát |
-| **Trường và thuộc tính** | `recipient_phone`, `delivery_address`, `customer_id` | Nhận diện dữ liệu nhạy cảm và mức tối thiểu cần dùng |
-| **Dữ liệu dẫn xuất** | Tổng số đơn theo tháng, bảng phân tích hành vi | Đánh giá khả năng tái nhận dạng hoặc kết hợp với nguồn khác |
-| **Bản sao/điểm đến** | Log, cache, backup, CSV export, staging, đối tác | Tránh bỏ sót nơi chứa dữ liệu ngoài kho chính |
+| **System** | Order Service, CRM, BI warehouse | Define operational boundaries and responsible teams |
+| **Logical asset** | Customer profile, delivery history | Align business meaning across multiple systems |
+| **Physical asset** | `orders` table, `shipments/*.parquet` objects, event topics | Locate technical targets where controls must be enforced |
+| **Fields and attributes** | `recipient_phone`, `delivery_address`, `customer_id` | Identify sensitive data and minimum required scope |
+| **Derived data** | Monthly order totals, behavioral analytics tables | Assess re-identification risk or combination with other sources |
+| **Copies/destinations** | Logs, caches, backups, CSV exports, staging, partners | Avoid missing places holding data outside the primary store |
 
-Với tài sản quan trọng, steward thường cần nhóm metadata sau:
+For critical assets, stewards generally need the following metadata groups:
 
-| Nhóm metadata | Trường đề xuất | Câu hỏi mà thông tin trả lời |
+| Metadata group | Suggested fields | Questions answered |
 | --- | --- | --- |
-| **Định danh** | `asset_id`, tên hiển thị, loại tài sản, phiên bản | Đang nói đến tài sản nào? |
-| **Trách nhiệm** | `data_owner`, `data_steward`, `technical_owner` | Ai quyết định, ai duy trì, ai triển khai? |
-| **Nghiệp vụ** | định nghĩa, mục đích, nguồn tạo, quy tắc chất lượng | Dữ liệu có ý nghĩa gì, vì sao tồn tại? |
-| **Nhạy cảm** | mức phân loại, trường nhạy cảm, căn cứ nhãn, ngày rà soát | Hậu quả nếu lộ hoặc bị sửa là gì? |
-| **Vị trí và luồng** | nguồn, nơi lưu, API, pipeline, bên nhận, bản sao | Dữ liệu đi từ đâu đến đâu? |
-| **Truy cập/chia sẻ** | vai trò được phép, mục đích sử dụng, điều kiện export | Ai cần biết và có thể nhận trường nào? |
-| **Vòng đời** | retention rule, trigger xóa, phương pháp xóa, backup policy | Dữ liệu sống tới khi nào và xóa thế nào? |
-| **Vận hành** | trạng thái, `last_verified_at`, tài liệu chứng minh, vấn đề mở | Thông tin còn đáng tin và được kiểm chứng không? |
+| **Identification** | `asset_id`, display name, asset type, version | Which asset is being referenced? |
+| **Accountability** | `data_owner`, `data_steward`, `technical_owner` | Who decides, who maintains, who implements? |
+| **Business** | Definition, purpose, origin, quality rules | What does the data mean and why does it exist? |
+| **Sensitivity** | Classification level, sensitive fields, label rationale, review date | What is the impact if exposed or altered? |
+| **Location and flow** | Source, storage, APIs, pipelines, recipients, copies | Where does data come from and go to? |
+| **Access/sharing** | Authorized roles, usage purposes, export conditions | Who needs to know and which fields may they receive? |
+| **Lifecycle** | Retention rule, deletion trigger, deletion method, backup policy | How long does data live and how is it deleted? |
+| **Operational** | Status, `last_verified_at`, evidence docs, open issues | Is this information still reliable and verified? |
 
-Một số trường như **phạm vi chia sẻ**, **mục đích** và **lịch lưu giữ** nên gắn với **luồng xử lý hoặc bản sao cụ thể**, thay vì chỉ gắn một giá trị duy nhất cho toàn bộ bảng. Ví dụ, nguồn đơn hàng có thể phải giữ lâu hơn cache báo cáo; một đối tác chỉ được nhận trường giao hàng trong khi BI chỉ nhận dữ liệu đã tổng hợp.
+Certain attributes such as **sharing scope**, **purpose**, and **retention schedule** should be tied to **specific processing flows or copies**, rather than assigning a single value to an entire table. For instance, source order records may need to be kept longer than reporting caches; a delivery partner receives only shipping fields while BI receives only aggregated data.
 
-### 4.1. Phân biệt tài sản logic, vật lý và luồng dữ liệu
+### 4.1. Distinguishing logical assets, physical assets, and data flows
 
-Ví dụ hệ thống có dữ liệu logic **“Thông tin liên hệ người nhận”**:
+Consider a system with the logical data asset **"Recipient contact information"**:
 
 ~~~mermaid
 flowchart LR
-    A[Thông tin liên hệ người nhận\nTài sản logic] --> B[(orders database\nNguồn vật lý)]
-    B --> C[Delivery API\nTrường phục vụ giao nhận]
-    C --> D[Đối tác vận chuyển\nNgười nhận bên ngoài]
-    B --> E[Kho phân tích\nChỉ dữ liệu cần thiết]
-    B --> F[Backup\nKế thừa bảo vệ nguồn]
-    B --> G[Log\nKhông ghi liên hệ gốc]
+    A[Recipient contact info\nLogical asset] --> B[(orders database\nPhysical source)]
+    B --> C[Delivery API\nFields for delivery]
+    C --> D[Shipping partner\nExternal recipient]
+    B --> E[Analytics warehouse\nRequired data only]
+    B --> F[Backup\nInherits source protection]
+    B --> G[Logs\nDo not log raw contact]
 ~~~
 
-Steward không thể kết luận chỉ từ bảng `orders` rằng dữ liệu được quản lý đầy đủ. Phải biết **đường đi** của các trường nhạy cảm và từng bản sao được phép tồn tại. Dữ liệu xuất hiện trong log do một lỗi cấu hình vẫn là một điểm cần kiểm kê và khắc phục, dù nhóm nghiệp vụ chưa từng yêu cầu lưu ở đó.
+A steward cannot conclude solely from the `orders` table that data is fully governed. They must know the **path** of sensitive fields and every permitted copy. Data appearing in logs due to a misconfiguration is still a point that must be inventoried and remediated, even if the business team never requested storing it there.
 
-## 5. Vai trò của steward trong phân loại và tối thiểu hóa
+## 5. The steward's role in classification and minimization
 
-Inventory có thể được sử dụng như **bảng điều khiển quyết định**: dữ liệu nào có rủi ro, có cần lưu, có cần gửi và ai được quyền hành động.
+The inventory can be used as a **decision control panel**: which data carries risk, needs to be kept, needs to be sent, and who is authorized to act.
 
-### 5.1. Gắn nhãn nhạy cảm có căn cứ
+### 5.1. Evidence-based sensitivity labeling
 
-Steward phối hợp với owner và các bộ phận liên quan để xem:
+Stewards collaborate with owners and relevant functions to examine:
 
-- Dữ liệu có xác định hoặc suy ra danh tính cá nhân không? Có secret, credential, thông tin thương mại hoặc dữ liệu vận hành trọng yếu không?
-- Tác động nếu dữ liệu bị truy cập, tiết lộ, sửa đổi, sử dụng sai mục đích hoặc mất khả dụng là gì?
-- Số lượng bản ghi, khả năng ghép với nguồn khác hoặc tính chi tiết về vị trí/thời gian có làm hậu quả tăng lên không?
-- Có yêu cầu từ chính sách, hợp đồng hay quy định áp dụng khiến phải nâng mức bảo vệ không?
-- Tập dữ liệu có chứa nhiều mức nhạy cảm và cần tách thành các nhóm quyền khác nhau không?
+- Does the data identify or allow inferring an individual's identity? Are there secrets, credentials, commercial info, or critical operational data?
+- What is the impact if the data is accessed, disclosed, altered, misused, or rendered unavailable?
+- Does record volume, joinability with other sources, or location/time granularity increase the consequence?
+- Do policies, contracts, or applicable regulations mandate raising the protection level?
+- Does the dataset contain mixed sensitivity levels requiring separation into different permission tiers?
 
-Steward **ghi nguyên nhân và phiên bản quyết định**, không chỉ điền một nhãn `Confidential` vào catalog. Nếu chưa biết dữ liệu nào nhạy cảm, có thể áp dụng nhãn tạm thận trọng và mở vấn đề yêu cầu owner xác nhận.
+Stewards **record the rationale and decision version**, rather than just typing a `Confidential` label into the catalog. If data sensitivity is unknown, a conservative provisional label may be applied and an issue opened for owner confirmation.
 
-### 5.2. Chứng minh một trường dữ liệu là cần thiết
+### 5.2. Justifying whether a data field is necessary
 
-Mỗi trường nên có quan hệ rõ ràng với mục đích. Ví dụ:
+Every field should map clearly to a purpose. Examples:
 
-| Trường | Mục đích xét đến | Quyết định steward đề xuất |
+| Field | Purpose under review | Steward's recommended decision |
 | --- | --- | --- |
-| Địa chỉ giao hàng đầy đủ | Thực hiện giao nhận | Cần ở dịch vụ giao nhận trong thời gian phù hợp |
-| Địa chỉ giao hàng đầy đủ | Đếm đơn theo tỉnh mỗi tháng | Không cần; chỉ truyền vùng/tỉnh hoặc thống kê tổng hợp |
-| Số điện thoại người nhận | Liên lạc khi giao hàng | Có thể cần với người giao được ủy quyền |
-| Số điện thoại người nhận | Debug thời gian đáp ứng API | Không cần trong log |
-| API key của nhà vận chuyển | Xác thực tích hợp | Lưu trong kho secret, không có trong data catalog dưới dạng giá trị thô |
-| `customer_id` | Ghép các đơn thuộc khách | Chỉ dùng khi thật sự cần; kiểm soát khả năng liên kết |
+| Full delivery address | Executing delivery | Needed by delivery service for an appropriate duration |
+| Full delivery address | Counting monthly orders by province | Not needed; send only region/province or aggregated statistics |
+| Recipient phone number | Contacting during delivery | May be needed by authorized delivery personnel |
+| Recipient phone number | Debugging API response latency | Not needed in logs |
+| Carrier API key | Authenticating integration | Store in secret manager; do not place raw values in data catalog |
+| `customer_id` | Linking orders to a customer | Use only when genuinely needed; control linkability |
 
-Khi nhóm sản phẩm muốn thêm trường “để phòng sau này cần”, steward yêu cầu mô tả mục đích hiện tại và đề xuất phương án ít dữ liệu hơn. Nếu mục đích hợp lệ phát sinh về sau, đó là **sự kiện cần đánh giá lại** chứ không phải lý do để thu thập vô hạn từ đầu.
+When product teams want to add a field "just in case it is needed later," the steward asks for the current purpose and proposes a lower-data alternative. If a valid purpose emerges later, that is a **trigger for re-evaluation**, not a reason to collect endlessly upfront.
 
-### 5.3. Quản lý phạm vi chia sẻ
+### 5.3. Managing sharing scope
 
-Không chỉ hỏi “đối tác A có quyền truy cập bảng nào?”. Cần mô tả:
+Do not ask only "which table can partner A access?" Document:
 
-1. **Ai** nhận dữ liệu: hệ thống, nhóm, vai trò hoặc đối tác cụ thể.
-2. **Vì sao**: mục đích được duyệt; không để client tự khai báo mục đích rồi mặc nhiên được phép.
-3. **Nhận gì**: trường, tập bản ghi, độ chi tiết, khả năng tổng hợp và giới hạn export.
-4. **Bằng cách nào**: API, sự kiện, file, dashboard, dữ liệu trao đổi định kỳ.
-5. **Giữ tới khi nào**: thời hạn của bản sao tại bên nhận, khả năng xóa và nghĩa vụ liên quan.
-6. **Dựa trên phê duyệt nào**: owner, quy trình chia sẻ, hợp đồng hoặc căn cứ tương ứng.
+1. **Who** receives the data: specific system, team, role, or partner.
+2. **Why:** approved purpose; do not let clients self-declare purposes and automatically gain access.
+3. **What:** fields, record subset, granularity, aggregation rules, and export limits.
+4. **How:** API, events, files, dashboards, periodic exchanges.
+5. **Until when:** retention period of the recipient's copy, deletion capability, and related obligations.
+6. **Under what approval:** owner, sharing workflow, contract, or corresponding basis.
 
-Steward duy trì dấu vết quyết định; nhóm kỹ thuật triển khai lọc field, giới hạn quyền và giám sát thực tế. Khi một bên nhận không còn nhu cầu, steward điều phối thu hồi quyền, ngừng luồng và xử lý bản sao theo chính sách.
+Stewards maintain the decision trail; engineering teams enforce field filtering, permission limits, and live monitoring. When a recipient no longer has a valid need, the steward coordinates revoking permissions, stopping the flow, and handling copies per policy.
 
-## 6. Quy trình làm việc của data steward
+## 6. Data steward workflow
 
-Một quy trình có thể dùng cho mỗi tài sản mới hoặc mỗi thay đổi đáng kể:
+A repeatable workflow can be used for every new asset or major change:
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện hoặc đăng ký tài sản] --> B[Định danh, gắn owner và steward]
-    B --> C[Thu thập metadata, vị trí, luồng và mục đích]
-    C --> D[Đề xuất phân loại và đánh giá tối thiểu hóa]
-    D --> E{Đủ căn cứ và phê duyệt?}
-    E -->|Chưa| X[Đưa vào hàng đợi vấn đề, bổ sung bằng chứng]
+    A[Discover or register asset] --> B[Identify, assign owner and steward]
+    B --> C[Collect metadata, location, flow, and purpose]
+    C --> D[Propose classification and assess minimization]
+    D --> E{Sufficient basis and approval?}
+    E -->|No| X[Route to issue queue, gather evidence]
     X --> C
-    E -->|Có| F[Liên kết kiểm soát truy cập, chia sẻ, retention, xóa]
-    F --> G[Kiểm chứng bằng đối chiếu hệ thống]
-    G --> H[Theo dõi thay đổi và rà soát định kỳ]
-    H -->|Schema/luồng/mục đích thay đổi| C
+    E -->|Yes| F[Link access, sharing, retention, deletion controls]
+    F --> G[Verify by reconciling with live system]
+    G --> H[Monitor changes and review periodically]
+    H -->|Schema/flow/purpose changed| C
 ~~~
 
-### Bước 1 – Phát hiện và đăng ký
+### Step 1 – Discovery and registration
 
-Nguồn phát hiện có thể là sơ đồ hệ thống, data catalog, schema database, pipeline, topic thông điệp, dịch vụ cloud, kho đối tượng, bản sao lưu hoặc khai báo từ nhóm nghiệp vụ. Với mỗi tài sản, tạo **định danh ổn định** để tránh một bảng được nhập nhiều lần dưới các tên khác nhau.
+Discovery sources include system diagrams, data catalogs, database schemas, pipelines, message topics, cloud services, object stores, backups, or business team declarations. For each asset, assign a **stable identifier** so the same table is not entered multiple times under different names.
 
-Inventory không chỉ bao gồm database sản xuất. Bản export gửi qua email, đối tượng trong bucket, snapshot tạm, dead-letter queue, log, dữ liệu thử nghiệm và bản sao tại nhà cung cấp đều có thể là nơi phơi lộ dữ liệu.
+Inventory covers more than production databases. Emailed exports, bucket objects, temporary snapshots, dead-letter queues, logs, test data, and vendor-held copies are all potential exposure points.
 
-### Bước 2 – Gắn vai trò và kiểm tra căn cứ
+### Step 2 – Assign roles and verify basis
 
-Yêu cầu rõ ai là data owner, steward và technical owner. Nếu nhóm tạo dữ liệu không còn tồn tại, tài sản không thể được xem là đã quản trị đầy đủ chỉ vì tài khoản kỹ thuật vẫn đang chạy. Steward đưa tài sản **không có chủ** vào danh sách cần xử lý và trình người có thẩm quyền phân công.
+Require clear identification of the data owner, steward, and technical owner. If the team that created the data no longer exists, the asset cannot be considered properly governed merely because a service account is still running. Stewards place **unowned assets** into an action queue and escalate to appropriate authority for assignment.
 
-### Bước 3 – Mô tả nghiệp vụ và đường đi
+### Step 3 – Describe business meaning and path
 
-Ghi định nghĩa từng trường nhạy cảm, nguồn dữ liệu, mục đích, tần suất cập nhật, người nhận và sự khác nhau giữa bản gốc với dữ liệu dẫn xuất. Sơ đồ lineage cần thể hiện **bản sao thực** đang hoạt động; tài liệu kiến trúc cũ chưa chắc phản ánh chính xác trạng thái hiện tại.
+Record definitions for sensitive fields, data sources, purposes, update cadence, recipients, and differences between original and derived data. Lineage diagrams must reflect **actual running copies**; outdated architecture docs may not match current reality.
 
-### Bước 4 – Đề xuất nhãn và yêu cầu tối thiểu hóa
+### Step 4 – Propose labels and minimization requirements
 
-Steward đánh giá tác động khi dữ liệu lộ, bị sửa hoặc không sẵn sàng; xem trường, bản ghi, người nhận và khoảng thời gian nào thực sự cần thiết. Đánh giá khả năng tái nhận dạng đối với dữ liệu đã tách tên hoặc tổng hợp theo nhóm nhỏ. Đề xuất xử lý nhưng chuyển quyết định vượt quyền hạn cho owner hoặc bộ phận được giao thẩm quyền.
+Stewards assess impact if data is exposed, altered, or unavailable; examine which fields, records, recipients, and timeframes are genuinely necessary. Assess re-identification risk for de-identified or small-group aggregated data. Propose mitigations while escalating decisions beyond their authority to the owner or authorized functions.
 
-### Bước 5 – Kết nối chính sách với kiểm soát
+### Step 5 – Connect policy to controls
 
-Từ metadata, tạo các yêu cầu có thể thực thi: lọc trường trong API, kiểm tra quyền theo vai trò và mục đích, không log secret, giới hạn export, dùng synthetic data khi test, retention cho từng bản sao, cơ chế xóa/khử nhận dạng và kiểm soát backup.
+From metadata, generate actionable requirements: API field filtering, role- and purpose-based authorization, no secret logging, export limits, synthetic data for testing, per-copy retention, deletion/de-identification mechanisms, and backup controls.
 
-### Bước 6 – Đối chiếu với hệ thống thật
+### Step 6 – Reconcile with the live system
 
-Xác minh các API đang trả đúng trường, quyền thực tế khớp danh sách người nhận, dữ liệu có mặt tại các nơi đã kê khai, lịch xóa hoạt động và log không chứa payload nhạy cảm không cần thiết. Khi có khác biệt, mở vấn đề quản trị kèm bằng chứng, người phụ trách và mốc xử lý.
+Verify that APIs return only authorized fields, actual permissions match recipient lists, data resides where declared, deletion schedules operate, and logs exclude unnecessary sensitive payloads. When discrepancies appear, open a governance issue with evidence, assignee, and target resolution date.
 
-### Bước 7 – Duy trì theo sự kiện thay đổi
+### Step 7 – Maintain on change events
 
-Cần rà soát khi thêm bảng/trường, đổi mục đích, tăng số bản ghi đáng kể, thêm đối tác, mở API, chuyển môi trường lưu, phát hiện dữ liệu thật trong test, thay chính sách retention, di chuyển cloud hoặc xảy ra sự cố. Bên cạnh rà soát theo sự kiện, tổ chức có thể đặt kỳ rà soát định kỳ theo nhãn và mức rủi ro.
+Reviews should trigger when adding tables/fields, changing purpose, significantly scaling record volume, onboarding partners, opening APIs, creating analytics datasets, migrating clouds, adding logs or test environments, changing retention schedules, receiving valid deletion requests, or experiencing security incidents. Alongside event-driven reviews, organizations can establish periodic reviews based on labels and risk levels.
 
-## 7. Ví dụ inventory do steward duy trì
+## 7. Example inventory maintained by a steward
 
-Giả sử nền tảng giao hàng dùng thông tin người nhận để hoàn thành đơn. Bảng dưới là một **mẫu metadata minh họa**, không phải cấu trúc bắt buộc của công cụ catalog:
+Suppose a delivery platform uses recipient info to fulfill orders. Below is an **illustrative metadata sample**, not a mandatory catalog tool schema:
 
 ~~~yaml
 asset_id: order.delivery_contact
-display_name: "Thông tin liên hệ người nhận"
-business_definition: "Tên, số điện thoại và địa chỉ phục vụ giao hàng"
+display_name: "Recipient contact information"
+business_definition: "Name, phone number, and address used for delivery fulfillment"
 data_owner: order-operations-owner
 data_steward: order-domain-steward
 technical_owner: order-service-team
@@ -223,7 +223,7 @@ physical_locations:
   - id: orders-backup
     kind: backup
 classification: CONFIDENTIAL
-classification_reason: "Có dữ liệu liên hệ và địa chỉ gắn với đơn hàng"
+classification_reason: "Contains contact details and address tied to orders"
 fields:
   - name: recipient_name
     sensitivity: personal_data
@@ -242,93 +242,93 @@ recipients:
       - recipient_phone
       - delivery_address
     record_scope: assigned_orders_only
-log_policy: "Không ghi dữ liệu liên hệ dạng thô hoặc credential"
-test_data_policy: "Ưu tiên synthetic data; ngoại lệ phải phê duyệt"
+log_policy: "Do not log raw contact data or credentials"
+test_data_policy: "Prefer synthetic data; exceptions require approval"
 retention_rule_ref: "approved-orders-retention-policy"
 deletion_rule_ref: "approved-orders-erasure-workflow"
 review:
   last_verified_at: "2026-11-25"
   verified_by: order-domain-steward
-  next_review_basis: "Theo kỳ và khi có thay đổi luồng/mục đích"
+  next_review_basis: "Periodic and upon flow/purpose changes"
 evidence_refs:
   - "order-api-field-contract"
   - "access-review-record"
   - "backup-lifecycle-configuration"
 ~~~
 
-Ở hệ thống thật, mã owner, mã chính sách và tài liệu chứng minh phải trỏ đến bản ghi xác thực. YAML trên **không chứa số điện thoại hay địa chỉ thật**; catalog nên lưu metadata cần thiết thay vì trở thành bản sao dữ liệu nhạy cảm.
+In a real system, owner IDs, policy IDs, and evidence documents must point to verifiable records. The YAML above **contains no real phone numbers or addresses**; the catalog should store necessary metadata rather than becoming another copy of sensitive data.
 
-### 7.1. Ba câu hỏi kiểm tra bản ghi
+### 7.1. Three questions to audit a record
 
-**Câu hỏi 1: Nguồn nào là nguồn đáng tin cậy?** Nếu nhiều dịch vụ cùng chứa `recipient_phone`, steward cần phân biệt nơi có quyền cập nhật gốc với nơi sao chép chỉ để đọc. Nhờ đó, khi sửa hoặc xóa có thể tìm đúng nguồn và các điểm nhận liên quan.
+**Question 1: Which source is authoritative?** If multiple services hold `recipient_phone`, the steward must distinguish the source with authoritative update rights from read-only copies. That way, edits or deletions target the proper origin and its downstream recipients.
 
-**Câu hỏi 2: Dữ liệu xuất hiện ở những nơi nào ngoài dự kiến?** Khi phát hiện log HTTP vô tình ghi nguyên payload, steward cập nhật danh mục phơi lộ, xác định team chịu trách nhiệm và phối hợp khắc phục. Đây có thể là vấn đề an toàn thông tin cần xử lý sự cố, không chỉ là lỗi tài liệu.
+**Question 2: Where does data appear unexpectedly?** Upon discovering HTTP logs inadvertently capturing full payloads, the steward updates the exposure list, identifies the responsible team, and coordinates remediation. This may be a security incident requiring response, not just a documentation error.
 
-**Câu hỏi 3: Ai chứng minh dữ liệu còn cần thiết?** Với bản export lưu trong bucket sau đợt đối soát, steward yêu cầu owner xác nhận mục đích và thời hạn. Nếu hết nhu cầu và không có nghĩa vụ giữ, điều phối xóa theo quy trình; nếu bắt buộc giữ thì giới hạn truy cập và ghi lịch hết hạn.
+**Question 3: Who proves the data is still needed?** For an export file left in a bucket after reconciliation, the steward asks the owner to confirm purpose and retention. If the need is over and no retention obligation applies, coordinate deletion per procedure; if retention is mandatory, restrict access and record the expiration schedule.
 
-## 8. Steward xử lý các điểm phơi lộ thường bị bỏ sót
+## 8. Stewards addressing commonly missed exposure points
 
-### 8.1. Log và tracing
+### 8.1. Logs and tracing
 
-Steward cùng nhóm kỹ thuật xác định **trường nào tuyệt đối không được ghi** và những định danh nào chỉ nên ghi dưới dạng có kiểm soát. Không lưu mật khẩu, token, API key hoặc payload chứa liên hệ đầy đủ để tiện debug. Metadata nên nêu rõ chính sách và nơi kiểm thử quy tắc lọc.
+Stewards work with engineering teams to specify **which fields must never be logged** and which identifiers may be logged only under controls. Do not store passwords, tokens, API keys, or payloads containing full contact details for debugging convenience. Metadata should indicate the policy and where filtering rules are tested.
 
-Ví dụ bản ghi log phù hợp với mục tiêu vận hành:
+Example of an operationally appropriate log entry:
 
 ~~~text
 INFO shipment.updated request_id=evt-28fa
      order_ref=ORD-1024 status=accepted duration_ms=42
 ~~~
 
-`order_ref` vẫn có thể là định danh liên kết với cá nhân trong hệ thống, nên quyền truy cập log và thời hạn giữ phải được xác định theo mức nhạy cảm thực tế. Masking tại giao diện tìm kiếm log không thay thế việc **tránh ghi dữ liệu thừa ngay từ nguồn**.
+`order_ref` can still link back to an individual inside the system, so log access permissions and retention must align with actual sensitivity. Masking inside the log search UI does not replace **preventing unnecessary logging at the source**.
 
-### 8.2. Bản sao, backup và phục hồi
+### 8.2. Copies, backups, and recovery
 
-Inventory cần ghi nhận các lớp backup và bản sao quan trọng theo khả năng truy cập, vị trí, thời hạn và người chịu trách nhiệm. Có trường hợp backup bất biến không hỗ trợ xóa chọn lọc tức thời; steward phối hợp xác định lịch hết hạn được duyệt, cách hạn chế truy cập và quy trình ngăn dữ liệu đã xóa khỏi hệ thống chính bị đưa trở lại khi phục hồi.
+The inventory must record backup tiers and key copies by accessibility, location, retention, and accountable owner. Where immutable backups do not support immediate selective deletion, stewards coordinate to establish approved expiration schedules, access restrictions, and workflows preventing deleted data from re-entering production upon restore.
 
-### 8.3. Dữ liệu phân tích và dữ liệu dẫn xuất
+### 8.3. Analytics and derived data
 
-Tập dữ liệu đã bỏ cột tên có thể vẫn nhận dạng cá nhân qua thời gian, vị trí và mã khách hàng. Steward cần ghi **nguồn dẫn xuất, cách biến đổi, nhóm được quyền nhận và đánh giá khả năng tái nhận dạng**. Chỉ hạ nhãn khi có đủ căn cứ; tổng hợp theo nhóm nhỏ có thể vẫn tiết lộ thông tin của từng người.
+A dataset without a name column may still identify individuals via timestamps, locations, and customer IDs. Stewards must record **derived sources, transformation logic, authorized recipient groups, and re-identification risk assessments**. Lower labels only with sufficient justification; small-group aggregations may still reveal individual information.
 
-### 8.4. Staging và môi trường kiểm thử
+### 8.4. Staging and testing environments
 
-Steward phối hợp đội phát triển ưu tiên **dữ liệu tổng hợp giả lập (synthetic data)**, secret riêng cho môi trường test, quyền truy cập và hạn dọn dẹp. Nếu có ngoại lệ dùng dữ liệu thật, cần ghi rõ lý do, phê duyệt, biện pháp giảm chi tiết, phạm vi và thời điểm xóa. Dữ liệu “đã băm email” chưa chắc là ẩn danh nếu còn các trường kết hợp hoặc có thể đối chiếu.
+Stewards collaborate with engineering to prioritize **synthetic data**, dedicated test secrets, access restrictions, and cleanup deadlines. If an exception requires real data, document the rationale, approval, detail-reduction measures, scope, and deletion time. "Hashed emails" are not necessarily anonymous if other combinable or lookup fields remain.
 
-### 8.5. Đối tác và hệ thống ngoài tổ chức
+### 8.5. Partners and external systems
 
-Một record inventory có `recipients` chỉ đủ khi biết đối tác nào nhận trường nào, mục đích, phương thức truyền, quyền chia sẻ tiếp, lưu giữ và cơ chế yêu cầu xóa hoặc kết thúc hợp tác. Steward giữ bằng chứng phê duyệt và liên hệ vận hành; không tự kết luận việc chia sẻ hợp pháp chỉ vì có API kết nối thành công.
+An inventory record's `recipients` field is sufficient only when it specifies which partner receives which fields, purpose, transmission method, onward sharing rules, retention, and mechanisms to request deletion or offboarding. Stewards maintain approval evidence and operational contacts; never assume sharing is compliant simply because an API connection succeeds.
 
-## 9. Xử lý vấn đề: từ phát hiện đến đóng
+## 9. Issue management: from detection to closure
 
-Data steward cần một **issue register** đơn giản để tránh các vấn đề bị quên giữa nhiều nhóm. Ví dụ:
+Data stewards need a simple **issue register** so gaps are not forgotten between teams. Example:
 
-| ID | Phát hiện | Mức ưu tiên tham khảo | Bên chịu trách nhiệm | Tiêu chí đóng |
+| ID | Finding | Illustrative priority | Accountable party | Closure criteria |
 | --- | --- | --- | --- | --- |
-| INV-101 | Bảng khách hàng chưa có data owner | Cao | Lãnh đạo miền dữ liệu | Owner nhận trách nhiệm, catalog được cập nhật |
-| INV-102 | API báo cáo trả thêm số điện thoại | Cao | Nhóm API | Contract loại trường dư, kiểm thử xác nhận |
-| INV-103 | Log lưu request có địa chỉ giao | Cao | Nhóm vận hành | Ngừng ghi, đánh giá dữ liệu đã lưu và hoàn tất xử lý |
-| INV-104 | Staging chứa bản sao production | Cao | Nhóm phát triển | Thay bộ dữ liệu test, xác minh dọn bản sao và backup liên quan |
-| INV-105 | File CSV export không có hạn hết | Trung bình/Cao theo dữ liệu | Nhóm lưu trữ và owner | Có lịch hết hạn, quyền truy cập và bằng chứng xóa |
+| INV-101 | Customer table lacks a data owner | High | Data domain leadership | Owner accepts accountability, catalog updated |
+| INV-102 | Reporting API returns extra phone numbers | High | API team | Contract removes excess field, tests confirm |
+| INV-103 | Logs store requests containing delivery addresses | High | Operations team | Logging stopped, stored logs assessed and remediated |
+| INV-104 | Staging contains a copy of production | High | Development team | Replaced with test dataset, copy and backup cleanup verified |
+| INV-105 | CSV export files have no expiration | Medium/High depending on data | Storage team and owner | Expiration schedule, access rights, and deletion evidence in place |
 
-Mức ưu tiên phụ thuộc **phân loại, khả năng bị lộ, tác động, phạm vi và quy trình phản ứng** của tổ chức; bảng chỉ minh họa. Khi phát hiện secret đang hoạt động trong log, cần **chuyển ngay sang quy trình xử lý sự cố thích hợp**, bao gồm kiểm tra phạm vi phơi lộ và thu hồi/luân chuyển credential. Không chờ đến kỳ rà soát catalog tiếp theo.
+Priority depends on the organization's **classification, exposure likelihood, impact, scope, and response procedures**; the table is illustrative. If an active secret is discovered in logs, **escalate immediately to the appropriate incident response process**, including exposure scoping and credential revocation/rotation. Do not wait for the next catalog review cycle.
 
-Một ticket đủ để theo dõi thường bao gồm: tài sản và hệ thống liên quan, bằng chứng, tác động tiềm năng, người nhận xử lý, mức ưu tiên, hành động khắc phục, thời hạn, người xác nhận và liên kết kiểm thử sau sửa.
+A complete tracking ticket generally includes: affected asset and system, evidence, potential impact, assignee, priority, remediation action, deadline, verifier, and post-fix verification links.
 
-## 10. Kiểm soát chất lượng inventory
+## 10. Inventory quality control
 
-Chất lượng metadata là điều kiện để dùng inventory cho phân loại và minimization. Steward cần kiểm tra các chiều sau:
+Metadata quality is a prerequisite for using the inventory for classification and minimization. Stewards must inspect the following dimensions:
 
-| Chiều chất lượng | Tín hiệu vấn đề | Phương pháp kiểm tra |
+| Quality dimension | Problem signal | Verification method |
 | --- | --- | --- |
-| **Completeness – độ đầy đủ** | Tài sản thiếu owner, mục đích, nhãn, nơi lưu hoặc retention | Quy tắc trường bắt buộc theo loại tài sản |
-| **Accuracy – tính chính xác** | Catalog ghi API chỉ trả ID nhưng phản hồi thật có số điện thoại | Đối chiếu schema, contract, cấu hình và luồng thực |
-| **Consistency – tính nhất quán** | Cùng trường có ý nghĩa khác nhau hoặc nhãn khác nhau ở bản sao | So định nghĩa, nguồn gốc, mức phân loại và các ngoại lệ |
-| **Currency – tính cập nhật** | Schema đổi nhưng `last_verified_at` đã cũ | Đối chiếu sự kiện triển khai và lịch xác minh |
-| **Traceability – khả năng truy vết** | Không rõ dữ liệu đi từ nguồn nào sang BI hoặc đối tác nào | Xây và xác minh lineage với pipeline, API, sự kiện |
-| **Actionability – khả năng thực thi** | Có nhãn “Mật” nhưng không xác định ai triển khai giới hạn truy cập | Gắn metadata với owner, chính sách, ticket và bằng chứng |
+| **Completeness** | Assets missing owner, purpose, label, location, or retention | Mandatory field rules by asset type |
+| **Accuracy** | Catalog states API returns only IDs, but live response includes phone numbers | Reconcile schemas, contracts, configs, and live flows |
+| **Consistency** | Same field has differing meanings or labels across copies | Compare definitions, provenance, classification, and exceptions |
+| **Currency** | Schema changed while `last_verified_at` is stale | Cross-check deployment events and verification schedules |
+| **Traceability** | Unclear which source feeds BI or external partners | Build and verify lineage against pipelines, APIs, and events |
+| **Actionability** | Labeled "Confidential" with no owner assigned to enforce access limits | Link metadata to owners, policies, tickets, and evidence |
 
-### 10.1. Một bộ quy tắc kiểm tra catalog
+### 10.1. A set of catalog validation rules
 
-Sau đây là **pseudocode Python** thể hiện kiểm tra metadata, không phải chương trình sẵn sàng chạy trong production:
+Below is **Python pseudocode** illustrating metadata checks, not production-ready software:
 
 ~~~python
 REQUIRED = {
@@ -361,90 +361,90 @@ def audit_asset(asset):
     return issues
 ~~~
 
-Quy tắc này chỉ bắt được **thiếu metadata**, chưa chứng minh dữ liệu thực tế đã được bảo vệ. Steward phải phối hợp đối chiếu quyền, API response, log, bucket, backup, cấu hình TTL và hoạt động xóa trên hệ thống. Quy tắc kiểm tra nên phân biệt trường bắt buộc theo loại tài sản; chẳng hạn một bảng công khai có thể có yêu cầu khác với bộ dữ liệu nhận dạng cá nhân.
+These rules catch only **missing metadata**; they do not prove real data is protected. Stewards must coordinate checks on live permissions, API responses, logs, buckets, backups, TTL configs, and deletion runs. Validation rules should differentiate mandatory fields by asset type; for example, a public table may have different requirements than a personal-identifier dataset.
 
-### 10.2. Chỉ số thực thi có thể đo
+### 10.2. Measurable execution metrics
 
-| Chỉ số | Cách tính minh họa | Điều cần kiểm tra thêm |
+| Metric | Illustrative calculation | Additional checks needed |
 | --- | --- | --- |
-| Tỷ lệ tài sản có owner | Số tài sản có owner hợp lệ / tổng tài sản được phát hiện | Owner còn hoạt động và xác nhận trách nhiệm? |
-| Tỷ lệ đủ metadata tối thiểu | Tài sản đạt mọi trường bắt buộc / tổng tài sản trong phạm vi | Metadata phản ánh thực tế hay chỉ điền cho đủ? |
-| Tỷ lệ tài sản nhạy cảm có mục đích được duyệt | Tài sản nhạy cảm có ít nhất một mục đích hợp lệ / tổng tài sản nhạy cảm | Có luồng chia sẻ nào nằm ngoài mục đích đó? |
-| Tỷ lệ bản sao có retention | Bản sao có lịch lưu giữ / tổng bản sao phát hiện | Lịch có được thực thi và có bằng chứng xóa? |
-| Tỷ lệ rà soát đúng hạn | Tài sản được xác minh đúng lịch / tài sản tới hạn | Các thay đổi đột xuất có được đánh giá ngay? |
-| Thời gian xử lý vấn đề metadata nghiêm trọng | Thời gian từ mở ticket đến xác minh đóng | Có tình trạng đóng ticket mà chưa sửa hệ thống? |
+| Share of assets with owner | Assets with valid owner / total discovered assets | Is the owner active and accepting accountability? |
+| Minimum metadata completeness rate | Assets meeting all required fields / total in-scope assets | Does metadata match reality or is it rubber-stamped? |
+| Share of sensitive assets with approved purpose | Sensitive assets with at least one valid purpose / total sensitive assets | Are any sharing flows outside that purpose? |
+| Share of copies with retention | Copies with retention schedules / total discovered copies | Are schedules enforced with deletion evidence? |
+| On-time review rate | Assets verified on schedule / assets due for review | Are ad-hoc changes evaluated promptly? |
+| Critical metadata issue resolution time | Time from ticket open to verified closure | Are tickets closed without fixing live systems? |
 
-Chỉ số phần trăm cần có **mẫu số đáng tin cậy**. Nếu chỉ biết 20 tài sản trong khi còn nhiều database và file chưa được phát hiện, báo cáo “100% catalog có owner” không có nhiều ý nghĩa. Nên kết hợp phát hiện tự động với xác nhận nghiệp vụ.
+Percentage metrics require a **reliable denominator**. If only 20 assets are known while many databases and files remain undiscovered, reporting "100% of catalog has owners" means little. Combine automated discovery with business verification.
 
-## 11. Công việc hằng ngày, định kỳ và khi có thay đổi
+## 11. Daily, periodic, and change-driven tasks
 
-### Hằng ngày hoặc theo luồng công việc
+### Daily or workflow-integrated
 
-- Xem tài sản, trường, topic, pipeline hoặc luồng chia sẻ mới được khai báo.
-- Trả lời câu hỏi của kỹ sư và nhà phân tích về định nghĩa trường, chủ sở hữu, nhãn và mục đích.
-- Theo dõi issue có mức ưu tiên cao, đặc biệt phát hiện dữ liệu nhạy cảm trong log, staging hoặc nơi xuất dữ liệu không kiểm soát.
-- Cập nhật catalog sau quyết định được duyệt; giữ bằng chứng và lịch sử thay đổi.
+- Review newly declared assets, fields, topics, pipelines, or sharing flows.
+- Answer engineer and analyst questions about field definitions, owners, labels, and purposes.
+- Track high-priority issues, especially sensitive data found in logs, staging, or uncontrolled export points.
+- Update the catalog after approved decisions; preserve evidence and change history.
 
-### Theo kỳ quản trị
+### Periodic governance
 
-- Rà soát tài sản nhạy cảm, các bản sao và bên nhận; đối chiếu đặc quyền thực tế.
-- Tìm tài sản không còn người sử dụng, dữ liệu không có thời hạn lưu hoặc nơi sao chép không có owner.
-- Làm việc với data owner để xác nhận mục đích còn hiệu lực và quyết định tiếp tục giữ, thu hẹp hoặc xóa.
-- Báo cáo độ bao phủ inventory, độ chính xác metadata, thay đổi dòng dữ liệu và các ngoại lệ chưa xử lý.
+- Review sensitive assets, copies, and recipients; reconcile actual privileges.
+- Identify unused assets, data without retention limits, or unowned copy locations.
+- Work with data owners to confirm ongoing purpose validity and decide whether to keep, narrow, or delete.
+- Report inventory coverage, metadata accuracy, data flow changes, and unresolved exceptions.
 
-### Khi có sự kiện thay đổi
+### On change events
 
-Các sự kiện nên kích hoạt xem xét gồm: tính năng mới thu thập thêm trường, tích hợp đối tác, thay đổi mục đích xử lý, tăng quy mô dữ liệu, mở API, tạo dataset phân tích, di chuyển cloud, bổ sung log hoặc môi trường test, đổi lịch lưu giữ, yêu cầu xóa hợp lệ và sự cố bảo mật. Steward cần có mặt sớm trong luồng thiết kế và thay đổi để vấn đề được ngăn từ trước khi triển khai.
+Trigger events requiring review include: new features collecting extra fields, partner integrations, processing purpose changes, major data scale increases, new APIs, new analytics datasets, cloud migrations, added logs or test environments, retention schedule updates, valid deletion requests, and security incidents. Stewards should be involved early in design and change workflows so issues are prevented before deployment.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gán steward là người tự phê duyệt mọi quyền chia sẻ | Mơ hồ trách nhiệm và vượt thẩm quyền | Xác định data owner, người duyệt và cơ chế ủy quyền |
-| Chỉ inventory tên bảng và database | Bỏ sót dữ liệu nhạy cảm trong trường, log, file và đối tác | Bổ sung tầng logic, trường, luồng và bản sao |
-| Metadata không gắn mục đích cụ thể | Khó biết dữ liệu nào đang thu thừa hoặc được chia sẻ sai | Ghi mục đích theo từng luồng và nhóm người nhận |
-| Xem catalog là bản ghi tĩnh | Schema, quyền và điểm đến thay đổi nhưng inventory lỗi thời | Gắn rà soát với sự kiện triển khai và đánh giá định kỳ |
-| Gắn nhãn theo vị trí lưu | Dữ liệu ở mạng nội bộ bị hạ mức dù vẫn nhạy cảm | Gắn nhãn theo tác động, ngữ cảnh và nghĩa vụ áp dụng |
-| Đánh dấu “đã ẩn danh” sau khi xóa tên | Dữ liệu vẫn có thể bị tái nhận dạng | Kiểm tra khả năng liên kết với nguồn khác |
-| Giữ mọi bản sao “để dự phòng” | Tăng điểm phơi lộ và khó đáp ứng xóa | Yêu cầu mục đích, owner, quyền và retention cho từng bản |
-| Tuyên bố “đã xóa” khi chỉ xóa khỏi bảng nguồn | Dữ liệu còn trong backup, cache, log hoặc đối tác | Theo dõi lineage, quy trình xóa và ngoại lệ phục hồi |
-| Tập trung vào điền đủ trường catalog | Thông tin có thể sai so với hệ thống thật | Kiểm chứng bằng cấu hình, quyền, API và bằng chứng vận hành |
+| Assigning stewards to approve all sharing rights | Blurred accountability and exceeded authority | Define data owner, approvers, and delegation rules |
+| Inventorying only table and database names | Missing sensitive data in fields, logs, files, and partners | Add logical layer, fields, flows, and copies |
+| Metadata without specific purposes | Hard to tell which data is over-collected or mis-shared | Record purpose per flow and recipient group |
+| Treating the catalog as a static record | Schemas, permissions, and destinations change while inventory rots | Tie reviews to deployment events and periodic checks |
+| Labeling by storage location | Internal network data gets downgraded despite remaining sensitive | Label by impact, context, and applicable obligations |
+| Marking "anonymized" after dropping names | Data can still be re-identified | Check linkability with other sources |
+| Keeping every copy "just in case" | Expands exposure surface and hinders deletion | Require purpose, owner, permissions, and retention per copy |
+| Claiming "deleted" after deleting only from source table | Data remains in backups, caches, logs, or partners | Track lineage, deletion workflows, and restore exceptions |
+| Focusing on filling out catalog fields | Information may diverge from live systems | Verify via configs, permissions, APIs, and operational evidence |
 
-## 13. Bài tập tình huống: tìm tài sản chưa được quản trị
+## 13. Case exercise: finding ungoverned assets
 
-**Tình huống.** Một nền tảng thương mại điện tử có bảng đơn hàng sản xuất chứa tên người nhận, điện thoại và địa chỉ giao. Nhóm hỗ trợ sao chép một phần bảng vào CRM; nhóm phân tích xuất toàn bộ dữ liệu vào kho BI; staging dùng snapshot production; log API ghi toàn bộ JSON khi gặp lỗi. Data catalog chỉ có mục `orders-db`, không ghi người duyệt chia sẻ, chính sách retention hay các bản sao. Nhóm muốn bổ sung đối tác mới nhận dữ liệu để tối ưu tuyến giao.
+**Scenario.** An e-commerce platform has a production orders table containing recipient name, phone, and delivery address. Support copies part of the table into CRM; analytics exports the entire dataset into the BI warehouse; staging uses production snapshots; API logs record full JSON payloads on errors. The data catalog lists only `orders-db`, without sharing approvers, retention policies, or copies. The team wants to onboard a new delivery-route optimization partner.
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Lập danh sách **tài sản/luồng** đang thiếu trong inventory, bao gồm nơi lưu gián tiếp.
-2. Phân công người cần quyết định và người cần thực thi cho mỗi vấn đề.
-3. Đề xuất metadata tối thiểu bổ sung trước khi kết nối đối tác mới.
-4. Chỉ ra những trường có thể **không cần chuyển** sang BI và staging.
-5. Xác định các bằng chứng để steward có thể xác nhận vấn đề đã được xử lý.
+1. List **assets/flows** missing from the inventory, including indirect storage locations.
+2. Assign decision-makers and implementers for each issue.
+3. Propose minimum metadata to add before connecting the new partner.
+4. Identify fields that **need not be transferred** to BI and staging.
+5. Define evidence allowing the steward to verify the issues have been resolved.
 
-### Đáp án định hướng
+### Solution guidance
 
-**Bước 1 – Mở rộng inventory.** Thêm tài sản logic “Thông tin liên hệ người nhận”, bảng nguồn và các bản sao CRM, BI, staging/snapshot, API response, log lỗi, backup, CSV export nếu có, cùng luồng chia sẻ đối tác mới. Gắn nguồn gốc, trạng thái và đội kỹ thuật vận hành cho từng điểm.
+**Step 1 – Expand the inventory.** Add the logical asset "Recipient contact information," the source table, and copies in CRM, BI, staging/snapshots, API responses, error logs, backups, CSV exports if any, and the new partner sharing flow. Record origin, status, and technical operations team for each point.
 
-**Bước 2 – Rõ vai trò.** Data owner của đơn hàng phê duyệt mục đích và phạm vi chia sẻ; steward chuẩn hóa metadata, đề xuất nhãn và theo dõi thiếu sót; các nhóm CRM/BI/API/DevOps triển khai thu hẹp trường, quyền và lưu giữ; security/privacy tham vấn yêu cầu bảo vệ và nghĩa vụ liên quan.
+**Step 2 – Clarify roles.** The orders data owner approves purpose and sharing scope; the steward standardizes metadata, proposes labels, and tracks gaps; CRM/BI/API/DevOps teams narrow fields, permissions, and retention; security/privacy advise on protection requirements and relevant obligations.
 
-**Bước 3 – Bổ sung căn cứ.** Catalog cần ít nhất `asset_id`, owner, steward, định nghĩa, trường nhạy cảm, mức phân loại, vị trí lưu, data lineage, mục đích, bên nhận, phạm vi trường/bản ghi, retention, quy trình xóa, trạng thái phê duyệt, ngày rà soát và liên kết bằng chứng.
+**Step 3 – Add justification.** The catalog needs at least `asset_id`, owner, steward, definition, sensitive fields, classification level, storage location, data lineage, purpose, recipients, field/record scope, retention, deletion workflow, approval status, review date, and evidence links.
 
-**Bước 4 – Tối thiểu hóa.** BI tính tổng đơn hoặc xu hướng tuyến vận chuyển có thể dùng dữ liệu đã tổng hợp, không cần họ tên hay điện thoại từng khách. Staging nên ưu tiên dữ liệu giả lập; log lỗi không ghi payload liên hệ. Đối tác mới chỉ nhận những trường và đơn hàng thực sự cần cho mục đích được duyệt.
+**Step 4 – Minimize.** BI calculating order counts or route trends can use aggregated data without individual names or phones. Staging should prefer synthetic data; error logs must not record contact payloads. The new partner receives only fields and orders genuinely required for the approved purpose.
 
-**Bước 5 – Kiểm chứng.** Thu thập contract API sau sửa, mẫu response đã được kiểm tra, kiểm thử không có thông tin liên hệ trong log, danh sách quyền BI/CRM, bằng chứng staging đã thay dữ liệu, cấu hình retention/TTL và xác nhận của owner đối với luồng chia sẻ.
+**Step 5 – Verify.** Collect post-fix API contracts, verified response samples, tests confirming no contact info in logs, BI/CRM permission lists, evidence staging data was replaced, retention/TTL configs, and owner approval for the sharing flow.
 
-### Checklist cho data steward trước khi đánh dấu tài sản “đã kiểm kê”
+### Checklist for data stewards before marking an asset "inventoried"
 
-- [ ] Có **định danh**, định nghĩa nghiệp vụ, nguồn dữ liệu và technical owner.
-- [ ] Có **data owner** và **data steward** được phân công rõ.
-- [ ] Đã mô tả trường nhạy cảm và căn cứ phân loại; không chỉ gắn nhãn chung.
-- [ ] Có mục đích sử dụng và người/bên nhận được phê duyệt.
-- [ ] Có sơ đồ hoặc bảng **luồng đi, bản sao, nơi lưu dữ liệu dẫn xuất**.
-- [ ] Đã xem xét trường thừa, mức chi tiết, số bản ghi và phạm vi export.
-- [ ] Có chính sách truy cập, masking, log và dữ liệu kiểm thử tương ứng.
-- [ ] Có retention, trigger xóa và cách xử lý backup hoặc bản sao khi hết mục đích.
-- [ ] Đã đối chiếu metadata với hệ thống thực tế, lưu bằng chứng và ngày xác minh.
-- [ ] Mọi thiếu sót có ticket, người chịu trách nhiệm và quy trình theo dõi.
+- [ ] Has an **identifier**, business definition, data source, and technical owner.
+- [ ] Has a clearly assigned **data owner** and **data steward**.
+- [ ] Sensitive fields and classification rationale are described; not just a generic label.
+- [ ] Has approved usage purposes and authorized users/recipients.
+- [ ] Has a diagram or table of **flows, copies, and derived data locations**.
+- [ ] Redundant fields, granularity, record counts, and export scope have been reviewed.
+- [ ] Has corresponding access, masking, logging, and test data policies.
+- [ ] Has retention, deletion triggers, and handling for backups or copies when purpose ends.
+- [ ] Metadata has been reconciled with live systems, with evidence and verification date saved.
+- [ ] Every gap has a ticket, an accountable assignee, and a tracking process.
 
-**Ghi nhớ:** data steward là mắt xích biến một danh sách tài sản thành **inventory có thể hành động**. Khi steward duy trì được ý nghĩa dữ liệu, chủ sở hữu, mục đích, nhãn nhạy cảm, đường đi và thời hạn tồn tại, tổ chức mới có cơ sở để thu thập ít hơn, chia sẻ đúng phạm vi, bảo vệ log/bản sao/test và xóa dữ liệu theo quy định. Người thực thi, người phê duyệt và người kiểm chứng phải được xác định rõ để các quyết định này trở thành kiểm soát thật.
+**Takeaway:** The data steward is the link that turns an asset list into an **actionable inventory**. When stewards maintain data meaning, ownership, purpose, sensitivity labels, data paths, and lifespans, the organization gains the foundation to collect less, share strictly within scope, protect logs/copies/tests, and delete data per policy. Implementers, approvers, and verifiers must be clearly identified so these decisions become real controls.

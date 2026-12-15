@@ -1,349 +1,349 @@
 # Correction workflow
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **correction workflow** là quy trình phát hiện, xác minh, quyết định, sửa và kiểm chứng dữ liệu không chính xác hoặc không còn phù hợp với mục đích xử lý.
-- Phân biệt **accuracy, validity, completeness, consistency, timeliness, uniqueness và provenance**, không đánh đồng “đúng định dạng” với “đúng sự thật”.
-- Xác định **nguồn có thẩm quyền (source of truth)** và chủ sở hữu quyết định cho từng field/tài sản trước khi sửa.
-- Phân biệt **correction (sửa), annotation (ghi chú/đính chính), contest/dispute (tranh chấp), retraction (thu hồi kết luận), reclassification (đổi nhãn), deletion (xóa)** và **rectification request** của người có dữ liệu liên quan.
-- Thiết kế luồng **intake → xác thực và đánh giá → xác minh bằng chứng → phê duyệt → cập nhật có kiểm soát → lan truyền → đối soát → đóng yêu cầu**.
-- Thực thi thay đổi an toàn với **revision/optimistic concurrency, idempotency, transactional outbox**, audit metadata và xử lý lỗi một phần.
-- Quản lý sửa dữ liệu ở **API, database, cache, index, BI/ETL, event, log, backup, processor và AI/RAG** mà không tự nhân bản raw dữ liệu nhạy cảm.
-- Xác định quyền theo **purpose, need-to-know, tenant, action, nhãn phân loại**, đồng thời áp dụng minimization, retention, xóa và bảo vệ bằng chứng sửa.
-- Thiết kế metric, test, tình huống khắc phục sự cố và bài thực hành mô phỏng workflow hoàn chỉnh.
+- Explain a **correction workflow** as a controlled process to detect, verify, decide, remediate, and verify inaccurate or no-longer-fit-for-purpose data.
+- Distinguish **accuracy, validity, completeness, consistency, timeliness, uniqueness, and provenance**, never equating "valid format" with "factual truth."
+- Identify the **authoritative source (source of truth)** and decision owner for each field/asset before editing.
+- Distinguish **correction, annotation, contest/dispute, retraction, reclassification, deletion**, and a data subject's **rectification request**.
+- Design the flow **intake → authenticate and assess → verify evidence → approve → controlled update → propagate → reconcile → close request**.
+- Apply edits safely with **revisions/optimistic concurrency, idempotency, transactional outbox**, audit metadata, and partial-failure handling.
+- Manage corrections across **APIs, databases, caches, indexes, BI/ETL, events, logs, backups, processors, and AI/RAG** without duplicating raw sensitive data.
+- Enforce permissions by **purpose, need-to-know, tenant, action, and classification label**, applying minimization, retention, deletion, and protection of correction evidence.
+- Design metrics, tests, incident remediation scenarios, and end-to-end workflow practice exercises.
 
-Bài thuộc chương **Accuracy và chất lượng** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Trong mô-đun này, dữ liệu được kiểm kê, gắn nhãn nhạy cảm, giới hạn mục đích và phạm vi chia sẻ; hệ thống giảm thu thập, masking, retention, xóa và bảo vệ log, bản sao, dữ liệu thử nghiệm trong toàn bộ vòng đời. Correction workflow kết nối **chất lượng dữ liệu** với **trách nhiệm quản trị**: sửa sai không chỉ là cập nhật một cột mà là đảm bảo các quyết định và nơi sử dụng dữ liệu **không tiếp tục dựa trên thông tin đã biết là sai**.
+This lesson belongs to the **Accuracy and quality** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. In this module, data is inventoried, sensitivity-tagged, and constrained by purpose and sharing scope; systems minimize collection, mask, enforce retention, delete, and protect logs, copies, and test data across the lifecycle. Correction workflows tie **data quality** to **governance accountability**: fixing errors is not just updating one column, but ensuring downstream decisions and consumers **do not keep acting on data known to be wrong**.
 
-## 1. Correction workflow là gì?
+## 1. What is a correction workflow?
 
-**Correction workflow** là quy trình có kiểm soát để **tiếp nhận một nghi vấn về độ chính xác, xác định tài sản/giá trị liên quan, kiểm tra nguồn và bằng chứng, đưa ra quyết định đúng thẩm quyền, sửa hoặc chú giải dữ liệu và kiểm tra tác động ở mọi đích dùng liên quan**.
+A **correction workflow** is a governed process to **receive an accuracy concern, identify affected assets/values, inspect sources and evidence, reach an authorized decision, correct or annotate data, and verify impact across every consuming destination**.
 
-Ví dụ, trong hệ thống hỗ trợ:
+For example, in a support system:
 
-- Khách hàng thông báo **email liên lạc trong ticket bị nhập nhầm**.
-- Dịch vụ OCR đọc sai một ký tự trên giấy tờ.
-- Quy trình tự động gán `verification_status = VERIFIED` dù bằng chứng chưa đủ.
-- Báo cáo BI vẫn hiển thị số liệu từ bản ghi bị phát hiện trùng.
-- Trợ lý AI/RAG tiếp tục trích một kết luận cũ dù nguồn đã được đính chính.
+- A customer reports **the contact email in a ticket was mistyped**.
+- An OCR service misreads a character on a document.
+- An automated step sets `verification_status = VERIFIED` on insufficient evidence.
+- BI reports continue showing numbers from records found to be duplicated.
+- An AI/RAG assistant keeps citing an old conclusion after the source was amended.
 
-Một lệnh `UPDATE support_cases SET ...` có thể sửa được database nguồn, nhưng **chưa đủ** để kết luận workflow hoàn tất: cache, search index, báo cáo, file export, processor hoặc các bản dẫn xuất vẫn có thể mang giá trị cũ.
+An `UPDATE support_cases SET ...` statement fixes the source DB, yet is **insufficient** to declare the workflow complete: caches, search indexes, reports, exports, processors, or derived copies may still hold old values.
 
-> Correction workflow phải trả lời được: **ai đề nghị sửa điều gì, căn cứ nào được dùng, ai có quyền quyết định, điều gì đã thực sự thay đổi, những hệ thống nào đã nhận thay đổi, và phần nào vẫn chưa kiểm chứng?**
+> A correction workflow must answer: **who proposed changing what, what basis was used, who had authority to decide, what actually changed, which systems received the change, and what remains unverified?**
 
-### Không phải mọi sai lệch đều có một “giá trị đúng” duy nhất
+### Not every discrepancy has a single "true value"
 
-Ngày sinh từ hồ sơ nguồn có thể đối chiếu bằng chứng nhất định; một ý kiến, lời khai, đánh giá rủi ro hay nội dung hội thoại lại có thể là **thông tin theo nguồn và thời điểm**, không có một sự thật khách quan duy nhất trong hệ thống.
+A birth date from a source record can match concrete evidence; an opinion, statement, risk assessment, or chat transcript may be **point-in-time source-attributed info** with no single objective truth inside the system.
 
-Vì vậy, correction workflow có thể quyết định:
+Thus, a correction workflow may decide to:
 
-- **Sửa giá trị** khi chứng cứ đủ tin cậy.
-- **Bổ sung nguồn hoặc chú giải** khi dữ liệu là nhận định/tranh chấp.
-- **Đánh dấu chưa xác minh** để ngăn tự động dùng làm quyết định.
-- **Thu hồi một kết luận đã được tạo sai** thay vì viết đè lên chứng cứ gốc.
-- **Từ chối đề nghị sửa**, ghi lý do có thể giải thích và quy trình xem xét lại.
-- **Xóa hoặc giảm dữ liệu** nếu giá trị không còn cần cho mục đích hợp lệ, theo chính sách áp dụng.
+- **Update the value** when evidence is sufficiently reliable.
+- **Append source context or annotation** when data reflects opinions/disputes.
+- **Flag as unverified** to block automated decision-making.
+- **Retract a wrongly generated conclusion** rather than overwriting original evidence.
+- **Reject the correction request**, recording explainable rationale and an appeal/review channel.
+- **Delete or minimize data** if the value is no longer needed for valid purposes under applicable policy.
 
-## 2. Accuracy và các chiều chất lượng dữ liệu
+## 2. Accuracy and data quality dimensions
 
-**Accuracy** có thể hiểu là mức độ một dữ liệu thể hiện đúng thực tế, đối tượng hoặc sự kiện được mô tả **trong ngữ cảnh và tại thời điểm phù hợp**. Không thể kiểm tra mọi field chỉ bằng regex hoặc kiểu dữ liệu.
+**Accuracy** means the degree to which data represents the real-world object, event, or fact described **in the right context and point in time**. Regex or data types alone cannot validate every field.
 
-| Chiều chất lượng | Câu hỏi | Ví dụ |
+| Quality dimension | Question | Example |
 | --- | --- | --- |
-| **Accuracy** | Giá trị phản ánh đúng đối tượng/sự kiện không? | Địa chỉ trong hồ sơ có đúng địa chỉ được người có thẩm quyền xác nhận? |
-| **Validity** | Giá trị tuân schema, định dạng, phạm vi hợp lệ không? | `2026-02-30` là ngày không hợp lệ |
-| **Completeness** | Có đủ trường cần thiết cho activity không? | Đơn hàng thiếu trạng thái cần để giao |
-| **Consistency** | Các hệ/field có mâu thuẫn không? | Nguồn là `CANCELED`, cache lại ghi `ACTIVE` |
-| **Timeliness/Currency** | Giá trị còn phù hợp tại thời điểm sử dụng không? | Địa chỉ giao hàng đã đổi sau khi đặt hàng |
-| **Uniqueness** | Có nhiều bản ghi trùng cho cùng thực thể không? | Một yêu cầu được nhập hai lần |
-| **Integrity** | Quan hệ, khóa và trạng thái có nhất quán không? | Ticket tham chiếu customer ID không tồn tại |
-| **Provenance/Lineage** | Giá trị xuất phát từ đâu, đã qua xử lý nào? | OCR từ file version 3, model version M |
-| **Relevance** | Dữ liệu có cần cho mục đích đang xử lý không? | Ảnh giấy tờ gốc không cần cho màn hình chỉ xem status |
+| **Accuracy** | Does the value reflect the real object/event? | Does the stored address match the address confirmed by an authorized party? |
+| **Validity** | Does the value conform to schema, format, valid ranges? | `2026-02-30` is an invalid calendar date |
+| **Completeness** | Are required fields present for the activity? | An order lacks the status needed for delivery |
+| **Consistency** | Do systems/fields contradict each other? | Source says `CANCELED`, cache says `ACTIVE` |
+| **Timeliness/Currency** | Is the value still valid at time of use? | Delivery address changed after checkout |
+| **Uniqueness** | Are there duplicate records for the same entity? | One request entered twice |
+| **Integrity** | Are links, keys, and states consistent? | Ticket references a non-existent customer ID |
+| **Provenance/Lineage** | Where did the value originate and what transforms ran? | OCR from file version 3, model version M |
+| **Relevance** | Is the data needed for the active purpose? | Original ID photo is unneeded on a status-only screen |
 
-**Validity ≠ accuracy.** Email `sample@example.test` có định dạng hợp lệ trong ví dụ nhưng không chứng minh đó là kênh liên hệ đúng của khách hàng. **Consistency ≠ accuracy**: hai hệ cùng lặp một giá trị sai vẫn nhất quán nhưng không đúng.
+**Validity ≠ accuracy.** `sample@example.test` passes email formatting in the example yet does not prove it is the customer's real contact channel. **Consistency ≠ accuracy**: two systems repeating the same wrong value are consistent yet inaccurate.
 
-### Chất lượng không cho phép thu thập vô hạn
+### Quality does not authorize unlimited collection
 
-Không nên lý giải “cần dữ liệu chính xác” để thu thêm mọi giấy tờ, hình ảnh, vị trí hoặc định danh. Chỉ thu bằng chứng **tương xứng với giá trị cần xác minh, mức rủi ro và mục đích được duyệt**; không giữ raw evidence dài hơn nhu cầu hoặc nghĩa vụ.
+Never invoke "needing accurate data" to collect every document, photo, location, or identifier. Collect only evidence **proportionate to the value being verified, risk level, and approved purpose**; never retain raw evidence longer than needed or obligated.
 
-## 3. Phân biệt correction với các thao tác lân cận
+## 3. Distinguishing correction from neighboring operations
 
-| Thao tác | Ý nghĩa | Điều cần chú ý |
+| Operation | Meaning | Watch out for |
 | --- | --- | --- |
-| **Correction** | Sửa một giá trị được xác định là sai | Xác minh nguồn, phạm vi, thời điểm hiệu lực và tác động |
-| **Rectification request** | Yêu cầu người liên quan sửa thông tin về họ | Xác minh người yêu cầu/đại diện và xử lý theo quy định áp dụng |
-| **Annotation** | Thêm giải thích, điều kiện, nguồn hoặc cảnh báo | Hữu ích với hồ sơ có diễn giải/phát biểu đang tranh chấp |
-| **Dispute/contest** | Đánh dấu thông tin đang bị thách thức | Có thể cần hạn chế dùng để quyết định khi chưa giải quyết |
-| **Retraction** | Thu hồi một kết luận/công bố không còn hợp lệ | Không xóa sạch chứng cứ lịch sử khi vẫn cần cho đối soát |
-| **Reclassification** | Đổi nhãn bảo vệ của tài sản | Không đồng nghĩa đổi nội dung hay xác nhận tính đúng |
-| **Deletion/erasure** | Xóa dữ liệu theo mục đích và điều kiện áp dụng | Không phải mọi yêu cầu sửa đều được đáp ứng bằng xóa |
-| **Data enrichment** | Bổ sung thuộc tính mới từ nguồn khác | Có thể làm tăng lượng dữ liệu; cần mục đích và đánh giá riêng |
-| **Normalization** | Chuẩn hóa biểu diễn | Không được tự đổi ý nghĩa hoặc nội dung được xác nhận |
-| **Deduplication/merge** | Gộp các thực thể/bản ghi được xác định trùng | Rủi ro merge nhầm hai người; cần kiểm soát và phục hồi |
+| **Correction** | Fixing a value determined to be wrong | Verify source, scope, effective time, and impact |
+| **Rectification request** | Individual requesting fixes to info about them | Verify requester/representative and process per applicable rules |
+| **Annotation** | Adding explanation, conditions, sources, or warnings | Useful for contested interpretations/statements |
+| **Dispute/contest** | Marking info as currently challenged | May need to restrict automated decisions while unresolved |
+| **Retraction** | Withdrawing an invalid conclusion/publication | Do not erase historical evidence still needed for reconciliation |
+| **Reclassification** | Changing an asset's protection label | Does not change content or verify factual accuracy |
+| **Deletion/erasure** | Removing data per purpose and applicable conditions | Not every correction request is fulfilled by deletion |
+| **Data enrichment** | Adding new attributes from other sources | Expands data footprint; needs separate purpose and review |
+| **Normalization** | Standardizing representation | Never alter verified meaning or content |
+| **Deduplication/merge** | Combining records determined to be duplicates | Risk of merging two distinct people; needs controls and reversibility |
 
-Ví dụ, chuẩn hóa số điện thoại sang định dạng quốc tế không chứng minh số đó thuộc về người dùng. Một model tăng confidence sau khi huấn luyện lại không tự chứng minh OCR text cũ đã sai hay đúng. Một bản ghi bị yêu cầu correction không tự động được phép chuyển nhãn từ `RESTRICTED` xuống `INTERNAL`.
+For instance, formatting a phone number into E.164 international form does not prove it belongs to the user. Retraining a model with higher confidence does not prove old OCR text was right or wrong. A record under correction review does not automatically qualify for downgrading from `RESTRICTED` to `INTERNAL`.
 
-### Sửa dữ liệu không đồng nghĩa thay đổi lịch sử
+### Correcting data does not mean rewriting history
 
-Một giao dịch đã có chứng từ hoặc một sự kiện kiểm toán có thể cần bảo toàn sự kiện gốc và **ghi nghiệp vụ điều chỉnh/đính chính** thay vì ghi đè. Trong các hệ thống như ledger, append-only logs hay tài liệu có giá trị chứng cứ, việc giữ lịch sử phải theo **mục đích, nghĩa vụ và quyền truy cập**, không mặc nhiên lưu cả hai giá trị mãi mãi.
+Recorded transactions or audit events may require preserving original entries and **appending adjusting/corrective entries** instead of overwriting. In ledgers, append-only logs, or evidential documents, retaining history must follow **purpose, obligations, and access permissions**, never keeping both values forever by default.
 
-## 4. Nguồn phát hiện lỗi và cách tiếp nhận
+## 4. Error detection sources and intake
 
-Một nghi vấn có thể đến từ:
+Concerns can arise from:
 
-- Người có dữ liệu liên quan, người được ủy quyền hoặc bộ phận hỗ trợ.
-- Data steward hoặc business owner phát hiện sai khi đối soát.
-- Schema validator, quality rules, referential integrity, duplicate detector.
-- Dữ liệu đối chiếu từ hệ thống nguồn có thẩm quyền.
-- OCR, parser hoặc model tự động có confidence thấp.
-- Mâu thuẫn giữa database, cache, BI, search index hoặc API.
-- Incident review sau một quyết định sai, export sai hoặc sai nhãn.
-- Yêu cầu điều chỉnh từ processor hoặc hệ thống tích hợp theo workflow đã duyệt.
+- Data subjects, authorized representatives, or support teams.
+- Data stewards or business owners spotting discrepancies during reconciliation.
+- Schema validators, quality rules, referential integrity, or duplicate detectors.
+- Cross-checks against authoritative source systems.
+- Low-confidence OCR, parsers, or automated models.
+- Mismatches across databases, caches, BI, search indexes, or APIs.
+- Incident reviews after wrong decisions, wrong exports, or mislabeling.
+- Adjustment requests from processors or integrated systems under approved workflows.
 
-**Một tín hiệu là ứng viên, không phải bằng chứng kết luận.** Quality monitor có thể nhầm “giá trị khác thường” thành “sai”. Trước khi sửa phải xác minh đối tượng, nguồn và ý nghĩa của field.
+**A signal is a candidate, not final proof.** Quality monitors can mistake "unusual value" for "wrong." Verify subject, source, and field semantics before editing.
 
-### Intake tối thiểu
+### Minimal intake
 
-Một correction request cần có **tham chiếu**, không cần sao chép toàn bộ hồ sơ:
+A correction request needs **references**, not full profile copies:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `correction_request_id` | Định danh idempotent và truy vết |
-| `asset_id` / `field_ref` | Xác định chính xác dữ liệu liên quan |
-| `source_record_version` | Giá trị/version người đề nghị đã xem |
-| `requester_ref` / `requester_type` | Người dùng, người đại diện, steward hoặc service |
+| `correction_request_id` | Idempotent tracking identifier |
+| `asset_id` / `field_ref` | Pinpoints exact affected data |
+| `source_record_version` | Value/version the proposer saw |
+| `requester_ref` / `requester_type` | User, representative, steward, or service |
 | `request_channel` | Portal, support, internal review, quality alert |
-| `reason_code` | Lý do chung: typo, stale, duplicate, OCR mismatch... |
-| `proposed_value_ref` | Tham chiếu an toàn tới giá trị đề nghị khi cần |
-| `evidence_ref` | Link tới bằng chứng đã được kiểm soát |
-| `purpose_ref` | Mục đích cần chỉnh sửa, tránh mở việc tái sử dụng |
-| `detected_at` / `submitted_at` | Thời gian phát hiện và tiếp nhận |
-| `priority/risk` | Mức ảnh hưởng để ưu tiên xử lý |
-| `correlation_id` | Liên kết workflow, API, worker và downstream |
+| `reason_code` | Standardized reason: typo, stale, duplicate, OCR mismatch... |
+| `proposed_value_ref` | Safe reference to proposed value when needed |
+| `evidence_ref` | Link to controlled evidence |
+| `purpose_ref` | Purpose requiring correction, preventing reuse creep |
+| `detected_at` / `submitted_at` | Detection and intake timestamps |
+| `priority/risk` | Impact tier for triage |
+| `correlation_id` | Links workflows, APIs, workers, and downstream |
 
-Không đưa ảnh giấy tờ, raw số định danh, mật khẩu, bản OCR đầy đủ hay token vào **event bus chung, ticket hỗ trợ hoặc audit**. Nếu cần bằng chứng nhạy cảm, tách vào kho có quyền riêng, retention riêng và chỉ gửi tham chiếu tới người được duyệt.
+Never put document photos, raw ID numbers, passwords, full OCR text, or tokens into **shared event buses, support tickets, or audits**. Where sensitive evidence is needed, store it in a restricted vault with separate permissions and retention, passing only references to approved reviewers.
 
-## 5. Source of truth: sửa ở đâu?
+## 5. Source of truth: where should edits happen?
 
-Hệ thống có thể lưu cùng dữ liệu trong **form, operational DB, MDM, CRM, data warehouse, search index, cache và export**. Nếu mỗi nơi tự sửa giá trị, một luồng đồng bộ cũ có thể ghi đè kết quả mới.
+Systems may replicate the same data across **forms, operational DBs, MDM, CRM, data warehouses, search indexes, caches, and exports**. If every store edits independently, older sync jobs can overwrite newer fixes.
 
-Trước khi cập nhật cần biết:
+Before updating, determine:
 
-1. **Field nào** được sửa và thuộc thực thể nào?
-2. **Nguồn nào có thẩm quyền** cho field đó trong activity này?
-3. Giá trị được tạo bởi **người dùng, nhân viên, sensor, OCR, model hay phép tính**?
-4. Quy tắc ưu tiên khi hai nguồn mâu thuẫn là gì?
-5. Bản ghi nguồn đã được **chốt/signed/commit** hay đang trong draft?
-6. Các tài sản dẫn xuất và bên nhận nào đang dùng giá trị đó?
-7. Nếu nguồn ban đầu đã sai, sửa tại **nguồn thật** hay phải ghi thêm correction event và đối soát?
+1. **Which field** is edited and on which entity?
+2. **Which source holds authority** for that field in this activity?
+3. Was the value created by **user, staff, sensor, OCR, model, or calculation**?
+4. What is the precedence rule when two sources conflict?
+5. Is the source record **locked/signed/committed** or still draft?
+6. Which derived assets and recipients currently consume that value?
+7. If the origin was wrong, fix at the **true source** or emit an adjusting event and reconcile?
 
-### Ví dụ quyền sở hữu theo field
+### Example field-level ownership
 
-| Field | Nguồn có thẩm quyền ví dụ | Người quyết định | Không nên tự làm |
+| Field | Example authoritative source | Decision maker | What not to do |
 | --- | --- | --- | --- |
-| Email liên hệ cho ticket | Hồ sơ liên hệ đã xác minh theo workflow | Account/data owner tùy chính sách | Copy từ một CSV cũ chưa đối chiếu |
-| Trạng thái đơn hàng | Order lifecycle service | Order owner | Sửa trực tiếp dashboard BI |
-| Kết quả xác minh | Verification workflow đã duyệt | Reviewer/verification owner | Cho agent hỗ trợ sửa để đóng ticket |
-| OCR text | Output parser gắn nguồn/version | Document-processing owner | Coi confidence cao là sự thật cuối |
-| `verification_status` | Quyết định cuối có kiểm chứng | Authorized reviewer | Đồng bộ ngược từ OCR text bất kỳ |
-| Thống kê BI | Output được tính từ nguồn đã xác định | Analytics owner | Viết đè số báo cáo mà không sửa nguồn lỗi |
-| Nhãn phân loại | Classification/governance source | Data owner theo policy | Gắn public để dễ sửa hoặc chia sẻ |
+| Ticket contact email | Workflow-verified contact record | Account/data owner per policy | Copy from an unreconciled old CSV |
+| Order status | Order lifecycle service | Order owner | Edit BI dashboards directly |
+| Verification outcome | Approved verification workflow | Reviewer/verification owner | Let support agents edit just to close tickets |
+| OCR text | Parser output tagged with source/version | Document-processing owner | Treat high confidence as final truth |
+| `verification_status` | Verified final decision | Authorized reviewer | Sync backward from arbitrary OCR text |
+| BI metrics | Output computed from defined sources | Analytics owner | Overwrite report numbers without fixing source bugs |
+| Classification label | Classification/governance source | Data owner per policy | Mark public just to make editing/sharing easier |
 
-“Master data” không tự có thẩm quyền với mọi field. Có thể một CRM là nguồn liên hệ hiện tại còn hệ thống order lưu **địa chỉ giao tại thời điểm đặt hàng** như một sự kiện lịch sử. Việc người dùng đổi địa chỉ mới **không đồng nghĩa** được ghi đè chứng từ giao hàng cũ.
+"Master data" does not automatically govern every field. A CRM may govern current contacts while the order system retains the **checkout delivery address** as a historical event. A user updating their address **does not authorize** overwriting historical delivery documents.
 
-## 6. Quy trình correction end-to-end
+## 6. End-to-end correction process
 
-Một workflow có thể chia thành các bước:
+A workflow can span these steps:
 
-1. **Receive:** tiếp nhận yêu cầu, gắn mã, chống lặp và xác nhận đã nhận.
-2. **Authenticate/authorize:** xác thực chủ thể và quyền yêu cầu/đại diện, kiểm tra tenant và scope; không hỏi quá nhiều bằng chứng.
-3. **Locate:** xác định asset, field, source version và các hoạt động sử dụng.
-4. **Triage:** phân loại rủi ro, ảnh hưởng tới quyết định đang chạy và mức ưu tiên.
-5. **Review evidence:** đối chiếu nguồn đáng tin và tính hợp lệ của chứng cứ, ghi khi chưa đủ.
-6. **Select resolution:** sửa giá trị, annotation, đánh dấu tranh chấp, thu hồi kết luận, xóa hoặc từ chối có giải thích.
-7. **Approve:** người đúng thẩm quyền duyệt, tách nhiệm vụ với trường rủi ro cao khi policy yêu cầu.
-8. **Apply:** cập nhật tại nguồn có thẩm quyền với revision/transaction phù hợp.
-9. **Propagate:** phát sự kiện, cập nhật materialized view, cache/index, dữ liệu dẫn xuất và các đích đã chia sẻ.
-10. **Verify:** đối soát phiên bản và kết quả downstream, kiểm tra không còn phục vụ giá trị cũ ngoài phạm vi được phép.
-11. **Notify/close:** thông báo người yêu cầu khi thích hợp, lưu quyết định và những ngoại lệ/pending.
-12. **Prevent recurrence:** sửa rule nhập liệu, parser, mapping, contract, nguồn thời gian hoặc quy trình gây sai.
+1. **Receive:** accept request, assign ID, deduplicate, acknowledge receipt.
+2. **Authenticate/authorize:** verify subject and requester/representative authority, tenant, and scope without demanding excessive evidence.
+3. **Locate:** pinpoint asset, field, source version, and active processing usages.
+4. **Triage:** assess risk, impact on in-flight decisions, and priority.
+5. **Review evidence:** check trusted sources and evidence validity; log gaps if insufficient.
+6. **Select resolution:** edit value, annotate, mark disputed, retract conclusion, delete, or explain rejection.
+7. **Approve:** authorized approver signs off; enforce separation of duties for high-risk fields when policy requires.
+8. **Apply:** update at authoritative source with proper revision/transaction controls.
+9. **Propagate:** emit events, update materialized views, caches/indexes, derived data, and shared targets.
+10. **Verify:** reconcile versions and downstream outcomes, ensuring stale copies are no longer served out of scope.
+11. **Notify/close:** inform requester where fitting, persist decision and pending/exception states.
+12. **Prevent recurrence:** fix intake validation, parsers, mappings, contracts, timestamps, or processes causing the bug.
 
-### Sơ đồ xử lý
+### Processing flow diagram
 
 ```mermaid
 flowchart TD
-  A["Tiếp nhận correction request"] --> B["Xác minh người yêu cầu, tenant, scope"]
-  B --> C{"Yêu cầu hợp lệ và xác định được tài sản?"}
-  C -- "Không" --> X["DENIED / NEEDS_INFORMATION; ghi outcome an toàn"]
-  C -- "Có" --> D["Triage tác động và kiểm tra source-of-truth"]
-  D --> E["Đối chiếu bằng chứng/provenance/version"]
-  E --> F{"Đủ chứng cứ để quyết định?"}
-  F -- "Chưa" --> G["DISPUTED / NEEDS_INFORMATION; hạn chế dùng nếu cần"]
+  A["Receive correction request"] --> B["Verify requester, tenant, scope"]
+  B --> C{"Valid request and asset located?"}
+  C -- "No" --> X["DENIED / NEEDS_INFORMATION; log safe outcome"]
+  C -- "Yes" --> D["Triage impact and check source-of-truth"]
+  D --> E["Verify evidence/provenance/version"]
+  E --> F{"Sufficient evidence to decide?"}
+  F -- "Not yet" --> G["DISPUTED / NEEDS_INFORMATION; restrict use if needed"]
   G --> E
-  F -- "Có" --> H["Chọn sửa / chú giải / thu hồi / xóa / từ chối"]
-  H --> I{"Thẩm quyền và policy được đáp ứng?"}
-  I -- "Không" --> J["REJECTED / REVIEW_REQUIRED"]
-  I -- "Có" --> K["Apply theo expected revision + transaction"]
-  K --> L{"Commit thành công?"}
-  L -- "Không" --> M["CONFLICT / FAILED; không tuyên bố đã sửa"]
-  L -- "Có" --> N["Applied event + outbox"]
-  N --> O["Lan truyền source lineage và recipient"]
-  O --> P["Đối soát từng đích và kiểm tra residual risk"]
-  P --> Q["Thông báo/đóng với scope đã xác minh"]
+  F -- "Yes" --> H["Select edit / annotate / retract / delete / reject"]
+  H --> I{"Authority and policy satisfied?"}
+  I -- "No" --> J["REJECTED / REVIEW_REQUIRED"]
+  I -- "Yes" --> K["Apply per expected revision + transaction"]
+  K --> L{"Commit succeeded?"}
+  L -- "No" --> M["CONFLICT / FAILED; never claim fixed"]
+  L -- "Yes" --> N["Applied event + outbox"]
+  N --> O["Propagate via source lineage and recipients"]
+  O --> P["Reconcile each sink and check residual risk"]
+  P --> Q["Notify/close within verified scope"]
 ```
 
-### Không dùng một event “UPDATED” cho mọi trạng thái
+### Do not use one "UPDATED" event for all states
 
-Nên phân biệt `REQUESTED`, `UNDER_REVIEW`, `APPROVED`, `APPLIED`, `PROPAGATION_PENDING` và `COMPLETED`. Một yêu cầu đã được người phụ trách đồng ý **chưa chắc database đã commit**; một database đã sửa **chưa chắc bên nhận đã cập nhật**.
+Distinguish `REQUESTED`, `UNDER_REVIEW`, `APPROVED`, `APPLIED`, `PROPAGATION_PENDING`, and `COMPLETED`. An agent approving a request **does not mean the database committed**; a database commit **does not mean recipients updated**.
 
-## 7. Trạng thái và chuyển trạng thái
+## 7. States and state transitions
 
-Mô hình trạng thái phù hợp giúp các API, UI, scheduler và auditor không đọc nhầm.
+A clear state model prevents APIs, UIs, schedulers, and auditors from misreading progress.
 
-| State | Nghĩa | Lưu ý |
+| State | Meaning | Notes |
 | --- | --- | --- |
-| `SUBMITTED` | Yêu cầu được tiếp nhận | Giá trị hiện tại chưa đổi |
-| `IDENTITY_REVIEW` | Cần xác minh quyền người yêu cầu | Không gửi tiết lộ bổ sung qua phản hồi |
-| `NEEDS_INFORMATION` | Thiếu bằng chứng/asset scope | Không tự ghi giá trị do người đề nghị cung cấp |
-| `UNDER_REVIEW` | Reviewer đánh giá | Có thể đánh dấu disputed |
-| `DISPUTED` | Độ đúng đang bị tranh chấp | Quyết định sử dụng tạm theo mức rủi ro |
-| `APPROVED` | Phương án được duyệt | **Chưa** đồng nghĩa đã áp dụng |
-| `REJECTED` | Không chấp thuận thay đổi | Có lý do và đường xem xét lại nếu phù hợp |
-| `APPLYING` | Hệ thống đang cập nhật | Cần idempotency và kiểm soát concurrency |
-| `CONFLICT` | Revision/source đổi trong khi chờ | Phải đánh giá lại, tránh overwrite mù |
-| `APPLIED` | Đã commit tại nguồn có thẩm quyền | Chưa chứng minh mọi nơi đã đồng bộ |
-| `PROPAGATION_PENDING` | Các hệ phụ đang xử lý | Có monitoring và timeout/escalation |
-| `PARTIALLY_PROPAGATED` | Có hệ nhận, có hệ lỗi | Ghi scope đã xong và cần xử lý |
-| `VERIFIED` | Kết quả phù hợp tiêu chí kiểm tra đã đặt | Bằng chứng không chứa raw payload |
-| `CLOSED` | Workflow kết thúc theo scope giải trình | Không đóng sai nếu còn rủi ro trọng yếu chưa xử lý |
-| `CANCELED/SUPERSEDED` | Yêu cầu bị thay thế hoặc rút hợp lệ | Không tự đảo ngược dữ liệu đã áp dụng |
+| `SUBMITTED` | Request received | Current value unchanged |
+| `IDENTITY_REVIEW` | Need to verify requester authority | Never leak extra info in responses |
+| `NEEDS_INFORMATION` | Missing evidence/asset scope | Never auto-write proposer-supplied values |
+| `UNDER_REVIEW` | Reviewer evaluating | May mark disputed |
+| `DISPUTED` | Accuracy contested | Decide interim usage by risk tier |
+| `APPROVED` | Resolution approved | **Does not** yet mean applied |
+| `REJECTED` | Change declined | Reason and review channel if fitting |
+| `APPLYING` | System updating | Needs idempotency and concurrency checks |
+| `CONFLICT` | Revision/source changed while pending | Re-evaluate rather than overwriting blindly |
+| `APPLIED` | Committed at authoritative source | Does not prove downstream synced |
+| `PROPAGATION_PENDING` | Secondary systems processing | Needs monitoring and timeout/escalation |
+| `PARTIALLY_PROPAGATED` | Some sinks updated, some failed | Record completed vs. remaining scope |
+| `VERIFIED` | Matches defined verification criteria | Evidence contains no raw payloads |
+| `CLOSED` | Workflow finished in accountable scope | Never close wrongly with major unresolved risk |
+| `CANCELED/SUPERSEDED` | Validly withdrawn or replaced | Never auto-revert already applied data |
 
-### State machine minh họa
+### Illustrative state machine
 
 ```mermaid
 stateDiagram-v2
   [*] --> SUBMITTED
   SUBMITTED --> IDENTITY_REVIEW
-  IDENTITY_REVIEW --> NEEDS_INFORMATION: Thiếu xác minh
-  NEEDS_INFORMATION --> IDENTITY_REVIEW: Bổ sung
-  IDENTITY_REVIEW --> UNDER_REVIEW: Đủ quyền
-  UNDER_REVIEW --> DISPUTED: Sự thật đang tranh chấp
-  DISPUTED --> UNDER_REVIEW: Bằng chứng mới
-  UNDER_REVIEW --> REJECTED: Không được duyệt
-  UNDER_REVIEW --> APPROVED: Đã quyết định
+  IDENTITY_REVIEW --> NEEDS_INFORMATION: Missing verification
+  NEEDS_INFORMATION --> IDENTITY_REVIEW: Supplemented
+  IDENTITY_REVIEW --> UNDER_REVIEW: Authorized
+  UNDER_REVIEW --> DISPUTED: Fact contested
+  DISPUTED --> UNDER_REVIEW: New evidence
+  UNDER_REVIEW --> REJECTED: Disapproved
+  UNDER_REVIEW --> APPROVED: Decided
   APPROVED --> APPLYING
-  APPLYING --> CONFLICT: Revision đổi
-  CONFLICT --> UNDER_REVIEW: Xem xét lại
-  APPLYING --> APPLIED: Commit thành công
+  APPLYING --> CONFLICT: Revision changed
+  CONFLICT --> UNDER_REVIEW: Re-review
+  APPLYING --> APPLIED: Commit succeeded
   APPLIED --> PROPAGATION_PENDING
-  PROPAGATION_PENDING --> VERIFIED: Reconciliation đạt
-  PROPAGATION_PENDING --> PARTIALLY_PROPAGATED: Có đích lỗi
-  PARTIALLY_PROPAGATED --> PROPAGATION_PENDING: Retry/khắc phục
+  PROPAGATION_PENDING --> VERIFIED: Reconciliation passed
+  PROPAGATION_PENDING --> PARTIALLY_PROPAGATED: Sink failed
+  PARTIALLY_PROPAGATED --> PROPAGATION_PENDING: Retry/remediate
   VERIFIED --> CLOSED
   REJECTED --> CLOSED
   CLOSED --> [*]
 ```
 
-Đây là **mô hình tham khảo**. Với hệ thống thực cần thêm `EXCEPTION`, `HELD`, `FAILED` hoặc `CANCELED` theo workflow; tránh cho một thay đổi đã `APPLIED` bị “rút lại” bằng cách chỉ xóa event mà không có nghiệp vụ điều chỉnh.
+This is a **reference model**. Production systems may add `EXCEPTION`, `HELD`, `FAILED`, or `CANCELED`; prevent an `APPLIED` change from being "undone" merely by deleting events instead of issuing proper adjusting operations.
 
-## 8. Xác minh người yêu cầu và bảo vệ quyền riêng tư
+## 8. Requester verification and privacy protection
 
-Khi có người yêu cầu sửa một hồ sơ, không nên chỉ kiểm tra họ biết `customer_id` hoặc số điện thoại. Cần xác minh họ có thẩm quyền đối với hồ sơ và hành động, đồng thời **không thu thêm giấy tờ nhạy cảm vượt nhu cầu**.
+When someone requests a profile fix, checking that they know `customer_id` or a phone number is insufficient. Verify authority over the record and action while **never collecting sensitive documents beyond need**.
 
-### Các nguồn yêu cầu
+### Request sources
 
-- **Data subject/khách hàng:** yêu cầu về thông tin liên quan tới họ theo cơ chế được hỗ trợ.
-- **Người đại diện được ủy quyền:** phải xác minh ủy quyền trong phạm vi cho phép.
-- **Nhân viên vận hành:** chỉ được đề nghị/sửa những field thuộc nhiệm vụ.
-- **Data steward/owner:** phê duyệt thay đổi theo phân công.
-- **Automated rule/model:** phát hiện sai lệch, thường là **candidate** cần review tùy rủi ro.
-- **Processor:** có thể cung cấp đề nghị hoặc correction notice theo hợp đồng, nhưng không tự là nguồn thẩm quyền cho mọi dữ liệu.
+- **Data subject/customer:** requests regarding their own info through supported channels.
+- **Authorized representative:** verify delegation within permitted scope.
+- **Operations staff:** propose/edit only fields within their assignment.
+- **Data steward/owner:** approve changes per assignment.
+- **Automated rules/models:** spot discrepancies, usually **candidates** needing risk-based review.
+- **Processors:** submit proposals or correction notices per contract, without automatically governing all data.
 
-### Phòng tránh các kiểu lạm dụng
+### Preventing abuse vectors
 
-1. **BOLA/IDOR:** kẻ gọi sửa hồ sơ người khác bằng cách đổi record ID.
-2. **Mass assignment:** API nhận toàn entity và cho sửa `verification_status`, `risk_score` hoặc `classification` không thuộc quyền.
-3. **Cross-tenant update:** tham số tenant do client tự khai.
-4. **Social engineering:** yêu cầu đổi email để chiếm quyền nhận thông báo hoặc khôi phục tài khoản.
-5. **Privilege escalation:** tài khoản support được sửa giá trị do reviewer chuyên trách quyết định.
-6. **Evidence exfiltration:** bắt người yêu cầu tải lên giấy tờ thừa qua kênh ticket rộng quyền.
-7. **Replay:** gửi lại request correction cũ sau khi bản ghi đã đổi hoặc yêu cầu bị thu hồi.
-8. **Confused deputy:** một service nhận yêu cầu từ user rồi dùng quyền hệ thống sửa nguồn ngoài scope.
+1. **BOLA/IDOR:** caller edits someone else's profile by swapping record IDs.
+2. **Mass assignment:** API accepts whole entities and lets callers alter `verification_status`, `risk_score`, or `classification` out of bounds.
+3. **Cross-tenant update:** client supplies tenant parameter unchecked.
+4. **Social engineering:** requesting email swaps to hijack notifications or account recovery.
+5. **Privilege escalation:** support accounts editing values reserved for specialist reviewers.
+6. **Evidence exfiltration:** forcing requesters to upload superfluous IDs via wide-access ticket channels.
+7. **Replay:** resubmitting old correction requests after records changed or requests were withdrawn.
+8. **Confused deputy:** a service takes user input and uses system credentials to edit out-of-scope sources.
 
-Đối với thay đổi có ảnh hưởng tới quyền tài khoản, thanh toán hoặc quyết định nhạy cảm, cần kiểm tra rủi ro và có thể yêu cầu xác minh bổ sung phù hợp; **không tạo quy tắc “mọi chỉnh sửa đều phải tải ảnh giấy tờ”** nếu không có căn cứ.
+For changes impacting account security, payments, or sensitive decisions, check risk and apply appropriate extra verification; **never adopt "every edit requires uploading an ID photo"** without justification.
 
-## 9. Bằng chứng và provenance: xác minh mà không thu quá mức
+## 9. Evidence and provenance: verifying without over-collecting
 
-Cần phân biệt:
+Distinguish:
 
-- **Giá trị do người dùng khai báo:** có thể là nguồn phù hợp cho sở thích hoặc liên hệ cá nhân, nhưng không tự là chứng cứ cho mọi trường.
-- **Giá trị từ hệ thống nguồn:** có phiên bản, thời gian, owner và giới hạn tin cậy.
-- **Tài liệu chứng cứ:** cần đánh giá authenticity, phạm vi và mức dữ liệu cần xem.
-- **Kết quả OCR/ML:** có confidence và provenance; không mặc nhiên chính xác.
-- **Dữ liệu suy luận/tổng hợp:** có thể thay đổi khi đầu vào hoặc thuật toán đổi; không nên ghi đè lên nguồn gốc.
+- **User-declared values:** valid source for preferences or personal contacts, yet not automatic proof for all fields.
+- **Source-system values:** carry versions, timestamps, owners, and trust boundaries.
+- **Evidential documents:** assess authenticity, scope, and minimal viewing footprint.
+- **OCR/ML outputs:** carry confidence and provenance; not accurate by default.
+- **Inferred/aggregated data:** shifts when inputs or algorithms change; never overwrite origin records.
 
-### Hồ sơ provenance hữu ích
+### Useful provenance profile
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `source_asset_ref` | Tài sản nguồn |
-| `source_version` | Phiên bản nội dung đã dùng |
+| `source_asset_ref` | Source asset |
+| `source_version` | Content version used |
 | `capture_method` | User entry, API, OCR, import, manual reviewer... |
-| `captured_at` | Thời điểm ghi nhận |
-| `effective_at` | Thời điểm giá trị có hiệu lực trong nghiệp vụ |
-| `verified_by` / `review_ref` | Người hoặc workflow xác minh |
-| `evidence_ref` | Tham chiếu đến bằng chứng được phân quyền |
-| `transform_version` | Parser/model/rule đã tạo giá trị |
-| `confidence` | Tín hiệu hỗ trợ, không phải chân lý |
-| `classification` / `purpose_ref` | Điều kiện bảo vệ và sử dụng |
+| `captured_at` | Capture timestamp |
+| `effective_at` | Timestamp value takes effect in business logic |
+| `verified_by` / `review_ref` | Verifying person or workflow |
+| `evidence_ref` | Reference to role-restricted evidence |
+| `transform_version` | Parser/model/rule generating the value |
+| `confidence` | Supporting signal, not absolute truth |
+| `classification` / `purpose_ref` | Protection and usage conditions |
 
-**Không lưu toàn bộ tài liệu hai lần** trong request và audit để tạo “bằng chứng”. Nếu cần so sánh giá trị cũ/mới nhạy cảm, dùng kho thay đổi được phân quyền và retention; audit thông thường chỉ lưu **field ref, version, reason, decision và evidence ref**.
+**Do not store whole documents twice** across requests and audits to create "proof." Where sensitive old/new comparisons are needed, use a separate access-controlled, retention-bounded change store; routine audits need only **field ref, version, reason, decision, and evidence ref**.
 
-### Khi hai nguồn mâu thuẫn
+### When two sources disagree
 
-Không tự chọn `last-write-wins` cho mọi field. Có thể cần một rule:
+Do not default to `last-write-wins` for all fields. Rules may need to:
 
-- Ưu tiên nguồn đã được xác minh cho activity cụ thể.
-- Ưu tiên giá trị theo **effective time** khi xem sự kiện lịch sử.
-- Ghi trạng thái **conflicted/disputed** thay vì tự sửa.
-- Nhờ owner hoặc reviewer đúng thẩm quyền xác minh.
-- Ghi lý do vì sao một nguồn có độ tin cậy cao hơn trong trường hợp đó.
+- Prefer sources verified for the specific activity.
+- Prefer values by **effective time** for historical events.
+- Record **conflicted/disputed** instead of auto-editing.
+- Route to appropriate owners or reviewers for verification.
+- Document why one source carried higher trust in that case.
 
-Ví dụ địa chỉ giao hàng tại thời điểm đơn hoàn thành và địa chỉ liên hệ hiện tại không cần phải trùng nhau; mâu thuẫn biểu kiến có thể không phải lỗi.
+For instance, delivery address at order completion and current contact address need not match; apparent conflicts may not be errors.
 
-## 10. Chọn chiến lược correction theo loại dữ liệu
+## 10. Choosing correction strategies by data type
 
-### Trường liên hệ cập nhật thường xuyên
+### Frequently updated contact fields
 
-Email hoặc số điện thoại phục vụ hỗ trợ có thể được sửa khi người có thẩm quyền xác minh. Tuy nhiên **thay email đăng nhập** có thể ảnh hưởng khôi phục tài khoản và thông báo bảo mật; cần workflow riêng với bước xác minh phù hợp.
+Support emails or phone numbers can be updated once verified by authorized parties. However, **changing login/recovery emails** affects account security and requires dedicated workflows with stronger verification.
 
-### Trường ghi lại sự kiện lịch sử
+### Historical event fields
 
-Trạng thái giao dịch, biên nhận hoặc thông tin đã chốt có thể cần **correction record** hoặc event điều chỉnh để giữ tính giải trình. Không giả định được viết đè lịch sử vì một thông tin hiện tại đã khác.
+Transaction statuses, receipts, or finalized records may need **correction records** or adjusting events to preserve accountability. Never assume history can be overwritten just because current info differs.
 
-### Kết quả suy luận/OCR
+### Inferred/OCR outputs
 
-Nếu OCR sai ký tự, cần xác định:
-- Source image/version chính xác.
-- Parser/model version sinh OCR text.
-- Người có quyền review.
-- Output nào được tạo từ OCR đó.
-- Có cần sửa raw OCR text, tạo **reviewed transcription** hay chỉ cập nhật kết quả xác minh.
+When OCR misreads characters, check:
+- Exact source image/version.
+- Parser/model version generating the OCR text.
+- Authorized reviewer.
+- Which outputs were derived from that OCR.
+- Whether to edit raw OCR text, create a **reviewed transcription**, or update only the verification result.
 
-Một reviewer sửa output OCR không có nghĩa phải sửa ảnh nguồn. Một ảnh nguồn có vấn đề cũng không tự chứng minh bản dịch/summary đã sai theo cùng cách.
+A reviewer fixing OCR output does not mean editing the source image. A flawed source image also does not prove translations/summaries failed identically.
 
-### Bản ghi trùng
+### Duplicate records
 
-Merge trùng **không chỉ là xóa một hàng**. Có thể liên quan quan hệ ticket, lịch sử đơn, ACL, tenant và ID bên ngoài. Tránh gộp hai người chỉ vì trùng tên/điện thoại; cần đánh giá identity resolution, rollback/compensating plan và quyền của từng thực thể.
+Merging duplicates **is not just deleting one row**. It touches ticket links, order histories, ACLs, tenants, and external IDs. Never merge two people solely on matching name/phone; evaluate identity resolution, rollback/compensation plans, and per-entity permissions.
 
-### Trường không còn cần cho mục đích
+### Fields no longer needed for purpose
 
-Đừng sửa một field mà tổ chức **không còn cần thu/lưu** nếu phương án tốt hơn là chấm dứt thu thập và xóa/hạn chế theo retention. Correction không được biến thành lý do giữ thêm bản gốc hoặc evidence vô hạn.
+Do not spend effort fixing a field the organization **no longer needs to collect/retain** when ending collection and deleting/restricting per retention is better. Corrections must never excuse holding source copies or evidence indefinitely.
 
-## 11. Mẫu hồ sơ correction bằng YAML
+## 11. YAML correction record template
 
-Mẫu giả lập sau cho một trường kết quả trích xuất tài liệu. ID, nguồn và trạng thái chỉ dùng để minh họa, không phải dữ liệu cá nhân thật hay một hồ sơ đã được duyệt.
+The simulated template below covers a document-extraction field. IDs, sources, and states are illustrative only, not real personal data or approved records.
 
 ```yaml
 correction_request:
@@ -402,9 +402,9 @@ correction_request:
     retention_policy_ref: CORRECTION-AUDIT-RETENTION
 ```
 
-**Lưu ý:** `state: APPROVED` không đồng nghĩa `APPLIED`; ở ví dụ này `result_revision: null` và `source_apply_status: NOT_YET_APPLIED` thể hiện rõ chưa cập nhật dữ liệu nguồn. Nếu trường cần sửa là thông tin nhạy cảm nguyên văn, thay `old_value_code`/`new_value_code` bằng **tham chiếu tới khu vực được phân quyền**, không đưa raw giá trị vào queue hoặc nhật ký dùng chung.
+**Note:** `state: APPROVED` does not mean `APPLIED`; `result_revision: null` and `source_apply_status: NOT_YET_APPLIED` show the source is not yet updated. If editing verbatim sensitive info, replace `old_value_code`/`new_value_code` with **references to an authorized store**, keeping raw values out of shared queues or logs.
 
-### Mẫu dành cho tranh chấp chưa kết luận
+### Template for unresolved disputes
 
 ```yaml
 correction_request:
@@ -424,22 +424,22 @@ correction_request:
     raw_evidence_logged: false
 ```
 
-“Đang tranh chấp” không phải kết luận người yêu cầu đúng, cũng không tự cho phép xóa sự kiện gốc. Nếu một quyết định gây tác động lớn đang dựa trên giá trị đó, cần xem xét **tạm dừng hoặc dùng quy tắc thận trọng**, theo policy và tình huống.
+"Disputed" neither proves the requester right nor permits deleting original events. If high-impact decisions rely on that value, consider **pausing or applying conservative rules** per policy and context.
 
-## 12. Concurrent correction và bảo vệ revision
+## 12. Concurrent corrections and revision protection
 
-Giả sử hai reviewer cùng mở hồ sơ revision 8.
+Suppose two reviewers open record revision 8 simultaneously.
 
-- Reviewer A phát hiện giá trị nguồn sai và sửa sang revision 9.
-- Reviewer B vẫn giữ màn hình revision 8 rồi gửi yêu cầu sửa theo hiểu biết cũ.
+- Reviewer A spots a wrong source value and updates it to revision 9.
+- Reviewer B still holds revision 8 on screen and submits an edit based on stale knowledge.
 
-Nếu backend dùng `UPDATE ... WHERE id = ?` mà không kiểm tra revision, B có thể vô tình **ghi đè correction A**.
+If the backend runs `UPDATE ... WHERE id = ?` without checking revision, B can accidentally **overwrite A's correction**.
 
 ### Compare-and-set / optimistic locking
 
 ```sql
--- Ví dụ kỹ thuật với giá trị giả và cú pháp SQL phổ biến.
--- Thực hiện trong transaction, các quyền được kiểm tra ở service/DB.
+-- Technical illustration with dummy values and standard SQL syntax.
+-- Executed in a transaction; permissions checked at service/DB.
 UPDATE verification_records
 SET verification_status = :approved_new_status,
     revision = revision + 1,
@@ -449,21 +449,21 @@ WHERE record_id = :authorized_record_id
   AND revision = :expected_revision;
 ```
 
-Nếu số hàng cập nhật = 0, không tự nhận thành công; cần phân biệt **không tồn tại/không có quyền/conflict** theo chính sách disclosure của API, rồi trả kết quả phù hợp. Không retry một correction có tác động cao với revision mới mà bỏ qua review, vì bằng chứng và approval có thể chỉ đúng cho phiên bản trước.
+If 0 rows update, never report success; distinguish **not found/unauthorized/conflict** per API disclosure rules and respond safely. Never silently retry high-impact corrections against a new revision bypassing review, since prior evidence and approvals may apply only to the earlier version.
 
-### Nguy cơ TOCTOU
+### TOCTOU risk
 
-Ngay cả khi reviewer được phân công tại thời điểm mở form, **quyền, nhãn hoặc mục đích có thể đổi** trước lúc apply. Cần kiểm tra lại điều kiện tại commit hoặc dùng transaction/version phù hợp. Quyền `read_masked` không cho phép sửa raw identity hoặc đổi kết luận xác minh.
+Even if a reviewer held assignment when opening the form, **permissions, labels, or purposes may change** before applying. Recheck conditions at commit time or bind via transactions/versions. `read_masked` permission never authorizes editing raw identities or verification conclusions.
 
 ### Idempotency
 
-Client có thể timeout sau commit rồi gửi lại cùng correction request. Dùng `operation_id` hoặc idempotency key liên kết **actor, asset, request/version và payload** để trả kết quả cũ thay vì tăng revision nhiều lần. Cần bảo vệ key khỏi reuse chéo user/tenant.
+Clients may time out post-commit and resend the same correction request. Bind `operation_id` or idempotency keys to **actor, asset, request/version, and payload** to return prior outcomes instead of bumping revisions repeatedly. Protect keys against cross-user/tenant reuse.
 
-## 13. Tính nhất quán của update và audit: transactional outbox
+## 13. Consistency of updates and audits: transactional outbox
 
-Một workflow có thể cập nhật database xong nhưng gửi sự kiện đến downstream thất bại. Nếu chỉ log “sửa xong” và không có hệ thống theo dõi, index/cache/processor có thể tiếp tục dùng dữ liệu cũ.
+A workflow may update the database yet fail to publish downstream events. Logging "fixed" without tracking leaves indexes/caches/processors serving stale data.
 
-### Mô hình tham khảo
+### Reference pattern
 
 ```mermaid
 sequenceDiagram
@@ -478,20 +478,20 @@ sequenceDiagram
   R->>API: Apply approved correction + expected revision
   API->>API: Authz, approval, evidence, policy version
   API->>DB: Begin transaction + compare-and-set
-  API->>OB: Ghi correction event cùng transaction
+  API->>OB: Write correction event in same transaction
   DB-->>API: Commit / conflict
   API-->>R: APPLIED_TO_SOURCE / CONFLICT
-  PUB->>OB: Đọc event chờ phát
+  PUB->>OB: Poll pending events
   PUB->>DS: Event ID + source version + field/asset refs
   DS-->>PUB: ACK / retry / error
-  PUB->>AU: Ghi metadata delivery và reconciliation
+  PUB->>AU: Record delivery metadata and reconciliation
 ```
 
-**Transactional outbox** hữu ích khi metadata và outbox cùng biên transaction, nhưng **không tự bảo đảm exactly-once delivery** tới downstream. Publisher có thể gửi lặp; consumer cần **idempotent update, dedup theo event ID, kiểm tra source revision và policy**.
+**Transactional outbox** helps keep state and outbox writes atomic, yet **does not guarantee end-to-end exactly-once delivery** downstream. Publishers can retry; consumers still need **idempotent updates, event-ID dedup, source-revision checks, and policy checks**.
 
-### Không đẩy raw giá trị nhạy cảm vào event chung
+### Never push raw sensitive values into broad events
 
-Một event correction thường chỉ cần:
+A correction event typically needs only:
 
 ```json
 {
@@ -506,15 +506,15 @@ Một event correction thường chỉ cần:
 }
 ```
 
-Consumer được phép có thể **re-fetch field từ nguồn có kiểm soát** bằng service identity và action riêng. Không nên gửi ảnh giấy tờ, OCR text hoặc full before/after image tới tất cả subscriber chỉ để thông báo dữ liệu đã đổi.
+Authorized consumers can **re-fetch fields from controlled sources** using service identities and scoped actions. Never send document images, OCR text, or full before/after snapshots to every subscriber just to signal data changed.
 
-### Trường hợp downstream cần giá trị mới
+### When downstream needs the new value
 
-Nếu hợp đồng event thật sự yêu cầu một giá trị, chỉ gửi **trường được phê duyệt cho đúng bên nhận**, theo label, purpose, tenant, destination và retention. Một event tối thiểu không tự là anonymous hoặc an toàn nếu `assetRef` cho phép liên kết dữ liệu cá nhân.
+If an event contract genuinely requires a value, emit only **fields approved for that exact recipient** per label, purpose, tenant, destination, and retention. A minimal event is not automatically anonymous or safe if `assetRef` links to personal data.
 
-## 14. Pseudocode: correction an toàn từ request tới nguồn
+## 14. Pseudocode: safe correction from request to source
 
-Đoạn Python dưới đây là **mã giả để thảo luận thiết kế**, không phải implementation production. Nó minh họa kiểm tra quyền, bằng chứng, revision, update, outbox và trạng thái.
+The Python snippet below is **pseudocode for design discussion**, not production implementation. It illustrates checking permissions, evidence, revisions, updates, outbox, and states.
 
 ```python
 def apply_correction(request_id, actor, repository, policy, approvals):
@@ -580,58 +580,58 @@ def apply_correction(request_id, actor, repository, policy, approvals):
     return {"status": "APPLIED_TO_SOURCE"}
 ```
 
-### Giới hạn cần giải quyết khi triển khai
+### Gaps to address in real implementations
 
-- `field_ref` **không được** dùng làm tên cột SQL động chưa qua allowlist.
-- `approved_value_ref` phải được phân quyền và kiểm tra gắn đúng request/asset/version, không lấy từ client tùy ý.
-- Cần xử lý **zero-row update** và các ngoại lệ transaction đúng trạng thái, không phát `APPLIED` sau rollback.
-- Hàm trả ở trong transaction phải có quy tắc rõ về ghi **attempted/denied/conflict audit** độc lập; rollback không thể được xem là đã giữ sự kiện nếu không có thiết kế riêng.
-- Outbox event nên được ghi **atomic với thay đổi nguồn**, còn bên nhận vẫn có thể chậm/lỗi.
-- Mỗi lần correction cần kiểm tra quyền của **người yêu cầu, người phê duyệt và người áp dụng**, cùng khả năng xung đột lợi ích.
-- Nếu dữ liệu có tính lịch sử/bút toán, thay `update_field_conditionally` bằng **correction event/compensating transaction** phù hợp; không sửa trực tiếp tài sản có ràng buộc bất biến.
-- Không ghi raw dữ liệu nhạy cảm trong exception, tracing hoặc analytics.
+- `field_ref` must **never** interpolate into dynamic SQL column names without allowlisting.
+- `approved_value_ref` must be authorized and bound to the exact request/asset/version—never arbitrary client input.
+- Handle **zero-row updates** and transaction exceptions properly; never emit `APPLIED` after rollback.
+- Early returns inside transactions need clear rules for logging independent **attempted/denied/conflict audits**; rolled-back transactions cannot preserve audit rows without separate design.
+- Outbox events should commit **atomically with source updates**, while recipients may still lag or fail.
+- Every correction must check permissions of **requester, approver, and applier**, plus potential conflicts of interest.
+- For historical/ledger data, replace `update_field_conditionally` with **correction events/compensating transactions** rather than mutating immutable records.
+- Keep raw sensitive data out of exceptions, tracing, and analytics.
 
-## 15. Correction scope: sửa field, bản ghi hay kết luận?
+## 15. Correction scope: edit a field, record, or conclusion?
 
-Một đề nghị “email sai” có thể được áp trên:
+A "wrong email" report might target:
 
-- **Profile email hiện hành**.
-- **Email liên hệ của ticket cụ thể**.
-- **Bản snapshot email tại thời điểm đặt hàng**.
-- **Email dùng để xác thực tài khoản**.
-- **Email đã được gửi cho processor/đối tác**.
-- **Các bản email trong log, export và BI**.
+- **Current profile email**.
+- **Ticket-specific contact email**.
+- **Checkout email snapshot**.
+- **Account authentication email**.
+- **Email already sent to processors/partners**.
+- **Copies in logs, exports, and BI**.
 
-Không nên ghi đè tất cả vì chúng có **mục đích và ý nghĩa thời gian khác nhau**.
+Do not overwrite all of them because they carry **different purposes and temporal meanings**.
 
-### Ví dụ thay đổi địa chỉ
+### Address change example
 
-Khách hàng đã đặt hàng trong quá khứ tại địa chỉ A, nay chuyển đến B. **Địa chỉ hiện tại** cần đổi sang B sau xác minh; **địa chỉ giao của đơn đã hoàn thành** có thể vẫn phản ánh đúng sự kiện lịch sử A. Nếu đơn còn đang giao, địa chỉ đích cần một workflow thay đổi riêng, có tác động tới đơn vị vận chuyển và điều kiện thực hiện.
+A customer placed past orders at Address A and has now moved to B. **Current address** updates to B after verification; **delivery address on completed orders** may still accurately reflect historical event A. If an order is currently in transit, changing the destination needs a dedicated workflow impacting the carrier and fulfillment conditions.
 
-### Effective time và recorded time
+### Effective time and recorded time
 
-Có thể cần lưu:
+Consider tracking:
 
-- `valid_from` / `valid_to`: giá trị có hiệu lực trong thế giới nghiệp vụ.
-- `recorded_at`: thời điểm hệ thống ghi nhận hoặc sửa.
-- `source_version`: bản nguồn được sử dụng khi ra quyết định.
+- `valid_from` / `valid_to`: when value holds in the business world.
+- `recorded_at`: when the system logged or edited it.
+- `source_version`: source copy used during a decision.
 
-Ví dụ địa chỉ có hiệu lực từ ngày 1 nhưng được hệ thống nhận ngày 3. Truy vấn “địa chỉ tại ngày 2” và “hệ thống biết gì tại ngày 2” là hai câu hỏi khác. **Bitemporal data** có thể hữu ích trong những hệ thống có yêu cầu lịch sử, nhưng không phải lý do mặc định lưu mọi before/after giá trị cá nhân vô thời hạn.
+For example, an address took effect on Day 1 yet was entered on Day 3. Querying "address on Day 2" vs. "what the system knew on Day 2" are distinct questions. **Bitemporal data** helps in history-heavy systems, yet never justifies storing every personal before/after value forever by default.
 
-## 16. Lan truyền correction qua data lineage
+## 16. Propagating corrections via data lineage
 
-Một giá trị sai hiếm khi ở một nơi. Hệ thống có thể có **các bản sao và dẫn xuất**.
+A wrong value rarely lives in one place. Systems hold **copies and derived assets**.
 
 ```mermaid
 flowchart TD
-  SRC["Nguồn có thẩm quyền + revision"] --> COR["Correction được áp + event"]
+  SRC["Authoritative source + revision"] --> COR["Applied correction + event"]
   COR --> CACHE["Cache / session / CDN"]
-  COR --> API["API view / export"]
+  COR --> API["API views / exports"]
   COR --> IDX["Search index / OCR / RAG"]
-  COR --> BI["ETL / BI / materialized view"]
-  COR --> EVT["Event / webhook / DLQ"]
-  COR --> PROC["Processor / đối tác đã nhận"]
-  COR --> BK["Backup / archive / test"]
+  COR --> BI["ETL / BI / materialized views"]
+  COR --> EVT["Events / webhooks / DLQs"]
+  COR --> PROC["Processors / recipients"]
+  COR --> BK["Backups / archives / test"]
   CACHE --> VER["Reconcile version, scope, outcome"]
   API --> VER
   IDX --> VER
@@ -639,37 +639,37 @@ flowchart TD
   EVT --> VER
   PROC --> VER
   BK --> VER
-  VER --> CLOSE["Đóng khi đáp ứng tiêu chí và ghi pending"]
+  VER --> CLOSE["Close when criteria met and log pending"]
 ```
 
-### Ma trận tác động
+### Impact matrix
 
-| Đích | Rủi ro sau correction | Hướng xử lý |
+| Sink | Post-correction risk | Handling direction |
 | --- | --- | --- |
-| **Read replica** | Đọc giá trị cũ do replication lag | Theo dõi phiên bản và độ trễ; chặn quyết định nhạy cảm khi stale |
-| **Cache/session** | Tiếp tục trả thông tin sai | Invalidate theo key có tenant/asset/version; TTL dự phòng |
-| **Search index** | Trả snippet hoặc bộ lọc dựa giá trị cũ | Reindex/remove, kiểm tra kết quả tìm kiếm |
-| **API response** | DTO lấy từ source khác hoặc query cũ | Kiểm tra contract, field, source of truth |
-| **CSV/PDF export** | Bản đã phát hành vẫn sai | Correction notice hoặc thay bản export theo khả năng và nghĩa vụ |
-| **Event/webhook** | Consumer giữ state cũ | Event điều chỉnh theo contract và idempotency |
-| **ETL/data warehouse** | Raw/curated report sai | Backfill có scope, version và báo cáo impact |
-| **BI aggregate** | Số lượng/tỷ lệ cũ sai | Recompute và giải thích kỳ/snapshot đã chỉnh |
-| **OCR/AI summary** | Kết luận dựa trên nguồn cũ | Re-evaluate output, invalidate cache, rà model/prompt |
-| **RAG chunk** | Retrieval trích dữ liệu sai | Xác minh nguồn/ACL, reindex hoặc chặn chunk cũ |
-| **Backup/restore** | Phục hồi giá trị sai cũ | Replay correction và deletion/ACL sau restore |
-| **Processor** | Bên ngoài dùng dữ liệu cũ | Thông báo sửa theo hợp đồng, theo dõi xác nhận và hạn chế |
-| **Test/staging** | Dataset cũ chứa thông tin sai hoặc thật | Ưu tiên synthetic; xử lý bản production đã sao chép nếu có |
-| **Log/audit** | Chứa raw giá trị sai | Không chỉnh sửa lịch sử một cách che giấu; hạn chế, xử lý retention theo policy |
+| **Read replicas** | Reads stale value due to replication lag | Track versions and lag; block sensitive decisions when stale |
+| **Caches/sessions** | Keeps serving wrong info | Invalidate by tenant/asset/version keys; fallback TTL |
+| **Search indexes** | Returns snippets or filters on old values | Reindex/remove, test search queries |
+| **API responses** | DTO reads another source or stale query | Check contracts, fields, source of truth |
+| **CSV/PDF exports** | Already-issued copies remain wrong | Correction notice or replacement file per feasibility and duties |
+| **Events/webhooks** | Consumers hold stale state | Adjusting events per contract and idempotency |
+| **ETL/data warehouse** | Raw/curated reports wrong | Scoped backfill, versioning, and impact disclosure |
+| **BI aggregates** | Old counts/rates inaccurate | Recompute and document adjusted periods/snapshots |
+| **OCR/AI summaries** | Conclusions built on stale sources | Re-evaluate outputs, invalidate caches, audit models/prompts |
+| **RAG chunks** | Retrieval cites inaccurate data | Verify sources/ACLs, reindex or block old chunks |
+| **Backups/restores** | Restores old wrong values | Replay corrections and deletions/ACLs post-restore |
+| **Processors** | External parties use old data | Notify per contract, track acknowledgments and limits |
+| **Test/staging** | Old datasets hold wrong or real info | Prefer synthetic; handle any copied production data |
+| **Logs/audits** | Contain raw wrong values | Never silently falsify history; restrict access, handle retention per policy |
 
-**Không coi “cache đã hết TTL” là bằng chứng mọi copy đã đúng.** Cần biết user/recipient có thể đã tải giá trị cũ trước đó và giới hạn kỹ thuật để thông báo hoặc thu hồi theo từng kênh.
+**Never treat "cache TTL expired" as proof every copy is fixed.** Recognize that users/recipients may have downloaded old values earlier, and respect technical limits on notifying or recalling per channel.
 
-## 17. Lan truyền mà không tạo một nguồn sai khác
+## 17. Propagating without creating a competing source of truth
 
-### Hướng đi ưu tiên
+### Preferred direction
 
-Nguồn có thẩm quyền **quyết định** phiên bản mới; những hệ còn lại **nhận thông báo và tự đồng bộ theo contract**. Tránh để mỗi consumer đưa ra “giá trị đúng” riêng rồi gửi ngược về nguồn khi không có thiết kế hòa giải.
+The authoritative source **decides** the new version; other systems **receive notices and sync per contract**. Avoid letting each consumer invent its own "right value" and write back upstream without a reconciliation design.
 
-Ví dụ:
+Example:
 
 ```text
 Source revision 21 = PENDING_REVIEW
@@ -683,139 +683,139 @@ Partner copy 21       -> correction notice, await acknowledgment
 RAG chunk source v21  -> block/reindex before retrieval
 ```
 
-Một event revision 21 tới trễ **không được ghi đè** revision 22. Consumer cần kiểm tra event ID, source revision, ordering và quyền. Với queue at-least-once, một correction có thể được nhận nhiều lần; idempotent consumer cần tránh ghi thêm nhiều bản hay rollback về giá trị cũ.
+A late revision 21 event **must not overwrite** revision 22. Consumers must check event ID, source revision, ordering, and permissions. Under at-least-once queues, corrections may arrive multiple times; idempotent consumers must avoid double-writing or rolling back to old values.
 
-### Bản sao không thể sửa trực tiếp
+### Copies that cannot be edited in place
 
-Một file PDF đã được tải, email đã gửi hoặc báo cáo đã công bố không thể luôn được chỉnh sửa “tại chỗ”. Có thể cần:
+Downloaded PDFs, sent emails, or published reports often cannot be edited "in place." Options may include:
 
-- Phát **bản sửa mới** có ID/version.
-- Gửi thông báo đính chính cho người nhận được xác định.
-- Đánh dấu bản cũ là **superseded** ở nơi còn kiểm soát.
-- Hạn chế/quản lý link và bản export tạm.
-- Ghi phạm vi đã thông báo, bên nhận chưa xác nhận và rủi ro còn lại.
+- Issuing a **revised version** with ID/version.
+- Sending errata notices to identified recipients.
+- Marking old versions **superseded** where still controllable.
+- Restricting/managing temporary links and exports.
+- Recording notified scope, unconfirmed recipients, and residual risk.
 
-Không hứa “correction đã lan đến mọi nơi” nếu bên thứ ba, bản offline hoặc backup không có xác nhận.
+Never promise "the correction propagated everywhere" when third parties, offline copies, or backups lack confirmation.
 
-## 18. Dữ liệu đang tranh chấp và xử lý quyết định nhạy cảm
+## 18. Disputed data and handling sensitive decisions
 
-Trong một số workflow, **dùng dữ liệu chưa chắc đúng để ra quyết định** có thể gây hậu quả lớn hơn việc sửa chậm.
+In some workflows, **acting on uncertain data** causes greater harm than slower remediation.
 
-Ví dụ status xác minh bị nghi là `VERIFIED` sai; nếu downstream tự cho phép chia sẻ dữ liệu hoặc thực hiện giao dịch vì status đó, correction workflow cần **giảm rủi ro đang diễn ra** trong lúc review.
+For instance, if a verification status is suspected to be wrongly `VERIFIED` and downstream auto-permits data sharing or transactions based on it, the workflow must **reduce ongoing risk** during review.
 
-Các biện pháp tùy chính sách và mức ảnh hưởng:
+Measures depending on policy and impact:
 
-1. Đánh dấu field/record là `DISPUTED` hoặc `REVIEW_REQUIRED`.
-2. Giới hạn một số hành động dựa vào giá trị đang bị tranh chấp.
-3. Chuyển quyết định sang review người có thẩm quyền khi cần.
-4. Hiển thị mức độ chắc chắn/nguồn theo cách không tiết lộ thông tin ngoài quyền.
-5. Giữ riêng giá trị nguồn và ý kiến/correction claim, không gộp chúng thành “sự thật” chưa xác minh.
-6. Sau quyết định, ghi lý do và thực hiện cập nhật/notification/kiểm tra tác động.
+1. Flag the field/record as `DISPUTED` or `REVIEW_REQUIRED`.
+2. Restrict certain actions relying on the contested value.
+3. Route decisions to authorized human reviewers where needed.
+4. Surface confidence/source indicators without leaking out-of-scope info.
+5. Keep source values separate from opinions/correction claims rather than merging into unverified "fact."
+6. Post-decision, record rationale and trigger updates/notifications/impact checks.
 
-Không nên để một người chỉ cần gửi correction request bất kỳ là có thể vô hiệu hóa mọi hoạt động của người khác. **Cơ chế hạn chế tạm thời** phải dựa vào rủi ro, xác minh và chống lạm dụng, không tự là một quyền admin.
+Never let any user disable another user's operations merely by filing an arbitrary correction request. **Temporary restrictions** must rely on risk, verification, and anti-abuse controls, not act as an unguarded admin kill switch.
 
-## 19. Correction và dữ liệu lịch sử: retention, provenance, audit
+## 19. Corrections and historical data: retention, provenance, audits
 
-Correction workflow thường muốn lưu “giá trị trước và sau” để giải thích quyết định. Nhưng lưu hai bản raw vĩnh viễn có thể **tăng dữ liệu** và trái mục tiêu minimization.
+Correction workflows often want to keep "before and after" values to explain decisions. Yet keeping dual raw copies forever **inflates data volume** and conflicts with minimization.
 
-### Tách ba vùng
+### Separating three zones
 
-1. **Current authoritative state:** giá trị hiện được dùng trong workflow.
-2. **Restricted correction evidence/history:** metadata/bằng chứng còn cần để kiểm toán hoặc đối soát theo mục đích và retention được duyệt.
-3. **Operational audit:** event ID, actor, asset/field ref, reason, outcome, version, timestamp, không chứa payload nhạy cảm.
+1. **Current authoritative state:** value actively used in workflows.
+2. **Restricted correction evidence/history:** metadata/evidence still required for audit or reconciliation under approved purpose and retention.
+3. **Operational audits:** event ID, actor, asset/field ref, reason, outcome, version, timestamp—excluding sensitive payloads.
 
-Với field nhạy cảm, audit thường **không cần nguyên old/new values**. Có thể tham chiếu tới bản ghi evidence có quyền riêng và thời hạn riêng, hoặc ghi mã trạng thái không nhạy cảm khi đủ. Bản gốc của chứng từ bất biến có thể cần giữ vì mục đích độc lập, nhưng không mặc nhiên cho nhóm support đọc.
+For sensitive fields, audits usually **do not need verbatim old/new values**. Reference a separately scoped, retention-bounded evidence record, or log non-sensitive status codes when sufficient. Immutable original documents may need retention for independent obligations without automatically letting support staff read them.
 
-### Khi nào nên xóa thay vì sửa?
+### When should you delete instead of fix?
 
-Nếu field đã được thu không có purpose còn hiệu lực và không có nghĩa vụ giữ phù hợp, ưu tiên chấm dứt thu thập và **xóa/giảm dữ liệu** thay vì tốn công “sửa cho đúng” rồi tiếp tục giữ không cần thiết. Với dữ liệu còn phải lưu, có thể hạn chế quyền, không tiếp tục chia sẻ hoặc dùng trong AI training ngoài mục đích.
+If a field was collected without a remaining valid purpose or retention obligation, prioritize stopping collection and **deleting/minimizing** rather than spending effort "fixing" it only to keep storing it needlessly. For data still requiring retention, restrict access and stop sharing or out-of-purpose AI training.
 
-### Yêu cầu xóa và yêu cầu sửa khác nhau
+### Deletion requests differ from correction requests
 
-Một cá nhân có thể đề nghị sửa một giá trị sai, đề nghị xóa dữ liệu hoặc cả hai. Workflow phải xác định **phạm vi và điều kiện pháp lý áp dụng** cho từng yêu cầu; không tự cho rằng tất cả trường hợp đều phải xóa ngay hoặc đều phải giữ vì “cần audit”.
+An individual may ask to fix wrong values, delete data, or both. Workflows must determine **applicable scope and legal conditions** per request—never assume all cases mean instant deletion or indefinite retention "for audit."
 
-## 20. Correction trong AI, OCR và RAG
+## 20. Corrections in AI, OCR, and RAG
 
-Một pipeline AI có thể sản sinh thông tin không chính xác hoặc suy luận không được hỗ trợ bởi nguồn. Khi một kết quả bị sửa, cần nhìn cả **dữ liệu đầu vào, phép biến đổi, model, output và các bản lưu**.
+AI pipelines can generate inaccurate facts or inferences unsupported by sources. When fixing outputs, examine **inputs, transformations, models, outputs, and stored copies**.
 
-### Các tầng cần xem xét
+### Layers to examine
 
-| Tầng | Ví dụ lỗi | Correction thích hợp |
+| Layer | Example error | Appropriate correction |
 | --- | --- | --- |
-| **Input/source** | Form nhập sai ngày | Xác minh và sửa nguồn có thẩm quyền |
-| **OCR/transcription** | Nhầm ký tự, bỏ dòng | Rà source version, tạo bản OCR đã review |
-| **Extraction** | Map nhầm field giữa hai người | Sửa mapping, gắn provenance, replay có kiểm soát |
-| **Classification** | Nhãn hoặc category sai | Workflow đổi nhãn có approval/audit riêng |
-| **Derived status** | `verification_status` tính từ OCR lỗi | Recompute/review theo logic và quyền |
-| **RAG index** | Chunk cũ hoặc thiếu ACL | Reindex/remove và filter quyền trước prompt |
-| **Prompt/tool result** | Serialize raw record ngoài purpose | Thu hẹp projection, kiểm tra tool authorization |
-| **Model answer** | Tóm tắt sai hoặc kết luận không có nguồn | Đính chính output nếu còn lưu/chia sẻ, đánh giá nguồn |
-| **Analytics/training set** | Dữ liệu sai được đưa vào tập eval/train | Đánh giá purpose, provenance, cách sửa/loại tập dữ liệu |
+| **Input/source** | Form entered wrong date | Verify and fix authoritative source |
+| **OCR/transcription** | Misread character, skipped line | Check source version, produce reviewed OCR copy |
+| **Extraction** | Swapped fields between two people | Fix mapping, attach provenance, controlled replay |
+| **Classification** | Wrong label or category | Relabel workflow with separate approval/audit |
+| **Derived status** | `verification_status` computed from bad OCR | Recompute/review per logic and permissions |
+| **RAG index** | Stale chunks or missing ACLs | Reindex/remove and filter permissions pre-prompt |
+| **Prompt/tool results** | Serialized raw records beyond purpose | Narrow projections, verify tool authorization |
+| **Model answers** | Wrong summary or ungrounded claim | Correct retained/shared outputs, check sources |
+| **Analytics/training sets** | Bad data entered eval/train sets | Review purpose, provenance, dataset fix/exclusion |
 
-### Không hứa một nút xóa sẽ “sửa model”
+### Never promise a delete button "fixes the model"
 
-Sửa nguồn và xóa một chunk RAG **không đồng nghĩa** có thể xóa một ảnh hưởng khỏi mọi model đã huấn luyện. Nếu dữ liệu đã được sử dụng để training/evaluation, cần quy trình riêng theo nguồn, mô hình, nhà cung cấp và cam kết liên quan; không tuyên bố đã loại bỏ mọi ảnh hưởng khi chưa xác minh.
+Fixing the source and dropping a RAG chunk **does not mean** removing an influence from already-trained model weights. If data entered training/evaluation, follow dedicated processes per source, model, vendor, and commitments; never claim complete removal without verification.
 
-### Quy trình sửa nội dung RAG
+### RAG content correction workflow
 
-1. Xác định `source_asset_id`, `source_version`, `chunk_id` và index version.
-2. Kiểm tra source đã sửa và nhãn/ACL hiện hành.
-3. Chặn hoặc đánh dấu stale chunk trước retrieval nếu sai lệch có rủi ro.
-4. Re-chunk/re-embed hoặc remove theo policy.
-5. Invalidate cache liên quan subject/tenant/purpose/source version.
-6. Test câu hỏi tái hiện bằng **dữ liệu giả**, không cần in raw hồ sơ production vào log.
-7. Chỉ công bố hoàn tất khi truy vấn đã xác minh đúng quyền, source và version.
+1. Identify `source_asset_id`, `source_version`, `chunk_id`, and index version.
+2. Check corrected source and active labels/ACLs.
+3. Block or mark stale chunks pre-retrieval if inaccuracies carry risk.
+4. Re-chunk/re-embed or remove per policy.
+5. Invalidate caches scoped by subject/tenant/purpose/source version.
+6. Test reproduction queries using **synthetic data** without printing raw production profiles to logs.
+7. Declare completion only after queries confirm right permissions, source, and version.
 
-## 21. Correction khi đã chia sẻ cho processor hoặc đối tác
+## 21. Corrections after sharing with processors or partners
 
-Một tổ chức có thể là bên gửi dữ liệu cho nhà cung cấp OCR, dịch vụ giao hàng, email, CRM, BI hoặc đối tác xác minh. Khi thông tin bị sửa tại nguồn, cần xem **bên nhận có còn dùng giá trị sai và họ có trách nhiệm gì**.
+Organizations may share data with OCR vendors, couriers, email providers, CRMs, BI tools, or verification partners. When source info changes, assess **whether recipients still use bad values and what duties apply**.
 
 ### Transfer correction contract
 
-Một hợp đồng hoặc quy trình tích hợp nên xác định:
+Integration contracts or procedures should specify:
 
-- Field và dữ liệu nào đã được gửi theo mục đích nào.
-- Bên nhận nào đang giữ bản copy, log, archive hay subprocessor copy.
-- Có cơ chế **correction notice/update event** và cách kiểm tra identity/authorization của bên gửi không?
-- Người nhận cập nhật vào nơi nào, có cần thời hạn xử lý và retry không?
-- Trường hợp bên nhận đã dùng dữ liệu sai để ra quyết định hoặc phát sinh bản xuất thì xử lý ra sao?
-- Quyền truy cập/retention của **giá trị cũ** trong lịch sử bên nhận.
-- Bằng chứng nhận, áp dụng, từ chối, lỗi hoặc không thể xử lý.
-- Những giới hạn với bản offline, lưu trữ bất biến và quyền của downstream.
+- Which fields and data were sent for which purposes.
+- Which recipients hold copies, logs, archives, or subprocessor copies.
+- Whether **correction notices/update events** exist and how sender identity/authorization is checked.
+- Where recipients apply updates, response SLAs, and retries.
+- How to handle cases where recipients already acted on wrong data or produced exports.
+- Access permissions/retention on **old values** in recipient histories.
+- Evidence of receipt, application, rejection, failure, or inability to process.
+- Limitations regarding offline copies, immutable archives, and downstream rights.
 
-Không đưa nguyên ảnh giấy tờ hoặc full before/after data vào webhook correction chỉ vì cần truyền thông báo. Dùng **asset ref/version, field code và hợp đồng cụ thể**, cho phép bên nhận đã duyệt lấy giá trị tối thiểu qua API có quyền khi cần.
+Never attach raw document photos or full before/after dumps into correction webhooks just to notify. Use **asset ref/version, field codes, and specific contracts**, letting approved recipients fetch minimal values via authorized APIs when needed.
 
-## 22. Backup, restore và tránh resurrect dữ liệu sai
+## 22. Backups, restores, and preventing resurrection of wrong data
 
-Một bản backup có thể chứa giá trị cũ đã được sửa ở production. Nếu restore snapshot mà không đối soát, hệ thống có thể **phục hồi dữ liệu sai**, phát event cũ và tái đồng bộ sai sang cache/BI/processor.
+Backups may contain old values already corrected in production. Restoring a snapshot unreconciled can **bring back bad data**, emit stale events, and re-corrupt caches/BI/processors.
 
-### Runbook restore theo nguyên tắc
+### Principled restore runbook
 
-1. Restore trong vùng cách ly; chưa mở endpoint hoặc job phát dữ liệu ra ngoài.
-2. Đọc trạng thái correction và deletion/ACL **hiện hành** từ nguồn đáng tin còn có thể truy cập.
-3. Áp migration và replay/đối soát những correction hợp lệ đã xảy ra sau snapshot.
-4. Xử lý event ordering; không cho revision cũ ghi đè correction mới.
-5. Reindex/invalidate cache, BI và RAG theo version.
-6. Kiểm tra quyền, retention và thay đổi classification trước khi mở phục vụ.
-7. Ghi những điều chưa thể phục hồi/đối soát, không tuyên bố mọi dữ liệu đã đúng khi thiếu bằng chứng.
+1. Restore into an isolated zone before opening external endpoints or outbound jobs.
+2. Read **current** correction, deletion, and ACL states from accessible trusted sources.
+3. Run migrations and replay/reconcile valid post-snapshot corrections.
+4. Enforce event ordering; prevent stale revisions from overwriting newer corrections.
+5. Reindex/invalidate caches, BI, and RAG by version.
+6. Verify permissions, retention, and classification updates before reopening traffic.
+7. Document anything unrecoverable/unreconciled—never claim all data is right without evidence.
 
-Không nên sửa trực tiếp mọi bản backup cũ nếu kiến trúc và nghĩa vụ không cho phép; cần **chế độ hạn chế, thời hạn backup và quy trình reconciliation khi restore**. Correction trail phải đủ để phục hồi trạng thái đúng mà không lưu raw dữ liệu nhạy cảm trong audit không cần thiết.
+Do not directly edit old backups if architecture and obligations forbid it; maintain **restricted modes, backup expiration, and restore-time reconciliation**. Correction trails must suffice to restore accurate state without dumping raw sensitive data into audits needlessly.
 
-## 23. Audit: chứng minh quyết định mà không lộ dữ liệu
+## 23. Auditing: proving decisions without exposing data
 
-Một correction event nên đủ giải thích:
+A correction event should clearly explain:
 
-- Ai tạo yêu cầu và người đó có quan hệ/thẩm quyền gì?
-- Tài sản, field, tenant, nhãn và purpose nào?
-- Source version và policy version nào?
-- Ai đã đánh giá/duyệt và dựa trên bằng chứng tham chiếu nào?
-- Loại resolution: sửa, chú giải, thu hồi, xóa, từ chối?
-- Commit có thành công không, result revision là gì?
-- Downstream nào đã ack, đích nào pending hoặc lỗi?
-- Khi nào yêu cầu được tiếp nhận, áp dụng và đóng?
-- Trường hợp nào bị retry/conflict hoặc quyết định bị thay thế?
+- Who submitted the request and what authority/relationship they held?
+- Which asset, field, tenant, label, and purpose?
+- Which source version and policy version?
+- Who reviewed/approved and using which referenced evidence?
+- Resolution type: edit, annotate, retract, delete, reject?
+- Did commit succeed, and what is the resulting revision?
+- Which downstream targets acked, which remain pending or failed?
+- When was the request received, applied, and closed?
+- Were there retries/conflicts or superseded decisions?
 
-### Mẫu audit metadata
+### Audit metadata template
 
 ```yaml
 event_id: CORR-AUDIT-EXAMPLE-014
@@ -849,51 +849,51 @@ privacy:
   audit_retention_ref: CORRECTION-AUDIT-RETENTION
 ```
 
-**`APPLIED_TO_SOURCE` không phải `PROPAGATION_VERIFIED`.** Audit cần bảo vệ tính toàn vẹn và quyền đọc; người tạo correction không nên có quyền tự sửa/xóa audit để che dấu hành vi. Mọi retained actor/asset ID có thể là metadata liên quan cá nhân, cũng cần retention và minimization.
+**`APPLIED_TO_SOURCE` is not `PROPAGATION_VERIFIED`.** Audits require integrity protection and read restrictions; correction authors must never alter/delete audit trails to cover actions. Retained actor/asset IDs remain personal-linkable metadata requiring retention and minimization.
 
-### Không dùng audit làm hồ sơ dữ liệu gốc thứ hai
+### Do not turn audits into a second source database
 
-In nguyên JSON trước/sau, ảnh giấy tờ, OCR text, mật khẩu hoặc access token vào audit có thể tạo **một bản sao nhạy cảm khó xóa và rộng quyền hơn nguồn**. Nếu phải giữ bằng chứng, tách kho restricted evidence theo policy và chỉ tham chiếu từ audit.
+Printing raw before/after JSON, ID photos, OCR text, passwords, or access tokens into audits creates **a sensitive copy harder to delete and more broadly readable than the source**. If evidence must be kept, separate it into a policy-governed restricted evidence vault and reference it from audits.
 
-## 24. Kiểm thử workflow: dữ liệu đúng, quyền đúng, lịch sử đúng
+## 24. Testing the workflow: right data, right permissions, right history
 
-Dùng dữ liệu giả và identity/service account test. Các ca kiểm thử nên gồm **được phép, bị từ chối, cạnh tranh, lỗi một phần và phục hồi**.
+Use synthetic data and test identities/service accounts. Test cases should cover **permitted, denied, concurrent, partial-failure, and recovery** paths.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Chủ thể hợp lệ yêu cầu sửa email liên hệ của hồ sơ được phép | Tiếp nhận, xác minh, đối chiếu source; không tự sửa nhầm email đăng nhập |
-| Người ngoài tenant gửi request cho case tenant khác | `DENY`, không lộ thông tin hồ sơ |
-| Client tự sửa field `verification_status` bằng mass assignment | Chặn vì action/role/field không được phép |
-| Request có bằng chứng chưa xác minh | `NEEDS_INFORMATION` hoặc `DISPUTED`, không ghi đè |
-| OCR confidence thấp nhưng model đề xuất giá trị mới | Candidate cần review tùy risk, không tự coi đúng |
-| Owner duyệt correction trên source version 12 | Áp đúng asset/field/version; tạo revision 13 |
-| Approval cũ được dùng khi source đã lên revision 14 | `CONFLICT/REVIEW_REQUIRED`, không overwrite |
-| Hai reviewer sửa cùng revision | Chỉ update thỏa CAS commit; bên sau conflict |
-| Client timeout rồi gửi lại cùng operation ID | Idempotency: không tạo correction lặp |
-| DB commit nhưng publisher chưa gửi event | Outbox còn event, backlog/lag được theo dõi |
-| Publisher gửi trùng event | Consumer dedup và không ghi bản sao/rollback sai |
-| Event revision thấp đến sau revision cao | Không thay state mới bằng dữ liệu cũ |
-| Search index chưa reindex | Không phục vụ kết quả stale cho use case nhạy cảm ngoài policy |
-| RAG tiếp tục trả chunk sai sau correction | Test phát hiện, chặn/reindex/invalidate |
-| BI report sau correction vẫn dùng số cũ | Recompute/annotate theo kỳ và provenance |
-| Bên nhận đã tải CSV bản cũ | Ghi version và quy trình thông báo/đính chính, không hứa sửa file offline |
-| Processor không xác nhận correction notice | `PARTIALLY_PROPAGATED` hoặc pending, có escalation |
-| Source được sửa nhưng snapshot backup chứa bản cũ | Restore test phải replay correction trước serving |
-| Correction ghi raw số định danh vào log | Contract logging test thất bại |
-| Hệ thống giữ raw old/new mãi trong audit | Privacy/retention review phải ngăn mặc định này |
-| Hai hồ sơ trùng tên được đề xuất merge | Không merge chỉ theo tên, cần identity evidence |
-| Hệ thống nhận request sửa hành vi lịch sử đúng thời điểm | Không overwrite sự kiện, xem correction/annotation |
-| Client gắn `classification=PUBLIC` trong payload correction | Server không tin client classification; đánh giá nhãn riêng |
-| Source-of-truth không sẵn sàng | Review/retry theo policy, không chọn giá trị “mới nhất” từ cache |
-| Field không còn purpose được duyệt | Cân nhắc xóa/hạn chế thay vì tiếp tục sửa và giữ |
-| Requester rút đề nghị sau khi đã apply | Không xóa event; xem workflow điều chỉnh mới |
-| Cùng case nhưng một field nằm trong object JSON nested | Chỉ field được duyệt được sửa; không nhận cả object |
-| Correction thành công, nhưng audit event ghi outcome failed | Reconcile state/event, cảnh báo tính nhất quán |
+| Valid subject requests edit to authorized record contact email | Accepted, verified, checked against source; never wrongly edits login email |
+| Cross-tenant user submits request for another tenant's case | `DENY`, leaks no record info |
+| Client tries editing `verification_status` via mass assignment | Blocked as unauthorized action/role/field |
+| Request carries unverified evidence | `NEEDS_INFORMATION` or `DISPUTED`, no overwrite |
+| Low OCR confidence yet model suggests new value | Routed to risk-based review, never auto-accepted |
+| Owner approves correction on source version 12 | Applies to right asset/field/version; produces revision 13 |
+| Stale approval used after source reached revision 14 | `CONFLICT/REVIEW_REQUIRED`, no overwrite |
+| Two reviewers edit same revision | Only CAS-matching commit succeeds; second gets conflict |
+| Client times out and retries same operation ID | Idempotency: no duplicate corrections |
+| DB commits yet publisher hasn't sent event | Outbox holds event; backlog/lag monitored |
+| Publisher delivers duplicate event | Consumer dedups without duplicates or bad rollbacks |
+| Lower-revision event arrives after higher revision | Newer state not reverted to old data |
+| Search index un-reindexed | Stale results blocked for sensitive use cases per policy |
+| RAG keeps returning bad chunk post-correction | Test catches it, blocks/reindexes/invalidates |
+| BI report post-correction still shows old figures | Recomputed/annotated by period and provenance |
+| Recipient already downloaded old CSV | Version tracked and notice/errata workflow run; no promise to recall offline files |
+| Processor fails to ack correction notice | `PARTIALLY_PROPAGATED` or pending, escalated |
+| Source edited yet backup holds old version | Restore test replays corrections before serving |
+| Correction logs raw ID numbers | Contract logging test fails |
+| System retains raw old/new forever in audits | Privacy/retention review blocks default retention |
+| Two identical-name profiles proposed for merge | Do not merge on name alone; require identity evidence |
+| Request to edit historically accurate event | Do not overwrite event; evaluate correction/annotation |
+| Client tags `classification=PUBLIC` in correction payload | Server ignores client label; assesses label independently |
+| Source-of-truth unavailable | Review/retry per policy; never pick "latest" from cache |
+| Field lacks approved purpose | Consider deletion/restriction rather than fixing and keeping |
+| Requester withdraws proposal post-apply | Do not erase events; use new adjusting workflow |
+| Nested JSON object field edited | Only approved field changes; never accept whole object |
+| Correction succeeds yet audit logs failed | Reconcile state/events, trigger consistency alert |
 
-### Bộ assertion dạng pseudocode
+### Pseudocode assertion suite
 
 ```text
-GIVEN correction được duyệt trên asset revision 12
+GIVEN correction approved on asset revision 12
 WHEN apply transaction commits
 THEN authoritative revision == 13
  AND allowed field matches approved decision
@@ -917,154 +917,154 @@ THEN correction and current access/deletion policies are reconciled
  BEFORE affected data is served
 ```
 
-### Không kiểm thử chỉ qua response
+### Do not test via responses alone
 
-Một API trả `200 OK` không chứng minh DB commit đúng, event không bị mất, data mart đã cập nhật hoặc backup không resurrect lỗi. Cần integration tests qua repository/query, event/outbox, consumer, index và đối soát version.
+An API returning `200 OK` proves neither DB commit accuracy, zero dropped events, updated data marts, nor restore safety. Write integration tests across repositories/queries, events/outbox, consumers, indexes, and version reconciliation.
 
-## 25. Chỉ số chất lượng và vận hành correction
+## 25. Quality and operational metrics for corrections
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| `correction_requests_received` | Có bao nhiêu yêu cầu theo loại field/nguồn và kênh? |
-| `request_identity_verified_rate` | Bao nhiêu request được xác minh quyền đúng? |
-| `correction_review_latency` | Từ tiếp nhận đến quyết định mất bao lâu? |
-| `correction_apply_latency` | Từ approval đến cập nhật nguồn mất bao lâu? |
-| `propagation_lag` | Các downstream nhận revision mới sau bao lâu? |
-| `pending_downstream_count` | Có bao nhiêu đích chưa đồng bộ/ack? |
-| `stale_values_served_after_correction` | Có trường hợp tiếp tục phục vụ dữ liệu cũ sai không? |
-| `reopened_or_recorrected_cases` | Tỷ lệ sửa lại một field nhiều lần do nguồn lỗi? |
-| `unauthorized_correction_attempts` | Có bao nhiêu request sai quyền/tenant/action? |
-| `merge_or_duplicate_errors` | Có phát hiện gộp nhầm/trùng gây ảnh hưởng không? |
-| `data_quality_rule_false_alerts` | Rule phát hiện sai có làm tốn review không? |
-| `unverified_automatic_fixes` | Số tác vụ tự sửa khi không đủ policy/evidence |
-| `raw_sensitive_value_in_audit` | Audit/log có chứa payload không nên lưu không? |
-| `correction_retention_exceptions` | Bằng chứng/lịch sử bị kéo dài ngoài policy bao nhiêu? |
-| `processor_correction_ack_pending` | Bên nhận nào chưa xác nhận chỉnh sửa? |
-| `restore_reintroduced_wrong_value` | Restore có làm giá trị sai quay lại không? |
+| `correction_requests_received` | How many requests by field type/source and channel? |
+| `request_identity_verified_rate` | Share of requests properly authority-verified? |
+| `correction_review_latency` | How long from intake to decision? |
+| `correction_apply_latency` | How long from approval to source update? |
+| `propagation_lag` | How fast do downstream targets adopt new revisions? |
+| `pending_downstream_count` | How many targets await sync/ack? |
+| `stale_values_served_after_correction` | Are bad old values still served post-edit? |
+| `reopened_or_recorrected_cases` | Rate of repeated fixes on a field due to faulty origins? |
+| `unauthorized_correction_attempts` | Attempts failing permission/tenant/action checks? |
+| `merge_or_duplicate_errors` | Impactful false merges/duplicates detected? |
+| `data_quality_rule_false_alerts` | Noisy rules wasting review effort? |
+| `unverified_automatic_fixes` | Auto-edits run without policy/evidence sufficiency? |
+| `raw_sensitive_value_in_audit` | Audits/logs containing disallowed payloads? |
+| `correction_retention_exceptions` | Evidence/histories extended past policy? |
+| `processor_correction_ack_pending` | Which recipients haven't confirmed edits? |
+| `restore_reintroduced_wrong_value` | Did restores resurrect bad values? |
 
-Mỗi KPI cần định nghĩa **scope, nguồn dữ liệu, owner và cách đo không thu dư**. Đừng đánh giá thành công bằng “càng nhiều bản ghi sửa càng tốt”: nhiều correction có thể phản ánh nguồn lỗi liên tục. Đồng thời “ít yêu cầu correction” có thể do người dùng **không có kênh thông báo sai**.
+Every KPI needs defined **scope, data source, owner, and non-excessive measurement**. Never measure success by "more edits are better": high corrections may signal broken sources. Equally, "few correction requests" may mean users **lack error-reporting channels**.
 
-### Ưu tiên theo tác động
+### Prioritize by impact
 
-Không tự dùng một SLA cố định cho mọi field. Một typo ở note ít dùng và một trạng thái xác minh sai đang điều khiển quyền truy cập có mức ảnh hưởng khác nhau. Chính sách cần xác định **rủi ro, tốc độ phản ứng, tiêu chí đóng và điều kiện thông báo** tương xứng, đối chiếu các yêu cầu hiện hành nếu có.
+Avoid a single fixed SLA for every field. A typo in a rarely used note differs vastly from a wrong verification status gating access rights. Policies must align **risk, response speed, closure criteria, and notification rules** proportionately against applicable obligations.
 
-## 26. Quản trị vai trò và phê duyệt
+## 26. Governance roles and approvals
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Requester/data subject** | Nêu sai lệch và tài sản liên quan, cung cấp chứng cứ cần thiết nếu phù hợp |
-| **Support/intake agent** | Tiếp nhận có minimization, hướng dẫn và chuyển đúng owner |
-| **Business/data owner** | Xác định source-of-truth, quyết định nghiệp vụ, phạm vi field |
-| **Data steward** | Quản lý inventory, provenance, quality rules, lineage |
-| **Privacy function khi liên quan** | Xem yêu cầu dữ liệu cá nhân, minimization, retention, điều kiện xử lý |
-| **Security/IAM** | Kiểm tra authn/authz, tenant, role, lạm dụng request, log/audit |
-| **Engineering/API owner** | Implement validation, CAS, transaction/outbox, API contract |
-| **Downstream/BI owner** | Reindex/recompute/backfill/ack, kiểm tra bản dẫn xuất |
-| **Processor/vendor owner** | Liên hệ bên ngoài, theo dõi correction notice và bản sao |
-| **Reviewer có thẩm quyền** | Chấp thuận/từ chối theo policy, đặc biệt với sửa nhạy cảm |
-| **Operations/SRE** | Monitoring, retry, restore reconciliation và xử lý sự cố |
+| **Requester/data subject** | Report errors and affected assets, supply needed evidence where fitting |
+| **Support/intake agent** | Minimal intake, guide users, route to right owner |
+| **Business/data owner** | Define source-of-truth, business decisions, field scope |
+| **Data steward** | Manage inventory, provenance, quality rules, lineage |
+| **Privacy function when relevant** | Assess personal data requests, minimization, retention, processing conditions |
+| **Security/IAM** | Authn/authz, tenants, roles, abuse prevention, logs/audits |
+| **Engineering/API owner** | Implement validation, CAS, transactions/outbox, API contracts |
+| **Downstream/BI owner** | Reindex/recompute/backfill/ack, verify derived copies |
+| **Processor/vendor owner** | Coordinate externally, track correction notices and copies |
+| **Authorized reviewer** | Approve/reject per policy, especially sensitive edits |
+| **Operations/SRE** | Monitoring, retries, restore reconciliation, incident response |
 
-**Phân tách nhiệm vụ** cần dựa trên rủi ro: với thay đổi có thể mở quyền, tác động tài chính hoặc kết luận xác minh, người đề nghị và người duyệt có thể cần độc lập theo policy. Không mặc định một admin database được quyền sửa nội dung nghiệp vụ hoặc kết luận bảo mật chỉ vì họ có khả năng kỹ thuật.
+**Separation of duties** must reflect risk: for edits opening permissions, altering finances, or changing verification outcomes, proposer and approver may require independence per policy. Never assume a database admin holds authority to decide business values or security conclusions merely because they hold technical write access.
 
-### Điều kiện thay đổi policy
+### Policy change conditions
 
-Khi thêm một field mới, model mới hoặc processor mới, cần kiểm tra **ai có thẩm quyền xác nhận độ đúng và correction sẽ lan truyền đi đâu**. Nếu không có owner và rule phục hồi, đừng tạo trường nhạy cảm mới rồi mặc định “sửa bằng ticket thủ công”.
+When adding new fields, models, or processors, verify **who holds authority to confirm accuracy and where corrections must propagate**. Without owners and recovery rules, never introduce sensitive fields assuming "we'll fix it via manual tickets."
 
-## 27. Những lỗi thiết kế thường gặp
+## 27. Common design mistakes
 
-1. **Chỉ sửa UI:** backend, export và search vẫn giữ giá trị sai.
-2. **Chỉ sửa database nguồn:** cache, BI, AI/RAG và processor không đồng bộ.
-3. **Tin giá trị client tự gửi:** thiếu quyền, bằng chứng và nguồn có thẩm quyền.
-4. **Tin giá trị đúng định dạng là đúng thực tế:** schema không xác minh ownership/nguồn.
-5. **Coi model confidence cao là bằng chứng cuối cùng:** bỏ qua provenance và review.
-6. **Dùng một source-of-truth cho mọi field:** không xét context, thời điểm và ownership.
-7. **Ghi đè sự kiện lịch sử đã chốt:** mất tính giải trình hoặc làm sai đối soát.
-8. **Giữ cả old/new raw vô hạn trong audit:** tăng rủi ro privacy và retention.
-9. **Đánh đồng approval với applied:** phản hồi thành công trước commit hoặc khi transaction rollback.
-10. **Không dùng optimistic concurrency:** sửa sau ghi đè sửa trước.
-11. **Retry không idempotent:** lặp correction làm tăng revision và nhân bản thông báo.
-12. **Không kiểm tra quyền tại apply:** reviewer hết phân công nhưng form cũ vẫn dùng được.
-13. **Mass assignment ở API:** client sửa field nội bộ, label hoặc status ngoài quyền.
-14. **Không phân biệt dispute và correction:** một người thắc mắc khiến hệ thống tự sửa theo ý họ.
-15. **Làm giàu dữ liệu quá mức để xác minh:** yêu cầu ảnh/ID không cần thiết.
-16. **Xem log như bản sao nguồn:** log chứa thông tin nhạy cảm và không được sửa đúng retention.
-17. **Không kiểm soát event order:** revision cũ đến sau ghi đè revision mới.
-18. **Không có source lineage:** không xác định output nào cần cập nhật.
-19. **Reindex RAG nhưng không kiểm tra ACL:** trả đúng giá trị cho sai người.
-20. **Gọi lại AI để “sửa” mà không giới hạn input:** gửi thêm dữ liệu không cần tới provider.
-21. **Không thông báo bản export đã phát hành:** người nhận tiếp tục dùng bản sai.
-22. **Tin processor đã sửa chỉ vì webhook 200:** chưa chắc application/backup của họ đã cập nhật.
-23. **Không kiểm tra backup restore:** correction bị đảo ngược khi phục hồi.
-24. **Chỉ theo dõi số request hoàn thành:** bỏ qua stale data vẫn phục vụ sau sửa.
-25. **Sửa dữ liệu không còn cần giữ:** bỏ lỡ cơ hội minimization/xóa.
-26. **Dùng một thời hạn giữ cho evidence và dữ liệu nguồn:** không theo purpose và nghĩa vụ riêng.
-27. **Gộp hai hồ sơ bằng khóa yếu:** gây liên kết sai thông tin hai người/tenant.
-28. **Không có cách xem xét lại khi request bị từ chối:** thiếu khả năng giải trình.
-29. **Làm correction trực tiếp trong BI:** bản nguồn tiếp tục phát giá trị sai.
-30. **Đóng khi primary đã apply nhưng downstream còn lỗi trọng yếu:** tạo nhận định hoàn tất không đúng phạm vi.
+1. **Fixing only the UI:** backend, exports, and search retain bad values.
+2. **Fixing only the source DB:** caches, BI, AI/RAG, and processors drift out of sync.
+3. **Trusting client-supplied values:** lacks permissions, evidence, and authoritative sources.
+4. **Assuming valid format means factual accuracy:** schemas do not verify ownership/sources.
+5. **Treating high model confidence as final proof:** bypasses provenance and review.
+6. **Using one source-of-truth for all fields:** ignores context, time, and ownership.
+7. **Overwriting locked historical events:** destroys accountability or breaks reconciliation.
+8. **Keeping raw old/new values forever in audits:** raises privacy and retention risks.
+9. **Equating approval with applied:** reporting success before commit or upon rollback.
+10. **Omitting optimistic concurrency:** later edits overwrite earlier ones.
+11. **Non-idempotent retries:** repeated corrections bump revisions and spam notifications.
+12. **Skipping apply-time permission checks:** unassigned reviewers submit stale forms.
+13. **API mass assignment:** clients edit internal fields, labels, or statuses out of authority.
+14. **Failing to separate disputes from corrections:** any question triggers blind edits.
+15. **Over-enriching to verify:** demanding unneeded ID photos.
+16. **Treating logs as source copies:** logs carry sensitive info without proper retention fixes.
+17. **Ignoring event ordering:** stale revisions arrive late and overwrite newer ones.
+18. **Lacking source lineage:** unable to tell which outputs need updates.
+19. **Reindexing RAG without checking ACLs:** serves accurate values to wrong people.
+20. **Calling AI again to "fix" without limiting inputs:** leaks unneeded data to providers.
+21. **Not notifying issued exports:** recipients keep using bad files.
+22. **Assuming processor fixed data from HTTP 200:** their apps/backups may remain stale.
+23. **Skipping backup restore checks:** corrections get reverted on recovery.
+24. **Tracking only closed request counts:** overlooks stale values still served post-edit.
+25. **Fixing data no longer needed:** misses minimization/deletion opportunity.
+26. **Using one retention period for evidence and source data:** ignores distinct purposes and obligations.
+27. **Merging two profiles on weak keys:** mislinks info across people/tenants.
+28. **Lacking appeal/review paths on rejections:** breaks accountability.
+29. **Editing directly in BI:** source continues emitting bad data.
+30. **Closing when primary applies despite major downstream failures:** misstates actual completion scope.
 
-## 28. Bài thực hành tổng hợp: sửa dữ liệu từ OCR tới đối tác
+## 28. Capstone practice exercise: correcting data from OCR to partners
 
-Một nền tảng hỗ trợ và xác minh tài khoản lưu:
+A support and account-verification platform stores:
 
-- **A — `customer_profile`:** email liên hệ, trạng thái tài khoản, tenant.
-- **B — `identity_document`:** ảnh giấy tờ chỉ dùng trong activity xác minh đặc biệt.
-- **C — `identity_ocr_text`:** kết quả OCR từ B, có thể chứa số định danh.
-- **D — `verification_status`:** kết luận được reviewer phê duyệt.
-- **E — `support_ticket`:** trạng thái, người được phân công và nội dung câu hỏi.
-- **F — `search_index` và `rag_chunks`:** trích xuất từ E/C, có chunk nguồn cũ.
-- **G — `analytics_report`:** số ca đã xác minh theo tuần, tính từ D.
-- **H — `partner_webhook`:** gửi trạng thái D cho đối tác được duyệt.
-- **I — `debug_log`, `backup`, `test_dataset` và `OCR processor`:** có thể giữ bản sao.
-- **J — `correction_audit`:** ghi request, review, kết quả và downstream status.
+- **A — `customer_profile`:** contact email, account status, tenant.
+- **B — `identity_document`:** document photos used only in specialized verification activities.
+- **C — `identity_ocr_text`:** OCR output from B, potentially containing ID numbers.
+- **D — `verification_status`:** reviewer-approved conclusion.
+- **E — `support_ticket`:** status, assignee, and question contents.
+- **F — `search_index` and `rag_chunks`:** extracted from E/C, holding old source chunks.
+- **G — `analytics_report`:** weekly verified case counts derived from D.
+- **H — `partner_webhook`:** pushes D status to approved partners.
+- **I — `debug_log`, `backup`, `test_dataset`, and `OCR processor`:** may hold copies.
+- **J — `correction_audit`:** records requests, reviews, outcomes, and downstream statuses.
 
-Một khách hàng báo rằng email liên hệ ở A không còn đúng. Đồng thời reviewer phát hiện C có ký tự sai khiến kết luận D từ `PENDING_REVIEW` bị chuyển nhầm thành `VERIFIED`. H đã nhận `VERIFIED`; F còn chứa C cũ; G đã tính số liệu và I có bản nguồn cũ.
+A customer reports the contact email in A is no longer right. Simultaneously, a reviewer spots a typo in C that flipped D from `PENDING_REVIEW` to `VERIFIED`. H already received `VERIFIED`; F retains old C; G already computed metrics; and I holds old source copies.
 
-### Yêu cầu
+### Requirements
 
-1. Liệt kê **hai correction workflow riêng** cho email liên hệ và kết luận xác minh; giải thích khác biệt về thẩm quyền và bằng chứng.
-2. Xác định source of truth cho A, B, C, D; loại giá trị nào là **sự kiện lịch sử**, loại nào là current state?
-3. Thiết kế intake tối thiểu có ID, actor, tenant, asset/field, source revision, reason, evidence ref mà không lưu raw giấy tờ.
-4. Mô tả khi nào correction nên là **UPDATE field**, khi nào cần **annotation/retraction/compensating event**.
-5. Đề xuất trạng thái `DISPUTED` hoặc giới hạn sử dụng D khi kết luận có thể gây hậu quả trong lúc review.
-6. Viết một update có `expected_revision` và giải thích xử lý conflict, idempotent retry và outbox.
-7. Lập bảng downstream impact cho E, F, G, H, I, J; chỉ rõ kết quả nào cần ack/reindex/recompute và hạn chế xóa.
-8. Đề xuất cách xử lý G đã xuất báo cáo và H đã nhận trạng thái sai, không hứa thu hồi mọi bản sao đã tải.
-9. Thiết kế audit event không lưu raw B/C, xác định retention của evidence và khi nào được xóa.
-10. Viết ba test dương, sáu test âm, một test event ordering và một test restore từ snapshot trước correction.
+1. List **two separate correction workflows** for contact email and verification conclusion; explain authority and evidence differences.
+2. Identify source of truth for A, B, C, D; which values are **historical events** vs. current state?
+3. Design minimal intake with ID, actor, tenant, asset/field, source revision, reason, and evidence ref without storing raw ID docs.
+4. Describe when correction should **UPDATE a field** vs. **annotate/retract/compensating event**.
+5. Propose `DISPUTED` states or usage limits on D when conclusions risk harm during review.
+6. Write an update using `expected_revision` and explain conflict, idempotent retry, and outbox handling.
+7. Build a downstream impact table for E, F, G, H, I, J; specify ack/reindex/recompute and deletion constraints.
+8. Propose handling for already-issued G reports and wrong H partner states without promising recall of all downloaded copies.
+9. Design audit events without logging raw B/C, defining evidence retention and deletion timing.
+10. Write three positive tests, six negative tests, one event-ordering test, and one pre-correction backup restore test.
 
-### Gợi ý giải
+### Solution hints
 
-| Tài sản | Xử lý phù hợp | Quyền và giới hạn |
+| Asset | Appropriate handling | Permissions and limits |
 | --- | --- | --- |
-| **A — Email** | Xác minh chủ thể/đại diện và sửa trường liên hệ thuộc workflow thích hợp | Không đồng nghĩa tự đổi email đăng nhập/khôi phục tài khoản |
-| **B — Ảnh nguồn** | Không sửa chỉ vì OCR sai | Giữ/xóa theo purpose, retention, nhãn và quyền xác minh |
-| **C — OCR** | Tạo bản transcription đã review hoặc correction gắn source version | Không đưa raw OCR vào log/event chung |
-| **D — Kết luận** | Reviewer xác minh, thu hồi/đính chính status nếu sai | Không cho support agent tự sửa; cân nhắc hạn chế khi DISPUTED |
-| **E — Ticket** | Refresh projection hoặc ghi correction notice phù hợp | Đúng tenant, assignment và need-to-know |
-| **F — Search/RAG** | Chặn/reindex chunk stale, invalidate cache | Kiểm tra source version, classification, ACL trước prompt |
-| **G — BI** | Recompute kỳ bị ảnh hưởng, ghi provenance/output version | Không tự công khai nhóm nhỏ hoặc raw records |
-| **H — Partner** | Correction event theo contract tối thiểu, theo dõi ack | Không gửi ảnh B/C; không nói họ đã xóa mọi bản khi chưa kiểm tra |
-| **I — Bản sao** | Kiểm kê retention, processor, test/backup; reconcile sau restore | Không xóa dữ liệu còn nghĩa vụ nhưng không mở quyền ngoài purpose |
-| **J — Audit** | Actor/asset/version/reason/outcome/ack status | Không lưu toàn bộ old/new raw, B/C hoặc token |
+| **A — Email** | Verify subject/representative and edit contact field in proper workflow | Does not automatically change login/recovery email |
+| **B — Source photo** | Do not alter merely because OCR erred | Keep/delete per verification purpose, retention, label, and permissions |
+| **C — OCR** | Create reviewed transcription or correction tagged with source version | Keep raw OCR out of shared logs/events |
+| **D — Conclusion** | Reviewer verifies, retracts/amends status if wrong | Support agents cannot edit; restrict usage while DISPUTED |
+| **E — Ticket** | Refresh projection or record fitting correction notice | Proper tenant, assignment, and need-to-know |
+| **F — Search/RAG** | Block/reindex stale chunks, invalidate caches | Check source version, classification, ACLs pre-prompt |
+| **G — BI** | Recompute affected period, record provenance/output version | Never expose small groups or raw records publicly |
+| **H — Partner** | Minimal contract correction event, track acks | Never send B/C images; never claim all copies deleted unverified |
+| **I — Copies** | Inventory retention, processor, test/backups; reconcile post-restore | Do not delete obligated records, yet never widen out-of-purpose access |
+| **J — Audit** | Actor/asset/version/reason/outcome/ack status | Store no full raw old/new, B/C, or tokens |
 
-**Ba test dương:** người có quyền sửa đúng email liên hệ; reviewer phê duyệt sửa D và transaction tạo revision/event; BI/RAG cập nhật đúng version sau khi nhận correction.
+**Three positive tests:** authorized user fixes right contact email; reviewer approves D edit and transaction creates revision/event; BI/RAG adopt right version post-correction.
 
-**Sáu test âm:** tenant khác gửi request; support tự sửa D; model tự ghi D không review; request stale revision; event cũ đến sau event mới; audit chứa ảnh B/OCR C; một bản log raw vẫn còn ở processor. **Test ordering:** revision 13 đến trước revision 12 không bị rollback. **Test restore:** snapshot với status cũ phải replay correction và chính sách truy cập/xóa trước khi mở phục vụ.
+**Six negative tests:** cross-tenant request; support edits D; model auto-writes D unreviewed; stale-revision request; old event arrives after new event; audit holds B photo/C OCR; raw log persists at processor. **Ordering test:** revision 13 arriving before revision 12 is not rolled back. **Restore test:** snapshot with old status must replay corrections and access/deletion policies before serving.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Giá trị vượt qua validation regex có chắc đúng thực tế không?
-- Một yêu cầu đã được `APPROVED` có chứng minh database đã sửa không?
-- OCR sai có tự làm ảnh nguồn sai không?
-- Cùng email hiện tại mới có phải ghi đè email trong mọi giao dịch quá khứ không?
-- Có thể sửa thẳng dashboard BI mà không xử lý nguồn không?
-- Event `DATA_CORRECTION_APPLIED` có chứng minh processor đã cập nhật mọi bản không?
-- Correction có cho phép giữ giá trị cũ và toàn bộ chứng cứ vô thời hạn không?
-- Khi source đã sửa nhưng RAG chunk còn cũ, có được cho model đọc chunk rồi yêu cầu “đừng trả lời sai” không?
+- Does passing regex validation prove real-world truth?
+- Does `APPROVED` prove the database was updated?
+- Does bad OCR make the source image wrong?
+- Must a new current email overwrite emails on all past transactions?
+- Can BI dashboards be patched directly without fixing sources?
+- Does `DATA_CORRECTION_APPLIED` prove every processor updated all copies?
+- Does correction justify retaining old values and all evidence forever?
+- When the source changed yet RAG chunks are stale, may the model read stale chunks if instructed "don't answer wrongly"?
 
-Cả tám câu trả lời đều là **không**. Cần xem **source, quyền, bằng chứng, phạm vi thời gian, quyết định thực thi và trạng thái downstream**.
+All eight answers are **no**. Inspect **sources, permissions, evidence, time bounds, execution decisions, and downstream state**.
 
-## Ghi nhớ
+## Takeaways
 
-**Correction workflow là chuỗi có thể kiểm chứng từ phát hiện sai lệch đến sửa/đính chính dữ liệu và xác nhận những nơi sử dụng đã cập nhật phù hợp.** Thiết kế tốt không chỉ xét field mới đúng định dạng mà còn xác minh **source of truth, provenance, người yêu cầu, thẩm quyền, evidence, asset version và effective time**. Việc áp dụng cần **CAS/transaction, idempotency, outbox và audit metadata**; việc lan truyền cần theo dõi **cache, index, BI, event, processor, backup, test và AI/RAG**. Một số giá trị phải được sửa, một số cần chú thích hoặc thu hồi kết luận; dữ liệu không còn purpose có thể cần được giảm hoặc xóa. Trong mọi trường hợp, **không tạo thêm bản sao raw không cần thiết, không che giấu lịch sử cần thiết và không tuyên bố hoàn tất vượt phạm vi đã được xác minh**.
+**A correction workflow is a verifiable chain from detecting discrepancies to correcting/annotating data and confirming consuming locations updated properly.** Good design checks not just whether new fields match formats, but verifies **source of truth, provenance, requester, authority, evidence, asset version, and effective time**. Execution needs **CAS/transactions, idempotency, outbox, and audit metadata**; propagation tracks **caches, indexes, BI, events, processors, backups, tests, and AI/RAG**. Some values must be corrected, some annotated or retracted; data lacking remaining purpose may need minimization or deletion. In every case, **never create superfluous raw copies, never conceal needed history, and never declare completion beyond verified scope**.

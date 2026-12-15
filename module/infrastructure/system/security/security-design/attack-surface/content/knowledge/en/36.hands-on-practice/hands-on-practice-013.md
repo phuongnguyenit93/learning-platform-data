@@ -1,259 +1,259 @@
-# Checklist review trước production
+# Pre-Production Review Checklist
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Thực hành tổng hợp**. Bài học hướng dẫn cách tổ chức một vòng review bảo mật trước khi đưa ứng dụng, API hoặc hạ tầng vào production. Checklist review giúp nhóm xác nhận tài sản, điểm phơi bày, danh tính, dữ liệu, cấu hình, dependency, kiểm thử, giám sát và khả năng khôi phục đã được xem xét; mỗi kết luận phải có owner và bằng chứng để người phê duyệt quyết định Go hoặc No-Go.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Hands-on Practice** chapter. It details how to organize a security review cycle before promoting an application, API, or infrastructure into production. The review checklist helps teams verify that assets, exposures, identities, data, configurations, dependencies, testing, monitoring, and recovery capabilities have been evaluated; every conclusion requires an owner and evidence so approvers can make a Go or No-Go decision.
 
-## 1. Mục tiêu của production security review
+## 1. Objectives of a Production Security Review
 
-Production security review là bước kiểm tra có cấu trúc trước khi phát hành hoặc thay đổi lớn một hệ thống đang phục vụ người dùng. Mục tiêu là tìm rủi ro còn tồn tại, xác nhận các kiểm soát quan trọng hoạt động đúng và bảo đảm nhóm có thể phát hiện, giới hạn và khôi phục khi xảy ra sự cố.
+A production security review is a structured gate prior to releasing or making major changes to a user-facing system. Its goal is to uncover remaining risks, verify that critical controls function properly, and ensure teams can detect, contain, and recover if an incident occurs.
 
-Review không chỉ là đánh dấu các ô checklist. Với mỗi yêu cầu, nhóm cần xác định:
+Reviewing is not merely ticking checklist boxes. For every requirement, the team must determine:
 
-- Tài sản và thành phần nào nằm trong phạm vi?
-- Rủi ro hoặc yêu cầu bảo mật nào cần kiểm tra?
-- Kiểm soát nào được thiết kế và triển khai?
-- Bằng chứng nào chứng minh kiểm soát đang hoạt động?
-- Ai chịu trách nhiệm xử lý nếu kết quả chưa đạt?
-- Điều kiện nào cho phép phát hành hoặc yêu cầu dừng?
+- Which assets and components are in scope?
+- Which risks or security requirements apply?
+- Which controls are designed and implemented?
+- What evidence proves the controls operate effectively?
+- Who is accountable if a check fails?
+- Which conditions allow release or require a halt?
 
-Review nên được thực hiện khi phát hành lần đầu, thay đổi kiến trúc, mở endpoint mới, thêm dữ liệu nhạy cảm, tích hợp nhà cung cấp, thay đổi identity hoặc mở rộng môi trường. Mức độ review cần tương xứng với rủi ro và phạm vi thay đổi.
+Reviews should occur for initial releases, architectural shifts, new endpoints, new sensitive data, vendor integrations, identity changes, or environment expansions. Review depth should be commensurate with risk and change scope.
 
-## 2. Chuẩn bị phạm vi và hồ sơ phát hành
+## 2. Preparing Scope and Release Package
 
-Trước khi bắt đầu, thu thập thông tin đủ để reviewer biết hệ thống nào sẽ được phát hành và thay đổi gì:
+Before starting, gather sufficient materials so reviewers know what is shipping and what changes:
 
-- Tên service, owner, business owner, technical owner và môi trường.
-- Release/version, commit, artifact digest và deployment target.
-- Sơ đồ kiến trúc, data flow, trust boundary và dependency.
-- Danh sách domain, API, listener, public IP, cloud resource và integration.
-- Phân loại dữ liệu, tenant, vùng lưu trữ và yêu cầu retention.
-- Threat model, risk register, finding còn mở và exception đang hiệu lực.
-- API contract, IAM policy, network policy, IaC và cấu hình runtime.
-- Kết quả unit, integration, security test, scan và retest.
-- Runbook, monitoring dashboard, alert, backup và rollback plan.
+- Service name, business owner, technical owner, and environment.
+- Release/version, commit, artifact digest, and deployment target.
+- Architecture diagrams, data flows, trust boundaries, and dependencies.
+- Lists of domains, APIs, listeners, public IPs, cloud resources, and integrations.
+- Data classification, tenants, storage regions, and retention requirements.
+- Threat model, risk register, open findings, and active exceptions.
+- API contracts, IAM policies, network policies, IaC, and runtime configurations.
+- Unit, integration, security test, scan, and retest results.
+- Runbooks, monitoring dashboards, alerts, backups, and rollback plans.
 
-Xác định rõ phạm vi của release. Nếu một service hoặc tài sản không thuộc release nhưng có thể bị ảnh hưởng, ghi nhận như dependency và xác định owner xác nhận. Không đánh giá một bản phát hành chỉ theo repository nếu artifact và cấu hình triển khai có thể khác nguồn code.
+Clearly bound the release scope. If a service or asset sits outside the release yet may be affected, record it as a dependency and identify a confirming owner. Never review a release solely from source code when built artifacts and deployment configs may diverge from source.
 
-## 3. Nguyên tắc đánh giá checklist
+## 3. Checklist Evaluation Principles
 
-Mỗi mục checklist nên có một trong các trạng thái:
+Every checklist item should receive one of the following statuses:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling |
 |---|---|---|
-| PASS | Yêu cầu đạt và có bằng chứng phù hợp | Ghi nguồn bằng chứng, người kiểm tra và thời điểm |
-| FAIL | Kiểm soát không đạt hoặc có rủi ro chưa được xử lý | Tạo finding, owner, priority và due date |
-| NOT APPLICABLE | Yêu cầu không áp dụng trong phạm vi này | Ghi lý do và người xác nhận |
-| NOT VERIFIED | Chưa có đủ quyền hoặc bằng chứng để kết luận | Không coi là PASS; yêu cầu xác minh bổ sung |
-| EXCEPTION | Có ngoại lệ được phê duyệt và còn hiệu lực | Ghi risk owner, residual risk, kiểm soát bù và ngày hết hạn |
+| PASS | Requirement met with appropriate evidence | Record evidence source, verifier, and timestamp |
+| FAIL | Control missing or unresolved risk exists | Create finding with owner, priority, and due date |
+| NOT APPLICABLE | Requirement does not apply to this scope | Record rationale and confirmer |
+| NOT VERIFIED | Insufficient access or evidence to conclude | Do not treat as PASS; require follow-up verification |
+| EXCEPTION | Active approved exception exists | Record risk owner, residual risk, compensating controls, and expiry |
 
-Không dùng trạng thái “done” nếu chỉ mới có kế hoạch. Một cấu hình được khai báo trong IaC chưa chứng minh cấu hình runtime đúng; một scan không có finding cũng chưa chứng minh mọi đường truy cập đã được kiểm thử.
+Never mark items "done" based solely on plans. A configuration declared in IaC does not prove runtime correctness; a clean scan does not prove every access path was tested.
 
-## 4. Checklist 1 — Tài sản, phạm vi và attack surface
+## 4. Checklist 1 — Assets, Scope, and Attack Surface
 
-- [ ] Inventory liệt kê service, API, domain, hostname, IP, cloud account, cluster và tài nguyên liên quan.
-- [ ] Mỗi tài sản có owner, môi trường, mức độ quan trọng và trạng thái lifecycle.
-- [ ] In-scope và out-of-scope được xác định rõ, bao gồm tài sản dùng chung và bên thứ ba.
-- [ ] Public endpoint, listener, ingress, load balancer và đường truy cập quản trị được lập bản đồ.
-- [ ] DNS, IPv4, IPv6, NAT, proxy, CDN origin và route phụ được xem xét.
-- [ ] Luồng north-south, east-west, ingress và egress có mục đích và owner.
-- [ ] Endpoint cũ, debug route, test interface và tài nguyên mồ côi đã được xử lý.
-- [ ] Attack path quan trọng được xác định cùng điểm ngắt và kiểm soát tương ứng.
+- [ ] Inventory lists services, APIs, domains, hostnames, IPs, cloud accounts, clusters, and related resources.
+- [ ] Every asset carries an owner, environment, criticality, and lifecycle status.
+- [ ] In-scope and out-of-scope items are defined, including shared and third-party assets.
+- [ ] Public endpoints, listeners, ingresses, load balancers, and management paths are mapped.
+- [ ] DNS, IPv4, IPv6, NAT, proxies, CDN origins, and secondary routes are reviewed.
+- [ ] North-south, east-west, ingress, and egress flows have defined purposes and owners.
+- [ ] Legacy endpoints, debug routes, test interfaces, and orphaned resources are addressed.
+- [ ] Critical attack paths are identified alongside break points and corresponding controls.
 
-**Bằng chứng gợi ý:** asset inventory, sơ đồ kiến trúc, API gateway route, cloud resource export, network flow log, DNS record và kết quả kiểm tra endpoint.
+**Suggested evidence:** asset inventory, architecture diagrams, API gateway routes, cloud resource exports, network flow logs, DNS records, and endpoint check results.
 
-## 5. Checklist 2 — Danh tính và quyền truy cập
+## 5. Checklist 2 — Identity and Access Control
 
-- [ ] Authentication được bật cho endpoint và chức năng cần bảo vệ.
-- [ ] Token/session kiểm tra chữ ký, issuer, audience, expiry và scope theo thiết kế.
-- [ ] Authorization được thực hiện tại server theo principal, resource, tenant và action.
-- [ ] Service account và workload identity có quyền tối thiểu.
-- [ ] Không có wildcard permission hoặc quyền quản trị rộng ngoài nhu cầu đã duyệt.
-- [ ] Tài khoản mặc định, tài khoản không owner và credential không dùng đã được xử lý.
-- [ ] MFA hoặc cơ chế xác thực tăng cường được áp dụng cho thao tác quản trị phù hợp.
-- [ ] Quy trình cấp, rotate, revoke và thu hồi session/token đã được kiểm thử.
-- [ ] Quyền của nhân viên, nhà thầu và vendor được giới hạn theo vai trò và thời hạn.
-- [ ] Truy cập break-glass có điều kiện, audit và review sau sử dụng.
+- [ ] Authentication is enabled on protected endpoints and functions.
+- [ ] Tokens/sessions validate signatures, issuers, audiences, expirations, and scopes per design.
+- [ ] Authorization is enforced server-side by principal, resource, tenant, and action.
+- [ ] Service accounts and workload identities hold least privilege.
+- [ ] No wildcard permissions or broad administrative privileges exist beyond approved needs.
+- [ ] Default accounts, unowned accounts, and unused credentials are removed or handled.
+- [ ] MFA or strengthened authentication protects appropriate administrative actions.
+- [ ] Issuance, rotation, revocation, and session/token invalidation workflows are tested.
+- [ ] Employee, contractor, and vendor access is scoped by role and expiration.
+- [ ] Break-glass access enforces conditions, audits, and post-use reviews.
 
-**Bằng chứng gợi ý:** IAM policy, role binding, identity configuration, access review, test matrix theo role/tenant và audit log.
+**Suggested evidence:** IAM policies, role bindings, identity configs, access reviews, role/tenant test matrices, and audit logs.
 
-## 6. Checklist 3 — API, ứng dụng và xử lý đầu vào
+## 6. Checklist 3 — APIs, Applications, and Input Handling
 
-- [ ] API contract khớp route và behavior thực tế của release.
-- [ ] Request field có nguồn rõ ràng; client-controlled field được coi là không đáng tin cậy.
-- [ ] Validation kiểm tra kiểu, độ dài, format, miền giá trị và giới hạn kích thước.
-- [ ] Field đặc quyền không được bind trực tiếp từ request body.
-- [ ] Chống injection bằng truy vấn tham số hóa, encoding đúng ngữ cảnh và parser an toàn.
-- [ ] Kiểm tra object-level và function-level authorization.
-- [ ] Upload, download, URL fetch, redirect và outbound request có giới hạn phù hợp.
-- [ ] Rate limit, timeout, concurrency và idempotency được cấu hình theo nhu cầu.
-- [ ] Debug mode, stack trace, test endpoint và thông tin nội bộ không bị lộ.
-- [ ] Response DTO chỉ trả trường cần thiết theo principal và mục đích.
-- [ ] Error mapping không tiết lộ secret, SQL detail, stack trace hoặc dữ liệu người khác.
-- [ ] CORS, cookie, CSRF, cache và security header được rà soát.
+- [ ] API contracts match actual release routes and behavior.
+- [ ] Request fields have clear origins; client-controlled fields are treated as untrusted.
+- [ ] Validation checks types, lengths, formats, value ranges, and size limits.
+- [ ] Privileged fields cannot be bound directly from request bodies.
+- [ ] Injection is prevented via parameterized queries, context-appropriate encoding, and safe parsers.
+- [ ] Object-level and function-level authorization are enforced.
+- [ ] Uploads, downloads, URL fetching, redirects, and outbound requests have proper limits.
+- [ ] Rate limits, timeouts, concurrency, and idempotency are configured as needed.
+- [ ] Debug modes, stack traces, test endpoints, and internal info are not exposed.
+- [ ] Response DTOs return only fields necessary for the principal and purpose.
+- [ ] Error mapping leaks no secrets, SQL details, stack traces, or others' data.
+- [ ] CORS, cookies, CSRF, caching, and security headers are reviewed.
 
-**Bằng chứng gợi ý:** OpenAPI/schema, code review, API security test, response capture đã che dữ liệu, error test và kết quả authorization test.
+**Suggested evidence:** OpenAPI/schemas, code reviews, API security tests, redacted response captures, error tests, and authorization test results.
 
-## 7. Checklist 4 — Dữ liệu và quyền riêng tư
+## 7. Checklist 4 — Data and Privacy
 
-- [ ] Data inventory phân loại dữ liệu công khai, nội bộ, mật và dữ liệu cá nhân.
-- [ ] Data flow chỉ ra nguồn, đích, mục đích, owner và trust boundary.
-- [ ] Chỉ thu thập dữ liệu cần thiết cho chức năng.
-- [ ] Quyền đọc/ghi/xóa/export được giới hạn theo vai trò và tenant.
-- [ ] Mã hóa khi truyền và khi lưu được áp dụng phù hợp.
-- [ ] Khóa mã hóa có owner, quyền truy cập, rotation và quy trình thu hồi.
-- [ ] Backup, snapshot, replica, export và cache tuân theo chính sách bảo vệ dữ liệu.
-- [ ] Retention, deletion, legal hold và yêu cầu hợp đồng được xác định.
-- [ ] Log không ghi password, token, private key hoặc dữ liệu nhạy cảm vượt nhu cầu.
-- [ ] Dữ liệu thử nghiệm đã được làm giả hoặc masking khi phù hợp.
-- [ ] Cross-tenant access và response minimization đã được kiểm thử.
+- [ ] Data inventory classifies public, internal, confidential, and personal data.
+- [ ] Data flows show sources, destinations, purposes, owners, and trust boundaries.
+- [ ] Only data necessary for functionality is collected.
+- [ ] Read/write/delete/export privileges are restricted by role and tenant.
+- [ ] Encryption in transit and at rest is applied appropriately.
+- [ ] Encryption keys have owners, access controls, rotation, and revocation procedures.
+- [ ] Backups, snapshots, replicas, exports, and caches comply with data protection policies.
+- [ ] Retention, deletion, legal holds, and contractual requirements are defined.
+- [ ] Logs exclude passwords, tokens, private keys, and excessive sensitive data.
+- [ ] Test data is synthetic or masked where appropriate.
+- [ ] Cross-tenant isolation and response minimization are tested.
 
-**Bằng chứng gợi ý:** data classification, flow diagram, storage policy, KMS configuration, retention policy, access test và log review.
+**Suggested evidence:** data classifications, flow diagrams, storage policies, KMS configs, retention policies, access tests, and log reviews.
 
-## 8. Checklist 5 — Network, cloud và cấu hình
+## 8. Checklist 5 — Network, Cloud, and Configuration
 
-- [ ] Network zone và trust boundary phản ánh mức độ nhạy cảm của tài sản.
-- [ ] Ingress mặc định từ chối và chỉ mở nguồn/port cần thiết.
-- [ ] Egress được giới hạn theo service và mục đích.
-- [ ] Database, cache, broker và control plane không mở trực tiếp ra Internet.
-- [ ] Management plane được tách và truy cập qua kênh có xác thực mạnh.
-- [ ] Security group, firewall, route, peering và network policy được review.
-- [ ] IPv4 và IPv6 có policy tương đương theo yêu cầu.
-- [ ] Public storage, public IP và endpoint không cần thiết đã bị loại bỏ.
-- [ ] Baseline bảo mật có phiên bản và được đối chiếu với cấu hình hiệu lực.
-- [ ] Drift giữa IaC và runtime được phát hiện và có quy trình xử lý.
-- [ ] Metadata service, secret endpoint và cloud control plane được bảo vệ.
-- [ ] Quyền truy cập console và API quản trị được audit.
+- [ ] Network zones and trust boundaries reflect asset sensitivity.
+- [ ] Ingress defaults to deny, opening only required sources and ports.
+- [ ] Egress is restricted by service and purpose.
+- [ ] Databases, caches, brokers, and control planes are not directly exposed to the Internet.
+- [ ] Management plane is isolated and accessed via strongly authenticated channels.
+- [ ] Security groups, firewalls, routes, peering, and network policies are reviewed.
+- [ ] IPv4 and IPv6 maintain equivalent policies as required.
+- [ ] Public storage, public IPs, and unnecessary endpoints are removed.
+- [ ] Versioned security baselines are reconciled against effective configurations.
+- [ ] Drift between IaC and runtime is detected with handling workflows.
+- [ ] Metadata services, secret endpoints, and cloud control planes are protected.
+- [ ] Console and management API access is audited.
 
-**Bằng chứng gợi ý:** IaC plan, cloud configuration snapshot, security group review, flow log, policy evaluation và drift report.
+**Suggested evidence:** IaC plans, cloud configuration snapshots, security group reviews, flow logs, policy evaluations, and drift reports.
 
-## 9. Checklist 6 — Secret, dependency và chuỗi cung ứng
+## 9. Checklist 6 — Secrets, Dependencies, and Supply Chain
 
-- [ ] Secret được lưu trong secret manager hoặc cơ chế được phê duyệt.
-- [ ] Repository, image, artifact, log và client bundle không chứa secret.
-- [ ] Credential build/deploy tách biệt với runtime identity và có quyền tối thiểu.
-- [ ] Dependency có phiên bản được quản lý, nguồn đáng tin và quy trình cập nhật.
-- [ ] SBOM hoặc inventory component sẵn có theo yêu cầu.
-- [ ] Vulnerability scan và license review đã hoàn tất theo chính sách.
-- [ ] Artifact có provenance, digest và kiểm soát integrity phù hợp.
-- [ ] CI/CD pipeline được bảo vệ khỏi sửa đổi trái phép.
-- [ ] Third-party integration có owner, scope, credential và review date.
-- [ ] Quy trình revoke vendor access và xử lý dependency bị compromise đã được xác định.
+- [ ] Secrets reside in a secret manager or approved mechanism.
+- [ ] Repositories, images, artifacts, logs, and client bundles contain no secrets.
+- [ ] Build/deploy credentials are separated from runtime identities with least privilege.
+- [ ] Dependencies use managed versions, trusted sources, and update workflows.
+- [ ] SBOMs or component inventories are available per policy.
+- [ ] Vulnerability scans and license reviews are completed per policy.
+- [ ] Artifacts carry appropriate provenance, digests, and integrity controls.
+- [ ] CI/CD pipelines are protected against unauthorized modification.
+- [ ] Third-party integrations have owners, scopes, credentials, and review dates.
+- [ ] Procedures exist to revoke vendor access and handle compromised dependencies.
 
-**Bằng chứng gợi ý:** secret scan, SBOM, dependency scan, artifact attestation, pipeline permission và vendor access review.
+**Suggested evidence:** secret scans, SBOMs, dependency scans, artifact attestations, pipeline permissions, and vendor access reviews.
 
-## 10. Checklist 7 — Kiểm thử và finding
+## 10. Checklist 7 — Testing and Findings
 
-- [ ] Test scope xác định asset, môi trường, tenant, phương pháp và out-of-scope.
-- [ ] Các test case quan trọng bao phủ authentication, authorization, validation và data exposure.
-- [ ] Negative test xác nhận request trái phép bị từ chối.
-- [ ] Test không tạo side effect ngoài kế hoạch hoặc sử dụng dữ liệu thật không được phép.
-- [ ] Scan/test có giới hạn tải, cửa sổ thời gian và stop condition.
-- [ ] Finding có bằng chứng, severity, risk context, owner và remediation plan.
-- [ ] Finding nghiêm trọng được xử lý hoặc có quyết định risk acceptance hợp lệ.
-- [ ] Retest xác nhận bản sửa có hiệu lực trên artifact và instance thực tế.
-- [ ] Kết quả “not verified” và giới hạn kiểm thử được ghi rõ.
-- [ ] Không còn finding vượt ngưỡng release policy mà chưa có quyết định được phê duyệt.
+- [ ] Test scope specifies assets, environments, tenants, methods, and out-of-scope boundaries.
+- [ ] Key test cases cover authentication, authorization, validation, and data exposure.
+- [ ] Negative tests confirm unauthorized requests are denied.
+- [ ] Tests avoid unplanned side effects or unauthorized use of real data.
+- [ ] Scans/tests enforce load limits, time windows, and stop conditions.
+- [ ] Findings include evidence, severity, risk context, owners, and remediation plans.
+- [ ] Severe findings are resolved or covered by valid risk acceptances.
+- [ ] Retests confirm fixes work on actual deployed artifacts and instances.
+- [ ] "Not verified" items and testing limitations are clearly documented.
+- [ ] No findings exceed release policy thresholds without approved decisions.
 
-**Bằng chứng gợi ý:** test report, scanner output, finding register, pull request, deployment record và retest evidence.
+**Suggested evidence:** test reports, scanner outputs, finding registers, pull requests, deployment records, and retest evidence.
 
-## 11. Checklist 8 — Logging, monitoring và incident response
+## 11. Checklist 8 — Logging, Monitoring, and Incident Response
 
-- [ ] Audit log ghi nhận đăng nhập, thay đổi quyền, cấu hình và thao tác nhạy cảm.
-- [ ] Log có timestamp đồng bộ, asset identity và correlation ID phù hợp.
-- [ ] Alert có owner, severity, escalation path và hướng dẫn xử lý.
-- [ ] Telemetry bao phủ edge, workload, identity, data access và cloud control plane.
-- [ ] Mất agent, log forwarding hoặc audit source được phát hiện.
-- [ ] Dashboard thể hiện health, error rate, latency, traffic và security signal quan trọng.
-- [ ] Runbook chỉ rõ cách xác minh, containment, liên hệ và escalation.
-- [ ] Có quy trình disable exposed surface và thu hồi credential.
-- [ ] Bằng chứng incident được bảo toàn và quyền truy cập log được giới hạn.
-- [ ] Có diễn tập hoặc kiểm tra tabletop cho tình huống phù hợp.
+- [ ] Audit logs capture logins, permission changes, config changes, and sensitive actions.
+- [ ] Logs include synchronized timestamps, asset identities, and correlation IDs.
+- [ ] Alerts define owners, severity, escalation paths, and handling instructions.
+- [ ] Telemetry covers edge, workloads, identities, data access, and cloud control planes.
+- [ ] Missing agents, log forwarding drops, or lost audit sources are detected.
+- [ ] Dashboards display health, error rates, latency, traffic, and key security signals.
+- [ ] Runbooks detail verification, containment, contacts, and escalation.
+- [ ] Procedures exist to disable exposed surfaces and revoke credentials.
+- [ ] Incident evidence is preserved and log access is restricted.
+- [ ] Drills or tabletop exercises have been run for relevant scenarios.
 
-**Bằng chứng gợi ý:** alert test, dashboard, log sample đã che dữ liệu, incident runbook và kết quả diễn tập.
+**Suggested evidence:** alert tests, dashboards, redacted log samples, incident runbooks, and drill results.
 
-## 12. Checklist 9 — Availability, backup và khôi phục
+## 12. Checklist 9 — Availability, Backup, and Recovery
 
-- [ ] Health check, timeout, retry và circuit breaker phù hợp với dependency.
-- [ ] Rate limiting và resource quota giảm nguy cơ cạn tài nguyên.
-- [ ] Backup được thực hiện và có owner, retention, encryption.
-- [ ] Restore test xác nhận dữ liệu có thể khôi phục trong mục tiêu đã định.
-- [ ] RTO/RPO phù hợp với mức quan trọng của dịch vụ.
-- [ ] Queue, dead-letter handling và retry không gây xử lý trùng ngoài ý muốn.
-- [ ] Có kế hoạch rollback release và tiêu chí kích hoạt.
-- [ ] Khôi phục không đưa lại cấu hình yếu hoặc secret đã bị thu hồi.
-- [ ] Phụ thuộc bên thứ ba và chế độ degraded operation đã được xem xét.
+- [ ] Health checks, timeouts, retries, and circuit breakers match dependencies.
+- [ ] Rate limiting and resource quotas mitigate resource exhaustion risks.
+- [ ] Backups run with defined owners, retention, and encryption.
+- [ ] Restore tests confirm data recovers within defined targets.
+- [ ] RTO/RPO align with service criticality.
+- [ ] Queues, dead-letter handling, and retries prevent unintended duplicate processing.
+- [ ] Release rollback plan and trigger criteria exist.
+- [ ] Recovery does not reintroduce weak configs or revoked secrets.
+- [ ] Third-party dependencies and degraded operating modes are evaluated.
 
-**Bằng chứng gợi ý:** backup job, restore report, resilience test, RTO/RPO approval và rollback rehearsal.
+**Suggested evidence:** backup jobs, restore reports, resilience tests, RTO/RPO approvals, and rollback rehearsals.
 
-## 13. Checklist 10 — Deployment và thay đổi production
+## 13. Checklist 10 — Production Deployment and Changes
 
-- [ ] Release artifact được xác định bằng version/digest và nguồn build.
-- [ ] Code, IaC, manifest và configuration diff đã được review.
-- [ ] Approval theo separation of duties được ghi nhận.
-- [ ] Secret và cấu hình môi trường được inject từ nguồn quản lý an toàn.
-- [ ] Migration dữ liệu có kế hoạch, kiểm tra tương thích và rollback/forward-fix.
-- [ ] Canary, blue/green hoặc rollout strategy phù hợp với rủi ro.
-- [ ] Smoke test và security verification chạy sau triển khai.
-- [ ] Có người trực, dashboard và kênh liên lạc trong cửa sổ release.
-- [ ] Thay đổi khẩn cấp có audit và review sau triển khai.
-- [ ] Inventory, owner, runbook và threat model được cập nhật sau thay đổi.
+- [ ] Release artifacts are identified by version/digest and build source.
+- [ ] Code, IaC, manifest, and configuration diffs are reviewed.
+- [ ] Approvals adhering to separation of duties are recorded.
+- [ ] Secrets and environment configs are injected from secure managed sources.
+- [ ] Data migrations have plans, compatibility checks, and rollback/forward-fix paths.
+- [ ] Canary, blue/green, or rollout strategies fit the risk level.
+- [ ] Smoke tests and security verifications run post-deployment.
+- [ ] On-call staff, dashboards, and communication channels are staffed during release windows.
+- [ ] Emergency changes undergo post-deployment audits and reviews.
+- [ ] Inventory, owners, runbooks, and threat models are updated post-change.
 
-## 14. Xếp loại finding và tiêu chí Go/No-Go
+## 14. Classifying Findings and Go/No-Go Criteria
 
-Không phải mọi mục FAIL đều có cùng mức độ. Phân loại theo tác động, khả năng khai thác, exposure, tài sản và kiểm soát bù. Một quy tắc release tham khảo:
+Not every `FAIL` carries equal severity. Classify by impact, exploitability, exposure, asset criticality, and compensating controls. A reference release rule:
 
-| Kết quả | Quyết định gợi ý |
+| Outcome | Recommended Decision |
 |---|---|
-| Critical hoặc đang bị khai thác, chưa có containment hiệu quả | No-Go; xử lý hoặc cô lập trước khi phát hành |
-| High ảnh hưởng tài sản quan trọng hoặc đường truy cập công khai | No-Go trừ khi có quyết định ngoại lệ đúng thẩm quyền và kiểm soát bù được xác minh |
-| Medium có phạm vi hạn chế | Có thể phát hành khi owner, deadline và mitigation được ghi nhận theo policy |
-| Low/informational | Ghi backlog và owner; theo dõi theo lịch |
-| Not verified ở kiểm soát trọng yếu | No-Go cho đến khi có bằng chứng hoặc đánh giá rủi ro được phê duyệt |
-| Approved exception | Chỉ chấp nhận trong phạm vi, điều kiện và thời hạn đã phê duyệt |
+| Critical or actively exploited without effective containment | No-Go; remediate or isolate prior to release |
+| High affecting critical assets or public access paths | No-Go unless authorized exception with verified compensating controls exists |
+| Medium with bounded scope | May release if owner, deadline, and mitigation are recorded per policy |
+| Low/informational | Log to backlog with owner; track on schedule |
+| Not verified on critical controls | No-Go until evidence or approved risk assessment is supplied |
+| Approved exception | Accepted strictly within approved scope, conditions, and expiration |
 
-Các ngưỡng phải theo release policy của tổ chức. Không dùng tổng số PASS để che khuất một lỗi nghiêm trọng. Một finding duy nhất có thể đủ để No-Go nếu mở đường đến dữ liệu hoặc quyền đặc biệt.
+Thresholds must follow organizational release policies. Never use total `PASS` counts to mask a single severe flaw. One finding can suffice for No-Go if it opens paths to sensitive data or privileged access.
 
-## 15. Quy trình review và sign-off
+## 15. Review and Sign-Off Workflow
 
 ```mermaid
 flowchart TD
-    A[Chuẩn bị release scope và evidence] --> B[Review checklist theo từng miền]
-    B --> C[Phân loại PASS / FAIL / NOT VERIFIED / EXCEPTION]
-    C --> D{Có blocker vượt ngưỡng?}
-    D -->|Có| E[No-Go, assign owner và remediation]
-    E --> F[Retest và cập nhật evidence]
+    A[Prepare release scope and evidence] --> B[Review domain checklists]
+    B --> C[Classify PASS / FAIL / NOT VERIFIED / EXCEPTION]
+    C --> D{Blockers above threshold?}
+    D -->|Yes| E[No-Go, assign owners and remediation]
+    E --> F[Retest and update evidence]
     F --> B
-    D -->|Không| G[Risk owner và release approver review]
-    G --> H{Go được phê duyệt?}
-    H -->|Không| E
-    H -->|Có| I[Deploy có giám sát]
+    D -->|No| G[Risk owner and release approver review]
+    G --> H{Go approved?}
+    H -->|No| E
+    H -->|Yes| I[Deploy with monitoring]
     I --> J[Post-deploy verification]
-    J --> K[Đóng review và lưu hồ sơ]
+    J --> K[Close review and archive records]
 ```
 
-Vai trò thường gồm:
+Typical roles include:
 
-- **Service owner:** xác nhận mục đích, phạm vi, dependency và readiness của dịch vụ.
-- **Engineering/platform:** cung cấp cấu hình, test evidence và xử lý finding.
-- **Security:** đánh giá kiểm soát, threat, residual risk và ngoại lệ.
-- **SRE/operations:** xác nhận monitoring, availability, rollback và on-call.
-- **Data/privacy/compliance:** xác nhận dữ liệu, retention và nghĩa vụ liên quan.
-- **Risk owner/release approver:** quyết định chấp nhận rủi ro và Go/No-Go theo thẩm quyền.
+- **Service owner:** confirms service purpose, scope, dependencies, and readiness.
+- **Engineering/platform:** provides configs, test evidence, and remediates findings.
+- **Security:** assesses controls, threats, residual risks, and exceptions.
+- **SRE/operations:** confirms monitoring, availability, rollback, and on-call readiness.
+- **Data/privacy/compliance:** confirms data handling, retention, and regulatory/contractual duties.
+- **Risk owner/release approver:** decides risk acceptance and Go/No-Go per authority.
 
-Sign-off cần ghi release ID, scope, phiên bản checklist, finding còn mở, exception, người phê duyệt và thời điểm. Người thực hiện thay đổi không nên tự phê duyệt mọi rủi ro do chính thay đổi đó tạo ra.
+Sign-off must capture release ID, scope, checklist version, open findings, exceptions, approvers, and timestamps. Implementers should not self-approve every risk introduced by their own changes.
 
-## 16. Ví dụ thực hành: review trước production cho một API SaaS
+## 16. Practical Example: Pre-Production Review for a SaaS API
 
-Một nhóm chuẩn bị phát hành API quản lý hồ sơ cho nền tảng SaaS nhiều tenant. API có public gateway, service xử lý hồ sơ, database dùng chung, object storage và webhook gửi thông báo.
+A team prepares to release a profile management API for a multi-tenant SaaS platform. The API uses a public gateway, profile service, shared database, object storage, and notification webhooks.
 
-**Phạm vi:** release `profile-api-v3`, production region đã xác định, hai endpoint mới, migration schema và webhook integration. Các tenant thử nghiệm được dùng trong staging; production smoke test chỉ dùng tài khoản và dữ liệu được phê duyệt.
+**Scope:** release `profile-api-v3`, designated production region, two new endpoints, schema migration, and webhook integration. Test tenants are used in staging; production smoke tests use only approved accounts and data.
 
-**Phát hiện trong review:** service account có quyền đọc toàn bộ bucket; response DTO chứa `internalNotes`; webhook retry có thể gửi thông báo trùng; alert cho thay đổi IAM chưa có owner trực.
+**Review findings:** the service account holds read rights across the entire bucket; response DTOs expose `internalNotes`; webhook retries can dispatch duplicate notifications; IAM change alerts lack an on-call owner.
 
-**Xử lý:** giới hạn quyền bucket theo prefix và workload identity, loại `internalNotes` khỏi public response, thêm idempotency key cho webhook, cấu hình alert routing và kiểm thử lại. Reviewer yêu cầu evidence từ policy hiệu lực, response capture đã che, test retry và alert test.
+**Remediation:** scope bucket access by prefix and workload identity, strip `internalNotes` from public responses, add webhook idempotency keys, configure alert routing, and retest. Reviewers require evidence from effective policies, redacted response captures, retry tests, and alert tests.
 
-**Quyết định:** chỉ đánh dấu PASS sau khi retest chứng minh các thay đổi trên artifact và môi trường triển khai. Nếu alert IAM vẫn chưa có người nhận hoặc quyền bucket còn quá rộng, đánh giá theo release policy và có thể chuyển No-Go.
+**Decision:** mark `PASS` only after retests prove changes on the deployed artifact and environment. If IAM alerts still lack recipients or bucket permissions remain broad, evaluate against release policy and potentially hold at No-Go.
 
-Ví dụ bản ghi review:
+Example review record:
 
 ```yaml
 release: profile-api-v3
@@ -274,35 +274,35 @@ open_findings:
 decision: NO_GO_PENDING_VERIFICATION
 ```
 
-Đây là ví dụ minh họa. Kết quả phải dựa trên bằng chứng thực tế và ngưỡng release policy, không sao chép trạng thái PASS từ mẫu.
+This is an illustrative example. Statuses must reflect real evidence and release policy thresholds—never copy `PASS` statuses from templates.
 
-## 17. Sau khi phát hành
+## 17. Post-Release Actions
 
-Production review không kết thúc ở thời điểm deploy. Sau phát hành:
+Production review does not end at deployment. After release:
 
-1. Chạy smoke test và xác minh endpoint, authorization, response và luồng dữ liệu.
-2. Theo dõi error rate, latency, traffic, alert và audit event trong giai đoạn tăng cường.
-3. Xác nhận không có public exposure, quyền hoặc tài nguyên mới ngoài kế hoạch.
-4. Kiểm tra migration, backup, queue và webhook hoạt động đúng.
-5. Theo dõi finding, exception và deadline remediation còn mở.
-6. Cập nhật inventory, threat model, runbook, owner và evidence repository.
-7. Ghi nhận sự cố hoặc sai lệch phát hiện sau release để cải thiện checklist.
+1. Run smoke tests and verify endpoints, authorization, responses, and data flows.
+2. Monitor error rates, latency, traffic, alerts, and audit events during hypercare.
+3. Confirm no unplanned public exposures, privileges, or resources appeared.
+4. Verify migrations, backups, queues, and webhooks function properly.
+5. Track open findings, exceptions, and remediation deadlines.
+6. Update inventory, threat models, runbooks, owners, and the evidence repository.
+7. Feed post-release incidents or discrepancies back to improve checklists.
 
-## 18. Checklist tổng hợp trước production
+## 18. Comprehensive Pre-Production Checklist
 
-- [ ] Scope, release, artifact và owner đã được xác định.
-- [ ] Inventory và attack surface được cập nhật.
-- [ ] Identity, authentication, authorization và secret đã được review.
-- [ ] API, input validation, response và error handling đã được kiểm thử.
-- [ ] Data flow, privacy, encryption, retention và backup đã được xem xét.
-- [ ] Network, cloud, configuration baseline và drift đã được kiểm tra.
-- [ ] Dependency, SBOM, pipeline và third-party integration đã được review.
-- [ ] Security test và retest có evidence, owner và kết quả rõ ràng.
-- [ ] Logging, alert, incident response và on-call sẵn sàng.
-- [ ] Availability, restore, rollback và recovery đã được kiểm tra.
-- [ ] Finding và exception nằm trong ngưỡng policy, có phê duyệt đúng thẩm quyền.
-- [ ] Go/No-Go, sign-off và post-deploy verification được ghi nhận.
+- [ ] Scope, release, artifact, and owners defined.
+- [ ] Inventory and attack surface updated.
+- [ ] Identities, authentication, authorization, and secrets reviewed.
+- [ ] APIs, input validation, responses, and error handling tested.
+- [ ] Data flows, privacy, encryption, retention, and backups reviewed.
+- [ ] Network, cloud, baseline configs, and drift checked.
+- [ ] Dependencies, SBOMs, pipelines, and third-party integrations reviewed.
+- [ ] Security tests and retests have clear evidence, owners, and results.
+- [ ] Logging, alerts, incident response, and on-call readiness confirmed.
+- [ ] Availability, restores, rollbacks, and recovery verified.
+- [ ] Findings and exceptions fall within policy thresholds with proper approvals.
+- [ ] Go/No-Go, sign-off, and post-deploy verification recorded.
 
-## Kết luận
+## Conclusion
 
-Checklist review trước production kết nối các kiểm soát bảo mật với bằng chứng và trách nhiệm phát hành. Review hiệu quả phải bao phủ tài sản, identity, API, dữ liệu, network, cloud, dependency, kiểm thử, monitoring và khả năng khôi phục; phân biệt rõ PASS, FAIL, NOT VERIFIED và EXCEPTION. Quyết định Go/No-Go cần dựa trên rủi ro còn lại và thẩm quyền phê duyệt, sau đó tiếp tục xác minh trong giai đoạn post-deploy.
+A pre-production review checklist connects security controls to verifiable evidence and release accountability. Effective reviews span assets, identities, APIs, data, networks, cloud, dependencies, testing, monitoring, and recovery; clearly separating `PASS`, `FAIL`, `NOT VERIFIED`, and `EXCEPTION`. Go/No-Go decisions must rest on residual risk and formal approval authority, followed by continued verification post-deployment.

@@ -1,271 +1,271 @@
-# Time based code recovery — Khôi phục khả năng xác thực bằng TOTP
+# Time Based Code Recovery — Recovering Authentication Capability With TOTP
 
-## 1. Khôi phục mã theo thời gian thực sự có nghĩa gì?
+## 1. What Does Time-Based Code Recovery Actually Mean?
 
-Người dùng thường nói “tôi mất mã authenticator” khi đổi điện thoại, cài lại ứng dụng hoặc thấy mã liên tục bị từ chối. Những tình huống đó có nguyên nhân khác nhau và không nên đi qua cùng một thao tác “tắt MFA”.
+Users often say "I lost my authenticator code" when switching phones, reinstalling the app, or seeing codes repeatedly rejected. Those situations have different causes and should not go through the same "turn off MFA" action.
 
-**TOTP** (time-based one-time password) là mã dùng một lần được tính từ bí mật chung và thời gian. Trong phạm vi bài học, **time based code recovery** là khôi phục khả năng sử dụng yếu tố TOTP: sửa vấn đề đồng hồ, khôi phục bản sao lưu hợp lệ hoặc thay thế authenticator khi bí mật hay thiết bị không còn an toàn.
+**TOTP** (time-based one-time password) is a one-time code computed from a shared secret and time. Within the scope of this lesson, **time based code recovery** means restoring the ability to use a TOTP factor: fixing clock issues, restoring a valid backup, or replacing the authenticator when the secret or device is no longer secure.
 
-Có ba mục tiêu riêng:
+There are three distinct objectives:
 
-- Xác định vì sao người dùng không thể dùng mã hiện tại.
-- Đánh giá bằng chứng cho phép khôi phục quyền kiểm soát yếu tố xác thực.
-- Đưa tài khoản về trạng thái có thể xác thực an toàn, đồng thời thu hồi những quyền hoặc bí mật đã bị xâm phạm.
+- Determine why the user cannot use current codes.
+- Evaluate evidence permitting restoration of control over the authentication factor.
+- Return the account to a state where it can authenticate securely, while revoking compromised permissions or secrets.
 
-Không có chức năng “lấy lại mã TOTP hôm qua” để tiếp tục đăng nhập hôm nay. Mã cũ chỉ có ý nghĩa trong cửa sổ thời gian tương ứng và không phải bằng chứng khôi phục lâu dài.
+There is no feature to "retrieve yesterday's TOTP code" to keep logging in today. An old code is meaningful only within its corresponding time window and is not long-term recovery evidence.
 
-Bài học tập trung vào TOTP trong luồng khôi phục tài khoản khi mất mật khẩu, MFA hoặc thiết bị. TOTP cũng không thể tái tạo khóa riêng của một passkey; mỗi loại authenticator cần quy trình khôi phục hoặc đăng ký lại phù hợp.
+This lesson focuses on TOTP in account recovery flows when a password, MFA, or device is lost. Nor can TOTP regenerate a passkey's private key; each authenticator type requires an appropriate recovery or re-enrollment workflow.
 
-## 2. Nắm mô hình TOTP trước khi thiết kế recovery
+## 2. Understanding the TOTP Model Before Designing Recovery
 
-Ứng dụng authenticator và máy chủ cùng biết một bí mật dài hạn, gọi là **seed** hoặc `K`. Hai bên tính mã từ seed và chỉ số bước thời gian:
+The authenticator app and server share a long-term secret, called a **seed** or `K`. Both sides compute codes from the seed and the time-step index:
 
 ```text
 T = floor((UnixTime - T0) / X)
 TOTP = HOTP(K, T)
 ```
 
-`X` là độ dài bước thời gian, thường dùng giá trị mặc định 30 giây; `T0` thường là mốc Unix epoch. Đây là mô hình của RFC 6238, khác với HOTP dùng bộ đếm sự kiện. [RFC 6238, mục 4](https://www.rfc-editor.org/rfc/rfc6238.html#section-4).
+`X` is the time-step length, typically defaulting to 30 seconds; `T0` is typically the Unix epoch. This is the RFC 6238 model, distinct from HOTP which uses an event counter. [RFC 6238, Section 4](https://www.rfc-editor.org/rfc/rfc6238.html#section-4).
 
-Những hệ quả quan trọng đối với khôi phục:
+Key implications for recovery:
 
-| Thành phần | Vai trò | Ý nghĩa khi gặp sự cố |
+| Component | Role | Meaning During an Incident |
 |---|---|---|
-| Seed `K` | Bí mật tạo ra các mã | Mất mọi bản sao an toàn thì cần đăng ký yếu tố mới |
-| Thời gian | Xác định bước hiện tại | Đồng hồ sai có thể làm mã bị từ chối dù seed vẫn đúng |
-| Tham số thuật toán | Hàm HMAC, số chữ số, bước thời gian | Khôi phục sai tham số có thể tạo mã không tương thích |
-| Mã đang hiển thị | Bằng chứng ngắn hạn | Không thay thế seed và không dùng làm mã dự phòng dài hạn |
-| Trạng thái máy chủ | Yếu tố còn hoạt động, lịch sử dùng mã, giới hạn thử | Có thể làm một mã đúng về tính toán vẫn bị từ chối |
+| Seed `K` | Secret generating the codes | If all secure copies are lost, a new factor must be enrolled |
+| Time | Determines the current step | A wrong clock can cause codes to be rejected even when the seed is right |
+| Algorithm parameters | HMAC function, digit count, time step | Restoring with wrong parameters can produce incompatible codes |
+| Currently displayed code | Short-lived proof | Does not replace the seed and is not used as a long-term backup code |
+| Server state | Factor active status, code usage history, attempt limits | Can cause a mathematically valid code to still be rejected |
 
-Ứng dụng có thể tạo TOTP khi không có mạng nếu seed và đồng hồ đúng. Việc mất kết nối Internet không tự làm seed biến mất. Tuy nhiên, đồng bộ giờ hoặc khôi phục từ dịch vụ sao lưu có thể cần kết nối.
+The app can generate TOTP while offline if the seed and clock are accurate. Losing Internet connectivity does not cause the seed to disappear. However, clock synchronization or restoring from a backup service may require connectivity.
 
-Mã TOTP ngắn không cho phép người dùng suy ngược seed một cách khả thi khi hệ thống được thiết kế đúng. Máy chủ không được coi vài mã cũ, ảnh chụp mã hoặc tên tài khoản hiển thị trong ứng dụng là bằng chứng đủ để xuất lại seed.
+A short TOTP code does not allow users to feasibly reverse-engineer the seed when the system is designed properly. The server must not treat a few old codes, a screenshot of codes, or the account name shown in the app as sufficient proof to re-export the seed.
 
-## 3. Phân loại sự cố trước khi thay yếu tố xác thực
+## 3. Classifying the Incident Before Replacing the Authentication Factor
 
-| Tình huống | Câu hỏi cần làm rõ | Hướng xử lý chính |
+| Scenario | Question to Clarify | Primary Handling Direction |
 |---|---|---|
-| Ứng dụng còn đúng mục tài khoản nhưng mã bị từ chối | Giờ thiết bị, tài khoản đã chọn và tham số có đúng không? | Chẩn đoán và đồng bộ giờ trong giới hạn |
-| Vừa đổi điện thoại, còn máy cũ an toàn | Có thể xác thực lại bằng yếu tố đang dùng không? | Di chuyển có kiểm soát hoặc đăng ký seed mới |
-| Cài lại ứng dụng, có bản sao lưu hợp lệ | Bản sao có đúng seed và tham số không? | Khôi phục theo cơ chế của ứng dụng rồi kiểm tra mã |
-| Mất điện thoại, không biết ai có thể mở máy | Seed hoặc session trên máy có thể bị sử dụng không? | Xử lý như sự cố cần đánh giá xâm phạm và thay yếu tố |
-| Không còn thiết bị, bản sao lưu hoặc yếu tố thay thế | Có bằng chứng khôi phục nào đã thiết lập trước không? | Đi qua chính sách khôi phục danh tính và đăng ký mới |
-| Seed hoặc QR đăng ký đã bị lộ | Còn bản sao nào do người khác kiểm soát không? | Thu hồi seed cũ và cấp seed mới |
+| App still has the right account entry, but codes are rejected | Are device time, selected account, and parameters right? | Diagnose and sync time within bounds |
+| Just switched phones, still holds the safe old device | Can the user re-authenticate with the currently active factor? | Perform controlled migration or enroll a new seed |
+| Reinstalled app, has a valid backup | Does the backup have the right seed and parameters? | Restore per the app's mechanism, then verify a code |
+| Lost phone, unknown who might unlock it | Could the seed or sessions on the device be used? | Treat as an incident needing compromise assessment and factor replacement |
+| No device, backup, or alternative factor remains | Is there any pre-established recovery evidence? | Go through identity recovery policy and new enrollment |
+| Seed or enrollment QR was exposed | Are there copies controlled by someone else? | Revoke the old seed and issue a new seed |
 
-Thao tác hỗ trợ ban đầu nên giúp người dùng kiểm tra đúng mục tài khoản, tên dịch vụ và đồng hồ. Không yêu cầu họ gửi mã đang hiển thị, QR, seed hoặc mã dự phòng qua email hỗ trợ.
+Initial support steps should help the user check the right account entry, service name, and clock. Do not ask them to send currently displayed codes, QR codes, seeds, or backup codes via support email.
 
-Một nhãn như “Điện thoại mới” là dữ liệu mô tả, không phải chứng cứ có một authenticator độc lập. Nếu hai thiết bị được khôi phục từ cùng seed, chúng có thể tạo cùng mã và máy chủ thường không phân biệt được thiết bị nào đã tạo mã đó.
+A label like "New phone" is descriptive data, not proof of an independent authenticator. If two devices are restored from the same seed, they can generate the same codes and the server generally cannot distinguish which device generated the code.
 
-Thay SIM hoặc giữ nguyên số điện thoại không tự phục hồi seed của ứng dụng authenticator. Một ứng dụng có tính năng sao lưu đám mây cũng không có nghĩa mọi mục tài khoản đều đã được sao lưu; điều đó phụ thuộc tính năng, cấu hình và trạng thái thực tế của sản phẩm.
+Swapping a SIM or keeping the same phone number does not automatically restore an authenticator app's seed. An app having a cloud backup feature also does not mean every account entry was backed up; that depends on the product's actual features, configuration, and state.
 
-## 4. Nhánh sửa lệch giờ: phục hồi khả năng dùng mã, giữ giới hạn xác minh
+## 4. Clock-Skew Repair Branch: Restoring Code Usage While Keeping Verification Limits
 
-### Chẩn đoán ở thiết bị và máy chủ
+### Device and Server Diagnostics
 
-Người dùng nên kiểm tra ngày giờ hệ điều hành và sử dụng cơ chế đồng bộ thời gian đáng tin cậy của thiết bị. TOTP dựa trên thời gian tuyệt đối; chọn múi giờ hiển thị khác không làm sai mã nếu Unix time vẫn đúng. Chỉnh giờ thủ công để “đuổi theo mã” có thể tạo thêm sai lệch.
+Users should check their OS date and time and use their device's trusted time synchronization mechanism. TOTP relies on absolute time; choosing a different display time zone does not break codes if Unix time remains right. Manually adjusting the clock to "chase codes" can introduce further skew.
 
-Máy chủ cũng cần đồng hồ được đồng bộ. Nếu nhiều tài khoản bắt đầu lỗi cùng lúc trên một node, cần kiểm tra hạ tầng thời gian trước khi kết luận mọi người dùng đều mất authenticator.
+The server also needs a synchronized clock. If many accounts begin failing simultaneously on one node, check time infrastructure before concluding every user lost their authenticator.
 
-Không lấy trường `clientTime` do trình duyệt gửi lên làm thời gian xác minh. Nếu kẻ tấn công được chọn thời gian, họ có thể yêu cầu máy chủ kiểm tra mã thuộc những bước mà chính sách không cho phép.
+Do not take a `clientTime` field sent by the browser as the verification time. If an attacker could choose the time, they could ask the server to check codes belonging to steps disallowed by policy.
 
-### Cửa sổ xác minh phải được giới hạn
+### The Verification Window Must Be Bounded
 
-Giả sử cấu hình minh họa dùng bước 30 giây, chấp nhận bước hiện tại và một bước trước để xử lý độ trễ. Khi bước máy chủ là `T`, tập kiểm tra là:
+Suppose an illustrative configuration uses a 30-second step, accepting the current step and one previous step to accommodate latency. When the server step is `T`, the check set is:
 
 ```text
 acceptedSteps = { T, T - 1 }
 ```
 
-Đây là lựa chọn minh họa, không phải quy tắc bắt buộc cho mọi triển khai. Nếu dùng hiệu chỉnh độ lệch riêng cho từng authenticator, phải giới hạn và xác lập độ lệch bằng quy trình có kiểm soát. RFC 6238 bàn về cửa sổ truyền và tái đồng bộ có giới hạn; mở rộng cửa sổ làm tăng phạm vi tấn công. [RFC 6238, mục 5.2 và 6](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2).
+This is an illustrative choice, not a mandatory rule for every implementation. If using per-authenticator drift adjustment, drift must be bounded and established through a controlled procedure. RFC 6238 discusses transmission windows and bounded resynchronization; widening the window increases the attack surface. [RFC 6238, Sections 5.2 and 6](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2).
 
-Nếu điện thoại nhanh hơn máy chủ 90 giây trong cấu hình trên, mã của nó có thể thuộc một bước tương lai ngoài cửa sổ. Cách xử lý thông thường là sửa giờ thiết bị, không bật chế độ chấp nhận mọi mã trong mười phút cho toàn bộ tài khoản.
+If a phone is 90 seconds ahead of the server in the configuration above, its code may belong to a future step outside the window. The normal handling is fixing device time, not enabling a mode that accepts any code within ten minutes across the entire account.
 
-Với mã `d` chữ số và `w` bước được kiểm tra, số giá trị có khả năng được chấp nhận trong một lượt có thể tăng theo `w`. Trong mô hình đơn giản với các giá trị gần đồng đều, xác suất đoán trúng một lượt xấp xỉ `w / 10^d` khi không gian mã lớn; các bước có mã trùng nhau làm số giá trị khác biệt nhỏ hơn. Cửa sổ rộng hơn cần được cân nhắc cùng ngân sách thử.
+With a `d`-digit code and `w` checked steps, the number of values potentially accepted in one attempt can scale with `w`. In a simple model with nearly uniform values, the single-attempt guess probability is roughly `w / 10^d` when the code space is large; steps with colliding codes make the distinct value count smaller. Wider windows must be weighed alongside attempt budgets.
 
-Đối với mã thuộc bước `[bắt đầu, kết thúc)`, việc chuyển sang bước mới không nhất thiết làm mã cũ bị từ chối ngay nếu chính sách còn chấp nhận một bước trước. Bộ đếm 30 giây trong ứng dụng và cửa sổ xác minh của máy chủ là hai khái niệm cần phân biệt.
+For codes belonging to step `[start, end)`, crossing into a new step does not necessarily cause the old code to be rejected immediately if policy still accepts one previous step. The 30-second countdown in the app and the server's verification window are two concepts to distinguish.
 
-### Tái đồng bộ không phải phục hồi seed đã mất
+### Resynchronization Is Not Recovering a Lost Seed
 
-Một quy trình tái đồng bộ nâng cao có thể yêu cầu bằng chứng bổ sung và nhiều quan sát để xác nhận độ lệch của một token. Không quét một khoảng thời gian tùy ý cho bất kỳ người gọi nào rồi tự lưu offset đầu tiên khớp mã. Khi không còn seed trên thiết bị, thay đổi offset không giúp người dùng tạo lại được mã.
+An advanced resynchronization workflow may require additional evidence and multiple observations to confirm a token's skew. Do not scan an arbitrary time range for any caller and automatically save the first offset matching a code. When no seed remains on the device, changing an offset will not help the user generate codes again.
 
-## 5. Nhánh bản sao lưu: phục hồi seed cũng có thể phục hồi bản sao bị đánh cắp
+## 5. Backup Branch: Restoring a Seed Can Also Restore a Stolen Copy
 
-Khôi phục authenticator từ bản sao lưu an toàn có thể đưa lại seed và tham số về thiết bị mới. Sau đó, người dùng cần kiểm tra đúng tài khoản và thực hiện một lần xác minh theo chính sách.
+Restoring an authenticator from a secure backup can bring the seed and parameters back to a new device. Afterward, the user needs to verify the right account and perform a verification step per policy.
 
-Tuy nhiên, sao lưu không tự làm thiết bị cũ mất khả năng tạo mã:
+However, backup does not automatically disable the old device's ability to generate codes:
 
 ```text
-Thiết bị cũ giữ K ──┐
-                   ├── cùng tạo mã theo K và thời gian
-Thiết bị mới giữ K ─┘
+Old device holds K ──┐
+                     ├── both generate codes from K and time
+New device holds K ──┘
 ```
 
-Nếu máy cũ bị mất hoặc seed có khả năng lộ, việc phục hồi cùng seed trên máy mới không thu hồi bản sao ở máy cũ. Hệ thống cần cho phép thay bằng seed mới sau khi đã xác lập đủ quyền khôi phục.
+If the old device was lost or the seed may have been exposed, restoring the same seed on the new device does not revoke the copy on the old device. The system must allow replacing it with a new seed after sufficient recovery authority has been established.
 
-Việc lưu cùng seed trên hai thiết bị cũng không cung cấp hai yếu tố xác thực độc lập. Nếu sản phẩm cần nhiều authenticator độc lập, nên quản lý các lần đăng ký riêng với bí mật riêng cùng trạng thái riêng, theo khả năng của hệ thống.
+Storing the same seed on two devices also does not provide two independent authentication factors. If the product requires multiple independent authenticators, separate enrollments with distinct secrets and distinct states should be managed according to system capabilities.
 
-Bản sao lưu chứa seed phải được bảo vệ như bí mật dài hạn. Cần đánh giá cách mã hóa, cách mở khóa và cách khôi phục tài khoản lưu trữ bản sao. Nếu tài khoản đám mây giữ bản sao lại phụ thuộc hoàn toàn vào chính TOTP đang mất, người dùng có thể gặp vòng phụ thuộc khôi phục.
+Backups containing seeds must be protected like long-term secrets. Encryption, unlocking, and recovery of the account storing the backup must be evaluated. If the cloud account holding the backup itself depends entirely on the very TOTP being lost, the user may hit a recovery dependency loop.
 
-Ở phía dịch vụ, seed TOTP khác với mã OTP ngẫu nhiên đã gửi: bộ xác minh thông thường cần truy cập seed để tính mã mong đợi, nên không thể chỉ giữ một hash không đảo ngược. OWASP khuyến nghị mã hóa seed và không trả lại seed sau khi đăng ký. [OWASP MFA Cheat Sheet, TOTP Seeds and Validation Window](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#totp-seeds-and-validation-window).
+On the service side, a TOTP seed differs from a sent random OTP: a typical verifier needs access to the seed to compute the expected code, so it cannot keep only an irreversible hash. OWASP recommends encrypting seeds and not returning them after enrollment. [OWASP MFA Cheat Sheet, TOTP Seeds and Validation Window](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#totp-seeds-and-validation-window).
 
-Khóa mã hóa nên được quản lý tách khỏi dữ liệu ứng dụng, với quyền giải mã giới hạn. Trang quản trị không nên có nút xuất seed cũ để nhân viên gửi lại cho người dùng. Nếu người dùng không thể phục hồi bản sao thuộc quyền kiểm soát của họ, hướng xử lý là khôi phục quyền đăng ký mới theo chính sách.
+Encryption keys should be managed separately from application data, with restricted decryption permissions. Admin pages should not have a button to export the old seed for staff to resend to users. If users cannot restore a backup under their control, the proper path is recovering enrollment authority for a new factor per policy.
 
-## 6. Khi mất hoàn toàn authenticator: xác lập quyền khôi phục độc lập
+## 6. When the Authenticator Is Completely Lost: Establish Independent Recovery Authority
 
-Nếu người dùng không thể tạo TOTP hợp lệ, hệ thống phải xác định bằng chứng nào đủ để cho phép thay yếu tố. Một số nguồn có thể đã được thiết lập trước:
+If the user cannot generate valid TOTPs, the system must determine what evidence is sufficient to permit factor replacement. Some pre-established sources may exist:
 
-- Authenticator khác còn hoạt động, chẳng hạn một khóa bảo mật hoặc passkey đáp ứng chính sách.
-- Mã dự phòng dùng một lần đã được cấp và lưu an toàn.
-- Kênh hoặc người liên hệ khôi phục đã xác minh trước, theo tổ hợp bằng chứng được chấp nhận.
-- Quy trình xác minh lại danh tính hoặc hỗ trợ có kiểm soát, nếu hệ thống có cơ sở thực hiện.
+- Another active authenticator, such as a security key or passkey meeting policy.
+- Pre-issued single-use backup codes stored securely.
+- Pre-verified recovery channels or contacts, under an accepted combination of evidence.
+- Controlled identity re-verification or support workflow, if the system has a basis to perform it.
 
-Không có một phương án duy nhất phù hợp mọi tài khoản. Tài khoản quản trị hoặc tài khoản có dữ liệu nhạy cảm cần tiêu chí tương ứng với mức rủi ro. Một email trả lời từ địa chỉ tự khai báo, vài thông tin công khai hoặc một ảnh chụp ứng dụng authenticator không tự chứng minh quyền thay MFA.
+No single option fits every account. Admin accounts or accounts with sensitive data require criteria matching their risk level. A reply email from a self-declared address, a few pieces of public information, or a screenshot of the authenticator app do not by themselves prove authority to change MFA.
 
-Nếu áp dụng NIST SP 800-63B-4 ở AAL2, hướng dẫn nêu các lựa chọn như hai mã khôi phục từ các phương thức khác nhau; một mã khôi phục kết hợp authenticator đơn yếu tố đã gắn với tài khoản; hoặc xác minh lại danh tính nếu có cơ sở xác minh danh tính trước đó. Cần đánh giá toàn bộ điều kiện của chuẩn, không suy ra một email bất kỳ đủ để gỡ MFA. [NIST SP 800-63B-4, Recovery at AAL2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery-at-aal2).
+If applying NIST SP 800-63B-4 at AAL2, the guidance outlines options such as two recovery codes from different methods; one recovery code combined with a single-factor authenticator bound to the account; or identity re-verification if prior identity proofing exists. All conditions of the standard must be evaluated; do not infer that any arbitrary email suffices to remove MFA. [NIST SP 800-63B-4, Recovery at AAL2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery-at-aal2).
 
-Session đang mở là một tín hiệu hữu ích nhưng có thể đã bị chiếm quyền. Thao tác thay yếu tố nên yêu cầu xác thực lại bằng yếu tố còn dùng được hoặc một quyết định khôi phục đã được phê duyệt. OWASP cũng coi thay MFA là thao tác rủi ro cao và khuyến cáo không chỉ dựa vào session hiện tại. [OWASP MFA Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+An open session is a useful signal but may have been hijacked. Factor replacement should require re-authentication with a usable factor or an approved recovery decision. OWASP likewise treats changing MFA as a high-risk operation and advises against relying solely on the current session. [OWASP MFA Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Mã dự phòng dùng trong nhánh này có vòng đời riêng. Nó không phải một TOTP cũ được ghi lại từ tuần trước. Sau khi dùng thành công, phải tiêu thụ mã dự phòng theo chính sách, không cho replay để mở nhiều quyền thay authenticator.
+Backup codes used in this branch have their own lifecycle. They are not old TOTPs written down from last week. After successful use, the backup code must be consumed per policy; do not allow replay to open multiple authenticator replacement grants.
 
-## 7. Quyền thay TOTP cần hẹp, có hạn và gắn đúng đối tượng
+## 7. TOTP Replacement Grants Must Be Narrow, Time-Bounded, and Target-Bound
 
-Sau khi bằng chứng đạt yêu cầu, dịch vụ có thể tạo một quyền tạm thời để đăng ký TOTP thay thế. Gọi quyền này là `recoveryGrant`.
+Once evidence meets requirements, the service can create a temporary grant to enroll a replacement TOTP. Call this grant `recoveryGrant`.
 
-Một mô hình dữ liệu minh họa:
+An illustrative data model:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `grantId`, `tokenVerifier` | Định danh và kiểm chứng token bí mật của quyền |
-| `accountId`, `tenantId` | Phạm vi tài khoản và tổ chức |
-| `recoveryAttemptId` | Lần khôi phục đã được phê duyệt |
-| `purpose` | Ví dụ `REPLACE_TOTP` |
-| `targetFactorId`, `expectedFactorGeneration` | Yếu tố và phiên bản được phép thay |
-| `evidenceDecisionRef` | Quyết định bằng chứng dẫn tới việc cấp quyền |
-| `issuedAt`, `expiresAt` | Khoảng hiệu lực tuyệt đối |
-| `state`, `usedAt` | Trạng thái và lần sử dụng thành công |
-| `flowBindingRef` | Ràng buộc với ngữ cảnh khôi phục được phép tiếp tục |
+| `grantId`, `tokenVerifier` | Identifier and secret token verifier of the grant |
+| `accountId`, `tenantId` | Account and organization scope |
+| `recoveryAttemptId` | Approved recovery attempt |
+| `purpose` | For example `REPLACE_TOTP` |
+| `targetFactorId`, `expectedFactorGeneration` | Factor and generation permitted to be replaced |
+| `evidenceDecisionRef` | Evidence decision leading to grant issuance |
+| `issuedAt`, `expiresAt` | Absolute validity interval |
+| `state`, `usedAt` | State and successful usage timestamp |
+| `flowBindingRef` | Binding to the recovery context permitted to continue |
 
-Quyền thay TOTP không tự cho phép đổi mật khẩu, đổi email khôi phục, xóa các passkey khác hoặc truy cập toàn bộ dữ liệu tài khoản. Nếu cần nhiều hành động, chính sách phải cấp từng phạm vi một cách rõ ràng.
+A TOTP replacement grant does not automatically permit changing passwords, changing recovery email, deleting other passkeys, or accessing all account data. If multiple actions are needed, policy must grant each scope explicitly.
 
-TTL của grant khác với bước 30 giây của TOTP. Ví dụ, một grant có thể cho phép hoàn tất đăng ký trong năm phút, nhưng mỗi mã TOTP mới vẫn chỉ được kiểm tra trong cửa sổ thuật toán đã quy định. Năm phút là tham số minh họa của ứng dụng, không phải TTL mặc định của mọi grant.
+Grant TTL differs from TOTP's 30-second step. For instance, a grant may allow completing enrollment within five minutes, yet each new TOTP code is still checked only within the specified algorithm window. Five minutes is an illustrative application parameter, not a universal default TTL for all grants.
 
-Trong thời gian grant còn hiệu lực, máy chủ vẫn phải kiểm tra thu hồi, trạng thái tài khoản và phiên bản yếu tố đích. Nếu yếu tố đã được thay bởi một luồng khác, grant cũ không được tiếp tục thay lần nữa.
+While the grant remains valid, the server must still check revocation, account state, and target factor generation. If the factor was already replaced by another flow, the old grant must not replace it again.
 
-Bảo vệ token của grant khỏi log, URL bị rò rỉ và script không cần thiết. Nếu dùng cookie cho luồng, áp dụng bảo vệ cookie và CSRF phù hợp. Một `grantId` dễ quan sát không thay thế token bí mật hoặc việc kiểm tra quyền phía máy chủ.
+Protect grant tokens from logs, leaked URLs, and unnecessary scripts. If cookies are used for the flow, apply appropriate cookie and CSRF protections. An easily observable `grantId` does not replace a secret token or server-side authorization checks.
 
-## 8. Đăng ký seed mới bằng trạng thái chờ xác nhận
+## 8. Enrolling a New Seed Using a Pending Confirmation State
 
-Không xóa TOTP cũ rồi cho người dùng vào tài khoản chỉ bằng mật khẩu trong khi họ chưa hoàn tất thiết lập mới. Quy trình cần tách trạng thái chờ và trạng thái có thể dùng để đăng nhập.
+Do not delete the old TOTP and let the user enter the account with only a password before they finish the new setup. The workflow must separate the pending state from the state usable for login.
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECOVERY_REQUESTED
-    RECOVERY_REQUESTED --> EVIDENCE_VERIFIED: Bằng chứng đủ theo chính sách
-    EVIDENCE_VERIFIED --> PENDING_ENROLLMENT: Cấp quyền và seed mới
-    PENDING_ENROLLMENT --> COMPLETED: Xác nhận mã mới và chuyển đổi nguyên tử
-    PENDING_ENROLLMENT --> EXPIRED: Hết hạn đăng ký hoặc quyền
-    RECOVERY_REQUESTED --> REJECTED: Không đủ điều kiện
-    PENDING_ENROLLMENT --> CANCELLED: Hủy hoặc phát hiện rủi ro
+    RECOVERY_REQUESTED --> EVIDENCE_VERIFIED: Evidence sufficient per policy
+    EVIDENCE_VERIFIED --> PENDING_ENROLLMENT: Issue grant and new seed
+    PENDING_ENROLLMENT --> COMPLETED: Confirm new code and switch atomically
+    PENDING_ENROLLMENT --> EXPIRED: Enrollment or grant expired
+    RECOVERY_REQUESTED --> REJECTED: Requirements not met
+    PENDING_ENROLLMENT --> CANCELLED: Cancelled or risk detected
 ```
 
-Các bước cụ thể:
+Specific steps:
 
-1. Kiểm tra `recoveryGrant` còn hiệu lực và có mục đích `REPLACE_TOTP` cho đúng tài khoản.
-2. Sinh seed mới bằng nguồn ngẫu nhiên mật mã và bộ tham số được hỗ trợ; không tái sử dụng seed đã bị nghi lộ.
-3. Lưu một `pendingFactor` có hạn, ràng buộc với grant và phiên bản yếu tố cần thay.
-4. Hiển thị QR hoặc chuỗi thiết lập cho người dùng trong phiên đăng ký đã được phép.
-5. Yêu cầu mã TOTP từ authenticator mới để xác nhận thiết bị đã nhận đúng seed và tham số.
-6. Chuyển yếu tố mới thành hoạt động, thu hồi yếu tố cũ và tiêu thụ grant trong cùng quyết định nhất quán.
-7. Gửi thông báo bảo mật và xử lý các quyền truy cập liên quan theo chính sách.
+1. Check that `recoveryGrant` is still valid and has purpose `REPLACE_TOTP` for the exact account.
+2. Generate a new seed using a cryptographic random source and supported parameter set; do not reuse a seed suspected of exposure.
+3. Persist a time-bounded `pendingFactor` bound to the grant and the factor generation being replaced.
+4. Display the QR code or setup string to the user within the authorized enrollment session.
+5. Require a TOTP code from the new authenticator to confirm the device received the right seed and parameters.
+6. Activate the new factor, revoke the old factor, and consume the grant within the same consistent decision.
+7. Send a security notification and handle related access permissions per policy.
 
-QR đăng ký chứa bí mật hoặc dữ liệu có thể dùng để lấy bí mật. Không đưa QR vào log, công cụ ghi lại phiên người dùng hoặc analytics. Trang thiết lập nên dùng HTTPS, hạn chế lưu cache và tránh tài nguyên bên thứ ba có thể đọc dữ liệu nhạy cảm. Không trả lại seed qua API thông tin tài khoản sau khi đăng ký xong.
+Enrollment QR codes contain the secret or data that can derive the secret. Do not put QR codes into logs, session replay tools, or analytics. The setup page should use HTTPS, restrict caching, and avoid third-party resources that could read sensitive data. Never return the seed via account info APIs after enrollment completes.
 
-**Nhập đúng mã của seed mới chỉ chứng minh người nhập biết seed mới.** Vì hệ thống vừa cung cấp seed đó, bước xác nhận này không thay thế bằng chứng danh tính ở trước. Nếu endpoint phát QR không kiểm tra grant, kẻ tấn công có thể tự đăng ký thiết bị rồi nhập mã do chính họ tạo.
+**Entering the right code for the new seed only proves the submitter knows the new seed.** Because the system just provided that seed, this confirmation step does not replace prior identity evidence. If the QR-issuing endpoint fails to check the grant, an attacker can enroll their own device and enter a code they generated themselves.
 
-Khi pending enrollment hết hạn, bản ghi đó không được tự kích hoạt. Người dùng phải bắt đầu lại theo quyền còn hợp lệ hoặc xin quyền mới. Nếu cho phép cấp lại seed trong thời gian chờ, cần thu hồi seed chờ trước và giữ nguyên ngân sách cùng hạn tuyệt đối của luồng.
+When a pending enrollment expires, that record must not auto-activate. The user must restart under a still-valid grant or request a new grant. If re-issuing a seed while pending is allowed, revoke the previous pending seed and preserve the flow's attempt budget and absolute deadline.
 
-## 9. Thu hồi thiết bị cũ theo mức rủi ro, tránh gây khóa tài khoản tùy ý
+## 9. Revoking the Old Device by Risk Level Without Arbitrary Account Lockouts
 
-Với di chuyển có kế hoạch và máy cũ vẫn an toàn, hệ thống có thể giữ yếu tố cũ hoạt động cho đến khi yếu tố mới được xác nhận. Điều này tránh tạo khoảng thời gian tài khoản chỉ còn mật khẩu.
+For planned migrations where the old device remains safe, the system can keep the old factor active until the new factor is confirmed. This avoids creating a window where the account has only a password.
 
-Với thiết bị bị mất, bị đánh cắp hoặc seed đã lộ, có thể cần tạm dừng yếu tố cũ trước khi thiết lập mới hoàn tất, dựa trên bằng chứng đủ tin cậy hoặc quyết định ứng phó sự cố. Trong khoảng đó, tài khoản đi qua luồng khôi phục hạn chế; không mở quyền truy cập thông thường chỉ để bù cho việc đã tắt MFA.
+For lost or stolen devices or exposed seeds, suspending the old factor before new setup finishes may be necessary, based on sufficiently credible evidence or an incident-response decision. During that interval, the account goes through a restricted recovery flow; do not open normal access merely to compensate for having disabled MFA.
 
-Một báo cáo chưa xác thực từ người chỉ biết email nạn nhân không nên tự động xóa yếu tố đang dùng. Nếu không, endpoint khôi phục trở thành công cụ gây từ chối dịch vụ.
+An unverified report from someone who only knows the victim's email should not automatically delete an active factor. Otherwise, the recovery endpoint becomes a denial-of-service tool.
 
-Cũng không tự khôi phục seed cũ khi đăng ký mới thất bại nếu seed cũ đã bị đánh dấu xâm phạm. Hủy giao dịch đăng ký và việc thu hồi một bí mật bị lộ là các quyết định khác nhau. Rollback cần giữ lại kết luận an toàn đã được xác lập.
+Also do not automatically restore the old seed when new enrollment fails if the old seed was marked compromised. Rolling back an enrollment transaction and revoking an exposed secret are distinct decisions. Rollback must preserve established security conclusions.
 
-Với nhiều yếu tố TOTP độc lập, chính sách phải chỉ rõ đang thay yếu tố nào. Không xóa mọi authenticator khác chỉ vì người dùng mất một điện thoại, trừ khi đánh giá sự cố cho thấy chúng cũng không còn đáng tin cậy.
+With multiple independent TOTP factors, policy must specify which factor is being replaced. Do not delete every other authenticator merely because a user lost one phone, unless incident assessment indicates they are no longer trustworthy either.
 
-## 10. Chống replay phải dùng chung giữa đăng nhập và khôi phục
+## 10. Replay Prevention Must Be Shared Between Login and Recovery
 
-Một mã đúng trong cửa sổ thời gian vẫn có thể đã được dùng. RFC 6238 yêu cầu bộ xác minh không chấp nhận lần dùng tiếp theo sau khi mã đã được xác minh thành công. [RFC 6238, mục 5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2).
+A valid code within the time window may still have already been used. RFC 6238 requires verifiers to reject subsequent uses after an OTP has been successfully verified. [RFC 6238, Section 5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2).
 
-Một lựa chọn triển khai là lưu `lastAcceptedStep` cho mỗi authenticator và phiên bản seed. Khi mã khớp bước `matchedStep`, chỉ cho phép dùng nếu:
+One implementation option is storing `lastAcceptedStep` per authenticator and seed generation. When a code matches `matchedStep`, allow usage only if:
 
 ```text
 factorState == ACTIVE
-matchedStep nằm trong cửa sổ hiện tại
+matchedStep is within the current window
 matchedStep > lastAcceptedStep
 ```
 
-Sau đó cập nhật `lastAcceptedStep` nguyên tử với hành động được cấp quyền. Việc từ chối cả các bước trước bước đã chấp nhận là một chính sách chống dùng lại có tính đơn điệu; cần hiểu hệ quả khi cho phép lệch giờ hoặc bước tương lai.
+Then update `lastAcceptedStep` atomically with the authorized action. Rejecting steps prior to the accepted step as well is a monotonic replay-prevention policy; its consequences when allowing clock skew or future steps must be understood.
 
-Ví dụ, mã ở bước 100 được dùng để đăng nhập. Trong cùng bước đó, request dùng lại mã ở endpoint khôi phục phải bị từ chối. Nếu hai endpoint lưu lịch sử độc lập, cùng một bằng chứng có thể bị dùng lại để tạo thêm quyền.
+For example, a code at step 100 is used to log in. Within that same step, a request reusing the code at the recovery endpoint must be rejected. If two endpoints store independent histories, the same evidence could be reused to mint additional grants.
 
-Tương tự, khôi phục cùng seed trên thiết bị mới không phải lý do đặt lại `lastAcceptedStep`. Hai bản sao cùng seed cần chia sẻ cùng trạng thái chống replay hợp lý. Không đăng ký lại cùng seed dưới một `factorId` khác rồi coi đó là bí mật hoàn toàn mới.
+Similarly, restoring the same seed on a new device is no reason to reset `lastAcceptedStep`. Two copies of the same seed must share the same logical replay-prevention state. Do not re-enroll the same seed under a different `factorId` and treat it as a brand-new secret.
 
-Khi seed mới được kích hoạt, mã dùng để xác nhận đăng ký cũng cần được ghi nhận theo chính sách dùng một lần. Nếu người dùng lập tức đăng nhập lại bằng cùng mã đó, hệ thống có thể yêu cầu chờ bước tiếp theo hoặc tiếp tục bằng kết quả đăng ký đã được cấp đúng phạm vi; không âm thầm chấp nhận replay để làm giao diện thuận tiện hơn.
+When a new seed is activated, the code used to confirm enrollment must also be recorded under the single-use policy. If the user immediately tries to log in again with that same code, the system can require waiting for the next step or proceed via the properly scoped enrollment result; do not silently accept replay to make the UI more convenient.
 
-Bộ xác minh phải trả về bước đã khớp, không chỉ một giá trị `true`. Nếu nhiều bước có cùng chuỗi mã do trùng ngẫu nhiên, cần quy tắc chọn hoặc từ chối nhất quán; không thử bỏ qua trạng thái đã dùng bằng cách tìm một cách khớp khác tùy endpoint. Đây là một chi tiết cần xác nhận khi lựa chọn thư viện TOTP.
+The verifier must return the matched step, not just a `true` boolean. If multiple steps share the same code string due to coincidental collision, a consistent selection or rejection rule is needed; do not try to bypass used state by searching for a different match depending on the endpoint. This is a detail to verify when choosing a TOTP library.
 
-## 11. Giao dịch hoàn tất khôi phục và xử lý đồng thời
+## 11. Recovery Completion Transaction and Concurrency Handling
 
-Mã giả sau minh họa yêu cầu nhất quán, không phải API thư viện có sẵn:
+The following pseudocode illustrates consistency requirements, not an off-the-shelf library API:
 
 ```text
 confirmReplacement(grantToken, pendingFactorId, submittedTotp):
-    kiểm tra định dạng, giới hạn nguồn và ràng buộc luồng
-    bắt đầu giao dịch
+    check format, source limits, and flow binding
+    begin transaction
 
-    khóa tài khoản, grant, yếu tố đích và pendingFactor
-        theo thứ tự thống nhất
-    kiểm tra grant chưa dùng, chưa thu hồi, còn hạn
-    kiểm tra purpose, account, tenant và phiên bản yếu tố đích
-    kiểm tra pendingFactor thuộc đúng grant và còn hạn
-    kiểm tra ngân sách thử sai dùng chung thích hợp
+    lock account, grant, target factor, and pendingFactor
+        in a consistent lock order
+    verify grant is unused, unrevoked, and unexpired
+    verify purpose, account, tenant, and target factor generation
+    verify pendingFactor belongs to this grant and is unexpired
+    verify appropriate shared failed-attempt budget
 
-    đọc thời gian máy chủ đáng tin cậy sau khi chờ khóa
-    tính các bước được phép theo cấu hình cố định
-    kiểm chứng submittedTotp bằng seed chờ, dùng thư viện đã kiểm chứng
+    read trusted server time after waiting for locks
+    compute allowed steps from fixed configuration
+    verify submittedTotp against pending seed using verified library
 
-    nếu không hợp lệ:
-        tăng bộ đếm thử sai
-        commit các thay đổi bộ đếm trước khi trả lỗi
-        không kích hoạt yếu tố mới
+    if invalid:
+        increment failure counter
+        commit counter changes before returning error
+        do not activate new factor
 
-    xác nhận lại thời hạn và cửa sổ tại thời điểm quyết định
-    ghi bước TOTP đã được tiêu thụ
-    kích hoạt yếu tố mới
-    thu hồi yếu tố cũ được chỉ định
-    đánh dấu grant và lần khôi phục đã hoàn tất
-    cập nhật phiên bản bảo mật theo chính sách
-    lưu sự kiện thông báo trong outbox cùng giao dịch
+    re-verify deadlines and window at decision point
+    record consumed TOTP step
+    activate new factor
+    revoke designated old factor
+    mark grant and recovery attempt completed
+    update security version per policy
+    persist notification event in outbox within same transaction
     commit
 
-    chỉ trả kết quả thành công sau commit
+    return success only after commit
 ```
 
-Nếu kiểm chứng mã được thực hiện bên ngoài giao dịch để tránh giữ khóa trong thao tác giải mã chậm, lúc cập nhật phải xác nhận lại seed, phiên bản, trạng thái, thời gian và các điều kiện liên quan chưa thay đổi. Kết quả tính từ một snapshot cũ không được tự thắng thao tác thu hồi đã xảy ra.
+If code verification runs outside the transaction to avoid holding locks during slow decryption, on update it must re-verify that the seed, generation, state, time, and related conditions have not changed. A result computed from a stale snapshot must not override a revocation that already occurred.
 
-Hai request đồng thời không được cùng kích hoạt hai yếu tố thay thế từ một grant. Có thể đạt điều này bằng khóa, phiên bản cập nhật có điều kiện và ràng buộc dữ liệu phù hợp. Hai lần khôi phục khác nhau cũng cần kiểm tra cùng thế hệ yếu tố đích để lần hoàn tất sau không ghi đè kết quả đã có.
+Two concurrent requests must not both activate two replacement factors from one grant. This can be achieved via locking, conditional versioned updates, and appropriate data constraints. Two different recovery attempts must also check the same target factor generation so a later completion does not overwrite an existing result.
 
-Nếu giao dịch đã commit nhưng phản hồi bị mất, retry cần trả trạng thái của lần khôi phục đã hoàn tất cho đúng người gọi, thay vì tạo một grant hoặc seed mới. Idempotency không cho phép dùng lại OTP để tạo thêm tác động.
+If the transaction committed but the response was lost, retries should return the completed recovery state to the rightful caller rather than creating a new grant or seed. Idempotency must not allow reusing an OTP to create additional side effects.
 
-Lỗi nhập mã không nên làm rollback bộ đếm thử sai. Ngoài bộ đếm theo pending factor, cần hạn mức ở cấp tài khoản hoặc cửa sổ thời gian để việc mở lại đăng ký không tạo ngân sách đoán mã vô hạn.
+Code-entry errors should not roll back the failure counter. Beyond per-pending-factor counters, account-level or time-window limits are needed so reopening enrollments does not yield an unlimited code-guessing budget.
 
-## 12. Minh họa xác định bước thời gian bằng Java
+## 12. Java Example for Determining the Time Step
 
-Trong Java, `Instant` biểu diễn thời điểm tuyệt đối và `Clock` giúp tách nguồn thời gian khỏi logic. Hàm sau chỉ tính bước thời gian với `T0 = 0`; nó không phải bộ xác minh TOTP hoàn chỉnh:
+In Java, `Instant` represents an absolute point in time and `Clock` decouples the time source from logic. The function below only computes the time step with `T0 = 0`; it is not a complete TOTP verifier:
 
 ```java
 import java.time.Clock;
@@ -293,73 +293,73 @@ public final class TotpTimeStep {
 }
 ```
 
-Dùng `long` cho bộ đếm thời gian, không ép Unix time hoặc chỉ số bước vào một kiểu nhỏ vì tiện lưu trữ. `Clock.systemUTC()` không tự sửa đồng hồ hệ điều hành; các node xác minh vẫn cần được đồng bộ và giám sát.
+Use `long` for the time-step counter; do not squeeze Unix time or step indices into a smaller type for storage convenience. `Clock.systemUTC()` does not automatically fix the OS clock; verification nodes still require synchronization and monitoring.
 
-Không tính bước từ `LocalDateTime` thiếu múi giờ, giờ do trình duyệt khai báo hoặc một chuỗi giờ đã làm tròn. Khi xác minh trong giao dịch có thể phải chờ khóa, nguồn thời gian cần phản ánh mốc quyết định đã chọn, không giữ mãi timestamp từ đầu request.
+Do not compute steps from a timezone-less `LocalDateTime`, a browser-declared timestamp, or a rounded timestamp string. When verifying inside a transaction that may wait on locks, the time source should reflect the chosen decision point rather than holding onto a timestamp from the start of the request.
 
-Phần HMAC, cắt mã, xử lý số 0 ở đầu và tương thích tham số nên dùng thư viện phù hợp đã được kiểm chứng với test vector chuẩn. Hàm tính bước phía trên không thay thế kiểm tra trạng thái yếu tố, chống replay hay chính sách khôi phục.
+HMAC computation, truncation, leading-zero handling, and parameter compatibility should use an appropriate library verified against standard test vectors. The step-calculation function above does not replace factor state checks, replay prevention, or recovery policies.
 
-## 13. Session, mã dự phòng và thông báo sau khi thay TOTP
+## 13. Sessions, Backup Codes, and Notifications After TOTP Replacement
 
-Thay seed cũ không tự làm session đã cấp trước đó hết hiệu lực. Nếu kẻ tấn công đang giữ refresh token hoặc session trên điện thoại bị mất, họ có thể tiếp tục truy cập dù không tạo được TOTP mới.
+Replacing the old seed does not automatically invalidate previously issued sessions. If an attacker holds a refresh token or session on the lost phone, they can continue accessing the account even without generating new TOTPs.
 
-Chính sách cần quyết định các tác động liên quan:
+Policy must decide related impacts:
 
-| Tài nguyên | Xử lý có thể cần thiết |
+| Resource | Potentially Needed Handling |
 |---|---|
-| Seed TOTP cũ | Thu hồi theo kết quả thay thế hoặc quyết định sự cố |
-| Session và refresh token trên thiết bị mất | Thu hồi khi xác định được, hoặc mở rộng phạm vi theo rủi ro |
-| Session khác của tài khoản | Yêu cầu xác thực lại hoặc thu hồi nếu có dấu hiệu xâm phạm |
-| Cookie ghi nhớ thiết bị | Vô hiệu hoặc đánh giá lại mức tin cậy |
-| Grant, pending enrollment và yêu cầu khôi phục khác | Hủy những quyền không còn được phép tiếp tục |
-| Mã dự phòng | Đánh giá thay bộ mã nếu có khả năng đã bị lộ cùng thiết bị |
+| Old TOTP seed | Revoke per replacement outcome or incident decision |
+| Sessions and refresh tokens on lost device | Revoke when identifiable, or broaden scope based on risk |
+| Other account sessions | Require re-authentication or revoke if signs of compromise exist |
+| Remembered-device cookies | Invalidate or re-evaluate trust level |
+| Other grants, pending enrollments, and recovery requests | Cancel authorities no longer permitted to proceed |
+| Backup codes | Evaluate replacing the code set if potentially exposed with the device |
 
-Tăng `securityVersion` chỉ có tác dụng nếu các lớp xác thực thực sự kiểm tra phiên bản đó. Với access token tự chứa, cần cơ chế thu hồi, kiểm tra phiên bản hoặc thời hạn phù hợp; chỉ cập nhật một cột trong cơ sở dữ liệu không bảo đảm mọi dịch vụ ngừng chấp nhận token cũ ngay lập tức.
+Incrementing `securityVersion` only works if authentication layers actually enforce that version. For self-contained access tokens, an appropriate revocation mechanism, version check, or lifetime is needed; updating one database column alone does not guarantee all services stop accepting old tokens immediately.
 
-Nếu phát hành bộ mã dự phòng mới, hiển thị qua kênh đã được phép, bảo vệ dữ liệu lưu và hướng dẫn người dùng giữ bản sao độc lập. Không gửi toàn bộ mã cùng seed mới vào một email thông thường để “tiện khôi phục lần sau”.
+If issuing a new set of backup codes, display them over an authorized channel, protect stored data, and instruct users to keep an independent copy. Do not send all codes together with the new seed in a plain email for "easy recovery next time."
 
-Thông báo thay yếu tố nên gửi tới các địa chỉ thông báo đáng tin cậy theo chính sách, nêu thời gian và cách báo cáo hành vi không được phép. Không chứa seed, QR hoặc mã đang dùng. Thông báo giúp phát hiện gian lận nhưng không thay thế kiểm tra quyền trước khi thay authenticator.
+Factor change notifications should be sent to trusted notification addresses per policy, stating the timestamp and how to report unauthorized activity. Never include seeds, QR codes, or active codes. Notifications aid fraud detection but do not replace authorization checks prior to replacing an authenticator.
 
-## 14. Tình huống thực tế và tiêu chí hành vi
+## 14. Practical Scenarios and Behavioral Criteria
 
-### Điện thoại chạy nhanh nhưng người dùng vẫn giữ đúng seed
+### Phone Runs Fast While the User Still Holds the Right Seed
 
-Một người dùng thấy tất cả mã bị từ chối sau khi chỉnh giờ thủ công. Ứng dụng vẫn có đúng mục tài khoản, còn hệ thống không ghi nhận thay đổi yếu tố.
+A user sees all codes rejected after manually adjusting the clock. The app still has the right account entry, and the system records no factor changes.
 
-Hướng xử lý là kiểm tra đồng hồ thiết bị và máy chủ, đưa về đồng bộ tin cậy rồi thử mã trong cửa sổ bình thường. Không đặt lại MFA ngay, không mở rộng cửa sổ cho toàn hệ thống và không xóa lịch sử chống replay chỉ để mã vừa nhập được chấp nhận.
+The handling direction is checking device and server clocks, restoring trusted synchronization, and trying a code within the normal window. Do not reset MFA immediately, do not widen the window system-wide, and do not clear replay history just to accept the submitted code.
 
-### Điện thoại bị mất nhưng bản sao lưu vẫn khôi phục được
+### Phone Lost but Backup Remains Restorable
 
-Người dùng khôi phục ứng dụng trên máy mới và lại tạo được mã. Điều đó chứng minh bản sao chứa seed, nhưng không làm bản sao trên máy mất ngừng hoạt động.
+The user restores the app on a new phone and can generate codes again. That proves the backup contains the seed, but does not stop the copy on the lost device from working.
 
-Luồng xử lý cần đánh giá nguy cơ thiết bị cũ bị truy cập. Khi có nguy cơ seed bị sử dụng trái phép, thực hiện xác lập quyền thay thế, đăng ký seed mới, thu hồi seed cũ và xử lý session liên quan. Cài lại ứng dụng trên máy mới không phải biện pháp thu hồi.
+The flow must assess the risk of the old device being accessed. When unauthorized seed usage is a risk, establish replacement authority, enroll a new seed, revoke the old seed, and handle related sessions. Reinstalling the app on a new phone is not a revocation measure.
 
-### Kẻ tấn công có mật khẩu và một session đang mở
+### Attacker Has the Password and an Open Session
 
-Kẻ tấn công vào trang cài đặt, chọn “mất authenticator” rồi yêu cầu QR mới. Nếu hệ thống cấp QR chỉ vì session đang hợp lệ, họ có thể gắn seed của mình vào tài khoản.
+An attacker visits the settings page, selects "lost authenticator," and requests a new QR code. If the system issues a QR code merely because the session is valid, they can bind their own seed to the account.
 
-Thiết kế phải kiểm tra quyền thay yếu tố, yêu cầu xác thực lại hoặc quyết định khôi phục phù hợp và giới hạn mục đích của grant. Mã TOTP từ QR mới chỉ xác nhận seed vừa cấp, không xác minh người nhận seed là chủ tài khoản.
+The design must check authenticator replacement authority, require re-authentication or an appropriate recovery decision, and scope the grant's purpose. A TOTP code from the new QR code only confirms the newly issued seed; it does not verify that the seed recipient is the account owner.
 
-### Các tiêu chí cần kiểm chứng khi triển khai
+### Behavioral Criteria to Verify During Implementation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Mã thuộc bước hiện tại, đúng seed, chưa dùng | Chấp nhận nếu các điều kiện khác đạt |
-| Mã nằm ngoài cửa sổ đã cấu hình | Từ chối; không tự mở rộng cửa sổ |
-| Trình duyệt gửi thời gian khác máy chủ | Không làm thay đổi tập bước được phép |
-| Mã đã dùng ở đăng nhập được gửi lại ở endpoint recovery | Từ chối replay |
-| Hai request xác minh cùng mã, cùng phiên bản seed | Tối đa một tác động thành công theo chính sách dùng một lần |
-| Khôi phục bản sao cùng seed trên thiết bị mới | Không đặt lại lịch sử đã dùng mã |
-| Người gọi biết `grantId` nhưng không có token hợp lệ | Không được xem QR hoặc đăng ký thay thế |
-| Pending factor đã hết hạn | Không được kích hoạt |
-| Nhập đúng mã của seed mới nhưng không có grant hợp lệ | Không được thay yếu tố |
-| Hai grant cùng nhắm vào thế hệ yếu tố cũ | Kết quả đã hoàn tất không bị luồng còn lại ghi đè |
-| Request lặp sau khi commit nhưng mất phản hồi | Trả trạng thái đã hoàn tất cho đúng ngữ cảnh; không tạo seed mới |
-| Bằng chứng nhập sai nhiều lần rồi mở lại luồng | Ngân sách chống lạm dụng theo tài khoản vẫn được áp dụng |
-| Seed cũ bị lộ nhưng người dùng đã đổi mật khẩu | Seed cũ vẫn phải được thu hồi riêng |
-| Đăng ký mới bị hủy trong một sự cố đã xác nhận | Không tự phục hồi yếu tố cũ đã bị coi là xâm phạm |
-| Đã thay TOTP nhưng token truy cập cũ còn hạn | Quyết định chấp nhận token phải tuân theo cơ chế quản lý session thực tế |
+| Code belongs to current step, right seed, unused | Accept if other conditions are met |
+| Code lies outside configured window | Reject; do not auto-widen the window |
+| Browser sends time differing from server | Does not alter the set of permitted steps |
+| Code used at login is replayed at recovery endpoint | Reject replay |
+| Two verification requests with same code, same seed version | At most one successful effect per single-use policy |
+| Backup of same seed restored on new device | Does not reset used-code history |
+| Caller knows `grantId` without valid token | Cannot view QR or enroll replacement |
+| Pending factor expired | Cannot be activated |
+| Right code for new seed submitted without valid grant | Cannot replace factor |
+| Two grants targeting same old factor generation | Completed result is not overwritten by the remaining flow |
+| Duplicate request after commit due to lost response | Return completed state for the exact context; do not create a new seed |
+| Multiple wrong evidence submissions then reopening flow | Account-scoped anti-abuse budget still enforced |
+| Old seed exposed even though user changed password | Old seed must still be revoked separately |
+| New enrollment cancelled during a confirmed incident | Do not auto-restore old factor already deemed compromised |
+| TOTP replaced while old access token remains unexpired | Token acceptance decision must follow actual session management enforcement |
 
-Các sự kiện vận hành hữu ích gồm thất bại TOTP theo node, sai lệch thời gian được phát hiện, yêu cầu thay yếu tố, grant được cấp, đăng ký chờ hết hạn và thay thế hoàn tất. Dùng định danh sự kiện có kiểm soát, tránh ghi mã TOTP, seed, QR hoặc token khôi phục vào log.
+Useful operational events include per-node TOTP failures, detected clock skew, factor replacement requests, issued grants, expired pending enrollments, and completed replacements. Use controlled event identifiers and avoid logging TOTP codes, seeds, QR data, or recovery tokens.
 
-Khôi phục TOTP an toàn bắt đầu từ việc xác định mất thời gian đồng bộ hay mất bí mật. Sửa đồng hồ giải quyết nhánh thứ nhất; bằng chứng khôi phục và đăng ký seed mới giải quyết nhánh thứ hai. Cả hai nhánh đều phải giữ giới hạn thử, chống replay và kiểm soát quyền truy cập của toàn tài khoản.
+Safe TOTP recovery starts by determining whether time synchronization was lost or the secret was lost. Fixing the clock resolves the first branch; recovery evidence and new seed enrollment resolve the second branch. Both branches must preserve attempt limits, replay prevention, and access control across the entire account.

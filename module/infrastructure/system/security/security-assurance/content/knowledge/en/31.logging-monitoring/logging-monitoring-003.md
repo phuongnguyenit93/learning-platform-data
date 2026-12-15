@@ -1,120 +1,120 @@
-# Log integrity: bảo đảm tính toàn vẹn của nhật ký và bằng chứng bảo mật
+# Log Integrity: Ensuring the Integrity of Security Logs and Evidence
 
-Trong hệ thống hiện đại, log là dữ liệu thiết yếu để phát hiện tấn công, điều tra sự cố, kiểm toán hành động quản trị, tái dựng chuỗi sự kiện và chứng minh một security control có hiệu lực. Tuy nhiên, việc nhìn thấy bản ghi trong dashboard chưa đủ để kết luận dữ liệu đó đáng tin. Log có thể bị sửa, giả mạo, xóa, cắt cụt, ghi sai thời gian hoặc thất lạc giữa nguồn và hệ thống lưu trữ.
+In modern systems, logs are essential data for detecting attacks, investigating incidents, auditing administrative actions, reconstructing event timelines, and proving that a security control is operating effectively. However, seeing a record in a dashboard is not sufficient to conclude that the data is trustworthy. Logs can be altered, forged, deleted, truncated, timestamped inaccurately, or lost between the source and the storage system.
 
-**Log integrity** là khả năng bảo vệ hoặc phát hiện những thay đổi trái phép đối với nội dung nhật ký trong phạm vi đã xác định, cùng với bằng chứng cho phép kiểm chứng tuyên bố đó. Để log phục vụ điều tra đáng tin cậy, còn phải xem xét nguồn gốc, độ đầy đủ, thứ tự, thời gian, khả năng truy cập và quyền bảo vệ chứng cứ.
+**Log integrity** is the capability to protect against or detect unauthorized modifications to log contents within a defined scope, together with evidence enabling verification of that claim. For logs to serve reliably in investigations, provenance, completeness, ordering, timing, accessibility, and evidence-custody protection must also be considered.
 
-Bài học thuộc chương **Logging và monitoring** của module **SECURITY_SECURITY_ASSURANCE**. Module hướng tới đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu, security controls đến kiểm thử, audit và khắc phục phát hiện, trong một chương trình security assurance liên tục. Vì vậy, mỗi cơ chế bảo vệ log trong bài đều cần được chuyển thành tiêu chí, phép kiểm và bằng chứng đánh giá cụ thể.
+This lesson belongs to the **Logging and Monitoring** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module aims for evidence-based evaluation showing that a system meets security objectives—from risk analysis, requirements, and security controls to testing, auditing, and finding remediation—within a continuous security assurance program. Accordingly, each log protection mechanism in this lesson must be translated into concrete criteria, checks, and assessment evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt integrity, authenticity, completeness, ordering, timeliness, availability và confidentiality của log.
-2. Mô hình hóa các rủi ro sửa, xóa, giả mạo, mất, trùng và trì hoãn sự kiện.
-3. Thiết kế chuỗi thu thập, truyền, xử lý, lưu giữ và xác minh nhật ký nhiều lớp.
-4. Giải thích đúng vai trò và giới hạn của hash, HMAC, chữ ký số, hash chain, Merkle tree và immutable storage.
-5. Thiết lập bộ control, tiêu chí đạt, bằng chứng và phép thử âm để kiểm tra log integrity.
-6. Xây dựng quy trình chain of custody, xử lý finding và retest sau khắc phục.
+1. Distinguish integrity, authenticity, completeness, ordering, timeliness, availability, and confidentiality of logs.
+2. Model risks of log modification, deletion, forgery, loss, duplication, and delay.
+3. Design a multi-layered log collection, transport, processing, retention, and verification chain.
+4. Explain the proper role and limitations of hashes, HMAC, digital signatures, hash chains, Merkle trees, and immutable storage.
+5. Establish controls, pass criteria, evidence, and negative tests to verify log integrity.
+6. Build processes for chain of custody, finding handling, and post-remediation retesting.
 
-## 2. Log integrity và các thuộc tính liên quan
+## 2. Log Integrity and Related Properties
 
-### 2.1. Log có thể được sử dụng làm bằng chứng khi nào?
+### 2.1. When Can Logs Be Used as Evidence?
 
-Một bản ghi bảo mật thường cần các trường:
+A security log record typically requires these fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| event_id, source_id | Xác định sự kiện và nguồn sinh | evt-184, payments-api/prod |
-| event_time | Thời điểm nguồn ghi nhận sự kiện | 2026-11-28T07:15:20Z |
-| receive_time, ingest_time | Thời điểm agent/collector nhận và hệ thống lưu | 2026-11-28T07:15:21Z |
-| actor_id, action, outcome | Ai đã làm gì, kết quả gì | principal-219, permission.update, DENY |
-| resource_id, request_id | Đối tượng và tương quan giữa hệ thống | merchant-708, req-44b7 |
-| sequence, epoch | Trình tự trong một nguồn/partition | 184, instance-3 |
-| schema_version, integrity_ref | Định dạng và điểm tham chiếu xác minh | v2, batch-07 |
+| event_id, source_id | Identifies the event and emitting source | evt-184, payments-api/prod |
+| event_time | Time the source recorded the event | 2026-11-28T07:15:20Z |
+| receive_time, ingest_time | Time the agent/collector received and the system stored it | 2026-11-28T07:15:21Z |
+| actor_id, action, outcome | Who did what, with what result | principal-219, permission.update, DENY |
+| resource_id, request_id | Target object and cross-system correlation | merchant-708, req-44b7 |
+| sequence, epoch | Sequence within a source/partition | 184, instance-3 |
+| schema_version, integrity_ref | Format and verification reference point | v2, batch-07 |
 
-Những giá trị này chỉ là ví dụ. Không phải mọi sự kiện phải có tất cả các trường, nhưng mỗi **nhóm sự kiện trọng yếu** cần định nghĩa schema và mức chính xác của dữ liệu. Không đưa password, private key, bearer token hoặc dữ liệu cá nhân không cần thiết vào log vì mục đích kiểm toán.
+These values are only examples. Not every event needs every field, but each **critical event class** needs a defined schema and data precision level. Do not put passwords, private keys, bearer tokens, or unnecessary personal data into logs for auditing purposes.
 
-### 2.2. Các thuộc tính không đồng nhất
+### 2.2. Non-Identical Properties
 
-| Thuộc tính | Câu hỏi | Ví dụ sai lệch |
+| Property | Question | Example Deviation |
 |---|---|---|
-| **Integrity — toàn vẹn** | Nội dung có bị sửa trái phép so với bản gốc/điểm cam kết đáng tin không? | Event DENY bị đổi thành ALLOW |
-| **Authenticity — xác thực nguồn gốc** | Có bằng chứng về nguồn hoặc hệ thống ký đã khai báo không? | Collector giả gửi event dưới tên app khác |
-| **Completeness — đầy đủ** | Tất cả sự kiện thuộc phạm vi bắt buộc đã được ghi/thu đủ chưa? | Mất 10 phút log khi queue đầy |
-| **Ordering — trình tự** | Có thể xác định trật tự cần thiết giữa các sự kiện không? | Batch đến muộn hoặc bị phát lại |
-| **Timeliness — kịp thời** | Log đến hệ thống giám sát trong thời hạn cho phép không? | Sự kiện nghiêm trọng bị trễ nhiều giờ |
-| **Availability — sẵn có** | Bằng chứng có thể truy cập khi cần điều tra không? | Kho log không truy vấn được sau sự cố |
-| **Confidentiality — bí mật** | Ai được xem dữ liệu log và metadata nhạy cảm? | Log vô tình chứa khóa truy cập |
+| **Integrity** | Has content been altered without authorization relative to the original or trusted commitment point? | A DENY event changed to ALLOW |
+| **Authenticity** | Is there evidence of the declared origin or signing system? | A rogue collector emits events under another app's name |
+| **Completeness** | Were all events within the mandatory scope recorded and collected? | 10 minutes of logs lost when a queue filled up |
+| **Ordering** | Can the necessary order among events be determined? | A batch arrives late or is replayed |
+| **Timeliness** | Did logs reach the monitoring system within the allowed timeframe? | Critical events delayed by several hours |
+| **Availability** | Can evidence be accessed when needed for investigation? | Log store cannot be queried after an incident |
+| **Confidentiality** | Who is permitted to view log data and sensitive metadata? | Logs accidentally contain access keys |
 
-Hash của một file có thể hoàn toàn khớp nhưng file vẫn **thiếu sự kiện** do lỗi thu thập. Chữ ký hợp lệ có thể được tạo trên bản ghi sai sự thật bởi nguồn đã bị xâm phạm. Vì vậy, không dùng integrity để thay cho completeness hoặc authenticity.
+A file's hash can match completely while the file is still **missing events** due to collection failures. A valid signature can be produced over false records by a compromised source. Therefore, do not use integrity as a substitute for completeness or authenticity.
 
-### 2.3. Không đồng nhất integrity với mã hóa
+### 2.3. Do Not Equate Integrity with Encryption
 
-- **TLS** bảo vệ tính bí mật và tính toàn vẹn trên một kết nối theo cơ chế xác thực đã cấu hình; sau khi giải mã ở endpoint, log vẫn có thể bị sửa.
-- **Encryption at rest** giúp bảo mật nội dung trong lưu trữ theo mô hình khóa/quyền; riêng việc bật nó không chứng minh không ai có thể xóa hoặc thay file.
-- **Checksum/hash** đối chiếu byte với một giá trị tham chiếu; nếu tham chiếu bị sửa cùng file, việc xác minh có thể bị đánh lừa.
-- **HMAC/chữ ký số** cung cấp cơ chế kiểm chứng dựa trên khóa và mô hình tin cậy; chúng không chứng minh nguồn đã ghi mọi sự kiện.
-- **WORM/immutable retention** bảo vệ đối tượng đã ghi trong kỳ lưu giữ theo tính năng và quyền thực tế của nền tảng; nó không ngăn mất log trước khi ghi.
+- **TLS** protects confidentiality and integrity over a connection per the configured authentication mechanism; after decryption at the endpoint, logs can still be altered.
+- **Encryption at rest** protects stored content per the key/permission model; enabling it alone does not prove nobody can delete or replace files.
+- **Checksum/hash** compares bytes against a reference value; if the reference is modified alongside the file, verification can be fooled.
+- **HMAC/digital signatures** provide verification based on keys and a trust model; they do not prove the source recorded every event.
+- **WORM/immutable retention** protects already-written objects during the retention window per actual platform features and permissions; it does not prevent log loss prior to writing.
 
-Một đánh giá đúng phải nói rõ **đối tượng nào được bảo vệ, từ thời điểm nào, trước tác nhân đe dọa nào và trong kỳ nào**.
+A sound evaluation must state **which objects are protected, from what point in time, against which threat actors, and for what duration**.
 
-## 3. Mô hình đe dọa đối với log integrity
+## 3. Threat Model for Log Integrity
 
-Các tài sản quan trọng gồm log nguồn, dữ liệu đang nằm trong buffer, segment/batch, log đã chuẩn hóa, manifest, hash/checkpoint, khóa signing, policy retention, tài khoản quản trị kho, audit của chính pipeline và hồ sơ điều tra.
+Critical assets include source logs, buffered data, segments/batches, normalized logs, manifests, hashes/checkpoints, signing keys, retention policies, store admin accounts, audit logs of the pipeline itself, and investigative records.
 
-### 3.1. Kịch bản rủi ro
+### 3.1. Risk Scenarios
 
-| Điểm tấn công/lỗi | Kịch bản | Hậu quả |
+| Attack/Failure Point | Scenario | Consequence |
 |---|---|---|
-| Ứng dụng bị chiếm quyền | Attacker vô hiệu hóa logging hoặc ghi sự kiện giả | Mất sự thật ngay tại nguồn |
-| Log injection | Input chứa ký tự xuống dòng hoặc cấu trúc phá parser | Giả mạo hoặc đổi nghĩa sự kiện |
-| Agent/collector | Agent crash, disk đầy, buffer overflow, cấu hình drop | Mất hoặc trễ event |
-| Kênh truyền | Endpoint giả, thay đổi dữ liệu, retry/replay sai | Sai nguồn, trùng hoặc thiếu batch |
-| Parser/normalizer | Bỏ trường quan trọng, bỏ event không đúng schema | Bằng chứng downstream không phản ánh nguồn |
-| Kho log | Sửa, xóa, cắt cụt hoặc làm mất bản cũ | Mất lịch sử và dấu vết điều tra |
-| Quyền đặc biệt | Admin có quyền cả ứng dụng, log, checkpoint và key | Có khả năng thay bằng chứng đồng thời |
-| Khóa ký | Khóa bị lộ hoặc không quản lý rotation | Attacker tạo dấu xác thực giả |
-| Thời gian | Clock drift, reset, sửa event_time | Tái dựng timeline sai |
-| Xuất/chuyển chứng cứ | Sửa bản sao, mất metadata, không ghi bàn giao | Chain of custody không rõ |
+| Compromised application | Attacker disables logging or emits fake events | Loss of truth at the source |
+| Log injection | Input contains newlines or structures that break parsers | Forges or alters event meaning |
+| Agent/collector | Agent crash, disk full, buffer overflow, drop configuration | Lost or delayed events |
+| Transport channel | Spoofed endpoint, data tampering, flawed retry/replay | Wrong origin, duplicate or missing batches |
+| Parser/normalizer | Drops key fields, discards events failing schema | Downstream evidence does not reflect source |
+| Log store | Modification, deletion, truncation, or loss of old records | Loss of history and investigative trails |
+| Privileged access | Same admin controls app, logs, checkpoints, and keys | Can alter evidence simultaneously |
+| Signing keys | Keys exposed or rotation unmanaged | Attacker forges authentication tags |
+| Time | Clock drift, reset, altering `event_time` | Distorted timeline reconstruction |
+| Evidence export/transfer | Modified copies, lost metadata, unrecorded handoffs | Unclear chain of custody |
 
-Không nên chỉ xây threat model cho hacker bên ngoài. Insider có quyền cao, sai sót cấu hình, sự cố lưu trữ và nâng cấp pipeline cũng tạo ra rủi ro integrity.
+Do not build a threat model solely for external hackers. Highly privileged insiders, misconfigurations, storage failures, and pipeline upgrades also create integrity risks.
 
-### 3.2. Các ranh giới tin cậy
+### 3.2. Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng / OS / DB / Cloud audit"] --> AG["Agent + local buffer"]
+    APP["Application / OS / DB / Cloud audit"] --> AG["Agent + local buffer"]
     AG --> BROKER["Collector / broker"]
     BROKER --> NORMAL["Parser / normalizer"]
     NORMAL --> SEARCH["SIEM / Search"]
-    NORMAL --> VAULT["Kho bằng chứng"]
+    NORMAL --> VAULT["Evidence store"]
     BROKER --> CHECK["Signer + checkpoint"]
-    CHECK --> ROOT["Kho checkpoint độc lập"]
+    CHECK --> ROOT["Independent checkpoint store"]
     VAULT --> VER["Verifier / Auditor"]
     ROOT --> VER
 ~~~
 
-Ở từng chặng, cần trả lời: ai tạo, ai sửa được, ai xóa được, ai xác thực và ai giám sát mất mát. **Vị trí đặt trust anchor** rất quan trọng. Nếu hash chỉ được tính ở collector, nó chứng minh dữ liệu sau thời điểm collector cam kết không đổi; không chứng minh nguồn trước đó chưa bị sửa. Với log quan trọng, nên thu từ nguồn kiểm toán độc lập nếu có: hệ thống identity, API gateway, DB audit hoặc cloud control plane.
+At each hop, answer: who creates, who can edit, who can delete, who authenticates, and who monitors loss. **Trust anchor placement** matters greatly. If hashes are computed only at the collector, they prove data did not change after the collector committed it; they do not prove the upstream source was unaltered. For critical logs, collect from independent audit sources when available: identity systems, API gateways, DB audits, or cloud control planes.
 
-### 3.3. Mục tiêu bảo mật mẫu
+### 3.3. Sample Security Objectives
 
-Giả sử một dịch vụ thanh toán phải theo dõi mọi thay đổi quyền tại production:
+Suppose a payment service must track every permission change in production:
 
-1. Mọi thao tác thay đổi quyền thành công hoặc thất bại đều được ghi theo schema thống nhất.
-2. Log được chuyển từ node ứng dụng sang kho trung tâm trong độ trễ đã phê duyệt, có cảnh báo gián đoạn.
-3. Người quản trị ứng dụng không thể sửa hoặc xóa dữ liệu đã đưa vào kho chứng cứ.
-4. Mọi sửa đổi trái phép đối với byte của segment đã cam kết đều làm verification thất bại.
-5. Thiếu event, segment hoặc checkpoint được phát hiện sau cửa sổ chờ sự kiện đến muộn đã định.
-6. Có thể xuất bằng chứng, xác minh khóa, digest, thời điểm, phạm vi và lịch sử bàn giao.
+1. Every successful or failed permission change operation is recorded under a unified schema.
+2. Logs are transferred from application nodes to the central store within approved latency, with outage alerts.
+3. Application administrators cannot alter or delete data already committed to the evidence store.
+4. Any unauthorized modification to bytes of a committed segment causes verification to fail.
+5. Missing events, segments, or checkpoints are detected after the defined late-arrival window.
+6. Evidence can be exported, verifying keys, digests, timestamps, scope, and handoff history.
 
-Các tiêu chí trên cần gắn với risk assessment, owner, mức rủi ro và pháp lý, không sử dụng một ngưỡng thời gian lưu giữ áp cho mọi loại log.
+These criteria must align with the risk assessment, owners, risk levels, and regulations rather than applying a single retention threshold to all log types.
 
-## 4. Pipeline thu thập và lưu log đáng tin cậy
+## 4. Reliable Log Collection and Storage Pipelines
 
-### 4.1. Ghi log có cấu trúc
+### 4.1. Structured Logging
 
-Log tự do dễ bị injection, không nhất quán timestamp và khó tìm kiếm. Một event có cấu trúc minh họa:
+Free-form logs are prone to injection, inconsistent timestamps, and hard to search. An illustrative structured event:
 
 ~~~json
 {
@@ -132,88 +132,88 @@ Log tự do dễ bị injection, không nhất quán timestamp và khó tìm ki�
 }
 ~~~
 
-Schema cần quy định bắt buộc/tùy chọn, kiểu dữ liệu, escaping, độ dài và giá trị hợp lệ. Parser phải xử lý an toàn input lạ: newline, Unicode, duplicate JSON keys, timestamp không hợp lệ và payload quá lớn. Không ghép trực tiếp input người dùng vào dòng log cho phép làm giả prefix/severity/event.
+The schema must specify required/optional fields, data types, escaping, lengths, and valid values. Parsers must safely handle anomalous input: newlines, Unicode, duplicate JSON keys, invalid timestamps, and oversized payloads. Never concatenate user input directly into log lines in ways that permit forging prefixes, severities, or events.
 
-### 4.2. Phân biệt các timestamp
+### 4.2. Distinguishing Timestamps
 
-- **event_time:** nguồn cho biết sự kiện xảy ra khi nào.
-- **receive_time:** agent/collector tiếp nhận khi nào.
-- **ingest_time:** hệ thống lưu hoặc index sự kiện khi nào.
+- **event_time:** when the source reports the event occurred.
+- **receive_time:** when the agent/collector received it.
+- **ingest_time:** when the system stored or indexed the event.
 
-Lưu các mốc này theo UTC và ghi rõ timezone, đồng thời giám sát đồng hồ của nguồn. Event có event_time cũ chưa chắc là tấn công: có thể do clock drift hoặc backfill. Nhận biết điều đó giúp tránh phát hiện sai và phân biệt độ trễ pipeline với thời gian thực của hành vi.
+Store these timestamps in UTC with explicit timezone notation and monitor source clocks. An event with an old `event_time` is not necessarily an attack: it may result from clock drift or backfill. Recognizing this avoids false detections and distinguishes pipeline latency from the actual time of behavior.
 
-### 4.3. Chuyển giao có khả năng kiểm soát thất thoát
+### 4.3. Delivery with Loss Control
 
-Thiết kế agent/broker nên xác định:
+Agent/broker design should define:
 
-- **Acknowledgement:** xác nhận khi bên nhận đã nhận bền vững theo hợp đồng, tránh hiểu việc gọi API thành công là đã lưu lâu dài.
-- **Buffer/queue:** giữ tạm khi mạng hoặc broker lỗi; kiểm soát full disk và chính sách quá tải.
-- **Retry/backoff:** có giới hạn phù hợp; theo dõi lỗi kéo dài.
-- **Event ID và idempotency:** xử lý duplicate khi sử dụng at-least-once delivery.
-- **Sequence:** phát hiện gap trong phạm vi một nguồn/partition.
-- **Dead-letter:** lưu event lỗi parse để điều tra thay vì âm thầm loại.
-- **Metrics:** dropped_events, queue_lag, ingest_delay, retry_errors, bytes_sent và agent_health.
-- **Heartbeat:** phát hiện nguồn hoặc checkpoint ngừng gửi, kể cả khi không có event nghiệp vụ.
+- **Acknowledgement:** confirm when the receiver has durably accepted data per contract, avoiding mistaking a successful API call for durable storage.
+- **Buffer/queue:** hold data temporarily when network or broker fails; manage disk exhaustion and overload policies.
+- **Retry/backoff:** appropriately bounded; monitor prolonged failures.
+- **Event ID and idempotency:** handle duplicates under at-least-once delivery.
+- **Sequence:** detect gaps within a source/partition.
+- **Dead-letter:** store parse-failed events for investigation instead of silently discarding them.
+- **Metrics:** `dropped_events`, `queue_lag`, `ingest_delay`, `retry_errors`, `bytes_sent`, and `agent_health`.
+- **Heartbeat:** detect when a source or checkpoint stops sending, even when no business events occur.
 
-Không khẳng định "không mất log" khi chưa thử các điều kiện lỗi nằm trong phạm vi cam kết. Pipeline không thể bảo vệ event chưa từng được ứng dụng tạo ra.
+Do not claim “zero log loss” without testing failure conditions within the committed scope. A pipeline cannot protect events the application never generated.
 
-### 4.4. Bản gốc và dữ liệu chuẩn hóa
+### 4.4. Raw and Normalized Data
 
-Normalizer có thể ẩn thông tin cá nhân, đổi tên trường, chuyển kiểu timestamp hoặc bổ sung metadata. Việc này có thể hợp lệ nhưng cần phân biệt:
+A normalizer may mask personal data, rename fields, convert timestamp formats, or enrich metadata. This can be legitimate, provided you distinguish:
 
-- **Raw event:** bản ghi trước biến đổi, nếu chính sách cho phép giữ.
-- **Normalized event:** sự kiện sau khi áp quy tắc xử lý.
-- **Transformation record:** parser version, thời gian, rule và mapping.
-- **Integrity reference:** hash/signature/batch của đối tượng được cam kết.
-- **Linkage:** cách truy lại cùng một event qua các hệ thống.
+- **Raw event:** the pre-transformation record, if policy allows retention.
+- **Normalized event:** the event after applying processing rules.
+- **Transformation record:** parser version, timestamp, rules, and mappings.
+- **Integrity reference:** hash/signature/batch of the committed object.
+- **Linkage:** how to trace the same event across systems.
 
-Không dùng hash của raw event để yêu cầu nó phải bằng hash của normalized event. Assurance cần kiểm chứng cả **byte-level integrity** và **processing/semantic integrity** ở những chặng có chuyển đổi.
+Do not expect the hash of a raw event to equal the hash of a normalized event. Assurance must verify both **byte-level integrity** and **processing/semantic integrity** at transformation stages.
 
-## 5. Hash, HMAC và chữ ký số
+## 5. Hash, HMAC, and Digital Signatures
 
-### 5.1. Hash và trust anchor
+### 5.1. Hash and Trust Anchor
 
-Hàm SHA-256 tính giá trị băm cho byte:
+SHA-256 computes a digest over exact bytes:
 
 ~~~text
 digest = SHA-256(exact_bytes_of_log_segment)
 ~~~
 
-Nếu nội dung thay đổi, digest mới gần như chắc chắn khác digest cũ. Tuy nhiên, nếu attacker có thể thay **cả log lẫn digest tham chiếu**, kiểm tra vẫn có thể PASS.
+If content changes, the new digest will almost certainly differ from the old digest. However, if an attacker can alter **both the log and the reference digest**, verification can still PASS.
 
 ~~~bash
 sha256sum events.ndjson
 sha256sum --check evidence.sha256
 ~~~
 
-Lệnh thứ hai giả định manifest evidence.sha256 đã được xác thực và quản lý độc lập. Chỉ có tệp checksum đặt cạnh log với cùng quyền ghi không đủ làm bằng chứng chống sửa.
+The second command assumes the `evidence.sha256` manifest has already been authenticated and independently managed. A checksum file placed next to logs with the same write permissions is insufficient as tamper-resistance evidence.
 
 ### 5.2. HMAC
 
-HMAC dùng secret key và dữ liệu cần xác thực:
+HMAC uses a secret key and the data to authenticate:
 
 ~~~text
 tag = HMAC-SHA-256(key, canonical(segment))
 verify(key, segment, tag) -> PASS or FAIL
 ~~~
 
-HMAC bảo vệ trước người không biết khóa. **Mọi bên có khóa đều có khả năng tạo HMAC mới**, nên dùng khóa chung cho nhiều đội không tạo bằng chứng độc lập về bên nào thực sự đã ký. Cần kiểm soát quyền dùng key, rotation, lộ khóa, key ID và giới hạn thời hạn.
+HMAC protects against parties who do not possess the key. **Every party holding the key can generate a valid new HMAC**, so sharing one key across multiple teams does not provide independent proof of which party actually signed. Control key access, rotation, compromise handling, key IDs, and key lifetimes.
 
-### 5.3. Chữ ký số
+### 5.3. Digital Signatures
 
-Một hệ thống ký manifest hoặc segment bằng private key và verifier dùng public key tin cậy. Để kết luận verification đạt, cần xét:
+A system signs manifests or segments with a private key, and verifiers use a trusted public key. To conclude verification passes, evaluate:
 
-1. Thuật toán được phê duyệt, tham số, định dạng chữ ký và dữ liệu được ký.
-2. Định danh signer, public key/certificate và trust policy.
-3. Hiệu lực, rotation, sự kiện lộ hoặc thu hồi khóa theo thời điểm.
-4. Thời điểm ký, phạm vi segment và khả năng chứng minh mốc thời gian.
-5. Chính sách bảo vệ private key, giới hạn quyền và audit khi ký.
+1. Approved algorithm, parameters, signature format, and signed payload.
+2. Signer identity, public key/certificate, and trust policy.
+3. Validity, rotation, and point-in-time key compromise or revocation events.
+4. Signing time, segment scope, and timestamp proof capability.
+5. Private key protection policies, access restrictions, and signing audits.
 
-**Chữ ký hợp lệ không chứng minh nguồn trung thực** nếu attacker đã kiểm soát nguồn trước lúc ký. Chữ ký cũng không tự chứng minh những segment bị thiếu.
+**A valid signature does not prove an honest source** if an attacker compromised the source before signing. Signatures also do not prove missing segments did not exist.
 
-### 5.4. Chuẩn hóa để ký (canonicalization)
+### 5.4. Canonicalization for Signing
 
-Hai đối tượng JSON dưới đây có nội dung trường tương đương nhưng byte khác nhau:
+The two JSON objects below have equivalent field content but different bytes:
 
 ~~~json
 {"action":"login","outcome":"DENY"}
@@ -223,13 +223,13 @@ Hai đối tượng JSON dưới đây có nội dung trường tương đương
 {"outcome":"DENY","action":"login"}
 ~~~
 
-Hash trên byte trực tiếp khác nhau. Nếu hệ thống yêu cầu chữ ký của cấu trúc ngữ nghĩa, cần định nghĩa canonicalization gồm thứ tự trường, UTF-8, Unicode, số, timestamp, escaping, duplicate keys, schema version và trường không có. Thay đổi cách serialize phải tạo version mới; giữ version lịch sử để verify lại dữ liệu cũ.
+Direct byte hashes differ. If the system requires signatures over semantic structures, define canonicalization covering field ordering, UTF-8, Unicode, numbers, timestamps, escaping, duplicate keys, schema version, and absent fields. Serialization changes must create a new version; retain historical versions to re-verify old data.
 
-## 6. Hash chain và checkpoint độc lập
+## 6. Hash Chains and Independent Checkpoints
 
-### 6.1. Nguyên lý chuỗi băm
+### 6.1. Hash Chain Principle
 
-Có thể nối các event trong từng luồng:
+Events within a stream can be linked:
 
 ~~~text
 h_0 = trusted_genesis_hash
@@ -238,17 +238,17 @@ h_i = SHA-256(
 )
 ~~~
 
-Hàm encode phải phân định kiểu và độ dài để không nhập nhằng dữ liệu. Nếu sửa event ở giữa chuỗi, kết quả của event đó và tất cả event tiếp theo sẽ thay đổi khi đối chiếu với hash/commitment tin cậy.
+The `encode` function must delimit types and lengths unambiguously. Modifying an event mid-chain alters that event's hash and all subsequent hashes when compared against a trusted hash/commitment.
 
-**Giới hạn:** attacker có thể viết lại toàn bộ chuỗi nếu cũng thay được giá trị tham chiếu; việc xóa phần đuôi khó bị phát hiện nếu không có mốc kỳ vọng. Cần **checkpoint định kỳ**, tốt hơn khi được ký và lưu ở nơi có quyền quản trị độc lập, kèm kỳ vọng số lượng event hoặc heartbeat.
+**Limitation:** an attacker can rewrite the entire chain if they can also replace the reference value; tail truncation is hard to detect without an expected anchor. **Periodic checkpoints** are needed, preferably signed and stored where administrative privileges are independent, paired with expected event counts or heartbeats.
 
-### 6.2. Merkle tree
+### 6.2. Merkle Trees
 
-Merkle tree tạo các hash lá từ event/batch và ghép thành root hash. Bằng chứng Merkle inclusion cho phép kiểm tra một record nằm trong batch đã commit mà không cần truyền toàn bộ batch.
+A Merkle tree builds leaf hashes from events/batches and combines them into a root hash. A Merkle inclusion proof verifies a record belongs to a committed batch without transmitting the whole batch.
 
-Merkle root chỉ ràng buộc **tập dữ liệu đã đưa vào cây**. Nếu event bị bỏ trước bước xây cây, một root hợp lệ vẫn có thể đại diện cho một batch thiếu. Phải kiểm tra nguồn, sequence, count và mốc checkpoint.
+A Merkle root only binds **the dataset actually placed into the tree**. If events were dropped before tree construction, a valid root can still represent an incomplete batch. Source, sequence, count, and checkpoint anchors must still be checked.
 
-### 6.3. Checkpoint tham khảo
+### 6.3. Reference Checkpoint
 
 ~~~yaml
 checkpoint_id: "payments-2026-11-28T07:20Z"
@@ -266,113 +266,113 @@ signer_key_id: "signer-v4"
 signature_ref: "signatures/checkpoint-0720.sig"
 ~~~
 
-Giá trị hoàn toàn giả định. Không được coi có trường signature_ref là đủ: phải có chữ ký thật và bước xác minh bằng khóa tin cậy. Checkpoint nên được gửi đến kho độc lập, ghi thời gian nhận, theo dõi missing checkpoint và bảo vệ qua retention.
+All values are purely hypothetical. Presence of a `signature_ref` field is not enough: a real signature and verification against a trusted key are required. Checkpoints should be sent to an independent store, recording receive times, monitoring missing checkpoints, and protecting them throughout retention.
 
-### 6.4. Độ trễ, sequence gap và cắt phần đuôi
+### 6.4. Latency, Sequence Gaps, and Tail Truncation
 
-Trong hệ thống phân tán, event có thể đến muộn hoặc đến sai thứ tự. Kiểm tra cần định nghĩa:
+In distributed systems, events may arrive late or out of order. Checks must define:
 
-- Late-arrival window và điều kiện đóng kỳ.
-- Cách xử lý retry, duplicate, backfill và restart sequence.
-- Định danh epoch khi một instance khởi động lại.
-- Ngưỡng cảnh báo thiếu checkpoint và mất nguồn log.
-- Mốc cuối được kỳ vọng từ nguồn độc lập; không chỉ nhìn các file còn tồn tại.
+- Late-arrival windows and period-closing conditions.
+- Handling of retries, duplicates, backfills, and sequence restarts.
+- Epoch identifiers when an instance restarts.
+- Alert thresholds for missing checkpoints and lost log sources.
+- Expected end anchors from independent sources, rather than inspecting only remaining files.
 
-Một khoảng sequence trống trước khi đóng kỳ có thể chỉ là dữ liệu đến muộn. Nhưng sau ngưỡng chờ đã định, vẫn phải tạo trạng thái nghi vấn và finding nếu không đối soát được.
+A sequence gap before period close may merely reflect late arrivals. After the defined wait threshold, however, a suspect status and finding must be raised if reconciliation fails.
 
-## 7. Immutable storage và phân tách quyền
+## 7. Immutable Storage and Separation of Duties
 
-### 7.1. WORM và retention lock
+### 7.1. WORM and Retention Lock
 
-Write Once Read Many (WORM) cùng các tính năng immutable retention nhằm ngăn hoặc giới hạn sửa/xóa đối tượng đã ghi trong kỳ lưu giữ. Những khả năng có thể cân nhắc theo dịch vụ:
+Write Once Read Many (WORM) and immutable retention features aim to prevent or restrict editing/deleting written objects during the retention period. Capabilities to consider by service include:
 
-- **AWS S3 Object Lock:** retention và legal hold theo cấu hình, cần hiểu versioning và các chế độ governance/compliance.
-- **Azure Blob immutable storage:** chính sách time-based retention và legal hold khi phù hợp.
-- **Google Cloud Storage Bucket Lock:** retention policy được khóa theo cơ chế nền tảng.
+- **AWS S3 Object Lock:** configured retention and legal hold; requires understanding versioning and governance/compliance modes.
+- **Azure Blob immutable storage:** time-based retention policies and legal holds where appropriate.
+- **Google Cloud Storage Bucket Lock:** retention policies locked via platform mechanisms.
 
-Những dịch vụ này có semantics, quyền và giới hạn khác nhau. Không nên tuyên bố "đã bật logging nên log bất biến". Cũng cần phân biệt giai đoạn **trước khi commit vào kho** với giai đoạn kho đã áp chính sách.
+These services have distinct semantics, permissions, and limitations. Never claim “logging is enabled so logs are immutable”. Also distinguish the phase **before commit to the store** from the phase after the store applies the policy.
 
-### 7.2. Tách quyền theo chức năng
+### 7.2. Role-Based Separation of Duties
 
-| Vai trò | Quyền cần thiết | Hạn chế cần xác minh |
+| Role | Required Permissions | Restrictions to Verify |
 |---|---|---|
-| Ứng dụng/producer | Tạo sự kiện và gửi đến endpoint cho phép | Không thể xóa lịch sử hoặc thay checkpoint |
-| Agent/collector | Chuyển, bổ sung batch mới và xem metrics | Không được xóa bản cũ hoặc đổi retention |
-| Đội vận hành dịch vụ | Quan sát logs thuộc scope và xử lý lỗi | Không có quyền xóa bằng chứng về hành vi của chính mình |
-| Đội giám sát/SOC | Đọc, tìm kiếm, tạo alert, quản lý case | Không tự sửa dữ liệu gốc đã cam kết |
-| Quản trị lưu trữ | Quản lý nền tảng theo quy trình | Quyền đặc biệt phải có phê duyệt/audit và kiểm soát độc lập |
-| Đội audit | Đọc bản chứng cứ, checkpoint và chạy verify | Không làm biến đổi bản gốc trong khi phân tích |
-| Quản trị khóa | Quản lý/rotation/revocation theo chính sách | Không tự ý sửa log và chứng cứ liên quan |
+| Application/producer | Emit events and send to permitted endpoint | Cannot delete history or alter checkpoints |
+| Agent/collector | Forward, append new batches, view metrics | Cannot delete old records or alter retention |
+| Service operations team | Observe in-scope logs and troubleshoot errors | Cannot delete evidence of their own actions |
+| Monitoring/SOC team | Read, search, create alerts, manage cases | Cannot directly alter committed raw data |
+| Storage admin | Manage platform per procedure | Privileged actions require approval/audit and independent controls |
+| Audit team | Read evidence, checkpoints, and run verification | Does not alter originals during analysis |
+| Key admin | Manage/rotate/revoke keys per policy | Cannot unilaterally alter logs and related evidence |
 
-Assurance phải kiểm tra **effective permissions** gồm các quyền kế thừa từ organization/tenant, IAM role, nhóm quản trị, khóa mã hóa, backup và quyền cấp cao, thay vì chỉ xem ACL một bucket.
+Assurance must inspect **effective permissions**, including inherited organization/tenant permissions, IAM roles, admin groups, encryption keys, backups, and high-level roles, rather than checking only a single bucket ACL.
 
-### 7.3. Tách kho tìm kiếm và kho bằng chứng
+### 7.3. Separating Search Store and Evidence Store
 
-SIEM thường ưu tiên search, enrich, index, tối ưu retention và hiệu năng. Kho chứng cứ ưu tiên bảo vệ raw segment/manifest/checkpoint đủ thời gian kiểm toán.
+SIEMs typically optimize for search, enrichment, indexing, retention efficiency, and performance. Evidence stores prioritize protecting raw segments, manifests, and checkpoints for the full audit duration.
 
 ~~~mermaid
 flowchart LR
     SOURCE["Log source"] --> AG["Agent/collector"]
     AG --> SIEM["Search/SIEM"]
-    AG --> EVIDENCE["Evidence store có retention"]
+    AG --> EVIDENCE["Evidence store with retention"]
     AG --> SIGN["Signer/checkpoint"]
     SIGN --> INDEPENDENT["Independent checkpoint store"]
     EVIDENCE --> VERIFY["Verifier"]
     INDEPENDENT --> VERIFY
 ~~~
 
-Nếu collector bị chiếm trước lúc gửi vào evidence store, bản WORM có thể vẫn chứa dữ liệu giả. Đó là lý do cần identity, source audit và đối soát độc lập.
+If the collector is compromised before sending to the evidence store, WORM storage may still preserve forged data. That is why identity, source auditing, and independent reconciliation are needed.
 
-### 7.4. Retention và dữ liệu cá nhân
+### 7.4. Retention and Personal Data
 
-Log có thể chứa thông tin khách hàng hoặc tài sản trí tuệ. Giữ bất biến lâu hơn thời gian cần thiết có thể mâu thuẫn với chính sách dữ liệu hoặc quy định pháp luật áp dụng. Cần phân loại, tối thiểu hóa trường thu thập, masking tại điểm thích hợp, giới hạn quyền đọc và đặt retention đúng theo loại log. Việc khóa chính sách không thể hoàn tác ở một số chế độ cần được cân nhắc trước khi áp dụng, đặc biệt với dữ liệu nhạy cảm.
+Logs may contain customer information or intellectual property. Keeping data immutable longer than necessary can conflict with data policies or applicable laws. Classify data, minimize collected fields, mask at appropriate stages, restrict read access, and set retention per log type. Irreversible lock policies in certain modes must be evaluated before adoption, especially with sensitive data.
 
-## 8. Đồng bộ thời gian và đối soát tính đầy đủ
+## 8. Time Synchronization and Completeness Reconciliation
 
-### 8.1. Đồng hồ và timestamp
+### 8.1. Clocks and Timestamps
 
-Khi điều tra đa hệ thống, timeline từ application, IdP, database, mạng và cloud control plane có thể lệch. Cần giám sát đồng bộ thời gian, ghi nhận reset/clock drift và không mặc định event_time tăng dần biểu diễn đúng trình tự nhân quả.
+In multi-system investigations, timelines across applications, IdPs, databases, networks, and cloud control planes may diverge. Monitor time synchronization, record clock resets/drift, and do not assume ascending `event_time` represents true causal order.
 
-Một timestamp do máy bị xâm nhập tạo ra không tự chứng minh thời điểm tuyệt đối. Với yêu cầu cao, có thể cần checkpoint độc lập có dấu thời gian đáng tin và đối chiếu nhiều nguồn.
+A timestamp generated by a compromised machine does not prove absolute time. For high-assurance requirements, independent checkpoints with trusted timestamps and multi-source correlation may be required.
 
-### 8.2. Heartbeat và kiểm tra gián đoạn
+### 8.2. Heartbeats and Outage Checks
 
-Heartbeat từ nguồn cho thấy đường phát tín hiệu đang hoạt động, không khẳng định mọi security event đã được tạo. Để kiểm tra completeness:
+A heartbeat from a source shows the signaling path is alive; it does not confirm every security event was generated. To verify completeness:
 
-- So sánh số event/sequence phát sinh và đã tiếp nhận.
-- Tìm gap, duplicate, batch bị trễ và dropped count.
-- Đối chiếu với nguồn độc lập như API gateway, IdP audit hoặc database audit.
-- Phân biệt nguồn im lặng hợp lệ và nguồn ngừng ghi log.
-- Đặt cửa sổ chờ event muộn trước khi kết luận FAIL.
-- Kiểm tra cả log của hệ thống thu log để phát hiện thay đổi hoặc tắt cơ chế giám sát.
+- Compare generated versus received event/sequence counts.
+- Look for gaps, duplicates, delayed batches, and dropped counts.
+- Reconcile with independent sources such as API gateways, IdP audits, or database audits.
+- Distinguish legitimately quiet sources from sources that stopped logging.
+- Set a late-arrival wait window before concluding FAIL.
+- Check the logging system's own logs to detect tampering or disabled monitoring.
 
-Không có cơ chế phổ quát nào chứng minh đầy đủ mọi sự kiện khi nguồn đã bị chiếm toàn quyền. Báo cáo phải nêu rõ giả định và giới hạn đó.
+No universal mechanism proves full event completeness once a source is completely compromised. Reports must state that assumption and limitation explicitly.
 
-## 9. Baseline control và bằng chứng assurance
+## 9. Baseline Controls and Assurance Evidence
 
-| ID | Control | Điều kiện đánh giá | Bằng chứng/phép kiểm |
+| ID | Control | Evaluation Condition | Evidence / Verification Check |
 |---|---|---|---|
-| **LI-01** | Kiểm kê nguồn | Mọi nguồn log bắt buộc có ID, owner, môi trường và phân loại | So khớp inventory dịch vụ với nguồn thực tế |
-| **LI-02** | Ghi nhận event | Sự kiện trọng yếu có schema và trường cần thiết; thay đổi logging có audit | Sinh sự kiện thử, kiểm tra cấu hình và log |
-| **LI-03** | Xác thực nguồn | Producer và collector xác thực, nguồn không được phép bị chặn | Cấu hình TLS/mTLS/identity và test deny |
-| **LI-04** | Vận chuyển bền vững | Buffer, ack, retry và monitoring theo failure model | Test ngắt kết nối/collector crash, đối soát count |
-| **LI-05** | Phát hiện mất/trùng | Có sequence, event ID hoặc bộ đếm; nhận diện gap, replay, duplicate | Thử mất batch, replay và kiểm tra alert |
-| **LI-06** | Integrity mật mã | Log/segment có hash/MAC/chữ ký và trust anchor | Verify mẫu nguyên vẹn và mẫu sửa byte |
-| **LI-07** | Checkpoint | Mốc cam kết được giữ độc lập và có alert khi thiếu | Danh sách checkpoint, test cắt đuôi |
-| **LI-08** | Immutable storage | Kho chứng cứ hạn chế sửa/xóa theo kỳ retention | Policy hiệu lực, test delete/overwrite bị từ chối |
-| **LI-09** | Phân tách quyền | Đội vận hành nguồn không tự sửa log, key, checkpoint | IAM/RBAC effective permission và test deny |
-| **LI-10** | Thời gian | Có event/receive/ingest time và clock drift monitoring | Cấu hình sync, telemetry, timeline test |
-| **LI-11** | Phát hiện tamper | Thay logging config, retention, key và collector gây cảnh báo | Change audit, alert và tamper test |
-| **LI-12** | Retention và privacy | Lưu đúng kỳ hạn, kiểm soát dữ liệu nhạy cảm | Policy, masking sample, retention audit |
-| **LI-13** | Chain of custody | Xuất, chuyển và verify log có lịch sử chứng cứ | Export manifest, digest, audit access |
-| **LI-14** | Restore và continuity | Restore bản chứng cứ và verify được trong phạm vi cam kết | Restore drill, checksum/signature result |
-| **LI-15** | Continuous assurance | Finding có owner, thời hạn, sửa và retest | Dashboard có mẫu số, ticket và retest result |
+| **LI-01** | Source inventory | Every mandatory log source has ID, owner, environment, and classification | Match service inventory against active sources |
+| **LI-02** | Event recording | Critical events have required schema and fields; logging changes audited | Emit test events, check configs and logs |
+| **LI-03** | Source authentication | Producers and collectors authenticate; unauthorized sources blocked | TLS/mTLS/identity config and deny tests |
+| **LI-04** | Durable transport | Buffering, acks, retries, and monitoring aligned with failure model | Disconnect/collector crash tests, count reconciliation |
+| **LI-05** | Loss/duplicate detection | Sequences, event IDs, or counters; detect gaps, replays, duplicates | Simulate batch loss, replay, and check alerts |
+| **LI-06** | Cryptographic integrity | Logs/segments have hash/MAC/signature and trust anchor | Verify intact sample and byte-modified sample |
+| **LI-07** | Checkpoints | Commitment anchors stored independently with missing-checkpoint alerts | Checkpoint list, tail-truncation test |
+| **LI-08** | Immutable storage | Evidence store restricts edits/deletions for retention period | Effective policy, delete/overwrite deny tests |
+| **LI-09** | Separation of duties | Source operators cannot alter logs, keys, or checkpoints | Effective IAM/RBAC permissions and deny tests |
+| **LI-10** | Time | `event`/`receive`/`ingest` times recorded and clock drift monitored | Sync config, telemetry, timeline test |
+| **LI-11** | Tamper detection | Changes to logging config, retention, keys, and collectors trigger alerts | Change audit, alerts, and tamper test |
+| **LI-12** | Retention and privacy | Retained for required period, sensitive data controlled | Policy, masking samples, retention audit |
+| **LI-13** | Chain of custody | Exporting, transferring, and verifying logs maintain custody history | Export manifest, digests, access audit |
+| **LI-14** | Restore and continuity | Restored evidence packages verify within committed scope | Restore drill, checksum/signature results |
+| **LI-15** | Continuous assurance | Findings have owners, deadlines, fixes, and retests | Dashboard with denominators, tickets, and retest results |
 
-Một control quan trọng thường cần **bằng chứng cấu hình** cộng **kiểm thử hiệu lực**. Ví dụ LI-08 không thể chỉ dựa vào ảnh "retention enabled": phải kiểm tra đúng object/version, quyền xóa hiệu lực, thời gian áp dụng, alert thay chính sách và kết quả test deny với identity phù hợp.
+A critical control generally requires **configuration evidence** plus **effectiveness testing**. For instance, LI-08 cannot rely solely on a screenshot saying “retention enabled”: verify exact objects/versions, effective deletion permissions, enforcement time, policy-change alerts, and deny test results with appropriate identities.
 
-## 10. Kiểm thử thực tế trên gói log
+## 10. Practical Verification on Log Packages
 
-### 10.1. Gói bằng chứng tham khảo
+### 10.1. Reference Evidence Package
 
 ~~~text
 evidence/
@@ -384,13 +384,13 @@ evidence/
     verify-result.json
 ~~~
 
-Ý nghĩa:
+Contents:
 
-- **events.ndjson:** các event thuộc một segment theo schema.
-- **manifest.json:** source_id, time range, sequence range, record count, digest của file.
-- **manifest.sig:** chữ ký trên representation chuẩn của manifest.
-- **signer-chain.pem:** thông tin public key/certificate và chuỗi tin cậy, nếu dùng PKI.
-- **verify-result.json:** kết quả kiểm chứng độc lập.
+- **events.ndjson:** events belonging to a segment following the schema.
+- **manifest.json:** `source_id`, time range, sequence range, record count, file digest.
+- **manifest.sig:** signature over the canonical representation of the manifest.
+- **signer-chain.pem:** public key/certificate details and trust chain, if using PKI.
+- **verify-result.json:** independent verification output.
 
 ~~~json
 {
@@ -409,113 +409,113 @@ evidence/
 }
 ~~~
 
-Các giá trị digest và algorithm giả định chưa phải chữ ký hợp lệ. Manifest trong hệ thống thực phải dùng giá trị và thuật toán được phê duyệt.
+Placeholder digest and algorithm values do not represent valid signatures. Production manifests must use approved values and algorithms.
 
-### 10.2. Trình tự kiểm chứng
+### 10.2. Verification Sequence
 
-1. **Xác định scope:** source, segment ID, kỳ, thời gian, schema và định danh collector.
-2. **Xác minh chữ ký manifest:** xác minh khóa, trust chain, thuật toán, dữ liệu ký và chính sách key rotation/revocation.
-3. **Tính digest file log:** so sánh byte đúng với digest nằm trong manifest đã xác thực.
-4. **Kiểm tra record count/sequence:** xác minh range, duplicate/gap và xử lý late arrival.
-5. **Đối chiếu checkpoint độc lập:** mốc cam kết đã nhận đúng kỳ; cảnh báo nếu checkpoint bị thiếu.
-6. **Đối soát dữ liệu nguồn độc lập:** kiểm tra khả năng mất event trước khi segment được tạo.
-7. **Lưu kết quả:** tool/version, assessor, timestamp, kiểm tra PASS/FAIL/INCONCLUSIVE và mọi giới hạn.
+1. **Determine scope:** source, segment ID, period, timeframe, schema, and collector identity.
+2. **Verify manifest signature:** verify key, trust chain, algorithm, signed payload, and key rotation/revocation policy.
+3. **Compute log file digest:** compare exact bytes against the digest inside the authenticated manifest.
+4. **Verify record count/sequence:** verify range, duplicates/gaps, and late-arrival handling.
+5. **Reconcile independent checkpoint:** commitment anchor received on schedule; alert if checkpoint is missing.
+6. **Reconcile independent source data:** check for potential event loss before segment creation.
+7. **Store results:** tool/version, assessor, timestamp, PASS/FAIL/INCONCLUSIVE result, and all limitations.
 
-Lệnh minh họa tính hash cho file tại máy:
+Illustrative local hash command:
 
 ~~~bash
 sha256sum events.ndjson
 ~~~
 
-Lệnh chỉ tính hash của file hiện tại. Không dùng nó như bằng chứng integrity nếu thiếu manifest đã xác thực hoặc chứng cứ checkpoint.
+This command only hashes the current file. Do not treat it as integrity evidence without an authenticated manifest or checkpoint proof.
 
-### 10.3. Phép kiểm âm: sửa một byte
+### 10.3. Negative Test: Single-Byte Modification
 
-Trên một **bản sao trong môi trường test**:
+On a **copy in a test environment**:
 
-1. Sửa một byte của events.ndjson, giữ nguyên manifest/signature.
-2. Chạy lại verifier.
-3. Kỳ vọng integrity verification **FAIL**, nêu rõ segment và sai lệch.
-4. Kiểm tra alert được gửi đến đội vận hành assurance và finding được tạo.
+1. Modify one byte of `events.ndjson`, keeping manifest/signature unchanged.
+2. Re-run the verifier.
+3. Expect integrity verification to **FAIL**, identifying the segment and mismatch.
+4. Confirm an alert is routed to assurance operations and a finding is created.
 
-Nếu chỉnh cả events và manifest không ký vẫn có thể PASS thì thiết kế thiếu mốc tin cậy độc lập.
+If modifying both events and an unsigned manifest still PASSES, the design lacks an independent trust anchor.
 
-### 10.4. Phép kiểm âm: xóa segment hoặc cắt đuôi
+### 10.4. Negative Test: Segment Deletion or Tail Truncation
 
-- Bỏ một segment đã cam kết hoặc mô phỏng mất checkpoint của kỳ cuối.
-- Xác minh missing sequence/missing checkpoint alert sau cửa sổ trễ cho phép.
-- Nếu tất cả file còn lại có hash đúng nhưng hệ thống không phát hiện segment biến mất, **completeness control chưa đạt**.
+- Remove a committed segment or simulate loss of the final period's checkpoint.
+- Verify missing sequence/missing checkpoint alerts fire after the allowed latency window.
+- If all remaining files have valid hashes yet the system fails to detect the missing segment, **the completeness control fails**.
 
-### 10.5. Phép kiểm quyền truy cập
+### 10.5. Access Permission Test
 
-Dùng identity của operator/collector đã được phê duyệt trong tài nguyên test:
+Using an approved operator/collector identity on test resources:
 
-- Thử xóa/ghi đè object đang có retention lock.
-- Thử sửa policy hoặc checkpoint vượt quyền.
-- Kiểm chứng deny, ghi audit, thời gian và context.
-- Rà soát effective permission của quyền cấp cao, không chỉ identity test.
+- Attempt to delete/overwrite an object under retention lock.
+- Attempt unauthorized edits to policies or checkpoints.
+- Verify denial, audit logging, timestamp, and context.
+- Review effective permissions of privileged roles, not only the test identity.
 
-Kết quả PASS cần mô tả chính xác vai trò và hành động đã thử, tránh kết luận mọi principal đều bị giới hạn khi chưa kiểm tra phạm vi đó.
+A PASS result must accurately state the tested role and actions, avoiding claims that all principals are restricted when that scope was not tested.
 
-## 11. Kiểm chứng log integrity trên cloud và Kubernetes
+## 11. Verifying Log Integrity in Cloud and Kubernetes
 
-### 11.1. Cloud audit log
+### 11.1. Cloud Audit Logs
 
-Ở các môi trường cloud, nguồn log và nơi lưu giữ có thể do các dịch vụ khác nhau quản lý, với mức bảo vệ và trách nhiệm riêng.
+In cloud environments, log sources and storage destinations may be managed by different services with distinct protections and responsibilities.
 
-**AWS:** có thể sử dụng CloudTrail cho một phần hoạt động quản trị và audit. Khi tính năng **CloudTrail log file integrity validation** được bật và cấu hình phù hợp, hệ thống cung cấp digest file để hỗ trợ xác minh log file đã giao có bị thay đổi/xóa theo mô hình của tính năng. Assurance vẫn phải kiểm tra trail được áp đúng account, region, sự kiện cần thiết và đường giao log. Digest hợp lệ không có nghĩa ứng dụng đã tạo đủ audit event hoặc mọi data event đều được bật.
+**AWS:** CloudTrail can be used for portions of management and audit activity. When **CloudTrail log file integrity validation** is enabled and configured properly, the system provides digest files to help verify whether delivered log files were altered or deleted per the feature's model. Assurance must still verify the trail covers the right accounts, regions, required events, and delivery paths. A valid digest does not mean applications emitted enough audit events or all data events are enabled.
 
-**Microsoft Azure:** cần xác định đúng Azure Activity Log, diagnostic settings, đích xuất log và phạm vi subscription/resource được thu. Nếu dùng Azure Blob immutable storage để giữ bằng chứng, cần xác minh chính sách time-based retention/legal hold ở đúng tài nguyên, kiểm tra quyền sửa diagnostic setting và việc export thực sự hoạt động.
+**Microsoft Azure:** verify Azure Activity Log, diagnostic settings, export destinations, and covered subscriptions/resources. If using Azure Blob immutable storage for evidence, verify time-based retention/legal hold policies on the right resources, check permissions to modify diagnostic settings, and confirm export actually operates.
 
-**Google Cloud:** đánh giá Cloud Audit Logs, cấu hình log sink/log bucket hoặc đích Cloud Storage, loại sự kiện thuộc yêu cầu, các filter/exclusion và quyền đổi sink. Nếu dùng retention lock ở đích, cần xác định thời điểm và phạm vi khóa, cùng khả năng sửa/xóa của các danh tính cấp tổ chức.
+**Google Cloud:** assess Cloud Audit Logs, log sink/log bucket or Cloud Storage destination configs, required event types, filters/exclusions, and permissions to alter sinks. If using destination retention locks, verify lock timing and scope, as well as modification/deletion abilities of organization-level identities.
 
-Trong mọi trường hợp, cần phân biệt:
-- **Nhật ký do nhà cung cấp tạo** với log ứng dụng tự sinh.
-- **Bật thu thập** với **đã chuyển tới kho chứng cứ**.
-- **Có chính sách retention** với **không thể sửa/xóa theo threat model**.
-- **Hash/chữ ký hợp lệ** với **độ đầy đủ của sự kiện**.
+In every case, distinguish:
+- **Provider-generated logs** versus application-generated logs.
+- **Collection enabled** versus **delivered to the evidence store**.
+- **Retention policy present** versus **cannot be altered/deleted under the threat model**.
+- **Valid hash/signature** versus **event completeness**.
 
-### 11.2. Container và Kubernetes
+### 11.2. Containers and Kubernetes
 
-Ứng dụng thường ghi log ra stdout/stderr, agent trên node hoặc nền tảng quản lý log sẽ thu thập. Những rủi ro riêng gồm: container bị xóa trước khi gửi hết buffer, log rotation quá nhanh, node mất, quyền truy cập file log trên host, agent crash và nhiều container chung một pod.
+Applications typically log to stdout/stderr, collected by node agents or platform logging services. Specific risks include: containers deleted before flushing buffers, rapid log rotation, node loss, host log file permissions, agent crashes, and multi-container pods.
 
-Một phép đánh giá có thể thực hiện trong namespace thử được phép:
+An assessment in an authorized test namespace can perform:
 
-1. Tạo một event có request_id duy nhất và ghi lại timestamp tại nguồn.
-2. Xác minh agent nhận event, collector tiếp nhận và kho bằng chứng commit segment.
-3. So khớp source_id, pod/container identity, epoch, request_id và hash/checkpoint của batch.
-4. Mô phỏng mất kết nối hoặc pod restart để thử buffer, retry, duplicate và detection.
-5. Kiểm tra những quyền có thể tắt log agent, sửa config collector hoặc xóa log đã lưu.
-6. Xác minh event được truy vấn tại SIEM và bản chứng cứ riêng, công bố sự khác biệt do parsing/masking.
+1. Generate an event with a unique `request_id` and record the timestamp at the source.
+2. Verify the agent captures the event, the collector receives it, and the evidence store commits the segment.
+3. Match `source_id`, pod/container identity, epoch, `request_id`, and batch hash/checkpoint.
+4. Simulate network disconnect or pod restart to test buffering, retries, duplicates, and detection.
+5. Inspect permissions capable of disabling log agents, altering collector configs, or deleting stored logs.
+6. Verify the event is queryable in SIEM and the separate evidence copy, documenting differences from parsing/masking.
 
-Đối với log **Kubernetes audit** hoặc control plane, cần hiểu chính sách audit của API server, đích nhận, retention và giới hạn log được cấu hình. Log pod của ứng dụng không thể thay thế audit cấp control plane.
+For **Kubernetes audit** or control-plane logs, understand the API server audit policy, destinations, retention, and configured limits. Application pod logs cannot substitute for control-plane auditing.
 
-### 11.3. Thử thay đổi cấu hình logging
+### 11.3. Testing Logging Configuration Changes
 
-Một hệ thống có thể ghi log đúng hôm nay nhưng bị vô hiệu hóa sau deployment. Vì vậy cần theo dõi:
-- Thay đổi logging level, loại audit event, sink/filter/exclusion.
-- Sửa cấu hình pipeline, parser, agent hoặc destination.
-- Đổi IAM/RBAC trên kho log, checkpoint store và signing key.
-- Thay retention, lifecycle, legal hold hoặc policy immutable.
-- Tắt cảnh báo hoặc thay ngưỡng monitoring.
+A system may log properly today yet become disabled after a deployment. Monitor:
+- Changes to logging levels, audit event types, sinks/filters/exclusions.
+- Edits to pipeline, parser, agent, or destination configs.
+- IAM/RBAC changes on the log store, checkpoint store, and signing keys.
+- Changes to retention, lifecycle, legal holds, or immutability policies.
+- Disabling alerts or changing monitoring thresholds.
 
-Cần giữ change record (người thực hiện, thời gian, chính sách cũ/mới, phê duyệt nếu cần) và tạo alert khi có hành vi trái quy trình. Một thay đổi được phê duyệt vẫn cần kiểm tra tác động đến chất lượng bằng chứng.
+Maintain change records (actor, timestamp, old/new policy, approvals if required) and generate alerts on out-of-process changes. Even an approved change requires checking its impact on evidence quality.
 
-## 12. Chain of custody: quản lý chứng cứ khi điều tra
+## 12. Chain of Custody: Managing Evidence During Investigations
 
-**Chain of custody** là lịch sử các thao tác thu thập, sao chép, bàn giao, phân tích, chuyển đổi, truy cập hoặc lưu giữ bằng chứng. Nó không thay thế kiểm chứng mật mã nhưng giúp giải thích tính đáng tin và trách nhiệm của từng hành động.
+**Chain of custody** is the history of collecting, copying, transferring, analyzing, transforming, accessing, or storing evidence. It does not replace cryptographic verification, but explains trustworthiness and accountability for each action.
 
-### 12.1. Trình tự quản lý chứng cứ
+### 12.1. Evidence Handling Sequence
 
-1. **Nhận diện:** ghi incident ID, nguồn, khoảng thời gian, segment ID, đường dẫn và dữ liệu liên quan.
-2. **Thu thập:** dùng công cụ và danh tính được cho phép; giữ nguyên dữ liệu gốc và ghi nhận thời điểm thu.
-3. **Tính/kiểm hash, chữ ký:** dùng dữ liệu gốc, manifest, signer policy và checkpoint theo quy trình.
-4. **Bảo quản:** chuyển bản gốc hoặc bản sao pháp chứng vào nơi bảo vệ, phân quyền và retention.
-5. **Làm việc trên bản sao:** khi lọc, masking, normalize hoặc export, giữ liên kết đến bản gốc và metadata chuyển đổi.
-6. **Ghi bàn giao:** ai chuyển cho ai, khi nào, vì sao, dữ liệu nào, có digest trước/sau ra sao.
-7. **Kiểm chứng độc lập:** chạy lại verify trước khi dùng kết quả cho kết luận kiểm toán hoặc điều tra.
+1. **Identification:** record incident ID, source, timeframe, segment ID, paths, and relevant data.
+2. **Collection:** use authorized tools and identities; preserve raw data untouched and record collection timestamp.
+3. **Compute/verify hashes and signatures:** verify raw data, manifest, signer policy, and checkpoints per procedure.
+4. **Preservation:** move originals or forensic copies into protected, access-controlled storage under retention.
+5. **Work on copies:** when filtering, masking, normalizing, or exporting, preserve linkage to originals and transformation metadata.
+6. **Record handoffs:** who transferred to whom, when, why, which data, and before/after digests.
+7. **Independent verification:** re-run verification before using results for audit or investigative conclusions.
 
-Một ví dụ hồ sơ:
+Example record:
 
 ~~~yaml
 evidence_id: "INC-2026-118/log-segment-07"
@@ -534,120 +534,120 @@ custody:
     destination: "forensic-workspace/copy-07"
 verify_result: "PASS_WITH_SCOPE"
 limitations:
-  - "Hash chỉ đối chiếu bản sao với digest tin cậy tại thời điểm thu"
+  - "Hash only compares the copy against the trusted digest at collection time"
 ~~~
 
-Các giá trị trên là giả định. Trường hợp có yêu cầu pháp lý đặc biệt, quy trình có thể cần người chứng kiến, ký xác nhận, niêm phong hoặc cách lưu giữ do tổ chức quy định.
+These values are hypothetical. Where special legal requirements apply, procedures may require witnesses, signed attestations, sealing, or organization-mandated preservation methods.
 
-### 12.2. Những giới hạn cần nêu rõ
+### 12.2. Limitations That Must Be Stated Clearly
 
-- Hash đúng chứng minh **bản đang kiểm tra khớp với mốc tham chiếu**, không chứng minh nguồn đã luôn trung thực.
-- Chữ ký của hệ thống export chỉ xác nhận dữ liệu tại lúc export, không tự xác nhận đường thu thập trước đó.
-- Bản sao SIEM và bản gốc có thể khác byte do normalize hoặc masking; cần lưu mô tả transformation.
-- Nếu hệ thống nguồn đã bị xâm phạm, cần kiểm chứng thông tin bằng nguồn độc lập.
-- Không đưa credential, token hoặc dữ liệu bí mật chưa cần thiết vào báo cáo phân tích để rồi tạo thêm rủi ro lộ dữ liệu.
+- A matching hash proves **the checked copy matches the reference anchor**, not that the source was always honest.
+- An export system's signature only attests to data at export time, not the prior collection path.
+- SIEM copies and originals may differ byte-for-byte due to normalization or masking; retain transformation descriptions.
+- If the source system was compromised, corroborate information using independent sources.
+- Do not embed credentials, tokens, or unnecessary secrets into analysis reports and create new exposure risks.
 
-## 13. Case study: thiếu 12 phút log thay đổi quyền
+## 13. Case Study: 12 Minutes of Missing Permission Change Logs
 
-Một tổ chức có dịch vụ thanh toán ghi audit log tại ứng dụng, đồng thời có audit từ identity provider và database. Yêu cầu bảo mật quy định mọi hành động thay đổi quyền ở production phải được ghi và truy vấn được trong 180 ngày.
+An organization runs a payment service that emits application audit logs alongside identity provider and database audits. Security requirements mandate that all production permission changes be recorded and queryable for 180 days.
 
-**Phát hiện:** sau sự cố nghi chiếm quyền, đội điều tra thấy kho trung tâm thiếu application log từ **09:12 đến 09:24 UTC**. Các tệp trước và sau khoảng này đều có SHA-256 hợp lệ so với manifest.
+**Finding:** after a suspected privilege-escalation incident, investigators discover the central store is missing application logs from **09:12 to 09:24 UTC**. Files before and after this window have valid SHA-256 digests matching their manifests.
 
-Kết luận "log nguyên vẹn toàn bộ" lúc này là sai vì cần tách **tính toàn vẹn file đang có** khỏi **độ đầy đủ của dòng sự kiện**.
+Concluding “logs are completely intact” would be wrong because **integrity of existing files** must be separated from **completeness of the event stream**.
 
-### 13.1. Phân tích theo lớp
+### 13.1. Layered Analysis
 
-**Tại nguồn:** kiểm tra phiên bản ứng dụng, deployment, logging config, event counter, sequence, health và các event thay đổi quyền từ IdP/DB. Cần trả lời log chưa được tạo hay đã tạo nhưng không chuyển thành công.
+**At the source:** inspect application version, deployments, logging config, event counters, sequences, health, and permission-change events from IdP/DB. Determine whether logs were never created or created but failed to transfer.
 
-**Tại agent và broker:** kiểm tra restart, local buffer, disk usage, queue lag, retry, dropped_events, dead-letter và acknowledgement.
+**At agent and broker:** check restarts, local buffers, disk usage, queue lag, retries, `dropped_events`, dead-letter queues, and acknowledgements.
 
-**Tại kho lưu:** đối chiếu danh sách segment với manifest/checkpoint, audit sửa/xóa object, retention và các quyền đặc biệt.
+**At the store:** reconcile segment lists against manifests/checkpoints, object edit/delete audits, retention, and privileged access.
 
-**Tại timeline:** so sánh event_time, receive_time và ingest_time, theo dõi clock drift, tránh nhầm sự kiện đến muộn là sự kiện bị mất.
+**At the timeline:** compare `event_time`, `receive_time`, and `ingest_time`, check clock drift, and avoid mistaking late arrivals for lost events.
 
-Giả định evidence cho thấy collector restart lúc 09:12, buffer node đầy, thiếu sequence 31001–31126 và không có checkpoint kỳ 09:15. Cảnh báo missing checkpoint đã được phát nhưng chưa được xử lý.
+Assume evidence shows the collector restarted at 09:12, the node buffer filled up, sequences 31001–31126 are missing, and the 09:15 checkpoint is absent. A missing-checkpoint alert had fired but remained unaddressed.
 
-### 13.2. Đánh giá control
+### 13.2. Control Evaluation
 
-| Control | Kết quả minh họa | Lý do |
+| Control | Illustrative Result | Reason |
 |---|---|---|
-| LI-06 — Integrity từng file | **PASS trong các file đã thử** | Hash/chữ ký các file còn lại hợp lệ |
-| LI-05 — Phát hiện mất/trùng | **PASS trong phạm vi test** | Gap và missing checkpoint đã được phát hiện |
-| LI-04 — Chuyển log bền vững | **FAIL** | Buffer đầy gây thất thoát trước khi lưu |
-| LI-07 — Checkpoint | **FAIL hoặc INCONCLUSIVE tùy assertion** | Checkpoint bị thiếu, cần xác định cơ chế cảnh báo và kỳ cam kết |
-| LI-15 — Xử lý finding | **FAIL nếu vi phạm SLA** | Alert đã phát nhưng không xử lý đúng kỳ hạn |
-| Timeline thay đổi quyền | **INCONCLUSIVE cho khoảng thiếu** | Không đủ bằng chứng từ application; cần đối chiếu IdP/DB |
+| LI-06 — Per-file integrity | **PASS for tested files** | Hashes/signatures of remaining files are valid |
+| LI-05 — Loss/duplicate detection | **PASS within test scope** | Gap and missing checkpoint were detected |
+| LI-04 — Durable log transport | **FAIL** | Full buffer caused loss prior to storage |
+| LI-07 — Checkpoints | **FAIL or INCONCLUSIVE depending on assertion** | Checkpoint missing; evaluate alerting and commitment interval |
+| LI-15 — Finding handling | **FAIL if SLA breached** | Alert fired but was not handled within SLA |
+| Permission change timeline | **INCONCLUSIVE for missing window** | Insufficient application evidence; reconcile with IdP/DB |
 
-Tùy câu hỏi kiểm toán, một control có thể PASS trong phạm vi hẹp nhưng mục tiêu tổng thể vẫn chưa đạt. Báo cáo nên trình bày thẳng giới hạn này.
+Depending on the audit question, a control may PASS in a narrow scope while the overall objective remains unmet. Reports should state this limitation plainly.
 
-### 13.3. Khắc phục và retest
+### 13.3. Remediation and Retest
 
-1. Ghi finding với nguồn, event class, time window, gap, tác động, owner và deadline.
-2. Điều chỉnh buffer/queue, retry, ghi bền vững và giới hạn tài nguyên theo failure model đã phê duyệt.
-3. Cấu hình cảnh báo về dropped events, missing checkpoint và ingest lag; có người nhận và escalations.
-4. Kiểm thử mất kết nối và collector restart trong môi trường test, xác nhận event đến đủ hoặc có cơ chế nhận diện tổn thất đúng tiêu chí.
-5. Chạy lại phép verify segment, checkpoint, đối soát count/sequence và thử phản ứng alert.
-6. Đóng finding sau khi có **bằng chứng retest**, đồng thời ghi rõ rủi ro còn lại nếu chưa thể ngăn toàn bộ dạng mất log.
+1. Log a finding with source, event class, time window, gap, impact, owner, and deadline.
+2. Adjust buffers/queues, retries, durable writes, and resource limits per the approved failure model.
+3. Configure alerts for dropped events, missing checkpoints, and ingest lag with assigned recipients and escalations.
+4. Test disconnects and collector restarts in a test environment, confirming events arrive completely or losses are detected per criteria.
+5. Re-run segment verification, checkpoint checks, count/sequence reconciliation, and alert response drills.
+6. Close the finding after **retest evidence**, while documenting residual risk if all forms of log loss cannot be prevented.
 
-Nếu một kiến trúc không thể bảo đảm zero loss trước mọi dạng sự cố, assurance phải giới hạn kết luận theo failure model và cung cấp cơ chế phát hiện cùng khắc phục tương ứng.
+If an architecture cannot guarantee zero loss under every failure mode, assurance must scope conclusions to the failure model and provide corresponding detection and remediation.
 
-## 14. Continuous assurance và giám sát drift
+## 14. Continuous Assurance and Drift Monitoring
 
-Một pipeline được đánh giá đạt vào đầu quý có thể không đạt sau khi thay quyền, nâng cấp collector, đổi filter hoặc policy retention. Vì vậy, kiểm tra integrity cần diễn ra **liên tục** theo các lần thay đổi và chu kỳ rủi ro.
+A pipeline assessed as compliant at the start of a quarter may fail after permission changes, collector upgrades, filter edits, or retention policy updates. Integrity checks must therefore run **continuously** across changes and risk cycles.
 
 ~~~mermaid
 flowchart LR
-    R["Rủi ro và yêu cầu"] --> D["Thiết kế control"]
-    D --> I["Triển khai pipeline + policy"]
-    I --> V["Kiểm chứng bằng chứng"]
-    V --> P{"Đạt tiêu chí?"}
-    P -- "Có" --> M["Monitor drift và checkpoint"]
-    P -- "Không" --> F["Finding + owner + hạn"]
+    R["Risks and requirements"] --> D["Control design"]
+    D --> I["Pipeline + policy implementation"]
+    I --> V["Evidence verification"]
+    V --> P{"Meets criteria?"}
+    P -- "Yes" --> M["Monitor drift and checkpoints"]
+    P -- "No" --> F["Finding + owner + deadline"]
     M --> T["Change / alert / audit"]
     T --> V
-    F --> X["Khắc phục và retest"]
+    F --> X["Remediation and retest"]
     X --> V
 ~~~
 
-### 14.1. Điểm đo theo vòng đời
+### 14.1. Lifecycle Checkpoints
 
-| Thời điểm | Hoạt động assurance | Bằng chứng giữ lại |
+| Stage | Assurance Activity | Evidence Retained |
 |---|---|---|
-| Thiết kế hệ thống | Threat model, phân loại nguồn, yêu cầu retention, identity | Tài liệu được phê duyệt, control mapping |
-| Thay mã nguồn | Kiểm tra event bắt buộc, schema, tránh secret/log injection | Test result, code review, event sample |
-| Thay cấu hình | Policy-as-code cho collector, sink, storage, IAM | Pull request, diff, approval, policy validation |
-| Vận hành | Heartbeat, sequence, checkpoint, drop metrics, audit quyền | Metrics, alarm và snapshot |
-| Audit định kỳ | Xác minh mẫu segment, signature, retention và restore | Báo cáo độc lập, scope, tool version |
-| Sau sự cố | Chain of custody, xác định khoảng mất, nguồn độc lập | Incident report, forensic export, retest |
+| System design | Threat model, source classification, retention requirements, identity | Approved documentation, control mapping |
+| Code change | Verify required events, schema, avoid secrets/log injection | Test results, code review, event samples |
+| Config change | Policy-as-code for collector, sink, storage, IAM | Pull request, diff, approval, policy validation |
+| Operations | Heartbeats, sequences, checkpoints, drop metrics, permission audits | Metrics, alarms, and snapshots |
+| Periodic audit | Verify sample segments, signatures, retention, and restores | Independent report, scope, tool version |
+| Post-incident | Chain of custody, determine missing windows, independent sources | Incident report, forensic exports, retest |
 
-### 14.2. KPI cần hiểu mẫu số và giới hạn
+### 14.2. KPIs Requiring Clear Denominators and Limits
 
-| KPI | Cách tính/quan sát | Giới hạn |
+| KPI | Calculation / Observation | Limitation |
 |---|---|---|
-| **Source coverage** | Nguồn bắt buộc có owner và telemetry / tổng nguồn bắt buộc được phát hiện | Inventory thiếu làm tỷ lệ cao giả |
-| **Integrity verification coverage** | Segment verify PASS / tổng segment kỳ vọng trong phạm vi | Không chỉ tính file vẫn còn tồn tại |
-| **Missing checkpoint rate** | Checkpoint thiếu/trễ / checkpoint kỳ vọng | Phải xét cửa sổ late arrival |
-| **Delivery gap rate** | Kỳ hoặc sequence chưa đối soát / tổng kỳ được đo | Không thể đo đúng nếu nguồn không phát counter |
-| **Detection latency** | Từ sai lệch đến lúc alert có thể hành động | Phân biệt event/ingest/alert timestamp |
-| **Immutable coverage** | Log chứng cứ giữ đúng retention / tổng log cần bảo vệ | Kiểm tra policy hiệu lực và quyền cao |
-| **Privileged access review** | Principal đặc quyền đã rà soát / tất cả principal đặc quyền | Xét group, role và cấp tổ chức |
-| **Time to remediate** | Từ phát hiện đến khi retest PASS | Ticket chuyển Done không đủ |
-| **Overdue exceptions** | Ngoại lệ hết hạn chưa được xử lý / tổng ngoại lệ hết hạn | Cần owner và thời hạn rõ |
+| **Source coverage** | Mandatory sources with owner and telemetry / total discovered mandatory sources | Incomplete inventory inflates rates |
+| **Integrity verification coverage** | Segments passing verification / total expected segments in scope | Do not count only surviving files |
+| **Missing checkpoint rate** | Missing/late checkpoints / expected checkpoints | Must account for late-arrival window |
+| **Delivery gap rate** | Unreconciled periods or sequences / total measured periods | Cannot measure accurately without source counters |
+| **Detection latency** | From deviation to actionable alert | Distinguish event/ingest/alert timestamps |
+| **Immutable coverage** | Evidence logs retaining proper retention / total logs needing protection | Check effective policy and high-privilege roles |
+| **Privileged access review** | Privileged principals reviewed / all privileged principals | Include groups, roles, and org-level access |
+| **Time to remediate** | From discovery to passing retest | Ticket marked Done is insufficient |
+| **Overdue exceptions** | Expired unresolved exceptions / total expired exceptions | Require clear owners and deadlines |
 
-Ví dụ KPI 100% "checksum verified" có thể chỉ nói **những file đang còn** đều khớp, trong khi log đã bị xóa không có ai phát hiện. Muốn KPI phản ánh assurance tốt phải xác định mẫu số qua inventory, sequence và checkpoint ngoài kho đang được kiểm.
+For example, a 100% “checksum verified” KPI may only mean **remaining files** match while deleted logs went unnoticed. For KPIs to reflect true assurance, denominators must derive from inventories, sequences, and checkpoints outside the store under review.
 
-### 14.3. Ngoại lệ có kiểm soát
+### 14.3. Controlled Exceptions
 
-Một số hệ thống cũ chưa hỗ trợ ký log gần nguồn hoặc retention lock. Ngoại lệ cần ghi:
+Some legacy systems lack near-source signing or retention locks. Exceptions must document:
 
-- Control nào chưa đạt và tài nguyên nào chịu ảnh hưởng.
-- Lý do kỹ thuật, rủi ro, owner và thời hạn.
-- Biện pháp bù trừ như audit nguồn độc lập, giảm quyền, immutable backup, đối soát tăng cường.
-- Người phê duyệt, điều kiện thu hồi ngoại lệ và lịch retest.
+- Which control is unmet and which resources are affected.
+- Technical justification, risk, owner, and expiration date.
+- Compensating controls such as independent source audits, reduced privileges, immutable backups, and enhanced reconciliation.
+- Approver, revocation conditions, and retest schedule.
 
-Ngoại lệ được chấp thuận là **rủi ro được chấp nhận có điều kiện**, không phải PASS kỹ thuật. Kết luận cần phản ánh đúng trạng thái đó.
+An approved exception is **conditionally accepted risk**, not a technical PASS. Conclusions must reflect that status accurately.
 
-## 15. Mẫu hồ sơ đánh giá assurance
+## 15. Sample Assurance Assessment Record
 
 ~~~yaml
 assessment_id: "LI-ASSESS-2026-11-028"
@@ -673,76 +673,75 @@ evidence:
     reference: "evidence/LI-06/sequence-report.json"
 result: "PASS_WITH_SCOPE"
 limitations:
-  - "Chỉ đánh giá nguồn payments-api/prod trong kỳ được nêu"
-  - "Không chứng minh tính trung thực của nguồn ở thời điểm tạo log"
+  - "Evaluates only payments-api/prod within the stated period"
+  - "Does not prove honesty of the source at log generation time"
 assessor: "security-assurance-team"
 ~~~
 
-Mọi giá trị là dữ liệu giả định. **PASS_WITH_SCOPE** là nhãn minh họa; một hệ thống thực cần định nghĩa thống nhất PASS, FAIL, NOT_APPLICABLE, INCONCLUSIVE và tình trạng ngoại lệ. Bản ghi finding nên có finding ID, nguồn, control, evidence, mức rủi ro, owner, deadline, biện pháp sửa và bằng chứng **retest**. Không đóng finding chỉ dựa trên việc ticket được đổi trạng thái.
+All values are hypothetical. **PASS_WITH_SCOPE** is an illustrative label; a real system needs consistent definitions of PASS, FAIL, NOT_APPLICABLE, INCONCLUSIVE, and exception statuses. Finding records should contain finding ID, source, control, evidence, risk level, owner, deadline, remediation, and **retest** evidence. Never close a finding solely because a ticket status changed.
 
-## 16. Nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| "Đã dùng HTTPS thì log không thể bị sửa." | TLS chỉ bảo vệ chặng truyền; endpoint, collector hoặc kho vẫn có thể bị can thiệp. |
-| "Checksum khớp chứng minh log đầy đủ." | Hash kiểm tra tập hiện có; sequence/checkpoint mới hỗ trợ phát hiện phần thiếu. |
-| "Checksum đặt cạnh log đủ để chống sửa." | Bên có quyền ghi cả hai có thể tạo lại checksum. |
-| "Đã ký log nghĩa là event chắc chắn đúng." | Chữ ký gắn với bên ký, nguồn có thể đã bị kiểm soát trước đó. |
-| "Encryption at rest tương đương WORM." | Mã hóa và quyền sửa/xóa là hai vấn đề khác nhau. |
-| "Retention đã bật thì tất cả log được bảo vệ." | Cần xác minh đúng object, thời điểm áp policy, quyền cao và đường thu thập. |
-| "Timestamp tăng dần nghĩa là thứ tự chính xác." | Clock drift và hệ phân tán có thể làm sai thứ tự. |
-| "SIEM đang nhận event nghĩa là không mất dữ liệu." | Cần giám sát buffer, drop, gap, heartbeat và checkpoint. |
-| "Log được normalize nên hash bắt buộc phải giống raw." | Byte representation có thể thay đổi hợp lệ; phải định nghĩa đối tượng được ký. |
-| "Khôi phục từ backup nghĩa là nguyên vẹn." | Phải đối chiếu hash/signature/checkpoint với mốc tin cậy. |
-| "Finding đóng do đã sửa cấu hình." | Cần thực hiện retest trên trạng thái thực và giữ bằng chứng. |
+| “HTTPS is used, so logs cannot be altered.” | TLS protects only transit; endpoints, collectors, or stores can still be compromised. |
+| “Matching checksums prove logs are complete.” | Hashes check the present set; sequences/checkpoints help detect missing items. |
+| “A checksum next to the log prevents tampering.” | Anyone with write access to both can recompute the checksum. |
+| “Signed logs mean events are definitely true.” | Signatures bind to the signer; the source could have been compromised beforehand. |
+| “Encryption at rest equals WORM.” | Encryption and edit/delete permissions are separate concerns. |
+| “Retention is enabled, so all logs are protected.” | Must verify exact objects, policy enforcement time, high privileges, and collection paths. |
+| “Increasing timestamps mean accurate order.” | Clock drift and distributed systems can reorder timestamps. |
+| “SIEM receives events, so no data is lost.” | Must monitor buffers, drops, gaps, heartbeats, and checkpoints. |
+| “Normalized logs must match the raw hash.” | Byte representations may legitimately change; define which object is signed. |
+| “Restoring from backup means intact.” | Must verify hashes/signatures/checkpoints against trusted anchors. |
+| “Finding closed because config was fixed.” | Must retest actual runtime state and retain evidence. |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** File audit.log và file checksum.sha256 nằm cùng thư mục, cùng một admin có thể sửa. Hash khớp có đủ chứng minh không ai đã sửa log?
+**Question 1.** `audit.log` and `checksum.sha256` sit in the same directory, editable by the same admin. Do matching hashes prove nobody altered the log?
 
-**Gợi ý:** Không. Admin có thể thay cả file và checksum. Cần manifest được ký hoặc mốc hash được bảo vệ độc lập.
+**Hint:** No. The admin can replace both the file and the checksum. A signed manifest or independently protected hash anchor is required.
 
-**Câu 2.** Một batch log đã có chữ ký số hợp lệ nhưng ứng dụng bị chiếm trước lúc ký. Có thể khẳng định sự kiện đúng thực tế không?
+**Question 2.** A log batch has a valid digital signature, but the application was compromised prior to signing. Can we confirm the events reflect reality?
 
-**Gợi ý:** Không. Chữ ký gắn với khóa/hệ thống ký trong mô hình tin cậy, chưa chứng minh sự kiện phát sinh trung thực. Cần nguồn audit độc lập.
+**Hint:** No. The signature binds to the signing key/system in the trust model, not honest generation. Independent audit sources are needed.
 
-**Câu 3.** Vì sao hash chain cần checkpoint độc lập theo kỳ?
+**Question 3.** Why does a hash chain need periodic independent checkpoints?
 
-**Gợi ý:** Nếu tất cả log/hash đều do cùng người sửa được, attacker có thể tái tính chuỗi hoặc cắt phần đuôi. Checkpoint độc lập và heartbeat giúp phát hiện thay đổi lịch sử hoặc mốc bị thiếu.
+**Hint:** If the same party can modify logs and hashes, an attacker can recompute the chain or truncate the tail. Independent checkpoints and heartbeats help detect historical tampering or missing anchors.
 
-**Câu 4.** Kho WORM chứa đầy đủ những file đã nhận, nhưng collector làm rơi 200 event trước đó. Control nào chưa đạt?
+**Question 4.** A WORM store holds all received files intact, but the collector dropped 200 events beforehand. Which control failed?
 
-**Gợi ý:** Retention có thể PASS trong phạm vi file đã lưu, nhưng delivery/completeness không đạt. Cần tìm dropped counter, sequence gap và các nguồn đối soát.
+**Hint:** Retention may PASS for stored files, while delivery/completeness fails. Look for drop counters, sequence gaps, and reconciliation sources.
 
-**Câu 5.** Vì sao event_id quan trọng trong mô hình at-least-once?
+**Question 5.** Why is `event_id` important under at-least-once delivery?
 
-**Gợi ý:** Retry có thể giao trùng event. Event ID hỗ trợ phát hiện/deduplicate và ngăn nhầm một sự kiện thành nhiều thao tác thật.
+**Hint:** Retries can deliver duplicate events. Event IDs support detection/deduplication and prevent mistaking one logical event for multiple real actions.
 
-**Câu 6.** Một hệ thống đặt log có dữ liệu cá nhân trong retention lock 10 năm. Cần kiểm tra thêm yếu tố gì?
+**Question 6.** A system places logs containing personal data under a 10-year retention lock. What additional factors must be checked?
 
-**Gợi ý:** Pháp lý và chính sách dữ liệu áp dụng, mục đích thu thập, tối thiểu hóa trường, quyền đọc, xử lý dữ liệu nhạy cảm, cách hết hạn/xóa hợp lệ và hậu quả của khóa khó đảo ngược.
+**Hint:** Applicable laws and data policies, collection purpose, field minimization, read permissions, sensitive data handling, lawful expiration/deletion, and consequences of hard-to-reverse locks.
 
-## 18. Checklist triển khai log integrity assurance
+## 18. Log Integrity Assurance Implementation Checklist
 
-- [ ] Có inventory đầy đủ nguồn log, owner, phân loại và nhóm sự kiện bắt buộc.
-- [ ] Có schema event, ID, source, timestamp, correlation ID và tránh log injection.
-- [ ] Producer/agent/collector có xác thực, đường truyền bảo vệ và quyền tối thiểu.
-- [ ] Có buffer, acknowledgement, retry và metrics thất thoát với cảnh báo có người nhận.
-- [ ] Có sequence/event ID, kiểm soát duplicate, replay, gap và missing heartbeat.
-- [ ] Có hash/HMAC/chữ ký trên đối tượng xác định rõ, canonicalization và quản lý khóa.
-- [ ] Có checkpoint độc lập, phát hiện cắt đuôi và mất kỳ.
-- [ ] Có immutable evidence store/retention với chính sách dữ liệu phù hợp.
-- [ ] Tách quyền của application operator, collector, auditor, storage admin và key admin.
-- [ ] Có đồng bộ thời gian, event/receive/ingest time và giám sát clock drift.
-- [ ] Có test âm cho sửa byte, xóa segment, mất checkpoint và quyền xóa trái phép.
-- [ ] Có đối soát từ nguồn độc lập để phát hiện dữ liệu không được ghi hoặc chuyển.
-- [ ] Có chain of custody, record xuất bằng chứng và khả năng xác minh sau restore.
-- [ ] Có finding owner, hạn xử lý, ngoại lệ có thời hạn và chứng cứ retest.
-- [ ] Báo cáo thể hiện đúng phạm vi, độ bao phủ, trust assumption và giới hạn kết luận.
+- [ ] Maintain a complete inventory of log sources, owners, classifications, and required event groups.
+- [ ] Enforce event schemas, IDs, sources, timestamps, correlation IDs, and log injection defenses.
+- [ ] Authenticate producers/agents/collectors, secure transport, and apply least privilege.
+- [ ] Implement buffers, acknowledgements, retries, and loss metrics with alerts routed to owners.
+- [ ] Use sequences/event IDs, controlling duplicates, replays, gaps, and missing heartbeats.
+- [ ] Apply hashes/HMAC/signatures over clearly defined objects, with canonicalization and key management.
+- [ ] Maintain independent checkpoints detecting tail truncation and missing periods.
+- [ ] Use immutable evidence storage/retention aligned with data policies.
+- [ ] Separate duties among application operators, collectors, auditors, storage admins, and key admins.
+- [ ] Synchronize time, record event/receive/ingest times, and monitor clock drift.
+- [ ] Run negative tests for byte modification, segment deletion, missing checkpoints, and unauthorized deletion.
+- [ ] Reconcile against independent sources to catch unrecorded or untransmitted events.
+- [ ] Maintain chain of custody, export records, and post-restore verifiability.
+- [ ] Track finding owners, remediation deadlines, time-bound exceptions, and retest evidence.
+- [ ] Reports state exact scope, coverage, trust assumptions, and conclusion limitations.
 
-## Kết luận
+## Conclusion
 
-Log integrity là khả năng phát hiện hoặc ngăn thay đổi trái phép đối với dữ liệu nhật ký trong một mô hình tin cậy đã định. Nhưng để log đáng tin cho monitoring, điều tra và audit, còn cần bảo vệ **tính đầy đủ, xác thực nguồn, thời gian, thứ tự, quyền truy cập và chuỗi quản lý chứng cứ**. Hash, chữ ký, checkpoint, immutable storage, phân tách quyền và đối soát độc lập giải quyết các mắt xích khác nhau, không thay thế lẫn nhau.
+Log integrity is the ability to detect or prevent unauthorized changes to log data within a defined trust model. For logs to be trustworthy for monitoring, investigation, and auditing, **completeness, source authenticity, timing, ordering, access control, and chain of custody** must also be protected. Hashes, signatures, checkpoints, immutable storage, separation of duties, and independent reconciliation address different links in the chain and do not replace one another.
 
-Trong chương trình **SECURITY_SECURITY_ASSURANCE**, kết luận "log đáng tin cậy" chỉ có giá trị khi gắn với **nguồn cụ thể, loại sự kiện, khoảng thời gian, control, phép kiểm, bằng chứng và giới hạn rõ ràng**. Khi việc xác minh được đưa vào vận hành liên tục và mỗi finding được khắc phục, retest, tổ chức mới có khả năng sử dụng log như nền tảng bằng chứng đáng tin cho quyết định bảo mật.
-
+In the **SECURITY_SECURITY_ASSURANCE** program, concluding “logs are trustworthy” is meaningful only when tied to **specific sources, event types, timeframes, controls, checks, evidence, and clear limitations**. Only when verification becomes continuous operations and every finding is remediated and retested can an organization rely on logs as trustworthy evidence for security decisions.

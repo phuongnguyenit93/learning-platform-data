@@ -1,98 +1,98 @@
-# Atypical location: phát hiện vị trí truy cập đặc quyền bất thường
+# Atypical location: detecting unusual privileged access locations
 
-## 1. Vị trí bất thường trong giám sát PAM
+## 1. Unusual locations in PAM monitoring
 
-Một quản trị viên thường đi qua cổng truy cập từ xa của doanh nghiệp để vào PAM, nhận quyền quản trị có thời hạn và mở phiên tới máy chủ sản xuất. Một ngày, cùng danh tính đó yêu cầu lấy credential từ một mạng chưa từng xuất hiện. Yêu cầu vẫn có thể vượt qua bước đăng nhập nếu kẻ khác đã chiếm được phiên hoặc phương tiện xác thực. Dấu hiệu vị trí mới giúp đội vận hành đặt câu hỏi: đường truy cập này có phù hợp với người dùng, thiết bị, công việc và quyền đang được yêu cầu hay không?
+An administrator normally goes through the enterprise remote access gateway to enter PAM, receive time-bound admin privileges, and open a session to a production server. One day, that same identity requests credentials from a network that has never appeared before. The request can still pass authentication if someone else has hijacked a session or authenticator. A new location signal helps operations ask: does this access path fit the user, device, work, and requested privileges?
 
-**Atypical location** là vị trí hoặc nguồn truy cập khác đáng kể so với phạm vi được phê duyệt và hành vi hợp lệ đã quan sát của một danh tính. Trong Privileged Access Management (PAM), đối tượng giám sát có thể là đăng nhập quản trị, yêu cầu nâng quyền, checkout credential, truy xuất secret, kết nối SSH/RDP qua broker hoặc sử dụng tài khoản khẩn cấp.
+**Atypical location** is an access location or origin that differs significantly from the approved scope and observed legitimate behavior of an identity. In Privileged Access Management (PAM), monitored events can include admin logins, elevation requests, credential checkouts, secret retrievals, SSH/RDP connections via a broker, or emergency account usage.
 
-“Location” không chỉ là tên quốc gia. Nó có thể là vùng mạng doanh nghiệp, điểm thoát VPN, ASN của nhà mạng, hạ tầng cloud, vùng triển khai của workload hoặc tuyến truy cập bắt buộc. Một nguồn cùng thành phố nhưng bỏ qua đường quản trị được kiểm soát có thể đáng chú ý hơn một nguồn khác quốc gia nhưng đi đúng quy trình đã được xác nhận.
+"Location" is not merely a country name. It can be an enterprise network zone, VPN egress point, ISP ASN, cloud infrastructure, workload deployment region, or mandatory access route. An origin in the same city that bypasses controlled administration paths may matter more than an origin in another country following the verified workflow.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt vị trí địa lý ước lượng với nguồn mạng và đích truy cập.
-- Chọn đúng địa chỉ nguồn khi có VPN, reverse proxy, bastion hoặc session broker.
-- Xây dựng baseline phù hợp cho người quản trị và tài khoản dịch vụ.
-- Kết hợp vị trí mới với JIT/JEA, thiết bị, tài sản đích và bằng chứng phiên để phân loại cảnh báo.
-- Thiết kế cách điều tra, ngoại lệ có thời hạn và bài kiểm thử mà không biến thay đổi IP thành kết luận tài khoản bị xâm nhập.
+- Distinguish estimated geographic location from network origin and access target.
+- Select the right source address when VPNs, reverse proxies, bastions, or session brokers are present.
+- Build appropriate baselines for human admins and service accounts.
+- Combine new locations with JIT/JEA, devices, target assets, and session evidence to triage alerts.
+- Design investigations, time-bound exceptions, and test cases without turning an IP change into a compromise conclusion.
 
-## 2. Xác định chính xác điều đang quan sát
+## 2. Identifying exactly what is being observed
 
-### 2.1. Vị trí nguồn và vị trí tài sản đích
+### 2.1. Source location vs. target asset location
 
-Vị trí nguồn trả lời “yêu cầu xuất phát qua đâu?”. Vị trí đích trả lời “đang truy cập hệ thống nào?”. Đây là hai chiều độc lập.
+Source location answers "where did the request originate through?". Target location answers "which system is being accessed?". These are two independent dimensions.
 
-Ví dụ, quản trị viên kết nối từ mạng văn phòng tới máy chủ tại trung tâm dữ liệu ở một vùng khác. Vùng của máy chủ không phải vị trí của quản trị viên. Ngược lại, một workload triển khai ở vùng mới nhưng vẫn gọi tới vault cũ có thay đổi ở nguồn, dù đích không đổi.
+For example, an admin connects from an office network to a server in a data center in another region. The server's region is not the admin's location. Conversely, a workload deployed in a new region still calling an old vault has a source change even though the target is unchanged.
 
-Khi định nghĩa rule, cần ghi rõ loại sự kiện và điểm quan sát:
+When defining a rule, explicitly document the event type and observation point:
 
-| Điểm quan sát | Nguồn mạng thường nhìn thấy | Điều có thể suy ra | Điều chưa thể suy ra |
+| Observation point | Network source typically seen | What can be inferred | What cannot yet be inferred |
 |---|---|---|---|
-| Cổng VPN/ZTNA | Địa chỉ kết nối đến cổng | Nguồn vào hạ tầng truy cập từ xa tại thời điểm đó | Vị trí vật lý chính xác của người sử dụng |
-| PAM portal sau reverse proxy | Peer của proxy; có thể có nguồn gốc được proxy xác minh | Nguồn ngoài nếu chuỗi proxy tin cậy đã được cấu hình | Nguồn thật từ một header do client tùy ý gửi |
-| Session broker | Client đã kết nối tới broker | Điểm khởi tạo phiên PAM theo log broker | Danh tính con người nếu chỉ có tài khoản dùng chung |
-| Máy chủ đích | Địa chỉ broker hoặc bastion | Phiên đến từ đường quản trị nào | IP ban đầu của người dùng chỉ từ log mạng đích |
-| Vault API | Egress/NAT hoặc workload gọi API | Nguồn mạng của lượt truy xuất secret | Người chịu trách nhiệm nếu thiếu workload identity và metadata triển khai |
+| VPN/ZTNA gateway | Address connecting to gateway | Entry origin into remote access infra at that time | User's exact physical location |
+| PAM portal behind reverse proxy | Proxy peer; possibly proxy-verified origin | External origin if a trusted proxy chain is configured | True origin from an arbitrary client-sent header |
+| Session broker | Client connected to broker | PAM session initiation point per broker logs | Human identity if only shared accounts exist |
+| Target server | Broker or bastion address | Which admin path the session came from | User's original IP from target network logs alone |
+| Vault API | Egress/NAT or API-calling workload | Network origin of secret retrieval | Responsible person if workload identity and deployment metadata are missing |
 
-Một rule ghi “nguồn ở vùng chưa từng thấy” nhưng lấy địa chỉ broker chung làm nguồn sẽ không đo được hành vi của quản trị viên. Nó chủ yếu đo vị trí của broker.
+A rule stating "origin in unseen region" that takes the shared broker's address as the origin will not measure administrator behavior. It primarily measures the broker's location.
 
-### 2.2. Ba lớp thông tin vị trí
+### 2.2. Three layers of location information
 
-Có thể phân tách dữ liệu thành ba lớp:
+Data can be separated into three layers:
 
-1. **Dữ liệu quan sát:** địa chỉ peer, địa chỉ nguồn gốc đã xác minh, cổng vào, thời gian sự kiện, thiết bị, session ID và danh tính.
-2. **Dữ liệu làm giàu:** quốc gia ước lượng, ASN, loại mạng, vùng cloud, nhãn VPN doanh nghiệp hoặc vùng mạng quản trị.
-3. **Diễn giải chính sách:** nguồn được phê duyệt, nguồn mới, nguồn ngoài vùng triển khai, nguồn không xác định hoặc vi phạm tuyến truy cập.
+1. **Observed data:** peer address, verified origin address, entry gateway, event timestamp, device, session ID, and identity.
+2. **Enrichment data:** estimated country, ASN, network type, cloud region, corporate VPN label, or admin network zone.
+3. **Policy interpretation:** approved origin, new origin, outside deployment region, undetermined origin, or access-route violation.
 
-Giữ ba lớp này riêng giúp tránh lưu một kết luận như thể đó là sự thật thô. Nếu dữ liệu geolocation được cập nhật, đội điều tra vẫn biết sự kiện gốc là gì và phiên bản làm giàu nào đã tạo ra nhãn vị trí.
+Keeping these three layers separate avoids storing a conclusion as if it were raw fact. If geolocation data updates, investigators still know what the raw event was and which enrichment version produced the location label.
 
-### 2.3. Nguồn chưa biết không đồng nghĩa nguồn xấu
+### 2.3. Unknown origin does not equal malicious origin
 
-IP riêng, dữ liệu thiếu, dải địa chỉ mới hoặc nguồn không có bản ghi geolocation có thể tạo ra trạng thái `UNKNOWN`. Trạng thái này cần một nhánh xử lý riêng, không được tự đổi thành “quốc gia khác” hay “quốc gia được phép”.
+Private IPs, missing data, newly allocated address ranges, or origins lacking geolocation records can produce an `UNKNOWN` status. This status needs a dedicated handling branch rather than being automatically converted to "foreign country" or "allowed country".
 
-Tuy nhiên, nếu chính sách bắt buộc truy cập qua cổng quản trị đã đăng ký mà log lại không xác định được đường vào, hệ thống vẫn có thể yêu cầu xác minh bổ sung. Quyết định đó dựa trên **yêu cầu bảo đảm nguồn truy cập**, không dựa trên việc đã chứng minh người dùng ở một vị trí nguy hiểm.
+However, if policy mandates access via a registered admin gateway and logs cannot identify the entry path, the system may still require additional verification. That decision is based on **access-origin assurance requirements**, not on having proven the user is in a dangerous location.
 
-## 3. Thu thập nguồn đúng qua các tầng trung gian
+## 3. Collecting the right origin through intermediate layers
 
-### 3.1. Chuỗi sự kiện cần tương quan
+### 3.1. Event chain to correlate
 
-Một phiên truy cập đặc quyền có thể đi qua chuỗi sau:
+A privileged access session may traverse the following chain:
 
 ```mermaid
 flowchart LR
-    A[Thiết bị quản trị] --> B[Cổng truy cập từ xa]
-    B --> C[IdP và PAM portal]
-    C --> D[JIT hoặc checkout credential]
+    A[Admin device] --> B[Remote access gateway]
+    B --> C[IdP and PAM portal]
+    C --> D[JIT or credential checkout]
     D --> E[Session broker]
-    E --> F[Tài sản đặc quyền]
-    B -. log nguồn kết nối .-> G[Hệ thống giám sát]
-    C -. log xác thực .-> G
-    D -. quyền và phê duyệt .-> G
-    E -. phiên và bản ghi .-> G
-    F -. audit trên đích .-> G
+    E --> F[Privileged asset]
+    B -. connection origin logs .-> G[Monitoring system]
+    C -. auth logs .-> G
+    D -. entitlements & approvals .-> G
+    E -. sessions & recordings .-> G
+    F -. target audit .-> G
 ```
 
-Các sự kiện cần ghép theo định danh bền vững như ID người dùng tại nguồn danh tính, mã yêu cầu PAM, session ID, workload identity và ID thiết bị nếu có. Tên hiển thị hoặc tên tài khoản dùng chung không đủ để nhận diện người đã thực hiện hành động.
+Events must be joined on durable identifiers such as identity-source user ID, PAM request ID, session ID, workload identity, and device ID if available. Display names or shared account names are insufficient to identify who performed an action.
 
-Một người có thể đăng nhập qua IdP từ nguồn A, rồi gọi một API đặc quyền từ nguồn B. Cần giữ nguồn của từng hành động. Không lấy vị trí của lần đăng nhập gần nhất gán cho mọi lượt dùng credential về sau.
+A person may authenticate at the IdP from origin A, then call a privileged API from origin B. Preserve the origin of each action. Do not assign the most recent login's location to all subsequent credential uses.
 
-### 3.2. Không tin header nguồn một cách trực tiếp
+### 3.2. Do not trust origin headers blindly
 
-Các header chuyển tiếp như `X-Forwarded-For` có thể chứa địa chỉ không đáng tin nếu được client tự cung cấp. Hệ thống nhận log chỉ nên sử dụng nguồn gốc đã được thành phần biên đáng tin xác minh, theo cấu hình chuỗi proxy cụ thể của hệ thống.
+Forwarding headers like `X-Forwarded-For` can contain untrusted addresses if supplied directly by clients. Log consumers should only use origins verified by trusted edge components according to the system's specific proxy-chain configuration.
 
-Thiết kế cần xác định:
+Design must specify:
 
-- Proxy nào được phép cung cấp metadata nguồn.
-- Header từ bên ngoài được loại bỏ hoặc xử lý thế nào tại biên.
-- Cách xác định hop đáng tin trong chuỗi proxy.
-- Có lưu peer trực tiếp và nguồn gốc riêng biệt để điều tra hay không.
-- Cách nhận diện khi cấu hình thay đổi khiến toàn bộ người dùng bỗng mang IP của proxy.
+- Which proxies are authorized to supply origin metadata.
+- How external headers are stripped or processed at the edge.
+- How trusted hops are determined in the proxy chain.
+- Whether direct peer and origin are stored separately for investigation.
+- How to detect config changes that suddenly give all users the proxy's IP.
 
-Không dùng quy tắc chung “luôn lấy IP đầu tiên” hoặc “luôn lấy IP cuối cùng” cho mọi triển khai. Ý nghĩa của chuỗi phụ thuộc vào đường đi và cách proxy tạo dữ liệu.
+Do not apply a blanket rule like "always take the first IP" or "always take the last IP" across all deployments. Chain semantics depend on routing and how proxies construct headers.
 
-### 3.3. Đặt nhãn nguồn kèm độ tin cậy
+### 3.3. Labeling origin along with confidence
 
-Một sự kiện chuẩn hóa nên phân biệt địa chỉ với nguồn gốc bằng chứng:
+A normalized event should distinguish addresses from origin evidence:
 
 ```json
 {
@@ -119,147 +119,147 @@ Một sự kiện chuẩn hóa nên phân biệt địa chỉ với nguồn gố
 }
 ```
 
-Đây là dữ liệu giả lập. Các địa chỉ dùng cho tài liệu, còn `GEO_B` và `REMOTE_EGRESS_B` là nhãn tự đặt trong bài thực hành; chúng không phải kết quả định vị thực tế của các IP đó. Độ tin cậy của nguồn mạng và độ tin cậy của vị trí địa lý cũng không phải cùng một giá trị: có thể biết chắc IP kết nối nhưng chỉ ước lượng được khu vực.
+This is synthetic data. Addresses are documentation ranges, while `GEO_B` and `REMOTE_EGRESS_B` are custom labels for this lab; they are not real geolocation results for those IPs. Network-origin confidence and geographic-location confidence are also not the same value: one can be certain of the connecting IP yet only approximate the region.
 
-Không đưa password, secret, token hay nội dung nhạy cảm của phiên vào sự kiện làm giàu vị trí. Chỉ lưu tham chiếu cần thiết tới kho bằng chứng có kiểm soát truy cập.
+Do not place passwords, secrets, tokens, or sensitive session contents into location-enrichment events. Store only necessary references to access-controlled evidence repositories.
 
-## 4. Vì sao IP và địa lý có thể gây hiểu nhầm?
+## 4. Why IPs and geography can mislead
 
-IP công khai thường đại diện cho điểm ra Internet hoặc điểm trung gian. Nó không bảo đảm vị trí vật lý của người sử dụng. Một số trường hợp thường gặp:
+Public IPs usually represent an Internet egress point or intermediary. They do not guarantee the user's physical location. Common cases include:
 
-| Tình huống | Hiệu ứng đối với tín hiệu vị trí | Hệ quả khi thiết kế rule |
+| Situation | Effect on location signals | Rule design consequence |
 |---|---|---|
-| VPN doanh nghiệp đổi điểm thoát | Nhiều người cùng chuyển sang một vùng mới | Tương quan với thay đổi hạ tầng đã xác nhận, tránh coi mỗi tài khoản là một sự cố độc lập |
-| NAT hoặc mạng nhà cung cấp dùng chung | Nhiều thiết bị dùng chung IP | Không dùng IP làm định danh duy nhất của người hoặc thiết bị |
-| Mạng di động hoặc IP động | IP và đôi khi nhãn khu vực thay đổi | Ưu tiên thiết bị, nguồn mạng và hành vi thay vì yêu cầu IP phải bất biến |
-| Dữ liệu geolocation sai hoặc cũ | Một nguồn hợp lệ bị gán sai khu vực | Lưu phiên bản làm giàu, xác minh thêm trước quyết định có tác động lớn |
-| Bastion/session broker tập trung | Đích chỉ thấy IP của broker | Lấy nguồn khởi tạo phiên tại lớp phù hợp và ghép bằng session ID |
-| Tác nhân đi qua mạng gần người dùng | Địa lý có vẻ quen thuộc | Vị trí quen thuộc không đủ để bỏ qua cảnh báo khác |
-| Workload failover hoặc đổi egress | Tài khoản dịch vụ xuất hiện từ vùng mới | Đối chiếu triển khai, danh tính workload và danh sách vùng đã phê duyệt |
+| Corporate VPN changes egress point | Many users simultaneously shift to a new region | Correlate with confirmed infrastructure changes; avoid treating each account as an independent incident |
+| NAT or shared provider networks | Multiple devices share an IP | Do not use IP as the sole identifier for a person or device |
+| Mobile networks or dynamic IPs | IPs and sometimes region labels change | Prioritize device, network origin, and behavior over requiring static IPs |
+| Inaccurate or stale geolocation data | A legitimate source is mislabeled geographically | Store enrichment version; verify further before high-impact decisions |
+| Centralized bastion/session broker | Target sees only the broker's IP | Capture session initiation origin at the right layer and join by session ID |
+| Threat actor routing near the user | Geography looks familiar | Familiar location is insufficient to dismiss other alerts |
+| Workload failover or egress change | Service account appears from a new region | Cross-check deployments, workload identity, and approved region lists |
 
-Các nhãn proxy, VPN hoặc hosting cũng là dữ liệu làm giàu có sai số và độ trễ. Không tự coi việc dùng một nhà cung cấp cloud là bằng chứng tấn công. Điều cần đánh giá là nguồn đó có phù hợp với loại danh tính và đường truy cập đã được phê duyệt hay không.
+Proxy, VPN, or hosting labels are also enrichment data subject to error and lag. Do not treat cloud-provider usage as automatic proof of attack. Evaluate whether that origin fits the identity type and approved access route.
 
-Không nên dùng thành phố làm điều kiện ngắt phiên mặc định nếu dữ liệu không có chất lượng phù hợp. Trong nhiều môi trường, vùng mạng quản trị, cổng truy cập và danh tính thiết bị tạo ra tín hiệu vận hành rõ hơn tọa độ địa lý ước lượng.
+Do not use city as a default session-termination condition if data quality is insufficient. In many environments, admin network zones, access gateways, and device identities produce clearer operational signals than estimated coordinates.
 
-## 5. Xây baseline phù hợp với danh tính
+## 5. Building identity-appropriate baselines
 
-### 5.1. Phân biệt tập được phép và tập đã từng thấy
+### 5.1. Distinguish allowed set from previously seen set
 
-Hai tập dữ liệu có mục đích khác nhau:
+These two datasets serve different purposes:
 
-- **Approved scope:** các vùng mạng, cổng vào hoặc vùng triển khai được chính sách phê duyệt cho danh tính và loại hành động cụ thể.
-- **Observed baseline:** các nguồn hợp lệ đã được quan sát trong một khoảng lịch sử xác định.
+- **Approved scope:** network zones, gateways, or deployment regions approved by policy for a specific identity and action type.
+- **Observed baseline:** legitimate origins observed over a defined historical period.
 
-Một nguồn đã từng xuất hiện vẫn có thể vi phạm chính sách. Ngược lại, một nguồn mới có thể hợp lệ nếu nằm trong phạm vi phê duyệt và có yêu cầu thay đổi đã xác minh. Vì vậy, không tự mở rộng danh sách được phép chỉ vì địa chỉ đó đã truy cập thành công nhiều lần.
+A previously seen origin can still violate policy. Conversely, a new origin can be valid if within approved scope and backed by a verified change request. Never automatically expand the allowed list simply because an address succeeded many times.
 
-Baseline nên lấy từ sự kiện được đánh giá đủ tin cậy: phiên đã xác minh, thay đổi hạ tầng đã duyệt hoặc hoạt động đã được xác nhận hợp lệ. Sự kiện đang điều tra, hành vi đã bị chặn và nguồn chưa rõ không được tự động trở thành “bình thường” chỉ nhờ lặp lại.
+Baselines should draw from events assessed as sufficiently trustworthy: verified sessions, approved infrastructure changes, or confirmed legitimate activity. Events under investigation, blocked behaviors, and unverified origins must not automatically become "normal" merely through repetition.
 
-### 5.2. Danh tính con người
+### 5.2. Human identities
 
-Với người quản trị, baseline có thể xét tổ hợp:
+For administrators, a baseline can examine the combination:
 
 ```text
-actor_id + lớp hành động + môi trường đích
-    -> cổng truy cập hợp lệ
-    -> vùng nguồn đã được xác nhận
-    -> thiết bị quản lý quen thuộc
-    -> lịch và loại công việc được phê duyệt
+actor_id + action class + target environment
+    -> valid access gateway
+    -> verified origin zone
+    -> familiar managed device
+    -> approved schedule and work type
 ```
 
-Không cần tạo một baseline cực nhỏ cho từng tổ hợp nếu lịch sử quá ít. Có thể dùng nhiều tầng: cá nhân khi đủ dữ liệu, nhóm vận hành có cùng nhiệm vụ khi dữ liệu cá nhân chưa đủ, cuối cùng là chính sách chung của tổ chức. Mỗi kết luận cần ghi rõ nó dựa trên tầng nào.
+Do not build tiny per-combination baselines if history is sparse. Use tiers: individual when data is sufficient, operational peer group sharing the same duties when individual data is sparse, and finally general organizational policy. Every conclusion must note which tier it relied upon.
 
-Người mới nhận nhiệm vụ hoặc tài khoản quản trị vừa được cấp sẽ có trạng thái **cold start**. “Chưa có lịch sử” không nên được chấm cùng mức với “lệch rõ khỏi lịch sử đã xác nhận”. Trong giai đoạn này, kiểm soát nguồn được phê duyệt, thiết bị quản lý, quyền tối thiểu và JIT có giá trị hơn một điểm bất thường hành vi thiếu dữ liệu.
+New team members or newly provisioned admin accounts enter a **cold start** state. "No history yet" should not be scored identically to "clear deviation from verified history". During this phase, approved-origin enforcement, managed devices, least privilege, and JIT carry more value than data-starved behavioral anomaly scores.
 
-### 5.3. Danh tính dịch vụ và workload
+### 5.3. Service and workload identities
 
-Tài khoản dịch vụ không có khái niệm đi công tác. Baseline của nó cần gắn với workload và môi trường chạy:
+Service accounts do not go on business trips. Their baselines must bind to workloads and runtime environments:
 
-- Workload identity hoặc cơ chế xác thực dành cho máy.
-- Cụm, vùng triển khai và egress đã đăng ký.
-- Secret path và loại quyền thực sự cần dùng.
-- Khoảng hoạt động và tần suất phù hợp với công việc.
-- Thay đổi rollout, scale-out hoặc failover đã được xác minh.
+- Workload identity or machine-specific authentication mechanism.
+- Registered clusters, deployment regions, and egresses.
+- Secret paths and actually required privilege types.
+- Activity windows and frequencies matching the job.
+- Verified rollouts, scale-outs, or failovers.
 
-Ví dụ, một pipeline thường lấy secret từ hai egress của môi trường CI. Cùng danh tính đó xuất hiện từ một nguồn ngoài các vùng CI là dấu hiệu cần điều tra, kể cả IP được gán cùng quốc gia với cụm CI.
+For example, a pipeline normally fetches secrets from two CI environment egresses. The same identity appearing from outside CI regions warrants investigation, even if the IP geolocates to the same country as the CI cluster.
 
-Không đánh giá tài khoản dùng chung như một con người duy nhất để tính khoảng cách di chuyển. Nếu chưa gắn được hành động với người hoặc workload thực sự, cần ghi nhận giới hạn quy trách nhiệm và cải thiện ánh xạ danh tính trước.
+Do not evaluate a shared account as a single human to compute travel distance. If actions cannot yet be tied to an actual human or workload, record the attribution limitation and improve identity mapping first.
 
-### 5.4. Chọn đơn vị so sánh
+### 5.4. Choosing the unit of comparison
 
-So sánh IP chính xác dễ nhạy với thay đổi mạng. So sánh quốc gia lại có thể quá rộng. Có thể dùng các mức sau, với vai trò rõ ràng:
+Exact IP matching is sensitive to network changes. Country matching can be too coarse. Use tiered levels with clear roles:
 
-| Đơn vị | Phù hợp để phát hiện | Giới hạn |
+| Unit | Suited to detect | Limitations |
 |---|---|---|
-| IP hoặc dải mạng được quản lý | Ra ngoài tuyến truy cập cụ thể đã duyệt | Cần cập nhật khi hạ tầng đổi; không áp dụng tùy tiện cho IP động |
-| Cổng vào hoặc source zone | Bỏ qua đường quản trị chuẩn | Cần metadata đáng tin từ hạ tầng |
-| ASN/loại mạng | Chuyển từ mạng doanh nghiệp sang loại nguồn khác | ASN rộng và không nhận diện người dùng |
-| Quốc gia/vùng địa lý ước lượng | Khác biệt lớn về khu vực | Có sai số và chịu ảnh hưởng VPN/proxy |
-| Vùng cloud/cụm workload | Workload chạy ngoài phạm vi triển khai | Cần gắn đúng danh tính và nguồn metadata triển khai |
+| Managed IP or network range | Stepping outside a specific approved route | Requires updates on infra changes; unsuitable for arbitrary dynamic IPs |
+| Entry gateway or source zone | Bypassing standard admin paths | Requires trustworthy infrastructure metadata |
+| ASN/network type | Shifting from corporate network to another origin class | ASNs are broad and do not identify users |
+| Estimated country/region | Major geographic differences | Subject to inaccuracy and VPN/proxy effects |
+| Cloud region/workload cluster | Workloads running outside deployment scope | Requires proper workload identity and deployment metadata linkage |
 
-Nên giữ nguồn chính xác và nhãn tổng hợp cùng nhau để điều tra. Không tự suy một subnet bất kỳ là “mạng doanh nghiệp” nếu chưa có kiểm kê và phê duyệt.
+Keep both the exact origin and aggregated labels together for investigation. Do not assume an arbitrary subnet is "corporate network" without inventory and approval.
 
-## 6. Tách các loại phát hiện trước khi chấm mức độ
+## 6. Separating detection types before scoring severity
 
-### 6.1. Nguồn mới nhưng chưa vi phạm
+### 6.1. New origin without a policy violation
 
-Danh tính truy cập từ một source zone chưa có trong baseline, nhưng vẫn đi qua cổng được phê duyệt và dùng thiết bị quản lý. Đây có thể là thay đổi hợp lệ. Rule có thể tạo tín hiệu điều tra hoặc yêu cầu xác thực tăng cường tùy độ nhạy của thao tác.
+An identity accesses from a source zone absent from its baseline, yet still goes through an approved gateway using a managed device. This may be a legitimate change. Rules can emit an investigative signal or require step-up authentication depending on operation sensitivity.
 
-Không cần đợi nhiều lần xuất hiện mới ghi nhận lần đầu tiên. Ngược lại, nếu cứ cảnh báo lại mỗi phút cho cùng một phiên, hệ thống sẽ tạo nhiễu. Cần có khóa gom nhóm và thời hạn gom phù hợp.
+Do not wait for multiple occurrences to record the first instance. Conversely, alerting every minute for the same session creates noise. Appropriate grouping keys and suppression intervals are needed.
 
-### 6.2. Nguồn vi phạm phạm vi được phê duyệt
+### 6.2. Origin violating approved scope
 
-Ví dụ, tài khoản quản trị sản xuất bắt buộc vào qua gateway quản trị A, nhưng yêu cầu checkout credential xuất hiện trực tiếp ở kênh B. Nếu bằng chứng đường đi đáng tin, đây là **vi phạm chính sách truy cập**, ngay cả khi vị trí địa lý quen thuộc.
+For example, production admin accounts must enter via admin gateway A, yet a credential checkout request appears directly on channel B. If path evidence is trustworthy, this is an **access policy violation**, even if the geographic location is familiar.
 
-Chính sách tại điểm thực thi có thể từ chối yêu cầu mới hoặc yêu cầu bước xác minh trước khi cấp quyền. Cần phân biệt quyết định thực thi này với cảnh báo hành vi để người điều tra hiểu vì sao hành động bị chặn.
+Policy at enforcement points can deny new requests or require verification before granting privileges. Distinguish this enforcement decision from behavioral alerts so investigators understand why the action was blocked.
 
-### 6.3. Di chuyển không khả thi hoặc phiên đồng thời
+### 6.3. Impossible travel or concurrent sessions
 
-Hai sự kiện của cùng người ở hai khu vực xa nhau trong thời gian ngắn có thể gợi ý phiên bị chiếm dụng hoặc credential bị chia sẻ. Tuy nhiên, VPN, các điểm thoát tập trung, token được sử dụng qua dịch vụ trung gian và sai số geolocation cũng có thể tạo ra mẫu tương tự.
+Two events for the same person in two distant regions within a short time may suggest session hijacking or credential sharing. However, VPNs, centralized egress points, tokens used through intermediary services, and geolocation errors can produce similar patterns.
 
-Một phép tính minh họa là:
+An illustrative calculation is:
 
 ```text
-v_ước_lượng = khoảng_cách_giữa_hai_điểm_ước_lượng / thời_gian_giữa_hai_sự_kiện
+estimated_speed = distance_between_two_estimated_points / time_between_two_events
 ```
 
-Chỉ cân nhắc phép tính khi hai nguồn có geolocation đủ chất lượng, cùng quy về một người, dùng thời gian sự kiện đã chuẩn hóa và khoảng thời gian dương. Kết quả không chứng minh người đó đã di chuyển với tốc độ tương ứng; nó đo mức không nhất quán giữa hai quan sát mạng.
+Consider this calculation only when both origins have sufficient geolocation quality, resolve to the same person, use normalized event times, and have a positive time delta. The result does not prove the person physically moved at that speed; it measures inconsistency between two network observations.
 
-Không có một ngưỡng tốc độ mặc định phù hợp mọi tổ chức. Rule cần được hiệu chỉnh với kiến trúc truy cập thực tế. Khi vị trí là điểm thoát VPN chung, phép tính có thể không có ý nghĩa đối với sự di chuyển của con người.
+No default speed threshold fits every organization. Rules must be calibrated to actual access architecture. When locations are shared VPN exit points, the calculation may be meaningless for human movement.
 
-### 6.4. Không đủ dữ liệu vị trí
+### 6.4. Insufficient location data
 
-Thiếu địa chỉ nguồn gốc, log chậm hoặc mất ánh xạ gateway tạo ra khoảng trống quan sát. Cần tạo tín hiệu chất lượng dữ liệu riêng và xác định ảnh hưởng tới quyết định cấp quyền.
+Missing origin addresses, delayed logs, or lost gateway mappings create visibility gaps. Emit a separate data-quality signal and determine impact on entitlement-granting decisions.
 
-Không biến sự cố pipeline log thành hàng trăm kết luận tài khoản bị xâm nhập. Đồng thời, không âm thầm gắn nguồn thiếu dữ liệu thành nguồn tin cậy để duy trì tỷ lệ đăng nhập thành công.
+Do not turn a log-pipeline outage into hundreds of compromised-account conclusions. Likewise, do not silently label missing-data origins as trusted just to maintain login success rates.
 
-## 7. Kết hợp vị trí với quyền và bằng chứng PAM
+## 7. Combining location with entitlements and PAM evidence
 
-Vị trí chỉ là một chiều. Mức độ ưu tiên nên phản ánh cả **độ bất thường**, **độ tin cậy bằng chứng** và **hậu quả có thể xảy ra**.
+Location is only one dimension. Priority should reflect **anomaly strength**, **evidence confidence**, and **potential consequences**.
 
-Các ngữ cảnh làm tăng nhu cầu xử lý gồm tài sản Tier cao, quyền quản trị diện rộng, credential có thể tái sử dụng, thiết bị chưa quản lý, thay đổi phương tiện xác thực gần thời điểm truy cập, không có yêu cầu JIT phù hợp hoặc phiên đang thực hiện hành vi nhạy cảm.
+Context raising handling urgency includes Tier-0/high-tier assets, broad admin privileges, reusable credentials, unmanaged devices, recent authenticator changes, missing matching JIT requests, or sensitive actions occurring in-session.
 
-Các ngữ cảnh hỗ trợ giải thích hợp lệ gồm thay đổi egress đã xác minh, lịch trực được duyệt, thiết bị đúng chủ thể và JIT có phạm vi khớp công việc. Chúng không phải điều kiện miễn kiểm tra toàn bộ. Một yêu cầu JIT hợp lệ không chứng minh mọi hành vi bên trong phiên đều hợp lệ.
+Context supporting legitimate explanation includes verified egress changes, approved on-call schedules, right device for the actor, and scope-matched JIT. These are not exemptions from all inspection. A valid JIT request does not prove every action inside the session is legitimate.
 
-| Tổ hợp tín hiệu | Cách đánh giá ví dụ | Hành động có thể cân nhắc |
+| Signal combination | Example assessment | Actions to consider |
 |---|---|---|
-| Nguồn mới; thiết bị quản lý; gateway đúng; JIT phù hợp | Có khác biệt cần giải thích nhưng có bằng chứng hỗ trợ | Ghi nhận, xác minh thay đổi hoặc xác thực tăng cường theo chính sách |
-| Nguồn ngoài phạm vi; checkout secret quản trị sản xuất | Vi phạm có tác động lớn nếu bằng chứng nguồn đáng tin | Từ chối yêu cầu mới theo chính sách, mở điều tra và đánh giá credential đã cấp |
-| Hai nguồn không nhất quán; thiết bị mới; phiên nhạy cảm đang hoạt động | Nhiều tín hiệu độc lập cùng làm tăng nghi vấn | Ưu tiên điều tra, xác minh qua kênh tin cậy và thực hiện cô lập có kiểm soát |
-| Hàng loạt người cùng đổi nguồn sau thay gateway đã xác nhận | Có thể là nguyên nhân hạ tầng chung | Gom nhóm sự kiện, xác minh thay đổi rồi cập nhật mapping phù hợp |
-| Workload gọi vault từ vùng ngoài triển khai; không có rollout | Lệch phạm vi vận hành của danh tính máy | Xác minh workload, hạn chế đường gọi mới và đánh giá secret đã bị truy xuất |
-| Tài khoản break-glass từ nguồn mới | Cần phản hồi nhanh vì đặc tính khẩn cấp và quyền cao | Kiểm tra kích hoạt khẩn cấp, người chịu trách nhiệm, phạm vi và bằng chứng phiên |
+| New origin; managed device; right gateway; matching JIT | Difference needing explanation with supporting evidence | Record, verify change, or step-up auth per policy |
+| Out-of-scope origin; production admin secret checkout | High-impact violation if origin evidence is reliable | Deny new requests per policy, open investigation, assess issued credentials |
+| Two inconsistent origins; new device; active sensitive session | Multiple independent signals raising suspicion | Prioritize investigation, verify via trusted channel, execute controlled containment |
+| Many users change origin simultaneously after confirmed gateway change | Likely shared infrastructure cause | Group events, verify change, then update mappings appropriately |
+| Workload calls vault from outside deployment region; no rollout | Machine identity deviating from operational scope | Verify workload, restrict new call paths, assess retrieved secrets |
+| Break-glass account from new origin | Needs rapid response due to emergency nature and high privileges | Verify emergency trigger, responsible person, scope, and session evidence |
 
-Đây là các phương án thiết kế, không phải bảng mức độ bắt buộc cho mọi doanh nghiệp. Điểm số nếu có phải giải thích được bằng tín hiệu cụ thể; tránh dùng một tổng điểm không cho biết yếu tố nào đã dẫn tới quyết định.
+These are design options, not a mandatory severity table for every enterprise. Any scores must be explainable via specific signals; avoid an opaque total score that hides which factors drove the decision.
 
-### JIT/JEA và giám sát vị trí hỗ trợ nhau
+### JIT/JEA and location monitoring support each other
 
-JIT giới hạn thời gian có quyền; JEA giới hạn thao tác được phép trong phạm vi thiết kế. Giám sát vị trí bổ sung câu hỏi về nguồn truy cập và tính nhất quán của phiên. Khi phát hiện nguồn lạ, có thể tạm dừng cấp thêm quyền, yêu cầu xác minh lại hoặc giới hạn phiên mới theo chính sách. Không cần cấp quyền rộng hơn để “thuận tiện điều tra”.
+JIT limits privilege duration; JEA limits permitted operations within design scope. Location monitoring adds questions about access origin and session consistency. When an unusual origin is detected, further privilege grants can be paused, re-verification required, or new sessions restricted per policy. Never grant broader privileges for "investigation convenience".
 
-Với break-glass, kế hoạch phản hồi phải tính tới việc duy trì khả năng khôi phục hệ thống. Không tự động khóa mọi tài khoản khẩn cấp chỉ vì một nhãn địa lý thiếu chắc chắn. Mỗi lần sử dụng vẫn cần giám sát, người chịu trách nhiệm và kiểm tra sau sự kiện.
+For break-glass, response plans must account for preserving system recovery capability. Do not automatically lock all emergency accounts solely over an uncertain geo label. Every usage still requires monitoring, an accountable owner, and post-event review.
 
-## 8. Luồng xử lý và mã giả minh họa
+## 8. Processing flow and illustrative pseudocode
 
-Một thiết kế dễ vận hành nên tách chuẩn hóa, làm giàu, kiểm tra chính sách, đối chiếu baseline, tương quan và quyết định phản hồi. Tách các bước giúp điều tra vì sao rule đã phát tín hiệu hoặc vì sao nó không phát tín hiệu.
+An operable design separates normalization, enrichment, policy checks, baseline comparison, correlation, and response decisions. Separating steps helps investigate why a rule fired or why it did not.
 
 ```text
 function inspect_privileged_event(event, policy, baselines):
@@ -308,55 +308,55 @@ function inspect_privileged_event(event, policy, baselines):
     return decision
 ```
 
-Đây là mã giả, không phải API hay cú pháp của một sản phẩm cụ thể. `NO_LOCATION_FINDING` chỉ có nghĩa rule này chưa tìm thấy bất thường về vị trí, không phải đánh giá tổng thể phiên an toàn. `LIMITED_HISTORY` là bối cảnh thiếu dữ liệu, không tự mang mức độ của một vi phạm.
+This is pseudocode, not an API or syntax of a specific product. `NO_LOCATION_FINDING` only means this rule found no location anomaly, not an overall assessment that the session is safe. `LIMITED_HISTORY` is a missing-data context, not a violation severity by itself.
 
-Một ngoại lệ chỉ được áp dụng vào các tín hiệu và hành động đã được phê duyệt. Nó không được bỏ qua kiểm tra thiết bị, tắt ghi log hay làm biến mất bằng chứng của phiên.
+An exception applies only to approved signals and actions. It must not bypass device checks, disable logging, or erase session evidence.
 
-### Xử lý thời gian, sự kiện muộn và trùng
+### Handling time, late events, and duplicates
 
-Phép so sánh chuỗi vị trí cần dùng thời điểm hành động xảy ra (`occurred_at`), không chỉ dùng thời điểm hệ thống nhận log (`received_at`). Log đến muộn có thể khiến thứ tự nhận khác với thứ tự xảy ra.
+Location-sequence comparisons must use occurrence time (`occurred_at`), not merely ingestion time (`received_at`). Late-arriving logs can make arrival order differ from occurrence order.
 
-Cần quy định cửa sổ tương quan, độ trễ chấp nhận, cơ chế cập nhật kết luận khi có sự kiện muộn và đồng bộ thời gian giữa các thành phần. Sự kiện có thời gian thiếu hoặc không đáng tin phải mang nhãn chất lượng dữ liệu. Không tính tốc độ khi khoảng thời gian bằng không hoặc âm.
+Define correlation windows, acceptable lag, conclusion-update mechanisms for late events, and clock synchronization across components. Events with missing or untrusted timestamps must carry a data-quality label. Never compute speed when the time delta is zero or negative.
 
-Chống trùng bằng khóa ổn định từ nguồn log khi có. Gom nhóm cảnh báo theo danh tính, phiên và loại phát hiện trong một khoảng phù hợp, nhưng giữ riêng các phiên hoặc tài sản có hậu quả khác nhau nếu việc gộp làm che khuất phạm vi ảnh hưởng.
+Deduplicate using stable keys from log sources when available. Group alerts by identity, session, and detection type within an appropriate interval, while keeping separate sessions or assets with different consequences if merging would obscure impact scope.
 
-## 9. Điều tra một cảnh báo vị trí bất thường
+## 9. Investigating an atypical location alert
 
-### Bước 1: xác nhận điều kiện đã kích hoạt
+### Step 1: confirm what triggered it
 
-Đọc lý do rule phát hiện: nguồn mới, ngoài phạm vi, chuỗi vị trí không nhất quán hay thiếu nguồn đáng tin. Kiểm tra phiên bản rule và baseline. Xác định vị trí quan sát là IP gốc, egress VPN, broker hay đích.
+Read the rule's detection reasons: new origin, out of scope, inconsistent location sequence, or missing trusted origin. Check rule and baseline versions. Identify whether the observed location is original IP, VPN egress, broker, or target.
 
-Nếu chính nguồn dữ liệu sai, phân loại đúng lỗi pipeline hoặc mapping. Không đóng cảnh báo bằng lý do “người dùng xác nhận bình thường” trong khi chưa giải quyết lỗi hệ thống khiến nguồn không thể được quy trách nhiệm.
+If the data source itself is wrong, classify accurately as a pipeline or mapping bug. Never close an alert as "user confirmed normal" without fixing the system error that prevented origin attribution.
 
-### Bước 2: nối danh tính với phiên và quyền
+### Step 2: link identity to session and entitlements
 
-Đối chiếu ID danh tính, thiết bị, sự kiện xác thực, yêu cầu JIT, phê duyệt, credential checkout, session ID và tài sản đích. Xác định quyền đã thực sự được cấp hay mới chỉ được yêu cầu.
+Cross-check identity ID, device, auth events, JIT requests, approvals, credential checkouts, session ID, and target asset. Determine whether privileges were actually granted or only requested.
 
-Với tài khoản dùng chung, tìm bản ghi PAM ánh xạ người checkout vào phiên đích. Với workload, đối chiếu danh tính máy và triển khai được phê duyệt thay vì hỏi một người dùng đang “ở đâu”.
+For shared accounts, locate PAM records mapping the checkout user to the target session. For workloads, verify machine identity and approved deployments rather than asking where a human is "located".
 
-### Bước 3: tìm lời giải thích có bằng chứng
+### Step 3: look for an evidence-backed explanation
 
-Kiểm tra thay đổi gateway, failover, lịch công tác, lịch trực hoặc thay đổi triển khai. Một lời giải thích hợp lệ phải khớp thời điểm, danh tính, thiết bị, nguồn và phạm vi công việc; chỉ có tên một ticket không đủ.
+Check gateway changes, failovers, travel schedules, on-call rosters, or deployment changes. A valid explanation must match timestamp, identity, device, origin, and work scope; merely having a ticket name is insufficient.
 
-Nếu cần liên hệ người dùng, sử dụng kênh đã biết và phù hợp quy trình tổ chức. Không gửi yêu cầu xác minh hoặc hướng dẫn cung cấp secret qua chính phiên đang bị nghi ngờ. Không yêu cầu người dùng chia sẻ OTP, password hoặc token để chứng minh danh tính.
+If contacting the user is needed, use known channels aligned with organizational process. Never send verification requests or secret-submission instructions through the suspect session itself. Never ask users to share OTPs, passwords, or tokens to prove identity.
 
-### Bước 4: đánh giá phạm vi và thực hiện phản hồi
+### Step 4: assess scope and execute response
 
-Kiểm tra phiên nào còn hoạt động, quyền nào chưa hết hạn, secret nào đã được lấy, tài sản nào đã được truy cập và hành vi nào đã xảy ra. Tách biện pháp ngăn yêu cầu mới với biện pháp xử lý quyền hoặc credential đã cấp.
+Check which sessions remain active, which privileges have not expired, which secrets were retrieved, which assets were accessed, and which actions occurred. Separate measures blocking new requests from measures addressing already-issued privileges or credentials.
 
-Các lựa chọn có thể gồm yêu cầu xác thực lại bằng phương thức phù hợp, tạm ngừng cấp JIT mới, thu hồi quyền còn hiệu lực, kết thúc phiên, vô hiệu hóa phiên xác thực liên quan hoặc luân chuyển credential bị ảnh hưởng. Lựa chọn cần theo playbook, bằng chứng và tác động vận hành.
+Options may include requiring step-up re-authentication via appropriate methods, pausing new JIT grants, revoking active privileges, terminating sessions, invalidating related auth sessions, or rotating affected credentials. Choices must follow playbooks, evidence, and operational impact.
 
-Đăng xuất khỏi portal không bảo đảm mọi credential đã được checkout mất hiệu lực. Thu hồi một token cũng không mặc nhiên đóng mọi phiên độc lập trên tài sản đích. Cần kiểm tra hiệu lực tại từng lớp liên quan và xác nhận kết quả phản hồi bằng log.
+Logging out of a portal does not guarantee all checked-out credentials lose validity. Revoking a token also does not automatically close all independent sessions on target assets. Check validity at each relevant layer and confirm response outcomes in logs.
 
-### Bước 5: giữ bằng chứng và đóng kết luận
+### Step 5: retain evidence and close conclusion
 
-Lưu tham chiếu tới log gốc, thời gian, phiên, yêu cầu phê duyệt, phiên bản rule, dữ liệu làm giàu và thao tác phản hồi. Nếu có bản ghi phiên, bảo toàn theo cơ chế lưu trữ và kiểm soát truy cập của tổ chức; không sao chép tràn lan nội dung phiên vào ticket cảnh báo.
+Save references to raw logs, timestamps, sessions, approval requests, rule versions, enrichment data, and response actions. If session recordings exist, preserve them per organizational retention and access-control mechanisms; avoid copying session contents broadly into alert tickets.
 
-Kết luận nên phân biệt sự cố thực sự, hành vi hợp lệ nhưng mới, vi phạm chính sách không có bằng chứng chiếm đoạt và lỗi dữ liệu. Mỗi loại dẫn tới hành động khác nhau: ứng phó sự cố, cập nhật phạm vi đã duyệt, nhắc quy trình hoặc sửa pipeline.
+Conclusions should distinguish true incidents, new legitimate behavior, policy violations without compromise evidence, and data errors. Each leads to different actions: incident response, updating approved scope, process reminders, or fixing the pipeline.
 
-## 10. Thiết kế ngoại lệ và cập nhật baseline
+## 10. Designing exceptions and updating baselines
 
-Một ngoại lệ vị trí có ích khi nó đủ hẹp và có hạn sử dụng. Ví dụ, người quản trị được phê duyệt làm việc qua một egress thay thế trong thời gian bảo trì gateway. Ngoại lệ cần thể hiện ít nhất:
+A location exception is useful when sufficiently narrow and time-bound. For instance, an admin approved to work through an alternate egress during gateway maintenance. An exception should specify at least:
 
 ```yaml
 exception_id: ex-lab-021
@@ -373,102 +373,102 @@ effect: reduce_location_novelty_notification
 logging_required: true
 ```
 
-Đây là schema minh họa cho thiết kế, không phải cấu hình có thể đưa trực tiếp vào một sản phẩm. Ngoại lệ trên chỉ giảm thông báo về nguồn mới trong phạm vi cụ thể; nó không cho phép truy cập nhóm tài sản khác, bỏ JIT hay vô hiệu hóa cảnh báo về hành vi trong phiên.
+This is an illustrative design schema, not a configuration to deploy directly into a product. The exception above only reduces novelty notifications for the new origin within the specific scope; it does not permit access to other asset groups, bypass JIT, or disable in-session behavioral alerts.
 
-Tránh các ngoại lệ dạng “cho phép mọi IP cùng quốc gia”, “bỏ cảnh báo tài khoản admin này vĩnh viễn” hoặc “không giám sát tài khoản dịch vụ”. Khi ngoại lệ hết hạn, rule phải quay lại xử lý bình thường. Kiểm thử cả trước, trong và sau thời hạn.
+Avoid exceptions like "allow any IP in the same country", "ignore alerts for this admin account permanently", or "do not monitor service accounts". When an exception expires, the rule must return to normal processing. Test before, during, and after the validity window.
 
-Một thay đổi hạ tầng lâu dài có thể cần cập nhật approved scope và mapping nguồn. Baseline hành vi được cập nhật theo quy trình đã định, có nguồn gốc và khả năng truy vết. Không học trực tiếp từ chính phiên đang cảnh báo trước khi phiên đó được xác nhận hợp lệ; nếu làm vậy, hệ thống có thể bình thường hóa hành vi của tác nhân xấu.
+A long-term infrastructure change may require updating approved scope and origin mappings. Behavioral baselines update via defined processes with provenance and traceability. Never learn directly from an alerting session before that session is confirmed legitimate; doing so risks normalizing malicious actor behavior.
 
-## 11. Bài thực hành với dữ liệu giả lập
+## 11. Practice lab with synthetic data
 
-### 11.1. Chính sách và baseline đầu vào
+### 11.1. Input policies and baselines
 
-Giả sử môi trường lab có các quy tắc:
+Assume a lab environment has these rules:
 
-- `admin-17` thường sử dụng thiết bị quản lý `device-17` qua `gateway-admin-primary`, nguồn `CORP_EGRESS_A`.
-- Quản trị sản xuất bắt buộc đi qua một gateway quản trị đã phê duyệt và có JIT khớp tài sản, vai trò, thời hạn.
-- `job-backup` là workload chỉ được lấy secret từ `WORKLOAD_ZONE_1` hoặc `WORKLOAD_ZONE_2`.
-- `admin-new` vừa được cấp quyền, chưa đủ lịch sử cá nhân.
-- Một thay đổi gateway đã duyệt áp dụng cho nhóm vận hành trong một cửa sổ cụ thể. Ngoài cửa sổ đó không được dùng thay đổi này làm lý do miễn cảnh báo.
+- `admin-17` normally uses managed device `device-17` via `gateway-admin-primary`, origin `CORP_EGRESS_A`.
+- Production admin access must pass through an approved admin gateway with JIT matching asset, role, and duration.
+- `job-backup` is a workload permitted to fetch secrets only from `WORKLOAD_ZONE_1` or `WORKLOAD_ZONE_2`.
+- `admin-new` was recently granted privileges and lacks sufficient personal history.
+- An approved gateway change applies to the operations team within a specific window. Outside that window, that change cannot exempt alerts.
 
-Các nhãn vùng dưới đây đều do bài lab quy ước. Bài thực hành không thực hiện định vị IP thật và không kết nối tới hệ thống sản xuất.
+Zone labels below are conventions defined for the lab. The lab performs no real IP geolocation and connects to no production systems.
 
-### 11.2. Bộ sự kiện và kết quả mong đợi
+### 11.2. Event set and expected outcomes
 
-| Sự kiện | Quan sát | Phát hiện mong đợi | Cần kiểm tra thêm |
+| Event | Observation | Expected detection | Additional checks needed |
 |---|---|---|---|
-| E1 | `admin-17`, `CORP_EGRESS_A`, thiết bị và gateway quen thuộc, JIT đúng | Không có phát hiện vị trí trong tình huống này | Các rule hành vi khác vẫn hoạt động |
-| E2 | `admin-17`, nguồn mới `REMOTE_EGRESS_B`, gateway hợp lệ, thiết bị quản lý | Nguồn mới so với baseline | Ngoại lệ có khớp toàn bộ phạm vi và thời hạn không |
-| E3 | `admin-17`, cùng nhãn địa lý với E1 nhưng yêu cầu đi ngoài gateway bắt buộc | Vi phạm phạm vi hoặc tuyến truy cập | Bằng chứng nguồn và credential đã được cấp hay chưa |
-| E4 | Hai sự kiện của `admin-17` ở hai vùng xa nhau trong thời gian ngắn; cả hai là egress VPN chung | Không tự kết luận di chuyển vật lý bất khả thi | Nguồn trước VPN và sự nhất quán danh tính, thiết bị |
-| E5 | `job-backup` lấy secret từ `WORKLOAD_ZONE_3`, chưa có thay đổi triển khai | Nguồn ngoài vùng workload được phê duyệt | Workload identity, phiên bản triển khai, secret đã truy xuất |
-| E6 | `admin-new` qua gateway đúng, thiết bị quản lý, chưa có lịch sử | Bối cảnh cold start | Áp chính sách nguồn và JIT, không giả định có baseline cá nhân |
-| E7 | Client gửi header nguồn tùy ý; không có xác nhận từ proxy tin cậy | Không đủ bằng chứng nguồn gốc | Tạo tín hiệu chất lượng dữ liệu và áp chính sách bảo đảm nguồn |
-| E8 | Nhiều quản trị viên đổi sang egress mới đúng lúc thay gateway đã xác minh | Nhận diện nguyên nhân chung | Kiểm tra mapping, phạm vi thay đổi, các phiên ngoài phạm vi |
-| E9 | Bản sao của E2 được gửi lại cùng event ID | Không phát thêm cảnh báo độc lập | Cơ chế chống trùng và liên kết với bản ghi đã xử lý |
-| E10 | Một sự kiện cũ đến sau sự kiện mới | Sắp xếp và đánh giá theo thời điểm xảy ra | Độ trễ, cửa sổ tương quan, khả năng cập nhật kết luận |
+| E1 | `admin-17`, `CORP_EGRESS_A`, familiar device and gateway, valid JIT | No location finding in this scenario | Other behavioral rules remain active |
+| E2 | `admin-17`, new origin `REMOTE_EGRESS_B`, valid gateway, managed device | New origin relative to baseline | Does an exception match full scope and timeframe? |
+| E3 | `admin-17`, same geo label as E1 yet request went outside mandatory gateway | Scope or access-route violation | Origin evidence and whether credentials were issued |
+| E4 | Two events for `admin-17` in two distant regions shortly apart; both are shared VPN egresses | Do not conclude impossible physical travel automatically | Pre-VPN origin and identity/device consistency |
+| E5 | `job-backup` fetches secret from `WORKLOAD_ZONE_3`, no deployment change | Origin outside approved workload zone | Workload identity, deployment version, retrieved secrets |
+| E6 | `admin-new` via right gateway, managed device, no history yet | Cold start context | Enforce origin and JIT policies; do not assume personal baseline |
+| E7 | Client sends arbitrary origin header; no confirmation from trusted proxy | Insufficient origin evidence | Emit data-quality signal and enforce origin-assurance policy |
+| E8 | Many admins switch to new egress exactly during verified gateway change | Recognize shared cause | Verify mapping, change scope, and any sessions outside scope |
+| E9 | Duplicate of E2 re-sent with same event ID | Do not emit additional independent alert | Deduplication mechanism and linkage to processed record |
+| E10 | An older event arrives after a newer event | Order and evaluate by occurrence time | Latency, correlation window, ability to update conclusions |
 
-### 11.3. Thực hiện bài lab
+### 11.3. Lab execution
 
-1. Tạo biểu diễn sự kiện trong bộ nhớ hoặc công cụ thử rule nội bộ, không dùng credential thật. Ghi đủ thời điểm xảy ra và thời điểm nhận.
-2. Xây mapping nguồn từ dữ liệu lab đáng tin. Giữ riêng peer, origin, nhãn vùng và bằng chứng nguồn gốc.
-3. Cài đặt hoặc diễn giải ba nhánh: ngoài phạm vi phê duyệt, nguồn mới so với baseline, thiếu bằng chứng nguồn.
-4. Thêm tương quan thiết bị, JIT, tài sản đích và phiên. Ghi lý do đưa ra kết luận thay vì chỉ một điểm số.
-5. Chạy lần lượt E1–E10; kiểm tra sự kiện trùng không làm nhân đôi cảnh báo và sự kiện muộn không tạo phép tính thời gian âm.
-6. Áp ngoại lệ cho E2 trong một khoảng hẹp, sau đó thử lại với tài sản ngoài phạm vi và thời điểm sau hết hạn. Hai trường hợp sau không được hưởng ngoại lệ đó.
-7. Mô phỏng E5 được xác nhận là failover hợp lệ. Chỉ cập nhật phạm vi hoặc baseline sau khi có bằng chứng phê duyệt; giữ lại quyết định ban đầu để truy vết.
-8. Mô tả phản hồi nếu E3 đã dẫn tới checkout credential: ngăn lượt cấp mới, xác định credential bị ảnh hưởng, đánh giá nhu cầu luân chuyển và xác minh hiệu lực trên đích.
+1. Represent events in memory or an internal rule-testing tool without real credentials. Record both occurrence time and ingestion time.
+2. Build origin mappings from trusted lab data. Keep peer, origin, zone label, and origin evidence separate.
+3. Implement or trace three branches: outside approved scope, new origin vs. baseline, missing origin evidence.
+4. Add correlation with device, JIT, target asset, and session. Record reasoning behind decisions rather than a score alone.
+5. Run E1–E10 sequentially; verify duplicates do not multiply alerts and late events do not create negative time calculations.
+6. Apply an exception for E2 in a narrow window, then re-test with an out-of-scope asset and post-expiration timestamp. Those latter two cases must not receive the exception.
+7. Simulate E5 confirmed as a valid failover. Update scope or baseline only after approval evidence; retain initial decision for auditability.
+8. Describe the response if E3 already led to credential checkout: block new issuances, identify affected credentials, assess rotation need, and verify effectiveness on target.
 
-Đầu ra cần có bảng sự kiện đã chuẩn hóa, lý do phát hiện, hành động đề xuất, bằng chứng còn thiếu và kết quả xử lý ngoại lệ. Hoàn thành bài lab không yêu cầu tự động khóa tài khoản hoặc ngắt phiên thật.
+Outputs should include the normalized event table, detection reasons, recommended actions, missing evidence, and exception handling results. Completing the lab does not require locking real accounts or terminating live sessions.
 
-## 12. Đo chất lượng giám sát
+## 12. Measuring monitoring quality
 
-Mục tiêu vận hành là phát hiện đáng tin và phản hồi đúng thời điểm, không phải tăng số cảnh báo. Các chỉ số nên gắn với phạm vi rõ ràng:
+The operational goal is reliable detection and timely response, not higher alert volume. Metrics should tie to clear scope:
 
-| Chỉ số | Câu hỏi được trả lời | Lưu ý diễn giải |
+| Metric | Question answered | Interpretation notes |
 |---|---|---|
-| Tỷ lệ sự kiện đặc quyền có nguồn gốc đã xác minh | Có đủ dữ liệu để đánh giá vị trí không? | Mẫu số phải là loại sự kiện thực sự cần nguồn, theo từng kênh truy cập |
-| Độ trễ nhận log | Hệ thống đang nhìn gần thời gian thực tới mức nào? | Tách thời gian xảy ra và thời gian nhận; kiểm tra đồng hồ nguồn |
-| Tỷ lệ cảnh báo được xác nhận có vấn đề | Bao nhiêu cảnh báo đã điều tra dẫn tới phát hiện hữu ích? | Chỉ tính trên tập đã có kết luận; một mẫu nhỏ chưa đại diện toàn bộ |
-| Tỷ lệ cảnh báo do lỗi mapping/egress | Nhiễu đến từ dữ liệu hay hành vi? | Cần sửa nguyên nhân chung thay vì thêm ngoại lệ từng tài khoản |
-| Thời gian phát hiện và thời gian xử lý | Đội vận hành mất bao lâu để biết và hành động? | Định nghĩa điểm bắt đầu, điểm kết thúc và ảnh hưởng log đến muộn |
-| Số ngoại lệ quá hạn hoặc quá rộng | Cơ chế giảm nhiễu có đang tạo khoảng trống? | Kiểm tra chủ sở hữu, phạm vi, thời hạn và việc dùng thực tế |
-| Kết quả bài kiểm thử có kiểm soát | Rule có nhận ra các tình huống đã thiết kế không? | Kết quả lab không chứng minh đã đo hết mọi trường hợp bỏ sót ngoài thực tế |
+| Rate of privileged events with verified origin | Is data sufficient to evaluate location? | Denominator must be event types actually needing origin, per access channel |
+| Log ingestion latency | How near real-time does the system see? | Separate occurrence time from ingestion time; check source clocks |
+| Confirmed-issue alert rate | How many investigated alerts yielded useful findings? | Compute only on concluded set; a small sample does not represent the whole |
+| Rate of alerts from mapping/egress errors | Is noise coming from data or behavior? | Fix shared root cause instead of adding per-account exceptions |
+| Time to detect and time to handle | How long for operations to know and act? | Define start point, end point, and late-arriving log impact |
+| Overdue or overly broad exceptions | Are noise-reduction mechanisms creating gaps? | Check owner, scope, expiration, and actual usage |
+| Controlled test results | Do rules recognize designed scenarios? | Lab results do not prove all real-world misses have been measured |
 
-Không suy ra tỷ lệ bỏ sót chỉ từ số cảnh báo ít. Muốn đánh giá khả năng phát hiện cần có tập kiểm thử, mô phỏng đã được cho phép hoặc sự kiện có nhãn độc lập. Có thể vận hành rule ở chế độ chỉ quan sát trước khi kích hoạt phản hồi tác động lớn, rồi hiệu chỉnh bằng dữ liệu thực tế đã được đánh giá.
+Do not infer miss rates merely from low alert volume. Evaluating detection capability requires test sets, authorized simulations, or independently labeled events. Rules can run in observe-only mode before enabling high-impact responses, then be calibrated with evaluated real data.
 
-## 13. Bằng chứng, quyền riêng tư và bảo trì
+## 13. Evidence, privacy, and maintenance
 
-Vị trí truy cập của nhân viên là thông tin có thể nhạy cảm. Chỉ thu thập mức chi tiết cần thiết cho mục đích bảo vệ truy cập đặc quyền, giới hạn người được xem và thời gian lưu theo chính sách tổ chức. Không cần thu GPS hay theo dõi di chuyển cá nhân để giải quyết bài toán nguồn truy cập PAM trong bài học này.
+Employee access locations can be sensitive information. Collect only the granularity necessary for protecting privileged access, restricting viewers and retention periods per organizational policy. Collecting GPS or tracking personal movement is unnecessary to solve PAM access-origin monitoring in this lesson.
 
-Nhật ký quyết định nên có ID sự kiện, ID phiên, nguồn dữ liệu, phiên bản làm giàu, phiên bản rule, baseline được dùng, ngoại lệ đã áp dụng và tham chiếu phản hồi. Phân quyền người xem bằng chứng, người chỉnh rule và người duyệt ngoại lệ để hạn chế việc một người tự tạo quyền miễn giám sát cho chính mình.
+Decision logs should include event ID, session ID, data sources, enrichment version, rule version, baseline used, applied exceptions, and response references. Separate permissions for evidence viewers, rule editors, and exception approvers to prevent someone from granting themselves monitoring exemptions.
 
-Rule cũng cần bảo trì khi thay VPN, gateway, broker, dải egress, kiến trúc cloud hoặc cơ chế workload identity. Sau mỗi thay đổi liên quan, kiểm tra đường đi nguồn qua từng lớp và chạy lại các tình huống nguồn giả, nguồn thiếu, cold start, log muộn và ngoại lệ hết hạn.
+Rules also require maintenance when changing VPNs, gateways, brokers, egress ranges, cloud architectures, or workload identity mechanisms. After each relevant change, trace the origin path across every layer and re-run tests for spoofed origins, missing origins, cold starts, late logs, and expired exceptions.
 
-Không ghi đè log gốc khi sửa mapping. Cần giữ khả năng giải thích cả quyết định tại thời điểm phát hiện lẫn kết quả đánh giá lại sau khi bổ sung dữ liệu.
+Never overwrite raw logs when fixing mappings. Maintain explainability for both the decision at detection time and re-evaluation outcomes after data enrichment.
 
-## 14. Những lỗi thiết kế cần tránh
+## 14. Design mistakes to avoid
 
-- **Đồng nhất IP với con người:** nhiều người dùng chung NAT, một người dùng nhiều điểm thoát. Cần nối danh tính, thiết bị và phiên.
-- **Lấy vị trí đích làm vị trí nguồn:** máy chủ hoặc broker ở vùng nào không xác định người dùng ở vùng đó.
-- **Tin geolocation tuyệt đối:** vị trí là dữ liệu ước lượng; quyết định tác động lớn cần bằng chứng phù hợp.
-- **Dùng lịch sử thay cho chính sách:** nguồn xuất hiện nhiều lần không tự có quyền truy cập.
-- **Học ngay từ phiên nghi ngờ:** có thể làm baseline chấp nhận hành vi xấu. Cần dữ liệu đủ tin cậy và quy trình xác nhận.
-- **Đánh giá người và workload giống nhau:** người dùng có thay đổi nơi làm việc; workload cần khớp phạm vi triển khai và danh tính máy.
-- **Để ngoại lệ tắt toàn bộ giám sát:** ngoại lệ phải có phạm vi, chủ sở hữu, thời hạn và vẫn giữ bằng chứng.
-- **Cho rằng MFA hoặc JIT hợp lệ xóa mọi nghi vấn:** đó là tín hiệu quan trọng nhưng không chứng minh mọi hành động của phiên đều được phép.
-- **Ngắt phiên hàng loạt vì thay egress:** cần nhận diện nguyên nhân hạ tầng chung và tác động vận hành.
-- **Đóng cảnh báo mà không đánh giá credential đã cấp:** quyền có thể còn hiệu lực ngoài portal; cần xác minh tới tài sản đích.
+- **Equating IP with a human:** multiple people share NAT, one person uses multiple exits. Connect identity, device, and session.
+- **Using target location as source location:** which region a server or broker sits in does not determine where the user is.
+- **Trusting geolocation absolutely:** location is estimated data; high-impact decisions need proportional evidence.
+- **Substituting history for policy:** a frequently appearing origin does not automatically hold access authorization.
+- **Learning immediately from suspect sessions:** risks normalizing bad behavior in baselines. Require sufficiently trusted data and confirmation workflows.
+- **Evaluating humans and workloads identically:** humans change work locations; workloads must match deployment scope and machine identity.
+- **Letting exceptions disable all monitoring:** exceptions must have scope, owner, expiration, and still retain evidence.
+- **Assuming valid MFA or JIT clears all suspicion:** they are important signals yet do not prove every session action is permitted.
+- **Mass-terminating sessions over egress changes:** identify shared infrastructure causes and operational impact.
+- **Closing alerts without evaluating issued credentials:** privileges may remain valid outside the portal; verify down to target assets.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Máy chủ đích chỉ thấy IP của broker. Cần lấy thêm log ở đâu để phân tích vị trí khởi tạo phiên? Vì sao chỉ log đích chưa đủ?
-2. Một quản trị viên truy cập từ IP mới nhưng đúng gateway, thiết bị và yêu cầu JIT. Những bằng chứng nào giúp phân biệt thay đổi hợp lệ với phiên bị chiếm dụng?
-3. Vì sao một nguồn cùng quốc gia vẫn có thể vi phạm chính sách PAM? Hãy nêu ví dụ liên quan tuyến truy cập bắt buộc.
-4. Hai sự kiện xuất hiện ở hai khu vực xa nhau trong năm phút. Trước khi gọi đó là di chuyển không khả thi, cần kiểm tra những điều kiện dữ liệu nào?
-5. Tài khoản dịch vụ xuất hiện từ vùng mới trong lúc failover. Baseline và approved scope nên được xử lý như thế nào để vừa hỗ trợ vận hành vừa giữ kiểm soát?
-6. Rule sẽ làm gì khi client gửi header nguồn tùy ý nhưng proxy chưa xác minh? Vì sao không được coi giá trị header là vị trí thật?
-7. Khi một cảnh báo dẫn tới xác nhận credential đã bị lộ, vì sao kết thúc phiên portal có thể chưa đủ? Cần xác minh hiệu lực phản hồi ở những lớp nào?
-8. Một ngoại lệ cho phép nguồn mới đã hết hạn nhưng rule vẫn giảm mức thông báo. Đây là lỗi ở khâu nào và bài kiểm thử nào sẽ phát hiện được?
+1. The target server sees only the broker's IP. Where else must logs come from to analyze session initiation location? Why are target logs alone insufficient?
+2. An admin accesses from a new IP yet uses the right gateway, device, and JIT request. What evidence helps distinguish a legitimate change from a hijacked session?
+3. Why can an origin in the same country still violate PAM policy? Give an example involving mandatory access routes.
+4. Two events appear in two distant regions five minutes apart. Before calling it impossible travel, which data conditions must be verified?
+5. A service account appears from a new region during failover. How should baselines and approved scope be handled to support operations while keeping control?
+6. What should a rule do when a client sends an arbitrary origin header that no proxy has verified? Why must header values not be treated as real locations?
+7. When an alert leads to confirming credential exposure, why may ending the portal session be insufficient? At which layers must response effectiveness be verified?
+8. An exception allowing a new origin has expired yet the rule still suppresses notifications. Where is the bug, and which test case would catch it?
 
-Một thiết kế tốt trả lời được ba câu hỏi cho từng cảnh báo: **đã quan sát nguồn nào với mức tin cậy nào, nguồn đó khác điều được phép hoặc hành vi hợp lệ ra sao, và quyền đặc biệt nào đang chịu ảnh hưởng**. Khi nối được ba phần này với bằng chứng phiên và quy trình phản hồi, atypical location trở thành tín hiệu hữu ích trong kiểm soát truy cập đặc quyền.
+A good design answers three questions for every alert: **which origin was observed with what confidence, how that origin differs from what is allowed or legitimate behavior, and which elevated privileges are affected**. Connecting these three parts to session evidence and response workflows makes atypical location a useful signal in privileged access control.

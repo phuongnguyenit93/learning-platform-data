@@ -1,679 +1,679 @@
-# Identity provider outage
+# Identity Provider Outage
 
-**Identity provider outage** là tình trạng một Identity Provider (IdP) hoặc một thành phần thiết yếu trong chuỗi xác thực không thể phục vụ đúng chức năng, đúng thời hạn hoặc đúng mức độ tin cậy. Sự cố có thể làm người dùng mới không đăng nhập được, ngăn ứng dụng làm mới token, khiến resource server không tra cứu được opaque token, hoặc làm hệ thống không tải được khóa công khai cần thiết để xác minh JWT.
+An **identity provider outage** is a condition in which an Identity Provider (IdP) or an essential component in the authentication chain fails to serve its expected function, within required latency bounds, or at the required level of trust. An incident can prevent new users from signing in, block applications from refreshing tokens, prevent resource servers from looking up opaque tokens, or stop systems from fetching the public keys needed to verify JWTs.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu nguyên lý xác thực danh tính từ credential, password, MFA, passkey và certificate đến token, session, identity linking và account recovery. IdP là một authority quan trọng trong các luồng này: nó xác minh credential, áp dụng authentication policy, phát hành assertion/token và duy trì một số trạng thái federation. Khi IdP gặp sự cố, hệ thống cần duy trì availability trong giới hạn mà security policy cho phép, đồng thời tránh chấp nhận danh tính hoặc token chưa được xác minh.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. The IdP is a critical authority in these flows: it verifies credentials, enforces authentication policies, issues assertions/tokens, and maintains certain federation state. When an IdP suffers an outage, the system must preserve availability within limits permitted by security policy while avoiding accepting unverified identities or tokens.
 
-Điểm cốt lõi: **IdP outage không đồng nghĩa mọi request đều phải dừng, cũng không có nghĩa mọi request nên được cho qua**. Tác động phụ thuộc vào loại credential, cách resource server xác minh token, trạng thái session hiện có, độ mới của key/metadata và độ nhạy của tài nguyên. Một thiết kế tốt xác định trước phần nào có thể tiếp tục bằng bằng chứng đã được xác minh, phần nào phải chờ IdP, và phần nào cần fail closed.
+Key point: **an IdP outage does not mean every request must stop, nor does it mean every request should be allowed through.** Impact depends on credential type, how resource servers verify tokens, existing session state, key/metadata freshness, and resource sensitivity. A sound design defines upfront which parts can continue using already-verified evidence, which parts must wait for the IdP, and which parts must fail closed.
 
-## 1. Identity provider và vai trò trong hệ thống
+## 1. Identity Providers and Their Role in the System
 
-Identity Provider là hệ thống xác minh principal và cung cấp thông tin xác thực cho relying party (RP), application hoặc resource server theo một protocol và trust configuration đã thỏa thuận.
+An Identity Provider is a system that verifies principals and provides authentication information to relying parties (RPs), applications, or resource servers according to an agreed protocol and trust configuration.
 
-Một IdP có thể:
-- Xác minh password, passkey, MFA, certificate hoặc authenticator khác.
-- Quản lý account, authenticator, recovery và trạng thái người dùng.
-- Phát hành ID Token, access token, SAML assertion hoặc authorization code.
-- Cung cấp discovery document và signing keys.
-- Cung cấp token introspection, userinfo hoặc federation metadata.
-- Duy trì IdP session để hỗ trợ Single Sign-On (SSO).
-- Áp dụng policy về authentication freshness, assurance và risk.
+An IdP may:
+- Verify passwords, passkeys, MFA, certificates, or other authenticators.
+- Manage accounts, authenticators, recovery, and user status.
+- Issue ID Tokens, access tokens, SAML assertions, or authorization codes.
+- Serve discovery documents and signing keys.
+- Provide token introspection, userinfo, or federation metadata.
+- Maintain IdP sessions to support Single Sign-On (SSO).
+- Enforce policies on authentication freshness, assurance, and risk.
 
-Một hệ thống có thể phụ thuộc vào IdP bên ngoài, IdP nội bộ hoặc nhiều IdP. Một số ứng dụng tự quản lý session sau khi xác minh assertion; một số resource server gọi introspection cho từng request; một số dùng JWT tự chứa và xác minh chữ ký cục bộ.
+A system may depend on an external IdP, an internal IdP, or multiple IdPs. Some applications manage their own sessions after verifying an assertion; some resource servers call introspection per request; others use self-contained JWTs and verify signatures locally.
 
-### 1.1. Phân biệt các thành phần
+### 1.1. Distinguishing Components
 
-| Thành phần | Vai trò | Ảnh hưởng khi thành phần lỗi |
+| Component | Role | Impact When Component Fails |
 | --- | --- | --- |
-| **Authorization endpoint** | Khởi tạo authentication/authorization tại IdP. | Người dùng mới hoặc người cần đăng nhập lại không bắt đầu được flow. |
-| **Token endpoint** | Đổi authorization code hoặc refresh token thành token. | Login callback hoặc refresh có thể không hoàn tất. |
-| **JWKS endpoint** | Cung cấp public key để verifier kiểm tra chữ ký JWT. | Verifier thiếu key mới hoặc không thể cập nhật key rotation. |
-| **Introspection endpoint** | Trả trạng thái của opaque/reference token. | Resource server không xác minh được token theo mô hình online. |
-| **Discovery/metadata endpoint** | Cung cấp issuer, endpoint và protocol metadata. | Client mới hoặc component khởi động lại có thể không cấu hình được. |
-| **UserInfo endpoint** | Cung cấp claims user theo access token. | Ứng dụng có thể thiếu dữ liệu profile cần cho chức năng. |
-| **MFA/push service** | Gửi hoặc xác minh yếu tố bổ sung. | Authentication flow có MFA có thể bị gián đoạn. |
-| **Federation broker** | Kết nối với upstream IdP hoặc partner. | Chỉ các luồng liên kết qua upstream đó bị ảnh hưởng hoặc chậm. |
+| **Authorization endpoint** | Initiates authentication/authorization at the IdP. | New users or users needing re-login cannot start the flow. |
+| **Token endpoint** | Exchanges authorization codes or refresh tokens for tokens. | Login callbacks or refreshes may fail to complete. |
+| **JWKS endpoint** | Provides public keys for verifiers to check JWT signatures. | Verifiers lack new keys or cannot pick up key rotations. |
+| **Introspection endpoint** | Returns the status of opaque/reference tokens. | Resource servers cannot verify tokens using the online model. |
+| **Discovery/metadata endpoint** | Provides issuer, endpoints, and protocol metadata. | New clients or restarted components may fail to configure. |
+| **UserInfo endpoint** | Provides user claims for an access token. | Applications may lack profile data needed for features. |
+| **MFA/push service** | Delivers or verifies additional factors. | Authentication flows requiring MFA may be disrupted. |
+| **Federation broker** | Connects to upstream IdPs or partners. | Only flows federated via that upstream are affected or slowed. |
 
-Không nên dùng một health check duy nhất để kết luận toàn bộ IdP khỏe hay hỏng. Authorization endpoint có thể hoạt động trong khi token endpoint lỗi; JWKS có thể truy cập được dù MFA provider đang outage.
+Do not rely on a single health check to conclude whether the entire IdP is healthy or broken. The authorization endpoint can work while the token endpoint fails; JWKS may be reachable even while the MFA provider is out.
 
-### 1.2. IdP là trust authority, không chỉ là web login page
+### 1.2. The IdP Is a Trust Authority, Not Just a Web Login Page
 
-Một trang login không tải được là dấu hiệu dễ thấy, nhưng trust dependency còn nằm ở issuer identity, signing key, metadata, token status và federation relationship. Khi outage xảy ra, hệ thống phải biết bằng chứng nào đã được xác minh trước đó và bằng chứng nào cần authority online.
+An unreachable login page is an obvious symptom, but trust dependencies also live in issuer identity, signing keys, metadata, token status, and federation relationships. When an outage occurs, the system must know what evidence was already verified beforehand and what evidence requires an online authority.
 
-## 2. Phân loại outage
+## 2. Classifying Outages
 
-Phân loại sự cố theo thành phần và failure mode giúp chọn đúng phản ứng.
+Classifying an incident by component and failure mode helps choose the right response.
 
-### 2.1. Authentication outage
+### 2.1. Authentication Outage
 
-Authorization endpoint, credential verification hoặc MFA service không phục vụ được. Người dùng chưa có session hợp lệ thường không thể hoàn tất đăng nhập. Những người đang có session có thể tiếp tục truy cập nếu session local vẫn hợp lệ và policy cho phép.
+The authorization endpoint, credential verification, or MFA service cannot serve requests. Users without a valid session generally cannot complete login. Users with existing sessions may continue access if local sessions remain valid and policy permits.
 
-### 2.2. Token issuance/refresh outage
+### 2.2. Token Issuance/Refresh Outage
 
-Token endpoint không thể đổi authorization code hoặc refresh token. Login flow có thể dừng ở callback; mobile app hoặc backend có thể không lấy được access token mới. Access token hiện tại có thể còn hiệu lực tới expiry, tùy loại token và cách resource server kiểm tra.
+The token endpoint cannot exchange authorization codes or refresh tokens. Login flows may stall at the callback; mobile apps or backends may fail to obtain new access tokens. Existing access tokens may remain valid until expiry depending on token type and resource server checks.
 
-### 2.3. JWKS/key distribution outage
+### 2.3. JWKS/Key Distribution Outage
 
-Verifier không thể tải signing key hoặc metadata mới. Nếu key đã biết và được cache hợp lệ, verifier có thể tiếp tục xác minh token được ký bằng key đó trong giới hạn cache/trust policy. Nếu token có kid chưa biết, không thể tự đoán hoặc chấp nhận chữ ký mà chưa có public key tin cậy.
+Verifiers cannot fetch new signing keys or metadata. If keys are already known and validly cached, verifiers may continue verifying tokens signed by those keys within cache/trust policy limits. If a token carries an unknown `kid`, the verifier must not guess or accept the signature without a trusted public key.
 
-### 2.4. Introspection outage
+### 2.4. Introspection Outage
 
-Resource server dùng opaque token hoặc cần trạng thái online không thể gọi introspection. Nếu không có cache còn hiệu lực theo policy, server không biết token active hay revoked. Không được coi timeout của introspection là kết quả active.
+Resource servers using opaque tokens or requiring online status cannot call introspection. Without a policy-valid cache, the server does not know whether a token is active or revoked. Never treat an introspection timeout as an `active` result.
 
-### 2.5. Federation/upstream outage
+### 2.5. Federation/Upstream Outage
 
-Một upstream IdP, social login provider hoặc enterprise federation partner không phản hồi. Các account dùng upstream đó bị ảnh hưởng; local account hoặc luồng khác có thể vẫn hoạt động. Không tự động đổi sang issuer khác chỉ vì email giống nhau.
+An upstream IdP, social login provider, or enterprise federation partner is unresponsive. Accounts using that upstream are affected; local accounts or other flows may continue working. Never automatically switch to a different issuer solely because email addresses match.
 
-### 2.6. Network và infrastructure outage
+### 2.6. Network and Infrastructure Outage
 
-DNS, routing, TLS certificate, clock synchronization, proxy, load balancer, database hoặc secret manager có thể làm IdP trông như đang outage. Phải xác định lỗi nằm ở IdP hay ở đường kết nối từ client/service tới IdP.
+DNS, routing, TLS certificates, clock synchronization, proxies, load balancers, databases, or secret managers can make an IdP appear down. Determine whether the fault lies in the IdP itself or on the connectivity path from clients/services to the IdP.
 
-### 2.7. Security incident giả dạng availability incident
+### 2.7. Security Incidents Disguised as Availability Incidents
 
-Một số tình huống cần xem là security incident:
-- Signing key bị thu hồi hoặc nghi bị compromise.
-- Discovery/JWKS response bị thay đổi bất thường.
-- DNS/TLS interception.
-- Token validation thất bại sau key rotation không được kiểm soát.
-- Credential stuffing hoặc request flood làm IdP quá tải.
-- Attacker cố khai thác fallback trong thời gian outage.
+Certain situations must be treated as security incidents:
+- A signing key is revoked or suspected of compromise.
+- Discovery/JWKS responses change abnormally.
+- DNS/TLS interception occurs.
+- Token validation fails following an uncontrolled key rotation.
+- Credential stuffing or request floods overload the IdP.
+- Attackers attempt to exploit fallbacks during an outage.
 
-Không hạ chuẩn xác minh chỉ để làm cho dashboard availability xanh trở lại.
+Never lower verification standards merely to turn availability dashboards green again.
 
-## 3. Xác định phạm vi ảnh hưởng
+## 3. Determining Impact Scope
 
-Khi phát hiện IdP outage, trước tiên cần biết ai và thành phần nào bị ảnh hưởng.
+Upon detecting an IdP outage, first establish who and what components are affected.
 
-### 3.1. Các nhóm principal
+### 3.1. Principal Groups
 
-- Người dùng mới chưa có session.
-- Người dùng đã có browser/application session.
-- Người dùng cần re-authentication hoặc step-up.
-- Mobile app cần refresh token.
-- Backend workload dùng client credentials.
-- Resource server dùng JWT local validation.
-- Resource server dùng opaque token introspection.
-- Service federation phụ thuộc upstream IdP.
-- Administrator cần break-glass access.
+- New users without a session.
+- Users with an existing browser/application session.
+- Users requiring re-authentication or step-up.
+- Mobile apps needing refresh tokens.
+- Backend workloads using client credentials.
+- Resource servers using local JWT validation.
+- Resource servers using opaque token introspection.
+- Federated services depending on an upstream IdP.
+- Administrators needing break-glass access.
 
-Mỗi nhóm có dependency và mức rủi ro khác nhau. Không áp dụng một quyết định failover duy nhất cho tất cả.
+Each group carries different dependencies and risk levels. Do not apply a single failover decision across all of them.
 
-### 3.2. Các lớp tác động
+### 3.2. Impact Layers
 
-| Lớp | Câu hỏi cần trả lời |
+| Layer | Question to Answer |
 | --- | --- |
-| **User sign-in** | Người dùng mới có thể xác thực không? |
-| **Existing session** | Session đã xác minh còn hiệu lực không? |
-| **Token renewal** | Có thể refresh token hoặc đổi authorization code không? |
-| **Token validation** | Verifier có key/status cần thiết không? |
-| **Authorization** | Có đủ claims và dữ liệu quyền hiện tại không? |
-| **Recovery/admin** | Có thể khôi phục account hoặc vận hành khẩn cấp không? |
-| **Audit/monitoring** | Có thể ghi nhận và điều tra hành động trong outage không? |
+| **User sign-in** | Can new users authenticate? |
+| **Existing session** | Are already-verified sessions still valid? |
+| **Token renewal** | Can tokens be refreshed or authorization codes exchanged? |
+| **Token validation** | Do verifiers have the required keys/status? |
+| **Authorization** | Are current claims and permission data sufficient? |
+| **Recovery/admin** | Can accounts be recovered or emergency operations performed? |
+| **Audit/monitoring** | Can actions during the outage be logged and investigated? |
 
-### 3.3. Ma trận tác động theo loại token/session
+### 3.3. Impact Matrix by Token/Session Type
 
-| Cơ chế | Phụ thuộc IdP khi xử lý request? | Khả năng tiếp tục trong outage |
+| Mechanism | Depends on IdP per Request? | Ability to Continue During Outage |
 | --- | --- | --- |
-| **JWT access token với key đã cache** | Có thể không, nếu verifier kiểm tra local và policy chấp nhận key/cache state. | Có thể tiếp tục tới giới hạn expiry, key trust và revocation policy. |
-| **Opaque token với introspection online** | Có, trừ khi có cache trạng thái còn hiệu lực. | Chỉ tiếp tục nếu cache policy cho phép và freshness đủ. |
-| **Browser session server-side** | Thường không cần IdP cho mỗi request sau khi RP đã xác minh. | Có thể tiếp tục tới idle/absolute timeout hoặc revoke policy. |
-| **Mobile access token** | Tùy JWT/opaque và API validation. | Token hiện tại có thể dùng nếu còn hợp lệ và API xác minh được. |
-| **Refresh token** | Thường cần token endpoint. | Không thể refresh khi endpoint không phục vụ. |
-| **SAML/OIDC login mới** | Cần IdP hoặc upstream. | Không thể hoàn tất nếu authority không phản hồi. |
-| **Workload certificate/mTLS** | Không nhất thiết cần IdP ở mỗi request. | Có thể tiếp tục nếu certificate, trust chain và revocation policy còn hợp lệ. |
+| **JWT access token with cached key** | Possibly not, if verifier checks locally and policy accepts key/cache state. | May continue within expiry, key trust, and revocation policy limits. |
+| **Opaque token with online introspection** | Yes, unless a valid status cache exists. | Continues only if cache policy permits and freshness is sufficient. |
+| **Server-side browser session** | Typically does not need the IdP per request after RP verification. | May continue until idle/absolute timeout or revocation policy. |
+| **Mobile access token** | Depends on JWT/opaque and API validation. | Current token may work if still valid and API can verify it. |
+| **Refresh token** | Usually requires the token endpoint. | Cannot refresh while the endpoint is down. |
+| **New SAML/OIDC login** | Requires IdP or upstream. | Cannot complete if the authority is unresponsive. |
+| **Workload certificate/mTLS** | Does not necessarily need the IdP per request. | May continue if certificates, trust chain, and revocation policy remain valid. |
 
-Bảng chỉ mô tả dependency phổ biến. Quyết định thực tế phải theo protocol, token profile, key management và policy của hệ thống.
+This table describes common dependencies. Actual decisions must follow the system's protocol, token profile, key management, and policies.
 
-## 4. Nguyên tắc fail closed và degraded mode
+## 4. Fail-Closed and Degraded Mode Principles
 
-Fail closed nghĩa là từ chối khi hệ thống không thể xác minh điều kiện bảo mật bắt buộc. Degraded mode là chế độ giới hạn chức năng có chủ đích trong khi một dependency không sẵn sàng.
+Fail closed means denying when the system cannot verify a mandatory security condition. Degraded mode is an intentionally restricted operating mode while a dependency is unavailable.
 
-Hai khái niệm không đối lập. Một hệ thống có thể tiếp tục phục vụ tài nguyên ít nhạy cảm bằng session đã được xác minh, đồng thời fail closed với login mới, token không xác minh được hoặc thao tác đặc quyền.
+The two concepts are not opposites. A system can continue serving low-sensitivity resources via already-verified sessions while failing closed on new logins, unverifiable tokens, or privileged operations.
 
-### 4.1. Khi nào phải fail closed?
+### 4.1. When Must the System Fail Closed?
 
-- Không xác minh được chữ ký token hoặc không có key tin cậy.
-- Token có issuer/audience/type không đúng.
-- Token hết hạn hoặc chưa tới thời điểm hợp lệ.
-- Introspection không phản hồi và không có cache hợp lệ theo policy.
-- Không xác minh được account status cho action bắt buộc kiểm tra online.
-- Session bị revoke hoặc version mismatch đã biết.
-- MFA/step-up bắt buộc nhưng không thể hoàn tất.
-- Recovery hoặc thay đổi authenticator không có proofing đủ mạnh.
+- Token signature cannot be verified or no trusted key is available.
+- Token has the wrong issuer, audience, or type.
+- Token is expired or not yet valid.
+- Introspection is unresponsive and no policy-valid cache exists.
+- Account status cannot be verified for an action requiring online checks.
+- Session is known to be revoked or has a version mismatch.
+- Mandatory MFA/step-up cannot be completed.
+- Recovery or authenticator changes lack sufficient proofing.
 
-Không biến timeout, DNS failure hoặc HTTP 5xx thành “authentication success”.
+Never convert a timeout, DNS failure, or HTTP 5xx into "authentication success."
 
-### 4.2. Khi nào có thể tiếp tục?
+### 4.2. When Can It Continue?
 
-Có thể tiếp tục nếu ứng dụng có bằng chứng đã được xác minh trước đó và policy xác định rõ:
-- Browser session local vẫn active, chưa idle/absolute expiry và không có revoke signal.
-- JWT access token được xác minh bằng key đã cache và đáp ứng issuer, audience, algorithm, type, expiry và scope.
-- Workload certificate còn hiệu lực và trust/revocation policy cho phép.
-- Tài nguyên read-only hoặc ít nhạy cảm được phép dùng dữ liệu cache có freshness giới hạn.
-- Một phần chức năng offline được thiết kế trước và có giới hạn rõ.
+Execution may continue if the application holds previously verified evidence and policy explicitly defines:
+- A local browser session remains active, has not hit idle/absolute expiry, and has no revoke signal.
+- A JWT access token is verified with a cached key and satisfies issuer, audience, algorithm, type, expiry, and scope checks.
+- A workload certificate remains valid and trust/revocation policy permits.
+- Read-only or low-sensitivity resources are allowed to use cached data with bounded freshness.
+- Offline functionality was designed upfront with explicit bounds.
 
-Tiếp tục sử dụng session/token đã được xác minh không phải là cấp một danh tính mới. Không tạo session mới hoặc nâng quyền chỉ dựa trên trạng thái cũ nếu policy yêu cầu authentication mới.
+Continuing to use an already-verified session/token is not the same as asserting a new identity. Never mint new sessions or elevate privileges solely from stale state when policy requires fresh authentication.
 
-### 4.3. Degraded mode phải được thiết kế trước
+### 4.3. Degraded Mode Must Be Designed Upfront
 
-Không nên để từng service tự quyết định khi IdP timeout. Cần policy trung tâm hoặc cấu hình đã review, định nghĩa:
-- Resource nào có thể tiếp tục.
-- Loại credential nào được chấp nhận.
-- Cache freshness tối đa.
-- Action nào bị disable.
-- Thời hạn degraded mode.
-- Người có thẩm quyền bật/tắt.
-- Điều kiện thoát và reconciliation sau outage.
+Do not leave each service to improvise when the IdP times out. A central policy or reviewed configuration must define:
+- Which resources may continue.
+- Which credential types are accepted.
+- Maximum cache freshness.
+- Which actions are disabled.
+- Maximum degraded mode duration.
+- Who has authority to enable/disable it.
+- Exit criteria and post-outage reconciliation.
 
-## 5. JWT validation khi JWKS endpoint không khả dụng
+## 5. JWT Validation When the JWKS Endpoint Is Unavailable
 
-JWT access token có thể được xác minh cục bộ nếu resource server có public key hợp lệ. Đây là lợi thế về availability, nhưng chỉ đúng trong giới hạn trust và cache policy.
+JWT access tokens can be verified locally if the resource server has a valid public key. This is an availability advantage, but only within trust and cache policy limits.
 
-### 5.1. Cached signing key
+### 5.1. Cached Signing Keys
 
-Verifier có thể cache JWKS từ issuer đã cấu hình. Trong outage:
-- Dùng key đã cache nếu key vẫn thuộc trust configuration và policy cho phép.
-- Kiểm tra signature bằng algorithm allowlist.
-- So khớp issuer và audience chính xác.
-- Kiểm tra exp, nbf, token type và claims cần thiết.
-- Không tự chấp nhận key do token cung cấp.
-- Không bỏ qua kid không biết.
+Verifiers may cache JWKS from a configured issuer. During an outage:
+- Use cached keys if they remain in the trust configuration and policy permits.
+- Verify signatures against an algorithm allowlist.
+- Match issuer and audience strictly.
+- Check `exp`, `nbf`, token type, and required claims.
+- Never trust keys supplied inside the token itself.
+- Never ignore an unknown `kid`.
 
-Cache key cần metadata về thời điểm tải, issuer, key ID, thuật toán và freshness. Không cache JWKS vô thời hạn.
+Key caches must track fetch time, issuer, key ID, algorithm, and freshness. Never cache JWKS indefinitely.
 
-### 5.2. Unknown kid
+### 5.2. Unknown `kid`
 
-Nếu token có kid không nằm trong JWKS cache:
-1. Thực hiện một lần refresh JWKS có giới hạn nếu endpoint có thể truy cập.
-2. Dùng timeout và backoff; không tạo request storm.
-3. Nếu endpoint vẫn outage hoặc key không xuất hiện, từ chối token.
-4. Ghi reason code và alert theo mức phù hợp.
-5. Không dùng key gần giống, key cũ không liên quan hoặc key do client gửi.
+If a token presents a `kid` absent from the JWKS cache:
+1. Perform a single bounded JWKS refresh if the endpoint is reachable.
+2. Apply timeouts and backoff; avoid creating a request storm.
+3. If the endpoint remains down or the key does not appear, reject the token.
+4. Record a reason code and alert appropriately.
+5. Never fall back to a similar-looking key, an unrelated old key, or a client-supplied key.
 
-Unknown kid có thể là key rotation hợp lệ hoặc token giả mạo. Khi không lấy được key tin cậy, verifier không có cơ sở chấp nhận chữ ký.
+An unknown `kid` may represent a legitimate key rotation or a forged token. When a trusted key cannot be obtained, the verifier has no basis to accept the signature.
 
-### 5.3. Key rotation và emergency revocation
+### 5.3. Key Rotation and Emergency Revocation
 
-Key cache giúp availability nhưng tạo cửa sổ chấp nhận key cũ. Nếu signing key bị compromise, việc tiếp tục dùng key cache có thể chấp nhận token do attacker ký.
+Key caching improves availability but creates an acceptance window for old keys. If a signing key is compromised, continuing to use cached keys may accept attacker-signed tokens.
 
-Cần quy định:
-- Cache max-age và refresh schedule.
-- Cách xử lý JWKS outage.
-- Emergency key denylist/revocation channel độc lập.
-- Propagation tới mọi verifier.
-- Quy trình purge cache.
-- Token lifetime trong giai đoạn key rotation.
-- Cách phân biệt outage thông thường với key compromise.
+Define:
+- Cache max-age and refresh schedules.
+- Handling for JWKS outages.
+- An independent emergency key denylist/revocation channel.
+- Propagation across all verifiers.
+- Cache purge procedures.
+- Token lifetimes during key rotation windows.
+- How to distinguish a routine outage from a key compromise.
 
-Nếu có dấu hiệu key bị compromise, ưu tiên security incident response và revoke key theo emergency policy. Không kéo dài cache chỉ để giữ availability.
+If key compromise is suspected, prioritize security incident response and revoke the key under emergency policy. Never extend cache lifetimes just to preserve availability.
 
-## 6. Opaque token và introspection outage
+## 6. Opaque Tokens and Introspection Outages
 
-Opaque token thường không mang đủ thông tin để resource server tự xác minh. Server gọi introspection endpoint để biết token có active không và lấy metadata cần thiết.
+Opaque tokens usually do not carry enough information for resource servers to verify them independently. Servers call the introspection endpoint to check whether the token is active and retrieve needed metadata.
 
-### 6.1. Timeout không đồng nghĩa active
+### 6.1. Timeout Does Not Mean Active
 
-Nếu introspection timeout:
-- Không coi response lỗi là active=true.
-- Không tự suy ra subject hoặc scope từ token string.
-- Không bỏ qua audience/resource binding.
-- Không retry vô hạn trên request path.
-- Không chuyển sang một issuer khác không được cấu hình.
+If introspection times out:
+- Do not treat an error response as `active=true`.
+- Do not infer subject or scope from the token string.
+- Do not skip audience/resource binding.
+- Do not retry infinitely on the request path.
+- Do not switch to an unconfigured issuer.
 
-### 6.2. Introspection cache
+### 6.2. Introspection Cache
 
-Có thể cache kết quả introspection để giảm dependency và chịu outage ngắn. Cache cần:
-- Key được tạo từ token fingerprint an toàn, không lưu raw token trong cache key log.
-- TTL ngắn và phù hợp với token expiry.
-- Không cache negative/positive quá lâu ngoài policy.
-- Cơ chế invalidation khi revoke event đến.
-- Giới hạn stale-if-error.
-- Phân biệt cache hit, miss, expired và stale.
+Introspection results may be cached to reduce dependency and survive brief outages. The cache requires:
+- Keys derived from a secure token fingerprint; never store raw tokens in cache key logs.
+- Short TTLs aligned with token expiry.
+- No caching of positive/negative results beyond policy.
+- Invalidation mechanisms when revocation events arrive.
+- Bounded `stale-if-error`.
+- Distinction between cache hit, miss, expired, and stale.
 
-Stale positive cache có thể tiếp tục cho phép token đã bị revoke. Vì vậy, giới hạn stale window theo mức nhạy cảm của resource; action đặc quyền hoặc giao dịch có hậu quả cao có thể cần online validation và fail closed.
+A stale positive cache can allow a revoked token to continue working. Therefore, bound the stale window by resource sensitivity; privileged actions or high-impact transactions may require online validation and fail closed.
 
-### 6.3. Cache và revocation consistency
+### 6.3. Cache and Revocation Consistency
 
-Nếu revocation event bị trễ hoặc không tới, cache active có thể cũ. Theo dõi event lag, invalidation success và maximum stale age. Với resource nhạy cảm, dùng check online hoặc version/epoch check có tính nhất quán phù hợp.
+If revocation events are delayed or lost, cached `active` entries may become stale. Monitor event lag, invalidation success, and maximum stale age. For sensitive resources, use online checks or version/epoch checks with appropriate consistency.
 
-## 7. Existing session và người dùng đang đăng nhập
+## 7. Existing Sessions and Signed-In Users
 
-IdP outage thường ảnh hưởng login mới rõ nhất. Người dùng có RP/application session hiện tại có thể tiếp tục trong một khoảng thời gian nếu RP tự xác minh và quản lý session.
+IdP outages impact new logins most visibly. Users with an existing RP/application session may continue for a period if the RP verifies and manages sessions itself.
 
-### 7.1. Browser session tại relying party
+### 7.1. Relying Party Browser Sessions
 
-RP có thể:
-- Xác minh cookie session server-side.
-- Kiểm tra idle timeout và absolute timeout.
-- Kiểm tra account/session version đã cache hoặc đồng bộ.
-- Áp dụng authorization theo policy hiện hành.
-- Tiếp tục request không cần IdP round-trip.
+The RP can:
+- Verify session cookies server-side.
+- Enforce idle timeouts and absolute timeouts.
+- Check cached or synchronized account/session versions.
+- Enforce authorization according to current policy.
+- Serve requests without an IdP round-trip.
 
-Không tự gia hạn absolute lifetime vô hạn trong outage. Nếu session hết hạn, yêu cầu authentication mới có thể thất bại; UI nên giải thích dịch vụ đăng nhập đang tạm gián đoạn.
+Do not extend absolute lifetimes indefinitely during an outage. If a session expires, requests requiring new authentication may fail; the UI should explain that sign-in services are temporarily disrupted.
 
-### 7.2. Re-authentication và step-up
+### 7.2. Re-Authentication and Step-Up
 
-Nếu action cần authentication freshness hoặc MFA mới, session cũ không đáp ứng yêu cầu đó. Có thể:
-- Cho phép user tiếp tục thao tác ít nhạy cảm.
-- Tạm disable thao tác yêu cầu step-up.
-- Giữ transaction ở trạng thái pending trong thời gian ngắn.
-- Cho phép hủy an toàn và retry sau outage.
-- Dùng authenticator local hoặc authority thay thế chỉ khi đã được policy phê duyệt.
+If an action requires fresh authentication or new MFA, an old session does not satisfy that requirement. You may:
+- Allow users to continue low-sensitivity operations.
+- Temporarily disable operations requiring step-up.
+- Hold the transaction in a pending state briefly.
+- Allow safe cancellation and post-outage retry.
+- Use a local authenticator or alternate authority only if approved by policy.
 
-Không giả định user presence hoặc biometric local tự thay thế step-up mà IdP yêu cầu, trừ khi protocol/policy có bằng chứng tương đương.
+Do not assume user presence or local biometrics automatically replace an IdP-required step-up unless protocol/policy provides equivalent proof.
 
-### 7.3. Logout trong outage
+### 7.3. Logout During an Outage
 
-Logout local vẫn nên revoke RP session ở server và xóa cookie. Nếu global logout tới IdP không thực hiện được, phải ghi nhận phần nào đã hoàn tất và phần nào pending. Không tuyên bố đã sign out toàn bộ SSO khi chỉ revoke local session.
+Local logout should still revoke the RP session on the server and clear cookies. If global logout to the IdP cannot complete, record which parts succeeded and which remain pending. Never claim full SSO sign-out when only the local session was revoked.
 
-## 8. Refresh token và mobile application
+## 8. Refresh Tokens and Mobile Applications
 
-Mobile app thường giữ refresh token để lấy access token mới. Khi IdP token endpoint outage:
-- Access token còn hiệu lực có thể tiếp tục dùng nếu API validation hoạt động.
-- Refresh request cần timeout và retry có backoff.
-- Không xóa refresh token chỉ vì một lỗi mạng tạm thời.
-- Không tạo nhiều refresh request song song.
-- Không retry token đã bị xác định revoked hoặc reuse.
-- Khi token hết hạn, app cần chuyển sang trạng thái signed-out/degraded phù hợp và giải thích cách retry.
+Mobile apps often hold refresh tokens to obtain new access tokens. When the IdP token endpoint is down:
+- Valid unexpired access tokens may continue being used if API validation works.
+- Refresh requests require timeouts and retries with backoff.
+- Do not delete the refresh token over a single transient network error.
+- Do not issue multiple concurrent refresh requests.
+- Do not retry tokens known to be revoked or flagged for reuse.
+- Once tokens expire, transition the app into an appropriate signed-out/degraded state and explain how to retry.
 
-Client nên phân biệt network timeout, server 5xx, invalid_grant, invalid_client và policy denial. Chỉ một số lỗi là transient. Refresh coordinator cần serialize request và chống response cũ ghi đè auth state mới.
+Clients should distinguish network timeouts, server 5xx, `invalid_grant`, `invalid_client`, and policy denials. Only some errors are transient. A refresh coordinator should serialize requests and prevent stale responses from overwriting newer auth state.
 
-### 8.1. Backoff và retry
+### 8.1. Backoff and Retries
 
-Retry cần:
-- Timeout hữu hạn.
-- Exponential backoff có jitter.
-- Retry budget theo client/service.
-- Tôn trọng Retry-After nếu phù hợp.
-- Circuit breaker khi dependency đang lỗi.
-- Giới hạn concurrency.
-- Không retry lỗi credential hoặc protocol không thể khắc phục bằng thời gian.
+Retries require:
+- Finite timeouts.
+- Exponential backoff with jitter.
+- Client/service retry budgets.
+- Respecting `Retry-After` where appropriate.
+- Circuit breakers when dependencies are failing.
+- Concurrency limits.
+- No retrying credential or protocol errors that time cannot fix.
 
-Một lượng lớn client retry cùng lúc có thể kéo dài outage. Có thể dùng jitter và server-side rate limit để giảm thundering herd.
+Simultaneous client retries can prolong an outage. Use jitter and server-side rate limiting to mitigate thundering herds.
 
-### 8.2. Token đã hết hạn
+### 8.2. Expired Tokens
 
-Không kéo dài exp ở client hoặc tự sửa JWT. Nếu access token hết hạn và không thể refresh, resource server phải từ chối. App có thể giữ dữ liệu offline đã được phép cache, nhưng không gửi request protected bằng token hết hạn.
+Never extend `exp` on the client or modify JWTs. If an access token has expired and cannot be refreshed, the resource server must reject it. Apps may retain authorized cached offline data, but must not send protected requests with expired tokens.
 
-## 9. Federation và nhiều IdP
+## 9. Federation and Multiple IdPs
 
-Một tổ chức có thể dùng nhiều upstream IdP, tenant hoặc broker. Redundancy chỉ có ích khi identity mapping và trust relationship được thiết kế rõ.
+An organization may operate multiple upstream IdPs, tenants, or brokers. Redundancy helps only when identity mapping and trust relationships are explicitly designed.
 
-### 9.1. Failover sang IdP khác
+### 9.1. Failing Over to Another IdP
 
-Trước khi failover cần xác định:
-- Issuer nào được trust cho client/resource đó.
-- Subject mapping có ổn định và duy nhất không.
-- MFA/assurance của IdP dự phòng có tương đương không.
-- Redirect URI và client registration đã được cấu hình chưa.
-- Claims, groups và tenant mapping có giống nhau không.
-- User consent và account linking có yêu cầu lại không.
-- Logout/revocation giữa các IdP được xử lý thế nào.
+Before failing over, verify:
+- Which issuers are trusted for that client/resource.
+- Whether subject mappings are stable and unique.
+- Whether the backup IdP's MFA/assurance is equivalent.
+- Whether redirect URIs and client registrations are configured.
+- Whether claims, groups, and tenant mappings match.
+- Whether user consent and account linking must be re-established.
+- How logout/revocation across IdPs is handled.
 
-Không tự động chấp nhận issuer mới dựa trên email trùng hoặc display name giống nhau. Điều đó có thể tạo account linking nhầm hoặc account takeover.
+Never automatically accept a new issuer based on matching email addresses or display names. Doing so can cause incorrect account linking or account takeover.
 
-### 9.2. Home realm discovery
+### 9.2. Home Realm Discovery
 
-Nếu người dùng chọn tenant hoặc domain để chọn IdP, outage của một tenant không nên làm các tenant khác bị ảnh hưởng. Routing cần allowlist issuer và cấu hình tin cậy. Không dùng user-supplied URL làm issuer endpoint.
+If users select a tenant or domain to choose an IdP, one tenant's outage should not impact others. Routing requires an issuer allowlist and trusted configuration. Never use user-supplied URLs as issuer endpoints.
 
-### 9.3. Upstream outage
+### 9.3. Upstream Outage
 
-Broker có thể vẫn hoạt động dù một upstream IdP lỗi. Nó có thể tiếp tục phục vụ session đã xác minh, nhưng không thể tự xác minh user mới qua upstream đó nếu không có phương thức dự phòng đã đăng ký.
+A broker can remain operational even if one upstream IdP fails. It may continue serving verified sessions, but cannot authenticate new users through that upstream unless a registered fallback method exists.
 
-## 10. Workload identity và service-to-service authentication
+## 10. Workload Identity and Service-to-Service Authentication
 
-IdP outage cũng ảnh hưởng service account, OAuth client credentials, workload identity federation hoặc certificate enrollment.
+IdP outages also affect service accounts, OAuth client credentials, workload identity federation, and certificate enrollment.
 
-### 10.1. Client credentials
+### 10.1. Client Credentials
 
-Nếu service lấy access token từ token endpoint, outage có thể ngăn phát hành token mới. Token hiện tại có thể tiếp tục tới expiry nếu resource server xác minh được. Service không nên nhúng client secret vào fallback code hoặc chuyển sang một account người dùng.
+If a service fetches access tokens from the token endpoint, an outage can block issuing new tokens. Current tokens may continue until expiry if resource servers can verify them. Services must not embed client secrets in fallback code or switch to a user account.
 
-### 10.2. Certificate và mTLS
+### 10.2. Certificates and mTLS
 
-Workload dùng certificate có thể tiếp tục xác thực TLS nếu:
-- Certificate chưa hết hạn.
-- Private key còn được bảo vệ.
-- Trust chain còn được verifier tin cậy.
-- Revocation policy có thể đáp ứng.
-- Certificate identity vẫn được authorization map đúng.
+Workloads using certificates can continue TLS authentication if:
+- Certificates have not expired.
+- Private keys remain protected.
+- Trust chains remain trusted by verifiers.
+- Revocation policies can be satisfied.
+- Certificate identities still map properly in authorization.
 
-Certificate renewal có thể bị ảnh hưởng nếu CA/IdP enrollment endpoint outage. Cần renewal window đủ dài và quy trình emergency issuance được kiểm soát. Không chấp nhận certificate bất kỳ để tránh downtime.
+Certificate renewal may be impacted if CA/IdP enrollment endpoints fail. Maintain sufficiently long renewal windows and controlled emergency issuance procedures. Never accept arbitrary certificates to avoid downtime.
 
-### 10.3. Workload token cache
+### 10.3. Workload Token Caches
 
-Cache token cho service-to-service cần:
-- Audience/resource đúng.
-- Expiry margin để tránh token hết hạn giữa request.
+Service-to-service token caches require:
+- Correct audience/resource.
+- Expiry margin to avoid mid-request expiration.
 - Concurrency-safe refresh.
 - Bounded stale behavior.
-- Không log token.
-- Revoke và rotate khi credential compromise.
+- No token logging.
+- Revocation and rotation upon credential compromise.
 
-Không chia sẻ token giữa workload khác trust boundary chỉ để giảm số lần gọi IdP.
+Never share tokens across workloads in different trust boundaries just to reduce IdP calls.
 
-## 11. Resilience patterns cho IdP dependency
+## 11. Resilience Patterns for IdP Dependencies
 
-Các pattern resilience giảm lỗi dây chuyền nhưng không thay đổi security semantics.
+Resilience patterns curb cascading failures without changing security semantics.
 
-### 11.1. Timeout
+### 11.1. Timeouts
 
-Đặt timeout theo endpoint và ngân sách latency. Timeout quá dài giữ connection/thread; quá ngắn làm lỗi giả trong mạng chậm. Tính cả DNS, TLS handshake, connect, response và retry budget.
+Set timeouts per endpoint and latency budget. Overly long timeouts hold connections/threads; overly short ones cause false failures on slow networks. Account for DNS, TLS handshake, connect, response, and retry budgets.
 
-### 11.2. Circuit breaker
+### 11.2. Circuit Breakers
 
-Circuit breaker tạm ngừng gọi dependency khi failure vượt ngưỡng, cho hệ thống thời gian phục hồi. Khi open:
-- Trả lỗi dependency rõ ràng.
-- Dùng cache chỉ theo stale policy đã định.
-- Không biến lỗi thành authentication success.
-- Cho phép half-open probe có giới hạn.
-- Theo dõi state transition và thời gian open.
+Circuit breakers halt calls to a failing dependency once failures cross a threshold, giving the system time to recover. When open:
+- Return an explicit dependency error.
+- Use caches strictly within defined stale policies.
+- Never convert errors into authentication success.
+- Allow bounded half-open probes.
+- Track state transitions and open duration.
 
-### 11.3. Bulkhead và concurrency limit
+### 11.3. Bulkheads and Concurrency Limits
 
-Tách pool/queue cho IdP calls khỏi request nội bộ khác. Giới hạn concurrent introspection/refresh/discovery request để IdP outage không làm cạn thread, connection hoặc memory của toàn bộ ứng dụng.
+Isolate pools/queues for IdP calls from other internal requests. Bound concurrent introspection/refresh/discovery requests so an IdP outage does not exhaust threads, connections, or memory across the entire application.
 
-### 11.4. Retry với backoff
+### 11.4. Retries with Backoff
 
-Chỉ retry lỗi transient và thao tác idempotent hoặc có transaction semantics rõ. Authorization code exchange và refresh token rotation cần cẩn thận vì retry mù có thể gặp one-time code/token đã được consume. Dùng idempotency hoặc client library xử lý đúng protocol nếu server hỗ trợ.
+Retry only transient errors and idempotent operations or those with clear transaction semantics. Authorization code exchanges and refresh token rotation require care because blind retries can hit already-consumed one-time codes/tokens. Use idempotency or protocol-aware client libraries if the server supports it.
 
-### 11.5. Cache metadata và keys
+### 11.5. Metadata and Key Caching
 
-Cache discovery/JWKS để giảm dependency cho request path. Cache phải có:
+Cache discovery/JWKS to reduce runtime request-path dependencies. Caches must include:
 - Issuer allowlist.
-- Fetch timestamp và max-age.
+- Fetch timestamp and max-age.
 - Refresh schedule.
-- Stale-if-error policy.
-- Unknown kid behavior.
+- `stale-if-error` policy.
+- Unknown `kid` behavior.
 - Emergency invalidation.
-- Observability cho cache age và refresh result.
+- Observability into cache age and refresh results.
 
-Không cache mọi response của IdP như nhau. Metadata, public key, token introspection và user profile có freshness/risk khác nhau.
+Do not cache all IdP responses identically. Metadata, public keys, token introspection, and user profiles have different freshness/risk requirements.
 
-## 12. Multi-region và high availability
+## 12. Multi-Region and High Availability
 
-IdP có thể cung cấp nhiều region hoặc replica. Ứng dụng cần hiểu consistency, routing và failover semantics.
+An IdP may span multiple regions or replicas. Applications must understand consistency, routing, and failover semantics.
 
-### 12.1. Active-active và active-passive
+### 12.1. Active-Active vs. Active-Passive
 
-Active-active có thể phân phối request qua nhiều region, nhưng session, key rotation, account state và revocation cần đồng bộ. Active-passive có thể đơn giản hơn nhưng failover time và RTO cần được đo.
+Active-active can distribute requests across regions, but sessions, key rotation, account state, and revocations require synchronization. Active-passive may be simpler, but failover times and RTO must be measured.
 
-Không chỉ dựa vào DNS failover. Client connection pool, TLS session, DNS cache và token issuer configuration có thể giữ endpoint cũ.
+Do not rely solely on DNS failover. Client connection pools, TLS sessions, DNS caches, and token issuer configurations may retain old endpoints.
 
-### 12.2. Consistency của session và revocation
+### 12.2. Session and Revocation Consistency
 
-Các câu hỏi cần trả lời:
-- Logout/revoke ở region A mất bao lâu tới region B?
-- Token refresh có thể chạy đồng thời ở hai region không?
-- Session version/account epoch được cập nhật theo cơ chế nào?
-- Cache invalidation có guaranteed delivery không?
-- Khi partition mạng, region nào được phép phát hành token?
-- Có nguy cơ hai region phát hành session khác nhau cho cùng transaction không?
+Questions to answer:
+- How long does a logout/revoke in region A take to reach region B?
+- Can token refreshes run concurrently in two regions?
+- How are session versions/account epochs updated?
+- Does cache invalidation have guaranteed delivery?
+- During a network partition, which region may issue tokens?
+- Is there a risk of two regions issuing different sessions for the same transaction?
 
-Nếu consistency không thể bảo đảm, giới hạn chức năng trong partition thay vì cho hai phía tự phát hành credential có quyền rộng.
+If consistency cannot be guaranteed, restrict functionality during partitions rather than letting both sides issue broad credentials independently.
 
-### 12.3. RTO và RPO
+### 12.3. RTO and RPO
 
-Recovery Time Objective (RTO) là thời gian mục tiêu để khôi phục dịch vụ. Recovery Point Objective (RPO) là mức mất dữ liệu/trạng thái chấp nhận được. Với IdP, RPO phải đặc biệt xem xét account disable, authenticator revoke, signing key status và revocation state. Khôi phục backup cũ không được làm sống lại account hoặc credential đã bị thu hồi.
+Recovery Time Objective (RTO) is the target time to restore service. Recovery Point Objective (RPO) is the acceptable amount of data/state loss. For an IdP, RPO must specifically account for account disables, authenticator revocations, signing key status, and revocation state. Restoring old backups must never resurrect revoked accounts or credentials.
 
-## 13. Break-glass access
+## 13. Break-Glass Access
 
-Break-glass là quyền truy cập khẩn cấp có kiểm soát khi authentication authority hoặc control plane chính không hoạt động. Nó có rủi ro cao và phải được thiết kế, diễn tập trước.
+Break-glass is controlled emergency access when the primary authentication authority or control plane fails. It carries high risk and must be designed and rehearsed in advance.
 
-### 13.1. Nguyên tắc
+### 13.1. Principles
 
-- Chỉ dùng cho mục đích vận hành hoặc ứng cứu đã xác định.
-- Tách biệt khỏi account cá nhân và IdP đang outage.
-- Có số lượng account tối thiểu.
-- Bảo vệ bằng credential mạnh, cất giữ/kiểm soát độc lập.
-- Giới hạn network, host, resource và thời gian.
-- Yêu cầu approval hoặc dual control nếu hoàn cảnh cho phép.
-- Mọi lần sử dụng đều tạo audit evidence.
-- Thu hồi/rotate ngay sau khi kết thúc incident.
-- Review hành động và dữ liệu đã truy cập.
+- Used strictly for defined operational or incident-response purposes.
+- Isolated from personal accounts and the outaged IdP.
+- Minimal number of accounts.
+- Protected by strong credentials, stored and controlled independently.
+- Restricted by network, host, resource, and time.
+- Requires approval or dual control where circumstances permit.
+- Every use generates audit evidence.
+- Revoked/rotated immediately after the incident ends.
+- Actions and accessed data are reviewed.
 
-### 13.2. Không tạo backdoor lâu dài
+### 13.2. Do Not Create Long-Lived Backdoors
 
-Không dùng một password chung cho cả đội, không hardcode master secret, không tắt MFA toàn hệ thống hoặc mở admin endpoint công khai. Break-glass không phải cơ chế login thay thế cho người dùng thông thường.
+Never use a shared password for the whole team, hardcode master secrets, disable MFA system-wide, or open public admin endpoints. Break-glass is not an everyday alternative login mechanism for regular users.
 
-### 13.3. Quy trình mẫu
+### 13.3. Sample Procedure
 
-1. Incident commander xác nhận IdP outage và phạm vi ảnh hưởng.
-2. Người có thẩm quyền kích hoạt break-glass theo runbook.
-3. Hai người xác minh/approve nếu policy yêu cầu.
-4. Credential được lấy từ kho kiểm soát độc lập hoặc hardware authenticator.
-5. Access chỉ cấp cho resource và thời gian cần thiết.
-6. Ghi actor, approver, reason, start/end và action reference.
-7. Khi IdP phục hồi, kết thúc quyền break-glass, rotate credential và review audit.
+1. The incident commander confirms the IdP outage and impact scope.
+2. Authorized personnel activate break-glass per runbook.
+3. Two individuals verify/approve if policy requires.
+4. Credentials are checked out from an independently controlled vault or hardware authenticator.
+5. Access is granted strictly for the necessary resources and duration.
+6. Record actor, approver, reason, start/end times, and action reference.
+7. Once the IdP recovers, terminate break-glass access, rotate credentials, and review audits.
 
-## 14. Degraded service và business continuity
+## 14. Degraded Service and Business Continuity
 
-Một ứng dụng có thể cung cấp chức năng giới hạn trong outage nếu đã phân loại resource và rủi ro.
+An application can provide limited functionality during an outage if resources and risks have been classified.
 
-### 14.1. Phân loại resource
+### 14.1. Resource Classification
 
-| Loại resource/action | Ví dụ | Hướng xử lý tham khảo |
+| Resource/Action Type | Example | Reference Handling |
 | --- | --- | --- |
-| **Public** | Tài liệu công khai, status page. | Có thể phục vụ không cần authentication. |
-| **Low-risk read-only** | Nội dung đã cache, không chứa dữ liệu nhạy cảm. | Có thể phục vụ trong giới hạn freshness và authorization đã xác minh. |
-| **User private data** | Hồ sơ, tài liệu cá nhân. | Chỉ tiếp tục nếu session/token đã xác minh còn hợp lệ và quyền đủ mới. |
-| **Sensitive action** | Đổi email, recovery method, tạo API key. | Thường yêu cầu IdP/step-up; tạm dừng nếu không xác minh được. |
-| **Privileged/admin** | Cấp role, quản lý user, thay policy. | Fail closed hoặc break-glass có kiểm soát riêng. |
-| **Financial/high-impact** | Chuyển tiền, phê duyệt giao dịch. | Yêu cầu authorization/freshness và transaction confirmation; không hạ chuẩn. |
+| **Public** | Public docs, status page. | May be served without authentication. |
+| **Low-risk read-only** | Cached content without sensitive data. | May serve within freshness limits and verified authorization. |
+| **User private data** | Profiles, personal documents. | Continue only if verified session/token remains valid and permissions are fresh enough. |
+| **Sensitive actions** | Changing email, recovery methods, creating API keys. | Usually requires IdP/step-up; suspend if unverifiable. |
+| **Privileged/admin** | Assigning roles, managing users, changing policies. | Fail closed or separate controlled break-glass. |
+| **Financial/high-impact** | Fund transfers, transaction approvals. | Requires authorization/freshness and transaction confirmation; do not lower standards. |
 
-### 14.2. Read-only mode
+### 14.2. Read-Only Mode
 
-Read-only mode có thể cho phép xem dữ liệu đã được cache nếu:
-- User/session đã được xác minh trước đó.
-- Cache gắn với principal/tenant đúng.
-- Dữ liệu không quá cũ theo policy.
-- Không có revoke/disable signal đã biết.
-- Không thực hiện write hoặc privilege change.
-- Có giới hạn thời gian và audit.
+Read-only mode may allow viewing cached data if:
+- The user/session was previously verified.
+- Cache entries are bound to the right principal/tenant.
+- Data is not older than policy permits.
+- No revoke/disable signal is known.
+- No writes or privilege changes are executed.
+- Bounded by time and audited.
 
-Nếu không thể chứng minh cache thuộc đúng principal, không hiển thị dữ liệu riêng tư.
+If cache ownership by the right principal cannot be proven, do not display private data.
 
-### 14.3. Pending operation
+### 14.3. Pending Operations
 
-Một thao tác cần IdP có thể được lưu ở trạng thái pending thay vì thất bại hoàn toàn. Khi phục hồi:
+An operation requiring the IdP may be held in a pending state rather than failing outright. Upon recovery:
 - Revalidate user/session.
-- Kiểm tra transaction còn hợp lệ.
-- Xác nhận payload chưa thay đổi.
-- Chống replay và double-submit.
-- Yêu cầu approval/freshness mới nếu cần.
-- Hủy transaction đã hết TTL.
+- Check that the transaction remains valid.
+- Confirm payload integrity.
+- Prevent replay and double-submit.
+- Require fresh approval/freshness if needed.
+- Cancel transactions whose TTL has expired.
 
-Không tự thực hiện một giao dịch nhạy cảm chỉ vì user đã bấm nút trước outage.
+Never automatically execute a sensitive transaction simply because a user clicked submit before the outage.
 
-## 15. Monitoring và SLI/SLO cho IdP dependency
+## 15. Monitoring and SLIs/SLOs for IdP Dependencies
 
-Cần đo cả availability của IdP và khả năng ứng dụng sử dụng dependency đó.
+Measure both IdP availability and the application's ability to consume that dependency.
 
-### 15.1. Metric cần theo dõi
+### 15.1. Metrics to Track
 
-- Availability và latency theo từng endpoint.
-- DNS resolution, TLS handshake và connection error.
-- Token issuance/refresh success và failure.
-- Introspection latency, timeout và cache hit/stale rate.
-- JWKS fetch success, cache age, unknown kid và refresh failure.
+- Per-endpoint availability and latency.
+- DNS resolution, TLS handshake, and connection errors.
+- Token issuance/refresh successes and failures.
+- Introspection latency, timeouts, and cache hit/stale rates.
+- JWKS fetch success, cache age, unknown `kid` counts, and refresh failures.
 - Discovery/metadata refresh status.
-- Authentication/MFA challenge outcome.
-- Session create/reject và refresh retry.
-- Circuit breaker state, concurrency và queue depth.
-- Revocation propagation và account status freshness.
+- Authentication/MFA challenge outcomes.
+- Session creation/rejection and refresh retries.
+- Circuit breaker state, concurrency, and queue depth.
+- Revocation propagation and account status freshness.
 
-Không đưa password, token, session ID, email hoặc user ID vào metric label. Dùng reason code và client class có cardinality hữu hạn.
+Never put passwords, tokens, session IDs, emails, or user IDs in metric labels. Use bounded-cardinality reason codes and client classes.
 
-### 15.2. SLI và SLO
+### 15.2. SLIs and SLOs
 
-Ví dụ SLI:
-- Tỷ lệ authorization/token endpoint request hợp lệ hoàn tất thành công.
-- Tỷ lệ resource request được xác minh trong latency budget.
-- Tỷ lệ introspection hoàn tất trong ngưỡng.
-- Tỷ lệ revoke event được enforce trong thời gian mục tiêu.
-- Tỷ lệ login flow hoàn tất, tách lỗi người dùng nhập sai khỏi lỗi dependency.
+Example SLIs:
+- Ratio of valid authorization/token endpoint requests completed successfully.
+- Ratio of resource requests verified within the latency budget.
+- Ratio of introspection calls completed within threshold.
+- Ratio of revoke events enforced within target time.
+- Ratio of login flows completed, separating user input errors from dependency errors.
 
-SLO phải phân biệt IdP service SLO với application end-to-end SLO. IdP khỏe nhưng DNS/proxy từ một region lỗi vẫn làm application bị outage.
+SLOs must distinguish IdP service SLOs from application end-to-end SLOs. A healthy IdP combined with broken DNS/proxies in one region still causes an application outage.
 
-### 15.3. Synthetic monitoring
+### 15.3. Synthetic Monitoring
 
-Dùng test account và transaction an toàn để kiểm tra:
-- Discovery và authorization endpoint.
-- Authorization code + PKCE end-to-end.
-- Token endpoint và refresh.
-- JWKS fetch và local signature validation.
+Use test accounts and safe transactions to check:
+- Discovery and authorization endpoints.
+- End-to-end authorization code + PKCE.
+- Token endpoint and refresh.
+- JWKS fetch and local signature validation.
 - Introspection.
-- Federation upstream.
-- MFA challenge.
+- Upstream federation.
+- MFA challenges.
 - Logout/revocation.
 
-Synthetic test không dùng account production có quyền cao hoặc secret thật trong log. Giới hạn tần suất để không tạo tải đáng kể.
+Synthetic tests must not use high-privilege production accounts or expose real secrets in logs. Limit frequency so they do not generate significant load.
 
-## 16. Incident response khi IdP outage
+## 16. Incident Response for IdP Outages
 
-Một runbook nên giúp đội vận hành chẩn đoán, giới hạn tác động và khôi phục có kiểm soát.
+A runbook should help operators diagnose, contain impact, and recover in a controlled manner.
 
-### 16.1. Xác nhận và phân loại
+### 16.1. Verification and Triage
 
-1. Xác nhận alert từ nhiều nguồn: synthetic probe, service telemetry và IdP status.
-2. Kiểm tra DNS, TLS, network, proxy và clock.
-3. Xác định endpoint và tenant/upstream bị ảnh hưởng.
-4. Phân biệt 4xx policy/credential errors với 5xx, timeout và connection failure.
-5. Xác định có phải security incident như key compromise hay không.
-6. Ghi nhận thời điểm bắt đầu và các deployment/config changes gần đây.
+1. Confirm alerts across multiple sources: synthetic probes, service telemetry, and IdP status.
+2. Check DNS, TLS, network, proxies, and clocks.
+3. Identify affected endpoints and tenants/upstreams.
+4. Separate 4xx policy/credential errors from 5xx, timeouts, and connection failures.
+5. Determine whether this is a security incident such as key compromise.
+6. Record the start timestamp and recent deployments/config changes.
 
-### 16.2. Containment và degraded mode
+### 16.2. Containment and Degraded Mode
 
-1. Kích hoạt incident owner và communication channel.
-2. Áp dụng degraded policy đã được phê duyệt.
-3. Giữ hard validation cho signature, issuer, audience, expiry và authorization.
-4. Tạm disable login/step-up/privileged action nếu không thể xác minh.
-5. Dùng cache chỉ trong freshness window được phép.
-6. Giới hạn retry và concurrency để tránh overload.
-7. Kích hoạt break-glass chỉ theo điều kiện đã định.
-8. Ghi audit cho thay đổi policy và quyền khẩn cấp.
+1. Engage the incident owner and communication channel.
+2. Apply pre-approved degraded policies.
+3. Maintain strict validation for signatures, issuer, audience, expiry, and authorization.
+4. Temporarily disable logins/step-up/privileged actions if unverifiable.
+5. Use caches only within allowed freshness windows.
+6. Bound retries and concurrency to prevent overload.
+7. Activate break-glass strictly under defined conditions.
+8. Audit policy changes and emergency privileges.
 
-### 16.3. Khôi phục
+### 16.3. Recovery
 
-1. Xác nhận IdP endpoint và dependencies ổn định.
-2. Refresh discovery/JWKS theo allowlist và kiểm tra key rotation.
-3. Xử lý refresh backlog có rate limit và jitter.
-4. Revalidate session/token state và revocation events bị trễ.
-5. Hủy pending transaction hết hạn hoặc không còn hợp lệ.
-6. Tắt degraded mode theo từng lớp resource.
-7. Revoke break-glass access và rotate credential.
-8. Theo dõi error rate, latency và synthetic flow sau recovery.
+1. Confirm IdP endpoints and dependencies have stabilized.
+2. Refresh discovery/JWKS per allowlist and verify key rotations.
+3. Drain refresh backlogs with rate limiting and jitter.
+4. Revalidate session/token state and delayed revocation events.
+5. Cancel expired or invalid pending transactions.
+6. Disable degraded mode layer by layer across resource classes.
+7. Revoke break-glass access and rotate credentials.
+8. Monitor error rates, latency, and synthetic flows post-recovery.
 
-### 16.4. Post-incident review
+### 16.4. Post-Incident Review
 
-- Nguyên nhân gốc và thời gian từng phase.
-- Endpoint, tenant, region và user group bị ảnh hưởng.
-- Số login/refresh/session operation thất bại.
-- Có request nào được chấp nhận trong stale window không.
-- Revoke/key rotation có propagation đúng không.
-- Fallback có bị dùng sai hoặc quá hạn không.
-- Runbook, alert và communication có hiệu quả không.
-- Hành động cải tiến có owner và deadline.
+- Root cause and timeline of each phase.
+- Affected endpoints, tenants, regions, and user groups.
+- Counts of failed login/refresh/session operations.
+- Whether any requests were accepted during stale windows.
+- Whether revocations/key rotations propagated properly.
+- Whether fallbacks were misused or exceeded limits.
+- Effectiveness of runbooks, alerts, and communications.
+- Action items with owners and deadlines.
 
-## 17. Threat model cho Identity Provider outage
+## 17. Threat Model for Identity Provider Outages
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How It Happens | Impact | Control |
 | --- | --- | --- | --- |
-| **Fail-open authentication** | Timeout IdP bị coi như login thành công. | Attacker truy cập không có bằng chứng. | Fail closed cho bước xác minh bắt buộc; degraded mode theo resource. |
-| **Stale positive introspection** | Cache active được dùng sau khi token đã revoke. | Token bị thu hồi vẫn truy cập. | TTL ngắn, invalidation và giới hạn stale-if-error. |
-| **Unknown signing key** | Verifier chấp nhận token có kid không biết hoặc bỏ signature check. | JWT giả được chấp nhận. | Refresh bounded một lần; thiếu key tin cậy thì reject. |
-| **Compromised key in stale cache** | Tiếp tục trust key đã bị thu hồi. | Attacker ký token hợp lệ về mặt cache. | Emergency key revocation channel và purge cache. |
-| **Refresh retry storm** | Client retry đồng loạt khi token endpoint lỗi. | IdP và client cùng quá tải. | Backoff, jitter, retry budget, circuit breaker. |
-| **Unsafe IdP failover** | Chuyển sang issuer khác chỉ vì cùng email. | Account linking nhầm hoặc takeover. | Issuer allowlist, subject mapping và assurance equivalence. |
-| **Session lifetime extension** | Kéo dài session vô hạn trong outage. | Session cũ tồn tại quá policy. | Absolute timeout vẫn được enforce. |
-| **Revocation propagation gap** | Region không nhận revoke event. | Session bị revoke vẫn dùng được. | Reconciliation, version check và synthetic negative test. |
-| **Break-glass abuse** | Account khẩn cấp trở thành backdoor thường trực. | Privilege misuse khó phát hiện. | Dual control, scope/time limit, audit và post-incident rotation. |
-| **Stale authorization data** | Role/group claim cũ tiếp tục được dùng. | User giữ quyền đã bị thu hồi. | Authorization freshness, version/epoch check và hạn chế action nhạy cảm. |
-| **Monitoring blind spot** | Chỉ kiểm tra trang login, bỏ qua token/JWKS/introspection. | Phát hiện outage muộn hoặc sai phạm vi. | Synthetic probe theo từng dependency và endpoint. |
-| **Recovery transaction replay** | Pending action được thực hiện sau khi outage kết thúc dù đã hết hạn. | Thay đổi account không còn hợp lệ. | TTL, one-time transaction và revalidation khi resume. |
+| **Fail-open authentication** | IdP timeout treated as login success. | Attackers gain access without proof. | Fail closed on mandatory checks; resource-scoped degraded mode. |
+| **Stale positive introspection** | Cached `active` entry used after token revocation. | Revoked tokens retain access. | Short TTL, invalidation, and bounded `stale-if-error`. |
+| **Unknown signing key** | Verifier accepts unknown `kid` or skips signature check. | Forged JWTs accepted. | Single bounded refresh; reject without trusted key. |
+| **Compromised key in stale cache** | Continuing to trust a revoked key. | Attackers sign cache-valid tokens. | Emergency key revocation channel and cache purge. |
+| **Refresh retry storm** | Clients retry simultaneously during token endpoint errors. | Both IdP and clients overload. | Backoff, jitter, retry budgets, circuit breakers. |
+| **Unsafe IdP failover** | Switching issuers based only on matching email. | Wrongful account linking or takeover. | Issuer allowlist, subject mapping, and assurance equivalence. |
+| **Session lifetime extension** | Extending sessions indefinitely during outages. | Stale sessions outlive policy. | Enforce absolute timeouts regardless. |
+| **Revocation propagation gap** | A region misses revoke events. | Revoked sessions remain usable. | Reconciliation, version checks, synthetic negative tests. |
+| **Break-glass abuse** | Emergency accounts become permanent backdoors. | Hard-to-detect privilege misuse. | Dual control, scope/time limits, audit, post-incident rotation. |
+| **Stale authorization data** | Old role/group claims remain in use. | Users retain revoked privileges. | Authorization freshness, version/epoch checks, restrict sensitive actions. |
+| **Monitoring blind spot** | Checking only the login page, missing token/JWKS/introspection. | Late outage detection or misjudged scope. | Per-dependency and per-endpoint synthetic probes. |
+| **Recovery transaction replay** | Pending actions execute after outage ends even though expired. | Invalid account modifications. | TTL, one-time transactions, revalidation on resume. |
 
-## 18. Tình huống thực hành: IdP outage trong giờ cao điểm
+## 18. Practical Scenario: IdP Outage During Peak Hours
 
-**Bối cảnh:** Một doanh nghiệp dùng OIDC cho web app và mobile app. Authorization endpoint vẫn trả lời chậm; token endpoint timeout; JWKS endpoint đang hoạt động nhưng cache của một số region cũ; resource API xác minh JWT cục bộ. Một nhóm API khác dùng opaque token và introspection. Người dùng đang đăng nhập gặp refresh failure.
+**Context:** An enterprise uses OIDC for web and mobile apps. The authorization endpoint responds slowly; the token endpoint times out; the JWKS endpoint is up, though caches in some regions are old; resource APIs verify JWTs locally. Another group of APIs uses opaque tokens and introspection. Signed-in users experience refresh failures.
 
-**Phân tích:**
+**Analysis:**
 
-1. Login mới và refresh token có thể thất bại vì token endpoint timeout.
-2. JWT có key đã cache và còn hợp lệ có thể tiếp tục được xác minh cục bộ.
-3. Verifier có cache JWKS cũ không được chấp nhận kid mới nếu chưa tải được public key tin cậy.
-4. API opaque token không thể coi introspection timeout là active.
-5. Browser RP session có thể tiếp tục tới idle/absolute timeout nếu không có revoke signal và policy cho phép.
-6. Step-up và action đặc quyền cần IdP mới phải tạm dừng hoặc dùng cơ chế dự phòng đã được phê duyệt.
-7. Retry đồng loạt có thể làm token endpoint quá tải lâu hơn.
+1. New logins and refresh tokens may fail because the token endpoint is timing out.
+2. JWTs with validly cached keys can continue being verified locally.
+3. Verifiers with stale JWKS caches must not accept a new `kid` without fetching the trusted public key.
+4. Opaque-token APIs cannot treat introspection timeouts as `active`.
+5. Browser RP sessions can continue until idle/absolute timeout if no revoke signal exists and policy allows.
+6. Step-up and privileged actions requiring a fresh IdP check must be paused or use pre-approved fallback mechanisms.
+7. Simultaneous retries can keep the token endpoint overloaded longer.
 
-**Phương án xử lý:**
+**Response Plan:**
 
-- Incident commander xác nhận outage token endpoint và đánh giá riêng JWKS/introspection.
-- Bật degraded mode đã review: cho phép session/JWT đã xác minh tiếp tục trong giới hạn; dừng login mới, refresh và action cần step-up khi không thể xác minh.
-- Giữ signature, issuer, audience, expiry, token type và authorization checks.
-- Opaque-token API dùng introspection cache còn freshness theo policy; khi cache hết hạn thì fail closed cho resource cần xác minh online.
-- Client dùng backoff/jitter, không xóa refresh token chỉ vì timeout và không tạo refresh storm.
-- Theo dõi key cache age, revoke propagation và request bị từ chối.
-- Khi token endpoint phục hồi, refresh dần theo rate limit; revalidate session, revoke và pending transaction.
-- Tắt degraded mode theo từng dependency sau synthetic test thành công.
+- Incident commander confirms the token endpoint outage and assesses JWKS/introspection separately.
+- Enable reviewed degraded mode: allow already-verified sessions/JWTs to continue within bounds; halt new logins, refreshes, and step-up actions when unverifiable.
+- Keep signature, issuer, audience, expiry, token type, and authorization checks intact.
+- Opaque-token APIs use introspection caches within policy freshness; once expired, fail closed for resources requiring online verification.
+- Clients use backoff/jitter, do not delete refresh tokens on timeouts alone, and avoid refresh storms.
+- Monitor key cache age, revoke propagation, and rejected requests.
+- Once the token endpoint recovers, drain refreshes gradually under rate limits; revalidate sessions, revocations, and pending transactions.
+- Disable degraded mode per dependency after synthetic tests succeed.
 
-**Câu hỏi:** Có nên bật chế độ chấp nhận mọi token đã ký bằng bất kỳ key nào đang cache không? Không. Chỉ chấp nhận key thuộc issuer trust configuration và còn được policy cho phép; unknown kid hoặc key bị nghi compromise phải bị từ chối.
+**Question:** Should we enable a mode accepting tokens signed by any cached key? No. Accept only keys in the issuer's trust configuration permitted by policy; unknown `kid`s or suspected compromised keys must be rejected.
 
-## 19. Checklist thiết kế khả năng chịu IdP outage
+## 19. Checklist for Designing IdP Outage Resilience
 
-- [ ] Liệt kê IdP, issuer, upstream, endpoint và dependency cho từng client/resource.
-- [ ] Phân biệt authorization, token, JWKS, introspection, discovery, userinfo và MFA outage.
-- [ ] Phân loại principal: user mới, existing session, mobile refresh, workload và admin.
-- [ ] Ghi rõ session/token nào có thể xác minh offline và giới hạn của chúng.
-- [ ] Định nghĩa fail-closed behavior cho signature, issuer, audience, expiry, MFA và authorization.
-- [ ] Thiết kế degraded mode theo loại resource, action và assurance.
-- [ ] Không biến timeout hoặc HTTP 5xx thành authentication success.
-- [ ] Cache JWKS/discovery có max-age, refresh, stale policy và emergency invalidation.
-- [ ] Từ chối unknown kid khi không lấy được key tin cậy.
-- [ ] Cache introspection với TTL, revoke invalidation và stale-if-error giới hạn.
-- [ ] Không kéo dài idle/absolute lifetime hoặc token expiry ngoài policy.
-- [ ] Quản lý refresh retry bằng timeout, backoff, jitter, circuit breaker và concurrency limit.
-- [ ] Bảo đảm client xử lý refresh rotation và response race an toàn.
-- [ ] Chỉ failover tới issuer đã đăng ký, mapping subject và assurance tương đương.
-- [ ] Có workload credential/certificate lifecycle và renewal window rõ.
-- [ ] Định nghĩa multi-region consistency cho session, account status, key và revocation.
-- [ ] Có break-glass account độc lập, scope hẹp, approval, audit và rotation.
-- [ ] Phân loại resource public, read-only, private, sensitive, privileged và financial.
-- [ ] Có synthetic test cho authorization, token, JWKS, introspection, MFA, federation và revoke.
-- [ ] Đo endpoint availability, cache age, revoke propagation, retry và circuit breaker.
-- [ ] Có runbook xác nhận, containment, degraded mode, recovery và post-incident review.
-- [ ] Dùng UTC, reason code và correlation reference an toàn; không log token hoặc session ID.
-- [ ] Diễn tập outage, key compromise, upstream failure và region partition.
+- [ ] Inventory IdPs, issuers, upstreams, endpoints, and dependencies per client/resource.
+- [ ] Distinguish authorization, token, JWKS, introspection, discovery, userinfo, and MFA outages.
+- [ ] Classify principals: new users, existing sessions, mobile refresh, workloads, and admins.
+- [ ] Document which sessions/tokens can be verified offline and their limits.
+- [ ] Define fail-closed behavior for signatures, issuer, audience, expiry, MFA, and authorization.
+- [ ] Design degraded modes by resource type, action, and assurance.
+- [ ] Never convert timeouts or HTTP 5xx into authentication success.
+- [ ] Cache JWKS/discovery with max-age, refresh, stale policies, and emergency invalidation.
+- [ ] Reject unknown `kid`s when trusted keys cannot be fetched.
+- [ ] Cache introspection with TTL, revocation invalidation, and bounded `stale-if-error`.
+- [ ] Never extend idle/absolute lifetimes or token expiries beyond policy.
+- [ ] Manage refresh retries with timeouts, backoff, jitter, circuit breakers, and concurrency limits.
+- [ ] Ensure clients handle refresh rotation and response races safely.
+- [ ] Fail over only to pre-registered issuers with subject mapping and equivalent assurance.
+- [ ] Establish clear workload credential/certificate lifecycles and renewal windows.
+- [ ] Define multi-region consistency for sessions, account status, keys, and revocation.
+- [ ] Maintain independent break-glass accounts with narrow scope, approval, auditing, and rotation.
+- [ ] Classify resources as public, read-only, private, sensitive, privileged, and financial.
+- [ ] Implement synthetic tests for authorization, token, JWKS, introspection, MFA, federation, and revocation.
+- [ ] Monitor endpoint availability, cache age, revoke propagation, retries, and circuit breakers.
+- [ ] Maintain runbooks for confirmation, containment, degraded mode, recovery, and post-incident review.
+- [ ] Use UTC, reason codes, and safe correlation references; never log tokens or session IDs.
+- [ ] Rehearse outages, key compromises, upstream failures, and region partitions.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1. Identity Provider outage là gì?**  
-Là sự cố khiến IdP hoặc dependency xác thực như authorization, token, JWKS, introspection, MFA hay federation không phục vụ đúng yêu cầu.
+**1. What is an Identity Provider outage?**  
+An incident in which an IdP or authentication dependency such as authorization, token, JWKS, introspection, MFA, or federation fails to serve requests properly.
 
-**2. IdP outage có làm mọi session hiện tại mất hiệu lực không?**  
-Không. RP session hoặc JWT có thể tiếp tục nếu đã được xác minh, còn hạn và policy cho phép; login mới và refresh vẫn có thể thất bại.
+**2. Does an IdP outage invalidate all existing sessions?**  
+No. RP sessions or JWTs may continue if already verified, unexpired, and permitted by policy; new logins and refreshes may still fail.
 
-**3. Khi introspection timeout có được coi token là active không?**  
-Không. Timeout không phải kết quả xác minh. Chỉ dùng cache còn hợp lệ theo policy; nếu không thì fail closed.
+**3. When introspection times out, can the token be treated as active?**  
+No. A timeout is not a verification result. Use only policy-valid caches; otherwise fail closed.
 
-**4. JWKS outage nhưng key đã cache thì sao?**  
-Có thể tiếp tục xác minh token dùng key đã biết trong giới hạn freshness và revocation policy. Unknown kid phải bị từ chối nếu không lấy được key tin cậy.
+**4. What happens if JWKS is down but keys are cached?**  
+Tokens using known keys may continue being verified within freshness and revocation policy limits. Unknown `kid`s must be rejected if a trusted key cannot be fetched.
 
-**5. Có nên kéo dài session khi IdP outage?**  
-Không tự động. Idle timeout, absolute timeout và token expiry vẫn phải được thực thi theo policy.
+**5. Should sessions be extended during an IdP outage?**  
+Not automatically. Idle timeouts, absolute timeouts, and token expiries must still be enforced per policy.
 
-**6. Khi nào dùng degraded mode?**  
-Khi có bằng chứng đã xác minh trước đó và resource/action được phân loại cho phép tiếp tục trong một cửa sổ giới hạn, với policy và owner rõ.
+**6. When should degraded mode be used?**  
+When previously verified evidence exists and classified resources/actions are allowed to continue within a bounded window with explicit policy and ownership.
 
-**7. Vì sao không tự failover sang IdP có cùng email?**  
-Email không phải identity mapping duy nhất. Cần issuer trust, subject mapping, tenant và assurance equivalence.
+**7. Why not automatically fail over to an IdP with matching emails?**  
+Email is not a unique identity mapping. Issuer trust, subject mapping, tenant, and assurance equivalence are required.
 
-**8. Break-glass khác backdoor thế nào?**  
-Break-glass là quyền khẩn cấp có scope, thời hạn, approval, audit và quy trình revoke/rotate; backdoor là đường truy cập thường trực hoặc không kiểm soát.
+**8. How does break-glass differ from a backdoor?**  
+Break-glass is emergency access with scope, expiry, approval, audit, and revoke/rotate procedures; a backdoor is permanent or uncontrolled access.
 
-**9. Refresh token timeout có nên xóa token khỏi app ngay không?**  
-Không mặc nhiên. Timeout có thể transient; cần phân biệt lỗi mạng/5xx với invalid_grant hoặc revoked và retry có backoff.
+**9. Should an app immediately delete a refresh token upon timeout?**  
+Not by default. Timeouts may be transient; distinguish network/5xx errors from `invalid_grant` or `revoked` and retry with backoff.
 
-**10. Sau khi IdP phục hồi cần làm gì?**  
-Refresh metadata/key theo trust configuration, xử lý backlog có giới hạn, reconcile revocation/session state, hủy transaction hết hạn, tắt degraded mode và review incident.
+**10. What must be done after the IdP recovers?**  
+Refresh metadata/keys per trust configuration, drain backlogs within limits, reconcile revocation/session state, cancel expired transactions, exit degraded mode, and review the incident.
 
-**Ghi nhớ:** Khả năng chịu Identity Provider outage phải được thiết kế quanh bằng chứng đã xác minh, loại token/session và độ nhạy của resource. Cho phép session hoặc JWT hợp lệ tiếp tục trong giới hạn có thể giữ dịch vụ hoạt động; unknown key, introspection timeout không có cache hợp lệ, authentication mới và step-up bắt buộc phải được xử lý theo fail-closed policy. Cache, failover, degraded mode và break-glass đều cần giới hạn, giám sát, audit và diễn tập trước khi sự cố xảy ra.
+**Takeaway:** Resilience to Identity Provider outages must be designed around already-verified evidence, token/session type, and resource sensitivity. Allowing valid sessions or JWTs to continue within limits can keep services running; unknown keys, introspection timeouts without valid caches, new authentications, and mandatory step-ups must follow fail-closed policies. Caches, failovers, degraded modes, and break-glass access all require bounds, monitoring, auditing, and drills before an incident occurs.

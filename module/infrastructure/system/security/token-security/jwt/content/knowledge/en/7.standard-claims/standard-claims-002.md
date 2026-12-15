@@ -1,10 +1,10 @@
-# `sub`: Chủ thể và phạm vi duy nhất trong ngữ cảnh bên phát hành JWT
+# `sub`: Subject and Uniqueness Scope Within the JWT Issuer Context
 
-## 1. `sub` là gì?
+## 1. What Is `sub`?
 
-Trong **Security - JSON Web Token (JWT)**, claim tiêu chuẩn **`sub` (subject)** cho biết **chủ thể mà JWT đề cập đến**. Chủ thể có thể là người dùng, tài khoản dịch vụ, ứng dụng khách, thiết bị hoặc một thực thể khác, tùy loại token và giao thức sử dụng.
+In **Security - JSON Web Token (JWT)**, the standard claim **`sub` (subject)** indicates **the principal that is the subject of the JWT**. The subject may be a user, service account, client application, device, or another entity, depending on the token type and protocol in use.
 
-Ví dụ, một hệ thống định danh phát hành token có payload:
+For example, an identity system issues a token with the payload:
 
 ```json
 {
@@ -16,29 +16,29 @@ Ví dụ, một hệ thống định danh phát hành token có payload:
 }
 ```
 
-Trong ngữ cảnh trên:
+In the context above:
 
-- `iss` xác định **bên phát hành** JWT.
-- `sub` xác định **chủ thể** được token nói đến theo cách định danh của bên phát hành.
-- `aud` xác định **đối tượng nhận dự kiến** của token.
-- `iat` và `exp` cho biết thời điểm phát hành và hết hạn, thể hiện bằng NumericDate (số giây từ Unix epoch).
+- `iss` identifies the **issuer** of the JWT.
+- `sub` identifies the **subject** referred to by the token according to the issuer's identifier scheme.
+- `aud` identifies the **intended recipient** of the token.
+- `iat` and `exp` indicate the issued-at and expiration timestamps, expressed as NumericDate (seconds since the Unix epoch).
 
-Trong ví dụ này, `usr_8f42b6` là định danh của một chủ thể theo quy ước của issuer `https://identity.example.com/organizations/acme`. Giá trị đó **không tự chứng minh** chủ thể có quyền truy cập `orders-api`; hệ thống vẫn phải xác minh token và kiểm tra audience, thời gian, quyền cùng những điều kiện áp dụng khác.
+In this example, `usr_8f42b6` is the identifier of a subject according to the convention of issuer `https://identity.example.com/organizations/acme`. That value **does not by itself prove** the subject is authorized to access `orders-api`; the system must still verify the token and check audience, timestamps, permissions, and other applicable conditions.
 
-Theo [RFC 7519, mục 4.1.2](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.2), `sub` là một *registered claim* **không bắt buộc trong mọi JWT**. Tuy nhiên, một profile như OpenID Connect, OAuth access token dạng JWT hoặc giao thức ứng dụng có thể yêu cầu `sub` và đặt ra quy tắc cụ thể về ý nghĩa của nó.
+According to [RFC 7519, Section 4.1.2](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.2), `sub` is a *registered claim* that is **not mandatory in every JWT**. However, a profile such as OpenID Connect, JWT-formatted OAuth access tokens, or an application protocol may require `sub` and impose specific rules on its meaning.
 
-## 2. Quy tắc cốt lõi: duy nhất trong phạm vi issuer hoặc duy nhất toàn cục
+## 2. Core Rule: Locally Unique Within the Issuer or Globally Unique
 
-RFC 7519 nêu rằng giá trị `sub` **phải có tính duy nhất trong ngữ cảnh của bên phát hành (`iss`), hoặc có tính duy nhất toàn cục**. Từ đó có hai phương án định danh hợp lệ về mặt nguyên tắc:
+RFC 7519 states that the `sub` value **must either be scoped to be locally unique in the context of the issuer (`iss`) or be globally unique**. This yields two principled identification approaches:
 
-| Cách định danh | Ví dụ `sub` | Phạm vi duy nhất |
+| Identification approach | Example `sub` | Uniqueness scope |
 | --- | --- | --- |
-| Định danh cục bộ theo issuer | `usr_8f42b6` | Cùng issuer không dùng giá trị đó cho hai chủ thể khác nhau |
-| Định danh toàn cục | `urn:example:subject:7b12f0` | Định danh được quy ước duy nhất trên phạm vi rộng hơn một issuer |
+| Issuer-scoped local identifier | `usr_8f42b6` | The same issuer never assigns that value to two distinct subjects |
+| Global identifier | `urn:example:subject:7b12f0` | Identifier defined by convention to be unique across a scope broader than one issuer |
 
-**Một giá trị `sub` không bắt buộc phải duy nhất giữa các issuer khác nhau.** Hai nhà phát hành có thể cùng cấp `sub = "user-123"` cho những chủ thể hoàn toàn khác nhau.
+**A `sub` value is not required to be unique across different issuers.** Two issuers can both issue `sub = "user-123"` for completely different subjects.
 
-Hãy xét hai token:
+Consider two tokens:
 
 ```json
 {
@@ -56,9 +56,9 @@ Hãy xét hai token:
 }
 ```
 
-Dù cùng `sub`, hai token có **issuer khác nhau**; hệ thống nhận không được tự suy ra rằng `user-123` của `alpha` chính là `user-123` của `beta`.
+Even with the same `sub`, the two tokens have **different issuers**; the receiving system must not infer that `user-123` from `alpha` is the same as `user-123` from `beta`.
 
-Vì vậy, khi làm việc với nhiều issuer, **cặp (`iss`, `sub`)** thường là khóa định danh tự nhiên của chủ thể trong phạm vi tin cậy của ứng dụng:
+Therefore, when working with multiple issuers, **the (`iss`, `sub`) pair** is typically the natural subject key within the application's trust scope:
 
 ```text
 ("https://login.example.com/tenant/alpha", "user-123")
@@ -66,65 +66,65 @@ Vì vậy, khi làm việc với nhiều issuer, **cặp (`iss`, `sub`)** thư�
 ("https://login.example.com/tenant/beta",  "user-123")
 ```
 
-Cần phân biệt rõ hai ý:
+Two distinct ideas must be kept separate:
 
-1. **Tính duy nhất theo chuẩn JWT:** issuer phải gán `sub` sao cho phân biệt được các chủ thể trong phạm vi mà mình chịu trách nhiệm, hoặc sử dụng định danh toàn cục.
-2. **Tính ổn định theo thời gian:** RFC 7519 không tự bảo đảm rằng một giá trị `sub` sẽ tồn tại vĩnh viễn, không bị thay đổi hoặc không bao giờ được cấp lại. Các bảo đảm dài hạn phụ thuộc vào quy ước của nhà phát hành và profile sử dụng. Một số profile như OpenID Connect yêu cầu tính ổn định chặt chẽ hơn.
+1. **Uniqueness per the JWT spec:** the issuer must assign `sub` so that subjects are distinguishable within the scope it owns, or use a globally unique identifier.
+2. **Stability over time:** RFC 7519 does not by itself guarantee that a `sub` value will exist forever, never change, or never be reassigned. Long-term guarantees depend on the issuer's conventions and the profile in use. Some profiles such as OpenID Connect impose stricter stability requirements.
 
-Khi xây dựng hệ thống danh tính bền vững, nên thỏa thuận rõ quy tắc cấp phát, không tái sử dụng và vòng đời của `sub` với issuer, thay vì tự suy ra từ định dạng chuỗi.
+When building a persistent identity system, explicitly agree with the issuer on allocation rules, non-reuse, and the lifecycle of `sub`, rather than inferring guarantees from the string format.
 
-## 3. Kiểu dữ liệu và quy tắc so sánh
+## 3. Data Type and Comparison Rules
 
-Theo [RFC 7519, mục 2](https://www.rfc-editor.org/rfc/rfc7519#section-2), `sub` phải là một giá trị JSON **kiểu chuỗi**, thuộc dạng `StringOrURI`. Quy tắc so sánh của `StringOrURI` có phân biệt chữ hoa/chữ thường và không tự thực hiện biến đổi hay chuẩn hóa.
+According to [RFC 7519, Section 2](https://www.rfc-editor.org/rfc/rfc7519#section-2), `sub` must be a **string-typed** JSON value of the `StringOrURI` type. Comparison of `StringOrURI` values is case-sensitive and performs no automatic transformation or normalization.
 
-Ví dụ:
+Examples:
 
-| Giá trị A | Giá trị B | Cùng chuỗi không? |
+| Value A | Value B | Same string? |
 | --- | --- | --- |
-| `"user-123"` | `"user-123"` | Có |
-| `"user-123"` | `"User-123"` | Không |
-| `"00123"` | `"123"` | Không |
-| `"urn:example:user:42"` | `"urn:example:user:042"` | Không |
-| `"https://id.example.com/u/42"` | `"https://id.example.com/u/42/"` | Không |
+| `"user-123"` | `"user-123"` | Yes |
+| `"user-123"` | `"User-123"` | No |
+| `"00123"` | `"123"` | No |
+| `"urn:example:user:42"` | `"urn:example:user:042"` | No |
+| `"https://id.example.com/u/42"` | `"https://id.example.com/u/42/"` | No |
 
-Chú ý:
+Notes:
 
-- Giá trị `sub` **không phải là số** dù chỉ chứa chữ số: `"123"` là chuỗi, còn `123` là JSON number và không hợp lệ theo kiểu dữ liệu của claim này.
-- Không tự chuyển chữ hoa/thường, cắt khoảng trắng, bỏ số 0 đầu, thay dấu phân cách hoặc chuẩn hóa URI để quyết định hai `sub` là một.
-- Nếu chuỗi `StringOrURI` chứa dấu hai chấm `:`, giá trị đó phải là URI. Tuy nhiên, **không có yêu cầu rằng mọi `sub` là URL truy cập được**. `"user-123"` là ví dụ về định danh chuỗi hợp lệ, còn `"urn:example:user:42"` minh họa định danh dạng URI.
-- Khi `sub` có dạng URL, không tự động truy cập URL đó để xác minh danh tính, tải hồ sơ hoặc lấy khóa. Giá trị này là một **định danh**, không phải chỉ dẫn kết nối mạng được tin cậy.
-- Khi profile của hệ thống bắt buộc phải có `sub`, cần từ chối token có `sub` vắng mặt hoặc không đúng kiểu; nếu yêu cầu định danh không rỗng, hãy quy định và kiểm tra thêm trong chính sách.
+- `sub` is **not a number** even if it contains only digits: `"123"` is a string, whereas `123` is a JSON number and is invalid for this claim's data type.
+- Do not change letter casing, trim whitespace, strip leading zeros, alter delimiters, or normalize URIs to decide whether two `sub` values are the same.
+- If a `StringOrURI` string contains a colon `:`, it must be a URI. However, **there is no requirement that every `sub` be a dereferenceable URL**. `"user-123"` is an example of a valid string identifier, while `"urn:example:user:42"` illustrates a URI-formatted identifier.
+- When `sub` looks like a URL, do not automatically fetch that URL to verify identity, load a profile, or retrieve keys. The value is an **identifier**, not a trusted network instruction.
+- When the system's profile requires `sub`, reject tokens where `sub` is absent or has the wrong type; if a non-empty identifier is required, specify and enforce that in policy as well.
 
-Việc ứng dụng có quy tắc ánh xạ định danh nội bộ không cho phép thay đổi tùy tiện phép so sánh claim ở ranh giới tin cậy. Nếu cần hợp nhất nhiều định danh, hãy quản lý quan hệ ánh xạ đó một cách riêng biệt, có kiểm soát.
+Having internal identity-mapping rules in an application does not justify arbitrarily altering claim comparisons at the trust boundary. If multiple identifiers must be merged, manage that mapping separately under strict controls.
 
-## 4. `sub` không đồng nghĩa với người dùng đang đăng nhập
+## 4. `sub` Is Not Synonymous with the Logged-In User
 
-`sub` là *subject* của JWT. Nó **không mặc nhiên là tên người dùng, email, số điện thoại, ID phiên đăng nhập hoặc người trực tiếp gửi HTTP request**.
+`sub` is the *subject* of the JWT. It **is not implicitly a username, email, phone number, login session ID, or the actor directly sending the HTTP request**.
 
-| Tình huống | Chủ thể có thể xuất hiện trong `sub` | Cần xem xét thêm |
+| Scenario | Subject that may appear in `sub` | Additional considerations |
 | --- | --- | --- |
-| Token xác thực người dùng | Một định danh người dùng trong issuer | Token type, audience, ngữ cảnh đăng nhập |
-| Access token cho API | Người dùng hoặc chủ thể khác theo profile token | Scope, quyền, loại grant, actor/delegation nếu có |
-| Token dành cho giao tiếp dịch vụ | Một tài khoản dịch vụ hoặc client | Ràng buộc client, audience, mục đích token |
-| Token có ủy quyền/đại diện | Chủ thể được đại diện theo quy tắc của giao thức | Ai đang hành động, ai được đại diện, quyền ủy quyền |
+| User authentication token | A user identifier within the issuer | Token type, audience, login context |
+| Access token for an API | A user or another principal per the token profile | Scope, permissions, grant type, actor/delegation if present |
+| Service-to-service token | A service account or client | Client bindings, audience, token purpose |
+| Delegated/impersonation token | The represented subject per protocol rules | Who is acting, who is represented, delegation authority |
 
-Với một số giao thức trao đổi token hoặc ủy quyền, chủ thể được mô tả bởi `sub` và tác nhân thực hiện hành động có thể khác nhau. Khi đó cần dựa vào các claim và quy tắc như `act`, `client_id` hoặc các thông tin ràng buộc được profile quy định. Không thể suy ra “ai đang trực tiếp thao tác” chỉ từ `sub`.
+In some token-exchange or delegation protocols, the subject described by `sub` and the actor performing the action may differ. In those cases, rely on claims and rules such as `act`, `client_id`, or binding information defined by the profile. You cannot deduce "who is directly acting" from `sub` alone.
 
-Trong hệ thống cấp quyền, `sub` thường là **đầu vào để tìm chủ thể**, nhưng quyết định cho phép hay từ chối phải dựa thêm vào:
+In an authorization system, `sub` is typically an **input for looking up the principal**, while the allow-or-deny decision must additionally rely on:
 
-- Token được phát hành bởi issuer tin cậy hay không.
-- Token có hướng đến tài nguyên/API hiện tại hay không (`aud`).
-- Token còn hiệu lực và được bảo vệ mật mã đúng cách hay không.
-- Chủ thể có quyền với hành động và tài nguyên cụ thể hay không (scope, role, policy và quy tắc nghiệp vụ).
-- Có yêu cầu chứng minh chủ thể hiện diện, ràng buộc thiết bị hoặc ủy quyền hay không.
+- Whether the token was issued by a trusted issuer.
+- Whether the token is targeted at the current resource/API (`aud`).
+- Whether the token is still valid and properly cryptographically protected.
+- Whether the principal has permissions for the specific action and resource (scopes, roles, policies, and business rules).
+- Whether proof of subject presence, device binding, or delegation is required.
 
-Ví dụ, hai token cùng có `sub = "user-123"` nhưng khác `aud`, thời hạn hoặc quyền truy cập thì **không thể sử dụng thay thế cho nhau**.
+For example, two tokens both having `sub = "user-123"` but differing in `aud`, lifetime, or access rights **cannot be used interchangeably**.
 
-## 5. Xác minh `sub` trong chuỗi kiểm tra JWT
+## 5. Verifying `sub` in the JWT Validation Chain
 
-Một JWT có thể được giải mã Base64URL để đọc payload mà **không cần xác minh chữ ký**. Vì thế, kẻ tấn công có thể tự viết payload mang `sub = "admin"` hoặc `sub` của một tài khoản hợp lệ.
+A JWT can be Base64URL-decoded to inspect its payload **without verifying the signature**. Thus, an attacker can craft a payload carrying `sub = "admin"` or the `sub` of a legitimate account.
 
-Ví dụ payload giả mạo:
+Example forged payload:
 
 ```json
 {
@@ -135,34 +135,34 @@ Ví dụ payload giả mạo:
 }
 ```
 
-Đọc được chuỗi này chưa có nghĩa token thật sự do issuer nêu trên phát hành hoặc chủ thể `system-admin` đã được xác nhận. Một hệ thống nhận JWS dùng làm bằng chứng xác thực/cấp quyền cần kiểm tra:
+Being able to read this string does not mean the token was actually issued by that issuer or that subject `system-admin` has been authenticated. A system receiving a JWS as authentication/authorization evidence must verify:
 
-1. **Issuer được phép:** xác định issuer tin cậy phù hợp với API, tenant, môi trường và mục đích token. Không tự tạo quan hệ tin cậy từ `iss` chưa xác minh.
-2. **Bảo vệ mật mã hợp lệ:** xác minh chữ ký/MAC bằng khóa đã gắn với issuer tin cậy và thuật toán nằm trong allowlist.
-3. **Claims đã xác minh:** so khớp chính xác `iss` với issuer kỳ vọng; kiểm tra `sub` là chuỗi và đáp ứng điều kiện hiện diện/định dạng của profile.
-4. **Mục đích token:** xác minh `aud`, thời gian (`exp`, `nbf` khi áp dụng), token type và ràng buộc cần thiết khác.
-5. **Ánh xạ và quyền:** tìm đúng chủ thể theo phạm vi issuer, sau đó áp dụng quyền đối với tài nguyên cụ thể.
+1. **Allowed issuer:** identify a trusted issuer appropriate for the API, tenant, environment, and token purpose. Never establish a trust relationship from an unverified `iss`.
+2. **Valid cryptographic protection:** verify the signature/MAC using keys bound to the trusted issuer and an allowlisted algorithm.
+3. **Verified claims:** match `iss` exactly against the expected issuer; verify `sub` is a string and meets the presence/format requirements of the profile.
+4. **Token purpose:** verify `aud`, timestamps (`exp`, `nbf` when applicable), token type, and other required bindings.
+5. **Mapping and authorization:** look up the right principal within the issuer's scope, then apply permissions for the specific resource.
 
 ```mermaid
 flowchart TD
-    A[Nhận JWT] --> B[Chọn cấu hình issuer tin cậy]
-    B --> C{Issuer nằm trong allowlist?}
-    C -- Không --> X[Từ chối]
-    C -- Có --> D[Xác minh chữ ký/MAC bằng khóa được phép]
-    D --> E{Xác minh thành công?}
-    E -- Không --> X
-    E -- Có --> F[Đối chiếu iss, aud, thời gian và loại token]
-    F --> G{Đáp ứng chính sách?}
-    G -- Không --> X
-    G -- Có --> H[Kiểm tra sub và tìm danh tính trong phạm vi issuer]
-    H --> I{Chủ thể hợp lệ và có quyền?}
-    I -- Không --> X
-    I -- Có --> J[Cho phép thao tác]
+    A[Receive JWT] --> B[Select trusted issuer configuration]
+    B --> C{Issuer in allowlist?}
+    C -- No --> X[Reject]
+    C -- Yes --> D[Verify signature/MAC with allowed keys]
+    D --> E{Verification succeeded?}
+    E -- No --> X
+    E -- Yes --> F[Check iss, aud, timestamps, and token type]
+    F --> G{Policy satisfied?}
+    G -- No --> X
+    G -- Yes --> H[Validate sub and resolve identity within issuer scope]
+    H --> I{Valid subject and authorized?}
+    I -- No --> X
+    I -- Yes --> J[Allow operation]
 ```
 
-Sơ đồ mô tả trường hợp token đã được ký. Đối với JWE, cách thiết lập tính xác thực của issuer và quan hệ tin cậy phụ thuộc vào profile/cơ chế bảo vệ được dùng; giải mã được nội dung **không tự chứng minh** ai đã phát hành. Trong mọi trường hợp, không cấp quyền dựa trên `sub` chưa được xác minh trong đúng ngữ cảnh.
+The diagram depicts the case of a signed token. For JWE, how issuer authenticity and trust relationships are established depends on the profile and protection mechanism used; decrypting the contents **does not by itself prove** who issued it. In all cases, never grant access based on an unverified `sub` outside its proper context.
 
-### Pseudocode không phụ thuộc ngôn ngữ hay nền tảng
+### Language- and Platform-Agnostic Pseudocode
 
 ```text
 TRUSTED_ISSUERS = {
@@ -174,7 +174,7 @@ TRUSTED_ISSUERS = {
 }
 
 function resolvePrincipal(jwt):
-    # Chỉ dùng dữ liệu chưa xác minh để tra cứu cấu hình cố định.
+    # Only use unverified data to look up fixed configuration.
     issuerHint = peekIssuerWithoutTrust(jwt)
     config = TRUSTED_ISSUERS.get(issuerHint)
     if config is null:
@@ -198,7 +198,7 @@ function resolvePrincipal(jwt):
     if not isString(claims.sub) or claims.sub is empty:
         reject("missing/invalid subject for this API")
 
-    # Định danh nội bộ theo issuer và subject đã xác minh.
+    # Resolve internal identity by verified issuer and subject.
     principal = accountDirectory.findByIssuerAndSubject(
         claims.iss,
         claims.sub
@@ -208,22 +208,22 @@ function resolvePrincipal(jwt):
     return principal
 ```
 
-Đây là mã giả mô tả nguyên tắc. Dấu `!==` tượng trưng cho so sánh chuỗi chính xác. Kiểm tra `aud` phải hỗ trợ cả chuỗi và mảng chuỗi theo định dạng JWT; quy tắc kiểm tra thời gian và loại token là trách nhiệm của profile/ứng dụng. Mọi truy vấn tới kho danh tính cần dùng cơ chế tham số hóa và ràng buộc dữ liệu tương ứng.
+This pseudocode illustrates the principle. The `!==` operator represents exact string comparison. Checking `aud` must support both a string and an array of strings per the JWT specification; time and token-type checks are the responsibility of the profile/application. All queries to the identity store must use parameterized mechanisms and appropriate data constraints.
 
-## 6. Thiết kế khóa danh tính cho hệ thống nhiều issuer
+## 6. Designing Identity Keys for Multi-Issuer Systems
 
-Một ứng dụng có thể tích hợp nhiều nhà phát hành. Để tránh trùng định danh, cấu trúc nội bộ có thể lưu:
+An application may integrate with multiple issuers. To avoid identifier collisions, the internal schema can store:
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| `issuer` | `https://login.example.com/tenant/alpha` | Namespace định danh |
-| `subject` | `user-123` | Định danh theo issuer |
-| `internal_principal_id` | `p-7c8d` | Khóa nội bộ do ứng dụng quản lý |
-| `state` | `active` | Trạng thái chủ thể trong ứng dụng |
+| `issuer` | `https://login.example.com/tenant/alpha` | Identifier namespace |
+| `subject` | `user-123` | Issuer-scoped identifier |
+| `internal_principal_id` | `p-7c8d` | Internal key managed by the application |
+| `state` | `active` | Subject state in the application |
 
-Ràng buộc duy nhất trên **(`issuer`, `subject`)** sẽ giúp phân biệt chính xác chủ thể của từng bên phát hành. Nếu chỉ lưu `sub` làm khóa duy nhất toàn hệ thống, hai chủ thể có cùng giá trị từ hai issuer khác nhau có thể bị gộp nhầm.
+A uniqueness constraint on **(`issuer`, `subject`)** accurately distinguishes subjects from each issuer. Storing only `sub` as a globally unique key risks accidentally merging two subjects with the same value from different issuers.
 
-Một ví dụ ánh xạ:
+Example mapping:
 
 ```text
 (issuer="https://login.example.com/tenant/alpha", sub="user-123")
@@ -233,25 +233,25 @@ Một ví dụ ánh xạ:
     -> internal_principal_id = "p-2a9e"
 ```
 
-**Trường hợp chỉ một issuer:** một `sub` đã xác minh có thể đủ để tra cứu trong namespace cố định của hệ thống. Tuy nhiên, việc lưu issuer rõ ràng thường thuận lợi hơn khi mở rộng tích hợp, phân tách môi trường hoặc di chuyển nhà cung cấp danh tính.
+**Single-issuer case:** a verified `sub` may be sufficient for lookup within the system's fixed namespace. However, explicitly storing the issuer is usually advantageous when expanding integrations, isolating environments, or migrating identity providers.
 
-**Trường hợp nhiều tenant dùng chung issuer:** không được mặc nhiên gắn tenant bằng cách tách chuỗi `sub` hay bằng đường dẫn URL nếu hợp đồng token không quy định. Nếu tenant là ranh giới danh tính, issuer phải bảo đảm tính duy nhất của `sub` trong phạm vi của mình, hoặc profile/thiết kế ứng dụng cần một ràng buộc tenant rõ ràng và được xác minh. Không chấp nhận tình huống hai chủ thể khác nhau trong cùng issuer bị gán trùng `sub` mà không có cơ chế phân biệt được định nghĩa chặt chẽ.
+**Multi-tenant single-issuer case:** do not implicitly derive the tenant by splitting the `sub` string or from URL paths if the token contract does not specify it. When the tenant is an identity boundary, the issuer must guarantee `sub` uniqueness across its scope, or the profile/application design needs an explicit, verified tenant binding. Never allow two distinct subjects within the same issuer to share the same `sub` without a rigorously defined disambiguation mechanism.
 
-### Có nên dùng email hoặc username làm `sub`?
+### Should Email or Username Be Used as `sub`?
 
-Một issuer có thể lựa chọn cấu trúc `sub` theo quy tắc của mình, nhưng **email và username thường không phải khóa định danh lâu dài lý tưởng** vì có thể đổi tên, chuyển quyền sở hữu hoặc được cấp lại. Cách thiết kế phổ biến là issuer phát hành một định danh kỹ thuật ổn định, không mang thông tin cá nhân trực tiếp, chẳng hạn `usr_8f42b6`.
+An issuer may choose the structure of `sub` according to its own rules, but **emails and usernames are generally not ideal long-term identity keys** because they can be renamed, transferred in ownership, or recycled. A common design is for the issuer to issue a stable technical identifier that carries no direct personal information, such as `usr_8f42b6`.
 
-Điều này cũng giúp giảm rủi ro coi một chuỗi có hình thức giống email là căn cứ liên kết hai tài khoản. Việc hai tài khoản ở hai issuer có cùng địa chỉ email **không chứng minh đó là cùng một chủ thể hoặc đã được phép hợp nhất**.
+This also reduces the risk of treating an email-like string as grounds to link two accounts. Two accounts at two different issuers sharing the same email address **does not prove they belong to the same subject or are authorized to be merged**.
 
-### Một người có thể có nhiều `sub`
+### One Person Can Have Multiple `sub` Values
 
-Trong một số profile, định danh của cùng một người có thể thay đổi theo ứng dụng nhận token hoặc chính sách riêng tư. Ví dụ, OpenID Connect hỗ trợ *public subject identifier* và *pairwise subject identifier*. Với pairwise, cùng một người dùng có thể có các giá trị `sub` khác nhau đối với những nhóm ứng dụng dựa vào danh tính khác nhau.
+In certain profiles, the identifier for the same person may vary by receiving application or privacy policy. For instance, OpenID Connect supports *public subject identifiers* and *pairwise subject identifiers*. With pairwise identifiers, the same user receives different `sub` values for different relying-party groups.
 
-Do đó, **khác `sub` không phải lúc nào cũng chứng minh là hai con người khác nhau**. Việc liên kết tài khoản trên nhiều ứng dụng/issuer phải theo cơ chế được cho phép và xác minh riêng; không nối tự động bằng tên, email, hay suy đoán định dạng `sub`.
+Consequently, **having different `sub` values does not always prove two tokens belong to different individuals**. Account linking across applications or issuers must follow a separate, authorized, and verified process—never merge automatically by name, email, or guessing the `sub` format.
 
-## 7. Tính duy nhất không có nghĩa là được phép truy cập
+## 7. Uniqueness Does Not Mean Authorized Access
 
-Giả sử một API báo cáo nhận token:
+Suppose a reporting API receives a token:
 
 ```json
 {
@@ -263,66 +263,66 @@ Giả sử một API báo cáo nhận token:
 }
 ```
 
-Sau khi xác minh chữ ký và các claim bắt buộc, API có thể dùng cặp (`iss`, `sub`) để tra cứu tài khoản. Tuy nhiên:
+After verifying the signature and mandatory claims, the API can use the (`iss`, `sub`) pair to look up the account. However:
 
-- `sub` không mang nghĩa “được phép đọc toàn bộ báo cáo”.
-- `scope` chỉ cung cấp thông tin quyền trong phạm vi đã được issuer và API thống nhất; chính sách có thể còn yêu cầu quyền đối với từng báo cáo.
-- Nếu token dành cho `reports-api` được gửi tới `billing-api`, `billing-api` phải kiểm tra `aud` và từ chối theo chính sách của mình.
-- Nếu tài khoản nội bộ bị vô hiệu hóa hoặc bị thu hồi quyền, API cần áp dụng chính sách xử lý trạng thái/thu hồi phù hợp, dù JWT vẫn còn thời hạn mật mã.
+- `sub` does not mean "allowed to read all reports."
+- `scope` only conveys permission scope agreed between the issuer and the API; policy may additionally require per-report authorization.
+- If a token intended for `reports-api` is sent to `billing-api`, `billing-api` must check `aud` and reject it per its own policy.
+- If the internal account is disabled or its permissions are revoked, the API must enforce an appropriate status/revocation policy even if the JWT remains cryptographically valid and unexpired.
 
-Xác định được chủ thể là một bước của **authentication và identity resolution** trong ngữ cảnh token, còn quyết định thao tác được phép thuộc **authorization**. Cả hai phải dựa trên claims đã được tin cậy và ngữ cảnh hiện hành.
+Identifying the subject is part of **authentication and identity resolution** within the token context, whereas deciding allowed operations belongs to **authorization**. Both must rely on trusted claims and the current context.
 
-## 8. Những sai lầm phổ biến với `sub`
+## 8. Common Mistakes with `sub`
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Mitigation |
 | --- | --- | --- |
-| Dùng `sub` làm khóa toàn cục mà không lưu `iss` khi có nhiều issuer | Nhầm hai chủ thể từ hai bên phát hành | Ánh xạ theo (`iss`, `sub`) đã xác minh |
-| Chỉ Base64URL-decode JWT rồi dùng `sub` | Chủ thể do kẻ tấn công tự khai báo | Xác minh bảo vệ mật mã và chính sách token |
-| Tin `sub = "admin"` đồng nghĩa quyền quản trị | Leo thang đặc quyền do suy diễn quyền từ định danh | Cấp quyền bằng chính sách và thông tin quyền được kiểm tra |
-| So sánh `sub` sau khi chuyển chữ thường hoặc bỏ số 0 | Gộp nhầm danh tính khác nhau | So sánh đúng chuỗi gốc theo quy tắc `StringOrURI` |
-| Dùng email/username làm khóa kết nối tài khoản từ nhiều issuer | Gộp nhầm tài khoản, ảnh hưởng riêng tư | Liên kết danh tính qua quy trình đã xác minh |
-| Cho rằng `sub` chỉ có thể là người dùng | Hiểu sai token dịch vụ hoặc token ủy quyền | Đọc profile, token type và vai trò của subject |
-| Cho rằng giá trị `sub` sẽ không bao giờ đổi hoặc cấp lại | Mất liên kết hoặc chiếm nhầm tài khoản khi lifecycle thay đổi | Thỏa thuận chính sách cấp phát, không tái sử dụng, migration |
-| Tự động gọi URL trong `sub` | Truy cập nguồn không được tin cậy, có thể phát sinh SSRF | Xử lý `sub` như dữ liệu định danh |
-| Không kiểm tra `aud` và loại token khi tra cứu `sub` | Dùng nhầm token của ứng dụng/mục đích khác | Xác minh audience, token type và ngữ cảnh |
-| Không ràng buộc issuer với bộ khóa xác minh | Có thể xác minh token bằng khóa không thuộc issuer kỳ vọng | Dùng khóa và thuật toán được gắn với issuer tin cậy |
+| Using `sub` as a global key without storing `iss` in multi-issuer setups | Confusing two subjects from two issuers | Map by verified (`iss`, `sub`) |
+| Only Base64URL-decoding the JWT and using `sub` | Attacker self-asserts the subject | Verify cryptographic protection and token policy |
+| Assuming `sub = "admin"` implies administrative rights | Privilege escalation by inferring rights from an identifier | Authorize using verified policies and permission claims |
+| Comparing `sub` after lowercasing or stripping leading zeros | Accidentally merging distinct identities | Compare exact original strings per `StringOrURI` rules |
+| Using email/username as the key to join accounts across issuers | Improper account merging, privacy impact | Link identities through a verified workflow |
+| Assuming `sub` can only be a human user | Misinterpreting service or delegation tokens | Check the profile, token type, and subject role |
+| Assuming `sub` will never change or be reassigned | Broken links or account takeover across lifecycle changes | Agree on provisioning, non-reuse, and migration policies |
+| Automatically fetching a URL found in `sub` | Accessing untrusted sources, potential SSRF | Treat `sub` strictly as identifier data |
+| Skipping `aud` and token-type checks when resolving `sub` | Misusing a token from another app or purpose | Verify audience, token type, and context |
+| Not binding the issuer to its verification key set | Token could be verified with keys not belonging to the expected issuer | Use keys and algorithms bound to the trusted issuer |
 
-## 9. Các ca kiểm thử đề xuất
+## 9. Recommended Test Cases
 
-Với API yêu cầu `sub` để ánh xạ danh tính, nên có các ca sau:
+For an API that requires `sub` for identity mapping, include these cases:
 
-| Ca kiểm thử | Kết quả kỳ vọng |
+| Test case | Expected result |
 | --- | --- |
-| Token ký hợp lệ, `iss` đúng, `sub` đúng kiểu, audience và thời gian hợp lệ | Tìm được chủ thể theo cặp (`iss`, `sub`) |
-| Hai token từ hai issuer có cùng `sub` | Ánh xạ thành hai chủ thể riêng, trừ khi có liên kết được xác minh |
-| Token có `sub` trùng tài khoản quản trị nhưng chữ ký sai | Từ chối trước khi cấp quyền |
-| Token đúng chữ ký nhưng `aud` khác API nhận | Từ chối |
-| Token có `sub` là JSON number, object, array hoặc `null` | Từ chối theo yêu cầu kiểu chuỗi |
-| Token thiếu `sub` trong API bắt buộc có chủ thể | Từ chối |
-| Token có `sub` chỉ khác chữ hoa/thường hoặc số 0 đầu | Xem là định danh khác, không tự gộp |
-| Token thuộc issuer không có trong allowlist dù `sub` có trong kho | Từ chối |
-| Token hợp lệ nhưng không có quyền với tài nguyên | Từ chối thao tác |
-| Tài khoản được đổi email nhưng giữ nguyên subject ổn định theo hợp đồng issuer | Liên kết bằng subject vẫn hoạt động, không dựa trên email |
-| Cùng một người dùng xuất hiện dưới hai pairwise `sub` khác nhau | Không tự gộp định danh nếu thiếu cơ chế liên kết được phép |
-| Token có `sub` dạng URL trỏ vào mạng nội bộ | Không tự truy cập URL để giải quyết chủ thể |
+| Validly signed token, right `iss`, string `sub`, valid audience and timestamps | Resolves subject via (`iss`, `sub`) |
+| Two tokens from two issuers with the same `sub` | Mapped to two separate subjects unless a verified link exists |
+| Token with `sub` matching an admin account but invalid signature | Rejected prior to authorization |
+| Token with valid signature but `aud` targeting a different API | Rejected |
+| Token with `sub` as a JSON number, object, array, or `null` | Rejected per string type requirement |
+| Token missing `sub` on an API requiring a subject | Rejected |
+| Token with `sub` differing only by case or leading zeros | Treated as a distinct identifier, never merged |
+| Token from an issuer not in the allowlist even if `sub` exists in the directory | Rejected |
+| Valid token lacking permission for the target resource | Operation rejected |
+| Account changes email while keeping a stable subject per issuer contract | Subject-based link continues working, independent of email |
+| Same user appears under two different pairwise `sub` values | Identities not merged automatically without an authorized linking mechanism |
+| Token with a URL-shaped `sub` pointing to the internal network | URL is never fetched to resolve the subject |
 
-Các tình huống này giúp kiểm tra đồng thời **tính chính xác của định danh**, **phạm vi duy nhất** và **điều kiện tin cậy của token**.
+These scenarios simultaneously validate **identifier accuracy**, **uniqueness scoping**, and **token trust conditions**.
 
-## 10. Nguyên tắc thực hành
+## 10. Practical Guidelines
 
-1. **Hiểu đúng `sub`:** nó cho biết chủ thể được JWT nói đến, không tự biểu thị quyền, phiên đăng nhập, email hay người đang trực tiếp thao tác.
-2. **Tôn trọng phạm vi duy nhất:** issuer phải bảo đảm `sub` duy nhất trong namespace của mình hoặc toàn cục; khi chấp nhận nhiều issuer, thường dùng cặp (`iss`, `sub`) làm khóa định danh.
-3. **Xác minh trước khi tin:** chỉ sử dụng `sub` cho các quyết định danh tính và quyền sau khi kiểm tra bảo vệ mật mã, issuer, audience và những điều kiện của profile.
-4. **So sánh chính xác:** `sub` là chuỗi `StringOrURI`, phân biệt chữ hoa/chữ thường; không tự chuẩn hóa thành khóa định danh khác.
-5. **Phân biệt định danh với ánh xạ nội bộ:** kho danh tính có thể dùng khóa nội bộ riêng và quy trình liên kết tài khoản; không tự hợp nhất dựa vào email/username.
-6. **Thống nhất vòng đời:** kiểm tra chính sách của issuer về ổn định, thay đổi, tái cấp phát và riêng tư của subject; tránh lưu các giả định không được bảo đảm.
-7. **Tuân thủ profile token:** những quy tắc chi tiết của OpenID Connect, OAuth JWT access token hay giao thức riêng có thể nghiêm ngặt hơn JWT cơ bản.
+1. **Understand `sub` accurately:** it indicates the subject the JWT refers to, and does not itself represent permissions, a login session, an email, or the direct actor.
+2. **Respect the uniqueness scope:** the issuer must ensure `sub` is unique within its namespace or globally; when accepting multiple issuers, typically use (`iss`, `sub`) as the identity key.
+3. **Verify before trusting:** use `sub` for identity and authorization decisions only after verifying cryptographic protection, issuer, audience, and profile conditions.
+4. **Compare strictly:** `sub` is a case-sensitive `StringOrURI` string; do not normalize it into another identifier key.
+5. **Separate identifier from internal mapping:** an identity directory may use its own internal key and account-linking workflows; never merge automatically based on email/username.
+6. **Align on lifecycle:** verify the issuer's policies regarding stability, mutation, reassignment, and privacy of the subject; avoid storing unguaranteed assumptions.
+7. **Follow the token profile:** detailed rules in OpenID Connect, OAuth JWT access tokens, or custom protocols may be stricter than base JWT.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 7519 — JSON Web Token (JWT), mục 2 và 4.1.2](https://www.rfc-editor.org/rfc/rfc7519): kiểu `StringOrURI`, định nghĩa `sub` và yêu cầu tính duy nhất.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh issuer, audience, thuật toán, khóa và phòng tránh nhầm lẫn giữa các JWT.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): quy tắc diễn giải và xác minh claims trong profile access token.
-- [OpenID Connect Core 1.0 — Subject Identifier Types](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes): public và pairwise subject identifiers, ngữ cảnh định danh của người dùng.
+- [RFC 7519 — JSON Web Token (JWT), Sections 2 and 4.1.2](https://www.rfc-editor.org/rfc/rfc7519): `StringOrURI` type, `sub` definition, and uniqueness requirement.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): practices for verifying issuer, audience, algorithms, keys, and preventing JWT confusion.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): rules for interpreting and verifying claims in the access token profile.
+- [OpenID Connect Core 1.0 — Subject Identifier Types](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes): public and pairwise subject identifiers and user identity context.
 
-**Kết luận:** `sub` chỉ định **chủ thể** theo phạm vi duy nhất của **issuer**. Để nhận diện chính xác và an toàn, phải gắn subject với nguồn phát hành được xác minh, giữ nguyên quy tắc so sánh chuỗi và áp dụng đầy đủ chính sách dành cho loại JWT đang sử dụng.
+**Conclusion:** `sub` designates the **subject** within the uniqueness scope of the **issuer**. To identify principals accurately and securely, bind the subject to a verified issuer, preserve strict string comparison rules, and enforce the full policy for the JWT type in use.

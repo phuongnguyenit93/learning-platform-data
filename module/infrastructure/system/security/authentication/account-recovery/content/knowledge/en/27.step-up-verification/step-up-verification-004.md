@@ -1,118 +1,118 @@
-# Step up challenge creation
+# Step-Up Challenge Creation
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-**Step-up challenge creation** là bước server tạo một yêu cầu xác minh bổ sung khi bằng chứng của phiên hiện tại chưa đủ cho hành động sắp thực hiện. Challenge quy định người dùng phải chứng minh điều gì, bằng phương thức nào, cho tài khoản và hành động nào, trong khoảng thời gian nào.
+**Step-up challenge creation** is the step where the server creates an additional verification request when the current session's evidence is insufficient for the upcoming action. The challenge specifies what the user must prove, by which method, for which account and action, and within what time window.
 
-Trong chương **Step Up Verification** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bước này đặc biệt quan trọng khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Một phiên recovery có thể được phép xem tiến trình phục hồi nhưng chưa được phép thay email, gỡ MFA hoặc tạo passkey mới. Tạo challenge sai có thể biến quyền truy cập hạn chế thành đường chiếm đoạt tài khoản.
+In the **Step Up Verification** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this step is especially critical when a user has lost their password, MFA, passkey, or authentication device. A recovery session may be allowed to view recovery progress without yet being allowed to change email, remove MFA, or create a new passkey. Incorrect challenge creation can turn limited access into an account takeover path.
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt challenge, phản hồi xác thực, bằng chứng đã kiểm tra và quyền thực hiện hành động.
-- Xác định dữ liệu nào server phải quyết định khi tạo challenge.
-- Gắn challenge với đúng tài khoản, tenant, phiên, hành động và trạng thái recovery.
-- Thiết kế nonce, thời hạn, trạng thái, idempotency và hạn mức chống lạm dụng.
-- Tạo challenge cho phương thức phù hợp mà không tự hạ yêu cầu khi người dùng mất factor.
-- Xử lý việc lưu challenge và gửi thông báo trong hệ thống nhiều node.
+- Distinguish a challenge, an authentication response, verified evidence, and an action grant.
+- Determine which data the server must decide when creating a challenge.
+- Bind a challenge to the exact account, tenant, session, action, and recovery state.
+- Design nonces, lifetimes, states, idempotency, and anti-abuse rate limits.
+- Create challenges for appropriate methods without automatically downgrading requirements when a user loses a factor.
+- Handle challenge storage and notification delivery in multi-node systems.
 
-Các API, tên trạng thái, cấu trúc dữ liệu và mốc thời gian dưới đây là thiết kế minh họa. Những profile như `PREEXISTING_PASSKEY_UV` là tên policy nội bộ, không tự chứng minh hệ thống đáp ứng một mức AAL hoặc tiêu chuẩn tuân thủ cụ thể.
+The APIs, state names, data structures, and timelines below are illustrative designs. Profiles like `PREEXISTING_PASSKEY_UV` are internal policy names and do not by themselves prove compliance with a specific AAL or regulatory standard.
 
-## 1. Tạo challenge chưa phải xác thực thành công
+## 1. Creating a Challenge Is Not Successful Authentication
 
-### 1.1. Bốn đối tượng cần tách biệt
+### 1.1. Four Objects to Keep Separate
 
-| Đối tượng | Ví dụ | Ý nghĩa |
+| Object | Example | Meaning |
 | --- | --- | --- |
-| Challenge | Yêu cầu dùng passkey đã đăng ký để xác minh việc gỡ một MFA | Server đang yêu cầu thêm bằng chứng |
-| Authenticator response | WebAuthn assertion, mã TOTP, phản hồi push | Dữ liệu chưa được tin trước khi verifier kiểm tra |
-| Verified evidence | Kết quả đã kiểm tra credential, subject, thời điểm và các thuộc tính cần thiết | Ghi nhận một sự kiện xác thực được chấp nhận |
-| Action grant | Quyền ngắn hạn thực hiện đúng thao tác gỡ MFA đang chờ | Kết quả áp dụng policy lên evidence và trạng thái hiện tại |
+| Challenge | Requiring a registered passkey to verify removing an MFA factor | Server is requesting additional evidence |
+| Authenticator response | WebAuthn assertion, TOTP code, push response | Untrusted data prior to verifier checks |
+| Verified evidence | Result after checking credential, subject, timestamp, and required attributes | Records an accepted authentication event |
+| Action grant | Short-lived permission to perform the exact pending MFA removal | Result of applying policy to evidence and current state |
 
-Một HTTP response báo “challenge đã tạo” không được cập nhật session thành `mfaVerified=true`. Tương tự, việc gửi SMS thành công chỉ phản ánh trạng thái chuyển phát, chưa chứng minh người nhận đã kiểm soát kênh và trả lời đúng.
+An HTTP response saying "challenge created" must not update the session to `mfaVerified=true`. Likewise, successfully sending an SMS only reflects delivery status; it does not prove the recipient controls the channel and answered correctly.
 
-OWASP khuyến nghị xác thực lại sau các sự kiện rủi ro, trong đó có account recovery, và trước các thao tác nhạy cảm. Điều đó không có nghĩa mọi yêu cầu xác minh bổ sung đều được phép dùng cùng một cơ chế. [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events)
+OWASP recommends re-authentication after risk events, including account recovery, and before sensitive operations. That does not mean every additional verification request is permitted to use the same mechanism. [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events)
 
-### 1.2. Challenge có hai lớp
+### 1.2. Challenges Have Two Layers
 
-Ở lớp nghiệp vụ, challenge là bản ghi chứa mục đích, binding, policy, thời hạn và trạng thái. Ở lớp giao thức, nó có thể chứa một giá trị ngẫu nhiên để authenticator ký, hoặc tham chiếu tới một phương thức đang chờ được xác minh.
+At the business layer, a challenge is a record containing purpose, bindings, policy, expiration, and state. At the protocol layer, it may contain a random value for the authenticator to sign, or a reference to a method awaiting verification.
 
-Không phải phương thức nào cũng dùng nonce theo cùng cách:
+Not every method uses a nonce in the same way:
 
-- WebAuthn nhận một challenge ngẫu nhiên của RP để tạo assertion.
-- Với TOTP, server tạo ngữ cảnh kiểm tra mã; ứng dụng TOTP vẫn tính mã từ secret và thời gian, không ký nonce nghiệp vụ của ứng dụng.
-- Với mật khẩu, server yêu cầu xác minh lại credential hiện hành; không tạo mật khẩu mới làm đáp án.
-- Với mã gửi ngoài băng, server tạo bí mật chuyển qua kênh đã được policy chấp nhận.
+- WebAuthn takes an RP-generated random challenge to produce an assertion.
+- With TOTP, the server creates a code-checking context; the TOTP app still computes the code from its secret and time, rather than signing an application business nonce.
+- With passwords, the server requests re-verification of the existing credential; it does not generate a new password as the answer.
+- With out-of-band codes, the server generates a secret transmitted over a policy-accepted channel.
 
-Một bản ghi có tên `challenge` không tự làm cho mọi phương thức có khả năng chống phishing hoặc ký chấp thuận nội dung giao dịch.
+A record named `challenge` does not automatically give every method phishing resistance or transaction-content signing.
 
-## 2. Bắt đầu từ hành động được bảo vệ
+## 2. Start from the Protected Action
 
-Giả sử người dùng còn một passkey hợp lệ nhưng đã mất thiết bị chứa TOTP. Họ muốn gỡ credential TOTP cũ khỏi tài khoản.
+Suppose a user still has a valid passkey but lost the device containing TOTP. They want to remove the old TOTP credential from the account.
 
-Luồng hợp lý có thể là:
+A sound flow may look like:
 
-1. Server tiếp nhận ý định gỡ đúng credential và tạo `actionContext`.
-2. Server xác định phiên hiện tại chưa đủ điều kiện thực hiện thao tác.
-3. Policy cho phép dùng một passkey đã được gắn với tài khoản bằng quy trình được tin cậy.
-4. Server tạo challenge chỉ cho `actionContext` này.
-5. Sau khi assertion được kiểm tra, server mới xem xét cấp quyền thực hiện thao tác.
+1. The server receives the intent to remove that exact credential and creates an `actionContext`.
+2. The server determines the current session does not yet satisfy conditions for the operation.
+3. Policy permits using a passkey bound to the account through a trusted process.
+4. The server creates a challenge solely for this `actionContext`.
+5. Only after the assertion is checked does the server evaluate granting permission to perform the operation.
 
-Một luồng nguy hiểm là gửi mã đến địa chỉ email mới do người yêu cầu nhập, rồi dùng mã đó để cho phép gỡ TOTP cũ. Người yêu cầu chỉ chứng minh khả năng đọc hộp thư mới; mối liên hệ với chủ tài khoản chưa được xác lập.
+A dangerous flow sends a code to a new email address entered by the requester, then uses that code to allow removing the old TOTP. The requester only proved they can read the new mailbox; the relationship to the account owner has not been established.
 
-Vì vậy, thiết kế phải đi theo thứ tự:
+Therefore, the design must follow this order:
 
 ```text
-Hành động cần bảo vệ
-    -> yêu cầu bằng chứng
-    -> phương thức và credential đủ điều kiện
-    -> challenge có binding
-    -> phản hồi được verifier kiểm tra
-    -> quyết định cấp quyền
+Action to protect
+    -> evidence requirement
+    -> eligible method and credential
+    -> bound challenge
+    -> response checked by verifier
+    -> grant decision
 ```
 
-Không bắt đầu bằng câu hỏi “hệ thống gửi được loại mã nào?” rồi áp dụng cùng loại mã cho tất cả thao tác.
+Do not start with the question "what kind of code can the system send?" and apply that same code type to all operations.
 
-## 3. Đầu vào nào được phép ảnh hưởng tới challenge?
+## 3. Which Inputs May Influence the Challenge?
 
-### 3.1. Phân định dữ liệu client và quyết định server
+### 3.1. Separating Client Data from Server Decisions
 
-| Dữ liệu | Nguồn đáng tin để quyết định | Vai trò của client |
+| Data | Trusted Source for Decision | Client Role |
 | --- | --- | --- |
-| Account, tenant | Principal hoặc recovery context đã được server xác lập | Không được đổi subject bằng một `accountId` tùy ý |
-| Hành động và tài nguyên đích | Action context do server kiểm tra quyền và sở hữu | Gửi ý định; server kiểm tra và lưu phiên bản chuẩn hóa |
-| Mức bằng chứng cần đạt | Policy theo hành động, rủi ro và trạng thái tài khoản | Không tự chọn `requiredAssurance=LOW` |
-| Phương thức có thể dùng | Tập phương thức policy cho phép và credential hiện hành | Có thể nêu ưu tiên trong tập được phép |
-| Địa chỉ nhận mã | Kênh đã có binding và provenance phù hợp | Không thay kênh nhận bằng chuỗi email hoặc số điện thoại mới |
-| TTL, số lần thử | Cấu hình được quản lý ở server | Chỉ hiển thị thời hạn do server trả về |
-| IP, User-Agent, thiết bị | Tín hiệu có nguồn gốc và độ tin cậy được đánh giá | Có thể cung cấp dữ liệu tham khảo; không tự khẳng định thiết bị đáng tin |
+| Account, tenant | Server-established principal or recovery context | Must not change subject via an arbitrary `accountId` |
+| Action and target resource | Action context authorized and ownership-checked by server | Sends intent; server validates and stores canonical version |
+| Required evidence level | Policy based on action, risk, and account state | Must not self-select `requiredAssurance=LOW` |
+| Usable methods | Set of policy-permitted methods and current credentials | May indicate preference within the permitted set |
+| Code delivery address | Channel with appropriate binding and provenance | Must not swap delivery channel for a new email or phone string |
+| TTL, attempt count | Server-managed configuration | Displays only the expiration returned by the server |
+| IP, User-Agent, device | Signals whose origin and reliability are evaluated | May supply reference data; cannot self-assert trusted device |
 
-Với recovery chưa có phiên đăng nhập đầy đủ, server có thể dùng một `recoveryContext` có quyền hạn chế. Context này phải gắn tài khoản và tiến trình phục hồi từ trước; biết một email hoặc đoán được account ID chưa đủ để truy cập API step-up dành cho phiên đã xác lập.
+For recovery without a full login session, the server can use a restricted `recoveryContext`. This context must bind the account and recovery workflow beforehand; knowing an email or guessing an account ID is insufficient to access step-up APIs intended for established sessions.
 
-### 3.2. Kiểm tra quyền trước khi tạo challenge
+### 3.2. Check Authorization Before Creating a Challenge
 
-Tạo challenge có thể gây side effect: gửi thông báo, tiêu tốn chi phí, tiết lộ credential hoặc thay thế một yêu cầu đang chờ. Vì vậy, server phải kiểm tra quyền tạo ngay tại endpoint creation.
+Creating a challenge can trigger side effects: sending notifications, incurring costs, disclosing credentials, or superseding a pending request. Therefore, the server must check creation authorization right at the creation endpoint.
 
-Ví dụ, một thành viên tenant A không được tạo challenge nhắm tới credential thuộc tenant B. Hành động gỡ MFA của người khác cũng không trở nên hợp lệ chỉ vì người yêu cầu sẵn sàng xác thực chính mình.
+For instance, a member of tenant A must not create a challenge targeting a credential belonging to tenant B. Removing someone else's MFA also does not become valid merely because the requester is willing to authenticate themselves.
 
-Bước tạo challenge kiểm tra khả năng bắt đầu hành động. Bước thực thi vẫn phải kiểm tra lại quyền hiện hành; quyền có thể bị thu hồi trong thời gian người dùng đang xác minh.
+The challenge creation step checks eligibility to initiate the action. The execution step must still re-check current permissions; permissions may be revoked while the user is verifying.
 
-## 4. Chốt policy trước khi sinh dữ liệu giao thức
+## 4. Lock In Policy Before Generating Protocol Data
 
-### 4.1. Tập phương thức được phép là kết quả của policy
+### 4.1. Allowed Method Set Is a Policy Output
 
-Một cách biểu diễn khái niệm:
+A conceptual expression:
 
 ```text
 eligibleMethods =
-    phương thức đạt yêu cầu của action
-  INTERSECT phương thức còn khả dụng cho account
-  INTERSECT phương thức được chấp nhận trong trạng thái recovery hiện tại
-  INTERSECT phương thức đáp ứng giới hạn theo tenant và rủi ro
+    methods meeting action requirements
+  INTERSECT methods currently usable for the account
+  INTERSECT methods accepted in the current recovery state
+  INTERSECT methods satisfying tenant and risk constraints
 ```
 
-Nếu một profile đòi hỏi tổ hợp nhiều bằng chứng, policy phải mô tả tổ hợp đó và điều kiện về tính độc lập. Không coi hai lần nhập cùng một mật khẩu là hai yếu tố; cũng không tự coi hai kênh có chung đường recovery là độc lập.
+If a profile requires combining multiple pieces of evidence, policy must describe that combination and independence conditions. Do not treat entering the same password twice as two factors; nor treat two channels sharing a recovery path as independent.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```yaml
 action: REMOVE_MFA_CREDENTIAL
@@ -125,35 +125,35 @@ allowRecoveryRestrictedSession: true
 onNoEligibleCredential: ROUTE_TO_RECOVERY_REVIEW
 ```
 
-Trong ví dụ này, phiên recovery bị hạn chế chỉ được phép bắt đầu một challenge phù hợp. Nó chưa có quyền gỡ MFA, và cờ cho phép bắt đầu không thay các kiểm tra security hold hay phạm vi phiên.
+In this example, a restricted recovery session is only allowed to initiate an appropriate challenge. It does not yet have permission to remove MFA, and the flag allowing initiation does not bypass security hold checks or session scope checks.
 
-### 4.2. Không có phương thức phù hợp là một kết quả hợp lệ
+### 4.2. Having No Eligible Method Is a Valid Outcome
 
-Khi người dùng mất toàn bộ phương thức đạt policy, server không nên tự đổi từ passkey sang email OTP cho tiện hoàn thành. Kết quả có thể là chuyển sang quy trình recovery riêng, chờ xác minh danh tính phù hợp, hoặc đưa thao tác vào trạng thái chờ xử lý.
+When the user loses all methods meeting policy, the server should not automatically switch from passkey to email OTP for completion convenience. The outcome may be transitioning to a dedicated recovery workflow, awaiting appropriate identity verification, or placing the operation into a pending review state.
 
-Đường recovery cần có tiêu chí kết thúc rõ ràng để tránh vòng lặp “muốn phục hồi factor phải dùng chính factor đã mất”. Tuy nhiên, giải quyết vòng lặp bằng cách tự chấp nhận một kênh yếu hơn là thay đổi mô hình tin cậy, cần được thiết kế thành policy có chủ đích.
+Recovery paths need clear completion criteria to avoid the loop "to recover a factor, you must use the lost factor." However, breaking that loop by silently accepting a weaker channel changes the trust model and must be designed as an intentional policy.
 
-Credential vừa được tạo trong một recovery chưa hoàn tất không tự đủ để phê chuẩn chính recovery đó. Sau khi một quy trình phục hồi hợp lệ kết thúc, policy có thể cho phép credential mới dùng cho các hành động nhất định; quyết định này phải dựa trên trạng thái và provenance rõ ràng.
+A credential newly created during an incomplete recovery is not by itself sufficient to approve that same recovery. After a valid recovery process concludes, policy may permit the new credential for certain actions; this decision must rest on explicit state and provenance.
 
-## 5. Binding: challenge phải thuộc đúng ngữ cảnh
+## 5. Binding: A Challenge Must Belong to the Exact Context
 
-### 5.1. Những ràng buộc cần lưu
+### 5.1. Bindings to Store
 
-| Binding | Nội dung cần xác định | Tấn công hoặc nhầm lẫn cần ngăn |
+| Binding | What to Specify | Attack or Confusion Prevented |
 | --- | --- | --- |
-| Subject | Account ID nội bộ và tenant | Dùng bằng chứng của B cho tài khoản A |
-| Session context | Context xác thực do server quản lý | Chuyển challenge sang một phiên không được phép |
-| Purpose | Ví dụ `REMOVE_MFA_CREDENTIAL` | Dùng xác minh xem dữ liệu để đổi factor |
-| Action context | Tài nguyên đích và dữ liệu quan trọng của thao tác | Xác minh gỡ factor X nhưng thực thi gỡ factor Y |
-| Policy snapshot | Phiên bản policy và yêu cầu đã chốt | Đổi phương thức hoặc bỏ UV sau khi đã phát challenge |
-| Security state | Phiên bản bảo mật tài khoản, recovery context và hold liên quan | Dùng challenge từ trước một sự kiện thu hồi |
-| Protocol context | Nonce, RP ID, cấu hình origin hoặc giao dịch của nhà cung cấp | Nhận phản hồi thuộc ceremony khác |
+| Subject | Internal account ID and tenant | Using B's evidence for account A |
+| Session context | Server-managed authentication context | Transferring a challenge to an unauthorized session |
+| Purpose | E.g., `REMOVE_MFA_CREDENTIAL` | Using data-viewing verification to swap a factor |
+| Action context | Target resource and critical operation data | Verifying to remove factor X while executing removal of factor Y |
+| Policy snapshot | Policy version and locked-in requirements | Switching methods or dropping UV after issuing the challenge |
+| Security state | Account security version, recovery context, and relevant holds | Using a challenge created before a revocation event |
+| Protocol context | Nonce, RP ID, origin config, or provider transaction | Accepting a response from a different ceremony |
 
-Một `challengeId` khó đoán chỉ giúp chống dò tìm. Nó không thay thế các binding trên. Endpoint lấy trạng thái hoặc gửi đáp án vẫn phải kiểm tra người gọi có quyền truy cập challenge đó.
+An unpredictable `challengeId` only resists enumeration. It does not replace the bindings above. Endpoints checking status or submitting responses must still verify the caller is authorized to access that challenge.
 
-### 5.2. Giữ action context bất biến
+### 5.2. Keep Action Context Immutable
 
-Ví dụ một bản ghi thao tác ở server:
+Example of a server-side operation record:
 
 ```json
 {
@@ -167,27 +167,27 @@ Ví dụ một bản ghi thao tác ở server:
 }
 ```
 
-Challenge tham chiếu đúng `actionContextId` và `version`. Nếu người dùng đổi sang gỡ một credential khác, server tạo context mới hoặc tăng version và vô hiệu hóa challenge không còn phù hợp.
+The challenge references that exact `actionContextId` and `version`. If the user switches to removing a different credential, the server creates a new context or increments the version and invalidates obsolete challenges.
 
-Có thể lưu thêm digest của dữ liệu đã chuẩn hóa để phát hiện sai khác giữa các bước. Digest phải được server tính từ representation ổn định; một chuỗi hash do client gửi không chứng minh action chưa bị sửa. Hash cũng không làm dữ liệu cá nhân có không gian giá trị nhỏ trở thành bí mật.
+A digest of canonicalized data can also be stored to detect discrepancies between steps. The digest must be computed by the server from a stable representation; a hash string sent by the client does not prove the action is unmodified. Hashing also does not make low-entropy personal data secret.
 
-OWASP yêu cầu việc cấp quyền giao dịch và lựa chọn phương thức được thực thi phía server, đồng thời bảo vệ dữ liệu giao dịch khỏi thay đổi giữa các bước. Các binding trong bài là một cách triển khai các mục tiêu đó cho thao tác recovery. [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
+OWASP requires transaction authorization and method selection to be enforced server-side, while protecting transaction data from alteration between steps. The bindings in this lesson are one way to implement those goals for recovery operations. [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
 
-### 5.3. Binding phiên khi session được xoay
+### 5.3. Session Binding When Sessions Rotate
 
-Không nên dùng IP làm khóa gắn phiên duy nhất: mạng di động, VPN và NAT có thể làm IP thay đổi hoặc nhiều người dùng chung một IP. Raw session cookie cũng không nên được sao chép vào bản ghi challenge.
+Do not use IP as the sole session-binding key: mobile networks, VPNs, and NAT can change IPs or put many users behind one IP. Raw session cookies should also not be copied into challenge records.
 
-Một thiết kế có thể dùng `sessionContextRef` do server quản lý. Nếu session cookie được xoay có kiểm soát trong cùng tiến trình, server quyết định context nào còn kế thừa challenge. Khi logout, thu hồi phiên hoặc có sự kiện compromise, context liên quan phải bị vô hiệu hóa theo policy.
+A design can use a server-managed `sessionContextRef`. If a session cookie undergoes controlled rotation within the same workflow, the server decides which context inherits the challenge. Upon logout, session revocation, or compromise events, related contexts must be invalidated per policy.
 
-Không tự chia sẻ mọi challenge cho toàn bộ một session family. Phạm vi kế thừa phải được định nghĩa rõ, tránh cho một phiên khác nhận quyền từ yêu cầu nhạy cảm mà nó không khởi tạo.
+Do not automatically share all challenges across an entire session family. Inheritance scope must be explicitly defined to prevent another session from receiving permissions from a sensitive request it did not initiate.
 
-## 6. Sinh nonce và phân biệt dữ liệu công khai với bí mật
+## 6. Generating Nonces and Separating Public Data from Secrets
 
-### 6.1. Nonce phải do server sinh bằng CSPRNG
+### 6.1. Nonces Must Be Server-Generated Using a CSPRNG
 
-Với challenge mật mã, dùng bộ sinh số ngẫu nhiên an toàn. Không suy ra nonce từ timestamp, account ID, số thứ tự, IP hoặc hash của những giá trị có thể dự đoán.
+For cryptographic challenges, use a secure random number generator. Never derive nonces from timestamps, account IDs, sequence numbers, IPs, or hashes of predictable values.
 
-Ví dụ Java chỉ minh họa việc tạo giá trị ngẫu nhiên, chưa phải một dịch vụ step-up hoàn chỉnh:
+The Java example illustrates only random value generation, not a complete step-up service:
 
 ```java
 import java.security.SecureRandom;
@@ -208,64 +208,64 @@ public final class ChallengeRandom {
 }
 ```
 
-Thiết kế minh họa dùng hai lần sinh độc lập: một giá trị cho ID tra cứu và một giá trị cho nonce WebAuthn. Không dùng giá trị ngẫu nhiên công khai làm bí mật OTP hoặc token recovery ở bước khác.
+The illustrative design uses two independent generations: one value for the lookup ID and one value for the WebAuthn nonce. Do not use a public random value as an OTP secret or recovery token in another step.
 
-WebAuthn yêu cầu challenge có đủ entropy chống đoán, khuyến nghị độ dài ít nhất 16 byte và yêu cầu RP kiểm tra challenge khi xác minh assertion. Ví dụ 32 byte ở đây là lựa chọn triển khai. Thời hạn lưu tại server vẫn cần thiết bên cạnh nonce. [W3C — WebAuthn, Cryptographic Challenges](https://www.w3.org/TR/webauthn-3/#sctn-cryptographic-challenges)
+WebAuthn requires challenges to have sufficient entropy to prevent guessing, recommends at least 16 bytes, and requires the RP to verify the challenge when validating the assertion. The 32-byte example here is an implementation choice. Server-side expiration tracking is still needed alongside the nonce. [W3C — WebAuthn, Cryptographic Challenges](https://www.w3.org/TR/webauthn-3/#sctn-cryptographic-challenges)
 
-### 6.2. Không phải giá trị nào cũng phải được che giấu giống nhau
+### 6.2. Not Every Value Needs the Same Hiding Rules
 
-| Giá trị | Có trả về trình duyệt không? | Cách bảo vệ chính |
+| Value | Returned to Browser? | Primary Protection |
 | --- | --- | --- |
-| Nonce WebAuthn | Có, nó là đầu vào công khai của ceremony | Không đoán được trước, binding và đối chiếu chính xác |
-| Challenge ID | Có, để tham chiếu yêu cầu | Không cấp quyền chỉ vì biết ID; kiểm tra context |
-| Mã gửi ngoài băng | Không trả cùng response creation cho bên đang bị yêu cầu chứng minh kênh | Chuyển qua kênh được chọn, bảo vệ bí mật, giới hạn thử |
-| TOTP seed | Không | Quản lý như bí mật credential, không đưa vào challenge mới |
-| Mật khẩu hiện hành | Không trả về | Chỉ thu nhận qua luồng bảo vệ và verifier phù hợp |
-| Session secret | Không sao chép vào payload challenge | Cookie hoặc cơ chế phiên được quản lý riêng |
+| WebAuthn nonce | Yes, it is a public ceremony input | Unpredictability, binding, and exact matching |
+| Challenge ID | Yes, to reference the request | Do not grant authority merely for knowing the ID; check context |
+| Out-of-band code | Do not return in the creation response to the party being asked to prove the channel | Deliver over selected channel, protect secret, limit attempts |
+| TOTP seed | No | Manage as a credential secret; never place in new challenges |
+| Current password | No | Collect only via protected flow and proper verifier |
+| Session secret | Do not copy into challenge payload | Separately managed cookie or session mechanism |
 
-Băm thường một mã ngắn không ngăn được việc thử hết không gian mã nếu database bị lộ. Với mã do server sinh và cần đối chiếu, một phương án là lưu HMAC gắn với challenge và mục đích, dùng khóa nằm ngoài kho dữ liệu challenge. Phương án này vẫn cần quản lý khóa, so sánh an toàn và giới hạn số lần thử trực tuyến.
+Plainly hashing a short code does not stop exhaustive guessing of the code space if the database leaks. For server-generated codes requiring comparison, one approach is storing an HMAC bound to the challenge and purpose using a key outside the challenge data store. This approach still requires key management, constant-time comparison, and online attempt limits.
 
-Không áp dụng cách lưu OTP mới này cho secret dài hạn của TOTP. Verifier TOTP có yêu cầu lưu trữ và sử dụng seed riêng.
+Do not apply this transient OTP storage approach to long-lived TOTP secrets. TOTP verifiers have separate seed storage and usage requirements.
 
-## 7. Tạo tham số theo đúng phương thức
+## 7. Generating Method-Specific Parameters
 
-### 7.1. WebAuthn assertion
+### 7.1. WebAuthn Assertion
 
-Tại bước creation, server chọn những credential thuộc đúng tài khoản và đạt policy, sinh nonce, lưu context, rồi trả request options. Ví dụ các dữ liệu cần chốt:
+At creation, the server selects credentials belonging to the right account and meeting policy, generates a nonce, saves the context, and returns request options. Examples of data to lock down:
 
-- `rpId` lấy từ cấu hình RP được tin cậy, phù hợp môi trường và tenant.
-- `challenge` là nonce mới của ceremony.
-- `allowCredentials` được lọc theo subject và policy nếu luồng dùng danh sách credential cụ thể.
-- `userVerification` phản ánh yêu cầu của action, ví dụ `required`.
-- Danh sách origin được chấp nhận được giữ ở verifier; không lấy trực tiếp từ body request để tự cho phép origin mới.
+- `rpId` taken from trusted RP configuration matching the environment and tenant.
+- `challenge` as the ceremony's fresh nonce.
+- `allowCredentials` filtered by subject and policy if the flow uses an explicit credential list.
+- `userVerification` reflecting the action's requirement, e.g., `required`.
+- Allowed origins list kept at the verifier; never read directly from the request body to dynamically permit new origins.
 
-Không lấy `Host` hoặc các forwarded header chưa được xác thực làm nguồn cấu hình RP tùy ý. Sai trust boundary ở reverse proxy có thể làm cấu hình được suy ra từ dữ liệu do người gọi kiểm soát.
+Do not treat `Host` or unauthenticated forwarded headers as arbitrary RP configuration sources. A wrong trust boundary at a reverse proxy can cause configuration to be derived from caller-controlled data.
 
-Yêu cầu UV ở request options chưa thay việc kiểm tra cờ UV tại verifier. Verifier còn phải kiểm tra challenge, origin, RP ID, credential, chữ ký và các điều kiện của giao thức. UP không thay UV. [W3C — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
+Requiring UV in request options does not replace checking the UV flag at the verifier. The verifier must also check challenge, origin, RP ID, credential, signature, and protocol conditions. UP does not substitute for UV. [W3C — Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
 
-Challenge gắn với action ở server giúp ngăn dùng assertion sai phạm vi. Điều đó chưa chứng minh người dùng đã nhìn thấy và hiểu từng chi tiết của thao tác trong một màn hình đáng tin cậy. Nếu cần chấp thuận nội dung giao dịch, phải thiết kế thêm bước hiển thị và xác nhận phù hợp.
+Binding the challenge to an action on the server prevents out-of-scope assertion reuse. That alone does not prove the user saw and understood every detail of the operation on a trusted screen. If transaction content confirmation is needed, appropriate display and confirmation steps must be designed.
 
-### 7.2. TOTP hoặc xác minh lại mật khẩu
+### 7.2. TOTP or Password Re-Verification
 
-Server tạo bản ghi chờ xác minh cho credential hiện hành; không gửi TOTP seed hoặc hash mật khẩu ra client. Việc đổi `method` ở request verify không được biến challenge mật khẩu thành challenge TOTP hoặc ngược lại.
+The server creates a pending verification record for the current credential; never send the TOTP seed or password hash to the client. Changing `method` in the verify request must not turn a password challenge into a TOTP challenge or vice versa.
 
-Với TOTP, trạng thái chống dùng lại phải gắn với credential và lần mã có hiệu lực, không chỉ với một challenge ID. Nếu chỉ đánh dấu từng challenge đã dùng, cùng một mã có thể vượt qua hai challenge được tạo gần nhau.
+For TOTP, replay protection state must be bound to the credential and valid code time-step, not just a challenge ID. Marking only individual challenges as used allows the same code to pass two challenges created close together.
 
-Theo NIST, một OTP phải chỉ được chấp nhận một lần khi còn hiệu lực; mã nhập thủ công không được coi là chống phishing. Do đó, việc gắn TOTP với `actionContextId` ở server không tự tạo binding mật mã giữa mã và nội dung hành động. [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
+According to NIST, an OTP must be accepted only once within its validity window; manually entered codes are not considered phishing-resistant. Therefore, binding TOTP to `actionContextId` on the server does not create cryptographic binding between the code and the action payload. [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
 
-### 7.3. Mã gửi ngoài băng, push và recovery code
+### 7.3. Out-of-Band Codes, Push, and Recovery Codes
 
-Khi policy cho phép cơ chế ngoài băng, server chọn endpoint đã có binding phù hợp, sinh bí mật hoặc tạo giao dịch theo giao thức của nhà cung cấp, và lưu tham chiếu chuyển phát. Response creation chỉ trả metadata cần thiết, chẳng hạn kênh đã che bớt ký tự và trạng thái đang gửi.
+When policy permits out-of-band mechanisms, the server selects an endpoint with appropriate binding, generates a secret or creates a provider transaction per the provider's protocol, and stores a delivery reference. The creation response returns only necessary metadata, such as the masked channel and sending status.
 
-Không mặc nhiên đưa email vào tập phương thức step-up mạnh. NIST không cho phép email làm out-of-band authentication trong phạm vi yêu cầu đó, đồng thời phân biệt mã xác nhận email và mã recovery với quá trình xác thực này. Nếu ứng dụng dùng email trong recovery, phải giữ đúng vai trò và giới hạn của bằng chứng. [NIST SP 800-63B-4 — Out-of-Band Devices](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#out-of-band-devices)
+Do not include email in strong step-up methods by default. NIST does not allow email as out-of-band authentication within that requirement scope, while distinguishing email confirmation codes and recovery codes from that authentication process. If an application uses email in recovery, it must preserve the proper role and limits of that evidence. [NIST SP 800-63B-4 — Out-of-Band Devices](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#out-of-band-devices)
 
-Với push, cần gắn thông báo với đúng giao dịch và tài khoản, giới hạn tần suất, đồng thời hiển thị mục đích rõ ràng để giảm việc chấp nhận theo thói quen. Không coi việc nhà cung cấp nhận request là người dùng đã xác thực.
+For push notifications, bind the prompt to the exact transaction and account, rate-limit frequency, and clearly display the purpose to reduce habitual approval. Do not treat the provider accepting the request as user authentication.
 
-Recovery code đã cấp trước đó cũng có thể là đầu vào cho một nhánh phục hồi riêng. Không tạo recovery code mới rồi yêu cầu người gọi nhập lại chính code vừa nhận trong response để chứng minh quyền sở hữu tài khoản.
+Previously issued recovery codes can also be input to a dedicated recovery branch. Never generate a new recovery code and then ask the caller to re-enter that exact code returned in the response to prove account ownership.
 
-## 8. Bản ghi challenge cần những gì?
+## 8. What Should a Challenge Record Contain?
 
-Một bản ghi phía server có thể có dạng sau. Tên và ID đều là giá trị minh họa:
+A server-side record may look like the following. Names and IDs are illustrative values:
 
 ```json
 {
@@ -296,30 +296,30 @@ Một bản ghi phía server có thể có dạng sau. Tên và ID đều là gi
 }
 ```
 
-Không trả nguyên bản ghi này cho trình duyệt. Account reference, policy chi tiết, bộ đếm và trạng thái nội bộ không phải dữ liệu giao diện mặc định.
+Do not return this entire record to the browser. Internal account references, detailed policy, counters, and internal states are not default UI data.
 
-Các version giúp phát hiện thay đổi giữa creation và verification. Trong thiết kế bảo thủ, bất kỳ thay đổi liên quan trong tập credential đều làm challenge cũ không còn hợp lệ. Thiết kế khác có thể dùng version theo credential cụ thể, miễn quy tắc vô hiệu hóa được thực thi nhất quán.
+Versions help detect changes between creation and verification. In a conservative design, any relevant change in the credential set invalidates older challenges. Other designs may version per specific credential, provided invalidation rules are enforced consistently.
 
-Policy snapshot giữ lại yêu cầu đã chốt, nhưng không phải giấy phép bỏ qua policy hiện hành. Nếu policy mới nghiêm ngặt hơn, tài khoản bị hold hoặc credential đã bị thu hồi, verifier phải đánh giá lại hoặc yêu cầu tạo challenge mới theo quy tắc đã định.
+The policy snapshot retains locked-in requirements, but it is not a license to ignore current policy. If a newer policy is stricter, the account is placed on hold, or the credential is revoked, the verifier must re-evaluate or require creating a new challenge per defined rules.
 
-Token có chữ ký có thể mang một phần context, nhưng chữ ký chỉ bảo vệ tính toàn vẹn của token. Nó không tự bảo đảm token chưa được dùng, phiên chưa bị thu hồi hoặc action vẫn hợp lệ. Yêu cầu dùng một lần và thu hồi tức thời vẫn cần trạng thái hoặc cơ chế tương đương ở server.
+A signed token can carry part of the context, but the signature only protects token integrity. It does not guarantee the token is unused, the session is unrevoked, or the action remains valid. Single-use enforcement and immediate revocation still require server-side state or an equivalent mechanism.
 
-## 9. Vòng đời, TTL và tính dùng một lần
+## 9. Lifecycle, TTL, and Single-Use Enforcement
 
-### 9.1. Mô hình trạng thái minh họa
+### 9.1. Illustrative State Model
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_DELIVERY: Tạo cho phương thức cần gửi
-    [*] --> ACTIVE: Tạo cho WebAuthn hoặc nhập credential
-    PENDING_DELIVERY --> ACTIVE: Được phép nhận phản hồi theo giao thức
-    PENDING_DELIVERY --> DELIVERY_FAILED: Không thể chuyển phát
-    PENDING_DELIVERY --> EXPIRED: Hết hạn
-    PENDING_DELIVERY --> CANCELLED: Bị thay thế hoặc thu hồi
-    ACTIVE --> SATISFIED: Bằng chứng được chấp nhận và ghi nhận nguyên tử
-    ACTIVE --> EXPIRED: Hết hạn
-    ACTIVE --> LOCKED: Hết ngân sách thử
-    ACTIVE --> CANCELLED: Context hoặc trạng thái bảo mật thay đổi
+    [*] --> PENDING_DELIVERY: Created for delivery-based method
+    [*] --> ACTIVE: Created for WebAuthn or credential entry
+    PENDING_DELIVERY --> ACTIVE: Ready to accept response per protocol
+    PENDING_DELIVERY --> DELIVERY_FAILED: Cannot deliver
+    PENDING_DELIVERY --> EXPIRED: Expired
+    PENDING_DELIVERY --> CANCELLED: Superseded or revoked
+    ACTIVE --> SATISFIED: Evidence accepted and recorded atomically
+    ACTIVE --> EXPIRED: Expired
+    ACTIVE --> LOCKED: Attempt budget exhausted
+    ACTIVE --> CANCELLED: Context or security state changed
     SATISFIED --> [*]
     EXPIRED --> [*]
     LOCKED --> [*]
@@ -327,38 +327,38 @@ stateDiagram-v2
     DELIVERY_FAILED --> [*]
 ```
 
-`SATISFIED` chỉ có nghĩa điều kiện xác minh của challenge đã được xử lý thành công. Nếu hệ thống cấp action grant ở bước này, việc ghi nhận grant và chuyển trạng thái phải nhất quán. Thực thi hành động nghiệp vụ là một bước riêng, vẫn phải kiểm tra và tiêu thụ grant theo phạm vi của nó.
+`SATISFIED` means only that the challenge's verification condition was processed successfully. If the system issues an action grant at this step, recording the grant and transitioning state must be consistent. Executing the business action is a separate step that must still check and consume the grant within its scope.
 
-Với cơ chế chuyển phát, cần định nghĩa chính xác khi nào được nhận phản hồi. Ví dụ, callback “nhà cung cấp nhận yêu cầu” chưa chắc đồng nghĩa thông điệp đã tới người dùng. Trạng thái chuyển phát không được dùng làm evidence xác thực.
+For delivery mechanisms, define precisely when responses are accepted. For instance, a "provider accepted request" callback does not necessarily mean the message reached the user. Delivery status must never be used as authentication evidence.
 
-### 9.2. Server là nơi quyết định hết hạn
+### 9.2. The Server Decides Expiration
 
-Ví dụ TTL năm phút trong bài không phải mặc định áp dụng cho mọi phương thức. TTL phải phù hợp với giao thức, yêu cầu an toàn, độ trễ chuyển phát và khả năng sử dụng.
+The five-minute TTL example in this lesson is not a default for every method. TTL must fit the protocol, security requirements, delivery latency, and usability.
 
-Một thiết kế có thể tính:
+One design can compute:
 
 ```text
 expiresAt = min(
-    createdAt + ttlCuaPhuongThuc,
+    createdAt + methodTtl,
     actionContext.expiresAt,
     sessionContext.absoluteExpiresAt,
-    recoveryContext.expiresAt neu co
+    recoveryContext.expiresAt if present
 )
 ```
 
-Các node dùng nguồn thời gian được quản lý nhất quán; quyết định chấp nhận phải kiểm tra thời hạn ngay tại thao tác xác minh. Database TTL hoặc job dọn dẹp chỉ phục vụ lưu trữ, không phải cơ chế từ chối challenge hết hạn.
+Nodes use a consistently managed time source; acceptance decisions must check expiration right at the verification operation. Database TTLs or cleanup jobs are for storage hygiene only, not mechanisms to reject expired challenges.
 
-`timeout` của giao diện WebAuthn hoặc bộ đếm trên màn hình không thay `expiresAt` ở server. Gửi lại mã, retry HTTP hoặc chậm callback cũng không được âm thầm gia hạn thời gian vô hạn.
+WebAuthn UI `timeout` or on-screen timers do not replace `expiresAt` on the server. Resending codes, HTTP retries, or delayed callbacks also must not silently extend lifetime indefinitely.
 
-### 9.3. Dùng một lần phải chịu được request đồng thời
+### 9.3. Single-Use Must Withstand Concurrent Requests
 
-Một kiểm tra “status đang ACTIVE” rồi cập nhật bằng hai thao tác rời rạc có thể cho hai request cùng thắng. Việc chấp nhận bằng chứng cần dùng transaction, compare-and-set hoặc cơ chế nguyên tử tương đương, có kiểm tra version và thời hạn.
+Checking "status is ACTIVE" followed by updating in two separate operations can allow two requests to win. Accepting evidence needs transactions, compare-and-set, or equivalent atomic mechanisms checking version and expiration.
 
-Tạo challenge phải chuẩn bị sẵn những trường cần cho bước đó. Một nonce ngẫu nhiên mạnh vẫn chưa đủ nếu verifier bỏ qua trạng thái đã dùng hoặc endpoint thực thi bỏ qua action binding.
+Challenge creation must prepare the fields needed for that step. Even a strong random nonce is insufficient if the verifier ignores used states or the execution endpoint ignores action binding.
 
-## 10. API creation: trả đủ để tiếp tục, không cấp quyền sớm
+## 10. Creation API: Return Enough to Proceed, Not Early Authorization
 
-### 10.1. Request minh họa
+### 10.1. Illustrative Request
 
 ```http
 POST /v1/step-up/challenges HTTP/1.1
@@ -372,13 +372,13 @@ X-CSRF-Token: session-bound-csrf-token
 }
 ```
 
-Ví dụ giả định API dùng cookie phiên, nên phải có bảo vệ CSRF phù hợp. API dùng cơ chế khác cần bảo vệ tương ứng với cách credential được gửi. Challenge nonce không thay thế CSRF token.
+The example assumes the API uses session cookies, so appropriate CSRF protection is required. APIs using other mechanisms require protections matching how credentials are sent. The challenge nonce does not replace the CSRF token.
 
-Server tìm account và tenant từ context đã xác thực, kiểm tra quyền với action context, rồi mới xử lý `preferredMethod`. Client không được gửi thêm trường để tắt UV, thay tài khoản hoặc sửa hạn mức; schema nên kiểm soát rõ các trường được nhận.
+The server resolves account and tenant from the authenticated context, verifies permissions against the action context, and only then processes `preferredMethod`. The client must not send extra fields to disable UV, switch accounts, or alter limits; the schema should strictly control accepted fields.
 
-Không dùng GET để tạo challenge có side effect. Đồng thời giới hạn kích thước request và số request đang xử lý để endpoint không trở thành nguồn làm cạn tài nguyên.
+Do not use GET to create challenges with side effects. Also limit request size and in-flight requests so the endpoint does not become a resource-exhaustion vector.
 
-### 10.2. Response cho WebAuthn
+### 10.2. Response for WebAuthn
 
 ```http
 HTTP/1.1 201 Created
@@ -391,7 +391,7 @@ Content-Type: application/json
   "expiresAt": "2026-11-23T09:05:00Z",
   "actionSummary": {
     "type": "REMOVE_MFA_CREDENTIAL",
-    "label": "Gỡ ứng dụng xác thực cũ"
+    "label": "Remove old authenticator app"
   },
   "method": "WEBAUTHN_ASSERTION",
   "publicKey": {
@@ -409,43 +409,43 @@ Content-Type: application/json
 }
 ```
 
-Các chuỗi biểu diễn nonce và credential ID ở ví dụ là placeholder, không phải dữ liệu để chạy trực tiếp. JSON là định dạng truyền của API ứng dụng; phía trình duyệt phải chuyển các trường byte về kiểu dữ liệu mà WebAuthn yêu cầu bằng cơ chế chuyển đổi hoặc thư viện phù hợp. Ý nghĩa của các trường request options được mô tả trong tài liệu API trình duyệt. [MDN — PublicKeyCredentialRequestOptions](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialRequestOptions)
+The nonce and credential ID strings in the example are placeholders, not directly runnable data. JSON is the application API's transport format; on the browser side, byte fields must be converted to the types WebAuthn expects using appropriate conversion helpers or libraries. The meaning of request option fields is described in the browser API documentation. [MDN — PublicKeyCredentialRequestOptions](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialRequestOptions)
 
-`timeout` ở ví dụ là gợi ý chờ 120 giây cho giao diện; trình duyệt có thể điều chỉnh, còn server giữ giới hạn tuyệt đối riêng. Nếu giao diện hết thời gian, client không được tự sửa timeout hoặc TTL để làm mới challenge cũ; nó phải theo quy tắc retry hoặc tạo lại của server. [MDN — timeout](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialRequestOptions#timeout)
+`timeout` in the example is a 120-second UI wait hint; browsers may adjust it, while the server enforces its own absolute limit. If the UI times out, the client must not alter timeout or TTL to refresh an old challenge; it must follow the server's retry or recreation rules. [MDN — timeout](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialRequestOptions#timeout)
 
-Không đưa `stepUpPassed`, access token có quyền cao hơn hoặc action grant vào response creation. Với phương thức cần gửi thông điệp, API có thể trả `202 Accepted` và `PENDING_DELIVERY`, kèm endpoint lấy trạng thái có kiểm tra quyền.
+Never include `stepUpPassed`, higher-privilege access tokens, or action grants in the creation response. For methods requiring message delivery, the API can return `202 Accepted` and `PENDING_DELIVERY`, paired with an authorization-checked status endpoint.
 
-## 11. Trình tự xử lý và ranh giới transaction
+## 11. Processing Sequence and Transaction Boundaries
 
-### 11.1. Luồng creation
+### 11.1. Creation Flow
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Step-up API
-    participant P as Policy và Risk
-    participant D as Kho trạng thái
-    participant W as Delivery worker
-    C->>A: Yêu cầu tạo challenge cho actionContext
-    A->>D: Kiểm tra principal, action, credential và version
-    A->>P: Tính yêu cầu bằng chứng và phương thức hợp lệ
-    P-->>A: Yêu cầu và policy version
-    A->>D: Transaction: kiểm tra lại version, idempotency, hạn mức
-    A->>D: Lưu challenge và outbox nếu cần chuyển phát
-    D-->>A: Commit thành công
-    A-->>C: ID, phương thức, trạng thái, thời hạn
-    opt Phương thức cần thông điệp ngoài băng
-        W->>D: Nhận công việc đã commit
-        W->>W: Gửi qua kênh đã được chọn
-        W->>D: Cập nhật trạng thái chuyển phát có điều kiện
+    participant P as Policy & Risk
+    participant D as State Store
+    participant W as Delivery Worker
+    C->>A: Request challenge creation for actionContext
+    A->>D: Check principal, action, credential, and versions
+    A->>P: Compute evidence requirements and valid methods
+    P-->>A: Requirements and policy version
+    A->>D: Transaction: re-check versions, idempotency, rate limits
+    A->>D: Save challenge and outbox if delivery needed
+    D-->>A: Commit succeeded
+    A-->>C: ID, method, status, expiration
+    opt Method requires out-of-band message
+        W->>D: Pick up committed job
+        W->>W: Send via selected channel
+        W->>D: Conditionally update delivery status
     end
 ```
 
-Nếu đánh giá rủi ro diễn ra ngoài transaction, phải kiểm tra lại các version liên quan trước khi commit. Không giữ transaction database mở trong suốt thời gian chờ nhà cung cấp SMS hoặc push.
+If risk evaluation occurs outside the transaction, re-check relevant versions before committing. Do not hold a database transaction open while waiting on an SMS or push provider.
 
-Một mã có thể được gửi thành công dù request creation gặp lỗi sau đó. Vì thế cần lưu challenge bền vững trước khi phát side effect, chẳng hạn bằng transactional outbox. Event chuyển phát chứa tham chiếu và dữ liệu tối thiểu; nếu worker cần bí mật, dùng cơ chế mã hóa hoặc kho bí mật tạm thời có thời hạn, thay vì ghi mã rõ vào log và hệ thống analytics.
+A code could be sent successfully even if the creation request fails afterward. Therefore, persist the challenge durably before emitting side effects, such as via a transactional outbox. Delivery events should hold minimal data and references; if a worker needs a secret, use encryption or a short-lived secret store rather than logging plaintext codes or sending them to analytics systems.
 
-### 11.2. Mã giả cho phần quyết định
+### 11.2. Pseudocode for Decision Logic
 
 ```text
 createChallenge(request, callerContext):
@@ -483,111 +483,111 @@ createChallenge(request, callerContext):
     return minimalPublicCreationResult(candidate)
 ```
 
-Các hàm trong mã giả là trách nhiệm thiết kế, không phải thư viện có sẵn. Nếu transaction rollback, không được gửi một thông điệp mới dựa trên candidate chưa commit. Việc sinh nonce rồi bỏ candidate khi gặp idempotent retry không làm nonce đó trở thành challenge hợp lệ.
+Functions in the pseudocode represent design responsibilities, not a ready-made library. If the transaction rolls back, no new message may be sent based on the uncommitted candidate. Generating a nonce and discarding the candidate upon hitting an idempotent retry does not make that nonce a valid challenge.
 
-## 12. Idempotency, nhiều tab và chống lạm dụng
+## 12. Idempotency, Multiple Tabs, and Anti-Abuse
 
-### 12.1. Retry không được tạo thêm yêu cầu xác thực
+### 12.1. Retries Must Not Create Extra Verification Requests
 
-Người dùng bấm lại vì mạng chậm không nên nhận năm push hoặc năm SMS khác nhau. Một idempotency key phải được scope ít nhất theo caller context và endpoint, đồng thời lưu fingerprint của request đã được server chuẩn hóa.
+A user clicking again due to a slow network should not receive five different pushes or five SMS messages. An idempotency key must be scoped at least by caller context and endpoint, while storing a fingerprint of the server-canonicalized request.
 
-| Tình huống | Xử lý minh họa |
+| Scenario | Illustrative Handling |
 | --- | --- |
-| Cùng key, cùng context và cùng request | Trả kết quả creation đã lưu, không gửi thêm |
-| Cùng key nhưng khác action hoặc phương thức | Từ chối xung đột, không diễn giải lại key |
-| Cùng key nhưng caller context không còn hợp lệ | Không trả dữ liệu chỉ vì key đã đúng |
-| Challenge của key đã hết hạn hoặc kết thúc | Trả trạng thái phù hợp; yêu cầu key mới nếu bắt đầu lại |
-| Hai request đồng thời dùng cùng key | Unique constraint hoặc cơ chế nguyên tử cho một kết quả duy nhất |
+| Same key, same context, and same request | Return stored creation result; do not send again |
+| Same key but different action or method | Reject conflict; do not reinterpret key |
+| Same key but caller context no longer valid | Do not return data merely because the key matched |
+| Key's challenge expired or terminated | Return appropriate status; require a new key to restart |
+| Two concurrent requests using the same key | Unique constraint or atomic mechanism yielding a single result |
 
-Idempotency của creation không phải idempotency của verification hay của hành động nghiệp vụ. Không trả lại một grant có thể dùng tiếp chỉ vì client lặp lại request tạo challenge cũ.
+Creation idempotency is not verification idempotency or business-action idempotency. Do not return a still-usable grant simply because the client replayed an old challenge-creation request.
 
-### 12.2. Quy tắc nhiều challenge phải có chủ đích
+### 12.2. Multiple-Challenge Rules Must Be Intentional
 
-Một lựa chọn là chỉ có một challenge hoạt động cho cùng `(account, sessionContext, actionContext, purpose)`. Nếu thay thế, challenge cũ chuyển sang `CANCELLED`; ngân sách thử và giới hạn chuyển phát vẫn được giữ ở phạm vi phù hợp.
+One option is permitting only one active challenge per `(account, sessionContext, actionContext, purpose)`. Upon replacement, the old challenge transitions to `CANCELLED`; attempt budgets and delivery limits remain preserved within appropriate scopes.
 
-Quy tắc này cần khóa hoặc ràng buộc nhất quán để hai node không cùng tạo hai bản ghi hoạt động. Nếu ứng dụng cho phép nhiều challenge song song, mỗi challenge vẫn phải có nonce và trạng thái riêng, còn hạn mức tổng không được nhân theo số challenge.
+This rule requires locking or consistent constraints so two nodes do not both create two active records. If an application permits multiple concurrent challenges, each challenge must still have its own nonce and state, and aggregate limits must not multiply with challenge count.
 
-Kẻ có session bị đánh cắp có thể liên tục thay challenge để làm phiền người dùng thật. Vì vậy, thay thế và hủy cũng cần kiểm tra quyền, cooldown và giới hạn; không cho thao tác không đáng tin vô hiệu hóa hàng loạt tiến trình hợp lệ.
+An attacker holding a stolen session might repeatedly replace challenges to harass the legitimate user. Therefore, replacement and cancellation also need permission checks, cooldowns, and limits; do not allow untrusted operations to bulk-invalidate legitimate workflows.
 
-### 12.3. Giới hạn phải tồn tại ngoài vòng đời một challenge
+### 12.3. Limits Must Outlive a Single Challenge Lifecycle
 
-Nên xem riêng các ngân sách:
+Separate budgets should be considered:
 
-- Tần suất tạo challenge theo account, session context, tenant và nguồn truy cập.
-- Số challenge đang hoạt động và chi phí lưu trữ.
-- Tần suất gửi, gửi lại và chi phí theo kênh hoặc nhà cung cấp.
-- Số lần thử xác minh theo credential, account và cửa sổ thời gian.
-- Tín hiệu lạm dụng toàn hệ thống, chẳng hạn nhiều tài khoản bị nhắm từ cùng một nguồn.
+- Challenge creation rate by account, session context, tenant, and access source.
+- Active challenge count and storage cost.
+- Send rate, resend rate, and cost by channel or provider.
+- Verification attempts by credential, account, and time window.
+- System-wide abuse signals, such as multiple accounts targeted from the same source.
 
-IP là một tín hiệu bổ sung; chỉ giới hạn theo IP có thể ảnh hưởng người dùng chung NAT và vẫn bỏ lọt tấn công phân tán. Ngược lại, khóa tài khoản cứng chỉ từ request creation có thể tạo điều kiện từ chối dịch vụ.
+IP is an auxiliary signal; limiting solely by IP can affect users behind shared NAT while missing distributed attacks. Conversely, hard-locking an account solely from challenge creation requests can create denial-of-service conditions.
 
-NIST cũng yêu cầu giữ bộ đếm thất bại khi sinh bí mật ngoài băng mới. [NIST — Out-of-Band Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#out-of-band-verifiers)
+NIST also requires preserving failed-attempt counters when generating a new out-of-band secret. [NIST — Out-of-Band Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#out-of-band-verifiers)
 
-Gửi lại mã phải có quy tắc rõ: gửi lại cùng bí mật còn hiệu lực, hoặc thay bằng bí mật mới và vô hiệu hóa bản cũ. Cả hai cách đều không được reset ngân sách thử hay kéo dài tiến trình vô hạn. Với nhà cung cấp không hỗ trợ idempotency, worker có thể gửi trùng sau lỗi không rõ kết quả; thiết kế phải chấp nhận khả năng đó thay vì hứa chuyển phát đúng một lần tuyệt đối.
+Resending codes must follow clear rules: resend the same still-valid secret, or replace it with a new secret and invalidate the old one. Neither approach may reset the attempt budget or extend the process indefinitely. With providers lacking idempotency support, workers may send duplicates after ambiguous errors; the design must tolerate that possibility rather than promising strict exactly-once delivery.
 
-## 13. Gắn với recovery và kiểm soát session
+## 13. Integration with Recovery and Session Controls
 
-### 13.1. Theo dõi provenance của credential
+### 13.1. Track Credential Provenance
 
-Xét diễn tiến sau:
+Consider the following sequence:
 
 ```text
-09:00  Tài khoản bắt đầu recovery vì mất TOTP.
-09:02  Một email mới được nhập trong recovery.
-09:03  Người yêu cầu chứng minh đọc được email mới.
-09:04  Người yêu cầu xin gỡ TOTP cũ.
+09:00  Account begins recovery due to lost TOTP.
+09:02  A new email is entered during recovery.
+09:03  Requester proves ability to read the new email.
+09:04  Requester asks to remove the old TOTP.
 ```
 
-Bằng chứng ở 09:03 không tự đủ cho thao tác ở 09:04. Khi tạo challenge, policy phải biết kênh nào có trước recovery, kênh nào vừa được thêm, đã được gắn bằng cơ sở tin cậy nào và có còn nằm trong thời gian hạn chế hay không.
+The evidence at 09:03 is not by itself sufficient for the operation at 09:04. When creating a challenge, policy must know which channels existed before recovery, which were newly added, what trust basis bound them, and whether they remain in a restricted window.
 
-Nếu có passkey dự phòng đã đăng ký và còn đạt policy, hệ thống có thể tạo assertion challenge với passkey đó. Nếu không còn phương thức phù hợp, chuyển sang recovery riêng và giữ đúng giới hạn của phiên hiện tại.
+If a previously registered backup passkey exists and still satisfies policy, the system can create an assertion challenge for that passkey. If no suitable method remains, transition to dedicated recovery and maintain the current session's restrictions.
 
-Không bắt mọi tài khoản phải cung cấp giấy tờ tùy thân khi dịch vụ chưa từng thiết lập quan hệ định danh phù hợp. Xác minh danh tính phục vụ recovery cần có cơ sở so khớp và chính sách bảo vệ dữ liệu, không phải cách lấp chỗ trống cho mọi challenge thất bại.
+Do not force every account to supply government IDs when the service has never established an appropriate identity binding. Identity verification for recovery needs a matching baseline and data protection policy, not a catch-all patch for every failed challenge.
 
-### 13.2. Creation phải chuẩn bị cho thu hồi
+### 13.2. Creation Must Prepare for Revocation
 
-Trong thời gian challenge còn sống, có thể xảy ra reset mật khẩu, thu hồi passkey, thay đổi quyền hoặc báo cáo compromise. Các bước verify và execute cần phát hiện những thay đổi này dựa trên trạng thái hiện hành và version đã lưu.
+While a challenge is alive, a password reset, passkey revocation, permission change, or compromise report may occur. Verification and execution steps must detect these changes using current state and stored versions.
 
-Nếu policy yêu cầu xoay session sau khi step-up thành công, việc chuyển quyền sang session mới phải được server kiểm soát. Không để client tự mang challenge sang một cookie hoặc recovery context tùy ý.
+If policy requires rotating the session after successful step-up, transferring authority to the new session must be server-controlled. Never let the client carry a challenge across to an arbitrary cookie or recovery context.
 
-Với thao tác gỡ MFA sau recovery, hệ thống có thể còn áp dụng thời gian chờ, thông báo qua kênh đã có hoặc yêu cầu xem xét rủi ro. Challenge hợp lệ không tự xóa các điều kiện này và không tự cho mọi session khác của tài khoản quyền cao hơn.
+For removing MFA after recovery, the system may still apply waiting periods, notifications via existing channels, or risk review requirements. A valid challenge does not automatically clear these conditions and does not grant higher privileges to other sessions on the account.
 
-## 14. Lỗi và dữ liệu vận hành
+## 14. Errors and Operational Data
 
-### 14.1. Hợp đồng lỗi phải phân biệt được nguyên nhân vận hành
+### 14.1. Error Contracts Must Distinguish Operational Causes
 
-| Tình huống | Quyết định ở server | Nội dung phù hợp cho người dùng |
+| Scenario | Server Decision | Appropriate Message for User |
 | --- | --- | --- |
-| Caller context không hợp lệ | Không tạo challenge | Yêu cầu bắt đầu lại phiên phù hợp |
-| Action context sai quyền hoặc không thuộc caller | Từ chối truy cập | Không tiết lộ tài nguyên của người khác |
-| Không có phương thức đạt policy | Không tự hạ yêu cầu | Hướng dẫn sang recovery hoặc hỗ trợ được phép |
-| Tài khoản đang có hold | Giữ hold | Thông báo thao tác đang chờ điều kiện bổ sung |
-| Vượt hạn mức creation hoặc chuyển phát | Không tạo side effect mới | Nêu thời điểm có thể thử lại khi phù hợp |
-| Nhà cung cấp chuyển phát lỗi | Giữ trạng thái nhất quán, retry có giới hạn | Cho biết chưa gửi được; chưa xác thực thành công |
-| Cấu hình phương thức hoặc kho trạng thái không khả dụng | Không tạo challenge thiếu binding | Báo tạm thời chưa thể xác minh |
+| Invalid caller context | Do not create challenge | Prompt to restart an appropriate session |
+| Action context lacks permission or does not belong to caller | Deny access | Do not disclose another user's resources |
+| No method satisfies policy | Do not automatically downgrade requirements | Guide to permitted recovery or support |
+| Account has an active hold | Maintain hold | Inform that the operation awaits additional conditions |
+| Creation or delivery rate limit exceeded | Create no new side effects | State when retry is possible when appropriate |
+| Delivery provider failure | Maintain consistent state, bounded retries | Indicate delivery failed; not yet verified |
+| Method config or state store unavailable | Do not create an unbound challenge | Report verification temporarily unavailable |
 
-Mã HTTP cụ thể thuộc hợp đồng API của hệ thống. Không trả exception, seed, OTP, danh sách credential đầy đủ hoặc lý do nội bộ có thể giúp dò tài khoản. Với endpoint recovery công khai, cần đặc biệt xem xét sự khác biệt về nội dung, thời gian phản hồi và side effect giữa tài khoản tồn tại và không tồn tại.
+Specific HTTP status codes belong to the system's API contract. Never return exceptions, seeds, OTPs, full credential lists, or internal reasons that aid account enumeration. For public recovery endpoints, specifically examine differences in content, response timing, and side effects between existing and non-existing accounts.
 
-### 14.2. Audit đủ để điều tra, không lưu đáp án
+### 14.2. Audit Enough to Investigate, Without Storing Answers
 
-Một sự kiện creation có thể ghi event ID, thời điểm, tham chiếu challenge có kiểm soát truy cập, action type, method, policy version, decision và reason code. Tài khoản và recovery context nên dùng tham chiếu nội bộ theo nhu cầu điều tra, có thời hạn lưu và quyền đọc phù hợp.
+A creation event can log event ID, timestamp, access-controlled challenge reference, action type, method, policy version, decision, and reason code. Accounts and recovery contexts should use internal references per investigation needs, with appropriate retention and read access controls.
 
-Không ghi mật khẩu, OTP, TOTP seed, recovery token, raw session cookie hoặc private key. Dù nonce WebAuthn là dữ liệu công khai trong giao thức, cũng không cần đổ toàn bộ payload xác thực vào log mặc định. Tránh dùng account ID hoặc challenge ID làm nhãn metric có số lượng giá trị không giới hạn.
+Never log passwords, OTPs, TOTP seeds, recovery tokens, raw session cookies, or private keys. Although WebAuthn nonces are public protocol data, there is still no need to dump entire authentication payloads into default logs. Avoid using account IDs or challenge IDs as unbounded-cardinality metric labels.
 
-Các metric hữu ích gồm tỷ lệ creation bị chặn theo nhóm lý do, số thông điệp gửi trên mỗi challenge, tỷ lệ lỗi chuyển phát, tỷ lệ challenge hết hạn và số xung đột idempotency. Những số liệu này giúp nhận biết push fatigue, spam kênh phục hồi hoặc lỗi làm người dùng tạo lại liên tục.
+Useful metrics include creation block rate by reason group, messages sent per challenge, delivery failure rate, challenge expiration rate, and idempotency conflict count. These figures help identify push fatigue, recovery channel spam, or bugs causing users to recreate challenges repeatedly.
 
-## 15. Những thiết kế dễ tạo lỗ hổng
+## 15. Designs Prone to Vulnerabilities
 
-| Thiết kế sai | Vì sao nguy hiểm | Cách sửa ở bước creation |
+| Flawed Design | Why It Is Dangerous | Fix at the Creation Step |
 | --- | --- | --- |
-| Client gửi account ID và server tạo thẳng challenge | Sai subject hoặc vượt tenant | Lấy subject từ context đáng tin và kiểm tra action |
-| Có session là được chọn email mới nhận mã | Kẻ chiếm session tự chọn nơi nhận bằng chứng | Chỉ chọn endpoint có binding và provenance đạt policy |
-| Mất passkey thì tự chuyển sang OTP bất kỳ | Hạ mức bảo vệ của thao tác | Tính lại tập phương thức hợp lệ; không có thì recovery riêng |
-| Lưu challenge nhưng không lưu mục đích | Dùng chéo giữa xem dữ liệu và gỡ factor | Gắn purpose, action context và version |
-| Mỗi lần resend tạo TTL và ngân sách thử mới | Mở rộng thời gian và số lần đoán vô hạn | Giới hạn theo tiến trình, account và credential |
-| Chỉ ký JWT rồi coi là token dùng một lần | Không phát hiện replay hoặc thu hồi kịp thời | Lưu trạng thái dùng và kiểm tra version hiện hành |
-| Gửi mã trước khi lưu challenge | Có thông điệp không gắn bản ghi hợp lệ | Commit challenge và outbox trước chuyển phát |
-| Response creation chứa cờ đã vượt step-up | Cấp quyền trước khi có bằng chứng | Chỉ trả dữ liệu để tiếp tục ceremony |
-| Một challenge thành công nâng mọi session | Mở rộng quyền ngoài yêu cầu ban đầu | Chuẩn bị grant có phạm vi cụ thể và quy tắc phiên rõ ràng |
+| Client sends account ID and server directly creates challenge | Wrong subject or cross-tenant access | Resolve subject from trusted context and authorize action |
+| Having a session allows picking a new email to receive codes | Session hijacker picks where evidence is sent | Choose only endpoints with binding and provenance meeting policy |
+| Losing passkey automatically falls back to any OTP | Lowers protection level of the operation | Recompute eligible methods; if none, use dedicated recovery |
+| Storing challenge without storing purpose | Cross-use between data viewing and factor removal | Bind purpose, action context, and version |
+| Every resend grants fresh TTL and attempt budget | Extends guessing time and attempts indefinitely | Enforce limits across workflow, account, and credential |
+| Only signing a JWT and treating it as single-use | Fails to detect replay or timely revocation | Persist usage state and verify current versions |
+| Sending code before saving challenge | Produces messages unbound to a valid record | Commit challenge and outbox before delivery |
+| Creation response includes step-up passed flag | Grants authority before evidence exists | Return only data needed to continue the ceremony |
+| One successful challenge elevates all sessions | Expands scope beyond initial request | Prepare scoped grant and explicit session rules |
 
-Một challenge được tạo đúng phải có câu trả lời rõ cho bảy câu hỏi: ai đang được yêu cầu chứng minh, nhằm hành động nào, dùng phương thức và credential nào, gắn với context nào, hết hạn khi nào, chịu ngân sách thử nào và sự kiện nào sẽ làm nó mất hiệu lực. Những câu trả lời này phải tồn tại trong quyết định và trạng thái của server trước khi yêu cầu xác minh được đưa tới người dùng.
+A properly created challenge must have clear answers to seven questions: who is being asked to prove, for which action, using which method and credential, bound to which context, when does it expire, which attempt budget applies, and which events invalidate it. These answers must exist in the server's decision and state before the verification request reaches the user.

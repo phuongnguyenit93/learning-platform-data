@@ -1,75 +1,75 @@
-# CSRF test coverage: Bao phủ kiểm thử CSRF trong luồng khôi phục tài khoản
+# CSRF test coverage: CSRF test coverage in account recovery flows
 
-Một ca kiểm thử gửi POST thiếu CSRF token và nhận 403 chưa đủ chứng minh luồng khôi phục đã được bảo vệ. Request có thể bị từ chối vì phiên không hợp lệ, token khôi phục đã hết hạn hoặc dữ liệu không đúng định dạng. Endpoint thay đổi MFA khác vẫn có thể bỏ sót kiểm tra.
+A test case sending a POST without a CSRF token and receiving 403 is not enough to prove the recovery flow is protected. The request may have been rejected because the session was invalid, the recovery token expired, or the payload was malformed. Another MFA-replacement endpoint might still omit the check.
 
-Bao phủ CSRF cần chứng minh hai điều: yêu cầu hợp lệ từ hành trình được hỗ trợ vẫn thực hiện được; yêu cầu giả mạo không làm phát sinh thay đổi nhạy cảm. Việc đánh giá phải đi qua cả lớp xử lý máy chủ lẫn hành vi thật của trình duyệt.
+CSRF coverage must prove two things: legitimate requests from supported journeys still succeed; forged requests do not cause sensitive state changes. Evaluation must cover both server-side handling layers and real browser behavior.
 
-Bài học này trình bày cách xây dựng phạm vi kiểm thử CSRF cho khôi phục mật khẩu, MFA, passkey và thiết bị xác thực. Các đường dẫn, tên fixture và dữ liệu dưới đây đều là ví dụ để diễn đạt thiết kế kiểm thử.
+This lesson explains how to design CSRF test scope for password, MFA, passkey, and authentication-device recovery. Paths, fixture names, and data below are examples illustrating test design.
 
-## 1. Xác định điều cần chứng minh trước khi viết test
+## 1. Define what must be proven before writing tests
 
-CSRF tận dụng việc trình duyệt tự gửi thông tin xác thực, thường là cookie, trong một yêu cầu mà người dùng không chủ động cho phép theo ý nghĩa nghiệp vụ.
+CSRF exploits the browser automatically sending credentials—typically cookies—in a request the user did not intentionally authorize in business terms.
 
-Trong luồng khôi phục, cookie liên quan có thể là phiên trước đăng nhập hoặc phiên khôi phục có quyền giới hạn. Không nên chỉ kiểm tra khi người dùng đã có phiên đăng nhập đầy đủ.
+In recovery flows, the relevant cookie may be a pre-login session or a limited-privilege recovery session. Do not test only cases where the user already holds a full login session.
 
-Một bộ kiểm thử cần thể hiện các thuộc tính sau:
+A test suite should demonstrate the following properties:
 
-| Thuộc tính | Điều kiện cần quan sát |
+| Property | Condition to observe |
 | --- | --- |
-| Yêu cầu hợp lệ được chấp nhận | Có đủ bằng chứng khôi phục và CSRF hợp lệ thì thao tác đúng quyền thành công |
-| Yêu cầu thiếu bảo vệ bị chặn | Khi các điều kiện khác đều hợp lệ, thiếu hoặc sai CSRF không gây thay đổi nhạy cảm |
-| Token gắn đúng ngữ cảnh | Token của phiên hoặc giao dịch khác không được dùng ngoài ràng buộc đã thiết kế |
-| Các đường vào cùng được bảo vệ | Endpoint cũ, form HTML, API và alias không tạo đường bỏ qua |
-| Trạng thái tài khoản được giữ đúng | Request bị chặn không đổi mật khẩu, MFA, passkey hoặc quyền khôi phục |
-| Cơ chế trình duyệt được đánh giá đúng | SameSite, CORS và Fetch Metadata được quan sát trong bối cảnh phù hợp |
+| Legitimate requests are accepted | With sufficient recovery proof and valid CSRF, authorized operations succeed |
+| Unprotected requests are blocked | When all other conditions are valid, missing or wrong CSRF causes no sensitive changes |
+| Tokens are bound to the right context | Tokens from another session or transaction cannot be used outside designed bindings |
+| All entry points are protected consistently | Legacy endpoints, HTML forms, APIs, and aliases create no bypass paths |
+| Account state remains intact | Blocked requests do not alter passwords, MFA, passkeys, or recovery permissions |
+| Browser mechanisms are evaluated accurately | SameSite, CORS, and Fetch Metadata are observed in appropriate contexts |
 
-CSRF token và token khôi phục có mục đích khác nhau. Có CSRF token hợp lệ không chứng minh người dùng có quyền khôi phục tài khoản. Ngược lại, không được mặc nhiên coi mọi credential khôi phục là biện pháp chống CSRF mà chưa phân tích cách credential được gửi.
+CSRF tokens and recovery tokens have different purposes. Having a valid CSRF token does not prove the user is authorized to recover the account. Conversely, do not assume every recovery credential acts as a CSRF defense without analyzing how that credential is transmitted.
 
-OWASP mô tả các cơ chế như synchronizer token, signed double-submit cookie, kiểm tra nguồn và Fetch Metadata. Phạm vi kiểm thử phải bám vào cơ chế hệ thống thực sự triển khai. Xem [OWASP: CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+OWASP describes mechanisms such as synchronizer tokens, signed double-submit cookies, source checks, and Fetch Metadata. Test scope must track the mechanisms the system actually implements. See [OWASP: CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-## 2. Lập danh mục hành động nhạy cảm
+## 2. Inventory sensitive actions
 
-Danh mục nên được xây dựng theo tác động nghiệp vụ, không chỉ theo màn hình đang hiển thị.
+The inventory should be organized by business impact, not solely by visible screens.
 
-| Hành động | Ví dụ đường vào | Trạng thái cần quan tâm |
+| Action | Example entry point | State of concern |
 | --- | --- | --- |
-| Bắt đầu yêu cầu khôi phục | POST /recovery/requests | Tạo giao dịch, gửi thông báo và kiểm soát lạm dụng |
-| Đổi bằng chứng lấy phiên khôi phục | POST /recovery/exchange | Tài khoản được gắn vào phiên và phạm vi quyền |
-| Đặt mật khẩu mới | POST /recovery/password | Mật khẩu, token dùng một lần, giao dịch và phiên liên quan |
-| Thay hoặc xóa MFA | POST /recovery/mfa/replace | Danh sách yếu tố và quyền được cấp |
-| Bắt đầu đăng ký passkey | POST /recovery/passkeys/options | Challenge và giao dịch được ràng buộc |
-| Hoàn tất đăng ký passkey | POST /recovery/passkeys/finish | Credential mới gắn đúng tài khoản |
-| Thay kênh khôi phục | POST /recovery/contacts | Địa chỉ hoặc số điện thoại được xác minh |
-| Hủy quá trình khôi phục | POST /recovery/cancel | Quyền khôi phục bị chấm dứt đúng phạm vi |
+| Initiate recovery request | POST /recovery/requests | Transaction creation, notifications, and abuse controls |
+| Exchange evidence for recovery session | POST /recovery/exchange | Account bound to session and privilege scope |
+| Set new password | POST /recovery/password | Password, single-use token, transaction, and related sessions |
+| Replace or remove MFA | POST /recovery/mfa/replace | Factor list and granted permissions |
+| Begin passkey registration | POST /recovery/passkeys/options | Bound challenge and transaction |
+| Finish passkey registration | POST /recovery/passkeys/finish | New credential bound to the right account |
+| Change recovery channel | POST /recovery/contacts | Verified address or phone number |
+| Cancel recovery process | POST /recovery/cancel | Recovery authority terminated with proper scope |
 
-Không phải tất cả endpoint đều có cùng yêu cầu cookie hoặc cùng biện pháp CSRF. Với bước công khai như bắt đầu gửi email khôi phục, cần xác định tác động của yêu cầu bị ép gửi và thiết kế bảo vệ phù hợp; CSRF token cũng không thay thế chống spam hoặc chống dò tài khoản.
+Not every endpoint has the same cookie requirements or CSRF controls. For public steps like initiating a recovery email, assess the impact of forced requests and design appropriate defenses; CSRF tokens do not replace anti-spam or account-enumeration protections either.
 
-GET, HEAD và OPTIONS cần được bao phủ để bảo đảm không thực hiện thay đổi tài khoản hoặc cấp quyền nhạy cảm ngoài thiết kế. Việc mở link email không được tự thay mật khẩu, xóa MFA hoặc hoàn tất đăng ký passkey.
+GET, HEAD, and OPTIONS must be covered to verify they perform no account changes or unintended sensitive privilege grants. Opening an email link must never automatically change a password, remove MFA, or complete passkey registration.
 
-Endpoint có bearer token chỉ được client chủ động đặt trong Authorization có mô hình khác với cookie tự gửi. Cần xác nhận endpoint không âm thầm nhận thêm cookie như một đường xác thực thay thế, làm thay đổi giả định về CSRF.
+Endpoints with bearer tokens placed explicitly by the client in `Authorization` follow a different model from auto-sent cookies. Verify that the endpoint does not silently accept cookies as a fallback authentication path, which would alter CSRF assumptions.
 
-## 3. Chuẩn bị fixture để thất bại có ý nghĩa
+## 3. Prepare fixtures so failures are meaningful
 
-Một fixture tốt tạo ra trạng thái ban đầu đã biết:
+A good fixture establishes a known initial state:
 
-- Tài khoản A và B độc lập, với dữ liệu minh họa.
-- Phiên khôi phục A đã đủ điều kiện cho một hành động cụ thể.
-- Phiên khôi phục B có cookie và CSRF token riêng.
-- Credential khôi phục đang còn hiệu lực và chưa sử dụng.
-- Payload đáp ứng chính sách nghiệp vụ, chẳng hạn mật khẩu mới hợp lệ.
-- Origin và các header khác phù hợp với ca đang xét.
+- Independent accounts A and B, with illustrative data.
+- Recovery session A is already eligible for a specific action.
+- Recovery session B has its own cookie and CSRF token.
+- Recovery credentials are valid and unused.
+- Payloads satisfy business policies, such as a valid new password.
+- Origin and other headers match the case under test.
 
-Sau đó, thay đổi đúng yếu tố cần kiểm tra. Nếu muốn chứng minh thiếu CSRF bị chặn, không đồng thời gửi credential khôi phục sai, mật khẩu không hợp lệ và Origin không được phép.
+Then change only the exact factor being tested. To prove missing CSRF is blocked, do not simultaneously send invalid recovery credentials, an invalid password, and an unpermitted Origin.
 
-### Tạo dữ liệu mới cho từng ca
+### Create fresh data for each case
 
-Hành động khôi phục thường dùng quyền một lần. Nếu một ca thành công đã tiêu thụ credential, dùng lại nó trong ca thiếu CSRF có thể chỉ chứng minh credential đã bị tiêu thụ.
+Recovery actions often use single-use permissions. If a passing case already consumed the credential, reusing it in a missing-CSRF case might only prove the credential was already spent.
 
-Mỗi ca cần fixture mới hoặc cơ chế khôi phục trạng thái được thiết kế riêng cho môi trường kiểm thử. Không dùng chung một giao dịch theo thứ tự chạy và không phụ thuộc vào ca trước để chuẩn bị dữ liệu.
+Each case requires a fresh fixture or a state-reset mechanism designed specifically for the test environment. Never share a single transaction across sequential tests or rely on a previous test to prepare data.
 
-### Chụp trạng thái nhạy cảm trước request
+### Snapshot sensitive state before the request
 
-Tùy hành động, dữ liệu so sánh có thể gồm:
+Depending on the action, comparison data may include:
 
 ~~~text
 passwordVersion
@@ -81,46 +81,46 @@ activeSessionVersions
 pendingAuthenticatorBinding
 ~~~
 
-Đây là các tên thuộc tính minh họa. Không cần đưa mật khẩu, token hoặc mã dự phòng vào báo cáo để so sánh trạng thái.
+These are illustrative property names. Passwords, tokens, or backup codes do not need to appear in state-comparison reports.
 
-Request bị chặn có thể vẫn làm tăng bộ đếm lạm dụng hoặc tạo audit event. Vì vậy, “không có thay đổi nhạy cảm” không có nghĩa mọi bản ghi vận hành phải bất biến. Bộ assertion cần phân biệt thay đổi được phép với thay đổi quyền hoặc bí mật tài khoản.
+Blocked requests may still increment abuse counters or generate audit events. Therefore, "no sensitive changes" does not mean every operational record must remain immutable. Assertions must distinguish permitted side effects from changes to account permissions or secrets.
 
-## 4. Ma trận kiểm thử ở phía máy chủ
+## 4. Server-side test matrix
 
-Ma trận dưới minh họa một endpoint dùng phiên khôi phục bằng cookie và cơ chế CSRF token gắn với phiên. Chính sách Origin và Fetch Metadata được xét thêm ở phần sau.
+The matrix below illustrates an endpoint using a cookie-backed recovery session and session-bound CSRF tokens. Origin and Fetch Metadata policies are examined in a later section.
 
-| Ca | Điều kiện khác | Kỳ vọng |
+| Case | Other conditions | Expectation |
 | --- | --- | --- |
-| Có CSRF hợp lệ của đúng phiên | Quyền khôi phục và payload hợp lệ | Thao tác thành công đúng một lần |
-| Không gửi CSRF token | Các điều kiện còn lại hợp lệ | Bị chặn, không thay đổi nhạy cảm |
-| Token rỗng hoặc chỉ có khoảng trắng | Các điều kiện còn lại hợp lệ | Không được xem là token hợp lệ |
-| Token có giá trị ngẫu nhiên sai | Các điều kiện còn lại hợp lệ | Bị chặn |
-| Token của phiên B đi cùng phiên A | Hai fixture độc lập | Bị chặn theo ràng buộc phiên |
-| Token cũ sau khi bị xoay hoặc thu hồi | Việc xoay đã xảy ra theo chính sách | Không được tiếp tục dùng ngoài chính sách |
-| CSRF hợp lệ nhưng quyền khôi phục sai | Payload hợp lệ | Bị từ chối bởi kiểm soát quyền |
-| CSRF hợp lệ nhưng giao dịch đã hoàn tất | Có fixture trạng thái hoàn tất | Không thay đổi tài khoản lần hai |
-| Header và field form cùng xuất hiện, giá trị mâu thuẫn | Hợp đồng có thể nhận cả hai dạng | Hành vi rõ ràng, không tạo bypass do cách chọn giá trị |
-| Nhiều giá trị token trong cùng tham số hoặc header | Request phù hợp với khả năng phân tích của hạ tầng | Từ chối hoặc xử lý theo quy tắc nhất quán đã công bố |
-| Đổi content type hoặc HTTP method | Cùng ý định thay đổi tài khoản | Không đi vào đường xử lý thiếu bảo vệ |
-| Gọi endpoint cũ hoặc alias | Cùng quyền và payload nghiệp vụ | Không có đường vào bỏ sót CSRF |
+| Valid CSRF for the right session | Valid recovery permission and payload | Operation succeeds exactly once |
+| Missing CSRF token | Remaining conditions valid | Blocked, no sensitive changes |
+| Empty or whitespace-only token | Remaining conditions valid | Not accepted as a valid token |
+| Wrong random token value | Remaining conditions valid | Blocked |
+| Token from session B sent with session A | Two independent fixtures | Blocked per session binding |
+| Old token after rotation or revocation | Rotation occurred per policy | Cannot continue being used outside policy |
+| Valid CSRF but wrong recovery permission | Valid payload | Rejected by authorization controls |
+| Valid CSRF but transaction already completed | Fixture in completed state | Does not modify account a second time |
+| Header and form field both present with conflicting values | Contract may accept both | Deterministic behavior, creating no bypass via precedence |
+| Multiple token values in the same parameter or header | Request compatible with infrastructure parsing | Rejected or handled under published consistent rules |
+| Changed content type or HTTP method | Same account-change intent | Does not enter an unprotected handler path |
+| Calling legacy endpoint or alias | Same business permissions and payload | No entry path bypassing CSRF |
 
-Không mặc định CSRF token phải dùng một lần. Một synchronizer token có thể được dùng cho nhiều request trong cùng phiên theo thiết kế. Phải kiểm tra đúng quy tắc vòng đời đang áp dụng, thay vì yêu cầu xoay token sau mọi POST.
+Do not assume CSRF tokens must be single-use. A synchronizer token may be reused across multiple requests in the same session by design. Test the actual lifecycle rules in effect rather than demanding token rotation on every POST.
 
-Nếu dùng signed double-submit cookie, cần thêm các ca sửa chữ ký, ghép token với phiên khác và thao túng cookie theo mô hình đe dọa. Chỉ chứng minh cookie và field có cùng chuỗi là chưa đủ chứng minh ràng buộc an toàn.
+If using signed double-submit cookies, add cases tampering with signatures, pairing tokens across sessions, and manipulating cookies per the threat model. Merely proving a cookie and field contain the same string is insufficient to prove secure binding.
 
-### Không chỉ quan sát mã 403
+### Do not observe 403 status alone
 
-Khi endpoint trả 403, cần xác định request đã đi qua chuỗi xử lý cần kiểm tra và bị chặn bởi lớp phù hợp. Có thể dùng mã lỗi nội bộ không nhạy cảm, sự kiện bảo mật hoặc bằng chứng rằng service thay đổi tài khoản chưa được gọi.
+When an endpoint returns 403, confirm the request traversed the security chain under test and was blocked by the intended layer. Non-sensitive internal error codes, security events, or verification that the account-changing service was never invoked can be used.
 
-Đồng thời đọc lại trạng thái nghiệp vụ. Một lỗi nghiêm trọng là hệ thống đã ghi mật khẩu hoặc tiêu thụ token trước khi trả lỗi CSRF.
+At the same time, re-read business state. A severe bug occurs when a system writes the new password or consumes the token before returning the CSRF error.
 
-Ngược lại, một ca thành công phải quan sát thay đổi đúng phạm vi. Chỉ nhận 200 nhưng không kiểm tra việc đặt mật khẩu thực sự diễn ra có thể che giấu một đường xử lý không hoạt động.
+Conversely, a passing case must observe the properly scoped state change. Receiving 200 without verifying the password actually updated can mask a non-functional handler.
 
-## 5. Ví dụ MockMvc cho ứng dụng dùng Spring Security
+## 5. MockMvc examples for Spring Security applications
 
-Spring Security cung cấp bộ hỗ trợ để đưa CSRF token hợp lệ hoặc không hợp lệ vào request MockMvc. Các dạng thường dùng là csrf(), csrf().asHeader() và csrf().useInvalidToken(). Xem [Spring Security: Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
+Spring Security provides helpers to inject valid or invalid CSRF tokens into MockMvc requests. Common forms are `csrf()`, `csrf().asHeader()`, and `csrf().useInvalidToken()`. See [Spring Security: Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
 
-Ví dụ dưới giả định MockMvc đã gắn chuỗi filter bảo mật thật của ứng dụng. RecoveryFixture, fixtures.authorizedRecovery(), snapshot() và assertNoSensitiveChanges() là helper của bộ kiểm thử minh họa, không phải API có sẵn của Spring.
+The examples below assume MockMvc is wired with the application's real security filter chain. `RecoveryFixture`, `fixtures.authorizedRecovery()`, `snapshot()`, and `assertNoSensitiveChanges()` are illustrative test suite helpers, not built-in Spring APIs.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -180,137 +180,136 @@ void acceptsValidCsrfAndCompletesOnlyTheAuthorizedAction() throws Exception {
 }
 ~~~
 
-Mã 204 ở ca thành công là lựa chọn của endpoint minh họa; ứng dụng thực tế có thể dùng mã khác theo hợp đồng. Nếu có lớp Fetch Metadata yêu cầu header bổ sung, fixture cần cung cấp chúng theo đúng tình huống.
+The 204 status in the passing case is the illustrative endpoint's choice; production applications may use another code per contract. If a Fetch Metadata layer requires additional headers, fixtures should supply them according to the scenario.
 
-Điểm cần giữ trong các ví dụ:
+Points to preserve in these examples:
 
-- Không tắt filter bảo mật để làm cho request vào được controller.
-- Không biến fixture khôi phục thành phiên đăng nhập toàn quyền nếu luồng thật chỉ có phiên giới hạn.
-- Mỗi phương thức tạo một fixture mới.
-- Cả ca âm tính lẫn ca dương tính đều dùng payload nghiệp vụ hợp lệ.
-- Assertion kiểm tra tác động tài khoản, không chỉ HTTP status.
+- Never disable security filters to make requests reach controllers.
+- Never turn a recovery fixture into a full login session if the real flow uses only a restricted session.
+- Each test method creates a fresh fixture.
+- Both negative and positive cases use valid business payloads.
+- Assertions verify account impact, not just HTTP status codes.
 
-Helper csrf() thuận tiện để kiểm tra tích hợp filter, nhưng không chứng minh trang thật phát token đúng hoặc JavaScript thật gửi token đúng. Nó cũng không tự chứng minh token A bị ràng buộc với phiên A.
+The `csrf()` helper is convenient for testing filter integration, but it does not prove real pages emit tokens properly or real JavaScript sends them properly. Nor does it prove on its own that token A is bound to session A.
 
-Để kiểm tra việc ràng buộc, cần lấy token do hệ thống thật phát hành cho hai phiên, giữ đúng cookie hoặc session tương ứng, rồi chủ động hoán đổi. Khi ứng dụng có token repository hoặc request handler tùy chỉnh, cần có ca đi qua chính đường phát hành và kiểm tra đó.
+To test binding, obtain tokens issued by the real system for two sessions, preserve their respective cookies or sessions, and actively swap them. When the application uses a custom token repository or request handler, add tests exercising that exact issuance and verification path.
 
-## 6. Kiểm tra Origin và Fetch Metadata theo chính sách
+## 6. Testing Origin and Fetch Metadata per policy
 
-Nguồn request cần được xét theo scheme, host và port. Không kiểm tra bằng cách tìm một chuỗi con giống tên miền tin cậy.
+Request sources must be evaluated by scheme, host, and port. Never test by checking for a substring resembling a trusted domain.
 
-Ví dụ ứng dụng chạy ở:
+Suppose the application runs at:
 
 ~~~text
 https://accounts.example.test
 ~~~
 
-Các bối cảnh cần phân biệt:
+Contexts to distinguish:
 
-| Nguồn gửi | Quan hệ với ứng dụng | Điều cần chứng minh |
+| Sending source | Relationship to app | What must be proven |
 | --- | --- | --- |
-| https://accounts.example.test | Same-origin | Hành trình hợp lệ hoạt động khi đủ các điều kiện |
-| https://untrusted.example.test | Same-site nhưng khác origin | Subdomain không tin cậy không được mặc nhiên có quyền |
-| https://accounts.example.test:8443 | Cùng site nhưng khác port và origin | Bộ kiểm tra origin không bỏ sót port |
-| https://attacker.other.test | Cross-site | Yêu cầu thay đổi trạng thái bị xử lý theo chính sách chống giả mạo |
-| Origin: null | Nguồn opaque hoặc bối cảnh đặc biệt | Không tự coi chuỗi null là nguồn tin cậy |
-| Không có Origin | Thiếu tín hiệu | Áp dụng fallback đã được thiết kế, không tự bỏ toàn bộ kiểm tra |
+| https://accounts.example.test | Same-origin | Legitimate journey works when all conditions are met |
+| https://untrusted.example.test | Same-site but cross-origin | Untrusted subdomain is not trusted by default |
+| https://accounts.example.test:8443 | Same site but different port and origin | Origin checker does not overlook port |
+| https://attacker.other.test | Cross-site | State-changing requests are handled under anti-forgery policy |
+| Origin: null | Opaque origin or special context | String `null` is never treated as a trusted source |
+| Missing Origin | Missing signal | Designed fallback applies; checks are not skipped wholesale |
 
-Đây là các hostname dành cho môi trường kiểm thử được cấu hình riêng; chúng không chỉ tới một dịch vụ khôi phục thật.
+These are hostnames dedicated to isolated test environments; they do not point to a real recovery service.
 
-Sec-Fetch-Site mô tả quan hệ same-origin, same-site, cross-site hoặc none. Header này là tín hiệu ngữ cảnh, không phải bằng chứng khôi phục. Xem [MDN: Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site).
+`Sec-Fetch-Site` describes `same-origin`, `same-site`, `cross-site`, or `none` relationships. This header is a contextual signal, not recovery proof. See [MDN: Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site).
 
-Nếu chính sách yêu cầu từ chối cross-site trên endpoint nhạy cảm, cần ca có CSRF hợp lệ nhưng nguồn bị từ chối để chứng minh quy tắc này thực sự có tác dụng. Nếu cho phép một frontend khác origin, cần có ca riêng cho origin được cho phép và ca cho origin gần giống nhưng không nằm trong danh sách.
+If policy requires rejecting cross-site calls on sensitive endpoints, include a case with valid CSRF but a rejected source to prove that rule takes effect. If a cross-origin frontend is allowed, include separate cases for the allowed origin and a lookalike origin outside the list.
 
-Với trường hợp thiếu Fetch Metadata, ghi rõ cơ chế dự phòng: chẳng hạn CSRF token và xác minh nguồn theo khả năng hỗ trợ, hoặc từ chối trên endpoint đặc biệt nhạy cảm. Không xem việc thiếu header là dấu hiệu request an toàn.
+For missing Fetch Metadata, document the fallback mechanism: e.g., CSRF tokens and source validation where supported, or rejection on particularly sensitive endpoints. Never treat header absence as a sign the request is safe.
 
-Một HTTP test client có thể tự đặt header mà JavaScript trong trình duyệt không được tự do đặt. Vì vậy, test header phía máy chủ đánh giá nhánh quyết định của server; nó không thay thế việc quan sát header mà trình duyệt thực sự sinh.
+An HTTP test client can set headers arbitrarily that browser JavaScript cannot freely set. Therefore, server-side header tests evaluate server decision branches; they do not replace observing the headers browsers actually emit.
 
-## 7. Cần có kiểm thử bằng trình duyệt thật
+## 7. Real browser testing is essential
 
-MockMvc không mô phỏng đầy đủ quy tắc cookie, điều hướng, CORS và Fetch Metadata của trình duyệt.
+MockMvc does not fully simulate browser cookie rules, navigations, CORS, and Fetch Metadata.
 
-Một bộ tình huống trình duyệt có thể gồm:
+A browser test suite can include:
 
-1. Mở hành trình khôi phục hợp lệ trên origin của ứng dụng.
-2. Xác nhận cookie và trạng thái khôi phục đã hình thành đúng thiết kế.
-3. Mở trang mô phỏng nguồn không tin cậy trong cùng browser context của người dùng.
-4. Gửi form hoặc yêu cầu theo tình huống cần đánh giá.
-5. Quan sát request thật, phản hồi máy chủ và trạng thái tài khoản sau request.
-6. Lặp lại bằng fixture mới cho các nguồn và kiểu gửi khác nhau.
+1. Open a legitimate recovery journey on the application's origin.
+2. Confirm cookies and recovery state are established as designed.
+3. Open a page simulating an untrusted source within the same user browser context.
+4. Submit a form or request per the scenario under evaluation.
+5. Observe the actual request, server response, and post-request account state.
+6. Repeat with fresh fixtures across different origins and submission methods.
 
-Hai người dùng A và B cần browser context độc lập để tránh vô tình dùng chung cookie. Riêng trang mô phỏng nguồn giả mạo phải được mở trong context đang giữ phiên của người dùng cần đánh giá; nếu dùng một context hoàn toàn trống, kết quả có thể chỉ chứng minh không có phiên.
+Users A and B need independent browser contexts to avoid accidentally sharing cookies. However, the page simulating a forged source must be opened within the context holding the evaluated user's session; using a completely empty context might only prove there is no session.
 
-### Form cross-site không cần đọc response
+### Cross-site forms do not need to read responses
 
-Một trang từ origin không tin cậy có thể chứa form minh họa:
+A page from an untrusted origin might contain an illustrative form:
 
 ~~~html
 <form action="https://accounts.example.test/recovery/password" method="post">
-  <input type="hidden" name="newPassword" value="GiaTriMinhHoaChoKiemThu">
-  <button type="submit">Gửi tình huống kiểm thử</button>
+  <input type="hidden" name="newPassword" value="IllustrativeTestValue">
+  <button type="submit">Submit test scenario</button>
 </form>
 ~~~
 
-Đây là dữ liệu cho môi trường kiểm thử riêng. Form không có CSRF token hợp lệ; kỳ vọng là không có thay đổi nhạy cảm.
+This is data for an isolated test environment. The form lacks a valid CSRF token; the expectation is no sensitive state change.
 
-Nếu trình duyệt không gửi cookie do SameSite, tình huống đó chứng minh một lớp bảo vệ trình duyệt có tác dụng trong bối cảnh đã chọn. Nó chưa chứng minh server từ chối CSRF khi một request khác vẫn mang được cookie.
+If the browser withholds the cookie due to SameSite, that scenario proves one browser defense layer works in the chosen context. It does not yet prove the server rejects CSRF when another request still carries the cookie.
 
-Vì thế cần thêm ca same-site từ subdomain không tin cậy và ca máy chủ độc lập để đánh giá lớp kiểm tra token. Không nới chính sách cookie của sản phẩm chỉ để ép một tình huống chạy rồi coi đó là bằng chứng cho cấu hình đang triển khai.
+Therefore, add same-site cases from untrusted subdomains and independent server-side tests to evaluate token validation. Never relax production cookie policies merely to force a test scenario to execute and treat that as evidence for the deployed configuration.
 
-### CORS chặn đọc không đồng nghĩa thao tác bị chặn
+### CORS blocking reads does not mean the operation was blocked
 
-Một số request có thể được gửi mà trang gọi không được đọc response. Do đó, lỗi CORS trong console không đủ để kết luận tài khoản không thay đổi. Cần xem request tới server và trạng thái nghiệp vụ.
+Some requests can be sent even when the calling page cannot read the response. Hence, a CORS error in the console is not sufficient to conclude the account remained unchanged. Inspect server-side requests and business state.
 
-Với JSON hoặc custom header, trình duyệt có thể gửi preflight. Cần bao phủ cả đường bị chặn tại preflight và đường request thực sự tới ứng dụng. Xem [MDN: CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+For JSON or custom headers, browsers may send a preflight. Cover both paths blocked at preflight and paths where the actual request reaches the application. See [MDN: CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-### SameSite cần được quan sát đúng
+### SameSite must be observed accurately
 
-Kiểm tra thuộc tính cookie được phát thật và các bối cảnh cần hỗ trợ. Không suy luận rằng mọi POST cross-site đều không mang cookie.
+Verify the cookie attributes actually issued and the contexts requiring support. Do not assume every cross-site POST omits cookies.
 
-MDN lưu ý một số trình duyệt có cách áp dụng Lax mặc định dễ dãi hơn đối với cookie mới được đặt, bao gồm một khoảng thời gian ngắn cho POST. Điều này khác với việc chủ động cấu hình SameSite=Lax. Xem [MDN: Set-Cookie và SameSite](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#samesitesamesite-value).
+MDN notes that some browsers apply a more lenient default Lax behavior for newly set cookies, including a short window for POSTs. This differs from explicitly configuring `SameSite=Lax`. See [MDN: Set-Cookie and SameSite](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#samesitesamesite-value).
 
-Không cần dựa vào một hành vi mặc định thay đổi theo trình duyệt để bảo vệ thao tác nhạy cảm. Bộ kiểm thử nên ghi lại browser và cấu hình thực sự đã đánh giá.
+Do not rely on browser-dependent default behaviors to protect sensitive operations. The test suite should record the actual browser and configuration evaluated.
 
-## 8. Bao phủ toàn hành trình và vòng đời phiên
+## 8. Covering the full journey and session lifecycle
 
-Chỉ kiểm tra endpoint đặt mật khẩu là chưa đủ. Một yêu cầu giả mạo ở bước trước có thể làm phiên gắn với giao dịch khác hoặc chuẩn bị một thay đổi yếu tố không đúng ý người dùng.
+Testing only the password-setting endpoint is insufficient. A forged request at an earlier step can bind the session to a different transaction or prepare an unintended factor change.
 
-Các tình huống cần đưa vào phạm vi:
+Scenarios to include in scope:
 
-| Tình huống | Kỳ vọng nghiệp vụ |
+| Scenario | Business expectation |
 | --- | --- |
-| Trình duyệt chưa đăng nhập nhưng có pre-session | Cơ chế bảo vệ trước đăng nhập vẫn có hiệu lực |
-| Đổi bằng chứng sang phiên khôi phục | Không bị ép gắn vào giao dịch ngoài ý định |
-| Có phiên đăng nhập A nhưng khôi phục B | Không âm thầm chọn nhầm tài khoản đích |
-| Hai tab giữ token ở các thời điểm khác nhau | Hành vi theo chính sách vòng đời, không tự bỏ CSRF để chữa lỗi |
-| Hủy hoặc hết hạn phiên khôi phục | Token CSRF còn lại không tạo lại quyền đã mất |
-| Quay lại trang bằng Back sau khi hoàn tất | Gửi lại form không thay đổi tài khoản lần hai |
-| Đăng ký passkey thay thế | Cả bước lấy challenge và hoàn tất đều theo đúng quyền và ngữ cảnh |
-| Chuyển sang phương án khôi phục khác | Không có endpoint dự phòng bỏ qua bảo vệ |
-| Dùng endpoint hoặc schema cũ | Các ràng buộc bảo mật vẫn được áp dụng |
+| Browser not logged in but holds pre-session | Pre-login defenses remain in effect |
+| Exchanging evidence for recovery session | Cannot be forcibly bound to an unintended transaction |
+| Logged in as session A while recovering B | Does not silently pick the wrong target account |
+| Two tabs holding tokens from different points in time | Behavior follows lifecycle policy; CSRF is not disabled to mask errors |
+| Canceling or expiring the recovery session | Remaining CSRF tokens do not resurrect lost authority |
+| Navigating Back after completion | Resubmitting the form does not change the account a second time |
+| Registering replacement passkey | Both challenge retrieval and completion match authorized rights and context |
+| Switching to another recovery option | No fallback endpoint bypasses protection |
+| Calling legacy endpoints or schemas | Security constraints still apply |
 
-Cần phân biệt lỗi CSRF với chống phát lại. CSRF token hợp lệ có thể vẫn bị từ chối vì quyền khôi phục đã dùng; đó là một kiểm soát khác. Bộ kiểm thử nên có bằng chứng riêng cho mỗi thuộc tính.
+Distinguish CSRF errors from replay protection. A valid CSRF token may still be rejected because recovery authorization was already consumed; that is a separate control. The test suite should hold distinct evidence for each property.
 
-Đồng thời, CSRF không thay thế kiểm soát XSS. Nếu mã độc đã chạy trong cùng origin, nó có thể tương tác với trang và token theo những cách ngoài giả định của một cuộc tấn công từ origin khác.
+At the same time, CSRF does not replace XSS controls. If malicious script runs within the same origin, it can interact with pages and tokens in ways outside the assumptions of cross-origin attacks.
 
-## 9. Đọc coverage bằng kịch bản, không chỉ bằng phần trăm dòng mã
+## 9. Measuring coverage by scenario, not just code line percentage
 
-Một báo cáo có nhiều dòng code được chạy vẫn có thể bỏ sót toàn bộ endpoint thay MFA hoặc chưa từng gửi một request có cookie từ subdomain không tin cậy.
+A report showing high line coverage can still miss an entire MFA-replacement endpoint or fail to test a cookie-bearing request from an untrusted subdomain.
 
-Cách tổng hợp hữu ích là ánh xạ:
+A useful synthesis maps:
 
 ~~~text
-hành động nghiệp vụ
-    -> đường vào và phương thức
-    -> loại phiên hoặc credential
-    -> cơ chế CSRF đang áp dụng
-    -> tình huống hợp lệ và giả mạo
-    -> trạng thái tài khoản cần quan sát
+business action
+    -> entry point and method
+    -> session or credential type
+    -> applied CSRF mechanism
+    -> valid and forged scenarios
+    -> account state to observe
 ~~~
 
-Mỗi kết quả nên có fixture, điều kiện request, kỳ vọng, phản hồi thực tế và so sánh trạng thái sau cùng. Thông tin nhạy cảm cần được che hoặc loại khỏi dữ liệu báo cáo.
+Each result should include the fixture, request conditions, expectation, actual response, and final state comparison. Sensitive details should be masked or excluded from report data.
 
-Các dấu hiệu coverage còn thiếu gồm: mọi test đều dùng csrf() hợp lệ; mọi ca âm tính đều thiếu cả quyền khôi phục; toàn bộ kiểm thử chỉ chạy trong một origin; không có ca thành công; hoặc chỉ xem console trình duyệt mà không đọc lại trạng thái tài khoản.
+Signs of missing coverage include: all tests using valid `csrf()`; all negative cases also lacking recovery authorization; all tests running from a single origin; having no passing cases; or checking only the browser console without re-reading account state.
 
-Bao phủ CSRF có ý nghĩa khi nó chỉ ra đường hợp lệ vẫn hoạt động và mọi đường thay đổi tài khoản đã được xét trong các bối cảnh giả mạo liên quan. Kết luận phải gắn với cơ chế, hành trình và môi trường đã quan sát, thay vì coi một mã 403 hay một con số coverage là bảo đảm cho toàn hệ thống.
-
+CSRF coverage is meaningful when it shows legitimate paths remain functional and all account-changing paths have been examined across relevant forgery contexts. Conclusions must be tied to the observed mechanisms, journeys, and environments, rather than treating a single 403 status or coverage number as a guarantee for the whole system.

@@ -1,125 +1,125 @@
 # Rotation failure handling
 
-Trong chương **Automation và vận hành** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích cách xử lý lỗi trong quy trình xoay vòng khóa mật mã. Rotation có thể thất bại trước khi tạo key version mới, sau khi KMS/HSM đã tạo version, trong lúc chuyển consumer, khi rewrap/re-encrypt dữ liệu hoặc khi phát audit event. Cách xử lý phải dựa trên trạng thái thực tế của key và dữ liệu, phân biệt lỗi tạm thời với lỗi không thể retry, bảo toàn khả năng giải mã và tránh kích hoạt lại key đã bị compromise.
+In the **Automation and Operations** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, this lesson explains how to handle failures in the cryptographic key rotation workflow. Rotation can fail before creating a new key version, after the KMS/HSM creates the version, while migrating consumers, during data rewrapping/re-encryption, or when emitting audit events. Handling must rely on actual key and data state, distinguish transient errors from non-retryable ones, preserve decryptability, and avoid re-enabling compromised keys.
 
-## 1. Rotation failure handling là gì?
+## 1. What is rotation failure handling?
 
-**Rotation failure handling** là tập hợp cơ chế phát hiện, phân loại, cô lập, khôi phục và ghi nhận lỗi xảy ra trong quá trình key rotation. Mục tiêu là đưa workflow về một trạng thái an toàn, giữ dữ liệu có thể đọc được và tránh tạo thêm rủi ro khi automation retry hoặc operator can thiệp.
+**Rotation failure handling** is the set of mechanisms to detect, classify, isolate, recover from, and record errors occurring during key rotation. The objective is to bring the workflow to a safe state, keep data readable, and avoid introducing additional risk when automation retries or operators intervene.
 
-Một workflow rotation có thể gồm nhiều hệ thống: scheduler, orchestrator, KMS/HSM, secret manager, consumer updater, database, event bus, audit pipeline và ứng dụng. Lỗi ở bất kỳ bước nào cũng có thể làm trạng thái giữa các thành phần không đồng nhất.
+A rotation workflow can span multiple systems: scheduler, orchestrator, KMS/HSM, secret manager, consumer updater, database, event bus, audit pipeline, and applications. A failure at any step can leave state inconsistent across components.
 
-Failure handling cần trả lời:
+Failure handling must answer:
 
-- Bước nào đã hoàn tất và bước nào chưa?
-- KMS/HSM đã tạo hoặc activate key version mới chưa?
-- Có consumer nào đã dùng version mới để tạo ciphertext hoặc chữ ký chưa?
-- Dữ liệu đã được rewrap hoặc re-encrypt một phần chưa?
-- Version cũ còn cần để decrypt hoặc verify không?
-- Có thể retry an toàn hay cần dừng để điều tra?
-- Cần forward recovery, compensation hay incident response?
-- Ai chịu trách nhiệm và bằng chứng audit nào phải được lưu?
+- Which steps completed and which did not?
+- Did the KMS/HSM create or activate the new key version?
+- Have any consumers used the new version to create ciphertexts or signatures?
+- Was data partially re-wrapped or re-encrypted?
+- Is the old version still needed to decrypt or verify?
+- Can it be safely retried, or must it stop for investigation?
+- Is forward recovery, compensation, or incident response needed?
+- Who is accountable and what audit evidence must be retained?
 
-Không đánh dấu rotation Completed chỉ vì request đã được gửi hoặc key version mới đã được tạo. Trạng thái hoàn tất phải phản ánh tiêu chí đã định nghĩa cho đúng loại key và workflow.
+Never mark a rotation Completed simply because a request was sent or a new key version was created. Completion state must reflect the defined criteria for the specific key type and workflow.
 
-## 2. Vì sao rotation có thể thất bại?
+## 2. Why can rotation fail?
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- KMS/HSM không khả dụng, bị throttle hoặc hết quota.
-- Network timeout khiến client không biết operation đã hoàn tất hay chưa.
-- Principal thiếu quyền tạo, activate, wrap, unwrap hoặc cập nhật alias.
-- Key đang disabled, pending deletion hoặc ở trạng thái không cho phép rotation.
-- Provider không hỗ trợ thuật toán, key size hoặc parameter mới.
-- Consumer chưa nhận cấu hình, public key hoặc secret version mới.
-- Rewrap/re-encryption thất bại giữa một batch.
-- Database hoặc object storage không ghi metadata nguyên tử.
-- Event bus, audit sink hoặc inventory service bị gián đoạn.
-- Workflow chạy đồng thời, retry lặp hoặc worker cũ ghi đè state mới.
-- Key compromise, dữ liệu integrity check thất bại hoặc phát hiện dependency bị bỏ sót.
+- KMS/HSM unavailable, throttled, or out of quota.
+- Network timeouts leaving the client uncertain whether the operation completed.
+- Principal lacking permission to create, activate, wrap, unwrap, or update aliases.
+- Key disabled, pending deletion, or in a state disallowing rotation.
+- Provider not supporting the new algorithm, key size, or parameters.
+- Consumers missing new configuration, public keys, or secret versions.
+- Rewrap/re-encryption failing mid-batch.
+- Database or object storage failing to update metadata atomically.
+- Event bus, audit sink, or inventory service experiencing disruptions.
+- Concurrent workflows, duplicate retries, or stale workers overwriting new state.
+- Key compromise, failed data integrity checks, or missed dependencies discovered.
 
-Không phải mọi lỗi đều có cùng cách xử lý. Throttle tạm thời có thể retry; permission denied thường cần sửa policy; authentication tag failure cần dừng xử lý dữ liệu; key compromise cần incident response. Dùng một retry loop chung cho mọi lỗi có thể làm tình hình xấu hơn.
+Not every failure shares the same handling. Temporary throttling can be retried; permission denied typically requires fixing policies; authentication tag failures require halting data processing; key compromise requires incident response. Using a single generic retry loop for every failure can make matters worse.
 
-## 3. Các nguyên tắc cốt lõi
+## 3. Core principles
 
-1. **Preserve recoverability:** giữ key version và dữ liệu cần thiết để tiếp tục decrypt/verify.
-2. **Know the actual state:** xác minh KMS/HSM và consumer state trước khi thực hiện bước tiếp theo.
-3. **Retry only when safe:** chỉ retry lỗi tạm thời hoặc operation có idempotency rõ ràng.
-4. **Prefer forward recovery:** sửa nguyên nhân và tiếp tục workflow khi trạng thái đã thay đổi không thể đảo ngược an toàn.
-5. **Never revive a compromised key:** không bật lại key bị lộ chỉ để khôi phục availability.
-6. **Keep original data until verified:** không ghi đè ciphertext gốc trước khi dữ liệu mới được xác minh.
-7. **Audit every transition:** ghi actor, request, key version, trạng thái, quyết định và kết quả.
-8. **Limit blast radius:** pause workflow theo key hoặc nhóm dependency thay vì dừng hay thay đổi toàn bộ hệ thống khi không cần.
+1. **Preserve recoverability:** keep key versions and data necessary to continue decrypting/verifying.
+2. **Know the actual state:** verify KMS/HSM and consumer states before taking the next step.
+3. **Retry only when safe:** retry only transient failures or operations with clear idempotency.
+4. **Prefer forward recovery:** fix the root cause and continue when state changes cannot be safely reversed.
+5. **Never revive a compromised key:** never re-enable an exposed key solely to restore availability.
+6. **Keep original data until verified:** never overwrite original ciphertexts before new data is verified.
+7. **Audit every transition:** record actor, request, key version, state, decision, and outcome.
+8. **Limit blast radius:** pause workflows per key or dependency group instead of halting or modifying the whole system unnecessarily.
 
-Failure handling cần có owner, runbook và điều kiện kết thúc rõ ràng. Một workflow ở trạng thái Paused hoặc NeedsReview tốt hơn việc báo thành công trong khi dữ liệu chưa được bảo đảm.
+Failure handling requires clear owners, runbooks, and termination criteria. A workflow left in Paused or NeedsReview is better than reporting success while data remains unverified.
 
-## 4. Phân loại lỗi theo khả năng retry
+## 4. Classifying errors by retryability
 
-| Nhóm lỗi | Ví dụ | Cách xử lý ban đầu |
+| Error category | Examples | Initial handling approach |
 |---|---|---|
-| Transient | Throttle, service unavailable, network reset | Retry có backoff sau khi xác định operation an toàn |
-| Ambiguous outcome | Timeout sau khi gửi create/activate request | Tra cứu trạng thái bằng request ID/idempotency token trước khi retry |
-| Permanent configuration | Sai algorithm, parameter, provider hoặc format | Dừng workflow, sửa cấu hình và review |
-| Authorization | Permission denied, grant hết hạn | Dừng; kiểm tra principal, policy và approval |
-| Invalid state | Key disabled, pending deletion hoặc version không hợp lệ | Pause; xác minh key state và dependency |
-| Data integrity | AEAD tag sai, checksum mismatch, signature invalid | Dừng xử lý dữ liệu; điều tra nguồn và bản gốc |
-| Consumer incompatibility | Workload không hỗ trợ version/algorithm mới | Giữ khả năng đọc version cũ; cập nhật consumer |
-| Operational dependency | Event bus, inventory hoặc audit sink lỗi | Phân tách lỗi rotation khỏi lỗi notification/recording |
-| Security incident | Key compromise hoặc actor trái phép | Cô lập, revoke/disable theo incident policy và điều tra |
-| Irrecoverable loss | Key material duy nhất bị destroy hoặc mất backup | Kích hoạt incident về mất dữ liệu; không giả định có thể tái tạo key |
+| Transient | Throttling, service unavailable, network reset | Retry with backoff after confirming operation safety |
+| Ambiguous outcome | Timeout after sending create/activate request | Query status by request ID/idempotency token before retrying |
+| Permanent configuration | Wrong algorithm, parameters, provider, or format | Stop workflow, fix configuration, and review |
+| Authorization | Permission denied, expired grant | Stop; inspect principal, policy, and approval |
+| Invalid state | Key disabled, pending deletion, or invalid version | Pause; verify key state and dependencies |
+| Data integrity | Invalid AEAD tag, checksum mismatch, invalid signature | Halt data processing; investigate source and original copy |
+| Consumer incompatibility | Workload does not support new version/algorithm | Retain readability of old version; update consumers |
+| Operational dependency | Event bus, inventory, or audit sink error | Decouple rotation failure from notification/recording failure |
+| Security incident | Key compromise or unauthorized actor | Isolate, revoke/disable per incident policy, and investigate |
+| Irrecoverable loss | Only copy of key material destroyed or backups lost | Trigger data-loss incident; do not assume key can be recreated |
 
-Phân loại phải dựa trên mã lỗi và trạng thái nguồn. Ví dụ, một network timeout không chứng minh KMS operation thất bại; một response 403 không phải lỗi transient để retry liên tục.
+Classification must rely on error codes and authoritative state. For example, a network timeout does not prove the KMS operation failed; a 403 response is not a transient error to retry continuously.
 
-## 5. State machine và trạng thái lỗi
+## 5. State machine and error states
 
-Rotation nên được điều phối bằng state machine bền vững thay vì chỉ dựa vào tiến trình script đang chạy:
+Rotation should be coordinated by a durable state machine rather than relying solely on a running script process:
 
-| State | Ý nghĩa | Xử lý khi lỗi |
+| State | Meaning | Handling on error |
 |---|---|---|
-| Pending | Job đã được lên lịch | Có thể hủy hoặc reschedule trước side effect |
-| Preflight | Kiểm tra policy, inventory và dependency | Dừng nếu thiếu điều kiện |
-| Creating | Gửi yêu cầu tạo version | Nếu outcome chưa rõ, tra cứu request/resource |
-| Created | Version mới đã tồn tại | Giữ version ở trạng thái chưa active nếu cần điều tra |
-| Activating | Chuyển version mới sang operation mới | Xác minh current version trước khi thử lại |
-| Migrating | Chuyển consumer, rewrap hoặc re-encrypt | Pause theo checkpoint; giữ version cũ |
-| Verifying | Kiểm tra operation và dữ liệu | Không retire version cũ khi verify chưa đạt |
-| Retiring | Hạn chế version cũ | Kiểm tra dependency và trạng thái thực tế |
-| Completed | Đạt tiêu chí thành công | Cập nhật inventory và audit |
-| Paused/NeedsReview | Chờ điều tra hoặc phê duyệt | Chỉ resume sau khi có quyết định rõ |
-| Failed | Không thể tiếp tục theo workflow hiện tại | Ghi nguyên nhân, side effect và recovery plan |
+| Pending | Job scheduled | Can be cancelled or rescheduled prior to side effects |
+| Preflight | Checking policy, inventory, and dependencies | Stop if prerequisites are missing |
+| Creating | Sending version creation request | On ambiguous outcome, query request/resource |
+| Created | New version exists | Keep version inactive if investigation is needed |
+| Activating | Switching new version for new operations | Verify current version before retrying |
+| Migrating | Switching consumers, rewrapping, or re-encrypting | Pause at checkpoint; keep old version |
+| Verifying | Testing operations and data | Do not retire old version until verification passes |
+| Retiring | Restricting old version | Verify dependencies and actual state |
+| Completed | Success criteria satisfied | Update inventory and audit |
+| Paused/NeedsReview | Awaiting investigation or approval | Resume only after explicit decision |
+| Failed | Cannot continue under current workflow | Record cause, side effects, and recovery plan |
 
-State phải mô tả sự thật đã xác nhận. Nếu KMS đã tạo version nhưng worker crash trước khi lưu response, job không nên quay lại Pending và tạo thêm key. Nó phải tra cứu theo idempotency token, request ID hoặc metadata đã gắn với operation.
+State must reflect confirmed truth. If the KMS created a version but the worker crashed before saving the response, the job must not revert to Pending and create another key. It must query by idempotency token, request ID, or metadata attached to the operation.
 
-## 6. Timeout và kết quả không chắc chắn
+## 6. Timeouts and uncertain outcomes
 
-Đây là tình huống dễ gây lỗi lặp: automation gửi request tạo key version, KMS thực hiện thành công nhưng response bị mất trên đường truyền. Client chỉ thấy timeout.
+This is a common source of duplicate failures: automation sends a create-key-version request, the KMS succeeds, but the response is lost in transit. The client sees only a timeout.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Ghi lại rotation job ID, idempotency token, request ID và key ID.
-2. Không lập tức gửi một create request mới.
-3. Truy vấn trạng thái operation hoặc tài nguyên theo reference đã lưu.
-4. Kiểm tra version mới có tồn tại không, thuộc đúng key không và trạng thái là gì.
-5. Nếu đã tạo, tiếp tục từ state Created.
-6. Nếu nguồn xác nhận chưa tạo, retry theo policy.
-7. Nếu không thể xác định, chuyển NeedsReview hoặc dùng reconciliation procedure.
+1. Record rotation job ID, idempotency token, request ID, and key ID.
+2. Do not immediately send a new create request.
+3. Query operation or resource status using the saved reference.
+4. Check whether the new version exists, belongs to the right key, and what state it is in.
+5. If already created, continue from the Created state.
+6. If the source confirms it was not created, retry per policy.
+7. If indeterminate, move to NeedsReview or invoke a reconciliation procedure.
 
-Nếu API hỗ trợ idempotency token, dùng token ổn định cho cùng một logical operation. Không tạo token mới mỗi lần retry vì điều đó có thể khiến KMS xem request là một thao tác khác.
+If the API supports idempotency tokens, use a stable token for the same logical operation. Do not generate a new token on every retry, as that can cause the KMS to treat the retry as a distinct operation.
 
-Không dựa riêng vào tên hoặc timestamp gần giống để kết luận một version là kết quả của job. Dùng request reference, tag/metadata có kiểm soát hoặc audit source được nền tảng hỗ trợ.
+Never rely solely on names or approximate timestamps to conclude a version resulted from a job. Use request references, controlled tags/metadata, or platform-supported audit sources.
 
-## 7. Retry, backoff và giới hạn
+## 7. Retries, backoff, and bounds
 
-Retry chỉ phù hợp với lỗi transient hoặc operation có thể xác định trạng thái an toàn. Một chiến lược thường dùng:
+Retries are appropriate only for transient errors or operations whose state can be safely determined. A standard strategy uses:
 
-- Exponential backoff để tăng khoảng cách giữa các lần thử.
-- Jitter để tránh nhiều worker retry cùng lúc.
-- Giới hạn số lần thử và tổng thời gian.
-- Tôn trọng Retry-After hoặc quota response nếu dịch vụ cung cấp.
-- Dùng circuit breaker khi dependency lỗi kéo dài.
-- Dừng retry khi gặp permission, invalid state, policy conflict hoặc integrity error.
-- Đưa job sang hàng đợi xử lý thủ công khi vượt retry budget.
+- Exponential backoff to widen intervals between attempts.
+- Jitter to prevent multiple workers from retrying simultaneously.
+- Caps on attempt count and total duration.
+- Honoring `Retry-After` or quota responses if provided by the service.
+- Circuit breakers when dependencies fail persistently.
+- Halting retries on permission, invalid state, policy conflict, or integrity errors.
+- Routing jobs to a manual review queue once the retry budget is exhausted.
 
-Ví dụ pseudo-logic:
+Pseudo-logic example:
 
 ~~~text
 for attempt in bounded_retry_budget:
@@ -147,375 +147,375 @@ else:
     move_to_manual_review()
 ~~~
 
-Đây là logic minh họa. Thời gian retry phải phù hợp SLA, quota KMS/HSM và mức độ quan trọng của key. Không để retry loop vô hạn giữ lock, tạo tải hoặc che khuất một incident.
+This is illustrative logic. Retry durations must fit SLAs, KMS/HSM quotas, and key criticality. Never let infinite retry loops hold locks, generate load, or mask an incident.
 
-## 8. Idempotency, lock và fencing
+## 8. Idempotency, locks, and fencing
 
-Nhiều workflow có thể chạy cùng lúc do scheduler trùng, message duplicate hoặc worker retry. Nếu cả hai cùng rotate một logical key, có thể tạo nhiều version, chuyển alias qua lại hoặc cập nhật metadata sai thứ tự.
+Multiple workflows can run concurrently due to duplicate triggers, redelivered messages, or worker retries. If two workflows rotate one logical key simultaneously, they may create multiple versions, flip aliases back and forth, or write metadata out of order.
 
-Các biện pháp:
+Countermeasures:
 
-- Một rotation job ID duy nhất cho mỗi lần rotation logic.
-- Idempotency token ổn định cho API hỗ trợ.
-- Distributed lock/lease theo logical key.
-- Fencing token hoặc generation number để worker cũ không ghi đè state mới.
-- Persist checkpoint sau từng side effect đã xác nhận.
-- Deduplicate event theo event ID.
-- Dùng compare-and-set/version check khi cập nhật alias hoặc metadata.
+- A unique rotation job ID per logical rotation run.
+- Stable idempotency tokens for supporting APIs.
+- Distributed locks/leases scoped per logical key.
+- Fencing tokens or generation numbers so stale workers cannot overwrite newer state.
+- Persist checkpoints after each confirmed side effect.
+- Deduplicate events by event ID.
+- Use compare-and-set/version checks when updating aliases or metadata.
 
-Lock chỉ giảm khả năng chạy đồng thời; nó không chứng minh worker cũ đã dừng sau khi lease hết hạn. Mọi update quan trọng nên kiểm tra fencing token hoặc generation hiện tại. Không cho một worker cũ tiếp tục activate version sau khi quyền sở hữu workflow đã chuyển sang worker mới.
+Locks only reduce concurrent execution; they do not prove an old worker stopped after its lease expired. Every critical update should verify the current fencing token or generation. Never allow a stale worker to activate a version after workflow ownership moved to a new worker.
 
-## 9. Lỗi khi tạo key version mới
+## 9. Failures when creating a new key version
 
-### Preflight thất bại
+### Preflight failure
 
-Nếu owner, policy, approval, quota hoặc dependency chưa đạt, dừng trước khi gọi KMS/HSM. Ghi lý do và giao owner xử lý. Không tự động bỏ qua điều kiện để giữ lịch rotation.
+If owner, policy, approval, quota, or dependencies fail checks, stop before calling the KMS/HSM. Record the reason and assign to the owner. Never bypass conditions automatically just to keep the rotation schedule.
 
-### KMS/HSM từ chối tạo key
+### KMS/HSM rejects key creation
 
-Kiểm tra principal, key policy, service quota, thuật toán, key size, HSM partition và trạng thái resource. Permission denied hoặc invalid parameter không nên retry liên tục.
+Check principal, key policy, service quotas, algorithm, key size, HSM partition, and resource state. Permission denied or invalid parameter errors should not be continuously retried.
 
-### Version được tạo nhưng không đúng thuộc tính
+### Version created with wrong attributes
 
-Không activate. Kiểm tra key type, algorithm, size, purpose, origin, extractability và policy. Nếu version không đáp ứng yêu cầu, cô lập theo cơ chế nền tảng và tạo change/incident để xử lý; không sử dụng chỉ vì đã tồn tại.
+Do not activate. Check key type, algorithm, size, purpose, origin, extractability, and policy. If the version fails requirements, isolate it via platform mechanisms and open a change/incident to resolve; never use it merely because it exists.
 
-### Version được tạo nhưng response bị mất
+### Version created but response lost
 
-Tra cứu theo request/idempotency reference và tiếp tục từ state đã xác nhận. Không tạo version thứ hai chỉ để có response mới.
+Query using request/idempotency reference and resume from the confirmed state. Never create a second version just to get a fresh response.
 
-## 10. Lỗi khi activate hoặc chuyển alias
+## 10. Failures during activation or alias switching
 
-Activation có thể thất bại vì key state, policy, concurrency hoặc API outage. Nếu không rõ activation đã xảy ra hay chưa:
+Activation can fail due to key state, policy, concurrency, or API outages. If it is unclear whether activation occurred:
 
-1. Đọc current primary/active version từ nguồn có thẩm quyền.
-2. Đối chiếu audit event và request ID.
-3. Kiểm tra alias hoặc routing thực tế.
-4. Xác định consumer nào đã bắt đầu dùng version mới.
-5. Chỉ gửi lại activation khi state và semantics của API cho phép.
+1. Read the current primary/active version from an authoritative source.
+2. Reconcile audit events and request IDs.
+3. Inspect actual aliases or routing.
+4. Identify which consumers have already started using the new version.
+5. Resend activation only when state and API semantics allow.
 
-Nếu alias đã chuyển nhưng inventory chưa cập nhật, ưu tiên reconciliation từ current state và audit source. Không chuyển alias về version cũ chỉ để khớp inventory.
+If the alias already switched while inventory did not update, reconcile from current state and the audit source. Never revert an alias to the old version just to match stale inventory.
 
-Nếu một số consumer đã đọc alias cũ trong lúc cutover, cần xác định request nào đang chạy, metadata nào đã ghi và liệu ciphertext có được tạo bằng version cũ hay mới. Giữ cả hai version có thể cần thiết cho decrypt trong giai đoạn chuyển tiếp.
+If some consumers read the old alias during cutover, identify in-flight requests, recorded metadata, and whether ciphertexts were produced under the old or new version. Retaining both versions may be required for decryption during transition.
 
-## 11. Lỗi trong consumer migration
+## 11. Failures in consumer migration
 
-Consumer có thể không nhận cấu hình mới, cache key ID cũ, chưa tải public key mới hoặc không hỗ trợ thuật toán/version mới.
+Consumers may miss new configurations, cache old key IDs, fail to fetch new public keys, or lack support for the new algorithm/version.
 
-Cách xử lý:
+Handling:
 
-- Xác định danh sách consumer theo inventory và telemetry.
-- Dừng retire version cũ trong khi consumer còn hợp lệ cần nó.
-- Kiểm tra rollout, secret manager refresh, JWKS cache, certificate chain và provider support.
-- Cập nhật từng nhóm consumer theo canary hoặc batch.
-- Xác minh health check và operation thực tế sau cập nhật.
-- Theo dõi consumer cũ còn gửi request sau cutover.
-- Không phân phối raw secret/key material nếu consumer chỉ cần key ID hoặc public key.
+- Identify the consumer list via inventory and telemetry.
+- Halt retirement of the old version while valid consumers still need it.
+- Check rollouts, secret manager refreshes, JWKS caches, certificate chains, and provider support.
+- Update consumer groups via canary or batches.
+- Verify health checks and real operations after updates.
+- Monitor stale consumers still sending requests post-cutover.
+- Never distribute raw secrets/key material if consumers only need key IDs or public keys.
 
-Nếu consumer không thể nâng cấp trong thời hạn, owner phải quyết định compatibility plan hoặc exception có thời hạn. Không để overlap vô hạn.
+If a consumer cannot upgrade on time, the owner must decide on a compatibility plan or time-bounded exception. Never leave overlap open indefinitely.
 
-## 12. Lỗi trong KEK rotation và rewrap
+## 12. Failures in KEK rotation and rewrapping
 
-Khi rotate KEK, lỗi có thể xuất hiện trong thao tác unwrap DEK bằng KEK cũ hoặc wrap DEK bằng KEK mới.
+During KEK rotation, errors can occur while unwrapping DEKs with the old KEK or wrapping DEKs with the new KEK.
 
-| Tình huống | Hướng xử lý |
+| Scenario | Handling approach |
 |---|---|
-| KMS không unwrap được DEK cũ | Kiểm tra key version, encryption context, permission và ciphertext integrity |
-| Wrap bằng KEK mới thất bại | Giữ wrapped DEK cũ; kiểm tra key state, quota và policy |
-| Rewrap thành công nhưng metadata chưa cập nhật | Tra cứu kết quả, cập nhật metadata theo transaction/idempotency |
-| Metadata cập nhật nhưng event thất bại | Phát lại event từ outbox/audit; không rewrap lần nữa |
-| Một phần DEK đã rewrap | Lưu checkpoint theo DEK; tiếp tục phần còn lại sau khi xác minh |
-| Backup chưa rewrap | Giữ KEK cũ theo retention hoặc xử lý backup theo kế hoạch |
+| KMS cannot unwrap old DEK | Verify key version, encryption context, permissions, and ciphertext integrity |
+| Wrap with new KEK fails | Keep old wrapped DEK; check key state, quotas, and policy |
+| Rewrap succeeds but metadata un-updated | Look up result, update metadata via transaction/idempotency |
+| Metadata updated but event failed | Replay event from outbox/audit; do not re-wrap again |
+| Subset of DEKs rewrapped | Persist per-DEK checkpoints; continue remainder after verification |
+| Backups not rewrapped | Retain old KEK per retention or process backups as planned |
 
-Không xóa KEK cũ khi còn wrapped DEK, backup hoặc archive cần nó. Nếu KMS hỗ trợ native key material versioning và tự chọn version cũ khi unwrap, cần hiểu chính xác semantics trước khi khởi chạy rewrap hàng loạt.
+Never delete the old KEK while wrapped DEKs, backups, or archives need it. If the KMS supports native key material versioning and selects old versions automatically on unwrap, understand exact semantics before launching bulk rewrapping.
 
-## 13. Lỗi trong DEK rotation và re-encryption
+## 13. Failures in DEK rotation and re-encryption
 
-Re-encryption có thể chạy qua hàng triệu object. Một batch có thể thất bại sau khi một phần dữ liệu đã được chuyển.
+Re-encryption can run across millions of objects. A batch may fail after part of the data has migrated.
 
-Thiết kế an toàn cần:
+Safe design requires:
 
-- Checkpoint theo object/record, không chỉ theo tổng số batch.
-- Ghi metadata version cùng ciphertext bằng thao tác nguyên tử.
-- Giữ ciphertext gốc cho tới khi ciphertext mới được xác minh.
-- Xác minh AEAD tag hoặc integrity trước khi dùng plaintext.
-- Ghi nhận object thành công, thất bại và đang xử lý.
-- Retry riêng object lỗi, tránh mã hóa lại object đã hoàn tất.
-- Giới hạn concurrency và bảo vệ KMS/HSM khỏi quá tải.
-- Kiểm tra replica, backup, archive và dữ liệu đang được cập nhật đồng thời.
+- Per-object/record checkpoints, not just total batch counters.
+- Writing version metadata alongside ciphertext in an atomic operation.
+- Retaining original ciphertexts until new ciphertexts are verified.
+- Verifying AEAD tags or integrity before accepting plaintext.
+- Recording succeeded, failed, and in-progress objects.
+- Retrying only failed objects, avoiding re-encrypting completed ones.
+- Capping concurrency and protecting the KMS/HSM from overload.
+- Inspecting replicas, backups, archives, and concurrently updated data.
 
-Nếu ciphertext mới được ghi nhưng metadata key version chưa cập nhật, ứng dụng có thể không giải mã được. Nếu metadata cập nhật trước ciphertext, ứng dụng có thể chọn sai key. Dùng transaction, atomic rename/object replacement hoặc manifest versioned để bảo đảm cặp ciphertext/metadata nhất quán.
+If new ciphertext is written while key version metadata is not updated, applications may fail to decrypt. If metadata updates before ciphertext, applications may pick the wrong key. Use transactions, atomic renames/object replacements, or versioned manifests to guarantee ciphertext/metadata pairs stay consistent.
 
-Nếu tag không hợp lệ, checksum sai hoặc plaintext không khớp kiểm tra nghiệp vụ, dừng object đó và giữ nguyên bản gốc. Không bỏ qua authentication failure và không ghi đè bằng plaintext chưa được xác thực.
+If a tag is invalid, checksum mismatches, or plaintext fails business checks, halt on that object and keep the original copy intact. Never ignore authentication failures or overwrite originals with unverified plaintext.
 
-## 14. Lỗi trong signing key hoặc certificate rotation
+## 14. Failures in signing key or certificate rotation
 
-Với asymmetric signing key, lỗi thường gặp là verifier chưa nhận public key mới, JWKS cache chưa refresh, certificate chain chưa được triển khai hoặc signer chuyển key trước khi consumer sẵn sàng.
+For asymmetric signing keys, common errors include verifiers missing the new public key, unrefreshed JWKS caches, undeployed certificate chains, or signers switching keys before consumers are ready.
 
-Hướng xử lý:
+Handling:
 
-- Xác minh key ID/kid và public key tương ứng.
-- Kiểm tra JWKS publication, cache-control, cache refresh và issuer configuration.
-- Kiểm tra certificate chain, SAN, validity, EKU, key usage và trust store.
-- Giữ public key/certificate cũ trong thời gian chữ ký/token hợp lệ còn tồn tại.
-- Chuyển signer theo canary và xác minh token/chữ ký mới.
-- Không dùng private key cũ để ký mới nếu key đã compromise.
+- Verify key ID/`kid` and the corresponding public key.
+- Check JWKS publication, `cache-control`, cache refresh, and issuer configuration.
+- Check certificate chain, SAN, validity, EKU, key usage, and trust stores.
+- Retain old public keys/certificates while valid signatures/tokens still exist.
+- Switch signers via canary and verify new tokens/signatures.
+- Never use an old private key for new signing if the key was compromised.
 
-Với HMAC signing secret, lỗi phân phối có thể khiến signer và verifier dùng hai phiên bản khác nhau. Dùng key ID/version, overlap có thời hạn và audit việc cấp phát. Nếu secret cũ bị lộ, không giữ overlap theo quy trình định kỳ; chuyển sang incident response.
+For HMAC signing secrets, distribution errors can leave signer and verifier on different versions. Use key ID/version, time-bounded overlap, and provisioning audits. If the old secret is exposed, do not maintain routine overlap; switch to incident response.
 
-## 15. Lỗi audit hoặc event publication
+## 15. Audit or event publication failures
 
-Rotation operation và việc phát event là hai kết quả riêng. Có thể KMS đã rotate thành công nhưng event bus hoặc SIEM không nhận được notification.
+The rotation operation and event publication are two separate outcomes. The KMS may rotate successfully while the event bus or SIEM misses the notification.
 
-Quy trình xử lý:
+Handling procedure:
 
-1. Kiểm tra KMS/HSM current state và native audit log.
-2. Xác định rotation operation đã hoàn tất hay chưa.
-3. Nếu hoàn tất, giữ state rotation đã xác nhận.
-4. Phát lại notification từ transactional outbox hoặc audit source bằng event ID ổn định.
-5. Deduplicate ở consumer.
-6. Theo dõi event ingest và acknowledgement.
+1. Check KMS/HSM current state and native audit logs.
+2. Determine whether the rotation operation completed.
+3. If complete, retain the confirmed rotation state.
+4. Replay the notification from a transactional outbox or audit source with a stable event ID.
+5. Deduplicate at consumers.
+6. Monitor event ingestion and acknowledgements.
 
-Không chạy rotation lần nữa chỉ vì publish event thất bại. Nếu audit sink là kiểm soát bắt buộc cho thao tác nhạy cảm, policy có thể yêu cầu pause các thao tác tiếp theo cho tới khi audit được khôi phục. Nếu cho phép buffer cục bộ, buffer phải bền vững, được bảo vệ và có cảnh báo khi đầy.
+Never rerun rotation just because event publishing failed. If the audit sink is a mandatory control for sensitive operations, policy may require pausing subsequent operations until auditing recovers. If local buffering is allowed, the buffer must be durable, protected, and monitored for capacity alerts.
 
-Không ghi secret, raw key bytes, plaintext hoặc wrapped key material vào event để “giúp debug”. Dùng request ID, key ID, version, error category và correlation ID.
+Never put secrets, raw key bytes, plaintext, or wrapped key material into events to "help debug." Use request IDs, key IDs, versions, error categories, and correlation IDs.
 
-## 16. KMS/HSM outage và quota exhaustion
+## 16. KMS/HSM outages and quota exhaustion
 
-Khi KMS/HSM không khả dụng:
+When the KMS/HSM is unavailable:
 
-- Pause rotation mới nếu không thể xác minh key state.
-- Không tạo key ngoài KMS/HSM hoặc chuyển sang provider không được phê duyệt để né lỗi.
-- Dùng health check, circuit breaker và retry có giới hạn.
-- Kiểm tra endpoint, region, network, partition, session và quota.
-- Nếu có DR region/cluster, chỉ failover theo runbook đã kiểm thử.
-- Xác minh replica và key version mapping trước khi tiếp tục.
-- Thông báo owner các key sắp quá hạn nếu outage kéo dài.
+- Pause new rotations if key states cannot be verified.
+- Never create keys outside the KMS/HSM or switch to an unapproved provider to bypass errors.
+- Use health checks, circuit breakers, and bounded retries.
+- Inspect endpoints, regions, networks, partitions, sessions, and quotas.
+- If a DR region/cluster exists, fail over only per tested runbooks.
+- Verify replicas and key version mappings before resuming.
+- Notify owners of keys nearing expiration if the outage persists.
 
-Quota exhaustion có thể do rotation job chạy quá đồng thời, rewrap batch quá lớn hoặc retry storm. Giảm concurrency, áp dụng backpressure, chia batch và ưu tiên key criticality. Không tăng quota hoặc quyền một cách tùy tiện khi chưa hiểu nguyên nhân.
+Quota exhaustion can stem from overly concurrent rotation jobs, oversized rewrap batches, or retry storms. Lower concurrency, apply backpressure, split batches, and prioritize by key criticality. Do not raise quotas or privileges arbitrarily without understanding the root cause.
 
-Break-glass identity không thể khắc phục một KMS/HSM service outage nếu endpoint và phần cứng không hoạt động. Khả năng phục hồi cần có kiến trúc availability, replica, backup và quy trình vendor/DR riêng.
+A break-glass identity cannot fix a KMS/HSM service outage if endpoints and hardware are down. Resilience requires availability architecture, replicas, backups, and dedicated vendor/DR procedures.
 
-## 17. Permission denied và policy conflict
+## 17. Permission denied and policy conflicts
 
-Khi KMS/HSM từ chối operation:
+When the KMS/HSM denies an operation:
 
-1. Xác minh principal/workload identity thực tế.
-2. Kiểm tra key policy, IAM policy, grant, permission boundary và organization guardrail.
-3. Kiểm tra key state và action có được phép không.
-4. Kiểm tra context, tenant, environment và purpose.
-5. Kiểm tra credential hết hạn hoặc workload identity binding.
-6. Ghi nhận policy decision và request ID.
+1. Verify the actual principal/workload identity.
+2. Inspect key policies, IAM policies, grants, permission boundaries, and organization guardrails.
+3. Check key state and whether the action is permitted.
+4. Verify context, tenant, environment, and purpose.
+5. Check for expired credentials or broken workload identity bindings.
+6. Record the policy decision and request ID.
 
-Không tự động cấp quyền admin hoặc wildcard để làm workflow tiếp tục. Nếu cần thay policy, tạo change/approval riêng và chỉ cấp action tối thiểu. Nếu lỗi là policy conflict, pause job để tránh vòng lặp request bị deny.
+Never auto-grant admin or wildcard permissions just to unblock the workflow. If a policy change is needed, open a separate change/approval and grant only minimum actions. If the error is a policy conflict, pause the job to avoid a loop of denied requests.
 
-## 18. Key compromise trong lúc rotation
+## 18. Key compromise during rotation
 
-Compromise là tình huống bảo mật, không phải lỗi kỹ thuật thông thường. Nếu key bị lộ hoặc có bằng chứng principal trái phép sử dụng key:
+Compromise is a security incident, not an ordinary technical failure. If a key is exposed or there is evidence of unauthorized principal usage:
 
-1. Mở incident và xác định key ID/version, owner, purpose cùng phạm vi ảnh hưởng.
-2. Thu hồi credential/grant liên quan và disable/revoke operation theo incident policy.
-3. Không tiếp tục overlap với key bị compromise cho operation tạo dữ liệu mới.
-4. Tạo key mới trong miền bảo vệ đã xác minh.
-5. Chuyển consumer và policy sang key mới.
-6. Đánh giá ciphertext, DEK, signature, token, certificate và backup phụ thuộc key cũ.
-7. Re-encrypt, rewrap, phát hành lại token/certificate hoặc yêu cầu credential mới khi cần.
-8. Theo dõi operation tiếp tục nhắm vào key cũ.
-9. Bảo toàn audit evidence và điều tra đường rò rỉ.
+1. Open an incident and identify the key ID/version, owner, purpose, and impact scope.
+2. Revoke related credentials/grants and disable/revoke operations per incident policy.
+3. Do not keep overlap with the compromised key for operations creating new data.
+4. Create a new key within a verified protection domain.
+5. Switch consumers and policies to the new key.
+6. Assess ciphertexts, DEKs, signatures, tokens, certificates, and backups depending on the old key.
+7. Re-encrypt, re-wrap, reissue tokens/certificates, or require fresh credentials as needed.
+8. Monitor continued operations targeting the old key.
+9. Preserve audit evidence and investigate the leak path.
 
-Nếu cần giải mã hoặc xác minh dữ liệu lịch sử, có thể phải giữ một đường truy cập hạn chế với key cũ theo approval và giám sát. Điều này không đồng nghĩa cho phép key cũ tiếp tục encrypt hoặc sign dữ liệu mới.
+If historical data must be decrypted or verified, you may need a restricted access path for the old key under explicit approval and monitoring. That does not mean permitting the old key to continue encrypting or signing new data.
 
-## 19. Mất key material hoặc destruction nhầm
+## 19. Loss of key material or accidental destruction
 
-Nếu key material duy nhất bị hủy hoặc mất và không còn backup/replica hợp lệ, không có thuật toán nào tái tạo lại key ngẫu nhiên ban đầu từ ciphertext. Đây có thể là sự cố mất dữ liệu không thể phục hồi.
+If the sole copy of key material is destroyed or lost without valid backups/replicas, no algorithm can reconstruct the original random key from ciphertext. This can be an irrecoverable data loss incident.
 
-Khi nghi ngờ mất key:
+When key loss is suspected:
 
-- Dừng các thao tác có thể ghi đè metadata hoặc xóa thêm bản sao.
-- Xác định key ID/version và trạng thái destruction từ audit source.
-- Kiểm tra backup, replica, HSM cluster, recovery domain và bản escrow được phê duyệt.
-- Xác minh backup thực sự chứa key material tương ứng và có thể restore.
-- Không tạo key mới cùng tên rồi giả định ciphertext cũ sẽ giải mã được.
-- Mở incident, đánh giá phạm vi dữ liệu và thông báo theo quy trình tổ chức.
+- Halt operations that might overwrite metadata or delete remaining copies.
+- Determine key ID/version and destruction status from audit sources.
+- Inspect backups, replicas, HSM clusters, recovery domains, and approved escrows.
+- Verify backups actually contain the corresponding key material and can be restored.
+- Never create a new key with the same name and assume old ciphertexts will decrypt.
+- Open an incident, assess data scope, and notify per organizational procedures.
 
-Nếu key bị schedule deletion nhưng còn trong grace period, chỉ cancel deletion theo policy và phê duyệt phù hợp sau khi xác minh nguyên nhân. Không coi cancel deletion là bước khắc phục mặc định khi key bị compromise.
+If a key is scheduled for deletion but still inside the grace period, cancel deletion only per policy and appropriate approvals after confirming root cause. Never treat cancelling deletion as the default fix when a key was compromised.
 
-## 20. Rollback hay forward recovery?
+## 20. Rollback or forward recovery?
 
-Không phải mọi bước rotation đều có phép đảo ngược an toàn. Khi version mới đã được dùng để mã hóa dữ liệu hoặc tạo chữ ký, quay về version cũ có thể không giải quyết được dependency.
+Not every rotation step can be safely reversed. Once a new version has encrypted data or generated signatures, reverting to the old version may leave dependencies unresolved.
 
-| Tình trạng | Hướng xử lý thường phù hợp |
+| Situation | Typically appropriate action |
 |---|---|
-| Preflight lỗi, chưa có side effect | Sửa điều kiện rồi chạy lại hoặc hủy job |
-| Version mới được tạo nhưng chưa activate | Giữ ở trạng thái chưa dùng; validate hoặc cô lập theo policy |
-| Activation đã xảy ra, chưa có consumer dùng version mới | Có thể chuyển lại theo quy trình nếu key cũ an toàn và KMS hỗ trợ |
-| Một số consumer đã dùng version mới | Thường ưu tiên forward recovery và giữ khả năng đọc cả hai version |
-| Re-encryption một phần | Resume từ checkpoint hoặc phục hồi object riêng; không xóa bản gốc |
-| Event publish thất bại | Replay event; không đảo rotation |
-| Key cũ bị compromise | Incident response; không rollback để bật lại key cũ |
-| Key cũ đã bị destroy | Chỉ recovery nếu có backup/replica hợp lệ; nếu không có thể irrecoverable |
+| Preflight fails, no side effects | Fix conditions and rerun or cancel job |
+| New version created but not activated | Leave unused; validate or isolate per policy |
+| Activation occurred, no consumer used new version | Can revert per procedure if old key is safe and KMS supports it |
+| Some consumers used new version | Usually prefer forward recovery and keep reading both versions |
+| Partial re-encryption | Resume from checkpoint or recover individual objects; never delete originals |
+| Event publication failed | Replay event; do not reverse rotation |
+| Old key compromised | Incident response; never roll back to re-enable old key |
+| Old key destroyed | Recover only if valid backup/replica exists; otherwise may be irrecoverable |
 
-Forward recovery nghĩa là sửa nguyên nhân và tiếp tục từ trạng thái đã xác nhận. Compensation là một hành động mới để đưa hệ thống về trạng thái nghiệp vụ an toàn hơn; nó không nhất thiết đảo ngược side effect mật mã. Ví dụ, nếu alias đã chuyển và dữ liệu mới đã được mã hóa bằng version mới, có thể giữ cả hai version để đọc và tiếp tục migration thay vì cố đảo mọi dữ liệu.
+Forward recovery means fixing the root cause and continuing from the confirmed state. Compensation is a new action moving the system toward a safer business state; it does not necessarily invert cryptographic side effects. For example, if an alias switched and new data was encrypted under the new version, you can keep both versions readable and continue migration instead of trying to reverse every record.
 
-Mọi quyết định rollback/compensation phải xem xét key compromise status, dữ liệu đã tạo, backup, consumer và policy.
+Every rollback/compensation decision must weigh key compromise status, newly created data, backups, consumers, and policies.
 
-## 21. Pause, quarantine và kill switch
+## 21. Pause, quarantine, and kill switches
 
-Automation cần cơ chế dừng an toàn:
+Automation needs safe stopping mechanisms:
 
-- Pause một rotation job cụ thể.
-- Pause các job thuộc một key family hoặc dependency group.
-- Tạm ngừng scheduler tạo job mới.
-- Chặn activation/alias switch khi có incident.
-- Quarantine version mới chưa được xác minh.
-- Dừng batch re-encryption và giữ checkpoint.
-- Ngăn destruction trong khi incident hoặc dependency review đang mở.
+- Pause a specific rotation job.
+- Pause jobs belonging to a key family or dependency group.
+- Pause the scheduler from creating new jobs.
+- Block activation/alias switches during an incident.
+- Quarantine unverified new versions.
+- Stop batch re-encryption while preserving checkpoints.
+- Prevent destruction while incidents or dependency reviews are open.
 
-Kill switch phải có owner, quyền sử dụng, audit và cách resume. Không nên dùng một kill switch duy nhất có thể dừng toàn bộ hoạt động KMS cần thiết để xử lý incident. Ví dụ, pause rotation định kỳ nhưng vẫn cho phép disable key compromise theo emergency runbook.
+Kill switches must have owners, usage permissions, audits, and resume procedures. Avoid a single kill switch that halts all KMS operations needed to handle an incident. For instance, pause routine rotations while still allowing disabling a compromised key under the emergency runbook.
 
-## 22. Observability và alerting cho failure handling
+## 22. Observability and alerting for failure handling
 
-Theo dõi cả lỗi kỹ thuật lẫn mức độ tiến triển:
+Track both technical failures and progress metrics:
 
-| Metric/event | Ý nghĩa |
+| Metric/event | Meaning |
 |---|---|
-| Rotation failure rate | Tỷ lệ job thất bại theo key purpose và môi trường |
-| Jobs in Paused/NeedsReview | Số workflow đang chờ xử lý |
-| Ambiguous operation count | Request timeout chưa xác định kết quả |
-| Retry count and age | Số lần retry và thời gian job bị kéo dài |
-| KMS/HSM throttle/error rate | Tình trạng quota và service |
-| Consumer migration lag | Consumer chưa chuyển version |
-| Rewrap/re-encryption backlog | DEK/object còn chưa xử lý |
-| Old-version operation count | Operation còn dùng key version cũ |
-| Integrity verification failures | Tag, checksum hoặc signature không hợp lệ |
-| Missing audit/event count | Operation không có bằng chứng hoặc event bị mất |
-| Key overdue duration | Key vượt cryptoperiod trong bao lâu |
+| Rotation failure rate | Percentage of failed jobs by key purpose and environment |
+| Jobs in Paused/NeedsReview | Workflows awaiting operator handling |
+| Ambiguous operation count | Timed-out requests with unresolved outcomes |
+| Retry count and age | Attempt counts and how long jobs are delayed |
+| KMS/HSM throttle/error rate | Quota and service health |
+| Consumer migration lag | Consumers not yet switched to new version |
+| Rewrap/re-encryption backlog | Unprocessed DEKs/objects remaining |
+| Old-version operation count | Operations still using old key version |
+| Integrity verification failures | Invalid tags, checksums, or signatures |
+| Missing audit/event count | Operations lacking evidence or dropped events |
+| Key overdue duration | How long keys have exceeded their cryptoperiod |
 
-Alert nên phân biệt:
+Alerts should distinguish:
 
-- **Critical:** key compromise, unauthorized rotation, key loss hoặc integrity failure ảnh hưởng dữ liệu quan trọng.
-- **High:** production rotation thất bại, consumer migration bị kẹt, decrypt/sign failure tăng mạnh.
-- **Medium:** retry vượt ngưỡng, event trễ, key quá hạn nhưng còn trong grace period.
-- **Informational:** job pause có chủ đích, retry transient đã phục hồi hoặc rotation hoàn tất.
+- **Critical:** key compromise, unauthorized rotation, key loss, or integrity failures impacting critical data.
+- **High:** production rotation failure, stuck consumer migration, sharp spike in decrypt/sign failures.
+- **Medium:** retries exceeding threshold, delayed events, overdue keys still within grace period.
+- **Informational:** intentional job pause, transient retry recovered, or rotation completed.
 
-Mỗi alert cần owner, runbook, severity, correlation ID và điều kiện đóng. Tránh gửi alert lặp không giới hạn; dùng deduplication và escalation theo thời gian.
+Each alert needs an owner, runbook, severity, correlation ID, and closing criteria. Avoid unbounded repeat alerts; use deduplication and time-based escalation.
 
-## 23. Audit record cho rotation failure
+## 23. Audit records for rotation failures
 
-Một failure record nên ghi:
+A failure record should capture:
 
-- Rotation job ID và event ID.
-- Key ID, logical key ID và version liên quan.
-- Actor/workload identity và trigger.
-- State trước lỗi và state sau khi xác minh.
-- Operation/request ID phía KMS/HSM.
-- Error category, code, retryability và thời điểm.
-- Side effect đã xảy ra hoặc chưa xác định.
-- Consumer/data scope bị ảnh hưởng.
-- Retry, pause, compensation hoặc recovery action.
-- Approval, incident/change reference và người chịu trách nhiệm.
-- Kết quả cuối cùng và thời điểm đóng.
+- Rotation job ID and event ID.
+- Key ID, logical key ID, and involved versions.
+- Actor/workload identity and trigger.
+- State before failure and state after verification.
+- KMS/HSM operation/request ID.
+- Error category, code, retryability, and timestamp.
+- Confirmed or indeterminate side effects.
+- Impacted consumer/data scope.
+- Retry, pause, compensation, or recovery actions.
+- Approval, incident/change reference, and accountable person.
+- Final outcome and closure timestamp.
 
-Không ghi key material, secret, password, plaintext hoặc wrapped key bytes. Log phải được bảo vệ khỏi sửa đổi và lưu trong retention phù hợp. Nếu outcome chưa xác định, ghi rõ trạng thái ambiguous thay vì tự ghi failed hoặc succeeded.
+Never log key material, secrets, passwords, plaintext, or wrapped key bytes. Logs must be tamper-protected and stored under appropriate retention. If outcomes remain undetermined, record ambiguous state explicitly rather than guessing failed or succeeded.
 
-## 24. Runbook xử lý rotation failure
+## 24. Rotation failure handling runbook
 
-Một runbook tổng quát:
+A general runbook:
 
-1. **Stop unsafe progression:** pause các bước có thể tạo thêm side effect.
-2. **Declare/triage:** xác định mức độ, key owner, service và incident/change ID.
-3. **Read authoritative state:** truy vấn KMS/HSM, key inventory và audit source.
-4. **Map side effects:** xác định version được tạo/activate, consumer đã đổi và dữ liệu đã chuyển.
-5. **Classify failure:** transient, ambiguous, configuration, authorization, integrity, dependency hay compromise.
-6. **Choose recovery:** retry, resume, forward recovery, compensation, rollback có kiểm soát hoặc incident response.
-7. **Protect old material:** giữ version cần cho decrypt/verify; không destroy trước dependency check.
-8. **Execute with approval:** dùng principal và action tối thiểu.
-9. **Verify:** kiểm thử operation, consumer, dữ liệu và audit.
-10. **Close:** cập nhật inventory, thu hồi quyền tạm, thông báo owner và lưu hậu kiểm.
+1. **Stop unsafe progression:** pause steps that could cause further side effects.
+2. **Declare/triage:** determine severity, key owner, service, and incident/change ID.
+3. **Read authoritative state:** query KMS/HSM, key inventory, and audit sources.
+4. **Map side effects:** identify created/activated versions, switched consumers, and converted data.
+5. **Classify failure:** transient, ambiguous, configuration, authorization, integrity, dependency, or compromise.
+6. **Choose recovery:** retry, resume, forward recovery, compensation, controlled rollback, or incident response.
+7. **Protect old material:** retain versions needed for decrypt/verify; never destroy prior to dependency checks.
+8. **Execute with approval:** use least-privilege principals and minimal actions.
+9. **Verify:** test operations, consumers, data, and audits.
+10. **Close:** update inventory, revoke temporary permissions, notify owners, and document post-mortem.
 
-Không bắt đầu từ giả định rằng key version mới là active hoặc key cũ vẫn an toàn. Mọi quyết định phải dựa trên state đã xác minh.
+Never start from the assumption that the new key version is active or that the old key remains safe. Every decision must rest on verified state.
 
-## 25. Ví dụ: timeout sau khi tạo KEK version
+## 25. Example: timeout after creating a KEK version
 
-Giả sử rotation orchestrator gọi KMS tạo KEK version mới. Request timeout và worker không nhận được response.
+Suppose the rotation orchestrator calls the KMS to create a new KEK version. The request times out and the worker receives no response.
 
-1. Job được chuyển sang NeedsReconciliation, không gửi create request mới.
-2. Orchestrator tra cứu theo idempotency token/request ID.
-3. KMS audit xác nhận version mới đã được tạo nhưng chưa active.
-4. Worker kiểm tra key type, algorithm, size, purpose và policy.
-5. Nếu thuộc tính đạt, workflow lưu version ID và tiếp tục activation theo approval.
-6. Nếu thuộc tính sai, giữ version ở trạng thái không sử dụng và mở review.
-7. Khi activation hoàn tất, workflow chuyển consumer/re-wrap theo semantics KMS.
-8. Chỉ sau verify mới đánh dấu phase tương ứng Completed.
+1. The job transitions to `NeedsReconciliation` without sending a new create request.
+2. The orchestrator queries by idempotency token/request ID.
+3. KMS audits confirm the new version was created but is not yet active.
+4. The worker verifies key type, algorithm, size, purpose, and policy.
+5. If attributes pass, the workflow persists the version ID and proceeds to activation per approval.
+6. If attributes fail, keep the version unused and open a review.
+7. Once activation finishes, the workflow migrates consumers/re-wraps per KMS semantics.
+8. Mark the phase `Completed` only after verification.
 
-Nếu KMS không cung cấp cách tra cứu operation và kết quả vẫn không rõ, job phải giữ trạng thái NeedsReview. Tạo thêm version có thể gây rác tài nguyên hoặc làm workflow không xác định được version nào là kết quả chính.
+If the KMS offers no operation lookup and the outcome stays unknown, the job must remain in `NeedsReview`. Creating extra versions generates orphaned resources or leaves the workflow unsure which version is authoritative.
 
-## 26. Ví dụ: re-encryption thất bại giữa batch
+## 26. Example: re-encryption failing mid-batch
 
-Một service chuyển 100.000 object từ DEK cũ sang DEK mới. Sau 40.000 object, worker mất kết nối storage.
+A service is migrating 100,000 objects from an old DEK to a new DEK. After 40,000 objects, the worker loses storage connectivity.
 
-1. Dừng batch mới và giữ checkpoint theo object.
-2. Đối chiếu object đã commit ciphertext mới với metadata key version.
-3. Xác minh các object đang xử lý có trạng thái nguyên tử hay không.
-4. Kiểm tra object chưa commit vẫn giữ ciphertext gốc.
-5. Chạy integrity/decrypt test trên mẫu của batch đã hoàn tất.
-6. Khôi phục storage connection và quota KMS/HSM.
-7. Resume từ object chưa hoàn tất; không mã hóa lại object đã commit nếu idempotency không yêu cầu.
-8. Theo dõi số lượng, checksum và lỗi từng object.
-9. Chỉ retire DEK cũ khi toàn bộ object, replica, backup và archive đã được kiểm tra.
+1. Stop new batches and preserve per-object checkpoints.
+2. Reconcile objects committed with new ciphertexts against key version metadata.
+3. Verify whether in-flight objects are in an atomic state.
+4. Confirm uncommitted objects still retain original ciphertexts.
+5. Run integrity/decryption tests on a sample of the completed batch.
+6. Restore storage connectivity and KMS/HSM quotas.
+7. Resume from unfinished objects; avoid re-encrypting committed objects unless idempotency requires.
+8. Monitor counts, checksums, and per-object errors.
+9. Retire the old DEK only after all objects, replicas, backups, and archives are checked.
 
-Nếu phát hiện object mới không giải mã được hoặc authentication tag sai, dừng migration và mở incident. Không xóa bản gốc hoặc tiếp tục batch để che lấp lỗi.
+If newly migrated objects fail decryption or authentication tags fail, halt migration and open an incident. Never delete original copies or press on with batches to hide errors.
 
-## 27. Ví dụ: key compromise trong lúc rotation định kỳ
+## 27. Example: key compromise during scheduled rotation
 
-Một scheduler đang chuẩn bị rotate signing key theo lịch thì SIEM phát hiện principal trái phép gọi sign bằng key hiện tại.
+A scheduler is preparing a scheduled signing key rotation when the SIEM detects an unauthorized principal calling `sign` with the current key.
 
-1. Dừng rotation định kỳ đang chạy để tránh overlap tự động.
-2. Mở incident và xác định key, principal, thời điểm cùng token/chữ ký bị ảnh hưởng.
-3. Thu hồi credential/grant của principal bị nghi ngờ.
-4. Disable quyền sign bằng key cũ theo incident policy; giữ verify lịch sử nếu cần và an toàn.
-5. Tạo signing key mới trong HSM/KMS đã xác minh.
-6. Công bố public key mới hoặc phân phối secret version mới theo kênh tin cậy.
-7. Chuyển signer và verifier; thu hồi token/certificate liên quan nếu cần.
-8. Theo dõi request tiếp tục dùng key cũ và các lỗi verify.
-9. Điều tra nguồn compromise, bảo toàn audit và thực hiện hậu kiểm.
+1. Halt the running scheduled rotation to prevent automatic overlap.
+2. Open an incident and identify the key, principal, timeframe, and affected tokens/signatures.
+3. Revoke credentials/grants of the suspected principal.
+4. Disable signing permissions on the old key per incident policy; retain historical verification if necessary and safe.
+5. Generate a new signing key inside a verified HSM/KMS.
+6. Publish the new public key or distribute the new secret version over a trusted channel.
+7. Switch signers and verifiers; revoke related tokens/certificates as needed.
+8. Monitor continued requests using the old key and verification failures.
+9. Investigate the compromise source, preserve audits, and hold a post-incident review.
 
-Không dùng overlap rotation thông thường để tiếp tục ký bằng key bị nghi ngờ compromise. Nếu cần xác minh chữ ký cũ, tách quyền verify khỏi quyền sign trong phạm vi nền tảng hỗ trợ; với HMAC, hai quyền dùng chung secret nên cần kiểm soát đặc biệt.
+Never use routine overlap rotation to keep signing with a suspected compromised key. If legacy signatures must be verified, separate verify permissions from sign permissions where supported by the platform; for HMAC, both share a secret and require special controls.
 
-## 28. Những sai lầm thường gặp
+## 28. Common mistakes
 
-- **Retry mọi lỗi:** permission hoặc invalid state tạo retry storm mà không khắc phục nguyên nhân.
-- **Retry create sau timeout:** tạo nhiều key version do operation đầu có thể đã thành công.
-- **Đánh dấu Failed khi outcome chưa rõ:** inventory không phản ánh trạng thái KMS/HSM.
-- **Đánh dấu Completed khi chỉ tạo version:** consumer và dữ liệu có thể chưa chuyển.
-- **Rollback bằng cách bật key cũ:** có thể khôi phục key đã compromise hoặc làm dữ liệu mới không đọc được.
-- **Xóa key cũ ngay khi có lỗi:** làm mất khả năng decrypt dữ liệu lịch sử.
-- **Tiếp tục re-encryption sau tag failure:** có thể chấp nhận dữ liệu đã bị sửa.
-- **Không checkpoint từng object:** không thể resume an toàn sau batch failure.
-- **Để worker cũ ghi đè state:** thiếu fencing/generation control.
-- **Gộp rotation failure với event delivery failure:** chạy rotation lần hai chỉ vì notification bị mất.
-- **Cấp admin rộng để xử lý permission denied:** mở rộng blast radius và che lỗi policy.
-- **Không pause scheduler:** tạo thêm job trong khi incident chưa được xử lý.
-- **Không phân biệt outage và compromise:** enable key bị disable vì incident.
-- **Không test restore:** không biết recovery path có thực sự hoạt động.
+- **Retrying every error:** permission or invalid state errors cause retry storms without fixing the root cause.
+- **Retrying create after timeout:** generates multiple key versions when the initial call already succeeded.
+- **Marking Failed when outcome is ambiguous:** inventory diverges from KMS/HSM state.
+- **Marking Completed upon version creation alone:** consumers and data may not have moved.
+- **Rolling back by re-enabling the old key:** can resurrect a compromised key or leave new data unreadable.
+- **Deleting the old key immediately on error:** destroys historical decryption capability.
+- **Continuing re-encryption after tag failure:** risks accepting tampered data.
+- **Not checkpointing per object:** prevents safe resumption after batch failures.
+- **Letting stale workers overwrite state:** lacks fencing/generation controls.
+- **Conflating rotation failure with event delivery failure:** runs rotation a second time merely because a notification dropped.
+- **Granting broad admin to fix permission denied:** expands blast radius and masks policy bugs.
+- **Not pausing the scheduler:** spawns new jobs while an incident remains unresolved.
+- **Failing to distinguish outage from compromise:** re-enables a key disabled due to an incident.
+- **Not testing restores:** unaware whether recovery paths actually work.
 
-## 29. Checklist rotation failure handling
+## 29. Rotation failure handling checklist
 
-- [ ] Workflow có state machine bền vững và lưu checkpoint sau side effect.
-- [ ] Phân loại lỗi transient, ambiguous, permanent, authorization, integrity và compromise.
-- [ ] Timeout được reconciliation bằng request/idempotency reference trước khi retry.
-- [ ] Retry có backoff, jitter, retry budget và circuit breaker.
-- [ ] Có lock/lease, fencing token và protection khỏi concurrent workflow.
-- [ ] Key state được đọc từ KMS/HSM hoặc nguồn có thẩm quyền.
-- [ ] Version mới chưa được xác minh không được activate.
-- [ ] Consumer migration có thể pause/resume và theo dõi riêng.
-- [ ] Rewrap/re-encryption có checkpoint, atomic metadata và integrity verification.
-- [ ] Ciphertext gốc và key version cũ được giữ theo dependency/retention.
-- [ ] Audit/event failure được tách khỏi rotation operation result.
-- [ ] Permission denied không tự động dẫn tới cấp quyền rộng.
-- [ ] Key compromise dùng incident response, không rollback mù.
-- [ ] Key loss/destruction được xử lý như incident về khả năng phục hồi dữ liệu.
-- [ ] Có pause/kill switch với owner và audit.
-- [ ] Alert có severity, owner, runbook và escalation.
-- [ ] Đã diễn tập timeout, partial migration, KMS outage, event loss và restore.
+- [ ] Workflow has a durable state machine and saves checkpoints after side effects.
+- [ ] Errors are classified into transient, ambiguous, permanent, authorization, integrity, and compromise.
+- [ ] Timeouts are reconciled using request/idempotency references before retrying.
+- [ ] Retries use backoff, jitter, retry budgets, and circuit breakers.
+- [ ] Locks/leases, fencing tokens, and protections against concurrent workflows exist.
+- [ ] Key states are read from the KMS/HSM or an authoritative source.
+- [ ] Unverified new versions are never activated.
+- [ ] Consumer migration can pause/resume and be monitored separately.
+- [ ] Rewrap/re-encryption uses checkpoints, atomic metadata, and integrity verification.
+- [ ] Original ciphertexts and old key versions are retained per dependency/retention.
+- [ ] Audit/event failures are decoupled from rotation operation results.
+- [ ] Permission denied never automatically triggers granting broader permissions.
+- [ ] Key compromise triggers incident response rather than blind rollback.
+- [ ] Key loss/destruction is handled as a data-recoverability incident.
+- [ ] Pause/kill switches exist with owners and auditing.
+- [ ] Alerts include severity, owner, runbooks, and escalation.
+- [ ] Timeouts, partial migrations, KMS outages, event drops, and restores have been drilled.
 
-Rotation failure handling bảo đảm workflow không tiếp tục một cách mù quáng khi trạng thái key hoặc dữ liệu chưa rõ. Cần phân loại lỗi, xác minh trạng thái KMS/HSM, retry có idempotency, lưu checkpoint và giữ version cũ khi còn dependency. Khi có side effect không thể đảo ngược, forward recovery thường an toàn hơn rollback; khi key bị compromise hoặc mất, phải chuyển sang incident response và đánh giá tác động dữ liệu. Audit, monitoring và diễn tập recovery giúp tổ chức xử lý lỗi mà vẫn giữ được tính toàn vẹn, khả năng giải mã và trách nhiệm vận hành.
+Rotation failure handling ensures workflows do not proceed blindly when key or data states are unclear. Errors must be classified, KMS/HSM states verified, retries made idempotent, checkpoints persisted, and old versions kept while dependencies remain. When irreversible side effects occur, forward recovery is usually safer than rollback; when keys are compromised or lost, transition to incident response and assess data impact. Auditing, monitoring, and recovery drills equip organizations to handle failures while preserving integrity, decryptability, and operational accountability.

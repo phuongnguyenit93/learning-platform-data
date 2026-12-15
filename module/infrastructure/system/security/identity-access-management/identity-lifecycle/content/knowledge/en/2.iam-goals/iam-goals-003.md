@@ -1,68 +1,68 @@
-# Đúng tài nguyên trong IAM: kiểm soát phạm vi truy cập tới đúng đối tượng
+# Right Resource in IAM: Controlling Access Scope Down to the Exact Object
 
-Trong quản lý định danh và truy cập (**Identity and Access Management – IAM**), câu hỏi **“Đúng tài nguyên?”** yêu cầu hệ thống bảo đảm chủ thể chỉ truy cập **đúng những dữ liệu, dịch vụ, hệ thống hoặc đối tượng cụ thể** thuộc phạm vi được cho phép. Một nhân viên có quyền `invoice:read` vẫn có thể vi phạm bảo mật nếu đọc hóa đơn của khách hàng khác, phòng ban khác hoặc tenant khác. Quyền thao tác phù hợp là điều kiện cần; **tài nguyên đích và phạm vi của tài nguyên** cũng phải phù hợp.
+In Identity and Access Management (**IAM**), the question **"Right resource?"** requires the system to ensure a subject accesses only **the specific data, services, systems, or objects** within their permitted scope. An employee with `invoice:read` permission can still cause a security breach by reading another customer's, another department's, or another tenant's invoice. Having the right action permission is necessary; **the target resource and its scope** must also be valid.
 
-Mục tiêu này gắn trực tiếp với quản lý vòng đời danh tính (**Identity Lifecycle**) theo mô hình **Joiner–Mover–Leaver (JML)**. Khi người dùng gia nhập, đổi vai trò hay rời tổ chức, phạm vi tài nguyên phải được cấp, điều chỉnh và thu hồi tương ứng. IdP, SSO, SCIM và RBAC/ABAC có thể tham gia quá trình đó, nhưng ứng dụng phải thực thi việc kiểm tra đối tượng thực tế tại thời điểm yêu cầu.
+This goal ties directly to **Identity Lifecycle Management** under the **Joiner–Mover–Leaver (JML)** model. When a user joins, changes roles, or leaves the organization, resource scopes must be granted, adjusted, and revoked accordingly. IdP, SSO, SCIM, and RBAC/ABAC can participate in that flow, but the application must enforce checks on the actual target object at request time.
 
-## 1. Sau bài học, bạn cần nắm được gì?
+## 1. What Should You Know After This Lesson?
 
-- Phân biệt **đúng người**, **đúng quyền**, **đúng tài nguyên** và **đúng thời điểm** trong một quyết định truy cập.
-- Xác định một tài nguyên bằng định danh, loại đối tượng, owner, tenant, cấp phân loại và quan hệ với chủ thể.
-- Hiểu vì sao có role hoặc token hợp lệ **không đồng nghĩa** có quyền với mọi đối tượng cùng loại.
-- Thiết kế kiểm tra **object-level authorization**, giới hạn tenant, nhóm dự án, vùng dữ liệu và cấp phân loại.
-- Kết hợp **RBAC**, **ABAC** và quan hệ sở hữu/thành viên khi xây dựng chính sách tài nguyên.
-- Nhận diện lỗi IDOR/BOLA, lộ dữ liệu qua API danh sách, bộ nhớ đệm, đường dẫn tải tệp hoặc tác vụ nền.
-- Áp dụng kiểm soát tài nguyên trong JML, quyền truy cập tạm thời, service account và quy trình kiểm toán.
+- Distinguish **right person**, **right access**, **right resource**, and **right time** within an access decision.
+- Identify a resource by its identifier, object type, owner, tenant, classification level, and relationship to the subject.
+- Understand why holding a valid role or token **does not imply** access to all objects of that type.
+- Design **object-level authorization**, tenant isolation, project groups, data regions, and classification enforcement.
+- Combine **RBAC**, **ABAC**, and ownership/membership relationships when writing resource policies.
+- Recognize IDOR/BOLA flaws, data leaks via list APIs, caches, download URLs, or background tasks.
+- Apply resource controls across JML, temporary access, service accounts, and audit workflows.
 
-## 2. “Đúng tài nguyên” khác “đúng quyền” như thế nào?
+## 2. How Does "Right Resource" Differ from "Right Access"?
 
-Giả sử Lan là nhân viên chăm sóc khách hàng của **tenant A**. Lan đã được xác thực qua SSO và giữ quyền `ticket:read`. Trong hệ thống có hai phiếu:
+Suppose Lan is a customer support representative for **tenant A**. Lan has authenticated via SSO and holds the `ticket:read` permission. The system contains two tickets:
 
-- `TICKET-A-107`: thuộc tenant A, được giao cho Lan.
-- `TICKET-B-402`: thuộc tenant B, được giao cho một nhân viên khác.
+- `TICKET-A-107`: belongs to tenant A, assigned to Lan.
+- `TICKET-B-402`: belongs to tenant B, assigned to another agent.
 
-Với yêu cầu đọc `TICKET-A-107`, cả chủ thể, quyền thao tác và phạm vi tài nguyên đều hợp lệ. Với yêu cầu đọc `TICKET-B-402`, **quyền `ticket:read` vẫn tồn tại**, nhưng tài nguyên đích nằm ngoài phạm vi được phép; hệ thống phải từ chối.
+For a request to read `TICKET-A-107`, the subject, action permission, and resource scope are all valid. For `TICKET-B-402`, **the `ticket:read` permission still exists**, yet the target resource falls outside the permitted scope; the system must deny the request.
 
-| Mục tiêu IAM | Câu hỏi phải trả lời | Ví dụ |
+| IAM Goal | Question to Answer | Example |
 | --- | --- | --- |
-| **Đúng người** | Danh tính đã được xác minh và đang hoạt động có đúng chủ thể không? | Phiên thuộc đúng tài khoản Lan. |
-| **Đúng quyền** | Chủ thể có được phép thực hiện loại thao tác này không? | Lan được phép đọc ticket. |
-| **Đúng tài nguyên** | Ticket **nào**, thuộc tenant/dự án/owner nào, được phép truy cập? | Lan chỉ xem ticket được giao thuộc tenant A. |
-| **Đúng thời điểm** | Quan hệ và quyền còn hiệu lực lúc yêu cầu xảy ra không? | Việc giao ticket chưa bị hủy hoặc hết hạn. |
+| **Right person** | Does the verified, active identity belong to the right subject? | Session belongs to Lan's account. |
+| **Right access** | Is the subject allowed to perform this type of action? | Lan is allowed to read tickets. |
+| **Right resource** | **Which** ticket, belonging to which tenant/project/owner, is permitted? | Lan sees only assigned tickets in tenant A. |
+| **Right time** | Are the relationship and permission still valid when the request occurs? | Ticket assignment has not been revoked or expired. |
 
-Một quyết định ủy quyền đầy đủ có thể được mô tả bằng:
+A complete authorization decision can be expressed as:
 
 ```text
 Decision = Policy(
-    Subject,   // Ai đang yêu cầu?
-    Action,    // Muốn làm gì?
-    Resource,  // Đối tượng cụ thể là gì?
-    Context    // Điều kiện tại thời điểm nào?
+    Subject,   // Who is requesting?
+    Action,    // What do they want to do?
+    Resource,  // What is the specific object?
+    Context    // Under what conditions at this time?
 )
 ```
 
-**Không nên đánh đồng hai câu hỏi:** “Có permission `document:read` không?” và “Có được đọc **document #D-300** này không?”. Câu đầu chỉ kiểm tra năng lực thao tác; câu sau kiểm tra phạm vi, chủ sở hữu, quan hệ và tình trạng của tài nguyên thực.
+**Do not conflate two questions:** "Do they have `document:read` permission?" and "May they read **this document #D-300**?" The first checks only action capability; the second checks scope, owner, relationship, and actual resource state.
 
-## 3. Tài nguyên trong IAM là gì?
+## 3. What Is a Resource in IAM?
 
-**Resource** là mọi đối tượng mà một chủ thể có thể truy cập hoặc tác động. IAM thường quản lý tài nguyên ở nhiều cấp:
+A **Resource** is any object a subject can access or act upon. IAM typically governs resources at multiple levels:
 
-| Cấp tài nguyên | Ví dụ | Biên giới cần kiểm tra |
+| Resource Level | Examples | Boundary to Check |
 | --- | --- | --- |
-| **Tổ chức/tenant** | Công ty A, khách hàng B trên nền tảng SaaS | Tenant của chủ thể có khớp tenant của dữ liệu? |
-| **Tài khoản cloud / subscription** | Tài khoản sản xuất của một đơn vị | Vai trò có phạm vi tới tài khoản đó hay toàn tổ chức? |
-| **Dự án/nhóm công việc** | Project Alpha, repository X | Chủ thể có là thành viên đúng dự án không? |
-| **Dịch vụ/API** | Dịch vụ thanh toán, cổng quản trị | Token có đúng audience và chính sách của API không? |
-| **Bản ghi nghiệp vụ** | Hóa đơn #42, hợp đồng #75, ticket #107 | Chủ thể có quyền trên **bản ghi cụ thể** không? |
-| **Tệp/đối tượng lưu trữ** | File hồ sơ, bucket hoặc object | Chủ thể có quyền đúng file và đúng mức chia sẻ không? |
-| **Hàng, cột hoặc trường dữ liệu** | Lương nhân sự, trường số CCCD | Chính sách có giới hạn trường/dòng nhạy cảm không? |
-| **Bí mật và tài nguyên máy** | Secret, khóa, database, queue, VM | Workload có cần và được cấp đúng phạm vi không? |
+| **Organization / tenant** | Company A, Customer B on a SaaS platform | Does the subject's tenant match the data's tenant? |
+| **Cloud account / subscription** | Production account of a business unit | Is the role scoped to that account or the whole org? |
+| **Project / workspace** | Project Alpha, repository X | Is the subject a member of that specific project? |
+| **Service / API** | Billing service, admin portal | Does the token match the API's audience and policy? |
+| **Business record** | Invoice #42, contract #75, ticket #107 | Does the subject have access to that **specific record**? |
+| **File / storage object** | Profile document, bucket, or object | Does the subject have rights to that file and sharing level? |
+| **Data row, column, or field** | Employee salary, national ID field | Does policy restrict sensitive fields or rows? |
+| **Secrets and compute resources** | Secret, key, database, queue, VM | Does the workload require and hold scope for it? |
 
-Tài nguyên không chỉ là một đường URL hoặc một ID gửi từ trình duyệt. Định danh tài nguyên phải được **phân giải thành bản ghi đáng tin cậy**, từ đó lấy thuộc tính và quan hệ dùng cho quyết định quyền.
+A resource is not merely a URL path or an ID sent by a browser. A resource identifier must be **resolved to a trusted record**, from which attributes and relationships are retrieved for the access decision.
 
-### 3.1. Thuộc tính cần quản trị cho tài nguyên
+### 3.1. Resource Attributes That Must Be Governed
 
-Một mô hình tài nguyên minh họa:
+An illustrative resource model:
 
 ```yaml
 resourceId: DOC-300
@@ -76,19 +76,19 @@ sharingMode: RESTRICTED
 version: 17
 ```
 
-Một số lưu ý:
+Key considerations:
 
-- `resourceId` cần xác định đúng đối tượng trong phạm vi định danh đã thiết kế; có hệ thống yêu cầu cặp `tenantId + resourceId` để bảo đảm duy nhất.
-- `tenantId`, `ownerSubjectId` và `classification` phải đến từ nguồn dữ liệu tài nguyên tin cậy, không lấy nguyên giá trị do client tự khai.
-- `projectId`, `ownerSubjectId` và mức phân loại **có thể thay đổi** khi tài nguyên được chuyển giao; không nên coi chúng là giá trị vĩnh viễn.
-- `status` và `version` hỗ trợ kiểm tra tính hợp lệ tại thời điểm thao tác, đặc biệt với cập nhật đồng thời.
-- Khi tài nguyên bị sao chép, di chuyển hoặc hợp nhất, quy tắc **kế thừa hay không kế thừa quyền** phải được định nghĩa rõ ràng.
+- `resourceId` must uniquely identify the object within the designed namespace; some systems require `(tenantId + resourceId)` for uniqueness.
+- `tenantId`, `ownerSubjectId`, and `classification` must come from a trusted resource store, not blindly from client-supplied values.
+- `projectId`, `ownerSubjectId`, and classification **can change** when a resource is transferred; do not treat them as immutable.
+- `status` and `version` support validity checks at operation time, especially under concurrent updates.
+- When a resource is copied, moved, or merged, **permission inheritance or non-inheritance rules** must be explicitly defined.
 
-Mẫu YAML trên là ví dụ mô hình dữ liệu, không phải schema bắt buộc của SCIM hay một sản phẩm IAM cụ thể.
+This YAML sample is a data-model illustration, not a mandatory SCIM schema or specific IAM product format.
 
-## 4. Mô hình hóa phạm vi tài nguyên
+## 4. Modeling Resource Scope
 
-Một quyền hợp lệ thường có cấu trúc **hành động + phạm vi**. Ví dụ:
+A valid permission typically combines **action + scope**. For example:
 
 ```text
 subject:       P-1042
@@ -101,24 +101,24 @@ scope:
 validUntil:    2026-12-31T23:59:59Z
 ```
 
-Đây là mô tả khái niệm: permission `invoice:read` không tự biết danh sách project. Hệ thống ra quyết định phải áp dụng thêm chính sách scope.
+This is conceptual: the `invoice:read` permission does not inherently know the project list. The decision engine must enforce the scope policy.
 
-### 4.1. Những dạng scope phổ biến
+### 4.1. Common Scope Dimensions
 
-1. **Theo tenant:** chỉ dữ liệu thuộc một khách hàng hoặc tổ chức.
-2. **Theo project/namespace:** chỉ tài nguyên của dự án hoặc vùng triển khai.
-3. **Theo chủ sở hữu:** người tạo hoặc owner có thể thao tác trong phạm vi quy định.
-4. **Theo quan hệ:** người được giao xử lý, reviewer, thành viên nhóm dự án, người quản lý của owner.
-5. **Theo cấp phân loại:** giới hạn tài nguyên `PUBLIC`, `INTERNAL`, `CONFIDENTIAL` theo chính sách.
-6. **Theo môi trường:** workload phát triển chỉ dùng tài nguyên dev/test; quyền sản xuất phải được cấp riêng.
-7. **Theo trường dữ liệu:** đọc hồ sơ cơ bản nhưng không nhìn thấy thông tin định danh nhạy cảm.
-8. **Theo thời hạn:** quyền chia sẻ hoặc truy cập ngoại lệ có mốc kết thúc.
+1. **By tenant:** only data belonging to a specific customer or organization.
+2. **By project/namespace:** only resources within a project or deployment namespace.
+3. **By owner:** the creator or owner can operate within defined bounds.
+4. **By relationship:** assignee, reviewer, project team member, or owner's manager.
+5. **By classification:** restricting `PUBLIC`, `INTERNAL`, `CONFIDENTIAL` resources per policy.
+6. **By environment:** dev workloads use only dev/test resources; production access is granted separately.
+7. **By data field:** reading basic profile data without seeing sensitive identifiers.
+8. **By time window:** shared access or exception grants with an expiration boundary.
 
-Trong hệ thống lớn, scope thường được **kết hợp**. Một chính sách có thể yêu cầu đồng thời: cùng tenant, cùng project, đã được giao xử lý và có mức cho phép phù hợp với cấp phân loại.
+In large systems, scopes are usually **combined**. A policy may simultaneously require: same tenant, same project, assigned handler, and sufficient clearance for the classification level.
 
-### 4.2. Scope theo cây tài nguyên và kế thừa
+### 4.2. Resource Hierarchies and Inheritance Scope
 
-Tài nguyên thường có quan hệ cha–con:
+Resources often form parent–child relationships:
 
 ```mermaid
 flowchart TD
@@ -133,19 +133,19 @@ flowchart TD
     P3 --> D4[Document D-900]
 ```
 
-Một số nền tảng cho phép quyền được **kế thừa** từ organization xuống project hoặc từ project xuống tài nguyên con. Tuy nhiên, kế thừa là **tính chất cụ thể của hệ thống chính sách**, không phải giả định chung. Hãy xác định:
+Some platforms allow permissions to **inherit** from organization to project or from project to child resources. However, inheritance is a **specific property of a policy system**, not a universal assumption. Verify:
 
-- Role được gắn ở cấp nào?
-- Quyền có tự áp dụng tới mọi tài nguyên con không?
-- Có cơ chế **deny** hoặc ngoại lệ ở cấp con không?
-- Khi chuyển tài nguyên sang project khác, quyền theo cha cũ còn tồn tại không?
-- Việc xóa nhóm, role hoặc thay owner có được phản ánh ngay ở tài nguyên con không?
+- At what level is the role attached?
+- Do permissions automatically cascade to all child resources?
+- Are there **deny** mechanisms or exceptions at child levels?
+- When moving a resource to another project, do permissions from the old parent persist?
+- Are group deletions, role removals, or owner changes reflected immediately on child resources?
 
-Ví dụ: một người là `PROJECT_VIEWER` của Project Alpha không nhất thiết được phép đọc mọi tài liệu `CONFIDENTIAL` trong project nếu chính sách còn yêu cầu quyền đọc theo cấp phân loại. Kiểm tra cả **phạm vi kế thừa và ràng buộc riêng của đối tượng**.
+Example: someone who is `PROJECT_VIEWER` on Project Alpha may not automatically be permitted to read every `CONFIDENTIAL` document in that project if policy also enforces classification checks. Verify both **inherited scope and object-specific constraints**.
 
-## 5. Kiến trúc kiểm tra “đúng tài nguyên”
+## 5. Architecture for Checking "Right Resource"
 
-Thông thường, ứng dụng là nơi biết rõ nhất tài nguyên nào đang được yêu cầu và ai sở hữu nó. IdP có thể phát hành token hợp lệ, nhưng IdP không nhất thiết biết hóa đơn nào đã được chuyển sang tenant khác một giây trước.
+Typically, the application knows best which resource is being requested and who owns it. An IdP can issue a valid token, yet the IdP may not know that an invoice was transferred to a different tenant one second earlier.
 
 ```mermaid
 sequenceDiagram
@@ -155,49 +155,49 @@ sequenceDiagram
     participant DB as Resource Store
     participant P as Policy Decision
     participant L as Audit
-    U->>I: Xác thực
+    U->>I: Authenticate
     I-->>U: Access token
     U->>API: Action + resource ID + token
-    API->>API: Kiểm tra token, issuer, audience
-    API->>DB: Tải tài nguyên thật và thuộc tính
+    API->>API: Validate token, issuer, audience
+    API->>DB: Load real resource and attributes
     DB-->>API: Tenant, owner, project, classification
     API->>P: Subject, action, resource, context
     P-->>API: ALLOW / DENY
-    API->>L: Ghi quyết định và resource ID
+    API->>L: Log decision and resource ID
     alt ALLOW
-        API->>DB: Thao tác theo phạm vi đã xác thực
-        API-->>U: Kết quả được phép
+        API->>DB: Execute within verified scope
+        API-->>U: Authorized result
     else DENY
-        API-->>U: Từ chối theo chính sách
+        API-->>U: Deny per policy
     end
 ```
 
-Các thành phần chính:
+Core components:
 
-- **PEP – Policy Enforcement Point:** điểm chặn yêu cầu, thường là API/backend hoặc proxy có đủ thông tin để áp dụng chính sách.
-- **PDP – Policy Decision Point:** nơi quyết định cho phép/từ chối dựa trên rule.
-- **PIP – Policy Information Point:** nguồn cung cấp thuộc tính cho chủ thể và tài nguyên, như directory, database hoặc service nội bộ.
-- **Audit:** ghi lại chủ thể, hành động, tài nguyên, lý do quyết định và kết quả.
+- **PEP – Policy Enforcement Point:** intercepts requests, typically the API/backend or a proxy with sufficient context to enforce policy.
+- **PDP – Policy Decision Point:** evaluates rules to return allow/deny.
+- **PIP – Policy Information Point:** supplies subject and resource attributes, such as a directory, database, or internal service.
+- **Audit:** records subject, action, resource, decision reason, and outcome.
 
-PEP và PDP có thể cùng nằm trong một dịch vụ. Điều quan trọng là luồng gọi **không thể bỏ qua kiểm tra quyền**, kể cả qua endpoint nội bộ, job nền, ứng dụng di động hoặc API dành cho đối tác.
+PEP and PDP can reside inside the same service. What matters is that request paths **cannot bypass authorization checks**, including internal endpoints, background jobs, mobile apps, or partner APIs.
 
-## 6. RBAC, ABAC và quan hệ với tài nguyên
+## 6. RBAC, ABAC, and Resource Relationships
 
-### 6.1. RBAC – xác định năng lực thao tác
+### 6.1. RBAC – Defining Action Capabilities
 
-**Role-Based Access Control (RBAC)** gán các permission vào role, rồi role vào chủ thể. Ví dụ:
+**Role-Based Access Control (RBAC)** groups permissions into roles and assigns roles to subjects. For example:
 
-| Vai trò | Permission | Ý nghĩa |
+| Role | Permissions | Meaning |
 | --- | --- | --- |
-| `DOC_READER` | `document:read` | Có năng lực đọc tài liệu trong scope cho phép. |
-| `DOC_EDITOR` | `document:read`, `document:write` | Có năng lực chỉnh sửa tài liệu hợp lệ. |
-| `PROJECT_ADMIN` | `project:manage` | Quản lý dự án trong scope tương ứng. |
+| `DOC_READER` | `document:read` | Capable of reading documents within permitted scope. |
+| `DOC_EDITOR` | `document:read`, `document:write` | Capable of editing valid documents. |
+| `PROJECT_ADMIN` | `project:manage` | Administers projects within corresponding scope. |
 
-**Sai lầm thường gặp:** suy ra một người có `DOC_READER` thì được đọc **mọi tài liệu**. Role chỉ là một đầu vào của phép kiểm tra; còn cần xem resource ID, tenant, quan hệ hoặc phân loại.
+**Common mistake:** assuming `DOC_READER` means reading **every document**. The role is only one input to the check; resource ID, tenant, relationship, and classification must also be evaluated.
 
-### 6.2. ABAC – xét các thuộc tính của tài nguyên
+### 6.2. ABAC – Evaluating Resource Attributes
 
-**Attribute-Based Access Control (ABAC)** bổ sung điều kiện cụ thể:
+**Attribute-Based Access Control (ABAC)** adds specific conditions:
 
 ```text
 ALLOW read document WHEN
@@ -210,13 +210,13 @@ ALLOW read document WHEN
 OTHERWISE DENY
 ```
 
-Điều kiện `classification <= clearanceLevel` đòi hỏi tổ chức có một thứ tự mức phân loại được định nghĩa; không nên so sánh thứ tự ký tự của các nhãn văn bản.
+Evaluating `classification <= clearanceLevel` requires an explicitly defined classification hierarchy; never compare text labels alphabetically.
 
-### 6.3. Quan hệ – người này gắn với tài nguyên như thế nào?
+### 6.3. Relationships – How Is This Person Connected to the Resource?
 
-Đôi khi quyền không phụ thuộc vào phòng ban mà phụ thuộc vào mối quan hệ với đối tượng: *người được giao xử lý ticket*, *người quản lý dự án*, *chủ sở hữu document*, *người được chia sẻ file*.
+Sometimes access depends not on department, but on an object relationship: *ticket assignee*, *project manager*, *document owner*, *file share recipient*.
 
-Ví dụ:
+Example:
 
 ```text
 canReadTicket(subject, ticket) =
@@ -229,22 +229,22 @@ canReadTicket(subject, ticket) =
     )
 ```
 
-Đây là cách diễn đạt một kiểm tra theo quan hệ, thường gọi là kiểm soát truy cập dựa trên quan hệ (*ReBAC*). Hệ thống có thể triển khai bằng rule nội bộ hoặc công cụ chính sách phù hợp.
+This expresses a relationship-based check, commonly called **ReBAC** (*Relationship-Based Access Control*). Systems may implement it via internal rules or a dedicated policy engine.
 
-**Thiết kế tốt** thường kết hợp ba lớp: RBAC cho loại thao tác, ABAC cho thuộc tính tài nguyên và quan hệ cho sự liên kết cụ thể.
+**Sound design** often layers all three: RBAC for action types, ABAC for resource attributes, and relationships for concrete object associations.
 
-## 7. Ví dụ kỹ thuật: chặn truy cập sai tài liệu ở backend
+## 7. Technical Example: Blocking Wrong-Resource Access on the Backend
 
-Giả sử API:
+Consider an API:
 
 ```http
 GET /api/documents/DOC-300
 Authorization: Bearer <access_token>
 ```
 
-Không an toàn nếu controller chỉ có logic “token hợp lệ + role `DOC_READER` → trả tài liệu”. Người dùng có thể thay `DOC-300` bằng ID tài liệu của người khác.
+It is insecure if the controller merely checks "valid token + `DOC_READER` role → return document." A user could replace `DOC-300` with someone else's document ID.
 
-Một dạng xử lý **pseudocode Java**:
+An illustrative **Java pseudocode** handler:
 
 ```java
 DocumentDto readDocument(
@@ -279,22 +279,22 @@ DocumentDto readDocument(
 }
 ```
 
-Đây là mã minh họa cách tổ chức kiểm tra, **không phải lớp Java hoàn chỉnh** hay API của một framework cụ thể. Trong triển khai thật phải kiểm soát lỗi, tính nhất quán, log cho cả yêu cầu bị từ chối và chính sách che giấu sự tồn tại của tài nguyên.
+This illustrates check organization, **not a complete Java class** or framework-specific API. Production code must handle errors, concurrency consistency, logging for denied requests, and policies on concealing resource existence.
 
-Một số yêu cầu thiết yếu:
+Essential requirements:
 
-1. **Phân giải ID từ nguồn đáng tin:** đọc tài nguyên thật từ database bằng ID được kiểm soát; không chấp nhận `tenantId` hay `ownerId` trong request body làm sự thật về tài nguyên.
-2. **Kiểm tra cả chủ thể và đối tượng:** token được xác thực chính xác, sau đó subject có scope trên `doc` cụ thể.
-3. **Chỉ trả dữ liệu sau khi ALLOW:** tránh gọi mapper hoặc tạo response chứa dữ liệu nhạy cảm trước khi kiểm tra quyền.
-4. **Kiểm soát đường truy cập thay thế:** tải file, xem bản cũ, xuất ZIP, chia sẻ URL, preview và search phải chịu cùng ranh giới quyền.
-5. **Không phụ thuộc nút giao diện:** ẩn nút tải xuống không chặn được cuộc gọi HTTP trực tiếp.
-6. **Bảo vệ thuộc tính quyền:** phân loại, tenant và owner không được client tùy ý sửa nếu việc sửa làm mở rộng quyền.
+1. **Resolve IDs from trusted sources:** load the real resource from the database by controlled ID; never trust `tenantId` or `ownerId` from a request body as authoritative resource truth.
+2. **Verify both subject and object:** validate the token properly, then verify the subject has scope over the specific `doc`.
+3. **Return data only after ALLOW:** avoid running mappers or building sensitive responses prior to authorization checks.
+4. **Control alternate access paths:** file downloads, version history, ZIP exports, share URLs, previews, and search must enforce the same boundaries.
+5. **Do not rely on UI controls:** hiding a download button does not stop direct HTTP calls.
+6. **Protect authorization attributes:** classification, tenant, and owner must not be arbitrarily editable by clients to widen scope.
 
-### 7.1. Truy vấn có scope ngay từ database
+### 7.1. Scoping Queries Directly in the Database
 
-Ngoài việc kiểm tra sau khi tải, ứng dụng có thể **ràng buộc truy vấn** bằng điều kiện tenant/project để giảm nguy cơ trả dữ liệu ngoài phạm vi.
+Beyond post-load checks, applications can **constrain queries** by tenant/project to reduce out-of-scope data exposure.
 
-Ví dụ SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT id, title, project_id, classification
@@ -304,181 +304,181 @@ WHERE id = :document_id
   AND status = 'ACTIVE';
 ```
 
-Giá trị `trusted_tenant_id` phải được tạo từ ngữ cảnh xác thực và chính sách server, không tin ngay tham số `tenantId` do client truyền. Điều kiện tenant trong SQL là một lớp bảo vệ hữu ích nhưng **chưa đủ** nếu tài liệu còn có quy tắc project, owner, mức phân loại hoặc chia sẻ.
+`trusted_tenant_id` must derive from verified authentication context and server policy, not unverified client `tenantId` parameters. A SQL tenant filter is a valuable defense layer, though **insufficient alone** if documents also carry project, owner, classification, or sharing rules.
 
-Trong hệ quản trị hỗ trợ **Row-Level Security (RLS)**, chính sách có thể được thực thi thêm tại database. Phải cấu hình đúng context bảo mật cho từng phiên/kết nối, đặc biệt khi dùng connection pool; không mặc nhiên xem RLS là giải pháp thay thế toàn bộ kiểm tra nghiệp vụ ở API.
+In databases supporting **Row-Level Security (RLS)**, policies can also be enforced inside the database. Ensure security context is properly set per session/connection, especially with connection pooling; do not treat RLS as a full replacement for API business checks.
 
-## 8. Các lỗi bảo mật điển hình
+## 8. Typical Security Vulnerabilities
 
-### 8.1. IDOR và BOLA
+### 8.1. IDOR and BOLA
 
-- **IDOR (Insecure Direct Object Reference):** tham chiếu trực tiếp tới đối tượng (ví dụ ID trên URL) nhưng kiểm tra ủy quyền không phù hợp.
-- **BOLA (Broken Object Level Authorization):** API cho phép truy cập hoặc thao tác một đối tượng cụ thể không thuộc phạm vi được cấp.
+- **IDOR (Insecure Direct Object Reference):** referencing objects directly (e.g., an ID in the URL) without proper authorization checks.
+- **BOLA (Broken Object Level Authorization):** an API permits accessing or modifying a specific object outside the caller's authorized scope.
 
-Cả hai thường xuất hiện khi đổi:
+Both commonly appear when changing:
 
 ```http
 GET /api/orders/1001
 ```
 
-thành:
+to:
 
 ```http
 GET /api/orders/1002
 ```
 
-và server trả thông tin đơn hàng thứ hai chỉ vì người gọi đã đăng nhập.
+and the server returns the second order simply because the caller is authenticated.
 
-**ID ngẫu nhiên, UUID hoặc không đoán được không phải cơ chế ủy quyền.** Người dùng vẫn có thể thu được ID qua log, đường link, thông báo, chia sẻ nhầm hoặc nguồn dữ liệu khác.
+**Random, UUID, or unguessable IDs are not an authorization mechanism.** Users can still obtain IDs via logs, links, notifications, accidental shares, or other data sources.
 
-### 8.2. Thiếu giới hạn tenant
+### 8.2. Missing Tenant Isolation
 
-Trong kiến trúc multi-tenant, yêu cầu của tenant A không được đọc/sửa dữ liệu tenant B dù người gọi có role cùng tên. Các điểm cần chú ý:
+In multi-tenant architectures, tenant A requests must never read or alter tenant B data even when users hold identically named roles. Key areas to verify:
 
-- Điều kiện tenant ở query và khi ghi dữ liệu.
-- Cache key chứa tenant/scope phù hợp.
-- Batch API và chức năng tìm kiếm áp dụng tenant filter.
-- Quan hệ cha–con được kiểm tra nhất quán (invoice → customer → tenant).
-- Không dùng tenant ID do client tự khai mà thiếu xác minh quan hệ của chủ thể với tenant.
+- Tenant predicates on both reads and writes.
+- Cache keys incorporating tenant/scope appropriately.
+- Batch APIs and search features applying tenant filters.
+- Consistent validation of parent–child chains (invoice → customer → tenant).
+- Never trusting a client-asserted tenant ID without verifying subject-to-tenant membership.
 
-### 8.3. Lộ dữ liệu qua danh sách, tìm kiếm và xuất dữ liệu
+### 8.3. Data Leakage via List, Search, and Export Endpoints
 
-Một API `GET /documents/{id}` có thể đã kiểm tra quyền, nhưng `GET /documents` hoặc `POST /documents/export` lại trả toàn bộ dữ liệu. Phải áp dụng cùng chính sách lên:
+A `GET /documents/{id}` endpoint may enforce checks, while `GET /documents` or `POST /documents/export` returns all records. Apply consistent policies across:
 
-| Đường truy cập | Điểm dễ bỏ sót |
+| Access Path | Commonly Missed Detail |
 | --- | --- |
-| Danh sách phân trang | Lọc quyền sau khi phân trang gây thiếu dữ liệu hoặc lộ metadata. |
-| Search và autocomplete | Search index hoặc gợi ý hiển thị tài nguyên ngoài scope. |
-| Export CSV/PDF | Job xuất dữ liệu dùng tài khoản đặc quyền bỏ qua quyền của người yêu cầu. |
-| Thống kê/tổng hợp | Count hoặc biểu đồ tiết lộ sự tồn tại của dữ liệu hạn chế. |
-| Download/preview | URL tải file trực tiếp không kiểm tra lại quyền hoặc sống quá lâu. |
-| Webhook/notification | Nội dung gửi tới người nhận không còn có quyền tài nguyên. |
+| Paginated lists | Filtering permissions after pagination causes missing items or metadata leaks. |
+| Search and autocomplete | Search indexes or suggestions exposing out-of-scope resources. |
+| CSV/PDF exports | Export jobs running under privileged accounts bypassing caller scope. |
+| Statistics / aggregations | Counts or charts revealing existence of restricted records. |
+| Download / preview | Direct file URLs skipping re-checks or staying valid too long. |
+| Webhooks / notifications | Payloads delivered to recipients who no longer hold resource access. |
 
-Nếu dùng URL ký sẵn để tải đối tượng, cần giới hạn **resource cụ thể, hành động, thời hạn và điều kiện phù hợp**. URL đã phát có thể tiếp tục hoạt động trong thời hạn ký, kể cả khi quyền gốc thay đổi; thiết kế cần chấp nhận/giảm thiểu rủi ro này theo độ nhạy cảm của dữ liệu.
+When using pre-signed URLs for object downloads, constrain the **specific resource, action, expiration, and conditions**. Issued URLs may continue working until expiration even if underlying permissions change; design must accept or mitigate this risk according to data sensitivity.
 
-### 8.4. Cache và quyền thay đổi
+### 8.4. Caching and Changing Permissions
 
-Ví dụ: một tài liệu được chia sẻ với Lan lúc 9 giờ; quyền bị thu hồi lúc 10 giờ, nhưng API tiếp tục trả dữ liệu từ cache “quyền được phép” cho đến 17 giờ.
+Example: a document is shared with Lan at 09:00; access is revoked at 10:00, yet the API continues serving data from an "allowed" cache until 17:00.
 
-Để tránh việc thu hồi không có hiệu lực:
+To prevent ineffective revocations:
 
-- Xác định TTL phù hợp cho quyết định ủy quyền và nội dung cache.
-- Gắn cache key với subject, tenant, resource và phiên bản chính sách/quan hệ khi cần.
-- Invalidate cache khi đổi owner, hủy chia sẻ, đổi nhóm hoặc thu hồi entitlement.
-- Với dữ liệu nhạy cảm, cân nhắc xác minh lại quyền tại thời điểm truy cập thay vì sử dụng kết quả ALLOW lâu dài.
+- Set appropriate TTLs for authorization decisions and cached objects.
+- Key caches by subject, tenant, resource, and policy/relationship version where needed.
+- Invalidate caches on owner changes, unsharing, group changes, or entitlement revocations.
+- For sensitive data, consider re-verifying permissions at access time instead of relying on long-lived ALLOW cache entries.
 
-### 8.5. Thay đổi đồng thời – TOCTOU
+### 8.5. Concurrent Changes – TOCTOU
 
-Một tác vụ kiểm tra “Lan còn được duyệt hóa đơn này” rồi chờ vài giây trước khi duyệt có thể sai nếu hóa đơn đã đổi tenant, trạng thái hoặc người duyệt trong lúc đó.
+A process checking "can Lan approve this invoice?" and waiting several seconds before executing can fail if the invoice changes tenant, status, or approver in the meantime.
 
-Biện pháp có thể gồm transaction, khóa phù hợp hoặc **optimistic concurrency** theo version. Quyết định ủy quyền phải dựa vào trạng thái tài nguyên **đủ mới và nhất quán với thao tác**. Hệ thống phân tán cần thiết kế lại kiểm tra khi thực hiện tác vụ bất đồng bộ.
+Mitigations include database transactions, appropriate locking, or **optimistic concurrency** via version numbers. Authorization decisions must rely on resource state that is **sufficiently fresh and consistent with the mutation**. Distributed systems must re-evaluate checks for asynchronous operations.
 
-## 9. Tài nguyên biến đổi trong Joiner–Mover–Leaver
+## 9. Changing Resources in Joiner–Mover–Leaver
 
-Phạm vi tài nguyên gắn với quan hệ của chủ thể và trạng thái của **chính tài nguyên**. Điều này đòi hỏi quản lý vòng đời cả hai phía.
+Resource scope depends on both the subject's relationship and the **resource's own state**. Lifecycle management is needed on both sides.
 
-### 9.1. Joiner – cấp quyền theo nhu cầu và phạm vi
+### 9.1. Joiner – Scoping Initial Access to Job Need
 
-Người mới gia nhập cần quyền tới đúng môi trường và dự án. Quy trình tham khảo:
+Newcomers need access to the right environments and projects. Reference flow:
 
-1. HRIS hoặc nguồn có thẩm quyền xác nhận nhân sự và vai trò.
-2. Quản lý hoặc resource owner xác định dự án, nhóm dữ liệu và tài nguyên cần truy cập.
-3. IAM gán role và scope theo chính sách, tránh cấp `ALL_PROJECTS` khi chỉ cần một dự án.
-4. IdP và hệ thống đích đồng bộ nhóm/entitlement qua SCIM hoặc API được hỗ trợ.
-5. Ứng dụng kiểm tra cả role và quyền trên tài nguyên cụ thể.
-6. Có bằng chứng phê duyệt và readback quyền hiệu lực.
+1. HRIS or authoritative source confirms worker and role.
+2. Manager or resource owner identifies required projects, datasets, and resources.
+3. IAM assigns roles and scopes per policy, avoiding `ALL_PROJECTS` when only one project is needed.
+4. IdP and target systems sync groups/entitlements via SCIM or supported APIs.
+5. Applications enforce both roles and object-specific permissions.
+6. Retain approval evidence and readback of effective permissions.
 
-Ví dụ, người mới thuộc đội hỗ trợ khu vực miền Nam được truy cập ticket của đúng đội, không mặc nhiên xem được ticket của mọi chi nhánh.
+For instance, a new support agent in the Southern region accesses only that team's tickets, not automatically tickets from every branch.
 
-### 9.2. Mover – đổi vai trò và đổi phạm vi tài nguyên
+### 9.2. Mover – Adjusting Resource Scope on Role Change
 
-Khi chuyển bộ phận, dự án hoặc tenant, thay đổi cần phản ánh **tập tài nguyên được phép**:
+When changing departments, projects, or tenants, updates must reflect the **permitted resource set**:
 
-- Thu hồi quyền trên dự án cũ nếu không còn nhu cầu công việc.
-- Cấp quyền dự án mới với owner/phê duyệt tương ứng.
-- Đánh giá quyền gán trực tiếp, nhóm lồng nhau, quyền chia sẻ tệp và entitlement cục bộ.
-- Kiểm tra cả **cache**, API key, phiên, nhóm IdP và ứng dụng đích nếu thay đổi không có hiệu lực tức thì.
-- Có thời hạn tự hết hiệu lực cho ngoại lệ bàn giao.
+- Revoke access to old projects when no longer needed for work.
+- Grant new project access with corresponding owner/approval.
+- Review direct grants, nested groups, file shares, and local entitlements.
+- Check **caches**, API keys, sessions, IdP groups, and target apps if changes are not instantaneous.
+- Set automatic expiration on handover exceptions.
 
-**Tình huống:** Huy chuyển từ dự án A sang B. IAM đã gỡ role `PROJECT_A_EDITOR`, nhưng một thư mục được chia sẻ trực tiếp tới tài khoản Huy vẫn mở quyền đọc dữ liệu dự án A. Chỉ rà soát role không đủ; cần đối soát tất cả đường cấp quyền tới tài nguyên.
+**Scenario:** Huy transfers from project A to project B. IAM removes `PROJECT_A_EDITOR`, yet a folder shared directly with Huy's account still grants read access to project A data. Reviewing roles alone is insufficient; reconcile every grant path to resources.
 
-### 9.3. Leaver – cắt quyền với toàn bộ tài nguyên
+### 9.3. Leaver – Cutting Access Across All Resources
 
-Khi người dùng nghỉ việc hoặc hợp đồng kết thúc, IAM phải vô hiệu hóa danh tính theo chính sách và thu hồi những quyền còn tồn tại ở các hệ thống đích. Cần chú ý:
+When an employee leaves or a contract ends, IAM must disable the identity per policy and revoke remaining access in target systems. Pay attention to:
 
-- ACL và chia sẻ trực tiếp trên file, bucket, repository, dashboard.
-- Quyền owner hoặc người phê duyệt đối với project/tài nguyên.
-- Membership trong nhóm IdP và nhóm cục bộ tại SaaS.
-- Service token hoặc Personal Access Token liên quan tới cá nhân.
-- Phiên hiện hữu, liên kết download, tác vụ xuất dữ liệu và job nền đã tạo.
-- Tài nguyên chưa chuyển giao người sở hữu khi nhân viên nghỉ việc.
+- Direct ACLs and shares on files, buckets, repositories, and dashboards.
+- Owner or approver permissions on projects/resources.
+- Memberships in IdP groups and local SaaS groups.
+- Service tokens or Personal Access Tokens tied to the individual.
+- Active sessions, download links, export jobs, and queued background jobs.
+- Resources lacking ownership transfer upon departure.
 
-**SCIM** hỗ trợ cấp phát/vô hiệu hóa tài khoản tại hệ thống tương thích; nó **không tự bảo đảm** mọi ACL, đường link chia sẻ hoặc token độc lập đã bị thu hồi. Cần cơ chế riêng để xác minh hậu điều kiện ở ứng dụng đích.
+**SCIM** supports account provisioning/deactivation in compatible systems; it **does not automatically ensure** all ACLs, share links, or standalone tokens are revoked. Separate mechanisms are needed to verify post-conditions in target applications.
 
-## 10. Vòng đời của tài nguyên cũng ảnh hưởng đến quyền
+## 10. Resource Lifecycle Also Affects Permissions
 
-IAM không chỉ phản ứng khi **người dùng** đổi vai trò. Tài nguyên cũng thay đổi:
+IAM does not react only when **users** change roles. Resources also change:
 
-| Sự kiện tài nguyên | Nguy cơ | Kiểm soát |
+| Resource Event | Risk | Control |
 | --- | --- | --- |
-| Tài liệu đổi owner | Quyền cũ theo owner vẫn được giữ. | Tính lại quan hệ/ACL, ghi nhận chuyển giao. |
-| Project chuyển đơn vị | Nhóm cũ vẫn có quyền kế thừa. | Rà soát kế thừa trước và sau khi chuyển. |
-| File đổi cấp phân loại | Người dùng có clearance thấp vẫn đọc được. | Áp dụng chính sách mới, xử lý cache/link đã phát. |
-| Tài nguyên được sao chép | Bản sao kế thừa nhầm chia sẻ công khai. | Định nghĩa rõ quyền mặc định của bản sao. |
-| Kho dữ liệu ngừng hoạt động | Service account và secret vẫn tồn tại. | Gỡ quyền, xóa key theo chính sách và xác nhận. |
-| Tài nguyên đổi tenant | Dữ liệu lộ qua tenant cũ hoặc mới. | Kiểm tra tính hợp lệ nghiệp vụ, di chuyển an toàn, chuyển ownership. |
+| Document changes owner | Legacy owner-based access remains. | Recompute relationships/ACLs, record handover. |
+| Project moves org unit | Old groups retain inherited access. | Review inheritance before and after migration. |
+| File classification increases | Lower-clearance users still read it. | Enforce new policy, handle caches/issued links. |
+| Resource is copied | Copy inadvertently inherits public sharing. | Explicitly define default permissions on copies. |
+| Data store decommissioned | Service accounts and secrets persist. | Remove permissions, delete keys per policy and confirm. |
+| Resource changes tenant | Data leaks across old or new tenant. | Validate business legitimacy, migrate safely, transfer ownership. |
 
-Ví dụ, một hợp đồng được nâng từ `INTERNAL` lên `CONFIDENTIAL`. Hệ thống phải đánh giá lại các quyền đọc đang có; không được dựa hoàn toàn vào danh sách người được phép từ lúc tài liệu còn ít nhạy cảm.
+For example, a contract is upgraded from `INTERNAL` to `CONFIDENTIAL`. The system must re-evaluate existing read permissions rather than relying on an allow-list created when the document was less sensitive.
 
-### Quản trị danh mục tài nguyên
+### Governing the Resource Inventory
 
-Để thực hiện “đúng tài nguyên”, tổ chức cần biết **có những tài nguyên nào** và ai chịu trách nhiệm. Danh mục nên lưu:
+To enforce "right resource," an organization must know **what resources exist** and who is accountable. An inventory should track:
 
-- Resource ID và loại tài nguyên.
-- Tenant, môi trường, owner, project/nhóm liên quan.
-- Độ nhạy cảm/phân loại và trạng thái hiệu lực.
-- Nguồn của dữ liệu quan hệ/thuộc tính.
-- Cơ chế cấp quyền: role, ACL, policy, share link, token.
-- Cơ chế thu hồi, sự kiện vòng đời, độ trễ cập nhật và cách lấy bằng chứng.
+- Resource ID and resource type.
+- Tenant, environment, owner, associated project/group.
+- Sensitivity/classification and active status.
+- Source of relationship/attribute data.
+- Grant mechanisms: roles, ACLs, policies, share links, tokens.
+- Revocation mechanisms, lifecycle events, sync latency, and evidence collection.
 
-Không cần lưu mọi bản ghi trong một công cụ IAM duy nhất, nhưng phải có khả năng **truy vết và đối soát** giữa hệ thống nguồn, IdP và từng ứng dụng.
+Not every record needs to live in a single IAM tool, but **traceability and reconciliation** across source systems, IdP, and applications must exist.
 
-## 11. Quyền tài nguyên dành cho service account và workload identity
+## 11. Resource Permissions for Service Accounts and Workload Identities
 
-Định danh phi con người (non-human identity) thường thao tác trên tài nguyên với tần suất lớn. Nếu cấp sai phạm vi, một credential bị lộ có thể gây ảnh hưởng diện rộng.
+Non-human identities often operate on resources at high frequency. Over-scoping allows a single leaked credential to cause widespread damage.
 
-Ví dụ: workload `billing-exporter-prod` chỉ cần:
+Example: workload `billing-exporter-prod` needs only to:
 
-- Đọc bảng hóa đơn của tenant/tập khách hàng được xử lý.
-- Ghi kết quả vào **bucket báo cáo** được chỉ định.
-- Gửi sự kiện tới queue của pipeline báo cáo.
+- Read invoice tables for the processed tenant/customer set.
+- Write results to the designated **reporting bucket**.
+- Publish events to the reporting pipeline queue.
 
-Workload này **không cần** quyền đọc toàn bộ secret, xóa database hoặc quản trị IAM.
+This workload **does not need** permission to read all secrets, drop databases, or administer IAM.
 
-| Câu hỏi | Cách xác minh |
+| Question | How to Verify |
 | --- | --- |
-| Workload nào đang gọi? | Danh tính workload được xác thực và ràng buộc với môi trường triển khai. |
-| Tài nguyên nào được dùng? | Bucket, queue, database/schema hoặc object theo định danh cụ thể. |
-| Scope có quá rộng không? | So quyền thực tế với những API và dữ liệu mà job cần. |
-| Ai chịu trách nhiệm? | Owner ứng dụng, đội vận hành và quy trình chuyển giao. |
-| Quyền tồn tại bao lâu? | Ưu tiên credential ngắn hạn hoặc cơ chế federation khi hỗ trợ. |
-| Khi workload bị bỏ đi? | Thu hồi permission, credential và membership; xác nhận không còn đường truy cập. |
+| Which workload is calling? | Workload identity is authenticated and bound to its deployment environment. |
+| Which resources are used? | Specific bucket, queue, database/schema, or object identifiers. |
+| Is scope overly broad? | Compare actual permissions against APIs and data the job genuinely requires. |
+| Who is accountable? | Application owner, operations team, and handover workflow. |
+| How long does access last? | Prefer short-lived credentials or federation where supported. |
+| When the workload is retired? | Revoke permissions, credentials, and memberships; verify no access path remains. |
 
-Một anti-pattern là dùng chung credential có đặc quyền cao cho development, staging và production. Nó khiến ranh giới tài nguyên giữa các môi trường bị phá vỡ và khó điều tra nguồn gốc truy cập.
+Sharing one high-privilege credential across development, staging, and production is an anti-pattern. It breaks resource boundaries between environments and hinders access attribution.
 
-## 12. Ví dụ xuyên suốt: truy cập tài liệu của nền tảng nhiều tenant
+## 12. End-to-End Example: Document Access in a Multi-Tenant Platform
 
-Giả sử công ty cung cấp ứng dụng quản lý hợp đồng cho nhiều khách hàng:
+Suppose a company provides a contract management app to multiple customers:
 
-- **Tenant A** có Project Alpha và Project Beta.
-- **Tenant B** có Project Gamma.
-- Lan làm việc cho tenant A và được gán role `CONTRACT_READER` trong Project Alpha.
-- Minh cũng thuộc tenant A nhưng quản lý Project Beta.
-- Trang thuộc tenant B.
+- **Tenant A** has Project Alpha and Project Beta.
+- **Tenant B** has Project Gamma.
+- Lan works in tenant A and holds `CONTRACT_READER` in Project Alpha.
+- Minh also belongs to tenant A but manages Project Beta.
+- Trang belongs to tenant B.
 
-Tài liệu:
+Documents:
 
-| Tài liệu | Tenant | Project | Mức phân loại | Trạng thái |
+| Document | Tenant | Project | Classification | Status |
 | --- | --- | --- | --- | --- |
 | `DOC-A1` | A | Alpha | INTERNAL | ACTIVE |
 | `DOC-A2` | A | Beta | INTERNAL | ACTIVE |
@@ -486,77 +486,77 @@ Tài liệu:
 | `DOC-A3` | A | Alpha | CONFIDENTIAL | ACTIVE |
 | `DOC-A4` | A | Alpha | INTERNAL | ARCHIVED |
 
-Giả sử Lan chỉ có clearance tới `INTERNAL`, và chính sách chỉ cho truy cập tài liệu `ACTIVE` thuộc project được phân công.
+Assume Lan has clearance up to `INTERNAL`, and policy permits reading only `ACTIVE` documents in assigned projects.
 
-| Yêu cầu của Lan | Kết quả | Lý do |
+| Lan's Request | Outcome | Reason |
 | --- | --- | --- |
-| Đọc `DOC-A1` | **ALLOW** | Đúng tenant, project, classification, trạng thái và permission. |
-| Đọc `DOC-A2` | **DENY** | Cùng tenant nhưng khác project được phân công. |
-| Đọc `DOC-B1` | **DENY** | Khác tenant. |
-| Đọc `DOC-A3` | **DENY** | Classification cao hơn clearance được cấp. |
-| Đọc `DOC-A4` | **DENY** | Chính sách không cho đọc tài liệu archived. |
-| Sửa `DOC-A1` | **DENY** | Role hiện tại chỉ có quyền đọc. |
+| Read `DOC-A1` | **ALLOW** | Matches tenant, project, classification, status, and permission. |
+| Read `DOC-A2` | **DENY** | Same tenant, but different unassigned project. |
+| Read `DOC-B1` | **DENY** | Different tenant. |
+| Read `DOC-A3` | **DENY** | Classification exceeds granted clearance. |
+| Read `DOC-A4` | **DENY** | Policy prohibits reading archived documents. |
+| Edit `DOC-A1` | **DENY** | Current role grants read access only. |
 
-Phần lớn các quyết định **DENY** không xuất phát từ lỗi đăng nhập. Lan là chủ thể hợp lệ; lỗi nằm ở **tài nguyên mục tiêu, điều kiện của đối tượng hoặc loại hành động**.
+Most **DENY** outcomes do not stem from login failures. Lan is a valid subject; the block comes from **the target resource, object conditions, or action type**.
 
-### 12.1. Khi Lan chuyển sang Project Beta
+### 12.1. When Lan Transfers to Project Beta
 
-HRIS/nguồn phân công dự án cập nhật quan hệ Mover. IAM phải tính lại phạm vi:
+HRIS/project assignment source emits a Mover update. IAM must recompute scope:
 
-- Gỡ quan hệ thành viên Project Alpha nếu không còn nhiệm vụ.
-- Thêm quyền đọc Project Beta theo phê duyệt.
-- Xác minh Lan không còn quyền truy cập `DOC-A1` thông qua ACL chia sẻ trực tiếp còn sót.
-- Xác minh `DOC-A2` được phép truy cập nếu các điều kiện khác vẫn hợp lệ.
+- Remove Project Alpha membership if duties ended.
+- Grant Project Beta read access upon approval.
+- Verify Lan can no longer access `DOC-A1` via leftover direct-share ACLs.
+- Verify `DOC-A2` is accessible if other conditions hold.
 
-Đây là thay đổi **tập tài nguyên được phép**, ngay cả khi permission `contract:read` và danh tính SSO không hề đổi.
+This is a change in **permitted resource set**, even though the `contract:read` permission and SSO identity did not change.
 
-### 12.2. Khi Project Beta được chuyển giao
+### 12.2. When Project Beta Is Handed Over
 
-Nếu Project Beta thuộc quyền quản lý của đơn vị khác, tổ chức cần xác định các permission kế thừa, đường chia sẻ trực tiếp và link tải xuống có còn hợp lệ không. Việc di chuyển project không được tự động tạo quyền đọc tenant khác chỉ vì tên project hoặc owner trùng nhau.
+If Project Beta transfers to another unit's management, the organization must determine whether inherited permissions, direct shares, and download links remain valid. Moving a project must never silently grant read access across tenants merely because project or owner names match.
 
-## 13. Thiết kế kiểm thử cho “đúng tài nguyên”
+## 13. Designing Tests for "Right Resource"
 
-Một bài kiểm tra quyền cần nhiều hơn tình huống “người có role truy cập thành công”. Ma trận tối thiểu nên bao gồm các trục:
+Access testing requires more than "user with role succeeds." A minimal matrix should cover these axes:
 
-| Biến kiểm thử | Ca hợp lệ | Ca phải từ chối |
+| Test Variable | Valid Case | Case That Must Deny |
 | --- | --- | --- |
-| Subject | Người có quan hệ được duyệt | Người khác tenant hoặc tài khoản đã vô hiệu hóa |
-| Action | Đọc với `reader` | Sửa/xóa với `reader` |
-| Resource ID | ID trong scope | ID của đối tượng ngoài scope |
-| Tenant | Trùng tenant hợp lệ | Khác tenant |
-| Project | Thuộc dự án được giao | Dự án khác trong cùng tenant |
-| Classification | Không vượt clearance | Vượt cấp phân loại |
-| Trạng thái | ACTIVE | ARCHIVED/RESTRICTED theo chính sách |
-| Quan hệ | Assignee/owner hợp lệ | Đã bị hủy phân công |
-| Thời gian | Quyền còn hiệu lực | Quyền hết hạn hoặc đã thu hồi |
+| Subject | Person with approved relationship | User in another tenant or disabled account |
+| Action | Read with `reader` | Edit/delete with `reader` |
+| Resource ID | In-scope ID | Out-of-scope object ID |
+| Tenant | Matching valid tenant | Different tenant |
+| Project | Assigned project | Another project in the same tenant |
+| Classification | Within clearance | Exceeds classification level |
+| Status | ACTIVE | ARCHIVED/RESTRICTED per policy |
+| Relationship | Valid assignee/owner | Unassigned / removed |
+| Time | Active grant | Expired or revoked grant |
 
-Ngoài một API xem chi tiết, cần kiểm tra **list, search, export, download, update, delete, bulk actions** và webhook/job. Với từng điểm truy cập, nên xác minh cả dữ liệu trả về, metadata, số lượng kết quả và side effect.
+Beyond detail views, test **list, search, export, download, update, delete, bulk actions**, and webhooks/jobs. For each entry point, verify returned payloads, metadata, counts, and side effects.
 
-### 13.1. Một số kịch bản dễ bỏ sót
+### 13.1. Commonly Missed Test Scenarios
 
-**Kịch bản 1 – Truy vấn theo ID khác.** Đăng nhập bằng tài khoản tenant A rồi thử gọi API với resource ID hợp lệ của tenant B. Kết quả phải là từ chối theo chính sách, không trả thông tin nhạy cảm.
+**Scenario 1 – Querying by foreign ID.** Sign in as a tenant A account and call the API with a valid tenant B resource ID. The response must deny per policy without leaking sensitive information.
 
-**Kịch bản 2 – Đổi phân loại.** Người từng đọc tài liệu trước khi nâng cấp phân loại không được tiếp tục đọc nếu clearance mới không đủ; kiểm tra cache, preview và link tải.
+**Scenario 2 – Classification change.** Users who previously read a document before its classification was raised must lose access if their clearance is insufficient; verify caches, previews, and download links.
 
-**Kịch bản 3 – Gỡ quyền giữa lúc chạy job.** Một tác vụ xuất dữ liệu lớn đã được tạo; trong lúc job chờ, chủ thể bị thu hồi quyền. Xác định rõ chính sách tại thời điểm **xếp hàng** và **thực thi**, đồng thời giới hạn kết quả và thời hạn sử dụng.
+**Scenario 3 – Revocation while a job is queued.** A large export job is queued; while waiting, the caller's permissions are revoked. Explicitly define policy at **enqueue** and **execution** times, and bound output scope and expiration.
 
-**Kịch bản 4 – Dữ liệu được sao chép.** Tài liệu từ dự án bí mật được sao chép sang thư mục chung; hệ thống phải áp dụng chính sách phân loại/chia sẻ mới đúng, không âm thầm mở rộng quyền.
+**Scenario 4 – Copied data.** A document from a confidential project is copied to a shared folder; the system must enforce appropriate classification/sharing policies rather than silently widening access.
 
-**Kịch bản 5 – Tenant tự nhập trong request.** Client gửi `tenantId=B` dù token thuộc tenant A; backend phải từ chối hoặc kiểm tra một quan hệ liên-tenant hợp lệ, không tự tin vào tham số.
+**Scenario 5 – Client-asserted tenant.** A client sends `tenantId=B` while presenting a tenant A token; the backend must reject it or verify an authorized cross-tenant relationship rather than trusting the parameter.
 
-### 13.2. Kiểm thử định kỳ và hồi quy
+### 13.2. Periodic and Regression Testing
 
-- Test các ranh giới quyền bằng **một cặp tài khoản/tài nguyên có scope khác nhau**.
-- Tạo fixture ổn định cho quan hệ owner, assignee, project, tenant và classification.
-- Chạy lại test khi thay đổi chính sách, cách ánh xạ token claim, truy vấn database hoặc mô hình dữ liệu.
-- Kiểm tra kịch bản revoke sau Mover và Leaver, kể cả khi token cũ chưa hết hạn.
-- Đảm bảo log có đủ thông tin để giải thích **vì sao** quyết định là ALLOW hoặc DENY, nhưng không ghi dữ liệu nhạy cảm thừa.
+- Test permission boundaries using **pairs of accounts/resources with distinct scopes**.
+- Maintain deterministic fixtures for owner, assignee, project, tenant, and classification relationships.
+- Re-run tests whenever policies, token claim mappings, database queries, or data models change.
+- Test revocation flows after Mover and Leaver, including before old tokens expire.
+- Ensure logs capture enough detail to explain **why** a decision was ALLOW or DENY without recording unnecessary sensitive data.
 
-## 14. Kiểm toán, đối soát và các chỉ số
+## 14. Auditing, Reconciliation, and Metrics
 
-Không thể kiểm chứng “đúng tài nguyên” chỉ bằng số lượt đăng nhập thành công. Hệ thống cần các bằng chứng về **quan hệ chủ thể–tài nguyên** và quyết định cho từng hành động.
+"Right resource" cannot be verified from login counts alone. Systems need evidence of **subject–resource relationships** and per-action decisions.
 
-Một bản ghi kiểm toán minh họa:
+Illustrative audit record:
 
 ```json
 {
@@ -574,71 +574,71 @@ Một bản ghi kiểm toán minh họa:
 }
 ```
 
-Đây chỉ là định dạng ví dụ. Không nên ghi toàn bộ token, nội dung tài liệu hoặc bí mật trong log. Với dữ liệu nhiều tenant, quyền xem log cũng phải bị giới hạn theo chính sách.
+This is an example format only. Never log full tokens, document contents, or secrets. In multi-tenant setups, access to view logs must also be policy-restricted.
 
-### 14.1. Chỉ số gợi ý
+### 14.1. Recommended Metrics
 
-| Chỉ số | Cách đo và ý nghĩa |
+| Metric | Measurement and Meaning |
 | --- | --- |
-| **Tỷ lệ tài nguyên có owner hợp lệ** | Số tài nguyên xác định được owner hiện hành / tổng tài nguyên thuộc phạm vi; phát hiện tài nguyên mồ côi. |
-| **Tỷ lệ cấp quyền có scope rõ ràng** | Số entitlement mô tả được tenant/project/resource / tổng entitlement được rà soát; phát hiện quyền rộng mơ hồ. |
-| **Số quyền tài nguyên tồn dư sau Mover** | Số ACL, share hoặc entitlement vẫn hiệu lực trên tài nguyên cũ sau chuyển vai trò; đo privilege creep. |
-| **Thời gian thu hồi chia sẻ/ACL** | Từ mốc yêu cầu thu hồi đến khi ứng dụng đích xác nhận không còn quyền. |
-| **Số vi phạm ranh giới tenant trong kiểm thử** | Số đường truy cập ngoài tenant vẫn trả dữ liệu hoặc gây thay đổi ngoài phạm vi. |
-| **Tỷ lệ tài nguyên nhạy cảm được rà soát** | Số tài nguyên/nhóm chia sẻ nhạy cảm được owner phê duyệt trong kỳ / số phải rà soát. |
-| **Số quyết định DENY bất thường** | Các mẫu yêu cầu ngoài scope có thể chỉ ra lỗi cấu hình, script hoặc hành vi dò ID cần điều tra. |
+| **Resources with valid owner rate** | Resources with an identifiable active owner / total in-scope resources; detects orphaned resources. |
+| **Explicitly scoped grant rate** | Entitlements specifying tenant/project/resource / total reviewed entitlements; detects overly broad grants. |
+| **Post-Mover residual resource access** | ACLs, shares, or entitlements remaining active on old resources after role change; measures privilege creep. |
+| **Share/ACL revocation latency** | Time from revocation request to target application confirmation of removal. |
+| **Tenant boundary violations in testing** | Cross-tenant access paths still returning data or causing out-of-scope mutations. |
+| **Sensitive resource review rate** | Sensitive resources/share groups attested by owners within period / total requiring review. |
+| **Anomalous DENY rate** | Out-of-scope request patterns potentially indicating misconfigurations, scripts, or ID enumeration requiring investigation. |
 
-Định nghĩa mẫu số, thời điểm đo và nguồn dữ liệu phải nhất quán. Một lệnh thu hồi SCIM đã gửi không được tính là “thu hồi tài nguyên hoàn tất” nếu ACL ở ứng dụng đích vẫn còn hiệu lực.
+Definitions of denominator, measurement point, and data source must stay consistent. A sent SCIM revocation call does not count as "resource revocation complete" if target application ACLs remain active.
 
-### 14.2. Các câu hỏi cần trả lời khi rà soát
+### 14.2. Review Questions
 
-1. Có thể truy vết từ tài nguyên tới **owner, tenant, cấp phân loại và chính sách** không?
-2. Có thể tìm tất cả chủ thể đang có quyền với một tài nguyên, kể cả qua nhóm và chia sẻ trực tiếp không?
-3. Khi đổi owner/project/classification, quyền cũ có được tính lại và thu hồi không?
-4. Có danh mục các tài nguyên/ứng dụng **không** đồng bộ quyền qua SCIM hay IdP không?
-5. Có bằng chứng readback từ API hoặc hệ thống đích sau khi thu hồi không?
-6. Có kiểm thử negative path cho API, export, job nền và file download không?
+1. Can each resource be traced to its **owner, tenant, classification, and policy**?
+2. Can you enumerate all subjects with access to a resource, including via groups and direct shares?
+3. When owner/project/classification changes, are prior permissions recomputed and revoked?
+4. Is there an inventory of resources/applications that do **not** sync permissions via SCIM or the IdP?
+5. Is there readback evidence from APIs or target systems after revocation?
+6. Are there negative-path tests for APIs, exports, background jobs, and file downloads?
 
-## 15. Anti-pattern và cách khắc phục
+## 15. Anti-Patterns and Remediations
 
-| Thiết kế lỗi | Hậu quả | Biện pháp |
+| Flawed Design | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ kiểm tra `isAuthenticated()` | Mọi tài khoản đăng nhập đều xem được tài nguyên. | Kiểm tra policy theo subject, action và resource. |
-| Chỉ kiểm tra role `DOC_READER` | Người có role đọc được dữ liệu project/tenant khác. | Kết hợp role với scope và thuộc tính tài nguyên. |
-| Lấy tenant/owner từ request body | Client có thể tự gán phạm vi cao hơn. | Đọc thuộc tính tài nguyên và quan hệ từ server. |
-| Cho rằng UUID không thể đoán là đủ | Lộ dữ liệu qua ID lấy được từ nguồn khác. | Luôn kiểm tra quyền với object ID được yêu cầu. |
-| Lọc quyền chỉ ở UI | API trực tiếp bỏ qua giới hạn. | Đặt PEP tại backend hoặc lớp thực thi tin cậy. |
-| Lọc danh sách đúng nhưng export sai | Tệp xuất chứa dữ liệu không được phép. | Áp dụng cùng scope tới batch/export/async. |
-| Dùng cache ALLOW quá lâu | Quyền cũ tiếp tục có hiệu lực. | TTL, invalidate, phiên bản chính sách, recheck khi cần. |
-| Không rà soát sau khi chuyển dự án | ACL và share cũ tạo quyền tồn dư. | Đồng bộ Mover và quét mọi đường cấp quyền. |
-| Service account có scope toàn tổ chức | Credential bị lộ ảnh hưởng diện rộng. | Quyền tối thiểu theo workload, môi trường và tài nguyên. |
+| Checking only `isAuthenticated()` | Any signed-in account can view resources. | Evaluate policy by subject, action, and resource. |
+| Checking only role `DOC_READER` | Role holders read other projects'/tenants' data. | Combine roles with scope and resource attributes. |
+| Reading tenant/owner from request body | Clients can self-assign broader scopes. | Load resource attributes and relationships server-side. |
+| Assuming unguessable UUIDs suffice | Data leaks whenever IDs surface elsewhere. | Always authorize against the requested object ID. |
+| Filtering permissions only in UI | Direct API calls bypass restrictions. | Place the PEP on the backend or trusted enforcement layer. |
+| Filtering lists properly but not exports | Export files contain unauthorized records. | Apply identical scopes to batch/export/async paths. |
+| Long-lived ALLOW caches | Revoked access remains active. | Use short TTLs, invalidation, policy versioning, re-checks. |
+| Not reviewing after project transfer | Old ACLs and shares create residual access. | Sync Mover events and scan every grant path. |
+| Org-wide scope on service accounts | Leaked credentials yield wide impact. | Least privilege by workload, environment, and resource. |
 
-## 16. Câu hỏi và bài tập vận dụng
+## 16. Questions and Applied Exercises
 
-**Bài 1.** An có role `CUSTOMER_SUPPORT` của tenant A và quyền `ticket:read`. API chấp nhận `ticketId` bất kỳ và trả dữ liệu nếu role hợp lệ. Lỗi chính là gì? Sửa ở đâu?
+**Exercise 1.** An holds `CUSTOMER_SUPPORT` in tenant A and `ticket:read`. The API accepts any `ticketId` and returns data if the role is valid. What is the primary flaw, and where should it be fixed?
 
-**Gợi ý:** Thiếu object-level authorization, có nguy cơ BOLA/IDOR. Backend phải tải ticket thật và kiểm tra tenant, assignee/nhóm xử lý và trạng thái trước khi trả dữ liệu.
+**Hint:** Missing object-level authorization, risking BOLA/IDOR. The backend must load the real ticket and verify tenant, assignee/handling group, and status before returning data.
 
-**Bài 2.** Nhân viên Hà chuyển từ Project Alpha sang Project Beta. Vai trò đọc tài liệu giữ nguyên; quyền nhóm Alpha đã gỡ nhưng Hà vẫn đọc được một file Alpha qua link chia sẻ trực tiếp. Cần rà soát gì?
+**Exercise 2.** Employee Ha transfers from Project Alpha to Project Beta. Document-reading role stays the same; Alpha group membership is removed, yet Ha can still read an Alpha file via a direct share link. What must be reviewed?
 
-**Gợi ý:** Các ACL/share cấp trực tiếp, link tải có hiệu lực, cache và quyền ở ứng dụng đích. Mover phải đối soát tập tài nguyên còn được phép, không chỉ nhóm ở IdP.
+**Hint:** Direct ACLs/shares, active download links, caches, and permissions inside the target application. Mover workflows must reconcile permitted resources, not only IdP groups.
 
-**Bài 3.** Hệ thống tìm kiếm chỉ áp dụng giới hạn tenant ở màn hình kết quả, nhưng autocomplete hiển thị tên hợp đồng của tenant khác. Đây có phải vi phạm “đúng tài nguyên” không?
+**Exercise 3.** Search enforces tenant isolation on the results screen, yet autocomplete displays contract names from another tenant. Does this violate "right resource"?
 
-**Gợi ý:** Có. Metadata/tên tài liệu cũng có thể là dữ liệu hạn chế. Cần lọc scope trước hoặc tại điểm truy vấn search và cả autocomplete, count, export.
+**Hint:** Yes. Metadata and document titles can themselves be restricted data. Scope filtering must run before or at query time for search as well as autocomplete, counts, and exports.
 
-**Bài 4.** Một job báo cáo chỉ đọc bảng sản xuất nhưng được cấp quyền quản trị toàn database. Việc job chưa từng gọi thao tác quản trị có đủ để chấp nhận quyền đó không?
+**Exercise 4.** A reporting job only reads production tables yet holds database-wide admin rights. Does the fact that the job has never invoked admin operations justify keeping those rights?
 
-**Gợi ý:** Không. Phải giảm quyền của workload xuống các tài nguyên và hành động thực sự cần; tách credential và môi trường, có owner, kế hoạch thu hồi và xác nhận sau thay đổi.
+**Hint:** No. Reduce the workload's permissions to only the resources and actions needed; isolate credentials and environments, assign an owner, plan revocation, and verify after changing.
 
-**Bài 5.** Một hợp đồng được chuyển từ tenant A sang tenant B. Người dùng thuộc tenant A vẫn có cache permission ALLOW và link tải chưa hết hạn. Thiết kế lại kiểm soát thế nào?
+**Exercise 5.** A contract is transferred from tenant A to tenant B. A tenant A user still holds a cached ALLOW permission and an unexpired download link. How should controls be redesigned?
 
-**Gợi ý:** Xem sự kiện chuyển tenant là thay đổi bảo mật cần tính lại quyền, invalidate cache và xử lý link đã phát theo chính sách; kiểm tra điều kiện tenant dựa trên bản ghi đáng tin trước thao tác.
+**Hint:** Treat tenant transfer as a security event requiring permission recomputation, cache invalidation, and handling of issued links per policy; verify tenant checks against trusted records right before the operation.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Đúng tài nguyên** nghĩa là mỗi yêu cầu truy cập phải hướng tới **đối tượng cụ thể thuộc phạm vi được cho phép**, xét cả tenant, project, owner, quan hệ, cấp phân loại và trạng thái. Danh tính đúng và permission đúng chưa đủ nếu ứng dụng không kiểm tra đối tượng mà người dùng thực sự muốn xem hoặc thay đổi.
+**Right resource** means every access request targets a **specific object within an authorized scope**, accounting for tenant, project, owner, relationship, classification, and status. Right identity and right action permission are insufficient unless the application verifies the exact object the user intends to view or modify.
 
-Trong IAM theo vòng đời JML, **Joiner** xác lập phạm vi tài nguyên theo công việc; **Mover** chuyển đổi phạm vi và thu hồi liên kết cũ; **Leaver** cắt những đường truy cập còn tồn tại. IdP/SSO hỗ trợ xác thực, SCIM hỗ trợ đồng bộ tài khoản và nhóm, RBAC/ABAC/quan hệ hỗ trợ diễn đạt chính sách. Kiểm soát chỉ hoàn chỉnh khi **backend thực thi quyết định trên tài nguyên thực**, quản lý thay đổi quyền và tài nguyên, rồi kiểm toán được kết quả.
+In lifecycle-driven IAM (JML), **Joiner** establishes resource scope based on job duties; **Mover** transitions scope and removes legacy bindings; **Leaver** severs remaining access paths. IdP/SSO support authentication, SCIM supports account and group sync, and RBAC/ABAC/relationships express policy. Controls are complete only when **the backend enforces decisions on real resources**, manages permission and resource changes, and audits outcomes.
 
-Khi đánh giá một thiết kế, hãy đặt câu hỏi: **Ai đang truy cập, muốn làm gì, với đúng tài nguyên nào, qua quan hệ và phạm vi nào, ở trạng thái nào, và bằng chứng nào chứng minh quyết định truy cập là hợp lệ?**
+When evaluating a design, ask: **Who is accessing, what do they want to do, on which exact resource, via what relationship and scope, in what state, and what evidence proves the access decision is valid?**

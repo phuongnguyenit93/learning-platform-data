@@ -1,346 +1,346 @@
 # Managed identity
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong một hệ thống có nhiều dịch vụ, ứng dụng thường cần gọi cơ sở dữ liệu, đọc cấu hình, lấy bí mật từ vault hoặc thực hiện tác vụ quản trị hạ tầng. Nếu mỗi ứng dụng giữ một mật khẩu quản trị dài hạn, tổ chức phải giải quyết đồng thời nhiều bài toán: phân phối bí mật, lưu trữ, luân chuyển, thu hồi, kiểm kê và truy vết người hoặc tiến trình đã sử dụng.
+In a multi-service system, applications often need to call databases, read configurations, retrieve secrets from a vault, or perform infrastructure administrative tasks. If each application holds a long-lived administrative password, the organization must simultaneously solve many problems: secret distribution, storage, rotation, revocation, inventory, and tracing which human or process used it.
 
-Managed identity là một cách giảm phần việc quản lý credential trực tiếp của ứng dụng. Nền tảng cung cấp một danh tính cho workload và cơ chế lấy token tương ứng. Đội vận hành vẫn phải quyết định **danh tính đó được làm gì, trên tài nguyên nào, ai có thể sử dụng nó và khi nào quyền phải kết thúc**.
+Managed identity is one way to reduce an application's direct credential management workload. The platform provides an identity for the workload and a mechanism to obtain corresponding tokens. Operations teams still must decide **what that identity can do, on which resources, who can use it, and when permissions must end**.
 
-Bài học đặt managed identity trong quản lý tài khoản dịch vụ và quản lý truy cập đặc quyền (PAM). Sau bài này, bạn có thể:
+This lesson places managed identity within service account management and Privileged Access Management (PAM). After this lesson, you can:
 
-- Phân biệt danh tính, credential, token, quyền và tài nguyên chạy ứng dụng.
-- Chọn ranh giới danh tính phù hợp với workload và môi trường.
-- Phân tích nguy cơ từ quyền gắn danh tính và quyền sửa mã ứng dụng.
-- Thiết kế quyền tối thiểu, kiểm kê, giám sát và quy trình thu hồi.
-- Lập kế hoạch chuyển từ credential dài hạn sang managed identity.
-- Kiểm chứng việc truy cập thành công lẫn việc truy cập không được phép bị từ chối.
+- Distinguish identity, credential, token, permission, and application compute resource.
+- Choose identity boundaries suited to workloads and environments.
+- Analyze risks from permissions to attach identities and permissions to modify application code.
+- Design least privilege, inventory, monitoring, and revocation procedures.
+- Plan a migration from long-lived credentials to managed identities.
+- Verify both permitted access succeeding and unauthorized access being denied.
 
-Các ví dụ dùng Azure để minh họa thuật ngữ system-assigned và user-assigned. Những mẫu kiểm soát, hồ sơ và giả mã trong bài là đề xuất thiết kế cho tình huống học tập; cần ánh xạ sang dịch vụ và cơ chế phân quyền thực tế trước khi triển khai.
+Examples use Azure to illustrate system-assigned and user-assigned terminology. Control templates, records, and pseudocode in this lesson are design proposals for learning scenarios; map them to real services and authorization mechanisms before implementation.
 
-## 2. Hiểu đúng mô hình danh tính
+## 2. Understanding the identity model accurately
 
-### 2.1. Danh tính không phải mật khẩu
+### 2.1. Identity is not a password
 
-Cần phân biệt năm thành phần:
+Distinguish five components:
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ trong một thiết kế |
+| Component | Question it answers | Example in a design |
 |---|---|---|
-| Workload | Phần mềm nào đang thực hiện công việc? | Dịch vụ xử lý hóa đơn |
-| Danh tính | Hệ thống nhận diện chủ thể gọi là ai? | Danh tính của dịch vụ xử lý hóa đơn production |
-| Credential nền | Chủ thể chứng minh danh tính bằng cơ chế nào? | Vật liệu xác thực do nền tảng quản lý |
-| Access token | Bằng chứng truy cập nào được gửi trong một lần gọi? | Token có thời hạn dành cho dịch vụ đích |
-| Quyền | Chủ thể được phép thực hiện việc gì? | Đọc một tập dữ liệu xác định |
+| Workload | Which software is performing the work? | Invoice processing service |
+| Identity | Who does the system recognize the caller as? | Production invoice processing service identity |
+| Underlying credential | By what mechanism does the principal prove identity? | Platform-managed authentication material |
+| Access token | What access proof is sent in a single call? | Time-bound token for the target service |
+| Permission | What is the principal allowed to do? | Read a defined dataset |
 
-Trong Azure, managed identity cho phép ứng dụng lấy token Microsoft Entra mà không tự quản lý credential nền. Dịch vụ đích xác thực token và đánh giá quyền truy cập; bật danh tính chưa tự cấp quyền với dữ liệu. [Microsoft Learn: Securing managed identities](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-managed-identities).
+In Azure, managed identity lets an application obtain Microsoft Entra tokens without manually managing underlying credentials. Target services validate the token and evaluate access permissions; enabling an identity does not automatically grant permissions to data. [Microsoft Learn: Securing managed identities](https://learn.microsoft.com/en-us/entra/architecture/service-accounts-managed-identities).
 
-Ví dụ, dịch vụ xử lý hóa đơn có thể lấy được token hợp lệ nhưng vẫn bị từ chối đọc kho báo cáo vì chưa có quyền. Ngược lại, một token đúng danh tính và có quyền quá rộng có thể cho phép nhiều thao tác hơn nhu cầu nghiệp vụ.
+For example, the invoice service might obtain a valid token yet still be denied reading the report store because it lacks permissions. Conversely, a token with the right identity and overly broad permissions can allow far more operations than business needs require.
 
-**Không phải tự lưu mật khẩu** và **không còn rủi ro credential** là hai kết luận khác nhau. Access token vẫn cần được bảo vệ trong bộ nhớ, log, trace và kênh truyền.
+**Not having to store passwords manually** and **having zero credential risk** are two different conclusions. Access tokens still need protection in memory, logs, traces, and transport channels.
 
-### 2.2. Managed identity liên quan thế nào đến service account?
+### 2.2. How does managed identity relate to service accounts?
 
-Service account là cách gọi theo mục đích sử dụng: một danh tính phục vụ phần mềm hoặc tác vụ tự động. Managed identity là một cách triển khai danh tính workload với sự hỗ trợ của nền tảng.
+Service account is a usage-purpose term: an identity serving software or automated tasks. Managed identity is one way to implement a workload identity with platform support.
 
-Một service account có thể sử dụng mật khẩu, chứng thư, cơ chế liên kết danh tính hoặc cơ chế được nền tảng quản lý. Vì vậy, không nên lập danh mục như thể mọi service account đều là tài khoản người dùng có mật khẩu.
+A service account may use passwords, certificates, identity federation mechanisms, or platform-managed mechanisms. Therefore, do not build inventories as if every service account were a user account with a password.
 
-Trong hồ sơ PAM, hãy ghi mục đích và đặc quyền thực tế. Một managed identity chỉ đọc cấu hình ít nhạy cảm khác đáng kể với một managed identity có thể thay đổi chính sách truy cập của toàn bộ môi trường.
+In PAM records, document the purpose and actual privileges. A managed identity that only reads non-sensitive configs differs significantly from a managed identity that can alter access policies across an entire environment.
 
-## 3. Luồng truy cập cơ bản
+## 3. Basic access flow
 
-Xét dịch vụ tạo báo cáo chạy trên một tài nguyên tính toán và cần đọc dữ liệu ở một dịch vụ lưu trữ.
+Consider a report-generation service running on a compute resource that needs to read data from a storage service.
 
 ~~~mermaid
 sequenceDiagram
-    participant W as Workload báo cáo
-    participant P as Cơ chế danh tính nền tảng
-    participant I as Bên phát hành token
-    participant D as Dịch vụ dữ liệu
-    W->>P: Yêu cầu token cho đích đã cấu hình
-    P->>I: Xác thực danh tính theo cơ chế nền tảng
-    I-->>P: Access token có thời hạn
-    P-->>W: Token hoặc credential abstraction
-    W->>D: Gọi thao tác đọc với token
-    D->>D: Kiểm tra token và đánh giá quyền
-    D-->>W: Kết quả hoặc từ chối
+    participant W as Reporting workload
+    participant P as Platform identity mechanism
+    participant I as Token issuer
+    participant D as Data service
+    W->>P: Request token for configured target
+    P->>I: Authenticate identity per platform mechanism
+    I-->>P: Time-bound access token
+    P-->>W: Token or credential abstraction
+    W->>D: Call read operation with token
+    D->>D: Validate token and evaluate permissions
+    D-->>W: Result or denial
 ~~~
 
-Đây là sơ đồ khái niệm. Endpoint, SDK, cách xác định tài nguyên đích và cơ chế cache phụ thuộc môi trường chạy.
+This is a conceptual diagram. Endpoints, SDKs, how target resources are identified, and caching mechanisms depend on the runtime environment.
 
-Luồng này có hai mối quan hệ cần cấu hình riêng:
+This flow has two relationships requiring separate configuration:
 
-1. **Quan hệ sử dụng danh tính:** workload nào được phép yêu cầu token dưới danh tính nào.
-2. **Quan hệ cấp quyền:** danh tính đó được phép thao tác trên tài nguyên đích nào.
+1. **Identity usage relationship:** which workloads are allowed to request tokens under which identity.
+2. **Permission grant relationship:** which operations that identity is allowed to perform on target resources.
 
-Nếu chỉ kiểm tra quan hệ thứ hai, tổ chức có thể bỏ sót một workload khác vừa được gắn cùng danh tính. Nếu chỉ kiểm tra quan hệ thứ nhất, tổ chức có thể không phát hiện quyền của danh tính đã được mở rộng.
+If you only check the second relationship, the organization may miss another workload that was just attached to the same identity. If you only check the first, the organization may fail to detect that the identity's permissions were expanded.
 
-### Audience và phạm vi quyền
+### Audience and permission scope
 
-Token cần dành cho đúng dịch vụ đích. Không nên thiết kế ứng dụng nhận một URL tùy ý từ người dùng rồi gửi kèm token đặc quyền đến URL đó.
+Tokens must target the right destination service. Do not design applications that accept arbitrary URLs from users and attach privileged tokens to requests sent to those URLs.
 
-Trong ví dụ học tập, dịch vụ báo cáo có danh sách đích được cấu hình trước. Người dùng có thể chọn kỳ báo cáo, nhưng không được thay đổi endpoint để biến ứng dụng thành công cụ gửi token ra ngoài.
+In the learning example, the reporting service has a preconfigured target list. Users can select reporting periods, yet cannot alter endpoints to turn the application into an instrument leaking tokens externally.
 
-Cấu hình đích, cấu hình danh tính và dữ liệu yêu cầu của người dùng cần có ranh giới rõ ràng.
+Target config, identity config, and user request data need clear boundaries.
 
-## 4. Hai kiểu managed identity trong Azure
+## 4. Two managed identity types in Azure
 
-Azure phân biệt hai kiểu:
+Azure distinguishes two types:
 
-| Thuộc tính | System-assigned | User-assigned |
+| Attribute | System-assigned | User-assigned |
 |---|---|---|
-| Vòng đời | Gắn với tài nguyên nguồn; bị xóa cùng tài nguyên đó | Độc lập với tài nguyên sử dụng |
-| Gắn với tài nguyên | Dành cho một tài nguyên | Có thể gắn cho nhiều tài nguyên được hỗ trợ |
-| Khởi tạo | Khi bật trên tài nguyên nguồn | Tạo danh tính riêng rồi gắn |
-| Điều phải quản trị | Quan hệ giữa tài nguyên nguồn và quyền đích | Cả vòng đời danh tính và danh sách tài nguyên dùng nó |
+| Lifecycle | Tied to source resource; deleted with that resource | Independent of consuming resources |
+| Resource attachment | Dedicated to one resource | Can be attached to multiple supported resources |
+| Creation | Created when enabled on source resource | Created separately as an identity then attached |
+| What must be governed | Relationship between source resource and target permissions | Both identity lifecycle and the list of resources using it |
 
-Đặc điểm vòng đời và khả năng chia sẻ trên là hành vi của Azure, không phải quy tắc chung cho mọi hệ thống danh tính workload. [Microsoft Learn: Managed identity types](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview#managed-identity-types).
+The lifecycle characteristics and sharing capabilities above are Azure behaviors, not universal rules across all workload identity systems. [Microsoft Learn: Managed identity types](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview#managed-identity-types).
 
-### 4.1. Chọn dựa trên ranh giới tin cậy
+### 4.1. Choosing based on trust boundaries
 
-Giả sử có ba thành phần:
+Suppose there are three components:
 
-- API công khai tiếp nhận yêu cầu.
-- Worker nền tổng hợp dữ liệu.
-- Job quản trị thay đổi cấu trúc lưu trữ.
+- A public API receiving requests.
+- A background worker aggregating data.
+- An administrative job modifying storage schemas.
 
-Không nên gắn chung một danh tính đặc quyền chỉ vì chúng cùng thuộc dự án. API công khai cần quyền khác job quản trị. Một lỗi trong API có thể trở thành đường sử dụng đặc quyền của job nếu hai bên dùng chung danh tính.
+Do not attach a single shared privileged identity simply because they belong to the same project. The public API needs different permissions from the administrative job. A flaw in the API can become a path to abuse the job's privileges if both share an identity.
 
-Một phương án minh họa:
+An illustrative option:
 
-| Thành phần | Danh tính đề xuất | Quyền nghiệp vụ |
+| Component | Proposed identity | Business permissions |
 |---|---|---|
-| API production | `mi-orders-api-prod` | Đọc cấu hình và ghi yêu cầu vào hàng đợi của nó |
-| Worker production | `mi-orders-worker-prod` | Đọc hàng đợi, cập nhật dữ liệu xử lý |
-| Job quản trị | `mi-orders-maintenance-prod` | Chỉ các thao tác quản trị đã được phê duyệt |
-| API staging | `mi-orders-api-stg` | Chỉ tài nguyên staging |
+| Production API | `mi-orders-api-prod` | Read config and write requests to its queue |
+| Production worker | `mi-orders-worker-prod` | Read queue, update processing data |
+| Administrative job | `mi-orders-maintenance-prod` | Only approved administrative operations |
+| Staging API | `mi-orders-api-stg` | Staging resources only |
 
-Tên trong ví dụ là nhãn dễ đọc, không phải bằng chứng nhận dạng. Hồ sơ kiểm kê cần định danh ổn định của principal và tài nguyên để phân biệt các đối tượng trùng tên.
+Names in the example are human-readable labels, not identification proof. Inventory records need stable principal and resource identifiers to distinguish same-named objects.
 
-### 4.2. Khi dùng chung danh tính có thể chấp nhận được?
+### 4.2. When is sharing an identity acceptable?
 
-Nhiều replica của cùng một workload có thể có cùng nhu cầu quyền. Dùng chung danh tính có thể phù hợp nếu chúng cùng chủ sở hữu, cùng môi trường, cùng mức tin cậy và cùng vòng đời cấp quyền.
+Multiple replicas of the same workload may share identical permission needs. Sharing an identity can fit if they share the same owner, same environment, same trust level, and same permission lifecycle.
 
-Đổi lại, cần trả lời:
+In return, answer:
 
-- Có phân biệt được replica nào gây ra một thao tác không?
-- Có thể cô lập một replica mà không làm mất truy cập của toàn bộ dịch vụ không?
-- Quyền mới thêm cho danh tính có hợp lý với tất cả replica không?
-- Có workload khác âm thầm tham gia nhóm sử dụng không?
+- Can you tell which replica caused an operation?
+- Can you isolate one replica without disrupting access for the entire service?
+- Are new permissions added to the identity justified for all replicas?
+- Is another workload silently joining the consumer group?
 
-Khi các câu trả lời không rõ, sự đơn giản của số lượng danh tính có thể đổi thành khó khăn khi điều tra và thu hồi.
+When answers are unclear, reducing the number of identities can turn into difficulty during investigation and revocation.
 
-## 5. Ranh giới bảo mật nằm ở đâu?
+## 5. Where does the security boundary lie?
 
-Một nhầm lẫn nguy hiểm là coi managed identity như danh tính riêng của từng tiến trình trên cùng một máy.
+A dangerous misconception is treating a managed identity as an isolated per-process identity on the same host.
 
-Với Azure VM, Microsoft xác định ranh giới của managed identity là tài nguyên VM; mã chạy trên VM có thể gọi endpoint danh tính để yêu cầu token. Không nên xem các tiến trình trên cùng VM là đã được cách ly danh tính chỉ vì chúng là các ứng dụng khác nhau. [Microsoft Learn: Security boundary of managed identities](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identities-faq#what-is-the-security-boundary-of-managed-identities-for-azure-resources).
+For Azure VMs, Microsoft defines the boundary of a managed identity as the VM resource; code running on the VM can call the identity endpoint to request tokens. Processes on the same VM should not be treated as identity-isolated merely because they are different applications. [Microsoft Learn: Security boundary of managed identities](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identities-faq#what-is-the-security-boundary-of-managed-identities-for-azure-resources).
 
-Từ đặc điểm này, có thể rút ra một quyết định thiết kế: không đặt một ứng dụng ít tin cậy cạnh một tác vụ có danh tính quản trị mạnh rồi kỳ vọng chỉ tác vụ quản trị mới dùng được danh tính. Cần chọn ranh giới chạy ứng dụng và cơ chế danh tính thực sự hỗ trợ mức cách ly mong muốn.
+From this characteristic follows a design decision: do not place a lower-trust application alongside a task holding a strong administrative identity and expect only the administrative task to use the identity. Choose execution boundaries and identity mechanisms that actually support the desired isolation level.
 
-### 5.1. Ba đường có thể dẫn đến sử dụng đặc quyền
+### 5.1. Three paths that can lead to privilege use
 
-Xét một danh tính có thể sửa cấu hình nhạy cảm:
+Consider an identity able to modify sensitive configurations:
 
 ~~~text
-Quyền cấp quyền cho danh tính
-    -> Làm danh tính mạnh hơn
+Permission to grant permissions to the identity
+    -> Makes the identity stronger
 
-Quyền gắn danh tính vào một tài nguyên
-    + Quyền chạy mã trên tài nguyên đó
-    -> Có thể sử dụng quyền đã có của danh tính
+Permission to attach the identity to a resource
+    + Permission to run code on that resource
+    -> Can exercise the identity's existing permissions
 
-Quyền sửa mã hoặc điều khiển workload đang mang danh tính
-    -> Có thể hành động dưới danh tính của workload
+Permission to modify code or control the workload carrying the identity
+    -> Can act under the workload's identity
 ~~~
 
-Đây là mô hình phân tích nguy cơ, không phải kết luận rằng mọi quyền sửa cấu hình đều đủ để chiếm danh tính. Cần kiểm tra thao tác thực tế mà quyền đó cho phép: sửa image, thay startup command, thực thi từ xa, sửa pipeline, thay plugin hoặc nhập mã.
+This is a risk analysis model, not a conclusion that every config-edit permission suffices to hijack an identity. Inspect the actual operations that permission allows: changing images, changing startup commands, remote execution, editing pipelines, swapping plugins, or injecting code.
 
-**Quyền triển khai mã vào workload đặc quyền phải được xem xét như một đường truy cập đặc quyền.** Việc người triển khai không nhìn thấy credential nền không loại bỏ đường sử dụng danh tính.
+**Permission to deploy code into a privileged workload must be treated as a privileged access path.** Deployers not seeing underlying credentials does not remove the path to use the identity.
 
-### 5.2. Bảo vệ cơ chế lấy token
+### 5.2. Protecting token retrieval mechanisms
 
-Đội phát triển nên kiểm soát các chức năng có thể gửi yêu cầu mạng hoặc thực thi mã thay người dùng. Một lỗ hổng kiểu SSRF, một plugin không tin cậy hoặc một công cụ chẩn đoán chạy lệnh tùy ý có thể làm lộ đường truy cập danh tính tùy nền tảng.
+Development teams should control features capable of sending network requests or executing code on users' behalf. An SSRF vulnerability, untrusted plugin, or arbitrary-command diagnostic tool can expose the identity access path depending on the platform.
 
-Các biện pháp thiết kế gồm:
+Design measures include:
 
-- Không cho dữ liệu người dùng tự do quyết định đích yêu cầu nội bộ.
-- Hạn chế và giám sát chức năng thực thi mã hoặc lệnh quản trị.
-- Giảm số ứng dụng có mức tin cậy khác nhau trên cùng ranh giới chạy.
-- Giới hạn quyền của danh tính ngay cả khi workload bị kiểm soát.
-- Kiểm chứng các biện pháp mạng và endpoint theo nền tảng; không coi một header là lớp cách ly ứng dụng hoàn chỉnh.
+- Not allowing user data to freely determine internal request destinations.
+- Restricting and monitoring code or administrative command execution features.
+- Reducing the number of applications with differing trust levels on the same runtime boundary.
+- Limiting the identity's permissions even if the workload is compromised.
+- Verifying platform-specific network and endpoint protections; do not treat a single header as a complete application isolation layer.
 
-## 6. Thiết kế least privilege cho managed identity
+## 6. Designing least privilege for managed identity
 
-### 6.1. Bắt đầu từ tác vụ, không bắt đầu từ vai trò quản trị
+### 6.1. Start from tasks, not administrative roles
 
-Trước khi cấp quyền, viết yêu cầu bằng động từ nghiệp vụ:
+Before granting permissions, write requirements using business verbs:
 
-> Worker cần đọc thông điệp từ hàng đợi A và ghi kết quả vào vùng dữ liệu B. Worker không cần xóa vùng dữ liệu, cấp quyền cho danh tính khác hoặc quản trị hạ tầng.
+> The worker needs to read messages from queue A and write results to data area B. The worker does not need to delete the data area, grant permissions to other identities, or administer infrastructure.
 
-Sau đó ánh xạ từng tác vụ sang cơ chế phân quyền thực tế.
+Then map each task to real authorization mechanisms.
 
-| Nhu cầu | Phạm vi mong muốn | Kiểm tra ngoài phạm vi |
+| Need | Desired scope | Out-of-scope check |
 |---|---|---|
-| Đọc cấu hình ứng dụng | Chỉ tập cấu hình của ứng dụng | Không sửa hoặc đọc cấu hình dịch vụ khác |
-| Ghi kết quả xử lý | Chỉ vùng dữ liệu đầu ra | Không thay đổi chính sách truy cập |
-| Lấy một bí mật còn cần thiết | Chỉ bí mật hoặc ranh giới vault phù hợp | Không liệt kê hay đọc bí mật ngoài nhu cầu |
-| Thực hiện bảo trì | Chỉ thao tác quản trị được duyệt | Không tự cấp thêm quyền hoặc mở rộng tài nguyên |
+| Read app configuration | Only the app's config set | Cannot edit or read other services' configs |
+| Write processing output | Only output data area | Cannot alter access policies |
+| Fetch a still-needed secret | Only appropriate secret or vault boundary | Cannot list or read secrets outside need |
+| Perform maintenance | Only approved administrative operations | Cannot self-grant additional permissions or expand resources |
 
-Nếu sản phẩm không hỗ trợ mức phân quyền chi tiết mong muốn, cần thay đổi ranh giới tài nguyên hoặc ghi nhận ngoại lệ. Không mô tả một quyền rộng là “tối thiểu” chỉ vì ứng dụng hiện chỉ gọi một thao tác.
+If a product does not support the desired granular authorization, alter resource boundaries or record an exception. Do not describe a broad permission as “least” merely because the application currently calls only one operation.
 
-### 6.2. Kiểm tra cả quyền trực tiếp và quyền gián tiếp
+### 6.2. Check both direct and indirect permissions
 
-Quyền hiệu lực có thể đến từ nhiều đường:
+Effective permissions can come from many paths:
 
 ~~~text
-Quyền trực tiếp tại tài nguyên
-+ Quyền kế thừa từ phạm vi cha
-+ Quyền qua nhóm hoặc quan hệ phân quyền khác
-+ Khả năng lấy một credential khác
-+ Khả năng thay đổi chủ thể có quyền cao hơn
-= Những đường truy cập cần đánh giá
+Direct permission on resource
++ Inherited permission from parent scope
++ Permission via groups or other authorization relationships
++ Ability to retrieve another credential
++ Ability to modify a principal with higher permissions
+= Access paths needing evaluation
 ~~~
 
-Dòng cuối là tập đường cần phân tích, không phải phép cộng số học của các role.
+The last line is the set of paths to analyze, not an arithmetic sum of roles.
 
-Ví dụ, danh tính không có quyền đọc dữ liệu trực tiếp nhưng có thể lấy một khóa cho phép đọc toàn bộ dữ liệu thì vẫn có đường truy cập đáng kể. Tương tự, danh tính chỉ đọc vault có thể rất mạnh nếu vault chứa credential quản trị của nhiều hệ thống.
+For example, an identity without direct data read permissions that can retrieve a key allowing full data reads still possesses a significant access path. Similarly, a vault-read-only identity can be very powerful if the vault holds administrative credentials for many systems.
 
-Cần đánh giá kết quả cuối cùng của chuỗi truy cập, không chỉ tên vai trò ban đầu.
+Evaluate the final outcome of the access chain, not just initial role names.
 
-### 6.3. Phân biệt quản trị hạ tầng và truy cập dữ liệu
+### 6.3. Distinguish infrastructure administration from data access
 
-Trong thiết kế, hãy tách các câu hỏi:
+In design, separate these questions:
 
-- Có thể tạo, sửa hoặc xóa tài nguyên không?
-- Có thể đọc hoặc ghi dữ liệu bên trong không?
-- Có thể thay đổi người được truy cập không?
-- Có thể lấy một bí mật hoặc khóa làm thay đổi đường truy cập không?
+- Can it create, modify, or delete resources?
+- Can it read or write data inside?
+- Can it change who gets access?
+- Can it retrieve a secret or key that alters access paths?
 
-Không suy ra quyền dữ liệu chỉ từ việc có thể nhìn thấy tài nguyên trên cổng quản trị. Cũng không suy ra rằng quyền quản trị cấu hình là vô hại với dữ liệu. Các đường bắc cầu phải được kiểm chứng trên đúng dịch vụ.
+Do not infer data permissions merely from being able to view a resource in a management portal. Nor infer that configuration administration permissions are harmless to data. Bridging paths must be verified on the actual service.
 
-## 7. Managed identity không tự tạo JIT hoặc JEA
+## 7. Managed identity does not automatically create JIT or JEA
 
-Token có thời hạn không có nghĩa quyền đã được cấp theo Just-in-Time.
+Time-bound tokens do not mean permissions are granted Just-in-Time.
 
-Nếu một workload chạy liên tục, mang danh tính có quyền quản trị thường trực và có thể lấy token mới bất cứ lúc nào, thì thời hạn token không biến quyền thường trực đó thành quyền tạm thời.
+If a continuously running workload holds an identity with standing administrative permissions and can obtain new tokens at any time, token expiration does not turn standing permissions into temporary permissions.
 
-Tách ba loại thời gian:
+Separate three types of time:
 
-| Loại thời gian | Ý nghĩa |
+| Time type | Meaning |
 |---|---|
-| Thời hạn token | Token cụ thể có thể được dùng trong bao lâu theo cơ chế đích |
-| Thời gian workload được dùng danh tính | Khoảng thời gian quan hệ gắn hoặc cơ chế tin cậy cho phép |
-| Thời gian quyền có hiệu lực | Khoảng thời gian principal được phép thực hiện thao tác |
+| Token lifetime | How long a specific token can be used per target mechanism |
+| Duration workload can use identity | How long attachment or trust mechanisms allow |
+| Duration permissions are effective | How long the principal is permitted to perform operations |
 
-Muốn kiểm soát JIT cho tác vụ bảo trì, có thể thiết kế một job riêng, yêu cầu thay đổi được duyệt, danh tính riêng và quyền có chu kỳ cấp/thu hồi rõ ràng. Cơ chế thực hiện và độ trễ phải được kiểm tra; không giả định mọi nền tảng hỗ trợ cùng một cách kích hoạt.
+To achieve JIT control for maintenance tasks, you can design a separate job, approved change requests, a dedicated identity, and permissions with explicit grant/revoke cycles. Enforcement mechanisms and latency must be tested; do not assume all platforms support the same activation model.
 
-JEA hướng đến giới hạn thao tác. Trong tình huống này, thay vì cấp quyền quản trị toàn bộ cho worker thường trực, có thể cung cấp một chức năng bảo trì cụ thể với dữ liệu đầu vào được kiểm soát, danh tính riêng và log tác vụ. Việc giới hạn phải được thực thi ở cơ chế quyền hoặc giao diện tin cậy, không chỉ ở tài liệu.
+JEA focuses on limiting operations. In this context, instead of granting full administrative permissions to a standing worker, you can provide a specific maintenance function with controlled inputs, a dedicated identity, and task logs. Limitations must be enforced in permission mechanisms or trusted interfaces, not only in documentation.
 
-Với dịch vụ cần chạy liên tục, một số quyền nghiệp vụ tối thiểu có thể phải thường trực. Mục tiêu là loại bỏ quyền quản trị không cần thiết và có căn cứ cho phần quyền phải duy trì.
+For services needing continuous uptime, some minimal business permissions may need to be standing. The goal is removing unnecessary administrative permissions and having justification for the permissions that must remain.
 
-## 8. Mẫu triển khai ứng dụng
+## 8. Application implementation patterns
 
-Ví dụ sau là **giả mã**, không phải API của một SDK cụ thể:
+The example below is **pseudocode**, not an API of a specific SDK:
 
 ~~~text
-khởi_tạo_ứng_dụng:
-    cấu_hình = đọc_cấu_hình_được_kiểm_soát()
-    kiểm_tra_đích_nằm_trong_danh_sách_cho_phép(cấu_hình.đích)
+initialize_application:
+    config = read_controlled_configuration()
+    verify_target_in_allowlist(config.target)
 
-    credential = tạo_cơ_chế_managed_identity(
-        danh_tính_mong_đợi = cấu_hình.danh_tính
+    credential = create_managed_identity_mechanism(
+        expected_identity = config.identity
     )
 
-    client = tạo_client_dịch_vụ(
-        đích = cấu_hình.đích,
+    client = create_service_client(
+        target = config.target,
         credential = credential
     )
 
-xử_lý_công_việc(công_việc):
-    kiểm_tra_yêu_cầu_nghiệp_vụ(công_việc)
+process_job(job):
+    validate_business_request(job)
 
-    thử:
-        kết_quả = client.thao_tác_được_phép(công_việc.dữ_liệu)
-        ghi_log(mã_công_việc, thao_tác, tài_nguyên, kết_quả_rút_gọn)
-    nếu_lỗi_xác_thực:
-        ghi_log_an_toàn(mã_công_việc, nhóm_lỗi, mã_tương_quan)
-        thất_bại_có_kiểm_soát()
-    nếu_lỗi_phân_quyền:
-        ghi_log_an_toàn(mã_công_việc, thao_tác_bị_từ_chối)
-        thất_bại_có_kiểm_soát()
+    try:
+        result = client.permitted_operation(job.data)
+        log_event(job_id, operation, resource, sanitized_result)
+    on_auth_error:
+        log_security_event(job_id, error_category, correlation_id)
+        fail_controlled()
+    on_authorization_error:
+        log_security_event(job_id, operation_denied)
+        fail_controlled()
 ~~~
 
-Các quyết định cần làm rõ khi hiện thực:
+Decisions to clarify during implementation:
 
-- Dùng thư viện danh tính phù hợp thay vì tự viết cơ chế lưu và làm mới token nếu không cần.
-- Xác định chính xác danh tính mong đợi, nhất là khi tài nguyên có nhiều danh tính.
-- Phân biệt lỗi lấy token, lỗi kết nối và lỗi phân quyền.
-- Có timeout và retry có giới hạn theo loại lỗi; không retry vô hạn khi thiếu quyền.
-- Không ghi token, authorization header hay credential vào log.
-- Không tự chuyển sang một mật khẩu quản trị dự phòng khi managed identity thất bại.
+- Use appropriate identity libraries rather than hand-rolling token storage and refresh logic when unnecessary.
+- Specify the exact expected identity, especially when a resource has multiple identities.
+- Distinguish token acquisition failures, connectivity errors, and authorization errors.
+- Apply timeouts and bounded retries by error type; do not retry infinitely on missing permissions.
+- Never log tokens, authorization headers, or credentials.
+- Never fall back to a standby admin password when managed identity fails.
 
-Trong Azure, việc chỉ định rõ danh tính khi có nhiều user-assigned identity giúp tránh phụ thuộc lựa chọn mặc định hoặc lỗi khi cấu hình danh tính thay đổi. [Microsoft Learn: Identity selection in token requests](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identities-faq#what-identity-will-imds-default-to-if-i-dont-specify-the-identity-in-the-request).
+In Azure, explicitly specifying an identity when multiple user-assigned identities exist avoids relying on default selection or breaking when identity configuration changes. [Microsoft Learn: Identity selection in token requests](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identities-faq#what-identity-will-imds-default-to-if-i-dont-specify-the-identity-in-the-request).
 
-### Môi trường phát triển và production
+### Development environments and production
 
-Máy của lập trình viên có thể không có cùng cơ chế managed identity như môi trường chạy thật. Nếu dùng cơ chế xác thực khác trong phát triển, cần tách rõ cấu hình và danh tính.
+Developer machines may not have the same managed identity mechanism as production runtime. If using a different authentication mechanism in development, clearly separate configurations and identities.
 
-Bài kiểm thử chỉ chạy bằng tài khoản của lập trình viên có quyền cao chưa chứng minh production hoạt động. Kiểm thử tích hợp phải chạy dưới danh tính đại diện cho workload và có quyền tương đương thiết kế.
+Tests running only under a high-privilege developer account do not prove production works. Integration tests should run under a workload-representative identity with permissions matching the design.
 
-Trong production, nếu dùng chuỗi credential có nhiều phương án, cần xác nhận phương án nào thực sự được chọn. Một secret môi trường còn sót có thể che việc managed identity chưa được sử dụng.
+In production, if using a credential chain with multiple options, verify which option is actually selected. A leftover environment secret can mask that managed identity is not being used.
 
-## 9. Kế hoạch chuyển từ credential dài hạn
+## 9. Plan for migrating from long-lived credentials
 
-### Bước 1 — Kiểm kê đường truy cập hiện tại
+### Step 1 — Inventory current access paths
 
-Ghi lại workload, người sở hữu, tài nguyên đích, thao tác, credential hiện dùng, nơi phân phối và dependency.
+Record workloads, owners, target resources, operations, current credentials, distribution locations, and dependencies.
 
-Không chỉ tìm chuỗi mật khẩu trong mã nguồn. Kiểm tra cả cấu hình triển khai, pipeline, tác vụ định kỳ, script vận hành và cơ chế dự phòng đã được tổ chức cho phép.
+Do not search solely for password strings in source code. Check deployment configs, pipelines, scheduled tasks, operational scripts, and organizationally approved fallback mechanisms.
 
-### Bước 2 — Xác nhận khả năng tương thích
+### Step 2 — Confirm compatibility
 
-Xác nhận môi trường nguồn có cơ chế danh tính phù hợp và dịch vụ đích chấp nhận cơ chế xác thực tương ứng. Nếu chưa tương thích, không thể thay mật khẩu bằng một định danh rồi kỳ vọng ứng dụng hoạt động.
+Confirm the source environment has a suitable identity mechanism and the target service accepts the corresponding authentication mechanism. If incompatible yet, you cannot simply swap a password for an identity and expect the app to work.
 
-Một phương án trung gian có thể là workload dùng managed identity để lấy credential còn cần thiết từ vault. Khi đó mới loại bỏ bí mật khởi tạo khỏi ứng dụng; credential của hệ thống đích vẫn cần quản lý vòng đời.
+An intermediate option may be having the workload use managed identity to fetch a still-needed credential from the vault. That removes the bootstrap secret from the application; the target system credential still requires lifecycle management.
 
-### Bước 3 — Thiết kế danh tính và quyền
+### Step 3 — Design identities and permissions
 
-Chọn ranh giới theo ứng dụng, môi trường và đặc quyền. Đặt chủ sở hữu, ghi định danh principal, tài nguyên nguồn, quyền đích và lý do.
+Select boundaries by application, environment, and privilege. Assign owners, record principal IDs, source resources, target permissions, and rationale.
 
-Tách quyền triển khai hạ tầng, quyền gắn danh tính và quyền cấp quyền đích trong phạm vi tổ chức có thể thực thi.
+Separate infrastructure deployment permissions, identity attachment permissions, and target permission granting within organizational enforcement capability.
 
-### Bước 4 — Kiểm thử trên môi trường phù hợp
+### Step 4 — Test in an appropriate environment
 
-Kiểm tra:
+Verify:
 
-- Luồng nghiệp vụ được phép thành công.
-- Tác vụ ngoài phạm vi bị từ chối.
-- Ứng dụng đang dùng đúng principal.
-- Không có fallback sang credential cũ.
-- Restart, thay replica hoặc thay tài nguyên có hành vi đã dự kiến.
-- Log đủ đối soát và không chứa bí mật.
-- Thu hồi có hiệu lực theo các điều kiện đo đã ghi nhận.
+- Permitted business flows succeed.
+- Out-of-scope tasks are denied.
+- The application is using the exact expected principal.
+- No fallback to old credentials occurs.
+- Restarts, replica replacements, or resource changes behave as expected.
+- Logs suffice for reconciliation and contain no secrets.
+- Revocation takes effect per recorded measured conditions.
 
-### Bước 5 — Chuyển lưu lượng có kiểm soát
+### Step 5 — Controlled traffic shift
 
-Có thể chuyển một phần workload trước, đối chiếu lỗi và hành vi truy cập. Nếu có giai đoạn hai cơ chế cùng tồn tại, đặt thời hạn và người chịu trách nhiệm kết thúc.
+Shift a subset of workloads first, reconciling errors and access behavior. If an overlap phase with both mechanisms exists, set a deadline and accountable owner to end it.
 
-Rollback phải là một quy trình được kiểm soát, có giới hạn và có bằng chứng. Không tạo một nhánh fallback âm thầm duy trì mật khẩu quản trị mãi mãi.
+Rollback must be a controlled, bounded, evidence-backed process. Do not leave a silent fallback branch maintaining administrative passwords forever.
 
-### Bước 6 — Thu hồi credential cũ
+### Step 6 — Revoke old credentials
 
-Sau khi xác nhận đường mới đáp ứng yêu cầu, thu hồi credential cũ theo kế hoạch và kiểm tra nó không còn dùng được.
+After confirming the new path meets requirements, revoke old credentials per plan and verify they are no longer usable.
 
-Xóa secret khỏi một cấu hình không tự vô hiệu hóa bản sao đã bị lưu ở nơi khác. Trọng tâm là thu hồi hiệu lực và xử lý bản sao theo quy trình của tổ chức.
+Removing a secret from one config does not automatically invalidate copies saved elsewhere. The focus is invalidating effectiveness and cleaning up copies per organizational process.
 
-### Bước 7 — Cập nhật vận hành
+### Step 7 — Update operations
 
-Cập nhật sơ đồ dependency, runbook, cơ chế cảnh báo, kiểm kê và người sở hữu. Bàn giao cách xử lý lỗi xác thực, lỗi phân quyền và nghi ngờ workload bị kiểm soát.
+Update dependency diagrams, runbooks, alerting, inventories, and owners. Hand over troubleshooting procedures for authentication errors, authorization errors, and suspected workload compromise.
 
-## 10. Kiểm kê và quản trị vòng đời
+## 10. Inventory and lifecycle governance
 
-Một managed identity ít được con người nhìn thấy vẫn có thể trở thành danh tính mồ côi hoặc có quyền không còn cần thiết. Hồ sơ nên liên kết được danh tính với chủ sở hữu và tài nguyên sử dụng.
+A managed identity rarely seen by humans can still become orphaned or retain unneeded permissions. Records should link identities to owners and consuming resources.
 
-Mẫu sau là dữ liệu kiểm kê minh họa, không phải schema của sản phẩm:
+The template below is illustrative inventory data, not a product schema:
 
 ~~~yaml
 identity_record:
@@ -348,18 +348,18 @@ identity_record:
   display_name: mi-invoice-worker-prod
   identity_kind: managed-workload-identity
   assignment_model: user-assigned
-  principal_reference: "<định danh principal thực tế>"
+  principal_reference: "<actual principal identifier>"
   service_owner: team-invoice
   environment: production
   purpose: process-approved-invoice-jobs
   source_resources:
-    - resource_reference: "<tài nguyên chạy worker>"
+    - resource_reference: "<worker compute resource>"
       expected_workload: invoice-worker
   permissions:
-    - target_reference: "<hàng đợi hóa đơn>"
+    - target_reference: "<invoice queue>"
       permitted_actions: receive-and-complete
       business_reason: consume-processing-jobs
-    - target_reference: "<vùng lưu kết quả>"
+    - target_reference: "<results store>"
       permitted_actions: create-processing-results
       business_reason: store-job-output
   privileged_operations: false
@@ -368,181 +368,181 @@ identity_record:
   review_owner: team-identity-governance
 ~~~
 
-Các giá trị như `receive-and-complete` mô tả ý định nghiệp vụ; phải ánh xạ sang quyền thật trước khi cấu hình.
+Values like `receive-and-complete` describe business intent; map them to real permissions before configuring.
 
-### 10.1. Khi tạo hoặc gắn danh tính
+### 10.1. When creating or attaching an identity
 
-Kiểm tra nguồn yêu cầu, chủ sở hữu, phạm vi, môi trường và người có quyền phê duyệt. Sau khi triển khai, đối soát trạng thái thực với hồ sơ.
+Verify request source, owner, scope, environment, and authorized approver. After deployment, reconcile actual state against the record.
 
-Không chỉ ghi “đã có managed identity”; cần biết chính xác tài nguyên nào đang sử dụng danh tính nào.
+Do not merely record “has managed identity”; know exactly which resource is using which identity.
 
-### 10.2. Khi thay đổi workload
+### 10.2. When workloads change
 
-Một thay đổi image, lịch chạy, plugin hoặc quyền triển khai có thể làm thay đổi mức tin cậy dù role assignment chưa đổi. Rà soát danh tính trong các thay đổi có ảnh hưởng đến đường chạy mã.
+An image update, schedule change, plugin change, or deployment permission change can alter trust levels even if role assignments stay the same. Review identities in changes affecting code execution paths.
 
-Nếu chuyển một ứng dụng sang môi trường khác, không mặc định mang theo danh tính và quyền cũ. Môi trường mới có thể có dữ liệu, chủ sở hữu hoặc ranh giới tin cậy khác.
+When moving an application to another environment, do not carry over old identities and permissions by default. The new environment may have different data, owners, or trust boundaries.
 
-### 10.3. Khi ngừng dịch vụ
+### 10.3. When retiring a service
 
-Quy trình cần xác định tài nguyên nguồn đã hết sử dụng chưa, còn workload nào dùng chung danh tính không, quyền đích nào phải bỏ và bằng chứng nào xác nhận không còn truy cập.
+Procedures must determine whether source resources have stopped using it, whether other workloads share the identity, which target permissions must be removed, and what evidence confirms no remaining access.
 
-Trước khi xóa một danh tính dùng chung, phải đối soát toàn bộ bên sử dụng. Ngược lại, giữ danh tính lại chỉ vì “có thể còn ai đó dùng” là dấu hiệu hồ sơ chưa đầy đủ.
+Before deleting a shared identity, reconcile all consumers. Conversely, keeping an identity around just because “someone might still use it” indicates incomplete records.
 
-Khi một principal bị thay thế, không dùng tên hiển thị để kết luận quyền cũ đã chuyển sang principal mới. Cần đối chiếu định danh và quyền thực tế, đồng thời dọn các tham chiếu không còn hợp lệ theo cơ chế nền tảng.
+When replacing a principal, do not use display names to conclude old permissions transferred to the new principal. Reconcile actual identifiers and permissions, and clean up invalid references per platform mechanics.
 
-## 11. Token, cache và thu hồi
+## 11. Tokens, caching, and revocation
 
-Có ba thao tác khác nhau:
+There are three distinct operations:
 
-1. Ngăn workload lấy token mới dưới danh tính.
-2. Thu hồi quyền của principal tại dịch vụ đích.
-3. Xử lý token hoặc phiên đã tồn tại theo khả năng của dịch vụ.
+1. Prevent the workload from obtaining new tokens under the identity.
+2. Revoke the principal's permissions at the target service.
+3. Handle existing tokens or sessions according to service capabilities.
 
-Không nên coi một thao tác là bằng chứng cả ba đã hoàn tất.
+Do not treat one operation as proof all three are complete.
 
-Microsoft lưu ý managed identity có cơ chế cache và thay đổi membership nhóm hoặc vai trò có thể mất nhiều giờ mới phản ánh đầy đủ. Vì vậy, không dựa vào việc sửa membership như một cam kết thu hồi tức thì; phải đo và kiểm chứng trên dịch vụ liên quan. [Microsoft Learn: Managed identity authorization limitations](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identity-best-practice-recommendations#limitation-of-using-managed-identities-for-authorization).
+Microsoft notes that managed identities involve caching and group or role membership changes can take many hours to reflect fully. Therefore, do not rely on editing membership as a guarantee of immediate revocation; measure and verify on the relevant service. [Microsoft Learn: Managed identity authorization limitations](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/managed-identity-best-practice-recommendations#limitation-of-using-managed-identities-for-authorization).
 
-Không áp một thời gian chờ cố định cho tất cả tình huống. Cần phân biệt token đang có, token xin mới, cache của nền tảng và cách dịch vụ đích đánh giá quyền.
+Do not apply a single fixed wait time to all scenarios. Distinguish existing tokens, newly requested tokens, platform caches, and how target services evaluate permissions.
 
-### Kiểm thử thu hồi
+### Revocation testing
 
-Một bài kiểm thử có ý nghĩa nên ghi:
+A meaningful test should record:
 
-| Kiểm tra | Điều muốn biết |
+| Check | What you want to know |
 |---|---|
-| Yêu cầu nghiệp vụ mới sau thu hồi | Dịch vụ đích còn cho phép thao tác không? |
-| Token đã có trước thay đổi | Đường truy cập cũ có còn tác dụng trong điều kiện thử không? |
-| Yêu cầu lấy token mới | Workload còn có thể dùng quan hệ danh tính không? |
-| Phiên kết nối đã mở, nếu có | Phiên còn cho phép thao tác gì? |
-| Tài nguyên khác cùng dùng danh tính | Thu hồi có làm ảnh hưởng ngoài dự kiến không? |
+| New business request after revocation | Does the target service still permit the operation? |
+| Token obtained before the change | Does the old path still work under test conditions? |
+| Request to obtain a new token | Can the workload still use the identity relationship? |
+| Open connection sessions, if any | What operations do sessions still allow? |
+| Other resources sharing the identity | Does revocation cause unintended side effects? |
 
-Bằng chứng cần có thời điểm, principal, tài nguyên, thao tác và kết quả. Không lưu giá trị token trong hồ sơ chỉ để chứng minh rằng đã kiểm thử với token.
+Evidence needs timestamps, principal, resource, operation, and outcome. Do not store token values in records just to prove you tested with a token.
 
-## 12. Giám sát và bằng chứng PAM
+## 12. Monitoring and PAM evidence
 
-Managed identity dùng cho phần mềm không tạo ra phiên quản trị tương tác của con người trong mọi trường hợp. Vì vậy, chỉ triển khai ghi màn hình hoặc ghi phiên bastion có thể bỏ sót đường truy cập này.
+Managed identities used by software do not create human interactive administrative sessions in all cases. Therefore, deploying only screen recording or bastion session recording can miss this access path.
 
-Một chuỗi bằng chứng nên liên kết:
+An evidence chain should link:
 
 ~~~text
-Yêu cầu thay đổi
--> Người hoặc pipeline thực hiện triển khai
--> Phiên bản workload và tài nguyên nguồn
--> Principal được dùng
--> Thao tác tại tài nguyên đích
--> Kết quả nghiệp vụ
+Change request
+-> Person or pipeline executing deployment
+-> Workload version and source resource
+-> Principal used
+-> Operation at target resource
+-> Business outcome
 ~~~
 
-Không giả định một sự kiện lấy token tương ứng đúng một lần gọi dữ liệu. Ứng dụng có thể tái sử dụng token; cần đối chiếu thêm log tài nguyên đích và mã tương quan ứng dụng.
+Do not assume one token-acquisition event corresponds to exactly one data call. Applications can reuse tokens; cross-reference target resource logs and application correlation IDs.
 
-### Sự kiện nên quan tâm
+### Events of interest
 
-Tùy khả năng nguồn log, có thể theo dõi:
+Depending on log source capability, monitor:
 
-- Tạo, xóa hoặc thay đổi danh tính.
-- Gắn hoặc gỡ danh tính khỏi tài nguyên.
-- Cấp quyền mới, đổi phạm vi hoặc thêm quan hệ phân quyền.
-- Triển khai workload mới vào tài nguyên mang danh tính mạnh.
-- Sử dụng danh tính trên đích hoặc thao tác không phù hợp hồ sơ.
-- Tăng lỗi phân quyền bất thường.
-- Danh tính không có chủ sở hữu hoặc không còn tài nguyên sử dụng rõ ràng.
+- Identity creation, deletion, or modification.
+- Attaching or detaching identities from resources.
+- New permission grants, scope changes, or added role assignments.
+- Deploying new workloads onto resources carrying strong identities.
+- Identity usage on targets or operations inconsistent with records.
+- Unusual spikes in authorization errors.
+- Identities without clear owners or consuming resources.
 
-Không coi bất kỳ thay đổi nào cũng là sự cố. Cảnh báo cần đối chiếu yêu cầu thay đổi, thời gian, người thực hiện và mức nhạy cảm.
+Do not treat every change as an incident. Alerts should cross-reference change requests, timing, actors, and sensitivity.
 
-Ví dụ, một danh tính của worker chỉ ghi kết quả xử lý bỗng được cấp quyền thay đổi chính sách truy cập là thay đổi đáng điều tra, ngay cả khi chưa có dấu hiệu credential bị lộ.
+For example, a worker identity that only writes processing results suddenly being granted permission to alter access policies warrants investigation, even without signs of credential compromise.
 
-### Bảo vệ log
+### Protecting logs
 
-Không ghi token vào header dump, trace HTTP, log lỗi hay bản chụp cấu hình. Nếu cần ghi định danh, dùng các trường không phải bí mật và giới hạn quyền xem theo nhu cầu.
+Never write tokens into header dumps, HTTP traces, error logs, or configuration snapshots. When logging identifiers, use non-secret fields and restrict viewing permissions per need.
 
-Log cũng cần được bảo vệ khỏi sửa hoặc xóa bởi chính workload trong phạm vi có thể thực hiện. Nếu ứng dụng đặc quyền có thể xóa cả bằng chứng của mình, năng lực điều tra sẽ yếu.
+Logs should also be protected from alteration or deletion by the workload itself as far as practicable. If a privileged application can delete its own evidence, investigative capability is weak.
 
-## 13. Ứng phó khi workload mang danh tính bị nghi xâm phạm
+## 13. Responding when a workload carrying an identity is suspected compromised
 
-Mục tiêu đầu tiên là hạn chế đường sử dụng quyền trong khi duy trì khả năng phục hồi dịch vụ phù hợp.
+The primary objective is restricting permission usage paths while maintaining appropriate service recoverability.
 
-Một runbook minh họa:
+An illustrative runbook:
 
-1. Xác định tài nguyên nguồn, principal, phiên bản workload và thời gian nghi bị kiểm soát.
-2. Đánh giá quyền trực tiếp, quyền gián tiếp và những tài nguyên khác dùng chung danh tính.
-3. Cô lập hoặc dừng nguồn bị nghi ngờ theo quyết định ứng phó.
-4. Điều chỉnh quan hệ dùng danh tính và quyền đích bằng biện pháp phù hợp với nền tảng.
-5. Đánh giá token, phiên và tác vụ đang chạy; kiểm chứng hiệu lực ngăn chặn.
-6. Thu thập bằng chứng từ triển khai, runtime và dịch vụ đích.
-7. Kiểm tra credential hoặc dữ liệu khác mà danh tính có thể đã đọc.
-8. Khôi phục workload từ trạng thái tin cậy và cấp lại quyền cần thiết theo quy trình.
-9. Kiểm thử nghiệp vụ, giới hạn quyền, giám sát và đóng các hành động tồn đọng.
+1. Identify source resource, principal, workload version, and suspected compromise timeframe.
+2. Assess direct permissions, indirect permissions, and other resources sharing the identity.
+3. Isolate or stop the suspected source per incident response decision.
+4. Adjust identity attachment and target permissions using platform-appropriate controls.
+5. Assess active tokens, sessions, and running jobs; verify containment effectiveness.
+6. Collect evidence from deployment, runtime, and target services.
+7. Check credentials or other data the identity may have read.
+8. Restore the workload from a trusted state and re-grant needed permissions per process.
+9. Test business logic, permission boundaries, monitoring, and close backlog actions.
 
-Không tìm một mật khẩu managed identity trong mã nguồn để “đổi lại” như cách xử lý service account tự quản lý. Vấn đề có thể nằm ở quyền chạy mã, quan hệ gắn danh tính hoặc quyền đích.
+Do not look for a managed identity password in source code to “rotate” like a self-managed service account. The issue may lie in code execution rights, identity attachment relationships, or target permissions.
 
-Nếu danh tính đã đọc một bí mật quản trị từ vault, ngăn danh tính không tự thu hồi bản sao bí mật đã được lấy. Cần đánh giá và xử lý credential hạ nguồn theo mức ảnh hưởng.
+If the identity read an administrative secret from a vault, disabling the identity does not revoke copies of the secret already retrieved. Evaluate and handle downstream credentials per impact level.
 
-Tương tự, nếu danh tính có quyền sửa chính sách, phải kiểm tra các quyền hoặc quan hệ tin cậy có thể đã bị tạo thêm. Khôi phục một workload chưa đủ chứng minh toàn bộ môi trường đã trở lại trạng thái tin cậy.
+Similarly, if the identity had policy-modification permissions, check for additional permissions or trust relationships that may have been created. Restoring one workload does not prove the entire environment has returned to a trusted state.
 
-## 14. Những kết luận dễ sai
+## 14. Conclusions easily mistaken
 
-| Kết luận | Vì sao chưa đủ | Cách kiểm chứng phù hợp |
+| Conclusion | Why it is insufficient | Appropriate verification |
 |---|---|---|
-| Không có mật khẩu trong ứng dụng nên không cần PAM | Quyền quản trị và đường sử dụng danh tính vẫn tồn tại | Kiểm kê đặc quyền và quyền điều khiển workload |
-| Token ngắn hạn nghĩa là đã có JIT | Workload có thể tiếp tục lấy token mới | Kiểm tra thời gian hiệu lực của quyền và quan hệ dùng danh tính |
-| Người triển khai không xem được secret nên không có đặc quyền | Người đó có thể sửa mã chạy dưới danh tính mạnh | Phân tích khả năng thực thi mã và kiểm soát triển khai |
-| Dùng chung danh tính giúp dễ kiểm toán | Có thể khó xác định workload nguồn | Đối soát principal với tài nguyên, phiên bản và mã công việc |
-| Gỡ danh tính là thu hồi mọi token ngay | Token hoặc phiên cũ có thể chịu cơ chế khác | Kiểm thử nhiều đường truy cập và ghi thời điểm |
-| Đọc vault là quyền ít rủi ro | Vault có thể chứa credential đặc quyền hạ nguồn | Phân tích bí mật đọc được và đường truy cập tiếp theo |
-| Ứng dụng chạy trên máy lập trình viên nên production sẽ chạy | Danh tính và quyền kiểm thử có thể khác | Chạy kiểm thử dưới danh tính workload đúng thiết kế |
-| Xóa tài nguyên là đã xử lý hết vòng đời quyền | Có thể còn danh tính dùng chung hoặc tham chiếu quyền | Đối soát danh tính, bên sử dụng và quyền đích sau thay đổi |
+| No password in app means no PAM needed | Administrative permissions and identity usage paths remain | Inventory privileges and workload control rights |
+| Short-lived tokens mean JIT is in place | Workload can keep obtaining new tokens | Check effective lifetime of permissions and identity attachment |
+| Deployers cannot view secrets so they lack privilege | They can modify code running under a strong identity | Analyze code execution capability and deployment controls |
+| Sharing identity makes auditing easier | Can obscure which workload originated actions | Reconcile principal against resources, versions, and job IDs |
+| Detaching identity revokes all tokens immediately | Existing tokens or sessions may follow different mechanics | Test multiple access paths and record timestamps |
+| Reading vault is low-risk permission | Vault may hold downstream privileged credentials | Analyze readable secrets and subsequent access paths |
+| App runs on developer machine so production will run | Test identities and permissions may differ | Run tests under the designed workload identity |
+| Deleting resource completes permission lifecycle | Shared identities or permission references may remain | Reconcile identities, consumers, and target permissions post-change |
 
-## 15. Bài thực hành thiết kế
+## 15. Design practice exercise
 
-### Bối cảnh
+### Context
 
-Một ứng dụng thử nghiệm gồm API nhận yêu cầu, worker tạo báo cáo và job bảo trì. Hiện cả ba dùng chung một credential có quyền rộng. Đội muốn chuyển sang managed identity.
+A test application has a request-receiving API, a report-generating worker, and a maintenance job. Currently all three share one broadly privileged credential. The team wants to migrate to managed identity.
 
-Giả định môi trường chạy và các dịch vụ đích đã hỗ trợ cơ chế cần thiết. Không sử dụng tài khoản, token hoặc dữ liệu production trong bài tập.
+Assume the runtime environment and target services support the necessary mechanisms. Do not use production accounts, tokens, or data in the exercise.
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập bảng tác vụ cho từng thành phần và từng tài nguyên đích.
-2. Đề xuất ranh giới danh tính, chỉ rõ trường hợp nào dùng chung và lý do.
-3. Chọn mô hình vòng đời phù hợp; ghi tác động khi thay tài nguyên chạy.
-4. Lập ma trận ai được tạo danh tính, gắn danh tính, triển khai mã và cấp quyền đích.
-5. Viết ít nhất ba kiểm thử cho phép và ba kiểm thử từ chối.
-6. Thiết kế log liên kết từ một mã công việc đến principal và thao tác tại đích.
-7. Lập kế hoạch thu hồi credential cũ và kiểm chứng không có fallback.
-8. Viết tình huống ứng phó khi worker bị nghi chạy mã không tin cậy.
+1. Build an operation table for each component and each target resource.
+2. Propose identity boundaries, specifying any sharing cases and rationale.
+3. Select an appropriate lifecycle model; note impact when replacing compute resources.
+4. Build a matrix of who can create identities, attach identities, deploy code, and grant target permissions.
+5. Write at least three allow tests and three deny tests.
+6. Design logs linking a job ID to principal and target operations.
+7. Plan revocation of old credentials and verification of no fallback.
+8. Write a response scenario for when the worker is suspected of running untrusted code.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-Một phương án hợp lý tách API, worker và job bảo trì theo nhu cầu quyền. API không có quyền quản trị dữ liệu chỉ vì job bảo trì cần quyền đó. Staging không dùng danh tính production.
+A sound plan separates API, worker, and maintenance job by permission needs. The API lacks data administration rights simply because the maintenance job needs them. Staging does not use production identities.
 
-Kiểm thử âm tính có thể bao gồm API không đọc kho báo cáo nhạy cảm, worker không thay đổi chính sách truy cập và job bảo trì không chạy khi thiếu điều kiện phê duyệt đã thiết kế.
+Negative tests might include the API failing to read sensitive report stores, the worker failing to alter access policies, and the maintenance job failing to run without designed approval conditions.
 
-Báo cáo phải phân biệt điều đã kiểm thử với giả định. Nếu chưa đo độ trễ thu hồi, ghi đó là khoảng trống cần kiểm chứng thay vì tuyên bố thu hồi tức thì.
+Reports must distinguish tested facts from assumptions. If revocation latency has not been measured, record that as a gap needing verification rather than claiming instant revocation.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Managed identity có thay thế mọi chức năng của PAM không?**
+**Does managed identity replace all PAM functions?**
 
-Không. Nó giảm phần quản lý credential nền của ứng dụng trong phạm vi được hỗ trợ. Tổ chức vẫn cần quản trị đặc quyền, quyền triển khai, phê duyệt, kiểm kê, giám sát và ứng phó.
+No. It reduces application-level underlying credential management within supported scope. The organization still needs privilege governance, deployment permissions, approvals, inventory, monitoring, and response.
 
-**Một managed identity có token hợp lệ nhưng bị từ chối truy cập có mâu thuẫn không?**
+**Is there a contradiction when a managed identity has a valid token yet is denied access?**
 
-Không. Xác thực danh tính và cấp quyền là hai quyết định khác nhau. Cần kiểm tra đích của token, principal thực tế, quyền hiệu lực và điều kiện truy cập.
+No. Identity authentication and authorization are two separate decisions. Check token audience, actual principal, effective permissions, and access conditions.
 
-**Khi nào dùng chung danh tính trở thành rủi ro rõ rệt?**
+**When does sharing an identity become a clear risk?**
 
-Khi các workload khác môi trường, khác mức tin cậy, khác nhu cầu quyền hoặc cần thu hồi độc lập nhưng lại cùng mang một danh tính mạnh.
+When workloads differ in environment, trust level, or permission needs, or require independent revocation, yet carry the same strong identity.
 
-**Vì sao quyền sửa pipeline cần được đưa vào đánh giá PAM?**
+**Why must pipeline editing permissions be included in PAM assessments?**
 
-Pipeline có thể triển khai mã vào workload đặc quyền. Nếu quyền sửa pipeline dẫn đến khả năng chạy mã dưới danh tính đó, nó tạo một đường sử dụng đặc quyền.
+Pipelines can deploy code into privileged workloads. If editing a pipeline leads to running code under that identity, it creates a privileged usage path.
 
-**Nếu ứng dụng dùng managed identity để lấy mật khẩu cơ sở dữ liệu từ vault thì đã bỏ hết credential chưa?**
+**If an application uses managed identity to fetch a database password from a vault, have all credentials been eliminated?**
 
-Chưa. Đã thay đổi cách ứng dụng khởi tạo truy cập vault, nhưng mật khẩu cơ sở dữ liệu vẫn cần phân quyền, luân chuyển, thu hồi và kiểm soát sử dụng.
+No. You changed how the application bootstraps vault access, yet the database password still needs authorization, rotation, revocation, and usage controls.
 
-**Chứng cứ nào cần có khi tuyên bố đã thu hồi quyền?**
+**What evidence is needed when claiming permissions have been revoked?**
 
-Cần ghi biện pháp áp dụng, principal, tài nguyên, thời điểm và kết quả kiểm tra các đường liên quan như yêu cầu mới, token đang có hoặc phiên đã mở. Không suy ra toàn bộ kết quả từ một thay đổi cấu hình.
+Record applied measures, principal, resource, timestamp, and test results across relevant paths like new requests, existing tokens, or open sessions. Do not infer full outcomes from a single configuration change.
 
-Managed identity đem lại lợi ích lớn khi được đặt trong một thiết kế quyền có chủ sở hữu và có thể kiểm chứng. Việc đánh giá phải đi từ workload đến danh tính, từ danh tính đến quyền đích, rồi quay lại những người và hệ thống có thể điều khiển workload đó.
+Managed identity delivers major benefits when placed inside a permission design with clear owners and verifiable controls. Evaluation must trace from workload to identity, from identity to target permissions, and back to the people and systems capable of controlling that workload.

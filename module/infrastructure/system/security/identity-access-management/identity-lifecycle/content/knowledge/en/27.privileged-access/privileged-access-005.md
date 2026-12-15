@@ -1,114 +1,114 @@
-# Vault credential trong quản lý đặc quyền và vòng đời danh tính IAM
+# Vault Credentials in Privileged Access Management and IAM Identity Lifecycle
 
-## 1. Vault credential là gì?
+## 1. What Is a Vault Credential?
 
-**Vault credential** là thông tin xác thực hoặc bí mật được **lưu giữ, bảo vệ và cấp quyền sử dụng thông qua một kho bí mật (credential vault/secret vault)** thay vì được đặt tùy tiện trong mã nguồn, file cấu hình, tài liệu vận hành hoặc gửi trực tiếp giữa người dùng. Trong quản lý **Privileged Access Management (PAM)**, vault thường giúp bảo vệ credential có thể mở quyền truy cập nhạy cảm như tài khoản quản trị, hệ thống sản xuất, cơ sở dữ liệu, thiết bị mạng và dịch vụ hạ tầng.
+A **vault credential** is authentication information or a secret that is **stored, protected, and authorized for use through a secret storage system (credential vault/secret vault)** rather than placed arbitrarily in source code, configuration files, runbooks, or sent directly between users. In **Privileged Access Management (PAM)**, vaults typically protect credentials capable of opening sensitive access such as administrative accounts, production systems, databases, network devices, and infrastructure services.
 
-Một **credential** có thể là mật khẩu, khóa SSH riêng, API key, client secret, token hoặc một dạng chứng thư/khóa được quản trị phù hợp. Vault thường kết hợp các khả năng:
+A **credential** can be a password, SSH private key, API key, client secret, token, or appropriately managed certificate/key. Vaults typically combine capabilities:
 
-- **Bảo vệ lúc lưu**: mã hóa và giới hạn quyền đọc/ghi bí mật.
-- **Xác thực và phân quyền**: kiểm tra ai hoặc workload nào được sử dụng bí mật nào.
-- **Cấp phát có kiểm soát**: lấy credential, nhận credential tạm thời hoặc mở phiên đặc quyền qua broker.
-- **Rotation**: thay đổi credential theo chu kỳ, sự kiện hoặc rủi ro.
-- **Revocation**: vô hiệu hóa credential/lease/quyền truy cập ở nơi sử dụng theo khả năng thực tế.
-- **Audit**: ghi việc truy cập, cấp phát, thay đổi và thu hồi mà không làm lộ secret.
-- **Vận hành an toàn**: quản lý thời hạn, trạng thái, owner, recovery và sự cố.
+- **Protection at rest**: encryption and strict read/write restrictions on secrets.
+- **Authentication and authorization**: verifying which human or workload may use which secret.
+- **Controlled issuance**: retrieving credentials, receiving temporary credentials, or opening privileged sessions via a broker.
+- **Rotation**: changing credentials on a schedule, event, or risk basis.
+- **Revocation**: invalidating credentials/leases/access where used, per practical capability.
+- **Audit**: logging access, issuance, modifications, and revocations without exposing secrets.
+- **Safe operations**: managing expiration, state, owners, recovery, and incidents.
 
-**Vault không đồng nghĩa với một “hộp đựng mật khẩu”.** Mục tiêu bảo mật là **kiểm soát vòng đời quyền sử dụng credential**, giảm khả năng sao chép bí mật lâu dài và cung cấp bằng chứng ai đã được trao khả năng truy cập đặc quyền.
+**A vault is not equivalent to a “password box.”** The security goal is **controlling the lifecycle of credential usage rights**, reducing long-term secret copying, and providing evidence of who was granted privileged access capability.
 
-### 1.1. Một ví dụ ngắn
+### 1.1. A Brief Example
 
-Quản trị viên An cần sửa lỗi trên máy chủ production. Thay vì dùng mật khẩu `root` được gửi qua chat:
+Administrator An needs to fix an issue on a production server. Instead of using a `root` password sent over chat:
 
-1. An đăng nhập IdP bằng MFA phù hợp.
-2. PAM kiểm tra vai trò, ticket, lý do và thời gian được phê duyệt.
-3. PAM/vault cho phép An mở phiên đặc quyền hoặc lấy credential **chỉ khi policy chấp thuận**.
-4. Nếu có thể, hệ thống dùng **session broker** để An thao tác mà không nhìn thấy mật khẩu.
-5. Phiên được giới hạn thời gian, có kiểm toán và ghi nhận các hành động nhạy cảm theo chính sách.
-6. Khi công việc kết thúc, PAM đóng phiên và thực hiện rotation/revocation tương ứng.
-7. IAM đối soát quyền quản trị, tránh giữ khả năng truy cập sau Mover hoặc Leaver.
+1. An logs into the IdP with appropriate MFA.
+2. PAM checks role, ticket, justification, and approved window.
+3. PAM/vault allows An to open a privileged session or check out the credential **only when policy approves**.
+4. Where feasible, the system uses a **session broker** so An operates without seeing the password.
+5. The session is time-bound, audited, and records sensitive actions per policy.
+6. When work ends, PAM closes the session and executes corresponding rotation/revocation.
+7. IAM reconciles administrative rights, preventing retained access after Mover or Leaver.
 
-Điểm quan trọng: **thu hồi quyền đọc vault không tự động làm một mật khẩu đã bị lộ trở nên vô dụng**. Nếu An từng biết secret tĩnh, cần **rotate credential tại hệ thống đích** và kiểm tra các phiên/khóa đã cấp.
+Key point: **revoking vault read access does not automatically render an exposed password useless**. If An previously saw a static secret, you must **rotate the credential on the target system** and check issued sessions/keys.
 
-## 2. Vì sao credential đặc quyền cần vault?
+## 2. Why Do Privileged Credentials Need a Vault?
 
-Các credential đặc quyền có thể tạo **blast radius** lớn khi bị lộ:
+Privileged credentials can create a massive **blast radius** if exposed:
 
-- Mật khẩu quản trị domain có thể ảnh hưởng nhiều máy và tài khoản.
-- Mật khẩu root/database admin có thể cho truy cập dữ liệu nhạy cảm.
-- API key có quyền quản trị cloud có thể tạo tài nguyên hoặc mở truy cập.
-- SSH private key cấp quyền vào máy chủ sản xuất.
-- Client secret của một service account có thể tồn tại nhiều năm và được nhiều job dùng.
-- Token/PAT có scope rộng có thể vượt ngoài cơ chế SSO của con người.
+- Domain admin passwords can affect numerous machines and accounts.
+- Root/database admin passwords can grant access to sensitive data.
+- Cloud-admin API keys can provision resources or open access.
+- SSH private keys grant entry to production hosts.
+- A service account's client secret may live for years and be used by many jobs.
+- Broadly scoped tokens/PATs can bypass human SSO controls.
 
-Nếu các credential này được lưu trong repository, file `.env` chia sẻ, spreadsheet, ticket hoặc chat, tổ chức khó biết **ai đã sao chép**, **ai còn giữ bản cũ**, **cần thay lúc nào** và **quyền nào phải thu hồi khi nhân viên chuyển vai trò**.
+If these credentials reside in repositories, shared `.env` files, spreadsheets, tickets, or chats, organizations struggle to know **who copied them**, **who retains old copies**, **when to rotate**, and **which permissions to revoke on role changes**.
 
-Vault giúp giảm rủi ro này nhưng không loại bỏ hoàn toàn nó. Một credential đã được trả ra plaintext có thể bị copy, screenshot, lưu trong memory dump hoặc ghi vào log. Vì vậy cần thiết kế **khả năng không hiển thị secret**, credential ngắn hạn, quyền tối thiểu và rotation tại hệ thống đích khi phù hợp.
+A vault reduces this risk without eliminating it entirely. A credential returned in plaintext can be copied, screenshotted, captured in memory dumps, or logged. Therefore, design **secretless/non-display mechanisms**, short-lived credentials, least privilege, and target-side rotation where suitable.
 
-### 2.1. Các mục tiêu an ninh
+### 2.1. Security Objectives
 
-| Mục tiêu | Ý nghĩa | Câu hỏi kiểm tra |
+| Objective | Meaning | Verification Question |
 |---|---|---|
-| **Confidentiality** | Chỉ chủ thể được phép mới có thể dùng hoặc đọc secret | Có ai đọc trộm từ log/backup không? |
-| **Integrity** | Secret và policy không bị thay trái phép | Ai có thể sửa credential hoặc mapping? |
-| **Availability** | Ứng dụng cần secret vẫn vận hành an toàn | Vault lỗi thì workload xử lý thế nào? |
-| **Least privilege** | Credential chỉ mở đúng phạm vi cần | Secret có quyền admin toàn tenant không cần thiết? |
-| **Traceability** | Có bằng chứng yêu cầu/cấp phát/thu hồi | Có gắn được với người, workload, ticket không? |
-| **Revocability** | Có khả năng làm mất hiệu lực truy cập | Thu hồi token hay đổi mật khẩu tại đích được không? |
-| **Lifecycle governance** | Owner và thời hạn được quản lý | Khi owner nghỉ việc ai chịu trách nhiệm? |
+| **Confidentiality** | Only authorized principals can use or read secrets | Can anyone steal it from logs/backups? |
+| **Integrity** | Secrets and policies cannot be altered unauthorized | Who can modify credentials or mappings? |
+| **Availability** | Applications needing secrets continue running safely | If vault fails, how do workloads behave? |
+| **Least privilege** | Credentials open only required scope | Does a secret hold unneeded tenant-wide admin? |
+| **Traceability** | Evidence of requests/issuance/revocation exists | Can it tie to person, workload, ticket? |
+| **Revocability** | Capability to invalidate access | Can tokens be revoked or target passwords changed? |
+| **Lifecycle governance** | Owners and expirations are managed | When owner leaves, who is accountable? |
 
-## 3. Phân biệt secret, credential, vault và PAM
+## 3. Distinguishing Secret, Credential, Vault, and PAM
 
-| Thuật ngữ | Định nghĩa | Ví dụ |
+| Term | Definition | Example |
 |---|---|---|
-| **Secret** | Thông tin cần giữ bí mật | Password, API key, private key |
-| **Credential** | Bằng chứng hoặc vật liệu để xác thực/ủy quyền | Username + password, certificate + private key, bearer token |
-| **Vault** | Kho/cơ chế quản trị secret và credential | Secret manager hoặc password vault của PAM |
-| **PAM** | Nền tảng/quy trình kiểm soát truy cập đặc quyền | Approval, session brokering, checkout, rotation |
-| **Identity Provider (IdP)** | Dịch vụ xác thực và cấp ngữ cảnh đăng nhập SSO | OIDC/SAML và MFA |
-| **Key Management Service (KMS)** | Quản lý khóa mã hóa và thao tác mật mã theo năng lực | Bảo vệ khóa dùng mã hóa secret |
-| **Hardware Security Module (HSM)** | Thiết bị/phương tiện bảo vệ và thao tác với khóa mật mã | Chống xuất khóa trong phạm vi hỗ trợ |
-| **Secret rotation** | Thay secret hợp lệ và phân phối lại cho bên phụ thuộc | Đổi mật khẩu database service account |
-| **Dynamic credential** | Credential được tạo ngắn hạn theo yêu cầu | User database tạm có TTL |
-| **Session broker** | Trung gian thiết lập phiên truy cập và thực thi kiểm soát | RDP/SSH broker không hiển thị mật khẩu |
-| **Break-glass** | Đường truy cập khẩn cấp được quản trị | Credential khôi phục khi IdP/PAM gặp sự cố |
+| **Secret** | Information that must remain confidential | Password, API key, private key |
+| **Credential** | Proof or material used to authenticate/authorize | Username + password, certificate + private key, bearer token |
+| **Vault** | Store/mechanism governing secrets and credentials | Secret manager or PAM password vault |
+| **PAM** | Platform/process controlling privileged access | Approval, session brokering, checkout, rotation |
+| **Identity Provider (IdP)** | Service authenticating and issuing SSO login context | OIDC/SAML and MFA |
+| **Key Management Service (KMS)** | Manages encryption keys and cryptographic operations per capability | Protects keys encrypting secrets |
+| **Hardware Security Module (HSM)** | Device/medium protecting and operating on cryptographic keys | Prevents key export within supported bounds |
+| **Secret rotation** | Replaces valid secrets and redistributes to dependents | Changing a database service account password |
+| **Dynamic credential** | Short-lived credential generated on demand | Temporary DB user with TTL |
+| **Session broker** | Intermediary establishing sessions and enforcing controls | RDP/SSH broker without displaying passwords |
+| **Break-glass** | Governed emergency access path | Recovery credentials when IdP/PAM fails |
 
-**Không phải mọi vault đều hỗ trợ tạo credential động, session recording hoặc rotation tự động.** Tính năng và ngữ nghĩa cụ thể phụ thuộc sản phẩm, connector và hệ thống đích. Bài này trình bày **nguyên tắc chung**, không ngầm khẳng định một sản phẩm có mọi tính năng.
+**Not every vault supports dynamic credential generation, session recording, or automatic rotation.** Specific features and semantics depend on the product, connectors, and target systems. This lesson presents **general principles**, not assuming every product includes every feature.
 
-## 4. Credential nào thường được đưa vào vault?
+## 4. Which Credentials Are Commonly Placed in a Vault?
 
-| Loại | Ví dụ | Rủi ro và yêu cầu quản lý |
+| Type | Example | Risks and Governance Needs |
 |---|---|---|
-| **Shared privileged password** | Tài khoản quản trị máy chủ legacy | Người dùng có thể sao chép; cần checkout và rotate |
-| **Local administrator password** | Tài khoản quản trị cục bộ máy trạm/server | Cần credential riêng từng máy nếu khả thi, tránh tái sử dụng rộng |
-| **Database credential** | User đọc/ghi hoặc admin cơ sở dữ liệu | Có thể tạo credential ngắn hạn với quyền theo workload |
-| **SSH private key** | Khóa đăng nhập host sản xuất | Bảo vệ private key, passphrase, phạm vi và vòng đời |
-| **Cloud API key** | Khóa truy cập tài nguyên cloud | Ưu tiên workload identity/credential ngắn hạn nếu có |
-| **OAuth client secret** | Bí mật của confidential client | Không phân phối cho public client; quản lý rotation |
-| **Personal access token (PAT)** | Token của automation trong SaaS | Scope tối thiểu, owner và hạn dùng |
-| **TLS private key / certificate** | Khóa máy chủ hoặc client mTLS | Phân phối an toàn, gia hạn/chấm dứt chứng thư |
-| **Service account password** | Tài khoản batch job/connector | Quản trị owner, phụ thuộc, rotation không gây gián đoạn |
-| **Break-glass credential** | Tài khoản khẩn cấp đã duyệt | Quy trình bảo vệ, phê duyệt/giám sát và kiểm thử riêng |
+| **Shared privileged password** | Legacy server admin account | Users can copy; requires checkout and rotation |
+| **Local administrator password** | Workstation/server local admin | Needs unique per-host credentials where feasible to limit reuse |
+| **Database credential** | DB read/write or admin user | Can issue short-lived credentials scoped per workload |
+| **SSH private key** | Production host login key | Protect private key, passphrase, scope, and lifecycle |
+| **Cloud API key** | Cloud resource access key | Prefer workload identity/short-lived credentials if available |
+| **OAuth client secret** | Confidential client secret | Never distribute to public clients; manage rotation |
+| **Personal access token (PAT)** | SaaS automation token | Minimal scope, owner, and expiration |
+| **TLS private key / certificate** | Server or mTLS client key | Secure distribution, certificate renewal/termination |
+| **Service account password** | Batch job/connector account | Manage owner, dependencies, non-disruptive rotation |
+| **Break-glass credential** | Approved emergency account | Dedicated protection, approval/monitoring, and testing workflows |
 
-**Không nên đưa mọi thông tin vào vault chỉ vì nó có dạng chuỗi.** Cần phân loại dữ liệu, mục đích, yêu cầu mã hóa và khả năng vòng đời của từng loại credential.
+**Do not put everything into a vault simply because it is a string.** Classify data sensitivity, purpose, encryption needs, and lifecycle capabilities per credential type.
 
-### 4.1. Credential tĩnh và credential động
+### 4.1. Static vs. Dynamic Credentials
 
-- **Static credential:** có giá trị tồn tại lâu hơn một phiên hoặc một request; ví dụ mật khẩu service account cố định. Vault có thể lưu và rotate nó.
-- **Dynamic credential:** được tạo theo yêu cầu, thường có **lease/TTL** và quyền giới hạn; ví dụ tài khoản database tạm cho job xử lý.
-- **Brokered credential:** secret được PAM sử dụng để mở phiên thay cho người dùng mà không trực tiếp hiển thị secret.
-- **Certificate/identity-based authentication:** một số hệ thống dùng chứng thư hoặc token phát hành ngắn hạn thay cho shared password.
+- **Static credential:** value outlives a single session or request; e.g., fixed service account password. Vaults can store and rotate it.
+- **Dynamic credential:** generated on demand, usually carrying a **lease/TTL** and bounded rights; e.g., temporary DB user for a processing job.
+- **Brokered credential:** secret used by PAM to open sessions on a user's behalf without directly showing the secret.
+- **Certificate/identity-based authentication:** some systems use short-lived certificates or tokens instead of shared passwords.
 
-Không thể suy ra chỉ từ tên gọi rằng **mọi dynamic credential đều bị vô hiệu hóa ngay sau TTL**; cần xem engine đích và khả năng revocation thực tế.
+Never assume from naming alone that **all dynamic credentials are invalidated immediately upon TTL**; inspect the target engine and actual revocation behavior.
 
-## 5. Kiến trúc tham chiếu: IAM, PAM, vault và hệ thống đích
+## 5. Reference Architecture: IAM, PAM, Vault, and Target Systems
 
 ```mermaid
 flowchart TD
     HR["HRIS / VMS / Service catalog"] --> IAM["IAM / IGA: JML, role, SoD"]
     IAM --> IDP["IdP: MFA / SSO"]
     IAM --> POLICY["PAM / Vault policy"]
-    U["Quản trị viên"] --> IDP
+    U["Administrator"] --> IDP
     W["Workload / CI/CD"] --> AUTH["Workload identity / Attestation"]
     IDP --> PAM["PAM: request, approval, JIT"]
     AUTH --> VAULT["Vault / Secret manager"]
@@ -124,96 +124,96 @@ flowchart TD
     REC --> AUDIT
 ```
 
-Các thành phần có thể tích hợp trong cùng nền tảng. **Vault không nhất thiết trực tiếp gọi KMS/HSM cho mỗi lần đọc**, và workload có thể truy cập vault bằng giao thức/agent khác. Sơ đồ là **kiến trúc logic**, không phải topology bắt buộc.
+Components may be integrated within a single platform. **Vaults do not necessarily call KMS/HSM directly on every read**, and workloads may access vaults via separate protocols/agents. The diagram is a **logical architecture**, not a mandatory topology.
 
-### 5.1. Hai ranh giới cần kiểm tra
+### 5.1. Two Boundaries to Verify
 
-1. **Ai được phép yêu cầu credential?** Chính sách IdP/PAM/vault quyết định chủ thể nào được nhận hoặc dùng secret.
-2. **Credential cho phép làm gì tại đích?** Database, hệ điều hành hoặc API đích thực thi quyền thực tế.
+1. **Who is permitted to request credentials?** IdP/PAM/vault policies decide which principals can retrieve or use secrets.
+2. **What does the credential allow at the target?** Target databases, OSes, or APIs enforce actual permissions.
 
-Một người có quyền đọc `/vault/prod/db` **không tự động có quyền quản trị toàn database**, nếu credential được cấp chỉ có quyền đọc. Ngược lại, một secret chứa tài khoản admin toàn quyền có thể khiến chính sách vault quá rộng trở thành lỗi nghiêm trọng.
+Someone permitted to read `/vault/prod/db` **does not automatically gain full DB administration**, if the issued credential only holds read rights. Conversely, a secret holding a full-privilege admin account turns an overbroad vault policy into a critical flaw.
 
-## 6. Vault bảo vệ credential như thế nào?
+## 6. How Does a Vault Protect Credentials?
 
-Một vault có thể dùng **mã hóa dữ liệu khi lưu (encryption at rest)**, TLS khi truyền, kiểm soát quyền và kiểm toán. Tuy nhiên cách thiết kế khác nhau theo sản phẩm.
+A vault may use **encryption at rest**, TLS in transit, access controls, and auditing. However, exact designs vary by product.
 
-### 6.1. Mã hóa lúc lưu
+### 6.1. Encryption at Rest
 
-Một mô hình phổ biến là **envelope encryption**:
+A common model is **envelope encryption**:
 
-1. Dữ liệu secret được mã hóa bằng **data encryption key (DEK)**.
-2. DEK được bảo vệ bằng **key encryption key (KEK)** hoặc một cơ chế quản trị khóa tương đương.
-3. KEK có thể được lưu/bảo vệ qua KMS/HSM hoặc hệ thống khóa có kiểm soát.
-4. Khi chủ thể được phép đọc, vault giải mã bên trong ranh giới an toàn của nó và trả secret hoặc thực hiện thao tác thay mặt client.
+1. Secret data is encrypted with a **data encryption key (DEK)**.
+2. The DEK is protected by a **key encryption key (KEK)** or equivalent key-management mechanism.
+3. The KEK may be stored/protected via KMS/HSM or controlled key systems.
+4. When an authorized principal reads, the vault decrypts inside its secure boundary and returns the secret or acts on the client's behalf.
 
-**Mã hóa không thay thế authorization.** Một tài khoản có quyền đọc mọi bí mật sau khi đăng nhập vẫn là rủi ro, dù dữ liệu trên ổ đĩa được mã hóa tốt.
+**Encryption does not replace authorization.** An account allowed to read all secrets after logging in remains a risk regardless of strong disk encryption.
 
-### 6.2. Truyền và xử lý secret
+### 6.2. Secret Transmission and Handling
 
-- Dùng **TLS** với xác minh certificate/hostname.
-- Không ghi plaintext secret vào access log, error trace, metrics tag hoặc analytics.
-- Giảm thời gian secret tồn tại trong memory và giới hạn nơi có thể đọc memory dump.
-- Không đưa secret vào URL, query parameter hoặc command-line argument dễ bị ghi nhận.
-- Dùng kênh phân phối phù hợp cho container/VM và tránh in secret khi debug.
-- Bảo vệ backup và bản sao dữ liệu vault theo mức nhạy cảm tương đương.
+- Use **TLS** with certificate/hostname verification.
+- Never write plaintext secrets to access logs, error traces, metric tags, or analytics.
+- Minimize secret residence time in memory and restrict where memory dumps can be read.
+- Never place secrets in URLs, query parameters, or easily logged command-line arguments.
+- Use secure delivery channels for containers/VMs and avoid printing secrets while debugging.
+- Protect vault backups and replicas at equivalent sensitivity levels.
 
-### 6.3. Khóa mã hóa và secret có thể dùng vòng đời khác nhau
+### 6.3. Encryption Keys and Secrets Can Have Separate Lifecycles
 
-**Rotation KEK/DEK** khác với **rotation credential tại đích**. Đổi khóa mã hóa kho vault không làm mật khẩu database đã lộ mất hiệu lực. Ngược lại, rotate mật khẩu database không có nghĩa backup vault chứa secret cũ đã được xóa theo chính sách lưu giữ.
+**KEK/DEK rotation** differs from **target credential rotation**. Rotating the vault's encryption keys does not invalidate an exposed database password. Conversely, rotating a database password does not mean vault backups containing the old secret are purged under retention policies.
 
-## 7. Xác thực vào vault: không tạo “secret zero”
+## 7. Authenticating to the Vault: Avoiding “Secret Zero”
 
-Một câu hỏi quan trọng: **Ứng dụng muốn lấy secret từ vault thì chứng minh mình là ứng dụng hợp lệ bằng gì?** Nếu cần đặt một mật khẩu vault lâu dài ngay trong source code, hệ thống chỉ **chuyển vị trí rủi ro**.
+A critical question: **How does an application prove it is legitimate when fetching secrets from the vault?** If a long-lived vault password must sit directly in source code, the system merely **relocates the risk**.
 
-Các phương án xác thực tùy môi trường:
+Authentication options by environment:
 
-| Chủ thể | Cách tiếp cận ưu tiên khi hỗ trợ | Điều cần đánh giá |
+| Principal | Preferred Approach When Supported | What to Evaluate |
 |---|---|---|
-| Nhân viên vận hành | IdP/SSO + MFA mạnh | Trạng thái HR, role, device, phishing resistance |
-| CI/CD pipeline | Workload identity/OIDC federation từ nền tảng build | Audience, issuer, repository/branch/environment claims |
-| Pod/container | Workload identity của orchestrator hoặc token có thời hạn | Service account namespace, audience, cluster trust |
-| VM / instance | Identity được hạ tầng phát hành | Instance identity, scope, chống giả mạo metadata |
-| Dịch vụ ngoài hạ tầng | mTLS/certificate hoặc cơ chế nhận dạng máy đã duyệt | Issuance, revocation, key protection |
-| Tích hợp legacy | Credential bootstrap được bảo vệ, rotation và scope hẹp | Kế hoạch loại bỏ shared secret lâu dài |
+| Operations staff | IdP/SSO + strong MFA | HR status, role, device, phishing resistance |
+| CI/CD pipeline | Workload identity/OIDC federation from build platform | Audience, issuer, repository/branch/environment claims |
+| Pod/container | Orchestrator workload identity or short-lived token | Service account namespace, audience, cluster trust |
+| VM / instance | Infrastructure-issued identity | Instance identity, scope, anti-metadata spoofing |
+| External services | mTLS/certificates or approved machine identification | Issuance, revocation, key protection |
+| Legacy integrations | Protected bootstrap credential, rotation, narrow scope | Plan to retire long-lived shared secrets |
 
-### 7.1. Đặc tính cần kiểm tra
+### 7.1. Properties to Verify
 
-- Authentication chứng minh **chủ thể/khối lượng công việc thật**, không chỉ biết một chuỗi dễ sao chép.
-- Token cấp để truy cập vault có **audience, TTL, scope và policy** rõ ràng.
-- Không dùng một token vault chung cho mọi môi trường.
-- Từ chối workload giả danh bằng cách thay `service_name` trong request.
-- Có khả năng thu hồi khi workload, máy hoặc nhân viên bị ngừng hoạt động.
-- Log đúng identity và workload instance, không ghi token thô.
+- Authentication proves the **real principal/workload**, not merely knowledge of an easily copied string.
+- Vault-access tokens have explicit **audience, TTL, scope, and policy**.
+- Never reuse one vault token across all environments.
+- Reject workload impersonation attempts altering `service_name` in requests.
+- Revocable when workloads, machines, or staff stop operating.
+- Log exact identity and workload instance without logging raw tokens.
 
-**Workload identity giảm phụ thuộc vào secret bootstrap tĩnh**, nhưng không tự loại bỏ mọi rủi ro: cần kiểm soát cấu hình trust, nguồn phát hành và phạm vi quyền.
+**Workload identity reduces reliance on static bootstrap secrets**, yet does not remove all risks: control trust configurations, issuers, and permission scopes.
 
-## 8. Authorization trong vault: RBAC, ABAC và policy
+## 8. Authorization in the Vault: RBAC, ABAC, and Policies
 
-Vault cần thực thi **least privilege** trên từng secret, namespace, path, operation và môi trường.
+Vaults must enforce **least privilege** per secret, namespace, path, operation, and environment.
 
-Một policy logic có thể xét:
+A logical policy may evaluate:
 
-- **Subject**: employee ID, workload ID, role, nhóm, trạng thái JML.
+- **Subject**: employee ID, workload ID, role, group, JML status.
 - **Resource**: credential ID, secret path, owner, environment, classification.
 - **Action**: read, issue, rotate, revoke, create, delete, update policy.
-- **Environment**: thời gian, MFA freshness, thiết bị quản lý, ticket, risk signal.
+- **Environment**: time, MFA freshness, managed device, ticket, risk signal.
 
-### 8.1. Phân biệt các action
+### 8.1. Distinguishing Actions
 
-| Action | Ý nghĩa | Tác động |
+| Action | Meaning | Impact |
 |---|---|---|
-| `secret:read` | Đọc giá trị bí mật đã lưu | Có thể làm lộ credential nếu trả plaintext |
-| `credential:issue` | Phát credential mới theo role/policy | Tạo quyền truy cập mới ở đích |
-| `credential:checkout` | Mượn secret/phiên trong thời gian nhất định | Cần giới hạn phạm vi và tracking |
-| `credential:rotate` | Thay giá trị tại vault và đích | Có thể gián đoạn dependency nếu lỗi |
-| `credential:revoke` | Làm mất hiệu lực credential/lease | Cần xác minh hệ thống đích đã chặn |
-| `policy:update` | Đổi ai được phép truy cập secret | Có thể tăng quyền hàng loạt |
-| `secret:delete` | Xóa secret hoặc version | Có thể mất khả năng phục hồi |
-| `audit:read` | Truy cập sự kiện kiểm toán | Không được tiết lộ secret/PII quá mức |
+| `secret:read` | Reads stored secret value | Can expose credential if returned plaintext |
+| `credential:issue` | Issues fresh credential per role/policy | Creates new access rights at target |
+| `credential:checkout` | Borrows secret/session for a set duration | Requires scope bounds and tracking |
+| `credential:rotate` | Changes value at vault and target | Can disrupt dependencies on failure |
+| `credential:revoke` | Invalidates credential/lease | Must verify target system blocked it |
+| `policy:update` | Changes who can access secrets | Can escalate rights en masse |
+| `secret:delete` | Deletes secret or version | Can destroy recovery capability |
+| `audit:read` | Accesses audit events | Must not leak excessive secrets/PII |
 
-**Được quyền đọc không đồng nghĩa được quyền rotate hay thay policy**. Đặc biệt, quyền `policy:update` và quyền sửa secret có thể tạo đường leo thang đặc quyền.
+**Read permission does not imply rotation or policy-edit permission.** In particular, `policy:update` and secret-edit rights can form privilege escalation paths.
 
-### 8.2. Ví dụ policy khái niệm
+### 8.2. Conceptual Policy Example
 
 ```text
 PERMIT credential:issue IF
@@ -234,104 +234,104 @@ PERMIT credential:checkout IF
 DENY OTHERWISE
 ```
 
-Đây là **mã giả**, không phải policy chạy được của bất kỳ vault cụ thể. Cần phân biệt một **request đã được phê duyệt** với dữ liệu `approval_state` do client tự khai báo; policy phải lấy trạng thái từ hệ thống phê duyệt đáng tin.
+This is **pseudocode**, not executable policy for any specific vault. Distinguish a genuinely **approved request** from client-declared `approval_state`; policies must fetch states from trustworthy approval systems.
 
-## 9. Từ yêu cầu đến phiên đặc quyền: checkout và check-in
+## 9. From Request to Privileged Session: Checkout and Check-In
 
-**Credential checkout** là quy trình mượn quyền sử dụng một credential được bảo vệ trong một khoảng thời gian/phiên được phê duyệt.
+**Credential checkout** is the process of borrowing usage rights for a protected credential during an approved time window/session.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Quản trị viên
+    actor U as Administrator
     participant I as IdP / MFA
     participant P as PAM / Approvals
     participant V as Vault
-    participant T as Hệ thống đích
+    participant T as Target System
     participant A as Audit
-    U->>I: Đăng nhập và chứng minh MFA
-    I-->>P: Subject + auth context đáng tin
-    U->>P: Yêu cầu session cho tài nguyên và thời hạn
-    P->>P: Kiểm tra role, SoD, ticket, thời hạn, policy
-    alt Không đáp ứng chính sách
+    U->>I: Log in and prove MFA
+    I-->>P: Subject + trusted auth context
+    U->>P: Request session for resource and duration
+    P->>P: Check role, SoD, ticket, duration, policy
+    alt Policy not met
         P-->>U: DENY
-        P->>A: Ghi từ chối
-    else Được duyệt
+        P->>A: Log denial
+    else Approved
         P->>V: Checkout credential / request brokered session
         V-->>P: Credential handle / controlled access
-        P->>T: Kết nối đặc quyền theo cơ chế được hỗ trợ
-        T-->>U: Phiên được kiểm soát
-        P->>A: Log cấp phiên, account, request ID
-        U->>P: Kết thúc công việc
-        P->>T: Đóng phiên / revoke access theo khả năng
-        P->>V: Check-in / rotate nếu policy yêu cầu
-        P->>A: Log đóng phiên và kết quả kiểm chứng
+        P->>T: Privileged connection via supported mechanism
+        T-->>U: Controlled session
+        P->>A: Log session grant, account, request ID
+        U->>P: Finish task
+        P->>T: Close session / revoke access per capability
+        P->>V: Check-in / rotate if policy requires
+        P->>A: Log session closure and verification outcome
     end
 ```
 
-### 9.1. Check-in không luôn có nghĩa đã thu hồi
+### 9.1. Check-In Does Not Always Mean Revoked
 
-Với mật khẩu tĩnh từng hiển thị, người dùng có thể **nhớ hoặc sao chép** credential. Một dấu `CHECKED_IN` chỉ nói rằng quy trình mượn đã kết thúc; cần **rotation tại đích** hoặc cơ chế session brokering không để lộ secret nếu yêu cầu loại bỏ quyền tiếp tục sử dụng.
+For static passwords once displayed, users can **memorize or copy** the credential. A `CHECKED_IN` flag merely notes the borrowing workflow ended; **target-side rotation** or secret-hiding session brokering is required to eliminate continued usage rights.
 
-### 9.2. Giới hạn phiên
+### 9.2. Session Bounds
 
-Một checkout tốt gắn với:
+A sound checkout binds:
 
-- Identity/workload được xác thực.
-- Target account/resource được duyệt.
-- Ticket hoặc mục đích hợp lệ.
-- Thời gian bắt đầu, hết hạn và lịch sử gia hạn.
-- MFA/approval và dấu vết người phê duyệt.
-- Trạng thái `REQUESTED`, `APPROVED`, `ACTIVE`, `EXPIRED`, `REVOKED`.
-- Phương án chặn khi có Leaver/sự cố.
-- Chính sách lưu và bảo vệ audit/session recording.
+- Authenticated identity/workload.
+- Approved target account/resource.
+- Valid ticket or purpose.
+- Start time, expiration, and renewal history.
+- MFA/approval and approver trail.
+- States `REQUESTED`, `APPROVED`, `ACTIVE`, `EXPIRED`, `REVOKED`.
+- Blocking plan upon Leaver/incident.
+- Audit/session recording retention and protection policy.
 
-## 10. Không hiển thị secret: session brokering và credential injection
+## 10. Never Showing Secrets: Session Brokering and Credential Injection
 
-**Brokered access** giúp người dùng sử dụng phiên đặc quyền mà **không cần thấy mật khẩu, khóa hoặc token**. PAM có thể đóng vai trò trung gian thiết lập SSH, RDP hoặc phiên tương tự tùy sản phẩm.
+**Brokered access** lets users run privileged sessions **without seeing passwords, keys, or tokens**. PAM can act as an intermediary establishing SSH, RDP, or similar sessions depending on the product.
 
-Lợi ích:
+Benefits:
 
-- Giảm khả năng sao chép secret sang máy cá nhân.
-- Dễ giới hạn đích, thời gian và chính sách phiên.
-- Hỗ trợ ghi audit và recording khi phù hợp.
-- Có thể kết thúc phiên theo chính sách.
+- Reduces secret copying to personal machines.
+- Easily restricts targets, durations, and session policies.
+- Supports auditing and recording where suitable.
+- Can terminate sessions per policy.
 
-Nhưng broker cũng trở thành **thành phần đặc quyền cao**, cần phân vùng mạng, kiểm soát truy cập, bảo vệ recorder/log và hardening. Một broker bị chiếm có thể dẫn tới lạm dụng nhiều credential.
+However, the broker itself becomes a **highly privileged component**, needing network segmentation, access controls, recorder/log protection, and hardening. Compromising a broker can lead to abusing many credentials.
 
-### 10.1. Hạn chế của session recording
+### 10.1. Limits of Session Recording
 
-Recording có thể cho biết thao tác trong phiên nhưng không bảo đảm phát hiện mọi đường truyền dữ liệu. Nó cũng có thể chứa **PII, thông tin bí mật hoặc màn hình có secret**. Cần chính sách quyền xem, encryption, retention và redaction phù hợp.
+Recording may show in-session actions yet cannot guarantee detecting every data exfiltration channel. It can also capture **PII, confidential info, or screens showing secrets**. Viewing permissions, encryption, retention, and redaction policies are essential.
 
-### 10.2. Khi phải tiết lộ secret
+### 10.2. When Secrets Must Be Revealed
 
-Một số hệ thống legacy bắt buộc hiển thị hoặc nhập credential thủ công. Khi đó nên:
+Some legacy systems require displaying or manually entering credentials. When so:
 
-1. Đánh giá mức đặc quyền và dùng checkout có thời hạn.
-2. Yêu cầu MFA/approval phù hợp.
-3. Gắn secret với account/đích cụ thể, không chia sẻ rộng.
-4. Ghi audit ai xem và khi nào.
-5. Rotate secret ngay sau thời hạn/phiên theo khả năng.
-6. Kiểm tra các đường truy cập khác như phiên còn sống hoặc khóa phụ.
+1. Assess privilege level and use time-bound checkouts.
+2. Require appropriate MFA/approval.
+3. Tie secrets to specific accounts/targets without broad sharing.
+4. Audit who viewed them and when.
+5. Rotate secrets immediately after duration/session where capable.
+6. Check alternative access paths like surviving sessions or secondary keys.
 
-## 11. Static credential, dynamic credential và lease
+## 11. Static Credentials, Dynamic Credentials, and Leases
 
-### 11.1. Static credential
+### 11.1. Static Credentials
 
-**Static credential** được quản lý trong vault nhưng có thể vẫn là mật khẩu hoặc khóa tồn tại lâu ở hệ thống đích.
+**Static credentials** are managed in a vault yet may remain long-lived passwords or keys on target systems.
 
-Ví dụ: tài khoản `svc-legacy-sync` đăng nhập database bằng password được vault bảo vệ. Vault có thể cấp giá trị đó cho một workload được phép. Điều cần quan tâm là:
+Example: account `svc-legacy-sync` logs into a database with a vault-protected password. The vault provides that value to an authorized workload. Key questions:
 
-- Secret được dùng bởi bao nhiêu deployment?
-- Dịch vụ có thể tiếp tục chạy khi password thay đổi không?
-- Có yêu cầu phiên hết hạn hoặc refresh connection?
-- Có lịch rotation và owner rõ ràng không?
+- How many deployments use the secret?
+- Can the service stay running when the password changes?
+- Does it require expiring sessions or refreshing connections?
+- Are there a clear rotation schedule and owner?
 
-### 11.2. Dynamic credential
+### 11.2. Dynamic Credentials
 
-**Dynamic credential** được phát hành theo nhu cầu, thường mang TTL ngắn và quyền cụ thể.
+**Dynamic credentials** are issued on demand, typically with short TTLs and specific rights.
 
-Ví dụ: job báo cáo yêu cầu user database `report_reader_temp` có thể đọc một schema trong thời gian được phê duyệt. Sau khi lease hết hạn hoặc bị revoke, cơ chế vault/DB plugin có thể gỡ user/role hoặc chặn quyền theo tính năng được hỗ trợ.
+Example: a reporting job requests temporary DB user `report_reader_temp` able to read one schema during an approved window. Once the lease expires or is revoked, the vault/DB plugin removes the user/role or blocks rights per supported features.
 
 ```text
 Workload report-processor
@@ -355,9 +355,9 @@ Lease expires / explicit revoke
 Verify DB credential is no longer usable
 ```
 
-**TTL là yêu cầu quản trị, không phải phép màu:** cần xác minh issuer, secret engine và hệ thống đích thật sự có khả năng thu hồi theo thời gian đó.
+**TTL is a governance requirement, not magic:** verify the issuer, secret engine, and target system genuinely enforce revocation on that schedule.
 
-### 11.3. Lease metadata minh họa
+### 11.3. Illustrative Lease Metadata
 
 ```json
 {
@@ -373,199 +373,199 @@ Verify DB credential is no longer usable
 }
 ```
 
-Đây là **mô hình audit/metadata**, không phải phản hồi chuẩn của sản phẩm. Không chứa mật khẩu hoặc token thật.
+This is an **audit/metadata model**, not a standard product response. Contains no real passwords or tokens.
 
-## 12. Credential lifecycle: từ tạo đến thu hồi
+## 12. Credential Lifecycle: From Creation to Revocation
 
-Một credential có **vòng đời riêng**, khác vòng đời người sở hữu hoặc user account.
+A credential has **its own lifecycle**, distinct from its owner's or user account's lifecycle.
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> APPROVED: Policy + approval đạt
-    REQUESTED --> REJECTED: Không đủ điều kiện
-    APPROVED --> ISSUED: Tạo/lưu credential hợp lệ
-    ISSUED --> ACTIVE: Đồng bộ tại đích và kiểm chứng
-    ACTIVE --> ROTATING: Đến kỳ / sự cố / owner change
+    REQUESTED --> APPROVED: Policy + approval met
+    REQUESTED --> REJECTED: Ineligible
+    APPROVED --> ISSUED: Create/store valid credential
+    ISSUED --> ACTIVE: Synced at target and verified
+    ACTIVE --> ROTATING: Scheduled / incident / owner change
     ROTATING --> ACTIVE: New credential verified; old revoked
-    ACTIVE --> SUSPENDED: Rủi ro hoặc tạm khóa
-    SUSPENDED --> ACTIVE: Khôi phục có thẩm quyền
-    ACTIVE --> REVOKING: Hết lease / Leaver / decommission
-    SUSPENDED --> REVOKING: Thu hồi theo policy
-    REVOKING --> REVOKED: Đích xác nhận đã mất hiệu lực
+    ACTIVE --> SUSPENDED: Risk or temporary lock
+    SUSPENDED --> ACTIVE: Authorized restoration
+    ACTIVE --> REVOKING: Lease expiry / Leaver / decommission
+    SUSPENDED --> REVOKING: Revoke per policy
+    REVOKING --> REVOKED: Target confirms invalidated
     REJECTED --> [*]
     REVOKED --> [*]
 ```
 
-### 12.1. Trạng thái trung gian rất quan trọng
+### 12.1. Intermediate States Matter
 
-Không nên ghi `REVOKED` nếu mới gửi API thu hồi mà chưa kiểm tra. Có thể cần:
+Do not record `REVOKED` immediately after firing a revocation API call without checking. States needed may include:
 
-- `ROTATION_PENDING`: đã bắt đầu rotate, dependency chưa xác nhận.
-- `REVOKE_PENDING`: đã yêu cầu revoke, đích chưa phản hồi.
-- `REVOKE_FAILED`: lỗi cần xử lý.
-- `UNKNOWN`: timeout không rõ kết quả.
-- `VERIFIED_REVOKED`: bằng chứng từ đích phù hợp đã xác nhận.
+- `ROTATION_PENDING`: rotation started, dependencies unconfirmed.
+- `REVOKE_PENDING`: revocation requested, target has not responded.
+- `REVOKE_FAILED`: error requiring handling.
+- `UNKNOWN`: timeout with unknown outcome.
+- `VERIFIED_REVOKED`: evidence from appropriate target confirmed.
 
-### 12.2. Credential và account mapping
+### 12.2. Credential and Account Mapping
 
-Mỗi credential nên có thông tin:
+Each credential should record:
 
-- Credential ID và phiên bản (không chứa secret trong log).
-- Tài khoản/đích, tenant, môi trường và quyền thực tế.
-- Owner nghiệp vụ và owner kỹ thuật.
-- Loại secret và cơ chế tạo/rotation/revocation.
-- Danh sách ứng dụng/connector phụ thuộc.
-- Thời điểm phát hành, hết hạn và lần thay gần nhất.
-- Phê duyệt/ngoại lệ và policy version.
-- Bằng chứng readback/verification.
+- Credential ID and version (without secrets in logs).
+- Account/target, tenant, environment, and actual permissions.
+- Business owner and technical owner.
+- Secret type and creation/rotation/revocation mechanism.
+- List of dependent apps/connectors.
+- Issuance, expiration, and last rotation timestamps.
+- Approvals/exceptions and policy version.
+- Readback/verification evidence.
 
-Nếu credential không có owner hoặc mục đích rõ ràng, đó là một **đối tượng cần rà soát**, không phải mặc nhiên được phép tồn tại mãi.
+If a credential lacks a clear owner or purpose, it is an **object requiring review**, never permitted to exist indefinitely by default.
 
-## 13. Rotation: tại sao và khi nào?
+## 13. Rotation: Why and When?
 
-**Credential rotation** thay giá trị xác thực hợp lệ để bí mật cũ **không còn dùng được** theo khả năng và hợp đồng hệ thống đích. Rotation có thể xảy ra:
+**Credential rotation** replaces valid authentication values so old secrets **become unusable** per target capabilities and contracts. Rotation may happen:
 
-- Theo chính sách vòng đời của một loại credential.
-- Sau khi credential được checkout/hiển thị.
-- Khi nghi ngờ lộ hoặc bị đánh cắp.
-- Khi người có khả năng biết credential trở thành **Mover/Leaver**.
-- Khi thay owner, chuyển workload hoặc đổi môi trường.
-- Khi phát hiện secret trong source code, log hoặc backup.
-- Khi tái cấu trúc quyền và có thể thay bằng credential ít đặc quyền hơn.
+- Per lifecycle policy of a credential type.
+- After a credential was checked out/displayed.
+- Upon suspected exposure or theft.
+- When someone potentially knowing the credential becomes **Mover/Leaver**.
+- Upon owner change, workload migration, or environment change.
+- Upon discovering secrets in source code, logs, or backups.
+- When restructuring permissions to swap in less privileged credentials.
 
-**Không áp một lịch rotation tùy tiện cho mọi loại credential**: credential ngắn hạn có TTL/auto-issuance thường xử lý khác password tĩnh của legacy. Cần căn cứ rủi ro, năng lực kỹ thuật và yêu cầu chính sách.
+**Never impose an arbitrary rotation schedule uniformly across all credential types**: short-lived credentials with TTLs/auto-issuance behave differently from legacy static passwords. Base decisions on risk, technical capability, and policy requirements.
 
-### 13.1. Rotation mật khẩu database
+### 13.1. Database Password Rotation
 
-Một quy trình an toàn có thể:
+A safe workflow may:
 
-1. Xác định **owner, target account và các workload sử dụng**.
-2. Kiểm tra connector có quyền rotation và quyền quản trị phù hợp.
-3. Tạo secret mới đủ ngẫu nhiên từ nguồn an toàn.
-4. Thực hiện thay credential tại hệ thống đích theo cơ chế cho phép.
-5. Lưu và phân phối giá trị mới qua vault, tránh lộ plaintext trong log.
-6. Cho workload nạp lại secret, kiểm tra kết nối/công việc thật.
-7. Vô hiệu hóa credential cũ, nếu hệ thống có cơ chế dual credential thì chuyển tiếp có kiểm soát.
-8. Đối soát secret mới sử dụng được và secret cũ không còn hiệu lực.
-9. Ghi event, status, thời điểm và chủ sở hữu thao tác.
+1. Identify **owner, target account, and consuming workloads**.
+2. Verify connector has proper rotation and admin permissions.
+3. Generate sufficiently random new secret from a secure source.
+4. Change credential on the target system via supported interface.
+5. Store and distribute new value via vault, avoiding plaintext in logs.
+6. Have workloads reload secret and verify real connections/jobs.
+7. Invalidate old credential; if the system supports dual credentials, perform controlled cutover.
+8. Reconcile that the new secret works and the old secret is invalid.
+9. Log event, status, timestamp, and operation owner.
 
-### 13.2. Tránh gián đoạn khi xoay secret
+### 13.2. Avoiding Outages When Rotating Secrets
 
-Một số DB/ứng dụng chỉ cho **một mật khẩu active cho một account**. Đổi giá trị có thể làm connection pool hoặc job chưa nạp secret mới bị lỗi. Một số hệ thống cho nhiều credential cùng tồn tại để **overlap có hạn**.
+Some DBs/apps allow only **one active password per account**. Swapping values can break connection pools or jobs that have not reloaded the new secret. Some systems support multiple concurrent credentials for a **bounded overlap**.
 
-Không mặc định luôn có cơ chế dual key hoặc zero-downtime rotation. Phải kiểm tra **API của target**, dependency và kế hoạch rollback trước khi áp dụng.
+Never assume dual-key or zero-downtime rotation is always available. Inspect **target APIs**, dependencies, and rollback plans beforehand.
 
-### 13.3. Rollback rotation không phải phục hồi secret đã lộ
+### 13.3. Rotation Rollback Is Not Restoring Exposed Secrets
 
-Nếu secret cũ bị lộ, **không được tự đưa lại secret cũ** chỉ để sửa lỗi triển khai. Cần phương án tạo secret mới tiếp theo, xử lý dependency hoặc chuyển sang credential dự phòng an toàn được phê duyệt.
+If an old secret was exposed, **never re-instate the exposed old secret** just to fix a deployment error. Generate a subsequent new secret, fix dependencies, or switch to an approved safe fallback credential.
 
-## 14. Phát hành token và thông tin bí mật ngắn hạn
+## 14. Issuing Short-Lived Tokens and Credentials
 
-Với nhiều hệ thống hiện đại, **token ngắn hạn hoặc danh tính workload** tốt hơn credential tĩnh khi có khả năng triển khai.
+For many modern systems, **short-lived tokens or workload identities** are preferable to static credentials when deployable.
 
-Ví dụ:
+Examples:
 
-- OAuth access token có audience và scope giới hạn.
-- Cloud role session credential theo cơ chế tạm thời.
-- SSH certificate có thời hạn.
-- Database user động được tạo theo lease.
-- mTLS client certificate phát hành/rotate theo nền tảng tin cậy.
+- OAuth access tokens with bounded audience and scope.
+- Cloud role session credentials via temporary mechanisms.
+- Time-bound SSH certificates.
+- Dynamic database users created per lease.
+- mTLS client certificates issued/rotated by trusted platforms.
 
-### 14.1. Thời gian ngắn không đồng nghĩa an toàn tuyệt đối
+### 14.1. Short Lifetime Does Not Mean Absolute Safety
 
-Một token còn 5 phút vẫn có thể bị sử dụng trái phép nếu bị đánh cắp. Vì vậy cần:
+A token valid for 5 minutes can still be abused if stolen. Therefore, enforce:
 
-- Audience/scope/resource binding phù hợp.
-- Truyền qua kênh bảo vệ, giảm log/copy.
-- Nguồn issuance đáng tin và chống giả mạo workload.
-- TTL đủ ngắn theo mức rủi ro nhưng không gây lỗi vận hành.
-- Cơ chế revoke hoặc chặn tại resource server khi hỗ trợ.
-- Audit issuance và hành động nhạy cảm tại đích.
+- Proper audience/scope/resource binding.
+- Transmission over protected channels, minimizing logs/copies.
+- Trustworthy issuance sources and anti-workload spoofing.
+- TTL short enough for risk without causing operational failures.
+- Resource-server revocation or blocking mechanisms where supported.
+- Auditing issuance and sensitive target actions.
 
-### 14.2. Lease renewal
+### 14.2. Lease Renewal
 
-Một số vault cho phép gia hạn lease. Việc gia hạn cần kiểm tra **workload/subject còn hợp lệ**, không cấp vô hạn cho job đã nghỉ chạy hoặc account Leaver. Policy có thể có **max TTL**, số lần renewal và điều kiện xác thực lại.
+Some vaults allow renewing leases. Renewal must verify the **workload/subject remains valid**, avoiding infinite extensions for retired jobs or Leaver accounts. Policies may impose **max TTL**, renewal counts, and re-authentication conditions.
 
-## 15. Privileged session và giới hạn truy cập thực tế
+## 15. Privileged Sessions and Effective Access Limits
 
-Vault và PAM thường bổ sung **kiểm soát phiên** để quyền đặc biệt chỉ tồn tại trong thời gian cần.
+Vaults and PAM commonly add **session controls** so special rights exist only while needed.
 
-Một luồng truy cập nên xét:
+An access flow should check:
 
-| Kiểm soát | Câu hỏi |
+| Control | Question |
 |---|---|
-| **Role eligibility** | Người đó có thuộc nhóm được phép yêu cầu loại quyền này không? |
-| **Reason/ticket** | Mục đích sửa lỗi hoặc change request hợp lệ không? |
-| **MFA / step-up** | Mức xác thực có đáp ứng tài nguyên nhạy cảm không? |
-| **Approval / SoD** | Ai duyệt? Có tự phê duyệt hoặc xung đột vai trò không? |
-| **Time bound** | Phiên được cấp từ khi nào đến khi nào? |
-| **Target scope** | Đúng server, DB, tenant và môi trường không? |
-| **Session control** | Có broker, command policy hoặc recording khi cần không? |
-| **Termination** | Có cơ chế kết thúc phiên thực tế không? |
-| **Verification** | Đã vô hiệu hóa credential/phiên và ghi bằng chứng chưa? |
+| **Role eligibility** | Does the person belong to groups permitted to request this privilege? |
+| **Reason/ticket** | Is the incident fix or change request valid? |
+| **MFA / step-up** | Does auth assurance meet sensitive resource requirements? |
+| **Approval / SoD** | Who approves? Any self-approval or role conflict? |
+| **Time bound** | From when until when is the session granted? |
+| **Target scope** | Exact server, DB, tenant, and environment? |
+| **Session control** | Broker, command policy, or recording where needed? |
+| **Termination** | Is there a real session termination mechanism? |
+| **Verification** | Are credentials/sessions invalidated and evidence recorded? |
 
-**PAM check-in hoặc đóng terminal phía người dùng không đủ chứng minh mọi session đã bị chấm dứt.** Cần xem kết nối còn tồn tại, token đã cấp và cơ chế session termination của target.
+**PAM check-in or closing a user's terminal does not prove all sessions ended.** Inspect surviving connections, issued tokens, and target session termination mechanics.
 
-## 16. Just-in-Time access và credential vault
+## 16. Just-in-Time Access and Credential Vaults
 
-**Just-in-Time (JIT) privileged access** giảm thời gian một danh tính có đặc quyền. Hệ thống có thể:
+**Just-in-Time (JIT) privileged access** minimizes how long an identity holds privilege. Systems can:
 
-- Chỉ cấp một role đặc quyền khi đã có yêu cầu hợp lệ.
-- Mở session tới tài nguyên theo thời hạn.
-- Phát credential động hoặc token ngắn hạn.
-- Tự gỡ role/lease khi hết thời gian.
-- Ghi audit và review thao tác.
+- Grant a privileged role only upon a valid request.
+- Open time-bound sessions to resources.
+- Issue dynamic credentials or short-lived tokens.
+- Auto-remove roles/leases upon expiration.
+- Audit and review operations.
 
-Phân biệt:
+Distinguish:
 
-- **Standing privilege**: quyền đặc biệt luôn tồn tại dù không sử dụng.
-- **Eligible privilege**: người được phép yêu cầu quyền theo policy.
-- **Activated privilege**: quyền thực tế được kích hoạt/cấp trong một khoảng.
-- **Effective privilege**: quyền mà target đang thực sự cho phép, kể cả qua phiên hoặc credential cũ.
+- **Standing privilege**: special rights always existing even when unused.
+- **Eligible privilege**: user permitted to request rights per policy.
+- **Activated privilege**: actual rights activated/granted for a window.
+- **Effective privilege**: rights the target genuinely permits, including via old sessions or credentials.
 
-Một người **eligible** không mặc nhiên **active**. Ngược lại, hết thời gian JIT trên bảng điều khiển không tự chứng minh **effective privilege** tại target đã bị thu hồi.
+An **eligible** user is not implicitly **active**. Conversely, JIT expiration on a dashboard does not prove **effective privilege** at the target was revoked.
 
-## 17. Joiner lifecycle và quyền truy cập vault
+## 17. Joiner Lifecycle and Vault Access Rights
 
-Khi nhân viên mới gia nhập, **không nên phát credential đặc quyền mặc định chỉ vì tài khoản được tạo**.
+When new staff join, **never issue privileged credentials by default simply because an account was created**.
 
-### 17.1. Quy trình Joiner đề xuất
+### 17.1. Recommended Joiner Flow
 
-1. HRIS xác nhận worker ID, quan hệ, bộ phận và ngày bắt đầu.
-2. Identity proofing xác minh đúng người được cấp danh tính.
-3. IAM/IdP tạo tài khoản và enrollment MFA phù hợp.
-4. IGA tính **role eligibility** dựa trên nhiệm vụ, không tự gán đặc quyền rộng.
-5. Tài nguyên được gắn owner; role quản trị cần phê duyệt riêng.
-6. PAM/vault gán policy cho đúng namespace/credential hoặc role **được duyệt**.
-7. Khi cần thao tác, người dùng yêu cầu checkout/JIT theo phê duyệt.
-8. Sau phiên, audit và revoke/rotation được kiểm tra.
-9. Reconciliation xác minh tài khoản không được cấp thêm quyền ngoài phạm vi.
+1. HRIS confirms worker ID, relationship, department, and start date.
+2. Identity proofing verifies the right person receives the identity.
+3. IAM/IdP creates account and appropriate MFA enrollment.
+4. IGA calculates **role eligibility** from duties without auto-granting broad privileges.
+5. Resources carry owners; admin roles require separate approvals.
+6. PAM/vault assigns policies for exact **approved** namespaces/credentials or roles.
+7. When work requires, the user requests checkout/JIT with approval.
+8. Post-session, audit and revocation/rotation are verified.
+9. Reconciliation verifies no out-of-scope rights were granted.
 
-### 17.2. Pre-provisioning khác cấp secret
+### 17.2. Pre-Provisioning Differs From Secret Issuance
 
-Một người chuẩn bị gia nhập có thể được tạo tài khoản IdP trước ngày làm việc để nhận thiết bị. Tuy nhiên **tài khoản tồn tại không có nghĩa được đọc vault production**. Phải kiểm tra `effective_at`, trạng thái HR, MFA và phê duyệt trước khi mở quyền.
+An incoming hire may receive an IdP account prior to start date to obtain equipment. However, **account existence does not mean permission to read production vaults**. Check `effective_at`, HR state, MFA, and approvals before opening rights.
 
-### 17.3. Không dùng shared admin credential làm “quyền nhập môn”
+### 17.3. Do Not Use Shared Admin Credentials as “Onboarding Access”
 
-Cho nhân viên mới mật khẩu admin dùng chung tạo rủi ro **không truy vết được ai thực hiện thao tác** và khó thu hồi khi một người nghỉ. Nên dùng danh tính riêng, JIT và broker khi khả thi.
+Giving new hires shared admin passwords creates risks of **lost action attribution** and difficult revocation when someone departs. Use individual identities, JIT, and brokers where feasible.
 
-## 18. Mover lifecycle: thay đổi quyền vault và secret liên quan
+## 18. Mover Lifecycle: Updating Vault Permissions and Related Secrets
 
-Mover là sự kiện chuyển vai trò, dự án, phòng ban, pháp nhân hoặc phạm vi quản lý. Nếu chỉ thêm quyền vault mới mà không thu hồi quyền cũ, người dùng sẽ có **privilege creep**.
+Mover covers role, project, department, legal entity, or management scope changes. Adding new vault permissions without revoking old ones causes **privilege creep**.
 
-Ví dụ kỹ sư chuyển từ team hạ tầng A sang team dữ liệu B:
+Example: engineer moves from Infrastructure Team A to Data Team B:
 
-| Thành phần | Trước Mover | Sau Mover cần đạt |
+| Component | Before Mover | Desired After Mover |
 |---|---|---|
-| IdP groups | `infra-operators` | Gỡ nếu hết assignment; thêm `data-operators` theo duyệt |
-| Vault policy | Có thể checkout secret host A | Gỡ quyền A, chỉ cho secret B cần thiết |
-| PAM eligible roles | `host-admin` | Thu hồi eligibility cũ, thêm role mới hợp lệ |
-| Credential đã xem | Mật khẩu host A từng lộ cho người dùng | Rotate host A nếu chính sách yêu cầu |
-| Phiên hoạt động | Có thể còn SSH/RDP session A | Kết thúc/reassess theo rủi ro |
-| Service ownership | Có thể owner pipeline A | Bàn giao quyền quản trị và credential phụ thuộc |
+| IdP groups | `infra-operators` | Remove if assignment ended; add `data-operators` per approval |
+| Vault policy | Can check out host A secrets | Remove A rights, allow only needed B secrets |
+| PAM eligible roles | `host-admin` | Revoke old eligibility, add valid new roles |
+| Viewed credentials | Host A password previously exposed to user | Rotate host A if policy requires |
+| Active sessions | Potential lingering SSH/RDP session A | Terminate/reassess per risk |
+| Service ownership | Possibly pipeline A owner | Hand over admin rights and dependent credentials |
 
-### 18.1. Tính chênh lệch desired vs actual
+### 18.1. Computing Desired vs. Actual Delta
 
 ```text
 desired_vault_access =
@@ -581,106 +581,106 @@ for credential_previously_exposed:
     evaluate_rotation_and_target_session_revocation()
 ```
 
-Nếu người dùng còn **assignment A và B hợp lệ**, không gỡ quyền A chỉ vì một sự kiện chuyển nhóm khác. Tính quyền từ **toàn bộ quan hệ được phê duyệt**.
+If a user retains **valid assignments A and B**, do not strip A just because another team-transfer event fired. Compute access from **all approved engagements**.
 
-### 18.2. Quyền bàn giao có hạn
+### 18.2. Time-Bound Handover Access
 
-Có thể cần quyền chồng lấn trong thời gian bàn giao. Phải có ticket, owner, scope, `expires_at` và cơ chế thu hồi, không để quyền vault cũ tồn tại vô thời hạn.
+Overlapping access may be needed during handover. Maintain tickets, owners, scopes, `expires_at`, and revocation mechanisms rather than leaving old vault access indefinitely.
 
-## 19. Leaver lifecycle: thu hồi quyền đặc quyền end-to-end
+## 19. Leaver Lifecycle: End-to-End Privileged Revocation
 
-**Leaver** là điểm phải ngăn người đã chấm dứt quan hệ tiếp tục sử dụng credential hoặc phiên đặc quyền.
+**Leaver** is the point where departed individuals must be stopped from reusing privileged credentials or sessions.
 
-### 19.1. Các bước phối hợp
+### 19.1. Coordinated Steps
 
-1. HRIS/VMS/sponsor phát sự kiện chấm dứt có thẩm quyền với `effective_at`.
-2. IAM xác minh identity ID, các tài khoản liên quan và quan hệ còn hợp lệ.
-3. Disable hoặc hạn chế tài khoản IdP theo chính sách để chặn xác thực mới.
-4. Gỡ **vault policy**, PAM eligible roles và phê duyệt còn hoạt động.
-5. Thu hồi **vault token, lease, session checkout** do cá nhân đó sở hữu theo khả năng.
-6. Đóng các phiên đặc quyền đang hoạt động tại target.
-7. **Rotate mật khẩu/khóa tĩnh** mà người đó có thể đã thấy hoặc sở hữu khi cần.
-8. Thu hồi PAT, API key, SSH key và credential độc lập ngoài vault.
-9. Deprovision quyền ứng dụng/directory/SCIM và kiểm tra nested/direct grants.
-10. Đọc lại trạng thái ở vault, PAM và hệ thống đích; ghi `VERIFIED` theo phạm vi.
+1. HRIS/VMS/sponsor emits authoritative termination event with `effective_at`.
+2. IAM confirms identity ID, linked accounts, and any remaining valid engagements.
+3. Disable or restrict IdP account per policy to block new authentication.
+4. Remove **vault policies**, PAM eligible roles, and active approvals.
+5. Revoke **vault tokens, leases, checkout sessions** owned by that individual where capable.
+6. Close active privileged sessions at targets.
+7. **Rotate static passwords/keys** the person could have seen or held as needed.
+8. Revoke standalone PATs, API keys, SSH keys, and off-vault credentials.
+9. Deprovision app/directory/SCIM rights and inspect nested/direct grants.
+10. Read back vault, PAM, and target states; mark `VERIFIED` within scope.
 
-### 19.2. Thu hồi quyền vào vault chưa đủ
+### 19.2. Revoking Vault Access Is Not Enough
 
-Một người có thể:
+A person may:
 
-- Đã lưu mật khẩu admin vào password manager riêng.
-- Có SSH session đang chạy.
-- Có API token ở một client ngoài vault.
-- Có một credential độc lập được cấp tại cloud.
-- Thuộc group quản trị ở ứng dụng SaaS ngoài PAM.
-- Có account local chưa được disable.
+- Have saved the admin password into a personal password manager.
+- Have a running SSH session.
+- Hold an API token on an off-vault client.
+- Hold an independently issued cloud credential.
+- Belong to a SaaS admin group outside PAM.
+- Have an un-disabled local account.
 
-Vì vậy, **deprovision trong vault là một phần của Leaver, không phải bằng chứng toàn bộ đặc quyền đã mất hiệu lực**.
+Thus, **deprovisioning inside the vault is one part of Leaver, not proof all privileges ceased**.
 
-### 19.3. Nhiều quan hệ hợp lệ
+### 19.3. Multiple Active Engagements
 
-Nếu một nhà thầu kết thúc dự án P1 nhưng hợp đồng P2 vẫn đang active, cần **thu hồi đúng vault path/role P1** mà không vô hiệu hóa sai toàn bộ identity. Tuy nhiên credential từng dùng cho P1 vẫn có thể cần rotation nếu không còn được phép biết.
+If a contractor ends project P1 while contract P2 stays active, **revoke exact P1 vault paths/roles** without wrongly disabling the entire identity. However, credentials previously used for P1 may still need rotation if no longer authorized to be known.
 
-## 20. Tài khoản dịch vụ: owner không phải người sử dụng trực tiếp
+## 20. Service Accounts: Owners Who Are Not Direct Operators
 
-**Service account, CI/CD runner, bot, scheduled job và workload identity** thường truy cập vault tự động. Nguồn quản trị của chúng không nhất thiết là HRIS.
+**Service accounts, CI/CD runners, bots, scheduled jobs, and workload identities** typically access vaults automatically. Their source of truth is not necessarily HRIS.
 
-Một bản ghi service account nên có:
+A service account record should contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `workload_id` / `service_account_id` | Định danh kỹ thuật ổn định |
-| `owner_team` / `business_owner` | Nhóm chịu trách nhiệm |
-| `environment` / `tenant` | Phạm vi triển khai |
-| `purpose` | Vì sao cần credential |
-| `required_actions` | Quyền tối thiểu tại target |
-| `vault_role` / `secret_refs` | Những secret/credential được phép dùng |
-| `rotation_strategy` | Cách thay credential không gây gián đoạn |
-| `credential_ttl` | Hạn dùng nếu được hỗ trợ |
-| `decommission_event` | Sự kiện kết thúc workload |
-| `audit_owner` | Người xử lý ngoại lệ và drift |
+| `workload_id` / `service_account_id` | Stable technical identifier |
+| `owner_team` / `business_owner` | Accountable team |
+| `environment` / `tenant` | Deployment scope |
+| `purpose` | Why credentials are needed |
+| `required_actions` | Least privilege at target |
+| `vault_role` / `secret_refs` | Permitted secrets/credentials |
+| `rotation_strategy` | Non-disruptive credential change plan |
+| `credential_ttl` | Expiration if supported |
+| `decommission_event` | Workload retirement event |
+| `audit_owner` | Handler for exceptions and drift |
 
-### 20.1. Owner trở thành Leaver
+### 20.1. Owner Becomes Leaver
 
-Một owner nghỉ việc **không đồng nghĩa workload đang chạy phải ngừng**. Workflow phù hợp:
+An owner departing **does not mean running workloads must stop**. Proper workflow:
 
-1. Tìm workload/secret đang do người ấy phụ trách.
-2. Bàn giao owner được phê duyệt.
-3. Thu hồi **quyền quản trị cá nhân** trên vault và pipeline.
-4. Đánh giá credential/khóa mà người ấy từng biết, rotate nếu cần.
-5. Xác minh workload còn hoạt động với quyền tối thiểu.
-6. Khi có sự kiện decommission hợp lệ, revoke credential và dọn secret theo chính sách.
+1. Find workloads/secrets owned by that person.
+2. Execute approved ownership handover.
+3. Revoke **personal admin rights** on vaults and pipelines.
+4. Assess credentials/keys they knew; rotate if needed.
+5. Verify workloads keep running with least privilege.
+6. Upon valid decommission event, revoke credentials and clean secrets per policy.
 
-### 20.2. Tránh share TOTP của con người cho máy
+### 20.2. Avoid Sharing Human TOTP With Machines
 
-Máy nên dùng **workload identity, client certificate, role session hoặc credential động** phù hợp, không lấy tài khoản cá nhân có MFA rồi chia OTP cho nhiều bot. Cách chia sẻ này khó audit và khiến offboarding rủi ro.
+Machines must use **workload identities, client certificates, role sessions, or dynamic credentials**—never take a human account with MFA and distribute OTPs across bots. That breaks auditing and makes offboarding hazardous.
 
-## 21. IdP, SSO, SCIM và vault không thay thế nhau
+## 21. IdP, SSO, SCIM, and Vault Do Not Replace Each Other
 
-| Thành phần | Làm được gì? | Giới hạn quan trọng |
+| Component | What Can It Do? | Critical Limit |
 |---|---|---|
-| **IdP** | Xác thực nhân viên, MFA, session, OIDC/SAML | Không mặc nhiên biết secret nào đã bị copy |
-| **SSO** | Cho nhiều ứng dụng tin kết quả AuthN | Không thu hồi mọi credential tĩnh ở target |
-| **SCIM** | Tạo/cập nhật/disable user/group tại ứng dụng | Không phải giao thức chuẩn quản lý private key/token lease của vault |
-| **Directory** | Quản lý account, group và thuộc tính | Disable directory không đóng mọi session ngoài hệ thống |
-| **RBAC/ABAC** | Quyết định ai được phép làm gì theo role/attribute | Cần thực thi chính xác ở vault/PAM/target |
-| **PAM** | Phê duyệt/JIT/checkout/session control | Tính năng phụ thuộc integration với target |
-| **Vault** | Bảo vệ, phát hành, rotate hoặc revoke secret theo khả năng | Không tự biết mọi quyền SaaS/ứng dụng |
-| **IGA/Reconciliation** | Phê duyệt, SoD, desired/observed access và audit | Phụ thuộc nguồn/đích có thể đọc trạng thái |
+| **IdP** | Authenticate staff, MFA, sessions, OIDC/SAML | Does not automatically know which secrets were copied |
+| **SSO** | Lets multiple apps trust AuthN outcomes | Does not revoke all static target credentials |
+| **SCIM** | Create/update/disable users/groups in apps | Not a standard protocol to manage vault private keys/token leases |
+| **Directory** | Manages accounts, groups, and attributes | Disabling directory does not close external sessions |
+| **RBAC/ABAC** | Decides who may do what per roles/attributes | Must be accurately enforced in vault/PAM/target |
+| **PAM** | Approvals/JIT/checkout/session controls | Features depend on target integrations |
+| **Vault** | Protects, issues, rotates, or revokes secrets per capability | Does not inherently know all SaaS/app permissions |
+| **IGA/Reconciliation** | Approvals, SoD, desired/observed access, and auditing | Depends on readable source/target states |
 
-### 21.1. MFA để mở vault, không phải MFA cho mọi workload
+### 21.1. MFA Opens the Vault, Not Every Workload
 
-Nhân viên truy cập credential đặc quyền thường cần **MFA mạnh và recent authentication** theo chính sách. Workload máy–máy thường được xác thực bởi **workload identity và bằng chứng runtime**, không yêu cầu nhập OTP bởi một người cho mỗi request.
+Human access to privileged credentials normally requires **strong MFA and recent authentication** per policy. Machine-to-machine workloads authenticate via **workload identities and runtime attestation**, without requiring human OTP entry per request.
 
-### 21.2. Token SSO khác vault token
+### 21.2. SSO Tokens Differ From Vault Tokens
 
-Một OIDC ID token chứng minh kết quả đăng nhập cho client đúng audience; **không dùng nó như credential chung để đọc tất cả secret**. Vault cần phương thức xác thực được cấu hình, kiểm tra issuer/audience/policy và cấp token riêng có thời hạn/scope khi thiết kế cần.
+An OIDC ID token proves login results to the right audience; **do not use it as a master credential to read all secrets**. Vaults need configured authentication validating issuer/audience/policy and issuing scoped, time-bound tokens when design demands.
 
-## 22. Mẫu thiết kế: Java service truy cập credential an toàn
+## 22. Design Pattern: Java Service Accessing Credentials Safely
 
-Giả sử dịch vụ Java `report-processor` cần kết nối database. Thiết kế nên dùng **secret reference** hoặc workload identity, không hardcode mật khẩu vào repository.
+Suppose Java service `report-processor` needs to connect to a database. Design should use **secret references** or workload identity instead of hardcoding passwords into repositories.
 
-Một cấu hình **minh họa**:
+An **illustrative** configuration:
 
 ```yaml
 service:
@@ -698,9 +698,9 @@ vault_auth:
   audience: vault-report-processor
 ```
 
-**Không đặt `db_password: ...` hoặc vault token tĩnh trong cùng file cấu hình**.
+**Never place `db_password: ...` or static vault tokens in the same config file.**
 
-### 22.1. Mã giả Java độc lập sản phẩm
+### 22.1. Product-Independent Java Pseudocode
 
 ```java
 public final class ReportingJob {
@@ -717,35 +717,35 @@ public final class ReportingJob {
 
         try {
             db.withEphemeralCredential(lease.handle(), connection -> {
-                // Chỉ chạy các truy vấn được tài khoản read-only cho phép.
+                // Run only queries permitted by the read-only account.
                 runApprovedReadOnlyQueries(connection);
             });
         } finally {
             broker.closeOrRevoke(lease.leaseId());
-            // Đảm bảo không in credential vào log/exception.
+            // Ensure credentials are never printed to logs/exceptions.
         }
     }
 }
 ```
 
-Đây là **mã giả minh họa**, không phải thư viện Java có thể biên dịch. Trong thực tế:
+This is **illustrative pseudocode**, not a compilable Java library. In practice:
 
-- Dùng SDK của vault/DB provider được tin cậy.
-- Xác minh identity và vault TLS endpoint.
-- Không lưu hoặc log plaintext secret từ `lease.handle()`.
-- Xử lý timeout, lease expiry, pooling, retry và revoke đúng semantics.
-- Không giả định `closeOrRevoke()` sẽ ngay lập tức cắt mọi connection trên DB.
-- Định nghĩa phản ứng khi vault không sẵn sàng và chính sách cho phép hay không cho phép dùng cache.
+- Use trusted SDKs from your vault/DB provider.
+- Verify identity and vault TLS endpoints.
+- Never store or log plaintext secrets from `lease.handle()`.
+- Handle timeouts, lease expiry, pooling, retries, and revocation semantics properly.
+- Do not assume `closeOrRevoke()` immediately severs all active DB connections.
+- Define behavior when the vault is unavailable and whether caching is allowed.
 
-### 22.2. Không tự đọc secret trong Java để “debug”
+### 22.2. Never Print Secrets in Java to “Debug”
 
-Sai về nguyên tắc:
+Wrong in principle:
 
 ```text
 logger.info("DB password={}", secretValue)
 ```
 
-Tốt hơn:
+Better:
 
 ```text
 logger.info(
@@ -756,11 +756,11 @@ logger.info(
 )
 ```
 
-Ngay cả metadata audit cũng nên hạn chế ID/tenant đủ mức, tránh làm lộ cấu trúc hạ tầng không cần thiết.
+Even audit metadata should bound IDs/tenants appropriately to avoid exposing unnecessary infrastructure details.
 
-## 23. API cấp credential: request và response minh họa
+## 23. Credential Issuance API: Illustrative Request and Response
 
-Không có một HTTP endpoint thống nhất áp dụng cho tất cả vault. Ví dụ dưới đây thể hiện **hợp đồng API giả định của Credential Broker**, không phải API có thể gọi trực tiếp vào một sản phẩm.
+There is no single uniform HTTP endpoint across all vaults. The example below shows a **hypothetical Credential Broker API contract**, not an endpoint callable directly on a product.
 
 ```http
 POST /api/credential-leases HTTP/1.1
@@ -776,7 +776,7 @@ Content-Type: application/json
 }
 ```
 
-Một phản hồi có kiểm soát có thể là **credential handle**, tránh trả plaintext cho ứng dụng nếu cơ chế broker hỗ trợ:
+A controlled response may return a **credential handle**, avoiding passing plaintext to the application if the broker supports it:
 
 ```json
 {
@@ -788,19 +788,19 @@ Một phản hồi có kiểm soát có thể là **credential handle**, tránh 
 }
 ```
 
-**Các trường này chỉ minh họa**, không khẳng định hệ thống nào cũng cung cấp opaque handle. Một số vault cấp trực tiếp secret cho client; khi đó cần thiết kế giảm rủi ro plaintext/secret exposure.
+**These fields are illustrative only**, not asserting every system provides opaque handles. Some vaults issue secrets directly to clients; in those cases, design to minimize plaintext/secret exposure.
 
-### 23.1. Client không được tự chọn quyền vượt policy
+### 23.1. Clients Must Not Self-Select Permissions Beyond Policy
 
-Dù client gửi `role=database_admin`, server/broker phải kiểm tra **workload identity, môi trường, target, quyền được duyệt và TTL tối đa**. Không cho nâng từ read-only lên admin chỉ bằng sửa JSON.
+Even if a client sends `role=database_admin`, the server/broker must verify **workload identity, environment, target, approved rights, and max TTL**. Never allow escalating from read-only to admin merely by editing JSON.
 
-## 24. Rotation và thay đổi credential có nhiều hệ thống phụ thuộc
+## 24. Rotation and Credential Changes With Many Dependent Systems
 
-Một password tĩnh có thể được dùng bởi hàng chục service. Nếu rotate không có quản lý dependency, dễ gây outage hoặc rò secret mới.
+One static password may be shared across dozens of services. Rotating without dependency management easily causes outages or leaks new secrets.
 
-### 24.1. Bản đồ dependency
+### 24.1. Dependency Map
 
-Ví dụ:
+Example:
 
 ```text
 Credential: svc-reporting-db
@@ -811,123 +811,123 @@ Credential: svc-reporting-db
     +-- legacy-batch-job (unknown owner -> exception)
 ```
 
-Trước rotation cần biết **environment separation**. Không dùng một credential production cho cả staging/test nếu không có căn cứ và kiểm soát phù hợp.
+Before rotation, verify **environment separation**. Never share one production credential across staging/test without explicit justification and controls.
 
-### 24.2. Những trạng thái rotation nên theo dõi
+### 24.2. Rotation States to Track
 
-| Trạng thái | Đã biết | Chưa bảo đảm |
+| State | Known | Not Yet Guaranteed |
 |---|---|---|
-| `PLANNED` | Có danh sách target/dependency và owner | Không có secret mới |
-| `ISSUED_NEW` | Đã tạo secret mới | Target đã chấp nhận |
-| `TARGET_UPDATED` | Đã thay credential tại đích | Tất cả client đã nạp lại |
-| `CONSUMERS_VERIFIED` | Client cần thiết đã hoạt động | Credential cũ bị vô hiệu |
-| `OLD_REVOKED` | Đã thu hồi secret cũ ở đích | Session đã tạo bằng secret cũ đều đóng |
-| `VERIFIED` | Đã kiểm tra theo phạm vi đặt ra | Hệ thống ngoài phạm vi cũng an toàn |
+| `PLANNED` | List of targets/dependencies and owners ready | No new secret |
+| `ISSUED_NEW` | New secret generated | Target accepts it |
+| `TARGET_UPDATED` | Credential changed at target | All clients reloaded |
+| `CONSUMERS_VERIFIED` | Required clients work properly | Old credential invalidated |
+| `OLD_REVOKED` | Old secret revoked at target | Sessions opened with old secret closed |
+| `VERIFIED` | Tested within defined scope | Systems outside scope are also safe |
 
-### 24.3. Khi rotation thất bại
+### 24.3. When Rotation Fails
 
-- Đừng in secret cũ/mới vào log lỗi.
-- Xác định target đã đổi password hay chưa.
-- Nếu phản hồi timeout, **readback an toàn hoặc kiểm tra kết nối có kiểm soát**, tránh thay liên tục gây mất đồng bộ.
-- Không tự restore secret đã bị lộ.
-- Giữ `ROTATION_FAILED` có owner, deadline và runbook.
-- Với quyền đặc quyền, áp dụng kiểm soát bù và xử lý sự cố theo mức nghiêm trọng.
+- Never print old/new secrets into error logs.
+- Determine whether the target actually changed the password.
+- On timeout, **perform safe readback or controlled connection checks**, avoiding repeated blind rotations that cause drift.
+- Never auto-restore an exposed secret.
+- Keep `ROTATION_FAILED` with owner, deadline, and runbook.
+- For high privileges, apply compensating controls and handle per incident severity.
 
-## 25. Failure modes: vault không sẵn sàng
+## 25. Failure Modes: Vault Unavailable
 
-Vault là thành phần trọng yếu; mất availability có thể ảnh hưởng khởi động workload hoặc khả năng xử lý sự cố.
+The vault is critical infrastructure; losing availability can impact workload startups or incident recovery.
 
-| Tình huống | Rủi ro | Hành vi nên thiết kế |
+| Scenario | Risk | Design Behavior |
 |---|---|---|
-| Vault API timeout | Job không lấy được secret | Retry có giới hạn/backoff, không chuyển sang plaintext hardcode |
-| Credential lease hết hạn | Query/connection mới thất bại | Renewal/reissue có xác thực lại và giới hạn |
-| Mã hóa/khóa vault không truy cập được | Không giải mã secret | HA/DR và key recovery có kiểm soát |
-| Khóa truy cập vault bị lộ | Attacker có thể lấy secret | Revoke token, điều tra phạm vi, rotate secret liên quan |
-| Database target không cho revoke | Credential còn tồn tại | Theo dõi exception và chặn quyền khác ở target nếu có |
-| Workload identity issuer lỗi | Không xác thực được app | Fail-safe, không dùng shared super-token |
-| Service account mất owner | Không ai điều phối rotation | Quản trị ownership và cảnh báo |
-| Backup/restore không đồng nhất | Secret cũ được phục hồi ngoài ý muốn | DR testing, reconcile version và rotation state |
-| PAM session broker lỗi | Phiên đặc quyền không được kết thúc | Từ chối phiên mới và có đường terminate tại target |
-| Audit sink lỗi | Không còn chứng cứ đầy đủ | Buffer/audit resilient hoặc chặn action nhạy cảm theo policy |
+| Vault API timeout | Job cannot fetch secret | Bounded retry/backoff, never fall back to hardcoded plaintext |
+| Credential lease expired | New queries/connections fail | Re-authenticated, bounded renewal/re-issuance |
+| Vault encryption/keys inaccessible | Cannot decrypt secrets | Controlled HA/DR and key recovery |
+| Vault access key compromised | Attacker can steal secrets | Revoke token, scope investigation, rotate affected secrets |
+| Target DB disallows revocation | Credential survives | Track exception and block other target access where possible |
+| Workload identity issuer fails | Apps cannot authenticate | Fail-safe, never use shared super-tokens |
+| Service account loses owner | Nobody coordinates rotation | Ownership governance and alerting |
+| Inconsistent backup/restore | Old secrets accidentally restored | DR testing, reconcile versions and rotation states |
+| PAM session broker fails | Privileged sessions un-terminable | Block new sessions and provide target-side termination path |
+| Audit sink fails | Missing complete evidence | Resilient buffering/auditing or block sensitive actions per policy |
 
-### 25.1. Có nên cache credential?
+### 25.1. Should Credentials Be Cached?
 
-Có thể cần cache một số credential để workload không mất sẵn sàng tức thì. Nhưng cache **tăng thời gian secret tồn tại ngoài vault**.
+Caching some credentials may prevent instant workload outages. However, caching **extends how long secrets live outside the vault**.
 
-Nếu được phê duyệt:
+If approved:
 
-- Giới hạn TTL và loại credential cache.
-- Bảo vệ memory và môi trường lưu.
-- Không dùng cache vượt chính sách khi credential đã bị revoke.
-- Phân biệt secret đã được rotate với secret còn hợp lệ tại target.
-- Với tài khoản admin hoặc trường hợp Leaver nghiêm trọng, ưu tiên **fail-closed** hoặc cơ chế kiểm tra trạng thái còn hiệu lực.
+- Bound TTL and cacheable credential types.
+- Protect memory and storage environments.
+- Do not serve cached secrets past policy when revoked.
+- Distinguish rotated secrets from secrets still valid at targets.
+- For admin accounts or severe Leaver cases, prioritize **fail-closed** or live validity checks.
 
-Không bao giờ biến lỗi vault thành lý do tự động dùng **credential hardcoded dự phòng** có quyền cao.
+Never turn a vault failure into justification for falling back to high-privilege **hardcoded emergency credentials**.
 
-## 26. Break-glass và khôi phục khả năng quản trị
+## 26. Break-Glass and Restoring Administrative Capability
 
-**Break-glass** là đường truy cập khẩn khi IdP, vault hoặc PAM gặp sự cố. Vì có thể vượt quy trình bình thường, nó cần được quản trị chặt.
+**Break-glass** is the emergency access path when IdP, vault, or PAM fails. Because it can bypass normal workflows, it needs strict governance.
 
-Một cơ chế an toàn thường cần:
+A safe mechanism typically requires:
 
-1. Số lượng tài khoản/credential khẩn cấp được giới hạn.
-2. Owner và người chịu trách nhiệm khôi phục rõ ràng.
-3. Bảo vệ credential độc lập với thành phần có thể đang lỗi, theo thiết kế DR.
-4. Truy cập có điều kiện, người giám sát/phê duyệt theo mức rủi ro và hoàn cảnh.
-5. Thông báo/cảnh báo ngay sau khi sử dụng.
-6. Audit và hậu kiểm đầy đủ.
-7. Rotation hoặc tái niêm phong credential sau sự cố.
-8. Kiểm thử định kỳ để biết phương án **thật sự hoạt động**.
-9. Không dùng break-glass làm tài khoản vận hành hằng ngày.
-10. Không tự xóa tài khoản khẩn chỉ vì owner cá nhân nghỉ việc; cần **bàn giao governance**.
+1. Limited count of emergency accounts/credentials.
+2. Clear owners and recovery custodians.
+3. Credential protection independent of potentially failing components per DR design.
+4. Conditional access, observers/approvers per risk and situation.
+5. Immediate notifications/alerts upon use.
+6. Full auditing and post-incident review.
+7. Rotation or re-sealing of credentials post-incident.
+8. Periodic drills verifying the plan **genuinely works**.
+9. Never using break-glass as daily operational accounts.
+10. Never deleting emergency accounts merely when an individual custodian leaves; enforce **governance handover**.
 
-### 26.1. Cân bằng khẩn cấp và SoD
+### 26.1. Balancing Urgency and SoD
 
-Trong sự cố lớn, có thể cần rút gọn một số bước phê duyệt nhưng không nên mất dấu vết. Policy có thể áp **hạn thời gian ngắn, logging bắt buộc, người giám sát và hậu kiểm độc lập** cho tình huống không thể theo luồng chuẩn.
+During major outages, some approval steps may need streamlining without losing auditability. Policies may impose **short expirations, mandatory logging, observers, and independent post-use reviews** when standard flows are unusable.
 
-## 27. Mối đe dọa với credential vault
+## 27. Threats to Credential Vaults
 
-| Mối đe dọa | Cơ chế | Biện pháp giảm rủi ro |
+| Threat | Mechanism | Risk Mitigation |
 |---|---|---|
-| **Credential theft** | Secret bị copy từ client/log/repo | Không hiển thị nếu được; rotate, DLP/secret scanning |
-| **Vault token theft** | Token API bị lộ trong CI/CD hoặc máy trạm | Workload identity, TTL/scope, revoke và audit |
-| **Overprivileged policy** | Một role đọc được mọi secret production | Least privilege, namespace và ABAC |
-| **Malicious policy change** | Attacker mở quyền đọc/rotate cho mình | SoD, review, versioning, audit |
-| **Secret-zero** | App giữ super-token để vào vault | Federation/attestation và scoped bootstrap |
-| **Stale permission** | Mover/Leaver vẫn có quyền vault | JML event, revoke grants, readback |
-| **Stale credential copy** | Người đã checkout giữ mật khẩu cũ | Target-side rotation và session termination |
-| **Privilege escalation through automation** | Pipeline có quyền ghi secret/admin path | Pipeline least privilege và approval |
-| **Lateral movement** | Shared secret dùng trên nhiều máy | Secret riêng theo target, JIT, segmentation |
-| **Token replay** | Token ngắn hạn bị sao chép và sử dụng lại | Audience/scope, binding nếu hỗ trợ, bảo vệ vận chuyển |
-| **Insider misuse** | Admin hợp lệ lấy secret ngoài nhu cầu | Approval, session broker, monitoring, recertification |
-| **Backup compromise** | Bản sao vault chứa secret | Backup encryption, access controls và restore test |
-| **Audit manipulation** | Xóa dấu vết checkout/rotation | Log forwarding, access segregation và retention |
-| **Availability attack** | Khóa vault làm workload ngừng hoạt động | HA/DR, rate limit và kế hoạch phục hồi |
+| **Credential theft** | Secret copied from client/logs/repos | Hide secrets where possible; rotation, DLP/secret scanning |
+| **Vault token theft** | API token leaked in CI/CD or workstations | Workload identity, TTL/scope, revocation, and audit |
+| **Overprivileged policy** | Single role reads all production secrets | Least privilege, namespaces, and ABAC |
+| **Malicious policy change** | Attacker opens read/rotate access to themselves | SoD, reviews, versioning, audit |
+| **Secret-zero** | App stores super-token to enter vault | Federation/attestation and scoped bootstrap |
+| **Stale permission** | Mover/Leaver retains vault access | JML events, grant revocation, readback |
+| **Stale credential copy** | Former checkout holder keeps old password | Target-side rotation and session termination |
+| **Privilege escalation through automation** | Pipeline has write access to secret/admin paths | Pipeline least privilege and approval |
+| **Lateral movement** | Shared secret reused across hosts | Unique per-target secrets, JIT, segmentation |
+| **Token replay** | Short-lived token copied and replayed | Audience/scope, binding if supported, transport security |
+| **Insider misuse** | Legitimate admin pulls secrets needlessly | Approval, session broker, monitoring, recertification |
+| **Backup compromise** | Vault backup exposes secrets | Backup encryption, access controls, and restore testing |
+| **Audit manipulation** | Deleting checkout/rotation trails | Log forwarding, access segregation, and retention |
+| **Availability attack** | Locking vault halts workloads | HA/DR, rate limits, and recovery plans |
 
-### 27.1. Zero Trust không phải “mọi lần đều lấy lại mật khẩu”
+### 27.1. Zero Trust Does Not Mean “Re-Fetch Passwords Every Time”
 
-Triết lý Zero Trust nhấn mạnh **xác minh rõ chủ thể, đánh giá ngữ cảnh, quyền tối thiểu và giả định nguy cơ bị xâm nhập**. Trong vault, điều đó có thể thể hiện bằng credential ngắn hạn, JIT, policy theo workload và kiểm toán liên tục. Không cần bắt người dùng nhập mật khẩu thủ công vào mọi hệ thống để “tăng bảo mật”.
+Zero Trust emphasizes **explicit principal verification, context evaluation, least privilege, and assumed breach**. In vaults, this appears via short-lived credentials, JIT, workload-scoped policies, and continuous auditing—not forcing humans to manually type passwords into every system “for extra security.”
 
-## 28. Audit và bằng chứng sử dụng credential
+## 28. Auditing and Credential Usage Evidence
 
-Audit cần trả lời: **ai hoặc workload nào xin sử dụng secret gì, từ đâu, theo policy nào, đã có tác động gì và credential còn hiệu lực không?**
+Audits must answer: **which human or workload requested which secret, from where, under which policy, with what impact, and is the credential still valid?**
 
-| Trường audit | Mục đích |
+| Audit Field | Purpose |
 |---|---|
-| `event_id` / `correlation_id` | Liên kết các bước yêu cầu, approval và target |
-| `initiator_id` / `subject_type` | Người hoặc workload yêu cầu |
-| `credential_id_ref` / `secret_path_ref` | ID tham chiếu, không ghi secret thật |
-| `target_system` / `target_account_id` | Hệ thống và account được truy cập |
+| `event_id` / `correlation_id` | Links request, approval, and target steps |
+| `initiator_id` / `subject_type` | Requesting human or workload |
+| `credential_id_ref` / `secret_path_ref` | Reference ID without logging real secrets |
+| `target_system` / `target_account_id` | Target system and account accessed |
 | `action` | Issue, read, checkout, rotate, revoke, session_open/close |
-| `policy_version` / `approval_ref` | Căn cứ quyết định |
-| `issued_at` / `expires_at` / `revoked_at` | Mốc vòng đời |
-| `lease_id` / `session_id_ref` | Truy vết lease/phiên không lộ token |
-| `source_event_id` / `source_version` | Liên hệ Joiner/Mover/Leaver |
-| `result` / `reason_code` | Thành công, từ chối, lỗi hoặc chưa rõ |
-| `verification_scope` / `verified_at` | Đã xác minh điều gì ở target |
-| `risk_signals` | Bất thường cần giám sát theo chính sách |
+| `policy_version` / `approval_ref` | Decision basis |
+| `issued_at` / `expires_at` / `revoked_at` | Lifecycle milestones |
+| `lease_id` / `session_id_ref` | Trace leases/sessions without leaking tokens |
+| `source_event_id` / `source_version` | Joiner/Mover/Leaver linkage |
+| `result` / `reason_code` | Success, denial, error, or unknown |
+| `verification_scope` / `verified_at` | What was verified at the target |
+| `risk_signals` | Anomalies needing monitoring per policy |
 
-Ví dụ audit record:
+Audit record example:
 
 ```json
 {
@@ -947,42 +947,42 @@ Ví dụ audit record:
 }
 ```
 
-Bản ghi **không chứa mật khẩu, private key, bearer token, recovery code hay nội dung session có dữ liệu nhạy cảm**.
+The record **contains no passwords, private keys, bearer tokens, recovery codes, or sensitive session payloads**.
 
-### 28.1. Audit an toàn không đồng nghĩa log mọi thứ
+### 28.1. Safe Auditing Does Not Mean Logging Everything
 
-- Chỉ thu thập dữ liệu cần cho bảo mật/điều tra và tuân thủ.
-- Kiểm soát quyền đọc log, thời hạn lưu và vùng dữ liệu.
-- Session recording có thể chứa dữ liệu cá nhân, cần governance riêng.
-- Audit truy cập/đổi vault policy, không chỉ audit đọc secret.
-- Có cơ chế chống xóa/sửa log trái phép phù hợp chính sách.
+- Collect only data necessary for security/investigations and compliance.
+- Control log read access, retention, and data residency.
+- Session recordings may contain personal data, requiring separate governance.
+- Audit vault policy reads/changes, not just secret reads.
+- Implement tamper-evident/deletion protections aligned with policy.
 
-## 29. KPI và theo dõi quyền đặc quyền tồn dư
+## 29. KPIs and Tracking Residual Privileged Access
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Standing privileged credential count** | Số credential admin tồn tại lâu dài |
-| **Dynamic credential coverage** | Tỷ lệ use case dùng credential tạm đúng thiết kế |
-| **Vault secret owner coverage** | Tỷ lệ secret có owner chịu trách nhiệm |
-| **Privileged checkout duration** | Thời gian cấp quyền đặc biệt theo phiên |
-| **MFA/approval compliance** | Tỷ lệ checkout/issue cần duyệt đáp ứng policy |
-| **Rotation success rate** | Tỷ lệ rotation được xác minh ở target và consumer |
-| **Expired lease revocation latency** | Độ trễ từ TTL hết tới khi quyền thực tế bị chặn |
-| **Mover privileged-access cleanup time** | Thời gian gỡ quyền vault cũ sau thay đổi vai trò |
-| **Leaver privileged-access revocation time** | Thời gian thu hồi quyền đặc biệt sau Leaver |
-| **Exposed credential remediation time** | Thời gian từ phát hiện secret lộ đến khi vô hiệu và xác minh |
-| **Orphan privileged accounts** | Tài khoản đặc quyền thiếu owner/mục đích |
-| **Unverified revocation count** | Lệnh revoke đã gửi nhưng chưa có readback |
-| **Break-glass usage** | Số lần dùng tài khoản khẩn và tình trạng hậu kiểm |
-| **Direct target bypass count** | Các đường admin không đi qua PAM khi policy yêu cầu |
+| **Standing privileged credential count** | Count of long-lived admin credentials |
+| **Dynamic credential coverage** | Share of use cases properly using ephemeral credentials |
+| **Vault secret owner coverage** | Share of secrets with accountable owners |
+| **Privileged checkout duration** | Duration of per-session special access grants |
+| **MFA/approval compliance** | Share of checkouts/issuances meeting policy |
+| **Rotation success rate** | Share of rotations verified at targets and consumers |
+| **Expired lease revocation latency** | Delay from TTL expiration until target blocks access |
+| **Mover privileged-access cleanup time** | Time to strip old vault rights after role change |
+| **Leaver privileged-access revocation time** | Time to revoke special access after Leaver |
+| **Exposed credential remediation time** | Time from exposure detection to invalidation and verification |
+| **Orphan privileged accounts** | Privileged accounts missing owners/purpose |
+| **Unverified revocation count** | Revoke calls sent without target readback |
+| **Break-glass usage** | Emergency account uses and post-review status |
+| **Direct target bypass count** | Non-PAM admin paths where policy mandates PAM |
 
-**Số credential lưu trong vault càng nhiều không đồng nghĩa quản trị càng tốt.** Điều quan trọng là quyền tối thiểu, khả năng thu hồi, audit và **giảm quyền tồn dư ở đích**.
+**More credentials stored in a vault does not automatically mean better governance.** What matters is least privilege, revocability, auditing, and **reducing residual access at targets**.
 
-## 30. Reconciliation: kiểm chứng trạng thái tại vault và hệ thống đích
+## 30. Reconciliation: Verifying State in Vault and Target Systems
 
-Một lệnh API `revoke lease` hoặc `rotate password` thành công về mặt giao thức có thể **chưa chứng minh** credential đã hết hiệu lực ở target.
+A protocol-level success for `revoke lease` or `rotate password` may **not prove** the credential lost validity at the target.
 
-### 30.1. Desired state và observed state
+### 30.1. Desired State vs. Observed State
 
 ```text
 Desired state (Leaver identity-1042):
@@ -1003,151 +1003,151 @@ Result:
   Open remediation with target owner and deadline
 ```
 
-### 30.2. Các cấp xác nhận
+### 30.2. Verification Levels
 
-| Trạng thái | Bằng chứng |
+| Status | Evidence |
 |---|---|
-| `REQUESTED` | IAM/PAM đã phát yêu cầu thu hồi |
-| `ACCEPTED` | Vault/connector đã chấp nhận request |
-| `APPLIED` | Target cho biết đã đổi trạng thái theo API |
-| `VERIFIED` | Có bằng chứng kiểm tra phù hợp quyền đã hết hiệu lực |
-| `UNVERIFIED` | Không thể kiểm tra đủ, cần owner/exception |
-| `FAILED` | Thao tác lỗi hoặc mục tiêu vẫn còn quyền |
-| `SUPERSEDED` | Tác vụ cũ không còn hợp lệ với source/policy mới |
+| `REQUESTED` | IAM/PAM issued revocation request |
+| `ACCEPTED` | Vault/connector accepted request |
+| `APPLIED` | Target API reports state changed |
+| `VERIFIED` | Sufficient check evidence confirms access is invalid |
+| `UNVERIFIED` | Unable to verify adequately; needs owner/exception |
+| `FAILED` | Operation errored or target still accepts access |
+| `SUPERSEDED` | Stale task invalidated by newer source/policy |
 
-**Phạm vi VERIFICATION phải rõ:** vault token revoked khác với target session closed; password rotated khác với API key independent revoked.
+**Verification scope must be explicit:** vault token revoked differs from target session closed; password rotated differs from independent API key revoked.
 
-### 30.3. Chống stale event
+### 30.3. Preventing Stale Events
 
-Một yêu cầu cấp secret từ Joiner/Mover phiên bản cũ có thể nằm trong queue và chạy lại sau Leaver. Trước khi cấp quyền:
+An old Joiner/Mover secret-issuance request sitting in a queue might replay after Leaver. Before granting:
 
-1. Kiểm tra `identity_id` hoặc `workload_id` đúng account.
-2. Đọc phiên bản nguồn và quan hệ nghiệp vụ **hiện hành**.
-3. Tính lại desired vault policy/role.
-4. Hủy grant đã `SUPERSEDED`, không replay vô điều kiện.
-5. Nếu đã phát credential trái policy, revoke/rotate và kiểm tra ở đích.
+1. Verify `identity_id` or `workload_id` matches the right account.
+2. Read **current** source version and business relationships.
+3. Recompute desired vault policy/role.
+4. Cancel `SUPERSEDED` grants rather than replaying unconditionally.
+5. If credentials were issued against policy, revoke/rotate and verify at targets.
 
-## 31. Ví dụ xuyên suốt: quản trị viên thay đổi vai trò rồi nghỉ việc
+## 31. End-to-End Example: Administrator Changes Roles and Later Leaves
 
-Giả sử doanh nghiệp dùng:
+Assume the enterprise runs:
 
-- **HRIS** quản lý quan hệ nhân viên.
-- **IdP/SSO + MFA** xác thực con người.
-- **IGA/PAM** quản lý eligibility, SoD và phê duyệt đặc quyền.
-- **Vault** lưu/mở credential quản trị và có cơ chế rotation phù hợp.
-- **Database/host** là nơi thực thi đặc quyền.
-- **Service catalog** quản trị workload và owner.
+- **HRIS** managing employee relationships.
+- **IdP/SSO + MFA** authenticating humans.
+- **IGA/PAM** managing eligibility, SoD, and privilege approvals.
+- **Vault** storing/opening admin credentials with rotation support.
+- **Databases/hosts** executing privileged operations.
+- **Service catalog** governing workloads and owners.
 
-Nhân viên **Hà**, `identity_id=I-1042`, làm kỹ sư hệ thống.
+Employee **Ha**, `identity_id=I-1042`, is a systems engineer.
 
-### 31.1. Joiner — đủ điều kiện nhưng không đứng quyền
+### 31.1. Joiner — Eligible Without Standing Rights
 
-HRIS kích hoạt quan hệ của Hà. IGA gán role `ops_engineer` và cho phép yêu cầu phiên sửa lỗi host production theo ticket. Hà đăng nhập IdP bằng MFA mạnh rồi gửi yêu cầu PAM. Sau khi phê duyệt, PAM mở một phiên SSH qua broker theo thời hạn.
+HRIS activates Ha's engagement. IGA assigns `ops_engineer` and allows requesting host troubleshooting sessions via tickets. Ha logs into the IdP with strong MFA and submits a PAM request. After approval, PAM opens a time-bound brokered SSH session.
 
-Hà **không được nhận mật khẩu admin dùng chung qua chat**, và không được mặc định giữ đặc quyền vô hạn.
+Ha **does not receive shared admin passwords over chat**, nor indefinite standing privilege.
 
-### 31.2. Mover — đổi sang đội dữ liệu
+### 31.2. Mover — Transfers to Data Team
 
-Hà chuyển sang Data Platform. IAM:
+Ha transfers to Data Platform. IAM:
 
-1. Gỡ quyền `ops_engineer` và vault path host cũ không còn cần.
-2. Cấp eligibility mới cho database operator sau approval.
-3. Kết thúc phiên host cũ theo policy.
-4. Đánh giá rotate các credential tĩnh mà Hà từng được xem.
-5. Bàn giao ownership của service account/connector cũ.
-6. Đọc lại quyền vault và target host.
+1. Removes `ops_engineer` rights and obsolete host vault paths.
+2. Grants new database operator eligibility post-approval.
+3. Terminates old host sessions per policy.
+4. Evaluates rotating static credentials Ha previously viewed.
+5. Hands over ownership of old service accounts/connectors.
+6. Reads back vault and target host permissions.
 
-Nếu một credential host cũ đã được copy, chỉ gỡ vault policy là **chưa đủ**; cần đổi mật khẩu/khóa tại host.
+If an old host credential was copied, removing vault policy alone is **insufficient**; change passwords/keys on the host.
 
-### 31.3. Leaver — không để đặc quyền tồn dư
+### 31.3. Leaver — Leaving No Residual Privileges
 
-Khi Hà nghỉ việc, IAM disable IdP, PAM gỡ eligibility, vault revoke token/lease, kết thúc phiên đang mở và xử lý credential từng cấp cho Hà. Nhóm kỹ thuật kiểm tra:
+When Ha leaves, IAM disables IdP, PAM strips eligibility, vault revokes tokens/leases, closes open sessions, and handles credentials issued to Ha. Engineering verifies:
 
-- Không còn phiên SSH/RDP của Hà.
-- Không còn PAT/API key hoặc SSH key cá nhân.
-- Credential tĩnh từng lộ đã được rotate theo rủi ro.
-- Các service account cần chạy vẫn có owner mới và quyền đúng.
-- Mọi target quan trọng đã được đối soát.
+- No remaining SSH/RDP sessions for Ha.
+- No remaining personal PATs, API keys, or SSH keys.
+- Exposed static credentials rotated per risk.
+- Still-needed service accounts have new owners and right scope.
+- All critical targets reconciled.
 
-Nếu một host legacy chưa xác minh xóa SSH key, trạng thái phải là **UNVERIFIED** với owner xử lý, không ghi Leaver hoàn tất toàn bộ.
+If one legacy host cannot verify SSH key removal, mark **UNVERIFIED** with an accountable owner rather than recording Leaver completely done.
 
-## 32. Các tình huống kiểm thử quan trọng
+## 32. Essential Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Người dùng chưa proofing/không active yêu cầu checkout | Từ chối |
-| Người dùng không có role PAM | Từ chối dù biết tên secret path |
-| Role phù hợp nhưng thiếu MFA step-up | Từ chối hoặc yêu cầu step-up |
-| User tự gửi `approval_state=APPROVED` | Không tin dữ liệu client; đối chiếu nguồn phê duyệt |
-| Checkout credential thuộc tenant khác | Từ chối |
-| Check-in secret đã hiển thị | Không mặc định secret đã hết hiệu lực; đánh giá rotation |
-| Session broker không thể đóng phiên tại target | Báo lỗi/UNVERIFIED, không báo REVOKED |
-| Workload có identity hợp lệ xin credential read-only | Issue đúng scope/TTL nếu policy cho phép |
-| Workload sửa request role thành admin | Bị policy từ chối |
-| Token vault bị lộ | Revoke token, điều tra và rotate secret có nguy cơ |
-| Vault TLS certificate không hợp lệ | Kết nối bị từ chối, không tắt xác minh |
-| Secret xuất hiện trong application log | Phát hiện và xử lý lộ secret/rotation theo policy |
-| Vault API timeout sau cấp lease | Kiểm tra issuance/readback, tránh tạo credential trùng vô hạn |
-| Lease hết hạn nhưng DB user còn active | Không ghi VERIFIED, tiếp tục revoke/đối soát |
-| Lease renewal từ workload đã bị decommission | Từ chối và revoke |
-| Rotation password target thành công nhưng app chưa nạp secret mới | Cảnh báo dependency, không báo rotation hoàn tất |
-| Rotation thất bại sau khi old secret bị lộ | Không tự restore secret lộ; xử lý sự cố |
-| Backup vault restore chứa credential cũ | Kiểm tra version/rotation, không hồi sinh quyền sai |
-| Mover đã gỡ quyền vault nhưng SSH session còn | Terminate hoặc quản lý ngoại lệ theo rủi ro |
-| Job cấp credential Mover cũ chạy sau Leaver | Bị SUPERSEDED, không phát grant |
-| Leaver đã disable IdP nhưng PAT độc lập còn | Phát hiện và thu hồi PAT |
-| Một hợp đồng P1 hết, P2 còn | Chỉ thu hồi scope hết căn cứ, không khóa sai P2 |
-| Service account owner nghỉ việc | Chuyển owner, rotate khi cần, không tự xóa workload |
-| Break-glass được sử dụng | Có alert, audit, giới hạn và hậu kiểm |
-| Vault policy thay đổi cho phép read-all | SoD/review chặn overprivilege |
-| Một workload đọc được secret production từ staging | Từ chối do environment isolation |
-| Connector không có quyền rotate secret | Báo permission error; không tự nâng thành admin |
-| Audit log chứa password/private key | Redaction/secret scanning và xử lý sự cố |
-| Chỉ vault role revoked, target credential chưa rotate | Trạng thái partial/unverified |
-| Privileged role hết JIT TTL nhưng session còn | Xử lý session, không chỉ thay bảng eligibility |
-| Token đã được cấp cho sai audience | Vault từ chối |
-| Người dùng có direct target admin ngoài PAM | Reconciliation phát hiện bypass |
+| Unproofed/inactive user requests checkout | Denied |
+| User lacks PAM role | Denied despite knowing secret path |
+| Valid role missing MFA step-up | Denied or prompts step-up |
+| User injects `approval_state=APPROVED` | Distrust client data; verify approval source |
+| Checkout credential from another tenant | Denied |
+| Check-in of previously displayed secret | Do not assume invalid; assess rotation |
+| Session broker fails to close target session | Report error/UNVERIFIED, never REVOKED |
+| Valid-identity workload requests read-only credential | Issues exact scope/TTL if policy permits |
+| Workload alters request role to admin | Denied by policy |
+| Vault token compromised | Revoke token, investigate, and rotate at-risk secrets |
+| Invalid vault TLS certificate | Reject connection, never disable verification |
+| Secret appears in application logs | Detect and trigger exposure/rotation per policy |
+| Vault API times out after issuing lease | Check issuance/readback, avoid infinite duplicate leases |
+| Lease expires yet DB user stays active | Never mark VERIFIED; continue revocation/reconciliation |
+| Lease renewal from decommissioned workload | Denied and revoked |
+| Target password rotation succeeds yet app hasn't reloaded | Alert dependency, never mark rotation complete |
+| Rotation fails after old secret exposed | Never restore exposed secret; run incident workflow |
+| Vault backup restore contains old credentials | Check versions/rotation, never resurrect invalid rights |
+| Mover lost vault rights yet SSH session persists | Terminate or manage exception per risk |
+| Old Mover credential job executes post-Leaver | SUPERSEDED, never issues grant |
+| Leaver disabled in IdP yet standalone PAT persists | Detected and PAT revoked |
+| Contract P1 ends, P2 remains | Revoke only unjustified P1 scope, do not lock P2 wrongly |
+| Service account owner leaves | Transfer owner, rotate as needed, avoid auto-deleting workload |
+| Break-glass used | Alert, audit, bounds, and post-use review |
+| Vault policy altered to allow read-all | SoD/review blocks overprivilege |
+| Staging workload reads production secret | Denied via environment isolation |
+| Connector lacks secret-rotate permissions | Report permission error; never self-elevate to admin |
+| Audit logs contain passwords/private keys | Redaction/secret scanning and incident handling |
+| Vault role revoked only, target credential unrotated | Partial/unverified status |
+| JIT TTL expires while session stays open | Handle session, not just eligibility tables |
+| Token issued for wrong audience | Rejected by vault |
+| User holds direct target admin outside PAM | Reconciliation detects bypass |
 
-## 33. Những sai lầm phổ biến
+## 33. Common Mistakes
 
-| Sai lầm | Hậu quả | Giải pháp |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Nghĩ lưu mật khẩu vào vault là an toàn tuyệt đối | Credential bị copy sau checkout vẫn còn dùng được | Broker, rotation, kiểm tra ở đích |
-| Dùng một password admin chung trên nhiều host | Dễ lateral movement và không truy vết cá nhân | Credential riêng hoặc JIT theo target |
-| Hardcode vault root token trong repository | Tạo secret zero rủi ro cao | Workload identity và token scope hẹp |
-| Tài khoản CI/CD được đọc toàn bộ vault | Một pipeline bị chiếm kéo theo nhiều ứng dụng | Namespace/tenant/environment isolation |
-| Không gắn owner cho service account | Rotation/offboarding không ai chịu trách nhiệm | Service catalog/CMDB và owner review |
-| Rotation vault encryption key thay cho password target | Secret đã lộ vẫn hợp lệ tại đích | Phân biệt key rotation và credential rotation |
-| Chỉ gỡ vault role khi Leaver | Credential, session và PAT còn sống | Thu hồi/rotate và reconciliation end-to-end |
-| Xem check-in là password revoked | Người dùng vẫn biết password tĩnh | Target-side rotation |
-| Tin TTL trong vault là DB đã chặn account | Phụ thuộc plugin/target | Readback revocation |
-| Ép rotate đồng loạt không hiểu dependency | Workload outage | Dependency map, staged rotation, verification |
-| Log credential để debug | Rò secret diện rộng | Redaction, metadata-only audit |
-| Dùng MFA cá nhân của owner cho bot | Không bền vững và khó offboard | Workload identity |
-| Không có break-glass được kiểm thử | Không thể khôi phục khi IdP/vault lỗi | DR exercise và governance |
-| Break-glass trở thành tài khoản thường dùng | Mất SoD và giám sát | Cảnh báo, time-bound, hậu kiểm |
-| Tự xóa workload khi owner nghỉ | Gián đoạn sản xuất | Chuyển owner và kiểm tra dependency |
-| Retry issuance mù sau timeout | Credential hoặc lease bị phát nhiều lần | Idempotency/readback và policy mới nhất |
-| Không phân biệt credential vs session vs entitlement | Báo thu hồi sai trạng thái | Audit và verification scope riêng |
-| Ghi `VERIFIED` khi mới có HTTP 2xx | Quyền đặc quyền tồn dư không được xử lý | Readback target và exception workflow |
+| Thinking storing passwords in a vault is 100% safe | Credentials copied post-checkout stay usable | Brokers, rotation, target-side checks |
+| Sharing one admin password across multiple hosts | Easy lateral movement and no individual attribution | Unique credentials or per-target JIT |
+| Hardcoding vault root token in repositories | High-risk secret zero | Workload identity and narrow token scopes |
+| Allowing CI/CD account to read entire vault | One compromised pipeline exposes many apps | Namespace/tenant/environment isolation |
+| Failing to assign owners to service accounts | Nobody handles rotation/offboarding | Service catalog/CMDB and owner reviews |
+| Rotating vault encryption key instead of target password | Exposed secret stays valid at target | Distinguish key rotation from credential rotation |
+| Removing only vault roles on Leaver | Credentials, sessions, and PATs survive | Revoke/rotate and end-to-end reconciliation |
+| Treating check-in as password revoked | User still knows static password | Target-side rotation |
+| Assuming vault TTL means DB blocked the account | Depends on plugin/target | Revocation readback |
+| Forcing simultaneous rotation ignoring dependencies | Workload outages | Dependency maps, staged rotation, verification |
+| Logging credentials to debug | Widespread secret leakage | Redaction, metadata-only auditing |
+| Using owner's personal MFA for bots | Fragile and hard to offboard | Workload identity |
+| Lacking tested break-glass | Unable to recover when IdP/vault fails | DR drills and governance |
+| Turning break-glass into an everyday account | Loses SoD and oversight | Alerts, time bounds, post-use reviews |
+| Deleting workloads automatically when owner leaves | Production disruption | Hand over owners and check dependencies |
+| Blindly retrying issuance after timeouts | Duplicate credentials or leases issued | Idempotency/readback and latest policy |
+| Conflating credentials, sessions, and entitlements | False revocation status reported | Separate audit and verification scopes |
+| Marking `VERIFIED` on HTTP 2xx alone | Unhandled residual privileges | Target readback and exception workflows |
 
-## 34. Nguyên tắc cần ghi nhớ
+## 34. Principles to Remember
 
-**Vault credential là lớp kiểm soát vòng đời thông tin xác thực và bí mật, đặc biệt quan trọng với quyền đặc quyền.** Khi triển khai trong IAM lifecycle, những nguyên tắc chính gồm:
+**A credential vault is an authentication-material and secret lifecycle control layer, especially vital for privileged access.** When implementing it in the IAM lifecycle, core principles include:
 
-1. **Hiểu rõ mục tiêu:** bảo vệ secret, giới hạn cấp phát, hỗ trợ rotation/revocation và cung cấp audit; không chỉ lưu password.
-2. **Xác thực đúng chủ thể:** con người qua IdP/MFA phù hợp; workload qua danh tính máy và bằng chứng được tin cậy.
-3. **Không tạo secret zero:** không hardcode vault super-token vào ứng dụng hoặc CI/CD.
-4. **Áp least privilege:** giới hạn secret/role/path, tenant, action và thời gian truy cập; tách quyền read, issue, rotate, revoke và update policy.
-5. **Giảm lộ plaintext:** ưu tiên session broker, dynamic credential hoặc handle/identity-based access khi khả thi.
-6. **Quản lý checkout và JIT:** phê duyệt, MFA freshness, SoD, ticket, thời hạn và kết thúc phiên.
-7. **Phân biệt các vòng đời:** vault access, credential tại target, token/lease và session có thể độc lập.
-8. **Rotate/revoke tại đích:** gỡ quyền vào vault không đủ nếu người dùng đã thấy mật khẩu/khóa hoặc token vẫn hợp lệ.
-9. **Phối hợp JML:** Joiner cấp eligibility tối thiểu, Mover thu hồi quyền cũ và rà soát secret đã lộ, Leaver chặn mọi đường đặc quyền không còn hợp lệ.
-10. **Xử lý riêng service account:** owner, dependency, workload identity, secret rotation và decommission không chỉ dựa HRIS.
-11. **Bảo vệ availability:** HA/DR, break-glass, xử lý lỗi và restore không hồi sinh credential cũ.
-12. **Theo dõi quyền thực tế:** audit, readback, reconciliation và ngoại lệ có owner khi revoke chưa được xác minh.
-13. **Ngăn stale grant:** mọi tác vụ cấp credential hoặc quyền phải dựa trên quan hệ và policy hiện hành trước khi retry.
-14. **Không nhầm vault với IdP/SCIM/RBAC:** mỗi hệ thống bảo vệ một phần, cần orchestration end-to-end.
+1. **Know the objective:** protect secrets, restrict issuance, support rotation/revocation, and provide audits—not merely store passwords.
+2. **Authenticate the right principal:** humans via appropriate IdP/MFA; workloads via machine identities and trusted evidence.
+3. **Eliminate secret zero:** never hardcode vault super-tokens in apps or CI/CD.
+4. **Enforce least privilege:** limit secrets/roles/paths, tenants, actions, and access duration; separate read, issue, rotate, revoke, and policy-update permissions.
+5. **Minimize plaintext exposure:** favor session brokers, dynamic credentials, or handle/identity-based access where feasible.
+6. **Govern checkout and JIT:** approvals, MFA freshness, SoD, tickets, time bounds, and session termination.
+7. **Separate lifecycles:** vault access, target credentials, tokens/leases, and sessions can be independent.
+8. **Rotate/revoke at target:** removing vault access is insufficient if users saw passwords/keys or tokens stay valid.
+9. **Coordinate with JML:** Joiner gives minimal eligibility, Mover strips obsolete rights and reviews exposed secrets, Leaver blocks all unjustified privileged paths.
+10. **Handle service accounts distinctly:** owners, dependencies, workload identities, secret rotation, and decommissions do not rely solely on HRIS.
+11. **Protect availability:** HA/DR, break-glass, error handling, and restores that do not resurrect old credentials.
+12. **Track effective rights:** audit, readback, reconciliation, and owner-assigned exceptions when revocation is unverified.
+13. **Prevent stale grants:** every credential or access task must check current engagements and policies before retrying.
+14. **Do not confuse vaults with IdP/SCIM/RBAC:** each system protects one slice; end-to-end orchestration is required.
 
-**Kết luận:** một credential được lưu trong vault chỉ thực sự an toàn khi **đúng người hoặc workload được sử dụng nó đúng mục đích, đúng phạm vi, đúng thời gian**, và credential hoặc phiên đó **có thể bị vô hiệu hóa với bằng chứng rõ ràng** khi vai trò thay đổi hoặc quan hệ kết thúc. Kết hợp vault với **PAM, IdP, MFA, SSO, SCIM, RBAC/ABAC, quản trị tài khoản dịch vụ và kiểm toán JML** giúp giảm đáng kể nguy cơ **quyền truy cập đặc quyền tồn dư**.
+**Conclusion:** A credential stored in a vault is genuinely secure only when **the right human or workload uses it for the right purpose, within the right scope, at the right time**, and that credential or session **can be invalidated with clear evidence** when roles change or engagements end. Combining vaults with **PAM, IdP, MFA, SSO, SCIM, RBAC/ABAC, service account governance, and JML auditing** dramatically lowers the risk of **residual privileged access**.

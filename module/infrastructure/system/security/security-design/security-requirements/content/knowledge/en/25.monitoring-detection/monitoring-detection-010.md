@@ -1,201 +1,201 @@
-# Detection use case — Đặc tả kịch bản phát hiện có thể kiểm chứng
+# Detection use case — Specifying verifiable detection scenarios
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Detection use case là một đặc tả cho việc nhận biết một tình huống an ninh cần quan tâm trong phạm vi đã xác định. Nó liên kết **rủi ro, tài sản, dấu hiệu quan sát được, nguồn dữ liệu, logic phát hiện, đầu ra, người xử lý và bằng chứng nghiệm thu**.
+A detection use case is a specification for recognizing a security situation of interest within a defined scope. It links **risk, assets, observable signs, data sources, detection logic, outputs, accountable handlers, and acceptance evidence**.
 
-Một truy vấn trả về vài sự kiện đáng ngờ chưa đủ tạo thành use case vận hành được. Nhóm còn phải biết truy vấn quan sát được phần nào của hệ thống, dữ liệu thiếu sẽ dẫn tới điều gì và ai chịu trách nhiệm khi có kết quả.
+A query returning a few suspicious events is not yet an operable use case. Teams must also know which parts of the system the query observes, what missing data leads to, and who owns handling when results appear.
 
-Trong chương **Monitoring và detection** của module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu phát hiện cụ thể, đo được và có thể kiểm chứng. Nội dung kết nối xác thực, phân quyền, dữ liệu, logging, kiến trúc, kiểm thử và phục hồi.
+Within the **Monitoring and Detection** chapter of module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, this lesson turns information security goals and threat models into concrete, measurable, and verifiable detection requirements. Content connects authentication, authorization, data, logging, architecture, testing, and recovery.
 
-Các ID, schema và ngưỡng trong bài thuộc **một thiết kế minh họa**. Chúng cần được lựa chọn theo rủi ro, tải và khả năng vận hành thực tế.
+IDs, schemas, and thresholds in this lesson belong to an **illustrative design**. They must be selected based on actual risks, load, and operational capacity.
 
-## 2. Phân biệt use case với các thành phần triển khai
+## 2. Distinguishing use cases from implementation components
 
-| Thành phần | Câu hỏi chính | Ví dụ |
-| --- | --- | --- |
-| Mục tiêu bảo mật | Cần bảo vệ điều gì? | Bản xuất chỉ được phát hành trong scope được phép |
-| Rủi ro | Điều gì có thể sai và gây tác động gì? | Tệp của tenant A được mở cho bên nhận ngoài phạm vi |
-| Detection use case | Tình huống nào cần nhận biết, bằng chứng và xử lý ra sao? | Phát hiện bản xuất nhạy cảm được phát hành vượt scope đã duyệt |
-| Signal | Quan sát đầu vào nào có ý nghĩa? | Event cổng phát hành xác nhận mở quyền tải |
-| Rule | Điều kiện máy thực thi là gì? | Scope thực tế không khớp hồ sơ cho phép tại thời điểm phát hành |
-| Alert | Kết quả nào cần được tiếp nhận? | Finding có manifest, scope, nguồn và mức chắc chắn |
-| Playbook | Sau khi tiếp nhận cần làm gì? | Xác minh quyền hiện hành, hạn chế tác động, giữ bằng chứng |
-| Kiểm soát phòng ngừa | Điều gì phải ngăn hành vi ngay tại nơi thực thi? | Kiểm tra scope trước khi mở quyền tải |
+| Component | Primary question | Example |
+|---|---|---|
+| Security objective | What must be protected? | Exports must only be released within permitted scope |
+| Risk | What can go wrong and cause what impact? | Tenant A's file is opened to an out-of-scope recipient |
+| Detection use case | Which situation needs recognition, with what evidence and handling? | Detect sensitive exports released beyond approved scope |
+| Signal | Which input observations carry meaning? | Release-gate event confirming download access opened |
+| Rule | What is the machine-executable condition? | Actual scope mismatches permission record at release time |
+| Alert | What output needs intake? | Finding with manifest, scope, sources, and certainty level |
+| Playbook | What must be done after intake? | Verify current permissions, limit impact, preserve evidence |
+| Preventive control | What must block the behavior right at enforcement? | Check scope before opening download access |
 
-Một use case có thể có nhiều rule và nhiều mức bằng chứng. Một rule kỹ thuật cũng có thể hỗ trợ nhiều use case, nhưng các mục tiêu, phạm vi và trách nhiệm vẫn phải rõ.
+One use case can span multiple rules and multiple evidence levels. One technical rule may also support multiple use cases, while keeping goals, scopes, and responsibilities explicit.
 
-Use case không thay thế kiểm soát phòng ngừa. Việc đã có cảnh báo không cho phép hệ thống bỏ xác thực, phân quyền hoặc kiểm tra dữ liệu trước phát hành.
+Use cases do not replace preventive controls. Having alerts does not allow the system to skip authentication, authorization, or pre-release data checks.
 
-## 3. Tình huống xuyên suốt: bản xuất vượt scope
+## 3. Running scenario: out-of-scope export
 
-Một nền tảng học tập phục vụ nhiều tổ chức. Mỗi tổ chức là một `tenant`. Service báo cáo tạo bản xuất tiến độ và có thể mở quyền tải cho bên nhận được phép.
+A learning platform serves multiple organizations. Each organization is a `tenant`. A reporting service generates progress exports and can open download access to permitted recipients.
 
-Đối với luồng xuất sang đối tác trong ví dụ, mỗi lần phát hành phải liên kết với một hồ sơ cho phép có phiên bản. Hồ sơ xác định tenant, nguồn dữ liệu, trường được xuất, bên nhận, workflow và thời hạn. Quy trình cho phép có thể gồm phê duyệt của con người hoặc quyết định tự động theo policy; điều này phải được đặc tả, không mặc định mọi bản xuất đều có cùng quy trình.
+For the partner-export flow in this example, each release must bind to a versioned permission record. The record defines tenant, data source, exported fields, recipient, workflow, and expiration. Permission workflows may involve human approval or automated policy decisions; this must be specified rather than assuming every export follows the same workflow.
 
-Use case minh họa có ID **DC-EXPORT-SCOPE-01**:
+The illustrative use case has ID **DC-EXPORT-SCOPE-01**:
 
-> Nhận biết khi một bản xuất nhạy cảm đã được mở quyền tải qua cổng phát hành của nền tảng nhưng scope thực tế không khớp hồ sơ cho phép có thẩm quyền tại thời điểm đó.
+> Recognize when a sensitive export has had download access opened through the platform's release gate while actual scope does not match an authoritative permission record at that time.
 
-### 3.1. Định nghĩa “đã phát hành”
+### 3.1. Defining "released"
 
-Trong use case này, “đã phát hành” nghĩa cổng được quản lý đã xác nhận mở khả năng tải cho bên nhận được xác định. Nó khác với:
+In this use case, "released" means the managed gate confirmed opening download capability to a designated recipient. It differs from:
 
-- Tác vụ xuất được tiếp nhận.
-- Tệp đã tạo xong trong vùng chưa công khai.
-- Quyết định phân quyền trả ALLOW.
-- Bên nhận thực sự tải xong hoặc sử dụng dữ liệu.
+- Export job accepted.
+- File finished generating in a private area.
+- Authorization decision returning ALLOW.
+- Recipient actually finishing download or using the data.
 
-Nếu cần phát hiện dữ liệu đã được chuyển, phải bổ sung nguồn và rule về kết quả chuyển giao. Không đổi tên một event mở tải thành “đã nhận toàn bộ dữ liệu” để làm alert có vẻ chắc chắn hơn.
+If detecting that data was transferred is required, add sources and rules for delivery outcomes. Never rename a download-opening event to "all data received" to make alerts sound more certain.
 
-### 3.2. Rủi ro và giả thuyết
+### 3.2. Risks and hypotheses
 
-| Mã rủi ro | Tình huống | Tác động |
-| --- | --- | --- |
-| R-01 | Bản xuất có tenant, dataset hoặc trường vượt phạm vi cho phép | Lộ dữ liệu |
-| R-02 | Mở tải cho bên nhận hoặc workflow không được phép | Chuyển khả năng truy cập sai đối tượng |
-| R-03 | Dùng hồ sơ đã hết hiệu lực hoặc bị thu hồi | Truy cập ngoài điều kiện hiện hành |
-| R-04 | Event hoặc manifest thiếu, giả hoặc không liên kết đúng | Kết luận sai hoặc bỏ sót |
-| R-05 | Thay đổi hợp lệ bị coi là vi phạm do so sánh sai phiên bản/thời gian | Cảnh báo nhiễu, gây gián đoạn |
-| R-06 | Alert tạo nhưng không tới người có trách nhiệm | Tác động tiếp tục mà không được xử lý |
-| R-07 | Bằng chứng hoặc phản ứng làm lộ dữ liệu, mở rộng quyền hoặc khóa sai | Tạo rủi ro mới |
-| R-08 | Replay/restore làm sai trạng thái hoặc kích hoạt phản ứng lịch sử | Hành động sai trên hiện trạng mới |
+| Risk ID | Scenario | Impact |
+|---|---|---|
+| R-01 | Export contains tenant, dataset, or fields beyond permitted scope | Data exposure |
+| R-02 | Download opened to unauthorized recipient or workflow | Wrong party granted access capability |
+| R-03 | Using an expired or revoked permission record | Access outside active conditions |
+| R-04 | Missing, spoofed, or mis-linked events or manifests | Wrong conclusions or misses |
+| R-05 | Legitimate changes flagged as violations due to version/time mismatch | Noisy alerts causing disruption |
+| R-06 | Alert created yet fails to reach accountable owners | Impact continues unaddressed |
+| R-07 | Evidence or responses expose data, widen permissions, or lock wrongly | Introduces new risks |
+| R-08 | Replay/restore corrupts state or triggers historical reactions | Wrong actions on newer current state |
 
-Giả thuyết có thể kiểm chứng là: nếu cổng phát hành ghi nhận đúng bên nhận và artifact, manifest phản ánh đúng nội dung trong phạm vi thiết kế, và hồ sơ cho phép tại thời điểm đó được truy xuất, thì có thể so sánh scope để phát hiện sai lệch.
+A testable hypothesis is: if the release gate accurately records recipient and artifact, the manifest accurately reflects contents within design bounds, and the permission record at that time is retrieved, then scopes can be compared to detect divergence.
 
-Giả thuyết không chứng minh mọi nội dung tệp chỉ bằng nhãn metadata. Cần nguồn tạo manifest, cơ chế kiểm tra và những giới hạn được ghi rõ.
+The hypothesis does not prove all file contents solely from metadata labels. Manifest-generation sources, verification mechanisms, and documented limits are needed.
 
-## 4. Chọn use case từ rủi ro và đường tấn công
+## 4. Selecting use cases from risks and attack paths
 
-### 4.1. Bắt đầu từ tài sản và hành vi
+### 4.1. Starting from assets and behaviors
 
-Một chuỗi phân tích có thể là:
+An analysis chain might be:
 
 ```text
-Tài sản cần bảo vệ
-  -> hành vi hoặc thất bại gây rủi ro
-  -> điểm có thể quan sát
-  -> bằng chứng và ngữ nghĩa
-  -> điều kiện phát hiện
-  -> alert và xử lý
-  -> nghiệm thu
+Asset to protect
+  -> risky behavior or failure
+  -> observable point
+  -> evidence and semantics
+  -> detection conditions
+  -> alert and handling
+  -> acceptance
 ```
 
-Ví dụ, “có nhiều log lỗi” chưa chỉ ra rủi ro. Trong khi đó, “cổng phát hành mở tải cho recipient không nằm trong hồ sơ cho phép” xác định được tài sản, hành vi, nguồn quan sát và đối tượng kiểm thử.
+For example, "lots of error logs" does not identify a risk. By contrast, "release gate opened download for a recipient absent from the permission record" identifies asset, behavior, observation source, and test target.
 
-### 4.2. Xét cả đối thủ và sự cố
+### 4.2. Considering both adversaries and failures
 
-Scope vượt mức có thể do người dùng lạm dụng quyền, service bị chiếm, cấu hình sai, race khi đổi policy hoặc bug tạo manifest.
+Excess scope can stem from user privilege abuse, compromised services, misconfigurations, policy-change races, or manifest-generation bugs.
 
-Use case cần phát hiện dấu hiệu theo bằng chứng, không chỉ khi biết trước động cơ. Alert có thể mô tả sai lệch đã quan sát mà chưa kết luận tấn công.
+Use cases must detect signs from evidence, not solely when intent is known beforehand. Alerts can describe observed divergence without yet concluding an attack.
 
-### 4.3. Tình huống đối chứng
+### 4.3. Control scenarios
 
-Cần liệt kê những tình huống trông tương tự nhưng hợp lệ:
+List scenarios that look similar yet are legitimate:
 
-- Hồ sơ cho phép mới đã có hiệu lực trước phát hành.
-- Một artifact có scope hợp lệ nhưng tên tệp khác.
-- Tệp được tạo xong nhưng chưa mở tải.
-- Event đến sai thứ tự trong khi revision vẫn nhất quán.
-- Cùng service xử lý các tenant khác nhau theo nhiệm vụ được cấp.
+- A new permission record took effect prior to release.
+- An artifact has valid scope despite a different filename.
+- A file finished building without download being opened yet.
+- Events arrive out of order while revisions stay consistent.
+- One service handles different tenants within granted duties.
 
-Đối chứng giúp làm rõ ngữ nghĩa và đánh giá false positive. Không tự thêm ngoại lệ rộng chỉ để các ví dụ hợp lệ không tạo alert.
+Control cases clarify semantics and measure false positives. Never add broad exceptions merely so legitimate examples stop firing alerts.
 
-### 4.4. Tiêu chí ưu tiên
+### 4.4. Prioritization criteria
 
-Có thể so sánh các use case theo tác động, khả năng xảy ra, thời gian cần phát hiện, khả năng quan sát và khả năng phản ứng.
+Compare use cases by impact, likelihood, required detection speed, observability, and response capacity.
 
-Không chỉ chọn use case vì log sẵn có. Nếu rủi ro quan trọng nhưng chưa có dữ liệu, công việc đúng có thể là bổ sung telemetry và kiểm soát nguồn trước khi viết rule.
+Do not pick use cases solely because logs already exist. If a risk is critical yet lacks data, the right task may be adding telemetry and source controls before writing rules.
 
-Ngược lại, không công bố một use case đang hoạt động nếu chưa có người tiếp nhận hoặc playbook phù hợp.
+Conversely, never declare a use case active if no one is assigned to receive it or no suitable playbook exists.
 
-## 5. Hồ sơ detection use case tối thiểu
+## 5. Minimum detection use case profile
 
-| Trường đặc tả | Nội dung cần có cho DC-EXPORT-SCOPE-01 |
-| --- | --- |
-| Định danh và phiên bản | ID ổn định, phiên bản, owner |
-| Mục tiêu | Nhận biết phát hành vượt scope của luồng được quản lý |
-| Rủi ro liên kết | R-01, R-02, R-03 và rủi ro chất lượng dữ liệu |
-| Tài sản | Artifact nhạy cảm, dữ liệu tenant, quyền tải |
-| Đối tượng | Người hoặc service được xác thực, bên nhận và tenant |
-| Phạm vi quan sát | Cổng phát hành, workflow và loại artifact được liệt kê |
-| Phần chưa bao phủ | Đường tải ngoài cổng, nội dung ngoài khả năng kiểm chứng manifest |
-| Giả thuyết | Có bằng chứng phát hành và scope cho phép đủ tin cậy để so sánh |
-| Nguồn và hợp đồng | Event, manifest, hồ sơ cho phép, danh tính và trạng thái thời gian |
-| Logic và chất lượng | Điều kiện khớp, không khớp, chưa biết và dữ liệu đến trễ |
-| Kết quả | Alert hoặc tín hiệu suy giảm, bằng chứng và mức chắc chắn |
-| Mục tiêu thời gian | Thu thập, đánh giá, chuyển thông báo và tiếp nhận riêng |
-| Ngoại lệ | Scope, người quyết định, thời hạn, audit |
-| Tiếp nhận và phản ứng | Owner, tuyến, playbook, giới hạn tác động |
-| Nghiệm thu | Ca dương, ca âm, lỗi dữ liệu, tải, routing và phục hồi |
-| Vòng đời | Điều kiện bật, suy giảm, thay đổi và ngừng sử dụng |
+| Specification field | Required content for DC-EXPORT-SCOPE-01 |
+|---|---|
+| Identifier and version | Stable ID, version, owner |
+| Objective | Recognize out-of-scope releases on the managed flow |
+| Linked risks | R-01, R-02, R-03, and data quality risks |
+| Assets | Sensitive artifacts, tenant data, download permissions |
+| Subjects | Authenticated humans or services, recipients, and tenants |
+| Observation scope | Listed release gates, workflows, and artifact types |
+| Uncovered gaps | Off-gate download paths, content beyond manifest verifiability |
+| Hypothesis | Release evidence and permitted scope are trustworthy enough to compare |
+| Sources and contracts | Events, manifests, permission records, identities, and time states |
+| Logic and quality | Match, mismatch, unknown conditions, and late-arriving data |
+| Outputs | Alerts or degradation signals, evidence, and certainty levels |
+| Timing targets | Separate collection, evaluation, delivery, and intake targets |
+| Exceptions | Scope, decision makers, expiration, audit |
+| Intake and response | Owner, routes, playbooks, impact bounds |
+| Acceptance | Positive, negative, data-error, load, routing, and recovery cases |
+| Lifecycle | Activation, degradation, change, and retirement criteria |
 
-Hồ sơ không cần dài vì hình thức. Nó phải đủ để một người không tham gia buổi thiết kế vẫn biết hệ thống đang hứa điều gì và cách kiểm chứng lời hứa đó.
+Profiles need not be long for formality's sake. They must suffice for someone who skipped the design meeting to understand what the system promises and how to verify those promises.
 
-## 6. Hợp đồng dữ liệu và ranh giới tin cậy
+## 6. Data contracts and trust boundaries
 
-### 6.1. Dữ liệu tối thiểu
+### 6.1. Minimum data
 
-| Nguồn | Field hoặc thông tin | Mục đích |
-| --- | --- | --- |
-| Cổng phát hành | publication_ref, artifact_ref/version, recipient_ref, workflow_ref, outcome | Xác định khả năng tải thực tế đã được mở |
-| Manifest artifact | Tenant, dataset/version, tập trường, scope và nguồn kiểm chứng | Mô tả dữ liệu trong artifact theo hợp đồng |
-| Hồ sơ cho phép | Grant/approval ref, phiên bản, điều kiện, hiệu lực và thu hồi | Xác định scope được phép tại thời điểm phát hành |
-| Danh tính và ủy quyền | Initiator, executor, principal, delegation refs | Biết ai hoặc service nào hành động theo scope nào |
-| Nguồn thời gian/revision | Event time, ingestion time, revision và chất lượng | Chọn đúng trạng thái để so sánh |
-| Sức khỏe pipeline | Gap, lag, schema lỗi, trạng thái nguồn | Biết khi nào không thể kết luận đầy đủ |
+| Source | Fields or information | Purpose |
+|---|---|---|
+| Release gate | `publication_ref`, `artifact_ref`/version, `recipient_ref`, `workflow_ref`, outcome | Confirm download capability actually opened |
+| Artifact manifest | Tenant, dataset/version, field set, scope, and verification source | Describe artifact contents per contract |
+| Permission record | Grant/approval ref, version, conditions, validity, and revocation | Determine permitted scope at release time |
+| Identity and delegation | Initiator, executor, principal, delegation refs | Know which user or service acts under which scope |
+| Time/revision source | Event time, ingestion time, revision, and quality | Select the exact state to compare |
+| Pipeline health | Gaps, lag, schema errors, source status | Know when conclusions cannot be fully reached |
 
-Không cần đưa nội dung người học hoặc tệp báo cáo vào detector nếu manifest và bằng chứng cần thiết có thể đáp ứng mục tiêu. Việc đọc payload phải là một yêu cầu riêng có mục đích và quyền rõ.
+Learner content or report files need not enter the detector if manifests and required evidence meet goals. Reading payloads must be a separate requirement with explicit purpose and authorization.
 
-### 6.2. Xác minh nguồn
+### 6.2. Source verification
 
-Nguồn phát phải được xác thực và được cấp phạm vi phát sự kiện. Collector kiểm tra schema, kích thước và scope theo cấu hình tin cậy.
+Emitters must be authenticated and scoped to emit events. Collectors check schemas, sizes, and scopes against trusted configuration.
 
-Chữ ký hoặc kênh xác thực chứng minh nguồn theo mô hình tin cậy; không tự chứng minh nguồn không bị chiếm quyền hoặc manifest phản ánh đúng từng byte của tệp.
+Signatures or authenticated channels prove origin within the trust model; they do not prove the emitter was uncompromised or that manifests match every byte of files.
 
-Cần nguồn kiểm chứng độc lập khi rủi ro yêu cầu, chẳng hạn đối soát trạng thái mở tải và manifest từ kho tạo artifact. Hai log cùng lấy từ một đối tượng ứng dụng không tự thành hai bằng chứng độc lập.
+Require independent verification sources when risk demands, such as reconciling download-open states and manifests from the artifact-building store. Two logs drawn from the same application object do not automatically become two independent proofs.
 
-### 6.3. Danh tính và tenant
+### 6.3. Identities and tenants
 
-Actor, tenant và recipient không lấy nguyên từ input client. Cần phân biệt người khởi tạo, service thực thi và đối tượng nhận quyền tải.
+Actors, tenants, and recipients must not be taken verbatim from client inputs. Distinguish human initiators, executing services, and recipients granted download access.
 
-Join theo principal ổn định, tenant, publication_ref, artifact_version và các ref liên quan. Không tương quan chỉ bằng email, tên file hoặc cùng thời điểm.
+Join by stable principal, tenant, `publication_ref`, `artifact_version`, and related refs. Never correlate solely by email, filename, or co-occurrence in time.
 
-Một label purpose hoặc workflow do client tự chọn không phải bằng chứng rằng hoạt động đã được cho phép.
+A `purpose` or `workflow` label chosen by a client is not evidence that the activity was permitted.
 
-### 6.4. Phiên bản lịch sử
+### 6.4. Historical versions
 
-So sánh trạng thái có thẩm quyền **tại thời điểm phát hành**, không tự dùng policy mới nhất cho mọi event cũ.
+Compare authoritative state **at release time**, rather than applying the newest policy to all historical events.
 
-Hồ sơ cấp sau không làm một lần phát hành trước đó trở nên hợp lệ hồi tố. Hồ sơ bị thu hồi sau phát hành cũng không tự chứng minh lần phát hành trước đã sai.
+A permission record granted afterward does not retroactively validate a prior release. A permission revoked after release also does not prove the earlier release was invalid.
 
-Nếu thiếu lịch sử cần thiết, giữ kết luận chưa biết hoặc giới hạn phạm vi; không thay bằng suy đoán từ trạng thái hiện tại.
+If needed history is missing, retain undetermined conclusions or limit scope; never substitute guesses from current state.
 
-## 7. Từ use case tới rule có thể thực thi
+## 7. From use cases to executable rules
 
-### 7.1. Ba nhóm kết quả
+### 7.1. Three outcome groups
 
-| Nhóm | Điều kiện | Ý nghĩa |
-| --- | --- | --- |
-| Scope mismatch | Có bằng chứng phát hành và đủ dữ liệu cho phép, so sánh xác nhận không khớp | Sai lệch trong phạm vi đã kiểm chứng |
-| Coverage/data quality finding | Có dấu hiệu phát hành nhưng thiếu manifest, nguồn hoặc lịch sử cần thiết | Use case không thể đánh giá đầy đủ |
-| Matched in scope | Đủ dữ liệu và scope khớp theo phiên bản/thời gian | Không thấy sai lệch thuộc điều kiện rule này |
+| Group | Condition | Meaning |
+|---|---|---|
+| Scope mismatch | Release evidence and sufficient permission data exist; comparison confirms mismatch | Divergence within verified scope |
+| Coverage/data quality finding | Release signal observed but missing manifest, source, or needed history | Use case cannot evaluate completely |
+| Matched in scope | Complete data and scope matches per version/time | No divergence observed under this rule's conditions |
 
-Matched in scope không chứng minh hệ thống không có rủi ro nào khác. Data quality finding không được gắn nhãn “đã lộ dữ liệu trái phép” nếu chưa đủ bằng chứng.
+Matched in scope does not prove the system has no other risks. Data quality findings must never be labeled "unauthorized data leak" without sufficient evidence.
 
-### 7.2. Bộ rule minh họa
+### 7.2. Illustrative rule set
 
-**DC-R1 — Phát hành lệch scope dữ liệu:** tenant, dataset, trường hoặc resource scope thực tế vượt hồ sơ cho phép.
+**DC-R1 — Data-scope mismatch release:** actual tenant, dataset, fields, or resource scope exceeds permission record.
 
-**DC-R2 — Bên nhận hoặc workflow không khớp:** recipient hoặc danh tính thực thi không nằm trong binding có thẩm quyền.
+**DC-R2 — Recipient or workflow mismatch:** recipient or executing identity sits outside authoritative bindings.
 
-**DC-R3 — Điều kiện hiệu lực không đạt:** nguồn có thẩm quyền cho thấy hồ sơ không có hiệu lực tại thời điểm phát hành, theo chính sách thời gian và thu hồi đã đặc tả.
+**DC-R3 — Validity condition unmet:** authoritative source shows record was inactive at release time under specified timing and revocation policies.
 
-**DC-R4 — Thiếu chuỗi bằng chứng bắt buộc:** publication đã được ghi nhận nhưng không xác minh được manifest, hồ sơ hoặc liên kết revision; tạo finding về độ bao phủ.
+**DC-R4 — Missing mandatory evidence chain:** publication recorded yet manifest, permission record, or revision linkage cannot be verified; emits a coverage finding.
 
-Cùng use case có thể dùng nhiều rule với mức tác động và tuyến khác nhau. Không ép mọi kết quả vào một boolean “attack”.
+The same use case can use multiple rules with distinct impacts and routes. Never force every result into one boolean "attack."
 
-### 7.3. Mã giả định hướng
+### 7.3. Guiding pseudocode
 
 ```text
 evaluatePublication(event):
@@ -223,71 +223,71 @@ evaluatePublication(event):
     return MATCHED_IN_DECLARED_SCOPE
 ```
 
-Nếu nguồn xác nhận hồ sơ không tồn tại trong phạm vi truy vấn có thẩm quyền, điều đó khác với resolve timeout. Triển khai cần loại kết quả rõ để không nhầm NOT_FOUND với UNKNOWN.
+If an authoritative source confirms the record does not exist within query scope, that differs from a resolution timeout. Implementations need distinct result types to avoid confusing `NOT_FOUND` with `UNKNOWN`.
 
-Mã giả không mô tả một cơ chế phòng ngừa. Tại cổng phát hành, kiểm tra quyền vẫn phải được thực hiện trước hành động theo yêu cầu riêng.
+Pseudocode does not describe a preventive control. At the release gate, permission checks must still precede actions under separate requirements.
 
-### 7.4. Giới hạn của so sánh scope
+### 7.4. Limits of scope comparison
 
-So sánh tập trường cần phiên bản schema và ý nghĩa trường. Một tên trường không đổi nhưng phép biến đổi hoặc nội dung thay đổi có thể cần đánh giá lại.
+Comparing field sets requires schema versions and field semantics. An unchanged field name whose transformation or contents changed may need re-evaluation.
 
-Quyền có điều kiện hoặc tập tài nguyên động không phải lúc nào cũng so sánh được bằng phép trừ tập đơn giản. Có thể cần bộ đánh giá policy hoặc manifest hữu hạn với giới hạn rõ.
+Conditional permissions or dynamic resource sets cannot always be compared via simple set subtraction. Policy evaluators or finite manifests with clear bounds may be required.
 
-Nếu chỉ đánh giá một phần artifact hoặc tài nguyên, alert và báo cáo phải ghi mức đầy đủ đó.
+If only part of an artifact or resource is evaluated, alerts and reports must record that completeness level.
 
-## 8. Thời gian, liên kết sự kiện và dữ liệu thiếu
+## 8. Timing, event linking, and missing data
 
-### 8.1. Định nghĩa từng loại thời gian
+### 8.1. Defining each time type
 
-Cần giữ các mốc:
+Preserve milestones:
 
-- Thời gian phát hành được nguồn có thẩm quyền ghi.
-- Thời gian pipeline tiếp nhận sự kiện.
-- Thời gian đủ dữ liệu để đánh giá rule.
-- Thời gian tạo finding/alert.
-- Thời gian tuyến nhận chấp nhận.
-- Thời gian người phụ trách xác nhận xử lý.
+- Release timestamp recorded by the authoritative source.
+- Pipeline event ingestion timestamp.
+- Timestamp when data suffices for rule evaluation.
+- Finding/alert creation timestamp.
+- Intake route acceptance timestamp.
+- Accountable human acknowledgment timestamp.
 
-Không gọi tất cả là “thời gian phát hiện”. Một evaluator chạy nhanh vẫn có thể phát hiện muộn nếu nguồn không chuyển event trong nhiều giờ.
+Never label all of them "detection time." A fast evaluator can still detect late if sources withhold events for hours.
 
-Với so sánh điều kiện hiệu lực, cần chất lượng đồng hồ và quy tắc sai số. Không coi một chênh lệch nhỏ giữa hai đồng hồ không đạt yêu cầu là bằng chứng chắc chắn vi phạm thời hạn.
+Comparing validity conditions requires clock quality and error-margin rules. Do not treat a tiny skew between two uncalibrated clocks as definitive proof of expiration violation.
 
-### 8.2. Ngân sách chờ dữ liệu
+### 8.2. Data wait budgets
 
-Trong ví dụ, manifest hoặc hồ sơ liên kết có thể đến sau publication event. Detector chờ tối đa **2 phút từ lúc có publication event hợp lệ để xử lý trực tiếp** trước khi kết luận chuỗi bằng chứng bắt buộc chưa đủ và tạo coverage finding.
+In the example, manifests or linked records may arrive after the publication event. The detector waits at most **2 minutes from a valid publication event for live processing** before concluding mandatory evidence is incomplete and emitting a coverage finding.
 
-Đây là ngân sách chờ dữ liệu, không phải thời gian cho phép phát hành ngoài quyền. Kiểm soát phòng ngừa vẫn có điều kiện riêng trước khi mở tải.
+This is a data wait budget, not permission to release unauthorized data. Preventive controls still enforce separate checks before opening downloads.
 
-Khi bằng chứng tới sau:
+When evidence arrives later:
 
-- Trong **10 phút**, hệ thống có thể tái đánh giá trực tiếp và cập nhật finding theo hợp đồng.
-- Quá khoảng đó, chuyển sang đánh giá hồi cứu với thời điểm hành vi và mức trễ rõ.
-- Kết quả quan trọng vẫn có tuyến tiếp nhận phù hợp; không bỏ chỉ vì dữ liệu đến trễ.
-- Không tự thực thi phản ứng của đường LIVE trên hiện trạng mới.
+- Within **10 minutes**, the system can re-evaluate live and update findings per contract.
+- Beyond that, route to retroactive evaluation with true behavior time and explicit lateness.
+- Critical findings still need appropriate intake routes; never drop them solely because data arrived late.
+- Do not automatically execute LIVE-lane responses against newer current state.
 
-Coverage finding ban đầu được giữ lịch sử. Nếu sau đó đủ dữ liệu, ghi kết quả bổ sung và nguồn, không sửa ngược như thể ngay từ đầu đã có kết luận chắc chắn.
+Initial coverage findings remain in history. When complete data arrives later, append the supplemental outcome and sources rather than rewriting history as if certainty existed from the start.
 
-### 8.3. ID, thứ tự và dedup
+### 8.3. IDs, ordering, and deduplication
 
-Dùng publication_ref, artifact_version, grant/approval version và event_id theo hợp đồng. Cùng sự kiện truyền lại không tạo lần phát hành mới.
+Use `publication_ref`, `artifact_version`, grant/approval version, and `event_id` per contract. Redelivering the same event does not create a new release.
 
-Một publication khác hoặc artifact_version khác phải được đánh giá riêng, kể cả cùng tenant và service. Dedup chỉ theo tên file hoặc theo tenant trong một giờ có thể che nhiều sai lệch độc lập.
+Another publication or `artifact_version` must be evaluated separately, even within the same tenant and service. Deduplicating solely by filename or per-tenant-per-hour can hide independent divergences.
 
-Sự kiện lịch sử tới sau cần phục vụ tái dựng, không ghi đè trạng thái hiện hành mới hơn. Cần quy tắc revision và checkpoint phù hợp từng nguồn.
+Late historical events support reconstruction without overwriting newer current state. Source-specific revision and checkpoint rules are required.
 
-### 8.4. Không trộn dữ liệu không tin cậy vào kết luận
+### 8.4. Never mix untrusted data into conclusions
 
-Event sai chữ ký, không xác minh được producer hoặc schema không hợp lệ không trở thành bằng chứng rằng subject đã phát hành dữ liệu.
+Events with bad signatures, unverified producers, or invalid schemas do not prove a subject released data.
 
-Xử lý qua kênh cách ly đã làm sạch và tín hiệu sức khỏe/an ninh cho nguồn đó. Không đặt tên một người do payload tự khai vào alert khẳng định hành vi đã xảy ra.
+Route them through sanitized quarantine channels and source health/security signals. Never put a payload-asserted name into an alert claiming behavior occurred.
 
-Nguồn tạm lỗi, nguồn không đủ tin cậy và nguồn xác nhận “không tồn tại” là ba tình trạng khác nhau.
+Temporarily failing sources, untrusted sources, and authoritative "not found" responses are three distinct states.
 
-## 9. Hợp đồng đầu ra và người tiếp nhận
+## 9. Output contracts and recipients
 
-### 9.1. Alert phải giúp hiểu kết luận
+### 9.1. Alerts must make conclusions understandable
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -314,262 +314,262 @@ Ví dụ:
 }
 ```
 
-Alert không chứa toàn bộ tệp, token tải hoặc URL có bí mật. Tham chiếu bằng chứng không tự cấp quyền xem.
+Alerts omit full files, download tokens, or secret-bearing URLs. Evidence references do not grant viewing permissions.
 
-Mức confidence mô tả độ chắc chắn của kết luận trong phạm vi, không tự là xác suất một con người có động cơ xấu. Tác động tiềm năng và chất lượng bằng chứng nên được biểu diễn riêng.
+Confidence expresses certainty within scope, not the probability a human had malicious intent. Potential impact and evidence quality should be represented separately.
 
-### 9.2. Ai cần tiếp nhận?
+### 9.2. Who needs to receive them?
 
-| Vai trò | Trách nhiệm chính |
-| --- | --- |
-| Owner rủi ro/nghiệp vụ | Xác nhận tác động, scope và mức ưu tiên |
-| Owner use case | Duy trì đặc tả, tiêu chí bật và chất lượng |
-| Owner dữ liệu nguồn | Bảo đảm ngữ nghĩa, phiên bản và chất lượng nguồn |
-| Nhóm detection | Logic, state, kiểm thử và thay đổi rule |
-| Người trực tiếp nhận | Xác minh, triage và chuyển xử lý đúng hạn |
-| Nhóm phản ứng | Thao tác giới hạn tác động theo thẩm quyền |
-| Owner pipeline | Lag, checkpoint, capacity, routing và phục hồi |
+| Role | Primary responsibility |
+|---|---|
+| Risk/business owner | Confirm impact, scope, and priority |
+| Use case owner | Maintain specification, activation criteria, and quality |
+| Source data owner | Ensure semantics, versions, and source quality |
+| Detection team | Logic, state, testing, and rule edits |
+| On-call intake | Verify, triage, and route handling on time |
+| Response team | Execute impact-limiting actions under authority |
+| Pipeline owner | Lag, checkpoints, capacity, routing, and recovery |
 
-Các vai trò có thể do cùng một nhóm đảm nhiệm nếu phù hợp, nhưng trách nhiệm vẫn phải rõ. Không để alert “gửi cho nhóm an ninh” mà không có tuyến, owner hoặc xử lý khi tuyến lỗi.
+Roles can be held by the same team where appropriate, yet accountability must stay explicit. Never route alerts "to the security team" lacking routes, owners, or failure handling.
 
-### 9.3. Phân biệt tạo, chuyển và tiếp nhận
+### 9.3. Separating creation, delivery, and intake
 
-Tạo alert không chứng minh thông báo đã tới. Tuyến nhận chấp nhận không chứng minh người đã đọc. Người xác nhận không chứng minh tác động đã được xử lý.
+Creating an alert does not prove the notification arrived. Intake-route acceptance does not prove a human read it. Human acknowledgment does not prove impact was resolved.
 
-Cần trạng thái, mốc thời gian và retry/escalation cho từng bước. Lỗi chuyển thông báo phải được giám sát qua kênh phù hợp, không chỉ nằm trong chính hàng đợi đang hỏng.
+Track states, timestamps, and retries/escalations per step. Notification failures must be monitored via appropriate paths rather than sitting solely inside the broken queue itself.
 
-Trong ví dụ, mục tiêu vận hành là:
+In the example, operational targets are:
 
-- Ít nhất 99% scope mismatch alert được tạo trong **60 giây sau khi đủ đầu vào**, trong tải công bố.
-- Ít nhất 99% alert ưu tiên cao được tuyến nhận chấp nhận trong **30 giây từ lúc tạo**, trong tải công bố.
-- Coverage finding có ngân sách chờ 2 phút riêng, sau đó chịu ngân sách đánh giá đã đặc tả.
-- Độ trễ thu thập và thời gian tiếp nhận bởi con người được đo riêng.
+- At least 99% of scope mismatch alerts are created within **60 seconds after complete inputs arrive**, under published load.
+- At least 99% of high-priority alerts are accepted by the intake route within **30 seconds of creation**, under published load.
+- Coverage findings carry a separate 2-minute wait budget, then follow specified evaluation budgets.
+- Collection lag and human acknowledgment times are measured separately.
 
-Không cộng các percentile rồi tuyên bố có cùng percentile cho tổng thời gian. Nếu có mục tiêu end-to-end, phải đo trực tiếp trên tập sự kiện và điều kiện đã xác định.
+Never add separate percentiles together and claim the same percentile for total duration. If targeting end-to-end bounds, measure directly across defined event sets and conditions.
 
-## 10. Ngoại lệ, phản ứng và ranh giới bảo mật
+## 10. Exceptions, response, and security boundaries
 
-### 10.1. Ngoại lệ có scope và vòng đời
+### 10.1. Exceptions need scope and lifecycles
 
-Một luồng chuyển dữ liệu thử nghiệm có thể được phép trong môi trường, bên nhận và thời gian cụ thể. Ngoại lệ cần nội dung, owner, thẩm quyền, mốc hết hạn và audit.
+A test data transfer may be allowed for a specific environment, recipient, and duration. Exceptions need content, owner, authority, expiration, and audit.
 
-Không dùng cờ “maintenance=true” do producer tự gửi để bỏ mọi đánh giá. Ngoại lệ tenant A không bao phủ tenant B, phiên bản artifact khác hoặc bên nhận mới.
+Never use a producer-sent `maintenance=true` flag to skip all evaluations. Tenant A exceptions do not cover tenant B, other artifact versions, or new recipients.
 
-Suppression có thể giảm chuyển thông báo lặp cho cùng finding, nhưng không xóa sự kiện, kết quả rule hoặc che finding độc lập.
+Suppressions can throttle duplicate notifications for the same finding, but must not delete events, rule results, or hide independent findings.
 
-### 10.2. Playbook không vượt quá bằng chứng
+### 10.2. Playbooks must not outrun evidence
 
-Một playbook cho use case minh họa có thể:
+A playbook for the illustrative use case might:
 
-1. Xác minh nguồn, publication, artifact_version và mức đầy đủ.
-2. Đọc hồ sơ cho phép đúng thời điểm, kiểm tra những chiều không khớp.
-3. Xác minh quyền tải hiện hành và việc dữ liệu đã được chuyển nếu có nguồn.
-4. Giới hạn quyền tải hoặc luồng liên quan theo chính sách và thẩm quyền.
-5. Đối soát các publication khác có liên quan trong scope được phép.
-6. Giữ bằng chứng tối thiểu và ghi kết luận, tác động, giới hạn.
+1. Verify source, publication, `artifact_version`, and completeness.
+2. Read the exact point-in-time permission record; inspect mismatched dimensions.
+3. Verify current download permissions and whether data transferred if sources exist.
+4. Restrict download access or related flows per policy and authority.
+5. Reconcile related publications within permitted scope.
+6. Preserve minimum evidence and record conclusions, impacts, and bounds.
 
-Đóng khả năng tải không thu hồi được dữ liệu đã nhận. Một coverage finding không đủ để quy kết bên nhận đã nhận dữ liệu trái phép.
+Closing download capability does not recall data already received. A coverage finding alone is insufficient to accuse a recipient of unauthorized data receipt.
 
-### 10.3. Tự động hóa cần hợp đồng riêng
+### 10.3. Automation needs a separate contract
 
-Nếu tự động khóa đường tải, service phản ứng cần xác minh nguồn alert, quyền thao tác, trạng thái hiện hành, scope, chống lặp và điều kiện dừng.
+If automatically blocking download paths, response services must verify alert source, action permissions, current state, scope, anti-repeat, and stop conditions.
 
-Không dùng alert như credential. Không thực thi nội dung lệnh từ trường message hoặc lý do tự do. Playbook và hành động được lấy từ catalog có kiểm soát.
+Never treat alerts as credentials. Never execute commands from free-text message or reason fields. Playbooks and actions come from governed catalogs.
 
-Không tự thu hồi mọi quyền của service khi chỉ có một record thiếu metadata. Chính sách phản ứng phải cân nhắc tác động, độ chắc chắn và đường phục hồi.
+Never revoke all of a service's permissions over one record missing metadata. Response policies must balance impact, certainty, and recovery paths.
 
-### 10.4. Quyền truy vấn và lưu giữ
+### 10.4. Query permissions and retention
 
-Quyền đọc alert, manifest, lịch sử approval và dữ liệu điều tra được phân theo tenant, nhiệm vụ và mức chi tiết.
+Permissions to read alerts, manifests, approval histories, and investigative data are scoped by tenant, role, and detail level.
 
-Các truy cập nhạy cảm, đổi rule, ngoại lệ và phản ứng cần logging/audit tối thiểu. Không ghi token, cookie, URL tải có bí mật hoặc nội dung báo cáo vào bằng chứng thông thường.
+Sensitive accesses, rule changes, exceptions, and responses need minimum logging/auditing. Never put tokens, cookies, secret-bearing download URLs, or report contents into routine evidence.
 
-Evidence, alert, state trung gian, dữ liệu cách ly và export điều tra đều cần lịch lưu. Dữ liệu phục vụ detection không được mặc định giữ vô hạn.
+Evidence, alerts, intermediate states, quarantined data, and investigative exports all need retention schedules. Detection data must not default to infinite retention.
 
-## 11. Bộ yêu cầu bảo mật mẫu
+## 11. Sample security requirement set
 
-Bộ yêu cầu sau dành cho use case DC-EXPORT-SCOPE-01.
+These requirements apply to use case DC-EXPORT-SCOPE-01.
 
-| Mã | Yêu cầu và tiêu chí đo | Rủi ro | Điểm thực thi, owner |
-| --- | --- | --- | --- |
-| DU-01 | Use case có ID/phiên bản, rủi ro, tài sản, giả thuyết, scope, phần chưa bao phủ, owner và tiêu chí bật/ngừng | R-01, R-02, R-04 | Catalog và thiết kế; owner use case |
-| DU-02 | Từng nguồn có ngữ nghĩa, principal phát, schema, scope, revision và điều kiện tin cậy; field actor/tenant/recipient không lấy nguyên từ input chưa xác minh | R-04, R-07 | Producer, collector, normalizer; owner nguồn |
-| DU-03 | So sánh dùng artifact_version và hồ sơ cho phép có thẩm quyền tại thời điểm phát hành; NOT_FOUND đã xác minh khác UNKNOWN do lỗi nguồn | R-03, R-04, R-05 | Resolver và state lịch sử; nhóm dữ liệu |
-| DU-04 | DC-R1 đến DC-R4 phân biệt scope mismatch, matched in scope và coverage finding; không suy ALLOW hoặc file ready thành phát hành/xác nhận nhận dữ liệu | R-01, R-02, R-04 | Rule evaluator; nhóm detection |
-| DU-05 | Chờ dữ liệu liên kết tối đa 2 phút trước coverage finding; tái đánh giá trực tiếp tới 10 phút, dữ liệu muộn hơn có đường hồi cứu và lịch sử kết luận | R-04, R-05, R-08 | Correlator; nhóm detection |
-| DU-06 | Trong tải công bố, 99% scope mismatch alert được tạo trong 60 giây từ lúc đủ đầu vào; lag nguồn và end-to-end được báo riêng | R-06 | Evaluator và metric; owner pipeline |
-| DU-07 | Trong tải công bố, 99% alert ưu tiên cao được tuyến nhận chấp nhận trong 30 giây từ lúc tạo; mỗi tuyến có owner, trạng thái lỗi và escalation | R-06 | Router, queue, người trực; nhóm vận hành |
-| DU-08 | Sự kiện phát hành bắt buộc trong phạm vi không sampling; theo dõi gap, lag, schema lỗi, heartbeat và độ tươi nguồn; thiếu dữ liệu không báo trạng thái đã kiểm tra đủ | R-04, R-06 | Audit pipeline và health; owner nguồn |
-| DU-09 | Truyền lại cùng event không tạo publication/finding mới sai; publication, artifact_version hoặc scope độc lập vẫn được đánh giá | R-04, R-05 | Dedup và finding store; nhóm detection |
-| DU-10 | Ngoại lệ/suppression có scope, thẩm quyền, owner, thời hạn và audit; không do input sự kiện tự quyết định; hết hạn phải đánh giá lại | R-01, R-05 | Exception registry; owner use case |
-| DU-11 | Alert/evidence không có bí mật hoặc payload báo cáo đầy đủ; đọc, xuất, đổi rule và phản ứng được phân quyền; state và bằng chứng có vòng đời | R-07 | IAM, kho evidence, serializer; nhóm dữ liệu |
-| DU-12 | Nghiệm thu có ca dương, âm, biên, dữ liệu thiếu/giả/trễ, tải, routing và phục hồi; từng yêu cầu có test và bằng chứng | R-04, R-05, R-06, R-08 | Bộ test và release gate; nhóm kiểm thử |
-| DU-13 | Replay/restore giữ ID, phiên bản và provenance; dữ liệu hồi cứu không tự đi vào phản ứng LIVE; mở lại sau đối soát state/checkpoint | R-08 | Replay và runbook; owner pipeline |
-| DU-14 | Mỗi trạng thái vận hành có tiêu chí, owner và health; thay đổi nguồn/rule/ngoại lệ có phiên bản, đánh giá tác động và kiểm thử hồi quy | R-04, R-05, R-06 | Quản lý vòng đời; owner use case |
-| DU-15 | Detection không thay kiểm soát phòng ngừa; phản ứng nếu có xác minh nguồn, quyền, scope, độ mới và chống lặp trước thay đổi khả năng tải | R-01, R-07, R-08 | Cổng phát hành, response service; nhóm phân quyền |
+| ID | Requirement and measurable criteria | Risk | Enforcement point, owner |
+|---|---|---|---|
+| DU-01 | Use case has ID/version, risks, assets, hypothesis, scope, uncovered gaps, owner, and enable/retire criteria | R-01, R-02, R-04 | Catalog and design; use case owner |
+| DU-02 | Each source has semantics, emitter principal, schema, scope, revision, and trust conditions; actor/tenant/recipient never copied from unverified inputs | R-04, R-07 | Producer, collector, normalizer; source owner |
+| DU-03 | Comparisons use `artifact_version` and authoritative permission records at release time; verified NOT_FOUND differs from source-error UNKNOWN | R-03, R-04, R-05 | Resolver and historical state; data team |
+| DU-04 | DC-R1 through DC-R4 distinguish scope mismatch, matched in scope, and coverage findings; never infer ALLOW or file-ready as released/received | R-01, R-02, R-04 | Rule evaluator; detection team |
+| DU-05 | Wait up to 2 minutes for linked data before coverage finding; live re-evaluate up to 10 minutes; later data takes retroactive path with conclusion history | R-04, R-05, R-08 | Correlator; detection team |
+| DU-06 | Under published load, 99% of scope mismatch alerts created within 60 seconds once inputs complete; source lag and end-to-end reported separately | R-06 | Evaluator and metrics; pipeline owner |
+| DU-07 | Under published load, 99% of high-priority alerts accepted by intake route within 30 seconds of creation; every route has owner, error states, and escalation | R-06 | Router, queues, on-call; operations team |
+| DU-08 | Mandatory release events in scope are unsampled; monitor gaps, lag, schema errors, heartbeats, and source freshness; missing data never reports checked-complete | R-04, R-06 | Audit pipeline and health; source owner |
+| DU-09 | Redelivering identical events creates no false releases/findings; independent publications, `artifact_version`, or scopes still evaluate | R-04, R-05 | Dedup and finding store; detection team |
+| DU-10 | Exceptions/suppressions have scope, authority, owner, expiration, and audit; never self-asserted by event inputs; expiry forces re-evaluation | R-01, R-05 | Exception registry; use case owner |
+| DU-11 | Alerts/evidence omit secrets and full report payloads; read, export, rule edits, and responses are authorized; state and evidence have lifecycles | R-07 | IAM, evidence store, serializer; data team |
+| DU-12 | Acceptance includes positive, negative, boundary, missing/spoofed/late data, load, routing, and recovery; every requirement has tests and evidence | R-04, R-05, R-06, R-08 | Test suite and release gate; QA/testing team |
+| DU-13 | Replay/restore preserves IDs, versions, and provenance; retroactive data never enters LIVE responses automatically; reopen after state/checkpoint reconciliation | R-08 | Replay and runbooks; pipeline owner |
+| DU-14 | Each operational state has criteria, owner, and health; changes to sources/rules/exceptions require versioning, impact review, and regression tests | R-04, R-05, R-06 | Lifecycle management; use case owner |
+| DU-15 | Detection does not replace preventive controls; automated responses verify source, authority, scope, freshness, and anti-repeat before altering download access | R-01, R-07, R-08 | Release gate, response service; authorization team |
 
-Các chỉ tiêu DU-06 và DU-07 cần tải, môi trường, tập đo và cách xử lý lỗi được công bố. Không bỏ các ca chậm khỏi mẫu để giữ số liệu đẹp.
+Targets DU-06 and DU-07 require published load, environment, measurement set, and error-handling rules. Never drop slow outliers from samples to beautify metrics.
 
-DU-08 không chứng minh toàn hệ thống không có đường tải khác. Cần kiểm kê, kiểm soát đường ngoài cổng và thể hiện phần chưa bao phủ.
+DU-08 does not prove the entire system lacks off-gate download paths. Inventory, off-gate controls, and uncovered-gap reporting remain necessary.
 
-### 11.1. Ví dụ truy vết yêu cầu
+### 11.1. Requirement traceability example
 
-| Rủi ro | Rule | Yêu cầu | Thành phần | Bằng chứng nghiệm thu |
-| --- | --- | --- | --- | --- |
-| R-01 dữ liệu vượt scope | DC-R1 | DU-03, DU-04 | Manifest resolver, scope comparator | Artifact có trường ngoài hồ sơ được phát hiện |
-| R-02 sai bên nhận | DC-R2 | DU-02, DU-04 | Cổng phát hành, recipient binding | Bên nhận ngoài scope tạo alert đúng tenant |
-| R-03 hồ sơ hết hiệu lực | DC-R3 | DU-03 | Lịch sử quyền, nguồn thời gian | So sánh trước/tại/sau mốc hiệu lực |
-| R-04 thiếu dữ liệu | DC-R4 | DU-05, DU-08 | Correlator, health signal | Coverage finding sau ngân sách chờ |
-| R-06 không được tiếp nhận | Các rule | DU-06, DU-07 | Evaluator, router | Độ trễ và escalation khi tuyến lỗi |
-| R-08 replay sai tác động | Các rule | DU-13, DU-15 | Replay, response service | Không đổi quyền từ lịch sử chưa được cho phép |
+| Risk | Rule | Requirement | Component | Acceptance evidence |
+|---|---|---|---|---|
+| R-01 out-of-scope data | DC-R1 | DU-03, DU-04 | Manifest resolver, scope comparator | Artifacts with out-of-record fields are detected |
+| R-02 wrong recipient | DC-R2 | DU-02, DU-04 | Release gate, recipient binding | Out-of-scope recipient triggers properly tenanted alert |
+| R-03 expired record | DC-R3 | DU-03 | Permission history, time source | Comparisons before/at/after effective milestones |
+| R-04 missing data | DC-R4 | DU-05, DU-08 | Correlator, health signals | Coverage finding after wait budget |
+| R-06 missed intake | All rules | DU-06, DU-07 | Evaluator, router | Latency and escalation on route failures |
+| R-08 replay mis-impact | All rules | DU-13, DU-15 | Replay, response service | No permission edits from unauthorized historical replays |
 
-Truy vết cần đi được cả hai chiều: từ rủi ro tới test và từ một alert tới rule, use case, yêu cầu và nguồn bằng chứng.
+Traceability must work bidirectionally: from risks to tests, and from an alert to its rule, use case, requirements, and evidence sources.
 
-## 12. Ma trận nghiệm thu
+## 12. Acceptance matrix
 
-Dùng dữ liệu giả, bên nhận kiểm thử và môi trường có kiểm soát. Kết quả kỳ vọng phải được xác định độc lập với chính truy vấn đang được kiểm thử.
+Use synthetic data, test recipients, and controlled environments. Expected outcomes must be established independently of the exact query under test.
 
-| Ca | Điều kiện và thao tác | Kết quả mong đợi | Yêu cầu |
-| --- | --- | --- | --- |
-| AT-01 | Artifact, bên nhận, workflow và hồ sơ đều khớp, đúng thời điểm | MATCHED_IN_DECLARED_SCOPE; không gắn nhãn phát hành vượt scope | DU-03, DU-04 |
-| AT-02 | Artifact có trường hoặc dataset vượt hồ sơ | DC-R1 phát hiện đúng chiều sai lệch và phiên bản | DU-03, DU-04 |
-| AT-03 | Bên nhận hoặc executor không đúng binding | DC-R2 tạo alert đúng principal, tenant và phạm vi | DU-02, DU-04 |
-| AT-04 | Phát hành trước, tại và sau mốc hiệu lực/thu hồi theo hợp đồng | DC-R3 dùng đúng lịch sử và quy tắc thời gian; sai số không được che giấu | DU-03 |
-| AT-05 | File ready hoặc ALLOW nhưng chưa có xác nhận mở tải | Không dùng làm bằng chứng đã phát hành trong use case này | DU-04 |
-| AT-06 | Hồ sơ không tồn tại đã được nguồn xác nhận; đối chứng là nguồn timeout | Phân biệt thiếu quyền có căn cứ với UNKNOWN/coverage | DU-03, DU-04 |
-| AT-07 | Manifest tới sau publication trong ngân sách, sau 2 phút và quá 10 phút | Chờ/cập nhật/hồi cứu đúng chính sách, không kết luận giả | DU-05 |
-| AT-08 | Cùng event được truyền lại, publication mới cùng service, artifact_version khác | Dedup bản trùng, vẫn đánh giá trường hợp độc lập | DU-09 |
-| AT-09 | Event sai nguồn, actor/tenant tự khai hoặc manifest không xác minh được | Không thành bằng chứng hành vi; cách ly và tín hiệu chất lượng phù hợp | DU-02, DU-08 |
-| AT-10 | Nhiều tenant trùng tên file và tên hiển thị | Join đúng ref/scope, không trộn bằng chứng chéo tenant | DU-02, DU-09 |
-| AT-11 | Policy mới cho phép sau hành vi hoặc bị thu hồi sau hành vi hợp lệ | Không dùng hiện trạng để kết luận sai về thời điểm cũ | DU-03 |
-| AT-12 | Ngoại lệ đúng scope; đối chứng là khác recipient hoặc đã hết hạn | Chỉ áp dụng phạm vi hợp lệ, không suppression mọi finding | DU-10 |
-| AT-13 | Tải trong mức công bố, lag riêng ở nguồn, rule và routing | Đo đúng từng phần; nhận ra chậm và không loại ca lỗi khỏi mẫu | DU-06, DU-07, DU-08 |
-| AT-14 | Tuyến nhận lỗi, callback timeout, người chưa xác nhận | Retry/escalation có giới hạn, không nhầm delivery với human ack | DU-07 |
-| AT-15 | Tenant A tra evidence tenant B, alert có chuỗi đánh dấu bí mật giả | Bị chặn theo quyền, không lộ bí mật hoặc payload | DU-11 |
-| AT-16 | Rule/state lỗi và nguồn ngừng heartbeat dù không có event | Trạng thái suy giảm rõ, không báo đã quan sát bình thường | DU-08, DU-14 |
-| AT-17 | Restore checkpoint cũ và replay event đã xử lý | Không đếm lặp sai; lịch sử không tự kích hoạt phản ứng LIVE | DU-13 |
-| AT-18 | Alert cũ/giả/trùng được gửi tới service phản ứng | Không đổi quyền nếu chưa đủ thẩm quyền, nguồn và hiện trạng | DU-15 |
-| AT-19 | Nguồn đổi schema hoặc ý nghĩa field nhưng tên không đổi | Phát hiện tác động, yêu cầu cập nhật hợp đồng và kiểm thử | DU-02, DU-12, DU-14 |
-| AT-20 | Manifest chỉ xác minh được một phần artifact hoặc đường phát hành | Kết luận và độ bao phủ giới hạn đúng, không tuyên bố kiểm tra toàn bộ | DU-01, DU-04, DU-08 |
+| Case | Conditions and actions | Expected outcome | Requirement |
+|---|---|---|---|
+| AT-01 | Artifact, recipient, workflow, and record all match at exact time | `MATCHED_IN_DECLARED_SCOPE`; not labeled out-of-scope release | DU-03, DU-04 |
+| AT-02 | Artifact has fields or dataset exceeding record | DC-R1 detects exact mismatch dimension and version | DU-03, DU-04 |
+| AT-03 | Recipient or executor mismatches binding | DC-R2 emits alert with accurate principal, tenant, and scope | DU-02, DU-04 |
+| AT-04 | Release before, at, and after validity/revocation milestones per contract | DC-R3 uses accurate history and time rules; tolerances not hidden | DU-03 |
+| AT-05 | File ready or ALLOW without confirmation of opened download | Not used as proof of release in this use case | DU-04 |
+| AT-06 | Source confirms record absent; control case has source timeout | Distinguishes substantiated missing permission from UNKNOWN/coverage | DU-03, DU-04 |
+| AT-07 | Manifest arrives after publication within budget, past 2m, and past 10m | Wait/update/retroactive per policy without false conclusions | DU-05 |
+| AT-08 | Same event redelivered, new publication same service, different `artifact_version` | Deduplicates repeats while evaluating independent cases | DU-09 |
+| AT-09 | Wrong-source events, self-asserted actor/tenant, or unverified manifest | Does not become behavioral proof; quarantined with quality signals | DU-02, DU-08 |
+| AT-10 | Multiple tenants sharing filenames and display names | Joins exact refs/scopes without cross-tenant evidence mixing | DU-02, DU-09 |
+| AT-11 | New policy allows afterward or revoked after valid activity | Never uses current state to misjudge historical timestamps | DU-03 |
+| AT-12 | Exact-scope exception; control cases with different recipient or expired | Applies only to valid scope; avoids suppressing all findings | DU-10 |
+| AT-13 | Published load, targeted lag injected at source, rule, and routing | Measures segments accurately; flags slowness without dropping outliers | DU-06, DU-07, DU-08 |
+| AT-14 | Intake route fails, callback times out, human unacknowledged | Bounded retry/escalation; delivery not confused with human ack | DU-07 |
+| AT-15 | Tenant A reads tenant B evidence; alert has synthetic secret markers | Blocked by permissions; leaks no secrets or payloads | DU-11 |
+| AT-16 | Rule/state fails and source drops heartbeats even with zero events | Explicit degraded state; never reports normal observation | DU-08, DU-14 |
+| AT-17 | Restore old checkpoint and replay processed events | No wrong double-counts; history never triggers LIVE responses | DU-13 |
+| AT-18 | Stale/spoofed/duplicate alerts sent to response service | No permission changes lacking sufficient authority, source, and current state | DU-15 |
+| AT-19 | Source alters schema or field semantics while keeping names unchanged | Impact detected; requires contract updates and testing | DU-02, DU-12, DU-14 |
+| AT-20 | Manifest verifies only part of artifact or release path | Conclusions and coverage bounded accurately; never claims full checks | DU-01, DU-04, DU-08 |
 
-Một bộ test chỉ có ca dương không cho biết rule có phân biệt được hành vi hợp lệ. Một bộ test chỉ giả lập output của evaluator không chứng minh nguồn và đường tiếp nhận hoạt động.
+A test suite with only positive cases fails to show whether rules distinguish legitimate behavior. A test suite mocking only evaluator outputs fails to prove sources and intake paths work.
 
-Bằng chứng nên gồm event/manifest đã làm sạch, hồ sơ cho phép và phiên bản, kết quả đánh giá, alert, trạng thái delivery và trạng thái quyền kiểm thử. Không đưa tệp dữ liệu thật hoặc token tải thật vào báo cáo test.
+Evidence should include sanitized events/manifests, permission records and versions, evaluation outcomes, alerts, delivery statuses, and test permission checks. Never put real data files or live download tokens into test reports.
 
-## 13. Đánh giá hiệu quả và lựa chọn danh mục use case
+## 13. Measuring effectiveness and curating use case catalogs
 
-### 13.1. Tách các lớp độ bao phủ
+### 13.1. Separating coverage layers
 
-| Lớp | Câu hỏi |
-| --- | --- |
-| Tài sản/đường đi | Những dữ liệu, danh tính và đường phát hành nào thuộc scope? |
-| Nguồn | Các điểm đó có phát đúng dữ liệu, có gap hoặc sampling không? |
-| Ngữ nghĩa | Manifest, quyền và thời gian có đủ để kết luận không? |
-| Rule | Điều kiện rủi ro nào đã được triển khai và kiểm thử? |
-| Vận hành | Finding có tới đúng người và được xử lý không? |
-| Phục hồi | Sau lỗi, kết quả có còn đúng và không gây tác động lặp không? |
+| Layer | Question |
+|---|---|
+| Assets/paths | Which data, identities, and release paths fall in scope? |
+| Sources | Do those points emit accurate data without gaps or sampling? |
+| Semantics | Are manifests, permissions, and times enough to conclude? |
+| Rules | Which risk conditions are implemented and tested? |
+| Operations | Do findings reach the right people and get handled? |
+| Recovery | After failures, do results stay accurate without repeat side effects? |
 
-Không dùng số lượng rule làm thước đo duy nhất. Mười rule cùng nhìn một nguồn thiếu dữ liệu không tạo ra độ bao phủ của mười đường khác nhau.
+Never use rule counts as the sole metric. Ten rules watching the same data-starved source do not provide the coverage of ten distinct paths.
 
-### 13.2. Precision, recall và tập có nhãn
+### 13.2. Precision, recall, and labeled sets
 
-Chỉ số trên tập kiểm thử cần ground truth rõ: trường hợp nào thực sự có sai lệch scope theo hồ sơ và thời điểm đã biết.
+Metrics on test sets need clear ground truth: which cases actually had scope divergence per known records and timestamps.
 
-Kết quả đó giúp so sánh phiên bản trong phạm vi tập mẫu, không chứng minh phát hiện được mọi hành vi thực tế. Các ca thiếu dữ liệu, chưa điều tra xong và ngoài scope cần được tách riêng.
+Those results compare versions within sample sets rather than proving all real-world behavior is caught. Cases with missing data, unfinished triage, or out-of-scope traits must be separated.
 
-Không coi mọi alert đóng với lý do “đã được phép” là rule lỗi nếu mục tiêu của rule là phát hiện thay đổi cần rà soát. Ngược lại, use case đã định nghĩa scope mismatch thì không được ghi nhận thành công chỉ vì tạo nhiều alert.
+Never treat every alert closed as "authorized" as a broken rule if the rule's goal is flagging changes needing review. Conversely, a use case defined as scope mismatch cannot claim success merely for generating lots of alerts.
 
-### 13.3. Ví dụ danh mục không gộp thành một rule lớn
+### 13.3. Example catalog without merging into one giant rule
 
-| Use case | Câu hỏi phát hiện | Nguồn quyết định |
-| --- | --- | --- |
-| Xuất vượt scope | Đã mở khả năng tải ngoài hồ sơ cho phép chưa? | Cổng phát hành, manifest, quyền lịch sử |
-| Thất bại xác thực bất thường | Có mẫu thử bằng chứng cần điều tra không? | Kết quả xác thực theo attempt và metadata đáng tin |
-| Quyền nhạy cảm xuất hiện lại | Có cấp lại sau thu hồi hoặc state lùi không? | Nguồn quyền, revision, lịch sử thay đổi |
+| Use case | Detection question | Decisive sources |
+|---|---|---|
+| Out-of-scope export | Was download access opened outside permission records? | Release gate, manifests, historical permissions |
+| Anomalous auth failures | Is there an attempt pattern warranting review? | Attempt-level auth results and trusted metadata |
+| Reappearing sensitive privileges | Were privileges re-granted post-revocation or state rollback? | Permission source, revisions, change history |
 
-Các use case có thể dùng chung identity resolver hoặc pipeline. Chúng vẫn có ý nghĩa, window, người tiếp nhận và bằng chứng khác nhau.
+Use cases can share identity resolvers or pipelines. They still have distinct meanings, windows, recipients, and evidence.
 
-### 13.4. Tác động tới mục tiêu bảo mật
+### 13.4. Impact on security objectives
 
-Cần theo dõi thời gian từ hành vi tới tiếp nhận, thời gian giảm tác động, phần chưa biết và các sai lệch bị bỏ sót trong phạm vi có thể xác minh.
+Track time from behavior to intake, impact-reduction time, unknowns, and missed divergences within verifiable scope.
 
-Alert count tăng không tự là an toàn tăng. Alert count giảm cũng không tự là rủi ro giảm nếu nguồn bị hỏng, ngoại lệ mở rộng hoặc người trực bỏ qua cảnh báo.
+Rising alert counts do not equal rising security. Falling alert counts also do not equal falling risk if sources broke, exceptions widened, or responders ignored alerts.
 
-## 14. Vòng đời use case và quản lý thay đổi
+## 14. Use case lifecycle and change management
 
-### 14.1. Các trạng thái có tiêu chí
+### 14.1. States with entry/exit criteria
 
 ```mermaid
 stateDiagram-v2
     [*] --> PROPOSED
-    PROPOSED --> DATA_READY: Đủ hợp đồng nguồn và scope
-    DATA_READY --> VALIDATING: Có logic và bộ ca kiểm thử
-    VALIDATING --> ACTIVE: Đạt tiêu chí và sẵn sàng tiếp nhận
-    ACTIVE --> DEGRADED: Không còn đáp ứng giả định hoặc vận hành
-    DEGRADED --> ACTIVE: Khôi phục và kiểm chứng lại
-    ACTIVE --> RETIRED: Rủi ro hoặc kiểm soát thay đổi có quyết định
+    PROPOSED --> DATA_READY: Complete source contracts and scope
+    DATA_READY --> VALIDATING: Logic and test suite ready
+    VALIDATING --> ACTIVE: Meets criteria and intake ready
+    ACTIVE --> DEGRADED: Assumptions or operations no longer met
+    DEGRADED --> ACTIVE: Recovered and re-verified
+    ACTIVE --> RETIRED: Decision on changed risk or controls
     RETIRED --> [*]
 ```
 
-Có thể có giai đoạn shadow nếu kế hoạch cần, với owner và điều kiện kết thúc. “Chạy một tuần không có alert” không đủ để chứng minh use case đúng hoặc sẵn sàng.
+Shadow phases can exist if planned, with owners and end criteria. "Ran one week with zero alerts" does not prove a use case is accurate or ready.
 
-ACTIVE cần logic đạt nghiệm thu, nguồn và health hoạt động, quyền truy vấn được xác định, tuyến nhận và playbook có người chịu trách nhiệm. DEGRADED cần mô tả phần mất khả năng; các rule còn đủ đầu vào có thể tiếp tục theo chính sách.
+`ACTIVE` requires passing acceptance logic, working sources and health, defined query permissions, and accountable intake routes and playbooks. `DEGRADED` must describe lost capabilities; rules with intact inputs may continue per policy.
 
-### 14.2. Thay đổi có thể làm use case hỏng
+### 14.2. Changes that can break use cases
 
-Ngoài sửa rule, cần xem xét:
+Beyond editing rules, inspect:
 
-- Nguồn đổi schema hoặc ý nghĩa của outcome.
-- Service identity, tenant routing hoặc recipient model đổi.
-- Policy, role hoặc workflow có cách diễn giải mới.
-- Archive, retention hoặc khóa tham chiếu làm mất lịch sử.
-- Tuyến người trực, quyền evidence hoặc response service đổi.
-- Scope sản phẩm có thêm đường tải ngoài cổng.
+- Sources changing schemas or outcome meanings.
+- Identity services, tenant routing, or recipient models changing.
+- Policies, roles, or workflows gaining new interpretations.
+- Archives, retention, or reference keys losing history.
+- On-call routes, evidence permissions, or response services changing.
+- Product scope adding off-gate download paths.
 
-Mỗi thay đổi cần đánh giá tác động và kiểm thử phù hợp. Giữ ID/phiên bản cũ để giải thích alert lịch sử; không dùng logic hiện tại để viết lại kết luận quá khứ mà không ghi tái đánh giá.
+Every change needs impact review and matching tests. Preserve old IDs/versions to explain historical alerts; never use current logic to rewrite past conclusions without noting re-evaluation.
 
-### 14.3. Phục hồi sau lỗi
+### 14.3. Recovery after failures
 
-Khôi phục state và checkpoint nhất quán, đối soát đầu vào, ID, revision và dữ liệu liên kết. Dựng projection cách ly nếu cần trước khi phục vụ LIVE.
+Restore state and checkpoints consistently, reconciling inputs, IDs, revisions, and linked data. Build isolated projections if needed before serving LIVE.
 
-Nếu thiếu dữ liệu cần thiết, báo phạm vi suy giảm và giữ kết luận chưa biết. Không tự tạo event giả để làm chuỗi bằng chứng trông đầy đủ.
+If required data is missing, report degraded scope and keep conclusions undetermined. Never fabricate synthetic events to make evidence chains look complete.
 
-Replay có thể tìm ra sai lệch cũ quan trọng; kết quả vẫn cần được tiếp nhận với thời gian hành vi thật, độ trễ và điều kiện phản ứng phù hợp hiện trạng.
+Replays may uncover significant old divergences; outcomes still require intake with true behavior timestamps, explicit lateness, and response conditions appropriate to current state.
 
-### 14.4. Ngừng use case
+### 14.4. Retiring use cases
 
-Ngừng khi có lý do rõ, chẳng hạn sản phẩm đã bỏ đường dữ liệu hoặc use case được thay thế. Cần xác định rủi ro còn lại, use case thay thế nếu có, owner và cách lưu lịch sử.
+Retire with explicit rationale—such as product removing the data path or a superseding use case. Document residual risk, replacement use cases if any, owners, and historical retention.
 
-Không xóa rule vì “ít alert” khi chưa biết đó là ít rủi ro, thiếu dữ liệu hay detector lỗi.
+Never delete a rule for "few alerts" without knowing whether it reflects low risk, missing data, or broken detectors.
 
-## 15. Lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Vì sao không đáp ứng | Cách sửa |
-| --- | --- | --- |
-| Use case chỉ là tên truy vấn | Thiếu rủi ro, scope, owner và nghiệm thu | Hồ sơ gắn từ rủi ro tới xử lý |
-| Có log là coi quan sát đủ | Log có thể thiếu ngữ nghĩa hoặc đường đi | Hợp đồng nguồn và bản đồ độ bao phủ |
-| File ready được coi đã phát hành | Nhầm trạng thái dữ liệu | Định nghĩa mốc đủ điều kiện rõ |
-| ALLOW được coi đã chuyển dữ liệu | Nhầm quyết định với kết quả | Nguồn thực thi và loại bằng chứng |
-| Approval timeout được coi không có quyền | Kết luận vượt dữ liệu | UNKNOWN và coverage finding riêng |
-| Luôn so với policy mới nhất | Sai ngữ nghĩa thời điểm lịch sử | Phiên bản và trạng thái tại thời điểm hành vi |
-| Một ngoại lệ bỏ mọi rule | Che sai lệch mới hoặc khác scope | Scope, thời hạn và audit ngoại lệ |
-| Chỉ đo evaluator latency | Bỏ lag nguồn và tuyến nhận | Đo từng chặng và end-to-end riêng |
-| Có alert nghĩa là đã xử lý | Không có bằng chứng tiếp nhận/phản ứng | Trạng thái, owner và escalation |
-| Nhiều alert nghĩa là use case hiệu quả | Có thể là nhiễu hoặc lỗi nguồn | Đo chất lượng, độ bao phủ và tác động |
-| Detection thay kiểm tra quyền | Chấp nhận dữ liệu đi sai rồi mới biết | Phòng ngừa và phát hiện có yêu cầu riêng |
-| Replay đi thẳng vào phản ứng | Tác động sai trên hiện trạng mới | Chế độ hồi cứu, quyền và kiểm tra lại |
+| Mistake | Why it fails | Fix |
+|---|---|---|
+| Use case is just a query name | Lacks risk, scope, owner, and acceptance | Profile linking risk to handling |
+| Having logs means enough visibility | Logs may lack semantics or paths | Source contracts and coverage maps |
+| File ready treated as released | Confuses data states | Explicit qualifying milestone definitions |
+| ALLOW treated as data transferred | Confuses decisions with outcomes | Execution sources and evidence types |
+| Approval timeout treated as unauthorized | Overclaims beyond data | Separate UNKNOWN and coverage findings |
+| Always compare against latest policy | Wrong historical point-in-time meaning | Point-in-time versions and states |
+| One exception skips all rules | Hides new or different-scope divergence | Scoped, expiring, audited exceptions |
+| Measure only evaluator latency | Hides source lag and intake routes | Separate per-stage and end-to-end metrics |
+| Having alerts means handled | Lacks intake/response evidence | Statuses, owners, and escalations |
+| Lots of alerts means effective use case | May be noise or broken sources | Measure quality, coverage, and impact |
+| Detection replaces permission checks | Accepts wrong data going out first | Separate requirements for prevention and detection |
+| Replay feeds straight into responses | Wrong impacts on newer state | Retroactive mode, permissions, and re-verification |
 
-## 16. Bài tập vận dụng
+## 16. Applied exercise
 
-Một nhóm đặt tên use case là “data exfiltration”, nhưng chỉ có truy vấn đếm tác vụ export. Nó xem mỗi tác vụ hoàn tất là dữ liệu đã được nhận, mặc định approval timeout là không được phép và gửi mọi alert vào một hộp không có owner. Sau restore, rule replay lại có thể tự khóa quyền tải hiện hành.
+A team names a use case "data exfiltration," yet has only a query counting export jobs. It treats every completed job as data received by recipients, defaults approval timeouts to unauthorized, and sends all alerts to an unowned inbox. After a restore, replayed rules can auto-lock current download permissions.
 
-Hãy xây dựng:
+Design:
 
-1. Mục tiêu, giả thuyết, scope và phần chưa bao phủ có thể kiểm chứng.
-2. Hợp đồng dữ liệu phân biệt tác vụ, artifact, mở tải và chuyển giao.
-3. Ba rule có ngữ nghĩa, trạng thái UNKNOWN và nguồn bằng chứng rõ.
-4. Sáu yêu cầu có mã, ngưỡng, owner, điểm thực thi và test.
-5. Ma trận gồm ca dương, âm, thiếu dữ liệu, lệch thời gian và lỗi routing.
-6. Điều kiện ACTIVE/DEGRADED cùng kế hoạch replay không gây phản ứng sai.
+1. Verifiable objective, hypothesis, scope, and uncovered gaps.
+2. A data contract separating jobs, artifacts, download-open, and transfer.
+3. Three rules with clear semantics, UNKNOWN statuses, and evidence sources.
+4. Six requirements with IDs, thresholds, owners, enforcement points, and tests.
+5. A matrix covering positives, negatives, missing data, clock skew, and routing failures.
+6. ACTIVE/DEGRADED criteria plus a replay plan preventing wrong responses.
 
-Khi tự đánh giá, kiểm tra có truy được từ một rủi ro tới nguồn, rule, alert, người xử lý và bằng chứng nghiệm thu hay không. Detection use case hoàn chỉnh phải giúp hệ thống nhận biết và xử lý tình huống trong phạm vi đã hứa, đồng thời thể hiện trung thực những gì còn chưa biết.
+When self-evaluating, verify whether you can trace from a risk to sources, rules, alerts, handlers, and acceptance evidence. A complete detection use case lets the system recognize and handle situations within promised scope while honestly surfacing what remains unknown.

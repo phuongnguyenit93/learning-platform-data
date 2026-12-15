@@ -1,107 +1,107 @@
 # Content-Security-Policy
 
-## 1. CSP là hợp đồng thực thi của trình duyệt đối với tài liệu
+## 1. CSP is the browser's enforcement contract for a document
 
-Content Security Policy, thường viết tắt là CSP, cho phép server công bố những giới hạn mà trình duyệt áp dụng khi một tài liệu tải tài nguyên hoặc thực hiện một số hành vi. Một policy có thể giới hạn script, stylesheet, kết nối từ trang, nguồn ảnh, nơi submit form và những trang được phép nhúng tài liệu.
+Content Security Policy, commonly abbreviated as CSP, allows a server to declare restrictions that the browser applies when a document loads resources or performs certain actions. A policy can restrict scripts, stylesheets, connections from the page, image sources, form submission targets, and which pages are allowed to embed the document.
 
-Trong module yêu cầu bảo mật, mục tiêu không phải chỉ có một header tên `Content-Security-Policy`. Cần xác định hành vi nào được phép, hành vi nào phải bị chặn, các trang nào nằm trong phạm vi và bằng chứng nào xác nhận trình duyệt đã thực thi policy mong muốn.
+In the security requirements module, the goal is not merely having a header named `Content-Security-Policy`. What actions are permitted, what actions must be blocked, which pages are in scope, and what evidence confirms the browser enforced the desired policy must be defined.
 
-Giả sử trang quản lý khóa học hiển thị tên do giảng viên nhập. Nếu một lỗi output encoding khiến dữ liệu trở thành markup, CSP được thiết kế tốt có thể chặn một số đường thực thi script ngoài dự kiến. Nhưng CSP không sửa lỗi encoding, không thay authorization và không chứng minh mọi thao tác trong trang đều an toàn.
+Suppose a course management page displays a name entered by an instructor. If an output encoding bug turns the data into markup, a well-designed CSP can block certain unexpected script execution paths. However, CSP does not fix encoding bugs, does not replace authorization, and does not prove every operation on the page is safe.
 
-OWASP coi CSP là một lớp bảo vệ bổ sung; ứng dụng vẫn cần các thực hành phòng XSS như encoding theo ngữ cảnh và sanitization khi cho phép nội dung HTML. [OWASP: Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html).
+OWASP treats CSP as an additional layer of defense; applications still need XSS prevention practices such as context-aware encoding and sanitization when permitting HTML content. [OWASP: Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html).
 
-Bài học sử dụng tình huống một trang HTML quản lý khóa học, có JavaScript và CSS do ứng dụng cung cấp, không có iframe, video hoặc worker trong trang đó. Những route có nhu cầu khác phải có policy tương ứng; không sao chép nguyên policy ví dụ cho toàn bộ nền tảng rồi bỏ qua chức năng thực tế.
+This lesson uses the scenario of a course management HTML page, featuring application-supplied JavaScript and CSS, with no iframes, videos, or workers on that page. Routes with different needs must have corresponding policies; do not copy the sample policy verbatim for the entire platform while ignoring actual functionality.
 
-## 2. Bắt đầu từ rủi ro và inventory tài nguyên
+## 2. Start from risks and resource inventory
 
-Trước khi chọn directive, cần ghi lại tài nguyên và hành vi của trang:
+Before choosing directives, document the page's resources and behaviors:
 
-| Thành phần | Nguồn và nhu cầu của tình huống | Câu hỏi bảo mật |
+| Component | Source and scenario need | Security question |
 | --- | --- | --- |
-| JavaScript khởi tạo | Một bundle do ứng dụng kiểm soát | Script nào được server chủ động cấp quyền chạy? |
-| CSS và font | Tài nguyên cùng origin | Có cần style inline hoặc font bên thứ ba không? |
-| Ảnh khóa học | Tài nguyên cùng origin trong ví dụ | Có upload hoặc proxy ảnh làm thay đổi ranh giới tin cậy không? |
-| API từ trang | Cùng origin | Có endpoint ngoài origin hoặc WebSocket không? |
-| Form | Submit về cùng origin | Có luồng thanh toán hoặc SSO cần đích khác không? |
-| Nhúng trang khác | Không có trong trang mẫu | Route khác có iframe video hoặc tích hợp đối tác không? |
-| Trang bị nhúng | Không được phép trong tình huống | Có nhu cầu LMS đối tác nhúng tài liệu không? |
+| Initialization JavaScript | A bundle controlled by the application | Which scripts are actively authorized by the server to run? |
+| CSS and fonts | Same-origin resources | Are inline styles or third-party fonts needed? |
+| Course images | Same-origin resources in the example | Are there image uploads or proxies altering trust boundaries? |
+| APIs from the page | Same origin | Are there cross-origin endpoints or WebSockets? |
+| Forms | Submit to same origin | Are there payment or SSO flows requiring different targets? |
+| Embedding other pages | None in the sample page | Do other routes have video iframes or partner integrations? |
+| Page being embedded | Not permitted in the scenario | Is there a need for partner LMS to embed materials? |
 
-Inventory cần xét cả mã ứng dụng, tag manager, widget hỗ trợ, thư viện runtime và tài nguyên tải động. Một bundle ban đầu cùng origin có thể tải thêm script bên ngoài; chỉ nhìn HTML source chưa đủ để hiểu luồng tải.
+The inventory must consider application code, tag managers, support widgets, runtime libraries, and dynamically loaded assets. A same-origin initial bundle can load external scripts later; inspecting HTML source alone is insufficient to understand loading flows.
 
-Đối với trang học viên thật sự có video hoặc iframe, cần xác định nguồn được chấp nhận và quyền dữ liệu của tích hợp. Yêu cầu chức năng hợp lệ được đưa vào policy có chủ đích, thay vì mở rộng `*` mỗi khi xuất hiện một violation.
+For student pages that genuinely have videos or iframes, accepted sources and integration data permissions must be identified. Valid functional requirements are incorporated into policy intentionally, rather than expanding to `*` every time a violation appears.
 
-## 3. Đọc directive theo hành vi, không theo tên header
+## 3. Read directives by behavior, not by header name
 
-Một policy là tập directive phân tách bằng dấu chấm phẩy. Những directive sau giải quyết các hướng kiểm soát khác nhau:
+A policy is a semicolon-separated set of directives. The following directives address different control axes:
 
-| Directive | Hành vi cần đặc tả |
+| Directive | Behavior to specify |
 | --- | --- |
-| `default-src` | Nguồn dự phòng cho các fetch directive có quy tắc fallback tương ứng |
-| `script-src` | Script và những cơ chế thực thi liên quan theo policy |
-| `script-src-attr` | JavaScript trong event-handler attribute |
-| `style-src` | Stylesheet và style theo policy |
-| `img-src`, `font-src`, `media-src` | Nguồn ảnh, font, media |
-| `connect-src` | Các kết nối từ API của trang như fetch/XHR theo phạm vi directive |
-| `frame-src` | Nguồn tài liệu con mà trang được tải vào frame |
-| `worker-src` | Nguồn worker theo cơ chế CSP |
-| `object-src` | Nguồn object/embed và nội dung liên quan |
-| `base-uri` | Giá trị base URL mà tài liệu được dùng |
-| `form-action` | Đích được phép submit form |
-| `frame-ancestors` | Các trang cha được phép nhúng tài liệu này |
+| `default-src` | Fallback source for fetch directives that have corresponding fallback rules |
+| `script-src` | Scripts and related execution mechanisms per policy |
+| `script-src-attr` | JavaScript in event-handler attributes |
+| `style-src` | Stylesheets and styles per policy |
+| `img-src`, `font-src`, `media-src` | Image, font, and media sources |
+| `connect-src` | Connections from page APIs such as fetch/XHR within directive scope |
+| `frame-src` | Subdocument sources the page is allowed to load into frames |
+| `worker-src` | Worker sources under CSP mechanisms |
+| `object-src` | Object/embed sources and related content |
+| `base-uri` | Base URL values the document may use |
+| `form-action` | Permitted form submission targets |
+| `frame-ancestors` | Parent pages permitted to embed this document |
 
-Các directive có thuật toán và quan hệ fallback riêng trong đặc tả; không thể xem mọi dòng là một danh sách host có cùng ý nghĩa. [W3C: Content Security Policy Level 3](https://www.w3.org/TR/CSP3/).
+Directives have distinct algorithms and fallback relationships in the specification; not every line can be treated as a host list with identical meaning. [W3C: Content Security Policy Level 3](https://www.w3.org/TR/CSP3/).
 
-### 3.1. `default-src` không phải mặc định cho mọi thứ
+### 3.1. `default-src` is not a default for everything
 
-Khi có `script-src` riêng, source list của nó được dùng theo directive đó, không tự cộng thêm source list của `default-src`. Các fetch directive thiếu cấu hình sẽ áp dụng chuỗi fallback tương ứng. [MDN: default-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/default-src).
+When a dedicated `script-src` is present, its source list is used for that directive without automatically inheriting `default-src`'s source list. Fetch directives missing configuration apply their corresponding fallback chain. [MDN: default-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/default-src).
 
-Các giới hạn như `base-uri`, `form-action` và `frame-ancestors` phải được xem xét riêng. Không ghi yêu cầu “đã có `default-src 'none'` nên mọi hành vi ngoài danh sách đều bị cấm” mà chưa kiểm tra directive nào thực sự kế thừa.
+Restrictions such as `base-uri`, `form-action`, and `frame-ancestors` must be considered separately. Do not write a requirement claiming "having `default-src 'none'` bans every action outside the list" without checking which directives actually inherit.
 
-### 3.2. `frame-src` khác `frame-ancestors`
+### 3.2. `frame-src` differs from `frame-ancestors`
 
-`frame-src` kiểm soát trang này được tải tài liệu nào vào iframe. `frame-ancestors` kiểm soát ai được nhúng trang này. `frame-ancestors` không fallback về `default-src`, kiểm tra chuỗi ancestor và không được hỗ trợ qua CSP meta element. [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
+`frame-src` controls which documents this page can load into an iframe. `frame-ancestors` controls who may embed this page. `frame-ancestors` does not fall back to `default-src`, checks the entire ancestor chain, and is not supported via CSP meta elements. [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
 
-Trong tình huống quản lý khóa học, có thể chốt cả hai là `'none'`. Nếu cần nhúng vào LMS của đối tác, thay đổi phía ancestor phải được xét theo origin và toàn bộ chuỗi nhúng thực tế; cho phép một iframe video ở trang con không tự cấp cho một website khác quyền nhúng màn hình quản trị.
+In the course management scenario, both can be locked down to `'none'`. If embedding into a partner's LMS is required, changes on the ancestor side must be evaluated by origin and the full actual embedding chain; allowing a video iframe on a child page does not grant another website permission to embed administrative screens.
 
-## 4. Phân biệt nguồn được phép và script được cấp quyền
+## 4. Distinguish allowed sources from authorized scripts
 
-Một allowlist script chỉ theo host có thể quá rộng nếu host đó đồng thời có tài nguyên do người dùng tải lên hoặc các endpoint phát nội dung không phù hợp. Việc một file nằm cùng origin không tự chứng minh nó là mã ứng dụng đã được duyệt.
+A host-only script allowlist can be overly broad if that host also hosts user-uploaded assets or endpoints serving unsuitable content. A file being same-origin does not prove it is approved application code.
 
-Một thiết kế khác là dùng nonce hoặc hash để cấp quyền cho những script cụ thể. Với nonce, server tạo một giá trị không thể dự đoán cho response, đưa nó vào policy và gắn cùng giá trị vào script do template ứng dụng kiểm soát.
+Another design uses nonces or hashes to authorize specific scripts. With a nonce, the server generates an unpredictable value for a response, puts it in the policy, and attaches the same value to scripts controlled by the application template.
 
 ```html
-<!-- Giá trị dưới đây chỉ minh họa một response, không dùng làm nonce cố định. -->
+<!-- The value below illustrates a single response only; do not use as a static nonce. -->
 <script nonce="RnN4XkQxE9k2fBv7sJp3qA=="
         src="/assets/course-app.js" defer></script>
 ```
 
-Policy của chính response đó có thể chứa:
+The policy for that exact response may contain:
 
 ```text
 script-src 'nonce-RnN4XkQxE9k2fBv7sJp3qA=='
 ```
 
-Trình duyệt đối chiếu nonce theo cơ chế CSP. Nonce cần được tạo khác nhau cho mỗi lần phục vụ tài liệu, bằng bộ sinh ngẫu nhiên mật mã, với ít nhất 128 bit dữ liệu ngẫu nhiên trước encoding theo hướng dẫn. [MDN: nonce](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/nonce).
+The browser matches the nonce according to CSP rules. Nonces must be generated differently each time a document is served, using a cryptographic random generator, with at least 128 bits of random data before encoding per guidance. [MDN: nonce](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/nonce).
 
-### 4.1. Không biến nonce thành con dấu cho dữ liệu không tin cậy
+### 4.1. Do not turn nonces into a stamp for untrusted data
 
-Template chỉ gắn nonce cho script mà ứng dụng chủ động viết hoặc tải. Không dùng middleware quét toàn bộ HTML rồi thêm nonce vào mọi thẻ `script`: markup do dữ liệu không tin cậy chèn vào cũng có thể được cấp quyền theo cách đó.
+Templates only attach nonces to scripts the application actively writes or loads. Do not use middleware that scans all HTML and adds a nonce to every `script` tag: markup injected by untrusted data could also get authorized that way.
 
-Cũng không đặt dữ liệu người dùng chưa được biểu diễn đúng ngữ cảnh vào một script đã có nonce. Nếu nội dung của script được cấp quyền đã bị dữ liệu làm thay đổi ý nghĩa, CSP không tự phân biệt phần nào của nội dung đó là ý định của lập trình viên.
+Nor should you place unescaped or context-unsuitable user data inside an already-nonced script. If the contents of an authorized script have their meaning altered by data, CSP cannot distinguish which part of that content was the developer's intent.
 
-Nguồn script cũng phải do ứng dụng kiểm soát. Một thẻ có nonce hợp lệ nhưng `src` lấy tùy ý từ input có thể trao quyền chạy cho nguồn không được dự định.
+Script sources must also be controlled by the application. A tag with a valid nonce whose `src` comes arbitrarily from input can grant execution rights to an unintended source.
 
-### 4.2. `strict-dynamic` là quyết định ủy quyền tải script
+### 4.2. `strict-dynamic` is a script-loading delegation decision
 
-`'strict-dynamic'` cho phép sự tin cậy từ script được cấp quyền bằng nonce/hash truyền tới script mà root script tải theo cơ chế áp dụng. Trên trình duyệt hỗ trợ, các source expression theo host hoặc scheme như `'self'` trong cùng `script-src` không còn được dùng như một allowlist bổ sung theo cách nhiều người tưởng. [MDN: script-src và strict-dynamic](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src#strict-dynamic).
+`'strict-dynamic'` allows trust from scripts authorized by nonce/hash to propagate to scripts loaded by the root script under applicable mechanisms. On supporting browsers, host- or scheme-based source expressions like `'self'` in the same `script-src` no longer act as an additional allowlist the way many expect. [MDN: script-src and strict-dynamic](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src#strict-dynamic).
 
-Vì vậy, không thêm `strict-dynamic` chỉ để “policy hiện đại hơn”. Cần biết root loader nào được tin, nó lấy URL script từ đâu và có thể bị dữ liệu điều khiển không. Nếu trang chỉ cần các script đã được template cấp nonce, policy mẫu trong bài không cần directive này.
+Therefore, do not add `strict-dynamic` merely to make the policy "more modern". You need to know which root loader is trusted, where it gets script URLs, and whether it can be controlled by data. If the page only needs scripts nonced by the template, the sample policy in this lesson does not need this directive.
 
-Khi ứng dụng có runtime loader hợp lệ, đội thiết kế có thể bổ sung `strict-dynamic` sau khi đánh giá luồng tải và ma trận trình duyệt. Không lấy việc thêm một từ khóa làm bằng chứng đã đánh giá chuỗi tin cậy của loader.
+When an application has a legitimate runtime loader, the design team can add `strict-dynamic` after evaluating loading flows and the browser matrix. Do not treat adding a keyword as evidence that the loader's trust chain has been evaluated.
 
-## 5. Ví dụ Java: tạo policy và nonce trong cùng một lần render
+## 5. Java example: generating policy and nonce in the same render
 
-Ví dụ Java 17 dưới đây tạo 32 byte ngẫu nhiên, tương đương 256 bit trước Base64. Mỗi lần render một tài liệu mới gọi factory đúng một lần; kết quả được dùng chung cho header và các script tin cậy của tài liệu đó.
+The Java 17 example below generates 32 random bytes, equivalent to 256 bits before Base64. Each render of a new document calls the factory exactly once; the result is shared between the header and trusted scripts of that document.
 
 ```java
 import java.security.SecureRandom;
@@ -141,12 +141,12 @@ public final class DocumentCsp {
 }
 ```
 
-Ở adapter HTTP và template của trang, sử dụng cùng đối tượng:
+In the HTTP adapter and page template, use the same object:
 
 ```java
 DocumentCsp.RenderSecurity security = DocumentCsp.forNewDocument();
 
-// Ví dụ tích hợp với response/template context do ứng dụng kiểm soát.
+// Integration example with application-controlled response/template context.
 response.setHeader("Content-Security-Policy", security.policy());
 response.setHeader("Reporting-Endpoints",
         "csp=\"https://reports.learning.example/csp\"");
@@ -154,25 +154,25 @@ response.setHeader("Cache-Control", "private, no-store");
 request.setAttribute("cspNonce", security.nonce());
 ```
 
-Các đối tượng `response` và `request` ở đoạn tích hợp là đối tượng của adapter web thực tế, không phải API do lớp `DocumentCsp` định nghĩa. Ví dụ không yêu cầu sửa cấu hình hay dependency của module học tập.
+The `response` and `request` objects in the integration snippet are objects from an actual web adapter, not APIs defined by the `DocumentCsp` class. The example does not require modifying learning module configurations or dependencies.
 
-Template đưa `cspNonce` vào thuộc tính nonce của những script tin cậy bằng cơ chế thuộc tính của template. Không gọi factory lần thứ hai để lấy nonce cho body, vì header và body sẽ khác giá trị.
+The template places `cspNonce` into the nonce attribute of trusted scripts via the template's attribute mechanism. Do not call the factory a second time to get a nonce for the body, as the header and body values would differ.
 
-Policy mẫu có các giả định cụ thể: CSS là stylesheet ngoài cùng origin, không cần style attribute, không dùng worker/media/frame và các API của trang cùng origin. Nếu mã giao diện còn dựa vào inline style, event-handler attribute hoặc `eval`, cần xử lý phụ thuộc đó theo kế hoạch thay đổi, không mở rộng policy một cách tự động.
+The sample policy makes concrete assumptions: CSS is a same-origin external stylesheet, no style attributes are needed, no workers/media/frames are used, and page APIs are same-origin. If UI code still relies on inline styles, event-handler attributes, or `eval`, those dependencies must be addressed via a change plan rather than widening the policy automatically.
 
-### 5.1. Nonce và cache phải được thiết kế cùng nhau
+### 5.1. Nonces and caching must be designed together
 
-Response động trong ví dụ dùng `private, no-store` để không tái phát hành nguyên một HTML có nonce qua shared cache. Không cache HTML dùng nonce theo một policy chung rồi coi `Vary: Cookie` là đã bảo đảm nonce mới cho mỗi response.
+Dynamic responses in the example use `private, no-store` so an entire HTML document containing a nonce is not re-served through a shared cache. Do not cache nonce-bearing HTML under a shared policy and assume `Vary: Cookie` guarantees a fresh nonce per response.
 
-Nếu edge tạo nonce, nó phải tạo và gắn nhất quán cả header lẫn đúng các vị trí template tin cậy trong body. Chỉ thay nonce header nhưng giữ body đã cache làm script hợp lệ bị chặn; tái dùng nonce của bản HTML cũ làm mất contract về tính mới của nonce.
+If the edge generates nonces, it must generate and attach them consistently to both the header and the exact trusted template locations in the body. Replacing only the header nonce while keeping a cached body causes valid scripts to be blocked; reusing the nonce of an old HTML copy breaks the nonce freshness contract.
 
-Với HTML tĩnh cần cache rộng, hash-based policy có thể phù hợp hơn. Quyết định này phải được ghi cùng chiến lược build và phân phối tài nguyên, thay vì giải quyết cache bằng cách bỏ kiểm soát script.
+For static HTML needing broad caching, a hash-based policy may be more suitable. This decision must be documented alongside build and asset distribution strategies, rather than solving caching by removing script controls.
 
-## 6. Hash-based policy cho nội dung tĩnh
+## 6. Hash-based policy for static content
 
-Hash cấp quyền dựa trên nội dung script theo thuật toán được CSP hỗ trợ. Với inline script, byte nội dung thực sự được đưa vào trang phải khớp digest; thay whitespace hoặc minify khác có thể làm hash không còn khớp.
+Hashes authorize based on script content using a CSP-supported algorithm. For inline scripts, the actual bytes placed in the page must match the digest; changing whitespace or different minification can cause the hash to stop matching.
 
-Ví dụ tính source expression từ một đoạn script cố định trong Java:
+Example computing a source expression from a fixed script snippet in Java:
 
 ```java
 String trustedBootstrap =
@@ -184,76 +184,76 @@ String hashSource = "'sha256-"
 String scriptDirective = "script-src " + hashSource;
 ```
 
-Đoạn này minh họa inline script có nội dung đúng bằng `trustedBootstrap`, không bao gồm thẻ `script`. Việc phát hành phải cập nhật script và header hash như cùng một artifact để tránh lệch phiên bản. Các yêu cầu cho hash của external script và Subresource Integrity cần được thiết kế riêng nếu sử dụng.
+This snippet illustrates an inline script whose content equals `trustedBootstrap` exactly, excluding the `script` tags. Releases must update the script and header hash as a single artifact to avoid version skew. Requirements for external script hashes and Subresource Integrity must be designed separately if used.
 
-Không tính hash từ chuỗi người dùng gửi rồi tự thêm nó vào policy: thao tác đó chỉ đổi cách cấp quyền cho dữ liệu không tin cậy. Tập nội dung được cấp hash phải xuất phát từ artifact ứng dụng đã được duyệt.
+Do not compute hashes from user-submitted strings and dynamically add them to the policy: that merely changes how untrusted data is authorized. The set of hashed content must originate from approved application artifacts.
 
-Nonce và hash là hai cách xác định mã được tin trong những mô hình phát hành khác nhau. Chúng không thay việc kiểm tra nguồn dữ liệu mà mã đã được cấp quyền sử dụng tiếp theo.
+Nonces and hashes are two ways to identify trusted code in different release models. They do not replace checking the data sources that authorized code subsequently uses.
 
-## 7. Report-Only dùng để quan sát, enforce dùng để chặn
+## 7. Report-Only observes, enforce blocks
 
-Hai header có vai trò khác nhau:
+The two headers have different roles:
 
-| Header | Vai trò |
+| Header | Role |
 | --- | --- |
-| `Content-Security-Policy` | Trình duyệt thực thi policy và chặn hành vi vi phạm theo directive |
-| `Content-Security-Policy-Report-Only` | Đánh giá policy ở chế độ báo cáo, không biến các vi phạm đó thành chặn theo policy report-only |
+| `Content-Security-Policy` | The browser enforces the policy and blocks violating behaviors per directive |
+| `Content-Security-Policy-Report-Only` | Evaluates the policy in reporting mode, without turning those violations into blocks under the report-only policy |
 
-Một response có thể đồng thời enforce policy hiện tại và report-only một candidate chặt hơn. Candidate không nới lỏng policy đang enforce; tài nguyên bị policy enforce cấm vẫn bị chặn. [MDN: Content-Security-Policy-Report-Only](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy-Report-Only).
+A response can simultaneously enforce the current policy and report-only a stricter candidate. The candidate does not relax the enforced policy; resources prohibited by the enforced policy remain blocked. [MDN: Content-Security-Policy-Report-Only](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy-Report-Only).
 
-Trong quá trình chuyển đổi, cần ghi rõ policy nào là baseline đang bảo vệ và policy nào là thử nghiệm. Một scanner thấy header Report-Only không được coi đó là bằng chứng script ngoài policy đã bị ngăn chạy.
+During transition, clearly document which policy is the protecting baseline and which is experimental. A scanner seeing a Report-Only header must not treat it as proof that out-of-policy scripts are prevented from running.
 
-Không kéo dài vô hạn trạng thái report-only mà vẫn công bố yêu cầu “trình duyệt chặn inline script”. Nếu mục tiêu chỉ đang được quan sát, trạng thái yêu cầu phải phản ánh đúng khoảng trống đó, cùng owner và gate chuyển sang enforce.
+Do not leave report-only running indefinitely while claiming the requirement "browsers block inline scripts". If the objective is only being observed, requirement status must accurately reflect that gap, along with an owner and gate for moving to enforce.
 
-Các giới hạn chức năng cần được kiểm tra ở chế độ enforce trên môi trường phù hợp. Report-only giúp phát hiện phụ thuộc, nhưng không thay một ca xác nhận thao tác vi phạm thực sự không có hiệu ứng khi bị chặn.
+Functional limits must be tested in enforce mode in an appropriate environment. Report-only helps uncover dependencies, but does not replace a test confirming violating operations truly have no effect when blocked.
 
-## 8. Header phải tới đúng tài liệu và không bị các tầng làm lệch
+## 8. Headers must reach the right document and not be skewed by layers
 
-### 8.1. Ưu tiên phân phối qua HTTP response header
+### 8.1. Prefer distribution via HTTP response headers
 
-CSP của trang phải được phân phối trên response tài liệu cần bảo vệ. Đặt CSP trên một JSON API không tự áp policy đó lên trang HTML đang fetch JSON. Tương tự, một file JavaScript có header không thay cho policy của tài liệu đã tải nó theo cách cần bảo vệ ở đây.
+A page's CSP must be delivered on the document response needing protection. Placing CSP on a JSON API does not automatically apply that policy to the HTML page fetching the JSON. Similarly, a JavaScript file having headers does not substitute for the policy of the document that loaded it in the manner protected here.
 
-Trong tình huống của bài, cần inventory các HTML response của màn hình quản lý, đăng nhập và trang lỗi có giao diện tương ứng. Không chỉ kiểm tra đường trả `200` thuận lợi rồi bỏ qua error page do proxy hoặc ứng dụng sinh ra.
+In this lesson's scenario, inventory HTML responses of management screens, login, and error pages with corresponding UIs. Do not test only happy `200` paths and omit error pages generated by proxies or the application.
 
-Meta element chỉ hỗ trợ một phần cơ chế CSP và bị giới hạn về vị trí/thời điểm có hiệu lực; không dùng nó thay hoàn toàn header khi yêu cầu có các directive hoặc chế độ không được hỗ trợ. Với `frame-ancestors`, cần HTTP header như đã nêu ở phần directive. [MDN: Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy).
+Meta elements only support a subset of CSP mechanisms and have placement/timing limitations; do not use them to replace headers completely when requirements involve unsupported directives or modes. For `frame-ancestors`, an HTTP header is required as noted in the directives section. [MDN: Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy).
 
-### 8.2. Nhiều policy enforce là nhiều điều kiện đồng thời
+### 8.2. Multiple enforce policies act as simultaneous constraints
 
-Nếu ứng dụng và reverse proxy cùng phát CSP enforce, tài liệu phải thỏa các policy cùng có hiệu lực. Thêm một header có source list rộng hơn không tự nới header chặt hơn trước đó. [MDN: multiple content security policies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy#multiple_content_security_policies).
+If both the application and reverse proxy emit enforcing CSPs, the document must satisfy all active policies simultaneously. Adding a header with a broader source list does not relax a stricter prior header. [MDN: multiple content security policies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy#multiple_content_security_policies).
 
-Ví dụ app cho `connect-src 'self'` nhưng proxy còn giữ `connect-src 'none'`: fetch cùng origin vẫn có thể bị chặn. Đây là lỗi phối hợp cấu hình, không phải lý do để thêm một policy thứ ba với `connect-src *`.
+For example, the app allows `connect-src 'self'` while the proxy retains `connect-src 'none'`: same-origin fetches can still be blocked. This is a configuration coordination error, not a reason to add a third policy with `connect-src *`.
 
-Cần chốt tầng nào sở hữu policy động có nonce, tầng nào được thêm các header khác và cách đối soát response cuối cùng. Khi edge sửa HTML, minify hoặc cache body, nó phải giữ contract nonce/hash tương ứng.
+Finalize which layer owns dynamic nonce policies, which layers may add other headers, and how final responses are reconciled. When the edge modifies HTML, minifies, or caches bodies, it must preserve the corresponding nonce/hash contract.
 
-### 8.3. Policy revision khác nonce của response
+### 8.3. Policy revision differs from response nonce
 
-Nonce thay theo tài liệu; policy revision biểu diễn cấu hình đã được phát hành. Telemetry nên liên kết được response với revision ổn định mà không dùng toàn bộ nonce làm nhãn metrics.
+Nonces vary per document; policy revisions represent published configurations. Telemetry should correlate responses with a stable revision without using full nonces as metric labels.
 
-Một đổi cấu hình ở proxy hoặc CDN cũng là thay đổi policy thực tế, dù code Java không đổi. Gate phát hành cần nhìn header và body sau tất cả các tầng, không chỉ unit test cho chuỗi policy builder.
+A configuration change at the proxy or CDN is also a change in the effective policy, even if Java code is unchanged. Release gates need to inspect headers and bodies after all layers, not just unit tests for the policy builder string.
 
-## 9. Reporting cần endpoint và chính sách dữ liệu riêng
+## 9. Reporting needs its own endpoint and data policy
 
-Trong ví dụ, directive `report-to csp` tham chiếu tên endpoint được công bố bằng header:
+In the example, the `report-to csp` directive references an endpoint name declared by the header:
 
 ```http
 Reporting-Endpoints: csp="https://reports.learning.example/csp"
 ```
 
-Reporting API định nghĩa ánh xạ tên tới endpoint và cơ chế chuyển báo cáo ngoài luồng hoạt động của trang. Việc giao báo cáo là best-effort; trình duyệt, kết nối hoặc điều kiện môi trường có thể khiến báo cáo không tới collector. [W3C: Reporting API](https://www.w3.org/TR/reporting/).
+The Reporting API defines name-to-endpoint mapping and out-of-band report delivery. Delivery is best-effort; browser, connectivity, or environmental conditions may prevent reports from reaching the collector. [W3C: Reporting API](https://www.w3.org/TR/reporting/).
 
-Do đó không nhận được report không chứng minh policy không có violation, và không được lấy việc endpoint nhận report làm bằng chứng mọi trang đã enforce đúng.
+Therefore, receiving zero reports does not prove a policy has no violations, and an endpoint receiving reports cannot be used as proof that every page enforced properly.
 
-### 9.1. Phân biệt cơ chế báo cáo được hỗ trợ
+### 9.1. Distinguish supported reporting mechanisms
 
-Ma trận trình duyệt của sản phẩm phải ghi rõ khả năng hỗ trợ `report-to` và cơ chế báo cáo được chọn. Nếu cần `report-uri` để đáp ứng một tập client đã chốt, thiết kế collector phải nhận đúng format tương ứng và phân biệt với Reporting API. Không mặc định hai cơ chế gửi cùng một JSON schema.
+The product's browser matrix must document `report-to` support and the chosen reporting mechanism. If `report-uri` is needed to cover a finalized client set, collector design must accept the corresponding format and distinguish it from the Reporting API. Do not assume both mechanisms send the exact same JSON schema.
 
-Không mở một fallback làm yếu `script-src` chỉ để hỗ trợ reporting. Khả năng gửi báo cáo và khả năng chặn tài nguyên là hai tiêu chí cần được kiểm tra riêng.
+Do not open a fallback weakening `script-src` just to support reporting. Reporting capability and resource blocking are two criteria that must be tested separately.
 
-### 9.2. Collector nhận dữ liệu không tin cậy
+### 9.2. The collector receives untrusted data
 
-Một report có thể bị giả mạo hoặc gửi lặp. Collector cần giới hạn kích thước body, số report trong batch, tốc độ nhận, độ dài trường và thời hạn lưu. Không thực thi nội dung report, không dùng URL trong report làm lệnh cho server truy cập và không xem report là audit có thẩm quyền về danh tính người dùng.
+A report can be forged or replayed. Collectors need limits on body size, reports per batch, ingestion rate, field length, and retention period. Do not execute report contents, do not use URLs inside reports as commands for the server to fetch, and do not treat reports as authoritative audits of user identity.
 
-Sau chuẩn hóa, hệ thống có thể lưu một sự kiện nội bộ nhỏ:
+After normalization, the system can store a small internal event:
 
 ```json
 {
@@ -266,137 +266,137 @@ Sau chuẩn hóa, hệ thống có thể lưu một sự kiện nội bộ nhỏ
 }
 ```
 
-Đây là schema sự kiện nội bộ minh họa, không phải khẳng định mọi trình duyệt gửi nguyên cấu trúc này. Adapter collector phải chuyển từ format nguồn đã hỗ trợ sang schema quan sát của sản phẩm.
+This is an illustrative internal event schema, not a claim that all browsers send this exact structure. The collector adapter must transform supported source formats into the product's observability schema.
 
-### 9.3. Tránh đưa dữ liệu riêng vào kênh report
+### 9.3. Avoid putting private data into the reporting channel
 
-Report có thể liên quan tới document URL, referrer, original policy hoặc chi tiết tài nguyên bị chặn. URL của ứng dụng không nên mang token hoặc dữ liệu cá nhân; collector vẫn phải kiểm tra, giảm dữ liệu và che thông tin theo policy, thay vì mặc định mọi trường đã được trình duyệt làm sạch đủ.
+Reports can involve document URLs, referrers, original policies, or details of blocked resources. Application URLs should not carry tokens or personal data; the collector must still validate, minimize data, and mask information per policy rather than assuming all fields were sufficiently sanitized by the browser.
 
-Việc bật `report-sample`, nếu cần, phải được xét riêng vì sample có thể chứa một phần nội dung thực thi hoặc dữ liệu của trang. Policy mẫu không cần tùy chọn này để đạt mục tiêu chặn script ngoài quyền.
+Enabling `report-sample`, if needed, must be evaluated separately because samples can contain snippets of executed content or page data. The sample policy does not need this option to achieve the goal of blocking unauthorized scripts.
 
-Metrics nên nhóm theo directive, route group, policy revision và disposition có tập giá trị kiểm soát. Không đưa raw URL, nonce hoặc toàn bộ policy từng response vào label không giới hạn. Báo cáo có thể chứa nhiễu từ extension hoặc mã cũ; cần phân loại trước khi mở rộng nguồn được phép.
+Metrics should be grouped by directive, route group, policy revision, and disposition with bounded value sets. Do not put raw URLs, nonces, or entire per-response policies into unbounded labels. Reports may contain noise from extensions or legacy code; triage before expanding permitted sources.
 
-## 10. Từ mục tiêu rủi ro tới bộ yêu cầu cụ thể
+## 10. From risk objectives to concrete requirements
 
-Đối với trang quản lý khóa học trong bài, có thể đặc tả các yêu cầu sau:
+For the course management page in this lesson, the following requirements can be specified:
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| SR-CSP-01 | Các HTML route trong phạm vi có policy enforce được duyệt và owner rõ ràng | Danh mục route cùng response thực tế qua gateway/CDN |
-| SR-CSP-02 | Script chỉ được thực thi theo mô hình nonce hoặc hash đã chọn; không cho phép inline script tùy ý hoặc string-to-code ngoài policy | Ca script hợp lệ, thiếu/sai nonce và cơ chế thực thi cần kiểm tra |
-| SR-CSP-03 | Nonce được sinh bằng CSPRNG, tối thiểu 128 bit trước encoding, thay theo response và khớp header/body | Kiểm tra nguồn sinh, nhiều response và phép đối chiếu nonce |
-| SR-CSP-04 | Nonce chỉ được template gắn cho script tin cậy, không phát sinh từ input và không thêm hàng loạt vào HTML tùy ý | Kiểm tra template/renderer và fixture markup không tin cậy |
-| SR-CSP-05 | Nguồn style, ảnh, font, kết nối và các tài nguyên khác đúng inventory của từng nhóm trang | Ma trận tài nguyên cần thiết và ca nguồn ngoài tập |
-| SR-CSP-06 | `base-uri`, `form-action` và `frame-ancestors` có quyết định riêng; không dựa sai vào default-src | Kiểm tra hành vi base, submit và nhúng trang |
-| SR-CSP-07 | Report-Only không được tính là đã hoàn thành yêu cầu chặn; candidate có gate chuyển enforce | Hồ sơ rollout và ca trình duyệt phân biệt hai chế độ |
-| SR-CSP-08 | Mọi tầng phát header phối hợp để policy cuối cùng không bị mất, lệch nonce hoặc thêm policy xung đột | Readback raw headers và HTML sau đường phân phối thật |
-| SR-CSP-09 | CSP report được xử lý như input không tin cậy, có giới hạn tài nguyên và giảm dữ liệu riêng | Ca collector sai schema/quá lớn/lặp và kiểm tra retention |
-| SR-CSP-10 | Chính sách cache không tái dùng nonce trái contract và không làm lệch header/body | Ca cache hit/miss, các người dùng và các node theo kiến trúc |
-| SR-CSP-11 | Ngoại lệ nguồn hoặc loader có owner, lý do, phạm vi và ngày xem xét lại | Registry ngoại lệ và gate thay đổi policy |
-| SR-CSP-12 | XSS encoding/sanitization và authorization tiếp tục được kiểm chứng độc lập với CSP | Bằng chứng các kiểm soát nền và ca không phụ thuộc report |
+| SR-CSP-01 | HTML routes in scope have an approved enforce policy and clear owner | Route catalog along with actual responses through gateway/CDN |
+| SR-CSP-02 | Scripts execute only under the chosen nonce or hash model; arbitrary inline scripts or out-of-policy string-to-code disallowed | Valid script, missing/wrong nonce, and execution mechanism test cases |
+| SR-CSP-03 | Nonces generated by CSPRNG, minimum 128 bits before encoding, rotated per response, matching header/body | Generator source review, multiple responses, and nonce matching checks |
+| SR-CSP-04 | Nonces attached by templates only to trusted scripts, never derived from input or bulk-injected into arbitrary HTML | Template/renderer inspection and untrusted markup fixtures |
+| SR-CSP-05 | Style, image, font, connection, and other resource sources match each page group's inventory | Required resource matrix and out-of-set source test cases |
+| SR-CSP-06 | `base-uri`, `form-action`, and `frame-ancestors` have explicit decisions; do not mistakenly rely on default-src | Base, submit, and page-embedding behavior checks |
+| SR-CSP-07 | Report-Only does not count as fulfilling blocking requirements; candidates have a gate to transition to enforce | Rollout records and browser cases distinguishing both modes |
+| SR-CSP-08 | All header-emitting layers coordinate so final policy is not lost, nonce-skewed, or conflicting | Raw header and HTML readback after actual delivery path |
+| SR-CSP-09 | CSP reports treated as untrusted input with resource limits and private data minimization | Malformed/oversized/repeated collector cases and retention checks |
+| SR-CSP-10 | Cache policy does not reuse nonces against contract and does not skew header/body | Cache hit/miss, multi-user, and multi-node cases per architecture |
+| SR-CSP-11 | Source or loader exceptions have owner, rationale, scope, and review date | Exception registry and policy change gates |
+| SR-CSP-12 | XSS encoding/sanitization and authorization continue to be verified independently of CSP | Baseline control evidence and report-independent test cases |
 
-Các từ như “script tin cậy” và “trang trong phạm vi” phải ánh xạ được tới artifact/route cụ thể. Một yêu cầu chỉ ghi “bật strict CSP” không cho reviewer biết cách cấp quyền cho script, phạm vi chức năng hay tiêu chí từ chối.
+Terms like "trusted scripts" and "pages in scope" must map to concrete artifacts/routes. A requirement stating only "enable strict CSP" fails to tell reviewers how scripts are authorized, functional scope, or rejection criteria.
 
-Nếu cần tài nguyên bên thứ ba, yêu cầu nguồn phải ghi rõ mục đích và quyền. Một nhà cung cấp analytics được phép tải script có thể chạy trong ngữ cảnh trang với khả năng đáng kể; việc thêm host vào CSP không thay đánh giá dữ liệu mà script đó được tiếp cận.
+If third-party resources are needed, source requirements must specify purpose and permissions. An analytics provider allowed to load scripts can run in the page context with significant capabilities; adding a host to CSP does not replace evaluating the data that script can access.
 
-## 11. Lộ trình triển khai có gate rõ ràng
+## 11. Rollout roadmap with clear gates
 
-### 11.1. Khảo sát và sửa các phụ thuộc không cần thiết
+### 11.1. Audit and fix unnecessary dependencies
 
-Liệt kê inline event handler, inline script/style, runtime loader và các chức năng dùng string-to-code. Chuyển những handler như `onclick` sang listener trong bundle tin cậy; giữ dữ liệu ngoài code khi có thể. Với HTML do người dùng soạn, tiếp tục dùng sanitizer theo contract nội dung.
+List inline event handlers, inline scripts/styles, runtime loaders, and features using string-to-code. Move handlers like `onclick` to listeners inside trusted bundles; keep data out of code wherever possible. For user-authored HTML, continue using sanitizers per the content contract.
 
-Không giữ một bộ cấu hình dev rộng rồi mang nguyên sang production. Dev server, hot reload và source map có nhu cầu riêng; policy từng môi trường phải được phân biệt nhưng vẫn có owner và giới hạn dữ liệu tương ứng.
+Do not keep a broad dev configuration and carry it straight into production. Dev servers, hot reload, and source maps have distinct needs; per-environment policies must be separated while retaining corresponding owners and data bounds.
 
-### 11.2. Quan sát candidate mà vẫn biết baseline hiện tại
+### 11.2. Observe candidates while knowing the current baseline
 
-Phát candidate bằng Report-Only, gắn revision và collector có giới hạn. Chạy các luồng chức năng quan trọng: đăng nhập, mở khóa học, lưu thay đổi, phiên hết hạn và trang lỗi.
+Emit candidates via Report-Only, tagged with revision and a resource-bounded collector. Run critical functional flows: login, opening courses, saving changes, expired sessions, and error pages.
 
-Mỗi nhóm violation cần được phân loại thành phụ thuộc hợp lệ, lỗi triển khai, input không tin cậy hoặc nhiễu. Không tự lấy danh sách `blockedURL` rồi thêm tất cả vào allowlist; một tài nguyên bị chặn có thể chính là hành vi policy cần ngăn.
+Each violation group must be classified as a valid dependency, deployment error, untrusted input, or noise. Do not simply take the `blockedURL` list and add everything to the allowlist; a blocked resource may be the exact behavior the policy is meant to prevent.
 
-### 11.3. Enforce theo nhóm trang và ma trận trình duyệt
+### 11.3. Enforce by page group and browser matrix
 
-Chọn nhóm trang có inventory rõ để enforce, rồi mở rộng theo kế hoạch. Gate cần có các ca chức năng hợp lệ thành công và các ca vi phạm bị chặn trên tập trình duyệt/version mà sản phẩm cam kết.
+Select page groups with clear inventories to enforce, then expand per plan. Gates must include passing valid functional cases and blocked violation cases across the product's committed browser/version matrix.
 
-Các directive mới có thể không có cùng mức hỗ trợ trên mọi client. Phải đánh giá policy có hiệu lực thực tế, bao gồm fallback, thay vì chỉ kiểm tra cú pháp header trên một browser hiện đại. Không thêm `'unsafe-inline'` hoặc `'unsafe-eval'` toàn cục để dập lỗi tương thích mà chưa có quyết định rủi ro cụ thể.
+Newer directives may not share uniform support across all clients. Effective policy, including fallbacks, must be evaluated rather than just checking header syntax on one modern browser. Do not add `'unsafe-inline'` or `'unsafe-eval'` globally to silence compatibility errors without a concrete risk decision.
 
-### 11.4. Giữ đường phục hồi mà không mất baseline
+### 11.4. Maintain a recovery path without losing the baseline
 
-Nếu một candidate làm hỏng chức năng, có thể quay lại policy enforce đã biết trong phạm vi kế hoạch phát hành. Không biến rollback thành việc xóa toàn bộ CSP hoặc mở wildcard vô thời hạn.
+If a candidate breaks functionality, you can revert to a known enforce policy within the release plan scope. Do not turn rollback into deleting all CSP or opening wildcards indefinitely.
 
-Ngoại lệ phải gắn với route/tài nguyên cụ thể và có ngày rà soát. Nếu phải cho thêm một origin, xác minh domain do ai kiểm soát và endpoint nào trên origin có thể cung cấp nội dung thực thi. Một nguồn được phép có upload tùy ý không tương đương kho artifact do đội phát hành quản lý.
+Exceptions must be tied to specific routes/resources and have review dates. If an origin must be added, verify who controls the domain and which endpoints on that origin can serve executable content. An origin permitting arbitrary uploads is not equivalent to a release-team-managed artifact repository.
 
-## 12. Thiết kế ca nghiệm thu ở trình duyệt
+## 12. Designing browser acceptance cases
 
-Phần này mô tả bằng chứng cần có khi triển khai sản phẩm; không khẳng định các kiểm thử dưới đây đã được chạy trong bài học.
+This section describes evidence needed during product implementation; it does not assert the tests below have already been run in this lesson.
 
-### 12.1. Kiểm tra header và nonce trước
+### 12.1. Check headers and nonces first
 
-Lấy nhiều response mới của cùng route qua đường phân phối thực tế. Với mỗi response, parse policy và HTML để xác nhận nonce của script tin cậy khớp source expression; giữa các response phải có giá trị mới theo contract. Kiểm tra code nguồn sinh nonce, vì một mẫu nhỏ không trùng nhau chưa chứng minh chất lượng ngẫu nhiên.
+Fetch multiple fresh responses of the same route through the actual delivery path. For each response, parse the policy and HTML to confirm trusted script nonces match the source expression; values must be fresh across responses per contract. Inspect nonce generation source code, as a small sample without duplicates does not prove randomness quality.
 
-Không chỉ dùng một biểu thức tìm thấy chữ `nonce-` là PASS. Cần phân biệt header enforce với Report-Only, policy bổ sung từ proxy, những script không cần hoặc không được cấp quyền, và bản HTML đến từ cache.
+Do not simply match the string `nonce-` and mark PASS. Distinguish enforce headers from Report-Only, additional proxy policies, unrequired or unauthorized scripts, and HTML copies served from cache.
 
-### 12.2. Ma trận hành vi mẫu
+### 12.2. Sample behavior matrix
 
-| Ca | Thao tác trong môi trường kiểm thử | Kỳ vọng theo policy mẫu |
+| Case | Action in test environment | Expectation under sample policy |
 | --- | --- | --- |
-| C1 | Script `/assets/course-app.js` có nonce của response | Được thực thi và chức năng hợp lệ hoạt động |
-| C2 | Inline script không có nonce | Không thực thi khi enforce |
-| C3 | Script có nonce khác hoặc nonce từ response trước | Không được cấp quyền bởi response hiện tại |
-| C4 | Event-handler attribute như `onclick` được thêm vào fixture | Không thực thi handler theo policy |
-| C5 | Script không có nonce dù cùng origin | Không được tự cấp quyền chỉ vì cùng origin |
-| C6 | Kết nối từ trang tới origin ngoài inventory | Bị chặn theo connect-src của mẫu |
-| C7 | Tài liệu thêm base URL không được phép | Base không được áp dụng theo policy |
-| C8 | Form submit tới origin ngoài tập | Bị chặn theo form-action |
-| C9 | Một trang khác cố nhúng màn hình quản lý | Bị chặn theo frame-ancestors |
-| C10 | Trang mẫu cố tải iframe/video/worker | Bị chặn; route có nhu cầu khác phải có contract riêng |
-| C11 | Cùng fixture vi phạm ở Report-Only và enforce | Phân biệt được quan sát với chặn thực tế |
-| C12 | Header app và proxy có policy đồng thời | Hiệu lực cuối đúng với tập điều kiện đồng thời, không suy là cộng allowlist |
+| C1 | Script `/assets/course-app.js` with response nonce | Executed and valid functionality works |
+| C2 | Inline script without nonce | Does not execute when enforced |
+| C3 | Script with different nonce or nonce from prior response | Not authorized by current response |
+| C4 | Event-handler attribute like `onclick` added to fixture | Handler does not execute per policy |
+| C5 | Script without nonce even if same-origin | Not auto-authorized merely for being same-origin |
+| C6 | Connection from page to out-of-inventory origin | Blocked per sample `connect-src` |
+| C7 | Document adds unpermitted base URL | Base is not applied per policy |
+| C8 | Form submits to out-of-set origin | Blocked per `form-action` |
+| C9 | Another page attempts to embed management screen | Blocked per `frame-ancestors` |
+| C10 | Sample page attempts to load iframe/video/worker | Blocked; routes with different needs must have separate contracts |
+| C11 | Same violating fixture in Report-Only and enforce | Distinguish observation from actual blocking |
+| C12 | App and proxy headers both carry policies | Final effect matches simultaneous constraints, not additive allowlists |
 
-Với fixture inline script, có thể dùng một marker vô hại, chẳng hạn đoạn chỉ đặt `document.documentElement.dataset.cspProbe = 'executed'`. Khi test mong bị chặn, marker không được xuất hiện do script đó thực thi. Đồng thời quan sát sự kiện/console và trạng thái chức năng để phân biệt bị CSP chặn với một lỗi JavaScript khác.
+For inline script fixtures, a harmless marker can be used, such as a snippet setting `document.documentElement.dataset.cspProbe = 'executed'`. When expecting a block, the marker must not appear from that script executing. Also observe events/console and functional state to distinguish CSP blocking from another JavaScript error.
 
-Fixture phải được tải hoặc chèn qua ngữ cảnh phù hợp để trình duyệt thực sự áp dụng CSP. Việc gõ một lệnh trực tiếp trong công cụ phát triển có đặc quyền không tự tương đương với một script do tài liệu tải, nên không dùng nó làm bằng chứng duy nhất về enforcement.
+Fixtures must be loaded or injected through an appropriate context so the browser actually applies CSP. Typing a command directly into privileged developer tools is not equivalent to a document-loaded script, so do not use it as sole proof of enforcement.
 
-### 12.3. Kiểm tra không vô tình cấp nonce cho markup không tin cậy
+### 12.3. Verify nonces are not accidentally granted to untrusted markup
 
-Đưa vào dữ liệu thử một marker markup phù hợp môi trường kiểm thử, rồi xác minh renderer vẫn encode/sanitize theo contract và không gắn nonce cho script phát sinh từ dữ liệu. Ca này kiểm tra hai lớp khác nhau: dữ liệu không được biến thành markup thực thi, và cơ chế cấp nonce không tự hợp thức hóa markup ngoài template.
+Feed a test-safe markup marker into test input, then verify the renderer still encodes/sanitizes per contract and does not attach a nonce to scripts arising from data. This case tests two separate layers: data must not become executable markup, and nonce issuance must not validate markup outside templates.
 
-Nếu ứng dụng cần rich text, kiểm tra HTML sau sanitizer trước khi render và hành vi ở browser. CSP không phải lý do để cho phép sanitizer giữ những thành phần thực thi mà nghiệp vụ không cần.
+If the application needs rich text, check HTML after the sanitizer before rendering as well as browser behavior. CSP is no reason to let a sanitizer keep executable elements business logic does not need.
 
-### 12.4. Kiểm tra report và chức năng cùng lúc
+### 12.4. Test reporting and functionality together
 
-Tạo một violation biết trước để kiểm tra collector nhận đúng cơ chế, nhưng không buộc một bài test chức năng phải chờ report tức thời như một bảo đảm giao hàng. Có thể xác minh event cục bộ và hành vi chặn riêng, kiểm tra đường report riêng theo cửa sổ quan sát phù hợp.
+Trigger a known violation to verify the collector receives it via the right mechanism, without forcing functional tests to wait on instant reports as a delivery guarantee. Local events and blocking behavior can be verified separately, checking the reporting path separately over an appropriate observation window.
 
-Kiểm tra report-only và enforce được phân loại đúng trong telemetry. Một lượng report bằng zero có thể là policy tốt, browser không gửi được hoặc collector lỗi; cần tín hiệu sức khỏe đường quan sát để phân biệt.
+Verify report-only and enforce are properly categorized in telemetry. Zero reports can mean a good policy, browsers unable to send, or a broken collector; observability pipeline health signals are needed to tell them apart.
 
-Các luồng hợp lệ phải tiếp tục hoạt động dưới enforce: form được phép submit, API được phép gọi và script tin cậy thực thi. Policy chặn hết mọi thứ nhưng làm trang không sử dụng được không đáp ứng yêu cầu bảo mật gắn với chức năng.
+Valid flows must continue working under enforce: permitted forms submit, permitted APIs are called, and trusted scripts execute. A policy that blocks everything while making the page unusable does not meet security requirements tied to functionality.
 
-## 13. Giới hạn và những giả định cần tránh
+## 13. Limitations and assumptions to avoid
 
-**CSP không thay quyền truy cập server.** Một client không phải trình duyệt có thể gửi HTTP trực tiếp. Endpoint vẫn phải kiểm tra authentication, object/field authorization và các điều kiện nghiệp vụ.
+**CSP does not replace server access controls.** Non-browser clients can send HTTP directly. Endpoints must still verify authentication, object/field authorization, and business rules.
 
-**CSP không biến mọi nguồn cùng origin thành đáng tin.** Upload, endpoint trả nội dung động hoặc một loader lấy URL từ input cần được đánh giá theo cách chúng được dùng. Policy nguồn không thay inventory nội dung thực thi.
+**CSP does not make every same-origin source trustworthy.** Uploads, endpoints returning dynamic content, or loaders taking URLs from input must be evaluated by how they are used. Source policies do not replace an executable content inventory.
 
-**CSP không phải tường lửa dữ liệu toàn diện.** `connect-src` kiểm soát các kết nối trong phạm vi directive, không tự chứng minh mọi kênh đưa dữ liệu khỏi trang đã bị loại bỏ. Quyền của script đã được cấp, các nguồn còn cho phép và các hành vi khác vẫn cần được xét.
+**CSP is not a comprehensive data firewall.** `connect-src` controls connections within directive scope, not proving every channel to exfiltrate data from the page is eliminated. Capabilities of authorized scripts, remaining allowed sources, and other behaviors still require evaluation.
 
-**Một report không chứng minh người dùng bị tấn công.** Nó có thể do lỗi, mã cũ, extension hoặc dữ liệu giả mạo gửi tới collector. Điều tra phải dựa trên ngữ cảnh và nhiều bằng chứng.
+**A report does not prove a user is under attack.** It may stem from bugs, legacy code, extensions, or forged data sent to the collector. Investigation must rely on context and multiple pieces of evidence.
 
-**Không phải cứ có CSP là đã có script policy chặt.** Wildcard, cho phép inline tùy ý, hoặc một policy chỉ giới hạn ảnh chưa chứng minh mục tiêu ngăn thực thi script ngoài dự kiến đã đạt.
+**Having CSP does not imply a strict script policy.** Wildcards, arbitrary inline permissions, or an image-only policy do not prove the goal of preventing unexpected script execution has been met.
 
-**Không sửa lỗi bằng cách mở toàn bộ origin hoặc scheme.** Mỗi thay đổi source list cần gắn với nhu cầu và owner. Tài nguyên hợp lệ bị chặn là đầu vào để điều chỉnh thiết kế, không phải bằng chứng cần bỏ mọi giới hạn.
+**Do not fix errors by opening entire origins or schemes.** Every source list change must tie to a need and owner. Blocked valid resources are inputs to adjust design, not proof all restrictions must be removed.
 
-**Một lần kiểm tra header không bao phủ toàn bộ phân phối.** Error page, route ít dùng, vùng triển khai, CDN cache và các node proxy có thể khác cấu hình. Phạm vi nghiệm thu phải bám inventory.
+**One header check does not cover full delivery.** Error pages, rare routes, deployment regions, CDN caches, and proxy nodes may differ in configuration. Acceptance scope must adhere to the inventory.
 
-## 14. Bài tập vận dụng
+## 14. Practice exercise
 
-Một nền tảng học tập có trang quản lý dùng bundle nội bộ, trang học có iframe video từ nhà cung cấp, và trang đăng nhập có form về cùng origin. Hiện đội vận hành muốn phát một policy duy nhất với `script-src * 'unsafe-inline'` để tránh lỗi tương thích.
+A learning platform has a management page using an internal bundle, a learning page with a vendor video iframe, and a login page with a same-origin form. Currently operations wants to emit a single policy with `script-src * 'unsafe-inline'` to avoid compatibility errors.
 
-Hãy đề xuất thiết kế với các đầu ra sau:
+Propose a design with the following outputs:
 
-1. Tách inventory và mục tiêu kiểm soát của ba nhóm trang, chỉ ra nhu cầu nguồn nào thực sự khác nhau.
-2. Chọn nonce hoặc hash cho script của từng mô hình render; mô tả cách giữ header/body hoặc artifact nhất quán.
-3. Quyết định riêng cho base-uri, form-action, frame-src và frame-ancestors.
-4. Viết ba yêu cầu có thể nghiệm thu, mỗi yêu cầu gắn với một rủi ro và ít nhất hai ca hành vi trình duyệt.
-5. Thiết kế rollout Report-Only sang enforce cùng collector có giới hạn dữ liệu và tài nguyên.
-6. Chỉ ra policy baseline được giữ khi rollback và cách kiểm soát ngoại lệ nguồn bên thứ ba.
+1. Separate inventories and control objectives of the three page groups, identifying which source needs genuinely differ.
+2. Choose nonces or hashes for scripts in each render model; describe how header/body or artifacts stay consistent.
+3. Explicit decisions for `base-uri`, `form-action`, `frame-src`, and `frame-ancestors`.
+4. Write three testable requirements, each linked to a risk and at least two browser behavior cases.
+5. Design a Report-Only to enforce rollout with a data- and resource-bounded collector.
+6. Specify the baseline policy retained during rollback and how third-party source exceptions are controlled.
 
-Kết quả cần chỉ rõ hành vi được cấp quyền, nơi policy được phát và bằng chứng browser thực thi đúng. Content-Security-Policy có giá trị khi trở thành một hợp đồng cụ thể của từng nhóm tài liệu, được duy trì cùng template, tài nguyên, cache và quy trình phát hành.
+Results must clarify authorized behaviors, where policy is emitted, and evidence of proper browser enforcement. Content-Security-Policy delivers value when it becomes a concrete contract for each document group, maintained alongside templates, assets, caches, and release processes.

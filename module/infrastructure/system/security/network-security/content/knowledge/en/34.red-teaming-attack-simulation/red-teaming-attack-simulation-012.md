@@ -1,289 +1,289 @@
-# Chuyển phát hiện thành cải tiến control
+# Turning Findings into Control Improvements
 
-## 1. Vì sao red team chỉ thực sự có giá trị khi control được cải tiến?
+## 1. Why Does Red Teaming Only Deliver Value When Controls Improve?
 
-Trong một cuộc diễn tập **red team và mô phỏng tấn công mạng** được cấp phép, nhóm kiểm thử cố gắng kiểm chứng liệu một kịch bản đe dọa có thể vượt qua các lớp bảo vệ hay không. Một phát hiện như “luồng từ VLAN người dùng đến giao diện quản trị firewall vẫn truy cập được” là bằng chứng hữu ích, nhưng tự nó chưa làm giảm rủi ro. Rủi ro chỉ được kiểm soát tốt hơn khi tổ chức xác định nguyên nhân, điều chỉnh cơ chế phòng vệ, chứng minh kết quả và duy trì hiệu lực sau những lần thay đổi hệ thống.
+In an authorized **red teaming and network attack simulation** exercise, testers attempt to verify whether a threat scenario can bypass protective layers. A finding such as "traffic from the user VLAN can still reach the firewall management interface" is useful evidence, yet by itself it does not reduce risk. Risk is better controlled only when the organization identifies the root cause, adjusts defenses, proves the result, and maintains effectiveness across future system changes.
 
-**Control** trong bài này là biện pháp kiểm soát bảo mật được thiết kế để **ngăn chặn**, **phát hiện**, **ứng phó** hoặc **khôi phục** trước hành vi và sự cố không mong muốn. Nó có thể là rule firewall, phân đoạn mạng, điều kiện truy cập VPN, phân quyền quản trị, bộ lọc DNS, cảnh báo IDS/IPS, quy trình SOC, hoặc cách quản lý cấu hình và thay đổi.
+**Control** in this lesson refers to a security safeguard designed to **prevent**, **detect**, **respond to**, or **recover from** unwanted behaviors and incidents. It can be a firewall rule, network segmentation, VPN access condition, admin privilege boundary, DNS filter, IDS/IPS alert, SOC procedure, or configuration/change management practice.
 
-Trong module `SECURITY_NETWORK_SECURITY`, bài học tập trung vào các lớp phòng vệ mạng: segmentation, firewall, VPN, IDS/IPS, DNS, Wi-Fi, cloud network và luồng quản trị thiết bị. Mục tiêu là giúp kết quả red team trở thành **thay đổi có người chịu trách nhiệm, tiêu chí nghiệm thu đo được và kiểm thử hồi quy**.
+Within the `SECURITY_NETWORK_SECURITY` module, this lesson focuses on network defense layers: segmentation, firewalls, VPNs, IDS/IPS, DNS, Wi-Fi, cloud networking, and appliance management paths. The goal is transforming red team outcomes into **owner-assigned changes, measurable acceptance criteria, and regression tests**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt **quan sát**, **phát hiện đã xác minh**, **nguyên nhân gốc**, **khoảng trống control** và **biện pháp cải tiến**.
-2. Xây dựng hồ sơ phát hiện có bằng chứng, giới hạn phạm vi và liên kết tới yêu cầu bảo mật.
-3. Chọn giải pháp phù hợp giữa sửa cấu hình, bổ sung lớp phòng vệ, tăng khả năng phát hiện và cải thiện ứng phó.
-4. Định nghĩa tiêu chí nghiệm thu cùng phép kiểm thử tái xác minh, tránh đóng issue chỉ vì đã triển khai một rule.
-5. Đưa bài học từ red team vào backlog, quy trình thay đổi, giám sát và regression test của hệ thống mạng.
+1. Distinguish **observations**, **validated findings**, **root causes**, **control gaps**, and **improvements**.
+2. Build finding records with evidence, scope boundaries, and links to security requirements.
+3. Choose the right mix of configuration fixes, additional defense layers, improved detection, and faster response.
+4. Define acceptance criteria alongside re-verification tests, avoiding closing issues merely because a rule was deployed.
+5. Feed red team lessons into backlogs, change workflows, monitoring, and network regression testing.
 
-## 2. Chuỗi chuyển đổi từ phát hiện sang kiểm soát đã được xác minh
+## 2. The Pipeline from Finding to Verified Control
 
-Một báo cáo red team tốt trả lời **điều gì đã xảy ra**, **vì sao có thể xảy ra** và **hậu quả trong phạm vi kiểm thử**. Đội blue team và chủ sở hữu hệ thống tiếp tục trả lời **phải sửa lớp kiểm soát nào**, **đo hiệu quả thế nào** và **ai chịu trách nhiệm duy trì**.
+A strong red team report answers **what happened**, **why it could happen**, and **the impact within test scope**. The blue team and system owners continue by answering **which control layer to fix**, **how to measure effectiveness**, and **who owns ongoing maintenance**.
 
 ```mermaid
 flowchart TD
-    A["Bằng chứng red team trong phạm vi được duyệt"] --> B["Xác minh phát hiện và mức độ ảnh hưởng"]
-    B --> C["Phân tích nguyên nhân gốc / đường kiểm soát"]
-    C --> D["Ánh xạ yêu cầu bảo mật và owner"]
-    D --> E["Chọn cải tiến phòng ngừa, phát hiện, ứng phó"]
-    E --> F["Thiết kế, phê duyệt và triển khai thay đổi"]
-    F --> G["Kiểm thử lại hành vi bị cấm và luồng hợp lệ"]
-    G --> H{"Đạt tiêu chí nghiệm thu?"}
-    H -- "Chưa" --> C
-    H -- "Đạt" --> I["Đối soát bằng chứng, đóng issue có kiểm soát"]
-    I --> J["Đưa vào baseline, regression test và giám sát drift"]
-    J --> K["Theo dõi hiệu lực và rủi ro còn lại"]
+    A["Red team evidence within approved scope"] --> B["Validate finding & impact"]
+    B --> C["Analyze root cause / control path"]
+    C --> D["Map security requirements & owners"]
+    D --> E["Select preventive, detective, responsive fixes"]
+    E --> F["Design, approve, & deploy change"]
+    F --> G["Retest prohibited behavior & legitimate flows"]
+    G --> H{"Meets acceptance criteria?"}
+    H -- "Not yet" --> C
+    H -- "Met" --> I["Reconcile evidence, close issue under control"]
+    I --> J["Add to baseline, regression tests, & drift monitoring"]
+    J --> K["Monitor ongoing effectiveness & residual risk"]
 ```
 
-Mỗi bước cần có kết quả rõ ràng:
+Each stage requires clear outputs:
 
-| Bước | Câu hỏi chủ đạo | Tạo tác đầu ra |
-| --- | --- | --- |
-| Xác minh | Phát hiện có tái hiện được và nằm trong RoE không? | Bằng chứng và mô tả tác động |
-| Phân tích | Hệ thống đã cho phép điều gì trái chính sách? | Root cause và danh sách control liên quan |
-| Thiết kế | Phải thay đổi hành vi nào, tại lớp nào? | Kế hoạch cải tiến và đánh giá tác động |
-| Triển khai | Ai được phép sửa, vào thời điểm nào? | Change ticket, diff cấu hình, phê duyệt |
-| Nghiệm thu | Hành vi không mong muốn có còn xảy ra không? | Kết quả retest, negative và positive control |
-| Duy trì | Một thay đổi tương lai có làm lỗi quay lại không? | Baseline, regression case và cảnh báo drift |
+| Stage | Key Question | Deliverable Artifact |
+|---|---|---|
+| Validation | Is the finding reproducible and within RoE? | Evidence and impact description |
+| Analysis | What did the system allow contrary to policy? | Root cause and list of involved controls |
+| Design | Which behavior must change, and at which layer? | Improvement plan and impact assessment |
+| Deployment | Who is authorized to change it, and when? | Change ticket, config diff, approvals |
+| Acceptance | Can the unwanted behavior still occur? | Retest results, negative and positive controls |
+| Sustainment | Could a future change reintroduce the flaw? | Baselines, regression cases, and drift alerts |
 
-Điểm then chốt: **“Đã triển khai bản sửa” khác với “đã chứng minh control hoạt động.”** Trạng thái issue phải phản ánh bằng chứng nghiệm thu, không chỉ lịch sử thao tác của người vận hành.
+Key point: **"Deployed a fix" differs from "proved the control works."** Issue status must reflect acceptance evidence, not merely operator execution history.
 
-## 3. Chuẩn hóa phát hiện trước khi tạo remediation
+## 3. Standardizing Findings Before Planning Remediation
 
-Red team thường thu thập tín hiệu từ nhiều nguồn: packet capture được phép, ảnh chụp cấu hình, log firewall, flow log cloud, sự kiện VPN, DNS resolver, IDS/IPS và timeline bài diễn tập. Thông tin phải được chuẩn hóa để đội phụ trách có thể kiểm tra lại mà không cần suy đoán.
+Red teams often gather signals from many sources: authorized packet captures, config snapshots, firewall logs, cloud flow logs, VPN events, DNS resolvers, IDS/IPS, and exercise timelines. Information must be normalized so owners can verify it without guesswork.
 
-### 3.1. Phân biệt năm tầng thông tin
+### 3.1. Distinguishing Five Information Tiers
 
-| Tầng | Ví dụ | Không được nhầm với |
-| --- | --- | --- |
-| **Observation (quan sát)** | Một kết nối TCP tới cổng quản trị trả lời | Chưa đủ chứng minh có thể đăng nhập quản trị |
-| **Validated finding** | Kết nối từ zone ngoài chính sách đến đúng endpoint quản trị được ghi nhận nhiều nguồn | Chưa chứng minh nguyên nhân cấu hình cụ thể |
-| **Root cause** | Rule cho phép quá rộng và thứ tự match ưu tiên hơn deny | Không đồng nghĩa mọi thành phần đều sai |
-| **Control gap** | Chính sách chặn management plane chưa được áp dụng đúng ở điểm thực thi | Chưa xác định chắc giải pháp kỹ thuật tối ưu |
-| **Improvement** | Thu hẹp rule, giới hạn nguồn, test lại hai chiều và theo dõi thay đổi | Chưa được coi là hoàn tất nếu thiếu kiểm chứng |
+| Tier | Example | Do Not Confuse With |
+|---|---|---|
+| **Observation** | A TCP connection to a management port responds | Does not prove admin login is possible |
+| **Validated finding** | Connection from an out-of-policy zone reaches the exact management endpoint across multiple sources | Does not prove the exact config root cause yet |
+| **Root cause** | Rule allows too broadly and outranks a deny rule in match order | Does not mean every component is misconfigured |
+| **Control gap** | Policy blocking management-plane access is not enforced properly at the enforcement point | Does not yet lock in the optimal technical fix |
+| **Improvement** | Narrow rule, restrict sources, retest bidirectionally, and monitor changes | Not complete until re-verified |
 
-### 3.2. Những trường bắt buộc trong một hồ sơ phát hiện
+### 3.2. Mandatory Fields in a Finding Record
 
-| Trường | Nội dung cần ghi |
-| --- | --- |
-| ID và tên phát hiện | Mã duy nhất, tiêu đề có thể tìm kiếm |
-| Mục tiêu diễn tập | Kịch bản, giả thuyết, giới hạn RoE, thời gian |
-| Phạm vi | Asset ID, zone, account cloud, IP/FQDN liên quan đã được duyệt |
-| Quan sát có timestamp | Hành động được phép đã thực hiện và phản hồi quan sát |
-| Bằng chứng | Log ID, rule ID, ảnh/snapshot, flow tuple, phiên bản policy |
-| Kỳ vọng chuẩn | Yêu cầu bảo mật hoặc policy mô tả hành vi đúng |
-| Tác động | Quyền truy cập trái phép tiềm năng, vùng rủi ro và điều kiện tiền đề |
-| Mức chắc chắn | Đã tái xác minh/đang cần xác minh, các giả thuyết chưa kiểm chứng |
-| Root cause giả định/đã kết luận | Thay đổi mạng, thứ tự rule, NAT, IAM, cấu hình sai |
-| Chủ sở hữu | Người chịu trách nhiệm control, tài sản và thay đổi |
-| Điều kiện đóng | Hành vi được phép, hành vi bị cấm và bằng chứng telemetry cần đạt |
+| Field | Required Content |
+|---|---|
+| Finding ID & title | Unique identifier, searchable title |
+| Exercise objective | Scenario, hypothesis, RoE bounds, timeframe |
+| Scope | Approved asset IDs, zones, cloud accounts, IPs/FQDNs involved |
+| Timestamped observation | Authorized action performed and observed response |
+| Evidence | Log IDs, rule IDs, screenshots/snapshots, flow tuples, policy versions |
+| Expected baseline | Security requirement or policy describing proper behavior |
+| Impact | Potential unauthorized access, risk zone, and preconditions |
+| Confidence level | Re-verified / pending verification, unverified hypotheses |
+| Assumed/confirmed root cause | Network change, rule order, NAT, IAM, misconfiguration |
+| Owner | Person accountable for the control, asset, and change |
+| Closure criteria | Permitted behaviors, prohibited behaviors, and required telemetry evidence |
 
-**Không đưa bí mật, dữ liệu cá nhân hoặc bản sao dữ liệu nhạy cảm không cần thiết vào ticket.** Lưu bằng chứng theo phân quyền, thời hạn lưu giữ và cách chia sẻ của tổ chức; có thể dùng phiên bản đã che thông tin để nhóm triển khai tiếp cận an toàn.
+**Never paste unnecessary secrets, PII, or copies of sensitive data into tickets.** Store evidence under organizational access controls, retention limits, and sharing rules; redacted copies allow implementation teams safe access.
 
-## 4. Từ chuỗi tấn công sang bản đồ control
+## 4. From Attack Chains to Control Maps
 
-Một phát hiện có thể đi qua nhiều lớp phòng vệ; cần ánh xạ từng điểm ra quyết định để xác định **control nào nên chặn, control nào nên phát hiện, control nào nên kích hoạt phản ứng**.
+A single finding may span multiple defensive layers; map each decision point to determine **which control should block, which should detect, and which should trigger response**.
 
-Ví dụ mô phỏng: trong phạm vi lab được duyệt, một thiết bị thuộc mạng khách có thể truy cập TCP tới giao diện quản trị một thiết bị hạ tầng. Mục đích không phải hướng dẫn tấn công, mà là phân tích vì sao một đường quản trị đáng lẽ bị tách biệt lại lộ ra.
+Simulation example: within an approved lab scope, a guest-network device can open TCP connections to an infrastructure appliance's management interface. The point is not teaching how to attack, but analyzing why an isolated management path became exposed.
 
-| Lớp | Hành vi kỳ vọng | Phát hiện có thể cho thấy | Hướng cải tiến |
-| --- | --- | --- | --- |
-| Segmentation / routing | Guest không có đường tới management | Có route và path đi qua vùng đáng tin cậy | Thu hẹp route/VRF/ACL theo thiết kế |
-| Firewall | Deny Guest → management, chỉ allow bastion hợp lệ | Rule ưu tiên cao hoặc object-group quá rộng | Sửa nguồn/đích/port, thứ tự rule và default deny |
-| Device management | Chỉ mở quản trị từ điểm được phép | Interface dịch vụ listen trên mạng không phù hợp | Bind quản trị vào management interface, hạn chế source |
-| Authentication / authorization | Danh tính không có quyền bị từ chối | Truy cập TCP được nhưng chưa xác định khả năng xác thực | Cứng hóa AAA, MFA, role, session và account |
-| IDS/SIEM | Có sự kiện khi truy cập bất thường | Sự kiện không phát hoặc không được chuyển đến SOC | Bổ sung coverage, correlation, dashboard và owner |
-| Incident response | Triage kịp thời, xác minh và chặn khi cần | Alert có nhưng không ai nhận | Cập nhật runbook, escalation và đo phản ứng |
+| Layer | Expected Behavior | What Finding Might Show | Improvement Direction |
+|---|---|---|---|
+| Segmentation / routing | Guest has no path to management | Routes and paths traverse trusted zones | Narrow routes/VRFs/ACLs per design |
+| Firewall | Deny Guest → management; allow valid bastion only | High-priority rule or overly broad object-group | Fix source/dest/port, rule order, and default deny |
+| Device management | Open management strictly from permitted points | Service listens on inappropriate interfaces | Bind management to dedicated interface; restrict sources |
+| Authentication / authorization | Unauthorized identities denied | TCP connects, though auth strength untested | Harden AAA, MFA, roles, sessions, and accounts |
+| IDS/SIEM | Anomalous access generates events | Events missing or fail to reach SOC | Add coverage, correlation, dashboards, and owners |
+| Incident response | Timely triage, verification, and blocking as needed | Alerts fire yet nobody claims them | Update runbooks, escalation, and response metrics |
 
-Không phải phát hiện nào cũng cần sửa tất cả lớp. Cách làm tốt là xác định điểm kiểm soát chính phải ngăn được hành vi, các lớp hỗ trợ, và rủi ro nếu một lớp bị sai trong tương lai.
+Not every finding requires fixing every layer. Good practice identifies the primary control meant to block the behavior, supporting layers, and the residual risk if one layer breaks in the future.
 
-### Ánh xạ kịch bản, không chỉ liệt kê kỹ thuật
+### Map Scenarios, Do Not Merely List Techniques
 
-Có thể sử dụng khung phân loại như MITRE ATT&CK để mô tả kỹ thuật trong một chuỗi diễn tập và giúp các đội sử dụng cùng ngôn ngữ. Tuy nhiên, **nhãn kỹ thuật không phải bằng chứng một control đã thất bại**. Một phát hiện có thể liên quan nhiều kỹ thuật, trong khi remediation phải bám vào luồng mạng, điều kiện chính sách và bằng chứng cụ thể.
+Taxonomies like MITRE ATT&CK help describe techniques across an exercise and align teams on vocabulary. However, **a technique tag is not proof a control failed**. One finding may involve several techniques, while remediation must anchor to actual network flows, policy conditions, and concrete evidence.
 
-Lập bảng mapping theo cấu trúc:
+Structure a mapping table:
 
-| Thành phần | Câu hỏi |
-| --- | --- |
-| Kịch bản | Đối tượng đe dọa đang cố đạt mục tiêu gì? |
-| Điều kiện đầu vào | Cần vị trí mạng, danh tính, cấu hình nào? |
-| Hành vi được quan sát | Dòng sự kiện nào đã xảy ra trong cuộc diễn tập? |
-| Control dự kiến | Chính sách, thiết bị hoặc đội nào phải ngăn/phát hiện? |
-| Lỗ hổng kiểm soát | Hành vi nào trái kỳ vọng được chứng minh? |
-| Thay đổi kiểm soát | Làm gì để ngăn hoặc quan sát sớm hơn? |
-| Test nghiệm thu | Sau sửa, đo gì để chứng minh hiệu quả? |
+| Element | Question |
+|---|---|
+| Scenario | What goal is the threat actor trying to achieve? |
+| Preconditions | Which network position, identity, or config is needed? |
+| Observed behavior | What sequence of events occurred during the exercise? |
+| Expected control | Which policy, device, or team should block/detect it? |
+| Control gap | Which out-of-policy behavior was proven? |
+| Control change | How do we prevent or observe it earlier? |
+| Acceptance test | Post-fix, what do we measure to prove effectiveness? |
 
-## 5. Tìm nguyên nhân gốc: đừng dừng ở triệu chứng
+## 5. Finding Root Cause: Do Not Stop at Symptoms
 
-Nếu rule firewall trông đúng nhưng một đường truy cập bị cấm vẫn thành công, chỉ thêm một rule deny có thể không giải quyết vấn đề. Hãy kiểm tra **effective behavior** của toàn tuyến:
+If firewall rules look right yet a forbidden path succeeds, adding one more deny rule may fail to fix the issue. Inspect the **effective behavior** across the entire path:
 
-1. **Định danh đúng traffic:** source/destination, protocol, port, hướng kết nối, IPv4/IPv6, thời điểm và VPN/VRF/VLAN.
-2. **Đường đi thực tế:** packet đi qua những thiết bị và lớp chính sách nào? NAT, load balancer, routing hoặc cloud egress có thay đổi đích không?
-3. **Rule và độ ưu tiên:** rule nào match sau khi triển khai? Có shadowed rule, object-group mở rộng hoặc policy đặc biệt không?
-4. **Trạng thái cấu hình:** rule chạy thực tế có cùng phiên bản với kho quản lý IaC không? Có sửa trực tiếp ngoài quy trình?
-5. **Khả năng phát hiện:** firewall và IDS có log? Log có được forward và correlate tới đúng ca diễn tập?
-6. **Quy trình:** nguyên nhân cấu hình này đi qua review, kiểm thử, phê duyệt và giám sát như thế nào?
+1. **Identify exact traffic:** source/destination, protocol, port, direction, IPv4/IPv6, timestamp, and VPN/VRF/VLAN.
+2. **Actual path:** which appliances and policy layers do packets traverse? Do NAT, load balancers, routing, or cloud egress alter destinations?
+3. **Rules and precedence:** which rule matches in production? Are there shadowed rules, expanded object-groups, or special policies?
+4. **Configuration state:** does the live running rule match the IaC repository? Were out-of-band direct edits made?
+5. **Detection capability:** do firewalls and IDS log it? Are logs forwarded and correlated to the exercise case?
+6. **Process:** how did this config pass review, testing, approval, and monitoring?
 
-Ví dụ phân tích “5 Why” rút gọn:
+Condensed "5 Whys" example:
 
-| Câu hỏi | Phát hiện giả định |
-| --- | --- |
-| Vì sao Guest tới được management IP? | Một rule cho phép vùng Guest tới object chứa management subnet |
-| Vì sao rule tồn tại? | Rule tạm phục vụ bảo trì được cấu hình với phạm vi rộng |
-| Vì sao chưa bị thu hồi? | Ticket thay đổi không có thời hạn hết hiệu lực |
-| Vì sao review không phát hiện? | Không có test Guest → management dạng negative trong pipeline |
-| Vì sao SOC không thấy? | Logging deny/allow theo vùng này chưa được đưa vào ca cảnh báo |
+| Question | Hypothetical Finding |
+|---|---|
+| Why can Guest reach the management IP? | A rule permits Guest zone to an object containing the management subnet |
+| Why does the rule exist? | A temporary maintenance rule was configured too broadly |
+| Why wasn't it revoked? | The change ticket lacked an expiration date |
+| Why didn't review catch it? | No negative test for Guest → management existed in the pipeline |
+| Why didn't the SOC see it? | Zone deny/allow logs here were not wired into alerting cases |
 
-Phân tích này **chỉ là giả thuyết minh họa**, phải xác minh qua diff, hit count, log, timeline và thông tin thay đổi thực tế. Kết quả là một nhóm hành động: sửa quyền hiện tại, ngăn lỗi tái xuất hiện và tăng giám sát.
+This analysis is **an illustrative hypothesis**—verify against real diffs, hit counts, logs, timelines, and change records. The output is a set of actions: fix current rights, prevent recurrence, and strengthen monitoring.
 
-## 6. Phân loại cải tiến control
+## 6. Classifying Control Improvements
 
-### 6.1. Preventive control — ngăn sự việc xảy ra
+### 6.1. Preventive Controls — Stop the Event from Happening
 
-Mục tiêu là làm cho đường tấn công hoặc hành động trái chính sách không thể thành công trong điều kiện kiểm thử:
+Goal is making the attack path or policy-violating action fail under test conditions:
 
-- Phân đoạn đúng VLAN/VRF, policy giữa trust zones và cloud VPC/VNet.
-- Thu hẹp ACL/firewall rule theo nguồn, đích, cổng, giao thức và thời gian; tránh quyền tràn từ object-group.
-- Giới hạn management plane vào mạng hoặc bastion riêng; tắt dịch vụ không cần thiết.
-- Cứng hóa VPN, policy theo nhóm và xác thực/ủy quyền truy cập quản trị.
-- Kiểm soát DNS egress và resolver được chấp thuận; bảo vệ đường quản trị và tài khoản dịch vụ.
-- Kiểm tra các ràng buộc tương đương trên IPv4/IPv6, mạng không dây, API quản trị và cloud.
+- Enforce proper VLAN/VRF segmentation, inter-zone trust policies, and cloud VPC/VNet boundaries.
+- Narrow ACL/firewall rules by source, destination, port, protocol, and schedule; avoid object-group sprawl.
+- Isolate the management plane onto dedicated networks or bastions; disable unneeded services.
+- Harden VPNs, group policies, and administrative auth/authz.
+- Restrict DNS egress to approved resolvers; protect management paths and service accounts.
+- Verify equivalent constraints across IPv4/IPv6, wireless networks, management APIs, and cloud.
 
-**Acceptance:** hành vi bị cấm phải bị từ chối tại điểm kiểm soát dự kiến; luồng hợp lệ có liên quan vẫn hoạt động.
+**Acceptance:** prohibited behavior must be denied at the expected control point while related legitimate flows keep working.
 
-### 6.2. Detective control — phát hiện hành vi đáng ngờ
+### 6.2. Detective Controls — Spot Suspicious Behavior
 
-Khi phòng ngừa chưa đủ, giảm khả năng hoạt động bất thường diễn ra âm thầm:
+When prevention alone is insufficient, reduce the chance of silent anomalous activity:
 
-- Cấu hình log cho các đường quản trị, deny rule nhạy cảm, VPN authentication và thay đổi policy.
-- Bổ sung detection rule có độ tin cậy phù hợp cho IDS/IPS, DNS, cloud flow logs và SIEM.
-- Ghép event theo source, destination, identity, session, policy/rule ID và asset criticality.
-- Điều chỉnh ngưỡng và lọc nhiễu dựa trên traffic thực tế; không chỉ kiểm tra rule có tồn tại.
-- Tạo nguồn telemetry độc lập tại endpoint, firewall hoặc identity provider khi một cảm biến không nhìn thấy toàn tuyến.
+- Enable logging on admin paths, sensitive deny rules, VPN auth, and policy edits.
+- Add reliable detection rules for IDS/IPS, DNS, cloud flow logs, and SIEM.
+- Correlate events by source, destination, identity, session, policy/rule ID, and asset criticality.
+- Tune thresholds and noise filters against real traffic rather than merely verifying rules exist.
+- Build independent telemetry at endpoints, firewalls, or identity providers whenever one sensor lacks end-to-end visibility.
 
-**Acceptance:** hoạt động thử nghiệm đã được duyệt sinh được tín hiệu đúng nguồn, trong cửa sổ thời gian chấp nhận; SOC nhìn thấy và phân loại chính xác.
+**Acceptance:** approved test activity emits accurate source signals within acceptable latency; the SOC sees and classifies them accurately.
 
-### 6.3. Responsive control — rút ngắn thời gian phản ứng
+### 6.3. Responsive Controls — Shorten Response Time
 
-Một alert có thể xuất hiện nhưng vẫn vô dụng nếu không ai sở hữu. Cần:
+An alert that fires remains useless if nobody owns it. Establish:
 
-- Quy tắc severity và routing tới đội trực có trách nhiệm.
-- Runbook chỉ dẫn xác minh scope, kiểm tra log, cô lập tài sản hoặc vô hiệu hóa quyền theo thẩm quyền.
-- Kênh escalation, lịch trực và quy trình phối hợp network/SOC/cloud/identity.
-- Cơ chế dừng điều kiện nguy hiểm và đánh giá rollback khi có thay đổi phòng vệ.
-- Ghi timeline xử lý, hành động và kết quả để rút kinh nghiệm.
+- Severity rules and routing to the accountable on-call team.
+- Runbooks guiding scope checks, log inspection, asset isolation, or privilege revocation within authority.
+- Escalation channels, on-call schedules, and network/SOC/cloud/identity coordination workflows.
+- Mechanisms to halt dangerous conditions and evaluate rollbacks during defensive changes.
+- Recorded handling timelines, actions, and outcomes for continuous learning.
 
-**Acceptance:** alert đến đúng queue, người trực nhận và xử lý trong thời gian mục tiêu; hành động phản ứng không vượt quyền hoặc ảnh hưởng ngoài phạm vi.
+**Acceptance:** alerts land in the right queue and on-call staff claim and handle them within target times; response actions stay within authority and scope.
 
-### 6.4. Recovery và governance — duy trì hiệu lực
+### 6.4. Recovery and Governance — Sustain Effectiveness
 
-Kiểm soát phục hồi gồm backup cấu hình, rollback được kiểm tra, khôi phục đường quản trị an toàn và diễn tập phục hồi có phê duyệt. Kiểm soát quản trị gồm policy-as-code, review bắt buộc, thời hạn rule tạm, drift detection, quản lý tài sản và lịch retest. Chúng giúp ngăn việc cùng một sai sót quay lại sau vài tháng.
+Recovery controls include configuration backups, tested rollbacks, safe management-plane restoration, and approved recovery drills. Governance controls include policy-as-code, mandatory reviews, temporary-rule expirations, drift detection, asset management, and scheduled retests. These prevent the exact same flaw from returning months later.
 
-## 7. Ưu tiên remediation theo rủi ro thực tế
+## 7. Prioritizing Remediation by Real Risk
 
-Không phải phát hiện nào cũng cần xử lý cùng thời hạn. Đánh giá dựa trên **khả năng khai thác trong môi trường thực, tác động tới tài sản và độ phơi lộ của đường tiếp cận**, chứ không chỉ tiêu đề hay điểm số của một công cụ.
+Not every finding shares the same deadline. Assess priority based on **real-world exploitability, asset impact, and path exposure**, rather than solely a tool's title or score.
 
-| Yếu tố | Câu hỏi minh họa |
-| --- | --- |
-| Khả năng tiếp cận | Đường tấn công ở Internet, mạng khách, VPN người dùng hay vùng quản trị? |
-| Điều kiện cần | Có cần danh tính đặc quyền, quyền vật lý hoặc một lỗi khác trước đó? |
-| Tác động | Mất phân đoạn, lộ quản trị, gián đoạn dịch vụ hay chỉ thiếu telemetry? |
-| Phạm vi | Một host lab hay nhiều hệ thống production, đặc biệt là tài sản trọng yếu? |
-| Control bù trừ | Có chặn ở lớp khác không, có bằng chứng hiệu quả không? |
-| Tính chắc chắn | Tác động đã được quan sát hay vẫn là suy đoán? |
-| Tính khả thi | Có thể sửa nhanh nhưng an toàn, hay cần đổi kiến trúc hoặc downtime? |
+| Factor | Illustrative Question |
+|---|---|
+| Accessibility | Is the path from Internet, guest Wi-Fi, user VPN, or management zone? |
+| Preconditions | Does it require privileged identity, physical access, or another flaw first? |
+| Impact | Segmentation loss, admin exposure, outage, or merely missing telemetry? |
+| Scope | One lab host or multiple production systems, especially crown-jewel assets? |
+| Compensating controls | Do other layers block it, backed by proof of effectiveness? |
+| Certainty | Was impact directly observed or remains speculative? |
+| Feasibility | Quick, safe fix or requires architecture redesign / downtime? |
 
-Ví dụ khung ưu tiên:
+Example prioritization framework:
 
-| Ưu tiên | Dạng tình huống | Hướng xử lý |
-| --- | --- | --- |
-| Khẩn cấp | Đường bị cấm mở vào thiết bị quản trị production từ vùng ít tin cậy | Xác nhận tác động, giảm phơi lộ và triển khai thay đổi kiểm soát theo quy trình khẩn |
-| Cao | Phân đoạn bị sai ở nhiều zone, logging cho luồng nguy hiểm bị thiếu | Owner lập remediation, regression test và hạn hoàn thành rõ |
-| Trung bình | Phát hiện/ứng phó chậm nhưng có lớp chặn khác đáng tin cậy | Nâng coverage, giảm độ trễ, kiểm thử thực tế |
-| Thấp | Thiếu metadata, dashboard chưa đầy đủ nhưng không ảnh hưởng trực tiếp control | Đưa vào backlog, có ngày xem xét lại |
+| Priority | Scenario Type | Handling Direction |
+|---|---|---|
+| Urgent | Prohibited path open to production management gear from low-trust zone | Confirm impact, reduce exposure, deploy control change via emergency process |
+| High | Segmentation broken across zones; logging missing on risky flows | Owner sets remediation plan, regression test, and firm target date |
+| Medium | Slow detection/response yet reliable upstream blocking exists | Expand coverage, cut latency, verify in practice |
+| Low | Missing metadata or incomplete dashboards with no direct control flaw | Add to backlog with scheduled review date |
 
-Mức ưu tiên trong bảng chỉ là ví dụ. Tổ chức có thể dùng khung quản trị rủi ro riêng; thay đổi mức ưu tiên và chấp nhận rủi ro cần người có thẩm quyền quyết định, ghi lại cơ sở và ngày xem xét.
+Table tiers are examples only. Organizations use their own risk-governance frameworks; changing priorities or accepting risk requires authorized decision-makers, documented rationale, and review dates.
 
-## 8. Tình huống thực hành xuyên suốt: đường Guest đến management
+## 8. End-to-End Walkthrough: Guest-to-Management Path
 
-### 8.1. Bối cảnh và bằng chứng
+### 8.1. Context and Evidence
 
-Trong lab có phê duyệt, nhóm red team kiểm tra thuộc tính “Guest không được kết nối tới giao diện quản trị”. Dùng một probe an toàn, tốc độ thấp, họ quan sát được TCP handshake thành công tới cổng quản trị trên địa chỉ được cấp phép. Firewall log cho thấy lưu lượng match rule allow tạm; dịch vụ ứng dụng chưa được xác thực, nên **chỉ kết luận ranh giới mạng không chặn theo yêu cầu**, không suy diễn rằng tài khoản quản trị đã bị chiếm.
+In an authorized lab, the red team tests the property "Guest must not connect to management interfaces." Using a safe, low-rate probe, they observe a successful TCP handshake to the management port on an authorized IP. Firewall logs show traffic matching a temporary allow rule; application auth was never attempted, so **they conclude only that the network boundary failed to block as required**, without claiming admin credentials were compromised.
 
-| Trường | Ví dụ minh họa |
-| --- | --- |
+| Field | Illustrative Example |
+|---|---|
 | Finding ID | RT-NET-012 |
-| Phạm vi | Guest zone → thiết bị quản trị trong staging |
-| Quan sát | TCP/443 được chấp nhận từ nguồn không được cấp quyền |
-| Bằng chứng | Probe log, firewall policy hit, timestamp, rule ID |
-| Yêu cầu | Chỉ management bastion được kết nối tới HTTPS quản trị |
-| Giới hạn kết luận | Chưa chứng minh đăng nhập hoặc truy cập cấu hình |
-| Owner | Nhóm Network Security và chủ sở hữu thiết bị |
+| Scope | Guest zone → management appliance in staging |
+| Observation | TCP/443 accepted from unauthorized source |
+| Evidence | Probe log, firewall policy hit, timestamp, rule ID |
+| Requirement | Only management bastion may connect to management HTTPS |
+| Conclusion limit | Does not prove login or config access |
+| Owner | Network Security team and appliance owner |
 
-### 8.2. Đề xuất cải tiến có lớp
+### 8.2. Layered Improvement Proposals
 
-1. **Ngăn chặn:** thu hẹp rule cho phép nguồn bastion chính thức; tách management interface khỏi Guest, kiểm tra route, NAT và IPv6 nếu liên quan.
-2. **Phát hiện:** bật log truy cập tới management plane, cảnh báo kết nối bất thường từ zone ít tin cậy và sự kiện thay đổi rule bảo vệ.
-3. **Ứng phó:** gán alert tới NOC/SOC, có runbook đối soát rule, xác định người thay đổi, giới hạn luồng khi xác thực sự cố.
-4. **Chống tái phát:** ràng buộc rule tạm với ticket và hạn sử dụng, review diff tự động, thêm ca Guest → Management dạng negative vào pipeline.
+1. **Prevention:** narrow rule to allow only the official bastion source; separate management interfaces from Guest; check routing, NAT, and IPv6 where applicable.
+2. **Detection:** enable management-plane access logs, alert on anomalous connections from low-trust zones, and alert on protective rule edits.
+3. **Response:** route alerts to NOC/SOC with a runbook to verify rules, identify who modified them, and restrict flows upon confirmation.
+4. **Preventing recurrence:** bind temporary rules to tickets and expiration dates, automate diff reviews, and add negative Guest → Management tests to pipelines.
 
-### 8.3. Tiêu chí nghiệm thu
+### 8.3. Acceptance Criteria
 
-| ID | Điều kiện | Kỳ vọng |
-| --- | --- | --- |
-| AC-01 | Guest probe → management TCP/443 | DENIED, có bằng chứng rule/policy thực thi |
-| AC-02 | Bastion hợp lệ → management TCP/443 | ALLOWED, dịch vụ quản trị sẵn sàng |
-| AC-03 | Guest probe → management qua đường IPv6 nếu được sử dụng | DENIED |
-| AC-04 | Firewall rule tạm ngoài phạm vi chính sách | Được thu hồi hoặc thu hẹp, có change diff |
-| AC-05 | Probe bất thường đã được duyệt | Tạo event liên kết đúng nguồn/đích và đến SOC |
-| AC-06 | Thay đổi policy trong lần triển khai sau | Test AC-01/AC-02 tự chạy lại và chặn regression quan trọng |
+| ID | Condition | Expected |
+|---|---|---|
+| AC-01 | Guest probe → management TCP/443 | DENIED, with rule/policy enforcement evidence |
+| AC-02 | Valid bastion → management TCP/443 | ALLOWED, management service healthy |
+| AC-03 | Guest probe → management over IPv6 if used | DENIED |
+| AC-04 | Out-of-policy temporary firewall rule | Revoked or narrowed, with change diff |
+| AC-05 | Approved anomalous probe | Generates correlated event with source/dest reaching SOC |
+| AC-06 | Subsequent policy deployment | AC-01/AC-02 auto-run and block critical regressions |
 
-**Không coi timeout đơn lẻ là bằng chứng DENIED.** Host có thể down hoặc routing lỗi. Cần kiểm chứng rule match, logs và một positive control từ bastion (khi nằm trong phạm vi cho phép) để phân biệt chặn đúng chính sách với sự cố hạ tầng.
+**Never treat a lone timeout as proof of DENIED.** The host might be down or routing broken. Verify rule hits, logs, and a positive control from the bastion (when in scope) to separate intentional policy blocking from infrastructure failures.
 
-## 9. Ví dụ khác: phát hiện không đồng nghĩa kiểm soát ngăn chặn thất bại
+## 9. Another Example: Detection Does Not Mean Prevention Failed
 
-Trong một diễn tập khác, IPS tạo cảnh báo chính xác cho một mẫu traffic mô phỏng đã được duyệt, nhưng SOC không nhận được ticket vì bộ định tuyến sự kiện bị lỗi. Ở đây, không nên mô tả rằng “IPS không phát hiện” nếu log cục bộ vẫn tồn tại. Đường đi sự kiện là:
+In another exercise, the IPS accurately flagged an approved simulated traffic pattern, yet the SOC never got a ticket due to an event-routing bug. Here, do not report "IPS failed to detect" if local logs exist. The event path is:
 
 ```text
-Traffic thử nghiệm trong phạm vi cho phép
-    └──► IDS/IPS: nhận diện và sinh event  [PASS]
-             └──► Collector: nhận event    [PASS]
-                      └──► SIEM: chuẩn hóa  [PASS]
-                               └──► Correlation/triage queue  [FAIL]
-                                        └──► SOC: không nhận ticket
+Authorized test traffic
+    └──► IDS/IPS: detects and emits event  [PASS]
+             └──► Collector: ingests event [PASS]
+                      └──► SIEM: normalizes [PASS]
+                               └──► Correlation/triage queue [FAIL]
+                                        └──► SOC: receives no ticket
 ```
 
-Remediation phù hợp có thể là sửa mapping severity, routing rule, event enrichment hoặc cơ chế retry; bổ sung health check cho đường phát hiện và kiểm tra đến tận queue của người nhận. Sau sửa, cần test cả event giả lập hợp lệ và quy trình SOC tiếp nhận, không chỉ chứng minh sensor ghi log.
+Proper remediation might fix severity mappings, routing rules, event enrichment, or retry logic; add pipeline health checks; and test all the way to the responder's queue. Post-fix, verify both valid simulated events and SOC intake—not just sensor logging.
 
-Tương tự, nếu VPN xác thực đúng nhưng một nhóm người dùng được gán subnet quá rộng, lỗi chính có thể ở **authorization scope**, không phải authentication. Ánh xạ đúng nguyên nhân giúp tránh triển khai biện pháp không giải quyết được nguy cơ.
+Similarly, if a VPN authenticates properly yet assigns a user group an overly broad subnet, the primary flaw lies in **authorization scope**, not authentication. Pinpointing the true cause prevents deploying fixes that miss the actual risk.
 
-## 10. Viết cải tiến thành yêu cầu có thể nghiệm thu
+## 10. Writing Improvements as Verifiable Requirements
 
-Một ticket kiểu “tăng cường firewall” không đủ cụ thể. Ticket hiệu quả nên diễn tả **điều kiện, hành vi mong đợi, cách đo và người nghiệm thu**.
+A ticket reading "harden firewall" is too vague. Effective tickets define **preconditions, expected behavior, measurement, and acceptance owners**.
 
-Sử dụng mẫu Given–When–Then:
+Use the Given–When–Then format:
 
-> **Given** nguồn thử nghiệm thuộc vùng Guest, trong khung thời gian và phạm vi được duyệt; **When** gửi kết nối TCP được phép thử tới HTTPS quản trị của switch; **Then** đường đi bị chặn ở điểm thực thi xác định và có bản ghi kiểm toán tương ứng.
+> **Given** a test source in the Guest zone within the approved window and scope; **When** an authorized test TCP connection is sent to the switch management HTTPS port; **Then** the path is blocked at the designated enforcement point with a matching audit record.
 
-Kèm một ca đối chứng:
+Pair with a control case:
 
-> **Given** nguồn bastion quản trị được cấp quyền; **When** gửi yêu cầu kết nối tới dịch vụ quản trị; **Then** đường đi cho phép vẫn hoạt động và không có hồi quy về tính sẵn sàng.
+> **Given** an authorized management bastion source; **When** a connection is sent to the management service; **Then** the permitted path remains operational with zero availability regression.
 
-Yêu cầu nghiệm thu phải đủ chính xác để hai nhóm độc lập đi đến cùng kết luận:
+Acceptance requirements must be precise enough that two independent teams reach the same verdict:
 
-- Tài sản, zone, identity, cổng và giao thức nào?
-- Điều kiện nào là bắt buộc (thời gian, phiên bản rule, đường đi, chính sách IAM)?
-- Quan sát gì được coi PASS, FAIL hoặc UNKNOWN?
-- Bằng chứng nào chứng minh kết quả (probe log, firewall event, config snapshot, SIEM event)?
-- Ai chấp nhận kết quả, trong phạm vi và thời gian nào?
+- Which assets, zones, identities, ports, and protocols?
+- Which preconditions are mandatory (time, rule version, path, IAM policy)?
+- What observations count as PASS, FAIL, or UNKNOWN?
+- Which evidence proves the result (probe logs, firewall events, config snapshots, SIEM events)?
+- Who accepts the result, within what scope and timeframe?
 
-Không cố gắng nghiệm thu một yêu cầu có thể gây tác động lên hệ thống bên thứ ba hoặc ngoài RoE; thay thế bằng kiểm tra tĩnh, lab hoặc bằng chứng khác đã được duyệt.
+Never attempt to verify a requirement in a way that impacts third-party systems or violates RoE; substitute static checks, labs, or other approved evidence.
 
-## 11. Hồ sơ remediation dạng dữ liệu
+## 11. Remediation Record as Data
 
-Ví dụ YAML dưới đây là **mẫu quản lý cải tiến** cho tài liệu và backlog, không phải cấu hình có thể nạp trực tiếp vào firewall hay SIEM:
+The YAML example below is an **improvement-tracking template** for documentation and backlogs, not a config to push directly to firewalls or SIEMs:
 
 ```yaml
 finding:
@@ -337,43 +337,43 @@ acceptance:
   residual_risk_review_required: true
 ```
 
-Một record có đầy đủ trường chưa đủ chứng minh đã khắc phục: trạng thái `validated` hoặc `denied` trong dữ liệu là thông tin phải có bằng chứng xác thực từ hệ thống kiểm thử và được review. Không tự dùng kết quả một script để thay thế phê duyệt hay đánh giá rủi ro.
+A fully populated record does not by itself prove remediation: statuses like `validated` or `denied` must rest on verified test evidence and peer review. Never let a script output replace human approval or risk review.
 
-## 12. Xác minh hiệu quả sau khi sửa control
+## 12. Verifying Effectiveness After Fixing Controls
 
-### 12.1. Kiểm thử lại phát hiện gốc
+### 12.1. Re-Testing the Original Finding
 
-Lặp lại *cùng điều kiện đã được phép và đủ tương đương*: nguồn/đích, zone, danh tính, giao thức, policy version và giới hạn vận hành. Kỳ vọng được xác định **trước** khi chạy. Nếu nguồn hoặc tài sản đã thay đổi, phải xác minh inventory và phê duyệt lại thay vì giả định tương đương.
+Repeat the *exact approved and comparable conditions*: source/destination, zone, identity, protocol, policy version, and operational limits. Define expectations **before** running. If sources or assets changed, re-verify inventory and approvals rather than assuming equivalence.
 
-### 12.2. Test ngược và test tích cực
+### 12.2. Negative and Positive Tests
 
-Một rule deny mới có thể chặn cả đường quản trị hợp lệ, gây sự cố vận hành. Vì vậy test phải gồm:
+A new deny rule can accidentally block legitimate admin paths, causing outages. Therefore testing must include:
 
-| Loại | Mục đích |
-| --- | --- |
-| Negative | Luồng trái chính sách thực sự bị từ chối |
-| Positive | Luồng phục vụ nghiệp vụ và quản trị hợp lệ vẫn hoạt động |
-| Configuration | Rule deployed, thứ tự, object group và logging đúng như thiết kế |
-| Detection | Event được tạo, đến đúng hệ thống và được phân loại |
-| Response | Runbook, escalation, ownership và thời gian phản ứng đáp ứng yêu cầu |
-| Regression | Lần thay đổi sau không đưa lỗi đã sửa quay trở lại |
+| Type | Purpose |
+|---|---|
+| Negative | Out-of-policy flows are genuinely denied |
+| Positive | Legitimate business and admin flows still operate |
+| Configuration | Deployed rule, ordering, object groups, and logging match design |
+| Detection | Events are created, reach the right system, and are triaged |
+| Response | Runbooks, escalation, ownership, and response times meet requirements |
+| Regression | Future changes do not reintroduce the fixed flaw |
 
-### 12.3. Không đánh đồng kết quả không quan sát được với thành công
+### 12.3. Never Equate Unobservable Outcomes with Success
 
-Một kiểm thử nên trả về ít nhất bốn trạng thái:
+Tests should support at least four states:
 
-| Trạng thái | Ý nghĩa | Quyết định |
-| --- | --- | --- |
-| **PASS** | Có bằng chứng tin cậy đáp ứng tiêu chí | Đạt tiêu chí cụ thể |
-| **FAIL** | Có bằng chứng trái với kỳ vọng | Mở lại việc khắc phục, đánh giá rollback |
-| **UNKNOWN** | Quan sát chưa đủ kết luận | Bổ sung bằng chứng, chưa nghiệm thu |
-| **ERROR** | Test runner, scope hoặc telemetry bị lỗi | Sửa hệ thống đo, kiểm thử lại |
+| Status | Meaning | Decision |
+|---|---|---|
+| **PASS** | Reliable evidence meets criteria | Satisfies specific criterion |
+| **FAIL** | Evidence contradicts expectation | Reopen remediation; evaluate rollback |
+| **UNKNOWN** | Observations insufficient to conclude | Gather more evidence; do not accept |
+| **ERROR** | Test runner, scope, or telemetry failed | Fix measurement setup and retest |
 
-Đối với control quan trọng, `UNKNOWN` và `ERROR` không được tự động biến thành PASS. Nếu thiết bị không hỗ trợ một phép kiểm thử, có thể dùng biện pháp xác minh thay thế được chủ sở hữu phê duyệt, kèm giải thích hạn chế.
+For critical controls, `UNKNOWN` and `ERROR` must never auto-convert to PASS. If an appliance cannot run a check directly, use an owner-approved alternative verification method while documenting limitations.
 
-## 13. Ví dụ kiểm tra hồ sơ nghiệm thu ngoại tuyến bằng Python
+## 13. Example Offline Acceptance Record Validator in Python
 
-Đoạn mã sau chỉ **đối chiếu dữ liệu kết quả đã thu thập**, không kết nối mạng và không chạy kỹ thuật tấn công. Giả sử có file `acceptance_results.json`:
+The snippet below merely **checks pre-collected outcome data**, making zero network connections and running zero attack techniques. Suppose `acceptance_results.json` contains:
 
 ```json
 {
@@ -389,7 +389,7 @@ Một kiểm thử nên trả về ít nhất bốn trạng thái:
 }
 ```
 
-Chương trình dưới đây trả exit code khác 0 nếu có test bắt buộc chưa đạt:
+The program below exits non-zero if any mandatory test has not passed:
 
 ```python
 import json
@@ -442,157 +442,157 @@ if issues:
 print(f"PASS: all {len(required)} mandatory acceptance tests")
 ```
 
-Trong ví dụ, AC-01 và AC-02 đạt nhưng AC-05 chưa có bằng chứng alert đến SOC, nên chương trình trả mã lỗi. **Không thể đóng toàn bộ phát hiện nếu nghiệm thu yêu cầu cả detection.**
+In this example, AC-01 and AC-02 pass, yet AC-05 lacks evidence that an alert reached the SOC, so the script returns an error code. **You cannot close the entire finding if acceptance requires detection as well.**
 
-Code này chỉ là **validator ngoại tuyến**. Nó chưa xác minh tính xác thực, thời gian, phạm vi của evidence; hệ thống thực tế cần liên kết evidence ID với log gốc, đồng bộ thời gian, kiểm tra scope/approval và ngăn ghi đè kết quả. Việc đóng issue cuối cùng vẫn cần người sở hữu control chấp nhận.
+This code is strictly an **offline validator**. It does not verify evidence authenticity, timestamps, or scope; real workflows must tie evidence IDs to raw logs, sync clocks, validate scope/approvals, and prevent tampering. Final issue closure still requires control-owner sign-off.
 
-## 14. Đưa phát hiện vào backlog và quy trình thay đổi
+## 14. Feeding Findings into Backlogs and Change Workflows
 
-### 14.1. Phân công trách nhiệm rõ ràng
+### 14.1. Clear Accountability Assignments
 
-Một finding có thể liên quan nhiều đội. Cần phân biệt:
+One finding can span multiple teams. Distinguish:
 
-- **Finding owner:** chịu trách nhiệm bảo đảm phát hiện được xử lý và không thất lạc.
-- **Control owner:** chịu trách nhiệm yêu cầu an toàn và chất lượng kiểm soát.
-- **Implementation owner:** triển khai sửa đổi theo change đã duyệt.
-- **Validation owner:** tổ chức retest khách quan, lưu bằng chứng.
-- **Risk owner:** quyết định chấp nhận rủi ro còn lại, ngoại lệ và hạn hiệu lực theo thẩm quyền.
+- **Finding owner:** ensures the finding is tracked and never dropped.
+- **Control owner:** owns security requirements and control quality.
+- **Implementation owner:** deploys changes under approved change tickets.
+- **Validation owner:** coordinates objective retests and preserves evidence.
+- **Risk owner:** decides residual risk acceptance, exceptions, and expiry within authority.
 
-Một người có thể giữ nhiều vai trò khi phù hợp, nhưng đối với thay đổi đặc quyền hoặc ảnh hưởng diện rộng nên có review độc lập để tránh tự xác nhận kết quả của chính mình.
+One person may wear multiple hats where sensible, yet privileged or broad-impact changes need independent review to avoid self-attestation.
 
-### 14.2. Trạng thái công việc thực tế
+### 14.2. Practical Work States
 
 ```text
 NEW → TRIAGED → VALIDATED → PLAN_APPROVED → IMPLEMENTING
                                         → READY_FOR_RETEST
                                         → VERIFIED → CLOSED
-                              └────────→ REOPENED nếu retest FAIL
-TRIAGED/VALIDATED → RISK_ACCEPTED (ngoại lệ có hạn, có người duyệt)
+                              └────────→ REOPENED if retest FAILS
+TRIAGED/VALIDATED → RISK_ACCEPTED (time-bound exception, approved)
 ```
 
-Quy trình cụ thể có thể khác theo công ty; điều cốt lõi là phân biệt rõ **phát hiện đã xác minh**, **đã triển khai**, **đã kiểm thử lại** và **đã đóng**. Một ticket hết hạn do không được cập nhật không đồng nghĩa rủi ro đã hết.
+Exact workflows vary by organization; the core rule is separating **validated finding**, **deployed change**, **retested**, and **closed**. A ticket expiring without updates does not mean the risk vanished.
 
-### 14.3. Theo dõi exception và rủi ro còn lại
+### 14.3. Tracking Exceptions and Residual Risk
 
-Có trường hợp không thể sửa ngay do hạ tầng cũ hoặc cần downtime. Khi ấy phải có quyết định chấp nhận rủi ro hoặc control bù trừ được phê duyệt, bao gồm:
+Sometimes immediate fixes are blocked by legacy gear or downtime constraints. Require formal risk acceptance or approved compensating controls documenting:
 
-1. Phạm vi tài sản, mức rủi ro, lý do chưa sửa.
-2. Control bù trừ đã có bằng chứng hoạt động.
-3. Người sở hữu rủi ro và người có thẩm quyền duyệt.
-4. Hạn xem xét lại, điều kiện hết hiệu lực và kế hoạch xử lý lâu dài.
-5. Điều kiện tái mở ticket nếu threat landscape, phơi lộ hoặc control thay đổi.
+1. Asset scope, risk level, and reason unfixed.
+2. Compensating controls with proof of operation.
+3. Risk owner and authorizing approver.
+4. Review deadline, expiration conditions, and long-term remediation plan.
+5. Conditions to reopen the ticket if threat landscape, exposure, or controls shift.
 
-Không được tự đổi trạng thái `PASS` hay `CLOSED` chỉ vì được gia hạn ngoại lệ. Cần biểu diễn rõ ràng `RISK_ACCEPTED` và đánh giá lại định kỳ.
+Never mark a finding `PASS` or `CLOSED` merely because an exception was extended. Label it explicitly as `RISK_ACCEPTED` and review periodically.
 
-## 15. Tích hợp cải tiến vào regression test và monitoring
+## 15. Integrating Improvements into Regression Tests and Monitoring
 
-Một sửa đổi có giá trị lâu dài nên tạo thêm **bất biến bảo mật** và cơ chế phát hiện hồi quy. Ví dụ:
+Durable fixes should establish **security invariants** and regression detection. Examples:
 
-- Guest không bao giờ truy cập được management plane, kể cả qua IPv6 và đường VPN phụ.
-- Chỉ bastion đã được cấp phép được kết nối tới cổng quản trị của nhóm switch cụ thể.
-- Cloud security group không được mở inbound quản trị ra mọi nguồn.
-- VPN role thông thường không được truy cập subnet quản trị.
-- Rule firewall tạm phải có owner, ticket, hạn hiệu lực và quy trình rà soát.
-- IDS/SIEM phải phát hiện và chuyển sự kiện kiểm thử đã duyệt đến SOC trong mức trễ cho phép.
+- Guest can never reach the management plane, including over IPv6 and secondary VPN paths.
+- Only authorized bastions may connect to management ports of specific switch groups.
+- Cloud security groups never open inbound management ports to all sources.
+- Standard VPN roles cannot reach management subnets.
+- Temporary firewall rules require owners, tickets, expiry dates, and review workflows.
+- IDS/SIEM must detect and route approved test events to the SOC within allowed latency.
 
-Trong pipeline thay đổi mạng:
+Within network change pipelines:
 
-1. **Trước triển khai:** lint, kiểm tra policy diff, mô phỏng rule và đối chiếu bất biến.
-2. **Khi triển khai:** giới hạn đợt/canary, snapshot và rollback plan.
-3. **Sau triển khai:** probe trong phạm vi được duyệt, positive/negative tests và đối soát log.
-4. **Định kỳ:** kiểm tra drift, kiểm tra waiver hết hạn và diễn tập telemetry từ đầu tới cuối.
+1. **Pre-deployment:** lint, check policy diffs, simulate rules, and verify invariants.
+2. **During deployment:** staged/canary rollout, snapshots, and rollback plans.
+3. **Post-deployment:** authorized-scope probes, positive/negative tests, and log reconciliation.
+4. **Periodic:** drift checks, expired waiver audits, and end-to-end telemetry drills.
 
-Tránh chạy probe chủ động không có phê duyệt chỉ vì pipeline chạy tự động. Một test run cần ghi scope, nguồn probe, thời gian, danh tính, phiên bản policy và điều kiện dừng. Nếu điều kiện không đạt, đánh dấu `SKIPPED/ERROR` phù hợp và báo cho owner.
+Avoid running active probes without approval simply because a pipeline is automated. Every test run must record scope, probe source, timestamp, identity, policy version, and stop conditions. If preconditions fail, mark `SKIPPED/ERROR` cleanly and notify the owner.
 
-## 16. Đo hiệu quả cải tiến control
+## 16. Measuring Control Improvement Effectiveness
 
-Các chỉ số phải đo **kết quả giảm rủi ro**, không chỉ số lượng ticket đã đóng.
+Metrics must measure **risk reduction**, not merely closed ticket counts.
 
-| Nhóm chỉ số | Ví dụ | Cách diễn giải |
-| --- | --- | --- |
-| Remediation | Thời gian từ validated finding đến verified closure | Tốt khi rủi ro quan trọng được xử lý kịp thời |
-| Coverage | Tỷ lệ phát hiện quan trọng có acceptance test và regression case | Thấp cho thấy thiếu kiểm soát duy trì |
-| Prevention | Tỷ lệ negative tests đạt, số đường truy cập trái policy còn mở | Đo trực tiếp hiệu quả của chặn/phân đoạn |
-| Detection | Tỷ lệ kịch bản mô phỏng tạo alert, thời gian từ event đến SOC | Đo tính đầy đủ và độ trễ giám sát |
-| Response | Thời gian nhận, phân loại, xử lý cảnh báo mô phỏng | Đo hiệu quả của runbook và escalation |
-| Stability | Số lần cùng root cause tái xuất hiện, drift hoặc rule tạm hết hạn | Đo khả năng chống tái phát |
-| Evidence quality | Tỷ lệ retest có log đủ để khẳng định PASS/FAIL | Tránh quyết định dựa trên timeout/mô tả chủ quan |
+| Metric Category | Examples | Interpretation |
+|---|---|---|
+| Remediation | Time from validated finding to verified closure | Strong when critical risks resolve promptly |
+| Coverage | Share of critical findings with acceptance tests and regression cases | Low values indicate weak sustainment |
+| Prevention | Negative-test pass rate; open out-of-policy access paths | Directly measures blocking/segmentation efficacy |
+| Detection | Share of simulated scenarios firing alerts; event-to-SOC latency | Measures monitoring completeness and lag |
+| Response | Time to claim, triage, and handle simulated alerts | Measures runbook and escalation efficacy |
+| Stability | Recurrence count of same root cause, drift, or expired temp rules | Measures resistance to regression |
+| Evidence quality | Share of retests with logs sufficient to confirm PASS/FAIL | Avoids relying on timeouts or subjective notes |
 
-Ví dụ công thức:
+Example formula:
 
 \[
-\text{Coverage} = \frac{\text{Số finding quan trọng có retest và regression case}}{\text{Tổng finding quan trọng cần theo dõi}} \times 100\%
+\text{Coverage} = \frac{\text{Critical findings with retests and regression cases}}{\text{Total critical findings tracked}} \times 100\%
 \]
 
-Chỉ tính trong một giai đoạn và tập phát hiện được xác định trước; tránh làm đẹp tỷ lệ bằng cách loại những finding khó xử lý. Chất lượng quan trọng hơn lượng: **100% ticket đóng nhưng không có bằng chứng retest** không chứng minh hệ thống an toàn hơn.
+Compute over a defined period and finding set; never pad rates by excluding hard findings. Quality beats volume: **100% closed tickets with zero retest evidence** proves nothing about actual security improvement.
 
-## 17. Sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Thực hành tốt hơn |
-| --- | --- | --- |
-| Sửa triệu chứng bằng rule deny đơn lẻ | Lỗi gốc và đường vòng khác vẫn tồn tại | Phân tích đường đi và effective policy |
-| Chỉ cải thiện prevention, bỏ qua telemetry | Lần tái diễn sau không được phát hiện | Kiểm tra cả logging, alert và SOC queue |
-| Mô tả tác động vượt quá bằng chứng | Ưu tiên sai và dễ gây tranh cãi | Tách điều quan sát được khỏi giả thuyết |
-| Chỉ retest bằng timeout | Host down vẫn có thể làm test “đạt” | Đối soát rule hit, logs và positive control |
-| Đóng issue khi merge cấu hình | Deploy có thể thất bại hoặc không đúng tuyến | Xác minh hành vi sau triển khai |
-| Không kiểm tra đường hợp lệ | Rule chặn mới có thể gây gián đoạn dịch vụ | Chạy positive và negative regression |
-| Không rõ owner | Ticket tồn đọng, alert không ai xử lý | Giao người chịu trách nhiệm, deadline và escalation |
-| Không quản lý rule tạm | Ngoại lệ tồn tại lâu hơn mục đích | Đặt thời hạn, kiểm tra owner và tự cảnh báo |
-| Tự sửa baseline cho khớp kết quả | Hợp thức hóa control suy giảm | Baseline phải được duyệt độc lập |
-| Nhầm risk accepted với fixed | Báo cáo sai hiệu quả bảo vệ | Ghi rủi ro còn lại, ngoại lệ và hạn xem xét |
-| Retest ngoài phạm vi được duyệt | Ảnh hưởng hệ thống và mất tính hợp lệ | Kiểm tra RoE, inventory và giới hạn trước khi chạy |
+| Mistake | Why It Is Dangerous | Better Practice |
+|---|---|---|
+| Patching symptoms with one deny rule | Root flaw and bypass routes persist | Analyze full path and effective policy |
+| Fixing prevention while ignoring telemetry | Future recurrences go undetected | Verify logging, alerts, and SOC queues too |
+| Describing impact beyond evidence | Misprioritizes and sparks disputes | Separate observed facts from hypotheses |
+| Retesting with timeouts only | A down host makes tests falsely "pass" | Correlate rule hits, logs, and positive controls |
+| Closing issues on config merge | Rollout might fail or hit wrong path | Verify live behavior post-deployment |
+| Skipping legitimate-flow checks | New blocks can cause outages | Run both positive and negative regressions |
+| Unclear ownership | Stalled tickets, unclaimed alerts | Assign accountable owners, deadlines, and escalation |
+| Neglecting temporary rules | Exceptions outlive their purpose | Enforce expiry dates, owners, and auto-alerts |
+| Tweaking baselines to fit results | Normalizes degraded controls | Require independent baseline approval |
+| Confusing risk acceptance with fixed | Misstates protective posture | Track residual risk, waivers, and review dates |
+| Retesting outside approved scope | Disrupts systems and invalidates results | Check RoE, inventory, and limits beforehand |
 
-## 18. Bài thực hành: viết kế hoạch cải tiến từ một phát hiện
+## 18. Practice Exercise: Writing an Improvement Plan from a Finding
 
-**Tình huống:** trong diễn tập được phép tại staging, nhóm red team phát hiện một service account VPN thuộc nhóm vận hành thông thường có thể kết nối tới subnet quản trị thiết bị mạng; đồng thời các log liên quan không được đưa vào dashboard SOC. Người dùng hợp lệ được phép truy cập ứng dụng nội bộ qua VPN, nhưng không được phép truy cập subnet quản trị.
+**Scenario:** during an authorized staging exercise, the red team discovers that a general-operations VPN service account can connect to the network-device management subnet; meanwhile, related logs fail to reach the SOC dashboard. Normal users are permitted to access internal apps over VPN, but forbidden from the management subnet.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Viết finding gồm phạm vi, observed behavior, expected behavior, bằng chứng, điều chưa được chứng minh.
-2. Đề xuất ít nhất hai giả thuyết root cause: ví dụ ánh xạ group sai, ACL/VPN policy quá rộng hoặc trust zone không được thực thi.
-3. Lập hai cải tiến preventive, một cải tiến detective và một bước responsive.
-4. Viết acceptance test cho **VPN user thường → management: DENIED** và **VPN user thường → ứng dụng được cấp: ALLOWED**.
-5. Nêu bằng chứng chứng minh alert đi đến dashboard SOC; phân biệt mất log tại nguồn với lỗi pipeline.
-6. Xác định owner, severity có căn cứ, thời hạn, điều kiện đóng và một regression test để ngăn lỗi tái xuất hiện.
+1. Write the finding including scope, observed behavior, expected behavior, evidence, and what remains unproven.
+2. Propose at least two root-cause hypotheses: e.g., wrong group mapping, overly broad ACL/VPN policy, or unenforced trust zone.
+3. Design two preventive improvements, one detective improvement, and one responsive step.
+4. Write acceptance tests for **standard VPN user → management: DENIED** and **standard VPN user → approved app: ALLOWED**.
+5. Specify evidence proving alerts reach the SOC dashboard; distinguish missing source logs from pipeline bugs.
+6. Define owner, substantiated severity, target date, closure criteria, and one regression test to prevent recurrence.
 
-**Gợi ý đánh giá:** phương án tốt không suy đoán việc chiếm quyền điều khiển thiết bị nếu bằng chứng chỉ cho thấy khả năng kết nối; remediation phải gắn với đúng control và có positive control để tránh làm hỏng truy cập VPN hợp lệ.
+**Evaluation guidance:** strong solutions avoid guessing device takeover if evidence proves only connectivity; remediation ties to exact controls and includes a positive control to preserve legitimate VPN access.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Vì sao finding “quét thấy cổng quản trị mở” chưa đủ để kết luận attacker đã có đặc quyền quản trị?
+**Question 1.** Why is a finding of "open management port observed" insufficient to conclude an attacker gained admin privileges?
 
-*Gợi ý:* Mở cổng chỉ cho thấy dịch vụ có thể nhận kết nối từ nguồn quan sát; còn cần xác thực, phân quyền và bằng chứng truy cập thực sự. Không suy diễn vượt phạm vi kiểm thử.
+*Hint:* An open port shows only that a service accepts connections from the observed source; authentication, authorization, and actual access evidence are still required. Never extrapolate beyond test scope.
 
-**Câu 2.** Đội vận hành đã cập nhật rule firewall theo ticket, có nên đóng finding ngay?
+**Question 2.** Operations updated the firewall rule per ticket; should the finding be closed immediately?
 
-*Gợi ý:* Chưa. Cần kiểm tra rule có hiệu lực trên tuyến thực, negative test chặn đúng luồng trái policy, positive test bảo đảm dịch vụ hợp lệ và bằng chứng logging theo tiêu chí nghiệm thu.
+*Hint:* No. Verify the rule takes effect on the real path, negative tests block out-of-policy flows, positive tests preserve valid services, and logging evidence meets acceptance criteria.
 
-**Câu 3.** IDS đã sinh sự kiện, SIEM nhận được nhưng SOC không thấy alert. Control nào cần cải tiến?
+**Question 3.** The IDS emitted an event and the SIEM received it, yet the SOC saw no alert. Which controls need improvement?
 
-*Gợi ý:* Có thể nằm ở correlation, severity, routing tới queue hoặc runbook tiếp nhận; không mặc định sensor IDS không hoạt động.
+*Hint:* Likely correlation, severity, queue routing, or intake runbooks—do not assume the IDS sensor failed.
 
-**Câu 4.** Một hệ thống cũ chưa thể nâng cấp trong tháng này. Làm thế nào phản ánh rủi ro đúng?
+**Question 4.** A legacy system cannot be upgraded this month. How should risk be accurately reflected?
 
-*Gợi ý:* Đánh giá control bù trừ, lập kế hoạch remediation, ghi quyết định chấp nhận rủi ro có thời hạn và người duyệt. Không đánh dấu fixed hoặc PASS nếu chưa đạt tiêu chí.
+*Hint:* Assess compensating controls, schedule remediation, and document time-bound risk acceptance with an authorized approver. Never mark fixed or PASS without meeting criteria.
 
-**Câu 5.** Vì sao phải đưa phát hiện đã khắc phục vào regression test?
+**Question 5.** Why must remediated findings enter regression tests?
 
-*Gợi ý:* Vì những lần thay đổi cấu hình, NAT, IAM, VPN hoặc cloud về sau có thể tái mở đường từng bị chặn. Regression test biến bài học thành bất biến được kiểm tra lại.
+*Hint:* Future changes to configs, NAT, IAM, VPNs, or cloud can reopen previously blocked paths. Regression tests turn lessons into continuously verified invariants.
 
-## 20. Checklist nghiệm thu cuối cùng
+## 20. Final Acceptance Checklist
 
-- [ ] Finding có bằng chứng hợp lệ, scope rõ, mô tả đúng giới hạn kết luận.
-- [ ] Root cause được điều tra và có owner; không chỉ ghi triệu chứng.
-- [ ] Lỗ hổng được ánh xạ đến preventive/detective/responsive controls liên quan.
-- [ ] Mọi thay đổi có review, ticket, rollback plan và phạm vi phù hợp.
-- [ ] Negative retest chứng minh hành vi trái policy không còn được cho phép.
-- [ ] Positive retest xác minh đường nghiệp vụ/quản trị hợp lệ vẫn hoạt động.
-- [ ] Logging, SIEM/IDS và SOC workflow đáp ứng yêu cầu giám sát.
-- [ ] Kết quả PASS/FAIL/UNKNOWN/ERROR có bằng chứng và được đối soát.
-- [ ] Regression case được đưa vào baseline hoặc có kế hoạch rõ để triển khai.
-- [ ] Risk owner xem xét rủi ro còn lại và mọi waiver có thời hạn.
-- [ ] Chỉ đóng finding sau khi chủ sở hữu control xác nhận nghiệm thu.
+- [ ] Finding carries valid evidence, clear scope, and accurate conclusion boundaries.
+- [ ] Root cause investigated with an owner; not merely listing symptoms.
+- [ ] Gaps mapped to relevant preventive/detective/responsive controls.
+- [ ] All changes carry reviews, tickets, rollback plans, and appropriate scope.
+- [ ] Negative retests prove out-of-policy behavior is no longer allowed.
+- [ ] Positive retests confirm valid business/admin paths still operate.
+- [ ] Logging, SIEM/IDS, and SOC workflows meet monitoring requirements.
+- [ ] PASS/FAIL/UNKNOWN/ERROR verdicts backed by reconciled evidence.
+- [ ] Regression case added to baselines or clearly scheduled for implementation.
+- [ ] Risk owner reviewed residual risk and all waivers have expiry dates.
+- [ ] Finding closed only after control-owner acceptance sign-off.
 
-## Kết luận
+## Conclusion
 
-Mục tiêu của red team không dừng ở việc chỉ ra một đường tấn công có thể xảy ra, mà là giúp tổ chức **thay đổi hành vi của hệ thống phòng vệ theo cách kiểm chứng được**. Bắt đầu từ phát hiện có bằng chứng, phân tích nguyên nhân gốc và khoảng trống control, triển khai biện pháp phòng ngừa/phát hiện/ứng phó với người chịu trách nhiệm rõ ràng, rồi kiểm thử lại cả đường bị cấm và đường hợp lệ. Khi những tiêu chí này trở thành regression tests, giám sát drift và quy trình quản lý rủi ro còn lại, kết quả diễn tập sẽ tiếp tục có giá trị sau khi báo cáo red team được đóng.
+The goal of red teaming does not stop at demonstrating a possible attack path—it lies in helping the organization **change defensive system behavior in a verifiable way**. Start from evidence-backed findings, analyze root causes and control gaps, deploy preventive/detective/responsive measures with clear owners, and retest both blocked and legitimate paths. Once these criteria become regression tests, drift monitoring, and residual-risk governance, exercise outcomes continue delivering value long after the red team report closes.

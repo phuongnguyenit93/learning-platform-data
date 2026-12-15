@@ -1,245 +1,245 @@
-# Collection notice
+# Collection Notice
 
-## 1. Collection notice là gì?
+## 1. What Is a Collection Notice?
 
-**Collection notice** là thông báo cung cấp thông tin cho cá nhân hoặc bên cung cấp dữ liệu **khi dữ liệu được thu thập hoặc tại thời điểm phù hợp theo quy định áp dụng**. Thông báo giải thích **ai thu thập, thu thập loại thông tin nào, để làm gì, dữ liệu có thể được chuyển cho ai, giữ bao lâu và người liên quan có thể thực hiện những lựa chọn hoặc quyền gì**. Trong một giao diện số, collection notice thường xuất hiện ngay cạnh biểu mẫu, bước tải tệp, tính năng cấp quyền thiết bị hoặc liên kết đến thông báo đầy đủ; nó không chỉ là một tài liệu pháp lý đặt sâu trong footer.
+A **collection notice** is a notice providing information to an individual or data provider **when data is collected or at an appropriate time under applicable regulations**. The notice explains **who collects it, what categories of information are collected, for what purpose, who the data may be transferred to, how long it is kept, and what choices or rights the data subject may exercise**. In a digital interface, a collection notice typically appears right next to a form, file upload step, device permission prompt, or link to a full notice; it is not merely a legal document buried deep in the footer.
 
-Ví dụ, một ứng dụng giao hàng yêu cầu **số điện thoại và địa chỉ nhận** tại màn hình xác nhận đơn. Một thông báo ngay cạnh các trường này cho biết thông tin được dùng để liên hệ, giao đơn đang đặt và xử lý vấn đề giao nhận theo chính sách. Nếu cùng ứng dụng muốn dùng số điện thoại để gửi quảng cáo, đây là **mục đích khác**, không thể chỉ im lặng gộp vào mục đích giao hàng.
+For example, a delivery app requests a **phone number and delivery address** on the order confirmation screen. A notice right beside these fields informs the user that the information is used to contact them regarding the current order, provide it to the assigned carrier when delivery is needed, and handle delivery issues per policy. If the same app wants to use the phone number to send advertisements, that is a **different purpose** and cannot simply be silently bundled into the delivery purpose.
 
-Bài **“Collection notice”** thuộc chương **Data minimization thu thập** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích và phạm vi chia sẻ; người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trên toàn bộ vòng đời. Collection notice là **điểm giao giữa minh bạch với người cung cấp dữ liệu và thiết kế thu thập vừa đủ**.
+The **"Collection notice"** lesson belongs to the **Collection Data Minimization** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's scope is designing data classification and minimization policies from inventory and sensitivity labeling to defining usage purpose and sharing scope; learners apply masking, collection limitation, retention, data deletion, and protecting logs, copies, and test data across the entire lifecycle. A collection notice is the **intersection between transparency toward data providers and right-sized collection design**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **collection notice**, chính sách quyền riêng tư đầy đủ, **consent**, nhãn phân loại và điều kiện/căn cứ xử lý.
-2. Nối từng trường được thu thập với mục đích cụ thể, tính cần thiết, người nhận và thời gian lưu.
-3. Thiết kế thông báo **ngắn, đúng thời điểm, nhiều lớp** nhưng không che giấu thông tin quan trọng.
-4. Xử lý tình huống biểu mẫu web/mobile, thu thập gián tiếp, upload, API, SDK, chat hỗ trợ và tính năng AI.
-5. Quản lý phiên bản notice, thay đổi mục đích, lựa chọn của cá nhân, khả năng chứng minh nội dung đã được công bố và phản hồi yêu cầu.
-6. Kiểm chứng notice và **data minimization thực tế** từ frontend tới backend, log, analytics, bản sao, test, retention và xóa.
+1. Distinguish **collection notice**, full privacy policy/notice, **consent**, classification labels, and processing bases/conditions.
+2. Link each collected field to a specific purpose, necessity, recipients, and retention duration.
+3. Design notices that are **concise, timely, and layered** without concealing important information.
+4. Handle scenarios across web/mobile forms, indirect collection, uploads, APIs, SDKs, support chat, and AI features.
+5. Manage notice versions, purpose changes, individual choices, proof of published content, and handling requests.
+6. Verify notices and **actual data minimization** from frontend to backend, logs, analytics, copies, tests, retention, and deletion.
 
-## 2. Collection notice không thay thế cho những quyết định nào?
+## 2. Which Decisions Does a Collection Notice Not Replace?
 
-Một sai lầm phổ biến là đặt dòng “Bằng việc tiếp tục, bạn đồng ý với mọi hoạt động xử lý” rồi coi như đã hoàn tất yêu cầu bảo vệ dữ liệu. Cần tách các khái niệm:
+A common mistake is placing a line "By continuing, you agree to all processing activities" and treating data protection requirements as complete. Separate the concepts:
 
-| Khái niệm | Mục đích | Không được tự suy ra |
+| Concept | Purpose | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Collection notice** | Minh bạch thông tin về thu thập và xử lý ở thời điểm phù hợp | Việc hiển thị notice tự tạo quyền thu thập mọi dữ liệu |
-| **Privacy notice/policy đầy đủ** | Trình bày tổng thể thực hành xử lý và các thông tin cần thiết | Chỉ có liên kết trong footer là đủ ở mọi ngữ cảnh |
-| **Consent** | Một cơ chế thể hiện sự đồng ý khi được dùng làm căn cứ/điều kiện theo quy định áp dụng | Người thấy notice mặc nhiên đã đồng ý hợp lệ |
-| **Căn cứ/điều kiện xử lý** | Xác định hoạt động được phép dựa trên các yêu cầu áp dụng | Mọi hoạt động đều có cùng căn cứ hoặc luôn cần consent |
-| **Purpose record** | Ghi lý do cụ thể và kết quả nghiệp vụ cần đạt | Một purpose tên chung như improve_service là đủ cho mọi trường |
-| **Data classification label** | Quy định mức bảo vệ theo tác động, như INTERNAL hoặc CONFIDENTIAL | Nhãn thấp nghĩa là không cần thông báo hoặc giới hạn mục đích |
-| **Access authorization** | Quyết định người/hệ thống nào xem, sửa, xuất dữ liệu ở request cụ thể | Nhân viên được xem một trường thì được chia sẻ trường đó tùy ý |
+| **Collection notice** | Provides transparency about collection and processing at an appropriate time | Displaying a notice automatically grants permission to collect any data |
+| **Full privacy notice/policy** | Presents overall processing practices and required disclosures | A footer link alone is sufficient in every context |
+| **Consent** | A mechanism expressing agreement when used as a basis/condition under applicable rules | Seeing a notice automatically means valid consent was given |
+| **Processing basis / condition** | Determines whether an activity is permitted under applicable requirements | Every activity shares the same basis or always requires consent |
+| **Purpose record** | Records concrete reason and required business outcome | A generic purpose name like `improve_service` suffices for all fields |
+| **Data classification label** | Sets protection level by impact, such as INTERNAL or CONFIDENTIAL | A low label means no notice or purpose limitation is needed |
+| **Access authorization** | Decides which person/system can view, edit, or export data in a specific request | Staff allowed to view a field may share it arbitrarily |
 
-**Hiển thị một collection notice không tự hợp pháp hóa hoạt động thu thập**. Cần xác minh mục đích, tính cần thiết, điều kiện xử lý, giới hạn chia sẻ và nghĩa vụ liên quan. Ngược lại, có điều kiện xử lý phù hợp cũng không loại bỏ việc phải cung cấp thông tin minh bạch khi quy định yêu cầu.
+**Displaying a collection notice does not by itself legitimize collection.** You must verify purpose, necessity, processing conditions, sharing limits, and related obligations. Conversely, having a valid processing condition does not eliminate transparency obligations when regulations require them.
 
-### 2.1. Collection notice và data minimization bổ trợ nhau
+### 2.1. Collection Notice and Data Minimization Reinforce Each Other
 
-Thông báo rõ ràng buộc người thiết kế trả lời: “**Vì sao ứng dụng cần trường ngày sinh?**” Nếu không thể nêu mục đích chính đáng, cụ thể và đủ cần thiết, **giải pháp tốt có thể là bỏ trường**, không phải viết một đoạn notice dài để biện hộ. Thông báo là kết quả của quyết định thu thập có căn cứ; nó không phải công cụ để hợp thức hóa thu thập dư thừa.
+Clear notices force designers to answer: **"Why does the app need the birth date field?"** If a legitimate, concrete, and sufficient necessity cannot be stated, **the better solution may be removing the field**, rather than writing a long notice to rationalize it. A notice is the output of a justified collection decision; it is not a tool to legitimize excess collection.
 
-Ở chiều ngược lại, nếu hệ thống đã giảm trường từ 20 xuống 6 nhưng notice vẫn ghi “chúng tôi thu thập mọi thông tin có thể có”, thông tin cung cấp cho người dùng **không còn khớp với sản phẩm**. Inventory, form, API schema và notice cần được cập nhật đồng bộ.
+Conversely, if a system reduced fields from 20 to 6 yet the notice still reads "we collect all possible information", the disclosures given to users **no longer match the product**. Inventory, forms, API schemas, and notices must be updated in sync.
 
-## 3. Thông tin cần xem xét khi xây collection notice
+## 3. Information to Consider When Building a Collection Notice
 
-Chi tiết bắt buộc phụ thuộc vào **loại dữ liệu, cách thu thập, vai trò tổ chức, đối tượng, mục đích và quy định áp dụng**. Ví dụ, GDPR phân biệt việc cung cấp thông tin khi dữ liệu được lấy trực tiếp từ cá nhân và từ nguồn khác (Điều 13 và 14), với điều kiện và ngoại lệ cụ thể. Các khung pháp luật khác, bao gồm quy định có hiệu lực tại Việt Nam, cần được bộ phận có thẩm quyền kiểm tra theo **thời điểm triển khai và phạm vi hoạt động**; không sao chép máy móc một danh sách của một khu vực cho mọi nơi.
+Mandatory details depend on **data category, collection method, organizational role, subjects, purposes, and applicable regulations**. For example, GDPR distinguishes providing information when data is obtained directly from the individual versus from other sources (Articles 13 and 14), with specific conditions and exceptions. Other legal frameworks, including regulations in force in Vietnam, must be checked by competent authorities according to **deployment timing and operational scope**; never mechanically copy one jurisdiction's checklist everywhere.
 
-Một bộ câu hỏi thiết kế đầy đủ thường gồm:
+A comprehensive design questionnaire usually includes:
 
-| Câu hỏi | Nội dung nên xác định | Liên hệ tới tối thiểu hóa |
+| Question | Content to Determine | Connection to Minimization |
 | --- | --- | --- |
-| **Ai thu thập?** | Tổ chức chịu trách nhiệm, vai trò xử lý và đầu mối liên hệ phù hợp | Không gửi thông tin sang đơn vị không rõ danh tính |
-| **Dữ liệu nào?** | Danh mục trường, nguồn, tệp, quyền thiết bị, dữ liệu suy luận/dẫn xuất nếu liên quan | Loại trường không cần cho mục đích |
-| **Để làm gì?** | Mục đích cụ thể, rõ ràng, phân biệt chức năng chính và mục đích tùy chọn | Không gộp marketing vào vận hành nếu không có căn cứ riêng |
-| **Vì sao được xử lý?** | Căn cứ/điều kiện theo quy định áp dụng, khi thuộc nội dung cần cung cấp | Không dùng notice thay cho rà soát pháp lý |
-| **Trường nào bắt buộc?** | Phân biệt bắt buộc/tùy chọn và hệ quả khi không cung cấp | Không đánh dấu required chỉ vì thuận tiện |
-| **Ai nhận?** | Nhóm người nhận, đối tác, bên xử lý, bên nhận liên quan | Giới hạn đối tác và trường được chuyển |
-| **Lưu ở đâu/chuyển đi đâu?** | Địa điểm/vùng xử lý, trường hợp chuyển dữ liệu nếu yêu cầu thông báo | Không chuyển dữ liệu tới vùng hoặc nhà cung cấp chưa được xem xét |
-| **Giữ bao lâu?** | Thời hạn hoặc tiêu chí xác định, ngoại lệ và bản sao liên quan | Không giữ vô thời hạn vì muốn phân tích sau này |
-| **Có lựa chọn/quyền nào?** | Cách thực hiện quyền, lựa chọn riêng hoặc từ chối mục đích tùy chọn khi áp dụng | Hỗ trợ chức năng không thiết yếu tách biệt |
-| **Có hậu quả gì khi từ chối?** | Chức năng nào không thể cung cấp; điều gì vẫn hoạt động | Không tuyên bố tất cả trường đều cần để dùng toàn bộ dịch vụ |
-| **Cách hỏi thêm?** | Kênh liên hệ, yêu cầu, khiếu nại hoặc cơ chế hỗ trợ phù hợp | Cung cấp đầu mối hữu ích, không yêu cầu nhập dữ liệu nhạy cảm dư |
+| **Who collects?** | Accountable organization, processing role, and appropriate contact point | Do not send info to unidentified entities |
+| **Which data?** | Field list, sources, files, device permissions, inferred/derived data if relevant | Remove fields unneeded for the purpose |
+| **For what purpose?** | Specific, clear purposes, separating core functions from optional purposes | Do not bundle marketing into operations without a separate basis |
+| **Why is processing permitted?** | Basis/condition under applicable rules, when part of required disclosures | Do not substitute a notice for legal review |
+| **Which fields are mandatory?** | Distinguish mandatory/optional and consequences of not providing | Do not mark required merely for convenience |
+| **Who receives it?** | Recipient categories, partners, processors, relevant recipients | Restrict partners and transferred fields |
+| **Where stored/transferred?** | Processing locations/regions, data transfers where disclosure is required | Do not transfer data to unreviewed regions or vendors |
+| **How long kept?** | Retention period or determination criteria, exceptions, and related copies | Do not keep indefinitely for potential future analytics |
+| **What choices/rights exist?** | How to exercise rights, separate choices, or opt out of optional purposes where applicable | Support non-essential features separately |
+| **Consequences of refusal?** | Which functions cannot be provided; what still works | Do not claim all fields are needed to use the whole service |
+| **How to inquire further?** | Contact channel, requests, complaints, or appropriate support mechanism | Provide a useful contact without demanding excess sensitive input |
 
-Không phải mọi notice ngắn đều cần hiển thị cả bảng này trên một màn hình; có thể dùng **thông báo theo lớp**. Tuy nhiên các thông tin quan trọng không được bị che khuất bằng đường dẫn mơ hồ, câu chữ gây hiểu nhầm hoặc thiết kế khiến người dùng khó lựa chọn.
+Not every short notice needs to render this entire table on one screen; **layered notices** can be used. However, key facts must not be obscured behind vague links, misleading wording, or designs making choices difficult.
 
-### 3.1. Thông tin có thể nhạy cảm ngay trong lời thông báo
+### 3.1. Sensitive Information Can Leak Inside the Notice Itself
 
-Một dòng “Chúng tôi dùng dữ liệu điều trị của bạn…” hiển thị trên màn hình khóa hoặc push notification có thể **làm lộ bối cảnh sức khỏe**. Khi thiết kế notice, cần cân nhắc ngữ cảnh hiển thị, người có thể nhìn thấy thông báo và loại metadata có thể phát sinh trong analytics/log.
+A line reading "We use your medical treatment data..." shown on a lock screen or push notification can **expose health context**. When designing notices, consider display context, who might see the notification, and what metadata may appear in analytics/logs.
 
-## 4. Phân biệt thông báo tại điểm thu thập và notice đầy đủ
+## 4. Distinguishing Point-of-Collection Notices from Full Notices
 
-**Just-in-time notice** là thông tin ngắn xuất hiện đúng lúc người dùng chuẩn bị cung cấp dữ liệu hoặc bật một tính năng. **Layered notice** chia thông tin thành lớp ngắn dễ hiểu và lớp chi tiết đầy đủ. Cách trình bày này giúp minh bạch hơn, nhưng chỉ hiệu quả khi nội dung lớp ngắn **trung thực và đủ nêu sự thật quan trọng**.
+**Just-in-time notice** is brief information appearing exactly when the user is about to provide data or enable a feature. **Layered notice** splits information into an easy-to-read short layer and a full detailed layer. This presentation improves transparency, yet works only when the short layer is **truthful and surfaces key facts**.
 
-Ví dụ một form giao nhận:
+Example for a delivery form:
 
-> **Số điện thoại giao hàng** — Chúng tôi dùng số này để liên hệ về đơn hiện tại và cung cấp cho đơn vị vận chuyển được phân công khi cần giao hàng. Thông tin không được dùng cho quảng cáo chỉ vì bạn đặt đơn. [Xem thông tin xử lý dữ liệu và thời hạn lưu].
+> **Delivery phone number** — We use this number to contact you about the current order and share it with the assigned carrier when needed for delivery. This information is not used for advertising merely because you placed an order. [View data processing details and retention period].
 
-Đoạn trên chỉ là **văn bản UI mẫu cho một nghiệp vụ giả định**, không khẳng định chính sách của tổ chức bất kỳ. Liên kết thông tin đầy đủ phải mô tả chính xác các bên nhận, retention, quyền và điều kiện áp dụng của hệ thống triển khai.
+The above is **sample UI text for a hypothetical business flow**, not an assertion of any real organization's policy. The full information link must accurately describe the actual recipients, retention, rights, and applicable conditions of the deployed system.
 
-### 4.1. Mô hình ba lớp
+### 4.1. Three-Layer Model
 
-| Lớp | Hiển thị ở đâu | Thông tin |
+| Layer | Where Displayed | Content |
 | --- | --- | --- |
-| **Lớp 1 – Inline** | Ngay cạnh trường/form hoặc nút cấp quyền | Loại dữ liệu, mục đích trực tiếp và tình huống chia sẻ bất ngờ |
-| **Lớp 2 – Chi tiết theo chức năng** | Tooltip, modal dễ mở, trang riêng có liên kết rõ | Trường, người nhận, yêu cầu bắt buộc/tùy chọn, thời hạn, lựa chọn |
-| **Lớp 3 – Tài liệu đầy đủ** | Privacy notice có phiên bản và đầu mối liên hệ | Thông tin toàn diện theo quy định áp dụng, xử lý quyền và các trường hợp khác |
+| **Layer 1 – Inline** | Right beside the field/form or permission button | Data category, immediate purpose, and unexpected sharing scenarios |
+| **Layer 2 – Feature-specific details** | Tooltip, easy-to-open modal, dedicated page with clear link | Fields, recipients, mandatory/optional rules, duration, choices |
+| **Layer 3 – Full document** | Versioned privacy notice and contact point | Comprehensive disclosures under applicable rules, rights handling, and other cases |
 
-Nội dung ở các lớp **không được mâu thuẫn**. Không nên để lớp 1 nói “chỉ dùng để giao hàng”, trong khi lớp 3 cho phép chuyển số điện thoại cho mọi đối tác quảng cáo.
+Content across layers **must not contradict**. Layer 1 must not say "used only for delivery" while Layer 3 permits transferring phone numbers to any advertising partner.
 
-### 4.2. Khi nào cần hiển thị lại?
+### 4.2. When Must It Be Shown Again?
 
-Không nhất thiết mở popup ở mỗi lần người dùng bấm nút. Nhưng nên xem xét thông báo lại hoặc bổ sung khi **mục đích thay đổi, dữ liệu mới nhạy cảm hơn, đối tác/bên nhận thay đổi đáng kể, chuyển từ chế độ thủ công sang AI hoặc một quyền thiết bị mới được yêu cầu**. Loại thông báo, thời điểm, có cần lựa chọn mới hay không và cách xử lý dữ liệu đã thu phải được đánh giá theo quy định áp dụng.
+It is not necessary to pop up a modal on every click. However, consider re-notifying or supplementing disclosures when **purposes change, new data is more sensitive, partners/recipients change significantly, workflows shift from manual to AI, or a new device permission is requested**. Notice type, timing, whether a new choice is required, and handling of already-collected data must be assessed under applicable rules.
 
-## 5. Mapping từ mục đích tới trường được thu thập
+## 5. Mapping from Purpose to Collected Fields
 
-Một collection notice đáng tin bắt đầu từ **data inventory và bảng chứng minh sự cần thiết**. Không nên viết thông báo trước rồi giữ nguyên mọi trường cũ vì “form hiện đang có”.
+A trustworthy collection notice starts from the **data inventory and necessity justification table**. Do not write a notice first and keep every old field simply because "the form already has it".
 
-Giả sử luồng checkout của cửa hàng trực tuyến:
+Suppose an online store checkout flow:
 
-| Trường/nguồn | Mục đích cụ thể | Cần thiết trong ví dụ? | Hướng thiết kế | Notice cần phản ánh |
+| Field / Source | Specific Purpose | Necessary in Example? | Design Direction | What Notice Must Reflect |
 | --- | --- | --- | --- | --- |
-| **Địa chỉ giao hàng** | Giao hàng vật lý | Có, nếu khách chọn giao tận nơi | Chỉ thu thông tin đủ để giao | Cho biết sẽ chuyển trường cần thiết cho đối tác giao được phân công |
-| **Số liên hệ** | Liên lạc khi giao có vấn đề | Có thể cần tùy phương thức giao | Chỉ hỏi một cách liên hệ phù hợp, không thu nhiều số nếu không cần | Phân biệt liên hệ giao hàng và quảng cáo |
-| **Email xác nhận** | Gửi biên nhận/thông báo | Tùy phương án và nghĩa vụ liên quan | Không bắt tạo tài khoản nếu không cần cho giao dịch | Giải thích email phục vụ xác nhận và hỗ trợ |
-| **Ngày sinh** | Không liên quan giao hàng thông thường | Không, trừ trường hợp có điều kiện cụ thể | Bỏ trường khỏi form thường | Không giải thích bằng câu “cải thiện trải nghiệm” chung chung |
-| **Giới tính** | Không cần cho xử lý đơn thông thường | Không | Không hỏi | Không thu chỉ để tạo hồ sơ marketing |
-| **Vị trí GPS chính xác** | Gợi ý điểm giao trên bản đồ | Tùy chọn trong nhiều thiết kế | Cho nhập địa chỉ thủ công; quyền vị trí chỉ khi người dùng yêu cầu | Thông báo đúng lúc xin quyền, phạm vi vị trí và lựa chọn thay thế |
-| **Ghi chú giao hàng tự do** | Chỉ dẫn tới nơi nhận | Tùy chọn | Gợi ý không nhập thông tin nhạy cảm, giới hạn độ dài | Nêu mục đích và bên nhận ghi chú nếu được chuyển |
-| **Lịch sử mua hàng** | Phân tích hành vi/cá nhân hóa | Không cần để giao đơn đang đặt | Không đưa sang payload giao nhận | Nếu xử lý cho mục đích khác, đánh giá và thông báo riêng khi cần |
+| **Delivery address** | Physical goods delivery | Yes, if customer selects home delivery | Collect only info sufficient to deliver | State that needed fields will go to assigned delivery partner |
+| **Contact number** | Contact when delivery issues arise | May be needed depending on delivery method | Ask only one suitable contact channel; do not collect multiple numbers unnecessarily | Distinguish delivery contact from advertising |
+| **Confirmation email** | Send receipt/alerts | Depends on options and obligations | Do not force account creation if unneeded for the transaction | Explain email serves confirmation and support |
+| **Date of birth** | Unrelated to ordinary delivery | No, unless specific conditions apply | Remove field from routine form | Do not explain with vague "improve experience" lines |
+| **Gender** | Unneeded for ordinary order processing | No | Do not ask | Do not collect merely to build marketing profiles |
+| **Precise GPS location** | Suggest drop-off pin on map | Optional in many designs | Allow manual address entry; location permission only when user requests | Inform right at permission prompt, scope, and manual alternative |
+| **Free-text delivery note** | Directions to destination | Optional | Advise against entering sensitive info; limit length | State purpose and recipients of the note if forwarded |
+| **Purchase history** | Behavioral analytics/personalization | Unneeded to deliver current order | Do not include in delivery payload | If processed for another purpose, assess and disclose separately when needed |
 
-**Không biến cột “cần thiết?” thành ý kiến của lập trình viên duy nhất**. Business owner xác định kết quả cần đạt; data owner và steward xác nhận loại dữ liệu; privacy/legal đánh giá điều kiện áp dụng; engineering chứng minh frontend/backend không thu thêm ngoài phạm vi.
+**Do not turn the "necessary?" column into a single developer's opinion.** Business owners define required outcomes; data owners and stewards confirm data categories; privacy/legal assess applicable conditions; engineering proves frontend/backend do not collect beyond scope.
 
-### 5.1. Bài kiểm tra necessity cho một trường
+### 5.1. Field Necessity Test
 
-Đối với mỗi trường, hỏi theo thứ tự:
+For each field, ask in order:
 
-1. **Đầu ra nghiệp vụ nào cần giá trị này?** Nếu không có đầu ra cụ thể, loại bỏ.
-2. **Có thể dùng ít chi tiết hơn?** Ví dụ tuổi trên ngưỡng thay vì ngày sinh đầy đủ, khi cơ chế này đáp ứng yêu cầu.
-3. **Có thể chỉ thu tại bước phát sinh nhu cầu?** Ví dụ chỉ hỏi địa chỉ khi chọn phương thức giao tận nhà.
-4. **Có thể xử lý tại nguồn và trả kết quả?** Tránh phát tán dữ liệu thô qua hệ thống trung gian.
-5. **Có thể dùng tính năng mà không cung cấp trường này?** Nếu có, đánh dấu tùy chọn và thiết kế đường đi thực tế.
-6. **Ai cần nhận, trong bao lâu và với quyền nào?** Nếu chưa trả lời, không coi thiết kế là hoàn tất.
+1. **Which business outcome needs this value?** If there is no concrete outcome, remove it.
+2. **Can lower granularity be used?** For example, age above threshold instead of full birth date when that meets requirements.
+3. **Can it be collected only at the step where need arises?** For instance, ask address only when selecting home delivery.
+4. **Can it be processed at the source and return only a result?** Avoid spreading raw data through intermediate systems.
+5. **Can the feature be used without supplying this field?** If yes, mark optional and design a genuine skip path.
+6. **Who needs to receive it, for how long, and with what permissions?** Until answered, the design is incomplete.
 
-Một trường có thể là **bắt buộc đối với một lựa chọn dịch vụ** nhưng không bắt buộc cho mọi tính năng. Ví dụ địa chỉ giao hàng là thiết yếu với giao tận nhà, không phải luôn cần với nhận tại cửa hàng.
+A field may be **mandatory for one service option** yet not mandatory for all features. For example, shipping address is essential for home delivery, not always needed for in-store pickup.
 
-## 6. Collection notice ở những điểm thu thập khác nhau
+## 6. Collection Notices Across Different Collection Points
 
-| Kênh | Thời điểm/điểm tiếp xúc | Sai sót phổ biến | Giải pháp |
+| Channel | Timing / Touchpoint | Common Mistake | Solution |
 | --- | --- | --- | --- |
-| **Biểu mẫu web** | Trước khi gửi form, ngay cạnh trường có mục đích khó dự đoán | Checkbox chung và liên kết khó thấy | Inline notice, phân biệt required/optional, liên kết đầy đủ |
-| **Ứng dụng mobile** | Trước khi yêu cầu quyền camera, ảnh, vị trí, microphone | Xin tất cả quyền ở lần mở app đầu tiên | Chỉ xin khi dùng chức năng, giải thích mục đích và đường thay thế |
-| **Chat hỗ trợ** | Trước khi người dùng nhập tin/tải tệp | Người dùng dán secret, giấy tờ hoặc nội dung người thứ ba | Thông báo phạm vi, gợi ý tránh nhập dư, giảm thông tin tự do |
-| **Upload tài liệu** | Trước khi chọn và gửi file | Metadata EXIF, revision, attachment nhúng bị bỏ qua | Thông báo loại file/mục đích, kiểm tra metadata và bản phát sinh |
-| **API của đối tác** | Khi thiết lập tích hợp và tại hợp đồng/luồng nhận | Cho rằng caller đã nhận notice hợp lệ thay mọi bên liên quan | Trách nhiệm minh bạch được xác định; trường/purpose kiểm tra từ policy |
-| **Thu thập từ nguồn khác** | Thời điểm phù hợp theo quy định áp dụng | Chỉ người cung cấp dữ liệu được biết, cá nhân liên quan không được thông báo | Xác định nguồn, vai trò và nghĩa vụ thông báo riêng |
-| **SDK/analytics/telemetry** | Khi kích hoạt hành vi thu thập thiết bị/sử dụng | SDK thu ID, sự kiện hay dữ liệu định vị không có trong inventory | Kiểm kê sự kiện, cấu hình tắt trường dư, thông báo/lựa chọn phù hợp |
-| **Biểu mẫu giấy/tại quầy** | Trước hoặc trong quá trình người cung cấp điền | Chỉ có thông báo trên website không truy cập được | Cung cấp thông báo dễ đọc/tài liệu phù hợp, cùng version quản trị |
-| **Hội thoại thoại/ghi âm** | Trước khi bắt đầu ghi theo yêu cầu áp dụng | Tự động ghi cả nội dung trước khi thông báo | Thiết kế thông báo và lựa chọn trước luồng ghi, retention phù hợp |
-| **Công cụ AI** | Trước khi đưa prompt, tệp hoặc dữ liệu hội thoại sang công cụ | Người dùng không biết có nhà cung cấp hoặc bản dẫn xuất mới | Mô tả mục đích, bên nhận, dữ liệu gửi, retention và lựa chọn theo ngữ cảnh |
+| **Web form** | Before form submission, right beside fields with non-obvious purpose | Generic checkbox and hard-to-find links | Inline notice, clear required/optional, link to full details |
+| **Mobile app** | Before requesting camera, photos, location, microphone permissions | Requesting all permissions on first app launch | Ask only when using the feature; explain purpose and alternative path |
+| **Support chat** | Before user types message/uploads files | Users paste secrets, ID documents, or third-party details | Disclose scope, advise avoiding excess input, minimize free text |
+| **Document upload** | Before selecting and sending files | EXIF metadata, revisions, embedded attachments overlooked | Disclose file types/purpose; inspect metadata and derived copies |
+| **Partner API** | During integration setup and at intake contract/flow | Assuming caller already gave valid notice on everyone's behalf | Define transparency duties; enforce fields/purpose via policy |
+| **Collection from other sources** | Appropriate time under applicable rules | Only the data supplier knows; affected individuals are never notified | Identify source, role, and separate notice obligations |
+| **SDK/analytics/telemetry** | Before activating device/usage collection behavior | SDK collects IDs, events, or location absent from inventory | Inventory events, disable excess fields by default, provide suitable notice/choices |
+| **Paper / counter forms** | Before or while supplier fills form | Only online notice exists on an inaccessible website | Provide readable notice/materials, under the same version governance |
+| **Voice calls / recordings** | Before starting recording per applicable requirements | Auto-recording content before delivering notice | Design notice and choice prior to recording flow, with matching retention |
+| **AI tools** | Before sending prompts, files, or conversation data to tools | Users unaware of new vendors or derived outputs | Describe purpose, recipients, sent data, retention, and contextual choices |
 
-### 6.1. Dữ liệu thu thập gián tiếp
+### 6.1. Indirectly Collected Data
 
-Khi một doanh nghiệp nhận thông tin cá nhân từ đối tác, nguồn công khai hoặc hệ thống thuộc nhóm công ty, câu hỏi đầu tiên không phải “đặt popup ở đâu?” mà là **ai chịu trách nhiệm thông báo, thông tin bắt buộc, thời điểm, trường hợp miễn trừ và căn cứ/điều kiện áp dụng**. Những điều này cần được xác minh theo khung pháp luật và quan hệ giữa các bên. Một dòng “đối tác sẽ tự thông báo” trong hợp đồng **không tự chứng minh** nghĩa vụ thực tế đã được thực hiện.
+When a business receives personal information from partners, public sources, or group affiliates, the first question is not "where do we put a popup?" but **who bears notice duties, required disclosures, timing, exemptions, and applicable bases/conditions**. These must be verified against legal frameworks and inter-party relationships. A contract clause saying "partner will provide notice" **does not by itself prove** actual obligations were fulfilled.
 
-### 6.2. Dữ liệu về người thứ ba
+### 6.2. Third-Party Data
 
-Người mua có thể nhập số điện thoại của người nhận quà; nhân viên có thể tải lên danh sách liên hệ; khách hàng có thể đưa thông tin của người khác trong ticket. Trong mỗi trường hợp, tổ chức cần xem xét **nguồn, quyền của người nhập, mục đích, tính cần thiết và cách minh bạch với cá nhân liên quan** theo quy định áp dụng. Không giả định người nhập là chủ thể của mọi dữ liệu trong biểu mẫu.
+Buyers may enter a gift recipient's phone number; employees may upload contact lists; customers may include others' info in tickets. In each case, organizations must examine **source, submitter's authority, purpose, necessity, and transparency toward affected individuals** per applicable rules. Never assume the form submitter is the data subject of all form data.
 
-## 7. Thiết kế thông báo dễ hiểu nhưng không thao túng lựa chọn
+## 7. Designing Clear Notices Without Manipulating Choices
 
-Collection notice nên viết bằng **ngôn ngữ cụ thể, gắn với hành động sắp xảy ra**, tránh cụm quá rộng như “để cải thiện chất lượng dịch vụ” khi thực tế là dùng nội dung hỗ trợ cho một mục đích AI hoặc marketing khác.
+Collection notices should use **concrete language tied to the upcoming action**, avoiding overly broad phrases like "to improve service quality" when support content actually feeds an AI or marketing purpose.
 
-| Cách viết mơ hồ | Cách viết rõ hơn trong một use case giả định |
+| Vague Wording | Clearer Wording in a Hypothetical Use Case |
 | --- | --- |
-| “Chúng tôi sử dụng thông tin để phục vụ bạn tốt hơn.” | “Chúng tôi dùng địa chỉ để giao đơn này và xử lý vấn đề liên quan tới việc giao.” |
-| “Dữ liệu có thể chia sẻ cho bên thứ ba.” | “Đơn vị vận chuyển được phân công có thể nhận tên, địa chỉ và số liên hệ cần để giao đơn.” |
-| “Chúng tôi lưu dữ liệu theo nhu cầu kinh doanh.” | “Dữ liệu được lưu theo lịch giữ áp dụng cho giao dịch; xem thời hạn/tiêu chí cụ thể tại mục ...” |
-| “Điền đầy đủ để tiếp tục.” | “Các trường có dấu * cần cho giao tận nhà; ghi chú và vị trí GPS là tùy chọn.” |
-| “Bạn đồng ý nhận mọi tin tức khi đặt đơn.” | “Nhận thông tin giới thiệu sản phẩm” là lựa chọn riêng nếu hoạt động này dựa vào sự đồng ý. |
-| “Bạn có thể yêu cầu hỗ trợ.” | “Để gửi yêu cầu về dữ liệu, sử dụng kênh liên hệ và biểu mẫu được công bố tại ...” |
+| "We use your info to serve you better." | "We use your address to deliver this order and handle delivery-related issues." |
+| "Data may be shared with third parties." | "The assigned carrier may receive the name, address, and contact number needed to deliver the order." |
+| "We keep data per business needs." | "Data is retained per the schedule for transactions; see concrete durations/criteria in section ..." |
+| "Fill everything out to continue." | "Fields marked * are needed for home delivery; delivery notes and GPS location are optional." |
+| "You agree to receive all updates when ordering." | "Receive product promotions" is a separate choice when that activity relies on consent. |
+| "You can ask for support." | "To submit data requests, use the contact channel and form published at ..." |
 
-Các câu ở cột phải là **mẫu biên tập**, không bảo đảm đã chứa mọi nội dung bắt buộc tại một khu vực pháp lý hoặc đúng vận hành của một sản phẩm thật. Phải điều chỉnh theo dữ liệu và chính sách thực tế.
+The right column contains **editorial templates**, not a guarantee of containing every legally mandatory element in a given jurisdiction or matching a real product's operations. Adapt to actual data and policies.
 
-### 7.1. Tránh dark patterns
+### 7.1. Avoiding Dark Patterns
 
-Một số kiểu thiết kế dễ gây hiểu nhầm hoặc làm suy yếu lựa chọn:
+Design patterns that mislead or undermine choices:
 
-- Gộp chức năng thiết yếu với một mục đích tùy chọn trong cùng nút **Đồng ý tất cả**.
-- Đặt tùy chọn thu thập thêm dưới dạng mặc định có lợi cho bên thu, trong khi luật hoặc chính sách yêu cầu hành động chủ động rõ ràng.
-- Làm nút từ chối rất khó thấy hoặc buộc người dùng bấm qua nhiều bước để không chia sẻ.
-- Ghi “bắt buộc” với dữ liệu thực tế không cần cho tính năng.
-- Đòi thông tin nhạy cảm để người dùng thực hiện quyền liên quan dữ liệu, trong khi có phương án xác minh ít dữ liệu hơn.
-- Thay mục đích thực tế mà không cập nhật lời thông báo hoặc lựa chọn theo yêu cầu áp dụng.
+- Bundling essential functionality with an optional purpose behind a single **Accept All** button.
+- Setting extra-collection options as pre-selected defaults favoring the collector when laws or policies require an explicit affirmative act.
+- Making decline buttons hard to spot or forcing users through extra steps to avoid sharing.
+- Labeling data "mandatory" when it is not actually needed for the feature.
+- Demanding sensitive information to exercise data rights when lower-data verification exists.
+- Changing actual purposes without updating notices or choices per applicable requirements.
 
-**Không phải mọi form đều phải có ô checkbox consent**. Khi một hoạt động được xử lý trên một cơ sở khác phù hợp với quy định áp dụng, có thể cần minh bạch nhưng không phải biến việc xem notice thành bằng chứng đồng ý. Nếu cần consent, cơ chế thể hiện và ghi nhận phải đáp ứng yêu cầu tương ứng.
+**Not every form needs a consent checkbox.** When an activity is processed on another basis permitted under applicable rules, transparency may be required without turning notice viewing into proof of consent. When consent is needed, the expression and recording mechanism must satisfy corresponding requirements.
 
-## 8. Ví dụ hai bản collection notice cho luồng checkout
+## 8. Two Sample Collection Notices for Checkout Flow
 
-### 8.1. Lớp hiển thị ngay tại form
+### 8.1. Inline Form Layer
 
-> **Thông tin giao hàng.** Tên, địa chỉ và cách liên lạc bạn cung cấp được dùng để xử lý đơn, sắp xếp giao hàng và giải quyết vấn đề liên quan. Thông tin cần thiết có thể được chuyển cho đơn vị giao nhận được phân công. Ghi chú giao hàng là tùy chọn; không nhập mật khẩu hoặc thông tin sức khỏe không liên quan. Xem thông tin chi tiết về bên nhận, thời hạn lưu và quyền của bạn tại đường dẫn chính sách được cung cấp.
+> **Delivery Information.** The name, address, and contact method you provide are used to process the order, arrange delivery, and resolve related issues. Necessary details may be shared with the assigned delivery carrier. Delivery notes are optional; do not enter passwords or unrelated health details. View full details on recipients, retention periods, and your rights at the provided policy link.
 
-### 8.2. Lớp giải thích bổ sung theo chức năng
+### 8.2. Feature-Specific Supplemental Layer
 
-| Nội dung | Ví dụ nội dung hiển thị |
+| Item | Sample Displayed Content |
 | --- | --- |
-| **Đơn vị xử lý** | Tên tổ chức chịu trách nhiệm và đầu mối liên hệ đã được xác minh |
-| **Mục đích** | Xử lý đơn, giao hàng và hỗ trợ giao nhận |
-| **Dữ liệu** | Tên nhận, địa chỉ, phương thức liên hệ, mã đơn, ghi chú tự chọn |
-| **Bên nhận** | Dịch vụ giao được phân công và đơn vị xử lý hỗ trợ cần thiết trong phạm vi hợp lệ |
-| **Bắt buộc/tùy chọn** | Địa chỉ khi giao tận nhà; ghi chú tùy chọn; vị trí chính xác chỉ khi người dùng chọn |
-| **Lưu giữ** | Liên kết tới thời hạn/tiêu chí lưu hồ sơ theo chính sách được phê duyệt |
-| **Quyền/lựa chọn** | Cách gửi yêu cầu, quyền và lựa chọn phù hợp theo quy định áp dụng |
-| **Mục đích khác** | Marketing hoặc phân tích bổ sung được mô tả và xử lý riêng khi có |
+| **Controller / Processor** | Name of accountable organization and verified contact point |
+| **Purpose** | Order processing, delivery, and delivery support |
+| **Data** | Recipient name, address, contact method, order ID, optional note |
+| **Recipients** | Assigned delivery service and necessary supporting processors within valid scope |
+| **Mandatory/Optional** | Address when home delivery; note optional; exact location only when user selects |
+| **Retention** | Link to record retention period/criteria under approved policy |
+| **Rights/Choices** | How to submit requests, exercise rights, and manage choices under applicable rules |
+| **Other Purposes** | Marketing or supplemental analytics described and handled separately if present |
 
-Đây là **bản phác thảo nội dung, chưa phải thông báo có thể công bố nguyên xi**: tổ chức triển khai cần điền tên thật, danh mục bên nhận thực tế, thời hạn/tiêu chí giữ, căn cứ/điều kiện xử lý và các thông tin bắt buộc đã được privacy/legal xác nhận.
+This is a **content draft, not a ready-to-publish notice**: deploying organizations must insert real names, actual recipient categories, retention durations/criteria, processing bases/conditions, and mandatory disclosures verified by privacy/legal.
 
-## 9. Quy trình từ data inventory tới form và notice
+## 9. Workflow from Data Inventory to Forms and Notices
 
-Collection notice không nên được duy trì độc lập trong một file thiết kế UI. Cần liên kết với **purpose register, data catalog, schema, pipeline và retention policy**.
+Collection notices should not be maintained in isolation inside a UI design file. Link them with the **purpose register, data catalog, schemas, pipelines, and retention policies**.
 
 ~~~mermaid
 flowchart TD
-    A[Business owner xác định kết quả và chức năng] --> B[Inventory: dữ liệu, loại, nguồn và nhãn]
-    B --> C[Đánh giá necessity theo từng trường]
-    C --> D{Trường có thực sự cần?}
-    D -->|Không| E[Loại trường/không thu]
-    D -->|Có, phù hợp điều kiện| F[Định nghĩa purpose, phạm vi, bên nhận, retention]
-    D -->|Chưa rõ điều kiện| G[Giữ ngoài luồng hoặc chuyển review]
-    F --> H[Privacy/Legal rà soát nghĩa vụ minh bạch]
-    H --> I[Soạn collection notice theo lớp và ngôn ngữ]
-    I --> J[UI/SDK/API triển khai trường và điểm hiển thị]
-    J --> K[Backend kiểm tra allowlist, role, purpose và nhãn]
-    K --> L[Thu thập tối thiểu, lưu/truyền theo policy]
-    L --> M[Audit notice version, quyền và retention tối thiểu]
-    M --> N[Kiểm thử, đối chiếu telemetry và rà soát thay đổi]
-    N -->|Thêm trường, bên nhận hoặc mục đích| B
+    A[Business owner defines outcome and feature] --> B[Inventory: data, category, source, and label]
+    B --> C[Assess necessity per field]
+    C --> D{Field truly needed?}
+    D -->|No| E[Remove field / do not collect]
+    D -->|Yes, fits condition| F[Define purpose, scope, recipients, retention]
+    D -->|Condition unclear| G[Keep out of flow or send to review]
+    F --> H[Privacy/Legal reviews transparency obligations]
+    H --> I[Draft layered and localized collection notice]
+    I --> J[UI/SDK/API implement fields and display points]
+    J --> K[Backend checks allowlist, role, purpose, and labels]
+    K --> L[Minimal collection, storage/transfer per policy]
+    L --> M[Audit notice version, permissions, and minimal retention]
+    M --> N[Test, reconcile telemetry, and review changes]
+    N -->|Add field, recipient, or purpose| B
 ~~~
 
-Sơ đồ thể hiện quy trình mục tiêu. Bước review nghĩa vụ không được rút gọn thành việc một product owner chọn checkbox “đã tuân thủ”; quyết định cần thuộc đúng vai trò và có bằng chứng. Trong môi trường thực, các trường hợp không cần một điều kiện cụ thể vẫn phải được xử lý theo những yêu cầu còn lại.
+This diagram shows the target workflow. The obligation-review step must not be reduced to a product owner ticking a "compliant" box; decisions belong to competent roles with evidence. In real environments, cases not requiring one specific condition must still be handled under remaining requirements.
 
-### 9.1. Data inventory tối thiểu phục vụ notice
+### 9.1. Minimal Data Inventory Serving Notices
 
-| Thuộc tính | Vì sao cần |
+| Attribute | Why Needed |
 | --- | --- |
-| asset_id, field_id, source | Biết thông báo liên quan trường hoặc collection nào |
-| data_owner, business_owner, technical_owner | Xác định trách nhiệm về mục đích, nội dung và triển khai |
-| classification, category_tags | Biết nội dung nhạy cảm nào phải được bảo vệ đặc biệt |
-| purpose_id và necessity_reason | Giải thích vì sao cần từng trường |
-| required_or_optional và refusal_consequence | Phân biệt yêu cầu thực tế và lựa chọn |
-| processing_review_ref | Chứng cứ đánh giá điều kiện xử lý phù hợp |
-| recipient_refs, destination_refs | Phản ánh kênh chia sẻ và bên nhận thật |
-| retention_rule_ref, deletion_workflow_ref | Thông tin lưu/xóa có căn cứ |
-| notice_id, notice_version, locale | Đảm bảo người dùng thấy phiên bản có hiệu lực |
-| collection_channel, trigger | Biết thông báo hiển thị ở đâu và khi nào |
-| review_triggers, evidence_refs | Quản lý thay đổi và chứng minh thực thi |
+| asset_id, field_id, source | Know which fields or collections the notice covers |
+| data_owner, business_owner, technical_owner | Assign accountability for purpose, content, and implementation |
+| classification, category_tags | Know which sensitive content requires special protection |
+| purpose_id and necessity_reason | Explain why each field is needed |
+| required_or_optional and refusal_consequence | Distinguish actual requirement from choice |
+| processing_review_ref | Evidence of assessed appropriate processing conditions |
+| recipient_refs, destination_refs | Reflect real sharing channels and recipients |
+| retention_rule_ref, deletion_workflow_ref | Justified retention/deletion details |
+| notice_id, notice_version, locale | Ensure users saw the effective version |
+| collection_channel, trigger | Know where and when the notice displays |
+| review_triggers, evidence_refs | Manage changes and prove enforcement |
 
-**Không đưa dữ liệu cá nhân thật vào catalog chỉ để chứng minh một notice.** Dùng tên trường, ID có kiểm soát, chính sách và bằng chứng; nội dung gốc chỉ được truy cập tại nguồn đúng quyền.
+**Never put real personal data into a catalog merely to document a notice.** Use field names, controlled IDs, policies, and evidence; raw contents are accessed only at the source with proper permissions.
 
-## 10. Mẫu cấu hình notice-as-policy
+## 10. Sample Notice-as-Policy Configuration
 
-Mẫu YAML sau là **schema minh họa** cho luồng checkout, không phải chuẩn công nghiệp hay tệp cấu hình của một framework cụ thể:
+The following YAML is an **illustrative schema** for checkout, not an industry standard or config file for a specific framework:
 
 ~~~yaml
 collection_id: checkout.delivery-contact
@@ -294,15 +294,15 @@ reassessment_triggers:
   - new_collection_channel
 ~~~
 
-**Lưu ý:** các giá trị có tiền tố reviewed-/approved- chỉ là **mã tham chiếu mô phỏng**. Trong hệ thống thật, chúng phải trỏ tới quyết định đã được xác minh, có phiên bản và phạm vi áp dụng. Dòng `separate_choice_required_by_policy: true` minh họa chính sách riêng của use case, không khẳng định mọi hoạt động marketing trong mọi khu vực đều được xử lý theo cùng một cơ sở.
+**Note:** values prefixed `reviewed-`/`approved-` are **mock reference IDs**. In real systems, they must point to verified, versioned, and scoped decisions. The line `separate_choice_required_by_policy: true` illustrates a use-case policy, not a claim that all marketing across every jurisdiction shares one basis.
 
-### 10.1. Giữ notice và collection schema khớp nhau
+### 10.1. Keep Notices and Collection Schemas Synchronized
 
-Nếu frontend chỉ hiện ba trường nhưng backend API vẫn chấp nhận `birth_date`, `gps_coordinates` hoặc object tùy ý, một client hoặc SDK khác có thể thu thêm dữ liệu mà người dùng không được thông báo tương ứng. **Frontend không thể là lớp duy nhất thực thi minimization**. Cần enforce ở server, hợp đồng API và mọi đường nhập dữ liệu.
+If the frontend displays only three fields yet the backend API still accepts `birth_date`, `gps_coordinates`, or arbitrary objects, another client or SDK can collect extra data without corresponding user notice. **The frontend cannot be the sole minimization enforcement layer**. Enforce at the server, API contracts, and every intake path.
 
-## 11. Pseudocode kiểm tra thu thập ở backend
+## 11. Backend Collection Validation Pseudocode
 
-Ví dụ dùng pseudocode Python. Quyết định `processing_review_is_valid` phải lấy từ **registry tin cậy đã được phê duyệt**, không phải một cờ do client gửi.
+Example in Python pseudocode. `processing_review_is_valid` must come from an **approved trusted registry**, never a client-sent flag.
 
 ~~~python
 ALLOWED_DELIVERY_FIELDS = {
@@ -354,262 +354,262 @@ def collect_delivery_details(request, context, policy_registry):
     return {"status": "accepted", "order_ref": context.safe_order_ref}
 ~~~
 
-Mã này chỉ minh họa **giới hạn schema và policy**. Trong triển khai thật còn cần xác minh nguồn, loại dữ liệu, độ dài, xử lý HTML/tệp độc hại, đa tenant, chống cập nhật trái phép, race condition và điều kiện tính hợp lệ của từng trường. Không được để `context.locale` hoặc `delivery_method` do client tự khai làm thay đổi quyền mà không kiểm tra ngữ cảnh tin cậy.
+This code illustrates only **schema and policy boundaries**. Real implementations also need source verification, data type and length validation, malicious HTML/file handling, multi-tenancy, unauthorized update prevention, race condition handling, and per-field validity checks. Never allow client-declared `context.locale` or `delivery_method` to alter permissions without verifying trusted context.
 
-Quan trọng hơn, kiểm tra `notice_published_for` **không đồng nghĩa** mọi người đã nhìn thấy hoặc đã đồng ý hợp lệ. Cần thiết kế bằng chứng hiển thị/consent riêng khi thực sự cần và không gộp chúng vào một boolean.
+More importantly, checking `notice_published_for` **does not mean** everyone saw it or validly consented. Design display/consent evidence separately when genuinely needed rather than collapsing them into one boolean.
 
-## 12. Bằng chứng hiển thị notice, consent và phiên bản
+## 12. Notice Display, Consent, and Version Evidence
 
-Khi tổ chức cần chứng minh đã cung cấp thông tin, một mô hình quản trị có thể lưu:
+When an organization must prove information was provided, a governance model can store:
 
-| Dữ liệu bằng chứng | Mục đích | Cách giới hạn |
+| Evidence Data | Purpose | How to Minimize |
 | --- | --- | --- |
-| notice_id + version | Biết nội dung áp dụng tại thời điểm thu | Không lưu lại toàn bộ trang UI cho mỗi người |
-| locale + channel | Biết bản ngôn ngữ và kênh được hiển thị | Tránh thu vị trí chính xác khi không cần |
-| collection_id + purpose_id | Liên kết notice với nghiệp vụ và trường | Dùng mã kiểm soát thay text chứa PII |
-| displayed_at hoặc presented_event_ref | Ghi nhận sự kiện giao diện/trình tự theo thiết kế | Không tự xem là bằng chứng consent |
-| consent_event_ref nếu có và khi cần | Chứng minh hành động riêng theo cơ chế phù hợp | Chỉ lưu thông tin cần theo nghĩa vụ và policy |
-| policy_version + approved_content_ref | Truy vết quyết định và nội dung được duyệt | Quản lý phiên bản, không cho sửa ngược không ghi dấu |
-| retention_rule_ref | Xác định thời hạn của bản ghi bằng chứng | Không giữ vô thời hạn |
+| notice_id + version | Know which content applied at collection time | Do not store the entire rendered UI page per user |
+| locale + channel | Know which language version and channel displayed | Avoid collecting exact location when unneeded |
+| collection_id + purpose_id | Link notice to business flow and fields | Use controlled codes instead of text containing PII |
+| displayed_at or presented_event_ref | Record UI/sequence event per design | Do not automatically treat as consent evidence |
+| consent_event_ref if present and needed | Prove separate act under appropriate mechanism | Store only info needed per obligation and policy |
+| policy_version + approved_content_ref | Trace approved decisions and text | Version-controlled; forbid unlogged retroactive edits |
+| retention_rule_ref | Define duration of the evidence record | Do not keep indefinitely |
 
-**Không ghi thông tin nhạy cảm hoặc toàn bộ nội dung form vào log “người dùng đã xem notice”.** Khi phải lưu consent, cần phân biệt: notice đã được cung cấp; người dùng bấm “Tôi đã đọc”; người dùng đưa ra **sự đồng ý có hiệu lực theo điều kiện áp dụng**. Các sự kiện này không phải một.
+**Never log sensitive info or full form content inside "user saw notice" logs.** When consent must be stored, distinguish: notice was provided; user clicked "I read it"; user gave **valid consent under applicable conditions**. These events are not identical.
 
-### 12.1. Versioning và lịch sử nội dung
+### 12.1. Versioning and Content History
 
-Mỗi phiên bản notice nên có **ngôn ngữ, nội dung, phạm vi collection/purpose, thời điểm hiệu lực, người phê duyệt, thay đổi chính và đường truy cập bản cũ có kiểm soát**. Khi copy được cập nhật, xác định chỉ sửa ngữ pháp hay đã đổi mục đích, bên nhận, thời hạn; trường hợp sau có thể kích hoạt đánh giá nghĩa vụ thông báo hoặc lựa chọn mới.
+Each notice version should record **language, text, collection/purpose scope, effective timestamp, approver, key changes, and controlled access to prior versions**. When copy updates, determine whether it was purely editorial or changed purpose, recipients, or retention; the latter may trigger re-evaluating notice obligations or new choices.
 
-### 12.2. Lỗi mạng và hiển thị không thành công
+### 12.2. Network Failures and Display Failures
 
-Nếu một form cần thông tin minh bạch trước khi thu mà nội dung notice không tải được, hệ thống phải có **phương án an toàn được phê duyệt**, ví dụ giữ một bản notice có phiên bản hợp lệ đã được lưu trong ứng dụng hoặc chặn gửi và nêu lỗi. Không tự bỏ qua notice rồi vẫn thu các trường mới. Với luồng offline, cần xác định cách phân phối bản nội dung phù hợp và đồng bộ phiên bản khi kết nối trở lại.
+If a form requires transparency disclosures before collection and notice content fails to load, the system must have an **approved fail-safe option**, such as shipping a cached valid versioned notice inside the app or blocking submission with an error message. Never silently skip the notice and collect new fields anyway. For offline flows, define how appropriate notice content is bundled and version-synced upon reconnect.
 
-## 13. Consent và các lựa chọn không thiết yếu
+## 13. Consent and Non-Essential Choices
 
-Collection notice thường đi cùng màn hình lựa chọn, nhưng **không phải mọi mục đích đều dùng consent**. Nếu tổ chức sử dụng consent cho một hoạt động, phải thiết kế theo điều kiện pháp lý áp dụng, chẳng hạn cơ chế lựa chọn rõ ràng và quản lý việc rút lại khi phù hợp.
+Collection notices often accompany choice screens, yet **not every purpose relies on consent**. When an organization uses consent for an activity, it must be designed per applicable legal conditions, such as clear affirmative choice mechanisms and withdrawal management where applicable.
 
-Một thiết kế tách mục đích có thể gồm:
+A purpose-separated design might include:
 
-| Mục đích | Tương tác | Điểm phân biệt |
+| Purpose | Interaction | Distinction |
 | --- | --- | --- |
-| **Giao hàng theo đơn đang đặt** | Người dùng nhập những trường cần cho giao tận nhà | Thu thập phục vụ chức năng đã giải thích; cơ sở xử lý do bộ phận có thẩm quyền xác minh |
-| **Nhận nội dung quảng bá nếu dựa vào consent** | Lựa chọn riêng không gộp trong nút đặt đơn | Không biến lựa chọn tùy chọn thành điều kiện bắt buộc nếu không hợp lệ |
-| **Bật quyền vị trí chính xác để gợi ý địa chỉ** | Hỏi ngay khi kích hoạt tính năng, có đường nhập tay khi phù hợp | Quyền thiết bị không tự là căn cứ xử lý cho mọi mục đích |
-| **Dùng hội thoại hỗ trợ cho cải thiện mô hình** | Đánh giá mục đích, điều kiện, bên nhận và lựa chọn riêng khi cần | Không suy ra quyền sử dụng thứ cấp chỉ từ việc gửi ticket |
+| **Deliver current order** | User enters fields needed for home delivery | Collection serves explained function; processing basis verified by competent roles |
+| **Receive promotional content if consent-based** | Separate choice unbundled from Place Order button | Never turn optional choice into mandatory condition if invalid |
+| **Enable exact location for address suggestions** | Prompt right when feature activates, with manual input path where suitable | Device permission is not itself a processing basis for all purposes |
+| **Use support chats to improve models** | Assess purpose, conditions, recipients, and separate choices when needed | Do not infer secondary usage rights merely from submitting a ticket |
 
-Một thao tác **rút consent** (nếu consent là cơ sở đang dùng) có thể yêu cầu ngừng xử lý cho mục đích tương ứng theo quy định áp dụng; nó **không tự xác định việc phải xóa mọi dữ liệu** nếu tồn tại nghĩa vụ giữ hợp lệ riêng. Cần tách preference/consent ledger với retention và deletion workflow.
+**Withdrawing consent** (where consent is the active basis) may require stopping processing for that corresponding purpose under applicable rules; it **does not automatically determine deleting all data** if a separate valid retention obligation exists. Separate the preference/consent ledger from retention and deletion workflows.
 
-### 13.1. Giao diện bắt buộc/tùy chọn phải phản ánh backend
+### 13.1. UI Mandatory/Optional Must Reflect Backend
 
-Đừng đánh dấu `delivery_note` là optional trên UI nhưng server từ chối mọi request thiếu trường ấy. Kiểm thử cả frontend, API mobile, SDK và batch import để bảo đảm người dùng thật sự có lựa chọn như notice mô tả.
+Do not label `delivery_note` optional on the UI while the server rejects every request missing that field. Test frontend, mobile APIs, SDKs, and batch imports to ensure users genuinely have the choices described in the notice.
 
-## 14. Những dữ liệu dễ bị thu thập ngoài notice
+## 14. Data Easily Collected Outside the Notice
 
-Trong nhiều hệ thống, **form không phải kênh thu thập duy nhất**. Một số thông tin tự động đi theo request, hệ thống SDK hoặc quy trình debug:
+In many systems, **forms are not the only collection channel**. Information travels automatically via requests, SDKs, or debugging pipelines:
 
-| Nguồn phát sinh | Dữ liệu có thể thu ngoài dự kiến | Hành động giảm thu thập |
+| Origin | Unexpectedly Collected Data | Collection Reduction Action |
 | --- | --- | --- |
-| **HTTP access log** | Query string, IP, user agent, token đặt nhầm trong URL | Chỉ log mục tiêu vận hành, không log token/body; hạn quyền và TTL |
-| **Error tracking/APM** | Form payload, header, screenshot, stack context | Redact tại nguồn, cấu hình không ghi trường nhạy cảm |
-| **Session replay/heatmap** | Nội dung người dùng nhập, thao tác trên form | Tắt ghi trường nhạy cảm, xét có thật sự cần công cụ |
-| **Mobile SDK** | Device ID, permission, tọa độ, sự kiện sử dụng | Rà soát từng event/permission, tắt mặc định trường không cần |
-| **Autocomplete và cache** | Địa chỉ nhập trước đó, giá trị form, object tạm | Giảm dữ liệu, TTL, clear theo trạng thái, không cache công khai |
-| **Search/index** | Trích nội dung tự do vào snippet hoặc embedding | Chỉ index theo purpose, áp ACL và deletion propagation |
-| **Support chat/upload** | Secret, ảnh giấy tờ, EXIF hoặc dữ liệu người thứ ba | Hướng dẫn tránh nhập dư; kiểm tra nội dung và giới hạn quyền |
-| **Backup/replica** | Bản lưu thêm của dữ liệu thô | Quản lý số bản cần cho phục hồi, quyền restore, lịch hết hạn |
-| **Analytics/BI/AI** | Suy luận hành vi, dữ liệu dẫn xuất hoặc thống kê nhóm nhỏ | Tổng hợp phù hợp, giới hạn purpose và bên nhận |
-| **Staging/test** | Bản sao production kèm thông tin thật | Dữ liệu giả làm mặc định, ngoại lệ có thời hạn và phê duyệt |
+| **HTTP access logs** | Query strings, IPs, user agents, tokens mistakenly placed in URLs | Log only operational goals; never log tokens/bodies; limit access and TTL |
+| **Error tracking/APM** | Form payloads, headers, screenshots, stack context | Redact at source; configure not to record sensitive fields |
+| **Session replay/heatmaps** | User-typed inputs, form interactions | Disable capture on sensitive fields; evaluate if tool is truly needed |
+| **Mobile SDKs** | Device ID, permissions, coordinates, usage events | Audit every event/permission; disable unneeded fields by default |
+| **Autocomplete and caches** | Previously typed addresses, form values, temp objects | Reduce data, TTL, clear on state change; never cache publicly |
+| **Search/indexes** | Extracting free text into snippets or embeddings | Index only per purpose; apply ACLs and delete propagation |
+| **Support chat/uploads** | Secrets, ID photos, EXIF, or third-party data | Advise against excess input; inspect content and limit access |
+| **Backups/replicas** | Extra copies of raw data | Manage copy count needed for recovery, restore rights, expiry schedules |
+| **Analytics/BI/AI** | Behavioral inferences, derived data, or small-group stats | Aggregate suitably; restrict purpose and recipients |
+| **Staging/test** | Production copies carrying real details | Synthetic data as default; time-bound approved exceptions |
 
-Notice phải **phản ánh đúng những hoạt động xử lý thực tế cần công bố**; đồng thời chính hệ thống phải **ngừng những đường thu thập dư thừa**. Không giải quyết lỗ hổng log chứa token chỉ bằng cách thêm dòng “chúng tôi có thể thu dữ liệu kỹ thuật”.
+Notices must **reflect actual processing activities requiring disclosure**; simultaneously, the system itself must **shut down redundant collection paths**. Do not patch a token-leaking log flaw simply by adding "we may collect technical data".
 
-## 15. Liên kết collection notice với nhãn và quyền truy cập
+## 15. Linking Collection Notices with Labels and Access Rights
 
-Notice hỗ trợ transparency; **label và policy enforcement** thực hiện kiểm soát sau thu thập.
+Notices support transparency; **labels and policy enforcement** govern controls after collection.
 
-| Tài sản | Tag/nhãn ví dụ | Nơi nên thực thi |
+| Asset | Example Tag / Label | Where Enforcement Should Run |
 | --- | --- | --- |
-| Thông tin liên hệ giao hàng | personal_contact + CONFIDENTIAL | API, database, DTO đối tác, export |
-| Ghi chú tự do từ người mua | free_text + nhãn cần rà soát theo nội dung | UI, moderation/review, kho nội dung, log |
-| Tệp giấy tờ hỗ trợ | identity_document_possible + RESTRICTED tạm theo policy | Upload, object storage, thumbnail/OCR, quyền tải |
-| Sự kiện ẩn danh hóa/tổng hợp cho BI | derived_data + nhãn được đánh giá riêng | Job tổng hợp, query, dashboard, quyền export |
-| Log sự kiện biểu mẫu | operational_event + nhãn theo khả năng liên kết | Logging middleware, APM, audit storage |
+| Delivery contact info | personal_contact + CONFIDENTIAL | APIs, databases, partner DTOs, exports |
+| Buyer free-text notes | free_text + content-review-needed label | UI, moderation/review, content store, logs |
+| Support ID documents | identity_document_possible + interim RESTRICTED per policy | Uploads, object storage, thumbnails/OCR, download rights |
+| Anonymized/aggregated BI events | derived_data + separately evaluated label | Aggregation jobs, queries, dashboards, export rights |
+| Form event logs | operational_event + label by linkability | Logging middleware, APM, audit storage |
 
-Một dữ liệu có thể không thuộc nhóm “special category” của một khung pháp luật nhưng vẫn cần bảo vệ cao, chẳng hạn secret. Ngược lại, một label INTERNAL không tự loại bỏ nghĩa vụ minh bạch và kiểm soát với dữ liệu cá nhân.
+Data may fall outside a legal framework's "special category" yet still require high protection, such as secrets. Conversely, an INTERNAL label never waives transparency and control duties for personal data.
 
-### 15.1. Sharing policy sau khi thu
+### 15.1. Post-Collection Sharing Policy
 
-Việc notice nói “đơn vị vận chuyển có thể nhận thông tin để giao đơn” **không có nghĩa mọi đối tác đều được xem toàn bộ lịch sử khách hàng**. Sharing policy phải ràng buộc danh tính bên nhận, đúng mục đích, tenant, record scope, field scope, kênh, hạn và nghĩa vụ xóa. Thực thi tại server trước khi chuyển dữ liệu, không chỉ ẩn trường ở frontend.
+A notice saying "the carrier may receive info to deliver the order" **does not mean every partner can view the customer's full history**. Sharing policies must bind recipient identity, exact purpose, tenant, record scope, field scope, channel, duration, and deletion obligations. Enforce server-side before transfer, not merely hiding fields in the frontend.
 
-## 16. Vòng đời: từ thu thập đến retention và xóa
+## 16. Lifecycle: From Collection to Retention and Deletion
 
-Một collection notice đáng tin phải liên kết được với **lifecycle**. Không nên chỉ viết “lưu trong thời gian cần thiết” nếu đội kỹ thuật không có retention rule và cơ chế thực thi.
+A credible collection notice must link to **lifecycle**. Do not merely write "retained as long as necessary" if engineering lacks retention rules and enforcement mechanisms.
 
 ~~~mermaid
 flowchart TD
-    INPUT[Người dùng cung cấp dữ liệu đã được thông tin phù hợp] --> VALIDATE[Backend kiểm tra purpose và field allowlist]
-    VALIDATE --> SOURCE[(Kho nguồn: nhãn và quyền)]
-    SOURCE --> USE[Chức năng đúng mục đích]
-    USE --> RECIPIENT[Bên nhận đúng scope nếu được phép]
-    SOURCE --> LOG[(Audit tối thiểu, không payload)]
-    SOURCE --> BACKUP[(Backup và lịch hết hạn)]
-    SOURCE --> DERIVED[(Cache/index/báo cáo đã kiểm soát)]
-    SOURCE --> CHECK{Hết purpose/retention hoặc yêu cầu hợp lệ?}
-    CHECK -->|Chưa| USE
-    CHECK -->|Có| DELETE[Xóa/khử nhận dạng hoặc xử lý ngoại lệ giữ]
+    INPUT[User provides data after appropriate notice] --> VALIDATE[Backend validates purpose and field allowlist]
+    VALIDATE --> SOURCE[(Source store: labels and permissions)]
+    SOURCE --> USE[Purpose-aligned operation]
+    USE --> RECIPIENT[Scoped recipient if permitted]
+    SOURCE --> LOG[(Minimal audit, no payload)]
+    SOURCE --> BACKUP[(Backup and expiry schedule)]
+    SOURCE --> DERIVED[(Controlled cache/index/reports)]
+    SOURCE --> CHECK{Purpose/retention ended or valid request?}
+    CHECK -->|No| USE
+    CHECK -->|Yes| DELETE[Delete/de-identify or handle retention exception]
     RECIPIENT --> DELETE
     DERIVED --> DELETE
-    BACKUP --> RESTORE[Kiểm soát khôi phục và yêu cầu xóa còn hiệu lực]
+    BACKUP --> RESTORE[Control recovery and active deletion requests]
     RESTORE --> DELETE
-    DELETE --> EVIDENCE[Kiểm chứng, ghi bằng chứng tối thiểu]
+    DELETE --> EVIDENCE[Verify, record minimal evidence]
 ~~~
 
-### 16.1. Retention đúng mục đích
+### 16.1. Purpose-Aligned Retention
 
-Các trường khác nhau trong cùng form có thể có **thời hạn giữ khác nhau**: thông tin cần cho giao hàng, hồ sơ giao dịch, file chứng minh xử lý khiếu nại, sự kiện audit, bản tạm trong queue và dữ liệu cho mục đích quảng bá. Thời hạn cụ thể phải dựa vào mục đích, nghĩa vụ áp dụng và nhu cầu vận hành đã được phê duyệt.
+Different fields within the same form may carry **different retention periods**: info needed for delivery, transaction records, complaint-handling proof files, audit events, temporary queue messages, and promotional data. Concrete durations must follow approved purposes, applicable obligations, and operational needs.
 
-**Notice không tự định ra lịch giữ**. Nếu đội dữ liệu thay retention, cần cập nhật chính sách, quy trình xóa và nội dung minh bạch khi phù hợp; không thể chỉ thay câu chữ mà để backup giữ vô hạn.
+**Notices do not execute retention schedules on their own.** If data teams change retention, update policies, deletion jobs, and disclosures where appropriate; never alter text while leaving backups infinite.
 
-### 16.2. Xóa không chỉ ở bảng chính
+### 16.2. Deletion Is Not Limited to Primary Tables
 
-Khi hết mục đích và không còn nghĩa vụ giữ hoặc có yêu cầu xóa hợp lệ, kiểm tra database, object store, index, OCR/embedding, cache, queue/DLQ, log, file export, bản nhận của đối tác và backup theo chính sách. Với backup bất biến, có thể cần giới hạn quyền cho tới khi hết hạn và **áp dụng lại việc xóa sau restore**; không khẳng định đã xóa mọi nơi khi bằng chứng chưa hỗ trợ.
+When purposes end with no remaining retention obligation or a valid erasure request arrives, check databases, object stores, indexes, OCR/embeddings, caches, queues/DLQs, logs, file exports, partner copies, and backups per policy. For immutable backups, restrict access until expiry and **re-apply deletion upon restore**; never claim erased everywhere without supporting evidence.
 
-### 16.3. Không dùng notice như lý do giữ dữ liệu vô thời hạn
+### 16.3. Do Not Use Notices as an Excuse for Indefinite Retention
 
-Một hệ thống có thể cần lưu **bằng chứng về notice/consent** theo mục đích và nghĩa vụ áp dụng, nhưng không nên giữ toàn bộ payload của giao dịch chỉ để chứng minh đã hiện notice. Bằng chứng và dữ liệu nghiệp vụ là hai loại tài sản với nhãn, quyền và retention có thể khác nhau.
+A system may need to keep **notice/consent evidence** per purpose and applicable obligations, yet should never retain entire transaction payloads merely to prove a notice appeared. Evidence and business records are separate assets whose labels, permissions, and retention may differ.
 
-## 17. Governance và thay đổi collection notice
+## 17. Governance and Changes to Collection Notices
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Business/Product owner** | Xác định mục đích, kết quả cần, tác động nếu từ chối trường và lựa chọn ít dữ liệu |
-| **Data owner** | Phê duyệt phạm vi dữ liệu và người nhận trong quyền hạn, quản lý nhãn và chia sẻ |
-| **Data steward** | Duy trì inventory, field-purpose mapping, lineage, notice references và kiểm tra chất lượng |
-| **Privacy/Legal/Compliance** | Xác minh nghĩa vụ minh bạch, căn cứ/điều kiện xử lý và quyền theo quy định áp dụng |
-| **UX/Content designer** | Viết lời thông báo dễ hiểu, rõ các lựa chọn, nhiều ngôn ngữ và accessibility |
-| **Engineering** | Enforce schema, purpose, quyền, notice version, logging minimization, retention và xóa |
-| **Security** | Đánh giá nhãn, bảo vệ dữ liệu, SDK, log, kênh truyền, sự cố và bên nhận |
-| **Bên nhận/đối tác** | Tuân thủ phạm vi, thời hạn, điều kiện chia sẻ tiếp và kết thúc xử lý |
+| **Business/Product owner** | Define purposes, required outcomes, refusal impact, and lower-data options |
+| **Data owner** | Approve data scope and recipients within authority; manage labels and sharing |
+| **Data steward** | Maintain inventory, field-purpose mapping, lineage, notice references, and quality checks |
+| **Privacy/Legal/Compliance** | Verify transparency duties, processing bases/conditions, and rights under applicable rules |
+| **UX/Content designer** | Draft readable notices, clear choices, localization, and accessibility |
+| **Engineering** | Enforce schemas, purposes, permissions, notice versions, log minimization, retention, and deletion |
+| **Security** | Assess labels, data protection, SDKs, logs, transport channels, incidents, and recipients |
+| **Recipients/partners** | Adhere to scope, duration, onward-sharing limits, and end-of-processing obligations |
 
-### 17.1. Khi nào phải cập nhật notice hoặc rà soát?
+### 17.1. When Must Notices or Reviews Be Updated?
 
-- Thêm trường mới, thay bắt buộc/tùy chọn, tăng mức chi tiết hoặc chuyển sang thu vị trí/ảnh/âm thanh.
-- Dùng một trường cho **mục đích mới** hoặc mở rộng phân tích/AI.
-- Thêm người nhận, chuyển nhà cung cấp, chuyển vùng lưu, thêm SDK hoặc chia sẻ tiếp.
-- Thay đổi retention, chính sách xóa, nguồn dữ liệu, collection channel hoặc nhóm cá nhân liên quan.
-- Thay đổi đáng kể cách suy luận dữ liệu dẫn xuất hoặc quyết định tự động.
-- Phát hiện telemetry/log/SDK thu dữ liệu không xuất hiện trong inventory và notice.
-- Thay nghĩa vụ pháp lý áp dụng hoặc có sự cố liên quan minh bạch, quyền hay sử dụng sai mục đích.
+- Adding new fields, changing mandatory/optional status, raising precision, or starting location/image/audio capture.
+- Using a field for a **new purpose** or expanding analytics/AI.
+- Adding recipients, changing providers, changing storage regions, adding SDKs, or onward sharing.
+- Changing retention, deletion policies, data sources, collection channels, or affected subject groups.
+- Significantly changing derived data inference or automated decisions.
+- Discovering telemetry/logs/SDKs collecting data absent from inventory and notices.
+- Changes in applicable legal duties or incidents regarding transparency, rights, or misuse.
 
-Không chỉ cập nhật một trang chính sách: kiểm tra **form, mobile, API schema, event tracking, notices theo ngôn ngữ, consent/preference flow, hệ thống đối tác và thời hạn giữ**. Nếu không triển khai đồng bộ, notice có thể nói một điều còn hệ thống làm điều khác.
+Do not update only one policy page: check **forms, mobile apps, API schemas, event tracking, localized notices, consent/preference flows, partner systems, and retention durations**. Without synchronized deployment, notices can say one thing while the system does another.
 
-### 17.2. Hành động sau khi phát hiện đã thu dư
+### 17.2. Actions Upon Discovering Over-Collection
 
-Khi phát hiện trường không cần thiết bị thu trong production: **ngừng đường thu dư**, giới hạn quyền truy cập, xác định phạm vi bản ghi/bản sao, đánh giá nghĩa vụ và rủi ro cùng bộ phận có thẩm quyền, xử lý dữ liệu tồn tại (xóa/khử nhận dạng/ngoại lệ giữ khi phù hợp) và sửa notice/contract nếu cần. Không chỉ thêm câu “chúng tôi có thể thu dữ liệu này” rồi cho phép tiếp tục.
+When discovering unnecessary fields collected in production: **halt the excess collection path**, restrict access, determine affected record/copy scope, assess obligations and risks with competent teams, handle existing data (deletion/de-identification/retention exceptions as fit), and update notices/contracts if needed. Never simply append "we may collect this data" and keep running.
 
-## 18. Kiểm thử collection notice và minimization end-to-end
+## 18. End-to-End Testing of Collection Notices and Minimization
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Mở form mới trên web/mobile | Notice đúng locale, version và mục đích xuất hiện đúng thời điểm |
-| Không tải được notice cần thiết | Có fallback an toàn đã duyệt hoặc chặn thu, không im lặng tiếp tục |
-| Người dùng chọn nhận tại cửa hàng | Không yêu cầu địa chỉ giao tận nhà không cần thiết |
-| Người dùng không bật GPS | Có đường nhập địa chỉ thủ công nếu chức năng cho phép; không thu tọa độ ngầm |
-| Bỏ trường tùy chọn | Frontend và backend vẫn xử lý hợp lệ |
-| Gửi thêm birth_date trong JSON API | Server từ chối hoặc bỏ theo policy an toàn với audit tối thiểu; không lưu âm thầm |
-| Thêm SDK ghi device ID | Phát hiện khi so sánh inventory và network event, đánh giá notice/purpose |
-| User chỉ dùng chức năng giao hàng | Không tự thêm vào mục đích quảng cáo khi không có điều kiện phù hợp |
-| Thay người nhận là đối tác mới | Sharing và nghĩa vụ thông báo được rà soát trước khi bật luồng |
-| Form upload file có EXIF hoặc secret | Có biện pháp kiểm tra/giảm phơi lộ, không log nội dung nhạy cảm |
-| API lỗi validation | Log không chứa toàn bộ payload hoặc token |
-| Lần đầu gửi với locale khác | Nội dung phù hợp/ngôn ngữ sẵn có theo phạm vi phục vụ, không hiển thị bản lỗi |
-| Notice version đã hết hiệu lực | Không ghi nhận như bản mới, lịch sử phiên bản vẫn có kiểm soát |
-| Chuyển form sang mobile SDK | Kiểm tra bản hiển thị và dữ liệu thực nhận tương đương policy |
-| Consent tùy chọn bị rút lại (nếu áp dụng) | Xử lý purpose tương ứng, không đồng nhất với xóa mọi hồ sơ |
-| Yêu cầu xóa hợp lệ | Nguồn, index, đối tác và bản sao được xử lý theo nghĩa vụ/lịch được duyệt |
-| Restore backup trước khi xóa | Áp lại yêu cầu xóa/thu hồi và quyền trước khi mở truy cập |
-| Staging/test | Dùng dữ liệu giả; không thu dữ liệu cá nhân thật không cần cho kiểm thử |
+| Open new form on web/mobile | Notice matching locale, version, and purpose appears at the right moment |
+| Required notice fails to load | Approved safe fallback or block collection; never proceed silently |
+| User selects in-store pickup | Does not demand unnecessary home delivery address |
+| User leaves GPS disabled | Manual address entry works if feature allows; no hidden coordinate capture |
+| Skip optional field | Frontend and backend both process validly |
+| Send extra `birth_date` in JSON API | Server rejects or strips safely per policy with minimal audit; never stores silently |
+| Add SDK recording device ID | Detected when comparing inventory and network events; notice/purpose assessed |
+| User only uses delivery feature | Not auto-enrolled in marketing without suitable conditions |
+| Change recipient to a new partner | Sharing and notice obligations reviewed before enabling flow |
+| Upload form receives file with EXIF or secrets | Inspection/exposure-reduction controls active; never logs sensitive contents |
+| API fails validation | Logs do not contain full payload or tokens |
+| First submission with different locale | Appropriate/available language per service scope; never displays broken text |
+| Notice version expired | Not recorded as active version; version history remains controlled |
+| Port form to mobile SDK | Displayed text and actually received data match policy |
+| Optional consent withdrawn (where applicable) | Halts corresponding purpose; never conflated with deleting all records |
+| Valid erasure request | Source, indexes, partners, and copies processed per approved obligations/schedule |
+| Restore backup predating deletion | Re-applies deletion/revocation and permissions before opening access |
+| Staging/test | Uses synthetic data; does not collect unnecessary real personal data for testing |
 
-### 18.1. Chỉ số chất lượng
+### 18.1. Quality Metrics
 
-| Chỉ số | Cách đo gợi ý | Cảnh báo |
+| Metric | Suggested Measurement | Caution |
 | --- | --- | --- |
-| **Field-purpose coverage** | Trường đã gắn purpose và necessity review / trường thực được thu | Mẫu số phải có SDK, log và dữ liệu dẫn xuất liên quan |
-| **Notice coverage** | Luồng cần notice có bản nội dung được duyệt và điểm hiển thị / tổng luồng tương ứng | Có bản nội dung chưa chứng minh người dùng thấy đúng lúc |
-| **Unexpected-field rate** | Request mang trường không nằm allowlist / request được kiểm | Không nên log giá trị của trường bất ngờ |
-| **Optional-field overcollection** | Trường optional được thu mặc định khi không dùng tính năng | Theo dõi cấu hình app và SDK |
-| **Purpose drift incidents** | Luồng thực tế sử dụng dữ liệu cho mục đích không được xác minh | Cần kết hợp kiểm tra code, data map và consumer |
-| **Notice/schema mismatch** | Field hoặc bên nhận thay nhưng notice chưa cập nhật | Đo theo thay đổi và phiên bản |
-| **Deletion coverage** | Các điểm bản sao đã có bằng chứng xử lý / tổng điểm phải xử lý | Backup có thể theo lịch riêng, phải báo đúng |
-| **Notice localization/accessibility QA** | Các kênh/ngôn ngữ được kiểm định / phạm vi phải hỗ trợ | Một notice chỉ hiện trên desktop có thể bỏ sót mobile |
+| **Field-purpose coverage** | Fields with purpose and necessity review / fields actually collected | Denominator must include SDKs, logs, and relevant derived data |
+| **Notice coverage** | Flows needing notices with approved text and display points / total matching flows | Having copy does not prove users see it at the right time |
+| **Unexpected-field rate** | Requests carrying out-of-allowlist fields / inspected requests | Never log raw values of unexpected fields |
+| **Optional-field overcollection** | Optional fields collected by default when feature unused | Monitor app and SDK configs |
+| **Purpose drift incidents** | Active flows using data for unverified purposes | Combine code, data map, and consumer audits |
+| **Notice/schema mismatch** | Fields or recipients changed without updating notices | Measure across changes and versions |
+| **Deletion coverage** | Copy locations with verified handling evidence / total locations needing handling | Backups follow separate schedules; report accurately |
+| **Notice localization/accessibility QA** | Verified channels/languages / supported scope | Desktop-only notices can miss mobile users |
 
-Không đánh giá thành công chỉ từ tỷ lệ người dùng bấm **“Tôi đồng ý”**. Một thao tác đồng ý nhanh không chứng minh notice dễ hiểu hoặc dữ liệu được thu thập tối thiểu. Cần đo **mức khớp giữa lời thông báo và đường dữ liệu thực tế**.
+Never judge success solely by **"I Agree" click rates**. Fast agreement does not prove notices are understandable or collection is minimal. Measure **alignment between disclosed notices and actual data flows**.
 
-## 19. Bài tập tình huống: checkout, hỗ trợ và SDK phân tích
+## 19. Case Exercise: Checkout, Support, and Analytics SDK
 
-**Bối cảnh.** Một nền tảng thương mại điện tử có form checkout với tên, số điện thoại, email, địa chỉ, ngày sinh, giới tính và ghi chú. Hệ thống bắt buộc điền tất cả, dù khách chọn **nhận tại cửa hàng**. Footer có privacy policy dài nhưng không có thông báo tại các trường. Một SDK analytics thu thiết bị, vị trí gần đúng và nội dung một số sự kiện form; log lỗi ghi nguyên request body. Đội marketing muốn dùng email đã thu để gửi khuyến mại. Support chat cho phép đính kèm ảnh giấy tờ; staging được tạo từ bản sao dữ liệu production. Đơn vị vận chuyển muốn nhận toàn bộ payload checkout.
+**Scenario.** An e-commerce platform has a checkout form with name, phone, email, address, date of birth, gender, and notes. The system forces filling everything, even when customers pick **in-store pickup**. The footer holds a long privacy policy, with no field-level notices. An analytics SDK collects device info, approximate location, and contents of several form events; error logs record verbatim request bodies. Marketing wants to use collected emails for promotions. Support chat allows uploading ID document photos; staging is built from a production copy. The shipping carrier asks for the entire checkout payload.
 
-### 19.1. Câu hỏi thực hành
+### 19.1. Practice Questions
 
-1. Trường nào có thể bỏ hoặc chỉ hỏi theo lựa chọn giao hàng? Cách chứng minh necessity là gì?
-2. Viết một bản **just-in-time notice ngắn** cho số điện thoại và địa chỉ giao hàng, phân biệt với mục đích quảng bá.
-3. Những hoạt động xử lý nào chưa được phản ánh trên notice/inventory hiện tại?
-4. Có thể mặc nhiên dùng email cho marketing vì người dùng đã checkout không? Cần kiểm tra những gì?
-5. Sharing policy cho đơn vị vận chuyển nên giới hạn trường, bản ghi, người nhận, thời gian thế nào?
-6. Thiết kế thay đổi cho SDK, log, support upload, staging, retention và xóa dữ liệu.
-7. Đề xuất **ít nhất tám negative tests** và bằng chứng cần có trước khi triển khai thay đổi.
+1. Which fields can be removed or asked only per delivery selection? How is necessity proven?
+2. Write a short **just-in-time notice** for phone number and delivery address, separated from promotional purposes.
+3. Which processing activities are currently omitted from notices/inventory?
+4. Can email automatically be used for marketing because the user checked out? What must be checked?
+5. How should the sharing policy for the carrier limit fields, records, recipients, and duration?
+6. Design changes across SDK, logs, support uploads, staging, retention, and data deletion.
+7. Propose **at least eight negative tests** and evidence required before deploying changes.
 
-### 19.2. Đáp án định hướng
+### 19.2. Guidance Answers
 
-**Tối thiểu hóa:** khi nhận hàng tại cửa hàng, địa chỉ giao tận nhà thường không cần; ngày sinh và giới tính không nên mặc định bắt buộc cho checkout thông thường nếu không có mục đích cụ thể được chứng minh. Email hoặc số liên hệ có thể cần trong những cách xác nhận/giao dịch nhất định, nhưng phải xác định phương án thay thế và yêu cầu thực tế. Ghi chú là tùy chọn và có thể chứa thông tin không dự kiến.
+**Minimization:** for in-store pickup, home delivery address is usually unneeded; birth date and gender should not default to mandatory for routine checkout without a proven specific purpose. Email or contact number may be needed for certain confirmation/transaction methods, yet alternatives and actual requirements must be defined. Notes are optional and can hold unexpected sensitive data.
 
-**Notice:** đặt cạnh trường liên hệ/giao hàng, giải thích thông tin dùng để xác nhận và giao đơn tương ứng, dữ liệu cần có thể được chuyển cho đơn vị giao được phân công; nêu liên kết tới thời hạn lưu, người nhận và quyền/lựa chọn phù hợp. Không gộp quảng cáo vào lời giải thích giao hàng.
+**Notice:** place beside contact/delivery fields, explaining info serves confirming and delivering the respective order and needed data may go to the assigned carrier; link to retention duration, recipients, and applicable rights/choices. Never fold promotions into delivery explanations.
 
-**Luồng bị bỏ sót:** SDK analytics, event form, IP/device identifiers, log chứa payload, dữ liệu ảnh giấy tờ, EXIF, support attachment, staging copy và webhook vận chuyển đều cần inventory và đánh giá necessity/notice/retention liên quan.
+**Overlooked flows:** analytics SDK, form events, IP/device identifiers, payload logs, ID photo data, EXIF, support attachments, staging copies, and carrier webhooks all require inventory and necessity/notice/retention review.
 
-**Marketing:** checkout không tự là một lựa chọn cho mọi mục đích quảng bá. Bộ phận có thẩm quyền cần xem căn cứ/điều kiện, cách minh bạch, lựa chọn và quyền phù hợp, nội dung sẽ gửi và danh sách bên nhận. Không bật luồng cho tới khi đủ điều kiện.
+**Marketing:** checkout is not automatically a choice for promotional purposes. Competent roles must examine bases/conditions, transparency, appropriate choices and rights, message content, and recipient lists. Do not enable the flow until conditions are met.
 
-**Bên vận chuyển:** chỉ nhận đơn được phân công và trường cần cho giao nhận, có thể dùng DTO tối thiểu hoặc tham chiếu tra cứu. Không chuyển ngày sinh, giới tính, lịch sử mua hàng hoặc toàn bộ ghi chú nếu không cần; phân quyền theo identity, tenant, scope và thời hạn.
+**Carrier:** receives only assigned orders and delivery-needed fields, using minimal DTOs or lookup references. Do not send birth date, gender, purchase history, or full notes if unneeded; authorize by identity, tenant, scope, and duration.
 
-**Bảo vệ vòng đời:** giảm/tắt event SDK không cần, tránh log payload/token, kiểm soát upload ảnh và metadata, dùng synthetic data cho staging, retention theo purpose và điều kiện giữ, xử lý xóa trên cache/index/export/đối tác/backup khi phù hợp.
+**Lifecycle protection:** trim/disable unneeded SDK events, stop logging payloads/tokens, control image uploads and metadata, use synthetic data in staging, enforce purpose/obligation-based retention, and propagate deletions across caches/indexes/exports/partners/backups where appropriate.
 
-**Test phủ định:** request thêm birth_date, trường optional bị bắt buộc sai; GPS vẫn bị gửi khi chưa bật chức năng; payload nhạy cảm xuất hiện trong error log; SDK thu biến thể chưa có notice; người dùng nhận tại cửa hàng vẫn buộc nhập địa chỉ; đối tác đọc đơn không được phân công; marketing nhận email khi chưa có điều kiện xử lý; nội dung support bị chuyển sang analytics; khôi phục backup làm sống lại dữ liệu đã xóa. Bằng chứng gồm bảng field-purpose mapping, policy version, UI capture/test, API contract, SDK event inventory, log scan, recipient contract và kết quả thử retention/xóa.
+**Negative tests:** request adds `birth_date`, optional field wrongly forced; GPS still sent when feature off; sensitive payload appears in error logs; SDK captures unnotified variants; pickup user forced to enter address; partner reads unassigned orders; marketing receives email lacking processing conditions; support contents routed to analytics; backup restore revives deleted data. Evidence includes field-purpose mapping table, policy versions, UI captures/tests, API contracts, SDK event inventory, log scans, recipient contracts, and retention/deletion test results.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm phù hợp |
+| Mistake | Why It Is Wrong | Appropriate Practice |
 | --- | --- | --- |
-| “Có privacy policy ở footer là đủ trong mọi trường hợp” | Không chắc thông tin đúng thời điểm, dễ hiểu và phù hợp kênh | Xem nghĩa vụ áp dụng, dùng notice theo ngữ cảnh |
-| “Người dùng đã thấy notice tức là đã consent” | Thông báo và hành động đồng ý là hai khái niệm | Tách evidence của notice, consent và các căn cứ khác |
-| “Mô tả càng rộng càng có quyền thu nhiều” | Mục đích mơ hồ không chứng minh necessity | Chỉ ra chức năng và trường thật sự cần |
-| “Required trên giao diện nghĩa là nghiệp vụ bắt buộc” | UI có thể được thiết kế theo sự tiện lợi | Kiểm tra đầu ra và điều kiện của từng lựa chọn |
-| “Không có input trên form thì không có thu thập” | SDK/log/cookie/telemetry vẫn có thể thu dữ liệu | Kiểm kê mọi entry point và event |
-| “Mã hóa dữ liệu rồi thì không cần notice” | Mã hóa giảm nguy cơ đọc trái phép, không thay minh bạch | Tách security và processing transparency |
-| “Thông báo đối tác nhận toàn bộ dữ liệu là đủ” | Chia sẻ vẫn phải cần thiết, đúng mục đích và quyền | Field/record scope và hợp đồng/bằng chứng |
-| “Dán checkbox marketing vào nút đặt đơn là xong” | Có thể trộn mục đích và làm suy yếu lựa chọn | Đánh giá điều kiện, tách lựa chọn khi cần |
-| “Dữ liệu đã qua tóm tắt AI là không còn cá nhân” | Kết quả dẫn xuất có thể suy luận/tái nhận dạng | Đánh giá nội dung đầu ra và nguồn liên kết |
-| “Retention ghi trong notice nên hệ thống tự tuân thủ” | Không có cấu hình và kiểm thử thực thi | Liên kết policy, job xóa, backup và evidence |
-| “Đã xóa ở database nên không còn dữ liệu” | Log, queue, index, SaaS và backup có bản sao | Data map và quy trình xóa/khôi phục |
-| “Có evidence mọi lần mở trang là tốt nhất” | Có thể tạo thêm telemetry không cần thiết | Chỉ lưu bằng chứng tối thiểu theo nghĩa vụ |
+| "Having a footer privacy policy suffices in all cases" | Does not ensure timely, clear, channel-fit info | Check applicable obligations; use contextual notices |
+| "User saw notice so they consented" | Notification and agreement are two separate concepts | Separate evidence of notice, consent, and other bases |
+| "Broader wording grants rights to collect more" | Vague purposes do not prove necessity | Point to truly needed features and fields |
+| "UI required means business-mandatory" | UI may have been built for convenience | Check outcomes and conditions of each option |
+| "No form input means no collection" | SDKs/logs/cookies/telemetry can still collect data | Inventory all entry points and events |
+| "Data is encrypted so no notice is needed" | Encryption mitigates unauthorized reading, not transparency | Separate security from processing transparency |
+| "Notifying that partners receive all data is enough" | Sharing still must be necessary, purpose-bound, and authorized | Field/record scope and contracts/evidence |
+| "Attaching a marketing checkbox to Place Order works" | Can mix purposes and undermine choice | Evaluate conditions; separate choices when needed |
+| "AI-summarized data is no longer personal" | Derived outputs can allow inference/re-identification | Assess output content and linked sources |
+| "Listing retention in notice makes the system comply" | Lacks configuration and execution verification | Connect policies, deletion jobs, backups, and evidence |
+| "Deleted from database means gone everywhere" | Logs, queues, indexes, SaaS, and backups hold copies | Data map and deletion/restore workflows |
+| "Capturing evidence on every page load is best" | Can generate unneeded extra telemetry | Store only minimal evidence per obligations |
 
-## 21. Checklist triển khai Collection notice
+## 21. Collection Notice Implementation Checklist
 
-- [ ] Có danh mục **collection point**, owner, dữ liệu, nguồn và kênh.
-- [ ] Từng trường có **purpose ID, necessity reason, nhãn/category và điều kiện xử lý đã được rà soát**.
-- [ ] Bắt buộc/tùy chọn phản ánh chính xác lựa chọn nghiệp vụ và backend.
-- [ ] Trường không cần được **loại bỏ trước khi thu**, thay vì chỉ thêm lời giải thích.
-- [ ] Notice đúng mục đích, người nhận, điều kiện, retention và quyền/lựa chọn theo phạm vi áp dụng.
-- [ ] Có lớp thông tin ngay tại điểm cần thiết và đường tới nội dung đầy đủ, không mâu thuẫn.
-- [ ] Người dùng hiểu hậu quả khi không cung cấp trường cần thiết.
-- [ ] Notice và consent được quản trị riêng, không gộp “đã thấy” thành “đã đồng ý”.
-- [ ] Có bản theo ngôn ngữ/kênh được hỗ trợ, version, thời điểm hiệu lực và người duyệt.
-- [ ] Có cách xử lý khi notice không tải được hoặc một luồng hoạt động offline.
-- [ ] API, SDK, telemetry, log, form, chat, upload và nguồn gián tiếp đều nằm trong inventory.
-- [ ] Backend có allowlist và chặn trường không được duyệt, không chỉ dựa vào frontend.
-- [ ] Hệ thống không thu GPS, ảnh, âm thanh hoặc các trường tùy chọn khi không dùng tính năng.
-- [ ] Bên nhận/đối tác chỉ nhận trường và bản ghi cần thiết, theo purpose và quyền xác minh.
-- [ ] Log, tracing, analytics, AI và search không giữ thêm payload nhạy cảm không cần.
-- [ ] Staging/test ưu tiên dữ liệu giả, không tạo bản copy production mặc định.
-- [ ] Retention và deletion policy có hiệu lực trên nguồn, cache, index, export, đối tác và backup.
-- [ ] Bằng chứng thông báo/consent được giới hạn dữ liệu, phân quyền và thời gian giữ.
-- [ ] Đã kiểm thử trường bắt buộc/tùy chọn, các kênh, nội dung cũ, SDK và negative cases.
-- [ ] Có trigger rà soát khi thêm trường, đổi mục đích, người nhận, thời hạn hoặc nhà cung cấp.
+- [ ] Inventory of **collection points**, owners, data, sources, and channels exists.
+- [ ] Every field has a reviewed **purpose ID, necessity rationale, label/category, and processing conditions**.
+- [ ] Mandatory/optional status accurately reflects business choices and backend rules.
+- [ ] Unneeded fields are **removed before collection**, rather than merely adding explanations.
+- [ ] Notices accurately cover purpose, recipients, conditions, retention, and applicable rights/choices.
+- [ ] Just-in-time layer exists at points of need with non-contradictory links to full details.
+- [ ] Users understand consequences of omitting necessary fields.
+- [ ] Notices and consent are governed separately; never collapse "seen" into "consented".
+- [ ] Supported languages/channels, versions, effective timestamps, and approvers are tracked.
+- [ ] Handling exists when notices fail to load or flows operate offline.
+- [ ] APIs, SDKs, telemetry, logs, forms, chat, uploads, and indirect sources are all inventoried.
+- [ ] Backend enforces allowlists and blocks unapproved fields, not relying only on frontend.
+- [ ] System does not collect GPS, photos, audio, or optional fields when features are unused.
+- [ ] Recipients/partners receive only needed fields and records per verified purpose and authorization.
+- [ ] Logs, tracing, analytics, AI, and search do not retain unneeded sensitive payloads.
+- [ ] Staging/test prefers synthetic data; no default production copying.
+- [ ] Retention and deletion policies take effect across sources, caches, indexes, exports, partners, and backups.
+- [ ] Notice/consent evidence is data-minimized, access-controlled, and retention-bounded.
+- [ ] Required/optional fields, channels, legacy copy, SDKs, and negative cases are tested.
+- [ ] Review triggers fire when adding fields or changing purposes, recipients, retention, or vendors.
 
-**Ghi nhớ:** Collection notice là **cách minh bạch về việc thu thập ở đúng thời điểm**, không phải chiếc giấy phép thu mọi dữ liệu hoặc một checkbox chung. Một thông báo tốt xuất phát từ việc xác định **mục đích và trường thực sự cần**, nói rõ người nhận, lựa chọn, thời hạn và quyền phù hợp, rồi được bảo đảm bằng hành vi thật của form, API, SDK và các hệ thống downstream. Khi collection notice gắn với data inventory, classification, minimization, sharing policy, log protection, retention và xóa dữ liệu, tổ chức có thể vừa cung cấp thông tin dễ hiểu vừa hạn chế dữ liệu tồn tại không cần thiết trong toàn bộ vòng đời.
+**Key Takeaway:** A collection notice is **transparency about collection at the right moment**, not a blank check to collect anything or a catch-all checkbox. Strong notices start by identifying **purposes and truly needed fields**, clearly stating recipients, choices, durations, and applicable rights, and are backed by real behavior across forms, APIs, SDKs, and downstream systems. When collection notices connect with data inventories, classification, minimization, sharing policies, log protection, retention, and deletion, organizations provide clear disclosures while curbing unnecessary data throughout the lifecycle.

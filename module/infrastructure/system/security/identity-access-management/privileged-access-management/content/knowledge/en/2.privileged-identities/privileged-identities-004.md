@@ -1,388 +1,388 @@
 # Break-glass identity
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Danh tính đặc quyền**, break-glass identity là danh tính được chuẩn bị cho những tình huống khẩn cấp mà đường quản trị thông thường không thể sử dụng hoặc không còn đáng tin cậy. Bài học thuộc module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT`, tập trung kiểm soát quyền truy cập đặc biệt đối với tài khoản quản trị, dịch vụ và hạ tầng nhạy cảm.
+In the **Privileged Identities** chapter, a break-glass identity is an identity prepared for emergency situations in which normal administrative paths are unusable or no longer trustworthy. This lesson belongs to the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT` module, focusing on controlling special access across administrative accounts, services, and sensitive infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt danh tính break-glass với tài khoản quản trị thường ngày và truy cập JIT.
-- Nhận diện phụ thuộc vòng khiến một đường truy cập khẩn cấp không thực sự dùng được.
-- Xác định chủ sở hữu, phạm vi quyền, cách bảo quản credential và điều kiện sử dụng.
-- Thiết kế chuỗi bằng chứng từ kích hoạt đến khôi phục trạng thái an toàn.
-- Lập kịch bản diễn tập để kiểm tra cả khả năng phục hồi và khả năng phát hiện sử dụng bất thường.
+- Distinguish a break-glass identity from day-to-day administrative accounts and JIT access.
+- Identify circular dependencies that render an emergency access path unusable in practice.
+- Define owners, permission scopes, credential custody, and usage conditions.
+- Design an evidence chain from activation through restoration of a secure state.
+- Build drill scenarios to test both recovery capability and detection of abnormal usage.
 
-## 1. Break-glass identity là gì?
+## 1. What is a break-glass identity?
 
-**Break-glass identity** là danh tính dành cho truy cập khẩn cấp theo một quy trình đã xác định, nhằm khôi phục hoặc kiểm soát hệ thống khi các đường truy cập bình thường không đáp ứng được tình huống.
+A **break-glass identity** is an identity dedicated to emergency access under a defined procedure, aimed at restoring or regaining control of systems when normal access paths cannot address the situation.
 
-Ví dụ, một thay đổi chính sách có thể khóa toàn bộ quản trị viên khỏi hệ thống danh tính. Hoặc nền tảng PAM bị gián đoạn khiến kỹ sư không thể lấy credential hay mở phiên để sửa chính PAM. Danh tính break-glass cung cấp một đường truy cập được chuẩn bị trước cho các tình huống như vậy.
+For example, a policy change may lock all administrators out of the identity system. Or a PAM platform outage prevents engineers from retrieving credentials or opening sessions to repair PAM itself. A break-glass identity provides a pre-staged access path for such scenarios.
 
-Thuật ngữ này thường gợi hình ảnh phá lớp kính để lấy thiết bị cứu hộ: sử dụng phải có lý do khẩn cấp, dễ nhận biết và kéo theo một chuỗi xử lý sau đó. Trong thiết kế kỹ thuật, điều quan trọng là danh tính, credential, đường kết nối và thẩm quyền sử dụng đã được chuẩn bị và kiểm chứng.
+The term evokes breaking a glass cover to reach rescue equipment: usage must have an emergency justification, be clearly noticeable, and trigger a follow-up handling sequence. In technical design, what matters is that the identity, credentials, connectivity path, and usage authority are prepared and verified.
 
-Cần phân biệt ba thành phần:
+Distinguish three components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Danh tính | Đối tượng được hệ thống nhận diện và gán quyền | Một tài khoản khôi phục tại tầng quản trị danh tính |
-| Credential và yếu tố xác thực | Phương tiện chứng minh danh tính | Mật khẩu, khóa, chứng thư hoặc thiết bị xác thực được hỗ trợ |
-| Quy trình break-glass | Điều kiện và cách sử dụng có kiểm soát | Xác nhận sự cố, lấy phương tiện truy cập, thao tác, lưu bằng chứng và thu hồi |
+| Identity | Object recognized by the system and assigned permissions | A recovery account at the identity administration plane |
+| Credential and authentication factors | Means of proving the identity | Supported password, key, certificate, or hardware authenticator |
+| Break-glass procedure | Conditions and controlled manner of use | Confirm incident, retrieve access material, operate, archive evidence, and revoke |
 
-Một danh tính có quyền cao chưa tự trở thành giải pháp break-glass. Nếu không biết ai giữ credential, không có đường kết nối hoạt động hoặc không có cảnh báo khi sử dụng, danh tính đó có thể chỉ là một tài khoản quản trị bị bỏ quên.
+A high-privilege identity does not automatically become a break-glass solution. Without knowing who holds credentials, lacking a working connectivity path, or lacking alerts on use, that identity may simply be a forgotten administrative account.
 
-## 2. Bài toán cân bằng: khả năng phục hồi và rủi ro đặc quyền
+## 2. The balancing problem: resilience and privilege risk
 
-PAM thường giảm quyền thường trực bằng least privilege, JIT và các luồng phê duyệt. Nhưng một sự cố có thể làm chính cơ chế cấp quyền ngừng hoạt động. Khi đó, chỉ dựa vào cùng cơ chế đang hỏng sẽ khiến tổ chức không thể phục hồi.
+PAM normally reduces standing privilege via least privilege, JIT, and approval flows. Yet an incident can take down the privilege-granting mechanism itself. Relying solely on the broken mechanism leaves the organization unable to recover.
 
-Danh tính break-glass xử lý yêu cầu về khả năng phục hồi này. Tuy nhiên, vì có thể tiếp cận các chức năng quan trọng và đôi khi phải duy trì quyền sẵn có, nó tạo ra một bề mặt rủi ro cần được quản lý chặt.
+Break-glass identities address this resilience requirement. However, because they can reach critical functions and sometimes must retain pre-staged permissions, they create a risk surface requiring tight governance.
 
-Hai yêu cầu phải được thiết kế đồng thời:
+Two requirements must be designed together:
 
-- **Dùng được khi cần:** danh tính, phương tiện xác thực, đường kết nối và người được ủy quyền vẫn hoạt động trong kịch bản sự cố dự kiến.
-- **Khó bị lạm dụng:** quyền, người được lấy credential, nơi lưu giữ, điều kiện sử dụng và hoạt động thực tế đều được kiểm soát và giám sát.
+- **Usable when needed:** identity, authentication material, connectivity path, and authorized personnel remain functional in the anticipated outage scenario.
+- **Hard to abuse:** permissions, who can retrieve credentials, custody location, usage conditions, and actual activities are all controlled and monitored.
 
-Không có một trạng thái mặc định phù hợp cho mọi nền tảng. Một tài khoản có thể được giữ sẵn sàng để đăng nhập, hoặc bị khóa và có cách kích hoạt độc lập. Nếu lựa chọn khóa tài khoản, phải chứng minh rằng việc mở khóa không cần đến chính thành phần đang mất khả dụng.
+There is no single default state suited to every platform. An account may be kept ready to sign in, or disabled with an independent activation path. If choosing to keep the account disabled, prove that unlocking it does not require the very component that is unavailable.
 
-## 3. Khi nào cần dùng và khi nào cần dùng luồng thông thường?
+## 3. When to use break-glass vs. normal flows
 
-| Tình huống | Đánh giá sử dụng break-glass |
+| Scenario | Break-glass assessment |
 |---|---|
-| Chính sách xác thực sai làm các quản trị viên hợp lệ không thể đăng nhập | Có thể phù hợp nếu đúng kịch bản được chuẩn bị |
-| Nhà cung cấp danh tính hoặc hệ thống liên kết danh tính bị gián đoạn | Có thể phù hợp nếu đường khẩn cấp không phụ thuộc vào thành phần lỗi |
-| PAM hoặc vault bị lỗi và cần truy cập để khôi phục | Có thể phù hợp nếu credential và đường quản trị khẩn cấp không bị khóa trong chính hệ thống đó |
-| Có dấu hiệu hệ thống quản trị danh tính bị chiếm | Cần quy trình ứng phó, đường truy cập đáng tin cậy và đánh giá khả năng danh tính khẩn cấp cũng bị ảnh hưởng |
-| Người vận hành quên xin quyền trước một công việc định kỳ | Nên xử lý bằng luồng cấp quyền và kế hoạch công việc thông thường |
-| Một tác vụ triển khai cần quyền cao mỗi ngày | Nên thiết kế danh tính workload và quyền theo nhiệm vụ |
-| Một người muốn bỏ qua thời gian chờ duyệt | Không phải cơ sở đủ để kích hoạt truy cập khẩn cấp |
+| Misconfigured authentication policy locks out valid administrators | May be appropriate if matching a prepared scenario |
+| Identity provider or federation system is disrupted | May be appropriate if the emergency path does not depend on the failed component |
+| PAM or vault fails and requires access to recover | May be appropriate if emergency credentials and admin path are not locked inside that same system |
+| Signs indicate the identity management system is compromised | Requires incident response procedure, trusted access path, and evaluating whether emergency identities are also affected |
+| Operator forgot to request access before routine scheduled work | Should be handled through normal access request and work planning flows |
+| Deployment task needs high privilege daily | Should design a workload identity and task-scoped permissions |
+| Someone wants to skip approval wait times | Not sufficient grounds to activate emergency access |
 
-Ngưỡng kích hoạt phải đủ rõ để người trực có thể áp dụng khi chịu áp lực. “Có sự cố nghiêm trọng” vẫn có thể quá mơ hồ; nên xác định tác động, đường quản trị đã thất bại và mục tiêu phục hồi mà quyền khẩn cấp cần đáp ứng.
+Activation thresholds must be clear enough for on-call staff to apply under pressure. "Severe incident" alone can still be too vague; define impact, failed administrative path, and the recovery objective emergency access must fulfill.
 
-## 4. Thiết kế từ kịch bản mất khả dụng
+## 4. Designing from outage scenarios
 
-Câu hỏi đầu tiên là: **Cần phục hồi thành phần nào trong khi những thành phần nào đang không sử dụng được?**
+The first question is: **Which component needs recovery while which components are unavailable?**
 
-Một sơ đồ phụ thuộc đơn giản:
+A simple dependency diagram:
 
 ```mermaid
 flowchart TD
-    A[Quản trị viên dùng danh tính thông thường] --> B[Nhà cung cấp danh tính]
-    B --> C[Cổng PAM]
-    C --> D[Vault vận hành]
-    D --> E[Tài nguyên cần phục hồi]
-    F[Người được ủy quyền dùng đường khẩn cấp] --> G[Phương tiện xác thực được bảo quản theo kế hoạch]
-    G --> H[Đường quản trị khẩn cấp đã kiểm chứng]
+    A[Administrator using normal identity] --> B[Identity provider]
+    B --> C[PAM portal]
+    C --> D[Operational vault]
+    D --> E[Resource needing recovery]
+    F[Authorized person using emergency path] --> G[Authentication material safeguarded per plan]
+    G --> H[Verified emergency admin path]
     H --> E
-    H --> I[Bằng chứng và cảnh báo còn khả dụng]
+    H --> I[Evidence and alerts remain available]
 ```
 
-Sơ đồ mô tả mục tiêu logic. Đường khẩn cấp không nhất thiết độc lập với mọi thành phần, nhưng phải tránh phụ thuộc vào những thành phần được giả định đang lỗi trong kịch bản cụ thể.
+The diagram depicts logical goals. An emergency path need not be independent of every component, but must avoid depending on components assumed to have failed in the specific scenario.
 
-### 4.1. Các phụ thuộc dễ bị bỏ sót
+### 4.1. Easily overlooked dependencies
 
-| Phụ thuộc | Câu hỏi cần kiểm tra |
+| Dependency | Question to check |
 |---|---|
-| Xác thực | Tài khoản có vẫn phải chuyển sang cùng nhà cung cấp danh tính đang lỗi không? |
-| Yếu tố bổ sung | Thiết bị, dịch vụ kiểm tra yếu tố hoặc bước đăng ký có còn dùng được không? |
-| Credential | Muốn mở kho chứa credential có cần đăng nhập qua hệ thống đang cần cứu không? |
-| Kết nối mạng | VPN, DNS, proxy hoặc bastion có đang phụ thuộc vào cùng hệ thống lỗi không? |
-| Kích hoạt tài khoản | Ai có thể mở khóa hoặc gán quyền khi luồng quản trị thường ngày không hoạt động? |
-| Tài liệu | Runbook có chỉ nằm sau một cổng đăng nhập đang bị gián đoạn không? |
-| Con người | Người giữ phương tiện truy cập có thể được liên hệ và tiếp cận trong thời gian cần thiết không? |
-| Quan sát | Cảnh báo, liên lạc và lưu log có bị mất cùng thành phần đang lỗi không? |
+| Authentication | Does the account still redirect to the failing identity provider? |
+| Additional factor | Are the device, factor verification service, or enrollment steps still usable? |
+| Credentials | Does unlocking the credential store require logging in through the system being rescued? |
+| Network connectivity | Do VPN, DNS, proxy, or bastion depend on the same failing system? |
+| Account activation | Who can unlock or assign permissions when routine admin flows are down? |
+| Documentation | Does the runbook sit solely behind an interrupted login portal? |
+| People | Can custodians of access material be contacted and reach it within required timeframes? |
+| Visibility | Are alerting, communications, and log storage lost alongside the failing component? |
 
-Một credential nằm trong vault không thể mở được khi nhà cung cấp danh tính ngừng hoạt động không giải quyết kịch bản mất nhà cung cấp danh tính. Tương tự, một tài khoản khẩn cấp nhưng chỉ truy cập được qua VPN đang lỗi chưa cung cấp đường phục hồi khả dụng.
+A credential stored inside a vault that cannot be unlocked when the identity provider goes down does not solve an identity provider outage scenario. Likewise, an emergency account reachable only over a failing VPN does not yet provide a usable recovery path.
 
-### 4.2. Độc lập theo miền sự cố
+### 4.2. Independence by failure domain
 
-Sự độc lập cần gắn với miền sự cố, chẳng hạn một chính sách xác thực, một trung tâm dữ liệu hoặc một dịch vụ quản lý khóa. Hai phương tiện truy cập đặt ở hai nơi nhưng cùng cần một khóa giải mã không khả dụng vẫn có thể mất tác dụng đồng thời.
+Independence should align with failure domains, such as an authentication policy, a datacenter, or a key management service. Two access artifacts stored in different places that share one unavailable decryption key can still fail simultaneously.
 
-Số lượng danh tính hoặc phương tiện dự phòng cần dựa trên kiến trúc và các kịch bản lỗi chung. Tạo nhiều tài khoản giống nhau trong cùng một chuỗi phụ thuộc không tự tăng khả năng phục hồi.
+The number of backup identities or artifacts should follow architecture and common failure scenarios. Creating multiple identical accounts sharing the same dependency chain does not inherently increase resilience.
 
-## 5. Phân loại danh tính và xác định trách nhiệm
+## 5. Identity classification and accountability assignment
 
-Một tổ chức có thể cần các đường khẩn cấp ở những tầng khác nhau, tùy kiến trúc:
+Depending on architecture, an organization may need emergency paths across different layers:
 
-- Tầng quản trị danh tính, để sửa chính sách hoặc khôi phục khả năng quản trị.
-- Tầng PAM hoặc vault, để phục hồi dịch vụ quản lý đặc quyền và credential.
-- Tầng hạ tầng, như console quản trị hoặc tài khoản cục bộ trên các hệ thống quan trọng khi công nghệ hỗ trợ.
-- Tầng ứng dụng hoặc cơ sở dữ liệu, nếu có nhu cầu phục hồi riêng mà các tầng khác không đáp ứng.
+- Identity management layer, to fix policies or restore administrative capability.
+- PAM or vault layer, to recover privilege management and credential services.
+- Infrastructure layer, such as management consoles or local accounts on critical systems when supported by technology.
+- Application or database layer, if dedicated recovery needs exist that other layers cannot fulfill.
 
-Không nên dùng một danh tính duy nhất với quyền khắp mọi nơi chỉ vì dễ ghi nhớ. Việc phân tách cần tạo ra ranh giới phục hồi hữu ích, đồng thời không làm quy trình trở nên quá phức tạp để thực hiện khi khẩn cấp.
+Avoid using a single identity with permissions everywhere simply for memorability. Separation should establish useful recovery boundaries without making procedures too complex to execute in an emergency.
 
-Một mô hình trách nhiệm có thể gồm:
+An accountability model can include:
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 |---|---|
-| Chủ sở hữu hệ thống | Xác nhận mục tiêu phục hồi và quyền cần thiết |
-| Chủ sở hữu danh tính khẩn cấp | Duy trì cấu hình, lịch kiểm tra và hồ sơ ngoại lệ |
-| Người giữ phương tiện truy cập | Bảo quản, bàn giao và ghi nhận việc mở quyền tiếp cận credential |
-| Người chỉ huy hoặc người có thẩm quyền xử lý sự cố | Quyết định kích hoạt theo tiêu chí đã được chấp thuận |
-| Người thực hiện | Thao tác trong phạm vi mục tiêu phục hồi và ghi nhận hoạt động |
-| Người rà soát | Đối chiếu bằng chứng, kiểm tra quyền và xác nhận đóng sự kiện |
+| System owner | Confirm recovery objectives and needed permissions |
+| Emergency identity owner | Maintain configuration, test schedule, and exception records |
+| Access material custodian | Safeguard, hand over, and record opening access to credentials |
+| Incident commander or decision authority | Authorize activation per approved criteria |
+| Operator | Act within recovery-objective scope and document activity |
+| Reviewer | Reconcile evidence, verify permissions, and confirm event closure |
 
-Một người có thể kiêm nhiệm một số vai trò nếu quy mô tổ chức yêu cầu. Khi đó cần ghi rõ mức tập trung quyền và biện pháp kiểm soát phù hợp, thay vì giả định việc tách nhiệm vụ đã tồn tại trên giấy tờ.
+One person may wear multiple hats if organizational size requires. Clearly document privilege concentration and suitable controls rather than assuming separation of duties exists on paper.
 
-## 6. Quyền đủ dùng cho khôi phục
+## 6. Sufficient permissions for recovery
 
-Danh tính break-glass có thể cần quyền rất mạnh, nhưng quyền đó vẫn phải gắn với mục tiêu phục hồi. Least privilege trong trường hợp này là giới hạn theo những công việc cứu hộ đã xác định và khả năng phân quyền thực tế của nền tảng.
+A break-glass identity may require very strong permissions, yet those permissions must still tie to recovery objectives. Least privilege here means scoping to defined rescue tasks and actual authorization granularity of the platform.
 
-Ví dụ:
+Examples:
 
-| Mục tiêu | Quyền có thể cần xem xét | Điều cần giải thích nếu được cấp thêm |
+| Objective | Permissions to consider | What needs explanation if broader grants exist |
 |---|---|---|
-| Sửa chính sách đăng nhập gây khóa quản trị | Quản trị chính sách hoặc vai trò phù hợp trên hệ thống danh tính | Quyền truy cập dữ liệu nghiệp vụ không phục vụ phục hồi |
-| Khôi phục một nút PAM | Quyền quản trị hệ điều hành hoặc nền tảng cần thiết | Quyền trên toàn bộ các hệ thống do PAM quản lý |
-| Phục hồi cấu hình thiết bị mạng | Quyền quản trị thiết bị hoặc miền cấu hình liên quan | Quyền truy cập mọi thiết bị khác |
-| Khôi phục từ bản sao lưu | Quyền truy xuất và phục hồi bản sao cần thiết | Quyền xóa tất cả bản sao và sửa toàn bộ chính sách lưu giữ |
+| Fix login policy locking out admins | Policy administration or appropriate role on the identity system | Business data access not serving recovery |
+| Restore a PAM node | Necessary OS or platform administrative permissions | Permissions across every system managed by PAM |
+| Restore network device configuration | Device or relevant config-domain admin permissions | Access to all unrelated devices |
+| Restore from backup | Permissions to retrieve and restore required copies | Permission to delete all backups and edit all retention policies |
 
-Một số nền tảng không cung cấp vai trò đủ chi tiết cho tình huống cần cứu hộ. Khi phải giữ quyền rộng, hồ sơ phải mô tả lý do, phạm vi ảnh hưởng và biện pháp giảm rủi ro như bảo quản chặt, giới hạn đường truy cập, cảnh báo và rà soát hoạt động.
+Some platforms do not offer granular enough roles for rescue scenarios. When broad rights must be kept, records must explain rationale, impact scope, and risk mitigations such as tight custody, restricted entry paths, alerting, and activity review.
 
-### Quan hệ với JIT và JEA
+### Relationship with JIT and JEA
 
-JIT có thể giúp giới hạn thời gian sử dụng quyền khẩn cấp nếu cơ chế kích hoạt còn hoạt động trong kịch bản lỗi. Nhưng nếu việc kích hoạt JIT cần cùng dịch vụ đang hỏng, tổ chức phải chuẩn bị cách phục hồi khác.
+JIT can help bound the duration of emergency privilege if the activation mechanism still works in the failure scenario. But if JIT activation requires the broken service itself, the organization must prepare a different recovery approach.
 
-Giới hạn thao tác theo JEA hoặc một giao diện tác vụ chuyên biệt có thể hữu ích nếu nó đủ khả năng thực hiện công việc phục hồi. Cần tránh phụ thuộc hoàn toàn vào một giao diện không thể chạy khi thành phần đích bị lỗi. Quyền rộng dự phòng, nếu cần, phải được nhận diện là ngoại lệ có quản lý.
+Restricting actions via JEA or a dedicated task interface can help if it has enough capability to execute recovery work. Avoid complete reliance on an interface unable to run when the target component fails. Pre-staged broad privilege, if required, must be tracked as a governed exception.
 
-## 7. Bảo quản credential và yếu tố xác thực
+## 7. Safeguarding credentials and authentication factors
 
-Mục tiêu là chỉ những người có thẩm quyền mới tiếp cận được phương tiện xác thực, đồng thời phương tiện đó vẫn tồn tại và dùng được trong sự cố dự kiến.
+The goal is ensuring only authorized personnel can reach authentication material while that material survives and remains usable in anticipated incidents.
 
-Các phương án có thể gồm kho dự phòng được kiểm soát, thiết bị xác thực được bảo quản vật lý, bản sao phục hồi được mã hóa hoặc cơ chế khác mà nền tảng hỗ trợ. Mỗi phương án cần được đánh giá theo cùng các câu hỏi:
+Options can include a controlled backup vault, physically secured hardware authenticators, encrypted recovery copies, or other platform-supported mechanisms. Evaluate each option against the same questions:
 
-1. Ai có thể lấy hoặc sử dụng phương tiện đó?
-2. Việc lấy ra có để lại dấu vết và tạo thông báo không?
-3. Nó có còn hoạt động khi dịch vụ liên quan bị gián đoạn không?
-4. Có rủi ro cùng mất, cùng hỏng hoặc cùng bị chiếm với hệ thống chính không?
-5. Làm thế nào kiểm tra tính toàn vẹn, thay thế và thu hồi?
+1. Who can retrieve or use the material?
+2. Does retrieval leave an audit trail and trigger notification?
+3. Does it remain functional when related services are disrupted?
+4. Is there risk of simultaneous loss, failure, or compromise alongside the primary system?
+5. How are integrity verification, replacement, and revocation performed?
 
-### 7.1. Xác thực mạnh phải phù hợp với kịch bản phục hồi
+### 7.1. Strong authentication must fit recovery scenarios
 
-Không nên coi việc tắt MFA là đặc tính mặc định của break-glass. Cần chọn cơ chế xác thực đủ mạnh và có chuỗi phụ thuộc phù hợp với kịch bản. Thiết bị xác thực vẫn có thể phụ thuộc vào nguồn điện, trình duyệt, đăng ký trước hoặc dịch vụ kiểm tra phía máy chủ; phải kiểm tra toàn bộ đường đi.
+Disabling MFA should not be treated as a default trait of break-glass. Select authentication strong enough with a dependency chain suited to the scenario. Authenticators can still depend on power, browsers, prior enrollment, or server-side validation services; inspect the entire path.
 
-Nếu có ngoại lệ đối với một chính sách xác thực hoặc điều kiện truy cập, cần giới hạn rõ danh tính, lý do, người phê duyệt và biện pháp bù. Miễn trừ toàn bộ kiểm soát mà không đánh giá từng phụ thuộc tạo ra rủi ro vượt quá mục tiêu phục hồi.
+If an exception to an authentication policy or access condition exists, explicitly bound the identity, reason, approver, and compensating controls. Exempting all controls without evaluating individual dependencies creates risk beyond the recovery objective.
 
-### 7.2. Kiểm soát hai người và khả năng tiếp cận
+### 7.2. Dual control and accessibility
 
-Với phương tiện có tác động lớn, có thể yêu cầu hai người tham gia lấy hoặc sử dụng theo chính sách. Thiết kế đó phải tính cả việc liên hệ ngoài giờ, người thay thế và tình huống một người không có mặt.
+For high-impact material, policy may require two people to retrieve or use it. That design must account for after-hours contact, alternates, and scenarios where one person is unavailable.
 
-Nếu dùng cơ chế chia sẻ bí mật, cần sử dụng phương án được thiết kế và vận hành đúng, có kiểm tra khôi phục. Chia một mật khẩu thành hai đoạn rồi gửi qua các kênh tùy tiện không tự tạo thành một cơ chế kiểm soát đáng tin cậy.
+If secret sharing is used, adopt a properly designed and operated scheme with tested recovery. Splitting a password in half and sending pieces over arbitrary channels does not constitute a reliable control mechanism.
 
-### 7.3. Tránh tạo bản sao không được kiểm soát
+### 7.3. Avoiding uncontrolled copies
 
-Không đưa credential thật vào ticket, nhóm chat, tài liệu hướng dẫn hoặc bản ghi sự cố. Nhật ký bàn giao nên ghi mã tham chiếu, người nhận, thời điểm, lý do và tình trạng niêm phong hoặc phương tiện, thay vì giá trị secret.
+Never place real credentials into tickets, chat groups, runbooks, or incident logs. Handover logs should record reference IDs, recipients, timestamps, reasons, and seal or material condition rather than secret values.
 
-Khi chính sách cho phép lưu một phương tiện phục hồi ngoại tuyến, nơi lưu, cách mã hóa, người có quyền mở và cách cập nhật cần được quản lý. Tính ngoại tuyến chỉ mô tả một đặc điểm kỹ thuật; nó không tự chứng minh tính bảo mật hoặc tính sẵn sàng.
+When policy allows offline storage of a recovery artifact, location, encryption, authorized openers, and update processes must all be governed. Being offline only describes a technical trait; it does not prove security or availability by itself.
 
-## 8. Quy trình sử dụng từ đầu đến cuối
+## 8. End-to-end usage procedure
 
 ```mermaid
 flowchart TD
-    A[Nhận diện sự cố và thất bại của đường thông thường] --> B[Đánh giá điều kiện kích hoạt]
-    B --> C{Đúng phạm vi khẩn cấp?}
-    C -- Không --> D[Dùng luồng quản trị phù hợp]
-    C -- Có --> E[Xác nhận thẩm quyền và ghi nhận sự kiện]
-    E --> F[Tiếp cận phương tiện xác thực theo quy trình]
-    F --> G[Đăng nhập qua đường khẩn cấp đã chuẩn bị]
-    G --> H[Thực hiện mục tiêu phục hồi và lưu bằng chứng]
-    H --> I[Xác minh tính an toàn và đường quản trị thông thường]
-    I --> J[Kết thúc phiên và xử lý quyền, token, credential]
-    J --> K[Rà soát sự kiện và tái lập trạng thái sẵn sàng]
+    A[Identify incident and failure of normal path] --> B[Evaluate activation criteria]
+    B --> C{Within emergency scope?}
+    C -- No --> D[Use appropriate normal admin flow]
+    C -- Yes --> E[Confirm authority and record event]
+    E --> F[Access authentication material per procedure]
+    F --> G[Log in via prepared emergency path]
+    G --> H[Execute recovery objective and retain evidence]
+    H --> I[Verify safety and normal admin path]
+    I --> J[End session and handle permissions, tokens, credentials]
+    J --> K[Review event and restore ready state]
 ```
 
-### 8.1. Xác nhận trước khi kích hoạt
+### 8.1. Confirmation before activation
 
-Người xử lý cần ghi nhận ít nhất tác động, đường quản trị đã thử hoặc đã xác định không thể dùng, mục tiêu truy cập và người có thẩm quyền quyết định. Nếu công cụ quản lý sự cố không hoạt động, phải có cách ghi nhận dự phòng đã chuẩn bị.
+Handlers must record at least impact, attempted or confirmed-unusable admin paths, access objective, and authorizing decision maker. If incident tooling is down, a prepared fallback recording method must exist.
 
-Quy trình có thể quy định xác nhận hai người, hoặc một cơ chế khẩn cấp khác theo mức tác động và khả năng liên lạc. Nếu cho phép thực hiện trước rồi hoàn tất xác nhận sau trong trường hợp đặc biệt, điều kiện đó phải nằm trong chính sách đã được chấp thuận và được rà soát sau sự kiện.
+Procedures may mandate dual confirmation or another emergency mechanism based on impact and reachability. If executing first and completing confirmation afterward is allowed in special cases, those conditions must reside in approved policy and undergo post-event review.
 
-### 8.2. Khi đang sử dụng
+### 8.2. During use
 
-Người thực hiện chỉ làm những thao tác phục vụ mục tiêu khẩn cấp. Các thay đổi cần được ghi nhận với thời điểm, đối tượng, lý do và kết quả. Một người hỗ trợ ghi nhận hoặc đối chiếu có thể hữu ích khi hệ thống quan sát tự động bị suy giảm.
+Operators perform only operations serving the emergency objective. Changes should be logged with timestamp, target object, reason, and outcome. A scribe helping record or cross-check can be valuable when automated observability is degraded.
 
-Nếu sự cố có dấu hiệu bị tấn công, đường truy cập và thiết bị thực hiện phải được đánh giá về độ tin cậy. Sử dụng credential mới trên một máy nghi đã bị chiếm có thể làm lộ credential đó. Việc khôi phục khả năng đăng nhập chưa chứng minh môi trường đã an toàn để vận hành trở lại.
+If the incident shows signs of attack, access paths and execution devices must be evaluated for trustworthiness. Using fresh credentials on a host suspected of compromise can expose those credentials. Restoring login capability alone does not prove the environment is safe for normal operations.
 
-### 8.3. Khi công việc khẩn cấp kết thúc
+### 8.3. When emergency work finishes
 
-Cần xác nhận mục tiêu phục hồi, kiểm tra đường quản trị thông thường và giải quyết những thay đổi tạm thời. Sau đó kết thúc phiên, xử lý token hoặc quyền đang hiệu lực và đưa danh tính break-glass về trạng thái sẵn sàng được thiết kế.
+Verify recovery objectives, test normal administrative paths, and address temporary changes. Then terminate sessions, handle active tokens or permissions, and return the break-glass identity to its designed ready state.
 
-Việc đóng ticket không thay thế bước khôi phục an toàn cho danh tính và credential.
+Closing a ticket does not substitute for safely restoring the identity and credentials.
 
-## 9. Giám sát và bằng chứng
+## 9. Monitoring and evidence
 
-Danh tính ít sử dụng cần được giám sát cả **đăng nhập** lẫn **thay đổi cấu hình**. Đăng nhập thành công không phải sự kiện duy nhất có ý nghĩa.
+Rarely used identities require monitoring for both **logins** and **configuration changes**. Successful login is not the only meaningful event.
 
-| Nhóm sự kiện | Ví dụ cần quan sát |
+| Event category | Examples to observe |
 |---|---|
-| Xác thực | Đăng nhập thành công, thất bại, nguồn truy cập, yếu tố xác thực |
-| Credential và phương tiện | Đổi mật khẩu, đăng ký lại yếu tố, thêm khóa, mở kho hoặc lấy phương tiện |
-| Quyền và trạng thái | Gán vai trò, mở khóa, vô hiệu hóa, thay đổi ngoại lệ chính sách |
-| Hoạt động | Sửa cấu hình, tạo danh tính khác, truy cập dữ liệu, tác động trên tài nguyên |
-| Kết thúc | Ngắt phiên, vô hiệu hóa token khi hỗ trợ, luân chuyển hoặc thu hồi credential |
+| Authentication | Successful/failed logins, access source, authentication factor |
+| Credentials and material | Password changes, factor re-enrollment, key additions, vault unlock or material retrieval |
+| Permissions and state | Role assignment, unlock, disablement, policy exception edits |
+| Activity | Config changes, creating other identities, data access, resource actions |
+| Closure | Session termination, token revocation where supported, credential rotation or revocation |
 
-Một cảnh báo có giá trị cần đến được người còn có khả năng phản ứng trong sự cố. Nếu kênh thông báo phụ thuộc hoàn toàn vào cùng dịch vụ đang mất khả dụng, cần có phương án phù hợp cho kịch bản đó.
+A valuable alert must reach someone still able to respond during an outage. If notification channels rely entirely on the unavailable service, prepare an appropriate fallback for that scenario.
 
-Không phải mọi nguồn bằng chứng đều còn hoạt động khi break-glass được dùng. Kế hoạch cần xác định nguồn nào còn dùng được, cách ghi nhận bổ sung và cách nhập lại dữ liệu vào hồ sơ khi hệ thống phục hồi. Phải ghi rõ các khoảng trống quan sát thay vì coi một bản ghi thủ công là tương đương hoàn toàn với log tự động.
+Not every evidence source remains operational during break-glass use. Plans must identify which sources survive, how supplemental records are kept, and how data is reconciled back into records upon recovery. Visibility gaps must be stated clearly rather than treating manual notes as fully equivalent to automated logs.
 
-### Quy trách nhiệm khi dùng danh tính đích chung
+### Accountability with shared target identities
 
-Một số kiến trúc sử dụng danh tính khẩn cấp dùng chung. Khi đó, phải liên kết sự kiện lấy phương tiện, người thực hiện, mã sự cố, khoảng thời gian và hoạt động tại đích.
+Some architectures use a shared emergency identity. In those cases, link material retrieval events, operator, incident ID, timeframe, and target activity.
 
-Bản ghi “một người đã lấy credential” là một bằng chứng về việc bàn giao, không tự chứng minh người đó thực hiện mọi thao tác sau đó. Cần đối chiếu thêm dữ liệu phiên, nguồn kết nối, nhật ký đích và những người tham gia. Nếu nền tảng hỗ trợ danh tính cá nhân độc lập phù hợp cho phục hồi, có thể sử dụng để cải thiện khả năng quy trách nhiệm.
+A record stating "person X retrieved credentials" proves handover, not that person X performed every subsequent action. Correlate session data, connection sources, target logs, and participants. Where platforms support distinct personal identities suitable for recovery, use them to strengthen accountability.
 
-## 10. Ví dụ: chính sách đăng nhập khóa quản trị viên
+## 10. Example: login policy locks out administrators
 
-### Bối cảnh
+### Context
 
-Một nhóm cập nhật chính sách đăng nhập cho tầng quản trị danh tính. Sau thay đổi, các quản trị viên bình thường không thể truy cập để sửa lại chính sách. Cổng PAM cũng xác thực qua tầng này, nên việc yêu cầu quyền JIT thông thường thất bại.
+A team updates login policies for the identity management layer. After the change, regular administrators cannot access it to revert the policy. The PAM portal also authenticates through this layer, so regular JIT requests fail.
 
-Nhóm đã chuẩn bị một danh tính khẩn cấp và đường đăng nhập được nền tảng hỗ trợ, có phương tiện xác thực được kiểm soát riêng cho kịch bản này. Cấu hình cụ thể phải được kiểm chứng theo công nghệ đang dùng; tên “tài khoản cục bộ” hoặc “tài khoản khẩn cấp” không đủ chứng minh tính độc lập.
+The team had prepared an emergency identity and login path supported by the platform, with separately controlled authentication material for this scenario. Specific configuration must be verified for the technology in use; names like "local account" or "emergency account" do not prove independence.
 
-### Trình tự xử lý
+### Handling sequence
 
-1. Nhóm trực xác nhận sự cố làm mất khả năng quản trị và ghi nhận mã sự cố.
-2. Người có thẩm quyền kích hoạt quy trình khẩn cấp, xác định mục tiêu sửa chính sách gây khóa.
-3. Người được ủy quyền tiếp cận phương tiện xác thực; việc bàn giao được ghi nhận theo kế hoạch.
-4. Kỹ sư đăng nhập bằng đường đã chuẩn bị, kiểm tra cấu hình hiện tại và thực hiện thay đổi cần thiết để phục hồi truy cập.
-5. Nhóm kiểm tra một đường quản trị bình thường hoạt động lại với các điều kiện bảo vệ mong muốn.
-6. Nhóm đối chiếu thay đổi, kiểm tra dấu hiệu bất thường và kết thúc truy cập khẩn cấp.
-7. Credential, token, phiên và phương tiện đã sử dụng được xử lý theo chính sách; khả năng truy cập bằng phương tiện cũ cần được kiểm tra khi có thay thế.
-8. Sự kiện được rà soát, runbook được cập nhật nếu cần và danh tính trở lại trạng thái sẵn sàng.
+1. On-call team confirms the outage blocks administration and logs an incident ID.
+2. Decision authority activates the emergency procedure, scoping the objective to fixing the lockout policy.
+3. Authorized person retrieves authentication material; handover is logged per plan.
+4. Engineer logs in via the prepared path, inspects current configuration, and applies needed fixes to restore access.
+5. Team verifies a normal administrative path works again with intended security conditions.
+6. Team reconciles changes, checks for anomalies, and closes emergency access.
+7. Used credentials, tokens, sessions, and material are handled per policy; usability of old material is checked when replaced.
+8. Event is reviewed, runbook updated if needed, and identity returned to ready state.
 
-### Cần phân biệt phục hồi và mở rộng ngoại lệ
+### Distinguishing recovery from expanding exceptions
 
-Nếu thay đổi một chính sách để cho phép quản trị viên trở lại, cần xác định rõ phạm vi thay đổi và điều kiện an toàn. Tắt một tập lớn kiểm soát rồi để nguyên có thể khôi phục truy cập nhưng đồng thời tạo một rủi ro mới. Những thay đổi tạm thời phải có người chịu trách nhiệm và điều kiện kết thúc.
+If editing a policy to let administrators back in, clearly scope changes and safety conditions. Disabling a broad set of controls and leaving them off can restore access while creating new risk. Temporary changes must have an owner and termination condition.
 
-## 11. Ví dụ: PAM hoặc vault không khả dụng
+## 11. Example: PAM or vault unavailable
 
-Giả sử vault không hoạt động và nhóm cần quyền quản trị máy chủ chứa vault để khôi phục dịch vụ. Credential quản trị máy chủ đó lại chỉ được lưu trong chính vault.
+Suppose the vault goes down and the team needs server admin access on the vault host to restore the service. Yet the host's admin credentials reside only inside that vault.
 
-Đây là một phụ thuộc vòng: để mở vault cần credential, nhưng để lấy credential cần vault hoạt động.
+This is a circular dependency: unlocking the vault requires credentials, while retrieving credentials requires a working vault.
 
-Thiết kế phục hồi phải xác định một phương tiện truy cập thay thế phù hợp, chẳng hạn cơ chế quản trị hạ tầng hoặc bản phục hồi credential được bảo quản theo kế hoạch. Phương án cụ thể cần được kiểm tra cả danh tính, khóa giải mã, đường kết nối và người có quyền sử dụng.
+Recovery design must identify an appropriate alternate access method, such as an infrastructure management mechanism or safeguarded credential recovery copy. Specific options must be tested across identity, decryption keys, network path, and authorized personnel.
 
-Có hai vấn đề riêng cần giải quyết:
+Two separate problems need solving:
 
-- **Tiếp cận để phục hồi:** người có thẩm quyền có thể đăng nhập và thực hiện thao tác cần thiết không?
-- **Khôi phục trạng thái vault:** dữ liệu, khóa và cấu hình cần thiết có đủ để vault hoạt động đúng không?
+- **Access to recover:** can authorized staff log in and perform needed operations?
+- **Restoring vault state:** are required data, keys, and configuration sufficient for the vault to run properly?
 
-Có tài khoản break-glass không thay thế cho bản sao lưu, khóa phục hồi hoặc quy trình khôi phục dữ liệu. Ngược lại, có bản sao lưu nhưng không có đường quản trị để thực hiện phục hồi cũng chưa giải quyết trọn vẹn bài toán.
+Having a break-glass account does not replace backups, recovery keys, or data restoration procedures. Conversely, having backups without an administrative path to perform recovery leaves the problem unsolved.
 
-## 12. Xử lý sau sử dụng: phiên, token và credential
+## 12. Post-use handling: sessions, tokens, and credentials
 
-Một lần sử dụng có thể làm lộ hoặc mở rộng sự tiếp cận đối với phương tiện vốn được niêm phong. Cần xem xét từng loại vật liệu xác thực thay vì áp một thao tác chung cho mọi công nghệ.
+A single use may expose or widen access to material previously sealed. Examine each authentication material type rather than applying one generic action to every technology.
 
-| Thành phần | Việc cần xác định |
+| Component | What to determine |
 |---|---|
-| Mật khẩu đã được tiết lộ | Chính sách luân chuyển, nơi cập nhật và cách kiểm tra giá trị cũ không còn dùng được |
-| Khóa hoặc chứng thư | Có cần thu hồi, thay thế hoặc cập nhật điểm tin cậy không? |
-| Thiết bị xác thực | Tình trạng thu hồi về nơi bảo quản, tính toàn vẹn, mất hoặc có dấu hiệu bị sao chép/can thiệp |
-| Mã phục hồi dùng một lần | Mã đã bị tiêu thụ chưa, bộ mã còn lại có cần thay thế không? |
-| Token và phiên | Còn hiệu lực trong bao lâu, có cơ chế thu hồi hoặc ngắt phiên nào? |
-| Quyền hoặc ngoại lệ tạm thời | Đã kết thúc, được hoàn nguyên hay cần quyết định thay đổi chính thức? |
+| Disclosed password | Rotation policy, update locations, and how to confirm the old value no longer works |
+| Keys or certificates | Whether revocation, replacement, or trust-anchor update is needed |
+| Hardware authenticator | Return-to-custody status, integrity, loss, or signs of cloning/tampering |
+| One-time recovery codes | Whether codes were consumed and whether remaining codes need replacement |
+| Tokens and sessions | Remaining lifetime, available revocation or session termination mechanisms |
+| Temporary permissions or exceptions | Terminated, reverted, or requiring formal change approval |
 
-Đổi mật khẩu không bảo đảm mọi phiên và token đã phát hành lập tức mất hiệu lực. Phải kiểm tra hành vi của hệ thống đích và ghi nhận kết quả xử lý.
+Changing a password does not guarantee all issued sessions and tokens immediately lose validity. Target system behavior must be verified and handling outcomes recorded.
 
-Với các phương tiện dự phòng, việc cập nhật cũng cần tránh tạo thời điểm mất toàn bộ đường phục hồi. Thứ tự thay thế, xác nhận phương tiện mới và xử lý phương tiện cũ phải được lên kế hoạch theo khả năng nền tảng. Không để một bản credential cũ ở nơi dự phòng rồi cho rằng đã hoàn tất luân chuyển.
+For backup material, updates must also avoid creating a window with zero recovery paths. Replacement ordering, verification of new material, and disposal of old material must be planned around platform capabilities. Never leave old credentials in backup custody and assume rotation is complete.
 
-Nếu nghi ngờ danh tính bị chiếm, cần điều tra cả danh tính mới, khóa mới, quyền được gán và cấu hình đã thay đổi. Việc luân chuyển credential ban đầu không tự loại bỏ mọi đường duy trì truy cập có thể đã được tạo ra.
+If identity compromise is suspected, investigate newly created identities, keys, assigned permissions, and altered configurations. Rotating the initial credential does not automatically eliminate persistence paths that may have been created.
 
-## 13. Hồ sơ tối thiểu cho một danh tính break-glass
+## 13. Minimum profile for a break-glass identity
 
-Ví dụ dưới đây mô tả hồ sơ quản trị, không chứa secret và không phải cấu hình cho một sản phẩm cụ thể:
+The example below describes an administrative profile, contains no secrets, and is not product-specific configuration:
 
 ```text
-Mã danh tính: emergency-identity-plane-01
-Phạm vi: tầng quản trị danh tính
-Chủ sở hữu: nhóm nền tảng danh tính
-Người chịu trách nhiệm bảo quản: vai trò được chỉ định trong kế hoạch
+Identity ID: emergency-identity-plane-01
+Scope: identity management layer
+Owner: identity platform team
+Custodian: role designated in plan
 
-Kịch bản phục hồi:
-  - mất đường đăng nhập quản trị thông thường do lỗi chính sách
-  - luồng cấp quyền thông thường không hoạt động theo kịch bản đã kiểm chứng
+Recovery scenarios:
+  - loss of normal admin login due to policy error
+  - normal privilege-grant flow unavailable per verified scenario
 
-Mục tiêu quyền:
-  sửa các cấu hình cần thiết để khôi phục quản trị an toàn
+Permission objective:
+  modify configurations necessary to restore secure administration
 
-Phương tiện xác thực:
-  tham chiếu đến hồ sơ bảo quản được kiểm soát, không lưu giá trị secret
+Authentication material:
+  reference to controlled custody record, store no secret values
 
-Phụ thuộc cần kiểm chứng:
-  xác thực, mạng, console, phương tiện xác thực, tài liệu và liên lạc
+Dependencies to verify:
+  authentication, network, console, authentication material, documentation, and communications
 
-Điều kiện kích hoạt:
-  tiêu chí sự cố và thẩm quyền đã được tổ chức phê duyệt
+Activation criteria:
+  incident criteria and authority approved by the organization
 
-Quan sát:
-  cảnh báo đăng nhập, thay đổi quyền, phương tiện và hoạt động quan trọng
+Observability:
+  alerts on logins, permission edits, material access, and critical actions
 
-Kết thúc:
-  xác minh đường bình thường, xử lý phiên/token/credential và rà soát
+Closure:
+  verify normal path, handle sessions/tokens/credentials, and review
 
-Kiểm tra định kỳ:
-  lịch, người thực hiện, kết quả và các khoảng trống cần khắc phục
+Periodic check:
+  schedule, executor, results, and gaps requiring remediation
 ```
 
-Hồ sơ cần được cập nhật khi đổi người phụ trách, cấu hình xác thực, đường mạng hoặc cơ chế bảo quản. Thông tin đã đúng trong một lần diễn tập có thể trở nên sai sau một thay đổi hạ tầng.
+Profiles must be updated when owners, authentication setups, network paths, or custody mechanisms change. Information accurate during one drill can become invalid after an infrastructure change.
 
-## 14. Diễn tập và đánh giá tính sẵn sàng
+## 14. Drills and readiness assessment
 
-Kiểm tra danh tính tồn tại hoặc mật khẩu chưa hết hạn mới chỉ chạm tới một phần nhỏ của bài toán. Một cuộc diễn tập hữu ích cần kiểm tra chuỗi từ quyết định kích hoạt đến trở lại trạng thái an toàn.
+Checking that an account exists or its password has not expired touches only a small part of the problem. A useful drill tests the chain from activation decision through returning to a safe state.
 
-| Nội dung diễn tập | Câu hỏi cần trả lời |
+| Drill item | Question to answer |
 |---|---|
-| Liên hệ người có thẩm quyền | Có người trực và người thay thế trong kịch bản đã chọn không? |
-| Tiếp cận phương tiện | Có lấy được đúng phương tiện mà không dùng thành phần giả định đang lỗi không? |
-| Xác thực và kết nối | Đường khẩn cấp có hoạt động qua đầy đủ các bước không? |
-| Quyền phục hồi | Có đủ quyền làm tác vụ phục hồi đại diện và hiểu rõ phạm vi ảnh hưởng không? |
-| Cảnh báo | Sử dụng và thay đổi danh tính có được phát hiện, chuyển đến đúng người không? |
-| Bằng chứng | Có nối được thẩm quyền, người dùng, phiên và hành động không? |
-| Kết thúc | Có xử lý phiên/token, cập nhật phương tiện và xác nhận trạng thái sẵn sàng không? |
+| Contacting authorities | Are on-call staff and alternates available in the chosen scenario? |
+| Material retrieval | Can the right material be retrieved without using components assumed broken? |
+| Authentication and connectivity | Does the emergency path work end-to-end? |
+| Recovery permissions | Are permissions sufficient for representative recovery tasks and is impact scope understood? |
+| Alerting | Are usage and identity changes detected and routed to the right people? |
+| Evidence | Can authority, operator, session, and actions be correlated? |
+| Closure | Are sessions/tokens handled, material updated, and readiness confirmed? |
 
-Lựa chọn thao tác kiểm tra cần phù hợp môi trường và mức tác động. Có thể dùng kịch bản mô phỏng, môi trường thử nghiệm hoặc thao tác được chấp thuận để xác nhận khả năng quản trị mà không gây gián đoạn không cần thiết. Mức độ diễn tập phải đủ để phát hiện các phụ thuộc thực, không chỉ hoàn thành danh sách trên giấy.
+Test operations must match environment and impact. Combine simulations, test environments, or approved operations to verify administrative capability without causing unnecessary disruption. Drill depth must uncover real dependencies rather than merely checking boxes on paper.
 
-Trong diễn tập có kế hoạch, nên gắn mã sự kiện để nhóm giám sát đối chiếu. Không tắt toàn bộ cảnh báo về danh tính khẩn cấp chỉ để tránh thông báo; khả năng cảnh báo hoạt động chính là một phần cần kiểm tra.
+During planned drills, attach an event tag so monitoring teams can correlate. Do not turn off all emergency-identity alerts just to avoid notifications; working alerting is itself part of what must be tested.
 
-Một số chỉ số có thể theo dõi gồm thời gian tiếp cận đường quản trị khả dụng trong kịch bản thử, số danh tính thiếu chủ sở hữu, tỷ lệ diễn tập thành công, số khoảng trống chưa khắc phục và thời gian hoàn tất xử lý sau sử dụng. Các chỉ số cần gắn với kịch bản cụ thể, thay vì một cam kết thời gian chung cho mọi sự cố.
+Trackable metrics include time to reach a usable admin path in test scenarios, count of ownerless identities, drill success rate, open unresolved gaps, and time to complete post-use handling. Metrics should tie to specific scenarios rather than one generic SLA across all incidents.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Credential khẩn cấp chỉ nằm trong vault cần cứu | Không thể lấy credential khi cần phục hồi | Thiết kế phương tiện phục hồi tránh phụ thuộc vòng |
-| Tài khoản bị khóa nhưng chỉ mở được qua IAM đang lỗi | Danh tính tồn tại nhưng không dùng được | Kiểm chứng cơ chế kích hoạt độc lập hoặc chọn trạng thái sẵn sàng khác |
-| Tắt mọi chính sách bảo vệ cho tài khoản khẩn cấp | Tạo đường truy cập dễ bị lạm dụng | Đánh giá từng phụ thuộc và giới hạn ngoại lệ |
-| Dùng break-glass cho công việc thường ngày | Mất ý nghĩa cảnh báo, tăng tiếp xúc credential | Thiết kế vai trò, JIT và danh tính workload cho công việc thông thường |
-| Dùng chung một danh tính cho nhiều tầng không liên quan | Tăng phạm vi ảnh hưởng và khó phân định trách nhiệm | Phân tách theo mục tiêu phục hồi phù hợp |
-| Chỉ cảnh báo đăng nhập, bỏ qua thêm khóa hoặc đổi quyền | Bỏ sót chuẩn bị lạm dụng | Giám sát cả vòng đời danh tính và phương tiện |
-| Đổi mật khẩu rồi đóng sự cố ngay | Có thể còn phiên, token hoặc đường truy cập khác | Kiểm tra toàn bộ trạng thái truy cập và thay đổi liên quan |
-| Không kiểm tra lại bản dự phòng sau luân chuyển | Bản dự phòng không còn dùng được khi cần | Đồng bộ quy trình thay thế và diễn tập xác nhận |
-| Danh tính không được rà soát vì hiếm sử dụng | Quyền hoặc phương tiện bị lỗi thời mà không biết | Gắn chủ sở hữu, lịch kiểm tra và rà soát sau thay đổi |
+| Emergency credentials stored only in the vault needing rescue | Unable to retrieve credentials when recovery is needed | Design recovery material to avoid circular dependencies |
+| Account locked and only unlockable via failing IAM | Identity exists yet is unusable | Verify independent activation or choose a different ready state |
+| Disabling all security policies for emergency accounts | Creates an easily abused access path | Evaluate individual dependencies and scope exceptions |
+| Using break-glass for routine work | Erodes alert signal, increases credential exposure | Design roles, JIT, and workload identities for normal work |
+| Sharing one identity across unrelated layers | Expands blast radius and blurs accountability | Separate appropriately by recovery objective |
+| Alerting only on logins, ignoring key additions or permission edits | Misses preparation for abuse | Monitor full identity and material lifecycle |
+| Changing password and closing incident immediately | Sessions, tokens, or other access paths may remain | Inspect complete access state and related changes |
+| Failing to re-test backup after rotation | Backup fails to work when needed | Synchronize replacement workflow and run verification drills |
+| Unreviewed identity because rarely used | Permissions or material grow stale unnoticed | Attach owners, test schedules, and post-change reviews |
 
-## 16. Bài tập tình huống
+## 16. Case study exercise
 
-### Đề bài
+### Prompt
 
-Một công ty có tài khoản `emergency-admin` để khôi phục nền tảng PAM. Tài khoản đang bị khóa; muốn mở khóa phải qua cổng IAM của công ty. Mật khẩu nằm trong vault do PAM quản lý. Runbook và danh sách người phê duyệt chỉ có trên một cổng tài liệu dùng cùng IAM. Cảnh báo đăng nhập được gửi vào hệ thống chat cũng phụ thuộc IAM đó.
+A company has an `emergency-admin` account to recover its PAM platform. The account is disabled; unlocking it requires the company's IAM portal. The password lives in a vault managed by PAM. The runbook and approver list exist only on a documentation portal using the same IAM. Login alerts go to a chat system also depending on that IAM.
 
-Hãy trả lời:
+Answer:
 
-1. Những phụ thuộc nào khiến đường khẩn cấp có thể không hoạt động?
-2. Cần xác định lại danh tính, credential và đường kết nối như thế nào?
-3. Nên lưu những bằng chứng nào khi phải dùng phương án ghi nhận dự phòng?
-4. Sau khi dùng thành công, cần làm gì trước khi kết luận danh tính đã sẵn sàng cho lần sau?
+1. Which dependencies could prevent the emergency path from working?
+2. How should identity, credentials, and connectivity path be redefined?
+3. What evidence should be retained when using a fallback recording method?
+4. After successful use, what must be done before concluding the identity is ready for next time?
 
-### Gợi ý phân tích
+### Analysis hints
 
-Tài khoản phụ thuộc vào IAM để mở khóa, vault để lấy mật khẩu và cùng IAM để đọc hướng dẫn hoặc nhận cảnh báo. Nếu các thành phần đó thuộc kịch bản mất khả dụng, việc có sẵn tên tài khoản không tạo ra khả năng phục hồi thực tế.
+The account depends on IAM to unlock, the vault to retrieve the password, and the same IAM to read instructions or receive alerts. If those components fall within the outage scenario, having an account name provides no real recovery capability.
 
-Cần xác định mục tiêu phục hồi, kiểm chứng cách kích hoạt và xác thực không bị khóa bởi thành phần lỗi, chuẩn bị phương tiện truy cập cùng tài liệu phù hợp và chọn đường kết nối còn khả dụng. Quyền cần đủ cho công việc khôi phục PAM, đồng thời những quyền rộng hơn phải có lý do và kiểm soát bù rõ ràng.
+Define recovery objectives, verify activation and authentication unblocked by failed components, prepare accessible material and documentation, and pick a still-usable connectivity path. Permissions must cover PAM recovery while broader rights require clear justification and compensating controls.
 
-Bằng chứng dự phòng cần ghi người có thẩm quyền, người lấy phương tiện, người thao tác, mã sự cố, thời điểm, tài nguyên, thay đổi và kết quả. Sau khi hệ thống quan sát trở lại, cần đối chiếu với log có sẵn và ghi rõ các khoảng trống.
+Fallback evidence should record decision authority, material recipient, operator, incident ID, timestamps, resources, changes, and outcomes. Once observability returns, reconcile against available logs and document gaps explicitly.
 
-Kết thúc cần xác nhận đường quản trị bình thường hoạt động an toàn, xử lý phiên và token, luân chuyển hoặc thay thế phương tiện khi chính sách yêu cầu, cập nhật bản dự phòng và kiểm tra khả năng sử dụng cho lần sau. Cuối cùng phải rà soát lý do kích hoạt, các thay đổi và bài học vận hành.
+Closure requires confirming normal administration works safely, handling sessions and tokens, rotating or replacing material per policy, updating backups, and verifying next-time usability. Finally, review activation rationale, changes, and operational lessons learned.
 
-## 17. Kiến thức cần ghi nhớ
+## 17. Key takeaways
 
-Break-glass identity là một thành phần của khả năng phục hồi quản trị đặc quyền. Hiệu quả của nó phụ thuộc vào cả danh tính, phạm vi quyền, phương tiện xác thực, đường kết nối, người được ủy quyền và khả năng quan sát trong kịch bản sự cố cụ thể.
+A break-glass identity is one component of privileged administration resilience. Its effectiveness depends on the identity, permission scope, authentication material, connectivity path, authorized personnel, and observability under a specific outage scenario.
 
-Thiết kế cần tránh phụ thuộc vòng, bảo vệ phương tiện truy cập, xác định thẩm quyền sử dụng và lưu được chuỗi bằng chứng. Sau mỗi lần sử dụng hoặc diễn tập, phải xử lý quyền, phiên, token và credential phù hợp để đưa đường khẩn cấp về trạng thái sẵn sàng đã được kiểm chứng.
+Design must avoid circular dependencies, safeguard access material, define usage authority, and preserve an evidence chain. After every use or drill, permissions, sessions, tokens, and credentials must be properly handled to return the emergency path to a verified ready state.

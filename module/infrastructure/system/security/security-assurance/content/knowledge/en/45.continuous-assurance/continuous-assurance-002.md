@@ -1,114 +1,114 @@
-# Kiểm soát liên tục (Continuous Controls): duy trì hiệu lực bảo mật bằng bằng chứng theo thời gian
+# Continuous Controls: Maintaining Security Effectiveness with Time-Bound Evidence
 
-**Kiểm soát liên tục (continuous controls)** là cách thiết kế, vận hành và đánh giá các **security controls** để những hành vi cần bảo vệ được duy trì trong suốt vòng đời của hệ thống, thay vì chỉ đạt ở một cuộc kiểm tra hoặc tại ngày phát hành. Tùy từng mục tiêu, điều này có thể bao gồm **kiểm soát ngăn chặn tự động, giám sát trạng thái và sự kiện, kiểm thử lặp lại, phát hiện sai lệch, xử lý có kiểm soát và lưu bằng chứng theo thời gian**.
+**Continuous controls** are an approach to designing, operating, and evaluating **security controls** so that required protective behaviors are maintained throughout a system's lifecycle, rather than merely passing a single audit or on release day. Depending on the objective, this can include **automated preventive controls, state and event monitoring, repeatable testing, drift detection, controlled remediation, and storing evidence over time**.
 
-Trong chương **Continuous assurance** của module **SECURITY_SECURITY_ASSURANCE**, trọng tâm không chỉ là làm hệ thống “có nhiều dashboard”, mà là **xây dựng cách đánh giá có bằng chứng rằng hệ thống liên tục đáp ứng các mục tiêu bảo mật đã chọn**: từ phân tích rủi ro và yêu cầu, triển khai security controls, kiểm thử, audit tới khắc phục phát hiện. Một kết luận assurance tốt cần biết **control nào đang được kiểm tra, áp dụng cho tập tài sản nào, trong khoảng thời gian nào, nguồn dữ liệu có đầy đủ không, ai xử lý ngoại lệ và điều gì vẫn chưa được chứng minh**.
+In the **Continuous assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the focus is not merely making a system "have many dashboards," but **building an evidence-based way to evaluate whether a system continuously meets selected security objectives**: from risk analysis and requirements, security control implementation, testing, and auditing to finding remediation. A good assurance conclusion must know **which control is being checked, which asset set it applies to, over which time window, whether data sources are complete, who handles exceptions, and what remains unproven**.
 
-Ví dụ, việc hệ thống cloud được audit là “không có bucket public” vào ngày đầu tháng là một trạng thái có ích. Nhưng nếu một người triển khai vô tình đổi bucket policy vào ngày thứ năm, tổ chức cần biết **cấu hình bị thay đổi khi nào, ngăn chặn hay phát hiện được không, mức độ phơi nhiễm kéo dài bao lâu, đã xử lý ra sao và có bằng chứng gì cho phần thời gian đó**. Đây là vấn đề cốt lõi của kiểm soát liên tục.
+For example, auditing a cloud system as "no public buckets" on the first of the month is a useful state. However, if a deployer accidentally changes a bucket policy on the fifth, the organization needs to know **when the configuration changed, whether it was prevented or detected, how long exposure lasted, how it was handled, and what evidence exists for that period**. This is the core problem of continuous controls.
 
-> **Câu hỏi xuyên suốt:** “Security control có còn hiệu lực trên toàn bộ phạm vi cần bảo vệ khi hệ thống, người dùng và mối đe dọa thay đổi không, và chúng ta chứng minh được điều đó bằng dữ liệu gì?”
+> **Overarching question:** "Is the security control still effective across the entire scope requiring protection as systems, users, and threats change, and what data proves it?"
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **continuous controls**, **continuous monitoring**, **continuous testing**, **continuous assurance** và **đánh giá tại một thời điểm**.
-2. Xác định control objectives, tiêu chí đáp ứng, tập đối tượng chịu kiểm soát, thời gian đánh giá và mức rủi ro.
-3. Thiết kế các kiểm soát **preventive**, **detective** và **corrective** phối hợp mà không tạo điểm mù.
-4. Đề xuất cách kết hợp **policy/configuration as code**, nguồn trạng thái runtime, audit events, kiểm thử và evidence pipeline.
-5. Đánh giá **coverage, freshness, completeness, reliability và integrity** của tín hiệu; không đồng nhất “không phát hiện vi phạm” với “đã chứng minh tuân thủ”.
-6. Thiết kế xử lý **configuration drift**, phát hiện sai lệch, incident, exception, remediation và retest.
-7. Xây dựng metrics, cảnh báo, ngưỡng, ownership và cơ chế xác minh hiệu quả vận hành.
-8. Phân tích một ví dụ nhiều tài khoản cloud về MFA đặc quyền và bảo vệ storage để rút ra kết luận có giới hạn, có bằng chứng.
+1. Distinguish **continuous controls**, **continuous monitoring**, **continuous testing**, **continuous assurance**, and **point-in-time assessment**.
+2. Define control objectives, acceptance criteria, controlled populations, evaluation windows, and risk levels.
+3. Design **preventive**, **detective**, and **corrective** controls working together without creating blind spots.
+4. Propose how to combine **policy/configuration as code**, runtime state sources, audit events, tests, and evidence pipelines.
+5. Evaluate **coverage, freshness, completeness, reliability, and integrity** of signals; avoid equating "no violations detected" with "compliance proven."
+6. Design handling for **configuration drift**, deviation findings, incidents, exceptions, remediation, and retesting.
+7. Build metrics, alerts, thresholds, ownership, and operational effectiveness verification mechanisms.
+8. Analyze a multi-cloud-account example covering privileged MFA and storage protection to draw scoped, evidence-backed conclusions.
 
 ---
 
-## 2. Kiểm soát liên tục là gì?
+## 2. What Are Continuous Controls?
 
-Một security control là biện pháp được thiết kế nhằm ngăn chặn, phát hiện, giảm thiểu hoặc khắc phục một rủi ro đối với mục tiêu bảo mật. Control có thể là chính sách, quy trình con người, kỹ thuật hoặc kết hợp.
+A security control is a measure designed to prevent, detect, mitigate, or remediate a risk to a security objective. A control can be a policy, human process, technical mechanism, or a combination.
 
-**“Liên tục” không nhất thiết có nghĩa mọi kiểm soát đều chạy từng mili giây.** Nó có nghĩa tổ chức thiết kế cơ chế duy trì và đánh giá control **phù hợp với mức rủi ro và tốc độ thay đổi của đối tượng**.
+**"Continuous" does not necessarily mean every check runs every millisecond.** It means the organization designs mechanisms to maintain and evaluate controls **commensurate with the risk level and rate of change of the target**.
 
-Ví dụ:
+Examples:
 
-- **Enforcement theo từng yêu cầu:** API thực thi kiểm tra authorization trước mỗi lần đọc một bản ghi.
-- **Kiểm tra theo sự kiện:** khi role production thay đổi, hệ thống xác minh quyền không vượt baseline và tạo sự kiện cho Security Operations.
-- **Kiểm tra định kỳ với thời gian hợp lý:** mỗi 15 phút so sánh cloud configuration với baseline, có phát hiện đột xuất qua change event.
-- **Control theo chu kỳ nghiệp vụ:** rà soát quyền hàng quý được kiểm tra theo lịch bắt buộc, với bằng chứng các quyết định và hành động thu hồi.
-- **Diễn tập phục hồi:** backup được tạo thường xuyên, nhưng hiệu lực restore được xác minh qua các lần thử theo mức quan trọng của dịch vụ.
+- **Per-request enforcement:** an API enforces authorization checks before every record read.
+- **Event-driven checks:** when a production role changes, the system verifies privileges do not exceed baseline and generates an event for Security Operations.
+- **Periodic checks at reasonable intervals:** every 15 minutes comparing cloud configuration against baseline, with out-of-band detection via change events.
+- **Business-cycle controls:** quarterly access reviews checked on a mandatory schedule, with evidence of decisions and revocation actions.
+- **Recovery drills:** backups are created frequently, while restore effectiveness is verified via tests matching service criticality.
 
-Cần tránh gọi tất cả những cách trên là **real-time protection**. Kiểm tra định kỳ luôn có cửa sổ sai lệch giữa hai lần đo; kiểm tra theo sự kiện có thể mất sự kiện; còn một review định kỳ có thể chưa tới hạn ở ngày đang quan sát.
+Avoid calling all of these **real-time protection**. Periodic checks always have a drift window between measurements; event-driven checks can lose events; and periodic reviews may not yet be due on the observation day.
 
-### 2.1. Phân biệt các khái niệm gần nhau
+### 2.1. Distinguishing Related Concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ | Giới hạn |
+| Concept | Answers Question | Example | Limitation |
 |---|---|---|---|
-| **Continuous control operation** | Biện pháp bảo vệ có được thực thi trong hoạt động thông thường? | API kiểm tra quyền mỗi request | Chưa tự chứng minh mọi đường truy cập đều đi qua control |
-| **Continuous monitoring** | Hệ thống có phát hiện và đo được trạng thái/sự kiện quan trọng? | Theo dõi bucket policy và IAM changes | Có tín hiệu chưa đồng nghĩa có hành động |
-| **Continuous control testing** | Có phép thử lặp lại về thiết kế/thực thi/hiệu lực control? | Test định kỳ đường cấp admin, test synthetic log | Test chỉ bao phủ kịch bản đã định |
-| **Continuous assurance** | Có chuỗi lập luận và bằng chứng đủ hỗ trợ kết luận bảo mật theo thời gian? | Control mapping, evidence, exception, retest và review | Không tự bảo đảm mọi mối đe dọa ngoài phạm vi |
-| **Continuous auditing** | Audit dùng dữ liệu/phép kiểm tra thường xuyên để đánh giá tiêu chí? | Đối chiếu các thay đổi privileged access | Không thay thế độc lập đánh giá và quyền kết luận |
-| **Point-in-time assessment** | Tại mốc T control có đáp ứng tiêu chí không? | Snapshot cấu hình ngày T | Không bảo đảm trạng thái giữa hoặc sau các mốc |
+| **Continuous control operation** | Is the safeguard enforced during normal operations? | API checks permissions on every request | Does not by itself prove all access paths go through the control |
+| **Continuous monitoring** | Does the system detect and measure critical states/events? | Tracking bucket policies and IAM changes | Having signals does not mean action is taken |
+| **Continuous control testing** | Are there repeatable tests of control design/execution/effectiveness? | Periodic tests of admin grant paths, synthetic log tests | Tests cover only defined scenarios |
+| **Continuous assurance** | Is there a sufficient chain of argument and evidence supporting security conclusions over time? | Control mapping, evidence, exceptions, retesting, and review | Does not automatically assure out-of-scope threats |
+| **Continuous auditing** | Does audit use frequent data/checks to evaluate criteria? | Reconciling privileged access changes | Does not replace assessment independence and authority to conclude |
+| **Point-in-time assessment** | At milestone T did the control meet criteria? | Configuration snapshot on day T | Does not assure state between or after milestones |
 
-Control liên tục có thể là một thành phần của assurance liên tục, nhưng **hai khái niệm không đồng nhất**. Một SIEM luôn nhận log vẫn chưa chứng minh rằng mọi nguồn bắt buộc đã gửi log đầy đủ, phân tích phát hiện được sự kiện cần thiết và đội trực có phản ứng hiệu quả.
+Continuous controls can be a component of continuous assurance, but **the two concepts are not identical**. A SIEM constantly receiving logs still does not prove all mandatory sources sent complete logs, analytics detected required events, and on-call responders reacted effectively.
 
-## 3. Vì sao kiểm tra tại một thời điểm không đủ?
+## 3. Why Is Point-in-Time Checking Not Enough?
 
-Hệ thống thay đổi liên tục: triển khai phiên bản, tài khoản mới, thay đổi quyền, feature flag, tài sản cloud tự tạo, khóa được luân chuyển, network policy thay đổi và dependency được cập nhật. Một kết quả PASS ở thời điểm T có thể không còn phản ánh môi trường tại T+1.
+Systems change constantly: version deployments, new accounts, privilege changes, feature flags, auto-provisioned cloud assets, rotated keys, network policy changes, and updated dependencies. A PASS result at time T may no longer reflect the environment at T+1.
 
-### 3.1. Các tình huống làm control suy giảm
+### 3.1. Situations That Degrade Controls
 
-1. **Configuration drift:** IaC định nghĩa storage private, nhưng một thao tác thủ công tạo policy public ngoài pipeline.
-2. **Identity drift:** tài khoản có đặc quyền được cấp qua kênh khẩn cấp và không chịu chính sách MFA thông thường.
-3. **Asset drift:** một cloud account mới chưa đưa vào inventory, do đó không được kiểm tra baseline.
-4. **Evidence drift:** kiểm thử và báo cáo đã lỗi thời sau khi đổi IdP, policy hoặc release.
-5. **Monitoring gap:** agent hoặc pipeline ngừng gửi log nhưng dashboard vẫn hiển thị dữ liệu cũ.
-6. **Process drift:** review quyền có biên bản nhưng hành động thu hồi quyền bị trì hoãn.
-7. **Threat drift:** một cách khai thác mới làm suy yếu hiệu quả của biện pháp trước đây.
-8. **Dependency drift:** thay cấu hình KMS hoặc nhà cung cấp khiến backup có thể không khôi phục được.
+1. **Configuration drift:** IaC defines storage as private, but a manual action creates a public policy outside the pipeline.
+2. **Identity drift:** a privileged account is provisioned via an emergency channel and bypasses standard MFA policy.
+3. **Asset drift:** a new cloud account is not yet in inventory, so baseline checks miss it.
+4. **Evidence drift:** tests and reports become stale after changing IdP, policies, or releases.
+5. **Monitoring gap:** an agent or pipeline stops sending logs while the dashboard still displays old data.
+6. **Process drift:** access review has minutes recorded, but revocation actions are delayed.
+7. **Threat drift:** a new exploit technique undermines the effectiveness of a previous measure.
+8. **Dependency drift:** changing KMS or vendor configuration causes backups to become unrecoverable.
 
-Các tình huống này không thể xử lý bằng một checklist PASS duy nhất. Cần cơ chế theo dõi biến động, xác nhận nguồn dữ liệu đang hoạt động và đánh giá lại khi điều kiện nền thay đổi.
+These situations cannot be handled by a single PASS checklist. You need mechanisms to track changes, verify data sources are active, and re-evaluate when underlying conditions shift.
 
-### 3.2. Ví dụ về cửa sổ phơi nhiễm
+### 3.2. Exposure Window Example
 
-Giả sử storage trở thành public lúc 10:01, công cụ quét trạng thái mỗi 60 phút và lần quét tiếp theo là 11:00. Nếu công cụ hoạt động đầy đủ, lỗi có thể tồn tại gần 59 phút trước khi được phát hiện. Nếu hàng đợi cảnh báo và quy trình xác minh thêm 20 phút, khoảng thời gian phơi nhiễm còn kéo dài.
+Suppose storage becomes public at 10:01, the state scanner runs every 60 minutes, and the next scan is at 11:00. If the tool works completely, the flaw may persist for nearly 59 minutes before detection. If alert queues and verification procedures add 20 minutes, the exposure window extends further.
 
-Việc rút ngắn lịch quét có thể cải thiện, nhưng **không tự loại bỏ** nguy cơ thiếu nguồn, lỗi API, false negative hoặc chậm khắc phục. Với control có hậu quả lớn, có thể cần **ngăn chặn ngay tại nơi thực thi chính sách** và dùng monitoring làm lớp phát hiện bổ sung.
+Shortening scan schedules can help, but **does not by itself eliminate** missing-source risks, API errors, false negatives, or slow remediation. For high-consequence controls, you may need **prevention right at the policy enforcement point** and monitoring as an additional detection layer.
 
-## 4. Kiểm soát ngăn chặn, phát hiện và khắc phục
+## 4. Preventive, Detective, and Corrective Controls
 
-Một kiến trúc hữu ích kết hợp ba nhóm control.
+A useful architecture combines three control groups.
 
-| Nhóm | Mục đích | Ví dụ | Evidence |
+| Group | Purpose | Example | Evidence |
 |---|---|---|---|
-| **Preventive** | Không cho hành vi/trạng thái trái chính sách xuất hiện | Authorization tại API; IAM policy least privilege; policy gate trong triển khai | Test bị từ chối, policy evaluation, cấu hình thực tế |
-| **Detective** | Phát hiện sai lệch hoặc dấu hiệu bất lợi đã xảy ra | Cloud configuration drift, SIEM rule, log thiếu nguồn | Sự kiện, trạng thái check, alert có timestamp |
-| **Corrective** | Đưa hệ thống về trạng thái chấp nhận được, xử lý nguyên nhân | Rollback policy sai, rotate secret, thu hồi quyền, remediation workflow | Change record, retest, reviewer sign-off |
+| **Preventive** | Prevent policy-violating behaviors/states from occurring | API authorization; least-privilege IAM policy; deployment policy gate | Denied tests, policy evaluation, actual configuration |
+| **Detective** | Detect deviations or adverse indicators that already occurred | Cloud configuration drift, SIEM rules, missing-source logs | Events, check statuses, timestamped alerts |
+| **Corrective** | Return system to acceptable state, address root cause | Roll back bad policy, rotate secret, revoke privilege, remediation workflow | Change records, retests, reviewer sign-off |
 
-Các nhóm không thay thế nhau. **Cảnh báo** về bucket public không ngăn dữ liệu bị đọc trong khoảng phơi nhiễm; **chính sách chặn tạo bucket public** giảm khả năng lỗi, nhưng vẫn cần monitoring nếu có đường quản trị hoặc hệ thống ngoài pipeline.
+These groups do not replace each other. **An alert** about a public bucket does not stop data from being read during the exposure window; **a policy blocking public bucket creation** reduces error likelihood, yet monitoring is still needed if admin paths or out-of-pipeline systems exist.
 
-### 4.1. Control tự động, bán tự động và thủ công
+### 4.1. Automated, Semi-Automated, and Manual Controls
 
-- **Tự động đầy đủ:** phù hợp với điều kiện có logic rõ, phạm vi đầy đủ và hành động an toàn, ví dụ từ chối một IaC configuration không đáp ứng encryption baseline.
-- **Bán tự động:** hệ thống phát hiện rủi ro, tạo ticket và yêu cầu owner xác nhận trước khi sửa production.
-- **Thủ công được kích hoạt theo điều kiện:** phê duyệt access exception, điều tra threat mới hoặc xác nhận dữ liệu cần khôi phục.
+- **Fully automated:** suited for conditions with clear logic, complete scope, and safe actions—for example rejecting an IaC configuration that fails encryption baselines.
+- **Semi-automated:** system detects risk, opens a ticket, and requires owner confirmation before modifying production.
+- **Conditionally triggered manual:** approving access exceptions, investigating new threats, or confirming data needing recovery.
 
-Tự động hóa không phải mục tiêu tự thân. Một bot thu hồi quyền quản trị quá rộng có thể chặn đường khắc phục sự cố hoặc làm thất bại DR. Cần đánh giá **rủi ro của hành động sửa** và có cơ chế giám sát phù hợp.
+Automation is not an end in itself. An overly broad admin-revoking bot can block incident responders or break DR. Assess **the risk of the corrective action** and put appropriate oversight in place.
 
-## 5. Kiến trúc kiểm soát liên tục trong Security Assurance
+## 5. Continuous Controls Architecture in Security Assurance
 
-Một kiến trúc tham khảo có thể tổ chức như sau:
+A reference architecture can be organized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Security objectives, risk, policy và control criteria"] --> B["Control specification + asset population"]
+    A["Security objectives, risk, policy, and control criteria"] --> B["Control specification + asset population"]
     B --> C["Preventive enforcement / policy-as-code"]
     B --> D["Continuous state & event collection"]
     C --> E["Deployment / runtime systems"]
     E --> D
     D --> F["Coverage, freshness & data-quality checks"]
     F --> G["Control evaluator / tests"]
-    G --> H{"Control evidence đủ và đạt?"}
+    G --> H{"Control evidence sufficient and passing?"}
     H -- "PASS" --> I["Evidence ledger + ongoing review"]
     H -- "FAIL" --> J["Finding / incident + containment"]
     H -- "UNKNOWN" --> K["Evidence gap + investigate"]
@@ -120,198 +120,198 @@ flowchart TD
     N --> B
 ~~~
 
-Các thành phần có trách nhiệm tách biệt:
+Components have separated responsibilities:
 
-1. **Control catalog:** ánh xạ mục tiêu bảo mật tới control, tiêu chí và owner.
-2. **Population inventory:** biết chính xác những tài sản/danh tính/luồng nào phải chịu kiểm soát.
-3. **Enforcement:** áp dụng policy ở nơi có quyền quyết định, ví dụ API backend, cloud policy, IAM engine, CI/CD admission.
-4. **Telemetry/collection:** lấy trạng thái thực tế và các sự kiện thay đổi, bảo đảm nguồn hoạt động.
-5. **Evaluator:** kiểm tra điều kiện và đưa ra kết quả theo phạm vi.
-6. **Evidence ledger:** lưu nguồn, timestamp, phiên bản, truy vấn, kết quả, ngoại lệ, người kiểm tra.
-7. **Response workflow:** cảnh báo, phân loại, containment, CAP, risk decision và retest.
-8. **Review/governance:** xem tính đúng của logic, độ đủ dữ liệu, sự độc lập và độ tin cậy của kết luận.
+1. **Control catalog:** maps security objectives to controls, criteria, and owners.
+2. **Population inventory:** knows exactly which assets/identities/flows must be controlled.
+3. **Enforcement:** applies policy at decision points, e.g., API backend, cloud policy, IAM engine, CI/CD admission.
+4. **Telemetry/collection:** captures actual state and change events, ensuring sources remain healthy.
+5. **Evaluator:** checks conditions and produces scoped outcomes.
+6. **Evidence ledger:** stores sources, timestamps, versions, queries, results, exceptions, and reviewers.
+7. **Response workflow:** alerts, triage, containment, CAP, risk decisions, and retesting.
+8. **Review/governance:** inspects logic correctness, data sufficiency, independence, and conclusion reliability.
 
-**Chỉ có dòng dữ liệu từ cloud API hoặc dashboard là chưa đủ.** Nếu nguồn biến mất, hệ thống cần có khả năng ghi **UNKNOWN / NO EVIDENCE** thay vì mặc định PASS.
+**Data streams from cloud APIs or dashboards alone are not enough.** If a source disappears, the system must be able to record **UNKNOWN / NO EVIDENCE** instead of defaulting to PASS.
 
-## 6. Bắt đầu từ mục tiêu bảo mật và control objective
+## 6. Start from Security Objectives and Control Objectives
 
-Không nên triển khai công cụ monitoring rồi mới tìm lý do để dùng nó. Trình tự hợp lý:
+Do not deploy monitoring tools first and then look for reasons to use them. The logical sequence is:
 
 **Risk → Security objective → Control objective → Acceptance criteria → Population → Enforcement/monitoring/test → Evidence → Decision.**
 
-Ví dụ:
+Examples:
 
-| Risk | Mục tiêu | Control objective | Kiểm tra liên tục |
+| Risk | Objective | Control Objective | Continuous Check |
 |---|---|---|---|
-| Chiếm quyền admin | Chỉ principal được phép và được xác thực mạnh có quyền đặc biệt | Đường login tương tác thuộc phạm vi bắt buộc MFA; quyền có phê duyệt | Policy checks, IAM events, synthetic tests, access review |
-| Lộ dữ liệu qua storage | Storage nhạy cảm không truy cập công khai trái phép | Public access bị chặn với resource thuộc lớp dữ liệu đã định | Preventive policy, config inventory và event-driven drift checks |
-| Mất log | Có audit trail cho hành động đặc quyền | Nguồn bắt buộc gửi đủ event trong kỳ và alert mất nguồn | Synthetic event, source-to-SIEM comparison, heartbeat |
-| Secret bị lộ | Chỉ workload được phép dùng secret, rotate khi cần | Secret không public, không bị hardcode theo phạm vi phát hiện | Repo scanning, secret inventory, runtime access logs |
-| Lỗ hổng kéo dài | Thời gian xử lý vulnerability tương xứng rủi ro | Finding được triage, vá hoặc có quyết định rủi ro đúng thẩm quyền | Scan coverage, asset mapping, SLA checks, retest |
-| Không restore được | Backup phục hồi được theo mục tiêu đã duyệt | Backup/restore đạt kiểm tra integrity và khả năng khôi phục | Job monitoring, restore drills, RTO/RPO evidence |
-| Thay đổi không được duyệt | Bảo vệ baseline production | Change có approval và policy gate theo loại thay đổi | Deployment events, PR/change mapping, drift detection |
+| Admin takeover | Only authorized, strongly authenticated principals hold special privileges | Interactive in-scope login paths enforce MFA; privileges are approved | Policy checks, IAM events, synthetic tests, access reviews |
+| Data leak via storage | Sensitive storage has no unauthorized public access | Public access blocked for resources in defined data classes | Preventive policy, config inventory, and event-driven drift checks |
+| Log loss | Audit trail exists for privileged actions | Mandatory sources send complete events in-period and alert on source loss | Synthetic events, source-to-SIEM comparison, heartbeats |
+| Secret exposure | Only authorized workloads use secrets, rotated as needed | Secrets not public, not hardcoded within detection scope | Repo scanning, secret inventory, runtime access logs |
+| Persistent vulnerabilities | Vulnerability remediation time matches risk | Findings triaged, patched, or have authorized risk decisions | Scan coverage, asset mapping, SLA checks, retests |
+| Unable to restore | Backups recover per approved objectives | Backups/restores pass integrity and recovery capability checks | Job monitoring, restore drills, RTO/RPO evidence |
+| Unauthorized changes | Protect production baseline | Changes have approvals and policy gates per change type | Deployment events, PR/change mapping, drift detection |
 
-Với từng control, cần biết **tiêu chí nào là bắt buộc** và **điểm nào chỉ là tín hiệu hỗ trợ**. Ví dụ “đã nhận 1 triệu log” có thể chỉ là chỉ số volume, không chứng minh sự kiện quản trị bắt buộc đã được ghi đúng.
+For each control, know **which criteria are mandatory** and **which points are merely supporting signals**. For instance, "received 1 million logs" may only be a volume metric, not proof that mandatory admin events were logged accurately.
 
-## 7. Thiết kế một control specification có thể kiểm chứng
+## 7. Designing a Verifiable Control Specification
 
-Một control muốn đánh giá liên tục phải được diễn đạt rõ:
+A control meant for continuous evaluation must be clearly specified:
 
-| Thuộc tính | Cần xác định |
+| Attribute | Must Define |
 |---|---|
-| **Control ID & version** | Mã, owner, nguồn policy/security requirement và phiên bản |
-| **Objective** | Rủi ro hoặc thuộc tính bảo mật cần xử lý |
-| **Population** | Toàn bộ asset/account/identity/flow bắt buộc phải kiểm tra |
-| **Predicate/criteria** | Điều kiện đúng/sai và các trường hợp biên |
-| **Frequency/trigger** | Per-request, event-driven, theo lịch, theo release hay theo chu kỳ nghiệp vụ |
-| **Observation window** | Tình trạng tại mốc, trong giờ/ngày/quý, tần suất phải duy trì |
-| **Evidence source** | API, runtime, log, hệ thống approval, test, scan |
-| **Data quality gate** | Completeness, timeliness, integrity và khả năng đối chiếu |
-| **Exceptions** | Ngoại lệ đã duyệt, phạm vi, hạn, compensating controls |
-| **Decision rule** | PASS, FAIL, UNKNOWN, NOT APPLICABLE theo tiêu chí |
+| **Control ID & version** | ID, owner, policy/security requirement source, and version |
+| **Objective** | Risk or security property to address |
+| **Population** | Full set of assets/accounts/identities/flows required to be checked |
+| **Predicate/criteria** | Pass/fail conditions and edge cases |
+| **Frequency/trigger** | Per-request, event-driven, scheduled, per-release, or business-cycle |
+| **Observation window** | Point-in-time state, within hour/day/quarter, required maintenance frequency |
+| **Evidence source** | API, runtime, logs, approval system, tests, scans |
+| **Data quality gate** | Completeness, timeliness, integrity, and reconcilability |
+| **Exceptions** | Approved exceptions, scope, expiry, compensating controls |
+| **Decision rule** | PASS, FAIL, UNKNOWN, NOT APPLICABLE per criteria |
 | **Response** | Owner, severity, SLA, incident, CAP, retest |
-| **Reviewer/audit trail** | Ai phê duyệt logic, ai kiểm tra bằng chứng và quyết định |
-| **Re-evaluation trigger** | Thay policy, thay tài sản, threat mới, finding, incident hoặc evidence lỗi thời |
+| **Reviewer/audit trail** | Who approves logic, who inspects evidence and decisions |
+| **Re-evaluation trigger** | Policy change, asset change, new threat, finding, incident, or stale evidence |
 
-Một tiêu chí như “MFA phải an toàn” chưa đủ. Cần xác định **loại principal**, **đường đăng nhập**, **hình thức xác thực chấp nhận**, **account/region**, **ngoại lệ** và phương pháp kiểm tra. Đừng giả định mọi service principal dùng cùng cơ chế MFA dành cho con người.
+A criterion like "MFA must be secure" is insufficient. Specify **principal types**, **login paths**, **accepted authentication methods**, **accounts/regions**, **exceptions**, and test methods. Do not assume every service principal uses human-style MFA; the control objective for that identity type may be workload authentication and corresponding credential limits.
 
-### 7.1. Viết ba trạng thái tối thiểu
+### 7.1. Writing at Least Three States
 
-Trong vận hành liên tục, ít nhất nên phân biệt:
+In continuous operations, distinguish at minimum:
 
-- **PASS:** dữ liệu đủ, phép kiểm tra áp dụng đúng scope, điều kiện được chứng minh đạt.
-- **FAIL:** có bằng chứng tin cậy cho thấy điều kiện bắt buộc bị vi phạm.
-- **UNKNOWN / NOT DEMONSTRATED:** không đủ evidence để quyết định; ví dụ API collector lỗi hoặc inventory chưa đầy đủ.
+- **PASS:** sufficient data, check applied to right scope, condition proven met.
+- **FAIL:** reliable evidence shows a mandatory condition is violated.
+- **UNKNOWN / NOT DEMONSTRATED:** insufficient evidence to decide; e.g., collector API error or incomplete inventory.
 
-Có thể bổ sung **EXCEPTED** cho sai khác nằm trong ngoại lệ hợp lệ, hoặc **NOT APPLICABLE** khi yêu cầu thực sự không áp dụng. Nhưng **EXCEPTED không tương đương PASS về kỹ thuật**; phần sai khác vẫn cần trình bày rõ trong assurance và risk register.
+You may add **EXCEPTED** for deviations within a valid exception, or **NOT APPLICABLE** when a requirement genuinely does not apply. However, **EXCEPTED does not equal technical PASS**; the deviation still needs clear presentation in assurance and the risk register.
 
-## 8. Chọn nhịp kiểm tra dựa trên rủi ro
+## 8. Choosing Check Cadence Based on Risk
 
-Một câu “scan mỗi ngày” không đủ cho mọi control. Cần chọn lịch theo **tốc độ thay đổi, thời gian có thể gây thiệt hại và chi phí phát hiện/khắc phục**.
+"Scan daily" is not sufficient for every control. Choose schedules by **rate of change, time to cause harm, and detection/remediation cost**.
 
-| Loại control | Cơ chế giám sát phù hợp | Điều cần lưu ý |
+| Control Type | Suitable Monitoring Mechanism | Considerations |
 |---|---|---|
-| API authorization | Enforcement per request + test định kỳ/có thay đổi | Kiểm thử phải bao phủ route và role trọng yếu |
-| IAM privilege changes | Event-driven + reconciliation định kỳ | Event có thể mất; reconciliation giúp kiểm tra |
-| Cloud public exposure | Preventive policy + config event + scan định kỳ | Scan không thay thế enforcement tại thời điểm thay đổi |
-| Log pipeline health | Heartbeat, synthetic event, source-to-destination checks | Dashboard ít event có thể là bình thường hoặc mất nguồn |
-| Vulnerability backlog | Scan theo thay đổi/image + lịch phù hợp rủi ro | Cần biết tài sản không được scan và phiên bản thực tế |
-| Access recertification | Workflow theo kỳ + giám sát overdue/thu hồi | Không được kết luận đã review trước ngày đến hạn |
-| Backup/restore | Backup monitor liên tục theo job + diễn tập khôi phục | Backup job xanh không chứng minh restore thành công |
-| DR readiness | Theo dõi dependency và test theo kịch bản/chu kỳ | Không có kịch bản nào chứng minh mọi sự cố có thể xảy ra |
+| API authorization | Per-request enforcement + periodic/on-change tests | Tests must cover critical routes and roles |
+| IAM privilege changes | Event-driven + periodic reconciliation | Events can be lost; reconciliation verifies |
+| Cloud public exposure | Preventive policy + config events + periodic scans | Scans do not replace enforcement at change time |
+| Log pipeline health | Heartbeat, synthetic events, source-to-destination checks | Low event count on dashboard may be normal or source loss |
+| Vulnerability backlog | On-change/image scans + risk-appropriate schedule | Must know unscanned assets and running versions |
+| Access recertification | Periodic workflow + overdue/revocation monitoring | Cannot conclude reviewed before due date |
+| Backup/restore | Continuous job monitoring + recovery drills | Green backup job does not prove restore succeeds |
+| DR readiness | Dependency monitoring and scenario/periodic tests | No single scenario proves every possible incident |
 
-Ví dụ, **network exposure** có thể tạo tác động lớn ngay khi cấu hình thay đổi. Kiểm tra mỗi 24 giờ tạo cửa sổ sai lệch không phù hợp với nhiều hệ thống production. Trong khi đó, **đánh giá hiệu quả access review hàng quý** không thể hợp lý hóa bằng quét từng phút nếu hành động nghiệp vụ có tần suất theo kỳ.
+For example, **network exposure** can cause severe impact immediately upon configuration change. Checking every 24 hours leaves an unsuitable drift window for many production systems. Meanwhile, **evaluating quarterly access review effectiveness** cannot be justified by minute-by-minute scans if the business action occurs periodically.
 
-Nên công bố các kỳ đo, mục tiêu phát hiện, điều kiện giám sát không hoạt động và mức rủi ro của thời gian mù. Không nên dùng chữ “real-time” nếu dữ liệu thực tế được làm mới sau nhiều giờ.
+Publish measurement periods, detection targets, conditions when monitoring is inactive, and blind-spot risk levels. Avoid the term "real-time" if data actually refreshes hours later.
 
-## 9. Preventive controls và policy-as-code
+## 9. Preventive Controls and Policy-as-Code
 
-**Policy-as-code** biểu diễn một phần tiêu chí bảo mật thành điều kiện có thể kiểm tra bằng máy. Nó có thể được đặt ở:
+**Policy-as-code** expresses part of security criteria as machine-checkable conditions. It can be placed at:
 
-- **Pre-commit/CI:** kiểm tra IaC, secret leakage, dependency, security test trước merge.
-- **Build/release gate:** ngăn artifact hoặc configuration không đáp ứng security requirement.
-- **Deployment/admission:** từ chối workload thiếu control được yêu cầu, như pod chạy đặc quyền trái policy.
-- **Cloud/IAM control plane:** hạn chế tạo resource public hoặc thay IAM policy vượt phạm vi.
-- **Application runtime:** thực thi authorization/validation cho từng thao tác.
+- **Pre-commit/CI:** checks IaC, secret leakage, dependencies, security tests before merge.
+- **Build/release gate:** blocks artifacts or configurations failing security requirements.
+- **Deployment/admission:** rejects workloads lacking required controls, such as privileged pods violating policy.
+- **Cloud/IAM control plane:** restricts creating public resources or modifying IAM policies out of scope.
+- **Application runtime:** enforces authorization/validation on each operation.
 
-Cần phân biệt **code đã được kiểm tra** với **trạng thái runtime**. Một policy gate PASS ở CI không ngăn thao tác thủ công về sau làm lệch cấu hình, nếu không có enforcement và monitoring bổ sung.
+Distinguish **checked code** from **runtime state**. A passing CI policy gate does not stop subsequent manual changes from drifting configuration unless supplementary enforcement and monitoring exist.
 
-### 9.1. Ví dụ policy tạo storage
+### 9.1. Storage Creation Policy Example
 
 ~~~text
 Control objective:
-  Dữ liệu nhạy cảm không được lưu trong object storage công khai.
+  Sensitive data must not be stored in public object storage.
 
-Policy gate trước deploy:
+Pre-deploy policy gate:
   IF resource.data_classification == "sensitive"
      AND (resource.public_access_enabled
           OR resource.encryption_at_rest_disabled):
       DENY deployment
 
 Post-deploy check:
-  Inventory tất cả sensitive storage resources.
-  So sánh policy thực tế với baseline.
-  Đánh giá từng resource: PASS / FAIL / UNKNOWN.
-  Kiểm tra sự kiện đổi policy và account mới.
+  Inventory all sensitive storage resources.
+  Compare actual policy against baseline.
+  Evaluate each resource: PASS / FAIL / UNKNOWN.
+  Check policy change events and new accounts.
 ~~~
 
-Đây là **pseudocode** để minh họa logic, không phải một rule có thể sao chép chạy production. Hệ thống thực cần xem policy inheritance, network access, resource-level và account-level restrictions, object ACL, signed URL, alternate access path và ngoại lệ đã được duyệt.
+This is **pseudocode** illustrating logic, not a rule to copy into production. Real systems must consider policy inheritance, network access, resource-level and account-level restrictions, object ACLs, signed URLs, alternate access paths, and approved exceptions.
 
-### 9.2. Guardrails để tránh ngăn sai
+### 9.2. Guardrails Against False Blocking
 
-- Thử chính sách với cả **trường hợp đúng** và **trường hợp sai** trước khi áp dụng.
-- Kiểm tra route đặc quyền, khẩn cấp và đường DR được phép.
-- Xác định control owner và quy trình cập nhật policy khi yêu cầu đổi.
-- Ghi log mọi lần deny và lý do, nhưng không đưa secret/dữ liệu nhạy cảm vào log.
-- Có cơ chế xử lý false positive và emergency exception trong phạm vi, thời hạn, thẩm quyền.
-- Kiểm tra rằng chính pipeline/admission controller không thể bị bypass bởi một đường deploy khác.
+- Test policies against both **valid** and **invalid** cases before enforcing.
+- Verify privileged, emergency, and approved DR routes.
+- Define the control owner and policy update process when requirements change.
+- Log all denials and reasons without putting secrets/sensitive data into logs.
+- Maintain mechanisms for false positives and emergency exceptions with scope, expiry, and authority.
+- Verify that the pipeline/admission controller itself cannot be bypassed by another deploy path.
 
-## 10. Detective controls: phát hiện drift và sai lệch
+## 10. Detective Controls: Detecting Drift and Deviations
 
-**Drift** là việc trạng thái thực tế không còn khớp baseline hoặc điều kiện đã được phê duyệt. Drift có thể xảy ra do thao tác thủ công, tool tự động khác, update từ provider, điều chỉnh khẩn cấp hoặc thiếu đồng bộ.
+**Drift** is when actual state no longer matches the approved baseline or conditions. Drift can happen due to manual edits, other automation tools, provider updates, emergency adjustments, or out-of-sync states.
 
-### 10.1. Hai nguồn tín hiệu bổ trợ
+### 10.1. Two Complementary Signal Sources
 
-**State-based check** hỏi: trạng thái hiện tại có đáp ứng tiêu chí không?
+**State-based check** asks: does current state meet criteria?
 
-- Inventory cloud resources.
-- Policy config export.
-- Role assignment, KMS settings.
+- Cloud resource inventory.
+- Policy config exports.
+- Role assignments, KMS settings.
 - Network ingress configuration.
 
-**Event-based check** hỏi: đã có sự kiện nào thay đổi trạng thái hoặc gây hành vi cần theo dõi?
+**Event-based check** asks: have events changed state or triggered behaviors needing attention?
 
-- Principal được cấp admin role.
-- Bucket policy bị thay.
-- Audit logging bị tắt.
-- Secret được truy cập ngoài mẫu.
-- Artifact được triển khai qua đường không được phê duyệt.
+- Principal granted admin role.
+- Bucket policy modified.
+- Audit logging disabled.
+- Secret accessed outside pattern.
+- Artifact deployed via unapproved path.
 
-State check có thể phát hiện trạng thái sai đang tồn tại nhưng **không cho biết chính xác khi nào sai lệch bắt đầu**. Event log có thể chỉ ra thời điểm và chủ thể thay đổi, nhưng **có thể mất sự kiện**. Vì vậy kết hợp cả hai thường cho bằng chứng tốt hơn nếu các nguồn được kiểm tra đầy đủ.
+State checks detect existing misconfigurations but **do not pinpoint exactly when the deviation began**. Event logs indicate timing and actor, yet **can drop events**. Combining both generally yields stronger evidence if sources are thoroughly checked.
 
-### 10.2. Không biến “không thấy lỗi” thành “không có lỗi”
+### 10.2. Do Not Turn "No Errors Found" into "No Errors Exist"
 
-Một lần quét trả về 0 tài sản vi phạm có thể vì:
+A scan returning 0 violating assets could happen because:
 
-1. Thực sự không có tài sản vi phạm trong scope.
-2. Collector không có quyền đọc một cloud account.
-3. Inventory chỉ nhìn thấy tài sản có tag chuẩn và bỏ sót shadow assets.
-4. Rule đánh giá sai phiên bản API hoặc chưa nhận diện policy kế thừa.
-5. Query bị giới hạn thời gian hoặc pagination và mất trang.
-6. Job đã lỗi nhưng dashboard hiển thị kết quả cũ.
+1. There genuinely are no violating assets in scope.
+2. The collector lacks permission to read a cloud account.
+3. Inventory only sees standard-tagged assets and misses shadow assets.
+4. The rule evaluates the wrong API version or misses inherited policies.
+5. The query hit time limits or pagination and dropped pages.
+6. The job failed while the dashboard displays cached old results.
 
-Vì vậy **PASS chỉ có giá trị khi data-quality gates cũng PASS**. Nếu một account mất quyền thu thập hoặc inventory thiếu, kết quả nên là UNKNOWN/PARTIAL cho phần bị ảnh hưởng, không cộng vào mẫu số “đạt”.
+Therefore **PASS is valid only when data-quality gates also PASS**. If an account loses collection permissions or inventory is incomplete, the outcome should be UNKNOWN/PARTIAL for the affected portion, not added to the "compliant" denominator.
 
-## 11. Data quality: nền tảng của mọi tuyên bố assurance
+## 11. Data Quality: Foundation of Every Assurance Claim
 
-Độ tin cậy của monitoring phụ thuộc chất lượng dữ liệu. Một chương trình kiểm soát liên tục phải kiểm tra chính **đường thu thập bằng chứng**.
+Monitoring reliability depends on data quality. A continuous control program must check **the evidence collection path itself**.
 
-| Khía cạnh | Câu hỏi | Ví dụ kiểm tra |
+| Dimension | Question | Example Check |
 |---|---|---|
-| **Completeness** | Tất cả source/asset/identity bắt buộc có mặt? | So asset inventory, cloud account inventory, source heartbeat |
-| **Freshness** | Dữ liệu có đủ mới so với mục tiêu phát hiện? | Thời gian lần scan cuối, event lag |
-| **Integrity** | Dữ liệu có bị sửa/cắt mất sau thu thập? | Version, hash, storage append-only khi phù hợp |
-| **Accuracy** | Rule/query và cách diễn giải có đúng không? | Sample raw records, test fixtures, peer review |
-| **Reliability** | Collector có quyền và hoạt động nhất quán? | API failure, retry, rate-limit, pagination coverage |
-| **Time coherence** | Timestamp/timezone và clock drift có đúng? | UTC normalization, source clock health |
-| **Correlation** | Nguồn có chung điểm lỗi không? | Lineage of signals, independent cross-check |
-| **Traceability** | Kết luận nối được tới source, query, version và người duyệt? | Evidence ID, run ID, rule version |
+| **Completeness** | Are all mandatory sources/assets/identities present? | Compare asset inventory, cloud account inventory, source heartbeats |
+| **Freshness** | Is data fresh enough for detection targets? | Time of last scan, event lag |
+| **Integrity** | Was data altered/truncated after collection? | Versions, hashes, append-only storage where suitable |
+| **Accuracy** | Are rules/queries and interpretations right? | Sample raw records, test fixtures, peer review |
+| **Reliability** | Does collector have permissions and run consistently? | API failures, retries, rate-limits, pagination coverage |
+| **Time coherence** | Are timestamps/timezones and clock drift accurate? | UTC normalization, source clock health |
+| **Correlation** | Do sources share a single point of failure? | Lineage of signals, independent cross-checks |
+| **Traceability** | Do conclusions link to source, query, version, and reviewer? | Evidence ID, run ID, rule version |
 
-### 11.1. Heartbeat và synthetic evidence
+### 11.1. Heartbeats and Synthetic Evidence
 
-Với log pipeline, một cách kiểm tra có ích là **phát một sự kiện thử được phép** ở nguồn, rồi xác nhận đích đã nhận đủ field và alert đúng trong thời gian chấp nhận. Cần tránh dùng sự kiện thử gây ảnh hưởng hoặc làm lộ thông tin.
+For log pipelines, a helpful check is **emitting an authorized test event** at the source, then verifying the destination received all fields and alerted properly within acceptable latency. Avoid test events that cause operational impact or expose data.
 
-Nếu không có event thực trong một giờ, điều đó có thể hợp lý. **Một sự kiện synthetic có ID và timestamp** giúp xác nhận đường truyền vẫn hoạt động. Tuy vậy một synthetic event thành công **không chứng minh mọi loại sự kiện thật đều đầy đủ**, nên vẫn cần đối chiếu event taxonomy và nguồn quan trọng.
+Having zero real events in an hour can be normal. **A synthetic event with ID and timestamp** confirms the transport path works. Still, a successful synthetic event **does not prove all real event types are complete**, so reconciling event taxonomy and critical sources remains necessary.
 
-### 11.2. Xử lý khoảng trống lịch sử
+### 11.2. Handling Historical Gaps
 
-Giả sử nguồn log mất 12 giờ hôm qua, hôm nay pipeline đã hoạt động lại. Bằng chứng mới chỉ cho thấy **hiệu lực hiện tại**; nó không chứng minh có log đầy đủ của 12 giờ đã mất. Nếu không thể khôi phục dữ liệu từ nguồn khác, cần giữ **historical evidence gap** trong hồ sơ assurance/audit, đánh giá tác động và hành động khắc phục.
+Suppose a log source dropped for 12 hours yesterday, and today the pipeline works again. New evidence only shows **current effectiveness**; it does not prove complete logs for the lost 12 hours. If data cannot be recovered from other sources, preserve the **historical evidence gap** in assurance/audit records, assess impact, and take corrective action.
 
-Đổi từ FAIL/UNKNOWN của kỳ cũ thành PASS chỉ vì dashboard hôm nay xanh là làm sai sự thật về thời gian.
+Changing yesterday's FAIL/UNKNOWN to PASS just because today's dashboard is green misrepresents history.
 
-## 12. Evaluator: cách ra kết quả control có điều kiện
+## 12. Evaluator: Conditional Control Evaluation Logic
 
-Một evaluator phải trả lời **đúng criteria trên đúng population và cửa sổ thời gian**. Ví dụ một control IAM:
+An evaluator must test **the right criteria on the right population and time window**. Example IAM control:
 
 ~~~text
 Inputs:
@@ -337,105 +337,105 @@ Overall:
   all required identities meet criteria, and no material blocker exists.
 ~~~
 
-Đây là mã giả, không mô tả đầy đủ cơ chế IAM thực tế. Cần phân biệt user tương tác, service identity, break-glass, auth method được chấp nhận và các đường đăng nhập. **Không nên yêu cầu MFA dạng người dùng cho một machine identity chỉ để làm rule dễ viết**; control objective cho loại identity đó có thể là workload authentication và giới hạn credential tương ứng.
+This is pseudocode and does not capture all real IAM mechanisms. Distinguish interactive users, service identities, break-glass, accepted auth methods, and login paths. **Do not mandate human-style MFA on a machine identity just to simplify rules**; the control objective for that identity type may be workload authentication and corresponding credential restrictions.
 
-### 12.1. Kiểm tra rule engine
+### 12.1. Testing the Rule Engine
 
-Rule cần test như một thành phần phần mềm:
+Rules must be tested like software components:
 
-- Input hợp lệ/không hợp lệ; account mới, tài sản bị xóa, null fields.
-- Policy kế thừa và nhiều quyền tích lũy.
-- Pagination, retry, rate limits và duplicate events.
-- Ngoại lệ hết hạn hoặc không đủ thẩm quyền.
-- Log thiếu nguồn và kết quả stale.
-- Thay đổi phiên bản API hoặc schema.
-- Trường hợp đúng nhưng hiếm, để giảm false positive.
-- Trường hợp vi phạm đã biết, để phát hiện false negative.
+- Valid/invalid inputs; new accounts, deleted assets, null fields.
+- Policy inheritance and multiple accumulated permissions.
+- Pagination, retries, rate limits, and duplicate events.
+- Expired or unauthorized exceptions.
+- Missing log sources and stale results.
+- API version or schema changes.
+- Valid but rare edge cases, to reduce false positives.
+- Known violations, to catch false negatives.
 
-Một rule báo 100% PASS nhưng chưa từng được kiểm tra bằng một **vi phạm giả lập có kiểm soát** có thể không chứng minh được khả năng phát hiện.
+A rule reporting 100% PASS that has never been tested with a **controlled simulated violation** cannot prove detection capability.
 
-## 13. Continuous correction: từ phát hiện đến hành động
+## 13. Continuous Correction: From Detection to Action
 
-Không phải mọi sai lệch nên được sửa tự động. Cần phân loại theo mức nguy hiểm của **cả tình trạng sai và hành động sửa**.
+Not every deviation should be fixed automatically. Classify by the risk of **both the misconfiguration and the fix action**.
 
-| Tình huống | Phản ứng thường phù hợp | Kiểm tra sau hành động |
+| Situation | Usually Appropriate Response | Post-Action Check |
 |---|---|---|
-| IaC định tạo storage public trái policy | Chặn ngay trước deploy | Kiểm tra resource không được tạo sai và ticket có lý do |
-| Một tài khoản cũ còn quyền ngoài chính sách | Tạo incident/finding, thu hồi theo quyền hạn và rủi ro | IAM export và login verification; root-cause review |
-| Role production bị mở rộng quyền | Alert khẩn, xem xét containment/rollback policy | Đối chiếu cả những service cần quyền hợp lệ |
-| Logging collector mất dữ liệu | Khôi phục pipeline, bảo toàn evidence và đánh giá gap | Test source-to-SIEM, alert pipeline failure |
-| Config drift của DNS/DR | Xác nhận owner, đánh giá tác động, change/rollback có kiểm soát | Kiểm tra availability, integrity và security controls |
-| Backup restore thất bại | Tạo finding và CAP, thử lại theo kế hoạch | Restore data, application, IAM/KMS, RTO/RPO |
+| IaC tries to create policy-violating public storage | Block before deploy | Verify resource not wrongly created and ticket has rationale |
+| Legacy account retains out-of-policy privileges | Open incident/finding, revoke per authority and risk | IAM export and login verification; root-cause review |
+| Production role permissions expanded | Urgent alert, consider containment/policy rollback | Cross-check services needing legitimate permissions |
+| Logging collector drops data | Restore pipeline, preserve evidence, and assess gap | Source-to-SIEM test, pipeline failure alert |
+| DNS/DR config drift | Confirm owner, assess impact, controlled change/rollback | Check availability, integrity, and security controls |
+| Backup restore fails | Open finding and CAP, retry per plan | Restore data, application, IAM/KMS, RTO/RPO |
 
-### 13.1. Tự động sửa có rủi ro
+### 13.1. Auto-Remediation Carries Risks
 
-Bot tự thu hồi admin role có thể vô tình thu hồi quyền của emergency operator khi đang có sự cố. Bot tự đổi network policy có thể làm mất đường quản trị hoặc ngắt payment workflow.
+An auto-revoking admin bot might accidentally revoke an emergency operator's access during an incident. A bot changing network policies might sever management paths or break payment workflows.
 
-Nếu dùng auto-remediation, nên có:
-- **Định danh rõ** policy và tài sản bị ảnh hưởng.
-- **Phân tích tác động trước khi thực hiện** với hành động có khả năng gián đoạn.
-- **Dry-run/simulation** và approval cho nhóm rủi ro cao.
-- **Idempotency** để không nhân đôi side effects.
-- **Giới hạn blast radius** và tốc độ sửa.
-- **Kill switch** và rollback/forward fix đã được kiểm tra.
-- **Log/quyết định có thể audit**, cùng kịch bản lỗi.
-- **Retest** để chứng minh đã sửa đúng tiêu chí.
+If using auto-remediation, establish:
+- **Clear identification** of affected policies and assets.
+- **Pre-execution impact analysis** for potentially disruptive actions.
+- **Dry-run/simulation** and approval for high-risk groups.
+- **Idempotency** to avoid duplicating side effects.
+- **Blast radius** and remediation rate limits.
+- **Kill switch** and tested rollback/forward fix.
+- **Auditable decision/action logs**, plus failure scenarios.
+- **Retesting** to prove criteria are satisfied after remediation.
 
-**Một ticket chuyển Closed do automation không đồng nghĩa control đã được xác minh hiệu lực.** Phải có bằng chứng của trạng thái sau sửa và, khi cần, review độc lập.
+**A ticket marked Closed by automation does not mean control effectiveness is verified.** Evidence of the post-fix state and, where required, independent review are needed.
 
-## 14. Ngoại lệ, sai lệch chưa duyệt và risk acceptance
+## 14. Exceptions, Unapproved Deviations, and Risk Acceptance
 
-Kiểm soát liên tục thường phát hiện những tài sản chưa thể đáp ứng baseline trong một khoảng thời gian. Cần phân biệt:
+Continuous controls often find assets temporarily unable to meet baselines. Distinguish:
 
-- **UNAPPROVED DEVIATION:** sai lệch chưa có quyết định hợp lệ; không được coi tuân thủ.
-- **APPROVED EXCEPTION:** quyết định cho sai khác **trong một phạm vi, thời hạn và điều kiện** được phê duyệt.
-- **RISK ACCEPTED:** người có thẩm quyền chấp nhận rủi ro còn lại, không đồng nghĩa control kỹ thuật đạt.
-- **FALSE POSITIVE:** rule đã được chứng minh đánh giá nhầm; cần sửa logic/evidence.
-- **NOT APPLICABLE:** yêu cầu thực sự không áp dụng theo tiêu chí; cần căn cứ.
-- **REMEDIATED:** đã sửa điều kiện sai và có retest phù hợp.
+- **UNAPPROVED DEVIATION:** deviation lacking a valid decision; never treated as compliant.
+- **APPROVED EXCEPTION:** decision allowing deviation **within an approved scope, duration, and conditions**.
+- **RISK ACCEPTED:** authorized acceptance of residual risk, not equivalent to technical control pass.
+- **FALSE POSITIVE:** rule proven to mis-evaluate; fix logic/evidence.
+- **NOT APPLICABLE:** requirement genuinely does not apply per criteria; requires basis.
+- **REMEDIATED:** faulty condition fixed and properly retested.
 
-Một exception record thường gồm **control, asset/identity, environment, allowed deviation, effective/expires, risk owner, approver, compensating controls, CAP, monitoring và re-review trigger**.
+An exception record typically includes **control, asset/identity, environment, allowed deviation, effective/expires, risk owner, approver, compensating controls, CAP, monitoring, and re-review triggers**.
 
-Nếu exception duyệt cho hai host nhưng autoscaling tạo host thứ ba, host mới **không tự được hưởng ngoại lệ**. Evaluator cần kết hợp kiểm tra asset scope, validity, điều kiện và thẩm quyền; không chỉ kiểm tra một ID trong allowlist rồi bỏ qua mọi vi phạm.
+If an exception approves two hosts but autoscaling creates a third, the new host **does not automatically inherit the exception**. Evaluators must check asset scope, validity, conditions, and authority—not merely match an ID in an allowlist and ignore violations.
 
-**Ngoại lệ nội bộ không thể tự xóa yêu cầu pháp luật, hợp đồng hoặc tiêu chuẩn bên ngoài không cho phép miễn trừ.** Trong chương trình assurance cần ghi rõ nghĩa vụ nào vẫn chưa đáp ứng dù đã có quyết định nội bộ.
+**Internal exceptions cannot override legal, contractual, or external standard obligations that disallow waivers.** Assurance programs must clearly note which obligations remain unmet despite internal decisions.
 
-## 15. Ownership: ai chịu trách nhiệm ở từng mắt xích?
+## 15. Ownership: Who Is Accountable at Each Link?
 
-Không nên để việc “tool báo FAIL” thành câu chuyện không ai sở hữu. Một mô hình trách nhiệm:
+Never let "tool reported FAIL" become an unowned issue. An accountability model:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Business/service owner** | Mục tiêu nghiệp vụ, mức tác động và quyết định residual risk trong thẩm quyền |
-| **Control owner** | Định nghĩa control objective, criteria, scope, exception và cách xử lý |
-| **Security engineering / platform** | Triển khai preventive controls, evaluators, inventory/telemetry |
-| **SOC/detection engineering** | Rule phát hiện, cảnh báo, triage, threat coverage và phản ứng |
-| **SRE/operations** | Availability, change, incident, phục hồi, vận hành pipeline và rollback |
-| **GRC/risk** | Mapping policy, exception register, overdue, audit trail, thẩm quyền phê duyệt |
-| **Independent reviewer / auditor** | Phản biện logic, kiểm tra bằng chứng, đánh giá hiệu quả và closure theo phạm vi |
-| **Data/privacy owner** | Phân loại dữ liệu, quyền riêng tư, sử dụng và bảo vệ evidence nhạy cảm |
+| **Business/service owner** | Business objectives, impact levels, and residual risk decisions within authority |
+| **Control owner** | Define control objectives, criteria, scope, exceptions, and handling |
+| **Security engineering / platform** | Implement preventive controls, evaluators, inventory/telemetry |
+| **SOC/detection engineering** | Detection rules, alerts, triage, threat coverage, and response |
+| **SRE/operations** | Availability, changes, incidents, recovery, pipeline operations, and rollback |
+| **GRC/risk** | Policy mapping, exception register, overdue tracking, audit trail, approval authority |
+| **Independent reviewer / auditor** | Challenge logic, inspect evidence, assess effectiveness and scoped closure |
+| **Data/privacy owner** | Data classification, privacy, usage, and protection of sensitive evidence |
 
-Tối thiểu cần một **accountable owner** cho từng control và một owner cho việc sửa từng finding. Người tự tạo rule có thể kiểm thử nội bộ, nhưng một kết luận assurance quan trọng nên có review phù hợp mức độc lập yêu cầu. Không nên giao mọi quyền định nghĩa, thực thi, sửa, phê duyệt exception và xác nhận đóng cho cùng một vai trò mà không có giám sát.
+At minimum, assign one **accountable owner** per control and one owner for fixing each finding. Rule authors may run internal tests, but critical assurance conclusions should receive review commensurate with required independence. Do not give definition, execution, fixing, exception approval, and closure verification to the same role without oversight.
 
-## 16. Bằng chứng liên tục: ghi gì để kiểm toán được?
+## 16. Continuous Evidence: What to Record for Auditability?
 
-Một bản ghi evidence không chỉ có nhãn PASS/FAIL. Nên ghi:
+An evidence record is more than a PASS/FAIL label. Record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Control/requirement ID | Tiêu chí đang được kiểm tra và phiên bản |
-| Run ID / event ID | Nhận diện lần kiểm tra hoặc sự kiện |
-| Timestamp, window | Khi nào, cho khoảng thời gian nào |
-| Population & denominator | Tập asset/identity đã được kiểm tra |
+| Control/requirement ID | Criteria checked and version |
+| Run ID / event ID | Identifies check run or event |
+| Timestamp, window | When, and for what time span |
+| Population & denominator | Set of assets/identities evaluated |
 | Data quality status | Coverage/freshness/completeness/collector health |
-| Result | PASS, FAIL, UNKNOWN, EXCEPTED theo quy tắc |
+| Result | PASS, FAIL, UNKNOWN, EXCEPTED per rules |
 | Source & method | API, query, config snapshot, test script, rule version |
-| Evidence references | Liên kết tới raw data, manifest, test report |
-| Exceptions/findings | Ngoại lệ có điều kiện, CAP, incident, remediation ID |
-| Owner/reviewer | Người chịu trách nhiệm và người thẩm tra |
-| Retention/integrity | Quyền truy cập, version, kiểm tra thay đổi, thời hạn lưu |
+| Evidence references | Links to raw data, manifest, test report |
+| Exceptions/findings | Conditional exceptions, CAP, incident, remediation ID |
+| Owner/reviewer | Accountable party and verifier |
+| Retention/integrity | Access permissions, versions, tamper checks, retention period |
 
-### 16.1. Ví dụ một evidence record
+### 16.1. Example Evidence Record
 
 ~~~yaml
 evidence_record:
@@ -477,353 +477,353 @@ evidence_record:
   review_status: PENDING
 ~~~
 
-**Toàn bộ mã, con số, thời gian, ID và đường dẫn là dữ liệu giả định.** Việc có một file YAML ghi “completeness_review: PASS” không tự chứng minh nguồn đủ. Người đánh giá phải kiểm tra inventory, phép truy vấn, log nguồn và các hiện vật tham chiếu. Trong ví dụ, hai trường hợp ngoại lệ **không được cộng thành compliant**; hai trường hợp FAIL vẫn khiến control chưa đạt trong phạm vi yêu cầu.
+**All IDs, numbers, times, identifiers, and paths are fictional data.** A YAML file stating "completeness_review: PASS" does not by itself prove complete sources. Assessors must check inventory, query permissions, source logs, and referenced artifacts. In this example, the two exceptions **are not added into compliant**; the two FAIL cases still keep the control unmet within scope.
 
-### 16.2. Privacy và bảo mật evidence
+### 16.2. Evidence Privacy and Security
 
-Evidence của IAM, log hoặc vulnerability có thể tiết lộ tài khoản, host, đường mạng, secrets, thông tin người dùng và điểm yếu bảo mật. Cần phân quyền theo mục đích, giảm dữ liệu không cần thiết, giữ audit trail, kiểm soát retention và truy xuất qua reference ID.
+IAM, log, or vulnerability evidence can reveal accounts, hosts, network paths, secrets, user info, and security weaknesses. Enforce purpose-based access control, data minimization, audit trails, retention controls, and access via reference IDs.
 
-Hash hoặc chữ ký có thể giúp phát hiện tệp bị thay đổi sau khi lưu; **không chứng minh nguồn dữ liệu vốn đúng và đầy đủ**. Những báo cáo chia sẻ rộng nên hiển thị summary được phép, không nhúng credential hay danh sách tài sản dễ bị khai thác.
+Hashes or signatures help detect post-storage file tampering; **they do not prove the underlying source data was originally accurate and complete**. Broadly shared reports should display authorized summaries without embedding credentials or exploitable asset lists.
 
-## 17. Metrics cho kiểm soát liên tục
+## 17. Metrics for Continuous Controls
 
-Metrics cần hỗ trợ ra quyết định và có định nghĩa mẫu số/chỉ tiêu rõ ràng.
+Metrics must support decisions and clearly define denominators and criteria.
 
-| Chỉ số | Cách hiểu | Giới hạn |
+| Metric | Interpretation | Limitation |
 |---|---|---|
-| **Verified control coverage** | Tỷ lệ tài sản/luồng trong population đã được đánh giá với evidence đủ | Population thiếu làm tỷ lệ đẹp giả |
-| **Current control failure count** | Số đối tượng đang không đạt control | Cần xét mức rủi ro và mức nghiêm trọng của từng đối tượng |
-| **Detection latency** | Thời gian từ lúc sai lệch bắt đầu tới lúc hệ thống ghi nhận phát hiện | Thời điểm bắt đầu có thể không biết nếu mất log |
-| **Time to containment/remediation** | Thời gian tới khi giảm phơi nhiễm hoặc sửa và xác minh | Containment không bằng verified closure |
-| **Evidence freshness** | Độ trễ nguồn, lần đánh giá cuối và kỳ còn hiệu lực | Data mới nhưng nguồn không đầy đủ vẫn yếu |
-| **Unknown / no-evidence count** | Số đối tượng không thể kết luận | Không nên loại khỏi mẫu số để “tăng compliance” |
-| **Exception age / overdue** | Ngoại lệ kéo dài và số lần gia hạn | Exception đã duyệt vẫn là rủi ro tồn đọng |
-| **Repeat finding rate** | Sai lệch tái diễn sau closure | Có thể do root cause chưa xử lý hoặc drift |
-| **Control test reliability** | Tỷ lệ job/test chạy thành công và phát hiện fixture vi phạm | Test pass rate không bằng xác suất an toàn |
-| **False positive / false negative review** | Chất lượng rule và chi phí triage | False negative khó thấy nếu không chủ động test |
-| **Source-health coverage** | Tỷ lệ nguồn quan trọng có heartbeat/reconciliation | Cần biết danh mục nguồn kỳ vọng đầy đủ |
+| **Verified control coverage** | Share of in-population assets/flows evaluated with sufficient evidence | Incomplete population inflates the ratio |
+| **Current control failure count** | Count of objects currently failing the control | Must weigh each object's risk and severity |
+| **Detection latency** | Time from deviation start to system recording detection | Start time may be unknown if logs were lost |
+| **Time to containment/remediation** | Time to exposure reduction or fix and verification | Containment does not equal verified closure |
+| **Evidence freshness** | Source lag, last evaluation, and remaining validity | Fresh data from incomplete sources remains weak |
+| **Unknown / no-evidence count** | Objects that cannot be concluded | Never drop from denominator to "boost compliance" |
+| **Exception age / overdue** | Long-lived exceptions and renewal counts | Approved exceptions remain residual risk |
+| **Repeat finding rate** | Deviations recurring after closure | May indicate unaddressed root cause or drift |
+| **Control test reliability** | Rate of jobs/tests succeeding and catching violation fixtures | Test pass rate is not safety probability |
+| **False positive / false negative review** | Rule quality and triage cost | False negatives are hard to spot without proactive testing |
+| **Source-health coverage** | Share of critical sources with heartbeats/reconciliation | Requires a complete expected-source catalog |
 
-### 17.1. Ví dụ cách diễn giải có trách nhiệm
+### 17.1. Responsible Interpretation Example
 
-Giả sử có **120 identity** trong population đã xác minh:
-- 116 đáp ứng control.
-- 2 vi phạm không có ngoại lệ.
-- 2 có ngoại lệ đúng thẩm quyền, còn hiệu lực và có điều kiện bù trừ.
+Suppose there are **120 identities** in the verified population:
+- 116 meet the control.
+- 2 violate without exceptions.
+- 2 hold properly authorized, active exceptions with compensating conditions.
 
-Có thể báo **116/120 đáp ứng trực tiếp tiêu chí**, **2/120 vi phạm**, **2/120 có ngoại lệ**, kèm trạng thái giám sát. Không nên công bố “118/120 compliant” chỉ bằng cách cộng ngoại lệ vào PASS nếu control requirement vẫn chưa được đáp ứng.
+You can report **116/120 directly meeting criteria**, **2/120 violating**, **2/120 excepted**, alongside monitoring status. Do not state "118/120 compliant" by adding exceptions into PASS if the control requirement remains unmet.
 
-Nếu còn **10 identity không được thu thập** từ một cloud account ngoài danh mục, mẫu số 120 chưa phải toàn population; mọi tỷ lệ phải bị đánh dấu **incomplete/unknown**, không dùng làm tuyên bố assurance toàn production.
+If **10 identities go uncollected** from an unlisted cloud account, 120 is not the full population; all percentages must be marked **incomplete/unknown**, never used as full-production assurance claims.
 
-### 17.2. Metrics không thay thế đánh giá rủi ro
+### 17.2. Metrics Do Not Replace Risk Assessment
 
-Một sai lệch IAM trên principal có quyền toàn account có thể quan trọng hơn hàng trăm sai lệch tag của tài sản thử nghiệm. Báo cáo nên phân nhóm theo **severity, asset criticality, data classification, control objective và thời gian phơi nhiễm**. Không dùng tỷ lệ trung bình để che blocker trọng yếu.
+One IAM deviation on a principal with full-account privileges can outweigh hundreds of tagging deviations on test assets. Reports should segment by **severity, asset criticality, data classification, control objective, and exposure duration**. Never let averages mask critical blockers.
 
-## 18. Vận hành khi detector sai hoặc pipeline hỏng
+## 18. Operating When Detectors Are Wrong or Pipelines Break
 
-Continuous assurance cần khả năng tự phát hiện **hỏng cơ chế đo**.
+Continuous assurance must be able to detect **measurement failures itself**.
 
-### 18.1. Khi có false positive
+### 18.1. When False Positives Occur
 
-Ví dụ rule cảnh báo mọi account thiếu MFA, kể cả service principal chỉ dùng workload identity không có interactive login. Đây có thể là **lỗi định nghĩa population**, không phải security finding thực.
+For example, a rule alerts on every account missing MFA, including service principals using workload identity with no interactive login. This may be a **population definition bug**, not a real security finding.
 
-Cách xử lý:
-1. Kiểm tra control criteria và type của identity.
-2. Xác nhận nguồn dữ liệu và hành vi thực.
-3. Ghi quyết định false positive có evidence và người kiểm tra.
-4. Sửa rule, thêm positive/negative fixtures.
-5. Chạy lại toàn population, kiểm tra các finding liên quan.
-6. Không xóa lịch sử kết quả cũ mà không có trace.
+Handling:
+1. Check control criteria and identity type.
+2. Confirm source data and actual behavior.
+3. Record the false-positive decision with evidence and reviewer.
+4. Fix the rule, add positive/negative fixtures.
+5. Re-run across the full population and check related findings.
+6. Do not delete historical results without a trace.
 
-### 18.2. Khi có false negative
+### 18.2. When False Negatives Occur
 
-Detector không báo một bucket đã public vì query bỏ qua resource thuộc region mới. Đây là khoảng trống nghiêm trọng hơn dashboard cho thấy; cần:
-- Mở finding về coverage của tool và đánh giá các control có liên quan.
-- Xác định thời kỳ mất bảo đảm và tài sản bị ảnh hưởng.
-- Sửa inventory/query, thêm fixtures cho region mới.
-- Thu thập lại bằng chứng nếu có thể, xử lý các vi phạm thực.
-- Rà soát những kết luận PASS trước đó có phụ thuộc nguồn lỗi này.
+A detector fails to report a public bucket because its query skips resources in a new region. This is a more serious gap than the dashboard suggests; you must:
+- Open a finding on tool coverage and evaluate related controls.
+- Determine the lost-assurance window and affected assets.
+- Fix inventory/queries and add fixtures for the new region.
+- Re-collect evidence where feasible and handle real violations.
+- Review prior PASS conclusions that relied on the faulty source.
 
-### 18.3. Khi nguồn dữ liệu không hoạt động
+### 18.3. When Data Sources Go Down
 
-Nếu collector mất quyền IAM read hoặc một account API timeout, **không suy ra không còn vi phạm**. Đánh dấu nguồn/đối tượng UNKNOWN, phát cảnh báo riêng về monitoring health, áp dụng biện pháp kiểm soát tạm theo mức rủi ro và khôi phục pipeline.
+If a collector loses IAM read access or an account API times out, **do not infer that violations stopped**. Mark the source/targets UNKNOWN, raise a dedicated monitoring-health alert, apply temporary controls proportional to risk, and restore the pipeline.
 
-Một chương trình control liên tục đáng tin phải có **monitoring of the monitor**; nhưng vòng kiểm tra đó cũng cần đánh giá tính đầy đủ, không tạo chuỗi niềm tin vô hạn.
+A trustworthy continuous control program needs **monitoring of the monitor**; yet that check loop must also be evaluated for completeness without creating an infinite chain of trust.
 
-## 19. Continuous controls trong SDLC và release
+## 19. Continuous Controls in SDLC and Release
 
-Một hệ thống cần kiểm soát từ lúc thiết kế đến production.
+A system needs controls from design through production.
 
-### 19.1. Design và threat modeling
+### 19.1. Design and Threat Modeling
 
-- Security objectives và yêu cầu được chuyển thành control criteria.
-- Threat model xác định nơi enforcement cần xuất hiện và đường bypass có thể có.
-- Kiến trúc có owner, tài sản trọng yếu và data flow được kiểm kê.
-- Định nghĩa bằng chứng cần có ngay từ đầu, thay vì chờ audit mới tìm log.
+- Security objectives and requirements are translated into control criteria.
+- Threat models identify where enforcement must sit and possible bypass paths.
+- Architectures have owners, critical assets, and data flows inventoried.
+- Required evidence is defined upfront rather than scrambling for logs at audit time.
 
-### 19.2. Build và CI/CD
+### 19.2. Build and CI/CD
 
-- Kiểm tra dependency, secrets, IaC policy, unit/integration security tests.
-- Ánh xạ từng phép thử tới requirement/control, phiên bản source và artifact.
-- Test negative paths và policy failure cases.
-- Nếu gate bị bypass do emergency, phải có dấu vết, quyền hạn và review hậu thay đổi.
+- Check dependencies, secrets, IaC policies, unit/integration security tests.
+- Map each test to requirements/controls, source versions, and artifacts.
+- Test negative paths and policy failure cases.
+- If a gate is bypassed for an emergency, keep a trail, authority, and post-change review.
 
 ### 19.3. Release
 
-- Chốt release candidate và artifact digests.
-- Rà soát interaction risks giữa các thay đổi, không chỉ PR riêng lẻ.
-- Xác minh mandatory security gates và ngoại lệ có điều kiện.
-- Có staged rollout, kill switch, rollback/forward fix và monitoring plan.
+- Lock release candidates and artifact digests.
+- Review interaction risks across changes, not just individual PRs.
+- Verify mandatory security gates and conditional exceptions.
+- Maintain staged rollouts, kill switches, rollback/forward-fix, and monitoring plans.
 
 ### 19.4. Production
 
-- Enforcement đúng trust boundary.
-- State/event collection và kiểm tra source health.
-- Phát hiện drift, triage, incident response, CAP và retest.
-- Đánh giá lại khi account/region/route mới xuất hiện.
+- Enforcement at the right trust boundaries.
+- State/event collection and source health checks.
+- Drift detection, triage, incident response, CAP, and retesting.
+- Re-evaluate when new accounts/regions/routes appear.
 
-### 19.5. Audit và cải tiến
+### 19.5. Audit and Improvement
 
-- Trình bày chuỗi criteria → control → coverage → evidence → conclusion.
-- Đánh giá cả **design effectiveness** lẫn **operating effectiveness** trong phạm vi phù hợp.
-- Ghi finding/exception, root cause, owner, deadline và verification.
-- Dùng trend tái diễn và evidence gaps để cải tiến policy, tool và vận hành.
+- Present the chain: criteria → control → coverage → evidence → conclusion.
+- Evaluate both **design effectiveness** and **operating effectiveness** within appropriate scope.
+- Record findings/exceptions, root causes, owners, deadlines, and verification.
+- Use recurrence trends and evidence gaps to improve policies, tools, and operations.
 
-## 20. Case study: MFA đặc quyền và bảo vệ storage trên nhiều cloud account
+## 20. Case Study: Privileged MFA and Storage Protection Across Multiple Cloud Accounts
 
-**Toàn bộ dữ liệu và thời gian sau đây là giả định học tập.**
+**All data and timestamps below are fictional learning scenarios.**
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một nền tảng SaaS dùng **4 cloud account production** thuộc hai region. Có **120 human identities** được phân loại là có quyền đặc biệt theo policy; hệ thống có object storage lưu báo cáo khách hàng. Nhóm bảo mật muốn hỗ trợ hai mục tiêu:
+A SaaS platform uses **4 production cloud accounts** across two regions. There are **120 human identities** classified as privileged per policy; the system uses object storage for customer reports. The security team wants to support two objectives:
 
-- **C1 — Privileged authentication:** mọi tài khoản đặc quyền tương tác trong population phải dùng phương pháp xác thực mạnh theo security policy khi login; ngoại lệ chỉ có hiệu lực với phạm vi và thời hạn đã duyệt.
-- **C2 — Sensitive storage exposure:** mọi bucket/object store có dữ liệu nhạy cảm trong inventory phải không cho phép truy cập công khai trái policy và có logging thay đổi trạng thái quan trọng.
+- **C1 — Privileged authentication:** all interactive privileged accounts in the population must use strong authentication per security policy upon login; exceptions apply only within approved scope and expiry.
+- **C2 — Sensitive storage exposure:** all buckets/object stores holding sensitive data in inventory must prohibit unauthorized public access and log critical state changes.
 
-Ban đầu, tổ chức kiểm tra thủ công hàng tháng. Một lần audit cho thấy 2 identity đi qua luồng cấp quyền khẩn cấp không chịu policy MFA, một bucket được mở public trong 45 phút và một account mới không có trong danh sách scan.
+Initially, the organization ran monthly manual checks. One audit revealed 2 identities went through an emergency provisioning flow bypassing MFA policy, one bucket was left public for 45 minutes, and one new account was missing from the scan list.
 
-### 20.2. Thiết kế control loop
+### 20.2. Control Loop Design
 
-| Thành phần | C1: Privileged IAM | C2: Sensitive storage |
+| Component | C1: Privileged IAM | C2: Sensitive Storage |
 |---|---|---|
-| Preventive | Enforce MFA/authn tại IdP và IAM admission phù hợp identity type | Policy chặn public exposure ở nơi hỗ trợ |
-| Population | Privileged identities từ account inventory + IdP/IAM | Storage inventory từ mọi account/region và data classification |
-| Event signals | Role grant, policy change, emergency provisioning | Bucket policy/ACL, public exposure/config events |
-| State check | Định kỳ đối chiếu role và authn enforcement | Định kỳ đánh giá config thực tế |
-| Synthetic tests | Test an toàn đường login và cấp quyền đặc biệt | Test cấu hình đã chọn bằng policy evaluation phù hợp |
-| Data quality | 4/4 account được thu thập, loại identity rõ, timestamp đủ | Coverage từng account/region, pagination, tag/classification |
-| Response | Finding IAM, containment, CAP sửa workflow | Hạn chế public exposure an toàn, incident triage nếu có truy cập |
-| Verification | Retest luồng thường/khẩn cấp và hoạt động IAM | Policy recheck, log changes, đánh giá dữ liệu có thể bị lộ |
-| Reporting | PASS/FAIL/EXCEPTED/UNKNOWN theo identity | PASS/FAIL/UNKNOWN theo storage resource |
+| Preventive | Enforce MFA/authn at IdP and IAM admission matched to identity type | Policy blocking public exposure where supported |
+| Population | Privileged identities from account inventory + IdP/IAM | Storage inventory from all accounts/regions and data classification |
+| Event signals | Role grants, policy changes, emergency provisioning | Bucket policy/ACL, public exposure/config events |
+| State check | Periodically reconcile roles and authn enforcement | Periodically evaluate actual config |
+| Synthetic tests | Safe tests of login paths and privileged grants | Policy evaluation tests on selected configs |
+| Data quality | 4/4 accounts collected, identity types clear, complete timestamps | Coverage per account/region, pagination, tags/classification |
+| Response | IAM finding, containment, CAP to fix workflow | Safely restrict public exposure, incident triage if accessed |
+| Verification | Retest normal/emergency flows and IAM activity | Policy recheck, log changes, assess potential data exposure |
+| Reporting | PASS/FAIL/EXCEPTED/UNKNOWN per identity | PASS/FAIL/UNKNOWN per storage resource |
 
-### 20.3. Kết quả giả định ở vòng đầu
+### 20.3. Fictional Initial-Round Results
 
-Lần đánh giá đầu cho thấy:
-- 116/120 identity PASS.
-- 2/120 vi phạm yêu cầu MFA ở đường login tương tác.
-- 2/120 có ngoại lệ khẩn cấp được phê duyệt đúng nhưng sắp hết hạn.
-- 3/4 cloud account gửi trạng thái storage đầy đủ; cloud account thứ tư bị collector từ chối quyền đọc.
-- Từ nguồn event, một bucket thuộc account thứ tư đã được đổi policy nhưng không có snapshot để biết trạng thái hiện tại.
+The first evaluation shows:
+- 116/120 identities PASS.
+- 2/120 violate MFA requirement on interactive login paths.
+- 2/120 have properly approved emergency exceptions nearing expiration.
+- 3/4 cloud accounts deliver full storage state; the fourth account returns read-access denied to the collector.
+- Event sources show a bucket in the fourth account had a policy change, but no snapshot exists to confirm current state.
 
-**Đánh giá đúng:**
-- C1 chưa đạt trên ít nhất 2 identity, dù phần lớn population PASS.
-- C2 **NOT DEMONSTRATED** ở cấp toàn production, vì nguồn thứ tư thiếu coverage; không được báo “0 bucket public” trên toàn hệ thống.
-- Ngoại lệ của 2 identity cần theo dõi hạn và điều kiện, không gộp vào PASS.
-- Data-quality failure của cloud account thứ tư cần ticket/escalation riêng, vì nó làm suy yếu kết luận assurance.
+**Accurate Assessment:**
+- C1 fails on at least 2 identities, even though most of the population passes.
+- C2 is **NOT DEMONSTRATED** across full production because the fourth source lacks coverage; do not report "0 public buckets" system-wide.
+- The 2 identity exceptions require tracking expiry and conditions, not folding into PASS.
+- The fourth cloud account's data-quality failure needs a separate ticket/escalation because it undermines the assurance conclusion.
 
-### 20.4. Phân tích nguyên nhân và CAP
+### 20.4. Root-Cause Analysis and CAP
 
-Đội IAM xác định workflow cấp quyền khẩn cấp tạo principal trước khi enforcement policy được gắn, và khi đồng bộ lỗi thì không có bước kiểm tra hậu cấp. Đội cloud xác định role của collector chưa cập nhật quyền đọc khi account mới được onboard.
+The IAM team determines the emergency provisioning workflow creates the principal before attaching the enforcement policy, and when synchronization fails, no post-provisioning check runs. The cloud team finds the collector role was not granted read permissions when the new account was onboarded.
 
-CAP mẫu:
+Sample CAP:
 
-| Action | Owner giả định | Tiêu chí kiểm chứng |
+| Action | Fictional Owner | Verification Criteria |
 |---|---|---|
-| A1: hạn chế hai đường login chưa bảo vệ | IAM Ops | Trạng thái quyền và login test có evidence |
-| A2: sửa workflow khẩn cấp, fail closed khi policy chưa áp | IAM Engineering | Test luồng lỗi/success, không có bypass |
-| A3: kiểm tra lại toàn bộ privileged population | IAM Governance | 4/4 account + IdP mapping đủ nguồn và role |
-| A4: sửa onboarding/permissions của collector | Cloud Platform | 4/4 account được đọc, pagination đầy đủ |
-| A5: đánh giá bucket có sự kiện đổi policy | Security Operations | Config history, event timing, data exposure assessment |
-| A6: kiểm tra mất nguồn định kỳ | Detection Engineering | Synthetic/source-health test và alert khi account vắng |
-| A7: retest và review độc lập | Security Assurance | Evidence đúng phiên bản, scope và closure criteria |
+| A1: restrict the two unprotected login paths | IAM Ops | Permission state and login tests with evidence |
+| A2: fix emergency workflow, fail closed if policy unapplied | IAM Engineering | Failure/success flow tests, no bypasses |
+| A3: re-verify full privileged population | IAM Governance | 4/4 accounts + IdP mapping complete sources and roles |
+| A4: fix collector onboarding/permissions | Cloud Platform | 4/4 accounts readable, complete pagination |
+| A5: assess the bucket with policy change event | Security Operations | Config history, event timing, data exposure assessment |
+| A6: periodic missing-source checks | Detection Engineering | Synthetic/source-health tests and alerts on missing account |
+| A7: retest and independent review | Security Assurance | Versioned evidence, scope, and closure criteria |
 
-Không nên kết luận tài sản thứ tư an toàn chỉ vì sửa quyền collector xong; cần **thu thập lại trạng thái thực và rà soát lịch sử event** nếu có.
+Do not conclude the fourth asset is safe just because collector permissions were fixed; **re-collect actual state and review event history** where available.
 
-### 20.5. Giả sử có bản sửa, nhưng còn giới hạn lịch sử
+### 20.5. After Fixes, Historical Limitations Remain
 
-Sau khi sửa:
-- Đủ 4/4 account trong inventory và collector.
-- Hai identity được áp policy mới, thử các đường login theo tiêu chí đạt.
-- Policy gate đã ngăn tạo principal khẩn cấp không có enforcement.
-- Storage snapshot không còn resource public trái policy trong phạm vi.
-- Có evidence alert về account mới, drift và thay đổi policy.
+After remediation:
+- 4/4 accounts included in inventory and collector.
+- Two identities receive new policies; login paths tested per criteria pass.
+- Policy gate prevents creating emergency principals without enforcement.
+- Storage snapshots show no policy-violating public resources in scope.
+- Evidence confirms alerts for new accounts, drift, and policy changes.
 
-Nhưng nếu **khoảng 45 phút bucket public trước đây không có log truy cập đầy đủ**, không thể kết luận “không ai đã truy cập dữ liệu” từ trạng thái hiện tại. Cần ghi **historical uncertainty**, đánh giá khả năng ảnh hưởng dữ liệu và nghĩa vụ xử lý tương ứng.
+However, if **the prior 45-minute window when the bucket was public lacked complete access logs**, you cannot conclude "nobody accessed the data" from current state. Record **historical uncertainty**, evaluate potential data impact, and address corresponding obligations.
 
-Kết luận assurance có trách nhiệm:
+Responsible assurance conclusion:
 
-> Trong cửa sổ kiểm chứng mới, hai control C1 và C2 được đánh giá trên inventory đã đối chiếu của bốn cloud account. Những đường IAM và cấu hình storage thuộc phạm vi đã thử đáp ứng tiêu chí hiện tại; enforcement, collector health và cảnh báo drift có bằng chứng. Hai ngoại lệ khẩn cấp được quản lý riêng đến khi hết hạn. Khoảng thời gian trước đây khi storage có khả năng public và thiếu log truy cập vẫn là giới hạn bằng chứng, không được coi đã chứng minh không có truy cập trái phép.
+> Within the new verification window, controls C1 and C2 were evaluated against the reconciled inventory of all four cloud accounts. Tested IAM paths and in-scope storage configurations meet current criteria; enforcement, collector health, and drift alerting are evidenced. Two emergency exceptions are tracked separately until expiration. The prior window when storage was potentially public and access logs were incomplete remains an evidence limitation and cannot be treated as proving zero unauthorized access.
 
-### 20.6. Điều gì làm kết luận mất hiệu lực?
+### 20.6. What Invalidates This Conclusion?
 
-- Thêm account, region, tenant hoặc đường login.
-- Đổi IdP, role mapping hoặc emergency provisioning.
-- Chuyển storage sang nhà cung cấp/dịch vụ khác.
-- Thay security policy, data classification hoặc control objective.
-- Detector mất quyền, đổi API, bị rate-limited hoặc thiếu lịch sử.
-- Có incident, finding, test fail hay threat mới ảnh hưởng assumption.
+- Adding accounts, regions, tenants, or login paths.
+- Changing IdP, role mappings, or emergency provisioning.
+- Moving storage to another provider/service.
+- Changing security policies, data classification, or control objectives.
+- Detector losing permissions, API changes, rate-limiting, or missing history.
+- Incidents, findings, test failures, or new threats affecting assumptions.
 
-Những sự kiện này phải kích hoạt **impact assessment, cập nhật control spec và kiểm thử/evidence mới**, không chờ đến audit cuối năm.
+These events must trigger **impact assessment, control spec updates, and new tests/evidence**, rather than waiting for year-end audits.
 
-## 21. Lộ trình triển khai theo mức trưởng thành
+## 21. Maturity-Based Implementation Roadmap
 
-Không cần tự động hóa toàn bộ control từ ngày đầu. Một lộ trình thực dụng:
+You do not need to automate every control on day one. A pragmatic roadmap:
 
-### Giai đoạn 1 — Biết mình cần bảo vệ gì
+### Phase 1 — Know What You Must Protect
 
-- Chọn một số **critical controls** từ risk assessment, không bắt đầu bằng danh mục tool.
-- Chốt control objective, criteria, owner, asset population và nguồn bằng chứng.
-- Đánh giá khả năng đọc hiện trạng của inventory, log và change history.
-- Đặt baseline và thước đo chất lượng dữ liệu.
+- Select a handful of **critical controls** from risk assessment, not from a tool catalog.
+- Lock down control objectives, criteria, owners, asset populations, and evidence sources.
+- Assess current readability of inventory, logs, and change history.
+- Establish baselines and data-quality metrics.
 
-**Deliverable:** control register và evidence plan có người chịu trách nhiệm.
+**Deliverable:** control register and evidence plan with accountable owners.
 
-### Giai đoạn 2 — Phát hiện đáng tin
+### Phase 2 — Reliable Detection
 
-- Tự động thu thập trạng thái/sự kiện cho control đã chọn.
-- Kiểm tra account/region/source coverage, heartbeat và data freshness.
-- Chạy evaluator có PASS/FAIL/UNKNOWN và bảo toàn raw evidence.
-- Phân loại alert, triage false positives và kiểm tra khả năng phát hiện vi phạm mẫu.
+- Automate state/event collection for selected controls.
+- Check account/region/source coverage, heartbeats, and data freshness.
+- Run evaluators supporting PASS/FAIL/UNKNOWN while preserving raw evidence.
+- Classify alerts, triage false positives, and test detection on sample violations.
 
-**Deliverable:** detection loop có evidence, không bỏ sót nguồn một cách im lặng.
+**Deliverable:** evidence-backed detection loop without silently dropping sources.
 
-### Giai đoạn 3 — Kết nối phản ứng và xác minh
+### Phase 3 — Connect Response and Verification
 
-- Ánh xạ findings tới owner, risk, CAP và exception.
-- Tự động hóa hành động an toàn; hành động rủi ro cao có approval/guardrails.
-- Xây retest/closure criteria trước khi sửa.
-- Theo dõi thời gian phơi nhiễm và nguyên nhân tái diễn.
+- Map findings to owners, risk, CAP, and exceptions.
+- Automate safe actions; high-risk actions have approvals/guardrails.
+- Define retest/closure criteria before fixing.
+- Track exposure duration and causes of recurrence.
 
-**Deliverable:** chuỗi finding → remediation → verification có thể audit.
+**Deliverable:** auditable chain of finding → remediation → verification.
 
-### Giai đoạn 4 — Assurance có thể dùng để ra quyết định
+### Phase 4 — Decision-Grade Assurance
 
-- Đánh giá thiết kế, vận hành và độ tin cậy bằng chứng của các control trọng yếu.
-- Liên kết tới assurance case, release gates và các quyết định risk acceptance.
-- Review độc lập định kỳ, theo dõi changes khiến evidence lỗi thời.
-- Cải tiến dựa trên recurrence, false negative, source gaps và lessons learned.
+- Evaluate design, operation, and evidence reliability of critical controls.
+- Link to assurance cases, release gates, and risk acceptance decisions.
+- Conduct periodic independent reviews and track changes invalidating evidence.
+- Improve based on recurrence, false negatives, source gaps, and lessons learned.
 
-**Deliverable:** kết luận an ninh có phạm vi, evidence, limitations và chủ thể quyết định rõ.
+**Deliverable:** security conclusions with clear scope, evidence, limitations, and decision authorities.
 
-## 22. Các sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Tác hại | Cách khắc phục |
+| Mistake | Harm | Remediation |
 |---|---|---|
-| Có dashboard nên coi là continuous assurance | Không biết control có thực thi/đạt không | Mapping criteria → evidence → conclusion |
-| 0 alert nghĩa là 0 rủi ro | Có thể detector mất nguồn | Heartbeat, coverage, synthetic checks |
-| 100% compliance trên inventory thiếu | Bỏ tài sản ngoài danh mục | Xác minh population từ nhiều nguồn |
-| Quét liên tục nhưng không xử lý findings | Rủi ro tồn đọng dù detector tốt | Owner, severity, CAP, retest |
-| Auto-remediate mọi vi phạm | Có thể gây sự cố hoặc mất đường quản trị | Guardrails, risk review, safe rollback |
-| Dùng một rule cho mọi identity | Sai với service accounts/break-glass | Định nghĩa population và control theo loại |
-| Một screenshot hôm nay chứng minh cả quý | Không có bằng chứng lịch sử | Lưu event/state history và thời kỳ |
-| Thêm exception vào PASS | Làm sai trạng thái control | EXCEPTED riêng, theo dõi risk |
-| Gia hạn ngoại lệ tự động | Sai khác trở thành mặc định | Review rủi ro, quyền duyệt, hạn, CAP |
-| Chỉ kiểm tra state, bỏ thay đổi sự kiện | Không biết khoảng phơi nhiễm | Kết hợp state và event signals |
-| Chỉ có event, không đối chiếu state | Mất event tạo false negative | Reconciliation snapshot định kỳ |
-| SAST/CI xanh là proof production | Code/config runtime có thể khác | Runtime/deployment evidence |
-| Control chạy nhưng không kiểm tra rule | Rule có thể luôn PASS do lỗi | Positive/negative fixtures, reviewer |
-| Logging nhiều nhưng không kiểm tra đủ nguồn | Mất sự kiện trọng yếu | Source inventory, schema, end-to-end tests |
-| Xóa FAIL cũ sau khi đã sửa | Che thời kỳ không đáp ứng | Immutable/versioned history, hậu kiểm |
-| Đếm số policy làm KPI an toàn | Không phản ánh hiệu quả | Coverage, evidence quality, time-to-verified-remediation |
-| Một người tự viết rule và tự duyệt kết quả | Tăng thiên lệch | Segregation of duties, independent review |
-| Công cụ phát hiện cloud account mới nhưng không tự mở scope | Có blind spot nghiêm trọng | Onboarding và review theo thay đổi |
-| Không kiểm tra privacy của evidence | Rò rỉ dữ liệu qua SIEM/report | Least privilege, minimization, retention |
-| Không kiểm tra tác động tới DR | Sửa bảo mật nhưng phá phục hồi | Test recovery dependencies và regression |
+| Having a dashboard and calling it continuous assurance | Unknown whether controls are enforced/met | Map criteria → evidence → conclusion |
+| 0 alerts means 0 risk | Detector may have lost sources | Heartbeats, coverage, synthetic checks |
+| 100% compliance on incomplete inventory | Drops unlisted assets | Verify population from multiple sources |
+| Scanning continuously without handling findings | Risk persists despite good detectors | Owners, severity, CAP, retests |
+| Auto-remediating every violation | Can cause outages or sever admin access | Guardrails, risk review, safe rollback |
+| One rule for all identities | Breaks service accounts/break-glass | Define population and controls by type |
+| One screenshot today proves the whole quarter | No historical evidence | Retain event/state history and periods |
+| Folding exceptions into PASS | Distorts control state | Separate EXCEPTED, track risk |
+| Auto-renewing exceptions | Deviations become the default | Risk review, approval authority, expiry, CAP |
+| Checking state only, ignoring change events | Exposure window unknown | Combine state and event signals |
+| Events only, no state reconciliation | Dropped events cause false negatives | Periodic reconciliation snapshots |
+| Green SAST/CI as production proof | Runtime code/config may differ | Runtime/deployment evidence |
+| Control runs without testing rules | Rules may always PASS due to bugs | Positive/negative fixtures, reviewers |
+| Lots of logs without checking source completeness | Critical events lost | Source inventory, schema, end-to-end tests |
+| Erasing old FAILs after fixing | Hides non-compliant periods | Immutable/versioned history, post-review |
+| Counting policies as a safety KPI | Does not reflect effectiveness | Coverage, evidence quality, time-to-verified-remediation |
+| Same person writes rules and approves results | Increases bias | Segregation of duties, independent review |
+| Tool spots new cloud account without expanding scope | Serious blind spots | Change-triggered onboarding and review |
+| Not checking evidence privacy | Data leaks via SIEM/reports | Least privilege, minimization, retention |
+| Ignoring DR impacts | Security fix breaks recovery | Test recovery dependencies and regressions |
 
-## 23. Bài tập thực hành
+## 23. Practical Exercises
 
-### Bài tập A — Từ câu “có kiểm soát liên tục” thành control spec
+### Exercise A — Turning "Continuously Controlled" into a Control Spec
 
-Một nhóm tuyên bố: “Mọi tài khoản admin đều an toàn vì SIEM theo dõi đăng nhập.”
+A team claims: "All admin accounts are safe because SIEM monitors logins."
 
-1. Vì sao tuyên bố chưa đủ để kết luận MFA/privileged access đạt?
-2. Viết lại control objective và phân biệt human interactive account với machine identity.
-3. Đề xuất population inventory, event/state evidence, frequency và cửa sổ quan sát.
-4. Nêu tối thiểu năm data-quality gates cần có.
-5. Thiết kế PASS/FAIL/UNKNOWN/EXCEPTED và biện pháp xử lý tương ứng.
-6. Mô tả một phép thử synthetic hoặc negative test được phép để kiểm tra khả năng phát hiện.
+1. Why is this statement insufficient to conclude privileged access/MFA complies?
+2. Rewrite the control objective and distinguish human interactive accounts from machine identities.
+3. Propose population inventory, event/state evidence, frequency, and observation windows.
+4. Name at least five required data-quality gates.
+5. Design PASS/FAIL/UNKNOWN/EXCEPTED outcomes and corresponding handling.
+6. Describe an authorized synthetic or negative test to verify detection capability.
 
-### Bài tập B — Drift và mất nguồn
+### Exercise B — Drift and Lost Sources
 
-Hệ thống quét cloud config mỗi 30 phút, phát hiện một object store public lúc 10:30. Log cho thấy policy thay đổi lúc 10:04. Một region mới lại không có trong inventory.
+A system scans cloud config every 30 minutes and detects a public object store at 10:30. Logs show the policy changed at 10:04. Meanwhile, a new region is missing from inventory.
 
-1. Khoảng thời gian có bằng chứng về phơi nhiễm được xác định thế nào?
-2. Vì sao không thể khẳng định mọi storage ngoài region đó đều an toàn?
-3. Cần containment, đánh giá tác động dữ liệu và remediation nào?
-4. Viết cách hiển thị kết quả: phạm vi được kiểm tra, UNKNOWN region, finding và risk status.
-5. Đề xuất preventive policy và monitoring bổ sung để giảm khả năng tái diễn.
+1. How is the evidenced exposure window determined?
+2. Why can't you claim all storage outside that region is secure?
+3. What containment, data impact assessment, and remediation are needed?
+4. Write how to display results: checked scope, UNKNOWN region, finding, and risk status.
+5. Propose preventive policies and additional monitoring to reduce recurrence.
 
-### Bài tập C — Logging sau khi pipeline được sửa
+### Exercise C — Logging After Pipeline Fix
 
-Audit phát hiện 12 giờ log quản trị không đến SIEM. Sau khi sửa, pipeline hoạt động và synthetic test PASS trong 7 ngày.
+An audit discovers 12 hours of admin logs did not reach SIEM. After fixing, the pipeline works and synthetic tests PASS for 7 days.
 
-1. Những claim nào có thể hỗ trợ cho trạng thái hiện tại?
-2. Claim nào về 12 giờ quá khứ còn NOT DEMONSTRATED?
-3. Làm sao kiểm tra collector/source completeness, event taxonomy và alert rules?
-4. Nêu evidence cần lưu cho CAP, retest và auditor.
-5. Đề xuất trigger để phát hiện pipeline mất nguồn sớm.
+1. Which claims can be supported for the current state?
+2. Which claims about the past 12 hours remain NOT DEMONSTRATED?
+3. How do you check collector/source completeness, event taxonomy, and alert rules?
+4. List evidence to retain for CAP, retesting, and auditors.
+5. Propose triggers to detect pipeline source loss early.
 
-### Bài tập D — Ngoại lệ không đúng phạm vi
+### Exercise D — Out-of-Scope Exception
 
-Ngoại lệ cho phép trì hoãn patch của hai workload production tới ngày D, với điều kiện network isolation và monitoring. Một workload thứ ba được autoscale từ cùng image; monitoring cho một workload không còn dữ liệu.
+An exception allows delaying patches on two production workloads until date D, conditional on network isolation and monitoring. A third workload autoscales from the same image; monitoring for one workload stops sending data.
 
-1. Tài sản mới có tự nằm trong ngoại lệ không?
-2. Control status của ba workload được phân loại thế nào?
-3. Mất monitoring làm ảnh hưởng hiệu lực ngoại lệ ra sao?
-4. Ai phải quyết định việc tiếp tục, containment và risk escalation?
-5. Viết closure criteria và evidence cần có để kết thúc ngoại lệ.
+1. Is the new asset automatically covered by the exception?
+2. How are the control statuses of the three workloads classified?
+3. How does lost monitoring affect the exception's validity?
+4. Who must decide continuation, containment, and risk escalation?
+5. Write closure criteria and required evidence to end the exception.
 
-### Bài tập E — Đánh giá độ tin cậy dashboard
+### Exercise E — Evaluating Dashboard Trustworthiness
 
-Dashboard hiển thị 99,5% resource compliant, nhưng:
-- 3/20 cloud accounts chưa được scan.
-- Các “EXCEPTED” được cộng vào PASS.
-- 2 scanner jobs gần nhất lỗi timeout.
-- Một finding critical bị đóng khi PR merge, chưa có retest.
+A dashboard shows 99.5% resource compliance, yet:
+- 3/20 cloud accounts have not been scanned.
+- "EXCEPTED" items are counted as PASS.
+- The last 2 scanner jobs timed out.
+- One critical finding was closed on PR merge without retesting.
 
-Hãy viết một **assurance assessment ngắn** nêu điều đã biết, điều không thể kết luận, các hành động ưu tiên, mức nghiêm trọng của evidence gap và điều kiện mới có thể dùng dashboard cho quyết định.
+Write a short **assurance assessment** stating what is known, what cannot be concluded, priority actions, severity of evidence gaps, and conditions before the dashboard can guide decisions.
 
-**Gợi ý:** Không sửa số liệu cho đẹp bằng cách bỏ các nguồn UNKNOWN. Một lời giải tốt phải ưu tiên **tính đầy đủ của population, hiệu lực thật của control và bằng chứng sau khắc phục**.
+**Hint:** Do not beautify numbers by dropping UNKNOWN sources. A strong answer prioritizes **population completeness, real control effectiveness, and post-remediation evidence**.
 
-## 24. Checklist vận hành kiểm soát liên tục
+## 24. Continuous Controls Operations Checklist
 
-Trước khi tuyên bố một control vận hành và được đánh giá liên tục, xác nhận:
+Before declaring a control operational and continuously evaluated, confirm:
 
-- [ ] Control objective gắn với risk/security requirement và có owner.
-- [ ] Criteria đủ cụ thể để kiểm tra và được version hóa.
-- [ ] Population của asset/identity/flow được định nghĩa và đối chiếu đầy đủ.
-- [ ] Nhịp kiểm tra phù hợp tốc độ thay đổi và tác động rủi ro.
-- [ ] Có preventive controls ở nơi cần thiết, không chỉ detector.
-- [ ] State và event signals được dùng phù hợp; nguồn có monitoring health.
-- [ ] Logic kiểm tra có test cho trường hợp đúng, vi phạm và thiếu dữ liệu.
-- [ ] PASS/FAIL/UNKNOWN/EXCEPTED được phân biệt và xử lý rõ.
-- [ ] Evidence có source, timestamp, window, run ID, rule version và link.
-- [ ] Cảnh báo có owner, ngưỡng, triage và escalation theo rủi ro.
-- [ ] Auto-remediation có guardrails, rollback và kiểm thử sau sửa.
-- [ ] Exception có đúng scope, risk owner, approval, hạn và điều kiện.
-- [ ] Control định kỳ có evidence về vận hành trong chu kỳ thích hợp.
-- [ ] Dữ liệu nhạy cảm trong evidence được bảo vệ và lưu giữ đúng yêu cầu.
-- [ ] Reviewer độc lập có thể lần theo criteria → raw evidence → conclusion.
-- [ ] Change/release/incident kích hoạt review và retest cho control liên quan.
-- [ ] Các khoảng trống lịch sử không bị xóa khi trạng thái hiện tại đã xanh.
+- [ ] Control objective ties to risk/security requirements and has an owner.
+- [ ] Criteria are specific enough to test and versioned.
+- [ ] Asset/identity/flow population is defined and fully reconciled.
+- [ ] Check cadence matches rate of change and risk impact.
+- [ ] Preventive controls exist where necessary, not detectors alone.
+- [ ] State and event signals are used appropriately; sources have health monitoring.
+- [ ] Check logic has tests for valid, violating, and missing-data cases.
+- [ ] PASS/FAIL/UNKNOWN/EXCEPTED are distinguished and handled clearly.
+- [ ] Evidence includes source, timestamp, window, run ID, rule version, and links.
+- [ ] Alerts have owners, thresholds, triage, and risk-based escalation.
+- [ ] Auto-remediation has guardrails, rollback, and post-fix testing.
+- [ ] Exceptions have proper scope, risk owner, approval, expiry, and conditions.
+- [ ] Periodic controls have operational evidence over the appropriate cycle.
+- [ ] Sensitive data in evidence is protected and retained per requirements.
+- [ ] Independent reviewers can trace criteria → raw evidence → conclusion.
+- [ ] Changes/releases/incidents trigger reviews and retests for related controls.
+- [ ] Historical gaps are not erased when current state turns green.
 
-Checklist là công cụ thực hành, không phải tiêu chuẩn chứng nhận độc lập hoặc bằng chứng rằng tất cả control đã đạt.
+A checklist is a practical tool, not an independent certification standard or proof that all controls pass.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Kiểm soát liên tục** không chỉ là quét nhiều lần hay bật một công cụ giám sát. Đó là một **vòng kiểm soát có thể chứng minh được**: từ định nghĩa mục tiêu và phạm vi, thực thi ngăn chặn, thu thập trạng thái và sự kiện, kiểm tra chất lượng dữ liệu, đánh giá control, xử lý sai lệch, xác minh khắc phục đến cập nhật kết luận assurance.
+**Continuous controls** are more than frequent scanning or enabling a monitoring tool. They form a **provable control loop**: from defining objectives and scope, preventive enforcement, state and event collection, data-quality checks, control evaluation, deviation handling, and remediation verification to updating assurance conclusions.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, chuỗi truy vết cần giữ là:
+In **SECURITY_SECURITY_ASSURANCE**, the traceability chain to preserve is:
 
 **Risk / Security objective → Control requirement & scope → Enforcement + monitoring → Data-quality verification → Evidence-backed evaluation → Finding / exception / remediation → Retest & reviewer → Assurance decision → Re-evaluation on change.**
 
-Kết luận có trách nhiệm phải nêu rõ **control nào được đánh giá, áp dụng cho tài sản và thời kỳ nào, bằng chứng nào đủ tin cậy, điều gì đang FAIL hoặc UNKNOWN, ai chịu trách nhiệm và điều gì sẽ khiến kết luận phải được xem xét lại**. Một hệ thống kiểm soát liên tục tốt không giả vờ rằng mọi thứ luôn an toàn; nó giúp tổ chức **phát hiện sớm sai lệch, kiểm chứng được việc sửa và ra quyết định bảo mật dựa trên sự thật**.
+A responsible conclusion clearly states **which control was evaluated, for which assets and period, which evidence is trustworthy, what is FAIL or UNKNOWN, who is accountable, and what triggers re-examination**. A good continuous control system does not pretend everything is always secure; it enables organizations to **detect deviations early, verify fixes, and make security decisions grounded in facts**.

@@ -1,331 +1,331 @@
 # Configuration write permission
 
-Quyền sửa cấu hình có thể mang sức mạnh tương đương quyền quản trị dù người được cấp không được đăng nhập vào máy chủ hay đọc trực tiếp secret. Một thay đổi ở cấu hình có thể khiến ứng dụng chạy dưới danh tính khác, tải mã từ nguồn mới, gửi dữ liệu sang đích khác, bỏ qua kiểm tra truy cập hoặc ngừng xuất log.
+Configuration write permission can carry power equivalent to administrative permission even if the grantee cannot log into servers or read secrets directly. A configuration change can cause an application to run under a different identity, load code from a new source, send data to a different destination, bypass access checks, or stop emitting logs.
 
-Trong chương Application privilege của Privileged Access Management (PAM), **configuration write permission** là quyền tạo, thay đổi, xóa hoặc kích hoạt cấu hình chi phối hành vi của ứng dụng. Cần quản lý quyền này theo tác động thực tế của cấu hình, thay vì coi mọi thao tác sửa một tệp hoặc cập nhật một bản ghi là công việc vận hành thông thường.
+In the Application privilege chapter of Privileged Access Management (PAM), **configuration write permission** is permission to create, modify, delete, or activate configuration governing application behavior. This permission must be governed according to the actual impact of the configuration, rather than treating every file edit or record update as routine operational work.
 
-Bài học tập trung vào cách kiểm kê, giới hạn, cấp tạm thời, giám sát và thu hồi quyền sửa cấu hình. Các tên ứng dụng, đường dẫn, API và policy trong ví dụ đều là minh họa; chúng không phải cú pháp cấu hình dùng trực tiếp cho một sản phẩm PAM cụ thể.
+This lesson focuses on how to inventory, restrict, grant temporarily, monitor, and revoke configuration write permissions. Application names, paths, APIs, and policies in examples are illustrative; they are not configuration syntax directly usable for a specific PAM product.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện cấu hình có khả năng tạo đặc quyền trực tiếp hoặc gián tiếp.
-- Phân biệt quyền soạn thay đổi, phê duyệt, áp dụng và quản trị cơ chế kiểm soát.
-- Giới hạn quyền theo trường dữ liệu, tài nguyên, môi trường, tenant và thời gian.
-- Thiết kế luồng thay đổi có kiểm tra phiên bản, phê duyệt đúng nội dung và bằng chứng.
-- Xác định các đường ghi thay thế có thể vượt qua cơ chế kiểm soát chính.
-- Xây dựng kịch bản kiểm thử, thu hồi quyền, khôi phục cấu hình và xử lý sự cố.
+- Identify configurations capable of creating direct or indirect privileges.
+- Distinguish permissions to author changes, approve, apply, and administer control mechanisms.
+- Restrict permissions by data field, resource, environment, tenant, and time.
+- Design change flows with version checks, content-bound approvals, and evidence.
+- Identify alternative write paths that can bypass primary controls.
+- Build test scenarios, permission revocation, configuration recovery, and incident response.
 
-## 2. Vì sao sửa cấu hình là một hành động đặc quyền?
+## 2. Why is modifying configuration a privileged action?
 
-### 2.1. Cấu hình quyết định ứng dụng làm gì và làm với quyền của ai
+### 2.1. Configuration determines what an application does and under whose permissions
 
-Một ứng dụng thường nhận cấu hình từ nhiều nơi:
+An application typically receives configuration from multiple places:
 
-- Tệp trên máy chủ hoặc volume.
-- Biến môi trường do hệ thống triển khai cung cấp.
-- Cơ sở dữ liệu hoặc dịch vụ cấu hình tập trung.
-- API quản trị, giao diện vận hành hoặc công cụ dòng lệnh.
-- Repository và pipeline triển khai.
-- Metadata của workload hoặc tài nguyên hạ tầng.
-- Feature flag và cơ chế cấu hình động.
-- Tham chiếu tới secret trong vault.
+- Files on servers or volumes.
+- Environment variables supplied by the deployment system.
+- Databases or centralized configuration services.
+- Admin APIs, operations UIs, or command-line tools.
+- Deployment repositories and pipelines.
+- Workload or infrastructure resource metadata.
+- Feature flags and dynamic configuration mechanisms.
+- References to secrets in a vault.
 
-Một người không có quyền gọi API quản trị trực tiếp vẫn có thể gây tác động quản trị nếu được sửa cấu hình của ứng dụng có quyền gọi API đó.
+Someone lacking permission to call administrative APIs directly can still cause administrative impact if permitted to edit the configuration of an application allowed to call those APIs.
 
-Ví dụ, một dịch vụ xuất báo cáo được phép đọc dữ liệu khách hàng. Nếu người vận hành đổi được địa chỉ nhận báo cáo sang một máy chủ do họ kiểm soát, quyền sửa cấu hình đã tạo ra đường lấy dữ liệu. Không cần có quyền đọc cơ sở dữ liệu trực tiếp.
-
-~~~text
-Quyền sửa cấu hình
-        |
-        +--> đổi đích dữ liệu --> dữ liệu đi ra ngoài ranh giới cho phép
-        |
-        +--> đổi danh tính runtime --> dùng quyền của principal mạnh hơn
-        |
-        +--> đổi plugin hoặc lệnh --> thực thi mã trong ứng dụng
-        |
-        +--> tắt kiểm tra truy cập --> mở đường cho thao tác trái phép
-        |
-        +--> đổi audit --> giảm khả năng phát hiện và đối soát
-~~~
-
-Không phải mọi quyền sửa cấu hình đều có mức rủi ro giống nhau. Tuy nhiên, phải chứng minh ranh giới đó bằng hành vi ứng dụng và cơ chế thực thi, không chỉ bằng tên role.
-
-### 2.2. Tác động còn phụ thuộc vào nơi cấu hình được tiêu thụ
-
-Cùng một trường tên là endpoint có thể mang ý nghĩa rất khác:
-
-- Địa chỉ một dịch vụ công khai để lấy nội dung không nhạy cảm.
-- Đích nhận bản sao lưu production.
-- Địa chỉ hệ thống xác thực mà ứng dụng tin cậy.
-- Địa chỉ truy xuất plugin hoặc gói thực thi.
-
-Phân loại phải xét dữ liệu đi qua, danh tính sử dụng kết nối, khả năng thực thi mã và ảnh hưởng tới cơ chế bảo mật.
-
-Một giá trị cấu hình trông như chuỗi thông thường cũng có thể được ứng dụng diễn giải thành lệnh, biểu thức hoặc đường dẫn tải mã. Khi đó, giới hạn “chỉ sửa một trường” chưa đủ để giảm quyền nếu trường ấy điều khiển toàn bộ hành vi quan trọng.
-
-### 2.3. Quyền xóa và quyền khôi phục cũng cần được xét
-
-Xóa cấu hình có thể khiến ứng dụng:
-
-- Dùng giá trị mặc định có quyền rộng hơn.
-- Mất kết nối tới vault hoặc audit.
-- Chạy ở chế độ phục hồi ít kiểm soát hơn.
-- Ngừng hoạt động hoặc mất dữ liệu.
-
-Khôi phục một phiên bản cũ cũng là thay đổi. Bản cũ có thể chứa endpoint không còn tin cậy, tham chiếu secret đã bị thu hồi hoặc cơ chế xác thực đã bị loại bỏ. Không nên mặc định mọi rollback đều an toàn.
-
-## 3. Kiểm kê quyền theo chuỗi thay đổi thực tế
-
-### 3.1. Tách quyền soạn, duyệt, áp dụng và sử dụng
-
-Một thay đổi thường đi qua nhiều trạng thái:
+For example, a report-export service is allowed to read customer data. If an operator can change the report recipient address to a server they control, configuration write permission creates a data-exfiltration path. Direct database read permission is unnecessary.
 
 ~~~text
-Đề xuất -> Kiểm tra -> Phê duyệt -> Áp dụng -> Kích hoạt -> Xác minh
+Configuration write permission
+        |
+        +--> change data destination --> data leaves allowed boundary
+        |
+        +--> change runtime identity --> use stronger principal's permissions
+        |
+        +--> change plugin or command --> execute code inside application
+        |
+        +--> disable access checks --> open path for unauthorized actions
+        |
+        +--> alter auditing --> reduce detection and reconciliation capability
 ~~~
 
-Các quyền tương ứng không nhất thiết thuộc cùng một principal.
+Not all configuration write permissions carry identical risk. However, that boundary must be proven by application behavior and enforcement mechanisms, not merely by role names.
 
-| Năng lực | Ý nghĩa | Rủi ro cần kiểm soát |
+### 2.2. Impact also depends on where configuration is consumed
+
+The same field named endpoint can carry vastly different meanings:
+
+- Address of a public service fetching non-sensitive content.
+- Destination receiving production backups.
+- Address of the authentication system the application trusts.
+- Address for fetching plugins or executable packages.
+
+Classification must consider traversed data, connection identities used, code execution capability, and effects on security mechanisms.
+
+A configuration value looking like a normal string can also be interpreted by the application as a command, expression, or code-loading path. In that case, restricting to "edit only one field" is insufficient to reduce privilege if that field controls critical behavior.
+
+### 2.3. Delete and restore permissions must also be considered
+
+Deleting configuration can cause an application to:
+
+- Fall back to defaults with broader permissions.
+- Lose connection to vault or auditing.
+- Run in a less controlled recovery mode.
+- Stop operating or lose data.
+
+Restoring an old version is also a change. Old copies may contain untrusted endpoints, revoked secret references, or removed authentication mechanisms. Do not assume every rollback is safe by default.
+
+## 3. Inventorying permissions along the actual change chain
+
+### 3.1. Separate authoring, approving, applying, and using permissions
+
+A change typically passes through multiple states:
+
+~~~text
+Propose -> Validate -> Approve -> Apply -> Activate -> Verify
+~~~
+
+Corresponding permissions do not necessarily belong to the same principal.
+
+| Capability | Meaning | Risk needing control |
 | --- | --- | --- |
-| Đọc cấu hình | Xem giá trị hoặc metadata | Có thể lộ secret hoặc thông tin nhạy cảm |
-| Tạo bản đề xuất | Soạn cấu hình dự kiến | Có thể chèn thay đổi khó nhận biết |
-| Phê duyệt | Cho phép một bản thay đổi cụ thể | Có thể hợp thức hóa thay đổi ngoài phạm vi |
-| Áp dụng | Ghi vào nguồn cấu hình có hiệu lực | Có thể sửa production trực tiếp |
-| Kích hoạt | Reload, restart hoặc chuyển phiên bản | Có thể đưa bản đã lưu vào hoạt động |
-| Khôi phục | Chọn và áp dụng một bản trước | Có thể đưa rủi ro cũ trở lại |
-| Quản trị policy | Đổi ai được sửa và quy trình kiểm tra | Có thể tự mở rộng quyền hoặc vô hiệu hóa kiểm soát |
+| Read configuration | View values or metadata | May expose secrets or sensitive info |
+| Create proposal | Draft intended configuration | May inject hard-to-spot changes |
+| Approve | Permit a specific change | May legitimize out-of-scope changes |
+| Apply | Write to effective configuration source | May modify production directly |
+| Activate | Reload, restart, or switch version | May bring saved copy into operation |
+| Restore | Select and apply a prior copy | May reintroduce old risks |
+| Policy administration | Change who may edit and validation workflow | May self-expand permissions or disable controls |
 
-Nếu hệ thống lưu cấu hình và tự kích hoạt ngay sau khi ghi, quyền ghi cũng bao gồm quyền kích hoạt. Nếu hai bước tách biệt, vẫn phải xét quyền chuyển con trỏ phiên bản hoặc yêu cầu reload.
+If the system saves configuration and immediately activates it upon write, write permission also includes activation permission. If the two steps are separate, permission to move the version pointer or request reloads must still be evaluated.
 
-### 3.2. Inventory phải bao gồm cả người và máy
+### 3.2. Inventory must cover both humans and machines
 
-Không chỉ lập danh sách quản trị viên. Cần kiểm kê:
+Do not list only administrators. Inventory:
 
-- Tài khoản người dùng và tài khoản quản trị riêng.
-- Service account của pipeline.
-- Agent trên máy chủ.
-- Dịch vụ đồng bộ cấu hình.
-- Tài khoản hỗ trợ từ nhà cung cấp.
-- Principal dùng trong phục hồi và break-glass.
-- Danh tính runtime có khả năng tự ghi cấu hình.
+- User accounts and separate admin accounts.
+- Pipeline service accounts.
+- Agents on hosts.
+- Configuration sync services.
+- Vendor support accounts.
+- Principals used in recovery and break-glass.
+- Runtime identities capable of writing configuration themselves.
 
-Một bản ghi tối thiểu nên trả lời được:
+A minimal record should answer:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
-| Ứng dụng và tài nguyên | Billing API, bộ cấu hình runtime |
-| Môi trường và tenant | Production, tenant nội bộ đã xác định |
-| Principal được cấp | Pipeline config-publisher-prod |
-| Owner | Nhóm vận hành Billing |
-| Đường ghi | API cấu hình và repository triển khai |
-| Trường hoặc thao tác được phép | Điều chỉnh concurrency trong khoảng đã duyệt |
-| Tác động đặc quyền | Thay đổi tải và tính sẵn sàng |
-| Cơ chế xác thực | Danh tính workload, không dùng tài khoản cá nhân |
-| Điều kiện | Bản thay đổi đã duyệt, cửa sổ hợp lệ |
-| Thời hạn | Grant tạm thời hoặc quyền nền có rà soát |
-| Bằng chứng | Change ID, quyết định policy, phiên bản và kết quả |
+| Application and resource | Billing API, runtime config set |
+| Environment and tenant | Production, defined internal tenant |
+| Granted principal | Pipeline `config-publisher-prod` |
+| Owner | Billing operations team |
+| Write path | Configuration API and deployment repository |
+| Permitted fields or operations | Adjust concurrency within approved range |
+| Privileged impact | Alters load and availability |
+| Authentication mechanism | Workload identity, not individual accounts |
+| Conditions | Approved change, valid window |
+| Duration | Temporary grant or reviewed baseline permission |
+| Evidence | Change ID, policy decision, version, and outcome |
 
-Owner của ứng dụng không tự động là owner của mọi quyền. Với cấu hình xác thực, audit hoặc trust, có thể cần owner kiểm soát bảo mật tham gia.
+The application owner is not automatically the owner of all permissions. For authentication, audit, or trust configurations, security-control owners may need to participate.
 
-### 3.3. Lập bản đồ mọi đường ghi
+### 3.3. Map every write path
 
-Một giao diện quản trị được bảo vệ tốt vẫn không đủ nếu cùng cấu hình có thể được sửa qua đường khác:
+A well-protected administrative UI is still insufficient if the same configuration can be edited via other paths:
 
-- Kết nối trực tiếp cơ sở dữ liệu.
-- Shell trên máy chủ.
-- Tệp gắn từ volume dùng chung.
-- API cũ hoặc endpoint batch.
-- Pipeline khác dùng cùng credential.
-- Công cụ quản trị của nền tảng.
-- Quyền sửa template sinh cấu hình.
-- Quyền thay thứ tự ưu tiên giữa các nguồn cấu hình.
+- Direct database connections.
+- Host shells.
+- Files mounted from shared volumes.
+- Legacy APIs or batch endpoints.
+- Other pipelines using the same credential.
+- Platform administrative tools.
+- Permission to edit config-generating templates.
+- Permission to alter precedence order among configuration sources.
 
-Cần xác định nguồn nào là nguồn chuẩn và nguồn nào được ưu tiên lúc chạy. Tệp trong repository đã đúng nhưng bị biến môi trường ghi đè thì quyền kiểm soát thực tế nằm ở nơi đặt biến môi trường đó.
+Identify which source is authoritative and which source takes precedence at runtime. If a repository file is correct yet overridden by an environment variable, actual control lies where that environment variable is set.
 
-## 4. Phân loại cấu hình theo khả năng gây tác động
+## 4. Classifying configuration by impact potential
 
-Bảng dưới đây là khung phân tích, không phải phân loại cố định cho mọi hệ thống.
+The table below is an analytical framework, not a fixed classification for every system.
 
-| Nhóm cấu hình | Ví dụ | Hệ quả có thể xảy ra |
+| Configuration group | Example | Potential consequences |
 | --- | --- | --- |
-| Danh tính và ủy quyền | Runtime identity, role mapping, trust issuer | Leo thang quyền hoặc chấp nhận danh tính không phù hợp |
-| Secret và credential | Secret reference, đường dẫn vault | Dùng sai secret hoặc chuyển sang nguồn do bên khác kiểm soát |
-| Thực thi mã | Plugin, startup command, script hook | Chạy mã với quyền của ứng dụng |
-| Đích dữ liệu | Webhook, backup target, export destination | Chuyển dữ liệu tới đích ngoài phạm vi |
-| Kết nối mạng | Proxy, callback, upstream endpoint | Truy cập dịch vụ ngoài dự kiến hoặc làm lộ thông tin kết nối |
-| Kiểm soát bảo mật | Access check, TLS validation, admin feature | Suy yếu xác thực, phân quyền hoặc bảo vệ truyền tải |
-| Audit và giám sát | Log sink, event filter, sampling | Mất sự kiện hoặc làm gián đoạn phát hiện |
-| Tính sẵn sàng | Pool size, concurrency, timeout | Quá tải, cạn tài nguyên hoặc ngừng dịch vụ |
-| Vòng đời dữ liệu | Retention, purge, archive | Xóa sớm, giữ dữ liệu sai chính sách hoặc mất khả năng khôi phục |
+| Identity and authorization | Runtime identity, role mapping, trust issuer | Privilege escalation or accepting inappropriate identities |
+| Secrets and credentials | Secret reference, vault path | Using wrong secret or switching to another party's source |
+| Code execution | Plugins, startup commands, script hooks | Running code with application permissions |
+| Data destinations | Webhooks, backup targets, export destinations | Sending data to out-of-scope destinations |
+| Network connections | Proxies, callbacks, upstream endpoints | Accessing unintended services or leaking connection details |
+| Security controls | Access checks, TLS validation, admin features | Weakening authentication, authorization, or transport protection |
+| Audit and monitoring | Log sinks, event filters, sampling | Missing events or disrupting detection |
+| Availability | Pool size, concurrency, timeouts | Overload, resource exhaustion, or service outage |
+| Data lifecycle | Retention, purge, archive | Premature deletion, non-compliant retention, or lost recoverability |
 
-### 4.1. Phân tích cả tổ hợp trường
+### 4.1. Analyze field combinations as well
 
-Một trường đơn lẻ có thể an toàn nhưng tổ hợp thay đổi tạo ra đường tác động mới.
+A single field may be safe while a combination of changes creates a new impact path.
 
-Ví dụ:
+Example:
 
-- Trường destination chỉ cho phép một nhóm miền nội bộ.
-- Trường proxy cho phép chuyển mọi kết nối qua một máy trung gian.
-- Trường TLS verification cho phép tắt kiểm tra chứng thư.
+- The destination field allows only a set of internal domains.
+- The proxy field allows routing all connections through an intermediary host.
+- The TLS verification field allows turning off certificate checks.
 
-Nếu cùng principal sửa được cả ba, kiểm soát destination có thể không còn bảo đảm ý nghĩa dự kiến. Cần kiểm tra cấu hình hiệu lực sau khi hợp nhất mọi trường và nguồn.
+If the same principal can edit all three, the destination control may no longer guarantee its intended meaning. The effective configuration must be checked after merging all fields and sources.
 
-### 4.2. Feature flag có thể mang quyền quản trị
+### 4.2. Feature flags can carry administrative privilege
 
-Một flag tên là enableDiagnostics có thể mở chức năng đọc bộ nhớ, xuất cấu hình hoặc chạy lệnh chẩn đoán. Không nên cấp quyền sửa mọi flag chỉ vì hệ thống gọi chúng là tính năng sản phẩm.
+A flag named `enableDiagnostics` might open memory reading, configuration export, or diagnostic command execution. Do not grant permission to toggle all flags merely because the system calls them product features.
 
-Phân loại theo hành vi khi bật hoặc tắt, ai truy cập được chức năng sau thay đổi và chức năng ấy dùng danh tính nào.
+Classify by behavior when enabled or disabled, who accesses the feature post-change, and which identity that feature uses.
 
-### 4.3. Giá trị không chứa secret vẫn có thể rất nhạy cảm
+### 4.3. Values without secrets can still be highly sensitive
 
-Tham chiếu tới secret không nhất thiết chứa giá trị bí mật. Nhưng nếu principal được tự chọn bất kỳ tham chiếu nào và runtime có quyền đọc rộng, ứng dụng có thể truy cập secret ngoài nhu cầu.
+A reference to a secret does not necessarily contain the secret value. Yet if a principal can pick any reference freely and runtime holds broad read permissions, the application can access secrets beyond need.
 
-Do đó, cần giới hạn cả:
+Therefore, restrict:
 
-- Những secret mà runtime được phép đọc.
-- Những secret reference mà người sửa cấu hình được phép chọn.
-- Chức năng dùng secret và đích gửi kết quả.
+- Which secrets the runtime is permitted to read.
+- Which secret references configuration editors are permitted to select.
+- Functions using secrets and where results are sent.
 
-Chỉ thay credential hoặc chuyển giá trị sang vault không tự thu hẹp quyền sửa cấu hình.
+Merely rotating credentials or moving values to a vault does not by itself narrow configuration write permissions.
 
-## 5. Thiết kế least privilege cho quyền sửa cấu hình
+## 5. Designing least privilege for configuration write permission
 
-### 5.1. Giới hạn trên nhiều chiều
+### 5.1. Restrict across multiple dimensions
 
-Một grant nên được mô tả theo:
+A grant should be described by:
 
 ~~~text
 Principal
-  + hành động
-  + ứng dụng / tài nguyên
-  + trường hoặc nhóm cấu hình
-  + môi trường / tenant
-  + miền giá trị hợp lệ
-  + điều kiện phê duyệt
-  + thời gian hiệu lực
+  + action
+  + application / resource
+  + configuration field or group
+  + environment / tenant
+  + valid value domain
+  + approval conditions
+  + validity duration
 ~~~
 
-Ví dụ: một kỹ sư trực ca được đề xuất tăng workerConcurrency của Billing API production từ 8 lên 12, trong khoảng cho phép từ 4 tới 16, với thời hạn thay đổi và người phê duyệt đã xác định. Grant đó không bao gồm quyền đổi secret reference, audit sink hoặc danh tính runtime.
+Example: an on-call engineer proposes increasing `workerConcurrency` of Billing API production from 8 to 12, within the permitted range of 4 to 16, with a defined change expiration and approver. That grant does not include permission to change secret references, audit sinks, or runtime identity.
 
-### 5.2. Tách quyền cấu hình thông thường và cấu hình bảo mật
+### 5.2. Separate routine configuration permissions from security configuration
 
-Một cách phân chia có thể là:
+A possible division:
 
-- Nhóm vận hành điều chỉnh các tham số hiệu năng đã định nghĩa.
-- Nhóm bảo mật phê duyệt thay đổi trust hoặc kiểm soát xác thực.
-- Pipeline áp dụng bản đã duyệt bằng danh tính riêng.
-- Principal quản trị policy được quản lý theo quy trình riêng.
+- Operations team tunes defined performance parameters.
+- Security team approves changes to trust or authentication controls.
+- Pipeline applies approved versions using a separate identity.
+- Policy-admin principals are managed via a separate workflow.
 
-Không cần tạo một role cho từng trường nếu điều đó làm hệ thống không thể vận hành. Có thể nhóm các trường có cùng owner, tác động và điều kiện. Tuy nhiên, nhóm phải có ý nghĩa rõ ràng; role “config-admin” chứa mọi khả năng thường làm mất ranh giới cần bảo vệ.
+There is no need to create one role per field if that makes the system inoperable. Fields sharing owner, impact, and conditions can be grouped. However, groups must have clear meaning; a "config-admin" role containing all capabilities usually erodes boundaries needing protection.
 
-### 5.3. Kiểm tra giá trị và quan hệ, không chỉ tên trường
+### 5.3. Validate values and relationships, not just field names
 
-Quyền cập nhật timeout cần kiểm tra kiểu và khoảng giá trị. Quyền cập nhật endpoint còn cần kiểm tra đích được phép và cách ứng dụng sử dụng đích đó.
+Permission to update timeouts needs type and range checks. Permission to update endpoints also needs allowed-destination checks and checks on how the application uses that destination.
 
-Các kiểm tra thường cần:
+Checks commonly needed:
 
-- Tên trường thuộc danh sách cho phép.
-- Không có trường lạ hoặc trường ẩn có thể thay đổi hành vi.
-- Kiểu, kích thước và miền giá trị phù hợp.
-- Quan hệ giữa các trường vẫn hợp lệ.
-- Đối tượng tham chiếu thuộc đúng môi trường và tenant.
-- Đích mạng, plugin và nguồn trust phù hợp với chính sách.
-- Cấu hình hợp nhất cuối cùng thỏa các điều kiện bảo mật.
+- Field name belongs to allowlist.
+- No unexpected or hidden fields that can alter behavior.
+- Appropriate type, size, and value domain.
+- Relationships among fields remain valid.
+- Referenced objects belong to the exact environment and tenant.
+- Network destinations, plugins, and trust sources comply with policy.
+- Final merged configuration satisfies security conditions.
 
-Nếu API nhận thao tác xóa, thay toàn bộ document, import hoặc patch, phải đánh giá riêng từng dạng. Kiểm tra một số trường trong request không đủ nếu thao tác thay document có thể xóa những trường bắt buộc.
+If the API accepts deletions, full-document replacements, imports, or patches, evaluate each form separately. Checking a few fields in a request is insufficient if a document-replace operation can delete mandatory fields.
 
-### 5.4. Quyền runtime nên hẹp hơn quyền phát hành
+### 5.4. Runtime permissions should be narrower than release permissions
 
-Ứng dụng thường chỉ cần đọc cấu hình. Không nên cho runtime quyền ghi lại nguồn cấu hình chuẩn chỉ vì nó cần cập nhật trạng thái hoạt động.
+Applications usually only need to read configuration. Do not grant runtime permission to write back to the authoritative configuration source merely because it needs to update operational state.
 
-Nếu ứng dụng phải lưu trạng thái động, nên tách vùng dữ liệu đó khỏi cấu hình quản trị. Quyền ghi trạng thái công việc không nên cho phép thay policy hoặc đường dẫn secret.
+If the application must persist dynamic state, separate that data area from administrative configuration. Permission to write job state should not allow altering policies or secret paths.
 
-Quyền phát hành cũng cần bị giới hạn. Một pipeline có thể ghi tất cả ứng dụng production sẽ tạo phạm vi ảnh hưởng rộng dù từng người dùng chỉ được gửi thay đổi nhỏ.
+Release permissions also need restriction. A pipeline able to write to all production applications creates a broad blast radius even if individual users can only submit small changes.
 
-## 6. Luồng thay đổi có phê duyệt và cấp quyền có hạn
+## 6. Change workflows with approvals and time-bounded permissions
 
-### 6.1. Phê duyệt phải gắn với đúng nội dung
+### 6.1. Approvals must bind to exact content
 
-Một yêu cầu “cho phép sửa cấu hình Billing hôm nay” quá rộng để chứng minh người phê duyệt đã chấp thuận thay đổi thực tế.
+A request "allow editing Billing config today" is too broad to prove an approver accepted the actual change.
 
-Bản phê duyệt nên gắn với:
+Approval records should bind to:
 
-- Ứng dụng, môi trường và tài nguyên cụ thể.
-- Phiên bản cấu hình nguồn.
-- Bản thay đổi hoặc nội dung đích đã chuẩn hóa.
-- Người đề xuất và principal sẽ áp dụng.
-- Điều kiện áp dụng và thời hạn.
-- Mục đích, đánh giá tác động và phương án khôi phục.
+- Specific application, environment, and resource.
+- Source configuration version.
+- Change diff or canonicalized target content.
+- Proposer and principal that will apply.
+- Application conditions and expiration.
+- Purpose, impact assessment, and recovery plan.
 
-Có thể dùng digest của bản thay đổi để ràng buộc nội dung. Tuy nhiên, digest chỉ hỗ trợ đối chiếu: hệ thống vẫn phải bảo vệ bản ghi phê duyệt và thực thi kiểm tra. Một hash do chính client tự gửi không chứng minh đã được phê duyệt.
+Change digests can help bind content. However, digests only assist verification: the system must still protect approval records and enforce checks. A client-sent hash does not prove approval.
 
-Nếu nội dung thay đổi sau phê duyệt, phải áp dụng lại quy tắc đánh giá đã định. Không được dùng phê duyệt cho bản A để phát hành bản B.
+If content changes after approval, defined re-evaluation rules must apply. Do not use an approval for version A to release version B.
 
-### 6.2. JIT không chỉ là đặt thời hạn token
+### 6.2. JIT is more than setting token lifetime
 
-Quyền Just-in-Time cần quy định rõ:
+Just-in-Time permissions must explicitly specify:
 
-1. Điều kiện được cấp grant.
-2. Grant cho phép thao tác nào và trên đối tượng nào.
-3. Thời điểm bắt đầu và kết thúc.
-4. Cách ngăn thao tác mới sau khi hết hạn hoặc bị thu hồi.
-5. Cách xử lý yêu cầu đã nhận hoặc job đang chờ.
+1. Conditions for granting.
+2. Which operations and objects the grant permits.
+3. Start and end times.
+4. How new operations are prevented after expiration or revocation.
+5. How already-accepted requests or pending jobs are handled.
 
-Token ngắn hạn không bảo đảm request đang chạy hay job đã xếp hàng tự dừng. Hệ thống cần có hợp đồng rõ cho các trường hợp đó và kiểm tra tại điểm có tác động phù hợp.
+Short-lived tokens do not guarantee in-flight requests or queued jobs stop automatically. The system needs a clear contract for those cases and checks at appropriate points of impact.
 
-Một đường thay đổi tương tác có thể dùng phiên qua proxy PAM với thao tác giới hạn. Một pipeline thường phù hợp hơn với danh tính workload và grant ràng buộc vào bản phát hành. Không cần ép mọi thao tác API vào một phiên terminal.
+An interactive change path may use a PAM-proxied session with bounded operations. A pipeline usually fits better with workload identities and grants bound to release versions. Not every API operation needs to be forced into a terminal session.
 
-### 6.3. Tách người đề xuất và người duyệt theo mức tác động
+### 6.3. Separate proposer and approver by impact level
 
-Với cấu hình quan trọng, một người không nên vừa đề xuất vừa tự phê duyệt bằng role khác mà họ cũng kiểm soát. Phải kiểm tra quan hệ danh tính thực, không chỉ hai tên tài khoản.
+For critical configurations, one person should not both propose and self-approve via another role they also control. Real identity relationships must be checked, not just two account names.
 
-Không phải mọi thay đổi cần cùng số người duyệt. Có thể phân tầng theo rủi ro:
+Not all changes need the same number of approvers. Tiering by risk can apply:
 
-- Tham số vận hành trong khoảng an toàn: tự động kiểm tra và áp dụng theo policy.
-- Thay đổi production có tác động đáng kể: phê duyệt bởi owner phù hợp.
-- Thay đổi trust, đặc quyền hoặc audit: kiểm soát độc lập chặt hơn.
-- Break-glass: luồng khẩn cấp có thời hạn và hậu kiểm theo quy định.
+- Operational parameters within safe bounds: auto-validated and applied per policy.
+- Production changes with significant impact: approved by appropriate owner.
+- Changes to trust, privilege, or auditing: stricter independent control.
+- Break-glass: time-bounded emergency flow with post-review per regulations.
 
-Dù được tự động phê duyệt, hệ thống vẫn cần lưu điều kiện policy nào cho phép thay đổi.
+Even when auto-approved, the system still needs to record which policy conditions permitted the change.
 
-## 7. Thực thi tại dịch vụ cấu hình
+## 7. Enforcement at the configuration service
 
-### 7.1. Luồng kiểm tra tham khảo
+### 7.1. Reference check flow
 
 ~~~text
-Người hoặc pipeline
+Human or pipeline
         |
         v
-Xác thực principal
+Authenticate principal
         |
         v
-Kiểm tra quyền trên ứng dụng, môi trường, tenant và trường
+Check permissions on app, environment, tenant, and fields
         |
         v
-Kiểm tra phiên bản nguồn và nội dung thay đổi
+Check source version and change content
         |
         v
-Kiểm tra schema, quan hệ và policy bảo mật
+Check schema, relationships, and security policies
         |
         v
-Đối chiếu phê duyệt, grant và thời hạn
+Reconcile approval, grant, and expiration
         |
         v
-Ghi phiên bản mới với kiểm soát đồng thời
+Write new version with concurrency control
         |
         v
-Kích hoạt theo policy
+Activate per policy
         |
         v
-Đọc lại trạng thái hiệu lực, giám sát và lưu bằng chứng
+Read back effective state, monitor, and store evidence
 ~~~
 
-Gateway có thể xác thực và kiểm tra quyền tổng quát, nhưng dịch vụ biết cấu hình vẫn phải kiểm tra đối tượng và nội dung. Một token có scope config.write không tự cho phép sửa mọi trường của mọi ứng dụng.
+A gateway can authenticate and check general permissions, yet the configuration-aware service must still check objects and content. A token with `config.write` scope does not by itself authorize modifying every field of every application.
 
-### 7.2. Ví dụ yêu cầu cập nhật
+### 7.2. Example update request
 
 ~~~http
 PATCH /v1/apps/billing/configuration
@@ -342,11 +342,11 @@ Content-Type: application/json
 }
 ~~~
 
-Trong ví dụ này, API có thể dùng If-Match để yêu cầu phiên bản hiện tại vẫn là config-v41. Tên header và mã phiên bản minh họa cơ chế kiểm soát đồng thời; triển khai phải định nghĩa rõ hợp đồng cụ thể.
+In this example, the API may use `If-Match` to require the current version still be `config-v41`. Header names and version IDs illustrate concurrency control mechanisms; implementations must clearly define concrete contracts.
 
-Các giá trị environment và changeId do client gửi chỉ là thông tin yêu cầu. Server phải đối chiếu chúng với danh tính, tài nguyên thật và bản ghi được tin cậy.
+Client-sent `environment` and `changeId` values are merely request information. The server must reconcile them against verified identity, real resources, and trusted records.
 
-### 7.3. Policy minh họa
+### 7.3. Illustrative policy
 
 ~~~yaml
 policyName: billing-production-tuning
@@ -369,11 +369,11 @@ requirements:
   activeGrantAtCommit: true
 ~~~
 
-Đây là cách mô tả ý định, không phải policy được bảo đảm chạy trên một engine cụ thể. Nó cũng không cho phép thay các trường ngoài allowedFields.
+This describes intent, not a policy guaranteed to run on a specific engine. Nor does it permit changing fields outside `allowedFields`.
 
-Nếu tài nguyên có tenant, policy phải bổ sung ranh giới tenant. Nếu một trường đổi được đích mạng hoặc tham chiếu quyền, cần kiểm tra sâu hơn khoảng giá trị số.
+If the resource has tenants, the policy must add tenant boundaries. If a field changes network destinations or permission references, checks deeper than numeric value ranges are required.
 
-### 7.4. Mã giả cho điểm cập nhật
+### 7.4. Pseudocode for the update point
 
 ~~~text
 function updateConfiguration(request, authenticatedPrincipal):
@@ -414,106 +414,106 @@ function updateConfiguration(request, authenticatedPrincipal):
     return committed.version
 ~~~
 
-Mã giả chỉ mô tả trách nhiệm. Trong triển khai thật, phải kiểm soát khoảng thời gian giữa kiểm tra và ghi. Nếu quyền hoặc phê duyệt có thể bị thu hồi trong khoảng đó, cần cơ chế thực thi phù hợp với hợp đồng thu hồi tại thời điểm commit.
+The pseudocode only describes responsibilities. In real implementations, control the interval between check and write. If permissions or approvals can be revoked in that gap, enforcement mechanisms matching the revocation contract at commit time are required.
 
-Không thể coi hai bước “kiểm tra một lần” và “ghi sau đó” là nguyên tử chỉ vì chúng nằm cạnh nhau trong mã nguồn.
+Two steps "check once" and "write afterward" cannot be treated as atomic merely because they sit next to each other in source code.
 
-### 7.5. Job bất đồng bộ phải mang ngữ cảnh đã được bảo vệ
+### 7.5. Asynchronous jobs must carry protected context
 
-Nếu request chỉ tạo job, worker áp dụng cấu hình cần biết:
+If a request only creates a job, the worker applying configuration needs to know:
 
-- Đúng tài nguyên và phiên bản nguồn.
-- Nội dung được phép áp dụng.
-- Phê duyệt và principal chịu trách nhiệm.
-- Thời hạn và điều kiện cần kiểm tra lại.
-- Chính sách khi quyền bị thu hồi trước lúc chạy.
+- Exact resource and source version.
+- Content permitted to apply.
+- Approval and accountable principal.
+- Expiration and conditions needing re-checking.
+- Policy when permissions are revoked before execution.
 
-Không được biến một request được giới hạn thành job chạy với quyền quản trị chung rồi tin mọi trường trong payload. Credential rộng của worker không phải căn cứ cho phép người gọi thực hiện mọi thay đổi.
+A bounded request must not be turned into a job running with general administrative permissions that trusts every field in the payload. Broad worker credentials are no basis for letting callers perform arbitrary changes.
 
-Định nghĩa rõ quyền nào phải còn hiệu lực khi job chạy và trường hợp nào được phép hoàn tất sau khi phiên người đề xuất kết thúc. Khi không còn đáp ứng điều kiện bắt buộc, job phải dừng hoặc chuyển sang trạng thái cần đánh giá theo hợp đồng đã công bố.
+Clearly define which permissions must remain active when the job runs and which cases may complete after the proposer's session ends. When required conditions are no longer met, the job must stop or move to a state needing review per the published contract.
 
-## 8. Bảo vệ các đường ghi thay thế
+## 8. Protecting alternative write paths
 
-### 8.1. Cấu hình trong repository
+### 8.1. Configuration in repositories
 
-Quyền sửa repository có thể trở thành quyền sửa production nếu pipeline tự phát hành thay đổi. Kiểm soát phải bao gồm:
+Permission to edit repositories can become permission to edit production if pipelines auto-release changes. Controls must cover:
 
-- Nhánh và đường dẫn được bảo vệ.
-- Người có quyền bỏ qua kiểm tra.
-- Cách xác định bản commit đã được duyệt.
-- Quyền sửa workflow, template và script tạo cấu hình.
-- Danh tính và quyền của pipeline.
-- Khả năng sửa artifact sau khi đã duyệt.
+- Protected branches and paths.
+- Who has permission to bypass checks.
+- How approved commits are identified.
+- Permissions to edit workflows, templates, and config-generating scripts.
+- Pipeline identities and permissions.
+- Ability to alter artifacts after approval.
 
-Chỉ áp dụng phê duyệt cho tệp cấu hình nhưng cho cùng principal sửa script kiểm tra có thể làm mất giá trị của quy trình.
+Applying approvals only to configuration files while letting the same principal edit validation scripts can nullify the workflow's value.
 
-### 8.2. Cấu hình trên máy chủ
+### 8.2. Configuration on hosts
 
-Quyền ghi tệp phải xét cả quyền trên thư mục cha và cơ chế thay thế tệp. Có thể tồn tại đường thay một tệp thông qua đổi tên, thay liên kết hoặc ghi từ một mount khác dù quyền trực tiếp trên tệp có vẻ bị hạn chế.
+File write permissions must account for parent directory permissions and file replacement mechanisms. Paths may exist to replace a file via renaming, changing symlinks, or writing from another mount even if direct permissions on the file look restricted.
 
-Cần xem xét tài khoản dịch vụ, quyền sở hữu, filesystem, công cụ triển khai và môi trường thực tế. Không nên dựa vào một thiết lập quyền đơn lẻ mà bỏ qua khả năng sửa thư mục hoặc công cụ đang dùng quyền cao hơn.
+Examine service accounts, ownership, filesystems, deployment tools, and actual environments. Do not rely on a single permission setting while ignoring directory modification capabilities or tools running with higher privileges.
 
-Nếu dùng công cụ đặc quyền để sửa cấu hình, giới hạn cả thao tác và giá trị đầu vào. Một wrapper cho phép nhập đường dẫn tùy ý hoặc chạy lệnh phụ có thể trở thành quyền thực thi rộng.
+If using privileged tools to edit configuration, restrict both operations and input values. A wrapper allowing arbitrary paths or sub-commands can become broad execution permission.
 
-### 8.3. Cấu hình trong cơ sở dữ liệu
+### 8.3. Configuration in databases
 
-Tài khoản ứng dụng chỉ cần đọc cấu hình không nên có quyền cập nhật bảng cấu hình quản trị. Nếu có công cụ hỗ trợ truy cập trực tiếp, phải quản lý riêng và đối soát với luồng chuẩn.
+Application accounts that only need to read configuration should not have permission to update administrative configuration tables. If direct-access support tools exist, manage separately and reconcile with the standard flow.
 
-Trigger hoặc kiểm tra tại giao diện không tự bảo vệ mọi đường ghi. Cần biết chính sách nào được thực thi trong cơ sở dữ liệu, chính sách nào nằm ở dịch vụ và đường truy cập nào có thể bỏ qua chúng.
+UI triggers or checks do not by themselves protect all write paths. Know which policies are enforced in the database, which sit in services, and which access paths can bypass them.
 
-### 8.4. Cấu hình trên nền tảng triển khai
+### 8.4. Configuration on deployment platforms
 
-Quyền sửa định nghĩa workload, biến môi trường hoặc volume có thể ghi đè cấu hình từ repository. Quyền thay danh tính workload, image hoặc startup command còn có thể vượt xa quyền sửa một tham số.
+Permission to edit workload definitions, environment variables, or volumes can override configuration from repositories. Permission to change workload identity, images, or startup commands can also go far beyond editing a parameter.
 
-Kiểm kê cả quyền cập nhật tài nguyên, quyền gắn identity và quyền quản trị admission hoặc policy tương ứng. Giới hạn giao diện cấu hình ứng dụng không đủ nếu principal vẫn quản trị toàn bộ nền tảng chạy ứng dụng đó.
+Inventory resource update permissions, identity-attachment permissions, and corresponding admission or policy administration permissions. Restricting the application config UI is insufficient if the principal still administers the entire platform running that application.
 
-## 9. Secret, vault và danh tính phát hành
+## 9. Secrets, vaults, and release identities
 
-### 9.1. Tránh đưa secret vào diff và log
+### 9.1. Avoid putting secrets into diffs and logs
 
-Cấu hình nên dùng tham chiếu secret khi phù hợp. Tuy nhiên, bản diff, lỗi kiểm tra và sự kiện audit vẫn có thể làm lộ giá trị nhạy cảm nếu hệ thống ghi toàn bộ document.
+Configurations should use secret references where appropriate. However, diffs, validation errors, and audit events can still expose sensitive values if the system logs entire documents.
 
-Cần thiết kế:
+Design:
 
-- Phân loại trường nhạy cảm.
-- Che hoặc loại giá trị bí mật khỏi log và phản hồi.
-- Quyền đọc các phiên bản cấu hình.
-- Nơi lưu bản cũ và bản phục hồi.
-- Cách hạn chế plaintext trong bộ nhớ, tệp tạm và artifact.
+- Classification of sensitive fields.
+- Masking or stripping secret values from logs and responses.
+- Read permissions for configuration versions.
+- Storage for old and recovery versions.
+- Ways to limit plaintext in memory, temp files, and artifacts.
 
-Một giá trị đã che trong giao diện không có nghĩa API, log hay bản lưu cũ cũng đã che.
+A value masked in the UI does not mean APIs, logs, or old saved copies also mask it.
 
-### 9.2. Tách credential của pipeline và của runtime
+### 9.2. Separate pipeline credentials and runtime credentials
 
-Pipeline dùng credential để phát hành; runtime dùng credential để hoạt động. Hai mục đích này thường cần quyền khác nhau.
+Pipelines use credentials to release; runtimes use credentials to operate. These two purposes usually require different permissions.
 
-Ưu tiên danh tính workload và credential có hạn khi hạ tầng hỗ trợ. Nếu phải dùng credential lưu trong vault, cần giới hạn người hoặc máy lấy được, thời hạn sử dụng, cơ chế luân chuyển và thu hồi.
+Prefer workload identities and time-bounded credentials when infrastructure supports them. If vault-stored credentials must be used, restrict who or what machines can retrieve them, usage durations, rotation, and revocation mechanisms.
 
-Luân chuyển credential không tự xóa grant hoặc role đã cấp cho principal. Khi thu hồi quyền sửa cấu hình, phải xử lý cả quyền hiệu lực và đường xác thực liên quan.
+Rotating credentials does not automatically delete grants or roles assigned to a principal. When revoking configuration write permission, address both effective permissions and related authentication paths.
 
-### 9.3. Không lưu toàn bộ quyền trong một credential dùng chung
+### 9.3. Do not store all permissions in one shared credential
 
-Một tài khoản dùng chung cho mọi pipeline làm giảm khả năng truy vết và tăng phạm vi ảnh hưởng. Nếu không thể tách ngay, cần ghi rõ ngoại lệ, owner, phạm vi, thời hạn xử lý và biện pháp giới hạn.
+One shared account for all pipelines reduces traceability and increases blast radius. If unable to separate immediately, document exceptions, owners, scope, remediation deadlines, and bounding controls.
 
-Bằng chứng “tài khoản deploy đã sửa” chưa đủ để xác định thay đổi đến từ pipeline, phiên bản và yêu cầu nào.
+Evidence that "deploy account modified it" is insufficient to identify which pipeline, version, and request caused the change.
 
-## 10. Bằng chứng, phát hiện drift và xác minh hiệu lực
+## 10. Evidence, drift detection, and verifying effectiveness
 
-### 10.1. Ghi nhận quyết định và kết quả
+### 10.1. Recording decisions and outcomes
 
-Một sự kiện audit nên cho phép nối:
+An audit event should allow linking:
 
-- Principal xác thực và người đề xuất nếu có.
-- Principal áp dụng và đường gọi.
-- Tài nguyên, môi trường và tenant.
-- Phiên bản trước và sau.
-- Trường thay đổi hoặc bản diff đã xử lý dữ liệu nhạy cảm.
-- Change ID, phê duyệt và grant liên quan.
-- Quyết định policy và lý do từ chối hoặc cho phép.
-- Kết quả ghi, kích hoạt và xác minh.
-- Thời điểm và mã tương quan.
+- Authenticated principal and proposer if any.
+- Applying principal and call path.
+- Resource, environment, and tenant.
+- Before and after versions.
+- Changed fields or diff with sensitive data sanitized.
+- Related change ID, approval, and grant.
+- Policy decision and allow/deny reason.
+- Write, activation, and verification outcomes.
+- Timestamp and correlation ID.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -533,101 +533,101 @@ Ví dụ minh họa:
 }
 ~~~
 
-Không đưa access token, giá trị secret hoặc nội dung nhạy cảm nguyên vẹn vào sự kiện. Bản ghi phê duyệt và bằng chứng phải được bảo vệ khỏi principal đang sửa cấu hình ở mức phù hợp.
+Do not put access tokens, secret values, or intact sensitive contents into events. Approval records and evidence must be protected from the principal modifying configuration to an appropriate degree.
 
-### 10.2. Ghi thành công khác với có hiệu lực
+### 10.2. Write success differs from taking effect
 
-Có thể xảy ra:
+What can happen:
 
-- API đã lưu bản mới nhưng ứng dụng chưa reload.
-- Một số instance đã nhận cấu hình, số khác chưa.
-- Biến môi trường ghi đè giá trị mới.
-- Cache còn dùng bản cũ.
-- Ứng dụng từ chối cấu hình và quay về bản trước.
-- Một tác vụ đồng bộ ghi lại giá trị khác.
+- API saved the new copy, yet the application has not reloaded.
+- Some instances received the configuration while others have not.
+- Environment variables override the new value.
+- Caches still use the old copy.
+- Application rejected the configuration and fell back to the previous copy.
+- A sync task overwrote with a different value.
 
-Vì vậy, readback cần xác nhận cả bản lưu và phiên bản hiệu lực khi cơ chế hệ thống cho phép. Với nhiều instance, cần định nghĩa ngưỡng hoàn thành và cách xử lý tình trạng chỉ áp dụng một phần.
+Therefore, readback needs to confirm both the saved copy and effective version when system mechanisms allow. Across multiple instances, define completion thresholds and how partial application is handled.
 
-Không cần xuất mọi giá trị nhạy cảm để chứng minh readback; có thể kiểm tra phiên bản, digest phù hợp, metadata và hành vi đã thiết kế.
+It is unnecessary to output all sensitive values to prove readback; version, appropriate digest, metadata, and designed behaviors can be checked.
 
-### 10.3. Phát hiện drift
+### 10.3. Drift detection
 
-Drift là khác biệt giữa cấu hình được kỳ vọng và cấu hình thực tế. Nguồn phát hiện có thể là:
+Drift is the difference between expected configuration and actual configuration. Detection sources can be:
 
-- So sánh nguồn chuẩn với bản đang lưu.
-- So sánh phiên bản được phát hành với phiên bản instance đang dùng.
-- Theo dõi sự kiện thay đổi ngoài pipeline.
-- Phát hiện principal ghi không nằm trong luồng cho phép.
-- Cảnh báo khi thay đổi cấu hình bảo mật hoặc audit.
+- Comparing authoritative source against saved copy.
+- Comparing released version against versions instances are using.
+- Monitoring change events outside pipelines.
+- Detecting write principals outside allowed flows.
+- Alerting when security or audit configuration changes.
 
-Không phải mọi drift đều độc hại. Có thể là thay đổi khẩn cấp, lỗi đồng bộ hoặc khác biệt tạm thời. Quy trình xử lý phải xác định owner, mức tác động, cách xác minh và quyết định giữ hay khôi phục.
+Not all drift is malicious. It could be emergency changes, sync errors, or temporary differences. Handling procedures must identify owners, impact levels, verification methods, and decisions to keep or restore.
 
-Tự động ghi đè mọi drift có thể xóa một thay đổi phục hồi cần thiết. Chỉ tự động khắc phục trong các trường hợp đã được định nghĩa và kiểm thử.
+Automatically overwriting all drift can erase a necessary recovery change. Auto-remediate only in defined and tested cases.
 
-## 11. Thu hồi quyền, rollback và ứng phó sự cố
+## 11. Permission revocation, rollback, and incident response
 
-### 11.1. Thu hồi quyền sửa không hoàn tác thay đổi đã thực hiện
+### 11.1. Revoking write permission does not undo applied changes
 
-Nếu một principal đã đổi đích xuất dữ liệu, thu hồi grant chỉ ngăn thao tác tương lai theo cơ chế thực thi. Cấu hình độc hại có thể vẫn hoạt động.
+If a principal changed an export destination, revoking the grant only prevents future operations per enforcement mechanisms. Malicious configuration may still be operating.
 
-Khi xử lý sự cố, cần xem xét riêng:
+During incident response, address separately:
 
-1. Chặn cấp quyền hoặc phát hành credential mới.
-2. Ngăn thay đổi mới qua mọi đường ghi liên quan.
-3. Xử lý phiên, token và job đang tồn tại theo khả năng hệ thống.
-4. Xác định thay đổi đã được áp dụng.
-5. Khôi phục cấu hình và xác minh trạng thái hiệu lực.
-6. Đánh giá secret, dữ liệu hoặc quyền khác đã bị ảnh hưởng.
-7. Lưu bằng chứng phục vụ điều tra.
+1. Block new permission grants or credential issuance.
+2. Prevent new changes across all relevant write paths.
+3. Handle existing sessions, tokens, and jobs per system capabilities.
+4. Identify applied changes.
+5. Restore configuration and verify effective state.
+6. Assess impacted secrets, data, or other permissions.
+7. Preserve evidence for investigation.
 
-Không giả định vô hiệu hóa tài khoản sẽ ngay lập tức hủy mọi access token hoặc job đã được cấp. Cần kiểm tra hành vi thực tế của cơ chế xác thực, cache quyền và dịch vụ thực thi.
+Do not assume disabling an account immediately cancels all issued access tokens or jobs. Check actual behavior of authentication mechanisms, permission caches, and execution services.
 
-### 11.2. Rollback cần một bản phục hồi còn phù hợp
+### 11.2. Rollback requires a still-suitable recovery version
 
-Trước khi rollback, kiểm tra:
+Before rolling back, verify:
 
-- Bản cũ có tương thích với phiên bản ứng dụng hiện tại không.
-- Secret reference còn hợp lệ không.
-- Endpoint và trust còn được cho phép không.
-- Có làm mất một bản vá bảo mật không.
-- Có thay đổi dữ liệu hoặc trạng thái bên ngoài mà cấu hình không đảo ngược được không.
-- Có cần thứ tự phối hợp giữa các dịch vụ không.
+- Whether the old copy is compatible with the current application version.
+- Whether secret references remain valid.
+- Whether endpoints and trusts are still allowed.
+- Whether it loses a security patch.
+- Whether external data or state changed in ways configuration cannot reverse.
+- Whether coordination order among services is needed.
 
-Rollback cấu hình không khôi phục dữ liệu đã xuất ra ngoài hoặc hoàn tác mọi tác động của một thay đổi. Đối với tác động không thể đảo ngược, cần biện pháp ứng phó tương ứng.
+Configuration rollback does not recover externally exported data or undo every effect of a change. For irreversible impacts, corresponding response measures are needed.
 
-### 11.3. Break-glass phải được giới hạn và hậu kiểm
+### 11.3. Break-glass must be bounded and post-reviewed
 
-Trong sự cố, có thể cần sửa cấu hình khi pipeline chuẩn không hoạt động. Luồng break-glass cần có:
+During incidents, modifying configuration may be needed when the standard pipeline is down. Break-glass flows need:
 
-- Danh tính riêng và owner rõ ràng.
-- Phạm vi tối thiểu theo khả năng nền tảng.
-- Điều kiện kích hoạt và thời hạn.
-- Giám sát thao tác và bằng chứng.
-- Cách đóng quyền sau sử dụng.
-- Đối soát cấu hình về nguồn chuẩn.
-- Hậu kiểm lý do, tác động và các thay đổi đi kèm.
+- Separate identity and clear owner.
+- Minimum scope per platform capabilities.
+- Activation conditions and expiration.
+- Operation monitoring and evidence.
+- How to close permissions after use.
+- Reconciling configuration back to the authoritative source.
+- Post-incident review of justification, impact, and accompanying changes.
 
-Tránh để một lần sửa khẩn cấp tạo ra đường ghi thường trực không có giám sát.
+Avoid letting an emergency fix create a standing unmonitored write path.
 
-## 12. Những thiết kế thường thất bại
+## 12. Designs that frequently fail
 
-| Thiết kế | Vì sao không đạt mục tiêu | Hướng xử lý |
+| Design | Why it misses the goal | Fix direction |
 | --- | --- | --- |
-| Mọi kỹ sư có role sửa mọi cấu hình | Phạm vi rộng hơn nhu cầu công việc | Giới hạn theo ứng dụng, môi trường và nhóm trường |
-| Chỉ bảo vệ giao diện quản trị | API, database hoặc shell vẫn có thể ghi | Kiểm kê và kiểm soát mọi đường ghi |
-| Phê duyệt theo ticket chung | Nội dung áp dụng có thể khác nội dung được xem | Ràng buộc phê duyệt vào tài nguyên, phiên bản và bản thay đổi |
-| Có JIT nên không kiểm tra job nền | Job có thể chạy sau khi điều kiện hết hiệu lực | Quy định và thực thi điều kiện tại thời điểm phù hợp |
-| Giấu nút sửa trường nhạy cảm | Client có thể tự gửi request | Thực thi kiểm tra tại server |
-| Runtime được sửa cấu hình của chính nó | Lỗi ứng dụng có thể thành sửa policy hoặc đặc quyền | Tách quyền đọc cấu hình và ghi trạng thái |
-| Chỉ lưu log request thành công | Không biết bản nào thực sự hoạt động | Theo dõi ghi, kích hoạt và readback |
-| Rollback luôn được miễn kiểm tra | Bản cũ có thể không còn an toàn | Kiểm tra chính sách và tương thích hiện tại |
-| Đổi credential sau sự cố là đủ | Cấu hình và grant cũ có thể vẫn tồn tại | Thu hồi quyền và xử lý trạng thái đã thay đổi |
+| Every engineer has role to edit all configs | Scope broader than work need | Restrict by app, environment, and field group |
+| Only protect admin UI | APIs, databases, or shells can still write | Inventory and control all write paths |
+| Approve by generic ticket | Applied content can differ from viewed content | Bind approval to resource, version, and change diff |
+| Have JIT so skip checking background jobs | Jobs can run after conditions expire | Specify and enforce conditions at appropriate time |
+| Hide buttons editing sensitive fields | Clients can craft requests directly | Enforce checks server-side |
+| Runtime allowed to edit its own config | App bug can become policy or privilege edit | Separate config read from state write |
+| Log only successful requests | Unknown which copy actually runs | Track write, activation, and readback |
+| Rollback always exempt from checks | Old copies may no longer be safe | Check current policies and compatibility |
+| Rotating credentials after incident is enough | Old configs and grants may still exist | Revoke permissions and remediate altered state |
 
-## 13. Bài thực hành: giới hạn quyền sửa Billing API
+## 13. Practical exercise: restricting write permissions on Billing API
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Billing API production có các trường:
+Billing API production has these fields:
 
 ~~~yaml
 workerConcurrency: 8
@@ -638,106 +638,106 @@ auditEnabled: true
 secretReference: vault://billing/prod/database
 ~~~
 
-Đây là cấu hình giả định để phân tích, không phải một tệp triển khai hoàn chỉnh.
+This is a hypothetical configuration for analysis, not a complete deployment file.
 
-Hiện tại nhóm trực ca có thể sửa toàn bộ document qua giao diện. Pipeline cũng có quyền ghi toàn bộ cấu hình. Ngoài ra, tài khoản hỗ trợ có quyền cập nhật trực tiếp bảng cấu hình.
+Currently the on-call group can edit the entire document via UI. Pipelines also have permission to write the entire configuration. Additionally, support accounts have permission to directly update the configuration table.
 
-Nhu cầu thực tế của ca trực là tăng workerConcurrency khi xử lý tồn đọng và điều chỉnh requestTimeoutSeconds trong một khoảng đã định. Nhóm này không cần đổi runtime identity, secret reference, audit hoặc đích xuất dữ liệu.
+The real need of the on-call shift is to increase `workerConcurrency` when clearing backlogs and adjust `requestTimeoutSeconds` within a defined range. This group does not need to change runtime identity, secret references, auditing, or export destinations.
 
-### 13.2. Thiết kế cần tạo
+### 13.2. Design to create
 
-Đề xuất một phương án thỏa các yêu cầu:
+Propose a solution satisfying the requirements:
 
-1. Kỹ sư trực ca chỉ được đề xuất hai tham số vận hành đã nêu.
-2. Giá trị phải nằm trong miền được owner ứng dụng xác nhận.
-3. Quyền production không dùng cho staging và ngược lại.
-4. Pipeline chỉ áp dụng bản đã duyệt cho đúng ứng dụng.
-5. Người đề xuất không tự phê duyệt thay đổi thuộc diện cần phê duyệt độc lập.
-6. Thay đổi phải kiểm tra phiên bản nguồn để tránh ghi đè thay đổi khác.
-7. Đường ghi trực tiếp trong cơ sở dữ liệu được xử lý bằng policy rõ ràng.
-8. Có readback phiên bản đang hoạt động và bằng chứng đối soát.
-9. Có cách thu hồi và xử lý job đang chờ.
+1. On-call engineers may propose only the two stated operational parameters.
+2. Values must fall within domains confirmed by the application owner.
+3. Production permissions cannot be used for staging and vice versa.
+4. Pipelines apply only approved versions to the exact application.
+5. Proposers do not self-approve changes falling under independent approval.
+6. Changes must check source version to avoid overwriting other changes.
+7. Direct database write paths are handled by explicit policy.
+8. Readback of active version and reconciliation evidence exist.
+9. Means exist to revoke and handle pending jobs.
 
-### 13.3. Ma trận kiểm thử
+### 13.3. Test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Đổi concurrency trong khoảng hợp lệ với đầy đủ điều kiện | Cho phép, ghi nhận phiên bản và xác minh hiệu lực |
-| Đổi concurrency vượt khoảng | Từ chối do kiểm tra giá trị |
-| Gửi thêm runtimeIdentity trong cùng request | Từ chối phần thay đổi ngoài quyền theo hợp đồng API |
-| Xóa auditEnabled qua thao tác patch hoặc thay document | Không được tạo cấu hình thiếu kiểm soát bắt buộc |
-| Dùng grant staging để sửa production | Từ chối theo ranh giới môi trường |
-| Đổi ứng dụng trong URL nhưng giữ changeId cũ | Từ chối vì phê duyệt không khớp tài nguyên |
-| Sửa payload sau khi được duyệt | Từ chối vì nội dung không khớp |
-| Gửi bản thay đổi dựa trên phiên bản cũ | Không ghi đè âm thầm; trả kết quả xung đột theo hợp đồng |
-| Job được nhận trước khi grant bị thu hồi | Xử lý theo policy job đã định và lưu lý do |
-| Gọi API trực tiếp thay cho giao diện | Vẫn chịu cùng kiểm tra server |
-| Thay cấu hình qua đường database không được phép | Bị chặn; nếu tồn tại ngoại lệ thì được giám sát và đối soát |
-| Một instance chưa nhận phiên bản mới | Không báo toàn bộ triển khai đã xác minh |
-| Rollback về bản có secret reference không còn hợp lệ | Không bỏ qua kiểm tra chỉ vì là rollback |
+| Change concurrency within valid range with all conditions met | Allow, record version, and verify effectiveness |
+| Change concurrency outside range | Deny due to value validation |
+| Include `runtimeIdentity` in the same request | Deny out-of-permission modification per API contract |
+| Remove `auditEnabled` via patch or document replace | Must not create config missing mandatory control |
+| Use staging grant to edit production | Deny by environment boundary |
+| Swap app in URL while keeping old `changeId` | Deny because approval mismatches resource |
+| Alter payload after approval | Deny because content mismatches |
+| Submit change based on stale version | Do not overwrite silently; return conflict per contract |
+| Job accepted before grant was revoked | Handle per defined job policy and log reason |
+| Call API directly instead of UI | Still subject to same server checks |
+| Modify config via unpermitted database path | Blocked; if exception exists, monitored and reconciled |
+| One instance has not received new version | Do not report entire deployment verified |
+| Rollback to version with invalid secret reference | Do not skip checks merely because it is a rollback |
 
-Kiểm thử phải chứng minh lý do bị từ chối. Một request thất bại do lỗi kết nối hoặc dữ liệu sai định dạng không chứng minh cơ chế phân quyền trên trường hoạt động.
+Testing must prove the denial reason. A request failing due to connection errors or malformed data does not prove field-level authorization is working.
 
-### 13.4. Đầu ra cần nộp
+### 13.4. Required deliverables
 
-- Inventory principal, đường ghi và owner.
-- Ma trận quyền theo ứng dụng, môi trường và nhóm trường.
-- Luồng đề xuất, phê duyệt, áp dụng và kích hoạt.
-- Policy về JIT, thu hồi và job đang chờ.
-- Kế hoạch xử lý đường ghi database.
-- Mẫu bằng chứng không chứa secret.
-- Kết quả kiểm thử cho cả đường được phép và đường bị cấm.
-- Phương án rollback và đối soát cấu hình hiệu lực.
+- Inventory of principals, write paths, and owners.
+- Permission matrix by application, environment, and field group.
+- Proposal, approval, application, and activation workflow.
+- Policies for JIT, revocation, and pending jobs.
+- Plan for handling the database write path.
+- Evidence template containing no secrets.
+- Test results for both allowed and prohibited paths.
+- Rollback and effective-configuration reconciliation plan.
 
-Bài thực hành đạt khi người rà soát có thể giải thích rõ ai được thay đổi giá trị nào, vì sao được phép và bằng chứng nào xác nhận thay đổi đã hoạt động đúng phạm vi.
+The exercise passes when a reviewer can clearly explain who may modify which values, why it is permitted, and what evidence confirms the change took effect within scope.
 
-## 14. Chỉ số để duy trì kiểm soát
+## 14. Metrics for maintaining control
 
-Không nên chỉ đếm số role hoặc số phiên PAM. Các chỉ số hữu ích hơn gồm:
+Do not merely count roles or PAM sessions. More useful metrics include:
 
-- Tỷ lệ nguồn cấu hình và đường ghi đã có owner.
-- Số principal còn quyền sửa cấu hình rộng.
-- Số ngoại lệ quyền production quá hạn.
-- Tỷ lệ thay đổi có thể nối từ phê duyệt tới phiên bản hiệu lực.
-- Thời gian từ quyết định thu hồi tới khi thao tác mới bị từ chối.
-- Thời gian phát hiện và xử lý drift ngoài luồng chuẩn.
-- Số thay đổi cấu hình bảo mật không đi qua điều kiện bắt buộc.
-- Tỷ lệ trường đặc quyền có kiểm thử từ chối và kiểm tra đường ghi thay thế.
+- Percentage of config sources and write paths with owners.
+- Number of principals retaining broad config write permissions.
+- Number of overdue production permission exceptions.
+- Percentage of changes linkable from approval to effective version.
+- Elapsed time from revocation decision until new operations are denied.
+- Time to detect and handle drift outside standard flows.
+- Number of security config changes bypassing mandatory conditions.
+- Percentage of privileged fields with denial tests and alternate-path checks.
 
-Phải nêu rõ mẫu số. “Mọi thay đổi đều được audit” chỉ có ý nghĩa khi bao gồm cả API, pipeline, công cụ quản trị và các ngoại lệ đã được đưa vào phạm vi kiểm soát.
+State denominators clearly. "Every change is audited" is meaningful only when APIs, pipelines, administrative tools, and brought-under-control exceptions are all included.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Vì sao quyền sửa một endpoint có thể là đặc quyền?**
+**Why can permission to edit an endpoint be privileged?**
 
-Endpoint có thể quyết định nơi gửi dữ liệu, nguồn tin cậy hoặc nơi tải mã. Tác động phụ thuộc vào cách ứng dụng sử dụng giá trị và danh tính runtime.
+An endpoint can determine where data is sent, trust sources, or where code is loaded. Impact depends on how the application uses the value and runtime identity.
 
-**Đã đưa secret vào vault thì quyền sửa cấu hình có còn rủi ro không?**
+**Once secrets are placed in a vault, is configuration write permission still risky?**
 
-Có. Người sửa có thể đổi secret reference hoặc thay đường sử dụng secret. Vault cần đi cùng quyền runtime hẹp và kiểm tra tham chiếu được phép.
+Yes. Editors can change secret references or alter paths using secrets. Vaults must pair with narrow runtime permissions and allowed-reference checks.
 
-**Phê duyệt một ticket có đủ để cho phép mọi cập nhật trong ticket đó không?**
+**Is approving a ticket sufficient to allow all updates under that ticket?**
 
-Không nên mặc định như vậy. Phê duyệt cần gắn với nội dung, tài nguyên, phiên bản và điều kiện cụ thể theo policy.
+That should not be assumed by default. Approvals must bind to content, resource, version, and concrete conditions per policy.
 
-**Token đã hết hạn thì job có tự dừng không?**
+**If a token expires, do jobs stop automatically?**
 
-Không có bảo đảm chung. Hệ thống phải định nghĩa điều kiện áp dụng cho job và thực thi chúng ở điểm phù hợp.
+There is no universal guarantee. The system must define conditions applying to jobs and enforce them at appropriate points.
 
-**Thu hồi quyền sửa có tự trả cấu hình về trạng thái cũ không?**
+**Does revoking write permission automatically return configuration to its old state?**
 
-Không. Quyền tương lai và cấu hình đã thay đổi là hai trạng thái khác nhau, cần xử lý riêng.
+No. Future permissions and already-altered configuration are two distinct states needing separate handling.
 
-**Vì sao quyền sửa workflow phải được xét cùng quyền sửa cấu hình?**
+**Why must workflow modification permissions be examined alongside configuration write permissions?**
 
-Workflow có thể quyết định cách kiểm tra, phê duyệt và phát hành cấu hình. Người kiểm soát workflow có thể tác động tới toàn bộ chuỗi thực thi nếu không có ranh giới độc lập phù hợp.
+Workflows can determine how configuration is validated, approved, and released. Someone controlling workflows can affect the entire execution chain without appropriate independent boundaries.
 
-**Readback chỉ đọc lại document đã lưu có đủ không?**
+**Is readback that only reads the saved document sufficient?**
 
-Chưa chắc. Cần biết ứng dụng đang dùng phiên bản nào, có nguồn khác ghi đè hay có instance chưa nhận cấu hình không.
+Not necessarily. You need to know which version the application is using, whether another source overrides it, or whether any instance has not received the configuration.
 
-**Rollback có phải luôn được phép với người có quyền sửa thông thường không?**
+**Should rollback always be allowed for anyone with normal edit permissions?**
 
-Không. Nó cần được đánh giá theo quyền và tác động thực tế; một bản cũ có thể khôi phục cấu hình không còn phù hợp.
+No. It must be evaluated by permission and real impact; an old version may restore configuration that is no longer appropriate.
 
-Quyền sửa cấu hình cần được quản lý như một khả năng tác động lên hành vi, dữ liệu và đặc quyền của ứng dụng. Khi inventory bao phủ mọi đường ghi, quyền được giới hạn theo nội dung và tài nguyên, phê duyệt gắn với đúng phiên bản, còn bằng chứng nối tới trạng thái hiệu lực, PAM mới kiểm soát được quyền này trong suốt vòng đời vận hành.
+Configuration write permission must be governed as a capability affecting application behavior, data, and privileges. Only when inventory covers all write paths, permissions are bounded by content and resources, approvals bind to exact versions, and evidence links to effective state can PAM control this permission throughout operational lifecycles.

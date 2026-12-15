@@ -1,485 +1,485 @@
-# Isolation boundary: Thiết kế và kiểm chứng ranh giới cô lập an toàn
+# Isolation Boundary: Designing and Verifying Secure Isolation Boundaries
 
-## 1. Isolation boundary là gì?
+## 1. What is an Isolation Boundary?
 
-**Isolation boundary** (ranh giới cô lập) là ranh giới kiến trúc, cấu hình hoặc thực thi được dùng để **ngăn một chủ thể, workload, tenant, tiến trình hay vùng dữ liệu tác động trái phép tới tài nguyên nằm ngoài phạm vi được cấp**. Ranh giới này xác định nơi một yêu cầu được tin cậy, nơi cần kiểm tra quyền và những đường mà dữ liệu hoặc quyền có thể đi qua.
+An **isolation boundary** is an architectural, configuration, or execution boundary designed to **prevent a subject, workload, tenant, process, or data zone from unauthorized interaction with resources outside its granted scope**. It defines where requests are trusted, where permissions must be checked, and which paths data or authority may traverse.
 
-Ví dụ:
+Examples:
 
-- Trong SaaS nhiều khách hàng, tenant A không thể đọc, sửa hoặc suy ra dữ liệu tenant B.
-- Một container bị xâm nhập không thể đọc secret của container khác hoặc điều khiển node.
-- Một service ở mạng public không thể truy cập trực tiếp database chỉ dành cho private network.
-- Một plugin không thể đọc file tùy ý trên máy chủ của ứng dụng chủ.
-- Một môi trường development không thể sử dụng credential hoặc thay đổi tài nguyên production.
-- Một tài khoản vận hành không thể tự cấp thêm quyền và xóa dấu vết kiểm toán của chính mình.
+- In a multi-customer SaaS, tenant A cannot read, modify, or infer tenant B’s data.
+- A compromised container cannot read another container’s secrets or take over the host node.
+- A public-network service cannot directly reach a database intended only for a private network.
+- A plugin cannot read arbitrary files on the host application’s server.
+- A development environment cannot use production credentials or modify production resources.
+- An operational account cannot grant itself extra privileges and erase its own audit trail.
 
-Ranh giới cô lập có thể được tạo bằng **identity, authorization, process isolation, container/VM, network segmentation, namespace, database policy, encryption key, resource quota, sandbox, API gateway hoặc cơ chế thực thi khác**. Không có một công nghệ duy nhất giải quyết tất cả các dạng cô lập.
+Isolation boundaries can be implemented via **identity, authorization, process isolation, containers/VMs, network segmentation, namespaces, database policies, encryption keys, resource quotas, sandboxes, API gateways, or other enforcement mechanisms**. No single technology solves every form of isolation.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, isolation boundary phải được đánh giá như một security control có thể kiểm chứng: **tài sản nào cần cô lập, threat nào có thể vượt ranh giới, cơ chế nào thực thi, đường nào có thể bypass, bằng chứng nào chứng minh việc từ chối truy cập và cách khắc phục khi phát hiện ranh giới yếu**.
+In the **SECURITY_SECURITY_ASSURANCE** module, an isolation boundary must be assessed as a verifiable security control: **which assets require isolation, which threats can cross the boundary, which mechanisms enforce it, which paths could bypass it, what evidence proves access denial, and how weak boundaries are remediated**.
 
-> **Nguyên tắc:** ranh giới chỉ có ý nghĩa khi hệ thống thực thi nó ở nơi có thẩm quyền. Một nhãn tenant trên giao diện, một subnet riêng hoặc một container riêng không tự chứng minh các chủ thể đã được cô lập an toàn.
+> **Principle:** a boundary is meaningful only when enforced at an authoritative point. A tenant label in the UI, a separate subnet, or a separate container does not by itself prove subjects are safely isolated.
 
-### 1.1. Isolation, segmentation và authorization
+### 1.1. Isolation, segmentation, and authorization
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 | --- | --- | --- |
-| **Isolation** | Ngăn ảnh hưởng hoặc truy cập vượt qua phạm vi đã định | Tenant A không thể truy cập dữ liệu tenant B |
-| **Segmentation** | Chia hệ thống thành vùng có luồng kết nối được kiểm soát | Chỉ API tier được kết nối database tier |
-| **Authorization** | Quyết định principal có được thực hiện action trên resource không | User chỉ được xem order thuộc tenant mình |
-| **Sandboxing** | Giới hạn môi trường thực thi của code/process | Plugin chỉ được đọc thư mục được cấp |
-| **Tenant isolation** | Cô lập dữ liệu, compute, identity và tài nguyên giữa khách hàng | Query luôn giới hạn theo tenant context đáng tin |
-| **Blast-radius containment** | Hạn chế phạm vi ảnh hưởng khi một thành phần bị compromise | Workload chỉ có quyền trên một namespace |
+| **Isolation** | Prevent impact or access beyond defined scope | Tenant A cannot access tenant B’s data |
+| **Segmentation** | Partition systems into zones with controlled connectivity | Only the API tier may connect to the database tier |
+| **Authorization** | Decide if a principal may perform an action on a resource | User may view only orders belonging to their tenant |
+| **Sandboxing** | Constrain execution environment of code/processes | Plugin may read only its granted directory |
+| **Tenant isolation** | Isolate data, compute, identity, and resources across customers | Queries always scope by trusted tenant context |
+| **Blast-radius containment** | Limit impact radius when one component is compromised | Workload holds privileges only within one namespace |
 
-Segmentation thường là một lớp hỗ trợ isolation. Authorization là một quyết định tại ranh giới. **Isolation end-to-end cần nhiều lớp phối hợp**: mạng có thể chặn truy cập trực tiếp, nhưng API vẫn phải kiểm tra tenant và quyền trên từng tài nguyên.
+Segmentation is often a supporting layer for isolation. Authorization is a decision made at a boundary. **End-to-end isolation requires coordinated layers**: networking may block direct access, yet the API must still check tenant and per-resource permissions.
 
-### 1.2. Ranh giới tin cậy và ranh giới cô lập
+### 1.2. Trust boundaries and isolation boundaries
 
-**Trust boundary** là nơi giả định về mức tin cậy thay đổi, chẳng hạn từ Internet vào API, từ user sang service, hoặc từ workload sang control plane. **Isolation boundary** là một ranh giới được thiết kế để hạn chế tương tác qua một hoặc nhiều trust boundary.
+A **trust boundary** is where trust assumptions shift—such as Internet to API, user to service, or workload to control plane. An **isolation boundary** is a boundary engineered to restrict interactions across one or more trust boundaries.
 
-Hai khái niệm liên quan nhưng không đồng nhất:
+The two concepts relate but are not identical:
 
-- Một trust boundary có thể cần authentication, validation và authorization.
-- Một isolation boundary có thể nằm bên trong cùng một mạng hoặc cùng một tiến trình.
-- Một hệ thống có nhiều trust boundary nhưng vẫn thiếu isolation giữa tenant.
-- Một ranh giới vật lý có thể vẫn có trust boundary ở control plane, hypervisor hoặc quản trị hạ tầng.
+- A trust boundary may require authentication, validation, and authorization.
+- An isolation boundary may exist inside the same network or even the same process.
+- A system can have many trust boundaries while still lacking tenant isolation.
+- A physical boundary can still have trust boundaries at the control plane, hypervisor, or infrastructure administration layer.
 
-Threat model phải chỉ ra **ai đang tin ai, tài nguyên nào được chia sẻ và hành động nào được phép đi qua ranh giới**.
+Threat models must specify **who trusts whom, which resources are shared, and which actions may cross the boundary**.
 
-## 2. Vì sao cần cô lập?
+## 2. Why Isolate?
 
-Nếu một thành phần bị xâm nhập hoặc hoạt động sai, isolation giới hạn phạm vi ảnh hưởng.
+If a component is compromised or malfunctions, isolation limits the blast radius.
 
-Các mục tiêu chính:
+Key objectives:
 
-1. **Confidentiality:** chủ thể không đọc dữ liệu ngoài phạm vi.
-2. **Integrity:** chủ thể không sửa/xóa tài nguyên của vùng khác.
-3. **Availability:** một tenant hoặc workload không làm cạn tài nguyên của tất cả tenant.
-4. **Least privilege:** mỗi workload chỉ có quyền tối thiểu trong vùng cần thiết.
-5. **Containment:** compromise của một thành phần không tự mở đường sang control plane hoặc dữ liệu khác.
-6. **Accountability:** có thể xác định actor, resource, tenant và decision tại ranh giới.
-7. **Assurance:** có thể kiểm tra cả đường được phép lẫn đường phải bị từ chối.
+1. **Confidentiality:** subjects cannot read out-of-scope data.
+2. **Integrity:** subjects cannot modify/delete resources in another zone.
+3. **Availability:** one tenant or workload cannot exhaust resources for all tenants.
+4. **Least privilege:** each workload holds only minimal rights within its required zone.
+5. **Containment:** compromise of one component does not automatically open paths to the control plane or other data.
+6. **Accountability:** actor, resource, tenant, and decision can be attributed at the boundary.
+7. **Assurance:** both permitted paths and denied paths can be tested.
 
-### 2.1. Những tình huống thiếu isolation thường gặp
+### 2.1. Common missing-isolation scenarios
 
-| Tình huống | Điểm yếu | Hậu quả |
+| Scenario | Weakness | Consequence |
 | --- | --- | --- |
-| Query database không có tenant filter | Dựa vào ID do client gửi | Lộ dữ liệu chéo tenant |
-| Cache dùng key chỉ theo object ID | Thiếu tenant/principal trong cache key | User nhận response của tenant khác |
-| Service account dùng chung | Một credential có quyền trên nhiều dịch vụ | Compromise lan rộng |
-| Network rule cho phép mọi subnet nội bộ | “Internal” bị coi là đáng tin | Lateral movement |
-| Container chạy privileged | Workload có quyền vượt giới hạn container | Ảnh hưởng node/cluster |
-| Dev và prod dùng chung credential | Ranh giới môi trường yếu | Test hoặc account dev tác động production |
-| Async worker không mang tenant context | Mất ngữ cảnh authorization sau queue | Xử lý nhầm dữ liệu tenant |
-| Plugin chạy cùng quyền với host | Không có sandbox hoặc API hạn chế | Plugin đọc secret/file của host |
-| Control plane chung không phân quyền | Tenant operator tác động tài nguyên khác | Compromise toàn nền tảng |
-| Rate limit toàn cục không theo tenant | Một tenant tiêu thụ hết tài nguyên | Denial of service diện rộng |
+| Database query lacks tenant filter | Relies on client-supplied IDs | Cross-tenant data exposure |
+| Cache keyed only by object ID | Missing tenant/principal in cache key | User receives another tenant’s response |
+| Shared service account | One credential holds access across services | Compromise spreads broadly |
+| Network rule allows all internal subnets | “Internal” treated as trusted | Lateral movement |
+| Privileged container | Workload holds rights beyond container limits | Node/cluster compromise |
+| Dev and prod share credentials | Weak environment boundary | Test or dev accounts affect production |
+| Async worker drops tenant context | Authorization context lost across queue | Processes wrong tenant’s data |
+| Plugin runs with host privileges | No sandbox or restricted API | Plugin reads host secrets/files |
+| Shared control plane without authz | Tenant operator alters other resources | Platform-wide compromise |
+| Global rate limit without tenant scoping | One tenant consumes entire capacity | Wide denial of service |
 
-Một lỗi isolation có thể là **IDOR/BOLA**, lỗi cấu hình, thiếu kiểm tra quyền, confused deputy, sai cache key hoặc đường quản trị quá rộng. Không phải mọi lỗi đều đến từ firewall.
+An isolation flaw may be **IDOR/BOLA**, a misconfiguration, missing authorization, a confused deputy, a flawed cache key, or overly broad admin paths. Not every breach arrives through a firewall.
 
-## 3. Các loại isolation boundary
+## 3. Types of Isolation Boundaries
 
-### 3.1. Identity và authorization boundary
+### 3.1. Identity and authorization boundaries
 
-Cô lập dựa trên **principal, role, permission, resource và condition**. Mỗi service cần danh tính riêng; quyền của một workload không được tự mở rộng sang service khác.
+Isolation based on **principal, role, permission, resource, and conditions**. Each service needs its own identity; one workload’s privileges must not spill over into another service.
 
-Kiểm tra:
+Verify:
 
-- Principal được xác thực từ nguồn nào?
-- Ai có thể giả mạo hoặc thay đổi subject/tenant claim?
-- Quyền có được kiểm tra ở server-side tại từng action?
-- Có quyền gián tiếp qua service account, role binding hoặc token exchange?
-- Token có audience/scope phù hợp?
-- Có thể chuyển tenant context qua header do client tự khai không?
+- From which source is the principal authenticated?
+- Who could spoof or alter subject/tenant claims?
+- Are permissions enforced server-side on every action?
+- Are there indirect privileges via service accounts, role bindings, or token exchange?
+- Do tokens carry appropriate audience/scope?
+- Can tenant context be switched via self-asserted client headers?
 
-### 3.2. Tenant và data boundary
+### 3.2. Tenant and data boundaries
 
-Trong SaaS multi-tenant, dữ liệu thường dùng chung database hoặc storage. Cần kiểm tra ranh giới giữa tenant ở:
+In multi-tenant SaaS, data often shares databases or storage. Inspect tenant boundaries across:
 
-- Database row/schema/database riêng.
-- Object storage path và access policy.
-- Search index, vector store và analytics.
-- Cache, session, file export và report.
-- Event queue, topic, webhook và notification.
-- Backup, restore và data warehouse.
-- Support tooling và administrative API.
+- Separate rows, schemas, or databases.
+- Object storage paths and access policies.
+- Search indexes, vector stores, and analytics.
+- Caches, sessions, file exports, and reports.
+- Event queues, topics, webhooks, and notifications.
+- Backups, restores, and data warehouses.
+- Support tooling and administrative APIs.
 
-Tenant ID chỉ là metadata. **Nó phải được gắn với danh tính đáng tin và được kiểm tra tại nơi truy cập dữ liệu**.
+Tenant ID is merely metadata. **It must be bound to a trusted identity and enforced wherever data is accessed.**
 
-### 3.3. Process, container và VM boundary
+### 3.3. Process, container, and VM boundaries
 
-Các lớp thực thi có mức cô lập khác nhau:
+Execution layers offer different isolation strengths:
 
-| Cơ chế | Cách cô lập | Rủi ro cần đánh giá |
+| Mechanism | How it isolates | Risks to assess |
 | --- | --- | --- |
-| Process/user boundary | UID/GID, permission, process isolation | Shared kernel, privilege escalation, file permission |
-| Container | Namespace, cgroups, capabilities, seccomp, MAC | Shared kernel, privileged mode, host mounts |
-| Virtual machine | Hypervisor và guest boundary | Hypervisor escape, virtual device, management plane |
-| MicroVM/sandbox | Môi trường thực thi tối giản hơn tùy nền tảng | Runtime/configuration, syscall và resource boundary |
-| Language/runtime sandbox | Giới hạn API, module, memory hoặc execution context | Escape, unsafe native code, reflection, host API leak |
+| Process/user boundary | UID/GID, permissions, process isolation | Shared kernel, privilege escalation, file permissions |
+| Container | Namespaces, cgroups, capabilities, seccomp, MAC | Shared kernel, privileged mode, host mounts |
+| Virtual machine | Hypervisor and guest boundary | Hypervisor escape, virtual devices, management plane |
+| MicroVM/sandbox | Minimalist execution environment per platform | Runtime/config, syscall, and resource boundaries |
+| Language/runtime sandbox | Restricted APIs, modules, memory, or execution context | Escapes, unsafe native code, reflection, host API leaks |
 
-Không nên xếp hạng tuyệt đối mọi công nghệ. Mức cô lập phụ thuộc cấu hình, threat model, nền tảng và khả năng quản trị. Container không tương đương VM trong mọi mô hình đe dọa vì container thường chia sẻ kernel host.
+Never rank technologies unconditionally. Isolation strength depends on configuration, threat model, platform, and governance. Containers are not equivalent to VMs across all threat models because containers usually share the host kernel.
 
-### 3.4. Network boundary
+### 3.4. Network boundaries
 
-Network isolation giới hạn **ai có thể kết nối tới đâu, qua protocol/port nào và trong điều kiện nào**.
+Network isolation restricts **who may connect where, over which protocols/ports, and under which conditions**.
 
-Ví dụ:
+Examples:
 
-- Public ingress chỉ tới reverse proxy/API gateway.
-- API tier chỉ gọi database qua port cần thiết.
-- Database không có public ingress.
-- Management plane chỉ truy cập từ admin network hoặc identity-aware access path.
-- Egress được giới hạn theo destination/service.
-- Workload giữa các namespace không được mặc định tin nhau.
+- Public ingress terminates only at reverse proxies/API gateways.
+- API tier reaches the database only on required ports.
+- Databases have no public ingress.
+- Management planes are reachable only from admin networks or identity-aware access paths.
+- Egress is restricted by destination/service.
+- Workloads across namespaces do not trust one another by default.
 
-Network segmentation **không thay authorization ở ứng dụng**. Nếu API có thể đọc mọi tenant, subnet riêng không sửa được lỗi đó.
+Network segmentation **does not replace application authorization**. If an API can read every tenant, a private subnet will not fix that bug.
 
-### 3.5. Control plane và data plane boundary
+### 3.5. Control plane and data plane boundaries
 
-**Data plane** xử lý request/dữ liệu nghiệp vụ. **Control plane** quản lý cấu hình, identity, policy, deployment và tài nguyên nền tảng.
+The **data plane** handles business requests and data. The **control plane** manages configuration, identities, policies, deployments, and platform resources.
 
-Control plane thường có quyền tác động lớn. Cần cô lập:
+Control planes carry massive blast radius. Isolate:
 
-- Quyền deploy khỏi quyền sửa policy bảo mật.
-- Quyền tenant admin khỏi quyền platform admin.
-- Quyền đọc secret khỏi quyền sửa audit.
-- Quản trị production khỏi dev/test.
-- API quản trị khỏi API người dùng.
-- Identity cấp workload khỏi identity quản lý cluster.
+- Deployment privileges from security-policy editing privileges.
+- Tenant admin privileges from platform admin privileges.
+- Secret-reading privileges from audit-modifying privileges.
+- Production administration from dev/test.
+- Administrative APIs from user-facing APIs.
+- Workload identities from cluster-management identities.
 
-Nếu một tenant có thể gọi control plane API để tạo role hoặc đổi policy của tenant khác, data-plane authorization riêng là chưa đủ.
+If a tenant can call a control-plane API to create roles or alter another tenant’s policies, data-plane authorization alone is insufficient.
 
-### 3.6. Shared resource và side-channel boundary
+### 3.6. Shared resource and side-channel boundaries
 
-Các tenant có thể chia sẻ CPU, memory, storage, cache, scheduler, GPU hoặc network. Ngay cả khi API từ chối truy cập trực tiếp, **tài nguyên chia sẻ có thể tạo ảnh hưởng gián tiếp**:
+Tenants may share CPU, memory, storage, caches, schedulers, GPUs, or networks. Even when APIs block direct access, **shared resources can create indirect impacts**:
 
-- Một tenant làm cạn CPU/memory/connection pool.
-- Cache contention làm lộ timing hoặc trạng thái.
-- Side-channel qua timing, cache hoặc tài nguyên phần cứng.
-- Queue backlog của một tenant làm chậm tenant khác.
-- Shared search/vector index gây retrieval chéo dữ liệu.
-- Tên file, object key hoặc metrics để lộ metadata tenant.
+- One tenant exhausts CPU, memory, or connection pools.
+- Cache contention leaks timing or state.
+- Timing, cache, or hardware resource side channels.
+- One tenant’s queue backlog slows down other tenants.
+- Shared search/vector indexes cause cross-data retrieval.
+- Filenames, object keys, or metrics leak tenant metadata.
 
-Không phải mọi hệ thống đều cần chống mọi side-channel ở cùng mức. Mức kiểm soát phải dựa trên dữ liệu, threat model, mức nhạy cảm và nền tảng.
+Not every system needs identical side-channel defenses. Choose controls based on data, threat model, sensitivity, and platform.
 
-## 4. Isolation model: shared, logical và dedicated
+## 4. Isolation Models: Shared, Logical, and Dedicated
 
-Một dịch vụ có thể kết hợp nhiều mô hình:
+A service may combine multiple models:
 
-| Mô hình | Cách triển khai | Ưu điểm | Điểm cần đánh giá |
+| Model | Implementation | Pros | Evaluation points |
 | --- | --- | --- | --- |
-| **Shared infrastructure, logical isolation** | Nhiều tenant dùng chung compute/database, phân tách bằng identity, row policy và application logic | Hiệu quả chi phí, dễ vận hành | Lỗi query, cache, async context hoặc policy có thể gây cross-tenant |
-| **Schema/database per tenant** | Tách schema hoặc database | Giảm một số lỗi truy vấn chéo, dễ áp dụng backup/retention riêng | Quản lý connection, migration, credential và số lượng database |
-| **Dedicated workload per tenant** | Compute/service riêng | Giảm chia sẻ runtime và blast radius | Chi phí, drift cấu hình, control plane và vận hành |
-| **Dedicated account/project/subscription** | Tách cloud account/project và policy | Ranh giới quản trị mạnh hơn nếu cấu hình đúng | Identity federation, central admin, network và billing/control plane |
-| **Hybrid isolation** | Dữ liệu hoặc workload nhạy cảm được tách riêng, phần còn lại dùng chung | Điều chỉnh theo risk tier | Cần quản lý policy nhất quán và tránh đường chuyển đổi yếu |
+| **Shared infrastructure, logical isolation** | Tenants share compute/DB, separated by identity, row policies, and app logic | Cost-efficient, simpler operations | Query, cache, async context, or policy bugs can cause cross-tenant leaks |
+| **Schema/database per tenant** | Separate schemas or databases | Reduces certain cross-query bugs; easier per-tenant backup/retention | Managing connections, migrations, credentials, and DB sprawl |
+| **Dedicated workload per tenant** | Dedicated compute/services | Reduces shared runtime and blast radius | Cost, config drift, control plane, and ops overhead |
+| **Dedicated account/project/subscription** | Separate cloud accounts/projects and policies | Stronger admin boundary if properly configured | Identity federation, central admin, networking, and billing/control planes |
+| **Hybrid isolation** | Sensitive data/workloads isolated; remainder shared | Tuned by risk tier | Requires consistent policy governance and safe transition paths |
 
-Không có mô hình “dedicated” nào tự động an toàn. Một project riêng nhưng cùng admin credential toàn quyền, cùng pipeline không kiểm soát hoặc cùng logging có thể vẫn có ranh giới quản trị yếu.
+No “dedicated” model is automatically secure. Separate projects sharing one almighty admin credential, an uncontrolled pipeline, or shared logging can still suffer weak administrative boundaries.
 
-### 4.1. Chọn isolation theo risk
+### 4.1. Choosing isolation by risk
 
-Đánh giá:
+Evaluate:
 
-- Loại dữ liệu và mức ảnh hưởng khi lộ/sửa.
-- Mô hình tenant và khả năng khách hàng tự quản trị.
-- Mức tin cậy giữa các tenant.
-- Quyền workload và blast radius.
-- Yêu cầu về vị trí dữ liệu, retention hoặc hợp đồng.
-- Khả năng phát hiện, containment và phục hồi.
-- Chi phí vận hành và khả năng kiểm chứng.
+- Data types and impact if disclosed or altered.
+- Tenant model and customer self-administration abilities.
+- Trust level among tenants.
+- Workload privileges and blast radius.
+- Data residency, retention, or contractual requirements.
+- Detection, containment, and recovery capabilities.
+- Operational cost and verifiability.
 
-Một ứng dụng demo nội bộ có thể chấp nhận logical isolation đơn giản hơn nền tảng lưu dữ liệu nhạy cảm của nhiều tổ chức. Nhưng cả hai vẫn cần xác định trust boundary và test cross-tenant.
+An internal demo app can accept simpler logical isolation than a multi-organization platform storing sensitive records. Still, both must define trust boundaries and run cross-tenant tests.
 
-## 5. Threat modeling cho isolation boundary
+## 5. Threat Modeling for Isolation Boundaries
 
 ### 5.1. Threat scenarios
 
-| ID | Kịch bản | Đường vượt ranh giới | Control cần xem |
+| ID | Scenario | Boundary-crossing vector | Controls to examine |
 | --- | --- | --- | --- |
-| **ISO-01** | User thay tenant ID trong request | Tin header/path/query từ client | Tenant context từ authenticated principal |
-| **ISO-02** | API trả object theo ID mà không kiểm tra owner | IDOR/BOLA | Object-level authorization |
-| **ISO-03** | Cache response chỉ theo resource ID | Cache key thiếu tenant/permission | Tenant-aware cache key và invalidation |
-| **ISO-04** | Async worker xử lý event sai tenant | Tenant context không được ràng buộc | Signed/validated event, explicit context, reauthorization |
-| **ISO-05** | Service A dùng credential đọc mọi database | Service identity quá rộng | Per-service identity và scoped grants |
-| **ISO-06** | Container có hostPath/privileged | Workload vượt container boundary | Restricted capabilities, seccomp, MAC, admission policy |
-| **ISO-07** | Network rule cho phép lateral movement | Trust toàn subnet nội bộ | Default-deny network policy, service identity |
-| **ISO-08** | Tenant admin gọi control plane API | Data-plane role có quyền quản trị platform | Tách control-plane roles/API |
-| **ISO-09** | Một tenant làm cạn tài nguyên | Không quota/rate limit theo tenant | Per-tenant quotas, fairness, backpressure |
-| **ISO-10** | Search/vector retrieval trả chunk tenant khác | Index filter không gắn identity | Tenant-scoped index/query and result validation |
-| **ISO-11** | Backup/restore trộn dữ liệu tenant | Restore path thiếu mapping/scope | Restore isolation và post-restore validation |
-| **ISO-12** | Support operator xem dữ liệu mọi tenant | Support tool có quyền mặc định quá rộng | Justified access, JIT, approval và audit |
-| **ISO-13** | Plugin thực thi code trong process host | Sandbox/API boundary yếu | Process/VM isolation và restricted host API |
-| **ISO-14** | Metadata hoặc timing để lộ tenant khác | Shared resource side-channel | Resource partitioning, noise/limits hoặc dedicated tier theo risk |
+| **ISO-01** | User swaps tenant ID in request | Trusts client headers/path/query | Tenant context from authenticated principal |
+| **ISO-02** | API returns object by ID without checking owner | IDOR/BOLA | Object-level authorization |
+| **ISO-03** | Cache keys responses solely by resource ID | Cache key omits tenant/permission | Tenant-aware cache keys and invalidation |
+| **ISO-04** | Async worker processes wrong tenant’s event | Tenant context unbound | Signed/validated events, explicit context, reauthorization |
+| **ISO-05** | Service A uses credentials able to read all DBs | Overly broad service identity | Per-service identities and scoped grants |
+| **ISO-06** | Container uses `hostPath`/privileged | Workload breaks container boundary | Restricted capabilities, seccomp, MAC, admission policies |
+| **ISO-07** | Network rule allows lateral movement | Trusts entire internal subnet | Default-deny network policies, service identity |
+| **ISO-08** | Tenant admin calls control-plane API | Data-plane role holds platform admin rights | Separate control-plane roles/APIs |
+| **ISO-09** | One tenant exhausts shared resources | Lacks per-tenant quotas/rate limits | Per-tenant quotas, fairness, backpressure |
+| **ISO-10** | Search/vector retrieval returns another tenant’s chunks | Index filter unbound to identity | Tenant-scoped indexes/queries and result validation |
+| **ISO-11** | Backup/restore mixes tenant data | Restore path lacks mapping/scoping | Restore isolation and post-restore validation |
+| **ISO-12** | Support operator views any tenant’s data | Support tool holds broad default privileges | Justified access, JIT, approvals, and auditing |
+| **ISO-13** | Plugin executes code inside host process | Weak sandbox/API boundary | Process/VM isolation and restricted host APIs |
+| **ISO-14** | Metadata or timing reveals other tenants | Shared resource side channels | Resource partitioning, noise/limits, or dedicated tiers per risk |
 
-### 5.2. Các câu hỏi STRIDE tại ranh giới
+### 5.2. STRIDE prompts at boundaries
 
-Có thể dùng STRIDE để cấu trúc threat review:
+Use STRIDE to structure threat reviews:
 
-- **Spoofing:** actor có thể giả tenant, workload hoặc service identity không?
-- **Tampering:** actor có thể sửa tenant claim, policy, route, object owner hoặc event metadata không?
-- **Repudiation:** có thể phủ nhận hành động vì audit thiếu actor/tenant/correlation không?
-- **Information disclosure:** có thể đọc dữ liệu, secret, metadata hoặc timing của vùng khác không?
-- **Denial of service:** một tenant có thể chiếm tài nguyên chung hoặc làm gián đoạn tenant khác không?
-- **Elevation of privilege:** có thể chuyển từ quyền tenant/user sang platform/admin hoặc host không?
+- **Spoofing:** can an actor impersonate another tenant, workload, or service identity?
+- **Tampering:** can an actor alter tenant claims, policies, routes, object owners, or event metadata?
+- **Repudiation:** can actions be denied because audits omit actor/tenant/correlation?
+- **Information disclosure:** can someone read data, secrets, metadata, or timing from another zone?
+- **Denial of service:** can one tenant monopolize shared resources or disrupt other tenants?
+- **Elevation of privilege:** can someone escalate from tenant/user privileges to platform/admin or host?
 
-STRIDE là cách đặt câu hỏi, không phải bằng chứng rằng mọi threat đã được tìm thấy. Cần gắn threat với asset, trust boundary, precondition, impact và control cụ thể.
+STRIDE is a questioning framework, not proof all threats were found. Link each threat to specific assets, trust boundaries, preconditions, impacts, and controls.
 
-### 5.3. Abuse case và confused deputy
+### 5.3. Abuse cases and confused deputy
 
-**Confused deputy** xảy ra khi một service có quyền mạnh hơn caller bị lừa sử dụng quyền của chính nó cho tài nguyên mà caller không được phép truy cập.
+A **confused deputy** occurs when a more-privileged service is tricked into exercising its own authority on resources the caller is unauthorized to access.
 
-Ví dụ: report service có quyền đọc tất cả tenant. User A gửi tenant ID của B; service dùng quyền service account để truy vấn dữ liệu B mà không kiểm tra quyền của user A.
+Example: a report service can read all tenants. User A supplies tenant B’s ID; the service uses its service account to query tenant B’s data without checking User A’s permissions.
 
-Cách giảm rủi ro:
+Mitigations:
 
-- Không dùng quyền service account để thay thế authorization của caller.
-- Truyền principal/tenant context đáng tin qua boundary.
-- Kiểm tra quyền ở resource/action cụ thể.
-- Giới hạn quyền service identity.
-- Ghi audit cả **requesting actor** và **executing workload**.
-- Test cross-tenant và delegated access.
+- Never let service-account privileges substitute for caller authorization.
+- Propagate trusted principal/tenant context across boundaries.
+- Enforce permissions on specific resources and actions.
+- Restrict service identity privileges.
+- Audit both the **requesting actor** and the **executing workload**.
+- Test cross-tenant and delegated access.
 
-## 6. Thiết kế isolation boundary theo defense in depth
+## 6. Designing Isolation Boundaries with Defense in Depth
 
-### 6.1. Xác định principal và context đáng tin
+### 6.1. Establishing trusted principals and context
 
-Tenant context nên được lấy từ identity đã xác thực hoặc policy service đáng tin, sau đó gắn với request context ở server. Header X-Tenant-ID do client gửi có thể là gợi ý định tuyến, nhưng **không phải bằng chứng quyền truy cập**.
+Derive tenant context from an authenticated identity or trusted policy service, then bind it to the server-side request context. Client-sent `X-Tenant-ID` headers may serve as routing hints, **never as proof of access rights**.
 
-Cần xác minh:
+Verify:
 
-- Issuer, audience, signature, expiry và claims của token.
-- Quan hệ user–tenant và trạng thái membership.
-- Role/permission theo tenant.
-- Context được giữ đúng qua async, queue và service-to-service.
-- Không cho client thay đổi subject hoặc tenant sau xác thực.
-- Reauthorization khi quyền hoặc membership thay đổi theo yêu cầu.
+- Token issuer, audience, signature, expiry, and claims.
+- User–tenant relationship and active membership status.
+- Roles/permissions within that tenant.
+- Accurate context propagation across async calls, queues, and service-to-service boundaries.
+- Clients cannot mutate subject or tenant post-authentication.
+- Reauthorization when roles or memberships change as required.
 
-### 6.2. Kiểm soát ở nhiều lớp
+### 6.2. Layered controls
 
-Một mô hình tốt có thể kết hợp:
+A solid design combines:
 
-1. **Edge:** authentication, request validation, rate limit và route.
-2. **Application:** authorization theo action/resource/tenant.
-3. **Data access:** query scope, row-level security hoặc database/schema tách.
-4. **Cache/search:** key/filter theo tenant và quyền.
-5. **Service identity:** workload identity riêng, least privilege.
-6. **Network:** default-deny, allowlist luồng cần thiết.
-7. **Runtime:** process/container/VM sandbox và hardening.
-8. **Control plane:** tách admin API, policy, deployment và audit.
-9. **Monitoring:** event, anomaly detection, quota và alert.
-10. **Assurance:** negative tests, bypass tests, configuration review và retest.
+1. **Edge:** authentication, request validation, rate limits, and routing.
+2. **Application:** authorization by action, resource, and tenant.
+3. **Data access:** query scoping, row-level security, or separate DBs/schemas.
+4. **Cache/search:** keys/filters scoped by tenant and privilege.
+5. **Service identity:** dedicated workload identities, least privilege.
+6. **Network:** default-deny, allowlisted required flows.
+7. **Runtime:** process/container/VM sandboxes and hardening.
+8. **Control plane:** separated admin APIs, policies, deployments, and audits.
+9. **Monitoring:** events, anomaly detection, quotas, and alerts.
+10. **Assurance:** negative tests, bypass tests, configuration reviews, and retests.
 
-Các lớp phải nhất quán. Nếu application cho phép tenant B nhưng database row policy từ chối, hệ thống có thể lỗi nghiệp vụ; nếu application cho phép sai nhưng database policy chặn, đó là defense-in-depth hữu ích nhưng vẫn cần sửa application gap.
+Layers must align. If the app permits tenant B while a DB row policy blocks it, the app malfunctions; if an app bug permits access and the DB blocks it, defense in depth saved you—yet you still must fix the application gap.
 
-### 6.3. Default deny và failure behavior
+### 6.3. Default deny and failure behavior
 
-Khi không xác định được tenant, principal, resource ownership hoặc policy decision, thao tác nhạy cảm phải bị từ chối theo baseline. Nếu policy engine hoặc identity provider lỗi, hệ thống cần hành vi được thiết kế trước.
+When tenant, principal, resource ownership, or policy decision cannot be determined, deny sensitive operations per baseline. If the policy engine or identity provider fails, follow pre-designed behavior.
 
-Không mặc định:
+Never default to:
 
-- Dùng tenant mặc định.
-- Bỏ filter để “cho request chạy”.
-- Chuyển sang service account rộng.
-- Bỏ qua network policy.
-- Cho phép mọi internal service.
-- Cache quyết định allow vô thời hạn.
+- Using a default tenant.
+- Dropping filters just to “let requests succeed.”
+- Switching to a broad service account.
+- Bypassing network policies.
+- Trusting all internal services.
+- Caching allow decisions indefinitely.
 
-Với availability-critical workloads, có thể cần thiết kế degraded mode có giới hạn và được đánh giá rủi ro. Degraded mode phải có scope, thời hạn, monitoring và điều kiện quay lại bình thường.
+For availability-critical workloads, design bounded, risk-assessed degraded modes with clear scope, duration, monitoring, and return-to-normal criteria.
 
-## 7. Tenant isolation trong ứng dụng nhiều khách hàng
+## 7. Tenant Isolation in Multi-Customer Applications
 
-### 7.1. Nguồn tenant context
+### 7.1. Sources of tenant context
 
-Có thể có nhiều nguồn thông tin:
+Context may come from:
 
-- Claim tenant trong access token được issuer đáng tin ký.
-- Membership/organization mapping trong identity service.
-- API key hoặc workload identity gắn với tenant cụ thể.
-- Context được xác minh tại API gateway hoặc backend.
+- Tenant claims in access tokens signed by trusted issuers.
+- Membership/organization mappings inside the identity service.
+- API keys or workload identities bound to specific tenants.
+- Context verified at the API gateway or backend.
 
-Không dùng trực tiếp tenant ID từ URL/header/body để quyết định quyền. Nếu URL có tenant ID, backend phải xác minh principal hiện tại có quyền trên tenant đó.
+Never use a tenant ID straight from a URL, header, or body to grant access. If a URL includes a tenant ID, the backend must verify the current principal is permitted for that tenant.
 
 ### 7.2. Object-level authorization
 
-Kiểm tra quyền không nên dừng ở role chung như CUSTOMER_SUPPORT. Cần biết actor có quyền trên **đối tượng cụ thể**.
+Permission checks must not stop at coarse roles like `CUSTOMER_SUPPORT`. Confirm the actor is authorized on the **specific target object**.
 
-Ví dụ:
+Examples:
 
-- User A có thể đọc order thuộc tenant A.
-- User A không thể đọc order thuộc tenant B dù biết UUID.
-- Tenant admin có thể quản lý thành viên trong tenant mình, không được sửa membership tenant khác.
-- Support operator chỉ có quyền truy cập case được phê duyệt và trong thời gian cần thiết.
+- User A can read orders belonging to tenant A.
+- User A cannot read orders belonging to tenant B even knowing their UUIDs.
+- A tenant admin can manage members of their own tenant, not modify memberships of another tenant.
+- Support operators hold access only to approved cases for the required window.
 
 ### 7.3. Data isolation patterns
 
-| Pattern | Cách bảo vệ | Rủi ro cần kiểm tra |
+| Pattern | Protection mechanism | Risks to test |
 | --- | --- | --- |
-| Shared table + tenant column | Mỗi row có tenant ID; mọi query phải scope | Query thiếu filter, join sai, bulk operation |
-| Row-level security (RLS) | Database policy áp dụng filter theo session/context | Context session sai, connection pool không reset, owner/bypass role |
-| Schema per tenant | Tách schema và mapping tenant | Search path sai, migration và connection routing |
-| Database per tenant | Tách database và credential | Pool/config nhầm tenant, admin/backup tập trung |
-| Storage prefix per tenant | Object path riêng và policy | Path traversal, bucket policy rộng, signed URL |
-| Search index per tenant | Index riêng hoặc filter bắt buộc | Query bypass filter, alias sai, index rebuild |
-| Encryption key per tenant | Tách key hoặc data key theo tenant | Key policy, key selection và metadata binding |
+| Shared table + tenant column | Each row carries tenant ID; every query scopes to it | Missing filters, bad joins, bulk operations |
+| Row-level security (RLS) | DB policy filters by session/context | Wrong session context, unreset pooled connections, owner/bypass roles |
+| Schema per tenant | Separate schemas and tenant mapping | Wrong search path, migrations, and connection routing |
+| Database per tenant | Separate DBs and credentials | Pool/config cross-wiring, central admin/backups |
+| Storage prefix per tenant | Separate object paths and policies | Path traversal, broad bucket policies, signed URLs |
+| Search index per tenant | Separate indexes or mandatory filters | Filter-bypass queries, wrong aliases, index rebuilds |
+| Encryption key per tenant | Per-tenant keys or data keys | Key policies, key selection, and metadata binding |
 
-RLS và database isolation là defense-in-depth. Không được mặc định chúng thay thế hoàn toàn authorization nghiệp vụ, audit và test.
+RLS and database isolation are defense-in-depth layers. Never assume they eliminate the need for business authorization, auditing, and testing.
 
 ### 7.4. Cache isolation
 
-Cache key phải phản ánh mọi yếu tố ảnh hưởng đến kết quả và quyền truy cập, thường gồm:
+Cache keys must capture every factor affecting results and access rights, typically:
 
 - Tenant ID.
 - Resource ID.
-- User/role hoặc permission version khi response khác theo quyền.
-- Locale/purpose hoặc context liên quan nếu ảnh hưởng kết quả.
-- Version/schema hoặc invalidation generation.
+- User/role or permission version when responses vary by privilege.
+- Relevant locale/purpose/context if affecting output.
+- Schema version or invalidation generation.
 
-Không đưa secret hoặc dữ liệu nhạy cảm vào cache key theo cách dễ lộ. Cache cần kiểm soát TTL, invalidation khi đổi membership/role và không trả response đã cache trước khi kiểm tra authorization hiện tại nếu chính sách yêu cầu.
+Do not place secrets or sensitive data directly into cache keys in ways that leak them. Control TTLs, invalidate on membership/role changes, and verify current authorization before returning cached data if policy demands.
 
-### 7.5. Async và event-driven isolation
+### 7.5. Async and event-driven isolation
 
-Khi request tạo message để worker xử lý, cần giữ **tenant, subject, purpose và correlation context** có nguồn gốc tin cậy.
+When requests enqueue messages for workers, preserve trusted **tenant, subject, purpose, and correlation context**.
 
-- Producer xác minh actor và quyền trước khi phát event.
-- Event có schema/version, tenant binding và integrity phù hợp.
-- Consumer xác thực nguồn message và kiểm tra tenant/resource scope.
-- Không tin event payload có tenant do client tự khai.
-- Retry/dead-letter không làm mất hoặc trộn context.
-- Worker dùng identity riêng và chỉ có quyền cần thiết.
-- Audit liên kết actor ban đầu, producer, consumer và action.
+- Producers verify actors and permissions before emitting events.
+- Events carry schema/version, tenant binding, and appropriate integrity.
+- Consumers authenticate message sources and validate tenant/resource scope.
+- Never trust client-supplied tenant values inside event payloads.
+- Retries and dead-letter queues must never strip or mix contexts.
+- Workers run under dedicated identities with minimal privileges.
+- Audits link original actor, producer, consumer, and action.
 
-Không nên dùng ThreadLocal tùy tiện làm nguồn context duy nhất trong async execution; context có thể không được truyền hoặc bị tái sử dụng sai qua thread pool.
+Never rely blindly on `ThreadLocal` as the sole context source in async execution; context can drop or leak across thread pools.
 
-## 8. Network isolation và service-to-service
+## 8. Network Isolation and Service-to-Service
 
-### 8.1. Phân vùng mạng
+### 8.1. Network zoning
 
-Các vùng thường được tách theo chức năng:
+Zones are commonly separated by function:
 
-- **Public/edge:** load balancer, reverse proxy, API gateway.
-- **Application:** service xử lý nghiệp vụ.
-- **Data:** database, cache, message broker, storage.
-- **Management:** control plane, admin endpoints, deployment.
+- **Public/edge:** load balancers, reverse proxies, API gateways.
+- **Application:** business-processing services.
+- **Data:** databases, caches, message brokers, storage.
+- **Management:** control planes, admin endpoints, deployment.
 - **Security/observability:** SIEM, monitoring, audit collectors.
 
-Luồng giữa các vùng cần **allowlist theo source, destination, protocol và port**, có owner và lý do. Không nên dùng một quy tắc “allow all nội bộ” chỉ vì các subnet cùng VPC/VNet.
+Inter-zone flows need **allowlists by source, destination, protocol, and port** with owners and rationale. Avoid blanket “allow all internal” rules merely because subnets share a VPC/VNet.
 
-### 8.2. Network policy và identity-aware access
+### 8.2. Network policies and identity-aware access
 
-Network policy có thể kiểm soát pod/service theo namespace, label hoặc selector. Tuy nhiên label/config có thể bị thay đổi bởi principal có quyền. Cần:
+Network policies can govern pods/services by namespace, labels, or selectors. However, labels/configs can be altered by privileged principals. Ensure:
 
-- Bảo vệ quyền sửa network policy và namespace labels.
-- Kiểm tra default-deny ingress/egress có thực thi.
-- Xác minh traffic thực tế, không chỉ manifest.
-- Kết hợp workload identity/mTLS và authorization ở service.
-- Kiểm tra DNS, metadata endpoint, egress proxy và service discovery.
-- Test từ workload không được phép, kể cả trong cùng subnet/cluster.
+- Permissions to edit network policies and namespace labels are restricted.
+- Default-deny ingress/egress enforcement is verified.
+- Live traffic matches intent, not just manifests.
+- Pair with workload identities/mTLS and service authorization.
+- Check DNS, metadata endpoints, egress proxies, and service discovery.
+- Test from unauthorized workloads, even within the same subnet/cluster.
 
-**mTLS xác thực peer và bảo vệ kênh**, nhưng không tự quyết định peer được phép đọc mọi dữ liệu hoặc gọi mọi action.
+**mTLS authenticates peers and secures transport**, yet does not determine which data or actions the peer is authorized to invoke.
 
-### 8.3. Egress và SSRF
+### 8.3. Egress and SSRF
 
-Một service có quyền gọi mạng rộng có thể bị lợi dụng làm confused deputy hoặc SSRF proxy. Cần:
+A service with unrestricted outbound access can be abused as a confused deputy or SSRF proxy. Enforce:
 
-- Egress allowlist theo nhu cầu.
-- Chặn hoặc giới hạn truy cập metadata/control endpoints.
-- Kiểm tra redirect, DNS rebinding và địa chỉ IP sau resolve.
-- Không tin URL do user cung cấp.
-- Tách quyền fetch URL khỏi quyền đọc secret nội bộ.
-- Giám sát destination mới và lượng dữ liệu outbound.
-- Test IPv4/IPv6, redirect, hostname nội bộ và proxy behavior theo threat model.
+- Egress allowlists per workload need.
+- Blocking or restricting access to metadata/control endpoints.
+- Checking redirects, DNS rebinding, and resolved IP addresses.
+- Never trusting user-supplied URLs blindly.
+- Separating URL-fetching privileges from internal secret-reading privileges.
+- Monitoring new destinations and outbound volume.
+- Testing IPv4/IPv6, redirects, internal hostnames, and proxy behavior per threat model.
 
-## 9. Process, container, VM và plugin isolation
+## 9. Process, Container, VM, and Plugin Isolation
 
 ### 9.1. Container hardening
 
-Các biện pháp thường được xem xét:
+Common measures include:
 
-- Chạy non-root khi khả thi.
-- Drop Linux capabilities không cần.
-- Tránh privileged container.
-- Hạn chế hostPath, host network và host PID.
-- Dùng seccomp, AppArmor/SELinux hoặc cơ chế tương ứng.
-- Read-only root filesystem nếu phù hợp.
-- Giới hạn CPU, memory, process và ephemeral storage.
-- Không mount Docker/container runtime socket vào workload không cần.
-- Giới hạn quyền service account và secret mount.
-- Kiểm soát image, provenance và patch level.
+- Running non-root whenever feasible.
+- Dropping unnecessary Linux capabilities.
+- Avoiding privileged containers.
+- Restricting `hostPath`, host network, and host PID.
+- Applying seccomp, AppArmor/SELinux, or equivalent profiles.
+- Read-only root filesystems where suitable.
+- Enforcing CPU, memory, process, and ephemeral storage limits.
+- Never mounting Docker/container runtime sockets into unnecessary workloads.
+- Restricting service account privileges and secret mounts.
+- Controlling images, provenance, and patch levels.
 
-Cấu hình cụ thể tùy runtime và nền tảng. Một pod có runAsNonRoot vẫn có thể có host mount hoặc capability nguy hiểm nếu các control khác không được áp dụng.
+Exact settings depend on runtime and platform. A pod with `runAsNonRoot` can still break isolation if granted host mounts or dangerous capabilities.
 
-### 9.2. VM và hypervisor
+### 9.2. VMs and hypervisors
 
-VM tạo boundary mạnh hơn một số mô hình container vì guest có kernel riêng, nhưng vẫn có rủi ro ở:
+VMs create stronger boundaries than many container setups because guests run separate kernels, yet risks remain at:
 
-- Hypervisor và virtual device.
-- Management API và orchestration.
-- Shared storage/network.
-- Guest agent và host integration.
-- Snapshot, template và image.
-- Admin credential và backup.
+- Hypervisors and virtual devices.
+- Management APIs and orchestration.
+- Shared storage/networking.
+- Guest agents and host integrations.
+- Snapshots, templates, and images.
+- Admin credentials and backups.
 
-Không kết luận VM “không thể escape”. Cần xem threat model, patch, configuration, vendor advisories và bằng chứng kiểm tra.
+Never declare a VM “unescapable.” Evaluate threat models, patching, configuration, vendor advisories, and verification evidence.
 
-### 9.3. Plugin và untrusted code
+### 9.3. Plugins and untrusted code
 
-Nếu ứng dụng cho phép plugin hoặc script của người dùng:
+If an application executes user plugins or scripts:
 
-- Ưu tiên process/VM sandbox riêng cho code không tin cậy.
-- Expose API hẹp thay vì object host đầy quyền.
-- Hạn chế filesystem, network, syscall và environment.
-- Có CPU/memory/time quota và kill switch.
-- Tách secret và identity của plugin khỏi host.
-- Kiểm tra output trước khi host sử dụng.
-- Giới hạn khả năng gọi plugin khác hoặc truy cập metadata.
-- Có audit, versioning và kiểm tra nguồn plugin.
+- Prefer separate process/VM sandboxes for untrusted code.
+- Expose narrow APIs rather than full-privilege host objects.
+- Restrict filesystem, network, syscalls, and environment access.
+- Enforce CPU/memory/time quotas and kill switches.
+- Separate plugin secrets and identities from the host.
+- Validate outputs before the host acts on them.
+- Restrict calling other plugins or accessing metadata.
+- Enforce auditing, versioning, and plugin provenance checks.
 
-**Chỉ dùng language sandbox** có thể không đủ khi runtime cho phép native extension, reflection hoặc truy cập API host. Mức cô lập phải phù hợp threat model và implementation cụ thể.
+**Language-only sandboxes** can fall short when runtimes allow native extensions, reflection, or host API leaks. Match isolation strength to threat model and implementation details.
 
-## 10. Control plane, deployment và environment isolation
+## 10. Control Plane, Deployment, and Environment Isolation
 
-### 10.1. Tách quyền control plane
+### 10.1. Separating control-plane privileges
 
-Cần xem:
+Check that:
 
-- Tenant admin không có quyền sửa global IAM hoặc platform policy.
-- Developer không mặc định đọc production secret.
-- Pipeline staging không có credential deploy production.
-- Người sửa policy không thể tự xóa audit trail.
-- Support access được cấp theo case/time/scope.
-- Admin API không lộ qua public route không cần thiết.
-- Break-glass có approval, alert và hậu kiểm.
+- Tenant admins cannot edit global IAM or platform policies.
+- Developers cannot read production secrets by default.
+- Staging pipelines hold no credentials to deploy to production.
+- Policy editors cannot delete their own audit trails.
+- Support access is granted strictly by case, duration, and scope.
+- Admin APIs are not exposed on unnecessary public routes.
+- Break-glass requires approval, alerts, and post-use review.
 
-### 10.2. Tách dev, test, staging và production
+### 10.2. Separating dev, test, staging, and production
 
-Một số control:
+Key controls:
 
-- Tài khoản/cloud project/subscription riêng theo environment khi phù hợp.
-- Secret, key và certificate tách biệt.
-- Data test synthetic hoặc đã được phê duyệt, hạn chế dữ liệu production.
-- Deployment role riêng, approval cho production.
-- Network route và database endpoint tách.
-- Không cho staging dùng production database bằng credential rộng.
-- Kiểm soát backup/restore và dữ liệu được sao chép.
-- CI/CD artifact promotion có integrity và approval.
+- Separate accounts/cloud projects/subscriptions per environment where appropriate.
+- Separate secrets, keys, and certificates.
+- Synthetic or approved test data, limiting real production data.
+- Dedicated deploy roles and approvals for production.
+- Separate network routes and database endpoints.
+- Never let staging connect to production databases with broad credentials.
+- Control backups/restores and copied datasets.
+- Enforce integrity and approvals on CI/CD artifact promotion.
 
-Một environment tag trong tên resource không phải ranh giới nếu quyền và credential vẫn dùng chung.
+An environment tag in a resource name is not an isolation boundary if roles and credentials remain shared.
 
-## 11. Ví dụ Java/Spring Boot: tenant isolation cho Orders API
+## 11. Java/Spring Boot Example: Tenant Isolation for an Orders API
 
-### 11.1. Bối cảnh
+### 11.1. Context
 
-Một SaaS quản lý đơn hàng phục vụ nhiều tổ chức. Orders API chạy trên Java/Spring Boot và dùng một bảng orders chung, mỗi row có tenant_id.
+A multi-organization order management SaaS runs its Orders API on Java/Spring Boot using a shared `orders` table where every row carries `tenant_id`.
 
 **Security claim ISO-APP-01:**
 
-> “Mọi thao tác đọc hoặc thay đổi đơn hàng chỉ được thực hiện khi tenant của đơn hàng khớp với tenant mà principal đã được xác minh có quyền truy cập; tenant ID do client tự khai không thể mở rộng phạm vi.”
+> “Every read or modification of an order proceeds only when the order’s tenant matches a tenant the verified principal is authorized to access; client-supplied tenant IDs cannot expand scope.”
 
 **Security claim ISO-APP-02:**
 
-> “Các worker, cache và đường quản trị không tạo ra đường bypass làm dữ liệu tenant này hiển thị hoặc bị sửa bởi tenant khác.”
+> “Workers, caches, and administrative paths create no bypass causing one tenant’s data to be exposed to or altered by another tenant.”
 
-### 11.2. Luồng tin cậy
+### 11.2. Trust flow
 
 ~~~mermaid
 flowchart LR
@@ -497,11 +497,11 @@ flowchart LR
     W --> R
 ~~~
 
-Client có thể gửi tenant ID trong URL để chọn ngữ cảnh, nhưng backend phải xác minh membership và gắn context đáng tin. Repository và database policy là lớp bổ sung để giảm lỗi khi một endpoint quên filter.
+The client may supply a tenant ID in the URL to select context, yet the backend must verify membership and bind a trusted context. Repository and database policies act as extra layers reducing risk if an endpoint omits filtering.
 
-### 11.3. Lấy tenant từ principal đã xác minh
+### 11.3. Deriving tenant from verified principal
 
-Ví dụ domain model:
+Illustrative domain model:
 
 ~~~java
 public record VerifiedPrincipal(
@@ -511,9 +511,9 @@ public record VerifiedPrincipal(
 }
 ~~~
 
-VerifiedPrincipal phải được tạo sau khi xác minh token và membership theo kiến trúc. Không bind trực tiếp object này từ JSON request hoặc header tùy ý.
+`VerifiedPrincipal` must be constructed after verifying tokens and memberships per architecture. Never bind this object directly from arbitrary JSON requests or headers.
 
-Một resolver minh họa:
+Illustrative resolver:
 
 ~~~java
 @Component
@@ -534,7 +534,7 @@ public class CurrentPrincipal {
 }
 ~~~
 
-Ví dụ giả định authentication provider đã đặt VerifiedPrincipal sau khi kiểm tra issuer, audience, signature, expiry và membership. Trong hệ thống thực, cách mapping principal phụ thuộc cấu hình Spring Security; không được tin một object do controller/client tự tạo.
+This example assumes the authentication provider populated `VerifiedPrincipal` after checking issuer, audience, signature, expiry, and membership. In production, principal mapping depends on Spring Security configuration; never trust an object constructed by a controller/client.
 
 ### 11.4. Tenant-scoped repository
 
@@ -552,9 +552,9 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ~~~
 
-Không cung cấp một phương thức truy vấn theo orderId cho các luồng tenant-scoped nếu caller có thể vô tình sử dụng mà không kiểm tra quyền. Có thể có use case quản trị riêng, nhưng cần authorization và audit khác biệt rõ.
+Avoid exposing an unscoped lookup by `orderId` alone to tenant-scoped flows where callers might invoke it accidentally without authorization. Separate admin use cases may exist, provided they enforce distinct authorization and auditing.
 
-Service minh họa:
+Illustrative service:
 
 ~~~java
 @Service
@@ -583,11 +583,11 @@ public class OrderQueryService {
 }
 ~~~
 
-Việc trả 404 thay vì 403 có thể giảm lộ sự tồn tại của object trong một số API, nhưng phải nhất quán với thiết kế và không thay thế authorization. Cần cân nhắc audit và thông điệp lỗi để không tạo enumeration qua timing hoặc side channel.
+Returning 404 instead of 403 can reduce object-existence leakage in some APIs, provided it stays consistent with design and never substitutes for authorization. Evaluate auditing and error responses to avoid enumeration via timing or side channels.
 
-### 11.5. Vì sao không tin tenant ID từ request?
+### 11.5. Why not trust tenant IDs from requests?
 
-Một anti-pattern:
+Anti-pattern:
 
 ~~~java
 @GetMapping("/orders/{orderId}")
@@ -598,9 +598,9 @@ public OrderView getOrder(
 }
 ~~~
 
-Nếu tenantId được dùng trực tiếp mà không xác minh membership, user có thể thay header để truy cập tenant khác. Nếu header chỉ là lựa chọn tenant, backend phải xác minh principal được phép chọn tenant đó rồi tạo context tin cậy.
+If `tenantId` is used directly without verifying membership, a user can swap the header to access another tenant. Even if the header merely selects an active tenant, the backend must verify the principal is permitted for that tenant before building the trusted context.
 
-### 11.6. Cache key có tenant scope
+### 11.6. Tenant-scoped cache keys
 
 ~~~java
 public record OrderCacheKey(
@@ -610,11 +610,11 @@ public record OrderCacheKey(
 }
 ~~~
 
-Cache lookup phải sử dụng tenant từ principal đã xác minh. Nếu response phụ thuộc role/permission, cần đưa permission version hoặc cơ chế invalidation phù hợp. Không dùng orderId đơn lẻ nếu object ID có thể được truyền giữa tenant hoặc response có khác biệt theo quyền.
+Cache lookups must use the tenant from the verified principal. If responses depend on roles/permissions, include a permission version or invalidation mechanism. Never key solely by `orderId` if IDs can cross tenants or responses vary by privilege.
 
 ### 11.7. Database row-level security
 
-Một database hỗ trợ Row-Level Security có thể thêm policy theo tenant context. Ví dụ PostgreSQL minh họa:
+A database supporting Row-Level Security can enforce tenant context policies. Illustrative PostgreSQL example:
 
 ~~~sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -630,47 +630,47 @@ WITH CHECK (
 );
 ~~~
 
-Đây là ví dụ cấu hình, cần điều chỉnh theo phiên bản database và cách triển khai. Những điểm phải kiểm chứng:
+This configuration is illustrative and must be adapted to your database version and setup. Points to verify:
 
-- Role ứng dụng không phải superuser và không có quyền bypass RLS.
-- Tenant context được thiết lập server-side sau xác minh principal.
-- Context được reset đúng khi connection pool tái sử dụng connection.
-- Transaction-local setting được dùng phù hợp để tránh rò context giữa request.
-- Background job và migration có role/policy riêng, không vô tình chạy bằng quyền bỏ qua RLS.
-- Mọi query, join, bulk update và function được kiểm tra trong phạm vi.
+- The application DB role is not a superuser and has no `BYPASSRLS` privilege.
+- Tenant context is set server-side after principal verification.
+- Context resets properly when connection pools reuse connections.
+- Transaction-local settings are used appropriately to prevent context leakage across requests.
+- Background jobs and migrations use dedicated roles/policies and do not accidentally bypass RLS.
+- All queries, joins, bulk updates, and functions in scope are checked.
 
-RLS là defense-in-depth; nếu connection context có thể bị giả mạo hoặc role ứng dụng có thể bypass policy, lớp bảo vệ này có thể mất tác dụng.
+RLS is defense-in-depth; if connection context can be spoofed or the application role can bypass policy, this layer loses effectiveness.
 
-### 11.8. Async event cần giữ context đáng tin
+### 11.8. Async events must preserve trusted context
 
-Không lấy tenantId từ payload không được xác minh rồi cho worker truy vấn dữ liệu. Event nên được tạo bởi service tin cậy sau authorization, gắn subject/tenant, event ID và schema version. Consumer xác thực nguồn, kiểm tra tenant binding và dùng workload identity hẹp.
+Never extract an unverified `tenantId` from a payload and let workers query data directly. Events should be emitted by trusted services post-authorization, stamped with subject/tenant, event ID, and schema version. Consumers authenticate sources, validate tenant binding, and run under narrow workload identities.
 
-Với message queue, cần test:
+For message queues, test:
 
-- Event tenant A không thể yêu cầu worker đọc order B.
-- Retry và dead-letter giữ nguyên context.
-- Consumer không dùng một quyền admin toàn cục để bỏ qua tenant.
-- Event cũ không còn hợp lệ khi membership/policy thay đổi nếu yêu cầu cần reauthorization.
-- Audit ghi actor ban đầu, producer và consumer.
+- Tenant A events cannot make workers read order B.
+- Retries and dead-letter queues preserve context.
+- Consumers never use global admin rights to bypass tenants.
+- Stale events become invalid when memberships/policies change if reauthorization is required.
+- Audits record original actor, producer, and consumer.
 
-## 12. Kubernetes và cloud isolation
+## 12. Kubernetes and Cloud Isolation
 
-### 12.1. Namespace không tự là security boundary hoàn chỉnh
+### 12.1. Namespaces are not complete security boundaries
 
-Namespace giúp tổ chức tài nguyên và là selector cho nhiều policy, nhưng cần kết hợp:
+Namespaces organize resources and anchor policies, yet must be paired with:
 
-- RBAC giới hạn ai tạo/sửa workload, RoleBinding và Secret.
-- NetworkPolicy ingress/egress default-deny.
-- Pod Security Standards/admission policy phù hợp.
-- Service account riêng và workload identity.
-- ResourceQuota/LimitRange để giảm noisy neighbor.
-- Secret scope và volume mount tối thiểu.
-- Node pool/cluster riêng nếu threat/risk yêu cầu.
-- Audit cho API server và control plane.
+- RBAC limiting who creates/edits workloads, `RoleBinding`s, and `Secret`s.
+- Default-deny ingress/egress `NetworkPolicy`.
+- Appropriate Pod Security Standards/admission policies.
+- Dedicated service accounts and workload identities.
+- `ResourceQuota`/`LimitRange` to curb noisy neighbors.
+- Minimal secret scoping and volume mounts.
+- Dedicated node pools/clusters if threats/risks demand.
+- API server and control-plane auditing.
 
-Nếu một principal có quyền cluster-admin, namespace separation có thể không bảo vệ tenant trước principal đó.
+If a principal holds `cluster-admin`, namespace separation will not protect tenants from that principal.
 
-### 12.2. Ví dụ NetworkPolicy default-deny
+### 12.2. Example default-deny NetworkPolicy
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -685,230 +685,230 @@ spec:
     - Egress
 ~~~
 
-Policy này minh họa ý định mặc định chặn ingress/egress trong namespace với CNI hỗ trợ NetworkPolicy. Để service hoạt động, cần thêm allow rules chính xác cho DNS, gateway, database và dependency cần thiết. **Không coi việc manifest tồn tại là bằng chứng policy đang được CNI thực thi**; phải kiểm tra runtime traffic và nền tảng.
+This policy states the intent to block ingress/egress by default within the namespace under a `NetworkPolicy`-capable CNI. For services to function, add explicit allow rules for DNS, gateways, databases, and required dependencies. **Do not treat manifest presence as proof the CNI enforces policies**; verify runtime traffic and platform behavior.
 
 ### 12.3. Resource isolation
 
-ResourceQuota và limit có thể giới hạn CPU, memory, storage, số pod và object. Kiểm tra:
+`ResourceQuota` and limits cap CPU, memory, storage, pod counts, and objects. Verify:
 
-- Quota có áp dụng cho mọi namespace/tenant trong scope?
-- Workload có thể tạo resource ngoài quota qua controller khác?
-- Request/limit có phù hợp tải thực tế?
-- Một tenant có thể gây queue, DB connection hoặc thread pool exhaustion?
-- Autoscaling và shared node có tạo ảnh hưởng chéo?
-- Có alert trước khi tenant khác bị ảnh hưởng?
+- Do quotas apply to all in-scope namespaces/tenants?
+- Can workloads spin up resources outside quotas via other controllers?
+- Are requests/limits sized for real workloads?
+- Can one tenant exhaust queues, DB connections, or thread pools?
+- Do autoscaling or shared nodes introduce cross-tenant interference?
+- Do alerts trigger before other tenants suffer impact?
 
-Quota giúp availability isolation nhưng không thay network/data isolation.
+Quotas provide availability isolation but do not replace network or data isolation.
 
-## 13. Isolation trong cache, search, analytics và AI retrieval
+## 13. Isolation in Caching, Search, Analytics, and AI Retrieval
 
-### 13.1. Search và vector database
+### 13.1. Search and vector databases
 
-Khi nhiều tenant dùng chung search index hoặc vector store, query phải có **tenant filter bắt buộc** được gắn từ identity đã xác minh.
+When tenants share search indexes or vector stores, queries must carry **mandatory tenant filters** attached from verified identities.
 
-Kiểm tra:
+Verify:
 
-- Filter được áp dụng ở server-side, không chỉ client.
-- Mọi query path, reranking, fallback và hybrid search giữ filter.
-- Index rebuild/backfill không trộn tenant.
-- Cache embedding và retrieval result có tenant scope.
-- Tool/plugin gọi search không thể bỏ filter.
-- Kết quả trả ra được kiểm tra lại ownership khi phù hợp.
+- Filters are enforced server-side, never solely client-side.
+- Every query path, reranker, fallback, and hybrid search retains the filter.
+- Index rebuilds/backfills never mix tenants.
+- Embedding caches and retrieval results are tenant-scoped.
+- Tools/plugins calling search cannot drop filters.
+- Returned results undergo ownership re-checks where appropriate.
 
 ### 13.2. AI/RAG isolation
 
-Một hệ thống RAG có thể lộ dữ liệu nếu retriever, vector index, prompt cache hoặc tool execution không giữ tenant context.
+A RAG system can leak data if retrievers, vector indexes, prompt caches, or tool calls drop tenant context.
 
-Các control cần xem:
+Controls to inspect:
 
-- Tenant identity được xác minh ở request boundary.
-- Retrieval filter được bắt buộc bởi backend.
-- Context đưa vào model chỉ chứa dữ liệu caller có quyền.
-- Prompt injection không thể yêu cầu tool truy xuất tenant khác.
-- Conversation memory và cache tách theo user/tenant theo policy.
-- Tool identity có scope hẹp, không dùng quyền admin toàn cục.
-- Citation/source references không tiết lộ object ngoài phạm vi.
-- Logging/telemetry không lưu prompt chứa dữ liệu nhạy cảm vượt yêu cầu.
+- Tenant identity verified at the request boundary.
+- Retrieval filters enforced by the backend.
+- Model context includes only data the caller is authorized to see.
+- Prompt injection cannot instruct tools to query another tenant.
+- Conversation memory and caches partition by user/tenant per policy.
+- Tool identities hold narrow scope, never global admin rights.
+- Citations/source references never disclose out-of-scope objects.
+- Logging/telemetry avoid storing prompts with sensitive data beyond necessity.
 
-**Prompt instruction không phải isolation boundary.** Ranh giới phải được thực thi ở retrieval, tool authorization, data store và service layer.
+**Prompt instructions are not an isolation boundary.** Enforcement must happen in retrieval, tool authorization, data stores, and service layers.
 
-## 14. Kiểm thử isolation boundary
+## 14. Testing Isolation Boundaries
 
-### 14.1. Nguyên tắc kiểm thử
+### 14.1. Testing principles
 
-Kiểm tra cả:
+Test across:
 
-- **Allowed path:** chủ thể hợp lệ truy cập đúng tài nguyên được cấp.
-- **Denied path:** chủ thể khác tenant/role/workload bị từ chối.
-- **Boundary condition:** đổi ID, tenant, role, environment, resource hoặc token.
-- **Bypass path:** gọi endpoint khác, worker, admin API, cache, export hoặc storage trực tiếp.
-- **Failure mode:** identity/policy/network service unavailable.
-- **Concurrency/race:** membership đổi trong lúc request, cache cũ hoặc event retry.
-- **Runtime configuration:** cấu hình triển khai thực sự áp dụng.
-- **Observability:** audit cho phép truy vết mà không làm lộ thêm dữ liệu.
+- **Allowed path:** valid subject accesses granted resources.
+- **Denied path:** subjects from other tenants/roles/workloads are denied.
+- **Boundary conditions:** swap IDs, tenants, roles, environments, resources, or tokens.
+- **Bypass paths:** call alternate endpoints, workers, admin APIs, caches, exports, or storage directly.
+- **Failure modes:** identity/policy/network services unavailable.
+- **Concurrency/races:** membership changes mid-request, stale caches, or event retries.
+- **Runtime configuration:** deployed settings actually enforced.
+- **Observability:** audits enable traceability without leaking extra data.
 
-### 14.2. Test matrix cho multi-tenant API
+### 14.2. Test matrix for multi-tenant APIs
 
-| Kịch bản | Kết quả kỳ vọng | Bằng chứng |
+| Scenario | Expected result | Evidence |
 | --- | --- | --- |
-| User A đọc order của tenant A | Allow | Positive authorization test |
-| User A đọc order của tenant B | Deny/không tiết lộ nội dung | Cross-tenant negative test |
-| User A sửa tenant ID trong header | Không mở rộng quyền | Header tampering test |
-| User A gửi UUID hợp lệ của B | Deny | BOLA/IDOR test |
-| User A gọi bulk export chứa B | Không có bản ghi B | Export scope test |
-| Cache đã có response của B | User A không nhận response B | Cache isolation test |
-| Async event A chứa resource B | Worker từ chối hoặc cách ly | Event binding test |
-| Membership A bị thu hồi | Quyền cũ mất hiệu lực theo semantics | Revocation/cache test |
-| API policy service lỗi | Không fail-open sang tenant mặc định | Failure-mode test |
-| Support operator truy cập tenant A | Chỉ theo case/scope/time được duyệt | Privileged access test |
-| Admin API từ tenant role | Deny | Control-plane separation test |
-| Search/vector query | Không trả chunk tenant khác | Retrieval isolation test |
-| RLS context bị thiếu | Query không trả dữ liệu ngoài scope | Database policy test |
-| Connection pool tái sử dụng | Không giữ tenant context request trước | Pool/context leakage test |
-| Worker retry/dead-letter | Không mất tenant binding | Async lifecycle test |
+| User A reads order in tenant A | Allow | Positive authorization test |
+| User A reads order in tenant B | Deny / zero content disclosure | Cross-tenant negative test |
+| User A alters tenant ID in header | No privilege expansion | Header tampering test |
+| User A sends valid UUID of B | Deny | BOLA/IDOR test |
+| User A invokes bulk export containing B | Zero records of B included | Export scope test |
+| Cache holds response for B | User A does not receive B’s response | Cache isolation test |
+| Async event A carries resource B | Worker rejects or isolates | Event binding test |
+| Membership A revoked | Old permissions expire per semantics | Revocation/cache test |
+| API policy service fails | Does not fail open to default tenant | Failure-mode test |
+| Support operator accesses tenant A | Strictly within approved case/scope/window | Privileged access test |
+| Admin API called with tenant role | Deny | Control-plane separation test |
+| Search/vector query | Never returns another tenant’s chunks | Retrieval isolation test |
+| RLS context missing | Query returns zero out-of-scope data | Database policy test |
+| Connection pool reused | Previous request’s tenant context does not linger | Pool/context leakage test |
+| Worker retry/dead-letter | Preserves tenant binding | Async lifecycle test |
 
-Một test 403 không đủ nếu request bị từ chối vì CSRF, validation hoặc lỗi không liên quan isolation. Cần kiểm tra **đúng policy path đã thực thi** và có positive test tương ứng.
+A bare 403 test is insufficient if the request failed due to CSRF, validation, or an unrelated error. Verify **the intended policy path executed** alongside corresponding positive tests.
 
-### 14.3. Test matrix cho container/network boundary
+### 14.3. Test matrix for container/network boundaries
 
-| Kịch bản | Kết quả kỳ vọng | Bằng chứng |
+| Scenario | Expected result | Evidence |
 | --- | --- | --- |
-| Pod A kết nối service được phép | Allow đúng port/protocol | Connectivity test |
-| Pod A kết nối database không được phép | Deny | NetworkPolicy runtime test |
-| Pod không có quyền đọc Kubernetes Secret | Deny | RBAC negative test |
-| Container thử mount host path trái policy | Admission từ chối | Admission policy test |
-| Container thử chạy privileged | Bị từ chối theo baseline | Pod security test |
-| Workload thử truy cập metadata endpoint | Bị chặn/giới hạn theo policy | SSRF/egress test |
-| Service account staging đọc secret prod | Deny | Identity scope test |
-| Tenant gây cạn quota | Bị giới hạn, tenant khác còn khả dụng trong tiêu chí | Load/fairness test |
-| Network policy engine unavailable/drift | Phát hiện và xử lý theo thiết kế | Health/config drift evidence |
+| Pod A connects to permitted service | Allowed on right port/protocol | Connectivity test |
+| Pod A connects to unauthorized database | Denied | Runtime NetworkPolicy test |
+| Pod lacks permission to read Kubernetes Secret | Denied | RBAC negative test |
+| Container tries to mount restricted host path | Admission rejects | Admission policy test |
+| Container tries to run privileged | Rejected per baseline | Pod security test |
+| Workload accesses metadata endpoint | Blocked/restricted per policy | SSRF/egress test |
+| Staging service account reads prod secret | Denied | Identity scope test |
+| Tenant exhausts quota | Throttled; other tenants retain availability within SLA | Load/fairness test |
+| Network policy engine unavailable/drifted | Detected and handled per design | Health/config drift evidence |
 
-### 14.4. Kiểm thử theo thay đổi và fuzzing
+### 14.4. Change-driven testing and fuzzing
 
-Khi thay đổi router, repository, ORM, cache, queue hoặc network policy, cần regression tests. Fuzzing có thể hỗ trợ tìm trường hợp input không dự kiến, nhưng không thay thế kiểm tra quyền và threat model. Dynamic security testing cần được giới hạn trong môi trường được phép, tránh gây ảnh hưởng dịch vụ khác.
+Changes to routers, repositories, ORMs, caches, queues, or network policies require regression tests. Fuzzing helps uncover unexpected inputs, yet does not replace authorization testing and threat modeling. Confine dynamic security testing to authorized environments to avoid disrupting other services.
 
-## 15. Bằng chứng assurance cho isolation boundary
+## 15. Assurance Evidence for Isolation Boundaries
 
-### 15.1. Ba lớp đánh giá
+### 15.1. Three assessment tiers
 
-| Lớp | Câu hỏi | Evidence |
+| Tier | Question | Evidence |
 | --- | --- | --- |
-| **Design effectiveness** | Boundary có đặt đúng vị trí, giảm đúng threat và có đường kiểm soát rõ? | Architecture/DFD, threat model, trust boundary, policy design |
-| **Implementation effectiveness** | Code, IAM, network, database, runtime và deployment có thực thi boundary? | Code/config review, IaC, RBAC/NetworkPolicy, RLS, integration tests |
-| **Operating effectiveness** | Boundary có duy trì qua thời gian và thay đổi? | Runtime flow logs, audit, drift detection, access reviews, incident/retest |
+| **Design effectiveness** | Are boundaries placed correctly, mitigating threats with clear control paths? | Architecture/DFDs, threat models, trust boundaries, policy designs |
+| **Implementation effectiveness** | Do code, IAM, network, DB, runtime, and deployment enforce boundaries? | Code/config reviews, IaC, RBAC/NetworkPolicy, RLS, integration tests |
+| **Operating effectiveness** | Are boundaries sustained over time and changes? | Runtime flow logs, audits, drift detection, access reviews, incidents/retests |
 
-Một diagram cho thấy subnet riêng chỉ là design evidence. Một YAML NetworkPolicy chỉ là configuration artifact. Muốn kết luận runtime isolation, cần bằng chứng CNI áp dụng, traffic thực tế và negative test.
+A diagram showing separate subnets is only design evidence. A YAML `NetworkPolicy` is only a configuration artifact. Conclusive runtime isolation requires evidence of CNI enforcement, live traffic behavior, and negative tests.
 
-### 15.2. Evidence cần gắn metadata
+### 15.2. Evidence metadata
 
-- Control ID, threat ID và security claim.
-- Asset, tenant, principal, action, resource và boundary.
-- Policy/config/code version, build và environment.
-- Test run ID, test fixture, expected/actual result.
-- Runtime event, flow log, audit correlation.
-- Population, sampling method và phạm vi.
-- Reviewer, thời điểm, confidence và giả định.
-- Finding, owner, due date, remediation và retest.
-- Những đường không kiểm tra hoặc ngoại lệ còn hiệu lực.
+- Control ID, threat ID, and security claim.
+- Asset, tenant, principal, action, resource, and boundary.
+- Policy/config/code version, build, and environment.
+- Test run ID, fixtures, expected/actual outcomes.
+- Runtime events, flow logs, audit correlation.
+- Population, sampling method, and scope.
+- Reviewer, timestamp, confidence, and assumptions.
+- Findings, owner, due date, remediation, and retests.
+- Untested paths or active exceptions.
 
-Không đưa dữ liệu tenant thật vào evidence nếu có thể dùng synthetic data hoặc reference được bảo vệ. Audit cần đủ để xác định actor/tenant/resource nhưng không tạo một kho dữ liệu nhạy cảm mới.
+Never place real tenant data into evidence when synthetic data or protected references suffice. Audits need enough detail to trace actor/tenant/resource without creating a new sensitive data store.
 
-### 15.3. Trạng thái kết luận
+### 15.3. Conclusion statuses
 
-- **Effective in assessed scope:** có bằng chứng đủ cho mục tiêu và boundary đã kiểm tra.
-- **Partially effective:** một số lớp hoặc đường đạt, còn gap/coverage thiếu.
-- **Ineffective:** có bằng chứng truy cập vượt boundary hoặc control không thực thi.
-- **Insufficient evidence:** chưa đủ căn cứ kết luận.
-- **Exception approved:** residual risk được phê duyệt theo thẩm quyền; không đồng nghĩa boundary đạt.
-- **Not applicable:** có lý do được phê duyệt rằng control không áp dụng.
+- **Effective in assessed scope:** sufficient evidence for tested objectives and boundaries.
+- **Partially effective:** some layers/paths pass while gaps or coverage shortages remain.
+- **Ineffective:** evidence shows boundary breaches or non-enforced controls.
+- **Insufficient evidence:** inadequate basis for conclusion.
+- **Exception approved:** residual risk approved by authority; does not equal passing boundary.
+- **Not applicable:** approved rationale that the control does not apply.
 
-**Không có sự cố cross-tenant được báo cáo** không tự chứng minh tenant isolation hiệu quả. Detection có thể không quan sát được hoặc thiếu test.
+**Zero reported cross-tenant incidents** does not by itself prove effective tenant isolation. Detection may be blind or testing absent.
 
-## 16. KPI/KRI cho isolation assurance
+## 16. KPIs/KRIs for Isolation Assurance
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 | --- | --- | --- |
-| **Boundary inventory coverage** | Tỷ lệ boundary/luồng quan trọng đã được xác định | Inventory có thể bỏ sót đường gián tiếp |
-| **Cross-tenant negative test coverage** | Các endpoint/operation có test từ chối tenant khác | Test coverage không tự chứng minh production |
-| **Unauthorized access attempts denied** | Các lần truy cập trái scope bị chặn | Số thấp không có nghĩa rủi ro thấp |
-| **Policy drift findings** | Cấu hình khác baseline | Cần đánh giá mức ảnh hưởng |
-| **Overprivileged service identities** | Workload có quyền vượt nhu cầu | Một identity có thể có blast radius rất lớn |
-| **Network rule coverage** | Luồng cần thiết được allow và luồng khác bị chặn trong scope | Manifest không chứng minh runtime |
-| **Tenant cache isolation findings** | Số lỗi/thiếu tenant-aware key | Phụ thuộc coverage |
-| **Async context integrity** | Event/worker giữ đúng tenant và actor context | Cần test retry và replay |
-| **Resource fairness / noisy neighbor** | Một tenant có làm ảnh hưởng availability tenant khác | Phải định nghĩa workload và SLO |
-| **Control-plane privilege review** | Quyền quản trị được review theo kỳ | Không chỉ đếm số admin |
-| **Time to contain boundary breach** | Thời gian phát hiện và giới hạn ảnh hưởng | Cần định nghĩa mốc |
-| **Verified remediation time** | Thời gian đến retest đạt | Ticket Done chưa đủ |
-| **Evidence freshness** | Evidence phù hợp build/config hiện hành | Báo cáo cũ không đại diện runtime mới |
+| **Boundary inventory coverage** | Share of critical boundaries/flows identified | Inventory may omit indirect paths |
+| **Cross-tenant negative test coverage** | Endpoints/operations with cross-tenant deny tests | Test coverage alone does not prove production |
+| **Unauthorized access attempts denied** | Out-of-scope attempts blocked | Low counts do not equal low risk |
+| **Policy drift findings** | Configs diverging from baseline | Must assess impact severity |
+| **Overprivileged service identities** | Workloads holding permissions beyond need | One identity can create huge blast radius |
+| **Network rule coverage** | Needed flows allowed and others blocked in scope | Manifests do not prove runtime |
+| **Tenant cache isolation findings** | Missing/flawed tenant-aware keys | Depends on review coverage |
+| **Async context integrity** | Events/workers preserve tenant and actor context | Must test retries and replays |
+| **Resource fairness / noisy neighbor** | Whether one tenant degrades another’s availability | Must define workloads and SLOs |
+| **Control-plane privilege review** | Administrative rights reviewed on schedule | Do not just count admins |
+| **Time to contain boundary breach** | Time to detect and bound blast radius | Milestones must be defined |
+| **Verified remediation time** | Time until passing retest | Ticket Done is insufficient |
+| **Evidence freshness** | Evidence matches current builds/configs | Old reports do not represent new runtime |
 
-Ví dụ: trong 40 API operations có thể đọc hoặc sửa dữ liệu tenant, 34 operation đã có positive và cross-tenant negative tests được review; 4 operation mới chưa kiểm tra, 2 operation có finding. **Verified test coverage = 34/40 = 85%** trong population đã xác định. Không được diễn giải thành “tenant isolation an toàn 85%”; hai finding và bốn operation chưa kiểm tra cần được phân tích theo dữ liệu và tác động.
+Example: out of 40 API operations capable of reading or modifying tenant data, 34 have reviewed positive and cross-tenant negative tests; 4 new operations are untested, and 2 have open findings. **Verified test coverage = 34/40 = 85%** within the defined population. Never interpret that as “tenant isolation is 85% secure”; the two findings and four untested operations must be analyzed by data sensitivity and impact.
 
-## 17. Quản trị finding, exception và response
+## 17. Managing Findings, Exceptions, and Response
 
-### 17.1. Khi phát hiện boundary bị vượt
+### 17.1. When a boundary breach is detected
 
-1. Xác định principal, tenant, resource, action và thời gian.
-2. Bảo toàn audit/evidence phù hợp, không nhân bản dữ liệu nhạy cảm tùy tiện.
-3. Giới hạn đường truy cập hoặc thu hồi credential theo thẩm quyền.
-4. Xác định scope ảnh hưởng và các tenant/resource có thể liên quan.
-5. Kiểm tra khả năng lateral movement, persistence và dữ liệu đã bị đọc/sửa.
-6. Phối hợp incident response, privacy/legal và risk owner khi phù hợp.
-7. Sửa root cause ở đúng boundary, không chỉ block một request cụ thể.
-8. Test lại đường tấn công và các biến thể tương tự.
-9. Theo dõi deployment/config drift và residual risk.
+1. Identify principal, tenant, resource, action, and timestamp.
+2. Preserve relevant audits/evidence without carelessly duplicating sensitive data.
+3. Restrict the access path or revoke credentials per authority.
+4. Determine blast radius and potentially affected tenants/resources.
+5. Check for lateral movement, persistence, and read/modified data.
+6. Coordinate incident response, privacy/legal, and risk owners where appropriate.
+7. Fix root cause at the proper boundary rather than blocking only one specific request.
+8. Retest the attack path and similar variants.
+9. Monitor deployment/config drift and residual risk.
 
-### 17.2. Phân loại gap
+### 17.2. Gap classification
 
-| Gap type | Ví dụ | Hành động |
+| Gap type | Example | Action |
 | --- | --- | --- |
-| **Identity gap** | Client tự khai tenant ID | Ràng buộc tenant với principal đã xác minh |
-| **Authorization gap** | Query theo ID không kiểm tra owner | Object-level authorization và query scoping |
-| **Data boundary gap** | RLS không bật hoặc role bypass | Sửa DB policy và test runtime |
-| **Cache gap** | Cache key thiếu tenant | Tenant-aware key và invalidation |
-| **Async gap** | Worker không kiểm tra context | Signed/validated event và consumer authorization |
-| **Network gap** | Subnet nội bộ được allow all | Default-deny và allowlist |
-| **Runtime gap** | Container privileged/host mount | Admission/hardening và rebuild |
-| **Control-plane gap** | Tenant role có quyền platform | Tách admin plane và permission |
-| **Availability gap** | Tenant gây noisy neighbor | Quota, backpressure, isolation tier |
-| **Evidence gap** | Chỉ có sơ đồ, chưa có negative test | Bổ sung test và runtime evidence |
-| **Operating gap** | Network policy drift không được phát hiện | Drift monitoring và response |
+| **Identity gap** | Client self-asserts tenant ID | Bind tenant to verified principal |
+| **Authorization gap** | Lookup by ID skips owner check | Object-level authorization and query scoping |
+| **Data boundary gap** | RLS disabled or bypassed by role | Fix DB policy and run runtime tests |
+| **Cache gap** | Cache key omits tenant | Tenant-aware keys and invalidation |
+| **Async gap** | Worker omits context checks | Signed/validated events and consumer authorization |
+| **Network gap** | Internal subnet allows all | Default-deny and allowlists |
+| **Runtime gap** | Privileged/host-mount container | Admission/hardening and rebuild |
+| **Control-plane gap** | Tenant role holds platform rights | Separate admin plane and permissions |
+| **Availability gap** | Tenant causes noisy neighbor | Quotas, backpressure, isolation tiers |
+| **Evidence gap** | Diagrams only, no negative tests | Add tests and runtime evidence |
+| **Operating gap** | Network policy drift undetected | Drift monitoring and response |
 
-### 17.3. Ngoại lệ
+### 17.3. Exceptions
 
-Ngoại lệ phải có owner, lý do, scope, thời hạn, control bù trừ, phê duyệt và kế hoạch loại bỏ. Ví dụ một hệ thống cũ chưa thể tách database có thể được chấp nhận rủi ro có điều kiện nếu có các lớp kiểm soát bù trừ được kiểm chứng. Ngoại lệ không biến một ranh giới chưa đạt thành effective và không miễn trừ yêu cầu bắt buộc.
+Exceptions require an owner, rationale, scope, duration, compensating controls, approval, and retirement plan. For instance, a legacy system unable to split databases yet may receive conditional risk acceptance if compensating controls are verified. Exceptions never convert a failing boundary into effective and never waive mandatory obligations.
 
-## 18. RACI và trách nhiệm
+## 18. RACI and Responsibilities
 
-| Vai trò | Trách nhiệm | Giới hạn |
+| Role | Responsibility | Limitation |
 | --- | --- | --- |
-| **Security architect** | Xác định trust boundary, threat, design và security requirements | Không tự chứng minh runtime |
-| **Application owner** | Enforce tenant/resource authorization và data isolation | Không mặc định network/platform đã bảo vệ |
-| **Platform/SRE owner** | Quản lý network, cluster, runtime, quota và control plane | Không thay logic nghiệp vụ của ứng dụng |
-| **Identity/IAM owner** | Workload/user identity, role, token và trust policy | Không thay object-level authorization |
-| **Database/data owner** | Schema/RLS, backup/restore, data scope và access | Phối hợp app owner về context |
-| **Engineering** | Implement, test, sửa và cung cấp evidence | Merge code không tự đóng finding |
-| **Risk owner** | Quyết định residual risk/exception trong thẩm quyền | Không thay technical validation |
-| **Assurance/auditor** | Review evidence, scope, independence và kết luận | Không tự chịu trách nhiệm sửa control |
-| **Incident response** | Containment, investigation và bảo toàn evidence | Theo quy trình và quyền được giao |
+| **Security architect** | Define trust boundaries, threats, design, and security requirements | Does not independently prove runtime |
+| **Application owner** | Enforce tenant/resource authorization and data isolation | Never assume network/platform already protects |
+| **Platform/SRE owner** | Manage networks, clusters, runtimes, quotas, and control planes | Does not replace app business logic |
+| **Identity/IAM owner** | Workload/user identities, roles, tokens, and trust policies | Does not replace object-level authorization |
+| **Database/data owner** | Schemas/RLS, backup/restore, data scope, and access | Coordinates context with app owner |
+| **Engineering** | Implement, test, fix, and supply evidence | Merging code does not close findings |
+| **Risk owner** | Decide residual risk/exceptions within authority | Does not replace technical validation |
+| **Assurance/auditor** | Review evidence, scope, independence, and conclusions | Not responsible for fixing controls directly |
+| **Incident response** | Containment, investigation, and evidence preservation | Operates per assigned process and authority |
 
-RACI minh họa:
+Illustrative RACI:
 
-| Hoạt động | Security architect | App owner | Platform/SRE | IAM/DB owner | Risk owner | Assurance |
-| --- | --- | --- | --- | --- | --- | --- |
-| Threat model và boundary design | **A/R** | C | C | C | C | C |
+| Activity | Security architect | App owner | Platform/SRE | IAM/DB owner | Risk owner | Assurance |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Threat model and boundary design | **A/R** | C | C | C | C | C |
 | Tenant authorization | C | **A/R** | I | C | I | C |
 | Network/container isolation | C | C | **A/R** | C | I | C |
-| Identity và database policy | C | C | C | **A/R** | I | C |
-| Khắc phục application gap | C | **A/R** | C | C | I | C |
-| Chấp nhận residual risk | C | C | C | C | **A/R** | I |
-| Đánh giá độc lập | C | C | C | C | I | **A/R** |
+| Identity and database policies | C | C | C | **A/R** | I | C |
+| Remediate application gaps | C | **A/R** | C | C | I | C |
+| Accept residual risk | C | C | C | C | **A/R** | I |
+| Independent assessment | C | C | C | C | I | **A/R** |
 
-Cần điều chỉnh theo cơ cấu thật và các yêu cầu separation of duties.
+Adapt to real organizational structures and separation-of-duties requirements.
 
-## 19. Mẫu hồ sơ isolation assurance
+## 19. Sample Isolation Assurance Record
 
-Mẫu YAML sau là dữ liệu giả định, chưa phải bằng chứng của hệ thống thực:
+The following YAML is synthetic sample data, not evidence of a real system:
 
 ~~~yaml
 assessment_id: "ISOLATION-ASSURANCE-DEMO-007"
@@ -954,138 +954,138 @@ exception:
   approver: null
 ~~~
 
-Hồ sơ thực cần build, thời gian, reviewer, test run, population, kết quả, runtime evidence, giới hạn và risk decision. Không đưa dữ liệu tenant thật vào YAML nếu reference được bảo vệ đã đủ.
+Real records require build IDs, timestamps, reviewers, test runs, populations, results, runtime evidence, limitations, and risk decisions. Keep real tenant data out of YAML when protected references suffice.
 
-## 20. Các sai lầm phổ biến
+## 20. Common Pitfalls
 
-### 20.1. Tin tenant ID từ client
+### 20.1. Trusting tenant IDs from clients
 
-Client thay header/path để truy cập tenant khác.
+Clients modify headers/paths to reach other tenants.
 
-**Khắc phục:** tenant context từ principal đáng tin, kiểm tra membership và object-level authorization.
+**Fix:** derive tenant context from trusted principals, verify membership, and enforce object-level authorization.
 
-### 20.2. Chỉ kiểm tra ở controller
+### 20.2. Checking only in the controller
 
-Worker, scheduled job hoặc internal API có thể bypass.
+Workers, scheduled jobs, or internal APIs can bypass controllers.
 
-**Khắc phục:** đặt authorization ở service/data boundary phù hợp, test mọi entry point.
+**Fix:** enforce authorization at appropriate service/data boundaries and test every entry point.
 
-### 20.3. Nghĩ container đồng nghĩa VM
+### 20.3. Equating containers with VMs
 
-Container thường chia sẻ kernel host và có thể được cấp capability/host mount rộng.
+Containers commonly share the host kernel and may receive broad capabilities or host mounts.
 
-**Khắc phục:** hardening, sandbox theo threat model, tách VM/node khi rủi ro yêu cầu.
+**Fix:** harden containers, sandbox per threat model, and separate VMs/nodes when risk requires.
 
-### 20.4. Coi subnet nội bộ là đáng tin
+### 20.4. Treating internal subnets as trusted
 
-Lateral movement có thể xảy ra giữa workload cùng mạng.
+Lateral movement occurs across workloads on the same network.
 
-**Khắc phục:** default-deny, identity-aware service access và allowlist.
+**Fix:** default-deny, identity-aware service access, and allowlists.
 
-### 20.5. RLS bật là xong
+### 20.5. Thinking enabling RLS is enough
 
-Superuser/bypass role, session context sai hoặc connection pool có thể làm policy mất hiệu lực.
+Superuser/bypass roles, wrong session contexts, or connection pools can defeat RLS.
 
-**Khắc phục:** kiểm tra role thực, transaction context, pool reuse và negative tests.
+**Fix:** inspect live DB roles, transaction context, pool reuse, and negative tests.
 
-### 20.6. Cache chỉ dùng object ID
+### 20.6. Keying caches only by object ID
 
-Response của tenant A có thể được trả cho tenant B.
+Responses for tenant A can leak to tenant B.
 
-**Khắc phục:** cache key và invalidation theo tenant/permission context.
+**Fix:** include tenant/permission context in cache keys and invalidation.
 
-### 20.7. Async làm mất tenant context
+### 20.7. Losing tenant context in async flows
 
-Message thiếu tenant binding hoặc worker dùng service account quá rộng.
+Messages lack tenant binding or workers run with overly broad service accounts.
 
-**Khắc phục:** explicit verified context, event integrity, consumer authorization và audit.
+**Fix:** explicit verified context, event integrity, consumer authorization, and auditing.
 
-### 20.8. Namespace là ranh giới tuyệt đối
+### 20.8. Treating namespaces as absolute boundaries
 
-Cluster admin hoặc policy thiếu có thể vượt namespace.
+Cluster admins or missing policies can cross namespaces.
 
-**Khắc phục:** RBAC, network policy, admission, service account, secret và node controls.
+**Fix:** RBAC, network policies, admission, service accounts, secrets, and node controls.
 
-### 20.9. Tách data plane nhưng bỏ control plane
+### 20.9. Isolating the data plane while ignoring the control plane
 
-Tenant admin có thể sửa IAM, policy hoặc pipeline chung.
+Tenant admins may modify shared IAM, policies, or pipelines.
 
-**Khắc phục:** tách quyền và API quản trị, audit và approval.
+**Fix:** separate administrative privileges and APIs with audits and approvals.
 
-### 20.10. Không xét noisy neighbor
+### 20.10. Ignoring noisy neighbors
 
-Một tenant có thể gây ảnh hưởng availability toàn hệ thống.
+One tenant can disrupt availability across the platform.
 
-**Khắc phục:** quota, rate limit, backpressure, pool partitioning và load tests.
+**Fix:** quotas, rate limits, backpressure, pool partitioning, and load tests.
 
-### 20.11. Sơ đồ kiến trúc được coi là bằng chứng runtime
+### 20.11. Treating architecture diagrams as runtime proof
 
-Manifest hoặc diagram không chứng minh rule thực thi.
+Manifests and diagrams do not prove rules are enforced.
 
-**Khắc phục:** runtime connectivity tests, audit, drift monitoring và negative tests.
+**Fix:** runtime connectivity tests, audits, drift monitoring, and negative tests.
 
-### 20.12. Không kiểm tra restore và downstream
+### 20.12. Ignoring restores and downstream copies
 
-Backup, search index, analytics và event replay có thể tái tạo dữ liệu sai tenant.
+Backups, search indexes, analytics, and event replays can resurrect or cross-expose tenant data.
 
-**Khắc phục:** test restore, rebuild, replay và reconciliation theo tenant.
+**Fix:** test tenant-scoped restores, rebuilds, replays, and reconciliation.
 
-## 21. Checklist thiết kế và đánh giá Isolation boundary
+## 21. Isolation Boundary Design and Evaluation Checklist
 
-- [ ] Đã xác định asset, tenant, principal, workload và ranh giới tin cậy.
-- [ ] Có DFD/architecture view và data/control plane separation.
-- [ ] Threat model gồm spoofing, tampering, disclosure, DoS và privilege escalation.
-- [ ] Tenant context được lấy từ identity đã xác minh.
-- [ ] Client không thể tự mở rộng quyền bằng header, path hoặc body.
-- [ ] Mọi endpoint/object operation có object-level authorization.
-- [ ] Database query, RLS/schema/database boundary được kiểm tra.
-- [ ] Connection pool không giữ tenant context giữa request.
-- [ ] Cache key và invalidation giữ đúng tenant/permission scope.
-- [ ] Search/vector/analytics filter được enforce server-side.
-- [ ] Event/worker giữ tenant context và được reauthorize khi cần.
-- [ ] Service identity riêng và least privilege.
-- [ ] Network ingress/egress default-deny theo khả năng nền tảng.
-- [ ] Metadata endpoint, SSRF và egress được kiểm soát.
-- [ ] Container/VM/plugin có isolation và runtime hardening phù hợp.
-- [ ] Kubernetes RBAC, NetworkPolicy, admission, quota và secret mount được review.
-- [ ] Control plane, admin API, CI/CD và production credentials được tách.
-- [ ] Shared resource có quota/fairness và giám sát noisy neighbor.
-- [ ] Backup/restore/replay không làm mất tenant isolation.
-- [ ] Có positive, negative, boundary, bypass, race và failure-mode tests.
-- [ ] Bằng chứng gắn policy/config/build/environment/test run và reviewer.
-- [ ] Audit có actor, tenant, action, resource và correlation nhưng không lộ dữ liệu quá mức.
-- [ ] Findings có owner, deadline, risk treatment và retest.
-- [ ] Ngoại lệ có scope, approver, thời hạn và control bù trừ.
-- [ ] Kết luận nêu rõ coverage, confidence, giới hạn và residual risk.
-- [ ] Có trigger review khi đổi tenant model, data store, cache, queue, network hoặc identity.
+- [ ] Assets, tenants, principals, workloads, and trust boundaries are identified.
+- [ ] DFDs/architecture views and data/control plane separation exist.
+- [ ] Threat model covers spoofing, tampering, disclosure, DoS, and privilege escalation.
+- [ ] Tenant context comes from verified identities.
+- [ ] Clients cannot expand authority via headers, paths, or bodies.
+- [ ] Every endpoint/object operation enforces object-level authorization.
+- [ ] Database queries and RLS/schema/database boundaries are tested.
+- [ ] Connection pools do not leak tenant context across requests.
+- [ ] Cache keys and invalidation preserve tenant/permission scope.
+- [ ] Search/vector/analytics filters are enforced server-side.
+- [ ] Events/workers preserve tenant context and reauthorize when required.
+- [ ] Service identities are dedicated and least-privileged.
+- [ ] Network ingress/egress enforce default-deny per platform capabilities.
+- [ ] Metadata endpoints, SSRF, and egress are controlled.
+- [ ] Containers/VMs/plugins have appropriate isolation and runtime hardening.
+- [ ] Kubernetes RBAC, NetworkPolicy, admission, quotas, and secret mounts are reviewed.
+- [ ] Control planes, admin APIs, CI/CD, and production credentials are separated.
+- [ ] Shared resources have quotas/fairness and noisy-neighbor monitoring.
+- [ ] Backups/restores/replays preserve tenant isolation.
+- [ ] Positive, negative, boundary, bypass, race, and failure-mode tests exist.
+- [ ] Evidence links to policies, configs, builds, environments, test runs, and reviewers.
+- [ ] Audits log actor, tenant, action, resource, and correlation without excessive data exposure.
+- [ ] Findings carry owners, deadlines, risk treatments, and retests.
+- [ ] Exceptions carry scope, approvers, expiry, and compensating controls.
+- [ ] Conclusions explicitly state coverage, confidence, limitations, and residual risk.
+- [ ] Review triggers fire when changing tenant models, data stores, caches, queues, networks, or identities.
 
-Checklist hỗ trợ tổ chức công việc; đánh dấu đủ ô không thay thế kiểm thử trên hệ thống và cấu hình thực tế.
+Checklists organize effort; ticking boxes does not replace testing against actual systems and configurations.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Isolation boundary khác trust boundary và network segmentation thế nào?
-2. Vì sao một API có authentication vẫn có thể lộ dữ liệu tenant khác?
-3. Tại sao tenant ID do client gửi không được coi là bằng chứng authorization?
-4. Phân biệt shared logical isolation, database per tenant và dedicated workload.
-5. Một service account có quyền đọc tất cả tenant tạo ra confused deputy như thế nào?
-6. Vì sao cache key chỉ gồm object ID có thể gây cross-tenant data leak?
-7. RLS có thể bị vô hiệu hóa hoặc áp sai trong những tình huống nào?
-8. Connection pool tái sử dụng có thể làm rò tenant context ra sao?
-9. Async worker cần những metadata và kiểm tra nào để giữ isolation?
-10. Container khác VM ở ranh giới kernel và threat model thế nào?
-11. Namespace trong Kubernetes cần kết hợp với control nào?
-12. mTLS có đủ để cho phép mọi service gọi mọi API không? Vì sao?
-13. Network default-deny có thay thế object-level authorization không?
-14. Control plane và data plane khác nhau ở tác động bảo mật nào?
-15. Một tenant làm cạn tài nguyên chung là lỗi confidentiality hay availability isolation?
-16. Search/vector/RAG cần kiểm tra gì để tránh retrieval chéo tenant?
-17. Vì sao prompt instruction không phải isolation boundary?
-18. Một 403 trong negative test có đủ chứng minh isolation không? Cần kiểm tra thêm gì?
-19. Những bằng chứng nào cho thấy NetworkPolicy đang thực thi ở runtime?
-20. Khi nào nên chọn dedicated infrastructure thay logical isolation?
-21. Sau khi sửa một lỗi BOLA, những đường bypass nào cần retest?
-22. Làm sao chứng minh một ngoại lệ isolation không mở rộng blast radius ngoài thời hạn?
+1. How does an isolation boundary differ from a trust boundary and network segmentation?
+2. Why can an API with authentication still expose another tenant’s data?
+3. Why can a client-sent tenant ID never serve as proof of authorization?
+4. Distinguish shared logical isolation, database per tenant, and dedicated workloads.
+5. How does a service account able to read all tenants create a confused deputy?
+6. Why can a cache keyed only by object ID cause cross-tenant data leaks?
+7. In what scenarios can RLS be bypassed or misapplied?
+8. How can connection-pool reuse leak tenant context?
+9. Which metadata and checks do async workers need to preserve isolation?
+10. How do containers differ from VMs regarding kernel boundaries and threat models?
+11. Which controls must pair with Kubernetes namespaces?
+12. Is mTLS enough to allow every service to call every API? Why?
+13. Does network default-deny replace object-level authorization?
+14. How do the control plane and data plane differ in security impact?
+15. Is one tenant exhausting shared resources a confidentiality or availability isolation failure?
+16. What must search/vector/RAG check to avoid cross-tenant retrieval?
+17. Why are prompt instructions not an isolation boundary?
+18. Does a 403 in a negative test suffice to prove isolation? What else must be checked?
+19. What evidence proves a `NetworkPolicy` is enforced at runtime?
+20. When should dedicated infrastructure be chosen over logical isolation?
+21. After fixing a BOLA bug, which bypass paths require retesting?
+22. How do you prove an isolation exception does not widen blast radius beyond its expiry?
 
-## 23. Tổng kết
+## 23. Summary
 
-**Isolation boundary** là cơ chế giới hạn cách danh tính, tenant, workload và vùng dữ liệu tương tác với tài nguyên ngoài phạm vi được phép. Thiết kế hiệu quả cần nhận diện đúng trust boundary, threat và blast radius; kết hợp **identity, object-level authorization, data isolation, cache/async context, network segmentation, process/container/VM, control-plane separation và resource quotas**. Không một lớp đơn lẻ như subnet riêng, container, namespace hay RLS tự bảo đảm cô lập end-to-end. Trong **SECURITY_SECURITY_ASSURANCE**, mỗi ranh giới phải được gắn với **security claim, test cho đường hợp lệ và đường bị từ chối, kiểm tra bypass/failure, runtime evidence, finding và retest**. Kết luận cần nêu rõ hệ thống, tenant, workload, environment và thời kỳ đã đánh giá, cùng những đường chưa được xác minh và residual risk. Khi kiến trúc, tenant model, service identity hoặc data flow thay đổi, isolation assurance cũng phải được đánh giá lại.
+An **isolation boundary** constrains how identities, tenants, workloads, and data zones interact with resources outside their permitted scope. Effective design requires identifying trust boundaries, threats, and blast radius; combining **identity, object-level authorization, data isolation, cache/async context, network segmentation, process/container/VM hardening, control-plane separation, and resource quotas**. No single layer—such as separate subnets, containers, namespaces, or RLS—guarantees end-to-end isolation on its own. In **SECURITY_SECURITY_ASSURANCE**, every boundary must connect **security claims, tests for allowed and denied paths, bypass/failure checks, runtime evidence, findings, and retests**. Conclusions must explicitly define the evaluated system, tenants, workloads, environment, and period, alongside unverified paths and residual risks. Whenever architectures, tenant models, service identities, or data flows evolve, isolation assurance must be reassessed as well.

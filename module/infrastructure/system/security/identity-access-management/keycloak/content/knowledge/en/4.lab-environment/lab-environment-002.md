@@ -1,81 +1,81 @@
-# Khởi tạo Keycloak trong container phục vụ học tập
+# Initializing Keycloak in a Container for Learning
 
-## 1. Mục tiêu của môi trường lab
+## 1. Goal of the lab environment
 
-Môi trường này giúp người học tự khởi động một Keycloak cục bộ, đăng nhập quản trị, tạo realm và tài khoản thử nghiệm, kiểm tra endpoint OIDC rồi xác nhận dữ liệu còn tồn tại sau khi container được tạo lại.
+This environment helps learners start a local Keycloak instance themselves, sign in as an administrator, create a realm and a test account, verify OIDC endpoints, and then confirm that data persists after the container is recreated.
 
-Sau bài học, cần phân biệt được:
+After this lesson, you should be able to distinguish:
 
-- Image Keycloak chứa phần mềm; container là một lần chạy của phần mềm đó.
-- Cổng công bố trên máy học tập khác cổng bên trong container.
-- Tài khoản bootstrap phục vụ khởi tạo quản trị, không phải tài khoản người dùng của mọi realm.
-- Xóa container và xóa volume dữ liệu là hai thao tác khác nhau.
-- Chế độ `start-dev` thuận tiện cho học tập nhưng không đại diện một triển khai vận hành an toàn, có tính sẵn sàng cao.
+- The Keycloak image contains the software; a container is one running instance of that software.
+- The port published on the learning machine differs from the port inside the container.
+- The bootstrap account serves initial admin setup, not as a user account for every realm.
+- Removing a container and removing a data volume are two different operations.
+- The `start-dev` mode is convenient for learning but does not represent a secure, highly available production deployment.
 
-Lab sử dụng Docker Compose, Keycloak chạy ở chế độ development và cơ sở dữ liệu dạng file dành cho phát triển được bản phân phối hỗ trợ. Dịch vụ chỉ được công bố trên loopback của máy học tập. Chưa cần database bên ngoài, reverse proxy hay một ứng dụng viết bằng ngôn ngữ cụ thể.
+The lab uses Docker Compose, Keycloak running in development mode, and the file-based development database supported by the distribution. The service is published only on the loopback interface of the learning machine. No external database, reverse proxy, or application written in a specific language is needed yet.
 
-## 2. Kiến trúc và phạm vi
+## 2. Architecture and scope
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt trên máy học tập] -->|HTTP localhost:8080| P[Cổng 8080 trên loopback]
-    P -->|Ánh xạ cổng| K[Container Keycloak:8080]
+    B[Browser on learning machine] -->|HTTP localhost:8080| P[Port 8080 on loopback]
+    P -->|Port mapping| K[Keycloak container:8080]
     K --> D[(Named volume /opt/keycloak/data)]
     C[Docker Compose] --> K
-    E[File .env cục bộ] -->|Cấu hình khởi động| C
+    E[Local .env file] -->|Startup configuration| C
 ```
 
-Điểm vào chính là:
+The main entry point is:
 
 ```text
 http://localhost:8080
 ```
 
-Trong mô hình này, `localhost` ở trình duyệt là máy của người học. Nếu một ứng dụng khác chạy trong container, `localhost` bên trong container đó lại là chính container ấy. Đây là hai ngữ cảnh mạng khác nhau; bài lab không dùng việc thay hostname tùy tiện để giải quyết tích hợp giữa các mạng.
+In this model, `localhost` in the browser is the learner's machine. If another application runs inside a container, `localhost` inside that container refers to that container itself. These are two different network contexts; this lab does not rely on arbitrarily changing hostnames to solve cross-network integration.
 
-Các giới hạn được chọn có chủ đích:
+Intentional scope constraints:
 
-| Thành phần | Lựa chọn cho lab | Ý nghĩa |
+| Component | Lab choice | Rationale |
 |---|---|---|
-| Chế độ chạy | `start-dev` | Giảm bước cấu hình ban đầu |
-| Truy cập HTTP | Chỉ qua loopback | Không công bố lab trực tiếp ra mạng ngoài |
-| Database | Dạng file dành cho phát triển | Đủ cho một instance thử nghiệm |
-| Dữ liệu | Named volume | Tồn tại độc lập với vòng đời container |
-| Tài khoản | Chỉ dùng tài khoản và dữ liệu giả | Tránh đưa thông tin thật vào lab |
-| Số instance | Một | Không dùng volume database file chung cho nhiều node |
+| Run mode | `start-dev` | Reduces initial configuration steps |
+| HTTP access | Loopback only | Does not expose the lab directly to external networks |
+| Database | File-based for development | Sufficient for a single test instance |
+| Data | Named volume | Persists independently of the container lifecycle |
+| Accounts | Synthetic accounts and data only | Avoids putting real information into the lab |
+| Instance count | One | Do not share a file-based database volume across multiple nodes |
 
-Nếu Docker chạy trên máy chủ từ xa, địa chỉ loopback công bố ở máy chủ đó, không phải máy cá nhân của người học. Khi ấy cần một cách truy cập được thiết kế riêng, chẳng hạn đường hầm được quản lý; không thay `127.0.0.1` thành mọi giao diện mạng chỉ để thử nhanh.
+If Docker runs on a remote server, the loopback address publishes on that server, not on the learner's personal machine. In that case, a purpose-built access method such as a managed tunnel is needed; do not change `127.0.0.1` to all network interfaces just for a quick test.
 
-## 3. Chuẩn bị công cụ và chọn phiên bản
+## 3. Preparing tools and selecting a version
 
-Máy học tập cần:
+The learning machine needs:
 
-1. Docker Engine đang hoạt động; trên máy cá nhân có thể dùng Docker Desktop phù hợp hệ điều hành.
-2. Docker Compose theo cú pháp `docker compose`.
-3. Trình duyệt hiện đại.
-4. Kết nối để tải image từ registry.
-5. Một cổng local còn trống, mặc định là 8080 trong bài.
+1. A running Docker Engine; on a personal machine, Docker Desktop suitable for the OS can be used.
+2. Docker Compose with the `docker compose` syntax.
+3. A modern browser.
+4. Network connectivity to pull images from the registry.
+5. An available local port, defaulting to 8080 in this lesson.
 
-Kiểm tra công cụ:
+Verify the tools:
 
 ```text
 docker version
 docker compose version
 ```
 
-Nếu Docker CLI có mặt nhưng báo không kết nối được daemon, cần khởi động Docker trước. Có cả thông tin client và server là dấu hiệu hữu ích để phân biệt “đã cài lệnh” với “dịch vụ container đang chạy”.
+If the Docker CLI is present but reports it cannot connect to the daemon, start Docker first. Seeing both client and server information is a useful indicator to distinguish "command installed" from "container service running."
 
-### Chốt phiên bản thay vì dùng `latest`
+### Pin a version instead of using `latest`
 
-File mẫu bên dưới dùng tag `26.0.8` như một mốc minh họa cố định cho quy trình lab. Đây không phải tuyên bố về bản mới nhất hoặc phiên bản nên dùng trong vận hành. Khi tổ chức khóa học, người phụ trách cần chốt một bản đã được đánh giá, còn phù hợp chính sách cập nhật và điều chỉnh ví dụ theo tài liệu của bản đó.
+The sample file below uses tag `26.0.8` as a fixed illustrative reference for the lab procedure. This is not a statement about the latest release or the version to use in production. When organizing a course, the maintainer should pin a version that has been evaluated, aligns with update policies, and adjust examples to that version's documentation.
 
-Không dùng tag `latest` cho một tài liệu cần lặp lại ổn định. Nếu hai người học tải vào hai thời điểm khác nhau, họ có thể nhận phần mềm có hành vi hoặc giao diện khác nhau.
+Do not use the `latest` tag for documentation that needs reliable repeatability. If two learners pull at different times, they may receive software with different behavior or UI.
 
-Với yêu cầu tái lập chặt hơn, có thể chốt cả image digest. Cần ghi nhận chính xác image đã dùng khi báo lỗi, thay vì chỉ nói “đang chạy Keycloak bằng Docker”.
+For stricter reproducibility requirements, you can also pin the image digest. Record the exact image used when reporting issues, rather than just saying "running Keycloak with Docker."
 
-## 4. Tạo cấu trúc lab
+## 4. Create the lab directory structure
 
-Tạo một thư mục riêng trên máy học tập, ví dụ:
+Create a dedicated directory on the learning machine, for example:
 
 ```text
 keycloak-container-lab/
@@ -84,11 +84,11 @@ keycloak-container-lab/
 └── .gitignore
 ```
 
-Các file trong phần thực hành là file người học tạo cho môi trường của mình. Không cần đặt chúng trong mã nguồn của một ứng dụng hay sử dụng một framework cụ thể.
+The files in this lab are files the learner creates for their own environment. There is no need to place them inside an application's source code or use a specific framework.
 
-### 4.1. File `.env`
+### 4.1. The `.env` file
 
-Tạo nội dung sau rồi thay mật khẩu mẫu bằng một giá trị riêng cho lab:
+Create the following content, then replace the placeholder password with a value unique to the lab:
 
 ```dotenv
 KEYCLOAK_IMAGE=quay.io/keycloak/keycloak:26.0.8
@@ -97,21 +97,21 @@ KC_BOOTSTRAP_ADMIN_USERNAME=lab-admin
 KC_BOOTSTRAP_ADMIN_PASSWORD=CHANGE_ME_TO_A_UNIQUE_LAB_PASSWORD
 ```
 
-Các biến bootstrap trong ví dụ thuộc cách khởi tạo quản trị của dòng phiên bản đã chọn. Với một phiên bản khác, cần kiểm tra tên biến và hành vi bootstrap của đúng bản đó; không trộn hướng dẫn cũ và mới trong cùng cấu hình.
+The bootstrap variables in the example belong to the admin initialization mechanism of the chosen version line. For a different version, verify the variable names and bootstrap behavior of that exact release; do not mix old and new instructions in the same configuration.
 
-`.env` là file văn bản, không phải một kho bí mật được mã hóa. Dùng nó để giữ thông tin cục bộ cho lab và không đưa mật khẩu thật vào kho mã nguồn, ảnh chụp màn hình hay nội dung hỗ trợ.
+`.env` is a plain text file, not an encrypted secret store. Use it to keep local lab information and do not put real passwords into source repositories, screenshots, or support messages.
 
-Nếu mật khẩu chứa các ký tự đặc biệt được Compose diễn giải, cần tuân thủ cú pháp `.env` của Compose và kiểm tra cấu hình. Để giảm lỗi ban đầu, có thể dùng một mật khẩu lab ngẫu nhiên dài với tập ký tự dễ nhập, không dùng lại mật khẩu của tài khoản khác.
+If the password contains special characters interpreted by Compose, follow Compose `.env` syntax and validate the configuration. To reduce initial errors, you can use a long random lab password with easy-to-type characters, and never reuse a password from another account.
 
-### 4.2. File `.gitignore`
+### 4.2. The `.gitignore` file
 
 ```gitignore
 .env
 ```
 
-Quy tắc này ngăn việc thêm file `.env` mới bằng thao tác Git thông thường. Nó không xóa bí mật đã từng được commit và không thay cho việc kiểm soát những gì được chia sẻ. Nếu cần chia sẻ cấu hình mẫu, tạo một bản mẫu không có giá trị bí mật riêng.
+This rule prevents adding a new `.env` file through routine Git operations. It does not remove secrets that were already committed and does not replace reviewing what gets shared. If you need to share a sample configuration, create a template without private secret values.
 
-### 4.3. File `compose.yaml`
+### 4.3. The `compose.yaml` file
 
 ```yaml
 name: keycloak-container-lab
@@ -133,176 +133,176 @@ volumes:
   keycloak_lab_data:
 ```
 
-Giải thích các quyết định:
+Explanation of decisions:
 
-- `name` giữ tên project Compose ổn định cho lab này, giúp các lần `up` và `down` làm việc với cùng nhóm tài nguyên.
-- `image` lấy phiên bản từ `.env`; biểu thức có `:?` khiến Compose báo lỗi rõ nếu thiếu giá trị bắt buộc.
-- `command: ["start-dev"]` yêu cầu khởi động chế độ development.
-- `environment` chuyển cấu hình bootstrap vào container khi tạo tiến trình.
-- `127.0.0.1:8080:8080` chỉ công bố cổng trên loopback của host. Số ở giữa là cổng host, số cuối là cổng container.
-- Named volume gắn vào `/opt/keycloak/data` giữ dữ liệu phát triển qua các lần tạo lại container.
-- `restart: "no"` giúp người học thấy trạng thái dừng/lỗi thay vì container tự khởi động lại liên tục.
+- `name` keeps the Compose project name stable for this lab, ensuring repeated `up` and `down` commands operate on the same group of resources.
+- `image` reads the version from `.env`; the `:?` expression makes Compose fail with a clear error if a required value is missing.
+- `command: ["start-dev"]` requests starting in development mode.
+- `environment` passes bootstrap configuration into the container when creating the process.
+- `127.0.0.1:8080:8080` publishes the port only on the host's loopback interface. The middle number is the host port, and the last number is the container port.
+- A named volume mounted at `/opt/keycloak/data` retains development data across container recreations.
+- `restart: "no"` lets learners see a stopped/failed state instead of having the container continuously restart.
 
-Không thêm `container_name` vì Compose đã quản lý định danh container. Tên service `keycloak` là đủ để dùng các lệnh vận hành của lab.
+Do not add `container_name` because Compose already manages container identifiers. The service name `keycloak` is enough to run the lab's operational commands.
 
-Không đặt mật khẩu trực tiếp trong `compose.yaml`. Tách sang `.env` giúp tránh chia sẻ nhầm file cấu hình chính có mật khẩu, dù bản thân `.env` vẫn cần được bảo vệ.
+Do not put passwords directly in `compose.yaml`. Separating them into `.env` helps avoid accidentally sharing the main configuration file containing passwords, though `.env` itself still needs protection.
 
-## 5. Kiểm tra và khởi động
+## 5. Validate and start
 
-Mở terminal ở thư mục chứa `compose.yaml`.
+Open a terminal in the directory containing `compose.yaml`.
 
-### 5.1. Kiểm tra Compose
+### 5.1. Validate Compose
 
 ```text
 docker compose config --quiet
 ```
 
-Lệnh này kiểm tra và giải quyết cấu hình mà không in toàn bộ nội dung đã thay biến. Nếu báo thiếu biến, kiểm tra tên file `.env`, thư mục hiện tại và chính tả biến.
+This command validates and resolves the configuration without printing all substituted content. If it reports missing variables, check the `.env` filename, current working directory, and variable spelling.
 
-Tránh đưa đầu ra `docker compose config` đầy đủ vào kênh hỗ trợ khi nó có thể chứa giá trị môi trường nhạy cảm đã được thay vào cấu hình.
+Avoid pasting the full `docker compose config` output into support channels when it may contain sensitive environment values substituted into the configuration.
 
-### 5.2. Tải image và chạy nền
+### 5.2. Pull the image and run in the background
 
 ```text
 docker compose pull
 docker compose up -d
 ```
 
-`pull` tải image đã chọn. `up -d` tạo các tài nguyên cần thiết và chạy container ở chế độ nền. Một lệnh `up` hoàn tất không có nghĩa Keycloak đã phục vụ đăng nhập ngay lập tức.
+`pull` downloads the selected image. `up -d` creates the necessary resources and runs the container in the background. A completed `up` command does not mean Keycloak is immediately ready to serve logins.
 
-Kiểm tra trạng thái và log:
+Check status and logs:
 
 ```text
 docker compose ps
 docker compose logs --tail 100 keycloak
 ```
 
-Có thể theo dõi log liên tục:
+You can follow logs continuously:
 
 ```text
 docker compose logs -f keycloak
 ```
 
-Bấm `Ctrl+C` để dừng việc theo dõi log. Thao tác này không dừng container đang chạy nền.
+Press `Ctrl+C` to stop following logs. This action does not stop the container running in the background.
 
-Lần khởi động đầu có thể cần thời gian chuẩn bị và khởi tạo dữ liệu. Cần tìm dấu hiệu máy chủ đã bắt đầu phục vụ; không chỉ dựa vào việc container có trạng thái `running`. Nếu container thoát, đọc lỗi gốc thay vì chạy `up` nhiều lần liên tiếp.
+The first startup may take time to prepare and initialize data. Look for signs that the server has started listening; do not rely solely on the container having `running` status. If the container exits, read the underlying error instead of running `up` repeatedly.
 
-### 5.3. Xem phiên bản đang chạy
+### 5.3. Check the running version
 
 ```text
 docker compose exec keycloak /opt/keycloak/bin/kc.sh --version
 ```
 
-Kết quả giúp xác nhận nội dung trong container. Nếu cần ghi nhận image ID/digest, sử dụng công cụ quản lý image của Docker và giữ thông tin đó cùng cấu hình lab đã được loại bỏ bí mật.
+The output helps confirm what is inside the container. If you need to record the image ID/digest, use Docker's image management tools and keep that information alongside a sanitized lab configuration.
 
-Không cần cài thêm công cụ mạng vào container chỉ để kiểm tra từ bên ngoài. Image máy chủ có thể không chứa `curl`, `wget`, `ping` hoặc một shell với đầy đủ tiện ích quen thuộc.
+There is no need to install extra networking tools into the container just to test from outside. The server image may not include `curl`, `wget`, `ping`, or a shell with all familiar utilities.
 
-## 6. Đăng nhập quản trị lần đầu
+## 6. First administrator sign-in
 
-Mở trình duyệt trên chính máy có cổng lab được công bố:
+Open a browser on the same machine where the lab port is published:
 
 ```text
 http://localhost:8080/admin/
 ```
 
-Nếu đã đổi `KEYCLOAK_HTTP_PORT`, dùng cổng tương ứng. Trong suốt lab, nên giữ cùng một cách gọi hostname, ví dụ luôn dùng `localhost`, để tránh nhầm giữa origin và cookie của `localhost` với `127.0.0.1`.
+If you changed `KEYCLOAK_HTTP_PORT`, use the corresponding port. Throughout the lab, keep using the same hostname style—for example, always use `localhost`—to avoid confusion between `localhost` and `127.0.0.1` origins and cookies.
 
-Đăng nhập bằng:
+Sign in with:
 
 ```text
-Username: giá trị KC_BOOTSTRAP_ADMIN_USERNAME
-Password: giá trị KC_BOOTSTRAP_ADMIN_PASSWORD
+Username: value of KC_BOOTSTRAP_ADMIN_USERNAME
+Password: value of KC_BOOTSTRAP_ADMIN_PASSWORD
 ```
 
-Tài khoản bootstrap được dùng để khởi tạo quản trị trong realm quản trị phù hợp của hệ thống. Với cấu hình mặc định của lab, đó là `master`. Không dùng `master` như realm nghiệp vụ cho người học chỉ vì đây là realm xuất hiện đầu tiên.
+The bootstrap account is used to initialize administration in the appropriate administrative realm of the system. With the default lab configuration, that is `master`. Do not use `master` as an application realm for learners just because it is the realm that appears first.
 
-Sau khi vào được trang quản trị, xác nhận:
+After reaching the admin console, verify:
 
-1. Đúng địa chỉ local và cổng lab.
-2. Đúng phiên bản/image dự kiến.
-3. Có thể chuyển realm và truy cập chức năng tạo realm theo quyền quản trị.
+1. Exact local address and lab port.
+2. Expected version/image.
+3. Ability to switch realms and access realm creation with admin privileges.
 
-Tên và vị trí mục trên giao diện có thể khác giữa các bản phát hành. Hãy dựa vào chức năng thay vì yêu cầu giao diện luôn có cùng một vị trí nút.
+Labels and positions of UI items may differ between releases. Follow functionality rather than expecting the UI to always place buttons in the exact same location.
 
-### Bootstrap không phải cơ chế đổi mật khẩu mỗi lần khởi động
+### Bootstrap is not a password-reset mechanism on every startup
 
-Nếu dữ liệu đã có tài khoản quản trị, đổi `KC_BOOTSTRAP_ADMIN_PASSWORD` trong `.env` rồi tạo lại container không có nghĩa mật khẩu tài khoản hiện hữu sẽ đổi theo.
+If data already contains an admin account, changing `KC_BOOTSTRAP_ADMIN_PASSWORD` in `.env` and recreating the container does not mean the existing account's password will change accordingly.
 
-Bootstrap phục vụ khởi tạo, không phải một thao tác đặt lại mật khẩu phổ quát. Sau lần đầu, quản lý tài khoản và mật khẩu bằng quy trình quản trị phù hợp. Với lab có thể xóa toàn bộ dữ liệu để bắt đầu lại, nhưng chỉ làm sau khi đã hiểu thao tác đó sẽ xóa realm, client và người dùng thử nghiệm.
+Bootstrap is for initialization, not a universal password-reset operation. After the first setup, manage accounts and passwords through appropriate administrative procedures. In a lab, you can wipe all data to start over, but only after understanding that doing so deletes realms, clients, and test users.
 
-## 7. Tạo realm dành riêng cho học tập
+## 7. Create a dedicated realm for learning
 
-Trong giao diện quản trị, tạo realm mới:
+In the Admin Console, create a new realm:
 
 ```text
 Realm name: learning-lab
 ```
 
-Sau khi tạo, chuyển sang realm `learning-lab` rồi kiểm tra tên realm đang được chọn trước mỗi thay đổi tiếp theo.
+After creating it, switch to the `learning-lab` realm and check the currently selected realm name before every subsequent change.
 
-Realm là một phạm vi quản lý danh tính, có người dùng, client, role, group và chính sách của nó. Tạo realm riêng cho lab giúp:
+A realm is an identity management scope with its own users, clients, roles, groups, and policies. Creating a dedicated realm for the lab helps:
 
-- Tách tài khoản người học khỏi tài khoản quản trị khởi tạo ở `master`.
-- Thử nghiệm chính sách mà không làm rối cấu hình realm quản trị.
-- Có một issuer rõ ràng cho các bước tích hợp tiếp theo.
+- Separate learner accounts from the initial admin account in `master`.
+- Experiment with policies without cluttering the administrative realm configuration.
+- Establish a clear issuer for subsequent integration steps.
 
-Issuer local của realm này thường có dạng:
+The local issuer of this realm typically has the form:
 
 ```text
 http://localhost:8080/realms/learning-lab
 ```
 
-Địa chỉ trên phù hợp mô hình lab đang dùng. Nó không phải hostname chuẩn để đem nguyên sang hệ thống vận hành hoặc gửi cho người dùng ở máy khác.
+The address above fits the lab model in use. It is not a standard hostname to carry unchanged into production or distribute to users on other machines.
 
-## 8. Tạo người dùng thử nghiệm và kiểm tra đăng nhập
+## 8. Create a test user and verify sign-in
 
-### 8.1. Tạo tài khoản
+### 8.1. Create the account
 
-Trong realm `learning-lab`, tạo người dùng:
+In the `learning-lab` realm, create a user:
 
 ```text
 Username: learner01
-Enabled: bật
-Email: dùng địa chỉ giả hoặc địa chỉ kiểm thử thuộc quyền kiểm soát nếu cần
+Enabled: on
+Email: use a synthetic address or a test address under your control if needed
 ```
 
-Không cần bật xác minh email hay yêu cầu email cho bài này vì chưa cấu hình SMTP. Nếu một chính sách bắt buộc email được bật sẵn, người học có thể bị chặn ở một hành động không nằm trong phạm vi lab.
+There is no need to enable email verification or require an email for this lesson because SMTP is not configured yet. If a policy requiring email is enabled by default, learners may be blocked on an action outside the lab's scope.
 
-Đặt mật khẩu thử nghiệm cho `learner01` ở phần quản lý thông tin xác thực. Để lần kiểm tra đầu tiên đơn giản, đặt mật khẩu không tạm thời nếu giao diện có lựa chọn Temporary. Nếu chọn mật khẩu tạm thời, người dùng có thể được yêu cầu đổi mật khẩu ở lần đăng nhập đầu; đó là hành vi có chủ đích, không phải lỗi container.
+Set a test password for `learner01` under credentials management. To keep the first check simple, set a non-temporary password if the UI offers a Temporary option. If you choose a temporary password, the user may be prompted to change it on first sign-in; that is intentional behavior, not a container error.
 
-Không cấp role quản trị realm cho `learner01`. Tài khoản này dùng để kiểm tra đăng nhập của người dùng thông thường.
+Do not grant realm admin roles to `learner01`. This account is used to test sign-in for a regular user.
 
-### 8.2. Mở Account Console
+### 8.2. Open the Account Console
 
-Dùng một cửa sổ riêng tư hoặc một hồ sơ trình duyệt khác để giảm nhầm lẫn với phiên quản trị. Mở:
+Use a private window or another browser profile to reduce confusion with the admin session. Open:
 
 ```text
 http://localhost:8080/realms/learning-lab/account/
 ```
 
-Đăng nhập bằng tài khoản `learner01` và mật khẩu vừa đặt. Account Console có sẵn trong realm phù hợp và cho phép kiểm tra một hành trình đăng nhập mà chưa cần tự xây ứng dụng.
+Sign in with the `learner01` account and the password you just set. The Account Console is built into the corresponding realm and lets you test a sign-in journey without building an application first.
 
-Kết quả mong đợi:
+Expected results:
 
-- Trang đăng nhập thuộc realm `learning-lab`.
-- Đăng nhập thành công bằng tài khoản thử nghiệm.
-- Có thể xem khu vực tài khoản rồi đăng xuất.
+- The login page belongs to the `learning-lab` realm.
+- Sign-in succeeds using the test account.
+- You can view the account area and then sign out.
 
-Bước này chứng minh các thành phần cơ bản của lab có thể phục vụ một luồng đăng nhập. Nó chưa chứng minh một ứng dụng riêng đã cấu hình đúng client, redirect URI, PKCE hoặc phân quyền API.
+This step proves that the core lab components can serve a sign-in flow. It does not yet prove that a custom application has properly configured its client, redirect URI, PKCE, or API authorization.
 
-Nếu đã có phiên người dùng phù hợp, một lần truy cập tiếp theo có thể không yêu cầu nhập lại mật khẩu. Muốn thử quy trình nhập thông tin từ đầu, đăng xuất hoặc dùng phiên trình duyệt riêng.
+If a suitable user session already exists, a subsequent visit may not prompt for a password again. To test the credential entry flow from scratch, sign out or use a separate browser session.
 
-## 9. Kiểm chứng endpoint OIDC từ máy host
+## 9. Verify OIDC endpoints from the host machine
 
-Metadata OIDC mô tả issuer và các endpoint giao thức của realm. Đây là cách kiểm tra có ý nghĩa hơn việc chỉ thấy trang chủ mở được.
+OIDC metadata describes the realm's issuer and protocol endpoints. This is a more meaningful check than merely seeing the home page load.
 
-Địa chỉ discovery:
+Discovery address:
 
 ```text
 http://localhost:8080/realms/learning-lab/.well-known/openid-configuration
 ```
 
-Có thể mở trực tiếp trong trình duyệt. Trên PowerShell, dùng:
+You can open it directly in a browser. On PowerShell, use:
 
 ```powershell
 $keycloakLabBaseUrl = 'http://localhost:8080'
@@ -310,9 +310,9 @@ $metadata = Invoke-RestMethod -Uri "$keycloakLabBaseUrl/realms/learning-lab/.wel
 $metadata | Select-Object issuer, authorization_endpoint, token_endpoint, jwks_uri
 ```
 
-Nếu đã đổi cổng host, thay giá trị trong `$keycloakLabBaseUrl` cho khớp. Không đổi cổng bên trong container trong file Compose chỉ vì host cần dùng cổng khác.
+If you changed the host port, update the value in `$keycloakLabBaseUrl` to match. Do not change the port inside the container in the Compose file just because the host needs a different port.
 
-Kết quả dự kiến có cấu trúc tương tự:
+The expected output has a structure similar to:
 
 ```json
 {
@@ -323,74 +323,74 @@ Kết quả dự kiến có cấu trúc tương tự:
 }
 ```
 
-Payload discovery thực tế có nhiều trường hơn. Ví dụ chỉ giữ các trường dễ dùng để xác nhận URL công bố.
+The actual discovery payload contains more fields. The example keeps only the fields convenient for verifying published URLs.
 
-Cần kiểm tra:
+Verify that:
 
-- Realm tồn tại và trả metadata thay vì 404.
-- `issuer` đúng realm và địa chỉ local đang dùng.
-- Các endpoint không vô tình chứa hostname nội bộ mà trình duyệt host không truy cập được.
+- The realm exists and returns metadata instead of 404.
+- `issuer` matches the realm and local address in use.
+- Endpoints do not accidentally contain internal hostnames unreachable by the host browser.
 
-Không lấy việc discovery thành công làm lý do bỏ kiểm tra issuer hoặc chữ ký khi sau này xây ứng dụng OIDC. Bài này chỉ kiểm chứng môi trường nền.
+Do not take successful discovery as a reason to skip validating issuer or signatures later when building an OIDC application. This lesson only verifies the foundational environment.
 
-## 10. Xác nhận dữ liệu tồn tại qua vòng đời container
+## 10. Confirm data persists across the container lifecycle
 
-### 10.1. Dừng và chạy lại cùng container
+### 10.1. Stop and restart the same container
 
 ```text
 docker compose stop keycloak
 docker compose start keycloak
 ```
 
-Đợi Keycloak sẵn sàng rồi kiểm tra lại realm `learning-lab` và đăng nhập `learner01`. Cả hai phải còn tồn tại.
+Wait for Keycloak to become ready, then check the `learning-lab` realm and `learner01` login again. Both must still exist.
 
-### 10.2. Xóa container nhưng giữ volume
+### 10.2. Remove the container while keeping the volume
 
 ```text
 docker compose down
 docker compose up -d
 ```
 
-`down` trong ví dụ không có tùy chọn xóa volume. Compose xóa container và mạng thuộc project theo hành vi thông thường, trong khi named volume của lab vẫn được giữ.
+`down` in the example does not include a flag to delete volumes. Compose removes the container and network belonging to the project as usual, while the lab's named volume is preserved.
 
-Sau khi khởi động lại:
+After restarting:
 
-1. Đăng nhập quản trị bằng mật khẩu đang có trong dữ liệu.
-2. Xác nhận realm `learning-lab` còn tồn tại.
-3. Kiểm tra tài khoản `learner01` còn đăng nhập được.
+1. Sign in as administrator with the password already stored in the data.
+2. Confirm that the `learning-lab` realm still exists.
+3. Verify that `learner01` can still sign in.
 
-Đây là bước thể hiện rõ dữ liệu không phụ thuộc vào sự tồn tại của một container cụ thể.
+This step clearly demonstrates that data does not depend on the existence of a specific container.
 
-### 10.3. Vì sao có lúc trông như dữ liệu bị mất?
+### 10.3. Why does it sometimes look like data was lost?
 
-Các khả năng thường gặp:
+Common possibilities:
 
-- Chạy Compose dưới tên project khác và nhận một volume khác.
-- Sửa tên volume hoặc đường mount.
-- Đã dùng lệnh có tùy chọn xóa volume.
-- Chuyển sang một Docker context/daemon khác.
-- Đang mở một instance Keycloak khác trên cổng khác.
-- Không còn dùng cùng loại/cấu hình lưu dữ liệu.
+- Running Compose under a different project name and getting a different volume.
+- Editing the volume name or mount path.
+- Running a command with an option that deletes volumes.
+- Switching to another Docker context/daemon.
+- Opening another Keycloak instance on a different port.
+- No longer using the same storage type or configuration.
 
-Không tạo ngay một hệ thống mới rồi kết luận dữ liệu cũ đã hỏng. Cần xác định container nào, project nào và volume nào đang được dùng.
+Do not immediately initialize a new system and conclude the old data is corrupted. Determine which container, project, and volume are actually in use.
 
-Named volume không thay thế backup. Lab này chỉ chứng minh độ bền qua thao tác tạo lại container thông thường, không kiểm tra phục hồi sau mất máy hoặc hỏng lưu trữ.
+A named volume does not replace backups. This lab only demonstrates persistence through routine container recreation; it does not test recovery from machine loss or storage corruption.
 
-## 11. Đổi cổng và tạo lại cấu hình chạy
+## 11. Change the port and recreate the runtime configuration
 
-Nếu cổng 8080 đã bị dùng, sửa `.env`:
+If port 8080 is already in use, edit `.env`:
 
 ```dotenv
 KEYCLOAK_HTTP_PORT=18080
 ```
 
-Áp dụng cấu hình:
+Apply the configuration:
 
 ```text
 docker compose up -d
 ```
 
-Sau đó dùng:
+Then use:
 
 ```text
 http://localhost:18080/admin/
@@ -398,110 +398,110 @@ http://localhost:18080/realms/learning-lab/account/
 http://localhost:18080/realms/learning-lab/.well-known/openid-configuration
 ```
 
-Cổng container vẫn là 8080; cổng host chuyển thành 18080. Không cần đổi cổng lắng nghe của Keycloak chỉ để tránh xung đột trên host.
+The container port remains 8080; the host port changes to 18080. There is no need to change Keycloak's listening port just to avoid a port conflict on the host.
 
-Khác với việc thay cổng, đổi phiên bản Keycloak trên một volume đã có dữ liệu cần xem xét tương thích và hướng dẫn nâng cấp. Không thay image sang các phiên bản tùy ý rồi cho rằng mọi trường hợp đều tương đương khởi động lại.
+Unlike changing a port, changing the Keycloak version on a volume that already contains data requires reviewing compatibility and upgrade documentation. Do not swap images to arbitrary versions and assume every case behaves like a simple restart.
 
-Tương tự, `docker compose restart` chỉ khởi động lại container hiện có. Khi thay cấu hình tạo container trong Compose hoặc `.env`, thường cần `docker compose up -d` để Compose tạo lại khi nhận diện khác biệt. Đừng dùng restart như bằng chứng biến môi trường mới đã được đưa vào tiến trình.
+Similarly, `docker compose restart` only restarts an existing container. When changing container-creation configuration in Compose or `.env`, `docker compose up -d` is usually needed so Compose recreates the container upon detecting differences. Do not treat a restart as proof that new environment variables were injected into the process.
 
-## 12. Chẩn đoán các lỗi phổ biến
+## 12. Diagnosing common errors
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check first |
 |---|---|
-| `docker` không được nhận diện | Cài đặt Docker CLI và terminal đang dùng |
-| CLI không kết nối được daemon | Docker Engine/Desktop có đang chạy, context có đúng không |
-| Compose báo biến bắt buộc chưa có | `.env` có đúng thư mục, tên biến và giá trị không |
-| Tải image thất bại | Registry, tag đã chọn, mạng và quyền truy cập |
-| Báo cổng đã được dùng | Đổi cổng host trong `.env`, kiểm tra instance cũ |
-| Container dừng ngay | Đọc `docker compose logs --tail 100 keycloak` |
-| Trình duyệt chưa vào được | Chờ sẵn sàng, đúng host/port, container còn chạy |
-| Đổi bootstrap password nhưng không đăng nhập được | Tài khoản cũ đã tồn tại trong volume; bootstrap không đổi mật khẩu hiện hữu |
-| Realm mới không thấy | Đúng instance và đúng realm đang chọn trong Admin Console |
-| Người dùng bị yêu cầu đổi mật khẩu | Mật khẩu được đặt Temporary hoặc có required action |
-| Người dùng bị chặn ở xác minh email | Kiểm tra chính sách realm, required action và SMTP |
-| Lỗi quyền ghi dữ liệu | Quyền của mount/volume và cách Docker quản lý lưu trữ |
+| `docker` not recognized | Docker CLI installation and active terminal |
+| CLI cannot connect to daemon | Whether Docker Engine/Desktop is running and context is correct |
+| Compose reports missing required variables | Whether `.env` has the right directory, variable names, and values |
+| Image pull fails | Registry, selected tag, network, and access permissions |
+| Port already in use error | Change host port in `.env`, check for old instances |
+| Container exits immediately | Read `docker compose logs --tail 100 keycloak` |
+| Browser cannot connect yet | Wait for readiness, verify host/port, confirm container is running |
+| Changed bootstrap password but cannot sign in | Old account already exists in volume; bootstrap does not update existing passwords |
+| New realm not visible | Verify correct instance and selected realm in Admin Console |
+| User prompted to change password | Password marked Temporary or required action is active |
+| User blocked at email verification | Check realm policy, required actions, and SMTP |
+| Data write permission error | Permissions of mount/volume and how Docker manages storage |
 
-### Phân biệt lỗi host với lỗi container
+### Distinguishing host errors from container errors
 
-Từ trình duyệt host, dùng `http://localhost:<cổng-host>`. Không dùng tên service `keycloak` như hostname công khai vì tên đó chủ yếu có ý nghĩa trên mạng Compose phù hợp.
+From the host browser, use `http://localhost:<host-port>`. Do not use the service name `keycloak` as a public hostname because that name mainly has meaning on the corresponding Compose network.
 
-Từ một container khác trong cùng mạng Compose, tên service có thể được phân giải, nhưng cổng và hostname của kết nối nội bộ khác với URL trình duyệt. Khi tích hợp OIDC ở các bài sau, cần thiết kế hostname/issuer nhất quán cho các bên gọi; không chỉ thay issuer thành `http://keycloak:8080` ở một nơi rồi tắt kiểm tra ở nơi khác.
+From another container on the same Compose network, the service name can be resolved, but the internal connection's port and hostname differ from the browser URL. When integrating OIDC in later lessons, design consistent hostnames/issuers for callers; do not just change the issuer to `http://keycloak:8080` in one place and disable checks elsewhere.
 
-### Phân biệt chậm sẵn sàng với khởi động lỗi
+### Distinguishing slow startup from startup failure
 
-`docker compose ps` cho biết trạng thái container; log cho biết tiến trình đang làm gì; discovery hoặc trang quản trị cho biết dịch vụ đã phục vụ được yêu cầu cụ thể hay chưa.
+`docker compose ps` shows container status; logs show what the process is doing; discovery or the admin page shows whether the service is handling concrete requests.
 
-Nếu dùng lệnh theo dõi log, việc không thấy thêm dòng mới không tự chứng minh container bị treo. Hãy thực hiện một yêu cầu kiểm tra từ host và đối chiếu trạng thái. Ngược lại, container vẫn còn nhưng máy chủ chưa phục vụ không phải điều kiện để chuyển sang các bước tạo realm.
+When following logs, seeing no new lines does not by itself prove the container is hung. Send a test request from the host and cross-check status. Conversely, a container still running while the server is not yet serving requests is not ready to proceed with realm creation steps.
 
-### Chia sẻ bằng chứng đã loại bỏ bí mật
+### Sharing evidence with secrets removed
 
-Khi cần hỗ trợ, cung cấp:
+When asking for help, provide:
 
 ```text
-Phiên bản Docker và Compose
-Image Keycloak/tag hoặc digest
-Lệnh đã chạy và bước thất bại
-Cổng host sử dụng
-Một đoạn log liên quan đã kiểm tra không chứa bí mật
-Trạng thái container và việc volume đã có dữ liệu hay chưa
+Docker and Compose versions
+Keycloak image/tag or digest
+Commands run and the failing step
+Host port used
+A relevant log snippet verified to contain no secrets
+Container status and whether the volume already contained data
 ```
 
-Không gửi toàn bộ `.env`, mật khẩu, cookie, token hoặc ảnh chụp có thông tin quản trị. Không cần bật mức log rất chi tiết cho toàn bộ hệ thống trước khi xác định loại lỗi.
+Do not send the entire `.env`, passwords, cookies, tokens, or screenshots containing administrative credentials. There is no need to enable very verbose logging across the entire system before identifying the error category.
 
-## 13. Dọn dẹp và bắt đầu lại
+## 13. Clean up and start over
 
-Có hai mức dọn dẹp khác nhau.
+There are two different cleanup levels.
 
-### Giữ dữ liệu để học tiếp
+### Keep data to continue learning
 
 ```text
 docker compose down
 ```
 
-Đây là lựa chọn phù hợp khi kết thúc buổi học nhưng muốn giữ realm và người dùng cho lần sau. Dùng `docker compose up -d` trong cùng project để tiếp tục.
+This is the right choice when ending a study session while keeping realms and users for next time. Run `docker compose up -d` in the same project to continue.
 
-### Xóa dữ liệu và khởi tạo lại từ đầu
+### Delete data and reinitialize from scratch
 
-Chỉ thực hiện nếu muốn bỏ toàn bộ trạng thái lab:
+Only do this if you want to discard all lab state:
 
 ```text
 docker compose down --volumes
 ```
 
-Lệnh này xóa cả named volume do Compose quản lý trong cấu hình lab. Realm, người dùng, mật khẩu và các thay đổi lưu trong volume sẽ mất. Sau đó, `docker compose up -d` tạo dữ liệu mới và các biến bootstrap lại tham gia bước khởi tạo theo phiên bản đang dùng.
+This command deletes the named volume managed by Compose in the lab configuration. Realms, users, passwords, and changes stored in the volume will be lost. Afterwards, `docker compose up -d` creates fresh data and bootstrap variables participate in initialization again according to the version in use.
 
-Cần xác nhận terminal đang ở đúng thư mục/project trước khi thực hiện. Không dùng lệnh dọn toàn bộ tài nguyên Docker của máy chỉ để đặt lại một lab.
+Confirm the terminal is in the exact lab directory/project before running this. Do not run a command that prunes all Docker resources on the machine just to reset one lab.
 
-Việc xóa image là một thao tác khác. Có thể giữ image đã tải để lần sau khởi động nhanh hơn; không cần xóa image mỗi khi kết thúc buổi học.
+Removing the image is a separate operation. You can keep the downloaded image so subsequent startups are faster; there is no need to delete the image after every study session.
 
-## 14. Vì sao cấu hình này chỉ dành cho học tập?
+## 14. Why is this configuration strictly for learning?
 
-`start-dev` ưu tiên trải nghiệm phát triển và giảm cấu hình ban đầu. HTTP local, một instance, dữ liệu file và tài khoản lab là những lựa chọn có chủ đích để học khái niệm, không phải thiết kế nền tảng danh tính phục vụ người dùng thật.
+`start-dev` prioritizes developer experience and minimal initial setup. Local HTTP, a single instance, file-based storage, and lab accounts are deliberate choices for learning concepts, not an identity platform design for serving real users.
 
-Một môi trường vận hành cần những quyết định riêng về:
+A production environment requires dedicated decisions on:
 
-- Phiên bản đã được đánh giá và cập nhật bảo mật.
-- Hostname, TLS và reverse proxy.
-- Database bên ngoài, backup và phục hồi.
-- Quản trị bí mật và tài khoản quản trị.
-- Giám sát, log, giới hạn mạng và chính sách truy cập.
-- Khả năng nâng cấp, tính sẵn sàng cao và kiểm thử sự cố.
+- Evaluated releases and security updates.
+- Hostnames, TLS, and reverse proxy.
+- External database, backup, and recovery.
+- Secret management and administrative accounts.
+- Monitoring, logging, network restrictions, and access policies.
+- Upgradability, high availability, and failure testing.
 
-Không biến lab thành môi trường vận hành chỉ bằng cách mở cổng ra Internet hoặc đổi tên realm. Các lựa chọn hạ tầng và bảo mật phải được thiết kế cho mục đích thực tế.
+Do not turn a lab into a production environment simply by exposing the port to the Internet or renaming the realm. Infrastructure and security choices must be designed for real-world requirements.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion criteria
 
-Lab hoàn thành khi người học có thể chứng minh các kết quả sau:
+The lab is complete when the learner can demonstrate the following outcomes:
 
-| Kiểm chứng | Kết quả mong đợi |
+| Verification | Expected outcome |
 |---|---|
-| Docker Compose | Đọc cấu hình và chạy được service `keycloak` |
-| Địa chỉ truy cập | Trang quản trị mở qua loopback ở cổng đã chọn |
-| Quản trị | Đăng nhập bằng tài khoản đã khởi tạo |
-| Realm | Có realm riêng `learning-lab` |
-| Người dùng | `learner01` đăng nhập được Account Console |
-| OIDC discovery | Trả metadata có issuer đúng realm và địa chỉ lab |
-| Dữ liệu | Realm và người dùng còn sau `down` rồi `up` không xóa volume |
-| Dọn dẹp | Giải thích được khác biệt giữa dừng container và xóa dữ liệu |
+| Docker Compose | Reads configuration and runs the `keycloak` service |
+| Access address | Admin page opens over loopback on the chosen port |
+| Administration | Signs in with the initialized account |
+| Realm | Dedicated `learning-lab` realm exists |
+| User | `learner01` can sign in to the Account Console |
+| OIDC discovery | Returns metadata with an issuer matching the realm and lab address |
+| Data | Realm and user remain after `down` then `up` without deleting volumes |
+| Cleanup | Can explain the difference between stopping a container and deleting data |
 
-Kết quả của bài là một môi trường Keycloak local có vòng đời rõ ràng: tạo, chạy, quan sát, kiểm chứng, giữ dữ liệu và đặt lại khi cần. Đây là nền tảng để tiếp tục học cấu hình client, redirect/callback, phân quyền và các luồng xác thực mà không phụ thuộc một ngôn ngữ ứng dụng cụ thể.
+The result of this lesson is a local Keycloak environment with a clear lifecycle: create, run, observe, verify, persist data, and reset when needed. This provides the foundation for continuing to study client configuration, redirects/callbacks, authorization, and authentication flows independently of any specific application language.

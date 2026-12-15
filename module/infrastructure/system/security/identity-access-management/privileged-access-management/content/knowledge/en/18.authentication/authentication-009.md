@@ -1,316 +1,316 @@
-# Authentication failure — Xử lý thất bại xác thực trong PAM
+# Authentication failure — Handling authentication failures in PAM
 
-## 1. Thất bại xác thực có ý nghĩa gì?
+## 1. What does an authentication failure mean?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), **authentication failure** là tình huống một bước xác thực không tạo ra được bằng chứng danh tính hợp lệ theo yêu cầu của hệ thống.
+In Privileged Access Management (PAM), an **authentication failure** is a situation where an authentication step fails to produce valid identity evidence required by the system.
 
-Ví dụ:
+For example:
 
-- Người dùng nhập sai mật khẩu.
-- Một yêu cầu MFA bị từ chối hoặc không hoàn tất.
-- Chứng thư không đáp ứng chính sách.
-- Token không hợp lệ hoặc không dành cho dịch vụ nhận.
-- PAM không nhận được kết quả đáng tin cậy từ IdP trước khi hết thời gian chờ.
-- Gateway dùng credential không còn đúng để xác thực với hệ thống đích.
+- A user enters an incorrect password.
+- An MFA challenge is rejected or not completed.
+- A certificate fails policy checks.
+- A token is invalid or not intended for the receiving service.
+- PAM does not receive a trustworthy result from the IdP before timing out.
+- A gateway uses outdated credentials to authenticate to a target system.
 
-Những trường hợp này không hoàn toàn giống nhau. Sai mật khẩu là một kết quả khác với dịch vụ xác thực không phản hồi. Một người xác thực thành công nhưng thiếu quyền cũng không phải thất bại xác thực.
+These cases are not all alike. An incorrect password differs from an unresponsive authentication service. Someone who authenticates successfully yet lacks permissions is also not an authentication failure.
 
-Cách xử lý tốt phải đáp ứng ba mục tiêu:
+Good handling must meet three goals:
 
-1. Không cấp quyền đặc quyền khi chưa có bằng chứng xác thực bắt buộc.
-2. Không làm một lỗi nhỏ trở thành khóa tài khoản hàng loạt hoặc gián đoạn kéo dài.
-3. Giữ đủ bằng chứng để phân biệt lỗi người dùng, lỗi vận hành và hành vi đáng ngờ.
+1. Never grant privileged access without mandatory authentication evidence.
+2. Never let a minor failure turn into mass account lockouts or prolonged outages.
+3. Retain enough evidence to distinguish user errors, operational errors, and suspicious behavior.
 
-Một thông báo “đăng nhập thất bại” trên giao diện có thể cố ý đơn giản để hạn chế tiết lộ thông tin. Tuy nhiên, xử lý nội bộ không nên gộp mọi nguyên nhân thành một lỗi duy nhất rồi retry vô hạn.
+A UI "login failed" message may intentionally stay simple to limit information disclosure. Internally, however, handling should not lump every cause into one generic error and retry endlessly.
 
-## 2. Phân biệt xác thực, cấp quyền và trạng thái chưa xác định
+## 2. Distinguishing authentication, authorization, and unknown states
 
-### 2.1. Xác thực trả lời danh tính có được chứng minh hay không
+### 2.1. Authentication answers whether identity is proven
 
-Ví dụ, một IdP trả kết quả mật khẩu không hợp lệ hoặc chứng thư không qua kiểm tra. Hệ thống chưa có cơ sở xác nhận danh tính theo cơ chế yêu cầu.
+For example, an IdP returns an invalid-password result or a certificate fails verification. The system lacks grounds to confirm identity under the required mechanism.
 
-Tên tài khoản mà client gửi lên chỉ là danh tính được khai báo. Trước khi xác thực thành công, không nên ghi nhận như thể đã biết chắc người có tên đó là người thực hiện lần thử.
+An account name submitted by the client is only a claimed identity. Before authentication succeeds, do not record it as though the person behind that name is known for certain to have made the attempt.
 
-### 2.2. Cấp quyền trả lời được làm gì
+### 2.2. Authorization answers what may be done
 
-Một người có thể đã xác thực đúng nhưng:
+Someone may have authenticated validly yet:
 
-- Không có role để mở phiên.
-- Chưa được chủ hệ thống phê duyệt.
-- Yêu cầu đã hết hạn.
-- Thiết bị không đáp ứng điều kiện cấp quyền.
-- Tài nguyên nằm ngoài phạm vi được duyệt.
+- Lacks a role to open a session.
+- Lacks approval from the system owner.
+- Has an expired request.
+- Uses a device failing authorization conditions.
+- Targets a resource outside approved scope.
 
-Đây là từ chối cấp quyền hoặc không đạt điều kiện truy cập. Gọi tất cả là “sai mật khẩu” sẽ khiến người dùng thay bí mật không cần thiết và làm đội vận hành điều tra sai lớp.
+This is an authorization denial or unmet access condition. Calling all of these "wrong password" makes users needlessly change secrets and sends operations teams investigating the wrong layer.
 
-### 2.3. Timeout không chứng minh credential sai
+### 2.3. Timeouts do not prove credentials are wrong
 
-Nếu PAM không nhận được phản hồi từ IdP, kết quả là chưa xác định được việc xác thực trong thời hạn cho phép. Điều đó không tự chứng minh mật khẩu đúng hoặc sai.
+If PAM receives no response from the IdP, the outcome is that authentication could not be determined within the allowed timeout. That alone proves neither that the password is right nor wrong.
 
-Cần phân biệt:
+Distinguish:
 
-| Kết quả nội bộ | Ý nghĩa | Hướng xử lý |
+| Internal outcome | Meaning | Handling direction |
 |---|---|---|
-| Bằng chứng bị từ chối | Cơ chế xác minh trả kết quả không đạt | Không cấp quyền; xử lý theo nguyên nhân và chính sách |
-| Chưa hoàn tất | Người dùng chưa hoàn thành bước cần thiết | Hết hạn challenge hoặc cho tiếp tục trong giới hạn đã định nghĩa |
-| Phụ thuộc không khả dụng | Không xác minh được do lỗi dịch vụ hoặc kết nối | Không coi là thành công; xử lý lỗi phụ thuộc |
-| Xác thực thành công, cấp quyền bị từ chối | Danh tính đã được chứng minh nhưng yêu cầu không được phép | Xử lý role, phê duyệt hoặc điều kiện liên quan |
-| Kết quả truy cập chưa xác định | Một thao tác cấp quyền có thể đã xảy ra nhưng chưa nhận xác nhận | Đối soát trạng thái thực tế trước khi kết luận |
+| Evidence rejected | Verification mechanism returned failure | Deny permissions; handle per cause and policy |
+| Incomplete | User did not complete required step | Expire challenge or allow continuation within defined bounds |
+| Dependency unavailable | Unable to verify due to service or connectivity error | Do not treat as success; handle dependency failure |
+| Authentication succeeded, authorization denied | Identity proven yet request is not permitted | Address roles, approvals, or relevant conditions |
+| Access outcome unknown | A permission-granting operation may have occurred without confirmation | Reconcile actual state before concluding |
 
-Các nhãn trên là mô hình phân loại, không phải mã lỗi bắt buộc của một sản phẩm.
+These labels are a classification model, not mandatory error codes for a specific product.
 
-Nếu hệ thống nguồn không cung cấp đủ chi tiết đáng tin cậy, nên giữ trạng thái “không xác định” phù hợp thay vì suy đoán một nguyên nhân cụ thể.
+If source systems do not provide trustworthy detail, preserve an appropriate "unknown" state rather than guessing a specific cause.
 
-## 3. Xác định thất bại xảy ra ở đâu trong chuỗi PAM
+## 3. Identifying where in the PAM chain the failure occurred
 
-Một luồng truy cập có thể đi qua nhiều ranh giới xác thực:
+An access flow can traverse multiple authentication boundaries:
 
 ~~~text
-Người vận hành
-    → IdP hoặc bộ xác thực
+Operator
+    → IdP or verifier
     → PAM portal
-    → API hoặc dịch vụ cấp quyền
+    → API or authorization service
     → gateway
-    → hệ thống đích
+    → target system
 ~~~
 
-Mỗi hop có danh tính, credential và vòng đời riêng.
+Each hop has its own identity, credentials, and lifecycle.
 
-### 3.1. Người dùng đăng nhập portal
+### 3.1. User logging into the portal
 
-Nguyên nhân có thể gồm mật khẩu, trạng thái tài khoản, MFA, phiên đăng nhập hoặc cơ chế federation. Nếu đăng nhập chưa thành công, không được tạo phiên có mức bảo đảm cao chỉ để người dùng “vào trước rồi xác thực sau”.
+Causes may involve passwords, account status, MFA, login sessions, or federation mechanisms. If login has not succeeded, do not create a high-assurance session just to let the user "in first and authenticate later."
 
-Một phiên giới hạn để hoàn tất đăng ký hoặc challenge, nếu có, phải được tách rõ khỏi phiên được phép thao tác đặc quyền.
+Any limited session for completing registration or challenges, if present, must stay clearly separated from sessions authorized for privileged operations.
 
-### 3.2. Step-up cho hành động nhạy cảm
+### 3.2. Step-up for sensitive actions
 
-Người dùng có thể đang có phiên portal hợp lệ nhưng không hoàn tất được xác thực mới cho checkout credential hoặc thay đổi chính sách.
+A user may hold a valid portal session yet fail to complete fresh authentication for credential checkout or policy changes.
 
-Trong trường hợp này:
+In this case:
 
-- Không thực hiện hành động cần step-up.
-- Không đánh dấu challenge thất bại là đã đáp ứng MFA.
-- Không tự mở rộng mức quyền của phiên cũ.
-- Quyết định có hủy cả phiên hay không phụ thuộc rủi ro và chính sách.
+- Do not execute the action requiring step-up.
+- Do not mark the failed challenge as having satisfied MFA.
+- Do not automatically expand permissions of the existing session.
+- Whether to terminate the entire session depends on risk and policy.
 
-Một lần nhập nhầm OTP không nhất thiết phải chấm dứt mọi chức năng ít nhạy cảm của phiên. Ngược lại, tín hiệu tài khoản bị chiếm có thể yêu cầu thu hồi rộng hơn.
+One mistyped OTP does not necessarily have to terminate all low-sensitivity session functions. Conversely, account-compromise signals may warrant broader revocation.
 
-### 3.3. Portal xác minh bằng chứng từ IdP
+### 3.3. Portal verifying IdP evidence
 
-Các lỗi có thể liên quan đến bên phát hành, đối tượng nhận, chữ ký, thời hạn, trạng thái luồng hoặc mức xác thực.
+Errors may involve issuer, audience, signature, validity period, flow state, or assurance level.
 
-Không sửa bằng cách chấp nhận mọi issuer, bỏ kiểm tra audience hoặc tin một trường do trình duyệt gửi. Đây là các ranh giới xác minh danh tính, không phải chi tiết có thể tùy tiện bỏ qua để giảm lỗi.
+Do not fix by accepting all issuers, skipping audience checks, or trusting a browser-submitted field. These are identity verification boundaries, not optional details to drop to reduce errors.
 
-Thời điểm portal tạo cookie không chứng minh rằng người dùng vừa thực hiện MFA. Khi yêu cầu độ mới xác thực, cần dùng bằng chứng phù hợp từ nguồn tin cậy.
+When the portal creates a cookie does not prove the user just performed MFA. When authentication freshness is required, use appropriate evidence from a trusted source.
 
-### 3.4. Gateway xác thực với hệ thống đích
+### 3.4. Gateway authenticating to target systems
 
-Người dùng có thể đã đăng nhập PAM và được duyệt, nhưng gateway vẫn thất bại khi dùng credential trên đích.
+A user may have logged into PAM and received approval, yet the gateway still fails when using credentials on the target.
 
-Các nguyên nhân có thể gồm:
+Causes may include:
 
-- Credential trong vault không đồng bộ với hệ thống đích.
-- Tài khoản đích bị khóa hoặc vô hiệu hóa.
-- Chứng thư, khóa hoặc chính sách tin cậy không còn phù hợp.
-- Cơ chế đăng nhập trên đích thay đổi.
-- Kết nối chưa tới được bước xác thực.
-- Hệ thống đích áp dụng điều kiện bổ sung.
+- Vault credentials out of sync with the target system.
+- Target account locked or disabled.
+- Certificates, keys, or trust policies no longer suitable.
+- Target login mechanism changed.
+- Connectivity never reached the authentication step.
+- Target system enforces additional conditions.
 
-Không nên yêu cầu người dùng đổi mật khẩu portal khi lỗi thực sự nằm ở tài khoản kỹ thuật trên đích.
+Do not ask the user to change their portal password when the error actually lies with a technical account on the target.
 
-### 3.5. Workload xác thực với vault hoặc API
+### 3.5. Workload authenticating to a vault or API
 
-Một workload có thể dùng token, chứng thư hoặc danh tính máy. Gia hạn credential lỗi có thể tạo vòng lặp retry, khóa tài khoản hoặc gây tải lớn.
+A workload may use tokens, certificates, or machine identities. Failed credential renewal can trigger retry loops, lock accounts, or generate heavy load.
 
-Cần thiết kế hành vi khi không nhận được credential mới: giới hạn retry, tôn trọng hạn của credential hiện tại và không chuyển sang một bí mật quản trị dùng chung không được quản lý.
+Design behavior when new credentials cannot be obtained: bound retries, respect existing credential limits, and never switch to an unmanaged shared administrative secret.
 
-## 4. Phân loại nguyên nhân để xử lý đúng
+## 4. Categorizing causes for proper handling
 
-| Nhóm nguyên nhân | Ví dụ | Việc cần kiểm tra |
+| Cause category | Example | What to inspect |
 |---|---|---|
-| Dữ liệu xác thực không đạt | Mật khẩu sai, OTP không hợp lệ | Phản hồi đáng tin cậy từ bộ xác minh; không ghi lại bí mật |
-| Trạng thái danh tính | Tài khoản khóa, bị vô hiệu hóa, không còn đủ điều kiện | Nguồn quản lý danh tính và lý do thay đổi |
-| Vòng đời credential | Hết hạn, bị thu hồi, secret cũ | Phiên bản credential, lịch phát hành hoặc thay đổi |
-| MFA chưa đạt | Challenge hết hạn, người dùng từ chối, phương thức không đủ mạnh | Kết quả và ngữ cảnh xác thực |
-| Federation hoặc token | Sai đối tượng nhận, chữ ký không hợp lệ, phiên quá cũ | Cấu hình trust, khóa xác minh và điều kiện giao thức |
-| Chứng thư | Chain không được tin cậy, sai profile, hết hạn | Trust store, thời gian và chính sách trạng thái |
-| Hạ tầng | Timeout, DNS, kết nối, dịch vụ lỗi | Phạm vi ảnh hưởng và trạng thái phụ thuộc |
-| Cấu hình hoặc triển khai | Thay đổi endpoint, mapping sai môi trường | Thay đổi gần nhất và khác biệt cấu hình |
-| Hành vi đáng ngờ | Nhiều tài khoản bị thử, push bất ngờ | Mẫu sự kiện và dữ liệu điều tra liên quan |
+| Invalid auth data | Wrong password, invalid OTP | Trustworthy response from verifier; do not log secrets |
+| Identity state | Account locked, disabled, no longer eligible | Identity management source and change reason |
+| Credential lifecycle | Expired, revoked, stale secret | Credential version, issuance or change schedule |
+| Unmet MFA | Challenge expired, user declined, insufficient method | Authentication result and context |
+| Federation or token | Wrong audience, invalid signature, stale session | Trust configuration, verification keys, and protocol conditions |
+| Certificate | Untrusted chain, wrong profile, expired | Trust store, time, and status policy |
+| Infrastructure | Timeout, DNS, connectivity, service failure | Blast radius and dependency health |
+| Config or deployment | Endpoint change, wrong environment mapping | Recent changes and configuration diffs |
+| Suspicious behavior | Multiple accounts probed, unexpected pushes | Event patterns and related investigation data |
 
-Phân loại có thể thay đổi khi có thêm bằng chứng. Một chuỗi “credential rejected” có thể xuất phát từ script cũ sau khi thay mật khẩu, không nhất thiết là tấn công. Một lỗi được tưởng là người dùng gõ sai cũng có thể là dấu hiệu credential đã bị thay trái phép.
+Classification can shift as further evidence arrives. A string of "credential rejected" events could stem from an outdated script after password rotation rather than an attack. An error assumed to be a user typo could also indicate unauthorized credential tampering.
 
-Không chẩn đoán chỉ dựa vào thông báo ở trình duyệt. Cần đối chiếu sự kiện ở thành phần thực hiện kiểm tra.
+Do not diagnose solely from browser messages. Cross-check events at the component performing the verification.
 
-## 5. Nguyên tắc xử lý: không biến lỗi thành quyền
+## 5. Handling principles: never turn errors into permissions
 
-### 5.1. Không có bằng chứng bắt buộc thì không cấp quyền mới
+### 5.1. No mandatory evidence, no new permissions
 
-Khi việc xác thực không đạt hoặc chưa xác minh được, luồng thường phải chặn:
+When authentication fails or remains unverified, the flow must generally block:
 
-- Tạo phiên đặc quyền mới.
-- Nâng mức quyền.
-- Checkout credential.
-- Phê duyệt hoặc thay đổi chính sách yêu cầu xác thực tương ứng.
-- Gia hạn quyền dựa trên một kết quả xác thực chưa có.
+- Creating new privileged sessions.
+- Elevating privilege levels.
+- Checking out credentials.
+- Approving or modifying policies requiring corresponding authentication.
+- Extending permissions based on an absent authentication result.
 
-Một cờ trạng thái như mfa_failed không được chuyển thành mfa_completed chỉ để tiếp tục workflow.
+A status flag like `mfa_failed` must never flip to `mfa_completed` merely to advance a workflow.
 
-### 5.2. Phiên hiện hữu cần chính sách riêng
+### 5.2. Existing sessions require separate policy
 
-Lỗi IdP không tự nói rằng mọi phiên đã tồn tại đều không hợp lệ. Nhưng cũng không cho phép giữ phiên vô thời hạn.
+An IdP outage does not by itself imply all existing sessions are invalid. Nor does it permit keeping sessions alive indefinitely.
 
-Cần định nghĩa:
+Define:
 
-- Phiên nào còn được hoạt động đến hạn đã xác định.
-- Hành động nào yêu cầu xác thực mới và phải bị chặn.
-- Khi nào lỗi hoặc tín hiệu rủi ro buộc thu hồi phiên.
-- Cách xử lý token đã hết hạn hoặc bị vô hiệu hóa.
-- Cách kết thúc phiên đích và quyền JIT liên quan.
+- Which sessions may continue running until a defined limit.
+- Which actions require fresh authentication and must be blocked.
+- When errors or risk signals force session revocation.
+- How expired or invalidated tokens are handled.
+- How target sessions and associated JIT permissions are terminated.
 
-Nếu một refresh thất bại, không tự gia hạn token cũ. Việc token hoặc phiên còn hiệu lực có thể tiếp tục được dùng hay không phải dựa vào trạng thái hiện hành và chính sách, không dựa vào mong muốn tránh gián đoạn.
+If a refresh fails, do not extend the old token automatically. Whether existing tokens or sessions can still be used must depend on current status and policy, not a desire to avoid disruption.
 
-### 5.3. Không tự hạ mức bảo đảm
+### 5.3. Do not automatically downgrade assurance
 
-Các phản ứng không phù hợp gồm:
+Inappropriate reactions include:
 
-- MFA lỗi thì chỉ dùng mật khẩu.
-- Không kiểm tra được trạng thái chứng thư thì mặc định chưa thu hồi.
-- Federation lỗi thì cho mọi người dùng tài khoản cục bộ toàn quyền.
-- Vault không trả credential thì sử dụng một mật khẩu dự phòng được chép sẵn trong script.
-- Timeout khi kiểm tra role thì tin dữ liệu cũ không có hạn.
+- Falling back to password-only if MFA errors.
+- Assuming a certificate is unrevoked if status cannot be checked.
+- Letting everyone use a full-privilege local account if federation fails.
+- Using a hardcoded fallback password in a script if the vault fails to return credentials.
+- Trusting stale data indefinitely if role checks time out.
 
-Nếu cần break-glass, đó phải là một tuyến đã được chuẩn bị với danh tính, điều kiện kích hoạt, phạm vi, thời hạn và bằng chứng riêng. Một lỗi dịch vụ không tự tạo ra thẩm quyền dùng đường dự phòng.
+If break-glass is needed, it must be a pre-prepared route with separate identity, activation conditions, scope, time limit, and evidence. A service error does not create authority to use a fallback path.
 
-## 6. Retry, giới hạn tốc độ và khóa tài khoản
+## 6. Retries, rate limits, and account lockouts
 
-### 6.1. Không phải lỗi nào cũng nên retry
+### 6.1. Not every error should be retried
 
-| Loại kết quả | Cách tiếp cận |
+| Result type | Approach |
 |---|---|
-| Mật khẩu bị từ chối rõ ràng | Không tự gửi lại cùng bí mật liên tục |
-| OTP không hợp lệ hoặc challenge đã dùng | Không replay cùng bằng chứng như một phương án khôi phục |
-| Tài khoản bị vô hiệu hóa | Không retry để mong vượt trạng thái tài khoản |
-| Chứng thư hết hạn hoặc không được tin cậy | Sửa nguyên nhân, không retry vô hạn |
-| Lỗi kết nối tạm thời | Có thể retry có giới hạn nếu thao tác và giao thức cho phép |
-| Timeout sau thao tác có thể đã tạo trạng thái | Đối soát hoặc dùng cơ chế nhất quán phù hợp trước khi gửi lại |
-| Dịch vụ phụ thuộc bị lỗi diện rộng | Giảm tải, áp dụng giới hạn và theo dõi phục hồi |
+| Password explicitly rejected | Do not repeatedly resubmit the same secret |
+| Invalid OTP or used challenge | Do not replay the same evidence as a recovery tactic |
+| Account disabled | Do not retry hoping to bypass account state |
+| Expired or untrusted certificate | Fix root cause; do not retry endlessly |
+| Transient connectivity error | May retry boundedly if operation and protocol allow |
+| Timeout after state-changing operation | Reconcile or use proper idempotency before resending |
+| Widespread dependency outage | Shed load, apply limits, and monitor recovery |
 
-Retry ở tầng truyền tải cần phân biệt với một lần thử xác thực mới. Nếu không, một lần bấm đăng nhập có thể bị nhiều lớp tự retry và biến thành nhiều lần thử thất bại.
+Transport-layer retries must be distinguished from a fresh authentication attempt. Otherwise, one login click can be retried across multiple layers and turn into many failed attempts.
 
-### 6.2. Backoff và jitter cho lỗi tạm thời
+### 6.2. Backoff and jitter for transient errors
 
-Đối với lỗi có thể retry, có thể dùng:
+For retryable errors, apply:
 
-- Số lần thử tối đa.
-- Tổng thời gian chờ tối đa.
-- Khoảng chờ tăng dần.
-- Jitter để các client không thử lại cùng một thời điểm.
-- Ngân sách retry theo dịch vụ hoặc nhóm tác vụ.
-- Circuit breaker khi phụ thuộc không ổn định.
+- Maximum attempt count.
+- Maximum total wait time.
+- Increasing backoff intervals.
+- Jitter so clients do not retry simultaneously.
+- Per-service or task-group retry budgets.
+- Circuit breakers when dependencies are unstable.
 
-Circuit breaker giúp bảo vệ hệ thống khỏi tải vô ích; nó không xác nhận danh tính thay cho IdP. Khi mạch đang chặn, kết quả không được chuyển thành cho phép.
+Circuit breakers protect systems from futile load; they do not verify identities on behalf of the IdP. When a circuit is open, the outcome must never turn into allow.
 
-Không dùng retry để né điều kiện bị từ chối. Một cơ chế xác thực yêu cầu challenge mới phải tuân thủ vòng đời challenge, không phát lại bằng chứng cũ tùy tiện.
+Do not use retries to dodge rejection conditions. An authentication mechanism requiring a fresh challenge must follow the challenge lifecycle rather than arbitrarily replaying old evidence.
 
-### 6.3. Giới hạn tốc độ cần nhiều chiều
+### 6.3. Rate limiting needs multiple dimensions
 
-Chỉ giới hạn theo IP có thể làm cả văn phòng dùng NAT bị ảnh hưởng, trong khi nguồn phân tán vẫn thử được nhiều lần. Chỉ giới hạn theo tài khoản có thể bị lợi dụng để khóa người quản trị hợp lệ.
+Rate limiting solely by IP can impact an entire office behind NAT while distributed sources still make many attempts. Rate limiting solely by account can be abused to lock out legitimate administrators.
 
-Có thể kết hợp tín hiệu theo:
+Combine signals across:
 
-- Danh tính được khai báo.
-- Nguồn kết nối đã được xác định qua ranh giới tin cậy.
-- Thiết bị hoặc phiên nếu có.
-- Loại challenge.
-- Dịch vụ và tập tài khoản.
-- Mẫu thất bại trên toàn hệ thống.
+- Claimed identity.
+- Connection source identified across trusted boundaries.
+- Device or session if present.
+- Challenge type.
+- Service and account sets.
+- System-wide failure patterns.
 
-Các ngưỡng cần được lựa chọn theo rủi ro và hành vi thực tế. Không có một con số khóa tài khoản phù hợp cho mọi PAM.
+Thresholds must be chosen based on risk and observed behavior. No single lockout number fits every PAM deployment.
 
-### 6.4. Khóa tài khoản cũng có thể gây từ chối dịch vụ
+### 6.4. Account lockouts can also cause denial of service
 
-Một kẻ không biết mật khẩu vẫn có thể gây khóa nếu hệ thống cho phép thử liên tục vào một tài khoản quan trọng. Vì vậy cần cân bằng chống dò với khả năng vận hành.
+Someone without a password can still trigger lockouts if the system lets continuous attempts hit critical accounts. Balance anti-enumeration/brute-force protection with operational resilience.
 
-Các lựa chọn có thể gồm trì hoãn, hạn chế theo rủi ro, yêu cầu cơ chế xác thực phù hợp hơn hoặc khóa có điều kiện. Mỗi lựa chọn cần có đường khôi phục được kiểm soát.
+Options may include delays, risk-based throttling, requiring stronger authentication mechanisms, or conditional lockouts. Every option needs a controlled recovery path.
 
-Không tự mở khóa chỉ vì có cuộc gọi tự xưng là người quản trị. Cần xác minh danh tính, xem nguyên nhân và kiểm tra dấu hiệu chiếm đoạt trước khi khôi phục quyền.
+Do not unlock an account simply because someone called claiming to be an administrator. Verify identity, check the cause, and look for signs of compromise before restoring access.
 
-### 6.5. Tài khoản kỹ thuật dùng chung có phạm vi ảnh hưởng lớn
+### 6.5. Shared technical accounts have broad blast radius
 
-Nếu nhiều phiên PAM sử dụng cùng một tài khoản đích, một script retry sai có thể khóa đường truy cập của nhiều người.
+If multiple PAM sessions share one target account, a misconfigured retrying script can lock out access for many people.
 
-Cần có phối hợp retry, theo dõi trạng thái tài khoản và khả năng dừng nguồn lỗi. Trong dài hạn, danh tính riêng và credential ngắn hạn có thể giúp giảm phạm vi tác động nếu hệ thống hỗ trợ.
+Coordinate retries, monitor account status, and retain the ability to halt the failing source. Long-term, individual identities and short-lived credentials reduce impact where supported by the system.
 
-## 7. Thiết kế thông báo và trải nghiệm khôi phục
+## 7. Designing messages and recovery experiences
 
-### 7.1. Thông báo bên ngoài và lý do nội bộ
+### 7.1. External messages and internal reasons
 
-Một thông báo công khai không nên trở thành công cụ dò tài khoản. Ví dụ, không cần trả hai thông báo khác nhau để xác nhận tài khoản có tồn tại hay không.
+Public messages should not become an account enumeration tool. For example, avoid returning two distinct messages confirming whether an account exists.
 
-Tuy nhiên, người dùng vẫn cần biết bước tiếp theo an toàn:
+However, users still need safe next steps:
 
 ~~~text
-Không thể hoàn tất xác thực.
-Hãy kiểm tra phương thức đang sử dụng hoặc liên hệ bộ phận hỗ trợ.
-Mã tham chiếu: AUTH-REF-2841
+Unable to complete authentication.
+Check the method being used or contact support.
+Reference ID: AUTH-REF-2841
 ~~~
 
-Nếu đã có ngữ cảnh đáng tin cậy, có thể hiển thị hướng dẫn cụ thể hơn theo chính sách. Không để yêu cầu hạn chế tiết lộ biến thành một giao diện không có cách khắc phục.
+Once trusted context exists, more specific guidance can be displayed per policy. Do not let disclosure limits turn into a dead-end UI with no path to resolution.
 
-Mã tham chiếu không nên chứa mật khẩu, token hoặc dữ liệu tài khoản nhạy cảm.
+Reference IDs should not contain passwords, tokens, or sensitive account data.
 
-### 7.2. Không yêu cầu bí mật để chẩn đoán
+### 7.2. Never ask for secrets to troubleshoot
 
-Bộ phận hỗ trợ không nên yêu cầu người dùng:
+Support teams must not ask users to:
 
-- Gửi mật khẩu.
-- Đọc OTP đang có hiệu lực.
-- Chụp recovery code.
-- Gửi private key.
-- Chuyển tiếp cookie hoặc token đăng nhập.
-- Chấp thuận một push không do họ khởi tạo.
+- Send passwords.
+- Read out active OTPs.
+- Screenshot recovery codes.
+- Send private keys.
+- Forward login cookies or tokens.
+- Approve a push notification they did not initiate.
 
-Có thể yêu cầu thời điểm, mã tham chiếu, phương thức sử dụng và mô tả hiện tượng. Dữ liệu chẩn đoán cần được giới hạn, kiểm soát truy cập và loại bỏ bí mật.
+Timestamps, reference IDs, method used, and symptom descriptions can be requested. Diagnostic data must be scoped, access-controlled, and scrubbed of secrets.
 
-### 7.3. Khôi phục authenticator là một quy trình riêng
+### 7.3. Authenticator recovery is a separate process
 
-Nếu người dùng mất phương tiện, cần xác minh danh tính bằng tuyến được phê duyệt. Đăng ký yếu tố mới là một thay đổi có thể tạo quyền truy cập lâu dài.
+If a user loses their method, verify identity via an approved channel. Enrolling a new factor is a change capable of creating persistent access.
 
-Quy trình nên quản lý:
+The process should govern:
 
-- Người có thẩm quyền xác minh và quyết định.
-- Yếu tố cũ cần vô hiệu hóa.
-- Phiên hoặc token cần thu hồi.
-- Phạm vi và hạn của ngoại lệ tạm thời.
-- Thông báo và bằng chứng sau thay đổi.
+- Who holds authority to verify and decide.
+- Which old factors must be disabled.
+- Which sessions or tokens must be revoked.
+- Scope and duration of any temporary exception.
+- Post-change notifications and evidence.
 
-Một phiên SSO cũ hoặc một email tự khai không tự là cơ sở đủ để bỏ mọi kiểm soát khôi phục.
+An old SSO session or self-asserted email alone is insufficient to waive recovery controls.
 
-## 8. Quan sát và ghi bằng chứng mà không lộ bí mật
+## 8. Observing and recording evidence without leaking secrets
 
-### 8.1. Tách sự kiện từ từng hop
+### 8.1. Separate events per hop
 
-Một sự kiện có thể chứa:
+An event can include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Event ID và correlation ID | Liên kết luồng giữa portal, IdP, gateway và đích |
-| Thành phần, giai đoạn | Biết ai đang xác minh ai |
-| Thời điểm đáng tin cậy | Xác định thứ tự, cửa sổ và độ trễ |
-| Danh tính được khai báo | Hỗ trợ đối chiếu, ghi rõ chưa được xác thực nếu thích hợp |
-| Principal đã xác thực nếu có | Phân biệt với chuỗi do client tự gửi |
-| Loại phương thức | Mật khẩu, chứng thư, federation hoặc cơ chế khác |
-| Kết quả và nhóm lý do | Từ chối, chưa hoàn tất, phụ thuộc lỗi hoặc chưa xác định |
-| Chính sách hoặc cấu hình liên quan | Hỗ trợ đối chiếu thay đổi |
-| Trạng thái giới hạn hoặc khóa | Giải thích tác động của kiểm soát |
-| Kết quả xử lý tiếp theo | Retry, chặn, chuyển hỗ trợ hoặc thu hồi |
+| Event ID and correlation ID | Link flows across portal, IdP, gateway, and target |
+| Component, stage | Identify who is verifying whom |
+| Trustworthy timestamp | Determine order, windows, and latency |
+| Claimed identity | Support correlation; mark unverified when appropriate |
+| Authenticated principal if any | Distinguish from client-sent strings |
+| Method type | Password, certificate, federation, or other mechanism |
+| Outcome and reason class | Rejected, incomplete, dependency error, or undetermined |
+| Relevant policy or config | Support correlating changes |
+| Throttling or lockout state | Explain control impact |
+| Follow-up handling outcome | Retry, block, escalate to support, or revoke |
 
-Nguồn IP chỉ đáng tin theo chuỗi proxy được cấu hình. Không tin một header nguồn do client có thể tự đặt.
+Source IPs are trustworthy only along configured proxy chains. Do not trust source headers settable by clients.
 
-Dữ liệu do người dùng gửi cần được xử lý để tránh chèn dòng hoặc làm sai cấu trúc log. Giới hạn độ dài và không coi tên tài khoản tự khai là bằng chứng danh tính.
+User-submitted data must be sanitized to avoid log injection or breaking log structure. Bound lengths and never treat self-asserted account names as identity proof.
 
-### 8.2. Ví dụ sự kiện đã lược bỏ bí mật
+### 8.2. Secret-redacted event example
 
 ~~~json
 {
@@ -329,165 +329,165 @@ Dữ liệu do người dùng gửi cần được xử lý để tránh chèn d
 }
 ~~~
 
-Ví dụ không nói mật khẩu sai nếu hệ thống đích chỉ cho biết credential không được chấp nhận. Nguyên nhân cụ thể cần được xác định bằng bằng chứng bổ sung.
+The example does not claim "wrong password" if the target system only indicates the credential was not accepted. The specific cause requires additional evidence.
 
-Các định danh có thể vẫn là dữ liệu nhạy cảm. Việc dùng mã tham chiếu không tự làm dữ liệu vô danh; cần quyền đọc và chính sách lưu phù hợp.
+Identifiers may still be sensitive data. Using reference IDs does not automatically anonymize data; appropriate read permissions and retention policies are still needed.
 
-### 8.3. Tránh log ở lớp chẩn đoán làm lộ bí mật
+### 8.3. Prevent diagnostic logs from exposing secrets
 
-Bí mật có thể xuất hiện trong:
+Secrets can appear in:
 
-- Request body.
-- Authorization header.
-- URL.
-- Stack trace hoặc thông báo exception.
-- Kết quả debug của giao thức.
-- File hỗ trợ hoặc ảnh chụp màn hình.
+- Request bodies.
+- Authorization headers.
+- URLs.
+- Stack traces or exception messages.
+- Protocol debug outputs.
+- Support bundles or screenshots.
 
-Không chỉ bảo vệ log ứng dụng chính mà bỏ qua log proxy, agent và công cụ thu thập lỗi. Cần kiểm tra việc che hoặc loại bỏ dữ liệu trên toàn đường đi liên quan.
+Do not protect only primary application logs while neglecting proxy, agent, and error-collection logs. Verify masking or redaction across the entire path involved.
 
-## 9. Runbook chẩn đoán theo phạm vi ảnh hưởng
+## 9. Impact-scoped diagnostic runbook
 
-### 9.1. Bước 1: xác định hop và thời điểm
+### 9.1. Step 1: identify hop and timestamp
 
-Thu thập mã tham chiếu, thời điểm, hệ thống và hành động. Xác định lần thất bại nằm ở đăng nhập portal, step-up, cấp credential hay xác thực trên đích.
+Collect the reference ID, timestamp, system, and action. Determine whether failure occurred at portal login, step-up, credential issuance, or target authentication.
 
-Đối chiếu các sự kiện có cùng correlation ID nếu có. Không tự kết luận mọi lỗi xuất hiện sau nút “Connect” đều là lỗi mật khẩu.
+Correlate events sharing the same correlation ID if available. Do not assume every error appearing after clicking "Connect" is a password error.
 
-### 9.2. Bước 2: đánh giá phạm vi
+### 9.2. Step 2: assess scope
 
-Các câu hỏi hữu ích:
+Useful questions:
 
-- Một người bị lỗi hay nhiều người?
-- Một phương thức lỗi hay tất cả?
-- Một hệ thống đích lỗi hay nhiều hệ thống?
-- Chỉ production lỗi hay cả môi trường khác?
-- Lỗi bắt đầu sau một thay đổi nào?
-- Có tăng retry, khóa tài khoản hoặc timeout không?
+- Is one person failing or many?
+- Is one method failing or all?
+- Is one target system failing or many?
+- Is only production failing or other environments too?
+- Did errors start after a specific change?
+- Are retries, account lockouts, or timeouts spiking?
 
-Một lỗi trên nhiều người và nhiều tài nguyên cùng lúc thường cần kiểm tra phụ thuộc chung. Một lỗi chỉ trên một tài khoản có thể cần kiểm tra vòng đời danh tính hoặc credential, nhưng vẫn phải xác minh bằng chứng.
+Errors affecting many people and resources simultaneously usually point to checking shared dependencies. Errors affecting a single account may point to identity or credential lifecycles, though evidence must still be verified.
 
-### 9.3. Bước 3: kiểm tra nguồn xác minh có thẩm quyền
+### 9.3. Step 3: inspect authoritative verification sources
 
-Đối chiếu trạng thái tài khoản, lịch thay đổi, kết quả MFA, profile chứng thư hoặc log IdP theo đúng lớp.
+Check account status, change history, MFA results, certificate profiles, or IdP logs at the exact layer.
 
-Nếu giao thức chỉ trả lý do tổng quát, không suy diễn chi tiết. Có thể cần người vận hành hệ thống đích hỗ trợ xác minh.
+If the protocol returns only a generic reason, do not speculate details. Target system operators may be needed to assist verification.
 
-Không thử liên tục trên tài khoản production chỉ để “xem lần này có được không”, nhất là khi có giới hạn khóa.
+Do not repeatedly test on production accounts just to "see if it works this time," especially when lockout limits apply.
 
-### 9.4. Bước 4: dừng tác nhân làm lỗi lan rộng
+### 9.4. Step 4: stop cascading failure agents
 
-Nếu một job hoặc agent đang dùng credential cũ, cần hạn chế hoặc dừng vòng retry theo quy trình vận hành. Nếu có nhiều lớp retry, xác định lớp điều phối thay vì chỉ tăng timeout.
+If a job or agent uses stale credentials, throttle or stop its retry loop per operational procedures. When multiple retry layers exist, locate the coordinating layer rather than merely raising timeouts.
 
-Nếu phụ thuộc bị lỗi diện rộng, áp dụng cơ chế giảm tải đã chuẩn bị. Không chuyển toàn bộ người dùng sang tài khoản dự phòng chung.
+During widespread dependency failures, apply prepared load-shedding mechanisms. Do not move all users onto a shared backup account.
 
-### 9.5. Bước 5: khôi phục theo nguyên nhân
+### 9.5. Step 5: remediate according to cause
 
-Ví dụ:
+For example:
 
-- Sai hoặc cũ credential: đồng bộ qua cơ chế quản lý credential, xác minh kết quả.
-- Tài khoản khóa: xác minh nguyên nhân và danh tính trước khi mở lại.
-- MFA mất phương tiện: dùng tuyến khôi phục có kiểm soát.
-- Chứng thư lỗi: xử lý thời gian, chain, profile hoặc vòng đời tương ứng.
-- Federation lỗi: khôi phục cấu hình tin cậy đúng.
-- Phụ thuộc không hoạt động: sửa dịch vụ hoặc dùng tuyến khẩn cấp đúng thẩm quyền.
+- Wrong or stale credential: reconcile via credential management, verify result.
+- Locked account: verify cause and identity before unlocking.
+- Lost MFA device: use controlled recovery path.
+- Certificate error: address time, chain, profile, or lifecycle accordingly.
+- Federation error: restore accurate trust configuration.
+- Dependency outage: repair service or invoke properly authorized emergency path.
 
-Không “sửa” bằng cách bỏ kiểm tra bảo mật vốn tạo ra kết quả từ chối hợp lệ.
+Do not "fix" by removing the security check that produced a legitimate rejection.
 
-### 9.6. Bước 6: xác minh và đóng
+### 9.6. Step 6: verify and close
 
-Sau xử lý, cần xác nhận:
+After remediation, confirm:
 
-- Luồng hợp lệ hoạt động trong phạm vi dự kiến.
-- Trường hợp không hợp lệ vẫn bị chặn.
-- Không còn retry storm hoặc khóa lặp lại.
-- Ngoại lệ tạm thời đã hết.
-- Không có quyền hoặc phiên thừa do thao tác khắc phục.
-- Bằng chứng và nguyên nhân đã được ghi nhận.
+- Valid flows operate within expected scope.
+- Invalid cases remain blocked.
+- No ongoing retry storms or repeated lockouts.
+- Temporary exceptions have expired.
+- No excess permissions or sessions remain from remediation steps.
+- Evidence and root cause are recorded.
 
-Một lần đăng nhập thành công không đủ để kết luận đã hết vấn đề nếu nguồn dùng credential cũ vẫn tiếp tục chạy.
+One successful login is insufficient to conclude the issue is resolved if a source using old credentials keeps running.
 
-## 10. Ba tình huống thực tế
+## 10. Three real-world scenarios
 
-### 10.1. Credential trong vault không đồng bộ với hệ thống đích
+### 10.1. Vault credentials out of sync with target system
 
-Một lần thay mật khẩu trên đích đã hoàn tất nhưng trạng thái trong vault chưa phản ánh đúng. Người dùng đăng nhập PAM và được duyệt bình thường, sau đó gateway không xác thực được.
+A password rotation completed on the target, yet vault state did not update properly. Users log into PAM and receive approval normally, then the gateway fails authentication.
 
-Cách xử lý:
+Handling:
 
-1. Xác định lỗi ở hop gateway tới đích.
-2. Ngăn retry lặp lại gây khóa tài khoản.
-3. Đối chiếu sự kiện thay credential và phiên bản được sử dụng.
-4. Dùng quy trình reconcile hoặc khôi phục credential có thẩm quyền.
-5. Xác minh bằng phương thức được kiểm soát, không in mật khẩu ra log.
-6. Kiểm tra các tiến trình khác vẫn dùng phiên bản cũ.
-7. Xác nhận hoạt động và giữ bằng chứng.
+1. Identify failure at the gateway-to-target hop.
+2. Prevent repeated retries from locking the account.
+3. Cross-check credential change events and active versions.
+4. Use an authorized credential reconciliation or recovery workflow.
+5. Verify through controlled means without printing passwords to logs.
+6. Inspect other processes still using the old version.
+7. Confirm operation and preserve evidence.
 
-Không sửa bằng cách yêu cầu mọi người dùng tài khoản quản trị khác ngoài PAM. Nếu cần đường khẩn cấp, phải dùng tuyến được chuẩn bị.
+Do not resolve by telling everyone to use another admin account outside PAM. If an emergency path is needed, use the prepared route.
 
-### 10.2. Dịch vụ MFA không phản hồi
+### 10.2. MFA service unresponsive
 
-Nhiều người cùng gặp timeout ở step-up. Portal vẫn hoạt động nhưng không có bằng chứng MFA mới cho các thao tác nhạy cảm.
+Multiple people hit timeouts during step-up. The portal remains operational, yet no fresh MFA evidence is available for sensitive actions.
 
-Cách xử lý:
+Handling:
 
-- Giữ các hành động cần MFA mới ở trạng thái chưa được thực hiện.
-- Phân biệt timeout với người dùng từ chối MFA.
-- Giảm retry đồng bộ để tránh tạo thêm tải.
-- Kiểm tra phụ thuộc và kênh giám sát.
-- Xử lý phiên hiện hữu theo chính sách đã định nghĩa.
-- Chỉ dùng break-glass cho trường hợp đủ điều kiện, không cho mọi người đăng nhập bằng mật khẩu đơn.
+- Keep actions requiring fresh MFA unexecuted.
+- Distinguish timeouts from user-rejected MFA.
+- Reduce synchronous retries to avoid adding load.
+- Check dependencies and monitoring channels.
+- Handle existing sessions per defined policy.
+- Use break-glass only for qualifying cases; do not let everyone log in with passwords alone.
 
-Khi dịch vụ phục hồi, cần kiểm tra challenge cũ, ngoại lệ và các yêu cầu chưa hoàn tất. Không tự phát lại mọi hành động nhạy cảm từng bị treo nếu chưa kiểm tra tính còn hợp lệ.
+When service recovers, inspect stale challenges, exceptions, and incomplete requests. Do not automatically replay all previously queued sensitive actions without checking whether they are still valid.
 
-### 10.3. Nhiều lần thất bại rồi xuất hiện thành công
+### 10.3. Multiple failures followed by a success
 
-Một tài khoản có chuỗi thất bại, sau đó có đăng nhập thành công và checkout credential.
+An account shows a series of failures followed by a successful login and credential checkout.
 
-Đây là tín hiệu cần xem xét, không phải kết luận chắc chắn tài khoản bị chiếm. Cần kiểm tra:
+This is a signal warranting review, not conclusive proof of takeover. Check:
 
-- Người dùng có xác nhận các lần thử không.
-- Có thay đổi nguồn, thiết bị hoặc phương thức không.
-- Có push không do người dùng khởi tạo không.
-- Có khôi phục hoặc thêm authenticator ngay trước đó không.
-- Hành động sau đăng nhập có phù hợp yêu cầu đã duyệt không.
-- Có credential hoặc phiên cần thu hồi để hạn chế rủi ro không.
+- Whether the user confirms those attempts.
+- Whether source, device, or method changed.
+- Whether any push notifications occurred that the user did not initiate.
+- Whether recovery or authenticator additions happened immediately prior.
+- Whether post-login actions match approved requests.
+- Whether any credentials or sessions should be revoked to bound risk.
 
-Nếu có dấu hiệu chiếm đoạt, đổi mật khẩu riêng lẻ có thể chưa đủ. Cần đánh giá phiên, token, yếu tố xác thực và quyền trên đích.
+If compromise is indicated, changing the password alone may be insufficient. Assess sessions, tokens, authentication factors, and target permissions.
 
-## 11. Trạng thái không xác định trong hệ thống phân tán
+## 11. Unknown state in distributed systems
 
-Một lỗi kết nối có thể xảy ra sau khi phía nhận đã thực hiện một thao tác nhưng trước khi phía gửi nhận được phản hồi.
+A connection error can happen after the receiver executes an operation but before the sender receives the response.
 
-Ví dụ, dịch vụ cấp quyền đã tạo entitlement tạm thời, nhưng gateway bị timeout khi chờ kết quả. Nếu portal báo “không có quyền nào được cấp” rồi tạo lại yêu cầu, có thể phát sinh quyền trùng hoặc quyền không được theo dõi.
+For example, an authorization service creates a temporary entitlement, yet the gateway times out waiting for the response. If the portal reports "no permissions granted" and recreates the request, duplicate or untracked permissions can arise.
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
 AUTHENTICATION_REJECTED
-    Bằng chứng xác thực bị từ chối theo kết quả đáng tin cậy.
+    Authentication evidence rejected per trustworthy result.
 
 AUTHENTICATION_UNAVAILABLE
-    Không có kết quả xác minh cần thiết trong thời hạn.
+    Required verification result not obtained within timeout.
 
 ACCESS_OUTCOME_UNKNOWN
-    Chưa biết thao tác cấp hoặc mở quyền đã hoàn tất hay chưa.
+    Unknown whether the permission grant or opening operation completed.
 ~~~
 
-Đối với kết quả chưa xác định:
+For unknown outcomes:
 
-- Giữ định danh yêu cầu xuyên suốt.
-- Dùng idempotency hoặc cơ chế chống thực hiện trùng phù hợp cho thao tác có trạng thái.
-- Đối soát trạng thái thực tế trên hệ thống nhận.
-- Không đánh dấu đã thu hồi nếu chưa có kết quả xác minh.
-- Không cho retry tạo thêm quyền ngoài yêu cầu.
-- Theo dõi đến khi có trạng thái rõ ràng.
+- Preserve request identifiers end-to-end.
+- Use idempotency or appropriate duplicate-prevention mechanisms for stateful operations.
+- Reconcile actual state on the receiving system.
+- Do not mark as revoked without verification results.
+- Do not allow retries to create extra permissions beyond the request.
+- Track until a clear state is reached.
 
-Idempotency không có nghĩa một OTP có thể được dùng lại cho nhiều phiên hoặc nhiều hành động. Vòng đời bằng chứng xác thực và tính nhất quán của thao tác nghiệp vụ là hai vấn đề cần thiết kế riêng.
+Idempotency does not mean an OTP can be reused across multiple sessions or actions. Authentication evidence lifecycles and business-operation consistency are two separate design concerns.
 
-## 12. Chính sách và logic minh họa
+## 12. Illustrative policy and logic
 
-Cấu hình sau chỉ là mô hình trao đổi thiết kế, không phải cú pháp của một sản phẩm:
+The following configuration is a design-discussion model, not syntax for a specific product:
 
 ~~~yaml
 authentication_failure_handling:
@@ -521,7 +521,7 @@ authentication_failure_handling:
     automatic_password_only_fallback: false
 ~~~
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 handle_authentication_result(result, operation):
@@ -550,59 +550,59 @@ handle_authentication_result(result, operation):
     return controlled_pending_or_failure_state()
 ~~~
 
-Đây là logic khái niệm. Việc ánh xạ giao thức, quản lý phiên, kiểm tra bằng chứng và xử lý đồng thời cần được thực hiện bằng thành phần phù hợp. Không đặt một đoạn catch-all trả “success” khi thư viện xác thực ném lỗi.
+This is conceptual logic. Protocol mapping, session management, evidence checking, and concurrency handling must use appropriate components. Never put a catch-all block returning "success" when an authentication library throws an error.
 
-## 13. Phát hiện và chỉ số vận hành
+## 13. Detection and operational metrics
 
-Các mẫu đáng điều tra gồm:
+Patterns worth investigating include:
 
-- Nhiều lần thử trên một tài khoản từ nhiều nguồn.
-- Một nguồn thử nhiều tài khoản.
-- Tăng đột biến timeout trên cùng một phụ thuộc.
-- Nhiều tài khoản đích bị khóa sau thay credential.
-- Phương thức MFA bị từ chối lặp lại.
-- Thất bại kéo dài rồi có hành động đặc quyền bất thường.
-- Đăng nhập qua đường dự phòng ngay sau lỗi luồng thường.
-- Lỗi xác thực giảm đột ngột sau một thay đổi làm yếu kiểm tra.
+- Multiple attempts on one account from multiple sources.
+- One source attempting multiple accounts.
+- Sudden timeout spikes on the same dependency.
+- Multiple target accounts locked after credential rotation.
+- Repeatedly rejected MFA challenges.
+- Prolonged failures followed by unusual privileged actions.
+- Logins via fallback paths immediately after normal flow errors.
+- Authentication failures dropping abruptly after a change that weakens checks.
 
-Nên theo dõi riêng:
+Track separately:
 
-| Chỉ số | Điều giúp quan sát |
+| Metric | What it helps observe |
 |---|---|
-| Tỷ lệ bị từ chối theo phương thức và hop | Phát hiện cấu hình hoặc credential lỗi |
-| Tỷ lệ timeout và lỗi phụ thuộc | Phân biệt khả dụng với sai credential |
-| Số tài khoản khóa và số người bị ảnh hưởng | Đánh giá tác dụng phụ của kiểm soát |
-| Retry trên mỗi thao tác | Phát hiện khuếch đại tải |
-| Thời gian khôi phục và lỗi lặp lại | Đánh giá chất lượng xử lý |
-| Quyền có kết quả chưa xác định | Phát hiện khoảng trống đối soát |
-| Sử dụng break-glass liên quan đến lỗi xác thực | Kiểm tra nhu cầu và khả năng lạm dụng |
-| Sự kiện thiếu bằng chứng hoặc chứa dữ liệu nhạy cảm | Đánh giá chất lượng quan sát |
+| Rejection rate by method and hop | Detect misconfigurations or stale credentials |
+| Timeout and dependency error rate | Separate availability issues from wrong credentials |
+| Locked accounts and affected users | Assess control side effects |
+| Retries per operation | Detect load amplification |
+| Recovery time and recurring failures | Evaluate remediation quality |
+| Permissions with unknown outcome | Detect reconciliation gaps |
+| Break-glass usage tied to auth failures | Check necessity and potential abuse |
+| Events missing evidence or containing sensitive data | Assess observability quality |
 
-Không đặt mục tiêu “giảm mọi thất bại về không” bằng cách làm yếu xác thực. Các lần từ chối đúng là một phần của cơ chế bảo vệ. Cần giảm lỗi không cần thiết trong khi giữ khả năng chặn truy cập không hợp lệ.
+Do not set a goal of "reducing all failures to zero" by weakening authentication. Valid rejections are part of protection. Reduce unnecessary failures while preserving the ability to block invalid access.
 
-## 14. Kiểm chứng trước khi vận hành
+## 14. Verification before operations
 
-Kiểm thử nên dùng danh tính, tài nguyên và phạm vi được phép, đồng thời kiểm tra khả năng phục hồi sau mỗi bài thử.
+Testing should use authorized identities, resources, and scope, and verify recovery after every test.
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Required outcome |
 |---|---|
-| Mật khẩu sai | Không cấp quyền; thông báo không lộ thông tin quá mức |
-| Tài khoản không tồn tại | Không trở thành cách dò danh tính qua phản hồi không cần thiết |
-| Tài khoản bị vô hiệu hóa | Không được cấp mới qua đường khác ngoài chính sách |
-| OTP sai, hết hạn hoặc đã dùng | Không thỏa điều kiện MFA |
-| Người dùng từ chối push | Hành động yêu cầu MFA không được thực hiện |
-| Step-up thất bại trong phiên portal | Không nâng quyền; phiên được xử lý đúng chính sách |
-| IdP hoặc dịch vụ MFA timeout | Không tự hạ mức xác thực |
-| Chứng thư hoặc token không hợp lệ | Không bị bỏ qua kiểm tra để tiếp tục |
-| Gateway dùng credential cũ | Retry được giới hạn và có thể xác định đúng hop |
-| Nhiều client retry đồng thời | Không tạo vòng lặp tải không giới hạn |
-| Một nguồn cố gây khóa tài khoản | Có kiểm soát và đường xử lý theo chính sách |
-| Thao tác cấp quyền timeout sau khi phía nhận đã xử lý | Có đối soát, không tạo quyền trùng |
-| Header hoặc trạng thái client giả mạo kết quả xác thực | Không được tin như bằng chứng phía máy chủ |
-| Lỗi phát sinh trong thư viện xác thực | Không rơi vào nhánh cho phép mặc định |
-| Đường API, CLI hoặc đăng nhập cục bộ | Không trở thành lối bỏ qua kiểm soát tương đương |
-| Mất log trung tâm | Có hành vi thu thập và xử lý giới hạn theo thiết kế |
-| Khôi phục xong sau sự cố | Ngoại lệ hết, quyền và phiên thừa được xử lý |
-| Kiểm tra dữ liệu chẩn đoán | Không có mật khẩu, OTP, private key hoặc token dùng lại |
+| Wrong password | No permissions granted; message does not over-disclose information |
+| Non-existent account | Does not become an identity enumeration path via unnecessary responses |
+| Disabled account | Cannot obtain new grants through an out-of-policy path |
+| Wrong, expired, or used OTP | Fails MFA condition |
+| User declines push | Action requiring MFA does not execute |
+| Step-up failure in portal session | No elevation; session handled per policy |
+| IdP or MFA service timeout | Does not automatically downgrade authentication level |
+| Invalid certificate or token | Checks are not bypassed to continue |
+| Gateway uses stale credentials | Retries bounded and exact hop identifiable |
+| Multiple clients retrying concurrently | Does not create unbounded load loops |
+| One source tries to trigger account lockout | Controlled and handled per policy |
+| Grant operation times out after receiver processed | Reconciled; no duplicate permissions created |
+| Client header or state spoofing auth outcome | Not trusted as server-side evidence |
+| Error thrown inside authentication library | Does not fall into a default allow branch |
+| API, CLI, or local login paths | Do not become bypass routes around equivalent controls |
+| Central logging unavailable | Bounded collection and handling per design |
+| Post-incident recovery completed | Exceptions expired; excess permissions and sessions handled |
+| Inspect diagnostic data | No passwords, OTPs, private keys, or reusable tokens present |
 
-Xử lý authentication failure trong PAM không chỉ là hiển thị một thông báo lỗi. Hệ thống cần giữ đúng ranh giới tin cậy, phân loại kết quả theo bằng chứng, ngăn retry và khóa tài khoản gây tác động lan rộng, đồng thời theo dõi mọi quyền có thể đã phát sinh đến một trạng thái xác định.
+Handling authentication failures in PAM is more than showing an error message. Systems must preserve trust boundaries, classify results by evidence, prevent retries and lockouts from causing cascading impact, and track any permissions that may have been created through to a deterministic state.

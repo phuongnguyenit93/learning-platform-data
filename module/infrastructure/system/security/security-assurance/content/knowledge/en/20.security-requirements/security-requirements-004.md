@@ -1,155 +1,155 @@
-# Requirement về phân quyền: Đặc tả và kiểm chứng yêu cầu authorization
+# Authorization Requirements: Specifying and Verifying Authorization Requirements
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **requirement về phân quyền** (authorization requirement) và vị trí của nó trong **security requirements**, phân biệt với authentication, quản lý danh tính và quyết định triển khai kỹ thuật.
-2. Viết yêu cầu xác định rõ **ai (subject), được làm gì (action), đối với tài nguyên nào (resource), trong điều kiện nào (context)** và trạng thái hệ thống phải bảo đảm.
-3. Rút yêu cầu từ business process, data classification, threat model, risk assessment, security policy, quyền của các bên và trust boundaries.
-4. Đặc tả **deny by default, least privilege, complete mediation, separation of duties, tenant isolation, resource ownership, delegation, privileged access và revocation** bằng câu có thể kiểm thử.
-5. So sánh và chọn cách biểu diễn yêu cầu với **RBAC, ABAC, ReBAC và policy-based authorization** mà không đồng nhất mô hình quyền với một thư viện/framework cụ thể.
-6. Viết **acceptance criteria** bao gồm cả positive, negative, abuse, failure và concurrency cases; biết vì sao chỉ kiểm tra HTTP 403 chưa đủ.
-7. Thiết kế requirement cho API, data layer, background jobs, machine identity, exports, integrations và admin plane.
-8. Thiết lập traceability **risk → objective → requirement → control → test → evidence → finding → remediation → residual risk**.
-9. Áp dụng vào ứng dụng Java/Spring Boot đa tenant xử lý báo cáo, chuyển tiền và phê duyệt, gồm policy YAML, ma trận quyền và các test cases minh họa.
-10. Đánh giá chất lượng yêu cầu và phân biệt yêu cầu **đã viết**, **đã triển khai**, **đã kiểm thử** và **đã được assurance với bằng chứng**.
+1. Explain **authorization requirements** and their place within **security requirements**, distinguishing them from authentication, identity management, and technical implementation decisions.
+2. Write requirements clearly specifying **who (subject), may do what (action), to which resource (resource), under what conditions (context)**, and what system state must be guaranteed.
+3. Derive requirements from business processes, data classification, threat models, risk assessments, security policies, stakeholder rights, and trust boundaries.
+4. Specify **deny by default, least privilege, complete mediation, separation of duties, tenant isolation, resource ownership, delegation, privileged access, and revocation** in testable statements.
+5. Compare and select ways to express requirements with **RBAC, ABAC, ReBAC, and policy-based authorization** without conflating permission models with a specific library/framework.
+6. Write **acceptance criteria** covering positive, negative, abuse, failure, and concurrency cases; understand why checking HTTP 403 alone is insufficient.
+7. Design requirements for APIs, data layers, background jobs, machine identities, exports, integrations, and the admin plane.
+8. Establish traceability **risk → objective → requirement → control → test → evidence → finding → remediation → residual risk**.
+9. Apply these concepts to a multi-tenant Java/Spring Boot application handling reports, fund transfers, and approvals, including policy YAML, permission matrices, and illustrative test cases.
+10. Evaluate requirement quality and distinguish requirements that are **written**, **implemented**, **tested**, and **assured with evidence**.
 
-Bài thuộc chương **Security requirements** của module **SECURITY_SECURITY_ASSURANCE**. Mục tiêu của module là xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro và yêu cầu tới security controls, kiểm thử, audit, xử lý phát hiện và assurance liên tục trong phát triển/vận hành. Vì vậy, bài tập trung vào **đặc tả các điều kiện truy cập có thể kiểm chứng**, không chỉ vào cách gán role hay viết annotation trong code.
+This lesson belongs to the **Security requirements** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module's goal is to build an **evidence-based** approach to evaluating whether a system meets security objectives, from risk analysis and requirements to security controls, testing, auditing, finding remediation, and continuous assurance in development and operations. Accordingly, this lesson focuses on **specifying verifiable access conditions**, not just assigning roles or writing annotations in code.
 
-## 2. Requirement về phân quyền là gì?
+## 2. What is an authorization requirement?
 
-**Requirement về phân quyền** là một phát biểu có thể kiểm chứng quy định **chủ thể nào được phép hoặc không được phép thực hiện hành động nào trên tài nguyên nào**, dựa trên các điều kiện được xác định, đồng thời nêu hành vi bắt buộc khi quyền không hợp lệ hoặc không thể xác minh.
+An **authorization requirement** is a verifiable statement specifying **which subjects are permitted or prohibited from performing which actions on which resources**, based on defined conditions, while stating the mandatory behavior when permissions are invalid or cannot be verified.
 
-Ví dụ sơ sài:
+Rough example:
 
-> Chỉ quản trị viên được quản lý người dùng.
+> Only administrators may manage users.
 
-Câu này để lại các câu hỏi:
+This leaves open questions:
 
-- “Quản trị viên” thuộc tổ chức hoặc tenant nào?
-- “Quản lý” gồm xem, mời, khóa, xóa, cấp đặc quyền hay xuất dữ liệu?
-- Quản trị viên có được tự cấp quyền cao hơn hay không?
-- Có được thay đổi tài khoản của tenant khác không?
-- Đối tượng đang ở trạng thái nào?
-- Ai phê duyệt thay đổi nhạy cảm?
-- Việc từ chối có làm phát sinh side effects hay tiết lộ thông tin không?
+- "Administrators" of which organization or tenant?
+- Does "manage" include view, invite, lock, delete, grant privileges, or export data?
+- May an administrator grant themselves higher privileges?
+- May they modify accounts in another tenant?
+- What state is the target object in?
+- Who approves sensitive changes?
+- Does denial cause side effects or disclose information?
 
-Phiên bản kiểm thử được:
+Testable version:
 
-> **AUTHZ-USER-004:** Đối với API quản lý người dùng trong production, hệ thống **phải** chỉ cho phép chủ thể có quyền `USER_MANAGE` đang hiệu lực trong tenant T thực hiện thao tác khóa tài khoản thuộc tenant T; không chấp nhận tenant do client tự khai làm căn cứ cấp quyền. Nếu tài khoản đích thuộc tenant khác hoặc quyền đã bị thu hồi, yêu cầu phải bị từ chối **trước mọi thay đổi trạng thái**, không tạo job/notification quản lý nào và tạo audit event đã giảm thiểu dữ liệu nhạy cảm.
+> **AUTHZ-USER-004:** For the user management API in production, the system **must** permit only subjects holding an active `USER_MANAGE` permission within tenant T to lock accounts belonging to tenant T; client-asserted tenant values must not be accepted as a basis for granting access. If the target account belongs to another tenant or the permission has been revoked, the request must be denied **before any state changes**, create no management jobs/notifications, and emit an audit event with minimized sensitive data.
 
-Câu trên nêu scope, actor, action, resource, condition, failure behavior và phần có thể xác minh. Cách thức triển khai cụ thể — Spring Security, API gateway, policy engine hay database row-level security — có thể được quyết định ở giai đoạn thiết kế.
+The sentence above states scope, actor, action, resource, condition, failure behavior, and verifiable elements. Specific implementation mechanisms—Spring Security, API gateway, policy engine, or database row-level security—can be decided during the design phase.
 
-### 2.1. Authentication không đồng nghĩa authorization
+### 2.1. Authentication does not equal authorization
 
-- **Authentication:** xác minh chủ thể đang trình bày credential là ai.
-- **Authorization:** quyết định chủ thể được làm gì đối với tài nguyên cụ thể.
-- **Entitlement administration:** tạo, cấp, sửa, thu hồi quyền và trách nhiệm sở hữu quyền.
-- **Enforcement:** ngăn hành động vượt quyền xảy ra.
-- **Assurance:** thu thập bằng chứng rằng yêu cầu và cơ chế thực thi hoạt động trong phạm vi xác định.
+- **Authentication:** verifies who the credential-presenting subject is.
+- **Authorization:** decides what the subject may do to a specific resource.
+- **Entitlement administration:** creates, grants, modifies, revokes permissions and permission ownership.
+- **Enforcement:** prevents unauthorized actions from occurring.
+- **Assurance:** gathers evidence that requirements and enforcement mechanisms operate within the defined scope.
 
-Một JWT hợp lệ, MFA thành công hoặc kết nối nội bộ không đủ để suy ra chủ thể có quyền xem hồ sơ của tenant khác.
+A valid JWT, successful MFA, or internal network connection is not enough to infer that a subject has permission to view another tenant's records.
 
-### 2.2. Authorization requirements và security controls
+### 2.2. Authorization requirements vs. security controls
 
-Yêu cầu nói **điều gì phải đúng**, controls là các cơ chế nhằm làm cho điều đó đúng.
+Requirements state **what must be true**; controls are the mechanisms aimed at making it true.
 
-| Lớp | Ví dụ |
+| Layer | Example |
 | --- | --- |
-| **Risk** | Nhân viên tenant A có thể tải báo cáo của tenant B |
-| **Security objective** | Không tiết lộ dữ liệu qua biên tenant |
-| **Requirement** | Chỉ chủ thể được ủy quyền trong tenant sở hữu báo cáo mới được export |
-| **Control** | Policy check tại service + tenant-scoped query + object storage policy |
+| **Risk** | Tenant A staff can download tenant B's reports |
+| **Security objective** | No data disclosure across tenant boundaries |
+| **Requirement** | Only authorized subjects in the report's owning tenant may export |
+| **Control** | Policy check in service + tenant-scoped query + object storage policy |
 | **Verification** | Positive/negative integration tests; direct URL and async job tests |
-| **Evidence** | Test report đúng build, code/config, decision logs và access trace |
-| **Conclusion** | Verified in stated scope; ghi các đường chưa kiểm tra |
+| **Evidence** | Test report for exact build, code/config, decision logs, and access trace |
+| **Conclusion** | Verified in stated scope; list untested paths |
 
-Không viết requirement là “phải có `@PreAuthorize`” nếu business goal thực chất là **chặn hành động trái quyền trên mọi đường truy cập**.
+Do not write a requirement as "must have `@PreAuthorize`" when the actual business goal is **blocking unauthorized actions across every access path**.
 
-## 3. Vì sao phân quyền thường thất bại dù hệ thống có login?
+## 3. Why does authorization often fail even when a system has login?
 
-Một số failure modes:
+Common failure modes:
 
-- **BOLA/IDOR:** request dùng ID của tài nguyên không thuộc quyền truy cập.
-- **BFLA (broken function-level authorization):** endpoint hành động nhạy cảm thiếu permission, dù UI đã ẩn nút.
-- **Vertical privilege escalation:** user thường thao tác như admin.
-- **Horizontal privilege escalation:** user có cùng role truy cập hồ sơ của người khác.
-- **Cross-tenant access:** một tenant truy cập dữ liệu/tác vụ tenant khác.
-- **Missing ownership check:** chỉ xét role mà bỏ qua owner hoặc relationship.
-- **Confused deputy:** worker/service có quyền rộng bị caller ít quyền lợi dụng.
-- **Stale permissions:** role bị thu hồi nhưng session/job/cache tiếp tục cho phép.
-- **Insecure default:** người dùng mới có quyền rộng hoặc route mới permit by default.
-- **Side-effect before check:** export, payment, publish message xảy ra trước quyết định deny.
-- **Object-level bypass:** đường tải file/broker/database không áp dụng policy tương đương API.
-- **Separation-of-duties breach:** người tạo giao dịch tự approve hoặc thay đổi chứng từ đã approved.
+- **BOLA/IDOR:** requests use IDs of resources outside the caller's access rights.
+- **BFLA (broken function-level authorization):** sensitive action endpoints lack permission checks, even if the UI hides the button.
+- **Vertical privilege escalation:** regular users act like admins.
+- **Horizontal privilege escalation:** users with the same role access another user's records.
+- **Cross-tenant access:** one tenant accesses another tenant's data/operations.
+- **Missing ownership check:** checks only role while ignoring owner or relationship.
+- **Confused deputy:** broadly privileged workers/services are exploited by less privileged callers.
+- **Stale permissions:** revoked roles continue working via sessions/jobs/caches.
+- **Insecure default:** new users receive broad rights or new routes permit by default.
+- **Side-effect before check:** exports, payments, or published messages happen before denial.
+- **Object-level bypass:** file download/broker/database paths lack policies equivalent to the API.
+- **Separation-of-duties breach:** transaction creators self-approve or alter approved vouchers.
 
-Một yêu cầu chỉ viết “must be authenticated” không giải quyết các tình huống này. Cần mô tả quyền theo **actor, action, resource, state và context**.
+A requirement stating only "must be authenticated" does not address these scenarios. Permissions must be described by **actor, action, resource, state, and context**.
 
-## 4. Nguồn đầu vào để xác định yêu cầu phân quyền
+## 4. Input sources for identifying authorization requirements
 
-Không nên suy ra requirements từ các role hiện có trong code. Cần thu thập từ nhiều nguồn:
+Requirements should not be reverse-engineered from roles currently hardcoded. Gather them from multiple sources:
 
-| Nguồn | Nội dung cần trích xuất | Bằng chứng đầu vào |
+| Source | Content to extract | Input evidence |
 | --- | --- | --- |
-| Business process | Ai thao tác ở bước nào, ai phê duyệt, hành động cấm | Process map, approval workflow |
-| Data classification | Dữ liệu nào nhạy cảm, ai có need-to-know | Data inventory, classification policy |
-| Risk assessment | Scenario lạm dụng, tác động, likelihood | Risk register, risk owners |
-| Threat modeling | Actors, trust boundaries, attack paths | DFD, abuse cases, STRIDE/other method |
+| Business process | Who acts at which step, who approves, prohibited actions | Process maps, approval workflows |
+| Data classification | Which data is sensitive, who has need-to-know | Data inventory, classification policy |
+| Risk assessment | Abuse scenarios, impact, likelihood | Risk register, risk owners |
+| Threat modeling | Actors, trust boundaries, attack paths | DFDs, abuse cases, STRIDE/other methods |
 | Security policy | Least privilege, separation of duties, exception rules | Current approved policies |
-| Legal/contractual duties | Ràng buộc truy cập/phạm vi dữ liệu nếu áp dụng | Legal/privacy requirements đã xác minh |
-| Architecture | API, tenant boundaries, workers, providers, stores | Service/data-flow diagram |
-| Current IAM model | Identities, roles, groups và entitlement lifecycle | IAM inventory, access review |
-| Incident/finding history | Những kiểu bypass đã xảy ra | Incident RCA, audit findings |
-| Operations | Break-glass, support access, outages | Runbooks, SLO, incident policy |
-| Product UX | Cách thể hiện quyền và lỗi truy cập | Use cases, screens, API contracts |
+| Legal/contractual duties | Access/data-scope constraints if applicable | Verified legal/privacy requirements |
+| Architecture | APIs, tenant boundaries, workers, providers, stores | Service/data-flow diagrams |
+| Current IAM model | Identities, roles, groups, and entitlement lifecycle | IAM inventory, access reviews |
+| Incident/finding history | Types of bypasses that previously occurred | Incident RCAs, audit findings |
+| Operations | Break-glass, support access, outages | Runbooks, SLOs, incident policies |
+| Product UX | How permissions and access errors are represented | Use cases, screens, API contracts |
 
-### 4.1. Đặt câu hỏi elicitation đúng
+### 4.1. Asking the right elicitation questions
 
-- Chỉ có những nhóm chủ thể nào? User, bot, service, admin, vendor?
-- Chủ thể thuộc phạm vi tổ chức, tenant, project, team nào?
-- Tài nguyên nào tồn tại và ai sở hữu?
-- Hành động nào có thể **đọc**, **tiết lộ**, **sửa**, **duyệt**, **xóa**, **ủy quyền** hoặc **quản trị**?
-- Khi nào quyền bắt đầu/hết hiệu lực, được thu hồi thế nào?
-- Có dữ liệu nhạy cảm theo field/record hoặc theo mục đích?
-- Trạng thái nghiệp vụ nào giới hạn hành động?
-- Ai không được kết hợp hai vai trò hoặc hai bước?
-- Hệ thống có đường xử lý async, tải file trực tiếp, API legacy hoặc hỗ trợ vận hành không?
-- Khi policy/identity provider lỗi thì hệ thống xử lý ra sao?
+- What subject groups exist? Users, bots, services, admins, vendors?
+- Which organization, tenant, project, or team scope does a subject belong to?
+- Which resources exist and who owns them?
+- Which actions can **read**, **disclose**, **modify**, **approve**, **delete**, **delegate**, or **administer**?
+- When do permissions begin/expire, and how are they revoked?
+- Is data sensitive at the field/record level or by purpose?
+- Which business states constrain actions?
+- Who must not combine two roles or two steps?
+- Does the system have async processing, direct file downloads, legacy APIs, or operational support tools?
+- When policy/identity providers fail, how does the system respond?
 
-### 4.2. Khóa phạm vi và giả định
+### 4.2. Locking scope and assumptions
 
-Ví dụ requirement dành cho “nhân viên ngân hàng trong tenant A” không thể mặc nhiên áp dụng cho “kỹ thuật viên support của platform”. Quyền support cần policy và threat treatment riêng, tránh lấy một ngoại lệ làm đường bypass chung.
+For instance, a requirement meant for "bank employees in tenant A" cannot automatically apply to "platform support technicians." Support permissions require their own policy and threat treatment, avoiding turning an exception into a general bypass path.
 
-## 5. Thuộc tính của một yêu cầu phân quyền tốt
+## 5. Attributes of a good authorization requirement
 
-Một requirement nên:
+A requirement should be:
 
-1. **Necessary:** gắn mục tiêu nghiệp vụ/bảo mật cụ thể.
-2. **Unambiguous:** actor, action, resource và conditions rõ.
-3. **Atomic khi hợp lý:** có thể định danh và kiểm tra từng obligation.
-4. **Consistent:** không xung đột với requirements/policies khác hoặc có rule precedence.
-5. **Complete within scope:** nêu cả trường hợp cho phép, cấm và tình huống thiếu thông tin.
-6. **Feasible:** có thể triển khai và đo hành vi.
-7. **Testable:** có precondition, action, expected decision và state effects.
-8. **Traceable:** nối tới risk, design, code, tests và evidence.
-9. **Owned:** có chủ yêu cầu và người quyết định ngoại lệ.
-10. **Versioned:** khi thay đổi quyền có thể biết phiên bản nào áp dụng.
+1. **Necessary:** tied to a specific business/security objective.
+2. **Unambiguous:** clear actor, action, resource, and conditions.
+3. **Atomic where reasonable:** each obligation can be identified and tested.
+4. **Consistent:** free of conflicts with other requirements/policies or having rule precedence.
+5. **Complete within scope:** specifies permit, deny, and missing-information cases.
+6. **Feasible:** implementable and behaviorally measurable.
+7. **Testable:** has preconditions, actions, expected decisions, and state effects.
+8. **Traceable:** links to risks, designs, code, tests, and evidence.
+9. **Owned:** has a requirement owner and an exception decision-maker.
+10. **Versioned:** when permissions change, the applicable version is identifiable.
 
-Một câu gồm nhiều nghĩa như “hệ thống phải phân quyền chặt chẽ, an toàn và dễ dùng” là **security aspiration**, chưa phải acceptance-ready requirement.
+A multi-part sentence like "the system must enforce strict, secure, and user-friendly authorization" is a **security aspiration**, not an acceptance-ready requirement.
 
-### 5.1. Viết theo ngôn ngữ bắt buộc
+### 5.1. Writing with normative language
 
-Các cụm nên được phân biệt:
+Distinguish these terms:
 
-- **PHẢI / MUST:** ràng buộc bắt buộc có thể đánh giá pass/fail.
-- **KHÔNG ĐƯỢC / MUST NOT:** hành vi cấm.
-- **NÊN / SHOULD:** gợi ý hoặc expectation có điều kiện; nếu quan trọng phải định nghĩa waiver.
-- **CÓ THỂ / MAY:** lựa chọn được phép, không bắt buộc.
+- **MUST:** mandatory constraint evaluable as pass/fail.
+- **MUST NOT:** prohibited behavior.
+- **SHOULD:** recommendation or conditional expectation; if important, define waiver rules.
+- **MAY:** permitted option, not mandatory.
 
-Tránh trộn nhiều nghĩa trong cùng một ID. Nếu một requirement có cả quyết định cho phép, audit, revocation và latency, có thể tách thành requirements con liên kết.
+Avoid mixing multiple meanings under one ID. If a requirement spans permit decisions, auditing, revocation, and latency, split it into linked sub-requirements.
 
-### 5.2. Mẫu requirement tối thiểu
+### 5.2. Minimal requirement template
 
 ```text
 ID: AUTHZ-<domain>-<number>
@@ -165,9 +165,9 @@ Evidence: test IDs, required logs/config/provenance
 Owner and review trigger: <team / policy revision / change>
 ```
 
-## 6. Subject–Action–Resource–Context: lõi của mô hình
+## 6. Subject–Action–Resource–Context: core of the model
 
-Công thức khái niệm:
+Conceptual formula:
 
 ```text
 authorization_decision =
@@ -180,343 +180,343 @@ authorization_decision =
     )
 ```
 
-| Phần | Ví dụ | Câu hỏi kiểm tra |
+| Part | Example | Verification question |
 | --- | --- | --- |
-| **Subject** | user ID, workload ID, tenant membership, role | Identity đến từ đâu, có xác minh? |
-| **Action** | view, export, approve, delete, assign-role | Quyền có đúng hành động? |
-| **Resource** | report R, transfer X, key K, tenant T | Resource có owner/tenant/classification nào? |
-| **Context** | approval state, session assurance, device posture, risk | Điều kiện có đáng tin và còn hiệu lực? |
-| **Policy** | rule ID/version, deny overrides, exceptions | Rule nào thực sự áp dụng? |
-| **Decision** | permit, deny, challenge/step-up, indeterminate | PEP phải làm gì trước side effects? |
+| **Subject** | user ID, workload ID, tenant membership, role | Where does identity come from; is it verified? |
+| **Action** | view, export, approve, delete, assign-role | Does permission match the exact action? |
+| **Resource** | report R, transfer X, key K, tenant T | What owner/tenant/classification does the resource have? |
+| **Context** | approval state, session assurance, device posture, risk | Are conditions trustworthy and still valid? |
+| **Policy** | rule ID/version, deny overrides, exceptions | Which rules actually apply? |
+| **Decision** | permit, deny, challenge/step-up, indeterminate | What must the PEP do before side effects? |
 
-### 6.1. Không tin các thuộc tính do client tự khai
+### 6.1. Do not trust client-asserted attributes
 
-Một client có thể gửi `tenantId=A`, `isAdmin=true` hoặc `resourceOwnerId=me`. Đây là **request parameters**, chưa phải dữ liệu ủy quyền đáng tin.
+A client can send `tenantId=A`, `isAdmin=true`, or `resourceOwnerId=me`. These are **request parameters**, not trustworthy authorization data.
 
-Requirement cần nêu nguồn:
+Requirements should state the source:
 
-> Hệ thống **phải** lấy tenant membership và permission của caller từ identity/policy source đáng tin; resource tenant/owner lấy từ dữ liệu được kiểm soát phía server; không được cấp quyền chỉ dựa trên thông tin owner/role/tenant do client gửi.
+> The system **must** obtain the caller's tenant membership and permissions from a trusted identity/policy source; resource tenant/owner must come from server-controlled data; access must never be granted solely based on client-sent owner/role/tenant information.
 
-### 6.2. Khi attribute bị thiếu hoặc cũ
+### 6.2. When attributes are missing or stale
 
-Nếu resource classification không có hoặc device posture quá hạn, kết quả có thể là `indeterminate`. Requirement phải quy định: với thao tác nhạy cảm, không thể xác minh điều kiện bắt buộc thì **không được tạo permit mặc định**; xử lý challenge, restricted mode hoặc deny theo policy được phê duyệt.
+If resource classification is missing or device posture is expired, the result may be `indeterminate`. Requirements must mandate that for sensitive operations, inability to verify mandatory conditions **must not yield a default permit**; handle via challenge, restricted mode, or deny per approved policy.
 
-## 7. Deny by default và complete mediation
+## 7. Deny by default and complete mediation
 
 ### 7.1. Deny by default
 
-Requirement minh họa:
+Illustrative requirement:
 
-> **AUTHZ-BASE-001:** Mọi entry point cho hành động trên tài nguyên được bảo vệ **phải** từ chối truy cập khi không có policy cho phép rõ ràng; không có policy match, subject hợp lệ nhưng thiếu permission, hoặc context bắt buộc không thể xác minh **không được** dẫn tới permit mặc định.
+> **AUTHZ-BASE-001:** Every entry point for actions on protected resources **must** deny access when no explicit allow policy exists; absence of a matching policy, valid subject lacking permission, or unverifiable mandatory context **must not** result in a default permit.
 
-Điều này bao gồm API mới, method nội bộ, message consumer, download ticket, admin tools và scheduled jobs trong phạm vi.
+This covers new APIs, internal methods, message consumers, download tickets, admin tools, and scheduled jobs in scope.
 
-**Không phải mọi HTTP endpoint phải yêu cầu login.** Public endpoint có thể được cho phép rõ ràng trong policy; điểm quan trọng là access type có chủ đích, không bị mở do thiếu rule.
+**Not every HTTP endpoint must require login.** Public endpoints may be explicitly permitted by policy; the key is intentional access typing rather than accidental exposure from missing rules.
 
 ### 7.2. Complete mediation
 
-Yêu cầu:
+Requirement:
 
-> **AUTHZ-BASE-002:** Mỗi attempt thực hiện hành động được bảo vệ phải đi qua authorization enforcement tương ứng; không có đường truy cập khác cho phép bỏ qua policy.
+> **AUTHZ-BASE-002:** Every attempt to perform a protected action must pass through corresponding authorization enforcement; no alternate access path may bypass policy.
 
-Có thể dùng cached decision nếu thiết kế có TTL, context binding và invalidation phù hợp; **complete mediation không nhất thiết đồng nghĩa gọi PDP qua mạng cho từng byte dữ liệu**.
+Cached decisions can be used if the design includes appropriate TTL, context binding, and invalidation; **complete mediation does not necessarily mean calling a network PDP for every single byte of data**.
 
-### 7.3. Test cho default deny
+### 7.3. Tests for default deny
 
-- Gọi API mới không có policy mapping.
-- Gọi action hợp lệ với role không được khai báo.
-- Đi qua direct storage/worker path thay vì gateway.
-- Gửi missing/unknown subject attribute.
-- Policy service timeout hoặc stale config.
-- Dùng public route chứa data access phụ thuộc authorization.
+- Call a new API lacking a policy mapping.
+- Call a valid action with an undeclared role.
+- Go through direct storage/worker paths instead of the gateway.
+- Send missing/unknown subject attributes.
+- Policy service timeout or stale configuration.
+- Use a public route containing authorization-dependent data access.
 
-Kết quả mong đợi là deny hoặc restricted behavior đúng policy, không gây side effects trái quyền.
+Expected outcome is denial or policy-compliant restricted behavior, without unauthorized side effects.
 
-## 8. Least privilege, need-to-know và scope of authority
+## 8. Least privilege, need-to-know, and scope of authority
 
-**Least privilege** yêu cầu chỉ cấp quyền cần thiết, cho resource cần thiết, trong thời gian cần thiết.
+**Least privilege** requires granting only necessary permissions, for necessary resources, for the necessary duration.
 
-Đặc tả có thể có nhiều chiều:
+Specifications can span multiple dimensions:
 
-- **Hành động:** view khác export, approve, revoke, delete.
-- **Phạm vi:** chỉ tenant/project/case/bản ghi thuộc trách nhiệm.
-- **Dữ liệu:** chỉ field cần cho nhiệm vụ; masked vs full.
-- **Thời gian:** quyền có expiry hoặc JIT.
-- **Ngữ cảnh:** chỉ cho phép với session/device/risk phù hợp.
-- **Delegation:** quyền thực hiện thay mặt người khác không vượt phạm vi được ủy quyền.
-- **Môi trường:** dev/staging/prod khác nhau; không tự đem role từ test sang prod.
-- **Đối tượng:** quyền dùng key hoặc service identity khác quyền đọc dữ liệu nghiệp vụ.
+- **Actions:** view differs from export, approve, revoke, delete.
+- **Scope:** only responsible tenants/projects/cases/records.
+- **Data:** only fields needed for the task; masked vs. full.
+- **Time:** expiring or JIT privileges.
+- **Context:** allowed only with appropriate session/device/risk.
+- **Delegation:** permissions exercised on behalf of others must not exceed delegated scope.
+- **Environment:** dev/staging/prod differ; never carry roles from test into prod.
+- **Target:** permissions to use keys or service identities differ from reading business data.
 
-### 8.1. Ví dụ từ hệ thống chuyển tiền
+### 8.1. Example from a money transfer system
 
 | Role/Subject | View transfer | Create transfer | Approve transfer | Export PII | Change policy |
 | --- | --- | --- | --- | --- | --- |
-| Customer user | Chỉ trong phạm vi được cấp | Theo quyền tài khoản | Không phải approver nội bộ | Không | Không |
-| Maker | Chỉ tenant và case được giao | Trong giới hạn được duyệt | Không approve chính giao dịch của mình | Theo permission riêng | Không |
-| Approver | Chỉ transfer được giao | Không cần mặc nhiên | Có điều kiện, dual control | Không mặc nhiên | Không |
-| Reconciliation | Chỉ dữ liệu đối soát | Không | Không | Chỉ với permission/purpose riêng | Không |
-| Platform support | Metadata tối thiểu khi cần | Không | Không | Không theo mặc định | Không |
-| Security policy admin | Metadata policy cần thiết | Không | Không | Không mặc nhiên | Theo approval, JIT |
+| Customer user | Only within granted scope | Per account permissions | Not an internal approver | No | No |
+| Maker | Only assigned tenant and case | Within approved limits | Cannot approve own transaction | Per separate permission | No |
+| Approver | Only assigned transfers | Not by default | Conditional, dual control | Not by default | No |
+| Reconciliation | Only reconciliation data | No | No | Only with separate permission/purpose | No |
+| Platform support | Minimal metadata when needed | No | No | No by default | No |
+| Security policy admin | Required policy metadata | No | No | Not by default | With approval, JIT |
 
-Đây là **ma trận minh họa**; quyền thực tế phải được business/data owners xác nhận. Mỗi ô “có thể” còn phụ thuộc tenant, resource state, purpose và policy, không phải chỉ tên role.
+This is an **illustrative matrix**; actual permissions must be confirmed by business/data owners. Every "yes" cell further depends on tenant, resource state, purpose, and policy—not role name alone.
 
-### 8.2. Cấm dùng quyền rộng như shortcut
+### 8.2. Prohibit broad permissions as shortcuts
 
-Requirement ví dụ:
+Example requirement:
 
-> **AUTHZ-LP-001:** Workload gửi thông báo trạng thái giao dịch chỉ được đọc fields cần để tạo thông báo và không được có quyền truy cập private signing keys, full customer ledger hoặc API quản trị.
+> **AUTHZ-LP-001:** The transaction status notification workload may read only fields needed to generate notifications and must not hold permissions to access private signing keys, the full customer ledger, or administrative APIs.
 
-Giải pháp có thể dùng service identity, scoped database view, field projections và IAM, nhưng requirement phải kiểm chứng **quyền thực**, không chỉ số lượng permission strings.
+Implementation may use service identities, scoped database views, field projections, and IAM, yet the requirement must verify **effective permissions**, not just the count of permission strings.
 
-## 9. Resource ownership và tenant isolation
+## 9. Resource ownership and tenant isolation
 
-**Tenant isolation** là một nhóm requirements trọng yếu khi nhiều tổ chức hoặc khách hàng dùng chung nền tảng.
+**Tenant isolation** is a critical requirement group when multiple organizations or customers share a platform.
 
-Một tập requirement điển hình:
+A typical requirement set:
 
-- **AUTHZ-TEN-001:** Caller chỉ được truy cập resource thuộc tenant mà danh tính hiện tại có entitlement tương ứng, trừ một cross-tenant use case được phê duyệt và kiểm soát riêng.
-- **AUTHZ-TEN-002:** Search, list, pagination, export và bulk operations phải lọc đúng tenant trong toàn bộ result set, không chỉ kiểm tra bản ghi đầu tiên.
-- **AUTHZ-TEN-003:** Không cho phép caller thay `tenantId`, `ownerId` hoặc path ID để vượt scope; mọi giá trị client gửi chỉ là điều kiện truy vấn, không phải căn cứ cấp quyền.
-- **AUTHZ-TEN-004:** Direct download, cache, object storage, webhook, callback, background job và legacy API phải có enforcement tương đương.
-- **AUTHZ-TEN-005:** Hệ thống không được tiết lộ dữ liệu hoặc metadata của tenant khác qua response body, error detail, count, log hoặc timing ngoài phạm vi được duyệt.
-- **AUTHZ-TEN-006:** Quyền truy cập delegated cross-tenant của support phải có purpose, scope, approval, expiry, audit và review riêng.
+- **AUTHZ-TEN-001:** Callers may access only resources belonging to tenants for which the current identity holds a corresponding entitlement, barring an explicitly approved and separately controlled cross-tenant use case.
+- **AUTHZ-TEN-002:** Search, list, pagination, export, and bulk operations must filter by the exact tenant across the entire result set, not check only the first record.
+- **AUTHZ-TEN-003:** Callers must not be allowed to change `tenantId`, `ownerId`, or path IDs to escape scope; any client-sent values act solely as query criteria, never as authorization grounds.
+- **AUTHZ-TEN-004:** Direct downloads, caches, object storage, webhooks, callbacks, background jobs, and legacy APIs must apply equivalent enforcement.
+- **AUTHZ-TEN-005:** The system must not disclose another tenant's data or metadata via response bodies, error details, counts, logs, or timing outside approved scope.
+- **AUTHZ-TEN-006:** Support's delegated cross-tenant access must have separate purpose, scope, approval, expiry, audit, and review.
 
-### 9.1. Object-level authorization khác function-level authorization
+### 9.1. Object-level vs. function-level authorization
 
-- **Function-level:** subject có permission gọi `GET /reports/{id}` hay `POST /reports/{id}/export` không?
-- **Object-level:** subject có quyền đối với report cụ thể không?
-- **Field-level:** subject có quyền nhận các cột chứa PII không?
-- **Tenant-level:** report có nằm trong đúng organizational boundary không?
-- **State-level:** report có ở trạng thái được xuất không?
+- **Function-level:** does the subject have permission to call `GET /reports/{id}` or `POST /reports/{id}/export`?
+- **Object-level:** does the subject have permission on that specific report?
+- **Field-level:** is the subject allowed to receive columns containing PII?
+- **Tenant-level:** does the report lie within the right organizational boundary?
+- **State-level:** is the report in an exportable state?
 
-Một endpoint đã được bảo vệ bằng role check vẫn có thể thất bại ở object/tenant/field.
+An endpoint already protected by role checks can still fail at object/tenant/field levels.
 
-### 9.2. Các đường dễ bỏ qua
+### 9.2. Commonly overlooked paths
 
-- `findById` thay vì query ràng buộc tenant.
-- Query list có filter tenant nhưng aggregation/count không có.
-- Cache key chỉ dùng resource ID mà không xét authorization context.
-- File export ghi vào bucket có ACL public hoặc URL dài hạn.
-- Background job nhận tenant từ payload mà không kiểm tra producer.
-- Batch endpoint chỉ kiểm tra quyền với item đầu.
-- WebSocket/subscription nhận event của tenant khác.
-- Reindex/search index lộ dữ liệu chưa được lọc theo policy.
+- `findById` instead of tenant-bound queries.
+- List queries filter by tenant, while aggregation/count queries omit it.
+- Cache keys use only resource ID without authorization context.
+- Export files written to buckets with public ACLs or long-lived URLs.
+- Background jobs read tenant from payload without verifying producer.
+- Batch endpoints check permission only on the first item.
+- WebSockets/subscriptions receive events from other tenants.
+- Reindexing/search indices expose unfiltered data bypassing policy.
 
-Requirement phải nêu **độ phủ các access paths**, không chỉ route giao diện chính.
+Requirements must state **coverage across access paths**, not just main UI routes.
 
-## 10. RBAC, ABAC, ReBAC và policy-based authorization
+## 10. RBAC, ABAC, ReBAC, and policy-based authorization
 
-Các mô hình quyền giúp biểu diễn requirements; chúng không tự là security objective.
+Authorization models help express requirements; they are not security objectives by themselves.
 
-| Mô hình | Cơ sở quyết định | Điểm mạnh | Rủi ro cần quản lý |
+| Model | Decision basis | Strengths | Risks to manage |
 | --- | --- | --- | --- |
-| **RBAC** | Role → permissions | Dễ quản trị chức năng ổn định | Role explosion, role quá rộng |
-| **ABAC** | Attributes subject/resource/action/environment | Thể hiện tenant, classification, context | Source integrity, stale/unknown attributes |
-| **ReBAC** | Quan hệ subject ↔ resource | Phù hợp ownership, team/case membership | Relationship graph và consistency |
-| **Policy-based** | Rule/decision theo policy version | Giám sát, kiểm thử và thay đổi tập trung | Policy drift, bypass PEP, failure behavior |
+| **RBAC** | Role → permissions | Easy to administer stable functions | Role explosion, overly broad roles |
+| **ABAC** | Subject/resource/action/environment attributes | Expresses tenant, classification, context | Source integrity, stale/unknown attributes |
+| **ReBAC** | Subject ↔ resource relationships | Fits ownership, team/case membership | Relationship graph and consistency |
+| **Policy-based** | Rules/decisions by policy version | Centralized monitoring, testing, and changes | Policy drift, PEP bypass, failure behavior |
 
-### 10.1. Viết requirement độc lập implementation
+### 10.1. Writing implementation-independent requirements
 
 Requirement:
 
-> Chỉ nhân viên được giao xử lý case C trong tenant T được xem tài liệu thuộc case C khi quyền còn hiệu lực.
+> Only staff assigned to handle case C in tenant T may view documents belonging to case C while the assignment remains active.
 
-Implementation có thể kết hợp role `CASE_AGENT` (RBAC), `tenantId` và classification (ABAC), quan hệ `assignedTo(case, user)` (ReBAC). Không cần cố viết một requirement chỉ bằng cụm “dùng RBAC”.
+Implementation can combine role `CASE_AGENT` (RBAC), `tenantId` and classification (ABAC), and `assignedTo(case, user)` relation (ReBAC). Avoid forcing a requirement to be written solely with the phrase "use RBAC".
 
-### 10.2. Policy precedence và conflict
+### 10.2. Policy precedence and conflicts
 
-Khi có allow chung nhưng deny do conflict of interest, requirement cần nêu thứ tự:
+When a general allow coexists with a conflict-of-interest deny, the requirement must specify ordering:
 
-> **AUTHZ-POL-001:** Rule deny thuộc SoD hoặc tenant isolation phải có ưu tiên hơn permit chung của role, trừ ngoại lệ có điều kiện được phê duyệt theo cơ chế được định nghĩa.
+> **AUTHZ-POL-001:** Deny rules under SoD or tenant isolation must take precedence over general role permits, barring conditional exceptions approved via the defined mechanism.
 
-Không nên để xung đột rule do thứ tự load hoặc tình cờ trong code quyết định.
+Rule conflicts must never be left to load order or accidental code behavior.
 
-### 10.3. Versioning và policy lifecycle
+### 10.3. Versioning and policy lifecycle
 
-Yêu cầu cần định nghĩa chủ sở hữu policy, quy trình approve, rollout, rollback, kiểm tra runtime version, sự kiện thay đổi và khả năng truy vết. **Một policy file trong Git không chứng minh bản được enforce tại production**.
+Requirements must define policy owners, approval workflows, rollouts, rollbacks, runtime version checks, change events, and traceability. **A policy file in Git does not prove which version is enforced in production**.
 
-## 11. Separation of duties và các ràng buộc nghiệp vụ
+## 11. Separation of duties and business constraints
 
-**Separation of duties (SoD)** yêu cầu phân tách những thao tác có thể gây xung đột lợi ích hoặc làm mất kiểm soát. Có hai dạng:
+**Separation of duties (SoD)** requires separating operations that could create conflicts of interest or defeat controls. Two forms exist:
 
-- **Static SoD:** cùng một chủ thể không được giữ một số nhóm quyền xung đột.
-- **Dynamic SoD:** có thể giữ các quyền nhưng không được thực hiện hai vai trò trái nhau **trên cùng giao dịch hoặc context**.
+- **Static SoD:** the same subject must not hold conflicting permission sets simultaneously.
+- **Dynamic SoD:** a subject may hold the permissions yet must not perform both conflicting roles **on the same transaction or context**.
 
 ### 11.1. Maker–Checker
 
-Các requirements ví dụ:
+Example requirements:
 
-> **AUTHZ-SOD-001:** Người tạo transfer không được phê duyệt chính transfer đó, kể cả khi có role approver.
+> **AUTHZ-SOD-001:** The transfer creator must not approve that same transfer, even when holding the approver role.
 
-> **AUTHZ-SOD-002:** Thay đổi `amount`, `beneficiary` hoặc `fundingAccount` sau phê duyệt phải làm vô hiệu quyết định phê duyệt cũ và yêu cầu xác minh lại theo policy trước khi execute.
+> **AUTHZ-SOD-002:** Modifying `amount`, `beneficiary`, or `fundingAccount` after approval must invalidate the prior approval decision and require re-verification per policy before execution.
 
-> **AUTHZ-SOD-003:** Thao tác approve chỉ được thực hiện khi transfer ở trạng thái `PENDING_APPROVAL`; mọi transition bất hợp lệ phải bị từ chối mà không gọi payment provider.
+> **AUTHZ-SOD-003:** Approval actions may execute only when the transfer is in `PENDING_APPROVAL` state; all invalid transitions must be denied without calling the payment provider.
 
-### 11.2. Vì sao role không đủ?
+### 11.2. Why roles alone are insufficient
 
-Một caller có cả `MAKER` và `APPROVER` có thể hợp lệ trong hệ thống nhỏ, nhưng **không được approve giao dịch do họ tạo**. Requirement phải kiểm tra relationship và transaction state, không chỉ danh sách role.
+A caller holding both `MAKER` and `APPROVER` may be valid in a small system, yet **must not approve a transaction they created**. Requirements must check relationships and transaction state, not just role lists.
 
-### 11.3. Admin và key management
+### 11.3. Admin and key management
 
-Tương tự, quyền sửa KMS policy khác quyền decrypt dữ liệu; người approve risk exception không nên tự cấp quyền cho chính mình khi cần independent approval. Yêu cầu SoD nên chỉ rõ **cặp quyền xung đột**, phạm vi và cách kiểm thử.
+Similarly, permission to modify KMS policy differs from decrypting data; a risk exception approver should not self-grant access when independent approval is required. SoD requirements should specify **conflicting permission pairs**, scope, and verification methods.
 
-## 12. Entitlement lifecycle: cấp, thay đổi và thu hồi quyền
+## 12. Entitlement lifecycle: granting, modifying, and revoking permissions
 
-Authorization không chỉ là kiểm tra runtime; quyền cũng cần vòng đời được quản trị.
+Authorization is not just runtime checks; permissions also require lifecycle governance.
 
-Các giai đoạn:
+Stages:
 
-1. Request quyền, nêu business justification.
-2. Xác định owner dữ liệu/tài nguyên và role.
-3. Phê duyệt theo mức risk/SoD.
-4. Provision quyền với scope và expiry rõ.
-5. Log change event và policy/role version.
-6. Review quyền định kỳ và khi chức năng thay đổi.
-7. Revoke khi offboarding, role change, incident hoặc hết hạn.
-8. Xác minh cache/session/job không tiếp tục dùng quyền ngoài giới hạn.
-9. Lưu evidence truy cập, approval và revocation.
-10. Retire quyền không còn dùng và kiểm tra privilege creep.
+1. Request access with business justification.
+2. Identify data/resource and role owners.
+3. Approve per risk level/SoD.
+4. Provision access with clear scope and expiry.
+5. Log change events and policy/role versions.
+6. Review access periodically and upon functional changes.
+7. Revoke upon offboarding, role change, incident, or expiry.
+8. Verify caches/sessions/jobs do not continue using out-of-bounds permissions.
+9. Retain access, approval, and revocation evidence.
+10. Retire unused permissions and check for privilege creep.
 
-### 12.1. Các requirement mẫu
+### 12.1. Sample requirements
 
-- **AUTHZ-LIFE-001:** Quyền admin production phải có business owner, justification, expiry và review phù hợp risk.
-- **AUTHZ-LIFE-002:** Thay đổi tenant membership hoặc role phải kích hoạt reevaluation/revocation theo latency mục tiêu được tổ chức phê duyệt.
-- **AUTHZ-LIFE-003:** Disabled subject hoặc compromised credential không được tiếp tục thực hiện action nhạy cảm sau thời điểm và trong giới hạn hệ thống đã quy định, có bằng chứng đo thời gian propagate.
-- **AUTHZ-LIFE-004:** Entitlements tồn tại không có owner hoặc quá hạn review phải được xử lý theo risk policy; không tự coi luôn hợp lệ.
+- **AUTHZ-LIFE-001:** Production admin permissions must have a business owner, justification, expiry, and risk-appropriate review.
+- **AUTHZ-LIFE-002:** Tenant membership or role changes must trigger reevaluation/revocation within organization-approved target latency.
+- **AUTHZ-LIFE-003:** Disabled subjects or compromised credentials must not continue executing sensitive actions past defined system bounds and limits, evidenced by propagation-time measurements.
+- **AUTHZ-LIFE-004:** Existing entitlements lacking owners or past review deadlines must be handled per risk policy rather than assumed permanently valid.
 
-### 12.2. Không đặt “ngay lập tức” nếu không định nghĩa được
+### 12.2. Do not mandate "immediately" if unmeasurable
 
-Một yêu cầu “thu hồi quyền ngay lập tức” khó đánh giá với token offline, cache, multi-region và async jobs. Nên quy định **độ trễ tối đa chấp nhận được cho loại tài nguyên/action**, đánh giá provider limitations và đo bằng tests.
+A requirement "revoke permissions immediately" is hard to evaluate with offline tokens, caches, multi-region setups, and async jobs. Specify **maximum tolerated delay per resource/action class**, evaluate provider limitations, and measure with tests.
 
-Nếu high-risk access bắt buộc chặn ngay, kiến trúc phải có session invalidation/introspection hoặc cơ chế phù hợp và chứng minh ở runtime.
+If high-risk access mandates immediate blocking, the architecture must include session invalidation/introspection or suitable mechanisms proven at runtime.
 
-## 13. Session, token và step-up authorization
+## 13. Sessions, tokens, and step-up authorization
 
-### 13.1. Token validation vẫn là tiền đề, không là quyền cuối
+### 13.1. Token validation is a prerequisite, not final permission
 
-Yêu cầu cần phân biệt:
+Requirements must distinguish:
 
-- Token có đúng issuer, audience, algorithm, signature, validity không?
-- Subject còn active và được phép dùng hệ thống không?
-- Token scopes có phù hợp target API/action không?
-- Resource owner/tenant/relationship có phù hợp không?
-- Session assurance có đáp ứng độ nhạy cảm của action không?
-- Quyền đã bị thu hồi hoặc context thay đổi chưa?
+- Does the token have valid issuer, audience, algorithm, signature, and validity period?
+- Is the subject still active and allowed to use the system?
+- Do token scopes match the target API/action?
+- Do resource owner/tenant/relationships match?
+- Does session assurance meet the action's sensitivity?
+- Were permissions revoked or did context change?
 
-### 13.2. Step-up và context-sensitive requirements
+### 13.2. Step-up and context-sensitive requirements
 
-Ví dụ:
+For example:
 
-> **AUTHZ-STEP-001:** Khi user yêu cầu export dữ liệu thuộc classification cao, hệ thống phải kiểm tra permission `REPORT_EXPORT_SENSITIVE`, purpose được duyệt và session authentication assurance/freshness theo baseline áp dụng; nếu chưa đạt, phải yêu cầu step-up hoặc từ chối trước khi xuất file.
+> **AUTHZ-STEP-001:** When a user requests exporting data of high classification, the system must check `REPORT_EXPORT_SENSITIVE` permission, approved purpose, and session authentication assurance/freshness per the applicable baseline; if unmet, require step-up or deny before exporting files.
 
-> **AUTHZ-STEP-002:** Chỉ phát hành download ticket sau khi kiểm tra quyền; ticket phải ràng buộc resource, subject hoặc delegated scope, expiry và audience theo threat model. Hành vi sau revocation phải được định nghĩa và kiểm thử.
+> **AUTHZ-STEP-002:** Issue download tickets only after authorization checks; tickets must bind resource, subject or delegated scope, expiry, and audience per threat model. Post-revocation behavior must be defined and tested.
 
-**Không cần MFA cho mọi lần đọc dữ liệu.** Yêu cầu là sử dụng assurance level tương xứng risk và kiểm soát session reuse.
+**MFA is not required for every data read.** The requirement is using assurance levels commensurate with risk and controlling session reuse.
 
-### 13.3. Token replay, confused scope và cached decisions
+### 13.3. Token replay, confused scope, and cached decisions
 
-- Token bearer có thể được replay nếu lộ; policy phải xét protection phù hợp.
-- Caching decision phải ràng buộc subject, action, resource, context, policy version; tránh reuse quyết định của tenant A cho B.
-- Chỉ dựa trên role claim trong token dài hạn có thể duy trì quyền sau offboarding.
-- Dùng access token không đúng audience là lỗi trust boundary.
-- Khi policy/risk đổi, cần invalidation hoặc re-evaluation theo SLO.
+- Bearer tokens can be replayed if leaked; policies must consider suitable protection.
+- Caching decisions must bind subject, action, resource, context, and policy version; avoid reusing tenant A's decision for B.
+- Relying solely on role claims inside long-lived tokens can preserve access after offboarding.
+- Using an access token with the wrong audience is a trust boundary failure.
+- When policy/risk changes, invalidation or re-evaluation per SLO is required.
 
-## 14. Machine/workload authorization và delegation
+## 14. Machine/workload authorization and delegation
 
-Một worker hoặc service account là **subject**, không phải kênh tin cậy mặc định.
+A worker or service account is a **subject**, not an implicitly trusted channel.
 
-### 14.1. Requirements cho service-to-service
+### 14.1. Service-to-service requirements
 
-> **AUTHZ-WL-001:** Chỉ workload identity đã được cấp permission phù hợp mới được gọi protected service action; network location hoặc việc có mTLS certificate hợp lệ không tự cấp mọi action.
+> **AUTHZ-WL-001:** Only workload identities granted appropriate permissions may invoke protected service actions; network location or possessing a valid mTLS certificate does not auto-grant all actions.
 
-> **AUTHZ-WL-002:** Workload chỉ được dùng tài nguyên, secrets, database schema, KMS operation trong scope purpose của service và environment.
+> **AUTHZ-WL-002:** Workloads may access only resources, secrets, database schemas, and KMS operations within their service purpose and environment scope.
 
-> **AUTHZ-WL-003:** Credential của workload phải có lifecycle, rotation/revocation và behavior khi hết hạn theo policy; không dùng shared identity quá rộng giữa unrelated services.
+> **AUTHZ-WL-003:** Workload credentials must have lifecycle, rotation/revocation, and expiration behavior per policy; do not share overly broad identities across unrelated services.
 
-### 14.2. Delegation: worker thay mặt user làm gì?
+### 14.2. Delegation: what does a worker do on a user's behalf?
 
-Khi API tạo job export, worker phải biết:
+When an API creates an export job, the worker must know:
 
-- Subject ban đầu và quyền đã được kiểm tra.
-- Action và resource được ủy quyền.
-- Tenant và allowed data fields.
-- Thời điểm/job expiry.
-- Thời điểm cần reauthorize nếu permissions đổi.
-- Integrity/provenance của job envelope.
-- Cách chặn replay, duplicate jobs và altered payload.
+- Original subject and verified permissions.
+- Authorized action and resource.
+- Tenant and allowed data fields.
+- Time/job expiry.
+- When to reauthorize if permissions change.
+- Integrity/provenance of the job envelope.
+- How to block replay, duplicate jobs, and altered payloads.
 
-Requirement minh họa:
+Illustrative requirement:
 
-> **AUTHZ-ASYNC-001:** Report worker chỉ được xuất dữ liệu theo một authorization context đã được phát hành bởi trusted producer, ràng buộc tenant/report/allowed fields và có thời hạn; job không hợp lệ, replay trái policy hoặc vượt scope phải bị từ chối, không tạo file.
+> **AUTHZ-ASYNC-001:** The report worker must export data only under an authorization context issued by a trusted producer, bound to tenant/report/allowed fields with an expiration; invalid jobs, policy-violating replays, or out-of-scope jobs must be rejected without creating files.
 
-### 14.3. Không chuyển toàn bộ quyền user qua service account
+### 14.3. Do not pass all user rights via a service account
 
-Nếu worker có quyền database toàn cục để “đơn giản hóa”, một queue message giả có thể lợi dụng worker truy cập data tenant khác. Cần least privilege, payload integrity, resource-scoped access và auditing. Không dùng “broker nằm trong private network” làm yêu cầu bảo mật đủ.
+If a worker holds global database permissions for "simplicity", a forged queue message can exploit the worker to access another tenant's data. Least privilege, payload integrity, resource-scoped access, and auditing are required. Never treat "the broker sits on a private network" as a sufficient security requirement.
 
-## 15. Privileged access, JIT và emergency exceptions
+## 15. Privileged access, JIT, and emergency exceptions
 
-Admin authorization thường có blast radius lớn. Cần quy định:
+Admin authorization typically carries a large blast radius. Specify:
 
-- Privileged identities riêng, purpose và owner.
-- Quyền admin tách khỏi data read/decrypt khi có thể.
-- Just-in-time access và expiry.
-- Approval/dual control cho hành động rủi ro cao.
-- Session assurance, device/context và command-level audit.
-- Thu hồi sau nhiệm vụ và access review định kỳ.
-- Break-glass với trigger, scope, alert và post-event review.
-- Tài khoản service/admin không mặc nhiên bypass tenant constraints.
+- Dedicated privileged identities, purpose, and owner.
+- Separation of admin rights from data read/decrypt wherever possible.
+- Just-in-time access and expiration.
+- Approval/dual control for high-risk actions.
+- Session assurance, device/context, and command-level auditing.
+- Post-task revocation and periodic access reviews.
+- Break-glass with triggers, scope, alerts, and post-event review.
+- Service/admin accounts do not implicitly bypass tenant constraints.
 
-### 15.1. Requirement mẫu
+### 15.1. Sample requirements
 
-> **AUTHZ-ADM-001:** Chỉ privileged principal có permission `MANAGE_PROD_POLICY` còn hiệu lực, session assurance đạt baseline và change approval phù hợp mới được thay policy production; mọi thay đổi phải lưu actor, policy version, reason/change ID và before/after metadata không chứa secret.
+> **AUTHZ-ADM-001:** Only privileged principals with active `MANAGE_PROD_POLICY` permission, baseline-compliant session assurance, and proper change approval may modify production policies; all changes must record actor, policy version, reason/change ID, and secret-free before/after metadata.
 
-> **AUTHZ-ADM-002:** Emergency access phải có incident reference, scope, expiry, monitoring và independent post-review; không được dùng như đường cấp quyền mặc định.
+> **AUTHZ-ADM-002:** Emergency access must have an incident reference, scope, expiry, monitoring, and independent post-review; it must not be used as a routine access path.
 
-### 15.2. Ngoại lệ không phải thiết kế chính
+### 15.2. Exceptions are not the primary design
 
-Một requirement dùng cụm “trừ khi là admin” mà không giới hạn loại admin/tenant/action có thể phá toàn bộ boundary. Mỗi ngoại lệ cần:
+A requirement using "unless admin" without constraining admin type/tenant/action can shatter the entire boundary. Every exception needs:
 
-- Business justification và risk owner.
-- Chủ thể, scope tài nguyên/hành động.
-- Điều kiện áp dụng và thời hạn.
-- Compensating controls, monitoring.
-- Test và evidence.
-- Cơ chế thu hồi và review lại.
+- Business justification and risk owner.
+- Subject and resource/action scope.
+- Applicability conditions and duration.
+- Compensating controls and monitoring.
+- Tests and evidence.
+- Revocation and re-review mechanism.
 
-## 16. Field-level, row-level và purpose-based authorization
+## 16. Field-level, row-level, and purpose-based authorization
 
-Một record chứa nhiều mức nhạy cảm:
+A single record contains multiple sensitivity levels:
 
-| Field/nhóm dữ liệu | Ví dụ | Requirement gợi ý |
+| Field/data group | Example | Suggested requirement |
 | --- | --- | --- |
-| Public metadata | Tên sản phẩm công khai | Có thể đọc theo policy public rõ |
-| Tenant business metadata | Trạng thái transfer, mã đối soát | Chỉ tenant/relationship phù hợp |
-| Personal data | Customer contact, email | Chỉ purpose và role có need-to-know |
-| Financial sensitive | Account identifiers, beneficiary | Masking/field selection theo action |
-| Credentials/secrets | API key, signing key | Không trả qua application DTO thông thường |
-| Audit evidence | Actor, risk decision, policy result | Chỉ assessor/authorized operator, retention và tamper protection |
+| Public metadata | Public product name | Readable under explicit public policy |
+| Tenant business metadata | Transfer status, reconciliation code | Only matching tenant/relationship |
+| Personal data | Customer contact, email | Only need-to-know purpose and role |
+| Financial sensitive | Account identifiers, beneficiary | Masking/field selection per action |
+| Credentials/secrets | API key, signing key | Never returned via normal application DTOs |
+| Audit evidence | Actor, risk decision, policy result | Assessors/authorized operators only, retention, and tamper protection |
 
-### 16.1. Requirement cho API response
+### 16.1. Requirement for API responses
 
-> **AUTHZ-DATA-001:** API phải trả về **chỉ những fields được policy cho phép** cho subject/resource/action hiện tại, kể cả các đường list, export, aggregation, search và download; không serialize nguyên database entity nếu chứa dữ liệu không được phép.
+> **AUTHZ-DATA-001:** APIs must return **only fields permitted by policy** for the current subject/resource/action, across list, export, aggregation, search, and download paths; never serialize raw database entities if they contain unpermitted data.
 
 ### 16.2. Purpose limitation
 
-Một employee được quyền nhìn số liệu để đối soát không mặc nhiên có quyền export PII cho marketing. Mục đích là một chiều policy, cần xác minh có nguồn và approval, không chỉ text parameter “purpose=approved” do client gửi.
+An employee authorized to view figures for reconciliation is not automatically authorized to export PII for marketing. Purpose is a policy dimension requiring verified sources and approvals, not just a client-sent `"purpose=approved"` text parameter.
 
 ### 16.3. Bulk operations
 
-Với bulk export/delete/update, requirement cần nêu:
+For bulk export/delete/update, requirements must state:
 
-- Xét quyền trên từng item hoặc tập hợp theo policy; một item được phép không kéo theo toàn bộ.
-- Không tạo partial unauthorized effects.
-- Khi có mixed-authorization batch, hành vi all-or-nothing hay partial-with-report phải được quy định.
-- Logging và response không tiết lộ items không được phép.
-- Retry/continuation token không mở rộng scope.
+- Per-item or set evaluation per policy; one permitted item does not authorize the whole batch.
+- No partial unauthorized side effects.
+- On mixed-authorization batches, define all-or-nothing vs. partial-with-report behavior.
+- Logging and responses must not disclose unauthorized items.
+- Retries/continuation tokens must not expand scope.
 
-## 17. Yêu cầu phân quyền theo điểm thực thi
+## 17. Authorization requirements by enforcement point
 
-Yêu cầu là kết quả bảo vệ tài nguyên, nên có thể cần nhiều enforcement points.
+Requirements represent resource protection outcomes, so multiple enforcement points may be required.
 
 ```mermaid
 flowchart LR
@@ -534,159 +534,159 @@ flowchart LR
     W --> AUD
 ```
 
-### 17.1. Chọn nơi enforce
+### 17.1. Choosing where to enforce
 
-| Boundary | Control có thể chọn | Requirement cần kiểm chứng |
+| Boundary | Candidate control | Requirement to verify |
 | --- | --- | --- |
-| Gateway | Authentication, coarse action scope | Client không vào route ngoài quyền |
-| Application service | Business authorization, SoD/state | Quyết định dựa đúng resource, action, context |
-| Data layer | Tenant/owner predicates, RLS nếu dùng | Không đọc/ghi rows ngoài scope |
-| Worker/job | Trusted producer, job scope, reauthorization | Không tạo side effects ngoài delegated scope |
-| Object storage | Scoped ticket/ACL, expiry | Không tải file bằng URL/identity sai |
-| Cloud admin | IAM, JIT, approval | Không sửa policy/key ngoài authorized role |
-| External provider | Service identity, signed callbacks | Không giả mạo webhook/response để vượt state/policy |
+| Gateway | Authentication, coarse action scope | Clients cannot enter out-of-scope routes |
+| Application service | Business authorization, SoD/state | Decisions reflect exact resource, action, context |
+| Data layer | Tenant/owner predicates, RLS if used | Never read/write rows outside scope |
+| Worker/job | Trusted producer, job scope, reauthorization | No side effects outside delegated scope |
+| Object storage | Scoped tickets/ACLs, expiry | Cannot download files with wrong URL/identity |
+| Cloud admin | IAM, JIT, approval | Cannot edit policies/keys outside authorized roles |
+| External provider | Service identity, signed callbacks | Cannot forge webhooks/responses to bypass state/policy |
 
-**Không đồng nghĩa phải xây cùng một authorization service cho mọi lớp**. Requirement được phân bổ cho controls khác nhau, nhưng cần kiểm tra tổng thể không có bypass.
+**This does not mean building an identical authorization service at every layer.** Requirements are allocated across different controls, yet overall checking must ensure no bypasses exist.
 
-### 17.2. Tránh TOCTOU
+### 17.2. Avoiding TOCTOU
 
-Nếu service kiểm tra quyền trước khi enqueue job nhưng job chạy sau nhiều giờ, context có thể đổi. Requirement cần nêu **khi nào phải re-check, job được giữ quyền tới đâu và điều kiện thu hồi**. Với transaction state, check và commit nên dùng cơ chế concurrency phù hợp.
+If a service checks permissions before enqueuing a job yet the job runs hours later, context may change. Requirements must specify **when to recheck, how long jobs retain authority, and revocation conditions**. For transaction states, checks and commits must use appropriate concurrency mechanisms.
 
-## 18. Hành vi khi từ chối: deny trước side effects
+## 18. Behavior on denial: deny before side effects
 
-Một yêu cầu phân quyền không hoàn chỉnh nếu chỉ nói “trả 403”.
+An authorization requirement is incomplete if it says only "return 403".
 
-### 18.1. Negative outcome cần quan sát
+### 18.1. Observable negative outcomes
 
-Khi deny:
+When denying:
 
-- Không thay đổi record/balance/permission.
-- Không tạo job, task, event hoặc export object trái quyền.
-- Không gọi external provider nếu hành động đó yêu cầu authorization.
-- Không cấp download ticket, signed URL, session hoặc token.
-- Không trả dữ liệu/resource metadata vượt scope.
-- Không ghi raw PII/secret vào log do exception.
-- Có audit decision phù hợp nếu policy yêu cầu, với actor, action, resource reference và reason code tối thiểu.
-- Response code/body không giúp suy đoán resource existence nếu threat model yêu cầu che giấu.
+- Do not modify records/balances/permissions.
+- Do not create unauthorized jobs, tasks, events, or export objects.
+- Do not invoke external providers if the action requires authorization.
+- Do not issue download tickets, signed URLs, sessions, or tokens.
+- Do not return out-of-scope data/resource metadata.
+- Do not write raw PII/secrets to logs due to exceptions.
+- Emit an appropriate audit decision if policy requires, with actor, action, resource reference, and minimal reason code.
+- Response codes/bodies must not leak resource existence if the threat model requires hiding it.
 
-### 18.2. 401, 403 và 404
+### 18.2. 401, 403, and 404
 
-Trong HTTP API, `401` thường dùng khi request thiếu/không đáp ứng authentication; `403` cho quyền bị từ chối. Có thể dùng `404` để tránh tiết lộ resource tồn tại trong các trường hợp phù hợp. **Không hard-code quy tắc “luôn dùng 404”** mà cần xác định API contract, privacy requirements và logging.
+In HTTP APIs, `401` usually indicates missing/unmet authentication; `403` indicates denied authorization. `404` may be used to avoid revealing resource existence where appropriate. **Do not hard-code a rule "always use 404"**; define API contracts, privacy requirements, and logging.
 
-### 18.3. Hành vi challenge và step-up
+### 18.3. Challenge and step-up behavior
 
-Nếu requirement cho phép step-up, client cần biết cách hoàn thành mà không làm lộ chính sách nội bộ quá mức. Step-up không được xảy ra **sau khi** tạo transfer hoặc export đã yêu cầu quyền.
+If a requirement allows step-up, the client must know how to complete it without exposing excessive internal policy details. Step-up must never happen **after** creating a transfer or export that already required authorization.
 
-## 19. Failure behavior, revocation latency và consistency
+## 19. Failure behavior, revocation latency, and consistency
 
-Requirements phải bao phủ trạng thái bất thường:
+Requirements must cover abnormal states:
 
-| Tình huống | Rủi ro | Requirement dạng outcome |
+| Scenario | Risk | Outcome-based requirement |
 | --- | --- | --- |
-| Policy engine timeout | Fallback permit | Không cho action nhạy cảm khi thiếu quyết định đáng tin |
-| Identity provider unavailable | Không cập nhật danh tính | Phân loại hành động có thể restricted/deny |
-| Resource attributes missing | Resource scope không rõ | Không coi thiếu tenant/owner là public |
-| Cache giữ permission cũ | Revoked user còn quyền | Độ trễ được quy định và kiểm thử |
-| Policy version drift | Cluster decisions không nhất quán | Version trace, alert và controlled rollout |
-| Client claims bị sửa | Nâng quyền | Không tin nguồn client cho authoritative attributes |
-| Concurrent state changes | Approve/cancel trái điều kiện | Atomic state/authorization check theo thiết kế |
-| Job chạy sau revocation | Side effect trái quyền | Re-check hoặc delegated authorization semantics rõ |
-| Audit pipeline outage | Mất evidence | Xác định buffering/alert/gap và release treatment |
-| Backup/restore quyền cũ | Privilege resurrection | Reconcile IAM/policy state và test restore |
+| Policy engine timeout | Fallback permit | Disallow sensitive actions when a trusted decision is missing |
+| Identity provider unavailable | Unupdated identities | Classify actions that may restrict/deny |
+| Resource attributes missing | Unclear resource scope | Never treat missing tenant/owner as public |
+| Cache retains stale permissions | Revoked user retains access | Delay bounded and tested |
+| Policy version drift | Inconsistent cluster decisions | Version tracing, alerts, and controlled rollout |
+| Client claims modified | Privilege escalation | Never trust client sources for authoritative attributes |
+| Concurrent state changes | Out-of-condition approve/cancel | Atomic state/authorization checks per design |
+| Job runs after revocation | Unauthorized side effects | Explicit recheck or delegated authorization semantics |
+| Audit pipeline outage | Evidence loss | Define buffering/alerts/gaps and release treatment |
+| Backup/restore old rights | Privilege resurrection | Reconcile IAM/policy state and test restores |
 
-### 19.1. Không biến availability thành quyền truy cập
+### 19.1. Do not turn availability into unauthorized access
 
-Ví dụ nếu permission service hỏng, hệ thống có thể phục vụ public help page hoặc trả status không nhạy cảm, nhưng không được mặc nhiên cho phép chuyển tiền, export PII hoặc thay KMS key policy.
+For example, if the permission service fails, the system may serve public help pages or return non-sensitive status, yet must not default-allow money transfers, PII exports, or KMS key policy edits.
 
-### 19.2. Quyền còn hiệu lực bao lâu?
+### 19.2. How long do permissions remain valid?
 
-Một requirement nên nêu **max tolerated stale authorization window** theo mức độ rủi ro; có thể khác giữa đọc dashboard và phê duyệt payout. Không bịa một SLO “5 giây” dùng chung; owner cần xác định theo threat model, token architecture và khả năng triển khai.
+A requirement should state a **max tolerated stale authorization window** by risk level; this may differ between reading a dashboard and approving a payout. Do not invent a universal "5 seconds" SLO; owners must set it based on threat model, token architecture, and implementation feasibility.
 
-### 19.3. Ghi rõ exceptions
+### 19.3. Explicitly document exceptions
 
-Nếu cần offline authorization cache hoặc degraded mode, phải có allowlist action/resource, TTL, audit, owner, monitoring và recovery behavior. “Trong trường hợp lỗi thì bỏ qua xác minh” không phải đặc tả chấp nhận được cho dữ liệu nhạy cảm.
+If an offline authorization cache or degraded mode is needed, it must have an action/resource allowlist, TTL, audit, owner, monitoring, and recovery behavior. "On error, skip verification" is never an acceptable specification for sensitive data.
 
-## 20. Đặc tả Policy Decision và Policy Enforcement
+## 20. Specifying Policy Decision and Policy Enforcement
 
-Requirements nên nói rõ **quyết định phân quyền được tính ở đâu, thực thi ở đâu và phụ thuộc nguồn thông tin nào**. Mô hình logic:
+Requirements should clarify **where authorization decisions are computed, where they are enforced, and which information sources they depend on**. Logical model:
 
-- **PDP/Policy Engine:** quyết định dựa trên attributes và policy.
-- **PIP:** nguồn attributes về user/workload/resource/context.
-- **PEP:** enforcement tại API, service, data layer, worker, gateway hoặc một access boundary khác.
-- **Policy administration:** cấp, thay, phê duyệt và triển khai policy.
+- **PDP/Policy Engine:** decides based on attributes and policy.
+- **PIP:** attribute sources for user/workload/resource/context.
+- **PEP:** enforcement at API, service, data layer, worker, gateway, or other access boundaries.
+- **Policy administration:** issuing, modifying, approving, and deploying policies.
 
-Các vai trò logic có thể được triển khai tập trung hoặc phân tán. Requirement không cần bắt buộc từng service gọi network PDP nếu một thư viện và local policy cache đáp ứng các thuộc tính bảo mật cần thiết.
+Logical roles can be deployed centrally or distributed. Requirements need not force every service to call a network PDP if a library and local policy cache satisfy the required security properties.
 
-### 20.1. Các yêu cầu quan trọng
+### 20.1. Key requirements
 
-> **AUTHZ-PDP-001:** Mọi quyết định authorization cho protected action phải dựa trên policy version đã được phê duyệt, các thuộc tính có nguồn tin cậy và resource state có liên quan; quyết định phải được enforce trước side effects.
+> **AUTHZ-PDP-001:** Every authorization decision for a protected action must rely on an approved policy version, trusted attribute sources, and relevant resource state; the decision must be enforced prior to side effects.
 
-> **AUTHZ-PEP-001:** Tất cả paths đã được nhận diện dẫn tới protected resource phải có enforcement tương ứng; direct database/object access, legacy API và worker entry points không được mặc nhiên kế thừa sự bảo vệ của public gateway.
+> **AUTHZ-PEP-001:** All identified paths reaching a protected resource must have corresponding enforcement; direct database/object access, legacy APIs, and worker entry points must not implicitly inherit protection from the public gateway.
 
-> **AUTHZ-PEP-002:** Nếu decision là `deny` hoặc `indeterminate` và không có degraded mode được phê duyệt, hệ thống không được thực hiện protected action.
+> **AUTHZ-PEP-002:** If the decision is `deny` or `indeterminate` without an approved degraded mode, the system must not execute the protected action.
 
-> **AUTHZ-POL-002:** Policy deployment phải có version/owner/approval và khả năng đối chiếu bản active trên từng PEP với bản đã kiểm thử.
+> **AUTHZ-POL-002:** Policy deployments must have version/owner/approval and the ability to reconcile active versions on each PEP against tested versions.
 
-### 20.2. Obligations và context của quyết định
+### 20.2. Decision obligations and context
 
-Một quyết định không chỉ là boolean. Có thể kèm điều kiện:
+A decision is not always a bare boolean. It may carry conditions:
 
-- Chỉ trả selected fields.
-- Yêu cầu xác minh mạnh hơn.
-- Chỉ cho đọc, không export.
-- Yêu cầu approval thứ hai.
-- Giới hạn quota/rate hoặc thời gian.
-- Mask một số trường.
-- Ghi audit event hoặc yêu cầu justification.
+- Return only selected fields.
+- Require stronger verification.
+- Allow read only, no export.
+- Require a second approval.
+- Limit quota/rate or duration.
+- Mask certain fields.
+- Emit an audit event or require justification.
 
-Reviewer phải kiểm tra **PEP thực thi nghĩa vụ** chứ không chỉ nhận `PERMIT`. Nếu PDP trả “chỉ cho xem 3 cột” nhưng service trả nguyên object, requirement field-level vẫn thất bại.
+Reviewers must verify **the PEP enforces obligations**, not merely receives `PERMIT`. If the PDP returns "show only 3 columns" yet the service returns the whole object, the field-level requirement still fails.
 
-## 21. Requirement catalog: ID, ownership và phân cấp
+## 21. Requirement catalog: ID, ownership, and hierarchy
 
-Một nhóm security requirements được quản trị bằng danh mục có ID ổn định.
+A security requirements set is governed via a catalog with stable IDs.
 
-Ví dụ phân cấp:
+Example hierarchy:
 
-- **AUTHZ-BASE:** chính sách nền tảng, deny by default, complete mediation.
+- **AUTHZ-BASE:** foundational policies, deny by default, complete mediation.
 - **AUTHZ-TEN:** tenant/owner/resource isolation.
-- **AUTHZ-FUNC:** hành động/quyền chức năng.
-- **AUTHZ-SOD:** separation of duties và workflow state.
-- **AUTHZ-DATA:** field-level, purpose, export và masking.
-- **AUTHZ-LIFE:** entitlement lifecycle và revocation.
-- **AUTHZ-WL:** workload/service/delegation.
+- **AUTHZ-FUNC:** functional actions/permissions.
+- **AUTHZ-SOD:** separation of duties and workflow state.
+- **AUTHZ-DATA:** field-level, purpose, export, and masking.
+- **AUTHZ-LIFE:** entitlement lifecycle and revocation.
+- **AUTHZ-WL:** workloads/services/delegation.
 - **AUTHZ-ADM:** admin/JIT/emergency.
-- **AUTHZ-FAIL:** outages, stale signals và consistency.
+- **AUTHZ-FAIL:** outages, stale signals, and consistency.
 - **AUTHZ-AUD:** decision/enforcement evidence.
-- **AUTHZ-OPS:** review, monitoring và runtime effectiveness.
+- **AUTHZ-OPS:** review, monitoring, and runtime effectiveness.
 
-### 21.1. Mẫu metadata
+### 21.1. Metadata template
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| Requirement ID | Định danh không đổi khi chỉnh câu chữ | `AUTHZ-TEN-004` |
-| Statement | Một hoặc nhiều nghĩa vụ có thể kiểm tra | “MUST deny cross-tenant report access” |
+| Requirement ID | Identifier invariant under editorial edits | `AUTHZ-TEN-004` |
+| Statement | One or more verifiable obligations | "MUST deny cross-tenant report access" |
 | Rationale | Risk/business objective | `RISK-CROSS-TENANT-01` |
-| Data/asset | Loại tài nguyên, classification | `financial-report / confidential` |
+| Data/asset | Resource type, classification | `financial-report / confidential` |
 | Scope | Services, paths, clients, environments | `report-api, worker, object store` |
 | Sources | Policy, threat model, data owner | `SEC-POL-ACCESS-v3` |
-| Priority | Theo risk và impact | High |
-| Owner/approver | Ai quyết định yêu cầu và chấp nhận risk | Data owner + security owner |
+| Priority | By risk and impact | High |
+| Owner/approver | Who decides requirements and accepts risk | Data owner + security owner |
 | Verification method | Test/review/inspection/monitoring | `AUTHZ-NEG-07` |
-| Evidence | Report/log/approval và provenance | CI run ID, build digest |
+| Evidence | Report/log/approval and provenance | CI run ID, build digest |
 | State | Draft/approved/implemented/verified | `approved` |
-| Version/change reason | Kiểm soát lịch sử requirement | `v2 — export path added` |
+| Version/change reason | History control of requirements | `v2 — export path added` |
 | Exceptions | Scope, expiry, risk decision | Exception reference |
 
-### 21.2. Không biến yêu cầu thành danh sách role thiếu ngữ cảnh
+### 21.2. Do not turn requirements into contextless role lists
 
-Catalog gồm 200 quyền `CAN_READ_X` chưa chắc đủ. Cần liên kết mỗi role/permission với resource types, owner boundaries, actions, conditions, state và test oracles.
+A catalog of 200 `CAN_READ_X` permissions may still be insufficient. Every role/permission must link to resource types, owner boundaries, actions, conditions, states, and test oracles.
 
-## 22. Traceability: nối risk với evidence
+## 22. Traceability: connecting risks to evidence
 
-Security assurance cần trả lời hai câu hỏi:
+Security assurance must answer two questions:
 
-1. **Coverage:** những rủi ro trọng yếu nào có yêu cầu và controls tương ứng?
-2. **Effectiveness:** controls có hoạt động và bằng chứng có đủ để hỗ trợ claim không?
+1. **Coverage:** which critical risks have corresponding requirements and controls?
+2. **Effectiveness:** do controls operate, and does evidence sufficiently support the claim?
 
 ```mermaid
 flowchart TD
@@ -701,40 +701,40 @@ flowchart TD
     FIND -. "Change / Retest" .-> REQ
 ```
 
-### 22.1. Ma trận risk–requirement–control–test–evidence
+### 22.1. Risk–requirement–control–test–evidence matrix
 
 | Risk scenario | Requirement | Control implementation | Verification | Evidence |
 | --- | --- | --- | --- | --- |
-| Authenticated user đọc tenant khác | `AUTHZ-TEN-001` | Service policy + tenant query predicate | Cross-tenant negative test | Repository review, integration report |
-| User xem field PII không có need-to-know | `AUTHZ-DATA-001` | Field projection/serialization policy | Role/field matrix test | API response snapshot đã redact |
-| Maker tự approve | `AUTHZ-SOD-001` | Creator/approver relation check | Maker-checker negative test | Workflow integration run |
-| Privileged permission không hết hạn | `AUTHZ-LIFE-001` | JIT entitlement + expiry scheduler | Expiration/revocation test | IAM change log, test |
-| Worker export quá scope | `AUTHZ-ASYNC-001` | Signed/verified job context và worker policy | Forged/replayed job test | Queue/worker audit trace |
-| Policy outage cho phép bừa | `AUTHZ-BASE-001` | Safe failure behavior | Fault injection | Failure test result |
+| Authenticated user reads another tenant | `AUTHZ-TEN-001` | Service policy + tenant query predicate | Cross-tenant negative test | Repository review, integration report |
+| User views PII fields without need-to-know | `AUTHZ-DATA-001` | Field projection/serialization policy | Role/field matrix test | Redacted API response snapshot |
+| Maker self-approves | `AUTHZ-SOD-001` | Creator/approver relation check | Maker-checker negative test | Workflow integration run |
+| Privileged permission never expires | `AUTHZ-LIFE-001` | JIT entitlement + expiry scheduler | Expiration/revocation test | IAM change log, test |
+| Worker exports beyond scope | `AUTHZ-ASYNC-001` | Signed/verified job context and worker policy | Forged/replayed job test | Queue/worker audit trace |
+| Policy outage permits blindly | `AUTHZ-BASE-001` | Safe failure behavior | Fault injection | Failure test result |
 | Direct object URL bypass | `AUTHZ-TEN-004` | Scoped ticket/object ACL | Unauthorized download test | Storage policy test |
-| Role change chưa revoke | `AUTHZ-LIFE-002` | Token/session invalidation | Revocation propagation test | Runtime timestamps |
-| Admin tự cấp quyền | `AUTHZ-ADM-001` | SoD/approval workflow | Self-grant negative test | Policy change audit |
+| Role change not revoked | `AUTHZ-LIFE-002` | Token/session invalidation | Revocation propagation test | Runtime timestamps |
+| Admin self-grants permissions | `AUTHZ-ADM-001` | SoD/approval workflow | Self-grant negative test | Policy change audit |
 
-### 22.2. Truy vết nhiều–nhiều
+### 22.2. Many-to-many traceability
 
-Một requirement có thể được hiện thực bằng nhiều controls. Một test có thể hỗ trợ nhiều claims nhưng không nên suy luận vượt phạm vi. Ví dụ test REST endpoint chưa chứng minh đường Kafka consumer, gRPC admin API hoặc object store không bị bypass.
+One requirement may be realized by multiple controls. One test may support multiple claims, yet must not be extrapolated beyond scope. For example, testing a REST endpoint does not prove Kafka consumers, gRPC admin APIs, or object stores cannot be bypassed.
 
-### 22.3. Khoảng trống coverage
+### 22.3. Coverage gaps
 
-Các tình trạng cần báo rõ:
+Conditions requiring explicit reporting:
 
-- **Unmapped risk:** risk chưa có requirement.
-- **Unimplemented requirement:** đã approve nhưng chưa có control.
-- **Untested control:** có code/config nhưng không có verification.
-- **Stale evidence:** test áp dụng build/policy cũ.
-- **Unverified access path:** một consumer hoặc legacy route ngoài test scope.
-- **Open/accepted exception:** risk còn tồn tại, cần owner và expiry.
+- **Unmapped risk:** risk without a requirement.
+- **Unimplemented requirement:** approved yet lacking controls.
+- **Untested control:** code/config exists without verification.
+- **Stale evidence:** tests apply to old builds/policies.
+- **Unverified access path:** a consumer or legacy route outside test scope.
+- **Open/accepted exception:** risk still exists, needing owner and expiry.
 
-## 23. Acceptance criteria phải bao gồm hành vi “không được phép”
+## 23. Acceptance criteria must include "disallowed" behaviors
 
-Một requirement không đầy đủ nếu chỉ có trường hợp hợp lệ.
+A requirement is incomplete if it specifies only valid cases.
 
-### 23.1. Mẫu Given–When–Then
+### 23.1. Given–When–Then template
 
 ```text
 Given: subject, credential/session, tenant/role/relationships,
@@ -748,33 +748,33 @@ Then:
   - behavior remains correct under specified failure or retry
 ```
 
-### 23.2. Quy tắc định nghĩa oracle
+### 23.2. Rules for defining the oracle
 
-**Test oracle** là tiêu chí để quyết định test pass hay fail. Với authorization phải kiểm tra:
+A **test oracle** is the criterion determining test pass or fail. For authorization, verify:
 
-- **Preconditions thật:** token còn hiệu lực, resource tồn tại, trạng thái đúng, role đúng.
-- **Đúng boundary:** test đi qua path đang đánh giá, không bị authn chặn trước làm sai kết luận.
-- **Đúng decision:** permit/deny hoặc challenge.
-- **Không side effects:** DB, broker, cache, external provider, object storage.
-- **Không leakage:** body, headers, metadata, logs và timing khi relevant.
-- **Correct scope:** field/resource/tenant chính xác.
-- **Correct provenance:** build/policy/environment đang đánh giá.
+- **Real preconditions:** token valid, resource exists, right state, right role.
+- **Exact boundary:** test traverses the path under evaluation rather than failing earlier in AuthN and skewing conclusions.
+- **Exact decision:** permit/deny or challenge.
+- **No side effects:** DB, broker, cache, external provider, object storage.
+- **No leakage:** body, headers, metadata, logs, and timing when relevant.
+- **Correct scope:** accurate fields/resources/tenants.
+- **Correct provenance:** build/policy/environment under evaluation.
 
-### 23.3. Negative test có giá trị
+### 23.3. Meaningful negative tests
 
-BOLA test phải dùng **token hợp lệ tenant A** yêu cầu **resource đang tồn tại của tenant B**. Nếu token không hợp lệ, test chỉ chứng minh authentication. Nếu resource B không tồn tại, response `404` không chứng minh tenant authorization.
+BOLA tests must use a **valid tenant A token** requesting an **existing resource of tenant B**. If the token is invalid, the test proves only authentication. If resource B does not exist, a `404` response does not prove tenant authorization.
 
-### 23.4. Acceptance criteria cho policy exception
+### 23.4. Acceptance criteria for policy exceptions
 
-Nếu requirement có exception, test phải chứng minh:
+If a requirement has an exception, tests must prove:
 
-- Ngoại lệ chỉ có hiệu lực đúng subject/resource/action/period.
-- Không mở rộng sang tenant hoặc resource khác.
-- Hết hạn tự thu hồi.
-- Có alert và audit/approval cần thiết.
-- Người không đủ thẩm quyền không thể tự tạo ngoại lệ.
+- The exception applies solely to the exact subject/resource/action/period.
+- It does not expand to other tenants or resources.
+- It auto-revokes upon expiration.
+- Required alerts and audit/approvals occur.
+- Insufficiently authorized personnel cannot self-create exceptions.
 
-## 24. Ví dụ BDD: báo cáo giao dịch theo tenant
+## 24. BDD example: tenant-scoped transaction reporting
 
 ```gherkin
 Feature: Tenant-scoped report authorization
@@ -816,16 +816,16 @@ Feature: Tenant-scoped report authorization
     And does not issue an export file or ticket
 ```
 
-Kịch bản trên là **minh họa**, phải điều chỉnh policy hiện hành, environment và các action cụ thể trước khi dùng làm acceptance suite chính thức.
+The scenarios above are **illustrative** and must be tailored to active policies, environments, and concrete actions before serving as a formal acceptance suite.
 
-## 25. Java/Spring Boot: từ requirement tới code dễ sai
+## 25. Java/Spring Boot: from requirement to error-prone code
 
-Giả định ứng dụng nhiều tenant, mỗi report có `tenantId` và `ownerId`. Gateway đã xác thực JWT và route có role `REPORT_VIEW`.
+Assume a multi-tenant app where each report has `tenantId` and `ownerId`. The gateway has validated the JWT and the route checks role `REPORT_VIEW`.
 
-### 25.1. Ví dụ không an toàn
+### 25.1. Unsafe example
 
 ```java
-// Ví dụ không an toàn để phân tích: không dùng ở production.
+// Unsafe example for analysis: do not use in production.
 @GetMapping("/api/reports/{id}")
 @PreAuthorize("hasAuthority('REPORT_VIEW')")
 public ReportDto getReport(@PathVariable UUID id) {
@@ -835,24 +835,24 @@ public ReportDto getReport(@PathVariable UUID id) {
 }
 ```
 
-Tại sao chưa đủ:
+Why this is insufficient:
 
-1. `@PreAuthorize` chỉ xác minh function-level authority.
-2. `findById(id)` không ràng buộc resource owner/tenant.
-3. User ở tenant B có `REPORT_VIEW` có thể suy đoán ID report A.
-4. `ReportDto.from` có thể trả field nhạy cảm không tương ứng quyền.
-5. Không nêu policy cho report state, purpose và field access.
-6. Không bảo vệ download/export/worker alternative paths.
+1. `@PreAuthorize` verifies only function-level authority.
+2. `findById(id)` does not bind resource owner/tenant.
+3. A tenant B user with `REPORT_VIEW` can guess report A's ID.
+4. `ReportDto.from` may return sensitive fields beyond the caller's permissions.
+5. No policy is stated for report state, purpose, and field access.
+6. Alternate download/export/worker paths remain unprotected.
 
-Đó là ví dụ điển hình **authentication hợp lệ, quyền chức năng có nhưng object authorization thiếu**.
+This is a classic example of **valid authentication and function-level role present, yet object authorization missing**.
 
-### 25.2. Điều quan trọng trong yêu cầu
+### 25.2. What matters in the requirement
 
-Nên viết: “Chủ thể chỉ được nhận report thuộc tenant và permission scope được cấp” thay vì “endpoint phải có annotation `@PreAuthorize`”. Annotation có thể là một phần implementation, nhưng không là tiêu chí đủ để nghiệm thu business objective.
+Write: "Subjects may receive only reports belonging to their granted tenant and permission scope" rather than "endpoints must have the `@PreAuthorize` annotation". An annotation may be part of implementation, yet is insufficient as acceptance criteria for the business objective.
 
-## 26. Java/Spring Boot: mẫu enforcement đa lớp
+## 26. Java/Spring Boot: multi-layer enforcement pattern
 
-Ví dụ pseudocode có thể diễn đạt mapping requirement. Các interface/record dưới đây là abstraction minh họa, không phải API mặc định của Spring Security.
+Pseudocode illustrating requirement mapping. The interfaces/records below are illustrative abstractions, not default Spring Security APIs.
 
 ```java
 public record VerifiedSubject(
@@ -887,7 +887,7 @@ public record AuthorizationResult(
 }
 ```
 
-### 26.1. Service implementation minh họa
+### 26.1. Illustrative service implementation
 
 ```java
 @Service
@@ -909,11 +909,11 @@ public final class ReportAccessService {
             VerifiedSubject caller,
             UUID reportId) {
 
-        // Lấy metadata từ server-side trusted store.
+        // Retrieve metadata from a server-side trusted store.
         ResourceContext resource = reports.loadMetadata(reportId)
             .orElseThrow(NotFoundException::new);
 
-        // Chủ thể không được tự chọn tenant từ request.
+        // Caller cannot choose tenant from the request.
         if (!caller.tenantId().equals(resource.tenantId())) {
             audit.recordDenied(caller.subjectId(),
                 reportId, "TENANT_MISMATCH");
@@ -929,8 +929,8 @@ public final class ReportAccessService {
             throw new AccessDeniedException("Access denied");
         }
 
-        // Không chỉ dựa vào policy ở gateway; ràng buộc tenant
-        // tại data query và giới hạn projection theo quyết định.
+        // Do not rely solely on gateway policy; bind tenant
+        // in data queries and restrict projections per decision.
         return reports.loadAuthorizedView(
                 reportId,
                 caller.tenantId(),
@@ -940,24 +940,24 @@ public final class ReportAccessService {
 }
 ```
 
-**Quan trọng:** Ví dụ chỉ để giảng giải. Code production còn cần xử lý null/invalid claims, authoritative resource owner, authorization cache/version, TOCTOU, timeout, privacy-safe error/logging, query projections, race và test trên schema thực. Giữa `loadMetadata` và `loadAuthorizedView`, resource có thể đổi tenant/state; cần ràng buộc/kiểm tra lại bằng transaction, version hoặc atomic predicate thích hợp. Không đưa `allowedFields` vào dynamic SQL identifier bằng string concatenation; phải dùng allowlisted projection.
+**Important:** This example is purely pedagogical. Production code must also handle null/invalid claims, authoritative resource owners, authorization cache/version, TOCTOU, timeouts, privacy-safe errors/logging, query projections, races, and tests against real schemas. Between `loadMetadata` and `loadAuthorizedView`, a resource's tenant/state could change; bind/recheck via transactions, versions, or appropriate atomic predicates. Never insert `allowedFields` into dynamic SQL identifiers via string concatenation; use allowlisted projections.
 
-### 26.2. Từ code quay lại nghiệm thu
+### 26.2. From code back to acceptance
 
-Test phải xác minh:
+Tests must verify:
 
-- Caller thuộc tenant A đọc report A khi đủ role/policy.
-- Caller thuộc tenant B nhưng có cùng role không đọc được A.
-- Resource state bị khóa thì action liên quan bị từ chối.
-- User chỉ có `REPORT_VIEW` không được export.
-- Field nhạy cảm không có trong response nếu policy không cho.
-- Khi thiếu policy decision hoặc sai version, hành vi an toàn.
-- Metadata, cache và async paths không tạo bypass.
-- Audit ghi reason code/correlation ID, không chứa raw token hoặc dữ liệu report.
+- Tenant A caller reads report A when role/policy suffices.
+- Tenant B caller with the same role cannot read A.
+- When resource state is locked, related actions are denied.
+- A user with only `REPORT_VIEW` cannot export.
+- Sensitive fields are absent from responses if disallowed by policy.
+- When policy decisions are missing or versions mismatch, behavior is safe.
+- Metadata, caches, and async paths create no bypasses.
+- Audit records reason codes/correlation IDs without raw tokens or report data.
 
-## 27. Mẫu YAML requirement catalog
+## 27. YAML requirement catalog template
 
-Mẫu dưới đây là cấu trúc **minh họa học thuật**, không phải YAML trạng thái bài học và cũng không khẳng định đã triển khai các controls.
+The template below is an **academic illustration**, not lesson status YAML and does not assert controls are implemented.
 
 ```yaml
 security_requirements:
@@ -1038,151 +1038,151 @@ security_requirements:
     - "New service, export or third-party integration"
 ```
 
-Khi thiết kế hệ thống thực, nên tách requirement catalog và runtime policy artifacts, cùng traceability IDs; không coi YAML mô tả requirement là policy đã được enforcement.
+When designing real systems, separate the requirement catalog from runtime policy artifacts alongside traceability IDs; never treat YAML describing requirements as an enforced policy.
 
-## 28. Ma trận kiểm thử authorization cho assurance
+## 28. Authorization test matrix for assurance
 
-| Test ID | Preconditions | Hành động | Expected authorization | Additional assertion |
+| Test ID | Preconditions | Action | Expected authorization | Additional assertion |
 | --- | --- | --- | --- | --- |
-| AUTHZ-T01 | Alice thuộc tenant A, có `REPORT_VIEW`, R1 thuộc A | GET R1 | Permit | Chỉ allowed fields |
-| AUTHZ-T02 | Bob thuộc tenant B, có `REPORT_VIEW`, R1 thuộc A | GET R1 | Deny | Không leak metadata |
-| AUTHZ-T03 | Alice có `REPORT_VIEW` nhưng không có `REPORT_EXPORT` | POST export R1 | Deny | Không job/object |
-| AUTHZ-T04 | User không authentication | GET protected R1 | Reject | Không data |
-| AUTHZ-T05 | Resource không tồn tại | GET unknown ID | Theo API contract | Không suy luận resource khác |
-| AUTHZ-T06 | Alice còn token nhưng permission đã revoke | Export sau revocation bound | Deny | Có evidence propagation |
-| AUTHZ-T07 | Token hợp lệ nhưng sai audience | GET R1 | Reject | Không execute handler |
-| AUTHZ-T08 | Batch gồm R1 của A và R2 của B | Bulk export | Theo bulk policy | Không xuất R2 |
-| AUTHZ-T09 | Worker nhận payload từ producer không được phép | Process export job | Deny | Không tạo file |
-| AUTHZ-T10 | Download ticket bị copy sang identity khác | Download object | Deny theo binding | Không có data |
-| AUTHZ-T11 | User tạo transfer đồng thời tự approve | Approve | Deny | State unchanged |
-| AUTHZ-T12 | Approved transfer bị đổi amount | Execute | Deny/reapprove | Không gọi provider |
-| AUTHZ-T13 | Policy engine timeout | Export PII | Safe failure | Không side effect |
-| AUTHZ-T14 | Resource tenant thay đổi giữa read và write | Update/report | Theo atomic policy | Không vượt tenant |
-| AUTHZ-T15 | Privileged role hết hạn | Change IAM policy | Deny | Audit expiration |
-| AUTHZ-T16 | Admin dùng emergency permission đúng hạn/scope | Authorized emergency action | Permit có điều kiện | Alert, reason/expiry |
-| AUTHZ-T17 | Emergency permission quá hạn | Same action | Deny | Không bypass |
-| AUTHZ-T18 | Policy version drift giữa 2 instances | Same protected action | Không có unsafe permit | Alert + version trace |
-| AUTHZ-T19 | Claim `isAdmin=true` do client tự thêm | Assign role | Deny | Source validation |
-| AUTHZ-T20 | API response có field PII không được cấp | View record | Permit only fields | DTO projection |
-| AUTHZ-T21 | Queue retry/duplicate same job | Export/execute once | Theo idempotency policy | Không duplicate effect |
-| AUTHZ-T22 | Storage URL gọi trực tiếp bỏ qua API | Download object | Enforce scoped access | No direct bypass |
+| AUTHZ-T01 | Alice in tenant A with `REPORT_VIEW`, R1 in A | GET R1 | Permit | Only allowed fields |
+| AUTHZ-T02 | Bob in tenant B with `REPORT_VIEW`, R1 in A | GET R1 | Deny | No metadata leak |
+| AUTHZ-T03 | Alice has `REPORT_VIEW` but not `REPORT_EXPORT` | POST export R1 | Deny | No job/object |
+| AUTHZ-T04 | Unauthenticated user | GET protected R1 | Reject | No data |
+| AUTHZ-T05 | Non-existent resource | GET unknown ID | Per API contract | No inference of other resources |
+| AUTHZ-T06 | Alice still holds token, permission revoked | Export after revocation bound | Deny | Propagation evidence |
+| AUTHZ-T07 | Valid token with wrong audience | GET R1 | Reject | Handler not executed |
+| AUTHZ-T08 | Batch contains R1 of A and R2 of B | Bulk export | Per bulk policy | R2 not exported |
+| AUTHZ-T09 | Worker receives payload from unauthorized producer | Process export job | Deny | No file created |
+| AUTHZ-T10 | Download ticket copied to another identity | Download object | Deny by binding | No data |
+| AUTHZ-T11 | User creates transfer and self-approves | Approve | Deny | State unchanged |
+| AUTHZ-T12 | Approved transfer has amount changed | Execute | Deny/reapprove | Provider not called |
+| AUTHZ-T13 | Policy engine timeout | Export PII | Safe failure | No side effects |
+| AUTHZ-T14 | Resource tenant changes between read and write | Update/report | Per atomic policy | No cross-tenant leak |
+| AUTHZ-T15 | Privileged role expired | Change IAM policy | Deny | Expiration audited |
+| AUTHZ-T16 | Admin uses emergency permission within expiry/scope | Authorized emergency action | Conditional permit | Alert, reason/expiry |
+| AUTHZ-T17 | Emergency permission expired | Same action | Deny | No bypass |
+| AUTHZ-T18 | Policy version drift between 2 instances | Same protected action | No unsafe permit | Alert + version trace |
+| AUTHZ-T19 | Client self-injects `isAdmin=true` claim | Assign role | Deny | Source validation |
+| AUTHZ-T20 | API response includes ungranted PII field | View record | Permit fields only | DTO projection |
+| AUTHZ-T21 | Queue retries/duplicates same job | Export/execute once | Per idempotency policy | No duplicate effects |
+| AUTHZ-T22 | Storage URL called directly bypassing API | Download object | Enforce scoped access | No direct bypass |
 
-### 28.1. Coverage không chỉ đo số test pass
+### 28.1. Coverage is not measured solely by passing tests
 
-Một suite 100% pass nhưng chỉ có positive cases không chứng minh robust authorization. Cần đo:
+A suite with 100% pass containing only positive cases does not prove robust authorization. Measure:
 
-- Coverage theo resource types/actions/roles/tenant boundaries.
-- Coverage theo API/data/worker/admin/third-party paths.
-- Negative cases cho tài nguyên **có thật** ngoài quyền.
-- Role/state/relationship combinations có rủi ro cao.
+- Coverage across resource types/actions/roles/tenant boundaries.
+- Coverage across API/data/worker/admin/third-party paths.
+- Negative cases for **real** out-of-scope resources.
+- High-risk role/state/relationship combinations.
 - Failure/revocation/cache/concurrency behavior.
-- Policy versions và build mapping.
-- Những đường chưa kiểm tra và chủ residual risk.
+- Policy versions and build mappings.
+- Untested paths and residual risk owners.
 
-### 28.2. Không thử trên dữ liệu thật không cần thiết
+### 28.2. Avoid unnecessary testing on real data
 
-Dùng test fixtures tách biệt, actor và tenant minh họa, sandbox provider và audit logs được redact. Không thực hiện payment/role changes trên production chỉ để tạo evidence nếu có phương pháp an toàn hơn.
+Use isolated test fixtures, illustrative actors and tenants, sandbox providers, and redacted audit logs. Never perform payment/role mutations in production just to generate evidence if safer methods exist.
 
-## 29. Case study: yêu cầu phân quyền cho nền tảng chuyển tiền đa tenant
+## 29. Case study: authorization requirements for a multi-tenant transfer platform
 
-### 29.1. Hệ thống giả định
+### 29.1. Hypothetical system
 
-- Customer portal và employee portal gọi API Gateway.
-- Transfer API bằng Java/Spring Boot.
-- PostgreSQL lưu accounts, transfers, approvals và report metadata.
-- Broker lưu jobs; payment worker gọi external payment provider.
-- Object store lưu reports/export files.
-- IdP/IAM quản lý user/workload identity.
-- Policy service đánh giá resource/action/context.
-- Admin plane quản lý entitlements, security controls, emergency.
-- SIEM nhận audit/authorization events.
+- Customer portal and employee portal call API Gateway.
+- Transfer API in Java/Spring Boot.
+- PostgreSQL stores accounts, transfers, approvals, and report metadata.
+- Broker stores jobs; payment worker calls external payment provider.
+- Object store stores reports/export files.
+- IdP/IAM manages user/workload identities.
+- Policy service evaluates resource/action/context.
+- Admin plane manages entitlements, security controls, and emergencies.
+- SIEM receives audit/authorization events.
 
-### 29.2. Assets và risks
+### 29.2. Assets and risks
 
-| Asset/business flow | Risk | Requirement ưu tiên |
+| Asset/business flow | Risk | Priority requirement |
 | --- | --- | --- |
 | Transfer details | Cross-tenant read | Tenant- and resource-scoped authorization |
-| Create/approve transfer | Self-approval hoặc vượt amount threshold | SoD, transaction state, dual control |
-| Execute payment | Retry/worker chạy trái quyền | Delegation, idempotency, state authorization |
-| Customer contact | Export quá mục đích | Field/purpose-based permission |
+| Create/approve transfer | Self-approval or exceeding amount threshold | SoD, transaction state, dual control |
+| Execute payment | Retry/worker runs unauthorized | Delegation, idempotency, state authorization |
+| Customer contact | Over-purpose export | Field/purpose-based permission |
 | Object export | URL bypass/copy | Scoped ticket, short expiry, revoke semantics |
-| IAM roles | Privilege escalation/self-grant | JIT, approval, SoD và audit |
-| Admin policy changes | Unauthorized policy modification | Elevated authentication và change governance |
-| Background broker | Fake/replayed job | Trusted producer, job scope, integrity, replay policy |
+| IAM roles | Privilege escalation/self-grant | JIT, approval, SoD, and audit |
+| Admin policy changes | Unauthorized policy modification | Elevated authentication and change governance |
+| Background broker | Forged/replayed job | Trusted producer, job scope, integrity, replay policy |
 
-### 29.3. Requirement set theo flow
+### 29.3. Flow-based requirement set
 
-**Scenario A — Customer xem transfer**
+**Scenario A — Customer views transfer**
 
-- Subject authenticated, tenant/account relationship được xác minh.
-- Action read chỉ vào transfer thuộc account scope.
-- Resource metadata từ database đáng tin, không tin URL ID.
-- Response chỉ fields phù hợp cho customer.
-- Không leak sự tồn tại của transfer tenant khác theo API privacy contract.
+- Subject authenticated, tenant/account relationship verified.
+- Read action restricted to transfers within account scope.
+- Resource metadata from trusted database, never trusting URL IDs.
+- Response contains only customer-appropriate fields.
+- Do not leak existence of other tenants' transfers per API privacy contract.
 
-**Scenario B — Nhân viên đối soát export**
+**Scenario B — Reconciliation staff exports**
 
-- Role `RECONCILIATION` không tự bao gồm `EXPORT_SENSITIVE`.
-- Report thuộc tenant được giao, purpose và classification phù hợp.
-- Step-up nếu action/sensitivity cần.
-- Worker nhận authorized job, không tin tenant từ payload không xác minh.
-- Download ticket có resource/action/subject hoặc delegated scope, expiry và audit.
-- Revocation giữa enqueue và download được xử lý theo policy.
+- `RECONCILIATION` role does not automatically include `EXPORT_SENSITIVE`.
+- Report belongs to assigned tenant with appropriate purpose and classification.
+- Step-up if action/sensitivity requires.
+- Worker accepts authorized jobs, never trusting unverified payload tenants.
+- Download tickets have resource/action/subject or delegated scope, expiry, and audit.
+- Revocation between enqueue and download is handled per policy.
 
 **Scenario C — Maker/Approver**
 
-- Maker tạo yêu cầu nhưng không thể tự approve.
-- Approver có permission đúng tenant, amount threshold và transaction state.
-- Thay đổi amount/beneficiary sau approve làm approval invalid theo rules.
-- Execute chỉ khi authorization và business state đều hợp lệ.
-- Concurrent approve/cancel/execute phải có state transition atomic phù hợp.
+- Maker creates requests yet cannot self-approve.
+- Approver holds permissions for exact tenant, amount threshold, and transaction state.
+- Changing amount/beneficiary post-approval invalidates approval per rules.
+- Execution proceeds only when both authorization and business state are valid.
+- Concurrent approve/cancel/execute must use appropriate atomic state transitions.
 
 **Scenario D — Platform admin**
 
-- Quyền support, policy admin, IAM admin và decrypt data là các permission khác nhau.
-- Thay permission nhạy cảm cần approval, expiry và event logging.
-- Break-glass có incident purpose và post-event review.
-- Không để một cloud role quá rộng mặc nhiên đọc tất cả dữ liệu mọi tenant.
+- Support, policy admin, IAM admin, and data decrypt rights are distinct permissions.
+- Modifying sensitive permissions requires approval, expiry, and event logging.
+- Break-glass has an incident purpose and post-event review.
+- Do not let an overly broad cloud role read all data across every tenant by default.
 
-### 29.4. Failure và recovery cases
+### 29.4. Failure and recovery cases
 
-- Policy/IdP unavailable: protected payment/export phải theo safe-failure policy.
-- Worker chạy chậm: phải kiểm tra ủy quyền còn phù hợp vào thời điểm thực thi nếu yêu cầu.
-- Provider timeout: không retry mù để tạo duplicate transfer; reconcile trạng thái.
-- IAM role revoke: test propagation lên gateway, service, worker và caches.
-- Restore từ backup: không resurrect role/permission đã thu hồi.
-- Feature flag chuyển chế độ: không mở quyền ngoài approved policy.
+- Policy/IdP unavailable: protected payments/exports follow safe-failure policy.
+- Slow worker: must recheck whether delegation remains valid at execution time if required.
+- Provider timeout: do not blindly retry to create duplicate transfers; reconcile state.
+- IAM role revocation: test propagation across gateway, service, worker, and caches.
+- Restore from backup: do not resurrect revoked roles/permissions.
+- Feature flag mode switches: do not open permissions beyond approved policy.
 
-### 29.5. Ví dụ finding và remediation
+### 29.5. Sample finding and remediation
 
-**Finding:** API `GET /transfers/{id}` kiểm tra token và role `TRANSFER_VIEW` nhưng repository dùng `findById(id)`. Người thuộc tenant A có thể đọc transfer tenant B khi biết ID.
+**Finding:** API `GET /transfers/{id}` checks token and `TRANSFER_VIEW` role, yet the repository uses `findById(id)`. Tenant A users can read tenant B transfers if they know the ID.
 
-**Risk:** cross-tenant disclosure/confidentiality violation; scope cần đánh giá thêm qua list, export, worker và logs.
+**Risk:** cross-tenant disclosure/confidentiality violation; scope requires further evaluation across lists, exports, workers, and logs.
 
-**Requirement bị vi phạm:** `AUTHZ-TEN-001` và `AUTHZ-TEN-004`.
+**Violated requirements:** `AUTHZ-TEN-001` and `AUTHZ-TEN-004`.
 
-**Remediation:** server-side trusted tenant/resource mapping, resource authorization, tenant-scoped query, kiểm tra analogous paths, bổ sung regression tests và quyết định cache behavior.
+**Remediation:** server-side trusted tenant/resource mapping, resource authorization, tenant-scoped queries, check analogous paths, add regression tests, and define cache behavior.
 
-**Verification:** token A hợp lệ, transfer B tồn tại, request vào chính endpoint sau fix, kết quả deny; không có dữ liệu/side effects; build/config và deployed version được xác định.
+**Verification:** valid token A, existing transfer B, request to exact fixed endpoint results in denial; no data/side effects; build/config and deployed version identified.
 
-**Conclusion:** khi retest pass có thể ghi “đã xác minh cho các paths và build nêu trong report”; không suy ra mọi subsystem đa tenant đã an toàn nếu chưa kiểm tra.
+**Conclusion:** once retests pass, record "verified for paths and build stated in report"; do not extrapolate that all multi-tenant subsystems are safe without checking them.
 
-## 30. Evidence của phân quyền: quyết định chưa đủ, phải chứng minh enforcement
+## 30. Authorization evidence: decisions alone are not enough, prove enforcement
 
-Một evidence package nên gồm:
+An evidence package should include:
 
-1. **Scope:** system, environment, versions, entry points, resource types, tenants và time window.
-2. **Requirements:** approved IDs, owners, risk references và policy baseline.
-3. **Design:** trust boundaries, access matrix, policy data model, PEP coverage.
-4. **Implementation:** repository queries, service checks, IAM/policy deployment và review.
-5. **Test results:** positive/negative/failure/concurrency cases và test oracle.
-6. **Runtime config:** active policy version, workload identity, token validations, resource ACL.
+1. **Scope:** system, environment, versions, entry points, resource types, tenants, and time window.
+2. **Requirements:** approved IDs, owners, risk references, and policy baseline.
+3. **Design:** trust boundaries, access matrices, policy data models, PEP coverage.
+4. **Implementation:** repository queries, service checks, IAM/policy deployments, and reviews.
+5. **Test results:** positive/negative/failure/concurrency cases and test oracles.
+6. **Runtime config:** active policy version, workload identities, token validations, resource ACLs.
 7. **Decision telemetry:** request/subject/resource/action, decision/reason/version.
-8. **Enforcement telemetry:** actual HTTP, DB, storage, worker hoặc provider outcome.
+8. **Enforcement telemetry:** actual HTTP, DB, storage, worker, or provider outcomes.
 9. **Revocation and lifecycle:** access reviews, JIT expiry, stale-cache tests.
 10. **Findings/limitations:** open gaps, exceptions, remediation, residual risk owner.
 
-### 30.1. Event metadata mẫu
+### 30.1. Sample event metadata
 
 ```json
 {
@@ -1202,150 +1202,150 @@ Một evidence package nên gồm:
 }
 ```
 
-Đây là **bản ghi giả lập**, không phải kết quả thực. Log không được chứa raw access token, session cookie, private key, full transaction payload hoặc PII không cần thiết. `subjectRef` và `resourceRef` cần được bảo vệ để tránh tái định danh trái phép.
+This is a **simulated record**, not real results. Logs must not contain raw access tokens, session cookies, private keys, full transaction payloads, or unnecessary PII. `subjectRef` and `resourceRef` must be protected to prevent unauthorized re-identification.
 
-### 30.2. Decision vs enforcement evidence
+### 30.2. Decision vs. enforcement evidence
 
-Một PDP có thể trả `DENY`, nhưng nếu worker đã tạo file trước khi nhận decision thì requirement vẫn thất bại. Cần đối chiếu decision logs với resource state, queue events, object creation và external calls trong negative tests.
+A PDP may return `DENY`, yet if a worker already created the file before receiving the decision, the requirement still fails. Reconcile decision logs against resource states, queue events, object creation, and external calls in negative tests.
 
 ### 30.3. Quality dimensions
 
-- **Provenance:** ai thu thập, từ nguồn/tool nào.
-- **Integrity:** artifact có thể kiểm chứng chưa bị sửa trái phép?
-- **Freshness:** đúng policy/build/config đang đánh giá?
-- **Coverage:** bao phủ paths/actions/subjects/resources nào?
-- **Completeness:** thiếu negative/failure routes nào?
-- **Reproducibility:** có testcase/preconditions để làm lại?
-- **Confidentiality:** evidence có tự làm lộ dữ liệu nhạy cảm?
-- **Independence:** nguồn khác nhau có kiểm tra các giả định khác nhau?
+- **Provenance:** who collected it, from which source/tool.
+- **Integrity:** can the artifact be verified untampered?
+- **Freshness:** matches the policy/build/config under evaluation?
+- **Coverage:** which paths/actions/subjects/resources are covered?
+- **Completeness:** which negative/failure routes are missing?
+- **Reproducibility:** are test cases/preconditions available to repeat?
+- **Confidentiality:** does the evidence itself expose sensitive data?
+- **Independence:** do different sources verify distinct assumptions?
 
-Không được dùng một screenshot role mapping thay cho bằng chứng authorization runtime trên mọi paths.
+Never use a role-mapping screenshot in place of runtime authorization evidence across all paths.
 
-## 31. Requirement phi chức năng liên quan phân quyền
+## 31. Authorization-related nonfunctional requirements
 
-Bên cạnh quyết định permit/deny, cần ràng buộc chất lượng vận hành.
+Alongside permit/deny decisions, operational quality constraints are needed.
 
-### 31.1. Latency và availability
+### 31.1. Latency and availability
 
-- Thời gian đánh giá policy trên request quan trọng.
-- Hành vi timeout, retry, circuit breaker.
-- Safe failure/restricted mode.
-- Giới hạn độ trễ cập nhật entitlement/revocation.
-- Khả năng phục hồi khi PDP/IdP không khả dụng.
-- Monitoring của authorization failures và error budgets.
+- Policy evaluation time on critical requests.
+- Timeout, retry, and circuit breaker behavior.
+- Safe failure/restricted modes.
+- Latency bounds on entitlement/revocation updates.
+- Resilience when PDP/IdP is unavailable.
+- Monitoring of authorization failures and error budgets.
 
-Không tự đặt những con số không có nguồn. Owner phải chọn **SLO theo rủi ro, tải và kiến trúc**, rồi lưu benchmark/evidence.
+Do not invent sourceless numbers. Owners must select **SLOs based on risk, load, and architecture**, then retain benchmarks/evidence.
 
 ### 31.2. Consistency
 
-- Cùng policy version trên các regions/instances.
-- Attribute TTL và invalidation.
-- Decision cache key phải ràng buộc đủ context.
-- SoD/state checks atomic theo business requirement.
-- Đường read, write, export và async phải thống nhất policy semantics.
-- Rollback policy không được vô tình mở lại quyền quá rộng.
+- Consistent policy versions across regions/instances.
+- Attribute TTLs and invalidation.
+- Decision cache keys must bind sufficient context.
+- Atomic SoD/state checks per business requirements.
+- Read, write, export, and async paths must share consistent policy semantics.
+- Policy rollbacks must not accidentally reopen overly broad permissions.
 
-### 31.3. Observability và audit
+### 31.3. Observability and audit
 
-- Có structured decision/enforcement events.
-- Có source/policy version và reason code.
-- Alert với deny anomalies, privilege changes, break-glass.
-- Audit logs được bảo vệ, retained theo policy và truy cập tối thiểu.
-- Không cần log raw credentials/PII để đánh giá hiệu quả.
+- Structured decision/enforcement events.
+- Source/policy versions and reason codes.
+- Alerts for deny anomalies, privilege changes, break-glass.
+- Protected audit logs retained per policy with minimal access.
+- No need to log raw credentials/PII to measure effectiveness.
 
-### 31.4. Usability và quyền truy cập hợp pháp
+### 31.4. Usability and legitimate access
 
-Policy quá chặt có thể chặn user hợp lệ, gây workaround hoặc tài khoản dùng chung. Requirements nên mô tả:
+Overly strict policies can block legitimate users, causing workarounds or shared accounts. Requirements should cover:
 
-- Lý do deny/challenge đủ để hướng dẫn người dùng mà không leak thông tin.
-- Quá trình request/access approval rõ owner, SLA, expiry.
-- Support/break-glass hợp pháp, không thành đường bypass tùy ý.
-- Tác động accessibility và service availability khi step-up thất bại.
-- Cơ chế kháng nghị/điều chỉnh quyền đúng quy trình.
+- Deny/challenge reasons informative enough to guide users without leaking details.
+- Access request/approval flows with clear owners, SLAs, and expiries.
+- Legitimate support/break-glass paths that do not become arbitrary bypasses.
+- Accessibility and service availability impacts when step-up fails.
+- Proper appeal/permission adjustment processes.
 
-## 32. Cloud/SaaS và third-party authorization requirements
+## 32. Cloud/SaaS and third-party authorization requirements
 
-Một ứng dụng thường dùng resources nằm ngoài phạm vi code của mình:
+Applications routinely rely on resources outside their own codebase:
 
-- IAM roles dùng KMS, DB, queue, object storage.
-- SaaS admin consoles và service integrations.
-- API token cấp cho payment provider.
-- Webhook credentials và callback signatures.
+- IAM roles accessing KMS, DB, queues, object storage.
+- SaaS admin consoles and service integrations.
+- API tokens issued to payment providers.
+- Webhook credentials and callback signatures.
 - Cross-account/cross-project access.
-- Data processors, support agents và delegated access.
+- Data processors, support agents, and delegated access.
 
 ### 32.1. Shared responsibility
 
-| Boundary | Provider có thể hỗ trợ | Tổ chức phải đặc tả/kiểm chứng |
+| Boundary | Provider may support | Organization must specify/verify |
 | --- | --- | --- |
-| Cloud IAM | Policy engine, roles, audit events | Ai được cấp role/action/resource, review và revoke |
-| Object storage | ACL, bucket policy, signed URL | Tenant scope, token expiry, download authorization |
+| Cloud IAM | Policy engine, roles, audit events | Who gets roles/actions/resources, review, and revocation |
+| Object storage | ACLs, bucket policies, signed URLs | Tenant scope, token expiry, download authorization |
 | KMS | Key permissions, audit | Key usage purpose, principals, separation of duties |
-| SaaS | SSO/SCIM, access logs | Mapping roles, offboarding, delegated admin |
-| Message broker | Producer/consumer ACL | Job integrity, tenant scope và worker authorization |
-| Vendor API | Client credentials và request identity | Least privilege, rate/limit và provider impact |
-| Managed DB | Database privileges, optional RLS | App object-level authorization và trustworthy tenant |
-| CI/CD | Branch/environment protection | Ai được đổi policy, IAM, secrets và deployments |
+| SaaS | SSO/SCIM, access logs | Role mapping, offboarding, delegated admin |
+| Message broker | Producer/consumer ACLs | Job integrity, tenant scope, and worker authorization |
+| Vendor API | Client credentials and request identity | Least privilege, rate/limits, and provider impact |
+| Managed DB | Database privileges, optional RLS | App object-level authorization and trustworthy tenants |
+| CI/CD | Branch/environment protection | Who may modify policies, IAM, secrets, and deployments |
 
-Một provider compliance report không chứng minh custom IAM policies trong account của khách hàng đã cấu hình đúng. Requirement cần nêu provider/customer responsibilities và evidence tương ứng.
+A provider's compliance report does not prove custom IAM policies in the customer's account are configured properly. Requirements must state provider/customer responsibilities and corresponding evidence.
 
 ### 32.2. Cross-organization access
 
-Các use cases cross-tenant như support, delegated partner hoặc regulator access cần requirement riêng về purpose, authorization chain, data minimization, audit, expiry và revocation. Không đặt một super-admin bypass chung chỉ vì tích hợp dễ hơn.
+Cross-tenant use cases such as support, delegated partners, or regulator access need dedicated requirements for purpose, authorization chains, data minimization, audit, expiry, and revocation. Never install a blanket super-admin bypass merely to simplify integration.
 
-## 33. Quản trị thay đổi authorization requirements
+## 33. Change governance for authorization requirements
 
-Mỗi thay đổi về role, policy, resource ownership, API action, tenant model hoặc dữ liệu cần trigger review requirements.
+Any change to roles, policies, resource ownership, API actions, tenant models, or data must trigger requirement reviews.
 
-Quy trình minh họa:
+Illustrative workflow:
 
-1. **Change proposal:** điều gì thay đổi và vì sao.
-2. **Impact analysis:** roles, resource types, trust boundaries, data flows, current sessions, async jobs.
-3. **Risk reassessment:** misuse/abuse cases mới.
-4. **Requirement update:** ID, wording, priority, owner và backward compatibility.
+1. **Change proposal:** what is changing and why.
+2. **Impact analysis:** roles, resource types, trust boundaries, data flows, active sessions, async jobs.
+3. **Risk reassessment:** new misuse/abuse cases.
+4. **Requirement update:** ID, wording, priority, owner, and backward compatibility.
 5. **Control allocation:** gateway, service, data, worker, cloud/third party.
-6. **Test update:** positive/negative/failure/concurrency và regression.
-7. **Approval:** business/data/security/risk owners theo policy.
+6. **Test update:** positive/negative/failure/concurrency and regression.
+7. **Approval:** business/data/security/risk owners per policy.
 8. **Deployment and migration:** policy version rollout, role/entitlement migration, old tokens.
 9. **Verification:** runtime enforcement, drift, monitoring, revocation.
-10. **Evidence refresh:** update traceability, findings và next review date.
+10. **Evidence refresh:** update traceability, findings, and next review date.
 
-### 33.1. Policy exceptions và risk acceptance
+### 33.1. Policy exceptions and risk acceptance
 
-Nếu legacy API chưa hỗ trợ tenant-scoped policy, cần record:
+If a legacy API cannot yet support tenant-scoped policies, record:
 
-- Requirement ID và gap cụ thể.
-- Affected resource/data class và exposure.
-- Risk owner có thẩm quyền.
-- Compensating controls có evidence.
-- Scope và expiry date.
-- Remediation plan và review trigger.
-- Release decision theo risk appetite.
+- Requirement ID and concrete gap.
+- Affected resources/data classes and exposure.
+- Authorized risk owner.
+- Evidenced compensating controls.
+- Scope and expiration date.
+- Remediation plan and review triggers.
+- Release decision aligned with risk appetite.
 
-**Accepted exception không phải requirement đã được đáp ứng.** Báo cáo assurance phải nêu rõ failure/partial và lý do risk acceptance.
+**An accepted exception is not a met requirement.** Assurance reports must explicitly show failure/partial status alongside risk acceptance rationale.
 
-### 33.2. Đánh giá khi incident xảy ra
+### 33.2. Post-incident evaluation
 
-Một incident BOLA hay privilege escalation là đầu vào quan trọng cho requirements. Tổ chức cần xem yêu cầu có bị thiếu không, implementation sai không, test oracle yếu hay evidence drift; sau đó cập nhật mapping và kiểm tra những hệ thống có cùng pattern.
+A BOLA or privilege escalation incident is critical input to requirements. The organization must examine whether requirements were missing, implementation erred, test oracles were weak, or evidence drifted; then update mappings and inspect other systems sharing the same pattern.
 
-## 34. Metrics và kiểm soát độ phủ yêu cầu phân quyền
+## 34. Metrics and coverage controls for authorization requirements
 
-| Metric | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 | --- | --- | --- |
-| Tỷ lệ protected resource/action có requirement ID | Requirement coverage | Inventory có thể thiếu paths |
-| Tỷ lệ high-risk requirement có acceptance tests | Testability | Test tên đúng chưa chắc assertion đúng |
-| Tỷ lệ negative tests qua đúng authorization boundary | Chất lượng verification | Cần kiểm tra preconditions và side effects |
-| Tỷ lệ policy changes có owner/approval/version | Governance | Approval không tự chứng minh runtime |
-| Tỷ lệ production PEP áp dụng đúng policy version | Runtime coverage | PEP tồn tại chưa chắc kiểm soát object-level |
-| Thời gian permission revocation tới denial thực | Lifecycle effectiveness | Phải đo theo region/subject/action |
-| Số cross-tenant/privilege findings | Risk visibility | Số thấp có thể do phát hiện yếu |
-| Tỷ lệ critical access paths chưa được test | Residual gap | Phải có population đầy đủ |
-| Số privileged accounts thiếu expiry/review | Privilege creep | Cần phân loại account/service exceptions |
-| Tỷ lệ open exceptions quá hạn | Rủi ro tồn đọng | Accepted risk không phải pass |
-| Tỷ lệ evidence đúng build/config/policy | Evidence freshness/provenance | Mới không đồng nghĩa đủ |
-| Số incident lặp lại do cùng authorization gap | Feedback SDLC | Không dùng “zero incidents reported” làm thước đo duy nhất |
+| % protected resources/actions with requirement IDs | Requirement coverage | Inventory may miss paths |
+| % high-risk requirements with acceptance tests | Testability | Right test name does not guarantee right assertions |
+| % negative tests traversing exact authorization boundary | Verification quality | Must verify preconditions and side effects |
+| % policy changes with owner/approval/version | Governance | Approval alone does not prove runtime |
+| % production PEPs enforcing the right policy version | Runtime coverage | PEP presence does not prove object-level control |
+| Time from permission revocation to effective denial | Lifecycle effectiveness | Must measure by region/subject/action |
+| Count of cross-tenant/privilege findings | Risk visibility | Low counts may reflect weak detection |
+| % critical access paths untested | Residual gap | Requires a complete population |
+| Count of privileged accounts lacking expiry/review | Privilege creep | Must categorize account/service exceptions |
+| % open exceptions past expiry | Lingering risk | Accepted risk is not a pass |
+| % evidence matching build/config/policy | Evidence freshness/provenance | Fresh does not automatically mean sufficient |
+| Count of repeat incidents from the same authorization gap | SDLC feedback | Never use "zero incidents reported" as the sole gauge |
 
-### 34.1. Định nghĩa denominator
+### 34.1. Defining the denominator
 
 ```text
 Authorization Requirement Coverage =
@@ -1355,146 +1355,146 @@ Authorization Requirement Coverage =
   All inventoried protected resource-action pairs
 ```
 
-Nếu thiếu worker paths hoặc admin API trong inventory, tỷ lệ coverage sẽ bị thổi phồng. Các report nên công bố population, exclusions, ngày cập nhật, phương pháp kiểm thử và missing evidence.
+If worker paths or admin APIs are missing from the inventory, coverage percentages will be inflated. Reports should publish populations, exclusions, update dates, testing methods, and missing evidence.
 
-### 34.2. Đừng tối ưu số policy rules
+### 34.2. Do not optimize policy rule counts
 
-Nhiều role/rules không có nghĩa bảo mật tốt. Một policy đơn giản nhưng bao phủ toàn bộ resource/action/context có thể hiệu quả hơn hàng trăm rules không có owner.
+Having many roles/rules does not imply better security. A simple policy covering every resource/action/context can outperform hundreds of unowned rules.
 
-## 35. Vai trò trong đặc tả và bảo đảm phân quyền
+## 35. Roles in specifying and assuring authorization
 
-| Vai trò | Quyết định/trách nhiệm chính |
+| Role | Key decisions/responsibilities |
 | --- | --- |
-| **Product/Business Owner** | Quyền phục vụ business process và invariants |
-| **Data/Resource Owner** | Classification, ownership, permitted purpose, access approval |
+| **Product/Business Owner** | Permissions supporting business processes and invariants |
+| **Data/Resource Owner** | Classification, ownership, permitted purposes, access approvals |
 | **Security Architect** | Trust boundaries, policy model, requirement coverage |
-| **IAM/Identity Team** | Identity source, entitlements, provisioning, revocation |
-| **Application Engineering** | API/service/DB/worker enforcement và tests |
-| **Platform/Cloud Team** | KMS/IAM/storage/network controls và runtime configuration |
+| **IAM/Identity Team** | Identity sources, entitlements, provisioning, revocation |
+| **Application Engineering** | API/service/DB/worker enforcement and tests |
+| **Platform/Cloud Team** | KMS/IAM/storage/network controls and runtime configuration |
 | **QA/AppSec** | Acceptance criteria, abuse cases, negative/failure tests |
 | **SecOps** | Runtime anomalies, revocation monitoring, investigations |
-| **Risk Owner** | Residual risk decision và exceptions |
+| **Risk Owner** | Residual risk decisions and exceptions |
 | **Internal Audit/Assessor** | Independent review of control evidence and coverage |
-| **Vendor/Contract Owner** | Third-party access obligations, service scopes và assurance |
+| **Vendor/Contract Owner** | Third-party access obligations, service scopes, and assurance |
 
-Không có một nhóm tự mình hoàn thành toàn bộ. Requirement owner và control owner có thể khác nhau; nếu chưa xác định ai phê duyệt quyền, runtime framework không thể tự giải quyết vấn đề governance.
+No single team completes this alone. Requirement owners and control owners may differ; if no one is designated to approve access, runtime frameworks cannot solve governance problems on their own.
 
-## 36. Các sai lầm thường gặp khi viết requirement phân quyền
+## 36. Common mistakes when writing authorization requirements
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why dangerous | How to improve |
 | --- | --- | --- |
-| “User phải đăng nhập” thay cho phân quyền | Không chặn BOLA/BFLA | Nêu subject, action, resource, context |
-| Chỉ liệt kê roles | Không có owner/tenant/field/state | Permission matrix và resource rules |
-| Nêu phải dùng một annotation cụ thể | Ràng buộc implementation nhưng bỏ mục tiêu | Viết expected outcome + verification |
-| Coi mạng nội bộ là trusted | Lateral movement, compromised service | Machine identity và explicit resource policy |
-| Trust `tenantId` từ client | Cross-tenant disclosure | Trusted subject/resource attributes |
-| Chỉ test user đúng quyền | Bypass không được phát hiện | Negative/abuse/failure tests |
-| Test khác tenant với resource không tồn tại | False pass | Test với real fixture/resource tồn tại |
-| HTTP 403 là đủ | Side effects có thể xảy ra trước | Assert DB/queue/object/provider state |
-| Policy chỉ ở gateway | Direct worker/storage/DB bypass | Map tất cả access paths |
-| Không định nghĩa role lifecycle | Privilege creep, stale sessions | Provision/review/revoke requirements |
-| “Revoke immediately” không đo được | Không thể nghiệm thu | Risk-based latency bound |
-| MFA đồng nghĩa có quyền | Nhầm authn và authz | Kiểm tra resource/action sau MFA |
-| Cho admin bypass tất cả | Blast radius không kiểm soát | JIT, SoD, approval và scoped exceptions |
-| Không xét async và retry | Confused deputy, replay | Delegation, reauthorization và idempotency |
-| Thiếu state/SoD | Maker self-approve hoặc thay nội dung approved | State machine và relational checks |
-| Không xét field-level | DTO/export lộ PII | Explicit projections và purpose |
-| Bỏ qua failure của PDP | Fail open | Safe-failure requirements |
-| Không quản lý policy version | Drift giữa environments | Versioned policy + runtime evidence |
-| Dùng screenshot thay verification | Không có provenance/coverage | Code/config/test/runtime evidence |
-| Chỉ đánh giá design | Không biết controls chạy đúng chưa | Design + operating effectiveness |
-| Accepted exception được coi là pass | Che residual risk | Report exception/expiry riêng |
+| "User must be logged in" instead of authorization | Does not stop BOLA/BFLA | Specify subject, action, resource, context |
+| Listing only roles | Lacks owner/tenant/field/state | Permission matrices and resource rules |
+| Mandating a specific annotation | Constrains implementation while missing the goal | Write expected outcomes + verification |
+| Treating internal networks as trusted | Lateral movement, compromised services | Machine identities and explicit resource policies |
+| Trusting client-supplied `tenantId` | Cross-tenant disclosure | Trusted subject/resource attributes |
+| Testing only authorized users | Bypasses go undetected | Negative/abuse/failure tests |
+| Cross-tenant testing against non-existent resources | False passes | Test with real existing fixtures/resources |
+| Treating HTTP 403 as sufficient | Side effects may already have occurred | Assert DB/queue/object/provider state |
+| Enforcing policy only at the gateway | Direct worker/storage/DB bypasses | Map all access paths |
+| Failing to define role lifecycle | Privilege creep, stale sessions | Provision/review/revoke requirements |
+| Unmeasurable "revoke immediately" | Unacceptable/unverifiable | Risk-based latency bounds |
+| Treating MFA as authorization | Confuses AuthN and AuthZ | Check resource/action after MFA |
+| Letting admins bypass everything | Uncontrolled blast radius | JIT, SoD, approvals, and scoped exceptions |
+| Ignoring async and retries | Confused deputy, replay | Delegation, reauthorization, and idempotency |
+| Missing state/SoD | Maker self-approves or alters approved content | State machines and relational checks |
+| Ignoring field-level permissions | DTOs/exports leak PII | Explicit projections and purposes |
+| Ignoring PDP failures | Fail-open | Safe-failure requirements |
+| Not managing policy versions | Cross-environment drift | Versioned policies + runtime evidence |
+| Using screenshots instead of verification | Lacks provenance/coverage | Code/config/test/runtime evidence |
+| Assessing only design | Unknown if controls actually run properly | Design + operating effectiveness |
+| Counting accepted exceptions as passes | Hides residual risk | Report exceptions/expiries separately |
 
-## 37. Checklist nghiệm thu “Requirement về phân quyền”
+## 37. Acceptance checklist for "Authorization Requirements"
 
-### 37.1. Nội dung yêu cầu
+### 37.1. Requirement content
 
-- [ ] Mỗi requirement có ID, owner, scope, version và risk reference?
-- [ ] Nêu subject identities và nguồn attributes đáng tin?
-- [ ] Nêu resource types, tenant/owner/classification và trạng thái?
-- [ ] Nêu actions cụ thể, khác nhau giữa read/view/export/approve/delete/admin?
-- [ ] Nêu context, purpose, step-up, device hoặc approval khi liên quan?
-- [ ] Phân biệt authentication và authorization?
-- [ ] Nêu chính xác điều kiện permit/deny/indeterminate và rule precedence?
-- [ ] Có default deny, complete mediation và least privilege?
-- [ ] Có SoD, state transitions và ownership relationships khi cần?
-- [ ] Bao phủ quyền field-level/row-level và data minimization?
-- [ ] Có entitlement lifecycle, offboarding và revocation bounds?
-- [ ] Có scope/expiry cho privileged/JIT/break-glass permissions?
+- [ ] Does each requirement have ID, owner, scope, version, and risk reference?
+- [ ] Does it state subject identities and trusted attribute sources?
+- [ ] Does it state resource types, tenant/owner/classification, and state?
+- [ ] Does it specify concrete actions, distinguishing read/view/export/approve/delete/admin?
+- [ ] Does it specify context, purpose, step-up, device, or approval when relevant?
+- [ ] Does it distinguish authentication from authorization?
+- [ ] Does it specify exact permit/deny/indeterminate conditions and rule precedence?
+- [ ] Does it cover default deny, complete mediation, and least privilege?
+- [ ] Does it include SoD, state transitions, and ownership relationships when needed?
+- [ ] Does it cover field-level/row-level permissions and data minimization?
+- [ ] Does it define entitlement lifecycle, offboarding, and revocation bounds?
+- [ ] Does it specify scope/expiry for privileged/JIT/break-glass permissions?
 
-### 37.2. Độ phủ kiến trúc
+### 37.2. Architectural coverage
 
-- [ ] Đã inventory các API, data, worker, storage, admin, integration access paths?
-- [ ] Có yêu cầu tương đương cho alternate/bypass paths?
-- [ ] Trusted resource metadata được lấy từ server-side authority?
-- [ ] Service-to-service authorization không phụ thuộc mạng nội bộ đơn thuần?
-- [ ] Async jobs mang delegated scope và xử lý permission change?
-- [ ] Cache decision/permission có TTL/invalidation/context binding?
-- [ ] Bulk/list/export/cached URLs tuân theo tenant và field rules?
-- [ ] Khi policy/identity source lỗi, không có unsafe permit mặc định?
-- [ ] Có review cloud/SaaS/vendor responsibilities và IAM policy?
+- [ ] Are API, data, worker, storage, admin, and integration access paths inventoried?
+- [ ] Do alternate/bypass paths have equivalent requirements?
+- [ ] Is trusted resource metadata fetched from server-side authorities?
+- [ ] Is service-to-service authorization independent of bare internal network location?
+- [ ] Do async jobs carry delegated scope and handle permission changes?
+- [ ] Do decision/permission caches have TTL/invalidation/context binding?
+- [ ] Do bulk/list/export/cached URLs obey tenant and field rules?
+- [ ] When policy/identity sources fail, is unsafe default permit prevented?
+- [ ] Have cloud/SaaS/vendor responsibilities and IAM policies been reviewed?
 
-### 37.3. Verification và evidence
+### 37.3. Verification and evidence
 
-- [ ] Mỗi requirement có acceptance criteria quan sát được?
-- [ ] Có positive và negative test với preconditions đúng?
-- [ ] Tests phân biệt authn failures với authz failures?
-- [ ] Có kiểm tra no unauthorized side effects khi deny?
-- [ ] Có failure, stale policy, revocation và concurrency tests?
-- [ ] Có evidence về runtime policy version và enforcement points?
-- [ ] Test reports gắn với correct build/environment/region?
-- [ ] Evidence bảo vệ PII/secrets và có provenance/integrity?
-- [ ] Findings/coverage gaps có severity, owner, remediation và retest?
-- [ ] Exceptions có scope/expiry/risk owner, không ghi thành pass?
-- [ ] Có review trigger khi role/tenant/data flow/service thay đổi?
-- [ ] Kết luận phân biệt designed/implemented/verified/partial/failed?
+- [ ] Does each requirement have observable acceptance criteria?
+- [ ] Are there positive and negative tests with accurate preconditions?
+- [ ] Do tests distinguish AuthN failures from AuthZ failures?
+- [ ] Is absence of unauthorized side effects verified on denial?
+- [ ] Are there failure, stale policy, revocation, and concurrency tests?
+- [ ] Is there evidence of runtime policy versions and enforcement points?
+- [ ] Are test reports bound to the exact build/environment/region?
+- [ ] Does evidence protect PII/secrets and carry provenance/integrity?
+- [ ] Do findings/coverage gaps have severities, owners, remediation, and retests?
+- [ ] Do exceptions have scope/expiry/risk owners without being recorded as passes?
+- [ ] Are there review triggers when roles/tenants/data flows/services change?
+- [ ] Do conclusions distinguish designed/implemented/verified/partial/failed?
 
-Checklist giúp phát hiện điểm thiếu, nhưng **không thay thế risk assessment, threat model, đánh giá nghiệp vụ và kiểm thử kỹ thuật**.
+Checklists help catch omissions, yet **do not replace risk assessments, threat models, business reviews, and technical testing**.
 
-## 38. Bài tập vận dụng
+## 38. Practice exercises
 
-**Bài 1 — Từ aspiration tới requirement.** Chuyển câu “Hệ thống phải quản lý phân quyền chặt chẽ” thành ít nhất 5 requirement IDs có subject/resource/action/context, expected denial và test oracle.
+**Exercise 1 — From aspiration to requirement.** Convert "The system must manage authorization strictly" into at least 5 requirement IDs with subject/resource/action/context, expected denial, and test oracles.
 
-**Bài 2 — Authentication vs authorization.** API `GET /customers/{id}` yêu cầu JWT hợp lệ, nhưng trả mọi record theo ID. Viết requirement còn thiếu và negative test có customer thật của tenant khác.
+**Exercise 2 — Authentication vs. authorization.** API `GET /customers/{id}` requires a valid JWT yet returns any record by ID. Write the missing requirement and a negative test using a real customer of another tenant.
 
-**Bài 3 — Role matrix.** Thiết kế quyền cho Maker, Approver, Auditor, Reconciliation và Platform Support; phân biệt read, create, approve, export, delete và admin.
+**Exercise 3 — Role matrix.** Design permissions for Maker, Approver, Auditor, Reconciliation, and Platform Support; distinguish read, create, approve, export, delete, and admin.
 
-**Bài 4 — Field-level.** Một record chứa status, phone, account number và fraud reason. Đặc tả những fields mà từng role được nhận, và trường hợp không được export.
+**Exercise 4 — Field-level.** A record contains status, phone, account number, and fraud reason. Specify which fields each role may receive, and cases disallowed from export.
 
-**Bài 5 — Maker–Checker.** Người tạo transfer đồng thời có role approver. Viết dynamic SoD requirement, state preconditions và tests cho self-approve, changed amount, concurrent approve/cancel.
+**Exercise 5 — Maker–Checker.** A transfer creator also holds the approver role. Write dynamic SoD requirements, state preconditions, and tests for self-approval, altered amount, and concurrent approve/cancel.
 
-**Bài 6 — Token stale.** Một nhân viên chuyển team nhưng token có claim role cũ còn hiệu lực. Đặc tả revocation window, session invalidation strategy và evidence đo thực tế.
+**Exercise 6 — Stale tokens.** An employee switches teams, yet a token with old role claims remains valid. Specify revocation windows, session invalidation strategies, and actual measurement evidence.
 
-**Bài 7 — Multi-tenant export.** Worker nhận tenant ID trong message từ API. Viết requirement cho trusted producer, tenant scope, allowed fields, expiry, integrity, retry và direct object access.
+**Exercise 7 — Multi-tenant export.** A worker receives a tenant ID inside a message from the API. Write requirements for trusted producer, tenant scope, allowed fields, expiry, integrity, retries, and direct object access.
 
-**Bài 8 — Policy outage.** PDP không phản hồi. Phân loại read-only dashboard, export PII, payment approval và password reset theo safe-failure behavior có thể kiểm chứng.
+**Exercise 8 — Policy outage.** The PDP is unresponsive. Classify read-only dashboards, PII exports, payment approvals, and password resets by verifiable safe-failure behavior.
 
-**Bài 9 — Policy as Code.** Requirement catalog có `AUTHZ-TEN-001`, nhưng runtime dùng version cũ. Đặc tả policy deployment proof, drift monitoring và integration tests.
+**Exercise 9 — Policy as Code.** The requirement catalog has `AUTHZ-TEN-001`, yet runtime uses an older version. Specify policy deployment proof, drift monitoring, and integration tests.
 
-**Bài 10 — Admin exception.** Support engineer cần khẩn cấp xem metadata một tenant để điều tra sự cố. Viết requirement về purpose, owner, approval, JIT, masking, expiry, audit và hậu kiểm.
+**Exercise 10 — Admin exception.** A support engineer needs emergency access to view a tenant's metadata to investigate an incident. Write requirements for purpose, owner, approval, JIT, masking, expiry, audit, and post-review.
 
-**Bài 11 — BOLA test quality.** Test dùng token sai audience và resource không tồn tại nhưng vẫn kỳ vọng 403. Chỉnh lại preconditions để chứng minh đúng authorization boundary.
+**Exercise 11 — BOLA test quality.** A test uses a wrong-audience token and a non-existent resource yet expects 403. Fix preconditions to prove the exact authorization boundary.
 
-**Bài 12 — Bulk endpoint.** Một lệnh export 100 reports chứa 99 reports tenant A và 1 report tenant B. Định nghĩa all-or-nothing hoặc partial policy, results và no-leak conditions.
+**Exercise 12 — Bulk endpoints.** A command exports 100 reports containing 99 tenant A reports and 1 tenant B report. Define all-or-nothing or partial policies, results, and no-leak conditions.
 
-**Bài 13 — Cache isolation.** Cache key chỉ có report ID, không phân biệt tenant/permission. Viết requirement về cache authorization, revocation, TTL và test với hai users khác quyền.
+**Exercise 13 — Cache isolation.** Cache keys use only report ID, ignoring tenant/permissions. Write requirements for cache authorization, revocation, TTL, and testing with two differently privileged users.
 
-**Bài 14 — Third-party API.** Payment connector dùng service account có quyền đổi mọi tài khoản. Đặc tả workload identity, least privilege, permitted actions và provider reconciliation.
+**Exercise 14 — Third-party APIs.** A payment connector uses a service account permitted to modify all accounts. Specify workload identity, least privilege, permitted actions, and provider reconciliation.
 
-**Bài 15 — Evidence.** Viết hồ sơ claim “mọi download ticket được ràng buộc subject/tenant/expiry”, kèm tests, policy version, deployed build, logs và limitations.
+**Exercise 15 — Evidence.** Draft an evidence dossier claiming "all download tickets are bound to subject/tenant/expiry", including tests, policy versions, deployed builds, logs, and limitations.
 
-**Bài 16 — Risk mapping.** Lập ma trận risk → objective → requirement → control → test → evidence cho cross-tenant read, self-approval, admin self-grant và replay job.
+**Exercise 16 — Risk mapping.** Build a risk → objective → requirement → control → test → evidence matrix for cross-tenant reads, self-approvals, admin self-grants, and job replays.
 
-**Bài 17 — Review một ngoại lệ.** Legacy API chưa hỗ trợ authz theo resource nhưng được tiếp tục chạy 3 tháng. Viết exception scope, compensating controls, expiry, risk owner và retest.
+**Exercise 17 — Reviewing an exception.** A legacy API does not yet support resource-scoped authz yet must run for 3 months. Write exception scope, compensating controls, expiry, risk owner, and retest criteria.
 
-**Bài 18 — Metrics.** Dashboard báo 100% protected endpoints có authn. Giải thích vì sao chưa thể suy ra authorization coverage và thiết kế denominator theo resource/action/access path.
+**Exercise 18 — Metrics.** A dashboard reports 100% of protected endpoints have AuthN. Explain why authorization coverage cannot be inferred and design a denominator by resource/action/access path.
 
-**Bài 19 — Privacy.** Data analyst có quyền đọc báo cáo tổng hợp nhưng không có quyền xem PII. Đặc tả purpose and field-level rules, tests và audit.
+**Exercise 19 — Privacy.** A data analyst may read aggregate reports yet may not view PII. Specify purpose- and field-level rules, tests, and audit.
 
-**Bài 20 — Assurance conclusion.** Một requirement có policy YAML và test pass ở staging, nhưng chưa có production runtime evidence cho worker. Viết kết luận “verified in scope / partial / insufficient evidence” chính xác.
+**Exercise 20 — Assurance conclusion.** A requirement has YAML policy and passing staging tests, yet lacks production runtime evidence for workers. Draft an exact "verified in scope / partial / insufficient evidence" conclusion.
 
-## 39. Kết luận
+## 39. Conclusion
 
-**Requirement về phân quyền** không phải chỉ là danh sách roles hay một lời hứa “chỉ người có quyền mới truy cập”. Đó là tập hợp các phát biểu **cụ thể, có chủ sở hữu và có thể kiểm chứng** về **subject, action, resource, context, conditions, lifecycle và hành vi từ chối**. Yêu cầu tốt phải xử lý cả tenant isolation, ownership, least privilege, SoD, privileged access, machine identities, background jobs, revocation, failure và data minimization. Nó phân biệt **điều phải được bảo đảm** với **cơ chế được chọn để triển khai**.
+**Authorization requirements** are not merely a list of roles or a promise that "only authorized users may access." They are a set of **concrete, owned, and verifiable statements** about **subject, action, resource, context, conditions, lifecycle, and denial behavior**. Good requirements must address tenant isolation, ownership, least privilege, SoD, privileged access, machine identities, background jobs, revocation, failures, and data minimization. They separate **what must be guaranteed** from **which mechanism is chosen to implement it**.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, phân quyền được bảo đảm bằng chuỗi có thể truy vết **risk/abuse scenario → objective → requirement → policy/control/PEP → positive, negative, concurrency và failure verification → evidence đúng build/policy/environment → finding, remediation, exception và residual risk**. Một token hợp lệ, một role trong code, một dấu check trong IAM hay test HTTP 403 đơn lẻ đều không đủ để tuyên bố authorization hoạt động trên mọi đường truy cập. Kết luận có giá trị phải cho biết **chính xác phạm vi đã chứng minh, điều chưa kiểm tra và khi nào cần đánh giá lại**, nhằm duy trì security assurance liên tục trong phát triển và vận hành.
+In **SECURITY_SECURITY_ASSURANCE**, authorization is assured through a traceable chain: **risk/abuse scenario → objective → requirement → policy/control/PEP → positive, negative, concurrency, and failure verification → evidence matching build/policy/environment → findings, remediation, exceptions, and residual risk**. A valid token, a role in code, a checkmark in IAM, or a single HTTP 403 test never suffices to declare authorization works across all access paths. Valuable conclusions tell us **precisely what has been proven, what remains untested, and when reassessment is required**, sustaining continuous security assurance across development and operations.

@@ -1,26 +1,26 @@
-# Password manager compatibility
+# Password Manager Compatibility
 
-Password manager là ứng dụng hoặc tính năng của trình duyệt giúp người dùng tạo, lưu và tự động điền thông tin đăng nhập. Khi một website tương thích tốt, người dùng có thể dùng mật khẩu dài, ngẫu nhiên và riêng cho từng tài khoản mà không phải ghi nhớ hay nhập lại thủ công. Điều này hỗ trợ trực tiếp mục tiêu của module: bảo vệ luồng đăng nhập và xác minh mật khẩu an toàn.
+A password manager is an application or browser feature that helps users generate, store, and autofill credentials. When a website is well compatible, users can adopt long, random, and unique passwords for every account without memorizing or retyping them manually. This directly supports the module's goal: protecting sign-in flows and verifying passwords securely.
 
-Website không cần truy cập vào kho mật khẩu của người dùng. Trình quản lý mật khẩu điền giá trị vào biểu mẫu; trình duyệt gửi thông tin đăng nhập qua kết nối HTTPS; máy chủ xác minh mật khẩu bằng password hash đã lưu. Kho mật khẩu trên thiết bị và password hash trên máy chủ là hai lớp lưu trữ khác nhau, mỗi lớp có trách nhiệm bảo vệ riêng.
+A website does not need access to the user's password vault. The password manager fills values into the form; the browser transmits credentials over HTTPS; the server verifies the password against the stored password hash. The on-device password vault and the server-side password hash are two separate storage layers, each with its own security responsibilities.
 
-## Trình quản lý mật khẩu nhận diện biểu mẫu như thế nào?
+## How Do Password Managers Recognize Forms?
 
-Các trình quản lý mật khẩu thường kết hợp nhiều tín hiệu để nhận biết một biểu mẫu: cấu trúc `form`, loại trường nhập, nhãn hiển thị, thuộc tính `name` và `id`, thứ tự các trường, tên miền của trang và giá trị `autocomplete`. Không phải trình quản lý nào cũng suy luận giống nhau. HTML có ngữ nghĩa rõ ràng giúp trình duyệt và nhiều công cụ nhận diện biểu mẫu ổn định hơn.
+Password managers typically combine multiple signals to recognize a form: `form` structure, input types, visible labels, `name` and `id` attributes, field order, page domain, and `autocomplete` values. Not every manager infers forms identically. Clear semantic HTML helps browsers and diverse tools recognize forms more reliably.
 
-Hãy dùng các phần tử biểu mẫu chuẩn:
+Use standard form elements:
 
-- Trường tài khoản dùng `type="text"` hoặc `type="email"`; gắn `autocomplete="username"`, kể cả khi người dùng đăng nhập bằng địa chỉ email.
-- Trường mật khẩu khi đăng nhập dùng `type="password"` và `autocomplete="current-password"`.
-- Trường tạo, đổi hoặc đặt lại mật khẩu dùng `type="password"` và `autocomplete="new-password"`.
-- Mỗi trường cần có nhãn nhìn thấy được, liên kết với trường bằng `label for` và `id`.
-- Dùng `name` ổn định để gửi dữ liệu lên máy chủ; không đổi tên trường theo mỗi lần render nếu không có lý do nghiệp vụ.
+- Account fields use `type="text"` or `type="email"`; attach `autocomplete="username"`, even when users sign in with an email address.
+- Sign-in password fields use `type="password"` and `autocomplete="current-password"`.
+- Password creation, change, or reset fields use `type="password"` and `autocomplete="new-password"`.
+- Every field needs a visible label associated with it using `label for` and `id`.
+- Use stable `name` attributes when submitting data to the server; do not randomize field names on every render without a business reason.
 
-Ví dụ biểu mẫu đăng nhập:
+Sign-in form example:
 
 ```html
 <form action="/login" method="post">
-  <label for="login-username">Email hoặc tên đăng nhập</label>
+  <label for="login-username">Email or username</label>
   <input
     id="login-username"
     name="username"
@@ -29,7 +29,7 @@ Ví dụ biểu mẫu đăng nhập:
     required
   >
 
-  <label for="login-password">Mật khẩu</label>
+  <label for="login-password">Password</label>
   <input
     id="login-password"
     name="password"
@@ -38,11 +38,11 @@ Ví dụ biểu mẫu đăng nhập:
     required
   >
 
-  <button type="submit">Đăng nhập</button>
+  <button type="submit">Sign in</button>
 </form>
 ```
 
-Ví dụ biểu mẫu tạo tài khoản:
+Account creation form example:
 
 ```html
 <form action="/register" method="post">
@@ -55,7 +55,7 @@ Ví dụ biểu mẫu tạo tài khoản:
     required
   >
 
-  <label for="register-password">Tạo mật khẩu</label>
+  <label for="register-password">Create password</label>
   <input
     id="register-password"
     name="password"
@@ -64,90 +64,89 @@ Ví dụ biểu mẫu tạo tài khoản:
     required
   >
 
-  <button type="submit">Tạo tài khoản</button>
+  <button type="submit">Create account</button>
 </form>
 ```
 
-Các giá trị `autocomplete` mô tả mục đích của trường, không phải lệnh buộc trình duyệt phải tự điền. `username` có thể đại diện cho email, số điện thoại hoặc tên tài khoản mà hệ thống dùng để xác định người dùng. Nếu biểu mẫu có mã xác minh một lần, có thể dùng `autocomplete="one-time-code"` cho trường mã đó; không gắn token này vào trường mật khẩu.
+`autocomplete` values describe the purpose of a field, not a command forcing the browser to autofill. `username` can represent an email, phone number, or account name used by the system to identify the user. If the form has a one-time verification code, you can use `autocomplete="one-time-code"` for that code field; do not attach this token to a password field.
 
-## Giữ luồng đăng ký, đăng nhập và đổi mật khẩu nhất quán
+## Keep Registration, Sign-In, and Password Change Flows Consistent
 
-Ở bước đăng ký, `new-password` báo cho trình quản lý biết đây là mật khẩu mới. Nhiều công cụ có thể đề xuất tạo mật khẩu ngẫu nhiên và hỏi người dùng có muốn lưu thông tin đăng nhập sau khi gửi biểu mẫu hay không. Đừng ngăn hành vi này bằng cách thay trường nhập ngay trước khi gửi hoặc xóa giá trị theo cách làm mất khả năng nhận diện biểu mẫu.
+During registration, `new-password` tells the manager that this is a new password. Many tools can suggest generating a random password and prompt the user to save credentials after form submission. Do not break this behavior by swapping out input elements right before submission or clearing values in ways that disrupt form recognition.
 
-Ở bước đăng nhập, dùng `current-password`. Khi đăng nhập thất bại, giữ nguyên cấu trúc và định danh trường để người dùng có thể thử lại hoặc chọn một thông tin đăng nhập khác. Có thể giữ lại tên tài khoản để giảm thao tác; không đưa mật khẩu vào thông báo lỗi, URL, log hoặc dữ liệu phân tích.
+During sign-in, use `current-password`. When sign-in fails, preserve the field structure and identifiers so the user can retry or choose another credential. Keeping the username filled can reduce friction; never put passwords into error messages, URLs, logs, or analytics data.
 
-Ở màn hình đổi mật khẩu, gắn `current-password` cho mật khẩu hiện tại và `new-password` cho mật khẩu mới. Nếu có trường xác nhận, trường đó cũng nên mô tả rõ là xác nhận mật khẩu mới và được xử lý nhất quán với trường mật khẩu mới. Một số trình quản lý sẽ điền cả hai trường; máy chủ vẫn phải kiểm tra hai giá trị khớp nhau trước khi cập nhật.
+On a password-change screen, attach `current-password` to the current password and `new-password` to the new password. If there is a confirmation field, it should also clearly describe confirming the new password and be handled consistently with the new password field. Some managers fill both fields; the server must still verify that the two values match before updating.
 
-Ở màn hình đặt lại mật khẩu sau khi người dùng xác thực bằng liên kết hoặc mã đặt lại, trường mật khẩu mới vẫn dùng `new-password`. Không yêu cầu người dùng tự nghĩ ra một mật khẩu hoàn toàn mới nếu trình quản lý có thể tạo và lưu một mật khẩu mạnh.
+On a password reset screen after the user verifies via a reset link or code, the new password field still uses `new-password`. Do not force users to invent a password manually when a manager can generate and store a strong one.
 
-Nếu luồng đăng nhập chia thành nhiều trang, hãy cung cấp tín hiệu đúng ở từng trang: trang nhập tài khoản dùng `username`, trang nhập mật khẩu dùng `current-password`. Giữ nhãn, `name` và `id` dễ hiểu, ổn định. Nếu xác thực diễn ra trên một tên miền hoặc nhà cung cấp danh tính khác, cần kiểm thử hành vi lưu và tự điền trên tên miền thực tế; trình quản lý có thể xem mỗi origin là một website riêng.
+If sign-in is split across multiple pages, provide the right signals on each page: the account entry page uses `username`, and the password entry page uses `current-password`. Keep labels, `name`, and `id` clear and stable. If authentication happens on a different domain or identity provider, test saving and autofill behavior on the actual domain; managers may treat each origin as a separate website.
 
-## Những cách triển khai thường làm hỏng tự động điền
+## Implementations That Commonly Break Autofill
 
-Một số kỹ thuật giao diện có thể khiến trình quản lý không nhận diện được trường hoặc không lưu được thông tin:
+Several UI techniques can prevent managers from recognizing fields or saving credentials:
 
-- Không chặn dán bằng sự kiện bàn phím, không vô hiệu hóa menu ngữ cảnh và không bắt người dùng nhập từng ký tự. Dán mật khẩu từ trình quản lý là thao tác hợp lệ.
-- Không đặt `autocomplete="off"` lên biểu mẫu đăng nhập hoặc trường mật khẩu với mục đích ngăn lưu và tự điền. Hãy mô tả đúng loại thông tin bằng token phù hợp.
-- Không dùng `div` giả làm trường nhập. Dùng `input` chuẩn với `type="password"` và nhãn truy cập được.
-- Không tạo trường mật khẩu giả hoặc trường ẩn để đánh lừa trình quản lý. Cách này có thể khiến công cụ điền nhầm trường.
-- Không thay thế toàn bộ phần tử `input` mỗi khi trạng thái giao diện thay đổi. Giữ phần tử và các thuộc tính nhận diện ổn định trong suốt tương tác.
-- Không chèn thêm trường mật khẩu ẩn hoặc nhiều trường có cùng vai trò nếu không cần thiết. Nếu có nhiều bước, chỉ hiển thị trường phù hợp với bước hiện tại.
-- Không bắt buộc người dùng phải tắt trình quản lý mật khẩu, cài một tiện ích riêng hoặc nhập mật khẩu theo một thứ tự bất thường.
-- Không gửi mật khẩu qua query string hoặc URL. Biểu mẫu đăng nhập phải gửi bằng `POST` qua HTTPS.
+- Do not block pasting via keyboard events, do not disable context menus, and do not force character-by-character typing. Pasting a password from a manager is a valid action.
+- Do not set `autocomplete="off"` on sign-in forms or password fields to block saving and autofill. Describe the data type properly using the appropriate token.
+- Do not use `div` elements styled to look like inputs. Use standard `input` elements with `type="password"` and accessible labels.
+- Do not create dummy or hidden password fields to trick managers. This can cause tools to fill the wrong field.
+- Do not replace the entire `input` element whenever UI state changes. Keep the element and its identifying attributes stable throughout the interaction.
+- Do not inject hidden password fields or duplicate fields with the same role unnecessarily. In multi-step flows, render only the fields relevant to the current step.
+- Do not require users to disable their password manager, install a custom extension, or enter passwords in an unusual order.
+- Do not send passwords via query strings or URLs. Sign-in forms must submit via `POST` over HTTPS.
 
-Tính năng hiện/ẩn mật khẩu có thể hữu ích cho người dùng. Nên dùng một nút có tên truy cập được để đổi thuộc tính `type` của chính trường hiện tại giữa `password` và `text`. Tránh xóa rồi tạo lại trường nhập, vì việc thay thế phần tử có thể làm gián đoạn tự động điền hoặc khiến trình quản lý không còn nhận diện được trường.
+A show/hide password feature can help users. Use a button with an accessible name to toggle the `type` attribute of the existing field between `password` and `text`. Avoid removing and recreating the input element, as replacing the element can disrupt autofill or cause the manager to lose track of the field.
 
-Nếu ứng dụng dùng JavaScript để xử lý biểu mẫu, vẫn nên giữ cấu trúc HTML chuẩn và hành vi gửi biểu mẫu có thể dự đoán. Không ngăn sự kiện submit nếu ứng dụng không thực sự cần xử lý tùy chỉnh; khi cần xử lý, hãy bảo đảm giá trị được lấy từ đúng trường, không bị biến đổi và lỗi phía máy chủ được hiển thị rõ ràng.
+If the application uses JavaScript to handle form submission, keep standard HTML structure and predictable submission behavior. Do not intercept the submit event unless custom handling is genuinely needed; when custom handling is required, ensure values are read from the right fields without alteration and server errors are clearly displayed.
 
-## Bảo toàn chính xác mật khẩu trước khi băm
+## Preserve the Exact Password Before Hashing
 
-Trình quản lý mật khẩu có thể tạo chuỗi dài, ngẫu nhiên, có dấu cách hoặc chứa ký tự Unicode. Hệ thống cần tiếp nhận và xác minh đúng giá trị mà người dùng đã chọn. Không tự ý:
+Password managers can generate long, random strings containing spaces or Unicode characters. The system must accept and verify the exact value the user chose. Do not automatically:
 
-- cắt bỏ khoảng trắng ở đầu hoặc cuối;
-- đổi chữ hoa thành chữ thường;
-- loại bỏ dấu cách hoặc ký tự đặc biệt;
-- thay thế ký tự Unicode;
-- cắt chuỗi theo giới hạn độ dài quá thấp;
-- áp dụng quy tắc biến đổi khác nhau giữa lúc đăng ký và lúc đăng nhập.
+- trim leading or trailing whitespace;
+- convert uppercase to lowercase;
+- strip spaces or special characters;
+- substitute Unicode characters;
+- truncate strings at an overly low length limit;
+- apply different transformation rules between registration and sign-in.
 
-Tên tài khoản có thể cần chuẩn hóa theo quy tắc riêng để tra cứu tài khoản. Không áp dụng quy tắc chuẩn hóa đó cho mật khẩu. Mật khẩu là dữ liệu bí mật cần được xử lý nhất quán từ lúc nhận đầu vào đến lúc xác minh hash.
+Usernames may require specific normalization rules for account lookup. Never apply those normalization rules to passwords. Passwords are secret data that must be processed consistently from input receipt to hash verification.
 
-Hãy thống nhất cách mã hóa chuỗi, thường là UTF-8, và cách đo giới hạn đầu vào giữa frontend, backend và thư viện băm. Số ký tự người dùng nhìn thấy không luôn bằng số byte sau khi mã hóa. Nếu hệ thống có chính sách chuẩn hóa Unicode, chính sách đó phải được định nghĩa rõ và áp dụng giống hệt khi tạo hash, xác minh và nâng cấp hash; không âm thầm thay đổi hành vi đối với tài khoản cũ.
+Standardize string encoding, typically UTF-8, and input length measurement across frontend, backend, and hashing libraries. Visible character count does not always equal encoded byte count. If the system has a Unicode normalization policy, it must be clearly defined and applied identically when creating hashes, verifying, and upgrading hashes; never silently change behavior for existing accounts.
 
-Đặt giới hạn tối đa đủ rộng để hỗ trợ mật khẩu do trình quản lý tạo. Tránh giới hạn thấp trong thuộc tính `maxlength` hoặc trong API. Kiểm tra giới hạn ở cả frontend và backend, đồng thời trả lỗi dễ hiểu nếu đầu vào vượt giới hạn thực sự của hệ thống. Đặc biệt, nhiều triển khai bcrypt có giới hạn đầu vào 72 byte; cách thư viện xử lý phần vượt giới hạn có thể khác nhau, chẳng hạn từ chối hoặc cắt bớt. Nếu đang dùng bcrypt, phải kiểm tra chính xác hành vi của thư viện và không âm thầm xác minh trên một chuỗi đã bị cắt. Khi cần hỗ trợ mật khẩu dài hơn, hãy lập kế hoạch chuyển sang cấu hình thuật toán phù hợp như Argon2id theo quy trình nâng cấp hash của hệ thống.
+Set a maximum length generous enough to support manager-generated passwords. Avoid low limits in the `maxlength` attribute or API. Enforce limits on both frontend and backend, and return clear errors if input exceeds the true system limit. Notably, many bcrypt implementations have a 72-byte input limit; library behavior on inputs exceeding that limit varies, such as rejecting or truncating. If using bcrypt, verify the exact library behavior and never silently verify against a truncated string. When longer passwords need to be supported, plan a migration to an appropriate algorithm configuration such as Argon2id following the system's hash upgrade workflow.
 
-Sau khi nhận mật khẩu, máy chủ phải xác minh bằng password hashing chuyên dụng với salt riêng cho từng tài khoản và chi phí tính toán phù hợp, chẳng hạn Argon2id hoặc thuật toán tương thích đang được hệ thống hỗ trợ. Password manager không cần biết thuật toán, salt hay hash. Máy chủ không lưu mật khẩu dạng rõ, không mã hóa thuận nghịch để lấy lại mật khẩu và không ghi giá trị mật khẩu vào log. Khi đăng nhập thành công, hệ thống chỉ cần xác minh mật khẩu và có thể nâng cấp hash theo chính sách đã cấu hình.
+Once received, the server must verify the password using dedicated password hashing with a per-account salt and appropriate computational cost, such as Argon2id or a compatible algorithm supported by the system. The password manager does not need to know the algorithm, salt, or hash. The server must not store plaintext passwords, use reversible encryption to recover passwords, or log password values. Upon successful sign-in, the system simply verifies the password and can upgrade the hash according to configured policy.
 
-## Kiểm thử tương thích trước khi phát hành
+## Pre-Release Compatibility Testing
 
-Kiểm thử cần bao phủ toàn bộ vòng đời thông tin đăng nhập, không chỉ việc trình duyệt có điền được một trường hay không. Thực hiện trên các trình duyệt desktop và mobile mà sản phẩm hỗ trợ, kết hợp tính năng quản lý mật khẩu tích hợp và một số trình quản lý phổ biến.
+Testing must cover the entire credential lifecycle, not merely whether the browser fills a single field. Test across supported desktop and mobile browsers, combining built-in browser password management and popular standalone password managers.
 
-| Luồng | Điều cần xác nhận |
+| Flow | What to Verify |
 |---|---|
-| Đăng ký | Trình quản lý nhận diện trường tài khoản và mật khẩu mới, đề xuất tạo mật khẩu và lưu thông tin sau khi đăng ký thành công. |
-| Đăng nhập | Trình quản lý tìm đúng tài khoản theo website, điền tên đăng nhập và mật khẩu hiện tại. |
-| Nhiều tài khoản | Người dùng chọn được đúng thông tin đăng nhập khi có nhiều tài khoản trên cùng website. |
-| Đổi mật khẩu | Mật khẩu hiện tại và mật khẩu mới được điền vào đúng trường; thông tin đã lưu được cập nhật sau khi đổi thành công. |
-| Đặt lại mật khẩu | Mật khẩu mới được nhận diện là thông tin cần lưu hoặc cập nhật. |
-| Dán và hiện mật khẩu | Người dùng có thể dán mật khẩu, xem lại giá trị khi cần và gửi biểu mẫu bằng bàn phím hoặc thao tác thông thường. |
-| Mật khẩu dài và Unicode | Giá trị được truyền nguyên vẹn, không bị cắt, đổi chữ hoa/thường hoặc biến đổi ngoài chính sách đã công bố. |
-| Luồng nhiều bước | Trình quản lý vẫn nhận diện được tài khoản ở bước đầu và mật khẩu ở bước tiếp theo. |
-| Lỗi xác thực | Thông báo lỗi rõ ràng; người dùng có thể thử lại hoặc chọn tài khoản khác mà biểu mẫu vẫn hoạt động. |
+| Registration | Manager recognizes account and new password fields, suggests generating a password, and saves credentials after successful registration. |
+| Sign-in | Manager matches the right account to the website and fills username and current password. |
+| Multiple accounts | Users can pick the right credential when multiple accounts exist on the same site. |
+| Password change | Current password and new password fill the right fields; saved credential updates after a successful change. |
+| Password reset | New password is recognized as a credential to save or update. |
+| Paste and show password | Users can paste passwords, inspect values when needed, and submit forms via keyboard or standard controls. |
+| Long and Unicode passwords | Values pass through intact without truncation, case folding, or undocumented transformations. |
+| Multi-step flows | Manager still recognizes the account in step one and the password in the next step. |
+| Authentication errors | Error messages are clear; users can retry or switch accounts while the form keeps working. |
 
-Khi kiểm thử, hãy quan sát cả thao tác của trình quản lý: tạo mật khẩu, điền, lưu mới, cập nhật bản ghi cũ và chọn giữa nhiều tài khoản. Một trường hợp “đã tự điền được” chưa chứng minh luồng đổi mật khẩu hoặc đặt lại mật khẩu hoạt động đúng.
+During testing, observe every manager action: generating passwords, filling, saving new entries, updating existing records, and switching among multiple accounts. Simply checking "autofill worked once" does not prove that password change or reset flows work properly.
 
-Có thể dùng danh sách kiểm tra sau trong review giao diện:
+You can use the following checklist during UI reviews:
 
-- [ ] Trường tài khoản có nhãn rõ ràng và `autocomplete="username"`.
-- [ ] Trường đăng nhập dùng `type="password"` và `autocomplete="current-password"`.
-- [ ] Trường tạo, đổi hoặc đặt lại mật khẩu dùng `autocomplete="new-password"`.
-- [ ] Các trường có `id`, `name` và nhãn ổn định.
-- [ ] Người dùng được phép dán và dùng trình quản lý mật khẩu.
-- [ ] Giao diện không tạo trường giả, không chặn tự động điền và không xóa giá trị ngoài ý muốn.
-- [ ] Mật khẩu được gửi qua HTTPS, không xuất hiện trong URL, log hoặc telemetry.
-- [ ] Backend không cắt, trim hay biến đổi mật khẩu ngoài chính sách nhất quán đã công bố.
-- [ ] Giới hạn đầu vào tương thích với thuật toán băm và được kiểm thử bằng mật khẩu dài.
-- [ ] Đăng ký, đăng nhập, đổi mật khẩu và đặt lại mật khẩu đều được kiểm thử trên trình duyệt desktop và mobile hỗ trợ.
+- [ ] Account field has a clear label and `autocomplete="username"`.
+- [ ] Sign-in password field uses `type="password"` and `autocomplete="current-password"`.
+- [ ] Password creation, change, and reset fields use `autocomplete="new-password"`.
+- [ ] Fields have stable `id`, `name`, and labels.
+- [ ] Users are allowed to paste and use password managers.
+- [ ] UI does not create dummy fields, block autofill, or clear values unexpectedly.
+- [ ] Passwords are sent over HTTPS and never appear in URLs, logs, or telemetry.
+- [ ] Backend does not truncate, trim, or alter passwords outside published consistent policy.
+- [ ] Input limits match the hashing algorithm and are tested with long passwords.
+- [ ] Registration, sign-in, password change, and password reset are tested across supported desktop and mobile browsers.
 
-Tương thích với password manager là một phần của trải nghiệm đăng nhập an toàn. Biểu mẫu có ngữ nghĩa chuẩn giúp công cụ tự điền chính xác; việc bảo toàn nguyên vẹn mật khẩu giúp máy chủ xác minh đúng giá trị; password hashing có salt và chi phí phù hợp bảo vệ thông tin xác thực nếu cơ sở dữ liệu bị lộ. Ba phần này cần hoạt động cùng nhau để người dùng có thể sử dụng mật khẩu mạnh mà không gặp trở ngại không cần thiết.
-
+Password manager compatibility is part of a secure sign-in experience. Standard semantic forms help tools autofill accurately; preserving passwords intact lets the server verify the exact value; salted password hashing with appropriate cost protects credentials if the database is compromised. These three parts must work together so users can adopt strong passwords without unnecessary obstacles.

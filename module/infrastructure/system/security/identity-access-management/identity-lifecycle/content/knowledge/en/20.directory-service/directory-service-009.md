@@ -1,35 +1,35 @@
-# Directory query trong IAM: Truy vấn danh tính, nhóm và trạng thái vòng đời
+# Directory Query in IAM: Querying Identities, Groups, and Lifecycle State
 
-Một hệ thống IAM cần trả lời những câu hỏi tưởng như đơn giản: “Nhân viên này có account trong directory chưa?”, “Họ thuộc những nhóm nào?”, “Người vừa chuyển phòng ban còn nằm trong nhóm cũ không?” hoặc “Tài khoản của người đã nghỉ việc đã bị vô hiệu hóa thực sự chưa?”. Nếu không thể truy vấn trạng thái thực tế từ directory, tổ chức rất dễ nhầm **đã gửi yêu cầu thay đổi** với **thay đổi đã có hiệu lực**.
+An IAM system must answer seemingly simple questions: "Does this employee have an account in the directory yet?", "Which groups do they belong to?", "Is someone who just changed departments still in their old group?", or "Has a departed employee's account actually been disabled?". Without the ability to query actual state from the directory, an organization easily confuses **sending a change request** with **the change taking effect**.
 
-**Directory query** là hoạt động tìm kiếm hoặc đọc các đối tượng và thuộc tính trong **directory service** theo một phạm vi, điều kiện và quyền truy cập xác định. Trong Identity and Access Management (IAM), directory query hỗ trợ tìm account, liên kết danh tính, phân tích nhóm/quyền, kiểm tra provisioning, vận hành **Joiner–Mover–Leaver (JML)** và tạo bằng chứng cho reconciliation.
+**Directory query** is the activity of searching or reading objects and attributes in a **directory service** under a defined scope, filter, and access permissions. In Identity and Access Management (IAM), directory queries support finding accounts, linking identities, analyzing groups/permissions, verifying provisioning, operating **Joiner–Mover–Leaver (JML)**, and generating evidence for reconciliation.
 
-Bài học thuộc chương **Directory service** của mô-đun **Identity Lifecycle**. Nội dung tập trung vào **LDAP search**, các tham số truy vấn, lọc và ánh xạ kết quả, bảo mật và hiệu năng truy vấn. Phần thực hành kết nối directory với **IdP, SSO, SCIM, RBAC/ABAC, service account, kiểm toán** và mục tiêu giảm **quyền truy cập tồn dư (residual access)**.
+This lesson belongs to the **Directory service** chapter of the **Identity Lifecycle** module. It focuses on **LDAP search**, query parameters, filtering and result mapping, security, and query performance. Practical sections connect directories to **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the goal of reducing **residual access**.
 
-> **Nguyên tắc chính:** Một kết quả truy vấn directory chỉ là **quan sát tại một nguồn, vào một thời điểm, với một bộ quyền đọc cụ thể**. Nó không tự chứng minh toàn bộ quyền truy cập ở mọi ứng dụng đã đúng.
+> **Core principle:** A directory query result is merely an **observation at one source, at one point in time, under one specific set of read permissions**. It does not prove all access permissions across every application are correct.
 
-## 1. Directory query là gì?
+## 1. What Is a Directory Query?
 
-**Directory service** là dịch vụ tổ chức các đối tượng như người dùng, nhóm, máy tính hoặc tài khoản kỹ thuật theo một mô hình danh tính có cấu trúc, cho phép hệ thống tìm kiếm và sử dụng thuộc tính của các đối tượng này.
+A **directory service** organizes objects such as users, groups, computers, or technical accounts under a structured identity model, enabling systems to search and consume those objects' attributes.
 
-Một số triển khai directory dùng **LDAP (Lightweight Directory Access Protocol)** làm giao thức truy vấn và quản lý dữ liệu thư mục. Ví dụ các hệ thống có hỗ trợ LDAP gồm những triển khai directory dựa trên OpenLDAP và Active Directory Domain Services (AD DS). Cấu trúc schema, thuộc tính có sẵn và chính sách hoạt động có thể khác nhau.
+Some directory deployments use **LDAP (Lightweight Directory Access Protocol)** as the protocol for querying and managing directory data. Examples of LDAP-supporting systems include OpenLDAP-based directories and Active Directory Domain Services (AD DS). Schemas, available attributes, and operational policies may differ.
 
-**Directory query** thường là thao tác **đọc**, bao gồm:
+**Directory query** is typically a **read** operation, including:
 
-- Tìm một account từ ID ổn định hoặc thuộc tính đã xác minh.
-- Tra cứu thông tin profile và trạng thái account.
-- Kiểm tra nhóm người dùng là thành viên.
-- Liệt kê thành viên của một nhóm.
-- Tìm account không có owner hoặc không có bản ghi nguồn.
-- Đọc dữ liệu cần đối chiếu với IdP, HRIS hoặc ứng dụng đích.
-- Kiểm tra kết quả provisioning/deprovisioning sau một sự kiện JML.
-- Phát hiện sai lệch dữ liệu giữa các nguồn.
+- Finding an account from a stable ID or verified attribute.
+- Looking up profile details and account status.
+- Checking which groups a user belongs to.
+- Listing members of a group.
+- Finding accounts lacking an owner or source record.
+- Reading data to reconcile against IdP, HRIS, or target applications.
+- Checking provisioning/deprovisioning outcomes after a JML event.
+- Detecting data discrepancies across sources.
 
-Directory query **khác** với thao tác tạo/sửa/xóa đối tượng trong directory. Ví dụ lệnh **LDAP Search** dùng để đọc; các thao tác LDAP Add/Modify/Delete là thay đổi trạng thái và cần phân quyền/kiểm soát khác.
+Directory queries **differ** from creating, modifying, or deleting directory objects. For instance, **LDAP Search** reads data; LDAP Add/Modify/Delete alter state and require separate permissions and controls.
 
-### 1.1. Tại sao directory được tổ chức theo đối tượng và thuộc tính?
+### 1.1. Why Is a Directory Organized by Objects and Attributes?
 
-Một entry đại diện cho một đối tượng, ví dụ người dùng:
+An entry represents an object, such as a user:
 
 ```ldif
 dn: uid=lan01,ou=people,dc=example,dc=invalid
@@ -44,62 +44,62 @@ mail: lan01@example.invalid
 employeeNumber: E1045
 ```
 
-Đây là **dữ liệu LDIF minh họa**, không phải bản ghi thật. Các entry LDAP thường có:
+This is **illustrative LDIF data**, not a real record. LDAP entries typically have:
 
-- **DN (Distinguished Name):** định danh vị trí của entry trong cây directory.
-- **objectClass:** nhóm lớp schema mà entry tuân thủ.
-- **Attributes:** cặp tên thuộc tính và một hoặc nhiều giá trị, như `uid`, `cn`, `mail`.
-- **Schema rules:** điều kiện áp dụng cho các loại entry và thuộc tính.
+- **DN (Distinguished Name):** identifies the entry's position in the directory tree.
+- **objectClass:** schema classes that the entry conforms to.
+- **Attributes:** attribute-name and one-or-more-value pairs, such as `uid`, `cn`, `mail`.
+- **Schema rules:** constraints applying to entry types and attributes.
 
-Không phải mọi LDAP directory đều dùng cùng các thuộc tính như ví dụ. Chẳng hạn `employeeNumber` chỉ có khi schema/dữ liệu nguồn hỗ trợ.
+Not every LDAP directory uses the exact same attributes as the example. For instance, `employeeNumber` exists only when supported by the schema and source data.
 
-### 1.2. Directory là nguồn nào trong IAM?
+### 1.2. Which Role Does the Directory Play in IAM?
 
-Directory có thể là:
+A directory can be:
 
-1. **Nguồn xác thực/đối tượng:** hệ thống lưu account mà IdP dùng để xác thực.
-2. **Kho tập trung các thuộc tính:** chứa nhóm, thuộc tính và quan hệ giữa account.
-3. **Nguồn đích của provisioning:** nhận cập nhật từ hệ thống nhân sự/IAM.
-4. **Nguồn thực tế để reconciliation:** được đọc lại sau thao tác thay đổi.
-5. **Nguồn tham khảo:** chứa dữ liệu đồng bộ, nhưng chưa chắc là authority cho mọi thuộc tính.
+1. **Authentication/object source:** system storing accounts the IdP uses to authenticate.
+2. **Centralized attribute store:** holding groups, attributes, and account relationships.
+3. **Provisioning target:** receiving updates from HR/IAM systems.
+4. **Observed source for reconciliation:** read back after modification operations.
+5. **Reference source:** holding synced data, though not necessarily the authority for every attribute.
 
-**Không mặc định directory là nguồn có thẩm quyền cho tất cả dữ liệu.** Ví dụ HRIS có thể là authority của tình trạng nhân sự; directory là nơi IdP nhận bản sao để sử dụng. Ứng dụng SaaS có thể có role nội bộ không được biểu diễn trong directory.
+**Never assume the directory is the authoritative source for all data.** For example, HRIS may be the authority for employment status, while the directory holds a copy for the IdP to consume. SaaS apps may hold internal roles not represented in the directory.
 
-## 2. Directory query nằm ở đâu trong kiến trúc IAM?
+## 2. Where Does Directory Query Sit in an IAM Architecture?
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ```mermaid
 flowchart LR
-    HR["HRIS / contractor registry<br/>Nguồn nhân sự"] --> IAM["IAM / IGA<br/>JML + policy"]
-    IAM -->|"Provision / sync"| DIR["Directory service<br/>LDAP entries, group"]
+    HR["HRIS / contractor registry<br/>HR source"] --> IAM["IAM / IGA<br/>JML + policy"]
+    IAM -->|"Provision / sync"| DIR["Directory service<br/>LDAP entries, groups"]
     DIR -->|"Read/Search"| IDP["IdP / SSO"]
     DIR -->|"Query/reconciliation"| IAM
-    IAM -->|"SCIM / API"| SAAS["SaaS / ứng dụng đích"]
+    IAM -->|"SCIM / API"| SAAS["SaaS / target applications"]
     IDP -->|"SAML / OIDC"| SAAS
-    SAAS -->|"Readback quyền đích"| IAM
+    SAAS -->|"Read back target rights"| IAM
     IAM --> AUD["Audit / Monitoring"]
     DIR --> AUD
 ```
 
-**LDAP**, **SSO** và **SCIM** phục vụ các chức năng khác nhau:
+**LDAP**, **SSO**, and **SCIM** serve different functions:
 
-| Cơ chế | Chức năng chính | Ví dụ |
+| Mechanism | Primary function | Example |
 |---|---|---|
-| **LDAP Search** | Đọc entry và thuộc tính từ directory. | Tra cứu user và membership nhóm. |
-| **LDAP Bind** | Thiết lập ngữ cảnh xác thực cho kết nối LDAP theo cơ chế server hỗ trợ. | Ứng dụng xác thực tài khoản đọc directory. |
-| **SAML/OIDC** | Trao đổi kết quả xác thực liên kết giữa IdP và ứng dụng. | Người dùng đăng nhập một SaaS. |
-| **SCIM** | Quản lý các đối tượng User/Group giữa hệ thống hỗ trợ. | Đồng bộ account hoặc nhóm đến SaaS. |
-| **RBAC/ABAC** | Xác định quyết định cho phép/từ chối truy cập. | Chỉ nhóm Finance xem báo cáo Finance theo phạm vi. |
-| **Reconciliation** | So trạng thái mong muốn và thực tế. | Phát hiện Leaver vẫn có account active. |
+| **LDAP Search** | Read entries and attributes from directory. | Look up user and group memberships. |
+| **LDAP Bind** | Establish authentication context for LDAP connection per server mechanism. | App authenticates its directory-reading account. |
+| **SAML/OIDC** | Exchange federated authentication results between IdP and app. | User logs into a SaaS app. |
+| **SCIM** | Manage User/Group objects across supporting systems. | Sync accounts or groups to SaaS. |
+| **RBAC/ABAC** | Compute allow/deny access decisions. | Only Finance group views Finance reports within scope. |
+| **Reconciliation** | Compare desired vs. actual state. | Detect Leaver still holding an active account. |
 
-Một ứng dụng có thể dùng LDAP query để tìm người dùng rồi tiếp tục phát hành phiên SSO; nhưng **kết quả Search không tự xác thực người dùng**. Việc một DN tồn tại không có nghĩa người gọi đã chứng minh quyền sở hữu account đó.
+An application may use an LDAP query to locate a user and then continue issuing an SSO session; however, **a Search result does not authenticate the user**. An existing DN does not mean the caller proved ownership of that account.
 
-## 3. Cấu trúc cây directory: DN, RDN, base DN
+## 3. Directory Tree Structure: DN, RDN, Base DN
 
-Trong LDAP, entry được nhận biết bởi **Distinguished Name (DN)**. DN mô tả một vị trí trong **Directory Information Tree (DIT)**.
+In LDAP, an entry is identified by its **Distinguished Name (DN)**. The DN describes a position in the **Directory Information Tree (DIT)**.
 
-Ví dụ:
+Example:
 
 ```text
 dc=example,dc=invalid
@@ -113,58 +113,58 @@ dc=example,dc=invalid
     └── uid=iam-reader
 ```
 
-Một DN đầy đủ có thể là:
+A full DN might be:
 
 ```text
 uid=lan01,ou=people,dc=example,dc=invalid
 ```
 
-Các thành phần cần nhớ:
+Key terms to remember:
 
-- **RDN (Relative Distinguished Name):** phần tên tương đối của entry so với entry cha, ví dụ `uid=lan01`.
-- **DN:** toàn bộ đường định danh trong DIT.
-- **Base DN:** entry gốc của vùng tìm kiếm, ví dụ `ou=people,dc=example,dc=invalid`.
-- **Search scope:** xác định có tìm chính base entry, con trực tiếp hay toàn bộ nhánh hay không.
+- **RDN (Relative Distinguished Name):** relative name part of the entry under its parent, e.g., `uid=lan01`.
+- **DN:** full identification path in the DIT.
+- **Base DN:** root entry of the search region, e.g., `ou=people,dc=example,dc=invalid`.
+- **Search scope:** specifies whether to search just the base entry, immediate children, or the entire branch.
 
-**DN có thể thay đổi khi entry bị di chuyển trong cây hoặc đổi tên.** Không nên xem DN là định danh bất biến duy nhất của một người nếu sản phẩm có ID ổn định riêng. Trong nhiều thiết kế, IAM dùng mã nhân viên hoặc định danh nội bộ và lưu mapping tới account ID của directory.
+**A DN can change when an entry is moved in the tree or renamed.** Never treat DN as a person's sole immutable identifier if the product offers a dedicated stable ID. In many designs, IAM uses an employee ID or internal identifier and maps it to the directory's account ID.
 
-### 3.1. DN khác email và uid
+### 3.1. DN vs. Email and uid
 
-| Thuộc tính/khái niệm | Ví dụ | Lưu ý |
+| Attribute/concept | Example | Notes |
 |---|---|---|
-| DN | `uid=lan01,ou=people,dc=example,dc=invalid` | Định danh vị trí entry, có thể đổi khi move/rename. |
-| `uid` | `lan01` | Thuộc tính phụ thuộc schema và quy tắc cấp phát. |
-| `mail` | `lan01@example.invalid` | Có thể đổi, trùng hoặc tái sử dụng theo chính sách. |
-| Mã nhân sự | `E1045` | Chỉ đáng tin khi nguồn xác nhận và quy tắc ổn định rõ. |
-| ID hệ thống | Ví dụ entryUUID/objectGUID nếu triển khai hỗ trợ. | Cần biết phạm vi ổn định và vòng đời của từng loại ID. |
+| DN | `uid=lan01,ou=people,dc=example,dc=invalid` | Entry location identifier; can change on move/rename. |
+| `uid` | `lan01` | Attribute governed by schema and provisioning rules. |
+| `mail` | `lan01@example.invalid` | Can change, collide, or be reused per policy. |
+| Personnel ID | `E1045` | Trustworthy only when source authority and stability rules are clear. |
+| System ID | E.g., `entryUUID`/`objectGUID` if supported by deployment. | Must know stability scope and lifecycle of each ID type. |
 
-Trong AD DS, các thuộc tính như `objectGUID` là **đặc thù sản phẩm**; trong nhiều directory LDAP khác có thể dùng `entryUUID`. Không tự suy luận hai hệ thống có cùng schema.
+In AD DS, attributes like `objectGUID` are **product-specific**; many other LDAP directories use `entryUUID`. Never assume two systems share the same schema.
 
-## 4. Các tham số cơ bản của LDAP Search
+## 4. Core Parameters of LDAP Search
 
-Một request LDAP Search thường gồm:
+An LDAP Search request typically specifies:
 
-1. **Base object:** DN bắt đầu.
-2. **Scope:** phạm vi tìm kiếm.
-3. **Filter:** điều kiện khớp entry.
-4. **Attributes:** tập thuộc tính cần trả về.
-5. **Size/time limits:** giới hạn tài nguyên kết quả.
-6. **Deref aliases:** hành vi xử lý alias, nếu hệ thống hỗ trợ.
-7. **Controls:** mở rộng như phân trang hoặc sắp xếp, tùy LDAP server.
+1. **Base object:** starting DN.
+2. **Scope:** search breadth.
+3. **Filter:** entry-matching condition.
+4. **Attributes:** set of attributes to return.
+5. **Size/time limits:** result resource bounds.
+6. **Deref aliases:** alias-handling behavior, if supported.
+7. **Controls:** extensions such as paging or sorting, depending on the LDAP server.
 
-### 4.1. Ba phạm vi thường gặp
+### 4.1. Three Common Scopes
 
-| Scope | Ý nghĩa | Ví dụ tìm từ `ou=people,...` |
+| Scope | Meaning | Example searching from `ou=people,...` |
 |---|---|---|
-| `base` | Chỉ chính entry được chỉ định làm base. | Đọc thuộc tính entry `ou=people`. |
-| `one` | Những entry con trực tiếp của base. | Tìm `uid=lan01` nhưng không đi vào nhánh con sâu hơn. |
-| `sub` | Toàn bộ cây con, gồm base và hậu duệ. | Tìm user ở nhiều OU con. |
+| `base` | Only the exact entry specified as base. | Read attributes of `ou=people`. |
+| `one` | Direct child entries of the base. | Find `uid=lan01` without descending into deeper branches. |
+| `sub` | Entire subtree, including base and descendants. | Find users across multiple child OUs. |
 
-Một số server/control hỗ trợ biến thể mở rộng khác, nhưng **base, one, sub** là những phạm vi cốt lõi để hiểu LDAP Search.
+Some servers/controls support extended variants, yet **`base`, `one`, and `sub`** are the core scopes to understand LDAP Search.
 
-### 4.2. Ví dụ truy vấn bằng ldapsearch
+### 4.2. Query Example Using ldapsearch
 
-Ví dụ dưới đây dùng cú pháp công cụ `ldapsearch` thường gặp trên hệ thống có OpenLDAP client. Tên miền và dữ liệu đều là giả lập:
+The example below uses `ldapsearch` syntax common on systems with OpenLDAP clients. Domains and data are fictitious:
 
 ```bash
 ldapsearch -LLL \
@@ -177,27 +177,27 @@ ldapsearch -LLL \
   dn uid cn mail employeeNumber
 ```
 
-Giải thích:
+Explanation:
 
-- `-H`: địa chỉ server; `ldaps://` chỉ kết nối LDAP được bảo vệ bằng TLS ngay từ đầu theo cấu hình hỗ trợ.
-- `-D`: DN của tài khoản thực hiện bind.
-- `-W`: yêu cầu nhập mật khẩu một cách tương tác thay vì ghi bí mật vào command line.
+- `-H`: server URI; `ldaps://` indicates LDAP protected by TLS from connection start per supported config.
+- `-D`: DN of the binding account.
+- `-W`: prompts interactively for the password instead of placing secrets on the command line.
 - `-b`: base DN.
-- `-s sub`: phạm vi subtree.
-- Chuỗi `(&(objectClass=inetOrgPerson)(uid=lan01))`: điều kiện tìm kiếm.
-- Danh sách cuối: **projection** các thuộc tính cần đọc.
+- `-s sub`: subtree scope.
+- String `(&(objectClass=inetOrgPerson)(uid=lan01))`: search filter condition.
+- Trailing list: **projection** of attributes to read.
 
-Công cụ khác có thể có tham số khác. Không chạy ví dụ với user/host thật khi chưa được cấp quyền đọc, và không dùng tài khoản quản trị toàn directory nếu một tài khoản chỉ-đọc là đủ.
+Other tools may use different flags. Do not run samples against real users/hosts without granted read permissions, and never use a directory-wide admin account when a read-only account suffices.
 
-### 4.3. Search result chứa gì?
+### 4.3. What Does a Search Result Contain?
 
-Một truy vấn có thể trả:
+A query may return:
 
-- **SearchResultEntry:** entry phù hợp cùng các thuộc tính được phép xem.
-- **SearchResultReference:** thông tin tham chiếu/referral trong những thiết kế có phân vùng hoặc chuyển hướng.
-- **SearchResultDone:** kết quả cuối của search operation, gồm mã trạng thái.
+- **SearchResultEntry:** matching entry along with viewable attributes.
+- **SearchResultReference:** referral/reference info in partitioned or redirected designs.
+- **SearchResultDone:** final status of the search operation, including result code.
 
-Ví dụ kết quả hư cấu:
+Fictitious result example:
 
 ```ldif
 dn: uid=lan01,ou=people,dc=example,dc=invalid
@@ -207,88 +207,88 @@ mail: lan01@example.invalid
 employeeNumber: E1045
 ```
 
-Kết quả **không trả một thuộc tính** có thể vì: attribute không tồn tại, bị giới hạn bởi ACL, thuộc tính không được yêu cầu, hoặc server có hành vi schema riêng. Không mặc định “không thấy trường” nghĩa là giá trị bằng false.
+A result **omitting an attribute** may happen because: the attribute does not exist, it is restricted by ACL, it was not requested, or the server has specific schema behavior. Never assume "field missing" means a boolean `false`.
 
-## 5. Cú pháp LDAP filter
+## 5. LDAP Filter Syntax
 
-LDAP Search Filter là **biểu thức điều kiện**, không phải mệnh đề SQL. Khi dùng chuỗi lọc, cần tuân thủ cú pháp và quy tắc escape của LDAP.
+An LDAP Search Filter is a **conditional expression**, not an SQL clause. When writing filter strings, adhere to LDAP syntax and escaping rules.
 
-### 5.1. Các dạng filter cơ bản
+### 5.1. Basic Filter Forms
 
-| Dạng | Ví dụ | Ý nghĩa |
+| Form | Example | Meaning |
 |---|---|---|
-| Equality | `(uid=lan01)` | Giá trị thuộc tính khớp theo matching rule. |
-| Presence | `(mail=*)` | Có thuộc tính `mail`. |
-| Substring | `(cn=Lan*)` | Giá trị bắt đầu bằng chuỗi phù hợp. |
-| Greater or equal | `(modifyTimestamp>=20261101000000Z)` | So sánh theo matching rule nếu được hỗ trợ; không bảo đảm tương đương truy vấn delta. |
-| Less or equal | `(employeeNumber<=E2000)` | Chỉ có nghĩa theo matching rule/syntax của thuộc tính; không mặc định là so sánh số. |
-| AND | `(&(objectClass=inetOrgPerson)(uid=lan01))` | Tất cả điều kiện đúng. |
-| OR | `(|(uid=lan01)(uid=minh02))` | Ít nhất một điều kiện đúng. |
-| NOT | `(!(mail=*))` | Không có thuộc tính `mail` theo ngữ nghĩa filter. |
-| Extensible matching | Tùy matching rule và server. | Có thể hỗ trợ kiểm tra đặc thù như quan hệ nhóm lồng nhau. |
+| Equality | `(uid=lan01)` | Attribute value matches per matching rule. |
+| Presence | `(mail=*)` | `mail` attribute is present. |
+| Substring | `(cn=Lan*)` | Value starts with matching substring. |
+| Greater or equal | `(modifyTimestamp>=20261101000000Z)` | Compares per matching rule if supported; not guaranteed equivalent to delta sync. |
+| Less or equal | `(employeeNumber<=E2000)` | Meaningful only per attribute's matching rule/syntax; not numeric comparison by default. |
+| AND | `(&(objectClass=inetOrgPerson)(uid=lan01))` | All conditions true. |
+| OR | `(|(uid=lan01)(uid=minh02))` | At least one condition true. |
+| NOT | `(!(mail=*))` | `mail` attribute absent per filter semantics. |
+| Extensible matching | Depends on matching rule and server. | May support specialized checks like nested group relations. |
 
-Không phải mọi thuộc tính đều hỗ trợ mọi phép so sánh. **Schema, matching rules, indexing và ACL** quyết định filter nào có ý nghĩa và có thể chạy hiệu quả.
+Not every attribute supports every comparison operator. **Schemas, matching rules, indexing, and ACLs** determine which filters are meaningful and performant.
 
-### 5.2. Kết hợp điều kiện
+### 5.2. Combining Conditions
 
-Ví dụ chỉ tìm user thuộc nhánh nhân viên và có mã nhân sự:
+Example finding only people entries with an employee number:
 
 ```text
 (&(objectClass=inetOrgPerson)(employeeNumber=*))
 ```
 
-Ví dụ tìm hai user bằng OR:
+Example finding either of two users using OR:
 
 ```text
 (&(objectClass=inetOrgPerson)(|(uid=lan01)(uid=minh02)))
 ```
 
-Ví dụ tìm entry có mail nhưng không có số điện thoại:
+Example finding entries with mail but no telephone number:
 
 ```text
 (&(objectClass=inetOrgPerson)(mail=*)(!(telephoneNumber=*)))
 ```
 
-**Không gắn nhãn “nhân viên active” chỉ vì entry có `employeeNumber` hoặc `mail`.** Trạng thái lifecycle cần định nghĩa bằng nguồn thuộc tính có thẩm quyền, schema và policy của tổ chức.
+**Never label someone an "active employee" merely because their entry has `employeeNumber` or `mail`.** Lifecycle status must be defined via authoritative source attributes, schemas, and organizational policy.
 
-### 5.3. Chú ý giá trị trống và thuộc tính đa trị
+### 5.3. Watch for Empty Values and Multi-Valued Attributes
 
-Một thuộc tính có thể có **nhiều giá trị**, ví dụ `member` của group hoặc nhiều địa chỉ `mail` trong một schema cụ thể. Vì thế:
+An attribute can hold **multiple values**, such as group `member` or multiple `mail` addresses in certain schemas. Therefore:
 
-- Không mặc định chỉ có một member hoặc một mail.
-- Nếu filter equality khớp một giá trị, nó không chứng minh entry không còn giá trị khác.
-- Không gộp các giá trị đa trị thành một chuỗi rồi so bằng text tùy ý.
-- Khi cần tính effective group membership, phải hiểu cách hệ thống biểu diễn quan hệ và nested group.
+- Never assume there is only one `member` or one `mail`.
+- An equality filter matching one value does not prove the entry lacks other values.
+- Never join multi-valued attributes into one string for arbitrary text matching.
+- When calculating effective group membership, understand how the system models relationships and nested groups.
 
-## 6. Chống LDAP injection và xử lý giá trị đầu vào
+## 6. Preventing LDAP Injection and Handling Inputs Safely
 
-**LDAP injection** xảy ra khi ứng dụng nối dữ liệu không tin cậy trực tiếp vào filter hoặc DN khiến ý nghĩa truy vấn bị thay đổi.
+**LDAP injection** occurs when an application concatenates untrusted input directly into a filter or DN, altering the query's semantics.
 
-### 6.1. Ví dụ lỗi
+### 6.1. Bug Example
 
-Giả sử một cổng nội bộ nhận `username` từ request, rồi tạo filter theo kiểu:
+Suppose an internal portal takes `username` from a request and builds a filter like:
 
 ```text
 filter = "(&(objectClass=inetOrgPerson)(uid=" + username + "))"
 ```
 
-Nếu `username` chứa ký tự điều khiển cú pháp filter, biểu thức có thể không còn mang ý nghĩa “uid bằng username chính xác”. Hệ thống có thể truy vấn sai người, trả quá nhiều bản ghi hoặc tạo điểm yếu bảo mật.
+If `username` contains filter syntax metacharacters, the expression may no longer mean "`uid` equals exact username." The system can return the wrong person, return excessive records, or create a security vulnerability.
 
-### 6.2. Cách tiếp cận an toàn
+### 6.2. Safe Approaches
 
-- Dùng **LDAP filter builder/encoder** được duy trì và kiểm thử.
-- Escape **giá trị** theo quy tắc LDAP filter; không tự nối chuỗi đã chứa cú pháp từ người dùng.
-- Nếu ứng dụng cho chọn tên thuộc tính, chỉ cho phép từ **allowlist cố định**; escape giá trị không tự làm tên thuộc tính an toàn.
-- Xác minh ID và namespace theo schema, hạn chế chiều dài và kiểu dữ liệu đầu vào.
-- Giới hạn kết quả và thuộc tính trả về theo nhu cầu.
-- Không dùng account directory có quyền đọc toàn bộ tổ chức cho một endpoint công khai.
-- Không chuyển phản hồi LDAP lỗi thô hoặc DN nhạy cảm ra cho người dùng cuối.
+- Use a maintained and tested **LDAP filter builder/encoder**.
+- Escape **values** per LDAP filter rules; never concatenate raw user-supplied syntax.
+- If the app lets callers pick attribute names, restrict them via a **fixed allowlist**; value escaping alone does not make attribute names safe.
+- Validate IDs and namespaces against schema, bounding input length and format.
+- Limit returned entries and attributes as needed.
+- Never use a directory-wide read account for a public-facing endpoint.
+- Never leak raw LDAP errors or sensitive DNs to end users.
 
-### 6.3. Escape theo LDAP filter khác với DN
+### 6.3. LDAP Filter Escaping Differs from DN Escaping
 
-Theo cú pháp biểu diễn LDAP Search Filter, các ký tự đặc biệt trong **giá trị filter** cần escape, ví dụ:
+Per LDAP Search Filter string representation, special characters in **filter values** must be escaped, for example:
 
-| Ký tự literal | Biểu diễn escape trong filter |
+| Literal character | Escaped representation in filter |
 |---|---|
 | `*` | `\2a` |
 | `(` | `\28` |
@@ -296,59 +296,59 @@ Theo cú pháp biểu diễn LDAP Search Filter, các ký tự đặc biệt tro
 | Backslash | `\5c` |
 | NUL | `\00` |
 
-Ví dụ muốn tìm giá trị `team*blue` **có dấu sao literal**, filter là:
+For example, to search for literal `team*blue` **containing a literal asterisk**, the filter is:
 
 ```text
 (cn=team\2ablue)
 ```
 
-Nếu viết `(cn=team*blue)`, dấu sao có thể được hiểu là **substring wildcard**, không phải ký tự sao nằm trong tên.
+If written `(cn=team*blue)`, the asterisk acts as a **substring wildcard**, not a literal star inside the name.
 
-**Lưu ý:** Quy tắc escape **DN** khác quy tắc escape **filter**. Khi xây dựng DN, phải dùng encoder cho DN theo cú pháp tương ứng; không lấy hàm escape filter dùng thay thế. Đặc biệt, việc escape được thực hiện ở đúng lớp ngữ cảnh và đúng encoding, không phải tự xóa mọi ký tự đặc biệt.
+**Note:** **DN escaping rules** differ from **filter escaping rules**. When constructing a DN, use a DN encoder adhering to DN syntax rules rather than reusing a filter-escaping function. Escaping must happen at the exact syntactic layer with proper encoding, not by blindly stripping special characters.
 
-### 6.4. Truy vấn dùng ID đã kiểm chứng
+### 6.4. Querying with Verified IDs
 
-Một endpoint tra cứu account nội bộ nên:
+An internal account-lookup endpoint should:
 
-1. Nhận định danh ứng dụng đã được kiểm tra định dạng và thẩm quyền của người yêu cầu.
-2. Ánh xạ định danh ứng dụng đến một **subject/account ID ổn định** trong registry.
-3. Chọn base DN và attribute từ **cấu hình đáng tin**, không từ request tùy ý.
-4. Escape giá trị lọc theo thư viện LDAP.
-5. Tìm tối đa tập kết quả cần thiết và xử lý 0/1/nhiều kết quả.
-6. Chỉ trả những thuộc tính caller được phép thấy.
-7. Ghi audit tối thiểu, tránh lộ dữ liệu nhạy cảm trong log.
+1. Accept an app identifier validated for format and caller authorization.
+2. Map the app identifier to a **stable subject/account ID** in the registry.
+3. Select base DN and attributes from **trusted configuration**, never arbitrary request inputs.
+4. Escape the filter value using the LDAP library.
+5. Limit results to the minimal count needed and handle 0/1/multiple results.
+6. Return only attributes the caller is allowed to see.
+7. Write minimal audit logs without leaking sensitive data.
 
-Không coi kết quả đầu tiên là “đúng người” nếu filter trả nhiều entry. Đây là lỗi thường dẫn tới **account confusion** và cấp quyền nhầm.
+Never treat the first result as "the right person" if a filter returns multiple entries. That bug frequently leads to **account confusion** and wrongful access grants.
 
-## 7. Bind, TLS và phân quyền đọc directory
+## 7. Bind, TLS, and Directory Read Permissions
 
-Một query hợp lệ về cú pháp vẫn có thể trở thành rủi ro nếu kết nối và account truy vấn không được kiểm soát.
+A syntactically valid query still poses risk if connections and querying accounts are poorly controlled.
 
-### 7.1. Bind không phải search
+### 7.1. Bind Is Not Search
 
-**LDAP Bind** thiết lập ngữ cảnh xác thực cho kết nối theo cơ chế server hỗ trợ. Sau khi bind, client thực hiện search trong **phạm vi ACL mà danh tính đã bind được phép**.
+**LDAP Bind** establishes authentication context for a connection per server-supported mechanisms. After binding, the client performs searches within the **ACL scope permitted to that bound identity**.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- **Anonymous bind:** có thể được server cho phép nhưng nên hạn chế theo mức dữ liệu công khai, không giả định là phù hợp cho IAM.
-- **Simple bind:** gửi danh tính và mật khẩu qua giao thức; cần kênh bảo mật phù hợp để tránh lộ credential.
-- **SASL bind:** dùng cơ chế xác thực do server/client hỗ trợ, có thể bao gồm Kerberos trong môi trường tương ứng.
+- **Anonymous bind:** may be allowed by servers, yet should be restricted to public data and never assumed suitable for IAM.
+- **Simple bind:** sends identity and password over the protocol; requires a protected channel to prevent credential leakage.
+- **SASL bind:** uses server/client-supported mechanisms, potentially including Kerberos in suitable environments.
 
-**Search không chứng minh mật khẩu của user đúng.** Một client đã bind bằng service account có thể search entry người dùng mà không hề xác thực người dùng đó.
+**Search does not verify a user's password.** A client bound via a service account can search a user entry without ever authenticating that user.
 
-### 7.2. Bảo vệ kết nối
+### 7.2. Protecting Connections
 
-Với dữ liệu danh tính tổ chức:
+For organizational identity data:
 
-- Dùng kết nối LDAP có **TLS được xác minh đúng certificate, hostname và trust chain**.
-- Phân biệt **LDAPS** với **StartTLS**; cả hai có thể tạo kênh bảo vệ khi cấu hình đúng.
-- Không gửi simple bind password trên kênh không được bảo vệ.
-- Không tắt kiểm tra certificate khi xử lý lỗi kết nối.
-- Quản lý phiên bản TLS và thuật toán theo chính sách hiện hành.
-- Bảo vệ secret của service account trong secrets manager hoặc cơ chế tương ứng.
-- Giới hạn outbound network từ client IAM/IdP tới những directory endpoint cần thiết.
+- Use LDAP connections with **TLS verifying certificate, hostname, and trust chain**.
+- Distinguish **LDAPS** from **StartTLS**; both create secure channels when configured properly.
+- Never send simple bind passwords over unprotected channels.
+- Never disable certificate checks to resolve connection errors.
+- Manage TLS versions and cipher policies per current standards.
+- Protect service account secrets in a secrets manager or equivalent.
+- Restrict outbound network paths from IAM/IdP clients to required directory endpoints.
 
-Ví dụ kết nối StartTLS qua client hỗ trợ:
+Example StartTLS connection via supporting client:
 
 ```bash
 ldapsearch -LLL \
@@ -361,27 +361,27 @@ ldapsearch -LLL \
   "(objectClass=*)" dn
 ```
 
-Trong OpenLDAP client, `-ZZ` thường yêu cầu StartTLS thành công thay vì chấp nhận tiếp tục kết nối không được nâng cấp. Ví dụ vẫn cần cấu hình CA/certificate và tên host đúng. Không đưa password vào tham số dòng lệnh hoặc lịch sử terminal.
+In OpenLDAP clients, `-ZZ` requires StartTLS to succeed rather than falling back to an unupgraded connection. This example still requires valid CA/certificate trust and hostname matching. Never put passwords in command-line arguments or terminal history.
 
-### 7.3. Least privilege cho account truy vấn
+### 7.3. Least Privilege for Query Accounts
 
-Account IAM đọc directory nên:
+An IAM directory-reading account should:
 
-1. Chỉ được **read/search** các nhánh và thuộc tính cần cho chức năng.
-2. Không có quyền tự sửa nhóm/quyền nếu nhiệm vụ chỉ đọc.
-3. Không được đọc password material hoặc dữ liệu nhạy cảm ngoài nhu cầu.
-4. Có owner, mục đích, hạn review và vòng đời credential.
-5. Được phân tách giữa môi trường thử nghiệm và production.
-6. Có giám sát số query, lỗi bind và truy vấn bất thường.
-7. Được thu hồi hoặc bàn giao khi workload ngừng hoặc owner thay đổi.
+1. Hold **read/search** only on branches and attributes needed for its function.
+2. Have zero write rights to groups/permissions if its role is read-only.
+3. Have zero read access to password material or unneeded sensitive fields.
+4. Have an owner, purpose, review deadline, and credential lifecycle.
+5. Be separated between test and production environments.
+6. Be monitored for query volume, bind failures, and anomalous searches.
+7. Be revoked or handed over when the workload retires or ownership changes.
 
-Tài khoản đọc directory **là một machine/service identity**, không nên dùng password cá nhân của nhân viên kỹ thuật cho connector lâu dài.
+A directory-reading account **is a machine/service identity**; never use an engineer's personal password for long-lived connectors.
 
-## 8. Directory query để tìm đúng người và account
+## 8. Directory Queries to Locate the Right Person and Account
 
-### 8.1. Tra cứu theo ID ổn định
+### 8.1. Lookup by Stable ID
 
-Ví dụ nếu directory có thuộc tính `employeeNumber` được kiểm soát:
+For example, if the directory maintains a governed `employeeNumber` attribute:
 
 ```bash
 ldapsearch -LLL \
@@ -392,28 +392,28 @@ ldapsearch -LLL \
   dn uid employeeNumber mail
 ```
 
-Kỳ vọng theo dữ liệu mẫu: **một** user liên kết với subject của IAM. Nếu kết quả bằng 0, cần phân biệt account chưa được tạo, ánh xạ sai hoặc query thiếu quyền. Nếu kết quả nhiều hơn 1, cần **tạo finding trùng/mapping mơ hồ** thay vì chọn một account tùy ý.
+Expected outcome on sample data: **one** user linked to the IAM subject. If 0 results return, distinguish uncreated account, wrong mapping, or missing read permissions. If more than 1 returns, **raise a duplicate/ambiguous mapping finding** rather than picking one arbitrarily.
 
-### 8.2. Tra cứu bằng email có những giới hạn nào?
+### 8.2. What Are the Limits of Lookup by Email?
 
-Email thuận tiện cho hỗ trợ, nhưng có thể thay đổi hoặc dùng lại:
+Email is convenient for support, yet can change or be reused:
 
 ```text
 (mail=lan01@example.invalid)
 ```
 
-Kết quả khớp chỉ cho biết directory có entry mang email đó theo ACL/schema hiện tại. Nó **không chứng minh** người đang tương tác là chủ account, và không bảo đảm email bất biến. Trong federation, nên ràng buộc account bằng **issuer + subject identifier ổn định + tenant** theo mô hình SAML/OIDC được triển khai.
+A match only tells you the directory currently has an entry with that email per ACL/schema. It **does not prove** the interacting caller owns the account, nor guarantee email immutability. In federation, bind accounts using **issuer + stable subject identifier + tenant** per the deployed SAML/OIDC model.
 
-### 8.3. Xác minh trạng thái account
+### 8.3. Verifying Account Status
 
-Trạng thái “active” không có một thuộc tính LDAP chung áp dụng được cho mọi directory.
+"Active" status has no single universal LDAP attribute across all directories.
 
-- Một tổ chức có thể có thuộc tính riêng như `employmentStatus` hoặc `accountLifecycleState`; chỉ dùng khi schema và authority đã được định nghĩa.
-- Trong AD DS, trạng thái vô hiệu hóa account có thể liên quan bit trong `userAccountControl`; cách kiểm phải theo ngữ nghĩa và giao diện hỗ trợ của AD, không coi đó là LDAP chuẩn chung.
-- `lockoutTime`, `accountExpires` hay các trường khác của AD có ý nghĩa cụ thể, không nên gộp thành một cờ “active” đơn giản.
-- User bị disable trong directory chưa chắc đã mất **phiên SSO, API token hoặc account cục bộ** ở ứng dụng đích.
+- An organization may define custom attributes like `employmentStatus` or `accountLifecycleState`; use only when schema and authority are defined.
+- In AD DS, disabled status relates to bits in `userAccountControl`; inspect per AD semantics and supported interfaces rather than treating it as universal LDAP.
+- `lockoutTime`, `accountExpires`, and other AD fields carry specific meanings and should not be collapsed into a naive "active" boolean.
+- A user disabled in the directory has not necessarily lost **SSO sessions, API tokens, or local accounts** in target applications.
 
-Vì vậy một báo cáo IAM nên phân biệt:
+Thus, an IAM report should separate:
 
 ```text
 authoritativeEmploymentState
@@ -424,13 +424,13 @@ applicationEffectiveAccess
 sessionAndCredentialState
 ```
 
-Các trạng thái trên có thể khác nhau trong quá trình đồng bộ; reconciliation phải biết **mốc hiệu lực và khoảng độ trễ chấp nhận được**.
+These states can diverge during synchronization; reconciliation must account for **effective timestamps and acceptable latency windows**.
 
-## 9. Directory query đối với nhóm và quyền RBAC
+## 9. Directory Queries for Groups and RBAC Permissions
 
-### 9.1. Nhóm được biểu diễn thế nào?
+### 9.1. How Are Groups Represented?
 
-Một directory LDAP có thể có group dạng `groupOfNames` với thuộc tính `member` chứa DN của các thành viên:
+An LDAP directory may represent groups using `groupOfNames` with `member` containing member DNs:
 
 ```ldif
 dn: cn=finance-readers,ou=groups,dc=example,dc=invalid
@@ -441,11 +441,11 @@ member: uid=lan01,ou=people,dc=example,dc=invalid
 member: uid=minh02,ou=people,dc=example,dc=invalid
 ```
 
-Ví dụ phản ánh một kiểu schema; một hệ thống khác có thể dùng `groupOfUniqueNames`, `uniqueMember`, `memberUid`, AD group hoặc mô hình riêng. Không mặc định mọi nhóm đều có `member` hay mỗi user đều có thuộc tính ngược `memberOf`.
+This example reflects one schema style; another system may use `groupOfUniqueNames`, `uniqueMember`, `memberUid`, AD groups, or custom models. Never assume every group has `member` or every user has a reverse `memberOf` attribute.
 
-### 9.2. Liệt kê nhóm chứa một user
+### 9.2. Listing Groups Containing a User
 
-Với schema `groupOfNames`:
+Under the `groupOfNames` schema:
 
 ```bash
 ldapsearch -LLL \
@@ -456,11 +456,11 @@ ldapsearch -LLL \
   dn cn member
 ```
 
-Truy vấn trên cho biết nhóm nào chứa **DN đó trực tiếp** theo cách biểu diễn đã giả định. Nó không tự mở rộng nhóm lồng nhau hoặc phát hiện tất cả role ở SaaS.
+This query shows which groups contain **that DN directly** under the assumed representation. It does not automatically expand nested groups or discover all roles inside SaaS apps.
 
-### 9.3. Nhóm lồng nhau và effective membership
+### 9.3. Nested Groups and Effective Membership
 
-Giả sử:
+Suppose:
 
 ```text
 lan01
@@ -469,34 +469,34 @@ lan01
               └── application role: reports.read
 ```
 
-Nếu chỉ tìm nhóm có `member=DN của lan01`, có thể thấy `finance-analysts` nhưng **không thấy** nhóm `finance-report-readers` ở cấp trên.
+Searching solely for groups where `member=<DN of lan01>` may return `finance-analysts` while **missing** `finance-report-readers` above it.
 
-Các phương án kiểm tra nested group gồm:
+Options for checking nested groups include:
 
-1. Duyệt quan hệ nhóm đệ quy trong ứng dụng, có chống vòng lặp và giới hạn độ sâu.
-2. Dùng cơ chế matching rule hoặc API hiệu lực do directory cung cấp nếu được hỗ trợ.
-3. Đọc quyền hiệu lực từ IdP/ứng dụng đích, nếu đó mới là hệ thống thực thi.
-4. Đối soát group mapping và role trực tiếp ngoài directory.
+1. Recursive group graph traversal in the application, with cycle protection and depth limits.
+2. Using directory-provided matching rules or effective-membership APIs if supported.
+3. Reading effective permissions from the IdP/target application when that is the enforcement system.
+4. Reconciling group mappings and direct roles outside the directory.
 
-Trong AD DS có **matching rule đặc thù** để truy vấn quan hệ DN lồng nhau, ví dụ OID `1.2.840.113556.1.4.1941` trong ngữ cảnh phù hợp. **Đây không phải tính năng LDAP phổ quát**; chỉ dùng khi schema, loại attribute và phiên bản server hỗ trợ.
+AD DS provides a **specialized matching rule** for querying nested DN relationships, such as OID `1.2.840.113556.1.4.1941` in appropriate contexts. **This is not a universal LDAP feature**; use it only when schema, attribute type, and server version support it.
 
-### 9.4. Directory group khác application permission
+### 9.4. Directory Group Differs from Application Permission
 
-| Đối tượng | Ví dụ | Ai quyết định quyền cuối cùng? |
+| Entity | Example | Who decides final access? |
 |---|---|---|
-| Directory group | `finance-readers` | Directory giữ quan hệ nhóm. |
-| IdP claim | `groups=["finance-readers"]` | IdP phát thuộc tính trong giới hạn cấu hình. |
-| SaaS role | `report-viewer` | Ứng dụng ánh xạ claim/group theo policy. |
-| Resource scope | `department=FINANCE` | Authorization engine/ABAC của resource. |
-| Direct grant | `invoices.export` | Ứng dụng có thể lưu riêng, không có trong LDAP. |
+| Directory group | `finance-readers` | Directory stores group relationships. |
+| IdP claim | `groups=["finance-readers"]` | IdP emits attributes within config limits. |
+| SaaS role | `report-viewer` | App maps claims/groups per policy. |
+| Resource scope | `department=FINANCE` | Resource's authorization/ABAC engine. |
+| Direct grant | `invoices.export` | App may store separately, absent from LDAP. |
 
-**RBAC** có thể dựa trên nhóm, còn **ABAC** dựa trên thuộc tính và ngữ cảnh. Vì thế directory query thường là **đầu vào** cho authorization, không đồng nghĩa với phép kiểm hiệu lực ở mọi ứng dụng.
+**RBAC** can rely on groups, whereas **ABAC** relies on attributes and context. Thus, directory queries are usually **inputs** to authorization, not synonymous with effective-permission checks across all applications.
 
-## 10. Truy vấn thay đổi thuộc tính trong Mover lifecycle
+## 10. Querying Attribute Changes in the Mover Lifecycle
 
-### 10.1. Ví dụ chuyển phòng ban
+### 10.1. Department Transfer Example
 
-Nhân viên Mai chuyển từ Customer Support sang Finance. Nguồn HRIS xác nhận:
+Employee Mai transfers from Customer Support to Finance. HRIS confirms:
 
 ```json
 {
@@ -509,149 +509,149 @@ Nhân viên Mai chuyển từ Customer Support sang Finance. Nguồn HRIS xác n
 }
 ```
 
-Đây là dữ liệu minh họa. Từ sự kiện này, IAM có thể:
+This is illustrative data. From this event, IAM can:
 
-1. Cập nhật thuộc tính department trên directory theo schema thực tế.
-2. Gỡ nhóm Support không còn hợp lệ.
-3. Gán nhóm Finance sau khi chính sách/phê duyệt phù hợp.
-4. Đồng bộ tới IdP và các ứng dụng qua connector hoặc SCIM.
-5. **Query/readback** directory để xác minh giá trị và membership.
-6. Query/readback ứng dụng để kiểm tra **quyền hiệu lực**, bao gồm role trực tiếp và session theo khả năng.
+1. Update the department attribute in the directory per actual schema.
+2. Remove Support groups that are no longer valid.
+3. Assign Finance groups once policy/approvals align.
+4. Sync to the IdP and apps via connectors or SCIM.
+5. **Query/read back** the directory to verify values and memberships.
+6. Query/read back apps to verify **effective permissions**, including direct roles and sessions where supported.
 
-### 10.2. Ba câu hỏi query quan trọng sau Mover
+### 10.2. Three Key Query Questions After a Mover
 
-**Câu hỏi A — Thuộc tính mới đã được cập nhật?**
+**Question A — Did the new attribute update?**
 
-Nếu tổ chức có thuộc tính tùy biến `departmentCode`, có thể tìm entry đúng ID rồi đọc thuộc tính này. Không nên tự tin dùng `departmentCode` nếu schema chưa có hoặc caller không có quyền đọc.
+If the organization defines a custom `departmentCode` attribute, find the entry by exact ID and read that attribute. Do not rely on `departmentCode` if the schema lacks it or the caller lacks read access.
 
-**Câu hỏi B — Nhóm cũ đã bị gỡ?**
+**Question B — Was the old group removed?**
 
-Truy vấn group Support theo DN của account, hoặc kiểm membership ở hệ thống thực thi. Kết quả “không tìm thấy member” cần được diễn giải theo ACL, giới hạn query và mô hình nhóm.
+Query the Support group for the account's DN, or inspect membership in the enforcing system. A "member not found" result must be interpreted alongside ACLs, query limits, and group models.
 
-**Câu hỏi C — Quyền còn hiệu lực không?**
+**Question C — Does access remain effective?**
 
-Thử một hành động được chính sách cho phép trong môi trường kiểm soát, hoặc đọc quyền tại ứng dụng. Một claim SSO hay group LDAP cũ có thể được cache; cần kiểm tra hành động thực tế khi dữ liệu nhạy cảm liên quan.
+Test a policy-permitted check in a controlled environment, or read permissions in the application. Old SSO claims or LDAP groups may be cached; verify actual runtime behavior when sensitive data is involved.
 
-### 10.3. Ma trận trước và sau Mover
+### 10.3. Before-and-After Mover Matrix
 
-| Quan sát | Trước Mover | Sau Mover mục tiêu | Cách xác minh |
+| Observation | Before Mover | Target after Mover | How to verify |
 |---|---|---|---|
-| Trạng thái nhân sự | ACTIVE | ACTIVE | HRIS, nguồn có thẩm quyền. |
+| HR status | ACTIVE | ACTIVE | HRIS, authoritative source. |
 | Department | SUPPORT | FINANCE | Directory query + source comparison. |
-| Support group | Có | Không, nếu không còn lý do hợp lệ. | Group membership readback. |
-| Finance group | Không | Có theo policy. | Group membership + approval. |
-| Support application role | Có | Không | Application readback/authorization. |
-| Finance report role | Không | Có đúng scope | Application readback/authorization. |
-| Phiên SSO chứa claim cũ | Có thể có | Được làm mới/chặn theo policy. | Session/token/authorization test. |
+| Support group | Present | Absent, unless valid justification remains. | Group membership readback. |
+| Finance group | Absent | Present per policy. | Group membership + approval. |
+| Support app role | Present | Absent | Application readback/authorization. |
+| Finance report role | Absent | Present with proper scope | Application readback/authorization. |
+| SSO session with old claims | Possibly present | Refreshed/blocked per policy. | Session/token/authorization test. |
 
-**Không chỉ query trường department rồi kết luận Mover hoàn tất.** Quyền cũ có thể vẫn tồn tại qua nhóm lồng nhau, direct grant, API token hoặc local account.
+**Do not query only the department field and conclude Mover is finished.** Old rights may still persist via nested groups, direct grants, API tokens, or local accounts.
 
-## 11. Directory query trong Joiner và Leaver
+## 11. Directory Queries in Joiner and Leaver
 
-### 11.1. Joiner — xác minh account được tạo đúng
+### 11.1. Joiner — Verifying Proper Account Creation
 
-Khi HRIS/identity source xác nhận người mới gia nhập:
+When HRIS/identity sources confirm a new hire:
 
-- Query theo ID ổn định để xem account đã được tạo chưa.
-- Kiểm tra đúng container/OU, objectClass, account ID và thuộc tính cần thiết.
-- Phát hiện account trùng hoặc account bị tái sử dụng sai.
-- Kiểm tra nhóm/role ban đầu theo **least privilege**.
-- Xác minh ngày bắt đầu; account chưa đến hiệu lực không được dùng để mở truy cập trái policy.
-- Kiểm tra IdP/SSO và ứng dụng đích nếu quyền được cấp qua các luồng riêng.
+- Query by stable ID to verify whether the account has been created.
+- Check container/OU, objectClass, account ID, and required attributes.
+- Detect duplicate accounts or improperly reused accounts.
+- Verify baseline groups/roles adhere to **least privilege**.
+- Verify start date; pre-effective accounts must not open access against policy.
+- Check IdP/SSO and target applications if permissions flow through separate channels.
 
-Một query trả một entry chưa đủ chứng minh onboarding hoàn tất: account có thể thiếu quyền công việc, thiếu MFA enrollment hoặc chưa được đồng bộ SCIM tới ứng dụng.
+A query returning one entry does not prove onboarding is done: the account may still lack business roles, MFA enrollment, or SCIM sync to applications.
 
-### 11.2. Leaver — phát hiện quyền truy cập tồn dư
+### 11.2. Leaver — Detecting Residual Access
 
-Giả sử nguồn HRIS đánh dấu nhân viên đã nghỉ việc. IAM cần xác minh:
+Suppose HRIS marks an employee as terminated. IAM must verify:
 
-1. Account directory có trạng thái phù hợp policy chưa?
-2. Người đó còn membership nhóm đặc quyền không?
-3. Account quản trị riêng có bị vô hiệu hóa hoặc gỡ quyền chưa?
-4. IdP còn cấp phiên/token mới cho người đó không?
-5. Ứng dụng SaaS có role, token hoặc local login riêng không?
-6. Service account/workload mà họ từng quản lý đã được bàn giao owner chưa?
-7. Có bằng chứng readback và những target chưa thể kiểm chứng không?
+1. Does the directory account carry the policy-required state?
+2. Does the person still hold privileged group memberships?
+3. Are separate administrative accounts disabled or stripped of rights?
+4. Does the IdP still issue new sessions/tokens to that person?
+5. Do SaaS applications retain roles, tokens, or standalone local logins?
+6. Have service accounts/workloads they managed been handed over to a new owner?
+7. Is there readback evidence, and are unverifiable targets clearly flagged?
 
-Directory query trả về **account disabled** là tín hiệu quan trọng nhưng **không chứng minh mọi phiên SP hay OAuth access token đã hết hiệu lực**.
+A directory query returning **account disabled** is an important signal, yet **does not prove every SP session or OAuth access token has expired**.
 
-### 11.3. Truy vấn Leaver trong mô hình account lifecycle
+### 11.3. Querying Leaver in an Account Lifecycle Model
 
-Ví dụ một hệ thống có thuộc tính tùy biến `iamLifecycleState`. Sau khi định nghĩa schema và ACL, có thể đọc trạng thái:
+Suppose a system defines a custom `iamLifecycleState` attribute. Once schema and ACLs are defined, status can be read:
 
 ```text
 (&(objectClass=inetOrgPerson)(iamLifecycleState=TERMINATED))
 ```
 
-Filter này chỉ có ý nghĩa nếu **thuộc tính đó thật sự tồn tại và được nguồn có thẩm quyền duy trì**. Nó không phải thuộc tính bắt buộc của LDAP.
+This filter is meaningful only if **that attribute truly exists and is maintained by an authoritative source**. It is not a mandatory LDAP attribute.
 
-**Đặc biệt:** không tạo một filter kiểu `(!(active=true))` và coi tất cả kết quả là Leaver nếu schema không định nghĩa rõ `active`; thuộc tính không tồn tại và trạng thái false không nhất thiết tương đương.
+**In particular:** never construct a filter like `(!(active=true))` and treat all matches as Leavers if the schema does not clearly define `active`; a missing attribute and a `false` state are not necessarily equivalent.
 
-## 12. Truy vấn account máy và service account
+## 12. Querying Machine Accounts and Service Accounts
 
-Directory có thể chứa **service account, computer account hoặc principal kỹ thuật**. Không phải tất cả đều thuộc cùng một schema hoặc nằm trong cùng OU.
+A directory may hold **service accounts, computer accounts, or technical principals**. Not all share the same schema or reside in the same OU.
 
-### 12.1. Service identity cần dữ liệu gì?
+### 12.1. What Governance Data Does a Service Identity Need?
 
-| Trường quản trị | Ý nghĩa |
+| Governance field | Meaning |
 |---|---|
-| ID ổn định của service account | Định danh principal theo directory/target. |
-| Owner team | Nhóm chịu trách nhiệm hiện hành. |
-| Workload / purpose | Ứng dụng hoặc tích hợp sử dụng account. |
-| Environment | Development, staging hay production. |
-| Entitlements | Role, nhóm và phạm vi hệ thống. |
-| Credential lifecycle | Kiểu credential, ngày review/rotation nếu quan sát được. |
-| Source status | Workload còn hoạt động hay đã decommission. |
-| Last review / exception | Bằng chứng quyền còn hợp lệ và ngoại lệ. |
+| Stable ID of service account | Identifies principal in directory/target. |
+| Owner team | Currently accountable team. |
+| Workload / purpose | Which app or integration uses the account. |
+| Environment | Development, staging, or production. |
+| Entitlements | Roles, groups, and system scopes. |
+| Credential lifecycle | Credential type, review/rotation dates if observable. |
+| Source status | Whether the workload is active or decommissioned. |
+| Last review / exception | Evidence permissions remain valid and exceptions. |
 
-Không phải directory nào cũng có các thuộc tính trên. Nhiều trường có thể nằm trong **service catalog, vault hoặc cloud IAM**; báo cáo nên **join theo key đáng tin**, không tự nhét dữ liệu giả vào LDAP.
+Not every directory stores all of these attributes. Many fields live in a **service catalog, vault, or cloud IAM**; reports should **join by trusted keys** rather than stuffing fake data into LDAP.
 
-### 12.2. Truy vấn tìm account thiếu owner
+### 12.2. Querying for Ownerless Accounts
 
-Nếu tổ chức đã định nghĩa `serviceOwner` trong schema, một filter nghiên cứu có thể là:
+If an organization defined `serviceOwner` in its schema, an investigative filter might be:
 
 ```text
 (&(objectClass=organizationalRole)(!(serviceOwner=*)))
 ```
 
-Đây chỉ là **ví dụ giả định schema**: `organizationalRole` không mặc nhiên có thuộc tính `serviceOwner`, và các service account thực tế có thể không thuộc lớp đó. Phải dùng đúng objectClass và trường của triển khai.
+This is solely a **hypothetical schema example**: `organizationalRole` does not inherently include `serviceOwner`, and real service accounts may not use that class. Use your deployment's actual objectClass and fields.
 
-Kết quả thiếu owner là **finding cần xác minh**, không phải lệnh xóa tự động. Một service account có thể đang phục vụ pipeline production; cần xác định workload hợp lệ trước khi deprovision.
+Missing-owner results are **findings to investigate**, not automatic deletion commands. A service account may support a production pipeline; identify valid workloads before decommissioning.
 
-### 12.3. Người quản lý service account nghỉ việc
+### 12.3. When a Service Account Manager Leaves
 
-Khi một kỹ sư Leaver:
+When an engineer becomes a Leaver:
 
-- Thu hồi quyền **cá nhân** của kỹ sư trên directory, vault, CI/CD và cloud.
-- Query service account/nhóm theo bản đồ ownership để phát hiện quan hệ liên quan.
-- Chuyển owner theo service catalog.
-- Đánh giá rotation credential mà kỹ sư từng có thể truy cập.
-- Giữ workload hợp lệ hoạt động bằng principal được quản lý.
-- Chỉ xóa service account khi workload đã kết thúc và có quyết định hợp lệ.
+- Revoke the engineer's **personal** access across the directory, vaults, CI/CD, and cloud.
+- Query service accounts/groups via ownership maps to identify linked dependencies.
+- Transfer ownership per the service catalog.
+- Evaluate rotating credentials the engineer could have accessed.
+- Keep valid workloads running under managed principals.
+- Delete service accounts only when the workload ends and an approved decision exists.
 
-**Vòng đời danh tính con người và vòng đời workload có liên hệ, nhưng không đồng nhất.**
+**Human identity lifecycles and workload lifecycles are connected, yet not identical.**
 
-## 13. Phân trang, giới hạn và truy vấn directory lớn
+## 13. Pagination, Limits, and Querying Large Directories
 
-Một tổ chức có thể có hàng trăm nghìn entry. Query toàn directory mà không có giới hạn có thể gây quá tải, bị cắt kết quả hoặc làm sai báo cáo reconciliation.
+An organization may hold hundreds of thousands of entries. Unbounded whole-directory queries can overload servers, truncate results, or corrupt reconciliation reports.
 
-### 13.1. Giới hạn phía server và client
+### 13.1. Server-Side and Client-Side Limits
 
-Những giới hạn cần biết:
+Limits to know:
 
-- **Size limit:** số entry mà server cho trả trong một search.
-- **Time limit:** thời gian xử lý tối đa của query.
-- **Administrative limits:** giới hạn nội bộ của server, gồm số bản ghi/kết nối/chi phí.
-- **Network timeout:** có thể khiến client không nhận đủ kết quả.
-- **ACL:** caller có thể chỉ được xem một phần cây hoặc thuộc tính.
-- **Referral:** search có thể có tham chiếu tới vùng dữ liệu khác.
-- **Paging:** có thể phân chia kết quả thành nhiều trang với control phù hợp.
+- **Size limit:** maximum entries the server allows returned in a single search.
+- **Time limit:** maximum processing time for a query.
+- **Administrative limits:** internal server limits on records, connections, or query cost.
+- **Network timeout:** can leave the client with partial results.
+- **ACL:** caller may only see part of the tree or a subset of attributes.
+- **Referral:** search may return references to other data regions.
+- **Paging:** splits large results across pages using an appropriate control.
 
-**Kết quả “nhận được 1000 bản ghi” không chứng minh directory chỉ có 1000 account.** Có thể server áp giới hạn hoặc client chỉ đọc trang đầu.
+**Receiving "1,000 records" does not prove the directory only has 1,000 accounts.** The server may enforce a size cap or the client may have read only the first page.
 
 ### 13.2. Simple Paged Results Control
 
-LDAP có cơ chế **Simple Paged Results**, thường dùng để đọc kết quả lớn theo các trang khi server hỗ trợ. Ví dụ với một client có tùy chọn tương ứng:
+LDAP provides a **Simple Paged Results** mechanism, commonly used to read large result sets page by page when supported by the server. Example with a supporting client flag:
 
 ```bash
 ldapsearch -LLL \
@@ -662,68 +662,68 @@ ldapsearch -LLL \
   "(objectClass=inetOrgPerson)" dn uid
 ```
 
-`-E pr=500/noprompt` minh họa yêu cầu trang 500 entry theo cú pháp một phiên bản `ldapsearch` hỗ trợ control này. **Tham số và khả năng server cần được xác minh theo công cụ/phiên bản thực tế.**
+`-E pr=500/noprompt` illustrates requesting 500-entry pages in a version of `ldapsearch` supporting this control. **Flags and server support must be verified for the actual tool and version.**
 
-Điểm cần lưu ý:
+Important points:
 
-1. Trang có thể đi cùng **cookie/continuation state** do server cấp; client phải dùng đúng trạng thái này cho các trang kế tiếp.
-2. Không giả định thứ tự kết quả có tính ổn định nếu không có cơ chế hỗ trợ.
-3. Một đối tượng bị sửa/xóa/thêm trong khi quét có thể gây **sai lệch giữa các trang** nếu server không cung cấp snapshot nhất quán.
-4. Nếu query bị ngắt, cần cơ chế retry/checkpoint phù hợp; không tự đánh dấu lần quét là “đầy đủ”.
-5. Cần kiểm tra kết quả cuối và lỗi limit, không chỉ nối các trang rồi đếm.
+1. Pages may carry a server-issued **cookie/continuation state**; clients must pass it cleanly to fetch subsequent pages.
+2. Never assume result ordering is stable unless supported by a sorting mechanism.
+3. Entries edited/deleted/added mid-scan can cause **skew across pages** if the server lacks snapshot consistency.
+4. If a query aborts mid-way, apply proper retry/checkpoint logic; never mark an interrupted scan "complete."
+5. Check final status and limit errors rather than merely concatenating pages and counting.
 
-### 13.3. Dùng projection để giảm tải
+### 13.3. Using Projection to Reduce Load
 
-Nếu cần đối soát UID, DN và ID, không nên yêu cầu mọi thuộc tính:
+If reconciling UID, DN, and ID, do not request every attribute:
 
 ```text
 Attributes: dn, uid, employeeNumber
 ```
 
-Tránh đọc ảnh đại diện, thuộc tính nhạy cảm hoặc nhóm dữ liệu lớn khi mục tiêu không cần. **Data minimization** giảm tải server, băng thông, rủi ro lộ PII và kích thước log.
+Avoid pulling profile photos, sensitive attributes, or huge data blobs unnecessarily. **Data minimization** lowers server load, bandwidth, PII exposure, and log bloat.
 
-### 13.4. Chọn base DN và filter có chọn lọc
+### 13.4. Choosing Selective Base DNs and Filters
 
-Query từ cả forest hoặc suffix lớn chỉ để tìm một account có thể tốn kém hơn query dưới OU phù hợp. Tuy nhiên OU cũng có thể **thay đổi khi Mover**; đừng hardcode một OU cũ rồi kết luận account biến mất.
+Querying an entire forest or broad suffix just to locate one account costs far more than querying under the right OU. Yet OUs can also **change on Mover**; never hardcode an old OU and falsely conclude an account disappeared.
 
-Để lựa chọn:
+Guidelines:
 
-- Chọn base đủ bao phủ đối tượng cần tìm nhưng không rộng không cần thiết.
-- Dùng thuộc tính có chỉ mục khi sản phẩm cho phép và phù hợp policy.
-- Hạn chế wildcard đầu chuỗi và filter quá phức tạp ở luồng vận hành thời gian thực.
-- Dùng limit, phân trang, cache và backoff hợp lý.
-- Quan sát **thời gian truy vấn và tải server**, đặc biệt khi nhiều ứng dụng cùng đọc directory.
+- Pick a base broad enough to cover target objects without being needlessly wide.
+- Use indexed attributes when supported by product and policy.
+- Limit leading wildcards and overly complex filters in real-time flows.
+- Apply sensible limits, pagination, caching, and backoff.
+- Monitor **query latency and server load**, especially when many apps query the directory simultaneously.
 
-## 14. Truy vấn thay đổi theo thời gian và delta synchronization
+## 14. Time-Based Change Queries and Delta Synchronization
 
-Một hệ thống reconciliation có thể cần tìm **đối tượng thay đổi từ lần chạy trước**, thay vì đọc toàn bộ directory mỗi lần.
+A reconciliation system may want to fetch **objects modified since the last run**, rather than reading the entire directory every time.
 
-### 14.1. Tại sao không thể chỉ dựa vào modifyTimestamp?
+### 14.1. Why Can't You Rely Solely on `modifyTimestamp`?
 
-Một số directory có thuộc tính vận hành như `modifyTimestamp`. Dù hữu ích, dùng nó làm “event stream chính xác” có thể sai vì:
+Some directories maintain operational attributes like `modifyTimestamp`. Though useful, treating it as an "exact event stream" can fail because:
 
-- Có triển khai không cho phép đọc theo ACL hoặc không hỗ trợ filter như mong đợi.
-- Mốc thời gian, độ phân giải, đồng hồ và replication có thể khác nhau.
-- Đối tượng **đã bị xóa** có thể không còn xuất hiện trong truy vấn thông thường.
-- Một lần đọc bị gián đoạn có thể bỏ sót bản ghi khi chỉ lưu timestamp cuối cùng.
-- Thay đổi membership hoặc quyền có thể được biểu diễn ở entry khác với user.
-- Phân trang trong lúc có thay đổi có thể không tạo snapshot nhất quán.
+- Deployments may restrict reading it via ACLs or not support filtering as expected.
+- Timestamps, resolution, clocks, and replication can diverge.
+- **Deleted** objects no longer appear in ordinary searches.
+- Interrupted reads can miss records if only the latest timestamp is saved.
+- Membership or permission changes may occur on entries separate from the user entry.
+- Paginating while writes happen may yield inconsistent snapshots.
 
-**Dùng timestamp nếu phù hợp phải đi kèm chiến lược reconciliation và phát hiện xóa**, không thay thế hoàn toàn quét đối soát.
+**Using timestamps where suitable must be paired with deletion detection and reconciliation**, never replacing full reconciliation sweeps entirely.
 
-### 14.2. Cơ chế đồng bộ thay đổi
+### 14.2. Change Synchronization Mechanisms
 
-Các lựa chọn tùy hệ thống gồm:
+System-dependent options include:
 
-- LDAP synchronization mechanisms/controls do server hỗ trợ.
-- **LDAP Content Synchronization** ở những triển khai hỗ trợ profile liên quan, không phải mặc định mọi LDAP server.
-- **DirSync** trong bối cảnh Active Directory với khả năng, quyền và giới hạn riêng.
-- Cơ chế notification/change tracking hoặc API riêng của sản phẩm.
-- Full scan định kỳ để phát hiện drift mà incremental feed bỏ sót.
+- Server-supported LDAP synchronization mechanisms/controls.
+- **LDAP Content Synchronization** in deployments supporting the corresponding profile (not universal across all LDAP servers).
+- **DirSync** in Active Directory contexts with its own capabilities, permissions, and limits.
+- Product-specific change-tracking/notification mechanisms or APIs.
+- Periodic full scans to catch drift missed by incremental feeds.
 
-**Không mặc định LDAP có một chuẩn delta query giống nhau trên mọi sản phẩm.** Trước khi lựa chọn phải xác minh khả năng server, quyền cần thiết, xử lý deletion/tombstone, cookie/checkpoint, replication và độ trễ.
+**Do not assume LDAP has one uniform delta query standard across all products.** Before choosing, verify server capabilities, required permissions, deletion/tombstone handling, cookies/checkpoints, replication, and latency.
 
-### 14.3. Mô hình đồng bộ đáng tin
+### 14.3. Reliable Synchronization Pattern
 
 ```text
 initialFullRead()
@@ -737,24 +737,24 @@ while serviceActive:
     periodicallyRunFullReconciliation()
 ```
 
-Đây là **pseudocode khái niệm**. Không dùng chỉ số thứ tự hoặc cookie lấy từ một server như một giá trị toàn cục nếu cơ chế đó được ràng buộc với partition/server. Với lỗi đồng bộ, cần **đọc bù hoặc full resync** thay vì lặng lẽ đánh dấu dữ liệu đã hiện hành.
+This is **conceptual pseudocode**. Never treat a sequence number or cookie from one server as a global value if it is tied to a specific partition/server. On sync errors, perform **catch-up reads or full resyncs** rather than silently marking data up-to-date.
 
-## 15. Replication, referral và độ nhất quán
+## 15. Replication, Referrals, and Consistency
 
-### 15.1. Hai directory replica có thể trả kết quả khác nhau
+### 15.1. Two Directory Replicas Can Return Different Results
 
-Nhiều directory có replication. Một update tại một node có thể chưa xuất hiện ngay ở replica khác. Ví dụ:
+Many directories replicate data. An update on one node may not appear immediately on another replica. Example:
 
-- 09:00: IAM cập nhật group của Mai.
-- 09:01: IdP đọc từ replica A có dữ liệu mới.
-- 09:01: ứng dụng cũ đọc replica B còn group cũ.
-- 09:03: hai replica hội tụ theo cơ chế replication.
+- 09:00: IAM updates Mai's groups.
+- 09:01: IdP reads new data from replica A.
+- 09:01: legacy app reads stale group from replica B.
+- 09:03: both replicas converge via replication.
 
-Nếu báo cáo so hai nguồn ở các thời điểm khác nhau, có thể báo drift tạm thời. Nhưng điều đó **không biện minh cho quyền Leaver rủi ro cao tồn tại vô thời hạn**.
+Comparing two sources at slightly different instants may report transient drift. Yet that **does not excuse high-risk Leaver permissions remaining active indefinitely**.
 
-### 15.2. Cần công bố freshness
+### 15.2. Freshness Metadata Must Be Reported
 
-Mỗi lần query phục vụ reconciliation nên có:
+Every query run used for reconciliation should capture metadata:
 
 ```json
 {
@@ -769,52 +769,52 @@ Mỗi lần query phục vụ reconciliation nên có:
 }
 ```
 
-Ví dụ chỉ minh họa metadata, không lưu secret hoặc toàn bộ filter chứa PII khi không cần.
+This example illustrates metadata only; omit secrets or full filters containing PII when unneeded.
 
-### 15.3. Referral và dữ liệu ngoài phạm vi
+### 15.3. Referrals and Out-of-Scope Data
 
-Khi server trả referral hoặc reference, client không nên tự động:
+When a server returns a referral or reference, clients must not automatically:
 
-- Gửi credential tới host không được phê duyệt.
-- Mở kết nối không có TLS xác minh.
-- Theo mọi URL được trả về mà không giới hạn miền/đích.
-- Coi dữ liệu từ directory khác là authority không qua cấu hình.
+- Forward credentials to unapproved hosts.
+- Open connections without verified TLS.
+- Follow arbitrary returned URLs without domain/target restrictions.
+- Treat data from another directory as authoritative without explicit configuration.
 
-Cần chính sách rõ **được theo referral hay không**, trust của endpoint, cách xác thực và khi nào kết quả được coi là hoàn tất.
+Define clear policies on **whether referrals are followed**, endpoint trust, authentication, and when results count as complete.
 
-## 16. Directory query, cache và SSO authorization
+## 16. Directory Queries, Caching, and SSO Authorization
 
-### 16.1. Directory thay đổi không đồng nghĩa token/claim đổi ngay
+### 16.1. Directory Changes Do Not Update Tokens/Claims Immediately
 
-Một IdP có thể query directory lúc người dùng đăng nhập rồi phát SAML assertion hoặc OIDC ID Token chứa thuộc tính. Nếu directory thay đổi sau đó:
+An IdP may query the directory at login time and issue a SAML assertion or OIDC ID Token carrying attributes. If the directory changes afterward:
 
-- Assertion hoặc ID Token đã phát hành **không tự thay đổi nội dung**.
-- Ứng dụng có thể cache group/role trong session.
-- Access token đã cấp có thể còn hiệu lực theo TTL và cơ chế xác minh.
-- API có thể không truy vấn lại directory trên từng request.
-- Group được gỡ ở directory chưa chắc gỡ role gán trực tiếp trong SaaS.
+- Already-issued assertions or ID Tokens **do not mutate**.
+- Applications may cache groups/roles inside sessions.
+- Issued access tokens may stay valid until TTL expiration depending on validation method.
+- APIs may not re-query the directory on every request.
+- Removing a group in the directory does not necessarily remove directly assigned SaaS roles.
 
-Do đó, **directory query tại 09:00 trả “đã gỡ nhóm” không chứng minh phiên 08:45 đã mất quyền**.
+Therefore, **a directory query at 09:00 showing "group removed" does not prove an 08:45 session lost its permissions**.
 
-### 16.2. Các mức xác minh nên tách
+### 16.2. Verification Levels to Separate
 
-| Mức | Bằng chứng | Chưa chứng minh |
+| Level | Evidence | What it does not prove |
 |---|---|---|
-| **Directory state** | DN/attribute/group đã cập nhật khi LDAP readback. | App role và phiên đã thay đổi. |
-| **IdP state** | Account/claims cho lần xác thực mới phản ánh trạng thái. | Token đã cấp trước hết hiệu lực. |
-| **Application state** | Account/role nội bộ phù hợp policy. | Mọi token API ngoài ứng dụng đã bị chặn. |
-| **Effective access** | Resource từ chối thao tác cấm bằng điều kiện test hợp lệ. | Tất cả đường quyền chưa quan sát đều đã sạch. |
-| **Reconciliation closure** | Các target trong phạm vi đã readback/ghi ngoại lệ. | Những target ngoài phạm vi hoặc chưa hỗ trợ không tồn tại. |
+| **Directory state** | DN/attributes/groups updated on LDAP readback. | App roles and active sessions changed. |
+| **IdP state** | Accounts/claims for new logins reflect updated state. | Previously issued tokens are invalidated. |
+| **Application state** | Internal accounts/roles align with policy. | All API tokens outside the app are blocked. |
+| **Effective access** | Resource denies forbidden actions under valid test conditions. | Unobserved access paths are all clean. |
+| **Reconciliation closure** | In-scope targets read back or exceptions logged. | Out-of-scope or unsupported targets are clean. |
 
-Khi thiết kế SSO, cần quy định **thời gian sống claim, refresh/re-evaluation và revocation** để hạn chế quyền tồn dư sau JML.
+When designing SSO, specify **claim lifetimes, refresh/re-evaluation rules, and revocation** to minimize residual access after JML changes.
 
-## 17. Reconciliation: từ directory query đến finding có hành động
+## 17. Reconciliation: From Directory Queries to Actionable Findings
 
-### 17.1. So sánh desired và actual state
+### 17.1. Comparing Desired vs. Actual State
 
-**Desired state (D)** được tính từ nguồn có thẩm quyền, chính sách RBAC/ABAC và phê duyệt hợp lệ. **Actual state (A)** là trạng thái được quan sát từ directory, IdP và ứng dụng đích.
+**Desired state (D)** is calculated from authoritative sources, RBAC/ABAC policies, and valid approvals. **Actual state (A)** is the observed state from the directory, IdP, and target apps.
 
-Về khái niệm:
+Conceptually:
 
 ```text
 Missing entitlements = D - A
@@ -822,33 +822,33 @@ Unexpected entitlements = A - D
 Matched entitlements = D ∩ A
 ```
 
-Không thể áp phép trừ danh sách tên group một cách máy móc nếu effective access có nhóm lồng nhau, direct role, policy ABAC và scope khác nhau. Cần **chuẩn hóa cùng ngữ nghĩa quyền** và ghi rõ những phần chưa có dữ liệu.
+You cannot mechanically subtract raw group name lists when effective access involves nested groups, direct roles, ABAC policies, and differing scopes. Normalize **shared permission semantics** and clearly mark missing data.
 
-### 17.2. Kết quả đối soát ba trạng thái
+### 17.2. Three-State Reconciliation Outcomes
 
-| Outcome | Ý nghĩa | Ví dụ |
+| Outcome | Meaning | Example |
 |---|---|---|
-| **MATCH** | Có bằng chứng đủ để kết luận target phù hợp desired state trong phạm vi kiểm tra. | Group Finance đúng membership theo policy. |
-| **MISMATCH** | Có bằng chứng hợp lệ cho thấy trạng thái khác mục tiêu. | Leaver vẫn giữ nhóm Admin. |
-| **UNKNOWN** | Không có bằng chứng đủ, ví dụ ACL từ chối hoặc query không hoàn tất. | Client thiếu quyền đọc nhóm nhạy cảm. |
+| **MATCH** | Sufficient evidence to conclude the target matches desired state within check scope. | Finance group membership matches policy. |
+| **MISMATCH** | Valid evidence shows state diverges from target. | Leaver still retains Admin group. |
+| **UNKNOWN** | Insufficient evidence, e.g., ACL denial or incomplete query. | Client lacks permission to read sensitive groups. |
 
-**UNKNOWN không phải MATCH.** Nếu tài khoản query chỉ thấy một phần OU, không thể dùng việc “không tìm thấy” để xác nhận account đã bị xóa.
+**`UNKNOWN` is not `MATCH`.** If a query account sees only part of the OUs, "not found" cannot confirm the account was deleted.
 
-### 17.3. Bảng finding mẫu
+### 17.3. Sample Findings Table
 
-| Subject | Directory observation | Desired | Finding | Hành động |
+| Subject | Directory observation | Desired | Finding | Action |
 |---|---|---|---|---|
-| Lan, Leaver | User bị disable, nhưng group admin còn member. | Không còn quyền admin. | `RESIDUAL_PRIVILEGE` | Gỡ đường quyền, kiểm API/phiên và readback. |
-| Mai, Mover | Department mới, nhóm Support còn. | Quyền Support hết hiệu lực. | `MOVER_GROUP_DRIFT` | Gỡ group/đối soát app role. |
-| Huy, Joiner | Không thấy account trong phạm vi đã xác nhận đầy đủ. | Account cần có theo ngày hiệu lực. | `MISSING_ACCOUNT` | Kiểm connector và provisioning. |
-| Bot báo cáo | Account tồn tại, owner không xác định. | Có owner/workload hợp lệ. | `UNOWNED_SERVICE_ACCOUNT` | Xác minh owner trước khi xử lý. |
-| Account ở OU hạn chế | Không đọc được ACL. | Chưa kết luận. | `QUERY_COVERAGE_GAP` | Điều chỉnh nguồn đọc và quyền hợp lệ. |
+| Lan, Leaver | User disabled, yet admin group retains member. | No admin privileges. | `RESIDUAL_PRIVILEGE` | Remove access path, check APIs/sessions, read back. |
+| Mai, Mover | New department, Support group still present. | Support access expired. | `MOVER_GROUP_DRIFT` | Remove group / reconcile app roles. |
+| Huy, Joiner | Account missing within confirmed complete scope. | Account needed per effective date. | `MISSING_ACCOUNT` | Check connector and provisioning. |
+| Reporting bot | Account exists, owner undefined. | Valid owner/workload. | `UNOWNED_SERVICE_ACCOUNT` | Verify owner before action. |
+| Restricted-OU account | Unreadable due to ACL. | Inconclusive. | `QUERY_COVERAGE_GAP` | Adjust read source and proper permissions. |
 
-Các finding là **ví dụ thiết kế**, không phải mã tiêu chuẩn IAM chung.
+These finding codes are **design examples**, not universal IAM standard codes.
 
-### 17.4. Lưu bằng chứng query
+### 17.4. Storing Query Evidence
 
-Một audit record có thể chứa:
+An audit record may contain:
 
 ```json
 {
@@ -866,15 +866,15 @@ Một audit record có thể chứa:
 }
 ```
 
-Không ghi bind password, token hoặc toàn bộ dữ liệu nhạy cảm vào nhật ký. Nếu báo cáo cần tham chiếu tới filter/truy vấn thật, kiểm soát truy cập và giảm tối đa PII trong log.
+Never log bind passwords, tokens, or full sensitive payloads. If reports reference real filters/queries, enforce access controls and minimize PII in logs.
 
-## 18. API tra cứu directory trong ứng dụng Java: những nguyên tắc cần giữ
+## 18. Directory Lookup APIs in Java Applications: Principles to Preserve
 
-Ứng dụng Java có thể truy vấn LDAP bằng thư viện hỗ trợ, ví dụ API JNDI LDAP hoặc thư viện LDAP khác được duy trì. Bài này không buộc chọn thư viện cụ thể; trọng tâm là **hợp đồng an toàn khi truy vấn**.
+Java applications can query LDAP using supporting libraries, such as JNDI LDAP APIs or maintained third-party LDAP libraries. This lesson does not mandate a specific library; the focus is the **safe contract when querying**.
 
-### 18.1. Thiết kế interface rõ mục đích
+### 18.1. Purpose-Clear Interface Design
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 interface DirectoryReader {
@@ -884,15 +884,15 @@ interface DirectoryReader {
 }
 ```
 
-Các lưu ý:
+Notes:
 
-- `StableAccountId` và `DirectoryAccount` là **kiểu dữ liệu minh họa**, không phải lớp thư viện có sẵn.
-- Truy vấn theo stable ID phù hợp hơn trả về tất cả entry dựa trên chuỗi tìm kiếm tùy ý.
-- Dữ liệu account trả về nên được **giới hạn thuộc tính** theo chức năng.
-- Hợp đồng nên diễn đạt **NOT_FOUND, MULTIPLE_MATCHES, ACCESS_DENIED, TIMEOUT, PARTIAL_RESULT** chứ không nén mọi lỗi thành `Optional.empty()`.
-- Nếu thiếu bằng chứng do lỗi ACL/timeout, hệ thống không được kết luận “đã bị xóa”.
+- `StableAccountId` and `DirectoryAccount` are **illustrative types**, not standard library classes.
+- Querying by stable ID is far safer than returning all entries from arbitrary search strings.
+- Returned account data should be **attribute-restricted** per function.
+- Contracts should distinguish **`NOT_FOUND`**, **`MULTIPLE_MATCHES`**, **`ACCESS_DENIED`**, **`TIMEOUT`**, and **`PARTIAL_RESULT`** rather than collapsing every failure into `Optional.empty()`.
+- When evidence is missing due to ACL/timeout errors, never conclude "account deleted."
 
-### 18.2. Pseudocode một query an toàn
+### 18.2. Pseudocode for a Safe Query
 
 ```text
 findAccountByStableId(subjectId):
@@ -926,130 +926,130 @@ findAccountByStableId(subjectId):
     return FOUND(result.entry, observedAt, source)
 ```
 
-Pseudocode không phải triển khai production. Một bộ thư viện tốt nên nhận **giá trị đã phân tách khỏi cấu trúc** hoặc tự escape đúng chuẩn, và cung cấp xử lý lỗi/timeout/retry cụ thể.
+Pseudocode is not production implementation. Good libraries accept **values separated from filter structure** or escape properly, and handle errors, timeouts, and retries explicitly.
 
-### 18.3. Connection pooling và retries
+### 18.3. Connection Pooling and Retries
 
-Với IAM/IdP có lưu lượng lớn:
+For high-traffic IAM/IdPs:
 
-- Dùng connection pool nếu thư viện và mô hình xác thực phù hợp.
-- Không chia sẻ bừa kết nối đã bind với danh tính nhạy cảm giữa các request.
-- Đặt timeout kết nối, bind và search riêng.
-- Retry có backoff với lỗi tạm thời; tránh retry vô hạn làm quá tải directory.
-- Theo dõi lỗi TLS/certificate và không tự rơi về kết nối plaintext.
-- Giới hạn truy vấn đồng thời, phân trang và size limit.
-- Phân biệt lỗi tạm thời với **không tìm thấy account** hoặc **ACL từ chối**.
-- Theo dõi độ trễ, phân vùng replica và tình trạng cache.
+- Use connection pooling if compatible with the library and authentication model.
+- Never share connections bound under sensitive user identities across unrelated requests.
+- Configure distinct connection, bind, and search timeouts.
+- Retry with backoff on transient failures; avoid unbounded retries overloading the directory.
+- Monitor TLS/certificate errors and never fall back to plaintext.
+- Bound concurrent queries, pagination, and size limits.
+- Separate transient failures from **account not found** or **ACL denied**.
+- Monitor latency, replica partitioning, and cache health.
 
-## 19. Những sai lầm thường gặp khi directory query
+## 19. Common Directory Query Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Ghép filter bằng input chưa escape. | LDAP injection, tìm sai người. | Dùng filter builder và escape giá trị đúng cú pháp. |
-| Dùng escape DN cho filter hoặc ngược lại. | Truy vấn sai, lỗi bảo mật. | Dùng encoder riêng theo từng ngữ cảnh. |
-| Dùng email/tên làm ID bất biến. | Account confusion khi đổi hoặc tái dùng email. | ID ổn định + issuer/tenant/nguồn mapping. |
-| Dùng tài khoản admin để đọc danh sách user. | Credential lộ tạo phạm vi ảnh hưởng lớn. | Service account chỉ-đọc, ACL tối thiểu. |
-| Simple bind không có TLS. | Có thể lộ mật khẩu/kết quả truy vấn. | TLS được xác minh, chính sách bắt buộc. |
-| Tắt xác minh certificate để hết lỗi kết nối. | Chấp nhận server giả mạo. | Sửa CA/hostname/trust chain. |
-| Query tất cả attributes cho mọi user. | Rò rỉ PII, tải lớn. | Projection và data minimization. |
-| Dùng filter không có chỉ mục trên cây lớn. | Chậm và quá tải directory. | Scope/filter có chọn lọc, đo query cost. |
-| Chỉ đọc trang đầu. | Đếm thiếu account, bỏ sót Leaver. | Pagination + kiểm collection complete. |
-| Coi 0 kết quả khi ACL lỗi là account không tồn tại. | Báo deprovision thành công giả. | Tách UNKNOWN và NOT_FOUND. |
-| Chỉ xem group trực tiếp. | Bỏ sót nested group và quyền gián tiếp. | Tính effective membership theo khả năng server. |
-| Coi group LDAP đồng nghĩa app role đã gỡ. | Quyền tồn dư qua direct grant, token hoặc session. | Readback tại hệ thống thực thi. |
-| Dùng modifyTimestamp làm delta feed tuyệt đối. | Bỏ sót delete/replication hoặc scan thất bại. | Change tracking theo server và full reconciliation. |
-| Tự theo referral tới host bất kỳ. | Rò credential hoặc dữ liệu ra ngoài trust boundary. | Allowlist và chính sách referral. |
-| Xóa service account vì owner nhân sự nghỉ. | Gián đoạn workload hợp lệ. | Bàn giao owner và kiểm tra workload. |
-| Chỉ cập nhật directory rồi coi JML hoàn tất. | SaaS, IdP/session và quyền cloud còn sai. | Desired-vs-actual, cross-system readback. |
+| Concatenating filters with unescaped input. | LDAP injection, locating wrong person. | Use filter builders and proper syntax escaping. |
+| Using DN escaping for filters or vice versa. | Broken queries, security flaws. | Use context-specific encoders. |
+| Using email/name as immutable ID. | Account confusion when emails change or reuse. | Stable IDs + issuer/tenant/source mappings. |
+| Using admin accounts to read user lists. | Compromised credentials carry huge blast radius. | Read-only service account, least-privilege ACLs. |
+| Simple bind without TLS. | Passwords/query results exposed. | Verified TLS, mandatory policy. |
+| Disabling certificate checks to fix errors. | Accepts spoofed servers. | Fix CA/hostname/trust chain. |
+| Querying all attributes for all users. | PII leakage, heavy load. | Projections and data minimization. |
+| Unindexed filters across large trees. | Slow queries and directory overload. | Selective scopes/filters, measure query cost. |
+| Reading only the first page. | Under-counts accounts, misses Leavers. | Pagination + `collectionComplete` checks. |
+| Treating 0 results on ACL error as nonexistent. | False deprovisioning success reports. | Separate `UNKNOWN` from `NOT_FOUND`. |
+| Checking only direct groups. | Misses nested groups and indirect access. | Compute effective membership per server support. |
+| Equating LDAP groups with removed app roles. | Residual access via direct grants, tokens, or sessions. | Read back at enforcing systems. |
+| Treating `modifyTimestamp` as an absolute delta feed. | Misses deletes/replication or failed scans. | Server change tracking plus full reconciliation. |
+| Blindly following referrals to any host. | Credential or data leakage outside trust boundary. | Allowlists and referral policies. |
+| Deleting service accounts when human owner leaves. | Breaks valid workloads. | Hand over owner and verify workload. |
+| Updating directory alone as complete JML. | SaaS, IdP/sessions, and cloud rights remain wrong. | Desired-vs-actual, cross-system readback. |
 
-## 20. Bài tập tình huống
+## 20. Case Study Exercises
 
-### Tình huống A — Query trả 0 entry
+### Case A — Query Returns 0 Entries
 
-IAM tra cứu account của một nhân viên đã nghỉ và nhận 0 kết quả. Hệ thống đánh dấu “đã xóa account”. Sau đó phát hiện tài khoản truy vấn chỉ có quyền đọc `ou=people`, trong khi account nằm ở `ou=contractors`.
+IAM queries a departed employee's account and receives 0 results. The system marks "account deleted." Later, investigators discover the query account only had read permissions on `ou=people`, while the account sat in `ou=contractors`.
 
-**Câu hỏi:** Kết luận ban đầu sai ở đâu?
+**Question:** Where did the initial conclusion go wrong?
 
-**Gợi ý:** phạm vi base DN và ACL không bao phủ đối tượng. Kết quả 0 chỉ có nghĩa **không thấy trong phạm vi đã truy vấn**; cần kiểm coverage, mapping, server status và đối soát trước khi kết luận.
+**Hint:** Base DN and ACLs did not cover the object. Zero results only means **not seen within the queried scope**; verify coverage, mappings, server status, and reconcile before concluding.
 
-### Tình huống B — Mover còn quyền do nhóm lồng nhau
+### Case B — Mover Retains Access via Nested Groups
 
-Một nhân viên bị gỡ khỏi nhóm `support-operators` trực tiếp, nhưng còn thuộc nhóm dự án được lồng trong nhóm cấp quyền Support.
+An employee is removed directly from `support-operators`, yet remains in a project group nested inside a Support-granting group.
 
-**Câu hỏi:** Vì sao query chỉ theo direct membership chưa đủ?
+**Question:** Why wasn't querying direct membership alone enough?
 
-**Gợi ý:** phải kiểm tra nested group và effective access theo schema/matching rule thực tế; đồng thời đọc quyền ứng dụng để xác minh thao tác không còn được phép.
+**Hint:** Nested groups and effective access must be inspected per actual schema/matching rules; also read application permissions to verify the action is no longer permitted.
 
-### Tình huống C — LDAP injection qua bộ lọc tìm kiếm
+### Case C — LDAP Injection via Search Filter
 
-Một ứng dụng chèn trực tiếp chuỗi `username` từ HTTP request vào LDAP filter. Người dùng gửi dữ liệu có các ký tự cú pháp như dấu ngoặc và dấu sao.
+An app interpolates `username` directly from an HTTP request into an LDAP filter. A user sends syntax characters like parentheses and asterisks.
 
-**Câu hỏi:** Phải sửa ở lớp nào?
+**Question:** At which layers must this be fixed?
 
-**Gợi ý:** filter builder/escaping ở lớp truy vấn, allowlist tên thuộc tính và scope, validation đầu vào, giới hạn quyền đọc và audit; không chỉ chặn một vài chuỗi lỗi bằng regex.
+**Hint:** Filter builders/escaping at the query layer, allowlisted attribute names and scopes, input validation, least-privilege read permissions, and auditing—not just blocking a few bad strings with regex.
 
-### Tình huống D — Bản ghi Mover đến chậm
+### Case D — Delayed Mover Update
 
-HRIS thay department lúc 09:00. Replica A đã có dữ liệu mới, replica B chưa nhận replication. Báo cáo đọc B lúc 09:01 và thấy thông tin cũ.
+HRIS updates a department at 09:00. Replica A has the new data; replica B hasn't replicated yet. A report reads B at 09:01 and sees old data.
 
-**Câu hỏi:** Báo cáo nên ghi gì? Có nên tự coi sai lệch đã được khắc phục không?
+**Question:** What should the report record? Can drift be assumed resolved?
 
-**Gợi ý:** lưu observedAt, replica và freshness; phân biệt convergence window với quyền còn hiệu lực, đọc lại theo chính sách và không bỏ qua SLA thu hồi rủi ro cao.
+**Hint:** Record `observedAt`, replica, and freshness; separate convergence windows from active access, re-read per policy, and do not waive high-risk revocation SLAs.
 
-### Tình huống E — Tài khoản dịch vụ bị đánh dấu orphan
+### Case E — Service Account Flagged as Orphan
 
-Directory có account `svc-payments-sync` nhưng không có email nhân viên hoặc employeeNumber. Một công cụ định xóa vì “không có HRIS identity”.
+The directory holds `svc-payments-sync` without an employee email or `employeeNumber`. A script plans to delete it for "lacking an HRIS identity."
 
-**Câu hỏi:** Quyết định đó có an toàn không?
+**Question:** Is that decision safe?
 
-**Gợi ý:** service account có nguồn vòng đời khác; phải xác minh workload, owner, mục đích, quyền và credential trước khi decommission, không áp dụng mô hình human identity cho tất cả principal.
+**Hint:** Service accounts have a distinct lifecycle source; verify workload, owner, purpose, permissions, and credentials before decommissioning rather than applying human-identity models to all principals.
 
-### Tình huống F — Directory đã disable nhưng SaaS vẫn truy cập
+### Case F — Disabled in Directory, Yet SaaS Access Continues
 
-Sau Leaver, directory query cho thấy user bị disable. Một SaaS SAML SP vẫn chấp nhận session cũ và API token còn hiệu lực.
+After a Leaver event, a directory query shows the user disabled. A SAML SaaS SP still accepts an existing session and valid API tokens.
 
-**Câu hỏi:** Vì sao query directory không đủ để kết luận offboarding thành công?
+**Question:** Why is querying the directory insufficient to declare offboarding complete?
 
-**Gợi ý:** directory account state, IdP/SSO session và quyền hiệu lực tại SP/API là các lớp khác nhau; cần revoke/authorization readback theo hệ thống.
+**Hint:** Directory account state, IdP/SSO sessions, and effective permissions at SPs/APIs are distinct layers; revoke and read back authorization per system.
 
-### Tình huống G — Báo cáo sai do thiếu phân trang
+### Case G — Misleading Report from Missing Pagination
 
-Một job nightly LDAP query nhận đúng 1000 account và coi đó là toàn bộ directory. Thực tế tổ chức có 75.000 account, nhưng server có size limit.
+A nightly LDAP query job receives exactly 1,000 accounts and treats that as the entire directory. Actually the company has 75,000 accounts, and the server enforced a size limit.
 
-**Câu hỏi:** Làm thế nào để phát hiện và sửa vấn đề?
+**Question:** How do you detect and fix this issue?
 
-**Gợi ý:** kiểm result code và collection completeness, pagination/control, scope, limit và tổng số qua phương pháp được server hỗ trợ; ghi UNKNOWN nếu chưa thu thập đầy đủ.
+**Hint:** Check result codes and collection completeness, pagination/controls, scopes, limits, and total counts via server-supported methods; record `UNKNOWN` when collection is incomplete.
 
-## 21. Checklist kiểm soát directory query trong IAM
+## 21. Directory Query Control Checklist in IAM
 
-1. Đã xác định **server/partition/tenant**, schema và phạm vi query có thẩm quyền chưa?
-2. Có hiểu DN, RDN, base DN và sự khác nhau giữa `base`, `one`, `sub` không?
-3. Filter có dùng **thuộc tính đúng schema**, matching rule hợp lệ và giá trị được escape an toàn không?
-4. Có dùng encoder **khác nhau cho LDAP filter và DN** không?
-5. Các tên thuộc tính/base DN được chọn từ cấu hình/allowlist đáng tin, không do người dùng tự nhập tùy ý?
-6. Truy vấn có sử dụng **account reader ít quyền**, không dùng admin credential trừ trường hợp có thẩm quyền đặc biệt?
-7. Kết nối có TLS được xác minh, không gửi simple bind password qua plaintext?
-8. Có giới hạn số kết quả, thời gian, thuộc tính và số query đồng thời không?
-9. Query lớn có pagination/checkpoint và kiểm **collection complete** thay vì chỉ đọc trang đầu?
-10. Có phân biệt **NOT_FOUND, ACCESS_DENIED, TIMEOUT, PARTIAL_RESULT và AMBIGUOUS_MATCH** không?
-11. Có chọn ID liên kết ổn định, không chỉ email/username dễ đổi hoặc tái sử dụng?
-12. Có kiểm định thuộc tính account status theo **schema/nguồn có thẩm quyền** thay vì tự giả định `active`?
-13. Có xét group đa trị, nested group và khả năng cấp quyền gián tiếp?
-14. Có hiểu rằng group ở directory không tự chứng minh application role/effective access?
-15. Có biết cơ chế replication, freshness, time window và referral của server không?
-16. Có kiểm delta synchronization hỗ trợ delete/tombstone, retry/checkpoint và full reconciliation?
-17. Luồng Joiner có kiểm account tạo đúng, không trùng và có quyền tối thiểu?
-18. Luồng Mover có kiểm thuộc tính mới, nhóm/quyền cũ bị gỡ và session/cache?
-19. Luồng Leaver có kiểm account disable và **toàn bộ đường truy cập tại IdP/SP/API**?
-20. Service account có owner/workload và credential lifecycle riêng, không bị xóa chỉ vì owner con người nghỉ?
-21. Có lưu query/evidence metadata đã **giảm dữ liệu nhạy cảm**, không chứa bind password hoặc token?
-22. Có chỉ tiêu phát hiện stale attribute, orphan account, residual privilege và coverage gap?
-23. Có cơ chế escalation khi directory unavailable hoặc query bị lỗi, không kết luận thành công giả?
-24. Có test LDAP injection, nested group, pagination, sai replica và sự kiện JML đến sai thứ tự?
-25. Kết quả readback có được dùng để **đóng finding** chỉ khi trạng thái mục tiêu thực sự đạt yêu cầu?
+1. Are **server/partition/tenant**, schema, and authoritative query scope identified?
+2. Are DN, RDN, base DN, and the differences among `base`, `one`, and `sub` understood?
+3. Do filters use **schema-valid attributes**, valid matching rules, and safely escaped values?
+4. Are **different encoders used for LDAP filters vs. DNs**?
+5. Are attribute names/base DNs drawn from trusted config/allowlists rather than arbitrary user input?
+6. Do queries use a **low-privilege reader account**, avoiding admin credentials except under specific authority?
+7. Do connections enforce verified TLS without sending simple bind passwords in plaintext?
+8. Are result counts, timeouts, attributes, and concurrent queries bounded?
+9. Do large queries use pagination/checkpoints and verify **collection complete** rather than reading only page one?
+10. Are **`NOT_FOUND`**, **`ACCESS_DENIED`**, **`TIMEOUT`**, **`PARTIAL_RESULT`**, and **`AMBIGUOUS_MATCH`** distinguished?
+11. Are stable linking IDs chosen rather than relying solely on mutable/reusable emails or usernames?
+12. Are account status attributes verified against **authoritative schemas/sources** rather than assuming `active`?
+13. Are multi-valued groups, nested groups, and indirect privilege grants accounted for?
+14. Is it clear that a directory group does not prove an application role or effective access?
+15. Are server replication, freshness, time windows, and referral policies understood?
+16. Are delta sync implementations verified for delete/tombstone support, retries/checkpoints, and full reconciliation?
+17. Does Joiner verify accounts are created accurately, without duplicates, with least-privilege access?
+18. Does Mover verify updated attributes, removed old groups/rights, and sessions/caches?
+19. Does Leaver verify account disabling and **all access paths across IdP/SPs/APIs**?
+20. Do service accounts have separate owners/workloads and credential lifecycles, never deleted just because a human owner left?
+21. Is query/evidence metadata **minimized for sensitive data**, excluding bind passwords or tokens?
+22. Are metrics defined to catch stale attributes, orphaned accounts, residual privileges, and coverage gaps?
+23. Is there escalation when the directory is unavailable or queries fail, avoiding false success conclusions?
+24. Have LDAP injection, nested groups, pagination, stale replicas, and out-of-order JML events been tested?
+25. Are readback results used to **close findings** only when target state genuinely meets requirements?
 
-## Kết luận
+## Conclusion
 
-**Directory query** là năng lực quan trọng để tìm, đọc và đối soát danh tính, account, thuộc tính và quan hệ nhóm trong **Directory Service**. Với LDAP, một truy vấn cần được thiết kế đúng **base DN, scope, filter, projection, giới hạn và cơ chế phân trang**; đồng thời phải bảo vệ **Bind/TLS, quyền đọc tối thiểu, escaping chống injection và dữ liệu cá nhân**.
+**Directory query** is an essential capability for locating, reading, and reconciling identities, accounts, attributes, and group relationships in a **Directory Service**. With LDAP, queries must properly configure **base DN, scope, filter, projection, limits, and pagination**, while protecting **Bind/TLS, least-privilege read access, injection-safe escaping, and personal data**.
 
-Trong mô hình **Joiner–Mover–Leaver**, truy vấn directory giúp kiểm tra account được tạo, nhóm/thuộc tính được cập nhật và quyền cũ được gỡ theo chính sách. Nhưng **LDAP Search không thay thế xác thực SSO, SCIM provisioning hay authorization tại ứng dụng**. **IdP/SSO** có thể phát claims hoặc phiên từ dữ liệu directory, **SCIM** đồng bộ account đích, **RBAC/ABAC** quyết định quyền theo role/thuộc tính, và **reconciliation** so sánh desired state với quyền thực tế. Khi mỗi kết quả query được hiểu đúng **nguồn, thời điểm, phạm vi và độ đầy đủ**, IAM mới có bằng chứng đáng tin để xử lý sai lệch và giảm **quyền truy cập tồn dư**.
+In the **Joiner–Mover–Leaver** model, querying the directory helps verify that accounts were created, groups/attributes updated, and old permissions removed per policy. Yet **LDAP Search does not replace SSO authentication, SCIM provisioning, or application-level authorization**. **IdP/SSO** issues claims or sessions from directory data, **SCIM** syncs target accounts, **RBAC/ABAC** determines access by role/attributes, and **reconciliation** compares desired state against actual rights. Only when each query result is interpreted with its exact **source, timestamp, scope, and completeness** does IAM gain trustworthy evidence to remediate drift and reduce **residual access**.

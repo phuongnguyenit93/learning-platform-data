@@ -1,148 +1,148 @@
-# ASVS authentication — Kiểm chứng an toàn xác thực với OWASP ASVS
+# ASVS Authentication — Verifying Authentication Security with OWASP ASVS
 
-## 1. Từ chức năng đăng nhập đến yêu cầu có thể kiểm chứng
+## 1. From Login Features to Verifiable Requirements
 
-**OWASP Application Security Verification Standard (ASVS)** cung cấp các yêu cầu an toàn để thiết kế và kiểm chứng ứng dụng web, dịch vụ web. Với authentication, câu hỏi không chỉ là “đăng nhập đúng mật khẩu có thành công không?”, mà còn là “hệ thống ngăn đăng nhập trái phép và bảo vệ các đường thay đổi credential như thế nào?”. [OWASP ASVS — Overview](https://asvs.owasp.org/).
+The **OWASP Application Security Verification Standard (ASVS)** provides security requirements for designing and verifying web applications and web services. For authentication, the question is not merely "does logging in with the right password succeed?", but also "how does the system prevent unauthorized logins and protect credential-change paths?" [OWASP ASVS — Overview](https://asvs.owasp.org/).
 
-Bài này lấy **ASVS 5.0.0** làm mốc. Trong phiên bản này, chương **V6 — Authentication** là đầu mối cho các yêu cầu xác thực. Đây là bài hướng dẫn cách đọc và áp dụng một phần tiêu chuẩn, không phải bản chép đầy đủ hay kết luận một ứng dụng đã đáp ứng ASVS.
+This lesson uses **ASVS 5.0.0** as its baseline. In this version, chapter **V6 — Authentication** is the entry point for authentication requirements. This is a guide to reading and applying part of the standard, not a complete copy or a determination that an application complies with ASVS.
 
-Ví dụ, ứng dụng quản lý hồ sơ có thể đăng nhập bằng mật khẩu, SSO và mã recovery. Nếu màn hình chính yêu cầu MFA nhưng một API cũ chỉ cần mật khẩu, việc kiểm tra màn hình chính sẽ bỏ sót đường truy cập yếu hơn. ASVS giúp biến những kỳ vọng như “mọi đường đăng nhập phải được kiểm soát” thành phạm vi, yêu cầu và bằng chứng cụ thể.
+For example, a records management app might support password login, SSO, and recovery codes. If the main login screen requires MFA while a legacy API only checks a password, testing only the main screen misses the weaker access path. ASVS helps turn expectations like "every login path must be controlled" into concrete scope, requirements, and evidence.
 
-## 2. Ghi rõ phiên bản và hiểu mức L1–L3
+## 2. Specify the Version and Understand Levels L1–L3
 
-Mã yêu cầu có thể thay đổi giữa các phiên bản. OWASP khuyến khích tham chiếu dạng có phiên bản, chẳng hạn `v5.0.0-6.3.1`, để người đọc biết chính xác yêu cầu được sử dụng. Không nối tùy ý ID của một bản cũ với nội dung bản mới. [OWASP ASVS — How To Reference Requirements](https://asvs.owasp.org/#how-to-reference-asvs-requirements).
+Requirement IDs can change across versions. OWASP recommends versioned references such as `v5.0.0-6.3.1` so readers know the exact requirement used. Never arbitrarily combine IDs from an old edition with text from a new one. [OWASP ASVS — How To Reference Requirements](https://asvs.owasp.org/#how-to-reference-asvs-requirements).
 
-ASVS dùng ba mức kiểm chứng tăng dần. Khi đánh giá L2, phải xét các yêu cầu L1 và L2 áp dụng; L3 tiếp tục bao gồm các mức dưới, với những điều kiện nghiêm ngặt hơn nếu yêu cầu nêu rõ. L1 không mặc định chỉ cần kiểm thử hộp đen: một số yêu cầu vẫn cần tài liệu hoặc khả năng xem xét bên trong. [ASVS 5.0.0 — Application Security Verification Levels](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md#application-security-verification-levels).
+ASVS uses three progressive verification levels. When assessing L2, applicable L1 and L2 requirements must be evaluated; L3 further includes lower levels, with stricter conditions where stated. L1 does not imply black-box testing only: some requirements still require documentation or internal inspection. [ASVS 5.0.0 — Application Security Verification Levels](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md#application-security-verification-levels).
 
-| Khái niệm | Điều cần phân biệt |
+| Concept | Distinction to Keep Clear |
 |---|---|
-| ASVS L1, L2, L3 | Phạm vi yêu cầu an toàn ứng dụng cần kiểm chứng theo mức |
-| NIST IAL | Bảo đảm về quá trình chứng minh danh tính |
-| NIST AAL | Bảo đảm về quá trình xác thực |
-| NIST FAL | Bảo đảm về federation |
+| ASVS L1, L2, L3 | Scope of application security requirements to verify per level |
+| NIST IAL | Assurance of the identity proofing process |
+| NIST AAL | Assurance of the authentication process |
+| NIST FAL | Assurance of federation |
 
-Các hệ thống đánh giá này không có phép đổi một-một chỉ vì cùng dùng số 1, 2, 3. Không kết luận “đạt ASVS L2 nghĩa là mọi phiên đều đạt AAL2”. Cần xem tiêu chuẩn, phiên bản, phạm vi và bằng chứng của từng kết luận.
+These evaluation frameworks do not map one-to-one simply because they all use numbers 1, 2, 3. Never conclude "passing ASVS L2 means every session achieves AAL2." Examine the standard, version, scope, and evidence for each conclusion.
 
-Trong hồ sơ dự án, nên tách mức mục tiêu khỏi kết quả thực tế. `targetLevel: L2` là mục tiêu; nó không chứng minh các yêu cầu đã pass. Nếu chỉ kiểm chứng chương authentication, báo cáo phải nêu đúng phạm vi đó thay vì công bố toàn ứng dụng đạt L2.
+In project documentation, separate target levels from actual results. `targetLevel: L2` is a goal; it does not prove requirements passed. If only the authentication chapter was verified, the report must state that exact scope rather than claiming the whole app achieved L2.
 
-## 3. Kiểm kê toàn bộ đường xác thực
+## 3. Inventory All Authentication Paths
 
-Trước khi tạo ca kiểm thử, lập bản đồ các cách người dùng có thể có hoặc lấy lại khả năng truy cập. Bảng sau là ví dụ kiểm kê của một ứng dụng giả định:
+Before creating test cases, map all ways users can gain or regain access. The table below is an example inventory for a hypothetical application:
 
-| Đường đi | Điểm vào cần xác định | Câu hỏi cần giải quyết |
+| Path | Entry Points to Identify | Questions to Resolve |
 |---|---|---|
-| Đăng nhập mật khẩu | Web, mobile, API cùng chức năng | Có cùng policy và trạng thái MFA không? |
-| SSO qua IdP | Điểm bắt đầu, callback, ánh xạ tài khoản | Subject nào được tạo phiên cục bộ? |
-| Đăng ký và kích hoạt | Form tạo tài khoản, liên kết kích hoạt | Trạng thái chưa hoàn tất được phép làm gì? |
-| Quên mật khẩu | Request reset và hoàn tất reset | Bằng chứng được gắn với ai, được dùng bao lâu? |
-| Mất hoặc thay yếu tố MFA | Trang self-service, helpdesk | Ai được phép gắn yếu tố mới? |
-| Ghi nhớ thiết bị | Cookie hoặc trạng thái phía máy chủ | Điều kiện nào cho phép giảm bước xác thực? |
-| Đăng nhập dự phòng | API cũ, tài khoản local sau SSO | Có tạo đường vòng quanh kiểm soát chính không? |
+| Password login | Web, mobile, APIs sharing the function | Do they share the same policy and MFA state? |
+| SSO via IdP | Initiation, callback, account mapping | Which subject gets a local session? |
+| Registration and activation | Account creation form, activation links | What is an incomplete state permitted to do? |
+| Forgot password | Reset request and reset completion | Whom is the proof bound to, and for how long? |
+| Lost or changed MFA factor | Self-service page, helpdesk | Who is allowed to bind a new factor? |
+| Remember device | Cookie or server-side state | Under what conditions may auth steps be reduced? |
+| Fallback login | Legacy APIs, local accounts after SSO | Does it create a bypass around primary controls? |
 
-Không chỉ tìm URL có chữ `login`. Một endpoint “kích hoạt tài khoản”, “xác nhận hỗ trợ” hoặc “liên kết tài khoản” cũng có thể tạo ra trạng thái đủ mạnh để truy cập chức năng.
+Do not search only for URLs containing `login`. An endpoint for "account activation," "support confirmation," or "account linking" can also produce a state strong enough to access features.
 
-Kết quả kiểm kê cần chỉ rõ chủ sở hữu kiểm soát. Nếu IdP thực hiện một phần, nhóm ứng dụng vẫn cần biết ứng dụng kiểm tra kết quả ra sao và làm gì khi thông tin cần thiết không có. Việc thuê dịch vụ xác thực không tự tạo bằng chứng cho cấu hình tích hợp của mình.
+The inventory must clearly identify control owners. If an IdP handles part of it, the app team still needs to know how the app validates results and handles missing claims. Outsourcing an authentication service does not automatically generate evidence for your own integration settings.
 
-## 4. Đọc yêu cầu cùng level và điều kiện áp dụng
+## 4. Reading Requirements Together with Level and Applicability
 
-Một số điểm neo để bắt đầu đọc V6 trong **đúng bản 5.0.0**:
+A few anchor points to start reading V6 in **exact version 5.0.0**:
 
-| ID | Mức bắt đầu | Trọng tâm tóm lược |
+| ID | Starting Level | Summary Focus |
 |---|---|---|
-| `v5.0.0-6.1.1` | L1 | Tài liệu hóa phòng chống đoán mật khẩu và credential stuffing |
-| `v5.0.0-6.3.3` | L2 | MFA; có điều kiện nghiêm ngặt hơn ở L3 |
-| `v5.0.0-6.4.3` | L2 | Reset mật khẩu không vượt MFA đang bật |
-| `v5.0.0-6.5.1` | L2 | Mã hoặc yêu cầu dùng một lần không được dùng thành công lại |
-| `v5.0.0-6.8.1` | L2 | Không mạo danh qua IdP khác có cùng user identifier |
+| `v5.0.0-6.1.1` | L1 | Document defenses against password guessing and credential stuffing |
+| `v5.0.0-6.3.3` | L2 | MFA; stricter conditions apply at L3 |
+| `v5.0.0-6.4.3` | L2 | Password reset does not bypass enabled MFA |
+| `v5.0.0-6.5.1` | L2 | Single-use codes or requests cannot succeed more than once |
+| `v5.0.0-6.8.1` | L2 | Prevent impersonation across another IdP sharing the same user identifier |
 
-Yêu cầu `6.3.3` có nội dung riêng cho L3 và điều kiện khi nới lỏng. Không được chỉ đọc cột level rồi bỏ các mệnh đề ấy. Bảng là chỉ dẫn đọc chọn lọc, không phải toàn bộ checklist. [ASVS 5.0.0 — V6 Authentication](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md).
+Requirement `6.3.3` contains specific clauses for L3 and conditions for relaxation. Do not read only the level column and skip those clauses. This table is a selective reading guide, not a complete checklist. [ASVS 5.0.0 — V6 Authentication](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md).
 
-Với mỗi yêu cầu, hãy ghi câu trả lời cho ba việc: có áp dụng không, kiểm soát nằm ở đâu và bằng chứng nào đủ để đánh giá. Một yêu cầu chưa được kiểm tra phải là “chưa kiểm tra”, không phải pass. Trạng thái không áp dụng cần có lý do phù hợp kiến trúc, không dùng để che phần chưa triển khai.
+For each requirement, record answers to three things: does it apply, where does the control live, and what evidence suffices for assessment? An untested requirement must be marked "not tested," not pass. A "not applicable" status requires an architectural rationale, never used to hide unimplemented parts.
 
-Ví dụ, ứng dụng chỉ dùng SSO có thể không tự quản lý mật khẩu người dùng cuối. Tuy nhiên, nếu vẫn có tài khoản local dự phòng, không thể loại toàn bộ đường mật khẩu khỏi phạm vi chỉ vì giao diện mặc định chuyển sang IdP.
+For example, an SSO-only application might not manage end-user passwords directly. However, if fallback local accounts still exist, the entire password path cannot be excluded from scope just because the default UI redirects to an IdP.
 
-## 5. Mật khẩu: kiểm tra cả trải nghiệm và xử lý phía máy chủ
+## 5. Passwords: Check Both User Experience and Server Handling
 
-Trong ASVS 5.0.0, `6.2.1` đặt mức tối thiểu 8 ký tự và khuyến nghị mạnh tối thiểu 15; `6.2.9` ở L2 yêu cầu cho phép mật khẩu dài ít nhất 64 ký tự. Phải phân biệt số tối thiểu bắt buộc, khuyến nghị và khả năng tiếp nhận mật khẩu dài. [ASVS 5.0.0 — V6.2 Password Security](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md#v62-password-security).
+In ASVS 5.0.0, `6.2.1` sets a minimum of 8 characters and strongly recommends at least 15; `6.2.9` at L2 requires permitting passwords at least 64 characters long. Distinguish mandatory minimums, recommendations, and long-password acceptance. [ASVS 5.0.0 — V6.2 Password Security](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md#v62-password-security).
 
-Hướng dẫn Authentication của OWASP nhấn mạnh độ dài, việc chặn mật khẩu phổ biến hoặc đã lộ, hỗ trợ password manager, không cắt ngầm mật khẩu và tránh quy tắc thành phần ký tự áp đặt. Hướng dẫn triển khai này bổ trợ cho việc đọc tiêu chuẩn, không tự thay đổi bản ASVS đã chọn. [OWASP Authentication Cheat Sheet — Password Strength Controls](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#implement-proper-password-strength-controls).
+OWASP Authentication guidance emphasizes length, blocking common or breached passwords, supporting password managers, avoiding silent truncation, and avoiding rigid character-composition rules. This implementation guidance complements reading the standard without altering the chosen ASVS edition. [OWASP Authentication Cheat Sheet — Password Strength Controls](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#implement-proper-password-strength-controls).
 
-Trong một bộ test minh họa, có thể tạo các cặp đầu vào giống nhau ở phần đầu nhưng khác phần cuối. Nếu cả hai đều đăng nhập được vào cùng tài khoản sau khi chỉ một giá trị được đặt làm mật khẩu, cần điều tra việc cắt chuỗi hoặc biến đổi dữ liệu. Không ghi các giá trị mật khẩu thật vào báo cáo để chứng minh kết quả.
+In an illustrative test suite, you can create input pairs identical at the start and differing at the end. If both log into the same account after only one value was set as the password, investigate string truncation or transformation. Do not record real password values in reports to prove results.
 
-Cũng cần so sánh đăng ký, đổi mật khẩu và reset. Nếu cùng một mật khẩu bị từ chối lúc đăng ký nhưng lại được chấp nhận qua reset, có thể ứng dụng đang dùng nhiều validator không đồng nhất. Quy tắc chỉ tồn tại trong JavaScript của một form cũng không kiểm soát được request trực tiếp.
+Also compare registration, password change, and reset. If the same password is rejected at registration yet accepted through reset, the app may be using inconsistent validators. Rules existing solely in one form's JavaScript do not constrain direct requests either.
 
-Việc lưu trữ cần được xem xét riêng. OWASP hướng dẫn dùng thuật toán được thiết kế cho password hashing và cấu hình chi phí phù hợp; một phép băm nhanh đơn lẻ không cung cấp cùng khả năng chống đoán ngoại tuyến. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+Storage must be reviewed separately. OWASP recommends algorithms designed for password hashing with appropriate cost factors; a single fast hash does not offer equivalent offline guessing resistance. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-Ví dụ, một ca UI pass không thể chứng minh database không lưu plaintext. Cần bằng chứng phù hợp như cấu hình encoder, đường ghi credential và dạng bản ghi thử nghiệm đã loại bỏ bí mật. Không yêu cầu người kiểm chứng thu thập mật khẩu của người dùng thật.
+For instance, a passing UI test cannot prove the database does not store plaintext. Appropriate evidence is required, such as encoder configuration, credential-write paths, and redacted test records. Do not ask verifiers to collect real users' passwords.
 
-## 6. Chống tự động hóa phải có hành vi được xác định
+## 6. Anti-Automation Must Have Defined Behavior
 
-Credential stuffing dùng cặp credential đã bị lộ; password spraying thử một số mật khẩu trên nhiều tài khoản. Các đợt tấn công phân tán có thể làm giới hạn chỉ theo IP kém hiệu quả. OWASP khuyến nghị phối hợp nhiều tín hiệu và biện pháp phù hợp bối cảnh. [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html).
+Credential stuffing uses leaked credential pairs; password spraying tries a few passwords across many accounts. Distributed attacks can make IP-only limits ineffective. OWASP recommends combining multiple signals and context-appropriate controls. [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html).
 
-Một policy minh họa cần giải thích cách đếm lỗi, phạm vi bộ đếm, hành vi khi vượt ngưỡng, điều kiện phục hồi và ảnh hưởng đối với người dùng hợp lệ. Không có một con số retry trong ví dụ nào tự trở thành ngưỡng bắt buộc cho mọi ứng dụng.
+An illustrative policy must explain how failures are counted, counter scope, behavior when thresholds are exceeded, recovery conditions, and impact on legitimate users. No retry number in an example is an automatic mandatory threshold for every app.
 
-Bộ test có thể kiểm tra các tình huống sau bằng tài khoản và dữ liệu thử nghiệm:
+A test suite can verify these scenarios using synthetic accounts and test data:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Nhiều lần sai trên một tài khoản | Kiểm soát hoạt động theo policy đã công bố |
-| Nhiều tài khoản từ một nguồn | Không chỉ bảo vệ một user đơn lẻ |
-| Một tài khoản được thử qua nhiều nguồn | Bộ đếm và phản ứng không bị vượt dễ dàng |
-| Chuyển từ web sang API khác | Không khởi động lại toàn bộ kiểm soát ngoài thiết kế |
-| Kẻ khác cố làm tài khoản bị khóa | Không tạo cơ chế từ chối dịch vụ tùy tiện |
-| Người dùng hợp lệ quay lại | Có đường phục hồi rõ ràng và được kiểm soát |
+| Multiple failures on one account | Controls operate per published policy |
+| Multiple accounts from one source | Protection is not limited to a single user |
+| One account targeted from many sources | Counters and responses are not easily bypassed |
+| Switching from web to another API | Controls do not unexpectedly reset outside design |
+| Attacker tries locking out accounts | Does not create an arbitrary denial-of-service vector |
+| Legitimate user returns | Clear, controlled recovery path exists |
 
-Thông báo chung cũng cần được kiểm tra cùng status code và thời gian phản hồi; chỉ đổi chữ trên giao diện chưa giải quyết mọi khả năng dò tài khoản. Khi đo thời gian, cần nhiều mẫu trong điều kiện kiểm soát, không kết luận từ một request chậm hơn tình cờ.
+Generic messages must also be checked alongside status codes and response times; changing UI copy alone does not solve all account-enumeration vectors. When measuring timing, collect multiple samples under controlled conditions rather than concluding from one accidentally slow request.
 
-## 7. MFA là trạng thái bảo mật, không chỉ là một màn hình OTP
+## 7. MFA Is a Security State, Not Just an OTP Screen
 
-MFA cần các loại yếu tố khác nhau; mật khẩu cộng PIN vẫn thuộc cùng nhóm “điều người dùng biết”. OWASP cũng lưu ý vòng đời yếu tố, thay thế yếu tố và recovery có thể trở thành đường vòng. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+MFA requires distinct factor types; password plus PIN still belong to the same "something you know" category. OWASP also notes that factor lifecycle, factor replacement, and recovery can become bypass paths. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
 
-Với một ứng dụng yêu cầu mật khẩu và TOTP, có thể mô hình hóa trạng thái minh họa như sau:
+For an app requiring password and TOTP, an illustrative state model might look like:
 
 ```text
-Chưa xác thực
-  → Mật khẩu hợp lệ
-  → Giao dịch chờ hoàn tất MFA, có quyền giới hạn
-  → MFA hợp lệ và giao dịch còn hiệu lực
-  → Phiên đã hoàn tất yêu cầu xác thực
+Unauthenticated
+  → Valid password
+  → Pending MFA transaction, limited privileges
+  → Valid MFA and active transaction
+  → Session has completed authentication requirements
 ```
 
-Mô hình này không phải schema của ASVS. Nó giúp làm rõ tại sao “đã qua mật khẩu” không được coi là đủ quyền dùng các API yêu cầu toàn bộ MFA.
+This model is not an ASVS schema. It clarifies why "passed password" must not be treated as sufficient permission to call APIs requiring full MFA.
 
-Test cần thử gọi chức năng được bảo vệ ngay sau bước mật khẩu, dùng giao dịch MFA của tài khoản khác và gửi lại một mã đã được sử dụng thành công. Với xử lý đồng thời, phải quan sát kết quả commit hoặc trạng thái phía máy chủ; chạy hai request tuần tự chưa kiểm tra được mọi tranh chấp.
+Tests should try calling protected functions right after the password step, using another account's MFA transaction, and replaying an already-accepted code. For concurrency handling, observe committed outcomes or server state; running two sequential requests does not test race conditions.
 
-TOTP có seed dài hạn để tính mã; không nên nhầm seed với mã dùng một lần rồi áp dụng cơ chế lưu trữ giống hệt. Trong triển khai, việc bảo vệ seed và chống dùng lại kết quả xác thực là những vấn đề khác nhau. [OWASP MFA Cheat Sheet — TOTP Seeds and Validation Window](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#totp-seeds-and-validation-window).
+TOTP has a long-lived seed for computing codes; do not confuse the seed with single-use codes and apply identical storage mechanisms. In implementation, protecting seeds and preventing replay of verification outcomes are distinct problems. [OWASP MFA Cheat Sheet — TOTP Seeds and Validation Window](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#totp-seeds-and-validation-window).
 
-## 8. Reset mật khẩu và recovery phải giữ đúng phạm vi
+## 8. Password Reset and Recovery Must Stay Scoped
 
-OWASP hướng dẫn token reset được sinh an toàn, gắn với người dùng, có thời hạn, được bảo vệ khi lưu và bị vô hiệu sau sử dụng. Quy trình request cũng cần hạn chế dò tài khoản và lạm dụng gửi thông báo. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP advises generating reset tokens securely, binding them to the user, setting expiration, storing them securely, and invalidating them upon use. Request flows must also limit account enumeration and notification abuse. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Trong ứng dụng giả định, một token cho phép An đặt mật khẩu mới không được dùng để đổi tài khoản đích thành Bình. Nó cũng không nên tự cho phép thay email, gắn authenticator mới hoặc xóa yêu cầu MFA nếu những việc đó nằm ngoài quy trình đã thiết kế.
+In a hypothetical application, a token letting An set a new password must not be usable to switch the target account to Binh. Nor should it automatically allow changing email, binding a new authenticator, or removing MFA requirements if those fall outside the designed workflow.
 
-Ba ca kiểm thử nên được tách rõ:
+Three test cases should be kept separate:
 
-1. **Đổi mật khẩu khi còn truy cập:** xác minh điều kiện trước khi thay credential.
-2. **Quên mật khẩu:** xác minh proof cho đúng mục đích và đúng tài khoản.
-3. **Mất yếu tố MFA:** xác minh quy trình recovery và việc gắn lại yếu tố.
+1. **Changing password while signed in:** verify conditions before replacing the credential.
+2. **Forgot password:** verify proof for the exact purpose and account.
+3. **Lost MFA factor:** verify the recovery workflow and factor re-binding.
 
-Việc ba ca đều có nút “Tiếp tục” không có nghĩa chúng được phép dùng chung một bằng chứng cho mọi hành động. Helpdesk cũng cần phạm vi quyền và audit; quyền khởi tạo hỗ trợ không tự là quyền chọn credential thay cho người dùng.
+Having a "Continue" button on all three screens does not mean they may share a single piece of evidence for all actions. Helpdesk staff also need scoped permissions and auditing; permission to initiate support does not automatically grant permission to choose credentials on a user's behalf.
 
-## 9. IdP, phiên và authorization là các ranh giới tiếp theo
+## 9. IdP, Sessions, and Authorization Are the Next Boundaries
 
-Một ví dụ nhiều IdP có thể gồm `IdP-A/sub-42` và `IdP-B/sub-42`. Đây không tự là cùng một người. Ứng dụng cần phân biệt namespace nguồn khi ánh xạ tài khoản; nếu có liên kết chủ động, phải có quy trình chứng minh quyền liên kết, không chỉ so sánh một chuỗi ID giống nhau.
+A multi-IdP example might include `IdP-A/sub-42` and `IdP-B/sub-42`. These are not automatically the same person. The application must distinguish source namespaces when mapping accounts; if active linking is supported, a workflow proving ownership of the link is required rather than matching identical ID strings.
 
-Khi một chức năng cần phương thức xác thực hoặc thời điểm xác thực cụ thể, phải có cơ sở từ thông tin tin cậy để đánh giá. Không diễn giải việc “đã redirect qua SSO” thành mọi mức xác thực mong muốn. Các thông tin như `acr`, `amr` hoặc `auth_time` cần được hiểu theo hợp đồng tích hợp; thiếu thông tin không phải bằng chứng đã đạt yêu cầu.
+When a feature requires a specific authentication method or recency, there must be a basis from trusted data to evaluate it. Do not interpret "redirected via SSO" as satisfying every desired assurance level. Claims like `acr`, `amr`, or `auth_time` must be interpreted per integration agreements; missing claims are not proof requirements were met.
 
-Session management có chương V7 riêng. Ví dụ, `v5.0.0-7.2.4` liên quan đến đổi session token sau xác thực, còn `v5.0.0-7.5.1` liên quan đến tái xác thực trước thay đổi thuộc tính nhạy cảm ảnh hưởng xác thực. Kiểm tra V6 không tự bao phủ đầy đủ session. [ASVS 5.0.0 — V7 Session Management](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x16-V7-Session-Management.md).
+Session management has its own chapter, V7. For example, `v5.0.0-7.2.4` covers rotating session tokens upon authentication, while `v5.0.0-7.5.1` covers re-authenticating before changing sensitive attributes affecting authentication. Checking V6 does not automatically cover all of session management. [ASVS 5.0.0 — V7 Session Management](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x16-V7-Session-Management.md).
 
-Trong một hệ thống dùng token tự chứa, xóa cookie trên trình duyệt không tự chứng minh backend đã từ chối token cũ. Tương tự, logout ở một ứng dụng không tự cho biết phiên IdP và các ứng dụng khác đã kết thúc. Bộ test cần nêu đúng artifact và thành phần được quan sát.
+In systems using self-contained tokens, deleting a browser cookie does not prove the backend rejects old tokens. Similarly, logging out of one application does not automatically mean the IdP session and other apps ended. Test suites must specify the exact artifacts and components observed.
 
-Cuối cùng, xác thực thành công vẫn không cho phép đọc tài nguyên tùy ý. Sau khi xác định subject, backend còn phải kiểm tra tenant, role và quyền trên hành động cụ thể. Không dùng kết quả kiểm chứng authentication làm kết luận thay cho authorization.
+Finally, successful authentication still does not permit reading arbitrary resources. After identifying the subject, the backend must still verify tenant, role, and action permissions. Never substitute authentication verification results for authorization.
 
-## 10. Biến yêu cầu thành hồ sơ kiểm chứng
+## 10. Turning Requirements into a Verification Record
 
-Một hồ sơ nên nối được **yêu cầu → điểm kiểm soát → cách kiểm tra → bằng chứng → kết luận**. Ví dụ sau là định dạng tự thiết kế để minh họa, không phải schema chính thức của ASVS:
+A record should connect **requirement → control point → test method → evidence → conclusion**. The example below is a self-designed format for illustration, not an official ASVS schema:
 
 ```yaml
 standard: OWASP-ASVS
@@ -157,9 +157,9 @@ preconditions:
   account: synthetic-customer-a
   mfaState: ENABLED
 procedure:
-  - Reset mật khẩu bằng proof hợp lệ của tài khoản thử
-  - Bắt đầu đăng nhập với mật khẩu mới
-  - Thử truy cập chức năng yêu cầu hoàn tất MFA
+  - Reset password using valid proof for test account
+  - Start sign-in with the new password
+  - Attempt to access a function requiring completed MFA
 expected:
   fullAccessBeforeMfa: false
   existingMfaRequirementPreserved: true
@@ -169,31 +169,30 @@ evidence:
 result: NOT_RUN
 ```
 
-`NOT_RUN` được dùng vì đây là đặc tả, chưa phải kết quả chạy. Chỉ đổi sang pass khi quan sát thực tế phù hợp. Một ảnh chụp trang OTP không đủ: cần biết API được bảo vệ có thật sự từ chối trạng thái chưa hoàn tất hay không.
+`NOT_RUN` is used because this is a specification, not a run result. Change to pass only when actual observations match. A screenshot of an OTP page is insufficient: you must know whether the protected API genuinely rejects the incomplete state.
 
-Khi báo cáo fail, mô tả trigger cụ thể, hành vi quan sát, tác động và yêu cầu liên quan. Chẳng hạn: “Sau reset, request tới API hồ sơ thành công bằng phiên chưa hoàn tất TOTP” dễ tái hiện và sửa hơn “MFA chưa an toàn”.
+When reporting a failure, describe the concrete trigger, observed behavior, impact, and relevant requirement. For example: "After reset, a request to the profile API succeeded using a session that had not completed TOTP" is far easier to reproduce and fix than "MFA is insecure."
 
-Bằng chứng cần loại mật khẩu, seed, mã recovery, session token và thông tin cá nhân không cần thiết. Nếu không đủ quyền xem cấu hình hoặc đường xử lý để kết luận, hãy ghi giới hạn kiểm chứng thay vì suy diễn pass.
+Evidence must redact passwords, seeds, recovery codes, session tokens, and unnecessary personal data. If you lack permission to view configuration or execution paths needed to conclude, record verification limits rather than assuming a pass.
 
-## 11. Tự kiểm tra cách hiểu
+## 11. Self-Check Your Understanding
 
-**Ứng dụng có trang login và MFA thì đã đáp ứng chương authentication chưa?**
+**If an app has a login page and MFA, does it satisfy the authentication chapter?**
 
-Chưa thể kết luận. Cần kiểm tra các đường đi, vòng đời credential và từng yêu cầu áp dụng.
+Cannot conclude yet. Must inspect all paths, credential lifecycles, and each applicable requirement.
 
-**Đạt một số yêu cầu V6 ở L2 có nghĩa toàn ứng dụng đạt ASVS L2 không?**
+**Does passing several V6 requirements at L2 mean the whole app achieves ASVS L2?**
 
-Không. Báo cáo phải nêu đúng phạm vi và tình trạng các yêu cầu còn lại.
+No. The report must state the exact scope and status of all remaining requirements.
 
-**Không có mật khẩu local thì bỏ mọi kiểm tra xác thực được không?**
+**If there are no local passwords, can all authentication checks be skipped?**
 
-Không. Cần kiểm tra IdP, ánh xạ subject, kết quả xác thực và các đường dự phòng thực tế.
+No. Must check the IdP, subject mapping, authentication outcomes, and real fallback paths.
 
-**Một test mock luôn trả kết quả MFA thành công chứng minh được điều gì?**
+**What does a mocked test always returning MFA success prove?**
 
-Nó có thể kiểm tra logic sau một kết quả đã cho; không chứng minh validator, yếu tố xác thực hoặc toàn bộ luồng MFA hoạt động an toàn.
+It can test downstream logic given a fixed outcome; it does not prove the validator, authentication factors, or full MFA flow operate securely.
 
-**Khi nâng phiên bản ASVS nên làm gì trước?**
+**What should be done first when upgrading ASVS versions?**
 
-Cố định bản mới, đối chiếu thay đổi và cập nhật mapping, ca kiểm thử cùng bằng chứng. Không chỉ thay chuỗi phiên bản trong báo cáo cũ.
-
+Pin the new edition, diff changes, and update mappings, test cases, and evidence. Never just swap the version string in an old report.

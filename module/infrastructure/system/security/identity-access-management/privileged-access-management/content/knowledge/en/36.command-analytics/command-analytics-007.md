@@ -1,167 +1,167 @@
-# Command context trong phân tích lệnh đặc quyền
+# Command context in privileged command analysis
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong một hệ thống Privileged Access Management (PAM), chuỗi lệnh chỉ mô tả một phần của hoạt động quản trị. Cùng một lệnh khởi động lại dịch vụ có thể là thao tác bảo trì đã duyệt trên máy thử nghiệm, hoặc là thay đổi ngoài kế hoạch trên hệ thống thanh toán đang phục vụ khách hàng. Muốn đánh giá đúng, bộ phân tích cần biết ai thực hiện, bằng quyền gì, trên tài nguyên nào, trong phiên truy cập nào và dưới những điều kiện nào.
+In a Privileged Access Management (PAM) system, a command string describes only part of an administrative activity. The same service-restart command may be an approved maintenance operation on a test host, or an unplanned change on a customer-facing payment system. To evaluate accurately, the analyzer needs to know who performed it, with what privileges, on which resource, inside which access session, and under what conditions.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt nội dung lệnh, bối cảnh thực thi và kết quả quan sát được.
-- Xác định các trường bối cảnh cần thu thập cho tài khoản quản trị và tài khoản dịch vụ.
-- Ghép sự kiện lệnh với yêu cầu PAM, quyền JIT/JEA và dữ liệu tài nguyên mà vẫn giữ nguồn gốc bằng chứng.
-- Xử lý bối cảnh thiếu, cũ, xung đột hoặc chứa dữ liệu nhạy cảm.
-- Thiết kế quy tắc phân tích có lý do rõ ràng, tránh coi điểm rủi ro là quyền thực thi.
+- Distinguish command content, execution context, and observed outcomes.
+- Identify context fields to collect for administrative accounts and service accounts.
+- Join command events with PAM requests, JIT/JEA privileges, and resource data while preserving evidence provenance.
+- Handle missing, stale, conflicting, or sensitive-data-bearing context.
+- Design analysis rules with explicit rationale, avoiding treating risk scores as execution authorization.
 
-## 1. Command context là gì?
+## 1. What is command context?
 
-**Command context** là tập hợp thông tin mô tả điều kiện mà một lệnh được yêu cầu hoặc thực thi. Nó đặt sự kiện lệnh vào quan hệ với danh tính, phiên, quyền, tài nguyên đích, thời gian và mục đích nghiệp vụ.
+**Command context** is the set of information describing the conditions under which a command was requested or executed. It places the command event in relation to identity, session, privileges, target resource, time, and business purpose.
 
-Một mô hình đơn giản gồm ba lớp:
+A simple model consists of three layers:
 
 ```text
-Ý định/yêu cầu: người dùng hoặc workload muốn thực hiện việc gì?
-Thực thi: tiến trình/phiên nào thực hiện, với quyền và trên đích nào?
-Kết quả: thay đổi nào thực sự được hệ thống đích xác nhận?
+Intent/request: what does the user or workload want to do?
+Execution: which process/session performs it, with what privilege and on which target?
+Outcome: what change is actually confirmed by the target system?
 ```
 
-Ba lớp có thể khác nhau. Người dùng nhập một lệnh nhưng shell mở rộng biến trước khi chạy. Một wrapper có thể gọi thêm tiến trình con. Lệnh trả mã thoát thành công nhưng trạng thái dịch vụ sau đó vẫn không ổn định. Vì vậy, bản ghi lệnh không tự chứng minh đầy đủ ý định, quyền hợp lệ hay kết quả cuối cùng.
+The three layers can diverge. A user types one command, yet the shell expands variables before running. A wrapper may spawn additional child processes. A command returns a success exit code, yet service status afterward remains unstable. Thus, a command record does not by itself fully prove intent, valid authorization, or final outcome.
 
-Ví dụ xuyên suốt bài:
+Running example throughout the lesson:
 
 ```bash
 systemctl restart payment-api.service
 ```
 
-Đây chỉ là lệnh minh họa để phân tích, không phải yêu cầu chạy trên hệ thống thật. Những câu hỏi quan trọng hơn việc chuỗi trên có khớp một mẫu hay không là:
+This is purely an illustrative command for analysis, not an instruction to run on a live system. More important questions than whether the string matches a pattern are:
 
-- Đích là máy thử nghiệm hay máy sản xuất của tenant nào?
-- Người thao tác là kỹ sư trực ca đã được cấp quyền tạm thời hay một tài khoản dùng chung chưa xác định được người sử dụng?
-- Quyền cho phép quản lý đúng dịch vụ này hay chỉ cho phép đọc trạng thái?
-- Cửa sổ thay đổi đã được duyệt có còn hiệu lực tại thời điểm thực thi?
-- Đây là lần khởi động lại đầu tiên trong xử lý sự cố hay lần thứ mười liên tiếp?
-- Có bằng chứng dịch vụ đã trở lại trạng thái mong đợi hay chỉ có bản ghi người dùng gõ lệnh?
+- Is the target a test host or a production host of which tenant?
+- Is the operator an on-call engineer granted temporary privileges or a shared account with an unidentified operator?
+- Do privileges permit managing this specific service or only reading status?
+- Was the approved change window still valid at execution time?
+- Is this the first restart during incident handling or the tenth consecutive one?
+- Is there evidence the service returned to expected state, or only a record of the user typing the command?
 
-Bối cảnh tốt giúp trả lời những câu hỏi này bằng dữ liệu có thể truy nguyên, thay vì suy đoán từ tên tài khoản hoặc nội dung lệnh.
+Good context answers these questions with traceable data rather than guessing from account names or command text.
 
-## 2. Vì sao phân tích chuỗi lệnh đơn lẻ dễ sai?
+## 2. Why analyzing standalone command strings easily fails
 
-### 2.1. Cùng chuỗi, mức ảnh hưởng khác nhau
+### 2.1. Same string, different impact
 
-| Yếu tố | Tình huống A | Tình huống B | Ý nghĩa khi phân tích |
+| Factor | Scenario A | Scenario B | Analytical significance |
 | --- | --- | --- | --- |
-| Môi trường | Thử nghiệm | Sản xuất | Cùng thao tác có phạm vi ảnh hưởng khác nhau |
-| Tài nguyên | Dịch vụ mô phỏng thanh toán | Dịch vụ xử lý thanh toán thật | Nhãn nghiệp vụ cần gắn với tài nguyên đích |
-| Quyền | JEA cho đúng tác vụ khởi động lại | Tài khoản root dùng chung | Mức giới hạn quyền và khả năng quy trách nhiệm khác nhau |
-| Thời điểm | Trong cửa sổ thay đổi | Ngoài cửa sổ thay đổi | Phải so sánh với thời điểm của sự kiện |
-| Yêu cầu | Liên kết được phê duyệt còn hiệu lực | Chỉ có mã ticket do người dùng tự nhập | Mã tham chiếu chưa đủ chứng minh được cho phép |
-| Chuỗi hoạt động | Kiểm tra, khởi động lại, kiểm tra | Tắt giám sát rồi khởi động lại nhiều lần | Quan hệ với sự kiện trước và sau làm thay đổi nhận định |
+| Environment | Testing | Production | The same operation has different blast radius |
+| Resource | Simulated payment service | Live payment processing service | Business labels must attach to the target resource |
+| Privilege | JEA for exact restart task | Shared `root` account | Privilege boundaries and accountability differ |
+| Timing | Within change window | Outside change window | Must compare against the event's timestamp |
+| Request | Linked active approval | Only user-entered ticket ID | A reference code alone does not prove authorization |
+| Activity sequence | Check, restart, check | Disable monitoring then restart repeatedly | Relationships to preceding and following events alter judgment |
 
-Tình huống A vẫn có thể gây lỗi vận hành. Tình huống B cũng chưa đủ để kết luận có hành vi độc hại. Bối cảnh làm rõ lý do cần xử lý, mức ưu tiên và những bằng chứng còn thiếu.
+Scenario A can still cause an operational error. Scenario B is also insufficient by itself to conclude malicious behavior. Context clarifies why handling is needed, priority level, and what evidence remains missing.
 
-### 2.2. Khác chuỗi, tác động có thể tương đương
+### 2.2. Different strings, equivalent impact
 
-Một thay đổi có thể được thực hiện qua shell, công cụ quản trị từ xa, giao diện web, API hoặc tác vụ tự động. Chỉ giám sát một mẫu chuỗi lệnh sẽ bỏ sót các đường thực thi khác.
+A change can be performed via shell, remote administration tools, web UIs, APIs, or automated tasks. Monitoring only one command string pattern misses other execution paths.
 
-Trong PAM, nên mô hình hóa thêm **hành động chuẩn hóa** và **đối tượng chịu tác động**. Chẳng hạn, nhiều cách gọi công cụ có thể cùng được phân loại thành `service.restart` với đối tượng `payment-api`. Phân loại này là kết quả diễn giải của bộ phân tích; vẫn phải lưu phiên bản bộ phân tích, độ tin cậy và liên kết tới sự kiện nguồn. Không thay thế bằng chứng gốc bằng nhãn diễn giải.
+In PAM, also model **normalized actions** and **affected objects**. For instance, multiple tool invocations may all classify as `service.restart` with target `payment-api`. This classification is an analytical interpretation; the analyzer version, confidence, and link to source events must still be retained. Never replace raw evidence with interpreted labels.
 
-### 2.3. Màn hình phiên và tiến trình là hai góc quan sát
+### 2.3. Session screen and processes are two observation angles
 
-Những gì xuất hiện trong terminal có thể bao gồm lệnh đang sửa, ký tự điều khiển, output của ứng dụng hoặc nội dung được dán. Một dòng nhìn thấy trên bản ghi phiên chưa chắc là một tiến trình đã được thực thi.
+What appears in a terminal may include edited commands, control characters, application output, or pasted content. A line visible on a session recording is not necessarily an executed process.
 
-Ngược lại, sự kiện tạo tiến trình có thể cho biết executable và đối số nhưng không thể hiện đầy đủ thao tác bên trong một chương trình tương tác. Một công cụ quản trị cơ sở dữ liệu có thể chạy nhiều câu lệnh trong cùng tiến trình. Cần ghi rõ loại nguồn và phạm vi quan sát trước khi dùng dữ liệu để kết luận.
+Conversely, process creation events can show executable and arguments but may not fully capture operations inside an interactive program. A database administration tool can run many statements inside one process. State source type and observation scope explicitly before drawing conclusions from data.
 
-## 3. Các chiều bối cảnh cần có trong PAM
+## 3. Context dimensions needed in PAM
 
-### 3.1. Danh tính gốc và danh tính thực thi
+### 3.1. Originating identity and execution identity
 
-Cần tách ít nhất ba khái niệm:
+Separate at least three concepts:
 
-- **Chủ thể khởi tạo:** người dùng hoặc workload bắt đầu yêu cầu truy cập.
-- **Tài khoản được sử dụng:** tài khoản đích hoặc credential được PAM cấp hay đại diện sử dụng.
-- **Danh tính hiệu lực:** danh tính và nhóm/quyền thực sự có hiệu lực khi hành động chạy.
+- **Initiating subject:** the human or workload starting the access request.
+- **Account used:** target account or credential issued or brokered by PAM.
+- **Effective identity:** actual identity and groups/privileges active when the action runs.
 
-Ví dụ, kỹ sư `user-042` xác thực vào PAM, mở phiên bằng tài khoản quản trị `ops-admin`, rồi một tiến trình thực thi dưới quyền `root`. Nếu chỉ lưu `root`, hệ thống mất liên kết tới người chịu trách nhiệm. Nếu chỉ lưu `user-042`, hệ thống thiếu thông tin về quyền mà lệnh sử dụng.
+For example, engineer `user-042` authenticates to PAM, opens a session using admin account `ops-admin`, and then a process executes under `root`. Storing only `root` loses the link to the accountable person. Storing only `user-042` omits the privilege level the command used.
 
-Với tài khoản dịch vụ, chủ thể khởi tạo có thể là một workload đã xác thực, không phải một người đang ngồi trước terminal. Bối cảnh hữu ích gồm định danh workload, pipeline/job, phiên bản triển khai và bên sở hữu dịch vụ. Người đã phê duyệt pipeline không nên bị tự động ghi thành người trực tiếp thực thi mọi lệnh của pipeline.
+For service accounts, the initiating subject may be an authenticated workload rather than a person at a terminal. Useful context includes workload identifier, pipeline/job, deployment version, and service owner. Whoever approved the pipeline should not automatically be recorded as directly executing every pipeline command.
 
-Liên kết người dùng với tài khoản dùng chung phải dựa vào chuỗi bằng chứng như xác thực, yêu cầu PAM, checkout credential và phiên đích. Một lần checkout không đủ để gán chắc chắn mọi sự kiện sử dụng tài khoản đó nếu credential có thể được dùng ngoài phiên được giám sát.
+Linking users to shared accounts must rely on an evidence chain such as authentication, PAM requests, credential checkouts, and target sessions. One checkout does not suffice to attribute all uses of that account if credentials can be used outside monitored sessions.
 
-### 3.2. Quyền được cấp và quyền hiệu lực
+### 3.2. Granted privilege and effective privilege
 
-Yêu cầu được phê duyệt, credential được phát hành và quyền trên hệ thống đích là các trạng thái khác nhau. Bộ phân tích cần phân biệt:
+An approved request, an issued credential, and privileges on the target system are distinct states. The analyzer must distinguish:
 
-| Nhóm dữ liệu | Câu hỏi cần trả lời | Ví dụ |
+| Data group | Question to answer | Example |
 | --- | --- | --- |
-| Phạm vi phê duyệt | Chủ thể được phép làm gì? | Khởi động lại một dịch vụ được chỉ định |
-| Hiệu lực cấp quyền | Quyền tạm thời bắt đầu và kết thúc khi nào? | Khoảng hiệu lực JIT gắn với grant cụ thể |
-| Ràng buộc thực thi | Cơ chế nào giới hạn hành động? | Endpoint JEA hoặc quy tắc tác vụ được kiểm soát |
-| Quyền quan sát được | Hành động thực tế chạy với quyền gì? | Danh tính hiệu lực và nhóm tại thời điểm thực thi |
-| Trạng thái thu hồi | Cấp quyền đã bị hủy, hết hạn hay còn hoạt động? | Sự kiện revoke có thời điểm hiệu lực |
+| Approval scope | What is the subject permitted to do? | Restart one designated service |
+| Grant validity | When do temporary privileges start and end? | JIT validity interval tied to a specific grant |
+| Execution constraint | What mechanism limits actions? | JEA endpoint or controlled task rule |
+| Observed privilege | Under what privilege did the action actually run? | Effective identity and groups at execution time |
+| Revocation status | Was the grant canceled, expired, or still active? | Revoke event with effective timestamp |
 
-JIT giới hạn thời gian có quyền; JEA giới hạn phạm vi tác vụ hoặc khả năng quản trị được cấp. Hai cơ chế bổ sung cho nhau nhưng không tự thay thế việc xác minh quyền hiệu lực trên đích.
+JIT bounds privilege duration; JEA bounds permitted task scope or administrative capabilities. The two complement each other without replacing verification of effective privileges on the target.
 
-Một sự kiện cho thấy lệnh chạy sau khi grant hết hạn là lý do điều tra. Nó chưa tự chứng minh nguyên nhân: có thể phiên vẫn giữ quyền, tài khoản có quyền thường trực, liên kết grant sai hoặc thời gian bị lệch. Bộ phân tích cần giữ các khả năng này thay vì tự sửa dữ liệu để làm cho bản ghi có vẻ nhất quán.
+An event showing a command ran after grant expiration is grounds for investigation. It does not by itself prove the cause: the session may still retain privileges, the account may hold standing privileges, the grant link may be wrong, or clocks may be skewed. The analyzer must preserve these possibilities rather than altering data to make records look consistent.
 
-### 3.3. Tài nguyên và ranh giới thực thi
+### 3.3. Resources and execution boundaries
 
-Không chỉ thu thập tên máy. Tùy nền tảng, bối cảnh đích có thể bao gồm:
+Collect more than just host names. Depending on platform, target context may include:
 
-- Định danh tài nguyên ổn định, môi trường, mức quan trọng và đơn vị sở hữu.
-- Tenant, tài khoản cloud, vùng, cluster, namespace hoặc cơ sở dữ liệu.
-- Máy đích cuối cùng, máy trung chuyển và đường truy cập qua PAM.
-- Container hoặc workload instance tại thời điểm sự kiện.
-- Nhóm tài nguyên được grant cho phép và phạm vi ảnh hưởng dự kiến.
+- Stable resource identifier, environment, criticality, and owning unit.
+- Tenant, cloud account, region, cluster, namespace, or database.
+- Final target host, jump/bastion host, and PAM access path.
+- Container or workload instance at event time.
+- Resource group permitted by the grant and expected blast radius.
 
-Tên hiển thị, địa chỉ IP và hostname có thể thay đổi hoặc được tái sử dụng. Khi có thể, hãy ghép với định danh ổn định trong đúng miền quản lý và đúng khoảng thời gian. Một namespace tên `billing` ở môi trường thử nghiệm không đồng nghĩa namespace cùng tên ở sản xuất.
+Display names, IP addresses, and hostnames can change or be reused. Whenever possible, join using stable identifiers within the exact management domain and exact timeframe. A namespace named `billing` in testing is not the same as a similarly named namespace in production.
 
-Phạm vi đích cũng cần lấy từ trạng thái có hiệu lực. Giá trị mặc định trong cấu hình công cụ có thể bị thay đổi bởi đối số, biến môi trường hoặc phiên đăng nhập. Nếu không quan sát được đích cuối cùng, phải ghi nhận là chưa xác định thay vì suy ra chắc chắn từ máy mà người dùng bắt đầu kết nối.
+Target scope must also come from effective state. Default values in tool configurations can be overridden by arguments, environment variables, or login sessions. If the final target cannot be observed, record it as unresolved rather than assuming with certainty from the host where the user initiated connection.
 
-### 3.4. Môi trường tiến trình
+### 3.4. Process environment
 
-Một tên lệnh chưa mô tả đầy đủ chương trình được chạy. Những thông tin có ích gồm đường dẫn executable được quan sát, đối số có cấu trúc, tiến trình cha, thư mục làm việc và định danh tiến trình trong phạm vi hệ thống đích.
+A command name alone does not fully describe the program executed. Useful details include observed executable path, structured arguments, parent process, working directory, and process identifier within the target system's scope.
 
-Thư mục làm việc ảnh hưởng tới đường dẫn tương đối. Cấu hình và biến môi trường có thể ảnh hưởng tới cách công cụ chọn credential, cấu hình hoặc tài nguyên đích. Liên kết tượng trưng và không gian mount có thể khiến đường dẫn nhìn giống nhau trỏ tới đối tượng khác nhau.
+Working directory affects relative paths. Configurations and environment variables can affect how tools pick credentials, configurations, or target resources. Symbolic links and mount namespaces can make visually identical paths point to different objects.
 
-Không có nghĩa là phải thu toàn bộ môi trường. Biến môi trường và đối số có thể chứa secret. Chỉ thu trường cần thiết hoặc giá trị đã giảm nhạy cảm theo chính sách; ghi rõ trường nào không được thu. Ví dụ, có thể thu tên profile và định danh đích đã xác minh, thay vì thu toàn bộ nội dung file cấu hình chứa credential.
+This does not mean collecting the entire environment. Environment variables and arguments can contain secrets. Collect only required fields or values reduced in sensitivity per policy; state explicitly which fields are not collected. For instance, collect profile names and verified target identifiers rather than collecting entire configuration files holding credentials.
 
-### 3.5. Thời gian và chuỗi hoạt động
+### 3.5. Time and activity sequence
 
-Cần phân biệt:
+Distinguish:
 
-- `event_time`: thời điểm sự kiện được nguồn quan sát ghi nhận.
-- `observed_at`: thời điểm thành phần thu thập nhận hoặc quan sát được sự kiện.
-- `ingested_at`: thời điểm hệ thống phân tích tiếp nhận bản ghi.
-- Thời điểm hiệu lực của dữ liệu tham chiếu, ví dụ grant, trạng thái tài nguyên và cửa sổ thay đổi.
+- `event_time`: when the observation source recorded the event.
+- `observed_at`: when the collection component received or observed the event.
+- `ingested_at`: when the analysis system ingested the record.
+- Validity time of reference data, such as grants, resource state, and change windows.
 
-Độ trễ truyền không phải thời điểm thực thi. Khi đánh giá lệnh có nằm trong cửa sổ được phép hay không, ưu tiên thời gian sự kiện có chất lượng đủ tốt, kèm thông tin về độ lệch đồng hồ và mức bất định. Nếu sự kiện nằm sát ranh giới trong khi đồng hồ chưa đáng tin, kết quả nên là cần xác minh, không nên kết luận vi phạm chỉ bằng so sánh hai timestamp.
+Transmission delay is not execution time. When evaluating whether a command fell inside an allowed window, prefer event time of sufficient quality, accompanied by clock-skew and uncertainty metadata. If an event sits near a boundary while clocks are unreliable, the outcome should be "needs verification," never concluding violation solely from comparing two timestamps.
 
-Chuỗi hoạt động còn cho biết điều gì xảy ra trước và sau: xác thực, cấp quyền, mở phiên, nâng quyền, thực thi, thay đổi tài nguyên, đóng phiên, thu hồi và luân chuyển credential. Chỉ dùng khoảng thời gian gần nhau để ghép có thể gán nhầm giữa nhiều phiên chạy đồng thời.
+The activity sequence also reveals what occurred before and after: authentication, authorization, session open, privilege elevation, execution, resource change, session close, revocation, and credential rotation. Joining solely by temporal proximity risks misattributing across concurrent sessions.
 
-### 3.6. Mục đích vận hành và trạng thái sự cố
+### 3.6. Operational purpose and incident state
 
-Bối cảnh nghiệp vụ thường gồm mã yêu cầu thay đổi, phê duyệt, lịch bảo trì, ca trực, sự cố và quy trình break-glass. Giá trị do người dùng nhập là một lời khai cần xác minh, không tự trở thành bằng chứng đã duyệt.
+Business context typically includes change request IDs, approvals, maintenance schedules, on-call shifts, incidents, and break-glass workflows. User-entered values are claims requiring verification, not automatic proof of approval.
 
-Một mã ticket chỉ có giá trị khi tra được nguồn có thẩm quyền, người hoặc workload được phép, đích, tác vụ, trạng thái và thời gian hiệu lực. Ticket cho phép thao tác trên máy thử nghiệm không hợp thức hóa cùng lệnh trên sản xuất.
+A ticket ID has value only when verified against an authoritative source for permitted person or workload, target, task, status, and validity period. A ticket permitting operations on a test host does not legitimize the same command in production.
 
-Break-glass cần được nhận diện riêng để bộ phân tích áp dụng đúng quy trình. Có quyền khẩn cấp có thể giải thích vì sao không có phê duyệt thông thường, nhưng không làm mọi hoạt động trong phiên trở thành hợp lệ. Vẫn cần phạm vi, thời hạn, lý do, giám sát và bằng chứng hậu kiểm.
+Break-glass must be identified separately so the analyzer applies the right workflow. Emergency privileges can explain the absence of routine approvals, yet do not make every action in the session legitimate. Scope, expiration, rationale, monitoring, and post-audit evidence remain required.
 
-## 4. Xây dựng một bản ghi có thể truy nguyên
+## 4. Building a traceable record
 
-### 4.1. Tách sự kiện nguồn khỏi dữ liệu làm giàu
+### 4.1. Separate source events from enrichment data
 
-Một cấu trúc hữu ích gồm:
+A useful structure includes:
 
 ```text
-Sự kiện nguồn được bảo vệ
-    -> bản ghi chuẩn hóa
-    -> bối cảnh được ghép theo định danh và thời gian
-    -> nhận định của quy tắc
-    -> xử lý và bằng chứng bổ sung
+Protected source event
+    -> normalized record
+    -> context joined by identifier and time
+    -> rule judgment
+    -> handling and supplemental evidence
 ```
 
-Dữ liệu làm giàu có thể thay đổi khi nhận thêm sự kiện muộn hoặc sửa ánh xạ tài nguyên. Do đó, cần giữ phiên bản nhận định và nguồn tham chiếu đã dùng. Không âm thầm sửa sự kiện nguồn để trông giống dữ liệu làm giàu mới.
+Enrichment data can change when late events arrive or resource mappings are corrected. Therefore, retain judgment versions and referenced sources used. Do not silently edit source events to match new enrichment data.
 
-Bản ghi sau là mô hình minh họa, không phải schema của một sản phẩm PAM cụ thể:
+The following record is an illustrative model, not the schema of a specific PAM product:
 
 ```yaml
 event:
@@ -224,68 +224,68 @@ analysis:
     - target_state_not_observed
 ```
 
-Bản ghi minh họa cho thấy mã thoát và trạng thái đích được giữ riêng. `scope_matches: true` cũng là kết quả kiểm tra cần có bằng chứng phía sau, không phải một cờ do người dùng tự gửi để được tin cậy.
+The illustrative record shows exit code and target state kept separate. `scope_matches: true` is also an inspection result requiring underlying evidence, not a user-submitted flag to trust blindly.
 
-Không lưu password, private key, token truy cập hoặc nội dung secret vào bản ghi này. Liên kết bằng ID của credential hay lần cấp phát, không dùng chính giá trị credential làm khóa tương quan.
+Do not store passwords, private keys, access tokens, or secret contents in this record. Link via credential ID or issuance event ID, never using the credential value itself as a correlation key.
 
-### 4.2. Giữ nguồn gốc của từng trường quan trọng
+### 4.2. Preserve provenance of critical fields
 
-Với dữ liệu làm giàu, nên xác định được:
+For enrichment data, it should be possible to determine:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 | --- | --- |
-| Nguồn tham chiếu | Xác định trường lấy từ sự kiện hay hệ thống nào |
-| Thời điểm quan sát | Cho biết nguồn đã biết giá trị đó khi nào |
-| Khoảng hiệu lực | Cho phép dùng đúng giá trị tại thời điểm lệnh |
-| Phương pháp ghép | Phân biệt khớp ID trực tiếp với suy đoán theo thời gian |
-| Trạng thái tin cậy | Nêu rõ đã xác minh, chưa xác minh hoặc xung đột |
-| Phiên bản xử lý | Giúp tái lập nhận định khi parser hoặc quy tắc thay đổi |
+| Source reference | Identifies which event or system supplied the field |
+| Observation time | Indicates when the source knew that value |
+| Validity interval | Enables using the right value at command time |
+| Join method | Distinguishes direct ID matches from time-based inference |
+| Trust status | Explicitly states verified, unverified, or conflicting |
+| Processing version | Enables reproducing judgments when parsers or rules change |
 
-Ví dụ, môi trường `production` lấy từ bản kiểm kê hiện tại có thể không phản ánh một tài nguyên đã được chuyển nhóm tuần trước. Nếu dữ liệu lịch sử không tồn tại, ghi rõ giới hạn đó. Không gắn nhãn hiện tại vào sự kiện cũ rồi trình bày như sự thật đã được xác minh tại thời điểm xảy ra.
+For example, a `production` environment taken from current inventory may not reflect a resource reclassified last week. If historical data does not exist, disclose that limitation explicitly. Do not stamp current labels onto past events and present them as verified facts at occurrence time.
 
-## 5. Ghép bối cảnh theo định danh và thời gian
+## 5. Joining context by identifier and time
 
-### 5.1. Thứ tự ưu tiên khi tương quan
+### 5.1. Correlation priority order
 
-Ưu tiên liên kết trực tiếp qua định danh đã được nguồn đáng tin cậy gắn vào sự kiện: ID phiên PAM, ID yêu cầu, ID grant, ID tài nguyên hoặc ID giao dịch trên đích.
+Prefer direct linkage via identifiers attached by authoritative sources to events: PAM session ID, request ID, grant ID, resource ID, or transaction ID on the target.
 
-Khi không có định danh trực tiếp, có thể dùng tổ hợp thuộc tính như tài khoản, đích và khoảng thời gian. Kết quả khi đó phải thể hiện mức chắc chắn thấp hơn và giữ danh sách ứng viên nếu có nhiều phiên phù hợp. Đừng lấy phiên gần nhất rồi gán chắc chắn người dùng cho mọi sự kiện.
+When direct identifiers are absent, use attribute combinations such as account, target, and time interval. Results must then express lower certainty and retain candidate lists if multiple sessions fit. Never pick the nearest session and attribute the user with certainty across all events.
 
-Khóa tương quan cần có miền phân biệt. ID phiên chỉ duy nhất trong một hệ thống PAM không nhất thiết duy nhất trên toàn tổ chức. PID cũng có thể được tái sử dụng; nên kết hợp với định danh máy, ngữ cảnh khởi động hoặc thời điểm tạo tiến trình theo khả năng nguồn.
+Correlation keys need distinct domains. A session ID unique within one PAM instance is not necessarily unique enterprise-wide. PIDs can also be reused; combine with host identifier, boot context, or process creation time as source capabilities permit.
 
-### 5.2. Kiểm tra tính nhất quán
+### 5.2. Consistency checks
 
-Trước khi kết luận lệnh thuộc một phiên được cấp quyền, kiểm tra:
+Before concluding a command belongs to an authorized session, check:
 
-1. Sự kiện lệnh và phiên có cùng đích hoặc có đường chuyển tiếp được chứng minh.
-2. Tài khoản thực thi phù hợp với phiên và chuỗi nâng quyền.
-3. Thời gian nằm trong khoảng liên kết hợp lý, có tính đến độ trễ và độ lệch đã biết.
-4. Grant cho phép đúng chủ thể, tài nguyên và hành động tại thời điểm thực thi.
-5. Không có nguồn khác đưa ra bằng chứng mâu thuẫn chưa được giải quyết.
+1. The command event and session share the same target or a proven forwarding path.
+2. Execution account aligns with the session and privilege elevation chain.
+3. Timestamps fall within a reasonable linkage interval, accounting for known lag and skew.
+4. The grant permits the exact subject, resource, and action at execution time.
+5. No other source presents unresolved conflicting evidence.
 
-Nếu chỉ có ba điều đầu, có thể liên kết sự kiện với phiên nhưng chưa thể kết luận hành động được cấp phép. Liên kết phiên và kiểm tra quyền là hai kết quả cần lưu riêng.
+If only the first three hold, the event can be linked to the session, yet you cannot yet conclude the action was authorized. Session linkage and authorization verification are two outcomes to store separately.
 
-### 5.3. Xử lý sự kiện đến muộn
+### 5.3. Handling late-arriving events
 
-Giả sử hệ thống phân tích nhận sự kiện lệnh trước khi nhận sự kiện mở phiên. Bản ghi ban đầu có thể ở trạng thái `context_pending`. Sau một khoảng chờ được cấu hình theo độ trễ nguồn, hệ thống thử ghép lại.
+Suppose the analysis system receives a command event before receiving the session-open event. The initial record can enter a `context_pending` state. After a wait window configured per source latency, the system retries matching.
 
-Nếu sau đó tìm được phiên, phải tạo nhận định mới có liên kết tới nhận định trước. Cảnh báo đã gửi cần được cập nhật trạng thái và lý do để người xử lý không tiếp tục điều tra theo dữ liệu cũ. Tuy nhiên, một bằng chứng đến muộn không được tự động xóa các dấu hiệu độc lập khác.
+If the session is found later, create a new judgment linked to the prior judgment. Existing alerts must be updated with status and rationale so responders do not keep investigating stale data. However, late-arriving evidence must not automatically erase independent indicators.
 
-Khoảng chờ phải có giới hạn và được đo bằng dữ liệu vận hành. Đối với hành động có tác động tức thời, hệ thống kiểm soát trước thực thi không thể dựa vào một liên kết chỉ hoàn thành sau vài phút.
+Wait intervals must be bounded and measured with operational data. For actions with immediate impact, pre-execution controls cannot rely on linkage that completes minutes later.
 
-## 6. Dùng bối cảnh trong quy tắc phân tích
+## 6. Using context in analysis rules
 
-### 6.1. Tách mức ảnh hưởng, hành vi và chất lượng dữ liệu
+### 6.1. Separate impact, behavior, and data quality
 
-Một thiết kế dễ giải thích có ba trục:
+An explainable design has three axes:
 
-- **Mức ảnh hưởng:** hành động có thể tác động tới bao nhiêu tài nguyên, dữ liệu hoặc dịch vụ quan trọng?
-- **Dấu hiệu hành vi:** có nằm ngoài phạm vi được cấp, khác chuỗi hoạt động mong đợi hoặc lặp lại bất thường không?
-- **Chất lượng bối cảnh:** bằng chứng có đủ, mới, nhất quán và truy nguyên được không?
+- **Impact level:** how many critical resources, data sets, or services could the action affect?
+- **Behavioral indicators:** is it outside granted scope, different from expected activity chains, or unusually repetitive?
+- **Context quality:** is evidence complete, fresh, consistent, and traceable?
 
-Thiếu bối cảnh không đồng nghĩa có ý đồ xấu, nhưng cũng không chứng minh an toàn. Giữ riêng trục chất lượng giúp tránh giảm điểm rủi ro chỉ vì thiếu thông tin về môi trường hoặc người thực hiện.
+Missing context does not equate to malicious intent, nor does it prove safety. Keeping the quality axis separate avoids lowering risk scores solely because environment or actor information is missing.
 
-Ví dụ dưới đây là mã giả, không phải chính sách có thể triển khai nguyên trạng:
+The example below is pseudocode, not a policy deployable as-is:
 
 ```text
 if authorization_check == explicit_deny:
@@ -303,149 +303,148 @@ priority = combine(impact, behavioral_signals, context_quality)
 emit(finding, priority, reasons, evidence_refs, rule_version)
 ```
 
-`expected_change_candidate` chỉ thể hiện bối cảnh đang phù hợp. Kết quả vận hành vẫn cần kiểm tra. Một quy tắc khác có thể phát hiện dịch vụ lỗi kéo dài dù hành động được phê duyệt.
+`expected_change_candidate` indicates only that context currently aligns. Operational outcome still requires checking. Another rule may detect prolonged service failure even if the action was approved.
 
-### 6.2. Bối cảnh được duyệt phải khớp đủ phạm vi
+### 6.2. Approved context must match full scope
 
-Một ticket đã duyệt không nên trở thành điều kiện miễn cảnh báo cho cả phiên. Có thể yêu cầu đồng thời khớp chủ thể, tài nguyên, hành động và thời gian. Bất kỳ ngoại lệ nào cũng cần được mô hình hóa rõ.
+An approved ticket should not become an alert-suppression blanket for an entire session. Require simultaneous matching on subject, resource, action, and time. Any exceptions must be explicitly modeled.
 
-Ví dụ, ticket cho phép khởi động lại `payment-api` không mặc nhiên cho phép thay đổi cấu hình IAM, truy xuất credential hoặc mở rộng quyền trên cùng máy. Quy tắc nên tạo lý do cụ thể như `target_mismatch`, `action_not_in_approved_scope` hoặc `approval_not_effective_at_event_time` thay vì một nhãn chung khó điều tra.
+For example, a ticket allowing a restart of `payment-api` does not implicitly permit IAM configuration changes, credential retrieval, or privilege expansion on the same host. Rules should generate specific reasons like `target_mismatch`, `action_not_in_approved_scope`, or `approval_not_effective_at_event_time` rather than a generic label hard to investigate.
 
-### 6.3. Phân tích sau thực thi và kiểm soát trước thực thi
+### 6.3. Post-execution analysis vs. pre-execution control
 
-Phân tích sau thực thi hỗ trợ phát hiện, điều tra và kiểm toán. Kiểm soát trước thực thi quyết định hành động có được chạy hay không. Dữ liệu đủ dùng cho một báo cáo lịch sử chưa chắc đủ mới và đủ tin cậy cho quyết định chặn lệnh trực tiếp.
+Post-execution analysis supports detection, investigation, and auditing. Pre-execution control decides whether an action is allowed to run. Data sufficient for historical reporting may not be fresh or reliable enough for real-time command blocking decisions.
 
-Nếu triển khai kiểm soát trước thực thi, cần xác định rõ nguồn quyền có thẩm quyền, thời hạn cache, cách xử lý lỗi và cơ chế khẩn cấp. Không để điểm rủi ro của bộ phân tích tự cấp thêm quyền hoặc mở rộng phạm vi grant.
+If deploying pre-execution control, clearly define authoritative privilege sources, cache lifetimes, failure handling, and emergency mechanisms. Never let analyzer risk scores grant additional privileges or expand grant scope.
 
-Chính sách khi thiếu dữ liệu phụ thuộc tác vụ. Một thao tác chỉ đọc và một thay đổi quyền quản trị diện rộng có thể cần cách xử lý khác nhau. Quyết định cho qua, yêu cầu xác thực bổ sung, phê duyệt lại hoặc chặn phải được thiết kế trước, có chủ sở hữu và kiểm thử. Bộ phân tích không tự sáng tác chính sách khi nguồn làm giàu mất kết nối.
+Policy on missing data depends on the task. Read-only operations and broad administrative privilege changes may require different handling. Decisions to allow through, require step-up authentication, re-approve, or block must be designed upfront, owned, and tested. The analyzer does not invent policy when enrichment sources lose connectivity.
 
-## 7. Những bẫy dễ làm sai command context
+## 7. Pitfalls that corrupt command context
 
-### 7.1. Tin dữ liệu do chính phiên đặc quyền cung cấp
+### 7.1. Trusting data supplied by the privileged session itself
 
-Tên hiển thị, prompt của shell, biến do người dùng đặt hoặc mã ticket tự nhập không nên được xem ngang với dữ liệu đã xác minh từ hệ thống cấp quyền. Một quản trị viên có thể kiểm soát nhiều thành phần trên máy đích; nguồn quan sát cần thể hiện ranh giới tin cậy và các giới hạn chống sửa đổi của nó.
+Display names, shell prompts, user-set variables, or self-entered ticket IDs should not be treated on par with verified data from authorization systems. An administrator may control many components on a target host; observation sources must state their trust boundaries and tamper-resistance limits.
 
-Thu thập ngoài máy đích hoặc chuyển log sớm có thể tăng khả năng giữ bằng chứng, nhưng không bảo đảm mọi sự kiện đều đầy đủ và chính xác. Cần theo dõi tình trạng sensor, gián đoạn luồng dữ liệu và thay đổi cấu hình thu thập.
+Off-host collection or early log forwarding increases evidence retention, yet does not guarantee every event is complete and accurate. Monitor sensor health, pipeline disruptions, and collection configuration changes.
 
-### 7.2. Dùng dữ liệu hiện tại để giải thích quá khứ
+### 7.2. Using current data to explain the past
 
-Grant đang bị thu hồi hôm nay có thể từng hợp lệ lúc lệnh chạy. Ngược lại, grant đang hoạt động hôm nay có thể chưa tồn tại khi sự kiện xảy ra. Dùng trạng thái hiện tại cho mọi sự kiện sẽ tạo cả cảnh báo sai lẫn bỏ sót.
+A grant revoked today may have been valid when the command ran. Conversely, a grant active today may not have existed when the event occurred. Applying current state to all events creates both false alerts and misses.
 
-Cách xử lý là lưu lịch sử hoặc snapshot có phiên bản, so sánh theo khoảng hiệu lực và nêu rõ khi không có dữ liệu lịch sử.
+The fix is storing history or versioned snapshots, comparing against validity intervals, and stating explicitly when historical data is absent.
 
-### 7.3. Biến giá trị không biết thành giá trị mặc định an toàn
+### 7.3. Turning unknown values into safe defaults
 
-Không xác định được môi trường không có nghĩa là `development`. Thiếu danh tính hiệu lực không có nghĩa quyền thấp. Không nhận được mã thoát không có nghĩa thành công.
+An unresolved environment does not mean `development`. A missing effective identity does not mean low privilege. Not receiving an exit code does not mean success.
 
-Dùng trạng thái rõ như `unknown`, `not_collected`, `not_applicable` hoặc `conflicting` theo schema nội bộ. Những trạng thái này có ý nghĩa khác nhau và cần được giữ tới giao diện điều tra.
+Use explicit states such as `unknown`, `not_collected`, `not_applicable`, or `conflicting` per internal schema. These states carry distinct meanings and must propagate to the investigation UI.
 
-### 7.4. Chuẩn hóa làm mất ý nghĩa
+### 7.4. Normalization that destroys meaning
 
-Gộp chuỗi bằng cách bỏ dấu ngoặc, thứ tự đối số hoặc ký tự điều khiển có thể làm thay đổi cách hiểu lệnh. Một đối số có dấu cách không tương đương hai đối số tách biệt. Đường dẫn tương đối không tự trở thành đường dẫn tuyệt đối nếu thiếu thư mục làm việc.
+Collapsing strings by removing quotes, argument order, or control characters can alter command interpretation. One argument containing a space is not equivalent to two separate arguments. A relative path does not automatically become absolute without a working directory.
 
-Nên giữ biểu diễn có cấu trúc từ nguồn thực thi khi có, lưu dữ liệu hiển thị đã che nhạy cảm riêng, và đánh dấu phần diễn giải chưa chắc chắn. Không chạy lại chuỗi lệnh để tìm hiểu ý nghĩa của nó.
+Preserve structured representations from execution sources when available, store sensitive-data-redacted display copies separately, and flag uncertain interpretations. Never rerun command strings to figure out what they mean.
 
-### 7.5. Suy ra kết quả chỉ từ mã thoát
+### 7.5. Inferring outcomes solely from exit codes
 
-Mã thoát phản ánh kết quả mà tiến trình báo cáo theo quy ước của công cụ. Nó không thay thế bằng chứng trạng thái tài nguyên hoặc tính đúng của nghiệp vụ. Với lệnh khởi động lại dịch vụ, có thể cần thêm trạng thái dịch vụ, health check và sự kiện thay đổi.
+Exit codes reflect what the process reported under the tool's convention. They do not replace resource-state evidence or business correctness. For a service restart command, service status, health checks, and change events may also be needed.
 
-Output của lệnh cũng có thể chứa dữ liệu nhạy cảm hoặc bị giới hạn phạm vi quan sát. Cần mô tả rõ bằng chứng nào đã được thu và điều gì chưa được xác nhận.
+Command output can also contain sensitive data or have limited observation scope. State clearly what evidence was collected and what remains unconfirmed.
 
-## 8. Bảo vệ dữ liệu bối cảnh và bằng chứng
+## 8. Protecting context data and evidence
 
-Command context có thể chứa danh tính, cấu trúc hạ tầng, đường dẫn, tên cơ sở dữ liệu và thông tin hoạt động nội bộ. Bản thân nó là dữ liệu cần bảo vệ trong hệ thống PAM.
+Command context can contain identities, infrastructure topology, paths, database names, and internal operational details. It is itself sensitive data needing protection inside a PAM system.
 
-Thiết kế thu thập nên áp dụng tối thiểu hóa dữ liệu ngay từ đầu:
+Collection design should apply data minimization from the start:
 
-- Chọn danh sách trường cần thu theo mục đích phân tích.
-- Che hoặc loại bỏ credential trước khi dữ liệu đi vào luồng phân tích thông thường.
-- Dùng ID hoặc bí danh cho dữ liệu nhạy cảm khi vẫn bảo đảm tương quan cần thiết.
-- Tách quyền xem dữ liệu phân tích với quyền xem bằng chứng gốc nhạy cảm, nếu hệ thống thực sự cần giữ bằng chứng đó.
-- Kiểm soát truy cập, mã hóa, thời hạn lưu giữ và ghi nhận ai đã xem hoặc xuất bằng chứng.
+- Select fields to collect based on analytical purpose.
+- Redact or remove credentials before data enters general analysis streams.
+- Use IDs or pseudonyms for sensitive data while maintaining needed correlation.
+- Separate access to analytical data from access to sensitive raw evidence, if raw retention is truly required.
+- Enforce access control, encryption, retention periods, and audit who viewed or exported evidence.
 
-Giá trị đã che phải thể hiện rằng đã bị che. Chuỗi `[REDACTED]` không phải đối số thực tế mà tiến trình đã nhận. Hệ thống cũng cần tránh đưa secret trở lại qua trường lỗi, thông báo cảnh báo, trace hoặc log của chính bộ phân tích.
+Redacted values must show they were redacted. The string `[REDACTED]` is not the actual argument received by the process. Systems must also avoid leaking secrets back through error fields, alert messages, traces, or the analyzer's own logs.
 
-Việc băm một trường không tự bảo đảm bí mật, đặc biệt khi miền giá trị nhỏ và có thể đoán. Không băm password hay token để tạo khóa tương quan; dùng định danh lần cấp credential hoặc định danh secret do hệ thống quản lý cung cấp.
+Hashing a field does not automatically guarantee confidentiality, especially when the value domain is small and guessable. Never hash passwords or tokens to build correlation keys; use credential issuance identifiers or secret identifiers provided by the management system.
 
-Đối với bằng chứng, có thể dùng định danh nguồn, hash toàn vẹn và cơ chế bảo vệ lưu trữ để phát hiện thay đổi. Hash hỗ trợ kiểm tra tính toàn vẹn của dữ liệu đã thu, không tự chứng minh dữ liệu phản ánh đầy đủ sự thật trên máy đích.
+For evidence, source identifiers, integrity hashes, and storage protection mechanisms can detect tampering. Hashes support verifying integrity of collected data, without proving data fully reflects reality on the target host.
 
-## 9. Tình huống phân tích hoàn chỉnh
+## 9. Complete analytical scenario
 
-### 9.1. Sự kiện ban đầu
+### 9.1. Initial event
 
-Lúc 02:15 UTC, hệ thống nhận sự kiện `systemctl restart payment-api.service` trên `asset-prod-pay-03`, chạy với danh tính hiệu lực `root`. Bản ghi có ID phiên PAM nhưng chưa có trạng thái sức khỏe sau thao tác.
+At 02:15 UTC, the system receives event `systemctl restart payment-api.service` on `asset-prod-pay-03`, running with effective identity `root`. The record carries a PAM session ID but no post-operation health status yet.
 
-Nếu chỉ nhìn tên lệnh và `root`, người điều tra chưa đủ căn cứ để chọn giữa thay đổi hợp lệ, sai phạm vi hay sử dụng tài khoản trái phép.
+Looking only at the command name and `root`, an investigator lacks grounds to choose between a valid change, scope violation, or unauthorized account use.
 
-### 9.2. Làm giàu bối cảnh
+### 9.2. Context enrichment
 
-Đối chiếu nguồn tham chiếu cho thấy:
+Reconciling reference sources shows:
 
-1. Phiên PAM liên kết trực tiếp tới `user-042` và tài khoản `ops-admin`.
-2. Grant có hiệu lực từ 02:00 đến 02:30 UTC, cho phép tác vụ khởi động lại đúng dịch vụ trên đúng máy.
-3. Ticket đã duyệt khớp chủ thể, tài nguyên và thời gian.
-4. Nguồn thời gian có chất lượng nằm trong ngưỡng đã chấp nhận.
-5. Sự kiện tiến trình có mã thoát 0, nhưng dữ liệu theo dõi dịch vụ chưa đến.
+1. The PAM session links directly to `user-042` and account `ops-admin`.
+2. The grant is valid from 02:00 to 02:30 UTC, permitting the restart task on the exact service and host.
+3. The approved ticket matches subject, resource, and time.
+4. Time-source quality is within accepted tolerance.
+5. Process event has exit code 0, though service health telemetry has not arrived yet.
 
-Kết quả hợp lý là ghi nhận bối cảnh thay đổi phù hợp và yêu cầu xác minh kết quả. Chưa nên ghi rằng dịch vụ đã hoạt động bình thường.
+A reasonable outcome is recording aligned change context and requesting outcome verification. Do not yet record that the service is healthy.
 
-### 9.3. Thay đổi một yếu tố
+### 9.3. Changing one factor
 
-Nếu cùng lệnh chạy trên máy sản xuất khác ngoài phạm vi grant, kết quả kiểm tra quyền thay đổi dù ticket và người dùng vẫn giống nhau. Nếu máy khớp nhưng ID phiên không liên kết được, vấn đề là thiếu bằng chứng quy trách nhiệm. Nếu hành động chạy sau khi thu hồi grant, cần kiểm tra thời điểm thực thi, chuỗi thu hồi và quyền còn tồn tại.
+If the same command ran on another production host outside grant scope, the authorization check outcome changes even though ticket and user remain identical. If the host matches yet session ID cannot link, the issue is missing accountability evidence. If the action ran after grant revocation, inspect execution time, revocation chain, and remaining privileges.
 
-Những nhánh này cần tạo lý do khác nhau vì hướng điều tra khác nhau. Một nhãn duy nhất như “lệnh nguy hiểm” không thể hiện được sự khác biệt.
+These branches must emit distinct reason codes because investigative paths differ. A single label like "dangerous command" fails to express those differences.
 
-### 9.4. Đóng nhận định
+### 9.4. Closing the judgment
 
-Khi nhận thêm bằng chứng dịch vụ đã khỏe, hệ thống có thể cập nhật nhận định về kết quả vận hành. Nếu dịch vụ không khỏe, tạo sự kiện hoặc cảnh báo theo tình trạng thực tế, vẫn giữ kết luận riêng rằng thao tác đã nằm trong phạm vi phê duyệt.
+Once additional evidence arrives confirming the service is healthy, the system can update the operational outcome judgment. If the service is unhealthy, generate an event or alert for actual status, while keeping the separate determination that the operation fell within approved scope.
 
-Bản ghi cuối cần cho biết nhận định nào được đưa ra khi nào, dựa trên bằng chứng nào và ai đã xử lý. Việc cập nhật kết quả không nên làm mất dấu nhận định ban đầu khi dữ liệu còn thiếu.
+Final records must show which judgment was made when, based on what evidence, and who handled it. Updating outcomes must not erase the initial judgment made while data was incomplete.
 
-## 10. Thực hành trên dữ liệu giả lập
+## 10. Practice on synthetic data
 
-Bài thực hành này chỉ yêu cầu lập luận trên dữ liệu, không cần chạy lệnh quản trị hoặc thay đổi hệ thống.
+This exercise requires only reasoning on data, without running administrative commands or altering systems.
 
-Tạo bốn bản ghi giả định cùng hành động `service.restart`:
+Create four synthetic records with the same `service.restart` action:
 
-| Bản ghi | Tài nguyên | Grant | Liên kết chủ thể | Kết quả đích |
+| Record | Resource | Grant | Subject binding | Target outcome |
 | --- | --- | --- | --- | --- |
-| A | Đúng tài nguyên được duyệt | Còn hiệu lực, khớp tác vụ | Đã xác minh | Dịch vụ khỏe |
-| B | Ngoài phạm vi được duyệt | Còn hiệu lực | Đã xác minh | Chưa biết |
-| C | Đúng tài nguyên được duyệt | Chưa nhận được dữ liệu | Chưa xác minh | Dịch vụ khỏe |
-| D | Đúng tài nguyên được duyệt | Sát ranh giới hết hạn, đồng hồ nguồn chưa rõ | Đã xác minh | Chưa biết |
+| A | Exact approved resource | Active, matches task | Verified | Service healthy |
+| B | Outside approved scope | Active | Verified | Unknown |
+| C | Exact approved resource | Data not yet received | Unverified | Service healthy |
+| D | Exact approved resource | Near expiration boundary, source clock unclear | Verified | Unknown |
 
-Với mỗi bản ghi, viết bốn phần: điều đã biết, điều chưa biết, nhận định có thể bảo vệ bằng bằng chứng và dữ liệu cần thu tiếp.
+For each record, write four parts: what is known, what is unknown, an evidence-defensible judgment, and what data to collect next.
 
-Một hướng trả lời:
+One possible answer direction:
 
-- **A:** có bằng chứng phù hợp về phạm vi và kết quả. Có thể đóng xử lý theo quy trình nếu không còn dấu hiệu độc lập cần điều tra.
-- **B:** sai phạm vi tài nguyên là vấn đề trực tiếp; mã grant còn hiệu lực không giải quyết được sai phạm vi.
-- **C:** kết quả vận hành tốt không chứng minh hành động được cho phép. Cần bổ sung chuỗi phiên và grant, xử lý trạng thái thiếu bối cảnh.
-- **D:** chưa đủ cơ sở kết luận vi phạm thời gian; cần xác minh độ lệch đồng hồ và thời điểm hiệu lực trước khi gán lỗi.
+- **A:** aligned scope and outcome evidence exists. Can close per workflow if no independent indicators require investigation.
+- **B:** resource scope mismatch is a direct issue; an active grant ID does not resolve scope mismatch.
+- **C:** good operational outcome does not prove the action was authorized. Supplement session and grant chain; handle missing-context status.
+- **D:** insufficient basis to conclude a timing violation; verify clock skew and validity timestamps before assigning fault.
 
-Tiếp theo, giả định ticket có mã đúng nhưng trạng thái chưa duyệt tại thời điểm sự kiện. Hãy chỉ ra trường nào phải thay đổi trong nhận định. Không sửa sự kiện lệnh; chỉ cập nhật phần bối cảnh và kết quả đánh giá có phiên bản.
+Next, assume the ticket ID is valid yet status was unapproved at event time. Identify which fields must change in the judgment. Do not alter the command event; update only context and versioned evaluation results.
 
-## 11. Tiêu chí đánh giá chất lượng command context
+## 11. Criteria for evaluating command context quality
 
-Có nhiều trường chưa chắc có bối cảnh tốt. Những tiêu chí sau giúp đánh giá tính hữu dụng:
+Having many fields does not guarantee good context. These criteria assess usefulness:
 
-| Tiêu chí | Câu hỏi kiểm tra |
+| Criterion | Check question |
 | --- | --- |
-| Đúng danh tính | Có phân biệt chủ thể khởi tạo, tài khoản và danh tính hiệu lực? |
-| Đúng đích | Có xác định được miền, môi trường và tài nguyên cuối cùng? |
-| Đúng thời điểm | Dữ liệu được ghép theo thời điểm hiệu lực hay chỉ theo trạng thái hiện tại? |
-| Đúng nguồn | Trường quan trọng có nguồn tham chiếu và mức tin cậy rõ ràng? |
-| Đủ phạm vi | Có kiểm tra hành động, đích, chủ thể và thời hạn của grant? |
-| Không mất ý nghĩa | Chuẩn hóa có giữ cấu trúc và chỉ ra phần chưa chắc chắn? |
-| Bảo vệ dữ liệu | Có giảm nhạy cảm mà vẫn giữ khả năng điều tra? |
-| Tái lập nhận định | Có phiên bản quy tắc và bằng chứng đã dùng? |
-| Phân biệt kết quả | Có tách quyền hợp lệ, thực thi thành công và trạng thái nghiệp vụ? |
+| Right identity | Are initiating subject, account, and effective identity distinguished? |
+| Right target | Are domain, environment, and final resource identified? |
+| Right point in time | Is data joined by validity at event time or only current state? |
+| Right provenance | Do critical fields carry clear source references and trust levels? |
+| Sufficient scope | Are action, target, subject, and grant expiration checked? |
+| Meaning preserved | Does normalization retain structure and flag uncertainty? |
+| Data protection | Is sensitivity minimized while preserving investigative capability? |
+| Reproducible judgments | Are rule versions and evidence used retained? |
+| Outcome separation | Are valid authorization, execution success, and business state separated? |
 
-Có thể theo dõi tỷ lệ sự kiện liên kết được với phiên, tỷ lệ xác định được chủ thể, tỷ lệ trường đích chưa biết, độ trễ làm giàu và số liên kết mơ hồ. Các chỉ số này phải có mẫu số và phạm vi nguồn rõ ràng. Một tỷ lệ tốt do bỏ qua nguồn bị lỗi sẽ che giấu lỗ hổng quan sát.
+You can track percentage of events linked to sessions, percentage with resolved subjects, percentage with unknown target fields, enrichment latency, and ambiguous link counts. These metrics require explicit denominators and source scopes. A good rate achieved by ignoring failing sources hides visibility gaps.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key takeaways
 
-Command context biến một bản ghi lệnh thành một sự kiện quản trị có thể đặt trong quan hệ với quyền, tài nguyên và mục đích vận hành. Giá trị của nó nằm ở khả năng giải thích được nhận định bằng dữ liệu đúng thời điểm và có nguồn gốc.
+Command context turns a command record into an administrative event relatable to privileges, resources, and operational purpose. Its value lies in explaining judgments with point-in-time, provenance-backed data.
 
-Trong PAM, luôn giữ chuỗi liên kết từ chủ thể khởi tạo tới tài khoản, danh tính hiệu lực, phiên, grant và tài nguyên đích. Đánh giá sự phù hợp của quyền riêng với đánh giá kết quả vận hành. Khi bối cảnh thiếu hoặc xung đột, biểu diễn sự bất định rõ ràng và thu thêm bằng chứng; đừng biến giá trị chưa biết thành kết luận an toàn hoặc kết luận vi phạm.
-
+In PAM, always preserve the chain from initiating subject to account, effective identity, session, grant, and target resource. Evaluate privilege alignment separately from operational outcomes. When context is missing or conflicting, represent uncertainty explicitly and collect more evidence; never turn unknown values into conclusions of safety or violation.

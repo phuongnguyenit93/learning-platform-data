@@ -1,73 +1,73 @@
-# Quản trị qua kênh mã hóa trong hardening thiết bị và dịch vụ mạng
+# Management Over Encrypted Channels in Network Device and Service Hardening
 
-## 1. Quản trị qua kênh mã hóa là gì?
+## 1. What Is Management Over Encrypted Channels?
 
-Router, switch, firewall, VPN gateway, IDS/IPS, access point, load balancer, thiết bị quản lý mạng và dịch vụ hạ tầng thường có một **mặt phẳng quản trị (management plane)** cho phép đăng nhập, xem cấu hình, đẩy chính sách, tạo tài khoản, nâng cấp firmware hoặc trích xuất log. Kênh quản trị đặc biệt nhạy cảm: ai chiếm được phiên quản trị có thể thay đổi cách mạng hoạt động, vô hiệu hóa giám sát, mở đường truy cập hoặc làm gián đoạn dịch vụ.
+Routers, switches, firewalls, VPN gateways, IDS/IPS, access points, load balancers, network management appliances, and infrastructure services all expose a **management plane** allowing logins, configuration viewing, policy pushing, account creation, firmware upgrades, or log extraction. Management channels are especially sensitive: anyone who compromises a management session can alter network behavior, disable monitoring, open backdoor access, or disrupt services.
 
-**Quản trị qua kênh mã hóa** là tổ chức các phiên điều khiển, API, giám sát và trao đổi tệp quản trị trên những giao thức bảo mật đã được xác thực, như **SSH, HTTPS/TLS, SNMPv3 authPriv, NETCONF over SSH, RESTCONF over HTTPS, gNMI qua TLS**, kết hợp phân đoạn mạng và kiểm soát danh tính. Mục tiêu là bảo vệ **tính bí mật, tính toàn vẹn và tính xác thực** của thông tin trên đường truyền, đồng thời hạn chế ai có thể thiết lập phiên.
+**Management over encrypted channels** means conducting control sessions, API calls, monitoring, and administrative file transfers over authenticated secure protocols—such as **SSH, HTTPS/TLS, SNMPv3 authPriv, NETCONF over SSH, RESTCONF over HTTPS, and gNMI over TLS**—combined with network segmentation and identity controls. The goal is to protect the **confidentiality, integrity, and authenticity** of data in transit while restricting who can establish sessions.
 
-Bài thuộc chương **Hardening thiết bị và dịch vụ mạng** trong module **SECURITY_NETWORK_SECURITY**. Kỹ năng này cần thiết khi triển khai phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, mạng không dây và hạ tầng đám mây; ngay cả cơ chế phòng vệ mạnh cũng có thể bị vô hiệu hóa nếu đường quản trị lộ ra hoặc không được xác thực đúng.
+This lesson belongs to the **Network Device and Service Hardening** chapter in the **SECURITY_NETWORK_SECURITY** module. This skill is essential when deploying segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, wireless networks, and cloud infrastructure; even strong defenses can be neutralized if management paths are exposed or improperly authenticated.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt dữ liệu quản trị, control plane và data plane, nhận diện bề mặt quản trị có rủi ro.
-- Giải thích SSH, TLS và SNMPv3 bảo vệ phiên ra sao và chúng **không** giải quyết điều gì.
-- Thiết kế luồng quản trị dùng mạng riêng, ACL, bastion/jump host và VPN/ZTNA khi phù hợp.
-- Quản lý định danh người quản trị, khóa SSH, chứng chỉ TLS, MFA, AAA, phân quyền và nhật ký.
-- Thực hiện chuyển đổi khỏi Telnet, HTTP plaintext, SNMPv1/v2c và cách truyền tệp không an toàn.
-- Kiểm tra cấu hình, chứng chỉ, quyền truy cập, dấu vết kiểm toán và phương án rollback.
-- Chẩn đoán lỗi kết nối quản trị mà không hạ cấp cơ chế bảo mật một cách tùy tiện.
+- Distinguish management data, control plane, and data plane, and identify risky management surfaces.
+- Explain how SSH, TLS, and SNMPv3 protect sessions and what they **do not** solve.
+- Design management flows using dedicated networks, ACLs, bastions/jump hosts, and VPN/ZTNA where appropriate.
+- Manage administrator identities, SSH keys, TLS certificates, MFA, AAA, authorization, and audit logs.
+- Migrate away from Telnet, plaintext HTTP, SNMPv1/v2c, and insecure file transfers.
+- Verify configurations, certificates, access permissions, audit trails, and rollback plans.
+- Troubleshoot management connectivity issues without arbitrarily downgrading security controls.
 
-> **Nguyên tắc:** Kênh mã hóa chỉ là **một lớp**. Muốn quản trị an toàn phải kết hợp **đường truyền được xác thực + danh tính mạnh + phân quyền tối thiểu + mặt phẳng quản trị được cô lập + audit + vòng đời khóa/chứng chỉ**.
+> **Principle:** Encrypted channels are only **one layer**. Secure administration requires combining **authenticated transport + strong identity + least-privilege authorization + isolated management plane + auditing + key/certificate lifecycle**.
 
-## 2. Mối đe dọa và giới hạn của mã hóa
+## 2. Threats and Limitations of Encryption
 
-### 2.1. Những tình huống cần phòng vệ
+### 2.1. Scenarios to Defend Against
 
-| Mối đe dọa | Ví dụ | Kiểm soát phù hợp |
+| Threat | Example | Appropriate Control |
 |---|---|---|
-| Nghe lén (eavesdropping) | Quan sát username, password hoặc lệnh quản trị trên Telnet | SSH/TLS được cấu hình và kiểm tra đúng |
-| Man-in-the-middle (MITM) | Thiết bị giả mạo giao diện web của switch | Xác minh host key SSH hoặc chứng chỉ TLS |
-| Sửa nội dung trên đường truyền | Can thiệp lệnh cấu hình hoặc phản hồi API | Bảo vệ toàn vẹn của giao thức được xác thực |
-| Credential theft | Mật khẩu dùng lại, token API rò rỉ | MFA, vault, khóa ngắn hạn, quản lý phạm vi token |
-| Đánh cắp phiên | Session/cookie/API token bị lộ | TLS, cookie flags khi áp dụng, session expiration, revoke |
-| Lộ management plane | SSH/HTTPS có thể truy cập trực tiếp từ Internet | Phân đoạn, firewall, bastion, VPN/ZTNA, allowlist |
-| Chiếm account đã được cấp quyền | Tài khoản admin bị phishing hoặc endpoint bị nhiễm mã độc | MFA, least privilege, PAM, ghi log và giám sát |
-| Misconfiguration/downgrade | Bật lại HTTP, chấp nhận chứng chỉ sai hoặc thuật toán yếu | Baseline, kiểm tra cấu hình và change control |
-| Supply-chain/firmware compromise | Thiết bị bị cài firmware độc hại | Firmware integrity, update, inventory, EDR/attestation khi có |
+| Eavesdropping | Observing usernames, passwords, or admin commands on Telnet | Properly configured and verified SSH/TLS |
+| Man-in-the-middle (MITM) | Rogue device spoofing a switch web interface | Verify SSH host keys or TLS certificates |
+| In-transit tampering | Altering configuration commands or API responses | Integrity protection from authenticated protocols |
+| Credential theft | Reused passwords, leaked API tokens | MFA, vaulting, short-lived keys, token scope control |
+| Session hijacking | Exposed session/cookie/API token | TLS, cookie flags where applicable, session expiration, revocation |
+| Management plane exposure | SSH/HTTPS directly reachable from the Internet | Segmentation, firewalls, bastions, VPN/ZTNA, allowlists |
+| Compromised privileged account | Admin account phished or endpoint infected with malware | MFA, least privilege, PAM, logging and monitoring |
+| Misconfiguration/downgrade | Re-enabling HTTP, accepting wrong certs or weak algorithms | Baselines, configuration checks, and change control |
+| Supply-chain/firmware compromise | Device loaded with malicious firmware | Firmware integrity, updates, inventory, EDR/attestation if available |
 
-**Mã hóa không bảo vệ dữ liệu sau khi endpoint đã giải mã.** Nếu máy quản trị bị xâm nhập hoặc người dùng có đặc quyền quá rộng, phiên SSH/HTTPS hợp lệ vẫn có thể bị lợi dụng. Kênh mã hóa cũng không xác nhận thay đổi cấu hình là đúng về nghiệp vụ; cần phê duyệt, phân quyền, kiểm tra thay đổi và khả năng khôi phục.
+**Encryption does not protect data once decrypted at the endpoint.** If an admin workstation is compromised or a user holds overly broad privileges, legitimate SSH/HTTPS sessions can still be abused. Encrypted channels also do not validate whether a configuration change is operationally sound; approvals, role separation, change checks, and recoverability are still required.
 
-### 2.2. Phân biệt ba lớp yêu cầu
+### 2.2. Distinguishing Three Layers of Requirements
 
-1. **Transport security:** byte có được mã hóa, chống sửa và xác thực đúng peer trên đường truyền không?
-2. **Authentication:** ai là người/ứng dụng đăng nhập, mức tin cậy của chứng thực có đủ không?
-3. **Authorization và audit:** người đó được thực hiện lệnh gì, ở đâu, trong bao lâu; có ai kiểm tra hành động sau đó không?
+1. **Transport security:** are bytes encrypted, tamper-protected, and peer-authenticated in transit?
+2. **Authentication:** which human or application is logging in, and is the assurance level sufficient?
+3. **Authorization and auditing:** what commands can that principal run, where, for how long, and who reviews the actions afterward?
 
-Ví dụ: SSH với khóa hợp lệ chỉ đảm bảo phiên SSH sử dụng chứng thực thích hợp; tài khoản được cấp toàn bộ quyền cấu hình vẫn là rủi ro nếu bị chiếm. Ngược lại, tài khoản chỉ đọc nhưng kết nối qua Telnet vẫn có thể để lộ thông tin vận hành và mật khẩu.
+For example, SSH with valid keys only ensures the SSH session uses proper authentication; an account granted full configuration privileges remains risky if compromised. Conversely, a read-only account connecting over Telnet can still leak operational details and passwords.
 
-## 3. Kiến trúc mặt phẳng quản trị an toàn
+## 3. Secure Management Plane Architecture
 
-### 3.1. Data plane, control plane và management plane
+### 3.1. Data Plane, Control Plane, and Management Plane
 
-| Mặt phẳng | Nhiệm vụ | Ví dụ lưu lượng |
+| Plane | Responsibility | Traffic Examples |
 |---|---|---|
-| Data plane | Chuyển tiếp dữ liệu người dùng | HTTP của khách hàng, DNS query, ứng dụng |
-| Control plane | Điều khiển trạng thái định tuyến/chuyển mạch | OSPF, BGP, routing adjacency và signaling |
-| Management plane | Quản lý, giám sát và thay đổi thiết bị/dịch vụ | SSH, HTTPS API, SNMP, syslog, NETCONF, controller |
+| Data plane | Forward user traffic | Customer HTTP, DNS queries, application flows |
+| Control plane | Maintain routing/switching state | OSPF, BGP, routing adjacencies and signaling |
+| Management plane | Manage, monitor, and modify devices/services | SSH, HTTPS API, SNMP, syslog, NETCONF, controller |
 
-Các loại lưu lượng này có thể dùng chung interface/vật lý ở một số thiết bị. Hardening cần tạo **ranh giới logic và quyền truy cập** cho đường quản trị, không mặc định chỉ cần bật TLS trên cổng web.
+These traffic types may share physical interfaces on some devices. Hardening must establish **logical boundaries and access controls** for management paths rather than assuming simply enabling TLS on a web port is enough.
 
-### 3.2. Mẫu kiến trúc quản trị
+### 3.2. Management Architecture Pattern
 
 ~~~mermaid
 flowchart LR
-    U["Admin workstation được quản lý"] --> I["IdP / MFA / cấp quyền có hạn"]
-    I --> Z["VPN hoặc ZTNA"]
+    U["Managed admin workstation"] --> I["IdP / MFA / time-bound access"]
+    I --> Z["VPN or ZTNA"]
     Z --> J["Bastion / PAM / jump host"]
-    J --> F["Firewall policy management-zone"]
+    J --> F["Management-zone firewall policy"]
     F --> R["Router, switch, firewall: SSH"]
-    F --> W["Web UI / API: HTTPS, mTLS nếu phù hợp"]
+    F --> W["Web UI / API: HTTPS, mTLS if appropriate"]
     F --> N["SNMPv3 / telemetry / controller"]
     R --> L["Audit / SIEM"]
     W --> L
@@ -75,81 +75,81 @@ flowchart LR
     J --> L
 ~~~
 
-Luồng chỉ minh họa. Tùy hạ tầng, IdP kiểm tra danh tính ở ZTNA hoặc PAM, còn thiết bị xác thực riêng qua AAA. Một số thiết bị cần mạng quản trị ngoài băng (out-of-band, OOB) độc lập với data plane để vẫn truy cập được khi routing sản xuất lỗi.
+This flow is illustrative. Depending on infrastructure, the IdP checks identity at ZTNA or PAM while devices authenticate separately via AAA. Some devices require an out-of-band (OOB) management network independent of the data plane to remain reachable when production routing fails.
 
-**Thiết kế nên xác định:**
+**The design should define:**
 
-- **Mạng quản trị riêng:** VLAN/VRF/subnet quản trị, interface OOB nếu thiết bị hỗ trợ; hạn chế đường từ mạng người dùng và Internet.
-- **Điểm vào kiểm soát:** bastion/PAM hoặc VPN/ZTNA cấp quyền theo người, thiết bị, thời gian và thiết bị đích; không coi việc ở trong VPN là tự động được phép quản trị mọi thiết bị.
-- **ACL/firewall hai chiều:** chỉ từ nguồn quản trị được phê duyệt tới cổng cần thiết; quản lý cả IPv4 và IPv6, vùng cloud security group và đường quản trị qua tunnel.
-- **Danh tính và quyền:** MFA trước khi vào vùng đặc quyền; tích hợp AAA hoặc identity provider thích hợp, phân vai đọc/cấu hình/duyệt.
-- **Quan sát:** log đăng nhập, phiên, thay đổi cấu hình, lệnh quan trọng, cấp quyền và thất bại; gửi về nơi có quyền quản trị tách biệt.
-- **Phương án khẩn cấp:** OOB, break-glass có giám sát và thông tin khôi phục; không tự tắt đường quản trị cuối cùng khi thay đổi policy.
+- **Dedicated management network:** management VLAN/VRF/subnet, OOB interfaces where supported; restrict paths from user networks and the Internet.
+- **Controlled entry points:** bastion/PAM or VPN/ZTNA granting access per user, device, time, and target; do not treat being on a VPN as automatic permission to administer every device.
+- **Bidirectional ACLs/firewalls:** only from approved management sources to required ports; cover both IPv4 and IPv6, cloud security groups, and tunnel management paths.
+- **Identity and privileges:** MFA before entering privileged zones; integrate AAA or an appropriate identity provider, separating read/configure/approve roles.
+- **Observability:** log logins, sessions, config changes, critical commands, privilege grants, and failures; send to a separately managed destination.
+- **Emergency procedures:** OOB, monitored break-glass access, and recovery details; do not cut off the last management path while modifying policies.
 
-### 3.3. Quản trị trong băng và ngoài băng
+### 3.3. In-Band and Out-of-Band Management
 
-**In-band management** đi qua mạng mang lưu lượng sản xuất. Nó tiết kiệm kết nối nhưng có thể bị gián đoạn khi routing, switch, ACL hoặc tunnel sản xuất gặp sự cố.
+**In-band management** traverses the network carrying production traffic. It saves cabling and interfaces but can be disrupted when production routing, switches, ACLs, or tunnels fail.
 
-**Out-of-band management** dùng một mạng/đường riêng, đôi khi có console server và modem/đường truyền dự phòng, để xử lý sự cố ngay cả khi data plane không hoạt động. OOB vẫn phải có xác thực mạnh, mã hóa nơi giao thức cho phép, hạn chế truy cập, audit và kiểm soát console; **đường riêng không tự động an toàn**.
+**Out-of-band management** uses a dedicated network/path, sometimes with console servers and backup links/modems, to troubleshoot even when the data plane is down. OOB still requires strong authentication, encryption where protocols allow, access restrictions, auditing, and console controls; **a separate path is not automatically secure**.
 
-Một cổng console nối vật lý có thể không cung cấp mã hóa giống SSH. Khi truy cập console từ xa, bảo vệ hop mạng đến console server bằng SSH/TLS/VPN và kiểm soát thiết bị console server. Đồng thời cần kiểm soát truy cập vật lý.
+A physical console port may not provide SSH-like encryption. When accessing consoles remotely, protect the network hop to the console server with SSH/TLS/VPN and harden the console server itself. Physical access controls are also required.
 
-## 4. Chọn giao thức quản trị phù hợp
+## 4. Selecting Appropriate Management Protocols
 
-| Nhu cầu | Ưu tiên | Giao thức/thói quen nên loại bỏ hoặc giới hạn |
+| Need | Preferred | Protocols/Habits to Eliminate or Restrict |
 |---|---|---|
-| CLI quản trị thiết bị và máy chủ | SSH phiên bản hiện đại với host-key validation, khóa/certificate và AAA | Telnet, rlogin, rsh, SSHv1, thuật toán yếu |
-| Web UI, portal và API | HTTPS/TLS 1.2/1.3 theo khả năng thiết bị, cert hợp lệ, kiểm tra hostname | HTTP plaintext, bỏ xác minh cert, TLS/SSL lỗi thời |
-| Truyền cấu hình/log/tệp | SFTP/SSH, SCP được triển khai an toàn, HTTPS upload/download | FTP plaintext, TFTP qua đường không tin cậy |
-| Quản lý cấu hình tự động | NETCONF over SSH, RESTCONF over HTTPS, gNMI với TLS | API HTTP không mã hóa hoặc token chia sẻ dài hạn |
-| Giám sát trạng thái qua SNMP | SNMPv3 với authPriv, tài khoản chỉ đọc khi đủ | SNMPv1/v2c community string trên mạng không tin cậy |
-| Log từ thiết bị đến collector | Syslog qua TLS khi có hỗ trợ, đường truyền bảo vệ, xác thực collector | Syslog UDP plaintext cho dữ liệu nhạy cảm |
-| AAA cho quản trị | Cơ chế AAA được bảo vệ trong vùng quản trị; RADIUS/TLS khi hỗ trợ | Gửi bí mật AAA qua đoạn mạng không tin cậy |
-| Quản lý cloud/network controller | API HTTPS với service identity, mTLS/OAuth theo sản phẩm và RBAC | Access key cố định, API công khai rộng quyền |
+| Device and server CLI admin | Modern SSH with host-key validation, keys/certificates, and AAA | Telnet, rlogin, rsh, SSHv1, weak algorithms |
+| Web UI, portal, and API | HTTPS/TLS 1.2/1.3 per device capability, valid cert, hostname checks | Plaintext HTTP, disabling cert verification, obsolete SSL/TLS |
+| Config/log/file transfer | Securely deployed SFTP/SSH, SCP, HTTPS upload/download | Plaintext FTP, TFTP over untrusted paths |
+| Automated config management | NETCONF over SSH, RESTCONF over HTTPS, gNMI with TLS | Unencrypted HTTP APIs or long-lived shared tokens |
+| Status monitoring via SNMP | SNMPv3 with authPriv, read-only accounts when sufficient | SNMPv1/v2c community strings on untrusted networks |
+| Device logs to collector | Syslog over TLS when supported, protected paths, collector auth | Plaintext UDP syslog for sensitive data |
+| AAA for administration | Protected AAA inside management zone; RADIUS/TLS when supported | Sending AAA secrets across untrusted network segments |
+| Cloud/network controller management | HTTPS API with service identity, mTLS/OAuth per product and RBAC | Static access keys, overly broad public APIs |
 
-**Không phải cứ tên giao thức là bảo đảm an toàn.** Cần xác minh phiên bản, thiết lập thuật toán, danh tính peer, cấu hình authorization, bản vá và cách lưu credential. Ví dụ SNMPv3 chỉ ở mức `noAuthNoPriv` hoặc `authNoPriv` chưa có mã hóa payload; cần `authPriv` cho quản trị/telemetry nhạy cảm.
+**Protocol names alone do not guarantee security.** You must verify versions, algorithm settings, peer identities, authorization configurations, patches, and credential storage. For example, SNMPv3 at `noAuthNoPriv` or `authNoPriv` lacks payload encryption; `authPriv` is needed for sensitive management/telemetry.
 
-Tính năng và cú pháp tùy hãng, firmware và yêu cầu tuân thủ. Không sao chép lệnh Cisco, Juniper, Fortinet, Linux, Windows hoặc cloud sang nền tảng khác mà chưa đọc tài liệu tương ứng; ở đây tập trung vào nguyên lý và phương pháp kiểm tra.
+Features and syntax vary by vendor, firmware, and compliance requirements. Do not copy Cisco, Juniper, Fortinet, Linux, Windows, or cloud commands to another platform without consulting its documentation; this lesson focuses on principles and verification methods.
 
-## 5. SSH: bảo vệ CLI, tự động hóa và chuyển tệp
+## 5. SSH: Protecting CLI, Automation, and File Transfers
 
-SSH thiết lập phiên có mã hóa, kiểm tra tính toàn vẹn và xác thực server bằng **host key**; sau đó client xác thực người dùng bằng khóa công khai, chứng chỉ SSH hoặc cơ chế được hỗ trợ. Các yếu tố quan trọng:
+SSH establishes an encrypted session, checks integrity, and authenticates the server via a **host key**; the client then authenticates the user using public keys, SSH certificates, or supported mechanisms. Key considerations:
 
-- Dùng SSHv2, phiên bản phần mềm còn hỗ trợ và các thuật toán đáp ứng baseline của tổ chức; ưu tiên thuật toán hiện đại được phần mềm và chính sách mật mã cho phép.
-- Xác minh host key **trước khi cung cấp credential**. Ở lần đầu kết nối, fingerprint phải được đối chiếu với inventory đáng tin cậy hoặc một kênh độc lập được quản lý.
-- Ưu tiên khóa SSH cá nhân hoặc SSH certificate, key lưu ở thiết bị/tokens an toàn nếu khả thi, có passphrase và kế hoạch rotate/revoke.
-- Tài khoản quản trị riêng cho từng người hoặc identity có thể quy trách nhiệm; hạn chế tài khoản chia sẻ.
-- Chỉ định nhóm/user có quyền đăng nhập, thời gian session, idle timeout và số lần thử phù hợp.
-- Đưa quyền quản trị đặc biệt qua bastion/PAM hoặc AAA với kiểm soát riêng; ghi nhật ký đăng nhập, thất bại và hành động thay đổi.
+- Use SSHv2, supported software versions, and algorithms meeting organizational baselines; prefer modern algorithms supported by the software and cryptographic policy.
+- Verify the host key **before supplying credentials**. On first connection, verify the fingerprint against a trusted inventory or an independently managed channel.
+- Prefer individual SSH keys or SSH certificates, stored on secure devices/tokens where feasible, protected with passphrases and rotation/revocation plans.
+- Assign individual admin accounts or accountable identities; minimize shared accounts.
+- Specify allowed groups/users, session timeouts, idle timeouts, and appropriate retry limits.
+- Route privileged admin access through a bastion/PAM or AAA with dedicated controls; log logins, failures, and configuration actions.
 
-**SSH host key** xác thực máy chủ, còn **user key** xác thực client. Hai loại khóa có nhiệm vụ khác nhau và cần quản lý vòng đời riêng. Nếu host key thay đổi bất ngờ, không tự động xóa entry cũ trong `known_hosts` hoặc tắt `StrictHostKeyChecking`; xác minh việc thay thiết bị, rebuild, rotation hay khả năng MITM.
+**SSH host keys** authenticate the server, whereas **user keys** authenticate the client. Both key types serve different roles and need separate lifecycle management. If a host key changes unexpectedly, do not automatically delete the old entry in `known_hosts` or disable `StrictHostKeyChecking`; verify whether a device swap, rebuild, rotation, or potential MITM occurred.
 
-### 5.1. Ví dụ kết nối SSH qua bastion
+### 5.1. Example SSH Connection Through a Bastion
 
 ~~~bash
-# Ví dụ mạng quản trị thử nghiệm. Host key của bastion và thiết bị
-# đã được xác minh, lưu sẵn trong known_hosts.
+# Test management network example. Host keys of bastion and device
+# are already verified and stored in known_hosts.
 ssh -o StrictHostKeyChecking=yes \
   -J admin@bastion.example.test \
   netadmin@192.0.2.10
 
-# Kết nối SSH trực tiếp chỉ dùng khi policy và vị trí máy cho phép.
+# Direct SSH connection only when policy and host location permit.
 ssh -o StrictHostKeyChecking=yes netadmin@192.0.2.10
 
-# Truyền file qua SFTP (trong phiên SSH được bảo vệ).
+# File transfer via SFTP (inside a protected SSH session).
 sftp netadmin@192.0.2.10
 ~~~
 
-`192.0.2.10` là địa chỉ tài liệu thuộc TEST-NET, không phải IP thiết bị thật. Ví dụ giả định tài khoản, mạng và host key đã được thiết lập. Với cơ chế jump host, cần xác thực **cả bastion và thiết bị đích**. Không copy private key lên bastion chỉ để có thể kết nối; ưu tiên `ProxyJump`, SSH certificate hoặc cơ chế PAM phù hợp. Khi dùng agent forwarding, đánh giá rủi ro agent bị lạm dụng trên host trung gian và chỉ bật khi thực sự cần.
+`192.0.2.10` is a documentation TEST-NET address, not a real device IP. The example assumes accounts, networks, and host keys are already configured. With a jump host, authenticate **both the bastion and the target device**. Do not copy private keys onto the bastion just to connect; prefer `ProxyJump`, SSH certificates, or appropriate PAM mechanisms. When using agent forwarding, evaluate the risk of agent abuse on intermediate hosts and enable it only when genuinely required.
 
-Lệnh `ssh-keyscan` hữu ích để *thu thập* public host key nhưng không tự xác thực key là đúng. Fingerprint thu qua mạng chưa tin cậy cần đối chiếu với inventory/vật chứng đáng tin trước khi tin tưởng.
+The `ssh-keyscan` command is useful for *collecting* public host keys, but does not verify that a key is authentic. Fingerprints gathered over an untrusted network must be checked against a trusted inventory or physical/console record before trusting.
 
-### 5.2. Ví dụ hardening OpenSSH Server trên Linux
+### 5.2. Example OpenSSH Server Hardening on Linux
 
-Đây là **đoạn cấu hình minh họa** cho một môi trường OpenSSH có nhóm `netadmin`, đã triển khai truy cập bằng public key và có đường khôi phục. Không áp dụng trực tiếp vào thiết bị production trước khi kiểm tra quyền và lối truy cập dự phòng.
+This is an **illustrative snippet** for an OpenSSH environment with a `netadmin` group, public-key access deployed, and a recovery path ready. Do not apply directly to production systems before verifying permissions and fallback access.
 
 ~~~text
-# Ví dụ một phần /etc/ssh/sshd_config (tùy phiên bản và policy).
+# Partial example of /etc/ssh/sshd_config (depends on version and policy).
 PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -163,67 +163,67 @@ X11Forwarding no
 AllowTcpForwarding no
 ~~~
 
-Giải thích và điều kiện:
+Explanation and prerequisites:
 
-- `PasswordAuthentication no` chỉ nên bật **sau khi** tài khoản được cấp quyền đã kiểm tra đăng nhập bằng khóa thành công và có lối OOB/console. Có nơi cần MFA qua keyboard-interactive hoặc PAM: `KbdInteractiveAuthentication no` có thể vô hiệu hóa luồng MFA đang dùng.
-- `AllowGroups netadmin` phải khớp nhóm thực và cách IAM/LDAP/SSSD ánh xạ danh tính; sai tên nhóm có thể khóa toàn bộ admin.
-- `PermitRootLogin no` yêu cầu phương thức nâng quyền có kiểm toán, chẳng hạn sudo theo vai trò.
-- `AllowTcpForwarding no` và `X11Forwarding no` hạn chế khả năng forwarding không cần thiết, nhưng có thể ảnh hưởng workflows vận hành hợp lệ; đánh giá trước khi thay.
-- `ClientAliveInterval` là tín hiệu keepalive ở SSH, không thay thế hoàn toàn idle timeout theo chính sách PAM/bastion; cần hiểu cách áp dụng theo phiên bản.
-- Các file `sshd_config.d`, thứ tự xử lý tùy chọn và khối `Match` có thể làm chính sách thực tế khác đoạn minh họa.
+- `PasswordAuthentication no` should only be enabled **after** authorized accounts have successfully tested key-based login and OOB/console access exists. Some environments require MFA via keyboard-interactive or PAM: `KbdInteractiveAuthentication no` may break active MFA flows.
+- `AllowGroups netadmin` must match real groups and how IAM/LDAP/SSSD maps identities; a wrong group name can lock out all admins.
+- `PermitRootLogin no` requires an audited privilege-escalation method, such as role-based sudo.
+- `AllowTcpForwarding no` and `X11Forwarding no` block unneeded forwarding, though they may affect valid operational workflows; assess before changing.
+- `ClientAliveInterval` is an SSH keepalive signal, not a full replacement for idle timeouts under PAM/bastion policies; understand version-specific behavior.
+- `sshd_config.d` drop-in files, option ordering, and `Match` blocks can make effective policy differ from the snippet.
 
-Quy trình kiểm tra trước khi reload:
+Pre-reload verification workflow:
 
 ~~~bash
-# Lệnh kiểm tra cú pháp cho OpenSSH Server trên Linux.
+# Syntax check for OpenSSH Server on Linux.
 sudo sshd -t
 
-# Xem cấu hình hiệu lực cho một ngữ cảnh, nếu phiên bản hỗ trợ.
+# View effective configuration for a specific context, if supported by version.
 sudo sshd -T -C user=netadmin,host=router-admin.example.test,addr=192.0.2.20
 
-# Chỉ reload bằng cơ chế quản lý dịch vụ phù hợp SAU khi
-# thử phiên SSH thứ hai, giữ phiên quản trị đang hoạt động.
-# Ví dụ trên hệ thống systemd có service tên sshd:
+# Reload via appropriate service manager ONLY AFTER
+# testing a second SSH session while keeping the active admin session open.
+# Example on systemd systems with service named sshd:
 # sudo systemctl reload sshd
 ~~~
 
-`192.0.2.20` cũng là địa chỉ TEST-NET minh họa. Tên service có thể là `ssh` hoặc `sshd`; một số appliance không chạy OpenSSH như Linux. Kiểm tra đúng platform, đặt kế hoạch rollback và giữ console/OOB trước khi áp chính sách.
+`192.0.2.20` is also an illustrative TEST-NET address. The service name may be `ssh` or `sshd`; some appliances do not run OpenSSH like Linux. Verify the exact platform, establish a rollback plan, and keep console/OOB open before applying policies.
 
-**Không sao chép một bộ ciphers/kex hard-code** từ bài hướng dẫn vào mọi firmware. Danh sách thuật toán an toàn thay đổi theo phiên bản, yêu cầu FIPS và hỗ trợ của client; kiểm thử negotiation theo baseline của tổ chức và loại bỏ thuật toán yếu theo hướng dẫn của nhà cung cấp.
+**Do not copy a hard-coded ciphers/kex list** from a guide onto every firmware. Secure algorithm lists change with software versions, FIPS requirements, and client support; test negotiation against organizational baselines and remove weak algorithms per vendor guidance.
 
-### 5.3. Vòng đời khóa SSH và chứng chỉ SSH
+### 5.3. SSH Key and SSH Certificate Lifecycle
 
-- **Tạo khóa:** trên endpoint hoặc phần cứng tin cậy; chọn thuật toán/độ dài theo policy, ví dụ Ed25519 khi được phép hoặc RSA/ECDSA theo yêu cầu tương thích/tuân thủ.
-- **Phân phối public key:** thông qua IAM/config management và phê duyệt. Không gửi private key qua chat, email hoặc commit vào repository.
-- **Bảo vệ private key:** passphrase, quyền file, vault/token, MFA hoặc key hardware-backed khi phù hợp.
-- **Rotate/revoke:** khi nghỉ việc, đổi vai trò, nghi bị lộ hoặc hết hạn; thu hồi khóa ở tất cả thiết bị/bastion, cập nhật danh sách được phép.
-- **SSH certificates:** dùng CA SSH tin cậy và certificate người dùng có hạn ngắn để giảm phân phối static keys; bảo vệ và kiểm toán khóa CA riêng, thiết lập thu hồi và quy trình xử lý ngoại lệ.
-- **Host-key rotation:** công bố fingerprint mới qua kênh đáng tin; cập nhật trust store trước hoặc đồng bộ với thay đổi, ghi log sự kiện.
+- **Key generation:** on trusted endpoints or hardware; choose algorithms/lengths per policy, such as Ed25519 where permitted or RSA/ECDSA for compatibility/compliance.
+- **Public key distribution:** via IAM/config management and approvals. Never send private keys over chat, email, or commit them to repositories.
+- **Private key protection:** passphrases, file permissions, vaults/tokens, MFA, or hardware-backed keys where appropriate.
+- **Rotation/revocation:** upon offboarding, role changes, suspected compromise, or expiration; revoke keys across all devices/bastions and update authorized lists.
+- **SSH certificates:** use a trusted SSH CA and short-lived user certificates to reduce static key distribution; protect and audit the CA private key, and establish revocation and exception workflows.
+- **Host-key rotation:** publish new fingerprints via trusted channels; update trust stores beforehand or in sync with the change, and log the event.
 
-**Rủi ro còn lại:** private key không bị lộ vẫn có thể bị lạm dụng nếu máy của admin đang bị kiểm soát; kiểm tra posture máy, chống malware, PAM/JIT access và giám sát session.
+**Residual risk:** an uncompromised private key can still be abused if the admin's workstation is compromised; enforce device posture checks, anti-malware, PAM/JIT access, and session monitoring.
 
-## 6. HTTPS/TLS cho giao diện web, API và controller
+## 6. HTTPS/TLS for Web Interfaces, APIs, and Controllers
 
-### 6.1. Cấu hình TLS phải xác minh cả máy chủ
+### 6.1. TLS Configuration Must Authenticate the Server
 
-HTTPS thiết lập TLS bên dưới HTTP, bảo vệ nội dung và tính toàn vẹn trên đường truyền. Tuy nhiên, nếu client chấp nhận bất kỳ chứng chỉ nào hoặc người vận hành bỏ qua cảnh báo, attacker có thể giả mạo endpoint.
+HTTPS layers TLS beneath HTTP, protecting content and integrity in transit. However, if clients accept any certificate or operators ignore warnings, an attacker can spoof the endpoint.
 
-Những yếu tố cần có:
+Required elements:
 
-1. **Certificate hợp lệ:** hostname/FQDN quản trị xuất hiện trong Subject Alternative Name (SAN), chuỗi CA tin cậy và thời hạn hợp lệ.
-2. **Xác minh hostname và chain:** client/admin tool không dùng chế độ bỏ xác thực như `--insecure` của curl hoặc tự động “Accept all certificates”.
-3. **TLS version/cipher policy:** ưu tiên TLS 1.3, duy trì TLS 1.2 chỉ khi được policy cho phép và còn cần tương thích; loại bỏ SSL/TLS cũ, thuật toán đã bị loại.
-4. **Quản lý private key:** key file/vault/HSM chỉ cấp quyền cần thiết, rotate khi nghi bị lộ, không copy key lên máy quản trị không kiểm soát.
-5. **Quản lý chứng chỉ:** cấp phát, SAN, chain, gia hạn, thu hồi, cảnh báo trước hết hạn, NTP và thử lại sau rotate.
-6. **Session/API:** xác thực người dùng mạnh, RBAC, CSRF/session control khi áp dụng, access log và các header/cookie an toàn.
-7. **Giới hạn phơi bày:** HTTPS trên management interface/VRF, ACL đúng nguồn; không để UI controller có quyền admin công khai Internet vì “đã bật TLS”.
+1. **Valid certificate:** management hostname/FQDN present in Subject Alternative Name (SAN), trusted CA chain, and valid timeframe.
+2. **Hostname and chain verification:** clients/admin tools must not bypass verification via flags like curl's `--insecure` or “Accept all certificates”.
+3. **TLS version/cipher policy:** prefer TLS 1.3, retain TLS 1.2 only when permitted by policy and needed for compatibility; remove legacy SSL/TLS and deprecated algorithms.
+4. **Private key management:** restrict key files/vaults/HSMs to necessary access, rotate on suspected exposure, and avoid copying keys to unmanaged admin machines.
+5. **Certificate management:** issuance, SANs, chains, renewal, revocation, expiration alerts, NTP synchronization, and post-rotation testing.
+6. **Session/API:** strong user authentication, RBAC, CSRF/session controls where applicable, access logs, and secure headers/cookies.
+7. **Exposure limits:** HTTPS on management interfaces/VRFs, tight source ACLs; never expose an admin controller UI to the Internet simply because “TLS is enabled”.
 
-TLS bảo vệ **từng kết nối được thiết lập**. Nếu dùng load balancer hoặc reverse proxy kết thúc TLS, đường từ proxy tới backend là một đoạn riêng; cần đánh giá mã hóa và xác thực cho đoạn đó, tránh giả định end-to-end chỉ vì client thấy ổ khóa HTTPS.
+TLS protects **each established connection**. If a load balancer or reverse proxy terminates TLS, the path from proxy to backend is a separate hop; evaluate encryption and authentication on that hop rather than assuming end-to-end protection just because a client sees an HTTPS padlock.
 
-### 6.2. Kiểm thử TLS từ máy quản trị được phép
+### 6.2. Testing TLS from an Authorized Management Machine
 
 ~~~bash
-# Kiểm tra chain/hostname mà không bỏ qua xác minh chứng chỉ.
+# Check chain/hostname without bypassing certificate verification.
 openssl s_client \
   -connect router.example.test:443 \
   -servername router.example.test \
@@ -231,116 +231,116 @@ openssl s_client \
   -verify_hostname router.example.test \
   </dev/null
 
-# Thử yêu cầu HTTPS với xác minh chứng chỉ mặc định của curl.
+# Test an HTTPS request using curl's default certificate verification.
 curl --verbose --output /dev/null \
   https://router.example.test/
 ~~~
 
-Đây là hostname minh họa; trong thực tế, cần DNS và CA trust store đã cấu hình đúng. Lỗi certificate không được “giải quyết” bằng cách tắt verify; cần xác định SAN, root/intermediate CA, thời gian máy, proxy inspection và cert ở đúng endpoint. Một lệnh `curl` thành công cũng chưa kiểm tra toàn bộ cipher/TLS policy: cần công cụ kiểm tra cấu hình TLS được phê duyệt hoặc cấu hình thiết bị và log negotiation.
+This is an illustrative hostname; in practice, DNS and the CA trust store must be properly configured. Certificate errors must never be “solved” by disabling verification; identify the SAN, root/intermediate CA, system clock, proxy inspection, or whether the cert belongs to the right endpoint. A successful `curl` command does not check the full cipher/TLS policy: use approved TLS testing tools or review device configuration and negotiation logs.
 
-### 6.3. Mutual TLS (mTLS) và API automation
+### 6.3. Mutual TLS (mTLS) and API Automation
 
-Trong **mTLS**, client cũng trình chứng chỉ để server kiểm tra danh tính máy/ứng dụng, bổ sung cơ chế xác thực client ở tầng TLS. mTLS hữu ích cho controller-to-device, agent, automation hoặc API nội bộ nhưng đòi hỏi vòng đời chứng chỉ, SAN/identity mapping, CA, revocation, rotate và khả năng kiểm tra log.
+In **mTLS**, the client also presents a certificate so the server verifies the machine/application identity, adding client authentication at the TLS layer. mTLS is useful for controller-to-device links, agents, automation, or internal APIs, though it requires managing certificate lifecycles, SAN/identity mapping, CAs, revocation, rotation, and log inspection.
 
-mTLS không tự cấp quyền API. API vẫn cần RBAC/scopes/authorization và hạn chế thay đổi cấu hình nguy hiểm. Với OAuth/token, sử dụng token ngắn hạn và scope tối thiểu khi sản phẩm hỗ trợ; secret lưu trong vault, không đặt ở URL hoặc log. Thời gian thực của thiết bị cần đáng tin để đánh giá chứng chỉ, JWT và chính sách hiệu lực.
+mTLS does not automatically grant API authorization. APIs still require RBAC/scopes/authorization and restrictions on dangerous configuration changes. With OAuth/tokens, use short-lived tokens and least-privilege scopes where supported; store secrets in a vault, not in URLs or logs. Accurate device time via NTP is critical for evaluating certificates, JWTs, and validity policies.
 
-## 7. SNMPv3, telemetry và kênh log bảo mật
+## 7. SNMPv3, Telemetry, and Secure Log Channels
 
-SNMP thường được dùng thu trạng thái interface, CPU, routing, cảnh báo và đôi khi hỗ trợ thay đổi cấu hình. SNMPv1/v2c dùng community string, **không cung cấp mức bảo vệ mật mã thích hợp** cho dữ liệu quản trị qua mạng không tin cậy.
+SNMP is commonly used to collect interface status, CPU, routing state, alerts, and sometimes push configuration changes. SNMPv1/v2c relies on community strings and **does not provide adequate cryptographic protection** for management data over untrusted networks.
 
-Các mức bảo mật SNMPv3:
+SNMPv3 security levels:
 
-| Security level | Xác thực message | Mã hóa dữ liệu | Nhận xét |
+| Security level | Message Authentication | Data Encryption | Notes |
 |---|---|---|---|
-| `noAuthNoPriv` | Không | Không | Không phù hợp cho dữ liệu quản trị nhạy cảm |
-| `authNoPriv` | Có | Không | Giữ integrity/authentication, payload vẫn lộ |
-| **`authPriv`** | **Có** | **Có** | Ưu tiên cho polling/trap/inform nhạy cảm |
+| `noAuthNoPriv` | No | No | Unsuitable for sensitive management data |
+| `authNoPriv` | Yes | No | Preserves integrity/authentication, payload remains exposed |
+| **`authPriv`** | **Yes** | **Yes** | Preferred for sensitive polling/traps/informs |
 
-Triển khai SNMPv3 cần kiểm tra **security level**, user/role, authentication/privacy algorithm được thiết bị hỗ trợ và đáp ứng baseline, SNMP engine ID, thông số khóa, ACL tới manager và quyền OID. Khi có thể, chỉ cấp quyền **read-only** cho hoạt động giám sát, tránh sử dụng quyền ghi không cần thiết.
+Deploying SNMPv3 requires verifying the **security level**, users/roles, supported authentication/privacy algorithms meeting baseline, SNMP engine ID, key parameters, manager ACLs, and OID permissions. Where possible, grant only **read-only** permissions for monitoring, avoiding unneeded write access.
 
-Không giả định SNMPv3 tự động an toàn nếu dùng `noAuthNoPriv`, bí mật mặc định, thuật toán cũ hoặc management service vẫn public. Khi chuyển đổi, cần kiểm tra cả polling, traps/informs và các hệ thống giám sát; tắt community string và SNMPv1/v2c chỉ sau khi các collector tương ứng đã hoạt động qua SNMPv3.
+Do not assume SNMPv3 is automatically secure if configured with `noAuthNoPriv`, default secrets, legacy algorithms, or a publicly exposed management service. During migration, test polling, traps/informs, and monitoring tools; disable community strings and SNMPv1/v2c only after collectors operate cleanly over SNMPv3.
 
-**Telemetry streaming và log:** syslog UDP plaintext dễ bị nghe lén hoặc giả mạo và không đảm bảo giao hàng. Khi thiết bị/collector hỗ trợ, dùng **syslog qua TLS** với xác thực server và cấu hình đáng tin; cân nhắc xác thực client khi có nhu cầu. Những sản phẩm chỉ hỗ trợ syslog plaintext cần vận hành qua vùng mạng được cô lập hoặc tunnel được bảo vệ cùng các biện pháp bổ sung. Khả năng delivery, buffer, retry, định dạng và tính nguyên bản của log cần được đánh giá riêng; TLS không bảo đảm collector không mất event.
+**Streaming telemetry and logs:** plaintext UDP syslog is vulnerable to eavesdropping or spoofing and lacks delivery guarantees. When supported by device and collector, use **syslog over TLS** with server verification and trusted configuration; consider client authentication where needed. Products supporting only plaintext syslog must run over isolated networks or protected tunnels with compensating controls. Delivery, buffering, retries, formatting, and log integrity must be evaluated separately; TLS does not guarantee the collector will not drop events.
 
-## 8. NETCONF, RESTCONF, gNMI và tự động hóa
+## 8. NETCONF, RESTCONF, gNMI, and Automation
 
-Hệ thống network automation có thể có quyền thay đổi hàng trăm thiết bị; **service account và controller** vì thế là mục tiêu trọng yếu.
+Network automation systems can hold permissions to modify hundreds of devices; **service accounts and controllers** are therefore high-value targets.
 
-| Giao thức/cách sử dụng | Kênh bảo vệ điển hình | Điểm cần kiểm soát |
+| Protocol/Usage | Typical Protection Channel | Control Points |
 |---|---|---|
-| NETCONF | SSH (thường cổng 830, tùy thiết bị) | SSH host key, AAA, datastore permissions, commit/rollback |
-| RESTCONF | HTTPS/TLS | Certificate, authorization theo endpoint, token và scope |
-| gNMI | gRPC qua TLS, có thể mTLS | Peer identity, role, stream permissions, client cert lifecycle |
-| API quản trị cloud | HTTPS + identity service | IAM policy, role assumption/JIT, access key lifecycle, audit |
-| Ansible/automation CLI | SSH/API bảo mật | Vault secret, inventory, change approval, giới hạn concurrency |
+| NETCONF | SSH (commonly port 830, device-dependent) | SSH host keys, AAA, datastore permissions, commit/rollback |
+| RESTCONF | HTTPS/TLS | Certificates, per-endpoint authorization, tokens and scopes |
+| gNMI | gRPC over TLS, optionally mTLS | Peer identity, roles, stream permissions, client cert lifecycle |
+| Cloud management API | HTTPS + identity service | IAM policies, role assumption/JIT, access key lifecycle, auditing |
+| Ansible/CLI automation | Secure SSH/API | Vault secrets, inventory, change approval, concurrency limits |
 
-**Thử nghiệm khối lượng thay đổi:** nếu automation có thể làm sai ACL trên toàn mạng, cần code review, policy lint, dry-run/diff (khi được hỗ trợ), triển khai theo đợt, canary, health checks và rollback. Quản trị qua TLS giúp lệnh không bị sửa giữa đường, nhưng không bảo đảm cấu hình gửi đi đã đúng.
+**Testing large-scale changes:** if automation could misconfigure ACLs network-wide, require code review, policy linting, dry-run/diff (where supported), phased rollouts, canaries, health checks, and rollback. Management over TLS prevents commands from being altered in transit, but does not ensure the pushed configuration is correct.
 
-Không đặt mật khẩu, private key, token API trong playbook plaintext, terminal history hay CI logs. Dùng secret manager, biến môi trường được kiểm soát hoặc cơ chế cấp credential động, đồng thời giới hạn ai có thể đọc output của job automation.
+Never place passwords, private keys, or API tokens in plaintext playbooks, terminal history, or CI logs. Use secret managers, controlled environment variables, or dynamic credential injection, and restrict who can view automation job outputs.
 
-## 9. Danh tính, AAA, MFA và đặc quyền
+## 9. Identity, AAA, MFA, and Privileges
 
-### 9.1. Từ “đăng nhập được” đến “được phép làm gì”
+### 9.1. From “Can Log In” to “Allowed to Do What”
 
-Một thiết kế quản trị cần quyết định:
+A management design must decide:
 
-- **Authentication:** admin hoặc service được xác thực bằng gì? Khóa SSH, chứng chỉ, AAA/IdP, FIDO2 hoặc MFA ở bastion/ZTNA khi sản phẩm hỗ trợ.
-- **Authorization:** role nào được xem log, thay ACL, chỉnh định tuyến, cập nhật IDS signature hoặc reboot?
-- **Accounting:** những sự kiện nào được ghi? Login success/failure, config diff, command execution, API call, privilege escalation, session timeout và break-glass.
-- **Separation of duties:** người đề xuất, duyệt và triển khai thay đổi rủi ro cao có cần tách vai trò?
-- **Emergency access:** ai có quyền mở truy cập khẩn cấp, ai giám sát, hạn bao lâu và cần review sau đó?
+- **Authentication:** how are admins or services authenticated? SSH keys, certificates, AAA/IdP, FIDO2, or MFA at bastion/ZTNA where supported.
+- **Authorization:** which roles may view logs, alter ACLs, edit routing, update IDS signatures, or reboot?
+- **Accounting:** which events are logged? Login success/failure, config diffs, command execution, API calls, privilege escalation, session timeouts, and break-glass usage.
+- **Separation of duties:** should proposer, approver, and implementer roles be separated for high-risk changes?
+- **Emergency access:** who may open emergency access, who monitors it, what is its time limit, and what post-use review is required?
 
-MFA ở VPN/bastion giảm nguy cơ lộ mật khẩu nhưng không tự chứng minh mọi CLI/API phía sau đã dùng MFA. Chính sách phải rõ ràng về **ranh giới đã xác thực**: thiết bị đích có tin danh tính qua proxy/AAA không, hay vẫn cho tài khoản local chung đi thẳng từ nguồn khác.
+MFA at a VPN or bastion reduces password exposure risk but does not prove every downstream CLI/API enforces MFA. Policy must clearly define the **authenticated boundary**: does the target device trust identity via proxy/AAA, or do shared local accounts still allow direct logins from other sources?
 
-### 9.2. AAA và bảo vệ kênh đến máy chủ xác thực
+### 9.2. AAA and Protecting Paths to Authentication Servers
 
-Thiết bị mạng thường dùng TACACS+, RADIUS hoặc AAA tích hợp của hãng để xác thực và phân quyền lệnh. Không phải mọi phiên bản triển khai AAA truyền thống đều có mã hóa toàn bộ bản tin theo chuẩn bảo mật hiện đại. Cần giữ dịch vụ AAA trong **mạng quản trị bảo vệ**, chọn transport được mã hóa/xác thực được hãng hỗ trợ (ví dụ RADIUS/TLS khi tương thích), giới hạn client source và bảo vệ shared secret.
+Network devices commonly use TACACS+, RADIUS, or vendor-integrated AAA for authentication and command authorization. Not every traditional AAA implementation encrypts entire messages according to modern security standards. Keep AAA services inside a **protected management network**, select vendor-supported encrypted/authenticated transports (such as RADIUS/TLS when compatible), restrict client sources, and protect shared secrets.
 
-Xác định hành vi **AAA server không sẵn sàng**: fail-open nguy hiểm; fail-closed có thể khóa admin khỏi hệ thống. Thiết kế phương án local break-glass tối thiểu, password/secret trong vault, console/OOB và lịch kiểm thử định kỳ theo chính sách.
+Define behavior when **AAA servers are unavailable**: fail-open is dangerous; fail-closed can lock admins out. Design minimal local break-glass access with vaulted credentials, console/OOB access, and periodic testing per policy.
 
-### 9.3. Quyền theo phiên và tài khoản khẩn cấp
+### 9.3. Session-Scoped Privileges and Emergency Accounts
 
-- **Named accounts** dễ quy trách nhiệm hơn tài khoản `admin` dùng chung.
-- **Just-in-time access:** chỉ cấp quyền cấu hình cho khoảng thời gian thay đổi, tự thu hồi sau khi kết thúc.
-- **Privileged Access Management (PAM):** thực hiện cấp quyền, ghi session, phê duyệt, kiểm soát secrets theo khả năng của nền tảng.
-- **Break-glass:** tài khoản khẩn cấp được bảo vệ trong vault, kiểm soát người truy cập, có log và review sau dùng.
-- **Offboarding:** khi thay người/đổi vai trò, revoke key/cert, token, group, AAA, VPN/ZTNA và session đang tồn tại nếu cần.
+- **Named accounts** provide better accountability than a shared `admin` account.
+- **Just-in-time access:** grant configuration privileges only for the change window and revoke automatically afterward.
+- **Privileged Access Management (PAM):** handle privilege elevation, session recording, approvals, and secret control according to platform capabilities.
+- **Break-glass:** emergency accounts stored in a vault, access-controlled, logged, and reviewed after use.
+- **Offboarding:** upon departure or role change, revoke keys/certs, tokens, groups, AAA, VPN/ZTNA, and active sessions if necessary.
 
-Thiết bị quản trị nên có idle/session timeout hợp lý để không giữ phiên đặc quyền vô hạn. Logging toàn bộ lệnh có thể chứa secret và dữ liệu nhạy cảm; cân bằng audit với redaction, phân quyền đối với chính log và retention.
+Management interfaces should enforce reasonable idle/session timeouts so privileged sessions do not remain open indefinitely. Full command logging may capture secrets and sensitive data; balance auditing with redaction, log access control, and retention.
 
-## 10. Quy trình chuyển đổi khỏi giao thức quản trị không an toàn
+## 10. Process for Migrating Away from Insecure Management Protocols
 
-Ví dụ: một thiết bị switch được quản lý bằng Telnet và HTTP nội bộ, monitoring dùng SNMPv2c. Mục tiêu chuyển thành SSH/HTTPS/SNMPv3, qua management VLAN với jump host, vẫn có khả năng khôi phục nếu cấu hình sai.
+Example: a switch is managed via Telnet on a shared VLAN, and monitoring uses SNMPv2c. The goal is to migrate to SSH/HTTPS/SNMPv3 over a management VLAN with a jump host while retaining recoverability if misconfigured.
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê thiết bị, giao thức, đường vào và phụ thuộc"] --> B["Định nghĩa baseline và đường khôi phục OOB"]
-    B --> C["Bật kênh an toàn song song, cấp khóa/chứng chỉ"]
-    C --> D["Kiểm tra xác thực, role, log, certificate/host key"]
-    D --> E{"Kết nối quản trị và monitoring đạt yêu cầu?"}
-    E -->|"Không"| F["Phân tích, sửa hoặc rollback có kiểm soát"]
+    A["Inventory devices, protocols, paths, and dependencies"] --> B["Define baseline and OOB recovery path"]
+    B --> C["Enable secure channels in parallel, provision keys/certs"]
+    C --> D["Test auth, roles, logs, certificates/host keys"]
+    D --> E{"Management and monitoring meet criteria?"}
+    E -->|"No"| F["Analyze, fix, or controlled rollback"]
     F --> C
-    E -->|"Có"| G["Giới hạn management ACL, thử từ nguồn hợp lệ và bị chặn"]
-    G --> H["Tắt Telnet/HTTP/SNMPv1-v2c khi không còn phụ thuộc"]
-    H --> I["Theo dõi sự cố, drift, ghi bằng chứng và lịch rotate"]
+    E -->|"Yes"| G["Restrict management ACL, test allowed and blocked sources"]
+    G --> H["Disable Telnet/HTTP/SNMPv1-v2c once dependencies clear"]
+    H --> I["Monitor incidents, drift, record evidence, and rotation schedule"]
 ~~~
 
-### 10.1. Các bước chi tiết để tránh tự khóa quyền quản trị
+### 10.1. Detailed Steps to Avoid Self-Lockout
 
-1. **Inventory:** liệt kê firmware, interface, management IP/FQDN, IPv4/IPv6, Telnet/HTTP/SSH/HTTPS/SNMP, tài khoản, automation, collector và nơi cấu hình được lưu. Kiểm tra các thiết bị chưa hỗ trợ giao thức an toàn.
-2. **Xác định đường khôi phục:** console/OOB hoặc phiên đang hoạt động, config backup đã mã hóa, lệnh rollback theo hãng, người và thời gian thực hiện.
-3. **Chuẩn bị trust:** tạo/đăng ký SSH host key hoặc TLS certificate, nạp CA nếu cần, cấu hình NTP, tài khoản/AAA, key và quyền theo role.
-4. **Mở kênh an toàn:** bật SSH/HTTPS/SNMPv3 trong mạng quản trị giới hạn, chưa tắt đường cũ khi đường mới chưa được kiểm tra.
-5. **Xác minh truy cập:** admin thật và account automation đăng nhập thành công, đúng role, ghi log, cert/key hợp lệ; SNMPv3 polling/traps và API automation hoạt động.
-6. **Giới hạn ACL:** chỉ nguồn qua bastion/management network tới cổng cần thiết; kiểm tra firewall, NAT, IPv6, cloud SG và đường OOB.
-7. **Vô hiệu hóa kênh cũ:** tắt Telnet, HTTP plaintext, community SNMPv1/v2c hoặc đóng cổng; đảm bảo không còn tool phụ thuộc.
-8. **Diễn tập rollback:** kiểm tra tình huống AAA down, chứng chỉ hết hạn, DNS lỗi, bastion không sẵn sàng hoặc chính sách ACL sai.
-9. **Giám sát sau thay đổi:** kiểm tra audit log, đăng nhập thất bại, availability của collector, config drift và tính đúng của quyền.
-10. **Ghi hồ sơ:** cấu hình trước/sau, change ID, người duyệt, kết quả test, ngoại lệ/tạm giữ và hạn review.
+1. **Inventory:** list firmware, interfaces, management IPs/FQDNs, IPv4/IPv6, Telnet/HTTP/SSH/HTTPS/SNMP, accounts, automation, collectors, and config storage. Flag devices lacking secure protocol support.
+2. **Establish recovery paths:** working console/OOB or active session, encrypted config backup, vendor rollback commands, personnel, and execution window.
+3. **Prepare trust material:** generate/register SSH host keys or TLS certificates, load CAs if needed, configure NTP, accounts/AAA, keys, and role permissions.
+4. **Enable secure channels:** turn on SSH/HTTPS/SNMPv3 within the restricted management network; do not disable legacy paths before verifying new ones.
+5. **Verify access:** confirm real admins and automation accounts log in with correct roles, logging, valid certs/keys; verify SNMPv3 polling/traps and API automation.
+6. **Tighten ACLs:** permit only bastion/management-network sources to required ports; verify firewalls, NAT, IPv6, cloud SGs, and OOB paths.
+7. **Disable legacy channels:** turn off Telnet, plaintext HTTP, SNMPv1/v2c communities, or close ports; confirm no dependent tools remain.
+8. **Rehearse rollback:** test scenarios where AAA is down, certificates expire, DNS fails, bastion is unavailable, or ACL policies are misconfigured.
+9. **Post-change monitoring:** inspect audit logs, failed logins, collector availability, config drift, and permission accuracy.
+10. **Document records:** before/after configs, change ID, approver, test results, remaining exceptions, and review deadline.
 
-**Không tắt Telnet/HTTP ngay từ bước đầu** nếu đó là đường truy cập duy nhất của thiết bị; cũng không giữ giao thức yếu lâu dài chỉ vì lo lockout. Cần kế hoạch chuyển đổi và kiểm thử có thể xác minh, với mốc vô hiệu hóa rõ ràng.
+**Do not disable Telnet/HTTP at step one** if it is the device's sole access path; equally, do not retain weak protocols indefinitely out of lockout fear. Establish a verifiable migration and test plan with clear cutover milestones.
 
-### 10.2. Mẫu baseline mang tính chính sách
+### 10.2. Policy-Oriented Baseline Template
 
 ~~~yaml
 management_plane:
@@ -377,33 +377,33 @@ management_plane:
     - "change_review_and_rollback_tested"
 ~~~
 
-Mẫu này là **policy mô tả mục tiêu**, không phải file cấu hình áp dụng trực tiếp. Trên thiết bị không hỗ trợ một giao thức, cần đánh giá nâng cấp, thay thiết bị hoặc giải pháp bù trừ có phê duyệt và ngày hết hạn.
+This template is a **target policy description**, not a directly applicable configuration file. For devices lacking protocol support, evaluate upgrades, hardware replacement, or approved compensating controls with an expiration date.
 
-## 11. Xác minh rằng đường quản trị thực sự an toàn
+## 11. Verifying That Management Paths Are Truly Secure
 
-Bật SSH hoặc HTTPS là bước đầu; cần **kiểm thử từ nhiều nguồn** để phát hiện ACL sai, fallback plaintext hoặc chứng chỉ không đúng.
+Enabling SSH or HTTPS is just the first step; **test from multiple sources** to uncover wrong ACLs, plaintext fallbacks, or invalid certificates.
 
-| Kiểm tra | Cách xác minh | Kết quả mong đợi |
+| Check | Verification Method | Expected Result |
 |---|---|---|
-| Nguồn quản trị được phép | Từ managed workstation/bastion, kết nối SSH/HTTPS | Kết nối thành công qua đường được phê duyệt |
-| Nguồn không được phép | Thử kết nối từ mạng user/test không có quyền | Bị chặn và có log phù hợp |
-| Giao thức cũ | Kiểm tra Telnet, HTTP plaintext, SNMPv1/v2c | Không còn service phơi bày ngoài ngoại lệ được duyệt |
-| Host key SSH | Đối chiếu fingerprint với inventory tin cậy | Khớp, cảnh báo khi thay bất thường |
-| TLS certificate | Xác minh hostname/SAN, trust chain và ngày hết hạn | Hợp lệ, không bỏ qua verify |
-| Chứng thực người dùng | Kiểm tra MFA tại điểm cần thiết, named identity, offboarding | Không dùng credential chia sẻ trái policy |
-| Quyền | Thử tài khoản read-only và config role | Read-only không thể sửa cấu hình |
-| SNMPv3 | Poll/trap ở authPriv, quyền OID và ACL | Hoạt động đúng, không fallback cộng đồng cũ |
-| Kênh backend | Xem cách TLS kết thúc ở proxy và đi tiếp tới device | Các đoạn có kiểm soát và xác thực thích hợp |
-| Logging/audit | Thử login đúng/sai, thay đổi cấu hình test | Sự kiện tới collector, có actor, UTC, action và outcome |
-| Backup/rollback | Diễn tập khôi phục cấu hình và console/OOB | Có thể khôi phục quyền quản trị mà không phá policy |
+| Permitted admin source | Connect via SSH/HTTPS from managed workstation/bastion | Connection succeeds over approved path |
+| Unauthorized source | Attempt connection from unprivileged user/test network | Blocked with corresponding log entry |
+| Legacy protocols | Check Telnet, plaintext HTTP, SNMPv1/v2c | No legacy services exposed outside approved exceptions |
+| SSH host key | Compare fingerprint with trusted inventory | Matches; alerts on unexpected changes |
+| TLS certificate | Verify hostname/SAN, trust chain, and expiration | Valid without bypassing verification |
+| User authentication | Check MFA where required, named identity, offboarding | No policy-violating shared credentials |
+| Permissions | Test read-only and config roles | Read-only cannot modify configuration |
+| SNMPv3 | Poll/trap at authPriv, OID permissions, and ACLs | Functions properly without falling back to legacy communities |
+| Backend channel | Inspect how TLS terminates at proxy and continues to device | Hops are controlled and properly authenticated |
+| Logging/audit | Test successful/failed login and test config change | Events reach collector with actor, UTC, action, and outcome |
+| Backup/rollback | Rehearse config restore and console/OOB | Admin access recoverable without violating policy |
 
-Ví dụ dùng các công cụ mạng chỉ trên **mạng thử nghiệm hoặc hệ thống được phép**:
+Examples using network tools strictly on **authorized test networks or systems**:
 
 ~~~bash
-# Kiểm tra TCP SSH port từ máy quản trị Linux.
+# Check TCP SSH port from Linux management host.
 nc -vz 192.0.2.10 22
 
-# Kiểm tra HTTPS certificate/hostname (không bỏ qua verify).
+# Check HTTPS certificate/hostname (without skipping verification).
 openssl s_client \
   -connect router.example.test:443 \
   -servername router.example.test \
@@ -411,158 +411,158 @@ openssl s_client \
   -verify_hostname router.example.test \
   </dev/null
 
-# Đăng nhập SSH với host-key checking bật.
+# SSH login with host-key checking enabled.
 ssh -o StrictHostKeyChecking=yes netadmin@192.0.2.10
 ~~~
 
-**Không dùng phép thử cổng làm kết luận đầy đủ.** Cổng 22 đang mở chưa chứng minh SSH server có host key đúng, thuật toán phù hợp hoặc quyền người dùng tối thiểu. Cổng 443 đang mở chưa chứng minh cert đúng hoặc HTTPS đã được bảo vệ ở backend.
+**Do not treat a port check as complete proof.** An open port 22 does not prove the SSH server uses the right host key, approved algorithms, or least-privilege user permissions. An open port 443 does not prove the certificate is valid or that HTTPS is protected on the backend.
 
-Khi kiểm tra nguồn không được phép, nên dùng môi trường kiểm thử có phê duyệt và giữ bằng chứng log từ firewall. Trạng thái không kết nối được có thể do routing/NAT/thiết bị tắt, nên cần kiểm tra cùng policy counter và vùng quan sát.
+When testing unauthorized sources, use an approved test environment and retain firewall log evidence. Unreachable states can result from routing, NAT, or a powered-off device, so corroborate with policy counters and observation points.
 
-## 12. Logging, giám sát và điều tra sự cố kênh quản trị
+## 12. Logging, Monitoring, and Investigating Management Channel Incidents
 
-Kênh quản trị là một phần quan trọng trong **network forensics** và incident response. Mỗi hành động có ảnh hưởng an ninh cần có dấu vết đủ để tái lập diễn biến.
+Management channels are vital to **network forensics** and incident response. Every security-relevant action needs a trail sufficient to reconstruct events.
 
-### 12.1. Những sự kiện nên ghi
+### 12.1. Events to Record
 
-- Login success/failure, source IP, device/user identity, MFA decision (nếu thấy được), thời điểm UTC.
-- Khởi tạo/kết thúc phiên, session timeout, quyền được cấp và thay đổi role.
-- Thay đổi cấu hình, command/API quan trọng, config version/diff, commit/rollback.
-- Tạo/xóa user, thêm public key SSH, cấp/thu hồi cert, thay CA trust, thay token hoặc secret.
-- Bật/tắt Telnet/HTTP/SNMP, thay rule firewall, ACL, VPN, IDS/IPS, DNS resolver và routing.
-- Truy cập khẩn cấp và break-glass, lý do, người duyệt, thời hạn, review.
-- Tình trạng hệ thống thu log, đường TLS/syslog, đồng bộ thời gian và lỗi xuất log.
+- Login success/failure, source IP, device/user identity, MFA decision (when visible), UTC timestamp.
+- Session start/end, session timeouts, granted privileges, and role changes.
+- Configuration changes, critical commands/API calls, config version/diff, commits/rollbacks.
+- User creation/deletion, SSH public key additions, certificate issuance/revocation, CA trust changes, token/secret rotations.
+- Enabling/disabling Telnet/HTTP/SNMP, modifying firewall rules, ACLs, VPNs, IDS/IPS, DNS resolvers, and routing.
+- Emergency and break-glass access, reason, approver, duration, and post-event review.
+- Log collector health, syslog/TLS channel status, time synchronization, and log export failures.
 
-Dữ liệu log quản trị có thể chứa command parameters nhạy cảm; cần mask secrets khi có thể, không ghi private key/password/token trong plaintext. Audit log nên được chuyển tới hệ thống có quyền tách biệt với admin của thiết bị, theo chính sách retention và bảo toàn chứng cứ.
+Management logs may contain sensitive command parameters; mask secrets where feasible and never log plaintext private keys, passwords, or tokens. Audit logs should be shipped to a system whose administrative privileges are separated from device admins, per retention and evidence-preservation policies.
 
-### 12.2. Tình huống phát hiện hoạt động bất thường
+### 12.2. Investigating Anomalous Activity
 
-Nếu SIEM thấy đăng nhập SSH thành công từ nguồn quản trị chưa từng thấy, ngay sau đó có thay ACL firewall:
+If the SIEM detects a successful SSH login from an unseen management source immediately followed by a firewall ACL change:
 
-1. Kiểm tra admin identity, device posture, thời gian, điểm đi qua bastion và AAA logs.
-2. Đối chiếu config diff, command/session audit, change ticket, VPN/IdP authentication và phê duyệt.
-3. Tách dấu hiệu **sử dụng hợp lệ nhưng bất thường** với **truy cập trái phép** dựa trên bằng chứng, tránh kết luận chỉ từ một IP.
-4. Nếu nghi bị lộ khóa/token, thu hồi session/credential liên quan theo quy trình, cô lập quyền có thể bị lợi dụng và giữ log đầy đủ.
-5. Bảo toàn các dấu vết quan trọng (hash, thời gian, nguồn, chain of custody), kiểm tra policy khác bị đổi và theo dõi sau khắc phục.
+1. Inspect admin identity, device posture, timestamps, bastion traversal, and AAA logs.
+2. Cross-reference config diffs, command/session audits, change tickets, VPN/IdP authentications, and approvals.
+3. Distinguish **legitimate but unusual usage** from **unauthorized access** using evidence; avoid concluding solely from a single IP.
+4. If key/token compromise is suspected, revoke affected sessions/credentials per procedure, isolate potentially abused permissions, and preserve complete logs.
+5. Preserve critical evidence (hashes, timestamps, sources, chain of custody), inspect other policies for tampering, and monitor post-remediation.
 
-**Mã hóa làm khó nghe lén trên mạng**, nhưng forensic của phiên có thể dựa vào bastion/PAM logs, SSH server audit, API gateway, AAA và config change history. Không kỳ vọng một PCAP ở ngoài endpoint tự đọc được lệnh SSH hay nội dung HTTPS đã mã hóa.
+**Encryption impedes network eavesdropping**, so session forensics relies on bastion/PAM logs, SSH server audits, API gateways, AAA, and config change histories. Do not expect an out-of-band PCAP alone to decrypt SSH commands or HTTPS payloads.
 
-## 13. Các lỗi cấu hình thường gặp
+## 13. Common Misconfigurations
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| SSH hỏi “host key changed” | Thay thiết bị, rotate key, sai IP/DNS hoặc MITM | Xác minh fingerprint qua kênh tin cậy, không bỏ qua cảnh báo |
-| SSH key đúng nhưng không đăng nhập | Quyền file, group, AAA, authorized keys, algorithm policy | Xem auth log và effective config, thử trên phiên dự phòng |
-| Không truy cập sau tắt password | Public key chưa được cấp, KbdInteractive bị vô hiệu, ACL sai | Dùng console/OOB đã chuẩn bị, khôi phục theo quy trình |
-| Web UI báo certificate error | SAN sai, CA thiếu, cert hết hạn, clock lệch, inspection | Kiểm tra cert chain, FQDN, NTP và peer thực sự |
-| TLS thành công nhưng API trả 403 | Authorization/RBAC/API scope thiếu | Kiểm tra role, policy, log của endpoint |
-| SNMPv3 không có dữ liệu | Sai security level, engine/user/secret, ACL, collector không hỗ trợ | Đối chiếu cấu hình hai đầu, không fallback về v2c tràn lan |
-| VPN thành công nhưng quản trị không vào | Segmentation, jump host, route, policy chưa cấp quyền | So firewall logs, IAM và đường đến management zone |
-| Mất syslog qua TLS | Collector cert/trust, routing, queue, expiry | Kiểm tra logs/queue và chuỗi chứng chỉ, không mặc định bỏ TLS |
-| SSH/TLS có thuật toán yếu | Thiết bị quá cũ, fallback hoặc cấu hình còn legacy | Kiểm tra inventory/firmware, nâng cấp và baseline được duyệt |
-| Break-glass account bị dùng nhiều | AAA lỗi, quy trình JIT bất tiện hoặc hành vi bất thường | Điều tra nguyên nhân, giảm dùng tài khoản khẩn, audit |
+| SSH warns “host key changed” | Device swap, key rotation, wrong IP/DNS, or MITM | Verify fingerprint via trusted channel; do not ignore warning |
+| Correct SSH key fails login | File permissions, group, AAA, authorized keys, algorithm policy | Check auth logs and effective config; test on backup session |
+| Locked out after disabling passwords | Public key not provisioned, KbdInteractive disabled, wrong ACL | Use prepared console/OOB, restore per procedure |
+| Web UI reports certificate error | Wrong SAN, missing CA, expired cert, clock skew, TLS inspection | Check cert chain, FQDN, NTP, and actual peer |
+| TLS succeeds but API returns 403 | Missing authorization/RBAC/API scope | Inspect role, policy, and endpoint logs |
+| SNMPv3 returns no data | Wrong security level, engine/user/secret, ACL, unsupported collector | Compare configs on both ends; avoid blanket fallback to v2c |
+| VPN connects but admin fails | Segmentation, jump host, route, or policy missing access | Check firewall logs, IAM, and path to management zone |
+| Syslog over TLS drops | Collector cert/trust, routing, queue, expiration | Check logs/queues and cert chain; do not blindly drop TLS |
+| SSH/TLS exposes weak algorithms | Legacy device, fallback, or stale config | Check inventory/firmware, upgrade, and apply approved baseline |
+| Break-glass account used frequently | AAA outages, cumbersome JIT workflow, or anomalous behavior | Investigate cause, reduce emergency account reliance, audit |
 
-Thói quen nguy hiểm nhất là **tắt xác minh TLS hoặc host key để “làm cho kết nối chạy”**. Đây có thể che giấu giả mạo máy chủ. Cần xử lý đúng nguồn tin cậy, DNS, certificate và đường quản trị.
+The most dangerous habit is **disabling TLS or host-key verification to “make the connection work”**. That can mask server spoofing. Fix the trust anchor, DNS, certificate, and management path properly.
 
-## 14. Case study: nâng cấp quản trị của switch và firewall ở chi nhánh
+## 14. Case Study: Upgrading Switch and Firewall Management at a Branch
 
-Một chi nhánh quản trị switch qua Telnet ở VLAN chung, firewall có giao diện HTTP nội bộ và hệ thống monitoring dùng SNMPv2c. Đội bảo mật muốn bảo vệ mặt phẳng quản trị mà không mất khả năng xử lý sự cố.
+A branch manages switches over Telnet on a shared VLAN, its firewall exposes an internal HTTP interface, and monitoring relies on SNMPv2c. The security team wants to harden the management plane without losing troubleshooting capability.
 
-### 14.1. Phân tích rủi ro ban đầu
+### 14.1. Initial Risk Analysis
 
-- Người dùng có quyền vào VLAN chung có thể tiếp cận cổng Telnet/HTTP; thông tin đăng nhập và lệnh cấu hình có nguy cơ bị nghe lén.
-- Community string SNMPv2c có thể bị quan sát/tái sử dụng; polling và cấu hình giám sát thiếu quyền theo user.
-- Không có bastion/session audit; khó xác định ai đã đổi ACL.
-- Một số script dùng tài khoản quản trị chung và chưa ghi rõ phụ thuộc.
-- Nếu tắt các cổng cũ trước khi có đường mới, on-call có thể bị khóa khỏi thiết bị.
+- Users with access to the shared VLAN can reach Telnet/HTTP ports; credentials and config commands risk eavesdropping.
+- SNMPv2c community strings can be observed/reused; monitoring lacks per-user permissions.
+- No bastion/session auditing; hard to attribute who altered ACLs.
+- Several scripts use a shared admin account with undocumented dependencies.
+- Disabling legacy ports before establishing new paths could lock out on-call engineers.
 
-### 14.2. Thiết kế đích
+### 14.2. Target Design
 
-- Tạo management VLAN/VRF và ACL cho bastion đã được bảo vệ; kiểm tra routing và IPv6.
-- Thiết lập SSH, danh tính individual, khóa SSH/SSH certificate theo hỗ trợ; HTTPS với certificate được trust và hostname rõ.
-- Nâng hệ thống giám sát lên SNMPv3 authPriv, gán read-only view khi phù hợp.
-- Tạo quyền automation riêng, kiểm tra token/keys và phân quyền lệnh; dùng PAM/JIT cho thay đổi có rủi ro.
-- Gửi auth/config logs tới collector bảo vệ, có đồng bộ thời gian.
-- Chuẩn bị OOB/console, config backup, rollback, canary một switch trước khi mở rộng.
+- Create a management VLAN/VRF and ACLs for a hardened bastion; verify routing and IPv6.
+- Enable SSH with individual identities and SSH keys/certificates where supported; HTTPS with trusted certificates and clear hostnames.
+- Upgrade monitoring to SNMPv3 authPriv with read-only views where appropriate.
+- Create scoped automation roles, review tokens/keys, and restrict commands; use PAM/JIT for risky changes.
+- Send auth/config logs to a protected collector with synchronized time.
+- Prepare OOB/console, config backups, rollback, and canary one switch before expanding.
 
-### 14.3. Quy trình triển khai và tiêu chí chấp nhận
+### 14.3. Rollout Process and Acceptance Criteria
 
-| Giai đoạn | Hoạt động | Bằng chứng thành công |
+| Phase | Activity | Success Evidence |
 |---|---|---|
-| Pilot | Cấu hình một switch trong maintenance window | SSH/HTTPS xác minh đúng peer, audit log đầy đủ |
-| Quyền | Thử tài khoản viewer và config-admin | Viewer không đổi config; admin có approval |
-| Monitoring | Chuyển collector SNMPv3 | Counters và alerts hoạt động; không dùng community cũ |
-| Segmentation | Test từ bastion, VLAN user và đường ngoài VPN | Chỉ đường được phép thành công; deny có logs |
-| Chuyển đổi | Vô hiệu Telnet/HTTP và SNMPv2c | Service kiểm tra không còn tiếp cận từ nguồn không hợp lệ |
-| Recovery | Mô phỏng sai ACL/AAA hoặc cert hết hạn ở lab | Có thể dùng OOB và rollback đúng quy trình |
-| Mở rộng | Rollout theo nhóm thiết bị có giám sát | Không tăng bất thường failed logins, config drift hoặc mất telemetry |
+| Pilot | Configure one switch during maintenance window | SSH/HTTPS verifies peer properly, complete audit logs |
+| Permissions | Test viewer and config-admin accounts | Viewer cannot alter config; admin requires approval |
+| Monitoring | Switch collector to SNMPv3 | Counters and alerts work; legacy community unused |
+| Segmentation | Test from bastion, user VLAN, and external VPN | Only permitted path succeeds; denies are logged |
+| Cutover | Disable Telnet/HTTP and SNMPv2c | Probe confirms services unreachable from invalid sources |
+| Recovery | Simulate wrong ACL/AAA or expired cert in lab | OOB works and rollback follows procedure |
+| Expansion | Roll out by device group with monitoring | No abnormal spike in failed logins, config drift, or lost telemetry |
 
-**Kết luận:** đường quản trị được mã hóa giúp giảm nghe lén và MITM, nhưng kết quả an toàn phụ thuộc việc **xác minh đúng peer, hạn chế nguồn truy cập, phân quyền theo danh tính, audit và khôi phục khi lỗi cấu hình**. Hệ thống vẫn cần theo dõi độ tin cậy, bản vá thiết bị và bảo vệ endpoint của admin.
+**Conclusion:** encrypted management channels curb eavesdropping and MITM, but security outcomes depend on **verifying peers, restricting access sources, identity-based authorization, auditing, and recovering from misconfigurations**. Systems still require ongoing trust management, device patching, and admin endpoint protection.
 
-## 15. Checklist thực hành
+## 15. Practical Checklist
 
-### Trước thay đổi
+### Pre-Change
 
-- [ ] Đã kiểm kê thiết bị/dịch vụ, firmware, interface, IPv4/IPv6 và kênh quản trị.
-- [ ] Đã xác định vùng quản trị, sơ đồ route và điểm vào bastion/VPN/ZTNA/OOB.
-- [ ] Đã có quyền, change ticket, backup config và kế hoạch rollback.
-- [ ] Đã chuẩn bị host key/certificate, CA trust, DNS, NTP và chính sách crypto.
-- [ ] Đã xác định account, SSH keys, MFA, AAA, role và những script/collector phụ thuộc giao thức cũ.
-- [ ] Đã thiết kế log/audit và thời gian lưu dữ liệu nhạy cảm phù hợp.
+- [ ] Inventoried devices/services, firmware, interfaces, IPv4/IPv6, and management channels.
+- [ ] Identified management zones, route maps, and bastion/VPN/ZTNA/OOB entry points.
+- [ ] Secured approvals, change ticket, config backups, and rollback plan.
+- [ ] Prepared host keys/certificates, CA trust, DNS, NTP, and crypto policies.
+- [ ] Identified accounts, SSH keys, MFA, AAA, roles, and scripts/collectors relying on legacy protocols.
+- [ ] Designed logging/auditing and appropriate retention for sensitive data.
 
-### Trong thay đổi
+### During Change
 
-- [ ] SSH/HTTPS đã được bật với kiểm tra host key/chứng chỉ, không bỏ qua xác minh.
-- [ ] SNMPv3 authPriv, SFTP/NETCONF/RESTCONF/gNMI được bảo vệ theo nhu cầu và khả năng.
-- [ ] Người thật và automation account đăng nhập đúng quyền; không lộ secret trong log.
-- [ ] Management ACL cho đúng nguồn, IPv4/IPv6, cổng và interface/VRF.
-- [ ] Đã test bastion, AAA, MFA, session timeout, local emergency access và đường OOB.
-- [ ] Đã tắt Telnet, HTTP plaintext, SNMPv1/v2c cùng giao thức cũ sau khi kiểm chứng tương đương.
-- [ ] Có xác nhận traffic hợp lệ, audit logs, monitoring và config diff.
+- [ ] Enabled SSH/HTTPS with host-key/certificate checking, without skipping verification.
+- [ ] Protected SNMPv3 authPriv, SFTP/NETCONF/RESTCONF/gNMI per needs and capabilities.
+- [ ] Human and automation accounts log in with least privilege; no secrets exposed in logs.
+- [ ] Management ACLs permit exact sources, IPv4/IPv6, ports, and interfaces/VRFs.
+- [ ] Tested bastion, AAA, MFA, session timeouts, local emergency access, and OOB path.
+- [ ] Disabled Telnet, plaintext HTTP, SNMPv1/v2c, and legacy protocols after verifying equivalents.
+- [ ] Confirmed valid traffic, audit logs, monitoring, and config diffs.
 
-### Sau thay đổi
+### Post-Change
 
-- [ ] Theo dõi thất bại đăng nhập, certificate expiry, host-key rotation, thay đổi ACL và config drift.
-- [ ] Kiểm tra source không được phép thực sự bị deny, có log minh chứng.
-- [ ] Kiểm tra phân quyền read-only, hành động admin và khả năng revoke credential.
-- [ ] Đã rà soát tệp cấu hình/secret backup, bản ghi session, retention và quyền truy cập.
-- [ ] Đã cập nhật inventory, runbook, kết quả test, ngoại lệ còn tồn tại và lịch rotate.
-- [ ] Đã có lịch diễn tập OOB/rollback và kiểm tra khả năng khôi phục.
+- [ ] Monitor login failures, certificate expiration, host-key rotations, ACL changes, and config drift.
+- [ ] Verify unauthorized sources are actually denied with log evidence.
+- [ ] Verify read-only separation, admin actions, and credential revocation capability.
+- [ ] Review config/secret backups, session recordings, retention, and access permissions.
+- [ ] Update inventory, runbooks, test results, remaining exceptions, and rotation schedules.
+- [ ] Schedule OOB/rollback drills and recovery verification.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Chỉ bật HTTPS trên giao diện firewall có đủ bảo mật quản trị không?**
+**1. Is simply enabling HTTPS on a firewall interface enough to secure administration?**
 
-Không. Cần xác minh chứng chỉ/hostname và phiên bản TLS, giới hạn nguồn truy cập qua management zone, sử dụng authentication/MFA/RBAC, audit và vòng đời khóa/chứng chỉ.
+No. You must also verify certificates/hostnames and TLS versions, restrict source access via a management zone, enforce authentication/MFA/RBAC, audit actions, and manage key/certificate lifecycles.
 
-**2. Vì sao không nên tự động “accept new host key” khi SSH báo fingerprint thay đổi bất ngờ?**
+**2. Why should you not automatically “accept new host key” when SSH warns of an unexpected fingerprint change?**
 
-Host key mới có thể hợp lệ do thay thiết bị hoặc rotation, nhưng cũng có thể là MITM. Cần xác minh fingerprint với nguồn tin cậy trước khi cập nhật trust store.
+The new host key may be legitimate due to a hardware replacement or rotation, or it may indicate a MITM attack. Verify the fingerprint against a trusted source before updating the trust store.
 
-**3. SNMPv3 authNoPriv đã đáp ứng mã hóa dữ liệu giám sát chưa?**
+**3. Does SNMPv3 authNoPriv provide encryption for monitoring data?**
 
-Chưa. `authNoPriv` xác thực và bảo vệ toàn vẹn message nhưng không mã hóa payload. Cần `authPriv` với thuật toán được phê duyệt cho dữ liệu nhạy cảm.
+No. `authNoPriv` authenticates and protects message integrity, but does not encrypt payloads. Use `authPriv` with approved algorithms for sensitive data.
 
-**4. Vì sao cần giữ đường console/OOB khi tắt Telnet và password authentication?**
+**4. Why retain console/OOB access when disabling Telnet and password authentication?**
 
-Một cấu hình sai về SSH key, ACL, nhóm quyền hoặc AAA có thể chặn mọi phiên từ xa. Console/OOB được bảo vệ và phương án rollback giúp khôi phục truy cập an toàn.
+A misconfiguration in SSH keys, ACLs, groups, or AAA can block all remote sessions. Protected console/OOB access and a rollback plan allow safe access recovery.
 
-**5. SSH qua bastion có làm cho mọi lệnh trên thiết bị đều hợp lệ không?**
+**5. Does SSH through a bastion make every command executed on a device legitimate?**
 
-Không. Bastion là một lớp kiểm soát đường đi và danh tính; vẫn cần RBAC/AAA, phê duyệt thay đổi, audit lệnh/session và kiểm soát quyền thiết bị đích.
+No. A bastion is one layer of path and identity control; you still need RBAC/AAA, change approval, command/session auditing, and target-device privilege controls.
 
-**6. HTTPS đến load balancer có nghĩa là traffic từ load balancer tới thiết bị/backend cũng mã hóa không?**
+**6. Does HTTPS to a load balancer mean traffic from the load balancer to the device/backend is also encrypted?**
 
-Không mặc định. TLS có thể kết thúc ở proxy/LB. Phải kiểm tra hop phía sau, cách xác thực peer, token và quyền API riêng.
+Not by default. TLS may terminate at the proxy/LB. Inspect the downstream hop, peer authentication, tokens, and API permissions separately.
 
-**7. Vì sao không nên dùng một khóa SSH chung cho toàn bộ đội Network?**
+**7. Why should you not use a single shared SSH key for the entire Network team?**
 
-Khó truy vết người thực hiện, khó thu hồi khi thay nhân sự và tăng blast radius khi khóa bị lộ. Nên dùng danh tính riêng, khóa/certificate có lifecycle và least privilege.
+It impedes attribution, complicates revocation on personnel changes, and increases blast radius if compromised. Use individual identities, lifecycle-managed keys/certificates, and least privilege.
 
-**8. Để xác nhận đã vô hiệu Telnet sau migration, chỉ quét cổng 23 thấy đóng đã đủ chưa?**
+**8. To confirm Telnet is disabled after migration, is scanning port 23 and seeing it closed sufficient?**
 
-Chưa. Cần kiểm tra đúng interface/IPv4/IPv6/vùng nguồn, cấu hình hiệu lực và log, đồng thời xác minh SSH/HTTPS và hệ thống giám sát hoạt động sau chuyển đổi.
+No. You must check relevant interfaces/IPv4/IPv6/source zones, effective configurations, and logs, while also verifying SSH/HTTPS and monitoring systems work post-cutover.
 
 ---
 
-**Ghi nhớ:** Hardening management plane không dừng ở việc “bật SSH/HTTPS”. Một hệ thống quản trị an toàn cần **giao thức mã hóa được xác thực, mạng quản trị cô lập, danh tính/đặc quyền được kiểm soát, secret và chứng chỉ có vòng đời, audit đầy đủ, kiểm thử rollback và loại bỏ giao thức plaintext**.
+**Key takeaway:** Management-plane hardening does not stop at “enabling SSH/HTTPS”. A secure administrative architecture requires **authenticated encrypted protocols, isolated management networks, controlled identities and privileges, lifecycle-managed secrets and certificates, complete auditing, tested rollbacks, and removal of plaintext protocols**.

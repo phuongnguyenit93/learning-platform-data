@@ -1,258 +1,258 @@
-# Deny by default
+# Deny by Default
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích nguyên tắc deny by default; xác định nơi cần áp dụng mặc định từ chối trong network, identity, application, data, cloud và container; thiết kế allow rule có scope rõ ràng; quản lý exception có owner và thời hạn; đồng thời triển khai policy an toàn qua test, staged rollout và monitoring. Bạn cũng sẽ biết cách tránh các lỗi thường gặp như wildcard allow, implicit trust, policy shadowing, fail-open và exception tồn tại vô thời hạn.
+After this lesson, you can explain the deny by default principle; identify where default-deny controls should be applied across network, identity, application, data, cloud, and container layers; design allow rules with clear scope; manage exceptions with owners and expiration dates; and deploy policies safely through testing, staged rollout, and monitoring. You will also know how to avoid common mistakes such as wildcard allows, implicit trust, policy shadowing, fail-open behavior, and indefinite exceptions.
 
-## 1. Deny by default là gì?
+## 1. What Is Deny by Default?
 
-**Deny by default** (mặc định từ chối) là nguyên tắc thiết kế trong đó một request, kết nối, hành động hoặc quyền truy cập bị từ chối nếu không có rule rõ ràng cho phép nó.
+**Deny by default** is a design principle in which a request, connection, action, or access attempt is denied unless an explicit rule permits it.
 
-Thay vì giả định mọi thứ được phép trừ khi bị chặn, hệ thống bắt đầu từ trạng thái không có quyền. Một hành động chỉ được thực hiện khi policy xác nhận actor, resource, operation và context đáp ứng điều kiện.
+Instead of assuming everything is permitted unless blocked, the system starts from a state of zero permissions. An action is executed only when policy confirms that the actor, resource, operation, and context satisfy the conditions.
 
-Ví dụ:
+Examples:
 
-- Firewall chặn mọi inbound traffic, sau đó chỉ mở listener cần thiết.
-- Service chỉ cho phép workload identity cụ thể gọi API.
-- API route yêu cầu authentication và authorization rõ ràng.
-- Database query chỉ trả row thuộc tenant được xác minh.
-- Kubernetes NetworkPolicy chặn traffic giữa các pod trừ các flow được khai báo.
-- Cloud IAM chỉ cấp action trên resource cần thiết.
-- Object storage không public trừ object hoặc access path được phê duyệt.
-- CI/CD pipeline chỉ cho phép deploy từ branch, artifact và identity đáp ứng policy.
+- Firewalls block all inbound traffic, then open only required listeners.
+- Services allow only specific workload identities to call APIs.
+- API routes require explicit authentication and authorization.
+- Database queries return only rows belonging to a verified tenant.
+- Kubernetes NetworkPolicies block traffic between pods except for declared flows.
+- Cloud IAM grants only required actions on specific resources.
+- Object storage is not public except for approved objects or access paths.
+- CI/CD pipelines allow deployments only from branches, artifacts, and identities that meet policy.
 
-Deny by default không có nghĩa chặn mọi hoạt động vô điều kiện. Nó yêu cầu mỗi quyền được mở phải có mục đích, scope, owner và bằng chứng kiểm tra.
+Deny by default does not mean blocking all activity unconditionally. It requires every opened permission to have a purpose, scope, owner, and verification evidence.
 
-## 2. Vì sao cần mặc định từ chối?
+## 2. Why Is Deny by Default Needed?
 
-Hệ thống thay đổi liên tục: route mới, service mới, tenant mới, port mới, plugin mới hoặc identity mới có thể xuất hiện. Nếu mặc định allow, mỗi thành phần mới có thể tự động mở thêm đường truy cập mà không cần review.
+Systems change continuously: new routes, new services, new tenants, new ports, new plugins, or new identities can appear. If the default is allow, each new component may automatically open additional access paths without review.
 
-Deny by default giúp:
+Deny by default helps:
 
-- Giảm quyền truy cập vô tình do cấu hình thiếu hoặc sai.
-- Ngăn route, port, API method hoặc resource mới được expose ngoài ý muốn.
-- Giới hạn lateral movement khi một workload bị compromise.
-- Giảm blast radius của credential hoặc service identity bị lộ.
-- Bảo vệ tenant boundary và object ownership.
-- Làm rõ các luồng giao tiếp hợp lệ giữa service.
-- Phát hiện dependency mới khi traffic bị từ chối.
-- Tạo policy dễ audit và review theo thay đổi.
+- Reduce accidental access caused by missing or misconfigured settings.
+- Prevent new routes, ports, API methods, or resources from being unintentionally exposed.
+- Limit lateral movement when a workload is compromised.
+- Reduce the blast radius of exposed credentials or service identities.
+- Protect tenant boundaries and object ownership.
+- Clarify legitimate communication flows between services.
+- Discover new dependencies when traffic is denied.
+- Produce policies that are easier to audit and review per change.
 
-Một allow rule rõ ràng giúp trả lời ai được gọi gì, trên resource nào, từ đâu, trong thời gian nào và vì lý do gì. Nếu hệ thống không thể xác định điều đó, request cần bị từ chối hoặc đưa vào quy trình exception.
+An explicit allow rule helps answer who can call what, on which resource, from where, during what timeframe, and for what reason. If the system cannot determine this, the request should be denied or routed through an exception process.
 
-## 3. Deny by default và least privilege
+## 3. Deny by Default and Least Privilege
 
-Hai nguyên tắc bổ trợ nhau:
+The two principles complement each other:
 
-- **Deny by default:** không có quyền nếu chưa được cấp rõ ràng.
-- **Least privilege:** khi cấp quyền, chỉ cấp mức tối thiểu cần thiết.
+- **Deny by default:** no permission unless explicitly granted.
+- **Least privilege:** when granting permission, grant only the minimum necessary.
 
-Ví dụ, một worker cần đọc object trong bucket import của tenant hiện tại. Deny by default chặn mọi bucket access chưa khai báo; least privilege giới hạn worker vào prefix, action và tenant cần thiết. Chỉ bật một rule `storage:*` cho toàn account sẽ không đáp ứng least privilege dù policy đã explicit.
+For example, a worker needs to read objects in the current tenant's import bucket. Deny by default blocks all undeclared bucket access; least privilege restricts the worker to the required prefix, actions, and tenant. Enabling a `storage:*` rule for the entire account would not satisfy least privilege even though the policy is explicit.
 
-Đối với identity, network và data access, cần xác định scope theo:
+For identity, network, and data access, define scope by:
 
-- Principal hoặc source identity.
-- Resource/service đích.
-- Action hoặc protocol.
+- Principal or source identity.
+- Target resource/service.
+- Action or protocol.
 - Tenant/environment/account.
-- Context như MFA, network zone hoặc thời gian.
-- Thời hạn và điều kiện thu hồi.
+- Context such as MFA, network zone, or time.
+- Expiration and revocation conditions.
 
-## 4. Phạm vi áp dụng
+## 4. Scope of Application
 
-Deny by default cần được áp dụng ở nhiều lớp, vì một lớp có thể bị bypass hoặc cấu hình sai.
+Deny by default must be applied across multiple layers, because any single layer can be bypassed or misconfigured.
 
-| Lớp | Mặc định từ chối | Allow rule ví dụ |
+| Layer | Default Deny | Example Allow Rule |
 |---|---|---|
-| Network ingress | Không nhận kết nối mới | HTTPS từ load balancer được duyệt |
-| Network egress | Không gọi đích tùy ý | DNS, IdP và API partner cần thiết |
-| Identity/IAM | Không có permission | Role đọc đúng bucket hoặc queue |
-| Application route | Route protected từ chối anonymous | User có scope gọi operation cụ thể |
-| Object/data | Không đọc/sửa object ngoài quyền | Owner/member truy cập resource đúng tenant |
-| Storage | Không public access | Service identity đọc prefix cụ thể |
-| Container/cluster | Pod không tự giao tiếp mọi namespace | Service A gọi Service B trên port cần thiết |
-| CI/CD | Không deploy từ nguồn không tin cậy | Protected branch và artifact đã verify |
-| Admin/operations | Không có privileged session | JIT access có approval và expiry |
+| Network ingress | Accept no new connections | HTTPS from approved load balancer |
+| Network egress | Do not call arbitrary destinations | Required DNS, IdP, and partner APIs |
+| Identity/IAM | No permissions | Role reading a specific bucket or queue |
+| Application route | Protected routes deny anonymous requests | User with scope calling a specific operation |
+| Object/data | Do not read/modify out-of-scope objects | Owner/member accessing resource in the right tenant |
+| Storage | No public access | Service identity reading a specific prefix |
+| Container/cluster | Pods do not freely communicate across all namespaces | Service A calling Service B on required port |
+| CI/CD | Do not deploy from untrusted sources | Protected branch and verified artifact |
+| Admin/operations | No standing privileged sessions | JIT access with approval and expiry |
 
-Không chỉ áp dụng ở perimeter. Một request đã đi qua gateway vẫn cần authorization tại service nhận và data layer.
+Do not apply this only at the perimeter. A request that passes through a gateway still needs authorization at the receiving service and data layer.
 
-## 5. Deny by default trong network
+## 5. Deny by Default in Networking
 
-Network policy kiểm soát ai có thể kết nối tới listener và service.
+Network policies control who can connect to listeners and services.
 
 ### 5.1. Inbound
 
-Mặc định chặn inbound connection mới, sau đó mở đúng listener cần thiết:
+Block new inbound connections by default, then open only the required listeners:
 
-- Source range hoặc security group cụ thể.
-- Destination IP/service và port cụ thể.
-- Protocol cần thiết.
-- Environment và trust zone phù hợp.
-- Stateful return traffic theo semantics của firewall.
+- Specific source ranges or security groups.
+- Specific destination IP/service and port.
+- Required protocol.
+- Appropriate environment and trust zone.
+- Stateful return traffic according to firewall semantics.
 
-Không mở `0.0.0.0/0` hoặc toàn bộ internal CIDR chỉ vì một service không hoạt động. Xác định flow cần thiết từ dependency inventory và log, rồi tạo rule hẹp.
+Do not open `0.0.0.0/0` or an entire internal CIDR simply because a service is not working. Identify required flows from dependency inventories and logs, then create narrow rules.
 
 ### 5.2. Outbound
 
-Egress thường bị bỏ ngỏ vì ứng dụng cần gọi nhiều dependency. Tuy nhiên, egress unrestricted có thể cho phép workload bị compromise gọi command-and-control, metadata service hoặc exfiltrate data.
+Egress is often left open because applications call many dependencies. However, unrestricted egress can allow a compromised workload to reach command-and-control servers, metadata services, or exfiltrate data.
 
-Xác định:
+Identify:
 
-- DNS resolver và time service.
-- Identity provider/token endpoint.
-- Database, queue, object storage và internal API.
-- Third-party API và vendor endpoint.
-- Package/artifact registry trong build environment.
-- Telemetry/monitoring collector.
+- DNS resolvers and time services.
+- Identity provider/token endpoints.
+- Databases, queues, object storage, and internal APIs.
+- Third-party APIs and vendor endpoints.
+- Package/artifact registries in build environments.
+- Telemetry/monitoring collectors.
 
-Cho phép destination, port và protocol cần thiết. Với domain-based allowlist, cần đánh giá DNS rebinding, wildcard domain, proxy bypass và destination IP thay đổi.
+Allow only required destinations, ports, and protocols. For domain-based allowlists, evaluate DNS rebinding, wildcard domains, proxy bypasses, and changing destination IPs.
 
-### 5.3. Rule ordering và implicit allow
+### 5.3. Rule ordering and implicit allow
 
-Một firewall có thể có rule ưu tiên, default action hoặc stateful behavior. Review toàn bộ effective policy để phát hiện rule broad allow che phủ rule deny hoặc rule mới không bao giờ được áp dụng. Xác minh cả security group, network ACL, route table, load balancer và host firewall.
+A firewall may have rule priorities, default actions, or stateful behavior. Review the entire effective policy to detect broad allow rules shadowing deny rules or new rules that never apply. Verify security groups, network ACLs, route tables, load balancers, and host firewalls alike.
 
-## 6. Deny by default trong identity và IAM
+## 6. Deny by Default in Identity and IAM
 
-Identity policy cần từ chối action không được cấp rõ ràng.
+Identity policies must deny actions not explicitly granted.
 
-Nguyên tắc:
+Principles:
 
-- Không cấp quyền chỉ dựa trên việc principal nằm trong network nội bộ.
-- Tách human identity, workload identity và service identity.
-- Cấp permission theo resource/action thay vì wildcard rộng.
-- Dùng role theo nhiệm vụ và thời hạn.
-- Hạn chế assume-role/delegation và cross-account trust.
-- Tách quyền read, write, delete, export, admin và deploy.
-- Yêu cầu MFA/step-up cho privileged action.
-- Thu hồi quyền khi user, service hoặc tenant hết nhu cầu.
+- Do not grant permissions solely because a principal is inside an internal network.
+- Separate human identities, workload identities, and service identities.
+- Grant permissions by specific resource/action rather than broad wildcards.
+- Use task-based and time-bound roles.
+- Restrict assume-role/delegation and cross-account trusts.
+- Separate read, write, delete, export, admin, and deploy permissions.
+- Require MFA/step-up for privileged actions.
+- Revoke permissions when a user, service, or tenant no longer needs them.
 
 ### 6.1. Policy evaluation
 
-Hiểu rõ semantics của policy engine: explicit deny, explicit allow, implicit deny, inheritance, resource policy và organization-level guardrail. Một explicit allow ở policy này có thể bị explicit deny ở policy khác; thứ tự và precedence cần được kiểm tra theo nền tảng.
+Understand the policy engine's semantics: explicit deny, explicit allow, implicit deny, inheritance, resource policies, and organization-level guardrails. An explicit allow in one policy can be overridden by an explicit deny in another; ordering and precedence must be verified per platform.
 
-Không giả định mọi policy engine xử lý deny/allow giống nhau. Dùng test cases và policy simulator của nền tảng nếu có.
+Do not assume all policy engines process deny/allow identically. Use test cases and the platform's policy simulator if available.
 
-### 6.2. Wildcard và privilege expansion
+### 6.2. Wildcards and privilege expansion
 
-Các pattern như `*`, `resource=*`, `principal=*` hoặc broad action group có thể mở rộng quyền ngoài ý định. Nếu cần wildcard, giới hạn theo resource prefix, condition, account, tenant hoặc tag; ghi lý do và owner.
+Patterns like `*`, `resource=*`, `principal=*`, or broad action groups can expand permissions unintentionally. If wildcards are needed, constrain them by resource prefix, conditions, account, tenant, or tag; record the justification and owner.
 
 ### 6.3. Break-glass
 
-Emergency access là exception có kiểm soát, không phải bypass vô thời hạn. Yêu cầu approval hoặc quy trình incident, MFA, thời hạn ngắn, audit độc lập và hậu kiểm. Credential break-glass cần lưu trữ an toàn và kiểm tra định kỳ.
+Emergency access is a controlled exception, not an indefinite bypass. Require approval or an incident process, MFA, short duration, independent auditing, and post-incident review. Break-glass credentials must be stored securely and tested periodically.
 
-## 7. Deny by default trong application và API
+## 7. Deny by Default in Applications and APIs
 
-Route mới nên bị từ chối cho tới khi khai báo access class và policy.
+New routes should be denied until an access class and policy are declared.
 
-Thiết kế:
+Design:
 
-- Router group protected yêu cầu authentication middleware.
-- Public route được khai báo rõ trong allowlist.
-- Route không có policy hoặc metadata không hợp lệ bị từ chối.
-- Authorization kiểm tra action, object, field và tenant.
-- Method không được hỗ trợ bị từ chối.
-- Fallback route không được biến request lạ thành public handler.
-- Internal API cũng yêu cầu workload identity và permission.
-- Debug/admin endpoint có policy riêng.
+- Protected router groups require authentication middleware.
+- Public routes are explicitly declared in an allowlist.
+- Routes lacking policy or with invalid metadata are rejected.
+- Authorization checks action, object, field, and tenant.
+- Unsupported HTTP methods are rejected.
+- Fallback routes must not turn unknown requests into public handlers.
+- Internal APIs also require workload identity and permissions.
+- Debug/admin endpoints have separate policies.
 
-Không chỉ kiểm tra login. Một principal đã xác thực vẫn cần quyền trên resource cụ thể.
+Do not check login alone. An authenticated principal still requires permission on the specific resource.
 
 ### 7.1. Fail closed
 
-Nếu authentication service, policy engine hoặc dependency cần thiết không khả dụng, route nhạy cảm không được tự động cho qua. Có thể trả lỗi tạm thời hoặc fallback đến một policy service dự phòng đã được xác minh. Không chuyển lỗi thành anonymous allow.
+If the authentication service, policy engine, or a required dependency is unavailable, sensitive routes must not automatically allow requests through. Return a temporary error or fail over to a verified backup policy service. Never turn an error into an anonymous allow.
 
-### 7.2. Public endpoint
+### 7.2. Public endpoints
 
-Public endpoint cần có lý do rõ ràng, data scope tối thiểu, rate limit và owner. Health check công khai chỉ nên trả trạng thái cần thiết. Public không có nghĩa không cần input validation hoặc abuse control.
+Public endpoints need clear justification, minimal data scope, rate limits, and an owner. Public health checks should return only necessary status information. Public does not mean no input validation or abuse controls are needed.
 
-## 8. Deny by default trong data access
+## 8. Deny by Default in Data Access
 
-Data layer phải giới hạn record, field và operation theo principal đã xác minh.
+The data layer must restrict records, fields, and operations according to the verified principal.
 
-Kiểm soát:
+Controls:
 
-- Query có tenant predicate hoặc row-level security phù hợp.
-- Object ID không thay thế ownership check.
-- DTO/field allowlist cho update.
-- Export và bulk operation có permission riêng.
-- Cache key phân vùng theo tenant/principal/access scope.
-- File/object storage chỉ cho phép identity và prefix cần thiết.
-- Search query, aggregation và report enforce tenant filter server-side.
-- Backup và restore có role riêng.
+- Queries include tenant predicates or appropriate row-level security.
+- Object IDs do not replace ownership checks.
+- DTO/field allowlists for updates.
+- Export and bulk operations have separate permissions.
+- Cache keys are partitioned by tenant/principal/access scope.
+- File/object storage allows only necessary identities and prefixes.
+- Search queries, aggregations, and reports enforce tenant filters server-side.
+- Backups and restores have separate roles.
 
-Không dùng UI filter hoặc client-supplied tenant ID làm ranh giới bảo mật. Data access cần được enforce ở server/database/storage.
+Do not use UI filters or client-supplied tenant IDs as security boundaries. Data access must be enforced at the server/database/storage layer.
 
-## 9. Deny by default trong Kubernetes và container
+## 9. Deny by Default in Kubernetes and Containers
 
-Kubernetes có nhiều lớp policy:
+Kubernetes has multiple policy layers:
 
-- NetworkPolicy cho ingress/egress giữa pod.
-- RBAC cho API resource/verb/namespace.
-- Pod Security Standards/admission policy cho workload configuration.
-- Service account và workload identity.
-- Admission control cho image registry, signature, privilege và securityContext.
-- Secret access và volume mount policy.
+- NetworkPolicy for ingress/egress between pods.
+- RBAC for API resources/verbs/namespaces.
+- Pod Security Standards/admission policies for workload configuration.
+- Service accounts and workload identities.
+- Admission control for image registries, signatures, privileges, and `securityContext`.
+- Secret access and volume mount policies.
 
-Biện pháp:
+Measures:
 
-- Namespace không có traffic mặc định ngoài flow cần thiết khi CNI hỗ trợ NetworkPolicy.
-- Service account riêng cho workload, tránh token automount nếu không cần.
-- RBAC chỉ cấp verbs/resources cụ thể.
-- Không cho mọi developer quyền `pods/exec`, `secrets`, `roles` hoặc `cluster-admin`.
-- Chặn privileged container, hostPath, hostNetwork và hostPID ngoài exception.
-- Chỉ cho phép image từ registry được duyệt và digest/signature phù hợp.
-- Admission policy từ chối manifest thiếu security context bắt buộc.
+- Namespaces have no default traffic beyond required flows when the CNI supports NetworkPolicy.
+- Dedicated service accounts per workload; avoid token automounting if unneeded.
+- RBAC grants only specific verbs/resources.
+- Do not grant all developers `pods/exec`, `secrets`, `roles`, or `cluster-admin`.
+- Block privileged containers, `hostPath`, `hostNetwork`, and `hostPID` outside exceptions.
+- Allow only images from approved registries with appropriate digests/signatures.
+- Admission policies reject manifests lacking mandatory security contexts.
 
-Lưu ý: NetworkPolicy semantics phụ thuộc CNI và default behavior. Cần xác minh enforcement thực tế; policy object tồn tại không chứng minh traffic đã bị chặn.
+Note: NetworkPolicy semantics depend on the CNI and default behavior. Verify actual enforcement; the existence of a policy object does not prove traffic is blocked.
 
-## 10. Deny by default trong cloud resource
+## 10. Deny by Default in Cloud Resources
 
-Cloud environment có nhiều control plane và resource policy.
+Cloud environments contain multiple control planes and resource policies.
 
-Kiểm soát:
+Controls:
 
-- Public access block cho storage/database/service khi không cần public.
-- IAM permission boundary và organization policy.
-- Security group/firewall mặc định chặn ingress/egress không cần.
-- Private endpoint và service identity thay static key rộng.
-- Resource policy chỉ tin principal/account cần thiết.
-- KMS key policy giới hạn encrypt/decrypt/admin riêng.
-- Secret manager policy giới hạn read và rotation.
-- Cross-account trust có audience/condition và external ID khi phù hợp.
-- Audit cho policy change và public exposure.
+- Public access blocks for storage/databases/services when public exposure is not needed.
+- IAM permission boundaries and organization policies.
+- Security groups/firewalls blocking unnecessary ingress/egress by default.
+- Private endpoints and service identities instead of broad static keys.
+- Resource policies trusting only required principals/accounts.
+- KMS key policies separating encrypt/decrypt/admin permissions.
+- Secret manager policies restricting reads and rotation.
+- Cross-account trusts including audience/conditions and external IDs when appropriate.
+- Auditing for policy changes and public exposure.
 
-Không dựa vào một lớp “private” duy nhất. Public access có thể xuất hiện qua resource policy, CDN, signed URL, service endpoint hoặc role assumption.
+Do not rely on a single "private" setting. Public access can emerge through resource policies, CDNs, signed URLs, service endpoints, or role assumption.
 
-## 11. Deny by default trong CI/CD và supply chain
+## 11. Deny by Default in CI/CD and Supply Chain
 
-Pipeline cần từ chối source, artifact và deployment không đáp ứng trust policy.
+Pipelines must reject sources, artifacts, and deployments that do not satisfy trust policies.
 
-- Chỉ trigger privileged workflow từ protected branch/ref được phép.
-- Fork/untrusted pull request không nhận secret hoặc write token.
-- Runner chỉ có quyền cần thiết và được cô lập.
-- Dependency/action/image phải đến từ source được duyệt và pin version/digest.
-- Artifact cần provenance/signature theo policy.
-- Deploy chỉ nhận artifact đã verify và environment approval phù hợp.
-- Production credential chỉ cấp cho deploy identity được phép.
-- Không cho developer hoặc build job tự ý assume production admin role.
+- Trigger privileged workflows only from allowed protected branches/refs.
+- Forks/untrusted pull requests receive neither secrets nor write tokens.
+- Runners have only required permissions and are isolated.
+- Dependencies/actions/images must come from approved sources and pin versions/digests.
+- Artifacts require provenance/signatures per policy.
+- Deployments accept only verified artifacts and appropriate environment approvals.
+- Production credentials are issued only to authorized deploy identities.
+- Do not allow developers or build jobs to arbitrarily assume production admin roles.
 
-Một workflow không có explicit allow condition cần bị chặn trước khi tiếp cận secret hoặc production environment.
+A workflow without an explicit allow condition must be blocked before accessing secrets or production environments.
 
-## 12. Policy-as-code và rule design
+## 12. Policy-as-Code and Rule Design
 
-Policy-as-code giúp review và test default-deny behavior trong version control.
+Policy-as-code enables reviewing and testing default-deny behavior in version control.
 
-Một policy rule nên mô tả:
+A policy rule should describe:
 
 - Subject/principal.
 - Action/operation.
-- Resource và scope.
-- Context/condition.
-- Decision mặc định.
-- Owner, purpose và expiry nếu là exception.
-- Test cases allow và deny.
+- Resource and scope.
+- Context/conditions.
+- Default decision.
+- Owner, purpose, and expiry if it is an exception.
+- Allow and deny test cases.
 
-Ví dụ logic khái quát:
+Conceptual logic example:
 
 ```text
 default decision = DENY
@@ -264,209 +264,209 @@ ALLOW only when:
   AND environment is production
 ```
 
-Đây là pseudocode minh họa, không phải syntax của một policy engine cụ thể. Cần kiểm tra semantics thực tế và bảo đảm default deny được áp dụng ở điểm enforcement.
+This is illustrative pseudocode, not the syntax of a specific policy engine. Verify actual semantics and ensure default deny is enforced at the enforcement point.
 
-### 12.1. Explicit deny và implicit deny
+### 12.1. Explicit deny and implicit deny
 
-Implicit deny xảy ra khi không có allow rule phù hợp. Explicit deny là rule từ chối rõ ràng. Một số nền tảng cho explicit deny precedence cao hơn allow; nền tảng khác có semantics riêng. Ghi rõ precedence, inheritance và policy combination để tránh kết quả ngoài dự kiến.
+Implicit deny occurs when no allow rule matches. Explicit deny is an explicit refusal rule. Some platforms give explicit deny higher precedence than allow; others have distinct semantics. Document precedence, inheritance, and policy combination to avoid unexpected outcomes.
 
 ### 12.2. Rule scope
 
-Rule quá rộng làm mất ý nghĩa của default deny. Dùng resource tag/ARN/path cụ thể, namespace, tenant, action và condition. Tránh exception `allow all` để giải quyết một lỗi tích hợp hẹp.
+Overly broad rules defeat default deny. Use specific resource tags/ARNs/paths, namespaces, tenants, actions, and conditions. Avoid `allow all` exceptions to resolve a narrow integration issue.
 
-## 13. Exception và allowlist
+## 13. Exceptions and Allowlists
 
-Một số flow cần quyền đặc biệt. Exception phải được kiểm soát và có thể thu hồi.
+Some flows require special permissions. Exceptions must be controlled and revocable.
 
-Exception record nên có:
+An exception record should include:
 
-- Owner và approver.
+- Owner and approver.
 - Business/technical purpose.
-- Principal, source, destination, action và resource.
+- Principal, source, destination, action, and resource.
 - Environment/tenant scope.
-- Control bù trừ.
-- Ngày bắt đầu và expiry.
-- Logging/monitoring yêu cầu.
-- Kế hoạch loại bỏ hoặc review lại.
+- Compensating controls.
+- Start date and expiry.
+- Required logging/monitoring.
+- Plan for removal or re-review.
 
-Nguyên tắc:
+Principles:
 
-- Không tạo exception wildcard nếu có thể giới hạn.
-- Không dùng shared credential không owner.
-- Tự động hết hạn khi có thể.
-- Review exception định kỳ.
-- Ghi audit khi exception được tạo, sửa hoặc gia hạn.
-- Từ chối request nếu exception đã hết hạn hoặc không xác định được owner.
+- Do not create wildcard exceptions if they can be scoped.
+- Do not use shared credentials without an owner.
+- Auto-expire whenever possible.
+- Review exceptions periodically.
+- Log audit events when exceptions are created, modified, or renewed.
+- Deny requests if an exception has expired or lacks an identifiable owner.
 
-## 14. Rollout an toàn và tránh gián đoạn
+## 14. Safe Rollout and Avoiding Disruption
 
-Chuyển sang default deny có thể làm gián đoạn dependency hợp lệ nếu inventory chưa đầy đủ.
+Transitioning to default deny can disrupt legitimate dependencies if the inventory is incomplete.
 
-Quy trình rollout:
+Rollout process:
 
-1. Inventory flow và owner.
-2. Thu thập telemetry hiện trạng trong khoảng thời gian đủ đại diện.
-3. Tạo allowlist ban đầu từ dependency đã xác minh.
-4. Chạy policy ở audit/shadow mode nếu nền tảng hỗ trợ.
-5. So sánh denied candidate với business flow và xác nhận owner.
-6. Triển khai canary theo service/namespace/account.
-7. Theo dõi error, latency, queue backlog và business metric.
-8. Mở rộng dần sau khi test pass.
-9. Có rollback plan và người chịu trách nhiệm.
-10. Chuyển sang enforcement đầy đủ và tiếp tục review exception.
+1. Inventory flows and owners.
+2. Collect baseline telemetry over a representative period.
+3. Build an initial allowlist from verified dependencies.
+4. Run policies in audit/shadow mode if supported by the platform.
+5. Compare denied candidates against business flows and confirm with owners.
+6. Roll out as a canary by service/namespace/account.
+7. Monitor errors, latency, queue backlogs, and business metrics.
+8. Expand gradually after tests pass.
+9. Maintain a rollback plan and accountable owner.
+10. Switch to full enforcement and continue reviewing exceptions.
 
-Không để shadow mode trở thành trạng thái vĩnh viễn. Đặt deadline, metric và owner cho thời điểm bật enforcement.
+Do not let shadow mode become a permanent state. Set a deadline, metrics, and owner for turning on enforcement.
 
-## 15. Dependency discovery trước khi deny
+## 15. Dependency Discovery Before Denying
 
-Nguồn dữ liệu để tìm flow hợp lệ:
+Data sources for identifying legitimate flows:
 
-- Application trace và service map.
-- Network flow log và firewall log.
-- DNS query log và egress telemetry.
-- API gateway/access log.
-- IAM access analyzer hoặc policy simulation.
-- Kubernetes service graph và CNI telemetry.
-- Queue/topic producer-consumer inventory.
-- CI/CD workflow, artifact registry và deployment record.
-- Owner confirmation và architecture decision record.
+- Application traces and service maps.
+- Network flow logs and firewall logs.
+- DNS query logs and egress telemetry.
+- API gateway/access logs.
+- IAM access analyzers or policy simulation.
+- Kubernetes service graphs and CNI telemetry.
+- Queue/topic producer-consumer inventories.
+- CI/CD workflows, artifact registries, and deployment records.
+- Owner confirmations and architecture decision records.
 
-Telemetry có thể không bao phủ flow hiếm, batch theo lịch, DR hoặc incident workflow. Kết hợp log với config/code và owner review; không tự động allow mọi flow từng được quan sát.
+Telemetry may miss rare flows, scheduled batch jobs, DR, or incident workflows. Combine logs with config/code and owner reviews; do not automatically allow every flow ever observed.
 
-## 16. Failure mode và fail-open risk
+## 16. Failure Modes and Fail-Open Risks
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-- Policy service timeout khiến application bỏ qua authorization.
-- Firewall/controller mất kết nối và giữ rule allow rộng.
-- Empty allowlist bị diễn giải thành “allow all”.
-- Policy parse error khiến rule không được load nhưng service vẫn chạy.
-- Cache policy cũ tiếp tục được dùng sau revoke.
-- Default route hoặc fallback handler bypass enforcement.
-- NetworkPolicy không được CNI hỗ trợ hoặc selector sai.
-- Emergency override không tự hết hạn.
-- Rollback deploy khôi phục config debug/allow cũ.
+- Policy service timeout causes the application to skip authorization.
+- Firewall/controller loses connection and retains overly broad allow rules.
+- Empty allowlist is interpreted as "allow all."
+- Policy parse error leaves rules unloaded while the service keeps running.
+- Stale cached policies continue to be used after revocation.
+- Default routes or fallback handlers bypass enforcement.
+- NetworkPolicy is unsupported by the CNI or uses wrong selectors.
+- Emergency overrides do not auto-expire.
+- Deployment rollback restores old debug/allow configurations.
 
-Thiết kế fail closed cho thao tác nhạy cảm. Nếu availability yêu cầu degraded mode, định nghĩa rõ endpoint/action nào được phép và giới hạn dữ liệu/quyền; không dùng một fallback chung cho mọi route.
+Design sensitive operations to fail closed. If availability requires a degraded mode, explicitly define which endpoints/actions are permitted and restrict data/permissions; do not use a single catch-all fallback for every route.
 
-## 17. Deny by default và service discovery
+## 17. Deny by Default and Service Discovery
 
-Service discovery giúp workload tìm endpoint động nhưng không nên tự động cấp quyền giao tiếp.
+Service discovery helps workloads locate dynamic endpoints, but it should not automatically grant communication permissions.
 
-- Registration trong service catalog không đồng nghĩa caller được phép gọi.
-- DNS resolution không xác thực service identity.
-- Service mesh cần authorization policy ngoài mTLS nếu cần kiểm soát operation.
-- New service cần owner, identity và explicit communication rule.
-- Endpoint thay đổi IP không được làm mất identity/policy binding.
-- Stale service record cần expiry và cleanup.
+- Registration in a service catalog does not mean callers are permitted to invoke it.
+- DNS resolution does not authenticate service identity.
+- Service meshes need authorization policies in addition to mTLS when operation-level control is required.
+- New services need an owner, identity, and explicit communication rules.
+- Endpoint IP changes must not break identity/policy bindings.
+- Stale service records need expiration and cleanup.
 
-## 18. Monitoring và audit
+## 18. Monitoring and Auditing
 
-Theo dõi:
+Monitor:
 
-- Denied request theo source, destination, principal, action và reason.
-- Tăng đột biến deny sau deploy hoặc policy change.
-- Explicit allow mới, wildcard và exception được tạo/gia hạn.
-- Public listener, route hoặc storage policy mới.
-- IAM permission expansion và cross-account trust change.
-- NetworkPolicy/firewall rule bị xóa hoặc chuyển sang allow rộng.
-- Policy engine lỗi, fallback và stale cache use.
-- Kubernetes exec/RBAC và admission policy violation.
-- CI/CD deploy attempt từ source/artifact không được phép.
+- Denied requests by source, destination, principal, action, and reason.
+- Spikes in denies after deployments or policy changes.
+- New explicit allows, wildcards, and created/renewed exceptions.
+- New public listeners, routes, or storage policies.
+- IAM permission expansions and cross-account trust changes.
+- NetworkPolicy/firewall rules deleted or changed to broad allows.
+- Policy engine errors, fallbacks, and stale cache usage.
+- Kubernetes exec/RBAC and admission policy violations.
+- CI/CD deployment attempts from unauthorized sources/artifacts.
 
-Log cần đủ context để điều tra nhưng không lưu token, secret hoặc payload nhạy cảm. Phân biệt denied request dự kiến với policy breakage bằng owner, route và release context.
+Logs need enough context for investigation without storing tokens, secrets, or sensitive payloads. Distinguish expected denied requests from policy breakage using owner, route, and release context.
 
-## 19. Kiểm thử deny by default có kiểm soát
+## 19. Controlled Testing of Deny by Default
 
-Kiểm thử cần xác định environment, policy layer, principal, source/destination, action và side effect. Dùng test identity và synthetic resource; tránh thay đổi firewall/IAM production ngoài change process.
+Testing must specify the environment, policy layer, principal, source/destination, action, and side effects. Use test identities and synthetic resources; avoid modifying production firewalls/IAM outside the change process.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. **Xác nhận scope:** liệt kê network, IAM, API, database, cluster, cloud và CI/CD policy.
-2. **Kiểm tra baseline:** xác định default action và precedence thực tế.
-3. **Kiểm tra no-rule case:** request không có allow rule phải bị từ chối.
-4. **Kiểm tra explicit allow:** flow được duyệt hoạt động đúng scope.
-5. **Kiểm tra overbroad:** wildcard, source range rộng và action ngoài allowlist bị phát hiện.
-6. **Kiểm tra identity:** principal sai hoặc thiếu permission bị từ chối.
-7. **Kiểm tra resource/tenant:** quyền ở tenant A không cho phép truy cập tenant B.
-8. **Kiểm tra fail closed:** policy service/agent lỗi trong test không làm request nhạy cảm được cho qua.
-9. **Kiểm tra exception:** expiry, owner, approval và audit được enforcement.
-10. **Kiểm tra rollback:** config rollback không mở lại rule đã bị thu hồi.
-11. **Kiểm tra observability:** denied decision và reason code được ghi an toàn.
-12. **Retest:** xác minh enforcement sau rollout ở mọi layer liên quan.
+1. **Confirm scope:** list network, IAM, API, database, cluster, cloud, and CI/CD policies.
+2. **Verify baseline:** determine actual default actions and precedence.
+3. **Test no-rule case:** requests without an allow rule must be denied.
+4. **Test explicit allow:** approved flows operate within their scope.
+5. **Test overbroad rules:** wildcards, wide source ranges, and out-of-allowlist actions are detected.
+6. **Test identity:** wrong principals or missing permissions are denied.
+7. **Test resource/tenant:** permissions in tenant A do not allow access to tenant B.
+8. **Test fail closed:** policy service/agent failures in test do not let sensitive requests pass.
+9. **Test exceptions:** expiry, owner, approval, and auditing are enforced.
+10. **Test rollback:** configuration rollback does not reopen revoked rules.
+11. **Test observability:** denied decisions and reason codes are logged safely.
+12. **Retest:** verify enforcement across all relevant layers after rollout.
 
-Không dùng lệnh phá hoại hoặc chặn toàn bộ production traffic để chứng minh default deny. Dùng canary service, test namespace, policy simulator và staged rollout.
+Do not use destructive commands or block all production traffic to prove default deny. Use canary services, test namespaces, policy simulators, and staged rollouts.
 
-## 20. Ghi nhận finding và ưu tiên xử lý
+## 20. Recording Findings and Prioritizing Remediation
 
-Một finding cần ghi policy layer, default action, principal, resource, action, exception, evidence, owner và tác động.
+A finding should document the policy layer, default action, principal, resource, action, exception, evidence, owner, and impact.
 
-| Phát hiện | Tác động có thể có | Hướng xử lý |
+| Finding | Potential Impact | Remediation |
 |---|---|---|
-| Default network allow | Service mới có thể nhận traffic ngoài ý muốn | Inbound/egress deny và allowlist flow |
-| API route không có auth metadata | Route mới thành public | Router default protected và explicit public list |
-| IAM wildcard | Privilege expansion và lateral movement | Scope action/resource và review role |
-| Database query thiếu tenant scope | Cross-tenant data access | Server-side tenant context/RLS |
-| Kubernetes namespace allow all | Pod pivot giữa workload | Default-deny NetworkPolicy và RBAC hẹp |
-| Cache/policy outage fail open | Authorization bypass khi dependency lỗi | Fail closed hoặc fallback PDP được kiểm soát |
-| Exception không expiry | Quyền tạm thời tồn tại vĩnh viễn | Owner, approval, TTL và auto-revoke |
-| CI deploy từ untrusted ref | Artifact không tin cậy vào production | Protected ref, provenance và deploy gate |
+| Default network allow | New services may receive unintended traffic | Inbound/egress deny and flow allowlists |
+| API route missing auth metadata | New route becomes public | Protected default router and explicit public list |
+| IAM wildcard | Privilege expansion and lateral movement | Scope actions/resources and review roles |
+| Database query missing tenant scope | Cross-tenant data access | Server-side tenant context/RLS |
+| Kubernetes namespace allow all | Pod pivoting between workloads | Default-deny NetworkPolicy and narrow RBAC |
+| Cache/policy outage fails open | Authorization bypass during dependency failure | Fail closed or controlled fallback PDP |
+| Non-expiring exception | Temporary access becomes permanent | Owner, approval, TTL, and auto-revoke |
+| CI deploy from untrusted ref | Untrusted artifacts reach production | Protected refs, provenance, and deploy gates |
 
-Ưu tiên theo exposure, quyền, asset, tenant scope và khả năng pivot. Một allow rộng trên shared identity hoặc network control plane có thể ảnh hưởng nhiều service và cần xử lý sớm.
+Prioritize based on exposure, privileges, assets, tenant scope, and pivot potential. A broad allow on a shared identity or network control plane can impact many services and requires early remediation.
 
-## 21. Ví dụ: default-deny cho một nền tảng SaaS
+## 21. Example: Default-Deny for a SaaS Platform
 
-Một nền tảng SaaS có public API gateway, nhiều service trong Kubernetes, shared database và worker xử lý queue. Trước đây namespace mới mặc định có thể gọi nhiều service nội bộ; API route mới chỉ cần được đăng ký là có thể truy cập; một số service account có quyền rộng.
+A SaaS platform has a public API gateway, multiple services in Kubernetes, a shared database, and queue workers. Previously, new namespaces could call many internal services by default; new API routes became accessible simply upon registration; and some service accounts had broad permissions.
 
-Nhóm triển khai:
+The team implements:
 
-- Router application mặc định yêu cầu authentication; public route được khai báo riêng.
-- Service identity riêng cho từng workload; permission gắn với operation và resource.
-- NetworkPolicy default-deny ingress/egress theo namespace, sau đó mở flow cần thiết.
-- Database repository luôn nhận tenant context từ server và enforce tenant predicate.
-- Queue producer/consumer có identity và topic permission riêng.
-- CI/CD chỉ deploy artifact có provenance từ protected pipeline.
-- Exception cho support/incident có ticket, approval, expiry và audit.
-- Policy test kiểm tra no-rule case và explicit allow.
-- Staged rollout theo namespace và theo dõi denied flow trước enforcement.
+- The application router requires authentication by default; public routes are declared separately.
+- Dedicated service identities per workload; permissions are tied to operations and resources.
+- Default-deny ingress/egress NetworkPolicies per namespace, then opening required flows.
+- Database repositories always receive server-side tenant context and enforce tenant predicates.
+- Queue producers/consumers have dedicated identities and topic permissions.
+- CI/CD deploys only artifacts with provenance from protected pipelines.
+- Support/incident exceptions require a ticket, approval, expiry, and audit.
+- Policy tests check both no-rule cases and explicit allows.
+- Staged rollout per namespace, monitoring denied flows before enforcement.
 
-Trong rollout, nhóm phát hiện một worker cần DNS, queue và object storage nhưng allowlist ban đầu thiếu DNS egress. Họ xác nhận dependency qua flow log và owner, thêm rule hẹp rồi tiếp tục canary. Một service khác gọi database trực tiếp mà không qua repository tenant filter; nhóm sửa data access trước khi mở flow. Sau rollout, request không có rule bị từ chối và flow hợp lệ tiếp tục hoạt động.
+During rollout, the team discovers a worker needs DNS, queue, and object storage, but the initial allowlist omitted DNS egress. They confirm the dependency via flow logs and the owner, add a narrow rule, and continue the canary. Another service queries the database directly without going through the repository tenant filter; the team fixes data access before opening the flow. After rollout, requests lacking a rule are denied while legitimate flows continue operating.
 
-## 22. Những hiểu lầm thường gặp
+## 22. Common Misconceptions
 
-- **“Deny by default là chặn mọi thứ.”** Nó yêu cầu allow rõ ràng cho flow hợp lệ.
-- **“Firewall deny là đủ.”** IAM, API, data và workload identity vẫn cần policy riêng.
-- **“Internal traffic được tin.”** Workload nội bộ có thể bị compromise hoặc dùng sai quyền.
-- **“Đã login thì được gọi mọi route.”** Authentication không thay authorization.
-- **“Wildcard tiết kiệm thời gian.”** Wildcard làm tăng blast radius và khó audit.
-- **“Không có log nghĩa không cần flow.”** Batch/DR/rare flow có thể không xuất hiện trong cửa sổ quan sát.
-- **“Shadow mode có thể giữ mãi.”** Cần deadline và chuyển sang enforcement.
-- **“Fail open giúp availability.”** Nó có thể biến outage thành authorization bypass.
-- **“NetworkPolicy object nghĩa traffic đã bị chặn.”** Cần CNI enforcement và test runtime.
-- **“Exception có thể để lại sau incident.”** Exception cần expiry và owner.
-- **“Deny cache hoặc policy cache luôn mới.”** Cần invalidation/version và stale window.
-- **“Default deny không cần monitoring.”** Denied flow giúp phát hiện dependency mới và policy breakage.
+- **"Deny by default means blocking everything."** It requires explicit allows for legitimate flows.
+- **"Firewall deny is enough."** IAM, APIs, data, and workload identities still require their own policies.
+- **"Internal traffic is trusted."** Internal workloads can be compromised or misuse privileges.
+- **"Logged-in users can call any route."** Authentication does not replace authorization.
+- **"Wildcards save time."** Wildcards expand the blast radius and complicate auditing.
+- **"No logs means the flow isn't needed."** Batch/DR/rare flows may not appear during the observation window.
+- **"Shadow mode can stay forever."** Set a deadline and transition to enforcement.
+- **"Fail open helps availability."** It can turn an outage into an authorization bypass.
+- **"A NetworkPolicy object means traffic is blocked."** CNI enforcement and runtime tests are required.
+- **"Exceptions can be left after an incident."** Exceptions need expirations and owners.
+- **"Deny or policy caches are always fresh."** Invalidation/versioning and stale windows are needed.
+- **"Default deny doesn't need monitoring."** Denied flows help uncover new dependencies and policy breakage.
 
-## 23. Checklist deny-by-default review
+## 23. Deny-by-Default Review Checklist
 
-- [ ] Mỗi lớp có default action rõ ràng và được xác minh ở runtime chưa?
-- [ ] Không có rule/route/role mới tự động được allow khi thiếu policy chưa?
-- [ ] Inbound và outbound network flow có allowlist theo source/destination/port không?
-- [ ] IAM/service identity có least privilege và không wildcard ngoài exception không?
-- [ ] Application route mặc định protected; public route được khai báo riêng chưa?
-- [ ] Object/field/tenant authorization được enforce ở data layer chưa?
-- [ ] Storage, cache, queue, search và export có scope rõ không?
-- [ ] Kubernetes NetworkPolicy, RBAC và admission control có default-deny phù hợp không?
-- [ ] Cloud resource policy chặn public/cross-account access ngoài mục đích không?
-- [ ] CI/CD từ chối untrusted source/artifact và yêu cầu provenance/approval không?
-- [ ] Policy precedence, inheritance và explicit/implicit deny đã được hiểu rõ chưa?
-- [ ] Exception có owner, reason, approval, scope, compensating control và expiry không?
-- [ ] Policy rollout có inventory, shadow/audit mode, canary và rollback plan không?
-- [ ] Fail closed được áp dụng cho thao tác nhạy cảm khi policy dependency lỗi không?
-- [ ] Denied request, policy change và wildcard được audit/monitor không?
-- [ ] Test bao phủ no-rule, explicit allow, wrong identity, cross-tenant và outage chưa?
-- [ ] Drift detection phát hiện allow rule mới hoặc default action bị thay đổi không?
+- [ ] Does each layer have an explicit default action verified at runtime?
+- [ ] Are new rules/routes/roles prevented from automatically being allowed when policy is missing?
+- [ ] Do inbound and outbound network flows have allowlists by source/destination/port?
+- [ ] Do IAM/service identities enforce least privilege with no wildcards outside exceptions?
+- [ ] Are application routes protected by default, with public routes explicitly declared?
+- [ ] Is object/field/tenant authorization enforced at the data layer?
+- [ ] Are storage, caches, queues, search, and exports clearly scoped?
+- [ ] Do Kubernetes NetworkPolicy, RBAC, and admission control apply appropriate default-deny?
+- [ ] Do cloud resource policies block unintended public/cross-account access?
+- [ ] Does CI/CD reject untrusted sources/artifacts and require provenance/approvals?
+- [ ] Are policy precedence, inheritance, and explicit/implicit deny clearly understood?
+- [ ] Do exceptions have an owner, reason, approval, scope, compensating controls, and expiry?
+- [ ] Does policy rollout include inventory, shadow/audit mode, canary, and a rollback plan?
+- [ ] Is fail-closed applied to sensitive operations when policy dependencies fail?
+- [ ] Are denied requests, policy changes, and wildcards audited/monitored?
+- [ ] Do tests cover no-rule, explicit allow, wrong identity, cross-tenant, and outage cases?
+- [ ] Does drift detection catch new allow rules or altered default actions?
 
-## Kết luận
+## Conclusion
 
-Deny by default tạo trạng thái an toàn khi hệ thống chưa có đủ thông tin để cho phép một hành động. Nguyên tắc này cần được áp dụng xuyên suốt network, identity, API, data, cloud, container và CI/CD; mỗi allow rule phải có principal, action, resource, context và owner rõ ràng. Khi kết hợp least privilege, exception có thời hạn, rollout có kiểm soát, fail-closed behavior và monitoring, tổ chức có thể giảm đường truy cập ngoài ý muốn mà vẫn duy trì các luồng nghiệp vụ cần thiết.
+Deny by default establishes a safe baseline when the system lacks sufficient information to permit an action. This principle must be applied across networking, identity, APIs, data, cloud, containers, and CI/CD; every allow rule must have an explicit principal, action, resource, context, and owner. Combined with least privilege, time-bound exceptions, controlled rollouts, fail-closed behavior, and monitoring, organizations can reduce unintended access paths while maintaining required business workflows.

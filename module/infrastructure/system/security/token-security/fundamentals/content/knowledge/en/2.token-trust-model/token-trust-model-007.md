@@ -1,46 +1,46 @@
-# Delegation và token đại diện cho ai?
+# Delegation and Who Does a Token Represent?
 
-Trong hệ thống dùng OAuth 2.0, OpenID Connect (OIDC) và API, một ứng dụng có thể truy cập dữ liệu **thay mặt người dùng**, hoặc truy cập bằng **quyền của chính ứng dụng**. Cả hai trường hợp đều có thể dùng access token, nhưng hai mô hình tin cậy hoàn toàn khác nhau. Nếu API chỉ thấy “token hợp lệ” rồi mặc định token đại diện cho người đang đăng nhập, hệ thống rất dễ cấp nhầm quyền.
+In systems using OAuth 2.0, OpenID Connect (OIDC), and APIs, an application can access data **on behalf of a user**, or access it using **the application's own permissions**. Both cases may use an access token, yet their trust models are completely different. If an API sees only a "valid token" and assumes the token represents a logged-in user, the system can easily grant unintended access.
 
-Hãy tưởng tượng Mai cho phép ứng dụng **ReportHub** đọc các hóa đơn của mình để lập báo cáo. Khi ReportHub gọi Invoice API, có ít nhất ba danh tính liên quan:
+Imagine Mai authorizes the **ReportHub** application to read her invoices to build reports. When ReportHub calls the Invoice API, at least three identities are involved:
 
-- **Mai**: người có dữ liệu và có thể cấp quyền để ứng dụng truy cập.
-- **ReportHub**: ứng dụng đang thực hiện yêu cầu.
-- **Invoice API**: tài nguyên nhận token và quyết định có trả hóa đơn hay không.
+- **Mai**: the person who owns the data and can grant permission for the app to access it.
+- **ReportHub**: the application making the request.
+- **Invoice API**: the resource receiving the token and deciding whether to return the invoices.
 
-**Delegation (ủy quyền thực hiện thay)** là việc một chủ thể cho phép một chủ thể khác thực hiện những hành động **có giới hạn**, theo chính sách đã định, thay mặt mình. Ủy quyền truy cập không đồng nghĩa chuyển giao toàn bộ danh tính, mật khẩu, hay mọi quyền của người dùng cho ứng dụng.
+**Delegation** is when one principal authorizes another principal to perform **bounded** actions, under a defined policy, on its behalf. Delegating access does not mean transferring the user's entire identity, password, or every privilege to the application.
 
-Mục tiêu của bài này là xác định **token đại diện cho chủ thể nào**, ai đang **thực sự sử dụng token**, quyền được **ủy quyền từ đâu**, và API cần kiểm tra gì để không nhầm **quyền của người dùng** với **quyền của ứng dụng/dịch vụ**.
+The objective of this lesson is to determine **which principal a token represents**, who is **actually using the token**, **where permissions are delegated from**, and what an API must check so it does not confuse **user permissions** with **application/service permissions**.
 
-## 1. Tách bốn câu hỏi trong mô hình tin cậy
+## 1. Separating Four Questions in the Trust Model
 
-Trước khi diễn giải một access token, hãy trả lời bốn câu hỏi độc lập:
+Before interpreting an access token, answer four independent questions:
 
-| Câu hỏi | Ý nghĩa | Ví dụ |
+| Question | Meaning | Example |
 |---|---|---|
-| **Ai phát hành token?** | Issuer / Authorization Server (AS) mà API cấu hình tin cậy | `https://auth.example.test` |
-| **Token mô tả chủ thể nào?** | Subject và các thuộc tính được AS khẳng định; có thể là người dùng **hoặc** client/service | `user:mai` |
-| **Ứng dụng nào được cấp token?** | OAuth client được AS cấp token; không nhất thiết là chủ thể của dữ liệu | `reporthub-web` |
-| **Token dành cho ai dùng và để làm gì?** | Audience, scope và chính sách truy cập tài nguyên | `invoice-api`, `invoice:read` |
+| **Who issued the token?** | Issuer / Authorization Server (AS) the API is configured to trust | `https://auth.example.test` |
+| **Which principal does the token describe?** | Subject and attributes asserted by the AS; can be a user **or** a client/service | `user:mai` |
+| **Which application was issued the token?** | OAuth client issued the token by the AS; not necessarily the data owner | `reporthub-web` |
+| **Who is the token for and what is it allowed to do?** | Audience, scopes, and resource access policy | `invoice-api`, `invoice:read` |
 
-Một câu hỏi thứ năm rất quan trọng là **ai đang cầm token tại thời điểm gọi API?** Với **bearer token**, bên nào có được token có thể thử sử dụng nó; nếu bị đánh cắp, token có thể bị dùng bởi kẻ tấn công. Bởi vậy, việc token có `sub=user:mai` **không tự chứng minh** HTTP request hiện tại do Mai trực tiếp gửi.
+A fifth critical question is **who is holding the token at the moment of the API call?** With a **bearer token**, whoever possesses the token can attempt to use it; if stolen, it can be used by an attacker. Therefore, a token containing `sub=user:mai` **does not by itself prove** that the current HTTP request was sent directly by Mai.
 
-Các vai trò cần phân biệt:
+Roles to distinguish:
 
-- **Resource owner**: chủ thể có quyền kiểm soát việc truy cập tài nguyên được bảo vệ. Trong nhiều ứng dụng là người dùng như Mai, nhưng không bắt buộc luôn là người.
-- **Client**: phần mềm xin và dùng access token, chẳng hạn ReportHub. Client có thể là ứng dụng di động, frontend, backend hoặc một dịch vụ tự động.
-- **Authorization Server (AS)**: phát hành token theo grant, chính sách, quyền đã cho phép và cách xác thực phù hợp.
-- **Resource Server (RS)**: API chứa dữ liệu và kiểm token lẫn quyền trên tài nguyên cụ thể.
-- **Subject**: chủ thể mà một token/claim mô tả. Ý nghĩa chi tiết phải được đọc theo **loại token** và **hợp đồng với issuer**.
-- **Actor**: bên hành động **thay mặt** subject, nếu cơ chế ủy quyền có biểu diễn vai trò này; không phải token nào cũng có actor claim.
+- **Resource owner**: the entity that controls access to a protected resource. In many apps this is a user like Mai, though not always a human.
+- **Client**: the software requesting and using the access token, such as ReportHub. A client can be a mobile app, frontend, backend, or automated service.
+- **Authorization Server (AS)**: issues tokens according to grants, policies, approved permissions, and appropriate authentication.
+- **Resource Server (RS)**: the API holding data and validating both the token and permissions on specific resources.
+- **Subject**: the principal a token/claim describes. Its exact meaning must be read per **token type** and **issuer contract**.
+- **Actor**: the party acting **on behalf of** the subject, if the delegation mechanism represents this role; not every token carries an actor claim.
 
-Trong các hệ thống đơn giản, subject và client đôi lúc có vẻ là một. Trong hệ thống có người dùng, đối tác, gateway và nhiều microservice, chúng thường **khác nhau**.
+In simple systems, the subject and client can sometimes appear identical. In systems with users, partners, gateways, and many microservices, they are usually **different**.
 
-## 2. Delegation diễn ra như thế nào trong OAuth 2.0?
+## 2. How Does Delegation Work in OAuth 2.0?
 
-OAuth 2.0 cung cấp cơ chế để client nhận access token có phạm vi truy cập nhất định từ AS. Với một luồng có người dùng, ứng dụng có thể được cấp quyền truy cập dữ liệu của người dùng mà **không cần nhận mật khẩu của họ**.
+OAuth 2.0 provides a mechanism for a client to obtain an access token with a specific access scope from the AS. In user-involved flows, the app can be granted access to user data **without receiving the user's password**.
 
-Ví dụ về một luồng **Authorization Code + PKCE**:
+Example of an **Authorization Code + PKCE** flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -49,38 +49,38 @@ sequenceDiagram
     participant App as ReportHub (client)
     participant AS as Authorization Server
     participant API as Invoice API (resource server)
-    Mai->>App: Chọn kết nối dữ liệu hóa đơn
-    App-->>Mai: Chuyển tới AS để xác thực/cấp quyền
-    Mai->>AS: Xác thực và chấp thuận nếu cần
-    AS-->>App: Authorization code qua redirect
-    App->>AS: Đổi code kèm code_verifier
-    AS-->>App: Access token với phạm vi đã cấp
-    App->>API: GET /invoices với access token
-    API->>API: Kiểm token, audience, scope và chính sách dữ liệu
-    API-->>App: Trả hóa đơn được phép hoặc từ chối
+    Mai->>App: Chooses to connect invoice data
+    App-->>Mai: Redirects to AS to authenticate/authorize
+    Mai->>AS: Authenticates and grants consent if needed
+    AS-->>App: Authorization code via redirect
+    App->>AS: Exchanges code with code_verifier
+    AS-->>App: Access token with granted scope
+    App->>API: GET /invoices with access token
+    API->>API: Checks token, audience, scope, and data policy
+    API-->>App: Returns permitted invoices or rejects
 ~~~
 
-Ở đây, Mai có thể cho ReportHub quyền **đọc hóa đơn**, nhưng không cho **xóa hóa đơn**. Access token mà ReportHub nhận được thường phản ánh các giới hạn do AS quyết định, ví dụ `invoice:read`, `aud=invoice-api` và thời hạn ngắn.
+Here, Mai might grant ReportHub permission to **read invoices**, without granting permission to **delete invoices**. The access token ReportHub receives typically reflects AS-enforced limits, such as `invoice:read`, `aud=invoice-api`, and a short lifetime.
 
-Tuy nhiên, cần hiểu đúng ba điểm:
+However, three points must be understood accurately:
 
-1. **Đồng ý của người dùng (consent) không phải là nguồn cấp quyền duy nhất.** AS còn phải kiểm chính sách tổ chức, quyền sẵn có của resource owner, quyền được phép của client và giới hạn của grant. Có hệ thống dùng quyền phê duyệt của quản trị viên hoặc chính sách đã thiết lập mà không hiển thị màn hình consent cho mỗi lần.
-2. **PKCE bảo vệ việc đổi authorization code**, đặc biệt trước việc đánh cắp code trong một số kịch bản. PKCE không tự trả lời ReportHub được đọc hóa đơn nào, cũng không biến access token thành chứng minh người gọi hiện tại là Mai.
-3. **API vẫn thực thi phân quyền.** Dù AS cấp scope `invoice:read`, API phải đối chiếu hóa đơn thuộc ai, tenant nào và giới hạn theo chính sách kinh doanh.
+1. **User consent is not the sole source of permissions.** The AS must also check organizational policy, the resource owner's underlying permissions, permissions allowed to the client, and grant constraints. Some systems rely on administrator approval or pre-established policies without showing a consent screen each time.
+2. **PKCE protects the authorization code exchange**, especially against code interception in certain scenarios. PKCE does not by itself answer which invoices ReportHub may read, nor does it turn an access token into proof that the current caller is Mai.
+3. **The API still enforces authorization.** Even if the AS grants the `invoice:read` scope, the API must verify whose invoice it is, which tenant it belongs to, and apply business policy limits.
 
-### Delegation không đồng nghĩa đăng nhập
+### Delegation Does Not Mean Login
 
-**Authentication** trả lời “ai đã được xác thực, bằng chứng nào?”. **Authorization/delegation** trả lời “ai cho phép ứng dụng thực hiện hành động gì?”. OAuth 2.0 tập trung vào cấp quyền truy cập; **OIDC** bổ sung lớp xác thực và **ID token** để client xác định thông tin đăng nhập của người dùng.
+**Authentication** answers "who was authenticated, and with what evidence?". **Authorization/delegation** answers "who permitted the application to perform what actions?". OAuth 2.0 focuses on granting access; **OIDC** adds an authentication layer and an **ID token** so the client can determine the user's login details.
 
-Một ID token hợp lệ cho ReportHub **không** phải là vé gọi Invoice API. API cần một **access token dành cho chính API**, với audience và quyền phù hợp.
+A valid ID token for ReportHub is **not** a ticket to call the Invoice API. The API requires an **access token intended for the API itself**, with the right audience and permissions.
 
-## 3. Đọc claims: token đại diện cho ai?
+## 3. Reading Claims: Who Does the Token Represent?
 
-Không được suy danh tính chỉ từ việc token là JWT. JWT là **định dạng** có thể mang claims; access token có thể là JWT hoặc opaque token. Với JWT, resource server xác minh chữ ký, issuer, audience, thời hạn và các ràng buộc của profile token trước khi tin claims. Với opaque token, resource server lấy thông tin từ cơ chế tra cứu/introspection đáng tin cậy.
+Never infer identity solely because a token is a JWT. JWT is a **format** capable of carrying claims; an access token can be either a JWT or an opaque token. For a JWT, the resource server verifies signature, issuer, audience, lifetime, and token profile constraints before trusting claims. For an opaque token, the resource server obtains information via a trusted lookup/introspection mechanism.
 
-### Trường hợp A: ứng dụng được ủy quyền truy cập dữ liệu người dùng
+### Case A: Application Delegated to Access User Data
 
-Ví dụ payload của một **JWT access token** do AS cấp theo một hợp đồng xác định:
+Example payload of a **JWT access token** issued by an AS under a defined contract:
 
 ~~~json
 {
@@ -95,37 +95,37 @@ Ví dụ payload của một **JWT access token** do AS cấp theo một hợp �
 }
 ~~~
 
-Ý nghĩa theo hợp đồng ví dụ:
+Meaning under the example contract:
 
-- `iss`: AS đã phát hành token, là **nguồn tin cậy** sau khi được xác minh.
-- `sub`: subject được token mô tả là **Mai**.
-- `client_id`: client nhận quyền truy cập là **ReportHub**. Claim này xuất hiện theo profile/hợp đồng phát hành, không phải JWT nào cũng có.
-- `aud`: token dành cho **Invoice API**, không được tự ý chuyển sang các API có audience khác.
-- `scope`: khả năng truy cập đã được AS cấp, ở đây là **đọc hóa đơn**.
-- `tenant_id`: thuộc tính riêng của hệ thống, phải do issuer đáng tin cậy bảo đảm và được API đối chiếu với dữ liệu thực.
-- `iat`, `exp`: thời gian phát hành và hết hạn; các số ở đây chỉ để minh họa.
+- `iss`: the AS that issued the token, serving as the **trust authority** once verified.
+- `sub`: the subject described by the token is **Mai**.
+- `client_id`: the client granted access is **ReportHub**. This claim appears per issuance profile/contract; not every JWT includes it.
+- `aud`: the token is intended for the **Invoice API** and must not be reused arbitrarily at APIs with other audiences.
+- `scope`: the access capability granted by the AS, here **reading invoices**.
+- `tenant_id`: a system-specific attribute that must be guaranteed by a trusted issuer and matched by the API against actual data.
+- `iat`, `exp`: issued-at and expiration timestamps; numbers here are illustrative only.
 
-**Cách đọc đúng:** Token này cho biết AS cấp cho client ReportHub một access token liên quan đến subject Mai, có phạm vi `invoice:read` và audience Invoice API. Nó **không nói rằng Mai đang trực tiếp gửi từng HTTP request**, cũng không tự cấp quyền đọc hóa đơn của người khác.
+**Correct reading:** This token indicates the AS issued client ReportHub an access token associated with subject Mai, scoped to `invoice:read` and audience Invoice API. It **does not say Mai is directly sending every HTTP request**, nor does it grant permission to read someone else's invoices.
 
-Chú ý: Claim `sub` không luôn mang cùng một loại đối tượng trong mọi grant/profile. Claim `client_id` giúp nhận diện client được cấp token **khi issuer thực sự phát hành và bảo đảm claim đó**; với bearer token, claim này không tự chứng minh tiến trình hiện cầm token chính là client hợp pháp.
+Note: The `sub` claim does not always carry the same entity kind across all grants/profiles. The `client_id` claim helps identify which client received the token **when the issuer actually emits and guarantees that claim**; with bearer tokens, this claim does not prove that the process currently holding the token is the legitimate client.
 
-### Trường hợp B: service gọi API với quyền của chính mình
+### Case B: Service Calling an API with Its Own Permissions
 
-Một tác vụ chạy lịch `billing-batch` dùng grant **client_credentials** để xin access token. Luồng này có thể không có người dùng cuối:
+A scheduled job `billing-batch` uses the **client_credentials** grant to request an access token. This flow may have no end user:
 
 ~~~mermaid
 sequenceDiagram
     participant Job as billing-batch (client)
     participant AS as Authorization Server
     participant API as Invoice API
-    Job->>AS: Xác thực client + xin token với client_credentials
-    AS-->>Job: Access token dành cho Invoice API
-    Job->>API: Gọi API với access token
-    API->>API: Kiểm token và quyền của service
-    API-->>Job: Cho phép hoặc từ chối theo chính sách service
+    Job->>AS: Client auth + token request with client_credentials
+    AS-->>Job: Access token intended for Invoice API
+    Job->>API: Calls API with access token
+    API->>API: Checks token and service permissions
+    API-->>Job: Allows or denies per service policy
 ~~~
 
-Payload JWT minh họa theo hợp đồng riêng của AS:
+Illustrative JWT payload per the AS's contract:
 
 ~~~json
 {
@@ -138,29 +138,29 @@ Payload JWT minh họa theo hợp đồng riêng của AS:
 }
 ~~~
 
-Trong ví dụ này, `sub` đại diện cho **service**, không phải Mai. Quy ước `service:...` là do hệ thống tự đặt; các profile access token khác có thể dùng biểu diễn khác. API phải dựa trên **hợp đồng phát hành token**, không dựa trên tiền tố minh họa.
+In this example, `sub` represents a **service**, not Mai. The `service:...` convention is system-defined; other access token profiles may represent principals differently. The API must rely on the **token issuance contract**, not on illustrative prefixes.
 
-Nếu client credentials của `billing-batch` hợp lệ, điều đó chỉ chứng minh client được AS chấp nhận và cấp token. Nó **không** cho phép service giả danh một người dùng tùy ý hoặc đọc dữ liệu ngoài quyền của service.
+If `billing-batch`'s client credentials are valid, that proves only that the client was accepted and issued a token by the AS. It **does not** allow the service to impersonate an arbitrary user or read data outside the service's permissions.
 
-### So sánh nhanh các ngữ cảnh
+### Quick Comparison Across Contexts
 
-| Tình huống | Subject/ngữ cảnh quyền | Client nhận token | Có người dùng cuối không? | API nên kiểm gì? |
+| Scenario | Subject / Permission Context | Client Receiving Token | End User Involved? | What Should the API Check? |
 |---|---|---|---|---|
-| Mai cho ReportHub đọc hóa đơn | Quyền liên quan đến Mai, trong phạm vi AS cấp | ReportHub | Có | Token hợp lệ; scope; tenant; quyền sở hữu dữ liệu; chính sách với client nếu áp dụng |
-| Job tự động đối soát hóa đơn | Quyền của service `billing-batch` | `billing-batch` | Không bắt buộc | Audience, scope và chính sách riêng cho service |
-| Dịch vụ A gọi B **thay mặt Mai** | Mai là subject; có thể cần thể hiện actor là A | Dịch vụ A hoặc downstream client theo cơ chế cấp token | Có thể có | Quyền của Mai **và** quyền được phép của actor/client; audience của B; ràng buộc ủy quyền |
-| Mai đăng nhập vào ReportHub bằng OIDC | ID token mô tả sự kiện xác thực của Mai | ReportHub | Có | **Client** kiểm ID token theo OIDC; không chuyển ID token thành access token của API |
+| Mai lets ReportHub read invoices | Permissions tied to Mai, within AS-granted scope | ReportHub | Yes | Valid token; scope; tenant; data ownership; client policy if applicable |
+| Automated invoice reconciliation job | Permissions of `billing-batch` service | `billing-batch` | Not required | Audience, scope, and service-specific policy |
+| Service A calls B **on behalf of Mai** | Mai is subject; may need to express actor as A | Service A or downstream client per token issuance mechanism | May have one | Mai's permissions **and** allowed actor/client permissions; B's audience; delegation constraints |
+| Mai logs into ReportHub via OIDC | ID token describes Mai's authentication event | ReportHub | Yes | **Client** validates ID token per OIDC; do not convert ID token into an API access token |
 
-## 4. Chủ thể được đại diện và bên đang hành động là hai vai trò khác nhau
+## 4. The Represented Subject and the Acting Party Are Two Different Roles
 
-Trong một hệ thống nhiều dịch vụ, câu nói “service A gọi service B thay mặt Mai” có hai lớp ý nghĩa:
+In a multi-service architecture, the phrase "service A calls service B on behalf of Mai" has two layers of meaning:
 
-- **Subject (on behalf of whom):** Mai là người có quyền gốc đối với một số dữ liệu.
-- **Actor (who is acting):** service A là thành phần thực hiện thao tác để đáp ứng yêu cầu của Mai.
+- **Subject (on behalf of whom):** Mai is the person holding the underlying rights to certain data.
+- **Actor (who is acting):** service A is the component performing the operation to fulfill Mai's request.
 
-Nếu hệ thống chỉ chuyển một chuỗi `user_id=mai` trong HTTP header, B không có bằng chứng đáng tin rằng A thực sự có quyền đại diện cho Mai. Header do client tự khai báo không phải một cơ chế delegation an toàn.
+If a system simply forwards a `user_id=mai` string in an HTTP header, B has no trustworthy proof that A is genuinely authorized to act for Mai. A self-declared client header is not a secure delegation mechanism.
 
-Hệ thống có thể dùng **token exchange** (RFC 8693), hoặc cơ chế cấp token downstream tương đương được AS và các API hỗ trợ. Theo mô hình token exchange, A nộp token đầu vào cùng thông tin cần thiết cho AS; AS đánh giá chính sách và có thể cấp token mới **dành riêng cho B** với actor/subject/phạm vi thích hợp.
+Systems can use **token exchange** (RFC 8693), or an equivalent downstream token issuance mechanism supported by the AS and APIs. Under the token exchange model, A presents the input token along with required details to the AS; the AS evaluates policy and can issue a new token **specifically intended for B** with the appropriate actor/subject/scope.
 
 ~~~mermaid
 sequenceDiagram
@@ -170,23 +170,23 @@ sequenceDiagram
     participant A as Report Service (A)
     participant AS as Authorization Server
     participant B as Invoice API (B)
-    Mai->>Front: Yêu cầu lập báo cáo
-    Front->>A: Yêu cầu kèm token dành cho A
-    A->>A: Kiểm token và quyền gọi A
-    A->>AS: Xin token downstream cho B theo chính sách
-    AS->>AS: Xác thực client, kiểm nguồn và giới hạn delegation
-    AS-->>A: Access token mới, aud=B, scope giới hạn
-    A->>B: Gọi API bằng token dành cho B
-    B->>B: Xác minh token và quyền trên hóa đơn
-    B-->>A: Dữ liệu được phép hoặc từ chối
-    A-->>Front: Báo cáo
+    Mai->>Front: Requests report generation
+    Front->>A: Request with token intended for A
+    A->>A: Verifies token and permission to call A
+    A->>AS: Requests downstream token for B per policy
+    AS->>AS: Authenticates client, checks source and delegation limits
+    AS-->>A: New access token, aud=B, restricted scope
+    A->>B: Calls API using token intended for B
+    B->>B: Verifies token and permissions on invoice
+    B-->>A: Permitted data or deny
+    A-->>Front: Report
 ~~~
 
-Trong kịch bản này, **không nên lấy nguyên token dành cho A gửi sang B** khi audience không khớp. Token downstream phải được AS phát hành cho B hoặc được cấp bằng cơ chế mà B thực sự tin cậy. Token exchange là một lựa chọn **tùy mức độ hỗ trợ của AS**; không phải mọi hệ thống OAuth 2.0 đều hỗ trợ.
+In this scenario, **do not take the token meant for A and forward it verbatim to B** when audiences mismatch. The downstream token must be issued by the AS for B or granted via a mechanism B genuinely trusts. Token exchange is an option **subject to AS support**; not every OAuth 2.0 system supports it.
 
-### Claim `act` có ý nghĩa gì?
+### What Does the `act` Claim Mean?
 
-Một security token có thể ghi rõ actor hiện tại bằng claim `act` theo cơ chế token exchange. Ví dụ minh họa:
+A security token can explicitly record the current actor using the `act` claim under token exchange. Illustrative example:
 
 ~~~json
 {
@@ -202,53 +202,53 @@ Một security token có thể ghi rõ actor hiện tại bằng claim `act` the
 }
 ~~~
 
-Khi AS và resource server thống nhất dùng `act`, cách đọc là: **service reporting đang hành động thay mặt Mai** trong phạm vi token này. `sub` vẫn mô tả chủ thể được đại diện; `act.sub` mô tả actor. Các chain có nhiều actor có thể được biểu diễn sâu hơn theo profile token, nhưng API chỉ được dùng các trường mà cơ chế tin cậy của nó thực sự định nghĩa và kiểm chứng.
+When the AS and resource server agree on `act`, it reads as: **the reporting service is acting on behalf of Mai** within the scope of this token. `sub` still describes the represented subject; `act.sub` describes the actor. Deeper multi-actor chains may be represented depending on the token profile, though the API may rely only on fields actually defined and verified by its trust mechanism.
 
-**Không tự thêm `act`, `sub` hoặc `scope` vào payload rồi coi như đã ủy quyền.** Phải có quyết định phát hành từ AS đáng tin cậy và token còn hợp lệ cho audience nhận. Sự xuất hiện của `act` không tự quyết định actor được làm gì; resource server vẫn phải áp dụng chính sách.
+**Never manually add `act`, `sub`, or `scope` to a payload and treat it as delegated.** There must be an issuance decision from a trusted AS and an unexpired token valid for the receiving audience. The mere presence of `act` does not decide what the actor can do; the resource server must still enforce policy.
 
-Một điểm dễ nhầm khác: trong OIDC, **`azp` (authorized party)** có ngữ nghĩa riêng ở ID token. Không nên dùng `azp` như cách thay thế chung cho `client_id` hoặc `act` trên mọi access token. Trường nào có giá trị phải dựa trên token profile đang triển khai.
+Another common pitfall: in OIDC, **`azp` (authorized party)** has specific semantics in an ID token. Never use `azp` as a generic substitute for `client_id` or `act` across all access tokens. Which fields carry meaning depends on the token profile in use.
 
-## 5. Delegation khác impersonation như thế nào?
+## 5. How Does Delegation Differ from Impersonation?
 
-Hai thuật ngữ thường bị trộn lẫn:
+Two terms are frequently conflated:
 
-| Đặc điểm | Delegation (ủy quyền thay mặt) | Impersonation (thực thi như một danh tính khác) |
+| Characteristic | Delegation (acting on behalf of) | Impersonation (executing as another identity) |
 |---|---|---|
-| Ý tưởng | Một actor được trao khả năng thực hiện một số việc thay subject | Hệ thống cho một actor vận hành dưới danh tính/quyền của chủ thể khác |
-| Dấu vết chủ thể | Thiết kế tốt giữ thông tin **subject và actor** khi có thể | Có thể khó phân biệt actor thực sự nếu bị thay hoàn toàn danh tính |
-| Phạm vi quyền | Thường giới hạn theo hành động, tài nguyên, audience và thời gian | Có thể rộng nếu hệ thống triển khai không chặt |
-| Rủi ro | Vượt scope, chuyền token sai audience, nhầm quyền của client và user | Mạo danh ngoài ý muốn, mất tính truy vết và vượt quyền |
-| Kiểm soát cần có | AS kiểm chính sách ủy quyền; API thực thi quyền đối tượng | Cần quyền đặc biệt, giới hạn rõ ràng, ghi audit actor thực và cơ chế cho phép |
+| Core idea | An actor is granted ability to perform certain tasks on a subject's behalf | The system lets an actor operate under another principal's identity/privileges |
+| Principal trail | Good design preserves both **subject and actor** where possible | Can obscure the real actor if the identity is replaced completely |
+| Permission scope | Typically bounded by action, resource, audience, and time | Can be broad if implemented loosely |
+| Risk | Scope overreach, forwarding wrong-audience tokens, confusing client and user permissions | Unintended impersonation, loss of traceability, privilege escalation |
+| Required controls | AS checks delegation policy; API enforces object-level permissions | Requires special privileges, clear bounds, auditing of the real actor, and explicit approval mechanisms |
 
-**Không được coi mọi delegation là impersonation.** Ví dụ, ReportHub chỉ cần đọc hóa đơn để lập báo cáo; nó không nên được phép đổi mật khẩu, thay hồ sơ hay ký giao dịch như Mai. Nếu ứng dụng hỗ trợ nhân viên hỗ trợ đăng nhập “với tư cách khách hàng”, cần chính sách impersonation riêng, thời hạn rõ, quyền giới hạn và audit cho biết nhân viên nào thực hiện thao tác.
+**Never treat all delegation as impersonation.** For instance, ReportHub only needs to read invoices to generate reports; it should not be allowed to change Mai's password, alter her profile, or sign transactions as Mai. If an app lets support staff sign in "as a customer," that requires a separate impersonation policy, clear expiration, tight permission limits, and audit logs recording which staff member performed each action.
 
-### Quyền hiệu lực là giao của các giới hạn
+### Effective Permission Is the Intersection of Constraints
 
-Trong một ứng dụng có chính sách phù hợp, quyết định cho phép thường phải đáp ứng đồng thời:
+In a well-designed application, an allow decision must typically satisfy simultaneously:
 
 ~~~text
-ChoPhep(yeu_cau) =
-    token_duoc_xac_minh
-    AND token_danh_cho_API_nay
-    AND scope_cho_phep_hanh_dong
-    AND subject_co_quyen_tren_tai_nguyen
-    AND client_or_actor_duoc_phep_thuc_hien
-    AND tenant_va_dieu_kien_nghiep_vu_hop_le
+Allow(request) =
+    token_is_verified
+    AND token_intended_for_this_API
+    AND scope_permits_action
+    AND subject_has_permission_on_resource
+    AND client_or_actor_is_allowed_to_execute
+    AND tenant_and_business_conditions_are_valid
 ~~~
 
-Đây là **mẫu tư duy**, không phải công thức cố định của mọi API. Với `client_credentials` không có user, chính sách sẽ dùng quyền của service thay cho điều kiện về subject là người dùng. Quan trọng là không mặc định **quyền của Mai + quyền của ReportHub = hợp mọi quyền của hai bên**. Một cách thiết kế an toàn là chỉ cho phép những hành động đáp ứng **đồng thời** các giới hạn thích hợp của mỗi bên.
+This is a **mental model**, not a rigid formula for every API. With `client_credentials` (no user), policy uses service permissions instead of user-subject conditions. Crucially, never assume **Mai's permissions + ReportHub's permissions = the union of both parties' permissions**. A safe design permits only actions satisfying the appropriate limits of **all parties simultaneously**.
 
-Ví dụ:
+Example:
 
-- Mai có quyền đọc hóa đơn số 42 nhưng không có quyền xóa.
-- ReportHub được AS cấp scope `invoice:read`, không có `invoice:delete`.
-- Invoice API kiểm hóa đơn 42 thuộc tenant và quan hệ sở hữu hợp lệ của Mai.
+- Mai has permission to read invoice #42, but not to delete it.
+- ReportHub was granted scope `invoice:read` by the AS, not `invoice:delete`.
+- The Invoice API checks that invoice #42 belongs to Mai's valid tenant and ownership relation.
 
-**Đọc** hóa đơn 42 có thể được cho phép; **xóa** phải bị từ chối dù Mai đã từng đăng nhập thành công và ReportHub đang giữ token hợp lệ.
+**Reading** invoice #42 can be allowed; **deleting** it must be denied even though Mai logged in successfully and ReportHub holds a valid token.
 
-## 6. Kiểm tra quyền tại API: mã giả thực tế
+## 6. Authorization at the API: Practical Pseudocode
 
-API nên tách việc **xác thực token** khỏi việc **ra quyết định phân quyền**. Ví dụ API đọc hóa đơn có thể áp dụng hợp đồng sau:
+An API should separate **token validation** from **authorization decisions**. For example, an invoice-reading API may enforce this contract:
 
 ~~~text
 function getInvoice(request, accessToken, invoiceId):
@@ -294,84 +294,84 @@ function getInvoice(request, accessToken, invoiceId):
     return HTTP_200_with_invoice
 ~~~
 
-Các trường `grantContext`, `verifiedTenantId` và `servicePrincipal` ở đây là **ngữ cảnh đã được API xác minh/xây dựng theo hợp đồng với AS**, không phải các trường OAuth/JWT tiêu chuẩn luôn có sẵn. Không suy `grantContext` từ một header tùy ý do client gửi, hoặc đoán “có `sub` là token người dùng”.
+The fields `grantContext`, `verifiedTenantId`, and `servicePrincipal` here represent **context verified/constructed by the API per its contract with the AS**, not standard OAuth/JWT fields guaranteed to exist. Never infer `grantContext` from an arbitrary client-supplied header, or guess "if `sub` exists, it's a user token."
 
-Với dữ liệu nhiều tenant, nên giới hạn truy vấn ngay theo tenant được phép, kết hợp kiểm quyền từng bản ghi. API có thể chọn **404** thay cho **403** khi muốn hạn chế tiết lộ tài nguyên tồn tại; lựa chọn mã phản hồi không thay thế kiểm tra quyền.
+With multi-tenant data, scope queries immediately to the permitted tenant, combined with per-record authorization checks. An API may choose **404** instead of **403** to limit leaking resource existence; response status code choice never replaces authorization checks.
 
-## 7. Các ranh giới tin cậy trong đường đi của token
+## 7. Trust Boundaries Along the Token's Path
 
-| Ranh giới | Câu hỏi tin cậy | Kiểm soát cần có |
+| Boundary | Trust Question | Required Controls |
 |---|---|---|
-| **Người dùng → AS** | Người dùng được xác thực đúng chưa? Có quyền cho phép client truy cập không? | Phương thức AuthN phù hợp, kiểm chính sách và consent/phê duyệt khi cần |
-| **Client → AS** | Client có đúng danh tính, được dùng grant và scope này không? | Xác thực client khi áp dụng, PKCE trong luồng phù hợp, hạn chế redirect, chính sách cấp token |
-| **AS → Client** | Token có bị lộ trong quá trình nhận và lưu không? | TLS, nơi lưu an toàn, giảm thời hạn và scope, không ghi token vào log/URL |
-| **Client → Resource Server** | Token do AS tin cậy cấp, còn hiệu lực, đúng audience không? | Xác minh chữ ký/claims hoặc introspection; kiểm scope và trạng thái |
-| **Resource Server → Dữ liệu** | Chủ thể/client/actor có thực sự được phép thao tác lên đối tượng này không? | Kiểm quyền từng đối tượng, tenant, chính sách nghiệp vụ; audit |
-| **Service A → Service B** | A có quyền gọi B thay subject không? B có chấp nhận token này không? | Token dành cho B, giới hạn delegation và actor; không chuyền nhầm token audience A |
+| **User → AS** | Was the user properly authenticated? Are they allowed to authorize the client? | Appropriate AuthN method, policy checks, and consent/approval when needed |
+| **Client → AS** | Does the client have the right identity and permission for this grant and scope? | Client authentication when applicable, PKCE in matching flows, strict redirects, issuance policy |
+| **AS → Client** | Could the token leak during delivery or storage? | TLS, secure storage, minimized lifetime and scopes, never put tokens in logs/URLs |
+| **Client → Resource Server** | Was the token issued by a trusted AS, unexpired, and with the right audience? | Verify signature/claims or introspection; check scopes and status |
+| **Resource Server → Data** | Are the subject/client/actor actually allowed to operate on this object? | Per-object permissions, tenant, business policies; audit |
+| **Service A → Service B** | Is A allowed to call B on behalf of the subject? Does B accept this token? | Token intended for B, delegation and actor bounds; never pass an audience-A token by mistake |
 
-**Bearer token và token bị đánh cắp:** Nếu ReportHub lưu access token ở nơi dễ bị XSS, log hoặc rò rỉ qua đường truyền, kẻ khác có thể thử gọi API bằng token đó. API vẫn có thể thấy `sub=user:mai` và `client_id=reporthub-web` trong token hợp lệ, mặc dù request thực tế đến từ kẻ tấn công.
+**Bearer tokens and stolen tokens:** If ReportHub stores an access token somewhere exposed to XSS, logs, or transport leakage, another party can attempt to call APIs with that token. The API will still see `sub=user:mai` and `client_id=reporthub-web` inside a valid token, even though the actual request came from an attacker.
 
-Để giảm rủi ro:
+To reduce risk:
 
-1. Áp dụng **HTTPS/TLS**, bảo vệ dữ liệu trong nơi lưu và tránh đưa token vào URL, analytics hay log.
-2. Giới hạn **scope**, **audience** và **thời hạn**; không tái sử dụng một token cho mọi API.
-3. Xem xét **sender-constrained access token** (ví dụ mTLS hoặc DPoP) khi hệ thống hỗ trợ để giảm khả năng dùng lại token đã bị đánh cắp. Cơ chế này cần resource server kiểm đúng bằng chứng ràng buộc.
-4. Sử dụng chính sách **thu hồi**, introspection, token sống ngắn hoặc đối chiếu trạng thái phiên/quyền tùy kiến trúc. Token JWT tự xác minh chữ ký có thể vẫn hợp lệ cho đến khi hết hạn nếu không có kiểm soát bổ sung.
-5. Giới hạn và bảo vệ **refresh token**, vì nó có thể được dùng để xin access token mới. Không gửi refresh token đến resource API hay dịch vụ downstream không có chức năng làm mới token.
-6. Ghi audit đầy đủ **subject, client, actor (nếu có), tài nguyên, hành động, kết quả**, trong khi tránh ghi toàn bộ token hoặc dữ liệu bí mật.
+1. Enforce **HTTPS/TLS**, protect data in storage, and keep tokens out of URLs, analytics, and logs.
+2. Restrict **scopes**, **audience**, and **lifetime**; do not reuse a single token across all APIs.
+3. Consider **sender-constrained access tokens** (e.g., mTLS or DPoP) where supported to reduce reuse of stolen tokens. This requires the resource server to properly verify the binding proof.
+4. Apply **revocation**, introspection, short-lived tokens, or session/permission state checks depending on architecture. Offline signature-verified JWTs may remain valid until expiration without additional controls.
+5. Restrict and protect **refresh tokens**, since they can obtain new access tokens. Never send refresh tokens to resource APIs or downstream services that do not refresh tokens.
+6. Audit **subject, client, actor (if present), resource, action, and outcome**, while avoiding logging full tokens or secrets.
 
-## 8. Những sai lầm thường dẫn tới vượt quyền
+## 8. Mistakes That Commonly Lead to Privilege Escalation
 
-| Cách hiểu hoặc triển khai sai | Nguy cơ | Cách sửa đúng |
+| Misconception or Bug | Risk | Proper Fix |
 |---|---|---|
-| “Token có `sub=Mai` nên request chắc chắn do Mai gửi” | Người giữ bearer token bị đánh cắp được xem là Mai | Xác minh token; bảo vệ nơi lưu, thời hạn, áp dụng ràng buộc người gửi khi phù hợp; không suy nguồn phát request chỉ từ `sub` |
-| “Client giữ token thì được dùng toàn bộ quyền của user” | Client vượt scope, truy cập bản ghi sai hoặc lạm dụng quyền | Kiểm scope **và** chính sách resource owner/tenant/actor |
-| “Mọi access token đều đại diện người dùng cuối” | Quyền của `client_credentials` bị nhầm thành quyền người dùng | Phân biệt grant/ngữ cảnh chủ thể theo hợp đồng token; policy riêng cho service |
-| “Có thể chuyển token của service A sang B” | Token dùng sai audience, tăng rủi ro lộ quyền | B kiểm audience; dùng cơ chế cấp token dành cho B khi cần |
-| “Header `X-User-Id` là bằng chứng được ủy quyền” | Client tự giả mạo người dùng | Chỉ tin context do cơ chế xác thực/ủy quyền đáng tin cung cấp |
-| “Có `act` thì không cần kiểm actor” | Service chưa được phép vẫn hành động thay user | Kiểm actor và phạm vi delegation theo chính sách resource server |
-| “Consent nghĩa là API phải chấp nhận mọi truy cập” | Bỏ qua ràng buộc quyền đối tượng, tenant và thời điểm | AS quyết định cấp token; RS vẫn thực thi chính sách từng yêu cầu |
-| “Dùng ID token thay access token cho API” | Nhầm mục đích và audience token, có nguy cơ token confusion | Client dùng ID token cho mục đích OIDC; API dùng access token dành cho API |
-| “Chỉ cần xác minh chữ ký JWT” | Token sai issuer, audience, hết hạn hoặc mục đích vẫn được chấp nhận | Kiểm đầy đủ chính sách token, loại token/profile, scope và quyền dữ liệu |
+| "Token has `sub=Mai`, so Mai definitely sent the request" | Holder of a stolen bearer token is treated as Mai | Verify token; protect storage, lifetimes, apply sender-constraining where suitable; never infer request origin from `sub` alone |
+| "Client holds the token, so it can use all of the user's permissions" | Client exceeds scope, accesses wrong records, or abuses permissions | Check both scope **and** resource owner/tenant/actor policies |
+| "Every access token represents an end user" | `client_credentials` permissions are mistaken for user permissions | Distinguish grant/subject context per token contract; separate policies for services |
+| "Service A's token can be forwarded to B" | Wrong-audience token usage, widening exposure | B validates audience; obtain a token issued specifically for B when needed |
+| "The `X-User-Id` header proves delegation" | Client spoofs arbitrary users | Trust only context established by a trusted authentication/authorization mechanism |
+| "Presence of `act` means no actor check is needed" | Unauthorized service acts on user's behalf | Verify actor and delegation bounds per resource server policy |
+| "Consent means the API must accept all access" | Bypasses object-level, tenant, and time-of-use constraints | AS decides token issuance; RS still enforces per-request policy |
+| "Use ID token instead of access token for the API" | Confuses token purpose and audience, risking token confusion | Client uses ID token for OIDC; API uses API-targeted access token |
+| "Verifying the JWT signature is all that's needed" | Tokens with wrong issuer, audience, expiration, or purpose get accepted | Validate full token policy, token type/profile, scopes, and data permissions |
 
-Một biến thể nguy hiểm là **confused deputy**: dịch vụ có quyền mạnh bị bên ít quyền lừa thực hiện hành động vượt quyền bằng cách truyền tham số hoặc token không phù hợp. Để phòng tránh, dịch vụ phải xác định **ai đang yêu cầu**, **hành động thay ai**, **token dành cho dịch vụ nào**, và **quyền thực tế trên tài nguyên** trước khi thực hiện.
+A dangerous variant is the **confused deputy**: a privileged service is tricked by a less-privileged party into performing unauthorized actions by supplying inappropriate parameters or tokens. To prevent this, a service must determine **who is requesting**, **on whose behalf it is acting**, **which service the token is for**, and **actual permissions on the resource** before executing.
 
-## 9. Tình huống kiểm tra hiểu biết
+## 9. Knowledge-Check Scenarios
 
-Giả sử:
+Suppose:
 
-- Mai thuộc tenant A, sở hữu hóa đơn **#42**.
-- Bình thuộc tenant B, sở hữu hóa đơn **#99**.
-- ReportHub được cấp access token liên quan đến Mai với scope `invoice:read`, audience `invoice-api`.
-- BillingBatch là một service có token từ `client_credentials` với scope `invoice:reconcile`.
+- Mai belongs to tenant A and owns invoice **#42**.
+- Binh belongs to tenant B and owns invoice **#99**.
+- ReportHub was issued an access token associated with Mai with scope `invoice:read` and audience `invoice-api`.
+- BillingBatch is a service with a `client_credentials` token carrying scope `invoice:reconcile`.
 
-Hãy xác định kỳ vọng của API:
+Determine what the API should do:
 
-| Yêu cầu | Token/ngữ cảnh | Kết quả hợp lý |
+| Request | Token / Context | Expected Outcome |
 |---|---|---|
-| ReportHub đọc hóa đơn #42 | Token của Mai, đúng scope/tenant; chính sách cho phép client đọc | **Cho phép**, nếu các điều kiện và token đều hợp lệ |
-| ReportHub xóa hóa đơn #42 | Token chỉ có `invoice:read` | **Từ chối** vì không có quyền xóa |
-| ReportHub đọc hóa đơn #99 | Token của Mai thuộc tenant A | **Từ chối** theo chính sách tenant/quyền dữ liệu |
-| BillingBatch yêu cầu đối soát đúng tập hóa đơn được phép | Token service có `invoice:reconcile`; chính sách cho phép service | **Có thể cho phép**, không cần tự gán danh tính Mai |
-| BillingBatch gửi header `X-User-Id: user:mai` để gọi chức năng dành riêng cho Mai | Header không chứng minh delegation | **Từ chối** nếu không có ngữ cảnh ủy quyền đáng tin cậy |
-| Report Service A mang token có `aud=report-api` gọi Invoice API B | Token không dành cho B | **Từ chối** token vì audience sai |
+| ReportHub reads invoice #42 | Mai's token, right scope/tenant; policy lets client read | **Allow**, if all conditions and token are valid |
+| ReportHub deletes invoice #42 | Token only has `invoice:read` | **Deny** for lacking delete permission |
+| ReportHub reads invoice #99 | Mai's token in tenant A | **Deny** per tenant/data permission policy |
+| BillingBatch reconciles the authorized set of invoices | Service token with `invoice:reconcile`; policy permits service | **May allow**, without fabricating Mai's identity |
+| BillingBatch sends `X-User-Id: user:mai` to call a Mai-only endpoint | Header does not prove delegation | **Deny** unless a trusted delegation context exists |
+| Report Service A sends token with `aud=report-api` to Invoice API B | Token not intended for B | **Deny** token due to wrong audience |
 
-**Bài tập suy luận:** API kiểm chữ ký và `exp` thành công, nhìn thấy `sub=user:mai` rồi trả hóa đơn #99. Lỗi nào xảy ra?
+**Reasoning exercise:** The API successfully validates signature and `exp`, sees `sub=user:mai`, and returns invoice #99. What bugs occurred?
 
-**Đáp án:** API mới chỉ xác minh một phần ngữ cảnh token; nó chưa kiểm **audience/mục đích token** đầy đủ và, quan trọng trong tình huống này, chưa thực thi **quyền trên hóa đơn thuộc tenant B**. Dù JWT hợp lệ và subject đúng là Mai, quyền đọc hóa đơn của Bình không phát sinh tự động.
+**Answer:** The API verified only part of the token context; it failed to enforce **audience/token purpose** thoroughly and, critically in this case, failed to enforce **permissions on an invoice belonging to tenant B**. Even with a valid JWT and subject Mai, permission to read Binh's invoice does not automatically exist.
 
-## 10. Checklist khi thiết kế API dùng delegation
+## 10. Checklist for Designing APIs Using Delegation
 
-Trước khi cho phép một yêu cầu, đội phát triển nên xác định:
+Before allowing a request, the engineering team should determine:
 
-1. **Loại token:** Đây có phải **access token** đúng profile dành cho API, hay là ID token/refresh token bị dùng nhầm?
-2. **Nguồn phát hành:** Token được xác minh bằng khóa/thuật toán tin cậy hoặc introspection? `iss`, thời gian và trạng thái có hợp lệ?
-3. **Đích nhận:** `aud` có bao gồm API hiện tại? Token có bị chuyển qua nhầm service?
-4. **Subject:** Token đại diện cho **user** hay **client/service** theo hợp đồng issuer?
-5. **Client/actor:** Ứng dụng nào được cấp token và actor nào thực sự được hệ thống cho phép hành động thay subject? Có cơ chế chứng minh phù hợp, hay chỉ là thông tin tự khai báo?
-6. **Quyền:** Scope và chính sách cấp quyền có cho phép hành động này? Người dùng và actor/client có thỏa các giới hạn áp dụng không?
-7. **Tài nguyên:** Đối tượng cần truy cập có thuộc đúng owner, tenant và bối cảnh kinh doanh không?
-8. **Vòng đời:** Khi quyền bị gỡ, token hết hạn hoặc bị đánh cắp, cơ chế nào giới hạn thời gian và phạm vi lạm dụng?
-9. **Truy vết:** Có thể audit đúng subject, client, actor và quyết định phân quyền mà không làm lộ token không?
+1. **Token type:** Is this a valid **access token** matching the API's profile, or a misused ID token/refresh token?
+2. **Issuing authority:** Is the token verified with trusted keys/algorithms or introspection? Are `iss`, timestamps, and status valid?
+3. **Target recipient:** Does `aud` include the current API? Was the token forwarded from the wrong service?
+4. **Subject:** Does the token represent a **user** or a **client/service** per the issuer's contract?
+5. **Client/actor:** Which application received the token, and which actor is actually permitted by the system to act on the subject's behalf? Is there proper proof, or only self-asserted data?
+6. **Permissions:** Do scopes and authorization policies allow this action? Do both user and actor/client satisfy applicable limits?
+7. **Resource:** Does the target object belong to the right owner, tenant, and business context?
+8. **Lifecycle:** When permissions are revoked or tokens expire or are stolen, what limits the duration and scope of abuse?
+9. **Traceability:** Can we audit subject, client, actor, and authorization decisions accurately without exposing tokens?
 
-**Kết luận:** Trong mô hình tin cậy của token security, “token đại diện cho ai?” không thể trả lời chỉ bằng việc đọc một trường `sub`. Cần đặt token vào **grant, issuer, audience, client, subject, actor và chính sách tài nguyên**. Delegation an toàn là quyền truy cập **có phạm vi và có thể kiểm tra**, giúp client hành động thay chủ thể trong giới hạn rõ ràng mà không nhầm quyền của người dùng, ứng dụng và dịch vụ.
+**Conclusion:** In the token security trust model, "who does a token represent?" cannot be answered merely by reading a `sub` field. You must situate the token within its **grant, issuer, audience, client, subject, actor, and resource policies**. Safe delegation is **scoped, verifiable access** that lets a client act on a principal's behalf within clear bounds without confusing user, application, and service permissions.

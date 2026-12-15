@@ -1,17 +1,17 @@
-# Kiểu dữ liệu JSON, giá trị null và thuộc tính bị thiếu
+# JSON Data Types, Null Values, and Missing Properties
 
-## 1. Vì sao kiểu dữ liệu và giá trị trong JSON quan trọng với JWT?
+## 1. Why Do JSON Data Types and Values Matter in JWT?
 
-JWT mang các thông tin gọi là *claims*. Với JWT thông thường, claims được biểu diễn bằng một **JSON object**. JSON không chỉ có tên và giá trị; mỗi giá trị còn có kiểu dữ liệu cụ thể. Một claim có thể là string, number, boolean, null, object hoặc array.
+JWT carries information called *claims*. For a typical JWT, claims are represented as a **JSON object**. JSON does not merely have names and values; each value also has a specific data type. A claim can be a string, number, boolean, null, object, or array.
 
-Khi hệ thống nhận token, việc parse JSON thành công chưa đủ. Ứng dụng cần kiểm tra:
+When a system receives a token, successfully parsing JSON is not enough. The application needs to check:
 
-- Claim có tồn tại hay không.
-- Claim có kiểu dữ liệu đúng theo đặc tả hoặc hợp đồng ứng dụng hay không.
-- Giá trị có nằm trong miền được phép hay không.
-- Giá trị null, rỗng hoặc mặc định có được chấp nhận trong ngữ cảnh đó hay không.
+- Whether the claim exists.
+- Whether the claim has the exact data type specified by the specification or application contract.
+- Whether the value falls within the permitted domain.
+- Whether null, empty, or default values are acceptable in that context.
 
-Ví dụ, các payload sau không tương đương:
+For example, the following payloads are not equivalent:
 
 ~~~json
 {"active": true}
@@ -29,24 +29,24 @@ Ví dụ, các payload sau không tương đương:
 {"active": null}
 ~~~
 
-Chúng lần lượt chứa boolean, string, number và null. Nếu ứng dụng chỉ kiểm tra giá trị theo cách ép kiểu lỏng lẻo, các hệ thống có thể diễn giải token khác nhau và tạo ra lỗi xác thực hoặc phân quyền.
+They contain a boolean, string, number, and null respectively. If an application checks values using loose type coercion, systems may interpret tokens differently and introduce authentication or authorization bugs.
 
-**Nguyên tắc:** kiểm tra kiểu dữ liệu trước khi dùng claim. Không tự động chuyển string thành number, number thành boolean hoặc null thành giá trị mặc định trừ khi hợp đồng của ứng dụng quy định rõ.
+**Principle:** validate data types before using claims. Do not automatically convert a string to a number, a number to a boolean, or null to a default value unless the application contract explicitly specifies it.
 
-## 2. Sáu loại giá trị trong JSON
+## 2. The Six Value Types in JSON
 
-JSON định nghĩa các kiểu giá trị sau:
+JSON defines the following value types:
 
-| Kiểu JSON | Ví dụ | Ý nghĩa |
+| JSON type | Example | Meaning |
 | --- | --- | --- |
-| **String** | "customer-42" | Chuỗi ký tự |
-| **Number** | 1893456300, 19.5 | Giá trị số |
-| **Boolean** | true, false | Giá trị đúng/sai |
-| **Null** | null | Giá trị null được biểu diễn tường minh |
-| **Object** | {"region":"apac"} | Tập hợp các cặp tên/giá trị |
-| **Array** | ["reader","auditor"] | Danh sách giá trị có thứ tự |
+| **String** | `"customer-42"` | Character string |
+| **Number** | `1893456300`, `19.5` | Numeric value |
+| **Boolean** | `true`, `false` | True/false value |
+| **Null** | `null` | Explicitly represented null value |
+| **Object** | `{"region":"apac"}` | Collection of name/value pairs |
+| **Array** | `["reader","auditor"]` | Ordered list of values |
 
-Ví dụ một JWT Claims Set kết hợp nhiều kiểu:
+Example of a JWT Claims Set combining multiple types:
 
 ~~~json
 {
@@ -63,20 +63,20 @@ Ví dụ một JWT Claims Set kết hợp nhiều kiểu:
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- iss và sub là string.
-- active và profile.verified là boolean.
-- login_count là number.
-- profile là object lồng nhau.
-- roles là array các string.
-- middle_name có mặt nhưng giá trị là null.
+- `iss` and `sub` are strings.
+- `active` and `profile.verified` are booleans.
+- `login_count` is a number.
+- `profile` is a nested object.
+- `roles` is an array of strings.
+- `middle_name` is present, with a value of `null`.
 
-JSON không có kiểu riêng cho date, timestamp, UUID hoặc binary. Những dữ liệu đó cần được biểu diễn theo quy ước của giao thức, thường là string hoặc number. Ví dụ, các claim thời gian JWT dùng NumericDate, không phải chuỗi ngày giờ tùy ý.
+JSON has no dedicated types for date, timestamp, UUID, or binary. Those data items must be represented according to protocol conventions, usually as a string or number. For instance, JWT time claims use NumericDate rather than arbitrary date/time strings.
 
-## 3. Phân biệt thuộc tính bị thiếu, null và giá trị rỗng
+## 3. Distinguishing Missing Properties, Null, and Empty Values
 
-Đây là một trong những điểm dễ gây lỗi khi xử lý claims. Một thuộc tính có thể ở nhiều trạng thái khác nhau:
+This is one of the most error-prone areas when handling claims. A property can be in several distinct states:
 
 ~~~json
 {}
@@ -94,37 +94,37 @@ JSON không có kiểu riêng cho date, timestamp, UUID hoặc binary. Những d
 {"middle_name": "An"}
 ~~~
 
-Các trường hợp này mang ý nghĩa khác nhau:
+These cases carry different meanings:
 
-| Trạng thái | Ví dụ | Cách hiểu |
+| State | Example | Interpretation |
 | --- | --- | --- |
-| **Thiếu thuộc tính** | Object không có middle_name | Không có claim đó trong object |
-| **Có thuộc tính với null** | middle_name có giá trị null | Claim tồn tại và giá trị được đặt rõ là null |
-| **Có chuỗi rỗng** | middle_name là "" | Claim là string có độ dài bằng 0 |
-| **Có chuỗi không rỗng** | middle_name là "An" | Claim là string với nội dung cụ thể |
+| **Missing property** | Object lacks `middle_name` | That claim is absent from the object |
+| **Property present with null** | `middle_name` has value `null` | Claim exists and its value is explicitly set to `null` |
+| **Empty string present** | `middle_name` is `""` | Claim is a string of length 0 |
+| **Non-empty string present** | `middle_name` is `"An"` | Claim is a string with specific content |
 
-Một số hệ thống nghiệp vụ có thể định nghĩa thiếu thuộc tính là “không cung cấp”, null là “đã biết nhưng không có giá trị”, còn chuỗi rỗng là một giá trị string cụ thể. Hệ thống khác có thể không cho phép null hoặc chuỗi rỗng. **JSON và JWT không tự quyết định ngữ nghĩa nghiệp vụ của các trạng thái này**; hợp đồng claim phải định nghĩa.
+Some business systems may define a missing property as "not provided," `null` as "known to have no value," and an empty string as a specific string value. Other systems may disallow `null` or empty strings. **JSON and JWT do not dictate the business semantics of these states**; the claim contract must define them.
 
-### Không dùng phép kiểm tra truthy/falsy thay cho kiểm tra hiện diện
+### Do Not Use Truthy/Falsy Checks in Place of Presence Checks
 
-Một số ngôn ngữ có phép kiểm tra giá trị theo kiểu truthy/falsy. Cách kiểm tra này có thể gộp nhiều giá trị khác nhau:
+Some languages offer truthy/falsy value checks. This style of check can conflate several distinct values:
 
-- boolean false.
-- number 0.
-- chuỗi rỗng "".
-- null.
-- thuộc tính không tồn tại.
+- boolean `false`.
+- number `0`.
+- empty string `""`.
+- `null`.
+- non-existent property.
 
-Những giá trị đó không tương đương. Ví dụ false có thể là câu trả lời hợp lệ; login_count bằng 0 có thể là số lần đăng nhập hợp lệ; scope rỗng có thể biểu thị không có scope theo hợp đồng ứng dụng. Không được xem chúng như thuộc tính bị thiếu nếu đặc tả không quy định như vậy.
+Those values are not equivalent. For example, `false` can be a valid answer; `login_count` of `0` can be a valid login count; an empty `scope` can denote zero scopes under an application contract. Do not treat them as missing properties if the specification does not state so.
 
-Cách kiểm tra đúng gồm hai bước khái niệm:
+The proper check consists of two conceptual steps:
 
-1. Kiểm tra object có chứa tên claim hay không.
-2. Nếu có, kiểm tra kiểu và giá trị có đáp ứng hợp đồng hay không.
+1. Check whether the object contains the claim name.
+2. If present, check whether the type and value satisfy the contract.
 
-## 4. null không phải là false, 0 hoặc chuỗi rỗng
+## 4. `null` Is Not `false`, `0`, or an Empty String
 
-Các giá trị sau có ý nghĩa và kiểu khác nhau:
+The following values have different meanings and types:
 
 ~~~json
 {
@@ -135,47 +135,47 @@ Các giá trị sau có ý nghĩa và kiểu khác nhau:
 }
 ~~~
 
-| Giá trị | Kiểu | Có thể biểu thị |
+| Value | Type | Can represent |
 | --- | --- | --- |
-| false | Boolean | Trạng thái tắt hoặc không |
-| 0 | Number | Số lượng bằng không |
-| "" | String | Chuỗi rỗng |
-| null | Null | Giá trị null tường minh |
+| `false` | Boolean | Disabled or off state |
+| `0` | Number | Quantity equal to zero |
+| `""` | String | Empty string |
+| `null` | Null | Explicit null value |
 
-Không nên chuyển tất cả các giá trị trên thành một trạng thái “không có”. Nếu claim có vai trò bảo mật, sự nhập nhằng có thể làm thay đổi kết quả quyết định:
+Do not collapse all of the above values into a single "absent" state. If a claim serves a security role, ambiguity can change decision outcomes:
 
-- enabled là false có thể phải từ chối một chức năng.
-- enabled bị thiếu có thể là token không đạt hợp đồng.
-- enabled là null có thể là dữ liệu không hợp lệ.
-- enabled là string "false" không phải boolean false.
+- `enabled` as `false` may require denying a feature.
+- `enabled` missing may mean the token violates the contract.
+- `enabled` as `null` may be invalid data.
+- `enabled` as the string `"false"` is not the boolean `false`.
 
-Một ứng dụng cần quy định rõ mỗi claim có cho phép null hay không, có cho phép giá trị rỗng hay không và giá trị mặc định nào được áp dụng. Đối với claim ảnh hưởng đến danh tính, thời hạn hoặc quyền, nên có quy tắc rõ ràng và từ chối dữ liệu không đúng kiểu thay vì tự suy đoán.
+An application must explicitly define whether each claim allows `null`, whether it allows empty values, and what default value applies. For claims affecting identity, expiration, or permissions, enforce explicit rules and reject mistyped data instead of guessing.
 
-## 5. Kiểu dữ liệu của các registered claims
+## 5. Data Types of Registered Claims
 
-RFC 7519 định nghĩa một số tên claim chuẩn và kiểu dữ liệu tương ứng. Các claim này **không bắt buộc xuất hiện trong mọi JWT**; ứng dụng hoặc profile cụ thể sẽ quy định claim nào cần có.
+RFC 7519 defines several standard claim names and their corresponding data types. These claims **are not required to appear in every JWT**; the specific application or profile dictates which claims are needed.
 
-| Claim | Kiểu dữ liệu theo JWT | Ý nghĩa và cách kiểm tra |
+| Claim | Data type per JWT | Meaning and validation |
 | --- | --- | --- |
-| **iss** | String | Nhà phát hành; so sánh với issuer được cấu hình tin cậy |
-| **sub** | String | Chủ thể; diễn giải theo quy ước của issuer |
-| **aud** | String hoặc array các String | Đối tượng nhận; token phải dành cho dịch vụ đang xử lý |
-| **exp** | Number (NumericDate) | Hết hạn; từ chối khi thời điểm hiện tại ở hoặc sau thời điểm hết hạn |
-| **nbf** | Number (NumericDate) | Chưa có hiệu lực trước thời điểm này; từ chối nếu thời điểm hiện tại còn trước mốc |
-| **iat** | Number (NumericDate) | Thời điểm phát hành; dùng để đánh giá tuổi token theo chính sách |
-| **jti** | String | Định danh token; có thể hỗ trợ thu hồi hoặc chống phát lại khi có cơ chế trạng thái |
+| **iss** | String | Issuer; compare against trusted configured issuers |
+| **sub** | String | Subject; interpret per issuer convention |
+| **aud** | String or array of Strings | Audience; token must be intended for the processing service |
+| **exp** | Number (NumericDate) | Expiration; reject when current time is at or after expiration |
+| **nbf** | Number (NumericDate) | Not valid before this time; reject if current time is still prior to threshold |
+| **iat** | Number (NumericDate) | Issued at time; used to evaluate token age per policy |
+| **jti** | String | Token identifier; can support revocation or anti-replay when stateful mechanisms exist |
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- iss, sub và jti là string; một number hoặc object không thể thay thế.
-- aud chấp nhận một string hoặc một array các string. Nếu là array, dịch vụ nhận cần có mặt trong tập audience theo quy tắc áp dụng.
-- exp, nbf và iat dùng NumericDate, tức số giây kể từ Unix epoch. Đặc tả cho phép giá trị số có phần thập phân; ứng dụng phải xử lý theo quy tắc thời gian của mình.
-- exp là claim tùy chọn trong định nghĩa JWT cơ bản. Một profile bảo mật có thể yêu cầu mọi access token phải có exp; nếu thiếu thì từ chối theo profile đó.
-- Nếu claim thời gian có mặt nhưng là null hoặc string, nó không còn đúng kiểu NumericDate và phải bị từ chối.
+- `iss`, `sub`, and `jti` are strings; a number or object cannot substitute.
+- `aud` accepts a single string or an array of strings. If an array, the receiving service must appear in the audience set per applicable rules.
+- `exp`, `nbf`, and `iat` use NumericDate, meaning seconds since the Unix epoch. The specification permits fractional numeric values; applications must handle them according to their timing rules.
+- `exp` is an optional claim in the base JWT definition. A security profile may require every access token to include `exp`; if missing, reject per that profile.
+- If a time claim is present as `null` or a string, it no longer conforms to the NumericDate type and must be rejected.
 
-### Ví dụ đúng kiểu và sai kiểu
+### Correctly Typed and Mistyped Examples
 
-Đúng kiểu cho một JWT Claims Set:
+Correctly typed JWT Claims Set:
 
 ~~~json
 {
@@ -187,7 +187,7 @@ Một số điểm cần nhớ:
 }
 ~~~
 
-Sai kiểu cho các claim tương ứng:
+Mistyped claims for the corresponding fields:
 
 ~~~json
 {
@@ -199,11 +199,11 @@ Sai kiểu cho các claim tương ứng:
 }
 ~~~
 
-Đối tượng JSON thứ hai có thể hợp lệ về cú pháp JSON, nhưng không đáp ứng kiểu dữ liệu được yêu cầu cho các registered claims này. **JSON parse thành công không đồng nghĩa JWT claims hợp lệ.**
+The second JSON object may be syntactically valid JSON, but it does not satisfy the required data types for these registered claims. **Successful JSON parsing does not equate to valid JWT claims.**
 
-## 6. aud: string và array không được nhầm lẫn
+## 6. `aud`: Strings and Arrays Must Not Be Confused
 
-Claim aud có thể là một string hoặc một array các string:
+The `aud` claim can be a string or an array of strings:
 
 ~~~json
 {"aud":"orders-api"}
@@ -213,9 +213,9 @@ Claim aud có thể là một string hoặc một array các string:
 {"aud":["orders-api","profile-api"]}
 ~~~
 
-Hai dạng này đều có thể hợp lệ. Một bộ xác minh JWT cần xử lý cả hai theo đặc tả, sau đó kiểm tra audience của chính mình.
+Both forms can be valid. A JWT validator must handle both per specification and then check its own audience.
 
-Các dạng sau không hợp lệ về kiểu:
+The following forms are invalid in type:
 
 ~~~json
 {"aud": 7}
@@ -229,13 +229,13 @@ Các dạng sau không hợp lệ về kiểu:
 {"aud": null}
 ~~~
 
-Không nên ép number thành string hoặc bỏ qua phần tử sai kiểu. Nếu một phần tử trong array không phải string, dữ liệu không đáp ứng kiểu của claim aud và cần bị từ chối theo chính sách nghiêm ngặt.
+Do not coerce numbers into strings or silently ignore mistyped elements. If an element in the array is not a string, the data violates the `aud` claim's type and must be rejected under strict policy.
 
-Cũng không nên giả định mọi JWT đều dùng cùng một audience. Một token có thể dành cho nhiều bên nhận; mỗi dịch vụ chỉ được chấp nhận token nếu định danh của mình xuất hiện trong audience theo quy tắc áp dụng.
+Also do not assume every JWT uses the same single audience. A token can target multiple recipients; each service must only accept the token if its own identifier appears in the audience per applicable rules.
 
-## 7. Kiểu dữ liệu của claim do ứng dụng định nghĩa
+## 7. Data Types of Application-Defined Claims
 
-Ngoài registered claims, ứng dụng có thể định nghĩa claim riêng. Ví dụ:
+Beyond registered claims, applications can define custom claims. Example:
 
 ~~~json
 {
@@ -247,66 +247,66 @@ Ngoài registered claims, ứng dụng có thể định nghĩa claim riêng. V�
 }
 ~~~
 
-JWT không tự áp đặt kiểu dữ liệu chung cho mọi claim riêng. Hợp đồng của ứng dụng cần quy định:
+JWT does not automatically enforce universal data types for all custom claims. The application contract must specify:
 
-| Claim ứng dụng | Kiểu được chọn trong ví dụ | Quy tắc có thể cần |
+| Application claim | Type chosen in example | Rules that may be needed |
 | --- | --- | --- |
-| tenant_id | String | Không rỗng; thuộc tenant hợp lệ |
-| roles | Array các String | Mỗi role thuộc danh sách cho phép |
-| permissions | Array các String | Mỗi quyền có tên và phạm vi xác định |
-| mfa_verified | Boolean | Chỉ true khi thỏa điều kiện xác minh đa yếu tố |
-| risk_score | Number | Nằm trong miền cho phép, ví dụ từ 0 đến 1 |
+| `tenant_id` | String | Non-empty; belongs to a valid tenant |
+| `roles` | Array of Strings | Each role belongs to an allowlist |
+| `permissions` | Array of Strings | Each permission has a defined name and scope |
+| `mfa_verified` | Boolean | Only `true` when multi-factor verification conditions are met |
+| `risk_score` | Number | Within allowed range, e.g., from 0 to 1 |
 
-Đây là ví dụ hợp đồng do ứng dụng định nghĩa, không phải quy tắc mặc định của JWT. Một hệ thống khác có thể chọn kiểu khác, nhưng bên phát hành và bên nhận phải thống nhất.
+This is an example application-defined contract, not a default JWT rule. Another system may choose different types, but issuer and recipient must agree.
 
-### Không tự suy luận kiểu theo tên claim
+### Do Not Infer Types From Claim Names
 
-Tên roles không tự động chứng minh giá trị phải là array; tên active cũng không tự động chứng minh kiểu boolean. Cần có schema hoặc tài liệu hợp đồng xác định kiểu và miền giá trị.
+The name `roles` does not automatically prove the value must be an array; the name `active` also does not automatically prove a boolean type. A schema or contract document is needed to define types and value domains.
 
-Đối với claim có tác động đến authorization, nên xác định:
+For claims impacting authorization, specify:
 
-- Kiểu dữ liệu chính xác.
-- Có bắt buộc hay không.
-- Có cho phép null hay không.
-- Có cho phép mảng rỗng hoặc chuỗi rỗng hay không.
-- Miền giá trị, độ dài và số phần tử tối đa.
-- Ý nghĩa của giá trị theo issuer, audience và loại token.
+- Exact data type.
+- Whether it is required or optional.
+- Whether `null` is allowed.
+- Whether empty arrays or empty strings are allowed.
+- Value range, string length, and maximum element count.
+- Meaning of values per issuer, audience, and token type.
 
-## 8. Missing, null và optional claims trong chính sách bảo mật
+## 8. Missing, Null, and Optional Claims in Security Policy
 
-JWT cơ bản cho phép nhiều registered claims là tùy chọn. Tuy nhiên, “tùy chọn theo đặc tả” không có nghĩa “ứng dụng nào cũng nên bỏ qua”.
+Base JWT permits many registered claims to be optional. However, "optional in the specification" does not mean "every application should skip checking it."
 
-Ví dụ một profile access token có thể yêu cầu:
+For example, an access token profile might require:
 
-| Claim | Yêu cầu của profile ví dụ | Khi thiếu | Khi null/sai kiểu |
+| Claim | Example profile requirement | When missing | When null / wrong type |
 | --- | --- | --- | --- |
-| iss | Bắt buộc | Từ chối | Từ chối |
-| sub | Bắt buộc | Từ chối | Từ chối |
-| aud | Bắt buộc | Từ chối | Từ chối |
-| exp | Bắt buộc theo profile | Từ chối | Từ chối |
-| iat | Tùy chọn | Theo chính sách | Từ chối nếu có nhưng sai kiểu |
-| jti | Tùy chọn | Theo chính sách | Từ chối nếu có nhưng sai kiểu |
+| `iss` | Required | Reject | Reject |
+| `sub` | Required | Reject | Reject |
+| `aud` | Required | Reject | Reject |
+| `exp` | Required by profile | Reject | Reject |
+| `iat` | Optional | Per policy | Reject if present with wrong type |
+| `jti` | Optional | Per policy | Reject if present with wrong type |
 
-Đây chỉ là ví dụ về profile do ứng dụng quy định, không phải yêu cầu bắt buộc cho mọi JWT. Khi định nghĩa profile, cần phân biệt rõ:
+This is only an example of an application-defined profile, not a mandatory requirement for all JWTs. When defining a profile, clearly distinguish:
 
-- **Optional:** claim có thể vắng mặt.
-- **Required:** claim phải có.
-- **Nullable:** claim có thể hiện diện với giá trị null.
-- **Non-null:** nếu có mặt thì không được null.
-- **Empty allowed:** có thể chấp nhận string hoặc array rỗng.
-- **Non-empty:** yêu cầu giá trị có nội dung hoặc phần tử.
+- **Optional:** claim may be absent.
+- **Required:** claim must be present.
+- **Nullable:** claim may be present with value `null`.
+- **Non-null:** if present, must not be `null`.
+- **Empty allowed:** empty string or array may be accepted.
+- **Non-empty:** requires value to have content or elements.
 
-Một claim có thể là optional nhưng non-null khi hiện diện. Ví dụ iat có thể không bắt buộc trong một profile, nhưng nếu có thì phải là NumericDate hợp lệ. Không nên nhầm optional với nullable.
+A claim can be optional yet non-null when present. For instance, `iat` may not be required in a profile, yet if present it must be a valid NumericDate. Do not confuse optional with nullable.
 
-### Chính sách fallback cần được định nghĩa tường minh
+### Fallback Policies Must Be Explicitly Defined
 
-Nếu claim bị thiếu, hệ thống có thể từ chối hoặc dùng giá trị mặc định theo profile. Với claim bảo mật như quyền, issuer, audience hoặc thời hạn, việc tự gán mặc định rộng có thể mở ra quyền không mong muốn.
+If a claim is missing, the system can reject or use a default value per profile. For security-sensitive claims like permissions, issuer, audience, or expiration, automatically assigning broad defaults can open unintended access.
 
-Ví dụ, nếu roles bị thiếu, không nên tự động cấp role mặc định có quyền cao. Nếu mfa_verified bị thiếu, không được diễn giải thành true. Hành vi an toàn phải được định nghĩa trước và nhất quán ở mọi dịch vụ nhận token.
+For example, if `roles` is missing, never automatically assign a privileged default role. If `mfa_verified` is missing, never interpret it as `true`. Safe behavior must be pre-defined and consistent across all token-receiving services.
 
-## 9. Number, NumericDate và giới hạn biểu diễn
+## 9. Numbers, NumericDate, and Representation Limits
 
-JSON Number có thể biểu diễn số nguyên hoặc số thập phân. JWT dùng Number cho NumericDate:
+JSON Number can represent integers or decimals. JWT uses Number for NumericDate:
 
 ~~~json
 {
@@ -316,9 +316,9 @@ JSON Number có thể biểu diễn số nguyên hoặc số thập phân. JWT d
 }
 ~~~
 
-NumericDate tính bằng số giây kể từ 1970-01-01T00:00:00Z. Không được nhầm giây với mili giây. Ví dụ, một timestamp tính theo mili giây có thể lớn hơn NumericDate dự kiến khoảng một nghìn lần.
+NumericDate is measured in seconds since `1970-01-01T00:00:00Z`. Never confuse seconds with milliseconds. For instance, a timestamp in milliseconds will be roughly one thousand times larger than the expected NumericDate.
 
-Các dạng sau khác nhau về kiểu hoặc giá trị:
+The following forms differ in type or value:
 
 ~~~json
 {"exp": 1893456300}
@@ -332,15 +332,15 @@ Các dạng sau khác nhau về kiểu hoặc giá trị:
 {"exp": 1893456300000}
 ~~~
 
-- Dạng đầu là Number có giá trị giây theo ví dụ.
-- Dạng thứ hai là String, sai kiểu NumericDate.
-- Dạng thứ ba là Number nhưng có thể là mili giây bị dùng nhầm, làm thời điểm hết hạn sai lệch rất lớn.
+- The first form is a Number representing seconds as in the example.
+- The second form is a String, violating the NumericDate type.
+- The third form is a Number, likely milliseconds used by mistake, causing massive skew in the expiration time.
 
-Một số môi trường xử lý số dùng độ chính xác hữu hạn. Nếu claim ứng dụng chứa số nguyên rất lớn, cần đánh giá nguy cơ làm tròn và chọn biểu diễn phù hợp. Với NumericDate thông thường, giới hạn và độ chính xác phải được kiểm tra theo thư viện và chính sách thời gian.
+Some numeric processing environments use finite precision. If an application claim contains very large integers, assess rounding risks and choose an appropriate representation. For standard NumericDate, check bounds and precision per library and timing policy.
 
-## 10. Array và object lồng nhau
+## 10. Nested Arrays and Objects
 
-JSON cho phép array và object lồng nhau trong claims. Ví dụ:
+JSON permits nested arrays and objects in claims. Example:
 
 ~~~json
 {
@@ -355,16 +355,16 @@ JSON cho phép array và object lồng nhau trong claims. Ví dụ:
 }
 ~~~
 
-Việc parse thành công không có nghĩa mọi cấu trúc lồng nhau đều được ứng dụng chấp nhận. Cần quy định:
+Successful parsing does not mean every nested structure is acceptable to the application. Specify:
 
-- Có cho phép object hoặc array lồng sâu hay không.
-- Độ sâu tối đa và kích thước tối đa.
-- Kiểu phần tử trong array.
-- Tên thuộc tính hợp lệ trong object.
-- Có cho phép null trong phần tử hay không.
-- Có chấp nhận phần tử trùng lặp hay không.
+- Whether deeply nested objects or arrays are permitted.
+- Maximum depth and maximum size.
+- Element types within arrays.
+- Valid property names within objects.
+- Whether `null` is allowed inside elements.
+- Whether duplicate elements are accepted.
 
-Ví dụ, nếu permissions được định nghĩa là array các string, dữ liệu sau phải bị từ chối:
+For example, if `permissions` is defined as an array of strings, the following data must be rejected:
 
 ~~~json
 {
@@ -372,11 +372,11 @@ Ví dụ, nếu permissions được định nghĩa là array các string, dữ 
 }
 ~~~
 
-Không nên bỏ qua phần tử sai kiểu rồi tiếp tục phân quyền. Việc lọc âm thầm có thể làm các thành phần khác diễn giải cùng token khác nhau.
+Do not discard mistyped elements and continue authorization. Silent filtering can cause different components to interpret the same token differently.
 
-## 11. Tên claim trùng lặp và cách parser diễn giải
+## 11. Duplicate Claim Names and Parser Interpretation
 
-JSON object có thể bị tạo với hai thuộc tính cùng tên:
+A JSON object can be crafted with two properties sharing the same name:
 
 ~~~json
 {
@@ -385,44 +385,44 @@ JSON object có thể bị tạo với hai thuộc tính cùng tên:
 }
 ~~~
 
-Các parser có thể xử lý tên trùng lặp khác nhau: giữ giá trị đầu tiên, giữ giá trị cuối cùng hoặc từ chối. RFC 7519 yêu cầu tên claim trong JWT Claims Set phải duy nhất; parser phải từ chối tên trùng lặp hoặc dùng thành viên trùng tên xuất hiện sau cùng trong văn bản JSON. Đối với hệ thống bảo mật, từ chối tên trùng lặp là lựa chọn rõ ràng và dễ kiểm soát.
+Parsers can handle duplicate names differently: keeping the first value, keeping the last value, or rejecting. RFC 7519 specifies that claim names in a JWT Claims Set must be unique; the parser must either reject duplicate names or use the lexically last member in the JSON text. For security systems, rejecting duplicate names is the clearest and easiest-to-control choice.
 
-Tương tự, các tham số JOSE header cũng cần tuân thủ quy tắc tên duy nhất của đặc tả tương ứng. Không nên để một thành phần xác minh dùng giá trị role đầu tiên còn thành phần phân quyền dùng giá trị cuối cùng.
+Similarly, JOSE header parameters must follow the unique-name rules of their corresponding specification. Avoid situations where a verification component uses the first `role` value while an authorization component uses the last value.
 
-## 12. Quy trình kiểm tra kiểu và giá trị claim
+## 12. Claim Type and Value Validation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Xác minh chữ ký hoặc giải mã JWE thành công"] --> B["Parse JWT Claims Set"]
-    B --> C{"JSON object hợp lệ?"}
-    C -- "Không" --> X["Từ chối"]
-    C -- "Có" --> D["Kiểm tra tên claim và duplicate names"]
-    D --> E{"Claim bắt buộc có mặt?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Kiểm tra kiểu dữ liệu"]
-    F --> G{"Kiểu đúng và null policy hợp lệ?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Kiểm tra miền giá trị, thời gian và audience"]
-    H --> I{"Giá trị đáp ứng profile?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Áp dụng authorization"]
+    A["Signature verification or JWE decryption succeeded"] --> B["Parse JWT Claims Set"]
+    B --> C{"Valid JSON object?"}
+    C -- "No" --> X["Reject"]
+    C -- "Yes" --> D["Check claim names and duplicate names"]
+    D --> E{"Required claims present?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Validate data types"]
+    F --> G{"Types right and null policy valid?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Check value ranges, time, and audience"]
+    H --> I{"Values satisfy profile?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Apply authorization"]
 ~~~
 
-Thứ tự xử lý quan trọng:
+Processing order matters:
 
-1. Hoàn tất xác minh JWS hoặc giải mã có xác thực JWE trước khi tin cậy payload.
-2. Parse payload thành JSON object theo parser có hành vi xác định.
-3. Từ chối cấu trúc không hợp lệ, tên claim trùng lặp hoặc dữ liệu vượt giới hạn.
-4. Kiểm tra sự hiện diện của từng claim bắt buộc.
-5. Kiểm tra kiểu dữ liệu chính xác, bao gồm quy tắc null và giá trị rỗng.
-6. Kiểm tra miền giá trị, thời gian, issuer, audience và quy tắc riêng của profile.
-7. Chỉ sau đó mới dùng claims làm đầu vào cho authorization.
+1. Complete JWS verification or JWE authenticated decryption before trusting the payload.
+2. Parse payload into a JSON object using a parser with deterministic behavior.
+3. Reject invalid structures, duplicate claim names, or out-of-bounds data.
+4. Verify the presence of every required claim.
+5. Verify exact data types, including `null` and empty-value rules.
+6. Verify value ranges, time claims, issuer, audience, and profile-specific rules.
+7. Only then use claims as input for authorization.
 
-Nếu một thư viện JWT tự động chuyển kiểu hoặc cung cấp claim qua API tiện dụng, cần xác định hành vi thực tế của thư viện. Không nên cho rằng API trả về string đã chứng minh token gốc chứa JSON string; có thể có chuyển đổi ở lớp thư viện.
+If a JWT library automatically converts types or exposes claims through convenience APIs, verify the library's actual behavior. Never assume an API returning a string proves the original token contained a JSON string; conversion may occur in the library layer.
 
-## 13. Ví dụ: một claim quyền bị thiếu hoặc sai kiểu
+## 13. Example: A Permission Claim Missing or Mistyped
 
-Một API đơn hàng mong đợi payload theo hợp đồng:
+An orders API expects a payload matching this contract:
 
 ~~~json
 {
@@ -434,56 +434,56 @@ Một API đơn hàng mong đợi payload theo hợp đồng:
 }
 ~~~
 
-Các trường hợp sau cần được xử lý khác nhau:
+The following cases must be handled differently:
 
-| Payload rút gọn | Tình trạng | Xử lý theo hợp đồng ví dụ |
+| Abbreviated payload | Status | Handling per example contract |
 | --- | --- | --- |
-| Không có permissions | Claim bắt buộc bị thiếu | Từ chối |
-| permissions là null | Sai kiểu/không nullable | Từ chối |
-| permissions là string orders:read | String thay vì array | Từ chối |
-| permissions là [] | Array đúng kiểu nhưng rỗng | Không có quyền; từ chối thao tác cần quyền |
-| permissions là ["orders:read"] | Đúng kiểu và có quyền | Có thể tiếp tục sau các kiểm tra khác |
-| permissions là ["orders:read", 7] | Có phần tử sai kiểu | Từ chối toàn bộ claims theo chính sách nghiêm ngặt |
+| `permissions` absent | Required claim missing | Reject |
+| `permissions` is `null` | Wrong type / non-nullable | Reject |
+| `permissions` is string `"orders:read"` | String instead of array | Reject |
+| `permissions` is `[]` | Right array type but empty | Zero permissions; deny action requiring permission |
+| `permissions` is `["orders:read"]` | Right type and has permission | May proceed after other checks |
+| `permissions` is `["orders:read", 7]` | Contains mistyped element | Reject entire claims under strict policy |
 
-Một API không nên tự đổi string thành array, bỏ phần tử sai kiểu hoặc coi null như mảng rỗng nếu hợp đồng không cho phép. Cách xử lý nhất quán giúp giảm lỗi phân quyền và khác biệt giữa các thành phần.
+An API should not automatically convert strings into arrays, skip mistyped elements, or treat `null` as an empty array if the contract does not allow it. Consistent handling reduces authorization bugs and discrepancies across components.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Coi thuộc tính thiếu và null là một | Mất ý nghĩa của trạng thái dữ liệu | Kiểm tra riêng sự hiện diện và giá trị |
-| Dùng truthy/falsy để kiểm tra claim | Gộp false, 0, chuỗi rỗng và null | Kiểm tra kiểu và hiện diện tường minh |
-| Ép string thành number | Chấp nhận dữ liệu sai schema | Từ chối sai kiểu |
-| Coi "false" là boolean false | Logic kiểm tra có thể sai | Chỉ chấp nhận JSON boolean |
-| Coi exp dạng string là NumericDate | Kiểm tra thời hạn không đúng | Yêu cầu JSON Number theo JWT |
-| Nhầm giây và mili giây | Token có thể hết hạn sai thời điểm | Quy định NumericDate theo giây |
-| Bỏ qua phần tử sai kiểu trong array | Các thành phần có thể diễn giải quyền khác nhau | Từ chối claims không đáp ứng schema |
-| Tự gán quyền mặc định khi claim thiếu | Có thể cấp quyền vượt mong muốn | Định nghĩa fallback an toàn; mặc định từ chối khi cần |
-| Không xử lý tên claim trùng lặp | Parser có thể chọn giá trị khác nhau | Từ chối tên trùng lặp |
-| Cho rằng mọi claim chuẩn đều bắt buộc | Từ chối token hợp lệ theo profile khác | Phân biệt JWT base spec với profile ứng dụng |
-| Cho rằng claim optional luôn được null | Nới lỏng schema ngoài dự kiến | Quy định optional và nullable riêng biệt |
+| Treating missing property and `null` as the same | Loses distinction between data states | Check presence and value separately |
+| Using truthy/falsy to validate claims | Conflates `false`, `0`, empty string, and `null` | Validate types and presence explicitly |
+| Coercing string to number | Accepts schema-violating data | Reject mistyped data |
+| Treating `"false"` as boolean `false` | Validation logic can misfire | Only accept JSON booleans |
+| Treating string `exp` as NumericDate | Incorrect expiration validation | Require JSON Number per JWT |
+| Confusing seconds and milliseconds | Token may expire at the wrong time | Enforce NumericDate in seconds |
+| Ignoring mistyped elements in arrays | Components may interpret permissions differently | Reject claims failing schema |
+| Assigning default privileges when claim is missing | Can grant unintended permissions | Define safe fallbacks; default to deny when needed |
+| Not handling duplicate claim names | Parsers may select different values | Reject duplicate names |
+| Assuming all standard claims are mandatory | Rejects tokens valid under other profiles | Distinguish JWT base spec from application profiles |
+| Assuming optional claims are always nullable | Unintentionally loosens schema | Specify optional and nullable separately |
 
-## 15. Checklist xây dựng hợp đồng claims
+## 15. Checklist for Building a Claims Contract
 
-Với mỗi claim, hãy xác định:
+For each claim, define:
 
-- Tên claim và ý nghĩa.
-- Claim thuộc nhóm registered hay do ứng dụng định nghĩa.
-- Kiểu JSON chính xác.
-- Claim bắt buộc hay tùy chọn.
-- Có cho phép null khi hiện diện hay không.
-- Có cho phép chuỗi rỗng, mảng rỗng hoặc object rỗng hay không.
-- Miền giá trị, độ dài và số phần tử tối đa.
-- Cách xử lý khi thiếu hoặc sai kiểu.
-- Claim được dùng cho xác thực, ngữ cảnh hay authorization.
-- Profile, issuer và audience nào áp dụng hợp đồng đó.
+- Claim name and meaning.
+- Whether the claim is registered or application-defined.
+- Exact JSON type.
+- Whether the claim is required or optional.
+- Whether `null` is allowed when present.
+- Whether empty strings, empty arrays, or empty objects are allowed.
+- Value range, length, and maximum element count.
+- Handling when missing or mistyped.
+- Whether the claim is used for authentication, context, or authorization.
+- Which profile, issuer, and audience enforce that contract.
 
-**Ghi nhớ:** Thuộc tính bị thiếu, null, false, 0, chuỗi rỗng và mảng rỗng là các trạng thái khác nhau. Registered claims của JWT có kiểu dữ liệu được quy định; claim riêng cần có hợp đồng rõ ràng. Một payload có thể parse thành công nhưng vẫn không hợp lệ với profile bảo mật. Hãy xác minh cơ chế bảo vệ trước, sau đó kiểm tra sự hiện diện, kiểu, null policy và miền giá trị của từng claim trước khi sử dụng nó.
+**Key takeaway:** Missing property, `null`, `false`, `0`, empty string, and empty array are distinct states. JWT registered claims have specified data types; custom claims require an explicit contract. A payload can parse cleanly yet still be invalid under a security profile. Verify the cryptographic protection first, then validate presence, type, null policy, and value range of every claim before using it.
 
-### Tài liệu chuẩn để tra cứu
+### Standard References for Further Reading
 
-- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set, registered claims, kiểu dữ liệu và tên claim duy nhất.
-- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** kiểu dữ liệu JSON, object, array, number, string, boolean và null.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh JWT, kiểm tra claim và xử lý an toàn.
-- **RFC 7515 — JSON Web Signature (JWS):** xác minh chữ ký trước khi tin cậy payload.
-- **RFC 7516 — JSON Web Encryption (JWE):** giải mã có xác thực trước khi sử dụng plaintext.
+- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set, registered claims, data types, and unique claim names.
+- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** JSON data types, object, array, number, string, boolean, and null.
+- **RFC 8725 — JSON Web Token Best Current Practices:** JWT verification, claim validation, and safe handling.
+- **RFC 7515 — JSON Web Signature (JWS):** verifying signatures before trusting payload.
+- **RFC 7516 — JSON Web Encryption (JWE):** authenticated decryption before using plaintext.

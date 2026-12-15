@@ -1,97 +1,97 @@
 # Session anomaly
 
-## 1. Từ phiên hợp lệ đến hành vi cần đánh giá lại
+## 1. From a valid session to behavior requiring re-evaluation
 
-Session anomaly là dấu hiệu bất thường liên quan một phiên đang được sử dụng hoặc một tập phiên của cùng chủ thể. Ví dụ gồm thay đổi ngữ cảnh khó giải thích, tốc độ thao tác lệch đáng kể, sử dụng lại refresh token đã bị vô hiệu hóa hoặc tiếp tục truy cập sau khi phiên bị thu hồi.
+A session anomaly is an unusual indicator associated with an active session or a set of sessions belonging to the same subject. Examples include hard-to-explain context shifts, significantly skewed action rates, reuse of an invalidated refresh token, or continued access after session revocation.
 
-Một request mang credential được chấp nhận chưa chứng minh toàn bộ hoạt động của phiên là an toàn. Cookie hoặc token có thể bị lấy cắp; tài khoản có thể bị dùng ngoài mục đích; một client lỗi cũng có thể tạo ra hành vi giống tấn công.
+A request carrying an accepted credential does not prove the entire session's activity is safe. Cookies or tokens can be stolen; accounts can be misused; or a buggy client can produce attack-like behavior.
 
-Trong chương **Logging và audit**, cần biến mục tiêu “phát hiện phiên bất thường” thành yêu cầu cụ thể:
+In the **Logging and Auditing** chapter, the goal of "detecting anomalous sessions" must become concrete requirements:
 
-- Dấu hiệu nào được ghi nhận, từ nguồn nào và đáng tin đến mức nào?
-- Các sự kiện được liên kết theo phiên, chủ thể, tenant hoặc token family ra sao?
-- Điều gì chỉ tạo cảnh báo, điều gì yêu cầu xác thực thêm hoặc thu hồi?
-- Phản ứng phải có hiệu lực ở đâu, sau bao lâu và với những thao tác nào?
-- Bằng chứng nào chứng minh phát hiện đúng, thực thi đúng và không làm lộ credential?
+- Which signals are recorded, from which sources, and with what trust level?
+- How are events correlated by session, subject, tenant, or token family?
+- What triggers only an alert, what requires additional authentication, and what requires revocation?
+- Where must responses take effect, within how long, and for which operations?
+- What evidence proves accurate detection, accurate enforcement, and zero credential exposure?
 
-Bài học dùng nền tảng học trực tuyến nhiều tenant làm ví dụ. Người học có thể dùng máy tính và điện thoại; giảng viên có các thao tác chấm bài hoặc xuất dữ liệu nhạy cảm; hệ thống có phiên trình duyệt cùng luồng OAuth nếu được triển khai. Mã quy tắc và ngưỡng dưới đây là lựa chọn minh họa, không phải mức bắt buộc cho mọi dịch vụ.
+This lesson uses a multi-tenant online learning platform as an example. Learners may use computers and phones; instructors perform grading or sensitive data exports; the system uses browser sessions alongside OAuth flows if deployed. Rule IDs and thresholds below are illustrative choices, not mandatory benchmarks for every service.
 
-## 2. Hiểu giới hạn của tín hiệu và mục tiêu bảo vệ
+## 2. Understanding signal limits and protection goals
 
-### 2.1. Bất thường không đồng nghĩa đã xác nhận chiếm phiên
+### 2.1. An anomaly does not equal confirmed session hijacking
 
-Người dùng chuyển từ Wi-Fi sang mạng di động có thể đổi IP. VPN có thể làm vị trí suy ra từ mạng thay đổi nhanh. Trình duyệt có thể nâng cấp; nhiều tab có thể tạo request gần nhau; người học có thể đăng nhập ở nhiều thiết bị hợp lệ.
+A user switching from Wi-Fi to cellular may change IP addresses. A VPN can make network-inferred locations jump rapidly. Browsers upgrade; multiple tabs generate closely spaced requests; learners validly log in across multiple devices.
 
-Vì vậy, một anomaly là bằng chứng để đánh giá theo chính sách, không tự động là kết luận một cá nhân tấn công. Mức phản ứng phải xét độ tin cậy của tín hiệu, mức nhạy cảm của thao tác và hậu quả của việc chặn nhầm.
+Therefore, an anomaly is evidence to evaluate per policy, not an automatic conclusion that an individual is attacking. Response levels must weigh signal confidence, action sensitivity, and the impact of false blocking.
 
-NIST mô tả session monitoring là việc tiếp tục đánh giá đặc tính phiên để nhận biết khả năng gian lận, có thể dẫn tới xác thực lại, chấm dứt phiên hoặc thông báo cho người xử lý phù hợp. NIST cũng lưu ý việc thu thập và phân tích các đặc tính này có tác động quyền riêng tư cần được đánh giá. [NIST SP 800-63B-4: Session Monitoring](https://pages.nist.gov/800-63-4/sp800-63b.html)
+NIST describes session monitoring as continuously evaluating session properties to detect potential fraud, potentially leading to re-authentication, session termination, or notifying appropriate handlers. NIST also notes that collecting and analyzing these properties carries privacy impacts requiring assessment. [NIST SP 800-63B-4: Session Monitoring](https://pages.nist.gov/800-63-4/sp800-63b.html)
 
-### 2.2. Không dùng tín hiệu ngữ cảnh thay bằng chứng xác thực
+### 2.2. Do not use contextual signals as authentication evidence
 
-Địa chỉ IP, User-Agent, thiết bị được ghi nhớ hoặc vị trí có thể giúp đánh giá rủi ro. Chúng không phải bằng chứng độc lập rằng người gọi là chủ tài khoản. Một User-Agent giống lần trước không cho phép bỏ xác thực hoặc cấp thêm quyền.
+IP addresses, User-Agents, remembered devices, or locations can aid risk evaluation. They are not independent proof that the caller is the account owner. A familiar User-Agent does not permit skipping authentication or granting extra privileges.
 
-OWASP phân biệt các thuộc tính này như tín hiệu rủi ro, thay vì vật thay thế cho xác thực. Thiết kế cần giữ rõ ranh giới giữa “ngữ cảnh có vẻ quen thuộc” và “phiên đã được chấp nhận theo cơ chế xác thực”. [OWASP: Adaptive or Risk Based Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication)
+OWASP distinguishes these attributes as risk signals rather than replacements for authentication. Designs must preserve a clear boundary between "context looks familiar" and "session accepted by authentication mechanisms." [OWASP: Adaptive or Risk Based Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication)
 
-Session monitoring cũng không thay thế kiểm soát cookie, bảo vệ token, hết hạn, chống fixation và phân quyền theo đối tượng. Một hệ thống không phát hiện anomaly không được coi là đã chứng minh mọi truy cập hợp lệ.
+Session monitoring also does not replace cookie controls, token protection, expiration, anti-fixation, and object-level authorization. A system detecting zero anomalies must not be considered to have proven all access is legitimate.
 
-### 2.3. Chọn đúng đối tượng phản ứng
+### 2.3. Choosing the right response target
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-| Đối tượng | Ý nghĩa | Vì sao cần tách |
+| Target | Meaning | Why separate |
 |---|---|---|
-| Phiên ứng dụng | Trạng thái truy cập tại một dịch vụ | Thu hồi ở đây chưa chắc chấm dứt phiên ở IdP hoặc dịch vụ khác |
-| Access token | Bằng chứng dùng để gọi tài nguyên trong phạm vi, thời hạn cụ thể | Ngừng cấp token mới chưa chắc vô hiệu hóa token đã cấp |
-| Refresh token hoặc token family | Quyền và chuỗi dùng để lấy access token mới | Phát hiện reuse cần xử lý quan hệ chuỗi theo giao thức |
-| Phiên tại IdP | Trạng thái đăng nhập ở nhà cung cấp danh tính | Có thể còn hiệu lực khi phiên ứng dụng đã kết thúc |
-| Tài khoản | Chủ thể có thể có nhiều phiên hợp lệ | Khóa toàn tài khoản rộng hơn thu hồi một phiên nghi vấn |
+| Application session | Access state at one service | Revoking here may not end sessions at the IdP or other services |
+| Access token | Proof used to call resources within specific scope and lifetime | Stopping new token issuance may not invalidate already-issued tokens |
+| Refresh token or token family | Grant and chain used to obtain new access tokens | Reuse detection must handle chain relationships per protocol |
+| IdP session | Login state at the identity provider | May remain active after the application session ends |
+| Account | Subject may hold multiple valid sessions | Locking the whole account is broader than revoking one suspect session |
 
-Không hứa “đăng xuất mọi nơi” nếu chỉ xóa cookie ở một trình duyệt hoặc cập nhật một bảng phiên tại một service.
+Do not promise "log out everywhere" if only clearing a cookie in one browser or updating one session table at a single service.
 
-## 3. Mô hình đe dọa và phạm vi phát hiện
+## 3. Threat model and detection scope
 
-| Mã rủi ro | Kịch bản | Hướng yêu cầu |
+| Risk ID | Scenario | Requirement direction |
 |---|---|---|
-| R-SA-01 | Credential phiên bị sao chép và sử dụng trong ngữ cảnh khác | Theo dõi thay đổi ngữ cảnh có độ tin cậy; phản ứng theo mức rủi ro |
-| R-SA-02 | Refresh token đã xoay vòng bị dùng lại | Phát hiện tại nguồn có thẩm quyền và thu hồi phạm vi liên quan theo giao thức |
-| R-SA-03 | Một phiên xuất dữ liệu hoặc thao tác hàng loạt khác thường | Quy tắc theo loại thao tác, khối lượng và phạm vi được phép |
-| R-SA-04 | Phiên đã thu hồi vẫn được resource server chấp nhận | Đo hiệu lực thu hồi trên mọi điểm thực thi, kể cả cache và token còn hạn |
-| R-SA-05 | Log giả, header giả hoặc sự kiện lặp làm tăng điểm rủi ro | Nguồn sự kiện tin cậy, kiểm tra ngữ cảnh và idempotency |
-| R-SA-06 | Thay IP, VPN hoặc nhiều thiết bị hợp lệ gây khóa nhầm | Quy tắc phản ứng theo bằng chứng, kiểm thử ngữ cảnh hợp lệ và đường phục hồi |
-| R-SA-07 | Pipeline chậm, mất sự kiện hoặc sai thời gian làm bỏ sót | Độ đầy đủ, tuổi sự kiện, đồng hồ và hành vi suy giảm rõ ràng |
-| R-SA-08 | Log phiên chứa cookie, token hoặc lịch sử quá chi tiết | Tham chiếu an toàn, tối thiểu hóa và vùng audit có quyền riêng |
-| R-SA-09 | Cảnh báo tự động thành công cụ gây gián đoạn hoặc spam MFA | Giới hạn kích hoạt, phạm vi phản ứng và xác minh nguồn tín hiệu |
-| R-SA-10 | Sự kiện cũ hoặc restore làm sống lại phiên đã thu hồi | Phiên bản trạng thái, generation và đối soát trước mở luồng |
+| R-SA-01 | Session credential copied and used in another context | Monitor context shifts with confidence levels; respond by risk level |
+| R-SA-02 | Rotated refresh token is reused | Detect at authoritative source and revoke affected scope per protocol |
+| R-SA-03 | One session performs unusual data exports or bulk operations | Rules based on operation type, volume, and permitted scope |
+| R-SA-04 | Revoked session still accepted by resource servers | Measure revocation effectiveness at all enforcement points, including caches and unexpired tokens |
+| R-SA-05 | Spoofed logs, fake headers, or duplicate events inflate risk scores | Trusted event sources, context checks, and idempotency |
+| R-SA-06 | IP changes, VPNs, or multiple valid devices cause false lockouts | Evidence-based response rules, benign-context testing, and recovery paths |
+| R-SA-07 | Pipeline lag, event loss, or clock errors cause missed detections | Completeness, event age, clocks, and explicit degradation behavior |
+| R-SA-08 | Session logs contain cookies, tokens, or overly detailed history | Safe references, minimization, and separately permissioned audit zones |
+| R-SA-09 | Automated alerts become a disruption or MFA-spam vector | Trigger bounds, response scoping, and signal source verification |
+| R-SA-10 | Old events or restores resurrect revoked sessions | State versioning, generations, and reconciliation before opening flows |
 
-Mô hình cần ghi phạm vi có thể quan sát. Bearer token bị dùng lại không phải lúc nào cũng tạo dấu hiệu phân biệt chắc chắn với nhiều request hợp lệ. Không thể cam kết phát hiện mọi lần chiếm phiên chỉ từ IP và User-Agent.
+The model must document observable scope. Reused bearer tokens do not always produce signals distinguishable from multiple legitimate requests. Do not commit to detecting every session hijack solely from IP and User-Agent.
 
-## 4. Đặc tả dữ liệu log và audit phục vụ phát hiện
+## 4. Specifying log and audit data for detection
 
-### 4.1. Danh mục sự kiện theo vòng đời
+### 4.1. Lifecycle event catalog
 
-| Sự kiện ví dụ | Mục đích | Thông tin tối thiểu cần xem xét |
+| Example event | Purpose | Minimum info to consider |
 |---|---|---|
-| `session.created` | Ghi nhận khởi tạo phiên | Chủ thể đã xác minh, tham chiếu phiên, tenant, thời gian, mức xác thực |
-| `session.activity` | Quan sát hoạt động cần thiết theo profile | Phiên, nhóm thao tác, kết quả và ngữ cảnh đã được duyệt |
-| `session.context_changed` | Nhận diện thay đổi đáng chú ý | Loại thay đổi, chất lượng nguồn và phạm vi liên kết |
-| `refresh.reuse_detected` | Phản ánh kết quả của nguồn xác minh token | Token family hoặc grant tham chiếu, generation, chính sách và thời gian |
-| `session.risk_decided` | Giải thích kết luận đánh giá | Tín hiệu, quy tắc, phiên bản, độ tin cậy và hành động được chọn |
-| `session.challenge_required` | Theo dõi việc yêu cầu step-up | Phạm vi thao tác bị chặn, challenge tham chiếu và hạn |
-| `session.revocation_committed` | Xác định mốc thay đổi có thẩm quyền | Đối tượng, phiên bản trạng thái và phạm vi thu hồi |
-| `session.enforcement_applied` | Chứng minh điểm thực thi đã cập nhật | Service hoặc instance, phiên bản áp dụng, kết quả và thời gian |
-| `session.expired` hoặc `session.closed` | Ghi kết thúc và hỗ trợ đối soát | Lý do hữu hạn, thời điểm và trạng thái liên quan |
+| `session.created` | Record session initialization | Verified subject, session ref, tenant, time, auth level |
+| `session.activity` | Observe needed activities per profile | Session, action group, outcome, and approved context |
+| `session.context_changed` | Identify notable shifts | Change type, source quality, and correlation scope |
+| `refresh.reuse_detected` | Reflect outcome from token-verifying source | Token family or grant ref, generation, policy, and time |
+| `session.risk_decided` | Explain evaluation conclusion | Signals, rule, version, confidence, and selected action |
+| `session.challenge_required` | Track step-up requirements | Blocked operation scope, challenge ref, and expiry |
+| `session.revocation_committed` | Mark authoritative state-change milestone | Target, state version, and revocation scope |
+| `session.enforcement_applied` | Prove enforcement points updated | Service or instance, applied version, outcome, and time |
+| `session.expired` or `session.closed` | Record termination and aid reconciliation | Finite reason, timestamp, and related state |
 
-Không nhất thiết log mọi request dưới dạng chi tiết. Profile hoạt động cần cân bằng mục tiêu phát hiện, khối lượng, quyền riêng tư và khả năng liên kết. Những sự kiện bắt buộc cho vòng đời hoặc phản ứng không được mất ngẫu nhiên vì áp cùng sampling với trace chẩn đoán thông thường.
+Logging every request in full detail is not strictly necessary. Operational profiles must balance detection goals, volume, privacy, and linkability. Mandatory lifecycle or response events must not be randomly dropped by sharing sampling settings with routine diagnostic traces.
 
-### 4.2. Phân biệt tham chiếu với credential
+### 4.2. Distinguishing references from credentials
 
-`session_ref` trong audit phải là tham chiếu không cấp quyền truy cập. Không ghi raw cookie phiên, access token, refresh token, mã xác nhận hoặc header Authorization để dễ đối chiếu.
+`session_ref` in audits must be a non-authorizing reference. Do not log raw session cookies, access tokens, refresh tokens, confirmation codes, or Authorization headers for easy correlation.
 
-Có thể dùng tham chiếu ngẫu nhiên do server quản lý hoặc cơ chế đối chiếu được phê duyệt. Nếu dùng giá trị dẫn xuất, cần xác định miền liên kết, quản lý khóa nếu có, nguy cơ va chạm và vòng đời. Không gọi dữ liệu là vô danh chỉ vì nó không chứa tên thật.
+Server-managed random references or approved correlation mechanisms may be used. If using derived values, specify linkability domain, key management if applicable, collision risk, and lifecycle. Do not call data anonymous simply because it omits real names.
 
-Chủ thể, tenant và quan hệ phiên phải đến từ nguồn đã xác minh. Session ID hoặc `sub` do client tự khai không được tự trở thành khóa có thẩm quyền để thu hồi phiên của người khác.
+Subject, tenant, and session relationships must come from verified sources. Client-declared session IDs or `sub` claims must not become authoritative keys to revoke someone else's session.
 
-### 4.3. Schema sự kiện minh họa
+### 4.3. Illustrative event schema
 
 ```json
 {
@@ -112,49 +112,49 @@ Chủ thể, tenant và quan hệ phiên phải đến từ nguồn đã xác mi
 }
 ```
 
-Đây là fixture tổng hợp. `source_sequence` chỉ có ý nghĩa trong miền thứ tự đã định; không so sánh tùy tiện sequence của hai nguồn độc lập. Một giá trị `signal_quality = partial` không được ngầm chuyển thành dữ liệu chắc chắn đầy đủ.
+This is a synthetic fixture. `source_sequence` has meaning only within its defined ordering domain; do not arbitrarily compare sequences across independent sources. A `signal_quality = partial` value must not be silently treated as fully certain data.
 
-`occurred_at` và `observed_at` giúp phân biệt thời điểm xảy ra với thời điểm nhận. Cần xác định nguồn thời gian, sai lệch chấp nhận và cách xử lý clock skew; không dùng thời gian trên client làm thứ tự thu hồi có thẩm quyền.
+`occurred_at` and `observed_at` separate occurrence time from receipt time. Define time sources, acceptable skew, and clock-skew handling; never use client timestamps as authoritative revocation ordering.
 
-### 4.4. Nguồn IP và thuộc tính client
+### 4.4. IP provenance and client attributes
 
-Nếu IP đi qua proxy, hệ thống phải biết proxy nào đáng tin cậy và header nào được xử lý theo hợp đồng. Không tin nguyên `X-Forwarded-For` từ nguồn bất kỳ rồi dùng nó để khóa phiên hoặc tạo bằng chứng địa lý.
+If IPs traverse proxies, the system must know which proxies are trusted and which headers are processed per contract. Do not trust raw `X-Forwarded-For` from arbitrary sources and use it to lock sessions or construct geolocation evidence.
 
-User-Agent và nhãn thiết bị cũng có thể bị giả hoặc thay đổi hợp lệ. Tách dữ liệu quan sát được khỏi kết luận như “thiết bị mới đã xác nhận”. Một chuỗi mới chưa đủ chứng minh có một thiết bị vật lý khác.
+User-Agent and device labels can also be spoofed or validly change. Separate observed data from conclusions like "confirmed new device." A new string alone does not prove a different physical device.
 
-## 5. Thiết kế quy tắc phát hiện có thể giải thích
+## 5. Designing explainable detection rules
 
-### 5.1. Mỗi quy tắc cần có hợp đồng
+### 5.1. Every rule needs a contract
 
-Một quy tắc cần mô tả đầu vào, khóa tương quan, cửa sổ thời gian, nguồn và độ tin cậy, điều kiện loại trừ, ngưỡng, hành động, phiên bản cùng bộ fixture kiểm thử.
+A rule must describe inputs, correlation keys, time windows, source and confidence, exclusion conditions, thresholds, actions, version, and test fixtures.
 
-Không chỉ viết “phát hiện impossible travel” hoặc “AI đánh giá rủi ro”. Phải cho biết khi thiếu dữ liệu, nhận event trễ hoặc gặp ngữ cảnh hợp lệ thì kết quả thế nào.
+Do not merely write "detect impossible travel" or "AI risk scoring." Specify what happens when data is missing, events arrive late, or legitimate contexts occur.
 
-| Nhóm tín hiệu | Có thể quan sát | Giới hạn và xử lý cần ghi |
+| Signal group | Observable | Limits and handling to document |
 |---|---|---|
-| Đổi IP, mạng hoặc vị trí suy ra | Chuyển ngữ cảnh giữa các hoạt động | VPN, NAT, mạng di động, sai số định vị; không tự kết luận chiếm phiên |
-| Ngữ cảnh đồng thời khó phù hợp | Hoạt động của cùng phiên ở các nguồn khác nhau | Phân biệt nhiều phiên hợp lệ với cùng một phiên; dữ liệu có thể trễ |
-| Khối lượng hoặc tốc độ bất thường | Tăng mạnh tải xuống, xuất dữ liệu, thao tác nhạy cảm | Công việc hợp lệ cũng có thể tạo đột biến; cần baseline đúng nhóm |
-| Sử dụng sau thu hồi | Request tới điểm thực thi sau mốc và cửa sổ đã định | Kiểm tra generation, đồng hồ và trạng thái đã áp dụng |
-| Refresh token reuse | Nguồn phát hành nhận token đã bị vô hiệu hóa theo rotation | Nguồn có thẩm quyền phải phát hiện; không suy diễn chỉ từ log trùng |
+| IP, network, or inferred location shift | Context change across activities | VPN, NAT, cellular networks, geolocation error; do not auto-conclude hijack |
+| Implausible concurrent context | Activity in same session from different sources | Separate multiple valid sessions from one session; events may lag |
+| Unusual volume or velocity | Spike in downloads, exports, sensitive operations | Legitimate work can also spike; needs cohort-appropriate baselines |
+| Use after revocation | Request reaches enforcement point after cutoff and window | Check generation, clocks, and applied state |
+| Refresh token reuse | Issuer receives token invalidated by rotation | Authoritative source must detect; do not infer solely from duplicate logs |
 
-### 5.2. Không biến impossible travel thành phép chia khoảng cách đơn giản
+### 5.2. Do not turn impossible travel into simple distance division
 
-Một quy tắc dựa trên vị trí cần xét chất lượng geolocation, sai số, tuổi dữ liệu và khác biệt giữa vị trí mạng với vị trí người dùng. Hai IP có vị trí suy ra xa nhau trong thời gian ngắn có thể là VPN hoặc hạ tầng trung gian.
+Location-based rules must account for geolocation quality, margin of error, data age, and divergence between network location and user location. Two IPs resolving far apart in a short span may reflect VPNs or intermediary infrastructure.
 
-Nếu sử dụng điều kiện tốc độ hoặc khoảng cách, phải nêu đơn vị, cách tính khoảng thời gian, giả định và hành vi khi dữ liệu không đủ. Không chia cho khoảng thời gian bằng không hoặc dùng event đến muộn để đưa ra kết luận sai về thứ tự.
+If using velocity or distance conditions, state units, interval calculation, assumptions, and behavior when data is insufficient. Do not divide by zero time intervals or use late events to draw wrong ordering conclusions.
 
-Trong ví dụ, đổi vị trí đơn lẻ chỉ góp phần tạo tín hiệu cần xem xét; muốn chặn thao tác nhạy cảm phải có chính sách kết hợp và mức tin cậy được duyệt. Điều kiện này không làm mất hiệu lực các quy tắc mạnh hơn như credential đã bị thu hồi.
+In the example, a single location change contributes only a signal for review; blocking sensitive operations requires combined policy and approved confidence. This does not override stronger rules such as revoked credentials.
 
-### 5.3. Refresh token reuse và sự kiện lặp là hai việc khác nhau
+### 5.3. Refresh token reuse and duplicate events are two different things
 
-RFC 9700 mô tả rotation như cách phát hiện refresh token đã bị vô hiệu hóa được dùng lại. Trong tình huống token bị cả client hợp lệ và kẻ tấn công sử dụng, nguồn phát hành không thể chỉ từ lần reuse xác định bên nào là kẻ tấn công và cần phản ứng theo cơ chế bảo vệ grant liên quan. [RFC 9700: Refresh token protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)
+RFC 9700 describes rotation as a way to detect when an invalidated refresh token is reused. When a token is used by both a legitimate client and an attacker, the issuer cannot tell from reuse alone which side is the attacker and must respond by protecting the affected grant. [RFC 9700: Refresh token protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)
 
-Log `refresh.succeeded` bị gửi lại hai lần qua queue không phải bằng chứng refresh token đã được redeem hai lần. Phải khử sự kiện trùng và nhận tín hiệu từ nguồn quản lý trạng thái token có thẩm quyền.
+A `refresh.succeeded` log delivered twice via a queue is not proof a refresh token was redeemed twice. Deduplicate events and take signals from the authoritative token-state manager.
 
-Nhiều tab hoặc retry sau khi mất response cũng cần được xét trong thiết kế client và giao thức. Không tự thêm một cửa sổ chấp nhận token cũ không giới hạn để giảm cảnh báo. Mọi cơ chế xử lý retry hợp lệ phải được xác định, giới hạn và không làm mất thuộc tính phát hiện replay của thiết kế đã chọn.
+Multiple tabs or retries after lost responses must also be considered in client and protocol design. Do not arbitrarily add an unbounded grace window accepting old tokens just to reduce alerts. Any valid retry handling must be explicitly defined, bounded, and preserve the replay-detection properties of the chosen design.
 
-### 5.4. Ví dụ đặc tả quy tắc
+### 5.4. Example rule specification
 
 ```yaml
 rule_id: SA-REFRESH-REUSE-01
@@ -172,91 +172,91 @@ preconditions:
 response_profile: revoke_affected_grant_and_require_new_authorization
 ```
 
-Đây là ví dụ nội dung quy tắc trong bài học, không phải cấu hình triển khai hoàn chỉnh. Phát hiện và thay đổi trạng thái tại nguồn phát hành không nên phụ thuộc vào việc SIEM kịp xử lý một bản log sau đó; pipeline audit phục vụ bằng chứng và phối hợp thực thi.
+This is an illustrative rule content example, not a complete deployment config. Detection and state changes at the issuer should not depend on SIEM processing a log entry later; the audit pipeline serves evidence and enforcement coordination.
 
-Quy tắc phải giải thích phạm vi “affected grant”. Không tự khóa toàn tài khoản hoặc toàn tenant chỉ từ một event tham chiếu chưa được xác minh.
+Rules must define the scope of "affected grant." Do not auto-lock an entire account or tenant from one unverified reference event.
 
-## 6. Chọn phản ứng tương xứng và có thể kiểm chứng
+## 6. Choosing proportional and verifiable responses
 
-### 6.1. Tách quyết định rủi ro với hành động kiểm soát
+### 6.1. Separating risk decisions from control actions
 
-| Phản ứng | Khi có thể phù hợp trong thiết kế mẫu | Điều phải kiểm chứng |
+| Response | When appropriate in sample design | What must be verified |
 |---|---|---|
-| Ghi nhận, tiếp tục theo dõi | Tín hiệu yếu hoặc có cách giải thích hợp lệ | Không gắn nhãn an toàn tuyệt đối; vẫn giữ kiểm soát xác thực và phân quyền cơ bản |
-| Thông báo người dùng hoặc vận hành | Cần xác nhận hoạt động hay điều tra | Đúng người nhận, giới hạn tần suất và nội dung không lộ dữ liệu |
-| Yêu cầu step-up | Thao tác nhạy cảm kết hợp với rủi ro đủ mức | Chặn đúng thao tác trước khi đạt điều kiện xác thực thêm |
-| Hạn chế tạm thời | Chưa đủ tin cậy để cho một nhóm thao tác tiếp tục | Phạm vi, thời hạn, cách phục hồi và khả năng tiếp cận chức năng an toàn |
-| Thu hồi phiên hoặc grant liên quan | Credential hoặc phiên không còn được chấp nhận theo chính sách | Hiệu lực ở nguồn có thẩm quyền và các resource server liên quan |
-| Phản ứng rộng ở tài khoản | Có căn cứ và chính sách cho rủi ro nhiều phiên | Không khóa diện rộng chỉ từ một thuộc tính dễ giả hoặc một event không đáng tin |
+| Record and continue monitoring | Weak signal or plausible benign explanation | Never label as absolutely safe; keep baseline auth and authz controls |
+| Notify user or operations | Need activity confirmation or investigation | Right recipient, rate limits, and zero data leakage |
+| Require step-up | Sensitive operation combined with sufficient risk | Blocks the specific action until extra auth conditions are met |
+| Temporary restriction | Insufficient confidence to let an action group proceed | Scope, duration, recovery path, and access to safe functions |
+| Revoke affected session or grant | Credential or session no longer acceptable per policy | Effectiveness at authoritative source and relevant resource servers |
+| Broad account response | Substantiated basis and policy for multi-session risk | Never lock broadly from one spoofable attribute or untrusted event |
 
-Một quyết định đã ghi log không có nghĩa phản ứng đã xảy ra. Cần có sự kiện hoặc kết quả xác nhận thực thi, cùng phép thử request sau đó khi phù hợp.
+A logged decision does not mean the response occurred. Execution confirmation events or outcomes, plus subsequent request tests when appropriate, are required.
 
-### 6.2. Ví dụ ma trận tín hiệu và phản ứng
+### 6.2. Example signal-and-response matrix
 
-Trong hệ thống mẫu, có thể chọn:
+In the sample system, choices may include:
 
-- Đổi mạng đơn lẻ, không có dấu hiệu bổ sung: ghi tín hiệu theo profile, không tự thu hồi mọi phiên.
-- Đổi ngữ cảnh cùng hành vi xuất lượng lớn khác thường: yêu cầu step-up trước tác vụ xuất và tạo case điều tra theo quy tắc đã duyệt.
-- Request dùng phiên đã bị thu hồi: từ chối theo trạng thái phiên; không chờ tính lại điểm rủi ro.
-- Refresh reuse được nguồn phát hành xác định theo rotation: thực hiện phản ứng bảo vệ grant liên quan ở nguồn có thẩm quyền và phát audit.
-- Thiếu dữ liệu đánh giá: đánh dấu chất lượng hoặc kết quả chưa xác định, áp dụng chính sách suy giảm; không tự cho điểm rủi ro bằng không.
+- Isolated network change with no extra indicators: log signal per profile; do not auto-revoke all sessions.
+- Context shift combined with unusually large export: require step-up before exporting and create an investigation case per approved rule.
+- Request using a revoked session: deny per session state; do not wait to recalculate risk scores.
+- Refresh reuse identified by issuer per rotation: execute protective response on affected grant at authoritative source and emit audit.
+- Missing evaluation data: mark quality or outcome indeterminate and apply degradation policy; do not default risk score to zero.
 
-Đây là ví dụ về cách đặc tả, không phải bộ quy tắc dùng chung. Dự án phải định nghĩa rõ “lượng lớn”, cửa sổ quan sát, nguồn dữ liệu và mức nhạy cảm của tác vụ.
+This illustrates how to specify, not a universal rule set. Projects must clearly define "large volume," observation windows, data sources, and operation sensitivity.
 
-### 6.3. Step-up phải thay đổi khả năng thực hiện thao tác
+### 6.3. Step-up must alter ability to execute actions
 
-Khi phiên ở trạng thái cần step-up, hệ thống phải xác định thao tác nào bị chặn, bằng chứng xác thực nào đủ, challenge gắn với ai và có hiệu lực đến khi nào. Chỉ hiển thị một hộp thoại mà API vẫn cho xuất dữ liệu không đáp ứng yêu cầu.
+When a session requires step-up, the system must specify which actions are blocked, which authentication proofs suffice, whom the challenge binds to, and how long it lasts. Merely showing a dialog while the API still permits exporting data fails the requirement.
 
-Không coi một lần refresh token hoặc tái sử dụng phiên SSO sẵn có là tự động hoàn thành bước xác thực thêm nếu nó không cung cấp bằng chứng được yêu cầu. Kết quả challenge phải gắn đúng chủ thể, phiên hoặc generation và phạm vi hành động.
+Do not treat a token refresh or reusing an existing SSO session as automatically satisfying step-up if it does not supply the required proof. Challenge outcomes must bind to the exact subject, session or generation, and action scope.
 
-Một kết quả step-up đến trễ không được làm sống lại phiên đã bị thu hồi vì nguyên nhân khác. Nếu cần tạo phiên mới sau xác thực, phải theo quy trình tạo mới, không đổi trực tiếp trạng thái `REVOKED` về `ACTIVE` từ một message cũ.
+A late step-up completion must not resurrect a session already revoked for another reason. If a new session is needed after authentication, follow the new-session flow—never flip `REVOKED` directly back to `ACTIVE` from a stale message.
 
-### 6.4. Nhiều phiên đồng thời là quyết định sản phẩm
+### 6.4. Concurrent sessions are a product decision
 
-Một người có thể dùng nhiều thiết bị hợp lệ. OWASP nêu việc cho phép nhiều phiên đồng thời là quyết định thiết kế, đồng thời đề cập khả năng cho người dùng xem và chấm dứt phiên từ xa. Cần chuyển quyết định đó thành chính sách thay vì coi mọi concurrent login là sự cố. [OWASP: Simultaneous Session Logons](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#simultaneous-session-logons)
+A person may use multiple valid devices. OWASP notes that allowing concurrent sessions is a design decision, and mentions letting users view and terminate sessions remotely. Turn that decision into policy rather than treating every concurrent login as an incident. [OWASP: Simultaneous Session Logons](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#simultaneous-session-logons)
 
-Nếu giới hạn số phiên, phải xác định cách đếm, phiên nào được giữ, phạm vi theo tài khoản hay ứng dụng và hành vi khi đăng nhập đồng thời. Không lấy số tab trình duyệt làm số thiết bị vật lý hoặc tự áp cùng giới hạn cho workload dịch vụ.
+If limiting session counts, specify counting rules, which session is kept, scope (per account vs. application), and concurrent login behavior. Do not treat browser tab counts as physical devices or apply the same limits blindly to service workloads.
 
-## 7. Kiến trúc từ sự kiện tới thực thi
+## 7. Architecture from events to enforcement
 
-### 7.1. Đường điều khiển và đường audit
+### 7.1. Control path and audit path
 
 ```mermaid
 flowchart LR
-    S[Nguồn phiên và xác thực có thẩm quyền] --> L[(Trạng thái phiên hoặc grant)]
-    S --> O[Outbox hoặc đường phát audit đáng tin cậy]
-    O --> V[Xác minh nguồn, schema, thứ tự và khử trùng]
-    V --> D[Đánh giá quy tắc và chất lượng tín hiệu]
-    D --> C[Quyết định phản ứng có phiên bản]
-    C --> E[Cơ chế thực thi tại nguồn và tài nguyên]
+    S[Authoritative session and auth source] --> L[(Session or grant state)]
+    S --> O[Outbox or reliable audit emitter]
+    O --> V[Verify source, schema, order, and dedup]
+    V --> D[Evaluate rules and signal quality]
+    D --> C[Versioned response decision]
+    C --> E[Enforcement at source and resources]
     L --> E
-    E --> A[Kết quả áp dụng và audit]
-    V --> W[Cảnh báo sức khỏe pipeline]
+    E --> A[Application outcome and audit]
+    V --> W[Pipeline health alerts]
 ```
 
-Các kiểm soát thời gian thực cần được đặt ở đường có khả năng chặn trước tác động. Một dashboard phát hiện sau vài phút không thay thế việc từ chối một credential đã bị vô hiệu hóa ở nguồn xác minh.
+Real-time controls must sit on paths capable of blocking before side effects occur. A dashboard detecting issues minutes later does not replace rejecting an invalidated credential at verification sources.
 
-Đường audit giúp truy vết việc xảy ra, quyết định đã chọn và hiệu lực thực thi. Nếu trạng thái thay đổi và sự kiện được phát qua hai bước độc lập, cần cơ chế chống mất sự kiện giữa chúng, chẳng hạn outbox trong giao dịch phù hợp.
+The audit path traces what happened, which decision was chosen, and enforcement effectiveness. If state changes and event emission occur in two independent steps, mechanisms such as transactional outboxes are needed to prevent event loss between them.
 
-### 7.2. Tách trạng thái phiên khỏi trạng thái đánh giá
+### 7.2. Separating session state from evaluation state
 
-Một phiên có thể vẫn hợp lệ về thời hạn nhưng bị hạn chế thao tác vì cần step-up. Một sự kiện nghi vấn có thể đang chờ điều tra trong khi phiên đã bị thu hồi. Vì vậy, nên tách:
+A session may remain valid in lifetime yet be action-restricted pending step-up. A suspicious event may await investigation while the session is already revoked. Therefore, separate:
 
-- Trạng thái hiệu lực: đang được chấp nhận, hết hạn, thu hồi hoặc đóng.
-- Điều kiện sử dụng: cần challenge, hạn chế tác vụ hoặc điều kiện khác.
-- Trạng thái case hoặc đánh giá: mới phát hiện, đang xác minh, đã xử lý hoặc kết luận không phải sự cố.
+- Validity state: active, expired, revoked, or closed.
+- Usage conditions: challenge required, action-restricted, or other constraints.
+- Case or evaluation state: newly detected, under verification, resolved, or closed as benign.
 
-Đóng một case không tự gia hạn phiên. Hết thời gian hạn chế cũng không tự hủy một quyết định thu hồi độc lập. Mọi chuyển trạng thái phải có điều kiện và nguồn có thẩm quyền rõ ràng.
+Closing an investigation case does not extend a session. Expiring a temporary restriction does not undo an independent revocation decision. Every transition requires clear conditions and authoritative sources.
 
-### 7.3. Sự kiện trùng, đến trễ và generation
+### 7.3. Duplicate, late, and stale-generation events
 
-Consumer cần định danh sự kiện, khóa tương quan và quy tắc phiên bản. Không dùng thứ tự nhận qua mạng hoặc timestamp client làm thứ tự quyết định duy nhất.
+Consumers need event IDs, correlation keys, and versioning rules. Never use network arrival order or client timestamps as the sole decision ordering.
 
-Một session ref có thể được thay bằng generation mới sau xác thực. Event của generation cũ không được thu hồi nhầm phiên mới hoặc khôi phục trạng thái cũ. Nếu chính sách yêu cầu phản ứng rộng hơn một generation, phạm vi đó phải được chỉ rõ và kiểm tra thẩm quyền.
+A session ref may receive a new generation after re-authentication. Events from an old generation must not wrongly revoke the new session or restore old state. If policy demands acting beyond one generation, that scope must be explicitly declared and authorized.
 
-Hành động thu hồi, gửi thông báo và tạo case cần idempotency. At-least-once delivery có thể tạo message lặp; không được biến mỗi bản lặp thành một lần cộng điểm, một push MFA hoặc một quyết định khóa bổ sung.
+Revocation, notification, and case creation require idempotency. At-least-once delivery can produce duplicate messages; never turn each duplicate into another score increment, MFA push, or additional lock decision.
 
-### 7.4. Pseudocode xử lý tín hiệu audit
+### 7.4. Pseudocode for processing audit signals
 
 ```text
 function processSessionSignal(envelope):
@@ -281,206 +281,206 @@ function processSessionSignal(envelope):
     dispatchToAuthorizedEnforcementPath(decision)
 ```
 
-Đây là mô tả kiến trúc, không phải detector hoàn chỉnh. Hàm kiểm tra “đã xử lý” phải được ràng buộc với việc ghi quyết định để chịu được nhiều consumer cạnh tranh; chỉ đọc một cờ rồi ghi sau không tự bảo đảm idempotency.
+This is an architectural sketch, not a complete detector. Checking "already processed" must bind atomically with persisting the decision to withstand concurrent consumers; reading a flag and writing later does not ensure idempotency.
 
-Pseudocode không thay thế xử lý refresh rotation tại nguồn phát hành. Việc xác định token cũ bị dùng lại và thay đổi trạng thái bảo vệ cần thực hiện theo giao thức và khả năng giao dịch của hệ thống đó.
+This pseudocode does not replace refresh rotation handling at the issuer. Detecting reused old tokens and transitioning protective state must follow protocol semantics and that system's transactional capabilities.
 
-### 7.5. Hiệu lực thu hồi trên các dịch vụ
+### 7.5. Revocation effectiveness across services
 
-Xóa cookie ở client không thu hồi bản cookie bị sao chép. Ngừng refresh không bảo đảm access token đã cấp bị mọi API từ chối ngay. Cần biết cơ chế của từng resource server: trạng thái phiên, introspection, danh sách thu hồi, phiên bản quyền hoặc phương án giới hạn thời gian khác đã được duyệt.
+Deleting client cookies does not revoke copied cookies. Stopping refreshes does not guarantee every API immediately rejects already-issued access tokens. Know each resource server's mechanism: session lookup, introspection, revocation lists, privilege versions, or other approved time-bounded methods.
 
-Nếu token tự chứa còn được xác minh offline tới hết hạn, đó là giới hạn thực tế phải ghi trong yêu cầu. Không công bố “đã thu hồi tức thì” khi hệ thống chưa có cơ chế đáp ứng.
+If self-contained tokens remain accepted offline until expiration, document that practical limitation in requirements. Do not claim "instant revocation" when the system lacks supporting mechanisms.
 
-Tương tự, chấm dứt phiên ứng dụng không nhất thiết chấm dứt phiên IdP. Quy trình xác thực lại phải bảo đảm đạt điều kiện đã yêu cầu, không vô tình khôi phục quyền chỉ nhờ một assertion được tạo từ phiên IdP cũ chưa đáp ứng độ mới.
+Similarly, ending an application session does not necessarily end an IdP session. Re-authentication flows must ensure required freshness conditions are met rather than accidentally restoring access via an assertion from a stale IdP session.
 
-## 8. Bộ yêu cầu có tiêu chí nghiệm thu
+## 8. Requirements set with acceptance criteria
 
-| ID | Phát biểu yêu cầu mẫu | Tiêu chí chấp nhận và bằng chứng |
+| ID | Sample requirement statement | Acceptance criteria and evidence |
 |---|---|---|
-| REQ-SA-01 | Các sự kiện vòng đời, tín hiệu và phản ứng bắt buộc phải có schema, nguồn, chủ sở hữu và phạm vi được xác định. | Đối chiếu inventory với các dịch vụ phiên, IdP, API và đường thu hồi; nguồn mới không tự được coi là tin cậy. |
-| REQ-SA-02 | Log và audit phải dùng tham chiếu không cấp quyền, không chứa raw session cookie, access token hoặc refresh token. | Fixture chứa credential giả không xuất hiện ở payload, metadata, alert hoặc log lỗi ngoài profile. |
-| REQ-SA-03 | Mỗi quy tắc phải định nghĩa tín hiệu, cửa sổ, chất lượng, ngoại lệ, phiên bản và phản ứng tương ứng. | Bộ ca dương tính, ngữ cảnh hợp lệ và dữ liệu thiếu cho kết quả có thể giải thích, không chỉ một điểm số không rõ nghĩa. |
-| REQ-SA-04 | Tín hiệu client dễ giả hoặc IP đơn lẻ không được tự trở thành bằng chứng xác thực hay căn cứ khóa rộng ngoài chính sách. | Thử header giả, VPN, đổi mạng và User-Agent; không cấp quyền hoặc khóa sai phạm vi. |
-| REQ-SA-05 | Refresh reuse phải được xác định tại nguồn quản lý token theo giao thức; log trùng không được tạo kết luận reuse. | Thử token cũ, message lặp, retry client và rotation cạnh tranh; bằng chứng phân biệt được từng trường hợp. |
-| REQ-SA-06 | Quyết định step-up hoặc hạn chế phải chặn đúng thao tác tại API trước tác động và chỉ được giải quyết bằng bằng chứng hợp lệ. | Thử bỏ qua UI, challenge sai phiên, hết hạn hoặc kết quả đến sau thu hồi; không thực hiện tác vụ trái điều kiện. |
-| REQ-SA-07 | Thu hồi phải có phạm vi và ngưỡng hiệu lực trên các điểm thực thi; không chỉ tạo alert hoặc xóa cookie client. | Gọi lại bằng credential cũ qua từng API, instance và đường tải trong cửa sổ đo; lưu kết quả từ chối thực tế. |
-| REQ-SA-08 | Consumer và cơ chế phản ứng phải xử lý event trùng, đến trễ, đảo thứ tự và sai generation một cách an toàn. | Phát lại event; không nhân điểm, spam thông báo, thu hồi nhầm hoặc làm sống lại phiên. |
-| REQ-SA-09 | Pipeline phải theo dõi độ trễ, độ đầy đủ và chất lượng thời gian; mất dữ liệu không được báo như không có rủi ro. | Tiêm mất nguồn, queue chậm và clock skew; có trạng thái suy giảm và phản ứng theo profile đã định. |
-| REQ-SA-10 | Người dùng và vận hành phải có đường xem, xác minh, phục hồi hoặc chấm dứt phiên theo quyền và chính sách. | Thử người dùng khác, tenant khác và notification; không đọc hoặc chấm dứt phiên ngoài quyền. |
-| REQ-SA-11 | Dữ liệu ngữ cảnh, baseline, audit và bản dẫn xuất phải có mục đích, quyền, retention và quy trình xử lý sau restore. | Kiểm tra query, export, alert, cache và snapshot; không thu lại trạng thái đã thu hồi hoặc lưu vô hạn ngoài chính sách. |
-| REQ-SA-12 | Quy tắc và mức phản ứng phải được đánh giá cả khả năng phát hiện lẫn chặn nhầm trước khi mở rộng thực thi. | Báo cáo có tập dữ liệu, phạm vi, nhãn đánh giá, độ bao phủ và tác động người dùng; có phương án giảm lỗi mà vẫn giữ kiểm soát cốt lõi. |
+| REQ-SA-01 | Mandatory lifecycle events, signals, and responses must have defined schemas, sources, owners, and scopes. | Reconcile inventory across session services, IdP, APIs, and revocation paths; new sources are not trusted by default. |
+| REQ-SA-02 | Logs and audits must use non-authorizing references, containing no raw session cookies, access tokens, or refresh tokens. | Synthetic credential fixtures never appear in payloads, metadata, alerts, or error logs outside profile. |
+| REQ-SA-03 | Each rule must define signals, windows, quality, exceptions, version, and corresponding response. | Positive cases, benign contexts, and missing data produce explainable outcomes rather than opaque scores. |
+| REQ-SA-04 | Easily spoofed client signals or single IPs must not become authentication proof or grounds for broad lockouts outside policy. | Test spoofed headers, VPNs, network switches, and User-Agents; no improper grants or mis-scoped locks. |
+| REQ-SA-05 | Refresh reuse must be identified at the token-managing source per protocol; duplicate logs never trigger reuse conclusions. | Test old tokens, duplicate messages, client retries, and concurrent rotations; evidence distinguishes each case. |
+| REQ-SA-06 | Step-up or restriction decisions must block targeted operations at APIs before side effects and clear only with valid proof. | Test UI bypass, wrong-session challenge, expired challenge, or post-revocation completion; unmet conditions block tasks. |
+| REQ-SA-07 | Revocations must have defined scope and enforcement thresholds across enforcement points; alerts or client cookie deletion alone are insufficient. | Replay old credentials across APIs, instances, and load paths within measurement window; record actual denials. |
+| REQ-SA-08 | Consumers and response mechanisms must safely handle duplicate, late, out-of-order, and stale-generation events. | Replay events; no score inflation, notification spam, wrong revocations, or session resurrection. |
+| REQ-SA-09 | Pipelines must track latency, completeness, and time quality; data loss must never report as risk-free. | Inject source loss, slow queues, and clock skew; degradation states and profile responses trigger. |
+| REQ-SA-10 | Users and operators must have authorized, policy-compliant ways to view, verify, recover, or terminate sessions. | Test cross-user, cross-tenant, and notification paths; no unauthorized viewing or termination. |
+| REQ-SA-11 | Contextual data, baselines, audits, and derived artifacts must have defined purposes, permissions, retention, and post-restore handling. | Inspect queries, exports, alerts, caches, and snapshots; no revival of revoked states or unbounded retention beyond policy. |
+| REQ-SA-12 | Rules and response levels must be evaluated for both detection capability and false blocking before expanding enforcement. | Report includes dataset, scope, evaluation labels, coverage, and user impact; error reduction preserves core controls. |
 
-“Có cảnh báo” không đủ để nghiệm thu REQ-SA-07. “Không thấy cảnh báo” cũng không đủ để kết luận các phiên đều bình thường nếu nguồn sự kiện đang mất.
+"Alert generated" is insufficient to accept REQ-SA-07. "No alerts seen" is also insufficient to conclude sessions are normal if event sources are down.
 
-## 9. Đo độ trễ và chất lượng phát hiện
+## 9. Measuring latency and detection quality
 
-### 9.1. Tách các mốc để không che giấu độ trễ
+### 9.1. Separating milestones so latency is not hidden
 
 ```text
-t_event    = thời điểm sự kiện tại nguồn có thẩm quyền
-t_ingest   = thời điểm pipeline tiếp nhận được sự kiện
-t_decision = thời điểm quyết định phản ứng được ghi bền vững
-t_apply    = thời điểm điểm thực thi áp dụng phiên bản cần thiết
+t_event    = event timestamp at authoritative source
+t_ingest   = timestamp when pipeline ingests the event
+t_decision = timestamp when response decision is durably persisted
+t_apply    = timestamp when enforcement point applies required version
 ```
 
-Độ trễ nhận là `t_ingest - t_event`; độ trễ đánh giá là `t_decision - t_ingest`. Hiệu lực thu hồi cần đo từ mốc thay đổi trạng thái có thẩm quyền tới lúc các quyết định mới bị chặn ở điểm thực thi.
+Ingestion latency is `t_ingest - t_event`; evaluation latency is `t_decision - t_ingest`. Revocation effectiveness must be measured from authoritative state-change commit to when new decisions are blocked at enforcement points.
 
-Không chỉ đo từ lúc worker bắt đầu xử lý nếu sự kiện đã nằm trong queue nhiều phút. Không dùng timestamp client làm mốc chuẩn mà chưa có cơ chế tin cậy và giới hạn sai lệch.
+Do not measure only from when a worker starts processing if events queued for minutes. Do not use client timestamps as reference baselines without trust mechanisms and skew bounds.
 
-### 9.2. Mục tiêu minh họa
+### 9.2. Illustrative targets
 
-Với tải và môi trường tham chiếu được ghi rõ, dự án có thể chọn:
+Under documented reference load and environment, a project might choose:
 
-- Sự kiện vòng đời được nhận với p95 không quá 5 giây và p99 không quá 15 giây trong điều kiện đo đã định.
-- Cảnh báo đủ điều kiện được chuyển tới kênh trực trong tối đa 60 giây từ quyết định đã commit.
-- Sau commit thu hồi tại t0, mọi điểm thực thi thuộc profile phải ngừng cho phép quyết định truy cập mới dựa trên phiên bị thu hồi trong tối đa 30 giây.
-- Với thao tác xuất dữ liệu cần step-up, điều kiện phải được kiểm tra trước xuất; không chấp nhận chạy trước rồi chờ batch phát hiện.
+- Lifecycle events ingested with p95 ≤ 5 seconds and p99 ≤ 15 seconds under defined measurement conditions.
+- Qualifying alerts delivered to on-call channels within 60 seconds of committed decision.
+- After revocation commit at `t0`, all in-profile enforcement points stop allowing new access decisions on the revoked session within 30 seconds.
+- For export operations requiring step-up, conditions checked before export; running first and waiting for batch detection is unacceptable.
 
-Các ngưỡng là ví dụ, không phải bảo đảm mặc định của công cụ. Phải ghi tải, quy mô, phụ thuộc, tỷ lệ lỗi và điểm quan sát; trường hợp outage cần mục tiêu và hành vi riêng.
+These thresholds are examples, not default tool guarantees. Record load, scale, dependencies, error rates, and observation points; outage cases need separate targets and behaviors.
 
-Một ACK nhận message không tự chứng minh credential bị chặn. Cần kiểm tra phiên bản đã áp dụng và request thử đúng ranh giới. Nếu một điểm thực thi chưa đáp ứng, báo phạm vi chưa đạt thay vì lấy trung bình để che instance chậm.
+A message receipt ACK does not prove credentials are blocked. Check applied versions and test requests at the actual boundary. If one enforcement point misses targets, report non-compliant scope rather than averaging to hide slow instances.
 
-### 9.3. Đánh giá false positive và false negative
+### 9.3. Evaluating false positives and false negatives
 
-Với tập ca có nhãn đáng tin cậy, có thể tính tỷ lệ tín hiệu được xác nhận liên quan rủi ro hoặc tỷ lệ các ca rủi ro đã biết được phát hiện. Tuy nhiên, việc không có nhãn cho hành vi chưa bị phát hiện làm giới hạn kết luận về false negative trong production.
+With reliably labeled cases, calculate the ratio of confirmed risk-related signals or detected known risk cases. However, lack of labels for undetected behavior limits production false-negative conclusions.
 
-Cần báo tỷ lệ challenge, người dùng bị gián đoạn, số lần thu hồi được đánh giá là không cần thiết, khả năng hoàn thành bước phục hồi và độ trễ điều tra. Không tối ưu số alert đơn thuần bằng cách tắt nguồn quan trọng hoặc đặt ngưỡng cao tới mức bỏ qua mọi tín hiệu.
+Report challenge rates, disrupted users, revocations judged unnecessary, recovery completion rates, and investigation latency. Do not optimize alert counts simply by disabling key sources or raising thresholds so high every signal is missed.
 
-Baseline cần phù hợp nhóm công việc và tránh học từ dữ liệu bị nhiễm. Một khối lượng xuất cao đã kéo dài không tự trở thành hợp lệ chỉ vì mô hình đã quen với nó. Quy tắc về credential hết hiệu lực hoặc phiên thu hồi không được bị baseline hành vi ghi đè.
+Baselines must fit workload cohorts and avoid learning from poisoned data. Sustained high export volume does not become legitimate merely because a model got used to it. Rules for expired credentials or revoked sessions must never be overridden by behavioral baselines.
 
-## 10. Thiết kế kiểm thử theo kịch bản và điều kiện lỗi
+## 10. Scenario-based and failure-condition test design
 
-### 10.1. Dùng dữ liệu tổng hợp có chủ đích
+### 10.1. Using purposeful synthetic data
 
-Bộ fixture cần có phiên, generation, tenant, token family và sự kiện có thứ tự đã biết. Ngữ cảnh mạng và vị trí được mô phỏng; credential chỉ thuộc môi trường thử. Không dùng lịch sử di chuyển hoặc token thật của nhân viên làm dữ liệu kiểm tra.
+Fixtures must include sessions, generations, tenants, token families, and events with known ordering. Network and location contexts are simulated; credentials belong strictly to test environments. Do not use real employee travel histories or tokens as test data.
 
-Cần có cả ca được coi là rủi ro theo chính sách, ca hợp lệ dễ gây nhầm và ca thiếu dữ liệu. Nếu bộ kiểm thử chỉ có “đổi IP rồi thu hồi”, nó có thể chứng minh hệ thống khóa người dùng nhưng chưa chứng minh phản ứng đó phù hợp.
+Include policy-risky cases, benign lookalike contexts, and missing-data cases. If a test suite only runs "change IP then revoke," it proves the system locks users out, not that the response is appropriate.
 
-### 10.2. Ma trận ca thử
+### 10.2. Test case matrix
 
-| Ca thử | Thiết lập hoặc thao tác | Kết quả mong đợi |
+| Test case | Setup or action | Expected outcome |
 |---|---|---|
-| TC-SA-01 | Người học chuyển từ Wi-Fi sang mạng di động, không có tín hiệu khác | Phản ứng đúng profile tín hiệu yếu; không tự khóa mọi phiên |
-| TC-SA-02 | VPN làm vị trí suy ra thay đổi nhanh | Quy tắc xét chất lượng dữ liệu, không kết luận chiếm phiên chỉ từ khoảng cách |
-| TC-SA-03 | Hai thiết bị hợp lệ dùng hai phiên trong chính sách cho phép | Không nhầm với cùng một phiên bị sao chép; đếm phiên theo quy tắc |
-| TC-SA-04 | Cùng phiên có ngữ cảnh bất thường kết hợp tác vụ xuất nhạy cảm | Quyết định theo quy tắc kết hợp; chặn trước xuất nếu yêu cầu step-up |
-| TC-SA-05 | Token cũ được nguồn phát hành nhận lại sau rotation | Phát hiện theo giao thức và phản ứng đúng grant; audit không chứa token |
-| TC-SA-06 | Một event refresh thành công được phát lại nhiều lần | Không tạo refresh reuse hoặc cộng điểm, thông báo lặp ngoài chính sách |
-| TC-SA-07 | Hai tab refresh cạnh tranh hoặc response xác nhận bị mất | Hành vi phù hợp giao thức và chính sách retry; không tự mở cửa sổ token cũ vô hạn |
-| TC-SA-08 | Event đến trễ, đảo thứ tự hoặc dùng generation cũ | Không làm sống lại trạng thái cũ hoặc thu hồi nhầm phiên mới |
-| TC-SA-09 | Client gửi IP, User-Agent và session_ref giả | Không tạo bằng chứng có thẩm quyền hoặc tác động phiên người khác |
-| TC-SA-10 | Queue chậm, nguồn mất sự kiện hoặc clock skew | Có trạng thái suy giảm, đo đúng độ trễ và không báo im lặng là an toàn |
-| TC-SA-11 | Thu hồi trong khi access token còn hạn và nhiều API đang hoạt động | Quyết định mới bị chặn trong ngưỡng của profile; nêu rõ điểm chưa đạt |
-| TC-SA-12 | Chỉ xóa cookie trên một trình duyệt nhưng giữ bản sao thử | Không coi đó là thu hồi server; kiểm tra bản sao tại điểm thực thi |
-| TC-SA-13 | Bỏ qua UI để gọi API khi cần step-up | Tác vụ bị bảo vệ vẫn bị chặn cho tới khi có bằng chứng hợp lệ |
-| TC-SA-14 | Challenge sai phiên, sai chủ thể, hết hạn hoặc hoàn thành sau thu hồi | Không mở quyền hoặc khôi phục phiên ngoài điều kiện |
-| TC-SA-15 | Event cùng loại được gửi liên tục để gây notification hoặc MFA spam | Có giới hạn phù hợp, không nhân phản ứng do event trùng hoặc nguồn chưa xác minh |
-| TC-SA-16 | Người dùng tenant A xem hoặc chấm dứt phiên của tenant B | Không lộ metadata và không tác động trái quyền |
-| TC-SA-17 | Restore snapshot trước mốc thu hồi hoặc thay policy | Đối soát trạng thái hiện hành trước mở truy cập; không sống lại phiên cũ |
-| TC-SA-18 | Fixture chứa cookie, token giả và nội dung nhạy cảm trong nhánh lỗi | Không xuất hiện ở log, alert, ticket, exporter hoặc bản sao ngoài profile |
-| TC-SA-19 | Đóng case sau khi phiên đã bị thu hồi | Không tự đổi phiên về ACTIVE hoặc bỏ điều kiện xác thực |
-| TC-SA-20 | Rule engine hoặc kho trạng thái tạm không khả dụng | Thực hiện chính sách suy giảm; không bypass kiểm soát cốt lõi |
+| TC-SA-01 | Learner switches from Wi-Fi to cellular, no other signals | Responds per weak-signal profile; does not auto-lock all sessions |
+| TC-SA-02 | VPN causes inferred location to change rapidly | Rule checks data quality; does not conclude hijacking from distance alone |
+| TC-SA-03 | Two valid devices use two sessions within allowed policy | Not confused with one cloned session; sessions counted per rule |
+| TC-SA-04 | Same session shows anomalous context plus sensitive export | Combined rule decides; blocks before export if step-up required |
+| TC-SA-05 | Old token received by issuer after rotation | Detected per protocol and acts on exact grant; audit contains no tokens |
+| TC-SA-06 | One refresh-success event replayed multiple times | No false refresh reuse, score inflation, or duplicate alerts outside policy |
+| TC-SA-07 | Two tabs race refresh or confirmation response lost | Behavior matches protocol and retry policy; no unbounded old-token window |
+| TC-SA-08 | Late, out-of-order, or old-generation event | Never revives old state or wrongly revokes new session |
+| TC-SA-09 | Client sends fake IP, User-Agent, and `session_ref` | Produces no authoritative evidence or impact on others' sessions |
+| TC-SA-10 | Slow queue, silent source, or clock skew | Degradation state active, latency measured accurately, never silently reports safe |
+| TC-SA-11 | Revocation while access tokens remain unexpired and APIs active | New decisions blocked within profile threshold; gaps explicitly reported |
+| TC-SA-12 | Delete cookie in one browser while keeping test copy | Not treated as server revocation; test copy checked at enforcement points |
+| TC-SA-13 | Bypass UI to call API when step-up required | Protected task stays blocked until valid proof provided |
+| TC-SA-14 | Wrong-session, wrong-subject, expired, or post-revocation challenge | Never unlocks privileges or restores sessions outside conditions |
+| TC-SA-15 | Identical events flooded to cause notification or MFA spam | Appropriate limits applied; no multiplied responses from duplicates or unverified sources |
+| TC-SA-16 | Tenant A user views or terminates Tenant B session | No metadata leakage and no unauthorized side effects |
+| TC-SA-17 | Restore snapshot predating revocation or policy change | Current state reconciled before opening access; old sessions not revived |
+| TC-SA-18 | Fixtures with cookies, fake tokens, and sensitive data in error paths | Never appear in logs, alerts, tickets, exporters, or copies outside profile |
+| TC-SA-19 | Close investigation case after session was revoked | Never flips session back to ACTIVE or drops auth conditions |
+| TC-SA-20 | Rule engine or state store temporarily unavailable | Executes degradation policy; never bypasses core controls |
 
-Các ca cần chạy qua những điểm thực thi và đường audit thực tế trong môi trường thử. Một kiểm thử chỉ xác nhận hàm `sendAlert()` được gọi chưa chứng minh cảnh báo tới đúng người hoặc truy cập đã bị chặn.
+Cases must traverse actual enforcement points and audit paths in test environments. A unit test verifying `sendAlert()` was called does not prove alerts reached the right person or access was blocked.
 
-### 10.3. Tiêu chí Given–When–Then
+### 10.3. Given–When–Then criteria
 
 ```gherkin
-Scenario: Sự kiện cũ không làm thay đổi phiên generation mới
-  Given phiên session-ref-test-42 generation 3 đã bị thu hồi
-    And người dùng xác thực lại hợp lệ để tạo generation 4
-    And hệ thống chỉ cho phép tác động generation cũ trong quyết định đang thử
-  When consumer nhận lại một event rủi ro của generation 3
-  Then consumer không khôi phục generation 3
-    And không thu hồi generation 4 ngoài phạm vi quyết định
-    And không gửi lặp notification cho cùng event
-    And audit ghi rõ kết quả xử lý event cũ
+Scenario: Stale events do not alter a newer-generation session
+  Given session session-ref-test-42 generation 3 has been revoked
+    And the user re-authenticated validly to create generation 4
+    And the system scopes the decision under test to the old generation only
+  When the consumer re-receives a risk event for generation 3
+  Then the consumer does not restore generation 3
+    And does not revoke generation 4 outside decision scope
+    And does not send duplicate notifications for the same event
+    And the audit clearly records the stale-event handling outcome
 ```
 
-Cần thêm ca riêng cho chính sách có chủ đích thu hồi rộng hơn một generation. Phạm vi rộng không được suy ra từ một `subject_ref` do nguồn không tin cậy cung cấp.
+Add separate cases for policies intentionally revoking broader than one generation. Broad scope must never be inferred from a `subject_ref` supplied by an untrusted source.
 
-### 10.4. Đo phản ứng ở điểm cuối
+### 10.4. Measuring responses at endpoints
 
-Với thu hồi, kiểm tra các API, instance, download và cơ chế xác minh token còn sử dụng trong hệ thống. Ghi mốc commit, mốc áp dụng và kết quả request sau mốc, không chỉ trạng thái ở session service.
+For revocations, test APIs, instances, downloads, and remaining token-verification mechanisms in the system. Record commit time, enforcement application time, and post-cutoff request results—not just session service state.
 
-Với step-up, kiểm tra cả khả năng vượt UI, reuse challenge, concurrent request và phạm vi thao tác đã được mở. Với notification, kiểm tra người nhận, nội dung, tần suất, lỗi giao nhận và việc không chứa liên kết hoặc credential nhạy cảm ngoài profile.
+For step-up, test UI bypass, challenge reuse, concurrent requests, and unlocked action scope. For notifications, check recipients, content, frequency, delivery errors, and absence of sensitive links or credentials outside profile.
 
-Báo cáo phải nêu tải, cấu hình, độ đầy đủ của nguồn, dữ liệu thời gian và giới hạn. Tỷ lệ phát hiện trên một bộ kịch bản không chứng minh khả năng phát hiện mọi kiểu chiếm phiên trong production.
+Reports must state load, configuration, source completeness, timing data, and limitations. Detection rates on one scenario set do not prove ability to detect every hijack pattern in production.
 
-## 11. Quyền riêng tư, vận hành quy tắc và điều tra
+## 11. Privacy, rule operations, and investigation
 
-### 11.1. Chỉ thu ngữ cảnh cần cho mục đích đã xác định
+### 11.1. Collect only context needed for defined purposes
 
-IP, lịch sử thiết bị, vị trí suy ra và thời điểm hoạt động có thể tạo hồ sơ hành vi nhạy cảm. Không tự thu vị trí GPS, fingerprint sâu hoặc đặc tính sinh trắc hành vi chỉ vì chúng có thể làm tăng điểm phát hiện.
+IPs, device histories, inferred locations, and activity times can form sensitive behavioral profiles. Never collect GPS locations, deep fingerprints, or behavioral biometrics merely because they might raise detection scores.
 
-Với từng thuộc tính, cần ghi mục đích, mức chi tiết, nguồn, độ chính xác, người được đọc, thời hạn và hệ thống nhận. Có thể giảm chi tiết ở luồng chung, trong khi một vùng an ninh được cấp quyền giữ dữ liệu cần thiết hơn theo quyết định đã duyệt.
+For each attribute, document purpose, detail level, source, accuracy, authorized readers, retention, and receiving systems. Granularity may be reduced in general streams while an authorized security zone retains necessary data per approved decisions.
 
-Danh tính giả danh vẫn có khả năng liên kết. Bảng ánh xạ, khóa đối chiếu hoặc baseline của chủ thể phải có mức bảo vệ phù hợp, không đặt cạnh dashboard quyền rộng rồi coi việc bỏ email đã đủ.
+Pseudonymous identities remain linkable. Mapping tables, correlation keys, or subject baselines require commensurate protection rather than sitting next to broad-access dashboards assuming dropping emails suffices.
 
-### 11.2. Vòng đời phải bao phủ mọi bản dẫn xuất
+### 11.2. Lifecycle must cover all derived artifacts
 
-Một chính sách minh họa có thể tách dữ liệu ngữ cảnh chi tiết, baseline phục vụ cửa sổ phát hiện, quyết định audit và hồ sơ case. Mỗi loại có thời hạn riêng theo mục đích; không kế thừa vô hạn thời hạn của case chỉ vì một event từng liên quan tới điều tra.
+An illustrative policy may separate detailed contextual data, baselines for detection windows, audit decisions, and case files. Each carries its own purpose-bound retention; never inherit infinite case retention merely because an event once touched an investigation.
 
-Thời hạn giữ baseline cần phù hợp cửa sổ đánh giá và nhu cầu đã xác định. Nếu dữ liệu bị loại bỏ, detector phải biết chất lượng lịch sử thay đổi, không coi thiếu baseline là bằng chứng hoạt động chắc chắn bình thường.
+Baseline retention must fit evaluation windows and defined needs. When data expires, detectors must recognize changed history quality rather than treating missing baselines as proof of normal activity.
 
-Phạm vi dọn gồm index, cache, export, notification, ticket, kho phân tích và backup có liên quan. Khi restore, áp dụng lại retention cùng trạng thái thu hồi hiện hành trước mở sử dụng.
+Cleanup covers indexes, caches, exports, notifications, tickets, analytics stores, and relevant backups. Upon restore, reapply retention and current revocation state before opening usage.
 
-### 11.3. Người dùng xem và chấm dứt phiên
+### 11.3. Users viewing and terminating sessions
 
-Trang quản lý phiên cần kiểm tra đúng chủ thể hoặc đại diện được phép, bảo vệ metadata và không dùng session_ref làm credential. Một người không được đổi request ID để xem hoặc đóng phiên của người khác.
+Session management pages must verify the exact subject or authorized delegate, protect metadata, and never use `session_ref` as a credential. A user must not change a request ID to view or close someone else's session.
 
-Có thể trình bày thông tin thiết bị, thời điểm và mạng ở độ chi tiết phù hợp, kèm giải thích khi vị trí chỉ là suy ra. Không khẳng định chính xác vị trí vật lý nếu dữ liệu không hỗ trợ.
+Device, time, and network info may be shown at appropriate detail, noting when location is inferred. Never assert exact physical location if data does not support it.
 
-Luồng “đây là tôi” hoặc “tin cậy thiết bị” không được tự xóa rủi ro bằng chính phiên đang bị nghi chiếm dụng mà không đáp ứng điều kiện xác minh. Hành động khôi phục phải theo mức bảo đảm đã chọn.
+"This was me" or "trust device" flows must not clear risk using the suspected compromised session itself without meeting verification conditions. Recovery actions must match the chosen assurance level.
 
-Thông báo nên dẫn tới kênh chính thức được kiểm soát, không yêu cầu người dùng gửi cookie hoặc mã xác thực cho nhân viên hỗ trợ. Tránh nội dung làm lộ thêm thông tin qua màn hình khóa hoặc hộp thư dùng chung.
+Notifications should direct users to controlled official channels, never asking users to send cookies or auth codes to support staff. Avoid content leaking extra information on lock screens or shared mailboxes.
 
-### 11.4. Điều chỉnh quy tắc mà không phá kiểm soát cốt lõi
+### 11.4. Tuning rules without breaking core controls
 
-Quy tắc theo ngữ cảnh mới có thể chạy ở chế độ quan sát để đo ảnh hưởng trước khi mở phản ứng tự động. Cần có tập đánh giá, người chịu trách nhiệm, phiên bản, tiêu chí mở và cách rollback.
+New rules may run in shadow/observation mode to measure impact before enabling automated responses. Maintain evaluation sets, owners, versions, rollout criteria, and rollback plans.
 
-Giảm false positive không có nghĩa chấp nhận credential đã hết hiệu lực hoặc phiên đã thu hồi. Có thể thay cách kết hợp tín hiệu yếu, giới hạn notification hoặc cải thiện client, nhưng các ranh giới xác thực và phân quyền vẫn phải giữ.
+Reducing false positives never means accepting expired credentials or revoked sessions. You may adjust weak-signal combinations, limit notifications, or improve clients, while keeping authentication and authorization boundaries intact.
 
-Nếu dùng mô hình thống kê hoặc học máy, cần biết phiên bản, chất lượng đầu vào, phạm vi sử dụng, tiêu chí đánh giá và cách xử lý khi mô hình lỗi. Điểm số không giải thích được không thay thế yêu cầu về hành động an toàn.
+If using statistical or ML models, document version, input quality, usage scope, evaluation criteria, and failure fallback. Unexplainable scores never replace safe-action requirements.
 
-### 11.5. Audit của chính hành động phòng vệ
+### 11.5. Auditing defensive actions themselves
 
-Một case cần liên kết được event nguồn, chất lượng tín hiệu, quy tắc, quyết định, đối tượng bị tác động và kết quả áp dụng. Nếu detector yêu cầu thu hồi nhưng enforcement thất bại, phải nhìn thấy thất bại đó và có đường xử lý tiếp.
+Cases must link source events, signal quality, rules, decisions, affected targets, and enforcement outcomes. If a detector requests revocation and enforcement fails, that failure must be visible with follow-up paths.
 
-Không ghi “chiếm phiên đã xác nhận” khi chỉ có thay đổi IP hoặc một quyết định tự động chưa được điều tra. Các nhãn cần phân biệt quan sát, suy luận, hành động bảo vệ và kết luận điều tra.
+Never log "confirmed session hijack" when only an IP shift or uninvestigated automated decision occurred. Labels must separate observations, inferences, protective actions, and investigation conclusions.
 
-Bằng chứng chứa dữ liệu nhạy cảm phải được giữ ở vùng có kiểm soát. Ticket thường chỉ cần tham chiếu và mô tả tối thiểu; không sao chép token hoặc toàn bộ lịch sử hoạt động để chứng minh đã có cảnh báo.
+Evidence containing sensitive data stays in controlled zones. Tickets usually need only minimal references and descriptions; never copy tokens or full activity histories just to prove an alert fired.
 
-## 12. Truy vết từ rủi ro tới bằng chứng
+## 12. Traceability from risks to evidence
 
-| Rủi ro | Yêu cầu liên quan | Quyết định kiến trúc | Bằng chứng chính | Chủ sở hữu ví dụ |
+| Risk | Related requirements | Architectural decisions | Key evidence | Example owners |
 |---|---|---|---|---|
-| R-SA-01, R-SA-03 | REQ-SA-01, REQ-SA-03, REQ-SA-06 | Hợp đồng tín hiệu, phản ứng theo thao tác và step-up tại API | TC-SA-01 đến TC-SA-04, TC-SA-13, TC-SA-14 | Nhóm danh tính, ứng dụng |
-| R-SA-02 | REQ-SA-05 | Phát hiện rotation tại nguồn có thẩm quyền, scope grant rõ | TC-SA-05 đến TC-SA-07 | Nhóm OAuth hoặc nhà cung cấp danh tính |
-| R-SA-04 | REQ-SA-07 | Thu hồi có trạng thái, phiên bản và kiểm chứng resource server | TC-SA-11, TC-SA-12 | Nhóm nền tảng, ứng dụng |
-| R-SA-05 | REQ-SA-04, REQ-SA-08 | Nguồn tin cậy, khử trùng và generation | TC-SA-06, TC-SA-08, TC-SA-09 | Nhóm pipeline, an toàn thông tin |
-| R-SA-06, R-SA-09 | REQ-SA-10, REQ-SA-12 | Ngữ cảnh hợp lệ, giới hạn phản ứng và đường phục hồi | TC-SA-01 đến TC-SA-03, TC-SA-15, TC-SA-16 | Nhóm sản phẩm, an ninh |
-| R-SA-07 | REQ-SA-09 | Theo dõi lag, độ đầy đủ và chính sách suy giảm | TC-SA-10, TC-SA-20 | Nhóm logging, vận hành |
-| R-SA-08 | REQ-SA-02, REQ-SA-11 | Tham chiếu không cấp quyền, vùng audit và retention riêng | TC-SA-18, kiểm tra quyền và vòng đời | Chủ sở hữu dữ liệu, quyền riêng tư |
-| R-SA-10 | REQ-SA-08, REQ-SA-11 | Đối soát trạng thái, generation và restore có kiểm tra | TC-SA-08, TC-SA-17, TC-SA-19 | Nhóm danh tính, vận hành |
+| R-SA-01, R-SA-03 | REQ-SA-01, REQ-SA-03, REQ-SA-06 | Signal contracts, per-action responses, API-level step-up | TC-SA-01 to TC-SA-04, TC-SA-13, TC-SA-14 | Identity, application teams |
+| R-SA-02 | REQ-SA-05 | Rotation detection at authoritative source, clear grant scope | TC-SA-05 to TC-SA-07 | OAuth or IdP team |
+| R-SA-04 | REQ-SA-07 | Stateful revocation, versioning, resource server verification | TC-SA-11, TC-SA-12 | Platform, application teams |
+| R-SA-05 | REQ-SA-04, REQ-SA-08 | Trusted sources, deduplication, generations | TC-SA-06, TC-SA-08, TC-SA-09 | Pipeline, infosec teams |
+| R-SA-06, R-SA-09 | REQ-SA-10, REQ-SA-12 | Benign contexts, response limits, recovery paths | TC-SA-01 to TC-SA-03, TC-SA-15, TC-SA-16 | Product, security teams |
+| R-SA-07 | REQ-SA-09 | Lag, completeness, and degradation policy monitoring | TC-SA-10, TC-SA-20 | Logging, operations teams |
+| R-SA-08 | REQ-SA-02, REQ-SA-11 | Non-authorizing references, separate audit zone and retention | TC-SA-18, access and lifecycle checks | Data owners, privacy |
+| R-SA-10 | REQ-SA-08, REQ-SA-11 | State reconciliation, generations, verified restores | TC-SA-08, TC-SA-17, TC-SA-19 | Identity, operations teams |
 
-Thay IdP, SDK, mô hình token, proxy, geolocation, chính sách concurrency hoặc cơ chế cache đều có thể đổi giả định của detector. Khi thay đổi, cần cập nhật yêu cầu và kiểm thử liên quan, không chỉ chỉnh một ngưỡng trên dashboard.
+Changing IdPs, SDKs, token models, proxies, geolocation, concurrency policies, or caches can invalidate detector assumptions. When changing them, update related requirements and tests—do not just tweak a dashboard threshold.
 
-Truy vết cũng giúp xác định giới hạn: hệ thống có thể chặn credential đã thu hồi nhưng vẫn không nhận ra mọi trường hợp kẻ khác dùng cùng mạng và hành vi giống người hợp lệ. Phần rủi ro còn lại cần được ghi và xử lý bằng các lớp bảo vệ phù hợp.
+Traceability also clarifies limits: the system may block revoked credentials yet still miss cases where an attacker uses the same network and mimics legitimate behavior. Residual risks must be documented and mitigated with appropriate defense layers.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một nền tảng học khóa toàn tài khoản mỗi khi IP thay đổi. Log chứa raw cookie để đối chiếu, trong khi refresh reuse chỉ được suy ra từ số dòng log. Queue có thể gửi event trùng và chậm vài phút. Hệ thống báo thu hồi thành công ngay khi xóa cookie, nhưng các API vẫn chấp nhận access token còn hạn. Người dùng không có trang xem phiên hoặc đường xử lý khi bị chặn nhầm.
+A learning platform locks the entire account whenever IP changes. Logs contain raw cookies for correlation, while refresh reuse is inferred only from log line counts. Queues may deliver duplicate events and lag by minutes. The system reports revocation success as soon as cookies are deleted, yet APIs continue accepting unexpired access tokens. Users have no session-viewing page or recovery path when wrongly blocked.
 
-Hãy lập đặc tả cải tiến:
+Create an improvement specification covering:
 
-1. Xác định ít nhất sáu rủi ro và phân biệt dấu hiệu yếu, kết quả có thẩm quyền và lỗi pipeline.
-2. Lập danh mục sự kiện cùng schema, nguồn tin cậy, session_ref, token family và generation cần thiết.
-3. Viết hai quy tắc có đầu vào, chất lượng, cửa sổ, ngoại lệ, phản ứng và bộ fixture kiểm thử.
-4. Định nghĩa khi nào quan sát, thông báo, step-up, hạn chế hoặc thu hồi, với phạm vi tương ứng.
-5. Viết ít nhất sáu yêu cầu có mã, hành vi khi lỗi, chủ sở hữu và tiêu chí nghiệm thu.
-6. Thiết kế phép đo từ sự kiện tới quyết định và hiệu lực trên từng API; nêu giới hạn của token xác minh offline.
-7. Lập ca thử VPN, nhiều thiết bị, refresh cạnh tranh, event đảo thứ tự, step-up đến trễ và restore.
-8. Đề xuất vòng đời dữ liệu, cách giảm cảnh báo sai và đường phục hồi không làm yếu kiểm soát cốt lõi.
+1. Identify at least six risks and separate weak signals, authoritative outcomes, and pipeline errors.
+2. Build an event catalog with schemas, trusted sources, `session_ref`, token family, and needed generations.
+3. Write two rules specifying inputs, quality, windows, exclusions, responses, and test fixtures.
+4. Define when to observe, notify, step-up, restrict, or revoke, with corresponding scopes.
+5. Write at least six requirements with IDs, failure behaviors, owners, and acceptance criteria.
+6. Design measurements from event to decision and effectiveness across each API; state limits of offline-verified tokens.
+7. Build test cases for VPNs, multiple devices, concurrent refreshes, out-of-order events, late step-up, and restores.
+8. Propose a data lifecycle, false-alert reduction strategy, and recovery path that preserves core controls.
 
-Một thiết kế đầy đủ phải nối được tín hiệu đáng tin, quyết định có thể giải thích, phản ứng đúng phạm vi và bằng chứng thực thi. Khi các phần này đi cùng giới hạn quyền riêng tư và đo lường chất lượng, session anomaly trở thành yêu cầu logging và audit có thể triển khai, kiểm thử và duy trì trong vòng đời hệ thống.
+A complete design must connect trusted signals, explainable decisions, properly scoped responses, and enforcement evidence. When combined with privacy bounds and quality measurements, session anomaly detection becomes an implementable, testable, and maintainable logging and auditing requirement across the system lifecycle.

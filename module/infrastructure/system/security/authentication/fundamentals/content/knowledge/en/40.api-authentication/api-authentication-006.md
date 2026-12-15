@@ -1,95 +1,95 @@
-# Xác thực giữa service (Service-to-service API authentication)
+# Service-to-service API authentication
 
-> **Chương:** Authentication trong API  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** API Authentication  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — study identity verification principles from credentials, passwords, MFA, passkeys, and certificates through tokens, sessions, identity federation, and account recovery. Learners learn to model trust boundaries, defend against phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Thiết kế cách một service chứng minh danh tính khi gọi API của service khác; sử dụng workload identity, OAuth 2.0 client credentials, access token, client authentication và cơ chế ràng buộc token; xác minh token và áp dụng authorization theo audience, scope, resource, tenant; quản lý credential, rotation, revocation, delegation và giám sát trong môi trường phân tán.
+> **Focus:** Designing how one service proves its identity when calling another service's API; using workload identity, OAuth 2.0 client credentials, access tokens, client authentication, and token-binding mechanisms; validating tokens and enforcing authorization by audience, scope, resource, and tenant; managing credentials, rotation, revocation, delegation, and monitoring in distributed environments.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt danh tính service, xác thực client tại Authorization Server và xác minh access token tại API.
-2. Mô tả luồng OAuth 2.0 Client Credentials và giải thích vì sao nó phù hợp với service hoạt động thay mặt chính nó.
-3. So sánh client secret, private_key_jwt, mTLS, workload identity federation và API key.
-4. Thiết kế access token có audience và scope phù hợp; phân biệt token opaque với JWT.
-5. Xác minh chữ ký, issuer, audience, thời hạn, loại token và các claim theo profile được thống nhất.
-6. Áp dụng authorization theo service, action, resource và tenant thay vì chỉ tin rằng client đã xác thực.
-7. Phân biệt service-to-service tự thân với service gọi thay mặt người dùng; sử dụng token exchange hoặc delegation khi cần.
-8. Quản lý secret, key, certificate, token cache, rotation, revocation và sự cố compromise.
-9. Kiểm thử token sai issuer/audience/scope, replay, confused deputy, credential leakage và các tình huống lỗi trong hệ thống phân tán.
+1. Distinguish service identity, client authentication at the Authorization Server, and access-token validation at the API.
+2. Describe the OAuth 2.0 Client Credentials flow and explain why it fits services acting on their own behalf.
+3. Compare client secrets, `private_key_jwt`, mTLS, workload identity federation, and API keys.
+4. Design access tokens with appropriate audiences and scopes; distinguish opaque tokens from JWTs.
+5. Validate signatures, issuers, audiences, lifetimes, token types, and claims according to an agreed profile.
+6. Enforce authorization by service, action, resource, and tenant instead of merely trusting that the client authenticated.
+7. Distinguish autonomous service-to-service calls from services calling on behalf of a user; use token exchange or delegation when needed.
+8. Manage secrets, keys, certificates, token caches, rotation, revocation, and compromise incidents.
+9. Test wrong issuer/audience/scope tokens, replay, confused deputy attacks, credential leakage, and failure scenarios in distributed systems.
 
-## 1. Xác thực giữa service là gì?
+## 1. What is service-to-service authentication?
 
-**Service-to-service authentication** là quá trình một workload chứng minh danh tính của nó với một service/API khác trước khi được xử lý request. Workload có thể là backend application, worker, scheduled job, API gateway, integration service hoặc workload chạy trong container/VM.
+**Service-to-service authentication** is the process by which a workload proves its identity to another service/API before a request is processed. A workload may be a backend application, worker, scheduled job, API gateway, integration service, or code running inside a container/VM.
 
-Ví dụ trong một nền tảng học tập:
+Examples in a learning platform:
 
-- Order Service gọi Payment API để tạo payment intent.
-- Enrollment Service gọi Course API để kiểm tra quyền ghi danh.
-- Notification Worker gọi Messaging API để gửi thông báo.
-- Reporting Service gọi Analytics API để lấy dữ liệu theo tenant.
+- Order Service calls Payment API to create a payment intent.
+- Enrollment Service calls Course API to check enrollment eligibility.
+- Notification Worker calls Messaging API to deliver notifications.
+- Reporting Service calls Analytics API to retrieve tenant-scoped metrics.
 
-API đích cần biết caller là workload nào và request có được phép thực hiện hay không. Chỉ dựa vào IP nội bộ, tên pod hoặc việc request đến từ cùng một network không đủ để xác minh danh tính.
+The target API needs to know which workload is calling and whether the request is permitted. Relying solely on internal IP addresses, pod names, or shared network residency does not verify identity.
 
-### Ba câu hỏi phải trả lời
+### Three questions that must be answered
 
-1. **Ai đang gọi?** Service nào, thuộc issuer/trust domain nào, môi trường và tenant nào?
-2. **Bằng chứng có hợp lệ không?** Credential/token/chứng chỉ có được cấp bởi nguồn tin cậy, còn hiệu lực và đúng audience không?
-3. **Được phép làm gì?** Service có quyền gọi endpoint/action này trên resource và tenant cụ thể không?
+1. **Who is calling?** Which service, in which issuer/trust domain, environment, and tenant?
+2. **Is the evidence valid?** Was the credential/token/certificate issued by a trusted authority, is it still valid, and does it carry the right audience?
+3. **What is it allowed to do?** Does the service have permission to invoke this endpoint/action on the specific resource and tenant?
 
-Xác thực và authorization là hai quyết định liên quan nhưng khác nhau. Một service có danh tính hợp lệ vẫn có thể không được phép gọi thao tác hoàn tiền hoặc đọc dữ liệu của tenant khác.
+Authentication and authorization are related but distinct decisions. A service with a valid identity may still be unauthorized to issue refunds or read another tenant's data.
 
-## 2. Phân biệt các lớp xác thực API
+## 2. Distinguishing API authentication layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Workload identity** | Process/service nào đang chạy? | SPIFFE ID, cloud workload identity, service account. |
-| **Client authentication** | Client chứng minh danh tính với Authorization Server ra sao? | client_secret_basic, private_key_jwt, mTLS. |
-| **Token issuance** | Authorization Server cấp quyền truy cập nào? | Access token cho Payment API với scope hẹp. |
-| **Token validation** | API đích kiểm tra token có hợp lệ cho mình không? | Signature/introspection, iss, aud, exp. |
-| **Authorization** | Caller được thao tác gì trên resource nào? | Chỉ tạo payment intent cho order thuộc tenant đã cấp. |
-| **Delegation** | Service đang gọi thay mặt actor nào? | Token exchange hoặc on-behalf-of flow. |
+| **Workload identity** | Which process/service is running? | SPIFFE ID, cloud workload identity, service account. |
+| **Client authentication** | How does the client prove its identity to the Authorization Server? | `client_secret_basic`, `private_key_jwt`, mTLS. |
+| **Token issuance** | Which access permissions did the Authorization Server grant? | Access token for Payment API with narrow scope. |
+| **Token validation** | How does the target API verify the token is valid for it? | Signature/introspection, `iss`, `aud`, `exp`. |
+| **Authorization** | What operations may the caller perform on which resources? | Create payment intent only for orders in the granted tenant. |
+| **Delegation** | Which actor is the service calling on behalf of? | Token exchange or on-behalf-of flow. |
 
-### Một flow có thể có nhiều danh tính
+### One flow can carry multiple identities
 
-Khi Order Service gọi Payment API thay mặt học viên, có thể tồn tại:
+When Order Service calls Payment API on behalf of a learner, several identities may coexist:
 
 - Workload identity: Order Service.
-- Client identity tại Authorization Server: OAuth client đại diện Order Service.
-- Subject: học viên khởi tạo đơn.
-- Actor: Order Service thực hiện request thay mặt học viên.
+- Client identity at the Authorization Server: OAuth client representing Order Service.
+- Subject: the learner initiating the order.
+- Actor: Order Service executing the request on the learner's behalf.
 - Resource server: Payment API.
 
-Không gộp các danh tính này vào một trường user hoặc client duy nhất. Nếu hệ thống cần biết cả workload lẫn người dùng, token và request context phải thể hiện delegation theo cách được xác minh.
+Do not collapse these identities into a single user or client field. When the system needs to know both the workload and the user, tokens and request context must represent delegation in a verified way.
 
-## 3. Các mô hình service authentication phổ biến
+## 3. Common service authentication models
 
-| Mô hình | Bằng chứng | Phù hợp khi | Giới hạn chính |
+| Model | Evidence | Best suited when | Key limitations |
 | --- | --- | --- | --- |
-| OAuth 2.0 Client Credentials | Client authentication tại Authorization Server và access token. | Service gọi API thay mặt chính nó. | Cần quản lý client credential và token policy. |
-| Private key JWT | JWT assertion được ký bằng private key của client. | Client có thể bảo vệ private key và cần tránh shared secret. | Cần quản lý key, audience, assertion expiry và replay. |
-| mTLS | Client certificate và proof of private key trong TLS. | Cần xác thực workload ở tầng kết nối hoặc certificate-bound token. | PKI, trust bundle, rotation và TLS termination phức tạp. |
-| Workload identity federation | Danh tính từ cloud/orchestrator được đổi lấy credential/token ngắn hạn. | Workload chạy trên cloud hoặc platform có identity provider. | Cần cấu hình trust relationship và claim mapping chính xác. |
-| API key | Secret hoặc key identifier do API provider cấp. | Integration đơn giản hoặc hệ thống legacy có scope giới hạn. | Thường là bearer/shared secret, dễ lộ và khó biểu diễn delegation. |
-| Signed request / HMAC | Chữ ký hoặc MAC ràng buộc request. | API có giao thức ký request riêng hoặc webhook. | Cần canonicalization, key lifecycle, nonce/timestamp và replay store. |
+| OAuth 2.0 Client Credentials | Client authentication at Authorization Server and access token. | Service calls APIs on its own behalf. | Requires client credential and token policy management. |
+| Private key JWT | JWT assertion signed by the client's private key. | Client can protect a private key and wants to avoid shared secrets. | Requires key, audience, assertion expiry, and replay management. |
+| mTLS | Client certificate and private key proof in TLS. | Connection-layer workload auth or certificate-bound tokens are needed. | PKI, trust bundles, rotation, and TLS termination complexity. |
+| Workload identity federation | Cloud/orchestrator identity exchanged for short-lived credentials/tokens. | Workloads run on cloud or platform with an identity provider. | Requires precise trust relationship and claim mapping configuration. |
+| API key | Secret or key identifier issued by the API provider. | Simple integrations or legacy systems with limited scopes. | Typically a bearer/shared secret; easy to leak and poor for delegation. |
+| Signed request / HMAC | Signature or MAC binding request elements. | APIs using custom request-signing protocols or webhooks. | Requires canonicalization, key lifecycle, nonces/timestamps, and replay stores. |
 
-Một hệ thống có thể kết hợp nhiều lớp. Ví dụ, workload dùng mTLS để xác thực kết nối, OAuth access token để mang audience/scope và policy engine để quyết định quyền theo resource.
+Systems can combine layers. For instance, a workload uses mTLS to authenticate connections, OAuth access tokens to carry audience/scope, and a policy engine to make resource-level decisions.
 
 ## 4. OAuth 2.0 Client Credentials Grant
 
-Client Credentials Grant được định nghĩa trong OAuth 2.0 cho confidential client cần lấy access token để truy cập resource server bằng quyền của chính client. Flow này không có người dùng tương tác trong authorization request.
+The Client Credentials Grant is defined in OAuth 2.0 for confidential clients needing an access token to access resource servers under the client's own authority. This flow involves no interactive user in the authorization request.
 
-### Khi nào dùng?
+### When to use it
 
-- Background worker cần gọi API nội bộ.
-- Service cần đọc dữ liệu hoặc thực hiện tác vụ trong phạm vi quyền của chính nó.
-- Scheduled job chạy theo service identity.
-- Integration backend đã được đăng ký với Authorization Server.
+- Background workers calling internal APIs.
+- Services reading data or executing tasks within their own permissions.
+- Scheduled jobs running under a service identity.
+- Backend integrations registered with the Authorization Server.
 
-Không dùng Client Credentials để giả lập đăng nhập người dùng. Token thường đại diện client/service; nếu nghiệp vụ cần hành động thay mặt người dùng, phải có mô hình delegation được cấp và kiểm tra riêng.
+Never use Client Credentials to simulate user login. The token represents the client/service; if business logic requires acting on a user's behalf, use a separately authorized and verified delegation model.
 
-### Luồng tổng quát
+### General flow
 
 ~~~mermaid
 sequenceDiagram
@@ -98,14 +98,14 @@ sequenceDiagram
     participant AS as Authorization Server
     participant API as Resource Server
     W->>AS: Token request + client authentication
-    AS->>AS: Xác minh client, trạng thái và policy
+    AS->>AS: Verify client, status and policy
     AS-->>W: Access token + expires_in
     W->>API: API request + Bearer access token
-    API->>API: Xác minh token và authorization
-    API-->>W: Response theo quyền được cấp
+    API->>API: Verify token and authorization
+    API-->>W: Response per granted permissions
 ~~~
 
-### Token request minh họa
+### Illustrative token request
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -116,9 +116,9 @@ Authorization: Basic <client-credentials>
 grant_type=client_credentials&scope=payments.intent.create
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc. Client phải dùng token endpoint và phương thức xác thực được đăng ký với Authorization Server. Không gửi client secret trong query string hoặc ghi credential vào log.
+This illustrates structure only. Clients must use the token endpoint and authentication method registered with the Authorization Server. Never send client secrets in query strings or write credentials to logs.
 
-### Token response minh họa
+### Illustrative token response
 
 ~~~json
 {
@@ -129,154 +129,154 @@ Ví dụ chỉ minh họa cấu trúc. Client phải dùng token endpoint và ph
 }
 ~~~
 
-expires_in và scope thực tế do Authorization Server quyết định theo client registration và policy. Client phải sử dụng scope được cấp trong response, không giả định mọi scope đã yêu cầu đều được chấp nhận.
+Actual `expires_in` and `scope` are decided by the Authorization Server per client registration and policy. Clients must honor the granted scope in the response rather than assuming all requested scopes were approved.
 
-### Điều kiện quan trọng
+### Key requirements
 
-- Client phải là confidential client và có cách bảo vệ credential phù hợp.
-- Token chỉ có quyền cần thiết và audience đúng API đích.
-- Access token có thời hạn hợp lý, không dùng vô thời hạn.
-- API đích vẫn xác minh token và authorization.
-- Client credential không được đưa vào browser/mobile app public như một secret có thể giữ kín.
+- The client must be confidential and properly protect its credentials.
+- Tokens carry only necessary permissions and target the right API audience.
+- Access tokens have bounded lifetimes—never non-expiring.
+- The target API still validates tokens and enforces authorization.
+- Client credentials must never be placed in browsers/public mobile apps as if they could remain secret.
 
-## 5. Client authentication tại Authorization Server
+## 5. Client authentication at the Authorization Server
 
-Client Credentials Grant chỉ là loại grant. Client vẫn phải chứng minh danh tính với token endpoint theo một phương thức được đăng ký.
+Client Credentials is only the grant type. The client must still prove its identity at the token endpoint using a registered authentication method.
 
 ### Client secret
 
-Các phương thức có thể gồm:
+Supported methods may include:
 
-- **client_secret_basic:** gửi client ID/secret qua HTTP Basic trên TLS.
-- **client_secret_post:** gửi credential trong form body; thường nên tránh nếu phương thức khác phù hợp vì dễ bị log hoặc xử lý sai.
-- Secret được cấp riêng cho từng client và môi trường.
+- **`client_secret_basic`:** sends client ID/secret via HTTP Basic over TLS.
+- **`client_secret_post`:** sends credentials in the form body; generally avoided when better methods apply due to logging or handling risks.
+- Secrets are issued separately per client and environment.
 
-Secret phải được lưu trong secret manager hoặc cơ chế bảo vệ tương đương. Không đặt secret trong source code, image, file cấu hình commit vào Git, URL hoặc log.
+Secrets must live in a secret manager or equivalent protection mechanism. Never put secrets in source code, container images, Git-committed config files, URLs, or logs.
 
 ### Private key JWT
 
-Client tạo JWT assertion và ký bằng private key của mình. Authorization Server xác minh chữ ký bằng public key đã đăng ký.
+The client builds a JWT assertion and signs it with its private key. The Authorization Server verifies the signature using the registered public key.
 
-Các claim thường cần theo profile, ví dụ:
+Claims typically required per profile:
 
-- iss: client identifier.
-- sub: client identifier.
-- aud: token endpoint hoặc audience được Authorization Server yêu cầu.
-- iat: thời điểm tạo.
-- exp: thời hạn ngắn.
-- jti: identifier duy nhất để hỗ trợ chống replay.
+- `iss`: client identifier.
+- `sub`: client identifier.
+- `aud`: token endpoint or audience required by the Authorization Server.
+- `iat`: issuance time.
+- `exp`: short expiration.
+- `jti`: unique identifier to assist replay prevention.
 
-JWT assertion phải có thời hạn ngắn, audience đúng và được xử lý theo quy tắc one-time/replay của Authorization Server. Không dùng một assertion dài hạn hoặc phát lại vô hạn.
+JWT assertions must be short-lived, carry the exact audience, and follow the Authorization Server's one-time/replay rules. Never reuse a long-lived assertion indefinitely.
 
 ### mTLS client authentication
 
-Client chứng minh quyền giữ private key của certificate trong TLS handshake với token endpoint. Authorization Server ánh xạ certificate sang OAuth client đã đăng ký.
+The client proves possession of its certificate's private key during the TLS handshake with the token endpoint. The Authorization Server maps the certificate to a registered OAuth client.
 
-mTLS client authentication là một cách xác thực client ở token endpoint. Nó cũng có thể được dùng để ràng buộc access token với certificate theo RFC 8705. Chỉ bật TLS hai chiều ở network mà không có mapping client identity và policy rõ ràng là chưa đủ.
+mTLS client authentication authenticates the client at the token endpoint and can also bind access tokens to certificates per RFC 8705. Simply enabling mutual TLS at the network layer without explicit client identity mapping and policy is insufficient.
 
-### Chọn phương thức
+### Choosing a method
 
-| Điều kiện | Lựa chọn có thể phù hợp |
+| Condition | Potentially suitable option |
 | --- | --- |
-| Secret manager và client registration đơn giản | Client secret có rotation ngắn hạn. |
-| Có PKI/key management và muốn tránh shared secret | private_key_jwt. |
-| Có workload certificate lifecycle tốt | mTLS client authentication. |
-| Cloud platform có workload identity provider | Federation/exchange lấy token ngắn hạn. |
+| Simple secret manager and client registration | Short-lived rotating client secrets. |
+| PKI/key management available and avoiding shared secrets | `private_key_jwt`. |
+| Mature workload certificate lifecycle | mTLS client authentication. |
+| Cloud platform with workload identity provider | Federation/exchange for short-lived tokens. |
 
-Không có phương thức nào tự động an toàn nếu private key, secret, issuer metadata hoặc client registration bị quản lý yếu.
+No method is automatically secure if private keys, secrets, issuer metadata, or client registrations are poorly managed.
 
-## 6. Workload identity và federation
+## 6. Workload identity and federation
 
-Workload identity là danh tính được gán cho service đang chạy, thường dựa trên môi trường thực thi và thuộc tính được platform xác minh.
+Workload identity is an identity assigned to a running service, typically grounded in its runtime environment and platform-verified attributes.
 
-Nguồn có thể gồm:
+Sources can include:
 
-- Kubernetes service account.
+- Kubernetes service accounts.
 - Cloud workload identity.
 - VM instance identity.
 - SPIFFE/SPIRE.
-- Managed identity của cloud provider.
-- Certificate do internal CA cấp.
+- Cloud provider managed identities.
+- Certificates issued by an internal CA.
 
-### Vì sao nên dùng workload identity?
+### Why use workload identity?
 
-Một service có thể lấy credential ngắn hạn dựa trên danh tính runtime mà không cần nhúng secret dài hạn vào image hoặc source code. Authorization Server hoặc identity broker xác minh assertion của platform rồi cấp token cho API.
+A service can acquire short-lived credentials from its runtime identity without baking long-lived secrets into images or source code. An Authorization Server or identity broker validates the platform assertion and issues an API token.
 
 ~~~mermaid
 flowchart TD
-    W["Workload đang chạy"] --> P["Platform identity / attestation"]
+    W["Running workload"] --> P["Platform identity / attestation"]
     P --> B["Identity broker / STS"]
-    B --> V["Xác minh issuer, subject và claims"]
-    V --> T["Cấp token ngắn hạn cho audience"]
+    B --> V["Verify issuer, subject and claims"]
+    V --> T["Issue short-lived token for audience"]
     T --> API["Resource API"]
-    API --> A["Validate token và authorization"]
+    API --> A["Validate token and authorization"]
 ~~~
 
-### Federation cần ràng buộc chính xác
+### Federation requires strict bindings
 
-- Chỉ tin issuer đã cấu hình.
-- Kiểm tra subject/service account/workload attributes theo allowlist.
-- Giới hạn audience để assertion không bị dùng ở broker/API khác.
-- Kiểm tra thời hạn và chữ ký.
-- Không cho phép mọi pod trong cluster nhận cùng quyền.
-- Tách trust theo environment, tenant và workload role.
-- Có quy trình khi cloud identity, node hoặc control plane bị compromise.
+- Trust only configured issuers.
+- Validate subject/service account/workload attributes against an allowlist.
+- Restrict audience so assertions cannot be replayed at other brokers/APIs.
+- Check lifetimes and signatures.
+- Never grant all pods in a cluster identical privileges.
+- Separate trust across environments, tenants, and workload roles.
+- Maintain incident response plans if a cloud identity, node, or control plane is compromised.
 
-Không coi tên namespace hoặc label do workload tự khai là bằng chứng nếu platform không xác minh chúng.
+Never treat self-declared namespace names or labels as proof unless verified by the platform.
 
-## 7. Access token là gì và token đại diện cho điều gì?
+## 7. What is an access token and what does it represent?
 
-Access token là credential được Authorization Server phát hành để client truy cập resource server trong phạm vi được cấp. Token có thể opaque hoặc self-contained JWT.
+An access token is a credential issued by an Authorization Server allowing a client to access a resource server within granted bounds. Tokens can be opaque or self-contained JWTs.
 
-Với Client Credentials, token thường đại diện client/service. Các claim và cách biểu diễn subject phụ thuộc issuer và profile. Không được giả định mọi access token có cùng schema.
+With Client Credentials, tokens typically represent the client/service. Claim names and subject representations depend on issuer and profile. Never assume every access token shares the same schema.
 
-### Token nên giới hạn theo
+### Tokens should be constrained by
 
-- **Issuer:** bên phát hành được API tin cậy.
-- **Audience:** API/resource server dự định nhận token.
-- **Scope/permission:** thao tác được phép.
-- **Subject/client:** principal mà token đại diện.
-- **Expiration:** thời gian token có thể được chấp nhận.
-- **Tenant/resource context:** phạm vi dữ liệu nếu kiến trúc sử dụng.
-- **Sender constraint:** ràng buộc token với certificate hoặc proof-of-possession khi cần.
+- **Issuer:** issuing authority trusted by the API.
+- **Audience:** target API/resource server intended to receive the token.
+- **Scope/permission:** permitted operations.
+- **Subject/client:** principal the token represents.
+- **Expiration:** validity window of the token.
+- **Tenant/resource context:** data boundaries if used by the architecture.
+- **Sender constraint:** certificate or proof-of-possession binding when needed.
 
-Một token dành cho Reporting API không được mặc nhiên chấp nhận ở Payment API. Audience restriction giảm nguy cơ token bị dùng nhầm ở service khác.
+A token issued for the Reporting API must not be accepted automatically at the Payment API. Audience restrictions prevent accidental or malicious cross-service token reuse.
 
-### Không dùng ID token để gọi API
+### Never use ID tokens to call APIs
 
-OIDC ID token được phát hành cho client để truyền thông tin về authentication event và subject trong login flow. Access token dành cho resource server. API không nên chấp nhận ID token thay access token chỉ vì cả hai đều là JWT.
+OIDC ID tokens are issued to clients to convey authentication event and subject details during login flows. Access tokens are for resource servers. APIs must never accept ID tokens in place of access tokens simply because both are JWTs.
 
-## 8. JWT access token: xác minh đúng profile
+## 8. JWT access tokens: profile-compliant validation
 
-JWT là định dạng token có thể được xác minh bằng chữ ký hoặc MAC theo profile. Decode payload không có nghĩa token đáng tin.
+JWT is a token format verifiable via signature or MAC per profile. Decoding the payload never proves trustworthiness.
 
-Resource server cần xác minh tối thiểu theo hợp đồng issuer:
+Resource servers must verify at minimum per issuer contract:
 
-1. Chữ ký bằng key thuộc issuer đã cấu hình.
-2. Algorithm nằm trong allowlist; không tin lựa chọn algorithm tùy tiện từ header.
-3. iss khớp chính xác issuer được tin cậy.
-4. aud chứa đúng identifier của API này.
-5. exp chưa hết hạn và nbf đã có hiệu lực nếu có.
-6. iat nằm trong giới hạn hợp lý theo policy.
-7. Token type/profile phù hợp với access token mà API chấp nhận.
-8. Scope/permission đủ cho action.
-9. Các claim bắt buộc theo profile nội bộ có mặt và đúng kiểu.
-10. Token không bị revoke hoặc denylist nếu kiến trúc yêu cầu kiểm tra trạng thái.
+1. Signature with a key belonging to a configured issuer.
+2. Algorithm in allowlist; never trust arbitrary algorithm selections from the header.
+3. Exact `iss` match to a trusted issuer.
+4. `aud` contains this API's identifier.
+5. `exp` has not passed and `nbf` is active if present.
+6. `iat` is within reasonable policy bounds.
+7. Token type/profile matches what the API accepts for access tokens.
+8. Scopes/permissions suffice for the action.
+9. Required profile claims are present with expected types.
+10. Token is not revoked or denylisted if stateful checks are required.
 
-Nếu sử dụng JWT Access Token Profile theo RFC 9068, resource server cần tuân thủ các yêu cầu profile tương ứng, gồm typ và claim semantics. Với issuer khác, phải theo metadata và contract đã thống nhất thay vì áp giả định chung.
+When using the RFC 9068 JWT Access Token Profile, resource servers must follow its requirements including `typ` and claim semantics. For other issuers, follow documented metadata and agreed contracts instead of generic assumptions.
 
-### JWKS và key rotation
+### JWKS and key rotation
 
-Authorization Server thường công bố public signing keys qua JWKS endpoint. Resource server nên:
+Authorization Servers typically publish public signing keys via a JWKS endpoint. Resource servers should:
 
-- Cấu hình issuer và JWKS URI từ nguồn tin cậy.
-- Cache key theo policy và hỗ trợ key rotation.
-- Khi gặp kid chưa biết, refresh JWKS có giới hạn để tránh request storm.
-- Không tự tải jku hoặc x5u tùy ý từ token header.
-- Không chấp nhận key hoặc issuer do token tự chỉ định.
-- Có kế hoạch overlap key cũ/mới trong thời gian token cũ còn hợp lệ.
+- Configure issuer and JWKS URI from trusted sources.
+- Cache keys per policy and support key rotation.
+- On an unknown `kid`, rate-limit JWKS refreshes to prevent request storms.
+- Never fetch arbitrary `jku` or `x5u` URLs from token headers.
+- Never accept keys or issuers specified inside the token itself.
+- Overlap old and new keys while previously issued valid tokens remain unexpired.
 
-### Pseudocode xác minh
+### Validation pseudocode
 
 ~~~text
 token = extract_bearer_token(request)
@@ -292,271 +292,271 @@ require_tenant_and_resource_access(principal, claims, request.resource)
 continue_request()
 ~~~
 
-Đây là pseudocode. Production cần thư viện JWT/OAuth đã được kiểm chứng, xử lý lỗi nhất quán và không tự viết thuật toán mật mã.
+This is pseudocode. Production systems require vetted JWT/OAuth libraries, consistent error handling, and zero custom cryptography.
 
-## 9. Opaque token và introspection
+## 9. Opaque tokens and introspection
 
-Opaque token không công khai claim để resource server tự giải mã. API gửi token tới introspection endpoint của Authorization Server hoặc gateway được tin cậy để hỏi token có active hay không và nhận metadata theo policy.
+Opaque tokens expose no claims for local decoding by resource servers. The API sends the token to the Authorization Server's introspection endpoint (or trusted gateway) to check active status and retrieve policy-scoped metadata.
 
-### Ưu điểm
+### Advantages
 
-- Resource server không cần biết cấu trúc nội bộ của token.
-- Authorization Server có thể phản ánh trạng thái revoke nhanh hơn.
-- Có thể tập trung logic token validity và metadata.
-- Token không để lộ claim trực tiếp cho client chỉ từ nội dung token.
+- Resource servers need not understand internal token formats.
+- Authorization Server can reflect revocations more rapidly.
+- Centralizes token validity logic and metadata.
+- Prevents clients from directly inspecting claims inside the token.
 
-### Giới hạn
+### Limitations
 
-- Mỗi lần introspection thêm network dependency và latency.
-- Authorization Server outage có thể ảnh hưởng API.
-- Cache introspection có thể làm chậm hiệu lực revoke.
-- Resource server phải xác thực với introspection endpoint.
+- Each introspection adds a network dependency and latency.
+- Authorization Server outages can impact APIs.
+- Caching introspection responses delays revocation enforcement.
+- Resource servers must authenticate to the introspection endpoint.
 
 ### Cache policy
 
-Cache active result cần TTL phù hợp với mức nhạy cảm và yêu cầu revoke. Không cache active quá lâu nếu token có thể bị compromise hoặc thu hồi khẩn cấp. Khi introspection unavailable, hành vi fail-open/fail-closed phải được định nghĩa theo loại API và hậu quả.
+Active result caches need TTLs matched to sensitivity and revocation requirements. Do not cache active results for long periods if tokens may be compromised or urgently revoked. When introspection is unavailable, fail-open/fail-closed behavior must be explicitly defined per API type and impact.
 
-## 10. Authorization: scope không thay thế kiểm tra resource
+## 10. Authorization: scope does not replace resource checks
 
-Scope thường biểu diễn quyền ở mức API/action, ví dụ:
+Scopes typically represent API/action-level permissions, such as:
 
-- enrollment.read
-- enrollment.write
-- payments.intent.create
-- payments.refund
-- reports.export
+- `enrollment.read`
+- `enrollment.write`
+- `payments.intent.create`
+- `payments.refund`
+- `reports.export`
 
-Scope không tự xác định service được truy cập mọi record hoặc tenant. Resource server còn phải kiểm tra:
+Scopes alone do not authorize a service to access every record or tenant. The resource server must also check:
 
-- Principal có được phép truy cập tenant này không?
-- Resource có thuộc tenant/owner hợp lệ không?
-- Action có phù hợp trạng thái nghiệp vụ không?
-- Có giới hạn amount, quota hoặc transaction risk không?
-- Request có đang dùng quyền delegated đúng actor không?
+- Is the principal authorized for this tenant?
+- Does the resource belong to a valid tenant/owner?
+- Is the action valid for the business state?
+- Are amount, quota, or transaction risk limits satisfied?
+- Is the request exercising delegated permissions via an authorized actor?
 
-### Ví dụ policy
+### Policy examples
 
-| Workload principal | Scope | Resource condition | Kết quả |
+| Workload principal | Scope | Resource condition | Outcome |
 | --- | --- | --- | --- |
-| order-service | payments.intent.create | Order thuộc tenant đã cấp | Allow |
-| order-service | payments.refund | Không có quyền refund | Deny |
-| reporting-service | reports.read | Tenant nằm trong allowlist | Allow |
-| notification-worker | notifications.send | Chỉ message đã được tạo bởi workflow tin cậy | Allow |
-| unknown-client | payments.* | Bất kỳ | Deny |
+| `order-service` | `payments.intent.create` | Order belongs to granted tenant | Allow |
+| `order-service` | `payments.refund` | No refund privilege | Deny |
+| `reporting-service` | `reports.read` | Tenant is in allowlist | Allow |
+| `notification-worker` | `notifications.send` | Only messages created by trusted workflow | Allow |
+| `unknown-client` | `payments.*` | Any | Deny |
 
-Dùng deny-by-default. Không cấp scope admin, internal hoặc all cho tiện triển khai nếu không có lý do và kiểm soát rõ.
+Apply deny-by-default. Never grant broad `admin`, `internal`, or `all` scopes for convenience without explicit justification and controls.
 
-## 11. Service tự thân và service gọi thay mặt người dùng
+## 11. Autonomous services vs. services acting on behalf of users
 
-Đây là khác biệt quan trọng trong thiết kế API.
+This distinction is fundamental in API design.
 
-### Service tự thân (machine-to-machine)
+### Autonomous service (machine-to-machine)
 
-Order Service gọi Payment API để thực hiện công việc trong quyền của chính Order Service. Client Credentials thường phù hợp. Token đại diện service principal và chỉ có scope đã được cấp.
+Order Service calls Payment API to execute tasks under Order Service's own authority. Client Credentials typically fits. The token represents the service principal with its granted scopes.
 
-### Service thay mặt người dùng (delegation)
+### Service acting on behalf of a user (delegation)
 
-Một người dùng đăng nhập vào Learning Platform, sau đó Learning API gọi Enrollment API thay mặt người đó. Không nên lấy client credentials của Learning API rồi coi mọi request đều có cùng quyền người dùng.
+A user signs in to the Learning Platform, and Learning API calls Enrollment API on that user's behalf. Never use Learning API's standalone client credentials to treat every user request as holding uniform service authority.
 
-Cần một mô hình delegation:
+A delegation model requires:
 
-- Subject: người dùng được đại diện.
-- Actor/client: service thực hiện lời gọi.
-- Audience: API đích.
-- Scope/permission: quyền được ủy quyền.
-- Context: tenant, transaction, authentication assurance nếu nghiệp vụ cần.
+- Subject: the user being represented.
+- Actor/client: the service making the call.
+- Audience: target API.
+- Scope/permission: delegated authority.
+- Context: tenant, transaction, and authentication assurance if required by business logic.
 
 ### Token exchange
 
-OAuth 2.0 Token Exchange (RFC 8693) cho phép đổi một token đầu vào lấy token phù hợp với audience, scope hoặc delegation context khác theo policy của Authorization Server.
+OAuth 2.0 Token Exchange (RFC 8693) exchanges an input token for a new token tailored to a different audience, scope, or delegation context under Authorization Server policy.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant User as Người dùng
+    participant User as User
     participant A as Learning API
     participant AS as Authorization Server
     participant B as Enrollment API
-    User->>A: Request với access token dành cho Learning API
+    User->>A: Request with access token for Learning API
     A->>AS: Token exchange / delegation request
-    AS->>AS: Xác minh subject, actor, audience và policy
-    AS-->>A: Token mới dành cho Enrollment API
-    A->>B: Request với token audience Enrollment API
-    B->>B: Xác minh token và quyền delegated
-    B-->>A: Kết quả
+    AS->>AS: Verify subject, actor, audience and policy
+    AS-->>A: New token with Enrollment API audience
+    A->>B: Request with Enrollment API audience token
+    B->>B: Verify token and delegated permissions
+    B-->>A: Result
 ~~~
 
-Không chuyển tiếp cùng một bearer token tới mọi downstream service. Token nên có audience phù hợp với API nhận; nếu cần delegation, token exchange phải giữ đúng subject/actor và không nâng quyền ngoài policy.
+Never forward the exact same bearer token across every downstream service. Tokens should carry the receiving API's audience; when delegating, token exchange must preserve subject/actor accurately without escalating privileges outside policy.
 
-## 12. API key: khi nào dùng và giới hạn
+## 12. API keys: when to use and limitations
 
-API key thường là secret được cấp cho một integration hoặc client để gọi API. Nó đơn giản nhưng có một số giới hạn:
+An API key is typically a secret issued to an integration or client to call an API. While simple, it carries limitations:
 
-- Thường là bearer secret: ai có key có thể sử dụng.
-- Thường tồn tại lâu hơn access token.
-- Có thể không có audience, scope hoặc delegation chi tiết.
-- Dễ bị lộ qua source code, browser, mobile app, URL hoặc log.
-- Rotation/revocation có thể thủ công và chậm.
-- Khó phân biệt người dùng cuối với service gọi API.
+- Usually a bearer secret: anyone holding it can use it.
+- Typically outlives access tokens.
+- Often lacks explicit audience, scope, or granular delegation.
+- Easily leaked in source code, browsers, mobile apps, URLs, or logs.
+- Rotation/revocation can be manual and slow.
+- Hard to distinguish end users from the calling service.
 
-Nếu vẫn dùng API key:
+If API keys are still used:
 
-- Cấp key riêng cho từng integration, môi trường và tenant.
-- Lưu server-side dưới dạng hash hoặc verifier phù hợp; chỉ hiển thị secret một lần.
-- Dùng key ID công khai để tra cứu record, không dùng secret làm identifier.
-- Gắn scope, quota, expiry và owner.
-- Không gửi key qua URL/query string.
-- Bảo vệ bằng TLS và secret manager.
-- Có overlap rotation, revoke khẩn cấp và last-used telemetry.
-- Không cấp key quyền quản trị mặc định.
-- Cân nhắc thay bằng OAuth client credentials hoặc workload identity khi hệ thống trưởng thành.
+- Issue distinct keys per integration, environment, and tenant.
+- Store hashes or suitable verifiers server-side; display the secret only once.
+- Use a public key ID to look up records, never the secret as an identifier.
+- Attach scope, quota, expiry, and owner.
+- Never pass keys in URLs/query strings.
+- Protect with TLS and secret managers.
+- Support overlapping rotation, emergency revocation, and last-used telemetry.
+- Never grant admin privileges by default.
+- Plan migration toward OAuth client credentials or workload identity as the platform matures.
 
-API key không nên được dùng như password của service account không có lifecycle.
+API keys should never act as permanent, lifecycle-free service account passwords.
 
-## 13. mTLS, DPoP và sender-constrained token
+## 13. mTLS, DPoP, and sender-constrained tokens
 
-Bearer token có thể được sử dụng bởi bất kỳ bên nào nắm giữ token. Nếu token bị đánh cắp, attacker có thể gọi API trong phạm vi token cho phép cho đến khi token hết hạn hoặc bị chặn.
+Bearer tokens work for anyone possessing them. If stolen, attackers can invoke APIs within the token's bounds until it expires or is blocked.
 
-Sender-constrained token ràng buộc token với một private key hoặc certificate để token bị đánh cắp riêng lẻ khó sử dụng hơn.
+Sender-constrained tokens bind the token to a private key or certificate so an isolated stolen token is harder to misuse.
 
-### Certificate-bound access token
+### Certificate-bound access tokens
 
-RFC 8705 mô tả OAuth mTLS client authentication và certificate-bound access token. Token có thể chứa confirmation claim tham chiếu certificate thumbprint; resource server so sánh binding với certificate trên kết nối TLS đã xác minh.
+RFC 8705 describes OAuth mTLS client authentication and certificate-bound access tokens. Tokens contain a confirmation claim referencing a certificate thumbprint; resource servers match that binding against the certificate presented on the verified TLS connection.
 
 ### DPoP
 
-DPoP (RFC 9449) dùng proof JWT do client ký cho HTTP request. Proof ràng buộc với method, URI, thời điểm và identifier; tùy flow còn có thể ràng buộc access token. Resource server kiểm tra proof và phát hiện replay theo policy.
+DPoP (RFC 9449) uses a per-request proof JWT signed by the client. The proof binds HTTP method, URI, timestamp, and unique identifier, and binds to the access token depending on flow. Resource servers verify proofs and detect replay per policy.
 
-### Chọn cơ chế
+### Choosing a mechanism
 
-| Cơ chế | Ràng buộc | Điểm cần vận hành |
+| Mechanism | Binding | Operational considerations |
 | --- | --- | --- |
-| Bearer token | Không ràng buộc sender bằng mặc định. | TTL, audience, scope, secure storage, revocation. |
-| mTLS-bound token | Certificate của TLS client. | PKI, certificate rotation, TLS termination và thumbprint validation. |
-| DPoP-bound token | Proof-of-possession từ client key cho request. | Key lifecycle, htm/htu, jti, nonce và replay detection. |
+| Bearer token | No sender binding by default. | TTL, audience, scope, secure storage, revocation. |
+| mTLS-bound token | TLS client certificate. | PKI, certificate rotation, TLS termination, and thumbprint validation. |
+| DPoP-bound token | Client key proof-of-possession per request. | Key lifecycle, `htm`/`htu`, `jti`, nonce, and replay detection. |
 
-Không dùng DPoP hoặc mTLS như lý do bỏ qua issuer, audience, scope và authorization. Nếu private key bị lộ cùng token, rủi ro vẫn tồn tại.
+Never skip issuer, audience, scope, or authorization checks because DPoP or mTLS is enabled. If the private key leaks alongside the token, risk remains.
 
-## 14. Token propagation qua nhiều service
+## 14. Token propagation across multiple services
 
-Một request có thể đi qua API Gateway, Order Service, Pricing Service, Payment Service và Audit Service. Mỗi hop cần nhận đúng identity và quyền cần thiết.
+A request may traverse API Gateway, Order Service, Pricing Service, Payment Service, and Audit Service. Every hop must receive the right identity and minimal authority.
 
-### Anti-pattern: forward token cho mọi nơi
+### Anti-pattern: forwarding one token everywhere
 
-Một access token có audience cho Gateway hoặc Order API bị chuyển tiếp tới mọi downstream service. Điều này mở rộng phạm vi sử dụng token và làm tăng blast radius khi token bị lộ.
+Forwarding an access token whose audience is the Gateway or Order API to every downstream service widens token usability and increases the blast radius if any downstream service is compromised.
 
-### Cách thiết kế tốt hơn
+### Better design
 
-- Mỗi API kiểm tra audience của chính nó.
-- Dùng token exchange để lấy token dành cho downstream audience khi cần.
-- Giữ subject và actor delegation rõ ràng.
-- Không tăng scope khi đổi token.
-- Truyền correlation ID riêng để trace, không dùng correlation ID như credential.
-- Nếu gateway terminate mTLS, backend chỉ tin identity propagation từ gateway đã xác thực và có integrity.
-- Hạn chế service nào được phép gọi service nào.
+- Each API verifies its own audience.
+- Use token exchange to obtain audience-specific tokens downstream when needed.
+- Keep subject and actor delegation explicit.
+- Never widen scopes during token exchange.
+- Pass separate correlation IDs for tracing—never use correlation IDs as credentials.
+- If a gateway terminates mTLS, backends trust identity propagation only from authenticated, integrity-protected gateways.
+- Restrict which services may call which services.
 
 ~~~mermaid
 flowchart TD
     C["Caller workload"] --> A["Authorization Server"]
     A --> T1["Token: audience Order API"]
     T1 --> O["Order API"]
-    O --> X["Token exchange theo policy"]
+    O --> X["Policy-governed token exchange"]
     X --> T2["Token: audience Payment API"]
     T2 --> P["Payment API"]
     O --> AU["Audit API"]
     P --> AU
 ~~~
 
-Không phải mọi hop đều cần token exchange. Có thể dùng service identity và policy nội bộ nếu kiến trúc xác định rõ trust boundary; điều quan trọng là không để token có quyền rộng bị phát tán không kiểm soát.
+Not every hop requires token exchange. Internal service identities and policies can be used where trust boundaries are clearly defined; what matters is preventing uncontrolled proliferation of broad-authority tokens.
 
-## 15. Credential, token cache và rotation
+## 15. Credentials, token caching, and rotation
 
 ### Client credential lifecycle
 
-- Mỗi workload/client có identity riêng.
-- Credential không dùng chung giữa dev, test và production.
-- Secret/private key được lưu trong secret manager, HSM hoặc platform identity agent phù hợp.
-- Quyền đọc secret chỉ cấp cho process cần dùng.
-- Theo dõi last-used, expiry, owner và môi trường.
-- Có quy trình rotate, overlap và revoke.
-- Credential của workload đã decommission phải bị thu hồi.
+- Every workload/client has a dedicated identity.
+- Never share credentials across dev, test, and production.
+- Store secrets/private keys in secret managers, HSMs, or platform identity agents.
+- Restrict secret read access strictly to processes requiring it.
+- Track last-used timestamps, expiry, owner, and environment.
+- Maintain rotation, overlap, and revocation workflows.
+- Decommissioned workloads must have their credentials revoked.
 
 ### Token cache
 
-Token có thể được cache để giảm tải token endpoint. Cache key cần bao gồm những yếu tố làm thay đổi token, ví dụ client identity, audience/resource, scope, tenant và sender-binding context.
+Tokens can be cached to reduce token endpoint load. Cache keys must include all factors affecting the token: client identity, audience/resource, scope, tenant, and sender-binding context.
 
-Không dùng một token cache entry cho hai client hoặc hai audience khác nhau. Không cache token quá thời hạn và không trả token đã revoke nếu kiến trúc có trạng thái revoke tức thời.
+Never share a cache entry across two distinct clients or audiences. Never serve expired cached tokens or already revoked tokens if immediate revocation state exists.
 
 ### Rotation
 
-1. Cấp credential mới.
-2. Cập nhật workload/secret provider.
-3. Lấy token mới và kiểm tra API.
-4. Drain hoặc chuyển các instance cũ.
-5. Revoke credential cũ sau thời gian overlap đã định.
-6. Xác minh không còn workload sử dụng credential cũ.
+1. Provision the new credential.
+2. Update workloads/secret providers.
+3. Obtain a new token and verify API calls succeed.
+4. Drain or roll older instances.
+5. Revoke the old credential after the defined overlap window.
+6. Confirm no workloads continue using the old credential.
 
-Không xoay secret bằng cách ghi đè đồng loạt mà không biết replica nào đã nhận cấu hình mới.
+Never rotate secrets by overwriting them globally without knowing which replicas have picked up the new config.
 
-## 16. Revocation, expiry và xử lý compromise
+## 16. Revocation, expiry, and compromise response
 
-Access token ngắn hạn giúp giới hạn thời gian token bị lộ có thể được sử dụng. Nhưng expiry không phải biện pháp duy nhất.
+Short-lived access tokens limit how long a leaked token remains usable, yet expiry is not the only control.
 
-### Opaque token
+### Opaque tokens
 
-Có thể revoke tại Authorization Server và kiểm tra qua introspection. Hiệu lực revoke phụ thuộc cache và khả năng kết nối resource server.
+Can be revoked at the Authorization Server and verified via introspection. Effective revocation speed depends on cache TTLs and resource server connectivity.
 
-### JWT access token
+### JWT access tokens
 
-Resource server có thể xác minh cục bộ tới exp. Để thu hồi sớm có thể cần:
+Resource servers verify locally until `exp`. Earlier revocation requires:
 
-- Denylist theo jti hoặc token reference.
-- Subject/client version.
-- Introspection hoặc trạng thái online.
-- Token TTL ngắn.
+- Denylist by `jti` or token reference.
+- Subject/client version checks.
+- Introspection or online state checks.
+- Short token TTLs.
 - Event-driven cache invalidation.
-- Sender-constrained token.
+- Sender-constrained tokens.
 
-### Khi client credential bị compromise
+### When a client credential is compromised
 
-1. Xác định client, key/secret, workload, audience và tenant ảnh hưởng.
-2. Disable hoặc revoke credential bị lộ.
-3. Revoke token/grant liên quan theo khả năng.
-4. Chặn client principal tại API trong thời gian containment.
-5. Phát hành credential mới qua provisioning authority tin cậy.
-6. Kiểm tra log token issuance, API access và các hành động đã thực hiện.
-7. Thu hẹp scope/audience hoặc sửa policy nếu quyền quá rộng.
-8. Theo dõi sau rotation và ghi audit incident.
+1. Identify affected client, key/secret, workload, audience, and tenants.
+2. Disable or revoke the compromised credential.
+3. Revoke associated tokens/grants where possible.
+4. Block the client principal at APIs during containment.
+5. Issue a new credential via a trusted provisioning authority.
+6. Audit token issuance logs, API access, and executed actions.
+7. Narrow scopes/audiences or fix policies if permissions were overly broad.
+8. Monitor post-rotation traffic and document the incident audit.
 
-Chỉ đổi client secret mà vẫn chấp nhận token đã cấp cho attacker có thể chưa đủ. Phải đánh giá token lifetime, revocation design và resource server behavior.
+Rotating a client secret while continuing to honor tokens already minted for an attacker is often insufficient. Evaluate token lifetimes, revocation design, and resource server behavior.
 
-## 17. Ranh giới tin cậy ở API Gateway và service mesh
+## 17. Trust boundaries at the API Gateway and service mesh
 
-Gateway có thể xác minh access token ở edge, nhưng backend cần hiểu chính xác điều gì đã được gateway xác minh và điều gì backend phải tự kiểm tra.
+A gateway can validate access tokens at the edge, while the backend must know precisely what the gateway verified and what the backend itself must check.
 
-### Mô hình gateway
+### Gateway model
 
-- Gateway xác minh token, audience và policy ở edge.
-- Gateway kết nối backend bằng mTLS.
-- Backend xác thực gateway ở hop nội bộ.
-- Identity/context đã xác minh được truyền bằng token hoặc metadata có integrity.
-- Backend vẫn kiểm tra authorization nghiệp vụ cho resource/action nếu nó sở hữu logic đó.
+- Gateway validates token, audience, and edge policies.
+- Gateway connects to the backend over mTLS.
+- Backend authenticates the gateway on the internal hop.
+- Verified identity/context is forwarded via integrity-protected tokens or metadata.
+- Backend still checks business authorization for resources/actions it owns.
 
-### Rủi ro
+### Risks
 
-- Backend có thể bị gọi trực tiếp và bỏ qua gateway.
-- Header identity do client gửi không bị xóa.
-- Gateway kiểm tra token nhưng không truyền audience/subject context đúng.
-- Backend tin mọi request từ gateway và không kiểm tra tenant/resource.
-- Service mesh mTLS được bật nhưng authorization policy quá rộng.
+- Backend reachable directly, bypassing the gateway.
+- Client-supplied identity headers not stripped.
+- Gateway checks token without propagating accurate audience/subject context.
+- Backend blindly trusts all gateway traffic without checking tenant/resource.
+- Service mesh mTLS enabled with overly permissive authorization policies.
 
-Không dùng IP allowlist hoặc network location thay cho workload authentication. Network policy và mTLS bổ trợ nhau; authorization vẫn cần kiểm soát ở tầng API.
+Never use IP allowlists or network location in place of workload authentication. Network policies and mTLS complement each other; API-layer authorization remains essential.
 
-## 18. Triển khai trong Java và Spring Security
+## 18. Implementation in Java and Spring Security
 
-### 18.1 Cấu hình OAuth2 client credentials
+### 18.1 Configuring OAuth2 client credentials
 
-Ví dụ cấu hình Spring Boot cho một service client:
+Illustrative Spring Boot configuration for a service client:
 
 ~~~yaml
 spring:
@@ -577,13 +577,13 @@ spring:
             token-uri: https://id.example.edu/oauth2/token
 ~~~
 
-Đây là cấu hình minh họa. Secret phải được inject từ secret manager hoặc environment được bảo vệ; chuỗi placeholder không phải secret thật. Trong production có thể chọn private_key_jwt hoặc mTLS nếu Authorization Server hỗ trợ.
+Illustrative config only. Secrets must be injected from a secret manager or protected environment; placeholders are not real secrets. In production, choose `private_key_jwt` or mTLS if supported by the Authorization Server.
 
-Client nên dùng OAuth2AuthorizedClientManager hoặc cơ chế tương đương để lấy và cache token theo registration/audience/scope; không tự gọi token endpoint ở mỗi request nếu không cần.
+Clients should use `OAuth2AuthorizedClientManager` or equivalent to fetch and cache tokens by registration/audience/scope rather than hitting the token endpoint on every request unnecessarily.
 
-### 18.2 Resource Server xác minh JWT
+### 18.2 Resource Server JWT validation
 
-Ví dụ cấu hình Spring Security:
+Illustrative Spring Security configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -630,13 +630,13 @@ public class ApiSecurityConfiguration {
 }
 ~~~
 
-Ví dụ cần bổ sung audience validation theo API và mapping claim theo token profile thực tế. Chỉ kiểm tra issuer và chữ ký chưa đủ nếu token được phát cho một API khác. Spring Security có thể dùng custom OAuth2TokenValidator hoặc decoder configuration để kiểm tra audience, thời hạn và claim policy.
+This example requires adding per-API audience validation and claim mappings matching the actual token profile. Checking only issuer and signature is insufficient if a token was issued for another API. Spring Security can enforce audience, expiry, and claim policies via custom `OAuth2TokenValidator` or decoder configuration.
 
-Không tắt CSRF theo thói quen cho mọi ứng dụng; API stateless dùng bearer token trong Authorization header có thể có threat model khác với browser session/cookie authentication. Cấu hình phải theo cách credential được truyền và kiến trúc endpoint.
+Never disable CSRF indiscriminately across all applications; stateless APIs using bearer tokens in the `Authorization` header have a different threat model than browser session/cookie authentication. Configuration must match credential transport and endpoint architecture.
 
-### 18.3 Authorization trong service layer
+### 18.3 Service-layer authorization
 
-Không chỉ bảo vệ URL. Service layer cần kiểm tra tenant/resource/action:
+Do not guard only URLs. The service layer must enforce tenant/resource/action checks:
 
 ~~~java
 public PaymentIntent createIntent(
@@ -655,204 +655,204 @@ public PaymentIntent createIntent(
 }
 ~~~
 
-Đây là ví dụ mô hình. Principal phải được tạo từ token đã xác minh hoặc identity context có integrity; không nhận danh sách tenant/authority từ request body.
+Conceptual example only. The principal must come from a verified token or integrity-protected identity context; never accept tenant/authority lists from request bodies.
 
-## 19. Lỗi thiết kế và mối đe dọa thường gặp
+## 19. Common design flaws and threats
 
-| Rủi ro | Cách xảy ra | Biện pháp |
+| Risk | How it happens | Mitigation |
 | --- | --- | --- |
-| **Shared client secret** | Nhiều service dùng chung một credential. | Client identity riêng theo workload/environment. |
-| **Secret trong source/image** | Credential bị lộ qua Git, artifact hoặc container layer. | Secret manager, key protection và rotation. |
-| **Overbroad audience** | Token được chấp nhận ở nhiều API không liên quan. | Audience riêng cho resource server. |
-| **Overprivileged scope** | Client được cấp quyền rộng hơn nhiệm vụ. | Least privilege và scope/action policy. |
-| **ID token accepted as access token** | API chấp nhận token sai mục đích. | Kiểm tra token type/profile và audience. |
-| **JWT decode without validation** | API chỉ base64-decode payload. | Xác minh chữ ký, issuer, audience, time và claims. |
-| **Algorithm confusion** | API tin thuật toán do token header chọn. | Allowlist thuật toán và key type theo issuer. |
-| **JWKS key confusion** | API tải key từ URL do token tự khai. | Chỉ dùng JWKS URI cấu hình từ issuer tin cậy. |
-| **Token forwarding** | Bearer token bị chuyển tiếp tới API không phải audience. | Token exchange hoặc token audience riêng. |
-| **Confused deputy** | Service có quyền rộng bị lừa thực hiện hành động cho caller không đủ quyền. | Giữ actor/subject context, authorization và resource binding. |
-| **API key leakage** | Key nằm trong URL, browser, log hoặc repository. | Không dùng key trong URL; scope, hash, rotate và revoke. |
-| **Replay/bearer theft** | Token bị sao chép và dùng lại. | TTL, TLS, mTLS/DPoP binding và revoke. |
-| **Gateway trust bypass** | Backend bị gọi trực tiếp hoặc tin header giả. | Network policy, mTLS hop, header sanitization và backend validation. |
-| **Tenant confusion** | Token hợp lệ bị dùng trên tenant khác. | Tenant/resource authorization ở API. |
-| **Stale token cache** | Client tiếp tục dùng token hết hạn hoặc đã revoke. | Cache theo context, expiry và invalidation policy. |
-| **Client credential rotation gap** | Replica cũ vẫn dùng secret/key đã retire. | Overlap có thời hạn, rollout quan sát được và revoke xác nhận. |
-| **Token endpoint abuse** | Client credential bị dùng để xin token liên tục. | Rate limit, anomaly detection và client disable. |
-| **No incident revocation** | Secret bị lộ nhưng API vẫn tin token/identity cũ. | Emergency deny, revoke token/grant và điều tra. |
+| **Shared client secret** | Multiple services share a single credential. | Separate client identities per workload/environment. |
+| **Secret in source/image** | Credential exposed in Git, artifacts, or container layers. | Secret managers, key protection, and rotation. |
+| **Overbroad audience** | Token accepted across unrelated APIs. | Dedicated audience per resource server. |
+| **Overprivileged scope** | Client granted broader authority than needed. | Least privilege and scope/action policies. |
+| **ID token accepted as access token** | API accepts wrong token purpose. | Check token type/profile and audience. |
+| **JWT decode without validation** | API merely base64-decodes payload. | Verify signature, issuer, audience, timestamps, and claims. |
+| **Algorithm confusion** | API trusts algorithm chosen by token header. | Allowlist algorithms and key types per issuer. |
+| **JWKS key confusion** | API fetches keys from token-specified URLs. | Use only configured JWKS URIs from trusted issuers. |
+| **Token forwarding** | Bearer token forwarded to out-of-audience APIs. | Token exchange or audience-specific tokens. |
+| **Confused deputy** | High-privilege service tricked into acting for under-privileged caller. | Preserve actor/subject context, authorization, and resource binding. |
+| **API key leakage** | Key placed in URLs, browsers, logs, or repositories. | Never put keys in URLs; scope, hash, rotate, and revoke. |
+| **Replay/bearer theft** | Token copied and reused. | TTL, TLS, mTLS/DPoP binding, and revocation. |
+| **Gateway trust bypass** | Backend reached directly or trusts spoofed headers. | Network policy, mTLS hops, header sanitization, backend checks. |
+| **Tenant confusion** | Valid token used against another tenant. | API-level tenant/resource authorization. |
+| **Stale token cache** | Client reuses expired or revoked tokens. | Context-keyed caching, expiry bounds, invalidation policy. |
+| **Client credential rotation gap** | Old replicas continue using retired secret/key. | Bounded overlap, observable rollout, confirmed revocation. |
+| **Token endpoint abuse** | Client credential abused to mint tokens continuously. | Rate limits, anomaly detection, client disablement. |
+| **No incident revocation** | Secret leaks while APIs still honor old tokens/identities. | Emergency deny, revoke tokens/grants, and investigate. |
 
-## 20. Giám sát và vận hành
+## 20. Monitoring and operations
 
-### Telemetry hữu ích
+### Useful telemetry
 
-- Client/workload identity và issuer.
-- Token audience, scope hoặc permission đã được cấp (không log token).
-- Token issuance success/failure và grant type.
-- API request principal, resource, action, tenant và authorization result.
-- Credential/key version hoặc certificate fingerprint đã pseudonymize nếu cần.
-- Token age, expiry, cache hit/miss và introspection result.
-- Unknown client, invalid signature, wrong issuer/audience và scope denial.
-- Rotation/revocation event và propagation lag.
+- Client/workload identity and issuer.
+- Token audience, scope, or granted permissions (never log the token).
+- Token issuance success/failure and grant type.
+- API request principal, resource, action, tenant, and authorization outcome.
+- Pseudonymized credential/key version or certificate fingerprint if needed.
+- Token age, expiry, cache hit/miss, and introspection outcome.
+- Unknown clients, invalid signatures, wrong issuers/audiences, and scope denials.
+- Rotation/revocation events and propagation lag.
 
-Không ghi access token, refresh token, client secret, private key hoặc assertion nguyên vẹn. Nếu cần correlation, dùng request ID và token identifier đã bảo vệ theo policy.
+Never log complete access tokens, refresh tokens, client secrets, private keys, or assertions. For correlation, use request IDs and policy-protected token identifiers.
 
-### Alert nên có
+### Recommended alerts
 
-- Một client xin token với tốc độ bất thường.
-- Client credential được sử dụng từ workload/environment lạ.
-- Token có audience hoặc scope khác baseline.
-- Tỷ lệ wrong-audience/invalid-signature tăng.
-- Service gọi endpoint ngoài allowlist.
-- Client secret/key sắp hết hạn hoặc rotation bị trễ.
-- Token được sử dụng sau khi client bị disable.
-- Nhiều tenant bị truy cập bởi cùng workload ngoài policy.
+- A client requesting tokens at an anomalous rate.
+- Client credentials used from an unfamiliar workload/environment.
+- Tokens carrying unexpected audiences or scopes relative to baseline.
+- Rising wrong-audience/invalid-signature rates.
+- Services calling endpoints outside their allowlist.
+- Client secrets/keys nearing expiry or overdue for rotation.
+- Tokens used after client disablement.
+- Multiple tenants accessed by the same workload outside policy.
 
-### Runbook khi service identity bị compromise
+### Runbook for compromised service identity
 
-- Xác định workload, client ID, credential version, token family và API đã truy cập.
-- Disable/revoke credential và token/grant liên quan.
-- Áp deny rule tạm thời tại resource server nếu cần containment nhanh.
-- Cấp credential mới qua trusted provisioning flow.
-- Kiểm tra token cache và các replica đang chạy.
-- Điều tra dữ liệu đã đọc/ghi và delegation chain.
-- Xác minh quyền, audience và scope đã cấp có vượt quá nhu cầu không.
-- Khôi phục traffic có kiểm soát và theo dõi hành vi sau sự cố.
+- Identify workload, client ID, credential version, token family, and accessed APIs.
+- Disable/revoke the credential and related tokens/grants.
+- Apply temporary deny rules at resource servers for rapid containment if needed.
+- Issue new credentials through a trusted provisioning flow.
+- Inspect token caches and running replicas.
+- Investigate data read/written and delegation chains.
+- Verify whether granted roles, audiences, and scopes exceeded operational need.
+- Restore traffic in a controlled manner and monitor post-incident behavior.
 
-## 21. Ví dụ thực tế: Learning Platform
+## 21. Real-world example: Learning Platform
 
-Learning Platform có Learning API, Enrollment Service, Payment API và Reporting Service. Các service chạy trên cluster, dùng Authorization Server nội bộ.
+Learning Platform includes Learning API, Enrollment Service, Payment API, and Reporting Service. Services run on a cluster using an internal Authorization Server.
 
-### Order/Enrollment gọi API bằng client credentials
+### Order/Enrollment calling an API via client credentials
 
-1. Enrollment Service chạy với workload identity đã được platform xác minh.
-2. Service xác thực với Authorization Server bằng private_key_jwt hoặc client credential được quản lý.
-3. Authorization Server kiểm tra client registration, trạng thái workload, scope và policy.
-4. Server cấp access token ngắn hạn có audience Enrollment API.
-5. Enrollment Service gọi API với bearer token; có thể bổ sung mTLS để xác thực workload ở tầng kết nối.
-6. Enrollment API xác minh chữ ký/issuer/audience/time/token profile.
-7. API ánh xạ principal, kiểm tra scope và tenant/resource.
-8. Request được cho phép hoặc từ chối theo policy; audit ghi principal và action.
+1. Enrollment Service runs with a platform-verified workload identity.
+2. The service authenticates to the Authorization Server using `private_key_jwt` or managed client credentials.
+3. The Authorization Server checks client registration, workload status, scopes, and policy.
+4. The server issues a short-lived access token with audience Enrollment API.
+5. Enrollment Service calls the API with the bearer token; mTLS may additionally authenticate the workload at the connection layer.
+6. Enrollment API verifies signature/issuer/audience/time/token profile.
+7. The API maps the principal and checks scopes and tenant/resource permissions.
+8. The request is allowed or denied per policy; audit logs record principal and action.
 
-### Learning API gọi Enrollment thay mặt học viên
+### Learning API calling Enrollment on behalf of a learner
 
-1. Học viên có access token dành cho Learning API.
-2. Learning API không chuyển token đó thẳng tới mọi downstream service.
-3. Learning API gửi token exchange request tới Authorization Server theo policy delegation.
-4. Authorization Server xác minh subject, actor, audience và scope.
-5. Server cấp token mới dành cho Enrollment API với quyền hẹp.
-6. Enrollment API xác minh token, actor/subject và tenant.
-7. API kiểm tra học viên có quyền ghi danh khóa học cụ thể không.
+1. The learner holds an access token intended for Learning API.
+2. Learning API does not forward that token directly to every downstream service.
+3. Learning API sends a token exchange request to the Authorization Server under delegation policy.
+4. The Authorization Server verifies subject, actor, audience, and scopes.
+5. The server issues a new token targeting Enrollment API with narrow permissions.
+6. Enrollment API validates the token, actor/subject, and tenant.
+7. The API verifies the learner is eligible to enroll in that specific course.
 
-### Credential bị lộ
+### Compromised credential
 
-Nếu client secret của Reporting Service bị lộ:
+If Reporting Service's client secret leaks:
 
-- Security team disable client credential và revoke grant/token theo khả năng.
-- Reporting API từ chối principal hoặc token liên quan trong thời gian containment.
-- Credential mới được cấp sau khi workload được làm sạch.
-- Team rà soát báo cáo đã export và tenant đã truy cập.
-- Scope của Reporting Service được thu hẹp nếu phát hiện quyền quá rộng.
+- The security team disables the client credential and revokes related grants/tokens where possible.
+- Reporting API denies the affected principal or tokens during containment.
+- A new credential is provisioned once the workload is verified clean.
+- The team audits exported reports and accessed tenants.
+- Reporting Service's scopes are narrowed if overly broad privileges are found.
 
-## 22. Kiểm thử service-to-service authentication
+## 22. Testing service-to-service authentication
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to test | Expected result |
 | --- | --- | --- |
-| Client credentials hợp lệ | Dùng client đã đăng ký xin token đúng scope. | AS cấp token theo policy. |
-| Client secret sai | Dùng credential sai trong môi trường test. | Token endpoint từ chối, không cấp token. |
-| Client đã disable | Xin token bằng client bị disable. | AS từ chối. |
-| private_key_jwt sai chữ ký | Gửi assertion không khớp public key. | AS từ chối. |
-| Assertion replay | Gửi lại assertion/jti đã dùng. | AS từ chối hoặc phát hiện replay theo policy. |
-| Assertion sai audience | Dùng audience không phải token endpoint. | AS từ chối. |
-| Workload identity sai | Dùng subject/service account ngoài allowlist. | Federation/broker không cấp token. |
-| JWT sai issuer | Dùng token từ issuer không tin cậy. | Resource server từ chối. |
-| JWT sai audience | Dùng token dành cho API khác. | Resource server từ chối. |
-| JWT hết hạn | Dùng token quá exp. | Resource server từ chối. |
-| JWT chưa có hiệu lực | Dùng token có nbf trong tương lai ngoài clock skew. | Resource server từ chối. |
-| JWT sai algorithm/key | Dùng thuật toán hoặc key không được policy cho phép. | Resource server từ chối. |
-| ID token gửi tới API | Dùng ID token thay access token. | Resource server từ chối theo token profile/audience. |
-| Scope thiếu | Token hợp lệ nhưng thiếu permission. | Authentication thành công; authorization từ chối action. |
-| Tenant mismatch | Token principal hợp lệ nhưng resource thuộc tenant khác. | API từ chối truy cập resource. |
-| Opaque token inactive | Introspect token đã revoke/hết hạn. | API từ chối. |
-| Introspection outage | Làm AS không phản hồi. | Hành vi cache/fail policy đúng theo mức rủi ro. |
-| JWKS rotation | Đổi signing key và cấp token bằng key mới. | API cập nhật key; token hợp lệ được xác minh, key cũ retire đúng lúc. |
-| Unknown kid flood | Gửi token với nhiều kid không tồn tại. | JWKS refresh được giới hạn, không gây request storm. |
-| Token forwarding | Gửi token audience Order API tới Payment API. | Payment API từ chối. |
-| Token exchange scope escalation | Yêu cầu scope cao hơn quyền subject/actor. | AS từ chối hoặc cấp scope hẹp theo policy. |
-| API key rotation | Dùng key cũ sau khi revoke. | API từ chối; key mới hoạt động. |
-| Bearer token replay | Dùng lại token bị đánh cắp trong lab. | Kết quả theo TTL/binding/revocation design; sender constraint được kiểm tra nếu bật. |
-| Gateway header spoofing | Gửi header giả chứa service identity. | Gateway xóa/ghi đè; backend không tin caller trực tiếp. |
-| Cross-service authorization | Service có token hợp lệ gọi action ngoài allowlist. | API từ chối. |
-| Client credential leak drill | Revoke credential và phát hành mới. | Token issuance cũ bị chặn theo SLA; workload mới hoạt động. |
-| Token cache separation | Hai client/audience yêu cầu token song song. | Không dùng nhầm token giữa client, tenant hoặc audience. |
-| Logging review | Kiểm tra application, proxy và audit logs. | Không có raw token, secret, private key hoặc assertion. |
+| Valid client credentials | Request token with registered client and allowed scope. | AS issues token per policy. |
+| Wrong client secret | Supply invalid credential in test environment. | Token endpoint rejects without issuing token. |
+| Disabled client | Request token using disabled client. | AS rejects. |
+| Invalid `private_key_jwt` signature | Send assertion mismatching public key. | AS rejects. |
+| Assertion replay | Resend previously used assertion/`jti`. | AS rejects or detects replay per policy. |
+| Assertion wrong audience | Use audience other than token endpoint. | AS rejects. |
+| Wrong workload identity | Use subject/service account outside allowlist. | Federation/broker refuses token. |
+| Wrong-issuer JWT | Present token from untrusted issuer. | Resource server rejects. |
+| Wrong-audience JWT | Present token issued for another API. | Resource server rejects. |
+| Expired JWT | Present token past `exp`. | Resource server rejects. |
+| Not-yet-valid JWT | Present token with future `nbf` beyond clock skew. | Resource server rejects. |
+| Wrong-algorithm/key JWT | Present token with disallowed algorithm or key. | Resource server rejects. |
+| ID token sent to API | Send ID token instead of access token. | Resource server rejects per token profile/audience. |
+| Missing scope | Valid token lacking permission. | Authentication succeeds; authorization denies action. |
+| Tenant mismatch | Valid principal token targeting another tenant's resource. | API denies resource access. |
+| Inactive opaque token | Introspect revoked/expired token. | API rejects. |
+| Introspection outage | Make AS unresponsive. | Cache/fail policy matches risk level. |
+| JWKS rotation | Rotate signing key and issue tokens with new key. | API refreshes keys; valid tokens pass, old key retired cleanly. |
+| Unknown `kid` flood | Send tokens with many nonexistent `kid` values. | JWKS refresh is rate-limited without request storm. |
+| Token forwarding | Send Order API audience token to Payment API. | Payment API rejects. |
+| Token exchange scope escalation | Request higher scope than subject/actor holds. | AS rejects or narrows scope per policy. |
+| API key rotation | Send old key after revocation. | API rejects; new key works. |
+| Bearer token replay | Reuse stolen token in lab. | Follows TTL/binding/revocation design; sender constraints enforced if enabled. |
+| Gateway header spoofing | Send forged service identity headers. | Gateway strips/overwrites; backend rejects direct callers. |
+| Cross-service authorization | Service with valid token calls disallowed action. | API denies. |
+| Client credential leak drill | Revoke credential and issue new one. | Old issuance blocked within SLA; new workload operates. |
+| Token cache separation | Two clients/audiences request tokens concurrently. | Tokens never mixed across clients, tenants, or audiences. |
+| Logging review | Inspect application, proxy, and audit logs. | No raw tokens, secrets, private keys, or assertions. |
 
-## 23. Checklist thiết kế
+## 23. Design checklist
 
-- [ ] Đã xác định service principal và workload identity cho từng caller.
-- [ ] Đã phân biệt client authentication, access-token validation và authorization.
-- [ ] Client Credentials chỉ dùng cho service hoạt động thay mặt chính nó.
-- [ ] Delegation/on-behalf-of có subject, actor, audience và scope rõ.
-- [ ] Client secret/private key/certificate được lưu trong secret manager hoặc platform identity provider.
-- [ ] Không nhúng shared secret vào source, image, browser, URL hoặc log.
-- [ ] Client registration riêng theo workload, tenant và environment khi cần.
-- [ ] Access token có audience đúng API và scope tối thiểu.
-- [ ] API không chấp nhận ID token thay access token.
-- [ ] JWT được xác minh chữ ký, issuer, audience, time, type/profile và claim cần thiết.
-- [ ] JWKS key rotation và unknown kid refresh có giới hạn.
-- [ ] Opaque token introspection có cache/fail policy rõ.
-- [ ] Authorization kiểm tra service, action, resource và tenant.
-- [ ] Token không bị forward tới API ngoài audience; dùng token exchange khi cần.
-- [ ] Có bảo vệ replay/sender constraint phù hợp cho token và request nhạy cảm.
-- [ ] API key nếu còn dùng có scope, expiry, hash, owner, rotation và revocation.
-- [ ] Token cache tách theo client, audience, scope, tenant và binding context.
-- [ ] Có quy trình credential rotation/revocation và incident response.
-- [ ] Gateway/mesh identity propagation có integrity và không có bypass path.
-- [ ] Telemetry không ghi token/secret và có alert cho hành vi client bất thường.
-- [ ] Có test wrong issuer/audience, expired token, scope, tenant, replay, delegation và key rotation.
+- [ ] Service principals and workload identities defined for each caller.
+- [ ] Client authentication, access-token validation, and authorization clearly separated.
+- [ ] Client Credentials used only for services acting on their own behalf.
+- [ ] Delegation/on-behalf-of preserves explicit subject, actor, audience, and scopes.
+- [ ] Client secrets/private keys/certificates stored in secret managers or platform identity providers.
+- [ ] No shared secrets embedded in source code, images, browsers, URLs, or logs.
+- [ ] Separate client registrations per workload, tenant, and environment as needed.
+- [ ] Access tokens carry exact API audience and minimal scopes.
+- [ ] APIs reject ID tokens sent as access tokens.
+- [ ] JWTs verified for signature, issuer, audience, timestamps, type/profile, and required claims.
+- [ ] JWKS key rotation and unknown `kid` refreshes are bounded.
+- [ ] Opaque token introspection defines clear cache and failure policies.
+- [ ] Authorization enforces service, action, resource, and tenant checks.
+- [ ] Tokens are not forwarded to out-of-audience APIs; use token exchange when required.
+- [ ] Appropriate replay protection/sender constraints applied to sensitive tokens and requests.
+- [ ] Any remaining API keys have scope, expiry, hashing, owner, rotation, and revocation.
+- [ ] Token caches partitioned by client, audience, scope, tenant, and binding context.
+- [ ] Credential rotation/revocation and incident response procedures established.
+- [ ] Gateway/mesh identity propagation preserves integrity with no bypass paths.
+- [ ] Telemetry avoids logging tokens/secrets and alerts on anomalous client behavior.
+- [ ] Tests cover wrong issuer/audience, expired tokens, scope, tenant, replay, delegation, and key rotation.
 
-## 24. Tự kiểm tra
+## 24. Self-check
 
-**Câu 1.** Client Credentials Grant phù hợp khi nào?
+**Question 1.** When is the Client Credentials Grant appropriate?
 
-**Đáp án:** Khi confidential client/service truy cập API bằng quyền của chính nó, không đại diện một người dùng đang tương tác. Nếu cần user delegation, phải dùng flow/context phù hợp.
+**Answer:** When a confidential client/service accesses APIs using its own authority without representing an interactive user. If user delegation is required, use an appropriate delegation flow/context.
 
-**Câu 2.** Client authentication tại token endpoint có đồng nghĩa API đã authorization request không?
+**Question 2.** Does client authentication at the token endpoint mean the API has authorized the request?
 
-**Đáp án:** Không. Client authentication chứng minh client với Authorization Server. Resource server vẫn xác minh access token và kiểm tra quyền trên resource/action.
+**Answer:** No. Client authentication proves the client to the Authorization Server. The resource server still validates the access token and checks resource/action permissions.
 
-**Câu 3.** Vì sao access token cần audience?
+**Question 3.** Why does an access token need an audience?
 
-**Đáp án:** Audience giới hạn API/resource server dự định nhận token. Token dành cho một API không nên được chấp nhận ở API khác.
+**Answer:** Audience restricts which API/resource server is intended to accept the token. A token minted for one API should not be accepted at another.
 
-**Câu 4.** API có nên chấp nhận ID token để gọi endpoint không?
+**Question 4.** Should an API accept an ID token to call endpoints?
 
-**Đáp án:** Không. ID token dành cho client trong OIDC authentication flow; access token dành cho resource server theo token profile.
+**Answer:** No. ID tokens are intended for clients in OIDC authentication flows; access tokens are for resource servers per token profile.
 
-**Câu 5.** Decode JWT payload có đủ để xác minh token không?
+**Question 5.** Is decoding a JWT payload enough to validate a token?
 
-**Đáp án:** Không. Cần xác minh chữ ký bằng key tin cậy, issuer, audience, thời hạn, loại token và claim theo profile.
+**Answer:** No. You must verify the signature with trusted keys, issuer, audience, lifetimes, token type, and claims per profile.
 
-**Câu 6.** mTLS và OAuth access token giải quyết cùng một việc không?
+**Question 6.** Do mTLS and OAuth access tokens solve the exact same problem?
 
-**Đáp án:** Không hoàn toàn. mTLS xác thực peer ở tầng kết nối; access token mang quyền và context cho API. Có thể kết hợp cả hai.
+**Answer:** Not entirely. mTLS authenticates peers at the connection layer; access tokens carry permissions and context for APIs. Both can be combined.
 
-**Câu 7.** Khi nào cần token exchange?
+**Question 7.** When is token exchange needed?
 
-**Đáp án:** Khi service cần token mới cho downstream audience hoặc cần thể hiện delegation subject/actor theo policy, thay vì chuyển tiếp bearer token có audience không phù hợp.
+**Answer:** When a service needs a new token for a downstream audience or must convey subject/actor delegation per policy instead of forwarding an unsuitable bearer token.
 
-**Câu 8.** Vì sao không nên dùng một client secret cho mọi service?
+**Question 8.** Why should you avoid using one client secret for all services?
 
-**Đáp án:** Shared secret làm mất khả năng phân biệt principal và tăng blast radius. Mỗi workload cần credential riêng để giới hạn quyền, rotation và điều tra.
+**Answer:** Shared secrets eliminate principal accountability and expand blast radius. Each workload needs its own credential to constrain permissions, rotation, and investigation.
 
-**Câu 9.** Scope có đủ để bảo vệ dữ liệu đa tenant không?
+**Question 9.** Are scopes enough to protect multi-tenant data?
 
-**Đáp án:** Không. Scope biểu diễn quyền ở mức API/action; resource server vẫn phải kiểm tra tenant, ownership và trạng thái resource.
+**Answer:** No. Scopes express API/action-level permissions; the resource server must still check tenant, ownership, and resource state.
 
-**Câu 10.** Khi client credential bị lộ, chỉ rotate secret đã đủ chưa?
+**Question 10.** When a client credential leaks, is rotating the secret alone enough?
 
-**Đáp án:** Chưa chắc. Cần revoke token/grant liên quan, chặn principal, kiểm tra token cache và hoạt động đã thực hiện, cấp credential mới và rà soát quyền đã cấp.
+**Answer:** Not necessarily. You must revoke related tokens/grants, block the principal, check token caches and executed activity, provision a new credential, and review granted permissions.
 
-## Ghi nhớ
+## Key takeaways
 
-**Xác thực giữa service** cần chứng minh workload/client nào đang gọi API, token được phát hành cho resource nào và caller được phép thực hiện hành động gì. OAuth 2.0 Client Credentials phù hợp với service hoạt động thay mặt chính nó; private_key_jwt, mTLS và workload identity federation là các lựa chọn xác thực client. API đích phải xác minh access token theo issuer, audience, thời hạn và profile, rồi authorization theo scope, resource và tenant.
+**Service-to-service authentication** must prove which workload/client is calling the API, which resource the token was issued for, and which actions the caller is allowed to execute. OAuth 2.0 Client Credentials suits services acting on their own behalf; `private_key_jwt`, mTLS, and workload identity federation are options for client authentication. Target APIs must validate access tokens against issuer, audience, lifetime, and profile, and then authorize by scope, resource, and tenant.
 
-Nếu service gọi thay mặt người dùng, phải giữ rõ subject/actor và dùng delegation hoặc token exchange theo policy; không forward bearer token tới mọi downstream API. Quản lý credential riêng cho từng workload, token ngắn hạn, audience hẹp, rotation/revocation, cache có ngữ cảnh, sender constraint và telemetry an toàn. **Danh tính service hợp lệ chỉ là điểm bắt đầu; mọi API vẫn phải kiểm tra quyền của request cụ thể trước khi thực hiện nghiệp vụ.**
+When a service calls on behalf of a user, keep subject/actor explicit and use policy-governed delegation or token exchange; never forward bearer tokens to every downstream API. Manage per-workload credentials, short-lived tokens, narrow audiences, rotation/revocation, context-aware caching, sender constraints, and safe telemetry. **A valid service identity is only the starting point; every API must still authorize each specific request before executing business logic.**

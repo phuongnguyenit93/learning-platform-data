@@ -1,261 +1,261 @@
-# Owner chọn mức: Quyết định cấp phân loại dữ liệu theo cách thủ công
+# Owner level selection: Manually deciding data classification tiers
 
-Một hệ thống có thể tự phát hiện chuỗi giống email hoặc tên trường chứa từ “password”, nhưng không phải lúc nào công cụ cũng hiểu **dữ liệu được dùng để làm gì, ai được phép tiếp cận và hậu quả thực tế nếu bị lộ**. Một tập dữ liệu tên “feedback” có thể chỉ gồm đánh giá sản phẩm thông thường, nhưng cũng có thể chứa thông tin tài chính, ảnh giấy tờ hoặc dữ liệu riêng tư trong lời nhắn tự do. Việc xác định mức bảo vệ cần có người hiểu ngữ cảnh nghiệp vụ chịu trách nhiệm.
+A system can automatically detect strings resembling emails or field names containing the word "password," but tools do not always understand **what the data is used for, who is allowed to access it, and the real-world consequences if it is exposed**. A dataset named "feedback" might contain only ordinary product reviews, or it could contain financial information, ID document photos, or private data in free-text messages. Determining the protection level requires someone who understands the business context to take responsibility.
 
-**Owner chọn mức** là quy trình **data owner** sử dụng tiêu chí phân loại đã được tổ chức phê duyệt để lựa chọn cấp bảo vệ cho một tài sản dữ liệu hoặc một phần của nó, ghi nhận căn cứ, chịu trách nhiệm đối với quyết định trong phạm vi thẩm quyền và kích hoạt rà soát khi bối cảnh thay đổi. Phân loại thủ công không phải thao tác chọn nhãn tùy ý trong một danh sách.
+**Owner level selection** is the process in which the **data owner** applies organization-approved classification criteria to select a protection tier for a data asset or part of one, documents the basis, takes accountability for the decision within their authority, and triggers reassessment when context changes. Manual classification is not arbitrarily picking a label from a dropdown list.
 
-Bài học thuộc chương **Phân loại thủ công** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, nhãn nhạy cảm, mục đích sử dụng và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Manual classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's scope is designing classification and data minimization policies from inventory, sensitivity labels, processing purpose, and sharing scope to masking, collection limits, retention, data deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích data owner chọn mức như thế nào và phân biệt thẩm quyền của data owner, security owner, privacy/legal, data steward và engineering.
-- Xem xét loại dữ liệu, nguồn, mục đích, quy mô, người nhận, khả năng liên kết và tác động khi lộ, sửa hoặc mất dữ liệu.
-- Đề xuất cấp phân loại kèm bằng chứng, thời điểm, phạm vi hiệu lực và quyết định phê duyệt.
-- Thiết kế cách xử lý khi một bảng/file có nhiều phần khác mức nhạy cảm, khi owner và classifier mâu thuẫn hoặc khi cần hạ mức.
-- Liên kết mức đã chọn với kiểm soát truy cập, masking, chia sẻ, retention, xóa và các bản sao downstream.
-- Kiểm thử quy trình chọn mức và hiệu lực thực tế của chính sách trong ứng dụng.
+- Explain how a data owner selects a tier and distinguish the authority of data owner, security owner, privacy/legal, data steward, and engineering.
+- Evaluate data categories, source, purpose, scale, recipients, linkability, and impact if data is exposed, altered, or lost.
+- Propose a classification tier with evidence, timestamp, effective scope, and approval decision.
+- Design handling for cases where a table/file has sections with different sensitivity levels, when owner and classifier conflict, or when a downgrade is needed.
+- Link the selected tier to access control, masking, sharing, retention, deletion, and downstream copies.
+- Test the tier-selection workflow and the actual effectiveness of policy in the application.
 
-## 1. Ai là owner và “chọn mức” thực chất là gì?
+## 1. Who is the owner and what is "level selection" really?
 
-Trong quản trị dữ liệu, **data owner** là vai trò được giao trách nhiệm đối với một tài sản dữ liệu: hiểu ý nghĩa nghiệp vụ, xác định mục đích, phạm vi cần dùng, tác động khi sử dụng sai và các điều kiện liên quan. Người này có thể là trưởng bộ phận nghiệp vụ hoặc người được ủy quyền. Họ **không nhất thiết** là DBA, người lập trình, người tải tệp lên hoặc chủ sở hữu pháp lý của thông tin cá nhân.
+In data governance, the **data owner** is the role assigned accountability for a data asset: understanding its business meaning, defining its purpose, necessary scope, impact of misuse, and related conditions. This person may be a business unit head or an authorized delegate. They are **not necessarily** the DBA, developer, file uploader, or legal subject of the personal data.
 
-**Chọn mức phân loại thủ công** bao gồm một chuỗi quyết định:
+**Manual classification level selection** comprises a sequence of decisions:
 
-1. Xác nhận tài sản, chủ sở hữu, nguồn và phiên bản dữ liệu.
-2. Hiểu mục đích hiện tại, nhóm người sử dụng và các bên nhận dữ liệu.
-3. Nhận diện nhóm dữ liệu, mức nhạy cảm, quy mô và nguy cơ từ việc kết hợp với nguồn khác.
-4. Đánh giá hậu quả nếu bị tiết lộ, sửa trái phép hoặc không thể sử dụng.
-5. Chọn cấp bảo vệ từ thang mức chính thức, giải thích vì sao phù hợp.
-6. Chuyển kiểm tra/phê duyệt bổ sung nếu mức cao, có xung đột, có ngoại lệ hoặc yêu cầu hạ mức.
-7. Ghi nhãn có phiên bản và chuyển quyết định đến những nơi thực thi quyền, masking, export và vòng đời.
+1. Confirm the asset, owner, source, and data version.
+2. Understand the current purpose, user groups, and data recipients.
+3. Identify data categories, sensitivity, scale, and risks from combining with other sources.
+4. Assess consequences if disclosed, altered without authorization, or made unavailable.
+5. Select a protection tier from the official scale and explain why it fits.
+6. Route for additional verification/approval if the tier is high, conflicted, an exception, or a downgrade request.
+7. Record a versioned label and propagate the decision to systems enforcing permissions, masking, exports, and lifecycle.
 
-Một nhãn chưa có người chịu trách nhiệm, bằng chứng và cơ chế áp dụng chỉ là **thông tin mô tả**, chưa thể coi là kiểm soát hoàn chỉnh.
+A label lacking an accountable party, evidence, and enforcement mechanism is merely **descriptive information**, not yet a complete control.
 
-### 1.1. Phân loại thủ công và phân loại tự động bổ sung cho nhau
+### 1.1. Manual classification and automated classification complement each other
 
-| Khía cạnh | Owner lựa chọn thủ công | Công cụ phân loại tự động |
+| Aspect | Manual owner selection | Automated classification tools |
 |---|---|---|
-| Thông tin chính | Mục đích, hậu quả, ngữ cảnh, đối tượng liên quan | Schema, tên field, metadata, regex, rules, model |
-| Điểm mạnh | Hiểu ý nghĩa và tác động nghiệp vụ | Xử lý lượng lớn, phát hiện thay đổi, áp quy tắc nhất quán |
-| Điểm yếu | Có thể thiên lệch, thiếu nhất quán, tốn thời gian | Có thể báo nhầm, bỏ sót hoặc thiếu ngữ cảnh |
-| Kết quả | Quyết định có thẩm quyền, lý do và giới hạn | Tín hiệu/đề xuất hoặc nhãn tự áp theo policy |
-| Khi mâu thuẫn | Xem bằng chứng, xác định phạm vi, chuyển review | Không tự động hạ nhãn nguồn đã xác minh |
+| Primary input | Purpose, consequences, context, affected subjects | Schema, field names, metadata, regex, rules, models |
+| Strengths | Understands business meaning and impact | Processes large volumes, detects changes, applies rules consistently |
+| Weaknesses | Can be biased, inconsistent, time-consuming | Can false-positive, miss items, or lack context |
+| Output | Authoritative decision with rationale and boundaries | Signals/suggestions or policy-applied labels |
+| On conflict | Inspect evidence, define scope, route for review | Do not automatically downgrade a verified source label |
 
-Một classifier phát hiện trường thông tin liên hệ nhưng không biết đó là ví dụ giả lập hay dữ liệu người thật. Ngược lại, owner có thể bỏ sót một tệp chứa credential nếu chỉ dựa vào mô tả từ nhóm phát triển. Kết hợp hai nguồn giúp giảm sai sót, nhưng vẫn cần **quy tắc xử lý xung đột**.
+A classifier detects a contact-information field, yet cannot tell whether it is a synthetic example or real people's data. Conversely, an owner may overlook a file containing credentials if relying only on descriptions from the development team. Combining both sources reduces errors, though **conflict-resolution rules** are still required.
 
-## 2. Phân biệt các vai trò và giới hạn quyền
+## 2. Distinguishing roles and authority boundaries
 
-Data owner được giao trách nhiệm chọn mức trong một phạm vi; không phải mọi owner đều có thể tự phê duyệt việc hạ mức hay chấp nhận rủi ro lớn.
+A data owner is entrusted with selecting a tier within a defined scope; not every owner can self-approve downgrades or accept major risks.
 
-| Vai trò | Trách nhiệm | Ranh giới |
+| Role | Responsibilities | Boundaries |
 |---|---|---|
-| **Data/business owner** | Xác định ý nghĩa, mục đích, hậu quả, phạm vi và đề xuất/chọn mức | Không tự tạo căn cứ pháp lý cho mục đích mới |
-| **Security owner** | Rà soát mức bảo vệ, DLP, mã hóa, phân quyền, xuất và ngoại lệ an ninh | Không tự thay data owner quyết định nhu cầu nghiệp vụ |
-| **Privacy/legal/compliance** | Đánh giá điều kiện xử lý và nghĩa vụ pháp lý/hợp đồng áp dụng | Không thay thế kiểm chứng kỹ thuật |
-| **Data steward** | Quản lý taxonomy, inventory, metadata, lineage, quy trình và chất lượng nhãn | Không tự ý giảm cấp khi không có thẩm quyền |
-| **Engineering/platform** | Triển khai policy tại API, DB, file, ETL, log, backup, data warehouse | Không được chọn mức thấp chỉ để dễ vận hành |
-| **Risk owner được ủy quyền** | Chấp nhận rủi ro còn lại trong phạm vi có thể chấp nhận | Không được miễn trừ yêu cầu bắt buộc |
+| **Data/business owner** | Define meaning, purpose, impact, scope, and propose/select tier | Cannot unilaterally invent a legal basis for a new purpose |
+| **Security owner** | Review protection levels, DLP, encryption, permissions, exports, and security exceptions | Cannot replace the data owner in deciding business need |
+| **Privacy/legal/compliance** | Assess processing conditions and applicable legal/contractual obligations | Does not replace technical verification |
+| **Data steward** | Manage taxonomy, inventory, metadata, lineage, workflows, and label quality | Cannot arbitrarily lower tiers without authority |
+| **Engineering/platform** | Implement policy across APIs, DBs, files, ETL, logs, backups, data warehouse | Must not pick low tiers merely for operational convenience |
+| **Authorized risk owner** | Accept residual risk within tolerable bounds | Cannot waive mandatory requirements |
 
-Trong các tổ chức nhỏ, vai trò có thể kiêm nhiệm, nhưng cần kiểm soát xung đột lợi ích. Đặc biệt, **người muốn chia sẻ một tài sản ra ngoài không nên có toàn quyền tự hạ nhãn tài sản đó**.
+In smaller organizations, roles may be combined, but conflicts of interest must be controlled. In particular, **someone who wants to share an asset externally should not hold sole authority to downgrade that asset's label**.
 
-### 2.1. Mẫu phân công trách nhiệm
+### 2.1. Responsibility assignment pattern
 
-Trong bảng RACI, **R** thực hiện, **A** chịu trách nhiệm cuối cùng cho quyết định, **C** được tham vấn, **I** được thông báo.
+In the RACI table, **R** executes, **A** is ultimately accountable for the decision, **C** is consulted, and **I** is informed.
 
-| Quyết định hoặc thao tác | Data owner | Security | Privacy/legal | Engineering |
+| Decision or operation | Data owner | Security | Privacy/legal | Engineering |
 |---|---|---|---|---|
-| Xác định mục đích và dữ liệu cần dùng | A/R | C | C | C |
-| Đề xuất cấp phân loại có lý do | A/R | C | C | C |
-| Review bảo vệ với trường hợp rủi ro cao | C | A/R theo phạm vi bảo mật | C | I |
-| Xác định nghĩa vụ xử lý liên quan | C | C | A/R | I |
-| Triển khai nhãn vào policy kỹ thuật | A/C | C | I | R |
-| Kiểm thử masking, export, xóa, quyền | C | A/C | C | R |
-| Quyết định ngoại lệ vượt ngưỡng | Theo phân quyền risk owner | C | C | I |
+| Define purpose and required data | A/R | C | C | C |
+| Propose classification tier with rationale | A/R | C | C | C |
+| Review protection for high-risk cases | C | A/R within security scope | C | I |
+| Determine related processing obligations | C | C | A/R | I |
+| Implement label into technical policies | A/C | C | I | R |
+| Test masking, export, deletion, permissions | C | A/C | C | R |
+| Decide exceptions above threshold | Per risk owner delegation | C | C | I |
 
-RACI này chỉ minh họa. Tổ chức phải xác định **một chủ thể có trách nhiệm cuối cùng cho từng quyết định cụ thể**, tránh nhầm phê duyệt cấp phân loại với quyền chấp nhận tất cả rủi ro.
+This RACI is illustrative only. The organization must designate **one accountable party for each specific decision**, avoiding confusing classification-tier approval with authority to accept all risks.
 
-## 3. Thang mức: owner cần hiểu gì trước khi chọn?
+## 3. Tier scale: what must an owner understand before choosing?
 
-Owner phải chọn từ **taxonomy được tổ chức công bố và phê duyệt**. Ví dụ một thang bốn mức:
+Owners must choose from the **organization's published and approved taxonomy**. Example of a four-tier scale:
 
-| Mức tham khảo | Hậu quả khi lộ | Ví dụ | Kiểm soát thường xét |
+| Reference tier | Consequence if exposed | Example | Controls typically considered |
 |---|---|---|---|
-| **PUBLIC** | Đã được phê duyệt công bố | Hướng dẫn sản phẩm công khai | Bảo vệ toàn vẹn, quản lý quyền công bố |
-| **INTERNAL** | Không định công khai, tác động hạn chế nếu lộ | Quy trình làm việc không nhạy cảm | Hạn chế chia sẻ ngoài tổ chức |
-| **CONFIDENTIAL** | Có thể ảnh hưởng đáng kể tới cá nhân, khách hàng hoặc nghiệp vụ | Hồ sơ người dùng, hợp đồng chưa công bố | Need-to-know, mã hóa, hạn chế export, audit |
-| **SECRET** | Có thể gây thiệt hại nghiêm trọng nếu bị lộ hoặc sử dụng sai | Khóa riêng production, kế hoạch chiến lược đặc biệt nhạy cảm | Quyền rất hẹp, quản lý bí mật, kiểm tra chia sẻ nghiêm ngặt |
+| **PUBLIC** | Approved for publication | Public product documentation | Integrity protection, publication permission management |
+| **INTERNAL** | Not intended for public release; limited impact if exposed | Non-sensitive work procedures | Restrict sharing outside the organization |
+| **CONFIDENTIAL** | Could significantly affect individuals, customers, or business | User profiles, unpublished contracts | Need-to-know, encryption, export limits, audit |
+| **SECRET** | Could cause severe harm if exposed or misused | Production private keys, highly sensitive strategic plans | Very narrow permissions, secret management, strict sharing checks |
 
-**Không có một thang mức thống nhất cho mọi tổ chức.** Có nơi dùng RESTRICTED, HIGHLY_CONFIDENTIAL hoặc cấu trúc khác. Thứ tự, tiêu chí và biện pháp bắt buộc phải do chính sách nội bộ xác định. Chủ sở hữu không tự sáng tạo tên mức hoặc cho rằng nhãn SECRET luôn là mức cao nhất ở mọi nơi.
+**There is no single tier scale uniform across all organizations.** Some use RESTRICTED, HIGHLY_CONFIDENTIAL, or other structures. Order, criteria, and mandatory measures must be defined by internal policy. Owners must not invent tier names or assume SECRET is always the highest tier everywhere.
 
-### 3.1. Cấp phân loại không phải loại dữ liệu
+### 3.1. Classification tier is not data category
 
-Một tài sản có thể mang category **PERSONAL_CONTACT**, **FINANCIAL**, **LOCATION**, **ACCESS_SECRET** hoặc nhiều category đồng thời. Nó cũng mang một mức bảo vệ có hiệu lực theo thang phân loại và phạm vi thực thi.
+An asset may carry category **PERSONAL_CONTACT**, **FINANCIAL**, **LOCATION**, **ACCESS_SECRET**, or multiple categories simultaneously. It also carries an effective protection tier according to the classification scale and enforcement scope.
 
-- **Data category:** thông tin thuộc nhóm gì?
-- **Classification level:** mức độ bảo vệ theo tác động?
-- **Specified purpose:** dữ liệu được xử lý nhằm mục đích gì?
-- **Access policy:** ai được làm gì, với trường/bản ghi nào?
-- **Retention:** khi nào hết mục đích và phải giữ/xóa ra sao?
-- **Legal basis/processing conditions:** việc xử lý có đáp ứng nghĩa vụ áp dụng không?
+- **Data category:** what kind of information is it?
+- **Classification level:** what level of protection based on impact?
+- **Specified purpose:** for what purpose is the data processed?
+- **Access policy:** who may do what, on which fields/records?
+- **Retention:** when does the purpose end and how must it be kept/deleted?
+- **Legal basis/processing conditions:** does the processing satisfy applicable obligations?
 
-Đã chọn **CONFIDENTIAL** không có nghĩa dữ liệu được lưu mãi mãi; cũng không cho phép dùng dữ liệu cho mọi mục đích hay mọi bên nhận.
+Selecting **CONFIDENTIAL** does not mean data is kept forever; nor does it permit using the data for every purpose or every recipient.
 
-## 4. Tiêu chí đánh giá tác động
+## 4. Impact assessment criteria
 
-Để tránh lựa chọn theo cảm giác, owner nên ghi rõ **điều gì xảy ra nếu dữ liệu bị truy cập sai, sửa, mất hoặc dùng ngoài mục đích**.
+To avoid gut-feeling selections, owners should document **what happens if data is accessed improperly, altered, lost, or used out of purpose**.
 
-### 4.1. Tính bí mật — confidentiality
+### 4.1. Confidentiality
 
-Đây là chiều trọng tâm của cấp phân loại bí mật. Hỏi:
+This is the core dimension of confidentiality tiers. Ask:
 
-- Tài sản có chứa dữ liệu liên kết được với cá nhân, bí mật thương mại hoặc bí mật xác thực không?
-- Người không có quyền có thể suy ra thông tin nào từ nội dung, metadata hoặc khi join với nguồn khác?
-- Một bản ghi riêng lẻ và một tập dữ liệu lớn có hậu quả khác nhau không?
-- Nếu một nhà cung cấp hoặc nhân viên ngoài nhiệm vụ nhận tài sản, rủi ro có tăng không?
+- Does the asset contain data linkable to individuals, trade secrets, or authentication secrets?
+- What could unauthorized parties infer from content, metadata, or joining with other sources?
+- Do a single record and a large dataset carry different consequences?
+- If a vendor or off-duty employee receives the asset, does risk increase?
 
-Ví dụ một tài liệu chứa một email giả lập không giống bản export gồm email và lịch sử giao dịch của rất nhiều khách hàng. Cần xem **bản chất thực sự và quy mô**, không chỉ pattern xuất hiện.
+For example, a document containing one dummy email is not equivalent to an export containing emails and transaction histories of many customers. One must examine **actual nature and scale**, not just pattern occurrence.
 
-### 4.2. Tính toàn vẹn — integrity
+### 4.2. Integrity
 
-Một dữ liệu không bí mật cao vẫn có thể đòi hỏi toàn vẹn rất cao nếu bị sửa dẫn đến quyết định sai. Ví dụ bảng giá công khai, trạng thái giao dịch hoặc cấu hình phân quyền.
+Data that is not highly confidential can still demand very high integrity if tampering leads to wrong decisions. Examples include public price lists, transaction statuses, or authorization configurations.
 
-Nếu tổ chức dùng nhãn level tổng hợp từ CIA, cần quy tắc rõ về ảnh hưởng của từng chiều; nếu level chủ yếu đo **confidentiality**, phải ghi các yêu cầu về toàn vẹn và khả dụng thành những chiều bổ sung. Không tự gắn **SECRET** chỉ vì dữ liệu phải rất chính xác.
+If the organization uses a composite level across CIA, clear rules are needed on how each dimension contributes; if the level primarily measures **confidentiality**, integrity and availability requirements must be recorded as supplementary dimensions. Do not automatically assign **SECRET** just because data must be highly accurate.
 
-### 4.3. Tính sẵn sàng — availability
+### 4.3. Availability
 
-Dữ liệu bị mất, khóa không thể sử dụng hoặc backup lỗi có thể làm dừng dịch vụ. Owner nên xác định yêu cầu phục hồi và tác động gián đoạn cùng nhóm kỹ thuật. **Availability cao không đương nhiên có nghĩa confidentiality cao**.
+Data loss, unusable keys, or failed backups can halt services. Owners should define recovery requirements and outage impact with engineering. **High availability does not automatically imply high confidentiality.**
 
-### 4.4. Quy mô, độ chi tiết và khả năng tái nhận diện
+### 4.4. Scale, granularity, and re-identifiability
 
-| Yếu tố | Ví dụ cần xem xét | Tác động tới phân loại |
+| Factor | Example to consider | Impact on classification |
 |---|---|---|
-| Quy mô | Một hồ sơ so với toàn bộ khách hàng | Phạm vi hậu quả khi lộ |
-| Độ chi tiết | Số đơn theo tháng so với lịch sử từng giao dịch | Khả năng suy ra hành vi |
-| Khả năng liên kết | Account ID nối được với bảng danh tính | Dữ liệu tưởng không định danh có thể liên kết |
-| Tính nhạy cảm đặc thù | Ghi chú tự do, thông tin liên quan đối tượng dễ tổn thương | Có thể yêu cầu bảo vệ cao hơn |
-| Người nhận và bản sao | Chỉ support được giao việc so với nhiều vendor | Mở rộng miền tin cậy |
-| Giá trị chiến lược | Tài liệu chưa công bố về thương vụ | Hậu quả đối với tổ chức và đối tác |
+| Scale | One record vs. all customers | Scope of consequences upon exposure |
+| Granularity | Monthly order count vs. individual transaction history | Ability to infer behavior |
+| Linkability | Account ID joins to identity table | Seemingly non-identifying data can be linked |
+| Special sensitivity | Free-text notes, info relating to vulnerable subjects | May require higher protection |
+| Recipients and copies | Assigned support only vs. multiple vendors | Expands trust boundary |
+| Strategic value | Unpublished deal documents | Consequences for organization and partners |
 
-**Hashing, tokenization và masking không tự biến dữ liệu thành vô danh.** Cần đánh giá khả năng tái nhận diện, nguồn có thể kết hợp và cách quản lý khóa/bảng ánh xạ.
+**Hashing, tokenization, and masking do not automatically make data anonymous.** Re-identifiability, combinable sources, and key/mapping-table management must be assessed.
 
-### 4.5. Nghĩa vụ và cam kết
+### 4.5. Obligations and commitments
 
-Các hợp đồng, chính sách ngành và yêu cầu bảo vệ dữ liệu có thể đặt điều kiện riêng. Owner phải xác định những đối tượng và nguồn liên quan; privacy/legal hoặc vai trò có thẩm quyền xác minh nghĩa vụ thực tế. Không suy ra thời hạn lưu, mức phạt hoặc cơ sở pháp lý chỉ từ nhãn.
+Contracts, industry policies, and data protection requirements may impose specific conditions. Owners must identify relevant subjects and sources; privacy/legal or authorized roles verify actual obligations. Do not infer retention periods, penalty levels, or legal bases solely from a label.
 
-## 5. Bảng câu hỏi dẫn dắt quyết định của owner
+## 5. Questionnaire guiding the owner's decision
 
-| Câu hỏi | Bằng chứng hoặc câu trả lời mong đợi |
+| Question | Expected evidence or answer |
 |---|---|
-| Tên, ID, nguồn và phiên bản của asset? | Data inventory và schema/content version |
-| Dữ liệu phục vụ kết quả nghiệp vụ nào? | Một purpose cụ thể, không phải “cải thiện kinh doanh” |
-| Có những nhóm thông tin nào? | Category list và nguồn xác nhận |
-| Rủi ro nếu lộ/sửa/mất? | Mô tả hậu quả theo CIA và phạm vi người bị ảnh hưởng |
-| Quy mô và khả năng liên kết? | Ước lượng có căn cứ, đánh giá nguy cơ suy luận |
-| Người dùng và bên nhận nào cần? | Danh sách vai trò, workload, vendor/recipient |
-| Có trường không cần thiết? | Mapping field–purpose và cách giảm dữ liệu |
-| Luồng bản sao gồm những nơi nào? | Database, ETL, cache, file, log, backup, test, BI |
-| Có nhãn nguồn, tín hiệu classifier? | Rule IDs, provenance, độ tin cậy và điểm xung đột |
-| Chính sách có mức tối thiểu bắt buộc? | Mã policy và người có thẩm quyền xác nhận |
-| Cần reviewer hoặc ngoại lệ? | Security/privacy/risk owner theo ma trận phê duyệt |
-| Khi nào phải đánh giá lại? | Trigger schema, content, purpose, recipient, retention |
+| Asset name, ID, source, and version? | Data inventory and schema/content version |
+| What business outcome does the data serve? | A specific purpose, not "improve business" |
+| What information categories exist? | Category list and verification source |
+| Risk if exposed/altered/lost? | Consequence description across CIA and scope of affected subjects |
+| Scale and linkability? | Reasoned estimate, inference risk assessment |
+| Which users and recipients need it? | List of roles, workloads, vendors/recipients |
+| Are there unnecessary fields? | Field–purpose mapping and data reduction approach |
+| Where do copy flows go? | Database, ETL, cache, files, logs, backups, test, BI |
+| Are there source labels or classifier signals? | Rule IDs, provenance, reliability, and conflicts |
+| Does policy mandate a minimum tier? | Policy ID and confirmation by authorized person |
+| Is a reviewer or exception needed? | Security/privacy/risk owner per approval matrix |
+| When must it be reassessed? | Schema, content, purpose, recipient, retention triggers |
 
-Không dùng một phép cộng điểm cơ học để “bù trừ” yêu cầu bắt buộc. Một private key production chỉ xuất hiện một lần vẫn có thể gây hậu quả nghiêm trọng.
+Do not use mechanical point addition to "offset" mandatory requirements. A production private key appearing once can still cause severe consequences.
 
-## 6. Quy trình phân loại thủ công có kiểm soát
+## 6. Controlled manual classification workflow
 
 ~~~mermaid
 flowchart TD
-    A["Asset mới hoặc cần phân loại lại"] --> B["Đăng ký asset ID, nguồn, version, owner"]
-    B --> C["Kiểm kê category, purpose, bản sao, người nhận"]
-    C --> D["Owner đánh giá tác động và mức tối thiểu"]
-    D --> E["Chọn level, ghi lý do và chứng cứ"]
-    E --> F{"Đủ thông tin, đúng thẩm quyền?"}
-    F -- "Không" --> G["PENDING_REVIEW và bảo vệ tạm"]
+    A["New asset or reclassification needed"] --> B["Register asset ID, source, version, owner"]
+    B --> C["Inventory categories, purpose, copies, recipients"]
+    C --> D["Owner assesses impact and minimum tier"]
+    D --> E["Select level, record rationale and evidence"]
+    E --> F{"Sufficient info, proper authority?"}
+    F -- "No" --> G["PENDING_REVIEW and temporary protection"]
     G --> C
-    F -- "Có" --> H{"Mức cao, xung đột hoặc đề nghị hạ?"}
-    H -- "Có" --> I["Security và bên liên quan review"]
-    H -- "Không" --> J["Owner xác nhận theo policy"]
-    I --> K{"Được duyệt?"}
-    K -- "Không" --> L["Giữ nhãn / sửa / chuyển cấp"]
-    K -- "Có" --> M["Ghi nhãn có hiệu lực và phiên bản"]
+    F -- "Yes" --> H{"High tier, conflict, or downgrade request?"}
+    H -- "Yes" --> I["Security and stakeholders review"]
+    H -- "No" --> J["Owner confirms per policy"]
+    I --> K{"Approved?"}
+    K -- "No" --> L["Keep label / revise / escalate"]
+    K -- "Yes" --> M["Record effective label and version"]
     J --> M
-    M --> N["Áp policy: quyền, masking, DLP, chia sẻ"]
-    N --> O["Lineage, retention, xóa và kiểm thử"]
-    O --> P["Rà soát khi phạm vi thay đổi"]
+    M --> N["Apply policies: permissions, masking, DLP, sharing"]
+    N --> O["Lineage, retention, deletion, and testing"]
+    O --> P["Reassess when scope changes"]
 ~~~
 
-### Bước 1. Xác nhận owner và phạm vi
+### Step 1. Confirm owner and scope
 
-Đầu vào không được chỉ là “bảng khách hàng”. Cần **asset ID**, schema, phiên bản, nơi lưu, nguồn, các trường nhạy cảm và những luồng dữ liệu liên quan. Nếu một dataset được tạo từ nhiều nguồn, phải xác định owner của đầu ra và các điều kiện nguồn mà họ phải tôn trọng.
+Input must not simply be "customers table." **Asset ID**, schema, version, storage location, source, sensitive fields, and related data flows are required. If a dataset is created from multiple sources, the output owner and source conditions they must respect must be identified.
 
-Nếu chưa có owner hợp lệ hoặc provenance chưa rõ, chuyển **PENDING_REVIEW** hoặc trạng thái tương đương; không chọn PUBLIC mặc định để cho phép hệ thống chạy tiếp.
+If no valid owner exists or provenance is unclear, move to **PENDING_REVIEW** or equivalent; do not default to PUBLIC to let the system proceed.
 
-### Bước 2. Thu thập bằng chứng an toàn
+### Step 2. Gather evidence safely
 
-Có thể dùng schema, data catalog, data map, danh sách category, kết quả quét, mẫu dữ liệu thử hoặc số liệu tổng hợp. Khi cần xem bản thật, giới hạn người xem, mục đích, nơi truy cập và lượng nội dung. Không sao chép nguyên tài liệu nhạy cảm vào biên bản, chat hoặc log classifier.
+Schemas, data catalogs, data maps, category lists, scan results, test data samples, or aggregate statistics may be used. When viewing real records is necessary, limit viewers, purpose, access environment, and content volume. Do not copy full sensitive documents into minutes, chats, or classifier logs.
 
-### Bước 3. Đánh giá theo taxonomy đã duyệt
+### Step 3. Assess against approved taxonomy
 
-Xác định các yêu cầu tối thiểu từ policy và những điều có thể khiến mức cao hơn cần thiết. Owner nên phân biệt **mức đang đề xuất** với **mức đang hiệu lực**; một tài sản chưa rà soát không tự có quyền sử dụng theo đề xuất mới.
+Identify policy-mandated minimums and factors that may necessitate a higher tier. Owners should distinguish the **proposed tier** from the **effective tier**; an unreviewed asset does not automatically gain usage rights under a new proposal.
 
-### Bước 4. Chọn mức và viết lý do
+### Step 4. Select tier and write rationale
 
-Ví dụ quyết định tốt:
+Example of a good decision:
 
-> Chọn CONFIDENTIAL cho dữ liệu ticket hỗ trợ vì chứa thông tin liên hệ gắn với khách hàng và trường ghi chú tự do có thể bao gồm chi tiết nhạy cảm. Chỉ nhân viên phụ trách ticket được xem bản gốc; báo cáo kỹ thuật phải dùng bản đã giảm thông tin cá nhân.
+> Select CONFIDENTIAL for support ticket data because it contains contact info linked to customers and free-text note fields may include sensitive details. Only staff assigned to the ticket may view originals; engineering reports must use a version with personal data reduced.
 
-Câu “chọn CONFIDENTIAL vì nhóm tôi quen dùng mức này” không giải thích hậu quả hay phạm vi.
+The statement "choose CONFIDENTIAL because my team is used to this tier" explains neither consequences nor scope.
 
-### Bước 5. Review và phê duyệt
+### Step 5. Review and approve
 
-Trong nhiều chính sách, quyết định cấp cao, hạ mức, chia sẻ ngoài phạm vi hoặc xung đột tín hiệu cần reviewer độc lập. Quy trình phải chỉ rõ **ai được phê duyệt và trong thẩm quyền nào**. Một security review thành công không thay thế việc xác định điều kiện pháp lý cho mục đích xử lý khác.
+Under many policies, high-tier decisions, downgrades, out-of-scope sharing, or conflicting signals require an independent reviewer. The workflow must specify **who can approve and within what authority**. A successful security review does not replace determining legal conditions for a different processing purpose.
 
-### Bước 6. Lưu, thực thi và kiểm tra
+### Step 6. Store, enforce, and verify
 
-Gắn label vào registry, lưu bằng chứng và phiên bản, đồng bộ các điểm thực thi như database/API, object storage, DLP, data warehouse, công cụ tìm kiếm. Kiểm tra quyền xem, xuất và masking thực tế; không dừng tại thao tác “Save label”.
+Record the label in the registry, store evidence and version, and sync enforcement points such as database/API, object storage, DLP, data warehouse, and search tools. Test actual view permissions, exports, and masking; do not stop at clicking "Save label."
 
-### Bước 7. Theo dõi và phân loại lại
+### Step 7. Monitor and reclassify
 
-Khi thêm trường, đổi mục đích, đổi bên nhận hoặc xuất hiện thông tin mới, nhãn cũ có thể không còn đúng. Hệ thống cần trigger review qua các sự kiện thay đổi, không chỉ dựa vào một lời nhắc định kỳ.
+When fields are added, purpose changes, recipients change, or new info emerges, the old label may no longer hold. Systems need change-event review triggers rather than relying solely on periodic reminders.
 
-## 7. Chọn mức ở cấp bảng, trường, bản ghi và file
+## 7. Selecting tiers at table, field, record, and file levels
 
-Không phải lúc nào **một nhãn cho cả dataset** cũng đủ.
+**One label for an entire dataset** is not always sufficient.
 
-| Cấp gắn nhãn | Ví dụ | Lưu ý kỹ thuật |
+| Labeling level | Example | Technical note |
 |---|---|---|
-| Asset/dataset | Bảng toàn bộ hồ sơ khách hàng | Nếu không lọc được cột, toàn asset cần bảo vệ phù hợp |
-| Field/column | Email, địa chỉ, payment token reference | Masking và quyền truy cập theo trường |
-| Record | Ticket chứa nội dung đặc biệt nhạy cảm | Có thể cần quyền hoặc cách ly theo bản ghi |
-| Document/file | PDF, email, hình ảnh, bản ghi âm | Xét content, metadata, comment, file đính kèm |
-| Region/chunk | Trang PDF, đoạn OCR, chunk tìm kiếm | Tránh mất nhãn khi trích xuất và truy xuất từng phần |
-| Derived asset | Báo cáo tổng hợp, transcript, vector index | Có owner, nguồn và đánh giá mức riêng |
+| Asset/dataset | Entire customer profile table | If columns cannot be filtered, the whole asset needs appropriate protection |
+| Field/column | Email, address, payment token reference | Field-level masking and access permissions |
+| Record | Ticket with especially sensitive content | May require record-level permissions or isolation |
+| Document/file | PDF, email, image, audio recording | Inspect content, metadata, comments, attachments |
+| Region/chunk | PDF page, OCR segment, search chunk | Avoid losing labels during partial extraction and retrieval |
+| Derived asset | Aggregate report, transcript, vector index | Has separate owner, source, and tier assessment |
 
-### 7.1. Tài sản có nhiều mức nhạy cảm
+### 7.1. Assets with multiple sensitivity levels
 
-Giả sử bảng đơn hàng có tháng giao dịch và địa chỉ giao hàng. Trường tháng có thể ít nhạy cảm, nhưng địa chỉ cần bảo vệ. Nếu nền tảng chỉ cấp quyền theo bảng, owner không nên chọn một mức thấp cho cả bảng vì “đa số cột không nhạy cảm”.
+Suppose an orders table has transaction month and delivery address. The month field may be low sensitivity, whereas the address requires protection. If the platform only grants table-level permissions, the owner must not pick a low tier for the whole table because "most columns are non-sensitive."
 
-Hướng giải quyết: phân loại tới cấp trường, tạo view có kiểm soát, giới hạn trường export hoặc bảo vệ toàn asset theo mức phù hợp với **phần nhạy cảm nhất chưa thể tách**.
+Resolution: classify down to the field level, create controlled views, restrict export fields, or protect the entire asset at the level appropriate for the **most sensitive unseparated part**.
 
-Tuy nhiên, bản báo cáo đã loại bỏ thông tin chi tiết và được kiểm chứng có thể được **phân loại lại**. Không mặc định mọi bản tổng hợp đều SECRET chỉ vì nguồn có một cột SECRET; cũng không mặc định đầu ra ẩn danh nếu có khả năng suy luận từ nhóm nhỏ.
+However, a report stripped of detailed information and verified may be **reclassified**. Do not assume every aggregate report is SECRET simply because the source has one SECRET column; nor assume outputs are anonymous if small-group inference is possible.
 
-### 7.2. Nhãn khi join hoặc sao chép
+### 7.2. Labels when joining or copying
 
-- **Exact copy:** thông thường phải giữ nhãn và hạn chế nguồn hoặc áp kiểm soát tương đương.
-- **Join nhiều nguồn:** có thể tăng độ nhạy cảm do dữ liệu mới có khả năng nhận diện hoặc suy luận.
-- **Lọc trường:** đánh giá nội dung còn lại và phạm vi để cân nhắc mức mới.
-- **OCR/transcript:** văn bản trích từ ảnh hoặc audio vẫn có thể chứa dữ liệu nhạy cảm.
-- **Tóm tắt và AI output:** có thể lặp lại dữ liệu bí mật; không tự hạ mức.
-- **Embedding/search index:** cần xem khả năng truy xuất hoặc suy ra thông tin từ nguồn.
-- **Log/backup/test:** không phải vùng miễn phân loại; có thể giữ bản sao nhạy cảm.
+- **Exact copy:** normally must preserve source label and restrictions or apply equivalent controls.
+- **Multi-source join:** may increase sensitivity as new data enables identification or inference.
+- **Field projection:** evaluate remaining content and scope to consider a new tier.
+- **OCR/transcript:** text extracted from images or audio can still contain sensitive data.
+- **Summaries and AI output:** can repeat confidential data; do not auto-downgrade.
+- **Embeddings/search index:** must assess ability to retrieve or infer source information.
+- **Logs/backups/test:** not label-exempt zones; can retain sensitive copies.
 
-Nếu một hệ thống downstream không mang được nhãn nguồn, cần kiểm soát thay thế hoặc chặn luồng trước khi dữ liệu bị chia sẻ sai.
+If a downstream system cannot carry source labels, compensating controls are required or the flow must be blocked before data is mis-shared.
 
-## 8. Metadata của một quyết định chọn mức
+## 8. Metadata of a tier-selection decision
 
-Hồ sơ quyết định cần truy vết **ai chọn, chọn cho cái gì, theo phiên bản nào, dựa trên tiêu chí nào và ai phê duyệt**.
+Decision records must trace **who chose, for what, under which version, based on which criteria, and who approved**.
 
-Ví dụ YAML minh họa, không chứa dữ liệu thật:
+Illustrative YAML example containing no real data:
 
 ~~~yaml
 classification_decision_id: OWNER-LABEL-2026-002
@@ -317,85 +317,85 @@ approval:
     - classification_policy_change
 ~~~
 
-Một dòng **reviewed_by** trong YAML không tự chứng minh reviewer đã duyệt: hệ thống thực cần đối chiếu quyết định có thẩm quyền, lịch sử và trạng thái xác nhận. Những evidence reference nên trỏ tới hồ sơ được phân quyền, không lưu bản sao dữ liệu cá nhân trong catalog.
+A **reviewed_by** line in YAML does not by itself prove the reviewer approved it: real systems must verify authoritative decisions, history, and confirmation state. Evidence references should point to access-controlled records, without storing personal data copies in the catalog.
 
-### 8.1. Thông tin tối thiểu phải lưu
+### 8.1. Minimum information to retain
 
-- Asset ID, nguồn, phiên bản nội dung/schema, owner.
-- Category, mức đề xuất, mức hiệu lực, chính sách và trạng thái review.
-- Lý do theo tác động và điều kiện phạm vi.
-- Mục đích xử lý, người dùng/bên nhận, lineage và những bản sao quan trọng.
-- Người quyết định, người phê duyệt nếu cần, thời điểm và bằng chứng.
-- Mapping sang quyền, masking, export, retention, xóa.
-- Các thay đổi sẽ khiến nhãn phải được đánh giá lại.
+- Asset ID, source, content/schema version, owner.
+- Categories, proposed tier, effective tier, policy, and review status.
+- Impact-based rationale and scope conditions.
+- Processing purpose, users/recipients, lineage, and key copies.
+- Decision maker, approver if required, timestamp, and evidence.
+- Mappings to permissions, masking, exports, retention, and deletion.
+- Changes that will trigger label reassessment.
 
-## 9. Thiết kế UI/workflow để tránh owner chọn mức tùy tiện
+## 9. Designing UI/workflows to prevent arbitrary owner selection
 
-Một giao diện chỉ có dropdown PUBLIC–SECRET dễ khiến owner chọn mức thuận tiện nhất. Giao diện nên cung cấp:
+An interface offering only a PUBLIC–SECRET dropdown easily leads owners to pick the most convenient tier. The interface should provide:
 
-1. Asset ID, nguồn, schema và mục đích đã được xác minh.
-2. Danh sách category và cảnh báo tự động có evidence metadata.
-3. Câu hỏi tác động khi lộ, sửa, mất và đối tượng bị ảnh hưởng.
-4. Mức tối thiểu bắt buộc theo policy nếu có.
-5. Các mức có thể chọn cùng mô tả, không chỉ tên.
-6. Lý do bắt buộc, bằng chứng và điểm chưa chắc chắn.
-7. Preview về tác động kỹ thuật khi đổi mức: quyền xem, export, masking, DLP.
-8. Review route rõ ràng nếu mức cao, hạ mức hoặc xung đột.
-9. Nút gửi duyệt phân biệt với hành động làm nhãn có hiệu lực.
-10. Audit trail và content version nhằm tránh áp nhãn cho nội dung đã đổi.
+1. Asset ID, source, schema, and verified purpose.
+2. Category list and automated alerts with evidence metadata.
+3. Impact questions on exposure, alteration, loss, and affected subjects.
+4. Policy-mandated minimum tier if applicable.
+5. Selectable tiers accompanied by descriptions, not just names.
+6. Mandatory rationale, evidence, and uncertainties.
+7. Preview of technical impact when changing tiers: view permissions, exports, masking, DLP.
+8. Clear review route for high tiers, downgrades, or conflicts.
+9. Submit-for-approval button distinct from making a label effective.
+10. Audit trail and content version to prevent applying labels to modified content.
 
-Có thể định nghĩa trạng thái **DRAFT**, **PENDING_REVIEW**, **APPROVED**, **REJECTED**, **SUPERSEDED**, **EXPIRED**. Một tài sản **UNCLASSIFIED** hoặc **UNSCANNED** không đồng nghĩa PUBLIC; cần mặc định bảo vệ và giới hạn thao tác nhạy cảm theo policy.
+States such as **DRAFT**, **PENDING_REVIEW**, **APPROVED**, **REJECTED**, **SUPERSEDED**, and **EXPIRED** may be defined. An **UNCLASSIFIED** or **UNSCANNED** asset does not mean PUBLIC; default protection and limits on sensitive operations must apply per policy.
 
-## 10. Hạ mức, nâng mức và xung đột với classifier
+## 10. Downgrades, upgrades, and classifier conflicts
 
-### 10.1. Khi phát hiện nội dung nhạy cảm mới
+### 10.1. When new sensitive content is discovered
 
-Nếu một file trước đây INTERNAL nay được phát hiện có credential production, cần áp dụng mức bảo vệ thận trọng ngay theo chính sách, kiểm tra bản sao, xử lý credential có khả năng lộ và chuyển owner/security review. **Chỉ đổi nhãn thành SECRET không khắc phục việc khóa đã bị tiết lộ**.
+If a previously INTERNAL file is discovered to contain production credentials, cautious protection must be applied immediately per policy, copies checked, potentially exposed credentials handled, and routed to owner/security review. **Merely changing the label to SECRET does not remediate an already leaked key.**
 
-### 10.2. Hạ mức đòi bằng chứng
+### 10.2. Downgrades require evidence
 
-Một yêu cầu chuyển CONFIDENTIAL sang INTERNAL nên có:
+A request to change CONFIDENTIAL to INTERNAL should include:
 
-- Phiên bản dữ liệu mới và lý do thay đổi.
-- Phương pháp giảm dữ liệu hoặc redaction, kết quả kiểm chứng ở mọi lớp.
-- Đánh giá khả năng tái nhận diện, nhóm nhỏ và nguồn có thể liên kết.
-- Xem xét điều kiện hợp đồng, nghĩa vụ, bên nhận và mục đích.
-- Người có thẩm quyền phê duyệt và lịch sử thay đổi.
-- Kế hoạch đồng bộ quyền/nhãn cho các bản sao bị ảnh hưởng.
+- New data version and reason for change.
+- Data reduction or redaction method, with verification results across all layers.
+- Assessment of re-identifiability, small groups, and linkable sources.
+- Review of contractual conditions, obligations, recipients, and purpose.
+- Authorized approver and change history.
+- Plan to sync permissions/labels for affected copies.
 
-Không hạ mức chỉ vì chuẩn bị gửi tệp cho đối tác hoặc vì đã băm một cột. Nếu thiếu chứng cứ, giữ mức bảo vệ hiện hành và yêu cầu đánh giá bổ sung.
+Do not downgrade merely because a file is about to be sent to a partner or because one column was hashed. Without evidence, keep current protection and require further assessment.
 
-### 10.3. Khi owner và rule engine đưa ra mức khác nhau
+### 10.3. When owner and rule engine produce different tiers
 
-Ví dụ owner chọn INTERNAL, còn rule engine phát hiện nguồn đã xác minh CONFIDENTIAL. Hệ thống không nên chạy theo quy tắc “ai sửa sau thì thắng”. Cần kiểm tra schema, provenance, nội dung, phạm vi và mức bắt buộc; khi chưa giải quyết xung đột, chọn **PENDING_REVIEW** với bảo vệ phù hợp.
+For example, the owner selects INTERNAL while the rule engine detects a verified CONFIDENTIAL source. The system must not follow a "last write wins" rule. Schema, provenance, content, scope, and mandatory floors must be checked; while conflict remains unresolved, choose **PENDING_REVIEW** with appropriate protection.
 
-Quyết định cuối phải lưu rule/version, reviewer, rationale và ảnh hưởng đến downstream.
+The final decision must record rule/version, reviewer, rationale, and downstream impact.
 
-## 11. Owner chọn mức phải gắn với mục đích và minimization
+## 11. Owner level selection must tie to purpose and minimization
 
-Một asset có thể cần bảo vệ cao nhưng **vẫn đang thu thập hoặc chia sẻ nhiều trường hơn cần thiết**. Mã hóa tốt không làm việc thu thập thừa trở thành hợp lý.
+An asset may need high protection yet **still be collecting or sharing more fields than necessary**. Good encryption does not make over-collection reasonable.
 
-Ví dụ một nền tảng đặt lịch có bảng chứa tên, email, thời gian hẹn, ghi chú tự do và trạng thái. Nhóm báo cáo chỉ cần số lịch hoàn tất theo ngày.
+For instance, a booking platform has a table containing name, email, appointment time, free-text notes, and status. The reporting team only needs daily completed appointment counts.
 
-Một quy trình tốt:
+A good workflow:
 
-1. Data owner xác nhận mục đích **daily_completed_appointment_count**.
-2. Engineering tạo tập chỉ có ngày và tổng số cuộc hẹn, không xuất email hoặc ghi chú.
-3. Security kiểm tra quyền, khả năng export và nguy cơ suy luận khi nhóm ít bản ghi.
-4. Owner đánh giá mức bảo vệ của **asset dẫn xuất**, giữ lineage tới nguồn.
-5. Dùng retention riêng cho báo cáo, không giữ dữ liệu nguồn lâu hơn chỉ vì dashboard cần lịch sử.
+1. Data owner confirms the **daily_completed_appointment_count** purpose.
+2. Engineering produces a dataset containing only date and total appointment count, without exporting emails or notes.
+3. Security checks permissions, export capability, and inference risks when groups have few records.
+4. Owner assesses the protection tier of the **derived asset**, retaining lineage to the source.
+5. Use separate retention for the report, without keeping source data longer just because the dashboard needs history.
 
-Phân loại và minimization là **hai kiểm soát bổ trợ**: một kiểm soát bảo vệ dữ liệu cần sử dụng; kiểm soát kia giảm số dữ liệu cần giữ và rủi ro ngay từ gốc.
+Classification and minimization are **complementary controls**: one protects data that must be used; the other reduces how much data must be kept and lowers risk at the root.
 
-### 11.1. Retention không phụ thuộc duy nhất vào mức nhãn
+### 11.1. Retention does not depend solely on the label tier
 
-Hai asset CONFIDENTIAL có thể có vòng đời khác nhau: bản ghi giao dịch, ticket hỗ trợ và log sự cố có mục đích cũng như nghĩa vụ khác nhau. Owner xác định mục đích và mốc kết thúc; privacy/legal xác nhận các nghĩa vụ cần giữ; engineering triển khai purge, backup lifecycle và xử lý sau restore.
+Two CONFIDENTIAL assets can have different lifecycles: transaction records, support tickets, and incident logs serve different purposes and obligations. Owners define purpose and end milestones; privacy/legal confirm retention obligations; engineering implements purges, backup lifecycles, and post-restore handling.
 
-Không chọn một thời hạn cố định chỉ vì asset là SECRET. Cũng không giữ mọi bản sao đến hạn cuối cùng của tài sản gốc nếu bản sao có thể xóa sớm theo mục đích đã duyệt.
+Do not pick a fixed duration solely because an asset is SECRET. Nor keep every copy until the source asset's final expiration if copies can be deleted earlier under the approved purpose.
 
-## 12. Đưa kết quả chọn mức đến điểm thực thi
+## 12. Delivering level-selection results to enforcement points
 
-Một quyết định APPROVED chỉ có ý nghĩa khi nó ảnh hưởng hành vi thật của các hệ thống.
+An APPROVED decision is meaningful only when it affects the actual behavior of systems.
 
 ~~~text
 authorizeDataUse(actor, assetId, purposeId, destination, fields):
@@ -431,124 +431,124 @@ authorizeDataUse(actor, assetId, purposeId, destination, fields):
     deliverUnderApprovedControls(output, destination)
 ~~~
 
-Đây là **pseudocode minh họa**, không phải một thành phần hoàn chỉnh. Production còn cần xử lý thay đổi phiên bản giữa kiểm tra và đọc, quyền theo bản ghi, transaction, retry, file tạm và việc ghi lineage thất bại sau khi chia sẻ.
+This is **illustrative pseudocode**, not a complete component. Production still needs to handle version changes between check and read, record-level permissions, transactions, retries, temporary files, and lineage-recording failures after sharing.
 
-| Điểm thực thi | Cách dùng nhãn | Kiểm chứng |
+| Enforcement point | How label is used | Verification |
 |---|---|---|
-| Database/API | Quyền đọc, lọc field/row, masking | Negative tests với tài khoản sai quyền |
-| File/object storage | Quyền tải, link chia sẻ, version | Test export và phân quyền |
-| Email/DLP | Chặn hoặc review gửi dữ liệu ra ngoài | Thử recipient chưa duyệt |
-| BI/warehouse | Dataset tổng hợp thay cho dữ liệu gốc | Kiểm tra phạm vi và mục đích |
-| Search/AI/RAG | Lọc tài liệu/chunk trước retrieval | Test người không có quyền |
-| Log/traces | Không sao chép secret hoặc payload thừa | Test đường lỗi |
-| Backup/restore | Giữ quyền, nhãn và trạng thái xóa | Diễn tập restore |
-| Retention/deletion | Xóa đúng nguồn, bản sao và dẫn xuất | Job status và bằng chứng |
+| Database/API | Read permissions, field/row filtering, masking | Negative tests with unauthorized accounts |
+| File/object storage | Download permissions, sharing links, versions | Export and authorization tests |
+| Email/DLP | Block or review outbound data | Test unapproved recipients |
+| BI/warehouse | Aggregated datasets instead of raw data | Verify scope and purpose |
+| Search/AI/RAG | Filter documents/chunks before retrieval | Test unauthorized users |
+| Logs/traces | Do not copy secrets or excess payloads | Error-path tests |
+| Backup/restore | Preserve permissions, labels, and deletion state | Restore drills |
+| Retention/deletion | Delete source, copies, and derivatives properly | Job status and evidence |
 
-Không nhận nhãn PUBLIC do client tùy ý gửi làm cơ sở cấp quyền; **nguồn nhãn phải đáng tin và có quyết định đang hiệu lực**.
+Do not accept arbitrary client-sent PUBLIC labels as grounds for granting access; **label sources must be trusted and hold an effective decision**.
 
-## 13. Tình huống: owner phân loại nền tảng hỗ trợ khách hàng
+## 13. Scenario: owner classifying a customer support platform
 
-Một nền tảng có các asset:
+A platform has the following assets:
 
-| Asset | Dữ liệu | Đánh giá sơ bộ cần làm |
+| Asset | Data | Preliminary assessment needed |
 |---|---|---|
-| **customer_accounts** | Email, số điện thoại, account ID | Khả năng nhận diện, phạm vi dùng, bảo vệ theo trường |
-| **support_tickets** | Nội dung tự do và file đính kèm | Có thể chứa dữ liệu nhạy cảm chưa dự đoán được |
-| **operations_logs** | Route, request ID, lỗi, đôi khi raw query | Chặn dữ liệu thừa ở nguồn, phân loại log theo nội dung |
-| **monthly_ticket_stats** | Số ticket theo tháng/nhóm | Đánh giá khả năng suy luận của nhóm nhỏ |
-| **ai_search_index** | Chunks và embeddings từ ticket | Giữ provenance, quyền và retention |
-| **staging_db_copy** | Một phần dữ liệu production | Không tự hạ mức do đổi môi trường |
-| **customer_exports** | CSV gửi đối tác hỗ trợ | Mục đích/bên nhận được duyệt, bảo vệ và xóa bản sao |
+| **customer_accounts** | Email, phone number, account ID | Identifiability, usage scope, field-level protection |
+| **support_tickets** | Free-text content and attachments | May contain unanticipated sensitive data |
+| **operations_logs** | Route, request ID, errors, sometimes raw queries | Block excess data at source, classify logs by content |
+| **monthly_ticket_stats** | Ticket counts by month/group | Assess small-group inference potential |
+| **ai_search_index** | Chunks and embeddings from tickets | Retain provenance, permissions, and retention |
+| **staging_db_copy** | Subset of production data | Do not auto-downgrade due to environment change |
+| **customer_exports** | CSV sent to support partner | Approved purpose/recipient, protection, and copy deletion |
 
-Data owner có thể chọn mức phù hợp cho **support_tickets** theo tác động của dữ liệu liên kết tới khách hàng và ghi chú tự do; security owner kiểm tra phân quyền và nơi chia sẻ; engineering triển khai policy. **Monthly_ticket_stats** có thể được đánh giá ở mức thấp hơn nếu thực sự được tổng hợp, giảm chi tiết và không còn nguy cơ suy luận đáng kể.
+The data owner can choose an appropriate tier for **support_tickets** based on the impact of data linked to customers and free-text notes; the security owner checks permissions and sharing destinations; engineering implements the policy. **Monthly_ticket_stats** may be assessed at a lower tier if genuinely aggregated, reduced in granularity, and free of significant inference risk.
 
-Nếu nhóm kỹ thuật muốn dùng **staging_db_copy** cho kiểm thử, data owner nên yêu cầu sử dụng dữ liệu giả lập hoặc phương án giảm dữ liệu được duyệt, thay vì đổi nhãn vì “chỉ dùng nội bộ”.
+If engineering wants to use **staging_db_copy** for testing, the data owner should require synthetic data or an approved data-reduction plan rather than changing the label because "it's only for internal use."
 
-### 13.1. Một quyết định kém và một quyết định tốt
+### 13.1. A poor decision and a good decision
 
-**Kém:** “Chọn INTERNAL vì dữ liệu do nhóm tôi tạo. Cần gửi cho vendor nên không thể chọn CONFIDENTIAL.”
+**Poor:** "Choose INTERNAL because my team created the data. Need to send to a vendor so we can't pick CONFIDENTIAL."
 
-**Tốt hơn:** “Đây là bản tổng hợp số ticket theo tuần, không chứa định danh trực tiếp; đã kiểm tra nguy cơ nhóm nhỏ và các nguồn có thể kết hợp. Đề xuất mức INTERNAL cho đúng bản dẫn xuất V3, giữ mức của nguồn và yêu cầu security review trước chia sẻ vendor theo mục đích đã duyệt.”
+**Better:** "This is a weekly ticket-count summary containing no direct identifiers; small-group risk and combinable sources have been checked. Propose INTERNAL strictly for derived version V3, retain the source tier, and require security review prior to vendor sharing under the approved purpose."
 
-Câu thứ hai có **phạm vi, phiên bản, tác động và điều kiện** để kiểm chứng, thay vì lý do thuận tiện.
+The second statement includes **scope, version, impact, and conditions** for verification, rather than a convenience excuse.
 
-## 14. Kiểm thử quy trình owner chọn mức
+## 14. Testing the owner level-selection workflow
 
-| Trường hợp | Thao tác | Kết quả cần đạt |
+| Case | Action | Expected outcome |
 |---|---|---|
-| Thiếu owner | Gắn nhãn cho asset chưa có owner được xác minh | Không tự APPROVED |
-| Sai thẩm quyền | Nhân viên khác nhóm đổi mức | Bị từ chối, có audit |
-| Thiếu lý do | Chọn PUBLIC mà không có căn cứ công bố | Bị yêu cầu bổ sung/review |
-| Thấp hơn mức bắt buộc | Đề xuất INTERNAL cho trường chứa khóa xác thực theo policy | Bị chặn/chuyển cấp |
-| Xung đột classifier | Owner chọn thấp hơn nhãn nguồn đã xác minh | PENDING_REVIEW; không tự hạ |
-| Hạ mức không phê duyệt | API cố đổi SECRET thành INTERNAL | Không có hiệu lực |
-| Schema mới | Thêm trường liên hệ hoặc ghi chú nhạy cảm | Kích hoạt phân loại lại |
-| Content version thay đổi | Tệp bị chỉnh sửa sau phê duyệt | Không áp nhãn cũ cho nội dung mới |
-| Bản sao CSV | Export từ nguồn CONFIDENTIAL | Giữ nhãn/kiểm soát hoặc tạo bản giảm dữ liệu đã duyệt |
-| Nhãn bị mất | Event/asset downstream thiếu metadata | Không coi mặc định PUBLIC |
-| Người nhận mới | Gửi tài liệu cho vendor chưa duyệt | Chặn và review |
-| Trường ngoài scope | Dashboard yêu cầu email cùng số liệu tổng hợp | Không xuất trường ngoài mục đích |
-| Log và traces | API lỗi với dữ liệu nhạy cảm giả lập | Không ghi payload nhạy cảm |
-| DLP | Gửi tệp SECRET ra email ngoài | Bị chặn theo policy |
-| Phân loại lại bản tổng hợp | Dùng bảng đã bỏ identifier nhưng nhóm quá nhỏ | Không tự hạ trước khi đánh giá nguy cơ suy luận |
-| Backup restore | Khôi phục snapshot có nhãn cũ | Đồng bộ lại nhãn, quyền và quyết định xóa |
-| Retention | Tới hạn xóa asset và bản export | Task purge có chứng cứ, retry và xử lý bản sao |
-| Lịch sử | Chọn mức, thay lý do, phê duyệt lại | Có actor, timestamp, version, rationale và audit |
+| Missing owner | Label asset without a verified owner | Cannot become APPROVED automatically |
+| Wrong authority | Employee from another team changes tier | Denied, audited |
+| Missing rationale | Select PUBLIC with no publication basis | Prompts for additional info/review |
+| Below mandatory floor | Propose INTERNAL for field holding auth keys per policy | Blocked/escalated |
+| Classifier conflict | Owner chooses lower than verified source label | PENDING_REVIEW; no auto-downgrade |
+| Unapproved downgrade | API attempts changing SECRET to INTERNAL | Takes no effect |
+| New schema | Add contact field or sensitive notes | Triggers reclassification |
+| Content version change | File edited after approval | Does not apply old label to new content |
+| CSV copy | Export from CONFIDENTIAL source | Preserves label/controls or creates approved reduced copy |
+| Lost label | Downstream event/asset lacks metadata | Does not default to PUBLIC |
+| New recipient | Send document to unapproved vendor | Blocked and reviewed |
+| Out-of-scope field | Dashboard requests email alongside aggregate metrics | Do not export out-of-purpose fields |
+| Logs and traces | API fails with synthetic sensitive data | Does not log sensitive payload |
+| DLP | Send SECRET file to external email | Blocked per policy |
+| Aggregate reclassification | Use table without identifiers but tiny groups | Do not auto-downgrade before inference assessment |
+| Backup restore | Restore snapshot carrying old labels | Re-sync labels, permissions, and deletion decisions |
+| Retention | Asset and export reach deletion deadline | Purge task has evidence, retries, and copy handling |
+| History | Select tier, change rationale, re-approve | Records actor, timestamp, version, rationale, and audit |
 
-Các bài test phải dùng dữ liệu giả lập hoặc dữ liệu đã được phép; tránh tạo thêm bản sao thông tin thật chỉ để kiểm tra chức năng.
+Tests must use synthetic or authorized data; avoid creating extra copies of real information merely to test functionality.
 
-### 14.1. Chỉ số vận hành
+### 14.1. Operational metrics
 
-- Tỷ lệ asset có owner, nhãn, category và lý do được xác minh.
-- Số quyết định DRAFT/PENDING_REVIEW quá hạn.
-- Số yêu cầu hạ mức, tỷ lệ có review và bằng chứng.
-- Tỷ lệ schema/content/purpose thay đổi kích hoạt rà soát.
-- Số mâu thuẫn giữa owner và classifier được giải quyết đúng hạn.
-- Tỷ lệ bản sao và asset dẫn xuất giữ provenance và nhãn.
-- Số lần export sai phạm vi bị ngăn chặn.
-- Tỷ lệ retention/xóa được kiểm chứng ở downstream.
-- Số sự cố liên quan nhãn thiếu, nhãn sai hoặc quyền quá rộng.
+- Percentage of assets with verified owner, label, category, and rationale.
+- Count of overdue DRAFT/PENDING_REVIEW decisions.
+- Number of downgrade requests, percentage with review and evidence.
+- Percentage of schema/content/purpose changes triggering review.
+- Number of owner-classifier conflicts resolved on time.
+- Percentage of copies and derived assets retaining provenance and labels.
+- Number of out-of-scope export attempts prevented.
+- Percentage of retention/deletion verified downstream.
+- Number of incidents tied to missing labels, wrong labels, or overly broad permissions.
 
-Không đo chất lượng chỉ bằng tỷ lệ tài liệu gắn nhãn SECRET: **gắn quá cao** gây khó vận hành; **gắn quá thấp** tạo lỗ hổng. Mục tiêu là mức phù hợp và kiểm soát hoạt động.
+Do not measure quality solely by the percentage of documents labeled SECRET: **over-labeling** hampers operations; **under-labeling** creates gaps. The goal is appropriate tiers and functioning controls.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-1. Owner chọn cấp theo cảm giác, không có tiêu chí tác động.
-2. Nhầm người tạo file hoặc DBA với data owner có thẩm quyền.
-3. Hạ mức để tiện chia sẻ, không giảm dữ liệu hay rủi ro thực.
-4. Dựa vào tên field mà bỏ qua ghi chú tự do và file đính kèm.
-5. Cho rằng có mã hóa thì được thu thập và giữ nhiều dữ liệu hơn.
-6. Nhìn chỉ UI masking trong khi API/export còn giá trị nguyên bản.
-7. Coi dữ liệu ở staging/test luôn ít nhạy cảm hơn production.
-8. Xem mức CONFIDENTIAL là căn cứ pháp lý cho mọi mục đích.
-9. Dùng một TTL cố định theo nhãn mà không xét mục đích và nghĩa vụ.
-10. Không lưu owner, lý do, version và người phê duyệt.
-11. Để người xuất dữ liệu tự hạ cấp và tự duyệt.
-12. Không xử lý xung đột giữa nhãn owner và nhãn nguồn đáng tin.
-13. Không cập nhật nhãn khi schema, source hoặc người nhận thay đổi.
-14. Quên nhãn ở OCR, transcript, search, AI/RAG, log, backup và bản export.
-15. Chỉ xóa asset chính, bỏ dữ liệu dẫn xuất và bản sao.
-16. Coi UNCLASSIFIED hoặc quét không được là PUBLIC.
-17. Phê duyệt trong catalog nhưng không kiểm thử quyền thực tế.
-18. Không xem lại ngoại lệ và quyết định đã hết hiệu lực.
+1. Owner selects tiers by gut feeling without impact criteria.
+2. Confusing file creator or DBA with the authorized data owner.
+3. Downgrading tiers for sharing convenience without reducing actual data or risk.
+4. Relying on field names while ignoring free-text notes and attachments.
+5. Assuming encryption permits collecting and keeping more data.
+6. Looking only at UI masking while APIs/exports still expose raw values.
+7. Treating staging/test data as always less sensitive than production.
+8. Treating CONFIDENTIAL as a legal basis for any purpose.
+9. Using a fixed TTL based on label without considering purpose and obligations.
+10. Failing to store owner, rationale, version, and approver.
+11. Allowing the data exporter to self-downgrade and self-approve.
+12. Failing to resolve conflicts between owner labels and trusted source labels.
+13. Failing to update labels when schema, source, or recipients change.
+14. Forgetting labels in OCR, transcripts, search, AI/RAG, logs, backups, and exports.
+15. Deleting only the primary asset while leaving derived data and copies.
+16. Treating UNCLASSIFIED or unscannable as PUBLIC.
+17. Approving in the catalog without testing actual permissions.
+18. Failing to revisit exceptions and expired decisions.
 
-## 16. Bài tập thực hành: lựa chọn mức và chứng minh quyết định
+## 16. Hands-on exercise: selecting tiers and justifying decisions
 
-**Bối cảnh:** Một ứng dụng đặt lịch có bảng lịch hẹn, ticket hỗ trợ, log vận hành, tập dữ liệu báo cáo tháng, kho tài liệu PDF, AI search index và môi trường staging. Hệ thống dùng bốn mức minh họa **PUBLIC / INTERNAL / CONFIDENTIAL / SECRET**. Owner của đội hỗ trợ được yêu cầu chọn mức cho các asset, trong khi nhóm sản phẩm muốn chia sẻ dashboard với đối tác.
+**Context:** A scheduling application has an appointments table, support tickets, operational logs, a monthly reporting dataset, a PDF document store, an AI search index, and a staging environment. The system uses four illustrative tiers: **PUBLIC / INTERNAL / CONFIDENTIAL / SECRET**. The support team's owner is asked to select tiers for the assets, while the product team wants to share a dashboard with a partner.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Lập inventory gồm asset, owner, nguồn, purpose, category, người nhận, nơi lưu và bản sao.
-2. Đề xuất mức sơ bộ cho mỗi asset; ghi tác động nếu lộ, sửa hoặc mất và điểm còn chưa biết.
-3. Xác định các trường hợp cần security owner hoặc privacy/legal tham vấn, không tự suy đoán nghĩa vụ.
-4. Thiết kế bảng câu hỏi để owner xác định mức phù hợp khi file có ảnh hoặc ghi chú tự do.
-5. Lập một hồ sơ YAML gồm decision ID, asset version, proposed level, effective level, rationale, review state, approver và policy references.
-6. Giải thích cách tránh việc owner tự hạ mức chỉ vì cần gửi báo cáo cho vendor.
-7. Thiết kế dataset tổng hợp tối thiểu, kiểm tra nhóm nhỏ và tạo asset dẫn xuất có nhãn/retention riêng.
-8. Nêu cách truyền nhãn theo luồng PDF → OCR → chunks → AI index; mô tả việc xóa cả bản dẫn xuất khi hết mục đích.
-9. Thiết kế quy trình xử lý nếu classifier phát hiện khóa bí mật trong một tài liệu owner đã gắn INTERNAL.
-10. Đề xuất ít nhất tám test gồm thẩm quyền owner, hạ mức, thay đổi phiên bản, sai người nhận, DLP, masking, logging và backup/restore.
+1. Build an inventory listing asset, owner, source, purpose, category, recipients, storage location, and copies.
+2. Propose preliminary tiers for each asset; record impact if exposed, altered, or lost, along with remaining uncertainties.
+3. Identify cases requiring security owner or privacy/legal consultation without guessing obligations.
+4. Design a questionnaire enabling owners to choose appropriate tiers when files contain images or free-text notes.
+5. Create a YAML record containing decision ID, asset version, proposed level, effective level, rationale, review state, approver, and policy references.
+6. Explain how to prevent the owner from self-downgrading solely because a report must be sent to a vendor.
+7. Design a minimal aggregated dataset, check small groups, and create a derived asset with its own label/retention.
+8. Describe how labels propagate along PDF → OCR → chunks → AI index; describe deleting derived copies when the purpose ends.
+9. Design a workflow for when a classifier detects a secret key inside a document the owner labeled INTERNAL.
+10. Propose at least eight tests covering owner authority, downgrades, version changes, wrong recipients, DLP, masking, logging, and backup/restore.
 
-**Gợi ý:** Đánh giá theo hậu quả thực tế, không chỉ tên asset. Một thống kê tổng hợp có thể phù hợp mức thấp hơn nguồn sau khi kiểm chứng, nhưng ghi chú tự do và PDF scan có rủi ro bỏ sót thông tin. Khi xung đột nhãn, giữ bảo vệ thích hợp và chuyển review. Với vendor, phải kiểm tra mục đích, tập trường, phạm vi chia sẻ và bên nhận. Bản sao staging, search index và backup cũng cần có nhãn và vòng đời rõ ràng.
+**Hint:** Assess by actual consequences, not just asset names. An aggregated statistic may fit a lower tier than the source after verification, whereas free-text notes and scanned PDFs risk missed info. When labels conflict, keep appropriate protection and route for review. For vendors, check purpose, field sets, sharing scope, and recipients. Staging copies, search indexes, and backups also need explicit labels and lifecycles.
 
-**Ghi nhớ:** *Owner chọn mức* là **quyết định quản trị có trách nhiệm**, trong đó data owner hiểu dữ liệu và tác động để lựa chọn cấp bảo vệ theo taxonomy của tổ chức. Nhãn phải có chủ thể quyết định, phạm vi, lý do, phiên bản và bằng chứng; trường hợp rủi ro cao hoặc hạ mức cần review phù hợp. Quyết định chỉ tạo giá trị khi được thực thi qua phân quyền, purpose limitation, masking, DLP, retention, xóa và các bản sao của dữ liệu.
+**Takeaway:** *Owner level selection* is an **accountable governance decision**, in which the data owner understands the data and impact to choose an appropriate protection tier under the organization's taxonomy. A label must have a decision maker, scope, rationale, version, and evidence; high-risk or downgrade cases require appropriate review. Decisions create value only when enforced through authorization, purpose limitation, masking, DLP, retention, deletion, and across copies of the data.

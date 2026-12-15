@@ -1,122 +1,122 @@
-# Nhận diện workload
+# Workload identification
 
-Khi một người đăng nhập, hệ thống cần biết yêu cầu đến từ tài khoản nào. Trong hệ thống phân tán, một câu hỏi tương tự xuất hiện hàng nghìn lần mà không có con người trực tiếp thao tác: **service nào đang gọi API này, job nào đang đọc dữ liệu, hay tiến trình nào đang yêu cầu lấy bí mật?** Đó là bài toán nhận diện **workload**.
+When a human logs in, the system needs to know which account a request comes from. In distributed systems, a similar question arises thousands of times without any human directly operating: **which service is calling this API, which job is reading data, or which process is requesting secrets?** That is the problem of **workload identification**.
 
-Ví dụ, `checkout` cần gọi `orders` để tra trạng thái đơn hàng. Chỉ dựa vào địa chỉ IP, tên DNS hoặc một header `X-Service-Name: checkout` không chứng minh được bên gọi thực sự là `checkout`: các thông tin đó có thể thay đổi, bị chuyển tiếp hoặc bị giả mạo. Một thiết kế an toàn cần **danh tính workload được cấp từ nguồn đáng tin**, bằng chứng mật mã gắn với danh tính đó, và chính sách giới hạn rõ workload được phép làm gì.
+For example, `checkout` needs to call `orders` to look up order status. Relying solely on IP address, DNS name, or an `X-Service-Name: checkout` header does not prove the caller is truly `checkout`: those values can change, be forwarded, or be spoofed. Secure design requires a **workload identity issued by a trusted source**, cryptographic evidence bound to that identity, and explicit policies restricting what the workload is allowed to do.
 
-Bài học này thuộc phần **Identity** của nền tảng xác thực: tập trung vào cách xác định và kiểm chứng chủ thể là ứng dụng, service, container, job hoặc máy; đồng thời liên hệ tới credential, chứng chỉ, token, phiên, chống phishing/replay và ranh giới tin cậy trong hệ thống có nhiều thành phần.
+This lesson belongs to the **Identity** section of authentication fundamentals: it focuses on identifying and verifying subjects that are applications, services, containers, jobs, or machines; while connecting to credentials, certificates, tokens, sessions, phishing/replay defenses, and trust boundaries in multi-component systems.
 
-## 1. Workload là gì? Vì sao cần danh tính riêng?
+## 1. What is a workload? Why does it need its own identity?
 
-**Workload** là phần mềm đang thực thi và thực hiện một công việc: một API service, container, Pod, serverless function, batch job, tiến trình trên VM hoặc tác vụ CI/CD. **Workload identity** là định danh mà hạ tầng và các dịch vụ tin cậy dùng để nhận biết workload ấy khi nó giao tiếp hoặc truy cập tài nguyên.
+A **workload** is running software performing a task: an API service, container, Pod, serverless function, batch job, VM process, or CI/CD task. **Workload identity** is the identifier infrastructure and trusted services use to recognize that workload when it communicates or accesses resources.
 
-Một workload có thể có nhiều bản sao (replica) chạy trên nhiều máy. Hệ thống cần quyết định chúng chia sẻ một danh tính theo *vai trò* hay cần danh tính riêng theo *phiên bản triển khai, instance hoặc môi trường*. Quyết định này ảnh hưởng trực tiếp tới phạm vi thiệt hại nếu một instance bị xâm nhập.
+A workload may have many replicas running across multiple machines. The system must decide whether they share one identity by *role* or require distinct identities per *deployment version, instance, or environment*. This choice directly affects blast radius if an instance is compromised.
 
-| Khái niệm | Ví dụ | Lưu ý |
+| Concept | Example | Note |
 | --- | --- | --- |
-| Workload | Container chạy dịch vụ `checkout` | Là tiến trình thực tế, có vòng đời ngắn và có thể thay thế |
-| Danh tính workload | `spiffe://prod.example/ns/payments/sa/checkout` | Là tên chủ thể trong một miền tin cậy được xác định |
-| Credential | Token có thời hạn, cặp khóa/chứng chỉ mTLS | Là bằng chứng để chứng minh quyền kiểm soát danh tính, cần bảo vệ và xoay vòng |
-| Bên cấp danh tính (issuer) | Kubernetes control plane, CA, hệ thống workload identity | Chỉ được tin theo cấu hình và phạm vi thẩm quyền cụ thể |
-| Bên xác minh (verifier) | API `orders`, gateway hoặc STS | Kiểm chứng credential trước khi tạo principal |
-| Quyền truy cập | `orders.read` đối với tenant được phép | Là bài toán **phân quyền**, tách biệt với việc xác định ai đang gọi |
+| Workload | Container running the `checkout` service | Actual running process, short-lived and replaceable |
+| Workload identity | `spiffe://prod.example/ns/payments/sa/checkout` | Subject name within a defined trust domain |
+| Credential | Short-lived token, mTLS key pair/certificate | Evidence to prove control of the identity; must be protected and rotated |
+| Identity issuer | Kubernetes control plane, CA, workload identity system | Trusted only per configuration and specific authority scope |
+| Verifier | `orders` API, gateway, or STS | Verifies credential before constructing principal |
+| Access permission | `orders.read` for permitted tenants | An **authorization** concern, separate from identifying who is calling |
 
-**Danh tính không đồng nghĩa với credential.** Workload có thể giữ một định danh ổn định qua nhiều lần khởi động, trong khi token hoặc chứng chỉ được thay thường xuyên. Khi workload bị gỡ bỏ hoặc thay vai trò, hệ thống phải ngừng cấp credential và xử lý những credential còn hiệu lực theo chính sách.
+**Identity is not synonymous with credential.** A workload can retain a stable identifier across restarts while tokens or certificates are rotated frequently. When a workload is removed or changes roles, the system must stop issuing credentials and handle any still-valid credentials per policy.
 
-### Không nhầm workload identity với user identity
+### Do not confuse workload identity with user identity
 
-Nếu người dùng An gọi `checkout`, rồi `checkout` gọi `orders`, có ít nhất hai chủ thể:
+If user An calls `checkout`, and `checkout` then calls `orders`, there are at least two subjects:
 
-- **Người dùng An:** chủ thể thực hiện hành động nghiệp vụ, thường được chứng minh qua phiên người dùng hoặc access token.
-- **Service `checkout`:** chủ thể kỹ thuật đại diện cho phần mềm đang gọi `orders`, thường được chứng minh bằng credential workload.
+- **User An:** the subject initiating the business action, typically proven via user session or access token.
+- **Service `checkout`:** the technical subject representing the software calling `orders`, typically proven via workload credential.
 
-`orders` có thể cần kiểm tra **cả hai**: `checkout` có quyền gọi API và An có quyền xem đơn hàng tương ứng. Không được tự suy ra “An” chỉ vì `checkout` gửi `userId=An`; ngược lại, cũng không được gán cho An toàn bộ quyền hệ thống của service.
+`orders` may need to check **both**: whether `checkout` is allowed to call the API and whether An is allowed to view that order. Never infer "An" solely because `checkout` sends `userId=An`; conversely, never grant An all system privileges held by the service.
 
-## 2. Nhận diện, xác thực, phân quyền và chứng thực môi trường
+## 2. Identification, authentication, authorization, and environment attestation
 
-Các khái niệm có liên quan nhưng trả lời các câu hỏi khác nhau:
+These concepts are related yet answer different questions:
 
-1. **Nhận diện (identification):** workload tự khai hoặc được hệ thống gán là chủ thể nào, trong phạm vi nào? Ví dụ: service account `payments/checkout`.
-2. **Xác thực (authentication):** bằng chứng hiện tại có xác nhận bên yêu cầu kiểm soát credential gắn với danh tính ấy không? Ví dụ: chữ ký hợp lệ từ khóa riêng của chứng chỉ client.
-3. **Chứng thực môi trường/khối lượng công việc (attestation):** hạ tầng đã kiểm tra những thuộc tính nào trước khi cấp danh tính? Ví dụ: Pod được Kubernetes tạo trong namespace xác định, đang chạy trên node được tin cậy, có selector hoặc metadata phù hợp.
-4. **Phân quyền (authorization):** danh tính đã xác thực được phép gọi API hoặc đọc bí mật nào? Ví dụ: `checkout` được đọc đơn hàng, nhưng không được xuất toàn bộ dữ liệu khách hàng.
+1. **Identification:** which subject does the workload claim or get assigned, and in what scope? E.g., service account `payments/checkout`.
+2. **Authentication:** does the presented evidence confirm the caller controls the credential bound to that identity? E.g., valid signature from the client certificate's private key.
+3. **Attestation (environment/workload attestation):** which properties did infrastructure verify before issuing the identity? E.g., Pod created by Kubernetes in a specific namespace, running on a trusted node, matching expected selectors or metadata.
+4. **Authorization:** which APIs or secrets may the authenticated identity call or read? E.g., `checkout` can read orders, but cannot export all customer data.
 
-Attestation phụ thuộc năng lực và cấu hình của hạ tầng. Việc chứng thực một node **không tự động chứng minh** mã nguồn, image, tính toàn vẹn tiến trình hoặc danh tính của người vận hành workload. Một Kubernetes ServiceAccount token chứng minh quyền sử dụng danh tính ServiceAccount theo điều kiện cấp token; **không mặc nhiên xác minh image hay mã đang chạy**. Cần chính sách triển khai, kiểm soát admission, image signing hoặc cơ chế attestation mạnh hơn nếu nghiệp vụ đòi hỏi.
+Attestation depends on infrastructure capabilities and configuration. Attesting a node **does not automatically prove** source code, container image, process integrity, or the identity of the workload operator. A Kubernetes ServiceAccount token proves authority to use the ServiceAccount identity under token issuance rules; **it does not inherently verify the running image or code**. Deployment policies, admission controls, image signing, or stronger attestation mechanisms are needed when business requirements demand them.
 
-### Mô hình danh tính rõ ràng
+### An explicit identity model
 
-Trong thực tế, tên ngắn `checkout` thường không đủ. Ít nhất phải xét:
+In practice, a short name like `checkout` is usually insufficient. At minimum, consider:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 | --- | --- |
-| Trust domain / issuer | Danh tính do hệ thống hoặc tổ chức nào cấp? |
-| Environment | Production hay staging? Có cho phép dùng chéo môi trường không? |
-| Namespace / tenant / project | Workload thuộc miền quản trị nào? |
-| Service account / role | Danh tính đại diện cho chức năng nào? |
-| Instance / deployment (nếu cần) | Có phải cần phân biệt từng Pod, job hoặc bản triển khai? |
-| Lifecycle | Khi workload biến mất, credential bị vô hiệu hoặc hết hạn thế nào? |
+| Trust domain / issuer | Which system or organization issued the identity? |
+| Environment | Production or staging? Is cross-environment use allowed? |
+| Namespace / tenant / project | Which governance domain does the workload belong to? |
+| Service account / role | Which function does the identity represent? |
+| Instance / deployment (if needed) | Must individual Pods, jobs, or deployments be distinguished? |
+| Lifecycle | When the workload disappears, how are credentials invalidated or expired? |
 
-Ví dụ `spiffe://prod.example/ns/payments/sa/checkout` và `spiffe://staging.example/ns/payments/sa/checkout` là hai danh tính khác nhau nếu được cấp trong hai trust domain khác nhau. Không được cho phép truy cập production chỉ bằng cách so khớp phần cuối `/sa/checkout`.
+For example, `spiffe://prod.example/ns/payments/sa/checkout` and `spiffe://staging.example/ns/payments/sa/checkout` are two distinct identities issued in two different trust domains. Never allow production access merely by matching the trailing `/sa/checkout` segment.
 
-## 3. Chuỗi tin cậy: từ workload đang chạy tới danh tính được chấp nhận
+## 3. Chain of trust: from running workload to accepted identity
 
-Trong môi trường tự động, không thể yêu cầu mỗi Pod đăng nhập bằng mật khẩu. Hệ thống thường dùng một **chuỗi cấp và kiểm chứng danh tính**: hạ tầng xác định workload, issuer cấp credential, workload trình bằng chứng, dịch vụ đích xác minh rồi áp dụng chính sách.
+In automated environments, each Pod cannot type a password to log in. Systems typically use an **identity issuance and verification chain**: infrastructure identifies the workload, an issuer grants a credential, the workload presents evidence, and the target service verifies it before enforcing policy.
 
 ```mermaid
 sequenceDiagram
     participant W as Workload checkout
-    participant P as Nền tảng/orchestrator
-    participant I as Issuer/CA hoặc STS
-    participant O as API orders
-    P->>P: Kiểm tra danh tính và thuộc tính workload
-    P->>I: Yêu cầu cấp credential theo chính sách
-    I-->>W: Token ngắn hạn hoặc chứng chỉ + khóa riêng
-    W->>O: Gọi API kèm bằng chứng workload
-    O->>O: Kiểm tra issuer, chữ ký/kênh, hạn, đích, subject
-    O->>O: Áp dụng chính sách: subject có quyền gọi API?
-    alt Đúng danh tính và đủ quyền
-        O-->>W: Trả kết quả được phép
-    else Thiếu bằng chứng hoặc không đủ quyền
-        O-->>W: Từ chối
+    participant P as Platform/orchestrator
+    participant I as Issuer/CA or STS
+    participant O as orders API
+    P->>P: Check workload identity and attributes
+    P->>I: Request credential per policy
+    I-->>W: Short-lived token or certificate + private key
+    W->>O: Call API with workload evidence
+    O->>O: Verify issuer, signature/channel, expiry, audience, subject
+    O->>O: Apply policy: is subject allowed to call API?
+    alt Valid identity and authorized
+        O-->>W: Return permitted result
+    else Missing evidence or unauthorized
+        O-->>W: Deny
     end
 ```
 
-Sơ đồ mô tả luồng logic; thực tế chứng chỉ và token có cách trình bày bằng chứng khác nhau, và một hệ thống cấp phát có thể dùng agent trên node hoặc giao thức federation. Những **ranh giới tin cậy** cần nhận diện gồm:
+The diagram depicts the logical flow; in practice, certificates and tokens present evidence differently, and an issuance system may use node agents or federation protocols. **Trust boundaries** to identify include:
 
-- **Workload ↔ nền tảng:** tiến trình có quyền xin credential cho subject nào? Một Pod không được tự chọn danh tính có đặc quyền cao mà không qua chính sách cấp phát.
-- **Nền tảng ↔ issuer:** issuer có thật sự tin bằng chứng về node, Pod, môi trường hoặc role? Ai quản lý khóa ký và chính sách cấp danh tính?
-- **Workload ↔ dịch vụ đích:** dịch vụ đích có kiểm chứng credential độc lập không? Dữ liệu do bên gọi tự đặt trong HTTP header không phải bằng chứng xác thực.
-- **Dịch vụ đích ↔ tài nguyên:** sau khi xác thực workload, quyền có được giới hạn cho hành động và tài nguyên được chỉ định không?
+- **Workload ↔ platform:** for which subjects can a process request credentials? A Pod must not arbitrarily choose a high-privilege identity bypassing issuance policy.
+- **Platform ↔ issuer:** does the issuer truly trust evidence about the node, Pod, environment, or role? Who manages signing keys and issuance policies?
+- **Workload ↔ target service:** does the target service verify the credential independently? Caller-supplied values in HTTP headers are not authentication evidence.
+- **Target service ↔ resource:** after authenticating the workload, are permissions restricted to the designated action and resource?
 
-### Các bất biến cần bảo toàn
+### Invariants to preserve
 
-1. **Chỉ chủ thể hợp lệ nhận được credential:** quá trình cấp token/chứng chỉ phải ràng buộc với workload và môi trường đã được kiểm tra.
-2. **Credential thuộc đúng chủ thể:** bên nhận không lấy `serviceName` từ body, header hoặc tham số URL làm danh tính đã xác thực.
-3. **Bằng chứng có phạm vi và hiệu lực:** kiểm tra thời hạn, bên cấp, mục đích sử dụng, đối tượng nhận (`aud` với token), trust domain và trạng thái thu hồi khi có cơ chế hỗ trợ.
-4. **Danh tính được nối tiếp nhất quán:** proxy, gateway và các service phía sau không được âm thầm thay subject hoặc bỏ qua kiểm chứng.
-5. **Quyền nhỏ nhất:** workload chỉ nhận quyền tương ứng với nhiệm vụ; production và staging không chia sẻ quyền chỉ vì cùng tên ứng dụng.
+1. **Only valid subjects receive credentials:** token/certificate issuance must bind to a verified workload and environment.
+2. **Credentials belong to the right subject:** receivers never take `serviceName` from body, headers, or URL parameters as an authenticated identity.
+3. **Evidence is scoped and time-bound:** check expiration, issuer, key usage, intended recipient (`aud` for tokens), trust domain, and revocation status where supported.
+4. **Identity propagates consistently:** proxies, gateways, and downstream services must never silently swap subjects or skip verification.
+5. **Least privilege:** workloads receive only permissions matching their duties; production and staging never share permissions just because application names match.
 
-## 4. Ba cách nhận diện workload thường gặp
+## 4. Three common workload identification mechanisms
 
-### 4.1. Chứng chỉ client và mTLS
+### 4.1. Client certificates and mTLS
 
-Trong **mutual TLS (mTLS)**, hai phía xác thực nhau bằng chứng chỉ trong quá trình bắt tay TLS. Workload nắm private key tương ứng với chứng chỉ mà một CA được tin cậy đã cấp; service đích kiểm tra chuỗi chứng chỉ, hạn sử dụng, các ràng buộc certificate usage và danh tính được mã hóa trong chứng chỉ.
+In **mutual TLS (mTLS)**, both sides authenticate each other with certificates during the TLS handshake. The workload holds the private key matching a certificate issued by a trusted CA; the target service verifies the certificate chain, expiration, certificate usage constraints, and the identity encoded in the certificate.
 
-Với hệ sinh thái **SPIFFE**, workload có thể mang SPIFFE ID dưới dạng URI, ví dụ:
+In the **SPIFFE** ecosystem, a workload can carry a URI-formatted SPIFFE ID, for example:
 
 ```text
 spiffe://prod.example/ns/payments/sa/checkout
 ```
 
-SPIFFE ID thể hiện chủ thể trong **trust domain** `prod.example`; với X.509-SVID, định danh được đặt trong trường URI Subject Alternative Name của chứng chỉ. Khi kiểm tra, server cần áp dụng trust bundle được cấu hình cho trust domain tương ứng và chính sách cho phép đúng SPIFFE ID hoặc tập ID được duyệt. Không nên chỉ tin trường `Common Name`, tên DNS hay việc “chứng chỉ được một CA bất kỳ ký”.
+The SPIFFE ID specifies a subject within the **trust domain** `prod.example`; in an X.509-SVID, the identifier resides in the certificate's URI Subject Alternative Name field. During verification, the server applies the configured trust bundle for that trust domain and an allowlist matching the exact SPIFFE ID or approved ID set. Do not trust just `Common Name`, DNS name, or "signed by any CA."
 
-**Điểm mạnh:** bằng chứng gắn với kết nối TLS; có thể tự động cấp và xoay chứng chỉ ngắn hạn, giảm nhu cầu chia sẻ secret tĩnh. **Giới hạn:** nếu khóa riêng bị đánh cắp, kẻ tấn công vẫn có thể giả mạo cho tới khi credential hết hạn hoặc bị vô hiệu; mTLS chỉ nhận diện peer của kết nối, không tự thực hiện phân quyền nghiệp vụ hoặc chứng minh danh tính người dùng cuối.
+**Strengths:** evidence is bound to the TLS connection; short-lived certificates can be automatically issued and rotated, reducing static shared secrets. **Limits:** if the private key is stolen, an attacker can impersonate the workload until the credential expires or is invalidated; mTLS only identifies the connection peer and does not itself perform business authorization or prove end-user identity.
 
-### 4.2. Kubernetes ServiceAccount token
+### 4.2. Kubernetes ServiceAccount tokens
 
-Kubernetes có danh tính **ServiceAccount** để workload trong Pod sử dụng khi tương tác với các bên tin cậy. Một token được phát hành phù hợp có các claim như `iss` (issuer), `sub` (subject), `aud` (đối tượng nhận), `exp` (hết hạn). Subject thường có dạng `system:serviceaccount:<namespace>:<name>`.
+Kubernetes provides **ServiceAccount** identities for workloads inside Pods to use when interacting with trusted parties. A properly issued token includes claims like `iss` (issuer), `sub` (subject), `aud` (intended audience), and `exp` (expiration). The subject typically takes the form `system:serviceaccount:<namespace>:<name>`.
 
-Ví dụ tối giản về **projected ServiceAccount token** dành riêng cho API `orders`:
+Minimal example of a **projected ServiceAccount token** scoped specifically to the `orders` API:
 
 ```yaml
 apiVersion: v1
@@ -150,42 +150,42 @@ spec:
               expirationSeconds: 3600
 ```
 
-Đây là ví dụ cấu hình việc **cấp và gắn token vào Pod**, không tự động cấu hình API `orders` chấp nhận token. Kubernetes quản lý việc phát hành và làm mới token chiếu vào volume; ứng dụng phải đọc phiên bản token hiện hành, không giữ mãi bản đã hết hạn. Trong môi trường triển khai thực tế, cần cấu hình namespace, image, chính sách quyền và các kiểm soát Pod tương ứng.
+This example configures **issuing and mounting the token into the Pod**; it does not automatically configure the `orders` API to accept it. Kubernetes manages issuing and refreshing the projected token in the volume; the application must read the current token rather than caching an expired one forever. In production deployments, configure namespaces, images, permission policies, and Pod security controls appropriately.
 
-Khi nhận token, `orders` phải xác thực token qua **TokenReview** với audience mong đợi hoặc cơ chế xác minh issuer/chữ ký được tin cậy, có đầy đủ kiểm tra thời hạn, audience và vòng đời token phù hợp. Sau đó chỉ chấp nhận subject được phép, chẳng hạn `system:serviceaccount:payments:checkout`; không dựa vào JSON do client tự giải mã mà bỏ qua chữ ký. Token của ServiceAccount dùng cho một audience **không được mặc nhiên chấp nhận** ở dịch vụ khác. Nếu cần kiểm tra trạng thái đối tượng mà token được gắn (như Pod hoặc ServiceAccount), TokenReview có thể phù hợp hơn xác minh JWT thuần túy tùy kiến trúc và phiên bản Kubernetes.
+Upon receiving the token, `orders` must validate it via **TokenReview** with the expected audience or a trusted issuer/signature verification mechanism, performing full checks on expiration, audience, and token lifecycle. It must then accept only authorized subjects such as `system:serviceaccount:payments:checkout`, never trusting client-decoded JSON without signature verification. A ServiceAccount token scoped to one audience **must not be accepted by default** at another service. When checking the status of the bound object (such as Pod or ServiceAccount) is required, TokenReview may be preferable to pure JWT verification depending on architecture and Kubernetes version.
 
-**Giới hạn cần nhớ:** hai Pod cùng dùng ServiceAccount `checkout` thường cùng nhận diện ở cấp danh tính ServiceAccount. Nếu muốn phân biệt chính xác Pod, deployment hoặc image, phải bổ sung thuộc tính được issuer chứng thực và kiểm soát tương ứng; tự đọc tên Pod từ header không đủ.
+**Limitation to remember:** two Pods sharing ServiceAccount `checkout` typically look identical at the ServiceAccount identity level. Distinguishing specific Pods, deployments, or images requires additional issuer-verified attributes and corresponding controls; reading Pod name from a header is insufficient.
 
-### 4.3. Workload identity federation và token exchange
+### 4.3. Workload identity federation and token exchange
 
-Một workload chạy ở hệ thống A có thể cần truy cập API cloud tại hệ thống B. Thay vì đặt access key dài hạn của B vào container, hệ thống có thể dùng **federation**:
+A workload running in system A may need to access cloud APIs in system B. Instead of placing long-lived access keys for B inside containers, systems can use **federation**:
 
-1. Workload nhận token ngắn hạn do issuer A phát hành, ràng buộc với danh tính và audience phù hợp.
-2. Workload gửi token đó tới **security token service (STS)** hoặc điểm trao đổi token của B.
-3. B kiểm tra chữ ký, issuer, audience, thời hạn, subject và điều kiện tin cậy đã cấu hình; sau đó phát credential ngắn hạn cho role được cho phép.
-4. Workload dùng credential mới để gọi tài nguyên B trong phạm vi role đó.
+1. The workload obtains a short-lived token issued by issuer A, bound to the appropriate identity and audience.
+2. The workload sends that token to B's **security token service (STS)** or token exchange endpoint.
+3. B verifies the signature, issuer, audience, expiration, subject, and configured trust conditions; it then issues short-lived credentials for a permitted role.
+4. The workload uses the new credentials to call B's resources within that role's scope.
 
-Ví dụ, chỉ `system:serviceaccount:payments:checkout` của **đúng Kubernetes cluster/issuer** mới được đổi token để lấy quyền đọc một queue. Không nên cấu hình điều kiện tin cậy kiểu “bất kỳ token từ issuer này đều được quyền quản trị”. Phải kiểm soát các thuộc tính mà STS thực sự xác minh, đồng thời tránh nhầm token dành cho dịch vụ khác bằng việc kiểm tra `aud` và đúng đối tác tin cậy.
+For example, only `system:serviceaccount:payments:checkout` from the **exact Kubernetes cluster/issuer** is allowed to exchange a token for read access to a queue. Never configure trust policies like "any token from this issuer gets admin rights." Constrain the exact attributes STS actually verifies, and prevent tokens meant for another service from being accepted by validating `aud` and the exact trusted partner.
 
-### So sánh nhanh
+### Quick comparison
 
-| Cơ chế | Chứng cứ điển hình | Điểm cần bảo vệ |
+| Mechanism | Typical evidence | What must be protected |
 | --- | --- | --- |
-| Secret/API key tĩnh | Bên gọi biết secret | Secret khó xoay, dễ bị sao chép và chia sẻ; không chứng minh instance nào đang chạy |
-| mTLS với chứng chỉ workload | Quyền sử dụng private key và chứng chỉ do CA tin cậy cấp | Private key, vòng đời chứng chỉ, trust domain và quy tắc cho phép ID |
-| ServiceAccount token | Token ký bởi issuer của cluster với subject và audience | Nơi lưu token, kiểm chứng audience/issuer, quyền của ServiceAccount |
-| Workload federation | Token của issuer nguồn được STS đổi thành credential đích | Điều kiện trust của STS, role mapping, audience và token ngắn hạn |
+| Static secret/API key | Caller knows secret | Hard to rotate, easy to copy and share; does not prove which instance is running |
+| mTLS with workload cert | Possession of private key and cert from trusted CA | Private key, certificate lifecycle, trust domain, and ID allowlist rules |
+| ServiceAccount token | Cluster-issuer-signed token with subject and audience | Token storage, audience/issuer verification, ServiceAccount permissions |
+| Workload federation | Source issuer token exchanged by STS for target credential | STS trust conditions, role mapping, audience, and short-lived tokens |
 
-Những cơ chế này có thể kết hợp. Chọn cơ chế phụ thuộc hạ tầng, mô hình đe dọa, vòng đời workload và khả năng tự động cấp/thu hồi credential.
+These mechanisms can be combined. Selection depends on infrastructure, threat model, workload lifecycle, and automated credential issuance/revocation capabilities.
 
-## 5. Từ danh tính đã xác thực tới quyết định truy cập
+## 5. From authenticated identity to access decision
 
-Xét `orders` chỉ cho phép workload `checkout` của namespace `payments` đọc trạng thái đơn hàng; thao tác cập nhật thanh toán phải thuộc workload khác. Hệ thống cần phân biệt **principal đã xác thực** với các trường do request tự khai.
+Suppose `orders` allows only the `checkout` workload in namespace `payments` to read order status; payment updates belong to a different workload. The system must separate the **authenticated principal** from self-asserted request fields.
 
 ```text
-# Pseudocode minh họa: không phải bản triển khai xác thực token hoàn chỉnh.
+# Illustrative pseudocode: not a complete token validation implementation.
 request -> verifier:
-    credential = lấy từ mTLS hoặc Authorization header
+    credential = extract from mTLS or Authorization header
     principal = verifyCredential(
         credential,
         trustedIssuer = "issuer-prod",
@@ -203,69 +203,69 @@ request -> verifier:
     ALLOW
 ```
 
-`environment` trong ví dụ phải đến từ issuer/claim được xác minh hoặc ánh xạ cấu hình đáng tin, **không** được lấy từ `request.body.environment`. Với mTLS, thay phần kiểm tra JWT bằng kiểm chứng chứng chỉ, trust domain và peer identity. Đoạn mã trên diễn đạt **mục tiêu chính sách**, không thay thế thư viện kiểm chứng token, CA hay hệ thống phân quyền.
+`environment` in the example must come from a verified issuer/claim or trusted config mapping—**never** from `request.body.environment`. With mTLS, replace JWT validation with certificate, trust domain, and peer identity verification. The snippet expresses **policy intent** and does not replace proper token verification libraries, CAs, or authorization engines.
 
-Nếu request còn đại diện cho người dùng, nên lưu riêng danh tính workload và người dùng, xác minh ngữ cảnh ủy quyền tương ứng. Một service dùng đặc quyền máy để thực hiện thao tác thay người dùng phải có quy tắc rõ ai được ủy quyền và được thực hiện thao tác gì; đây là nơi dễ mắc lỗi **confused deputy** (dịch vụ có quyền cao bị lợi dụng làm thay việc cho bên không đủ quyền).
+If the request also acts on behalf of a human user, store workload identity and user identity separately and verify the delegation context. A service using machine privileges to act for a user must enforce explicit rules on who is authorized and which actions are allowed; this is a common site of **confused deputy** vulnerabilities (a high-privilege service tricked into acting on behalf of an unauthorized party).
 
-## 6. Những lỗi nhận diện workload dễ tạo lỗ hổng
+## 6. Workload identification mistakes that create vulnerabilities
 
-| Sai sót | Hệ quả | Hướng phòng vệ |
+| Mistake | Consequence | Defense |
 | --- | --- | --- |
-| Tin `X-Service-Name: checkout` do client gửi | Kẻ tấn công tự xưng là service tin cậy | Chỉ gán principal sau khi xác thực mTLS/token; proxy phải bỏ header nhận diện do client tự đặt |
-| Cho phép dựa vào IP nội bộ hoặc DNS | Workload trong cùng mạng có thể giả mạo vị trí tin cậy | Áp dụng xác thực danh tính cho từng kết nối/yêu cầu; IP chỉ là tín hiệu bổ sung |
-| Hai môi trường dùng chung credential hoặc issuer nhưng thiếu ràng buộc | Token staging được dùng ở production | Phân tách trust domain/issuer, audience và chính sách môi trường |
-| Nhiều service dùng một tài khoản có quyền cao | Khó truy vết, một nơi bị xâm nhập có thể ảnh hưởng cả hệ thống | Danh tính riêng theo vai trò, tách quyền theo nhu cầu tối thiểu |
-| Token bị đọc từ log, secret volume hoặc metadata endpoint | Kẻ tấn công replay token trong khoảng hiệu lực | Giảm quyền truy cập token, TTL ngắn, không log credential, hạn chế SSRF/metadata access, cân nhắc ràng buộc token với kênh hoặc khóa khi hỗ trợ |
-| Chỉ giải mã JWT mà không xác minh chữ ký và `aud` | Chấp nhận token giả hoặc token cho dịch vụ khác | Kiểm tra issuer, thuật toán, khóa, chữ ký, thời hạn, audience và subject |
-| Kẻ tấn công triển khai Pod với ServiceAccount đặc quyền | Nhận credential hợp lệ cho danh tính có quyền cao | RBAC và admission policy cho quyền tạo Pod/chọn ServiceAccount, giới hạn cấp phát credential |
-| Bỏ qua việc thu hồi/luân chuyển credential | Workload bị xóa nhưng credential vẫn dùng được | Credential sống ngắn, tự động rotation, xử lý thu hồi và vô hiệu hóa khi cần |
+| Trusting client-sent `X-Service-Name: checkout` | Attacker claims to be a trusted service | Assign principal only after mTLS/token verification; proxies must strip client-supplied identity headers |
+| Allowing access based on internal IP or DNS | Any workload on the same network can spoof a trusted location | Require identity authentication per connection/request; treat IP as supplementary signal only |
+| Two environments sharing credentials or issuers without constraints | Staging token accepted in production | Separate trust domains/issuers, audiences, and environment policies |
+| Many services sharing one high-privilege account | Hard to trace; one compromise exposes the entire system | Distinct identities per role, least-privilege separation |
+| Token read from logs, secret volumes, or metadata endpoints | Attacker replays token within validity window | Restrict token access, short TTL, never log credentials, block SSRF/metadata access, consider proof-of-possession or channel binding where supported |
+| Decoding JWT without verifying signature and `aud` | Accepting forged tokens or tokens meant for other services | Verify issuer, algorithm, key, signature, expiration, audience, and subject |
+| Attacker deploys Pod with privileged ServiceAccount | Obtains valid credentials for a high-privilege identity | RBAC and admission policies restricting Pod creation / ServiceAccount selection, restrict credential issuance |
+| Skipping credential revocation/rotation | Deleted workload's credentials remain usable | Short-lived credentials, automated rotation, revocation and invalidation where needed |
 
-**Replay không biến mất chỉ vì token đã được ký.** Chữ ký chứng minh issuer và tính toàn vẹn; một token mang theo (bearer token) bị đánh cắp có thể bị sử dụng lại khi còn hạn. Giảm thời gian tồn tại, giới hạn `aud` và quyền, bảo vệ token khỏi bị lộ; khi cần bảo vệ mạnh hơn, dùng cơ chế xác nhận quyền giữ khóa (proof of possession) hoặc ràng buộc với kênh phù hợp.
+**Replay does not disappear just because a token is signed.** A signature proves issuer and integrity; a stolen bearer token can still be replayed while unexpired. Keep lifetimes short, restrict `aud` and scopes, protect tokens from exposure; where stronger protection is needed, use proof-of-possession or channel binding.
 
-**Phishing dưới dạng cấp phát sai danh tính:** không giống thao tác người dùng nhập mật khẩu vào trang giả, workload thường đối mặt với giả mạo endpoint cấp token, chuyển hướng request, chiếm secret hoặc lạm dụng metadata API. Cấu hình tin cậy của issuer, bảo vệ DNS/TLS, kiểm soát egress và quy tắc truy cập metadata là những thành phần cần đánh giá trong mô hình đe dọa.
+**Phishing-like attacks as mis-issuance:** unlike humans typing passwords into fake sites, workloads typically face spoofed token endpoints, request redirection, secret theft, or metadata API abuse. Trusted issuer configuration, DNS/TLS protection, egress controls, and metadata access restrictions must all be evaluated in the threat model.
 
-## 7. Thiết kế vòng đời danh tính workload an toàn
+## 7. Designing a secure workload identity lifecycle
 
-Một hệ thống nên xem danh tính workload là **tài nguyên có vòng đời**, không phải một chuỗi tên cấu hình xong là đủ:
+A system should treat workload identity as a **lifecycle-managed resource**, not a static name configured once:
 
-1. **Khai báo:** xác định danh tính cần cấp cho mỗi service, job, môi trường và phạm vi tenant. Tránh dùng một danh tính toàn hệ thống cho các tác vụ khác nhau.
-2. **Cấp phát:** issuer kiểm tra thuộc tính workload từ nguồn tin cậy và chỉ cấp credential theo chính sách. Không cho ứng dụng tự chọn subject tùy ý.
-3. **Sử dụng:** workload trình credential qua kênh được bảo vệ; verifier kiểm tra đầy đủ trước khi gán principal và áp dụng policy.
-4. **Gia hạn:** tự động xoay token/chứng chỉ ngắn hạn; ứng dụng có thể tải lại credential mà không gián đoạn kéo dài. Không ghi credential ra log hoặc nhúng trong image.
-5. **Thay đổi/thu hồi:** khi role, namespace, workload hoặc quan hệ tin cậy thay đổi, cập nhật chính sách cấp phát và quyền nhận token; xử lý credential đã cấp theo thời hạn và cơ chế thu hồi thực tế.
-6. **Quan sát:** ghi nhật ký **subject đã xác thực**, issuer/trust domain, hành động, quyết định cho phép/từ chối, thời gian và correlation ID; tránh ghi nguyên token, private key hoặc secret.
+1. **Declare:** define the identity needed for each service, job, environment, and tenant scope. Avoid a single global identity for unrelated tasks.
+2. **Provision:** the issuer checks workload attributes from trusted sources and issues credentials only per policy. Never let apps choose arbitrary subjects.
+3. **Use:** the workload presents credentials over a protected channel; the verifier validates everything before assigning a principal and enforcing policy.
+4. **Renew:** automatically rotate short-lived tokens/certificates; apps reload credentials without extended downtime. Never log credentials or bake them into images.
+5. **Update/revoke:** when roles, namespaces, workloads, or trust relationships change, update issuance policies and token permissions; handle already-issued credentials via TTL and practical revocation mechanisms.
+6. **Observe:** log the **authenticated subject**, issuer/trust domain, action, allow/deny decision, timestamp, and correlation ID; avoid logging raw tokens, private keys, or secrets.
 
-### Bộ câu hỏi kiểm tra trước khi đưa vào production
+### Pre-production verification questions
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expectation |
 | --- | --- |
-| Một Pod khác cùng mạng gửi `X-Service-Name: checkout` có được chấp nhận không? | Không; phải có bằng chứng xác thực workload hợp lệ |
-| Token có chữ ký đúng nhưng `aud=metrics-api` có gọi được `orders-api` không? | Không; audience phải khớp dịch vụ đích |
-| Chứng chỉ từ CA của staging có được nhận như production không? | Không, trừ khi có quan hệ tin cậy và policy được thiết kế rõ ràng |
-| Token hết hạn hoặc credential đã bị thu hồi theo cơ chế hỗ trợ có được dùng tiếp không? | Không; verifier và hệ thống cấp phát áp dụng vòng đời thích hợp |
-| Job `reporting` dùng chung ServiceAccount với `checkout` có bị phân biệt được không? | Không nếu chỉ dựa vào cùng ServiceAccount; phải cấp danh tính riêng hoặc có bằng chứng khác được xác minh |
-| `checkout` đã xác thực có thể tự thực hiện thao tác quản trị không? | Không; quyền truy cập độc lập với kết quả xác thực |
-| Workload bị chiếm quyền nhưng vẫn có token hợp lệ thì sao? | Cần quyền tối thiểu, TTL ngắn, phát hiện bất thường, cô lập và thu hồi; xác thực đơn thuần không phát hiện được mọi hành vi độc hại |
+| Will another Pod on the same network sending `X-Service-Name: checkout` be accepted? | No; valid workload authentication evidence is required |
+| Can a validly signed token with `aud=metrics-api` call `orders-api`? | No; audience must match target service |
+| Is a certificate from the staging CA accepted as production? | No, unless an explicit trust relationship and policy permit it |
+| Can an expired token or revoked credential (where supported) still be used? | No; verifier and issuance system enforce proper lifecycle |
+| Can job `reporting` sharing a ServiceAccount with `checkout` be distinguished? | Not via ServiceAccount alone; issue separate identities or verify additional attributes |
+| Can authenticated `checkout` perform admin operations? | No; access permissions are independent of authentication |
+| What if a workload is compromised while holding a valid token? | Requires least privilege, short TTL, anomaly detection, isolation, and revocation; authentication alone does not detect all malicious behavior |
 
-## 8. Tình huống luyện tập
+## 8. Practice scenario
 
-**Bối cảnh:** công ty có ba workload trong cluster: `checkout`, `orders` và `billing`. Cả ba đang dùng cùng secret `API_KEY`, gateway nhận header `X-Service-Name` để ghi log, còn `orders` mặc định cho mọi request nội bộ đọc dữ liệu đơn hàng.
+**Context:** a company has three workloads in a cluster: `checkout`, `orders`, and `billing`. All three share the same static secret `API_KEY`, the gateway logs `X-Service-Name`, and `orders` lets any internal request read order data by default.
 
-**Yêu cầu:** thiết kế lại luồng để `checkout` được đọc đơn hàng, `billing` chỉ được cập nhật trạng thái thanh toán, còn một Pod lạ hoặc workload của môi trường thử nghiệm không thể mạo danh hai service trên.
+**Requirement:** redesign the flow so `checkout` can read orders, `billing` can only update payment status, and a rogue Pod or test-environment workload cannot impersonate either service.
 
-**Hướng giải:**
+**Solution approach:**
 
-- Cấp danh tính riêng cho `checkout`, `orders`, `billing`, tách trust domain hoặc issuer theo môi trường. Gắn credential động với mỗi workload bằng projected token/federation hoặc mTLS.
-- Gateway hoặc service đích xác minh credential và trích principal từ kết quả xác minh; header tên service chỉ dùng cho mục đích không nhạy cảm nếu được xử lý thích hợp.
-- Định nghĩa policy `checkout -> orders.read`, `billing -> payment.update`; từ chối các hoạt động ngoài quyền, kể cả khi credential hợp lệ.
-- Bảo vệ nơi cấp credential, chống việc Pod không được phép mượn ServiceAccount, giới hạn thời gian sống và xử lý token bị lộ.
-- Kiểm thử bằng request từ Pod lạ, token sai audience, credential staging, token hết hạn, subject hợp lệ nhưng yêu cầu quyền sai.
+- Issue separate identities for `checkout`, `orders`, and `billing`, separating trust domains or issuers per environment. Bind dynamic credentials to each workload using projected tokens/federation or mTLS.
+- Have the gateway or target service verify credentials and extract the principal from verification output; use service name headers only for non-sensitive purposes if handled safely.
+- Define policies `checkout -> orders.read`, `billing -> payment.update`; deny out-of-scope operations even when credentials are valid.
+- Protect credential issuance, prevent unauthorized Pods from borrowing ServiceAccounts, limit credential lifetimes, and handle token exposure.
+- Test with requests from rogue Pods, wrong-audience tokens, staging credentials, expired tokens, and valid subjects requesting unauthorized actions.
 
-### Tự kiểm tra
+### Self-check
 
-1. **Vì sao tên DNS hoặc IP không đủ để nhận diện workload?** Vì chúng mô tả đường mạng/vị trí, không chứng minh bên gọi đang kiểm soát credential được cấp cho đúng subject.
-2. **ServiceAccount token chứng minh điều gì và chưa chứng minh điều gì?** Token hợp lệ chứng minh những claim issuer cấp về danh tính ServiceAccount trong phạm vi token; riêng token đó không mặc nhiên chứng minh image hay toàn bộ tính toàn vẹn của tiến trình.
-3. **Một token đúng chữ ký nhưng gửi tới sai API có nên được chấp nhận?** Không. Audience và ràng buộc ngữ cảnh là một phần của xác thực.
-4. **Nếu mTLS xác thực thành công, có cần phân quyền?** Có. Xác thực cho biết peer nào đang giao tiếp; phân quyền quyết định peer được làm gì.
+1. **Why are DNS names or IP addresses insufficient to identify a workload?** Because they describe network paths/locations, not proof that the caller controls credentials issued to the right subject.
+2. **What does a ServiceAccount token prove, and what does it not prove?** A valid token proves issuer-asserted claims about the ServiceAccount identity within token scope; that token alone does not inherently prove the container image or full process integrity.
+3. **Should a validly signed token sent to the wrong API be accepted?** No. Audience and context binding are part of authentication.
+4. **If mTLS authentication succeeds, is authorization still needed?** Yes. Authentication tells you which peer is communicating; authorization decides what that peer may do.
 
-**Ghi nhớ:** Nhận diện workload an toàn là chuỗi kiểm soát **workload thực thi → nguồn cấp danh tính đáng tin → credential gắn đúng chủ thể → verifier xác thực đúng ngữ cảnh → phân quyền tối thiểu**. Khi các mắt xích được kiểm tra nhất quán, hệ thống mới có thể tin rằng một request giữa các service đến từ workload đã được công nhận, thay vì chỉ từ một tên hoặc địa chỉ được tự khai.
+**Key takeaway:** Secure workload identification is a control chain: **running workload → trusted identity issuer → credential bound to right subject → context-aware verifier → least-privilege authorization**. Only when every link is verified consistently can a system trust that an inter-service request came from a recognized workload rather than a self-asserted name or address.

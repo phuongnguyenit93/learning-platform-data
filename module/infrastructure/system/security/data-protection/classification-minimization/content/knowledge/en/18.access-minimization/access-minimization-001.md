@@ -1,110 +1,110 @@
-# Chỉ cung cấp field cần dùng
+# Provide Only Required Fields
 
-## 1. Bối cảnh: quyền đọc bản ghi không đồng nghĩa quyền xem mọi trường
+## 1. Context: Record Read Permission Does Not Imply Permission to View Every Field
 
-Một nền tảng học trực tuyến lưu hồ sơ học viên với các trường `learner_id`, `full_name`, `email`, `phone`, `birth_date`, `course_id`, `progress`, `score`, `identity_document_ref`, `support_notes` và `password_hash`. Hệ thống cần phục vụ nhiều nhóm:
+An online learning platform stores learner profiles with the fields `learner_id`, `full_name`, `email`, `phone`, `birth_date`, `course_id`, `progress`, `score`, `identity_document_ref`, `support_notes`, and `password_hash`. The system needs to serve multiple groups:
 
-- Học viên xem tiến độ và kết quả của **chính mình**.
-- Giảng viên xem tình trạng học và điểm của lớp **được phân công**.
-- Nhân viên hỗ trợ xử lý lỗi thanh toán hoặc lỗi truy cập.
-- Bộ phận cấp chứng chỉ xác minh một số thuộc tính theo nghiệp vụ.
-- Nhóm phân tích đánh giá tỷ lệ hoàn thành khóa học.
-- Đối tác kiểm định cần số liệu hoặc bằng chứng đã được phê duyệt.
+- Learners viewing **their own** progress and results.
+- Instructors viewing learning status and scores for **assigned** classes.
+- Support staff handling payment or access errors.
+- Certification staff verifying specific attributes per business workflow.
+- Analytics teams evaluating course completion rates.
+- Accreditation partners needing approved metrics or evidence.
 
-Nếu một API trả toàn bộ đối tượng `LearnerEntity` cho tất cả các nhóm, sau đó chỉ **ẩn cột trên giao diện**, dữ liệu không cần thiết vẫn được chuyển tới trình duyệt, có thể nằm trong Network tab, bộ nhớ ứng dụng, log, cache, công cụ quan sát hoặc bản export. Trên ứng dụng mobile, các field dư còn có thể vào bản lưu ngoại tuyến.
+If an API returns the entire `LearnerEntity` object to all groups and only **hides columns in the UI**, unnecessary data is still transferred to the browser and may appear in the Network tab, application memory, logs, caches, observability tools, or exports. On mobile applications, extra fields may also enter offline storage.
 
-**Chỉ cung cấp field cần dùng (field-level access minimization)** là nguyên tắc: **với mỗi chủ thể, mục đích, tài nguyên và thao tác, chỉ cho đọc, truyền, hiển thị, xuất hoặc sao chép những trường dữ liệu cần thiết và được phép**. Đây là việc giảm *khả năng tiếp cận dữ liệu*, khác nhưng bổ trợ việc giảm *thu thập* hay giảm *thời gian lưu*.
+**Providing only required fields (field-level access minimization)** is the principle that **for each subject, purpose, resource, and operation, only the necessary and authorized data fields may be read, transmitted, displayed, exported, or copied**. This reduces *data accessibility*, which is distinct from yet complementary to reducing *collection* or reducing *retention duration*.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài này thuộc chương **Minimization truy cập**: liên kết kiểm kê và phân loại dữ liệu với mục đích xử lý, phạm vi chia sẻ, masking, giảm thu thập, retention/xóa và bảo vệ các bản sao trong log, cache, dữ liệu kiểm thử.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this lesson belongs to the **Access Minimization** chapter: linking data inventory and classification with processing purposes, sharing scope, masking, collection minimization, retention/deletion, and protecting copies in logs, caches, and test data.
 
-**Nguyên tắc cốt lõi:** người dùng được quyền xử lý *một hồ sơ* chưa chắc được quyền nhận *mọi thuộc tính của hồ sơ*; hệ thống phải thực thi ở lớp tin cậy trước khi dữ liệu rời khỏi phạm vi kiểm soát.
+**Core principle:** A user authorized to process *a record* is not necessarily authorized to receive *every attribute of that record*; the system must enforce this at a trusted layer before data leaves the control boundary.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **record-level authorization**, **field-level authorization**, **field projection**, **masking**, **data minimization khi thu thập** và **retention**.
-2. Lập ma trận **mục đích × vai trò × loại dữ liệu × field × hành động** để xác định tập trường được phép.
-3. Thiết kế response contract REST/GraphQL và DTO riêng theo use case, thay vì serialize nguyên entity.
-4. Ràng buộc cả tập bản ghi và tập field ngay ở backend/SQL theo thông tin quyền đáng tin.
-5. Áp dụng phân loại dữ liệu, nhãn nhạy cảm, ABAC và các điều kiện theo tenant, lớp, sở hữu dữ liệu, người nhận.
-6. Phân biệt khi nào **không trả field**, khi nào **trả phiên bản đã masking**, và khi nào cần phép tổng hợp.
-7. Phát hiện rò rỉ field qua nested object, error response, export, log, search, cache, trace, backup và test.
-8. Kiểm tra bằng test cả hai chiều: **không lộ trường cấm** và **vẫn đủ thông tin cho tác vụ được phép**.
+1. Distinguish **record-level authorization**, **field-level authorization**, **field projection**, **masking**, **data minimization at collection**, and **retention**.
+2. Build a **purpose × role × data category × field × action** matrix to determine the allowed field set.
+3. Design use-case-specific REST/GraphQL response contracts and DTOs instead of serializing full entities.
+4. Enforce both record scope and field scope at the backend/SQL layer using trusted authorization context.
+5. Apply data classification, sensitivity labels, ABAC, and conditions based on tenant, class, data ownership, and recipient.
+6. Distinguish when to **omit a field**, when to **return a masked version**, and when aggregation is required.
+7. Detect field leakage through nested objects, error responses, exports, logs, search, caches, traces, backups, and tests.
+8. Verify through testing in both directions: **no forbidden fields exposed** and **sufficient information retained for authorized tasks**.
 
-## 2. Field-level minimization nằm ở đâu trong vòng đời dữ liệu?
+## 2. Where Does Field-Level Minimization Sit in the Data Lifecycle?
 
-### 2.1. Bốn câu hỏi khác nhau
+### 2.1. Four Distinct Questions
 
-| Câu hỏi | Mục tiêu | Ví dụ |
+| Question | Objective | Example |
 | --- | --- | --- |
-| **Có cần thu trường này không?** | Collection minimization | Không hỏi ngày sinh nếu khóa học không cần |
-| **Có cần lưu trường này không?** | Storage/retention minimization | Không giữ bản export tạm sau khi đối soát |
-| **Ai được xử lý trường nào?** | Access minimization | Giảng viên xem điểm nhưng không thấy giấy tờ xác minh |
-| **Khi chuyển ra ngoài cần cung cấp gì?** | Disclosure/export minimization | Nhà kiểm định chỉ nhận số đếm đã kiểm tra nhóm nhỏ |
+| **Do we need to collect this field?** | Collection minimization | Do not ask for birth date if the course does not require it |
+| **Do we need to store this field?** | Storage/retention minimization | Do not keep temporary export files after reconciliation |
+| **Who may process which fields?** | Access minimization | Instructors view scores but do not see verification documents |
+| **What must be provided when transferring externally?** | Disclosure/export minimization | Accreditors only receive counts checked for small-group risk |
 
-Một hệ thống có thể cần lưu email để liên hệ về tài khoản, nhưng không vì thế mà đưa email vào mọi API, dashboard, log và báo cáo. Ngược lại, nếu email không cần thu ngay từ đầu, việc ẩn email ở API không giải quyết vấn đề thu thập thừa.
+A system may need to store an email address to communicate about an account, but that does not justify including the email in every API, dashboard, log, and report. Conversely, if the email does not need to be collected in the first place, hiding the email in the API does not solve over-collection.
 
-### 2.2. Row, column, field và object
+### 2.2. Row, Column, Field, and Object
 
-- **Row/record-level:** giảng viên chỉ được đọc kết quả của học viên thuộc lớp họ phụ trách.
-- **Field/column-level:** trong những bản ghi đó, giảng viên chỉ được xem tên/mã học viên, trạng thái nộp bài và điểm, không được nhận số định danh hoặc token.
-- **Object-level:** tệp PDF bảng điểm có nhãn, quyền và điều kiện chia sẻ riêng; không thể chỉ ẩn một cột HTML khi toàn file đã tải xuống.
-- **Action-level:** được xem một số field online không đồng nghĩa được export hàng loạt, sửa, chia sẻ hoặc tạo link.
+- **Row/record-level:** Instructors may only read results of learners enrolled in classes they are assigned to.
+- **Field/column-level:** Within those records, instructors may only view learner name/code, submission status, and score, and must not receive national ID numbers or tokens.
+- **Object-level:** A transcript PDF file has its own label, permissions, and sharing conditions; you cannot simply hide an HTML column once the entire file has been downloaded.
+- **Action-level:** Being permitted to view certain fields online does not equate to permission for bulk export, editing, sharing, or link creation.
 
-Hai bước **lọc đúng bản ghi** và **lọc đúng trường** là bắt buộc nếu cả hai chiều đều có dữ liệu bị giới hạn.
+Both steps—**filtering the right records** and **filtering the right fields**—are mandatory if both dimensions contain restricted data.
 
-### 2.3. Dòng chảy dữ liệu cần kiểm soát
+### 2.3. Data Flow Requiring Control
 
 ```mermaid
 flowchart LR
-    ACTOR["Người dùng / service caller"] --> GATE["Authentication + purpose + policy"]
+    ACTOR["User / service caller"] --> GATE["Authentication + purpose + policy"]
     GATE --> ROW["Row/tenant/ownership scope"]
     ROW --> COL["Field allowlist / projection"]
-    COL --> MASK["Mask, redact hoặc aggregate khi cần"]
-    MASK --> RESP["Response theo data contract"]
-    RESP --> CLIENT["UI / app / đối tác"]
+    COL --> MASK["Mask, redact, or aggregate when needed"]
+    MASK --> RESP["Response per data contract"]
+    RESP --> CLIENT["UI / app / partner"]
     RESP --> COPY["Cache / export / downstream"]
-    GATE --> AUDIT["Audit quyết định tối thiểu"]
+    GATE --> AUDIT["Minimal decision audit"]
 ```
 
-Sơ đồ này nhấn mạnh việc kiểm soát **trước khi dữ liệu rời backend**. Cache, export hoặc downstream không tự giữ nguyên quyết định bảo mật của response gốc; cần chính sách và vòng đời tương ứng.
+This diagram emphasizes enforcing controls **before data leaves the backend**. Caches, exports, or downstream systems do not automatically preserve the security decisions of the original response; corresponding policies and lifecycle controls are required.
 
-## 3. Xác định field dựa trên nhu cầu có căn cứ
+## 3. Determining Fields Based on Justified Need
 
-### 3.1. Bắt đầu bằng công việc, không bằng danh sách field có sẵn
+### 3.1. Start with the Task, Not the Existing Field List
 
-Giả sử use case “Giảng viên chấm bài tập”. Đặt câu hỏi:
+Consider the use case "Instructor grades assignments." Ask:
 
-1. Kết quả nào giảng viên phải tạo ra? Chấm điểm và phản hồi bài nộp của lớp được giao.
-2. Trường nào **bắt buộc** để hoàn thành? Mã học viên hiển thị, bài nộp được phép, rubric, trạng thái, điểm.
-3. Trường nào chỉ “có thì tiện”? Email, điện thoại, lịch sử thanh toán, giấy tờ xác minh.
-4. Có cách nào dùng tham chiếu hoặc hành động của backend thay vì trả dữ liệu gốc? Ví dụ gửi thông báo qua API thay vì trả email để giảng viên tự gửi.
-5. Dữ liệu có được phép sử dụng cho nhiệm vụ này không? Cần xét purpose, assignment, hợp đồng hoặc chính sách.
+1. What outcome must the instructor produce? Grade and provide feedback on submissions for assigned classes.
+2. Which fields are **mandatory** to complete it? Display learner code, authorized submission, rubric, status, score.
+3. Which fields are merely "nice to have"? Email, phone, payment history, verification documents.
+4. Is there a way to use a reference or backend action instead of returning raw data? For example, sending notifications via an API instead of returning email addresses for instructors to send manually.
+5. Is the data permitted for this task? Purpose, assignment, contracts, or policies must be evaluated.
 
-**Không xuất phát từ entity rồi loại một vài cột nhạy cảm theo cảm tính.** Nên bắt đầu từ tập thông tin tối thiểu cần để hoàn thành use case, rồi thêm trường có bằng chứng.
+**Do not start from the entity and remove a few sensitive columns by intuition.** Start from the minimum set of information needed to complete the use case, then add fields with justification.
 
-### 3.2. Ví dụ ma trận mục đích và field
+### 3.2. Example Purpose and Field Matrix
 
-| Field | Học viên xem hồ sơ | Giảng viên chấm bài | Hỗ trợ lỗi tài khoản | Phân tích tỷ lệ hoàn thành |
+| Field | Learner viewing profile | Instructor grading | Account error support | Completion rate analytics |
 | --- | --- | --- | --- | --- |
-| `learner_id` | Có, của chính mình | Mã lớp cần cho chấm bài | Tham chiếu trường hợp cụ thể | Thường không cần từng ID |
-| `display_name` | Có | Có nếu phục vụ chấm bài theo tên | Theo ticket nếu cần xác minh | Không |
-| `email` | Có thể xem email của mình | Không mặc định | Chỉ khi ticket cần và được phép | Không |
-| `phone` | Theo chức năng hồ sơ | Không | Không trừ luồng xác minh được duyệt | Không |
-| `course_id` | Khóa đã đăng ký | Khóa được phân công | Khóa liên quan ticket | Khóa/kỳ tổng hợp |
-| `progress` | Có | Có theo lớp | Chỉ nếu vấn đề liên quan | Số liệu nhóm |
-| `score` | Của chính mình | Theo nhiệm vụ chấm/giảng dạy | Không mặc định | Chỉ số đã tổng hợp |
-| `identity_document_ref` | Theo luồng xác minh riêng | Không | Không mặc định | Không |
-| `support_notes` | Không mặc định | Không | Chỉ ticket được giao | Không |
-| `password_hash` | **Không** | **Không** | **Không** | **Không** |
-| `credential_secret` | **Không** | **Không** | **Không** | **Không** |
+| `learner_id` | Yes, own record | Class code needed for grading | Case-specific reference | Usually no individual ID needed |
+| `display_name` | Yes | Yes if grading by name | Per ticket if verification needed | No |
+| `email` | Can view own email | No by default | Only when ticket requires and authorized | No |
+| `phone` | Per profile feature | No | No unless approved verification flow | No |
+| `course_id` | Enrolled courses | Assigned courses | Course related to ticket | Aggregated course/term |
+| `progress` | Yes | Yes by class | Only if issue is related | Group metrics |
+| `score` | Own score | Per grading/teaching task | No by default | Aggregated metrics |
+| `identity_document_ref` | Per separate verification flow | No | No by default | No |
+| `support_notes` | No by default | No | Assigned ticket only | No |
+| `password_hash` | **No** | **No** | **No** | **No** |
+| `credential_secret` | **No** | **No** | **No** | **No** |
 
-Các ô “Có” vẫn phụ thuộc quyền cụ thể, khóa học, tenant và trạng thái hồ sơ. Ma trận chỉ là **ví dụ để học**, không phải quyết định pháp lý hay phân quyền cho một hệ thống thực tế.
+"Yes" cells still depend on specific permissions, course, tenant, and record state. The matrix is an **illustrative learning example**, not a legal or authorization decision for a real system.
 
-### 3.3. Purpose-to-field contract
+### 3.3. Purpose-to-Field Contract
 
-Đối với từng use case, lập hợp đồng:
+For each use case, define a contract:
 
 ```yaml
 field_access_contract:
@@ -139,69 +139,69 @@ field_access_contract:
     - new_export_channel
 ```
 
-Đây là schema **minh họa**, không phải cú pháp chính sách Spring Security có sẵn. Mỗi trường trong `allowed_fields` phải được kiểm soát tại API/query/serializer; một file YAML không tự tạo cơ chế bảo mật nếu thiếu enforcement.
+This is an **illustrative** schema, not built-in Spring Security policy syntax. Every field in `allowed_fields` must be enforced at the API/query/serializer layer; a YAML file does not create a security mechanism on its own without enforcement.
 
-### 3.4. Phân biệt bắt buộc, hữu ích và tò mò
+### 3.4. Distinguishing Mandatory, Useful, and Curiosity
 
-| Tình huống | Quyết định |
+| Scenario | Decision |
 | --- | --- |
-| Giảng viên cần `score` để xác nhận kết quả | Có thể cấp đúng lớp và hành động |
-| Giảng viên muốn email của mọi học viên để tự gửi kết quả | Ưu tiên chức năng gửi thông báo trên backend nếu đáp ứng mục đích |
-| Hỗ trợ muốn xem token đăng nhập để tìm lỗi | Không cung cấp token; dùng event code, request ref và cơ chế xác minh phù hợp |
-| Nhà phân tích muốn mọi trường “để sau này dùng” | Không phải mục đích cụ thể; thiết kế báo cáo theo chỉ số |
-| Người học cần kiểm tra email đã khai | Có thể cung cấp email của chính họ sau xác thực phù hợp |
+| Instructor needs `score` to confirm results | May provide for the right class and action |
+| Instructor wants every learner's email to send results manually | Prefer a backend notification feature if it satisfies the purpose |
+| Support wants to view login tokens to troubleshoot | Do not provide tokens; use event codes, request refs, and appropriate verification mechanisms |
+| Analyst wants all fields "for future use" | Not a specific purpose; design reports around defined metrics |
+| Learner needs to check registered email | May provide their own email after appropriate authentication |
 
-**Need-to-know** không phải “người này làm trong công ty nên nên biết”; nó là quyền phục vụ một nhiệm vụ đã xác định đối với tài nguyên và thời điểm cụ thể.
+**Need-to-know** does not mean "this person works at the company so they should know"; it is access serving a defined task for a specific resource and point in time.
 
-## 4. Phân loại và gắn nhãn đến cấp trường
+## 4. Classification and Labeling Down to the Field Level
 
-### 4.1. Không coi cả bảng là một loại dữ liệu đồng nhất
+### 4.1. Do Not Treat an Entire Table as One Uniform Data Type
 
-Một bảng có thể chứa cả metadata nghiệp vụ ít nhạy cảm và dữ liệu cần giới hạn cao:
+A table may contain both low-sensitivity business metadata and highly restricted data:
 
-| Field | Tag loại dữ liệu | Mức bảo vệ minh họa | Mối quan tâm |
+| Field | Data category tag | Illustrative protection level | Concern |
 | --- | --- | --- | --- |
-| `course_code` | course_metadata | INTERNAL | Độ chính xác và quyền theo khóa |
-| `learner_display_code` | pseudonymous_identifier | CONFIDENTIAL nếu có thể liên kết người | Ghép nối với bảng ánh xạ |
-| `email` | personal_data/contact | CONFIDENTIAL | Tiết lộ thông tin cá nhân |
-| `score` | assessment_result | CONFIDENTIAL | Bí mật và toàn vẹn kết quả |
-| `verification_document_ref` | identity_verification | RESTRICTED khi gắn với hồ sơ nhạy cảm | Mở đường tới chứng từ |
-| `password_hash` | authentication_data | RESTRICTED | Không phải field trả cho API người dùng |
-| `mfa_recovery_code` | authentication_secret | RESTRICTED | Không tiết lộ trong use case thông thường |
+| `course_code` | course_metadata | INTERNAL | Accuracy and course-scoped access |
+| `learner_display_code` | pseudonymous_identifier | CONFIDENTIAL if linkable to a person | Joining with mapping table |
+| `email` | personal_data/contact | CONFIDENTIAL | Personal data disclosure |
+| `score` | assessment_result | CONFIDENTIAL | Confidentiality and integrity of results |
+| `verification_document_ref` | identity_verification | RESTRICTED when tied to sensitive records | Pathway to verification documents |
+| `password_hash` | authentication_data | RESTRICTED | Never a field returned to user APIs |
+| `mfa_recovery_code` | authentication_secret | RESTRICTED | Not disclosed in ordinary use cases |
 
-Nhãn/level là **tín hiệu** cho policy; vẫn phải xét actor, purpose, action, ownership và bối cảnh. Một field `score` có thể được cung cấp cho học viên chính chủ nhưng không cho học viên khác.
+Labels/levels are **signals** for policy; actor, purpose, action, ownership, and context must still be evaluated. A `score` field may be provided to the owning learner, but not to other learners.
 
-### 4.2. Tag theo trường, record, object và ngữ cảnh
+### 4.2. Tagging by Field, Record, Object, and Context
 
-Ví dụ object `score_report.xlsx` có cả mã học viên, điểm và giấy tờ xác minh nhúng. Khi không thể tách quyền theo cột của file, toàn object phải được bảo vệ tương xứng với phần nhạy cảm, hoặc tạo **bản xuất riêng** chỉ gồm dữ liệu cần. Field-level minimization trong API không tự loại các sheet ẩn và metadata trong file.
+For example, the object `score_report.xlsx` contains learner codes, scores, and embedded verification documents. When column-level permissions cannot be separated within a file, the entire object must be protected commensurately with the sensitive portion, or a **separate export** containing only the required data must be generated. Field-level minimization in an API does not automatically strip hidden sheets and metadata from files.
 
-### 4.3. Nhãn của dữ liệu dẫn xuất
+### 4.3. Labels of Derived Data
 
-Một biểu thức `COUNT(completed)` từ bảng có PII tạo dữ liệu dẫn xuất. Không mặc định mọi output tổng hợp là `PUBLIC`:
+An expression `COUNT(completed)` from a table containing PII produces derived data. Do not assume every aggregated output is `PUBLIC`:
 
-- Nhóm chỉ có một người có thể làm lộ thông tin.
-- Có thể kết hợp nhiều báo cáo để suy ngược dữ liệu.
-- Thông tin thống kê có thể chịu nghĩa vụ hợp đồng.
-- Đầu ra có thể không nhạy cảm về confidentiality nhưng vẫn cần integrity cao.
+- A group with only one person can reveal information.
+- Multiple reports can be combined to infer underlying data.
+- Statistical information may be subject to contractual obligations.
+- Output may not be sensitive in terms of confidentiality, yet still require high integrity.
 
-Vì vậy, **phân loại output sau biến đổi** và giữ nguồn/lineage để đánh giá tác động, không tự hạ nhãn nguồn.
+Therefore, **classify output after transformation** and preserve source/lineage to assess impact, rather than automatically downgrading source labels.
 
-## 5. ABAC và nguyên tắc least privilege theo field
+## 5. ABAC and the Principle of Field-Level Least Privilege
 
-### 5.1. Các thuộc tính để quyết định
+### 5.1. Attributes for Decision-Making
 
-**Attribute-Based Access Control (ABAC)** cho phép quyết định dựa trên:
+**Attribute-Based Access Control (ABAC)** allows decisions based on:
 
-- **Subject:** người dùng/service, vai trò, tenant, đơn vị, khóa được giao, tình trạng xác thực.
-- **Object:** resource ID, owner, learner ID, course ID, nhãn, tag, trạng thái.
-- **Field:** tên trường, loại dữ liệu, mức phân loại và nghĩa vụ.
+- **Subject:** user/service, role, tenant, unit, assigned courses, authentication state.
+- **Object:** resource ID, owner, learner ID, course ID, label, tag, status.
+- **Field:** field name, data category, classification level, and obligations.
 - **Action:** READ_ONLINE, EDIT, EXPORT_SELECTED, EXPORT_BULK, SHARE_EXTERNAL.
-- **Purpose:** chấm bài, hỗ trợ lỗi đăng nhập, xác minh chứng chỉ, báo cáo thống kê.
-- **Context:** thời gian, người nhận, thiết bị, nơi truy cập hoặc điều kiện phê duyệt khi cần.
+- **Purpose:** grading, login troubleshooting, certificate verification, statistical reporting.
+- **Context:** time, recipient, device, access location, or approval conditions when required.
 
-Nhãn cao không có nghĩa chỉ người “clearance cao” được xem mọi trường; người có trách nhiệm và mục đích chính đáng mới có thể nhận phần cần thiết.
+A high label does not mean anyone with "high clearance" may view every field; only those with responsibility and a legitimate purpose may receive the necessary portion.
 
-### 5.2. Mô hình quyết định
+### 5.2. Decision Model
 
 ```text
 ALLOW_FIELD(subject, resource, field, action, purpose, context)
@@ -215,69 +215,69 @@ ALLOW_FIELD(subject, resource, field, action, purpose, context)
 otherwise DENY or REQUIRE_REVIEW
 ```
 
-Đây là pseudocode, không phải logic thực thi trực tiếp. Cần có nguồn đáng tin cho quyền và thuộc tính; không sử dụng role, tenant ID hoặc purpose do client tự khai như một quyết định đã được phê duyệt.
+This is pseudocode, not directly executable logic. Authoritative sources are required for permissions and attributes; do not treat client-supplied role, tenant ID, or purpose as an approved decision.
 
-### 5.3. Quy tắc ưu tiên
+### 5.3. Precedence Rules
 
-1. Kiểm tra quyền **truy cập resource/row**.
-2. Kiểm tra quyền thực hiện **hành động** trên resource.
-3. Xác định **tập field tối thiểu** cho mục đích.
-4. Đối chiếu nhãn, tag, ràng buộc hoặc luật bắt buộc của từng field.
-5. Áp masking/aggregation khi thực sự là đầu ra phù hợp.
-6. Trả kết quả theo response contract và xử lý cache/log/export riêng.
+1. Check **resource/row access** permission.
+2. Check permission to perform the **action** on the resource.
+3. Determine the **minimum field set** for the purpose.
+4. Check labels, tags, constraints, or mandatory rules for each field.
+5. Apply masking/aggregation when it is truly the appropriate output.
+6. Return the result according to the response contract and handle cache/log/export separately.
 
-Nếu có một quy tắc cấm cấp `password_hash` qua API, không được để một rule `admin_can_view_all` ghi đè nó chỉ vì người gọi là quản trị viên.
+If a rule prohibits exposing `password_hash` via API, an `admin_can_view_all` rule must not override it merely because the caller is an administrator.
 
-### 5.4. Default deny cho field mới
+### 5.4. Default Deny for New Fields
 
-Khi schema thêm `health_note` hoặc `verification_result_reason`, response cũ không nên tự chứa trường mới. **Allowlist response** khiến field mới không xuất hiện cho đến khi người có trách nhiệm xác định purpose và chính sách.
+When a schema adds `health_note` or `verification_result_reason`, existing responses must not automatically include the new field. **Allowlist responses** keep new fields from appearing until responsible owners define their purpose and policy.
 
-Một blocklist như `@JsonIgnore(password)` có thể bỏ sót field mới `mfa_recovery_code`. Cần ưu tiên DTO/projection theo use case và contract test để ngăn rò rỉ khi domain model thay đổi.
+A blocklist like `@JsonIgnore(password)` can miss a new `mfa_recovery_code` field. Prefer use-case-specific DTOs/projections and contract tests to prevent leakage when the domain model changes.
 
-## 6. Server phải xác minh cả record scope và field scope
+## 6. Server Must Verify Both Record Scope and Field Scope
 
-### 6.1. Vấn đề IDOR/BOLA và “lọc nhầm phía client”
+### 6.1. IDOR/BOLA and "Client-Side Filtering Mistakes"
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```text
 GET /api/courses/C-07/learners
 ```
 
-Nếu client chỉ ẩn học viên ngoài lớp nhưng backend trả toàn bộ danh sách cùng email/điểm, điều đó vẫn là rò dữ liệu. Tương tự, nếu query lọc đúng cột nhưng không giới hạn course/tenant, người dùng có thể truy cập dữ liệu người khác bằng cách đổi ID.
+If the client only hides out-of-class learners while the backend returns the entire list with emails/scores, that is still data leakage. Likewise, if a query filters the right columns without scoping by course/tenant, users can access others' data by changing IDs.
 
-**Phải kiểm tra BOLA/IDOR và field-level authorization đồng thời.** Không dựa vào tham số `courseId` hoặc `learnerId` từ URL để suy quyền.
+**BOLA/IDOR and field-level authorization must be checked simultaneously.** Do not rely on `courseId` or `learnerId` parameters from the URL to infer authorization.
 
-### 6.2. “Trước tiên lọc hàng, sau đó chọn cột” là mô hình tư duy
+### 6.2. "Filter Rows First, Then Select Columns" as a Mental Model
 
 ```mermaid
 flowchart TD
-    A["Authenticated subject và purpose"] --> B{"Có quyền với course/record?"}
-    B -->|"Không"| DENY["DENY"]
-    B -->|"Có"| C["Tính row scope từ assignment/ownership"]
-    C --> D["Chọn allowed fields cho hành động và purpose"]
-    D --> E{"Nhãn/tag hoặc policy cấm field nào?"}
-    E -->|"Có"| F["Loại field hoặc masking theo policy"]
-    E -->|"Không"| G["Tạo projection tối thiểu"]
+    A["Authenticated subject and purpose"] --> B{"Authorized for course/record?"}
+    B -->|"No"| DENY["DENY"]
+    B -->|"Yes"| C["Compute row scope from assignment/ownership"]
+    C --> D["Select allowed fields for action and purpose"]
+    D --> E{"Any field prohibited by label/tag or policy?"}
+    E -->|"Yes"| F["Drop field or mask per policy"]
+    E -->|"No"| G["Build minimal projection"]
     F --> G
-    G --> H["Serialize DTO đã kiểm tra"]
-    H --> I["Response, cache và audit có phạm vi"]
+    G --> H["Serialize verified DTO"]
+    H --> I["Scoped response, cache, and audit"]
 ```
 
-Thứ tự logical có thể được tối ưu trong SQL hoặc policy engine; yêu cầu bảo mật là cả **row constraints** và **field constraints** phải được áp trước khi dữ liệu không được phép tới caller.
+Logical ordering can be optimized in SQL or a policy engine; the security requirement is that both **row constraints** and **field constraints** must be applied before unauthorized data reaches the caller.
 
-### 6.3. Filter do backend xác định
+### 6.3. Backend-Determined Filters
 
-Không an toàn:
+Unsafe:
 
 ```sql
--- Không làm: course IDs lấy nguyên từ request mà không xác minh.
+-- Do not do this: course IDs taken directly from request without verification.
 SELECT *
 FROM assessment_results
 WHERE course_id IN (:client_supplied_course_ids);
 ```
 
-Tốt hơn về mặt ý tưởng:
+Conceptually better:
 
 ```sql
 SELECT learner_display_code,
@@ -291,40 +291,40 @@ WHERE tenant_id = :verified_tenant_id
   AND finalized = TRUE;
 ```
 
-Trong triển khai thực tế:
+In real implementations:
 
-- `verified_tenant_id` lấy từ danh tính/tenant membership đáng tin.
-- `server_authorized_course_ids` tính từ phân công hiện hành; tập rỗng phải trả kết quả rỗng hoặc deny, không bỏ điều kiện `IN`.
-- `approved_term_id` phải thuộc phạm vi use case được phép.
-- Tên field và schema là minh họa; sửa theo domain thực tế.
-- Query vẫn cần bảo vệ khỏi SQL injection bằng tham số hóa, không ghép raw SQL từ user input.
+- `verified_tenant_id` comes from trusted identity/tenant membership.
+- `server_authorized_course_ids` is computed from current assignments; an empty set must return empty results or deny, never drop the `IN` condition.
+- `approved_term_id` must belong to the authorized use case scope.
+- Field and schema names are illustrative; adapt to the real domain.
+- Queries must still be protected against SQL injection via parameterization, never concatenating raw SQL from user input.
 
-### 6.4. Column-level và row-level DB security
+### 6.4. Column-Level and Row-Level DB Security
 
-Một số hệ quản trị cơ sở dữ liệu có **column privileges**, **views** hoặc **Row-Level Security (RLS)**. Những cơ chế này có thể làm lớp phòng vệ bổ sung cho ứng dụng. Cần xác minh:
+Some database management systems provide **column privileges**, **views**, or **Row-Level Security (RLS)**. These mechanisms can act as an additional defense layer for the application. Verify:
 
-- DB user của ứng dụng có quyền gì? Dùng một tài khoản superuser có thể bypass một số cơ chế.
-- Session/tenant context có được gán đúng khi connection pooling tái sử dụng kết nối không?
-- View có vô tình join thêm cột nhạy cảm hoặc cho truy vấn nguồn qua đường khác không?
-- Các tác vụ batch/export có dùng role khác và bypass field policy không?
+- What privileges does the application DB user have? Using a superuser account can bypass certain mechanisms.
+- Is the session/tenant context set properly when connection pooling reuses connections?
+- Do views accidentally join sensitive columns or allow querying the underlying source through another path?
+- Do batch/export jobs use different roles and bypass field policies?
 
-Không mặc định rằng mọi cơ sở dữ liệu thực hiện RLS/column masking giống nhau; nên kiểm tra tài liệu và test trên sản phẩm đang sử dụng.
+Do not assume every database implements RLS/column masking identically; check documentation and test on the actual product in use.
 
-## 7. REST API: DTO riêng theo nghiệp vụ, không trả nguyên entity
+## 7. REST API: Use-Case-Specific DTOs, Never Return Raw Entities
 
-### 7.1. Ví dụ endpoint nguy hiểm
+### 7.1. Example of a Dangerous Endpoint
 
 ```java
-// Ví dụ KHÔNG nên dùng trong API nhạy cảm.
+// Example NOT recommended for sensitive APIs.
 @GetMapping("/learners/{id}")
 public LearnerEntity getLearner(@PathVariable String id) {
     return repository.findById(id).orElseThrow();
 }
 ```
 
-Nếu `LearnerEntity` có email, số định danh, credential metadata và internal notes, serializer có thể xuất những field không được phép. Một annotation tắt serialize ở vài field hôm nay không bảo đảm entity mới thêm field ngày mai vẫn an toàn.
+If `LearnerEntity` contains email, national ID, credential metadata, and internal notes, the serializer may output unauthorized fields. Disabling serialization on a few fields with annotations today does not guarantee safety when new fields are added to the entity tomorrow.
 
-### 7.2. DTO theo use case
+### 7.2. Use-Case-Specific DTOs
 
 ```java
 package com.example.learning.api;
@@ -351,9 +351,9 @@ public record SupportTicketView(
 ) {}
 ```
 
-Ba DTO này phục vụ ba mục đích khác nhau; không có `email`, `phone`, `passwordHash` hoặc `identityDocumentRef` vì các use case không cần. Trường `learnerDisplayCode` vẫn có thể liên kết tới cá nhân và cần phân quyền/retention phù hợp.
+These three DTOs serve three different purposes; none include `email`, `phone`, `passwordHash`, or `identityDocumentRef` because those use cases do not need them. The `learnerDisplayCode` field may still be linkable to an individual and requires appropriate authorization and retention.
 
-### 7.3. Server-side service phải xác thực ngữ cảnh
+### 7.3. Server-Side Service Must Validate Context
 
 ```java
 package com.example.learning.application;
@@ -378,23 +378,23 @@ public final class InstructorGradeService {
             AuthenticatedPrincipal principal,
             String courseId,
             String termId) {
-        // Yêu cầu phải được kiểm tra theo course/tenant thực tế.
+        // Request must be checked against actual course/tenant.
         authorization.requireMayReadGrades(principal, courseId, termId);
 
-        // Repository chỉ trả các cột phù hợp contract.
+        // Repository only returns columns matching the contract.
         return repository.findAuthorizedGradeViews(
                 principal.tenantId(), courseId, termId);
     }
 }
 ```
 
-Các type `AssignmentAuthorization`, `AuthenticatedPrincipal` và `GradeProjectionRepository` là thành phần ứng dụng minh họa, không phải class Spring Boot có sẵn. Không xây `AuthenticatedPrincipal` từ tham số request không đáng tin; cần lấy từ security context đã xác minh.
+The types `AssignmentAuthorization`, `AuthenticatedPrincipal`, and `GradeProjectionRepository` are illustrative application components, not built-in Spring Boot classes. Do not construct `AuthenticatedPrincipal` from untrusted request parameters; retrieve it from the verified security context.
 
-**Đặc biệt:** phương thức `requireMayReadGrades` phải kiểm tra người gọi thực sự phụ trách khóa học trong tenant, không chỉ kiểm tra role `INSTRUCTOR`.
+**Specifically:** `requireMayReadGrades` must verify that the caller is actually assigned to the course within the tenant, not merely check the `INSTRUCTOR` role.
 
-### 7.4. Repository projection qua Spring Data JPA
+### 7.4. Repository Projection via Spring Data JPA
 
-Giả sử entity và field mapping của dự án phù hợp với tên trong truy vấn:
+Assuming the project's entity and field mappings match the names in the query:
 
 ```java
 package com.example.learning.application;
@@ -428,45 +428,45 @@ public interface GradeProjectionRepository
 }
 ```
 
-Đoạn code là **ví dụ lớp repository và projection**, không phải ứng dụng chạy độc lập: cần entity mapping, dependencies Spring Data JPA và project package tương ứng. Điểm quan trọng là query **chỉ chọn field cần** và ràng buộc tenant/course/term mà service đã xác thực. Không đưa `SELECT *` hoặc toàn entity vào vòng chuyển DTO nếu có thể dùng projection ngay tại nguồn.
+This snippet is a **repository and projection layer example**, not a standalone runnable application: it requires entity mappings, Spring Data JPA dependencies, and matching project packages. The key point is that the query **selects only needed fields** and enforces the tenant/course/term verified by the service. Avoid fetching `SELECT *` or full entities just to map into DTOs when projection at the source is possible.
 
-### 7.5. Không nhầm DTO với authorization
+### 7.5. Do Not Confuse DTOs with Authorization
 
-DTO không chứa `passwordHash` là tốt, nhưng nếu endpoint trả DTO của **mọi người học** cho người không có quyền, rủi ro vẫn xảy ra. DTO/projection và kiểm tra bản ghi là hai lớp **phải cùng tồn tại**.
+A DTO without `passwordHash` is good, but if the endpoint returns **every learner's** DTO to an unauthorized caller, the risk still exists. DTOs/projections and record-level checks are two layers that **must coexist**.
 
-Tương tự, `@JsonIgnore` hay `@JsonView` có thể hữu ích trong các trường hợp nhất định, nhưng nếu dựa riêng vào annotation trên entity sẽ khó kiểm soát cách serializer lồng object hoặc phát sinh field mới. DTO chuyên biệt và contract test rõ ràng thường dễ kiểm soát hơn.
+Similarly, `@JsonIgnore` or `@JsonView` can be useful in certain cases, but relying solely on entity annotations makes it hard to control how serializers handle nested objects or newly added fields. Dedicated DTOs and explicit contract tests are generally easier to govern.
 
-## 8. Động hay tĩnh: xử lý yêu cầu chọn field từ client
+## 8. Dynamic vs. Static: Handling Client-Requested Field Selection
 
-### 8.1. Client đề nghị field, server quyết định field
+### 8.1. Client Requests Fields, Server Decides Fields
 
-Một API có tham số:
+An API has a parameter:
 
 ```text
 GET /api/learners/L-101?fields=displayName,progress,email
 ```
 
-Không được ghép danh sách field client gửi thẳng vào SQL hoặc serializer. Server phải **đối chiếu tập field được phép cho actor, resource, action, purpose và trạng thái hiện tại**.
+Do not splice the client-sent field list directly into SQL or a serializer. The server must **check against the allowed field set for the actor, resource, action, purpose, and current state**.
 
-### 8.2. Giao tập field
+### 8.2. Field Set Intersection
 
-Định nghĩa:
+Define:
 
-- `R`: tập field được client yêu cầu.
-- `P`: tập field policy cho phép theo actor/resource/purpose/action.
-- `C`: tập field phù hợp response contract đã đăng ký.
+- `R`: set of fields requested by the client.
+- `P`: set of fields permitted by policy for the actor/resource/purpose/action.
+- `C`: set of fields conforming to the registered response contract.
 
-Khi request cho phép chọn field, tập field kết quả có thể là:
+When a request allows field selection, the resulting field set can be:
 
 \[
 F_{\text{output}} = R \cap P \cap C
 \]
 
-Với contract bắt buộc có field định danh kỹ thuật phục vụ UI, nên định nghĩa chính xác tập field bắt buộc và chỉ thêm khi nó **cũng được phép**; không âm thầm gửi lại mọi thuộc tính của entity.
+For contracts requiring technical identifier fields for the UI, explicitly define the required field set and include them only when they are **also permitted**; never silently return every attribute of the entity.
 
-Một số hệ thống có thể **reject** request chứa field không được phép thay vì silently bỏ field, nhất là để phát hiện dò schema. Chọn hành vi rõ trong API contract và audit hợp lý, không vô tình tiết lộ sự tồn tại của field bí mật qua error message.
+Some systems may **reject** requests containing unauthorized fields instead of silently dropping them, especially to detect schema probing. Choose clear behavior in the API contract and audit appropriately without accidentally leaking the existence of secret fields in error messages.
 
-### 8.3. Ví dụ mã giả
+### 8.3. Pseudocode Example
 
 ```text
 function resolveFields(requested, principal, resource, purpose, action):
@@ -488,17 +488,17 @@ function resolveFields(requested, principal, resource, purpose, action):
     return DATA_PROJECTION_WITH_AUTHORIZED_ROW_SCOPE(allowed)
 ```
 
-Không tin giá trị `purpose` do caller tự khai; server cần xác định use case hợp lệ cho route/role và nguồn chính sách. Trường có thể cần kiểm tra thêm tình huống cụ thể như dữ liệu của trẻ em hoặc hồ sơ có nghĩa vụ bảo vệ đặc thù.
+Do not trust a caller-supplied `purpose` value; the server must determine the valid use case from the route/role and policy source. Fields may require additional checks for specific cases such as children's data or records with special protection obligations.
 
-### 8.4. Tránh suy đoán schema bằng response
+### 8.4. Avoid Schema Enumeration via Responses
 
-Một API không nên phản hồi `field identityDocumentRef exists but forbidden for learner L-102` nếu caller không được quyền biết tài sản đó. Cách trả lỗi phải cân bằng khả năng debug với việc không lộ metadata nhạy cảm. Không cần xuất tên field bí mật vào log công khai hoặc thông báo cho người không có quyền.
+An API should not respond with `field identityDocumentRef exists but forbidden for learner L-102` if the caller is not authorized to know about that asset. Error handling must balance debuggability with not exposing sensitive metadata. Avoid printing secret field names into public logs or messages shown to unauthorized callers.
 
-## 9. GraphQL và field selection không tự tạo bảo mật
+## 9. GraphQL and Field Selection Do Not Automatically Create Security
 
-### 9.1. Selection set là yêu cầu, không phải quyền
+### 9.1. A Selection Set Is a Request, Not Authorization
 
-GraphQL cho client chọn field:
+GraphQL lets clients select fields:
 
 ```graphql
 query {
@@ -513,48 +513,48 @@ query {
 }
 ```
 
-Server phải kiểm tra quyền của `learner` theo record/tenant và quyền đối với **mỗi trường nhạy cảm cùng quan hệ nested**. Việc client chỉ yêu cầu `displayName` và `progress` giúp giảm response, nhưng client độc hại có thể yêu cầu thêm field nếu schema expose và resolver không kiểm tra.
+The server must check permissions on `learner` by record/tenant as well as permissions for **each sensitive field and nested relationship**. A client requesting only `displayName` and `progress` reduces the response, but a malicious client can request additional fields if the schema exposes them and resolvers lack authorization checks.
 
-### 9.2. Những điểm cần bảo vệ
+### 9.2. Areas Requiring Protection
 
-- Field resolvers nhạy cảm có authorization thực tế, không chỉ root query.
-- Nested relationships và lists có row scope, depth/complexity limits phù hợp.
-- DataLoader/cache không dùng nhầm dữ liệu đã giải quyền của user khác.
-- Introspection là một vấn đề riêng; tắt introspection **không thay authorization**.
-- Errors không phản chiếu data/exception chứa PII.
-- Mutation trả response đã lọc field phù hợp, không toàn entity.
-- Subscriptions chỉ đẩy event và fields trong phạm vi người nhận khi mỗi event phát ra.
+- Sensitive field resolvers have real authorization, not just the root query.
+- Nested relationships and lists have appropriate row scope and depth/complexity limits.
+- DataLoader/caches do not reuse data resolved under another user's permissions.
+- Introspection is a separate concern; disabling introspection **does not replace authorization**.
+- Errors do not reflect data or exceptions containing PII.
+- Mutations return properly field-filtered responses, not full entities.
+- Subscriptions only push events and fields within the recipient's scope as each event is emitted.
 
-GraphQL cũng cần bảo vệ trước truy vấn gây tải lớn; limit về complexity và rate là bổ sung cho field policy, không thể thay quyền truy cập.
+GraphQL also needs protection against expensive queries; complexity and rate limits complement field policies and cannot replace access control.
 
-## 10. Field-level masking, redaction, pseudonymization và aggregation
+## 10. Field-Level Masking, Redaction, Pseudonymization, and Aggregation
 
-### 10.1. Khi nào trả trường, khi nào không trả?
+### 10.1. When to Return a Field vs. Not Return It
 
-Có ba lựa chọn phổ biến:
+There are three common options:
 
-1. **Không trả field:** khi use case không cần hoặc actor không được phép biết. Đây thường là phương án ưu tiên.
-2. **Trả phiên bản đã biến đổi:** khi công việc cần một phần giá trị, chẳng hạn bốn ký tự cuối của số tham chiếu, hoặc chỉ trạng thái đã xác minh.
-3. **Trả kết quả tổng hợp:** khi chỉ cần đếm/trung bình/thống kê nhóm thay vì dữ liệu từng cá nhân.
+1. **Omit the field:** when the use case does not need it or the actor is not authorized. This is usually the preferred option.
+2. **Return a transformed version:** when the task needs part of a value, such as the last four characters of a reference number, or only a verified status.
+3. **Return aggregated results:** when only counts/averages/group statistics are needed rather than individual records.
 
-Masking không hợp thức hóa việc trả một field **không cần thiết**. Nếu giảng viên không cần `phone`, tốt nhất là không có `phone` trong response, chứ không nhất thiết gửi `phone="***0001"`.
+Masking does not justify returning an **unnecessary** field. If an instructor does not need `phone`, it is best to exclude `phone` from the response rather than sending `phone="***0001"`.
 
-### 10.2. So sánh kỹ thuật
+### 10.2. Technique Comparison
 
-| Kỹ thuật | Đầu ra | Giới hạn |
+| Technique | Output | Limitations |
 | --- | --- | --- |
-| Omit field | Không có thuộc tính trong response | Client phải xử lý schema đúng |
-| Null/placeholder | Field có key nhưng không có giá trị đầy đủ | Có thể tiết lộ tồn tại field/trạng thái |
-| Partial masking | Hiện vài ký tự của dữ liệu | Có thể suy đoán hoặc ghép với nguồn khác |
-| Redaction | Loại hoàn toàn phần nội dung khỏi bản xuất | Phải kiểm tra metadata, file ẩn, text layer |
-| Tokenization | Thay giá trị bằng token | Kho ánh xạ còn rủi ro, token vẫn liên kết được |
-| Pseudonymization | Thay trực tiếp định danh bằng mã | Không đồng nghĩa ẩn danh; cần đánh giá khả năng nối |
-| Aggregation | Chỉ số nhóm | Nhóm nhỏ/lọc chéo có thể tái nhận diện |
-| View-only access | Xem qua ứng dụng có kiểm soát | Không bảo đảm chống chụp ảnh/sao chép thủ công |
+| Omit field | Property absent from response | Client must handle schema properly |
+| Null/placeholder | Key present without full value | May reveal field existence/state |
+| Partial masking | Shows a few characters of data | Can be guessed or linked with other sources |
+| Redaction | Completely removes content from output | Must check metadata, hidden files, text layer |
+| Tokenization | Replaces value with a token | Mapping store still carries risk; token remains linkable |
+| Pseudonymization | Replaces direct identifier with a code | Not equivalent to anonymization; linkability must be assessed |
+| Aggregation | Group metrics | Small groups/cross-filtering can re-identify |
+| View-only access | Viewed via controlled application | Does not prevent screenshots or manual copying |
 
-### 10.3. Ví dụ trả trạng thái thay vì dữ liệu gốc
+### 10.3. Example of Returning Status Instead of Raw Data
 
-Nhân viên hỗ trợ cần biết email đã được xác minh để xử lý lỗi thông báo. Thay vì trả email của học viên, API có thể trả:
+Support staff need to know whether an email is verified to troubleshoot a notification failure. Instead of returning the learner's email, the API can return:
 
 ```json
 {
@@ -566,26 +566,26 @@ Nhân viên hỗ trợ cần biết email đã được xác minh để xử lý
 }
 ```
 
-Nếu nhân viên cần gửi lại thông báo, backend có thể triển khai lệnh `resendNotification(ticketId)` sau khi kiểm tra quyền, thay vì trả địa chỉ để tự xử lý thủ công. **Trả năng lực thực hiện tác vụ** đôi khi an toàn hơn trả toàn bộ dữ liệu mà tác vụ dùng nội bộ.
+If staff need to resend the notification, the backend can implement a `resendNotification(ticketId)` command after checking permissions, instead of returning the address for manual handling. **Returning the capability to perform a task** is sometimes safer than returning all the data the task uses internally.
 
-### 10.4. Masking theo đúng người nhận
+### 10.4. Masking Tailored to the Recipient
 
-Một trường có thể có các view:
+One field can have multiple views:
 
-| Actor và mục đích | Biểu diễn phù hợp |
+| Actor and purpose | Appropriate representation |
 | --- | --- |
-| Chính chủ xem hồ sơ | Giá trị liên hệ của chính họ theo kiểm tra xác thực |
-| Nhân viên cần kiểm tra số điện thoại đích | Một vài chữ số cuối, nếu đủ |
-| Giảng viên chấm điểm | Không có số điện thoại |
-| Báo cáo KPI khóa học | Số liệu tổng hợp, không có định danh |
+| Owning user viewing profile | Their own contact value after authentication check |
+| Staff needing to verify target phone number | Last few digits, if sufficient |
+| Instructor grading | No phone number |
+| Course KPI report | Aggregated metrics, no identifiers |
 
-Thứ tự quyết định: **xác minh quyền và mục đích → chọn biểu diễn tối thiểu → serialize**. Không làm masking chỉ ở React hoặc template HTML nếu API vẫn trả dữ liệu gốc.
+Decision order: **verify permission and purpose → choose minimal representation → serialize**. Do not mask only in React or HTML templates while the API still returns raw data.
 
-## 11. Null, omit và lỗi phân biệt quyền
+## 11. Null, Omit, and Permission-Distinguishing Errors
 
-### 11.1. Ba trạng thái không giống nhau
+### 11.1. Three Distinct States
 
-Một response có thể:
+A response might return:
 
 ```json
 {
@@ -594,83 +594,83 @@ Một response có thể:
 }
 ```
 
-Giá trị `null` có thể nghĩa là chưa chấm, bị hạn chế, không tồn tại hoặc lỗi tải. Nếu trộn các trường hợp này, client và người dùng sẽ hiểu sai.
+A `null` value could mean ungraded, restricted, nonexistent, or a loading error. Conflating these cases causes clients and users to misinterpret the state.
 
-Nên định nghĩa API contract:
+Define the API contract clearly:
 
-- **Omitted:** không thuộc response contract hoặc không được phép cung cấp trong use case.
-- **Null:** giá trị hợp lệ chưa có hoặc được phép biểu diễn trống theo schema.
-- **Explicit status:** khi nghiệp vụ cần biết lý do như `PENDING_GRADE`, nhưng lý do đó cũng phải được phép cung cấp.
+- **Omitted:** not part of the response contract or not authorized for the use case.
+- **Null:** valid value not yet present or allowed to be represented as empty per schema.
+- **Explicit status:** when business logic needs to know a reason such as `PENDING_GRADE`, provided that reason is also authorized to be disclosed.
 
-Không sử dụng thông báo khác biệt chi tiết để người không được quyền suy ra có hồ sơ nhạy cảm hay không.
+Do not use overly detailed differentiating messages that let unauthorized users infer whether a sensitive record exists.
 
-### 11.2. Không trả field dư trong metadata
+### 11.2. Do Not Leak Extra Fields in Metadata
 
-Ngay cả khi body đã lọc, các kênh khác có thể lộ field:
+Even when the body is filtered, other channels can leak fields:
 
-- Response headers chứa email hoặc internal IDs.
-- Error detail chứa tên khách hàng hoặc nội dung câu truy vấn.
-- Pagination link có query PII.
-- ETag/cache key bị xây từ dữ liệu nhạy cảm.
-- JSON metadata `debug` hoặc `rawObject` vô tình chứa entity.
-- OpenAPI examples đưa dữ liệu thật hoặc field không thuộc contract.
+- Response headers containing emails or internal IDs.
+- Error details containing customer names or query text.
+- Pagination links containing PII query parameters.
+- ETags/cache keys built from sensitive data.
+- `debug` or `rawObject` JSON metadata accidentally embedding entities.
+- OpenAPI examples containing real data or out-of-contract fields.
 
-Tối thiểu hóa phải áp cho **toàn bộ response và đường truyền**, không chỉ thuộc tính JSON chính.
+Minimization must apply to the **entire response and transport path**, not only primary JSON properties.
 
-## 12. Cache và frontend: đừng lưu dữ liệu mà người dùng không cần
+## 12. Cache and Frontend: Do Not Store Data Users Do Not Need
 
-### 12.1. API không trả thì client khó vô tình lộ hơn
+### 12.1. What the API Does Not Return, the Client Cannot Easily Leak
 
-Thiết kế không tốt:
+Poor design:
 
-1. Backend gửi full learner profile.
-2. Frontend chỉ render `displayName` và `progress`.
-3. State management lưu toàn entity trong bộ nhớ.
-4. Browser devtools, local storage, crash capture hoặc analytics SDK thấy thêm `email`, `phone` và thông tin xác minh.
+1. Backend sends full learner profile.
+2. Frontend only renders `displayName` and `progress`.
+3. State management stores the full entity in memory.
+4. Browser devtools, local storage, crash capture, or analytics SDKs also see `email`, `phone`, and verification details.
 
-Thiết kế tốt hơn:
+Better design:
 
-1. Backend xác thực mục đích và quyền.
-2. Query chỉ lấy trường phục vụ use case.
-3. Response DTO chứa đúng field được phép.
-4. Client cache đúng DTO và thời hạn cần thiết.
-5. Giao diện không cần logic che dữ liệu vốn chưa từng nhận.
+1. Backend validates purpose and permissions.
+2. Query retrieves only fields serving the use case.
+3. Response DTO contains strictly authorized fields.
+4. Client caches only the DTO and for the required duration.
+5. UI needs no logic to hide data it never received.
 
-### 12.2. Cache key phải gắn với quyền
+### 12.2. Cache Keys Must Bind to Authorization
 
-Một cache lưu response đã được lọc cho admin rồi trả lại cùng URL cho học viên là lỗi nghiêm trọng. Nếu cache có dữ liệu theo quyền, phải xác định:
+A cache storing a response filtered for an admin and serving the same URL to a learner is a critical bug. If caching authorization-dependent data, determine:
 
-- Tách theo actor/tenant/purpose/entitlement hoặc cơ chế an toàn tương đương.
-- Chính sách invalidation khi quyền/nhãn thay đổi.
-- Response nhạy cảm có phù hợp để CDN/shared cache lưu không?
-- Người dùng đăng xuất hoặc chuyển tài khoản thì state/cache có bị xóa không?
-- Các fragment hoặc nested response có bị dùng lại xuyên người nhận không?
+- Partitioning by actor/tenant/purpose/entitlement or equivalent safe mechanism.
+- Invalidation policy when permissions or labels change.
+- Whether sensitive responses are appropriate for CDN/shared caches at all.
+- Whether client state/cache is cleared when a user logs out or switches accounts.
+- Whether fragments or nested responses can be reused across recipients.
 
-Không chỉ dựa vào `Cache-Control` mà không kiểm tra CDN/proxy/app cache thực tế. Một hệ thống có thể có nhiều lớp cache với cách chia khóa khác nhau.
+Do not rely solely on `Cache-Control` without verifying actual CDN/proxy/app cache behavior. A system may have multiple cache layers with different keying strategies.
 
-### 12.3. Search, autocomplete và preview
+### 12.3. Search, Autocomplete, and Previews
 
-Search index có thể lưu field không dùng trên UI, rồi lộ qua snippet, suggestion hoặc highlight. Một người chỉ có quyền xem tên khóa học không nên nhận autocomplete dựa trên email hoặc ghi chú hỗ trợ của học viên.
+A search index may store fields not displayed in the UI and expose them through snippets, suggestions, or highlights. Someone only authorized to view course titles should not receive autocomplete suggestions based on learner emails or support notes.
 
-Đặc biệt lưu ý: kết quả `0 matches`, count, thứ tự sắp xếp hoặc facet có thể tiết lộ thông tin ở mức suy luận. Field-level security và row-level security cần áp cho **search query, snippet, facet, preview và export**.
+Note especially: `0 matches`, counts, sort order, or facets can reveal information via inference. Field-level security and row-level security must apply to **search queries, snippets, facets, previews, and exports**.
 
-## 13. Không cho export vượt quá quyền đọc field
+## 13. Do Not Allow Exports to Exceed Field Read Permissions
 
-### 13.1. Export tạo bản sao có vòng đời riêng
+### 13.1. Exports Create Copies with Their Own Lifecycle
 
-Người dùng có thể chỉ nhìn thấy ba cột ở bảng UI nhưng API xuất CSV lại dùng `SELECT *`. Một file tải về có thể chứa cột ẩn, sheet ẩn, metadata hoặc thông tin được ghép từ nguồn khác.
+A user might see only three columns in a UI table while the CSV export API runs `SELECT *`. A downloaded file may contain hidden columns, hidden sheets, metadata, or data joined from other sources.
 
-**Quyền Export** phải được kiểm tra riêng với `READ_ONLINE`:
+**Export permissions** must be checked separately from `READ_ONLINE`:
 
-| Hành động | Kiểm soát |
+| Action | Controls |
 | --- | --- |
-| Xem danh sách | Phạm vi bản ghi và field theo mục đích |
-| Tải từng hồ sơ | Được phép tạo bản cục bộ với field cần thiết không? |
-| Export nhiều bản ghi | Khối lượng, người nhận, nhãn, cột, purpose, phê duyệt khi cần |
-| Share bên ngoài | Người nhận cụ thể, hạn sử dụng, điều kiện tiếp tục xử lý |
-| Tạo báo cáo tổng hợp | Kiểm tra nhóm nhỏ, lineage, nhãn output và integrity |
+| View list | Record and field scope per purpose |
+| Download single record | Is creating a local copy with required fields permitted? |
+| Bulk export | Volume, recipient, label, columns, purpose, approval when required |
+| External share | Specific recipient, expiration, onward processing conditions |
+| Generate aggregate report | Small-group checks, lineage, output label, and integrity |
 
-### 13.2. Ví dụ API export an toàn hơn
+### 13.2. Example of a Safer Export API
 
 ```text
 Request:
@@ -689,34 +689,34 @@ Server-side:
   deliver through authorized download gateway
 ```
 
-Không cho phép caller tự đưa `requestedFields=["email","identity_document_ref"]` để vượt contract. Đối với job bất đồng bộ, cần đánh giá lại quyền/nhãn trước khi chạy và tại thời điểm tải artifact nếu chính sách yêu cầu.
+Do not allow callers to pass `requestedFields=["email","identity_document_ref"]` to bypass the contract. For asynchronous jobs, re-evaluate permissions/labels before execution and at artifact download time if policy requires.
 
-### 13.3. Bảo vệ CSV/PDF/XLSX
+### 13.3. Securing CSV/PDF/XLSX
 
-- CSV cần serialize đúng và chống rủi ro formula injection khi mở bằng bảng tính.
-- XLSX có thể có sheet ẩn, công thức, pivot cache và comment.
-- PDF cần redaction thật, không chỉ đặt hộp màu che chữ.
-- JSON có thể chứa nested object hoặc field mới do serializer thêm.
-- ZIP có thể chứa tệp con chưa kiểm tra hoặc nhãn không phù hợp.
+- CSV requires proper serialization and protection against formula injection when opened in spreadsheets.
+- XLSX may contain hidden sheets, formulas, pivot caches, and comments.
+- PDF requires real redaction, not merely drawing colored boxes over text.
+- JSON may contain nested objects or new fields added by serializers.
+- ZIP may contain uninspected subfiles or files with incompatible labels.
 
-**Field projection từ SQL không tự bảo đảm tệp cuối đã an toàn** nếu serializer hoặc pipeline thêm dữ liệu khác. Cần kiểm tra artifact theo contract và nhãn thực tế trước khi phân phối.
+**SQL field projection alone does not guarantee the final file is safe** if the serializer or pipeline injects additional data. Inspect the artifact against the contract and actual label before distribution.
 
-## 14. Telemetry và audit: trả ít field không có nghĩa log ít field
+## 14. Telemetry and Audit: Returning Fewer Fields Does Not Mean Logging Fewer Fields
 
-### 14.1. Một lỗ hổng phổ biến
+### 14.1. A Common Vulnerability
 
-API trả `InstructorGradeView` chỉ bốn trường, nhưng middleware ghi:
+The API returns `InstructorGradeView` with only four fields, yet middleware logs:
 
 ```java
-// Không làm: log toàn DTO/entity hoặc response gốc.
+// Do not do this: logging full DTO/entity or raw response.
 log.info("loaded learner = {}", learnerEntity);
 ```
 
-`toString()` của entity hoặc exception có thể ghi email, password verifier, giấy tờ, bearer token hay nội dung bài nộp. **Access minimization không hoàn chỉnh nếu log/APM nhận full entity trước khi response được lọc**.
+An entity's `toString()` or an exception may log emails, password verifiers, identity documents, bearer tokens, or submission contents. **Access minimization is incomplete if logs/APM receive the full entity before the response is filtered**.
 
-### 14.2. Event cần cho vận hành
+### 14.2. Events Needed for Operations
 
-Ví dụ một audit/log tối thiểu:
+Example minimal audit/log event:
 
 ```json
 {
@@ -730,19 +730,19 @@ Ví dụ một audit/log tối thiểu:
 }
 ```
 
-Đây là ví dụ, không có email, điểm hoặc toàn bộ response. Các reference vẫn có thể liên kết người/tài sản, nên cần **quyền và retention của audit**. Có trường hợp security audit cần actor/action/time chính xác để điều tra; tối thiểu hóa không có nghĩa bỏ mất bằng chứng cần thiết.
+This example contains no email, score, or full response. References may still link to people/assets, so **audit permissions and retention** are required. In some security audit cases, exact actor/action/time are needed for investigation; minimization does not mean discarding required evidence.
 
-### 14.3. Traces và exception
+### 14.3. Traces and Exceptions
 
-Span name và request URL nên chuẩn hóa như `GET /learners/{learnerId}/progress`, thay vì gắn email, ID cá nhân hoặc query token. Không đặt JSON body hoặc danh sách field bị cấm vào span attributes, baggage hay exception message.
+Span names and request URLs should be normalized such as `GET /learners/{learnerId}/progress`, rather than embedding emails, personal IDs, or query tokens. Do not put JSON bodies or forbidden field lists into span attributes, baggage, or exception messages.
 
-Security/operational logging phải được thiết kế theo mục đích riêng, không trở thành “lối đi vòng” đưa mọi trường bị chặn ở API tới một kho log truy cập rộng.
+Security/operational logging must be designed for its own purpose, not become a "bypass path" sending every field blocked at the API into a broadly accessible log store.
 
-## 15. Data lineage: field đã đi đâu sau khi được phép đọc?
+## 15. Data Lineage: Where Do Fields Go After Being Permitted for Read?
 
-### 15.1. Một phép chọn trường là một quyết định luồng dữ liệu
+### 15.1. Field Selection Is a Data Flow Decision
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -750,7 +750,7 @@ flowchart LR
     API["Instructor API: score, progress, display_code"]
     SELF["Self-service API: contact, progress"]
     AGG["Analytics: aggregate counts"]
-    VIEW["Instructor UI / cache có quyền"]
+    VIEW["Authorized Instructor UI / cache"]
     ME["Learner UI"]
     REPORT["Course completion report"]
     DB -->|"row scope + field projection"| API --> VIEW
@@ -758,62 +758,62 @@ flowchart LR
     DB -->|"aggregate + disclosure review"| AGG --> REPORT
 ```
 
-Mỗi mũi tên nên có:
+Each arrow should have:
 
-- Mục đích và chủ thể/đường truy cập.
-- Field thực sự được truyền.
-- Phép biến đổi (projection, masking, aggregation).
-- Nhãn, owner và dữ liệu dẫn xuất.
-- Thời gian giữ và nơi nhận.
+- Purpose and subject/access path.
+- Fields actually transmitted.
+- Transformations (projection, masking, aggregation).
+- Labels, owner, and derived data.
+- Retention period and destination.
 
-Nếu field `email` đột ngột xuất hiện trong một response vốn chỉ chứa điểm, thay đổi đó cần được xem như **thay đổi data flow**, không chỉ thay đổi DTO vô hại.
+If the `email` field suddenly appears in a response that previously contained only scores, that change must be treated as a **data flow change**, not merely a harmless DTO change.
 
-### 15.2. Copy, sync, index và backup
+### 15.2. Copies, Syncs, Indexes, and Backups
 
-Ngay cả khi API chỉ xuất ít trường, nguồn gốc vẫn chứa các trường khác. Nguồn, backup và dữ liệu test cần phân loại/retention phù hợp. Bản export dẫn xuất cũng cần quản lý riêng:
+Even when an API outputs few fields, the source still holds the other fields. Sources, backups, and test data require appropriate classification and retention. Derived exports also require separate governance:
 
-| Bản sao | Câu hỏi |
+| Copy | Question |
 | --- | --- |
-| UI/browser state | Có lưu field không cần hoặc lưu sau logout không? |
-| CDN/app cache | Có chia sẻ response giữa user/tenant không? |
-| BI/search index | Có index/snippet chứa field bị cấm ở view? |
-| CSV/PDF export | Có cột, sheet, metadata hoặc object ẩn không? |
-| Queue/event | Có gửi full entity thay vì event DTO tối thiểu không? |
-| Logs/APM | Có serializing request/entity/response trước masking không? |
-| Backup/snapshot | Có phục hồi trạng thái quyền/nhãn cũ không? |
-| Test/dev data | Có copy nguyên production để test một trường không? |
+| UI/browser state | Does it store unnecessary fields or retain them after logout? |
+| CDN/app cache | Does it share responses across users/tenants? |
+| BI/search index | Do indexes/snippets contain fields forbidden in views? |
+| CSV/PDF export | Are there hidden columns, sheets, metadata, or objects? |
+| Queue/event | Does it send full entities instead of minimal event DTOs? |
+| Logs/APM | Does it serialize requests/entities/responses before masking? |
+| Backup/snapshot | Does restoring bring back old permission/label states? |
+| Test/dev data | Is full production copied just to test one field? |
 
-Không giả định một request chỉ trả ba field nghĩa là hệ thống đã loại những field khác khỏi tất cả bản sao.
+Do not assume that a request returning three fields means the system has removed all other fields from every copy.
 
-## 16. Retention và quyền xóa theo mục đích
+## 16. Retention and Purpose-Based Deletion Rights
 
-### 16.1. Trường có thể cần lưu nhưng không cần phát tán
+### 16.1. A Field May Need to Be Stored Without Being Distributed
 
-Giấy tờ xác minh danh tính có thể cần được lưu trong một quy trình xác minh có căn cứ; **hệ thống khác chỉ cần trạng thái `VERIFIED/NOT_VERIFIED`**. Khi hết mục đích hoặc thời hạn lưu, phải đánh giá xử lý bản gốc và bản dẫn xuất theo policy.
+Identity verification documents may need to be stored for a justified verification workflow; **other systems only need a `VERIFIED/NOT_VERIFIED` status**. Once the purpose ends or the retention period expires, both originals and derived copies must be evaluated for disposition per policy.
 
-Một field `retention_policy_ref` không tự tạo xóa thực tế; cần:
+A `retention_policy_ref` field does not execute actual deletion; it requires:
 
-1. Mốc bắt đầu tính thời hạn.
-2. Sự kiện kết thúc mục đích.
-3. Quy tắc giữ hợp lệ hoặc ngoại lệ có thẩm quyền nếu có.
-4. Các nơi có bản sao, version, trash, cache, log và backup.
-5. Trạng thái/xác minh việc xử lý.
+1. Start trigger for the retention period.
+2. Purpose-completion event.
+3. Valid retention rules or authorized exceptions if applicable.
+4. Locations holding copies, versions, trash, caches, logs, and backups.
+5. Execution status/verification.
 
-### 16.2. Giữ dữ liệu nào để giải trình?
+### 16.2. Which Data to Retain for Accountability?
 
-Một audit event có thể cần giữ `actor_ref`, `action`, `resource_ref` và `timestamp` để chứng minh quyền sử dụng; không nhất thiết lưu giá trị email, giấy tờ hoặc điểm cụ thể đã được đọc. Khi người dùng có yêu cầu xóa hợp lệ, phải đánh giá riêng việc giữ audit và các nghĩa vụ liên quan, không tự xóa hoặc giữ vô hạn tất cả.
+An audit event may need to keep `actor_ref`, `action`, `resource_ref`, and `timestamp` to prove authorized usage; it does not necessarily need to store the exact email, document, or score that was read. When a user submits a valid deletion request, audit retention and related obligations must be evaluated separately—neither blindly deleting nor indefinitely retaining everything.
 
-### 16.3. Dữ liệu test
+### 16.3. Test Data
 
-Nếu đang kiểm thử endpoint chỉ trả `score` và `progress`, không cần sao chép toàn bộ database học viên production gồm giấy tờ và secrets. Ưu tiên synthetic fixtures, dữ liệu giả lập cho các vai trò/tenant, và kiểm thử kiểm soát theo field bằng giá trị canary không phải dữ liệu thật.
+When testing an endpoint that only returns `score` and `progress`, there is no need to copy the entire production learner database containing documents and secrets. Prefer synthetic fixtures, simulated data for roles/tenants, and test field controls with non-real canary values.
 
-Trong trường hợp đặc biệt cần dữ liệu thật, phải có mục đích, giới hạn, quyền, biện pháp xử lý, retention và approval phù hợp; **gắn nhãn `test` không làm dữ liệu tự ít nhạy cảm hơn**.
+In exceptional cases requiring real data, appropriate purpose, scope, access controls, transformations, retention, and approval are required; **labeling data `test` does not make it less sensitive**.
 
-## 17. Field-level minimization trong microservices và event-driven
+## 17. Field-Level Minimization in Microservices and Event-Driven Architectures
 
-### 17.1. Không gửi toàn entity giữa dịch vụ
+### 17.1. Do Not Send Full Entities Between Services
 
-Giả sử `assessment-service` cần thông báo rằng một bài nộp đã được chấm. Một event xấu:
+Suppose `assessment-service` needs to notify that a submission has been graded. A bad event:
 
 ```json
 {
@@ -828,7 +828,7 @@ Giả sử `assessment-service` cần thông báo rằng một bài nộp đã �
 }
 ```
 
-Event này đưa dữ liệu thừa vào message broker, DLQ, retries, consumer logs và hệ thống phụ trợ. Event tốt hơn với mục đích cập nhật trạng thái:
+This event pushes excess data into the message broker, DLQs, retries, consumer logs, and auxiliary systems. A better event for status updates:
 
 ```json
 {
@@ -840,41 +840,41 @@ Event này đưa dữ liệu thừa vào message broker, DLQ, retries, consumer 
 }
 ```
 
-Consumer thực sự cần gửi thông báo có thể gọi một chức năng thông báo có kiểm soát, thay vì dùng địa chỉ email thô được nhân bản trong mọi event.
+A consumer that genuinely needs to send a notification can invoke a controlled notification capability rather than using raw email addresses replicated across every event.
 
-### 17.2. Schema registry, consumer scope và message key
+### 17.2. Schema Registry, Consumer Scope, and Message Keys
 
-- Định nghĩa event contract theo purpose/consumer, field allowlist và schema version.
-- Kiểm tra bổ sung field mới có hợp đồng và phân loại chưa.
-- Không dùng email/identity document number làm message key để tránh lộ qua broker metadata.
-- Dead-letter queue và retry topic vẫn giữ event payload; cần bảo vệ và retention.
-- Không dùng một sự kiện `full_user_updated` chung để “đảm bảo mọi service có đủ thông tin”, khi từng consumer chỉ cần vài trường.
-- Nếu consumer cần thông tin mới, yêu cầu đánh giá purpose và cập nhật schema có kiểm soát.
+- Define event contracts per purpose/consumer, field allowlists, and schema versions.
+- Check whether new fields have contracts and classifications before adding them.
+- Do not use email or identity document numbers as message keys to avoid leakage via broker metadata.
+- Dead-letter queues and retry topics still retain event payloads; they require protection and retention controls.
+- Avoid a generic `full_user_updated` event to "ensure every service has enough data" when each consumer only needs a few fields.
+- If a consumer needs new information, require a purpose review and controlled schema update.
 
-### 17.3. Field policy khi dữ liệu được suy ra gián tiếp
+### 17.3. Field Policy When Data Is Inferred Indirectly
 
-Một API chỉ trả `isScholarshipEligible=true` có thể tiết lộ một suy luận nhạy cảm nếu điều kiện dựa trên hồ sơ tài chính hoặc sức khỏe. Việc không trả field gốc là cần nhưng chưa đủ; **field dẫn xuất cũng phải được phân loại theo ý nghĩa và khả năng suy luận**, không coi mọi boolean là vô hại.
+An API returning only `isScholarshipEligible=true` can reveal a sensitive inference if eligibility depends on financial or health records. Omitting raw fields is necessary but insufficient; **derived fields must also be classified by their meaning and inference potential**, rather than treating every boolean as harmless.
 
-## 18. Field minimization và các công cụ tìm kiếm/AI
+## 18. Field Minimization and Search/AI Tools
 
-### 18.1. Search và RAG
+### 18.1. Search and RAG
 
-Một trợ lý nội bộ lấy tài liệu học viên từ search index có thể vô tình đưa cả `support_notes` hoặc `identity_document_ref` vào context dù câu hỏi chỉ cần tiến độ khóa học.
+An internal assistant retrieving learner documents from a search index might inadvertently include `support_notes` or `identity_document_ref` in context even when the query only asks for course progress.
 
-Thiết kế nên:
+The design should:
 
-1. Chỉ index nội dung theo mục đích và quyền phù hợp.
-2. Áp row/document-level authorization trước khi đưa kết quả vào context.
-3. Giới hạn field/snippet được truy hồi cho từng use case.
-4. Không gửi field nhạy cảm đến model/provider ngoài phạm vi được phép.
-5. Kiểm soát log prompt/response, embeddings, cache và retention.
-6. Kiểm tra đầu ra có thể suy luận hoặc làm lộ thông tin người khác không.
+1. Index only content appropriate to the purpose and permissions.
+2. Apply row/document-level authorization before placing results into context.
+3. Restrict retrieved fields/snippets per use case.
+4. Do not send sensitive fields to unauthorized models/providers.
+5. Control prompt/response logs, embeddings, caches, and retention.
+6. Check whether outputs could infer or expose others' information.
 
-Không coi model “được nhắc không tiết lộ PII” là cơ chế phân quyền đủ. **Quyền cần được thực thi trong retrieval và data preparation**, không chỉ trong câu lệnh hệ thống của chatbot.
+Do not treat a model "instructed not to disclose PII" as an adequate authorization mechanism. **Permissions must be enforced during retrieval and data preparation**, not merely in the chatbot's system prompt.
 
-### 18.2. Tạo prompt theo whitelist
+### 18.2. Whitelist-Based Prompt Construction
 
-Ví dụ trợ lý hướng dẫn môn học chỉ cần:
+For example, a course tutoring assistant only needs:
 
 ```json
 {
@@ -885,68 +885,68 @@ Ví dụ trợ lý hướng dẫn môn học chỉ cần:
 }
 ```
 
-Không đưa email, số điện thoại, giấy tờ xác minh, raw support notes hoặc lịch sử thanh toán vào prompt khi nhiệm vụ là gợi ý bài học. Nếu cần cá nhân hóa sâu hơn, đánh giá mục đích và trường cần thiết riêng, không tự đưa full profile vào context.
+Do not include email, phone number, verification documents, raw support notes, or payment history in the prompt when the task is recommending lessons. If deeper personalization is needed, evaluate the purpose and required fields separately rather than injecting the full profile into context.
 
-## 19. Quy trình thực thi chính sách field
+## 19. Process for Enforcing Field Policies
 
-### 19.1. Sáu bước vận hành
+### 19.1. Six Operational Steps
 
 ```mermaid
 flowchart TD
-    INV["Inventory bảng, API, field và bản sao"] --> PURPOSE["Xác định use case, actor, purpose, action"]
-    PURPOSE --> LABEL["Gắn category/label cho field và dữ liệu dẫn xuất"]
-    LABEL --> CONTRACT["Định nghĩa allowlist và row scope"]
-    CONTRACT --> IMPLEMENT["Enforce tại query + DTO + export + downstream"]
-    IMPLEMENT --> VERIFY["Kiểm thử âm tính/dương tính, audit và quan sát"]
-    VERIFY --> REVIEW{"Field, quyền hoặc mục đích đổi?"}
-    REVIEW -->|"Có"| PURPOSE
-    REVIEW -->|"Không"| VERIFY
+    INV["Inventory tables, APIs, fields, and copies"] --> PURPOSE["Define use case, actor, purpose, action"]
+    PURPOSE --> LABEL["Assign category/label to fields and derived data"]
+    LABEL --> CONTRACT["Define allowlist and row scope"]
+    CONTRACT --> IMPLEMENT["Enforce in query + DTO + export + downstream"]
+    IMPLEMENT --> VERIFY["Negative/positive tests, audit, and observability"]
+    VERIFY --> REVIEW{"Field, permission, or purpose changed?"}
+    REVIEW -->|"Yes"| PURPOSE
+    REVIEW -->|"No"| VERIFY
 ```
 
-**Bước 1 — Inventory:** lập danh sách schema, field, endpoint, consumer, tệp export, log, cache, index.
+**Step 1 — Inventory:** List schemas, fields, endpoints, consumers, export files, logs, caches, and indexes.
 
-**Bước 2 — Purpose:** mô tả nhiệm vụ và đầu ra, người dùng và điều kiện truy cập.
+**Step 2 — Purpose:** Describe the task and outcome, users, and access conditions.
 
-**Bước 3 — Classification:** xác định trường nhạy cảm, nguồn, khả năng suy luận và nghĩa vụ.
+**Step 3 — Classification:** Identify sensitive fields, sources, inference potential, and obligations.
 
-**Bước 4 — Contract:** tạo DTO/projection/field policy rõ cho từng use case; default deny field mới.
+**Step 4 — Contract:** Create explicit DTO/projection/field policies per use case; default-deny new fields.
 
-**Bước 5 — Enforcement:** áp row scope, field scope, action và format tại lớp tin cậy; không dựa vào UI.
+**Step 5 — Enforcement:** Apply row scope, field scope, action, and format at trusted layers; do not rely on the UI.
 
-**Bước 6 — Verification:** dùng test cho người có quyền và không có quyền; xem response thực, logs, export, search và cache; rà soát sau schema change.
+**Step 6 — Verification:** Test with authorized and unauthorized users; inspect actual responses, logs, exports, search, and caches; review after schema changes.
 
-### 19.2. Chủ sở hữu trách nhiệm
+### 19.2. Responsibility Owners
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Data owner | Phê duyệt mục đích, người nhận và field cần cho nghiệp vụ |
-| Data steward/privacy | Duy trì taxonomy, field tags, yêu cầu minimization và review |
-| Security/authorization | Thiết kế actor/resource/action/context policy và audit |
-| Backend engineering | Xây DTO, projection, row scope, serializer và test |
-| Frontend engineering | Không lưu/hiển thị dữ liệu ngoài use case, quản lý cache |
-| Analytics/BI | Chỉ dùng dữ liệu tối thiểu/tổng hợp và bảo vệ drill-down |
-| SRE/platform | Kiểm soát logs, traces, cache, backups, search, export |
-| QA/reviewer | Kiểm thử positive/negative và chứng minh hiệu lực |
+| Data owner | Approve purpose, recipients, and business-required fields |
+| Data steward/privacy | Maintain taxonomy, field tags, minimization requirements, and reviews |
+| Security/authorization | Design actor/resource/action/context policies and audits |
+| Backend engineering | Build DTOs, projections, row scope, serializers, and tests |
+| Frontend engineering | Do not store/display out-of-use-case data; manage client cache |
+| Analytics/BI | Use minimal/aggregated data only and protect drill-downs |
+| SRE/platform | Control logs, traces, caches, backups, search, and exports |
+| QA/reviewer | Run positive/negative tests and verify effectiveness |
 
-Không cần mỗi vai trò là một nhóm riêng, nhưng **quyết định hạ mức bảo vệ hoặc thêm field nhạy cảm vào API** phải có thẩm quyền và bằng chứng phù hợp.
+Each role need not be a separate team, but **decisions to lower protection levels or add sensitive fields to an API** must have appropriate authority and evidence.
 
-### 19.3. Review thay đổi schema
+### 19.3. Reviewing Schema Changes
 
-Khi thêm field `identity_verification_reason`, review nên hỏi:
+When adding `identity_verification_reason`, the review should ask:
 
-- Field phục vụ chức năng nào, ai cần?
-- Nó thuộc category/label nào, có dữ liệu cá nhân hoặc suy luận nhạy cảm không?
-- API/DTO/GraphQL/serialization nào sẽ có thể trả nó?
-- Cache/index/export/log/event nào có thể tự động mang theo?
-- Cần cập nhật test/policy/retention hay thông báo nội bộ không?
+- What feature does the field serve, and who needs it?
+- What category/label does it belong to; does it contain personal data or sensitive inferences?
+- Which APIs/DTOs/GraphQL/serializations could return it?
+- Which caches/indexes/exports/logs/events might automatically carry it?
+- Do tests, policies, retention, or internal notices need updating?
 
-Không coi việc thêm column vào DB là thay đổi chỉ ảnh hưởng persistence. **Schema drift** có thể dẫn tới response drift nếu hệ thống serialize tự động.
+Do not treat adding a DB column as a persistence-only change. **Schema drift** can cause response drift if systems serialize automatically.
 
-## 20. Case study: giới hạn field theo vai trò trong nền tảng học tập
+## 20. Case Study: Role-Based Field Restriction in a Learning Platform
 
-### 20.1. Hệ thống ban đầu
+### 20.1. Initial System
 
-Hệ thống có REST API:
+The system has REST APIs:
 
 ```text
 GET /api/learner-records/{learnerId}
@@ -955,34 +955,34 @@ GET /api/support/tickets/{ticketId}
 POST /api/reports/export
 ```
 
-Các endpoint đọc từ `LearnerEntity`, `AssessmentResultEntity` và `SupportTicketEntity`, với nhiều quan hệ JPA. Đội phát triển dùng một DTO “thông tin học viên đầy đủ” cho mọi API. Client tự ẩn một số field theo role.
+Endpoints read from `LearnerEntity`, `AssessmentResultEntity`, and `SupportTicketEntity` with multiple JPA relationships. Developers used a single "full learner profile" DTO across all APIs. The client hid certain fields based on role.
 
-### 20.2. Những rủi ro
+### 20.2. Risks
 
-| API | Lỗi tiềm ẩn | Tác động |
+| API | Potential flaw | Impact |
 | --- | --- | --- |
-| Hồ sơ học viên | Đổi `learnerId` có thể lấy người khác | BOLA/IDOR |
-| Danh sách điểm | Trả email, phone, giấy tờ và ghi chú | Field-level data leakage |
-| Hỗ trợ ticket | Tự mở full learner profile để debug | Access vượt mục đích |
-| Report export | `SELECT *` và gửi file cho đối tác | Bulk disclosure |
-| Log request/response | Ghi full entity, kể cả dữ liệu đã ẩn trên UI | Bản sao trong telemetry |
-| Cache | Cache response toàn entity theo URL chung | Rò giữa user/tenant |
-| Search | Index thông tin định danh và snippet | Rò qua autocomplete/facets |
+| Learner profile | Changing `learnerId` fetches others' records | BOLA/IDOR |
+| Grade list | Returns email, phone, documents, and notes | Field-level data leakage |
+| Support ticket | Automatically opens full learner profile for debugging | Over-purpose access |
+| Report export | `SELECT *` and sends file to partners | Bulk disclosure |
+| Request/response logs | Logs full entity, including UI-hidden data | Copies in telemetry |
+| Cache | Caches full-entity response by shared URL | Cross-user/tenant leakage |
+| Search | Indexes identifying info and snippets | Leakage via autocomplete/facets |
 
-### 20.3. Thiết kế contract mới
+### 20.3. New Contract Design
 
-| Use case | Row scope | Field hoặc biểu diễn |
+| Use case | Row scope | Fields or representation |
 | --- | --- | --- |
-| Học viên xem tiến độ | Hồ sơ thuộc chính chủ | `course_code`, `lesson_code`, `progress`, `status` |
-| Giảng viên xem điểm | Khóa/lớp được phân công | `learner_display_code`, `score`, `submission_status` |
-| Support xem trạng thái liên hệ | Ticket được giao và tài khoản liên quan | `account_status`, `verification_status`, `safe_error_code` |
-| Cấp chứng chỉ | Hồ sơ trong luồng xác minh đã phê duyệt | Trạng thái xác minh hoặc tài liệu tối thiểu theo nhiệm vụ |
-| Nhà kiểm định | Khóa/kỳ và phạm vi hợp đồng đã kiểm tra | `course_code`, `period`, `completed_count` sau review |
-| Đội an ninh điều tra | Case, thời gian và actor scope được duyệt | Audit references, sự kiện cần điều tra, không secret |
+| Learner viewing progress | Own records only | `course_code`, `lesson_code`, `progress`, `status` |
+| Instructor viewing grades | Assigned courses/classes | `learner_display_code`, `score`, `submission_status` |
+| Support viewing contact status | Assigned ticket and related account | `account_status`, `verification_status`, `safe_error_code` |
+| Certificate issuance | Records in approved verification flow | Verification status or minimal documents per task |
+| Accreditor | Reviewed courses/terms and contract scope | `course_code`, `period`, `completed_count` after review |
+| Security investigation team | Approved case, timeframe, and actor scope | Audit references, events under investigation, no secrets |
 
-### 20.4. Mẫu response tốt hơn
+### 20.4. Better Response Examples
 
-Giảng viên nhận:
+Instructor receives:
 
 ```json
 {
@@ -1003,9 +1003,9 @@ Giảng viên nhận:
 }
 ```
 
-Vẫn cần kiểm tra giảng viên thực sự phụ trách `C-07` và được xem kỳ đó. Mã học viên có thể liên kết với danh tính trong trường, vì vậy file/response không tự là dữ liệu công khai.
+It is still necessary to verify that the instructor actually teaches `C-07` and is authorized for that term. Learner display codes may be linkable to identities inside the institution, so the file/response is not automatically public data.
 
-Nhà kiểm định có thể nhận:
+Accreditor may receive:
 
 ```json
 {
@@ -1018,53 +1018,53 @@ Nhà kiểm định có thể nhận:
 }
 ```
 
-Các giá trị là dữ liệu giả lập. Cần xác định định nghĩa “hoàn thành”, tránh đếm trùng, đánh giá độ lớn nhóm và phạm vi công bố trước khi chia sẻ. Nếu nhà kiểm định có nhu cầu hợp lệ với bản ghi cụ thể, cần workflow riêng thay vì tăng field của báo cáo tổng hợp cho mọi người.
+Values are simulated. Define "completion," prevent double-counting, assess group sizes, and review disclosure scope before sharing. If an accreditor has a valid need for specific records, use a separate workflow instead of expanding fields in the aggregate report for everyone.
 
-### 20.5. Rà soát đường dữ liệu sau sửa API
+### 20.5. Reviewing Data Paths After API Fixes
 
-Sau khi đổi DTO, nhóm kiểm thử kiểm tra:
+After changing DTOs, the QA team checks:
 
-1. Người học A không đọc được hồ sơ của người B dù sửa ID trong URL.
-2. Giảng viên A không xem được khóa do giảng viên B phụ trách.
-3. Response không chứa `email`, `phone`, `identity_document_ref`, `support_notes`, `password_hash`.
-4. Nested JSON hoặc error response không trả field bị cấm.
-5. Công cụ export không truy vấn nhiều field hơn hợp đồng dữ liệu.
-6. Search/preview/cache không làm lộ field đã chặn.
-7. Log/traces không ghi entity hoặc request body.
-8. Dữ liệu test dùng canary và các tài khoản giả lập, không cần bản sao production.
-9. Field mới được thêm vào entity không tự xuất hiện trong API cũ.
-10. Khi quyền thay đổi, cached response và signed links cũ được xử lý theo policy.
+1. Learner A cannot read Learner B's profile even by modifying the URL ID.
+2. Instructor A cannot view courses assigned to Instructor B.
+3. Responses do not contain `email`, `phone`, `identity_document_ref`, `support_notes`, or `password_hash`.
+4. Nested JSON or error responses do not return forbidden fields.
+5. Export tools do not query more fields than the data contract specifies.
+6. Search/previews/caches do not expose blocked fields.
+7. Logs/traces do not record full entities or request bodies.
+8. Test data uses canary values and simulated accounts rather than production copies.
+9. Newly added entity fields do not automatically appear in existing APIs.
+10. When permissions change, old cached responses and signed links are handled per policy.
 
-**Chỉ sau khi kiểm tra được hành vi thực tế trên mọi đường truy cập** mới có cơ sở nói rằng giải pháp đã giảm phạm vi dữ liệu được cung cấp.
+**Only after verifying actual behavior across every access path** is there evidence that the solution has reduced the exposed data scope.
 
-## 21. Test matrix: có quyền tới đâu, nhận được field nào?
+## 21. Test Matrix: What Permissions Grant Which Fields?
 
-### 21.1. Kiểm thử truy cập
+### 21.1. Access Testing
 
-| Test | Mục tiêu | Kỳ vọng |
+| Test | Objective | Expected |
 | --- | --- | --- |
-| Học viên GET hồ sơ chính mình | Quyền chính chủ | Chỉ field thuộc self-service contract |
-| Học viên GET hồ sơ người khác | Row-level authorization | Deny, không lộ metadata nhạy cảm |
-| Giảng viên GET điểm khóa được giao | Row/field policy | Chỉ điểm và dữ liệu lớp cần thiết |
-| Giảng viên GET điểm khóa khác | Course assignment | Deny |
-| Support GET ticket không được giao | Ticket scope | Deny |
-| Support GET ticket được giao | Field minimization | Chỉ trạng thái và thông tin cần giải quyết |
-| Admin thử GET password hash | Deny field đặc biệt | Không có password hash trong response |
-| Request `fields=email,documentRef` | Dynamic field allowlist | Reject hoặc omit theo contract, không trả raw |
-| Query GraphQL nested sensitive field | Nested field authorization | Deny field nếu không có quyền |
-| GraphQL DataLoader cache dùng chung | Cache isolation | Không trả dữ liệu của actor khác |
-| Export sau khi quyền bị thu hồi | Revalidate | Không được tải theo quyền cũ |
-| Serializer thêm field entity mới | Schema drift | DTO cũ không tự xuất field |
-| Exception khi record không tồn tại | Error minimization | Không in raw entity hoặc secret |
-| Truy vấn thống kê nhóm một người | Inference control | Review/suppress theo policy |
-| Cache response cho role cao | Cache authorization | Không dùng lại cho role thấp |
-| Security audit và operational log | Signal minimization | Đủ event cần, không có payload nhạy cảm |
-| Kết quả từ RAG/search | Retrieval field filter | Không đưa field bị cấm vào context hoặc snippet |
-| Test data chứa secret canary | End-to-end leak test | Không xuất hiện trong API/log/export bất hợp lệ |
+| Learner GET own profile | Owner access | Only fields in self-service contract |
+| Learner GET another's profile | Row-level authorization | Deny, no sensitive metadata leaked |
+| Instructor GET assigned course grades | Row/field policy | Only grades and necessary class data |
+| Instructor GET other course grades | Course assignment | Deny |
+| Support GET unassigned ticket | Ticket scope | Deny |
+| Support GET assigned ticket | Field minimization | Only status and info needed to resolve |
+| Admin tries GET password hash | Special field deny | No password hash in response |
+| Request `fields=email,documentRef` | Dynamic field allowlist | Reject or omit per contract, never return raw |
+| GraphQL query nested sensitive field | Nested field authorization | Deny field if unauthorized |
+| Shared GraphQL DataLoader cache | Cache isolation | Never return another actor's data |
+| Export after permission revocation | Revalidate | Cannot download under old permissions |
+| Serializer adds new entity field | Schema drift | Existing DTOs do not auto-emit field |
+| Exception when record does not exist | Error minimization | Do not print raw entity or secret |
+| Statistical query on single-person group | Inference control | Review/suppress per policy |
+| Cache response for higher-privileged role | Cache authorization | Never reuse for lower-privileged role |
+| Security audit and operational logs | Signal minimization | Sufficient required events, no sensitive payload |
+| Results from RAG/search | Retrieval field filter | Forbidden fields excluded from context and snippets |
+| Test data containing canary secrets | End-to-end leak test | Absent from unauthorized API/log/export |
 
-### 21.2. Negative và positive assertions
+### 21.2. Negative and Positive Assertions
 
-**Negative test** khẳng định những trường không được xuất hiện:
+**Negative tests** assert that prohibited fields do not appear:
 
 ```text
 response = GET /api/courses/C-07/grades as instructor_A
@@ -1082,131 +1082,131 @@ as learner_B:
   assert GET /api/learner-records/learner_A is not authorized
 ```
 
-**Positive test** bảo đảm dữ liệu cần thiết vẫn tới đúng người: giảng viên xem được điểm khóa đã giao, học viên xem được tiến độ của chính họ, nhân viên hỗ trợ nhận mã lỗi đủ để xử lý ticket. Tránh tối thiểu hóa bằng cách trả response rỗng khiến chức năng nghiệp vụ không hoạt động.
+**Positive tests** ensure necessary data still reaches authorized users: instructors view grades for assigned courses, learners view their own progress, and support staff receive sufficient error codes to resolve tickets. Avoid "minimization" by returning empty responses that break business functionality.
 
-### 21.3. Field fuzzing và schema change tests
+### 21.3. Field Fuzzing and Schema Change Tests
 
-Có thể tạo test với các tên field giả lập như `secretValue`, `internalNote`, `credentialMaterial`, hoặc thêm một field mới vào entity rồi xác minh DTO không đổi. Đồng thời thử:
+Tests can be written with synthetic field names like `secretValue`, `internalNote`, `credentialMaterial`, or by adding a new field to an entity and verifying DTOs remain unchanged. Also test:
 
-- Field path nested.
+- Nested field paths.
 - GraphQL aliases/fragments.
-- Request chọn trường trùng lặp, field không tồn tại.
-- Thay case, ký tự đặc biệt hoặc query parameters.
-- Truy vấn khác route nhưng chung repository/serializer.
-- API bulk và job async có quyền chạy rộng hơn request thông thường.
+- Requests selecting duplicate fields or nonexistent fields.
+- Case variations, special characters, or query parameters.
+- Queries on different routes sharing a repository/serializer.
+- Bulk APIs and async jobs running with broader privileges than regular requests.
 
-Không cần dữ liệu thật; fixture giả lập có thể phát hiện đường lộ field tốt hơn việc sao chép hàng nghìn hồ sơ production.
+Real data is unnecessary; synthetic fixtures detect field leakage paths better than copying thousands of production records.
 
-## 22. Chỉ số và kiểm soát vận hành
+## 22. Operational Metrics and Controls
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ API có response contract/DTO theo purpose | Bao phủ thiết kế tối thiểu |
-| Tỷ lệ field nhạy cảm có owner/tag/nhãn | Mức trưởng thành data inventory |
-| Số endpoint trả trực tiếp entity persistence | Vùng có nguy cơ schema drift |
-| Số request field bị từ chối theo policy | Khả năng phát hiện vượt phạm vi |
-| Số trường không cần được loại khỏi DTO/export | Kết quả minimization có kiểm chứng |
-| Số lỗi BOLA/field-level được tìm qua test | Chất lượng kiểm soát record và field |
-| Tỷ lệ cache theo quyền đã được test | Nguy cơ lộ qua cache |
-| Số lần log/trace phát hiện PII hoặc secret | Rủi ro bản sao telemetry |
-| Tỷ lệ field mới được review trước deploy | Kiểm soát thay đổi schema |
-| Tỷ lệ export có người nhận/mục đích/TTL | Quản trị bản dẫn xuất |
-| Thời gian thu hồi quyền sau thay role | Hiệu lực quyền thời gian thực |
-| Số trường hợp nhóm nhỏ/suy luận cần review | Tác động của dữ liệu tổng hợp |
+| % of APIs with purpose-specific response contracts/DTOs | Minimization design coverage |
+| % of sensitive fields with owner/tag/label | Data inventory maturity |
+| Number of endpoints returning raw persistence entities | Schema drift risk surface |
+| Number of field requests denied by policy | Ability to detect over-reach |
+| Number of unnecessary fields removed from DTOs/exports | Verifiable minimization outcomes |
+| Number of BOLA/field-level bugs found in testing | Quality of record and field controls |
+| % of permission-scoped caches tested | Cache leakage risk |
+| Incidents of PII or secrets detected in logs/traces | Telemetry copy risk |
+| % of new fields reviewed before deployment | Schema change control |
+| % of exports with recipient/purpose/TTL | Derived copy governance |
+| Time to revoke permissions after role changes | Real-time permission effectiveness |
+| Number of small-group/inference cases needing review | Impact of aggregated data |
 
-**Không đánh giá bằng số byte giảm đơn thuần.** Một response nhỏ chứa bearer token vẫn nguy hiểm; một response chứa thêm vài byte mã nghiệp vụ có thể cần thiết để vận hành. Mục tiêu là **đúng field, đúng người, đúng mục đích**.
+**Do not evaluate solely by raw bytes reduced.** A small response containing a bearer token is still dangerous; a response containing a few extra bytes of business codes may be operationally required. The goal is **right fields, right person, right purpose**.
 
-### 22.1. Xử lý khi phát hiện field lộ sai
+### 22.1. Handling Detected Improper Field Exposure
 
-1. **Contain:** chặn endpoint/field hoặc thu hẹp quyền theo mức độ, tránh phát tán thêm.
-2. **Identify:** xác định loại field, tài nguyên, actor có khả năng truy cập, phiên bản ứng dụng và khoảng thời gian.
-3. **Trace:** xem log, cache, export, browser/client, index, queue, đối tác và bản sao liên quan.
-4. **Assess:** phân biệt khả năng truy cập với sự kiện đã quan sát; không khẳng định không có lộ chỉ vì không có log.
-5. **Correct:** sửa query/DTO/policy, invalidate cache, xử lý token hoặc credential nếu bị lộ, thu hồi link khi cần.
-6. **Verify:** chạy regression test cho row và field, kiểm tra response thực tế và nơi nhận.
-7. **Govern:** đánh giá nghĩa vụ thông báo/xử lý liên quan, cập nhật inventory và bài học cho đội phát triển.
+1. **Contain:** Block the endpoint/field or narrow permissions based on severity to stop further distribution.
+2. **Identify:** Determine field types, resources, actors who could access them, application versions, and time window.
+3. **Trace:** Inspect logs, caches, exports, browsers/clients, indexes, queues, partners, and related copies.
+4. **Assess:** Distinguish potential accessibility from observed access; do not claim no exposure occurred merely due to missing logs.
+5. **Correct:** Fix queries/DTOs/policies, invalidate caches, handle exposed tokens or credentials, and revoke links as needed.
+6. **Verify:** Run regression tests for both row and field scope, verifying actual responses and recipients.
+7. **Govern:** Assess relevant notification/remediation obligations, update inventory, and share lessons learned with engineering teams.
 
-Không chỉ “xóa field khỏi giao diện” rồi đóng sự cố. Cần điều tra nơi dữ liệu đã được gửi trước khi sửa.
+Do not merely "remove the field from the UI" and close the incident. Investigate where data was already transmitted prior to the fix.
 
-## 23. Những nhầm lẫn thường gặp
+## 23. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách làm phù hợp |
+| Misconception | Why it is wrong | Proper approach |
 | --- | --- | --- |
-| “Frontend đã ẩn nên dữ liệu an toàn.” | Network payload/cache vẫn chứa field | Chặn ngay tại query/API |
-| “Role ADMIN thì đọc mọi field được.” | Quyền hành động và purpose khác clearance | Policy theo subject, resource, field, purpose |
-| “Record thuộc lớp tôi thì mọi field đều hợp lệ.” | Row-level không thay field-level | Áp cả hai loại kiểm soát |
-| “Không trả password plaintext là đủ.” | Hash, secret và recovery code cũng nhạy cảm | Không expose credential material qua API thông thường |
-| “Chỉ cần `@JsonIgnore`.” | Field mới/nested object/serializer khác có thể lộ | DTO/projection, allowlist, contract tests |
-| “GraphQL chỉ trả field client hỏi nên an toàn.” | Client có thể hỏi field khác, resolver thiếu auth | Field resolver và row-level authorization |
-| “Masked email là dữ liệu vô danh.” | Có thể liên kết hoặc suy luận | Xem mục đích, khả năng tái nhận diện |
-| “Null nghĩa là không có dữ liệu.” | Có thể là bị hạn chế hoặc chưa có | API contract rõ và tránh lộ thông tin |
-| “SELECT * rồi map sang DTO cũng giống projection.” | DB/app vẫn đọc dữ liệu thừa, log/caches có thể chạm | Chỉ select field cần khi có thể |
-| “Có field-level control thì không cần bảo vệ log.” | Logging có thể ghi full entity trước khi lọc | Thu telemetry tối thiểu từ nguồn |
-| “File export có nhãn thấp vì chỉ là báo cáo.” | Có thể chứa nhóm nhỏ, hidden sheet hoặc metadata | Đánh giá output và nhãn dẫn xuất |
-| “Hash user ID là vô danh và đủ an toàn.” | Còn liên kết được và vẫn là định danh | Quyền, purpose, retention cho pseudonymous ID |
-| “Cache chỉ cải thiện tốc độ.” | Sai cache key gây lộ quyền chéo | Scope và invalidate theo actor/tenant/policy |
-| “Giảm field là giảm retention.” | Dữ liệu gốc/bản sao vẫn tồn tại | Quản trị thu, truy cập và lưu/xóa riêng |
-| “Chỉ cần thêm test cho field mới ở UI.” | API/export/GraphQL/search/log có thể lộ | End-to-end và negative field tests |
+| "The frontend hides it, so the data is safe." | Network payloads/caches still contain the field | Block at query/API layer |
+| "The ADMIN role can read every field." | Action permissions and purpose differ from clearance | Policy by subject, resource, field, purpose |
+| "The record belongs to my class, so all fields are allowed." | Row-level does not replace field-level | Apply both controls |
+| "Not returning plaintext passwords is enough." | Hashes, secrets, and recovery codes are also sensitive | Do not expose credential material via regular APIs |
+| "`@JsonIgnore` is all we need." | New fields/nested objects/other serializers can leak | DTOs/projections, allowlists, contract tests |
+| "GraphQL only returns requested fields, so it's safe." | Clients can query other fields; resolvers lack authz | Field resolver and row-level authorization |
+| "Masked email is anonymous data." | Still linkable or inferable | Evaluate purpose and re-identification risk |
+| "Null means no data exists." | Could mean restricted or not yet present | Clear API contract and avoid info leakage |
+| "`SELECT *` mapped to DTO equals projection." | DB/app still reads excess data; logs/caches may touch it | Select only needed fields when possible |
+| "Having field-level controls means logs need no protection." | Logging may capture full entity before filtering | Collect minimal telemetry from source |
+| "Export files have low labels because they're just reports." | May contain small groups, hidden sheets, or metadata | Assess output and derived labels |
+| "Hashed user ID is anonymous and safe." | Still linkable and remains an identifier | Access, purpose, retention for pseudonymous IDs |
+| "Caches only improve speed." | Wrong cache keys cause cross-permission leakage | Scope and invalidate by actor/tenant/policy |
+| "Reducing fields reduces retention." | Source data and copies still exist | Govern collection, access, and retention/deletion separately |
+| "Only add tests for the new field in the UI." | APIs/exports/GraphQL/search/logs may leak | End-to-end and negative field tests |
 
-## 24. Bài tập thực hành
+## 24. Practical Exercise
 
-Một doanh nghiệp xây nền tảng đào tạo có các bảng `learners`, `courses`, `assessment_results`, `verification_documents` và `support_tickets`. Một endpoint `GET /api/learner/{id}` đang trả toàn entity. Công ty cần hỗ trợ bốn chức năng: học viên xem tiến độ, giảng viên xem bài chấm, nhân viên hỗ trợ giải quyết ticket và nhà kiểm định xem số liệu hoàn thành. Nền tảng có REST, GraphQL, event bus, BI export và cache.
+An organization builds a training platform with tables `learners`, `courses`, `assessment_results`, `verification_documents`, and `support_tickets`. An endpoint `GET /api/learner/{id}` currently returns the entire entity. The company must support four features: learners viewing progress, instructors viewing graded work, support staff resolving tickets, and accreditors viewing completion metrics. The platform has REST, GraphQL, an event bus, BI exports, and caching.
 
-### Yêu cầu
+### Requirements
 
-1. Lập danh sách field cần phân loại, gồm field liên hệ, điểm, giấy tờ, mã xác thực và ghi chú.
-2. Tạo ma trận actor–purpose–resource–field–action cho bốn chức năng.
-3. Chỉ ra field nào nên **loại khỏi response**, field nào cần masking và trường hợp nào chỉ cần aggregate.
-4. Thiết kế row scope để giảng viên không xem được học viên của khóa khác.
-5. Viết SQL projection cho điểm, chỉ dùng tenant/course được server ủy quyền.
-6. Thiết kế hai Java DTO khác nhau cho trang tiến độ và trang chấm điểm.
-7. Nêu vì sao đổi `learnerId` trong URL phải bị kiểm tra ở backend.
-8. Với tham số `fields=email,score,phone`, mô tả cách giao với allowlist của người gọi.
-9. Đề xuất policy cho `password_hash`, `mfa_recovery_code` và `verification_document_ref`.
-10. Xác định nơi GraphQL có thể làm lộ field qua nested resolver hoặc subscription.
-11. Thiết kế cache key/invalidation theo quyền và người dùng.
-12. Nêu cách tránh BI export trả raw field phía sau biểu đồ thống kê.
-13. Chỉ ra những dữ liệu có thể tiếp tục nằm trong log, trace, search index và bản export sau khi sửa API.
-14. Xây test cho việc thêm một field `sensitiveComment` vào entity mà API cũ vẫn không trả nó.
-15. Thiết kế một event gửi trạng thái chấm bài mà không cần email, số điện thoại hoặc full user profile.
-16. Xây luồng xử lý khi phát hiện một phiên bản API đã lộ `identity_document_ref` cho giảng viên.
-17. Nêu các chỉ số để đo giảm field thừa mà vẫn giữ chức năng chấm bài và theo dõi tiến độ.
+1. List fields needing classification, including contact fields, scores, documents, authentication codes, and notes.
+2. Create an actor–purpose–resource–field–action matrix for the four features.
+3. Indicate which fields should be **omitted from responses**, which need masking, and where aggregation suffices.
+4. Design row scope so instructors cannot view learners from other courses.
+5. Write a SQL projection for grades using only server-authorized tenant/course values.
+6. Design two distinct Java DTOs for the progress page and the grading page.
+7. Explain why modifying `learnerId` in the URL must be validated on the backend.
+8. For `fields=email,score,phone`, describe how to intersect with the caller's allowlist.
+9. Propose policies for `password_hash`, `mfa_recovery_code`, and `verification_document_ref`.
+10. Identify where GraphQL could leak fields via nested resolvers or subscriptions.
+11. Design cache keys/invalidation scoped by permissions and user.
+12. Explain how to prevent BI exports from returning raw fields behind summary charts.
+13. Identify what data might remain in logs, traces, search indexes, and exports after fixing the API.
+14. Write a test verifying that adding a `sensitiveComment` field to the entity does not expose it in old APIs.
+15. Design a grading-status event without email, phone number, or full user profile.
+16. Build a response flow when discovering an API version exposed `identity_document_ref` to instructors.
+17. List metrics to measure reduction in excess fields while preserving grading and progress-tracking functionality.
 
-### Gợi ý đối chiếu
+### Reference Guidance
 
-Một giải pháp đúng không chỉ chọn danh sách field rồi lọc ở UI. Nó phải **kiểm tra bản ghi nào caller được xem, hành động nào được làm, field nào thuộc purpose đó**, trả về DTO/projection tối thiểu và bảo vệ các đường phụ như export, error, log, cache, search và event.
+A sound solution does not merely pick a field list and filter it in the UI. It must **verify which records the caller may view, which actions they may perform, and which fields belong to that purpose**, return minimal DTOs/projections, and protect secondary paths such as exports, errors, logs, caches, search, and events.
 
-Nếu giảng viên chỉ cần mã học viên, điểm và trạng thái bài, không nên cung cấp email, số điện thoại, tài liệu xác minh hoặc credential material. Nếu nhà kiểm định chỉ cần số lượt hoàn thành theo quý, nên đánh giá output tổng hợp và giới hạn nhóm nhỏ thay vì xuất toàn bộ bảng học viên.
+If instructors only need learner code, score, and submission status, email, phone number, verification documents, and credential material must not be provided. If accreditors only need quarterly completion counts, evaluate aggregated output and small-group limits instead of exporting the entire learners table.
 
-### Checklist triển khai “Chỉ cung cấp field cần dùng”
+### Implementation Checklist for "Provide Only Required Fields"
 
-- [ ] Đã kiểm kê schema, field, API, file, log, cache, search, event và bản xuất.
-- [ ] Có data owner, purpose và category/nhãn cho field nhạy cảm.
-- [ ] Tách row-level, field-level và action-level authorization.
-- [ ] Quyền được xác định từ danh tính/nguồn tin cậy, không lấy nguyên role/purpose/tenant do caller gửi.
-- [ ] Mỗi use case có **allowed fields** rõ và trường mới mặc định không xuất hiện.
-- [ ] Đã xét liệu có thể **không thu hoặc không lưu field** ngay từ đầu.
-- [ ] Dùng SQL projection/DTO riêng thay vì serialize toàn entity khi có thể.
-- [ ] Không chỉ ẩn field ở frontend hoặc rely vào annotation rời rạc.
-- [ ] Nested JSON/GraphQL resolvers có kiểm tra field và resource scope.
-- [ ] Dynamic field selection được giới hạn theo contract và policy.
-- [ ] Khi không cần dữ liệu gốc, dùng status/operation/aggregate phù hợp thay vì trả field.
-- [ ] Masking, redaction, pseudonymization được đánh giá theo khả năng liên kết và mục đích.
-- [ ] API errors, headers, pagination, logs/traces không tiết lộ field cấm.
-- [ ] Cache, CDN, search, autocomplete, preview tôn trọng quyền và invalidation.
-- [ ] Event/queue/DLQ không mang full entity ngoài purpose đã phê duyệt.
-- [ ] Export CSV/PDF/XLSX có field allowlist, nhãn dẫn xuất, người nhận và TTL.
-- [ ] Data lineage ghi nguồn, phép chọn trường và các đích copy quan trọng.
-- [ ] Retention/xóa đối với dữ liệu nguồn, bản dẫn xuất, backup và test đã được xem xét.
-- [ ] Có negative tests ngăn lộ field và positive tests bảo đảm chức năng còn dùng được.
-- [ ] Có test schema drift: thêm field vào entity không tự mở rộng response.
-- [ ] Có quy trình review khi role, policy, purpose, data category hoặc endpoint thay đổi.
-- [ ] Khi phát hiện lộ field, đã kiểm tra các bản sao và quyền thực tế thay vì chỉ sửa UI.
+- [ ] Inventoried schemas, fields, APIs, files, logs, caches, search, events, and exports.
+- [ ] Assigned data owners, purposes, and categories/labels for sensitive fields.
+- [ ] Separated row-level, field-level, and action-level authorization.
+- [ ] Derived permissions from trusted identity/sources, not raw caller-supplied role/purpose/tenant.
+- [ ] Defined explicit **allowed fields** per use case, with new fields excluded by default.
+- [ ] Evaluated whether fields can avoid being **collected or stored** from the outset.
+- [ ] Used dedicated SQL projections/DTOs instead of serializing full entities where possible.
+- [ ] Did not rely solely on hiding fields in the frontend or scattered annotations.
+- [ ] Enforced field and resource scope in nested JSON/GraphQL resolvers.
+- [ ] Constrained dynamic field selection by contract and policy.
+- [ ] Used status, operations, or aggregates instead of returning raw fields when originals are unneeded.
+- [ ] Evaluated masking, redaction, and pseudonymization for linkability and purpose.
+- [ ] Ensured API errors, headers, pagination, and logs/traces do not expose forbidden fields.
+- [ ] Ensured caches, CDNs, search, autocomplete, and previews respect permissions and invalidation.
+- [ ] Ensured events/queues/DLQs do not carry full entities outside approved purposes.
+- [ ] Enforced field allowlists, derived labels, recipients, and TTLs on CSV/PDF/XLSX exports.
+- [ ] Recorded data lineage covering sources, field selection transformations, and key copy destinations.
+- [ ] Addressed retention/deletion for source data, derived copies, backups, and test environments.
+- [ ] Included negative tests preventing field leakage and positive tests ensuring usability.
+- [ ] Included schema drift tests ensuring adding entity fields does not auto-expand responses.
+- [ ] Established a review process when roles, policies, purposes, data categories, or endpoints change.
+- [ ] Investigated actual copies and effective permissions rather than only patching the UI upon leak discovery.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Chỉ cung cấp field cần dùng** là thực hành tối thiểu hóa truy cập ở độ hạt của từng thuộc tính. Nó trả lời: **người này đang làm công việc gì, được phép thao tác với bản ghi nào, và cần nhận đúng những trường nào để hoàn thành công việc đó?** Tập field đúng phải được xác định từ purpose, role/assignment, nhãn dữ liệu và hành động; backend thực thi trước khi dữ liệu rời phạm vi tin cậy.
+**Providing only required fields** is the practice of access minimization at the granularity of individual attributes. It answers: **What job is this person doing, which records may they operate on, and which exact fields do they need to complete that job?** The right field set must be determined from purpose, role/assignment, data labels, and action; the backend enforces it before data leaves the trust boundary.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, hãy kết hợp **inventory và classification → purpose–field contract → row scope + field allowlist → DTO/SQL projection → masking/aggregation khi cần → kiểm soát API, export, event, cache và log → retention/xóa, bản sao và kiểm thử**. Thành công là **đủ thông tin cho nhiệm vụ được phép nhưng không tạo thêm cơ hội tiếp cận dữ liệu ngoài mục đích**.
+In `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, combine **inventory and classification → purpose–field contract → row scope + field allowlist → DTO/SQL projection → masking/aggregation when needed → controls across API, export, event, cache, and log → retention/deletion, copies, and testing**. Success means **providing enough information for authorized tasks without creating opportunities to access data beyond the intended purpose**.
 
-**Tài liệu tham khảo định hướng:** OWASP API Security Top 10 (đặc biệt rủi ro Broken Object Level Authorization và Broken Object Property Level Authorization); OWASP Authorization Cheat Sheet, REST Security Cheat Sheet và Logging Cheat Sheet; NIST SP 800-53 về least privilege và access control; NIST Privacy Framework về data minimization; tài liệu chính thức Spring Security, Spring Data JPA và nền tảng GraphQL/DB đang dùng để kiểm chứng semantics authorization và projection. Các code, ma trận và schema trong bài dùng cho học tập, không thay thế chính sách, thiết kế bảo mật hay nghĩa vụ áp dụng của hệ thống thực tế.
+**Reference Guidance:** OWASP API Security Top 10 (especially Broken Object Level Authorization and Broken Object Property Level Authorization); OWASP Authorization Cheat Sheet, REST Security Cheat Sheet, and Logging Cheat Sheet; NIST SP 800-53 on least privilege and access control; NIST Privacy Framework on data minimization; official documentation of Spring Security, Spring Data JPA, and the GraphQL/DB platforms in use to verify authorization and projection semantics. Code snippets, matrices, and schemas in this lesson are for educational purposes and do not replace policies, security designs, or applicable obligations of a real system.

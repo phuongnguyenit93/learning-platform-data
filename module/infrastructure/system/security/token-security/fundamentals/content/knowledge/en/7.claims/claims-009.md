@@ -1,42 +1,42 @@
-# Client ID và authorized party
+# Client ID and Authorized Party
 
-Trong một hệ thống bán hàng, ứng dụng `shop-web` đưa người dùng tới OpenID Provider để đăng nhập, nhận ID token và access token, rồi gọi API `orders-api`. Các token có thể xuất hiện những trường `client_id`, `azp`, `aud` và `sub`. Tất cả đều trông như định danh, nhưng **chúng chỉ những bên khác nhau và phục vụ các phép kiểm khác nhau**.
+In a retail system, the `shop-web` application sends users to an OpenID Provider to log in, receives an ID token and an access token, and then calls the `orders-api` API. The tokens may contain fields such as `client_id`, `azp`, `aud`, and `sub`. All of them look like identifiers, yet **they refer to different parties and serve different checks**.
 
-- `client_id` xác định **OAuth client**, tức ứng dụng đã đăng ký với Authorization Server.
-- `azp` (*authorized party*) trong **OIDC ID token** xác định **client được phát hành ID token**.
-- `aud` xác định **bên nhận token**: với ID token thường là OIDC Client, với access token thường là Resource Server (API).
-- `sub` xác định **chủ thể mà token đề cập**: có thể là người dùng hoặc service principal, tùy loại token/grant.
-- `scope` mô tả **phạm vi ủy quyền**, nhưng API vẫn phải kiểm quyền cụ thể trên tài nguyên.
+- `client_id` identifies the **OAuth client**, i.e., the application registered with the Authorization Server.
+- `azp` (*authorized party*) in an **OIDC ID token** identifies **the client to which the ID token was issued**.
+- `aud` identifies the **token recipient**: for ID tokens this is typically the OIDC Client, while for access tokens it is typically the Resource Server (API).
+- `sub` identifies the **subject the token refers to**: this may be a human user or a service principal, depending on token type/grant.
+- `scope` describes the **authorization scope**, yet the API must still verify specific permissions on resources.
 
-Đặc biệt, **client ID hoặc authorized party khớp không có nghĩa request được phép**. Bên nhận còn phải xác minh token đúng issuer, đúng mục đích, còn hiệu lực, có audience phù hợp và đáp ứng chính sách cấp quyền.
+Notably, **a matching client ID or authorized party does not mean the request is permitted**. The recipient must still verify that the token comes from the right issuer, has the right purpose, is unexpired, has the right audience, and satisfies authorization policy.
 
-Bài thuộc chương **Claims** trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, liên hệ các trường trên với phát hành và xác minh JWT/opaque access token, access/refresh token, OAuth 2.0/OpenID Connect, scope, audience, thu hồi và nguy cơ token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Claims** chapter in the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, connecting these fields to issuing and verifying JWT/opaque access tokens, access/refresh tokens, OAuth 2.0/OpenID Connect, scope, audience, revocation, and the risks of stolen or replayed tokens.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích client ID được cấp khi nào, ai quản lý, và vì sao client ID không phải bí mật.
-2. Diễn giải `azp` đúng theo OIDC, đặc biệt khi ID token có nhiều audience.
-3. Phân biệt `client_id`, `azp`, `aud`, `sub`, `iss`, `scope` và actor trong cơ chế ủy quyền.
-4. Thiết kế phép kiểm ID token tại OIDC Client và access token tại Resource Server.
-5. Xây dựng chính sách cho phép hoặc hạn chế client sau khi xác minh token mà không bỏ qua quyền người dùng, tenant và đối tượng dữ liệu.
-6. Phân tích token substitution, client impersonation, nhầm audience và bearer token replay.
+1. Explain when a client ID is issued, who manages it, and why a client ID is not a secret.
+2. Interpret `azp` accurately per OIDC, especially when an ID token has multiple audiences.
+3. Distinguish `client_id`, `azp`, `aud`, `sub`, `iss`, `scope`, and actor in authorization mechanisms.
+4. Design ID token checks at the OIDC Client and access token checks at the Resource Server.
+5. Build policies allowing or restricting clients after verifying tokens without bypassing user, tenant, and data-object permissions.
+6. Analyze token substitution, client impersonation, audience confusion, and bearer token replay.
 
-## 2. Mỗi định danh thuộc một vai trò
+## 2. Each Identifier Belongs to a Distinct Role
 
-Một luồng OAuth 2.0/OIDC có những thành phần:
+An OAuth 2.0/OIDC flow involves these components:
 
-| Vai trò | Ví dụ | Chức năng |
+| Role | Example | Function |
 |---|---|---|
-| **End User / Resource Owner** | `user-742` | Người đăng nhập hoặc chủ tài nguyên tùy grant và hệ thống. |
-| **OAuth Client** | `shop-web` | Ứng dụng yêu cầu token và có `client_id` đã đăng ký. |
-| **Authorization Server (AS)** | `https://login.example.com` | Xử lý grant, cấp access token và có thể cấp refresh token. |
-| **OpenID Provider (OP)** | `https://login.example.com` | Bên xác thực theo OIDC và phát hành ID token cho client; thường kiêm AS. |
-| **Resource Server** | `orders-api` | Bảo vệ API, xác minh access token và quyết định cấp quyền cho request. |
-| **Dịch vụ gọi API** | `inventory-worker` | Có thể là OAuth client riêng, dùng grant cho ứng dụng/dịch vụ. |
+| **End User / Resource Owner** | `user-742` | The logging-in user or resource owner depending on grant and system. |
+| **OAuth Client** | `shop-web` | The application requesting tokens with a registered `client_id`. |
+| **Authorization Server (AS)** | `https://login.example.com` | Processes grants, issues access tokens, and may issue refresh tokens. |
+| **OpenID Provider (OP)** | `https://login.example.com` | Authenticates users under OIDC and issues ID tokens to clients; often doubles as the AS. |
+| **Resource Server** | `orders-api` | Protects APIs, verifies access tokens, and decides request authorization. |
+| **API-calling service** | `inventory-worker` | May be a separate OAuth client using an application/service grant. |
 
-Ví dụ năm định danh riêng:
+Example of five separate identifiers:
 
 ~~~text
 issuer         https://login.example.com
@@ -46,13 +46,13 @@ API audience   orders-api
 tenant         tenant-beta
 ~~~
 
-`client_id=shop-web` không trả lời người dùng đang đăng nhập là ai, tenant nào có quyền, và chắc chắn cũng không chứng minh máy đang gửi bearer token hiện tại là thiết bị của `shop-web`.
+`client_id=shop-web` does not answer who the logged-in user is, which tenant has access, and certainly does not prove the machine currently sending the bearer token is an instance of `shop-web`.
 
-## 3. `client_id` là gì?
+## 3. What Is `client_id`?
 
-**OAuth Client Identifier** (`client_id`) là định danh AS cấp cho client khi đăng ký. AS sử dụng nó để tìm cấu hình và áp dụng chính sách cho ứng dụng, ví dụ redirect URI hợp lệ, các grant được cho phép, yêu cầu xác thực client, scope, quyền truy cập từng audience.
+An **OAuth Client Identifier** (`client_id`) is an identifier assigned by the AS to a client upon registration. The AS uses it to look up configuration and enforce policies for the application, such as valid redirect URIs, permitted grants, client authentication requirements, scopes, and audience access rights.
 
-Yêu cầu authorize minh họa:
+Illustrative authorization request:
 
 ~~~http
 GET /authorize?response_type=code&
@@ -65,46 +65,46 @@ GET /authorize?response_type=code&
 Host: login.example.com
 ~~~
 
-Request trên được xuống dòng cho dễ đọc; trong thực tế phải mã hóa thành URL hợp lệ và dùng HTTPS. **AS không cấp token chỉ vì request tự khai `client_id`**. Nó còn phải xác minh redirect URI, code/PKCE, trạng thái người dùng và các điều kiện của grant. Với confidential client, token endpoint còn áp dụng client authentication khi phù hợp.
+The request above is wrapped across lines for readability; in practice it must be properly URL-encoded on one line over HTTPS. **The AS does not issue a token merely because a request declares `client_id`**. It must still verify the redirect URI, code/PKCE, user state, and grant conditions. For confidential clients, the token endpoint also applies client authentication where appropriate.
 
-### 3.1. Client ID không phải mật khẩu
+### 3.1. A Client ID Is Not a Password
 
-| Thành phần | Có bí mật không? | Dùng làm gì? |
+| Component | Is It Secret? | What Is It Used For? |
 |---|---|---|
-| `client_id` | **Không**; thường có thể công khai | Định danh ứng dụng với AS và trong metadata token. |
-| `client_secret` | **Có** nếu được cấp cho confidential client | Một cách xác thực client tại token endpoint, theo phương thức được cấu hình. |
-| `code_verifier` trong PKCE | Cần bảo vệ trong một lần thực hiện luồng | Ràng buộc đổi authorization code với bên đã khởi tạo luồng. |
-| Access token dạng bearer | **Có**; ai cầm token có thể thử dùng nó | Trình token tới Resource Server theo audience/scope/quyền. |
-| Refresh token | **Có**, thường cần bảo vệ nghiêm ngặt | Xin access token mới tại AS, không dùng tại API nghiệp vụ. |
+| `client_id` | **No**; often public | Identifies the application to the AS and in token metadata. |
+| `client_secret` | **Yes** if issued to a confidential client | One way to authenticate a client at the token endpoint, per configured method. |
+| `code_verifier` in PKCE | Must be protected for a single flow execution | Binds authorization code exchange to the party that initiated the flow. |
+| Bearer access token | **Yes**; anyone holding it can try to use it | Presented to the Resource Server per audience/scope/permissions. |
+| Refresh token | **Yes**; usually requires strict protection | Requests new access tokens at the AS; never sent to business APIs. |
 
-Một SPA hoặc mobile application là **public client**: không thể coi bí mật nhúng trong mã phát cho người dùng là secret đáng tin. Với **confidential client** chạy tại backend, AS có thể yêu cầu `client_secret`, `private_key_jwt` hoặc mTLS. Cả hai loại vẫn có `client_id`.
+An SPA or mobile application is a **public client**: secrets embedded in code distributed to users cannot be treated as trustworthy secrets. For a **confidential client** running on a backend, the AS may require `client_secret`, `private_key_jwt`, or mTLS. Both client types still have a `client_id`.
 
-**Client authentication** chứng minh caller của token endpoint phù hợp client đã đăng ký; `client_id` đơn lẻ chỉ là tên đăng ký. Không dùng `X-Client-Id: shop-web` do người gọi API tự gửi như chứng cứ xác thực.
+**Client authentication** proves the token endpoint caller matches the registered client; `client_id` alone is only a registration name. Never treat an API caller-supplied `X-Client-Id: shop-web` header as authentication evidence.
 
-### 3.2. Client ID phụ thuộc issuer
+### 3.2. Client IDs Are Scoped to an Issuer
 
-Hai Authorization Server có thể cùng có client tên `shop-web`, nhưng đó là hai bản đăng ký riêng biệt:
+Two Authorization Servers can both have a client named `shop-web`, yet those are two separate registrations:
 
 ~~~text
 https://login.example.com       + shop-web
 https://login.partner.example    + shop-web
 ~~~
 
-Chính sách nên xét **cặp (issuer, client_id)**, đặc biệt trong hệ thống liên kết nhiều nhà cung cấp danh tính. Một client ID giống nhau không đồng nghĩa quyền giống nhau. Hãy so sánh giá trị theo quy ước định danh của issuer, không tự chuyển chữ hoa/thường hoặc chuẩn hóa thiếu căn cứ.
+Policies should consider the **(issuer, client_id) pair**, especially in systems federating multiple identity providers. Identical client IDs do not imply identical privileges. Compare values according to the issuer's identifier rules rather than arbitrarily lowercasing or normalizing without justification.
 
-### 3.3. Client ID trong các grant
+### 3.3. Client IDs Across Grants
 
-- **Authorization Code + PKCE:** client đổi code được cấp trong luồng có người dùng; token có thể đại diện cho quyền được ủy quyền thay mặt người dùng.
-- **Client Credentials:** token được cấp theo quyền của chính ứng dụng/dịch vụ, có thể không có end user.
-- **Refresh Token Grant:** client trình refresh token cho AS để xin access token mới; quá trình này không nhất thiết yêu cầu người dùng đăng nhập lại.
+- **Authorization Code + PKCE:** the client exchanges a code issued in a user flow; the token may represent delegated authority on behalf of the user.
+- **Client Credentials:** the token is issued under the application/service's own authority, potentially with no end user.
+- **Refresh Token Grant:** the client presents a refresh token to the AS to obtain a new access token; this process does not necessarily require the user to log in again.
 
-Vì thế, cùng claim `client_id` có thể xuất hiện trong token của người dùng hoặc của service. **Không suy ra `sub` chắc chắn là user chỉ từ client ID.**
+Therefore, the same `client_id` claim can appear in either user tokens or service tokens. **Never infer that `sub` is definitely a human user solely from the client ID.**
 
-## 4. `azp`: authorized party trong OIDC
+## 4. `azp`: Authorized Party in OIDC
 
-Trong **OpenID Connect Core**, claim `azp` (*Authorized Party*) trong **ID token** mô tả **client mà ID token được phát hành cho**. Nó là định danh OAuth 2.0 client, thường chính là `client_id` của OIDC Client nhận token.
+In **OpenID Connect Core**, the `azp` (*Authorized Party*) claim in an **ID token** describes **the client to which the ID token was issued**. It is an OAuth 2.0 client identifier, typically the `client_id` of the OIDC Client receiving the token.
 
-Ví dụ ID token:
+ID token example:
 
 ~~~json
 {
@@ -117,24 +117,24 @@ Ví dụ ID token:
 }
 ~~~
 
-- `iss` là OP phát hành.
-- `sub` là chủ thể xác thực.
-- `aud` cho biết ID token hướng tới OIDC Client nào.
-- `azp` khi hiện diện định danh authorized party được cấp ID token.
+- `iss` is the issuing OP.
+- `sub` is the authenticated subject.
+- `aud` indicates which OIDC Client the ID token is intended for.
+- `azp`, when present, identifies the authorized party to which the ID token was issued.
 
-**`azp` không phải role, không phải scope, không phải bằng chứng client đã được phép thực hiện giao dịch và không biến ID token thành access token của API.**
+**`azp` is not a role, not a scope, not proof the client is authorized to perform a business transaction, and does not turn an ID token into an API access token.**
 
-### 4.1. ID token chỉ có một audience
+### 4.1. ID Token with a Single Audience
 
-Một ID token có `aud=shop-web` nhưng **không có `azp`** có thể vẫn hợp lệ nếu các điều kiện OIDC khác đúng. Không được viết validator giả định mọi ID token đều bắt buộc có `azp`.
+An ID token with `aud=shop-web` and **no `azp`** can still be valid if all other OIDC conditions hold. Do not write a validator that assumes every ID token must contain `azp`.
 
-Khi `azp` có hiện diện, client nên kiểm giá trị là **client ID của mình**. Nếu `aud=shop-web` nhưng `azp=another-client` thì cần coi là không khớp bên nhận và từ chối theo chính sách xác minh ID token.
+When `azp` is present, the client should verify its value equals **its own client ID**. If `aud=shop-web` yet `azp=another-client`, treat it as a recipient mismatch and reject per your ID token validation policy.
 
-### 4.2. ID token có nhiều audience
+### 4.2. ID Token with Multiple Audiences
 
-OIDC cho phép ID token có `aud` chứa nhiều giá trị. Trong trường hợp đó, OIDC Core **khuyến nghị (SHOULD)** có `azp`; OIDC Client cũng **nên kiểm** có `azp` và kiểm nó khớp client ID khi hiện diện.
+OIDC allows an ID token's `aud` to contain multiple values. In that case, OIDC Core **recommends (`SHOULD`)** including `azp`; the OIDC Client **should also check** that `azp` is present and matches its client ID when present.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -147,32 +147,32 @@ Ví dụ:
 }
 ~~~
 
-Đối với `shop-web`, có thể đạt phần kiểm audience/authorized party nếu chữ ký, issuer và các điều kiện khác đều hợp lệ. `partner-web` **không nên sử dụng token này như ID token của nó**, vì `azp` không khớp client ID của `partner-web` dù nó cũng nằm trong `aud`.
+For `shop-web`, the audience/authorized party check can pass if signature, issuer, and other conditions are valid. `partner-web` **should not accept this token as its own ID token**, because `azp` does not match `partner-web`'s client ID even though it appears in `aud`.
 
-Nếu ID token đa audience thiếu `azp`, ứng dụng áp dụng quy tắc OIDC và chính sách an ninh đã thống nhất. Một **chính sách chặt** thường chọn từ chối khi thiếu `azp` với token đa audience. Cần phân biệt **SHOULD** trong đặc tả với **MUST**; không mô tả quy tắc khuyến nghị như yêu cầu bắt buộc toàn cầu.
+If a multi-audience ID token omits `azp`, the application applies OIDC rules and its agreed security policy. A **strict policy** typically chooses to reject multi-audience tokens missing `azp`. Distinguish **`SHOULD`** in the specification from **`MUST`**; do not describe a recommended rule as a universal mandatory requirement.
 
-### 4.3. `azp` có thể xuất hiện trong access token, nhưng phải xét profile
+### 4.3. `azp` May Appear in Access Tokens, Subject to Profile
 
-Một số nhà cung cấp danh tính đưa `azp` vào JWT **access token** để biểu diễn một khái niệm client. Tuy nhiên, **ngữ nghĩa chuẩn được trình bày ở trên dành cho OIDC ID token**. OAuth 2.0 không mặc định mọi access token có `azp` với ý nghĩa thống nhất.
+Some identity providers place `azp` into JWT **access tokens** to represent a client concept. However, **the standard semantics described above apply to OIDC ID tokens**. OAuth 2.0 does not mandate that every access token contain `azp` with uniform meaning.
 
-Nếu Resource Server muốn sử dụng `azp` trong access token, cần hợp đồng rõ ràng với issuer: token profile nào, trường này chỉ client nào, có thể khác `client_id` không, và validator sẽ kiểm ra sao. **Không viết logic fallback tự động lấy `azp` thay `client_id` cho mọi issuer.**
+If a Resource Server wishes to use `azp` in access tokens, a clear contract with the issuer is required: which token profile, which client this field denotes, whether it can differ from `client_id`, and how validators check it. **Do not write fallback logic automatically treating `azp` as `client_id` across all issuers.**
 
-## 5. So sánh các claim liên quan
+## 5. Comparing Related Claims
 
-| Trường | Câu hỏi trả lời | Điều không được suy ra |
+| Field | Question Answered | What Must Not Be Inferred |
 |---|---|---|
-| `iss` | Ai phát hành token? | Khớp chuỗi issuer không đủ; còn phải xác minh token bằng khóa/metadata đáng tin. |
-| `sub` | Token nói về chủ thể nào? | Chủ thể luôn là người dùng hoặc có quyền trên mọi tenant. |
-| `aud` | Bên nào được nhận token? | Audience đúng là đủ permission nghiệp vụ. |
-| `client_id` | OAuth client nào gắn với việc xin/cấp token theo profile? | Người gửi bearer token hiện tại chắc chắn là client đó. |
-| `azp` | Trong OIDC ID token, client được phát hành token là ai? | API có thể chấp nhận ID token, hoặc chủ thể có quyền admin. |
-| `scope` | Những phạm vi nào được cấp? | Có quyền trên mọi đối tượng dữ liệu hoặc tổ chức. |
-| `iat` | Token được phát hành lúc nào? | Người dùng vừa xác thực/MFA vào lúc đó. |
-| `exp` | Token hết hạn khi nào? | Token chưa từng bị thu hồi trước hạn. |
-| `auth_time` | OP xác thực người dùng lúc nào? | Phương thức xác thực chắc chắn đủ mạnh nếu không kiểm policy. |
-| `act` | Actor trong token exchange/delegation theo profile là ai? | Đồng nghĩa với `azp` hoặc `client_id`. |
+| `iss` | Who issued the token? | Matching issuer string is insufficient; must still verify token with trusted keys/metadata. |
+| `sub` | Which subject does the token describe? | That the subject is always a human user or has rights across all tenants. |
+| `aud` | Which party is intended to receive the token? | That a valid audience provides sufficient business permissions. |
+| `client_id` | Which OAuth client is associated with requesting/issuing the token per profile? | That the current bearer token sender is definitely that client. |
+| `azp` | In an OIDC ID token, which client was the token issued to? | That an API can accept an ID token, or that the subject has admin rights. |
+| `scope` | Which scopes were granted? | Access to all data objects or organizations. |
+| `iat` | When was the token issued? | That the user just authenticated/performed MFA at that instant. |
+| `exp` | When does the token expire? | That the token was never revoked prior to expiry. |
+| `auth_time` | When did the OP authenticate the user? | That the authentication method was necessarily strong enough without checking policy. |
+| `act` | Who is the actor in token exchange/delegation per profile? | Synonymous with `azp` or `client_id`. |
 
-Ví dụ khi AS cấp access token thay mặt người dùng:
+Example when the AS issues an access token on behalf of a user:
 
 ~~~text
 iss       https://login.example.com
@@ -182,15 +182,15 @@ aud       orders-api
 scope     orders:read
 ~~~
 
-Ở đây `sub` là người dùng, `client_id` là ứng dụng, `aud` là API. Nếu AS cấp theo **client credentials**, principal có thể là `inventory-worker` và `sub` có thể đại diện cho chính client theo profile, không có người dùng nào trực tiếp tham gia.
+Here `sub` is the user, `client_id` is the application, and `aud` is the API. If the AS issues via **client credentials**, the principal may be `inventory-worker` and `sub` may represent the client itself per profile, with no human user directly involved.
 
-**Không trộn khái niệm authorized party của ID token với authorization của Resource Server.** Một client được cấp token không có nghĩa token cho phép mọi hành động.
+**Do not conflate an ID token's authorized party with Resource Server authorization.** A client being issued a token does not mean the token permits all actions.
 
-## 6. ID token và access token của cùng một lần đăng nhập
+## 6. ID Token and Access Token from the Same Login
 
-### 6.1. ID token gửi cho OIDC Client
+### 6.1. ID Token Sent to the OIDC Client
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -204,11 +204,11 @@ Payload minh họa:
 }
 ~~~
 
-**Bên nhận:** `shop-web`. Client cần kiểm issuer, chữ ký/thuật toán, audience, authorized party khi có, thời gian và các điều kiện OIDC theo luồng như `nonce`.
+**Recipient:** `shop-web`. The client must check issuer, signature/algorithm, audience, authorized party if present, timestamps, and flow-specific OIDC conditions such as `nonce`.
 
-### 6.2. JWT access token gửi cho Resource Server
+### 6.2. JWT Access Token Sent to the Resource Server
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -224,13 +224,13 @@ Payload minh họa:
 }
 ~~~
 
-**Bên nhận:** `orders-api`. API kiểm access token đúng profile, nguồn phát hành, chữ ký, audience, thời hạn, scope, quyền trên bản ghi và tenant. `client_id` có thể bổ sung chính sách client allowlist nếu ứng dụng cần.
+**Recipient:** `orders-api`. The API checks that it is an access token matching the profile, issuer, signature, audience, lifetime, scope, record permissions, and tenant. `client_id` can support an additional client allowlist policy if the application needs one.
 
-**RFC 9068** định nghĩa JWT Profile for OAuth 2.0 Access Tokens, bao gồm claim `client_id` theo yêu cầu của profile. Nhưng JWT access token **không theo RFC 9068** hoặc token riêng của provider có thể có quy ước khác; chỉ xác minh dựa trên hợp đồng profile và issuer đã chọn.
+**RFC 9068** defines the JWT Profile for OAuth 2.0 Access Tokens, including the `client_id` claim per profile requirements. However, non-RFC-9068 JWT access tokens or provider-specific tokens may follow different conventions; verify strictly based on the selected profile and issuer contract.
 
-### 6.3. Opaque access token và introspection
+### 6.3. Opaque Access Tokens and Introspection
 
-Nếu access token là opaque, Resource Server thường hỏi AS thông qua OAuth 2.0 Token Introspection:
+If the access token is opaque, the Resource Server typically queries the AS via OAuth 2.0 Token Introspection:
 
 ~~~json
 {
@@ -244,44 +244,44 @@ Nếu access token là opaque, Resource Server thường hỏi AS thông qua OAu
 }
 ~~~
 
-`client_id` trong RFC 7662 là metadata có thể được trả về, xác định client đã yêu cầu token. Không phải mọi phản hồi introspection đều có tất cả các trường ngoài `active`. API phải tin đúng endpoint AS, bảo vệ TLS, xác thực bên gọi introspection theo chính sách và kiểm audience/scope/trạng thái cần thiết.
+`client_id` in RFC 7662 is metadata that may be returned, identifying the client that requested the token. Not every introspection response contains all fields beyond `active`. The API must trust the exact AS endpoint, enforce TLS, authenticate the introspection caller per policy, and check required audience/scope/state.
 
-### 6.4. Refresh token có vai trò khác
+### 6.4. Refresh Tokens Serve a Different Role
 
-Refresh token gửi từ client tới **token endpoint của Authorization Server** để đổi lấy access token mới. Nó không được gửi tới `orders-api`, dù token ở dạng JWT hay opaque. AS phải kiểm refresh token thuộc grant/client phù hợp, còn hiệu lực và chưa bị revoke hoặc reuse ngoài chính sách rotation.
+Refresh tokens are sent from the client to the **Authorization Server's token endpoint** to exchange for new access tokens. They must not be sent to `orders-api`, whether formatted as JWT or opaque. The AS must verify that the refresh token belongs to the proper grant/client, is still valid, and has not been revoked or reused outside rotation policies.
 
-## 7. Sơ đồ luồng tin cậy và trách nhiệm xác minh
+## 7. Trust Flow Diagram and Verification Responsibilities
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as OIDC Client (shop-web)
     participant AS as OP / Authorization Server
     participant API as Resource Server (orders-api)
-    U->>C: Chọn đăng nhập
+    U->>C: Choose sign in
     C->>AS: Authorization request + client_id + PKCE + state
-    AS->>AS: Kiểm client registration và xác thực người dùng
+    AS->>AS: Validate client registration and authenticate user
     AS-->>C: Authorization code
-    C->>AS: Đổi code + code_verifier (+ client auth nếu cần)
-    AS-->>C: ID token + access token (+ refresh token nếu có)
-    C->>C: Xác minh ID token: iss, aud, azp nếu có, exp, nonce...
+    C->>AS: Exchange code + code_verifier (+ client auth if needed)
+    AS-->>C: ID token + access token (+ refresh token if any)
+    C->>C: Verify ID token: iss, aud, azp if present, exp, nonce...
     C->>API: Bearer access token
-    API->>API: Xác minh access token: iss, aud, exp, scope
-    API->>API: Kiểm client policy nếu cần, quyền user/tenant/resource
-    API-->>C: Chấp nhận hoặc từ chối
+    API->>API: Verify access token: iss, aud, exp, scope
+    API->>API: Check client policy if needed, plus user/tenant/resource rights
+    API-->>C: Allow or deny
 ~~~
 
-Từ sơ đồ:
+From the diagram:
 
-1. **AS/OP** biết client đăng ký và xác định token được cấp cho đối tượng nào.
-2. **OIDC Client** xác minh ID token cho chính mình, đặc biệt `aud` và `azp` theo OIDC.
-3. **Resource Server** xác minh **access token** cho API mình, không dùng ID token làm bằng chứng quyền.
-4. Bên nào cầm một bản sao **bearer token** có thể cố gửi lại; `client_id` và `azp` không tự ràng buộc bên gửi.
+1. **AS/OP** knows the registered client and determines who each token is issued to.
+2. **OIDC Client** verifies the ID token for itself, especially `aud` and `azp` per OIDC.
+3. **Resource Server** verifies the **access token** for its API, never using an ID token as permission evidence.
+4. Anyone holding a copy of a **bearer token** can try to resend it; `client_id` and `azp` do not bind the sender by themselves.
 
-## 8. Kiểm ID token: audience và authorized party
+## 8. Validating ID Tokens: Audience and Authorized Party
 
-Pseudocode sau thể hiện **một chính sách xác minh OIDC chặt**. Đây là mô hình, không phải thư viện đầy đủ:
+The pseudocode below expresses a **strict OIDC verification policy**. It is a model, not a complete library:
 
 ~~~text
 function validateIdToken(token, issuer, ownClientId, expectedNonce):
@@ -298,7 +298,7 @@ function validateIdToken(token, issuer, ownClientId, expectedNonce):
         reject
 
     if claims.aud contains multiple values AND claims.azp is missing:
-        reject  # lựa chọn chính sách chặt, phù hợp khuyến nghị OIDC
+        reject  # strict policy choice, aligned with OIDC recommendation
 
     if claims.azp is present AND claims.azp != ownClientId:
         reject
@@ -313,13 +313,13 @@ function validateIdToken(token, issuer, ownClientId, expectedNonce):
     return trustedIdentityContext
 ~~~
 
-Các kiểm tra như `nonce`, `auth_time`, `acr`, `at_hash`/`c_hash` và chi tiết xử lý token phản hồi phụ thuộc luồng, response type và yêu cầu OIDC; dùng thư viện OIDC uy tín. **Không đủ chỉ Base64URL-decode JWT rồi thấy `azp` khớp**: kẻ tấn công có thể tự viết JSON giả nếu validator không kiểm chữ ký/issuer.
+Checks such as `nonce`, `auth_time`, `acr`, `at_hash`/`c_hash`, and response-token handling details depend on the flow, response type, and OIDC requirements; use a reputable OIDC library. **Base64URL-decoding the JWT and seeing `azp` match is never enough**: an attacker can fabricate JSON if the validator skips signature/issuer checks.
 
-**Điểm tinh tế:** OIDC cho phép token một audience không chứa `azp`. Với token có nhiều audience, đặc tả dùng quy tắc **SHOULD** cho `azp`, nên ví dụ trên là **chính sách strict của ứng dụng**, không phải phát biểu rằng mọi IdP bắt buộc luôn phát `azp` trong mọi token.
+**Subtle point:** OIDC permits single-audience tokens without `azp`. For multi-audience tokens, the specification uses **`SHOULD`** for `azp`, so the example above is a **strict application policy**, not a statement that every IdP must always emit `azp` in all tokens.
 
-## 9. Resource Server kiểm `client_id` thế nào?
+## 9. How Does a Resource Server Check `client_id`?
 
-API có thể thiết lập chính sách chỉ cho token được cấp cho những client cụ thể thực hiện một hành động, ví dụ:
+An API can enforce a policy allowing only tokens issued to specific clients to perform an action, e.g.:
 
 ~~~yaml
 resourceServer:
@@ -339,15 +339,15 @@ routes:
     requiredChecks: [servicePolicy, tenantPolicy]
 ~~~
 
-Đây là **mẫu chính sách minh họa**, không phải cấu hình có thể nạp nguyên vẹn vào Spring Security. Nếu API dùng client allowlist, các bước cần thiết:
+This is an **illustrative policy template**, not configuration loadable verbatim into Spring Security. If an API uses a client allowlist, required steps are:
 
-1. Xác minh access token trước: đúng issuer/khóa hoặc introspection, audience, token purpose, expiry và profile.
-2. Lấy `client_id` từ **claims/metadata đã xác minh**, không lấy từ header `X-Client-Id` do caller tự đặt.
-3. So với allowlist **gắn với issuer và policy đã cấu hình**.
-4. Kiểm scope, role, tenant, quyền trên tài nguyên và mọi điều kiện nghiệp vụ.
-5. Nếu muốn xác minh **caller hiện tại** có nắm khóa của client, dùng sender-constrained token như DPoP/mTLS với proof được kiểm đúng, không dựa vào chuỗi `client_id`.
+1. Verify the access token first: valid issuer/keys or introspection, audience, token purpose, expiry, and profile.
+2. Read `client_id` from **verified claims/metadata**, never from a caller-supplied `X-Client-Id` header.
+3. Compare against an allowlist **bound to the configured issuer and policy**.
+4. Check scope, role, tenant, resource permissions, and all business conditions.
+5. If you want to verify that **the current caller** holds the client's key, use sender-constrained tokens such as DPoP/mTLS with properly verified proof, rather than relying on the `client_id` string.
 
-### 9.1. Pseudocode kiểm một request
+### 9.1. Request Validation Pseudocode
 
 ~~~text
 function getOrder(request, orderId):
@@ -377,17 +377,17 @@ function getOrder(request, orderId):
     return 200 with allowed order fields
 ~~~
 
-Đoạn trên giả định đã có tenant context tin cậy và quyền truy cập thông qua policy. Cách lưu tenant trong token hay tra backend là chi tiết triển khai. `client_id` allowlist **chỉ là một điều kiện bổ sung**; endpoint công cộng có thể không cần allowlist riêng nếu đã có chính sách access token/quyền đầy đủ.
+This snippet assumes trusted tenant context and policy access checks are already in place. Whether tenant is stored in the token or looked up in the backend is an implementation detail. A `client_id` allowlist is **only an additional condition**; general endpoints may not need a separate allowlist if access token and permission policies are already complete.
 
-### 9.2. Dùng Spring Security đúng vai trò
+### 9.2. Using Spring Security in Its Proper Role
 
-Spring Security OAuth2 Resource Server có thể xác minh JWT hoặc dùng opaque token introspection. Nếu ứng dụng dùng JWT, thông tin `client_id` có thể đọc từ `Jwt` **sau khi decoder/validator đã kiểm**. Annotation kiểu `hasAuthority('SCOPE_orders:read')` chỉ kiểm scope đã ánh xạ, không kiểm `aud` nếu chưa cấu hình validator, cũng không tự kiểm ownership/tenant.
+Spring Security OAuth2 Resource Server can verify JWTs or perform opaque token introspection. When using JWTs, `client_id` can be read from the `Jwt` **after the decoder/validator has verified it**. Annotations like `hasAuthority('SCOPE_orders:read')` only check mapped scopes—they do not validate `aud` unless a validator is configured, nor do they automatically check ownership/tenant.
 
-Nên đặt policy về client ID và quyền bản ghi trong service hoặc authorization layer có thể tái sử dụng; không phân tán điều kiện client ID dưới các controller rồi bỏ sót đường batch/export.
+Keep client ID and record-permission policies in reusable service or authorization layers rather than scattering client ID checks across controllers and missing batch/export paths.
 
-## 10. Những tình huống nhiều client hoặc nhiều dịch vụ
+## 10. Multi-Client and Multi-Service Scenarios
 
-### 10.1. SPA trực tiếp gọi API
+### 10.1. SPA Calling an API Directly
 
 ~~~text
 OAuth client    shop-spa
@@ -397,7 +397,7 @@ access sub      user-742
 client_id       shop-spa
 ~~~
 
-Vì SPA là public client, `client_id=shop-spa` không chứng minh request HTTP hiện tại chắc chắn do code chính chủ gửi. Token bearer bị lộ có thể được bên khác trình lại. Resource Server vẫn cần xác minh token và permission thực tế.
+Because an SPA is a public client, `client_id=shop-spa` does not prove the current HTTP request truly came from authentic client code. A leaked bearer token can be replayed by someone else. The Resource Server still needs full token and permission checks.
 
 ### 10.2. Backend-for-Frontend
 
@@ -409,112 +409,112 @@ access sub      user-742
 client_id       shop-bff
 ~~~
 
-Người dùng dùng giao diện browser nhưng OAuth client thực tế có thể là **BFF server**. API thấy `client_id=shop-bff`, không nhất thiết thấy tên ứng dụng JavaScript. BFF có thể lưu token phía server và cấp session cookie cho browser theo chính sách của nó.
+Users interact with a browser UI, yet the actual OAuth client may be the **BFF server**. The API sees `client_id=shop-bff`, not necessarily the JavaScript app name. The BFF may store tokens server-side and issue session cookies to the browser per its policy.
 
-### 10.3. Client credentials
+### 10.3. Client Credentials
 
 ~~~text
 OAuth client    inventory-worker
 grant type      client_credentials
 access aud      orders-api
-access sub      inventory-worker  (theo profile minh họa)
+access sub      inventory-worker  (per illustrative profile)
 client_id       inventory-worker
 scope           orders:sync
 ~~~
 
-Không có end user được xác thực trong ví dụ này. Resource Server cần áp dụng **service principal permissions**, không gán role của một người dùng bằng cách suy diễn từ client ID.
+No end user is authenticated in this example. The Resource Server must apply **service principal permissions**, never assigning a human user's role by inferring from the client ID.
 
-### 10.4. Token exchange và actor
+### 10.4. Token Exchange and Actor
 
-Trong kiến trúc service A gọi service B **thay mặt người dùng**, Authorization Server có thể hỗ trợ OAuth 2.0 Token Exchange (RFC 8693). Token mới có thể có subject/actor và client ID theo profile.
+In an architecture where service A calls service B **on behalf of a user**, the Authorization Server may support OAuth 2.0 Token Exchange (RFC 8693). The new token may carry subject/actor and client ID per profile.
 
 ~~~text
 sub       user-742
 client_id service-a
-act       { sub: service-a }   # minh họa actor theo hợp đồng
+act       { sub: service-a }   # illustrative actor per contract
 aud       service-b-api
 scope     invoice:read
 ~~~
 
-**`act`, `azp` và `client_id` không phải ba tên thay thế nhau.** Actor phản ánh thực thể đang hành động trong ngữ cảnh delegated token theo chuẩn/hợp đồng; client ID mô tả client đã xin/cấp token; `azp` có ngữ nghĩa OIDC ID token. API B cần kiểm audience B, chuỗi ủy quyền phù hợp, scope và quyền trên dữ liệu.
+**`act`, `azp`, and `client_id` are not three interchangeable names.** Actor reflects the acting entity in a delegated token context per standard/contract; client ID describes the client that requested/received the token; `azp` carries OIDC ID token semantics. API B must check audience B, the proper delegation chain, scope, and data permissions.
 
-### 10.5. Nhiều issuer và tenant
+### 10.5. Multiple Issuers and Tenants
 
-Nếu hệ thống tin nhiều IdP, hai token cùng `client_id=shop-web` vẫn có thể thuộc hai client khác nhau. API phải kiểm `iss` và profile trước khi ánh xạ client ID sang chính sách. Trong ứng dụng nhiều tenant, **client ID không phải tenant ID**; quyền phải được kiểm theo cặp principal–tenant và tài nguyên thực tế.
+If a system trusts multiple IdPs, two tokens sharing `client_id=shop-web` can still belong to two distinct clients. The API must check `iss` and profile before mapping client IDs to policies. In multi-tenant apps, **client ID is not tenant ID**; permissions must be checked against the principal–tenant pair and the actual resource.
 
-### 10.6. Claim riêng của provider
+### 10.6. Provider-Specific Claims
 
-Có provider dùng `appid`, `cid`, `azp` hoặc tên claim riêng trong access token cho danh tính ứng dụng. Không có quy tắc chung “thiếu `client_id` thì cứ lấy `azp`”. Hãy ghi rõ **issuer, phiên bản token, profile, tên claim, ngữ nghĩa và bên dùng claim** trước khi triển khai.
+Some providers use `appid`, `cid`, `azp`, or custom claim names inside access tokens for application identity. There is no universal rule like "if `client_id` is missing, grab `azp`." Explicitly document **issuer, token version, profile, claim name, semantics, and consumer** before implementation.
 
-## 11. Lỗ hổng thường gặp khi hiểu sai các claim
+## 11. Common Vulnerabilities from Misunderstanding These Claims
 
-| Lỗi | Tác động | Phòng chống |
+| Mistake | Impact | Prevention |
 |---|---|---|
-| Coi `client_id` là bí mật | Caller khai tên của ứng dụng khác để giả danh | Dùng client authentication khi phù hợp; client ID đơn lẻ chỉ là định danh |
-| Tin `X-Client-Id` do client gửi | Request có thể giả ứng dụng đặc quyền | Chỉ tin metadata token xác minh hoặc nguồn nội bộ đã xác thực |
-| Chỉ decode JWT rồi tin claims | Kẻ tấn công tự đặt `client_id`/`azp`/`sub` | Xác minh chữ ký, issuer, khóa, thuật toán, thời gian và token profile |
-| Kiểm `client_id` nhưng bỏ `aud` | Token dành cho API khác bị chấp nhận | Kiểm audience chứa Resource Server hiện tại |
-| Nhận ID token như access token | Token có `azp` đúng nhưng không cấp quyền API | Tách ID-token validator và access-token validator |
-| Bỏ kiểm `azp` ở ID token đa audience | Nhầm client được phát hành token | Tuân quy tắc OIDC, dùng strict policy khi cần |
-| Coi `azp` là role/scope | Cấp quyền admin vì authorized party khớp | Áp quyền bằng access token và policy nghiệp vụ |
-| Coi `sub` luôn là user | Token client credentials bị cấp quyền người dùng | Phân biệt principal type, grant và token profile |
-| Chỉ check scope mà không check tài nguyên | IDOR/BOLA, rò dữ liệu tenant khác | Kiểm ownership/tenant tại service, truy vấn dữ liệu đúng phạm vi |
-| Client bị vô hiệu nhưng token cũ còn hạn | API vẫn chấp nhận JWT theo chữ ký/`exp` | TTL, kiểm trạng thái hoặc revocation khi yêu cầu |
-| Cho rằng `client_id` chống token replay | Attacker dùng lại bearer token bị lộ | Bảo vệ token, DPoP/mTLS khi cần, thu hồi và giám sát |
+| Treating `client_id` as a secret | Caller supplies another app's name to impersonate it | Use proper client authentication; client ID alone is only an identifier |
+| Trusting client-sent `X-Client-Id` | Request can impersonate a privileged application | Only trust verified token metadata or authenticated internal gateways |
+| Decoding JWT and trusting claims directly | Attacker sets arbitrary `client_id`/`azp`/`sub` | Verify signature, issuer, keys, algorithm, time, and token profile |
+| Checking `client_id` but skipping `aud` | Token intended for another API is accepted | Verify audience includes the current Resource Server |
+| Accepting ID tokens as access tokens | Token has matching `azp` yet grants no API access | Separate ID-token validators from access-token validators |
+| Skipping `azp` check on multi-audience ID tokens | Confusing which client was issued the token | Follow OIDC rules; apply strict policy when appropriate |
+| Treating `azp` as a role/scope | Granting admin rights because authorized party matched | Enforce privileges via access tokens and business policy |
+| Assuming `sub` is always a human user | Client credentials tokens receive human user permissions | Distinguish principal type, grant, and token profile |
+| Checking scope without checking resources | IDOR/BOLA, cross-tenant data leaks | Enforce ownership/tenant in services and scope data queries |
+| Client disabled while old token remains valid | API keeps accepting JWT based on signature/`exp` | Apply TTLs, status checks, or revocation as required |
+| Assuming `client_id` prevents token replay | Attacker reuses leaked bearer token | Protect tokens, use DPoP/mTLS when needed, revoke, and monitor |
 
-### 11.1. Token bị đánh cắp vẫn giữ nguyên client ID
+### 11.1. A Stolen Token Retains the Exact Same Client ID
 
-Giả sử `shop-web` nhận access token hợp lệ, nhưng token xuất hiện trong access log rồi bị kẻ khác lấy. Nếu attacker gửi nguyên bearer token tới `orders-api`, mọi claim, kể cả `client_id=shop-web`, vẫn giữ nguyên. Chữ ký JWT vẫn đúng; opaque token có thể vẫn introspect active.
+Suppose `shop-web` receives a valid access token, yet the token appears in an access log and is stolen by someone else. If the attacker sends the exact bearer token to `orders-api`, every claim—including `client_id=shop-web`—remains intact. The JWT signature still verifies; an opaque token may still introspect as active.
 
-Vì vậy **`client_id` mô tả ngữ cảnh cấp token**, không phải bằng chứng về bên gửi hiện tại. Cần kết hợp:
+Therefore, **`client_id` describes the token's issuance context**, not proof of the current sender. Combine controls:
 
-- HTTPS và lưu trữ token an toàn theo loại client;
-- Không để token vào URL, log, analytics hoặc crash report;
-- TTL access token ngắn, scope và audience tối thiểu;
-- Refresh token rotation và phát hiện reuse;
-- Thu hồi hoặc kiểm trạng thái khi nghi ngờ compromise;
-- DPoP/mTLS sender-constrained token với proof/binding được Resource Server kiểm thực tế;
-- Kiểm authorization tài nguyên, tenant và nghiệp vụ ở mỗi request.
+- HTTPS and secure token storage appropriate to the client type;
+- Never put tokens into URLs, logs, analytics, or crash reports;
+- Short access token TTLs, minimal scopes and audiences;
+- Refresh token rotation and reuse detection;
+- Revocation or status checks upon suspected compromise;
+- DPoP/mTLS sender-constrained tokens with proof/binding actually verified by the Resource Server;
+- Resource, tenant, and business authorization checks on every request.
 
-`jti` nếu có chỉ định danh token; **nó không tự chống replay** nếu không có cơ chế trạng thái/chống phát lại tương ứng.
+`jti`, if present, only identifies the token; **it does not prevent replay by itself** without corresponding state/anti-replay enforcement.
 
-## 12. Vòng đời client ID trong access/refresh token
+## 12. Lifecycle of Client ID Across Access and Refresh Tokens
 
-### 12.1. Phát hành
+### 12.1. Issuance
 
-AS xác định client đã đăng ký, grant được phép, chủ thể liên quan, audience/scope và thời hạn token. Với OIDC, OP quyết định ID token được phát hành cho client nào và điền `aud`/`azp` theo quy tắc. Với access token, issuer xác định `client_id` và các claim theo profile của Resource Server.
+The AS checks the registered client, permitted grant, involved subject, audience/scope, and token lifetime. In OIDC, the OP decides which client receives the ID token and populates `aud`/`azp` per rules. For access tokens, the issuer sets `client_id` and claims per the Resource Server's profile.
 
 ### 12.2. Refresh
 
-Client dùng refresh token tại AS. AS kiểm binding với client/grant, trạng thái và chính sách rotation trước khi cấp access token mới. Một access token vừa refresh có `iat` mới nhưng **không có nghĩa user vừa đăng nhập hoặc MFA lại**; cũng không đảm bảo role/tenant vẫn có quyền nếu hệ thống không kiểm cập nhật.
+The client uses a refresh token at the AS. The AS verifies binding to the client/grant, status, and rotation policy before issuing a new access token. A newly refreshed access token has a new `iat`, yet **does not mean the user just logged in or re-completed MFA**; nor does it guarantee role/tenant permissions still hold unless the system checks updates.
 
-### 12.3. Vô hiệu hóa client hoặc thu hồi quyền
+### 12.3. Disabling a Client or Revoking Access
 
-Nếu `shop-web` bị khóa tại AS, AS có thể ngăn cấp token mới. Tuy nhiên, access JWT đã phát hành vẫn có thể được API kiểm cục bộ chấp nhận đến `exp` nếu không có trạng thái bổ sung. Tùy nhu cầu thu hồi nhanh, API/AS dùng TTL ngắn, token revocation, denylist, introspection hoặc kiểm trạng thái client/grant.
+If `shop-web` is disabled at the AS, the AS can block minting new tokens. However, already-issued access JWTs may still be accepted locally by APIs until `exp` without additional state checks. Depending on rapid-revocation needs, APIs/ASs use short TTLs, token revocation, denylists, introspection, or client/grant status checks.
 
-**Thu hồi refresh token ngăn xin token mới nhưng không mặc định vô hiệu hóa mọi access JWT đang còn hạn.** Cache introspection có thể làm chậm hiệu lực khi opaque token bị revoke.
+**Revoking a refresh token stops minting new tokens, yet does not by default invalidate unexpired access JWTs.** Introspection caching can also delay visibility when an opaque token is revoked.
 
-## 13. Bảng tình huống quyết định
+## 13. Decision Scenario Table
 
-Giả sử OIDC Client là `shop-web`, API là `orders-api`, yêu cầu scope `orders:read`.
+Assume the OIDC Client is `shop-web` and the API is `orders-api`, requiring scope `orders:read`.
 
-| Token hoặc request | Bên xác minh | Kết luận |
+| Token or Request | Verifier | Conclusion |
 |---|---|---|
-| ID token có `aud=shop-web`, `azp=shop-web`, chữ ký/issuer hợp lệ | `shop-web` | Có thể nhận nếu mọi kiểm tra OIDC còn lại đạt |
-| ID token chỉ có `aud=shop-web`, không có `azp` | `shop-web` | Không tự từ chối chỉ vì thiếu `azp` |
-| ID token có `aud=["shop-web","partner-web"]` và `azp=shop-web` | `shop-web` | Đạt kiểm aud/azp nếu token còn hợp lệ |
-| Cùng ID token gửi tới `partner-web` | `partner-web` | Từ chối khi `azp` không khớp client |
-| ID token `aud=shop-web` được gửi tới `orders-api` như access token | API | Từ chối: sai mục đích và audience |
-| Access JWT có `aud=orders-api`, `client_id=shop-web` và scope đọc | API | Còn phải kiểm issuer, thời gian, quyền tài nguyên |
-| Access JWT có `aud=billing-api` nhưng `client_id=shop-web` | Orders API | Từ chối: sai audience |
-| Access token đúng client/scope nhưng đơn thuộc người dùng khác | Orders API | Từ chối: không đủ quyền trên đối tượng |
-| Opaque token active với `client_id=shop-web`, thiếu metadata audience/scope cần thiết | API | Từ chối nếu không đủ căn cứ cấp quyền |
-| Bearer token bị sao chép có `client_id=shop-web` | API | Vẫn có nguy cơ replay đến khi hết hạn/thu hồi nếu không sender-bound |
-| Token client credentials có `sub=inventory-worker` | API | Áp dụng service principal policy, không tự coi là end user |
+| ID token with `aud=shop-web`, `azp=shop-web`, valid signature/issuer | `shop-web` | Acceptable if all remaining OIDC checks pass |
+| ID token with only `aud=shop-web`, no `azp` | `shop-web` | Do not reject solely because `azp` is absent |
+| ID token with `aud=["shop-web","partner-web"]` and `azp=shop-web` | `shop-web` | Passes aud/azp check if token is otherwise valid |
+| Same ID token sent to `partner-web` | `partner-web` | Reject because `azp` does not match client |
+| ID token `aud=shop-web` sent to `orders-api` as an access token | API | Reject: wrong purpose and audience |
+| Access JWT with `aud=orders-api`, `client_id=shop-web`, and read scope | API | Still must check issuer, timestamps, and resource permissions |
+| Access JWT with `aud=billing-api` yet `client_id=shop-web` | Orders API | Reject: wrong audience |
+| Access token with right client/scope but order belongs to another user | Orders API | Reject: insufficient object permissions |
+| Active opaque token with `client_id=shop-web`, missing required audience/scope metadata | API | Reject if insufficient evidence to grant access |
+| Copied bearer token with `client_id=shop-web` | API | Still vulnerable to replay until expiry/revocation unless sender-bound |
+| Client credentials token with `sub=inventory-worker` | API | Apply service principal policy; never assume an end user |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Phân tích hai token
+### Exercise 1 — Analyzing Two Tokens
 
 **Token A (ID token):**
 
@@ -543,75 +543,75 @@ Giả sử OIDC Client là `shop-web`, API là `orders-api`, yêu cầu scope `o
 }
 ~~~
 
-Câu hỏi và gợi ý:
+Questions and hints:
 
-1. **Ai nên nhận Token A?** OIDC Client `shop-web`, sau khi xác minh toàn bộ OIDC; `partner-web` không nên nhận vì `azp` không khớp.
-2. **API `orders-api` có dùng Token A làm Bearer không?** Không, đó là ID token dành cho client.
-3. **Token B có cho phép `DELETE /orders/42` không?** Không vì thiếu scope xóa; còn cần quyền bản ghi.
-4. **`client_id=shop-web` có chứng minh request đang do code `shop-web` gửi không?** Không, bearer token có thể bị sao chép.
-5. **`sub=user-742` là client ID không?** Không, đó là subject theo nghĩa token/profile.
+1. **Who should receive Token A?** OIDC Client `shop-web`, after completing full OIDC validation; `partner-web` should not accept it because `azp` does not match.
+2. **Should `orders-api` accept Token A as a Bearer token?** No, it is an ID token intended for the client.
+3. **Does Token B allow `DELETE /orders/42`?** No, it lacks the delete scope; record permissions are also needed.
+4. **Does `client_id=shop-web` prove the request is currently being sent by `shop-web`'s code?** No, bearer tokens can be copied.
+5. **Is `sub=user-742` a client ID?** No, it is the subject per token/profile semantics.
 
-### Bài 2 — Chọn validator
+### Exercise 2 — Choosing the Right Validator
 
 ~~~text
-OIDC Client nhận ID token:
+OIDC Client receiving ID token:
   verify signature/algorithm and trusted issuer
   check own client_id in aud
   check azp when present; handle multiple aud under OIDC policy
   check exp, nonce and all flow-specific conditions
 
-Resource Server nhận JWT access token:
+Resource Server receiving JWT access token:
   verify access token type/profile, issuer, signature, keys
   verify aud for this API and exp/nbf
   apply client_id allowlist only if policy requires it
   check scope, tenant and resource-level permissions
 
-Resource Server nhận opaque access token:
+Resource Server receiving opaque access token:
   introspect via trusted AS with protected connection
   verify active, audience, scope and required metadata
   check tenant and resource-level permissions
 ~~~
 
-Hãy thử bỏ một dòng rồi xác định lỗi: bỏ `aud` có thể chấp nhận token của API khác; bỏ `azp` trong luồng đa audience có thể nhầm authorized party; bỏ resource policy dẫn đến IDOR/BOLA.
+Try removing one line and identifying the resulting flaw: dropping `aud` risks accepting another API's token; dropping `azp` in multi-audience flows risks confusing the authorized party; dropping resource policy leads to IDOR/BOLA.
 
-### Bài 3 — Kiểm thử âm tính
+### Exercise 3 — Negative Test Cases
 
-1. HTTP request chỉ khai `client_id=admin-app` mà không có token.
-2. JWT bị sửa payload `client_id` nhưng chữ ký không được tạo lại.
-3. Access token đúng `client_id` nhưng issuer không thuộc nguồn tin cậy.
-4. ID token đa audience có `azp` trỏ sang client khác.
-5. ID token hợp lệ bị gửi tới Resource Server.
-6. Access token có đúng client ID nhưng sai audience.
-7. Client credentials token bị cấp quyền người dùng.
-8. API cho phép một client đã đăng ký nhưng không kiểm scope hoặc tenant.
-9. Bearer token bị đánh cắp và phát lại.
-10. Client bị vô hiệu hóa nhưng JWT còn hạn; kiểm chính sách thu hồi thực tế.
+1. HTTP request merely sends `client_id=admin-app` with no token.
+2. JWT payload `client_id` edited without re-signing.
+3. Access token with matching `client_id` but untrusted issuer.
+4. Multi-audience ID token with `azp` pointing to another client.
+5. Valid ID token sent to a Resource Server.
+6. Access token with right client ID but wrong audience.
+7. Client credentials token granted human user privileges.
+8. API allows a registered client without checking scope or tenant.
+9. Stolen bearer token replayed.
+10. Client disabled while JWT remains unexpired; verify actual revocation policy.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Xác định đúng OAuth client, issuer, Resource Server và principal; không trộn các vai trò.
-- [ ] `client_id` dùng làm **định danh**, không dùng làm secret hay bằng chứng caller có token hợp pháp.
-- [ ] Phân biệt public/confidential client, PKCE và phương thức client authentication.
-- [ ] Với ID token, kiểm `aud` chứa client ID của mình, `azp` khi có; xử lý token đa audience theo OIDC và chính sách rõ ràng.
-- [ ] Không giả định mọi ID token bắt buộc có `azp`.
-- [ ] Không tự gán nghĩa OIDC ID token của `azp` cho mọi access token.
-- [ ] Với access token, kiểm issuer, chữ ký/JWKS hoặc introspection, audience, expiry, loại token và scope.
-- [ ] Nếu áp dụng client allowlist, dùng `client_id` đã xác minh cùng issuer; không tin header/body client tự gửi.
-- [ ] Kiểm role, tenant và quyền tài nguyên dù client ID nằm trong allowlist.
-- [ ] Không dùng ID token hoặc refresh token thay access token dành cho API.
-- [ ] Có chính sách client revoked, refresh token rotation, TTL và xử lý claims cũ.
-- [ ] Bảo vệ bearer token khỏi lộ và replay; dùng sender-constrained token khi cần.
-- [ ] Kiểm thử nhiều issuer, nhiều client, đa audience, sai `azp`, sai `aud`, sai scope và BOLA/IDOR.
+- [ ] Clearly identify OAuth client, issuer, Resource Server, and principal; never mix roles.
+- [ ] Use `client_id` as an **identifier**, never as a secret or proof the caller legitimately holds the token.
+- [ ] Distinguish public/confidential clients, PKCE, and client authentication methods.
+- [ ] For ID tokens, verify `aud` contains your client ID and check `azp` when present; handle multi-audience tokens per OIDC and explicit policy.
+- [ ] Never assume every ID token must contain `azp`.
+- [ ] Never apply OIDC ID token `azp` semantics blindly to all access tokens.
+- [ ] For access tokens, verify issuer, signature/JWKS or introspection, audience, expiry, token type, and scope.
+- [ ] If applying a client allowlist, use verified `client_id` alongside issuer; never trust caller-sent headers/bodies.
+- [ ] Enforce roles, tenant, and resource permissions even when client ID is in the allowlist.
+- [ ] Never use ID tokens or refresh tokens in place of API access tokens.
+- [ ] Maintain policies for revoked clients, refresh token rotation, TTLs, and stale claims.
+- [ ] Protect bearer tokens from leaks and replay; use sender-constrained tokens when needed.
+- [ ] Test multiple issuers, multiple clients, multi-audience tokens, wrong `azp`, wrong `aud`, wrong scope, and BOLA/IDOR.
 
-**Ghi nhớ:** `client_id` cho biết **OAuth client**, `azp` trong **OIDC ID token** xác định **authorized party được cấp ID token**, `aud` là **bên nhận token**, `sub` là **chủ thể**, còn `scope` là **phạm vi được cấp**. Chỉ tin các claim sau khi đã xác minh token và ngữ cảnh. Một client ID hoặc authorized party hợp lệ không tự chứng minh quyền truy cập tài nguyên và không chống được bearer token bị đánh cắp/phát lại.
+**Key takeaway:** `client_id` identifies the **OAuth client**, `azp` in an **OIDC ID token** identifies the **authorized party issued the ID token**, `aud` is the **token recipient**, `sub` is the **subject**, and `scope` is the **granted scope**. Only trust claims after verifying the token and context. A valid client ID or authorized party does not by itself prove resource access rights and does not stop stolen/replayed bearer tokens.
 
-### Tài liệu chuẩn tham khảo
+### Reference Standards
 
-- **RFC 6749** — The OAuth 2.0 Authorization Framework: client registration, `client_id`, grant, scope và access/refresh token.
+- **RFC 6749** — The OAuth 2.0 Authorization Framework: client registration, `client_id`, grants, scopes, and access/refresh tokens.
 - **RFC 7636** — Proof Key for Code Exchange (PKCE).
-- **OpenID Connect Core 1.0** — ID token, audience, `azp` và quy tắc xác minh OIDC.
-- **RFC 7519** — JSON Web Token (JWT), các claim `iss`, `sub`, `aud` và thời gian.
-- **RFC 9068** — JWT Profile for OAuth 2.0 Access Tokens, gồm `client_id`.
+- **OpenID Connect Core 1.0** — ID tokens, audience, `azp`, and OIDC validation rules.
+- **RFC 7519** — JSON Web Token (JWT), `iss`, `sub`, `aud`, and time claims.
+- **RFC 9068** — JWT Profile for OAuth 2.0 Access Tokens, including `client_id`.
 - **RFC 7662** — OAuth 2.0 Token Introspection.
 - **RFC 8693** — OAuth 2.0 Token Exchange, actor/delegation.
 - **RFC 8725** — JSON Web Token Best Current Practices.

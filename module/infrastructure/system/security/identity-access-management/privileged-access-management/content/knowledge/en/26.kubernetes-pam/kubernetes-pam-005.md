@@ -1,164 +1,164 @@
 # Kubernetes exec session
 
-Kubernetes exec session là một lần thực thi lệnh trong container đang chạy thông qua API Kubernetes. Phiên có thể chỉ chạy một lệnh rồi kết thúc, hoặc mở kết nối tương tác để người vận hành làm việc trong shell.
+A Kubernetes exec session is an execution of a command inside a running container through the Kubernetes API. A session may run a single command and exit, or open an interactive connection for an operator to work inside a shell.
 
-Trong Privileged Access Management (PAM), quyền exec cần được xem là quyền tiếp cận môi trường thực thi của ứng dụng. Người có quyền này có thể chạm tới tệp, kết nối mạng, dữ liệu và credential mà tiến trình trong container được phép sử dụng. Vì vậy, “không có quyền đọc Secret qua Kubernetes API” không đủ để kết luận người đó không thể tiếp cận bí mật đã được đưa vào container.
+In Privileged Access Management (PAM), exec permission must be treated as access to the application's execution environment. Anyone holding this permission can reach files, network connections, data, and credentials that processes inside the container are allowed to use. Therefore, "lacking permission to read Secrets via the Kubernetes API" is not enough to conclude that person cannot access secrets already placed into the container.
 
-Bài học tập trung vào cấp quyền đúng phạm vi, mở phiên có điều kiện, giám sát, ghi bằng chứng và kết thúc phiên. Các tên cluster, Pod, principal và grant trong ví dụ là giả định. Manifest chỉ minh họa thiết kế; không áp dụng trực tiếp vào production nếu chưa đối chiếu phiên bản, cơ chế xác thực và quy trình vận hành thực tế.
+This lesson focuses on scoping permissions, conditional session opening, monitoring, recording evidence, and session termination. Cluster names, Pods, principals, and grants in examples are hypothetical. Manifests illustrate design; do not apply them directly to production without verifying versions, authentication mechanisms, and actual operational workflows.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt exec với đọc log, attach, port-forward và debug container.
-- Giải thích ranh giới giữa danh tính Kubernetes và danh tính tiến trình trong container.
-- Thiết kế quyền pods/exec theo namespace và Pod cần thiết.
-- Nhận biết những giới hạn mà RBAC không tự cung cấp.
-- Kết hợp grant PAM, credential có hạn và kiểm soát đường kết nối.
-- Phân biệt API audit, bản ghi luồng phiên và telemetry runtime.
-- Kiểm thử việc chặn phiên mới, ngắt phiên đang mở và xử lý tác động còn lại.
+- Distinguish exec from log reading, attach, port-forward, and debug containers.
+- Explain the boundary between Kubernetes identity and container process identity.
+- Design `pods/exec` permissions scoped to the required namespace and Pod.
+- Recognize limits that RBAC does not provide by itself.
+- Combine PAM grants, time-bound credentials, and connection-path controls.
+- Distinguish API audits, session stream recordings, and runtime telemetry.
+- Test blocking new sessions, terminating open sessions, and handling residual impacts.
 
-## 2. Exec thực sự làm gì?
+## 2. What does exec actually do?
 
-### 2.1. Lệnh một lần và shell tương tác
+### 2.1. One-shot commands and interactive shells
 
-Cú pháp kubectl exec cho phép chọn Pod, container và lệnh. Tùy chọn stdin và TTY phục vụ tương tác; container có thể được chọn mặc định nếu người dùng không chỉ rõ. Trong một quy trình PAM, nên chỉ rõ container để tránh thao tác nhầm. [Tham chiếu kubectl exec](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/).
+`kubectl exec` syntax allows selecting a Pod, container, and command. Stdin and TTY options support interactivity; a container may be chosen by default if the user does not specify one. In a PAM workflow, explicitly specify the container to avoid acting on the wrong target. [kubectl exec reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/).
 
-Ví dụ trong một cluster lab đã được cấp quyền:
+Example in an authorized lab cluster:
 
 ~~~sh
 kubectl --context lab-pam -n billing-lab exec billing-api-7c89d6f4b5-k9m2q -c app -- id
 ~~~
 
-Đây là yêu cầu chạy chương trình id trong container app. Nó không cần mở shell tương tác.
+This is a request to run the `id` program inside the `app` container. It does not need an interactive shell.
 
-Nếu container có shell phù hợp và nhiệm vụ cho phép:
+If the container has an appropriate shell and the task allows it:
 
 ~~~sh
 kubectl --context lab-pam -n billing-lab exec -it billing-api-7c89d6f4b5-k9m2q -c app -- sh
 ~~~
 
-Sau khi mở shell, những gì người dùng gõ tiếp nằm trong luồng tương tác của phiên. Không nên coi mỗi lệnh gõ trong shell là một yêu cầu pods/exec mới.
+After opening a shell, subsequent commands typed by the user stay within the session's interactive stream. Each command typed inside the shell should not be treated as a new `pods/exec` request.
 
-### 2.2. Không phải SSH vào node
+### 2.2. Not SSH into the node
 
-Exec đi qua đường API và thành phần thực thi của Kubernetes để tạo tiến trình trong container. Nó không đồng nghĩa đăng nhập SSH vào máy chủ.
+Exec goes through Kubernetes API and execution components to start a process inside the container. It is not synonymous with SSH login to the host server.
 
-Tuy nhiên, mức tác động phụ thuộc cấu hình container. Một container có quyền mạnh, volume nhạy cảm hoặc khả năng tiếp cận tài nguyên host có ranh giới khác container đã được hạn chế.
+However, impact depends on container configuration. A container with strong privileges, sensitive volumes, or host-resource access has a different boundary than a restricted container.
 
-Không dùng từ “chỉ ở trong container” làm căn cứ cho phép quyền mà chưa đánh giá môi trường thực thi.
+Do not use the phrase "only inside the container" as justification to grant access without evaluating the execution environment.
 
-### 2.3. Hai danh tính khác nhau
+### 2.3. Two distinct identities
 
-Có ít nhất hai lớp danh tính:
+There are at least two identity layers:
 
-| Lớp | Ý nghĩa |
+| Layer | Meaning |
 | --- | --- |
-| Danh tính gọi API | Người hoặc ServiceAccount được Kubernetes xác thực và cấp quyền exec |
-| Danh tính tiến trình | UID, GID hoặc tài khoản hệ điều hành dùng để chạy tiến trình trong container |
+| API-calling identity | Person or ServiceAccount authenticated and granted exec permission by Kubernetes |
+| Process identity | UID, GID, or OS account used to run processes inside the container |
 
-Security context của Pod hoặc container chi phối các thuộc tính như user và group của tiến trình. Nó không tự chuyển username Kubernetes của người vận hành thành một tài khoản hệ điều hành riêng trong container. [Security context cho Pod và container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
+Pod or container security context governs attributes such as process user and group. It does not automatically turn the operator's Kubernetes username into a separate OS account inside the container. [Security context for Pods and containers](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
 
-Nếu nhiều người exec vào cùng container dưới cùng UID, một log ứng dụng chỉ ghi UID có thể không phân biệt được họ. Cần chuỗi liên kết tới phiên và danh tính API.
+If multiple people exec into the same container under the same UID, application logs recording only the UID cannot distinguish them. A correlation chain back to the session and API identity is required.
 
-### 2.4. Một phiên exec có thể dùng quyền của workload
+### 2.4. An exec session can use the workload's permissions
 
-Trong container có thể tồn tại:
+Inside the container, there may exist:
 
-- Secret được mount hoặc đưa vào môi trường.
-- Credential cơ sở dữ liệu.
-- Token ServiceAccount khi được cấp cho workload.
-- Cơ chế nhận credential cloud.
-- Chứng thư ứng dụng.
-- Dữ liệu trên volume.
-- Kết nối tới dịch vụ nội bộ.
+- Mounted or environment-injected Secrets.
+- Database credentials.
+- ServiceAccount tokens when issued to the workload.
+- Mechanisms for obtaining cloud credentials.
+- Application certificates.
+- Data on volumes.
+- Connections to internal services.
 
-Khả năng tiếp cận thực tế còn phụ thuộc quyền hệ điều hành và cách ứng dụng được triển khai. Nhưng khi lập inventory PAM, phải đánh giá các đường này thay vì chỉ nhìn quyền Kubernetes API của người gọi.
+Actual accessibility still depends on OS permissions and how the application is deployed. However, when building a PAM inventory, evaluate these paths rather than looking solely at the caller's Kubernetes API permissions.
 
-## 3. Khi nào nên dùng exec?
+## 3. When should exec be used?
 
-### 3.1. Bắt đầu từ câu hỏi cần chẩn đoán
+### 3.1. Start from the diagnostic question
 
-Trước khi mở phiên, xác định:
+Before opening a session, determine:
 
-- Cần biết điều gì?
-- Có thể lấy từ metric, trace, log hoặc API chẩn đoán sẵn có không?
-- Có cần chạy mã trong chính container không?
-- Có cần tương tác hay chỉ cần một lệnh đã định?
-- Có dữ liệu nhạy cảm nào có thể xuất ra?
-- Công việc có thể làm trên bản sao hoặc môi trường thử nghiệm không?
+- What needs to be known?
+- Can it be obtained from metrics, traces, logs, or existing diagnostic APIs?
+- Does code really need to run inside the container itself?
+- Is interactivity needed, or only one defined command?
+- Could sensitive data be output?
+- Can the work be done on a replica or test environment?
 
-Ví dụ, kiểm tra phiên bản triển khai thường có thể dựa vào metadata hoặc endpoint được thiết kế sẵn. Không cần cấp shell chỉ để đọc một thông tin có thể quan sát qua đường hẹp hơn.
+For example, checking the deployed version can often rely on metadata or purposefully designed endpoints. Do not grant a shell just to read information observable through a narrower path.
 
-### 3.2. Phân biệt các khả năng vận hành
+### 3.2. Distinguishing operational capabilities
 
-| Khả năng | Điều thực hiện | Điểm cần quản lý riêng |
+| Capability | What it does | What needs separate governance |
 | --- | --- | --- |
-| Đọc log | Lấy log container | Dữ liệu nhạy cảm có thể nằm trong log |
-| Exec | Tạo tiến trình trong container | Thực thi mã với khả năng của môi trường đích |
-| Attach | Nối vào tiến trình đã chạy | Tương tác với luồng của tiến trình đó |
-| Port-forward | Mở đường kết nối tới cổng | Có thể tiếp cận dịch vụ quản trị hoặc dữ liệu |
-| Ephemeral debug container | Thêm môi trường chẩn đoán theo cơ chế được phép | Quyền, image và mức tiếp cận cần được đánh giá |
-| Debug node | Chẩn đoán ở cấp node | Phạm vi tác động cao hơn công việc trong một container |
+| Read logs | Fetches container logs | Sensitive data may reside in logs |
+| Exec | Starts a process inside the container | Executes code with capabilities of the target environment |
+| Attach | Connects to an already-running process | Interacts with that process's streams |
+| Port-forward | Opens a forwarding path to a port | Can reach administrative or data services |
+| Ephemeral debug container | Adds a diagnostic environment per allowed mechanism | Permissions, image, and access level require evaluation |
+| Node debug | Diagnostics at node level | Higher blast radius than work inside one container |
 
-Quyền cho một khả năng không nên tự kéo theo mọi khả năng khác. Đặc biệt, không bổ sung quyền debug node hoặc sửa workload chỉ để xử lý lỗi thiếu shell trong image.
+Permission for one capability should not automatically pull in all others. In particular, do not add node-debug or workload-editing permissions just to work around a missing shell in an image.
 
-### 3.3. Image tối giản có thể không có công cụ chẩn đoán
+### 3.3. Minimal images may lack diagnostic tools
 
-Không phải container nào cũng có sh, bash, id, tar hoặc công cụ mạng. Một lệnh thất bại vì thiếu chương trình không chứng minh quyền RBAC sai.
+Not every container has `sh`, `bash`, `id`, `tar`, or network utilities. A command failing because a program is missing does not prove RBAC permissions are wrong.
 
-Nếu cần công cụ bổ sung, dùng phương án chẩn đoán đã được quản lý và phê duyệt. Không mặc định cho phép cài package, sửa image đang chạy hoặc đưa bất kỳ debug image nào vào production.
+If additional tools are needed, use an approved, managed diagnostic approach. Do not by default allow installing packages, editing running images, or putting arbitrary debug images into production.
 
-## 4. Phạm vi quyền Kubernetes cho exec
+## 4. Kubernetes permission scope for exec
 
-### 4.1. Subresource pods/exec
+### 4.1. The pods/exec subresource
 
-Quyền vào exec là quyền trên subresource pods/exec, khác với quyền đọc Pod thông thường. Kubernetes RBAC dùng tên resource/subresource để biểu diễn các quyền này. RBAC cấp quyền theo hướng cộng thêm; một Role hẹp không loại bỏ quyền rộng đã được cấp qua binding khác. [Sử dụng Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Access to exec is a permission on the `pods/exec` subresource, distinct from ordinary Pod read permissions. Kubernetes RBAC uses `resource/subresource` names to represent these permissions. RBAC grants permissions additively; a narrow Role does not remove broad permissions already granted through another binding. [Using Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Khi đánh giá một principal, cần xem toàn bộ quyền hiệu lực, bao gồm nhóm mà principal thuộc về và các binding liên quan.
+When evaluating a principal, review all effective permissions, including groups the principal belongs to and related bindings.
 
-### 4.2. Chú ý khác biệt giao thức và phiên bản
+### 4.2. Watch protocol and version differences
 
-Không nên rút gọn thành quy tắc “exec luôn chỉ cần một verb giống nhau trên mọi cluster”.
+Do not simplify this into a rule like "exec always needs the exact same verb on every cluster."
 
-Đường streaming có thể dùng WebSocket hoặc giao thức khác tùy client và server. Feature gate AuthorizePodWebsocketUpgradeCreatePermission, khi được bật, yêu cầu quyền create cho việc nâng cấp WebSocket vào các subresource như pods/exec. Do đó, HTTP GET cho handshake không có nghĩa chỉ cần quyền đọc là đủ trong mọi cấu hình. [Feature gate của Kubernetes](https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/).
+Streaming paths may use WebSocket or another protocol depending on client and server. The `AuthorizePodWebsocketUpgradeCreatePermission` feature gate, when enabled, requires `create` permission for WebSocket upgrades to subresources such as `pods/exec`. Thus, HTTP GET for a handshake does not mean read-only permission suffices in every configuration. [Kubernetes Feature Gates](https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/).
 
-Thiết kế phải:
+The design must:
 
-- Ghi phiên bản client và API server.
-- Xác minh feature gate hoặc hành vi mà nhà cung cấp quản lý hỗ trợ.
-- Kiểm thử đường streaming thực tế.
-- Chỉ thêm verb cần thiết đã được xác nhận.
-- Theo dõi audit theo subresource, không chỉ dựa vào một verb cố định.
+- Record client and API server versions.
+- Verify feature gates or behavior supported by managed providers.
+- Test the actual streaming path.
+- Add only the confirmed necessary verbs.
+- Monitor audits by subresource, rather than relying on a single fixed verb.
 
-Không cấp wildcard để tránh phải hiểu vì sao client hiện tại bị từ chối.
+Do not grant wildcards just to avoid understanding why the current client was denied.
 
-### 4.3. RoleBinding và phạm vi namespace
+### 4.3. RoleBindings and namespace scope
 
-RoleBinding gắn role với các subject trong namespace của nó; role được tham chiếu có thể là Role trong namespace hoặc ClusterRole. Điều đó không tự biến một RoleBinding thành quyền trên mọi namespace. [API RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
+A RoleBinding binds a role to subjects within its namespace; the referenced role may be a namespaced Role or a ClusterRole. That does not turn a RoleBinding into permissions across all namespaces. [RoleBinding API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
 
-Với nhiệm vụ trong một namespace, ưu tiên ranh giới namespace rõ ràng thay vì cấp ClusterRoleBinding rộng rồi mong người vận hành tự chọn đúng đích.
+For tasks in a single namespace, prefer an explicit namespace boundary over granting a broad ClusterRoleBinding and hoping operators pick the right target themselves.
 
-### 4.4. Giới hạn theo tên Pod
+### 4.4. Restricting by Pod name
 
-Kubernetes hỗ trợ resourceNames cho pods/exec; hạn chế của top-level create theo tên không áp dụng giống vậy cho subresource này. [Giới hạn resource theo tên trong RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes supports `resourceNames` for `pods/exec`; top-level `create` name-restriction limits do not apply the same way to this subresource. [Restricting resources by name in RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Tuy nhiên, tên Pod không phải UID. Trong thiết kế PAM, cần xem xét việc Pod bị thay thế hoặc tên được dùng lại, đặc biệt khi grant kéo dài hơn vòng đời workload.
+However, a Pod name is not a UID. In PAM design, consider Pod replacement or name reuse, especially when grants outlive workload lifecycles.
 
-RBAC theo tên cũng không tự giới hạn:
+Name-based RBAC also does not restrict:
 
-- Container nào trong Pod.
-- Lệnh và đối số.
-- Có TTY hay không.
-- Thời gian phiên.
-- Dữ liệu được đọc trong container.
-- Kết nối mạng từ tiến trình.
+- Which container inside the Pod.
+- Commands and arguments.
+- Whether TTY is enabled.
+- Session duration.
+- Data read inside the container.
+- Network connections from the process.
 
-Những ranh giới đó cần cơ chế khác nếu là yêu cầu bắt buộc.
+Those boundaries require other mechanisms if mandatory.
 
-## 5. Ví dụ RBAC hẹp cho một Pod lab
+## 5. Narrow RBAC example for a lab Pod
 
-### 5.1. Role minh họa
+### 5.1. Illustrative Role
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -177,11 +177,11 @@ rules:
     verbs: ["create"]
 ~~~
 
-Role cho phép đọc metadata của Pod được chỉ định và quyền create trên subresource exec theo giả định đường client đã được kiểm thử. Nếu stack thực tế cần kiểm tra thêm verb, phải xác minh và bổ sung đúng phạm vi, không mặc định cấp mọi verb.
+The Role allows reading metadata of the specified Pod and `create` permission on the exec subresource under the tested client path assumption. If the real stack checks additional verbs, verify and add only the exact scope, rather than granting all verbs by default.
 
-Manifest không cấp list Pod, đọc Secret, đọc log, sửa workload hoặc quyền quản trị RBAC. Dù vậy, exec vẫn có thể tiếp cận dữ liệu mà container được phép dùng.
+The manifest does not grant Pod listing, reading Secrets, reading logs, editing workloads, or RBAC administration permissions. Even so, exec can still reach data the container is allowed to use.
 
-### 5.2. Binding tới danh tính phiên
+### 5.2. Binding to a session identity
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -202,29 +202,29 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Tên User phải khớp danh tính do cơ chế xác thực thật tạo ra. Manifest này không tạo tài khoản người dùng hoặc tự cấp credential cho principal đó.
+The User name must match an identity produced by a real authentication mechanism. This manifest does not create a user account or issue credentials for that principal.
 
-Các annotation ở ví dụ chỉ là metadata do hệ thống PAM quy ước. Chúng không khiến RoleBinding tự hết hạn. Nếu dùng annotation để điều phối thu hồi, cần controller hoặc quy trình có khả năng thực thi, giám sát và xác minh cleanup.
+The annotations in the example are only PAM-convention metadata. They do not cause the RoleBinding to expire automatically. If annotations coordinate revocation, a controller or workflow must enforce, monitor, and verify cleanup.
 
-### 5.3. Những điều ví dụ chưa bảo đảm
+### 5.3. What the example does not yet guarantee
 
-Ví dụ RBAC chưa tạo ra một sản phẩm PAM hoàn chỉnh. Nó chưa:
+The RBAC example does not yet form a complete PAM product. It does not yet:
 
-- Kiểm tra yêu cầu nghiệp vụ.
-- Xác thực tăng cường.
-- Phê duyệt.
-- Giới hạn container app trong Pod.
-- Giới hạn đúng UID Pod đã duyệt.
-- Ghi lại luồng phiên.
-- Ngắt kết nối khi hết hạn.
-- Thu hồi các binding khác.
-- Ngăn sử dụng credential ngoài đường được giám sát.
+- Validate the business request.
+- Perform step-up authentication.
+- Approve.
+- Restrict to the `app` container inside the Pod.
+- Restrict to the exact approved Pod UID.
+- Record the session stream.
+- Disconnect upon expiration.
+- Revoke other bindings.
+- Prevent credential use outside monitored paths.
 
-Các yêu cầu ấy phải được phân công cho thành phần thực thi cụ thể.
+Those requirements must be assigned to concrete enforcement components.
 
-## 6. Workflow PAM cho một phiên exec
+## 6. PAM workflow for an exec session
 
-### 6.1. Chuỗi trạng thái đề xuất
+### 6.1. Proposed state machine
 
 ~~~text
 REQUESTED
@@ -236,28 +236,28 @@ REQUESTED
     -> ACCESS_CLEANUP_VERIFIED
 ~~~
 
-Cũng cần các trạng thái từ chối, hết hạn trước khi mở, lỗi kết nối, mất recorder và cleanup thất bại.
+States are also needed for denial, expiration before opening, connection failure, recorder loss, and cleanup failure.
 
-Đừng dùng một trạng thái completed để che lấp mọi sự khác biệt giữa “người dùng đóng terminal”, “stream đã đóng” và “quyền đã được thu hồi”.
+Do not use a single `completed` state to obscure differences between "user closed terminal," "stream closed," and "permissions revoked."
 
-### 6.2. Nội dung yêu cầu
+### 6.2. Request contents
 
-Một yêu cầu nên xác định:
+A request should specify:
 
-- Danh tính người hoặc workload.
-- Lý do và mã công việc.
-- Cluster được định danh rõ.
+- Human or workload identity.
+- Reason and work ticket reference.
+- Explicitly identified cluster.
 - Namespace.
-- Pod name, UID và container đích.
-- Chế độ một lệnh hay shell.
-- Năng lực dự kiến cần sử dụng.
-- Thời gian và thời hạn tối đa.
-- Owner và người phê duyệt nếu policy yêu cầu.
-- Điều kiện giám sát, recording và xử lý khi gián đoạn.
+- Pod name, UID, and target container.
+- Single-command or shell mode.
+- Intended capability needed.
+- Time window and maximum duration.
+- Owner and approver if required by policy.
+- Monitoring, recording, and interruption-handling conditions.
 
-Chỉ ghi tên Deployment có thể chưa đủ nếu hệ thống tự chọn một replica bất kỳ. Khi mở phiên, cần resolve đích theo quy tắc rồi kiểm tra lại phạm vi được duyệt.
+Recording only a Deployment name may be insufficient if the system picks an arbitrary replica. When opening the session, resolve the target by rule and re-verify approved scope.
 
-### 6.3. Ví dụ grant nghiệp vụ
+### 6.3. Example business grant
 
 ~~~yaml
 grantId: GRANT-2841
@@ -278,154 +278,154 @@ approval:
   state: approved
 ~~~
 
-Đây là schema minh họa của PAM, không phải đối tượng Kubernetes có sẵn. Mỗi thuộc tính bắt buộc phải được ánh xạ tới cơ chế kiểm tra hoặc thực thi thực tế.
+This is an illustrative PAM schema, not a built-in Kubernetes object. Every mandatory attribute must map to an actual verification or enforcement mechanism.
 
-Nếu gateway không thể xác nhận container hoặc UID như thiết kế yêu cầu, nó không nên báo rằng đã giới hạn đúng các thuộc tính ấy.
+If the gateway cannot verify the container or UID as required by design, it should not report that it restricted those exact attributes.
 
-### 6.4. Kiểm tra lại ngay trước khi mở stream
+### 6.4. Re-verify immediately before opening the stream
 
-Giữa lúc duyệt và lúc kết nối, Pod có thể đã:
+Between approval and connection, the Pod may have:
 
-- Bị xóa và tạo lại.
-- Đổi owner hoặc được thay bằng bản triển khai khác.
-- Restart container.
-- Không còn ở trạng thái có thể thực thi.
-- Thay môi trường mà nhiệm vụ đang nhắm tới.
+- Been deleted and recreated.
+- Changed owner or been replaced by another deployment.
+- Restarted a container.
+- Left an executable state.
+- Changed the environment the task targeted.
 
-Cần đối chiếu đích hiện tại với grant theo policy. Nếu có khoảng thời gian giữa kiểm tra và kết nối, phải đánh giá nguy cơ thay thế đích và cách giảm khoảng trống đó.
+Cross-check the current target against the grant per policy. If there is a time gap between check and connection, evaluate target-substitution risk and how to minimize that gap.
 
-Không coi một lần đọc UID ở giao diện là ràng buộc nguyên tử cho request exec theo tên về sau.
+Do not treat a UI UID lookup as an atomic lock for a subsequent name-based exec request.
 
-### 6.5. Cấp quyền và credential theo phiên
+### 6.5. Session-scoped permissions and credentials
 
-Có thể kết hợp credential có hạn, binding tạm thời và proxy kiểm soát. Cần quản lý cả:
+Time-bound credentials, temporary bindings, and a controlling proxy can be combined. Manage all of:
 
-- Quyền được mở phiên mới.
-- Thời hạn credential.
-- Khả năng refresh.
-- Binding đang tồn tại.
-- Stream đang mở.
-- Quyền hiệu lực được cấp từ nơi khác.
+- Permission to open new sessions.
+- Credential lifetime.
+- Refresh capability.
+- Existing bindings.
+- Open streams.
+- Effective permissions granted elsewhere.
 
-Một credential ngắn hạn nhưng được refresh tự động không giới hạn sau khi nhiệm vụ kết thúc chưa đáp ứng vòng đời JIT mong muốn.
+A short-lived credential that refreshes automatically without bounds after the task ends fails the intended JIT lifecycle.
 
-## 7. Chọn đường kết nối phù hợp
+## 7. Choosing the right connection path
 
-### 7.1. Truy cập trực tiếp với quyền tạm thời
+### 7.1. Direct access with temporary permissions
 
-Người dùng nhận credential có hạn và gọi API server trực tiếp.
+The user receives a time-bound credential and calls the API server directly.
 
-Ưu điểm có thể là phù hợp công cụ hiện có và ít thành phần trên đường truyền. Tuy nhiên, cần hiểu khả năng ghi lại phiên, giới hạn thời gian và ngắt stream đang mở.
+Advantages can include compatibility with existing tools and fewer components on the path. However, understand capabilities for session recording, time limits, and dropping open streams.
 
-Không hứa có recording hoặc kiểm soát lệnh nếu kiến trúc chỉ cấp RoleBinding rồi trả kubeconfig.
+Do not promise recording or command control if the architecture only provisions a RoleBinding and hands out a kubeconfig.
 
-### 7.2. Qua gateway hoặc broker PAM
+### 7.2. Through a PAM gateway or broker
 
 ~~~text
-Người dùng
+User
     |
     v
-Gateway PAM: xác thực + grant + kiểm tra đích
+PAM Gateway: authentication + grant + target verification
     |
     v
-Kiểm soát phiên / recorder
+Session control / recorder
     |
     v
-API server: xác thực và cấp quyền Kubernetes
+API server: Kubernetes authentication and authorization
     |
     v
 Kubelet / runtime
     |
     v
-Container đích
+Target container
 ~~~
 
-Gateway có thể phục vụ kiểm tra theo nhiệm vụ, quản lý thời gian và ghi luồng nếu sản phẩm thực sự hỗ trợ. Những khả năng này phải được kiểm thử trên cả đường tương tác và không tương tác.
+A gateway can support task-based checks, time management, and stream recording if the product genuinely supports them. These capabilities must be tested on both interactive and non-interactive paths.
 
-Một gateway chỉ cấp credential rồi để client kết nối trực tiếp không tự nhìn thấy nội dung stream.
+A gateway that only issues credentials and lets clients connect directly does not see stream contents.
 
-### 7.3. Tránh đường bỏ qua gateway
+### 7.3. Avoiding gateway bypass paths
 
-Nếu mục tiêu yêu cầu mọi exec qua recorder, cần kiểm tra:
+If the goal requires all execs through a recorder, check:
 
-- Người dùng có credential khác cho phép exec trực tiếp không?
-- API endpoint có thể được gọi ngoài đường quản lý không?
-- Một nhóm rộng vẫn có quyền tương đương không?
-- Có kubeconfig cũ hoặc ServiceAccount dùng chung không?
-- Có đường truy cập node, kubelet hoặc runtime riêng không?
-- Công cụ khác có mở cùng subresource mà không qua gateway không?
+- Do users hold other credentials permitting direct exec?
+- Can the API endpoint be called outside the managed path?
+- Does a broad group still hold equivalent permissions?
+- Are there old kubeconfigs or shared ServiceAccounts?
+- Are there separate node, kubelet, or runtime access paths?
+- Can other tools open the same subresource without passing through the gateway?
 
-Không cần áp một kiến trúc mạng duy nhất cho mọi cluster. Nhưng phải chứng minh đường ngoài quy trình không phá vỡ bảo đảm đang tuyên bố.
+A single network architecture need not fit every cluster. However, prove that out-of-band paths do not break claimed guarantees.
 
-### 7.4. Broker là tài sản có đặc quyền
+### 7.4. The broker is a privileged asset
 
-Broker cần quyền đủ để cấp hoặc thực hiện phiên được duyệt, nhưng không nên có quyền tự do trên mọi cluster chỉ vì thuận tiện.
+The broker needs enough permissions to provision or execute approved sessions, yet should not have unrestricted access on every cluster for convenience.
 
-Nếu dùng impersonation hoặc cơ chế đại diện, cần giới hạn principal và phạm vi mà broker được đại diện. Không coi header danh tính do client gửi là bằng chứng.
+If impersonation or delegation mechanisms are used, restrict which principals and scopes the broker may represent. Do not treat an identity header sent by a client as proof.
 
-Audit cần giữ được người yêu cầu, principal broker và danh tính hiệu lực, thay vì chỉ ghi một ServiceAccount chung cho mọi người.
+Audits must preserve requester, broker principal, and effective identity, rather than logging only a shared ServiceAccount for everyone.
 
-## 8. JEA và giới hạn lệnh
+## 8. JEA and command restrictions
 
-### 8.1. RBAC không phải bộ lọc lệnh shell
+### 8.1. RBAC is not a shell command filter
 
-Kubernetes RBAC có thể cho phép pods/exec, nhưng không quyết định danh sách lệnh được gõ bên trong shell. Quyền API và policy lệnh là hai lớp khác nhau. [Bảo vệ hoạt động debugging production](https://kubernetes.io/blog/2026/03/18/securing-production-debugging-in-kubernetes/).
+Kubernetes RBAC can allow `pods/exec`, yet does not decide the list of commands typed inside a shell. API permissions and command policy are two distinct layers. [Securing production debugging in Kubernetes](https://kubernetes.io/blog/2026/03/18/securing-production-debugging-in-kubernetes/).
 
-Nếu yêu cầu chỉ cho phép một chẩn đoán cụ thể, cân nhắc:
+If requirements permit only one specific diagnostic, consider:
 
-- Công cụ chẩn đoán có API hẹp.
-- Một thao tác một lần với executable và đối số được xác minh.
-- Job vận hành được quản lý riêng.
-- Gateway hiểu và kiểm soát hành động theo khả năng thực tế.
-- Môi trường chẩn đoán tách khỏi dữ liệu production khi phù hợp.
+- Diagnostic tools with narrow APIs.
+- A one-shot operation with verified executable and arguments.
+- Separately managed operational Jobs.
+- A gateway that understands and controls actions within actual capability.
+- Diagnostic environments separated from production data when appropriate.
 
-Không ghi “read-only exec” chỉ vì người dùng hứa không sửa gì.
+Do not label something "read-only exec" merely because the user promises not to modify anything.
 
-### 8.2. Allowlist chuỗi lệnh dễ sai
+### 8.2. Command-string allowlists easily fail
 
-Chỉ cho phép tên một chương trình chưa đủ nếu chương trình đó có thể:
+Allowing only a program name is insufficient if that program can:
 
-- Chạy shell hoặc chương trình con.
-- Đọc tệp bất kỳ.
-- Ghi tệp hoặc mở kết nối mạng.
-- Nạp script, plugin hoặc cấu hình do người dùng kiểm soát.
-- Diễn giải biểu thức có khả năng thực thi.
+- Spawn a shell or subprocess.
+- Read arbitrary files.
+- Write files or open network connections.
+- Load user-controlled scripts, plugins, or configurations.
+- Evaluate executable expressions.
 
-Nếu đưa shell vào danh sách cho phép, việc chỉ kiểm tra lệnh khởi tạo thường không giới hạn được mọi hành động tiếp theo.
+If a shell is placed on an allowlist, checking only the initial command usually fails to constrain subsequent actions.
 
-Policy nên mô tả năng lực cần cho công việc và điểm thực thi phù hợp. Kiểm tra đối số phải theo ngữ nghĩa chương trình, không chỉ ghép chuỗi hoặc chặn một vài ký tự.
+Policies should describe capabilities needed for the job and suitable enforcement points. Argument validation must follow program semantics, not just string concatenation or blocking a few characters.
 
-### 8.3. Quyền đọc vẫn có tác động
+### 8.3. Read permissions still carry impact
 
-Một lệnh đọc có thể xuất credential, dữ liệu khách hàng hoặc thông tin nội bộ ra terminal. Bản recording sau đó trở thành bản sao nhạy cảm.
+A read command can print credentials, customer data, or internal information to the terminal. The recording then becomes a sensitive copy.
 
-Không để người dùng chạy lệnh in toàn bộ môi trường hoặc toàn bộ filesystem chỉ để kiểm tra một tham số. Ưu tiên chẩn đoán có đầu ra tối thiểu cần thiết.
+Do not let users run commands dumping the entire environment or entire filesystem just to check one parameter. Prefer diagnostics with minimal necessary output.
 
-### 8.4. Hardening container hỗ trợ giảm tác động
+### 8.4. Container hardening helps reduce impact
 
-Cần đánh giá danh tính tiến trình, capabilities, privilege escalation, mount, hệ thống tệp và các ranh giới runtime phù hợp. Pod Security Standards mô tả các mức kiểm soát đối với cấu hình Pod; chúng không thay thế kiểm soát ai được mở phiên và phiên được dùng vì mục đích gì. [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
+Evaluate process identity, capabilities, privilege escalation, mounts, filesystems, and appropriate runtime boundaries. Pod Security Standards describe control levels for Pod configurations; they do not replace controlling who can open sessions and for what purpose. [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
 
-Một container không chạy root vẫn có thể đọc dữ liệu hoặc dùng credential mà tài khoản ứng dụng được phép tiếp cận. Không coi non-root là cơ chế bảo đảm mọi thao tác exec đều vô hại.
+A container not running as root can still read data or use credentials accessible to the application account. Do not treat non-root as a guarantee that all exec operations are harmless.
 
-## 9. Audit API và recording phiên
+## 9. API audits and session recording
 
-### 9.1. Ba nguồn bằng chứng khác nhau
+### 9.1. Three distinct evidence sources
 
-| Nguồn | Có thể giúp biết | Không nên mặc định có |
+| Source | Can help determine | Should not be assumed to include |
 | --- | --- | --- |
-| API audit | Principal, đích, subresource, ngữ cảnh và kết quả request theo cấu hình | Toàn bộ nội dung gõ trong shell |
-| Stream recording | Dữ liệu vào/ra mà recorder quan sát được | Mọi tiến trình nền và tác động ngoài luồng |
-| Runtime telemetry | Process, syscall hoặc hoạt động được sensor hỗ trợ | Danh tính người khởi tạo nếu chưa có chuỗi tương quan |
+| API audit | Principal, target, subresource, context, and request result per configuration | Everything typed inside a shell |
+| Stream recording | Input/output data observed by the recorder | Background processes and out-of-band side effects |
+| Runtime telemetry | Processes, syscalls, or activities supported by sensors | Initiating human identity without a correlation chain |
 
-Một log API ghi lệnh khởi tạo sh chưa phải lịch sử mọi lệnh tiếp theo. Một video terminal cũng chưa chứng minh mọi tác động của tiến trình trong container.
+An API log recording the initial `sh` launch is not a history of all subsequent commands. A terminal video also does not prove every effect of processes inside the container.
 
-### 9.2. Giới hạn của API audit
+### 9.2. Limits of API audits
 
-Kubernetes audit có các mức Metadata, Request và RequestResponse cùng các stage của request. Metadata không ghi request hoặc response body; policy được đánh giá theo quy tắc khớp đầu tiên. Việc chọn mức cao hơn không nên được hiểu là tự có một terminal recorder. [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+Kubernetes audits have Metadata, Request, and RequestResponse levels along with request stages. Metadata does not record request or response bodies; policies evaluate by first matching rule. Choosing a higher level should not be interpreted as automatically providing a terminal recorder. [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-Cần kiểm thử các trường thực tế thu được cho phiên exec trên cluster mục tiêu. Đừng suy ra độ bao phủ chỉ từ tên audit level.
+Test actual fields captured for exec sessions on the target cluster. Do not infer coverage solely from audit level names.
 
-### 9.3. Fragment policy minh họa
+### 9.3. Illustrative policy fragment
 
 ~~~yaml
 - level: Metadata
@@ -435,71 +435,71 @@ Cần kiểm thử các trường thực tế thu được cho phiên exec trên
         - "pods/exec"
 ~~~
 
-Đây chỉ là một phần tử rules cần tích hợp vào policy đang quản lý, không phải policy đầy đủ để thay thế cấu hình toàn cluster.
+This is only one rule element to integrate into a managed policy, not a complete policy replacing cluster-wide configuration.
 
-Không giới hạn rule vào một verb duy nhất nếu mục tiêu là thu mọi đường exec đã được cluster hỗ trợ. Cần xét thứ tự rule để một rule trước đó không loại bỏ sự kiện quan trọng.
+Do not restrict the rule to a single verb if the goal is capturing every exec path supported by the cluster. Consider rule ordering so an earlier rule does not drop critical events.
 
-Metadata không đồng nghĩa dữ liệu hoàn toàn không nhạy cảm. URI, tên tài nguyên hoặc đối số ban đầu có thể mang thông tin không nên công khai. Tránh đưa secret trực tiếp vào đối số của lệnh.
+Metadata does not mean completely non-sensitive data. URIs, resource names, or initial arguments can carry information that should not be public. Avoid passing secrets directly in command arguments.
 
-### 9.4. Nối audit với nội dung trong container
+### 9.4. Correlating audits with in-container activity
 
-Để nối hành vi runtime với người gọi, cần cơ chế tương quan thật. Gần nhau về thời gian và cùng tên Pod chưa đủ khi nhiều phiên cùng tồn tại.
+To link runtime behavior back to callers, real correlation mechanisms are required. Proximity in time and same Pod name are insufficient when multiple sessions coexist.
 
-Các thiết kế Kubernetes về truyền audit ID cho exec cũng nhấn mạnh khoảng trống giữa danh tính tại API server và telemetry runtime. Khả năng hỗ trợ phải được xác minh theo phiên bản và thành phần đã triển khai, không mặc định mọi cluster đều có. [Thiết kế exec session identity propagation](https://www.k8s.dev/resources/keps/6035/).
+Kubernetes designs for propagating exec audit IDs also highlight the gap between API-server identity and runtime telemetry. Support must be verified by deployed versions and components, not assumed on every cluster. [Exec session identity propagation design](https://www.k8s.dev/resources/keps/6035/).
 
-Trong vận hành, nên ghi nhận mức tin cậy của phép nối: trực tiếp theo định danh, theo quy tắc có giả định, hoặc chưa liên kết được.
+In operations, record the confidence level of correlation: direct by identifier, rule-based with assumptions, or unlinked.
 
-### 9.5. Recording phải bao phủ các chế độ cần quản lý
+### 9.5. Recording must cover modes requiring governance
 
-Kiểm thử riêng:
+Test separately:
 
-- TTY và không TTY.
-- Có stdin và không stdin.
-- Lệnh một lần và shell.
-- Kết nối lại.
-- Client khác nhau.
-- Giao thức streaming được hỗ trợ.
-- Luồng có dữ liệu nhị phân.
-- Phiên có nhiều kênh đầu ra.
+- TTY and non-TTY.
+- With stdin and without stdin.
+- One-shot commands and shells.
+- Reconnections.
+- Different clients.
+- Supported streaming protocols.
+- Streams with binary data.
+- Sessions with multiple output channels.
 
-Không coi một demo ghi shell trên trình duyệt là bằng chứng mọi request exec đều được ghi đầy đủ.
+Do not treat a browser-based shell recording demo as proof that all exec requests are fully recorded.
 
-Nếu yêu cầu recording là bắt buộc, cần định nghĩa hành vi khi recorder không khởi tạo được hoặc ngừng hoạt động giữa phiên.
+If recording is mandatory, define behavior when the recorder fails to initialize or stops mid-session.
 
-## 10. Bằng chứng tối thiểu cho một phiên
+## 10. Minimum evidence for a session
 
-### 10.1. Trước khi mở
+### 10.1. Before opening
 
-- Danh tính đã xác thực.
-- Mã công việc và grant.
-- Quyết định policy hoặc phê duyệt.
-- Cluster, namespace, Pod và container.
-- UID Pod và thông tin đích tại thời điểm kiểm tra.
-- Quyền hiệu lực và phương thức cấp.
-- Thời hạn và yêu cầu recording.
+- Authenticated identity.
+- Work ticket and grant ID.
+- Policy or approval decision.
+- Cluster, namespace, Pod, and container.
+- Pod UID and target details at check time.
+- Effective permissions and grant method.
+- Duration and recording requirement.
 
-### 10.2. Trong phiên
+### 10.2. During the session
 
 - Session ID.
-- Principal hiệu lực.
-- Thời điểm mở.
-- Các audit ID có thể liên kết.
-- Trạng thái recorder.
-- Thay đổi đích hoặc lỗi kết nối.
-- Hành động quan trọng mà nguồn quan sát được.
-- Quyết định gia hạn hoặc thu hồi.
+- Effective principal.
+- Open timestamp.
+- Linkable audit IDs.
+- Recorder status.
+- Target changes or connection errors.
+- Critical actions observed by sources.
+- Extension or revocation decisions.
 
-### 10.3. Khi kết thúc
+### 10.3. Upon closure
 
-- Thời điểm và lý do kết thúc.
-- Stream đã đóng hay chỉ mất kết nối client.
-- Trạng thái quyền mở phiên mới.
-- Cleanup binding và credential.
-- Vị trí bản ghi cùng kiểm tra toàn vẹn phù hợp.
-- Tác động còn tồn tại cần xử lý.
-- Kết quả hậu kiểm và ngoại lệ.
+- Close timestamp and reason.
+- Whether the stream closed or the client merely disconnected.
+- Status of permission to open new sessions.
+- Binding and credential cleanup.
+- Recording location with appropriate integrity checks.
+- Remaining side effects needing handling.
+- Post-review results and exceptions.
 
-Ví dụ sự kiện PAM chuẩn hóa:
+Example normalized PAM event:
 
 ~~~json
 {
@@ -520,277 +520,277 @@ Ví dụ sự kiện PAM chuẩn hóa:
 }
 ~~~
 
-Đây là sự kiện nghiệp vụ đề xuất của PAM, không phải record Kubernetes nguyên bản. Chỉ điền các trạng thái verified khi đã có kiểm tra tương ứng.
+This is a proposed PAM business event, not a native Kubernetes record. Populate `verified` states only when corresponding checks have occurred.
 
-## 11. Thu hồi và ngắt phiên đang mở
+## 11. Revoking and terminating open sessions
 
-### 11.1. Những việc khác nhau cần được quản lý riêng
+### 11.1. Distinct tasks requiring separate management
 
 ~~~text
-Ngăn mở phiên mới
-    khác với
-Đóng stream đang tồn tại
-    khác với
-Dừng tiến trình và xử lý tác động đã tạo
+Preventing new sessions
+    differs from
+Closing existing streams
+    differs from
+Stopping processes and handling created impacts
 ~~~
 
-Xóa binding hoặc hết hạn credential không nên được coi là bảo đảm stream đã thiết lập sẽ lập tức bị ngắt. Cần kiểm thử hành vi của stack và có thành phần quản lý kết nối nếu chính sách yêu cầu ngắt theo thời gian.
+Deleting bindings or expiring credentials should not be assumed to guarantee established streams drop immediately. Test stack behavior and have a connection-management component if policy requires time-based disconnection.
 
-### 11.2. Giới hạn thời gian ở đúng điểm
+### 11.2. Time limits at the right points
 
-Có thể cần:
+You may need:
 
-- Hạn grant tại hệ thống PAM.
-- Hạn credential.
-- Hạn thời gian phiên tại gateway.
-- Idle timeout phù hợp.
-- Cơ chế chặn refresh.
-- Controller dọn binding.
-- Cảnh báo cleanup thất bại.
+- Grant expiration in the PAM system.
+- Credential expiration.
+- Session duration limits at the gateway.
+- Appropriate idle timeouts.
+- Mechanisms blocking refresh.
+- Controllers cleaning up bindings.
+- Alerts on cleanup failure.
 
-Một annotation expires-at chỉ mô tả ý định nếu không có thành phần thực thi. Một token hết hạn chỉ giải quyết một phần vòng đời truy cập.
+An `expires-at` annotation only describes intent without an enforcing component. An expired token only addresses part of the access lifecycle.
 
-### 11.3. Đóng stream không tự hoàn tác mọi hành động
+### 11.3. Closing the stream does not undo actions
 
-Trong phiên, người dùng có thể đã:
+During a session, a user may have:
 
-- Thay đổi tệp trên volume.
-- Khởi động tác vụ.
-- Gửi dữ liệu ra ngoài.
-- Tạo kết nối tới hệ thống khác.
-- Sử dụng credential của workload.
-- Làm thay đổi dữ liệu ứng dụng.
+- Modified files on a volume.
+- Started background tasks.
+- Sent data out.
+- Created connections to other systems.
+- Used workload credentials.
+- Altered application data.
 
-Không mặc định mất terminal sẽ dừng mọi process hoặc hoàn tác tác động. Cần kiểm tra và xử lý theo phạm vi sự cố.
+Do not assume losing a terminal stops every process or reverts side effects. Inspect and remediate according to incident scope.
 
-Việc restart hoặc thay Pod cũng không tự sửa dữ liệu đã ghi vào persistent volume hoặc credential đã bị sao chép. Quyết định phục hồi phải dựa trên tác động thực tế.
+Restarting or replacing the Pod also does not fix data written to persistent volumes or copied credentials. Recovery decisions must be based on actual impact.
 
-### 11.4. Không coi xóa Pod là nút logout mặc định
+### 11.4. Do not treat deleting a Pod as the default logout button
 
-Xóa Pod production có thể gây gián đoạn và không giải quyết mọi tác động ngoài Pod.
+Deleting a production Pod can cause disruption and does not resolve side effects outside the Pod.
 
-Thiết kế cần có đường ngắt phù hợp với hệ thống quản lý phiên. Nếu biện pháp ứng phó cần thay hoặc dừng workload, phải thực hiện theo runbook có đánh giá tác động và quyền tương ứng.
+Designs need a termination path suited to the session management system. If response measures require replacing or stopping workloads, follow a runbook with impact assessment and corresponding authority.
 
-### 11.5. Kiểm tra quyền còn lại
+### 11.5. Checking remaining permissions
 
-Sau thu hồi, kiểm tra:
+After revocation, check:
 
-- Principal có nhận credential mới được không?
-- Có mở exec mới tới cùng hoặc Pod khác không?
-- Binding tạm đã được dọn đúng đối tượng chưa?
-- Có quyền rộng từ nhóm hoặc binding khác không?
-- Gateway có tự mở lại stream không?
-- Phiên hoặc tiến trình cũ còn hoạt động không?
+- Can the principal obtain new credentials?
+- Can a new exec be opened to the same or another Pod?
+- Were temporary bindings cleaned up for the exact object?
+- Are broad permissions held via groups or other bindings?
+- Does the gateway automatically reopen streams?
+- Are old sessions or processes still running?
 
-Thu hồi một binding không đủ nếu principal vẫn có khả năng tương đương từ nơi khác.
+Revoking one binding is insufficient if the principal still holds equivalent capabilities elsewhere.
 
-## 12. Các đường quyền tương đương cần kiểm kê
+## 12. Equivalent permission paths to inventory
 
-### 12.1. Sửa hoặc tạo workload
+### 12.1. Modifying or creating workloads
 
-Quyền tạo hay sửa workload có thể tạo đường tiếp cận tài nguyên và danh tính khác trong namespace. Tài liệu thực hành RBAC của Kubernetes nhấn mạnh rủi ro từ workload dùng ServiceAccount, mount Secret và các tài nguyên liên quan. [Thực hành tốt cho Kubernetes RBAC](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Permissions to create or modify workloads can create access paths to other resources and identities in the namespace. Kubernetes RBAC good practices highlight risks from workloads using ServiceAccounts, mounting Secrets, and related resources. [Good practices for Kubernetes RBAC](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Vì vậy, một người bị cấm exec nhưng vẫn sửa được image, command hoặc workload có đặc quyền có thể còn khả năng gây tác động tương đương hoặc rộng hơn.
+Thus, someone barred from exec who can still edit images, commands, or privileged workloads may retain equivalent or broader impact capability.
 
-### 12.2. Đường ngoài API exec đang quản lý
+### 12.2. Paths outside the managed exec API
 
-Cần xem xét riêng quyền:
+Review separately permissions for:
 
-- Truy cập node.
-- Truy cập kubelet hoặc runtime.
-- Dùng debug container.
+- Node access.
+- Kubelet or runtime access.
+- Using debug containers.
 - Attach.
 - Port-forward.
-- Tạo job có khả năng đọc cùng volume.
-- Sửa công cụ quản trị hoặc gateway.
-- Quản trị RBAC và cơ chế xác thực.
+- Creating jobs capable of reading the same volumes.
+- Editing administrative tools or gateways.
+- Administering RBAC and authentication mechanisms.
 
-Không phải mọi môi trường đều có mọi đường. Inventory phải dựa vào cấu hình thật, không suy ra từ một danh sách lệnh chuẩn.
+Not every environment has every path. Inventories must rely on actual configuration, not infer from a standard command checklist.
 
 ### 12.3. Break-glass
 
-Nếu cần quyền exec khẩn cấp khi PAM chính bị lỗi:
+If emergency exec access is needed when the main PAM fails:
 
-- Dùng danh tính riêng, không dùng tài khoản chung không truy vết.
-- Xác định điều kiện kích hoạt.
-- Giới hạn cluster và thời gian theo khả năng.
-- Lưu bằng chứng ở đường độc lập phù hợp.
-- Thu hồi và đối soát sau sử dụng.
-- Kiểm thử định kỳ.
+- Use dedicated identities, not untraceable shared accounts.
+- Define activation conditions.
+- Limit clusters and duration as feasible.
+- Store evidence on an appropriate independent path.
+- Revoke and reconcile after use.
+- Test periodically.
 
-Break-glass không nên trở thành đường thường trực để tránh phê duyệt hoặc recording.
+Break-glass should not become a routine path to skip approvals or recording.
 
-## 13. Kiểm tra quyền và hành vi trong lab
+## 13. Checking permissions and behavior in the lab
 
-### 13.1. Xác nhận context và Pod
+### 13.1. Confirming context and Pod
 
-Trước khi thử, kiểm tra kubeconfig đang nhắm đúng cluster và namespace. Có thể xem UID Pod lab bằng lệnh chỉ đọc:
+Before testing, verify kubeconfig targets the right cluster and namespace. You can read the lab Pod's UID with a read-only command:
 
 ~~~sh
 kubectl --context lab-pam -n billing-lab get pod billing-api-7c89d6f4b5-k9m2q -o jsonpath='{.metadata.uid}'
 ~~~
 
-Đối chiếu kết quả với đích đã được duyệt. Đây là kiểm tra trước thao tác, không tự khóa UID cho request tiếp theo.
+Compare the result with the approved target. This is a pre-operation check, not an automatic UID lock for subsequent requests.
 
-### 13.2. Kiểm tra authorization
+### 13.2. Checking authorization
 
-kubectl auth can-i hỗ trợ kiểm tra hành động, resource và subresource. Nó giúp kiểm tra quyền API, nhưng không thay thế thử kết nối thật và kiểm tra các lớp PAM khác. [Tham chiếu kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`kubectl auth can-i` supports checking actions, resources, and subresources. It helps verify API permissions, yet does not replace real connection tests and checking other PAM layers. [kubectl auth can-i reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Ví dụ:
+Example:
 
 ~~~sh
 kubectl --context lab-pam -n billing-lab auth can-i create pods/billing-api-7c89d6f4b5-k9m2q --subresource=exec
 ~~~
 
-Thử thêm Pod khác để xác nhận ranh giới theo tên nếu đó là thiết kế được chọn.
+Test another Pod as well to confirm name-based boundaries if that is the chosen design.
 
-Không dùng tài khoản quản trị rộng để kiểm thử rồi suy ra người dùng bị giới hạn cũng có hành vi như vậy. Nếu dùng impersonation trong kiểm thử của quản trị viên, phải hiểu quyền impersonate và bảo đảm ngữ cảnh phản ánh đúng subject cần thử.
+Do not use a broad admin account to test and then infer that restricted users behave the same way. If using impersonation in administrator tests, understand `impersonate` permissions and ensure context reflects the exact subject under test.
 
-### 13.3. Kiểm thử end-to-end
+### 13.3. End-to-end testing
 
-Sau kiểm tra quyền, thử lệnh lành tính trên container lab có công cụ tương ứng. Xác minh:
+After permission checks, try a benign command on a lab container with suitable tools. Verify:
 
-- Quyết định cấp quyền.
-- Đúng Pod và container.
-- Stream hoạt động.
-- Audit được thu.
-- Recording đúng chế độ nếu bắt buộc.
-- Kết thúc và cleanup.
+- Grant decision.
+- Correct Pod and container.
+- Stream works.
+- Audit is captured.
+- Recording matches mode if mandatory.
+- Closure and cleanup.
 
-Một kết quả yes từ can-i không chứng minh recorder hoạt động hoặc không có đường bypass.
+A `yes` result from `can-i` does not prove the recorder works or no bypass paths exist.
 
-## 14. Ma trận kiểm thử nghiệm thu
+## 14. Acceptance testing matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Grant hợp lệ, đúng đích, đủ điều kiện | Mở phiên trong phạm vi thiết kế |
-| Không có grant nhưng gọi gateway | Từ chối |
-| Principal gọi API trực tiếp ngoài đường bắt buộc | Bị chặn theo mô hình truy cập |
-| Đổi namespace | Không mở phiên ngoài phạm vi |
-| Đổi Pod name | Bị giới hạn theo RBAC hoặc policy thực thi |
-| Pod cùng tên nhưng UID đã đổi | Xử lý theo policy đích, không tự coi vẫn là đối tượng cũ |
-| Chọn container khác trong cùng Pod | Bị kiểm soát tại lớp được thiết kế, không quy cho RBAC theo Pod |
-| Dùng client hoặc giao thức streaming khác | Vẫn đáp ứng authorization và recording đã yêu cầu |
-| Grant hết hạn trước khi mở | Không cấp hoặc mở phiên mới |
-| Grant hết hạn khi đang có stream | Gateway thực thi hành vi kết thúc đã công bố |
-| Xóa binding trong khi phiên đang mở | Kiểm tra riêng phiên mới và stream cũ |
-| Recorder không khởi tạo được | Thực hiện đúng policy bắt buộc hoặc ngoại lệ đã định |
-| Mất recorder giữa phiên | Có hành vi xử lý và bằng chứng trạng thái rõ |
-| Chạy lệnh không TTY | Không bỏ sót chỉ vì không phải terminal tương tác |
-| Hai người cùng vào một Pod | Không nối nhầm audit và recording |
-| Pod hoặc container restart | Không tự nối sang đích mới ngoài điều kiện |
-| Principal có binding rộng khác | Phát hiện quyền hiệu lực vượt thiết kế |
-| Người dùng ngắt mạng | Phân biệt client mất kết nối với cleanup đã hoàn tất |
+| Valid grant, right target, conditions met | Opens session within designed scope |
+| No grant yet calling gateway | Denied |
+| Principal calls API directly outside mandatory path | Blocked per access model |
+| Change namespace | Does not open session outside scope |
+| Change Pod name | Restricted per RBAC or enforcing policy |
+| Same Pod name but UID changed | Handled per target policy, not treated as the old object |
+| Select another container in same Pod | Controlled at designed layer, not attributed to Pod-level RBAC |
+| Use another client or streaming protocol | Still meets required authorization and recording |
+| Grant expired before opening | Does not issue or open new session |
+| Grant expires while stream is open | Gateway enforces published termination behavior |
+| Binding deleted while session is open | Check new sessions and old stream separately |
+| Recorder fails to initialize | Executes mandatory policy or defined exception |
+| Recorder lost mid-session | Clear handling behavior and status evidence exist |
+| Run non-TTY command | Not missed just because it is not an interactive terminal |
+| Two people enter one Pod concurrently | Audits and recordings are not misattributed |
+| Pod or container restarts | Does not automatically reconnect to new target outside conditions |
+| Principal holds another broad binding | Effective permissions exceeding design detected |
+| User drops network | Distinguishes client disconnect from completed cleanup |
 
-Lỗi do thiếu executable, container chưa chạy hoặc kết nối mạng không chứng minh authorization đã từ chối đúng yêu cầu. Mỗi phép thử âm tính cần xác định nguyên nhân thất bại mong đợi.
+Failures due to missing executables, non-running containers, or network errors do not prove authorization properly denied the request. Each negative test must identify its expected failure reason.
 
-## 15. Bài thực hành: phiên chẩn đoán Billing
+## 15. Practice exercise: Billing diagnostic session
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Billing API gặp lỗi kết nối nội bộ. Nhóm trực ca hiện dùng một kubeconfig chung có quyền exec trong nhiều namespace.
+Billing API experiences internal connectivity errors. The on-call team currently uses a shared kubeconfig with exec permissions across multiple namespaces.
 
-Yêu cầu thay đổi:
+Change requirements:
 
-- Mỗi phiên truy được tới người cụ thể.
-- Chỉ được truy cập container app của Pod đã được duyệt.
-- Phiên có thời hạn.
-- Không cấp quyền đọc Secret trực tiếp hoặc sửa workload cho nhiệm vụ này.
-- Có API audit và recording theo yêu cầu.
-- Có cơ chế ngắt stream và xác minh thu hồi.
-- Có kế hoạch xử lý khi Pod bị thay thế.
+- Each session is traceable to a specific individual.
+- Only the `app` container of an approved Pod may be accessed.
+- Sessions are time-bound.
+- No direct Secret-reading or workload-editing permissions are granted for this task.
+- API audits and recordings exist as required.
+- Mechanisms exist to terminate streams and verify revocation.
+- A plan exists for handling Pod replacement.
 
-### 15.2. Thiết kế cần nộp
+### 15.2. Design deliverables
 
-1. Sơ đồ danh tính, gateway và đường API.
-2. Schema grant với cluster, namespace, Pod, UID và container.
-3. Role và binding phù hợp, kèm giới hạn còn lại.
-4. Cơ chế thực thi container và thời hạn phiên.
-5. Cách ngăn đường trực tiếp bỏ qua recording.
-6. Kế hoạch bảo vệ credential và kubeconfig.
-7. Chuỗi audit, recording và tương quan.
-8. Runbook thu hồi, ngắt stream và cleanup.
-9. Ma trận kiểm thử với kết quả mong đợi.
-10. Quy trình break-glass nếu hệ thống chính không dùng được.
+1. Diagram of identities, gateway, and API path.
+2. Grant schema with cluster, namespace, Pod, UID, and container.
+3. Appropriate Role and binding, plus remaining limitations.
+4. Mechanisms enforcing container selection and session duration.
+5. How direct paths bypassing recording are prevented.
+6. Plan for protecting credentials and kubeconfigs.
+7. Chain of audits, recordings, and correlation.
+8. Runbook for revocation, stream termination, and cleanup.
+9. Test matrix with expected outcomes.
+10. Break-glass procedure if the primary system is unavailable.
 
-### 15.3. Những câu hỏi phải trả lời
+### 15.3. Questions to answer
 
-- Nếu người dùng đổi tùy chọn container, thành phần nào chặn?
-- Nếu Pod bị tạo lại cùng tên, grant xử lý ra sao?
-- Nếu người dùng mở hai phiên, hạn và recording áp dụng thế nào?
-- Nếu xóa binding nhưng stream vẫn chạy, ai đóng stream?
-- Nếu tiến trình trong container còn chạy sau khi stream đóng, cách phát hiện là gì?
-- Nếu credential workload có thể đã bị lộ, cần đánh giá và thu hồi ở đâu?
-- Nếu kubeconfig chung cũ vẫn tồn tại, quy trình mới có còn bảo đảm gì?
+- If a user changes the container option, which component blocks it?
+- If a Pod is recreated with the same name, how does the grant handle it?
+- If a user opens two sessions, how do limits and recording apply?
+- If a binding is deleted yet the stream keeps running, who closes the stream?
+- If processes inside the container stay running after the stream closes, how are they detected?
+- If workload credentials may have been exposed, where must they be evaluated and revoked?
+- If old shared kubeconfigs still exist, what guarantees remain in the new workflow?
 
-Bài đạt khi mỗi bảo đảm có một điểm thực thi và một phép thử chứng minh. Không được dùng một annotation, tên role hoặc lời hứa của người vận hành thay cho cơ chế kiểm soát.
+An acceptable solution pairs every guarantee with an enforcement point and a verification test. Never substitute an annotation, role name, or operator promise for a control mechanism.
 
-## 16. Sai lầm thường gặp và cách điều chỉnh
+## 16. Common mistakes and corrections
 
-| Sai lầm | Hệ quả | Điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Cấp cluster-admin để tiện chẩn đoán | Phạm vi vượt xa nhu cầu exec | Dùng quyền hẹp theo nhiệm vụ và kiểm tra quyền hiệu lực |
-| Coi exec là quyền chỉ đọc | Có thể thực thi mã và dùng tài nguyên workload | Đánh giá khả năng trong container |
-| Chỉ xóa pods/exec khỏi một Role | Quyền có thể còn từ binding khác | Rà soát toàn bộ principal và nhóm |
-| Chỉ ghi audit API rồi báo có full session recording | Không có bằng chứng nội dung toàn phiên | Thiết kế recorder và nêu giới hạn |
-| Dùng tên Pod làm định danh bền vững | Có thể truy cập đối tượng thay thế | Kiểm tra UID và policy khi đích thay đổi |
-| Đặt annotation hết hạn nhưng không có controller | Quyền tạm trở thành quyền tồn đọng | Thực thi cleanup và giám sát lỗi |
-| Dùng regex chặn vài lệnh nguy hiểm | Không giới hạn được năng lực shell đầy đủ | Chọn thao tác hẹp và điểm thực thi phù hợp |
-| Hết hạn token là báo phiên đã đóng | Stream có thể chưa kết thúc | Quản lý và kiểm thử kết nối hiện hữu |
-| Xóa Pod để logout mặc định | Gây gián đoạn và không hoàn tác tác động bên ngoài | Dùng cơ chế ngắt phù hợp và runbook ứng phó |
-| Lưu output chứa secret vào recording rộng quyền | Tạo thêm nguồn lộ dữ liệu | Hạn chế đầu ra và bảo vệ bản ghi |
+| Granting cluster-admin for diagnostic convenience | Scope goes far beyond exec needs | Use task-scoped permissions and check effective permissions |
+| Treating exec as read-only permission | Can execute code and use workload resources | Evaluate capabilities inside the container |
+| Removing pods/exec from only one Role | Permissions may persist from other bindings | Review all principals and groups |
+| Logging API audits and claiming full session recording | Lacks evidence of full session contents | Design a recorder and state limits |
+| Using Pod name as a durable identifier | Can access replacement objects | Check UID and policy when target changes |
+| Setting expiration annotations without a controller | Temporary permissions become stale standing access | Enforce cleanup and monitor failures |
+| Using regex to block a few dangerous commands | Fails to restrict full shell capability | Choose narrow operations and proper enforcement points |
+| Token expiration reported as session closed | Stream may not have terminated | Manage and test existing connections |
+| Deleting Pods as default logout | Causes disruption and fails to revert external effects | Use proper termination mechanisms and response runbooks |
+| Storing secret-containing output in broad-access recordings | Creates another data leak source | Limit output and protect recordings |
 
-## 17. Chỉ số vận hành
+## 17. Operational metrics
 
-Các chỉ số có ích:
+Useful metrics:
 
-- Số principal còn quyền exec thường trực.
-- Tỷ lệ phiên nối được với người hoặc workload và grant.
-- Tỷ lệ phiên có đích cụ thể được xác minh.
-- Số lần mở ngoài đường bắt buộc.
-- Tỷ lệ recording thành công theo chế độ phiên.
-- Số phiên không rõ trạng thái sau gián đoạn.
-- Thời gian từ quyết định thu hồi tới khi không mở được phiên mới.
-- Thời gian ngắt stream theo policy.
-- Số binding tạm chưa được cleanup đúng hạn.
-- Tỷ lệ hậu kiểm break-glass hoàn tất.
-- Số trường hợp Pod thay thế làm thay đổi đích truy cập.
-- Tỷ lệ kiểm thử lại sau thay client, API server hoặc gateway.
+- Number of principals still holding standing exec permissions.
+- Percentage of sessions linked to an individual or workload and a grant.
+- Percentage of sessions with a verified specific target.
+- Number of sessions opened outside mandatory paths.
+- Recording success rate across session modes.
+- Number of sessions in unknown state after interruption.
+- Time from revocation decision to inability to open new sessions.
+- Stream termination time against policy.
+- Number of temporary bindings not cleaned up on time.
+- Break-glass post-review completion rate.
+- Number of cases where Pod replacement altered the access target.
+- Retest rate after client, API server, or gateway changes.
 
-Mẫu số và phạm vi cần rõ. “100% exec được ghi” chỉ có ý nghĩa nếu bao gồm cả client, giao thức, chế độ không TTY và các đường kết nối nằm trong bảo đảm.
+Denominators and scope must be clear. "100% of execs recorded" is meaningful only if it covers all clients, protocols, non-TTY modes, and paths within the guarantee.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Không có quyền get Secret thì có thể yên tâm cấp exec không?**
+**Without get Secret permission, is it safe to grant exec?**
 
-Không. Container có thể đã có dữ liệu hoặc credential mà tiến trình trong đó được phép dùng.
+No. The container may already hold data or credentials its processes are permitted to use.
 
-**RBAC theo tên Pod có giới hạn được container và lệnh không?**
+**Does RBAC by Pod name restrict container and command?**
 
-Không. Các yêu cầu này cần lớp thực thi khác nếu là ranh giới bắt buộc.
+No. Those requirements need another enforcement layer if they are mandatory boundaries.
 
-**Có thể luôn dùng một verb cho exec trên mọi cluster không?**
+**Can one verb always be assumed for exec across every cluster?**
 
-Không nên giả định. Cần đối chiếu client, server, giao thức và feature gate thực tế.
+Do not assume. Cross-check client, server, protocol, and actual feature gates.
 
-**RequestResponse có phải terminal recorder không?**
+**Is RequestResponse a terminal recorder?**
 
-Không nên coi như vậy. Phải xác minh dữ liệu thực sự được thu và thiết kế recording riêng cho luồng phiên.
+Do not treat it as one. Verify actual captured data and design dedicated recording for session streams.
 
-**Annotation thời hạn có làm RoleBinding tự hết hạn không?**
+**Do expiration annotations make RoleBindings auto-expire?**
 
-Không. Annotation trong ví dụ chỉ là metadata, cần thành phần thực thi và kiểm tra cleanup.
+No. Annotations in the examples are metadata only; an enforcing component and cleanup checks are required.
 
-**Thu hồi quyền mở exec mới có chứng minh stream cũ đã đóng không?**
+**Does revoking permission to open new execs prove old streams closed?**
 
-Không. Phải kiểm tra riêng quyền mới và kết nối đang tồn tại.
+No. Check new permissions and existing connections separately.
 
-**Đóng stream có hoàn tác tệp đã sửa hoặc credential đã sao chép không?**
+**Does closing a stream revert modified files or copied credentials?**
 
-Không. Tác động cần được điều tra và xử lý riêng.
+No. Impacts must be investigated and handled separately.
 
-**Vì sao cần xem cả quyền tạo và sửa workload?**
+**Why also examine Pod-creation and workload-editing permissions?**
 
-Chúng có thể tạo đường tiếp cận danh tính, dữ liệu và môi trường thực thi dù đường exec trực tiếp đã bị giới hạn.
+They can create paths to identities, data, and execution environments even when direct exec paths are restricted.
 
-Một Kubernetes exec session được quản lý tốt cần có đích rõ ràng, danh tính riêng, quyền vừa đủ, vòng đời phiên được thực thi và bằng chứng đúng với khả năng quan sát. Trong PAM, RBAC là một phần của ranh giới đó; kiểm soát stream, credential, dữ liệu trong container và đường truy cập tương đương quyết định phần còn lại.
+A well-governed Kubernetes exec session needs an explicit target, dedicated identity, just-enough permissions, enforced session lifecycle, and evidence aligned with observability capabilities. In PAM, RBAC is part of that boundary; stream control, credentials, in-container data, and equivalent access paths determine the rest.

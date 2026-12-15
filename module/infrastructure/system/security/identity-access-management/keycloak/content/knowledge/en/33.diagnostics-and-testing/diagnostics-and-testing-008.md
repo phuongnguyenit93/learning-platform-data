@@ -1,87 +1,87 @@
-# LDAP lỗi, đồng bộ chậm hoặc mapper không đúng
+# LDAP errors, slow synchronization, or incorrect mappers
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Keycloak có thể liên kết LDAP hoặc Active Directory để sử dụng danh tính đã có của tổ chức, đồng thời cung cấp đăng nhập tập trung cho các ứng dụng. Khi tích hợp gặp sự cố, biểu hiện bên ngoài có thể giống nhau: người dùng không đăng nhập được, thuộc tính bị cũ, nhóm bị thiếu hoặc lần đồng bộ kéo dài. Tuy nhiên, nguyên nhân có thể nằm ở mạng, TLS, tài khoản bind, phạm vi tìm kiếm, mapper, bộ nhớ đệm hoặc chính token mà ứng dụng đang giữ.
+Keycloak can integrate with LDAP or Active Directory to leverage an organization's existing identities while providing centralized sign-on for applications. When the integration encounters issues, outward symptoms can look alike: users cannot log in, attributes are stale, groups are missing, or synchronization takes a long time. However, the cause may lie in networking, TLS, the bind account, search scope, mappers, caches, or the tokens held by the application itself.
 
-Bài học hướng dẫn chẩn đoán theo từng lớp và dựa vào dữ liệu thực tế. Ví dụ dùng LDAP với cấu trúc gần OpenLDAP; khi áp dụng Active Directory phải đối chiếu schema, chính sách bảo mật và thuộc tính tương ứng của AD. Nội dung áp dụng cho hệ thống Keycloak nói chung, không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+This lesson guides layer-by-layer diagnosis based on actual data. Examples use LDAP with a structure similar to OpenLDAP; when applying to Active Directory, compare against AD's schema, security policies, and corresponding attributes. The content applies to Keycloak systems in general, independent of application language or framework.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt lỗi kết nối, bind, search, xác thực mật khẩu, đồng bộ và ánh xạ dữ liệu.
-- Đọc cấu hình federation theo đúng Users DN, filter, định danh và chế độ lưu/chỉnh sửa.
-- Kiểm tra một user và một group trước khi chạy đồng bộ diện rộng.
-- Đo nguyên nhân đồng bộ chậm thay vì chỉ tăng timeout hoặc tài nguyên.
-- Xác minh dữ liệu từ LDAP qua Keycloak tới token và quyền tại ứng dụng.
+- Distinguish connection, bind, search, password authentication, sync, and data mapping errors.
+- Read federation configuration properly by Users DN, filters, identifiers, and edit/storage modes.
+- Test a single user and a single group before running broad synchronization.
+- Measure causes of slow synchronization rather than just raising timeouts or resources.
+- Verify data from LDAP through Keycloak to tokens and permissions at the application.
 
-Tên tùy chọn và khả năng của provider có thể thay đổi theo phiên bản. Dùng tài liệu tương ứng với Keycloak và directory đang chạy; ghi lại phiên bản, vendor, mapper và cấu hình hiệu lực khi lập hồ sơ sự cố.
+Option names and provider capabilities may vary across versions. Consult documentation matching the running Keycloak and directory versions; record version, vendor, mappers, and effective configuration when filing incident records.
 
-## 2. Tách các bước của tích hợp
+## 2. Separating the integration steps
 
 ```mermaid
 flowchart LR
-    N[DNS và đường mạng] --> T[TLS hoặc StartTLS]
-    T --> B[Bind bằng tài khoản dịch vụ]
-    B --> Q[Search theo base DN, scope và filter]
-    Q --> U[Nhận diện và liên kết user]
+    N[DNS and network path] --> T[TLS or StartTLS]
+    T --> B[Bind with service account]
+    B --> Q[Search by base DN, scope, and filter]
+    Q --> U[Identify and link user]
     U --> M[LDAP mapper]
-    M --> K[Mô hình user, group, role của Keycloak]
-    K --> P[Protocol mapper và client scope]
-    P --> J[Token hoặc assertion mới]
-    J --> A[Kiểm tra quyền tại ứng dụng]
+    M --> K[Keycloak user, group, role model]
+    K --> P[Protocol mapper and client scope]
+    P --> J[New token or assertion]
+    J --> A[Permission check at application]
 ```
 
-Xác thực mật khẩu người dùng là một nhánh riêng liên quan đến directory. Tài khoản dịch vụ bind được không tự chứng minh mật khẩu của user hợp lệ; đồng bộ user thành công không chứng minh mọi user đăng nhập được.
+User password authentication is a separate branch involving the directory. A service account binding successfully does not prove a user's password is valid; syncing users successfully does not prove every user can log in.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Layer | Question to answer | Example failure |
 | --- | --- | --- |
-| Mạng/TLS | Keycloak có kết nối bảo mật tới đúng máy chủ không? | DNS sai, firewall, certificate không được tin cậy |
-| Bind | Danh tính dùng để truy vấn có xác thực được không? | Bind DN hoặc mật khẩu sai, tài khoản dịch vụ bị khóa |
-| Search | Tài khoản đó có tìm thấy đúng entry không? | Sai Users DN, filter loại user, thiếu quyền đọc |
-| Nhận diện | Entry tương ứng với user Keycloak nào? | Trùng username, sai thuộc tính ID, liên kết nhầm provider |
-| LDAP mapper | Thuộc tính và membership được đọc/ghi ra sao? | `mail` không ánh xạ đúng, member DN bị hiểu như username |
-| Đồng bộ/cache | Khi nào thay đổi được nhìn thấy? | Lịch sync chưa chạy, cache cũ, sync thất bại từng phần |
-| Token | Dữ liệu đã có trong user có được phát hành không? | Thiếu protocol mapper, client scope chưa áp dụng |
-| Ứng dụng | Claim đã phát hành được dùng như thế nào? | Ứng dụng giữ token cũ hoặc kiểm tra sai role |
+| Network/TLS | Can Keycloak connect securely to the right host? | Wrong DNS, firewall, untrusted certificate |
+| Bind | Can the query identity authenticate? | Wrong Bind DN or password, locked service account |
+| Search | Can that account find the right entry? | Wrong Users DN, filter excludes user, missing read rights |
+| Identification | Which Keycloak user corresponds to the entry? | Username collision, wrong ID attribute, linked to wrong provider |
+| LDAP mapper | How are attributes and memberships read/written? | `mail` mapped wrong, member DN treated as username |
+| Sync/cache | When do changes become visible? | Sync schedule has not run, stale cache, partial sync failure |
+| Token | Is data present on the user actually emitted? | Missing protocol mapper, client scope not applied |
+| Application | How are emitted claims consumed? | App holds stale token or checks wrong role |
 
-Không nhảy thẳng từ “claim thiếu” sang sửa LDAP filter. Trước hết xác định dữ liệu còn đúng tới lớp nào.
+Do not jump straight from "missing claim" to editing the LDAP filter. First pinpoint up to which layer the data remains accurate.
 
-## 3. Hiểu nguồn dữ liệu và các chế độ
+## 3. Understanding data sources and modes
 
-### 3.1. Import Users không phải sao lưu toàn bộ danh tính
+### 3.1. Import Users is not a full identity backup
 
-Import Users cho phép Keycloak lưu một biểu diễn user từ LDAP trong cơ sở dữ liệu cục bộ. User có thể được nhập khi truy vấn/đăng nhập hoặc thông qua đồng bộ theo cấu hình. Việc import không sao chép mật khẩu LDAP sang Keycloak. [Storage và synchronization của LDAP provider](https://www.keycloak.org/docs/latest/server_admin/index.html#_ldap)
+Import Users lets Keycloak store a user representation from LDAP in its local database. Users may be imported on lookup/login or via configured synchronization. Importing does not copy LDAP passwords into Keycloak. [LDAP provider storage and synchronization](https://www.keycloak.org/docs/latest/server_admin/index.html#_ldap)
 
-Không suy rằng đã nhìn thấy user trong Admin Console nghĩa là LDAP không còn cần thiết. Đường đọc và xác thực có thể vẫn gọi LDAP; cache, mappers và các chế độ credentials ảnh hưởng hành vi thực tế.
+Do not assume seeing a user in the Admin Console means LDAP is no longer needed. Read and authentication paths may still call LDAP; caches, mappers, and credential modes govern actual behavior.
 
-Trong một hệ thống có mật khẩu cục bộ hoặc chế độ chỉnh sửa cho phép lưu thay đổi cục bộ, cần xác định credentials nào đang được dùng. Không dùng việc một user còn đăng nhập được sau khi directory gặp lỗi để kết luận mọi mật khẩu đã được import.
+In a system with local passwords or an edit mode allowing local changes, identify which credentials are actually used. Do not conclude all passwords were imported simply because one user can still log in during a directory outage.
 
-### 3.2. Edit Mode và nguồn có thẩm quyền
+### 3.2. Edit Mode and authoritative sources
 
-| Chế độ | Ý nghĩa cần xét khi chẩn đoán |
+| Mode | Diagnostic meaning to consider |
 | --- | --- |
-| Read only, thường hiển thị `READ_ONLY` hoặc tên tương ứng theo phiên bản | Các thuộc tính được ánh xạ không được sửa như dữ liệu cục bộ tự do |
-| `WRITABLE` | Có thể ghi các thay đổi được hỗ trợ về LDAP nếu quyền và schema cho phép |
-| `UNSYNCED` | Những thay đổi có thể được giữ cục bộ theo thiết kế; không giả định chúng sẽ tự được đẩy về LDAP |
+| Read only, often shown as `READ_ONLY` or version equivalent | Mapped attributes cannot be edited freely as local data |
+| `WRITABLE` | Supported changes can be written back to LDAP if permissions and schema allow |
+| `UNSYNCED` | Changes may be kept locally by design; do not assume they are pushed back to LDAP |
 
-Provider và mapper phải được đọc cùng nhau. Khi đổi Edit Mode hoặc Import Users sau khi tạo provider, không giả định các mapper sẵn có tự thay đổi để phù hợp. Tài liệu Keycloak nhấn mạnh mappers ban đầu phụ thuộc cấu hình lúc tạo. [Edit mode và cấu hình mapper ban đầu](https://www.keycloak.org/docs/latest/server_admin/index.html#_ldap)
+Provider and mappers must be read together. When changing Edit Mode or Import Users after creating a provider, do not assume existing mappers automatically adjust to match. Keycloak docs highlight that initial mappers depend on configuration at creation time. [Edit mode and initial mapper configuration](https://www.keycloak.org/docs/latest/server_admin/index.html#_ldap)
 
-Trước khi sửa, ghi rõ nguồn có thẩm quyền cho từng trường:
+Before editing, explicitly document the authoritative source for each field:
 
 ```text
-username           -> LDAP
-email              -> LDAP
-department         -> LDAP
-thuộc tính ứng dụng -> Keycloak hoặc hệ thống khác theo thiết kế
-membership         -> LDAP mapper đã được chọn
-role nghiệp vụ     -> quy tắc ánh xạ và quản trị của tổ chức
+username            -> LDAP
+email               -> LDAP
+department          -> LDAP
+application attrs   -> Keycloak or another system per design
+membership          -> selected LDAP mapper
+business roles      -> organization mapping and governance rules
 ```
 
-Nếu hai hệ thống đều được phép ghi cùng một trường mà chưa có quy tắc giải quyết xung đột, “giá trị tự đổi lại” có thể là hệ quả của thiết kế nguồn dữ liệu chứ không phải lỗi ngẫu nhiên.
+If two systems are both allowed to write the same field without conflict-resolution rules, "values reverting on their own" may be a consequence of data source design rather than a random bug.
 
-## 4. Tạo một bộ dữ liệu đối chiếu nhỏ
+## 4. Building a small reference dataset
 
-Giả sử directory mẫu có:
+Suppose the sample directory contains:
 
 ```text
 dc=example,dc=com
@@ -92,7 +92,7 @@ dc=example,dc=com
     └── cn=support
 ```
 
-Một kết quả đọc user rút gọn:
+An abbreviated user read result:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=com
@@ -106,7 +106,7 @@ departmentNumber: support
 employeeType: active
 ```
 
-Group mẫu:
+Sample group:
 
 ```ldif
 dn: cn=support,ou=groups,dc=example,dc=com
@@ -115,85 +115,85 @@ cn: support
 member: uid=alice,ou=people,dc=example,dc=com
 ```
 
-Đây là dữ liệu minh họa để đọc kết quả, không phải yêu cầu import vào production. Định danh ổn định do directory cung cấp, ví dụ `entryUUID` hoặc thuộc tính tương ứng của vendor, cũng cần được kiểm tra khi đối chiếu liên kết user.
+This is illustrative data for reading outputs, not a requirement to import into production. A stable identifier supplied by the directory, such as `entryUUID` or a vendor equivalent, must also be checked when verifying user links.
 
-Bảng cấu hình mong đợi của provider:
+Expected provider configuration table:
 
-| Thuộc tính | Giá trị mẫu |
+| Attribute | Sample value |
 | --- | --- |
 | Connection URL | `ldaps://ldap.example.com:636` |
 | Users DN | `ou=people,dc=example,dc=com` |
 | Username LDAP attribute | `uid` |
-| User object classes | Phù hợp schema `inetOrgPerson` của ví dụ |
-| Filter bổ sung | `(employeeType=active)` nếu đó là chính sách chủ định |
-| Bind DN | Tài khoản dịch vụ có quyền đọc trong phạm vi được giao |
+| User object classes | Matching the example's `inetOrgPerson` schema |
+| Additional filter | `(employeeType=active)` if that is the intended policy |
+| Bind DN | Service account with read access within assigned scope |
 | Group branch | `ou=groups,dc=example,dc=com` |
-| Membership attribute | `member`, với giá trị là DN trong ví dụ |
+| Membership attribute | `member`, with DN values in the example |
 
-Không dùng các giá trị này làm mặc định cho Active Directory. AD có schema và các lựa chọn username/định danh riêng; cần kiểm tra điều tổ chức thực sự dùng, chẳng hạn đăng nhập bằng tên ngắn hay tên dạng UPN.
+Do not use these values as defaults for Active Directory. AD has its own schema and username/identifier choices; verify what the organization actually uses, such as short logon names or UPN-style names.
 
-## 5. Chẩn đoán mạng, TLS và bind
+## 5. Diagnosing network, TLS, and bind
 
-### 5.1. Kiểm tra từ môi trường gần Keycloak nhất
+### 5.1. Testing from the environment closest to Keycloak
 
-Một lệnh thành công trên laptop không chứng minh container hoặc node Keycloak có cùng DNS, network policy, truststore và tuyến mạng. Khi được phép, kiểm tra từ môi trường chẩn đoán có đường mạng tương đương; đối chiếu các node nếu chỉ một phần request lỗi.
+A command succeeding on a laptop does not prove a Keycloak container or node shares the same DNS, network policy, truststore, and network route. Where authorized, test from a diagnostic environment with an equivalent network path; compare nodes if only a subset of requests fail.
 
-Theo dõi từng mốc:
+Track each milestone:
 
 ```text
-Phân giải DNS
-    -> mở kết nối tới host:port
-        -> thiết lập TLS nếu được dùng
+DNS resolution
+    -> open connection to host:port
+        -> establish TLS if used
             -> bind
                 -> search
 ```
 
-Ping hoặc kết nối TCP chỉ kiểm tra một phần chuỗi. Directory có thể nhận kết nối nhưng từ chối TLS hoặc bind sau đó.
+Ping or TCP connection only tests part of the chain. The directory can accept the connection and reject TLS or bind afterward.
 
-### 5.2. Phân biệt LDAPS và StartTLS
+### 5.2. Distinguishing LDAPS and StartTLS
 
-LDAPS bắt đầu phiên TLS ngay khi kết nối; StartTLS nâng cấp một kết nối LDAP sang TLS bằng thao tác giao thức. Chọn URL, port và tùy chọn nhất quán với directory. Không kết hợp tùy ý chế độ TLS chỉ vì thấy cả hai tùy chọn trong giao diện.
+LDAPS starts a TLS session immediately upon connecting; StartTLS upgrades a plain LDAP connection to TLS via a protocol operation. Choose URL, port, and options consistently with the directory. Do not mix TLS modes arbitrarily just because both options appear in the UI.
 
-Kiểm tra tên máy trong certificate, chuỗi CA, hạn certificate và chính sách tin cậy. TLS của URL đăng nhập Keycloak phục vụ trình duyệt khác với TLS outbound từ Keycloak tới LDAP. [TLS trong OpenLDAP](https://www.openldap.org/doc/admin26/tls.html)
+Inspect the certificate hostname, CA chain, certificate expiration, and trust policy. TLS on Keycloak's browser login URL differs from outbound TLS from Keycloak to LDAP. [TLS in OpenLDAP](https://www.openldap.org/doc/admin26/tls.html)
 
-Với CA nội bộ, cấu hình certificate được tin cậy theo hướng dẫn Keycloak phiên bản đang chạy. Không bỏ xác minh certificate để biến một lỗi trust thành kết nối “thành công”. [Cấu hình trusted certificates của Keycloak](https://www.keycloak.org/server/keycloak-truststore)
+With internal CAs, configure trusted certificates per the running Keycloak version's guide. Never disable certificate verification to turn a trust error into a "successful" connection. [Configuring Keycloak trusted certificates](https://www.keycloak.org/server/keycloak-truststore)
 
-Lỗi chỉ xảy ra sau khi xoay certificate thường cần đối chiếu CA chain được directory gửi, trust ở từng node và thời điểm cấu hình mới được nạp. Không mặc định mật khẩu bind đã sai chỉ vì tích hợp vừa ngừng hoạt động.
+Errors appearing right after certificate rotation typically require checking the CA chain sent by the directory, trust on each node, and when the new config was loaded. Do not assume the bind password broke simply because the integration just stopped working.
 
-### 5.3. Bind thành công vẫn chưa đủ
+### 5.3. A successful bind is not enough
 
-Phân biệt:
+Distinguish:
 
-- **Kết nối được:** transport hoạt động tới mức công cụ kiểm tra xác nhận.
-- **Tài khoản dịch vụ bind được:** credentials dùng để truy vấn được chấp nhận.
-- **Tìm được user:** base DN, scope, filter và quyền đọc phù hợp.
-- **User đăng nhập được:** đường xác thực của người dùng và các chính sách liên quan đạt yêu cầu.
+- **Connectable:** transport works to the degree confirmed by the test tool.
+- **Service account binds:** query credentials are accepted.
+- **User found:** base DN, scope, filter, and read permissions align.
+- **User can log in:** user authentication path and related policies pass.
 
-Nếu dùng nút Test connection/Test authentication trong Admin Console, đọc đúng phạm vi của từng kiểm tra ở phiên bản đang dùng. Không coi chúng là bài kiểm thử đầy đủ của tất cả mappers và user.
+If using Test connection/Test authentication buttons in Admin Console, read the exact scope of each check in the running version. Do not treat them as a full test of all mappers and users.
 
-Bind DN của tài khoản dịch vụ có thể đúng cú pháp nhưng không có quyền đọc những nhánh hoặc thuộc tính cần thiết. Tài khoản đó cũng có thể bị hết hạn, khóa hoặc thay mật khẩu mà secret reference của Keycloak chưa được cập nhật.
+A service account Bind DN may be syntactically valid yet lack read permission on needed branches or attributes. That account can also expire, lock, or have its password rotated while Keycloak's secret reference was not updated.
 
-## 6. Đọc mã lỗi LDAP theo đúng thao tác
+## 6. Reading LDAP result codes by operation
 
-| Mã LDAP điển hình | Ý nghĩa giao thức | Hướng điều tra |
+| Typical LDAP code | Protocol meaning | Investigation direction |
 | --- | --- | --- |
-| `49 invalidCredentials` | Credentials bị từ chối | Bind nào đang thất bại: tài khoản dịch vụ hay user? |
-| `50 insufficientAccessRights` | Không đủ quyền cho thao tác | Quyền search/read/write trên đúng entry và attribute |
-| `32 noSuchObject` | Đối tượng không tồn tại trong thao tác | Base DN, DN entry và việc di chuyển/xóa |
-| `34 invalidDNSyntax` | DN không đúng cú pháp | Cách dựng hoặc escape DN |
-| `3 timeLimitExceeded` | Vượt giới hạn thời gian tìm kiếm | Filter, index, tải và giới hạn directory |
-| `4 sizeLimitExceeded` | Vượt giới hạn số kết quả | Phạm vi search, pagination và chính sách server |
-| `51 busy` hoặc `52 unavailable` | Directory không phục vụ được theo điều kiện hiện tại | Sức khỏe server, tải, bảo trì và failover |
+| `49 invalidCredentials` | Credentials rejected | Which bind is failing: service account or user? |
+| `50 insufficientAccessRights` | Insufficient permissions for operation | Search/read/write permissions on exact entry and attribute |
+| `32 noSuchObject` | Target object does not exist in operation | Base DN, entry DN, and moves/deletions |
+| `34 invalidDNSyntax` | Malformed DN syntax | How the DN is constructed or escaped |
+| `3 timeLimitExceeded` | Search time limit exceeded | Filter, indexing, load, and directory limits |
+| `4 sizeLimitExceeded` | Result count limit exceeded | Search scope, pagination, and server policy |
+| `51 busy` or `52 unavailable` | Directory cannot serve under current conditions | Server health, load, maintenance, and failover |
 
-Các mã trên được định nghĩa trong LDAP; diagnostic message là dữ liệu phụ thuộc server và không có định dạng chung bắt buộc. Một vendor có thể trả thêm thông tin về tài khoản hoặc chính sách. Đọc tài liệu và log directory tương ứng trước khi kết luận từ một chuỗi lỗi ngắn. [LDAP result codes, RFC 4511](https://www.rfc-editor.org/rfc/rfc4511.html)
+These codes are defined in LDAP; diagnostic messages are server-specific and have no mandatory universal format. A vendor may return extra details on account state or policy. Consult corresponding directory docs and logs before concluding from a brief error string. [LDAP result codes, RFC 4511](https://www.rfc-editor.org/rfc/rfc4511.html)
 
-Không thử đăng nhập lặp vô hạn với credentials sai. Điều đó có thể khóa tài khoản dịch vụ hoặc user và làm thêm một nguyên nhân lỗi vào sự cố ban đầu.
+Do not retry logins infinitely with wrong credentials. That can lock the service account or user and add a second failure cause atop the initial incident.
 
-## 7. Không tìm thấy user: kiểm tra search trước mapper
+## 7. User not found: check search before mappers
 
-### 7.1. Tái hiện một truy vấn hẹp
+### 7.1. Reproducing a narrow query
 
-Ví dụ lệnh đọc bằng công cụ `ldapsearch` trong môi trường đã được cấu hình tin cậy CA:
+Example read command using `ldapsearch` in an environment configured to trust the CA:
 
 ```bash
 ldapsearch -x \
@@ -206,291 +206,291 @@ ldapsearch -x \
   dn uid cn sn givenName mail departmentNumber entryUUID modifyTimestamp
 ```
 
-Lệnh chỉ minh họa cách đối chiếu tham số đọc. `-W` yêu cầu nhập mật khẩu tương tác, tránh ghi mật khẩu trực tiếp trong command. Không yêu cầu trả thuộc tính mật khẩu. Việc công cụ LDAP dùng CA đúng không tự cấu hình truststore của Keycloak.
+The command only illustrates comparing read parameters. `-W` prompts interactively for the password, avoiding putting passwords directly in commands. Do not request password attributes. An LDAP CLI trusting the right CA does not automatically configure Keycloak's truststore.
 
-Kỳ vọng là tìm đúng entry của Alice, không có entry trùng trong phạm vi tìm kiếm. Với vendor khác, thay schema, thuộc tính định danh và thuộc tính theo dõi thay đổi bằng giá trị được hỗ trợ.
+The expectation is finding Alice's exact entry with no duplicate entries in the search scope. For other vendors, substitute supported schema, identifier, and change-tracking attributes.
 
-### 7.2. Đối chiếu bốn thành phần
+### 7.2. Comparing four components
 
-1. **Base DN:** user có nằm dưới Users DN đã cấu hình không?
-2. **Search scope:** chỉ một cấp hay cả subtree phù hợp với cây thư mục?
-3. **Filter hiệu lực:** kết hợp object classes, username lookup và filter bổ sung có loại user không?
-4. **Quyền đọc:** tài khoản bind có nhìn thấy entry và các attribute cần thiết không?
+1. **Base DN:** does the user reside under the configured Users DN?
+2. **Search scope:** one-level or subtree matching the directory tree?
+3. **Effective filter:** does combining object classes, username lookup, and custom filter exclude the user?
+4. **Read permissions:** can the bind account see the entry and required attributes?
 
-Ví dụ Alice đã chuyển sang `ou=contractors`, nhưng provider chỉ tìm dưới `ou=people`. Đây là vấn đề phạm vi tìm kiếm; sửa mapper email không làm user xuất hiện trở lại.
+For example, Alice moved to `ou=contractors`, while the provider only searches under `ou=people`. That is a search scope issue; fixing email mappers will not make the user reappear.
 
-Một filter `(employeeType=active)` cũng có thể chủ động loại user mới vì quy trình nhân sự chưa điền thuộc tính. Cần quyết định đó là lỗi dữ liệu nguồn hay filter chưa phù hợp chính sách, thay vì xóa filter mà chưa đánh giá phạm vi user được đưa vào realm.
+A filter like `(employeeType=active)` can also intentionally exclude new hires because HR provisioning has not populated the attribute yet. Decide whether that is a source data gap or a policy-mismatched filter, instead of deleting the filter without assessing which users should enter the realm.
 
-### 7.3. Filter và DN có quy tắc escape khác nhau
+### 7.3. Filters and DNs have different escaping rules
 
-LDAP search filter có cú pháp riêng; các ký tự đặc biệt trong giá trị cần được escape theo quy tắc filter. DN cũng có cú pháp và quy tắc riêng. Không nối username từ dữ liệu ngoài trực tiếp vào filter hoặc dùng một hàm escape DN để thay hàm escape filter. [LDAP filter string, RFC 4515](https://www.rfc-editor.org/rfc/rfc4515.html)
+LDAP search filters have their own syntax; special characters in values must be escaped per filter rules. DNs also have their own syntax and rules. Never concatenate external username input directly into a filter or use a DN escaping function in place of a filter escaping function. [LDAP filter strings, RFC 4515](https://www.rfc-editor.org/rfc/rfc4515.html)
 
-Nếu user có dấu, khoảng trắng hoặc ký tự đặc biệt, kiểm tra dữ liệu nhận vào và truy vấn thực tế. Không đổi tên hàng loạt user để né một lỗi encode hoặc dựng filter.
+If users have diacritics, spaces, or special characters, inspect the incoming data and the actual query. Do not bulk-rename users to dodge an encoding or filter-building bug.
 
-### 7.4. User trùng và liên kết provider
+### 7.4. Duplicate users and provider links
 
-Kiểm tra user cục bộ hoặc user từ provider khác có cùng username/email hay không. Xác định đối tượng thực sự được tìm thấy và provider liên kết với nó; không chỉ so tên trên màn hình.
+Check whether a local user or a user from another provider shares the same username/email. Identify the exact object actually resolved and the provider linked to it; do not merely compare names on screen.
 
-Đừng giả định một provider lỗi sẽ tự chuyển sang provider khác như cơ chế dự phòng cho cùng danh tính. Việc nhiều directory có tên user trùng có thể dẫn tới kết quả không đúng kỳ vọng. Thiết kế thứ tự tìm kiếm và ranh giới danh tính phải rõ ràng.
+Do not assume a failing provider will fail over to another provider as a backup for the same identity. Multiple directories containing colliding usernames can yield unexpected outcomes. Search order and identity boundaries must be explicitly designed.
 
-Đặc biệt, không sửa thuộc tính định danh ổn định hoặc xóa rồi nhập lại hàng loạt user chỉ để “làm mới” dữ liệu. Các user Keycloak có thể đang gắn với role, group, phiên và dữ liệu ứng dụng; thay đổi liên kết cần kế hoạch và kiểm thử riêng.
+Specifically, never edit stable identifier attributes or bulk-delete and re-import users just to "refresh" data. Keycloak users may hold roles, groups, sessions, and application data; changing links requires separate planning and testing.
 
-## 8. Chẩn đoán mapper không đúng
+## 8. Diagnosing incorrect mappers
 
-### 8.1. Phân biệt LDAP mapper và protocol mapper
+### 8.1. Distinguishing LDAP mappers and protocol mappers
 
 ```text
 LDAP attribute
     -> LDAP mapper
-        -> thuộc tính/membership trong mô hình Keycloak
+        -> attribute/membership in Keycloak user model
             -> protocol mapper + client scope
-                -> claim trong token hoặc attribute trong SAML assertion
+                -> claim in token or attribute in SAML assertion
 ```
 
-Nếu `departmentNumber` đã có trong LDAP nhưng user Keycloak chưa có `department`, xem LDAP mapper. Nếu `department` đã đúng trong user nhưng token mới không có claim, xem protocol mapper và client scope. Hai loại mapper giải quyết hai chặng khác nhau.
+If `departmentNumber` exists in LDAP yet the Keycloak user lacks `department`, check the LDAP mapper. If `department` is right on the user yet new tokens lack the claim, check protocol mappers and client scopes. The two mapper types handle two separate legs.
 
-### 8.2. Lập bảng ánh xạ rõ ràng
+### 8.2. Building an explicit mapping table
 
-| Dữ liệu LDAP mẫu | Đích Keycloak dự kiến | Điều cần kiểm tra |
+| Sample LDAP data | Expected Keycloak target | What to inspect |
 | --- | --- | --- |
-| `uid` | Username | Tính duy nhất, chuẩn hóa và thuộc tính lookup |
-| `mail` | Email | Có dữ liệu, đúng kiểu, có nhiều giá trị hay không |
-| `givenName` | First name | Mapper đọc đúng attribute |
-| `sn` | Last name | Không nhầm với `cn` đầy đủ |
-| `departmentNumber` | Thuộc tính `department` | Tên đích và nguồn có thẩm quyền |
-| Group `member` | Group membership | Giá trị DN và chiến lược lấy membership |
+| `uid` | Username | Uniqueness, normalization, and lookup attribute |
+| `mail` | Email | Populated, valid type, single vs. multi-valued |
+| `givenName` | First name | Mapper reads exact attribute |
+| `sn` | Last name | Not confused with full `cn` |
+| `departmentNumber` | Attribute `department` | Target name and authoritative source |
+| Group `member` | Group membership | DN values and membership retrieval strategy |
 
-Đây là hợp đồng của dữ liệu mẫu, không phải ánh xạ tự động bắt buộc. Kiểm tra mappers đang tồn tại, không chỉ mappers dự kiến được tạo.
+This is the contract of the sample dataset, not a mandatory automatic mapping. Inspect existing mappers, not only mappers expected to have been created.
 
-Với một mapper thuộc tính, kiểm tra tối thiểu:
+For an attribute mapper, check at minimum:
 
-- Tên LDAP attribute và tên thuộc tính đích có chính xác không?
-- Attribute có tồn tại và tài khoản bind có quyền đọc không?
-- Cách xử lý giá trị thiếu, nhiều giá trị hoặc kiểu dữ liệu có phù hợp không?
-- Mapper đọc trực tiếp LDAP hay dùng giá trị đã lưu, và khi nào cập nhật?
-- Có mapper khác cùng ghi vào thuộc tính đích không?
-- Quy tắc read-only/write và chế độ provider có thống nhất không?
+- Are the LDAP attribute name and target attribute name exact?
+- Does the attribute exist and does the bind account have read rights?
+- Is handling of missing values, multi-valued attributes, or data types appropriate?
+- Does the mapper read LDAP directly or use stored values, and when does it update?
+- Is another mapper also writing to the same target attribute?
+- Are read-only/write rules and provider mode consistent?
 
-Không coi một giá trị cũ trong cơ sở dữ liệu cục bộ là bằng chứng mapper hiện tại vẫn đúng. Nó có thể được tạo từ lần import trước khi đổi cấu hình.
+Do not treat a stale value in the local database as proof the current mapper still works. It may have been written by an import prior to a config change.
 
-### 8.3. Group membership dễ sai vì schema
+### 8.3. Group membership easily breaks on schema differences
 
-Group mẫu dùng:
+The sample group uses:
 
 ```text
 member = uid=alice,ou=people,dc=example,dc=com
 ```
 
-Giá trị là DN, không phải chuỗi username `alice`. Nếu mapper hiểu membership như username hoặc tìm ở nhánh group khác, kết quả sẽ thiếu thành viên dù LDAP có dữ liệu.
+The value is a DN, not the username string `alice`. If the mapper interprets membership as a username or searches the wrong group branch, members will be missing even though LDAP holds the data.
 
-Các điểm cần đối chiếu:
+Points to compare:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Groups DN | Group có nằm trong nhánh đang tìm không? |
-| Object class của group | Có khớp schema thật không? |
-| Group name attribute | Tên Keycloak được lấy từ attribute nào? |
-| Membership attribute | Dữ liệu nằm ở group như `member`, hay dùng cơ chế khác? |
-| Loại giá trị membership | DN, username hay kiểu do vendor quy định? |
-| Group lồng nhau | Hệ thống cần direct membership hay cả quan hệ kế thừa? |
-| Chế độ mapper | Membership được đọc trực tiếp, import hoặc quản lý theo chế độ nào? |
+| Groups DN | Does the group reside under the searched branch? |
+| Group object class | Does it match the real schema? |
+| Group name attribute | Which attribute supplies the Keycloak group name? |
+| Membership attribute | Is data on the group like `member`, or another mechanism? |
+| Membership value type | DN, username, or vendor-specific type? |
+| Nested groups | Does the system require direct membership or inherited relationships too? |
+| Mapper mode | Is membership read directly, imported, or managed under what mode? |
 
-Không coi `memberOf` là luôn có ở mọi LDAP server. Đó có thể là thuộc tính được tạo bởi cấu hình/vendor, và cách xử lý nhóm lồng nhau cũng khác. Dùng một user trực tiếp trong một group nhỏ để kiểm tra trước khi thử group nhiều tầng.
+Do not assume `memberOf` always exists on every LDAP server. It can be an attribute generated by configuration/vendor, and nested group handling varies as well. Test with a direct user in a small group before testing multi-level groups.
 
-### 8.4. Quyền bị thiếu hoặc thừa
+### 8.4. Missing or excessive permissions
 
-Group mapper, role mapper và protocol mapper không phải cùng một bước. User có group trong Keycloak chưa chắc token sẽ có claim group; group có tên đúng chưa chắc đã mang role nghiệp vụ mong đợi.
+Group mappers, role mappers, and protocol mappers are not the same step. A user belonging to a group in Keycloak does not guarantee tokens contain group claims; a correctly named group does not guarantee it carries expected business roles.
 
-Ngược lại, một hardcoded mapper hoặc role gán cục bộ có thể làm user vẫn có quyền dù membership LDAP đã đổi. Kiểm tra tất cả nguồn role hiệu lực, kể cả group kế thừa và composite role, trước khi kết luận LDAP đã cấp quyền sai.
+Conversely, a hardcoded mapper or locally assigned role can leave a user with permissions even after LDAP membership changed. Check all effective role sources, including inherited groups and composite roles, before concluding LDAP granted excessive rights.
 
-Với dữ liệu mới, lấy token/assertion mới để kiểm chứng. Token cũ không tự thay đổi nội dung khi mapper hoặc membership được sửa.
+With updated data, obtain a fresh token/assertion to verify. Old tokens do not mutate when mappers or memberships are edited.
 
-## 9. Đồng bộ chậm: phân biệt độ trễ và thời gian chạy
+## 9. Slow synchronization: separating latency from runtime
 
-Hai câu hỏi khác nhau:
+Two different questions:
 
 ```text
-Thay đổi LDAP mất bao lâu mới được ứng dụng nhìn thấy?
-Một lần chạy synchronization mất bao lâu để hoàn tất?
+How long does it take for an LDAP change to become visible to applications?
+How long does a single synchronization run take to finish?
 ```
 
-Một job chạy nhanh nhưng chỉ chạy mỗi giờ vẫn có độ trễ lớn. Một job được gọi thường xuyên nhưng chạy lâu hơn chu kỳ cũng không tạo ra dữ liệu gần thời gian thực.
+A fast job running only once an hour still has high latency. A job triggered frequently that runs longer than its interval will not yield near-real-time data either.
 
-Có thể mô hình hóa độ trễ quan sát:
+Observed latency can be modeled as:
 
 ```text
-Độ trễ tới ứng dụng
-≈ chờ lịch sync hoặc lần đọc phù hợp
-+ thời gian truy vấn và xử lý
-+ độ trễ cache
-+ thời gian tới lần phát hành token/assertion mới
-+ cache của ứng dụng nếu có
+Latency to application
+≈ wait for sync schedule or appropriate read
++ query and processing time
++ cache delay
++ time until next token/assertion issuance
++ application cache if present
 ```
 
-Công thức dùng để phân tích, không phải bảo đảm của Keycloak. Từng mapper và chế độ có thể đọc dữ liệu ở thời điểm khác nhau.
+This formula aids analysis and is not a Keycloak SLA guarantee. Individual mappers and modes may read data at different times.
 
-### 9.1. Full sync và changed-users sync
+### 9.1. Full sync vs. changed-users sync
 
-Full sync xét toàn bộ user thuộc phạm vi đã cấu hình. Changed-users sync chỉ xử lý tập user được cơ chế phát hiện thay đổi xác định. Không coi changed sync như một sự kiện thay đổi thời gian thực cho mọi quan hệ và mọi kiểu dữ liệu.
+Full sync evaluates all users in the configured scope. Changed-users sync processes only the set of users identified by change detection. Do not treat changed sync as a real-time change stream for every relationship and data type.
 
-Cần xác định:
+Determine:
 
-- Thuộc tính hoặc cơ chế directory nào được dùng để phát hiện user thay đổi?
-- Tài khoản bind có đọc được dữ liệu đó không?
-- Directory replica mà Keycloak đọc đã nhận thay đổi chưa?
-- Một thay đổi chỉ ở group có làm user được chọn vào tập changed-users hay không?
-- Lần sync trước thành công toàn bộ hay có lỗi một phần?
+- Which directory attribute or mechanism detects changed users?
+- Can the bind account read that data?
+- Has the directory replica Keycloak reads received the change yet?
+- Does editing only a group put the user into the changed-users set?
+- Did the previous sync succeed completely or fail partially?
 
-Ví dụ sửa `member` trên group không nhất thiết làm thuộc tính thời gian sửa của user thay đổi theo cách job chọn user đang chờ. Khi membership không cập nhật, cần kiểm tra cơ chế và thao tác đồng bộ của mapper group, không chỉ lặp lại changed-users sync.
+For instance, editing `member` on a group does not necessarily update a user's modification timestamp in the way the user-picking job expects. When memberships fail to update, inspect the group mapper's sync mechanism and operations rather than just re-running changed-users sync.
 
-Không suy full sync sẽ tự giải quyết mọi trường hợp xóa, di chuyển, unlink hoặc thu hồi membership. Đọc đúng hành vi của provider/mapper và các tùy chọn xử lý dữ liệu không còn tồn tại, rồi kiểm thử bằng user mẫu trước.
+Do not assume full sync automatically resolves every deletion, move, unlink, or membership revocation. Read the exact provider/mapper behavior and options for missing entries, and test with sample users first.
 
-### 9.2. Đo thời gian theo từng phần
+### 9.2. Timing each stage
 
-| Phần cần đo | Dấu hiệu có thể quan sát |
+| Stage to measure | Observable symptoms |
 | --- | --- |
-| Kết nối/TLS/bind | Tốn nhiều thời gian trước truy vấn đầu tiên |
-| Search user | Filter trả chậm, directory quét nhiều entry |
-| Search membership | User ít group nhanh, user nhiều group rất chậm |
-| Xử lý mapper | Truy vấn tăng theo số user hoặc group |
-| Ghi cơ sở dữ liệu Keycloak | Directory nhanh nhưng job vẫn chậm, DB có chờ/khóa |
-| Pagination/batch | Dừng ở ngưỡng kết quả hoặc tăng tải theo batch |
-| Cạnh tranh tài nguyên | Sync trùng thời điểm tải đăng nhập hoặc backup |
+| Connection/TLS/bind | Long delay before first query |
+| User search | Slow filter response, directory scanning many entries |
+| Membership search | Users with few groups are fast, users with many groups very slow |
+| Mapper processing | Queries multiply per user or per group |
+| Keycloak database writes | Directory is fast yet job stays slow; DB waits/locks |
+| Pagination/batching | Stops at result limits or load spikes per batch |
+| Resource contention | Sync overlaps login traffic peaks or backups |
 
-Một bảng trước/sau hữu ích gồm số user xét, số user tạo/cập nhật, số lỗi, tổng thời gian, tốc độ xử lý và ảnh hưởng tới độ trễ đăng nhập. Không chỉ nhìn thông báo “sync hoàn tất”.
+A useful before/after table includes users evaluated, users created/updated, error count, total duration, throughput, and impact on login latency. Do not look only at a "sync finished" message.
 
-## 10. Tối ưu theo nguyên nhân đã đo
+## 10. Optimizing based on measured causes
 
-### 10.1. Filter, phạm vi và index
+### 10.1. Filters, scope, and indexing
 
-Search toàn bộ cây thư mục với điều kiện khó dùng index có thể tốn kém. Thu hẹp base DN và filter theo chính sách đúng; phối hợp nhóm directory để xem truy vấn thực tế có dùng index phù hợp không.
+Searching the entire tree with unindexed filter predicates can be expensive. Narrow base DN and filters per policy; work with the directory team to verify whether real queries use appropriate indexes.
 
-Không thêm index tùy tiện trên hệ thống directory đang vận hành hoặc đổi filter chỉ để số lượng kết quả nhỏ đi. Mỗi tối ưu phải giữ đúng tập danh tính được phép sử dụng realm.
+Do not add arbitrary indexes on a live directory or alter filters solely to shrink result counts. Every optimization must preserve the exact set of identities permitted to use the realm.
 
-### 10.2. Pagination và batch size
+### 10.2. Pagination and batch size
 
-Pagination giúp truy vấn tập kết quả lớn theo từng trang; LDAP có control Simple Paged Results cho mục đích này. Nó không tự bỏ qua mọi giới hạn server hoặc làm một filter chậm trở nên nhanh. [LDAP paged results, RFC 2696](https://www.rfc-editor.org/rfc/rfc2696.html)
+Pagination queries large result sets page by page; LDAP provides the Simple Paged Results control for this. It does not bypass all server limits or make a slow filter fast. [LDAP paged results, RFC 2696](https://www.rfc-editor.org/rfc/rfc2696.html)
 
-Phân biệt kích thước trang kết quả của LDAP với batch xử lý/ghi của công việc đồng bộ nếu phiên bản cung cấp cả hai. Batch lớn hơn có thể tăng bộ nhớ và thời gian giao dịch; batch nhỏ hơn có thể tăng số lượt đi về. Chọn bằng đo đạc trong môi trường đại diện.
+Distinguish LDAP page size from the sync job's processing/write batch size if the version exposes both. Larger batches can increase memory and transaction time; smaller batches can increase round trips. Choose by measuring in a representative environment.
 
-### 10.3. Connection pooling và timeout
+### 10.3. Connection pooling and timeouts
 
-Tái sử dụng kết nối có thể giảm chi phí mở kết nối và TLS. Tuy nhiên, cần xem giới hạn kết nối của directory, idle timeout của thiết bị mạng và việc kết nối cũ bị đóng. Pooling không sửa được filter hoặc mapper tạo quá nhiều truy vấn.
+Reusing connections reduces connection and TLS handshake overhead. However, consider directory connection limits, network device idle timeouts, and stale closed connections. Pooling cannot fix filters or mappers generating excessive queries.
 
-Phân biệt timeout thiết lập kết nối, timeout đọc và giới hạn thời gian search của directory. Tăng timeout chỉ cho phép chờ lâu hơn; không chứng minh throughput hoặc sức khỏe đã được cải thiện.
+Distinguish connect timeout, read timeout, and directory search time limits. Raising timeouts only allows waiting longer; it does not prove throughput or health improved.
 
-Nếu lỗi chỉ xuất hiện sau khoảng idle, đối chiếu thời điểm directory/proxy đóng kết nối và cách client phát hiện kết nối không còn dùng được. Nếu chỉ một node lỗi, xem cấu hình mạng, CA và cấu hình provider ở node đó trước.
+If errors only occur after idle periods, check when the directory/proxy closes idle connections and how the client detects dead sockets. If only one node fails, check network config, CA trust, and provider config on that node first.
 
-### 10.4. Lịch chạy và tải đồng thời
+### 10.4. Scheduling and concurrent load
 
-Không chạy nhiều full sync liên tiếp để “thúc” dữ liệu khi job đang gây tải. Đo thời gian một lần chạy, mức cạnh tranh với đăng nhập và cách phiên bản phối hợp lịch sync trong cluster.
+Do not trigger back-to-back full syncs to "push" data while a job is already causing load. Measure single-run duration, contention with logins, and how the version coordinates sync schedules across a cluster.
 
-Chọn lịch dựa trên yêu cầu độ mới của từng trường. Email hoặc phòng ban có thể có yêu cầu khác với thu hồi quyền nhạy cảm. Nếu yêu cầu thu hồi quyền nhanh hơn chu kỳ sync và vòng đời token, cần một thiết kế bổ sung thay vì giả định LDAP sync đã đáp ứng.
+Choose schedules based on freshness requirements per field. Email or department may have different tolerances than revoking sensitive permissions. If permission revocation must happen faster than sync intervals and token lifespans, a supplementary design is needed rather than assuming LDAP sync covers it.
 
-## 11. Đăng nhập được nhưng dữ liệu vẫn cũ
+## 11. Login succeeds but data stays stale
 
-Theo dấu một thay đổi cụ thể, ví dụ đổi `departmentNumber` của Alice từ `support` sang `finance`:
+Trace a concrete change, such as changing Alice's `departmentNumber` from `support` to `finance`:
 
-| Điểm kiểm tra | Kỳ vọng |
+| Checkpoint | Expectation |
 | --- | --- |
-| LDAP replica mà Keycloak đọc | Trả `finance` |
-| Truy vấn bằng tài khoản bind của provider | Nhìn thấy attribute và giá trị mới |
-| User model của Keycloak sau đường cập nhật phù hợp | Thuộc tính đích là `finance` |
-| Token/assertion mới của đúng client | Claim/attribute đích có `finance` |
-| Ứng dụng nhận token mới | Áp dụng đúng chính sách theo dữ liệu mới |
+| LDAP replica read by Keycloak | Returns `finance` |
+| Query with provider's bind account | Sees attribute and new value |
+| Keycloak user model after appropriate update path | Target attribute is `finance` |
+| Fresh token/assertion for the right client | Target claim/attribute contains `finance` |
+| Application receiving fresh token | Enforces policy using new data |
 
-Nếu LDAP đã đúng nhưng Keycloak còn cũ, kiểm tra mode, mapper, cache và synchronization. Nếu Keycloak đã đúng nhưng token mới thiếu, kiểm tra protocol mapper/client scope. Nếu token mới đã đúng nhưng ứng dụng vẫn hiển thị cũ, xem cache hoặc phiên ứng dụng.
+If LDAP is right yet Keycloak is stale, inspect mode, mappers, cache, and synchronization. If Keycloak is right yet new tokens lack it, inspect protocol mappers/client scopes. If new tokens are right yet the app still displays old data, inspect app caches or sessions.
 
-Không xóa toàn bộ cache hay restart cluster ngay từ đầu. Trước hết ghi lại lớp dữ liệu cũ và thử đường làm mới có phạm vi phù hợp. Cache có thể giải thích độ trễ, nhưng việc xóa cache không sửa một mapper đọc nhầm nguồn.
+Do not wipe all caches or restart the cluster as a first move. First record which layer holds stale data and test a scoped refresh path. Caches can explain latency, but clearing caches will not fix a mapper reading the wrong source.
 
-Khi directory khóa user hoặc xóa membership, người dùng có thể vẫn giữ phiên SSO hoặc token đã phát hành. Đồng bộ dữ liệu và thu hồi phiên/token là các công việc liên quan nhưng khác nhau. Đo hành vi đăng nhập mới, token mới và request dùng token cũ riêng biệt.
+When the directory locks a user or removes membership, the user may still hold an SSO session or issued tokens. Data synchronization and session/token revocation are related but distinct tasks. Measure new logins, new tokens, and requests using old tokens separately.
 
-## 12. Quy trình xử lý sự cố có kiểm soát
+## 12. Controlled incident-handling workflow
 
-### Bước 1: Chọn một user và một thao tác
+### Step 1: Pick one user and one operation
 
-Ghi realm, provider, user mẫu, thời điểm, node và thao tác lỗi: login, search, sync, đổi thông tin hay lấy token. Không bắt đầu bằng cách tải cả cây directory về máy.
+Record realm, provider, sample user, timestamp, node, and failing operation: login, search, sync, attribute update, or token issuance. Do not start by dumping the entire directory tree locally.
 
-### Bước 2: Phân loại lớp đầu tiên hỏng
+### Step 2: Classify the first failing layer
 
-Từ log và truy vấn đọc, xác định đang lỗi transport, bind, search, mapper, sync hay phát hành claim. Một lần sync thất bại do TLS không cần chỉnh mapping email.
+From logs and read queries, determine whether failure is at transport, bind, search, mapper, sync, or claim issuance. A sync failure caused by TLS does not require editing email mappings.
 
-### Bước 3: Tái hiện truy vấn tối thiểu
+### Step 3: Reproduce the minimal query
 
-Dùng đúng server, tài khoản bind, base, scope, filter và tập attribute liên quan. Nếu đường đọc độc lập đã chậm hoặc thiếu dữ liệu, xử lý với nhóm directory trước khi tăng tài nguyên Keycloak.
+Use the exact server, bind account, base, scope, filter, and attribute set. If standalone reads are already slow or missing data, work with the directory team before scaling Keycloak resources.
 
-### Bước 4: Đối chiếu provider và mapper
+### Step 4: Compare provider and mappers
 
-Kiểm tra nguồn có thẩm quyền, Import Users, Edit Mode, định danh ổn định, group schema và những thay đổi gần đây. Nhìn mappers hiện có thay vì giả định chúng đã được tạo lại theo mode mới.
+Check authoritative source, Import Users, Edit Mode, stable identifiers, group schema, and recent edits. Inspect existing mappers rather than assuming they were regenerated under a new mode.
 
-### Bước 5: Thay đổi một nguyên nhân đã có bằng chứng
+### Step 5: Change one evidence-backed cause
 
-Ví dụ sửa CA chain, cập nhật secret bind reference, sửa base DN chủ định hoặc chỉnh membership type. Kiểm tra user mẫu rồi mới mở rộng phạm vi.
+For example, fix the CA chain, update the bind secret reference, fix the intended base DN, or adjust membership type. Verify with the sample user before expanding scope.
 
-### Bước 6: Kiểm tra tới ứng dụng
+### Step 6: Verify through to the application
 
-Không dừng ở việc Admin Console hiển thị đúng email. Đăng nhập phù hợp, lấy token mới và kiểm tra chính sách tại dịch vụ sử dụng danh tính.
+Do not stop when Admin Console shows the right email. Sign in properly, fetch a fresh token, and verify policy enforcement at the identity-consuming service.
 
-### Bước 7: Ghi nguyên nhân và giới hạn
+### Step 7: Document root cause and limits
 
-Kết luận cần nêu lỗi bắt đầu ở lớp nào, bằng chứng, thay đổi đã thực hiện và phần còn chưa kiểm chứng. Nếu chỉ chạy thử một user, không báo toàn bộ directory đã được đối soát.
+Conclusions must state which layer failed, evidence, applied change, and unverified boundaries. If you only tested one user, do not report that the entire directory was reconciled.
 
-Không dùng Remove imported users, Unlink users, xóa provider hoặc import lại hàng loạt như bước làm mới mặc định. Đây là thao tác ảnh hưởng liên kết danh tính và dữ liệu; cần phương án riêng với tác động và khả năng khôi phục được xác định.
+Do not use Remove imported users, Unlink users, deleting the provider, or bulk re-import as a routine refresh step. These operations affect identity links and data; they require dedicated plans with defined impact and recovery.
 
-## 13. Log và hồ sơ bằng chứng
+## 13. Logs and evidence records
 
-Một hồ sơ tối thiểu nên có:
+A minimal record should include:
 
-- Phiên bản Keycloak và vendor directory.
-- Realm, provider, node và thời điểm kèm timezone.
-- Thao tác, mã kết quả và thời gian từng chặng đã đo.
-- Base DN/filter/schema đã làm sạch dữ liệu nhạy cảm.
-- Mapper liên quan, mode và nguồn thuộc tính.
-- Số user/group trong phạm vi thử, kết quả sync và lỗi từng phần.
-- Kết quả đối chiếu LDAP, user model và token mới.
+- Keycloak version and directory vendor.
+- Realm, provider, node, and timestamp with timezone.
+- Operation, result codes, and measured stage durations.
+- Sanitized Base DN/filter/schema.
+- Relevant mappers, mode, and attribute sources.
+- Number of users/groups in test scope, sync results, and partial errors.
+- Comparison across LDAP, user model, and new tokens.
 
-Có thể tăng log LDAP có phạm vi để thấy truy vấn và cấu hình mapper khi cần; các log chi tiết có thể chứa DN, filter, thuộc tính và dữ liệu cá nhân. Chỉ bật trong thời gian ngắn, giới hạn người truy cập và làm sạch trước khi chia sẻ. Không đưa bind credential, mật khẩu người dùng hoặc token vào hồ sơ.
+Scoped LDAP logging can be raised to observe queries and mapper configurations when needed; verbose logs can contain DNs, filters, attributes, and personal data. Enable briefly, restrict access, and sanitize before sharing. Never put bind credentials, user passwords, or tokens in records.
 
-Không cần log toàn bộ group membership của mọi người để chứng minh một truy vấn chậm. Số lượng group, độ sâu lồng nhau và một ví dụ đã ẩn danh thường là chứng cứ ban đầu phù hợp hơn.
+You do not need to log everyone's entire group memberships to prove a query is slow. Group counts, nesting depth, and one anonymized example are usually better initial evidence.
 
-## 14. Tình huống minh họa
+## 14. Illustrative scenarios
 
-### Tình huống A: Test authentication thành công nhưng không thấy user mới
+### Scenario A: Test authentication succeeds, yet new user is invisible
 
-Bind account hợp lệ, nhưng user mới nằm trong nhánh `ou=contractors` ngoài Users DN. Lệnh search đúng base hiện tại cũng không trả user.
+The bind account is valid, but the new user sits in `ou=contractors` outside Users DN. Queries using the current base also do not return the user.
 
-Cách sửa phụ thuộc chính sách: bổ sung phạm vi được phép hoặc cấu hình provider phù hợp với nhánh mới. Không mở toàn bộ cây nếu chỉ một nhánh đã được phê duyệt cần tham gia realm.
+Fix depends on policy: add the approved scope or configure a provider suitable for the new branch. Do not open the whole tree if only one approved branch should join the realm.
 
-### Tình huống B: Đồng bộ membership không cập nhật dù changed-users sync báo thành công
+### Scenario B: Membership sync fails to update despite changed-users sync reporting success
 
-Nhóm directory chỉ sửa danh sách `member` trên group. Cơ chế chọn changed users không chọn Alice như dự kiến, còn mapper group có đường đồng bộ hoặc đọc riêng.
+The directory team only edited the `member` list on a group. The changed-users detector did not pick up Alice as expected, while the group mapper has its own sync or read path.
 
-Cần kiểm tra thay đổi nào được detector thấy và mapper đang chạy lúc nào. Thử một group/user mẫu theo đúng cơ chế mapper, sau đó xác minh membership và token mới. Chạy changed-users sync nhiều lần không bổ sung sự kiện mà cơ chế chọn user không nhìn thấy.
+Check which changes the detector sees and when the mapper runs. Test a sample group/user using the mapper's exact mechanism, then verify membership and fresh tokens. Running changed-users sync repeatedly will not add events the user selector does not see.
 
-### Tình huống C: Full sync chậm sau khi thêm group mapper
+### Scenario C: Full sync slows down after adding a group mapper
 
-Đăng nhập user có ít group vẫn nhanh, nhưng user thuộc nhiều group và nhiều tầng kế thừa chậm rõ rệt. Số truy vấn membership tăng mạnh.
+Logins for users with few groups remain fast, yet users in many groups with deep inheritance become noticeably slow. Membership queries spike.
 
-Cần đo truy vấn của mapper và topology group, kiểm tra index/filter/chiến lược membership phù hợp schema. Tăng batch user hoặc thêm node Keycloak có thể làm directory nhận thêm tải mà chưa giảm chi phí của một user.
+Measure mapper queries and group topology, and check schema-appropriate indexes/filters/membership strategies. Increasing user batches or adding Keycloak nodes may place more load on the directory without lowering per-user cost.
 
-### Tình huống D: Sửa department trong Keycloak rồi tự trở lại giá trị cũ
+### Scenario D: Editing department in Keycloak reverts to the old value
 
-Nguồn có thẩm quyền thực tế vẫn là LDAP và mapper đọc giá trị từ directory. Thay đổi cục bộ không phù hợp hợp đồng nguồn dữ liệu.
+The actual authoritative source remains LDAP and the mapper reads values from the directory. Local edits do not match the data source contract.
 
-Cần sửa ở hệ thống có thẩm quyền hoặc chủ định thay đổi thiết kế quản trị trường đó. Chuyển toàn bộ provider sang `UNSYNCED` chỉ để một trường không bị ghi đè có thể gây sai lệch rộng hơn.
+Fix the value in the authoritative system or intentionally change the governance design for that field. Switching the whole provider to `UNSYNCED` just so one field is not overwritten can cause broader drift.
 
-## 15. Bài thực hành và tiêu chí hoàn thành
+## 15. Practice exercise and completion criteria
 
-Dùng directory thử nghiệm có hai user và một group, không dùng dữ liệu sản xuất. Thiết kế bảng ánh xạ và xác định nguồn có thẩm quyền trước khi chạy.
+Use a test directory with two users and one group, never production data. Design the mapping table and designate authoritative sources before running.
 
-Thực hiện:
+Execute:
 
-1. Đọc Alice bằng đúng tài khoản bind và filter của provider.
-2. Kiểm tra dữ liệu cơ bản được ánh xạ sang Keycloak và token mới.
-3. Sửa một thuộc tính trong LDAP rồi đo thời gian từng lớp nhìn thấy thay đổi.
-4. Thêm/bỏ Alice khỏi group và xác định cơ chế cập nhật membership.
-5. Cố ý dùng filter loại Alice để phân biệt search không trả kết quả với lỗi mật khẩu.
-6. Tạo một lỗi mapper có phạm vi, xác định chặng dữ liệu sai rồi sửa đúng mapper.
-7. Đo một lần sync trên tập thử và ghi số lượng, thời gian, lỗi cùng ảnh hưởng tới login.
+1. Read Alice using the provider's exact bind account and filter.
+2. Verify basic data maps to Keycloak and fresh tokens.
+3. Modify an attribute in LDAP and measure when each layer sees the change.
+4. Add/remove Alice from a group and identify the membership update mechanism.
+5. Intentionally craft a filter excluding Alice to distinguish empty search results from password errors.
+6. Introduce a scoped mapper error, identify which stage breaks, then fix the exact mapper.
+7. Measure a sync run on the test set and record counts, duration, errors, and login impact.
 
-Bài thực hành đạt yêu cầu khi người học chỉ ra được dữ liệu đúng tới lớp nào, truy vấn nào chứng minh điều đó và thay đổi nào giải quyết nguyên nhân. Kết quả phải bao gồm cả những giới hạn chưa kiểm chứng, đặc biệt là xóa user, nested groups, failover directory và thời gian thu hồi quyền trên token đã phát hành.
+The exercise passes when the learner can pinpoint up to which layer data is accurate, which query proves it, and which change fixes the root cause. Results must include untested limits, especially user deletion, nested groups, directory failover, and permission revocation propagation on already issued tokens.

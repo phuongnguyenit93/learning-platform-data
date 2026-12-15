@@ -1,81 +1,81 @@
-# Recovery API versioning — Quản lý phiên bản API khôi phục tài khoản
+# Recovery API versioning
 
-## 1. Phiên bản cũ có thể trở thành đường khôi phục yếu hơn
+## 1. An old version can become a weaker recovery path
 
-**Recovery API versioning** là cách duy trì và chuyển đổi hợp đồng API của luồng khôi phục khi cấu trúc dữ liệu, trạng thái hoặc trải nghiệm thay đổi. Với chức năng này, quản lý phiên bản còn liên quan trực tiếp đến nguy cơ chiếm đoạt tài khoản.
+**Recovery API versioning** is the practice of maintaining and transitioning the API contract of a recovery flow as data structures, states, or user experiences evolve. For this capability, versioning directly affects account takeover risk.
 
-Giả sử sản phẩm có hai đường hoàn tất phục hồi:
+Suppose a product has two recovery completion paths:
 
 ```text
 POST /api/v1/password-reset/complete
 POST /api/v2/recovery/password
 ```
 
-Phiên bản mới yêu cầu bằng chứng bổ sung khi phát hiện rủi ro. Phiên bản cũ vẫn chấp nhận cùng một loại token và chỉ kiểm tra token chưa hết hạn. Nếu cả hai tác động đến cùng tài khoản, kẻ tấn công có thể chọn đường cũ thay vì vượt qua điều kiện mới.
+The new version requires additional evidence when risk is detected. The old version still accepts the same token type and only checks that the token has not expired. If both act on the same account, an attacker can choose the old path instead of passing the new requirement.
 
-Đổi ứng dụng chính sang v2 không tự làm v1 biến mất. Client tùy biến vẫn có thể gọi endpoint còn hoạt động.
+Switching the primary application to v2 does not make v1 disappear. Custom clients can still call an active endpoint.
 
-OWASP mô tả rủi ro từ phiên bản API cũ, host bị bỏ quên và kiểm soát bảo mật không đồng đều trong [API9:2023 Improper Inventory Management](https://api-security.owasp.org/editions/2023/en/0xa9-improper-inventory-management/). Từ rủi ro đó, bài học đề xuất một nguyên tắc thiết kế: **các phiên bản còn được phục vụ phải cùng tôn trọng mức bảo vệ tối thiểu của hành động khôi phục**.
+OWASP describes the risks of legacy API versions, forgotten hosts, and inconsistent security controls in [API9:2023 Improper Inventory Management](https://api-security.owasp.org/editions/2023/en/0xa9-improper-inventory-management/). From that risk, this lesson proposes a design principle: **all versions still being served must uphold the same minimum level of protection for the recovery action**.
 
-API có thể khác cách biểu diễn dữ liệu. Quyền đặt lại mật khẩu, thay MFA, đăng ký passkey mới và quản lý session vẫn cần được quyết định bằng chính sách phía máy chủ.
+APIs may differ in how they represent data. Authority to reset passwords, replace MFA, register new passkeys, and manage sessions must still be governed by server-side policy.
 
-## 2. Phân biệt các loại phiên bản
+## 2. Distinguishing types of versions
 
-Không nên dùng một số phiên bản cho mọi lớp của hệ thống.
+A single version number should not be used for every layer of the system.
 
-| Loại phiên bản | Ví dụ minh họa | Trách nhiệm |
+| Version type | Illustrative example | Responsibility |
 | --- | --- | --- |
-| Hợp đồng API công khai | `/api/v1`, `/api/v2` | Request, response và cách client tương tác |
-| Định dạng grant hoặc token | `grant_format=2` | Cách máy chủ giải mã và xác minh bằng chứng |
-| Chính sách khôi phục | `policy_revision=7` | Điều kiện cần để được thực hiện hành động |
-| Schema dữ liệu lưu trữ | `record_schema=3` | Cách lưu hồ sơ và đọc dữ liệu qua các bản triển khai |
-| Phiên bản ứng dụng client | Một bản phát hành mobile | Khả năng giao diện và tích hợp của client |
+| Public API contract | `/api/v1`, `/api/v2` | Requests, responses, and how clients interact |
+| Grant or token format | `grant_format=2` | How the server decodes and verifies evidence |
+| Recovery policy | `policy_revision=7` | Conditions required to perform an action |
+| Storage data schema | `record_schema=3` | How records are persisted and read across deployments |
+| Client app version | A mobile release | UI capabilities and client integration |
 
-Các số trong bảng chỉ là ví dụ, không phải schema bắt buộc.
+The numbers in the table are examples only, not mandatory schemas.
 
-Một client dùng API v1 không được tự chọn chính sách yếu hơn bằng cách gửi `policy_revision=1`. Tương tự, phát hành API v2 không bắt buộc phải thay toàn bộ định dạng token nếu định dạng hiện tại vẫn đáp ứng yêu cầu.
+A client using API v1 must not be allowed to select a weaker policy by sending `policy_revision=1`. Likewise, releasing API v2 does not require replacing the entire token format if the current format still meets requirements.
 
-Việc tách các khái niệm giúp trả lời đúng câu hỏi khi có sự cố. “Lỗi v2” có thể là lỗi mapping response, trong khi quyết định xác minh và trạng thái token dùng chung vẫn hoàn toàn hợp lệ. Rollback phần giao tiếp không được vô tình rollback trạng thái đã dùng của token.
+Separating these concepts helps answer the right question during incidents. A “v2 failure” might be a response mapping bug, while shared verification decisions and token states remain completely valid. Rolling back the interface layer must not accidentally roll back the consumed state of a token.
 
-## 3. Hợp đồng bao gồm cả ý nghĩa và trạng thái
+## 3. Contracts include both semantics and state
 
-Tương thích không chỉ là giữ nguyên tên URL hoặc JSON còn parse được. Client còn dựa vào ý nghĩa của phản hồi và cách điều khiển các bước tiếp theo.
+Compatibility is not merely keeping URL names intact or keeping JSON parseable. Clients also rely on response semantics and how subsequent steps are driven.
 
-[AIP-180 của Google](https://google.aip.dev/180) phân biệt tương thích mã nguồn, truyền dữ liệu và ngữ nghĩa. Đây là hướng dẫn thiết kế của Google; bài học dùng cách phân biệt này để phân tích API khôi phục, không coi nó là quy chuẩn bắt buộc cho mọi sản phẩm.
+Google's [AIP-180](https://google.aip.dev/180) distinguishes source, wire, and semantic compatibility. This is a Google design guide; this lesson uses that distinction to analyze recovery APIs, not as a mandatory rulebook for every product.
 
-Ví dụ những thay đổi cần xem xét:
+Examples of changes to evaluate:
 
-| Thay đổi | Tác động có thể xảy ra |
+| Change | Potential impact |
 | --- | --- |
-| Đổi `token` thành `recovery_grant` | Client cũ không còn gửi đúng field |
-| Bổ sung một field bắt buộc | Request cũ không đáp ứng hợp đồng mới |
-| Đổi `success=true` từ “đã hoàn tất” thành “đã tiếp nhận” | Client có thể báo thành công quá sớm |
-| Thêm trạng thái yêu cầu xác minh độc lập | Client cũ có thể không biết hiển thị bước tiếp theo |
-| Đổi phản hồi lỗi theo trạng thái tồn tại tài khoản | Có thể tạo thêm cách dò định danh |
-| Thay đổi chính sách thu hồi session | Người dùng và client cần hiểu tác động sau phục hồi |
+| Renaming `token` to `recovery_grant` | Old clients no longer send the expected field |
+| Adding a required field | Old requests fail the new contract |
+| Changing `success=true` from “completed” to “accepted” | Clients may report success prematurely |
+| Adding a state requiring independent verification | Old clients may not know how to render the next step |
+| Changing error responses by account existence | May create new identifier enumeration paths |
+| Changing session revocation policy | Users and clients must understand post-recovery impact |
 
-Bản vá bảo mật không nên bị trì hoãn chỉ để bảo tồn một hành vi thiếu an toàn. Nếu không thể giữ tương thích mà vẫn đạt mức bảo vệ cần thiết, sản phẩm cần một quyết định chuyển đổi hoặc ngừng hỗ trợ rõ ràng.
+Security patches should not be delayed solely to preserve unsafe behavior. If compatibility cannot be maintained while achieving required protection, the product needs an explicit migration or deprecation decision.
 
-Đặc biệt, không giải quyết việc client cũ không hiểu bước xác minh mới bằng cách tự bỏ bước đó.
+In particular, never resolve an old client's inability to understand a new verification step by skipping that step.
 
-## 4. Nhiều adapter, một nơi quyết định quyền khôi phục
+## 4. Multiple adapters, one recovery authorization decision point
 
-Thiết kế dưới đây là **kiến trúc tham khảo do bài học đề xuất**. Các phiên bản API có adapter riêng nhưng cùng gọi một lớp nghiệp vụ khôi phục.
+The design below is a **reference architecture proposed by this lesson**. API versions have separate adapters while invoking a single shared recovery business layer.
 
 ```mermaid
 flowchart TD
-    V1["API v1: hợp đồng cũ"] --> A1["Adapter v1"]
-    V2["API v2: hợp đồng mới"] --> A2["Adapter v2"]
-    A1 --> C["Lệnh khôi phục chuẩn hóa"]
+    V1["API v1: legacy contract"] --> A1["Adapter v1"]
+    V2["API v2: new contract"] --> A2["Adapter v2"]
+    A1 --> C["Normalized recovery command"]
     A2 --> C
-    C --> P["Chính sách bằng chứng và rủi ro dùng chung"]
-    P --> S["Trạng thái challenge, grant và chống dùng lại"]
-    S --> D["Thay credential và áp dụng chính sách session"]
+    C --> P["Shared evidence and risk policy"]
+    P --> S["Challenge, grant, and replay-protection state"]
+    S --> D["Change credential and apply session policy"]
 ```
 
-Adapter chịu trách nhiệm đọc request theo hợp đồng đã công bố, kiểm tra cấu trúc và chuyển thành một lệnh nội bộ. Nó không được tự quyết định rằng v1 “được miễn MFA” hoặc v2 “được dùng token hai lần”.
+An adapter is responsible for reading requests under its published contract, validating structure, and translating them into an internal command. It must not decide on its own that v1 is “exempt from MFA” or v2 “can reuse a token twice.”
 
-Ví dụ hai request có cách đặt tên khác nhau:
+Example of two requests with different naming conventions:
 
 ```json
 {
@@ -91,7 +91,7 @@ Ví dụ hai request có cách đặt tên khác nhau:
 }
 ```
 
-Chúng có thể cùng được chuyển thành:
+Both can be translated into:
 
 ```text
 CompletePasswordRecovery
@@ -100,40 +100,40 @@ CompletePasswordRecovery
   requestContext
 ```
 
-Đây chỉ là minh họa việc mapping. Không có nghĩa mọi token ở v1 đều được chấp nhận tại v2 hoặc ngược lại. Tập định dạng và mục đích được chấp nhận phải được máy chủ quy định rõ.
+This illustrates mapping only. It does not mean every v1 token is accepted on v2 or vice versa. Accepted formats and purposes must be explicitly defined by the server.
 
-Máy chủ lấy tài khoản đích từ hồ sơ hoặc grant đã xác minh. Không chọn lại tài khoản chỉ bằng một field email do client gửi kèm.
+The server derives the target account from the verified record or grant. Do not re-select the account solely from an accompanying email field sent by the client.
 
-## 5. Các bất biến cần giữ giữa những phiên bản còn hoạt động
+## 5. Invariants to preserve across active versions
 
-Trong kiến trúc tham khảo, các adapter phải tuân theo cùng một tập bất biến:
+In the reference architecture, adapters must obey the same set of invariants:
 
-- Bằng chứng thuộc đúng tài khoản và đúng loại hành động.
-- Challenge hoặc grant chưa hết hạn, chưa bị thu hồi và chưa được sử dụng theo quy tắc của nó.
-- Hành động đáp ứng chính sách đang có hiệu lực cho hồ sơ đó.
-- Các yêu cầu nhạy cảm giữ đúng phạm vi quyền của phiên khôi phục.
-- Giới hạn thử mã và gửi thông báo không bị nhân lên bằng cách đổi phiên bản.
-- Phản hồi công khai không tạo khác biệt không cần thiết để dò tài khoản.
-- Khi thay credential thành công, cơ chế session và thông báo bảo mật được xử lý theo cùng chính sách.
+- Evidence belongs to the exact account and exact action type.
+- Challenges or grants are unexpired, unrevoked, and unused according to their rules.
+- Actions satisfy the policy currently in effect for that record.
+- Sensitive requests stay within the recovery session's permission scope.
+- Code attempt limits and notification limits are not multiplied by switching versions.
+- Public responses do not introduce unnecessary differences for account enumeration.
+- Upon successful credential change, session handling and security notifications follow the same policy.
 
-Ví dụ, một grant `RESET_PASSWORD` không được dùng để gọi chức năng `REPLACE_AUTHENTICATOR`, kể cả khi adapter cũ chỉ có một endpoint mang tên chung là `complete`.
+For example, a `RESET_PASSWORD` grant must not be usable to invoke `REPLACE_AUTHENTICATOR`, even if an old adapter exposes only a generically named `complete` endpoint.
 
-Việc cập nhật tên field ở v2 không làm thay đổi phạm vi của grant. Ngược lại, việc giữ nguyên tên field ở v1 cũng không bảo đảm rằng quyền bên trong vẫn phù hợp.
+Updating field names in v2 does not change the grant's scope. Conversely, keeping field names unchanged in v1 does not guarantee internal permissions remain appropriate.
 
-Một giới hạn thử mã gắn riêng với `/api/v1` và một giới hạn độc lập cho `/api/v2` có thể tạo thêm ngân sách thử cho cùng challenge. Thiết kế của bài học gắn giới hạn cốt lõi với hồ sơ và hành động; các giới hạn theo route chỉ là lớp bổ sung.
+A guessing limit tied separately to `/api/v1` and an independent limit for `/api/v2` can grant extra attempts for the same challenge. This lesson's design binds core limits to the record and action; per-route limits are an additional layer only.
 
-## 6. Token dùng một lần phải dùng một lần trên toàn bộ đường chấp nhận
+## 6. Single-use tokens must be single-use across all accepted paths
 
-Giả sử cùng một grant được hỗ trợ qua cả v1 và v2. Nếu hai phiên bản ghi nhận việc sử dụng ở hai kho độc lập, mỗi bên có thể nghĩ rằng grant vẫn chưa dùng.
+Suppose the same grant is supported through both v1 and v2. If the two versions track usage in separate stores, each may believe the grant is still unused.
 
-Tình huống lỗi:
+Failure scenario:
 
 ```text
-v1: thấy grant chưa dùng trong kho của v1 → chấp nhận
-v2: thấy grant chưa dùng trong kho của v2 → chấp nhận
+v1: sees grant unused in v1 store -> accepts
+v2: sees grant unused in v2 store -> accepts
 ```
 
-Trong thiết kế tham khảo, mọi đường hoàn tất đều đi qua cùng một quyết định tiêu thụ grant. Mã giả:
+In the reference design, every completion path goes through the same grant-consumption decision. Pseudocode:
 
 ```text
 completeRecovery(normalizedCommand):
@@ -155,91 +155,91 @@ completeRecovery(normalizedCommand):
     commit transaction
 ```
 
-Ví dụ giả định các thay đổi cốt lõi có thể được phối hợp trong ranh giới giao dịch phù hợp. Nếu hệ thống tách thành nhiều dịch vụ, cần một cơ chế nhất quán tương đương; bộ nhớ đệm riêng của mỗi phiên bản không đủ thay cho quyết định dùng một lần.
+The example assumes core changes can be coordinated within a suitable transaction boundary. If the system spans multiple services, an equivalent consistency mechanism is required; per-version caches cannot substitute for a single-use decision.
 
-Phiên bản cũ không được tiếp tục tin một token chỉ vì trước đó đã xác minh chữ ký và cache kết quả. Trạng thái đã tiêu thụ hoặc thu hồi vẫn cần được tôn trọng.
+An old version must not continue trusting a token merely because it previously verified the signature and cached the result. Consumed or revoked states must still be respected.
 
-Nếu có hỗ trợ retry, cơ chế idempotency cần gắn với cùng hành động nghiệp vụ. Việc gửi lại phải trả về kết quả phù hợp, không thực hiện thêm lần đổi credential hay cấp thêm quyền. Chỉ trùng một idempotency key do client cung cấp chưa đủ nếu request thực tế khác nhau.
+If retries are supported, the idempotency mechanism must be bound to the same business action. Re-submitting must return the appropriate outcome without performing another credential change or issuing extra authority. Matching only a client-supplied idempotency key is insufficient if the actual request differs.
 
-## 7. Không để client lựa chọn mức bảo đảm bằng phiên bản
+## 7. Do not let the client choose the assurance level via version
 
-Client có thể chọn một hợp đồng được hỗ trợ. Nó không được tự chọn bỏ bớt điều kiện bảo mật.
+A client may choose a supported contract. It must not choose to drop security requirements.
 
-Các hành vi sau không phù hợp với thiết kế của bài học:
+The following behaviors are incompatible with this lesson's design:
 
 ```text
-v2 thất bại xác minh → tự chuyển sang v1 với ít điều kiện hơn
-token không đọc được theo định dạng mới → thử mọi parser cũ
-không biết policy_revision → mặc định về chính sách đầu tiên
-client cũ thiếu bằng chứng → coi như đã có bằng chứng
+v2 verification fails -> automatically fall back to v1 with fewer conditions
+token unreadable in new format -> try every legacy parser
+unknown policy_revision -> default to the first policy
+old client missing evidence -> treat evidence as already present
 ```
 
-Chính sách hiệu lực cần được máy chủ giải quyết từ hồ sơ, loại hành động và các yêu cầu bảo mật hiện tại. Không diễn giải số policy như một số nguyên để luôn chọn nhỏ nhất hoặc lớn nhất; các revision có thể mang ý nghĩa khác nhau.
+Effective policy must be resolved by the server from the record, action type, and current security requirements. Do not interpret policy numbers as integers to always pick the minimum or maximum; revisions can carry different meanings.
 
-Với hồ sơ được tạo trước một bản cập nhật bảo mật, sản phẩm có thể chọn:
+For records created before a security update, a product may choose to:
 
-1. Cho tiếp tục nếu bằng chứng hiện có vẫn đạt yêu cầu được chấp nhận.
-2. Yêu cầu thêm bằng chứng rồi mới hoàn tất.
-3. Thu hồi hồ sơ cũ và hướng dẫn bắt đầu lại.
+1. Allow continuation if existing evidence still meets acceptable requirements.
+2. Require additional evidence before completion.
+3. Revoke old records and guide the user to restart.
 
-Quyết định cần được quy định rõ. Không đóng băng một chính sách đã bị xác định là thiếu an toàn chỉ vì token được phát hành trước ngày cập nhật.
+The decision must be explicitly specified. Do not freeze a policy identified as insecure merely because a token was issued before the update date.
 
-Nếu v1 không thể biểu diễn bước bổ sung, adapter không được trả thành công giả. Nó có thể trả kết quả yêu cầu dùng luồng được hỗ trợ, với nội dung công khai không tiết lộ chi tiết tài khoản hoặc quyết định rủi ro nội bộ.
+If v1 cannot represent the additional step, the adapter must not return a fake success. It may return a response directing the user to a supported flow, with public content that reveals no account details or internal risk decisions.
 
-## 8. Chọn phiên bản rõ ràng và không tự fallback
+## 8. Explicit version selection and no automatic fallback
 
-Một API có thể đặt phiên bản trong đường dẫn, header hoặc loại biểu diễn. Thiết kế tham khảo chọn đường dẫn để việc định tuyến dễ quan sát:
+An API can place versions in the path, headers, or media types. The reference design chooses the path so routing is observable:
 
 ```text
 /api/v1/...
 /api/v2/...
 ```
 
-Không cần kết hợp nhiều cách lựa chọn nếu không có nhu cầu rõ ràng. Nếu sản phẩm đồng thời hỗ trợ header, phải định nghĩa cách xử lý khi header và đường dẫn mâu thuẫn.
+Do not combine multiple selection mechanisms without a clear need. If a product also supports headers, it must define how conflicts between headers and paths are resolved.
 
-Trong ví dụ, yêu cầu mâu thuẫn bị từ chối trước khi phát sinh tác dụng nghiệp vụ. Không xử lý bằng v1 ở gateway nhưng lại dùng schema v2 tại ứng dụng.
+In the example, conflicting requests are rejected before any business effect occurs. Do not process as v1 at the gateway while applying the v2 schema in the application.
 
-Các quy tắc vận hành của ví dụ gồm:
+Operational rules in the example include:
 
-- Phiên bản không hỗ trợ nhận phản hồi đã được tài liệu hóa.
-- Tên phiên bản không phân biệt được không tự rơi về bản cũ.
-- Không có route không ghi phiên bản vô tình trỏ đến một implementation lỗi thời.
-- Client không tự lặp lại một POST nhạy cảm qua phiên bản khác sau mọi lỗi.
-- Thay đổi response mapping không thay đổi việc quyền đã được tiêu thụ hay chưa.
+- Unsupported versions receive a documented response.
+- Unrecognized version names do not silently fall back to an older version.
+- No unversioned route accidentally points to an outdated implementation.
+- Clients do not automatically replay a sensitive POST across another version after arbitrary errors.
+- Changing response mapping does not change whether authorization has been consumed.
 
-Ví dụ, timeout sau bước hoàn tất không chứng minh máy chủ chưa cập nhật credential. Client cần một cách retry hoặc nhận biết trạng thái phù hợp với hợp đồng; gửi lại tùy ý sang v1 có thể tạo ra sự mơ hồ.
+For instance, a timeout after the completion step does not prove the server failed to update the credential. Clients need a contract-aligned way to retry or inspect state; arbitrarily resending to v1 can introduce ambiguity.
 
-## 9. Xử lý hồ sơ đang dở và rollback
+## 9. Handling in-flight records and rollbacks
 
-Khi v1 và v2 cùng hoạt động, có thể tồn tại link email cũ, phiên khôi phục chưa hoàn tất và client mobile chưa cập nhật.
+While v1 and v2 operate concurrently, old email links, unfinished recovery sessions, and un-updated mobile clients may coexist.
 
-Không nên suy rằng mọi hồ sơ cũ đều phải tiếp tục qua v1. Cũng không tự cấp lại toàn bộ token chỉ vì giao diện mới cần một tên field khác.
+Do not assume every old record must continue through v1. Nor should you automatically reissue all tokens merely because a new UI expects a different field name.
 
-Một kế hoạch chuyển đổi cần trả lời:
+A transition plan must answer:
 
-| Dữ liệu đang tồn tại | Quyết định cần có |
+| Existing data | Decision required |
 | --- | --- |
-| Link chưa hết hạn | Còn được tiếp nhận ở đâu và theo điều kiện nào? |
-| Phiên khôi phục giới hạn | Có thể tiếp tục qua adapter nào? |
-| Challenge đã dùng | Mọi phiên bản đều nhận biết trạng thái đã tiêu thụ không? |
-| Hồ sơ cần thêm bằng chứng | Client cũ nhận hướng dẫn tiếp tục như thế nào? |
-| Thay đổi schema | Bản ứng dụng còn có thể rollback có đọc được dữ liệu mới không? |
+| Unexpired links | Where are they still accepted and under what conditions? |
+| Restricted recovery sessions | Which adapters can continue them? |
+| Used challenges | Do all versions recognize the consumed state? |
+| Records needing extra evidence | How do old clients receive guidance to continue? |
+| Schema changes | Can rollback-capable app versions read the new data? |
 
-Trong kiến trúc tham khảo, thay đổi schema được tách khỏi quyết định quyền. Có thể bổ sung dữ liệu phục vụ v2 trước, chuyển dần nơi sử dụng, rồi loại bỏ thành phần cũ khi không còn phụ thuộc.
+In the reference architecture, schema changes are separated from authorization decisions. Data supporting v2 can be added first, consumers migrated gradually, and legacy structures removed once no dependencies remain.
 
-Rollback adapter không được khôi phục token đã dùng thành chưa dùng, bật lại grant bị thu hồi hoặc giảm mức bằng chứng vừa được yêu cầu. Nếu bản cũ không hiểu trạng thái bảo mật mới, việc quay về bản đó có thể không còn là phương án phục hồi an toàn.
+Rolling back an adapter must not revert consumed tokens to unused, re-enable revoked grants, or lower newly required evidence levels. If an older version cannot understand a new security state, reverting to it may no longer be a safe recovery option.
 
-Một hướng xử lý sự cố là tạm ngừng hành động nhạy cảm bị ảnh hưởng trong khi vẫn cung cấp hướng dẫn phù hợp. Không dùng tính sẵn sàng như lý do tự mở lại đường khôi phục đã biết yếu hơn.
+One incident response option is to temporarily pause the affected sensitive action while still providing appropriate guidance. Do not use availability as a reason to reopen a recovery path known to be weaker.
 
-## 10. Thông báo deprecation và sunset
+## 10. Deprecation and sunset notifications
 
-Deprecation thông báo rằng một tài nguyên sẽ hoặc đã được đưa vào diện không khuyến khích tiếp tục phụ thuộc. Sunset thông báo mốc dự kiến tài nguyên ngừng phục vụ. Hai thông tin không đồng nghĩa.
+Deprecation signals that a resource is or will be discouraged from continued reliance. Sunset announces the expected date a resource will stop serving. The two are not synonymous.
 
-Theo [RFC 9745](https://www.rfc-editor.org/rfc/rfc9745.html), `Deprecation` dùng giá trị ngày theo Structured Fields; quan hệ link `deprecation` có thể trỏ đến tài liệu chuyển đổi. Header không tự thay đổi chức năng của tài nguyên.
+Per [RFC 9745](https://www.rfc-editor.org/rfc/rfc9745.html), `Deprecation` uses a Structured Fields date value; a `deprecation` link relation can point to migration documentation. The header does not itself alter the resource's functionality.
 
-`Sunset` dùng định dạng HTTP-date và được mô tả trong [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594.html). Đây là tín hiệu vòng đời, không phải cơ chế tự chặn request.
+`Sunset` uses the HTTP-date format and is described in [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594.html). It is a lifecycle signal, not a mechanism that blocks requests by itself.
 
-Ví dụ lịch giả định cho một tài nguyên v1:
+Example hypothetical schedule for a v1 resource:
 
 ```http
 Deprecation: @1798761600
@@ -247,64 +247,64 @@ Sunset: Thu, 01 Apr 2027 00:00:00 GMT
 Link: <https://accounts.example.com/docs/recovery-v1>; rel="deprecation"; type="text/html"
 ```
 
-Trong ví dụ:
+In this example:
 
-- Mốc deprecation là 00:00:00 UTC ngày 01/01/2027.
-- Mốc sunset dự kiến là 00:00:00 UTC ngày 01/04/2027.
-- Tài liệu giải thích endpoint thay thế và cách tiếp tục các hồ sơ đang dở.
+- The deprecation timestamp is 00:00:00 UTC on 2027-01-01.
+- The planned sunset timestamp is 00:00:00 UTC on 2027-04-01.
+- Documentation explains the replacement endpoints and how in-flight records continue.
 
-Đây là lịch minh họa, không phải lịch triển khai của module. Khi cả hai header được sử dụng, mốc sunset không được sớm hơn mốc deprecation theo RFC 9745.
+This is an illustrative schedule, not a deployment schedule for the module. When both headers are used, the sunset timestamp must not be earlier than the deprecation timestamp per RFC 9745.
 
-Việc thật sự ngừng v1 vẫn cần được thực hiện trong cấu hình định tuyến và ứng dụng. Không coi header hay việc xóa endpoint khỏi tài liệu là bằng chứng endpoint không còn gọi được.
+Actually turning off v1 still must be performed in routing and application configuration. Do not treat headers or removing an endpoint from documentation as proof that the endpoint can no longer be invoked.
 
-## 11. Ngừng phiên bản cũ là công việc quản lý bề mặt truy cập
+## 11. Retiring old versions is attack-surface management
 
-Để loại bỏ một phiên bản, cần biết nó đang được phục vụ qua những đường nào. Ngoài host chính có thể còn alias, đường dẫn cũ, host đối tác hoặc bản triển khai phục vụ một nhóm client riêng.
+To remove a version, you must know every path through which it is served. Beyond the primary host, there may be aliases, legacy paths, partner hosts, or deployments serving a dedicated client group.
 
-OWASP khuyến nghị kiểm kê host, môi trường, phiên bản và bảo vệ các phiên bản đang lộ ra bên ngoài; khi có cải tiến bảo mật ở bản mới, cần đánh giá cách xử lý bản cũ. Xem [API9:2023](https://api-security.owasp.org/editions/2023/en/0xa9-improper-inventory-management/#how-to-prevent).
+OWASP recommends inventorying hosts, environments, and versions and protecting externally exposed versions; when a newer version introduces security improvements, evaluate how to handle older versions. See [API9:2023](https://api-security.owasp.org/editions/2023/en/0xa9-improper-inventory-management/#how-to-prevent).
 
-Trong thiết kế tham khảo, quá trình ngừng v1 có thứ tự:
+In the reference design, retiring v1 follows a sequence:
 
-1. Xác định consumer còn phụ thuộc và người chịu trách nhiệm từng đường phục vụ.
-2. Ngừng tạo phụ thuộc mới vào v1 theo kế hoạch đã công bố.
-3. Chuyển các consumer phù hợp sang hợp đồng mới.
-4. Xử lý hồ sơ đang dở theo chính sách đã chọn.
-5. Chặn v1 ở những điểm phục vụ đã xác định, đồng thời giữ các lớp phòng thủ cần thiết ở backend.
-6. Duy trì hướng dẫn chuyển đổi và dấu vết vận hành cần thiết.
+1. Identify remaining dependent consumers and owners for each serving path.
+2. Stop creating new dependencies on v1 per the published plan.
+3. Migrate eligible consumers to the new contract.
+4. Handle in-flight records according to the chosen policy.
+5. Block v1 at all identified serving points while keeping required backend defenses intact.
+6. Maintain migration guidance and necessary operational audit trails.
 
-Phản hồi sau khi ngừng cần nhất quán với hợp đồng vòng đời. Có thể chọn một phản hồi như `410 Gone` khi phù hợp, nhưng không trả kết quả khác nhau tùy tài khoản có tồn tại hay không.
+Post-retirement responses must align with the lifecycle contract. A response such as `410 Gone` can be chosen when appropriate, without returning different outcomes depending on whether an account exists.
 
-Ngừng endpoint không tự có nghĩa được xóa mọi hồ sơ, log hoặc trạng thái thu hồi. Thời gian lưu bằng chứng vận hành và dữ liệu khôi phục cần theo chính sách riêng.
+Retiring an endpoint does not mean deleting all records, logs, or revocation state. Retention periods for operational evidence and recovery data must follow separate policies.
 
-## 12. Quan sát chuyển đổi mà không ghi bí mật
+## 12. Observing migration without logging secrets
 
-Số request v1 giảm là tín hiệu hữu ích, nhưng chưa đủ để biết người dùng đã chuyển thành công. Một client cũ có thể ngừng gọi vì người dùng bị kẹt trước bước xác minh.
+Declining v1 request volume is a useful signal, but not enough to know users migrated successfully. An old client may stop calling because users are stuck before the verification step.
 
-Các tín hiệu có thể theo dõi trong ví dụ:
+Signals to track in the example:
 
-- Lượt bắt đầu và hoàn tất theo phiên bản API.
-- Lỗi hợp đồng hoặc phiên bản không hỗ trợ.
-- Số hồ sơ cần dùng một luồng tiếp tục khác.
-- Tỷ lệ gặp challenge đã hết hạn hoặc đã tiêu thụ.
-- Hành vi lặp lại cùng một hành động qua nhiều phiên bản.
-- Request còn đến những host hoặc route dự kiến đã ngừng.
+- Initiations and completions by API version.
+- Contract errors or unsupported version errors.
+- Records requiring a different continuation flow.
+- Rate of encountering expired or consumed challenges.
+- Repeated attempts of the same action across multiple versions.
+- Requests still reaching hosts or routes expected to be retired.
 
-Dữ liệu vận hành nên dùng định danh tương quan phù hợp và kết quả phân loại. Không ghi token, OTP, mật khẩu mới hoặc toàn bộ request body để giải thích lỗi chuyển phiên bản.
+Operational data should use appropriate correlation IDs and outcome classifications. Do not log tokens, OTPs, new passwords, or full request bodies to explain version-migration errors.
 
-Việc nhận thấy nhiều request v1 không tự chứng minh có tấn công. Đó có thể là một bản mobile còn được dùng. Tuy nhiên, nhu cầu hỗ trợ client này cũng không tự cho phép bỏ điều kiện bảo mật.
+Observing high v1 traffic does not by itself prove an attack. It may be a mobile release still in active use. However, the need to support that client also does not justify dropping security conditions.
 
-## 13. Áp dụng vào ba tình huống
+## 13. Applying to three scenarios
 
-### V2 đã sửa lỗi nhưng v1 vẫn nối cùng dữ liệu thật
+### V2 fixed a bug, but v1 still connects to the same production data
 
-Nếu v1 còn quyền thay credential với điều kiện yếu hơn, lợi ích bảo mật của v2 không bao phủ toàn bộ tài khoản. Cần áp dụng bảo vệ tương ứng cho v1 hoặc quyết định ngừng đường đó theo mức rủi ro.
+If v1 still holds authority to change credentials under weaker conditions, v2's security gains do not protect the full account. Equivalent protection must be applied to v1 or that path must be retired based on risk.
 
-### Token bị dùng lại bằng cách đổi đường dẫn
+### A token is reused by switching paths
 
-Nếu grant đã được v2 tiêu thụ, request đến v1 phải thấy cùng trạng thái đã dùng. Tách adapter không được tách ý nghĩa “một lần” thành một lần cho mỗi phiên bản.
+If a grant has been consumed by v2, a request to v1 must see the same consumed state. Separating adapters must not split “single-use” into once per version.
 
-### Client cũ không hiểu bước phục hồi MFA mới
+### An old client does not understand a new MFA recovery step
 
-Máy chủ giữ yêu cầu xác minh. Adapter có thể hướng người dùng đến một luồng được hỗ trợ, nhưng không báo hoàn tất hoặc tự bỏ bước chỉ để giữ response cũ.
+The server preserves the verification requirement. The adapter may direct the user to a supported flow, without reporting completion or skipping the step merely to preserve the old response.
 
-Quản lý phiên bản API khôi phục thành công là duy trì được đường chuyển đổi có thể sử dụng, trong khi mọi đường còn hoạt động vẫn tôn trọng quyền, bằng chứng, token và trạng thái session của cùng tài khoản.
+Successful recovery API versioning maintains usable migration paths while every active path continues to uphold permissions, evidence, tokens, and session state for the same account.

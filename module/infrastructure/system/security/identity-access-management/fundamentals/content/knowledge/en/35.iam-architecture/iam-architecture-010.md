@@ -1,89 +1,89 @@
-# Federation boundary: ranh giới tin cậy trong liên kết danh tính
+# Federation boundary: trust boundaries in identity federation
 
-## 1. Liên kết danh tính không xóa bỏ ranh giới bảo mật
+## 1. Identity federation does not erase security boundaries
 
-Federation cho phép một miền sử dụng những phát biểu về danh tính do một miền khác cung cấp, theo một quan hệ tin cậy đã được xác lập. Federation boundary là ranh giới mà tại đó bên nhận phải quyết định phát biểu nào được chấp nhận, trong ngữ cảnh nào và dẫn tới quyền gì.
+Federation enables one domain to consume assertions about identity provided by another domain, under an established trust relationship. The **federation boundary** is the boundary at which the receiving party must decide which assertions are accepted, in what context, and what permissions they lead to.
 
-Miền ở đây có thể là một tổ chức, tenant, hệ thống danh tính hoặc phạm vi quản trị. Ranh giới không nhất thiết trùng với firewall, vùng mạng hay tên miền DNS.
+A domain here can be an organization, tenant, identity system, or administrative scope. The boundary does not necessarily align with firewalls, network zones, or DNS domains.
 
-Ví dụ, An Bình cho nhân viên đối tác đăng nhập cổng hợp đồng bằng nhà cung cấp danh tính của đối tác. An Bình không trực tiếp quản lý mật khẩu của những người đó, nhưng vẫn sở hữu quyết định ai được xem hợp đồng nào trong hệ thống của mình.
+For example, An Binh lets partner employees sign into a contract portal using the partner's identity provider. An Binh does not directly manage those people's passwords, yet still owns the decision of who may view which contracts inside its system.
 
-Quan hệ federation vì vậy không có nghĩa “người từ đối tác được tin như mọi tài khoản nội bộ”. Nó có nghĩa bên nhận chấp nhận một tập thông tin từ nguồn cụ thể, dưới những điều kiện cụ thể.
+A federation relationship therefore does not mean "people from the partner are trusted like every internal account." It means the receiving party accepts a set of information from a specific source, under specific conditions.
 
-Thiết kế tốt cần giữ rõ hai việc: tin một phát biểu về danh tính và cho phép một hành động trên tài nguyên.
+Good design keeps two things distinct: trusting an assertion about identity and permitting an action on a resource.
 
-## 2. Ai phát biểu, ai chấp nhận và ai cấp quyền?
+## 2. Who asserts, who accepts, and who grants access?
 
-Một luồng đơn giản:
+A simple flow:
 
 ~~~mermaid
 flowchart LR
-    subgraph P[Miền đối tác]
-        U[Người dùng]
-        I[Nhà cung cấp danh tính]
+    subgraph P[Partner domain]
+        U[User]
+        I[Identity provider]
         U --> I
     end
-    subgraph A[Miền An Bình]
-        V[Điểm xác minh liên kết]
-        M[Ánh xạ chủ thể và thuộc tính]
-        Z[Chính sách truy cập nội bộ]
-        R[Tài nguyên hợp đồng]
+    subgraph A[An Binh domain]
+        V[Federation verification point]
+        M[Subject and attribute mapping]
+        Z[Internal access policy]
+        R[Contract resources]
         V --> M --> Z --> R
     end
-    I -->|Bằng chứng theo quan hệ tin cậy| V
+    I -->|Evidence per trust relationship| V
 ~~~
 
-Nhà cung cấp danh tính có thể phát biểu rằng một chủ thể đã xác thực và có những thuộc tính nào đó. Bên nhận phải xác minh bằng chứng, ánh xạ chủ thể và áp dụng chính sách của mình.
+An identity provider can assert that a subject authenticated and holds certain attributes. The receiving party must verify the evidence, map the subject, and apply its own policies.
 
-| Trách nhiệm | Câu hỏi cần làm rõ |
-| --- | --- |
-| Bên phát hành | Ai quản lý tài khoản và chịu trách nhiệm cho phát biểu? |
-| Bên nhận | Ứng dụng hoặc miền nào được sử dụng bằng chứng này? |
-| Nguồn thuộc tính | Ai có thẩm quyền khẳng định từng thuộc tính? |
-| Chủ sở hữu quyền | Ai quyết định quyền với tài nguyên nội bộ? |
-| Bên vận hành quan hệ | Ai thay đổi cấu hình và xử lý sự cố liên kết? |
+| Responsibility | Question to clarify |
+|---|---|
+| Issuing party | Who manages the accounts and is accountable for the assertions? |
+| Receiving party | Which applications or domains may consume this evidence? |
+| Attribute source | Who has authority to assert each attribute? |
+| Permission owner | Who decides permissions on internal resources? |
+| Relationship operator | Who changes configuration and handles federation incidents? |
 
-Một tổ chức có thể đáng tin cậy để xác nhận membership của nhân viên nhưng không có thẩm quyền tự cấp vai trò quản trị cho hệ thống của tổ chức khác.
+An organization can be trusted to confirm employee membership without holding authority to grant admin roles in another organization's systems.
 
-Tương tự, một dịch vụ trung gian xác minh chữ ký không mặc nhiên có đủ ngữ cảnh để cấp quyền nghiệp vụ. Quyết định đó còn phụ thuộc tài nguyên, tenant, quan hệ sở hữu và trạng thái công việc.
+Likewise, an intermediary service verifying signatures does not automatically hold enough context to grant business permissions. That decision also depends on the resource, tenant, ownership relationships, and workflow state.
 
-## 3. Phân biệt federation, SSO và provisioning
+## 3. Distinguishing federation, SSO, and provisioning
 
-Những khả năng này thường xuất hiện cùng nhau nhưng có phạm vi khác nhau:
+These capabilities often appear together yet have different scopes:
 
-| Khái niệm | Vai trò |
-| --- | --- |
-| Federation | Thiết lập việc chấp nhận phát biểu danh tính giữa các miền |
-| SSO | Giảm việc người dùng phải thực hiện đăng nhập lại trong các luồng được hỗ trợ |
-| Provisioning | Tạo và cập nhật tài khoản hoặc thuộc tính tại hệ thống đích |
-| Authorization | Xác định hành động nào được phép trên tài nguyên |
-| Session management | Quản lý phiên và khả năng tiếp tục sử dụng ứng dụng |
+| Concept | Role |
+|---|---|
+| Federation | Establishes acceptance of identity assertions across domains |
+| SSO | Reduces how often users must re-authenticate across supported flows |
+| Provisioning | Creates and updates accounts or attributes in target systems |
+| Authorization | Determines which actions are permitted on resources |
+| Session management | Manages sessions and continued ability to use applications |
 
-Đăng nhập liên kết thành công chưa chứng minh tài khoản nội bộ đã được cấp phát đúng hoặc có quyền hợp lệ.
+Successful federated sign-in does not prove the internal account has been properly provisioned or holds valid permissions.
 
-Provisioning hoàn tất cũng chưa chứng minh người đang đăng nhập kiểm soát đúng danh tính đã được cấp phát.
+Completed provisioning also does not prove the person signing in controls the provisioned identity properly.
 
-Nếu dùng tạo tài khoản khi đăng nhập lần đầu, cần xác định rõ ai được tạo tài khoản, tài khoản được gắn vào tenant nào và quyền ban đầu là gì. Không để việc gửi một thuộc tính có tên tổ chức trở thành cách tự gia nhập tổ chức đó.
+If using account creation on first sign-in, clearly define who may create accounts, which tenant accounts are attached to, and what initial permissions apply. Do not let submitting an attribute containing an organization name become a way to self-join that organization.
 
-Các ranh giới tương tự còn xuất hiện với workload nhận danh tính từ một nền tảng để truy cập hệ thống khác. Tuy nhiên, hợp đồng của workload không nên bị coi là giống hệt luồng đăng nhập tương tác của con người.
+Similar boundaries also appear with workloads receiving identities from one platform to access another system. However, workload contracts should not be treated as identical to interactive human login flows.
 
-## 4. Xây dựng hợp đồng tin cậy có phạm vi
+## 4. Building a scoped trust contract
 
-Một quan hệ tin cậy cần nhiều hơn một URL hoặc một chứng chỉ.
+A trust relationship needs more than a URL or a certificate.
 
-Những nội dung nên xác lập gồm:
+Elements to establish include:
 
-- Định danh chính xác của bên phát hành và bên nhận.
-- Giao thức, loại bằng chứng và luồng được chấp nhận.
-- Cách ràng buộc khóa hoặc metadata với bên phát hành.
-- Nhóm chủ thể hoặc tenant được phép tham gia.
-- Thuộc tính được nhận và nguồn có thẩm quyền cho từng thuộc tính.
-- Quy tắc ánh xạ sang tài khoản và quyền nội bộ.
-- Yêu cầu về xác thực và độ mới theo từng luồng.
-- Vòng đời tài khoản, phiên và việc kết thúc quan hệ.
-- Chủ sở hữu vận hành, thay đổi và xử lý sự cố.
+- Exact identifiers of the issuing and receiving parties.
+- Accepted protocols, evidence types, and flows.
+- How keys or metadata are bound to the issuer.
+- Subject groups or tenants permitted to participate.
+- Accepted attributes and authoritative source per attribute.
+- Mapping rules to internal accounts and permissions.
+- Authentication and freshness requirements per flow.
+- Lifecycle of accounts, sessions, and relationship termination.
+- Owners for operations, changes, and incident handling.
 
-Ví dụ tài liệu thiết kế:
+Example design document:
 
 ~~~yaml
 relationshipId: partner-a-contract-access
@@ -100,250 +100,250 @@ sessionPolicyReference: external-contract-session
 lifecyclePolicyReference: partner-access-lifecycle
 ~~~
 
-Đây là mô tả minh họa, không phải cấu hình có thể trực tiếp bảo đảm an toàn.
+This is an illustrative description, not a configuration that directly guarantees security.
 
-Một mục “trusted = true” quá rộng sẽ che khuất các giới hạn. Cần biết bên phát hành được tin cho loại thông tin nào và trong phạm vi nào.
+An overly broad `"trusted = true"` flag obscures limits. It is necessary to know what types of information the issuer is trusted for and within what scope.
 
-Quan hệ cũng có hướng. Việc An Bình chấp nhận một nhà cung cấp danh tính không tự tạo ra quyền ngược lại cho đối tác truy cập mọi hệ thống của An Bình hoặc sử dụng danh tính An Bình ở nơi khác.
+Relationships are also directional. An Binh accepting an identity provider does not create a reciprocal right for the partner to access all An Binh systems or use An Binh identities elsewhere.
 
-## 5. Kiểm tra bằng chứng tại đúng ranh giới
+## 5. Checking evidence at the right boundary
 
-Tại ranh giới nhận, cần xác minh bằng chứng theo giao thức và hợp đồng đã chọn. Chữ ký hợp lệ là một phần quan trọng, nhưng không đủ để trả lời mọi câu hỏi.
+At the receiving boundary, verify evidence per the chosen protocol and contract. A valid signature is an important part, yet insufficient to answer every question.
 
-| Câu hỏi | Vấn đề cần ngăn |
-| --- | --- |
-| Ai thực sự phát hành? | Chấp nhận nguồn chưa được cho phép |
-| Khóa có thuộc nguồn đó không? | Dùng một khóa hợp lệ nhưng không thuộc bên được tin |
-| Bằng chứng dành cho ai? | Dùng thông tin dành cho hệ thống khác |
-| Loại bằng chứng dùng cho luồng nào? | Nhầm token đăng nhập với bằng chứng gọi API hoặc mục tiêu khác |
-| Còn hiệu lực và đúng giao dịch không? | Dùng lại hoặc ghép nhầm bằng chứng vào luồng |
-| Chủ thể và phạm vi có hợp lệ không? | Ánh xạ sai người hoặc tenant |
+| Question | Issue to prevent |
+|---|---|
+| Who actually issued this? | Accepting an unapproved source |
+| Does the key belong to that source? | Using a valid key that does not belong to the trusted party |
+| For whom is the evidence intended? | Using information intended for another system |
+| Which flow is this evidence type for? | Confusing login tokens with API-calling evidence or other targets |
+| Is it still valid and for the right transaction? | Replaying or mismatching evidence into a flow |
+| Are subject and scope valid? | Mapping the wrong person or tenant |
 
-Ví dụ, khi xác minh ID token trong OpenID Connect, issuer phải khớp với issuer dự kiến và audience phải bao gồm client tương ứng theo các quy tắc của giao thức. Đây không phải quy tắc thay thế toàn bộ những kiểm tra khác. [OpenID Connect Core, ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)
+For example, when verifying an ID token in OpenID Connect, the issuer must match the expected issuer and the audience must include the corresponding client per protocol rules. This is not a rule replacing all other checks. [OpenID Connect Core, ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)
 
-Với JWT, cần ngăn việc dùng một token ở bên nhận hoặc mục đích không phù hợp. RFC 8725 mô tả rủi ro thay thế token và nhầm lẫn giữa các loại JWT, đồng thời yêu cầu kiểm tra audience trong các tình huống áp dụng. [RFC 8725, sections 2.7–2.8 và 3.8–3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.9)
+With JWTs, prevent using a token at an inappropriate recipient or purpose. RFC 8725 describes token substitution risks and confusion among JWT types, and requires audience checks in applicable scenarios. [RFC 8725, sections 2.7–2.8 and 3.8–3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.9)
 
-Các kiểm tra thời gian, ràng buộc giao dịch và chống phát lại phải theo đúng luồng. Không viết một bộ kiểm tra tối giản rồi sử dụng cho mọi giao thức.
+Timing checks, transaction bindings, and replay defenses must follow the exact flow. Do not write a minimal checker and reuse it across all protocols.
 
-Nên dùng thành phần tích hợp phù hợp với giao thức và cấu hình rõ phạm vi tin cậy. Việc tích hợp thư viện không loại bỏ trách nhiệm cấu hình issuer, bên nhận và các điều kiện của hệ thống.
+Use integration components suited to the protocol and configure trust scope explicitly. Integrating a library does not remove the responsibility to configure issuer, audience, and system conditions.
 
-## 6. Metadata và khóa cũng nằm trong ranh giới tin cậy
+## 6. Metadata and keys also lie within the trust boundary
 
-Bằng chứng có thể tham chiếu tới khóa hoặc đi kèm định danh nguồn. Không nên để dữ liệu do bên gửi tự khai mở rộng tập nguồn được tin.
+Evidence may reference a key or carry a source identifier. Sender-supplied data must not expand the set of trusted sources.
 
-Ví dụ, một token tự khai issuer mới không phải lý do để hệ thống tự tải khóa từ bất kỳ địa chỉ nào rồi chấp nhận issuer đó.
+For instance, a token self-declaring a new issuer is no reason for the system to automatically fetch keys from an arbitrary address and accept that issuer.
 
-Cần phân biệt:
+Distinguish:
 
-- Tìm thông tin của một nguồn đã nằm trong quan hệ tin cậy.
-- Xác minh metadata hoặc khóa thuộc nguồn dự kiến.
-- Quyết định thêm một quan hệ tin cậy mới.
+- Finding details of a source already in a trust relationship.
+- Verifying metadata or keys belong to the expected source.
+- Deciding to add a new trust relationship.
 
-Ba việc đó không phải một bước tự động duy nhất.
+Those three are not a single automatic step.
 
-Vòng đời khóa cũng cần được thiết kế: nhận khóa mới, giai đoạn chuyển tiếp, bỏ khóa cũ và xử lý khi nghi ngờ khóa bị lộ. Cần có trách nhiệm rõ giữa bên phát hành, thành phần trung gian và các ứng dụng nhận.
+Key lifecycles must also be designed: receiving new keys, transition periods, retiring old keys, and handling suspected key compromise. Clear responsibilities are needed among the issuer, intermediary components, and receiving applications.
 
-Khi gặp một khóa chưa biết, hệ thống có thể cần cập nhật metadata theo cơ chế đã định. Nhưng không nên bỏ xác minh hoặc chấp nhận dữ liệu cấu hình không có nguồn tin cậy để làm đăng nhập tiếp tục hoạt động.
+When encountering an unknown key, the system may need to refresh metadata per a defined mechanism. Yet it should not skip verification or accept configuration data without a trusted source just to keep login working.
 
-Đồng thời, không giữ metadata cũ vô hạn chỉ vì nguồn tạm thời không truy cập được. Phạm vi chấp nhận dữ liệu đã lưu cần gắn với chính sách và tình huống lỗi được thiết kế.
+At the same time, do not keep stale metadata indefinitely just because the source is temporarily unreachable. The window for accepting stored data must tie to designed policies and failure scenarios.
 
-## 7. Định danh chủ thể phải giữ được phạm vi nguồn
+## 7. Subject identifiers must preserve source scope
 
-Hai nhà cung cấp khác nhau có thể phát hành cùng một giá trị chủ thể. Nếu ứng dụng chỉ lưu một chuỗi subject mà bỏ nguồn, các danh tính có thể bị nhập nhầm.
+Two different providers can emit the same subject value. If an application stores only a subject string while dropping the source, identities can be conflated.
 
-Trong OpenID Connect, cặp issuer và subject là cơ sở định danh ổn định theo phạm vi được đặc tả. Email, tên hiển thị hoặc tên đăng nhập không có cùng bảo đảm về tính duy nhất và ổn định. [OpenID Connect Core, Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)
+In OpenID Connect, the issuer-and-subject pair is the stable identification basis per specification scope. Email, display name, or login username do not share the same guarantees of uniqueness and stability. [OpenID Connect Core, Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)
 
-Ví dụ ánh xạ nội bộ:
-
-~~~text
-Nguồn đối tác A + subject 582
-    -> tài khoản ngoài A trong tenant đối tác A
-
-Nguồn đối tác B + subject 582
-    -> tài khoản ngoài B trong tenant đối tác B
-~~~
-
-Hai giá trị subject giống nhau không đủ để gộp hai tài khoản.
-
-Việc liên kết một tài khoản bên ngoài với tài khoản nội bộ đã có cũng cần quy trình riêng. Không tự động liên kết chỉ vì email trùng, vì thuộc tính có thể thay đổi, được tái cấp hoặc có ngữ nghĩa khác giữa các nguồn.
-
-Nếu thay nhà cung cấp danh tính hoặc chuyển tenant, cần có kế hoạch duy trì quan hệ chủ thể. Việc đổi issuer không đơn giản là đổi nhãn hiển thị.
-
-Tương tự, không giả định một chủ thể luôn có cùng định danh ở mọi ứng dụng. Khi có cơ chế định danh theo phạm vi bên nhận, việc ánh xạ phải tôn trọng thiết kế đó và không tự tạo khả năng liên kết rộng hơn nhu cầu.
-
-## 8. Ánh xạ thuộc tính không được biến thành cấp quyền tùy ý
-
-Một trong những điểm nguy hiểm nhất là chuyển thẳng group hoặc role bên ngoài thành quyền nội bộ mà không xét nguồn và phạm vi.
-
-Ví dụ, đối tác có group tên “admin”. Tên này có thể chỉ nói về quản trị một nhóm làm việc ở phía đối tác. Nó không có nghĩa thành viên được quản trị cổng hợp đồng An Bình.
-
-Một bảng ánh xạ có phạm vi có thể như sau:
-
-| Dữ liệu đầu vào đã được chấp nhận | Điều kiện bổ sung | Kết quả nội bộ |
-| --- | --- | --- |
-| Membership của đối tác A | Đúng quan hệ và đúng tenant | Được xem chức năng dành cho thành viên đối tác A |
-| Nhóm xử lý hợp đồng của đối tác A | Có ánh xạ đã xác định và quyền trên hồ sơ tương ứng | Quyền nghiệp vụ giới hạn |
-| Role không được ánh xạ | Không có quy tắc chấp nhận | Không tạo thêm quyền |
-| Thuộc tính quản trị bên ngoài | Chưa có quyền nội bộ tương ứng | Không tự nâng lên quản trị nội bộ |
-
-Bảng này chỉ minh họa nguyên tắc. Kết quả thực tế cần theo mô hình quyền của ứng dụng.
-
-Một thuộc tính được ký không tự chứng minh bên phát hành có thẩm quyền quyết định mọi ý nghĩa của nó. Chữ ký giúp xác định nguồn và bảo vệ thông tin theo cơ chế sử dụng; bên nhận vẫn cần đánh giá quyền hạn của nguồn đối với thuộc tính.
-
-Đối với thuộc tính quan trọng như tenant, trạng thái quan hệ hoặc tư cách thành viên, cần biết ai được sửa và thay đổi có hiệu lực khi nào. Đặc biệt, một trường người dùng có thể tự chỉnh không nên được dùng như thuộc tính quản trị chỉ vì nó xuất hiện trong token.
-
-## 9. Không coi quan hệ tin cậy là bắc cầu tự động
-
-Giả sử An Bình tin một identity broker, broker đó nhận danh tính từ nhiều nguồn khác nhau. An Bình không nên suy diễn rằng mọi nguồn phía sau broker đều được chấp nhận theo cùng điều kiện.
+Illustrative internal mapping:
 
 ~~~text
-Nguồn A -> Broker -> An Bình
-Nguồn B -> Broker -> An Bình
+Partner A source + subject 582
+    -> external account A in partner A tenant
 
-An Bình tin Broker cho một phạm vi
-    không tự chứng minh
-Nguồn A và nguồn B có cùng quyền hoặc cùng mức tin cậy
+Partner B source + subject 582
+    -> external account B in partner B tenant
 ~~~
 
-Broker có thể xác minh bằng chứng đầu vào rồi phát hành bằng chứng mới. Bên nhận cần biết broker chịu trách nhiệm cho điều gì và những thông tin nguồn nào cần được giữ lại để áp dụng policy.
+Two identical subject values are not enough to merge two accounts.
 
-Nếu quyết định phụ thuộc vào nguồn ban đầu, ngữ cảnh đó phải được truyền và bảo vệ theo hợp đồng tin cậy. Không chấp nhận một trường nguồn do client cuối tự đặt.
+Linking an external account to an existing internal account also needs its own workflow. Do not auto-link merely because emails match, because attributes can change, be reassigned, or have different semantics across sources.
 
-Broker cũng không tự sửa được mọi vấn đề về quy trình đăng ký, khôi phục hoặc quản trị tài khoản của nguồn bên ngoài. Một tài khoản ở nguồn bị chiếm có thể vẫn tạo được bằng chứng hợp lệ về mặt giao thức.
+If changing identity providers or switching tenants, a plan is needed to preserve subject relationships. Changing an issuer is not as simple as changing a display label.
 
-Vì vậy, cần giới hạn những gì một nguồn hoặc một quan hệ có thể tác động. Đối với chức năng nhạy cảm, có thể cần điều kiện bổ sung được xác định riêng, thay vì coi mọi đường đăng nhập qua broker là tương đương.
+Similarly, do not assume a subject always holds the same identifier across all applications. When receiver-scoped identifier mechanisms are used, mapping must respect that design and not create linkability broader than needed.
 
-## 10. Phương thức xác thực và mức tin cậy phải có ngữ nghĩa thống nhất
+## 8. Attribute mapping must not turn into arbitrary privilege granting
 
-Bên nhận có thể cần biết người dùng đã xác thực theo cách nào hoặc mức tin cậy mà bên phát hành khẳng định.
+One of the most dangerous mistakes is converting external groups or roles directly into internal permissions without checking source and scope.
 
-Tuy nhiên, một trường ghi “MFA” hoặc một nhãn mức tin cậy chỉ có ý nghĩa khi các bên thống nhất nó được tạo ra theo điều kiện nào.
+For example, a partner has a group named "admin." That name might refer only to administering a working group on the partner side. It does not mean members get to administer the An Binh contract portal.
 
-Những câu hỏi cần làm rõ gồm:
+A scoped mapping table might look like:
 
-- Người dùng đăng ký phương tiện xác thực bằng quy trình nào.
-- Khôi phục tài khoản có thể thay phương tiện theo điều kiện nào.
-- Nhãn phương thức hoặc mức tin cậy phản ánh bước nào.
-- Bằng chứng xác thực mới đến mức nào đối với thao tác đang xét.
-- Có cần bước bổ sung trước hành động nhạy cảm không.
+| Accepted input data | Additional conditions | Internal result |
+|---|---|---|
+| Membership of partner A | Valid relationship and right tenant | May view features intended for partner A members |
+| Contract processing group of partner A | Defined mapping and permissions on corresponding records | Bounded business permissions |
+| Unmapped role | No acceptance rule | Creates no extra permissions |
+| External admin attribute | No corresponding internal privilege | Does not auto-elevate to internal admin |
 
-Không chỉ kiểm tra một chuỗi có xuất hiện rồi suy ra mọi yêu cầu đã đạt.
+This table illustrates the principle only. Actual outcomes must follow the application's permission model.
 
-Cũng không yêu cầu thêm một bước xác thực rồi coi mọi vấn đề cấp quyền được giải quyết. Xác thực mạnh hơn không thay thế kiểm tra tenant, quan hệ với tài nguyên hoặc điều kiện tách biệt trách nhiệm.
+A signed attribute does not prove the issuer has authority to decide all of its meanings. Signatures identify the source and protect information per the mechanism used; the receiver still needs to evaluate the source's authority over the attribute.
 
-Quyết định nào có thể dùng kết quả xác thực liên kết và quyết định nào cần điều kiện riêng phải được đặt tại phía có trách nhiệm bảo vệ tài nguyên.
+For critical attributes such as tenant, relationship status, or membership, know who can edit them and when changes take effect. In particular, a user-editable field must not be used as a governance attribute merely because it appears in a token.
 
-## 11. Vòng đời tài khoản và phiên cần vượt qua ranh giới tổ chức
+## 9. Do not treat trust relationships as automatically transitive
 
-Khi một người rời tổ chức đối tác, việc họ không nhận được bằng chứng đăng nhập mới chưa chắc kết thúc ngay mọi khả năng truy cập tại An Bình.
+Suppose An Binh trusts an identity broker, and that broker accepts identities from multiple different sources. An Binh should not infer that every source behind the broker is accepted under the same conditions.
 
-Những trạng thái có thể còn tồn tại gồm:
+~~~text
+Source A -> Broker -> An Binh
+Source B -> Broker -> An Binh
 
-| Trạng thái | Vấn đề cần xử lý |
-| --- | --- |
-| Tài khoản cục bộ | Còn hoạt động và giữ quyền gì? |
-| Phiên ứng dụng | Có tiếp tục được chấp nhận không? |
-| Token đã phát hành | Điều kiện hiệu lực và kiểm tra trạng thái là gì? |
-| Cache membership | Thay đổi nguồn được phản ánh khi nào? |
-| Job đang chờ | Có tiếp tục dưới quyền đã lưu không? |
-| Quan hệ liên kết tài khoản | Còn được dùng để khôi phục hoặc truy cập không? |
+An Binh trusting Broker for a scope
+    does not automatically prove
+Source A and Source B share the same permissions or trust level
+~~~
 
-Quan hệ federation cần phối hợp với luồng cấp phát, đối soát hoặc tín hiệu vòng đời thích hợp. Không coi một kết nối đăng nhập là giải pháp đầy đủ cho việc kết thúc quyền.
+A broker can verify incoming evidence and issue new evidence. The receiver needs to know what the broker is responsible for and which original source details must be preserved to apply policy.
 
-An Bình cũng cần khả năng đình chỉ một tài khoản hoặc một quan hệ tại địa phương khi có sự cố, theo phạm vi quản trị của mình. Việc bên nguồn vẫn xác thực được người dùng không có nghĩa phía nhận phải tiếp tục cấp quyền.
+If decisions depend on the original source, that context must be transmitted and protected per the trust contract. Do not accept a source field set by the end client.
 
-Kết thúc hợp tác với một đối tác có thể cần xử lý cả cấu hình tin cậy, tài khoản, phiên, quyền, credential tích hợp và dữ liệu còn lưu. Xóa một khóa hoặc tắt một nút đăng nhập không tự chứng minh toàn bộ các trạng thái này đã được xử lý.
+Nor does a broker automatically fix problems in registration, recovery, or account management at external sources. A compromised account at the source can still produce protocol-valid evidence.
 
-## 12. Phân biệt quyền của con người với quyền của dịch vụ
+Therefore, limit what any source or relationship can affect. For sensitive functions, separately defined additional conditions may be required rather than treating every login path through a broker as equivalent.
 
-Trong liên kết workload, một nền tảng hoặc miền có thể cung cấp bằng chứng để workload nhận quyền ở hệ thống khác. Ranh giới vẫn cần giới hạn nguồn, đối tượng nhận, loại workload và phạm vi quyền.
+## 10. Authentication methods and assurance levels must share consistent semantics
 
-Không nên coi mọi workload từ một nền tảng là cùng một chủ thể. Cần phân biệt những thuộc tính có ý nghĩa như môi trường, ứng dụng hoặc bối cảnh thực thi theo cơ chế được sử dụng.
+Receiving parties may need to know how a user authenticated or the assurance level asserted by the issuer.
 
-Nếu một dịch vụ gọi tài nguyên thay mặt người dùng, bên nhận cần hiểu cả quyền của workload lẫn ngữ cảnh ủy quyền. Chỉ biết dịch vụ kết nối là ai chưa đủ để suy ra người dùng nào được phép đọc dữ liệu.
+However, a field saying "MFA" or an assurance label only has meaning when parties agree on the conditions under which it is produced.
 
-Tương tự, không dùng cùng một bằng chứng ở mọi tài nguyên chỉ vì các dịch vụ nằm trong cùng doanh nghiệp. Phạm vi bên nhận và quyền được giao phải phù hợp với đường gọi.
+Questions to clarify include:
 
-Quan hệ federation của con người và quan hệ cấp quyền cho workload có thể chia sẻ hạ tầng, nhưng không nên dùng chung một policy quá rộng làm mất những khác biệt đó.
+- By what workflow do users enroll authenticators.
+- Under what conditions can account recovery replace authenticators.
+- Which steps a method or assurance label reflects.
+- How fresh the authentication evidence is for the operation under consideration.
+- Whether an extra step is required before sensitive actions.
 
-## 13. Ranh giới dữ liệu và quyền riêng tư
+Do not merely check whether a string appears and conclude all requirements are met.
 
-Federation còn là đường chuyển thuộc tính giữa các bên. Mỗi bên nhận nên chỉ có thông tin cần cho mục đích đã xác định.
+Nor should requiring an extra authentication step be treated as solving all authorization issues. Stronger authentication does not replace tenant checks, resource relationships, or separation-of-duties conditions.
 
-Một ứng dụng hợp đồng có thể cần định danh, tên hiển thị và quan hệ với tổ chức. Nó không nhất thiết cần số giấy tờ, toàn bộ nhóm nội bộ hoặc thông tin khôi phục của người dùng.
+Which decisions can rely on federated authentication results and which require dedicated conditions must be decided on the side responsible for protecting the resource.
 
-Cần kiểm soát cả chiều gửi và chiều nhận:
+## 11. Account and session lifecycles must cross organizational boundaries
 
-- Bên phát hành chọn dữ liệu được cung cấp cho từng ứng dụng.
-- Bên nhận giới hạn những gì lưu và chuyển tiếp.
-- Broker không tự trở thành kho gom mọi thuộc tính.
-- Log tránh lưu nguyên token hoặc toàn bộ hồ sơ.
-- Quyền liên kết dữ liệu giữa nhiều nguồn được xác định riêng.
-- Khi kết thúc quan hệ, dữ liệu còn lại đi theo vòng đời tương ứng.
+When someone leaves a partner organization, no longer receiving new login evidence does not necessarily end all access capabilities at An Binh immediately.
 
-Định danh đã được đổi hoặc mã hóa theo một cách nào đó vẫn có thể liên kết được với cá nhân thông qua dữ liệu khác. Không coi chỉ thay định danh là đủ để bỏ mọi giới hạn sử dụng.
+States that may remain active include:
 
-Một sự đồng ý trong một luồng cũng không tự mở phạm vi dữ liệu cho mọi bên nhận tương lai. Thay đổi bên nhận hoặc mục đích cần được xử lý như thay đổi của quan hệ, không chỉ là sửa mapper.
+| State | Issue to handle |
+|---|---|
+| Local account | Is it still active and what permissions does it hold? |
+| Application session | Does it continue to be accepted? |
+| Issued tokens | What are validity conditions and status checks? |
+| Membership cache | When are source changes reflected? |
+| Queued jobs | Do they continue under stored permissions? |
+| Account linking relationships | Can they still be used for recovery or access? |
 
-## 14. Sự cố và khả năng cô lập quan hệ tin cậy
+Federation relationships must coordinate with provisioning flows, reconciliation, or appropriate lifecycle signals. Do not treat a login connection as a complete solution for access termination.
 
-Một quan hệ có thể gặp lỗi cấu hình, gián đoạn nguồn, lộ khóa hoặc tài khoản quản trị bị xâm phạm.
+An Binh also needs the ability to suspend an account or relationship locally during incidents, within its governance scope. The source still being able to authenticate the user does not mean the receiving side must continue granting access.
 
-Kiến trúc cần biết cách giới hạn tác động:
+Ending collaboration with a partner may require handling trust configurations, accounts, sessions, permissions, integration credentials, and retained data. Deleting a key or disabling a login button does not automatically prove all of these states were addressed.
 
-| Tình huống | Khả năng cần có |
-| --- | --- |
-| Một nguồn đối tác gặp sự cố | Xác định và xử lý đúng quan hệ bị ảnh hưởng |
-| Khóa bị nghi ngờ lộ | Thay đổi tin cậy và đánh giá những trạng thái đã được tạo |
-| Thuộc tính ánh xạ sai | Thu hẹp hoặc tắt ánh xạ, đối soát quyền liên quan |
-| Tài khoản ngoài bị chiếm | Đình chỉ tại đích và xem lại phiên, token hoặc job liên quan |
-| Broker nhận thêm nguồn | Có điểm kiểm soát trước khi nguồn mới được chấp nhận |
-| Nguồn tạm thời không hoạt động | Hành vi suy giảm theo thiết kế, không tự bỏ xác minh |
+## 12. Distinguishing human permissions from service permissions
 
-Đổi khóa không tự kết thúc mọi phiên cục bộ đã được tạo trước đó. Xử lý sự cố cần nhìn cả bằng chứng mới và trạng thái sau đăng nhập.
+In workload federation, a platform or domain can provide evidence so workloads receive permissions in another system. Boundaries still need to constrain source, audience, workload type, and permission scope.
 
-Nếu có phương án truy cập khẩn cấp, phương án đó cần phạm vi, quyền, thời gian và kiểm toán riêng. Không biến sự cố federation thành lý do dùng chung một tài khoản quản trị không kiểm soát.
+All workloads from a platform should not be treated as the same subject. Distinguish meaningful attributes such as environment, application, or execution context per the mechanism used.
 
-Quan sát nên tách lỗi xác minh bằng chứng, lỗi ánh xạ chủ thể, từ chối quyền và lỗi nghiệp vụ. Những nhóm lỗi này dẫn tới các hướng điều tra khác nhau.
+If a service calls a resource on behalf of a user, the receiver needs to understand both workload permissions and delegation context. Knowing which service connected is not enough to infer which user is allowed to read data.
 
-## 15. Ví dụ thiết kế tại An Bình
+Similarly, do not use the same evidence across every resource just because services sit in the same enterprise. Audience scope and granted permissions must fit the call path.
 
-Đối tác A được phép đưa nhân viên vào cổng hợp đồng của tenant A. An Bình xác lập một quan hệ có issuer, bên nhận và quy tắc ánh xạ rõ ràng.
+Human federation relationships and workload authorization relationships may share infrastructure, yet should not share one overly broad policy that erases those distinctions.
 
-Một người đăng nhập thành công có thể được ánh xạ vào tài khoản đối tác, nhưng chỉ đọc được những hợp đồng mà policy của An Bình cho phép.
+## 13. Data boundaries and privacy
 
-Các trường hợp được xử lý khác nhau:
+Federation is also a channel transferring attributes between parties. Each receiver should obtain only the information needed for its defined purpose.
 
-| Tình huống | Cách diễn giải |
-| --- | --- |
-| Nguồn đúng, bằng chứng đúng, quyền đúng | Cho thực hiện hành động trong phạm vi |
-| Nguồn đúng nhưng bằng chứng dành cho ứng dụng khác | Không chấp nhận cho luồng hiện tại |
-| Nguồn đúng, group tên “admin” nhưng chưa được ánh xạ | Không tạo quyền quản trị An Bình |
-| Email trùng một tài khoản nội bộ | Không tự động liên kết tài khoản |
-| Người dùng thuộc đối tác A yêu cầu hợp đồng tenant B | Kiểm tra và từ chối nếu không có quyền phù hợp |
-| Broker thêm nguồn B | Không tự coi nguồn B thuộc quan hệ của đối tác A |
-| Đối tác báo người dùng đã nghỉ | Áp dụng quy trình vòng đời và kiểm tra trạng thái còn tồn tại |
-| Nghi ngờ quan hệ bị xâm phạm | Cô lập quan hệ theo quy trình và đánh giá tác động |
+A contract application may need an identifier, display name, and organizational relationship. It does not necessarily need government ID numbers, all internal groups, or user recovery details.
 
-Thiết kế này giữ được lợi ích của liên kết: An Bình không cần quản lý mật khẩu của từng nhân viên đối tác. Đồng thời, nó giữ quyền quản trị tài nguyên và phạm vi truy cập ở nơi có trách nhiệm tương ứng.
+Both sending and receiving sides must be controlled:
 
-## 16. Những tình huống cần kiểm tra
+- Issuers select which data is provided to each application.
+- Receivers limit what they store and forward.
+- Brokers do not automatically become repositories collecting all attributes.
+- Logs avoid storing raw tokens or full profiles.
+- Rights to correlate data across multiple sources are defined separately.
+- When relationships end, remaining data follows corresponding lifecycles.
 
-| Tình huống kiểm tra | Điều cần bảo đảm |
-| --- | --- |
-| Bằng chứng có chữ ký hợp lệ từ nguồn chưa được chấp nhận | Không tự tạo quan hệ tin cậy |
-| Khóa không thuộc nguồn dự kiến | Không xác nhận nguồn chỉ từ việc kiểm tra mật mã thành công |
-| Sai audience hoặc sai loại bằng chứng | Không dùng cho ứng dụng hoặc luồng khác |
-| Bằng chứng hết hạn hoặc không khớp giao dịch | Xử lý theo kiểm tra của giao thức tương ứng |
-| Hai nguồn có cùng subject | Không nhập nhầm danh tính |
-| Email trùng tài khoản đã có | Không tự liên kết ngoài quy trình |
-| Thuộc tính role không được ánh xạ | Không tự tạo quyền |
-| Người dùng sửa thuộc tính phía nguồn | Không vượt phạm vi thẩm quyền đã xác lập |
-| Broker có nhiều nguồn | Giữ đúng giới hạn theo nguồn và quan hệ |
-| Quyền bị thu hồi nhưng phiên còn | Hành vi phản ánh thiết kế vòng đời đã công bố |
-| Workload nhận bằng chứng từ bên ngoài | Chỉ nhận đúng phạm vi quyền được giao |
-| Một quan hệ bị cô lập | Không làm mở rộng tin cậy qua đường khác |
-| Thay khóa hoặc metadata | Không bỏ qua xác minh và có thể quan sát tiến trình |
-| Kiểm tra claim và log | Không chia sẻ dữ liệu danh tính ngoài nhu cầu |
+Identifiers transformed or encrypted in some way may still be linkable to individuals via other data. Do not treat simply changing an identifier as enough to drop all usage restrictions.
 
-Federation boundary có hiệu lực khi mỗi phát biểu được chấp nhận với đúng nguồn, phạm vi và ngữ nghĩa, sau đó được chuyển thành quyết định truy cập có giới hạn tại bên nhận. Liên kết giúp các miền phối hợp danh tính; ranh giới giữ cho sự phối hợp đó không trở thành quyền truy cập không kiểm soát.
+Consent in one flow also does not automatically open data scope for all future recipients. Changing recipients or purposes must be treated as changing the relationship, not merely editing a mapper.
+
+## 14. Incidents and isolating trust relationships
+
+A relationship can experience misconfiguration, source outages, key compromise, or compromised admin accounts.
+
+The architecture needs ways to limit impact:
+
+| Scenario | Capability needed |
+|---|---|
+| A partner source has an incident | Identify and handle the affected relationship specifically |
+| Key suspected compromised | Rotate/change trust and evaluate previously created states |
+| Mis-mapped attributes | Narrow or disable mapping, reconcile related permissions |
+| External account compromised | Suspend at target and review related sessions, tokens, or jobs |
+| Broker adds another source | Have a control point before new sources are accepted |
+| Source temporarily unavailable | Designed degraded behavior, never auto-skipping verification |
+
+Rotating keys does not automatically terminate all previously created local sessions. Incident handling must look at both new evidence and post-login state.
+
+If an emergency access option exists, it needs dedicated scope, permissions, duration, and audit. Do not turn a federation outage into an excuse for using an uncontrolled shared admin account.
+
+Observability should separate evidence verification errors, subject mapping errors, authorization denials, and business errors. These error groups point to different investigation paths.
+
+## 15. Design example at An Binh
+
+Partner A is permitted to bring employees into tenant A's contract portal. An Binh establishes a relationship with explicit issuer, audience, and mapping rules.
+
+Someone who signs in successfully can be mapped to a partner account, yet can read only the contracts permitted by An Binh's policies.
+
+Different cases are handled distinctly:
+
+| Scenario | Interpretation |
+|---|---|
+| Right source, right evidence, right permissions | Allow performing the action within scope |
+| Right source but evidence meant for another application | Reject for the current flow |
+| Right source, group named "admin" but unmapped | Create no An Binh admin permissions |
+| Email matches an internal account | Do not auto-link accounts |
+| User from partner A requests tenant B contract | Check and deny if lacking appropriate permissions |
+| Broker adds source B | Do not treat source B as belonging to partner A's relationship |
+| Partner reports user left | Apply lifecycle workflow and inspect remaining active states |
+| Relationship suspected compromised | Isolate relationship per procedure and assess impact |
+
+This design retains federation benefits: An Binh does not need to manage passwords for each partner employee. At the same time, it keeps resource administration and access scope where responsibility belongs.
+
+## 16. Scenarios to test
+
+| Test scenario | What to ensure |
+|---|---|
+| Validly signed evidence from unaccepted source | Does not self-establish a trust relationship |
+| Key not belonging to expected source | Does not confirm source solely from cryptographic pass |
+| Wrong audience or wrong evidence type | Not usable for other applications or flows |
+| Expired evidence or transaction mismatch | Handled per checks of the corresponding protocol |
+| Two sources share the same subject | Identities are not conflated |
+| Email matches existing account | Does not auto-link outside workflow |
+| Unmapped role attribute | Does not create permissions automatically |
+| User modifies attribute on source side | Does not exceed established authority scope |
+| Broker has multiple sources | Enforces limits by source and relationship |
+| Permissions revoked while session persists | Behavior reflects published lifecycle design |
+| Workload receives external evidence | Receives only granted permission scope |
+| One relationship is isolated | Does not widen trust via another path |
+| Key or metadata change | Does not skip verification and progress is observable |
+| Inspect claims and logs | No identity data shared beyond need |
+
+A federation boundary is effective when each assertion is accepted with the right source, scope, and semantics, then translated into bounded access decisions at the receiver. Federation helps domains coordinate identity; the boundary keeps that coordination from turning into uncontrolled access.

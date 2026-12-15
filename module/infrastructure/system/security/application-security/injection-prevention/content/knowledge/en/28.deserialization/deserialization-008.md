@@ -1,12 +1,12 @@
-# Java serialization: cơ chế, rủi ro deserialization và phòng vệ theo trust boundary
+# Java Serialization: Mechanisms, Deserialization Risks, and Trust-Boundary Defenses
 
-## 1. Java serialization là gì?
+## 1. What Is Java Serialization?
 
-**Java serialization** là cơ chế của nền tảng Java để chuyển **trạng thái của một đồ thị đối tượng** (*object graph*) thành một dạng dữ liệu tuần tự (*serialized stream*) và khôi phục lại đối tượng từ stream đó. Cơ chế native truyền thống sử dụng `java.io.ObjectOutputStream` để ghi và `java.io.ObjectInputStream` để đọc; các lớp được tuần tự hóa thông thường triển khai `java.io.Serializable`, hoặc `java.io.Externalizable` khi muốn tự kiểm soát đọc/ghi state.
+**Java serialization** is the Java platform mechanism for converting **the state of an object graph** into a sequential data form (*serialized stream*) and restoring objects from that stream. The traditional native mechanism uses `java.io.ObjectOutputStream` for writing and `java.io.ObjectInputStream` for reading; serialized classes ordinarily implement `java.io.Serializable`, or `java.io.Externalizable` when controlling state reading/writing manually.
 
-Trong module **Injection Prevention**, vấn đề quan trọng không chỉ là “đọc một định dạng file”. Khác nhiều bộ parser dữ liệu thuần, **Java native deserialization có thể kích hoạt mã của những lớp đang có sẵn trong runtime** trong quá trình tạo/khôi phục đối tượng. Nếu attacker có thể ảnh hưởng tới serialized bytes, input chưa tin cậy có thể **lựa chọn cấu trúc graph, loại đối tượng và những callback** được thực thi, vượt qua giả định rằng stream chỉ chứa dữ liệu.
+In the **Injection Prevention** module, the critical issue is not merely "reading a file format." Unlike many pure data parsers, **Java native deserialization can trigger code from classes already available in the runtime** during object instantiation/restoration. If an attacker can influence serialized bytes, untrusted input can **choose the graph structure, object types, and callbacks** executed, violating the assumption that the stream holds only data.
 
-Ví dụ có mục đích hợp lệ:
+Example with a legitimate purpose:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -28,23 +28,23 @@ class WriterExample {
 }
 ```
 
-`Note` là một object rất đơn giản, nhưng định dạng Java serialization **không phải một schema trung lập giống JSON**. Phần mềm ở bên nhận phải hiểu các lớp và quy tắc tuần tự hóa tương ứng. Việc gọi `readObject()` trên stream lấy từ một nguồn chưa tin cậy là **điểm cần review bảo mật đặc biệt**.
+`Note` is a very simple object, yet the Java serialization format **is not a neutral schema like JSON**. The receiving software must understand the corresponding classes and serialization rules. Calling `readObject()` on a stream from an untrusted source is a **top-priority security review point**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích `Serializable`, `Externalizable`, `ObjectOutputStream`, `ObjectInputStream` và object graph.
-2. Phân biệt stream header, class descriptors, field values và các serialization callbacks.
-3. Xác định điểm **untrusted bytes → object construction / callback execution** và vì sao có thể xuất hiện gadget chains.
-4. Phân biệt **deserialization RCE**, business-logic injection, DoS, lỗi tính toàn vẹn và **mass assignment** mà không đánh đồng chúng.
-5. Hiểu vai trò và giới hạn của `ObjectInputFilter`, JEP 290 và JEP 415 trong môi trường Java hỗ trợ.
-6. Thiết kế biện pháp ưu tiên **không deserialize native Java object streams từ client**, thay bằng DTO/schema và dữ liệu thuần khi phù hợp.
-7. Viết negative tests cho stream không hợp lệ, class không được phép, graph sâu/lớn, sai phiên bản và yêu cầu quyền trên object.
+1. Explain `Serializable`, `Externalizable`, `ObjectOutputStream`, `ObjectInputStream`, and object graphs.
+2. Distinguish stream headers, class descriptors, field values, and serialization callbacks.
+3. Identify the **untrusted bytes -> object construction / callback execution** boundary and why gadget chains can arise.
+4. Distinguish **deserialization RCE**, business-logic injection, DoS, integrity flaws, and **mass assignment** without conflating them.
+5. Understand the roles and limitations of `ObjectInputFilter`, JEP 290, and JEP 415 in supporting Java environments.
+6. Design priority mitigations that **avoid deserializing native Java object streams from clients**, replacing them with DTOs/schemas and plain data where appropriate.
+7. Write negative tests for invalid streams, unpermitted classes, deep/large graphs, version mismatches, and object-level permission checks.
 
-## 2. Vì sao Java serialization khác parse dữ liệu thông thường?
+## 2. Why Does Java Serialization Differ from Ordinary Data Parsing?
 
-Với một JSON request thông thường:
+With an ordinary JSON request:
 
 ```json
 {
@@ -53,26 +53,26 @@ Với một JSON request thông thường:
 }
 ```
 
-ứng dụng có thể chọn **một DTO cố định**, parse các field primitive, validate type/range rồi áp business policy. Trong Java native serialization, stream có thể mang thông tin về **class descriptors**, reference handles, arrays, objects và graph liên kết. `ObjectInputStream` tương tác với **class definitions trên classpath/module path**, không đơn giản là tạo một map từ JSON.
+the application can pick **a fixed DTO**, parse primitive fields, validate types/ranges, and apply business policies. In Java native serialization, streams carry **class descriptors**, reference handles, arrays, objects, and linked graphs. `ObjectInputStream` interacts with **class definitions on the classpath/module path**, rather than simply building a map from JSON.
 
-Sự khác biệt về bề mặt tấn công:
+Differences in attack surface:
 
-| Khía cạnh | DTO/JSON với target type cụ thể | Native Java Object Serialization |
+| Aspect | DTO/JSON with Concrete Target Type | Native Java Object Serialization |
 | --- | --- | --- |
-| Định dạng | Dữ liệu cấu trúc độc lập với class metadata của Java | Java serialization stream gắn với class descriptors |
-| Mapping | Ứng dụng chọn schema/type mục tiêu | Stream tham gia mô tả graph và các lớp cần resolve |
-| Hành vi khi đọc | Parser/library + constructors/setters tùy cấu hình | `readObject`, `readResolve`, `readExternal` và một số hooks khác có thể được gọi |
-| Phụ thuộc classpath | Cần DTO / mapper classes | Rủi ro thay đổi theo các lớp/gadgets có trong runtime |
-| Giới hạn dữ liệu | Schema, length/depth/size có thể đặt ở parser | Cần object filter, graph limits và kiểm soát stream |
-| Rủi ro còn lại | Polymorphic typing, setters, mass assignment, resource limits | Gadget chains, lifecycle callbacks, DoS, sai invariants |
+| Format | Structured data independent of Java class metadata | Java serialization stream coupled to class descriptors |
+| Mapping | Application chooses target schema/type | Stream participates in describing graphs and classes to resolve |
+| Read behavior | Parser/library + constructors/setters per config | `readObject`, `readResolve`, `readExternal`, and other hooks may be called |
+| Classpath dependency | Needs DTO / mapper classes | Risk shifts with classes/gadgets present in runtime |
+| Data limits | Schema, length/depth/size enforceable in parser | Requires object filters, graph limits, and stream controls |
+| Remaining risks | Polymorphic typing, setters, mass assignment, resource limits | Gadget chains, lifecycle callbacks, DoS, invariant violations |
 
-**Không được kết luận JSON deserialization luôn vô hại.** Jackson default typing, polymorphic deserialization không kiểm soát hoặc setter có side effect vẫn có thể nguy hiểm. Điểm khác là **định dạng và cách kiểm soát class construction**; khi nhận dữ liệu từ bên ngoài, DTO có schema cố định thường dễ review hơn native object graph.
+**Never conclude JSON deserialization is always harmless.** Jackson default typing, uncontrolled polymorphic deserialization, or side-effecting setters can still be dangerous. The difference lies in **the format and control over class instantiation**; when receiving external data, fixed-schema DTOs are typically far easier to audit than native object graphs.
 
-## 3. Serializable, Externalizable và object graph
+## 3. `Serializable`, `Externalizable`, and Object Graphs
 
-### `Serializable`: đánh dấu một lớp có thể được tuần tự hóa
+### `Serializable`: Marking a Class as Serializable
 
-`java.io.Serializable` là **marker interface**, không yêu cầu phương thức bắt buộc. Một object triển khai nó có thể được ghi bằng `ObjectOutputStream` nếu graph chứa các thành phần có thể serialize phù hợp.
+`java.io.Serializable` is a **marker interface** requiring no methods. An object implementing it can be written via `ObjectOutputStream` provided the graph contains suitably serializable components.
 
 ```java
 import java.io.Serializable;
@@ -94,13 +94,13 @@ public final class UserPreferences implements Serializable {
 }
 ```
 
-**Không nên hiểu rằng constructor public của một lớp `Serializable` thông thường luôn được gọi khi khôi phục từ stream.** Trong native deserialization, runtime có cơ chế tái tạo object riêng; constructor không tham số của **lớp cha đầu tiên không implement Serializable** được gọi theo quy tắc của cơ chế, còn constructors của chính các lớp `Serializable` thường không chạy theo cách tạo object thông thường.
+**Do not assume a `Serializable` class's public constructor is always invoked when restoring from a stream.** In native deserialization, the runtime has a distinct object-reconstruction mechanism; the no-arg constructor of the **first non-Serializable superclass** is called per protocol rules, while constructors of `Serializable` classes themselves typically do not run like normal object creation.
 
-Điều này có hệ quả quan trọng: nếu một invariant chỉ được kiểm tra trong constructor, **deserialization có thể không áp lại invariant đó**. Các lớp có thể cần validation phù hợp trong `readObject` hoặc dùng serialization proxy pattern; tuy nhiên **không nên xem callback là nơi đủ an toàn để xử lý object stream chưa tin cậy**.
+This has a critical consequence: if an invariant is checked only in the constructor, **deserialization may fail to re-enforce that invariant**. Classes may need appropriate validation inside `readObject` or use the serialization proxy pattern; however, **never treat callbacks as sufficient to safely accept untrusted object streams**.
 
-### `Externalizable`: lớp tự đọc và ghi dữ liệu
+### `Externalizable`: Class Reads and Writes Its Own Data
 
-`Externalizable` kế thừa `Serializable` và yêu cầu cặp `writeExternal(ObjectOutput)` / `readExternal(ObjectInput)`. Khi native deserialization của một lớp `Externalizable` hợp lệ diễn ra, runtime thường sử dụng **public no-argument constructor** rồi gọi `readExternal`.
+`Externalizable` extends `Serializable` and requires `writeExternal(ObjectOutput)` / `readExternal(ObjectInput)`. During valid native deserialization of an `Externalizable` class, the runtime typically invokes the **public no-argument constructor** and then calls `readExternal`.
 
 ```java
 import java.io.Externalizable;
@@ -134,51 +134,51 @@ public class SmallCounter implements Externalizable {
 }
 ```
 
-Ví dụ chỉ minh họa validation trong một custom format của lớp. **Không cho phép stream từ client chỉ vì `readExternal` có check range**: code callback vẫn được gọi, các objects nested có thể được khôi phục và một số class khác trên classpath có thể tạo bề mặt tấn công.
+The example illustrates validation within a class's custom format. **Do not accept client streams merely because `readExternal` checks ranges**: callback code still executes, nested objects can still be restored, and other classes on the classpath can still expose attack surfaces.
 
-### Đồ thị đối tượng và tham chiếu vòng
+### Object Graphs and Cyclic References
 
-Một serialized stream không chỉ lưu **một object phẳng**. Một object có thể tham chiếu đến collection, nested DTO, array, cùng object qua nhiều đường dẫn hoặc graph vòng. Java serialization hỗ trợ **reference handles** để khôi phục quan hệ tham chiếu; điều này làm kiểm soát **độ sâu, số references, số objects/arrays và tổng bytes** quan trọng hơn một kiểm tra “file nhỏ hơn X KB”.
+A serialized stream does not store only **a single flat object**. One object can reference collections, nested DTOs, arrays, the same object via multiple paths, or cyclic graphs. Java serialization supports **reference handles** to restore reference relationships; this makes bounding **depth, reference counts, object/array counts, and total bytes** more important than a check like "file smaller than X KB."
 
-## 4. Stream format: nhận diện và giới hạn suy luận từ magic bytes
+## 4. Stream Format: Identification and Limits of Inferring from Magic Bytes
 
-Một native Java object stream được tạo bằng cách thông thường bắt đầu với stream header gồm các byte:
+A conventionally created native Java object stream starts with a stream header containing the bytes:
 
 ```text
 AC ED 00 05
 ```
 
-Trong đó `AC ED` là magic và `00 05` là version của serialization stream protocol truyền thống. Phần tiếp theo có thể gồm các token như class descriptors, strings, objects, arrays, references, block data và các cấu trúc phù hợp với định dạng.
+Here `AC ED` is the magic value and `00 05` is the version of the traditional serialization stream protocol. Subsequent bytes can include tokens like class descriptors, strings, objects, arrays, references, block data, and format-compliant structures.
 
-**Không dùng magic bytes như chứng chỉ an toàn hoặc xác thực nguồn.** Hai điểm khác nhau:
+**Never treat magic bytes as a safety certificate or source authentication.** Two distinct aspects:
 
-- **Format detection:** một file có header `AC ED 00 05` gợi ý rằng nó là Java serialization stream.
-- **Trust/authentication:** không có gì trong bốn byte này chứng minh stream do service được tin tạo, class graph an toàn hoặc đối tượng thuộc tenant hợp lệ.
+- **Format detection:** a file starting with `AC ED 00 05` suggests it is a Java serialization stream.
+- **Trust/authentication:** nothing in those four bytes proves the stream came from a trusted service, has a safe class graph, or belongs to a valid tenant.
 
-Một input có header hợp lệ có thể bị hỏng, không tương thích class version hoặc chứa object graph ngoài policy. Ngược lại, thiếu header này không chứng minh ứng dụng không bao giờ dùng Java serialization; nội dung có thể được bọc, nén hoặc lưu trong một protocol khác.
+Input with a valid header may be corrupted, class-version incompatible, or contain an out-of-policy object graph. Conversely, lacking this header does not prove an application never uses Java serialization; content may be wrapped, compressed, or carried inside another protocol.
 
-### Native serialization không phải giao thức trao đổi mặc định nên dùng
+### Native Serialization Should Not Be the Default Interchange Protocol
 
-Đặc biệt ở API công khai, native Java serialization thường **khó versioning và audit** hơn việc dùng DTO schema độc lập với Java classpath. Trong hệ thống mới, ưu tiên các định dạng có hợp đồng cụ thể như JSON, CBOR, Protocol Buffers hoặc Avro khi phù hợp, cùng parser và limits được cấu hình đúng.
+Especially on public APIs, native Java serialization is typically **harder to version and audit** than DTO schemas decoupled from the Java classpath. In new systems, prefer explicit-contract formats such as JSON, CBOR, Protocol Buffers, or Avro where suitable, with properly configured parsers and limits.
 
-## 5. Trust boundary khi deserialize: nơi dữ liệu có thể kích hoạt hành vi
+## 5. Trust Boundary During Deserialization: Where Data Can Trigger Behavior
 
-Một request được nhận từ network, message broker hoặc file import ban đầu là **bytes**. Khi đưa vào `ObjectInputStream`, runtime có thể phải resolve classes, tạo object, gọi lifecycle callbacks và gắn graph references.
+A request received from the network, message broker, or file import starts as **bytes**. When fed into `ObjectInputStream`, the runtime may resolve classes, instantiate objects, invoke lifecycle callbacks, and wire graph references.
 
 ```mermaid
 flowchart TD
-    A["HTTP / queue / cache / file / DB bytes"] --> B["Giới hạn bytes + xác minh provenance"]
+    A["HTTP / queue / cache / file / DB bytes"] --> B["Byte limits + provenance verification"]
     B --> C{"Native ObjectInputStream?"}
-    C -->|"Có"| D["Resolve classes / graph / callbacks"]
-    D --> E["Side effects tiềm ẩn trước khi object được validate"]
-    E --> F["Business authorization vẫn cần"]
-    C -->|"Không: DTO parser"| G["Schema cố định + type/size validation"]
+    C -->|"Yes"| D["Resolve classes / graph / callbacks"]
+    D --> E["Potential side effects before object validation"]
+    E --> F["Business authorization still required"]
+    C -->|"No: DTO parser"| G["Fixed schema + type/size validation"]
     G --> H["Business validation + authorization"]
-    H --> I["Sử dụng API có cấu trúc"]
-    D -.-> J["ObjectInputFilter + hạn chế class/depth/refs/bytes"]
+    H --> I["Use structured API"]
+    D -.-> J["ObjectInputFilter + class/depth/refs/bytes limits"]
 ```
 
-### Vì sao kiểm tra kiểu sau `readObject` có thể quá muộn?
+### Why Checking Type After `readObject` Can Be Too Late
 
 ```java
 Object value = input.readObject();
@@ -187,26 +187,26 @@ if (!(value instanceof OrderMessage)) {
 }
 ```
 
-Kiểm tra `instanceof` **sau** `readObject()` xác nhận kiểu của object root được trả về. Nhưng **quá trình khôi phục graph đã diễn ra**, bao gồm khả năng callback của các lớp trong stream được thực thi trước đó. Đây là lý do logic “deserialize xong rồi kiểm tra class” **không đủ làm biện pháp phòng vệ**.
+Checking `instanceof` **after** `readObject()` verifies the returned root object's type. Yet **graph restoration has already taken place**, including potential execution of callbacks on classes inside the stream beforehand. That is why "deserialize first, check class afterward" **is insufficient as a defensive measure**.
 
-Lớp bảo vệ sớm hơn cần giới hạn **class graph trước/trong khi được khôi phục**, và lựa chọn ưu tiên là **không cho untrusted input đi vào native deserializer**.
+Earlier defensive layers must constrain **the class graph before/while it is restored**, and the preferred option is **keeping untrusted input out of native deserializers altogether**.
 
-## 6. Serialization callbacks và execution hooks
+## 6. Serialization Callbacks and Execution Hooks
 
-Những cơ chế liên quan thường xuất hiện trong các cuộc review Java deserialization:
+Related mechanisms frequently encountered in Java deserialization reviews:
 
-| Cơ chế | Vai trò hợp lệ | Vì sao cần review |
+| Mechanism | Legitimate Role | Why It Needs Review |
 | --- | --- | --- |
-| Private `readObject(ObjectInputStream)` | Tùy chỉnh đọc state của lớp `Serializable` | Có thể chứa logic thực thi khi deserialize |
-| Private `writeObject(ObjectOutputStream)` | Tùy chỉnh ghi state | Có thể ghi data bất thường/nhạy cảm |
-| `readResolve()` | Thay object được deserialize bằng object khác theo quy tắc serialization | Có thể có side effects và thay semantics |
-| `writeReplace()` | Thay đại diện object trước serialization | Có thể dẫn tới stream class khác dự kiến |
-| `readExternal(ObjectInput)` | Khôi phục state của `Externalizable` | Là code ứng dụng được gọi khi đọc |
-| `readObjectNoData()` | Xử lý khi không có data cho một lớp trong hierarchy theo điều kiện cụ thể | Có thể thiết lập state ngoài constructor |
-| `ObjectInputValidation.validateObject()` | Kiểm tra graph sau các bước khôi phục | Không phải rào chắn trước mọi callback |
-| `ObjectInputStream.resolveClass()/resolveProxyClass()` | Resolve descriptors/proxy classes | Có thể tăng quyền chọn class nếu tùy biến sai |
+| Private `readObject(ObjectInputStream)` | Customize reading `Serializable` state | Can contain logic executed during deserialization |
+| Private `writeObject(ObjectOutputStream)` | Customize writing state | Can write abnormal/sensitive data |
+| `readResolve()` | Replace deserialized object per serialization rules | Can cause side effects and alter semantics |
+| `writeReplace()` | Substitute object representation prior to serialization | Can produce an unexpected class in the stream |
+| `readExternal(ObjectInput)` | Restore `Externalizable` state | Application code invoked during reading |
+| `readObjectNoData()` | Handle missing superclass data under specific conditions | Can initialize state outside constructors |
+| `ObjectInputValidation.validateObject()` | Validate graph after restoration steps | Not a barrier ahead of all callbacks |
+| `ObjectInputStream.resolveClass()/resolveProxyClass()` | Resolve class descriptors/proxy classes | Can widen class selection if misconfigured |
 
-### Ví dụ callback tự kiểm tra invariant
+### Example Callback Self-Checking an Invariant
 
 ```java
 import java.io.IOException;
@@ -235,85 +235,85 @@ public final class PositiveLimit implements Serializable {
 }
 ```
 
-Kiểm tra này hữu ích để **giữ invariant của một class được khôi phục** trong hệ thống đã chấp nhận native serialization. Tuy nhiên, **nó diễn ra trong quá trình deserialization** và không ngăn code của lớp khác trong graph được gọi trước đó. Đừng biến một `readObject` có validation thành lý do nhận object stream từ Internet.
+This check helps **maintain invariants of a restored class** in systems already accepting native serialization. However, **it runs during deserialization** and does not prevent other classes in the graph from executing earlier. Never turn a validating `readObject` into a justification for accepting object streams from the Internet.
 
-## 7. Gadget chains: khi classpath trở thành một phần bề mặt tấn công
+## 7. Gadget Chains: When the Classpath Becomes Part of the Attack Surface
 
-Trong deserialization, **gadget** là một đoạn hành vi trong class/method có sẵn mà khi bị kích hoạt qua cấu trúc đối tượng và callback có thể góp phần gây ra tác động ngoài ý định. Một **gadget chain** là sự kết hợp các hành vi sao cho graph và các tương tác khi deserialize dẫn đến một sink nhạy cảm.
+In deserialization, a **gadget** is an existing piece of behavior in a class/method that, when triggered via object structure and callbacks, can contribute to unintended effects. A **gadget chain** combines behaviors so that the graph and deserialization interactions reach a sensitive sink.
 
-Điểm then chốt: serialized stream không nhất thiết chứa **mã Java mới**. Nó có thể điều khiển **dữ liệu và quan hệ giữa những lớp mà ứng dụng đã có**. Khi thư viện hoặc ứng dụng chứa các lớp với callback/setter/comparator/collection behavior phức tạp, hành vi từ object graph có thể trở nên khó dự đoán.
+Key point: a serialized stream does not need to carry **new Java code**. It can control **data and relationships among classes the application already has**. When libraries or the application contain classes with complex callbacks/setters/comparators/collection behaviors, object-graph behavior can become unpredictable.
 
-### Điều kiện để một rủi ro thực sự xuất hiện
+### Conditions Required for Real Risk
 
-| Điều kiện | Cần xác minh |
+| Condition | Must Verify |
 | --- | --- |
-| Nguồn stream có thể bị ảnh hưởng | Attacker kiểm soát trực tiếp bytes hay một record được serialize về sau? |
-| Có native deserialize sink | `ObjectInputStream.readObject` hoặc framework/transport gọi tương đương? |
-| Có lớp/gadget phù hợp | Những class nào thực sự hiện diện trên classpath và phiên bản nào? |
-| Filter có cho graph đi qua | `ObjectInputFilter`, global/filter factory, stream-specific limits nào áp dụng? |
-| Có callback/sink có tác động | Callback nào được gọi khi deserialize, và có side effect gì? |
-| Quyền thực thi | Process có filesystem/network/DB permissions nào? |
-| Topology | Stream có đi qua cache, broker, application server hoặc native connector nào? |
+| Stream source is controllable | Does an attacker control raw bytes or a record serialized later? |
+| Native deserialize sink exists | `ObjectInputStream.readObject` or framework/transport equivalent? |
+| Suitable classes/gadgets exist | Which exact classes and versions are on the classpath? |
+| Filter lets graph pass | Which `ObjectInputFilter`, global/filter factory, and stream limits apply? |
+| Impactful callbacks/sinks exist | Which callbacks run during deserialization, with what side effects? |
+| Execution privileges | What filesystem/network/DB permissions does the process hold? |
+| Topology | Does the stream traverse caches, brokers, app servers, or native connectors? |
 
-Không thể tuyên bố một ứng dụng **chắc chắn RCE** chỉ vì nó có `readObject()`. Tác động phụ thuộc classpath, cấu hình, dữ liệu attacker kiểm soát, runtime và quyền của process. Ngược lại, **không nên yên tâm chỉ vì root object cuối cùng được cast về DTO** — các hiệu ứng trước đó có thể đã xảy ra.
+You cannot declare an application **guaranteed RCE** simply because it calls `readObject()`. Impact depends on classpath, configuration, attacker-controlled data, runtime, and process privileges. Conversely, **do not relax simply because the final root object is cast to a DTO** — prior effects may already have run.
 
-### Các loại tác động
+### Impact Categories
 
-- **Remote Code Execution (RCE):** trong những điều kiện nhất định, gadget chain có thể kích hoạt hành vi thực thi nhạy cảm với quyền của process.
-- **Denial of Service (DoS):** graph sâu, nhiều references, mảng lớn hoặc cấu trúc phức tạp gây tốn CPU/heap/stack.
-- **Integrity violation:** state không hợp lệ hoặc object graph có thể phá bất biến nghiệp vụ.
-- **Data exposure:** callback/service xử lý dữ liệu ngoài phạm vi được phép.
-- **Unexpected network/file operations:** class behavior tương tác với filesystem hoặc outbound requests khi bị kích hoạt.
+- **Remote Code Execution (RCE):** under certain conditions, a gadget chain can trigger sensitive execution with the process's privileges.
+- **Denial of Service (DoS):** deep graphs, excessive references, large arrays, or complex structures exhausting CPU/heap/stack.
+- **Integrity violation:** invalid state or object graphs breaking business invariants.
+- **Data exposure:** callbacks/services processing out-of-scope data.
+- **Unexpected network/file operations:** class behaviors interacting with filesystems or outbound networks when triggered.
 
-**Lưu ý về phạm vi bài:** Để học phòng vệ, không cần tạo payload khai thác một thư viện cụ thể hoặc thực thi lệnh hệ thống. Bằng chứng tốt hơn trong lab an toàn là xác nhận **input chưa tin cậy không được deserialize**, class không thuộc allowlist bị reject và các callbacks test không được chạy.
+**Scope note for this lesson:** To learn defense, you do not need to craft payloads targeting specific libraries or run OS commands. Better proof in a safe lab is confirming **untrusted input is never deserialized**, out-of-allowlist classes are rejected, and test callbacks never run.
 
-## 8. Vì sao “đã dùng chữ ký số”, “đã nén” hay “đã lưu DB” vẫn chưa đủ?
+## 8. Why "Signed," "Compressed," or "Stored in DB" Is Still Not Enough
 
-Các lớp xử lý có thể giúp một khía cạnh nhưng không giải quyết toàn bộ:
+Processing layers can help one aspect without solving the whole problem:
 
-| Biện pháp | Điều có thể bảo vệ | Không tự giải quyết |
+| Measure | What It Can Protect | Does Not Solve By Itself |
 | --- | --- | --- |
-| TLS | Bảo mật đường truyền và peer identity theo cấu hình | Graph/callback không an toàn từ peer đã xác thực hoặc bị chiếm quyền |
-| MAC/chữ ký | Xác thực tính toàn vẹn và nguồn của bytes khi khóa/quy trình đúng | Lớp gửi được tin tạo object nguy hiểm hoặc ký nhầm dữ liệu attacker kiểm soát |
-| Base64 | Biểu diễn bytes thành text | **Không phải** mã hóa bảo mật hoặc validation |
-| Nén GZIP/ZIP | Giảm kích thước/lưu trữ | Không làm class graph an toàn; còn rủi ro decompression bomb |
-| Database/cache | Lưu lại stream | Không nâng độ tin cậy của input ban đầu |
-| Antivirus/WAF | Một số lớp phát hiện/bảo vệ bổ sung | Không thay class allowlist và bỏ native deserialization ở boundary |
-| `serialVersionUID` | Hỗ trợ tương thích của lớp khi serialization | Không phải identity check, MAC hoặc chứng cứ an toàn |
-| Final root-type cast | Kiểm tra type object sau khi đọc | Không ngăn side effects trong quá trình đọc graph |
+| TLS | Channel confidentiality and peer identity per config | Unsafe graphs/callbacks from an authenticated or compromised peer |
+| MAC/signature | Verifies byte integrity and origin when keys/processes are sound | Whether trusted senders build dangerous objects or mistakenly sign attacker-controlled data |
+| Base64 | Represents bytes as text | **Not** security encryption or validation |
+| GZIP/ZIP compression | Reduces storage/wire size | Does not make class graphs safe; adds decompression bomb risk |
+| Database/cache | Persists streams | Does not elevate initial input trust |
+| Antivirus/WAF | Supplemental detection/protection layers | Does not replace class allowlists and removing native deserialization at boundaries |
+| `serialVersionUID` | Assists class compatibility during serialization | Not an identity check, MAC, or safety proof |
+| Final root-type cast | Checks object type after reading | Does not stop side effects during graph reading |
 
-**Điểm quyết định là trust provenance và quyền thao tác**, không phải container chứa bytes. Một broker nội bộ có thể nhận message do nhiều user/services tạo, và một cache có thể chứa dữ liệu được hình thành từ request trước đó.
+**The decisive factor is trust provenance and action authority**, not the container holding bytes. An internal broker may carry messages from multiple users/services, and a cache may hold data shaped by earlier requests.
 
-## 9. Các nguồn Java native serialization thường bị bỏ sót
+## 9. Commonly Overlooked Sources of Java Native Serialization
 
-Khi audit, đừng chỉ tìm endpoint HTTP nhận `application/x-java-serialized-object`. Serialized bytes có thể được đi qua nhiều hệ thống:
+When auditing, do not search only for HTTP endpoints accepting `application/x-java-serialized-object`. Serialized bytes can travel through many systems:
 
-1. **Java RMI:** remote method invocation dựa trên những cơ chế serialization/marshalling nhất định; rủi ro phụ thuộc interface và lớp runtime.
-2. **JMX/remoting/management endpoints:** một số phương thức quản trị hoặc adapters có thể tiếp nhận serialized objects; cần mạng/quyền quản trị chặt.
-3. **JMS `ObjectMessage`:** gửi object serializable qua broker, một số consumer/provider có chính sách class allowlist riêng.
-4. **Distributed session replication:** ứng dụng/servlet container có thể serialize state để đồng bộ session.
-5. **Caches:** Redis hoặc cache framework có thể lưu Java object bytes với serializer mặc định.
-6. **Persistent blobs:** cột BLOB chứa serialized stream từ các phiên bản ứng dụng cũ.
-7. **File import/migration:** đọc dump `.ser` từ khách hàng hoặc backup.
-8. **Legacy RPC/websocket:** transport không dùng HTTP object type nhưng gọi `readObject` bên trong.
-9. **Spring/Java ecosystem libraries:** một vài bộ serializer/cache/message converter có khả năng chọn Java serialization theo cấu hình.
-10. **Tests hoặc admin tools:** công cụ nội bộ đọc file “đáng tin” từ nơi người dùng có quyền ghi.
+1. **Java RMI:** remote method invocation relying on specific serialization/marshalling mechanisms; risk depends on interfaces and runtime classes.
+2. **JMX/remoting/management endpoints:** management methods or adapters may accept serialized objects; restrict network/admin access tightly.
+3. **JMS `ObjectMessage`:** sends serializable objects through brokers; some consumers/providers have dedicated class-allowlist policies.
+4. **Distributed session replication:** application/servlet containers may serialize state for session failover.
+5. **Caches:** Redis or cache frameworks may store Java object bytes using default serializers.
+6. **Persistent blobs:** BLOB columns holding serialized streams from older application versions.
+7. **File import/migration:** reading `.ser` dumps from customers or backups.
+8. **Legacy RPC/websockets:** transports not using HTTP object MIME types yet calling `readObject` internally.
+9. **Spring/Java ecosystem libraries:** certain serializers/caches/message converters can select Java serialization via configuration.
+10. **Tests or admin tools:** internal utilities reading "trusted" files from user-writable locations.
 
-### “Nằm trong mạng nội bộ” không làm bytes tự đáng tin
+### "Inside the Internal Network" Does Not Make Bytes Trusted
 
-Một broker nội bộ có thể có producer bị xâm nhập, queue dùng chung hoặc service account quá rộng. Khi consumer dùng native deserialization, **consumer chịu rủi ro** theo classpath và quyền của chính mình. Phân quyền producer, schema message, network segmentation và filter chỉ giúp nếu được áp **trên đường thực**.
+An internal broker may have a compromised producer, shared queue, or overly broad service account. When a consumer uses native deserialization, **the consumer bears risk** proportional to its own classpath and privileges. Producer permissions, message schemas, network segmentation, and filters only help if enforced **on the real execution path**.
 
-### `ObjectMessage` và policy của provider
+### `ObjectMessage` and Provider Policies
 
-Một số JMS implementations hỗ trợ whitelist/allowlist **danh sách package/class** mà chúng cho phép deserialize khi nhận `ObjectMessage`. API và tên cấu hình khác nhau theo provider/version. Không suy rằng “JMS có broker authentication” có nghĩa object graph an toàn. Kiểm tra **consumer code** và class-filter behavior; nếu không cần object graph, ưu tiên `TextMessage`/`BytesMessage` chứa DTO format rõ ràng.
+Some JMS implementations support allowlisting/whitelisting **packages/classes** permitted for deserialization on `ObjectMessage`. APIs and config names vary by provider/version. Never assume "JMS has broker authentication" means object graphs are safe. Inspect **consumer code** and class-filter behavior; if object graphs are unneeded, prefer `TextMessage`/`BytesMessage` carrying explicit DTO formats.
 
-### Session serialization
+### Session Serialization
 
-Nếu một object được nhét vào session rồi container serialize để failover, rủi ro có thể xuất hiện khi session data/store bị tác động hoặc deserializer gặp graph không mong đợi. Không lưu arbitrary user-controlled Java objects trong session; giữ session state nhỏ, kiểm soát loại dữ liệu, quyền và lifecycle.
+If an object is placed into a session and the container serializes it for failover, risks can arise if session data/stores are tampered with or the deserializer encounters unexpected graphs. Never store arbitrary user-controlled Java objects in sessions; keep session state small with controlled types, permissions, and lifecycles.
 
-## 10. Kiểm tra những chỗ dùng ObjectInputStream trong code review
+## 10. What to Search When Reviewing `ObjectInputStream` Usage
 
-Các điểm tìm kiếm hữu ích khi audit codebase:
+Useful search terms when auditing a codebase:
 
 ```text
 new ObjectInputStream(...)
@@ -330,17 +330,17 @@ JDK / framework serialization configuration
 Cache serializer / message converter / session serializer
 ```
 
-**`readObject` không phải luôn là cùng một API**: nhiều lớp tùy biến cũng có phương thức tên này nhưng không phải native Java deserialization. Khi review, xác nhận **kiểu của receiver**, dữ liệu nguồn và cách framework chọn serializer. Không kết luận từ một grep hit duy nhất.
+**`readObject` is not always the same API:** many custom classes define a method with this name that is not native Java deserialization. During review, verify **the receiver type**, data source, and how the framework picks serializers. Never conclude from a single grep hit alone.
 
-### Một câu hỏi review thiết yếu
+### Essential Review Question
 
-> Có cách nào một bên ngoài ranh giới tin cậy **tác động lên bytes/graph trước khi `ObjectInputStream` đọc** không?
+> Is there any way a party outside the trust boundary can **influence bytes/graphs before `ObjectInputStream` reads them**?
 
-Nếu có, giải pháp ưu tiên là **thay format**, hoặc tối thiểu cô lập đường xử lý, khóa class graph và tài nguyên; không chỉ thêm `instanceof` sau khi đọc.
+If so, the preferred fix is **switching formats**, or at minimum isolating the processing path and locking down class graphs and resources—not merely adding `instanceof` after reading.
 
-## 11. serialVersionUID và versioning: tương thích không phải bảo mật
+## 11. `serialVersionUID` and Versioning: Compatibility Is Not Security
 
-`serialVersionUID` xác định version của serialization shape/class để hỗ trợ kiểm tra tương thích khi deserialize. Ví dụ:
+`serialVersionUID` identifies the serialization shape/class version to support compatibility checks during deserialization. Example:
 
 ```java
 import java.io.Serializable;
@@ -353,21 +353,21 @@ public final class ShipmentState implements Serializable {
 }
 ```
 
-Sự khác biệt giữa class descriptor trong stream và class local có thể gây `InvalidClassException` hoặc lỗi tương thích tùy tình huống. Nhưng attacker không cần “vượt chữ ký số” chỉ vì cùng `serialVersionUID`:
+A mismatch between the stream's class descriptor and the local class can raise `InvalidClassException` or compatibility errors depending on the scenario. However, attackers do not have to "break a digital signature" merely to match `serialVersionUID`:
 
-- `serialVersionUID` **không phải** cryptographic signature.
-- Nó không chứng minh bytes đến từ version tin cậy.
-- Nó không giới hạn những class khác trong object graph.
-- Nó không bảo vệ constructor invariants/authorization.
-- Đổi nó không phải một bản vá tổng quát cho deserialization vulnerabilities.
+- `serialVersionUID` is **not** a cryptographic signature.
+- It does not prove bytes came from a trusted version.
+- It does not restrict other classes inside the object graph.
+- It does not protect constructor invariants/authorization.
+- Changing it is not a general patch for deserialization vulnerabilities.
 
-### Một số đặc điểm versioning
+### Versioning Characteristics
 
-Java serialization có quy tắc compatibility cho thêm/bớt fields, class hierarchy và custom serialization. Nhưng việc một stream khôi phục thành công **không đảm bảo** object hợp lệ về nghiệp vụ. Khi thay class version, cần regression tests cho stream legacy, invariant và migrations; với hệ thống trao đổi thông điệp dài hạn, một **schema-based format** thường dễ kiểm soát hơn.
+Java serialization defines compatibility rules for adding/removing fields, class hierarchies, and custom serialization. Yet successful stream restoration **does not guarantee** a business-valid object. When changing class versions, add regression tests for legacy streams, invariants, and migrations; for long-lived message exchange systems, a **schema-based format** is usually easier to govern.
 
-## 12. transient, static và dữ liệu nhạy cảm
+## 12. `transient`, `static`, and Sensitive Data
 
-`transient` đánh dấu một instance field thường **không được đưa vào default serialized form** của lớp. `static` là class-level field và cũng không thuộc default per-instance serialization như field thường.
+`transient` marks an instance field normally **excluded from the default serialized form** of the class. `static` is a class-level field and likewise excluded from ordinary per-instance serialization.
 
 ```java
 import java.io.Serializable;
@@ -385,65 +385,65 @@ public final class ProfileSnapshot implements Serializable {
 }
 ```
 
-Tuy nhiên:
+However:
 
-- `transient` không phải secret encryption và không bảo đảm dữ liệu không lộ ở log, memory dump hoặc custom `writeObject`/`writeExternal`.
-- Class có custom serialization có thể **chủ động ghi bất kỳ dữ liệu nào** mà code đó quyết định.
-- Một trường `transient` khi deserialize có thể có giá trị mặc định, khiến application code giả định sai về state.
-- Khi dùng serialization như cache/session, vẫn cần **data minimization và access controls**.
+- `transient` is not secret encryption and does not prevent exposure in logs, memory dumps, or custom `writeObject`/`writeExternal`.
+- Classes with custom serialization can **actively write any data** their code chooses.
+- A `transient` field upon deserialization may hold a default value, causing application code to make wrong state assumptions.
+- When using serialization for caches/sessions, **data minimization and access controls** remain mandatory.
 
-### Không serialize object quản lý quyền hoặc credential chỉ vì nó implement Serializable
+### Never Serialize Privilege- or Credential-Bearing Objects Simply Because They Implement `Serializable`
 
-Ví dụ một `Principal`/`SecurityContext` hoặc object service có thể mang dữ liệu nhạy cảm, references và semantics phức tạp. Không cố lưu cả object graph khi chỉ cần `userId` và một vài values đã được xác thực; giữ số lượng field cần thiết và **tái kiểm tra quyền** tại các điểm thực hiện hành động.
+For instance, a `Principal`/`SecurityContext` or service object may carry sensitive data, references, and complex semantics. Avoid storing entire object graphs when only `userId` and a few verified values are needed; minimize fields and **re-verify permissions** at action points.
 
-## 13. Vì sao class allowlist tốt hơn denylist — nhưng vẫn chưa đủ?
+## 13. Why Is a Class Allowlist Better Than a Denylist — Yet Still Not Enough?
 
-Một denylist thường cố loại các class được biết là nguy hiểm. Vấn đề:
+A denylist typically tries to exclude known-dangerous classes. Problems:
 
-1. Classpath thay đổi theo dependencies và versions.
-2. Gadget chain có thể xuất hiện qua các lớp không nằm trong danh sách.
-3. Class/collection/proxy combinations làm graph khó dự đoán.
-4. Một class “an toàn khi đứng một mình” có thể có trạng thái nguy hiểm khi phối hợp với lớp khác.
-5. Denylist thường phản ứng sau khi lỗ hổng được công bố, không mô tả graph hợp lệ theo business contract.
+1. The classpath shifts across dependencies and versions.
+2. Gadget chains can arise via unlisted classes.
+3. Class/collection/proxy combinations make graphs unpredictable.
+4. A class "safe in isolation" can enter a dangerous state when paired with another class.
+5. Denylists react after vulnerabilities are published rather than describing valid graphs per business contract.
 
-**Allowlist** định nghĩa đúng **những classes/gói cần có** cho một use case đã review. Kết hợp limits về **depth, references, arrays và bytes** để giảm DoS.
+An **allowlist** defines **exactly which classes/packages are needed** for a reviewed use case. Combine with limits on **depth, references, arrays, and bytes** to mitigate DoS.
 
-### Bốn tiêu chí một filter cần trả lời
+### Four Criteria a Filter Should Answer
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| Class | Stream có được phép khôi phục class này không? |
-| Array | Có mảng của loại này và độ dài bao nhiêu? |
-| Graph | Depth và số references có vượt ngân sách không? |
-| Bytes | Tổng số bytes mà stream đã đọc có vượt quota không? |
+| Class | Is the stream allowed to restore this class? |
+| Array | Are arrays of this type allowed and up to what length? |
+| Graph | Do depth and reference counts stay within budget? |
+| Bytes | Do total bytes read by the stream stay within quota? |
 
-**Giới hạn:** Ngay cả allowlist đúng tên class vẫn chưa xác nhận **field values, quyền trên resource, tính hợp lệ của nghiệp vụ**. Một class được phép có thể chứa `tenantId` hoặc `price` sai. Filters cũng không nên được coi là sandbox; callback của những class được phép vẫn có thể có side effects.
+**Limitations:** Even an exact class-name allowlist does not verify **field values, resource permissions, or business validity**. An allowed class can still carry a wrong `tenantId` or `price`. Nor should filters be treated as sandboxes; callbacks on permitted classes can still have side effects.
 
-## 14. JEP 290 và ObjectInputFilter: lọc khi đang khôi phục graph
+## 14. JEP 290 and `ObjectInputFilter`: Filtering While Restoring the Graph
 
-Java cung cấp **serialization filtering** để ứng dụng quyết định những class và thuộc tính graph nào được phép trong quá trình deserialization. API trung tâm là `java.io.ObjectInputFilter`. JEP 290 giới thiệu cơ chế filter và các khả năng đặt **process-wide filter** hoặc **stream-specific filter** ở những Java versions hỗ trợ.
+Java provides **serialization filtering** allowing applications to decide which classes and graph properties are permitted during deserialization. The central API is `java.io.ObjectInputFilter`. JEP 290 introduced the filter mechanism and capabilities to set **process-wide filters** or **stream-specific filters** on supporting Java versions.
 
-Một filter trả về một trong ba kết quả:
+A filter returns one of three statuses:
 
-| Giá trị | Ý nghĩa ở bước kiểm tra |
+| Value | Meaning at the Inspection Step |
 | --- | --- |
-| `ALLOWED` | Cho phép phần tử/điều kiện đang được kiểm tra |
-| `REJECTED` | Từ chối; deserialization thất bại |
-| `UNDECIDED` | Filter này chưa quyết định; phụ thuộc cơ chế kết hợp/chiến lược xử lý tiếp |
+| `ALLOWED` | Permits the inspected element/condition |
+| `REJECTED` | Rejects; deserialization fails |
+| `UNDECIDED` | This filter has not decided; depends on composition/subsequent handling strategy |
 
-**Bẫy quan trọng:** `UNDECIDED` **không đồng nghĩa `REJECTED`**. Một allowlist nghiêm ngặt phải có hành vi **deny khi class không được nhận diện** theo cách filter factory/chain được cấu hình. Nếu mọi class khác đều `UNDECIDED` và không có filter tiếp theo reject, có thể vẫn cho graph ngoài ý định đi qua.
+**Critical trap:** `UNDECIDED` **does not mean `REJECTED`**. A strict allowlist must **deny unrecognized classes** according to how the filter factory/chain is configured. If other classes all return `UNDECIDED` and no downstream filter rejects them, unintended graphs may still pass.
 
-### Filter được gọi lúc nào?
+### When Is the Filter Called?
 
-Các lệnh gọi filter xảy ra tại những điểm nhất định của thuật toán Java deserialization: ví dụ khi xét các classes, arrays hoặc references/graph limits. **Không giả định filter luôn được gọi cho từng field primitive, String value hoặc từng byte input**. Với Strings và primitive values, vẫn phải kiểm tra schema/length/semantics ở logic đọc message và dùng body-size limits trước đó.
+Filter invocations occur at specific points in the Java deserialization algorithm: e.g., when evaluating classes, arrays, or reference/graph limits. **Do not assume the filter is called for every primitive field, String value, or input byte.** For Strings and primitives, still validate schema/length/semantics in message-reading logic and enforce body-size limits beforehand.
 
-### Cần lọc cả cấu trúc, không chỉ class
+### Filter Structure Too, Not Just Classes
 
-Cho phép một DTO class có thể vẫn xảy ra DoS nếu stream cố mang graph với độ sâu lớn, nhiều objects/arrays hoặc nhiều bytes. Vì vậy xét `FilterInfo.depth()`, `references()`, `streamBytes()` và `arrayLength()` theo ngân sách phù hợp workload.
+Allowing a single DTO class can still suffer DoS if the stream carries excessive depth, objects/arrays, or bytes. Check `FilterInfo.depth()`, `references()`, `streamBytes()`, and `arrayLength()` against workload-appropriate budgets.
 
-## 15. Ví dụ Java: filter class + graph budgets trước readObject
+## 15. Java Example: Class Filter + Graph Budgets Before `readObject`
 
-Ví dụ sau minh họa **một object type nhỏ do application quản lý**, với payload bytes **đã được giới hạn kích thước**. Chúng ta không dùng stream từ request public làm thiết kế khuyến nghị; đây là **lớp phòng vệ tối thiểu** cho một legacy path thực sự chưa thể bỏ native serialization.
+The following example illustrates **one small application-managed object type** with **size-bounded payload bytes**. We do not recommend accepting streams from public requests; this is a **minimum defensive layer** for a legacy path that genuinely cannot remove native serialization yet.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -474,12 +474,12 @@ public final class LegacyOrderReader {
 
             Class<?> type = info.serialClass();
             if (type == null) {
-                // Lời gọi chỉ để kiểm tra depth/refs/bytes,
-                // không có class cụ thể ở sự kiện này.
+                // Invocation checking depth/refs/bytes only,
+                // no concrete class at this event.
                 return ObjectInputFilter.Status.UNDECIDED;
             }
 
-            // DTO minh họa không cần array hoặc nested object classes.
+            // Illustrative DTO needs no arrays or nested object classes.
             if (type == OrderMessage.class ||
                 type == String.class) {
                 return ObjectInputFilter.Status.ALLOWED;
@@ -498,7 +498,7 @@ public final class LegacyOrderReader {
 
         try (var input = new ObjectInputStream(
                 new ByteArrayInputStream(serialized))) {
-            // Gắn filter trước lần đọc object đầu tiên.
+            // Attach filter before reading the first object.
             input.setObjectInputFilter(newFilter());
 
             Object root = input.readObject();
@@ -517,26 +517,26 @@ public final class LegacyOrderReader {
 }
 ```
 
-**Điểm học tập trong mã**:
+**Learning points in the code**:
 
-1. Input-size cap được kiểm tra **trước khi tạo `ObjectInputStream`**.
-2. Filter được đăng ký **trước lần `readObject` đầu tiên** trên stream.
-3. Filter có chính sách **reject mọi class ngoài tập cho phép** thay vì đơn thuần denylist.
-4. Graph budgets hạn chế một số dạng DoS.
-5. Sau khi deserialize vẫn phải kiểm tra **kiểu root, field values và business constraints**.
-6. Thao tác tài nguyên thực tế vẫn cần authorization riêng, không được thực hiện chỉ vì `orderId` đúng regex.
+1. Input-size cap is checked **before creating `ObjectInputStream`**.
+2. Filter is registered **before the first `readObject`** on the stream.
+3. Filter enforces a policy **rejecting all classes outside the permitted set** rather than merely a denylist.
+4. Graph budgets mitigate several forms of DoS.
+5. Post-deserialization checks still verify **root type, field values, and business constraints**.
+6. Actual resource operations still require separate authorization, never executed solely because `orderId` matches the regex.
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-- Các Java versions và cơ chế filter factory có thể **kết hợp stream filter với process-wide filter khác nhau** theo cấu hình. Phải kiểm tra filter **hiệu lực cuối cùng**, không suy rằng gọi `setObjectInputFilter` luôn tự động hợp với global policy.
-- Một số loại dữ liệu, đặc biệt **String values** và các primitive fields, không được filter như một class graph event thông thường; validation sau khi đọc vẫn quan trọng.
-- Ví dụ cho phép `OrderMessage` bởi vì class này đơn giản và **không có custom deserialization callback**. Không áp allowlist chỉ theo package rộng nếu trong package có lớp chứa callback nguy hiểm.
-- Đọc bytes vào `byte[]` chỉ thích hợp khi ingress đã áp **body-size limits**, tránh cấp phát buffer khổng lồ trước khi kiểm tra.
-- Đây là **legacy containment example**, không khuyến khích dùng ObjectInputStream cho endpoint HTTP mới. Nếu thay được, hãy dùng DTO parser không có native Java object semantics.
+- Java versions and filter-factory mechanisms may **combine stream filters with process-wide filters differently** per configuration. Verify the **final effective filter** rather than assuming `setObjectInputFilter` automatically aligns with global policy.
+- Certain data, especially **String values** and primitive fields, are not filtered like normal class-graph events; post-read validation remains essential.
+- The example permits `OrderMessage` because it is simple and **has no custom deserialization callbacks**. Never allowlist by broad package if any class in that package carries dangerous callbacks.
+- Reading bytes into `byte[]` is suitable only when ingress already enforces **body-size limits**, avoiding allocating huge buffers before checking.
+- This is a **legacy containment example**, not an endorsement of `ObjectInputStream` for new HTTP endpoints. Whenever replaceable, use DTO parsers without native Java object semantics.
 
-## 16. Pattern-based ObjectInputFilter và các bẫy cấu hình
+## 16. Pattern-Based `ObjectInputFilter` and Configuration Traps
 
-Java hỗ trợ tạo filter từ chuỗi pattern thông qua `ObjectInputFilter.Config.createFilter`. Một ví dụ hẹp trong ứng dụng legacy:
+Java supports creating filters from pattern strings via `ObjectInputFilter.Config.createFilter`. A narrow legacy application example:
 
 ```java
 import java.io.ObjectInputFilter;
@@ -547,79 +547,79 @@ ObjectInputFilter filter = ObjectInputFilter.Config.createFilter(
 );
 ```
 
-Chuỗi minh họa ngân sách và cho phép class `com.example.messages.OrderMessage`; phần `!*` dự kiến **reject các classes khác** theo pattern matching của API. Thư viện/code thực tế cần kiểm tra **tên class đúng theo package**, toàn bộ nested types, arrays và cách filter áp cho String/primitive. Không thể copy chính xác chuỗi minh họa nếu DTO thật thuộc package khác.
+The string specifies budgets and permits `com.example.messages.OrderMessage`; the `!*` segment is intended to **reject all other classes** per the API's pattern matching. Real libraries/code must verify **exact package-qualified class names**, all nested types, arrays, and how the filter applies to Strings/primitives. Never copy the illustrative string verbatim if the real DTO belongs to a different package.
 
-### Thứ tự và độ rộng pattern quan trọng
+### Pattern Ordering and Breadth Matter
 
-Một pattern tổng quát như `com.example.**` có thể cho phép cả những classes không dành cho deserialization. Nếu classpath có classes mang side effects, allowlist package rộng có thể vô hiệu mục tiêu kiểm soát. Nên dùng **tập class tối thiểu** cần cho từng message format và kiểm thử graph thực tế.
+A general pattern like `com.example.**` can permit classes never intended for deserialization. If the classpath contains classes with side effects, a broad package allowlist can defeat the control's goal. Use the **minimal set of classes** needed per message format and test actual graphs.
 
-### Không dựa vào pattern filter để parse data contract
+### Do Not Rely on Pattern Filters to Parse Data Contracts
 
-`maxarray=256` và `maxbytes=65536` không nói rằng `orderId` chỉ được 64 ký tự ASCII hoặc quantity nằm từ 1–20. Những kiểm tra đó thuộc **business/schema validation**. Ngoài ra, một buffer được giải nén trước đó có thể tiêu tốn tài nguyên trước khi stream filter thấy bytes; đặt quotas ngay ở transport/ingress.
+`maxarray=256` and `maxbytes=65536` do not enforce that `orderId` is at most 64 ASCII characters or that `quantity` is 1–20. Those checks belong to **business/schema validation**. Moreover, an upstream decompressed buffer can consume resources before the stream filter ever sees bytes; place quotas directly at transport/ingress.
 
-### Cấu hình global
+### Global Configuration
 
-Một JVM có thể được cấu hình serialization filter ở phạm vi ứng dụng/process qua cơ chế như system property `jdk.serialFilter` trên các JDK hỗ trợ. Chẳng hạn (ví dụ khái niệm, không phải chính sách dùng nguyên cho mọi deployment):
+A JVM can be configured with an application/process-wide serialization filter via mechanisms like system property `jdk.serialFilter` on supporting JDKs. For example (conceptual only, not a one-size-fits-all deployment policy):
 
 ```text
 -Djdk.serialFilter=maxdepth=8;maxrefs=512;maxbytes=65536;maxarray=256;!*
 ```
 
-Policy này **từ chối mọi class mà không có allow rule**, vì vậy có thể phá các chức năng serialization hợp lệ của ứng dụng nếu bật mà không đánh giá workload. Không áp cứng cấu hình lên một service dùng nhiều message types mà chưa xác định graph và behavior. Cấu hình bảo mật cần được kiểm thử ở đúng JVM, container/application server và các libraries đang dùng.
+This policy **rejects every class without an allow rule**, so enabling it without evaluating workloads can break legitimate application serialization features. Never hard-apply a configuration onto a service using multiple message types without mapping out graphs and behaviors. Security configurations must be tested on the exact JVM, container/app server, and libraries deployed.
 
-## 17. JEP 415: context-specific filters và factory
+## 17. JEP 415: Context-Specific Filters and Factories
 
-Trong những JDK versions hỗ trợ JEP 415, cơ chế **filter factory** giúp chọn/kết hợp filters theo context thay vì chỉ một default global filter. Bài toán điển hình:
+In JDK versions supporting JEP 415, the **filter factory** mechanism selects/combines filters by context rather than relying on one static default global filter. Typical problem:
 
-- Endpoint/cache A cần deserialize **một DTO đơn giản**.
-- Legacy transport B có graph khác.
-- Một process-wide filter quá rộng để phục vụ B có thể làm giảm bảo vệ của A.
+- Endpoint/cache A needs to deserialize **one simple DTO**.
+- Legacy transport B uses a different graph.
+- An overly broad process-wide filter serving B could weaken A's protection.
 
-Với filter factory, ứng dụng có thể định nghĩa **cơ chế kết hợp policy** dựa trên stream, call context hoặc thành phần khác theo API. Điều quan trọng nhất là **không cho per-stream filter “nới” mất global policy ngoài ý định**.
+With a filter factory, the application defines **policy-combination logic** based on the stream, call context, or other API parameters. Most importantly, **never allow a per-stream filter to accidentally weaken the global policy**.
 
-### Cảnh báo về lifecycle và cấu hình
+### Lifecycle and Configuration Warnings
 
-- Filter factory cần được đăng ký/cấu hình **đúng thời điểm khởi tạo JVM/application** và theo các ràng buộc của JDK.
-- Không giả định code có thể tùy ý đổi global filter factory sau khi runtime đã chạy.
-- Xác minh những framework tự mở `ObjectInputStream` có đi qua factory/policy kỳ vọng không.
-- Kiểm thử nhiều đường code dùng serialization trong cùng JVM, tránh policy dành cho một use case vô tình áp sang use case khác hoặc bị bypass.
-- Cấu hình process-wide phải có người sở hữu rõ ràng; tránh nhiều thư viện độc lập ghi đè.
+- Filter factories must be registered/configured **at JVM/application initialization** according to JDK constraints.
+- Never assume code can freely swap global filter factories after the runtime has started.
+- Verify whether frameworks that open `ObjectInputStream` internally pass through the expected factory/policy.
+- Test all serialization paths within the same JVM to prevent one use case's policy from leaking to or bypassing another.
+- Process-wide configs must have clear ownership; prevent multiple independent libraries from overwriting them.
 
-**JEP 290 và JEP 415 là defense in depth, không phải bằng chứng “native deserialization đã an toàn”.** Một class được phép vẫn có thể có logic sai, và nguồn stream chưa tin cậy không nên được trao cơ hội tạo graph tùy ý nếu nghiệp vụ có thể dùng một DTO format an toàn hơn.
+**JEP 290 and JEP 415 are defense in depth, not proof that "native deserialization is safe."** An allowed class can still contain buggy logic, and untrusted stream sources should not be allowed to build arbitrary graphs if business requirements can use a safer DTO format.
 
-## 18. Kiểm soát graph complexity và DoS
+## 18. Controlling Graph Complexity and DoS
 
-Deserialization có thể dùng nhiều tài nguyên do:
+Deserialization can consume excessive resources via:
 
-- **Array lớn:** memory allocation có thể tăng nhanh.
-- **Graph quá sâu:** stack/recursion và validation lặp.
-- **Nhiều references/objects:** áp lực GC, heap và CPU.
-- **Strings/byte arrays lớn:** dù không bị class filter kiểm tra từng giá trị theo kỳ vọng.
-- **Chained nested collections:** nhiều objects nhỏ tạo overhead lớn.
-- **Compressed stream:** kích thước compressed nhỏ không chứng minh uncompressed size nhỏ.
-- **Callbacks phức tạp:** sorting, hashing hoặc business logic có chi phí cao.
+- **Large arrays:** memory allocation spikes rapidly.
+- **Overly deep graphs:** stack/recursion and repeated validation.
+- **Many references/objects:** GC, heap, and CPU pressure.
+- **Large strings/byte arrays:** even when not filtered per value as expected by class filters.
+- **Chained nested collections:** many small objects creating large overhead.
+- **Compressed streams:** small compressed size does not prove small uncompressed size.
+- **Expensive callbacks:** sorting, hashing, or costly business logic.
 
-### Phòng vệ theo nhiều giới hạn
+### Multi-Limit Defenses
 
-| Lớp | Giới hạn |
+| Layer | Limits |
 | --- | --- |
-| Gateway/network | Maximum request bytes, thời gian đọc, concurrency |
-| Base64/nén | Giới hạn bytes sau decode/decompress, compression ratio, nesting |
-| Native deserializer | `maxdepth`, `maxrefs`, `maxarray`, `maxbytes` và class allowlist |
+| Gateway/network | Maximum request bytes, read timeouts, concurrency |
+| Base64/compression | Post-decode/decompression byte limits, compression ratios, nesting |
+| Native deserializer | `maxdepth`, `maxrefs`, `maxarray`, `maxbytes`, and class allowlist |
 | Business validator | Field lengths, value ranges, collection sizes, uniqueness |
-| Service execution | CPU/memory budgets, deadlines, rate limit |
-| Authorization | Principal/resource/tenant policy trước các side effects |
-| Isolation | Quyền filesystem/network/process tối thiểu |
+| Service execution | CPU/memory budgets, deadlines, rate limits |
+| Authorization | Principal/resource/tenant policy before side effects |
+| Isolation | Least-privilege filesystem/network/process permissions |
 
-**Một filter giới hạn stream bytes không thay quota ở gateway** nếu toàn bộ request đã được đọc vào RAM trước đó. Tương tự, một request timeout trong Java server không bảo đảm một callback trong cùng thread được dừng ngay; phải thiết kế resource budgets và chọn architecture phù hợp.
+**A stream-byte filter does not replace gateway quotas** if the entire request was already buffered into RAM beforehand. Similarly, an HTTP request timeout in a Java server does not guarantee a callback on the same thread stops immediately; design resource budgets and choose appropriate architectures.
 
-### Không benchmark ReDoS-like exhaustion bằng payload cực lớn
+### Do Not Benchmark ReDoS-Like Exhaustion with Huge Payloads
 
-Không cần tạo những stream có hàng triệu references để kiểm chứng nguy cơ. Một bộ test bounded với class ngoài allowlist, mảng vượt threshold nhỏ và graph nested hợp lệ là đủ để phát hiện chính sách bị cấu hình sai; kiểm thử tải chuyên sâu phải dùng môi trường cô lập, hạn mức và quyền được phê duyệt.
+You do not need streams with millions of references to verify risk. A bounded test suite with an out-of-allowlist class, an array slightly above a low threshold, and a valid nested graph suffices to catch misconfigured policies; intensive load testing belongs in isolated environments with approved quotas and authorization.
 
-## 19. Lựa chọn ưu tiên: DTO và schema-based serialization
+## 19. Preferred Alternative: DTOs and Schema-Based Serialization
 
-Đối với API nhận dữ liệu từ browser, mobile app, webhook hoặc bên thứ ba, cách thiết kế tốt thường là **chỉ nhận dữ liệu**, không cho bytes quyết định Java object graph:
+For APIs receiving data from browsers, mobile apps, webhooks, or third parties, the best design is typically **accepting data only**, never letting bytes determine Java object graphs:
 
 ```json
 {
@@ -628,9 +628,9 @@ Không cần tạo những stream có hàng triệu references để kiểm ch�
 }
 ```
 
-Ứng dụng chủ động chọn kiểu đích `OrderRequest`, parse JSON theo schema rồi xác thực business rule/authorization. Điều này giảm quyền điều khiển class graph của input, nhưng vẫn cần giới hạn parser và tránh polymorphic typing không an toàn.
+The application proactively chooses target type `OrderRequest`, parses JSON per schema, and verifies business rules/authorization. This removes input control over the class graph, though parser limits and unsafe polymorphic typing must still be avoided.
 
-### Ví dụ Java với Jackson và kiểm tra kiểu rõ ràng
+### Java Example with Jackson and Explicit Type Checks
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -669,23 +669,23 @@ public final class OrderJsonReader {
 }
 ```
 
-Ví dụ dùng **JSON tree + field type checks** để thể hiện rõ business contract, không cho input tự chỉ định class Java. Đây là minh họa code học tập; khi triển khai thật:
+This example uses a **JSON tree + field type checks** to clearly express the business contract without letting input specify Java classes. This is educational code; in production:
 
-- Đặt **request size limits** từ ingress, trước khi tạo `byte[]`.
-- Dùng Jackson version được duy trì, **stream/depth/string-length constraints** phù hợp với tải dữ liệu.
-- Nếu yêu cầu cấm duplicate JSON keys, bật parser-level duplicate-detection policy; kiểm tra behavior khi có keys trùng.
-- Xác định rõ unknown fields, enum values, number coercion và date/time parsing.
-- Không bật **default typing** hoặc polymorphic resolution rộng cho untrusted JSON.
-- Validate quyền và resource existence **sau parse nhưng trước side effects**.
-- Không nên dùng chung một `ObjectMapper` bị thay đổi cấu hình đồng thời giữa requests; cấu hình hoàn chỉnh trước khi sử dụng.
+- Enforce **request size limits** at ingress before creating `byte[]`.
+- Use a maintained Jackson version with **stream/depth/string-length constraints** suited to your data load.
+- If duplicate JSON keys must be forbidden, enable parser-level duplicate-detection policies and test duplicate-key behavior.
+- Explicitly define unknown fields, enum values, number coercion, and date/time parsing.
+- Do not enable **default typing** or broad polymorphic resolution for untrusted JSON.
+- Validate permissions and resource existence **after parsing yet before side effects**.
+- Do not share a single `ObjectMapper` whose configuration is mutated concurrently across requests; configure it completely before use.
 
-### “JSON không có gadget chains” là khẳng định quá rộng
+### "JSON Has No Gadget Chains" Is Too Broad a Claim
 
-Một số thư viện JSON/object mappers có khả năng **polymorphic deserialization**, setter injection, custom deserializers hoặc constructor hooks. Nếu ứng dụng nhận `@class`, `@type` hoặc discriminator và cho phép lựa chọn lớp ngoài allowlist, rủi ro tương tự về **class selection** có thể xuất hiện. Vì vậy tránh generic `Object.class` + default typing với input ngoài, ưu tiên **DTO cố định** và danh sách subtype đã được duyệt.
+Some JSON libraries/object mappers support **polymorphic deserialization**, setter injection, custom deserializers, or constructor hooks. If an application accepts `@class`, `@type`, or discriminators allowing out-of-allowlist class selection, similar **class selection** risks can reappear. Therefore avoid generic `Object.class` + default typing on external input; prefer **fixed DTOs** and reviewed subtype lists.
 
-## 20. DTO, business invariants và authorization sau parsing
+## 20. DTOs, Business Invariants, and Post-Parsing Authorization
 
-Một DTO hợp lệ về cú pháp không chứng minh thao tác có quyền:
+A syntactically valid DTO does not prove the operation is authorized:
 
 ```json
 {
@@ -694,10 +694,10 @@ Một DTO hợp lệ về cú pháp không chứng minh thao tác có quyền:
 }
 ```
 
-`orderId` có thể đúng regex nhưng thuộc người dùng khác. Luồng xử lý phải xác minh principal và object:
+`orderId` may match the regex yet belong to another user. The pipeline must verify principal and object:
 
 ```java
-// Pseudocode business service; repository/policy do ứng dụng cung cấp.
+// Business service pseudocode; repository/policy supplied by application.
 OrderJsonReader.OrderRequest request = OrderJsonReader.decode(body);
 
 Order order = orderRepository.findById(request.orderId());
@@ -712,46 +712,46 @@ orderService.updateQuantityWithPolicy(
 );
 ```
 
-Trong hệ đa tenant, policy cần xét **principal + action + resource + tenant + trạng thái** và kiểm tra quyền tại thời điểm ghi khi cần. Không tin một `tenantId` hoặc `role` do client gửi chỉ vì DTO validator chấp nhận string.
+In multi-tenant systems, policies must evaluate **principal + action + resource + tenant + state** and verify permissions at write time where needed. Never trust a client-supplied `tenantId` or `role` merely because the DTO validator accepted a string.
 
-### Mass assignment không giống native deserialization RCE
+### Mass Assignment Differs from Native Deserialization RCE
 
-Ví dụ code generic nhận JSON object rồi copy toàn bộ fields vào entity có thể cho input sửa `isAdmin`, `ownerId` hoặc `unitPrice`. Đây là **mass assignment / over-posting**, không nhất thiết có gadget chain. Bảo vệ bằng DTO write model có field allowlist và service policy. Native serialization còn có rủi ro **callbacks khi khôi phục graph**; hai vấn đề cần phòng vệ riêng.
+Generic code reading a JSON object and copying all fields into an entity can let input alter `isAdmin`, `ownerId`, or `unitPrice`. That is **mass assignment / over-posting**, without necessarily involving a gadget chain. Defend using write-model DTOs with field allowlists and service policies. Native serialization additionally carries **graph-restoration callback risks**; both require tailored defenses.
 
-### Hạn chế side effects ngay trong constructors/setters
+### Avoid Side Effects Inside Constructors/Setters
 
-Ngay cả DTO parser cũng nên tránh constructors/setters thực hiện network calls, ghi file hoặc cấp quyền chỉ vì một field được parse. Tốt hơn là parse thành **data object không có side effects**, validate, authorize và gọi service command cụ thể sau đó.
+Even in DTO parsers, avoid constructors/setters making network calls, writing files, or granting privileges solely because a field was parsed. It is safer to parse into a **side-effect-free data object**, validate, authorize, and invoke a specific service command afterward.
 
-## 21. Khi phải tiếp tục sử dụng Java native serialization ở legacy system
+## 21. When Legacy Systems Must Continue Using Java Native Serialization
 
-Có những hệ thống chưa thể chuyển format ngay do storage cũ, session replication hoặc protocol đối tác. Khi đó áp dụng một **migration/containment plan** thay vì xem `ObjectInputFilter` là kết thúc công việc.
+Some systems cannot immediately migrate formats due to legacy storage, session replication, or partner protocols. In those cases apply a **migration/containment plan** rather than treating `ObjectInputFilter` as the end of the job.
 
-### Thứ tự ưu tiên đề xuất
+### Recommended Priority Order
 
-1. **Khoanh vùng sink**: lập danh sách nơi gọi `ObjectInputStream` hoặc framework deserializer, nguồn bytes và owner.
-2. **Loại bỏ đường công khai**: không chấp nhận stream từ HTTP clients/đối tác nếu có thể chuyển sang DTO/JSON/Protobuf.
-3. **Giới hạn người gửi**: authenticated producer identities, mTLS/authorization khi phù hợp, tenant/queue policy, không nhầm mạng nội bộ với nguồn tin cậy.
-4. **Cố định graph**: stream/filter factory allowlist **những classes thực sự cần**, từ chối classes khác.
-5. **Đặt budgets**: max input bytes, depth, references, arrays, decompressed size và execution limits.
-6. **Giảm quyền runtime**: process/container không có filesystem/network/secrets ngoài nhu cầu.
-7. **Tách validation khỏi side effects**: sau deserialize, kiểm tra fields, object state, quyền và business contract.
-8. **Quan sát lỗi**: audit rejected classes/limits ở dạng structured event, không log raw stream chứa bí mật.
-9. **Versioning/migration**: tạo schema định dạng mới, thử nghiệm đọc legacy records ở worker/quarantine riêng rồi ghi lại dưới format mới.
-10. **Tắt dần native format**: ngừng ghi stream mới, theo dõi tỷ lệ đọc legacy và loại bỏ dependency/sink cuối.
+1. **Scope sinks:** inventory every `ObjectInputStream` or framework deserializer call, byte source, and owner.
+2. **Eliminate public paths:** reject streams from HTTP clients/partners wherever DTO/JSON/Protobuf can be adopted.
+3. **Restrict senders:** authenticated producer identities, mTLS/authorization where applicable, tenant/queue policies; never confuse internal networks with trusted sources.
+4. **Lock down the graph:** stream/filter factories allowlisting **only genuinely required classes**, rejecting others.
+5. **Set budgets:** max input bytes, depth, references, arrays, decompressed sizes, and execution limits.
+6. **Reduce runtime privileges:** processes/containers without unnecessary filesystem/network/secret access.
+7. **Separate validation from side effects:** post-deserialization, check fields, object state, permissions, and business contracts.
+8. **Observe failures:** audit rejected classes/limits as structured events without logging raw secret-bearing streams.
+9. **Versioning/migration:** define new schema formats, test reading legacy records in isolated/quarantined workers, and rewrite in the new format.
+10. **Phase out native formats:** stop writing new streams, track legacy read rates, and retire final dependencies/sinks.
 
-### Không tự động convert mọi legacy blob
+### Do Not Automatically Convert All Legacy Blobs
 
-Một “migration job” đọc hàng triệu blobs từ DB qua `readObject` cũng là một **deserialization sink**, dù HTTP endpoint đã được tắt. Nếu dữ liệu quá khứ có thể bị attacker ảnh hưởng, converter cần **cùng filters, quotas và isolation**, cùng policy cho output records. Không chạy converter với quyền quản trị rộng chỉ vì “mục đích bảo trì”.
+A "migration job" reading millions of DB blobs via `readObject` is also a **deserialization sink**, even after HTTP endpoints are turned off. If historical data could have been influenced by attackers, the converter needs **the same filters, quotas, and isolation**, plus policies on output records. Never run converters with broad admin privileges just for "maintenance."
 
-### Giữ hai đường đọc tách biệt
+### Keep Read Paths Separate
 
-Khi đang chuyển hệ thống, API mới nên nhận **format mới có schema**; một worker giới hạn có thể xử lý **legacy records** từ nguồn được quản lý và ghi kết quả đã sanitize/validate vào store mới. Tránh endpoint tự đoán format rồi gọi native deserializer nếu JSON parse lỗi — đây là **fallback không an toàn**.
+During migration, new APIs should accept **new schema-validated formats**; a restricted worker can process **legacy records** from managed sources and write sanitized/validated results to the new store. Avoid endpoints guessing formats and calling native deserializers if JSON parsing fails — that is an **unsafe fallback**.
 
-## 22. Serialization proxy pattern cho invariant của class
+## 22. Serialization Proxy Pattern for Class Invariants
 
-**Serialization proxy pattern** giúp một class Java kiểm soát dạng đại diện được serialize và khôi phục, thông qua `writeReplace` và `readResolve` phù hợp. Đây là kỹ thuật **thiết kế class invariants/versioning**, không phải giấy phép để nhận arbitrary native streams.
+The **serialization proxy pattern** lets a Java class control its serialized and restored representation via appropriate `writeReplace` and `readResolve` methods. This is a technique for **enforcing class invariants/versioning**, not a license to accept arbitrary native streams.
 
-Ví dụ tối giản về tư tưởng:
+Minimal conceptual example:
 
 ```java
 import java.io.InvalidObjectException;
@@ -797,51 +797,51 @@ public final class SafeRange implements Serializable {
 }
 ```
 
-Giá trị được khôi phục qua constructor `SafeRange`, nên invariant được kiểm tra. Nhưng vẫn có những điều cần ghi nhớ:
+Values are restored via the `SafeRange` constructor, so invariants are checked. Still keep in mind:
 
-- Stream có thể chứa **classes khác**, không được bảo vệ chỉ bằng proxy của `SafeRange`.
-- `readResolve` là một callback được gọi trong khi deserialize; nếu code trong callback gây side effects, rủi ro vẫn tồn tại.
-- Filter allowlist cho serialization proxy cần cho phép **Proxy class** hợp lệ thay vì chỉ `SafeRange`, và kiểm thử kỹ graph thực tế.
-- `SafeRange` là value object; pattern này không thay authorization trên những resources có quyền.
-- Migration sang DTO format vẫn nên được ưu tiên cho untrusted inputs.
+- The stream can contain **other classes** unprotected by `SafeRange`'s proxy.
+- `readResolve` is a callback invoked during deserialization; if callback code causes side effects, risk remains.
+- Filter allowlists for serialization proxies must allow the valid **Proxy class** rather than only `SafeRange`, and test real graphs carefully.
+- `SafeRange` is a value object; this pattern does not replace authorization on privileged resources.
+- Migrating to DTO formats remains preferred for untrusted inputs.
 
-## 23. Đánh giá thư viện, classpath và dependency risk
+## 23. Assessing Libraries, Classpath, and Dependency Risk
 
-Rủi ro của Java serialization có thể đổi **khi không hề sửa code `readObject`** vì dependencies thêm classes hoặc nâng phiên bản. Đây là vấn đề *transitive dependency surface*.
+Java serialization risk can shift **without changing a single line of `readObject` code** when dependencies add classes or upgrade versions. This is the *transitive dependency surface* issue.
 
-### Những điểm nên lưu ý trong dependency review
+### Points to Check in Dependency Reviews
 
-- Có thư viện nào kéo theo các classes có custom `readObject`, `readResolve`, `Externalizable` hoặc behavior trong collections/comparators không?
-- Framework có bật native Java serialization theo mặc định ở một component nào không?
-- Có JMS/RMI/session/cache serializer nào có chính sách class filtering riêng và bị bỏ qua khi chuyển môi trường không?
-- Có JDK update làm đổi serialization filter factory/default behavior không?
-- Một package allowlist quá rộng có vô tình cho các class mới sau upgrade không?
-- Runtime có còn dùng Java native serialization **ở nơi user-controllable bytes đi vào** không?
+- Do any libraries pull in classes with custom `readObject`, `readResolve`, `Externalizable`, or complex collection/comparator behaviors?
+- Does the framework enable native Java serialization by default in any component?
+- Do JMS/RMI/session/cache serializers maintain separate class-filtering policies that get bypassed across environments?
+- Does a JDK update change serialization filter factory/default behavior?
+- Could an overly broad package allowlist inadvertently admit new classes after an upgrade?
+- Does the runtime still use Java native serialization **anywhere user-controllable bytes enter**?
 
-### Cách kiểm chứng có căn cứ
+### Evidence-Based Verification
 
-SCA/dependency scanning và advisories có ích để xác định các phiên bản dễ bị ảnh hưởng. Nhưng một package trong dependency tree **không tự chứng minh exploitability**: cần có **reachable sink, attacker control, filter behavior và runtime conditions**. Ngược lại, “chưa có advisory” cũng không phải lý do cho untrusted streams vào `ObjectInputStream`.
+SCA/dependency scanning and advisories help identify vulnerable versions. Yet a package in the dependency tree **does not prove exploitability by itself**: you need **a reachable sink, attacker control, filter bypass, and runtime conditions**. Conversely, "no known advisory" is no reason to feed untrusted streams into `ObjectInputStream`.
 
-**Không dùng gadget payload phổ biến như đơn vị kiểm thử duy nhất.** Một payload thất bại có thể do thiếu class, version khác hoặc filter, trong khi những đường rủi ro khác còn tồn tại. Kiểm thử bất biến **không deserialize classes ngoài allowlist** bền vững hơn.
+**Do not use a popular gadget payload as the sole test unit.** One payload may fail due to a missing class, version mismatch, or filter while other risky paths remain. Verifying the invariant **never deserialize out-of-allowlist classes** is more durable.
 
-## 24. Logging, lỗi và quan sát khi filter từ chối dữ liệu
+## 24. Logging, Errors, and Observability When Filters Reject Data
 
-Một ứng dụng có thể bắt `IOException`, `InvalidClassException`, `ClassNotFoundException` hoặc lỗi phát sinh khi deserialize. **Không bắt mọi lỗi rồi tiếp tục tin object dang dở**. Với stream không hợp lệ hoặc filter reject, hệ thống nên coi request/message là **không hợp lệ** và không thực hiện side effects.
+Applications may catch `IOException`, `InvalidClassException`, `ClassNotFoundException`, or errors raised during deserialization. **Never catch errors and keep trusting a partially read object.** On invalid streams or filter rejections, treat the request/message as **invalid** and perform zero side effects.
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate Behavior |
 | --- | --- |
-| Không có bytes, header stream sai | Reject, không fallback sang parser nguy hiểm |
-| Class không thuộc filter | Reject với mã lỗi ổn định; không nới allowlist tự động |
-| Graph vượt giới hạn | Reject; áp quota và giảm resource consumption |
-| `serialVersionUID` không tương thích | Lỗi schema/versioning; đưa vào migration/quarantine nếu được phép |
-| Data field không đúng invariants | Reject; không lưu lại object lỗi hoặc tạo business event |
-| AuthN/AuthZ thất bại | Không đọc/sửa resource ngoài quyền |
-| Cache/queue ghi object không được phép | Dừng job theo policy, alert vận hành và cô lập nguồn |
-| Filter factory không hoạt động | Startup/configuration failure theo policy thay vì silently unfiltered |
+| No bytes, invalid stream header | Reject; no fallback to dangerous parsers |
+| Class rejected by filter | Reject with stable error code; never auto-widen allowlist |
+| Graph exceeds limits | Reject; apply quotas and curtail resource consumption |
+| Incompatible `serialVersionUID` | Schema/versioning error; route to migration/quarantine if allowed |
+| Data fields fail invariants | Reject; never save faulty objects or emit business events |
+| AuthN/AuthZ failure | Never read/modify out-of-scope resources |
+| Cache/queue writes unpermitted object | Halt job per policy, alert operations, and isolate source |
+| Filter factory fails to initialize | Startup/config failure per policy rather than silently running unfiltered |
 
-### Log vừa đủ, tránh chứa secrets
+### Log Just Enough, Avoid Secrets
 
-Thay vì log raw serialized bytes, stack trace đầy đủ trong response hoặc object graph có dữ liệu riêng tư, ghi **structured event**:
+Instead of logging raw serialized bytes, full stack traces in responses, or object graphs holding private data, log a **structured event**:
 
 ```json
 {
@@ -853,60 +853,60 @@ Thay vì log raw serialized bytes, stack trace đầy đủ trong response hoặ
 }
 ```
 
-Không đưa raw class names hoặc serialized field values vào metric labels không giới hạn. Nếu cần forensic detail, giới hạn quyền đọc và retention; tránh log token, session object hoặc secrets vô tình có trong graph.
+Never place raw class names or serialized field values into unbounded metric labels. If forensic detail is needed, restrict read permissions and retention; avoid logging tokens, session objects, or secrets inadvertently carried in graphs.
 
-### Error details không phải response public
+### Error Details Are Not for Public Responses
 
-Một client không cần biết toàn bộ classpath hoặc tên internal gadget class để sửa lỗi request. Trả error code đơn giản, không lộ class definitions, stack traces, filesystem paths, credentials hoặc network addresses.
+Clients do not need your full classpath or internal gadget class names to fix requests. Return simple error codes without leaking class definitions, stack traces, filesystem paths, credentials, or network addresses.
 
-## 25. Ma trận kiểm thử Java serialization theo ranh giới tin cậy
+## 25. Trust-Boundary Testing Matrix for Java Serialization
 
-Một bộ test không nên bắt đầu bằng việc chạy gadget payload thực thi command. Nên xác nhận **các bất biến có thể kiểm tra an toàn**: untrusted stream không được nhận nếu policy cấm, class ngoài allowlist bị từ chối trước callback, graphs vượt ngân sách không đi qua và business action không xảy ra khi message bị reject.
+A test suite should not begin with command-executing gadget payloads. Verify **safely testable invariants**: untrusted streams are rejected if forbidden by policy, out-of-allowlist classes are rejected before callbacks, over-budget graphs do not pass, and business actions do not occur on rejected messages.
 
-| Nhóm | Input/tình huống | Kết quả kỳ vọng |
+| Category | Input/Condition | Expected Result |
 | --- | --- | --- |
-| Valid stream | Một `OrderMessage` nhỏ được server test tạo | Deserialize được theo policy |
-| Empty stream | Mảng bytes rỗng | Reject, không có side effect |
-| Truncated header | Bị cắt trước stream header đầy đủ | Reject với lỗi có kiểm soát |
-| Wrong format | JSON bytes đưa vào Java deserializer | Reject, không fallback tùy ý |
-| Class không được phép | Một class test khác `OrderMessage` | Filter REJECT trước callback |
-| Sai root type | Serialized string/primitive wrapper phù hợp định dạng nhưng không phải DTO root | Reject |
-| Array không được phép | Array test có class không thuộc policy | Reject |
-| Array vượt threshold | Mảng trong lab lớn hơn `maxarray` | Reject trước khi dùng cho nghiệp vụ |
-| Graph depth vượt threshold | Nested graph ngắn trong test có độ sâu vượt policy | Reject |
-| References vượt threshold | Đồ thị nhiều references hơn quota | Reject |
-| Stream bytes vượt threshold | Payload vượt cap nhỏ trong test | Reject trước tạo stream |
-| Dữ liệu String quá dài | `orderId` dài hơn business schema | Reject sau parse hoặc sớm ở format mới |
-| Field sai range | `quantity = -1` hoặc `quantity = 999` | Reject, không cập nhật order |
-| Thiếu field/default value | Stream cũ không có state cần thiết | Validation từ chối hoặc migration có chủ đích |
-| serialVersionUID không khớp | Fixture tạo từ version khác | Lỗi tương thích được phân loại |
-| Trùng phiên bản nhưng sai invariant | Graph hợp lệ về format, field sai policy | Reject, không tin version ID |
-| Class ngoài allowlist trong nested graph | Root hợp lệ, child class lạ | Reject graph, không chỉ check root |
-| Proxy class không thuộc policy | Dynamic proxy test | Reject theo filter behavior |
-| Stream filter bị bỏ quên | Một code path không đăng ký filter | Test fail, không cho unfiltered input |
-| Filter factory kết hợp sai | Per-stream policy vô tình nới global filter | Test fail với class đã được global policy chặn |
-| Bytes do producer chưa xác thực | Message từ queue producer ngoài quyền | Reject trước deserialization nếu policy yêu cầu |
-| Same object khác tenant | DTO hợp lệ trỏ resource tenant khác | Authorization deny |
-| Legacy cache blob | Data từ cache do user input trước đó ảnh hưởng | Cùng policy khi đọc lại |
-| Nén input | Dữ liệu nén có độ phình vượt quota | Chặn trước hoặc trong giải nén |
-| Retry lỗi | Stream reject rồi service retry | Không đổi sang reader ít an toàn hơn |
-| Logging | Stream bị reject | Không log secrets/raw graph, có correlation ID |
-| Upgrade JDK/library | Runtime/cache serializer được nâng version | Security regression tests vẫn pass |
-| Migration sang JSON | Một message mới có schema hợp lệ | Được đọc qua DTO parser, không dùng native fallback |
+| Valid stream | Small `OrderMessage` created by test server | Deserializes per policy |
+| Empty stream | Empty byte array | Reject, zero side effects |
+| Truncated header | Cut off before full stream header | Controlled error rejection |
+| Wrong format | JSON bytes passed to Java deserializer | Reject, no arbitrary fallback |
+| Unpermitted class | Test class other than `OrderMessage` | Filter REJECTS before callback |
+| Wrong root type | Format-valid serialized string/primitive wrapper, not DTO root | Reject |
+| Unpermitted array | Test array of non-policy class | Reject |
+| Array exceeding threshold | Lab array larger than `maxarray` | Reject before business use |
+| Graph depth exceeding threshold | Short test nested graph exceeding policy depth | Reject |
+| References exceeding threshold | Graph with more references than quota | Reject |
+| Stream bytes exceeding threshold | Payload exceeding small test cap | Reject before creating stream |
+| Overlong String data | `orderId` exceeding business schema | Reject post-parse or early in new format |
+| Out-of-range field | `quantity = -1` or `quantity = 999` | Reject, do not update order |
+| Missing field/default value | Legacy stream missing required state | Rejected by validation or deliberate migration |
+| Mismatched `serialVersionUID` | Fixture generated from different version | Classified compatibility error |
+| Matching version, invalid invariant | Format-valid graph, out-of-policy fields | Reject, do not trust version ID |
+| Out-of-allowlist class in nested graph | Valid root, unfamiliar child class | Reject graph; do not check root only |
+| Non-policy proxy class | Dynamic proxy test | Reject per filter behavior |
+| Forgotten stream filter | One code path missing filter registration | Test fails; no unfiltered input allowed |
+| Misconfigured filter factory | Per-stream policy weakens global filter | Test fails on class blocked by global policy |
+| Bytes from unauthenticated producer | Message from unauthorized queue producer | Reject prior to deserialization if required by policy |
+| Same object, different tenant | Valid DTO pointing to another tenant's resource | Authorization denies |
+| Legacy cache blob | Cache data influenced by prior user input | Same policy applied when re-read |
+| Compressed input | Compressed data expanding beyond quota | Blocked before or during decompression |
+| Retry on error | Rejected stream retried by service | Never switches to less safe reader |
+| Logging | Rejected stream | No secrets/raw graph logged, correlation ID present |
+| JDK/library upgrade | Runtime/cache serializer upgraded | Security regression tests continue passing |
+| Migration to JSON | New schema-valid message | Read via DTO parser, no native fallback |
 
-### Ba nhóm kết luận phải tách biệt
+### Three Conclusion Groups Must Stay Separate
 
-**Format safety:** stream có đúng serialization grammar và tương thích class không?
+**Format safety:** does the stream match serialization grammar and class compatibility?
 
-**Class/graph policy:** những classes, arrays, depths, references, bytes có được phép không?
+**Class/graph policy:** are the classes, arrays, depths, references, and bytes permitted?
 
-**Business security:** principal có quyền thao tác trên object, state có hợp lệ và có side effect ngoài dự kiến không?
+**Business security:** does the principal have permission to operate on the object, is state valid, and are there zero unintended side effects?
 
-Một test chỉ trả `InvalidClassException` có thể chứng minh filter reject class trong đường thử, **chưa chứng minh toàn service không có sink khác hoặc mọi loại gadget đã bị vô hiệu**. Việc trả `200` khi đọc DTO đúng cũng không chứng minh authorization.
+A test merely returning `InvalidClassException` proves the filter rejected that class on the tested path, **not that the entire service has no other sinks or that all gadgets are neutralized**. Returning `200` on a valid DTO similarly does not prove authorization.
 
-## 26. JUnit tests: filter phải chặn class khác trước callback
+## 26. JUnit Tests: Filter Must Block Other Classes Before Callbacks
 
-Ví dụ JUnit 5 dưới đây giả sử lớp `LegacyOrderReader` của phần 15 nằm trong cùng package test, để có thể tạo message test và dùng `decode`. Đây là **benign test fixture**, không phải gadget chain dùng để khai thác.
+The JUnit 5 example below assumes `LegacyOrderReader` from section 15 is in the same test package so test messages can be constructed and passed to `decode`. This is a **benign test fixture**, not an exploitation gadget chain.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -981,235 +981,235 @@ final class SerializationPolicyTest {
 }
 ```
 
-### Điều test thực sự chứng minh
+### What the Tests Actually Prove
 
-- Một DTO hợp lệ được phép qua filter **trong đường test**.
-- Một class test không được duyệt bị từ chối, và callback đếm không được chạy.
-- Stream sai type/size không được dùng làm `OrderMessage`.
-- Business rule kiểm tra `quantity` vẫn hoạt động sau deserialization.
+- A valid DTO passes the filter **on the tested path**.
+- An unapproved test class is rejected, and its callback counter never increments.
+- Streams with wrong type/size are not accepted as `OrderMessage`.
+- Business rule validating `quantity` still executes post-deserialization.
 
-### Điều test không chứng minh
+### What the Tests Do Not Prove
 
-- Không chứng minh mọi framework hoặc nested stream của service đang áp cùng filter.
-- Không chứng minh không còn gadget trên toàn classpath.
-- Không kiểm tra network egress, DB authorization hoặc session expiry.
-- Không kiểm tra trực tiếp graph sâu hoặc arrays — các case đó cần fixture riêng với limits nhỏ.
-- Không kiểm tra logging/proxy/cache/queue integration.
+- Do not prove every framework or nested stream in the service applies the same filter.
+- Do not prove zero gadgets remain across the entire classpath.
+- Do not test network egress, DB authorization, or session expiry.
+- Do not directly test deep graphs or arrays — those require dedicated fixtures with small limits.
+- Do not test logging/proxy/cache/queue integration.
 
-**Khi kiểm thử cho dự án thật**, dùng DTO và package thực tế, đúng JUnit/runtime version, và chạy dưới CI có limits. Tránh test với class có side effects phá hoại; một counter hoặc callback ghi vào test spy là đủ để quan sát điều kiện lọc.
+**When testing real projects**, use real DTOs and packages, exact JUnit/runtime versions, and run under CI with limits. Avoid tests with destructive side-effecting classes; a counter or callback writing to a test spy suffices to observe filtering conditions.
 
-## 27. Integration test: nguồn bytes, filter factory và quyền truy cập
+## 27. Integration Testing: Byte Sources, Filter Factories, and Access Permissions
 
-Unit test cho `LegacyOrderReader` không bao phủ trường hợp framework deserialize object trong JMS, RMI hoặc session manager. Cần kiểm tra **đường ứng dụng thực sự sử dụng**, đặc biệt khi có nhiều tầng.
+Unit tests on `LegacyOrderReader` do not cover framework deserialization inside JMS, RMI, or session managers. Test **the actual paths the application uses**, especially across multiple tiers.
 
 ```mermaid
 flowchart TD
     T["Test producer / HTTP client"] --> G["Gateway / broker / cache"]
-    G --> V["Giới hạn bytes + principal"]
-    V --> D["Chọn serializer và ObjectInputFilter"]
-    D --> R["Resolve graph trong sandbox/service"]
+    G --> V["Byte limits + principal"]
+    V --> D["Select serializer and ObjectInputFilter"]
+    D --> R["Resolve graph in sandbox/service"]
     R --> B["Schema + object authorization"]
     B --> S["DB/storage/side effect"]
-    D -.-> N["Rejected class/graph -> không gọi callback"]
-    B -.-> X["Cross-tenant -> không mutation"]
-    S --> O["Logs/metrics và kết quả test"]
+    D -.-> N["Rejected class/graph -> zero callbacks invoked"]
+    B -.-> X["Cross-tenant -> zero mutations"]
+    S --> O["Logs/metrics and test outcome"]
 ```
 
-### Quy trình thực hành trong staging
+### Staging Practice Workflow
 
-1. **Liệt kê consumer**: HTTP endpoint, queue consumer, cache reader, session deserializer, batch migration job.
-2. **Ghi nhận serializer thực tế**: native Java serialization hay JSON/Protobuf; không đoán từ tên file `.bin`.
-3. **Xác định caller authority**: producer identity, broker ACL, network boundary và ai có thể sửa serialized bytes.
-4. **Gửi một allowed DTO fixture** và xác minh business flow hợp lệ.
-5. **Gửi một test class ngoài allowlist** (counter callback vô hại), xác nhận bị từ chối trước callback.
-6. **Dùng fixture bounded** để kiểm tra maxdepth/maxarray/maxrefs/maxbytes hoạt động ở đường transport thực.
-7. **Kiểm tra stream-specific + process filter** khi app có nhiều code paths; đảm bảo filter factory không làm yếu policy.
-8. **Xác minh object authorization** bằng hai principal/tenant test, không có DB mutation khi sai quyền.
-9. **Thử failure path**: stream bị truncate/corrupt, message retry, dead-letter queue và logging không lộ serialized secrets.
-10. **Ghi bằng chứng**: JDK version, dependency versions, class allowlist, filter policy version, resource limits và những đường code chưa kiểm thử.
+1. **List consumers:** HTTP endpoints, queue consumers, cache readers, session deserializers, batch migration jobs.
+2. **Record real serializers:** native Java serialization or JSON/Protobuf; never guess from `.bin` filenames.
+3. **Determine caller authority:** producer identity, broker ACLs, network boundaries, and who can alter serialized bytes.
+4. **Send an allowed DTO fixture** and verify valid business flow.
+5. **Send an out-of-allowlist test class** (harmless callback counter) and confirm rejection before the callback.
+6. **Use bounded fixtures** to verify `maxdepth`/`maxarray`/`maxrefs`/`maxbytes` operate on the real transport path.
+7. **Check stream-specific + process filters** when the app has multiple code paths; ensure filter factories do not weaken policy.
+8. **Verify object authorization** with two test principals/tenants, ensuring zero DB mutations when unauthorized.
+9. **Test failure paths:** truncated/corrupt streams, message retries, dead-letter queues, and logs leaking zero serialized secrets.
+10. **Record evidence:** JDK version, dependency versions, class allowlist, filter policy version, resource limits, and untested paths.
 
-### Đặt message vào dead-letter queue cũng cần chính sách
+### Placing Messages into a Dead-Letter Queue Also Needs Policy
 
-Nếu một consumer reject message, framework có thể retry liên tục hoặc gửi raw bytes sang **dead-letter queue (DLQ)**. DLQ không nên tự động được một service quyền cao khác deserialize mà không filter. Hãy giới hạn quyền truy cập, thời gian lưu và dữ liệu nhạy cảm; khi vận hành cần xem một message bị chặn, ưu tiên **metadata/diagnostic đã sanitize**, không mở serialized object qua công cụ desktop tùy ý.
+If a consumer rejects a message, the framework may retry repeatedly or route raw bytes to a **dead-letter queue (DLQ)**. A DLQ must not be automatically deserialized unfiltered by another high-privilege service. Restrict access permissions, retention, and sensitive data; when operators inspect a blocked message, prefer **sanitized metadata/diagnostics** rather than opening serialized objects in arbitrary desktop tools.
 
-### Không dùng production để thử payload gây DoS
+### Never Use Production to Test DoS Payloads
 
-Để kiểm tra giới hạn graph, dùng kích thước nhỏ trong môi trường isolated/staging, đặt timeouts và resource caps. Không tạo stream cực lớn hoặc thử gadget chain thực thi lệnh chỉ để “chứng minh” filter được bật. Mục tiêu là **chứng minh invariant không vượt policy**, không gây gián đoạn dịch vụ.
+To test graph limits, use small sizes in isolated/staging environments with timeouts and resource caps. Never build giant streams or run command-executing gadget chains just to "prove" filters are enabled. The goal is **proving invariants stay within policy**, not disrupting service.
 
-## 28. Các hiểu lầm phổ biến cần loại bỏ
+## 28. Common Misconceptions to Eliminate
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “`readObject` chỉ parse bytes, không thực thi logic.” | Native deserialization có thể gọi callbacks/construct graph với class behavior |
-| “Chỉ lớp implement Serializable mới có quyền thực thi mọi code.” | Rủi ro còn liên quan native object graph, resolve/proxy, callbacks và lớp phụ thuộc; phải xem từng cơ chế |
-| “Ép kiểu sau `readObject` sẽ chặn exploit.” | Side effects có thể xảy ra **trước khi cast** |
-| “Stream có `AC ED 00 05` nên đáng tin.” | Header chỉ liên quan format, không xác minh nguồn |
-| “`serialVersionUID` là chữ ký bảo mật.” | Nó là version compatibility identifier, không phải cryptographic authentication |
-| “Base64 đã mã hóa an toàn.” | Base64 chỉ là encoding |
-| “Dữ liệu từ Redis/DB nội bộ không còn untrusted.” | Storage không nâng trust của dữ liệu ban đầu |
-| “TLS là đủ để nhận bất kỳ object graph.” | Authenticated producer vẫn có thể gửi graph ngoài policy |
-| “Chặn một gadget class được biết là xong.” | Classpath và gadget surface thay đổi; ưu tiên deny native input hoặc allowlist |
-| “Allowlist package `com.example.**` luôn an toàn.” | Package rộng có thể chứa classes có callback/side effects không dự kiến |
-| “`ObjectInputFilter` kiểm tra mọi string field.” | Filter callbacks có semantics/coverage cụ thể; cần business schema validation |
-| “`ObjectInputFilter` tự xác minh tenant.” | Không; authorization là trách nhiệm nghiệp vụ |
-| “`UNDECIDED` nghĩa là reject.” | Cần xem composition/factory; đừng giả định |
-| “Có filter rồi không cần size limits.” | Cần chặn request bytes trước khi cấp phát và giải nén |
-| “Chuyển sang JSON là giải quyết mọi lỗ hổng.” | JSON polymorphic typing, coercion, mass assignment và side effects vẫn cần kiểm soát |
-| “Migration job có quyền admin nên có thể đọc mọi legacy blob.” | Job cũng là deserialization sink; cần filter, isolation, quotas và provenance |
-| “Không có CVE là không có rủi ro.” | Code path và policy vẫn có thể chứa lỗi riêng |
+| "`readObject` only parses bytes and executes no logic." | Native deserialization can invoke callbacks/construct graphs with class behaviors |
+| "Only classes implementing Serializable can execute any code." | Risks also involve native object graphs, resolve/proxy, callbacks, and dependent classes; examine each mechanism |
+| "Casting after `readObject` stops exploits." | Side effects can happen **before casting** |
+| "Streams with `AC ED 00 05` are trustworthy." | Header indicates format only, not source authentication |
+| "`serialVersionUID` is a security signature." | It is a version compatibility identifier, not cryptographic authentication |
+| "Base64 is secure encryption." | Base64 is merely encoding |
+| "Data from internal Redis/DB is no longer untrusted." | Storage does not elevate initial data trust |
+| "TLS is enough to accept any object graph." | Authenticated producers can still send out-of-policy graphs |
+| "Blocking one known gadget class finishes the fix." | Classpath and gadget surface shift; prefer denying native input or strict allowlists |
+| "Package allowlist `com.example.**` is always safe." | Broad packages can contain classes with unexpected callbacks/side effects |
+| "`ObjectInputFilter` validates all string fields." | Filter callbacks have specific semantics/coverage; business schema validation is still needed |
+| "`ObjectInputFilter` verifies tenant ownership." | No; authorization is a business responsibility |
+| "`UNDECIDED` means reject." | Inspect composition/factories; never assume |
+| "Having a filter eliminates the need for size limits." | Block request bytes before allocation and decompression |
+| "Switching to JSON fixes all vulnerabilities." | JSON polymorphic typing, coercion, mass assignment, and side effects still need control |
+| "Migration jobs have admin privileges so they can read all legacy blobs." | Jobs are also deserialization sinks; require filters, isolation, quotas, and provenance |
+| "No CVE means no risk." | Code paths and policies can still hold distinct flaws |
 
-## 29. Tình huống tự đánh giá
+## 29. Self-Assessment Scenarios
 
-### Tình huống A — API nhận bytes Base64 rồi readObject
+### Scenario A — API receives Base64 bytes then calls `readObject`
 
-Một endpoint nhận JSON chứa `payloadBase64`, decode thành bytes và gọi `ObjectInputStream.readObject`, sau đó cast về `OrderMessage`.
+An endpoint receives JSON containing `payloadBase64`, decodes to bytes, calls `ObjectInputStream.readObject`, then casts to `OrderMessage`.
 
-**Phân tích:** Base64 không xác thực nguồn hoặc làm object stream an toàn; cast xảy ra sau khi graph đã được đọc. Thiết kế ưu tiên là nhận JSON DTO có schema cố định. Nếu là legacy bất khả kháng, giới hạn bytes trước decode, xác minh provenance, filter graph và cô lập logic; vẫn áp authorization.
+**Analysis:** Base64 neither authenticates the source nor makes object streams safe; casting runs after the graph has been read. The preferred design is accepting a fixed-schema JSON DTO. If legacy is unavoidable, limit bytes prior to decoding, verify provenance, filter graphs, and isolate logic; still enforce authorization.
 
-### Tình huống B — Producer và consumer cùng nằm trong private network
+### Scenario B — Producer and consumer sit inside a private network
 
-Một service producer có quyền ghi queue chứa `ObjectMessage`. Consumer có quyền database rộng và đọc object tự do, vì “chỉ nội bộ”.
+A producer service can write `ObjectMessage` to a queue. The consumer holds broad DB privileges and reads objects freely because it is "internal only."
 
-**Phân tích:** Private network không chứng minh producer bytes đáng tin, đặc biệt khi producer xử lý dữ liệu từ client hoặc có thể bị chiếm quyền. Dùng schema-based message hoặc class filter, broker ACL, mTLS/identity, service least privilege và quota.
+**Analysis:** Private networks do not prove producer bytes are trusted, especially when producers handle client data or can be compromised. Use schema-based messages or class filters, broker ACLs, mTLS/identity, service least privilege, and quotas.
 
-### Tình huống C — serialVersionUID đã đổi để “vá lỗ hổng”
+### Scenario C — `serialVersionUID` changed to "patch the vulnerability"
 
-Developer tăng `serialVersionUID` và kết luận các stream nguy hiểm trước đó không đọc được.
+A developer increments `serialVersionUID` and concludes older dangerous streams can no longer be read.
 
-**Phân tích:** Đây không phải cơ chế bảo mật. Nó có thể làm hỏng compatibility với dữ liệu cũ, không ngăn stream có class descriptors/version phù hợp hoặc các sinks khác. Sửa ranh giới untrusted deserialization, class filters và classpath, không chỉ đổi version number.
+**Analysis:** Not a security mechanism. It may break compatibility with old data without blocking streams carrying matching class descriptors/versions or other sinks. Fix the untrusted deserialization boundary, class filters, and classpath rather than merely bumping a version number.
 
-### Tình huống D — Filter dùng package wildcard
+### Scenario D — Filter uses a package wildcard
 
-Ứng dụng cho phép `com.company.**` vì muốn ít phải cập nhật cấu hình. Trong package đó có một class có custom `readObject` làm network I/O.
+The application permits `com.company.**` to avoid frequent config updates. One class in that package has a custom `readObject` doing network I/O.
 
-**Phân tích:** Filter cho package quá rộng có thể cho những classes không cần thiết. Chuyển sang tập class cụ thể đã review, hạn chế graph và sửa side effects trong callback; tốt nhất dùng DTO parser thay native stream cho nguồn ngoài.
+**Analysis:** Overly broad package filters admit unnecessary classes. Switch to a reviewed concrete class set, bound graphs, and remove callback side effects; best is using DTO parsers instead of native streams for external sources.
 
-### Tình huống E — Filter trả UNDECIDED cho class lạ
+### Scenario E — Filter returns `UNDECIDED` for unfamiliar classes
 
-Custom filter kiểm tra `maxdepth` nhưng với class không thuộc allowlist trả `UNDECIDED`, và không có final deny policy.
+A custom filter checks `maxdepth` yet returns `UNDECIDED` for non-allowlisted classes, with no final deny policy.
 
-**Phân tích:** `UNDECIDED` không chắc bị từ chối. Phải kiểm tra composition/factory và test class lạ thực sự bị reject. Trong allowlist hẹp, trả `REJECTED` cho class không thuộc tập nếu phù hợp với cơ chế filter đang dùng.
+**Analysis:** `UNDECIDED` is not guaranteed rejection. Inspect composition/factories and test that unfamiliar classes are actually rejected. In a narrow allowlist, return `REJECTED` for out-of-set classes per the filter mechanism in use.
 
-### Tình huống F — Cập nhật dependencies mà không sửa deserializer
+### Scenario F — Updating dependencies without touching the deserializer
 
-Sau nâng cấp một thư viện transitive, classpath có thêm types phức tạp. Endpoint `readObject` vẫn như cũ, team không chạy security tests.
+After upgrading a transitive library, the classpath gains complex types. The `readObject` endpoint stays unchanged, and the team skips security tests.
 
-**Phân tích:** Gadget surface có thể đổi theo classpath. Dependency review và regression tests về filter/graph phải chạy khi update. Nhưng sự có mặt của thư viện cũng **không tự chứng minh** có một exploit reachable; cần kiểm tra source-to-sink.
+**Analysis:** The gadget surface can shift with the classpath. Dependency reviews and filter/graph regression tests must run on updates. Still, a library's mere presence **does not prove** a reachable exploit; check source-to-sink paths.
 
-### Tình huống G — JSON request cho client chọn @class
+### Scenario G — JSON request lets clients choose `@class`
 
-Ứng dụng đã ngừng `ObjectInputStream` nhưng bật cơ chế polymorphic mapping cho user tự gửi class name bất kỳ.
+The application retired `ObjectInputStream` yet enabled polymorphic mapping allowing users to send arbitrary class names.
 
-**Phân tích:** Mục tiêu giảm native class-graph control chưa đạt nếu JSON vẫn cho user chọn arbitrary types. Dùng target DTO cố định, subtype allowlist rõ và tránh default typing rộng.
+**Analysis:** The goal of reducing native class-graph control is unmet if JSON still lets users select arbitrary types. Use fixed target DTOs, explicit subtype allowlists, and avoid broad default typing.
 
-### Tình huống H — Legacy import được chạy với quyền admin
+### Scenario H — Legacy import runs with admin privileges
 
-Một batch job nhập các `.ser` file được lưu nhiều năm trước và đọc chúng trong process có quyền đọc toàn bộ database.
+A batch job imports `.ser` files saved years ago and reads them in a process with read access to the entire database.
 
-**Phân tích:** Storage/mốc thời gian không làm stream đáng tin. Di chuyển vào worker cô lập có class filter, quotas và quyền tối thiểu; chuyển sang format mới sau khi validate, và audit những kết quả bị reject.
+**Analysis:** Storage and age do not make streams trustworthy. Move into an isolated worker with class filters, quotas, and least privilege; convert to a new format after validation and audit rejected entries.
 
-### Tình huống I — Root type đúng nhưng tenant sai
+### Scenario I — Valid root type yet wrong tenant
 
-Message deserialize thành công thành `OrderMessage` và có `quantity = 2` hợp lệ; `orderId` lại thuộc tenant khác.
+A message successfully deserializes to `OrderMessage` with valid `quantity = 2`; `orderId` belongs to another tenant.
 
-**Phân tích:** Đây là **object authorization failure**, không phải bằng chứng filter thất bại. Filter giữ graph theo policy, còn service phải kiểm tra principal/resource/tenant trước khi update.
+**Analysis:** This is an **object authorization failure**, not filter failure. The filter kept the graph within policy, while the service must verify principal/resource/tenant before updating.
 
-### Tình huống J — ObjectInputFilter được bật ở một test nhưng không ở cache
+### Scenario J — `ObjectInputFilter` enabled in one test yet missing in cache
 
-API trực tiếp có per-stream filter, còn cache serializer của framework dùng `ObjectInputStream` nội bộ không qua cùng cấu hình.
+Direct APIs use a per-stream filter, while the framework's cache serializer uses `ObjectInputStream` internally without the same configuration.
 
-**Phân tích:** Review chỉ một code path là chưa đủ. Kiểm tra mọi sink, process/global factory và framework integration; nếu không thể kiểm soát, thay serializer hoặc cô lập component.
+**Analysis:** Reviewing just one code path is insufficient. Inspect all sinks, process/global factories, and framework integrations; if uncontrollable, swap serializers or isolate components.
 
-## 30. Những điều kiện biên dễ bị bỏ sót
+## 30. Edge Cases Commonly Overlooked
 
-### Root class đúng không bảo đảm nested graph đúng
+### Valid Root Class Does Not Guarantee Valid Nested Graph
 
-Một `OrderMessage` có thể chứa một field là `Object` hoặc collection của các objects khác khi ứng dụng thay đổi DTO. Nếu filter chỉ nhìn **root type** sau khi `readObject`, nested objects vẫn được khôi phục trước khi check root thành công. Cần test **tập classes của toàn graph**, kể cả classes được thêm khi sửa DTO hoặc cập nhật dependencies.
+An `OrderMessage` may gain an `Object` field or a collection of other objects as DTOs evolve. If checks only examine **root type** after `readObject`, nested objects are already restored before the root check runs. Test **the classes across the entire graph**, including classes added during DTO edits or dependency upgrades.
 
-### Arrays và collections cần policy riêng
+### Arrays and Collections Need Explicit Policies
 
-Một class DTO có `List<LineItem>` sẽ liên quan đến implementation classes của collection trong stream. Không chỉ cho `LineItem` rồi giả định mọi object trong graph là `LineItem`. Nếu bắt buộc dùng native serialization, cần xem xét **collection classes, array types, element types và size limits**, tránh allowlist toàn bộ `java.*` chỉ để làm cho stream chạy.
+A DTO containing `List<LineItem>` involves collection implementation classes in the stream. Do not allowlist only `LineItem` and assume all graph objects are `LineItem`. When native serialization is mandatory, account for **collection classes, array types, element types, and size limits**, avoiding allowlisting all of `java.*` just to make streams pass.
 
-### Dynamic proxy và interface không phải class list đơn giản
+### Dynamic Proxies and Interfaces Are Not Simple Class Lists
 
-Một proxy object có thể mang interfaces, invocation handler và graph phụ thuộc. Nếu ứng dụng không cần proxy objects trong serialized messages, nên **không cho chúng đi qua**. Nếu một legacy integration cần proxy hợp lệ, phải review đầy đủ class graph và filter factory behavior; không suy rằng “interface đã được allow” tương đương handler cũng an toàn.
+A proxy object carries interfaces, an invocation handler, and a dependent graph. If the application does not need proxy objects in serialized messages, **block them**. If a legacy integration requires valid proxies, thoroughly review the class graph and filter factory behavior; never assume "the interface is allowed" means the handler is safe.
 
-### Object identity và shared references
+### Object Identity and Shared References
 
-Java serialization có thể phục hồi references dùng chung hoặc vòng tham chiếu. Business code không nên mặc định rằng một graph luôn là tree không có aliasing, trừ khi định dạng/schema đảm bảo. Với domain objects có quyền, việc hai fields tham chiếu cùng instance có thể ảnh hưởng cập nhật state nếu service xử lý object trực tiếp; ưu tiên **copy DTO values vào domain model do server quản lý** thay vì gắn graph deserialize làm entity chính thức.
+Java serialization can restore shared or cyclic references. Business code must not assume a graph is always an alias-free tree unless guaranteed by format/schema. For privileged domain objects, two fields pointing to the same instance can affect state updates if processed directly; prefer **copying DTO values into server-managed domain models** rather than using the deserialized graph directly as an entity.
 
-### Validation chạy trong readObject chưa giải quyết nested callback
+### Validation Inside `readObject` Does Not Solve Nested Callbacks
 
-Một class có `readObject` kiểm tra quantity và reject không hợp lệ, nhưng các nested objects có thể đã được khôi phục trong `defaultReadObject()`. Vì vậy validation callback hữu ích cho **object invariant**, không thay **pre-graph class filtering** hoặc quyết định không nhận stream.
+A class whose `readObject` checks `quantity` and rejects invalid values may still have nested objects restored during `defaultReadObject()`. Validation callbacks are therefore useful for **object invariants**, not substitutes for **pre-graph class filtering** or deciding against native streams.
 
-### Serialize ngược lại cũng cần review
+### Reverse Serialization Also Needs Review
 
-`ObjectOutputStream.writeObject` có thể gọi `writeObject` hoặc `writeReplace`, và graph có thể chứa secrets hoặc references ngoài ý định. Dù trọng tâm rủi ro code execution thường là **deserialization**, một luồng output cũng cần giới hạn những fields được serialize, nơi lưu bytes và vòng đời retention.
+`ObjectOutputStream.writeObject` can invoke `writeObject` or `writeReplace`, and graphs may carry secrets or unintended references. While code-execution risks center on **deserialization**, output flows must also restrict serialized fields, storage locations, and retention lifecycles.
 
-### Không dùng một stream hai lần sau lỗi
+### Never Reuse a Stream Twice After an Error
 
-Sau `ObjectInputStream` lỗi do format/class/filter, stream có thể ở trạng thái không phù hợp cho tiếp tục đọc. Không thử `readObject` tiếp hoặc chuyển sang một parser lỏng hơn. Đóng stream, đưa message sang error/DLQ handling có policy và tránh reprocess vô hạn.
+Once `ObjectInputStream` errors on format/class/filter checks, the stream may be in an inconsistent state for further reading. Never call `readObject` again or fall back to a looser parser. Close the stream, route the message to policy-driven error/DLQ handling, and prevent infinite reprocessing.
 
-## 31. Checklist triển khai và code review
+## 31. Implementation and Code Review Checklist
 
-### Xác định phạm vi và nguồn
+### Scope and Source Identification
 
-1. Có lập danh sách **mọi** `ObjectInputStream`, `readObject`, `readUnshared`, `ObjectMessage`, RMI/JMX/session/cache serializers và legacy import paths chưa?
-2. Đã biết **ai có thể tạo/sửa bytes** trước mỗi sink, kể cả dữ liệu từ DB, cache, queue hoặc file export chưa?
-3. Có khả năng **bỏ native Java serialization** cho các endpoints nhận dữ liệu từ client, bằng DTO/schema-based format không?
-4. Native deserialization có được xem là boundary rủi ro cao ngay cả khi classpath “toàn thư viện nội bộ” không?
-5. Có phân biệt **format detection** với authentication/integrity của nguồn bytes không?
-6. Đã ghi rõ runtime/JDK, framework, serializer versions và những đường đi qua proxy/queue chưa?
+1. Are **all** `ObjectInputStream`, `readObject`, `readUnshared`, `ObjectMessage`, RMI/JMX/session/cache serializers, and legacy import paths inventoried?
+2. Is it known **who can create/modify bytes** before each sink, including data from DBs, caches, queues, or file exports?
+3. Is it possible to **drop native Java serialization** on client-facing endpoints in favor of DTO/schema-based formats?
+4. Is native deserialization treated as a high-risk boundary even when the classpath holds "only internal libraries"?
+5. Is **format detection** clearly separated from byte-source authentication/integrity?
+6. Are runtime/JDK, framework, serializer versions, and paths across proxies/queues documented?
 
-### Lọc và tài nguyên
+### Filtering and Resources
 
-7. Mỗi native deserialization sink có `ObjectInputFilter`/framework class filter **hiệu lực thực tế** không?
-8. Filter có dùng **allowlist hẹp** các classes được review, không phải denylist vài gadgets đã biết không?
-9. Những classes được phép có callback `readObject`/`readResolve`/`readExternal` hoặc side effects cần kiểm soát không?
-10. Classes ngoài allowlist có thực sự bị **REJECTED**, không chỉ để `UNDECIDED` mà không có final deny không?
-11. Có xác minh pattern filter đúng syntax, class names và order, tránh package wildcard quá rộng không?
-12. Có giới hạn **depth, refs, arrays, stream bytes**, và input body/decompressed bytes từ **trước** khi cấp phát không?
-13. Có kiểm tra **nested objects**, dynamic proxies, arrays, collection implementations, references và object graph cycles không?
-14. Global filter và per-stream filters có được kết hợp đúng qua **filter factory** ở JDK/runtime đang chạy không?
-15. Có một owner rõ ràng cho filter configuration, versioning và thay đổi khi cập nhật classpath không?
-16. Callback hoặc parser bị lỗi có **fail closed**, không fallback sang unfiltered reader không?
+7. Does every native deserialization sink have an **actually effective** `ObjectInputFilter`/framework class filter?
+8. Does the filter use a **narrow allowlist** of reviewed classes rather than a denylist of a few known gadgets?
+9. Do permitted classes contain `readObject`/`readResolve`/`readExternal` callbacks or side effects needing control?
+10. Are out-of-allowlist classes genuinely **REJECTED**, rather than left `UNDECIDED` without a final deny?
+11. Are pattern filter syntax, class names, and ordering verified, avoiding overly broad package wildcards?
+12. Are **depth, refs, arrays, stream bytes**, and input body/decompressed bytes bounded **before** allocation?
+13. Are **nested objects**, dynamic proxies, arrays, collection implementations, references, and object-graph cycles checked?
+14. Are global filters and per-stream filters properly combined via a **filter factory** on the deployed JDK/runtime?
+15. Is there clear ownership for filter configurations, versioning, and updates when the classpath changes?
+16. Do callback or parser errors **fail closed**, with zero fallback to unfiltered readers?
 
-### Dữ liệu và phân quyền
+### Data and Authorization
 
-17. Có validate DTO/root type, field types, lengths, ranges, enum values, collection sizes và object invariants không?
-18. Có hiểu rằng **String/primitive field values không được ObjectInputFilter kiểm tra như một schema validator** không?
-19. Sau parse có xác minh **principal, action, resource, tenant và trạng thái** trước side effects không?
-20. Có tránh truyền graph được deserialize trực tiếp làm domain entity hoặc service object có quyền cao không?
-21. Có tách việc **chấp nhận dữ liệu** khỏi việc gọi lệnh, query, template, filesystem hoặc network sink không?
-22. Có tránh Jackson default typing/polymorphic class selection rộng nếu chuyển sang JSON không?
-23. Có tránh mass assignment các trường `role`, `isAdmin`, `ownerId`, `price`, `status` không?
+17. Are DTO/root types, field types, lengths, ranges, enum values, collection sizes, and object invariants validated?
+18. Is it understood that **String/primitive field values are not checked by `ObjectInputFilter` like a schema validator**?
+19. Post-parse, are **principal, action, resource, tenant, and state** verified prior to side effects?
+20. Is passing deserialized graphs directly as domain entities or high-privilege service objects avoided?
+21. Is **accepting data** separated from invoking command, query, template, filesystem, or network sinks?
+22. Are broad Jackson default typing/polymorphic class selections avoided if migrating to JSON?
+23. Is mass assignment of `role`, `isAdmin`, `ownerId`, `price`, `status` prevented?
 
-### Deployment, vận hành và kiểm thử
+### Deployment, Operations, and Testing
 
-24. Process đọc legacy streams có **least privilege**, network egress và filesystem access chỉ trong phạm vi cần thiết không?
-25. Có quota concurrency, timeouts, memory/CPU budgets và rate limiting để giảm DoS không?
-26. Queue/cache/session provider có class-filter, ACL và serializer policy nhất quán với service không?
-27. DLQ/retry/backup/migration jobs có tránh đọc raw stream bằng tool quyền cao không?
-28. Logs có tránh raw serialized bytes, credentials, session state và classpath internals không?
-29. Error responses có mã ổn định, không tiết lộ stack traces hoặc implementation details không?
-30. Unit tests có **allowed DTO**, wrong root type, class ngoài allowlist, callback counter, invalid fields, stream size và corrupt stream không?
-31. Integration tests có xác minh đúng **serializer được framework chọn** và filter factory trong production topology không?
-32. Các negative tests có kiểm tra **không có DB write, filesystem/network side effect hoặc cross-tenant mutation** không?
-33. Khi upgrade JDK, dependencies, class definitions và serializer config, có chạy regression suite về class/graph policy không?
-34. Nếu vẫn còn legacy format, có **kế hoạch migration và tiêu chí ngừng dùng ObjectInputStream** không?
-35. Báo cáo review có phân biệt **“có sink”**, **“attacker kiểm soát bytes”**, **“graph đi qua filter”** và **“tác động đã được chứng minh”** không?
+24. Do processes reading legacy streams run with **least privilege**, with network egress and filesystem access restricted to necessities?
+25. Are concurrency quotas, timeouts, memory/CPU budgets, and rate limits enforced against DoS?
+26. Do queue/cache/session providers enforce class filters, ACLs, and serializer policies consistent with the service?
+27. Do DLQ/retry/backup/migration jobs avoid reading raw streams with high-privilege tools?
+28. Do logs exclude raw serialized bytes, credentials, session state, and classpath internals?
+29. Do error responses return stable codes without disclosing stack traces or implementation details?
+30. Do unit tests cover **allowed DTOs**, wrong root types, out-of-allowlist classes, callback counters, invalid fields, stream sizes, and corrupt streams?
+31. Do integration tests verify the exact **serializer chosen by the framework** and filter factory in production topology?
+32. Do negative tests verify **zero DB writes, filesystem/network side effects, or cross-tenant mutations**?
+33. When upgrading JDK, dependencies, class definitions, and serializer configs, are class/graph policy regression suites run?
+34. If legacy formats remain, is there a **migration plan and sunset criteria for `ObjectInputStream`**?
+35. Do review reports distinguish **"sink exists,"** **"attacker controls bytes,"** **"graph passes filter,"** and **"proven impact"**?
 
-## 32. Tổng kết
+## 32. Summary
 
-**Java serialization là cơ chế lưu/khôi phục object graph chứ không chỉ parse dữ liệu thuần.** Khi `ObjectInputStream` đọc stream, runtime có thể resolve classes, tạo object, khôi phục references và kích hoạt callbacks. Nếu bytes xuất phát từ nguồn chưa tin cậy, những hành vi này có thể vượt qua giả định rằng input chỉ là data và dẫn tới gadget chains, DoS hoặc state không hợp lệ.
+**Java serialization is a mechanism for storing/restoring object graphs, not merely parsing plain data.** When `ObjectInputStream` reads a stream, the runtime can resolve classes, instantiate objects, restore references, and trigger callbacks. When bytes originate from untrusted sources, these behaviors can violate the assumption that input is merely data, leading to gadget chains, DoS, or invalid state.
 
-Thiết kế phòng vệ ưu tiên theo thứ tự:
+Prioritize defenses in order:
 
-1. **Không nhận native Java object streams từ client/nguồn không tin cậy** nếu có thể dùng DTO với format/schema rõ ràng.
-2. Nếu chưa thể bỏ native serialization, **giới hạn nguồn gửi** và tách đường import/legacy trong môi trường có quyền tối thiểu.
-3. **Lọc class graph bằng ObjectInputFilter**, JEP 290/JEP 415 khi JDK hỗ trợ; dùng allowlist hẹp và budgets cho depth/references/arrays/bytes.
-4. **Validate business data sau parse**, không coi filter/class cast/serialVersionUID là chứng cứ object có quyền hợp lệ.
-5. **Kiểm tra authorization ở nơi thực hiện side effect**, kể cả file, order, tenant, workflow và service-to-service calls.
-6. **Giữ phòng vệ xuyên pipeline:** ingress limits, broker/cache/session serializers, migration/DLQ, logging, dependency upgrades và regression tests.
+1. **Avoid accepting native Java object streams from clients/untrusted sources** whenever DTOs with explicit formats/schemas can be used.
+2. When native serialization cannot yet be removed, **restrict senders** and isolate import/legacy paths in minimal-privilege environments.
+3. **Filter class graphs with `ObjectInputFilter`**, JEP 290/JEP 415 where JDK-supported; use narrow allowlists and budgets for depth/references/arrays/bytes.
+4. **Validate business data post-parse**, never treating filters, class casts, or `serialVersionUID` as proof of valid object authorization.
+5. **Enforce authorization where side effects happen**, across files, orders, tenants, workflows, and service-to-service calls.
+6. **Maintain defenses across the pipeline:** ingress limits, broker/cache/session serializers, migration/DLQ, logging, dependency upgrades, and regression tests.
 
-**Ghi nhớ:** *Trong Java deserialization, một stream có thể được hiểu như yêu cầu khôi phục một hệ đối tượng với hành vi của lớp, không phải chỉ một bản ghi dữ liệu.* Vì vậy bảo mật phải bắt đầu **trước `readObject`**, tiếp tục trong **class/graph filtering**, rồi hoàn tất bằng **schema validation, authorization và interpreter-safe APIs**. Một stream parse thành công hoặc một class version khớp không đủ chứng minh an toàn.
+**Key takeaway:** *In Java deserialization, a stream can be interpreted as an instruction to restore a system of objects with class behaviors, not just a data record.* Security must therefore begin **before `readObject`**, continue through **class/graph filtering**, and finish with **schema validation, authorization, and interpreter-safe APIs**. A successfully parsed stream or matching class version never suffices to prove safety.

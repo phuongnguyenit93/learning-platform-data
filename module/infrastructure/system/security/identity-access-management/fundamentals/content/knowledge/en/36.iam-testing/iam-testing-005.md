@@ -1,199 +1,199 @@
-# Object-level authorization test
+# Object-Level Authorization Test
 
-## 1. Kiểm thử quyền trên từng đối tượng nhằm phát hiện điều gì?
+## 1. What Does Object-Level Authorization Testing Detect?
 
-**Object-level authorization test** kiểm tra rằng một chủ thể chỉ được thực hiện những hành động được phép đối với đúng đối tượng tài nguyên trong đúng ngữ cảnh. Đối tượng có thể là tài liệu, đơn hàng, khóa học, bản ghi thanh toán hoặc một tệp đính kèm cụ thể.
+An **object-level authorization test** verifies that a subject can perform only permitted actions on the exact target resource object within the proper context. An object could be a specific document, order, course, payment record, or attachment.
 
-Authentication cho biết request có danh tính được kiểm chứng hay không. Quyền gọi một chức năng cho biết chủ thể có được sử dụng loại thao tác đó hay không. Cả hai vẫn chưa trả lời đầy đủ câu hỏi: **người này có được thực hiện thao tác này trên bản ghi này không?**
+Authentication establishes whether a request has a verified identity. Functional permission indicates whether the subject is allowed to invoke that type of operation. Neither fully answers the question: **is this subject allowed to perform this operation on this specific record?**
 
-Ví dụ, Alice và Bob đều có role `member` và đều được gọi chức năng đọc tài liệu. Alice có thể đọc tài liệu riêng của mình, nhưng không được đọc tài liệu riêng của Bob nếu không có quan hệ chia sẻ hoặc quyền khác theo chính sách.
+For example, Alice and Bob both have the `member` role and can invoke the read-document function. Alice can read her own private document, but must not read Bob's private document without a sharing relationship or other policy-granted permission.
 
-Một lỗi ở lớp này có thể khiến người đã đăng nhập truy cập hoặc sửa đối tượng ngoài phạm vi của mình. ID khó đoán, giao diện ẩn nút hoặc gateway đã kiểm tra token không thay thế được việc thực thi quyền trên đối tượng tại backend.
+A bug at this layer allows an authenticated user to access or modify out-of-scope objects. Hard-to-guess IDs, hidden UI buttons, or a gateway validating tokens cannot substitute for backend object-level permission enforcement.
 
-Mục tiêu kiểm thử không phải từ chối mọi đối tượng “không phải của tôi”. Hệ thống có thể có chia sẻ, phân công, quản trị có phạm vi hoặc tài nguyên công khai. Kết quả phải dựa trên chính sách đã xác định, không dựa vào một giả định sở hữu quá đơn giản.
+The test goal is not to reject every object that is "not mine." Systems may involve sharing, assignment, scoped administration, or public resources. Outcomes must rest on the defined policy rather than an overly simplistic ownership assumption.
 
-## 2. Xác định chính sách làm nguồn kỳ vọng độc lập
+## 2. Defining Policy as an Independent Source of Expectations
 
-Một quyết định authorization có thể phụ thuộc:
+An authorization decision can depend on:
 
 ```text
-chủ thể đã được kiểm chứng
-+ hành động được yêu cầu
-+ đối tượng tài nguyên thực tế
-+ quan hệ chủ thể - đối tượng
-+ tenant và ngữ cảnh liên quan
-+ policy và trạng thái đủ mới
--> cho phép / từ chối theo hợp đồng
+verified subject
++ requested action
++ actual resource object
++ subject-object relationship
++ tenant and relevant context
++ sufficiently fresh policy and state
+-> allow / deny per contract
 ```
 
-Trước khi viết test, cần mô tả những quy tắc đó bằng ví dụ nghiệp vụ rõ ràng. Nếu kỳ vọng của test chỉ gọi lại chính hàm authorization đang được kiểm thử, hai bên có thể cùng sai và test vẫn pass.
+Before writing tests, express those rules using clear business examples. If test expectations simply invoke the same authorization function under test, both can share the same bug while tests still pass.
 
-Một policy minh họa cho tài liệu riêng trong bài này:
+An illustrative policy for private documents in this lesson:
 
-- Chủ sở hữu được đọc, sửa nội dung và xóa tài liệu của mình trong tenant tương ứng.
-- Người được chia sẻ quyền đọc chỉ được đọc đúng tài liệu đã chia sẻ.
-- Người có role `auditor` được đọc tài liệu trong tenant của mình theo phạm vi đã cấp, không được sửa hoặc xóa.
-- Thành viên thông thường không có quyền trên tài liệu riêng của người khác khi không có quan hệ phù hợp.
-- Không có quyền truy cập chéo tenant trong mô hình minh họa này.
+- Owners can read, edit content, and delete their own documents in their corresponding tenant.
+- Users granted read-only sharing can read only the specifically shared document.
+- Users with the `auditor` role can read documents within their tenant per granted scope, but cannot edit or delete them.
+- Regular members have no rights on others' private documents without an appropriate relationship.
+- No cross-tenant access is permitted in this illustrative model.
 
-Đây là chính sách phục vụ bài học. Một hệ thống thực tế cần thay bằng hợp đồng quyền của nó, bao gồm các ngoại lệ hợp lệ nếu có.
+This policy is for lesson purposes. A real system must substitute its own permission contract, including legitimate exceptions if any.
 
-Kiểm thử field-level authorization, chẳng hạn ai được sửa trường `ownerId`, có liên quan nhưng không đồng nghĩa object-level authorization. Cần biết lỗi đang nằm ở quyền trên đối tượng hay ở quyền trên từng trường của một đối tượng được phép truy cập.
+Testing field-level authorization—such as who can edit the `ownerId` field—is related but not synonymous with object-level authorization. You need to know whether a bug lies in access to the object itself or permissions on individual fields of an accessible object.
 
-## 3. Dựng fixture đủ để phân biệt các ranh giới
+## 3. Building Fixtures Capable of Distinguishing Boundaries
 
-Dùng dữ liệu tổng hợp trong môi trường kiểm thử được phép, với những chủ thể và tài nguyên có quan hệ rõ ràng.
+Use synthetic data within an authorized test environment, with subjects and resources having explicit relationships.
 
-| Chủ thể | Tenant | Vai trò và quan hệ trong fixture |
+| Subject | Tenant | Role and Relationship in Fixture |
 |---|---|---|
-| Alice | A | Thành viên; sở hữu tài liệu A1 |
-| Bob | A | Thành viên; sở hữu tài liệu A2 |
-| Reader-A | A | Được chia sẻ quyền đọc A1, không được chia sẻ A2 |
-| Auditor-A | A | Có quyền audit đọc tài liệu trong A theo policy minh họa |
-| Carol | B | Thành viên; sở hữu tài liệu B1 |
+| Alice | A | Member; owns document A1 |
+| Bob | A | Member; owns document A2 |
+| Reader-A | A | Granted read access to A1, not shared A2 |
+| Auditor-A | A | Holds audit read access to documents in A per illustrative policy |
+| Carol | B | Member; owns document B1 |
 
-| Đối tượng | Tenant | Chủ sở hữu | Quan hệ bổ sung |
+| Object | Tenant | Owner | Additional Relationship |
 |---|---|---|---|
-| A1 | A | Alice | Reader-A được đọc |
-| A2 | A | Bob | Không có quyền chia sẻ cho Alice hoặc Reader-A |
-| B1 | B | Carol | Không có quyền chia sẻ sang A |
-| Attachment-A1 | A | Thuộc tài liệu A1 | Quyền theo hợp đồng của tài liệu cha |
+| A1 | A | Alice | Reader-A allowed to read |
+| A2 | A | Bob | Not shared with Alice or Reader-A |
+| B1 | B | Carol | Not shared to tenant A |
+| Attachment-A1 | A | Belongs to document A1 | Permissions follow parent document contract |
 
-Từ policy có thể lập một phần ma trận kỳ vọng:
+From the policy, part of an expectation matrix can be constructed:
 
-| Chủ thể | Đối tượng | Đọc | Sửa nội dung | Xóa |
+| Subject | Object | Read | Edit Content | Delete |
 |---|---|---|---|---|
-| Alice | A1 | Cho phép | Cho phép | Cho phép |
-| Alice | A2 | Từ chối | Từ chối | Từ chối |
-| Reader-A | A1 | Cho phép | Từ chối | Từ chối |
-| Reader-A | A2 | Từ chối | Từ chối | Từ chối |
-| Auditor-A | A2 | Cho phép | Từ chối | Từ chối |
-| Auditor-A | B1 | Từ chối | Từ chối | Từ chối |
+| Alice | A1 | Allow | Allow | Allow |
+| Alice | A2 | Deny | Deny | Deny |
+| Reader-A | A1 | Allow | Deny | Deny |
+| Reader-A | A2 | Deny | Deny | Deny |
+| Auditor-A | A2 | Allow | Deny | Deny |
+| Auditor-A | B1 | Deny | Deny | Deny |
 
-Một tài khoản duy nhất có role quản trị toàn cục thường không đủ để phát hiện lỗi phân tách quyền. Cần những chủ thể có cùng loại quyền chức năng nhưng khác quan hệ đối tượng, đồng thời có chủ thể khác tenant.
+A single account with a global admin role is rarely sufficient to uncover authorization separation bugs. You need subjects with the same functional role but different object relationships, alongside subjects in different tenants.
 
-Credential của các chủ thể phải hợp lệ cho ứng dụng được kiểm thử. Nếu token của Alice vốn hết hạn, test “Alice không được đọc A2” có thể bị từ chối ở authentication và chưa hề kiểm tra object-level authorization.
+Subjects' credentials must be valid for the application under test. If Alice's token is expired, testing "Alice cannot read A2" might be rejected at authentication without ever exercising object-level authorization.
 
-## 4. Dùng positive control để tránh pass vì sai nguyên nhân
+## 4. Using Positive Controls to Avoid Passing for the Wrong Reason
 
-Trước một ca từ chối, cần có bằng chứng đường gọi đang hoạt động và chủ thể có thể thực hiện một thao tác hợp lệ tương đương.
+Before a rejection case, have proof that the call path works and the subject can perform an equivalent valid operation.
 
-Ví dụ:
+For example:
 
 ```text
 Positive control:
-    Alice dùng credential hợp lệ đọc A1 -> nhận đúng dữ liệu A1
+    Alice reads A1 using valid credentials -> receives exact A1 data
 
 Negative case:
-    Alice dùng cùng ngữ cảnh xác thực đọc A2 -> không nhận dữ liệu A2
+    Alice reads A2 using the same auth context -> does not receive A2 data
 ```
 
-Nếu cả hai request đều thất bại vì endpoint không tồn tại, mock không được cấu hình hoặc môi trường không có dữ liệu, bộ test chưa chứng minh ranh giới quyền.
+If both requests fail because the endpoint does not exist, a mock is misconfigured, or the environment lacks data, the test suite has not proven the permission boundary.
 
-Với thao tác ghi, tạo fixture độc lập hoặc khôi phục đúng dữ liệu thử nghiệm thuộc ca test trước khi chạy trường hợp tiếp theo. Không để ca xóa tài liệu làm những test về sau bị từ chối chỉ vì đối tượng không còn tồn tại.
+For write operations, create isolated fixtures or restore the test data belonging to a case before running the next case. Never let a delete-document case cause subsequent tests to fail merely because the object no longer exists.
 
-Positive control cần xác nhận cả nội dung và danh tính đang được sử dụng. Một session cũ của tài khoản quản trị còn trong client có thể khiến request không chạy dưới principal mà người viết test nghĩ tới.
+Positive controls must confirm both content and the active identity. A stale admin session lingering in the test client can cause requests to run under a different principal than the test author intended.
 
-## 5. Các ca truy cập chéo cần có
+## 5. Essential Cross-Access Cases
 
-### 5.1. Chéo chủ thể trong cùng tenant
+### 5.1. Cross-Subject Within the Same Tenant
 
-Giữ nguyên credential của Alice, thay đối tượng từ A1 sang A2. Kiểm tra riêng từng hành động đọc, sửa và xóa theo ma trận.
+Keep Alice's credentials constant and change the target object from A1 to A2. Test read, edit, and delete individually per the matrix.
 
-Không chỉ kiểm tra chức năng đọc. Backend có thể kiểm tra owner ở `GET` nhưng quên ở một đường cập nhật, tải file hoặc tạo bản export.
+Do not test only read operations. A backend might check ownership on `GET` while forgetting it on an update, file download, or export path.
 
-### 5.2. Chéo tenant
+### 5.2. Cross-Tenant
 
-Dùng chủ thể thuộc A truy cập B1 bằng một định danh hợp lệ đã biết trong fixture. Kiểm tra cả trường hợp có cùng tên role ở hai tenant.
+Use a subject in A to access B1 via a known valid identifier in the fixture. Also test cases where both tenants share identical role names.
 
-Không dựa trên việc B1 khó đoán ID để coi ranh giới đã an toàn. Test cần cung cấp ID thật trong môi trường thử nghiệm để đi tới đúng điều kiện authorization.
+Do not rely on B1's ID being hard to guess to consider the boundary secure. Tests must supply real IDs in the test environment to reach the actual authorization condition.
 
-Những trường tenant do client gửi ở path, query, body hoặc header không được tự thay thế tenant của principal và tenant thực tế của đối tượng. Ca test cần kiểm tra sự bất nhất đó theo hợp đồng API.
+Tenant fields sent by the client in path, query, body, or headers must not override the principal's tenant or the object's real tenant. Test cases must check such mismatches against the API contract.
 
-### 5.3. Cùng đối tượng nhưng khác hành động
+### 5.3. Same Object, Different Actions
 
-Reader-A được đọc A1 nhưng không được sửa hoặc xóa. Auditor-A đọc được A2 nhưng không có quyền thay nội dung. Các ca này phát hiện việc backend dùng một cờ chung “có thể truy cập” cho mọi hành động.
+Reader-A can read A1 but cannot edit or delete it. Auditor-A can read A2 but cannot modify its content. These cases detect backends using a single coarse "can access" flag for all actions.
 
-Quyền gọi chức năng quản trị và quyền quản trị một đối tượng cụ thể cũng cần tách biệt. Nếu hệ thống có admin theo dự án hoặc tenant, phải có ca chứng minh role đó không vượt phạm vi được cấp.
+Permissions to invoke administrative functions and permissions to administer a specific object must also be separated. If the system has project- or tenant-scoped admins, include cases proving that role does not exceed its granted scope.
 
-## 6. Kiểm tra mọi nơi đối tượng được tham chiếu
+## 6. Checking Every Place an Object Is Referenced
 
-Đối tượng không chỉ xuất hiện trong một path dạng `/documents/{id}`.
+Objects do not appear only in paths like `/documents/{id}`.
 
-| Đường tham chiếu | Ví dụ minh họa | Điều cần kiểm thử |
+| Reference Path | Illustrative Example | What to Test |
 |---|---|---|
-| Path parameter | Đọc một tài liệu theo ID | Quyền trên chính tài liệu đó |
-| Query parameter | Lọc theo project hoặc owner | Bộ lọc không mở rộng tập được phép xem |
-| Request body | Gửi `documentId` để sửa hoặc xử lý | Không bỏ kiểm tra vì ID nằm trong body |
-| Danh sách ID | Batch tải hoặc cập nhật nhiều tài liệu | Quyền được áp dụng cho từng phần tử theo hợp đồng |
-| Quan hệ cha-con | Project, document và attachment | Tài nguyên con thực sự thuộc cha đã chỉ định và được phép truy cập |
-| Job bất đồng bộ | Tạo export rồi tải kết quả | Quyền tạo, xem trạng thái và lấy kết quả đều được kiểm soát |
-| Kênh sự kiện | Subscribe cập nhật của tài liệu | Subscription và dữ liệu phát ra đúng phạm vi |
-| Link tải hoặc chuyển hướng | Tải tệp đính kèm | Không tạo hoặc trả capability ngoài quyền được phép |
+| Path parameter | Read a document by ID | Permissions on that specific document |
+| Query parameter | Filter by project or owner | Filters do not widen the viewable set |
+| Request body | Send `documentId` to edit or process | Checks not skipped because ID is in the body |
+| List of IDs | Batch read or update multiple documents | Permissions applied per item per contract |
+| Parent-child relation | Project, document, and attachment | Child resource truly belongs to specified parent and is accessible |
+| Async job | Trigger export then download result | Create, status check, and result download all controlled |
+| Event channel | Subscribe to document updates | Subscription and emitted data match scope |
+| Download or redirect link | Download attachment | Does not mint or return capabilities beyond granted permissions |
 
-Các ví dụ là hình dạng API minh họa, không phải các endpoint có sẵn trong một hệ thống cụ thể.
+These examples illustrate API shapes, not pre-existing endpoints in a specific system.
 
-Nếu có nhiều giao diện như REST, truy vấn dạng graph, WebSocket hoặc API nội bộ, cần kiểm tra những điểm thực thi tương ứng trong phạm vi tích hợp. Việc một route đã an toàn không tự bảo đảm route khác gọi cùng dữ liệu cũng áp dụng quyền.
+If multiple interfaces exist—such as REST, graph queries, WebSockets, or internal APIs—test their respective enforcement points within integration scope. One secure route does not automatically guarantee another route touching the same data enforces permissions.
 
-Thay `ownerId` hoặc `tenantId` trong payload còn có thể là vấn đề field-level hoặc mass assignment. Cần thêm test cho quy tắc cập nhật các trường này, đồng thời không làm mất test quyền trên đối tượng ban đầu.
+Changing `ownerId` or `tenantId` in a payload can also involve field-level authorization or mass assignment. Add tests for update rules on these fields without losing permission tests on the original object.
 
-## 7. Đối tượng lồng nhau, collection và batch
+## 7. Nested Objects, Collections, and Batches
 
-### 7.1. Không chỉ kiểm tra quyền trên đối tượng cha
+### 7.1. Checking More Than Parent Permissions
 
-Giả sử endpoint nhận cả project ID và attachment ID. Một ca cần kiểm tra trường hợp project thuộc phạm vi được phép nhưng attachment thực tế thuộc một project hoặc tài liệu khác.
+Suppose an endpoint accepts both a project ID and an attachment ID. Include a case where the project is within the permitted scope, while the attachment actually belongs to a different project or document.
 
 ```text
-Principal có quyền trên project A
-+ request khai project A
-+ attachment thực tế thuộc một tài liệu không được phép
--> không được đọc attachment chỉ vì kiểm tra project đã pass
+Principal has permission on project A
++ request declares project A
++ attachment actually belongs to an unauthorized document
+-> must not read attachment simply because parent project check passed
 ```
 
-Backend cần xác minh quan hệ thực tế giữa các đối tượng, không chỉ kiểm tra độc lập rằng từng ID tồn tại hoặc tin quan hệ do client tự khai.
+The backend must verify the actual relationship between objects rather than independently checking that each ID exists or trusting relationships declared by the client.
 
-### 7.2. Collection và tìm kiếm
+### 7.2. Collections and Search
 
-Test danh sách phải kiểm tra tập dữ liệu thực tế, không chỉ status code hoặc số phần tử đầu tiên. Pagination có thể vô tình áp dụng lọc quyền ở một trang nhưng không ở trang tiếp theo.
+List tests must inspect the returned dataset, not just the status code or first item count. Pagination might inadvertently apply permission filtering on one page but miss it on subsequent pages.
 
-Cần xét cả tổng số, facet, dữ liệu gợi ý, kết quả tìm kiếm và metadata nếu chính sách giới hạn việc tiết lộ sự tồn tại của đối tượng. Không nhất thiết mọi số liệu tổng hợp đều phải bị ẩn, nhưng hành vi phải đúng hợp đồng đã xác định.
+Examine totals, facets, autocomplete suggestions, search results, and metadata if policy restricts disclosing object existence. Not all aggregate figures necessarily must be hidden, but behavior must match the defined contract.
 
-Một ca hữu ích là dựng dữ liệu đủ để đối tượng không được phép nằm ở những vị trí khác nhau trong tập kết quả, rồi kiểm tra qua các trang mà không phụ thuộc thứ tự ngẫu nhiên.
+A useful test populates enough data so unauthorized objects fall at different positions in the result set, then checks across pages without relying on random ordering.
 
-### 7.3. Batch chứa cả đối tượng được phép và không được phép
+### 7.3. Batches Mixing Authorized and Unauthorized Objects
 
-Gửi một batch gồm A1 và A2 dưới danh tính Alice. Trước khi test, phải biết API dùng hợp đồng nào:
+Submit a batch containing A1 and A2 under Alice's identity. Before testing, know which contract the API uses:
 
-- Từ chối toàn bộ batch và không thực hiện thay đổi nghiệp vụ nào.
-- Xử lý riêng từng phần tử, chỉ thực hiện các phần được phép và trả kết quả từng phần phù hợp.
+- Reject the entire batch and perform no business changes.
+- Process items individually, executing only permitted items and returning appropriate per-item results.
 
-Không tự giả định một trong hai là đúng cho mọi API. Trong cả hai trường hợp, phần tử không được phép không được bị đọc hoặc thay đổi ngoài hợp đồng.
+Do not assume either approach applies universally to all APIs. In both cases, unauthorized items must not be read or modified outside the contract.
 
-Với batch ghi, chỉ một mã lỗi tổng chưa chứng minh không có cập nhật một phần trái phép. Cần kiểm tra trạng thái từng đối tượng sau xử lý.
+For batch writes, a single summary error code does not prove no partial unauthorized updates occurred. Inspect the post-processing state of each object.
 
-## 8. Oracle của test phải gồm dữ liệu và tác động nghiệp vụ
+## 8. Test Oracles Must Include Data and Business Side Effects
 
-Oracle là cơ sở dùng để kết luận kết quả đúng hay sai. Trong kiểm thử quyền, chỉ nhìn HTTP status thường chưa đủ.
+An oracle is the basis used to judge whether a result is right or wrong. In authorization testing, checking HTTP status alone is rarely enough.
 
-Một request bị từ chối có thể dùng `403`, hoặc có thể trả `404` để không công bố sự tồn tại theo hợp đồng. Request thiếu credential hợp lệ lại thuộc lớp authentication. Không viết test chấp nhận mọi mã `4xx` như thể chúng đều chứng minh kiểm tra quyền đã chạy đúng.
+A denied request might return `403`, or return `404` to avoid disclosing existence per contract. Requests missing valid credentials belong to the authentication layer. Do not write tests accepting any `4xx` code as proof that authorization checks ran properly.
 
-Ngoài status và cấu trúc lỗi, cần kiểm tra:
+Beyond status and error structure, check:
 
-- Không có nội dung hoặc thuộc tính tài nguyên bị cấm trong response.
-- Không có link tải, redirect hoặc artifact giúp lấy dữ liệu ngoài quyền.
-- Trạng thái nghiệp vụ không bị thay đổi trái phép.
-- Không có job, message hoặc tác vụ ngoài hệ thống được tạo trái phép.
-- Audit phản ánh đúng một nỗ lực bị từ chối nếu hợp đồng yêu cầu ghi nhận.
+- No forbidden resource content or attributes appear in the response.
+- No download links, redirects, or artifacts enabling unauthorized retrieval are returned.
+- Business state was not modified without authorization.
+- No unauthorized background jobs, messages, or external tasks were created.
+- Audit logs accurately reflect a denied attempt if required by contract.
 
-Ví dụ, một endpoint cập nhật A2 rồi mới trả `403` cho Alice là lỗi nghiêm trọng dù test status đơn giản sẽ pass.
+For instance, an endpoint that updates A2 before returning `403` to Alice is a severe bug that a simple status assertion would pass.
 
-Khi đối chiếu trạng thái, cần chọn đúng dữ liệu nghiệp vụ của fixture. Một bản ghi audit về request bị từ chối có thể là tác động được mong đợi; không nên coi mọi thay đổi trong toàn database đều là vi phạm.
+When reconciling state, target the fixture's relevant business data. An audit record of a denied request may be an expected effect; do not treat every database write anywhere as a violation.
 
-Các kiểm tra response cũng cần theo chính sách tiết lộ của hệ thống. Không yêu cầu giấu mọi dấu hiệu tồn tại nếu nghiệp vụ chủ ý cho phép thấy metadata, nhưng phải kiểm tra đúng ranh giới giữa metadata được thấy và nội dung không được thấy.
+Response checks must also align with the system's disclosure policy. Do not demand hiding all existence indicators if business requirements intentionally allow viewing metadata, but verify the exact boundary between visible metadata and hidden content.
 
-## 9. Ví dụ test tham số hóa
+## 9. Parameterized Test Example
 
-Pseudocode sau minh họa cách tách kỳ vọng, danh tính và bằng chứng. Nó không phụ thuộc một framework hoặc thư viện cụ thể:
+The following pseudocode illustrates separating expectations, identities, and evidence. It does not depend on a specific framework or library:
 
 ```text
 cases = [
@@ -226,101 +226,101 @@ for case in cases:
     cleanupOnlyThisFixture(fixture)
 ```
 
-`obtainValidTestCredential` cần tạo danh tính thử nghiệm đúng actor, issuer, tenant và audience của ứng dụng. Không dùng một token không hợp lệ để đại diện cho mọi ca từ chối object-level.
+`obtainValidTestCredential` must produce a test identity with the right actor, issuer, tenant, and application audience. Do not use an invalid token to stand in for object-level denial cases.
 
-`callRealApplicationBoundary` phải đi qua điểm thực thi quyền mà ca test muốn đánh giá. Một test gọi thẳng repository hoặc mock thành phần authorization trả `DENY` chưa chứng minh HTTP handler thực sự áp dụng quyết định đó.
+`callRealApplicationBoundary` must traverse the enforcement point the case intends to evaluate. A test calling a repository directly or mocking the authorization component to return `DENY` does not prove the HTTP handler actually enforces that decision.
 
-Snapshot và cleanup chỉ thao tác dữ liệu thuộc fixture tương ứng. Ca lỗi cũng cần được xử lý dọn dẹp theo cơ chế của môi trường test, tránh để trạng thái cũ làm thay đổi kết quả lần chạy sau.
+Snapshots and cleanup should touch only data belonging to that fixture. Failed cases must also be cleaned up per the test environment's mechanism to prevent stale state from affecting subsequent runs.
 
-## 10. Kết hợp các lớp kiểm thử
+## 10. Combining Test Layers
 
-| Lớp kiểm thử | Chứng minh được gì? | Phần còn cần lớp khác |
+| Test Layer | What It Proves | What Still Needs Other Layers |
 |---|---|---|
-| Unit test policy | Quy tắc cho tổ hợp chủ thể, hành động và quan hệ | Không tự chứng minh handler gọi policy hoặc truyền dữ liệu đúng |
-| Integration test backend | Principal, truy vấn tài nguyên và enforcement phối hợp đúng | Có thể chưa bao phủ gateway, proxy hoặc cấu hình triển khai |
-| API hoặc end-to-end test | Đường request thực tế giữ đúng ranh giới | Thường chậm hơn và cần fixture, credential ổn định |
-| Kiểm thử job và sự kiện | Worker, subscription và artifact giữ đúng quyền | Cần xét thời điểm đánh giá và trạng thái thay đổi |
+| Policy unit test | Rules for subject, action, and relationship combinations | Does not prove handlers call policy or pass accurate data |
+| Backend integration test | Principal, resource queries, and enforcement coordinate properly | May not cover gateways, proxies, or deployment config |
+| API or end-to-end test | Real request paths maintain boundaries | Typically slower and requires stable fixtures and credentials |
+| Job and event test | Workers, subscriptions, and artifacts preserve permissions | Needs evaluation timing and state-change checks |
 
-Ở unit test, có thể dùng các tổ hợp policy rõ ràng và dữ liệu giả lập. Ở integration test, cần kiểm tra rằng tenant hoặc owner được lấy từ nguồn đáng tin và quan hệ tài nguyên đúng, không chỉ từ request body.
+In unit tests, explicit policy combinations and mocked inputs can be used. In integration tests, verify that tenant or owner comes from trusted sources and resource relationships are accurate, not merely from the request body.
 
-Với backend dựa trên context từ gateway, kiểm thử hợp đồng tin cậy giữa hai thành phần. Nếu triển khai có đường gọi backend trực tiếp, cần xác nhận đường đó không nhận header danh tính tự khai như bằng chứng hợp lệ. Nếu backend chỉ nhận kết nối từ thành phần trung gian được xác thực, test cần phản ánh đúng bảo đảm đó.
+For backends relying on gateway-injected context, test the trust contract between both components. If deployments expose a direct backend path, verify that path does not accept self-declared identity headers as valid proof. If the backend accepts connections only from an authenticated intermediary, tests must reflect that guarantee.
 
-Không mock hết điểm thực thi rồi coi đó là coverage đầy đủ. Mỗi mock cần có giới hạn được hiểu rõ, và ít nhất những ranh giới quan trọng phải có bằng chứng qua đường thực tế tương ứng.
+Do not mock away all enforcement points and consider that full coverage. Understand each mock's limits, and ensure at least critical boundaries have evidence through corresponding real paths.
 
-## 11. Thay đổi quyền, cache và thời điểm thực thi
+## 11. Permission Changes, Caching, and Enforcement Timing
 
-Quyền trên đối tượng có thể thay đổi sau khi một phiên hoặc token đã được tạo.
+Object permissions can change after a session or token has already been created.
 
-Một kịch bản kiểm thử cần thiết:
+An essential test scenario:
 
-1. Reader-A có quyền đọc A1 và đọc thành công.
-2. Thu hồi quan hệ chia sẻ bằng cơ chế thuộc phạm vi thử nghiệm.
-3. Thử lại bằng phiên hoặc token cũ theo các thời điểm đã xác định.
-4. Kiểm tra thời điểm mất quyền theo hợp đồng và giới hạn propagation của hệ thống.
-5. Xác nhận trạng thái đã thu hồi không bị một cache hoặc sự kiện cũ khôi phục sai.
+1. Reader-A has read access to A1 and reads it successfully.
+2. Revoke the sharing relationship using a mechanism within the test scope.
+3. Retry using the old session or token at defined timestamps.
+4. Verify revocation timing matches the contract and the system's propagation bounds.
+5. Confirm revoked state is not wrongly restored by a cache or stale event.
 
-Không chỉ lấy token mới rồi kết luận các phiên cũ đã mất quyền. Đồng thời, không đòi hệ thống phải có thu hồi tức thời nếu hợp đồng đã xác định một khoảng trễ khác; điều cần kiểm chứng là mục tiêu và giới hạn thực tế được thực thi đúng.
+Do not simply fetch a new token and conclude old sessions lost access. Equally, do not demand instantaneous revocation if the contract defines a specific delay; what must be verified is that actual targets and limits are enforced accurately.
 
-Cache quyết định phải có ngữ cảnh phù hợp. Test cần chứng minh cache cho Alice đọc A1 không được dùng cho Bob, cho A2, cho tenant B hoặc cho hành động sửa.
+Decision caches must include appropriate context keys. Tests must prove a cached decision for Alice reading A1 is not reused for Bob, for A2, for tenant B, or for an edit action.
 
-Với thao tác nhạy cảm có khoảng cách giữa kiểm tra quyền và commit, cần xác định hợp đồng khi quyền hoặc owner thay đổi trong khoảng đó. Có thể dùng các điểm đồng bộ có kiểm soát trong test để tạo đúng thứ tự sự kiện, thay vì dựa vào một race ngẫu nhiên khó lặp lại.
+For sensitive operations with a gap between permission checks and commits, clarify the contract when permissions or ownership change mid-flight. Controlled synchronization points can be used in tests to deterministically create that event ordering rather than relying on hard-to-reproduce random races.
 
-Với export hoặc job bất đồng bộ, cũng cần xác định quyền được đánh giá tại lúc yêu cầu, lúc xử lý và lúc tải kết quả như thế nào. Nếu hợp đồng yêu cầu kiểm tra lại, phải có test cho việc quyền bị thu hồi giữa các thời điểm đó.
+For exports or asynchronous jobs, also determine how permissions are evaluated at request time, processing time, and download time. If the contract requires re-checking, include tests for permissions revoked between those milestones.
 
-## 12. Các đường trả dữ liệu cần kiểm tra riêng
+## 12. Data-Returning Paths Requiring Dedicated Checks
 
-### 12.1. Export và artifact
+### 12.1. Exports and Artifacts
 
-Người không được đọc A2 không nên được tạo hoặc tải một bản export chứa A2 qua một endpoint khác, trừ khi chính sách có một quyền riêng được cấp rõ ràng cho chức năng đó.
+Anyone forbidden from reading A2 should not be able to generate or download an export containing A2 through another endpoint, unless policy explicitly grants a distinct permission for that function.
 
-Cần kiểm tra quyền xem trạng thái job, tải file kết quả, liệt kê các export và thời hạn truy cập artifact. Một job ID khó đoán vẫn không thay thế hợp đồng quyền truy cập kết quả.
+Check permissions on viewing job status, downloading result files, listing exports, and artifact access lifetimes. An unguessable job ID still does not replace an access control contract for results.
 
-### 12.2. Link tải có quyền theo thời hạn
+### 12.2. Time-Limited Download Links
 
-Một link tải được ký có thể là capability cho phép người cầm link dùng trong điều kiện nhất định. Kiểm thử phải bám đúng hợp đồng: ai được phát hành link, nó áp dụng cho đối tượng nào, thời hạn ra sao và có ràng buộc bổ sung nào không.
+A signed download link can act as a capability allowing the bearer to use it under certain conditions. Testing must follow the exact contract: who can issue the link, which object it covers, its lifetime, and any additional constraints.
 
-Không mặc định mọi link phải mất hiệu lực ngay khi logout nếu cơ chế không hỗ trợ điều đó. Tuy nhiên, phải xác nhận hành vi thực tế không vượt các giới hạn đã công bố, và người không có quyền không được tự xin link cho đối tượng bị cấm.
+Do not assume every link must expire immediately on logout if the mechanism does not support it. However, verify actual behavior does not exceed published limits and unauthorized users cannot request links for forbidden objects.
 
-### 12.3. Subscription và cache nội dung
+### 12.3. Subscriptions and Content Caches
 
-Nếu Alice được subscribe vào cập nhật A1, việc thử đổi tham chiếu sang A2 phải đi qua kiểm tra quyền phù hợp. Khi quyền bị thay đổi, kiểm tra cách hệ thống xử lý subscription còn mở theo hợp đồng.
+If Alice is permitted to subscribe to updates on A1, attempting to swap the reference to A2 must go through proper permission checks. When permissions change, verify how the system handles open subscriptions per contract.
 
-Cache response hoặc nội dung cũng cần giữ đúng phạm vi người dùng và tenant. Một response A1 trả đúng cho Alice nhưng bị tái sử dụng cho chủ thể không được phép vẫn là vi phạm, dù logic policy ban đầu không sai.
+Response or content caches must also preserve user and tenant scope. An A1 response returned accurately to Alice but reused for an unauthorized subject is still a violation, even if the initial policy logic was correct.
 
-## 13. Làm test lặp lại được và bảo vệ dữ liệu thử nghiệm
+## 13. Making Tests Repeatable and Protecting Test Data
 
-Mỗi ca cần có fixture, principal và policy version rõ ràng. Tài nguyên dùng chung giữa nhiều test song song dễ gây kết quả không ổn định khi một ca thay owner, chia sẻ hoặc xóa dữ liệu của ca khác.
+Each case needs an explicit fixture, principal, and policy version. Shared resources across parallel tests easily cause flakiness when one test changes ownership, sharing, or deletes another test's data.
 
-Nên dùng không gian dữ liệu thử nghiệm được tách biệt, định danh duy nhất trong phạm vi lần chạy và cách dọn đúng các tài nguyên đã tạo. Không dùng hồ sơ, token hoặc đối tượng production để kiểm tra quyền ngoài phạm vi được phép.
+Use isolated test data spaces, unique identifiers per run, and proper cleanup of created resources. Do not use production profiles, tokens, or objects to test permissions beyond authorized scope.
 
-Khi test thời hạn hoặc propagation, có thể dùng clock điều khiển được ở lớp thích hợp và cơ chế chờ có giới hạn cho integration test. Không dùng một khoảng sleep dài tùy ý rồi coi việc cuối cùng bị từ chối là bằng chứng đáp ứng mục tiêu thời gian.
+When testing lifetimes or propagation, use a controllable clock at the right layer and bounded waits in integration tests. Never use an arbitrary long sleep and treat eventual rejection as proof of meeting timing targets.
 
-Báo cáo cần giúp xác định actor, tenant, nhóm hành động, fixture và kết quả mà không ghi credential. Dữ liệu response trong bằng chứng lỗi cũng cần được giới hạn, kể cả khi fixture thường là tổng hợp.
+Reports should identify actor, tenant, action group, fixture, and outcome without logging credentials. Response payloads in failure evidence should also be bounded, even when fixtures are synthetic.
 
-Trong CI, tách các ca nhanh kiểm tra policy khỏi những ca tích hợp cần IdP hoặc hệ thống bất đồng bộ, nhưng vẫn giữ khả năng truy vết tới cùng yêu cầu nghiệp vụ. Không bỏ ca chéo tenant chỉ vì nó khó dựng dữ liệu hơn một ca owner đơn giản.
+In CI, separate fast policy tests from integration tests requiring an IdP or asynchronous subsystems, while preserving traceability to the same business requirements. Never omit cross-tenant cases merely because setting up their fixtures takes more effort than a simple ownership case.
 
-## 14. Đánh giá coverage và xử lý ca thất bại
+## 14. Evaluating Coverage and Handling Failed Cases
 
-Coverage nên phản ánh các ranh giới đã kiểm chứng, không chỉ số test hoặc phần trăm dòng mã chạy qua.
+Coverage should reflect verified boundaries rather than just test counts or line coverage percentages.
 
-Một bảng truy vết có thể ghi:
+A traceability table might track:
 
-| Ranh giới | Bằng chứng cần có |
+| Boundary | Required Evidence |
 |---|---|
-| Owner và người không có quan hệ | Cùng chức năng, khác đối tượng, positive và negative control |
-| Quan hệ chia sẻ chỉ đọc | Đọc được nhưng không sửa, xóa hoặc mở sang đối tượng khác |
-| Quyền đặc biệt có phạm vi | Được phép trong tenant hoặc dự án đúng, bị từ chối ngoài phạm vi |
-| Tách tenant | Credential hợp lệ không vượt sang tài nguyên tenant khác |
-| Quan hệ cha-con | Không truy cập tài nguyên con ngoài quan hệ thực tế được phép |
-| Collection và batch | Không rò dữ liệu hoặc tạo tác động trái phép trên phần tử bị cấm |
-| Vòng đời quyền | Thu hồi và thay đổi quan hệ có hiệu lực theo giới hạn đã định |
-| Kênh phụ | Export, link tải, subscription và cache giữ cùng hợp đồng quyền |
-| Tác động nghiệp vụ | Từ chối không đi kèm thay đổi trái phép phía sau |
+| Owner vs. unrelated user | Same operation, different object, positive and negative controls |
+| Read-only sharing relationship | Can read, but cannot edit, delete, or expand to other objects |
+| Scoped special permission | Allowed within right tenant or project, denied out of scope |
+| Tenant separation | Valid credentials cannot cross into another tenant's resources |
+| Parent-child relationship | Cannot access child resources outside actual permitted relation |
+| Collections and batches | No data leakage or unauthorized side effects on forbidden items |
+| Permission lifecycle | Revocations and relationship changes take effect within defined bounds |
+| Secondary channels | Exports, download links, subscriptions, and caches preserve the contract |
+| Business side effects | Denials never accompany unauthorized backend state changes |
 
-Khi một ca thất bại, trước hết xác nhận fixture, actor và nguyên nhân thực sự. Một lỗi authentication, một đối tượng không tồn tại hoặc môi trường chưa đồng bộ có thể làm kết quả khác kỳ vọng mà chưa chỉ ra lỗi object-level.
+When a case fails, first verify the fixture, actor, and actual root cause. An authentication error, missing object, or unsynchronized environment can cause unexpected outcomes without indicating an object-level bug.
 
-Nếu kiểm tra quyền thực sự thiếu hoặc sai, cần tìm điểm thực thi và những đường gọi có cùng rủi ro. Ví dụ, bổ sung kiểm tra ở một handler chưa đủ nếu batch, export hoặc worker vẫn truy cập cùng đối tượng mà không áp dụng policy.
+If permission checks are genuinely missing or wrong, locate the enforcement point and other call paths sharing the same risk. For example, adding a check to one handler is insufficient if batches, exports, or workers still access the same object without applying policy.
 
-Một bộ test pass chỉ chứng minh những trường hợp, phiên bản và ngữ cảnh đã được chạy. Khi thêm hành động, quan hệ chia sẻ, tenant hoặc đường trả dữ liệu mới, cần cập nhật ma trận kỳ vọng và những ca kiểm chứng tương ứng.
+A passing test suite proves only the cases, versions, and contexts that were executed. When adding new actions, sharing relationships, tenants, or data-return paths, update the expectation matrix and corresponding verification cases.
 
-Object-level authorization test có giá trị khi nó chứng minh cả quyền hợp lệ lẫn ranh giới phải từ chối trên tài nguyên thật của fixture. Kết hợp principal hợp lệ, kỳ vọng nghiệp vụ độc lập, kiểm tra dữ liệu và tác động phía sau giúp phát hiện những lỗi mà một kiểm tra “đã đăng nhập” hoặc một assertion status code đơn lẻ không nhìn thấy.
+An object-level authorization test is valuable when it proves both permitted rights and denied boundaries against real fixture resources. Combining valid principals, independent business expectations, data inspection, and downstream effect checks catches flaws that a simple "logged in" check or single status-code assertion misses.

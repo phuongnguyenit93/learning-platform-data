@@ -1,135 +1,135 @@
 # Accountability
 
-## 1. Accountability là gì?
+## 1. What is Accountability?
 
-**Accountability** là khả năng gắn hành động và kết quả trong hệ thống với các chủ thể chịu trách nhiệm, đồng thời có đủ căn cứ để giải thích, kiểm tra và xử lý những hành động đó. Trong an toàn thông tin, thuật ngữ này thường được diễn đạt là **khả năng quy trách nhiệm** hoặc **trách nhiệm giải trình**.
+**Accountability** is the ability to associate actions and outcomes in a system with responsible principals, while maintaining sufficient basis to explain, inspect, and address those actions. In information security, this term is commonly expressed as **attributability** or **auditability/accountability**.
 
-Ví dụ, khi quyền đọc một tài liệu bị mở rộng, tổ chức cần biết ai khởi tạo thay đổi, danh tính nào thực thi, tài liệu và người nhận quyền nào bị tác động, chính sách nào được áp dụng, thay đổi có thành công không và ai chịu trách nhiệm xem xét nếu có bất thường.
+For example, when read permission on a document is broadened, the organization needs to know who initiated the change, which identity executed it, which document and permission recipients were affected, which policy applied, whether the change succeeded, and who is responsible for reviewing anomalies.
 
-Có một dòng log “đã cập nhật quyền” chưa trả lời được các câu hỏi đó. Ngược lại, thu thập thật nhiều thông tin nhưng không ai có quyền kiểm tra, không xác định được nguồn tin cậy hoặc không có quy trình xử lý cũng chưa tạo ra accountability đầy đủ.
+Having a log line reading "permissions updated" does not answer those questions. Conversely, collecting massive amounts of data without anyone authorized to inspect it, without an identifiable trusted source, or without a handling process also fails to establish full accountability.
 
-Một mục tiêu accountability có thể diễn đạt như sau:
+An accountability objective can be stated as follows:
 
-> Với các hành động nhạy cảm thuộc phạm vi đã xác định, hệ thống và quy trình vận hành phải cung cấp được bằng chứng đủ tin cậy để liên kết chủ thể khởi tạo, danh tính thực thi, đối tượng, điều kiện quyết định và kết quả; đồng thời xác định người có trách nhiệm xem xét, giải thích và xử lý khi cần.
+> For sensitive actions within the defined scope, the system and operational processes must provide sufficiently trustworthy evidence linking the initiating principal, executing identity, target object, decision conditions, and outcome; while identifying the person responsible for reviewing, explaining, and acting when needed.
 
-Mục tiêu này cần được chuyển thành yêu cầu cụ thể về danh tính, phân quyền, sự kiện kiểm toán, bảo vệ bằng chứng, khả năng truy xuất và trách nhiệm vận hành. Accountability là thuộc tính của cả luồng xử lý và cách quản lý hệ thống, không phải tính năng riêng của kho log.
+This objective must be translated into concrete requirements for identities, authorization, audit events, evidence protection, queryability, and operational responsibility. Accountability is a property of both processing flows and system governance, not an isolated feature of a log store.
 
-### 1.1. Quy trách nhiệm không đồng nghĩa kết luận một người cố ý làm sai
+### 1.1. Accountability does not mean concluding intentional human misconduct
 
-Bằng chứng hệ thống thường cho biết một hành động được thực hiện dưới danh tính nào và qua đường nào. Nếu tài khoản bị chiếm quyền, thông tin xác thực bị dùng chung hoặc thiết bị bị điều khiển, không thể chỉ từ tên tài khoản mà kết luận người sở hữu đã trực tiếp thao tác hay có ý định gì.
+System evidence typically shows under which identity and via which path an action occurred. If an account is compromised, credentials are shared, or a device is controlled, one cannot conclude solely from an account name that the owner directly acted or had specific intent.
 
-Vì vậy, cần phân biệt **gắn hành động với danh tính đã được xác minh** với **kết luận về con người thực sự điều khiển hành động**. Điều tra có thể cần thêm bối cảnh và bằng chứng. Yêu cầu tốt ghi rõ mức độ tin cậy cùng các giới hạn, thay vì hứa rằng hệ thống luôn chứng minh được mọi ý định của người dùng.
+Therefore, distinguish **binding an action to a verified identity** from **concluding which human actually directed the action**. Investigation may require additional context and evidence. Good requirements state confidence levels along with limitations, rather than promising the system will always prove user intent.
 
-## 2. Phân biệt accountability với các khái niệm liên quan
+## 2. Distinguishing accountability from related concepts
 
-| Khái niệm | Câu hỏi chính | Quan hệ với accountability |
+| Concept | Key question | Relationship to accountability |
 |---|---|---|
-| Identification — định danh | Chủ thể khai báo hoặc được nhận diện bằng mã nào? | Cung cấp điểm tham chiếu, nhưng một mã tự khai chưa đáng tin. |
-| Authentication — xác thực | Căn cứ nào chứng minh danh tính theo cơ chế đã chọn? | Tạo cơ sở liên kết sự kiện với danh tính, có giới hạn theo độ tin cậy của cơ chế. |
-| Authorization — phân quyền | Chủ thể có được thực hiện hành động này không? | Xác định điều kiện cho phép; cần phân biệt quyết định quyền với kết quả thực hiện. |
-| Logging — ghi nhật ký | Sự kiện nào đã được ghi lại? | Là phương tiện tạo dấu vết; log có thể thiếu trường, sai nghĩa hoặc bị sửa. |
-| Auditability — khả năng kiểm toán | Có thể xem xét và kiểm tra lại hoạt động bằng bằng chứng không? | Hỗ trợ giải trình và phát hiện sai lệch, nhưng vẫn cần người và quy trình xử lý. |
-| Integrity — tính toàn vẹn | Dữ liệu và bằng chứng có bị thay đổi trái phép không? | Giúp giữ độ tin cậy của hồ sơ dùng để quy trách nhiệm. |
-| Non-repudiation — chống chối bỏ | Có bằng chứng phù hợp để một bên không dễ phủ nhận một hành động đã gắn với họ không? | Là mục tiêu liên quan, thường đòi hỏi mô hình bằng chứng và tin cậy chặt hơn việc có log thông thường. |
+| Identification | Which identifier does the principal assert or get recognized by? | Provides a reference point, though a self-asserted ID is not yet trustworthy. |
+| Authentication | What basis proves identity per the chosen mechanism? | Establishes a basis to link events to identities, bounded by the mechanism's trustworthiness. |
+| Authorization | Is the principal permitted to perform this action? | Defines allowance conditions; authorization decisions must be distinguished from execution outcomes. |
+| Logging | Which events were recorded? | A means to create trails; logs may miss fields, misrepresent meaning, or be altered. |
+| Auditability | Can activities be reviewed and verified using evidence? | Supports explanation and discrepancy detection, yet still requires people and handling processes. |
+| Integrity | Were data and evidence altered without authorization? | Helps preserve trustworthiness of records used for accountability. |
+| Non-repudiation | Is there suitable evidence so a party cannot easily deny an action linked to them? | A related objective, typically requiring stricter evidence and trust models than ordinary logs. |
 
-Một tài khoản có quyền vẫn có thể dùng quyền sai mục đích; accountability giúp xem xét việc sử dụng đó. Một tài khoản không có quyền cũng có thể tạo nhiều lần thử đáng chú ý; các lần bị từ chối có thể thuộc phạm vi cần ghi nhận.
+An authorized account can still misuse permissions; accountability helps review that usage. An unauthorized account can also generate notable attempts; denied attempts may belong within the scope requiring recording.
 
-Chữ ký số hoặc cơ chế xác thực nguồn có thể hỗ trợ kiểm tra nguồn và phát hiện thay đổi nếu quản lý khóa cùng điểm xác minh đáng tin. Chúng không tự chứng minh người sở hữu khóa trực tiếp thao tác, nội dung đúng nghiệp vụ hay mọi sự kiện liên quan đều đã được ghi. Không nên gọi một hệ thống là chống chối bỏ chỉ vì log có hash hoặc chữ ký.
+Digital signatures or source-authentication mechanisms can help verify origin and detect tampering if keys and verification points are trustworthy. They do not by themselves prove the key owner directly acted, that content is correct in business terms, or that all relevant events were recorded. Do not call a system non-repudiable merely because logs have hashes or signatures.
 
-## 3. Xác định phạm vi accountability từ rủi ro
+## 3. Scoping accountability from risk
 
-Không phải mọi sự kiện đều cần cùng mức chi tiết và cùng thời hạn lưu. Cần bắt đầu từ tài sản, tác động và câu hỏi điều tra thực sự phải trả lời.
+Not every event requires the same detail level or retention period. Start from assets, impact, and the investigative questions that genuinely need answering.
 
-Giả sử một dịch vụ quản lý tài liệu phục vụ nhiều tổ chức. Mỗi tổ chức là một **tenant**, có thành viên và dữ liệu riêng. Chủ tài liệu có thể giao quyền theo chính sách; nhân viên hỗ trợ chỉ có quyền có thời hạn; tác vụ nền chạy bằng danh tính dịch vụ.
+Suppose a document management service serves multiple organizations. Each organization is a **tenant**, with its own members and data. Document owners can delegate permissions per policy; support staff have time-bound access; background jobs run under service identities.
 
-Những hành động có thể cần hồ sơ kiểm toán chuyên biệt gồm:
+Actions that may require dedicated audit records include:
 
-- Cấp, đổi, thu hồi quyền hoặc thay đổi thành viên nhóm có ảnh hưởng đến quyền.
-- Đọc hoặc xuất dữ liệu nhạy cảm trong các tình huống được xác định theo rủi ro.
-- Xóa tài liệu, thay đổi cấu hình bảo vệ hoặc thực hiện phục hồi.
-- Kích hoạt, sử dụng và kết thúc quyền hỗ trợ hoặc truy cập khẩn cấp.
-- Thay đổi chính sách, cấu hình logging, khóa và danh tính có đặc quyền.
-- Các lần từ chối hoặc lỗi quan trọng có thể báo hiệu lạm dụng hay mất dấu vết.
+- Granting, changing, revoking permissions, or changing group memberships affecting permissions.
+- Reading or exporting sensitive data in risk-defined scenarios.
+- Deleting documents, altering protection configurations, or performing restores.
+- Activating, using, and ending support or emergency access.
+- Modifying policies, logging configs, keys, and privileged identities.
+- Significant denials or errors that may signal abuse or lost trails.
 
-Một phân tích ban đầu có thể dùng bảng:
+An initial analysis can use a table:
 
-| Rủi ro | Câu hỏi cần trả lời bằng bằng chứng | Phạm vi cần ghi nhận |
+| Risk | Questions evidence must answer | Scope to record |
 |---|---|---|
-| R-01: mở rộng quyền tài liệu trái phép | Ai yêu cầu, ai phê duyệt nếu có, ai thực thi và quyền đã đổi ra sao? | Vòng đời thay đổi quyền và kết quả ghi dữ liệu. |
-| R-02: dùng danh tính máy để che người khởi tạo | Tác vụ được ai tạo, chạy lần nào và bằng danh tính nào? | Tạo tác vụ, lần chạy, ủy nhiệm và thao tác lên tài nguyên. |
-| R-03: xóa hoặc sửa dấu vết sau lạm dụng | Nguồn nào phát sự kiện, ai có thể sửa/xóa và có phát hiện mất dữ liệu không? | Cấu hình nguồn phát, đường thu thập, quyền quản trị và kiểm tra toàn vẹn. |
-| R-04: không điều tra được trong thời gian cần thiết | Sự kiện đã đến nơi truy vấn chưa, ai được truy vấn và mất bao lâu? | Độ trễ thu thập, lưu giữ, khả năng tìm kiếm và quy trình điều tra. |
-| R-05: kho log trở thành nguồn rò rỉ dữ liệu | Đã ghi những trường gì, ai đọc được và tồn tại bao lâu? | Chính sách dữ liệu log, quyền theo tenant và xóa/lưu giữ. |
+| R-01: unauthorized expansion of document permissions | Who requested, who approved if applicable, who executed, and how permissions changed? | Permission change lifecycle and data-write outcomes. |
+| R-02: using machine identities to obscure the initiator | Who created the job, which run executed, and under which identity? | Job creation, run execution, delegation, and operations on resources. |
+| R-03: deleting or altering trails after abuse | Which sources emit events, who can edit/delete, and is data loss detected? | Source configurations, collection pipeline, admin permissions, and integrity checks. |
+| R-04: inability to investigate in required time | Did events reach queryable storage, who can query them, and how long does it take? | Collection latency, retention, searchability, and investigation process. |
+| R-05: log store becomes a data leak source | Which fields are recorded, who can read them, and how long do they persist? | Log data policy, per-tenant access controls, and deletion/retention. |
 
-Nếu tổ chức yêu cầu quy trách nhiệm cho hoạt động quản trị hạ tầng nhưng chỉ thu log ứng dụng, phạm vi bằng chứng còn thiếu. Nếu chỉ cần điều tra thay đổi quyền mà ghi toàn bộ nội dung tài liệu, phạm vi dữ liệu có thể rộng hơn mục đích.
+If the organization requires accountability for infrastructure administration yet collects only application logs, evidence scope is missing. If investigating permission changes is all that is needed yet entire document contents are logged, data scope may exceed the purpose.
 
-## 4. Xây dựng chuỗi danh tính và trách nhiệm
+## 4. Building chains of identity and responsibility
 
-### 4.1. Danh tính cá nhân và tài khoản dùng chung
+### 4.1. Individual identities and shared accounts
 
-Với con người thực hiện thao tác nhạy cảm, cần có danh tính cá nhân hoặc cơ chế tương đương cho phép liên kết phiên đặc quyền với người sử dụng đã được xác minh. Tài khoản dùng chung mà nhiều người biết cùng một mật khẩu làm suy yếu khả năng quy trách nhiệm.
+For humans performing sensitive operations, individual identities or equivalent mechanisms are needed to link privileged sessions to verified individuals. Shared accounts where multiple people know the same password weaken accountability.
 
-Nếu một cơ chế vận hành bắt buộc dùng tài khoản đích dùng chung, cần làm rõ lớp kiểm soát phía trước: ai được cấp phiên, phiên nào gắn với ai, thông tin xác thực được bảo vệ ra sao và làm thế nào nối thao tác với phiên đó. Đổi tên tài khoản đích hoặc thêm một dòng ghi chú thủ công chưa tự giải quyết được vấn đề.
+If an operational mechanism mandates using a shared target account, clarify the front-end control layer: who gets issued a session, which session maps to whom, how credentials are protected, and how actions link back to that session. Renaming the target account or adding a manual note does not solve the problem on its own.
 
-Không ghi mật khẩu, khóa, token hay cookie phiên vào log để “chứng minh ai đăng nhập”. Nên dùng mã tham chiếu sự kiện xác thực hoặc phiên kiểm toán không có giá trị dùng để đăng nhập thay người dùng.
+Do not log passwords, keys, tokens, or session cookies to "prove who logged in." Use authentication event reference IDs or audit session IDs that cannot be used to log in on a user's behalf.
 
-### 4.2. Chủ thể khởi tạo và danh tính thực thi
+### 4.2. Initiating principal and executing identity
 
-Một hành động có thể đi qua nhiều tầng:
+An action may pass through multiple layers:
 
 ```text
-Người dùng đã xác thực
+Authenticated user
         |
         v
-API nhận yêu cầu và tạo tác vụ
+API receives request and creates job
         |
         v
-Worker chạy bằng danh tính dịch vụ
+Worker runs under service identity
         |
         v
-Kho dữ liệu ghi nhận thao tác
+Data store records the operation
 ```
 
-Nếu chỉ lưu danh tính worker, sẽ khó biết người nào khởi tạo nghiệp vụ. Nếu chỉ lưu người dùng, sẽ thiếu thành phần thực thi và đường điều khiển có thể bị lạm dụng.
+Recording only the worker identity makes it hard to know which user initiated the business action. Recording only the user misses the executing component and control paths that could be abused.
 
-Hồ sơ cần phân biệt:
+Records must distinguish:
 
-- **Chủ thể khởi tạo:** người hoặc hệ thống yêu cầu hành động.
-- **Danh tính thực thi:** principal mà component dùng khi gọi tài nguyên hoặc ghi dữ liệu.
-- **Chủ thể được đại diện:** nếu có ủy nhiệm hoặc hành động thay, cần ghi rõ đối tượng được đại diện và căn cứ.
-- **Người phê duyệt:** nếu chính sách yêu cầu, phải liên kết với quyết định phê duyệt cụ thể.
-- **Chủ sở hữu quy trình:** vai trò chịu trách nhiệm giải thích và xử lý khi hành động hoặc dấu vết bất thường.
+- **Initiating principal:** the person or system requesting the action.
+- **Executing identity:** the principal used by the component when calling resources or writing data.
+- **Represented principal:** if acting via delegation or on behalf of someone, clearly record the represented party and basis.
+- **Approver:** if policy requires approval, link to the specific approval decision.
+- **Process owner:** the role responsible for explaining and handling anomalies in actions or trails.
 
-Thông tin về người khởi tạo phải đến từ ngữ cảnh đã xác minh hoặc hồ sơ tác vụ được bảo vệ. Một trường `initiatorId` do client tự gửi không phải bằng chứng đủ tin cậy. Tương tự, mã tương quan chỉ giúp nối các sự kiện; nó không tự chứng minh danh tính hay quyền.
+Initiator information must come from verified context or protected job records. A client-asserted `initiatorId` field is not trustworthy enough. Similarly, correlation IDs only help link events; they do not by themselves prove identity or permissions.
 
-### 4.3. Ủy nhiệm và hỗ trợ phải có dấu vết riêng
+### 4.3. Delegation and support require separate trails
 
-Khi nhân viên hỗ trợ thao tác trong phạm vi dữ liệu của khách hàng, không nên chỉ ghi khách hàng là người thực hiện. Cần giữ danh tính người hỗ trợ, ngữ cảnh được đại diện nếu có, phạm vi quyền được kích hoạt, người cho phép và thời hạn.
+When support staff operate within a customer's data scope, do not record only the customer as the actor. Preserve the support staff's identity, represented context if any, activated permission scope, authorizer, and expiration.
 
-Với tác vụ do lịch chạy tự động tạo, có thể không tồn tại người khởi tạo tại mỗi lần chạy. Khi đó, ghi lịch hoặc cấu hình kích hoạt, danh tính workload, phiên bản cấu hình và chủ sở hữu chịu trách nhiệm. Không tự gán một người dùng làm người thao tác chỉ vì họ là người tạo lịch từ trước.
+For jobs triggered automatically by schedules, there may be no human initiator on each run. In that case, record the schedule or trigger configuration, workload identity, config version, and accountable owner. Do not automatically assign a user as the actor merely because they created the schedule earlier.
 
-## 5. Thiết kế sự kiện kiểm toán có ý nghĩa
+## 5. Designing meaningful audit events
 
-### 5.1. Ghi điều gì để giải thích được hành động?
+### 5.1. What to record to explain an action?
 
-Một hợp đồng sự kiện thường cần các nhóm trường sau:
+An event contract typically needs the following field groups:
 
-| Nhóm trường | Nội dung | Chú ý |
+| Field group | Content | Notes |
 |---|---|---|
-| Định danh sự kiện | Mã sự kiện, loại, phiên bản schema và nguồn phát. | Hỗ trợ phân biệt sự kiện và diễn giải đúng theo phiên bản. |
-| Chủ thể | Chủ thể khởi tạo, danh tính thực thi, ủy nhiệm hoặc phê duyệt khi có. | Dùng định danh ổn định theo nguồn có thẩm quyền; không suy từ dữ liệu tự khai. |
-| Đối tượng | Tenant, loại và mã tài nguyên, đối tượng nhận quyền nếu liên quan. | Không coi metadata là công khai; giới hạn dữ liệu theo mục đích. |
-| Hành động và kết quả | Hành động nghiệp vụ, quyết định quyền, kết quả thực hiện và mã lý do. | “Được cho phép” khác “đã ghi thay đổi thành công”. |
-| Ngữ cảnh liên kết | Mã tương tác, thao tác, tác vụ, lần chạy, lần thử và tham chiếu phiên phù hợp. | Không dùng token truy cập làm khóa tương quan. |
-| Thời gian | Thời điểm xảy ra, ghi nhận và tiếp nhận theo hợp đồng. | Ghi rõ ý nghĩa, múi giờ và giới hạn độ chính xác. |
-| Thay đổi | Chênh lệch trước/sau hoặc tham chiếu bằng chứng cần thiết. | Chỉ áp dụng cho dữ liệu đã được cho phép ghi vào hồ sơ kiểm toán. |
-| Căn cứ | Tham chiếu quyết định quyền, chính sách hoặc yêu cầu phê duyệt. | Phải có đường tra cứu phù hợp nếu muốn giải thích lại quyết định. |
+| Event identification | Event ID, type, schema version, and emitting source. | Supports distinguishing events and interpreting accurately by version. |
+| Principals | Initiating principal, executing identity, delegation or approval when present. | Use stable identifiers from authoritative sources; do not infer from self-asserted data. |
+| Target | Tenant, resource type and ID, permission recipient if relevant. | Do not treat metadata as public; limit data by purpose. |
+| Action and outcome | Business action, authorization decision, execution outcome, and reason code. | "Permitted" differs from "change persisted successfully." |
+| Correlation context | Interaction ID, operation ID, job ID, run ID, attempt ID, and suitable session reference. | Do not use access tokens as correlation keys. |
+| Timestamps | Occurrence, recording, and ingestion times per contract. | Clearly specify semantics, time zones, and precision limits. |
+| Changes | Before/after diffs or references to required evidence. | Apply only to data permitted to enter audit records. |
+| Basis | References to authorization decision, policy, or approval request. | Must have a suitable lookup path to re-explain decisions. |
 
-Các trường bắt buộc thay đổi theo loại sự kiện. Một lần đọc tài liệu không nhất thiết cần giá trị trước/sau; một lần đổi quyền thường cần biết quyền nào đã thay đổi. Hợp đồng phải nêu rõ trường nào bắt buộc, tùy chọn hoặc bị cấm, thay vì yêu cầu chung “ghi đầy đủ thông tin”.
+Required fields vary by event type. Reading a document does not necessarily need before/after values; changing permissions usually requires knowing which permission changed. Contracts must explicitly specify required, optional, and prohibited fields rather than vaguely demanding "log full information."
 
-### 5.2. Ví dụ một sự kiện thay đổi quyền
+### 5.2. Example of a permission-change event
 
-Giả sử chủ tài liệu U-17 đổi quyền của U-27 từ đọc sang biên tập trên tài liệu D-123 thuộc tenant T-A. API thực thi bằng danh tính dịch vụ `document-api`.
+Suppose document owner U-17 changes U-27's permission from reader to editor on document D-123 in tenant T-A. The API executes under service identity `document-api`.
 
 ```json
 {
@@ -167,210 +167,210 @@ Giả sử chủ tài liệu U-17 đổi quyền của U-27 từ đọc sang bi�
 }
 ```
 
-Đây là schema minh họa, không phải tiêu chuẩn bắt buộc. Dữ liệu thay đổi quyền được phép xuất hiện trong kho kiểm toán được kiểm soát riêng của ví dụ; điều đó không có nghĩa được đưa mọi giá trị trước/sau vào log ứng dụng chung.
+This is an illustrative schema, not a mandatory standard. Permission-change data is allowed inside the example's separately controlled audit store; that does not mean all before/after values may enter general application logs.
 
-Trường `outcome=succeeded` chỉ được phát theo ngữ nghĩa đã cam kết về thay đổi thành công. Một quyết định cho phép trước giao dịch không được ghi nhầm thành thay đổi đã hoàn tất. Nếu thao tác thất bại hoặc chỉ thành công một phần, loại sự kiện và kết quả phải phản ánh trạng thái đó.
+The field `outcome=succeeded` may only be emitted according to committed semantics of a successful change. A pre-transaction allowance decision must not be mistakenly logged as a completed change. If the operation failed or only partially succeeded, event type and outcome must reflect that state.
 
-### 5.3. Thời gian và thứ tự sự kiện
+### 5.3. Time and event ordering
 
-Thời điểm xảy ra hành động, thời điểm ứng dụng ghi sự kiện và thời điểm kho tập trung tiếp nhận có thể khác nhau. Chênh lệch đó quan trọng khi điều tra và khi đo độ trễ.
+When an action occurs, when the application logs the event, and when the central store ingests it can differ. Those differences matter during investigations and latency measurements.
 
-Các component cần quy ước thời gian thống nhất, theo dõi sai lệch đồng hồ phù hợp và lưu đủ căn cứ để hiểu các mốc. Trong hệ thống phân tán, chỉ sắp xếp timestamp không luôn chứng minh được thứ tự nhân quả vì đồng hồ có thể lệch và sự kiện có thể đến muộn.
+Components need consistent time conventions, proper clock-skew monitoring, and sufficient basis to interpret timestamps. In distributed systems, sorting timestamps alone does not always prove causal order because clocks can skew and events can arrive late.
 
-Để nối quan hệ, nên dùng mã thao tác, tác vụ, phiên bản dữ liệu hoặc số thứ tự theo nguồn khi phù hợp. Đo khoảng thời gian trong một tiến trình có thể cần cơ chế thời gian đơn điệu; timestamp theo đồng hồ lịch phục vụ một mục đích khác. Không trộn hai loại để tạo cảm giác chính xác hơn thực tế.
+To link relationships, use operation IDs, job IDs, data versions, or per-source sequence numbers where appropriate. Measuring elapsed durations inside a single process may require monotonic clocks; calendar timestamps serve a different purpose. Do not mix the two to create an illusion of greater precision than reality.
 
-## 6. Bảo đảm dấu vết tồn tại và đáng tin
+## 6. Ensuring trails exist and remain trustworthy
 
-### 6.1. Không tách rời thay đổi nghiệp vụ với nghĩa vụ ghi nhận
+### 6.1. Do not decouple business changes from recording obligations
 
-Một lỗi quan trọng là cập nhật quyền thành công rồi mới cố gửi log bằng một lời gọi có thể thất bại mà không được xử lý. Khi đó, dữ liệu đã đổi nhưng bằng chứng có thể mất.
+A major flaw is updating permissions successfully and only then attempting to send a log via a call that can fail unhandled. In that case, data changed yet evidence can be lost.
 
-Với thao tác tác động cao, yêu cầu có thể quy định chỉ xác nhận thành công sau khi thay đổi và sự kiện kiểm toán tương ứng được ghi bền vững theo một cơ chế nhất quán. Một cách triển khai là lưu thay đổi nghiệp vụ và sự kiện trong cùng giao dịch, sau đó chuyển sự kiện sang kho kiểm toán bằng tiến trình riêng. Cách này thường được gọi là transactional outbox.
+For high-impact operations, requirements may mandate confirming success only after the change and corresponding audit event are durably persisted via a consistent mechanism. One implementation pattern saves business changes and the event in the same transaction, then forwards the event to the audit store via a separate process. This pattern is commonly called a transactional outbox.
 
-Đây là một lựa chọn kiến trúc, không phải công thức áp dụng bắt buộc. Điều cần chứng minh là không có đường đã nhận thành công nhưng bỏ mất sự kiện bắt buộc; nếu chưa biết giao dịch có thành công vì mất kết nối, hệ thống phải hỗ trợ xác định lại kết quả theo mã thao tác và chính sách gửi lại.
+This is an architectural option, not a mandatory prescription. What must be proved is that no path confirms success while dropping mandatory events; if transaction success is unknown due to connection loss, the system must support determining the outcome via operation ID and resend policies.
 
-Sự kiện trong outbox chưa đồng nghĩa đã được bảo vệ khỏi mọi người quản trị kho nguồn. Cần đánh giá cả khoảng thời gian trước khi chuyển sang miền lưu trữ có cơ chế bảo vệ độc lập và khả năng phát hiện việc can thiệp nguồn phát.
+An event sitting in an outbox is not yet protected against every source-store administrator. Evaluate the interval prior to forwarding into a storage domain with independent protection mechanisms and source-tampering detection.
 
-### 6.2. Phân biệt phát sinh sự kiện, chuyển sự kiện và truy vấn được
+### 6.2. Distinguishing event emission, delivery, and queryability
 
-Một sự kiện có thể đã được ứng dụng ghi nhưng chưa đến nơi điều tra. Vì vậy, nên có các cam kết riêng:
+An event may have been written by the application yet not reached the investigation store. Therefore, separate commitments should exist:
 
-| Giai đoạn | Điều cần bảo đảm | Ví dụ bằng chứng |
+| Stage | What to guarantee | Evidence examples |
 |---|---|---|
-| Phát sinh tại nguồn | Đúng loại, đúng thời điểm, đủ trường theo hợp đồng. | Đối chiếu hành động và sự kiện trong kiểm thử tích hợp. |
-| Ghi bền vững | Không mất dấu vết đã cam kết khi xảy ra loại lỗi thuộc phạm vi. | Dừng tiến trình ở các điểm kiểm soát, kiểm tra trạng thái và sự kiện sau khởi động lại. |
-| Chuyển và tiếp nhận | Có phản hồi lỗi, retry, kiểm soát trùng và phát hiện tồn đọng. | Mô phỏng gián đoạn đường chuyển, đối chiếu số sự kiện và trạng thái hàng đợi. |
-| Lập chỉ mục và truy vấn | Sự kiện tìm được theo các khóa và thời hạn cần thiết. | Truy vấn từ nơi phục vụ điều tra, không chỉ kiểm tra tệp cục bộ. |
-| Lưu giữ và kết thúc vòng đời | Bằng chứng tồn tại đúng thời hạn và được xóa theo chính sách. | Kiểm tra quyền, cấu hình lưu giữ và kết quả xử lý hết hạn. |
+| Emission at source | Right type, right time, complete fields per contract. | Reconciling actions and events in integration tests. |
+| Durable persistence | No committed trail lost under in-scope failure types. | Stopping processes at checkpoints, verifying state and events after restart. |
+| Delivery and ingestion | Error feedback, retries, deduplication, and backlog detection. | Simulating pipeline outages, reconciling event counts and queue states. |
+| Indexing and querying | Events findable by required keys and within required deadlines. | Querying from the investigation interface, not only checking local files. |
+| Retention and end-of-lifecycle | Evidence persists for the right duration and is deleted per policy. | Checking permissions, retention configs, and expiration handling outcomes. |
 
-Nếu kho tập trung tạm thời lỗi, hệ thống có thể tiếp tục một số thao tác nhờ vùng lưu bền vững tại nguồn, trong giới hạn đã thiết kế. Cần nêu dung lượng, cảnh báo, thời gian chịu lỗi và hành vi khi không còn khả năng bảo đảm ghi nhận.
+If the central store temporarily fails, the system may continue certain operations using durable local buffering at the source within designed limits. Specify capacity, alerts, fault tolerance duration, and behavior when recording guarantees can no longer be met.
 
-Không mặc định mọi thao tác đều phải dừng khi logging lỗi. Ví dụ thu hồi quyền trong tình huống khẩn cấp có nhu cầu vận hành khác với cấp thêm đặc quyền. Chính sách phải quy định hành vi theo loại hành động, cơ chế lưu bằng chứng và ngoại lệ được chấp nhận; không để mã xử lý lỗi tự bỏ qua nghĩa vụ ghi nhận.
+Do not assume every operation must halt when logging fails. For example, revoking permissions in an emergency has different operational needs than granting additional privileges. Policy must govern behavior per action type, evidence-storage mechanism, and accepted exceptions; do not let error-handling code silently drop recording obligations.
 
-### 6.3. Retry và sự kiện trùng không được làm sai câu chuyện
+### 6.3. Retries and duplicate events must not distort the story
 
-Một thao tác có thể được thử nhiều lần; một sự kiện có thể được chuyển nhiều lần. Đây là hai hiện tượng khác nhau.
+An operation may be retried multiple times; an event may be delivered multiple times. These are two different phenomena.
 
-- Mã thao tác liên kết một ý định hoặc giao dịch nghiệp vụ theo hợp đồng.
-- Mã lần thử phân biệt các lần xử lý hoặc gửi lại khi cần điều tra.
-- Mã sự kiện cho phép nhận biết một sự kiện đã được nhận trước đó.
-- Mã tác vụ và lần chạy nối các bước bất đồng bộ.
+- Operation IDs link a single business intent or transaction per contract.
+- Attempt IDs distinguish processing attempts or resends when investigation is needed.
+- Event IDs enable recognizing whether an event was previously received.
+- Job IDs and run IDs link asynchronous steps.
 
-Kho kiểm toán có thể loại bản sao chuyển trùng dựa trên mã sự kiện theo hợp đồng. Không được vì cùng mã thao tác mà xóa các lần thử có ý nghĩa bảo mật, chẳng hạn nhiều lần bị từ chối rồi một lần thành công. Cách xử lý trùng phải giữ được các thông tin mà mục tiêu accountability yêu cầu.
+The audit store may deduplicate repeated event deliveries based on event ID per contract. Do not delete security-relevant attempts merely because they share an operation ID—for instance, multiple denied attempts followed by one success. Deduplication must preserve information required by the accountability objective.
 
-### 6.4. Bảo vệ tính toàn vẹn và phát hiện can thiệp
+### 6.4. Protecting integrity and detecting tampering
 
-Các biện pháp thường cần phối hợp gồm giới hạn quyền đọc/ghi/xóa, tách quyền ứng dụng với quyền quản trị bằng chứng, bảo vệ kênh chuyển, lưu giữ theo chính sách, giám sát cấu hình và lưu bản sao trong miền quản trị thích hợp.
+Controls that typically need to work together include restricting read/write/delete permissions, separating application privileges from evidence administration privileges, securing transport channels, policy-based retention, configuration monitoring, and storing copies in an appropriate administrative domain.
 
-Cần phân biệt **ngăn sửa** và **phát hiện đã sửa**. Một cơ chế lưu chỉ ghi thêm có thể hạn chế sửa theo mô hình quyền cụ thể. Chuỗi hash hoặc chữ ký có thể hỗ trợ phát hiện thay đổi nếu có điểm neo, khóa và bộ xác minh đáng tin. Nếu người tấn công sửa được cả dữ liệu, bản tham chiếu, khóa và kết quả xác minh, cam kết còn lại sẽ khác.
+Distinguish **preventing edits** from **detecting edits**. An append-only store can restrict edits under a specific permission model. Hash chains or signatures can help detect alterations if there are trustworthy anchors, keys, and verifiers. If an attacker can alter the data, reference records, keys, and verification outputs alike, remaining guarantees change.
 
-Cũng phải xét việc ngừng phát sự kiện hoặc bỏ sót trước khi ghi. Hash của các sự kiện hiện có không tự chứng minh mọi hành động đáng ra phải được ghi đều đã có mặt. Có thể cần đối chiếu trạng thái nghiệp vụ, theo dõi sức khỏe nguồn phát, số thứ tự theo nguồn hoặc cơ chế kiểm tra tính đầy đủ phù hợp.
+Also consider halting emission or omissions before writing. Hashing existing events does not by itself prove all actions that should have been logged are present. Business-state reconciliation, source-health tracking, per-source sequence numbers, or appropriate completeness checks may be needed.
 
-Những giới hạn này phải được nêu trong mô hình đe dọa. Không nên ghi “log không thể bị sửa trong mọi trường hợp” khi kiến trúc chỉ bảo vệ được trước một tập danh tính và loại can thiệp cụ thể.
+These limits must be stated in the threat model. Do not write "logs can never be altered under any circumstances" when the architecture protects only against a specific set of identities and tampering vectors.
 
-## 7. Giữ bằng chứng hữu ích mà không tạo nguồn rò rỉ mới
+## 7. Keeping evidence useful without creating new leak sources
 
-### 7.1. Tối thiểu hóa dữ liệu theo câu hỏi điều tra
+### 7.1. Minimizing data by investigative questions
 
-Kho kiểm toán có thể chứa mã người dùng, tài nguyên nhạy cảm, lịch sử quyền và chi tiết hoạt động. Bản thân nó là tài sản cần bảo vệ. Ghi toàn bộ request, response hoặc nội dung tài liệu thường làm tăng dữ liệu nhạy cảm mà chưa chắc giúp trả lời câu hỏi cần điều tra.
+Audit stores can contain user IDs, sensitive resources, permission histories, and activity details. They are themselves assets requiring protection. Logging entire requests, responses, or document contents often increases sensitive data without necessarily helping answer investigative questions.
 
-Nên xác định trường được phép, trường phải che và trường bị cấm. Ví dụ log thay đổi quyền có thể cần mã người nhận cùng quyền trước/sau, nhưng không cần mật khẩu, token, khóa mã hóa hoặc nội dung tài liệu. Địa chỉ mạng và thông tin thiết bị chỉ nên được thu khi có mục đích, phạm vi và chính sách phù hợp.
+Define permitted fields, masked fields, and prohibited fields. For example, a permission-change log may need the recipient ID and before/after permissions, but does not need passwords, tokens, encryption keys, or document contents. Network addresses and device details should only be collected with an appropriate purpose, scope, and policy.
 
-Định danh nội bộ hoặc giả danh vẫn có thể liên kết lại với con người hoặc hoạt động. Không được mặc định rằng dùng mã thay tên làm dữ liệu trở nên vô hại. Bảng ánh xạ danh tính, nếu cần cho điều tra, cũng phải có quyền đọc và thời hạn lưu được quản lý.
+Internal identifiers or pseudonyms can still be re-linked to humans or activities. Do not assume replacing names with IDs renders data harmless. Identity mapping tables, if required for investigation, must also have managed read permissions and retention periods.
 
-### 7.2. Kiểm soát đọc, xuất và quản trị bằng chứng
+### 7.2. Controlling reading, exporting, and administration of evidence
 
-Quyền điều tra không nhất thiết bao gồm quyền quản trị kho log. Người quản trị tenant chỉ nên thấy bằng chứng trong phạm vi được giao; nhân viên hỗ trợ không tự có quyền tìm kiếm hoạt động của mọi khách hàng.
+Investigation permissions do not necessarily include log-store administration permissions. Tenant administrators should see evidence only within their assigned scope; support staff do not automatically have permission to search activity across all customers.
 
-Cần đặc tả ai được truy vấn, ai được xuất, ai được đổi thời hạn lưu và ai được xóa hoặc vô hiệu hóa nguồn phát. Các hành động này cũng có thể cần dấu vết kiểm toán riêng. Tránh phụ thuộc hoàn toàn vào chính kho đang được quản trị để chứng minh rằng quản trị viên chưa can thiệp kho đó.
+Specify who may query, export, change retention periods, and delete or disable emitting sources. Those actions may themselves require separate audit trails. Avoid relying entirely on the store being administered to prove an administrator has not tampered with that store.
 
-Thời hạn lưu phải gắn với mục đích và nhu cầu đã được xác định. Nó cần bao phủ nơi truy vấn, lưu trữ lạnh, tệp xuất điều tra và bản sao lưu theo chính sách. Không hứa xóa dữ liệu khỏi mọi bản sao ngay một thời điểm nếu thiết kế thực tế xử lý theo vòng đời khác.
+Retention periods must tie to identified purposes and needs. They must cover queryable storage, cold archives, investigative exports, and backups per policy. Do not promise simultaneous deletion across all copies if the actual design operates on different lifecycles.
 
-### 7.3. Bảo vệ trước nội dung log gây hiểu nhầm
+### 7.3. Protecting against misleading log content
 
-Các trường như lý do người dùng nhập hoặc tên tài nguyên có thể chứa nội dung không đáng tin. Nếu ghép trực tiếp vào văn bản, ký tự xuống dòng hoặc ký tự điều khiển có thể khiến người đọc và công cụ hiểu sai ranh giới sự kiện.
+Fields such as user-entered reasons or resource names can contain untrusted content. If concatenated directly into plain text, newlines or control characters can cause readers and tools to misinterpret event boundaries.
 
-Hợp đồng nên dùng cấu trúc rõ, giới hạn kích thước, mã hóa đầu ra phù hợp và tách dữ liệu do người dùng cung cấp khỏi trường do hệ thống xác lập. Mã lý do được kiểm soát và tham chiếu đến hồ sơ yêu cầu thường dễ kiểm tra hơn việc dựa duy nhất vào một câu tự khai.
+Contracts should use structured formats, size limits, appropriate output encoding, and separation between user-supplied data and system-established fields. Controlled reason codes and references to request records are typically easier to verify than relying solely on a free-text self-asserted statement.
 
-## 8. Biến mục tiêu accountability thành yêu cầu cụ thể
+## 8. Turning accountability objectives into concrete requirements
 
-Các yêu cầu sau tiếp tục dùng ví dụ quản lý tài liệu. Những ngưỡng 60 giây và 90 ngày là **giá trị giả định cho bài học**, cần được lựa chọn lại dựa trên rủi ro và khả năng vận hành của dự án.
+The following requirements continue using the document management example. Thresholds such as 60 seconds and 90 days are **illustrative lesson values** and must be re-selected based on project risk and operational capability.
 
-### ACC-01 — Liên kết được chủ thể và đường thực thi
+### ACC-01 — Linking principals and execution paths
 
-> Với thay đổi quyền tài liệu, sử dụng quyền hỗ trợ và phục hồi thuộc phạm vi, hồ sơ kiểm toán phải phân biệt chủ thể khởi tạo, danh tính thực thi và chủ thể được đại diện khi có. Các định danh phải lấy từ nguồn đã xác minh, có không gian định danh phù hợp và liên kết được với phiên, tác vụ hoặc cấu hình kích hoạt tương ứng. Không coi trường danh tính tự khai từ client là căn cứ quy trách nhiệm.
+> For in-scope document permission changes, support access usage, and restores, audit records must distinguish initiating principal, executing identity, and represented principal where applicable. Identifiers must come from verified sources, use appropriate identifier namespaces, and link to corresponding sessions, jobs, or trigger configs. Client-asserted identity fields must not serve as bases for accountability.
 
-**Tiêu chí chấp nhận:** kiểm thử người dùng trực tiếp, người hỗ trợ thao tác thay và tác vụ nền. Mỗi trường hợp phải truy được đúng đường danh tính; giả trường khởi tạo từ request không làm bằng chứng ghi nhận sai chủ thể đã xác thực.
+**Acceptance criteria:** test direct users, support staff acting on behalf of users, and background jobs. Each case must trace the exact identity path; spoofing the initiator field in requests must not cause evidence to record the wrong authenticated principal.
 
-### ACC-02 — Không xác nhận thay đổi quyền thành công khi thiếu bằng chứng bắt buộc
+### ACC-02 — Do not confirm permission changes as successful without mandatory evidence
 
-> Với mỗi thay đổi quyền được chấp nhận, hệ thống phải ghi bền vững thay đổi nghiệp vụ cùng sự kiện kiểm toán tương ứng bằng cơ chế nhất quán trước khi xác nhận thành công. Sự kiện phải nêu tài nguyên, tenant, người nhận quyền, quyền trước/sau, chủ thể, căn cứ quyết định và kết quả. Hành vi khi không bảo đảm ghi nhận phải được quy định cho từng loại thao tác, bao gồm ngoại lệ khẩn cấp nếu có.
+> For each accepted permission change, the system must durably persist the business change together with the corresponding audit event via a consistent mechanism prior to confirming success. The event must state resource, tenant, permission recipient, before/after permissions, principals, decision basis, and outcome. Behavior when recording cannot be guaranteed must be specified per operation type, including emergency exceptions if any.
 
-**Tiêu chí chấp nhận:** mô phỏng lỗi ở các điểm trước/sau ghi dữ liệu và chuyển sự kiện; không có trạng thái đã xác nhận thành công nhưng không có bằng chứng bền vững bắt buộc. Khi phản hồi bị mất, truy vấn theo mã thao tác và gửi lại phải giữ kết quả nhất quán, không tạo lịch sử sai.
+**Acceptance criteria:** simulate failures at points before/after data writes and event forwarding; no state exists where success is confirmed without mandatory durable evidence. When responses are lost, querying by operation ID and resending must keep outcomes consistent without creating false history.
 
-### ACC-03 — Bằng chứng truy xuất được trong thời hạn
+### ACC-03 — Evidence queryable within time limits
 
-> Trong điều kiện tối đa 500 sự kiện mỗi giây, mỗi sự kiện không vượt 4 KiB và cửa sổ đo 30 phút của môi trường kiểm thử đã thống nhất, mọi sự kiện thuộc phạm vi đã được ghi bền vững tại nguồn phải truy xuất được tại nơi điều tra trong tối đa 60 giây. Điểm bắt đầu đo là thời điểm ghi bền vững, điểm kết thúc là thời điểm truy vấn theo mã sự kiện trả được nội dung đúng và đủ trường.
+> Under conditions up to 500 events per second, each event not exceeding 4 KiB, over a 30-minute measurement window in the agreed test environment, every in-scope event durably persisted at the source must be queryable at the investigation interface within a maximum of 60 seconds. Measurement starts at durable persistence and ends when querying by event ID returns accurate and complete fields.
 
-**Tiêu chí chấp nhận:** đối chiếu tập mã sự kiện tại nguồn với tập truy xuất được, đo độ trễ và kiểm tra nội dung. Không tính một bản ghi trùng là bằng chứng cho một mã còn thiếu. Kịch bản gián đoạn đường chuyển phải có cam kết riêng về lưu đệm, cảnh báo và thời gian hoàn tất sau phục hồi, thay vì ngầm coi vẫn đạt ngưỡng bình thường.
+**Acceptance criteria:** reconcile event ID sets at the source against queryable sets, measure latency, and inspect contents. Do not count duplicate records as evidence for a missing ID. Pipeline outage scenarios must have separate commitments for buffering, alerting, and post-recovery catch-up time, rather than implicitly assuming normal thresholds hold.
 
-Yêu cầu này đo sự kiện đã ghi tại nguồn. Để kiểm tra việc bỏ sót trước khi ghi, vẫn cần ACC-02, đối chiếu hành động nghiệp vụ và các kiểm tra tính đầy đủ theo mô hình đe dọa.
+This requirement measures events persisted at the source. To check for omissions before persistence, ACC-02, business-action reconciliation, and threat-model completeness checks remain necessary.
 
-### ACC-04 — Bảo vệ bằng chứng trong thời hạn lưu
+### ACC-04 — Protecting evidence throughout retention
 
-> Sự kiện kiểm toán thay đổi quyền phải được lưu 90 ngày theo chính sách của ví dụ. Danh tính thực hiện nghiệp vụ không được sửa hoặc xóa sự kiện đã tiếp nhận tại kho kiểm toán được bảo vệ. Quyền truy vấn, xuất, thay cấu hình lưu giữ và quản trị phải được phân tách theo vai trò đã định. Truy cập trái phép, thay cấu hình hoặc mất nguồn phát phải được phát hiện theo hợp đồng giám sát.
+> Permission-change audit events must be retained for 90 days per the example's policy. Business-executing identities must not edit or delete ingested events in the protected audit store. Query, export, retention-config change, and administration permissions must be separated by defined roles. Unauthorized access, config changes, or loss of emitting sources must be detected per the monitoring contract.
 
-**Tiêu chí chấp nhận:** thử bằng danh tính nghiệp vụ, điều tra và quản trị theo mô hình quyền; kiểm tra giới hạn tenant, quyền xóa, quyền đổi cấu hình và dấu vết quản trị. Đối chiếu cơ chế toàn vẹn với tập chủ thể tấn công được đặt trong phạm vi, bao gồm giới hạn bảo vệ ở nguồn trước khi tiếp nhận.
+**Acceptance criteria:** test with business, investigative, and administrative identities per the permission model; verify tenant limits, delete permissions, config-change permissions, and admin trails. Compare integrity mechanisms against in-scope threat actors, including protection limits at the source prior to ingestion.
 
-Việc chọn 90 ngày ở đây không hàm ý đó là thời hạn phù hợp với mọi tổ chức. Trong dự án thực tế, cần xác định thời hạn, ngoại lệ giữ lại, nơi áp dụng và quy trình kết thúc vòng đời theo các ràng buộc thực sự của hệ thống.
+Choosing 90 days here does not imply that duration suits every organization. In real projects, determine retention periods, legal/operational holds, applicability scope, and end-of-lifecycle procedures based on actual system constraints.
 
-### ACC-05 — Không ghi dữ liệu bị cấm vào hồ sơ kiểm toán
+### ACC-05 — Not recording prohibited data in audit records
 
-> Các sự kiện trong phạm vi phải tuân theo schema và danh sách trường được phép. Không ghi mật khẩu, token, cookie phiên, khóa bí mật hoặc nội dung tài liệu. Dữ liệu do người dùng nhập phải được giới hạn và biểu diễn an toàn, không làm thay đổi cấu trúc hay danh tính được hệ thống xác lập.
+> In-scope events must conform to schemas and allowed field lists. Do not log passwords, tokens, session cookies, secret keys, or document contents. User-supplied data must be bounded and safely represented without altering structures or system-established identities.
 
-**Tiêu chí chấp nhận:** dùng dữ liệu đánh dấu trong kiểm thử để kiểm tra các đường thành công, từ chối, lỗi và retry; xác minh dấu đánh dấu thuộc nhóm bị cấm không xuất hiện trong log, bản xuất điều tra hoặc hàng đợi lỗi thuộc phạm vi.
+**Acceptance criteria:** use marker data in tests to inspect success, denial, failure, and retry paths; verify prohibited markers do not appear in in-scope logs, investigative exports, or error queues.
 
-### ACC-06 — Có trách nhiệm xem xét và phản hồi
+### ACC-06 — Defined review and response responsibilities
 
-> Mỗi loại cảnh báo về mất nguồn phát, thiếu sự kiện hoặc sử dụng đặc quyền bất thường phải có đầu mối tiếp nhận, mức ưu tiên, thời hạn xử lý và điều kiện chuyển cấp được chỉ định. Việc xem xét phải để lại kết quả, người chịu trách nhiệm và hành động tiếp theo theo quy trình đã được phê duyệt.
+> Every alert type for lost emitting sources, missing events, or anomalous privilege usage must have an assigned recipient, priority level, handling deadline, and escalation conditions. Reviews must leave outcomes, accountable owners, and follow-up actions per approved procedure.
 
-**Tiêu chí chấp nhận:** diễn tập một cảnh báo từ lúc phát hiện đến khi có người tiếp nhận, tra cứu bằng chứng và ghi kết quả xử lý trong thời hạn của loại cảnh báo đó. Nếu chưa chốt thời hạn hoặc chưa có người nhận, yêu cầu vận hành chưa đủ để nghiệm thu.
+**Acceptance criteria:** drill an alert from detection until a person claims it, inspects evidence, and records resolution outcomes within that alert type's deadline. If deadlines or owners are not yet finalized, operational requirements are not ready for acceptance.
 
-## 9. Truy vết yêu cầu với kiến trúc và rủi ro
+## 9. Tracing requirements to architecture and risks
 
-| Rủi ro | Yêu cầu liên quan | Điểm thực hiện | Bằng chứng cần thu |
+| Risk | Related requirements | Enforcement points | Evidence to collect |
 |---|---|---|---|
-| R-01: không giải thích được thay đổi quyền | ACC-01, ACC-02 | API nghiệp vụ, nguồn danh tính và cơ chế ghi sự kiện nhất quán. | Đối chiếu thay đổi, danh tính, quyết định quyền và sự kiện. |
-| R-02: tác vụ máy che mất người khởi tạo | ACC-01 | Hồ sơ tác vụ, worker, quan hệ ủy nhiệm. | Luồng từ yêu cầu đến lần chạy và tài nguyên bị tác động. |
-| R-03: dấu vết bị sửa hoặc bị ngừng phát | ACC-02, ACC-04, ACC-06 | Nguồn phát, đường thu thập, kho bảo vệ và giám sát. | Kiểm thử quyền, kiểm tra tính toàn vẹn, đối chiếu tính đầy đủ và diễn tập cảnh báo. |
-| R-04: bằng chứng không tìm được khi cần | ACC-03, ACC-06 | Thu thập, lập chỉ mục, truy vấn và vận hành điều tra. | Độ trễ, tập mã sự kiện, quyền truy vấn và kết quả diễn tập. |
-| R-05: kho bằng chứng làm lộ dữ liệu | ACC-04, ACC-05 | Schema sự kiện, quyền truy vấn, xuất và lưu giữ. | Kiểm thử dữ liệu bị cấm, cách ly tenant và vòng đời bản sao. |
+| R-01: unable to explain permission changes | ACC-01, ACC-02 | Business API, identity source, and consistent event persistence mechanism. | Reconciling changes, identities, authorization decisions, and events. |
+| R-02: machine jobs obscure initiators | ACC-01 | Job records, workers, delegation relationships. | Flows from request to execution run and impacted resources. |
+| R-03: trails altered or emission stopped | ACC-02, ACC-04, ACC-06 | Emitting sources, collection pipeline, protected store, and monitoring. | Permission tests, integrity checks, completeness reconciliations, and alert drills. |
+| R-04: evidence unfindable when needed | ACC-03, ACC-06 | Ingestion, indexing, querying, and investigation operations. | Latency, event ID sets, query permissions, and drill results. |
+| R-05: evidence store leaks data | ACC-04, ACC-05 | Event schemas, query, export, and retention permissions. | Prohibited-data tests, tenant isolation, and copy lifecycles. |
 
-Ma trận thể hiện một rủi ro có thể cần nhiều yêu cầu và một yêu cầu có thể hỗ trợ nhiều rủi ro. Không nên tìm một thành phần duy nhất rồi giao toàn bộ accountability cho thành phần đó.
+The matrix illustrates that one risk may need multiple requirements and one requirement may support multiple risks. Avoid looking for a single component and delegating all accountability to it.
 
-Nhóm sở hữu nghiệp vụ phải xác định sự kiện nào có ý nghĩa và thời điểm nào là thành công. Nhóm nền tảng logging chịu trách nhiệm về đường thu thập và bảo vệ theo hợp đồng. Nhóm định danh bảo đảm nguồn danh tính và vòng đời. Vai trò điều tra hoặc kiểm soát được giao trách nhiệm truy vấn, xem xét và phản hồi. Người chịu trách nhiệm yêu cầu xuyên suốt cần kiểm tra các phần này thực sự nối được với nhau.
+The business-owning team must define which events are meaningful and what counts as success. The logging platform team owns the collection pipeline and protection per contract. The identity team ensures authoritative identity sources and lifecycles. Investigative or control roles are assigned responsibility for querying, reviewing, and responding. The owner of cross-cutting requirements must verify these pieces truly connect together.
 
-## 10. Kịch bản chấp nhận xuyên suốt
+## 10. End-to-end acceptance scenario
 
-Một kịch bản hữu ích là thay đổi quyền bằng tác vụ nền, đồng thời gây lỗi đường chuyển sự kiện:
+A useful scenario is changing permissions via a background job while injecting an event-pipeline failure:
 
 ```text
-Cho trước:
-  U-17 có quyền yêu cầu thay đổi quyền trên D-123 thuộc T-A.
-  Tác vụ J-42 được tạo từ yêu cầu đã xác thực của U-17.
-  Worker chạy bằng danh tính W-DOC.
-  Đường chuyển sự kiện đến kho tập trung tạm thời không hoạt động.
+Given:
+  U-17 has permission to request permission changes on D-123 in T-A.
+  Job J-42 is created from U-17's authenticated request.
+  Worker runs under identity W-DOC.
+  The event pipeline to the central store is temporarily down.
 
-Khi:
-  J-42 thay quyền của U-27 theo chính sách cho phép.
+When:
+  J-42 changes U-27's permission per allowed policy.
 
-Thì:
-  Quyền chỉ được đổi trong phạm vi tài nguyên và tenant đã kiểm tra.
-  Nếu thao tác được xác nhận thành công, thay đổi và sự kiện bắt buộc
-  đã được lưu bền vững theo cam kết của hệ thống.
-  Bằng chứng phân biệt U-17 là người khởi tạo và W-DOC là danh tính thực thi.
-  Hệ thống phát hiện tồn đọng theo hợp đồng giám sát.
-  Sau khi đường chuyển phục hồi, truy được sự kiện đúng nội dung,
-  không mất sự kiện và xử lý được bản sao chuyển trùng.
+Then:
+  Permission changes only within the verified resource and tenant scope.
+  If the operation is confirmed successful, the change and mandatory event
+  were durably saved per system commitments.
+  Evidence distinguishes U-17 as initiator and W-DOC as executing identity.
+  The system detects backlog per monitoring contract.
+  After pipeline recovery, the event is queryable with accurate content,
+  no events are lost, and duplicate deliveries are handled.
 ```
 
-Cần có thêm ca request giả chủ thể khởi tạo, người không đủ quyền, thao tác thất bại sau khi được cho phép, truy vấn log sai tenant và người quản trị cố thay cấu hình ghi nhận. Mỗi ca phải quan sát dữ liệu nghiệp vụ, nội dung bằng chứng và quyền truy cập tương ứng.
+Additional test cases are needed for spoofed initiating principals, insufficient permissions, operations failing after authorization allowance, cross-tenant log queries, and administrators attempting to alter logging configurations. Each case must inspect business data, evidence content, and corresponding access permissions.
 
-Kiểm tra rằng một hàm logging được gọi chưa đủ. Bằng chứng cần gắn với phiên bản phần mềm, cấu hình, mô hình tải, loại lỗi và phạm vi danh tính đã thử. Tập kiểm thử hữu hạn cũng không chứng minh mọi hành động đều sẽ được giải thích hoàn hảo trong mọi tình huống.
+Testing merely that a logging function was called is insufficient. Evidence must tie to software version, configuration, load model, failure types, and tested identity scope. Finite test suites also do not prove every action will be perfectly explainable in all situations.
 
-## 11. Duy trì accountability trong vòng đời phát triển
+## 11. Maintaining accountability in the development lifecycle
 
-Schema sự kiện và ngữ nghĩa nghiệp vụ có thể thay đổi. Khi đổi tên sự kiện, thêm trường hoặc thay đổi cách xác định thành công, cần quản lý phiên bản để công cụ truy vấn và người điều tra vẫn hiểu đúng dữ liệu cũ. Không nên đổi ý nghĩa một trường mà giữ nguyên cách diễn giải ở toàn bộ hệ thống.
+Event schemas and business semantics can evolve. When renaming events, adding fields, or changing how success is defined, manage versions so query tools and investigators still interpret older data accurately. Do not change a field's meaning while keeping the same interpretation across the system.
 
-Thay đổi danh tính cũng cần được xử lý. Đổi tên tài khoản không nên làm mất liên kết lịch sử; tái sử dụng một mã cho người khác có thể gây quy trách nhiệm sai. Xóa hoặc kết thúc tài khoản phải tuân theo chính sách vòng đời dữ liệu, đồng thời làm rõ việc giữ tham chiếu và ánh xạ cần thiết cho bằng chứng còn trong thời hạn lưu.
+Identity changes must also be handled. Renaming accounts must not break historical links; reusing an identifier for someone else can cause misattribution. Account deletion or termination must follow data lifecycle policies while clarifying retention of references and mappings needed for evidence still within retention periods.
 
-Khi thêm API, tác vụ nền, đường hỗ trợ hoặc tích hợp, cần xem lại phạm vi hành động phải ghi và chuỗi chủ thể. Khi đổi kho logging, khóa hoặc sao lưu, cần kiểm tra lại độ trễ, truy vấn, toàn vẹn, quyền và phục hồi. Khôi phục được dữ liệu ứng dụng nhưng mất liên kết sự kiện hoặc danh tính vẫn có thể làm mục tiêu accountability không được đáp ứng.
+When adding APIs, background jobs, support paths, or integrations, review the scope of actions requiring logging and principal chains. When changing logging stores, keys, or backups, re-verify latency, querying, integrity, permissions, and recovery. Restoring application data while losing event or identity links can still fail the accountability objective.
 
-Các ngoại lệ như dùng tài khoản chung trong sự cố hoặc tạm thời mất đường thu thập cần có phạm vi, thời hạn, người chấp nhận, biện pháp bù và kế hoạch kết thúc. Không dùng ngoại lệ cũ làm mặc định cho mọi hoạt động về sau.
+Exceptions such as using shared accounts during incidents or temporarily losing collection paths must have scope, duration, approver, compensating controls, and termination plans. Do not let old exceptions become permanent defaults for subsequent operations.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common confusions
 
-| Nhận định | Vấn đề | Hướng đặc tả rõ hơn |
+| Statement | Problem | How to specify more clearly |
 |---|---|---|
-| “Có log là có accountability.” | Chưa có danh tính đáng tin, nghĩa sự kiện, bảo vệ hoặc người xử lý. | Đặc tả chuỗi chủ thể, hành động, kết quả, bằng chứng và trách nhiệm xem xét. |
-| “Tài khoản X xuất hiện nên chắc chắn người X trực tiếp làm.” | Tài khoản có thể bị chia sẻ, chiếm quyền hoặc dùng qua ủy nhiệm. | Ghi mức độ xác thực, phiên và đường thực thi; nêu giới hạn kết luận. |
-| “Được cho phép nghĩa là đã thực hiện thành công.” | Giao dịch có thể thất bại sau quyết định quyền. | Tách quyết định quyền với kết quả nghiệp vụ. |
-| “Hash hoặc chữ ký làm log không thể bị chối bỏ.” | Còn phụ thuộc nguồn, khóa, tính đầy đủ và mô hình tin cậy. | Nêu chính xác thuộc tính được bảo vệ cùng các điều kiện kiểm chứng. |
-| “Càng ghi nhiều càng dễ giải trình.” | Tăng rò rỉ, nhiễu và chi phí mà chưa chắc tăng bằng chứng. | Chọn trường theo câu hỏi điều tra và chính sách dữ liệu. |
-| “Kho log tập trung không nhận được thì chỉ cần bỏ qua lỗi.” | Có thể mất sự kiện bắt buộc hoặc tạo khoảng mù không ai biết. | Đặt cam kết lưu bền vững, đệm, cảnh báo và hành vi theo loại thao tác. |
-| “Timestamp sớm hơn luôn chứng minh hành động xảy ra trước.” | Đồng hồ lệch và xử lý bất đồng bộ có thể làm sai suy luận. | Kết hợp quan hệ tác vụ, mã thao tác, phiên bản và thông tin thời gian. |
+| "Having logs means having accountability." | Lacks trustworthy identities, event semantics, protection, or responders. | Specify principal chains, actions, outcomes, evidence, and review duties. |
+| "Account X appears, so person X definitely did it directly." | Accounts can be shared, compromised, or used via delegation. | Record authentication level, session, and execution path; state conclusion limits. |
+| "Being permitted means execution succeeded." | Transactions can fail after authorization decisions. | Separate authorization decisions from business outcomes. |
+| "Hashes or signatures make logs non-repudiable." | Still depends on origin, keys, completeness, and trust model. | State exact protected properties along with verification conditions. |
+| "Logging more makes explaining easier." | Increases leaks, noise, and cost without necessarily adding evidence. | Select fields based on investigative questions and data policies. |
+| "If the central log store is unreachable, just ignore the error." | Can lose mandatory events or create silent blind spots. | Define durable persistence, buffering, alerts, and behavior per operation type. |
+| "An earlier timestamp always proves an action happened first." | Clock skew and async processing can distort inferences. | Combine job relationships, operation IDs, versions, and timing info. |
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Một hệ thống cho phép nhà cung cấp hỗ trợ kỹ thuật chạy tác vụ sửa metadata tài liệu trong một tenant. Quyền hỗ trợ được cấp có thời hạn; tác vụ có thể gửi lại và chạy bằng service account. Việc sửa không được làm lộ nội dung tài liệu.
+A system allows technical support vendors to run jobs modifying document metadata within a tenant. Support access is granted temporarily; jobs can be resent and run under a service account. Edits must not expose document contents.
 
-Hãy thực hiện các bước sau:
+Perform the following steps:
 
-1. Liệt kê người yêu cầu, người phê duyệt nếu có, chủ thể được đại diện, danh tính thực thi và chủ sở hữu quy trình.
-2. Viết mục tiêu accountability cho cấp quyền hỗ trợ, sử dụng quyền và kết quả sửa metadata.
-3. Đề xuất hợp đồng sự kiện, phân biệt trường bắt buộc, tùy chọn và bị cấm. Nêu cách giữ nguồn danh tính đáng tin.
-4. Xác định thời điểm được ghi thành công, cơ chế không mất bằng chứng và cách xử lý khi đường chuyển log lỗi.
-5. Đặt yêu cầu truy xuất, lưu giữ, quyền đọc/xuất và phát hiện can thiệp với ngưỡng được giải thích theo rủi ro.
-6. Viết ca kiểm chứng thành công, bị từ chối, gửi lại, hết quyền, sai tenant và sự cố ghi nhận; nêu giới hạn của bằng chứng thu được.
+1. List the requester, approver if applicable, represented principal, executing identity, and process owner.
+2. Write accountability objectives for granting support access, using access, and metadata edit outcomes.
+3. Propose an event contract distinguishing required, optional, and prohibited fields. State how trustworthy identity sources are preserved.
+4. Define when success is recorded, mechanisms preventing evidence loss, and handling when log delivery fails.
+5. Set queryability, retention, read/export permissions, and tamper-detection requirements with risk-justified thresholds.
+6. Write test cases for success, denial, resend, expired permission, wrong tenant, and recording outage; state limits of gathered evidence.
 
-Một kết quả tốt cho phép trả lời ai đã khởi tạo, hệ thống nào thực thi, quyền nào được sử dụng, dữ liệu nào bị tác động, điều gì thực sự hoàn tất và ai sẽ xử lý khi bằng chứng cho thấy sai lệch. Đó là cách biến accountability thành nghĩa vụ bảo mật có thể triển khai và kiểm chứng trong vòng đời phát triển.
+A good result answers who initiated, which system executed, which permissions were used, which data was impacted, what actually completed, and who will act when evidence shows discrepancies. That is how accountability becomes an implementable and verifiable security obligation across the development lifecycle.

@@ -1,378 +1,378 @@
-# Permission theo thiết bị
+# Device-Based Permissions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Least privilege**, permission theo thiết bị là cách giới hạn quyền dựa trên những thiết bị được phép quản trị và những thiết bị được chấp nhận làm nguồn truy cập. Bài học thuộc module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT`, áp dụng cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm.
+In the **Least privilege** chapter, device-based permission is the approach of restricting privileges based on which devices are permitted to be administered and which devices are accepted as access sources. This lesson belongs to the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT` module and applies to administrative accounts, service accounts, and sensitive infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thiết bị nguồn với thiết bị đích trong một quyết định cấp quyền.
-- Ánh xạ nhiệm vụ thành quyền trên từng thiết bị hoặc nhóm thiết bị có phạm vi rõ ràng.
-- Giải thích khác biệt giữa định danh thiết bị, trạng thái bảo vệ và quyền của người sử dụng.
-- Phối hợp chính sách theo thiết bị với JIT/JEA, vault, luân chuyển credential và giám sát phiên.
-- Xử lý vòng đời thiết bị, mất tin cậy và bằng chứng kiểm toán mà không biến một thiết bị được quản lý thành lý do cấp quyền quá rộng.
+- Distinguish source devices from target devices in an authorization decision.
+- Map tasks to permissions on clearly scoped individual devices or device groups.
+- Explain differences between device identity, protection posture, and user permissions.
+- Coordinate device-based policies with JIT/JEA, vault, credential rotation, and session monitoring.
+- Handle device lifecycles, loss of trust, and audit evidence without turning a managed device into an excuse for overly broad permissions.
 
-## 1. Hai chiều của permission theo thiết bị
+## 1. Two Dimensions of Device-Based Permissions
 
-Một yêu cầu quản trị luôn có câu hỏi “được quản trị thiết bị nào?”. Trong nhiều hệ thống, còn có câu hỏi “được truy cập từ thiết bị nào?”. Hai chiều này cần được phân biệt.
+An administrative request always raises the question "which devices may be administered?". In many systems, it also asks "from which devices may access originate?". These two dimensions must be distinguished.
 
-| Chiều kiểm soát | Câu hỏi | Ví dụ |
+| Control dimension | Question | Example |
 |---|---|---|
-| Thiết bị đích | Chủ thể được làm gì trên những thiết bị nào? | Chỉ khởi động lại dịch vụ A trên hai máy chủ thuộc phạm vi phụ trách |
-| Thiết bị nguồn | Thiết bị dùng để yêu cầu hoặc thực hiện truy cập có đáp ứng điều kiện không? | Chỉ mở phiên quản trị sản xuất từ môi trường quản trị được chấp thuận |
+| Target device | What can the subject do on which devices? | Only restart service A on two servers within assigned responsibility |
+| Source device | Does the device requesting or performing access meet requirements? | Only open production admin sessions from approved admin environments |
 
-Thiết bị đích có thể là máy chủ, máy trạm, máy ảo, thiết bị mạng hoặc một tài nguyên tính toán có định danh trong hạ tầng. Thiết bị nguồn có thể là máy trạm quản trị, máy dùng để hỗ trợ từ xa hoặc máy thực thi tác vụ tự động.
+Target devices can be servers, workstations, VMs, network appliances, or identifiable compute resources in infrastructure. Source devices can be admin workstations, remote-support machines, or automated task runners.
 
-**Permission theo thiết bị không phải là cấp mọi quyền cho một người chỉ vì người đó sử dụng thiết bị của công ty.** Thiết bị phù hợp là một điều kiện của truy cập, còn danh tính, nhiệm vụ, hành động, tài nguyên và thời hạn vẫn cần được xác định.
+**Device-based permission does not mean granting every privilege to someone simply because they use a company device.** An appropriate device is one access condition, while identity, task, action, resource, and duration still require specification.
 
-Ví dụ, cùng một máy trạm quản trị, kỹ sư vận hành ứng dụng chỉ được xử lý nhóm máy ứng dụng được giao; người quản trị danh tính có thể có phạm vi khác. Việc dùng chung loại máy không tạo ra quyền giống nhau.
+For example, from the same admin workstation, an app operator can only handle assigned app servers; an identity administrator has a different scope. Sharing the same machine type does not confer identical permissions.
 
-## 2. Mô tả một yêu cầu truy cập đầy đủ
+## 2. Describing a Complete Access Request
 
-Một yêu cầu theo thiết bị nên liên kết các dữ kiện sau:
+A device-based request should correlate the following facts:
 
 ```text
-Ai hoặc workload nào yêu cầu?
-    -> Từ thiết bị nguồn nào?
-    -> Thiết bị nguồn có đáp ứng điều kiện cần không?
-    -> Muốn thực hiện hành động gì?
-    -> Trên thiết bị đích nào?
-    -> Theo nhiệm vụ và quyết định cấp quyền nào?
-    -> Trong thời hạn nào?
+Which human or workload requests?
+    -> From which source device?
+    -> Does the source device meet required conditions?
+    -> What action is requested?
+    -> On which target device?
+    -> Under which task and authorization decision?
+    -> Within what time limit?
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Chủ thể: kỹ sư trực ca của dịch vụ inventory-api
-Nguồn: máy trạm quản trị đã định danh và được chấp thuận
-Đích: hai máy chủ sản xuất thuộc phạm vi inventory-api
-Hành động: xem trạng thái, đọc log đã giới hạn, khởi động lại dịch vụ
-Nhiệm vụ: yêu cầu xử lý sự cố hợp lệ
-Thời hạn: cửa sổ quyền được cấp theo chính sách
-Bằng chứng: danh tính, nguồn, đích, quyết định, mã phiên và kết quả
+Subject: on-call engineer for inventory-api service
+Source: identified and approved admin workstation
+Target: two production hosts within inventory-api scope
+Actions: view status, read scoped logs, restart service
+Task: valid incident handling request
+Duration: permission window granted per policy
+Evidence: identity, source, target, decision, session ID, and outcome
 ```
 
-Một quyết định cho phép cần ràng buộc các dữ kiện quan trọng với nhau. Không nên lấy một kết quả “thiết bị tốt” rồi áp vào mọi người dùng, mọi hành động hoặc mọi tài nguyên.
+An allow decision must bind critical facts together. Do not take a "healthy device" result and apply it across all users, actions, or resources.
 
-## 3. Giới hạn quyền trên thiết bị đích
+## 3. Restricting Permissions on Target Devices
 
-### 3.1. Bắt đầu từ nhiệm vụ
+### 3.1. Start from the Task
 
-Nhiệm vụ “kiểm tra dịch vụ A” không đồng nghĩa với quản trị toàn bộ máy đang chạy dịch vụ. Cần phân tích hành động và dữ liệu thực sự cần dùng.
+The task "inspect service A" does not mean administering the entire host running the service. Analyze actions and data actually required.
 
-| Nhiệm vụ | Quyền cần xem xét | Phạm vi thiết bị đích |
+| Task | Permissions to evaluate | Target device scope |
 |---|---|---|
-| Xem sức khỏe dịch vụ | Đọc trạng thái và chỉ số liên quan | Máy hoặc nhóm máy chạy đúng dịch vụ |
-| Khởi động lại dịch vụ | Thực hiện thao tác restart được giới hạn | Những máy đã được chủ sở hữu xác nhận |
-| Cập nhật cấu hình mạng | Sửa phần cấu hình thuộc nhiệm vụ | Thiết bị hoặc miền cấu hình được giao |
-| Hỗ trợ máy trạm người dùng | Tác vụ hỗ trợ theo quy trình | Máy đang được phân công xử lý |
-| Triển khai ứng dụng | Cập nhật đúng ứng dụng, kiểm tra kết quả | Đúng môi trường và nhóm tài nguyên |
+| View service health | Read status and relevant metrics | Host or host group running that exact service |
+| Restart service | Execute constrained restart operation | Hosts confirmed by the owner |
+| Update network config | Edit config portion belonging to task | Assigned devices or config domains |
+| User workstation support | Support tasks per procedure | Machine currently assigned for handling |
+| Deploy application | Update exact app, check outcome | Exact environment and resource group |
 
-Một tài khoản được quyền trên một máy không nên mặc nhiên được quyền trên mọi máy cùng hệ điều hành, cùng mạng hoặc có tên gần giống nhau.
+An account permitted on one machine should not automatically hold permissions on every machine with the same OS, network, or similar name.
 
-### 3.2. Thiết bị chỉ là một chiều phạm vi
+### 3.2. Device Is Only One Scope Dimension
 
-Ngay cả khi giới hạn đúng máy, quyền vẫn có thể quá rộng. Ví dụ, quyền quản trị hệ điều hành trên một máy chủ cơ sở dữ liệu có thể tác động đến nhiều ứng dụng và dữ liệu hơn nhiệm vụ hỗ trợ một dịch vụ.
+Even when restricted to the right host, permissions can still be too broad. For instance, OS admin permissions on a database host can impact more apps and data than needed to support one service.
 
-Cần phối hợp giới hạn thiết bị với giới hạn hành động, dịch vụ, dữ liệu và thời hạn. Nếu nền tảng chỉ cung cấp quyền quá rộng, có thể xem xét vai trò chuyên biệt, giao diện tác vụ hoặc workflow quản trị phù hợp.
+Combine device limits with action, service, data, and time bounds. If the platform only offers overly broad rights, consider dedicated roles, task interfaces, or managed admin workflows.
 
-### 3.3. Kiểm tra quyền gián tiếp
+### 3.3. Check Indirect Permissions
 
-Quyền khởi động lại một dịch vụ không còn hẹp như dự kiến nếu người dùng còn sửa được tệp thực thi hoặc cấu hình làm thay đổi hành vi của dịch vụ. Quyền trên một thiết bị quản lý cũng có thể tạo khả năng tác động đến nhiều thiết bị khác.
+Permission to restart a service is no longer as narrow as expected if the user can also edit executables or configs altering service behavior. Permissions on a management device can also enable impacting many other devices.
 
-Phạm vi phải được đánh giá theo khả năng thực tế, gồm tài nguyên được điều khiển gián tiếp, credential có thể đọc và công cụ chạy với quyền cao.
+Evaluate scope by actual capabilities, including indirectly controlled resources, readable credentials, and high-privilege tools.
 
-## 4. Định danh thiết bị: không chỉ nhìn hostname hoặc địa chỉ IP
+## 4. Device Identity: Look Beyond Hostname or IP Address
 
-Một tên máy hoặc địa chỉ mạng có thể đổi, được tái sử dụng hoặc không đủ để chứng minh thiết bị đang kết nối là thiết bị được quản lý. MAC, hostname và địa chỉ IP có ích cho vận hành nhưng không nên được coi riêng lẻ là bằng chứng mạnh về danh tính thiết bị.
+A hostname or network address can change, be reused, or fail to prove the connecting device is a managed one. MACs, hostnames, and IP addresses help operations but should not stand alone as strong proof of device identity.
 
-Các dữ liệu có thể cần liên kết gồm:
+Data that may need linking includes:
 
-| Dữ liệu | Giá trị | Điều cần kiểm tra |
+| Data | Value | What to verify |
 |---|---|---|
-| Mã tài sản hoặc mã thiết bị quản lý | Liên kết thiết bị với hồ sơ sở hữu | Có bị tái sử dụng hoặc sửa ngoài kiểm soát không? |
-| Định danh tài nguyên trên nền tảng | Xác định một máy ảo hoặc tài nguyên cụ thể | Có đúng môi trường và vòng đời hiện tại không? |
-| Chứng thư hoặc khóa của thiết bị | Hỗ trợ chứng minh quyền sử dụng danh tính thiết bị | Ai cấp, khóa được bảo vệ thế nào, thu hồi ra sao? |
-| Hostname, IP, vị trí mạng | Hỗ trợ định tuyến và điều tra | Có đổi hoặc trùng theo thời gian không? |
-| Chủ sở hữu và vai trò thiết bị | Giải thích mục đích sử dụng | Dữ liệu có được xác nhận và cập nhật không? |
+| Asset ID or managed device ID | Links device to ownership record | Can it be reused or edited outside control? |
+| Platform resource identifier | Identifies a specific VM or resource | Does it match current environment and lifecycle? |
+| Device certificate or key | Helps prove possession of device identity | Who issues, how keys are protected, how revoked? |
+| Hostname, IP, network location | Aids routing and investigation | Can it change or collide over time? |
+| Owner and device role | Explains intended usage | Is data confirmed and kept current? |
 
-Chứng thư thiết bị có thể chứng minh một phía đang sử dụng khóa tương ứng theo giao thức được triển khai. Nó không tự chứng minh máy đã được vá, không có phần mềm độc hại hoặc người đang thao tác có quyền quản trị.
+A device certificate can prove one side possesses the corresponding key under the implemented protocol. It does not prove the machine is patched, malware-free, or that the operator holds admin authority.
 
-Nếu thiết bị được cài lại hoặc thay thế, cần xác định đây là cùng tài sản trong vòng đời mới hay một thiết bị khác. Máy mới có cùng hostname không nên tự nhận mọi đặc quyền chỉ dựa trên tên cũ.
+If a device is reinstalled or replaced, clarify whether it represents the same asset in a new lifecycle or a different device. A new machine sharing an old hostname should not inherit privileges based solely on the old name.
 
-## 5. Nhóm thiết bị và rủi ro mở rộng phạm vi âm thầm
+## 5. Device Groups and Silent Scope Creep Risks
 
-Quản lý từng thiết bị riêng lẻ có thể khó khi số lượng lớn. Có thể cấp quyền cho nhóm thiết bị theo ứng dụng, môi trường hoặc trách nhiệm vận hành, nhưng phải bảo vệ điều kiện xác định thành viên nhóm.
+Managing individual devices can be hard at scale. Permissions can be granted to device groups by application, environment, or operational duty, provided group-membership conditions are protected.
 
-Ví dụ nhóm đích:
+Target group example:
 
 ```text
-Nhóm quản trị: inventory-api-prod
-Điều kiện phạm vi:
-  - thuộc môi trường sản xuất đã định danh
-  - phục vụ inventory-api
-  - chủ sở hữu xác nhận là tài nguyên do nhóm vận hành quản lý
-  - được đưa vào nhóm qua quy trình kiểm soát
-Quyền: những thao tác vận hành đã xác định
+Admin group: inventory-api-prod
+Scope conditions:
+  - belongs to identified production environment
+  - serves inventory-api
+  - owner confirms resource is managed by ops team
+  - added to group via controlled workflow
+Permissions: defined operational actions
 ```
 
-Cần làm rõ những điểm sau:
+Clarify the following:
 
-- Ai được thêm thiết bị hoặc thay nhãn quyết định thành viên nhóm?
-- Thiết bị mới có tự vào phạm vi hay cần xác nhận?
-- Thiết bị thiếu nhãn hoặc dữ liệu mâu thuẫn được xử lý thế nào?
-- Khi đổi chủ sở hữu hoặc chuyển môi trường, quyền cũ có được rút không?
-- Người sử dụng quyền có thể tự mở rộng tập đích không?
+- Who can add devices or alter labels deciding group membership?
+- Do new devices enter scope automatically or require confirmation?
+- How are unlabeled devices or conflicting metadata handled?
+- When owners change or environments shift, are old permissions removed?
+- Can permission holders expand the target set themselves?
 
-Một điều kiện như “mọi máy có nhãn ứng dụng A” có thể hữu ích, nhưng nếu chính người nhận quyền được tùy ý đổi nhãn của mọi máy thì ranh giới trở nên yếu.
+A condition like "all hosts labeled app A" can be useful, yet if permission recipients can freely edit labels on any host, the boundary weakens.
 
-Tài nguyên chưa được phân loại không nên tự trở thành tài nguyên được quản trị rộng. Hãy xác định cách từ chối hoặc đưa vào luồng xử lý phù hợp khi thiếu dữ liệu bắt buộc.
+Unclassified resources must not automatically become broadly administrable. Define how to deny or route into proper handling when mandatory metadata is missing.
 
-## 6. Điều kiện đối với thiết bị nguồn
+## 6. Conditions on Source Devices
 
-Thiết bị nguồn là nơi có thể xuất hiện credential, token, dữ liệu quản trị hoặc thao tác điều khiển phiên. Vì vậy, quyền đặc quyền cần xem xét độ tin cậy của môi trường nguồn.
+Source devices are where credentials, tokens, admin data, or session controls can reside. Therefore, privileged access must consider the trustworthiness of the source environment.
 
-Các tín hiệu có thể gồm:
+Signals may include:
 
-- Thiết bị đã được đăng ký và quản lý theo chính sách.
-- Cấu hình bảo vệ phù hợp với nhiệm vụ.
-- Trạng thái cập nhật, mã hóa lưu trữ và cơ chế bảo vệ đầu cuối theo yêu cầu.
-- Tình trạng khóa, mất, thu hồi hoặc có dấu hiệu rủi ro.
-- Mức mới của thông tin đánh giá.
-- Mục đích thiết bị: máy làm việc thường ngày hay môi trường chuyên quản trị.
+- Device registered and managed per policy.
+- Protection configuration suitable for the task.
+- Patch level, disk encryption, and endpoint protection per requirements.
+- Locked, lost, revoked, or risk-flagged status.
+- Freshness of assessment data.
+- Device purpose: daily workstation versus dedicated admin environment.
 
-Không phải mọi tín hiệu đều có sẵn hoặc đáng tin ngang nhau. Chính sách phải xác định nguồn dữ liệu, yêu cầu tối thiểu và cách xử lý trường hợp không thể đánh giá.
+Not all signals are equally available or trustworthy. Policy must define data sources, minimum requirements, and handling when evaluation fails.
 
-### Đã đăng ký không có nghĩa luôn an toàn
+### Registered Does Not Always Mean Secure
 
-Việc thiết bị thuộc hệ thống quản lý chỉ là một dữ kiện. Máy có thể bị mất, bị chiếm hoặc không còn gửi trạng thái mới. Một nhãn “compliant” quá cũ không đủ để kết luận trạng thái hiện tại.
+Belonging to a management system is just one data point. A machine can be lost, compromised, or stop reporting fresh status. An overly stale "compliant" label is insufficient to conclude current posture.
 
-Tương tự, thông tin do trình duyệt hoặc client tự khai không nên được tin như dữ liệu đã được hệ thống có thẩm quyền xác minh. Cần kiểm tra nguồn phát hành, tính toàn vẹn, thời hạn và liên kết với phiên yêu cầu khi cơ chế hỗ trợ.
+Similarly, info self-reported by browsers or clients should not be trusted as verified by authoritative systems. Verify issuer, integrity, freshness, and binding to the request session where mechanisms support it.
 
-### Thiết bị tốt không thay thế danh tính người dùng
+### A Healthy Device Does Not Replace User Identity
 
-Trên một máy dùng chung, nhiều người có thể thao tác. Quyền cần gắn với danh tính người thực hiện hoặc workload cụ thể, không chỉ máy. Một máy trạm quản trị bị bỏ mở cũng không nên trở thành lý do bỏ qua kiểm soát xác thực và thời hạn phiên.
+On a shared machine, multiple people can operate. Permissions must tie to the specific human or workload identity, not just the machine. An unlocked admin workstation must not become an excuse to skip auth checks and session timeouts.
 
-## 7. Phối hợp nguồn, đích và quyền theo nhiệm vụ
+## 7. Coordinating Source, Target, and Task-Based Permissions
 
-Một ma trận minh họa giúp tránh gộp mọi trường hợp vào một điều kiện “thiết bị công ty”:
+An illustrative matrix helps avoid collapsing every case into a "corporate device" condition:
 
-| Thiết bị nguồn | Chủ thể/nhiệm vụ | Thiết bị đích | Kết quả thiết kế minh họa |
+| Source device | Subject/task | Target device | Illustrative design outcome |
 |---|---|---|---|
-| Máy trạm quản trị được chấp thuận | Kỹ sư có quyền xử lý inventory-api | Nhóm máy inventory-api đã duyệt | Có thể cấp quyền đủ dùng khi các điều kiện khác hợp lệ |
-| Cùng máy trạm quản trị | Kỹ sư chưa có nhiệm vụ trên tầng danh tính | Máy chủ danh tính | Không tự được phép vì nguồn tốt |
-| Máy làm việc thông thường | Yêu cầu quản trị sản xuất | Máy chủ sản xuất | Chuyển sang luồng/môi trường phù hợp nếu chính sách không chấp nhận nguồn này |
-| Thiết bị cá nhân chưa được đánh giá | Yêu cầu đặc quyền | Tài nguyên nhạy cảm | Không tự mở quyền; xử lý theo chính sách được xác định |
-| Máy có tín hiệu rủi ro | Người vốn đủ điều kiện nhận quyền | Đích trong phạm vi | Không coi quyền trước đây là đủ để bỏ qua trạng thái rủi ro |
-| Runner tự động đã định danh | Pipeline triển khai staging | Đúng ứng dụng staging | Đánh giá danh tính workload và phạm vi của lần chạy |
+| Approved admin workstation | Engineer authorized for inventory-api | Approved inventory-api hosts | Can grant just-enough permissions if other conditions pass |
+| Same admin workstation | Engineer lacking identity-tier task | Identity server | Not allowed merely because source is healthy |
+| Standard work laptop | Production admin request | Production server | Redirect to suitable flow/environment if policy rejects this source |
+| Unassessed personal device | Privileged request | Sensitive resource | Do not auto-open access; handle per defined policy |
+| Risk-flagged machine | Otherwise eligible user | In-scope target | Do not treat prior eligibility as overriding risk posture |
+| Identified automated runner | Staging deployment pipeline | Exact staging app | Evaluate workload identity and run scope |
 
-Ma trận là ví dụ thiết kế, không phải quy định bắt buộc cho mọi tổ chức. Điều quan trọng là mỗi ô có cơ sở từ nhiệm vụ, mức rủi ro và khả năng thực thi.
+The matrix is a design example, not a mandatory rule for every organization. What matters is that each cell derives from task, risk, and enforcement capability.
 
-## 8. Mô hình chính sách minh họa
+## 8. Illustrative Policy Model
 
-Đây là mô tả logic, không phải cú pháp cấu hình của một sản phẩm:
+This is a logical description, not configuration syntax for a product:
 
 ```text
-CHO PHÉP yêu cầu vận hành khi:
-  danh tính người/workload đã được xác minh
-  VÀ có nhiệm vụ và quyền phù hợp
-  VÀ hành động thuộc tập thao tác được phép
-  VÀ thiết bị đích thuộc phạm vi đã được chủ sở hữu xác nhận
-  VÀ thiết bị nguồn được định danh theo cơ chế đáng tin cậy
-  VÀ điều kiện bảo vệ bắt buộc của nguồn được đáp ứng
-  VÀ dữ liệu đánh giá còn đủ mới theo chính sách
-  VÀ xác thực, phê duyệt và thời hạn cấp quyền đều hợp lệ
+ALLOW operational request when:
+  human/workload identity is verified
+  AND has matching task and permissions
+  AND action belongs to allowed operation set
+  AND target device belongs to owner-confirmed scope
+  AND source device is identified via trusted mechanism
+  AND mandatory source protection conditions are met
+  AND posture data is sufficiently fresh per policy
+  AND authentication, approval, and grant duration are all valid
 
-NẾU THIẾU CƠ SỞ CHO PHÉP:
-  không thực hiện thao tác được bảo vệ
-  ghi nhận từ chối hoặc lỗi đánh giá phù hợp
+IF ALLOW BASIS IS MISSING:
+  do not execute protected operation
+  log denial or evaluation error appropriately
 
-KHI KẾT THÚC:
-  xử lý quyền, phiên/token và credential theo thiết kế
-  lưu bằng chứng liên kết người, nguồn, đích và hành động
+ON COMPLETION:
+  handle permissions, sessions/tokens, and credentials per design
+  store evidence correlating person, source, target, and action
 ```
 
-Trong hệ thống thực, cần đánh giá cả những nguồn quyền khác: nhóm, vai trò, chính sách tài nguyên và credential có thể sử dụng. Một điều kiện thiết bị ở một cổng không tự làm mất quyền truy cập trực tiếp nhận từ nơi khác.
+In real systems, also evaluate other permission sources: groups, roles, resource policies, and usable credentials. A device condition at one gateway does not eliminate direct access permissions received elsewhere.
 
-Không nên tự giả định quy tắc deny và allow kết hợp theo cùng thứ tự trên mọi nền tảng. Cần xác định ngữ nghĩa chính sách và kiểm chứng kết quả cuối cùng.
+Do not assume deny and allow rules combine in the same order across all platforms. Determine policy semantics and verify final outcomes.
 
-## 9. Kiến trúc thực thi và giữ ngữ cảnh qua trung gian
+## 9. Enforcement Architecture and Preserving Context Through Intermediaries
 
 ```mermaid
 flowchart TD
-    A[Người hoặc workload] --> B[Thiết bị nguồn]
-    B --> C[Cổng truy cập hoặc PAM]
-    D[Hồ sơ danh tính và nhiệm vụ] --> E[Đánh giá chính sách]
-    F[Nguồn trạng thái thiết bị đáng tin cậy] --> E
-    G[Kiểm kê và phạm vi thiết bị đích] --> E
+    A[Human or workload] --> B[Source device]
+    B --> C[Access gateway or PAM]
+    D[Identity and task record] --> E[Policy evaluation]
+    F[Trusted device posture source] --> E
+    G[Target device inventory and scope] --> E
     C --> E
-    E --> H{Có cho phép hợp lệ?}
-    H -- Không --> I[Từ chối hoặc trả lỗi phù hợp]
-    H -- Có --> J[Phiên hoặc quyền có phạm vi và thời hạn]
-    J --> K[Thiết bị đích thực thi kiểm soát]
-    C --> L[Bằng chứng liên kết nguồn và đích]
+    E --> H{Valid allow?}
+    H -- No --> I[Deny or return appropriate error]
+    H -- Yes --> J[Scoped and time-bounded session or permission]
+    J --> K[Target device enforces controls]
+    C --> L[Evidence linking source and target]
     K --> L
 ```
 
-Nếu kết nối đi qua bastion hoặc proxy, hệ thống đích có thể chỉ nhìn thấy máy trung gian. Không nên coi điều đó là bằng chứng rằng thiết bị nguồn ban đầu đáp ứng điều kiện.
+If connections pass through bastions or proxies, the target system may only see the intermediary host. Do not treat that as proof the original source device met conditions.
 
-Cần xác định nơi đánh giá nguồn và cách bảo vệ ngữ cảnh khi truyền qua trung gian. Dữ liệu về người dùng, thiết bị và quyết định phải được xác minh phù hợp; một header hoặc tham số do client tự đặt không đủ làm bằng chứng.
+Define where source evaluation occurs and how context is protected across intermediaries. User, device, and decision data must be properly verified; a client-set header or parameter is insufficient evidence.
 
-Đối với đường truy cập trực tiếp, phải có kiểm soát tương ứng hoặc chặn đường đó theo thiết kế. Nếu người dùng lấy được credential đích rồi kết nối ngoài PAM, điều kiện thiết bị tại PAM có thể bị bỏ qua.
+For direct access paths, apply matching controls or block those paths per design. If users can fetch target credentials and connect outside PAM, device conditions at PAM can be bypassed.
 
-## 10. Phiên quản trị, token và thay đổi trạng thái thiết bị
+## 10. Admin Sessions, Tokens, and Device State Changes
 
-Kiểm tra nguồn lúc đăng nhập chỉ cho biết điều kiện tại thời điểm đó. Phiên có thể kéo dài trong khi máy mất liên lạc, bị đánh dấu rủi ro hoặc quyền người dùng thay đổi.
+Checking the source at login only reflects conditions at that moment. A session can persist while the machine goes offline, gets flagged for risk, or user permissions change.
 
-Cần xác định:
+Clarify:
 
-- Khi nào phải đánh giá lại trạng thái nguồn?
-- Hành động nhạy cảm nào cần kiểm tra bổ sung?
-- Kết quả đánh giá được giữ trong bao lâu?
-- Mất dữ liệu trạng thái thì phiên hiện tại xử lý ra sao?
-- Khi thiết bị bị thu hồi, hệ thống nào có thể chặn phiên hoặc token?
+- When must source posture be re-evaluated?
+- Which sensitive actions require extra checks?
+- How long are evaluation results retained?
+- If posture data is lost, how are active sessions handled?
+- When a device is revoked, which systems can block sessions or tokens?
 
-Không nên hứa rằng mọi thay đổi đều có tác dụng tức thời nếu hạ tầng không hỗ trợ. Cần ghi nhận độ trễ, thời hạn token và khả năng ngắt phiên theo hệ thống thực tế.
+Do not promise immediate effect for every change if infrastructure lacks support. Document latency, token lifetimes, and session termination capabilities per the actual system.
 
-### Token không tự gắn với thiết bị chỉ vì được cấp trên thiết bị đó
+### Tokens Do Not Auto-Bind to a Device Just Because Issued There
 
-Một token hoặc cookie có thể bị sao chép tùy cơ chế bảo vệ. Việc yêu cầu thiết bị phù hợp khi phát hành không tự chứng minh token sẽ không được dùng từ nơi khác.
+A token or cookie can be copied depending on protection mechanisms. Requiring a compliant device at issuance does not prove the token cannot be used from elsewhere.
 
-Cần đánh giá cơ chế bảo vệ token, liên kết với phiên hoặc thiết bị nếu nền tảng hỗ trợ, phạm vi tài nguyên và thời hạn. Cơ chế dùng khóa thiết bị hoặc chứng thư cần được triển khai và kiểm tra theo đúng khả năng công nghệ, không suy từ tên tính năng.
+Evaluate token protection, binding to sessions or devices if supported by the platform, resource scope, and lifetimes. Mechanisms using device keys or certificates must be deployed and tested per actual tech capabilities, not assumed from feature names.
 
-### Môi trường từ xa vẫn có phụ thuộc vào nguồn
+### Remote Environments Still Depend on the Source
 
-Máy trạm ảo hoặc phiên quản trị từ xa có thể giúp tách môi trường làm việc, nhưng thiết bị nguồn vẫn có thể ảnh hưởng đến đầu vào, màn hình hoặc dữ liệu chuyển qua phiên. Cần đánh giá clipboard, truyền tệp, thiết bị ngoại vi và quyền quản lý máy chủ môi trường đó.
+Virtual workstations or remote admin sessions help isolate work environments, yet the source device can still influence inputs, display, or transferred data. Assess clipboard, file transfer, peripherals, and management permissions on the hosting servers.
 
-## 11. Vault, credential và quyền theo từng thiết bị
+## 11. Vault, Credentials, and Per-Device Permissions
 
-Một lỗi phổ biến là giới hạn quyền trên giao diện nhưng dùng cùng credential quản trị cho cả một tập máy. Nếu credential bị lộ ở một nơi và được chấp nhận ở nơi khác, phạm vi ảnh hưởng có thể vượt thiết bị đang được xử lý.
+A common mistake is restricting permissions in the UI while sharing the same admin credential across a whole set of hosts. If leaked in one place and accepted elsewhere, blast radius can exceed the device being handled.
 
-Khi công nghệ cho phép, nên quản lý credential theo ranh giới thiết bị hoặc mục đích phù hợp, có chủ sở hữu và cơ chế luân chuyển. Người xử lý một máy không mặc nhiên cần lấy secret của mọi máy trong cùng kho.
+Where technology allows, manage credentials along appropriate device or purpose boundaries, with owners and rotation. Someone handling one machine does not implicitly need secrets for every machine in the same vault.
 
-Vault cần kiểm soát cả:
+Vaults must also control:
 
-- Ai được lấy hoặc sử dụng credential.
-- Credential thuộc thiết bị và mục đích nào.
-- Có được đọc trực tiếp hay chỉ dùng qua môi giới.
-- Thời hạn, phê duyệt và nguồn truy cập.
-- Quyền thay secret, thay chính sách hoặc đọc phiên bản cũ.
+- Who can retrieve or use credentials.
+- Which device and purpose each credential belongs to.
+- Whether direct reading is allowed or brokered use only.
+- Duration, approval, and access source.
+- Permissions to rotate secrets, edit policies, or read old versions.
 
-Luân chuyển cần kiểm tra các phụ thuộc như dịch vụ, tác vụ hoặc công cụ quản lý đang dùng credential. Sau thay đổi, cần xác nhận chức năng và khả năng sử dụng giá trị cũ theo thiết kế. Thao tác này không tự chấm dứt mọi phiên/token đã được tạo trước đó.
+Rotation must check dependents such as services, jobs, or management tools using the credential. Afterward, verify functionality and old-value invalidation per design. This does not automatically terminate previously created sessions/tokens.
 
-Tài khoản domain hoặc tài khoản quản trị nền tảng có thể tác động tới nhiều thiết bị. Việc mở phiên vào một máy không làm quyền nền của tài khoản tự thu hẹp về máy đó. Cần giới hạn tại cơ chế phân quyền thực tế, không chỉ trong danh sách đích trên giao diện.
+Domain accounts or platform-admin accounts can impact many devices. Opening a session to one host does not shrink the account's underlying rights to just that host. Restrict at actual authorization mechanisms, not just the UI target list.
 
-## 12. Tài khoản dịch vụ và máy thực thi tự động
+## 12. Service Accounts and Automated Execution Machines
 
-Với workload, cần phân biệt **danh tính của tác vụ** và **thiết bị đang chạy tác vụ**. Một runner được quản lý có thể thực thi nhiều pipeline với quyền khác nhau; việc chạy trên runner đó không đủ làm căn cứ cho mọi đặc quyền.
+For workloads, distinguish **task identity** from **the device running the task**. A managed runner can execute multiple pipelines with different permissions; running on that runner is insufficient basis for every privilege.
 
-Ví dụ pipeline triển khai staging:
+Staging deployment pipeline example:
 
-| Thành phần | Phạm vi cần xác định |
+| Component | Scope to define |
 |---|---|
-| Danh tính workload | Luồng triển khai cụ thể và điều kiện tin cậy của lần chạy |
-| Nguồn thực thi | Runner hoặc môi trường được chấp thuận |
-| Thiết bị/tài nguyên đích | Các tài nguyên staging của ứng dụng được giao |
-| Hành động | Triển khai, kiểm tra và phục hồi trong phạm vi đã xác nhận |
-| Credential | Cấp ngắn hạn nếu phù hợp, hoặc quản lý secret tĩnh có phối hợp |
-| Bằng chứng | Mã lần chạy, danh tính, nguồn, artifact, đích và kết quả |
+| Workload identity | Specific deploy flow and run trust conditions |
+| Execution source | Approved runner or environment |
+| Target devices/resources | Staging resources of the assigned application |
+| Actions | Deploy, verify, and recover within confirmed scope |
+| Credentials | Short-lived if suitable, or coordinated static secret management |
+| Evidence | Run ID, identity, source, artifact, target, and outcome |
 
-Cần kiểm tra ai có thể sửa pipeline, cấu hình runner, danh tính thực thi và nhóm thiết bị đích. Một người quản trị các thành phần đó có thể tạo đường tác động mà không có quyền triển khai trực tiếp.
+Check who can modify pipelines, runner configs, execution identities, and target device groups. Someone administering those components can create an impact path without direct deploy rights.
 
-Với hạ tầng tự tạo và hủy máy thường xuyên, không nên giữ quyền hoặc credential của máy đã kết thúc vòng đời. Việc đưa máy mới vào phạm vi cần dựa trên nguồn cấp tài nguyên và dữ liệu tin cậy, không chỉ tên được tái sử dụng.
+With ephemeral infrastructure that spins up and tears down hosts frequently, do not keep permissions or credentials for decommissioned machines. Admitting new machines into scope must rely on provisioning sources and trusted metadata, not merely reused names.
 
-## 13. Vòng đời thiết bị và sự kiện mất tin cậy
+## 13. Device Lifecycle and Loss-of-Trust Events
 
-Một chính sách theo thiết bị cần bao phủ từ đăng ký đến loại bỏ:
+A device-based policy must cover onboarding through retirement:
 
-| Giai đoạn | Kiểm soát cần xem xét |
+| Phase | Controls to evaluate |
 |---|---|
-| Đưa vào sử dụng | Định danh, chủ sở hữu, mục đích, cấu hình và nguồn xác minh |
-| Cấp phạm vi | Xác nhận nhóm nguồn/đích và quyền theo nhiệm vụ |
-| Vận hành | Cập nhật trạng thái, giám sát, rà soát quyền và credential |
-| Đổi mục đích hoặc chủ sở hữu | Đánh giá lại nhóm, vai trò và đường truy cập |
-| Mất hoặc nghi bị chiếm | Ngăn quyền mới, xử lý phiên/token/credential và điều tra |
-| Cài lại hoặc thay thế | Xác nhận định danh và phương tiện tin cậy của vòng đời mới |
-| Ngừng sử dụng | Thu hồi phương tiện xác thực, quyền, secret và hồ sơ liên quan theo chính sách |
+| Onboarding | Identity, owner, purpose, config, and verification source |
+| Scoping | Confirm source/target groups and task-based permissions |
+| Operations | Posture updates, monitoring, permission and credential reviews |
+| Purpose or owner change | Re-evaluate groups, roles, and access paths |
+| Lost or suspected compromise | Block new grants, handle sessions/tokens/credentials, and investigate |
+| Reinstall or replacement | Verify identity and trust credentials of the new lifecycle |
+| Decommissioning | Revoke auth media, permissions, secrets, and related records per policy |
 
-Nếu máy trạm quản trị bị mất, cần xác định danh tính, token và credential có thể đã hiện diện trên máy. Thu hồi chứng thư thiết bị hoặc khóa hồ sơ quản lý có thể là một phần xử lý, nhưng không tự bảo đảm mọi dịch vụ đã kết thúc phiên.
+If an admin workstation is lost, identify identities, tokens, and credentials that may have resided on it. Revoking device certificates or locking management records can be part of response, yet does not ensure all services terminated sessions.
 
-Khả năng khóa hoặc xóa từ xa cũng phụ thuộc việc thiết bị còn kết nối và cơ chế quản lý còn hoạt động. Không nên lấy một lệnh đã gửi làm bằng chứng duy nhất rằng dữ liệu hoặc khả năng truy cập đã bị loại bỏ.
+Remote lock or wipe capabilities also depend on connectivity and functioning management agents. Do not treat a sent command as sole proof that data or access capability was removed.
 
-Khi một thiết bị đích đổi chủ sở hữu hoặc vai trò, quyền của nhóm vận hành cũ cần được rà soát. Tài khoản, credential và chính sách còn sót có thể giữ lại đường truy cập ngoài nhu cầu mới.
+When a target device changes owner or role, review permissions of the prior ops team. Lingering accounts, credentials, and policies can retain access paths beyond new needs.
 
-## 14. Mất dữ liệu trạng thái và truy cập khẩn cấp
+## 14. Missing Posture Data and Emergency Access
 
-Hệ thống quản lý thiết bị hoặc dịch vụ đánh giá có thể bị gián đoạn. Thiếu dữ liệu không nên tự biến thành trạng thái tin cậy.
+Device management or posture evaluation services can experience outages. Missing data must not turn into trusted status by default.
 
-Thiết kế cần xác định thời hạn tối đa chấp nhận dữ liệu cũ, phạm vi được tiếp tục dùng quyết định còn hợp lệ và trường hợp phải từ chối hoặc yêu cầu luồng khác. Những giới hạn đó phải dựa trên mức rủi ro, không phải một nhánh xử lý lỗi mở toàn quyền.
+Design must define maximum acceptable data staleness, scope for continuing valid decisions, and when to deny or require alternative flows. Those limits must reflect risk, not an error-handling branch opening full access.
 
-Có thể cần máy trạm dự phòng hoặc đường break-glass cho kịch bản mất môi trường quản trị chính. Phương án phải được chuẩn bị, bảo quản và diễn tập; không mặc định cho phép dùng bất kỳ máy cá nhân nào khi nguồn đánh giá bị lỗi.
+Backup workstations or break-glass paths may be needed for primary admin-environment outages. Approaches must be prepared, safeguarded, and rehearsed; do not allow arbitrary personal laptops by default when posture sources fail.
 
-Truy cập khẩn cấp cần có điều kiện kích hoạt, người có thẩm quyền, phạm vi quyền, bằng chứng và xử lý sau sử dụng. Nếu phải chấp nhận rủi ro bổ sung, cần ghi rõ và rà soát thay vì âm thầm bỏ điều kiện thiết bị.
+Emergency access needs activation conditions, authorized personnel, permission scope, evidence, and post-use handling. If extra risk must be accepted, record and review it rather than silently dropping device conditions.
 
-## 15. Kiểm chứng và bằng chứng kiểm toán
+## 15. Verification and Audit Evidence
 
-Một ma trận kiểm chứng nên bao phủ cả hai chiều nguồn và đích:
+A verification matrix should cover both source and target dimensions:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Đúng người, nguồn được chấp thuận, đích và hành động đúng phạm vi | Công việc hợp lệ thực hiện được |
-| Nguồn tốt nhưng người không có quyền | Bị từ chối |
-| Người có quyền nhưng nguồn không đáp ứng điều kiện bắt buộc | Không tự được cấp đặc quyền |
-| Đúng người và nguồn nhưng sai thiết bị đích | Bị từ chối theo phạm vi |
-| Thiết bị mới dùng lại hostname cũ | Không tự nhận quyền chỉ từ tên |
-| Client tự khai trạng thái tin cậy | Không được chấp nhận nếu chưa xác minh phù hợp |
-| Tự đổi nhãn để mở rộng nhóm đích | Bị ngăn hoặc phải qua thẩm quyền phù hợp |
-| Nguồn bị thu hồi trong khi phiên đang tồn tại | Được xử lý theo thiết kế, có ghi nhận độ trễ và trạng thái thực tế |
-| Dùng credential hoặc API để bỏ qua cổng | Có kiểm soát tương ứng trên đường thực tế |
+| Right person, approved source, in-scope target and action | Legitimate work succeeds |
+| Healthy source but unauthorized person | Denied |
+| Authorized person but source fails mandatory conditions | No privilege auto-granted |
+| Right person and source but wrong target device | Denied by scope |
+| New device reusing old hostname | Does not inherit permissions from name alone |
+| Client self-declaring trusted state | Rejected without proper verification |
+| Self-editing labels to expand target group | Blocked or routed through proper authority |
+| Source revoked during an existing session | Handled per design, recording latency and actual state |
+| Using credentials or APIs to bypass gateway | Matching control on real path |
 
-Kiểm tra phải nằm trong phạm vi được phép, dùng thao tác an toàn hoặc môi trường phù hợp. Cần quan sát cả kết quả tại tài nguyên, không chỉ thông báo trên giao diện.
+Tests must stay within authorized scope, using safe operations or suitable environments. Observe target resource state too, not only UI prompts.
 
-Một chuỗi bằng chứng hữu ích gồm:
+A useful evidence chain includes:
 
 ```text
-Người hoặc workload
-    -> nhiệm vụ và quyết định cấp quyền
-    -> mã thiết bị nguồn và nguồn đánh giá trạng thái
-    -> thời điểm/độ mới dữ liệu và phiên bản chính sách
-    -> mã thiết bị đích, hành động và phạm vi dữ liệu
-    -> mã phiên hoặc mã lần chạy
-    -> kết quả tại đích
-    -> thu hồi và xử lý phiên/token/credential khi có áp dụng
+Human or workload
+    -> task and authorization decision
+    -> source device ID and posture evaluation source
+    -> timestamp/freshness of data and policy version
+    -> target device ID, action, and data scope
+    -> session ID or run ID
+    -> outcome at target
+    -> revocation and session/token/credential handling where applicable
 ```
 
-Không cần sao chép mọi dữ liệu giám sát đầu cuối vào hồ sơ PAM. Chỉ lưu phần cần thiết để giải thích quyết định, bảo vệ dữ liệu nhận diện thiết bị và hạn chế quyền xem/xuất. Không đưa secret hoặc token thật vào bằng chứng.
+No need to copy all endpoint telemetry into PAM records. Store only what is needed to explain decisions, protect device identifiers, and restrict view/export access. Do not place raw secrets or tokens in evidence.
 
-Nếu có sự cố, dữ liệu nguồn và đích giúp khoanh vùng máy nào có thể đã lưu credential, máy nào đã bị tác động và phiên nào cần xử lý. Nhật ký phải đủ nhất quán về thời gian để đối chiếu qua cổng trung gian và hệ thống đích.
+During incidents, source and target data helps isolate which machines may have cached credentials, which were affected, and which sessions need handling. Logs need sufficient timestamp consistency to correlate across gateways and targets.
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercise
 
-### Đề bài
+### Prompt
 
-Một nhóm chỉ được vận hành dịch vụ trên ba máy staging. Cổng PAM cho phép mọi người thuộc nhóm mở phiên từ máy công ty. Nhóm đích được chọn theo hostname có tiền tố `stg-`, và kỹ sư được tự sửa hostname trong hồ sơ. Mật khẩu quản trị dùng chung cho cả staging lẫn sản xuất. Cổng chỉ kiểm tra trạng thái thiết bị nguồn lúc đăng nhập, còn API trực tiếp không kiểm tra điều kiện này.
+A team may operate services only on three staging machines. The PAM gateway lets anyone in the group open sessions from corporate machines. Target groups select by hostnames prefixed `stg-`, and engineers can edit hostnames in inventory themselves. Admin passwords are shared across both staging and production. The gateway checks source device posture only at login, while direct APIs do not check this condition.
 
-Hãy phân tích:
+Analyze:
 
-1. Phạm vi thiết bị đích có được bảo vệ đúng không?
-2. Vì sao “máy công ty” chưa đủ để mô tả điều kiện nguồn?
-3. Credential dùng chung và API trực tiếp tạo những đường vượt phạm vi nào?
-4. Cần kiểm chứng gì khi thiết bị nguồn bị đánh dấu rủi ro hoặc một máy staging bị thay thế?
-5. Bằng chứng nào giúp chứng minh quyền đã được thu hẹp?
+1. Is target device scope properly protected?
+2. Why is "corporate machine" insufficient to describe source conditions?
+3. What scope-bypass paths do shared credentials and direct APIs create?
+4. What needs verification when a source device is flagged risky or a staging machine is replaced?
+5. What evidence proves permissions have been narrowed?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-Tiền tố hostname và khả năng tự sửa dữ liệu dùng để chọn nhóm có thể làm mở rộng phạm vi. Cần định danh đáng tin cậy, xác nhận chủ sở hữu và bảo vệ cơ chế thay đổi thành viên nhóm đích. Máy thay thế không nên tự kế thừa quyền chỉ vì dùng lại tên.
+Hostname prefixes and self-editable data governing group selection allow scope expansion. Trusted identifiers, owner confirmation, and protection over target-group membership changes are needed. Replacement hosts should not inherit rights merely by reusing names.
 
-Điều kiện nguồn phải chỉ rõ định danh, trạng thái bảo vệ cần thiết, nguồn xác minh và mức mới của dữ liệu. Một máy thuộc công ty có thể đang rủi ro hoặc không còn được quản lý đúng. Dù nguồn đáp ứng điều kiện, người dùng vẫn cần quyền theo nhiệm vụ.
+Source conditions must specify identifier, required posture, verification source, and data freshness. A corporate machine can be compromised or unmanaged. Even when the source passes, users still need task-based permissions.
 
-Credential dùng chung có thể được sử dụng ngoài tập máy staging nếu tài nguyên khác chấp nhận nó. API trực tiếp là đường cần kiểm soát tương ứng; điều kiện tại PAM không tự bao phủ đường này. Cần xử lý phạm vi credential và quyền trên đích cùng với đường truy cập.
+Shared credentials can be used outside staging hosts if other resources accept them. Direct APIs are paths needing matching controls; PAM-level conditions do not cover them. Address credential scope and target permissions alongside access paths.
 
-Khi trạng thái nguồn đổi, phải kiểm tra cấp quyền mới, quyết định lưu đệm, token và phiên đang tồn tại theo thiết kế. Bằng chứng gồm phạm vi trước/sau, dữ liệu nguồn đáng tin cậy, kết quả thao tác hợp lệ và từ chối ngoài phạm vi, cùng xác nhận thu hồi thực tế.
+When source posture changes, verify new grants, cached decisions, tokens, and active sessions per design. Evidence includes before/after scope, trusted source data, allowed/out-of-scope test results, and confirmed revocation.
 
-## 17. Kiến thức cần ghi nhớ
+## 17. Key Takeaways
 
-Permission theo thiết bị cần xem cả **thiết bị đích được phép quản trị** và **thiết bị nguồn được chấp nhận để truy cập**. Hai chiều này bổ sung cho quyền của người hoặc workload, không thay thế nhiệm vụ, hành động và thời hạn.
+Device-based permissions must cover both **permitted target devices** and **accepted source devices**. These two dimensions complement human or workload permissions rather than replacing task, action, and duration.
 
-Hiệu quả phụ thuộc định danh đáng tin cậy, dữ liệu trạng thái đủ mới, nhóm tài nguyên được bảo vệ và kiểm soát trên mọi đường truy cập thực tế. JIT/JEA, vault, luân chuyển credential và giám sát phiên phải phối hợp với vòng đời thiết bị, xử lý mất tin cậy và bằng chứng liên kết nguồn, đích, chủ thể và kết quả.
+Effectiveness depends on trusted identifiers, fresh posture data, protected resource groups, and controls across all real access paths. JIT/JEA, vault, credential rotation, and session monitoring must coordinate with device lifecycles, trust-loss handling, and evidence linking source, target, subject, and outcome.

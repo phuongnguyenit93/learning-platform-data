@@ -1,251 +1,251 @@
-# Phát hiện thay đổi nhà mạng trong khôi phục tài khoản
+# Carrier change detection in account recovery
 
-## 1. Tín hiệu nhà mạng giúp trả lời câu hỏi nào?
+## 1. What question do carrier signals help answer?
 
-**Carrier change detection** là việc nhận biết số điện thoại đang dùng để khôi phục tài khoản có dấu hiệu thay đổi nhà cung cấp dịch vụ hay không, bằng cách so sánh các quan sát có thể đối chiếu hoặc sử dụng dữ liệu sự kiện chuyển mạng từ nguồn phù hợp.
+**Carrier change detection** identifies whether a phone number used for account recovery shows signs of changing service providers by comparing comparable observations or consuming porting event data from appropriate sources.
 
-Số điện thoại có thể vẫn giữ nguyên trong khi nơi tiếp nhận SMS và cuộc gọi đã thay đổi. Với luồng khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực, điều này quan trọng vì người đang nhận OTP chưa chắc còn là người đã đăng ký số với tài khoản.
+A phone number can remain unchanged while the destination receiving SMS and voice calls shifts. For password, MFA, passkey, or authentication device recovery flows, this matters because whoever is currently receiving OTPs might no longer be the person who registered the number on the account.
 
-Chuyển mạng giữ số là hoạt động hợp lệ. Tuy nhiên, kẻ gian có thể giả mạo khách hàng để chuyển số sang nhà cung cấp và thiết bị do chúng kiểm soát. FCC phân biệt hành vi này với việc chiếm quyền số qua thay SIM, đồng thời chỉ ra rằng cả hai có thể khiến tin nhắn và cuộc gọi dành cho nạn nhân đến tay kẻ gian. [Nguồn: FCC, mô tả SIM swap và port-out fraud](https://docs.fcc.gov/public/attachments/FCC-23-95A1.pdf).
+Number porting is a legitimate activity. However, attackers can impersonate customers to port a number to a provider and device they control. The FCC distinguishes this from SIM swap hijacking while noting both can route victim messages and calls into attackers' hands. [Source: FCC, description of SIM swap and port-out fraud](https://docs.fcc.gov/public/attachments/FCC-23-95A1.pdf).
 
-Từ đó, bài học dùng nguyên tắc: **thay đổi nhà mạng là tín hiệu đánh giá rủi ro; nó không tự chứng minh gian lận, cũng không xác minh danh tính**.
+Accordingly, this lesson applies the principle: **carrier changes are a risk assessment signal; they neither prove fraud on their own nor verify identity**.
 
-Ví dụ, một người vừa chuyển mạng để dùng gói cước tốt hơn rồi mất mật khẩu có thể cần hỗ trợ khôi phục hợp lệ. Cùng tín hiệu đó, nếu đi kèm thiết bị lạ và yêu cầu gỡ toàn bộ MFA, có thể đòi hỏi bằng chứng độc lập trước khi được tiếp tục.
+For example, someone who recently switched carriers for a better plan and then forgot their password may need legitimate recovery assistance. That same signal, paired with an unfamiliar device and a request to strip all MFA, may demand independent evidence before proceeding.
 
-## 2. Phân biệt những thay đổi thường bị gộp nhầm
+## 2. Distinguish changes that are commonly conflated
 
-| Hiện tượng | Điều có thể thay đổi | Điều không được suy ra |
+| Phenomenon | What can change | What must not be inferred |
 | --- | --- | --- |
-| Chuyển mạng giữ số | Nhà cung cấp dịch vụ gắn với cùng số điện thoại. | Người dùng đã đổi số hoặc chắc chắn bị chiếm tài khoản. |
-| Thay SIM/eSIM | Liên kết giữa số thuê bao và SIM, có thể trong cùng nhà mạng. | Nhà mạng nhất thiết phải thay đổi. |
-| Roaming | Mạng mà thiết bị đang kết nối khi chuyển vùng. | Thuê bao đã chuyển nhà cung cấp dịch vụ. |
-| Đổi thiết bị | Thiết bị sử dụng SIM hoặc tài khoản. | Có chuyển mạng hoặc SIM swap trái phép. |
-| Thay đổi thương hiệu hoặc dữ liệu ánh xạ | Tên hiển thị, tổ chức hoặc cách nguồn dữ liệu mô tả mạng. | Có một sự kiện chuyển số của riêng thuê bao. |
-| Thu hồi và cấp lại số | Người được cấp quyền sử dụng số có thể thay đổi. | Có thể phát hiện chắc chắn chỉ bằng so sánh tên nhà mạng. |
-| Chuyển tiếp cuộc gọi | Đích nhận cuộc gọi có thể khác. | SMS và nhà mạng nhất thiết có cùng thay đổi. |
+| Number porting | Service provider linked to the same phone number. | User changed numbers or account takeover occurred for sure. |
+| SIM/eSIM replacement | Binding between subscriber number and SIM, possibly within the same carrier. | The carrier necessarily changed. |
+| Roaming | Network the device is attached to while roaming. | Subscriber changed service providers. |
+| Device swap | Device holding the SIM or account. | Porting or unauthorized SIM swap occurred. |
+| Rebranding or mapping changes | Display name, corporate entity, or how a data source describes the network. | An individual subscriber porting event took place. |
+| Number reclamation and recycling | Who holds authorization to use the number may change. | Detectable reliably via carrier name comparison alone. |
+| Call forwarding | Call receiving destination may differ. | SMS and carrier necessarily underwent the same change. |
 
-Một SIM swap trong cùng mạng có thể không làm carrier lookup thay đổi. Ngược lại, một lần đổi tên thương hiệu có thể làm chuỗi tên khác đi dù thuê bao không chuyển đi đâu.
+An intra-carrier SIM swap may leave carrier lookup unchanged. Conversely, a brand rename can change display strings even when the subscriber went nowhere.
 
-CAMARA mô tả SIM Swap API là nguồn thông tin về thay đổi SIM gắn với số điện thoại, có thể trả thời điểm thay đổi hoặc kết quả trong một khoảng thời gian. Đây là loại tín hiệu khác với lịch sử nhà mạng và cần được giữ riêng trong mô hình đánh giá rủi ro. [Nguồn: CAMARA Sim Swap](https://camaraproject.org/sim-swap/).
+CAMARA describes the SIM Swap API as a source for SIM changes bound to a phone number, potentially returning change timestamps or windowed booleans. That is a different signal type from carrier history and must be kept separate in risk models. [Source: CAMARA Sim Swap](https://camaraproject.org/sim-swap/).
 
-### Vì sao đổi SMS sang cuộc gọi chưa tạo ra bằng chứng độc lập?
+### Why switching SMS to voice calls does not create independent evidence?
 
-Nếu cùng số điện thoại đã bị chuyển trái phép, kẻ kiểm soát số có thể nhận cả SMS lẫn cuộc gọi. Gọi đọc lại OTP tới chính số đó không giải quyết được nghi ngờ về quyền kiểm soát số.
+If the same phone number has been ported without authorization, the party controlling the number can receive both SMS and voice calls. Calling to read an OTP to that exact number does not resolve doubts about number control.
 
-Kênh độc lập phải dựa vào một gốc tin cậy khác đã được thiết lập, chẳng hạn một passkey còn dùng được hoặc một cơ chế khôi phục dự phòng phù hợp. Nếu người dùng đã mất tất cả các yếu tố đó, cần một quy trình xác minh bổ sung được thiết kế riêng; không tự coi thoại là một yếu tố mạnh hơn chỉ vì khác cách truyền.
+An independent channel must rely on another established root of trust, such as a working passkey or an appropriate backup recovery mechanism. If the user lost all those factors, a dedicated supplementary verification process is needed; never treat voice as a stronger factor merely because delivery differs.
 
-## 3. Trước khi so sánh, xác định dữ liệu đang nói về nhà mạng nào
+## 3. Before comparing, clarify which carrier the data describes
 
-Một trường có tên `carrier` không nhất thiết mang cùng nghĩa ở mọi nguồn.
+A field named `carrier` does not necessarily carry the same meaning across sources.
 
-| Loại dữ liệu | Ý nghĩa có thể có | Cách sử dụng |
+| Data type | Possible meaning | Usage |
 | --- | --- | --- |
-| Nhà mạng phân bổ đầu số ban đầu | Nguồn cấp dải số gốc. | Hỗ trợ phân loại; không đủ xác định mạng hiện tại sau chuyển mạng. |
-| Nhà cung cấp hiện hành | Đơn vị đang phục vụ số theo định nghĩa của nguồn. | Có thể dùng để so sánh nếu dữ liệu có phạm vi và độ mới phù hợp. |
-| Mạng truy nhập đang phục vụ thiết bị | Mạng mà thiết bị đang kết nối tại thời điểm quan sát. | Phải tách khỏi thông tin nhà cung cấp thuê bao khi có roaming. |
-| Mạng hạ tầng của MVNO | Mạng nền mà một nhà mạng ảo sử dụng. | Không mặc định đồng nhất với thương hiệu hoặc hợp đồng của thuê bao. |
-| Thông tin định tuyến | Đơn vị hoặc nút mạng liên quan đến chuyển tiếp lưu lượng. | Không tự diễn giải thành bằng chứng chuyển nhà cung cấp. |
-| Sự kiện chuyển mạng | Một nguồn báo số đã được chuyển, có thể kèm thời điểm. | Mạnh hơn phép suy đoán từ tên, nhưng vẫn cần kiểm tra nguồn và ngữ nghĩa. |
+| Original block allocator | Issuer of the original number block. | Aids classification; insufficient to determine current carrier after porting. |
+| Current service provider | Entity currently serving the number as defined by the source. | Usable for comparison if coverage and freshness fit. |
+| Serving access network | Network the device is currently connected to at observation time. | Must be separated from subscriber provider during roaming. |
+| MVNO host network | Underlying network utilized by a mobile virtual network operator. | Do not assume identical to the subscriber's brand or contract. |
+| Routing metadata | Entities or network nodes involved in traffic transit. | Do not auto-interpret as evidence of a carrier port. |
+| Porting event | Source reports the number was ported, potentially with a timestamp. | Stronger than name inference, yet still requires source and semantics checks. |
 
-Đầu số và quốc gia của số không chứng minh nhà mạng hiện hành. Địa chỉ IP, ngôn ngữ trình duyệt hay tên Wi-Fi cũng không thay thế được dữ liệu về số điện thoại.
+Number prefixes and countries do not prove the current carrier. IP addresses, browser languages, or Wi-Fi names also cannot substitute for phone number data.
 
-Khi tích hợp một nguồn, cần xác định:
+When integrating a source, determine:
 
-- Trường nào là tên hiển thị, trường nào là định danh có thể so sánh.
-- Nguồn có tính đến chuyển mạng hay chỉ suy từ phân bổ đầu số.
-- Dữ liệu đề cập nhà cung cấp thuê bao, mạng hạ tầng hay mạng truy nhập.
-- Thông tin được hỗ trợ ở quốc gia, loại số và nhà mạng nào.
-- Thời điểm dữ liệu phản ánh và độ trễ cập nhật được nguồn mô tả ra sao.
-- `null`, không có trường, không có quyền truy vấn và lỗi tạm thời có nghĩa gì.
+- Which field is a display name and which is a comparable identifier.
+- Whether the source accounts for porting or only infers from prefix allocations.
+- Whether the data refers to the subscriber's provider, host network, or access network.
+- Which countries, line types, and carriers are supported.
+- What time the data reflects and what update latency the source documents.
+- What `null`, missing fields, missing permissions, and transient errors mean.
 
-Ví dụ, tài liệu Line Type Intelligence của Twilio mô tả tên carrier, MCC/MNC và loại số là các trường riêng; một số loại số có các trường carrier bằng `null`. Vì vậy, adapter không được coi `null` là “nhà mạng không thay đổi”. Các trường đó cũng không tự cung cấp một lịch sử chuyển mạng. [Nguồn: Twilio Line Type Intelligence](https://www.twilio.com/docs/lookup/v2-api/line-type-intelligence).
+For instance, Twilio's Line Type Intelligence documentation treats carrier name, MCC/MNC, and line type as separate fields; some line types have `null` carrier fields. Therefore, adapters must never treat `null` as "carrier unchanged". Those fields also do not independently supply porting history. [Source: Twilio Line Type Intelligence](https://www.twilio.com/docs/lookup/v2-api/line-type-intelligence).
 
-Bài học không giả định mọi nguồn có API lịch sử chuyển mạng, timestamp sự kiện hay độ phủ giống nhau. Các cấu trúc dữ liệu bên dưới là mô hình nội bộ minh họa, không phải schema bắt buộc của một nhà cung cấp cụ thể.
+This lesson does not assume every source offers identical porting history APIs, event timestamps, or coverage. Data structures below are illustrative internal models, not mandatory provider schemas.
 
-## 4. Tạo bản quan sát có nguồn gốc và thời gian rõ ràng
+## 4. Build observations with explicit provenance and timestamps
 
-Nên giữ thông tin chất lượng cùng kết quả thay vì chỉ lưu một chuỗi tên nhà mạng.
+Retain data-quality metadata alongside results instead of storing only a carrier name string.
 
-Một bản quan sát chuẩn hóa có thể gồm:
+A normalized observation might contain:
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative fields | Purpose |
 | --- | --- | --- |
-| Ràng buộc số | `phone_binding_id`, `binding_version` | Bảo đảm đang kiểm tra đúng số đã gắn với tài khoản. |
-| Nguồn | `source_id`, `source_schema_version` | Biết dữ liệu và contract đến từ đâu. |
-| Mạng | `network_id`, `network_id_type`, `network_role` | So sánh đúng loại định danh và đúng vai trò mạng. |
-| Chuẩn hóa | `mapping_version`, `display_name` | Tách tên hiển thị khỏi quy tắc quy đổi định danh. |
-| Kết quả truy vấn | `result_status`, `coverage_status` | Phân biệt có dữ liệu, thiếu dữ liệu, thiếu quyền và lỗi. |
-| Thời gian | `queried_at`, `data_as_of`, `received_at` | Phân biệt lúc truy vấn với độ mới thực sự của dữ liệu. |
-| Sự kiện, nếu có | `port_event_at`, `event_reference` | Giữ thời điểm nguồn báo thay đổi và dấu vết đối soát. |
+| Number binding | `phone_binding_id`, `binding_version` | Ensure checking the exact number bound to the account. |
+| Provenance | `source_id`, `source_schema_version` | Track where data and contract originated. |
+| Network | `network_id`, `network_id_type`, `network_role` | Compare matching identifier types and network roles. |
+| Normalization | `mapping_version`, `display_name` | Separate display labels from identifier canonicalization rules. |
+| Query outcome | `result_status`, `coverage_status` | Distinguish available data, missing data, missing permissions, and errors. |
+| Timestamps | `queried_at`, `data_as_of`, `received_at` | Separate query time from actual data freshness. |
+| Event, if available | `port_event_at`, `event_reference` | Preserve source-reported change time and reconciliation trace. |
 
-`queried_at` là lúc hệ thống gửi truy vấn. Nó không chứng minh dữ liệu nhà mạng được cập nhật tại thời điểm đó. `received_at` cũng chỉ cho biết lúc nhận kết quả.
+`queried_at` is when the system sent the lookup. It does not prove carrier data was updated at that moment. `received_at` likewise only marks when the response arrived.
 
-Nếu nguồn không cung cấp `data_as_of`, hãy giữ trạng thái không biết hoặc dùng contract độ mới được nguồn cam kết. Không điền thời gian hiện tại vào trường đó để làm bản quan sát trông mới hơn.
+If a source omits `data_as_of`, keep it unknown or use the source's committed freshness contract. Never populate that field with the current time to make observations look fresher.
 
-Timestamp sự kiện, nếu có, cần được kiểm tra định dạng, múi giờ, độ chính xác và giới hạn hợp lý. Một thời điểm nằm bất thường trong tương lai là tín hiệu lỗi dữ liệu cần xử lý, không phải lý do tạo thời gian chờ âm.
+Event timestamps, if present, require format, timezone, precision, and sanity checks. An anomalous timestamp in the future is a data error signal to handle, not a reason to compute negative waiting times.
 
-MCC và MNC nên giữ ở dạng chuỗi với quy tắc định dạng phù hợp, tránh mất số 0 ở đầu hoặc làm nhập nhằng mã có độ dài khác nhau. Việc có mã chuẩn không tự giải quyết được khác biệt MVNO, nguồn dữ liệu hay vai trò mạng.
+MCC and MNC should be stored as strings with proper formatting rules to avoid dropping leading zeros or making variable-length codes ambiguous. Having standard codes alone does not resolve MVNO, data source, or network role differences.
 
-## 5. Thiết lập baseline mà không tự hợp thức hóa người đang giữ số
+## 5. Establish baselines without auto-validating whoever holds the number
 
-**Baseline** là mốc quan sát được chọn để so sánh. Nó không phải một lời khẳng định vĩnh viễn rằng người đang nhận tin là chủ tài khoản.
+A **Baseline** is a chosen observation benchmark for comparison. It is not a permanent assertion that whoever receives messages is the account owner.
 
-Khi gắn một số khôi phục, hệ thống cần thực hiện quy trình đăng ký kênh phù hợp: kiểm tra quyền của người thay đổi, xác minh số, đánh giá rủi ro và lưu phiên bản ràng buộc. Nếu chỉ nhận một số mới từ người chưa được xác thực rồi lưu ngay làm baseline, bộ phát hiện sau đó có thể cho kết quả “ổn định” trên chính số của kẻ tấn công.
+When binding a recovery number, the system must run an appropriate enrollment flow: verify modifier authority, verify the number, assess risk, and store the binding version. Accepting a new number from an unauthenticated requester and immediately saving it as the baseline could let subsequent checks return "stable" on the attacker's own number.
 
-Nên tách ít nhất hai loại dữ liệu:
+Separate at least two data records:
 
-- **Quan sát mới nhất:** bản ghi thực tế gần nhất từ nguồn, kể cả khi cho thấy thay đổi đáng ngờ.
-- **Baseline được chấp thuận:** mốc tham chiếu có quy tắc cập nhật và bằng chứng phê duyệt rõ ràng.
+- **Latest observation:** the most recent actual record from a source, even when showing a suspicious change.
+- **Approved baseline:** a reference benchmark with explicit update rules and approval evidence.
 
-Một truy vấn cho kết quả nhà mạng B khác baseline A phải được lưu lại để điều tra. Nó không nên tự ghi đè baseline A trước khi quyết định rủi ro hoàn tất.
+A lookup returning carrier B instead of baseline A must be preserved for investigation. It should not overwrite baseline A before risk decisions finish.
 
-Nếu cập nhật baseline trên mọi request, lần đầu sau port-out sẽ thấy thay đổi, còn lần thứ hai có thể thấy B so với B và được coi là an toàn. Kẻ tấn công chỉ cần thử lại để xóa dấu hiệu rủi ro.
+Updating the baseline on every request would flag a change on the first request after a port-out, while the second request would compare B against B and appear safe. An attacker would only need to retry to erase the risk indicator.
 
-Quy tắc nâng baseline có thể yêu cầu bằng chứng độc lập hoặc một quy trình xem xét phù hợp. Cần lưu lý do, thời gian, phiên bản chính sách và nguồn xác minh; không dùng duy nhất một OTP tới số đang bị nghi ngờ để chấp thuận trạng thái mới.
+Baseline promotion rules may require independent evidence or an appropriate review flow. Record reason, time, policy version, and verification source; never rely solely on one OTP to a suspected number to approve a new state.
 
-Khi người dùng thay hẳn số điện thoại, cần tạo phiên bản ràng buộc mới. Không so nhà mạng của số cũ với số mới rồi báo “carrier changed” như thể đó là một lần chuyển mạng giữ số.
+When a user replaces their phone number entirely, create a new binding version. Never compare the old number's carrier with the new number's carrier and report "carrier changed" as though a port-out occurred.
 
-## 6. So sánh có nhiều kết quả hơn đúng hoặc sai
+## 6. Comparisons have more outcomes than true or false
 
-Một kết quả nhị phân `carrier_changed = false` không đủ phân biệt thiếu dữ liệu với quan sát không có thay đổi.
+A binary `carrier_changed = false` cannot distinguish missing data from observing no change.
 
-Có thể dùng các trạng thái:
+States like these can be used:
 
-| Kết quả | Điều có thể nói |
+| Outcome | What can be stated |
 | --- | --- |
-| `DIFFERENT_NETWORK` | Hai quan sát đủ điều kiện so sánh cho thấy định danh nhà cung cấp khác nhau. |
-| `SAME_NETWORK_OBSERVED` | Không thấy khác biệt giữa các quan sát đủ điều kiện. |
-| `NO_BASELINE` | Chưa có mốc tham chiếu phù hợp cho phiên bản ràng buộc này. |
-| `UNKNOWN` | Không đủ dữ liệu hoặc chất lượng để kết luận. |
-| `NOT_COMPARABLE` | Có dữ liệu nhưng khác vai trò mạng, không gian định danh hoặc ngữ nghĩa không quy đổi được. |
-| `INCONSISTENT` | Các quan sát có thẩm quyền hoặc thông tin sự kiện đang mâu thuẫn cần đối soát. |
+| `DIFFERENT_NETWORK` | Two comparable observations show differing provider identifiers. |
+| `SAME_NETWORK_OBSERVED` | No difference observed between eligible observations. |
+| `NO_BASELINE` | No suitable baseline exists for this binding version yet. |
+| `UNKNOWN` | Insufficient data or quality to conclude. |
+| `NOT_COMPARABLE` | Data exists, but network roles, identifier spaces, or semantics cannot be equated. |
+| `INCONSISTENT` | Authoritative observations or event records conflict and need reconciliation. |
 
-`SAME_NETWORK_OBSERVED` không có nghĩa “đã xác minh chủ số”. Nó cũng không loại trừ SIM swap trong cùng nhà mạng, cấp lại số cho người khác hoặc chuyển A → B → A giữa hai lần quan sát.
+`SAME_NETWORK_OBSERVED` does not mean "number owner verified". Nor does it rule out intra-carrier SIM swaps, number recycling, or A → B → A hops between observations.
 
-Một thuật toán so sánh minh họa:
+An illustrative comparison algorithm:
 
 ```text
 compareCarrier(binding, baseline, current, timePolicy):
-    nếu baseline không thuộc binding.id và binding.version:
+    if baseline does not match binding.id and binding.version:
         return NO_BASELINE
 
-    nếu current không thuộc đúng binding:
-        return UNKNOWN với nguyên nhân BINDING_MISMATCH
+    if current does not match binding:
+        return UNKNOWN with reason BINDING_MISMATCH
 
-    nếu dữ liệu thiếu, không có quyền hoặc truy vấn lỗi:
+    if data missing, unauthorized, or lookup failed:
         return UNKNOWN
 
-    nếu baseline/current không đạt yêu cầu chất lượng:
+    if baseline/current fail quality requirements:
         return UNKNOWN
 
-    nếu vai trò mạng hoặc không gian định danh không tương thích:
+    if network roles or identifier spaces are incompatible:
         return NOT_COMPARABLE
 
-    nếu có mâu thuẫn chưa giải quyết giữa các nguồn:
+    if unresolved conflict exists across sources:
         return INCONSISTENT
 
-    nếu hai định danh canonical khác nhau:
+    if the two canonical identifiers differ:
         return DIFFERENT_NETWORK
 
     return SAME_NETWORK_OBSERVED
 ```
 
-Trong thuật toán này, “đạt yêu cầu chất lượng” phụ thuộc loại quan sát. Baseline có thể là một mốc lịch sử được giữ lâu; quan sát hiện tại cần đủ mới cho hành động sắp thực hiện. Không buộc baseline lịch sử phải có tuổi như dữ liệu realtime, rồi xóa mọi so sánh hữu ích.
+In this algorithm, "meets quality requirements" depends on observation type. A baseline can be an older historical anchor; the current observation must be fresh enough for the pending action. Never force historical baselines to match real-time freshness requirements, which would erase every useful comparison.
 
-Chỉ chuẩn hóa chữ hoa, dấu cách hoặc tên thương hiệu chưa đủ tạo một định danh canonical. Cần một ánh xạ được quản lý theo nguồn, vai trò mạng và phiên bản. Nếu chưa có quy tắc ánh xạ đáng tin cậy, kết quả đúng là không thể so sánh.
+Normalizing casing, spaces, or brand names alone does not produce a canonical identifier. A managed mapping scoped by source, network role, and version is needed. Without reliable mapping rules, the right result is not comparable.
 
-Nếu chuyển nhà cung cấp dữ liệu, nên đối chiếu hoặc chạy song song trong phạm vi được phép trước khi dùng dữ liệu mới để ra quyết định. Không diễn giải mọi khác biệt do đổi nguồn thành một đợt người dùng đồng loạt chuyển mạng.
+When migrating data providers, reconcile or shadow-run within permitted scope before deciding on new data. Do not interpret every discrepancy caused by switching sources as a wave of users porting simultaneously.
 
-### Giữ riêng tín hiệu sự kiện trực tiếp
+### Keep direct event signals separate
 
-Nếu có một nguồn đủ điều kiện báo sự kiện chuyển mạng, lưu tín hiệu đó song song với kết quả so sánh snapshot. Nó có thể bổ sung thông tin mà hai snapshot không thấy.
+If an eligible source reports porting events, store that signal alongside snapshot comparisons. It can surface information two snapshots miss.
 
-Ví dụ, baseline A và hiện tại A không phủ nhận một sự kiện A → B → A trong khoảng giữa. Ngược lại, một sự kiện quá cũ không chứng minh có thay đổi mới ngay trước yêu cầu recovery.
+For example, baseline A and current A do not rule out an A → B → A port in between. Conversely, a very old event does not prove a fresh change immediately prior to recovery.
 
-Việc hợp nhất hai loại tín hiệu phải xét thời điểm, phạm vi và nguồn gốc; không ưu tiên tùy tiện một trường chỉ vì nó có tên “fraud”.
+Combining both signal types must consider timestamps, scope, and provenance; never arbitrarily prioritize a field simply because it contains "fraud" in its name.
 
-## 7. Không đánh đồng “vừa phát hiện” với “vừa chuyển mạng”
+## 7. Do not equate "just detected" with "just ported"
 
-Giả sử hệ thống có hai quan sát đáng tin cậy về cùng một loại nhà cung cấp:
+Suppose the system holds two reliable observations of the same carrier type:
 
 ```text
-01/11 lúc 08:00: quan sát A
-21/11 lúc 08:00: quan sát B
-23/11 lúc 08:00: người dùng yêu cầu recovery
+Nov 01 at 08:00: observation A
+Nov 21 at 08:00: observation B
+Nov 23 at 08:00: user requests recovery
 ```
 
-Nếu chỉ có các snapshot, hệ thống thấy khác biệt giữa A và B. Nó không biết chính xác sự kiện diễn ra lúc nào.
+With snapshots alone, the system sees a difference between A and B. It does not know precisely when the event took place.
 
-Trong điều kiện dữ liệu phản ánh đúng thời điểm đã ghi, ít nhất một thay đổi xảy ra trong khoảng giữa hai quan sát. Nếu dữ liệu có độ trễ, khoảng suy luận phải tính thêm sự không chắc chắn đó. Hệ thống không được tự gán “chuyển mạng cách đây hai ngày” bằng cách lấy thời điểm nhận snapshot B.
+Provided the data accurately reflects the recorded timestamps, at least one change happened between the two observations. If data carries latency, the inference window must include that uncertainty. The system must never label it "ported two days ago" by taking the arrival time of snapshot B.
 
-Ba mốc thường bị dùng nhầm:
+Three timestamps often misused:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| `event_occurred_at` | Thời điểm sự kiện theo nguồn, nếu thực sự có. |
-| `change_first_observed_at` | Lần đầu ứng dụng thấy dữ liệu khác baseline. |
-| `decision_at` | Thời điểm hệ thống đánh giá rủi ro cho hành động. |
+| `event_occurred_at` | Event timestamp per the source, if genuinely available. |
+| `change_first_observed_at` | When the application first saw data differing from baseline. |
+| `decision_at` | When the system evaluated risk for the action. |
 
-Nếu chính sách yêu cầu “không có port trong cửa sổ W”, hai snapshot thưa có thể không đủ chứng minh điều kiện đó. Kết quả cần giữ phần không chắc chắn và chuyển sang cách xử lý phù hợp.
+If policy requires "no port within window W", sparse snapshots may be insufficient to prove that condition. The result must preserve uncertainty and route to appropriate handling.
 
-Cũng không được cho rằng không nhận webhook đồng nghĩa không xảy ra sự kiện. Có thể subscription chưa hoạt động, thiếu độ phủ, pipeline mất dữ liệu hoặc sự kiện chưa được giao.
+Likewise, never assume lacking a webhook means no event occurred. Subscriptions may be inactive, coverage missing, pipelines dropping events, or events still in transit.
 
-### Thiết kế thời gian chờ có điểm bắt đầu rõ ràng
+### Design waiting periods with clear start anchors
 
-Một khoảng tạm giữ có thể tính từ thời điểm sự kiện đủ tin cậy hoặc từ lần đầu quan sát tùy chính sách. Hai cách có ý nghĩa khác nhau và cần được diễn đạt rõ.
+A hold window may start from a sufficiently trusted event timestamp or from first observation depending on policy. Both carry different meanings and must be stated explicitly.
 
-Không tự khởi động lại toàn bộ khoảng chờ mỗi khi người dùng thử lại, nếu điều đó cho phép một tác nhân ngoài kéo dài thời gian khóa vô hạn. Đồng thời, việc hết thời gian chờ không tự chứng minh người đang giữ số là chủ tài khoản.
+Do not restart the entire hold window every time the user retries if that lets an external actor prolong lockouts indefinitely. At the same time, completing a waiting period does not prove whoever holds the number is the account owner.
 
-Đối với hành động nhạy cảm như bỏ MFA hoặc thay toàn bộ passkey, có thể vẫn cần bằng chứng độc lập sau thời gian chờ. Tín hiệu đã cũ đi chỉ làm thay đổi mức độ rủi ro theo chính sách, không biến một kênh bị chiếm thành kênh đáng tin.
+For sensitive actions like stripping MFA or replacing all passkeys, independent evidence may still be needed after a hold window. Aging signals only change risk levels per policy; they never turn a compromised channel into a trusted one.
 
-## 8. Chuyển tín hiệu thành quyết định khôi phục có phạm vi
+## 8. Translate signals into scoped recovery decisions
 
-Nên tách lớp **quan sát**, **phân loại** và **quyết định hành động**.
+Separate **observation**, **classification**, and **action decision** layers.
 
-Một bảng chính sách minh họa:
+An illustrative policy table:
 
-| Tình huống | Hướng xử lý có thể chọn | Điều kiện cần giữ |
+| Scenario | Possible handling path | Conditions to keep |
 | --- | --- | --- |
-| Không thấy thay đổi; dữ liệu đủ mới; rủi ro khác thấp | Tiếp tục bước OTP nếu kênh này được chính sách cho phép. | OTP chỉ chứng minh quyền kiểm soát kênh tại thời điểm đó. |
-| Có thay đổi gần đây theo nguồn phù hợp | Yêu cầu bằng chứng độc lập hoặc tạm giữ bước nhạy cảm. | Không dùng lại chính số nghi ngờ làm bằng chứng duy nhất. |
-| Có khác biệt nhưng không biết thời điểm | Đánh giá như tín hiệu có độ không chắc chắn. | Không tự gán tuổi của sự kiện. |
-| Chỉ thay tên thương hiệu; định danh và ngữ nghĩa không đổi | Xử lý theo ánh xạ đã kiểm chứng. | Không bỏ qua khác biệt thật khi ánh xạ chưa rõ. |
-| Không có baseline hoặc dữ liệu không hỗ trợ | Đi theo chính sách thiếu tín hiệu. | Không chuyển `UNKNOWN` thành rủi ro thấp. |
-| Nhiều nguồn mâu thuẫn hoặc dữ liệu lỗi | Đối soát, kiểm tra lại có giới hạn hoặc dùng đường xác minh khác. | Không tự chọn kết quả thuận tiện nhất để cho qua. |
-| Carrier change đi kèm SIM swap, thiết bị lạ và yêu cầu bỏ MFA | Siết điều kiện khôi phục theo mức rủi ro tổng hợp. | Không làm lộ chi tiết các tín hiệu cho người chưa được xác thực. |
+| No change seen; data fresh enough; other risks low | Proceed to OTP step if channel permitted by policy. | OTP only proves channel control at that time. |
+| Recent change reported by suitable source | Require independent evidence or hold sensitive step. | Never re-use the suspected number as sole evidence. |
+| Difference exists with unknown timing | Treat as a signal carrying uncertainty. | Never fabricate the event age. |
+| Brand name changed only; identifier and semantics unchanged | Handle via verified mapping. | Do not ignore real differences when mappings are unclear. |
+| Missing baseline or unsupported data | Follow missing-signal policy. | Never convert `UNKNOWN` into low risk. |
+| Conflicting sources or malformed data | Reconcile, bounded re-check, or alternative verification path. | Never pick the most convenient result to pass. |
+| Carrier change paired with SIM swap, unfamiliar device, and MFA removal | Tighten recovery conditions per aggregate risk. | Never leak signal details to unauthenticated users. |
 
-Đây là lựa chọn thiết kế minh họa, không phải ngưỡng bắt buộc cho mọi sản phẩm. Cửa sổ thời gian, mức rủi ro và yêu cầu bằng chứng cần gắn với tác động của hành động.
+These are illustrative design choices, not mandatory thresholds for every product. Time windows, risk tiers, and evidence requirements must align with action impact.
 
-Một `ALLOW_PHONE_PROOF` chỉ cho phép thực hiện bước chứng minh qua số điện thoại trong phạm vi quy định. Nó không tương đương `ALLOW_ACCOUNT_RECOVERY`, cũng không phải quyền gỡ MFA, cấp session hoặc đổi địa chỉ nhận.
+An `ALLOW_PHONE_PROOF` outcome only permits performing the phone proof step within defined scope. It is not equivalent to `ALLOW_ACCOUNT_RECOVERY`, nor authority to remove MFA, issue sessions, or change destinations.
 
-Khi cần xác minh bổ sung, có thể dùng yếu tố còn giữ được, mã dự phòng đã cấp trước hoặc quy trình hỗ trợ có kiểm soát phù hợp. Không tự yêu cầu một loại giấy tờ cho mọi trường hợp, không cho nhân viên hỗ trợ bỏ chính sách chỉ vì người gọi nói họ vừa chuyển mạng hợp lệ.
+When supplementary verification is required, remaining factors, pre-issued backup codes, or an appropriately controlled support process can be used. Never demand one document type universally, and never let support bypass policy merely because a caller says they just ported legitimately.
 
-## 9. Đặt bước phát hiện vào đúng vị trí của luồng
+## 9. Place detection at the right step in the flow
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu khôi phục] --> B[Giới hạn tải và định vị kênh đã đăng ký]
-    B --> C[Đọc phiên bản ràng buộc số]
-    C --> D[Lấy quan sát đủ mới và so sánh với baseline]
-    D --> E[Đánh giá cùng tín hiệu rủi ro khác]
-    E --> F{Chính sách cho phép bước tiếp theo?}
-    F -->|Cho phép chứng minh qua số| G[Phát hành OTP có phạm vi]
-    F -->|Cần thêm bằng chứng| H[Xác minh độc lập hoặc tạm giữ]
-    F -->|Chưa đủ thông tin| I[Kiểm tra lại có giới hạn hoặc dùng đường khác]
-    G --> J[Nhập OTP và tiêu thụ một lần]
-    J --> K[Kiểm tra điều kiện trước hành động nhạy cảm]
+    A[Recovery request] --> B[Throttle load and locate registered channel]
+    B --> C[Read phone binding version]
+    C --> D[Fetch fresh observation and compare with baseline]
+    D --> E[Evaluate with other risk signals]
+    E --> F{Policy permits next step?}
+    F -->|Allow phone proof| G[Issue scoped OTP]
+    F -->|Need extra evidence| H[Independent verification or hold]
+    F -->|Insufficient info| I[Bounded re-check or alternative path]
+    G --> J[Enter OTP and consume once]
+    J --> K[Check conditions before sensitive action]
     H --> K
     I --> E
-    K --> L[Hoàn tất khôi phục theo chính sách]
+    K --> L[Complete recovery per policy]
 ```
 
-Bước định vị tài khoản và kênh cần giữ phản hồi phù hợp để tránh dò tài khoản. Không trả công khai tên nhà mạng cũ, thời điểm chuyển mạng hoặc lý do nội bộ chỉ từ một số hay email do người chưa được xác thực nhập.
+Locating the account and channel must preserve responses avoiding account enumeration. Never publicly return the old carrier name, port timing, or internal reasons based solely on an unauthenticated user submitting a number or email.
 
-### 9.1. Ràng buộc quyết định với hành động
+### 9.1. Bind decisions to actions
 
-Một quyết định rủi ro có thể lưu:
+A risk decision might store:
 
 ```json
 {
@@ -262,191 +262,191 @@ Một quyết định rủi ro có thể lưu:
 }
 ```
 
-Tất cả ID, thời điểm và thời hạn trên là minh họa. Khoảng hiệu lực của quyết định không phải thời hạn khuyến nghị chung.
+All IDs, timestamps, and TTLs above are illustrative. Decision validity windows are not general recommended defaults.
 
-Máy chủ phải dùng quyết định do mình ghi nhận. Không tin một JSON do client tự gửi với `outcome = ALLOW`. Nếu quyết định được truyền giữa dịch vụ, cần bảo vệ tính toàn vẹn, xác thực bên gọi và kiểm tra đúng phạm vi sử dụng.
+The server must act on the decision it recorded. Never trust client-sent JSON carrying `outcome = ALLOW`. If decisions cross service boundaries, protect integrity, authenticate callers, and enforce exact scope.
 
-Khi số được thay đổi hoặc attempt chuyển trạng thái, quyết định cũ không còn áp dụng cho đối tượng mới. Cache key chỉ có `account_id` có thể dẫn tới việc dùng kết quả của số cũ để cho qua số vừa được thay.
+When the number changes or the attempt transitions state, stale decisions no longer apply to the new subject. Cache keys using only `account_id` can accidentally reuse an old number's result to wave through a newly swapped number.
 
-### 9.2. Kiểm tra lại trước khi thay đổi yếu tố xác thực
+### 9.2. Re-check before modifying authenticators
 
-Một lần tra cứu lúc bắt đầu không bảo đảm số không thay đổi trong suốt quá trình khôi phục. Với hành động nhạy cảm, cần quy tắc về thời gian hiệu lực, tín hiệu mới đến và điều kiện kiểm tra lại trước commit.
+One lookup at the start does not guarantee the number stays unchanged throughout recovery. Sensitive actions need rules on validity durations, newly arriving signals, and pre-commit re-checks.
 
-Việc xác minh OTP đúng không được ghi đè một quyết định đang yêu cầu bằng chứng bổ sung. Challenge nên gắn với attempt, phiên bản ràng buộc số, mục đích và ngữ cảnh đánh giá rủi ro phù hợp.
+Verifying an OTP correctly must never override a decision requiring supplementary evidence. Challenges should bind to the attempt, phone binding version, purpose, and appropriate risk evaluation context.
 
-Khi hoàn tất, máy chủ cần kiểm tra nguyên tử các trạng thái nội bộ có thẩm quyền: attempt còn hợp lệ, challenge/proof chưa bị thu hồi, phiên bản số chưa đổi và điều kiện chính sách đã đạt. Có thể dùng phiên bản hoặc epoch để làm vô hiệu các quyết định và proof cũ khi phát sinh sự kiện đáng kể.
+At completion, the server must atomically check authoritative internal state: attempt remains valid, challenge/proof unrevoked, phone version unchanged, and policy conditions satisfied. Versions or epochs can invalidate stale decisions and proofs when significant events occur.
 
-Không giữ transaction cơ sở dữ liệu trong lúc đợi một API mạng chậm. Có thể lấy dữ liệu bên ngoài trước, lưu một quyết định có hạn rồi dùng kiểm tra phiên bản tại transaction hoàn tất.
+Avoid holding database transactions open waiting on slow network APIs. Fetch external data first, persist a time-bound decision, and verify versions inside the completion transaction.
 
-Tuy nhiên, không có transaction nội bộ nào khóa được sự kiện port-out ở nhà mạng. Thay đổi ngoài hệ thống vẫn có thể xảy ra sau lần kiểm tra gần nhất. Đây là giới hạn còn lại cần được xử lý bằng bằng chứng độc lập, quyền cấp có phạm vi, thời hạn ngắn và các kiểm soát tiếp theo.
+However, no internal database transaction can lock a carrier port-out event. External changes can still happen after the latest check. This residual limit must be mitigated through independent evidence, scoped short-lived grants, and downstream controls.
 
-## 10. Tích hợp nguồn dữ liệu mà không biến lỗi thành “an toàn”
+## 10. Integrate data sources without turning failures into "safe"
 
-### 10.1. Timeout và thiếu độ phủ
+### 10.1. Timeouts and coverage gaps
 
-Nên phân biệt ít nhất:
+Distinguish at least:
 
-- Số hoặc định dạng không hợp lệ.
-- Quốc gia, nhà mạng hoặc loại số không nằm trong độ phủ.
-- Ứng dụng chưa có quyền truy vấn loại dữ liệu đó.
-- Nhà cung cấp đang lỗi hoặc quá thời gian.
-- Dữ liệu có nhưng thiếu trường cần thiết.
-- Dữ liệu có nhưng quá cũ cho hành động.
-- Kết quả hợp lệ theo contract và không ghi nhận thay đổi trong phạm vi được hỏi.
+- Invalid number or format.
+- Country, carrier, or line type outside coverage.
+- Application lacks permission to query that data type.
+- Provider failing or timing out.
+- Data present but missing required fields.
+- Data present but too stale for the action.
+- Valid result per contract with no change recorded within queried scope.
 
-Một HTTP 200 với trường cần dùng là `null` không tự trở thành một kết quả âm tính có giá trị. Ngược lại, lỗi xác thực API của ứng dụng cũng không chứng minh có gian lận ở thuê bao.
+An HTTP 200 with a `null` required field does not become a reliable negative result. Conversely, an application API auth error does not prove subscriber fraud.
 
-Khi nguồn gián đoạn, chính sách phải quy định đường đi cụ thể cho từng mức tác động. Có thể trì hoãn bước nhạy cảm, sử dụng bằng chứng độc lập đã được cho phép hoặc cho thử lại có giới hạn. Không tự hạ yêu cầu khôi phục vì hệ thống mất tín hiệu.
+During source outages, policy must define specific paths per impact level. Sensitive steps can be deferred, approved independent evidence used, or bounded retries permitted. Never lower recovery requirements merely because signals went dark.
 
-Đồng thời, không cần khóa vĩnh viễn tài khoản chỉ vì một lần lookup timeout. Bảo vệ hành động đang được yêu cầu và giữ lối phục hồi hợp lệ cho người dùng.
+At the same time, avoid permanently locking accounts over a lookup timeout. Protect the requested action while keeping valid recovery paths open for users.
 
-### 10.2. Cache có nguồn gốc và hạn dùng phù hợp
+### 10.2. Cache with provenance and appropriate TTLs
 
-Cache cần gắn với định danh số được bảo vệ, loại truy vấn, nguồn và ngữ nghĩa dữ liệu. Một bản cache dùng cho tối ưu định tuyến tin nhắn chưa chắc đủ mới để quyết định gỡ MFA.
+Caches must key on protected number ID, query type, source, and data semantics. A cached entry used to optimize message routing may not be fresh enough to authorize stripping MFA.
 
-Thời hạn cache phải tính đến độ mới của nguồn và yêu cầu hành động. “Truy vấn từ cache cách đây 30 giây” không có nghĩa dữ liệu viễn thông mới 30 giây nếu nguồn bên dưới cập nhật chậm hơn.
+Cache TTLs must account for source freshness and action requirements. "Queried from cache 30 seconds ago" does not mean telecom data is 30 seconds fresh if the underlying source updates slower.
 
-Khi nhận sự kiện liên quan, có thể đánh dấu cache và quyết định đang mở cần đánh giá lại. Không xóa mù mọi baseline hoặc tự cho qua toàn bộ attempt để giải quyết bất đồng bộ.
+When relevant events arrive, caches and open decisions can be marked for re-evaluation. Never blindly wipe all baselines or wave through all attempts to work around async races.
 
-### 10.3. Sự kiện đến trùng hoặc sai thứ tự
+### 10.3. Duplicate or out-of-order events
 
-Nếu nguồn cung cấp webhook hoặc subscription, cần xác thực theo contract của nguồn, bảo vệ chống phát lại và xử lý trùng. Chỉ kiểm tra payload có hình dạng đúng không chứng minh người gửi có thẩm quyền.
+If sources offer webhooks or subscriptions, authenticate per source contract, defend against replays, and deduplicate. Checking payload shape alone does not prove sender authority.
 
-Sự kiện cần được gắn đúng số, phiên bản ràng buộc, tài khoản và tenant. Callback cho một số từng thuộc tài khoản nhưng đã được thay ra không được tùy ý áp dụng cho số mới.
+Events must bind to the exact number, binding version, account, and tenant. A callback for a number once belonging to an account but since replaced must never arbitrarily apply to the new number.
 
-Giữ riêng thời điểm xảy ra và thời điểm nhận. Một sự kiện cũ đến muộn có thể cần cập nhật lịch sử hoặc đánh giá lại quyết định, nhưng không được ghi đè quan sát mới hơn bằng quy tắc “bản ghi đến cuối thắng”.
+Store occurrence time and receipt time separately. An old event arriving late may update history or trigger re-evaluation, yet must never overwrite a fresher observation via a "last write wins" rule.
 
-Việc phân xử thứ tự phải dựa vào contract nguồn, phiên bản sự kiện và mức độ chắc chắn. Nếu hai nguồn không thể đối chiếu, giữ trạng thái mâu thuẫn thay vì chọn ngẫu nhiên một bản làm sự thật.
+Ordering resolution must follow source contracts, event versions, and certainty levels. If two sources cannot be reconciled, preserve the inconsistent state rather than picking one randomly as truth.
 
-### 10.4. Nhiều nguồn dữ liệu không tạo ra biểu quyết danh tính
+### 10.4. Multiple data sources do not create an identity vote
 
-Nguồn A báo nhà mạng X và nguồn B báo nhà mạng Y có thể vì khác thời điểm cập nhật, vai trò mạng, cách mô tả MVNO hoặc lỗi dữ liệu. Không nên tự coi “hai trên ba nguồn giống nhau” là bằng chứng người yêu cầu hợp lệ.
+Source A reporting carrier X and source B reporting carrier Y could stem from differing update latencies, network roles, MVNO descriptions, or data errors. Never treat "two out of three sources match" as proof the requester is legitimate.
 
-Cần biết mỗi nguồn đo cái gì và có phụ thuộc dữ liệu vào nhau hay không. Ba nhà cung cấp cùng lấy một nguồn nền không phải ba xác nhận độc lập.
+Understand what each source measures and whether their data feeds depend on one another. Three vendors querying one underlying registry are not three independent confirmations.
 
-## 11. Ngăn lạm dụng cơ chế kiểm tra
+## 11. Prevent abuse of detection mechanisms
 
-Endpoint recovery có thể bị dùng để dò số, gây tốn phí lookup, gửi OTP hàng loạt hoặc làm người dùng bị giữ luồng khôi phục.
+Recovery endpoints can be abused to enumerate numbers, rack up lookup fees, flood OTPs, or trap users in recovery holds.
 
-Các kiểm soát cần phối hợp:
+Controls must coordinate:
 
-| Nguy cơ | Kiểm soát có thể áp dụng |
+| Threat | Applicable control |
 | --- | --- |
-| Tra cứu hàng loạt để thu thập carrier và lịch sử số | Giới hạn theo nguồn, phạm vi tài khoản và mục đích; không cung cấp API tra cứu công khai qua recovery. |
-| Tạo nhiều attempt để có nhiều lần gửi | Hạn mức chung theo kênh đã đăng ký và tài khoản, kèm đánh giá rủi ro phù hợp. |
-| Gọi lại để tự ghi đè baseline | Tách quan sát khỏi baseline được chấp thuận; kiểm tra quyền và quy tắc cập nhật. |
-| Kích hoạt khóa của nạn nhân bằng request giả | Hạn chế phạm vi tác động của người chưa xác thực; không dùng một tín hiệu yếu để khóa toàn tài khoản vô hạn. |
-| Đổi sang số mới do kẻ yêu cầu nhập | Không cho gắn số mới trong recovery nếu chưa đạt quy trình xác minh riêng. |
-| Spam SMS/voice sau khi bị từ chối | Hạn mức gửi, cooldown gửi và kiểm soát chi phí độc lập với hạn mức nhập OTP. |
-| Lợi dụng nhân viên hỗ trợ để bỏ cảnh báo | Quyền theo vai trò, bằng chứng bắt buộc, audit và phê duyệt phù hợp với tác động. |
+| Bulk lookups to harvest carrier and number history | Throttle by source, account scope, and purpose; never expose public lookup APIs via recovery. |
+| Creating multiple attempts for extra sends | Shared quotas by registered channel and account, with appropriate risk checks. |
+| Retrying to overwrite baseline automatically | Separate observations from approved baselines; enforce authority and update rules. |
+| Triggering victim lockouts via fake requests | Limit impact of unauthenticated actors; never use a weak signal to lock whole accounts indefinitely. |
+| Switching to a requester-supplied new number | Block binding new numbers in recovery without passing a separate verification process. |
+| Spamming SMS/voice after rejection | Send quotas, cooldowns, and cost controls independent of OTP entry limits. |
+| Exploiting support staff to dismiss warnings | Role-based permissions, mandatory evidence, audits, and impact-scaled approvals. |
 
-Các hạn mức nên có phạm vi rõ ràng. Chỉ giới hạn theo IP dễ gây ảnh hưởng người dùng chung mạng và không chặn được tác nhân phân tán. Chỉ giới hạn theo số cũng có thể bị lợi dụng để gây từ chối dịch vụ cho chủ số.
+Quotas need clear scopes. Limiting solely by IP harms users on shared networks and misses distributed attackers. Limiting solely by number can also be weaponized for denial-of-service against the number holder.
 
-Quyết định thu hồi session đang đăng nhập cần dựa trên chính sách và bằng chứng có thẩm quyền. Một khác biệt carrier không chắc chắn từ lookup chưa đủ để mặc định đăng xuất mọi thiết bị của nạn nhân.
+Revoking active logged-in sessions must rely on policy and authoritative evidence. An uncertain carrier difference from a lookup is insufficient to log out all of a victim's devices by default.
 
-## 12. Giữ dữ liệu ở mức cần thiết và quan sát được quyết định
+## 12. Keep data minimal and decisions observable
 
-Số điện thoại, lịch sử nhà mạng và các thời điểm thay đổi đều có thể liên kết tới một người. Chỉ thu thập những dữ liệu cần cho mục đích bảo vệ khôi phục, trong phạm vi quyền truy cập và điều kiện sử dụng dữ liệu phù hợp.
+Phone numbers, carrier histories, and change timestamps can all link back to an individual. Collect only what is needed to protect recovery, within proper access scopes and data usage terms.
 
-Kho nghiệp vụ có thể cần số ở dạng có thể gửi tin, nhưng log và metric thường không cần bản rõ. Một `phone_ref` dùng HMAC với khóa được quản lý có thể giúp tương quan nội bộ; nó vẫn là dữ liệu có thể liên kết, không tự trở thành dữ liệu ẩn danh.
+Operational stores may need numbers in sendable form, whereas logs and metrics rarely need plaintext. A `phone_ref` computed via HMAC with a managed key aids internal correlation; it remains linkable data, not anonymous data.
 
-Nên tách:
+Separate:
 
-- Kho ràng buộc kênh: giữ số và phiên bản với quyền đọc hạn chế.
-- Kho quan sát: giữ dữ liệu đã chuẩn hóa và nguồn gốc cần thiết.
-- Kho quyết định: giữ outcome, reason code, phiên bản chính sách và proof liên quan.
-- Metric tổng hợp: giữ số lượng, độ trễ và phân bố theo nhóm hữu hạn.
+- Channel binding store: holds numbers and versions with restricted read access.
+- Observation store: holds normalized data and required provenance.
+- Decision store: holds outcomes, reason codes, policy versions, and related proofs.
+- Aggregate metrics: holds counts, latencies, and distributions across bounded buckets.
 
-Không ghi toàn bộ request/response nhà cung cấp theo mặc định. Payload có thể chứa số, thông tin thuê bao hoặc trường nhạy cảm ngoài nhu cầu. Khóa API, access token, OTP và bearer proof không được đưa vào log, trace hoặc thông báo cảnh báo.
+Never log full provider requests/responses by default. Payloads can include phone numbers, subscriber details, or unnecessary sensitive fields. API keys, access tokens, OTPs, and bearer proofs must never appear in logs, traces, or alerts.
 
-Một bản audit hữu ích có thể trả lời:
+A useful audit record can answer:
 
-1. Quyết định áp dụng cho attempt và phiên bản ràng buộc nào?
-2. Đã dùng baseline và quan sát nào, có nguồn gốc gì?
-3. Kết quả là khác mạng, không thấy khác, thiếu dữ liệu hay không thể so sánh?
-4. Chính sách nào yêu cầu thêm bằng chứng hoặc cho tiếp tục bước OTP?
-5. Ai hoặc thao tác nào đã phê duyệt nâng baseline?
-6. Có tín hiệu mới đến sau quyết định không, và nó đã ảnh hưởng bước hoàn tất ra sao?
+1. Which attempt and binding version did the decision apply to?
+2. Which baseline and observation were used, with what provenance?
+3. Was the outcome different network, no difference observed, missing data, or not comparable?
+4. Which policy required extra evidence or permitted the OTP step?
+5. Who or what operation approved promoting the baseline?
+6. Did new signals arrive after the decision, and how did they affect completion?
 
-Metric có thể theo dõi tỷ lệ thiếu baseline, dữ liệu quá cũ, nguồn không hỗ trợ, kết quả mâu thuẫn, thời gian lookup và số attempt phải xác minh bổ sung. Tỷ lệ người khôi phục hợp lệ bị cản trở cũng quan trọng để nhận ra ánh xạ lỗi hoặc chính sách quá rộng.
+Metrics can track missing baseline rates, stale data, unsupported sources, inconsistent results, lookup latency, and attempts requiring step-up verification. Rates of legitimate users blocked also matter for spotting broken mappings or overly broad policies.
 
-Không chỉ tối ưu tỷ lệ “khôi phục thành công”. Nếu tăng chỉ số này bằng cách bỏ kiểm tra khi lookup lỗi hoặc tự nâng baseline sau một OTP, hệ thống đang thay đổi ý nghĩa an toàn của luồng.
+Never optimize purely for "recovery success rate". Boosting that metric by ignoring checks when lookups fail or auto-promoting baselines after one OTP alters the flow's security semantics.
 
-Một đợt tăng carrier difference ngay sau nâng phiên bản adapter có thể do lỗi chuẩn hóa. Cần kiểm tra theo nguồn, vai trò mạng và phiên bản mapping trước khi kết luận có một chiến dịch chiếm số trên diện rộng.
+A spike in carrier differences right after an adapter release may stem from normalization bugs. Check by source, network role, and mapping version before concluding a widespread hijacking campaign is underway.
 
-## 13. Ví dụ: cùng một tín hiệu nhưng các quyết định khác nhau
+## 13. Examples: same signal, different decisions
 
-### 13.1. Có khác biệt nhưng chưa biết chính xác thời điểm chuyển
+### 13.1. Difference exists but exact port timing is unknown
 
-Dữ liệu minh họa cho cùng một số và cùng phiên bản ràng buộc:
+Illustrative data for the same number and binding version:
 
 ```text
 20/11 02:00 UTC:
-    Baseline được chấp thuận có network_id = provider-network-A.
-    Nguồn mô tả dữ liệu là nhà cung cấp hiện hành.
+    Approved baseline has network_id = provider-network-A.
+    Source describes data as current service provider.
 
 23/11 02:00 UTC:
-    Lookup đủ điều kiện trả network_id = provider-network-B.
-    Không có port_event_at.
-    Không có thay đổi về vai trò mạng hoặc không gian định danh.
+    Eligible lookup returns network_id = provider-network-B.
+    No port_event_at present.
+    No change in network role or identifier space.
 
 23/11 02:01 UTC:
-    Một thiết bị chưa biết yêu cầu khôi phục và đăng ký lại MFA.
+    An unknown device requests recovery and MFA re-enrollment.
 ```
 
-Hệ thống có thể kết luận quan sát nhà cung cấp khác nhau. Nó chưa thể kết luận chuyển mạng diễn ra lúc 02:00 ngày 23/11, cũng chưa thể kết luận đó là gian lận.
+The system can conclude the provider observations differ. It cannot yet conclude the port happened at 02:00 on 23/11, nor can it conclude fraud.
 
-Vì yêu cầu đăng ký lại MFA có tác động lớn và thiết bị mới, chính sách minh họa yêu cầu bằng chứng độc lập. Nếu chỉ gửi thêm cuộc gọi tới số đó rồi cho bỏ MFA, nghi ngờ về quyền kiểm soát số vẫn chưa được giải quyết.
+Given the high-impact MFA re-enrollment request and new device, illustrative policy requires independent evidence. Placing an extra voice call to that number and allowing MFA removal would leave doubts about number control unresolved.
 
-Sau khi người dùng hoàn thành quy trình xác minh phù hợp, hệ thống có thể chấp thuận trạng thái mới theo chính sách. Bản quan sát B được giữ làm dữ liệu; việc nâng baseline là một quyết định riêng có audit.
+Once the user completes the appropriate verification workflow, the system can approve the new state per policy. Observation B is kept as data; baseline promotion is a separate audited decision.
 
-### 13.2. Carrier không đổi nhưng có SIM swap
+### 13.2. Carrier unchanged but SIM swap occurred
 
-Hai snapshot đều có network_id A, nhưng nguồn SIM swap đủ điều kiện cho biết có thay đổi SIM trong cửa sổ mà chính sách quan tâm.
+Both snapshots show `network_id` A, yet an eligible SIM swap source reports a SIM change within the policy's window of interest.
 
-Kết quả so sánh carrier vẫn là `SAME_NETWORK_OBSERVED`. Quyết định tổng thể vẫn có thể yêu cầu thêm bằng chứng do tín hiệu SIM swap. Không sửa kết quả carrier thành “đã đổi nhà mạng” chỉ để có một trường rủi ro duy nhất.
+Carrier comparison stays `SAME_NETWORK_OBSERVED`. The overall decision may still demand extra evidence due to the SIM swap signal. Never mutate the carrier outcome into "carrier changed" merely to force a single risk field.
 
-### 13.3. Tên thay đổi do ánh xạ
+### 13.3. Name changed due to mapping
 
-Adapter cũ hiển thị “Brand A Mobile”; adapter mới hiển thị “A Telecom”. Định danh, vai trò mạng và quy tắc đối chiếu đã được kiểm chứng là tương đương.
+The old adapter displayed "Brand A Mobile"; the new adapter displays "A Telecom". Identifiers, network roles, and reconciliation rules are verified equivalent.
 
-Trong phạm vi so sánh này, khác tên không tạo thành sự kiện chuyển mạng. Cần giữ dấu vết thay đổi mapping để đội vận hành hiểu vì sao tên trong lịch sử khác nhau.
+Within this comparison, differing names do not constitute a porting event. Maintain a mapping change trail so operations understand why historical names differ.
 
-Nếu chưa chứng minh được tương đương, kết quả nên là `NOT_COMPARABLE` hoặc được chuyển đối soát. Không thêm một quy tắc “bỏ qua mọi tên có chữ Telecom” để làm giảm cảnh báo.
+If equivalence is unproven, the outcome should be `NOT_COMPARABLE` or routed to reconciliation. Never add a rule to "ignore any name containing Telecom" to suppress alerts.
 
-### 13.4. Nhà cung cấp lỗi đúng lúc người dùng cần khôi phục
+### 13.4. Provider fails right when the user needs recovery
 
-Lookup quá thời gian; không có dữ liệu đủ mới trong cache. Hệ thống ghi nhận `UNKNOWN` với nguyên nhân dịch vụ không khả dụng.
+The lookup times out; no sufficiently fresh cached data exists. The system records `UNKNOWN` with reason service unavailable.
 
-Với bước gỡ MFA, chính sách yêu cầu bằng chứng độc lập hoặc tạm hoãn. Người dùng vẫn có đường tiếp tục hợp lệ theo thiết kế. Thông báo bên ngoài không cần tiết lộ rằng hệ thống đang nghi số bị chuyển mạng khi thực tế chỉ là một timeout.
+For MFA removal, policy requires independent evidence or deferral. Users still retain a valid path forward by design. External messaging need not reveal the system suspects porting when the reality is merely a timeout.
 
-Việc hết timeout, retry thành công hoặc người dùng nhấn “thử lại” không tự thay đổi quyền được cấp. Mỗi bước phải đáp ứng chính sách của chính hành động đó.
+Waiting out the timeout, a successful retry, or clicking "try again" does not alter granted permissions. Each step must satisfy the policy of that exact action.
 
-## 14. Các tình huống cần kiểm chứng khi triển khai
+## 14. Scenarios to verify during implementation
 
-Bảng sau mô tả những yêu cầu kiểm chứng cho hệ thống thực thi. Đây không phải kết quả thử nghiệm đã được chạy trong bài.
+The table below describes verification requirements for the executing system. These are not test results run inside this lesson.
 
-| Tình huống | Kết quả cần giữ |
+| Scenario | Property to preserve |
 | --- | --- |
-| Chuyển mạng hợp lệ từ A sang B | Phát hiện khác biệt nếu nguồn đủ điều kiện; không tự gán gian lận. |
-| SIM swap trong cùng mạng | Carrier có thể giữ nguyên; tín hiệu SIM swap vẫn được xét riêng. |
-| Thiết bị roaming | Không so mạng truy nhập với nhà cung cấp thuê bao như cùng một loại dữ liệu. |
-| Nguồn chỉ trả carrier theo đầu số ban đầu | Không dùng kết quả đó để khẳng định nhà mạng hiện hành ổn định. |
-| Không có baseline cho phiên bản số hiện tại | Trả trạng thái thiếu baseline, không coi là không thay đổi. |
-| Tên hiển thị khác nhưng mapping tương đương đã xác minh | Không tạo sự kiện chuyển mạng giả. |
-| Đổi nguồn hoặc mapping khiến định danh không tương thích | Giữ `NOT_COMPARABLE` hoặc yêu cầu đối soát. |
-| HTTP thành công nhưng trường carrier thiếu | Không chuyển dữ liệu thiếu thành kết quả âm tính đáng tin cậy. |
-| Nguồn trả lỗi quyền truy cập hoặc không hỗ trợ quốc gia | Giữ nguyên nhân chất lượng dữ liệu, không quy thành hành vi người dùng. |
-| Snapshot quá cũ hoặc không biết thời điểm dữ liệu | Không dùng thời gian vừa truy vấn để giả định độ mới. |
-| Hai snapshot A và B cách nhau nhiều ngày | Không bịa timestamp chính xác hoặc tuổi sự kiện. |
-| Số chuyển A → B → A giữa hai lần quan sát | Không tuyên bố hai snapshot giống nhau loại trừ mọi lần chuyển. |
-| Webhook trùng, giả mạo, đến muộn hoặc sai tenant | Chỉ sự kiện đủ điều kiện được áp dụng; không cập nhật nhầm ràng buộc. |
-| Người dùng thử recovery nhiều lần sau khi thấy khác biệt | Không tự ghi đè baseline để lần sau được cho qua. |
-| Số được thay trong lúc có quyết định rủi ro cũ | Quyết định cũ không áp dụng cho phiên bản số mới. |
-| Sự kiện bất lợi đến sau phát hành OTP nhưng trước hoàn tất | Đánh giá lại hoặc thu hồi quyền tiếp tục theo chính sách. |
-| Hai instance xử lý verify và hủy attempt đồng thời | Chỉ trạng thái/phiên bản có thẩm quyền cho phép commit. |
-| Chuyển SMS sang voice với cùng số bị nghi chiếm | Không coi hai cách truyền là hai bằng chứng độc lập. |
-| Nguồn gián đoạn trên diện rộng | Luồng có cách xử lý thiếu tín hiệu; không hạ chính sách hay khóa vô hạn tùy tiện. |
-| Kiểm tra log, trace và metric | Không lộ OTP, token truy cập, số bản rõ hoặc dữ liệu thuê bao không cần thiết. |
+| Legitimate port from A to B | Difference detected if source is eligible; not auto-labeled fraud. |
+| Intra-carrier SIM swap | Carrier may remain unchanged; SIM swap signal still evaluated separately. |
+| Roaming device | Do not compare access network against subscriber provider as equivalent data. |
+| Source returning original block allocator carrier | Never rely on it to assert current carrier stability. |
+| Missing baseline for current phone binding version | Return missing-baseline status; never treat as unchanged. |
+| Different display name with verified equivalent mapping | Does not generate false porting events. |
+| Source or mapping change breaking identifier compatibility | Keep `NOT_COMPARABLE` or require reconciliation. |
+| HTTP success with missing carrier field | Never turn missing data into a trusted negative result. |
+| Source returns access error or unsupported country | Retain data-quality reason; never attribute to user behavior. |
+| Stale snapshot or unknown data timestamp | Never use recent query time to assume freshness. |
+| Snapshots A and B days apart | Never fabricate exact event timestamps or age. |
+| Number ported A → B → A between observations | Never claim matching snapshots exclude intermediate ports. |
+| Duplicate, forged, late, or wrong-tenant webhooks | Apply only eligible events; never misupdate bindings. |
+| User retries recovery repeatedly after difference observed | Never auto-overwrite baseline to wave through subsequent tries. |
+| Number changed while stale risk decision exists | Old decision does not apply to new binding version. |
+| Adverse event arrives after OTP issuance but before completion | Re-evaluate or revoke continuation authority per policy. |
+| Two instances concurrently verify and cancel an attempt | Only authoritative state/version permits commit. |
+| Switching SMS to voice on same suspected number | Never treat two delivery channels as two independent pieces of evidence. |
+| Widespread source outage | Flow handles missing signals; never drops policy or locks indefinitely. |
+| Inspect logs, traces, and metrics | No OTPs, access tokens, plaintext numbers, or excess subscriber data exposed. |
 
-Thiết kế nên cho phép tái dựng vì sao một hành động được chấp thuận mà không cần khôi phục bí mật OTP. Khi điều kiện về số điện thoại không còn đủ tin cậy, quyền đổi mật khẩu, gỡ MFA, đăng ký passkey mới và cấp session phải tiếp tục chịu sự kiểm soát của luồng khôi phục, thay vì chỉ dựa vào việc một tin nhắn đã đến nơi.
+The design should allow reconstructing why an action was approved without recovering OTP secrets. When phone number conditions lack sufficient assurance, authority to change passwords, remove MFA, register new passkeys, and issue sessions must remain governed by the recovery flow rather than relying solely on a message arriving.

@@ -1,285 +1,285 @@
-# Certificate rotation — Xoay vòng chứng chỉ và khóa
+# Certificate Rotation — Rotating Certificates and Keys
 
-Chứng chỉ số (digital certificate) gắn một public key với danh tính được CA hoặc hệ thống cấp phát xác nhận. Ứng dụng dùng chứng chỉ để xác thực máy chủ trong TLS, xác thực client trong mTLS, hoặc nhận diện workload và thiết bị. Nhưng chứng chỉ có thời hạn, private key có thể bị lộ, thuật toán có thể lỗi thời, và CA/trust policy có thể thay đổi. Vì vậy, hệ thống phải có quy trình **certificate rotation**: cấp và đưa chứng chỉ mới vào sử dụng, chuyển các bên tin cậy sang chứng chỉ/khóa mới, rồi ngừng chấp nhận và xử lý chứng chỉ cũ theo kế hoạch.
+A digital certificate binds a public key to an identity verified by a CA or issuing system. Applications use certificates to authenticate servers in TLS, authenticate clients in mTLS, or identify workloads and devices. However, certificates expire, private keys can be compromised, algorithms can become obsolete, and CAs/trust policies can change. Systems must therefore maintain a **certificate rotation** workflow: issuing and introducing a new certificate, transitioning relying parties to the new certificate/key, and then discontinuing acceptance and disposing of the old certificate according to plan.
 
-Ví dụ, API `orders.example.com` đang dùng chứng chỉ TLS có private key được lưu trên load balancer. Chứng chỉ sắp hết hạn. Đội vận hành tạo một cặp khóa mới, gửi CSR tới CA, kiểm tra chứng chỉ mới, cài lên các node, xác minh client vẫn kết nối được rồi thu hồi hoặc để chứng chỉ cũ hết hạn theo chính sách. Nếu chỉ gia hạn chứng chỉ nhưng tiếp tục dùng private key đã bị lộ, rủi ro giả mạo máy chủ vẫn còn.
+For example, the `orders.example.com` API uses a TLS certificate whose private key is stored on the load balancer. The certificate is nearing expiration. The operations team generates a new key pair, submits a CSR to the CA, validates the new certificate, installs it across nodes, verifies clients can still connect, and then revokes or lets the old certificate expire per policy. Renewing the certificate while continuing to use a compromised private key leaves the risk of server impersonation intact.
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, certificate rotation là một phần của vòng đời credential: quản lý private key, danh tính subject/SAN, issuer, trust chain, mTLS, thu hồi và phiên/token phát sinh từ credential. Mục tiêu là giữ luồng xác thực liên tục trong thay đổi có kế hoạch, đồng thời cắt quyền nhanh khi khóa hoặc CA bị xâm phạm.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, certificate rotation is part of the credential lifecycle: managing private keys, subject/SAN identities, issuers, trust chains, mTLS, revocation, and sessions/tokens derived from credentials. The goal is to keep authentication continuous through planned changes while cutting access rapidly when a key or CA is compromised.
 
-## 1. Chứng chỉ, khóa và trust chain
+## 1. Certificates, keys, and trust chains
 
-**Chứng chỉ X.509** là cấu trúc dữ liệu được CA ký, chứa thông tin về subject, public key, issuer, thời hạn và các extension. Private key tương ứng được giữ riêng bởi chủ thể hoặc hệ thống sử dụng chứng chỉ. Khi TLS client xác minh chứng chỉ máy chủ, nó kiểm tra chữ ký và đường dẫn tin cậy tới trust anchor được cấu hình, tên máy chủ, thời hạn và các điều kiện liên quan.
+An **X.509 certificate** is a CA-signed data structure containing subject information, a public key, issuer, validity period, and extensions. The corresponding private key is kept separately by the subject or system using the certificate. When a TLS client verifies a server certificate, it checks the signature and trust path to a configured trust anchor, server name, validity period, and related conditions.
 
-| Thành phần | Chức năng | Điều cần bảo vệ |
+| Component | Function | What needs protection |
 | --- | --- | --- |
-| **Private key** | Tạo chữ ký hoặc chứng minh quyền sở hữu khóa trong TLS/mTLS | Bí mật, quyền truy cập, backup, HSM/TPM/secret manager, vòng đời khóa |
-| **Public key** | Được nhúng trong chứng chỉ để bên khác xác minh | Tính toàn vẹn và liên kết đúng với subject |
-| **Certificate** | Gắn public key với danh tính và thuộc tính được CA ký | SAN, EKU, Key Usage, validity, serial, issuer và chain |
-| **CSR** | Yêu cầu CA cấp chứng chỉ cho public key và thông tin subject | CSR không phải chứng chỉ; CA phải xác minh requester và policy |
-| **CA / issuer** | Ký chứng chỉ theo chính sách cấp phát | Khóa CA, quyền cấp, audit, HSM và quy trình thu hồi |
-| **Trust store / trust bundle** | Chứa CA hoặc trust anchor mà verifier chấp nhận | Nguồn cập nhật, phân phối, versioning và chuyển đổi CA |
-| **CRL / OCSP** | Cung cấp thông tin thu hồi chứng chỉ | Tính mới, khả dụng, cache và hành vi fail-open/fail-closed |
+| **Private key** | Creates signatures or proves key possession in TLS/mTLS | Secrecy, access permissions, backups, HSM/TPM/secret manager, key lifecycle |
+| **Public key** | Embedded in the certificate for others to verify | Integrity and accurate binding to the subject |
+| **Certificate** | Binds public key to CA-signed identity and attributes | SAN, EKU, Key Usage, validity, serial, issuer, and chain |
+| **CSR** | Requests CA to issue a certificate for a public key and subject details | A CSR is not a certificate; the CA must verify requester and policy |
+| **CA / issuer** | Signs certificates under issuance policy | CA keys, issuance permissions, auditing, HSM, and revocation processes |
+| **Trust store / trust bundle** | Holds CAs or trust anchors accepted by the verifier | Update sources, distribution, versioning, and CA transitions |
+| **CRL / OCSP** | Provides certificate revocation information | Freshness, availability, caching, and fail-open/fail-closed behavior |
 
-Chứng chỉ không phải private key. Việc gửi CSR cho CA không gửi private key đi; CSR thường chứa public key và được ký bằng private key tương ứng để chứng minh quyền kiểm soát khóa. Server thường lưu chứng chỉ cùng private key trong kho khóa, còn client/verifier lưu trust anchor hoặc chain phù hợp để xác minh.
+A certificate is not a private key. Sending a CSR to a CA does not send the private key; a CSR typically contains the public key and is signed with the corresponding private key to prove control of the key. Servers typically store the certificate alongside the private key in a keystore, while clients/verifiers store trust anchors or appropriate chains for verification.
 
-### Những trường quan trọng khi xoay chứng chỉ
+### Important fields when rotating certificates
 
-| Trường | Ý nghĩa | Kiểm tra trong rotation |
+| Field | Meaning | Checks during rotation |
 | --- | --- | --- |
-| `Subject` | Tên chủ thể trong chứng chỉ | Không luôn là định danh chính; nhiều hệ thống hiện dựa vào SAN |
-| `Subject Alternative Name (SAN)` | DNS name, URI, IP hoặc định danh khác được chứng chỉ xác nhận | Hostname/service identity phải khớp endpoint dự kiến |
-| `Issuer` | CA đã ký chứng chỉ | Có thuộc trust chain mà verifier chấp nhận không? |
-| `Serial Number` | Số định danh chứng chỉ do issuer cấp | Dùng tra cứu audit và trạng thái thu hồi |
-| `Not Before` / `Not After` | Khoảng thời gian chứng chỉ có hiệu lực | Kiểm tra đồng hồ và không để gián đoạn do hết hạn |
-| `Key Usage` | Mục đích sử dụng khóa | Phải phù hợp với thao tác như digital signature hoặc key encipherment theo profile |
-| `Extended Key Usage (EKU)` | Mục đích cấp cao, ví dụ serverAuth/clientAuth | Không chấp nhận chứng chỉ sai vai trò |
-| `Basic Constraints` | Chứng chỉ có phải CA hay không và giới hạn path length | Không được nhầm leaf certificate với CA certificate |
-| `Authority Key Identifier` / `Subject Key Identifier` | Hỗ trợ xây dựng đường dẫn chứng chỉ | Hữu ích khi CA có nhiều khóa hoặc chuyển đổi CA |
+| `Subject` | Subject name inside the certificate | Not always the primary identifier; many systems now rely on SAN |
+| `Subject Alternative Name (SAN)` | DNS names, URIs, IPs, or other identifiers attested by the certificate | Hostname/service identity must match expected endpoints |
+| `Issuer` | CA that signed the certificate | Does it belong to a trust chain accepted by verifiers? |
+| `Serial Number` | Certificate identifier assigned by the issuer | Used for audit lookups and revocation status |
+| `Not Before` / `Not After` | Time window during which the certificate is valid | Check clocks and prevent outages from expiration |
+| `Key Usage` | Permitted key usages | Must fit operations such as digital signature or key encipherment per profile |
+| `Extended Key Usage (EKU)` | High-level purpose, e.g., serverAuth/clientAuth | Reject certificates used for the wrong role |
+| `Basic Constraints` | Whether the certificate is a CA and path length limits | Never confuse a leaf certificate with a CA certificate |
+| `Authority Key Identifier` / `Subject Key Identifier` | Assists certificate path building | Useful when a CA has multiple keys or during CA transitions |
 
-Với TLS server, SAN phải bao gồm hostname client thực sự truy cập. Với mTLS client, SAN thường chứa định danh workload hoặc service theo policy; verifier không nên chỉ tin `Common Name` hay một chuỗi tên tùy ý. EKU, Key Usage, CA constraints và policy của ứng dụng phải được kiểm tra đúng vai trò.
+For TLS servers, the SAN must include the hostname clients actually connect to. For mTLS clients, the SAN typically contains a workload or service identifier per policy; verifiers should not rely solely on `Common Name` or an arbitrary name string. EKU, Key Usage, CA constraints, and application policies must be checked for the proper role.
 
-## 2. Phân biệt renewal, reissue và key rotation
+## 2. Distinguishing renewal, reissue, and key rotation
 
-Các từ này thường bị dùng lẫn, nhưng mức thay đổi và ý nghĩa bảo mật khác nhau.
+These terms are often used interchangeably, yet the scope of change and security implications differ.
 
-| Thao tác | Điều thay đổi | Khi nào phù hợp | Giới hạn |
+| Operation | What changes | When appropriate | Limitations |
 | --- | --- | --- | --- |
-| **Renewal** (gia hạn) | Cấp chứng chỉ mới có thời hạn mới; có thể giữ nguyên key pair | Chứng chỉ sắp hết hạn và private key vẫn đáng tin | Không loại bỏ rủi ro nếu khóa cũ đã bị lộ hoặc cần thay thuật toán |
-| **Reissue** (cấp lại) | CA phát hành lại chứng chỉ sau thay đổi SAN/thuộc tính hoặc sửa lỗi; có thể dùng cùng public key hoặc key mới | Thay đổi thông tin chứng chỉ hoặc khắc phục lỗi cấp phát | Cần kiểm tra có thực sự đổi key hay không |
-| **Key rotation / rekey** | Tạo cặp khóa mới và cấp chứng chỉ chứa public key mới | Theo lịch, thay thuật toán/độ dài khóa, nghi ngờ khóa cũ bị lộ hoặc chính sách yêu cầu | Cần phân phối private key mới và chuyển tất cả verifier/client liên quan |
-| **CA rotation** | Thay khóa CA, intermediate CA hoặc trust anchor | CA hết hạn, đổi thuật toán, khóa CA có rủi ro hoặc chuyển nhà cung cấp | Phải phối hợp cập nhật trust store và chain ở nhiều bên |
-| **Revocation** (thu hồi) | Tuyên bố một chứng chỉ không còn được chấp nhận trước `Not After` | Private key bị lộ, chứng chỉ cấp sai, subject không còn hợp lệ | Hiệu quả phụ thuộc verifier kiểm tra CRL/OCSP hoặc chính sách tương ứng |
+| **Renewal** | Issues a new certificate with a new validity period; may keep the same key pair | Certificate is nearing expiration and the private key remains trustworthy | Does not eliminate risk if the old key was exposed or algorithm needs changing |
+| **Reissue** | CA re-issues a certificate after changing SAN/attributes or fixing an error; may use the same or a new public key | Updating certificate details or fixing an issuance mistake | Must check whether the key was actually changed |
+| **Key rotation / rekey** | Generates a new key pair and issues a certificate with the new public key | Scheduled, changing algorithm/key length, suspected compromise of old key, or required by policy | Requires distributing the new private key and transitioning all affected verifiers/clients |
+| **CA rotation** | Replaces CA key, intermediate CA, or trust anchor | CA expiring, changing algorithms, CA key at risk, or changing providers | Must coordinate trust store and chain updates across many parties |
+| **Revocation** | Declares a certificate no longer acceptable before `Not After` | Private key compromised, certificate mis-issued, subject no longer valid | Effectiveness depends on verifiers checking CRL/OCSP or corresponding policies |
 
-**Renewal không đồng nghĩa rekey.** Nếu private key cũ đã bị sao chép, việc xin một chứng chỉ mới nhưng giữ nguyên key pair vẫn để attacker ký bằng khóa đó. Khi có nghi ngờ compromise, phải tạo khóa mới, phát hành chứng chỉ mới, cập nhật verifier và xử lý chứng chỉ/khóa cũ theo quy trình ứng cứu.
+**Renewal does not mean rekeying.** If an old private key was copied, obtaining a new certificate while keeping the same key pair still lets an attacker sign with that key. When compromise is suspected, you must generate a new key, issue a new certificate, update verifiers, and handle the old certificate/key under incident response procedures.
 
-### Khi nào cần xoay khóa?
+### When should keys be rotated?
 
-- Chứng chỉ sắp hết hạn hoặc private key đã vượt thời gian sử dụng theo policy.
-- Khóa/thuật toán không còn đáp ứng baseline an toàn hoặc cần chuyển sang thuật toán được phê duyệt.
-- Private key có thể đã xuất hiện trong log, repository, backup không kiểm soát hoặc máy chủ bị xâm nhập.
-- Thiết bị/workload đổi chủ, kết thúc vòng đời hoặc chuyển trust domain.
-- CA, intermediate CA hoặc trust anchor cần thay đổi.
-- Có thay đổi danh tính SAN, tenant, môi trường hoặc quyền sở hữu khiến chứng chỉ hiện tại không còn phù hợp.
+- Certificate is approaching expiration or private key has exceeded its policy usage lifetime.
+- Key/algorithm no longer meets security baselines or needs migration to an approved algorithm.
+- Private key may have appeared in logs, repositories, uncontrolled backups, or a compromised server.
+- Device/workload changes ownership, reaches end of life, or switches trust domain.
+- CA, intermediate CA, or trust anchor needs replacement.
+- SAN identity, tenant, environment, or ownership changes make the current certificate no longer appropriate.
 
-## 3. Vòng đời rotation có kế hoạch
+## 3. Planned rotation lifecycle
 
-Xoay vòng định kỳ nên là quy trình tự động, có thể lặp lại và quan sát được. Trước khi thay đổi, phải biết chứng chỉ nào đang được dùng, ai sở hữu, endpoint nào phục vụ và verifier nào tin nó.
+Periodic rotation should be an automated, repeatable, and observable workflow. Before changing anything, you must know which certificates are in use, who owns them, which endpoints serve them, and which verifiers trust them.
 
 ```mermaid
 flowchart TD
-    A[Inventory và kiểm tra hạn / policy] --> B[Tạo key pair mới]
-    B --> C[Tạo CSR và xác minh yêu cầu]
-    C --> D[CA cấp chứng chỉ mới]
-    D --> E[Kiểm tra chain, SAN, EKU, hạn và key]
-    E --> F[Phân phối an toàn tới node / workload]
-    F --> G[Kích hoạt và kiểm thử kết nối]
-    G --> H[Quan sát lỗi và traffic]
-    H --> I[Ngừng chấp nhận chứng chỉ cũ]
-    I --> J[Thu hồi / hủy khóa cũ / audit]
+    A[Inventory and expiry / policy check] --> B[Generate new key pair]
+    B --> C[Create CSR and verify request]
+    C --> D[CA issues new certificate]
+    D --> E[Verify chain, SAN, EKU, validity, and key]
+    E --> F[Securely distribute to nodes / workloads]
+    F --> G[Activate and test connectivity]
+    G --> H[Monitor errors and traffic]
+    H --> I[Stop accepting old certificate]
+    I --> J[Revoke / destroy old key / audit]
 ```
 
-### Bước 1 — Inventory và preflight
+### Step 1 — Inventory and preflight
 
-Lập danh mục chứng chỉ gồm `certificate_id`/serial, subject/SAN, issuer, loại (server/client/CA), môi trường, owner, endpoint, nơi giữ private key, ngày hết hạn, thuật toán, verifier và phụ thuộc. Kiểm tra:
+Maintain a certificate catalog containing `certificate_id`/serial, subject/SAN, issuer, type (server/client/CA), environment, owner, endpoint, private key storage location, expiration date, algorithm, verifiers, and dependencies. Check:
 
-- Chứng chỉ còn hiệu lực đủ lâu cho thời gian rollout và rollback dự kiến.
-- Private key hiện tại có bị nghi ngờ lộ không; nếu có, quy trình phải chuyển sang xử lý compromise.
-- SAN, EKU, Key Usage, chain, trust store và policy hiện tại có tương thích với chứng chỉ mới không.
-- Mọi node/replica, job, agent và client có phụ thuộc chứng chỉ đã được xác định chưa.
-- Đồng hồ hệ thống được đồng bộ; sai lệch thời gian có thể khiến chứng chỉ mới bị xem là chưa có hiệu lực hoặc đã hết hạn.
+- The current certificate remains valid long enough for the planned rollout and rollback window.
+- Whether the current private key is suspected of compromise; if so, switch the workflow to compromise handling.
+- Whether SAN, EKU, Key Usage, chain, trust stores, and current policies are compatible with the new certificate.
+- Whether all nodes/replicas, jobs, agents, and clients depending on the certificate have been identified.
+- System clocks are synchronized; clock skew can make a new certificate appear not yet valid or expired.
 
-Không chỉ quét file chứng chỉ trên một máy. Chứng chỉ có thể được nạp vào load balancer, ingress controller, secret manager, Java keystore, sidecar proxy, container, thiết bị hoặc nhiều vùng triển khai.
+Do not scan certificate files on just one machine. Certificates may be loaded into load balancers, ingress controllers, secret managers, Java keystores, sidecar proxies, containers, devices, or multiple deployment regions.
 
-### Bước 2 — Tạo khóa mới và CSR
+### Step 2 — Generate a new key and CSR
 
-Tạo private key mới bằng CSPRNG hoặc cơ chế key generation được bảo vệ. Với khóa cần chống xuất, dùng HSM, TPM hoặc secure key store phù hợp. Chọn thuật toán và tham số theo baseline hiện hành của tổ chức; không tự chọn key size hoặc cipher suite theo cảm tính.
+Generate the new private key using a CSPRNG or protected key generation mechanism. For keys requiring export protection, use an HSM, TPM, or suitable secure key store. Select algorithms and parameters per the organization's current baseline; never pick key sizes or cipher suites arbitrarily.
 
-CSR chứa public key và thông tin yêu cầu. CA phải xác minh quyền yêu cầu chứng chỉ cho SAN/domain/URI tương ứng. Không tin SAN do requester tự khai nếu requester chưa được cấp quyền sở hữu danh tính đó.
+The CSR contains the public key and requested attributes. The CA must verify authority to request a certificate for the corresponding SAN/domain/URI. Never trust a requester-supplied SAN if the requester has not been granted ownership of that identity.
 
-Ví dụ tạo private key và CSR RSA bằng OpenSSL trong môi trường lab:
+Example generating an RSA private key and CSR with OpenSSL in a lab environment:
 
 ```bash
-# Tạo private key; bảo vệ file và passphrase theo quy trình vận hành.
+# Generate private key; protect file and passphrase per operational procedures.
 openssl genpkey -algorithm RSA \
   -pkeyopt rsa_keygen_bits:3072 \
   -out orders-server.key
 
-# Tạo CSR với subject; SAN/EKU phải được cấu hình theo profile CA.
+# Create CSR with subject; SAN/EKU must be configured per CA profile.
 openssl req -new \
   -key orders-server.key \
   -out orders-server.csr \
   -subj "/CN=orders.example.com"
 ```
 
-Đây là ví dụ minh họa tạo khóa/CSR, không phải cấu hình policy hoàn chỉnh. Trong môi trường thật, cần chỉ định SAN và profile cấp phát phù hợp, giữ private key trong kho an toàn, hạn chế quyền đọc file, và không gửi private key cho CA.
+This is an illustrative example of key/CSR generation, not a complete policy configuration. In real environments, specify SANs and an appropriate issuance profile, keep private keys in a secure store, restrict file read permissions, and never send private keys to the CA.
 
-### Bước 3 — Xác minh chứng chỉ mới trước khi cài
+### Step 3 — Verify the new certificate before installation
 
-Sau khi CA cấp chứng chỉ, kiểm tra tối thiểu:
+After the CA issues the certificate, verify at minimum:
 
-- Public key trong certificate khớp với private key mới; kiểm tra bằng công cụ hoặc thư viện chuẩn.
-- Chain dẫn tới đúng trust anchor và intermediate CA được dự kiến.
-- SAN đúng endpoint/service identity; không thiếu hostname hoặc thêm tên ngoài phạm vi.
-- EKU/Key Usage phù hợp vai trò server hoặc client; Basic Constraints không cho leaf certificate làm CA.
-- `Not Before`/`Not After` phù hợp thời gian rollout, đồng hồ và policy.
-- Thuật toán/chữ ký/key size nằm trong baseline được chấp nhận.
-- Serial number, issuer, fingerprint và metadata được ghi vào inventory/audit.
+- The public key in the certificate matches the new private key; verify using standard tools or libraries.
+- The chain leads to the expected trust anchor and intermediate CA.
+- SAN matches the exact endpoint/service identity; no missing hostnames or out-of-scope names added.
+- EKU/Key Usage fits the server or client role; Basic Constraints does not permit a leaf certificate to act as a CA.
+- `Not Before`/`Not After` align with rollout timing, clocks, and policy.
+- Algorithm/signature/key size fall within the accepted baseline.
+- Serial number, issuer, fingerprint, and metadata are recorded in inventory/audit logs.
 
-Không đưa chứng chỉ mới vào production chỉ vì CA đã ký. Một certificate hợp lệ về chữ ký nhưng sai SAN hoặc EKU vẫn có thể gây lỗi xác thực hoặc mở rộng danh tính sai.
+Do not push a new certificate into production solely because the CA signed it. A cryptographically valid certificate with the wrong SAN or EKU can still cause authentication failures or unintended identity expansion.
 
-### Bước 4 — Phân phối và kích hoạt an toàn
+### Step 4 — Secure distribution and activation
 
-Phân phối private key qua secret manager, HSM integration hoặc kênh quản lý cấu hình đã được bảo vệ. Tránh nhúng private key vào image/container, source repository, CI artifact hoặc command line có thể lưu vào history. Chỉ cấp quyền đọc cho đúng process/service.
+Distribute private keys through a secret manager, HSM integration, or protected configuration management channel. Avoid embedding private keys in images/containers, source repositories, CI artifacts, or command lines that may be saved in history. Grant read access only to the exact process/service.
 
-Kích hoạt theo từng node hoặc nhóm canary:
+Activate node by node or in canary groups:
 
-1. Cài certificate và key vào đúng store/secret version.
-2. Kiểm tra process có đọc được key và certificate pair hay không.
-3. Reload TLS listener hoặc sidecar theo cơ chế hỗ trợ; tránh restart toàn bộ hệ thống nếu không cần.
-4. Từ client kiểm thử kết nối thật, xác minh chain, hostname, EKU và mTLS policy.
-5. Quan sát handshake failure, tỷ lệ kết nối, lỗi xác minh client certificate và các cảnh báo.
+1. Install the certificate and key into the proper store/secret version.
+2. Verify the process can read the key and certificate pair.
+3. Reload the TLS listener or sidecar via supported mechanisms; avoid restarting the entire system unnecessarily.
+4. Test real connections from clients, verifying chain, hostname, EKU, and mTLS policy.
+5. Observe handshake failures, connection rates, client certificate verification errors, and alerts.
 
-### Bước 5 — Overlap có kiểm soát và cutover
+### Step 5 — Controlled overlap and cutover
 
-Với rotation định kỳ, có thể có một khoảng chuyển tiếp để hệ thống chấp nhận chứng chỉ cũ và mới song song. Khoảng này giúp triển khai theo từng nhóm mà không làm gián đoạn toàn bộ dịch vụ. Nhưng overlap phải có **thời hạn, phạm vi và tiêu chí kết thúc**; không để hai khóa cùng được tin vô thời hạn.
+For planned rotation, a transition window may allow the system to accept both old and new certificates in parallel. This window enables phased deployment without disrupting the entire service. However, the overlap must have a **duration limit, scope, and exit criteria**; never leave two keys trusted indefinitely.
 
-Ví dụ khi thay server certificate, một load balancer có thể phục vụ chứng chỉ mới trong khi node còn lại đang được cập nhật. Với client certificate, server verifier có thể tạm tin cả hai public key/serial trong một khoảng ngắn để workload chuyển credential. Sau khi mọi client đã dùng chứng chỉ mới, loại chứng chỉ cũ khỏi allowlist/trust mapping và thu hồi theo policy.
+For example, when replacing a server certificate, one load balancer can serve the new certificate while remaining nodes are updated. For client certificates, server verifiers can temporarily trust both public keys/serials during a short window while workloads switch credentials. Once all clients use the new certificate, remove the old certificate from allowlists/trust mappings and revoke it per policy.
 
-**Không áp dụng overlap dài khi nghi ngờ private key cũ bị lộ.** Khi compromise, giữ chứng chỉ cũ được chấp nhận để thuận tiện rollout đồng nghĩa tiếp tục cho attacker sử dụng khóa. Cần ưu tiên cắt quyền, thu hồi và triển khai khóa mới theo quy trình ứng cứu, chấp nhận gián đoạn có kiểm soát nếu cần.
+**Do not apply a long overlap when the old private key is suspected of compromise.** During a compromise, keeping the old certificate accepted for rollout convenience means continuing to let an attacker use the key. Prioritize cutting trust, revoking, and deploying the new key under incident response procedures, accepting controlled downtime if necessary.
 
-### Bước 6 — Thu hồi và tiêu hủy
+### Step 6 — Revocation and destruction
 
-Sau cutover, kiểm tra không còn traffic hợp lệ dùng chứng chỉ cũ. Tùy policy, thu hồi chứng chỉ cũ qua CA, cập nhật CRL/OCSP hoặc trust/allowlist nội bộ, xóa key khỏi node và secret manager, xử lý backup và bản sao. Lưu metadata cần thiết cho audit nhưng không giữ private key không còn mục đích.
+After cutover, verify no legitimate traffic still uses the old certificate. Depending on policy, revoke the old certificate through the CA, update CRL/OCSP or internal trusts/allowlists, delete the key from nodes and secret managers, and handle backups and copies. Retain necessary metadata for auditing, but do not keep private keys that no longer serve a purpose.
 
-Thu hồi chứng chỉ không tự động xóa private key khỏi mọi nơi. Nếu key đã được copy, phải coi các bản sao là có khả năng tồn tại và xử lý như compromise. Đối với key được tạo không xuất trong HSM/TPM, việc hủy object/key handle cần theo quy trình của thiết bị và có xác minh.
+Revoking a certificate does not automatically delete the private key everywhere. If a key was copied, assume copies may exist and treat it as a compromise. For non-exportable keys generated inside an HSM/TPM, deleting the object/key handle must follow device procedures and be verified.
 
-## 4. Overlap, rollback và tính liên tục dịch vụ
+## 4. Overlap, rollback, and service continuity
 
-Một kế hoạch rotation tốt phải biết điều gì xảy ra khi một phần hệ thống chưa cập nhật hoặc chứng chỉ mới bị cấp sai.
+A good rotation plan accounts for what happens if part of the system has not updated yet or a new certificate was misconfigured.
 
-### Rollout theo từng lớp
+### Layered rollout
 
-| Lớp | Hành động | Kiểm tra trước khi sang bước tiếp |
+| Layer | Action | Check before advancing to next step |
 | --- | --- | --- |
-| CA / trust bundle | Phân phối trust anchor/intermediate mới nếu có thay đổi CA | Tất cả verifier cần thiết đã tin chain mới; không tin CA ngoài phạm vi |
-| Certificate issuer | Cấp certificate mới cho đúng subject/SAN | Chain, EKU, validity, key pair và policy đạt |
-| Server/ingress | Cài certificate/key mới và reload | TLS handshake thành công; hostname và chain đúng |
-| Client/workload | Cấp và triển khai client cert mới | mTLS thành công; principal ánh xạ đúng workload |
-| Authorization mapping | Cập nhật allowlist/identity mapping nếu serial/key thay đổi | Không mở quyền rộng hơn; subject mới vẫn đúng |
-| Cleanup | Thu hồi và xóa key cũ | Không còn client hợp lệ phụ thuộc credential cũ |
+| CA / trust bundle | Distribute new trust anchor/intermediate if CA changed | All required verifiers trust the new chain; no out-of-scope CAs trusted |
+| Certificate issuer | Issue new certificate for exact subject/SAN | Chain, EKU, validity, key pair, and policy pass |
+| Server/ingress | Install new certificate/key and reload | TLS handshake succeeds; hostname and chain accurate |
+| Client/workload | Issue and deploy new client cert | mTLS succeeds; principal maps to exact workload |
+| Authorization mapping | Update allowlist/identity mapping if serial/key changed | Permissions not broadened; new subject still accurate |
+| Cleanup | Revoke and delete old key | No legitimate clients depend on old credential |
 
-### Rollback cần giới hạn
+### Bounded rollback
 
-Trong rotation có kế hoạch, nếu certificate mới có lỗi cấu hình nhưng key cũ chưa bị lộ và vẫn còn hiệu lực, có thể rollback về phiên bản cũ trong khoảng được policy cho phép. Rollback không được tự động khôi phục một certificate đã bị thu hồi hoặc bị đánh dấu compromise. Nếu private key cũ bị nghi lộ, không dùng nó làm phương án rollback; hãy sửa cấu hình certificate mới hoặc phát hành key pair mới khác.
+In a planned rotation, if the new certificate has a configuration error while the old key is uncompromised and still valid, rolling back to the old version within policy limits may be acceptable. Rollback must never automatically restore a certificate that was revoked or marked compromised. If the old private key is suspected of compromise, do not use it as a rollback option; fix the new certificate configuration or issue another fresh key pair.
 
-Mỗi bước nên có health check và tiêu chí dừng: handshake success rate, certificate serial đang được phục vụ, số client cert được chấp nhận, tỷ lệ lỗi chain/hostname, latency và số request thất bại. Cần kiểm tra từ cả bên trong và bên ngoài mạng, vì trust store có thể khác nhau.
+Every step should have health checks and stop conditions: handshake success rate, certificate serial being served, number of client certs accepted, chain/hostname error rate, latency, and failed request count. Test from both internal and external networks, as trust stores may differ.
 
-## 5. Xoay vòng CA và trust anchor
+## 5. Rotating CAs and trust anchors
 
-CA rotation phức tạp hơn thay leaf certificate vì trust anchor có thể được cài ở hàng trăm verifier. Nếu thay CA mà client chưa tin CA mới, toàn bộ kết nối có thể thất bại. Nếu giữ CA cũ quá lâu sau khi bị compromise, attacker vẫn có thể cấp chứng chỉ được tin.
+CA rotation is more complex than replacing a leaf certificate because trust anchors may be installed across hundreds of verifiers. If you replace a CA before clients trust the new CA, connections can fail en masse. If you retain an old CA too long after compromise, attackers can still issue trusted certificates.
 
-### Thay intermediate CA
+### Replacing an intermediate CA
 
-Nếu root CA vẫn giữ nguyên nhưng intermediate CA đổi, có thể phân phối chain mới và đảm bảo verifier có thể xây dựng path tới root tin cậy. Kiểm tra `Issuer`, AKI/SKI, Basic Constraints, path length và policy cấp phát. Một số client có thể cần intermediate được gửi kèm trong TLS handshake; không giả định mọi client có cùng cache.
+If the root CA remains the same while the intermediate CA changes, distribute the new chain and ensure verifiers can build a path to the trusted root. Verify `Issuer`, AKI/SKI, Basic Constraints, path length, and issuance policy. Some clients may need intermediates sent in the TLS handshake; never assume every client has the same cache.
 
-### Thay root CA / trust anchor
+### Replacing a root CA / trust anchor
 
-Một quy trình planned root rotation thường có các giai đoạn:
+A planned root rotation typically involves these phases:
 
-1. Phân phối root CA mới vào trust store của verifier trước khi server bắt đầu dùng chain mới.
-2. Trong thời gian chuyển tiếp, verifier có thể tin cả root cũ và root mới nếu threat model cho phép và root cũ chưa bị compromise.
-3. Cấp leaf/intermediate certificate dưới root mới, triển khai theo nhóm và kiểm tra tất cả client/server.
-4. Khi mọi bên đã chuyển, loại root cũ khỏi trust store và xác nhận không còn chain nào phụ thuộc nó.
-5. Nếu root cũ bị compromise, quy trình khẩn cấp có thể phải bỏ trust ngay; không giữ dual trust chỉ để tránh gián đoạn.
+1. Distribute the new root CA into verifiers' trust stores before servers begin using the new chain.
+2. During the transition window, verifiers may trust both the old root and new root if the threat model permits and the old root is uncompromised.
+3. Issue leaf/intermediate certificates under the new root, roll out in batches, and test all clients/servers.
+4. Once all parties have transitioned, remove the old root from trust stores and confirm no chains still depend on it.
+5. If the old root is compromised, emergency procedures may require dropping trust immediately; do not keep dual trust just to avoid disruption.
 
 ```mermaid
 flowchart LR
-    O[Verifier tin Root A] --> D[Phân phối Root B]
-    D --> T[Verifier tạm tin A và B]
-    T --> N[Leaf certificate chuyển sang chain B]
-    N --> V[Xác minh toàn bộ client và server]
-    V --> R[Gỡ Root A khỏi trust store]
+    O[Verifier trusts Root A] --> D[Distribute Root B]
+    D --> T[Verifier temporarily trusts A and B]
+    T --> N[Leaf certificates switch to chain B]
+    N --> V[Verify all clients and servers]
+    V --> R[Remove Root A from trust store]
 ```
 
-Đây là mô hình chuyển đổi có kế hoạch. Cần quản lý trust bundle theo version, kiểm tra hash/fingerprint qua kênh độc lập, ký và audit thay đổi. Không nhận CA mới chỉ vì nó được gửi kèm trong certificate chain; trust anchor phải được cài đặt theo chính sách tin cậy.
+This is a planned transition model. Manage trust bundles by version, verify hashes/fingerprints through an independent channel, and sign and audit changes. Never accept a new CA solely because it was sent inside a certificate chain; trust anchors must be installed per trust policy.
 
-## 6. Thu hồi: CRL, OCSP và chứng chỉ ngắn hạn
+## 6. Revocation: CRLs, OCSP, and short-lived certificates
 
-**Revocation** là việc CA hoặc hệ thống quản lý tuyên bố chứng chỉ không còn đáng tin trước ngày hết hạn. Lý do có thể là private key bị lộ, chứng chỉ cấp sai, subject đổi trạng thái hoặc CA phát hiện lỗi cấp phát.
+**Revocation** is when a CA or management system declares a certificate no longer trusted before its expiration date. Reasons include private key compromise, mis-issued certificates, subject status changes, or CA issuance errors.
 
-| Cơ chế | Cách hoạt động | Đánh đổi |
+| Mechanism | How it works | Trade-offs |
 | --- | --- | --- |
-| **CRL** (Certificate Revocation List) | CA phát danh sách serial đã thu hồi; verifier tải và kiểm tra | Có thể lớn, cần cập nhật và phân phối; cache cũ làm chậm hiệu lực thu hồi |
-| **OCSP** | Verifier hỏi responder trạng thái của một chứng chỉ | Phụ thuộc mạng và responder; cần xử lý timeout, privacy và cache |
-| **OCSP stapling** | Server gửi kèm phản hồi OCSP đã ký trong handshake khi hỗ trợ | Giảm truy vấn từ client; server phải cập nhật response còn hiệu lực |
-| **Short-lived certificate** | Chứng chỉ có thời hạn ngắn và được tự động cấp lại | Giảm thời gian tồn tại khi không thu hồi kịp; cần issuer và automation sẵn sàng |
-| **Internal allowlist / identity registry** | Verifier kiểm tra serial, public key hoặc identity mapping trong kho nội bộ | Phải đồng bộ, cache và bảo vệ nguồn dữ liệu; phù hợp một số hệ thống mTLS/workload |
+| **CRL** (Certificate Revocation List) | CA publishes list of revoked serials; verifier downloads and checks | Can grow large, requires updates and distribution; stale caches delay revocation effect |
+| **OCSP** | Verifier queries responder for a certificate's status | Depends on network and responder; must handle timeouts, privacy, and caching |
+| **OCSP stapling** | Server attaches signed OCSP response during handshake when supported | Reduces client queries; server must keep responses valid and fresh |
+| **Short-lived certificate** | Certificate has short lifetime and is automatically reissued | Limits exposure window when timely revocation fails; requires reliable issuer and automation |
+| **Internal allowlist / identity registry** | Verifier checks serial, public key, or identity mapping in internal store | Must synchronize, cache, and protect data source; fits certain mTLS/workload systems |
 
-Không phải mọi TLS client đều kiểm tra CRL/OCSP theo cùng cách. Một số client soft-fail khi không truy cập được responder; số khác có chính sách khác. Phải biết chính xác thư viện, runtime, proxy và nền tảng của mình xử lý ra sao. Nếu dùng chứng chỉ sống ngắn, TTL và quy trình cấp mới phải đủ ngắn để giới hạn rủi ro, nhưng không được làm hệ thống sụp đổ khi CA tạm thời không khả dụng.
+Not all TLS clients check CRL/OCSP identically. Some clients soft-fail when the responder is unreachable; others have different policies. Know exactly how your libraries, runtimes, proxies, and platforms behave. When using short-lived certificates, TTLs and reissuance workflows must be short enough to limit risk without collapsing the system when the CA is temporarily unavailable.
 
-### Độ trễ thu hồi
+### Revocation latency
 
-Định nghĩa **revocation latency**: thời gian từ lúc quyết định thu hồi đến khi mọi verifier có liên quan ngừng chấp nhận chứng chỉ. Độ trễ có thể đến từ CRL cache, OCSP cache, trust bundle chưa cập nhật, connection pool TLS cũ, proxy chưa reload hoặc service giữ identity mapping cũ. Với hệ thống nhạy cảm, cần đo và kiểm thử độ trễ này, không chỉ kiểm tra rằng CA đã đánh dấu serial là revoked.
+Define **revocation latency**: the time from the revocation decision until all relevant verifiers stop accepting the certificate. Latency can stem from CRL caches, OCSP caches, outdated trust bundles, stale TLS connection pools, un-reloaded proxies, or services retaining old identity mappings. For sensitive systems, measure and test this latency rather than only checking that the CA marked the serial revoked.
 
-## 7. mTLS và certificate rotation cho workload
+## 7. mTLS and certificate rotation for workloads
 
-Trong mTLS, cả client và server đều trình chứng chỉ và chứng minh quyền sở hữu private key trong TLS handshake. Chứng chỉ client thường mang định danh workload/service trong SAN URI hoặc DNS theo policy. Rotation phải bảo đảm peer xác minh được chứng chỉ mới và vẫn ánh xạ nó tới đúng principal.
+In mTLS, both client and server present certificates and prove private key possession during the TLS handshake. Client certificates typically carry a workload/service identifier in a SAN URI or DNS per policy. Rotation must ensure peers can verify the new certificate and still map it to the exact principal.
 
-Ví dụ, `checkout` gọi `orders`:
+For example, `checkout` calls `orders`:
 
 ```mermaid
 sequenceDiagram
     participant C as Workload checkout
     participant CA as Workload CA / issuer
     participant O as Service orders
-    C->>CA: Xin chứng chỉ mới bằng danh tính workload đã xác minh
-    CA-->>C: Certificate mới + chain
+    C->>CA: Request new certificate using verified workload identity
+    CA-->>C: New certificate + chain
     C->>O: TLS ClientHello
     O-->>C: Server certificate
-    C->>O: Client certificate mới + CertificateVerify
-    O->>O: Xác minh chain, validity, SAN, EKU và trạng thái
-    O->>O: Ánh xạ SAN URI tới principal checkout
-    O-->>C: Handshake hoàn tất nếu policy cho phép
+    C->>O: New client certificate + CertificateVerify
+    O->>O: Verify chain, validity, SAN, EKU, and status
+    O->>O: Map SAN URI to principal checkout
+    O-->>C: Handshake complete if policy permits
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Dùng issuer xác minh danh tính workload trước khi cấp; không cho workload tự chọn URI SAN tùy ý.
-- Cấp chứng chỉ ngắn hạn và tự động rotation khi hạ tầng hỗ trợ; giữ private key trong vùng bảo vệ phù hợp.
-- Verifier kiểm tra trust domain, SAN, EKU `clientAuth`, chain và trạng thái; không chỉ kiểm tra “chứng chỉ được CA ký”.
-- Khi đổi key/certificate, xử lý connection pool và long-lived TLS connection; certificate cũ có thể vẫn đang được dùng trên kết nối đã thiết lập trước đó.
-- Khi workload bị xóa hoặc đổi quyền, thu hồi identity mapping và credential; không để chứng chỉ cũ tiếp tục được phép gọi API chỉ vì còn hạn.
-- Danh tính workload không thay thế quyền nghiệp vụ; `checkout` đã xác thực vẫn chỉ được phép gọi các operation trong policy.
+- Use an issuer that verifies workload identity before issuance; never allow workloads to pick arbitrary URI SANs.
+- Issue short-lived certificates and automate rotation when infrastructure supports it; keep private keys in an appropriate protected zone.
+- Verifiers check trust domain, SAN, `clientAuth` EKU, chain, and status; never check only "certificate signed by CA."
+- When rotating keys/certificates, handle connection pools and long-lived TLS connections; the old certificate may remain in use on pre-established connections.
+- When a workload is deleted or changes permissions, revoke identity mappings and credentials; do not let an old certificate continue calling APIs solely because it is unexpired.
+- Workload identity does not replace business permissions; an authenticated `checkout` is still allowed to call only operations in policy.
 
-Trong service mesh, sidecar hoặc proxy có thể tự nhận chứng chỉ và xoay vòng. Cần biết nơi giữ key, nơi kết thúc TLS, cách trust bundle phân phối, cách reload và cách ứng dụng quan sát identity. Một mesh cấu hình sai có thể xác thực proxy nhưng không xác thực workload gốc, hoặc tin header do client tự đặt.
+In a service mesh, sidecars or proxies may automatically obtain and rotate certificates. Know where keys are stored, where TLS terminates, how trust bundles are distributed, how reloads occur, and how applications observe identity. A misconfigured mesh may authenticate the proxy without authenticating the origin workload, or trust client-supplied headers.
 
-## 8. Rủi ro thường gặp khi rotation
+## 8. Common risks during rotation
 
-| Sai sót | Hậu quả | Cách giảm thiểu |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Gia hạn nhưng giữ private key đã bị lộ | Attacker tiếp tục chứng minh quyền sở hữu khóa | Rekey, phát hành certificate mới và cắt key cũ |
-| Tạo cert mới nhưng SAN/EKU sai | Client từ chối hoặc danh tính bị mở rộng ngoài ý muốn | Kiểm tra SAN/EKU/Key Usage và endpoint thực tế trước cutover |
-| Triển khai cert mới nhưng quên một replica | Một phần traffic lỗi hoặc tiếp tục dùng chứng chỉ cũ | Inventory đầy đủ, rollout theo nhóm, giám sát serial từng node |
-| Phân phối private key qua repository/log/CI artifact | Tăng bề mặt lộ khóa | Secret manager/HSM, quyền tối thiểu, log redaction và kiểm tra artifact |
-| Thu hồi CA/leaf nhưng verifier cache trạng thái cũ | Chứng chỉ bị thu hồi vẫn được chấp nhận | Đo revocation latency, invalidation và kiểm thử cache/connection pool |
-| Xoay root CA mà chưa cập nhật trust store | Kết nối TLS hàng loạt thất bại | Trust bundle transition, dual trust có hạn và kiểm tra client |
-| Giữ trust root cũ sau compromise | Attacker tiếp tục cấp chain được tin | Emergency distrust, gỡ trust anchor và xử lý incident |
-| Đồng hồ hệ thống sai | Chứng chỉ mới bị xem là chưa có hiệu lực hoặc chứng chỉ cũ vẫn được tin | Đồng bộ thời gian và kiểm tra skew |
-| Rollback về private key compromise | Khôi phục chính credential attacker có thể sử dụng | Cấm rollback về credential bị thu hồi/compromise; phát hành key mới |
-| Chỉ thay file certificate mà không reload service | Process tiếp tục phục vụ certificate cũ | Reload/restart có kiểm soát và xác minh serial trên kết nối thật |
-| Bỏ qua TLS hop nội bộ sau load balancer | Attacker trong mạng nội bộ can thiệp hoặc giả mạo peer | mTLS/backend TLS và xác thực nguồn proxy theo threat model |
+| Renewing while keeping a compromised private key | Attacker continues proving key possession | Rekey, issue new certificate, and cut off old key |
+| Issuing new cert with wrong SAN/EKU | Clients reject or identity expands unintentionally | Verify SAN/EKU/Key Usage and real endpoints before cutover |
+| Deploying new cert but missing one replica | Partial traffic fails or keeps serving old certificate | Complete inventory, phased rollout, monitor serial per node |
+| Distributing private keys via repositories/logs/CI artifacts | Expands key exposure surface | Secret manager/HSM, least privilege, log redaction, and artifact checks |
+| Revoking CA/leaf while verifiers cache old status | Revoked certificates continue to be accepted | Measure revocation latency, invalidate and test caches/connection pools |
+| Rotating root CA before updating trust stores | Widespread TLS connection failures | Trust bundle transition, bounded dual trust, and client verification |
+| Retaining old trust root after compromise | Attacker keeps issuing trusted chains | Emergency distrust, remove trust anchor, and handle incident |
+| Skewed system clocks | New certificate seen as not yet valid or old certificate still trusted | Synchronize time and monitor skew |
+| Rolling back to a compromised private key | Restores the exact credential an attacker can use | Forbid rollback to revoked/compromised credentials; issue fresh key |
+| Swapping certificate file without reloading service | Process continues serving old certificate | Controlled reload/restart and verify serial on live connections |
+| Skipping internal TLS hops behind load balancer | Attackers on internal network intercept or spoof peers | mTLS/backend TLS and verify proxy origin per threat model |
 
-## 9. Mẫu rotation có kiểm soát bằng pseudocode Java
+## 9. Controlled rotation pattern in Java pseudocode
 
-Đoạn dưới mô tả điều phối nghiệp vụ, không phải API cụ thể của một CA hoặc thư viện TLS. Phần tạo khóa, CSR, xác minh X.509 và lưu khóa cần dùng thư viện/thiết bị bảo mật được duy trì.
+The snippet below describes business orchestration, not a specific CA or TLS library API. Key generation, CSR creation, X.509 verification, and key storage must use maintained libraries/security hardware.
 
 ```java
 RotationResult rotateCertificate(CertificateRecord current) {
     requireRotationPermission(current.owner(), current.environment());
     requireCurrentCertificateNotCompromisedOrUseEmergencyFlow(current);
 
-    // Key pair mới; private key được tạo trong HSM/secure key store
-    // nếu policy yêu cầu và không xuất ra dạng plaintext.
+    // New key pair; private key generated in HSM/secure key store
+    // if policy requires and never exported as plaintext.
     KeyHandle newKey = keyProvider.generateKey(current.keyPolicy());
     Csr csr = csrBuilder.create(
         newKey.publicKey(),
@@ -304,7 +304,7 @@ RotationResult rotateCertificate(CertificateRecord current) {
     deployment.rolloutRemaining(current.owner(), issued.serialNumber());
     healthChecks.requireAllReplicasUse(current.owner(), issued.serialNumber());
 
-    // Chỉ cutover sau khi toàn bộ consumer hợp lệ đã dùng cert mới.
+    // Cut over only after all legitimate consumers use the new cert.
     trustRegistry.stopAccepting(current.serialNumber());
     revocationService.revokeIfPolicyRequires(current);
     keyProvider.destroyWhenSafe(current.privateKeyHandle());
@@ -313,83 +313,83 @@ RotationResult rotateCertificate(CertificateRecord current) {
 }
 ```
 
-Trong triển khai thật, cần xử lý các trường hợp CA timeout, CSR bị từ chối, chứng chỉ sai profile, rollout chỉ thành công một phần, một replica không reload, client còn dùng connection cũ và lỗi khi thu hồi. Quy trình phải có trạng thái như `PREPARING`, `ISSUED`, `STAGED`, `ACTIVE`, `OLD_REVOKED`, `COMPLETED` để có thể retry và audit. Không đánh dấu hoàn tất khi chưa xác minh certificate đang được phục vụ và chứng chỉ cũ đã ngừng được chấp nhận theo policy.
+In real implementations, handle CA timeouts, rejected CSRs, wrong certificate profiles, partial rollouts, replicas failing to reload, clients holding old connections, and revocation failures. Workflows should track states such as `PREPARING`, `ISSUED`, `STAGED`, `ACTIVE`, `OLD_REVOKED`, and `COMPLETED` for retries and auditing. Never mark complete until verifying the new certificate is actively served and the old certificate is no longer accepted per policy.
 
-**Emergency rotation** phải tách riêng: nếu private key hoặc CA bị compromise, ưu tiên cắt trust và phát hành khóa/chứng chỉ mới theo quy trình incident response. Không áp dụng overlap hoặc rollback bình thường nếu chúng tiếp tục cho phép credential bị xâm phạm.
+**Emergency rotation** must be kept separate: if a private key or CA is compromised, prioritize dropping trust and issuing new keys/certificates under incident response procedures. Never apply normal overlap or rollback if they allow compromised credentials to remain valid.
 
-## 10. Tự động hóa và vận hành
+## 10. Automation and operations
 
-Certificate rotation có thể tự động bằng ACME cho TLS server, CA nội bộ, cert-manager, workload identity agent hoặc service mesh. Tự động hóa giúp giảm lỗi quên hạn nhưng không thay thế policy và quan sát.
+Certificate rotation can be automated using ACME for TLS servers, internal CAs, cert-manager, workload identity agents, or service meshes. Automation reduces missed expirations but does not replace policy and observability.
 
-Một hệ thống tự động nên có:
+An automated system should include:
 
-- **Inventory:** owner, subject/SAN, issuer, serial, endpoint, key location, expiry và consumer.
-- **Renewal window:** bắt đầu xin mới trước hạn đủ lâu để xử lý lỗi CA hoặc rollout; không chờ đến sát giờ hết hạn.
-- **Policy validation:** kiểm tra SAN, EKU, Key Usage, algorithm, trust chain và validity trước khi phân phối.
-- **Secure key generation:** tạo key tại nơi được bảo vệ; tránh gửi private key qua pipeline không đáng tin.
-- **Atomic rollout/reload:** hỗ trợ thay thế certificate/key theo version, rollback chỉ với credential còn tin cậy.
-- **Observability:** metric về thời gian hết hạn, serial đang được phục vụ, lỗi handshake, số verifier đã cập nhật, trạng thái revocation.
-- **Alerting:** cảnh báo khi cert sắp hết hạn, renewal thất bại, trust bundle không đồng bộ hoặc certificate lạ xuất hiện.
-- **Audit:** ghi actor, thời điểm, serial cũ/mới, issuer, lý do, kết quả và phê duyệt; không ghi private key.
-- **Incident path:** có khả năng thu hồi nhanh, thay khóa và cập nhật trust khi compromise.
+- **Inventory:** owner, subject/SAN, issuer, serial, endpoint, key location, expiry, and consumers.
+- **Renewal window:** start renewal early enough before expiration to handle CA or rollout failures; never wait until the final hour.
+- **Policy validation:** verify SAN, EKU, Key Usage, algorithm, trust chain, and validity before distribution.
+- **Secure key generation:** generate keys in a protected location; avoid passing private keys through untrusted pipelines.
+- **Atomic rollout/reload:** support versioned certificate/key replacement, rolling back only to still-trusted credentials.
+- **Observability:** metrics for time to expiration, active serials being served, handshake failures, updated verifier counts, and revocation status.
+- **Alerting:** alerts for expiring certs, failed renewals, out-of-sync trust bundles, or unexpected certificates.
+- **Audit:** log actor, timestamp, old/new serials, issuer, reason, outcome, and approval; never log private keys.
+- **Incident path:** capability to rapidly revoke, rotate keys, and update trust during compromise.
 
-ACME có thể tự động hóa cấp/gia hạn chứng chỉ domain validation, nhưng quyền chứng minh domain cần được bảo vệ. Attacker chiếm DNS hoặc HTTP challenge path có thể xin chứng chỉ cho domain. Bảo vệ DNS, tài khoản CA, API token ACME và quyền triển khai là một phần của trust boundary.
+ACME can automate domain-validated certificate issuance and renewal, yet domain validation control must be protected. An attacker who hijacks DNS or the HTTP challenge path can obtain certificates for the domain. Protecting DNS, CA accounts, ACME API tokens, and deployment permissions is part of the trust boundary.
 
-### Các metric nên theo dõi
+### Metrics to monitor
 
-| Metric | Câu hỏi vận hành |
+| Metric | Operational question |
 | --- | --- |
-| Số chứng chỉ hết hạn trong 7/30 ngày | Có đủ thời gian xử lý renewal không? |
-| Renewal success/failure rate | Issuer, DNS challenge hoặc pipeline có ổn định không? |
-| Serial đang được phục vụ theo node | Có replica nào chưa cutover không? |
-| TLS handshake failure theo nguyên nhân | Sai chain, hostname, EKU, expiry hay trust store? |
-| Revocation latency | Bao lâu sau quyết định thu hồi thì mọi verifier từ chối? |
-| Key access / export events | Private key có bị truy cập hoặc xuất bất thường không? |
-| Trust bundle version drift | Có verifier nào đang tin root/intermediate cũ không? |
+| Certificates expiring in 7/30 days | Is there enough time to handle renewals? |
+| Renewal success/failure rate | Are the issuer, DNS challenge, or pipeline stable? |
+| Active serial served per node | Are any replicas still pending cutover? |
+| TLS handshake failures by cause | Chain error, hostname, EKU, expiry, or trust store? |
+| Revocation latency | How long after a revocation decision do all verifiers reject? |
+| Key access / export events | Is the private key being accessed or exported anomalously? |
+| Trust bundle version drift | Are any verifiers still trusting old roots/intermediates? |
 
-## 11. Kiểm thử certificate rotation
+## 11. Testing certificate rotation
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Certificate mới có SAN không khớp hostname | Bị từ chối trước cutover |
-| Certificate mới thiếu EKU `serverAuth` hoặc `clientAuth` theo vai trò | Verifier từ chối |
-| Certificate mới có chain không tới trust anchor dự kiến | Kết nối thất bại trong test; không đưa vào production |
-| Public key trong certificate không khớp private key được cài | Service không kích hoạt và cảnh báo |
-| Một replica chưa reload certificate mới | Metric/health check phát hiện; chưa đánh dấu rotation hoàn tất |
-| Client certificate cũ bị thu hồi | Verifier từ chối sau độ trễ thu hồi cam kết |
-| Root CA mới chưa được phân phối tới một số client | Rollout dừng hoặc xử lý theo kế hoạch dual trust; không cutover toàn bộ |
-| Root CA cũ bị compromise | Emergency distrust; không giữ dual trust vì tiện lợi |
-| Đồng hồ node sai | Health check phát hiện `Not Before`/`Not After` bất thường |
-| CA không khả dụng khi cần renewal | Cảnh báo sớm, retry và phương án continuity không dùng khóa compromise |
-| Private key cũ bị lộ | Tạo key pair mới, cắt trust key cũ, rà soát sử dụng và thu hồi liên quan |
-| Rollback được yêu cầu sau khi key cũ bị thu hồi | Hệ thống từ chối rollback về credential không còn tin cậy |
-| Long-lived connection dùng certificate cũ | Xác định và tái lập connection theo chính sách; không chỉ nhìn file mới trên disk |
-| Secret xuất hiện trong log hoặc CI artifact | Kiểm thử phát hiện và quy trình xử lý lộ khóa được kích hoạt |
+| New certificate has SAN not matching hostname | Rejected prior to cutover |
+| New certificate missing `serverAuth` or `clientAuth` EKU per role | Verifier rejects |
+| New certificate chain does not reach expected trust anchor | Connection fails in testing; not deployed to production |
+| Public key in certificate mismatches installed private key | Service fails to activate and alerts |
+| One replica has not reloaded new certificate | Metrics/health check detect; rotation not marked complete |
+| Old client certificate revoked | Verifier rejects within committed revocation latency |
+| New root CA not yet distributed to some clients | Rollout halts or follows dual-trust plan; no full cutover |
+| Old root CA compromised | Emergency distrust; no dual trust retained for convenience |
+| Node clock skewed | Health check flags abnormal `Not Before`/`Not After` |
+| CA unavailable when renewal needed | Early alerts, retries, and continuity plan without using compromised keys |
+| Old private key exposed | Generate new key pair, drop trust in old key, review usage and related revocations |
+| Rollback requested after old key revoked | System refuses rollback to untrusted credential |
+| Long-lived connection still uses old certificate | Identify and re-establish connection per policy; do not inspect only files on disk |
+| Secret appears in logs or CI artifacts | Tests detect it and key exposure response workflow triggers |
 
-### Tình huống thực hành
+### Hands-on scenario
 
-Một cụm Kubernetes có 20 replica của `orders-api`, dùng cùng một certificate và private key được mount từ secret. Chứng chỉ hết hạn sau 5 ngày. Đội vận hành tạo certificate mới nhưng chỉ cập nhật secret; 3 replica chưa reload. Một tuần trước, có log cho thấy private key cũ có thể đã bị in ra bởi pipeline CI.
+A Kubernetes cluster runs 20 replicas of `orders-api`, sharing a certificate and private key mounted from a secret. The certificate expires in 5 days. The ops team creates a new certificate but only updates the secret; 3 replicas have not reloaded. One week ago, logs showed the old private key may have been printed by a CI pipeline.
 
-**Yêu cầu:** xây dựng kế hoạch rotation và quyết định có được giữ certificate cũ trong thời gian overlap hay không.
+**Requirement:** build a rotation plan and decide whether the old certificate may be kept during an overlap period.
 
-**Hướng giải:**
+**Solution approach:**
 
-1. Xem private key cũ là có khả năng compromise; phân loại đây là **emergency key rotation**, không phải renewal bình thường.
-2. Kiểm kê mọi nơi key cũ được mount, cache hoặc sao chép; xác định certificate serial, issuer, SAN, verifier và traffic đang dùng.
-3. Tạo key pair mới trong vùng bảo vệ, phát hành certificate mới đúng SAN/EKU; xác minh chain, validity và key match.
-4. Triển khai tới 20 replica theo cơ chế có kiểm soát; buộc reload hoặc rolling restart, xác minh serial qua handshake thật và metric từng replica.
-5. Cắt chấp nhận certificate/key cũ nhanh nhất theo quy trình incident; không giữ overlap dài chỉ để đợi replica cũ nếu điều đó cho attacker tiếp tục sử dụng key. Xử lý 3 replica chưa reload bằng cách cô lập/khởi động lại hoặc loại khỏi traffic.
-6. Thu hồi certificate cũ, cập nhật CRL/OCSP hoặc trust registry, xử lý cache/connection pool, điều tra pipeline và xóa các bản sao private key.
-7. Kiểm thử verifier từ chối certificate cũ, xác nhận toàn bộ replica dùng serial mới, rà soát truy cập bất thường và cải thiện log redaction/secret handling.
+1. Treat the old private key as potentially compromised; classify this as an **emergency key rotation**, not routine renewal.
+2. Inventory every place where the old key is mounted, cached, or copied; identify certificate serial, issuer, SAN, verifiers, and active traffic.
+3. Generate a new key pair in a protected zone, issue a new certificate with exact SAN/EKU; verify chain, validity, and key match.
+4. Roll out to all 20 replicas in a controlled manner; force reload or rolling restart, verifying serials via live handshakes and per-replica metrics.
+5. Cut off acceptance of the old certificate/key as quickly as possible per incident procedures; do not maintain a long overlap merely to wait for stale replicas if doing so lets an attacker keep using the key. Handle the 3 un-reloaded replicas by isolating/restarting or draining them from traffic.
+6. Revoke the old certificate, update CRL/OCSP or trust registry, clear caches/connection pools, investigate the pipeline, and purge copies of the private key.
+7. Test that verifiers reject the old certificate, confirm all replicas serve the new serial, review anomalous access, and improve log redaction/secret handling.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. **Renewal khác key rotation như thế nào?** Renewal cấp chứng chỉ mới và có thể giữ nguyên key pair; key rotation tạo cặp khóa mới. Nếu private key cũ bị lộ, renewal dùng lại khóa không khắc phục được rủi ro.
-2. **Vì sao cần kiểm tra SAN và EKU trước cutover?** SAN xác định danh tính endpoint; EKU/Key Usage giới hạn mục đích dùng. Chứng chỉ được CA ký nhưng sai hostname hoặc vai trò vẫn không hợp lệ cho kết nối.
-3. **Overlap có phải luôn an toàn?** Không. Nó chỉ phù hợp với rotation có kế hoạch khi credential cũ còn đáng tin, có giới hạn thời gian và tiêu chí kết thúc. Khi compromise, phải cắt trust credential cũ.
-4. **Thu hồi trên CA có đồng nghĩa mọi verifier từ chối ngay lập tức?** Không. CRL/OCSP, cache, trust registry, proxy và connection pool có thể tạo độ trễ; cần đo và kiểm thử.
-5. **Vì sao CA rotation cần cập nhật trust store trước?** Nếu verifier chưa tin root/intermediate mới, chain mới sẽ bị từ chối. Cần chuyển đổi trust có kế hoạch hoặc emergency distrust khi CA cũ bị compromise.
-6. **Xoay chứng chỉ client mTLS cần kiểm tra gì ở service đích?** Chain, validity, SAN/identity, EKU `clientAuth`, trạng thái thu hồi và ánh xạ principal/quyền theo policy.
-7. **Có nên rollback về private key cũ sau khi phát hiện key bị lộ?** Không. Phải phát hành key pair mới và xử lý credential cũ như đã compromise.
+1. **How does renewal differ from key rotation?** Renewal issues a new certificate and may keep the same key pair; key rotation generates a new key pair. If the old private key was compromised, renewing with the same key does not eliminate the risk.
+2. **Why must SAN and EKU be verified before cutover?** SAN defines endpoint identity; EKU/Key Usage restricts intended usage. A CA-signed certificate with the wrong hostname or role is still invalid for connections.
+3. **Is overlap always safe?** No. It only fits planned rotations when the old credential remains trustworthy, with a time limit and exit criteria. During a compromise, trust in the old credential must be severed.
+4. **Does revoking at the CA mean every verifier rejects immediately?** No. CRL/OCSP, caches, trust registries, proxies, and connection pools can introduce latency; this must be measured and tested.
+5. **Why must CA rotation update trust stores first?** If verifiers do not yet trust the new root/intermediate, the new chain will be rejected. Use planned trust transitions or emergency distrust when the old CA is compromised.
+6. **What must the target service check when rotating an mTLS client certificate?** Chain, validity, SAN/identity, `clientAuth` EKU, revocation status, and principal/permission mapping per policy.
+7. **Should you roll back to an old private key after discovering key compromise?** No. Issue a new key pair and treat the old credential as compromised.
 
-**Ghi nhớ:** Certificate rotation an toàn là quá trình thay đổi **khóa, chứng chỉ và niềm tin của verifier** có kiểm soát. Phải phân biệt renewal với rekey, xác minh SAN/EKU/chain, bảo vệ private key, rollout và quan sát toàn bộ node, quản lý overlap có thời hạn, đo độ trễ thu hồi và chuyển trust store đúng cách. Khi private key hoặc CA bị compromise, ưu tiên cắt trust cũ và phục hồi bằng khóa mới thay vì giữ credential nguy hiểm để duy trì tiện lợi.
+**Key takeaway:** Secure certificate rotation is the controlled transition of **keys, certificates, and verifier trust**. Distinguish renewal from rekeying, validate SAN/EKU/chain, protect private keys, roll out and observe all nodes, manage time-bounded overlaps, measure revocation latency, and transition trust stores properly. When a private key or CA is compromised, prioritize dropping old trust and recovering with new keys rather than keeping dangerous credentials for convenience.

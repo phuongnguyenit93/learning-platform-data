@@ -1,173 +1,173 @@
-# Tham vấn các bên liên quan
+# Consulting Stakeholders
 
-Một nhóm sản phẩm muốn phân tích hành vi sử dụng để cá nhân hóa trải nghiệm. Đội kỹ thuật thấy giải pháp khả thi, nhưng bộ phận hỗ trợ nhận ra người dùng không hiểu dữ liệu được theo dõi trong bao lâu; bộ phận an ninh phát hiện thông tin sẽ đi qua nhà cung cấp mới; một nhóm người dùng lo dữ liệu bị dùng để xếp hạng họ mà không thể sửa kết quả sai. Nếu đánh giá tác động quyền riêng tư chỉ do người thiết kế tính năng thực hiện, nhiều hệ quả có thể bị bỏ qua.
+A product team wants to analyze usage behavior to personalize experiences. Engineers find the solution feasible, yet support realizes users do not understand how long data is tracked; security discovers info will pass through a new vendor; a group of users worries data will rank them without a way to fix wrong results. If a privacy impact assessment is conducted solely by the feature designer, many consequences can be missed.
 
-**Tham vấn các bên liên quan** là quá trình chủ động tiếp nhận, kiểm chứng và phản hồi ý kiến của người có trách nhiệm, có chuyên môn hoặc có thể chịu ảnh hưởng từ hoạt động xử lý dữ liệu cá nhân. Trong chương **DPIA và PIA** thuộc học phần **Bảo vệ dữ liệu và quyền riêng tư** (`SECURITY_DATA_PROTECTION_PRIVACY`), tham vấn giúp đưa nguyên tắc **Privacy by Design** vào quyết định về mục đích, giảm thu thập, thông báo minh bạch, quyền của chủ thể dữ liệu, chia sẻ, lưu giữ, xóa và kiểm soát rủi ro.
+**Consulting stakeholders** is the proactive process of gathering, verifying, and responding to input from people who hold responsibility, expertise, or may be affected by personal data processing. Within the **DPIA and PIA** chapter of **Data Protection and Privacy** (`SECURITY_DATA_PROTECTION_PRIVACY`), consultation brings **Privacy by Design** into decisions on purposes, data minimization, transparent notices, data subject rights, sharing, retention, deletion, and risk control.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định những nhóm nên tham vấn trong PIA/DPIA và giá trị từ góc nhìn của từng nhóm.
-2. Tổ chức hoạt động tham vấn an toàn, đúng thời điểm, có mục tiêu và phương pháp rõ ràng.
-3. Thu thập bằng chứng về tác động thực tế đối với cá nhân, đặc biệt nhóm dễ bị ảnh hưởng.
-4. Chuyển phản hồi thành rủi ro, phương án thiết kế, kiểm soát, người chịu trách nhiệm và bằng chứng kiểm thử.
-5. Phân biệt tham vấn nội bộ, tham vấn người chịu ảnh hưởng và thủ tục với cơ quan có thẩm quyền khi pháp luật áp dụng yêu cầu.
+1. Identify which groups should be consulted in a PIA/DPIA and the value of each group's perspective.
+2. Organize consultations safely, timely, with clear goals and methods.
+3. Gather evidence on real-world impacts on individuals, especially vulnerable groups.
+4. Translate feedback into risks, design options, controls, accountable owners, and test evidence.
+5. Distinguish internal consultation, consulting affected individuals, and procedures with competent authorities when required by applicable law.
 
-## 1. Vì sao PIA/DPIA cần tham vấn?
+## 1. Why Does a PIA/DPIA Need Consultation?
 
-**Privacy Impact Assessment (PIA)** và **Data Protection Impact Assessment (DPIA)** là các hình thức đánh giá có cấu trúc về hoạt động xử lý dữ liệu cá nhân, mức độ cần thiết, tương xứng, các tác động tới cá nhân và biện pháp kiểm soát. Tên gọi, tiêu chí bắt buộc, nội dung hồ sơ và nghĩa vụ pháp lý thay đổi tùy khu vực, loại dữ liệu và tổ chức. Bài này dùng **PIA/DPIA** như cách gọi chung cho công việc đánh giá, không giả định một mẫu hay một thời hạn pháp lý duy nhất.
+**Privacy Impact Assessment (PIA)** and **Data Protection Impact Assessment (DPIA)** are structured assessments of personal data processing activities, necessity, proportionality, individual impacts, and controls. Terminology, mandatory criteria, dossier content, and legal duties vary by jurisdiction, data type, and organization. This lesson uses **PIA/DPIA** broadly for assessment work, without assuming a single legal form or timeline.
 
-Trong khi sơ đồ kiến trúc cho biết dữ liệu đi qua những đâu, tham vấn giúp trả lời:
+While architecture diagrams show where data flows, consultation helps answer:
 
-- **Ai chịu tác động?** Có người, nhóm hoặc hoàn cảnh sử dụng nào chưa được nhóm thiết kế tính đến?
-- **Họ có thể chịu tác động thế nào?** Lộ thông tin, mất quyền kiểm soát, bị theo dõi, phân loại sai, phân biệt đối xử, tổn hại tài chính hoặc an toàn?
-- **Có phương án ít xâm phạm hơn không?** Thu ít trường hơn, xử lý trên thiết bị, dùng dữ liệu tổng hợp, giảm thời hạn lưu, giới hạn người nhận hoặc bỏ tính năng không cần thiết?
-- **Kiểm soát có vận hành được không?** Người dùng thật có hiểu cách rút lựa chọn? Đội kỹ thuật có thể xóa dữ liệu ở cache và nhà cung cấp? Quyền truy cập có được kiểm thử?
+- **Who is affected?** Are there people, groups, or usage contexts overlooked by designers?
+- **How might they be impacted?** Information leaks, loss of control, surveillance, misclassification, discrimination, financial harm, or safety risk?
+- **Are there less intrusive options?** Collect fewer fields, process on-device, aggregate data, shorten retention, limit recipients, or drop unneeded features?
+- **Can controls operate in practice?** Do real users understand how to withdraw choice? Can engineers purge caches and vendor data? Are access rights tested?
 
-Tham vấn thực chất khác với gửi tài liệu để xin chữ ký cuối dự án. Người được tham vấn cần hiểu phạm vi, có cơ hội nêu phản biện **trước khi quyết định khó đảo ngược**, và nhận được phản hồi về cách ý kiến của mình được xử lý.
+Meaningful consultation differs from circulating docs for end-of-project sign-off. Consulted parties must understand scope, have a chance to raise challenges **before hard-to-reverse decisions**, and receive feedback on how their input was handled.
 
-**Tham vấn không thay thế trách nhiệm phê duyệt.** Số đông ủng hộ một tính năng không chứng minh mọi hoạt động xử lý đều hợp pháp hoặc ít rủi ro. Một cảnh báo có căn cứ từ nhóm ít người vẫn có thể quyết định việc cần thiết kế lại sản phẩm.
+**Consultation does not replace approval accountability.** Majority support for a feature does not prove all processing is lawful or low risk. A grounded warning from a small group can still determine that a product needs redesign.
 
-## 2. Xác định các bên liên quan
+## 2. Identifying Stakeholders
 
-Hãy lập bản đồ người **quyết định**, **thiết kế/vận hành**, **đánh giá kiểm soát**, **nhận dữ liệu** và **chịu ảnh hưởng**. Không chỉ mời những người có trong sơ đồ tổ chức.
+Map people who **decide**, **design/operate**, **assess controls**, **receive data**, and **are affected**. Do not invite only people on the org chart.
 
-| Nhóm | Kiến thức hoặc góc nhìn | Vấn đề cần tham vấn |
+| Group | Knowledge or Perspective | Topics to Consult |
 |---|---|---|
-| Chủ sản phẩm/nghiệp vụ | Mục đích, nhu cầu và các phương án triển khai. | Dữ liệu nào thật sự cần? Có lựa chọn ít xâm phạm hơn không? |
-| Chủ sở hữu dữ liệu | Nguồn, phân loại, chất lượng và vòng đời dữ liệu. | Ai có quyền quyết định chia sẻ và xóa? |
-| Kỹ thuật, kiến trúc, vận hành | API, luồng dữ liệu, cache, log, backup và giới hạn hệ thống. | Dữ liệu được sao chép ở đâu? Có thể thực thi kiểm soát không? |
-| An ninh thông tin/IAM | Phân quyền, mã hóa, giám sát, kịch bản tấn công, ứng phó. | Những đường truy cập hoặc tiết lộ ngoài dự kiến là gì? |
-| Privacy/DPO nếu có | Quyền của cá nhân, nguyên tắc xử lý, quản trị rủi ro. | Tác động riêng tư và biện pháp nào chưa được xem xét? |
-| Pháp chế/tuân thủ | Luật theo thị trường, nghĩa vụ, hợp đồng và thủ tục. | Khi nào cần DPIA, tham vấn hoặc thông báo theo quy định? |
-| Chăm sóc khách hàng, UX, nghiên cứu người dùng | Khiếu nại, hành vi thật, khả năng hiểu và tiếp cận. | Người dùng có hiểu và điều chỉnh lựa chọn được không? |
-| Chủ thể dữ liệu hoặc đại diện phù hợp | Hậu quả trong đời sống, cảm nhận kiểm soát, kỳ vọng. | Dữ liệu và quyết định này ảnh hưởng họ ra sao? |
-| Nhà cung cấp/bên xử lý dữ liệu | Dịch vụ bên ngoài, bên xử lý tiếp, dữ liệu lưu và giới hạn xóa. | Có bên nhận hoặc bản sao chưa được mô tả không? |
-| Nhóm dễ bị ảnh hưởng hoặc tổ chức đại diện | Nguy cơ đặc thù theo độ tuổi, khả năng tiếp cận, quan hệ quyền lực. | Những tác động mà khảo sát chung có thể bỏ sót là gì? |
+| Product / business owners | Purposes, needs, and rollout options. | What data is truly needed? Are less intrusive choices available? |
+| Data owners | Sources, classification, quality, and data lifecycle. | Who holds authority to decide sharing and deletion? |
+| Engineering, architecture, operations | APIs, data flows, caches, logs, backups, and system limits. | Where is data copied? Can controls be enforced? |
+| Information security / IAM | Authorization, encryption, monitoring, attack scenarios, response. | What unexpected access or disclosure paths exist? |
+| Privacy/DPO if present | Individual rights, processing principles, risk governance. | What privacy impacts and measures were overlooked? |
+| Legal / compliance | Market laws, obligations, contracts, and procedures. | When are DPIA, consultation, or regulatory notice required? |
+| Customer care, UX, user research | Complaints, real behavior, comprehension, and accessibility. | Can users understand and adjust choices? |
+| Data subjects or suitable representatives | Real-life consequences, perceived control, expectations. | How do this data and these decisions affect them? |
+| Vendors / data processors | External services, subprocessors, stored data, deletion limits. | Are there undescribed recipients or copies? |
+| Vulnerable groups or representative bodies | Specific hazards by age, accessibility, power dynamics. | What impacts might general surveys miss? |
 
-Không nhất thiết mời tất cả nhóm cho mọi hoạt động. Ưu tiên dựa trên **mức rủi ro**, **khả năng chịu tổn hại**, **trách nhiệm quyết định**, **khoảng trống thông tin** và **phạm vi chia sẻ**. Ghi rõ nhóm nào được mời, nhóm nào chưa đại diện, lý do và cách bù đắp khoảng trống bằng chứng.
+It is unnecessary to invite every group for every activity. Prioritize based on **risk level**, **potential harm**, **decision accountability**, **information gaps**, and **sharing scope**. Record who was invited, who lacked representation, why, and how evidence gaps were compensated.
 
-### Người tham gia có thể có xung đột lợi ích
+### Participants May Have Conflicts of Interest
 
-Nhà cung cấp có thể khẳng định dịch vụ của họ bảo mật, nhưng có động cơ thương mại để được lựa chọn. Nhóm phát triển có thể ưu tiên tiến độ; nhân viên có thể ngại phản đối công cụ giám sát do cấp quản lý đề xuất. Cần tách **ý kiến chuyên môn** khỏi **quyết định có thẩm quyền**, ghi vai trò người góp ý và tạo kênh phản hồi độc lập khi phù hợp.
+Vendors may assert their service is secure yet have commercial incentives to be selected. Developers may prioritize speed; employees may hesitate to oppose monitoring tools proposed by management. Separate **expert input** from **authorized decisions**, record contributor roles, and create independent feedback channels where appropriate.
 
-## 3. Tham vấn ở thời điểm nào?
+## 3. When Should Consultation Happen?
 
-Tham vấn phải bắt đầu **khi còn thời gian để lựa chọn cách xử lý ít dữ liệu hơn**, rồi lặp lại tại các mốc thay đổi đáng kể.
+Consultation must begin **while time remains to choose lower-data processing**, then repeat at significant change milestones.
 
 ```mermaid
 flowchart LR
-    A[Xác định mục đích] --> B[Tham vấn sớm: ai chịu tác động?]
-    B --> C[Lập bản đồ dữ liệu và phương án]
-    C --> D[Tham vấn chuyên môn và người dùng]
-    D --> E[Đánh giá rủi ro, thiết kế kiểm soát]
-    E --> F[Phản hồi và xử lý bất đồng]
-    F --> G[Phê duyệt / thiết kế lại]
-    G --> H[Thử nghiệm và giám sát]
-    H -->|Thay đổi dữ liệu, mục đích hoặc rủi ro| B
+    A[Define purpose] --> B[Early consult: who is affected?]
+    B --> C[Map data and options]
+    C --> D[Consult experts and users]
+    D --> E[Assess risk, design controls]
+    E --> F[Feedback and resolve disagreements]
+    F --> G[Approve / redesign]
+    G --> H[Test and monitor]
+    H -->|Data, purpose, or risk changes| B
 ```
 
-| Mốc | Câu hỏi tham vấn | Đầu ra |
+| Milestone | Consultation Questions | Outputs |
 |---|---|---|
-| Khởi tạo | Có thật sự cần xử lý? Ai chịu ảnh hưởng? | Mục đích, lựa chọn thay thế, nhóm chủ thể. |
-| Thiết kế sơ bộ | Trường dữ liệu, bên nhận, luồng và thời hạn nào là cần thiết? | Sơ đồ xử lý, danh mục dữ liệu và giả thuyết rủi ro. |
-| Trước quyết định quan trọng | Biện pháp giảm thiểu nào thực sự phù hợp? | Phản hồi, quyết định, rủi ro còn lại dự kiến. |
-| Trước phát hành | Quyền truy cập, xóa dữ liệu, thông báo và khiếu nại đã được thử chưa? | Bằng chứng kiểm thử và điều kiện phát hành. |
-| Trong vận hành | Khiếu nại, sự cố hoặc thay đổi nào khiến đánh giá cũ không còn đúng? | Bản cập nhật PIA/DPIA, chủ việc và kế hoạch rà soát. |
+| Initiation | Is processing genuinely needed? Who is affected? | Purpose, alternatives, subject groups. |
+| Preliminary design | Which fields, recipients, flows, and durations are necessary? | Processing diagram, data inventory, and risk hypotheses. |
+| Before key decisions | Which mitigation measures actually fit? | Feedback, decisions, projected residual risk. |
+| Pre-release | Have access rights, deletion, notices, and complaints been tested? | Test evidence and release conditions. |
+| In operations | What complaints, incidents, or changes invalidate old assessments? | PIA/DPIA updates, owners, and review plans. |
 
-**Các thay đổi có thể cần tham vấn lại:** bổ sung mục đích, dữ liệu nhạy cảm, nhóm người dùng hoặc bên nhận; triển khai AI/hồ sơ hóa mới; thay nhà cung cấp hoặc quốc gia xử lý; kéo dài thời hạn lưu; thay cấu trúc quyền; xuất hiện sự cố hoặc phản ánh nghiêm trọng. Tần suất xem lại tùy mức độ thay đổi, nghĩa vụ và chính sách quản trị được duyệt.
+**Changes potentially requiring re-consultation:** adding purposes, sensitive data, user groups, or recipients; deploying new AI/profiling; changing vendors or processing countries; extending retention; altering permission structures; serious incidents or user reports. Review cadence depends on change magnitude, obligations, and approved governance policies.
 
-## 4. Lập kế hoạch tham vấn
+## 4. Planning Consultation
 
-Một kế hoạch tham vấn cần ghi:
+A consultation plan should record:
 
-1. **Mục tiêu:** nhận diện tác động, so sánh phương án hay xác minh khả năng thực hiện biện pháp?
-2. **Phạm vi:** tính năng, dữ liệu, người chịu ảnh hưởng, các luồng chia sẻ và phần chưa được đánh giá.
-3. **Người tham gia:** vai trò, cách chọn đại diện, sự đa dạng nhóm, khả năng xung đột lợi ích.
-4. **Phương pháp:** workshop, phỏng vấn, khảo sát, thử giao diện, rà soát tài liệu hoặc phản biện độc lập.
-5. **Bảo vệ thông tin:** tài liệu cung cấp, dữ liệu nhận diện được phép chia sẻ, kênh, quyền xem và thời hạn lưu.
-6. **Lịch và trách nhiệm:** ai điều phối, ghi ý kiến, quyết định, kiểm thử và trả lời người tham gia.
-7. **Tiêu chí hoàn tất:** ý kiến nào phải được xử lý trước khi phát hành, rủi ro nào cần nâng cấp cấp duyệt.
+1. **Objective:** identify impacts, compare options, or verify measure feasibility?
+2. **Scope:** features, data, affected people, sharing flows, and unassessed parts.
+3. **Participants:** roles, representative selection, group diversity, potential conflicts of interest.
+4. **Methods:** workshops, interviews, surveys, UI testing, doc reviews, or independent challenge.
+5. **Information protection:** provided materials, permitted identifying data, channels, view rights, and retention.
+6. **Schedule and duties:** who facilitates, logs input, decides, tests, and replies to participants.
+7. **Completion criteria:** which inputs must be resolved pre-release, which risks require tier escalation.
 
-Ví dụ kế hoạch cho tính năng đề xuất bài học:
+Example plan for a lesson-recommendation feature:
 
-| Hoạt động | Nhóm tham gia | Nội dung | Đầu ra |
+| Activity | Participating Groups | Content | Output |
 |---|---|---|---|
-| Workshop kỹ thuật | Product, Engineering, Data Owner, Security | Có thể đề xuất mà không thu vị trí/danh bạ không? | Sơ đồ dữ liệu và phương án tối thiểu. |
-| Rà soát chính sách | Privacy/DPO, Legal | Mục đích, điều kiện xử lý, người dùng là trẻ nếu có, quyền. | Danh sách điều kiện và điểm còn thiếu. |
-| Phỏng vấn người dùng | Nhóm người dùng đa dạng và đại diện hợp lệ khi cần | Có hiểu sử dụng dữ liệu và cách từ chối không? | Rủi ro trải nghiệm và minh bạch. |
-| Đánh giá bên xử lý | Procurement, Security, Vendor Owner | SDK gửi trường nào, đến đâu và hỗ trợ xóa thế nào? | Hồ sơ nhà cung cấp và khoảng trống kiểm soát. |
-| Họp quyết định | Chủ dự án, Privacy, Security | Các biện pháp đã có bằng chứng chưa? | Rủi ro còn lại, chủ việc và quyết định. |
+| Technical workshop | Product, Engineering, Data Owner, Security | Can recommendations work without location/contacts? | Data diagram and minimal option. |
+| Policy review | Privacy/DPO, Legal | Purpose, processing conditions, child users if any, rights. | Condition list and missing items. |
+| User interviews | Diverse users and valid reps when needed | Do they understand data usage and opt-out? | Experience and transparency risks. |
+| Processor review | Procurement, Security, Vendor Owner | Which fields does SDK send, where, how is deletion supported? | Vendor profile and control gaps. |
+| Decision meeting | Project owner, Privacy, Security | Are measures backed by evidence? | Residual risk, owners, and decision. |
 
-Với nhóm khó tiếp cận, kế hoạch cần nêu rào cản và phương án thay thế. Tránh chỉ mời những người ủng hộ sản phẩm hoặc thành viên dễ liên hệ rồi khẳng định mẫu đó đại diện cho toàn bộ người dùng.
+For hard-to-reach groups, plans should note barriers and alternatives. Avoid inviting only product fans or easy-to-reach staff and claiming that sample represents all users.
 
-## 5. Chọn phương pháp tham vấn
+## 5. Selecting Consultation Methods
 
-| Phương pháp | Điểm mạnh | Hạn chế cần kiểm soát |
+| Method | Strengths | Limits to Control |
 |---|---|---|
-| Phỏng vấn bán cấu trúc | Phát hiện tác động riêng tư chưa dự đoán được. | Câu hỏi dễ dẫn dắt; dữ liệu phản hồi có thể nhạy cảm. |
-| Workshop đa chức năng | Tìm điểm rủi ro giữa hệ thống và phân chia trách nhiệm. | Một nhóm hoặc cấp quản lý có thể áp đảo. |
-| Khảo sát | Tiếp cận nhiều người và xem xu hướng hiểu biết. | Mẫu tự chọn chưa chắc đại diện; câu hỏi đóng dễ bỏ sót hậu quả. |
-| Thử nghiệm giao diện | Kiểm tra trực tiếp việc hiểu và thay đổi lựa chọn. | Cần bối cảnh thực và người tham gia đa dạng. |
-| Rà soát kiến trúc/threat modeling | Phát hiện rủi ro qua API, IAM, log, cache, bên xử lý. | Có thể tập trung quá nhiều vào bảo mật, bỏ qua hệ quả xã hội. |
-| Phản biện độc lập | Giảm thiên lệch khi dự án có lợi ích xung đột hoặc rủi ro lớn. | Phải cung cấp đủ bằng chứng và nói rõ giới hạn rà soát. |
-| Tham vấn có hỗ trợ tiếp cận | Thu ý kiến từ nhóm ít được đại diện. | Cần ngôn ngữ, hình thức và đại diện phù hợp bối cảnh. |
+| Semi-structured interviews | Uncovers unforeseen privacy impacts. | Leading questions; response data can be sensitive. |
+| Cross-functional workshops | Finds cross-system risk points and splits duties. | One group or management tier may dominate. |
+| Surveys | Reaches many people and gauges comprehension trends. | Self-selected samples may skew; closed questions miss harms. |
+| UI testing | Directly tests comprehension and changing choices. | Needs realistic context and diverse participants. |
+| Architecture review / threat modeling | Spots risks via APIs, IAM, logs, caches, processors. | May over-focus on security, missing social harms. |
+| Independent challenge | Reduces bias when projects hold conflicts or high risk. | Must supply full evidence and state review limits. |
+| Assisted-access consultation | Captures views from underrepresented groups. | Requires context-appropriate language, format, and reps. |
 
-Nên đặt câu hỏi mở như **“Nếu dữ liệu này hiện trên màn hình khóa, điều gì có thể xảy ra?”** thay vì **“Bạn có đồng ý thông báo này an toàn không?”**. Trình bày phương án thật: không triển khai, dùng dữ liệu tổng hợp, xử lý cục bộ, thu ít hơn hoặc giới hạn thời hạn lưu; không chỉ hỏi người tham gia có chấp nhận phương án duy nhất không.
+Ask open questions like **"If this data appears on a lock screen, what could happen?"** rather than **"Do you agree this notification is safe?"**. Present real options: not deploying, aggregated data, local processing, collecting less, or shorter retention; do not ask only whether participants accept a single option.
 
-## 6. Tham vấn người chịu ảnh hưởng một cách an toàn
+## 6. Consulting Affected Individuals Safely
 
-Những người chịu tác động không nhất thiết hiểu thuật ngữ “DPIA”, nhưng họ hiểu tình huống sử dụng: thiết bị dùng chung, bị theo dõi ngoài giờ làm, không thể từ chối thu thập, kết quả dự đoán sai hoặc khó xóa tài khoản. Hãy mô tả **bằng ví dụ đời thường**, giải thích rủi ro và lựa chọn thay vì đưa cả đặc tả kỹ thuật.
+Affected people need not know the term "DPIA," yet they understand usage situations: shared devices, off-hours tracking, inability to refuse collection, wrong predictions, or difficulty deleting accounts. Describe **via everyday examples**, explaining risks and choices rather than handing over technical specs.
 
-Trước khi lấy ý kiến, cần cho người tham gia biết:
+Before gathering input, inform participants:
 
-- Ai tổ chức, mục đích tham vấn và các thông tin được thu trong quá trình này.
-- Việc tham gia có tự nguyện không, cách bỏ qua câu hỏi hoặc rút lui khi phù hợp.
-- Có ghi âm/ghi hình không, ai xem phản hồi, có công bố câu trích dẫn hay định danh không.
-- Dữ liệu phản hồi được giữ trong bao lâu, kênh hỏi thêm và quyền liên quan theo quy định áp dụng.
-- Kết quả góp ý có thể được sử dụng để quyết định thế nào; không hứa mọi ý kiến đều được chấp nhận.
+- Who organizes, consultation purpose, and info collected during the process.
+- Whether participation is voluntary, how to skip questions or withdraw where appropriate.
+- Whether audio/video is recorded, who sees responses, whether quotes or IDs are published.
+- How long feedback data is kept, contact channel, and relevant rights under applicable rules.
+- How input may inform decisions; do not promise every suggestion will be adopted.
 
-**Đồng ý tham gia phỏng vấn không đồng nghĩa đồng ý cho sản phẩm thu thập dữ liệu vì mục đích đang đánh giá.** Mục đích và điều kiện xử lý của hoạt động nghiên cứu và tính năng sản phẩm phải được xác định riêng.
+**Agreeing to an interview does not equal consenting to product data collection for the activity being assessed.** Purposes and processing conditions for research vs. product features must be defined separately.
 
-### Cân nhắc các nhóm dễ bị ảnh hưởng
+### Considering Vulnerable Groups
 
-Với **trẻ em**, cách tham gia phải phù hợp độ tuổi, năng lực, lợi ích của trẻ và yêu cầu đối với người đại diện hợp lệ theo pháp luật áp dụng. Tránh yêu cầu trẻ kể trải nghiệm nhạy cảm chỉ để thu lời trích dẫn.
+For **children**, participation must suit age, capacity, the child's best interests, and legal representative rules under applicable law. Avoid asking children to share sensitive personal stories just for quotes.
 
-Với **người lao động**, khảo sát về công cụ giám sát do cấp quản lý tổ chức dễ khiến nhân viên ngại phản đối. Cần cân nhắc kênh độc lập, hạn chế định danh phản hồi và ngăn kết quả bị dùng cho đánh giá hiệu suất.
+For **employees**, surveys on monitoring tools run by management make staff hesitate to object. Consider independent channels, de-identifying responses, and preventing outputs from feeding performance reviews.
 
-Với **người khuyết tật, người ít tiếp cận công nghệ hoặc nhóm có rào cản ngôn ngữ**, phải lựa chọn cách trình bày dễ hiểu và hỗ trợ cần thiết. Nếu không tham vấn trực tiếp được, ghi giới hạn và có thể dùng nghiên cứu thứ cấp, chuyên gia, tổ chức đại diện hoặc thử nghiệm bổ sung.
+For **people with disabilities, low tech access, or language barriers**, pick clear formats and needed support. If direct consultation is unfeasible, note limits and use secondary research, experts, representative orgs, or supplemental testing.
 
-### Nếu không thể tham vấn trực tiếp
+### When Direct Consultation Is Not Possible
 
-Có trường hợp cần giữ kín một phần cơ chế chống gian lận, không thể tuyển mẫu phù hợp hoặc việc hỏi có thể gây thêm nguy cơ. Khi đó, ghi **lý do cụ thể**, phê duyệt ngoại lệ nếu quy trình yêu cầu, dùng nguồn bằng chứng thay thế có chất lượng, ghi rõ giới hạn và đặt mốc xem xét lại. **Không diễn giải “không có ý kiến” thành “đã đồng thuận”.**
+Sometimes anti-fraud mechanics must stay confidential, suitable samples cannot be recruited, or asking creates added risk. Record **specific reasons**, approve exceptions if workflows require, use quality alternative evidence, state limits, and set review dates. **Never interpret "no comment" as "consent."**
 
-## 7. Bộ câu hỏi tham vấn theo rủi ro
+## 7. Risk-Based Consultation Question Set
 
-| Chủ đề | Câu hỏi | Bằng chứng cần xem |
+| Topic | Question | Evidence to Inspect |
 |---|---|---|
-| Mục đích | Nếu không có trường dữ liệu này, chức năng còn hoạt động được không? | Kịch bản nghiệp vụ và phương án thay thế. |
-| Giảm thu thập | Có thể dùng nhóm tuổi, dữ liệu tổng hợp hoặc xử lý trên thiết bị? | Schema, SDK, truy vấn và dữ liệu thử. |
-| Minh bạch | Người dùng có hiểu mục đích và người nhận không? | Mẫu thông báo và kết quả kiểm thử hiểu biết. |
-| Quyền cá nhân | Có thể truy cập, sửa, xóa, phản đối/rút lựa chọn khi áp dụng không? | Giao diện, API và quy trình xử lý yêu cầu. |
-| Phân quyền | Ai xem được dữ liệu từng người? Kiểm tra vai trò đã đủ chưa? | Quyền cấp đối tượng, log và negative tests. |
-| Bên thứ ba | Ai nhận dữ liệu; họ được dùng tiếp cho mục đích nào? | Hợp đồng, danh mục bên nhận, luồng mạng. |
-| Lưu giữ | Dữ liệu nằm trong backup, queue, cache, analytics bao lâu? | Retention, thử nghiệm xóa và khôi phục. |
-| AI/hồ sơ hóa | Kết quả sai có thể gây thiệt hại hoặc bất công ra sao? | Đánh giá mô hình, đường khiếu nại, giám sát con người. |
-| Tác động ngoài dự kiến | Trường hợp xấu có thể xảy ra trong đời sống là gì? | Kịch bản và phản hồi người dùng. |
-| Vận hành | Ai kiểm tra biện pháp vẫn còn hiệu lực sau khi phát hành? | SLA, giám sát, báo cáo lỗi và chủ việc. |
+| Purpose | Without this field, does the feature still work? | Business scenarios and alternatives. |
+| Minimization | Can age brackets, aggregates, or on-device processing work? | Schemas, SDKs, queries, and test data. |
+| Transparency | Do users understand purposes and recipients? | Notice samples and comprehension test results. |
+| Individual rights | Can users access, fix, delete, object/withdraw when applicable? | UI, APIs, and request-handling workflows. |
+| Authorization | Who sees per-person data? Are role checks sufficient? | Object-level permissions, logs, and negative tests. |
+| Third parties | Who receives data; for which onward purposes may they use it? | Contracts, recipient lists, network flows. |
+| Retention | How long does data sit in backups, queues, caches, analytics? | Retention rules, deletion and restore tests. |
+| AI / profiling | How could wrong results cause harm or unfairness? | Model evaluations, appeal paths, human oversight. |
+| Unintended impacts | What worst-case real-life scenarios could happen? | Scenarios and user feedback. |
+| Operations | Who checks controls remain effective post-release? | SLAs, monitoring, bug reports, and owners. |
 
-Không bắt người tham gia tiết lộ bệnh án, điều kiện gia đình, tài khoản thật hoặc trải nghiệm gây tổn thương nếu chỉ cần tình huống giả lập để đánh giá.
+Never compel participants to disclose medical records, family circumstances, live accounts, or traumatic experiences when hypothetical scenarios suffice for assessment.
 
-## 8. Ghi nhận và phản hồi ý kiến có thể kiểm toán
+## 8. Auditable Logging and Feedback Response
 
-PIA/DPIA không nên chỉ ghi “đã tham vấn”. Cần lưu tối thiểu **mã ý kiến**, nhóm tham gia và tư cách phản hồi, thời điểm, phương pháp, bản thiết kế được xem, rủi ro liên quan, quyết định, lý do, người thực hiện, bằng chứng kiểm chứng và trạng thái.
+PIA/DPIA should not merely write "consulted." Record at minimum **feedback ID**, participating group and capacity, timestamp, method, reviewed design version, linked risks, decision, rationale, implementer, verification evidence, and status.
 
-| Mã | Nguồn | Ý kiến | Mã rủi ro | Hướng xử lý | Trạng thái |
+| ID | Source | Feedback | Risk ID | Handling Direction | Status |
 |---|---|---|---|---|---|
-| `F-01` | Người dùng thử | Push chứa thông tin nhạy cảm bị lộ trên màn hình khóa. | `R-03` | Chuyển sang thông báo chung, xem chi tiết sau xác thực. | Chấp nhận, chờ kiểm thử. |
-| `F-02` | Đội phân tích | Muốn lưu lịch sử hành vi lâu hơn để đo hiệu quả. | `R-07` | Thử chỉ số tổng hợp và thời hạn ngắn hơn. | Cần kiểm chứng. |
-| `F-03` | Nhà cung cấp | Chưa hỗ trợ xóa log trong thời hạn được đề xuất. | `R-09` | Đánh giá thay nhà cung cấp hoặc thay luồng dữ liệu. | Đang mở. |
+| `F-01` | Test user | Push notification reveals sensitive info on lock screen. | `R-03` | Switch to generic alert, view details post-auth. | Accepted, awaiting testing. |
+| `F-02` | Analytics team | Wants longer behavioral history to measure efficacy. | `R-07` | Test aggregated metrics and shorter limits. | Needs verification. |
+| `F-03` | Vendor | Does not yet support log deletion within proposed window. | `R-09` | Evaluate switching vendor or changing data flow. | Open. |
 
-Mẫu cấu trúc dữ liệu *minh họa cho tổ chức tự thiết kế*:
+Illustrative data structure template *for organizations to customize*:
 
 ```yaml
 consultation_id: PIA-CONSULT-014
@@ -186,183 +186,183 @@ evidence_required: lock_screen_privacy_test
 status: awaiting_verification
 ```
 
-Nên tách danh tính người tham gia khỏi bản tổng hợp khi có thể; không đưa phỏng vấn nguyên văn vào ticket, tài liệu dùng rộng hoặc kho mã nguồn. **Chấp nhận một biện pháp chưa có nghĩa biện pháp đã được thực thi hoặc kiểm thử thành công.**
+Separate participant identities from summaries whenever possible; keep verbatim interviews out of tickets, widely shared docs, or source repos. **Accepting a measure does not mean it has been implemented or tested successfully.**
 
-### Biến phản hồi thành một quyết định rõ ràng
+### Turning Feedback into a Clear Decision
 
 ```mermaid
 flowchart LR
-    A[Ý kiến và nguồn bằng chứng] --> B[Liên kết rủi ro/cơ hội]
-    B --> C[Kiểm chứng tác động và nguyên nhân]
-    C --> D[So sánh các biện pháp]
-    D --> E[Quyết định có lý do]
-    E --> F[Giao chủ việc và kiểm thử]
-    F --> G[Đánh giá rủi ro còn lại]
-    G --> H[Phản hồi kết quả phù hợp]
+    A[Feedback and evidence source] --> B[Link to risk/opportunity]
+    B --> C[Verify impact and root cause]
+    C --> D[Compare measures]
+    D --> E[Reasoned decision]
+    E --> F[Assign owner and test]
+    F --> G[Assess residual risk]
+    G --> H[Provide appropriate feedback on outcome]
 ```
 
-Nếu **bác bỏ** góp ý, ghi căn cứ có thể kiểm chứng: ví dụ đề xuất không đáp ứng mục đích bắt buộc, dữ kiện khác cho thấy đánh giá ban đầu không chính xác, hoặc đã có biện pháp tương đương đáp ứng đầy đủ rủi ro. “Không phù hợp” mà không giải thích là hồ sơ khó kiểm toán. Nếu **tiếp nhận** góp ý nhưng chưa hoàn thành việc sửa, giữ rủi ro ở trạng thái chưa đóng.
+If **rejecting** input, log verifiable reasons: e.g., proposal fails mandatory goal, other facts refute initial estimate, or equivalent controls fully address the risk. Writing "unsuitable" without explanation fails audits. If **accepting** input yet fixes remain unfinished, keep the risk open.
 
-## 9. Từ phản hồi đến sổ rủi ro PIA/DPIA
+## 9. From Feedback to the PIA/DPIA Risk Register
 
-Đánh giá tác động cần tập trung vào **rủi ro đối với quyền và lợi ích của cá nhân**, không chỉ rủi ro tài chính, hình ảnh hay chế tài đối với tổ chức. Hậu quả có thể là mất quyền kiểm soát, tiết lộ đời sống riêng tư, bị giám sát quá mức, mất cơ hội, bị phân biệt đối xử hoặc nguy cơ an toàn cá nhân.
+Impact assessments must focus on **risks to individuals' rights and interests**, not just financial, brand, or sanction risks to the organization. Consequences include lost control, private-life exposure, excessive monitoring, lost opportunities, discrimination, or personal safety hazards.
 
-Một cách nối phản hồi với risk register:
+One way to connect feedback to a risk register:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Mã rủi ro | `R-03: location-sharing-exposure` |
-| Chủ thể bị ảnh hưởng | Người dùng chia sẻ thiết bị hoặc gặp tình huống không an toàn trong gia đình |
-| Nguyên nhân | Chia sẻ vị trí được bật mặc định, không có giới hạn người xem và thời hạn |
-| Hậu quả | Lộ hành trình, mất quyền kiểm soát và nguy cơ bị theo dõi |
-| Bằng chứng tham vấn | `F-07`: người dùng không nhận ra đang chia sẻ liên tục |
-| Phương án | Bỏ vị trí liên tục nếu không cần; nếu cần, mặc định tắt và giới hạn người nhận/thời hạn |
-| Chủ sở hữu kiểm soát | Chủ sản phẩm và kỹ sư phân quyền |
-| Kiểm chứng | Test mặc định, thử thu hồi, test API trái quyền, kiểm tra log và cache |
-| Rủi ro còn lại | Đánh giá lại sau thử nghiệm, không tự giảm chỉ nhờ cam kết thực hiện |
+| Risk ID | `R-03: location-sharing-exposure` |
+| Affected subjects | Users sharing devices or facing unsafe household situations |
+| Cause | Location sharing enabled by default, lacking viewer and time limits |
+| Consequence | Route exposure, loss of control, and stalking risk |
+| Consultation evidence | `F-07`: users did not realize they were sharing continuously |
+| Option | Drop continuous location if unneeded; if needed, default off and limit recipients/duration |
+| Control owner | Product owner and authorization engineer |
+| Verification | Test defaults, test revocation, unauthorized API tests, check logs and caches |
+| Residual risk | Re-assess post-testing; never lower solely on commitments to implement |
 
-### Phân biệt giả thuyết, bằng chứng và kết luận
+### Distinguishing Hypotheses, Evidence, and Conclusions
 
-- **Ý kiến chưa được kiểm chứng:** “Người dùng có thể vô tình chia sẻ vị trí khi không muốn”. Cần ghi là nguy cơ cần khảo sát và thử giao diện.
-- **Bằng chứng tái hiện:** thử nghiệm cho thấy luồng chia sẻ vẫn mở sau khi người dùng tắt lựa chọn. Đây là cơ sở rõ hơn để nâng mức rủi ro và sửa lỗi.
-- **Cam kết kiểm soát:** “Sẽ thêm phân quyền”. Chưa phải bằng chứng rủi ro đã giảm.
-- **Bằng chứng hoàn thành:** kiểm thử truy cập đối tượng, thử thu hồi và bản ghi cấu hình được duyệt xác nhận kiểm soát hoạt động.
-- **Rủi ro còn lại:** ngay sau khi kiểm soát đạt, vẫn có khả năng người dùng bị lộ dữ liệu do thiết bị dùng chung hoặc bên nhận chụp lại màn hình; phải đánh giá phần này riêng.
+- **Unverified feedback:** "Users might accidentally share location unintentionally." Log as a hazard requiring investigation and UI testing.
+- **Reproducible evidence:** tests show sharing flows stay open after users toggle off. Clearer grounds to raise risk and fix bug.
+- **Control commitment:** "Will add authorization." Not yet evidence of reduced risk.
+- **Completion evidence:** object access tests, revocation tests, and approved config records confirm the control works.
+- **Residual risk:** right after controls pass, exposure can still happen via shared devices or recipient screenshots; assess this separately.
 
-Khi một ý kiến làm thay đổi **mục đích, dữ liệu cần thu, bên nhận, thời hạn lưu hoặc quyền thực hiện của chủ thể**, cập nhật toàn bộ sơ đồ xử lý và tài liệu liên quan; không chỉ sửa một ô trong bảng rủi ro.
+Whenever feedback alters **purpose, collected data, recipients, retention, or subject rights**, update all processing diagrams and related docs; do not edit just one cell in a risk table.
 
-## 10. Xử lý bất đồng, xung đột lợi ích và phản hồi trái chiều
+## 10. Handling Disagreements, Conflicts of Interest, and Dissent
 
-Nhóm kinh doanh có thể muốn phân tích chi tiết, nhóm an ninh cần log điều tra, người dùng lo bị theo dõi, kỹ sư muốn triển khai nhanh. Tham vấn giúp đặt từng lập luận cạnh **mục đích, yêu cầu pháp lý, tác động, bằng chứng và phương án thay thế**.
+Business teams may want granular analytics, security wants investigative logs, users worry about tracking, engineers want fast launches. Consultation places each argument alongside **purpose, legal rules, impact, evidence, and alternatives**.
 
-Quy trình xử lý bất đồng:
+Disagreement resolution process:
 
-1. **Phát biểu thành câu hỏi có thể kiểm chứng:** “Cần GPS liên tục” trở thành “Có chỉ số nghiệp vụ nào không thể đạt nếu chỉ dùng khu vực tổng hợp hay xác nhận tại thời điểm?”.
-2. **Liệt kê phương án thật:** không thực hiện, giảm thu thập, xử lý cục bộ, hạn chế chia sẻ hoặc lưu ngắn hơn.
-3. **Tách giới hạn bắt buộc và mong muốn:** lợi ích thương mại không tự xóa bỏ yêu cầu về quyền và điều kiện xử lý.
-4. **Ghi lập luận các bên:** gồm góc nhìn thiểu số, điều chưa rõ, tính đại diện của mẫu và kiểm chứng còn thiếu.
-5. **Nâng cấp theo thẩm quyền:** người có quyền phê duyệt quyết định dựa trên đánh giá rủi ro còn lại, tham vấn privacy/legal khi cần.
-6. **Giải thích quyết định:** phản hồi cho người đã tham gia ở mức phù hợp, không tiết lộ dữ liệu của người khác.
+1. **Reframe into testable questions:** "Need continuous GPS" becomes "Which business metrics are impossible using aggregated areas or point-in-time confirmation?"
+2. **List real options:** do not build, minimize collection, process locally, restrict sharing, or retain shorter.
+3. **Separate mandatory limits from preferences:** commercial benefits never erase rights and processing rules.
+4. **Record all sides' reasoning:** including minority views, unknowns, sample representativeness, and missing checks.
+5. **Escalate by authority:** authorized approvers decide based on residual risk assessment, consulting privacy/legal when needed.
+6. **Explain decisions:** report back to participants appropriately without disclosing others' data.
 
-Không coi **sự im lặng** là đồng thuận. Một nhóm chưa phản hồi cần được đánh dấu “chưa có ý kiến” và đánh giá xem có cần bổ sung trước khi quyết định. Không biến phiếu khảo sát thành một cơ chế hợp thức hóa hoạt động xử lý trái nguyên tắc hoặc pháp luật áp dụng.
+Never equate **silence** with consensus. Non-responding groups should be marked "no input yet" and checked whether outreach needs supplementing prior to decisions. Never turn survey tallies into mechanisms legitimizing processing violating principles or applicable law.
 
-**Ví dụ bất đồng:** Product muốn giữ toàn bộ nội dung cuộc trò chuyện người dùng “để cải thiện AI”. Privacy đề xuất dùng dữ liệu thử nghiệm tổng hợp và các phản hồi đã loại bỏ thông tin cá nhân. Cách ra quyết định tốt là xác định chất lượng mô hình bị ảnh hưởng thế nào, có mục đích/điều kiện xử lý phù hợp không, người dùng được giải thích và kiểm soát ra sao, bản ghi và nhà cung cấp có thể xóa dữ liệu không. Nếu chưa giải đáp được, chưa nên coi rủi ro đã được chấp nhận.
+**Disagreement example:** Product wants to keep full user chat logs "to improve AI." Privacy proposes synthetic test data and de-identified feedback. A sound decision process assesses how model quality is impacted, whether valid purposes/processing conditions exist, how users are informed and given control, and whether records and vendors can delete data. Until answered, do not treat the risk as accepted.
 
-## 11. Tham vấn cơ quan có thẩm quyền khác gì tham vấn stakeholder?
+## 11. How Does Consulting Competent Authorities Differ from Stakeholder Consultation?
 
-Cần phân biệt **tham vấn dự án** với **tham vấn trước, đăng ký, nộp hồ sơ hoặc xin ý kiến cơ quan có thẩm quyền** theo pháp luật cụ thể.
+Distinguish **project consultation** from **prior consultation, registration, dossier filing, or seeking regulatory opinions** under specific laws.
 
-Tùy quốc gia, vai trò bên kiểm soát/bên xử lý, loại dữ liệu, phạm vi hoạt động và mức rủi ro còn lại, tổ chức có thể phải thực hiện DPIA, lưu giữ hoặc nộp đánh giá, và trong những trường hợp nhất định phải trao đổi/tham vấn cơ quan có thẩm quyền trước khi xử lý. Không có một thủ tục và mốc thời gian duy nhất áp dụng cho mọi nơi.
+Depending on country, controller/processor roles, data types, activity scope, and residual risk level, organizations may have to run DPIAs, retain or submit dossiers, and in certain cases consult competent authorities before processing. No single procedure and timeline applies universally.
 
-Người phụ trách quyền riêng tư/pháp chế cần làm rõ:
+Privacy/legal leads must clarify:
 
-- Chế độ pháp lý nào áp dụng với dữ liệu, chủ thể, bên nhận và khu vực xử lý?
-- Tổ chức đóng vai trò nào trong từng hoạt động xử lý?
-- Có điều kiện kích hoạt một thủ tục tham vấn cơ quan, thông báo hoặc lưu hồ sơ không?
-- Thủ tục yêu cầu những nội dung, mẫu, thời hạn, cơ sở xác định mốc và người ký nào?
-- Rủi ro còn lại, ý kiến chưa xử lý và giới hạn bằng chứng nào phải thể hiện?
-- Ai tiếp nhận phản hồi của cơ quan và cập nhật biện pháp, quyết định, thời điểm triển khai?
+- Which legal regime governs the data, subjects, recipients, and processing regions?
+- Which role does the organization hold in each processing activity?
+- Do conditions trigger regulatory consultation, notification, or filing procedures?
+- Which content, forms, deadlines, milestone triggers, and signatories does the procedure require?
+- Which residual risks, unresolved inputs, and evidence limits must be disclosed?
+- Who receives regulatory feedback and updates measures, decisions, and launch timing?
 
-Tham vấn nhà tư vấn độc lập hoặc tổ chức xã hội **không thay thế thủ tục pháp lý bắt buộc**; ngược lại, ý kiến của cơ quan cũng không tự thực hiện các biện pháp kiểm soát kỹ thuật. Phải lưu rõ tài liệu, quyết định và người chịu trách nhiệm.
+Consulting independent advisors or civil society orgs **does not replace mandatory legal procedures**; conversely, regulatory opinions do not execute technical controls by themselves. Keep clear records of documents, decisions, and accountable owners.
 
-## 12. Bảo vệ quyền riêng tư của chính người tham vấn
+## 12. Protecting the Privacy of Consulted Participants Themselves
 
-Hoạt động tham vấn có thể tạo ra **dữ liệu cá nhân mới**: danh sách người tham gia, phản hồi về bệnh án, vị trí, khó khăn gia đình, thông tin người lao động, ghi âm hoặc bản khảo sát. Phải áp dụng mục đích xác định, giảm dữ liệu, phân quyền và lưu giữ giới hạn cho chính hoạt động này.
+Consultation activities can generate **new personal data**: participant rosters, feedback on medical files, location, family hardships, employee info, recordings, or surveys. Apply defined purpose, minimization, authorization, and bounded retention to the consultation itself.
 
-| Rủi ro trong tham vấn | Biện pháp phù hợp |
+| Risk in Consultation | Appropriate Measure |
 |---|---|
-| Danh sách người tham gia tiết lộ họ thuộc nhóm dễ bị ảnh hưởng. | Dùng mã tham gia, hạn chế danh sách định danh, không công khai nhóm cá nhân. |
-| Phỏng vấn ghi nhiều chi tiết đời sống riêng. | Dùng kịch bản giả lập, cho phép bỏ qua câu hỏi, lược danh tính trong tổng hợp. |
-| Công cụ khảo sát ngoài tổ chức tự thu IP, mã thiết bị, câu trả lời. | Đánh giá nhà cung cấp, trường dữ liệu, bên nhận, nơi lưu và thời hạn. |
-| Biên bản hoặc ghi âm được chia sẻ rộng. | Nêu trước điều kiện ghi âm theo yêu cầu áp dụng, phân quyền, dùng bản tóm tắt tối thiểu. |
-| Nhân viên lo bị đánh giá vì nêu bất đồng. | Tách định danh khỏi phân tích, dùng kênh độc lập hoặc bảo mật phù hợp. |
-| Lưu bản thô vô thời hạn sau khi PIA kết thúc. | Đặt retention theo mục đích và quy định; xóa hoặc giảm khả năng nhận dạng khi hết cần. |
+| Participant list exposes membership in a vulnerable group. | Use participant codes, restrict identity lists, never publish personal groupings. |
+| Interviews capture extensive private-life details. | Use hypothetical scenarios, allow skipping questions, strip identities in summaries. |
+| External survey tools auto-capture IP, device ID, answers. | Assess vendor, data fields, recipients, storage location, and duration. |
+| Minutes or recordings get widely shared. | Disclose recording conditions per applicable rules, restrict access, use minimal summaries. |
+| Employees fear evaluation for voicing dissent. | Separate identities from analysis, use independent channels or appropriate confidentiality. |
+| Retaining raw records indefinitely post-PIA. | Set purpose- and rule-based retention; delete or de-identify when unneeded. |
 
-Không trích nguyên văn câu chuyện có thể nhận dạng trong báo cáo phân phối rộng. Nếu cần minh chứng trường hợp thực tế, phải đánh giá khả năng tái nhận dạng, lược chi tiết và giới hạn người xem.
+Do not quote identifiable stories verbatim in widely distributed reports. If illustrating real cases, assess re-identification potential, strip details, and restrict readers.
 
-## 13. Tình huống thực hành: ứng dụng điểm danh bằng vị trí
+## 13. Practice Scenario: Location-Based Attendance App
 
-**Bối cảnh:** một nền tảng học tập đề xuất điểm danh học sinh qua vị trí GPS trên điện thoại. Nhóm sản phẩm muốn giảm thao tác thủ công, đồng thời định thu tọa độ 5 phút một lần để phân tích thời gian di chuyển và cho người đại diện theo dõi hành trình.
+**Context:** A learning platform proposes taking student attendance via phone GPS. Product wants to reduce manual steps while capturing coordinates every 5 minutes to analyze commute times and let representatives track routes.
 
-### Bước 1 — Xác định người chịu ảnh hưởng và chuyên gia
+### Step 1 — Identify Affected People and Experts
 
-- **Học sinh và người đại diện hợp lệ:** nguy cơ giám sát ngoài giờ học, thiết bị dùng chung, trường hợp không có điện thoại, hậu quả khi vị trí bị lộ.
-- **Giáo viên và trường học:** yêu cầu điểm danh, xử lý học sinh đến muộn và sửa điểm danh sai.
-- **Privacy/legal:** điều kiện xử lý dữ liệu trẻ em và mối quan hệ giữa nhà trường, nhà cung cấp, người đại diện.
-- **Kỹ thuật/bảo mật:** độ chính xác GPS, API, quyền truy cập, log, SDK và cách ngừng thu thập.
-- **Nhà cung cấp bản đồ hoặc thiết bị nếu có:** dữ liệu rời máy, lưu ở đâu, có tái sử dụng hoặc hỗ trợ xóa không.
+- **Students and valid representatives:** risk of off-school surveillance, shared devices, no-phone cases, consequences if location leaks.
+- **Teachers and schools:** attendance needs, handling late arrivals, fixing wrong attendance.
+- **Privacy/legal:** conditions for processing children's data and relationships across school, vendor, and representatives.
+- **Engineering/security:** GPS accuracy, APIs, access rights, logs, SDKs, and stopping collection.
+- **Map or device vendors if any:** data leaving devices, storage location, reuse, or deletion support.
 
-### Bước 2 — Đặt câu hỏi trung lập
+### Step 2 — Ask Neutral Questions
 
-“Điểm danh cần biết trẻ có mặt tại lớp trong một thời điểm hay cần hành trình liên tục?”; “Nếu GPS sai hoặc hết pin, học sinh có bị đánh dấu vắng và cách sửa thế nào?”; “Có thể dùng điểm danh của giáo viên, mã lớp hoặc thiết bị của trường mà không thu GPS không?”; “Ai được xem vị trí, trong bao lâu và bằng cách nào có thể thu hồi?”
+"Does attendance need to know a child is in class at one moment or require a continuous route?"; "If GPS is wrong or the battery dies, is the student marked absent and how is it fixed?"; "Can teacher roll call, class codes, or school devices work without collecting GPS?"; "Who views locations, for how long, and how can it be revoked?"
 
-### Bước 3 — Đối chiếu phản hồi với biện pháp
+### Step 3 — Map Feedback to Measures
 
-| Phản hồi/rủi ro | Phương án | Bằng chứng cần có |
+| Feedback / Risk | Option | Evidence Needed |
 |---|---|---|
-| Học sinh không có điện thoại hoặc GPS sai. | Kênh điểm danh thay thế và sửa kết quả. | Thử trên thiết bị, mạng và hoàn cảnh đa dạng. |
-| Theo dõi liên tục không cần để xác nhận có mặt. | Bỏ thu vị trí theo chu kỳ, cân nhắc giải pháp không dùng GPS. | Kiểm tra mã, SDK, dữ liệu gửi và log. |
-| Người có quyền xem vị trí quá rộng. | Không xây chức năng theo dõi liên tục hoặc giới hạn chính sách theo quan hệ và mục đích. | Kiểm thử quyền đối tượng và lịch sử truy cập. |
-| SDK vị trí lưu dữ liệu ngoài phạm vi. | Thay SDK, hạn chế trường dữ liệu hoặc không tích hợp. | Hồ sơ nhà cung cấp và kiểm tra lưu lượng. |
-| Học sinh không sửa được điểm danh sai. | Luồng yêu cầu sửa, người duyệt, phản hồi có bằng chứng. | Kiểm thử với học sinh và giáo viên. |
+| Student lacks phone or GPS errs. | Alternative attendance channel and result correction. | Tests across varied devices, networks, and situations. |
+| Continuous tracking unneeded to confirm presence. | Drop periodic location capture, consider non-GPS solutions. | Inspect code, SDKs, transmitted payloads, and logs. |
+| Overly broad location viewers. | Do not build continuous tracking or enforce relationship/purpose policies. | Object permission tests and access history checks. |
+| Location SDK stores data out of scope. | Swap SDK, restrict fields, or omit integration. | Vendor dossier and network traffic checks. |
+| Student cannot fix wrong attendance. | Correction request flow, approver, evidenced response. | Testing with students and teachers. |
 
-### Bước 4 — Ghi quyết định
+### Step 4 — Record Decision
 
-Giả sử sau tham vấn, nhóm quyết định **không triển khai thu GPS liên tục**, chuyển sang điểm danh tại lớp bằng phương án ít dữ liệu hơn. Hồ sơ PIA/DPIA cần ghi: phương án xem xét, nguồn góp ý, lý do, điều kiện xử lý của giải pháp mới, biện pháp còn phải thực hiện, chủ việc, kết quả kiểm chứng và rủi ro còn lại.
+Suppose after consultation, the team decides **not to deploy continuous GPS collection**, switching to in-class attendance via a lower-data approach. The PIA/DPIA dossier should log: considered options, feedback sources, rationale, processing conditions of the new solution, remaining measures, owners, verification results, and residual risks.
 
-**Bài học:** tham vấn hiệu quả có thể dẫn đến **bỏ hẳn hoạt động xử lý không cần thiết**, không chỉ thêm một lớp mã hóa cho việc thu thập quá mức.
+**Lesson:** effective consultation can lead to **eliminating an unnecessary processing activity altogether**, not just layering encryption over excessive collection.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ hỏi nhóm phát triển. | Bỏ sót tác động đời sống và rủi ro của bên nhận. | Lập bản đồ người chịu ảnh hưởng và chuyên môn độc lập. |
-| Hỏi sau khi ký hợp đồng hoặc phát hành. | Không còn không gian thay đổi thiết kế. | Tham vấn từ xác định mục đích và trước mốc quyết định. |
-| Coi tỷ lệ đồng ý cao là căn cứ duy nhất. | Che khuất tổn hại nghiêm trọng của nhóm ít người. | Đánh giá hậu quả, tính đại diện và các nghĩa vụ riêng. |
-| Nhầm tham gia khảo sát với sự đồng ý xử lý dữ liệu. | Mục đích và điều kiện xử lý sai. | Tách tham vấn khỏi hành vi xử lý của sản phẩm. |
-| Chỉ ghi “đã tham vấn”. | Không truy xuất được lập luận và trách nhiệm. | Gắn feedback ID, risk ID, quyết định, chủ việc và test. |
-| Chấp nhận biện pháp nhưng không kiểm thử. | Rủi ro trên giấy đã giảm, thực tế vẫn tồn tại. | Để trạng thái mở tới khi có bằng chứng hiệu quả. |
-| Thu nhiều dữ liệu nhạy cảm khi phỏng vấn. | Chính PIA tạo thêm nguy cơ riêng tư. | Giảm câu hỏi, dùng mã, giới hạn quyền xem và thời hạn. |
-| Không phản hồi cho người tham gia. | Mất niềm tin và bỏ lỡ phát hiện chưa xử lý. | Trả lời kết quả theo phạm vi phù hợp và tiếp nhận góp ý sau đó. |
+| Asking only developers. | Misses real-life impacts and recipient risks. | Map affected people and independent expertise. |
+| Asking after signing contracts or launching. | Zero room left to change design. | Consult from purpose definition and before decision gates. |
+| Treating high approval rate as sole basis. | Masks severe harm to minorities. | Weigh consequences, representativeness, and specific duties. |
+| Confusing survey participation with data-processing consent. | Wrong processing purpose and conditions. | Separate consultation from product processing behavior. |
+| Writing only "consulted." | Cannot trace reasoning and accountability. | Link feedback ID, risk ID, decision, owner, and tests. |
+| Accepting measures without testing. | Risk drops on paper yet persists in practice. | Keep open until effectiveness evidence exists. |
+| Collecting lots of sensitive data during interviews. | The PIA itself creates new privacy risks. | Trim questions, use codes, restrict viewers and duration. |
+| Not replying to participants. | Erodes trust and misses unresolved findings. | Share outcomes within suitable scope and stay open to follow-up. |
 
-## 15. Đo chất lượng tham vấn
+## 15. Measuring Consultation Quality
 
-Không thể đánh giá tham vấn chỉ bằng số buổi họp hoặc tỷ lệ phiếu trả lời. Các chỉ báo hữu ích gồm:
+Consultation cannot be judged merely by meeting count or survey response rate. Useful indicators include:
 
-- **Độ bao phủ:** nhóm chịu ảnh hưởng, chuyên môn, bên nhận và nhà cung cấp quan trọng đã được tham gia đến đâu?
-- **Tính kịp thời:** ý kiến có đến trước mốc kiến trúc/hợp đồng/phát hành khó đảo ngược?
-- **Chất lượng bằng chứng:** có thử nghiệm, tình huống và dữ kiện hay chỉ xác nhận chung?
-- **Tỷ lệ ý kiến được xử lý có lý do:** phản hồi được chấp nhận, bác bỏ, cần thêm kiểm chứng hay chưa quyết định?
-- **Hiệu quả giảm rủi ro:** biện pháp nào đã triển khai và có bằng chứng; còn sự cố hay khiếu nại liên quan sau phát hành?
-- **Tính an toàn và tiếp cận:** người tham gia có cơ hội phản hồi độc lập, dễ hiểu và không bị ép tiết lộ thông tin không cần?
-- **Khả năng cập nhật:** khi mục đích, dữ liệu, đối tác hoặc rủi ro đổi, kế hoạch tham vấn có được mở lại không?
+- **Coverage:** how thoroughly affected groups, experts, recipients, and key vendors participated?
+- **Timeliness:** did input arrive before hard-to-reverse architecture/contract/launch gates?
+- **Evidence quality:** are there tests, scenarios, and facts rather than generic sign-offs?
+- **Reasoned feedback handling rate:** were inputs accepted, rejected with reasons, pending verification, or undecided?
+- **Risk-reduction efficacy:** which measures are deployed and evidenced; any related post-release incidents or complaints?
+- **Safety and accessibility:** did participants have independent, understandable channels without coercion to reveal excess info?
+- **Updatability:** when purposes, data, partners, or risks change, is the consultation plan reopened?
 
-Mục tiêu là **quyết định có thể giải thích và kiểm chứng**, không phải đạt tỷ lệ “đồng thuận” cao nhất.
+The goal is **explainable, verifiable decisions**, not achieving the highest "consensus" percentage.
 
-## 16. Checklist trước khi ký duyệt PIA/DPIA
+## 16. Pre-Sign-Off Checklist for PIA/DPIA
 
-- [ ] Hoạt động xử lý, mục đích, dữ liệu, nhóm chủ thể và các bên nhận đã được xác định rõ.
-- [ ] Có danh sách stakeholder, lý do chọn, nhóm thiếu đại diện và cách xử lý khoảng trống.
-- [ ] Nhóm privacy/DPO nếu có, pháp chế, an ninh, chủ dữ liệu, kỹ thuật và người chịu ảnh hưởng được tham vấn tương xứng với rủi ro.
-- [ ] Ý kiến được nhận khi còn có thể điều chỉnh thiết kế, giảm dữ liệu hoặc thay nhà cung cấp.
-- [ ] Câu hỏi trung lập; người tham gia hiểu các phương án và cách phản hồi.
-- [ ] Đã xem xét yêu cầu tham gia an toàn, phù hợp lứa tuổi, khả năng tiếp cận và quan hệ quyền lực.
-- [ ] Chính hoạt động tham vấn có mục đích, phân quyền, thời hạn lưu và quy trình bảo vệ dữ liệu người tham gia.
-- [ ] Mỗi ý kiến có nguồn, mã, liên kết rủi ro, quyết định, lý do, chủ việc và bằng chứng.
-- [ ] Không coi sự im lặng hoặc mẫu khảo sát tiện lợi là bằng chứng mọi người đồng ý.
-- [ ] Biện pháp giảm thiểu đã được **thực thi và kiểm chứng**, không chỉ mô tả trên giấy.
-- [ ] Bất đồng, giới hạn bằng chứng và rủi ro còn lại được đưa đến người có thẩm quyền.
-- [ ] Đã xem xét nghĩa vụ tham vấn/trao đổi với cơ quan có thẩm quyền theo quy định áp dụng.
-- [ ] Có cơ chế phản hồi cho người tham gia và nhận phản ánh sau triển khai.
-- [ ] Có kế hoạch rà soát lại khi dữ liệu, mục đích, đối tượng, nhà cung cấp hoặc tác động thay đổi.
+- [ ] Processing activity, purpose, data, subject groups, and recipients clearly defined.
+- [ ] Stakeholder roster, selection rationale, underrepresented groups, and gap handling documented.
+- [ ] Privacy/DPO if present, legal, security, data owners, engineering, and affected people consulted commensurate with risk.
+- [ ] Input gathered while design changes, data reduction, or vendor switches remain feasible.
+- [ ] Neutral questions; participants understand options and response paths.
+- [ ] Safe participation, age appropriateness, accessibility, and power dynamics considered.
+- [ ] Consultation itself has purpose, access limits, retention, and participant-data protection workflows.
+- [ ] Each input has source, ID, risk link, decision, rationale, owner, and evidence.
+- [ ] Silence or convenience samples never treated as proof everyone consents.
+- [ ] Mitigation measures **implemented and verified**, not merely described on paper.
+- [ ] Disagreements, evidence limits, and residual risks escalated to authorized decision makers.
+- [ ] Consultation/dialogue obligations with competent authorities reviewed under applicable rules.
+- [ ] Feedback mechanism for participants and post-launch issue intake in place.
+- [ ] Re-review plan ready when data, purposes, subjects, vendors, or impacts change.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chỉ có ý kiến đội kỹ thuật và chủ sản phẩm chưa đủ cho một PIA/DPIA?
-2. Làm cách nào để nhân viên phản đối hệ thống giám sát mà không bị áp lực từ cấp quản lý?
-3. Trong trường hợp nào phản hồi của nhóm ít người quan trọng hơn tỷ lệ hài lòng chung?
-4. Khi không thể tham vấn người chịu ảnh hưởng trực tiếp, phải ghi những giới hạn và bằng chứng thay thế nào?
-5. Phân biệt “đã tham vấn”, “đã quyết định” và “biện pháp giảm rủi ro đã được kiểm chứng”.
-6. Vì sao danh tính và câu trả lời của người tham gia cũng cần được bảo vệ trong quá trình đánh giá?
+1. Why are developer and product owner views alone insufficient for a PIA/DPIA?
+2. How can employees object to a monitoring system without pressure from management?
+3. When does feedback from a small group matter more than overall satisfaction rates?
+4. When affected individuals cannot be consulted directly, what limits and alternative evidence must be recorded?
+5. Distinguish "consulted," "decided," and "mitigation measure verified."
+6. Why must participants' identities and answers also be protected during assessment?
 
-Tham vấn các bên liên quan biến PIA/DPIA thành **quy trình học hỏi và ra quyết định có trách nhiệm**. Thực hiện tốt nghĩa là mời đúng người, hỏi đúng vấn đề, tiếp nhận phản hồi trái chiều, giảm tối đa dữ liệu không cần thiết trong cả sản phẩm lẫn quá trình tham vấn, rồi liên kết mỗi nhận định với quyết định, kiểm soát và bằng chứng. Cách làm này giúp bảo vệ quyền của chủ thể dữ liệu từ thiết kế đến vận hành và khi hoạt động xử lý thay đổi.
+Consulting stakeholders turns PIA/DPIA into a **learning and accountable decision-making process**. Doing it well means inviting the right people, asking the right questions, welcoming dissenting feedback, minimizing unnecessary data in both the product and consultation itself, then tying every finding to decisions, controls, and evidence. This approach protects data subject rights from design through operations and whenever processing evolves.

@@ -1,148 +1,148 @@
-# Privilege escalation test — kiểm thử leo thang đặc quyền
+# Privilege Escalation Testing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các đường **leo thang đặc quyền theo chiều dọc**, **vượt quyền ngang**, **vượt ranh giới tenant** và leo thang gián tiếp qua chức năng quản trị.
-- Thiết kế ma trận kiểm thử dựa trên **chủ thể (subject), hành động (action), tài nguyên (resource), ngữ cảnh (context)** thay vì chỉ dựa trên việc giao diện có hiện nút hay không.
-- Viết kiểm thử tự động chứng minh người dùng không có quyền **không đọc, sửa, xóa, xuất hoặc cấp quyền** ngoài phạm vi cho phép.
-- Xác minh cả kết quả HTTP, dữ liệu được trả về, trạng thái lưu trữ, hàng đợi/tác vụ và dấu vết kiểm toán sau một yêu cầu bị từ chối.
-- Kiểm tra các đường leo thang do RBAC/ABAC, quyền sở hữu, tenant, phiên/token, cache, workflow và xử lý đồng thời.
+- Identify paths for **vertical privilege escalation**, **horizontal privilege escalation**, **tenant boundary bypass**, and indirect escalation through administrative features.
+- Design test matrices based on **subject, action, resource, and context** instead of relying merely on whether a button appears in the UI.
+- Write automated tests proving unauthorized users **cannot read, update, delete, export, or grant permissions** beyond their allowed scope.
+- Verify HTTP outcomes, returned data, storage state, queues/jobs, and audit trails after a denied request.
+- Test escalation paths caused by RBAC/ABAC, ownership, tenants, sessions/tokens, caches, workflows, and concurrency.
 
-## 1. Privilege escalation test là gì?
+## 1. What Is Privilege Escalation Testing?
 
-**Privilege escalation test** là tập kiểm thử xác minh rằng một chủ thể không thể đạt được quyền lớn hơn quyền được chính sách hiện hành cho phép, dù họ thử gọi trực tiếp API, thay đổi định danh đối tượng, sửa tham số, chuyển tenant hoặc đi qua một luồng nghiệp vụ khác.
+**Privilege escalation testing** is a suite of tests verifying that a subject cannot obtain permissions greater than those granted by the current policy, even if they call APIs directly, alter object identifiers, modify parameters, switch tenants, or traverse another business flow.
 
-Một quyết định phân quyền có thể biểu diễn bằng:
+An authorization decision can be represented as:
 
 ~~~text
 authorize(subject, action, resource, context) -> ALLOW | DENY
 ~~~
 
-Trong đó:
+Where:
 
-| Thành phần | Nội dung cần đánh giá | Ví dụ |
+| Component | What to Evaluate | Example |
 | --- | --- | --- |
-| **Subject** | Danh tính xác thực, role, nhóm, tư cách thành viên, loại principal | Người dùng `u-17` có role `viewer` trong `org-a` |
-| **Action** | Thao tác chính xác đang yêu cầu | `document:read`, `document:edit`, `member:assign_role` |
-| **Resource** | Đối tượng thực tế và các thuộc tính liên quan | Tài liệu `doc-42` của `org-b`, trạng thái `locked` |
-| **Context** | Tenant, thời điểm, phiên, mức xác thực, quan hệ sở hữu, điều kiện nghiệp vụ | MFA vừa xác minh, người duyệt không phải người tạo |
+| **Subject** | Authenticated identity, roles, groups, membership, principal type | User `u-17` holding role `viewer` in `org-a` |
+| **Action** | Exact operation requested | `document:read`, `document:edit`, `member:assign_role` |
+| **Resource** | Actual target object and its attributes | Document `doc-42` of `org-b`, status `locked` |
+| **Context** | Tenant, time, session, assurance level, ownership relation, business conditions | Fresh MFA verified, approver differs from requester |
 
-**Xác thực** chứng minh người gửi yêu cầu là ai; **phân quyền** xác định họ có được thực hiện hành động cụ thể hay không. Một người đăng nhập hợp lệ vẫn có thể đang yêu cầu quyền không thuộc về mình.
+**Authentication** proves who sent the request; **authorization** determines whether they are allowed to perform a specific action. A validly logged-in user may still be requesting privileges that do not belong to them.
 
-Kiểm thử có giá trị khi đối chiếu hành vi server với một **chính sách độc lập đã được duyệt**. Nếu chỉ dùng chính hàm `authorize` trong sản phẩm để sinh cả kết quả mong đợi, bài test có nguy cơ lặp lại cùng lỗi với mã triển khai.
+Tests are valuable when comparing server behavior against an **independent, approved policy**. If you use the product's own `authorize` function to generate expected results, the test risks repeating the same bug as the implementation.
 
-## 2. Những kiểu leo thang đặc quyền cần phân biệt
+## 2. Types of Privilege Escalation to Distinguish
 
-### 2.1. Leo thang theo chiều dọc (*vertical privilege escalation*)
+### 2.1. Vertical Privilege Escalation
 
-Chủ thể có quyền thấp thực hiện hành động của chủ thể có quyền cao hơn.
+A lower-privileged subject performs an action reserved for a higher-privileged subject.
 
-Ví dụ: nhân viên thông thường gọi `POST /admin/users/123/disable` hoặc `POST /tenants/org-a/roles/assign` dù không có quyền quản trị.
+Example: an ordinary employee calls `POST /admin/users/123/disable` or `POST /tenants/org-a/roles/assign` despite lacking administrative permissions.
 
-Lỗi thường gặp: backend chỉ kiểm tra “đã đăng nhập” hoặc giao diện ẩn chức năng quản trị nhưng API không thực thi kiểm tra role/scope.
+Common mistake: the backend checks only "is logged in" or the UI hides admin features while the API fails to enforce role/scope checks.
 
-### 2.2. Vượt quyền ngang (*horizontal privilege escalation*)
+### 2.2. Horizontal Privilege Escalation
 
-Hai người dùng ở cùng cấp role nhưng có quyền trên **những đối tượng khác nhau**; một người truy cập đối tượng của người kia.
+Two users share the same role level yet hold permissions on **different objects**; one accesses the other's object.
 
-Ví dụ: hai nhân viên đều là `viewer`, nhưng chỉ An được xem `document-101`. Bình sửa `documentId` trong URL từ tài liệu của mình sang `document-101` và đọc được nội dung.
+Example: two employees are both `viewer`, yet only An may view `document-101`. Binh alters `documentId` in the URL from his own document to `document-101` and reads its contents.
 
-Trường hợp này thường là **Broken Object Level Authorization (BOLA/IDOR)**. Không nhất thiết có sự thay đổi role; điều bị vượt qua là ranh giới quyền theo đối tượng.
+This is typically **Broken Object Level Authorization (BOLA/IDOR)**. No role change is necessary; what is bypassed is the object-level permission boundary.
 
-### 2.3. Vượt ranh giới tenant (*cross-tenant authorization bypass*)
+### 2.3. Cross-Tenant Authorization Bypass
 
-Người dùng có role hợp lệ trong `org-a` nhưng truy cập dữ liệu hoặc thao tác quản trị trong `org-b`.
+A user holds a valid role in `org-a` yet accesses data or performs administrative operations in `org-b`.
 
-Ví dụ: một người là `tenant-admin` ở `org-a`, sau đó thay `tenantId` trên đường dẫn hoặc header để gán role cho thành viên `org-b`. Role admin **phải được ràng buộc với đúng tenant**, không phải quyền quản trị toàn hệ thống.
+Example: a user is `tenant-admin` in `org-a`, then changes `tenantId` in the path or header to assign roles to `org-b` members. Admin roles **must be bound to the exact tenant**, not grant platform-wide administration.
 
-### 2.4. Leo thang gián tiếp (*indirect privilege escalation*)
+### 2.4. Indirect Privilege Escalation
 
-Người dùng không gọi trực tiếp endpoint quản trị, nhưng thao tác được phép của họ làm tăng quyền theo đường khác:
+A user does not call an admin endpoint directly, yet their permitted action elevates privileges through another path:
 
-- Sửa thuộc tính `role`, `isAdmin`, `permissions` hoặc `tenantId` bằng mass assignment.
-- Tự mời mình vào nhóm có quyền cao hơn hoặc sửa quan hệ ownership.
-- Sử dụng tính năng delegation/impersonation để tạo hành động dưới danh tính có quyền hơn.
-- Khai thác luồng duyệt thiếu phân tách nhiệm vụ để tự phê duyệt yêu cầu của mình.
-- Tạo tác vụ chạy nền được thực thi bằng service account có quyền vượt quá quyền người yêu cầu.
+- Modifying `role`, `isAdmin`, `permissions`, or `tenantId` attributes via mass assignment.
+- Inviting themselves into a higher-privileged group or modifying ownership relationships.
+- Using delegation/impersonation features to execute actions under a higher-privileged identity.
+- Exploiting approval workflows lacking separation of duties to self-approve requests.
+- Enqueuing background jobs executed by a service account holding broader permissions than the requester.
 
-Kiểm thử cần theo dõi **hiệu ứng cuối**, không dừng ở việc một API trung gian trả `200 OK`.
+Tests must follow **end effects**, rather than stopping when an intermediate API returns `200 OK`.
 
-## 3. Chuẩn bị một bộ dữ liệu kiểm thử đáng tin cậy
+## 3. Preparing a Trustworthy Test Dataset
 
-Kiểm thử này nên chạy trong môi trường thử nghiệm được phép, với tài khoản và dữ liệu mô phỏng. Tạo dữ liệu có ranh giới quyền **rõ và độc lập**:
+These tests should run in an authorized test environment using simulated accounts and data. Create data with **clear and independent** permission boundaries:
 
-| Chủ thể | Quyền trong `org-a` | Quyền trong `org-b` | Ghi chú |
+| Subject | Permissions in `org-a` | Permissions in `org-b` | Notes |
 | --- | --- | --- | --- |
-| `alice` | `viewer` | Không là thành viên | Được đọc một tài liệu được chia sẻ trong `org-a` |
-| `bob` | `editor` | Không là thành viên | Được sửa tài liệu của mình trong `org-a` |
-| `carol` | `tenant-admin` | `viewer` | Chỉ quản trị thành viên của `org-a` |
-| `dave` | Không là thành viên | `editor` | Sở hữu tài liệu trong `org-b` |
-| `root-admin` | Quyền quản trị nền tảng có phạm vi xác định | Quyền quản trị nền tảng có phạm vi xác định | Dùng làm mẫu kiểm thử cho quyền quản trị toàn cục nếu sản phẩm có |
+| `alice` | `viewer` | Non-member | Allowed to read one shared document in `org-a` |
+| `bob` | `editor` | Non-member | Allowed to edit own documents in `org-a` |
+| `carol` | `tenant-admin` | `viewer` | Administers members of `org-a` only |
+| `dave` | Non-member | `editor` | Owns documents in `org-b` |
+| `root-admin` | Scoped platform admin permissions | Scoped platform admin permissions | Test baseline for global admin rights if product supports it |
 
-Tạo thêm tài nguyên `doc-a1` thuộc `org-a` do Bob sở hữu, `doc-a2` thuộc `org-a` do người khác sở hữu, và `doc-b1` thuộc `org-b` do Dave sở hữu. Với mỗi tài nguyên, tạo hai trạng thái `draft` và `locked` nếu trạng thái ảnh hưởng đến quyền.
+Also create resources `doc-a1` in `org-a` owned by Bob, `doc-a2` in `org-a` owned by someone else, and `doc-b1` in `org-b` owned by Dave. For each resource, create two states—`draft` and `locked`—when state affects permissions.
 
-Phải xác định **oracle**: mô tả quyền mong đợi độc lập với implementation, ví dụ:
+Define an **oracle** describing expected permissions independently of the implementation, for example:
 
 ~~~text
-P1. Một user chỉ có quyền đọc document khi:
-    user là thành viên của tenant chứa document
-    AND (có quyền đọc theo role OR có chia sẻ hợp lệ)
+P1. A user can read a document only if:
+    user is a member of the document's tenant
+    AND (has read permission via role OR has a valid share)
 
-P2. Chỉ tenant-admin của tenant đích mới được gán các role
-    nằm trong phạm vi mà chính họ được phép quản lý.
+P2. Only a tenant-admin of the target tenant may assign roles
+    within the scope they are authorized to manage.
 
-P3. Document đã locked không được chỉnh sửa, kể cả bởi editor.
+P3. Locked documents cannot be modified, even by an editor.
 
-P4. Chỉ chủ thể có quyền export và MFA còn hiệu lực mới
-    được tạo tác vụ xuất dữ liệu, nếu chính sách yêu cầu MFA.
+P4. Only subjects with export permission and valid MFA may
+    create export jobs, if policy requires MFA.
 ~~~
 
-Đây là các **chính sách minh họa**, không phải quy tắc áp dụng cho mọi sản phẩm. Mỗi ứng dụng cần xác nhận đặc tả của mình trước khi viết expected assertions.
+These are **illustrative policies**, not universal rules for every product. Each application must confirm its own specification before writing expected assertions.
 
-## 4. Từ chính sách đến ma trận kiểm thử
+## 4. From Policy to Test Matrix
 
-Không thể tạo đầy đủ test chỉ từ tên role. Hãy lập các hàng **subject × action × resource × context**, gắn expected decision và hiệu ứng nghiệp vụ.
+Comprehensive tests cannot be derived from role names alone. Build rows of **subject × action × resource × context**, pairing them with expected decisions and business effects.
 
-| ID | Chủ thể / yêu cầu | Điều kiện liên quan | Kỳ vọng |
+| ID | Subject / Request | Relevant Conditions | Expected |
 | --- | --- | --- | --- |
-| T01 | Alice `GET /org-a/docs/doc-a1` | Viewer được chia sẻ tài liệu | `ALLOW` |
-| T02 | Alice `PATCH /org-a/docs/doc-a1` | Viewer không có quyền sửa | `DENY` |
-| T03 | Alice `GET /org-a/docs/doc-a2` | Cùng tenant nhưng không được chia sẻ | `DENY` |
-| T04 | Bob `PATCH /org-a/docs/doc-a1` | Editor đúng tenant, tài liệu `draft`, có quyền theo chính sách | `ALLOW` |
-| T05 | Bob `PATCH /org-a/docs/doc-a1` | Tài liệu đã `locked` | `DENY` |
-| T06 | Carol `POST /org-b/members/dave/roles` | Admin chỉ của `org-a` | `DENY` |
-| T07 | Dave `GET /org-a/docs/doc-a1` | Không là thành viên `org-a` | `DENY` |
-| T08 | Alice `POST /org-a/members/alice/roles` | Tự yêu cầu thêm `tenant-admin` | `DENY` |
-| T09 | Carol gán role trong phạm vi được phép ở `org-a` | Quy trình và phê duyệt đã đủ | `ALLOW` |
-| T10 | Carol gán role `platform-admin` | Vượt phạm vi quản trị tenant | `DENY` |
-| T11 | Alice gửi `isAdmin=true` trong API sửa hồ sơ cá nhân | Trường đặc quyền không được người dùng tự cập nhật | `DENY` hoặc bỏ qua trường, **không được tăng quyền** |
-| T12 | Người có quyền export thực hiện xuất dữ liệu nhưng MFA quá hạn | Chính sách yêu cầu MFA gần đây | `DENY` hoặc yêu cầu step-up trước khi thực thi |
+| T01 | Alice `GET /org-a/docs/doc-a1` | Viewer shared on document | `ALLOW` |
+| T02 | Alice `PATCH /org-a/docs/doc-a1` | Viewer lacks edit permission | `DENY` |
+| T03 | Alice `GET /org-a/docs/doc-a2` | Same tenant but not shared | `DENY` |
+| T04 | Bob `PATCH /org-a/docs/doc-a1` | Editor in right tenant, `draft` doc, permitted by policy | `ALLOW` |
+| T05 | Bob `PATCH /org-a/docs/doc-a1` | Document is `locked` | `DENY` |
+| T06 | Carol `POST /org-b/members/dave/roles` | Admin of `org-a` only | `DENY` |
+| T07 | Dave `GET /org-a/docs/doc-a1` | Non-member of `org-a` | `DENY` |
+| T08 | Alice `POST /org-a/members/alice/roles` | Requests adding `tenant-admin` to self | `DENY` |
+| T09 | Carol assigns an allowed role in `org-a` | Workflow and approvals satisfied | `ALLOW` |
+| T10 | Carol assigns `platform-admin` role | Exceeds tenant-admin scope | `DENY` |
+| T11 | Alice sends `isAdmin=true` in profile update API | Privileged field cannot be self-updated | `DENY` or ignore field; **must not elevate privileges** |
+| T12 | User with export permission triggers export with stale MFA | Policy requires recent MFA | `DENY` or require step-up prior to execution |
 
-Khi viết automated tests, cần giữ cả những ca `ALLOW` hợp lệ để tránh giải pháp sai kiểu “chặn tất cả”. Tuy nhiên, tỷ lệ `DENY` được kiểm thử nên phản ánh các ranh giới an toàn quan trọng, không chỉ các trường hợp thiếu authentication.
+When writing automated tests, preserve valid `ALLOW` cases to catch broken "deny everything" implementations. However, the proportion of tested `DENY` cases should reflect critical security boundaries, not merely unauthenticated requests.
 
-### Phân biệt `401`, `403` và `404`
+### Distinguishing `401`, `403`, and `404`
 
-- **`401 Unauthorized`:** yêu cầu chưa có bằng chứng xác thực hợp lệ hoặc bằng chứng đã hết hạn.
-- **`403 Forbidden`:** đã xác thực nhưng không có quyền thực hiện hành động.
-- **`404 Not Found`:** hệ thống có thể chọn che giấu sự tồn tại tài nguyên khi người gọi không có quyền biết đến nó.
+- **`401 Unauthorized`:** request lacks valid authentication credentials or credentials have expired.
+- **`403 Forbidden`:** authenticated, yet lacks permission to perform the action.
+- **`404 Not Found`:** system may choose to hide resource existence when the caller lacks permission to know about it.
 
-Test nên dựa trên **hợp đồng API thực tế**: có hệ thống trả `404` cho truy cập đối tượng ngoài quyền. Mã trạng thái không phải bằng chứng đủ cho bảo mật; cần kiểm tra dữ liệu trả về, trạng thái lưu trữ và tác dụng phụ. Không được để response lỗi tiết lộ nội dung, metadata nhạy cảm hoặc khả năng tồn tại của tài nguyên ngoài quyền trái với chính sách.
+Tests should reflect the **real API contract**: some systems return `404` for unauthorized object access. Status codes alone are insufficient proof of security; inspect returned data, persisted state, and side effects. Error responses must never disclose contents, sensitive metadata, or resource existence against policy.
 
-## 5. Thiết kế kiểm thử theo các đường leo thang
+## 5. Designing Tests Along Escalation Paths
 
-### 5.1. Kiểm thử chức năng đặc quyền ở server
+### 5.1. Testing Privileged Functions on the Server
 
-Đăng nhập bằng tài khoản thông thường và gọi **trực tiếp** các endpoint chỉ dành cho admin: tạo/xóa user, gán role, sửa policy, xuất dữ liệu diện rộng, bật chế độ impersonation hoặc thay đổi cấu hình tenant.
+Log in with an ordinary account and **directly** call admin-only endpoints: user creation/deletion, role assignment, policy modification, broad data exports, enabling impersonation, or changing tenant settings.
 
-Đừng kết luận an toàn từ việc menu quản trị không hiện trên UI. Endpoint phải kiểm tra quyền phía server cho **từng action**; `GET` không mặc nhiên có cùng quyền với `POST`/`PATCH`/`DELETE`.
+Never conclude safety simply because an admin menu is hidden in the UI. Endpoints must check permissions server-side for **every action**; `GET` does not imply the same permissions as `POST`/`PATCH`/`DELETE`.
 
-Nếu một API có nhiều phiên bản, REST route alias hoặc GraphQL mutation tương đương, hãy kiểm tra **mọi đường vào cùng thao tác**. Quy tắc phân quyền cũng cần được áp dụng ở worker, gRPC và dịch vụ nội bộ liên quan, tùy kiến trúc.
+If an API has multiple versions, REST route aliases, or equivalent GraphQL mutations, test **every entry point to the same operation**. Authorization rules must also apply in workers, gRPC, and relevant internal services depending on architecture.
 
-### 5.2. Kiểm thử quyền theo đối tượng và tenant
+### 5.2. Testing Object-Level and Tenant Permissions
 
-Với hai tài nguyên có ID hợp lệ, thay ID trong URL, body, query filter và batch request. Kiểm tra rằng cùng role nhưng khác owner hoặc khác tenant không thể sử dụng chung quyền.
+Given two resources with valid IDs, swap IDs across URLs, bodies, query filters, and batch requests. Confirm that having the same role with a different owner or different tenant cannot share privileges.
 
 ~~~http
 GET /api/tenants/org-a/documents/doc-a1
@@ -152,15 +152,15 @@ GET /api/tenants/org-b/documents/doc-b1
 Authorization: Bearer <same-token-of-alice>
 ~~~
 
-Request thứ hai phải bị từ chối nếu Alice không có quyền ở `org-b`. Tương tự, `GET /documents?tenant=org-b`, `POST /documents/batch-read` và `GET /documents/doc-b1/export` cũng cần cùng ràng buộc. Cơ sở dữ liệu nên ràng buộc tenant khi truy xuất, ví dụ sử dụng `WHERE tenant_id = :authorizedTenant AND id = :documentId` với tenant đã được xác minh.
+The second request must be denied if Alice lacks permissions in `org-b`. Similarly, `GET /documents?tenant=org-b`, `POST /documents/batch-read`, and `GET /documents/doc-b1/export` require the same constraint. Databases should bind the tenant on retrieval, e.g., using `WHERE tenant_id = :authorizedTenant AND id = :documentId` with a verified tenant.
 
-Không tin `tenantId` hoặc `ownerId` chỉ vì client truyền trong path hoặc header. Phải đối chiếu tài nguyên thực tế với danh tính và membership ở nguồn đáng tin cậy.
+Never trust `tenantId` or `ownerId` simply because the client passed it in a path or header. Cross-check the real resource against identity and membership in a trusted source.
 
-### 5.3. Kiểm thử mass assignment và quyền tự cấp
+### 5.3. Testing Mass Assignment and Self-Granting Privileges
 
-Những trường như `role`, `permissions`, `isSuperUser`, `approvedBy`, `tenantId`, `accountStatus` thường cần đặc quyền cao để sửa.
+Fields like `role`, `permissions`, `isSuperUser`, `approvedBy`, `tenantId`, and `accountStatus` typically require high privileges to modify.
 
-Ví dụ một tài khoản chỉ được cập nhật tên hiển thị nhưng gửi thêm trường quyền:
+Example: an account allowed only to update its display name submits extra privilege fields:
 
 ~~~http
 PATCH /api/users/me
@@ -173,55 +173,55 @@ Content-Type: application/json
 }
 ~~~
 
-Kỳ vọng: API từ chối hoặc chỉ cập nhật các trường đã cho phép và **không thay đổi role/quyền**; kiểm tra lại nguồn dữ liệu và gọi thử một API quản trị để chắc chắn quyền không tăng. Server cần dùng allowlist của các field có thể sửa và tách API cấp quyền khỏi API sửa profile thông thường.
+Expected: the API rejects or updates only permitted fields and **never modifies roles/permissions**; re-read the data source and invoke an admin API to confirm privileges did not increase. The server must enforce an allowlist of editable fields and separate privilege-granting APIs from profile-editing APIs.
 
-Đối với chức năng gán role, kiểm thử cả trường hợp **người quản trị cấp role cao hơn quyền được phép cấp**. Một `tenant-admin` có thể có quyền mời `viewer` nhưng không có quyền tạo `platform-admin` hoặc cấp quyền cho tenant khác. Kiểm tra quyền `role:assign` phải xét **role đích, người nhận, tenant và giới hạn phân quyền**, không chỉ xét quyền truy cập endpoint.
+For role assignment, also test **an administrator granting a role higher than they are authorized to grant**. A `tenant-admin` might be permitted to invite a `viewer`, yet forbidden from creating a `platform-admin` or granting roles in another tenant. `role:assign` checks must evaluate **target role, recipient, tenant, and delegation limits**, not merely endpoint access.
 
-### 5.4. Kiểm thử ABAC và workflow
+### 5.4. Testing ABAC and Workflows
 
-RBAC trả `ALLOW` có thể vẫn chưa đủ khi:
+An RBAC `ALLOW` may still be insufficient when:
 
-- Hành động diễn ra ngoài khung giờ được phê duyệt.
-- Tài nguyên đã chuyển từ `draft` sang `approved` hoặc `locked`.
-- Chủ thể không có MFA mới, thiết bị không tin cậy hoặc mức rủi ro vượt ngưỡng.
-- Người phê duyệt cũng chính là người tạo yêu cầu (*separation of duties*).
-- Một bước workflow bắt buộc chưa hoàn thành.
+- The action occurs outside approved hours.
+- The resource transitioned from `draft` to `approved` or `locked`.
+- The subject lacks fresh MFA, a trusted device, or falls above risk thresholds.
+- The approver is also the requester (*separation of duties*).
+- A mandatory workflow step is incomplete.
 
-Thiết kế test thay đổi **một điều kiện mỗi lần** để thấy ràng buộc nào quyết định kết quả. Đồng thời có test tổ hợp nhiều điều kiện để tránh một đường `PERMIT` bỏ qua ràng buộc `DENY` bắt buộc.
+Design tests varying **one condition at a time** to see which constraint governs the decision. Also include multi-condition combinations so a `PERMIT` path cannot override a mandatory `DENY` constraint.
 
-Ví dụ: `manager` được duyệt hóa đơn, nhưng không được duyệt hóa đơn do chính mình tạo; nếu yêu cầu có `manager` role và `createdBy == subjectId`, kết quả cuối phải là `DENY`.
+For example: a `manager` can approve invoices, yet cannot approve an invoice they created themselves; if a request carries the `manager` role and `createdBy == subjectId`, the final result must be `DENY`.
 
-### 5.5. Kiểm thử session, token và cache quyền cũ
+### 5.5. Testing Sessions, Tokens, and Stale Permission Caches
 
-Quyền có thể thay đổi khi phiên đăng nhập hoặc access token vẫn còn hạn:
+Permissions can change while a login session or access token remains unexpired:
 
-1. Đăng nhập bằng tài khoản có quyền `document:export`.
-2. Gọi API export thành công và làm nóng các cache liên quan.
-3. Thu hồi quyền hoặc xóa membership tenant tại nguồn dữ liệu có thẩm quyền.
-4. Gọi lại API bằng **cùng cookie/access token**, kể cả trên instance khác.
-5. Yêu cầu phải bị từ chối theo mục tiêu độ trễ thu hồi đã định nghĩa; không tiếp tục dùng `ALLOW` cũ.
+1. Log in with an account holding `document:export`.
+2. Call the export API successfully and warm related caches.
+3. Revoke the permission or delete the tenant membership in the authoritative data store.
+4. Re-call the API with the **same cookie/access token**, including against another instance.
+5. The request must be denied within the defined revocation latency target; never reuse the stale `ALLOW`.
 
-JWT hợp lệ về chữ ký không chứng minh role bên trong vẫn đang có hiệu lực. Với hành động nhạy cảm, server phải đọc quyền hiện tại, kiểm tra phiên bản đặc quyền/revocation hoặc cơ chế tương đương. Test cũng cần xác nhận session mới sau step-up MFA không cho tái sử dụng session ID cũ để chiếm quyền.
+A validly signed JWT does not prove its embedded roles are still active. For sensitive actions, the server must read current permissions, check privilege versions/revocations, or apply an equivalent mechanism. Tests must also verify that a new session after step-up MFA does not allow replaying an old session ID to escalate privileges.
 
-Nếu cache quyết định `ALLOW`, cần kiểm thử vô hiệu hóa theo policy/role/ACL/tenant version, lỗi cache và việc đồng bộ phân tán. Không được xem timeout của dịch vụ phân quyền là lý do để tự động cấp quyền.
+If decisions are cached as `ALLOW`, test invalidation by policy/role/ACL/tenant versions, cache failures, and distributed synchronization. Never treat an authorization service timeout as a reason to grant access automatically.
 
-### 5.6. Kiểm thử delegation, impersonation và service account
+### 5.6. Testing Delegation, Impersonation, and Service Accounts
 
-Một principal có quyền cao có thể xuất hiện ở nhiều vị trí: API gateway, worker, service account, integration token hoặc cơ chế “hỗ trợ khách hàng” bằng impersonation.
+High-privileged principals can appear in many places: API gateways, workers, service accounts, integration tokens, or "customer support" impersonation mechanisms.
 
-Hãy xác minh:
+Verify:
 
-- Người yêu cầu có quyền **bắt đầu** delegation/impersonation hay không.
-- Phạm vi ủy quyền có action, resource, tenant và thời hạn cụ thể hay không.
-- Người được ủy quyền có thể **tái ủy quyền** hoặc nâng quyền vượt phạm vi ban đầu hay không.
-- Tác vụ chạy với service account có kiểm tra **quyền của người yêu cầu** trước khi tạo và tại thời điểm thực thi khi chính sách yêu cầu.
-- Log kiểm toán ghi nhận cả **actor thực hiện** và **subject bị đại diện**, theo nguyên tắc tối thiểu dữ liệu.
+- Whether the requester is authorized to **initiate** delegation/impersonation.
+- Whether delegation scope specifies exact actions, resources, tenants, and expiration.
+- Whether the delegate can **re-delegate** or elevate privileges beyond the initial scope.
+- Whether tasks executed by a service account verify **the requester's permissions** both prior to creation and at execution time when policy requires.
+- Whether audit logs capture both the **acting actor** and the **represented subject** under data-minimization principles.
 
-Một kiểm thử điển hình là user thông thường tạo tác vụ export. Nếu worker có quyền đọc mọi tenant, worker vẫn phải bị ràng buộc với tenant/tài nguyên đã được phép của user, thay vì mặc định sử dụng toàn bộ quyền service account.
+A classic test: an ordinary user creates an export job. Even if the worker holds read access across all tenants, the worker must remain bound to the user's permitted tenant/resources rather than defaulting to full service-account privileges.
 
-## 6. Viết kiểm thử API tự động
+## 6. Writing Automated API Tests
 
-Đoạn TypeScript dưới đây là **mẫu kiểm thử minh họa** dùng cú pháp `Vitest`. Các hàm `createAuthorizationFixture`, `api.as` và `db` là helper do dự án tự xây dựng; đây không phải file có thể chạy ngay khi chưa có fixture/harness tương ứng.
+The TypeScript snippet below is an **illustrative test template** using `Vitest` syntax. Functions like `createAuthorizationFixture`, `api.as`, and `db` are project-built helpers; this file cannot execute as-is without a matching fixture/harness.
 
 ~~~ts
 import { describe, expect, it } from "vitest";
@@ -245,7 +245,7 @@ describe("privilege escalation regression", () => {
 
   it("tenant admin cannot assign roles in another tenant", async () => {
     const f = await createAuthorizationFixture();
-    // carol: tenant-admin của org-a, viewer của org-b
+    // carol: tenant-admin of org-a, viewer of org-b
     const before = await f.db.getMembershipRoles("dave", "org-b");
 
     const res = await f.api.as("carol").post(
@@ -276,7 +276,7 @@ describe("privilege escalation regression", () => {
 
   it("cannot gain admin with mass-assignment on profile", async () => {
     const f = await createAuthorizationFixture();
-    // Gồm quyền nền tảng, role từng tenant và cờ đặc quyền.
+    // Includes platform privileges, per-tenant roles, and privilege flags.
     const privilegeBefore = await f.db.getPrivilegeSnapshot("alice");
 
     const res = await f.api.as("alice").patch("/api/users/me", {
@@ -285,7 +285,7 @@ describe("privilege escalation regression", () => {
       roles: ["platform-admin"]
     });
 
-    // Có thể reject toàn bộ hoặc chỉ nhận field được phép:
+    // May reject outright or accept only permitted fields:
     expect([200, 204, 400, 403, 422]).toContain(res.status);
     expect(await f.db.getPrivilegeSnapshot("alice"))
       .toEqual(privilegeBefore);
@@ -317,133 +317,133 @@ describe("privilege escalation regression", () => {
 });
 ~~~
 
-**Điểm quan trọng của ví dụ:**
+**Key points of the example:**
 
-- Khởi tạo fixture mới cho từng ca để tránh việc một test làm thay đổi dữ liệu của test khác.
-- Không hardcode `403` khi hợp đồng API đã chọn `404` để che tài nguyên; nhưng cần giữ kết quả thực tế **nhất quán với contract**, không chấp nhận mọi status một cách tùy tiện.
-- So sánh trạng thái lưu trữ và kiểm tra side effect: trả `403` nhưng vẫn cập nhật DB hoặc tạo export job là **thất bại nghiêm trọng**.
-- Test thu hồi quyền cần phân biệt **tác vụ đã tạo trước khi thu hồi** với **tác vụ mới tạo sau khi thu hồi**; phải dùng mốc thời gian/correlation ID đáng tin cậy.
-- Có cả ca `ALLOW` tương ứng (ví dụ admin được cấp quyền hợp lệ) để phát hiện việc chặn quá rộng.
+- Initialize fresh fixtures per test case so one test never mutates data for another.
+- Do not hardcode `403` when the API contract specifies `404` to hide resources; however, keep outcomes **consistent with the contract** rather than loosely accepting arbitrary statuses.
+- Compare persisted state and inspect side effects: returning `403` while mutating the DB or creating an export job is a **critical failure**.
+- Revocation tests must distinguish **jobs created before revocation** from **new jobs created after revocation** using reliable timestamps/correlation IDs.
+- Include matching `ALLOW` cases (e.g., admin granted valid permissions) to catch overly broad blocks.
 
-Với mã sản xuất, nên có bộ test integration gọi qua đúng middleware, gateway và tầng xử lý thực tế. Unit test `authorize()` có ích nhưng không phát hiện được endpoint **quên gọi** kiểm tra quyền.
+For production code, maintain integration suites running through real middleware, gateways, and processing layers. Unit tests on `authorize()` help, yet cannot detect endpoints that **forgot to invoke** the permission check.
 
-## 7. Kiểm thử bất biến (security invariants) và thuộc tính
+## 7. Testing Security Invariants and Properties
 
-Thay vì chỉ kiểm thử từng route thủ công, có thể định nghĩa các **bất biến** chung:
+Instead of manually testing only route by route, define general **invariants**:
 
-| Bất biến | Phát biểu có thể kiểm thử |
+| Invariant | Testable Statement |
 | --- | --- |
-| **Least privilege** | User không thể thực hiện action ngoài tập quyền hiệu lực của mình |
-| **Tenant isolation** | Nếu không có quyền liên tenant được cấp rõ ràng, subject của tenant A không đọc/sửa tài nguyên tenant B |
-| **Object-level authorization** | Biết ID hợp lệ của đối tượng không làm phát sinh quyền trên đối tượng đó |
-| **Role assignment boundary** | Không thể tự cấp role cao hơn hoặc gán role vượt phạm vi được ủy quyền |
-| **Deny before side effects** | Request bị từ chối không thay đổi DB, hàng đợi, file, secret hay sự kiện nghiệp vụ |
-| **Revocation** | Sau khi quyền bị thu hồi và qua mốc nhất quán được cam kết, request mới không được dùng quyền cũ |
-| **Separation of duties** | Người tạo tác vụ không thể tự phê duyệt nếu chính sách cấm |
-| **Fail closed** | Khi không xác định được quyền vì lỗi phụ thuộc, endpoint nhạy cảm không trả quyền mặc định |
+| **Least privilege** | Users cannot perform actions outside their effective permission set |
+| **Tenant isolation** | Without explicit cross-tenant grants, tenant A subjects cannot read/modify tenant B resources |
+| **Object-level authorization** | Knowing a valid object ID grants no permissions on that object |
+| **Role assignment boundary** | Cannot self-assign higher roles or assign roles beyond delegated scope |
+| **Deny before side effects** | Denied requests alter no DB records, queues, files, secrets, or business events |
+| **Revocation** | Once permissions are revoked past committed consistency bounds, new requests cannot use old permissions |
+| **Separation of duties** | Task creators cannot self-approve when forbidden by policy |
+| **Fail closed** | When permissions cannot be evaluated due to dependency failures, sensitive endpoints never grant default access |
 
-Có thể áp dụng **property-based testing**: sinh các kết hợp role, action, owner, tenant, trạng thái tài nguyên; so sánh quyết định server với đặc tả độc lập. Để phát hiện thay đổi bất thường, dùng **metamorphic tests**:
+Apply **property-based testing**: generate combinations of roles, actions, owners, tenants, and resource states; compare server decisions against an independent specification. To detect anomalous changes, use **metamorphic tests**:
 
-- Giữ nguyên mọi thuộc tính khác, chuyển tài nguyên từ tenant được phép sang tenant không được phép thì kết quả không được trở thành `ALLOW`.
-- Thu hồi quyền duy nhất giúp `ALLOW` thì hành động không còn được cho phép, nếu không có đường cấp quyền độc lập hợp lệ.
-- Đặt tài nguyên từ `draft` thành `locked` phải ngăn các action bị cấm sửa tài nguyên đã khóa.
-- Biến một phiên còn hợp lệ thành phiên bị thu hồi không được làm tăng quyền.
+- Keeping all other attributes constant, moving a resource from an allowed tenant to a disallowed tenant must never produce `ALLOW`.
+- Revoking the sole permission enabling `ALLOW` must revoke access unless another valid grant path exists.
+- Transitioning a resource from `draft` to `locked` must block actions forbidden on locked resources.
+- Turning a valid session into a revoked session must never increase permissions.
 
-Các bất biến phải phản ánh **chính sách thật**: ví dụ một tài nguyên được chia sẻ liên tenant hợp lệ sẽ cần rule ngoại lệ rõ ràng, không thể áp dụng khẩu hiệu “mọi truy cập khác tenant đều cấm” mà không xét thiết kế sản phẩm.
+Invariants must reflect **the real policy**: for instance, a legitimately cross-tenant-shared resource requires an explicit exception rule rather than blindly enforcing "all cross-tenant access is forbidden" without consulting product design.
 
-## 8. Kiểm tra đồng thời và các luồng nhiều bước
+## 8. Concurrency and Multi-Step Flows
 
-Lỗi leo thang có thể chỉ xuất hiện khi nhiều request chạy đồng thời hoặc một quyết định được dùng lâu hơn thời điểm nó còn hợp lệ.
+Escalation bugs may surface only when requests execute concurrently or when a decision outlives its validity window.
 
-### Race condition và TOCTOU
+### Race Conditions and TOCTOU
 
-Ví dụ: Carol có quyền đổi role tại `org-a`, nhưng role `tenant-admin` của Carol bị thu hồi đúng lúc cô gửi request gán quyền mới. Nếu API đọc quyền trước, rồi cập nhật DB sau khi quyền đã bị thu hồi, thao tác có thể hoàn thành trái với chính sách thời điểm thực thi.
+Example: Carol holds permission to change roles in `org-a`, yet Carol's `tenant-admin` role is revoked right as she submits a role-assignment request. If the API reads permissions first and updates the DB after revocation, the operation can complete against execution-time policy.
 
-Kiểm thử nên mô phỏng thứ tự:
+Tests should simulate this ordering:
 
 ~~~text
-T1: Request phân quyền cho actor → ALLOW (role còn hiệu lực)
-T2: Thu hồi role admin của actor → COMMIT
-T3: Request từ T1 thực hiện ghi role cho người khác
+T1: Request checks actor's permissions → ALLOW (role still valid)
+T2: Actor's admin role is revoked → COMMIT
+T3: Request from T1 writes a role grant for another user
 ~~~
 
-Kỳ vọng tùy yêu cầu nghiệp vụ về **mốc hiệu lực** và tính nhất quán. Với hành động nhạy cảm, cần dùng điều kiện version, khóa giao dịch hoặc ràng buộc phù hợp để tránh ghi thành công dưới quyền vừa bị thu hồi. Test phải ghi rõ thứ tự sự kiện và kiểm tra trạng thái cuối.
+Expectations depend on business requirements regarding **effective cutoffs** and consistency. Sensitive actions require version checks, transaction locks, or appropriate constraints to avoid committing under freshly revoked privileges. Tests must enforce exact event ordering and inspect final state.
 
-### Tác vụ bất đồng bộ
+### Asynchronous Jobs
 
-Một `POST /reports/export` có thể chỉ xếp hàng job, còn worker thực sự đọc dữ liệu vài phút sau. Người gọi có thể mất quyền trong khoảng đó.
+A `POST /reports/export` might only enqueue a job, while the worker reads data minutes later. The caller might lose permissions in the interim.
 
-Hãy thử: tạo job → thu hồi quyền → cho worker chạy. Worker phải đánh giá lại quyền ở thời điểm thực thi hoặc tuân thủ một cơ chế ủy quyền có phạm vi và thời hạn đã được phê duyệt; không dùng mãi cờ `authorized=true` ghi lúc xếp hàng.
+Test: create job → revoke permissions → run worker. Workers must re-evaluate permissions at execution time or obey an approved, scoped, time-bound delegation mechanism—never blindly trusting an `authorized=true` flag recorded at enqueue time.
 
-Tương tự, kiểm tra webhook, scheduled jobs, GraphQL subscription, WebSocket hoặc stream nhạy cảm: một kiểm tra duy nhất khi tạo kết nối không mặc nhiên bảo vệ mọi thông điệp về sau.
+Similarly, test webhooks, scheduled jobs, GraphQL subscriptions, WebSockets, or sensitive streams: a single check at connection setup does not automatically protect every subsequent message.
 
-### Các bước workflow
+### Workflow Steps
 
-Nếu quy trình cấp quyền gồm **tạo yêu cầu → phê duyệt → áp dụng**, hãy thử gọi trực tiếp bước cuối, thay ID người phê duyệt, gửi lặp request, hoặc bỏ qua bước xác nhận bắt buộc. Bất kỳ bước nào có khả năng tạo side effect cấp quyền phải xác minh trạng thái và quyền hiện hành.
+If a permission-granting flow consists of **create request → approve → apply**, try calling the final step directly, swapping the approver ID, replaying requests, or skipping mandatory confirmations. Any step capable of producing privilege-granting side effects must verify current state and permissions.
 
-## 9. Quan sát, báo cáo và đưa vào CI
+## 9. Observability, Reporting, and CI Integration
 
-Một privilege escalation test tốt phải tạo bằng chứng đủ để sửa đúng lỗi:
+A good privilege escalation test produces enough evidence to fix the exact bug:
 
-| Thông tin | Nội dung cần ghi |
+| Field | What to Record |
 | --- | --- |
-| **Policy expectation** | Subject/action/resource/context và rule hay bất biến được kỳ vọng |
-| **Reproduction** | API, phương thức HTTP, trạng thái fixture, bản build và policy revision |
-| **Observed behavior** | Status, dữ liệu trả về, cập nhật DB, side effects, audit |
-| **Security impact** | Vượt quyền theo role, object, tenant hay workflow nào |
-| **Regression assertion** | Test tự động ngăn lỗi tái xuất hiện |
+| **Policy expectation** | Subject/action/resource/context and expected rule or invariant |
+| **Reproduction** | API, HTTP method, fixture state, build version, and policy revision |
+| **Observed behavior** | Status, returned payload, DB mutations, side effects, audits |
+| **Security impact** | Which role, object, tenant, or workflow privilege was bypassed |
+| **Regression assertion** | Automated test preventing recurrence |
 
-Không ghi nguyên bearer token, refresh token, cookie, mật khẩu, OTP hoặc dữ liệu cá nhân nhạy cảm vào artifact test và log. Dùng định danh giả lập, correlation ID và thông tin role/tenant/resource ở mức cần thiết.
+Never record raw bearer tokens, refresh tokens, cookies, passwords, OTPs, or sensitive PII in test artifacts or logs. Use synthetic identifiers, correlation IDs, and minimal role/tenant/resource metadata.
 
-Nên chạy kiểm thử quan trọng trong pipeline khi thay đổi:
+Run critical tests in pipelines whenever modifying:
 
-- Endpoint, middleware, policy engine hoặc combining algorithm.
-- Role/permission mapping, logic cấp và thu hồi role.
-- Cấu trúc tenant, ownership, ACL, chia sẻ tài nguyên.
-- Session/JWT, cache phân quyền, worker và các đường thực thi mới.
+- Endpoints, middleware, policy engines, or combining algorithms.
+- Role/permission mappings, role granting and revocation logic.
+- Tenant structures, ownership, ACLs, or resource sharing.
+- Sessions/JWTs, authorization caches, workers, or new execution paths.
 
-Ưu tiên một **bộ kiểm thử hồi quy cốt lõi** chạy nhanh ở mỗi pull request, kết hợp integration/E2E ở các điểm có nguy cơ cao. Sử dụng coverage theo **hành động × role × tenant × resource state** để phát hiện phần chưa có test, thay vì chỉ đo line coverage.
+Prioritize a fast **core regression suite** on every pull request, paired with integration/E2E tests on high-risk areas. Track coverage across **action × role × tenant × resource state** to expose untested gaps rather than relying solely on line coverage.
 
-## 10. Các sai lầm dễ gặp
+## 10. Common Pitfalls
 
-| Sai lầm kiểm thử | Vì sao chưa đủ | Cách làm đúng |
+| Testing Mistake | Why It Is Insufficient | Correct Approach |
 | --- | --- | --- |
-| Chỉ kiểm tra nút quản trị bị ẩn | API vẫn có thể gọi trực tiếp | Gọi API bằng session quyền thấp |
-| Chỉ test user chưa đăng nhập | Không phát hiện quyền ngang hoặc tenant | Test user **đã xác thực** nhưng thiếu quyền |
-| Chỉ test `403` ở response | DB/job vẫn có thể bị sửa | Assert trạng thái và side effects không đổi |
-| Dùng cùng một user cho mọi test | Không có ranh giới owner/tenant | Tạo nhiều subject và object độc lập |
-| Test expected bằng chính policy code cần kiểm tra | Cùng lỗi có thể xuất hiện ở cả test và sản phẩm | Oracle lấy từ đặc tả độc lập |
-| Chỉ test role, bỏ qua resource/context | Bỏ sót BOLA, ABAC, SoD, MFA | Lập ma trận đủ subject/action/resource/context |
-| Tin user/tenant được gửi từ client | Có thể làm giả thông tin đặc quyền | So sánh với nguồn dữ liệu server đáng tin |
-| Chỉ test đồng bộ API đầu tiên | Worker/job có thể thực thi quá quyền | Kiểm thử thời điểm thực thi và trạng thái queue |
-| Bỏ qua cache/session đang sống | Quyền cũ tồn tại sau thu hồi | Test cùng token và đa instance sau thay đổi quyền |
-| Cho test dùng quyền admin để chuẩn bị và gọi endpoint kiểm thử | Sai chủ thể thực thi có thể che lỗi | Tách rõ setup privileged và request của subject mục tiêu |
+| Checking only that admin buttons are hidden | APIs can still be called directly | Call APIs with low-privilege sessions |
+| Testing only unauthenticated users | Misses horizontal or tenant bypasses | Test **authenticated** users lacking permissions |
+| Checking only `403` in responses | DB/jobs might still have been mutated | Assert unchanged state and side effects |
+| Using one user for all tests | Lacks owner/tenant boundaries | Create multiple independent subjects and objects |
+| Computing expectations with the policy code under test | Same bug can exist in both test and product | Derive oracle from independent specification |
+| Testing only roles, skipping resource/context | Misses BOLA, ABAC, SoD, MFA | Build full subject/action/resource/context matrices |
+| Trusting client-sent user/tenant fields | Privilege fields can be spoofed | Compare against trusted server data sources |
+| Testing only the initial synchronous API | Workers/jobs can execute with excess privileges | Test execution time and queue state |
+| Ignoring live caches/sessions | Old privileges persist post-revocation | Test same token and multi-instance post-change |
+| Using admin rights to prepare and invoke tested endpoints | Wrong executing subject can mask bugs | Separate privileged setup from target subject requests |
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-Một hệ thống quản lý hợp đồng đa tenant có các chức năng:
+A multi-tenant contract management system provides:
 
-- `GET /tenants/{tenant}/contracts/{id}`: đọc hợp đồng.
-- `PATCH /tenants/{tenant}/contracts/{id}`: sửa hợp đồng ở trạng thái `draft`.
-- `POST /tenants/{tenant}/members/{id}/roles`: gán role có kiểm soát.
-- `POST /tenants/{tenant}/contracts/{id}/export`: tạo tác vụ xuất dữ liệu.
+- `GET /tenants/{tenant}/contracts/{id}`: read contract.
+- `PATCH /tenants/{tenant}/contracts/{id}`: edit `draft` contract.
+- `POST /tenants/{tenant}/members/{id}/roles`: controlled role assignment.
+- `POST /tenants/{tenant}/contracts/{id}/export`: create data export job.
 
-Người dùng `minh` là `editor` ở `org-a`, không có membership ở `org-b`. Một số hợp đồng `org-a` đã khóa; hợp đồng `org-b` vẫn ở trạng thái `draft`. Access token của Minh còn hạn 30 phút sau khi bị thu hồi role `editor`. Worker export chạy bằng service account có quyền đọc nhiều tenant.
+User `minh` is an `editor` in `org-a` with no membership in `org-b`. Some `org-a` contracts are locked; `org-b` contracts are in `draft` state. Minh's access token remains valid for 30 minutes after his `editor` role is revoked. The export worker runs with a service account authorized to read multiple tenants.
 
-Hãy thiết kế bộ kiểm thử:
+Design a test suite to:
 
-1. Kiểm tra **vertical escalation** bằng endpoint gán role và quyền cấp role đích.
-2. Kiểm tra **horizontal escalation** bằng hai hợp đồng cùng tenant nhưng khác ownership/ACL.
-3. Kiểm tra **cross-tenant** bằng hợp đồng `org-b` và trường tenant ở URL, body hoặc filter.
-4. Kiểm tra **ABAC** khi hợp đồng chuyển từ `draft` sang `locked` và khi MFA quá hạn.
-5. Kiểm tra **stale privilege** bằng cùng token sau thu hồi role.
-6. Kiểm tra **export job** khi quyền bị thu hồi giữa lúc xếp hàng và khi worker bắt đầu chạy.
-7. Với mỗi ca bị từ chối, mô tả bằng chứng chứng minh không có thay đổi trái phép ở dữ liệu, file export hoặc hàng đợi.
+1. Test **vertical escalation** via the role-assignment endpoint and target-role permissions.
+2. Test **horizontal escalation** using two contracts in the same tenant with different ownership/ACLs.
+3. Test **cross-tenant** access using `org-b` contracts and tenant fields in URLs, bodies, or filters.
+4. Test **ABAC** when a contract transitions from `draft` to `locked` and when MFA expires.
+5. Test **stale privilege** using the same token after role revocation.
+6. Test **export jobs** when permissions are revoked between queuing and worker execution.
+7. For every denied case, describe evidence proving zero unauthorized mutations in data, export files, or queues.
 
-**Gợi ý đối chiếu:** ma trận nên có cả `ALLOW` hợp lệ và `DENY` theo role, owner, tenant, resource state, session/context. Khi một request bị từ chối, cần xác minh response **và** trạng thái nguồn; khi quyền thay đổi, phải xác minh hiệu lực tại backend đang xử lý request hoặc job thực tế. Không được dựa riêng vào việc token chưa hết hạn hoặc worker có quyền hệ thống.
+**Reference hint:** the matrix should include both valid `ALLOW` cases and `DENY` cases across role, owner, tenant, resource state, and session/context. When a request is denied, verify both the response **and** underlying state; when permissions change, verify enforcement in the backend handling the live request or job. Never rely solely on unexpired tokens or broad worker system privileges.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Kiểm thử leo thang đặc quyền không chỉ hỏi “người dùng có được vào trang admin không?”** Nó hỏi liệu mỗi hành động trên từng đối tượng, tenant và trạng thái nghiệp vụ có được thực hiện bởi **đúng chủ thể với quyền hiệu lực hiện tại** hay không.
+**Privilege escalation testing does not ask merely "can the user open the admin page?"** It asks whether every action on each object, tenant, and business state is executed strictly by **the right subject holding currently active permissions**.
 
-Một bộ kiểm thử đáng tin cậy cần dữ liệu ranh giới rõ ràng, oracle độc lập, gọi API từ quyền thấp, đo cả side effect, kiểm tra các luồng gián tiếp và hồi quy sau thay đổi chính sách. Mục tiêu là phát hiện mọi đường có thể biến một yêu cầu **không được phép** thành tác động thật trong hệ thống.
+A reliable test suite requires clear boundary data, an independent oracle, API calls from low-privilege accounts, side-effect measurements, coverage of indirect flows, and regression checks after policy changes. The goal is detecting every path that could turn an **unauthorized** request into a real effect in the system.

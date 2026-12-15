@@ -1,41 +1,41 @@
-# Authentication time và authentication method
+# Authentication Time and Authentication Method
 
-Khi ứng dụng nhận được một ID token sau luồng đăng nhập OpenID Connect (OIDC), việc biết **người dùng là ai** chưa đủ cho mọi quyết định bảo mật. Một thao tác đổi mật khẩu, phê duyệt thanh toán hoặc cấp khóa API có thể yêu cầu thêm hai loại bằng chứng: **người dùng đã được xác thực cách đây bao lâu** và **đã sử dụng phương thức xác thực nào**.
+When an application receives an ID token after an OpenID Connect (OIDC) login flow, knowing **who the user is** is not enough for every security decision. Operations like changing a password, approving a payment, or issuing an API key may require two additional forms of proof: **how recently the user was authenticated** and **which authentication method was used**.
 
-Trong nhóm **Claims** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, các thông tin này chủ yếu được biểu diễn bằng `auth_time` (*authentication time*) và `amr` (*Authentication Methods References*). Claim `acr` (*Authentication Context Class Reference*) thường đi cùng để thể hiện lớp bảo đảm xác thực. Bài học phân tích chính xác ý nghĩa, giới hạn và cách xác minh các claim này trong OAuth 2.0/OIDC; đồng thời liên hệ với vòng đời JWT, opaque token, access token, refresh token và nguy cơ token bị đánh cắp hoặc phát lại.
+In the **Claims** section of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this information is primarily expressed via `auth_time` (*authentication time*) and `amr` (*Authentication Methods References*). The `acr` (*Authentication Context Class Reference*) claim often accompanies them to indicate the authentication assurance class. This lesson analyzes the exact meaning, limitations, and validation of these claims in OAuth 2.0/OIDC, while connecting them to JWT lifecycles, opaque tokens, access tokens, refresh tokens, and the risks of stolen or replayed tokens.
 
-**Nguyên tắc xuyên suốt:** thời gian và phương thức xác thực chỉ là dữ liệu có ý nghĩa bảo mật khi được phát hành bởi nguồn có thẩm quyền, xuất hiện trong token/ngữ cảnh đã được xác minh và được đánh giá cùng chính sách phân quyền của ứng dụng.
+**Overarching principle:** authentication time and method are only security-meaningful when issued by an authoritative source, present in a verified token/context, and evaluated alongside the application's authorization policy.
 
-## 1. Authentication time và authentication method giải quyết bài toán gì?
+## 1. What Problem Do Authentication Time and Authentication Method Solve?
 
-Giả sử người dùng đăng nhập vào cổng quản trị lúc 08:00 bằng mật khẩu. Đến 11:00, trình duyệt vẫn duy trì phiên SSO và ứng dụng được cấp một ID token mới. Người dùng muốn xóa API key của tổ chức.
+Suppose a user logs into an admin portal at 08:00 with a password. By 11:00, the browser still maintains an SSO session and the application is issued a fresh ID token. The user wants to delete the organization's API key.
 
-Ứng dụng cần trả lời ít nhất bốn câu hỏi độc lập:
+The application must answer at least four independent questions:
 
-1. **Identity:** đây có đúng tài khoản đang đăng nhập không?
-2. **Freshness:** lần xác thực gần nhất có đủ mới cho việc xóa khóa không?
-3. **Method/assurance:** bằng chứng đăng nhập có đáp ứng lớp bảo đảm mà chính sách yêu cầu không?
-4. **Authorization:** tài khoản có được phép xóa **API key cụ thể thuộc tenant đó** không?
+1. **Identity:** is this the right logged-in account?
+2. **Freshness:** was the most recent authentication recent enough for deleting a key?
+3. **Method/assurance:** does the login evidence meet the assurance class required by policy?
+4. **Authorization:** is the account permitted to delete **that specific API key belonging to that tenant**?
 
-Một ID token có chữ ký hợp lệ và chưa hết hạn có thể trả lời câu hỏi định danh theo phạm vi OIDC, nhưng **không tự chứng minh** cả tính mới, mức bảo đảm hay quyền xóa khóa. Đó là lý do cần hiểu từng claim.
+An ID token with a valid signature and unexpired timestamp can answer the identity question within OIDC scope, yet it **does not automatically prove** freshness, assurance level, or permission to delete keys. That is why each claim must be understood individually.
 
-| Claim/thuộc tính | Trả lời câu hỏi | Ví dụ | Giới hạn |
-| --- | --- | --- | --- |
-| `sub` | Chủ thể nào đã được xác thực? | `user-123` | Không thể hiện người dùng được làm gì |
-| `auth_time` | Người dùng được OP xác thực khi nào? | `1893456000` | Không nói phương thức hay quyền truy cập |
-| `amr` | OP ghi nhận phương thức xác thực nào? | `["pwd", "otp"]` | Không tự bảo đảm mức độ mạnh, tính mới hoặc quyền |
-| `acr` | OP khẳng định lớp ngữ cảnh xác thực nào? | `urn:example:assurance:strong` | Ý nghĩa phụ thuộc định nghĩa/hợp đồng với OP |
-| `iat` | Token được phát hành khi nào? | `1893459000` | Không phải thời điểm người dùng vừa đăng nhập |
-| `exp` | Token có hạn đến khi nào? | `1893462600` | Token còn hạn không chứng minh xác thực còn mới |
-| `scope` của access token | Token được cấp phạm vi truy cập API nào? | `keys:delete` | Không thay thế phân quyền theo tài nguyên/tenant |
+| Claim / Attribute | Question Answered | Example | Limitation |
+|---|---|---|---|
+| `sub` | Which subject was authenticated? | `user-123` | Does not express what the user is allowed to do |
+| `auth_time` | When did the OP authenticate the user? | `1893456000` | Does not state method or access rights |
+| `amr` | Which authentication methods did the OP record? | `["pwd", "otp"]` | Does not guarantee strength, freshness, or permissions |
+| `acr` | Which authentication context class did the OP assert? | `urn:example:assurance:strong` | Meaning depends on definitions/contract with the OP |
+| `iat` | When was the token issued? | `1893459000` | Not when the user just logged in |
+| `exp` | Until when is the token valid? | `1893462600` | An unexpired token does not prove fresh authentication |
+| Access token `scope` | Which API access scope was granted to the token? | `keys:delete` | Does not replace resource/tenant authorization |
 
-Trong bảng này, `auth_time`, `amr` và `acr` được hiểu theo **ngữ cảnh xác thực của OIDC**, thông thường qua **ID token** dành cho client/Relying Party (RP). Các hệ thống có thể truyền thông tin assurance tới resource server qua **access token/introspection** theo hợp đồng riêng, nhưng không được mặc định rằng mọi access token đều chứa ba claim này.
+In this table, `auth_time`, `amr`, and `acr` are understood in the **OIDC authentication context**, typically via an **ID token** intended for the client/Relying Party (RP). Systems may convey assurance metadata to a resource server via an **access token/introspection** under a dedicated contract, yet you must never assume every access token contains these three claims.
 
-## 2. Claim `auth_time`: thời điểm **xác thực**, không phải thời điểm phát hành token
+## 2. The `auth_time` Claim: **Authentication** Time, Not Token Issuance Time
 
-OIDC định nghĩa `auth_time` là thời điểm xảy ra sự kiện xác thực người dùng. Giá trị là một **NumericDate**, tức số giây kể từ mốc Unix Epoch `1970-01-01T00:00:00Z`, không phải mili giây.
+OIDC defines `auth_time` as the time when the End-User authentication occurred. Its value is a **NumericDate**, i.e., seconds since the Unix Epoch `1970-01-01T00:00:00Z`, not milliseconds.
 
-Ví dụ một payload ID token **minh họa**, chưa phải token được ký:
+Example of an **illustrative** ID token payload, not a signed token:
 
 ```json
 {
@@ -51,147 +51,147 @@ Ví dụ một payload ID token **minh họa**, chưa phải token được ký:
 }
 ```
 
-Ba mốc quan trọng ở đây:
+Three key timestamps here:
 
-- `auth_time = 1893456000`: OP xác thực người dùng tại thời điểm này.
-- `iat = 1893459000`: OP phát hành ID token **3.000 giây sau lần xác thực**.
-- `exp = 1893462600`: ID token hết hạn sau thời điểm phát hành 3.600 giây.
+- `auth_time = 1893456000`: the OP authenticated the user at this time.
+- `iat = 1893459000`: the OP issued the ID token **3,000 seconds after authentication**.
+- `exp = 1893462600`: the ID token expires 3,600 seconds after issuance.
 
-Tại thời điểm `now = 1893459300`, ID token mới được phát hành **300 giây trước** nhưng người dùng đã được xác thực **3.300 giây trước** (55 phút). Nếu ứng dụng yêu cầu xác thực trong vòng 5 phút, token này **không đáp ứng** mặc dù `exp` vẫn còn xa.
+At `now = 1893459300`, the ID token was issued only **300 seconds ago**, yet the user was authenticated **3,300 seconds ago** (55 minutes). If the application requires authentication within 5 minutes, this token **does not qualify** even though `exp` is still far away.
 
-### 2.1. Phân biệt với `iat`, `nbf`, `exp`
+### 2.1. Distinguishing from `iat`, `nbf`, `exp`
 
-| Claim | Thuộc về vòng đời nào? | Ý nghĩa bảo mật |
-| --- | --- | --- |
-| `auth_time` | Sự kiện xác thực tại OP | Đánh giá độ mới của xác thực, khi OP có cam kết ngữ nghĩa tương ứng |
-| `iat` | Phát hành JWT | Kiểm tra thời điểm phát hành hợp lý hoặc chính sách tuổi token |
-| `nbf` | Hiệu lực JWT | Token chưa được chấp nhận trước thời điểm này |
-| `exp` | Hiệu lực JWT | Token không được chấp nhận tại hoặc sau thời điểm hết hạn |
+| Claim | Which Lifecycle Does It Belong To? | Security Meaning |
+|---|---|---|
+| `auth_time` | Authentication event at the OP | Evaluates authentication freshness, when the OP commits to those semantics |
+| `iat` | JWT issuance | Checks reasonable issuance time or token age policy |
+| `nbf` | JWT validity | Token must not be accepted before this time |
+| `exp` | JWT validity | Token must not be accepted on or after expiration |
 
-**Không sử dụng `iat` để giả lập `auth_time` khi claim bị thiếu.** Một OP có thể phát hành nhiều ID token mới dựa trên một phiên đăng nhập cũ. Tương tự, dùng `exp - iat` để suy ra «thời gian phiên đăng nhập» là sai vì đó chỉ là tuổi thọ token được phát hành.
+**Never use `iat` as a stand-in for `auth_time` when the claim is missing.** An OP can mint multiple new ID tokens from an old login session. Likewise, using `exp - iat` to infer "login session duration" is wrong because that is merely the issued token's lifetime.
 
-`auth_time` cũng **không phải** timestamp client click vào nút đăng nhập, timestamp tạo cookie phiên RP hay lúc resource server nhận request. Những mốc này phục vụ các quy trình khác nhau.
+`auth_time` is also **not** when the user clicked the login button, when the RP session cookie was created, or when the resource server received the request. Those timestamps serve different processes.
 
-### 2.2. Đơn vị, định dạng và sai lệch đồng hồ
+### 2.2. Units, Format, and Clock Skew
 
-Một lỗi phổ biến trong JavaScript/Java là nhầm giây với mili giây:
+A common bug in JavaScript/Java is confusing seconds with milliseconds:
 
 ```java
-// auth_time trong OIDC là số giây Unix, không phải mili giây.
+// auth_time in OIDC is Unix seconds, not milliseconds.
 long authenticationTimeSeconds = 1893456000L;
 Instant authenticatedAt = Instant.ofEpochSecond(authenticationTimeSeconds);
 
-// Sai nếu dùng ofEpochMilli(authenticationTimeSeconds).
+// WRONG if using ofEpochMilli(authenticationTimeSeconds).
 Instant wrong = Instant.ofEpochMilli(authenticationTimeSeconds);
 ```
 
-Validator nên kiểm tra giá trị là NumericDate hợp lệ, không chấp nhận chuỗi tùy ý, `null`, giá trị âm/vô lý theo chính sách, và không tin timestamp quá xa trong tương lai. Hệ thống phân tán cần đồng bộ giờ máy chủ và chỉ cho phép **clock skew có giới hạn**. Sai lệch đồng hồ không được dùng như cơ chế hợp thức hóa một phiên xác thực cũ quá lâu.
+Validators should verify the value is a valid NumericDate, rejecting arbitrary strings, `null`, negative/nonsensical values per policy, and timestamps too far in the future. Distributed systems must synchronize server clocks and allow only **bounded clock skew**. Clock skew must never be used to legitimize a stale authentication session.
 
-## 3. Claim `amr`: phương thức xác thực được OP ghi nhận
+## 3. The `amr` Claim: Authentication Methods Recorded by the OP
 
-`amr` (*Authentication Methods References*) là mảng các chuỗi mô tả phương thức được OP sử dụng trong sự kiện xác thực người dùng. Một số giá trị được đăng ký tại **RFC 8176**:
+`amr` (*Authentication Methods References*) is an array of strings describing the authentication methods used by the OP during the user authentication event. Several values are registered in **RFC 8176**:
 
-| Giá trị | Ý nghĩa khái quát | Điều **không** thể suy ra chỉ từ mã |
-| --- | --- | --- |
-| `pwd` | Xác thực bằng mật khẩu | Mật khẩu có chống phishing, có bị lộ hoặc được dùng cùng yếu tố khác không |
-| `otp` | Sử dụng one-time password | Đây là TOTP, HOTP, OTP phần cứng hay kênh vận chuyển cụ thể nào |
-| `sms` | Phương thức liên quan SMS | SMS đủ bảo đảm chống chiếm SIM/phishing không |
-| `pin` | Sử dụng mã PIN | PIN dùng để mở khóa local hay là yếu tố được OP kiểm chứng từ xa |
-| `hwk` | Sử dụng khóa mật mã bảo vệ bằng phần cứng | Triển khai có thực sự đáp ứng mức bảo đảm của tổ chức không |
-| `swk` | Sử dụng khóa mật mã trong phần mềm | Khóa có được bảo vệ tương đương phần cứng không |
-| `mfa` | OP xác nhận quy trình xác thực đa yếu tố | Những yếu tố đó độc lập, đủ mạnh, chống phishing hay còn đủ mới không |
+| Value | General Meaning | What **Cannot** Be Inferred from the Code Alone |
+|---|---|---|
+| `pwd` | Password-based authentication | Whether the password is phishing-resistant, leaked, or combined with another factor |
+| `otp` | One-time password usage | Whether it is TOTP, HOTP, hardware OTP, or which delivery channel was used |
+| `sms` | SMS-related method | Whether SMS provides sufficient protection against SIM swap/phishing |
+| `pin` | PIN usage | Whether PIN was local device unlock or a factor remotely verified by the OP |
+| `hwk` | Hardware-protected cryptographic key | Whether the deployment truly meets the organization's assurance level |
+| `swk` | Software-protected cryptographic key | Whether the key enjoys hardware-equivalent protection |
+| `mfa` | OP confirms a multi-factor authentication flow | Whether those factors are independent, strong, phishing-resistant, or sufficiently recent |
 
-Ví dụ `"amr": ["pwd", "otp"]` là tuyên bố OP đã ghi nhận mật khẩu và OTP. **Không đếm số phần tử của `amr` để kết luận đã có hai yếu tố độc lập.** Các giá trị chỉ có ý nghĩa chính xác trong định nghĩa và triển khai của issuer.
+For example, `"amr": ["pwd", "otp"]` asserts that the OP recorded password and OTP. **Do not count elements in `amr` to conclude two independent factors were used.** Values carry exact meaning only under the issuer's definition and implementation.
 
-Các danh mục phương thức có thể thay đổi hoặc được mở rộng theo thỏa thuận. Nếu RP phụ thuộc một giá trị AMR mở rộng như `"urn:example:method:passkey"`, RP cần hợp đồng với OP về cách phát hành và kiểm tra giá trị này. Một chuỗi tự đặt không mang theo mức bảo đảm chuẩn toàn cầu.
+Method categories can change or be extended by agreement. If an RP relies on an extended AMR value like `"urn:example:method:passkey"`, the RP needs a contract with the OP on how it is issued and checked. A custom string carries no global standardized assurance level.
 
-### 3.1. Phương thức nào đã được dùng, phương thức nào đang có sẵn?
+### 3.1. Which Methods Were Used vs. Which Methods Are Enrolled?
 
-`amr` nói về **phương thức OP ghi nhận cho sự kiện xác thực**, không phải danh sách các yếu tố đã đăng ký trong hồ sơ người dùng.
+`amr` describes **methods the OP recorded for the authentication event**, not the list of factors registered in the user's profile.
 
-Giả sử tài khoản đã đăng ký:
+Suppose an account has registered:
 
-- Một mật khẩu.
-- Một ứng dụng TOTP.
-- Một passkey.
+- A password.
+- A TOTP app.
+- A passkey.
 
-Nếu người dùng vừa đăng nhập chỉ bằng passkey, không thể kết luận `amr` phải có `pwd` hoặc `otp` chỉ vì tài khoản sở hữu các phương thức đó. Ngược lại, OP có thể sử dụng nhiều lớp xác thực SSO hoặc phương thức kết hợp theo chính sách của mình. RP cần hiểu **ngữ nghĩa report** của OP thay vì cố tự xây dựng lịch sử xác thực từ AMR.
+If the user just logged in using only the passkey, you cannot conclude `amr` must include `pwd` or `otp` simply because the account owns them. Conversely, an OP may rely on prior SSO layers or combined methods per its policy. The RP must understand the OP's **reporting semantics** instead of trying to reconstruct authentication history from AMR.
 
-### 3.2. Tại sao `amr` không đủ để chứng minh «MFA mạnh»?
+### 3.2. Why `amr` Alone Does Not Prove "Strong MFA"
 
-Mức bảo đảm còn liên quan tới nhiều đặc tính:
+Assurance level depends on several properties:
 
-1. **Tính độc lập của yếu tố**: mật khẩu + mã từ cùng một bí mật không nhất thiết là hai yếu tố độc lập.
-2. **Khả năng chống phishing**: OTP nhập trên website giả có thể bị chuyển tiếp; một số phương thức xác thực bằng khóa ràng buộc origin có thể cung cấp bảo vệ tốt hơn.
-3. **Chất lượng đăng ký/khôi phục**: phương thức mạnh có thể bị suy yếu bởi quy trình khôi phục tài khoản quá dễ.
-4. **Thời điểm sử dụng**: MFA từ nhiều giờ trước có thể chưa đủ cho hành động yêu cầu xác thực mới.
-5. **Mô hình thiết bị và session**: OP có thể dựa trên phiên SSO hiện có hoặc đánh giá rủi ro theo chính sách.
+1. **Factor independence:** a password plus a code derived from the same secret are not necessarily two independent factors.
+2. **Phishing resistance:** an OTP entered on a fake website can be relayed; origin-bound key-based authentication methods can provide stronger protection.
+3. **Enrollment/recovery quality:** strong methods can be undermined by weak account recovery workflows.
+4. **Usage timing:** MFA from hours ago may not suffice for an action requiring fresh authentication.
+5. **Device and session model:** the OP may rely on an existing SSO session or risk evaluation per policy.
 
-Do đó, nếu yêu cầu «đạt lớp assurance X», nên kiểm tra **`acr` theo hợp đồng OP–RP** cùng `auth_time`, thay vì chỉ dựa trên tập `amr`. AMR có thể hữu ích cho giải thích, kiểm toán hoặc chính sách đã được tổ chức định nghĩa riêng.
+Therefore, if you require "achieving assurance class X," check **`acr` under the OP–RP contract** alongside `auth_time`, rather than relying solely on the `amr` array. AMR can assist explanations, auditing, or organization-defined custom policies.
 
-## 4. Claim `acr` hỗ trợ diễn giải `amr` như thế nào?
+## 4. How Does `acr` Support Interpreting `amr`?
 
-`acr` (*Authentication Context Class Reference*) là định danh cho một **lớp ngữ cảnh xác thực**. Một lớp có thể mô tả yêu cầu kết hợp nhiều yếu tố như phương thức, cách enrollment, bảo vệ khóa, các quy trình khôi phục và mức bảo đảm đã cam kết.
+`acr` (*Authentication Context Class Reference*) is an identifier for an **authentication context class**. A class can specify combined requirements across methods, enrollment processes, key protection, recovery procedures, and committed assurance levels.
 
-Ví dụ tổ chức **tự quy ước**:
+Organization-defined **illustrative** example:
 
-| Claim | Giá trị minh họa | Giải thích |
-| --- | --- | --- |
-| `acr` | `urn:example:assurance:basic` | Lớp xác thực cơ bản do tổ chức định nghĩa |
-| `acr` | `urn:example:assurance:strong` | Lớp xác thực mạnh hơn theo hợp đồng OP–RP |
-| `amr` | `["pwd", "otp"]` | Phương thức được OP ghi nhận trong sự kiện |
-| `auth_time` | `1893456000` | Mốc thời gian xác thực do OP ghi nhận |
+| Claim | Illustrative Value | Explanation |
+|---|---|---|
+| `acr` | `urn:example:assurance:basic` | Basic authentication class defined by the organization |
+| `acr` | `urn:example:assurance:strong` | Stronger authentication class per OP–RP contract |
+| `amr` | `["pwd", "otp"]` | Methods recorded by the OP in the event |
+| `auth_time` | `1893456000` | Authentication timestamp recorded by the OP |
 
-**`urn:example:assurance:strong` chỉ là giá trị ví dụ**, không phải mức bảo đảm mặc định của OIDC. Ứng dụng không được kết luận một token «chống phishing» chỉ vì `acr` chứa từ `strong`, `mfa` hoặc `high`. Phải biết OP đã định nghĩa lớp đó ra sao và hỗ trợ điều kiện gì.
+**`urn:example:assurance:strong` is only an example value**, not a default OIDC assurance level. Applications must not conclude a token is "phishing-resistant" merely because `acr` contains words like `strong`, `mfa`, or `high`. You must know how the OP defines that class and which conditions it enforces.
 
-Điểm khác biệt quan trọng:
+Crucial distinction:
 
-- `auth_time`: **khi nào** người dùng được xác thực?
-- `amr`: **phương thức nào** đã tham gia?
-- `acr`: OP xác nhận sự kiện đáp ứng **lớp ngữ cảnh nào**?
+- `auth_time`: **when** was the user authenticated?
+- `amr`: **which methods** participated?
+- `acr`: **which context class** does the OP confirm the event satisfied?
 
-Một `acr` đủ mạnh nhưng `auth_time` quá cũ có thể vẫn phải step-up. Một `auth_time` mới nhưng `acr` chưa đủ cũng phải step-up hoặc từ chối. Cả hai không thay thế **phân quyền trên tài nguyên**.
+A sufficiently strong `acr` with a stale `auth_time` may still require step-up. A fresh `auth_time` with an insufficient `acr` also requires step-up or denial. Neither replaces **resource authorization**.
 
-## 5. Ngữ cảnh các claim được phát hành: OIDC khác OAuth 2.0
+## 5. Context Where Claims Are Issued: OIDC Differs from OAuth 2.0
 
-**OAuth 2.0** chủ yếu quy định luồng ủy quyền và cách client nhận quyền gọi resource server. **OIDC** bổ sung lớp xác thực danh tính và **ID token** dành cho client/Relying Party (RP).
+**OAuth 2.0** primarily specifies authorization flows and how clients obtain permission to call resource servers. **OIDC** adds an identity authentication layer and an **ID token** intended for the client/Relying Party (RP).
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant RP as Relying Party / Client
     participant OP as OpenID Provider / Authorization Server
     participant RS as Resource Server
-    U->>RP: Đăng nhập
+    U->>RP: Sign in
     RP->>OP: /authorize (openid, state, nonce, PKCE, max_age, acr_values)
-    OP->>U: Xác thực theo chính sách
-    U-->>OP: Hoàn tất
+    OP->>U: Authenticate per policy
+    U-->>OP: Complete
     OP-->>RP: Authorization code
     RP->>OP: POST /token (code, code_verifier)
-    OP-->>RP: ID token (auth_time, acr, amr nếu được cấp) + access token
-    RP->>RP: Xác minh ID token và freshness/assurance
-    RP->>RS: Gọi API bằng access token đúng audience
-    RS->>RS: Kiểm tra token, scope và quyền tài nguyên
-    RS-->>RP: Kết quả
+    OP-->>RP: ID token (auth_time, acr, amr if issued) + access token
+    RP->>RP: Verify ID token and freshness/assurance
+    RP->>RS: Call API with access token of proper audience
+    RS->>RS: Verify token, scope, and resource permissions
+    RS-->>RP: Result
 ```
 
-**ID token** thường là JWT được ký, có `iss` (issuer), `sub` (subject), `aud` (client_id), `iat` và `exp`. RP là bên kiểm tra ID token cho mục đích xác thực người dùng.
+An **ID token** is typically a signed JWT containing `iss` (issuer), `sub` (subject), `aud` (client_id), `iat`, and `exp`. The RP validates the ID token for user authentication purposes.
 
-**Access token** có thể là JWT hoặc opaque token. Resource server phải chấp nhận access token dành cho **chính API đó**, với issuer, audience, scope và ràng buộc token phù hợp. **Không gửi ID token cho resource server như bearer access token**, kể cả khi ID token có `auth_time` hoặc `amr` rất hữu ích.
+An **access token** may be a JWT or an opaque token. The resource server must accept access tokens intended for **that exact API**, with appropriate issuer, audience, scope, and token bindings. **Never send an ID token to a resource server as a bearer access token**, even if the ID token carries very useful `auth_time` or `amr` data.
 
-Nếu API cần thông tin độ mới/MFA, kiến trúc phải cung cấp **bằng chứng có nguồn tin cậy** cho API, ví dụ thông qua:
+If an API needs freshness/MFA info, the architecture must supply **evidence from a trusted source** to the API—for instance, via:
 
-- Claim assurance được AS phát hành trong **access token dành cho RS**, theo profile/hợp đồng rõ ràng;
-- Metadata được AS cung cấp qua **token introspection** cho opaque token, với RS xác thực tới introspection endpoint;
-- Quyết định từ backend/PDP đáng tin, gắn với đúng phiên/chủ thể và request theo kiến trúc nội bộ.
+- Assurance claims issued by the AS in an **access token intended for the RS**, under an explicit profile/contract;
+- Metadata provided by the AS via **token introspection** for opaque tokens, with the RS authenticating to the introspection endpoint;
+- Decisions from a trusted backend/PDP bound to the right session/subject and request per internal architecture.
 
-Không đưa `auth_time`, `amr` hoặc `acr` từ localStorage, JSON body hoặc một header do client tự nhập rồi coi đó là kết quả xác thực.
+Never accept `auth_time`, `amr`, or `acr` from `localStorage`, a JSON body, or a client-supplied header as authentication results.
 
-## 6. Làm thế nào yêu cầu xác thực mới bằng `max_age`?
+## 6. How to Request Fresh Authentication Using `max_age`
 
-OIDC cho phép client gửi tham số **`max_age`** trong authorization request để đặt giới hạn tối đa cho thời gian đã trôi qua kể từ lần xác thực người dùng tại OP.
+OIDC allows the client to pass the **`max_age`** parameter in the authorization request to set an upper limit on the elapsed time since the user's authentication at the OP.
 
-Ví dụ ứng dụng yêu cầu xác thực **không quá 300 giây trước**:
+Example of an application requesting authentication **no more than 300 seconds ago**:
 
 ```http
 GET /authorize?response_type=code
@@ -206,29 +206,29 @@ GET /authorize?response_type=code
 Host: login.example.test
 ```
 
-Đoạn trên chỉ minh họa các tham số; khi gọi thật cần chuẩn hóa URL, mã hóa các giá trị và sinh `state`, `nonce`, `code_verifier` an toàn. Trong authorization code flow với PKCE, client đối chiếu `state`, dùng `code_verifier` khi đổi code; RP xác minh ID token và `nonce` nếu đã gửi.
+The snippet above only illustrates parameters; actual calls must format the URL cleanly, encode values, and generate `state`, `nonce`, and `code_verifier` securely. In the authorization code flow with PKCE, the client validates `state` and supplies `code_verifier` when exchanging the code; the RP validates the ID token and `nonce` if sent.
 
-Khi có yêu cầu `max_age`, OP phải đưa **`auth_time`** vào ID token được cấp để RP kiểm tra độ mới. Nếu OP thấy phiên xác thực hiện có quá cũ, nó phải thực hiện xác thực lại theo quy tắc OIDC thay vì âm thầm coi thời điểm phát hành token là thời điểm xác thực.
+When `max_age` is requested, the OP must include **`auth_time`** in the issued ID token so the RP can check freshness. If the OP finds the existing authentication session too old, it must re-authenticate the user per OIDC rules rather than silently treating token issuance time as authentication time.
 
-`max_age=0` yêu cầu xác thực lại, nhưng **không có nghĩa bắt buộc MFA**: người dùng có thể chỉ được yêu cầu nhập lại mật khẩu nếu chính sách OP quy định như vậy. Muốn yêu cầu một lớp bảo đảm cụ thể, cần chính sách assurance riêng và xác minh `acr` tương ứng.
+`max_age=0` requests re-authentication, yet **does not imply mandatory MFA**: the user might only be prompted to re-enter a password if OP policy dictates that. To require a specific assurance class, specify an explicit assurance policy and verify the corresponding `acr`.
 
-### 6.1. `prompt=login` có thay thế `max_age` không?
+### 6.1. Does `prompt=login` Replace `max_age`?
 
-`prompt=login` là gợi ý/yêu cầu OP thực hiện bước đăng nhập lại; bản thân việc thấy trang login **không phải bằng chứng có thể kiểm tra bằng claim** rằng người dùng xác thực trong ngưỡng thời gian ứng dụng cần. Với hành động có yêu cầu freshness rõ ràng, nên dùng `max_age`, kiểm tra `auth_time` và định nghĩa chính sách cho OP không đáp ứng.
+`prompt=login` hints/requests that the OP perform a fresh login step; merely seeing a login screen **is not claim-verifiable proof** that the user authenticated within the application's required window. For actions with explicit freshness requirements, use `max_age`, verify `auth_time`, and define policy if the OP fails to satisfy it.
 
-RP có thể sử dụng `prompt` trong trải nghiệm đăng nhập, nhưng **quyết định bảo mật dựa vào claim đã xác minh và hợp đồng với OP**, không dựa trên giao diện mà trình duyệt vừa hiển thị.
+The RP may use `prompt` for login UX, yet **security decisions rest on verified claims and the contract with the OP**, not on UI screens the browser happened to display.
 
-## 7. Yêu cầu phương thức hoặc lớp bảo đảm bằng `acr_values` và `claims`
+## 7. Requesting Methods or Assurance Classes via `acr_values` and `claims`
 
-Đối với mức bảo đảm, client có thể truyền `acr_values` với danh sách lớp ACR ưu tiên:
+For assurance levels, the client can pass `acr_values` with a prioritized list of ACR classes:
 
 ```text
 acr_values=urn:example:assurance:strong
 ```
 
-Đây là **yêu cầu của client**, không phải chứng nhận OP chắc chắn đã đáp ứng. RP phải kiểm tra claim `acr` thực tế trong ID token và so sánh với policy, dựa trên nghĩa của lớp đã thống nhất với OP.
+This is a **client request**, not certification that the OP definitely satisfied it. The RP must inspect the actual `acr` claim in the ID token and compare it against policy, based on the class semantics agreed upon with the OP.
 
-OIDC còn cho phép yêu cầu claims cụ thể qua tham số `claims` (nếu OP hỗ trợ), chẳng hạn:
+OIDC also permits requesting specific claims via the `claims` parameter (if supported by the OP), such as:
 
 ```json
 {
@@ -243,65 +243,65 @@ OIDC còn cho phép yêu cầu claims cụ thể qua tham số `claims` (nếu O
 }
 ```
 
-Lưu ý:
+Notes:
 
-1. JSON trên là **nội dung tham số `claims`**, cần URL encode khi gửi trong authorization request và tùy khả năng OP.
-2. `essential` biểu thị mức độ cần thiết của claim đối với client; **RP vẫn phải kiểm tra claim đã nhận**. Nếu thiếu hoặc không đáp ứng điều kiện nghiệp vụ bắt buộc, RP từ chối hoặc bắt đầu luồng mới theo thiết kế.
-3. `acr` và `amr` là claim tùy chọn trong OIDC Core. `auth_time` bắt buộc khi có `max_age`; đừng mặc định cả ba luôn được phát hành ở mọi lần đăng nhập.
-4. Nếu ứng dụng cần một **phương thức cụ thể** (ví dụ chứng minh người dùng đã dùng một authenticator đáp ứng chính sách chống phishing), danh mục `amr` và cách OP ánh xạ `acr` phải được thỏa thuận rõ. Chỉ gửi `acr_values` không thể tự biến một OP không hỗ trợ thành OP bảo đảm cao.
+1. The JSON above is the **content of the `claims` parameter**, which must be URL-encoded in the authorization request and depends on OP support.
+2. `essential` indicates the client's need for the claim; **the RP must still validate the received claim**. If missing or failing mandatory business conditions, the RP rejects or initiates a new flow per design.
+3. `acr` and `amr` are optional claims in OIDC Core. `auth_time` is required when `max_age` is used; never assume all three are always emitted on every login.
+4. If the app needs a **specific method** (e.g., proving the user used an authenticator meeting a phishing-resistant policy), the `amr` vocabulary and how the OP maps `acr` must be clearly agreed upon. Merely sending `acr_values` cannot turn an unsupported OP into a high-assurance OP.
 
-## 8. Tính độ mới từ `auth_time` một cách an toàn
+## 8. Safely Computing Freshness from `auth_time`
 
-Ví dụ chính sách: **cho phép thay đổi email khôi phục khi người dùng xác thực không quá 5 phút trước**, với OP được tin cậy.
+Policy example: **allow changing recovery email when the user authenticated no more than 5 minutes ago**, with a trusted OP.
 
-Một predicate minh họa:
+Illustrative predicate:
 
 ```text
 fresh(now, auth_time, maxAge)
-  = auth_time có mặt và hợp lệ
+  = auth_time is present and valid
     AND auth_time <= now + allowedClockSkew
     AND now - auth_time <= maxAge + allowedClockSkew
 ```
 
-Đối với hệ thống nhạy cảm, cần định nghĩa chính xác có cho phép thêm `clock skew` vào ngưỡng thời gian nghiệp vụ hay không. Trong mọi trường hợp, không chấp nhận timestamp ở tương lai quá mức lệch cho phép, không tự thay thế giá trị thiếu bằng `iat`, và không lấy `now` do frontend gửi.
+For sensitive systems, explicitly define whether `clock skew` may be added to the business time threshold. In all cases, reject future timestamps beyond allowed drift, never substitute `iat` for a missing value, and never take `now` from the frontend.
 
-### 8.1. Ví dụ Java kiểm tra claim sau khi ID token đã được xác minh
+### 8.1. Java Example Checking Claims After ID Token Verification
 
-Đoạn code là **pseudocode gần cú pháp Java**, không đại diện cho một API thư viện cụ thể. `oidcVerifier.verifyIdToken` phải là validator OIDC thực sự, đã cấu hình issuer, keys/JWKS, thuật toán, audience, thời hạn, quy tắc `nonce` và các điều kiện giao thức tương ứng.
+The snippet is **Java-like pseudocode**, not representing a specific library API. `oidcVerifier.verifyIdToken` must be a genuine OIDC validator configured with trusted issuer, keys/JWKS, algorithms, audience, lifetime, `nonce` rules, and protocol conditions.
 
 ```java
 VerifiedIdToken idToken = oidcVerifier.verifyIdToken(
     rawIdToken,
-    "https://login.example.test", // OP/issuer được tin cậy
-    "admin-web",                  // client_id / audience dự kiến
+    "https://login.example.test", // Trusted OP/issuer
+    "admin-web",                  // Expected client_id / audience
     expectedNonce
 );
 
-Instant now = clock.instant(); // Đồng hồ của backend
-Instant authenticatedAt = idToken.authTime(); // Có thể null
+Instant now = clock.instant(); // Backend clock
+Instant authenticatedAt = idToken.authTime(); // May be null
 Duration maxAge = Duration.ofMinutes(5);
 Duration clockSkew = Duration.ofSeconds(30);
 
 if (authenticatedAt == null) {
-    return stepUpOrDeny("Thiếu auth_time");
+    return stepUpOrDeny("Missing auth_time");
 }
 if (authenticatedAt.isAfter(now.plus(clockSkew))) {
-    return deny("auth_time nằm quá xa trong tương lai");
+    return deny("auth_time is too far in the future");
 }
 if (authenticatedAt.isBefore(now.minus(maxAge).minus(clockSkew))) {
-    return stepUpOrDeny("Xác thực đã quá cũ");
+    return stepUpOrDeny("Authentication is too old");
 }
 
-// Nếu nghiệp vụ bắt buộc lớp assurance mạnh,
-// chỉ chấp nhận lớp đã thống nhất với OP.
+// If business logic mandates a strong assurance class,
+// accept only the class agreed upon with the OP.
 if (!"urn:example:assurance:strong".equals(idToken.acr())) {
-    return stepUpOrDeny("Chưa đạt lớp xác thực yêu cầu");
+    return stepUpOrDeny("Required authentication class not met");
 }
 
-// Vẫn phải gắn với đúng subject/phiên và kiểm tra quyền nghiệp vụ.
+// Still must bind to the exact subject/session and check business permissions.
 if (!pendingAction.subject().equals(idToken.subject())
         || !pendingAction.matchesCurrentSession()) {
-    return deny("Không khớp chủ thể hoặc phiên đang chờ");
+    return deny("Subject or pending session mismatch");
 }
 if (!authorization.canChangeRecoveryEmail(
         idToken.subject(), pendingAction.accountId())) {
@@ -310,57 +310,57 @@ if (!authorization.canChangeRecoveryEmail(
 return changeRecoveryEmail(pendingAction);
 ```
 
-**Điều kiện quan trọng:** `auth_time` chỉ trả lời *mới đến đâu*, `acr` trả lời *mức nào*, còn `authorization` trả lời *có quyền thực hiện thay đổi này hay không*. Cả ba điều kiện phải cùng đạt.
+**Crucial requirement:** `auth_time` only answers *how recent*, `acr` answers *what level*, and `authorization` answers *whether permission exists to make this change*. All three must pass.
 
-Trong triển khai sản xuất, nên ràng buộc một thao tác đang chờ với **transaction ID/challenge**, kiểm tra thông tin nghiệp vụ chưa thay đổi và hạn chế sử dụng lại bằng chứng step-up cho những hành động mới ngoài phạm vi chính sách.
+In production deployments, bind pending operations to a **transaction ID/challenge**, verify business details have not changed, and prevent reusing step-up evidence for unrelated new actions outside policy scope.
 
-### 8.2. Thời điểm nào cần kiểm tra?
+### 8.2. When Should Freshness Be Checked?
 
-Nếu RP kiểm tra freshness lúc hiển thị form nhưng người dùng để form mở 20 phút mới bấm lưu, `auth_time` có thể đã quá ngưỡng. Vì vậy **đánh giá lại tính mới tại backend khi thực thi thao tác nhạy cảm**. Trong luồng bất đồng bộ, cần định nghĩa thời điểm ủy quyền có hiệu lực và thời điểm kiểm tra trước khi job thật sự chạy.
+If the RP checks freshness when rendering a form, yet the user leaves the form open for 20 minutes before clicking Save, `auth_time` may have become stale. Therefore, **re-evaluate freshness on the backend at the moment the sensitive action executes**. In asynchronous flows, define when authorization takes effect and re-check before the job actually runs.
 
-Không để frontend tự gửi cờ `recentlyAuthenticated=true` hoặc timestamp `lastLogin` làm căn cứ. Dữ liệu trình duyệt có thể bị sửa, còn cờ session phía server phải có nguồn gốc từ kết quả OIDC được xác minh và có giới hạn vòng đời.
+Never let the frontend send a `recentlyAuthenticated=true` flag or `lastLogin` timestamp as evidence. Browser data can be modified, whereas server-side session flags must originate from verified OIDC results and carry bounded lifetimes.
 
-## 9. Step-up authentication kết hợp phương thức và thời gian
+## 9. Step-Up Authentication Combining Method and Time
 
-**Step-up authentication** là yêu cầu người dùng đáp ứng điều kiện xác thực mới hoặc mạnh hơn cho hành động có rủi ro cao, kể cả khi phiên SSO hiện tại vẫn hợp lệ.
+**Step-up authentication** requires the user to meet fresher or stronger authentication conditions for a high-risk action, even when the current SSO session remains valid.
 
-Giả sử ứng dụng quản trị quy định:
+Suppose an admin application defines:
 
-| Hành động | Điều kiện đăng nhập | Điều kiện phân quyền |
-| --- | --- | --- |
-| Xem dashboard | Phiên hợp lệ theo chính sách | Có quyền xem dashboard |
-| Xem chi tiết hóa đơn | Phiên hợp lệ, có thể yêu cầu assurance cơ bản | Đúng tenant và quyền đọc hóa đơn |
-| Đổi mật khẩu | Xác thực không quá 5 phút, lớp assurance theo chính sách | Đúng người dùng/chủ sở hữu |
-| Cấp API key có quyền ghi | Xác thực không quá 2 phút và ACR mạnh | Vai trò quản trị, đúng tenant, policy cho phép |
+| Action | Login Requirement | Authorization Requirement |
+|---|---|---|
+| View dashboard | Valid session per policy | Has dashboard view permission |
+| View invoice details | Valid session; may require basic assurance | Right tenant and invoice read permission |
+| Change password | Authenticated within 5 minutes; assurance class per policy | Exact user/owner |
+| Issue write-privileged API key | Authenticated within 2 minutes and strong ACR | Admin role, right tenant, policy allows |
 
 ```mermaid
 flowchart TD
-    A["Người dùng yêu cầu thao tác nhạy cảm"] --> B{"Phiên và quyền ban đầu hợp lệ?"}
-    B -->|Không| D["Từ chối"]
-    B -->|Có| C{"Có bằng chứng auth_time và acr đủ mức?"}
-    C -->|Có| E["Kiểm tra lại quyền và dữ liệu tài nguyên"]
-    C -->|Không| F["Khởi tạo OIDC step-up: max_age + acr_values"]
-    F --> G["OP xác thực theo chính sách"]
-    G --> H["RP xác minh ID token và liên kết callback với phiên"]
-    H --> I{"auth_time, acr, subject, nonce đạt?"}
-    I -->|Không| D
-    I -->|Có| E
-    E --> J{"Policy trên tài nguyên đạt?"}
-    J -->|Không| D
-    J -->|Có| K["Thực thi thao tác với ràng buộc transaction"]
+    A["User requests sensitive operation"] --> B{"Initial session and permissions valid?"}
+    B -->|No| D["Deny"]
+    B -->|Yes| C{"Sufficient auth_time and acr evidence?"}
+    C -->|Yes| E["Re-verify permissions and resource data"]
+    C -->|No| F["Initiate OIDC step-up: max_age + acr_values"]
+    F --> G["OP authenticates per policy"]
+    G --> H["RP verifies ID token and binds callback to session"]
+    H --> I{"auth_time, acr, subject, nonce valid?"}
+    I -->|No| D
+    I -->|Yes| E
+    E --> J{"Resource policy satisfied?"}
+    J -->|No| D
+    J -->|Yes| K["Execute operation with transaction binding"]
 ```
 
-Mỗi callback OIDC phải gắn với đúng request khởi tạo bằng `state`, `nonce` theo luồng và binding với phiên. Không chấp nhận kết quả step-up của user A để nâng mức phiên user B. Chỉ thêm trường `mfa` vào session của client hoặc URL không tạo ra bước xác thực đáng tin.
+Every OIDC callback must bind to its originating request via `state`, `nonce` per flow, and session binding. Never accept user A's step-up result to elevate user B's session. Simply setting `mfa` in a client session or URL does not constitute trusted authentication.
 
-Khi OP báo không đáp ứng được ACR, ứng dụng phải xử lý như một kết quả **không đủ bảo đảm**. Tránh redirect lặp vô hạn; có thể trả về thông báo về phương thức xác thực được hỗ trợ hoặc không cho phép thao tác theo chính sách.
+When the OP reports it cannot satisfy the requested ACR, the application must treat it as **insufficient assurance**. Avoid infinite redirect loops; return guidance on supported authentication methods or deny the operation per policy.
 
-## 10. Phương thức xác thực trong access token và resource server
+## 10. Authentication Methods in Access Tokens and Resource Servers
 
-Một sai lầm phổ biến là thấy ID token có `amr`/`auth_time` rồi **gửi ID token thẳng cho API**. ID token có `aud` là client, không phải API. Resource server chỉ chấp nhận **access token** dành cho nó (JWT hoặc opaque) và xác minh issuer, audience, scope, thời hạn, token type cùng ràng buộc sender nếu có.
+A common mistake is seeing `amr`/`auth_time` in an ID token and **sending the ID token directly to an API**. The ID token's `aud` is the client, not the API. A resource server must only accept **access tokens** intended for it (JWT or opaque) and verify issuer, audience, scope, expiration, token type, and sender binding if applicable.
 
-### 10.1. Đưa assurance vào access token đúng cách
+### 10.1. Passing Assurance into Access Tokens Properly
 
-Nếu API `payments-api` cần biết xác thực đã đủ mới và mạnh, authorization server có thể phát hành **JWT access token theo hợp đồng được thống nhất**, trong đó có các claim ứng dụng liên quan assurance:
+If `payments-api` needs to know authentication is sufficiently fresh and strong, the authorization server can issue a **JWT access token under an agreed contract** carrying application assurance claims:
 
 ```json
 {
@@ -377,100 +377,100 @@ Nếu API `payments-api` cần biết xác thực đã đủ mới và mạnh, a
 }
 ```
 
-Đây là **payload minh họa**, không phải JWT hoàn chỉnh. Claim xác thực trong access token **không mặc định được quy định để có ở mọi OAuth access token**; chỉ sử dụng nếu issuer/RS thống nhất semantics. Với JWT access token theo RFC 9068, issuer còn phải tuân thủ các yêu cầu profile tương ứng, bao gồm header/token type.
+This is an **illustrative payload**, not a complete JWT. Authentication claims inside access tokens are **not guaranteed by default in every OAuth access token**; only rely on them if the issuer/RS agree on semantics. With JWT access tokens under RFC 9068, the issuer must also follow profile requirements, including header/token type.
 
-RS chỉ được tin các claim sau khi xác minh đúng nguồn phát hành và token dành cho chính RS. Dù đã thỏa `acr` và `auth_time`, API vẫn phải kiểm tra **scope, tenant, quyền trên giao dịch cụ thể, trạng thái và hạn mức**. Một người xác thực rất mạnh vẫn không có quyền duyệt tiền của tổ chức khác.
+The RS may trust claims only after verifying the issuing authority and confirming the token is meant for that exact RS. Even when `acr` and `auth_time` pass, the API must still check **scope, tenant, permissions on the specific transaction, state, and limits**. Someone strongly authenticated still has no right to approve payments for another organization.
 
-Đối với opaque token, RS có thể dùng **introspection** từ AS để biết token đang hoạt động và các metadata được thỏa thuận. Độ mới của thông tin phụ thuộc vào thời hạn lưu cache và cách phản ánh việc thu hồi token. Không suy diễn rằng opaque token tự có `amr` hoặc JWT tự có `auth_time`.
+For opaque tokens, the RS can use **introspection** at the AS to learn whether the token is active along with contracted metadata. Data freshness depends on cache TTLs and how token revocation is reflected. Never assume opaque tokens automatically carry `amr` or JWTs automatically carry `auth_time`.
 
-### 10.2. Token dùng theo client credentials
+### 10.2. Client Credentials Tokens
 
-Access token cấp qua `client_credentials` thường đại diện cho **client/dịch vụ**, không phải sự kiện người dùng đăng nhập. Vì vậy không thể mặc định `sub` là user ID hoặc áp dụng `auth_time` của người dùng cho token dịch vụ. Nếu dịch vụ gọi API thay mặt người dùng, cần **cơ chế delegation/token exchange** và hợp đồng mang ngữ cảnh người dùng theo cách được AS bảo đảm.
+Access tokens issued via `client_credentials` typically represent a **client/service**, not a user login event. Therefore, you cannot assume `sub` is a human user ID or apply user `auth_time` rules to service tokens. If a service calls an API on behalf of a user, use a **delegation/token exchange mechanism** and a contract carrying user context in an AS-verified manner.
 
-## 11. Nguy cơ bảo mật khi sử dụng các claim xác thực
+## 11. Security Risks When Using Authentication Claims
 
-| Sai lầm | Vì sao nguy hiểm? | Biện pháp |
-| --- | --- | --- |
-| Chỉ decode JWT để đọc `auth_time` hoặc `amr` | Kẻ tấn công có thể tự tạo JSON chưa ký/đã sửa | Xác minh chữ ký, khóa, issuer, audience, thời hạn, token type trước khi tin |
-| Coi `iat` là lần đăng nhập gần nhất | Token mới có thể được phát hành từ phiên SSO cũ | Dựa vào `auth_time`, yêu cầu `max_age` khi cần |
-| Chỉ dựa `exp` để kết luận vừa xác thực | Token có thể còn hạn rất lâu sau khi người dùng xác thực | Kiểm tra ngưỡng freshness riêng |
-| Bỏ qua `auth_time` khi đã yêu cầu `max_age` | Không biết OP có đáp ứng độ mới hay không | Từ chối/khởi động lại luồng nếu thiếu hoặc không hợp lệ |
-| Đếm `amr` để kết luận MFA mạnh | Các giá trị có thể không biểu diễn hai yếu tố độc lập | Dùng `acr` và chính sách assurance được thống nhất |
-| Coi tên `acr=strong` là bảo đảm phổ quát | Ý nghĩa ACR không phải chuẩn toàn cầu | Làm rõ hợp đồng và quy trình của OP/IdP |
-| Tin `mfa=true` hoặc `lastLogin` từ frontend | Client tự khai quyền hoặc thời gian | Chỉ nhận dữ liệu từ token/session/PDP đáng tin |
-| Dùng ID token làm access token cho RS | Nhầm audience và mục đích token | Phân biệt validator và token type; kiểm tra `aud` |
-| Tin `amr` từ identity broker nhưng không biết cách mapping | Broker có thể chuyển đổi phương thức upstream không đúng nghĩa | Thỏa thuận và kiểm thử quy tắc mapping/bảo đảm |
-| Không bind kết quả step-up với phiên/transaction | Dùng kết quả xác thực của phiên/người khác | Kiểm tra `state`, `nonce`, subject và request đang chờ |
-| Lưu ID token vào log/URL | Rò thông tin định danh, metadata đăng nhập và bearer credential | Giảm thiểu logging, che token, bảo vệ kênh và storage |
-| Cho phép thao tác nhạy cảm dựa trên claim cũ | Quyền tài nguyên hoặc trạng thái có thể đã đổi | Kiểm tra authorization mới nhất khi thực thi |
+| Mistake | Why Is It Dangerous? | Mitigation |
+|---|---|---|
+| Decoding JWT to read `auth_time` or `amr` directly | Attacker can craft unsigned/modified JSON | Verify signature, keys, issuer, audience, expiration, token type before trusting |
+| Treating `iat` as last login time | New tokens can be minted from an old SSO session | Rely on `auth_time`; request `max_age` when needed |
+| Relying on `exp` alone to infer recent login | Token may stay valid long after authentication | Enforce explicit freshness thresholds |
+| Ignoring missing `auth_time` after requesting `max_age` | Unknown whether OP satisfied freshness | Reject/restart flow if missing or invalid |
+| Counting `amr` entries to conclude strong MFA | Values may not represent two independent factors | Use `acr` and agreed assurance policies |
+| Treating `acr=strong` as a universal guarantee | ACR names have no global standardized strength | Clarify OP/IdP contract and enforcement procedures |
+| Trusting `mfa=true` or `lastLogin` from frontend | Client fabricates privileges or timestamps | Accept data only from trusted tokens/sessions/PDPs |
+| Using ID token as access token for an RS | Audience and token-purpose confusion | Separate validators and token types; validate `aud` |
+| Trusting `amr` from an identity broker without knowing mapping | Broker may mis-translate upstream methods | Agree on and test mapping/assurance rules |
+| Failing to bind step-up results to session/transaction | Reusing another session's/user's authentication result | Verify `state`, `nonce`, subject, and pending request |
+| Logging ID tokens or putting them in URLs | Leaks identity info, login metadata, and bearer credentials | Minimize logging, mask tokens, protect transport and storage |
+| Allowing sensitive actions based on stale claims | Resource permissions or state may have changed | Check live authorization at execution time |
 
-Một ID token có chữ ký thường là **JWS**, tức payload có thể đọc được sau khi Base64URL decode; chữ ký **không mã hóa** nội dung. Nếu cần bảo mật claim trước bên không có quyền, phải thiết kế bảo vệ dữ liệu phù hợp, có thể bao gồm JWE và chính sách lưu trữ/transport. Tránh đưa lịch sử phương thức xác thực hoặc thông tin cá nhân không cần thiết vào token phát cho client.
+A signed ID token is usually a **JWS**, meaning its payload is readable after Base64URL decoding; a signature **does not encrypt** content. If claims must stay confidential from unauthorized parties, design proper data protection, potentially including JWE and storage/transport policies. Avoid embedding authentication history or unnecessary personal details into client-facing tokens.
 
-**Bearer token bị đánh cắp** có thể bị dùng lại trong thời gian còn hiệu lực; thêm `amr` hoặc `auth_time` không chống replay. Các biện pháp tương ứng gồm HTTPS, giảm tuổi token, bảo vệ lưu trữ, thu hồi, phát hiện bất thường và cân nhắc **DPoP/mTLS** để ràng buộc token với bên sử dụng khi cần. Với refresh token, việc bảo vệ/rotation và phát hiện reuse là vấn đề riêng của vòng đời token, không thể thay bằng việc chỉ kiểm tra các claim đăng nhập.
+**Stolen bearer tokens** can be replayed while still valid; adding `amr` or `auth_time` does not prevent replay. Corresponding controls include HTTPS, short token lifetimes, secure storage, revocation, anomaly detection, and considering **DPoP/mTLS** to bind tokens to senders when needed. For refresh tokens, protection/rotation and reuse detection are separate lifecycle concerns that cannot be replaced by merely checking login claims.
 
-## 12. Ví dụ tình huống: duyệt giao dịch ngân hàng
+## 12. Scenario Example: Approving a Bank Transaction
 
-Một ứng dụng yêu cầu:
+An application requires:
 
-- User có quyền `payments:approve`, đúng tenant, giao dịch đang `PENDING`.
-- Giao dịch trên một hạn mức nhất định đòi hỏi `acr` tương ứng lớp xác thực mạnh do ngân hàng đã thống nhất với OP.
-- Lần xác thực phải xảy ra trong vòng **300 giây** trước khi phê duyệt.
+- User has `payments:approve` permission, belongs to the right tenant, and transaction is `PENDING`.
+- Transactions above a threshold require an `acr` matching the strong authentication class agreed upon between the bank and the OP.
+- Authentication must have occurred within **300 seconds** before approval.
 
-Giả sử hệ thống đã xác minh token và nhận được các tình huống sau:
+Suppose the system verified the token and encounters the following cases:
 
-| Tình huống | `auth_time` | `acr`/`amr` | Quyết định |
-| --- | --- | --- | --- |
-| Người dùng mới nhập mật khẩu 1 phút trước | Mới | `acr=basic`, `amr=["pwd"]` | Chưa đạt assurance, cần step-up |
-| Người dùng hoàn tất MFA mạnh 20 phút trước | Quá cũ | `acr=strong`, `amr=["pwd","otp"]` | Cần xác thực mới |
-| Người dùng vừa đạt lớp strong 30 giây trước | Mới | `acr=strong` | Chuyển tiếp kiểm tra quyền/tài nguyên |
-| User vừa đạt strong nhưng giao dịch thuộc tenant khác | Mới | `acr=strong` | Từ chối phân quyền |
-| Token không có `auth_time` khi policy yêu cầu | Không có | Có thể có AMR | Không đủ bằng chứng, từ chối/step-up |
-| `auth_time` có giá trị nằm xa trong tương lai | Không hợp lệ | Bất kỳ | Từ chối bằng chứng |
-| `amr` cho thấy OTP nhưng OP không cung cấp ACR được thỏa thuận | Tùy | Không đủ contract assurance | Không tự kết luận đã đạt lớp strong |
+| Scenario | `auth_time` | `acr` / `amr` | Decision |
+|---|---|---|---|
+| User entered password 1 minute ago | Fresh | `acr=basic`, `amr=["pwd"]` | Insufficient assurance; step-up required |
+| User completed strong MFA 20 minutes ago | Too old | `acr=strong`, `amr=["pwd","otp"]` | Fresh authentication required |
+| User achieved strong class 30 seconds ago | Fresh | `acr=strong` | Proceed to permission/resource checks |
+| User just achieved strong class, but transaction belongs to another tenant | Fresh | `acr=strong` | Deny authorization |
+| Token lacks `auth_time` when policy requires it | Missing | May have AMR | Insufficient evidence; deny/step-up |
+| `auth_time` is far in the future | Invalid | Any | Reject evidence |
+| `amr` shows OTP, yet OP did not emit the contracted ACR | Varies | Insufficient contracted assurance | Do not assume strong class was satisfied |
 
-Ở đây **xác thực** và **phân quyền** là hai tầng riêng. Có thể một bước step-up thành công nhưng giao dịch vẫn bị từ chối vì sai tenant hoặc vượt hạn mức.
+Here **authentication** and **authorization** are two distinct layers. A step-up flow may succeed while the transaction is still denied due to wrong tenant or exceeding limits.
 
-## 13. Bộ kiểm thử cần thiết
+## 13. Essential Test Suite
 
-| Kiểm thử | Kỳ vọng |
-| --- | --- |
-| `auth_time` cách `now` đúng 300 giây, ngưỡng tối đa 300 giây | Chấp nhận freshness nếu policy dùng biên bao gồm |
-| `auth_time` cách `now` 301 giây, không có clock skew hoặc điều kiện bù | Không đạt freshness |
-| `auth_time` có mili giây thay giây | Bị phát hiện không hợp lệ theo policy |
-| `auth_time` là chuỗi hoặc thiếu khi bắt buộc | Không tự ép sang `iat`; từ chối/step-up |
-| `auth_time` ở tương lai vượt giới hạn clock skew | Từ chối |
-| Token mới `iat` vừa tạo nhưng `auth_time` cũ | Không nhầm thành recent login |
-| `max_age` được gửi nhưng ID token không có `auth_time` | RP từ chối kết quả không đáp ứng |
-| `acr_values` yêu cầu strong nhưng ID token trả về basic | RP không cho qua thao tác cần strong |
-| `amr=["pwd","otp"]` nhưng chính sách cần lớp ACR riêng | Không tự coi là đủ bảo đảm |
-| JWT không có chữ ký đúng hoặc sai `iss`/`aud` | Bị từ chối trước khi đọc claims làm quyết định |
-| ID token của client A được đưa cho client B | Bị từ chối do audience/nonce/phiên không khớp |
-| ID token được gửi vào resource server thay access token | Resource server từ chối |
-| Callback của user A cố gắn vào phiên user B | Từ chối vì subject/transaction không khớp |
-| Form hiển thị khi auth còn mới nhưng submit sau ngưỡng | Backend yêu cầu lại bằng chứng mới |
-| Claim có AMR không biết hoặc bị sai kiểu | Xử lý theo contract; không tự suy diễn thành assurance mạnh |
-| Claim từ IdP upstream được broker ánh xạ sang OP | Kiểm tra theo chính sách tin cậy và cấu hình broker |
-| Dữ liệu user có quyền sai tenant dù auth rất mạnh | Vẫn từ chối |
+| Test Case | Expected Outcome |
+|---|---|
+| `auth_time` is exactly 300 seconds before `now`, max threshold 300s | Passes freshness if policy uses an inclusive boundary |
+| `auth_time` is 301 seconds before `now`, zero clock skew or compensation | Fails freshness |
+| `auth_time` supplied in milliseconds instead of seconds | Detected as invalid per policy |
+| `auth_time` is a string or missing when required | Never falls back to `iat`; reject/step-up |
+| `auth_time` in the future beyond clock skew limit | Reject |
+| Token has fresh `iat` but stale `auth_time` | Not mistaken for a recent login |
+| `max_age` sent, yet ID token omits `auth_time` | RP rejects non-compliant response |
+| `acr_values` requests strong, yet ID token returns basic | RP blocks action requiring strong assurance |
+| `amr=["pwd","otp"]`, yet policy requires a specific ACR class | Not treated as sufficient assurance |
+| JWT without valid signature or wrong `iss`/`aud` | Rejected before reading claims for decisions |
+| Client A's ID token handed to Client B | Rejected due to audience/nonce/session mismatch |
+| ID token sent to resource server in place of access token | Resource server rejects |
+| User A's callback attached to User B's session | Rejected due to subject/transaction mismatch |
+| Form rendered while auth was fresh, submitted after threshold | Backend requires fresh proof |
+| Claim contains unknown AMR or wrong type | Handled per contract; never inferred as strong assurance |
+| Claims from upstream IdP mapped through a broker OP | Verified per trust policy and broker configuration |
+| Authorized user data in wrong tenant despite strong auth | Still denied |
 
-Đối với test thời gian, nên inject `Clock` cố định và dùng ví dụ ở đúng biên, tránh test phụ thuộc thời gian thực rồi `sleep`. Đối với test OIDC, cần cả bộ token **đã ký đúng bằng khóa thử nghiệm** và token giả mạo/sai audience, cùng test callback `state`, `nonce`, PKCE khi luồng yêu cầu.
+For time tests, inject a fixed `Clock` and test exact boundary cases rather than relying on wall-clock time and `sleep`. For OIDC tests, include both **validly signed test tokens** and forged/wrong-audience tokens, alongside callback `state`, `nonce`, and PKCE tests where required by the flow.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-Trước khi dùng `auth_time` hoặc `amr` trong một quyết định quan trọng:
+Before relying on `auth_time` or `amr` in a critical decision:
 
-1. **Đúng loại token:** đang dùng ID token để xác thực client/RP hay access token để gọi RS? Có kiểm tra đúng issuer/audience/type?
-2. **Nguồn phát hành:** chữ ký JWT hoặc introspection và khóa/issuer đã được tin cậy? Có giới hạn thuật toán/metadata, tránh tự lấy khóa từ URL token khai?
-3. **Freshness:** chính sách cần xác thực trong bao lâu? Có dùng `max_age` và xác minh `auth_time` nếu cần?
-4. **Đơn vị thời gian:** xử lý NumericDate theo giây, kiểm soát clock skew, không lấy `iat` thay `auth_time`?
-5. **Phương thức:** hiểu ý nghĩa `amr` theo OP và RFC 8176, không đếm mã để tự suy ra MFA độc lập/chống phishing?
-6. **Assurance:** có định nghĩa lớp `acr` với OP và kiểm tra giá trị thực sự được phát hành nếu nghiệp vụ yêu cầu?
-7. **Step-up:** callback OIDC có `state`/`nonce`/PKCE phù hợp, gắn đúng subject, phiên và transaction không?
-8. **Phân quyền:** sau khi authentication context đạt, còn kiểm tra scope, owner, tenant, trạng thái và giới hạn giao dịch?
-9. **Lưu trữ/vòng đời:** tránh log raw token, bảo vệ access/refresh/ID token theo đúng bên nhận; có TTL, revocation và replay protection phù hợp?
-10. **Thử nghiệm:** đã test claim thiếu, sai kiểu, mốc biên, issuer/audience sai, ACR không đáp ứng và form gửi muộn?
+1. **Right token type:** are you using an ID token to authenticate at the client/RP or an access token to call an RS? Are issuer/audience/type verified?
+2. **Issuing source:** are JWT signature or introspection and keys/issuer trusted? Are algorithms/metadata restricted, avoiding fetching keys from token-declared URLs?
+3. **Freshness:** how recent must authentication be per policy? Are `max_age` and `auth_time` verification used where required?
+4. **Time units:** are NumericDates handled in seconds, clock skew bounded, and `iat` never substituted for `auth_time`?
+5. **Methods:** are `amr` semantics understood per OP and RFC 8176, without counting codes to infer independent/phishing-resistant MFA?
+6. **Assurance:** are `acr` classes defined with the OP and actual issued values checked if business rules require it?
+7. **Step-up:** do OIDC callbacks validate `state`/`nonce`/PKCE and bind to the exact subject, session, and transaction?
+8. **Authorization:** after authentication context passes, are scope, owner, tenant, state, and transaction limits checked?
+9. **Storage/lifecycle:** are raw tokens kept out of logs, access/refresh/ID tokens protected per recipient, with proper TTL, revocation, and replay protection?
+10. **Testing:** have missing claims, wrong types, boundaries, wrong issuer/audience, unmet ACR, and late form submissions been tested?
 
-## Tổng kết
+## Summary
 
-**`auth_time`** cho biết lần xác thực người dùng xảy ra **khi nào**; **`amr`** cho biết OP ghi nhận **phương thức** nào; và **`acr`** mô tả **lớp ngữ cảnh/bảo đảm xác thực** theo hợp đồng giữa các bên. Các claim này giúp thực thi chính sách «xác thực đủ mới và đủ mạnh» nhưng **không thay thế** việc xác minh ID token, access token hay phân quyền tài nguyên. Muốn dùng chúng an toàn, ứng dụng cần kiểm tra đúng nguồn tin cậy, so sánh mốc thời gian bằng đồng hồ backend, hiểu đúng ngữ nghĩa của OP và gắn quyết định step-up với đúng người dùng, phiên, hành động.
+**`auth_time`** tells you **when** user authentication occurred; **`amr`** tells you **which methods** the OP recorded; and **`acr`** describes the **authentication context/assurance class** under the parties' contract. These claims help enforce "sufficiently recent and sufficiently strong authentication" policies, yet **do not replace** ID token verification, access token verification, or resource authorization. To use them safely, applications must validate trusted sources, compare timestamps using a backend clock, understand OP semantics, and bind step-up decisions to the right user, session, and action.
 
-**Tài liệu tham khảo:** OpenID Connect Core 1.0 (ID Token, `auth_time`, `acr`, `amr`, `max_age` và `claims`); RFC 8176 (Authentication Method Reference Values); RFC 7519 (JSON Web Token); RFC 7636 (Proof Key for Code Exchange); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 7662 (Token Introspection); RFC 9700 (OAuth 2.0 Security Best Current Practice); RFC 9470 (OAuth 2.0 Step Up Authentication Challenge Protocol).
+**References:** OpenID Connect Core 1.0 (ID Token, `auth_time`, `acr`, `amr`, `max_age`, and `claims`); RFC 8176 (Authentication Method Reference Values); RFC 7519 (JSON Web Token); RFC 7636 (Proof Key for Code Exchange); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 7662 (Token Introspection); RFC 9700 (OAuth 2.0 Security Best Current Practice); RFC 9470 (OAuth 2.0 Step Up Authentication Challenge Protocol).

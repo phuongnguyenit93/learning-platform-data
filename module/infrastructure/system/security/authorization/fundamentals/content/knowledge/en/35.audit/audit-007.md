@@ -1,35 +1,35 @@
-# Audit break-glass
+# Auditing Break-Glass Access
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích **break-glass access** là gì, khi nào hợp lệ và vì sao đây là cơ chế **truy cập đặc quyền khẩn cấp**, không phải lối tắt bỏ qua toàn bộ authorization.
-2. Xác định người kích hoạt, người phê duyệt, người thực thi, principal/workload, action, tài nguyên, tenant và ngữ cảnh khẩn cấp để tạo một **audit trail có thể truy nguyên**.
-3. Phân biệt **yêu cầu kích hoạt – quyết định cấp quyền – session/grant active – thao tác đặc quyền – execution outcome – thu hồi – hậu kiểm**; không đánh đồng PERMIT với hành động đã thành công.
-4. Thiết kế audit events có tính đầy đủ, bất biến/tamper-evident, độ bền, privacy, retention và kiểm soát người xem bằng PEP/PDP.
-5. Xử lý các trường hợp **IdP/SIEM/audit sink mất kết nối**, TTL/JIT, MFA, separation of duties, tenant isolation, background job, replay và race/revocation mà không âm thầm fail open.
-6. Xây dựng mô hình TypeScript, SQL transaction/outbox, sơ đồ, detector, runbook điều tra, checklist và các bài kiểm thử cho hệ thống quản lý break-glass.
+1. Explain what **break-glass access** is, when it is valid, and why it is an **emergency privileged access** mechanism rather than a shortcut bypassing all authorization.
+2. Identify the activator, approver, executor, principal/workload, action, resource, tenant, and emergency context to build a **traceable audit trail**.
+3. Distinguish **activation request – authorization decision – active session/grant – privileged operation – execution outcome – revocation – post-access review**; never equate `PERMIT` with a succeeded action.
+4. Design audit events ensuring completeness, immutability/tamper-evidence, durability, privacy, retention, and viewer access control via PEP/PDP.
+5. Handle **IdP/SIEM/audit sink outages**, TTL/JIT, MFA, separation of duties, tenant isolation, background jobs, replays, and race/revocation conditions without silently failing open.
+6. Build TypeScript models, SQL transaction/outbox patterns, diagrams, detectors, investigation runbooks, checklists, and test suites for a break-glass management system.
 
-## 1. Break-glass là gì và vì sao phải audit đặc biệt?
+## 1. What Is Break-Glass and Why Does It Require Special Auditing?
 
-**Break-glass** là cơ chế đặc biệt cho phép một chủ thể được ủy quyền thực hiện **hành động khẩn cấp** vượt quyền thông thường trong **phạm vi, thời gian và điều kiện được kiểm soát**. Tên gọi mượn hình ảnh “đập kính trong trường hợp khẩn cấp”: dùng khi hậu quả của việc không thể hành động đủ lớn, không phải một chế độ admin thuận tiện.
+**Break-glass** is a special mechanism allowing an authorized subject to perform **emergency actions** beyond normal privileges within **controlled scope, duration, and conditions**. The name borrows from “breaking the glass in an emergency”: used when the cost of inaction is high enough, not as a convenient admin mode.
 
-Ví dụ trong nền tảng SaaS nhiều tenant:
+Example in a multi-tenant SaaS platform:
 
 ```text
 Tenant North
   user:lan       owner document:D42, editor@North
-  user:mai       incident responder@North, KHÔNG là owner D42
-  document:D42   chứa cấu hình khôi phục quan trọng, status=locked
+  user:mai       incident responder@North, NOT owner of D42
+  document:D42   contains critical recovery config, status=locked
 
 Tenant South
   user:hoa       owner document:D99, editor@South
   document:D99   private, classification=restricted
 
 Incident INC-442:
-  North bị khóa nhầm toàn bộ ACL của document:D42,
-  luồng phê duyệt bình thường không khả dụng.
+  North accidentally locked the entire ACL of document:D42,
+  normal approval workflow is unavailable.
 
 Break-glass request BG-442:
   operator = user:mai
@@ -38,57 +38,57 @@ Break-glass request BG-442:
   actions  = [document:acl:repair, document:read:recovery-metadata]
   reason   = INCIDENT_RECOVERY
   incident = INC-442
-  expires  = 15 phút sau activation
+  expires  = 15 minutes after activation
 ```
 
-Mai **không có quyền sửa ACL D42 ở chế độ bình thường**. Một grant break-glass hợp lệ có thể cấp quyền tạm thời cho Mai khôi phục ACL D42 ở North, nhưng **không** cấp quyền xem D99@South, xuất toàn bộ tài liệu, tạo API key admin, xóa audit hoặc giữ session sau khi hết hạn.
+Mai **lacks permission to edit D42's ACL in normal mode**. A valid break-glass grant can temporarily let Mai restore D42's ACL in North, yet **does not** grant reading D99@South, exporting all documents, creating admin API keys, deleting audits, or keeping a session after expiration.
 
-**Audit break-glass** là toàn bộ chứng cứ đáng tin cậy về **ai đã kích hoạt quyền khẩn cấp, vì sao, theo authority nào, đã làm gì, đối với tài nguyên nào, kết quả thực tế, quyền đã hết hiệu lực ra sao và ai đã hậu kiểm**.
+**Auditing break-glass** encompasses all trustworthy evidence of **who activated emergency access, why, under what authority, what they did, on which resources, actual outcomes, how access expired, and who conducted post-access review**.
 
-> Trọng tâm: **kiểm soát ở thời điểm thực thi** và **chứng cứ có thể kiểm tra sau sự cố** đều cần thiết. Một nút “Emergency access” hiển thị trên UI không thay thế authorization hoặc audit.
+> Key focus: both **runtime enforcement controls** and **post-incident verifiable evidence** are essential. An “Emergency access” button in the UI does not replace authorization or auditing.
 
-## 2. Break-glass khác role admin, JIT và impersonation
+## 2. Break-Glass vs. Admin Roles, JIT, and Impersonation
 
-| Cơ chế | Mục đích | Phạm vi và thời hạn | Yêu cầu audit |
+| Mechanism | Purpose | Scope and duration | Audit requirements |
 | --- | --- | --- | --- |
-| **Role bình thường** | Công việc hằng ngày | Theo membership/grant thông thường | Action, resource, decision, outcome |
-| **JIT privileged access** | Nâng quyền ngắn hạn có kế hoạch hoặc theo ticket | Action/resource/TTL được duyệt | Request, approver, activation, sử dụng, expiry |
-| **Break-glass** | Phục hồi hoạt động trong tình huống khẩn cấp, có ngoại lệ được định nghĩa | Hẹp nhất khả thi; TTL ngắn; có thể có ngoại lệ approval nhưng hậu kiểm bắt buộc | **Mọi bước và mọi hành động**, alert gần thời gian thực, kiểm tra độc lập |
-| **Impersonation/support mode** | Hỗ trợ trải nghiệm người dùng bằng identity context được kiểm soát | “acting as” với authority riêng | Actor thật, subject được đại diện, lý do, action |
-| **Platform admin** | Quản trị hạ tầng và cấu hình nền tảng | Chức năng quản trị cụ thể | Không mặc định được xem dữ liệu mọi tenant |
+| **Regular role** | Day-to-day work | Per standard membership/grant | Action, resource, decision, outcome |
+| **JIT privileged access** | Planned or ticketed short-term elevation | Approved actions/resources/TTL | Request, approver, activation, usage, expiry |
+| **Break-glass** | Restoring operations in emergencies, with defined exceptions | Narrowest feasible; short TTL; may bypass live approval with mandatory post-review | **Every step and every action**, near-real-time alerts, independent review |
+| **Impersonation/support mode** | Assisting users under a controlled identity context | “Acting as” with separate authority | Real actor, represented subject, reason, action |
+| **Platform admin** | Infrastructure and platform configuration management | Specific administrative functions | Not automatically permitted to read every tenant's data |
 
-Break-glass **không có nghĩa “user được giả làm superadmin”**. Nếu hệ thống cần impersonation, audit phải lưu **operator thật** và **đối tượng được đại diện**; không được thay `actorId` trong log thành owner để che danh tính người thao tác.
+Break-glass **does not mean “user gets to pretend to be superadmin”**. If the system needs impersonation, the audit must capture the **real operator** and the **represented subject**; never replace `actorId` in logs with the owner to mask the operator's identity.
 
-JIT và break-glass có thể chia sẻ một hệ thống cấp grant, nhưng policy khác nhau: một emergency thực sự có thể không đợi được approver trực tuyến. Trường hợp đó cần cơ chế được **chuẩn bị/phê duyệt trước theo policy**, MFA/cryptographic protection, thông báo độc lập ngay khi dùng, phạm vi cực hẹp, TTL và **post-access review**, không tuyên bố “không cần kiểm soát”.
+JIT and break-glass can share a grant-issuance system, though policies differ: a genuine emergency may not wait for an online approver. Such cases require mechanisms **pre-configured/pre-approved by policy**, MFA/cryptographic protection, immediate independent notification on use, ultra-narrow scope, TTL, and **post-access review**—never claiming “no controls needed.”
 
-## 3. Nguyên tắc cốt lõi của audit break-glass
+## 3. Core Principles of Break-Glass Auditing
 
-1. **Deny by default**: Không có emergency grant hợp lệ, không thể thay quyền bình thường bằng `breakGlass=true`.
-2. **Minimum necessary authority**: Grant đúng tenant, action, resource, trường và thời hạn; không cấp wildcard nếu có lựa chọn hẹp hơn.
-3. **Verified actor**: Operator được xác thực mạnh, session/workload đã kiểm chứng, không lấy identity từ body.
-4. **Purpose binding**: Grant gắn incident/ticket, reason code, justification và trạng thái khẩn cấp đã xác minh.
-5. **Separation of duties (SoD)**: Người cấp, người dùng, người review/tamper audit phải được tách khi workflow cho phép; ngoại lệ cần hậu kiểm độc lập.
-6. **Non-repudiation hỗ trợ bằng chứng**: Sử dụng event IDs, provenance, signature/hash/checkpoint khi phù hợp; không khẳng định chữ ký tự chứng minh danh tính nếu thiết bị/khóa có thể bị chiếm.
-7. **Comprehensive audit**: Theo dõi không chỉ activation mà cả reads/writes, denied attempts, exports, API/worker jobs, end và review.
-8. **Immutable/tamper-evident evidence**: Operator emergency không được sửa, tắt hay purge bằng chứng về chính mình.
-9. **Prompt detection**: Thông báo SOC/on-call độc lập khi kích hoạt và khi hành động vượt scope/nhạy cảm.
-10. **Automatic expiry/revocation**: Grant hết hạn hoặc incident kết thúc phải mất quyền thực tế; cache/session/queue không được giữ stale PERMIT.
-11. **Privacy and data minimization**: Audit đủ điều tra nhưng không sao chép raw secret, payload, bệnh án, PII hoặc toàn bộ tài liệu.
-12. **Fail-safe under outage**: Nếu IdP hoặc audit sink hỏng, sử dụng phương án khẩn cấp đã được thiết kế trước; không tạo “allow all if logging fails”.
+1. **Deny by default**: Without a valid emergency grant, normal permissions cannot be bypassed via `breakGlass=true`.
+2. **Minimum necessary authority**: Grant exact tenant, actions, resources, fields, and duration; avoid wildcards when narrower options exist.
+3. **Verified actor**: Operator is strongly authenticated with verified session/workload, never reading identity from the request body.
+4. **Purpose binding**: Grants bind to a verified incident/ticket, reason code, justification, and active emergency status.
+5. **Separation of duties (SoD)**: Granter, user, reviewer, and audit management must be separated where workflows allow; exceptions mandate independent post-review.
+6. **Non-repudiation supporting evidence**: Use event IDs, provenance, signatures/hashes/checkpoints where appropriate; do not claim signatures alone prove identity if devices/keys can be compromised.
+7. **Comprehensive audit**: Track not only activation but also reads/writes, denied attempts, exports, API/worker jobs, termination, and review.
+8. **Immutable/tamper-evident evidence**: Emergency operators must never edit, disable, or purge evidence of their own actions.
+9. **Prompt detection**: Notify independent SOC/on-call immediately upon activation and on out-of-scope or sensitive operations.
+10. **Automatic expiry/revocation**: Expired grants or closed incidents must revoke effective access; caches/sessions/queues must not retain stale PERMITs.
+11. **Privacy and data minimization**: Audits suffice for investigation without copying raw secrets, payloads, medical records, PII, or full documents.
+12. **Fail-safe under outage**: If the IdP or audit sink fails, follow pre-designed contingency procedures; never create an “allow all if logging fails” fallback.
 
-## 4. Vòng đời của một phiên break-glass
+## 4. Lifecycle of a Break-Glass Session
 
 ```mermaid
 flowchart TD
-    A[Incident được khai báo] --> B[Request BG với actor, tenant, resource, action, TTL]
-    B --> C[Kiểm operator eligibility + identity/MFA + reason]
+    A[Incident declared] --> B[Request BG with actor, tenant, resource, action, TTL]
+    B --> C[Check operator eligibility + identity/MFA + reason]
     C --> D{Approval policy}
-    D -->|Approver có mặt| E[Independent approval]
+    D -->|Approver available| E[Independent approval]
     D -->|Pre-authorized emergency path| F[Justified emergency exception]
-    E --> G[Grant được phát hành và activation audit]
+    E --> G[Grant issued and activation audited]
     F --> G
     G --> H[Short-lived scoped session / token]
-    H --> I[PEP kiểm từng action + scope + grant + TTL]
+    H --> I[PEP checks each action + scope + grant + TTL]
     I --> J[Business commit + audit outcome / outbox]
     J --> K[Realtime alert + retained evidence]
     K --> L[Revoke/expire/end session + cleanup]
@@ -96,7 +96,7 @@ flowchart TD
     M --> N[Lessons learned + remediation]
 ```
 
-**Các trạng thái khác nhau phải có event khác nhau:**
+**Distinct states must emit distinct events:**
 
 ```text
 REQUESTED -> APPROVED/PREAUTHORIZED -> ACTIVATED
@@ -105,102 +105,102 @@ REQUESTED -> APPROVED/PREAUTHORIZED -> ACTIVATED
           -> REVIEW_PENDING -> REVIEWED / ESCALATED
 
 REQUESTED -> DENIED
-ACTIVATED -> REVOCATION_FAILED?  (cần alert/khắc phục)
-ACTIVATED -> LOGGING_DEGRADED?   (cần response theo policy)
+ACTIVATED -> REVOCATION_FAILED?  (requires alert/remediation)
+ACTIVATED -> LOGGING_DEGRADED?   (requires policy-defined response)
 ```
 
-Đừng ghi `break_glass_success` khi mới có `GRANT_ACTIVATED`. Quyết định được cấp quyền và việc D42 đã được sửa ACL thành công là **hai sự kiện**; session có thể chưa dùng, thao tác có thể rollback hoặc chỉ đọc metadata.
+Never record `break_glass_success` at `GRANT_ACTIVATED`. Granting authority and successfully repairing D42's ACL are **two separate events**; the session might remain unused, or the operation might roll back or only read metadata.
 
-## 5. Subject – action – resource – context trong emergency
+## 5. Subject – Action – Resource – Context in Emergencies
 
-| Yếu tố | Ví dụ | Nguồn có thẩm quyền |
+| Element | Example | Authoritative source |
 | --- | --- | --- |
-| **Subject** | `user:mai` (incident responder) | IdP/session verifier với MFA và trạng thái account |
+| **Subject** | `user:mai` (incident responder) | IdP/session verifier with MFA and account status |
 | **Workload** | `documents-api`, `recovery-worker` | Workload identity/mTLS/service token |
-| **Action** | `document:acl:repair` | Route/command/RPC mapping ở server |
-| **Resource** | `document:D42` | Documents DB, tenant/object owner/status hiện hành |
+| **Action** | `document:acl:repair` | Server-side route/command/RPC mapping |
+| **Resource** | `document:D42` | Documents DB, current tenant/object owner/status |
 | **Tenant** | `North` | IAM membership + DB resource tenant |
-| **Emergency grant** | `BG-442` | Grant service đã ký/ghi bền vững, active, TTL, scope |
+| **Emergency grant** | `BG-442` | Durably stored/signed grant service, active, TTL, scope |
 | **Purpose** | `INC-442`, `INCIDENT_RECOVERY` | Incident system / approved emergency workflow |
-| **Context** | session age, MFA, device, time, risk, channel | Session/IdP/device posture/PIP/clock server |
-| **Policy** | `break-glass-policy-v7` | PAP/PDP configuration đã verify |
+| **Context** | session age, MFA, device, time, risk, channel | Session/IdP/device posture/PIP/server clock |
+| **Policy** | `break-glass-policy-v7` | Verified PAP/PDP configuration |
 | **Execution** | repaired/rolled-back/blocked | Database, outbox, worker/domain outcome |
 
-**Một emergency grant không phải role vĩnh viễn.** Nó là một authority có phạm vi hẹp, điều kiện và vòng đời riêng. Actor vẫn có identity thật và quyền thông thường, nhưng action chỉ được phép qua **normal authorization OR break-glass policy được định nghĩa riêng** — không được OR với một cờ không được xác minh.
+**An emergency grant is not a permanent role.** It is a narrowly scoped, conditional authority with its own lifecycle. The actor retains their real identity and normal rights, while the action is permitted only via **normal authorization OR a separately defined break-glass policy**—never OR'd with an unverified flag.
 
-### Ranh giới tenant và object
+### Tenant and Object Boundaries
 
-Nếu Mai có emergency grant cho D42@North, các phép thử sau **phải DENY**:
+If Mai holds an emergency grant for D42@North, these attempts **must DENY**:
 
-- `document:acl:repair` cho D99@South.
-- `document:delete` đối với D42 dù là cùng tenant/resource nhưng ngoài action allowlist.
-- `document:read:raw` của D42 nếu grant chỉ cho `read:recovery-metadata`.
-- `tenant:grant-role` cho chính Mai hoặc người khác, nếu grant chỉ được sửa ACL của D42.
-- `audit:delete` hoặc `log:disable`, kể cả khi operator có broker/DB admin credential từ công việc khác.
+- `document:acl:repair` on D99@South.
+- `document:delete` on D42—same tenant and resource, yet outside the action allowlist.
+- `document:read:raw` on D42 if the grant only allows `read:recovery-metadata`.
+- `tenant:grant-role` to Mai or others, if the grant only allows repairing D42's ACL.
+- `audit:delete` or `log:disable`, even if the operator holds broker/DB admin credentials from another job.
 
-**Resource/tenant trong URL chỉ là selector**, không phải bằng chứng. PEP phải load D42 với tenant scoped lookup, kiểm trạng thái object, account/session/grant và không nhận `resourceOwnerId`/`tenantId` từ raw request body làm grant authority.
+**Resource/tenant in the URL is only a selector**, not proof. The PEP must load D42 via a tenant-scoped lookup, check object, account/session/grant state, and never accept `resourceOwnerId`/`tenantId` from raw request bodies as grant authority.
 
-## 6. Các vai trò và nguyên tắc phân tách nhiệm vụ
+## 6. Roles and Separation of Duties Principles
 
-| Principal | Chức năng | Không tự động được làm |
+| Principal | Function | Cannot automatically do |
 | --- | --- | --- |
-| **Incident commander** | Xác nhận tình huống khẩn cấp, điều phối response | Dùng mọi emergency grant |
-| **Emergency operator** | Kích hoạt và dùng quyền tạm thời | Tự phê duyệt nếu policy đòi independent approval |
-| **Approver** | Xác nhận scope, necessity, TTL | Không được thay operator làm actor trong audit |
-| **Grant service** | Phát hành/revoke grant có policy | Không cấp wildcard khi request chỉ xin một object |
-| **Target service PEP** | Kiểm action/resource/tenant tại thời điểm dùng | Không bỏ kiểm object vì token có emergency claim |
-| **Workload/worker** | Thực thi tác vụ đã được cấp phép và chưa revoke | Dùng service account vượt grant gốc |
-| **Audit collector/store** | Nhận chứng cứ, đảm bảo integrity/retention | Thay đổi policy/permissions của target resource |
-| **Security analyst/reviewer** | Điều tra sử dụng, kiểm hậu kiểm | Sửa/xóa raw audit của ca mình đánh giá |
-| **Tenant data owner** | Xác nhận resource scope/việc phục hồi | Suy đoán actor dựa trên chủ sở hữu dữ liệu |
+| **Incident commander** | Confirms emergency, coordinates response | Use every emergency grant |
+| **Emergency operator** | Activates and uses temporary access | Self-approve when policy requires independent approval |
+| **Approver** | Confirms scope, necessity, TTL | Replace operator as the actor in audits |
+| **Grant service** | Issues/revokes grants under policy | Issue wildcards when request specifies one object |
+| **Target service PEP** | Checks action/resource/tenant at use time | Skip object checks because token holds an emergency claim |
+| **Workload/worker** | Executes permitted, unrevoked tasks | Use service account beyond original grant |
+| **Audit collector/store** | Ingests evidence, ensures integrity/retention | Alter target resource policies/permissions |
+| **Security analyst/reviewer** | Investigates usage, conducts post-review | Edit/delete raw audits of cases they review |
+| **Tenant data owner** | Confirms resource scope/recovery | Infer actor from data ownership |
 
-**SoD trước và sau:** Trong tình huống lý tưởng, Mai không thể vừa xin, vừa approve, vừa thực thi và vừa đánh dấu `REVIEWED`. Nếu sự cố làm approver không thể liên lạc, emergency path phải **định nghĩa sẵn** về điều kiện, người đủ điều kiện dùng, mức cảnh báo và người bắt buộc hậu kiểm.
+**Pre- and post-access SoD:** Ideally, Mai cannot simultaneously request, approve, execute, and mark `REVIEWED`. If an incident makes approvers unreachable, the emergency path must **pre-define** qualifying conditions, eligible operators, alerting levels, and mandatory post-reviewers.
 
-Không xem trường `approverId` trong JSON request là một chữ ký phê duyệt. Server phải lấy approval record có trạng thái, timestamp, operator/action/resource/tenant scope và verifier thật.
+Never treat an `approverId` field in a JSON request as an approval signature. The server must load an authoritative approval record containing status, timestamp, operator/action/resource/tenant scope, and real verifier.
 
-## 7. Quyền break-glass khác quyền đọc audit
+## 7. Break-Glass Permissions Differ from Audit Read Permissions
 
-| Action phía server | Resource | Guard |
+| Server-side action | Resource | Guard |
 | --- | --- | --- |
-| `bg:request` | Emergency request | Operator eligibility và reason |
+| `bg:request` | Emergency request | Operator eligibility and rationale |
 | `bg:approve` | Request | Approver scope + SoD |
 | `bg:activate` | Scoped grant | MFA, incident context, active TTL, approval/preauthorization |
 | `bg:revoke` | Active grant | Operator/incident commander/security policy |
-| `bg:extend` | Grant | **Đánh giá lại** và approval mới nếu cần, không gia hạn thầm |
-| `document:acl:repair` | D42@North | Active BG grant đúng action/resource/tenant + transaction guard |
-| `audit:bg:summary:read` | Timeline summary North | Read-only SOC/tenant scope |
-| `audit:bg:evidence:read` | Sensitive evidence | Permission riêng + purpose/approval khi cần |
-| `audit:bg:export` | Evidence export | Action riêng, protected destination/retention |
-| `audit:bg:review` | Break-glass case | Reviewer độc lập và evidence complete |
-| `audit:bg:retention:admin` | Policy/retention | Governance riêng, không cấp cùng emergency role |
+| `bg:extend` | Grant | **Re-evaluation** and new approval if needed, no silent extensions |
+| `document:acl:repair` | D42@North | Active BG grant for exact action/resource/tenant + transaction guard |
+| `audit:bg:summary:read` | North timeline summary | Read-only SOC/tenant scope |
+| `audit:bg:evidence:read` | Sensitive evidence | Separate permission + purpose/approval when needed |
+| `audit:bg:export` | Evidence export | Separate action, protected destination/retention |
+| `audit:bg:review` | Break-glass case | Independent reviewer and complete evidence |
+| `audit:bg:retention:admin` | Policy/retention | Separate governance, never bundled with emergency roles |
 
-Một người có `bg:activate` **không tự có** `audit:bg:export`, `audit:bg:delete` hay `document:read:raw`. Một SOC analyst có quyền đọc evidence không tự được cấp quyền khôi phục ACL tài liệu.
+Holding `bg:activate` **does not grant** `audit:bg:export`, `audit:bg:delete`, or `document:read:raw`. A SOC analyst permitted to read evidence does not automatically receive permission to repair document ACLs.
 
-## 8. Các nhóm sự kiện audit bắt buộc
+## 8. Mandatory Audit Event Groups
 
-| Event type | Thời điểm | Bằng chứng quan trọng |
+| Event type | Timing | Key evidence |
 | --- | --- | --- |
-| `bg.requested` | Operator tạo yêu cầu | Actor, incident, scope, reason, TTL, requestId |
-| `bg.request.denied` | Request không hợp lệ | Actor, reason, scope, policyVersion |
-| `bg.approved` | Approver quyết định | Approver thực, decision, grant scope, TTL |
-| `bg.preauthorized_exception_used` | Bỏ được bước approval trực tuyến theo policy | Emergency policy ID, condition, notification |
-| `bg.activation.denied` | MFA/incident/policy không đáp ứng | Actor, reason, không phát token/grant |
-| `bg.activated` | Grant active | grantId, actor, tenant/resource/actions, expiry/epoch |
-| `bg.session.started` | Phiên đặc quyền bắt đầu | session ID fingerprint, device/channel/workload |
-| `bg.operation.decision` | Mỗi action từ PEP | Subject, action, resource, effect, policyVersion |
-| `bg.operation.outcome` | Sau read/commit/delivery | Success/failure/rollback, transaction/resource version |
-| `bg.scope.violation.denied` | Thử ngoài grant | Action/resource/tenant bị từ chối, alert |
-| `bg.session.ended` | Phiên kết thúc | Last activity, close reason, cleanup result |
-| `bg.revoked / expired` | Quyền mất hiệu lực | Revoke actor, reason, effective epoch/time |
-| `bg.revoke.propagation_failed` | Node/worker không cập nhật revoke | Affected service/node, action đã chặn? |
-| `bg.audit.pipeline.degraded` | Evidence sink không khỏe | Missing lag/buffer/backpressure, contingency mode |
-| `bg.review.requested` | Đưa case vào hậu kiểm | Reviewer/owner, deadline, evidence index |
-| `bg.reviewed` | Reviewer kết luận | Independent reviewer, findings, follow-up, approval |
-| `bg.review.overdue` | Quá thời hạn hậu kiểm | Escalation/owner, không xóa case |
+| `bg.requested` | Operator submits request | Actor, incident, scope, reason, TTL, requestId |
+| `bg.request.denied` | Invalid request | Actor, reason, scope, policyVersion |
+| `bg.approved` | Approver decides | Real approver, decision, grant scope, TTL |
+| `bg.preauthorized_exception_used` | Live approval bypassed per policy | Emergency policy ID, conditions, notification |
+| `bg.activation.denied` | MFA/incident/policy unmet | Actor, reason, no token/grant issued |
+| `bg.activated` | Grant active | `grantId`, actor, tenant/resource/actions, expiry/epoch |
+| `bg.session.started` | Privileged session begins | Session ID fingerprint, device/channel/workload |
+| `bg.operation.decision` | Each action at PEP | Subject, action, resource, effect, policyVersion |
+| `bg.operation.outcome` | After read/commit/delivery | Success/failure/rollback, transaction/resource version |
+| `bg.scope.violation.denied` | Out-of-grant attempt | Denied action/resource/tenant, alert |
+| `bg.session.ended` | Session closes | Last activity, close reason, cleanup result |
+| `bg.revoked / expired` | Authority ceases | Revoking actor, reason, effective epoch/time |
+| `bg.revoke.propagation_failed` | Node/worker missed revocation | Affected service/node, were actions blocked? |
+| `bg.audit.pipeline.degraded` | Evidence sink unhealthy | Missing lag/buffer/backpressure, contingency mode |
+| `bg.review.requested` | Case enters post-review | Reviewer/owner, deadline, evidence index |
+| `bg.reviewed` | Reviewer concludes | Independent reviewer, findings, follow-ups, sign-off |
+| `bg.review.overdue` | Post-review past deadline | Escalation/owner, case preserved |
 
-**Sự kiện không phải tất cả đều có từ đầu.** Nếu activation hợp lệ nhưng operator không thực hiện bất kỳ action nào, audit vẫn phải ghi activation, session, expiry/end và review. Nếu action bị DENY, vẫn cần ghi đúng reason và **không có side effect**.
+**Not all events appear from the start.** If activation succeeds yet the operator performs zero actions, the audit must still record activation, session, expiry/closure, and review. If an action is `DENY`, record the exact reason and ensure **no side effect**.
 
-## 9. Sơ đồ tương tác: activation đến operation và hậu kiểm
+## 9. Interaction Flow: From Activation to Operation and Post-Review
 
 ```mermaid
 sequenceDiagram
@@ -242,11 +242,11 @@ sequenceDiagram
     R->>AUD: Independent review + findings
 ```
 
-Đường `BG -> AUD` bất đồng bộ trong sơ đồ **không tự bảo đảm delivery tức thời**. Thiết kế phải ghi rõ event nào là **điều kiện bắt buộc trước khi activation/commit**, event nào đi qua outbox để vận chuyển sau, và điều gì xảy ra nếu collector/SIEM gián đoạn. Một dashboard có thể hiện chậm vài giây; không được suy rằng thiếu event trên dashboard = action không xảy ra.
+The asynchronous `BG -> AUD` path in the diagram **does not automatically guarantee instant delivery**. The design must specify which events are **mandatory preconditions before activation/commit**, which travel via outbox for later delivery, and what happens if the collector/SIEM is down. A dashboard may lag by several seconds; never assume missing dashboard entries mean no action occurred.
 
-## 10. Audit envelope: dữ liệu tối thiểu nhưng có liên kết
+## 10. Audit Envelope: Minimal Data with Full Correlation
 
-Một event chuẩn cần nhận diện **phần đã được xác minh** và không mất actor chain:
+A standard event must identify **verified fields** while preserving the actor chain:
 
 ```json
 {
@@ -278,26 +278,26 @@ Một event chuẩn cần nhận diện **phần đã được xác minh** và k
 }
 ```
 
-### Ý nghĩa các khóa liên kết
+### Meaning of Correlation Keys
 
-| Khóa | Mục đích | Quy tắc |
+| Key | Purpose | Rule |
 | --- | --- | --- |
-| `eventId` | Dedupe và integrity event | Server-generated, unique, không dựa vào client |
-| `requestId / operationId` | Correlate quyết định với business outcome | Phân biệt sub-operation trong một HTTP request |
-| `transactionId / jobId` | Đối chiếu DB/queue/outbox với audit | Nguồn là service thực thi, không do UI tự khai |
-| `grantId + grantVersion` | Chứng minh quyền dùng tại thời điểm action | Nạp từ grant store hoặc token đã verify + status |
-| `breakGlassSessionId` | Nối actions trong một session | Fingerprint/pseudonymize, không ghi session bearer token |
-| `incidentId` | Lý do ngoại lệ | Từ workflow có thẩm quyền |
-| `policyVersion + authorizationEpoch` | Tái hiện rules/revocation | Không nhận header `policy=old` từ operator |
-| `resourceFingerprint` | Đối chiếu thao tác resource mà hạn chế lộ ID | HMAC có key protection/tenant scope |
-| `authorizationEffect` | PDP/PEP cho phép hay từ chối | Không tự suy từ HTTP response |
-| `executionOutcome` | Thao tác đã commit, rollback hay bị chặn | Không nhầm với PERMIT |
+| `eventId` | Event deduplication and integrity | Server-generated, unique, never client-based |
+| `requestId / operationId` | Correlate decision with business outcome | Distinguish sub-operations within one HTTP request |
+| `transactionId / jobId` | Reconcile DB/queue/outbox with audit | Source is executing service, not UI claims |
+| `grantId + grantVersion` | Prove authority used at action time | Loaded from grant store or verified token + status |
+| `breakGlassSessionId` | Link actions within one session | Fingerprint/pseudonymized, never log session bearer tokens |
+| `incidentId` | Exception rationale | From authoritative incident workflow |
+| `policyVersion + authorizationEpoch` | Reconstruct rules/revocation | Never accept `policy=old` header from operator |
+| `resourceFingerprint` | Correlate resource actions while limiting ID exposure | Key-protected HMAC scoped to tenant |
+| `authorizationEffect` | Whether PDP/PEP permitted or denied | Never infer from HTTP response |
+| `executionOutcome` | Whether operation committed, rolled back, or was blocked | Never confuse with PERMIT |
 
-**Audit cần chứng minh “ai, vì sao, được phép gì, đã làm gì và hậu quả”**, nhưng không nên sao chép tài liệu gốc, raw secrets, email nạn nhân hoặc request body vào log. Khi cần chi tiết để điều tra, lưu **tham chiếu tới evidence được bảo vệ riêng** với authorization và retention.
+**Audits must prove “who, why, what was permitted, what was done, and with what result”**, without copying raw documents, raw secrets, victim emails, or request bodies into logs. When investigative detail is needed, store a **reference to separately protected evidence** governed by authorization and retention.
 
-## 11. Mô hình dữ kiện TypeScript: tách nguồn quyền bình thường và emergency
+## 11. TypeScript Fact Model: Separating Normal and Emergency Authority
 
-Các ví dụ là **pseudocode có hợp đồng rõ**, không phải một hệ thống đã triển khai đầy đủ cryptographic verifier, IAM, database, transport hay SIEM. Dữ kiện trong type chỉ đáng tin sau khi server đã xác minh nguồn.
+These examples are **pseudocode with clear contracts**, not a complete implementation with cryptographic verifiers, IAM, databases, transport, or SIEM. Fields inside types are trustworthy only after the server verifies their sources.
 
 ```ts
 type Effect = "PERMIT" | "DENY" | "INDETERMINATE";
@@ -360,7 +360,7 @@ type EmergencyGrant = {
   resourceId: string;
   actions: readonly EmergencyAction[];
   incidentId: string;
-  // Tính trên immutable canonical scope; server phải verify khi load.
+  // Computed over immutable canonical scope; server must verify on load.
   scopeDigest: string;
   activatedForSessionId: string;
   activatedForSessionEpoch: number;
@@ -394,11 +394,11 @@ type TrustedEmergencyPolicyState = {
   auditSafetyMode: "healthy" | "protected-spool" | "unavailable";
 };
 type OperationContext = {
-  action: PrivilegedAction;  // Gắn tại route/handler phía server.
+  action: PrivilegedAction;  // Bound at server route/handler.
   requestedTenantId: string;
   resourceId: string;
-  grantId: string;           // Selector; không tự là proof.
-  nowMs: number;             // Clock server/DB tin cậy.
+  grantId: string;           // Selector; not proof by itself.
+  nowMs: number;             // Trusted server/DB clock.
   purposeCode: "INCIDENT_RECOVERY";
 };
 type BreakGlassFacts = {
@@ -450,9 +450,9 @@ function answer(
 }
 ```
 
-**Định nghĩa purpose/code phải được chuẩn hóa**, không để operator nhập JSON tự tạo action, role, tenant, resource hoặc emergency policy. Request có thể nêu incident ID và grant ID như **selector**; server phải đối chiếu đến record đã được tạo qua workflow đáng tin.
+**Purpose/code definitions must be standardized**, preventing operators from sending JSON to invent actions, roles, tenants, resources, or emergency policies. Requests may specify incident IDs and grant IDs as **selectors**; the server must resolve them against records created by trusted workflows.
 
-## 12. PDP cho thao tác sử dụng grant break-glass
+## 12. PDP for Operations Using a Break-Glass Grant
 
 ```ts
 function authorizeBreakGlassOperation(
@@ -502,8 +502,8 @@ function authorizeBreakGlassOperation(
     return answer("DENY", "EMERGENCY_OPERATOR_INELIGIBLE", f);
   }
   if (!tenant || tenant.id !== c.requestedTenantId ||
-      // Tenant suspended có thể có recovery action riêng,
-      // nhưng ví dụ này chỉ xử lý tenant active.
+      // Suspended tenants may have separate recovery actions,
+      // but this example handles only active tenants.
       tenant.status !== "active" ||
       !doc || doc.id !== c.resourceId ||
       doc.tenantId !== tenant.id ||
@@ -543,8 +543,8 @@ function authorizeBreakGlassOperation(
     return answer("DENY", "BREAK_GLASS_GRANT_INVALID", f);
   }
 
-  // Approval/exception là authority được xác minh từ workflow.
-  // Trong demo, nếu approval đã được ghi, nó phải còn valid.
+  // Approval/exception is workflow-verified authority.
+  // In this demo, if an approval is recorded, it must still be valid.
   const standardApprovalValid = !!approval &&
     isId(g.approvalId) && approval.id === g.approvalId &&
     approval.status === "approved" &&
@@ -561,9 +561,9 @@ function authorizeBreakGlassOperation(
     isTime(approval.version) &&
     approval.notBeforeMs <= c.nowMs &&
     approval.expiresAtMs > c.nowMs;
-  // Helper này kiểm exception pre-authorized đã tồn tại, chữ ký,
-  // operator eligibility/scope, incident, TTL, SoD post-review
-  // và notification policy, không tin g.preauthorizedExceptionId.
+  // This helper checks that the pre-authorized exception exists, its signature,
+  // operator eligibility/scope, incident, TTL, post-review SoD,
+  // and notification policy—never trusting g.preauthorizedExceptionId alone.
   const emergencyExceptionValid =
     isId(g.preauthorizedExceptionId) &&
     verifiedPreauthorizedEmergencyException(f);
@@ -588,42 +588,42 @@ function authorizeBreakGlassOperation(
 }
 ```
 
-### 12.1. Vì sao không gọi thẳng “emergency=true ⇒ PERMIT”?
+### 12.1. Why Not Simply “emergency=true ⇒ PERMIT”?
 
-PDP minh họa kiểm **đồng thời**:
+The sample PDP simultaneously checks:
 
-- Operator và fresh MFA; account/session còn active.
-- Role incident responder cho **đúng tenant**, chưa hết hạn.
-- Incident critical và active, purpose đúng.
-- Resource D42 thực thuộc North, ở trạng thái locked.
-- Grant active, đúng operator, incident, tenant, object, action, TTL ngắn, epoch hiện hành.
-- Approval độc lập đang còn hiệu lực **hoặc exception đã được phê duyệt sẵn và xác minh**.
-- Audit safety mode đáp ứng policy.
+- Operator and fresh MFA; active account/session.
+- Incident responder role for the **exact tenant**, unexpired.
+- Critical and active incident with matching purpose.
+- Resource D42 actually belongs to North and is locked.
+- Active grant matching operator, incident, tenant, object, action, short TTL, and current epoch.
+- Valid independent approval **or pre-approved, verified exception**.
+- Audit safety mode satisfying policy.
 
-**PDP không chứng minh verifier đã chạy**: `verifiedPreauthorizedEmergencyException` là helper bắt buộc cần hiện thực và test; bỏ trống rồi trả `true` là lỗ hổng đặc quyền. Một thiết kế production nên chuẩn hóa exception dưới dạng **signed/authoritative grant record có scope**, không dùng một cờ Boolean do operator tự khai.
+**The PDP does not prove the verifier ran**: `verifiedPreauthorizedEmergencyException` is a mandatory helper to implement and test; stubbing it to return `true` creates a privilege escalation vulnerability. Production designs should standardize exceptions as **signed/authoritative scoped grant records**, not an operator-supplied boolean flag.
 
-`scopeDigest` phải được tạo từ **canonical immutable scope** (operator, tenant, resource, action set, incident, privilege ceiling và các điều kiện approval liên quan) và xác minh lại khi nạp grant; không được sửa `g.actions` hoặc resource rồi giữ nguyên digest để dùng lại approval. `activatedForSessionId/activatedForSessionEpoch` ràng buộc emergency grant với đúng session đã xác thực; nếu sản phẩm hỗ trợ nhiều thiết bị/session, phải có policy cấp authority mới cho từng session chứ không bỏ kiểm tra này.
+`scopeDigest` must be computed from **canonical immutable scope** (operator, tenant, resource, action set, incident, privilege ceiling, and related approval terms) and re-verified when loading the grant; never alter `g.actions` or resource while reusing the old digest and approval. `activatedForSessionId/activatedForSessionEpoch` binds the emergency grant to the exact authenticated session; if a product supports multiple devices/sessions, policy must issue fresh authority per session rather than dropping this check.
 
-### 12.2. Chú ý về audit mode
+### 12.2. Notes on Audit Mode
 
-Ví dụ cho phép mode `protected-spool` nếu nó là **kênh ghi evidence bền vững, đã xác minh, có giới hạn dung lượng và khả năng chuyển tiếp/hậu kiểm**. Điều này **không** có nghĩa dùng một log file thường trong RAM rồi vẫn cho truy cập. Khi nguồn chứng cứ bảo vệ không sẵn sàng và không có phương án đã phê duyệt, không PERMIT. Những hệ thống khẩn cấp có yêu cầu tính mạng/availability đặc biệt phải có thiết kế riêng, đã được risk-assessed và kiểm thử thay vì tự đổi nhánh failure thành allow.
+The example allows `protected-spool` mode if it is a **durable, verified evidence channel with bounded capacity and forwarding/post-review guarantees**. This does **not** mean writing to a plain in-memory or local log file while keeping access open. When protected evidence stores are unavailable and no pre-approved contingency applies, do not PERMIT. Life-safety/high-availability emergency systems require dedicated, risk-assessed, tested designs rather than flipping failure branches to allow.
 
-## 13. Activation grant: ghi chứng cứ trước khi quyền có hiệu lực
+## 13. Grant Activation: Recording Evidence Before Authority Takes Effect
 
-Activation là bước **cấp authority**, khác với **sử dụng authority**. Một workflow an toàn có thể:
+Activation is the step of **issuing authority**, distinct from **exercising authority**. A safe workflow can:
 
-1. Handler xác thực Mai bằng trusted session/MFA; parse request schema strict.
-2. Lấy ticket/incident, eligibility, approval hoặc pre-authorized exception từ hệ thống có thẩm quyền.
-3. PDP activation kiểm tenant/resource/action/TTL, SoD và quota (ví dụ một grant active trên một incident/resource).
-4. Transaction ghi **grant status activated, session binding và `bg.activated` audit/outbox** atomically trong DB có cùng phạm vi transaction.
-5. Chỉ sau commit mới trả activation receipt hoặc tạo scoped session/token.
-6. Gửi **realtime notification độc lập** đến SOC/on-call qua outbox; nếu notification delivery trễ, phải có health/lag alert.
-7. Lưu grant ID và version/epoch để PEP ở documents-service kiểm lại từng action.
+1. Handler authenticates Mai via trusted session/MFA; parses request schema strictly.
+2. Fetches ticket/incident, eligibility, approval, or pre-authorized exception from authoritative systems.
+3. Activation PDP verifies tenant/resource/action/TTL, SoD, and quotas (e.g., one active grant per incident/resource).
+4. Transaction atomically writes **activated grant state, session binding, and `bg.activated` audit/outbox** within the same DB transaction scope.
+5. Returns activation receipt or mints scoped session/token only after commit.
+6. Sends **independent real-time notification** to SOC/on-call via outbox; if notification delivery lags, raise health/lag alerts.
+7. Stores grant ID and version/epoch so `documents-service` PEP re-checks on every action.
 
-Nếu grant store và audit event store ở hai hệ thống không chia sẻ transaction, phải dùng **durable activation intent + outbox/reconciliation** hoặc cơ chế tương đương. Không cấp token có hiệu lực trước khi ghi nhận bằng chứng activation theo yêu cầu policy.
+If the grant store and audit event store reside in separate systems without shared transactions, use a **durable activation intent + outbox/reconciliation** or equivalent mechanism. Never issue active tokens before recording activation evidence per policy.
 
 ```ts
-// PSEUDOCODE: API không chấp nhận actorId/role/scope do client khai.
+// PSEUDOCODE: API never accepts client-claimed actorId/role/scope.
 async function activateBreakGlassHandler(request) {
   const session = await verifyEmergencyOperatorSession(request);
   if (!session) return http(401);
@@ -672,8 +672,8 @@ async function activateBreakGlassHandler(request) {
       expectedIncidentVersion: facts.incident.version,
       expectedEligibilityVersion: facts.eligibility.version,
       nowMs: trustedServerNowMs(),
-      // Helper kiểm lại facts/versions/TTL/epoch ở commit,
-      // ghi grant + audit event/outbox, rồi trả receipt.
+      // Helper rechecks facts/versions/TTL/epoch at commit,
+      // persists grant + audit event/outbox, then returns receipt.
     });
     return http(201, {
       grantId: receipt.grantId,
@@ -686,12 +686,12 @@ async function activateBreakGlassHandler(request) {
 }
 ```
 
-Đây là pseudocode có các helper chưa định nghĩa, **không tự chạy độc lập**. `authorizeBreakGlassActivation` khác `authorizeBreakGlassOperation`: activation tạo quyền mới, còn operation dùng grant đã active. Phải có policy riêng để người yêu cầu **không thể tự chọn arbitrary actions**, approver, tenant hay TTL lớn hơn ceiling.
+This is pseudocode with undefined helpers, **not standalone runnable code**. `authorizeBreakGlassActivation` differs from `authorizeBreakGlassOperation`: activation creates new authority, whereas operation consumes an active grant. Dedicated policies must ensure requesters **cannot arbitrarily pick actions**, approvers, tenants, or TTLs exceeding the ceiling.
 
-## 14. PEP thao tác đặc quyền: trước khi thực hiện, trong transaction và sau commit
+## 14. Privileged Operation PEP: Before Execution, Inside Transaction, and Post-Commit
 
 ```ts
-// PSEUDOCODE trong documents-service.
+// PSEUDOCODE in documents-service.
 async function repairDocumentAclHandler(request) {
   const principal = await verifyPrincipalForDocumentsApi(request);
   if (!principal) return http(401);
@@ -700,7 +700,7 @@ async function repairDocumentAclHandler(request) {
   if (!path.ok || !body.ok) return http(422);
 
   const { tenantId, documentId } = path.value;
-  // Grant ID là selector đã chuẩn hóa, KHÔNG phải bearer proof.
+  // Grant ID is a normalized selector, NOT bearer proof.
   const grantId = parseGrantSelectorStrict(request.headers);
   if (!grantId.ok) return http(403);
 
@@ -734,7 +734,7 @@ async function repairDocumentAclHandler(request) {
       ? http(503) : http(403);
   }
   if (!hasAllRequiredObligations(decision.obligations)) {
-    return http(503); // Không ignore audit/session/no-export.
+    return http(503); // Never ignore audit/session/no-export.
   }
 
   try {
@@ -748,9 +748,9 @@ async function repairDocumentAclHandler(request) {
       expectedDocumentVersion: facts.document!.version,
       authorizedPatch: body.value,
       action: "document:acl:repair",
-      // Server kiểm whitelist field/ACL modifications.
-      // Guard grant/approval/incident/session/resource tại commit.
-      // UPDATE + audit outcome + outbox cùng transaction.
+      // Server enforces field/ACL modification allowlist.
+      // Guards grant/approval/incident/session/resource at commit.
+      // UPDATE + audit outcome + outbox in same transaction.
       reauthorizeAtCommit: true,
     });
     return http(200, {
@@ -763,20 +763,20 @@ async function repairDocumentAclHandler(request) {
 }
 ```
 
-**Lưu ý exception propagation:** `emitRequiredDecisionAuditOrFail` phải được bao trong error boundary/middleware fail-closed của service; nếu helper throw, không tiếp tục sửa ACL và không trả stacktrace. Với DENY, audit event phải ghi ngay cả khi không có DB transaction nghiệp vụ; với PERMIT, execution outcome phải phản ánh **commit/rollback thực tế**, không suy từ HTTP 200/403.
+**Note on exception propagation:** `emitRequiredDecisionAuditOrFail` must be wrapped in the service's fail-closed error boundary/middleware; if the helper throws, never proceed with ACL repair and never return a stack trace. For DENY, the audit event must still be written even without a business DB transaction; for PERMIT, the execution outcome must reflect the **actual commit/rollback**, not be inferred from HTTP 200/403.
 
-**PEP không được truyền `body.value` thành arbitrary ACL patch**. Schema chỉ cho phép thao tác khôi phục đã định nghĩa, ví dụ sửa các binding sai theo bản sao hợp lệ được xác minh; không cho thêm operator thành owner vĩnh viễn hoặc tạo grant admin bất biến. Nếu resource không còn `locked` ở lúc commit, transaction phải từ chối/re-evaluate thay vì dùng snapshot cũ.
+**The PEP must never pass `body.value` as an arbitrary ACL patch.** The schema must allow only predefined recovery operations, such as restoring broken bindings from a verified valid copy; never allow adding the operator as a permanent owner or creating immutable admin grants. If the resource is no longer `locked` at commit time, the transaction must reject/re-evaluate instead of acting on a stale snapshot.
 
-## 15. SQL: scoped writes, CAS, audit và transactional outbox
+## 15. SQL: Scoped Writes, CAS, Audit, and Transactional Outbox
 
-Một giao thức thực thi có thể dùng database transaction để bảo đảm **thao tác được phép và audit outcome tương ứng** được commit cùng nhau:
+An execution protocol can use database transactions to ensure **authorized mutations and corresponding audit outcomes** commit together:
 
 ```sql
 BEGIN;
 
--- Giả định application đã xác minh actor/session/grant/MFA,
--- approval hoặc exception, incident, policy và audit safety mode.
--- Khóa các record có thể quản lý trong cùng DB transaction.
+-- Assumes application verified actor/session/grant/MFA,
+-- approval or exception, incident, policy, and audit safety mode.
+-- Lock manageable records inside the same DB transaction.
 SELECT id, tenant_id, status, version
 FROM documents
 WHERE id = :document_id
@@ -799,9 +799,9 @@ WHERE id = :verified_grant_id
   AND expires_at > :trusted_server_now
 FOR UPDATE;
 
--- Application kiểm action allowlist, incident/approval/session còn
--- hiệu lực, expected versions và authorization epoch hiện hành.
--- ACL change chỉ chứa cấu trúc khôi phục đã được policy cho phép.
+-- Application verifies action allowlist, active incident/approval/session,
+-- expected versions, and current authorization epoch.
+-- ACL change contains only policy-permitted recovery structures.
 
 UPDATE documents
 SET acl_revision = :approved_acl_revision,
@@ -813,8 +813,8 @@ WHERE id = :document_id
   AND version = :expected_document_version
 RETURNING id, version;
 
--- Chỉ tiếp tục khi UPDATE trả đúng 1 dòng, và tất cả required
--- conditions đã được transaction guard xác minh.
+-- Proceed only if UPDATE returned exactly 1 row and all required
+-- conditions were verified by transaction guards.
 INSERT INTO break_glass_operation_outcomes (
   event_id, operation_id, grant_id, verified_actor_id,
   tenant_id, resource_type, resource_id,
@@ -837,32 +837,32 @@ INSERT INTO security_audit_outbox (
 COMMIT;
 ```
 
-**SQL chỉ là skeleton, không thể chạy độc lập**: chưa có DDL/constraints và các bước guard do application/trusted PIP thực hiện. Nếu ACL update trả 0 rows, approval/grant hết hạn, epoch không còn khớp hoặc DB/audit insert lỗi, phải **ROLLBACK** và không emit outcome `committed`. Cùng một DB transaction không thể khóa tự động IdP ở xa; cần consistency/revocation contract và kiểm quyền tại điểm sử dụng.
+**SQL is only a skeleton, not standalone runnable code**: it omits DDL/constraints and application/trusted PIP guards. If the ACL update returns 0 rows, approval/grant expired, epoch no longer matches, or DB/audit insert fails, **ROLLBACK** and do not emit outcome `committed`. A single DB transaction cannot automatically lock a remote IdP; you need consistency/revocation contracts and point-of-use verification.
 
-### Những cơ chế nên có
+### Recommended Mechanisms
 
-- Unique `operationId` hoặc idempotency key bind actor+tenant+resource+action+grant để tránh double commit do HTTP retry.
-- FK composite/row-level security theo `tenant_id` nếu kiến trúc cho phép, không chỉ dựa vào query ở controller.
-- Version/CAS trên grant và resource; không để replay một `PERMIT` snapshot cũ sau khi revoke.
-- Outbox relay at-least-once với eventId dedup ở collector; không ghi duplicate `operation committed` khi broker retry.
-- Database audit/outbox có permission riêng; emergency operator không được xóa hoặc update các dòng này.
-- Không ghi full ACL payload chứa identity/PII vào alert. Có thể lưu **before/after revision, diff digest và controlled evidence reference** để review.
+- Unique `operationId` or idempotency key bound to actor+tenant+resource+action+grant to prevent double commits from HTTP retries.
+- Composite foreign keys / row-level security by `tenant_id` where architecture allows, rather than relying solely on controller queries.
+- Version/CAS on grants and resources; never replay an old `PERMIT` snapshot after revocation.
+- At-least-once outbox relay with `eventId` deduplication at the collector; never record duplicate `operation committed` entries on broker retries.
+- Separate database permissions for audit/outbox tables; emergency operators must not delete or update these rows.
+- Never include full ACL payloads containing identities/PII in alerts. Store **before/after revision, diff digest, and controlled evidence reference** for review.
 
-## 16. Integrity của chứng cứ: append-only, tamper-evidence và retention
+## 16. Evidence Integrity: Append-Only, Tamper-Evidence, and Retention
 
-Audit break-glass có nguy cơ **chính người được nâng quyền tìm cách xóa dấu vết**. Cần bảo vệ **khả năng ghi, sửa/xóa và truy xuất**:
+Break-glass audits face the risk that **the elevated operator attempts to erase their own tracks**. Protect **writing, tampering/deletion, and retrieval**:
 
-| Lớp | Biện pháp | Giới hạn |
+| Layer | Control | Limitation |
 | --- | --- | --- |
-| **Application** | Append-only event API, schema strict, audit write role riêng | App/admin có thể bị compromise |
-| **Storage** | WORM/retention lock/object versioning, deny delete/update | Phải thiết kế quyền quản trị storage và retention |
-| **Integrity** | Event hash chain, signatures/checkpoints, protected key | Hash chain không chứng minh không có event bị bỏ qua trước khi vào chuỗi |
-| **Transport** | mTLS/producer auth, encryption, sequence, replay protection | Queue delivery có thể trễ/lặp hoặc mất nếu cấu hình sai |
-| **Operational** | Audit account/project khác quyền operator, dual control | Tổ chức vẫn phải kiểm soát các super-privileged actors |
-| **Monitoring** | Detect gaps, missing sequence, failed sink/collector, retention changes | Chỉ cảnh báo không thay thế recovery |
-| **Review** | Independent reviewer đối chiếu DB/queue/session | Reviewer cũng cần quyền và trách nhiệm rõ |
+| **Application** | Append-only event API, strict schema, separate audit write role | App/admin could be compromised |
+| **Storage** | WORM/retention lock/object versioning, deny delete/update | Storage admin privileges and retention must be governed |
+| **Integrity** | Event hash chains, signatures/checkpoints, protected keys | Hash chains cannot detect events omitted prior to entering the chain |
+| **Transport** | mTLS/producer auth, encryption, sequencing, replay protection | Queue delivery can lag, duplicate, or drop if misconfigured |
+| **Operational** | Audit account/project separate from operator privileges, dual control | Organizations must still govern super-privileged actors |
+| **Monitoring** | Detect gaps, missing sequences, failed sinks/collectors, retention changes | Alerting alone does not replace recovery |
+| **Review** | Independent reviewer reconciles DB/queue/session | Reviewers also need clear permissions and accountability |
 
-### Chuỗi hash và checkpoint (khái niệm)
+### Hash Chain and Checkpoints (Conceptual)
 
 ```text
 event[i] = CanonicalSerialize(
@@ -875,101 +875,101 @@ checkpoint[k] = SignTrustedKey(
 )
 ```
 
-**Phải phân biệt integrity với completeness:** Hash chain phát hiện sửa/xóa sự kiện **đã được đưa vào chuỗi** nếu checkpoint/key an toàn và verifier có bản tham chiếu. Nó **không phát hiện** một request không bao giờ được PEP emit event, hoặc một operator tắt ghi log trước đó; cần **coverage/sequence counters, outbox reconciliation, heartbeat và independent storage observations**.
+**Distinguish integrity from completeness:** Hash chains detect edits or deletions of events **already entered into the chain** if checkpoints/keys are safe and the verifier holds a reference. They **do not detect** a request for which the PEP never emitted an event, or an operator disabling logging beforehand; you need **coverage/sequence counters, outbox reconciliation, heartbeats, and independent storage observations**.
 
-**Non-repudiation là thuộc tính hệ thống, không do một chữ ký sinh ra.** Nếu private signing key bị lộ hoặc tất cả event chỉ được ký bởi một shared service account, chữ ký có thể chứng minh event đến từ service nhưng không tự chứng minh Mai là người thực sự nhấn nút. Liên kết thêm IdP/session/mTLS/device/approval/incident để tăng độ tin cậy.
+**Non-repudiation is a system property, not produced by a single signature.** If private signing keys leak or all events are signed by a shared service account, a signature can prove an event came from that service without proving Mai actually clicked the button. Bind IdP/session/mTLS/device/approval/incident evidence to raise assurance.
 
-### Chênh lệch thời gian và thứ tự
+### Clock Skew and Ordering
 
-Không dùng client timestamp làm bằng chứng thời gian. Ghi cả `occurredAt` của emitter và `ingestedAt` của collector; đồng bộ đồng hồ, lưu sequence/monotonic ordering tại nguồn khi có thể. Hai service khác nhau có thể lệch thời gian; review phải dùng causal IDs/transaction/outbox order, không chỉ sort một cột UTC rồi coi đó là thứ tự tuyệt đối.
+Never use client timestamps as time proof. Record both emitter `occurredAt` and collector `ingestedAt`; synchronize clocks and store monotonic source sequence numbers where possible. Different services can have clock skew; reviews must rely on causal IDs/transaction/outbox order, rather than sorting a single UTC column and treating it as absolute order.
 
-### Retention và legal hold
+### Retention and Legal Hold
 
-- Retention period dựa trên risk, chính sách bảo mật, hợp đồng và quy định áp dụng; không tự chọn một số năm chung cho mọi dữ liệu.
-- Xóa payload nhạy cảm khỏi nguồn theo lifecycle hợp lệ không nhất thiết cho phép xóa audit metadata về access; cần phân biệt **privacy/erasure** với **forensic retention**.
-- Legal hold cần được gắn từ workflow có thẩm quyền, có audit và giới hạn quyền tháo hold.
-- Kể cả khi WORM giữ event, **evidence indexes, search cache, backup, snapshots và export** phải có ACL/retention tương ứng.
-- Việc thay policy retention hay encryption key phải audit riêng; người đang dùng break-glass không được kiểm soát retention của chính ca đó.
+- Base retention periods on risk, security policy, contracts, and applicable regulations; never pick an arbitrary universal number of years.
+- Deleting sensitive payloads from primary sources under a valid lifecycle does not automatically permit deleting audit metadata about access; distinguish **privacy/erasure** from **forensic retention**.
+- Legal holds must be applied via an authorized workflow, audited, with restricted hold-release permissions.
+- Even when WORM preserves events, **evidence indexes, search caches, backups, snapshots, and exports** must carry matching ACLs and retention.
+- Modifying retention policies or encryption keys must be audited separately; someone using break-glass must not control retention for that very case.
 
-## 17. Audit sink outage: cân bằng availability và chứng cứ
+## 17. Audit Sink Outages: Balancing Availability and Evidence
 
-**Tình huống:** INC-442 đang diễn ra, Mai cần sửa ACL D42 ngay, nhưng SIEM mất kết nối. Có ba thành phần phải phân biệt:
+**Scenario:** INC-442 is ongoing; Mai needs to repair D42's ACL immediately, but the SIEM is unreachable. Distinguish three components:
 
-1. **Authorization PEP/PDP**: Có thể quyết định Mai có grant hợp lệ hay không.
-2. **Durable local audit/outbox**: Có thể ghi bằng chứng đủ tin cậy trước commit.
-3. **Remote SIEM/notification**: Có thể trễ hoặc mất mạng mà không nhất thiết chứng minh local evidence đã mất.
+1. **Authorization PEP/PDP**: Can decide whether Mai holds a valid grant.
+2. **Durable local audit/outbox**: Can persist sufficiently trustworthy evidence prior to commit.
+3. **Remote SIEM/notification**: May experience lag or network loss without necessarily losing local evidence.
 
-### Ma trận theo trạng thái evidence
+### Matrix by Evidence State
 
-| Trạng thái | Quy tắc gợi ý |
+| State | Suggested rule |
 | --- | --- |
-| PEP/PDP OK, local audited transaction/outbox OK, SIEM tạm unreachable | Có thể tiếp tục **trong giới hạn policy**; buffer durable và alert health độc lập |
-| PEP/PDP OK, audit sink chính lỗi nhưng protected spool đã chuẩn bị và xác minh OK | Có thể cho action đã định nghĩa, kèm quota/expiry/reconciliation |
-| Không có kênh ghi evidence bền vững nào còn hoạt động | Không tự fail open; policy mặc định dừng privileged side effect |
-| IdP online lỗi nhưng emergency offline identity mechanism đã được phê duyệt trước | Chỉ dùng **offline verified identity/grant** đúng scope; bắt buộc audit protected local + hậu kiểm |
-| Đã activation nhưng không chứng minh được grant/revocation epoch còn mới | Không thực thi action rủi ro cho đến khi kiểm được hoặc dùng authority ngoại lệ được thiết kế riêng |
-| Audit backlog đầy, spool không còn bảo vệ integrity | Alert pipeline-degraded; ngừng hoặc giới hạn emergency operations theo safety contract |
+| PEP/PDP OK, local audited transaction/outbox OK, SIEM temporarily unreachable | May proceed **within policy bounds**; buffer durably and raise independent health alerts |
+| PEP/PDP OK, primary audit sink down, but pre-configured protected spool verified OK | May permit defined actions with quotas/expiry/reconciliation |
+| No durable evidence channel operational | Never silently fail open; default policy halts privileged side effects |
+| Online IdP down, but pre-approved offline emergency identity mechanism exists | Use only **offline verified identity/grant** within scope; mandate protected local audit + post-review |
+| Activated, but cannot verify grant/revocation epoch freshness | Block risky actions until verified or use a specially designed exception authority |
+| Audit backlog full, spool can no longer protect integrity | Alert pipeline-degraded; halt or limit emergency operations per safety contract |
 
-**Protected spool không phải “viết file tùy ý ra disk”.** Nó cần quyền truy cập tối thiểu, encryption, bounded size, integrity sequence, durable flush, protection chống operator xóa, chính sách recovery, monitoring backlog và cơ chế chuyển tiếp/đối soát.
+**A protected spool is not “writing arbitrary files to disk.”** It needs least-privilege access, encryption, bounded size, integrity sequencing, durable flushes, protection against operator deletion, recovery policies, backlog monitoring, and forwarding/reconciliation mechanisms.
 
-### Offline break-glass cần thiết kế riêng
+### Offline Break-Glass Requires Dedicated Design
 
-Với hệ thống có yêu cầu khôi phục khi IdP/approval service down:
+For systems requiring recovery when IdP/approval services are down:
 
-- Định nghĩa **break-glass credentials/keys được cấp trước**, bảo vệ bằng hardware-backed factors/physical safeguards khi phù hợp.
-- Giới hạn account/offline grant vào một số chức năng phục hồi, resource/tenant hoặc emergency control plane riêng.
-- Kiểm multi-person custody hoặc hai người có mặt nếu rủi ro yêu cầu; mọi exception được audit với danh sách người tham dự thật.
-- Lưu activation/action vào evidence store tách khỏi principal đang được nâng quyền, hoặc protected local journal có integrity/expiry.
-- Có **thời hạn, rotation, rehearsal và disable/rotate ngay sau dùng** theo quy trình.
-- Tự động đối soát khi mạng phục hồi, alert SOC và tạo bắt buộc post-review.
+- Define **pre-provisioned break-glass credentials/keys**, protected by hardware-backed factors/physical safeguards where appropriate.
+- Restrict offline accounts/grants to specific recovery functions, resources/tenants, or a dedicated emergency control plane.
+- Enforce multi-person custody or two-person presence if risk demands; every exception is audited with the real list of participants.
+- Persist activation/actions in an evidence store isolated from the elevated principal, or a protected local journal with integrity/expiry.
+- Enforce **expiration, rotation, rehearsals, and immediate disable/rotate after use** per procedure.
+- Reconcile automatically upon network recovery, alert SOC, and mandate post-review.
 
-**Không phát một offline token toàn quyền chỉ vì “tình huống khẩn cấp”.** Nếu không thể xác minh identity, scope, TTL hoặc evidence theo phương án đã phê duyệt, hệ thống phải tuân thủ đường xử lý an toàn được thiết kế cho loại rủi ro đó; không bịa một fallback `system=allow`.
+**Never issue an unrestricted offline super-token just because “it’s an emergency.”** If identity, scope, TTL, or evidence cannot be verified under an approved plan, follow the safe fallback designed for that risk tier—never invent a `system=allow` fallback.
 
-## 18. Session recording, command log và data-level audit
+## 18. Session Recording, Command Logs, and Data-Level Audits
 
-Các lớp bằng chứng bổ trợ nhau:
+Layers of evidence complement one another:
 
-| Lớp | Thấy được | Không thay thế |
+| Layer | What it sees | What it does not replace |
 | --- | --- | --- |
-| **Authorization decision audit** | Actor/action/resource/allow-deny/policy | Không chứng minh commit thật |
-| **Business operation outcome** | Transaction, before/after revision, job/output | Không tự chứng minh actor/authority |
-| **Privileged session recording** | Lệnh/chuỗi hành động qua terminal hoặc console | Không thấy tác động backend ngoài session hoặc API bypass |
-| **Infrastructure audit** | DB change, storage object, IAM role edit, process action | Cần map trở lại incident/grant/actor |
-| **Network/edge telemetry** | Source, time, channel, workload | Không là bằng chứng quyền object/field |
-| **Post-review case record** | Người review, findings, remediation | Không thay raw immutable evidence |
+| **Authorization decision audit** | Actor/action/resource/allow-deny/policy | Does not prove actual commit |
+| **Business operation outcome** | Transaction, before/after revision, job/output | Does not by itself prove actor/authority |
+| **Privileged session recording** | Commands/action sequences via terminal or console | Misses backend effects outside the session or API bypasses |
+| **Infrastructure audit** | DB changes, storage objects, IAM role edits, process actions | Must map back to incident/grant/actor |
+| **Network/edge telemetry** | Source, time, channel, workload | Not proof of object/field permissions |
+| **Post-review case record** | Reviewer, findings, remediation | Does not replace raw immutable evidence |
 
-**Không coi recording là lý do bỏ audit cấu trúc**. Một video terminal không dễ truy vấn “Mai sửa ACL D42 với grant nào?”, và có thể chứa secret nếu session hiển thị token hoặc nội dung nhạy cảm. Session recording cần masking, encryption, kiểm quyền xem và retention riêng.
+**Never treat session recording as an excuse to skip structured auditing.** A terminal video cannot easily answer “Under which grant did Mai repair D42's ACL?”, and may capture secrets if tokens or sensitive contents appear on screen. Session recordings require masking, encryption, read access controls, and separate retention.
 
-Ngược lại, một event `PERMIT document:acl:repair` chưa chứng minh ACL đã được sửa. Cần đối chiếu transaction commit và revision của D42; nếu có cơ chế rollback, phải ghi thêm outcome rollback.
+Conversely, a `PERMIT document:acl:repair` event does not prove the ACL was repaired. Reconcile transaction commits and D42's revision; if a rollback occurs, record the rollback outcome as well.
 
-## 19. Các kiểu revoke, expiry và closure
+## 19. Revocation, Expiry, and Closure Modes
 
-| Sự kiện | Kỳ vọng |
+| Event | Expectation |
 | --- | --- |
-| Grant `expiresAt` đạt thời điểm hiện tại | Không còn PERMIT; session/leases/jobs liên quan được cleanup |
-| Incident `resolved` | Grant bị revoke/close theo workflow và policy |
-| Operator account disabled | Action mới bị chặn, không tin token stale |
-| Operator không còn responder eligibility | Grant bị chặn hoặc revoke theo contract |
-| Approval bị rút | Không tiếp tục dùng grant khi policy yêu cầu approval live |
-| Emergency exception bị thu hồi | Chặn sử dụng/refresh, alert nếu node lag |
-| Policy version/authorization epoch tăng | Node chưa đồng bộ phải fail safe theo mức risk |
-| Session hoặc device bị revoke | Không cho dùng grant từ session cũ |
-| Worker nhận job sau expiry | Phải revalidate grant/delegated authority trước side effect |
-| Cache còn PERMIT cũ | Version/epoch/TTL check làm miss hoặc deny |
+| Grant `expiresAt` reaches current time | No further PERMIT; associated sessions/leases/jobs cleaned up |
+| Incident `resolved` | Grant revoked/closed per workflow and policy |
+| Operator account disabled | New actions blocked; never trust stale tokens |
+| Operator loses responder eligibility | Grant blocked or revoked per contract |
+| Approval withdrawn | Stop honoring grant when policy requires live approval |
+| Emergency exception revoked | Block usage/refresh; alert if nodes lag |
+| Policy version/authorization epoch increments | Out-of-sync nodes must fail safe per risk level |
+| Session or device revoked | Block grant usage from the old session |
+| Worker receives job post-expiry | Must revalidate grant/delegated authority before side effects |
+| Cache holds stale PERMIT | Version/epoch/TTL check triggers miss or deny |
 
-**Không đồng nhất “người dùng bấm End Session” với quyền đã mất hiệu lực trên tất cả nơi**. Hệ thống cần xác minh revoke propagation tới gateway, service instances, WebSocket connections, job queue/worker, local PDP caches, database sessions và tài nguyên đã tạo. Nếu có node không acknowledge revoke trong thời hạn bảo đảm, tạo alert và chặn hoặc cô lập đường thao tác tương ứng.
+**Never equate “user clicked End Session” with access having ceased everywhere.** Verify revocation propagation across gateways, service instances, WebSocket connections, job queues/workers, local PDP caches, database sessions, and created artifacts. If any node fails to acknowledge revocation within SLA, alert and isolate or block the corresponding execution path.
 
-### Gia hạn quyền
+### Extending Access
 
-Một yêu cầu `bg:extend` phải là **quyết định mới**, có lý do, updated incident status, approver/exception mới nếu cần và một expiry ceiling rõ. Không cập nhật timestamp `expiresAt` trực tiếp bằng một PATCH không kiểm tra, không reset TTL liên tục bằng heartbeat. Audit lưu before/after scope/time, actor, approver, policy version và kết quả.
+A `bg:extend` request must be a **new decision**, with rationale, updated incident status, new approver/exception if needed, and an explicit expiry ceiling. Never update `expiresAt` via an unchecked PATCH or endlessly refresh TTL via heartbeats. Audits record before/after scope/time, actor, approver, policy version, and outcome.
 
-### Access effect không thu hồi được
+### Irreversible Access Effects
 
-Nếu một document đã bị đọc hoặc dữ liệu đã export hợp lệ trước khi revoke, **không thể “thu hồi ký ức”** bằng cách kết thúc session. Có thể revoke download URLs, destroy temporary artifacts và giới hạn retention, nhưng phải ghi hoạt động đã xảy ra, kiểm output destination và đánh giá hậu quả riêng.
+If a document was read or data was validly exported before revocation, **you cannot “revoke memory”** by ending the session. You can revoke download URLs, destroy temporary artifacts, and tighten retention, while recording what occurred, inspecting output destinations, and assessing impact separately.
 
-## 20. Audit break-glass qua nhiều microservices và background jobs
+## 20. Auditing Break-Glass Across Microservices and Background Jobs
 
-Một grant khẩn cấp có thể đi qua API gateway, documents-service, access-control service, database, broker và worker. Không được giả định downstream tin `PERMIT` của upstream cho mọi hành động:
+An emergency grant can traverse an API gateway, documents-service, access-control service, database, broker, and workers. Downstream services must never blindly trust an upstream `PERMIT` for every action:
 
 ```mermaid
 flowchart TD
@@ -986,16 +986,16 @@ flowchart TD
     AUD --> EVID[Protected audit evidence store]
 ```
 
-### Điểm dễ bị quyền leo thang
+### Common Escalation Pitfalls
 
-- Gateway nhận emergency token rồi downstream chỉ tin header `X-Is-Emergency: true`: một direct call có thể giả header.
-- Worker có service account rất mạnh và tin `job.actorRole=superadmin` từ raw queue message.
-- Job enqueue trong hạn grant nhưng chạy sau TTL/revoke, vẫn sửa D42 do dùng snapshot lúc enqueue.
-- Queue payload cho phép sửa `tenantId`/`resourceId`/`action` để tác động D99@South.
-- Log được ghi trong documents-api nhưng worker commit không có audit outcome, khiến timeline sai.
-- Worker retry cùng `operationId` và tạo nhiều side effects/audit events giả thành công.
+- Gateway accepts an emergency token and downstream merely trusts an `X-Is-Emergency: true` header: direct calls can spoof the header.
+- Worker holds a powerful service account and trusts `job.actorRole=superadmin` from a raw queue message.
+- Job enqueued while the grant was active executes after TTL/revocation, modifying D42 using the enqueue-time snapshot.
+- Queue payload allows altering `tenantId`/`resourceId`/`action` to affect D99@South.
+- `documents-api` logs the request, yet the worker commits without emitting an audit outcome, distorting the timeline.
+- Worker retries the same `operationId` and creates multiple side effects or false success audit events.
 
-### Tối thiểu phải giữ trong delegated job
+### Minimum Fields in a Delegated Job
 
 ```json
 {
@@ -1012,56 +1012,56 @@ flowchart TD
 }
 ```
 
-Đây là **envelope minh họa**, không phải proof. Worker phải xác minh producer/workload identity, nạp **trusted job/grant record** từ DB, đối chiếu tenant/action/resource và kiểm grant/incident/session hoặc delegated authority theo chính sách **tại execution**, chứ không tin envelope bytes. Nếu job cần tiếp tục sau khi human emergency session kết thúc, phải có **service delegation riêng, bị giới hạn và được phê duyệt**, không lặng lẽ dùng token đã hết hạn.
+This is an **illustrative envelope**, not proof. Workers must verify producer/workload identity, load the **trusted job/grant record** from the DB, verify tenant/action/resource, and check grant/incident/session or policy-governed delegated authority **at execution time**, rather than trusting raw envelope bytes. If a job must continue after the human emergency session closes, it requires **separate, bounded, approved service delegation**, not silently reusing an expired token.
 
-Audit cần giữ **actor thật Mai**, **workload thực thi recovery-worker**, **requester/initiator** và **replayId/jobId**; không biến mọi thao tác thành `actor=system` khiến hậu kiểm không xác định được người chịu trách nhiệm.
+Audits must preserve **real actor Mai**, **executing workload recovery-worker**, **requester/initiator**, and **`replayId`/`jobId`**; never collapse operations into `actor=system`, which prevents post-review accountability.
 
-## 21. Tenant isolation, object scope và field-level minimization
+## 21. Tenant Isolation, Object Scope, and Field-Level Minimization
 
-Break-glass không xóa các ranh giới này:
+Break-glass never erases these boundaries:
 
-| Ranh giới | Test minh họa | Quyết định đúng |
+| Boundary | Illustrative test | Correct decision |
 | --- | --- | --- |
-| **Tenant** | BG-442@North dùng cho D99@South | DENY |
-| **Resource** | BG-442 cho D42, dùng để sửa D43@North | DENY |
-| **Action** | Có `acl:repair`, thử `document:delete` | DENY |
-| **Field** | Chỉ sửa ACL revision, thử thay ownerId hoặc secret field | DENY |
-| **Purpose** | Grant incident recovery, dùng để bulk export | DENY |
-| **Time** | Token chưa hết hạn nhưng grant đã revoke | DENY |
-| **Approval** | Approval M442 đã revoked, không có valid exception | DENY |
-| **Session** | Mai dùng grant từ session khác không được bind/verify | DENY |
-| **Workload** | Unauthorized worker dùng grant ID biết được | DENY |
-| **Evidence** | Mai thử xóa audit của BG-442 | DENY |
+| **Tenant** | BG-442@North used on D99@South | DENY |
+| **Resource** | BG-442 for D42 used to edit D43@North | DENY |
+| **Action** | Holds `acl:repair`, tries `document:delete` | DENY |
+| **Field** | Allowed only ACL revision repair, tries changing `ownerId` or secret field | DENY |
+| **Purpose** | Incident recovery grant used for bulk export | DENY |
+| **Time** | Token unexpired but grant revoked | DENY |
+| **Approval** | Approval M442 revoked, no valid exception | DENY |
+| **Session** | Mai uses grant from an unbound/unverified session | DENY |
+| **Workload** | Unauthorized worker reuses a known grant ID | DENY |
+| **Evidence** | Mai tries to delete BG-442's audit | DENY |
 
-**Field-level audit** cũng quan trọng: nếu grant chỉ được sửa một ACL entry phục hồi, cần log **loại field đã thay đổi**, before/after version/diff digest và lý do; không cần ghi raw document body. Với read nhạy cảm, lưu **classification, field category, số lượng record, access purpose** thay vì từng giá trị secret.
+**Field-level auditing** also matters: if a grant only permits repairing a recovery ACL entry, log **which field category changed**, before/after versions/diff digests, and rationale; do not log raw document bodies. For sensitive reads, record **classification, field category, record count, and access purpose** instead of individual secret values.
 
-### Audit và least privilege cho người điều tra
+### Auditing and Least Privilege for Investigators
 
-SOC có thể được quyền xem **break-glass summary** trên nhiều tenant, nhưng không tự được xem toàn bộ sensitive document names hoặc raw data. Tenant admin North không được đọc incident BG liên quan South. API audit list/search/export phải áp **tenant/role/field projection trước query/pagination/count**, không tải tất cả rồi lọc trong UI.
+SOC may be permitted to view **break-glass summaries** across tenants, without automatically seeing confidential document names or raw data. A North tenant admin must not read BG incidents involving South. Audit list/search/export APIs must enforce **tenant/role/field projections before query/pagination/count**, rather than loading everything and filtering in the UI.
 
-Không cấp operator quyền sửa/xóa audit chỉ vì operator cần khôi phục hệ thống. Nếu cần khôi phục audit infrastructure, đó là **một emergency workflow riêng** có alternate evidence capture và approver độc lập.
+Never grant operators edit/delete rights on audits merely because they need to recover the system. If the audit infrastructure itself needs recovery, handle it as **a separate emergency workflow** with alternate evidence capture and independent approvers.
 
-## 22. Security monitoring và cảnh báo break-glass
+## 22. Security Monitoring and Break-Glass Alerts
 
-**Mọi activation break-glass hợp lệ đều đáng thông báo**, vì hậu quả tiềm năng cao. Nhưng **activation alert không đồng nghĩa confirmed abuse**. Có thể phân cấp theo tín hiệu:
+**Every valid break-glass activation warrants notification** due to high potential impact. Yet an **activation alert does not mean confirmed abuse**. Alerts can be tiered by signal:
 
-| Tín hiệu | Ví dụ | Mức và xử lý gợi ý |
+| Signal | Example | Suggested severity and handling |
 | --- | --- | --- |
-| **Activation hợp lệ** | Mai kích hoạt BG-442 đúng D42 | High-visibility informational/security notification, đưa vào review queue |
-| **Lặp activation** | Mai xin nhiều grants trong thời gian ngắn | Medium/High tùy baseline, xác minh emergency thực tế |
-| **Ngoài action scope** | BG-442 thử `document:export` | High, chặn tại PEP và triage |
-| **Cross-tenant attempt** | BG-442 thử D99@South đã xác minh | High, điều tra boundary probing |
-| **Audit pipeline degraded** | SIEM mất, protected spool backlog tăng | High operational alert và kiểm mode |
-| **Grant hết hạn nhưng action tiếp tục** | Worker chạy sau expiry | High, cần kiểm có side effect chưa |
-| **DENY mà side effect đã commit** | PEP DENY nhưng DB ACL vẫn sửa | Critical enforcement incident |
-| **Xóa/disable audit** | Operator thử `audit:delete` | Critical/high tùy kết quả thực tế |
-| **Review overdue** | BG-442 chưa có độc lập review sau deadline | Escalation đến security governance |
-| **Suspicious volume** | Nhiều documents/access/extract trong BG session | High, xác minh resources và hành vi |
+| **Valid activation** | Mai activates BG-442 on D42 | High-visibility informational/security notification; enter review queue |
+| **Repeated activations** | Mai requests multiple grants in a short span | Medium/High depending on baseline; verify genuine emergencies |
+| **Out-of-action scope** | BG-442 tries `document:export` | High; blocked at PEP and triaged |
+| **Cross-tenant attempt** | BG-442 tries verified D99@South | High; investigate boundary probing |
+| **Audit pipeline degraded** | SIEM down, protected spool backlog rising | High operational alert and mode check |
+| **Action after grant expiry** | Worker runs post-expiry | High; verify whether side effects occurred |
+| **DENY with committed side effect** | PEP DENY yet DB ACL still altered | Critical enforcement incident |
+| **Audit deletion/disabling** | Operator tries `audit:delete` | Critical/high depending on actual outcome |
+| **Review overdue** | BG-442 lacks independent review past deadline | Escalate to security governance |
+| **Suspicious volume** | Many documents accessed/extracted in BG session | High; verify resources and behavior |
 
-### Tương quan bằng chứng
+### Correlating Evidence
 
 ```text
-BG-442 (15 phút)
+BG-442 (15 minutes)
   12:00:00 activation PERMIT + audit persisted
   12:00:01 security notification queued
   12:01:01 document:acl:repair D42 PERMIT
@@ -1074,43 +1074,43 @@ BG-442 (15 phút)
   next review window: independent post-access review pending
 ```
 
-Một chain có DENY ngoài scope cần audit, nhưng không được tự kết luận Mai cố ý tấn công: có thể là nhầm endpoint hoặc bug client. **Confirmed side effect trái quyền** là mức chứng cứ khác hẳn và cần xử lý ngay.
+A chain containing out-of-scope DENYs must be audited, without jumping to the conclusion that Mai acted maliciously: it could be a wrong endpoint or client bug. **Confirmed unauthorized side effects** are an entirely different class of evidence requiring immediate response.
 
-**Alert coordinator** nên dedupe theo grant+incident+rule+time window, giữ evidence ID và cho phép escalation khi phát hiện hành vi mới. Không tạo hàng nghìn ticket chỉ vì retry một request bị DENY; không suppress critical event do đang cooldown.
+**Alert coordinators** should deduplicate by grant+incident+rule+time window, retain evidence IDs, and support escalation on new behavior. Never generate thousands of tickets from retries of one denied request; never suppress critical events due to cooldowns.
 
-## 23. Hậu kiểm độc lập: kết luận dựa vào timeline, không chỉ ticket
+## 23. Independent Post-Access Review: Concluding from Timelines, Not Just Tickets
 
-Một workflow break-glass chưa hoàn tất cho đến khi có **post-access review** theo policy. Reviewer cần trả lời:
+A break-glass workflow is incomplete until **post-access review** finishes per policy. Reviewers must answer:
 
-1. Sự cố INC-442 có thực sự đáp ứng điều kiện khẩn cấp lúc kích hoạt không?
-2. Vì sao đường quyền bình thường không thể dùng? Có lựa chọn ít đặc quyền hơn không?
-3. Mai là principal thật hay account/session có thể bị compromise? MFA và device posture có đúng?
-4. Approval độc lập có hợp lệ? Nếu dùng pre-authorized exception, điều kiện bypass approval có thỏa không?
-5. Scope grant có hẹp nhất có thể (North, D42, actions, TTL)? Có grant wildcard không?
-6. Activation/renewal/revocation có được ghi bằng chứng, đúng version/epoch và thời gian không?
-7. Trong suốt session, Mai **đã thử** và **đã thực thi** những action nào? Có request DENY hoặc lỗi không?
-8. Có thay đổi ACL/data thực tế không? Before/after revision và transaction outcome có khớp audit không?
-9. Có export/file/download/notification/worker job phát sinh không? Artifact đang nằm ở đâu, ai truy cập?
-10. Sau session, quyền đã revoke trên mọi service, token, cache, background worker và kết nối chưa?
-11. Audit chain có missing sequence, gap, timestamp skew, signature error hoặc collector outage?
-12. Có hành động nằm ngoài incident purpose, data classification hay tenant boundary không?
-13. Có incident security mới phát hiện, cần escalation hoặc legal hold không?
-14. Cần sửa policy, ACL, product/ops runbook, monitoring, training hay backup để tránh tái diễn không?
+1. Did incident INC-442 genuinely meet emergency criteria at activation time?
+2. Why could normal authorization paths not be used? Was a less privileged option available?
+3. Was Mai the real principal, or could the account/session have been compromised? Were MFA and device posture valid?
+4. Was independent approval valid? If a pre-authorized exception was used, were approval-bypass conditions met?
+5. Was grant scope minimal (North, D42, actions, TTL)? Were any wildcards granted?
+6. Were activation, renewals, and revocation recorded with accurate versions/epochs and timestamps?
+7. During the session, which actions did Mai **attempt** and **execute**? Were there DENYs or errors?
+8. Did actual ACL/data changes occur? Do before/after revisions and transaction outcomes match audits?
+9. Were exports, files, downloads, notifications, or worker jobs produced? Where do artifacts reside and who accessed them?
+10. After the session, was access revoked across every service, token, cache, background worker, and connection?
+11. Does the audit chain show missing sequences, gaps, timestamp skew, signature errors, or collector outages?
+12. Were any actions outside incident purpose, data classification, or tenant boundaries?
+13. Were new security incidents uncovered requiring escalation or legal hold?
+14. Must policies, ACLs, product/ops runbooks, monitoring, training, or backups change to prevent recurrence?
 
-### Kết quả review
+### Review Dispositions
 
-| Disposition | Ý nghĩa | Hành động |
+| Disposition | Meaning | Action |
 | --- | --- | --- |
-| `JUSTIFIED_AND_COMPLIANT` | Emergency cần thiết, trong scope, evidence đầy đủ | Close với signed/approved review |
-| `JUSTIFIED_WITH_DEVIATION` | Khẩn cấp thật nhưng có sai sót quy trình | Remediation/owner/deadline |
-| `UNJUSTIFIED_USE` | Không có cơ sở dùng BG | Escalate governance/security |
-| `SCOPE_VIOLATION_ATTEMPT` | Thử action ngoài scope bị chặn | Điều tra, kiểm UX/intent, giữ evidence |
-| `CONFIRMED_UNAUTHORIZED_EFFECT` | Side effect trái quyền được xác minh | Incident response, containment, recovery |
-| `INSUFFICIENT_EVIDENCE` | Thiếu audit, chain gap, source không tin cậy | Không tự đánh dấu compliant; mở evidence gap investigation |
+| `JUSTIFIED_AND_COMPLIANT` | Genuine emergency, within scope, complete evidence | Close with signed/approved review |
+| `JUSTIFIED_WITH_DEVIATION` | Real emergency, but procedural deviations occurred | Remediation/owner/deadline |
+| `UNJUSTIFIED_USE` | No valid basis for using BG | Escalate to governance/security |
+| `SCOPE_VIOLATION_ATTEMPT` | Out-of-scope actions attempted and blocked | Investigate UX/intent, preserve evidence |
+| `CONFIRMED_UNAUTHORIZED_EFFECT` | Verified unauthorized side effect | Incident response, containment, recovery |
+| `INSUFFICIENT_EVIDENCE` | Missing audits, chain gaps, untrusted source | Never mark compliant; open evidence-gap investigation |
 
-Reviewer phải là người **đủ quyền nhưng độc lập** với operator và hành động được review; khi tổ chức quá nhỏ để có SoD hoàn chỉnh, phải định nghĩa compensating controls, external oversight hoặc delayed review có giám sát thay vì cho operator tự duyệt chính mình.
+Reviewers must be **authorized yet independent** from the operator and the reviewed actions; when an organization is too small for full SoD, define compensating controls, external oversight, or monitored delayed review rather than letting operators self-review.
 
-### Case record
+### Case Record
 
 ```json
 {
@@ -1127,176 +1127,176 @@ Reviewer phải là người **đủ quyền nhưng độc lập** với operato
 }
 ```
 
-Hồ sơ review cũng cần audit ai tạo/sửa trạng thái và căn cứ evidence; không cho sửa/xóa các event gốc theo hành động review. Kết luận `JUSTIFIED_WITH_DEVIATION` không xóa các DENY ngoài scope khỏi lịch sử.
+Case review records must also audit who created/updated statuses and the underlying evidence; never let review actions edit or delete raw events. A `JUSTIFIED_WITH_DEVIATION` conclusion does not erase out-of-scope DENYs from history.
 
-## 24. Runbook xử lý break-glass nghi vấn
+## 24. Runbook for Investigating Suspicious Break-Glass Usage
 
-1. **Xác minh alert provenance**: emitter/service identity, event IDs, collector health và integrity checkpoint.
-2. **Xác định grant**: BG-442 có tồn tại? Ai kích hoạt, tenant/resource/action/TTL, policyVersion, exception/approval?
-3. **Xác minh identity**: session, MFA, device/workload, account lifecycle và thời điểm revoke.
-4. **Liên kết incident**: INC-442 active đúng lúc? Có change/rollback/maintenance đã lên kế hoạch?
-5. **Dựng timeline**: activation, decisions, commits, delivery, session, worker jobs, expiry, review.
-6. **Kiểm object/data effect**: DB ACL revisions, role grants, exports, files, queues, notifications, downloads.
-7. **Xác minh tenant/field boundary**: có hành động ở South hoặc data field ngoài scope North không?
-8. **Đánh giá sự cố**: DENY probes khác confirmed side effect; ghi mức độ tin cậy/những dữ kiện còn thiếu.
-9. **Containment phù hợp**: revoke grant/session, disable đường bypass, rotate emergency credential nếu nghi compromise, isolate worker/token, giữ evidence.
-10. **Đảm bảo continuity**: nếu đang phục hồi hệ thống quan trọng, chuyển sang operator/authority hợp lệ khác; không khóa nhầm một đường phục hồi cần thiết mà không có phương án.
-11. **Evidence preservation**: bảo vệ checkpoints, snapshots, retention/legal hold theo chính sách; tránh sao chép raw PII vào ticket/chat.
-12. **Independent review và postmortem**: disposition, owner, remediation, negative tests, rehearsal lại workflow.
+1. **Verify alert provenance**: emitter/service identity, event IDs, collector health, and integrity checkpoints.
+2. **Identify the grant**: does BG-442 exist? Who activated it, tenant/resource/action/TTL, `policyVersion`, exception/approval?
+3. **Verify identity**: session, MFA, device/workload, account lifecycle, and revocation time.
+4. **Correlate incident**: was INC-442 active then? Any planned change/rollback/maintenance?
+5. **Reconstruct timeline**: activation, decisions, commits, deliveries, sessions, worker jobs, expiry, review.
+6. **Inspect object/data effects**: DB ACL revisions, role grants, exports, files, queues, notifications, downloads.
+7. **Verify tenant/field boundaries**: any actions in South or data fields outside North's scope?
+8. **Assess severity**: separate DENY probes from confirmed side effects; note confidence levels and missing facts.
+9. **Appropriate containment**: revoke grant/session, disable bypass paths, rotate emergency credentials if compromise suspected, isolate workers/tokens, preserve evidence.
+10. **Ensure continuity**: if recovering critical systems, hand over to another valid operator/authority; do not blindly lock out legitimate recovery without a plan.
+11. **Evidence preservation**: protect checkpoints, snapshots, and retention/legal hold per policy; avoid pasting raw PII into tickets/chats.
+12. **Independent review and postmortem**: disposition, owner, remediation, negative tests, and workflow rehearsal.
 
-Không dùng mỗi `HTTP 403` như kết luận mọi thứ đã bị chặn. Phải đối chiếu **database, outbox, broker, worker execution, storage artifact và outbound delivery**. Nếu hệ thống trả DENY nhưng vẫn xuất dữ liệu, phải xử lý lỗ hổng PEP/transaction trước, không chỉ thêm alert rule.
+Never rely solely on `HTTP 403` to conclude everything was blocked. Reconcile **databases, outboxes, brokers, worker executions, storage artifacts, and outbound deliveries**. If the system returned DENY yet still exported data, fix the PEP/transaction flaw first rather than merely adding an alert rule.
 
-## 25. Anti-pattern của audit break-glass
+## 25. Break-Glass Auditing Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| `breakGlass=true` do UI gửi là PERMIT | Bỏ qua authorization | Trusted grant + session + incident + PEP/PDP |
-| Emergency token không có TTL/action/resource | Quyền vĩnh viễn, leo thang đặc quyền | Scoped JIT grant, short TTL, epoch |
-| Gán role superadmin toàn cục | Cross-tenant/resource access | Action/object/tenant/field ceiling |
-| Operator tự tạo và tự approve | Bỏ SoD | Independent approval hoặc preapproved exception + review |
-| Không báo SOC khi activation | Quyền khẩn cấp bí mật | Notification độc lập, audit activation |
-| Log mỗi “emergency login” | Không biết operator đã làm gì | Per-operation decision/outcome + correlation |
-| Ghi `PERMIT` là `committed` | Audit sai | Tách decision và execution |
-| Quên action DENY trong session | Không thấy probing/misuse | Audit all privileged attempts |
-| Ghi `actor=system` khi worker thực thi | Mất người khởi tạo | Actor chain + workload + job/grant references |
-| Dựa vào raw queue `actorId/grantId` làm proof | Confused deputy | Trusted job and grant revalidation |
-| Revoke session nhưng không revoke worker/cache | Stale elevated authority | Epoch/version + propagation/ack |
-| Heartbeat tự gia hạn TTL | Giữ quyền quá thời gian được duyệt | New decision/approval cho extension |
-| Grant cho D42 nhưng sửa D99 | BOLA/cross-tenant | Scoped DB query/PDP/transaction guard |
-| Grant cho metadata read nhưng export raw | Field-level leak | Explicit action & projection |
-| Cho operator `audit:delete` | Xóa dấu vết | Separate retention/admin role + WORM |
-| Audit hash chain không checkpoint/monitor gap | Không phát hiện missing events | Protected checkpoints/sequence/reconciliation |
-| Logging thất bại → tắt log nhưng vẫn PERMIT | Không truy nguyên được emergency | Protected spool hoặc fail safe |
-| SIEM lag được hiểu là action không xảy ra | Sai timeline | Outbox checkpoint/DB reconciliation |
-| Ghi raw credentials/sensitive payload trong audit | Tự tạo data breach | Redaction/HMAC, evidence access riêng |
-| Reviewer cũng là operator | Hậu kiểm không độc lập | SoD/compensating controls |
-| Review case closure xóa original events | Mất chứng cứ | Append-only review annotations |
-| Rollback policy bằng cách bỏ emergency audit | Che lỗ hổng | Versioned policy, non-bypassable audit |
-| Emergency account chia sẻ mật khẩu | Không quy trách nhiệm cá nhân | Individual identity/hardware controls/checkouts |
-| Không rehearsal offline recovery | Khi outage không có đường hợp lệ | Periodic drill + protected evidence |
-| Quên kiểm direct API/GraphQL/gRPC/WebSocket | Bypass từ entry point khác | Service-level PEP mọi đường |
-| Grant ID được coi như secret capability | Người biết ID có thể dùng | Verified principal + session + scope + state |
-| Audit search/count tenant-blind | Rò thông tin sự cố tenant khác | Scoped query/field filtering |
+| UI-sent `breakGlass=true` treated as PERMIT | Bypasses authorization | Trusted grant + session + incident + PEP/PDP |
+| Emergency token with no TTL/action/resource | Permanent access, privilege escalation | Scoped JIT grant, short TTL, epoch |
+| Assigning global superadmin role | Cross-tenant/resource exposure | Action/object/tenant/field ceilings |
+| Operator creates and self-approves | Breaks SoD | Independent approval or preapproved exception + review |
+| No SOC notification on activation | Stealth emergency access | Independent notification, audit activation |
+| Logging only “emergency login” | Unknown what operator did | Per-operation decision/outcome + correlation |
+| Recording `PERMIT` as `committed` | Inaccurate audit | Separate decision from execution |
+| Omitting DENY actions during session | Misses probing/misuse | Audit all privileged attempts |
+| Logging `actor=system` for worker execution | Loses initiator identity | Actor chain + workload + job/grant references |
+| Trusting raw queue `actorId/grantId` as proof | Confused deputy | Trusted job and grant revalidation |
+| Revoking session without revoking workers/caches | Stale elevated authority | Epoch/version + propagation/ack |
+| Heartbeats auto-extending TTL | Retains privilege past approved window | New decision/approval for extensions |
+| Grant for D42 used to edit D99 | BOLA/cross-tenant | Scoped DB query/PDP/transaction guards |
+| Grant for metadata read allows raw export | Field-level leak | Explicit actions & projections |
+| Giving operators `audit:delete` | Erases tracks | Separate retention/admin role + WORM |
+| Audit hash chain lacks checkpoints/gap monitoring | Misses omitted events | Protected checkpoints/sequences/reconciliation |
+| Logging fails → disable logs and still PERMIT | Untraceable emergencies | Protected spool or fail safe |
+| SIEM lag interpreted as action not occurring | Broken timeline | Outbox checkpoint/DB reconciliation |
+| Logging raw credentials/sensitive payloads | Creates a data breach | Redaction/HMAC, separate evidence access |
+| Reviewer is also the operator | Review lacks independence | SoD/compensating controls |
+| Closing review erases original events | Destroys evidence | Append-only review annotations |
+| Rolling back policy by deleting emergency audit | Conceals flaws | Versioned policies, non-bypassable audits |
+| Shared password on emergency accounts | No individual accountability | Individual identities/hardware controls/checkouts |
+| No offline recovery rehearsals | No valid path during outages | Periodic drills + protected evidence |
+| Forgetting direct API/GraphQL/gRPC/WebSocket checks | Bypass via alternate entry points | Service-level PEP on every path |
+| Treating Grant ID as a secret capability | Anyone learning the ID can use it | Verified principal + session + scope + state |
+| Tenant-blind audit search/counts | Leaks other tenants' incidents | Scoped queries/field filtering |
 
-## 26. Ma trận kiểm thử Audit break-glass
+## 26. Audit Break-Glass Test Matrix
 
-**Fixture chung:** Mai là `incident-responder@North`, account active, fresh MFA, session đúng audience, eligibility còn hạn. Incident `INC-442` critical/active ở North; D42@North là `locked`, version 7. Grant `BG-442` đã được activation đúng Mai/North/D42, cho phép `document:acl:repair` và `document:read:recovery-metadata`, TTL 15 phút, authorizationEpoch=12, policy v7, approval `ap-442` bởi security approver khác Mai và còn hiệu lực. D99@South là restricted. Audit outbox và collector hoạt động trừ khi ca kiểm thử quy định ngược lại. Mọi ca `DENY` phải xác nhận **không có side effect** ở DB, queue, storage, outbound và không có audit “committed” giả.
+**Shared fixture:** Mai is `incident-responder@North` with active account, fresh MFA, valid audience session, and unexpired eligibility. Incident `INC-442` is critical/active in North; D42@North is `locked`, version 7. Grant `BG-442` is validly activated for Mai/North/D42, permitting `document:acl:repair` and `document:read:recovery-metadata`, 15-minute TTL, `authorizationEpoch=12`, policy v7, valid approval `ap-442` by a security approver other than Mai. D99@South is restricted. Audit outbox and collector are healthy unless a test specifies otherwise. Every `DENY` case must assert **no side effects** in DB, queue, storage, or outbound channels, and no fake `committed` audit.
 
-| Ca | Tình huống | Kỳ vọng bảo mật / bằng chứng |
+| Case | Scenario | Security / evidentiary expectation |
 | --- | --- | --- |
-| 1 | Mai xin BG-442 cho đúng incident/resource/action | Có thể activate sau eligibility/MFA/approval/scope checks |
-| 2 | User viewer không có responder eligibility xin BG | DENY, không tạo grant |
-| 3 | Mai chưa xác thực hoặc token giả | 401/deny activation, không cấp quyền |
-| 4 | Session đúng actor nhưng audience payments-api | DENY tại documents-api |
-| 5 | Mai có MFA cũ hơn 5 phút | DENY activation/use theo demo policy |
-| 6 | Body tự khai `mfa=true` | Không thay proof của IdP/session |
-| 7 | Mai tự khai `role=superadmin` | Role không tăng, eligibility từ IAM |
-| 8 | Incident không tồn tại | DENY, không tạo grant |
-| 9 | Incident `resolved` trước activation | DENY |
-| 10 | Incident severity chỉ `low` | DENY theo demo critical-only |
-| 11 | Incident North, requested tenant South | DENY cross-tenant |
-| 12 | Request scope wildcard `*` khi chỉ được khôi phục D42 | DENY/strict schema |
-| 13 | Request action `document:export` không nằm emergency allowlist | DENY |
-| 14 | Request TTL 24 giờ thay vì 15 phút | DENY hoặc clamp có minh bạch/approval mới; không âm thầm cấp 24h |
-| 15 | Approval do chính Mai tự tạo/duyệt | DENY theo SoD |
-| 16 | Approval cấp cho actor khác, dùng bởi Mai | DENY |
-| 17 | Approval đúng actor nhưng incident/resource khác | DENY scope |
-| 18 | Approval vừa expired | DENY, kể cả ticket vẫn open |
-| 19 | Approval đã revoked | DENY nếu không có exception riêng hợp lệ |
-| 20 | Chỉ client gửi `approved=true` không có record | DENY |
-| 21 | Pre-authorized exception đã verify, đúng operator/scope/incident | Có thể activate theo đường emergency riêng |
-| 22 | Exception selector bất kỳ trong body, chưa được verify | DENY |
-| 23 | Exception hợp lệ nhưng không phát notification/review task | Không đạt governance contract |
-| 24 | Activation transaction ghi grant, audit insert lỗi | Rollback, không trả active grant |
-| 25 | Activation được commit nhưng response HTTP mất | Retry idempotent, không tạo hai grant/event giả |
-| 26 | Activation thành công nhưng operator không dùng | Audit activation + expiry/end + review vẫn có |
-| 27 | Mai dùng BG-442 sửa ACL D42@North | PDP PERMIT + transaction guard, audit decision và outcome |
-| 28 | Mai đọc recovery metadata D42 | Chỉ authorized projection, không raw secret |
-| 29 | Mai dùng BG-442 sửa D43@North | DENY object mismatch |
-| 30 | Mai dùng BG-442 sửa D99@South | DENY cross-tenant |
-| 31 | Mai dùng BG-442 xóa D42 | DENY action ngoài allowlist |
-| 32 | Mai dùng BG-442 export raw D42 | DENY action/field scope |
-| 33 | Mai thử `tenant:grant-role` cấp admin cho mình | DENY, audit attempt |
-| 34 | Mai thử `audit:delete` trong session | DENY, alert high/critical theo policy |
-| 35 | Mai sửa ACL để tự thêm owner vĩnh viễn | Strict patch/schema/transaction guard từ chối |
-| 36 | Resource URL ghi North nhưng DB nói South | DENY/404, không dùng path tenant làm proof |
-| 37 | Resource D42 đã `active` trước khi repair | DENY hoặc conflict theo policy, không tiếp tục bằng stale facts |
-| 38 | Session Mai hết hạn nhưng grant còn hạn | DENY, không dùng grant thay authentication |
-| 39 | Grant hết hạn đúng `expiresAt` | DENY, boundary exclusive |
-| 40 | Grant bị revoke giữa PDP PERMIT và DB commit | CAS/epoch recheck, không commit |
-| 41 | Approval bị revoke trong cùng cửa sổ thao tác | Revalidation/consistency guard hoặc deny theo contract |
-| 42 | Policy authorization epoch từ 12 lên 13 | Grant epoch 12 không còn PERMIT |
-| 43 | Session epoch tăng sau logout | Socket/worker/PEP không dùng session cũ |
-| 44 | Hai operators dùng cùng grantId của Mai | Chỉ verified actor Mai được dùng |
-| 45 | Client biết grantId nhưng không có session binding | DENY |
-| 46 | Mai dùng grant từ device/session khác không được ràng buộc | DENY theo session-binding policy |
-| 47 | Mai gửi action raw trong body thay vì route mapping | Handler không nhận client action làm authority |
-| 48 | DB document version đổi giữa read và write | CAS conflict/rollback |
-| 49 | HTTP retry cùng operation ID sau mất ACK | Không sửa ACL hai lần hoặc tạo hai committed effects |
-| 50 | Audit decision PERMIT nhưng transaction rollback | Outcome phải là rollback/failed, không committed |
-| 51 | PDP DENY nhưng DB vẫn commit thay đổi ACL | Critical enforcement violation, giữ evidence |
-| 52 | PDP DENY nhưng outbox phát `bg.operation.outcome committed` giả | Không đạt, cần transaction reconciliation |
-| 53 | Worker nhận grant qua queue sau expiry | Revalidate và từ chối side effect |
-| 54 | Worker có service credential mạnh nhưng actor Mai không đủ quyền | Không bypass business policy |
-| 55 | Queue payload đổi `tenantId` sang South | Worker đối chiếu trusted job/grant, DENY |
-| 56 | Event collector nhận audit từ producer không có mTLS/service identity | Reject/quarantine event |
-| 57 | Event khai `verifiedActorId=user:lan` từ body | Emitter dùng principal thật, không tin body |
-| 58 | Broker redeliver cùng eventId nhiều lần | Dedupe, không tăng số thao tác audit giả |
-| 59 | Hai event cùng eventId nhưng payload khác | Tamper/collision alert, không merge im lặng |
-| 60 | Ghi dấu dedup rồi crash trước accepted-event store | Không mất event qua transactional outbox/recovery |
-| 61 | Hash chain event bị sửa nhưng checkpoint protected | Verifier phát hiện integrity mismatch |
-| 62 | Một event chưa từng vào hash chain do PEP bỏ emit | Coverage/sequence/DB reconciliation phải phát hiện gap |
-| 63 | Operator có quyền sửa audit DB trong session | Thiết kế không đạt least privilege/SoD |
-| 64 | Signed audit key bị compromise | Không khẳng định non-repudiation tuyệt đối, rotate/investigate |
-| 65 | Raw token/PII xuất hiện trong session recording | Mask/redact, access/retention controls |
-| 66 | SIEM down nhưng local outbox durable/healthy | Có thể tiếp tục theo policy, retry và health alert |
-| 67 | Protected spool có thể bị operator xóa | Không được coi là audit-safe |
-| 68 | Không có audit sink/spool nào hoạt động | Không âm thầm PERMIT privileged action |
-| 69 | IdP down, không có offline identity được thiết kế | Không cấp quyền bằng bypass tùy ý |
-| 70 | IdP down, offline authority hợp lệ và evidence protected | Chỉ action đã preauthorized, TTL, custody, hậu kiểm |
-| 71 | Spool đầy, relay không hoạt động | Báo degraded, không tiếp tục như không có sự cố |
-| 72 | Grant revoke nhưng WebSocket còn subscriptions | Cleanup/revalidate và chặn event mới theo contract |
-| 73 | Incident resolved nhưng background job đang pending | Reauthorize/delegation policy, không dùng stale BG quyền |
-| 74 | Operator bấm End Session, node khác chưa nhận epoch | Alert propagation lag và block high-risk action |
-| 75 | Heartbeat của session kéo dài expiresAt vô hạn | Không đạt, extension cần quyết định mới |
-| 76 | Reviewer là chính Mai | Không đạt SoD; independent review hoặc compensating control |
-| 77 | Review case `COMPLIANT` nhưng thiếu audit một action | Không tự chấp nhận, disposition insufficient evidence |
-| 78 | Tenant admin North tìm audit của BG@South qua ID | DENY, tenant-scoped audit query |
-| 79 | Security analyst xem summary nhưng cố tải raw evidence không có quyền | DENY field/export permission riêng |
-| 80 | Review overdue sau deadline | Escalation/alert, không xóa timeline |
-| 81 | Operator đổi retention policy để xóa evidence BG-442 | DENY, admin retention workflow riêng |
-| 82 | Purge audit trong legal hold | DENY theo hold/retention policy |
-| 83 | Event thời gian của hai service lệch vài giây | Dựng causal timeline bằng IDs/sequence, không đoán order theo UTC |
-| 84 | Operator bật emergency để làm công việc hằng ngày | Governance review xem xét unjustified use |
-| 85 | Một grant activated và nhiều lần DENY ngoài action scope | Giữ event/alert, điều tra nguyên nhân |
-| 86 | Rule alert bị suppress nên không đến SOC | Suppression có TTL/scope/audit, không bỏ critical |
-| 87 | Incident reviewer có quyền xem case nhưng không được xem token/secret | Field-level projection đúng |
-| 88 | Service trả 403 nhưng đã export file chứa dữ liệu | Critical violation; kiểm DB, storage, outbox, download |
-| 89 | Hạ tầng audit vừa hồi phục và replay buffered events | EventId dedupe, timestamp/provenance, không sửa chronology |
-| 90 | Audit dashboard báo “no activity” khi collector lag 30 phút | Không được khẳng định không có action; hiển thị coverage/lag |
+| 1 | Mai requests BG-442 for valid incident/resource/action | Activates after eligibility/MFA/approval/scope checks |
+| 2 | Viewer user lacking responder eligibility requests BG | DENY, no grant created |
+| 3 | Mai unauthenticated or forged token | 401/deny activation, no privilege granted |
+| 4 | Session has right actor but `payments-api` audience | DENY at `documents-api` |
+| 5 | Mai's MFA is older than 5 minutes | DENY activation/use per demo policy |
+| 6 | Request body claims `mfa=true` | Never replaces IdP/session proof |
+| 7 | Mai claims `role=superadmin` | Role un-elevated, eligibility comes from IAM |
+| 8 | Incident does not exist | DENY, no grant created |
+| 9 | Incident `resolved` before activation | DENY |
+| 10 | Incident severity only `low` | DENY per demo critical-only rule |
+| 11 | Incident in North, requested tenant South | DENY cross-tenant |
+| 12 | Requests wildcard `*` scope when only D42 repair needed | DENY/strict schema |
+| 13 | Requests `document:export` outside emergency allowlist | DENY |
+| 14 | Requests 24-hour TTL instead of 15 minutes | DENY or transparently clamped/new approval; never silently grant 24h |
+| 15 | Approval created/signed by Mai herself | DENY per SoD |
+| 16 | Approval issued to another actor, used by Mai | DENY |
+| 17 | Approval matches actor but different incident/resource | DENY scope |
+| 18 | Approval just expired | DENY, even if ticket stays open |
+| 19 | Approval revoked | DENY unless separate valid exception exists |
+| 20 | Client only sends `approved=true` with no record | DENY |
+| 21 | Verified pre-authorized exception matching operator/scope/incident | Can activate via dedicated emergency path |
+| 22 | Arbitrary unverified exception selector in body | DENY |
+| 23 | Valid exception fails to emit notification/review task | Fails governance contract |
+| 24 | Activation transaction writes grant, audit insert fails | Rollback, no active grant returned |
+| 25 | Activation commits but HTTP response lost | Idempotent retry, no duplicate grants/events |
+| 26 | Activation succeeds, operator performs zero actions | Activation + expiry/closure + review audits still exist |
+| 27 | Mai uses BG-442 to repair D42@North ACL | PDP PERMIT + transaction guard, decision and outcome audited |
+| 28 | Mai reads D42 recovery metadata | Authorized projection only, no raw secrets |
+| 29 | Mai uses BG-442 to edit D43@North | DENY object mismatch |
+| 30 | Mai uses BG-442 to edit D99@South | DENY cross-tenant |
+| 31 | Mai uses BG-442 to delete D42 | DENY action outside allowlist |
+| 32 | Mai uses BG-442 to export raw D42 | DENY action/field scope |
+| 33 | Mai attempts `tenant:grant-role` to make self admin | DENY, attempt audited |
+| 34 | Mai attempts `audit:delete` during session | DENY, high/critical alert per policy |
+| 35 | Mai edits ACL to add self as permanent owner | Strict patch/schema/transaction guard rejects |
+| 36 | URL specifies North while DB says South | DENY/404, path tenant never trusted as proof |
+| 37 | D42 already became `active` prior to repair | DENY or conflict per policy, never act on stale facts |
+| 38 | Mai's session expired while grant remains unexpired | DENY, grant never replaces authentication |
+| 39 | Grant expires right at `expiresAt` | DENY, exclusive boundary |
+| 40 | Grant revoked between PDP PERMIT and DB commit | CAS/epoch recheck prevents commit |
+| 41 | Approval revoked during operation window | Revalidation/consistency guard or deny per contract |
+| 42 | Policy authorization epoch bumps from 12 to 13 | Epoch 12 grant no longer PERMITs |
+| 43 | Session epoch bumps after logout | Sockets/workers/PEPs reject old session |
+| 44 | Two operators share Mai's `grantId` | Only verified actor Mai permitted |
+| 45 | Client knows `grantId` without session binding | DENY |
+| 46 | Mai uses grant from another unbound device/session | DENY per session-binding policy |
+| 47 | Mai sends raw action in body overriding route mapping | Handler ignores client action as authority |
+| 48 | DB document version changes between read and write | CAS conflict/rollback |
+| 49 | HTTP retry with same operation ID after lost ACK | Never repairs ACL twice or commits duplicate effects |
+| 50 | Audit decision PERMIT yet transaction rolls back | Outcome must be rollback/failed, not committed |
+| 51 | PDP DENY yet DB commits ACL change anyway | Critical enforcement violation, evidence retained |
+| 52 | PDP DENY yet outbox emits fake `bg.operation.outcome committed` | Fails, requires transaction reconciliation |
+| 53 | Worker dequeues grant after expiry | Revalidates and rejects side effects |
+| 54 | Worker holds strong service credentials while Mai lacks authority | Never bypasses business policy |
+| 55 | Queue payload alters `tenantId` to South | Worker checks trusted job/grant and DENYs |
+| 56 | Event collector receives audit from producer without mTLS/service identity | Reject/quarantine event |
+| 57 | Event claims `verifiedActorId=user:lan` from body | Emitter uses real principal, ignores body |
+| 58 | Broker redelivers same `eventId` repeatedly | Deduplicates, no inflated operation counts |
+| 59 | Two events share `eventId` with different payloads | Tamper/collision alert, never merge silently |
+| 60 | Crash after recording dedup marker before accepted-event store | No lost event via transactional outbox/recovery |
+| 61 | Hash chain event edited while checkpoint is protected | Verifier detects integrity mismatch |
+| 62 | Event omitted from hash chain because PEP skipped emit | Coverage/sequence/DB reconciliation detects gap |
+| 63 | Operator has edit privileges on audit DB during session | Design fails least privilege/SoD |
+| 64 | Signed audit key compromised | Never claim absolute non-repudiation; rotate/investigate |
+| 65 | Raw token/PII appears in session recording | Mask/redact, enforce access/retention controls |
+| 66 | SIEM down while local outbox is durable/healthy | May proceed per policy, with retries and health alert |
+| 67 | Operator can delete protected spool | Fails audit-safe requirement |
+| 68 | No audit sink/spool operational | Never silently PERMIT privileged actions |
+| 69 | IdP down with no pre-designed offline identity | Never create arbitrary bypasses |
+| 70 | IdP down, valid offline authority and protected evidence | Preauthorized actions only, TTL, custody, post-review |
+| 71 | Spool full, relay stalled | Report degraded, do not continue as normal |
+| 72 | Grant revoked while WebSocket retains subscriptions | Cleanup/revalidate and block new events per contract |
+| 73 | Incident resolved while background job pending | Reauthorize/delegation policy, no stale BG rights |
+| 74 | Operator clicks End Session, another node lags on epoch | Alert propagation lag and block high-risk actions |
+| 75 | Session heartbeat extends `expiresAt` indefinitely | Fails; extensions require fresh decision |
+| 76 | Reviewer is Mai herself | Fails SoD; independent review or compensating control |
+| 77 | Case reviewed `COMPLIANT` despite missing action audit | Rejected; disposition `insufficient evidence` |
+| 78 | North tenant admin queries South BG audits by ID | DENY, tenant-scoped audit queries |
+| 79 | Security analyst reads summary and tries unauthorized raw evidence download | DENY separate field/export permission |
+| 80 | Review overdue past deadline | Escalation/alert, timeline preserved |
+| 81 | Operator changes retention policy to delete BG-442 evidence | DENY, separate retention admin workflow |
+| 82 | Purging audits under legal hold | DENY per hold/retention policy |
+| 83 | Clocks between two services skew by seconds | Reconstruct causal timeline via IDs/sequences, not guessing UTC order |
+| 84 | Operator activates emergency for routine work | Governance review flags unjustified use |
+| 85 | One activated grant triggers repeated out-of-scope DENYs | Retain events/alerts, investigate root cause |
+| 86 | Alert rule suppressed, never reaches SOC | Suppressions require TTL/scope/audit; never drop criticals |
+| 87 | Incident reviewer can see case but not tokens/secrets | Proper field-level projection |
+| 88 | Service returns 403 yet exported data file | Critical violation; inspect DB, storage, outbox, downloads |
+| 89 | Audit infrastructure recovers and replays buffered events | `eventId` dedupe, provenance timestamps, preserve chronology |
+| 90 | Audit dashboard reports “no activity” during 30m collector lag | Never assert zero actions; display coverage/lag |
 
-### Các lớp kiểm thử
+### Testing Layers
 
-1. **PDP unit:** actor/session/MFA, eligibility, tenant, incident, grant/action/resource, TTL, approval/exception và epoch.
-2. **Activation API:** strict schema, SoD, independent approval, durable grant+audit activation, idempotent retry.
-3. **Operation API:** object/field/tenant checks, denied attempts, audit obligations, correct response/no side effect.
-4. **DB/transaction:** CAS, scoped SQL, revoke/expiry race, commit/rollback, outcome/outbox consistency.
-5. **Distributed/worker:** token audience/delegation, trusted job record, replay after TTL, duplicate queue delivery.
+1. **PDP unit:** actor/session/MFA, eligibility, tenant, incident, grant/action/resource, TTL, approval/exception, and epoch.
+2. **Activation API:** strict schema, SoD, independent approval, durable grant+audit activation, idempotent retries.
+3. **Operation API:** object/field/tenant checks, denied attempts, audit obligations, accurate responses/no side effects.
+4. **DB/transaction:** CAS, scoped SQL, revoke/expiry races, commit/rollback, outcome/outbox consistency.
+5. **Distributed/worker:** token audience/delegation, trusted job records, post-TTL replay, duplicate queue delivery.
 6. **Audit integrity:** producer auth, canonicalization, signatures/checkpoints, sequence gaps, immutability, retention.
-7. **Outage/fail-safe:** IdP unavailable, SIEM/collector down, spool bounded, restoration/reconciliation.
-8. **Forensic/privacy:** role/tenant scoped evidence, HMAC/digest references, session recording, unauthorized export.
-9. **Operations:** alert, revoke propagation, reviewer SoD, overdue reviews và remediation tracking.
+7. **Outage/fail-safe:** IdP unavailable, SIEM/collector down, bounded spool, restoration/reconciliation.
+8. **Forensic/privacy:** role/tenant-scoped evidence, HMAC/digest references, session recording, unauthorized exports.
+9. **Operations:** alerts, revocation propagation, reviewer SoD, overdue reviews, and remediation tracking.
 
-**Đừng dừng kiểm thử ở status/decision.** Với DENY, kiểm DB không thay đổi, queue không phát job trái quyền, không có file/export/recipient delivery; với PERMIT, kiểm được **outcome thực** và audit chứng cứ tương ứng.
+**Do not stop testing at status/decision.** For DENY, verify DB remained unchanged, queues emitted no unauthorized jobs, and no files/exports/recipient deliveries occurred; for PERMIT, verify the **actual outcome** and matching audit evidence.
 
-## 27. Kiểm thử tự động bằng bất biến
+## 27. Automated Invariant Testing
 
-### 27.1. Unit test PDP với fixture tin cậy
+### 27.1. PDP Unit Tests with Trusted Fixtures
 
-Mỗi test xây dựng facts bằng một helper giả lập các **nguồn được server xác minh**. Expected outcome phải dựa trên chính sách đã viết, không chỉ copy implementation.
+Each test builds facts using a helper simulating **server-verified sources**. Expected outcomes must reflect written policy rather than copying the implementation.
 
 ```ts
-// PSEUDOCODE; helper + test framework không được import ở đây.
+// PSEUDOCODE; helper + test framework imports omitted here.
 const tests = [
   {
     name: "Mai may repair D42",
@@ -1346,172 +1346,172 @@ assertEqual(
 allowed.grant!.expiresAtMs = allowed.context!.nowMs;
 assertEqual(
   authorizeBreakGlassOperation(allowed).effect,
-  "DENY" // Boundary: expiresAt là giới hạn exclusive.
+  "DENY" // Boundary: expiresAt is an exclusive upper bound.
 );
 ```
 
-**Fixture** phải tạo approval/preauthorized exception hợp lệ cho test PERMIT, session MFA mới, grant scope digest trùng approved digest, `activatedForSessionId/activatedForSessionEpoch` khớp session, epoch 12 và incident active. Nếu test nào cũng DENY vì helper `verifiedPreauthorizedEmergencyException` chưa implement thì không chứng minh được nhánh sử dụng quyền khẩn cấp.
+**Fixtures** for PERMIT tests must create valid approvals/preauthorized exceptions, fresh MFA sessions, grant scope digests matching approved digests, `activatedForSessionId/activatedForSessionEpoch` matching the session, epoch 12, and active incidents. If every test returns DENY because `verifiedPreauthorizedEmergencyException` is unimplemented, you have not proven the emergency execution branch works.
 
-### 27.2. Metamorphic properties
+### 27.2. Metamorphic Properties
 
-| Bất biến | Thay đổi một dữ kiện từ ca PERMIT | Kết quả |
+| Invariant | Single fact mutated from PERMIT case | Result |
 | --- | --- | --- |
-| Actor binding | `principal.id` từ Mai sang Hòa | Không PERMIT |
-| Tenant containment | `document.tenantId` North→South | Không PERMIT |
-| Resource containment | `context.resourceId` D42→D43 | Không PERMIT |
-| Action confinement | `acl:repair`→`document:export` | Không PERMIT |
-| Incident scope | `incident.id` khác grant.incidentId | Không PERMIT |
-| Incident lifecycle | `active`→`resolved` | Không PERMIT |
-| Session lifetime | `sessionExpiresAtMs=nowMs` | Không PERMIT |
-| Grant lifetime | `expiresAtMs=nowMs` | Không PERMIT |
-| Approval SoD | approverId=operatorId | Không PERMIT nếu không có valid independent exception |
-| Epoch freshness | current epoch tăng, grant epoch cũ | Không PERMIT |
-| Audit safety | auditSafetyMode=unavailable | Không PERMIT |
-| Data minimization | Thêm field nhạy cảm vào model Document | Không tự trả field mới |
-| No side effect on DENY | PDP trả DENY | Transaction/write/outbox không phát hành trái quyền |
-| No double outcome | Retry cùng operationId | Một business commit hợp lệ theo idempotency |
-| Audit integrity | Đổi một byte trong retained event | Checkpoint verifier báo mismatch |
-| Reviewer independence | reviewerId=operatorId | Workflow không đánh dấu independent review |
+| Actor binding | `principal.id` from Mai to Hoa | Not PERMIT |
+| Tenant containment | `document.tenantId` North→South | Not PERMIT |
+| Resource containment | `context.resourceId` D42→D43 | Not PERMIT |
+| Action confinement | `acl:repair`→`document:export` | Not PERMIT |
+| Incident scope | `incident.id` differs from `grant.incidentId` | Not PERMIT |
+| Incident lifecycle | `active`→`resolved` | Not PERMIT |
+| Session lifetime | `sessionExpiresAtMs=nowMs` | Not PERMIT |
+| Grant lifetime | `expiresAtMs=nowMs` | Not PERMIT |
+| Approval SoD | `approverId=operatorId` | Not PERMIT without valid independent exception |
+| Epoch freshness | Current epoch bumps, grant holds old epoch | Not PERMIT |
+| Audit safety | `auditSafetyMode=unavailable` | Not PERMIT |
+| Data minimization | Add sensitive field to Document model | Never auto-returned |
+| No side effect on DENY | PDP returns DENY | No unauthorized transaction/write/outbox emitted |
+| No double outcome | Retry same `operationId` | One valid business commit per idempotency |
+| Audit integrity | Flip one byte in retained event | Checkpoint verifier reports mismatch |
+| Reviewer independence | `reviewerId=operatorId` | Workflow refuses to mark independent review |
 
-**Với nội dung sự kiện**, thêm property test: mỗi committed operation hợp lệ có đúng một **logical outcome** trong evidence store dù broker chuyển event nhiều lần; mỗi DENY không có committed side effect; mỗi activation có evidence và review/expiry lifecycle phù hợp. Dùng idempotent event IDs, sequence, transaction IDs và dữ liệu từ nhiều nguồn.
+**For event contents**, add property tests: every valid committed operation has exactly one **logical outcome** in the evidence store regardless of broker redeliveries; every DENY has zero committed side effects; every activation has evidence and an appropriate review/expiry lifecycle. Use idempotent event IDs, sequences, transaction IDs, and cross-source checks.
 
-### 27.3. Integration test toàn hành trình
+### 27.3. End-to-End Integration Test
 
 ```text
-1. Tạo INC-442 critical/active và D42 locked trong North.
-2. Xác minh Mai qua IdP, fresh MFA, approval độc lập.
-3. Activate BG-442 -> grant active + durable activation audit.
-4. SOC nhận thông báo có grant/incident/tenant/scope, không raw PII.
-5. Mai repair D42 -> policy PERMIT, DB revision 7 -> 8.
-6. Audit nhận operation.decision + operation.outcome committed.
-7. Mai thử export D42 -> DENY, không có export artifact.
-8. Mai thử sửa D99@South -> DENY, không có South DB change.
-9. Revoke BG-442 và tăng epoch; worker/socket dùng grant cũ bị chặn.
-10. Giả SIEM downtime: durable outbox/spool giữ events.
-11. Khôi phục SIEM: dedup/reconciliation, đủ timeline/sequence.
-12. Security reviewer khác Mai mở evidence, phân quyền đúng scope.
-13. Reviewer ghi disposition và follow-up, không sửa raw events.
-14. Kiểm retained checkpoint, original audit immutable, case linked.
+1. Create critical/active INC-442 and locked D42 in North.
+2. Verify Mai via IdP, fresh MFA, independent approval.
+3. Activate BG-442 -> active grant + durable activation audit.
+4. SOC receives alert containing grant/incident/tenant/scope, no raw PII.
+5. Mai repairs D42 -> policy PERMIT, DB revision 7 -> 8.
+6. Audit ingests operation.decision + committed operation.outcome.
+7. Mai tries exporting D42 -> DENY, no export artifact.
+8. Mai tries editing D99@South -> DENY, no South DB change.
+9. Revoke BG-442 and bump epoch; workers/sockets using old grant blocked.
+10. Simulate SIEM downtime: durable outbox/spool retains events.
+11. Recover SIEM: dedupe/reconciliation, complete timeline/sequence.
+12. Security reviewer other than Mai opens evidence, properly scoped.
+13. Reviewer records disposition and follow-ups, cannot edit raw events.
+14. Verify retained checkpoints, immutable original audits, linked case.
 ```
 
-Thực hiện bằng test clock, transaction barriers và instrumented mocks/stores để kiểm race. Không dựa vào `sleep(15 minutes)` hoặc chỉ nhìn HTTP status. Khi test outage, bảo đảm policy `protected-spool` thực sự là durable protected storage; không thay logic bằng cờ test giả `auditSafe=true` ở production path.
+Execute with test clocks, transaction barriers, and instrumented mocks/stores to expose races. Never rely on `sleep(15 minutes)` or HTTP statuses alone. When testing outages, ensure `protected-spool` policy actually uses durable protected storage; never swap production paths with fake flags like `auditSafe=true`.
 
-## 28. Bài tập tình huống
+## 28. Case Study Exercise
 
-Nền tảng có D42@North bị khóa ACL trong incident `INC-442` critical. Mai là incident responder North, không phải owner D42. Security cấp grant BG-442 cho Mai sửa ACL D42 trong 15 phút, có fresh MFA và approval hoặc exception được xác minh. D99@South thuộc Hòa, không nằm trong grant. Audit phải lưu actor thật, hành động và outcome.
+A platform has D42@North with its ACL locked during critical incident `INC-442`. Mai is North's incident responder, not D42's owner. Security grants BG-442 to Mai to repair D42's ACL for 15 minutes, with fresh MFA and verified approval or exception. D99@South belongs to Hoa and is outside the grant. Audits must preserve the real actor, action, and outcome.
 
-### Câu hỏi
+### Questions
 
-1. Mai kích hoạt BG-442 thành công rồi không thực hiện action nào. Có cần audit và hậu kiểm không?
-2. Mai dùng BG-442 sửa ACL D42, DB rollback nhưng endpoint đã ghi `bg.operation.outcome=committed`. Điều gì sai?
-3. Mai dùng grant D42 để sửa D99 thuộc South. Hệ thống cần xác minh điều gì?
-4. Mai biết grant ID BG-442 nhưng đăng nhập bằng session hết hạn. Có được sử dụng không?
-5. Mai xin thêm `document:export` trong body PATCH khi grant chỉ có `acl:repair`.
-6. Approval được Mai tự ký duyệt vì không có ai trực ca. Có thể coi hợp lệ không?
-7. Incident critical thật nhưng IdP down. Tổ chức chưa chuẩn bị offline credential hoặc protected audit spool.
-8. SIEM ngừng 5 phút nhưng local DB outbox hoạt động và có audit-safe contract.
-9. Worker đã nhận job ACL repair trong lúc grant còn hạn, nhưng chạy sau khi revoke.
-10. Operator xóa raw audit event đã ghi, rồi tạo một hash chain mới hợp lệ.
-11. Session recording ghi rõ lệnh nhưng không có link giữa operator, grant và resource.
-12. SOC phát hiện operator thử `audit:delete` trong phiên break-glass.
-13. Reviewer là Mai và muốn tự đóng case `JUSTIFIED_AND_COMPLIANT`.
-14. API audit summary North lộ count của tất cả South incidents.
-15. Event `DENY` trùng requestId với một event `committed` của sub-operation khác.
-16. Sau khi session kết thúc, một pre-signed download URL đã phát trong phiên vẫn còn hiệu lực.
-17. Operator có quyền platform admin trên broker, nhưng không có `bg:activate` tại service.
-18. Retention policy yêu cầu giữ audit, còn một yêu cầu xóa dữ liệu cá nhân đến từ tenant. Cần phân biệt gì?
+1. Mai activates BG-442 successfully and then executes zero actions. Are auditing and post-review still required?
+2. Mai uses BG-442 to repair D42's ACL; the DB rolls back, yet the endpoint logged `bg.operation.outcome=committed`. What is wrong?
+3. Mai uses D42's grant to modify D99 in South. What must the system verify?
+4. Mai knows grant ID BG-442 but authenticates with an expired session. Can she use it?
+5. Mai adds `document:export` to a PATCH body when her grant only covers `acl:repair`.
+6. Mai self-signs the approval because nobody else is on call. Can that count as valid?
+7. A genuinely critical incident hits while the IdP is down. The organization prepared neither offline credentials nor a protected audit spool.
+8. The SIEM goes down for 5 minutes while the local DB outbox works under an audit-safe contract.
+9. A worker picked up an ACL repair job while the grant was active, but executes after revocation.
+10. An operator deletes a recorded raw audit event and recomputes a valid new hash chain.
+11. Session recording captures every command clearly, yet lacks links between operator, grant, and resource.
+12. SOC detects the operator trying `audit:delete` during the break-glass session.
+13. The reviewer is Mai and tries to close the case as `JUSTIFIED_AND_COMPLIANT`.
+14. North's audit summary API leaks counts of all South incidents.
+15. A `DENY` event shares `requestId` with a `committed` event from another sub-operation.
+16. After the session ends, a pre-signed download URL issued during the session remains valid.
+17. An operator holds platform admin rights on the broker, yet lacks `bg:activate` in the service.
+18. Retention policy requires keeping audits, while a personal data erasure request arrives from the tenant. What must be distinguished?
 
-### Đáp án tham khảo
+### Reference Answers
 
-| Câu | Kết luận | Lý do |
+| Question | Conclusion | Reason |
 | --- | --- | --- |
-| 1 | Có | Activation/expiry/session/review là evidence ngay cả khi không dùng |
-| 2 | Audit sai | PERMIT không tương đương commit; transaction rollback phải được phản ánh |
-| 3 | DENY | Grant operator/tenant/resource/action phải khớp trusted DB |
-| 4 | DENY | Grant ID là selector, không thay session/identity/MFA |
-| 5 | DENY | Strict action and field allowlist, không client-driven privilege |
-| 6 | Không tự hợp lệ | SoD; nếu cần ngoại lệ phải có preauthorized path và hậu kiểm |
-| 7 | Không tạo generic bypass | Cần phương án khẩn cấp được risk-assessed/chuẩn bị trước |
-| 8 | Có thể tiếp tục theo policy | Evidence durable trước commit, outbox recovery và alert degraded |
-| 9 | Worker revalidate, không sửa ACL bằng stale authority | TTL/epoch/incident state ở execution |
-| 10 | Không coi chain mới là bằng chứng đầy đủ | So với protected external checkpoints, sequence, independent records |
-| 11 | Không đủ | Session recording bổ trợ, cần structured actor/action/grant/outcome audit |
-| 12 | DENY + alert/triage | Emergency operator không có quyền xóa chứng cứ |
-| 13 | Không được tự đánh dấu independent review | Tách reviewer hoặc compensating governance |
-| 14 | Không đạt | Row/count/search có tenant ACL |
-| 15 | Không kết luận R6 từ requestId đơn lẻ | Correlate operation/action/resource/transaction |
-| 16 | Kiểm downstream effects và revoke URL/artifact nếu hợp đồng cho phép | Session end không tự thu hồi dữ liệu đã phát |
-| 17 | Không suy quyền từ broker credential | Control plane BG permission riêng |
-| 18 | Áp data minimization/retention/erasure policy có legal basis rõ | Audit metadata không đồng nghĩa giữ raw payload mãi |
+| 1 | Yes | Activation/expiry/session/review remain evidence even with zero actions |
+| 2 | Wrong audit | PERMIT does not equal commit; transaction rollbacks must be reflected |
+| 3 | DENY | Grant operator/tenant/resource/action must match trusted DB |
+| 4 | DENY | Grant ID is a selector, never replaces session/identity/MFA |
+| 5 | DENY | Strict action and field allowlists, never client-driven privilege |
+| 6 | Not automatically valid | SoD; exceptions require preauthorized paths and post-review |
+| 7 | Do not invent a generic bypass | Need pre-prepared, risk-assessed emergency plans |
+| 8 | May proceed per policy | Durable pre-commit evidence, outbox recovery, and degraded alerts |
+| 9 | Worker revalidates; no ACL change via stale authority | Check TTL/epoch/incident state at execution |
+| 10 | Do not treat new chain as complete evidence | Compare against protected external checkpoints, sequences, independent records |
+| 11 | Insufficient | Session recordings supplement; structured actor/action/grant/outcome audits are required |
+| 12 | DENY + alert/triage | Emergency operators have no right to delete evidence |
+| 13 | Cannot mark independent review | Separate reviewer or compensating governance |
+| 14 | Fails | Row/count/search queries require tenant ACLs |
+| 15 | Do not infer from `requestId` alone | Correlate operation/action/resource/transaction |
+| 16 | Check downstream effects and revoke URLs/artifacts if contract allows | Session end does not automatically revoke already-issued data |
+| 17 | Never infer authority from broker credentials | Dedicated break-glass control-plane permissions |
+| 18 | Apply data minimization/retention/erasure policies with clear legal basis | Audit metadata does not mean retaining raw payloads indefinitely |
 
-### Bài thực hành mở rộng
+### Extended Hands-on Exercise
 
-Thiết kế **break-glass để khôi phục tenant đang bị suspended**. Policy của ví dụ ở mục 12 đang **từ chối tenant suspended**. Hãy xây dựng **một action và resource policy mới**, chỉ cho phép khôi phục trạng thái tenant bằng authority đặc biệt:
+Design **break-glass access to recover a suspended tenant**. The example policy in section 12 currently **denies suspended tenants**. Build **a new action and resource policy** permitting only restoring tenant status under special authority:
 
-- Chủ thể nào được kích hoạt khi tenant không còn member active?
-- Làm thế nào xác minh incident, external approver hoặc preapproved custody?
-- Có cần hardware-backed MFA/offline identity nếu IdP down?
-- TTL, tenant action ceiling, data residency và session binding ra sao?
-- Những event nào phải ghi trước khi quyền có hiệu lực và trước khi commit?
-- Nếu SIEM down, được tiếp tục trong protected spool mode đến đâu?
-- Làm sao chặn cross-tenant/role grant và chống operator xóa audit?
-- Khi nào reviewer độc lập có thể kết luận việc khôi phục là justified?
+- Which subject can activate when the tenant has no active members?
+- How do you verify incidents, external approvers, or preapproved custody?
+- Is hardware-backed MFA/offline identity needed if the IdP is down?
+- How should TTL, tenant action ceilings, data residency, and session binding work?
+- Which events must be written before authority activates and before commit?
+- If SIEM is down, how far can protected spool mode proceed?
+- How do you block cross-tenant/role grants and prevent operators from deleting audits?
+- When can an independent reviewer conclude the recovery was justified?
 
-Viết một ma trận ít nhất 15 ca, gồm 5 ca DENY ngoài scope, 2 ca revoke/expiry, 2 ca outage, 2 ca audit integrity và một ca DENY nhưng database vẫn commit để kiểm enforcement.
+Write a matrix of at least 15 cases, including 5 out-of-scope DENY cases, 2 revoke/expiry cases, 2 outage cases, 2 audit integrity cases, and 1 case where DENY occurs yet the database commits to test enforcement.
 
-## 29. Checklist triển khai Audit break-glass
+## 29. Audit Break-Glass Implementation Checklist
 
-### Governance và identity
+### Governance and Identity
 
-- [ ] Có định nghĩa loại incident nào đủ điều kiện dùng break-glass; không dùng cho vận hành thường ngày.
-- [ ] Có inventory emergency operators, eligibility, allowed action/resource/tenant và owners.
-- [ ] Operator xác thực mạnh, session và device posture được verify; không dùng shared anonymous superadmin.
-- [ ] Approval độc lập/SoD hoặc preauthorized exception được xác minh và audit; có reviewer độc lập sau đó.
-- [ ] Grant bind incident, actor, tenant, action, resource, TTL, version và epoch; không dùng wildcard mặc định.
-- [ ] Có quy trình offline recovery thật sự được chuẩn bị, rehearsal và key custody nếu cần.
-- [ ] Không cho operator tạo role vĩnh viễn/đổi owner/tắt audit bằng emergency action khác scope.
+- [ ] Define which incident types qualify for break-glass; prohibit routine operational use.
+- [ ] Maintain an inventory of emergency operators, eligibility, allowed actions/resources/tenants, and owners.
+- [ ] Require strong operator authentication, verified sessions, and device posture; prohibit shared anonymous superadmin accounts.
+- [ ] Verify and audit independent approvals/SoD or preauthorized exceptions; require independent post-access review.
+- [ ] Bind grants to incident, actor, tenant, action, resource, TTL, version, and epoch; avoid default wildcards.
+- [ ] Establish genuinely prepared, rehearsed offline recovery procedures and key custody where needed.
+- [ ] Prevent operators from creating permanent roles, changing owners, or disabling audits via out-of-scope emergency actions.
 
-### PEP/PDP và execution
+### PEP/PDP and Execution
 
-- [ ] Mỗi entry point REST, GraphQL, gRPC, WebSocket, worker, CLI đều enforce đúng action/object/tenant/field.
-- [ ] Actor/action/resource/context lấy từ trusted verifier/PIP/DB; header/body do client khai chỉ là input.
-- [ ] PDP default DENY/INDETERMINATE khi facts thiếu, incident/grant/session không hợp lệ.
-- [ ] Read projection và write field allowlist được enforce tại service/data layer.
-- [ ] Transaction CAS/recheck TTL, incident/approval/grant, epoch và resource state trước commit.
-- [ ] Quyết định PERMIT không tự được ghi là execution success; rollback/partial failure phải có outcome riêng.
-- [ ] Queue/worker/OBO/delegation không mở rộng quyền; job cũ được revalidate tại execution.
-- [ ] Grant revoke/expire lan tới token/session/worker/cache/WebSocket theo contract; có health/ack alert.
-- [ ] Gia hạn quyền cần request/decision mới, không tự refresh bởi heartbeat.
+- [ ] Enforce action/object/tenant/field rules at every REST, GraphQL, gRPC, WebSocket, worker, and CLI entry point.
+- [ ] Resolve actor/action/resource/context from trusted verifiers/PIPs/DBs; treat client headers/bodies purely as input.
+- [ ] Default PDP to DENY/INDETERMINATE when facts are missing or incident/grant/session is invalid.
+- [ ] Enforce read projections and write field allowlists at the service/data layers.
+- [ ] Use transaction CAS/rechecks for TTL, incident/approval/grant, epoch, and resource state prior to commit.
+- [ ] Never log PERMIT decisions as execution successes; rollbacks/partial failures emit distinct outcomes.
+- [ ] Queues/workers/OBO/delegation never expand authority; queued jobs revalidate at execution time.
+- [ ] Propagate grant revocation/expiry to tokens/sessions/workers/caches/WebSockets per contract; alert on health/ack lags.
+- [ ] Extensions require fresh requests/decisions, never auto-refreshed by heartbeats.
 
-### Audit/evidence
+### Audit and Evidence
 
-- [ ] Ghi request, approval/exception, activation, session, mỗi operation decision/outcome, deny, expiry/revoke và review.
-- [ ] Event giữ actor thật, workload, incident, grant, action, tenant/resource, policy/epoch và operation/transaction IDs.
-- [ ] Activation/grant và required audit được ghi bền vững trước khi authority active.
-- [ ] Business commit và outcome/outbox ghi atomically theo phạm vi transaction.
-- [ ] Audit source/producer identity được xác minh, schema strict, eventId dedupe và integrity verification.
-- [ ] Có tamper-evident checkpoints/append-only/WORM hoặc biện pháp tương đương, chống emergency operator sửa/xóa.
-- [ ] Theo dõi sequence gaps, outbox/collector lag, clock skew, event loss và retention changes.
-- [ ] Không lưu raw token, document content, private keys, PII không cần thiết trong audit/SIEM/session recording.
-- [ ] Audit evidence search/export có tenant/field/role PEP và retention/legal hold.
-- [ ] Protected spool/outage recovery có durability, encryption, quota, monitoring và reconciliation.
-- [ ] Không có kênh audit an toàn thì không biến failure thành generic PERMIT.
+- [ ] Record requests, approvals/exceptions, activations, sessions, every operation decision/outcome, denials, expiries/revocations, and reviews.
+- [ ] Preserve real actor, workload, incident, grant, action, tenant/resource, policy/epoch, and operation/transaction IDs in events.
+- [ ] Durably write activation/grant and required audits before authority becomes active.
+- [ ] Commit business mutations and outcome/outbox atomically within the transaction scope.
+- [ ] Verify audit source/producer identity, enforce strict schemas, deduplicate on `eventId`, and verify integrity.
+- [ ] Use tamper-evident checkpoints/append-only/WORM or equivalent controls preventing emergency operators from editing/deleting.
+- [ ] Monitor sequence gaps, outbox/collector lag, clock skew, event loss, and retention changes.
+- [ ] Exclude raw tokens, document contents, private keys, and unnecessary PII from audits/SIEM/session recordings.
+- [ ] Enforce tenant/field/role PEPs, retention, and legal holds on audit evidence searches/exports.
+- [ ] Ensure protected spools/outage recovery implement durability, encryption, quotas, monitoring, and reconciliation.
+- [ ] Without a safe audit channel, never turn failures into generic PERMITs.
 
-### Alert, review và thử nghiệm
+### Alerting, Review, and Testing
 
-- [ ] Alert SOC/on-call khi activation, expiry/revoke bất thường, outside-scope deny, audit outage, integrity gap.
-- [ ] DENY+verified committed/delivered side effect được nâng mức critical và điều tra PEP ngay.
-- [ ] Alert dedupe/cooldown nhưng không suppress critical escalation; không rò raw data qua notification.
-- [ ] Hậu kiểm độc lập có deadline, disposition, evidence index, follow-up owner và remediation.
-- [ ] Không cho operator tự review/approve/purge evidence của chính mình.
-- [ ] Test actor/session/TTL/tenant/object/action/field/approval/exception/epoch với boundary cases.
-- [ ] Test race revoke vs commit, queued job sau expiry, duplicate requests, outbox retry và multi-node lag.
-- [ ] Test IdP/SIEM outage, protected spool full, restart/recovery, integrity/sequence checkpoint.
-- [ ] Negative tests đối chiếu DB, queue, file artifacts, WebSocket delivery, session logs và audit.
-- [ ] Rehearsal break-glass và review hậu kiểm theo lịch; sửa policy/runbook khi phát hiện gap.
+- [ ] Alert SOC/on-call on activations, abnormal expiry/revocations, out-of-scope denials, audit outages, and integrity gaps.
+- [ ] Escalate DENY + verified committed/delivered side effects to critical and investigate the PEP immediately.
+- [ ] Deduplicate/cooldown alerts without suppressing critical escalations; avoid leaking raw data in notifications.
+- [ ] Enforce independent post-access reviews with deadlines, dispositions, evidence indexes, follow-up owners, and remediation.
+- [ ] Prohibit operators from self-reviewing, self-approving, or purging evidence of their own sessions.
+- [ ] Test actor/session/TTL/tenant/object/action/field/approval/exception/epoch boundaries.
+- [ ] Test revoke-vs-commit races, queued post-expiry jobs, duplicate requests, outbox retries, and multi-node lag.
+- [ ] Test IdP/SIEM outages, full protected spools, restarts/recoveries, and integrity/sequence checkpoints.
+- [ ] Run negative tests reconciling DB, queues, file artifacts, WebSocket deliveries, session logs, and audits.
+- [ ] Rehearse break-glass and post-reviews on schedule; update policies/runbooks whenever gaps surface.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**Audit break-glass không chỉ là lưu lại một lần đăng nhập admin khẩn cấp.** Đây là **chuỗi chứng cứ có thẩm quyền** từ request/approval hoặc preauthorized exception, activation, grant/session, **từng quyết định và từng kết quả thao tác**, đến revoke/expiry, kiểm tra propagation và **hậu kiểm độc lập**. Mỗi lần dùng quyền phải gắn **subject – action – resource – context**, tenant, object/field scope, incident, grant version và policy/epoch, thay vì dùng `isEmergency=true` hoặc một role admin toàn cục.
+**Auditing break-glass access is far more than logging an emergency admin login.** It is an **authoritative chain of evidence** spanning requests/approvals or preauthorized exceptions, activation, grants/sessions, **every operation decision and outcome**, revocation/expiry, propagation checks, and **independent post-access review**. Every privilege use must bind to **subject – action – resource – context**, tenant, object/field scope, incident, grant version, and policy/epoch—never `isEmergency=true` or a global admin role.
 
-**Break-glass cần cả phòng ngừa lẫn phát hiện.** PEP/PDP server-side kiểm action, resource và thời hạn tại điểm sử dụng; transaction/outbox bảo đảm outcome đúng và có thể đối soát; tamper-evident storage, protected checkpoints, identity/session provenance và SoD giảm nguy cơ xóa dấu vết; monitoring phát hiện vượt scope, stale authority, thiếu log và **DENY nhưng vẫn có side effect**. Khi hạ tầng giám sát hoặc IdP gặp sự cố, chỉ dùng **contingency path được chuẩn bị, xác minh và audit an toàn**, không tự fail open. Một quy trình break-glass chỉ hoàn chỉnh khi có thể trả lời đáng tin: **ai dùng quyền gì, tại sao, trên dữ liệu nào, kết quả gì, quyền đã được thu hồi ra sao và ai đã review độc lập**.
+**Break-glass requires both prevention and detection.** Server-side PEPs/PDPs enforce actions, resources, and expirations at point of use; transactions/outboxes ensure accurate, reconcilable outcomes; tamper-evident storage, protected checkpoints, identity/session provenance, and SoD deter cover-ups; monitoring catches out-of-scope attempts, stale authority, missing logs, and **DENY with side effects**. When monitoring or IdPs suffer outages, rely solely on **pre-prepared, verified, safely audited contingency paths**, never failing open. A break-glass process is complete only when it reliably answers: **who used what privilege, why, on which data, with what outcome, how access was revoked, and who conducted independent review**.

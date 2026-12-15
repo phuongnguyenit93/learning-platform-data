@@ -1,83 +1,83 @@
-# Script engine input: ngăn dữ liệu không tin cậy trở thành mã được thực thi
+# Script engine input: preventing untrusted data from becoming executable code
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **script engine** là gì và phân biệt rõ **script source**, **giá trị được truyền vào script** và **quyền của runtime**.
-2. Nhận diện **code injection** khi dữ liệu từ HTTP, mobile app, file, database, message queue hoặc cấu hình bị đưa vào `eval`, `exec`, `GroovyShell.evaluate`, `ScriptEngine.eval` hay engine biểu thức tương tự.
-3. Phân biệt **giá trị được bind** với **mã được nối chuỗi**, hiểu vì sao escape, kiểm tra kiểu và hạn chế ký tự không thay thế ranh giới code/data.
-4. Chọn giải pháp an toàn hơn: **thư viện trực tiếp, API thao tác nghiệp vụ, enum, rule configuration có schema, DSL giới hạn hoặc AST được kiểm soát**.
-5. Viết ví dụ Java JSR-223 và Python/JavaScript giữ **source code cố định**, chỉ đưa dữ liệu qua API thích hợp; hiểu giới hạn của JavaScript engine và thư viện khác nhau.
-6. Đánh giá các vấn đề **host objects, reflection/class loading, filesystem, network, runtime context, dependency/plugin, tenant isolation, secret exposure** và giới hạn của sandbox in-process.
-7. Thiết kế kiểm thử gồm nguồn dữ liệu bất thường, source integrity, phân quyền, timeout, worker isolation và ngăn **second-order code injection**.
+1. Explain what a **script engine** is and clearly distinguish **script source**, **values passed into a script**, and **runtime privileges**.
+2. Identify **code injection** when data from HTTP, mobile apps, files, databases, message queues, or configuration is passed into `eval`, `exec`, `GroovyShell.evaluate`, `ScriptEngine.eval`, or similar expression engines.
+3. Distinguish **bound values** from **concatenated code**, and understand why escaping, type checking, and character restrictions do not replace the code/data boundary.
+4. Choose safer alternatives: **direct libraries, business-operation APIs, enums, schema-backed rule configurations, restricted DSLs, or controlled ASTs**.
+5. Write Java JSR-223 and Python/JavaScript examples that keep **source code fixed** and pass data only through appropriate APIs; understand the limitations of different JavaScript engines and libraries.
+6. Evaluate **host objects, reflection/class loading, filesystem, network, runtime context, dependencies/plugins, tenant isolation, secret exposure**, and the limitations of in-process sandboxes.
+7. Design tests covering abnormal data sources, source integrity, authorization, timeouts, worker isolation, and preventing **second-order code injection**.
 
-## 1. Script engine input là gì?
+## 1. What is script engine input?
 
-**Script engine** là một thành phần có khả năng phân tích và thực thi một ngôn ngữ lập trình hoặc biểu thức ở thời điểm chạy. Ví dụ thường gặp là:
+A **script engine** is a component capable of parsing and executing a programming or expression language at runtime. Common examples include:
 
-- JavaScript runtime có `eval()`, `Function(...)` hoặc API thực thi script của nền tảng.
-- Python có `eval()` và `exec()`.
-- JVM có các engine tương thích JSR-223 (`javax.script.ScriptEngine`) hoặc thư viện nhúng như Groovy.
-- Công cụ workflow, rule engine hoặc template engine có thể diễn giải một ngôn ngữ biểu thức; mức độ quyền phụ thuộc engine và cấu hình.
+- JavaScript runtimes with `eval()`, `Function(...)`, or platform script-execution APIs.
+- Python with `eval()` and `exec()`.
+- JVM with JSR-223 compatible engines (`javax.script.ScriptEngine`) or embedded libraries like Groovy.
+- Workflow tools, rule engines, or template engines capable of interpreting an expression language; privilege levels depend on the engine and configuration.
 
-Một ứng dụng có thể dùng script engine cho tính toán tùy biến, quy tắc giảm giá, bộ lọc báo cáo, điều kiện workflow, biến đổi nội dung hoặc công cụ quản trị. Việc có script engine **không đồng nghĩa có lỗ hổng**. Rủi ro xuất hiện khi **dữ liệu không được phép điều khiển chương trình** lại trở thành **script source** mà engine chạy.
+An application may use a script engine for custom calculations, discount rules, report filters, workflow conditions, content transformations, or administrative tools. Having a script engine **does not equate to having a vulnerability**. Risk arises when **data not authorized to control a program** becomes the **script source** executed by the engine.
 
-Ba khái niệm phải được tách:
+Three concepts must be separated:
 
-| Khái niệm | Ví dụ | Câu hỏi bảo mật |
+| Concept | Example | Security question |
 | --- | --- | --- |
-| **Script source** | `"baseScore + adjustment"` | Ai quyết định đoạn mã? Có được phê duyệt và bảo vệ khỏi sửa trái phép không? |
-| **Script input/data** | `baseScore=20`, `adjustment=5` | Giá trị được truyền riêng hay bị nối vào source code? |
-| **Execution authority** | File system, network, database, host APIs | Engine được phép làm những gì nếu script chứa mã không mong đợi? |
+| **Script source** | `"baseScore + adjustment"` | Who decides the code snippet? Is it approved and protected from unauthorized modification? |
+| **Script input/data** | `baseScore=20`, `adjustment=5` | Are values passed separately or concatenated into source code? |
+| **Execution authority** | File system, network, database, host APIs | What is the engine permitted to do if the script contains unexpected code? |
 
-Một luồng an toàn giữ **mã tin cậy** và **giá trị không tin cậy** ở hai vai trò khác nhau. Một luồng rủi ro biến giá trị thành lệnh hoặc biểu thức có quyền thay đổi hành vi.
+A safe flow keeps **trusted code** and **untrusted values** in separate roles. A risky flow turns values into commands or expressions capable of altering behavior.
 
-## 2. Code injection khác với input không hợp lệ và khác với chủ động chạy script
+## 2. Code injection vs. invalid input vs. intentional script execution
 
-**Code injection** trong phạm vi bài này là tình huống dữ liệu đến từ một **ranh giới tin cậy thấp hơn** được diễn giải như mã có khả năng thực thi ở nơi ứng dụng chỉ định xử lý dữ liệu. Ví dụ API chỉ muốn nhận một con số để cộng, nhưng backend lại nối input đó vào đoạn Python/JavaScript rồi gọi `eval`.
+**Code injection** within the scope of this lesson is when data from a **lower trust boundary** is interpreted as executable code where the application intends to process data. For example, an API only expects a number to add, yet the backend concatenates that input into Python/JavaScript and calls `eval`.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Dữ liệu không hợp lệ:** người dùng gửi một chuỗi thay vì số. Validation có thể từ chối mà không cần đánh giá như chương trình.
-2. **Code injection:** một string vốn phải là giá trị lại được nối vào mã nguồn, khiến engine diễn giải nó như toán tử, lệnh gọi hoặc câu lệnh khác.
-3. **Sản phẩm cho phép chạy code do người dùng viết:** nếu một sandbox coding playground chủ động nhận source và chạy nó, hành động đó không nhất thiết là “injection” theo định nghĩa đầu vào; nhưng nó vẫn là **untrusted-code execution** với yêu cầu cô lập và quản trị rủi ro rất cao.
-4. **Script/template injection:** nếu input trở thành source của một template hoặc expression engine, lỗi có thể mang tên *server-side template injection (SSTI)*, *expression language injection* hay *code injection* tùy sink và khả năng engine. Phương án phòng vệ phải dựa vào engine thực tế.
+1. **Invalid data:** a user sends a string instead of a number. Validation can reject it without evaluating it as a program.
+2. **Code injection:** a string meant to be a value is concatenated into source code, causing the engine to interpret it as operators, function calls, or other statements.
+3. **Products permitting user-authored code execution:** if a sandboxed coding playground intentionally accepts and runs source code, that action is not necessarily "injection" by input definition; however, it remains **untrusted-code execution** with very high isolation and risk-management requirements.
+4. **Script/template injection:** if input becomes the source of a template or expression engine, the bug may be named *server-side template injection (SSTI)*, *expression language injection*, or *code injection* depending on the sink and engine capabilities. Defenses must match the actual engine.
 
-**Điểm phân biệt thực dụng:** “người dùng được phép gửi *data* hay được phép gửi *code*?” Nếu hợp đồng chỉ cho data mà code lại thực thi nó, đó là đường injection cần chặn. Nếu hợp đồng thật sự cho user-authored code, không thể sửa bằng một lệnh escape thông thường; phải thiết kế cơ chế chạy mã không tin cậy được cách ly.
+**Practical distinction:** "Is the user allowed to submit *data* or allowed to submit *code*?" If the contract only permits data and the code executes it, that is an injection path to block. If the contract genuinely allows user-authored code, it cannot be fixed with an ordinary escape call; an isolated untrusted-code execution mechanism must be designed.
 
-## 3. Dữ liệu đi qua những ranh giới nào trước khi chạy?
+## 3. Which boundaries does data cross before running?
 
 ```mermaid
 flowchart TD
     A["HTTP / mobile / webhook / queue / database"] --> B["Parse + validation + authentication"]
-    B --> C["Ứng dụng chọn nghiệp vụ hoặc rule"]
-    C --> D{"Script source đến từ đâu?"}
-    D -- "Hằng / artifact được phê duyệt" --> E["Code tin cậy"]
-    D -- "Ghép chuỗi hoặc field của client" --> F["Code bị ảnh hưởng bởi input"]
-    E --> G["Bind giá trị bằng API riêng"]
+    B --> C["Application selects business logic or rule"]
+    C --> D{"Where does script source come from?"}
+    D -- "Constant / approved artifact" --> E["Trusted code"]
+    D -- "String concatenation or client field" --> F["Input-influenced code"]
+    E --> G["Bind values via dedicated API"]
     G --> H["Script engine"]
     F --> H
     H --> I["Host API / file / network / database / output"]
 ```
 
-Các nguồn đầu vào cần rà soát:
+Input sources to inspect:
 
-- Text nhập từ HTTP body, query/path parameter, cookie, header hoặc mobile app.
-- Cấu hình “formula”, “condition”, “script”, “template” do tenant admin hoặc người vận hành nhập.
-- Nội dung CSV, Excel, JSON, YAML, webhook, queue hoặc file import.
-- Biểu thức đã lưu trong database rồi được job nền lấy ra.
-- Giá trị do AI, công cụ tự động hoặc hệ thống tích hợp sinh ra; output dạng text **không tự được cấp quyền chạy code**.
-- Các object API được truyền cho script, dù bản thân source code được cố định.
+- Text entered via HTTP body, query/path parameters, cookies, headers, or mobile apps.
+- "Formula," "condition," "script," or "template" configs entered by tenant admins or operators.
+- Contents of CSV, Excel, JSON, YAML, webhooks, queues, or imported files.
+- Expressions stored in a database and later retrieved by background jobs.
+- Values generated by AI, automation tools, or integrated systems; text output **does not automatically grant code-execution privilege**.
+- API objects passed to scripts, even when the source code itself is fixed.
 
-Nếu script engine chạy trong tiến trình ứng dụng với quyền truy cập database/network/file, đường injection có thể ảnh hưởng những tài nguyên đó. Tác động thực tế phụ thuộc runtime, cấu hình host access và quyền hệ điều hành — không thể kết luận “toàn quyền máy chủ” từ việc thấy `eval()` mà chưa biết ngữ cảnh.
+If the script engine runs inside the application process with database/network/file privileges, an injection path can affect those resources. Actual impact depends on the runtime, host access configuration, and OS privileges—one cannot conclude "full server compromise" merely by seeing `eval()` without knowing the context.
 
-## 4. Anti-pattern: nối input vào script source
+## 4. Anti-pattern: concatenating input into script source
 
-Ví dụ một API cho nhập “phần điều chỉnh điểm” và tính điểm cuối bằng JavaScript:
+Example—an API accepting a "score adjustment" and computing the final score in JavaScript:
 
 ```javascript
-// KHÔNG AN TOÀN: requestBody.adjustment là text từ client.
+// UNSAFE: requestBody.adjustment is text from the client.
 const source =
   "const finalScore = baseScore + (" +
   requestBody.adjustment +
@@ -86,47 +86,47 @@ const source =
 const result = eval(source);
 ```
 
-API thực chất chỉ cần **một số nguyên giới hạn**, nhưng chương trình đã đặt input bên trong cú pháp JavaScript. Một chuỗi không hợp lệ có thể thay đổi cú pháp, làm script lỗi hoặc gây hành vi ngoài ý định nếu engine hiểu nó như mã.
+The API only actually needs a **bounded integer**, yet the program placed the input inside JavaScript syntax. An invalid string can alter the syntax, break the script, or cause unintended behavior if the engine interprets it as code.
 
-Lỗi tương tự với Python:
+Similar flaw in Python:
 
 ```python
-# KHÔNG AN TOÀN: tạo source Python từ một chuỗi trong request.
+# UNSAFE: building Python source from a string in the request.
 adjustment_text = request_json["adjustment"]
 program = "result = base_score + (" + adjustment_text + ")"
 exec(program)
 ```
 
-Và với Java/Groovy:
+And in Java/Groovy:
 
 ```java
-// KHÔNG AN TOÀN nếu expression là dữ liệu do client kiểm soát.
+// UNSAFE if expression is client-controlled data.
 String script = "baseScore + (" + request.getParameter("adjustment") + ")";
 Object result = groovyShell.evaluate(script);
 ```
 
-**Vấn đề nằm ở sự thay đổi vai trò:** input ban đầu là một giá trị nghiệp vụ, nhưng giờ trở thành **phần của chương trình**. Đổi `eval` thành “compile rồi chạy” không sửa được lỗi khi source vẫn chứa input không tin cậy.
+**The problem lies in the role change:** the input was originally a business value, but now becomes **part of the program**. Changing `eval` to "compile then run" does not fix the bug when the source still contains untrusted input.
 
-### Tại sao escape quote không đủ?
+### Why is quote escaping insufficient?
 
-Đối với một ngôn ngữ lập trình, cú pháp gồm nhiều thành phần: dấu nháy, toán tử, dấu ngoặc, từ khóa, phép truy cập thuộc tính, hàm, import và lệnh gọi. Một hàm tự viết để thay `'` bằng ký tự escape có thể không bao quát string literal, template literal, Unicode, parser mode hoặc cách engine nội suy mã.
+For a programming language, syntax includes many elements: quotes, operators, parentheses, keywords, property access, functions, imports, and call expressions. A custom function replacing `'` with an escape sequence may fail to cover string literals, template literals, Unicode, parser modes, or how the engine interpolates code.
 
-Cơ chế đúng là **không tạo script source từ data**. Nếu chỉ cần số, parse thành số và tính bằng code thông thường. Nếu cần script đã được hệ thống viết sẵn, giữ script source cố định rồi truyền dữ liệu như **bound values**.
+The right mechanism is **not generating script source from data**. If you only need a number, parse it as a number and compute it with regular code. If a system-authored script is needed, keep the script source fixed and pass data as **bound values**.
 
-## 5. Phòng vệ ưu tiên số một: không dùng script engine nếu không cần
+## 5. Priority #1 defense: do not use a script engine if unnecessary
 
-Trước khi tìm cách sandbox engine, hãy xác định ứng dụng thực sự cần script hay chỉ cần **một phép tính hoặc lựa chọn nghiệp vụ**.
+Before trying to sandbox an engine, determine whether the application truly needs a script or only needs **a calculation or business selection**.
 
-Ví dụ tính điểm với số nguyên trong JavaScript:
+Example calculating scores with integers in JavaScript:
 
 ```javascript
 function calculateFinalScore(baseScore, rawAdjustment) {
   if (!Number.isInteger(baseScore) || baseScore < 0 || baseScore > 100) {
-    throw new TypeError("baseScore không hợp lệ");
+    throw new TypeError("Invalid baseScore");
   }
   if (!Number.isInteger(rawAdjustment)
       || rawAdjustment < -20 || rawAdjustment > 20) {
-    throw new TypeError("adjustment không hợp lệ");
+    throw new TypeError("Invalid adjustment");
   }
 
   const result = baseScore + rawAdjustment;
@@ -134,25 +134,25 @@ function calculateFinalScore(baseScore, rawAdjustment) {
 }
 ```
 
-Code này không chạy bất kỳ đoạn script do client tạo. Nó nhận **dữ liệu**, kiểm tra kiểu và khoảng giá trị rồi áp nghiệp vụ tường minh.
+This code does not execute any client-created script. It accepts **data**, checks types and value ranges, and applies explicit business logic.
 
-Một số ví dụ thay thế script engine:
+Examples of replacing a script engine:
 
-| Nhu cầu | Thường không cần script engine | Lợi ích |
+| Need | Usually no script engine needed | Benefit |
 | --- | --- | --- |
-| Tính giá có thuế | Hàm domain, decimal/rational arithmetic | Rõ kiểu số và làm tròn |
-| Chọn trạng thái đơn | Enum và state machine | Chặn chuyển trạng thái trái phép |
-| So sánh field | Structured filter với operator allowlist | Không nhận code tự do |
-| Tính chiết khấu | Rule type `fixed` hoặc `percentage` | Dễ validate và test |
-| Tạo thông báo | Template cố định, dữ liệu chỉ là text | Tránh SSTI và output injection |
-| Chạy workflow | Các action ID được đăng ký sẵn | Phân quyền hành động rõ |
-| Chọn report | Report ID → query đã phê duyệt | Tránh biến input thành SQL/script |
+| Taxed price calculation | Domain functions, decimal/rational arithmetic | Clear numeric types and rounding |
+| Order status selection | Enum and state machine | Blocks unauthorized state transitions |
+| Field comparison | Structured filter with operator allowlist | No free-form code accepted |
+| Discount calculation | Rule type `fixed` or `percentage` | Easy to validate and test |
+| Notification rendering | Fixed template, data is text only | Avoids SSTI and output injection |
+| Running workflows | Pre-registered action IDs | Clear action authorization |
+| Report selection | Report ID → approved query | Avoids turning input into SQL/script |
 
-Càng ít ngôn ngữ động phải diễn giải, số đường data-to-code cần bảo vệ càng ít.
+The fewer dynamic languages interpreted, the fewer data-to-code paths require protection.
 
-## 6. Rule dạng dữ liệu có schema: giải pháp thay thế script tuỳ ý
+## 6. Schema-backed data rules: an alternative to arbitrary scripts
 
-Giả sử sản phẩm cần cho người quản lý cấu hình một quy tắc chiết khấu. Thay vì lưu:
+Suppose the product needs managers to configure a discount rule. Instead of storing:
 
 ```json
 {
@@ -160,7 +160,7 @@ Giả sử sản phẩm cần cho người quản lý cấu hình một quy tắ
 }
 ```
 
-hãy dùng dữ liệu có cấu trúc:
+use structured data:
 
 ```json
 {
@@ -170,47 +170,47 @@ hãy dùng dữ liệu có cấu trúc:
 }
 ```
 
-Trong mô hình này, `kind` chỉ được chọn từ tập hành vi hợp lệ. `basisPoints` là số nguyên biểu diễn phần mười nghìn; 1000 tương đương 10%. Code domain tự tính giá thay vì chạy script text.
+In this model, `kind` can only be selected from a set of valid behaviors. `basisPoints` is an integer representing ten-thousandths; 1000 equals 10%. Domain code computes the price itself instead of running text scripts.
 
-Ví dụ Python minh họa:
+Illustrative Python example:
 
 ```python
 def calculate_discount(gross_cents: int, rule: dict) -> int:
     if type(gross_cents) is not int or not (0 <= gross_cents <= 10**9):
-        raise ValueError("gross_cents không hợp lệ")
+        raise ValueError("Invalid gross_cents")
     if type(rule) is not dict:
-        raise ValueError("rule sai kiểu")
+        raise ValueError("Invalid rule type")
     if set(rule) != {"kind", "basisPoints", "maxDiscountCents"}:
-        raise ValueError("rule sai schema")
+        raise ValueError("Invalid rule schema")
     if rule["kind"] != "percentage":
-        raise ValueError("kind không hỗ trợ")
+        raise ValueError("Unsupported kind")
 
     bp = rule["basisPoints"]
     cap = rule["maxDiscountCents"]
     if type(bp) is not int or not (0 <= bp <= 10_000):
-        raise ValueError("basisPoints không hợp lệ")
+        raise ValueError("Invalid basisPoints")
     if type(cap) is not int or not (0 <= cap <= 100_000):
-        raise ValueError("maxDiscountCents không hợp lệ")
+        raise ValueError("Invalid maxDiscountCents")
 
     discount = (gross_cents * bp) // 10_000
     return min(discount, cap, gross_cents)
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `rule` được parse như dữ liệu JSON, **không chuyển qua `eval` hoặc `exec`**.
-- `kind` nằm trong allowlist; một trường hợp chưa định nghĩa bị từ chối.
-- Mọi trường và kiểu được kiểm tra, bao gồm việc từ chối boolean khi cần integer trong Python (vì `bool` kế thừa `int`).
-- Không có khả năng gọi API tùy ý, đọc file hoặc tạo network request trong “công thức”.
-- Các quy tắc làm tròn và mức trần thuộc nghiệp vụ. Người dùng có thể được phép tạo rule nhưng **quyền áp dụng rule** vẫn phải kiểm tra riêng.
+- `rule` is parsed as JSON data, **never passed through `eval` or `exec`**.
+- `kind` is on an allowlist; an undefined case is rejected.
+- All fields and types are checked, including rejecting booleans when integers are required in Python (since `bool` subclasses `int`).
+- There is no capability in the "formula" to call arbitrary APIs, read files, or make network requests.
+- Rounding rules and caps belong to business logic. A user may be permitted to create a rule, yet **permission to apply the rule** must still be checked separately.
 
-Đối với quy tắc phức tạp hơn, có thể thiết kế DSL (*domain-specific language*) với grammar giới hạn; nhưng không nên gọi một ngôn ngữ lập trình đầy đủ là “DSL an toàn” chỉ vì giao diện đặt tên như vậy.
+For more complex rules, a DSL (*domain-specific language*) with a restricted grammar can be designed; however, do not call a full programming language a "safe DSL" just because the UI labels it that way.
 
-## 7. DSL và AST allowlist: linh hoạt có kiểm soát
+## 7. DSLs and AST allowlists: controlled flexibility
 
-Khi một API thật sự cần expression linh hoạt, có thể thiết kế ngôn ngữ chỉ gồm **toán tử và toán hạng được phép**, không hỗ trợ gọi hàm tùy ý, thuộc tính, import, loop, mutation hoặc host objects.
+When an API genuinely needs flexible expressions, design a language consisting solely of **permitted operators and operands**, without supporting arbitrary function calls, attributes, imports, loops, mutations, or host objects.
 
-Ví dụ một DSL dữ liệu:
+Example of a data DSL:
 
 ```json
 {
@@ -222,28 +222,28 @@ Ví dụ một DSL dữ liệu:
 }
 ```
 
-Ứng dụng parse JSON thành cấu trúc cố định, áp schema validation, giới hạn số điều kiện/độ sâu và dùng table-driven evaluator. Trong trường hợp tạo SQL/HQL từ DSL, **field và operator được chọn từ allowlist của server**, còn `value` phải được bind trong truy vấn DB; không lấy JSON rồi ghép thành raw SQL.
+The application parses JSON into a fixed structure, applies schema validation, bounds condition count/depth, and uses a table-driven evaluator. When generating SQL/HQL from a DSL, **fields and operators are selected from server allowlists**, while `value` must be bound in the DB query; do not take JSON and concatenate it into raw SQL.
 
-Một AST evaluator an toàn cần đáp ứng:
+A safe AST evaluator must satisfy:
 
-1. **Grammar nhỏ:** node/operator nào không khai báo thì từ chối.
-2. **Không có đường tới khả năng thực thi chung:** không cho tên lớp, reflection, import, call động, property traversal tùy ý hoặc “function name” do người dùng gửi.
-3. **Kiểm tra kiểu và ràng buộc:** độ dài, phạm vi số, kiểu trả về và giới hạn nested expression.
-4. **Giới hạn tài nguyên:** input bytes, số node AST, độ sâu, chi phí phép toán, số bản ghi được quét và timeout.
-5. **Kiểm tra quyền:** người dùng có quyền đọc dữ liệu hoặc gọi chức năng đang được rule tham chiếu hay không.
-6. **Không làm mất ranh giới khi sinh code ở bước sau:** nếu DSL được chuyển thành SQL, XPath, JavaScript hoặc template source, sink đó phải có cách bind/compose riêng.
+1. **Small grammar:** reject any undeclared node/operator.
+2. **No path to general execution capability:** disallow class names, reflection, imports, dynamic calls, arbitrary property traversal, or user-supplied "function names."
+3. **Type checking and constraints:** length, numeric ranges, return types, and nested expression limits.
+4. **Resource limits:** input bytes, AST node count, depth, operation cost, scanned record count, and timeouts.
+5. **Authorization checks:** whether the user has permission to read the data or invoke the functionality referenced by the rule.
+6. **Do not lose the boundary when generating code in a later step:** if the DSL is translated into SQL, XPath, JavaScript, or template source, that sink must have its own binding/composition mechanism.
 
-### Không coi Python ast.literal_eval là bộ thực thi rule
+### Do not treat Python ast.literal_eval as a rule executor
 
-`ast.literal_eval` được thiết kế để phân tích một tập **literal Python**, không chạy biểu thức lập trình tổng quát. Nó không đánh giá `a + b` hoặc lời gọi hàm và không giải quyết bài toán “chạy script an toàn”. Với input lớn hoặc cấu trúc lồng rất sâu, các công cụ parser/literal evaluator vẫn có thể tiêu thụ nhiều tài nguyên; cần giới hạn đầu vào và dùng parser phù hợp.
+`ast.literal_eval` is designed to parse a set of **Python literals**, not run general programming expressions. It does not evaluate `a + b` or function calls and does not solve the "run scripts safely" problem. With huge inputs or deeply nested structures, parsers/literal evaluators can still consume significant resources; bound inputs and use an appropriate parser.
 
-Tương tự, `json.loads` chỉ chuyển JSON thành dữ liệu, không thay validation, authorization hoặc tính đúng đắn của rule. **Parse an toàn khác với policy an toàn.**
+Similarly, `json.loads` only converts JSON into data; it does not replace validation, authorization, or rule correctness. **Safe parsing differs from safe policy.**
 
-## 8. Khi script source tin cậy: truyền input bằng binding, không nội suy
+## 8. When script source is trusted: pass input via binding, not interpolation
 
-Một số hệ thống cần chạy **script cố định do nhóm phát triển hoặc operator đã được ủy quyền phê duyệt**, nhưng input của script vẫn đến từ request. Lúc này có thể truyền input qua binding API của engine.
+Some systems need to run **fixed scripts approved by the development team or authorized operators**, while script inputs still come from requests. In this case, inputs can be passed via the engine's binding API.
 
-Ví dụ Java JSR-223 ở mức minh họa:
+Illustrative Java JSR-223 example:
 
 ```java
 import javax.script.Bindings;
@@ -255,30 +255,30 @@ public final class TrustedScoreRule {
     private final ScriptEngine engine;
 
     public TrustedScoreRule() {
-        // Tên engine phụ thuộc provider được cài/triển khai.
+        // Engine name depends on the installed/deployed provider.
         engine = new ScriptEngineManager().getEngineByName("js");
         if (engine == null) {
-            throw new IllegalStateException("Script engine chưa được cấu hình");
+            throw new IllegalStateException("Script engine is not configured");
         }
     }
 
     public int run(int baseScore, int adjustment) throws ScriptException {
         if (baseScore < 0 || baseScore > 100
                 || adjustment < -20 || adjustment > 20) {
-            throw new IllegalArgumentException("Input không hợp lệ");
+            throw new IllegalArgumentException("Invalid input");
         }
 
-        // Đây là script source HẰNG do ứng dụng sở hữu.
+        // This is a CONSTANT script source owned by the application.
         final String source = "baseScore + adjustment";
 
         Bindings variables = engine.createBindings();
         variables.put("baseScore", baseScore);
         variables.put("adjustment", adjustment);
 
-        // Không nối baseScore/adjustment thành source text.
+        // Do not concatenate baseScore/adjustment into source text.
         Object value = engine.eval(source, variables);
         if (!(value instanceof Number)) {
-            throw new IllegalStateException("Kết quả không phải số");
+            throw new IllegalStateException("Result is not a number");
         }
         int score = ((Number) value).intValue();
         return Math.max(0, Math.min(100, score));
@@ -286,21 +286,21 @@ public final class TrustedScoreRule {
 }
 ```
 
-Đây là **ví dụ thể hiện ranh giới source/value**, không phải khuyến nghị dùng engine thay cho phép cộng Java. Trong sản phẩm thực tế cần chú ý:
+This is an **example demonstrating the source/value boundary**, not a recommendation to use an engine instead of Java addition. In real products, note:
 
-- **JSR-223 là API, không phải engine cụ thể.** JavaScript engine từng được cung cấp với một số bản JDK đã thay đổi/loại bỏ ở các phiên bản sau; không mặc định `getEngineByName("js")` luôn có. Kiểm tra provider/version thực tế.
-- Tính tương thích `int`, `Number`, xử lý overflow và phép toán của script phụ thuộc ngôn ngữ runtime. Với tiền tệ, thời gian hoặc quyền hạn, nên dùng code có kiểu và semantics đã kiểm chứng.
-- Việc dùng `Bindings` ngăn **hai giá trị trên** trở thành phần của source khi developer không nối chuỗi. Nó **không biến engine thành sandbox**.
-- Chỉ bind dữ liệu cần thiết. Nếu `variables.put("service", privilegedService)`, script có thể có khả năng gọi các method trên object đó tùy engine/host configuration.
-- Các `ScriptEngine` và đối tượng context **không mặc định thread-safe**. Kiểm tra hợp đồng của provider; không dùng chung mutable state hoặc binding của tenant A cho request của B.
+- **JSR-223 is an API, not a specific engine.** The JavaScript engine formerly bundled with some JDK versions changed/was removed in later versions; do not assume `getEngineByName("js")` is always present. Check the actual provider/version.
+- Compatibility of `int`, `Number`, overflow handling, and script operations depend on the runtime language. For currency, time, or permissions, use code with verified types and semantics.
+- Using `Bindings` prevents **those two values** from becoming part of the source when developers do not concatenate strings. It **does not turn the engine into a sandbox**.
+- Bind only necessary data. If `variables.put("service", privilegedService)`, the script may be able to invoke methods on that object depending on engine/host configuration.
+- `ScriptEngine` instances and context objects are **not thread-safe by default**. Check the provider's contract; do not share mutable state or tenant A's bindings with B's request.
 
-Nếu source script cũng đến từ client, `Bindings` không cứu được: engine vẫn đang được yêu cầu chạy **mã do client kiểm soát**.
+If the script source also comes from the client, `Bindings` cannot save it: the engine is still being asked to run **client-controlled code**.
 
-## 9. Groovy, expression engines và host-object exposure
+## 9. Groovy, expression engines, and host-object exposure
 
-Groovy có API như `GroovyShell.evaluate(String)`. Nếu truyền string được ghép từ request, đây là điểm sink code injection có độ rủi ro cao, vì Groovy là ngôn ngữ JVM mạnh, có thể truy cập nhiều API trong môi trường cho phép.
+Groovy has APIs such as `GroovyShell.evaluate(String)`. Passing a string concatenated from a request is a high-risk code injection sink, because Groovy is a powerful JVM language capable of accessing many APIs in a permissive environment.
 
-Minh họa một tình huống tương đối an toàn về **nguồn script**:
+Illustrating a relatively safe scenario regarding **script origin**:
 
 ```java
 import groovy.lang.Binding;
@@ -318,44 +318,44 @@ public final class FixedGroovyExpression {
 }
 ```
 
-Code trên chỉ có ý nghĩa giảng giải “script cố định + giá trị bind”. Nó **không phải sandbox cho script không tin cậy**. Một đoạn Groovy source không đáng tin trong cùng JVM có thể có quyền đáng kể nếu không có ranh giới bảo vệ được thiết kế chuyên biệt.
+The code above only teaches "fixed script + bound values." It is **not a sandbox for untrusted scripts**. An untrusted Groovy source inside the same JVM can hold substantial privileges without a purpose-built protection boundary.
 
-### Cẩn trọng với “expression” không phải ngôn ngữ vô hại
+### Beware "expressions" that are not harmless languages
 
-Các thư viện expression như **Spring Expression Language (SpEL)**, OGNL, MVEL hoặc những biểu thức có khả năng gọi method/constructor có thể vượt xa phép so sánh dữ liệu. Nếu ứng dụng nhận string kiểu `"price > 100"` rồi cho engine expression đánh giá với context nhiều object hoặc method, phải xem đó là **một chương trình có khả năng truy cập tài nguyên**, không phải “chỉ là filter”.
+Expression libraries such as **Spring Expression Language (SpEL)**, OGNL, MVEL, or expressions capable of calling methods/constructors can go far beyond data comparisons. If an application receives a string like `"price > 100"` and lets an expression engine evaluate it with a context full of objects or methods, treat it as **a program capable of accessing resources**, not "just a filter."
 
-Một số thư viện có evaluation context hạn chế hơn (ví dụ API dự định cho data binding đọc/ghi thuộc tính đơn giản), nhưng không nên mặc định mọi cấu hình là sandbox hoàn chỉnh. Cần kiểm tra version, loại expression được chấp nhận, property/method resolvers, type access, bean access và object được truyền vào.
+Some libraries offer more restricted evaluation contexts (e.g., APIs intended for simple property read/write data binding), but do not assume every configuration is a complete sandbox. Check the version, accepted expression types, property/method resolvers, type access, bean access, and objects passed in.
 
-Với hệ thống cần người dùng tự chọn filter, **structured filter DSL** với field/operator allowlist thường dễ đánh giá hơn một expression engine nhiều khả năng.
+For systems where users pick filters, a **structured filter DSL** with a field/operator allowlist is usually easier to assess than a feature-rich expression engine.
 
-## 10. JavaScript eval, Function và node:vm
+## 10. JavaScript eval, Function, and node:vm
 
-Trong JavaScript, các API như `eval(source)` hoặc `new Function(source)` có thể biến string thành mã thực thi. Nếu string đó được xây dựng từ dữ liệu không tin cậy, đây là bề mặt code injection.
+In JavaScript, APIs such as `eval(source)` or `new Function(source)` can turn strings into executable code. If that string is built from untrusted data, it is a code injection surface.
 
 ```javascript
-// KHÔNG AN TOÀN: input từ request được chèn vào source JavaScript.
+// UNSAFE: request input is inserted into JavaScript source.
 const source = "approved = (" + requestBody.condition + ");";
 eval(source);
 ```
 
-Một bản sửa không nên chỉ thay `eval` bằng `Function`:
+A fix must not merely swap `eval` for `Function`:
 
 ```javascript
-// VẪN KHÔNG AN TOÀN nếu requestBody.condition là source không tin cậy.
+// STILL UNSAFE if requestBody.condition is untrusted source.
 const expression = requestBody.condition;
 const fn = new Function("record", "return (" + expression + ")");
 const result = fn(record);
 ```
 
-Đổi API biên dịch không thay bản chất **chạy mã do người dùng cung cấp**.
+Changing the compilation API does not change the essence of **running user-supplied code**.
 
-Nếu ứng dụng chỉ cần điều kiện lọc, dùng `filterType` từ enum và xử lý bằng code cố định:
+If the application only needs filter conditions, use a `filterType` from an enum and process with fixed code:
 
 ```javascript
 const ALLOWED = new Set(["isPaid", "isLarge"]);
 
 function matchesRule(ruleType, record) {
-  if (!ALLOWED.has(ruleType)) throw new Error("Rule không được phép");
+  if (!ALLOWED.has(ruleType)) throw new Error("Rule not allowed");
 
   if (ruleType === "isPaid") {
     return record.status === "paid";
@@ -365,218 +365,218 @@ function matchesRule(ruleType, record) {
 }
 ```
 
-**Lưu ý cho Node.js:** module `node:vm` có thể tạo context để chạy JavaScript, nhưng tài liệu Node không coi nó là cơ chế bảo mật để chạy **mã không tin cậy**. Không sử dụng `vm.runInNewContext` rồi giả định đã cô lập filesystem, network hoặc ngăn thoát sandbox. Chạy untrusted user scripts cần kiến trúc thực thi riêng được harden, với kiểm chứng ranh giới runtime và OS phù hợp.
+**Note for Node.js:** the `node:vm` module can create contexts to run JavaScript, but Node documentation does not consider it a security mechanism for running **untrusted code**. Do not use `vm.runInNewContext` and assume filesystem, network, or sandbox escapes are isolated. Running untrusted user scripts requires a separate hardened execution architecture, with appropriate runtime and OS boundary verification.
 
-Đối với JavaScript chạy trong trình duyệt, CSP và các cơ chế bảo vệ web có vai trò riêng; việc tránh `eval` cũng giảm bề mặt DOM-based XSS. Nhưng bài học này tập trung vào **script engine được backend hoặc ứng dụng nhúng gọi**.
+For browser-side JavaScript, CSP and web defenses have their own roles; avoiding `eval` also reduces the surface for DOM-based XSS. However, this lesson focuses on **script engines invoked by a backend or embedded application**.
 
-## 11. Python eval/exec: __builtins__ rỗng không phải sandbox
+## 11. Python eval/exec: empty __builtins__ is not a sandbox
 
-Một cách sửa thường thấy:
+A commonly seen fix:
 
 ```python
-# KHÔNG ĐƯỢC COI LÀ SANDBOX cho biểu thức attacker-controlled.
+# DO NOT TREAT AS A SANDBOX for attacker-controlled expressions.
 result = eval(untrusted_expression, {"__builtins__": {}}, {})
 ```
 
-Mặc dù việc loại một số built-in thay đổi tập tên có thể gọi trực tiếp, Python vẫn là một ngôn ngữ có mô hình object, introspection và nhiều khả năng gián tiếp. Không coi `{"__builtins__": {}}` là một ranh giới bảo mật cho **untrusted code**.
+Although removing some built-ins changes the set of directly callable names, Python remains a language with an object model, introspection, and many indirect capabilities. Do not treat `{"__builtins__": {}}` as a security boundary for **untrusted code**.
 
-Đối với use case chỉ tính số:
+For numeric-only use cases:
 
 ```python
 def add_score(base_score, adjustment):
     if type(base_score) is not int or not (0 <= base_score <= 100):
-        raise ValueError("base_score không hợp lệ")
+        raise ValueError("Invalid base_score")
     if type(adjustment) is not int or not (-20 <= adjustment <= 20):
-        raise ValueError("adjustment không hợp lệ")
+        raise ValueError("Invalid adjustment")
     return max(0, min(100, base_score + adjustment))
 ```
 
-Đối với rule phức tạp hơn, dùng JSON cấu trúc với schema như mục 6 hoặc parser/AST evaluator có allowlist kiểm soát từng node. **Đừng** chạy `eval` trên output của một parser “đã validate sơ bộ”: chỉ một đường cú pháp còn sót có thể khiến input thực thi vượt ý định.
+For more complex rules, use structured JSON with a schema as in section 6 or a parser/AST evaluator with an allowlist controlling each node. **Do not** run `eval` on the output of a "preliminarily validated" parser: a single remaining syntactic path can allow input to execute beyond intent.
 
-Khi Python code chạy bên trong process của service với quyền đọc filesystem hoặc dùng network, mọi cách cô lập thuần Python trong cùng interpreter đều cần đánh giá đặc biệt thận trọng. Với mã không tin cậy, ưu tiên **cách ly ở cấp process/OS**.
+When Python code runs inside a service process with filesystem read or network privileges, any pure-Python isolation within the same interpreter must be evaluated with extreme caution. For untrusted code, prefer **process/OS-level isolation**.
 
-## 12. Source từ cấu hình, database và job: second-order code injection
+## 12. Sources from config, database, and jobs: second-order code injection
 
-Không phải mọi source nguy hiểm đến trực tiếp từ request đang xử lý. Xem tình huống:
+Not every dangerous source arrives directly from the current request. Consider this scenario:
 
 ```text
-Ngày 1:
-  API nhận "formula" từ người dùng và lưu bằng parameterized SQL.
-  => Việc lưu an toàn khỏi SQL injection.
+Day 1:
+  API receives "formula" from a user and saves it with parameterized SQL.
+  => Storage is safe from SQL injection.
 
-Ngày 2:
-  Background worker đọc formula từ database.
-  Script engine nhận formula như source và chạy.
-  => Mã đã lưu giờ được thực thi với quyền worker.
+Day 2:
+  Background worker reads formula from the database.
+  Script engine takes formula as source and executes it.
+  => Stored code now executes with worker privileges.
 ```
 
-Đây là một dạng **second-order code injection**: dữ liệu được lưu thành công và chỉ gây nguy hiểm tại **lần sử dụng sau**, khi nó đi qua ranh giới data-to-code.
+This is a form of **second-order code injection**: data is stored successfully and only becomes dangerous upon **subsequent use**, when it crosses the data-to-code boundary.
 
-Các bề mặt tương tự:
+Similar surfaces:
 
-- Admin UI cho sửa “custom business rules”, rồi scheduler thực thi trong job có quyền rộng.
-- Tập tin cấu hình được import từ bên thứ ba chứa đoạn script hoặc expression.
-- Metadata template của tenant được sử dụng làm template source thay vì như dữ liệu.
-- Hệ thống tự động tạo “script đề xuất” và tự chạy mà không có phê duyệt.
-- Một artifact trong object storage được tải về và thực thi vì có nhãn “approved” do client tự gắn.
+- Admin UI allowing edits to "custom business rules," which a scheduler then executes in a broad-privilege job.
+- Configuration files imported from third parties containing script or expression snippets.
+- Tenant template metadata used as template source rather than data.
+- Systems automatically generating "suggested scripts" and auto-running them without approval.
+- An artifact in object storage downloaded and executed because it carries an "approved" label set by the client.
 
-**Tín hiệu cần audit:** input ban đầu được lưu như data, nhưng đường chạy job sau này có `eval(scriptText)` hoặc tương đương. SQL parameterization khi lưu dữ liệu **không** đảm bảo an toàn khi dữ liệu trở thành code.
+**Audit signal:** input is initially stored as data, yet a later job path has `eval(scriptText)` or equivalent. SQL parameterization when saving data **does not** guarantee safety when the data becomes code.
 
-Nếu sản phẩm cho phép lưu rules theo script, phải xác định chính sách **ai được tạo, sửa, phê duyệt, xuất bản và chạy** từng artifact. Nếu không có yêu cầu thực sự cho user-authored code, dùng DSL có cấu trúc sẽ loại bỏ phần lớn rủi ro này.
+If the product allows storing rules as scripts, define policies for **who may create, edit, approve, publish, and run** each artifact. If there is no genuine requirement for user-authored code, using a structured DSL eliminates most of this risk.
 
-## 13. Host access, object capabilities và quyền của script
+## 13. Host access, object capabilities, and script privileges
 
-Một script engine nhúng không chạy trong “chân không”. Nó có thể nhìn thấy:
+An embedded script engine does not run in a "vacuum." It may see:
 
-- Các biến đã bind;
-- Object, service, callback, filesystem handle hoặc logger mà ứng dụng truyền vào;
-- API chuẩn của ngôn ngữ và thư viện/extension đã nạp;
-- Quyền của process, biến môi trường, token, network socket, database connection;
-- State/caches của engine từ lần thực thi trước;
-- Các chức năng của nền tảng giúp truy cập class, module hoặc host APIs.
+- Bound variables;
+- Objects, services, callbacks, filesystem handles, or loggers passed in by the application;
+- Standard language APIs and loaded libraries/extensions;
+- Process privileges, environment variables, tokens, network sockets, database connections;
+- Engine state/caches from previous executions;
+- Platform features enabling access to classes, modules, or host APIs.
 
-Ví dụ một binding không nên có:
+Example of a binding that should not exist:
 
 ```java
-// RỦI RO nếu chạy script không tin cậy:
+// RISKY if running untrusted scripts:
 bindings.put("databaseConnection", connection);
 bindings.put("fileService", privilegedFileService);
 bindings.put("sessionToken", currentSessionToken);
 ```
 
-Ngay cả khi đoạn script chỉ dự định dùng `price`, việc expose một object đặc quyền có thể mở thêm đường gọi method không dự kiến. Một DTO chỉ chứa scalar hoặc bản sao dữ liệu hạn chế có thể giảm khả năng truy cập trực tiếp, nhưng **không đủ để sandbox mã không tin cậy** khi engine có quyền truy cập host APIs khác.
+Even if the script is only supposed to use `price`, exposing a privileged object can open unintended method-call paths. A DTO containing only scalars or a restricted data copy can reduce direct access, but is **insufficient to sandbox untrusted code** when the engine has access to other host APIs.
 
-### Những câu hỏi phải trả lời trước khi bật script engine
+### Questions to answer before enabling a script engine
 
-1. Script có thể gọi reflection hoặc import class/module tùy ý không?
-2. Có thể đọc environment, file, process arguments hoặc credential không?
-3. Có thể tạo thread/process hoặc mở network connection không?
-4. Có thể gọi phương thức có side effect trên object được bind không?
-5. Có thể nạp plugin, package hoặc module ngoài allowlist không?
-6. Có thể thay đổi global engine state và ảnh hưởng execution sau không?
-7. Có thể dùng vòng lặp, đệ quy, cấp phát nhiều bộ nhớ hoặc tạo output vô hạn không?
-8. Có thể lấy dữ liệu tenant A và đưa sang một network/file sink mà tenant B đọc được không?
+1. Can the script invoke reflection or import arbitrary classes/modules?
+2. Can it read the environment, files, process arguments, or credentials?
+3. Can it spawn threads/processes or open network connections?
+4. Can it call methods with side effects on bound objects?
+5. Can it load plugins, packages, or modules outside an allowlist?
+6. Can it mutate global engine state and affect subsequent executions?
+7. Can it use loops, recursion, allocate excessive memory, or produce unbounded output?
+8. Can it take tenant A's data and send it to a network/file sink readable by tenant B?
 
-Nếu câu trả lời chưa rõ, không được gọi đó là “sandbox an toàn” chỉ vì engine có một vài tùy chọn disable API. Phải **xác minh sản phẩm, version, các tính năng host access và ranh giới OS thực tế**.
+If answers are unclear, do not call it a "safe sandbox" merely because the engine has a few API-disabling options. You must **verify the product, version, host access features, and actual OS boundaries**.
 
-## 14. Khi thật sự cần user-authored scripts: cách ly kiến trúc
+## 14. When user-authored scripts are genuinely required: architectural isolation
 
-Một hệ thống xử lý bài tập lập trình hoặc automation marketplace đôi khi **phải** chạy source do người dùng cung cấp. Trong trường hợp này, không nên nhúng trực tiếp source vào JVM/Python/Node process của API có database credentials.
+A programming assignment grader or automation marketplace sometimes **must** run user-supplied source. In this case, do not embed the source directly into the API's JVM/Python/Node process holding database credentials.
 
-Thiết kế cơ bản:
+Basic design:
 
 ```mermaid
 flowchart LR
-    A["API: authenticate, authorize, validate quota"] --> B["Job queue: source + input tối thiểu"]
+    A["API: authenticate, authorize, validate quota"] --> B["Job queue: source + minimal input"]
     B --> C["Isolated worker / sandbox"]
-    C --> D["Runner ít quyền, không có app secrets"]
-    D --> E["Output bounded + status"]
-    E --> F["Validate output + audit + trả về đúng tenant"]
+    C --> D["Low-privilege runner, no app secrets"]
+    D --> E["Bounded output + status"]
+    E --> F["Validate output + audit + return to correct tenant"]
 ```
 
-**Các lớp cô lập cần xét theo threat model:**
+**Isolation layers to evaluate per threat model:**
 
-| Lớp | Ví dụ kiểm soát | Vì sao cần |
+| Layer | Control examples | Why it is needed |
 | --- | --- | --- |
-| Identity | User/UID riêng, không dùng tài khoản API privileged | Giảm quyền filesystem và process |
-| Process isolation | Worker riêng, không chạy script trong request process | Tách crash, state và tài nguyên |
-| Filesystem | Root/tmp riêng, mount read-only khi được, không mount secret | Hạn chế đọc/ghi file |
-| Network | Deny-by-default egress, allowlist dịch vụ thật cần | Ngăn truy cập hệ nội bộ/exfiltration |
-| Runtime/host API | Disable file/class/method access không cần, allowlist bindings | Giảm capabilities có sẵn trong engine |
-| Resource limits | CPU, wall-clock, RAM, process count, output bytes | Hạn chế DoS và fork/spawn vô hạn |
-| Dependencies | Runtime image/engine/plugin đã pin version, kiểm soát cập nhật | Giảm rủi ro từ package và extension |
-| Lifecycle | Workspace mới, xóa trạng thái sau job, không tái sử dụng secret | Giảm rò rỉ giữa các lần chạy |
-| Authorization | Job được ràng buộc principal/tenant/action, kiểm tra khi lấy output | Tránh đọc kết quả của người khác |
-| Monitoring | Event ID, engine version, outcome, reason code | Phục vụ điều tra mà không lộ bí mật |
+| Identity | Dedicated user/UID, not privileged API account | Reduces filesystem and process privileges |
+| Process isolation | Separate worker, do not run script in request process | Isolates crashes, state, and resources |
+| Filesystem | Separate root/tmp, read-only mounts where possible, no secret mounts | Restricts file reading/writing |
+| Network | Deny-by-default egress, allowlist genuinely needed services | Prevents internal access/exfiltration |
+| Runtime/host API | Disable unnecessary file/class/method access, allowlist bindings | Reduces capabilities available in the engine |
+| Resource limits | CPU, wall-clock, RAM, process count, output bytes | Limits DoS and infinite fork/spawn |
+| Dependencies | Pinned runtime image/engine/plugin versions, controlled updates | Reduces package and extension risk |
+| Lifecycle | Fresh workspace, wipe state after job, do not reuse secrets | Reduces cross-run leakage |
+| Authorization | Job bound to principal/tenant/action, verified when fetching output | Prevents reading others' results |
+| Monitoring | Event ID, engine version, outcome, reason code | Aids investigation without leaking secrets |
 
-Container **không tự động là sandbox hoàn chỉnh**. Cấu hình privilege, mount, namespace, seccomp/AppArmor/SELinux, device access, network và kernel ảnh hưởng đáng kể. Với tác vụ không tin cậy ở mức cao, có thể cân nhắc microVM hoặc lớp cô lập mạnh hơn; cần kiểm thử và vận hành như một sản phẩm bảo mật thực thụ.
+Containers **are not automatically complete sandboxes**. Privilege configuration, mounts, namespaces, seccomp/AppArmor/SELinux, device access, networking, and kernel significantly affect security. For high-risk untrusted workloads, consider microVMs or stronger isolation layers; they must be tested and operated as a true security boundary.
 
-### Vì sao timeout in-process không đủ?
+### Why in-process timeouts are insufficient
 
-Một lời gọi `future.cancel(true)` hay thread interrupt không bảo đảm mọi script engine ngừng ngay, đặc biệt khi mã có vòng lặp không kiểm tra interrupt hoặc đang gọi native/host APIs. Với mã không tin cậy, **worker process độc lập** cho phép terminate process và áp hạn mức OS. Ngay cả vậy, phải xử lý những subprocess do worker sinh, file còn sót, quota và network activity.
+Calling `future.cancel(true)` or interrupting a thread does not guarantee every script engine stops immediately, especially when code has loops that do not check interrupts or is calling native/host APIs. For untrusted code, an **independent worker process** allows terminating the process and applying OS limits. Even then, subprocesses spawned by the worker, leftover files, quotas, and network activity must be handled.
 
-Mọi đầu ra của worker cũng là **dữ liệu không tin cậy**. Không dùng output đó làm SQL text, shell command, HTML script hoặc code mới nếu không có lớp phòng vệ theo sink.
+All worker output is also **untrusted data**. Do not use that output as SQL text, shell commands, HTML scripts, or new code without sink-appropriate defenses.
 
-## 15. Authorization cho script và dữ liệu đầu vào
+## 15. Authorization for scripts and input data
 
-Dù source script đã được kiểm soát, người dùng có thể cố:
+Even when script source is controlled, users might attempt to:
 
-- Gọi một rule của tenant khác;
-- Sửa nội dung rule khi chỉ có quyền chạy;
-- Chạy phiên bản cũ đã bị thu hồi;
-- Cấp cho rule input chứa reference tới file/record không thuộc quyền;
-- Truy cập output hoặc log của job khác;
-- Dùng “manager” role trong một tenant như quyền admin toàn hệ thống.
+- Invoke another tenant's rule;
+- Edit rule content when only authorized to execute it;
+- Run an old revoked version;
+- Supply the rule with input referencing unauthorized files/records;
+- Access output or logs of another job;
+- Use a "manager" role in one tenant as system-wide admin privilege.
 
-Vì vậy cần phân biệt các quyền:
+Therefore, separate permissions:
 
-| Hành động | Quyền điển hình cần kiểm tra |
+| Action | Typical permission to check |
 | --- | --- |
-| Tạo draft rule | `rules.create` trong tenant |
-| Sửa rule | `rules.update` với ownership/workspace |
-| Phê duyệt/đưa vào production | `rules.publish` với policy kiểm duyệt |
-| Chạy rule | `rules.execute` trên phiên bản cụ thể |
-| Đọc input dữ liệu | Object-level read permission |
-| Nhận output/log | Quyền với job và tenant |
-| Cấp thêm capability cho rule | Quyền quản trị chuyên biệt, không tự động từ vai trò editor |
+| Create draft rule | `rules.create` within tenant |
+| Edit rule | `rules.update` with ownership/workspace |
+| Approve/promote to production | `rules.publish` with review policy |
+| Execute rule | `rules.execute` on specific version |
+| Read input data | Object-level read permission |
+| Retrieve output/logs | Permission on job and tenant |
+| Grant extra capability to rule | Dedicated admin privilege, not inherited from editor role |
 
-**Bindings có nguồn đáng tin hay không?** Một user có thể tự gửi `tenantId` hợp lệ nhưng không được quyền xem dữ liệu tenant đó. Truyền nó bằng `Bindings` ngăn code injection về cú pháp, **không** ngăn BOLA. Service phải kiểm tra quyền trên đối tượng và hành động trước khi đưa dữ liệu vào script.
+**Are bindings from a trusted source?** A user might submit a valid `tenantId` they are not allowed to view. Passing it via `Bindings` prevents syntactic code injection, **not** BOLA. The service must check object and action permissions before feeding data into the script.
 
-Một điểm dễ bỏ sót là **script registry integrity**: một record mang cờ `approved=true` do request tự ghi không thể coi là đã được duyệt. Cần workflow cấp quyền, history/version, audit và bảo vệ đường lưu/triển khai artifact.
+An easily overlooked point is **script registry integrity**: a record carrying `approved=true` written by a user request cannot be treated as approved. Authorization workflows, history/versioning, auditing, and storage/deployment protection for artifacts are required.
 
-## 16. Engine state, thread safety và rò rỉ giữa các tenant
+## 16. Engine state, thread safety, and cross-tenant leakage
 
-Không phải mọi engine đều có cùng mô hình state. Một số script engine giữ biến global, cache compiled script, classloader, module cache hoặc context riêng. Nếu ứng dụng dùng chung object engine giữa nhiều request, có thể phát sinh:
+Not every engine shares the same state model. Some script engines retain global variables, compiled script caches, classloaders, module caches, or separate contexts. Sharing an engine object across requests can cause:
 
-- Script A ghi giá trị vào global scope, script B đọc được trong lần chạy sau.
-- Bindings/context cho tenant A còn tồn tại khi request tenant B đến.
-- Compiled script hoặc rule cache key thiếu `tenantId`/`version` và dùng nhầm artifact.
-- Logger/callback hoặc credential của request trước chưa được gỡ khỏi context.
-- Lỗi/timeout khiến engine còn ở trạng thái không xác định nhưng vẫn được pool tái sử dụng.
+- Script A writes a value to global scope, and Script B reads it in a subsequent run.
+- Bindings/context for tenant A persist when tenant B's request arrives.
+- A compiled script or rule cache key omits `tenantId`/`version` and picks the wrong artifact.
+- Loggers/callbacks or credentials from a prior request are not cleared from context.
+- An error/timeout leaves the engine in an indeterminate state while remaining pooled for reuse.
 
-**Không mặc định `ScriptEngine` thread-safe.** Với JSR-223, engine provider có thể công bố đặc tính threading khác nhau; phải kiểm tra implementation. Với Groovy, JavaScript engine, Python interpreter nhúng hoặc rule engine khác, vòng đời context và cách quản lý thread có đặc tính riêng.
+**Do not assume `ScriptEngine` is thread-safe.** In JSR-223, engine providers may advertise different threading characteristics; verify the implementation. Groovy, JavaScript engines, embedded Python interpreters, and other rule engines each have distinct context lifecycles and thread-management semantics.
 
-Gợi ý vận hành:
+Operational recommendations:
 
-1. Script source được version theo nội dung và quyền, **không** chỉ theo một tên do client nhập.
-2. Dùng execution context và bindings riêng cho từng call; chỉ truyền dữ liệu tối thiểu.
-3. Nếu cache compiled script, key phải gắn với artifact version, runtime version và scope cần thiết.
-4. Không giữ secret/host object privileged trong global state lâu hơn cần.
-5. Worker chạy untrusted scripts phải reset/cách ly state giữa job và có cơ chế loại bỏ worker lỗi.
-6. Test xen kẽ tenant A/B nhiều lần, kể cả sau exception, timeout hoặc job bị hủy.
+1. Script source is versioned by content and permission, **not** solely by a client-supplied name.
+2. Use a dedicated execution context and bindings per call; pass only minimal data.
+3. If caching compiled scripts, keys must incorporate artifact version, runtime version, and required scope.
+4. Do not retain secrets/privileged host objects in global state longer than necessary.
+5. Workers running untrusted scripts must reset/isolate state between jobs and discard errored workers.
+6. Test interleaved tenant A/B requests repeatedly, including after exceptions, timeouts, or canceled jobs.
 
-Tách context giảm rò rỉ vô ý, nhưng **không thay sandbox OS** khi source không tin cậy.
+Separating contexts reduces accidental leaks, but **does not replace an OS sandbox** when source is untrusted.
 
-## 17. Input validation, output encoding và các loại injection khác
+## 17. Input validation, output encoding, and other injection types
 
-**Validation** và **code/data separation** là hai lớp khác nhau:
+**Validation** and **code/data separation** are two distinct layers:
 
-- Kiểm tra kiểu, enum, độ dài và phạm vi giúp API từ chối dữ liệu sai hợp đồng và hạn chế tiêu thụ tài nguyên.
-- Giữ script source cố định/bind biến giúp giá trị không bị diễn giải thành mã.
-- Authorization quyết định ai được chạy, truy cập input và nhận output.
-- Resource isolation giảm hậu quả nếu script độc hại thực sự được chạy.
-- Output encoding bảo vệ sink tiếp theo khi kết quả hiển thị thành HTML, JSON hoặc log.
+- Checking types, enums, lengths, and ranges helps the API reject off-contract data and curb resource consumption.
+- Keeping script source fixed / binding variables keeps values from being interpreted as code.
+- Authorization decides who may execute, access input, and receive output.
+- Resource isolation reduces consequences if a malicious script actually executes.
+- Output encoding protects downstream sinks when results are rendered as HTML, JSON, or logs.
 
-Ví dụ script trả về string có dấu `<` hoặc dấu nháy. Nếu ứng dụng chèn trực tiếp vào `innerHTML` thì có thể tạo **XSS**, dù bản thân script engine không bị injection. Nếu kết quả script được nối thành SQL hay shell command, lại phát sinh SQL/OS injection. Dữ liệu **không trở thành tin cậy chỉ vì nó xuất phát từ script đã chạy**.
+For instance, a script returns a string containing `<` or quotes. Inserting it directly into `innerHTML` can create **XSS**, even though the script engine itself had no injection. Concatenating script results into SQL or a shell command causes SQL/OS injection. Data **does not become trusted merely because it came from an executed script**.
 
-### So sánh các injection theo nơi diễn giải dữ liệu
+### Comparing injections by where data is interpreted
 
-| Sink | Input bị biến thành gì? | Biện pháp trọng tâm |
+| Sink | What does input become? | Primary mitigation |
 | --- | --- | --- |
-| SQL/HQL | Mệnh đề truy vấn | Prepared statements, parameter binding, identifier allowlist |
-| NoSQL/CQL | Cú pháp truy vấn hoặc operator | Typed binding, cấu trúc query do server định nghĩa |
-| Shell/CLI | Lệnh shell hoặc option | Không shell, argv, option/path validation |
-| LDAP | Search filter/DN | Filter/RDN builder và escaping theo ngữ cảnh |
-| XPath/XQuery | Predicate/đường dẫn/bản mã truy vấn | Variable binding, expression allowlist |
-| Template | Template source hoặc biểu thức | Không nhận template tự do, data binding, hạn chế engine |
-| Script engine | Source code/biểu thức thực thi | Không eval data, code cố định + bindings, DSL/AST, sandbox khi thực sự chạy mã |
-| HTML/DOM | Markup/script được browser diễn giải | Output encoding, DOM APIs an toàn |
+| SQL/HQL | Query clauses | Prepared statements, parameter binding, identifier allowlist |
+| NoSQL/CQL | Query syntax or operators | Typed binding, server-defined query structure |
+| Shell/CLI | Shell command or options | Avoid shell, argv, option/path validation |
+| LDAP | Search filter/DN | Filter/RDN builders and context-aware escaping |
+| XPath/XQuery | Predicates/paths/query expressions | Variable binding, expression allowlist |
+| Template | Template source or expressions | Do not accept free-form templates, data binding, engine restrictions |
+| Script engine | Executable source code/expressions | Do not eval data, fixed code + bindings, DSL/AST, sandbox when truly running code |
+| HTML/DOM | Browser-interpreted markup/script | Output encoding, safe DOM APIs |
 
-**Không có một hàm `sanitize(input)` dùng chung cho mọi sink.** Biện pháp phải phù hợp ngôn ngữ và quyền của nơi dữ liệu được sử dụng.
+**There is no single universal `sanitize(input)` function for every sink.** Measures must fit the language and privileges of where data is used.
 
-## 18. Nhật ký và quan sát: tránh biến log thành nguồn rò rỉ
+## 18. Logging and observability: avoid turning logs into a leak source
 
-Hệ thống thực thi rule có thể cần audit event để điều tra:
+Rule-execution systems may need audit events for investigation:
 
 ```json
 {
@@ -590,96 +590,96 @@ Hệ thống thực thi rule có thể cần audit event để điều tra:
 }
 ```
 
-Các trường này phải do service xác định hoặc xác minh; không lấy `tenantId` hay `outcome` từ client làm sự thật.
+These fields must be determined or verified by the service; never take `tenantId` or `outcome` from the client as truth.
 
-**Không log toàn bộ** script source, host object, bindings, password, access token, database connection string hoặc raw exception có chứa bí mật. Nếu lưu source để audit hoặc tái tạo, phải xác định phân quyền đọc, lưu trữ mã hóa, retention và xử lý dữ liệu nhạy cảm. Có thể ghi content hash, version, engine version và dấu thời gian thay vì in nguyên source vào log thông thường.
+**Do not log entire** script sources, host objects, bindings, passwords, access tokens, database connection strings, or raw exceptions containing secrets. If storing source for audit or reproduction, define read access control, encrypted storage, retention, and sensitive data handling. Log content hashes, versions, engine versions, and timestamps rather than printing raw source into ordinary logs.
 
-Đối với thất bại do syntax error hoặc runtime exception:
+For failures due to syntax errors or runtime exceptions:
 
-- Trả lỗi có mã ổn định cho client; không công khai đường dẫn nội bộ, classpath, endpoint admin hoặc stack trace.
-- Ghi kết quả kiểm tra và lý do ở kênh nội bộ, đã lọc dữ liệu nhạy cảm.
-- Theo dõi số lần thử gửi source trái phép, quyền bị từ chối, timeout và worker bị kill.
-- Tách **script không hợp lệ** với **không đủ quyền** và **engine không khả dụng** trong vận hành nội bộ.
-- Không retry vô hạn một script có side effects hoặc thay đổi trạng thái; xác định idempotency và transaction boundaries.
+- Return errors with stable codes to the client; do not expose internal paths, classpaths, admin endpoints, or stack traces.
+- Record inspection results and reasons in internal channels with sensitive data redacted.
+- Monitor attempts to submit unauthorized sources, denied permissions, timeouts, and killed workers.
+- Separate **invalid script** from **insufficient permissions** and **engine unavailable** in internal operations.
+- Do not infinitely retry a script that has side effects or mutates state; define idempotency and transaction boundaries.
 
-Nếu một rule đã thay đổi dữ liệu rồi fail, job retry có thể thực thi tác động phụ hai lần. Phòng chống injection không thay kiểm soát transaction, idempotency hay tính nhất quán nghiệp vụ.
+If a rule mutates data and then fails, a job retry may execute the side effect twice. Injection prevention does not replace transaction control, idempotency, or business consistency.
 
-## 19. Checklist audit đường thực thi script engine
+## 19. Script engine execution path audit checklist
 
-Trong code review, nên trả lời các câu hỏi:
+During code review, answer these questions:
 
-1. **Nguồn của script source là gì?** Hằng trong code, artifact đã phê duyệt hay dữ liệu từ user/tenant?
-2. **Có code path nào ghép string thành source không?** `eval(f"...")`, `exec("..." + value)`, `GroovyShell.evaluate(userText)`, `ScriptEngine.eval(scriptFromDb)`?
-3. **Khi source cố định, input được truyền như data thế nào?** Bindings, arguments, DTO, hay thay thế chuỗi thủ công?
-4. **Có thể loại bỏ engine không?** Dùng domain API, rule configuration, enum, filter DSL thay thế?
-5. **Nếu dùng DSL, grammar/AST có giới hạn thật không?** Có cấm import, method call, reflection, property path, loop và chức năng ngoài policy không?
-6. **Input được kiểm tra kiểu, kích thước, độ sâu và hạn mức chưa?** Có rủi ro CPU/RAM DoS không?
-7. **Ai được cấp quyền với script/rule?** Tạo, sửa, duyệt, chạy và thu hồi có tách quyền không?
-8. **Engine có host access gì?** Có thấy DB connection, file service, network, environment, secret không?
-9. **Có chạy code không tin cậy trong API process không?** Nếu có, phải xem lại thiết kế cách ly.
-10. **Sandbox có kiểm soát OS thật không?** Identity, filesystem mount, network, CPU/RAM/process count, timeout và cleanup?
-11. **Context có được tái sử dụng giữa tenant không?** Cache key, binding/global state và thread-safety được kiểm tra chưa?
-12. **Second-order sources** như database/config/queue có bị thực thi ngoài dự kiến không?
-13. **Output script đi đâu?** HTML/DOM, SQL, shell, file path hoặc log có cần biện pháp riêng không?
-14. **Log có lộ source/bindings/secret không?** Error response có tiết lộ cấu hình/stack trace không?
-15. **Test có xác minh hành vi cuối cùng không?** Không chỉ kiểm tra “engine báo syntax error”.
+1. **What is the origin of the script source?** In-code constant, approved artifact, or user/tenant data?
+2. **Are there code paths concatenating strings into source?** `eval(f"...")`, `exec("..." + value)`, `GroovyShell.evaluate(userText)`, `ScriptEngine.eval(scriptFromDb)`?
+3. **When source is fixed, how is input passed as data?** Bindings, arguments, DTOs, or manual string substitution?
+4. **Can the engine be eliminated?** Replaced with domain APIs, rule configurations, enums, or a filter DSL?
+5. **If using a DSL, is the grammar/AST genuinely restricted?** Are imports, method calls, reflection, property paths, loops, and out-of-policy features blocked?
+6. **Is input validated for type, size, depth, and quotas?** Are there CPU/RAM DoS risks?
+7. **Who holds permissions over scripts/rules?** Are create, edit, approve, execute, and revoke permissions separated?
+8. **What host access does the engine have?** Can it see DB connections, file services, network, environment, or secrets?
+9. **Does untrusted code run in the API process?** If so, redesign isolation.
+10. **Does the sandbox enforce real OS controls?** Identity, filesystem mounts, network, CPU/RAM/process counts, timeouts, and cleanup?
+11. **Are contexts reused across tenants?** Have cache keys, binding/global state, and thread-safety been checked?
+12. **Can second-order sources** such as databases/configs/queues be executed unexpectedly?
+13. **Where does script output go?** Do HTML/DOM, SQL, shells, file paths, or logs require separate defenses?
+14. **Do logs leak sources/bindings/secrets?** Do error responses expose config/stack traces?
+15. **Do tests verify final behavior?** Not merely checking "engine throws syntax error."
 
-Một số API có tên rất trung tính, ví dụ `executeFormula()` hoặc `evaluateExpression()`. Cần kiểm tra implementation: chúng có thể chỉ dùng số học an toàn, hoặc có thể là lớp bọc của một engine có quyền thực thi rộng. **Đánh giá theo sink thực tế, không theo tên hàm.**
+Some APIs have very neutral names, such as `executeFormula()` or `evaluateExpression()`. Check the implementation: they might use safe arithmetic, or wrap an engine with broad execution privileges. **Assess by actual sink, not by function name.**
 
-## 20. Ma trận kiểm thử cho script engine input
+## 20. Test matrix for script engine input
 
-Thử nghiệm phải diễn ra trong môi trường **được phép**, không chạy mã không tin cậy lên database production hoặc worker có secret thật. Với mã thực thi do người dùng cung cấp, dùng sandbox thử nghiệm và dữ liệu giả.
+Testing must occur in an **authorized environment**, without running untrusted code against production databases or workers with real secrets. For user-supplied executable code, use test sandboxes and dummy data.
 
-| Tình huống | Đầu vào hoặc điều kiện | Kỳ vọng |
+| Scenario | Input or condition | Expected |
 | --- | --- | --- |
-| Input hợp lệ | `adjustment=5` | Tính đúng theo rule |
-| Sai kiểu | Object/list/null thay integer | Validation từ chối, không eval source |
-| String giống code | Input chứa dấu ngoặc, nháy, toán tử, chữ khóa | Không thay script source, bị từ chối hoặc xử lý như data |
-| Chuỗi rất dài | Hàng trăm KB hoặc hơn | Từ chối theo kích thước trước parser |
-| Rule type lạ | `kind="runCode"` | Từ chối ngoài allowlist |
-| Field lạ trong JSON | Thêm `__proto__` hoặc trường không định nghĩa | Schema từ chối/không tác động tới evaluator |
-| Operator lạ | `op="call"`, field nhạy cảm | AST/DSL từ chối |
-| DSL lồng sâu | Hàng nghìn condition nested | Bị giới hạn depth/node count |
-| Số quá lớn | Integer cực dài, lũy thừa/overflow | Bị giới hạn theo kiểu và nghiệp vụ |
-| Source thay đổi | Cố sửa script artifact chưa có quyền | Không thể xuất bản/chạy bản chưa duyệt |
-| Script đã lưu | Job đọc formula từ database | Không tự eval data tự do; dùng DSL/verified artifact |
-| Binding object đặc quyền | Cố truyền service/database handle | Không có capability ngoài allowlist |
-| Tenant chéo | User A gọi rule/data của B | Từ chối tại authorization |
-| Rule hết hiệu lực | Job tham chiếu version đã thu hồi | Không thực thi |
-| Engine cache | Request A/B xen kẽ | Không giữ biến/context của request trước |
-| Runtime exception | Script trusted lỗi | Không lộ secret/stack trace ngoài phạm vi |
-| Timeout | Mã thử nghiệm vòng lặp lâu trong sandbox | Worker bị giới hạn/terminate, không treo API |
-| Bộ nhớ lớn | Rule/task vượt quota | Bị worker sandbox chặn; cleanup đúng |
-| Network | Script thử dùng network ngoài danh sách | Bị policy chặn |
-| Filesystem | Script thử đọc path ngoài vùng sandbox | Không được cấp quyền |
-| Log | Binding chứa fake secret | Fake secret không xuất hiện trong log/response |
-| Output đến web | Rule trả text chứa markup | Render bằng output encoding/DOM text |
-| Retry | Job thất bại sau tác động phụ | Không nhân đôi mutation trái contract |
+| Valid input | `adjustment=5` | Computes accurately per rule |
+| Type mismatch | Object/list/null instead of integer | Validation rejects, no source eval |
+| Code-like string | Input contains parentheses, quotes, operators, keywords | Does not alter script source, rejected or handled as data |
+| Very long string | Hundreds of KB or more | Rejected by size before parser |
+| Unknown rule type | `kind="runCode"` | Rejected outside allowlist |
+| Extra JSON field | Added `__proto__` or undefined field | Schema rejects / does not affect evaluator |
+| Unknown operator | `op="call"`, sensitive field | AST/DSL rejects |
+| Deeply nested DSL | Thousands of nested conditions | Bounded by depth/node count |
+| Huge number | Very long integer, exponentiation/overflow | Bounded by type and business rules |
+| Modified source | Attempt to edit script artifact without permission | Cannot publish/run unapproved version |
+| Stored script | Job reads formula from database | Does not eval free-form data; uses DSL/verified artifact |
+| Privileged binding object | Attempt to pass service/database handle | No capabilities outside allowlist |
+| Cross-tenant | User A invokes B's rule/data | Denied at authorization |
+| Revoked rule | Job references revoked version | Does not execute |
+| Engine cache | Interleaved A/B requests | Does not retain variables/context from prior request |
+| Runtime exception | Trusted script errors | Does not leak secrets/out-of-scope stack traces |
+| Timeout | Test code loops long in sandbox | Worker limited/terminated, API does not hang |
+| Large memory | Rule/task exceeds quota | Blocked by worker sandbox; proper cleanup |
+| Network | Script attempts non-allowlisted network use | Blocked by policy |
+| Filesystem | Script attempts to read outside sandbox area | Not granted permission |
+| Logs | Binding holds fake secret | Fake secret does not appear in logs/responses |
+| Output to web | Rule returns text containing markup | Rendered via output encoding/DOM text |
+| Retry | Job fails after side effect | Does not duplicate off-contract mutations |
 
-### Unit test ranh giới source/bindings
+### Unit testing the source/bindings boundary
 
-Ở đường chạy **script tin cậy**, có thể test với một fake/spying engine thay cho engine thực, rồi xác minh:
+On the **trusted script** path, you can test with a fake/spying engine instead of the real engine, then verify:
 
 ```text
-Expected source (hằng bất biến):
+Expected source (invariant constant):
   baseScore + adjustment
 
 Input:
-  adjustment = một string chứa ký tự giống code
+  adjustment = a string containing code-like characters
 
 Expected:
-  validation từ chối string sai kiểu trước engine
-  hoặc (nếu tính năng thực sự nhận string) engine chỉ nhận nó như bound value
+  validation rejects mistyped string before engine
+  or (if feature truly accepts strings) engine receives it only as a bound value
 
 Not allowed:
   source = "baseScore + (" + requestText + ")"
 ```
 
-Một integration test cần xác minh kết quả thực, quyền truy cập, state và secret exposure. Test chỉ cho thấy một payload tạo `SyntaxError` **không** chứng minh đã chống mọi code injection; input khác có thể vẫn được engine thực thi.
+An integration test must verify actual outcomes, access permissions, state, and secret exposure. A test only showing that one payload causes `SyntaxError` **does not** prove all code injection is prevented; another input might still be executed by the engine.
 
-## 21. Tình huống thực hành: rule engine tính phí trong ứng dụng nhiều tenant
+## 21. Practical scenario: fee-calculation rule engine in a multi-tenant app
 
-Một dịch vụ SaaS cho phép mỗi tổ chức cấu hình chi phí xử lý. Client gửi:
+A SaaS service lets each organization configure processing fees. The client sends:
 
 ```json
 {
@@ -689,10 +689,10 @@ Một dịch vụ SaaS cho phép mỗi tổ chức cấu hình chi phí xử lý
 }
 ```
 
-Code hiện tại:
+Current code:
 
 ```python
-# KHÔNG AN TOÀN — minh họa nhiều ranh giới sai.
+# UNSAFE — illustrates multiple broken boundaries.
 tenant = request_json["tenantId"]
 formula = request_json["formula"]
 invoice = database.find_invoice(request_json["recordId"])
@@ -702,38 +702,37 @@ result = eval(formula, context)
 database.update_invoice(invoice.id, int(result))
 ```
 
-Worker dùng tài khoản database có quyền với mọi tenant và chạy trong cùng process với API, có credential đi kèm.
+The worker uses a database account with permissions across all tenants and runs in the same process as the API, with accompanying credentials.
 
-**Câu hỏi:** Đâu là code injection, đâu là lỗi quyền? Thiết kế lại thế nào để hỗ trợ chiết khấu hợp lệ mà không phải chạy Python code do client gửi?
+**Question:** What is code injection, and what is an authorization flaw? How should this be redesigned to support valid discounts without running client-supplied Python code?
 
-**Gợi ý lời giải:**
+**Solution guidance:**
 
-1. **Code injection:** `formula` lấy trực tiếp từ request rồi truyền vào `eval()` như Python source. Dictionary `context` không làm source trở thành data.
-2. **BOLA/authorization:** `tenantId` và `recordId` do client gửi chưa chứng minh có quyền trên invoice. Cần principal đã xác thực, membership và quyền `invoice.update` đối với đối tượng.
-3. **Tác động quyền rộng:** worker dùng credentials có thể sửa nhiều tenant; nếu script có tác dụng ngoài ý muốn, blast radius lớn. Cần giới hạn DB role và tác vụ ở tenant đã phân quyền.
-4. **Thay script bằng rule dữ liệu:** nhận `kind="percentage"` và `basisPoints` với schema, ngưỡng, làm tròn rõ ràng; không có trường `formula` tự do.
-5. **Thực thi domain API:** server tính kết quả bằng số nguyên/decimal an toàn; giới hạn mức chiết khấu, kiểm tra trạng thái invoice, thay đổi trong transaction và ghi audit.
-6. **Tách quyền cấu hình rule:** người quản lý tenant có thể tạo draft, nhưng quyền publish/run rule phải theo chính sách; record khác tenant không bao giờ được cập nhật chỉ vì rule hợp lệ.
-7. **Không truyền host objects đặc quyền cho expression engine:** nếu vẫn dùng script cố định, chỉ bind dữ liệu tối thiểu và không dùng in-process runtime cho user-authored code.
-8. **Test:** tenant A không sửa invoice B; công thức trông giống code bị từ chối như input ngoài schema; rule quá lớn bị từ chối; không có source từ request đi tới `eval`; không lộ secret; update transaction/affected rows đúng.
+1. **Code injection:** `formula` is taken directly from the request and passed to `eval()` as Python source. The `context` dictionary does not turn source into data.
+2. **BOLA/authorization:** client-supplied `tenantId` and `recordId` do not prove permission over the invoice. Requires an authenticated principal, membership, and `invoice.update` permission on the object.
+3. **Broad-privilege impact:** the worker holds credentials that can modify multiple tenants; if a script causes unintended effects, the blast radius is large. Scope DB roles and tasks to the authorized tenant.
+4. **Replace script with data rule:** accept `kind="percentage"` and `basisPoints` with clear schema, bounds, and rounding; no free-form `formula` field.
+5. **Execute domain API:** server computes results using safe integers/decimals; enforces discount caps, checks invoice status, updates inside a transaction, and audits.
+6. **Separate rule-configuration permissions:** tenant managers can create drafts, while publish/run rights follow policy; records from another tenant must never be updated just because a rule is valid.
+7. **Do not pass privileged host objects to an expression engine:** if a fixed script is still used, bind only minimal data and do not use an in-process runtime for user-authored code.
+8. **Tests:** tenant A cannot modify B's invoice; code-like formulas are rejected as off-schema input; oversized rules are rejected; no source from requests reaches `eval`; no secrets leak; transaction updates/affected rows are accurate.
 
-Phác thảo luồng sửa:
+Fixed flow outline:
 
 ```text
 HTTP { tenantId, recordId, rule: { kind, basisPoints, cap } }
   -> parse / schema validation
   -> authenticate principal
-  -> authorize invoice.update trong tenant
-  -> load invoice đúng owner/tenant
-  -> validate rule fields và quyền áp dụng
-  -> evaluate bằng domain function cố định (không eval/exec)
-  -> transaction: update có scope, ghi audit
-  -> trả DTO chứa trường được phép
+  -> authorize invoice.update within tenant
+  -> load invoice matching owner/tenant
+  -> validate rule fields and application permissions
+  -> evaluate via fixed domain function (no eval/exec)
+  -> transaction: scoped update, write audit
+  -> return DTO containing permitted fields
 ```
 
-Nếu nhu cầu về sau thực sự yêu cầu **user-authored scripts**, đó phải là một chức năng riêng với cơ chế cấp phép và **isolated execution service** đáp ứng threat model, không nên “mở rộng” endpoint tính giá hiện tại bằng việc nhận Python source từ JSON.
+If future needs genuinely require **user-authored scripts**, that must be a separate feature with an authorization workflow and an **isolated execution service** meeting the threat model, rather than "extending" the current pricing endpoint by accepting Python source from JSON.
 
-## Ghi nhớ
+## Takeaways
 
-**Script engine input là ranh giới giữa dữ liệu và chương trình có thể được thực thi.** Khi mã do ứng dụng quản lý, hãy giữ **script source cố định** và đưa giá trị qua binding/argument API thay vì nối chuỗi; tốt hơn nữa, dùng **hàm nghiệp vụ, enum, rule cấu trúc, DSL/AST allowlist** để không phải eval. Nếu thật sự cần chạy mã do người dùng viết, hãy coi đó là **untrusted-code execution**: cần workflow phân quyền, worker cách ly, quyền host/OS tối thiểu, không có credential ứng dụng, giới hạn CPU/RAM/network/file và giám sát. `Bindings`, `eval` với built-ins rỗng, expression context hạn chế hoặc một VM cùng process **không tự trở thành sandbox bảo mật**. Kiểm thử cả code injection, second-order sources, tenant authorization, rò rỉ context và output sang các sink khác, để dữ liệu không bao giờ vô tình được trao quyền điều khiển chương trình.
-
+**Script engine input is the boundary between data and executable programs.** When code is managed by the application, keep **script source fixed** and pass values via binding/argument APIs rather than string concatenation; better yet, use **business functions, enums, structured rules, or DSL/AST allowlists** to avoid `eval`. If running user-written code is truly required, treat it as **untrusted-code execution**: requiring an authorization workflow, isolated workers, minimal host/OS privileges, zero application credentials, CPU/RAM/network/file limits, and monitoring. `Bindings`, `eval` with empty built-ins, restricted expression contexts, or an in-process VM **do not automatically become security sandboxes**. Test for code injection, second-order sources, tenant authorization, context leaks, and outputs flowing into other sinks, so data is never accidentally granted control over the program.

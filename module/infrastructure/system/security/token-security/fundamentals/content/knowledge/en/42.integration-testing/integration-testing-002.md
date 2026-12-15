@@ -1,27 +1,27 @@
-# WireMock discovery và JWKS
+# WireMock Discovery and JWKS
 
-## Mục tiêu
+## Objectives
 
-Trong OAuth 2.0/OIDC, resource server thường cần đọc metadata của identity provider (IdP) để tìm endpoint cung cấp khóa công khai, sau đó tải JSON Web Key Set (JWKS) nhằm xác minh chữ ký JWT. Nếu integration test gọi thẳng IdP thật, kết quả có thể phụ thuộc mạng, trạng thái môi trường, dữ liệu tài khoản và lịch xoay khóa.
+In OAuth 2.0/OIDC, a resource server often needs to read metadata from an identity provider (IdP) to locate the public key endpoint, then fetch the JSON Web Key Set (JWKS) to verify JWT signatures. If integration tests call a real IdP directly, results can depend on network connectivity, environment state, account data, and key rotation schedules.
 
-**WireMock** cho phép dựng một IdP giả qua HTTP trong phạm vi test. Ta kiểm soát được discovery metadata, JWKS, lỗi mạng và quá trình thay đổi khóa, trong khi vẫn dùng thư viện JWT thật để kiểm tra chữ ký.
+**WireMock** lets you spin up a fake IdP over HTTP within test scope. You control discovery metadata, JWKS, network faults, and key changes while still using a real JWT library to verify signatures.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt discovery metadata với JWKS và giải thích quan hệ giữa `issuer` và `jwks_uri`.
-- Dùng WireMock mô phỏng discovery endpoint và JWKS endpoint.
-- Tạo JWT bằng khóa riêng chỉ dùng trong test và xác minh bằng public key được WireMock cung cấp.
-- Kiểm thử issuer, audience, `kid`, chữ ký và các tình huống xoay khóa.
-- Mô phỏng metadata/JWKS sai định dạng, thiếu trường, timeout và lỗi HTTP.
-- Xác minh ứng dụng từ chối token khi không thể thiết lập chuỗi tin cậy.
+- Distinguish discovery metadata from JWKS and explain the relationship between `issuer` and `jwks_uri`.
+- Use WireMock to simulate the discovery endpoint and JWKS endpoint.
+- Generate JWTs with test-only private keys and verify them using public keys served by WireMock.
+- Test issuer, audience, `kid`, signature, and key rotation scenarios.
+- Simulate malformed or incomplete metadata/JWKS, timeouts, and HTTP errors.
+- Verify that the application rejects tokens when a trust chain cannot be established.
 
-## 1. Discovery và JWKS giải quyết hai việc khác nhau
+## 1. Discovery and JWKS Solve Two Separate Problems
 
-Giả sử API `orders-api` tin cậy issuer:
+Suppose the `orders-api` API trusts the issuer:
 
 `https://identity.example.test`
 
-Resource server cần biết public key nào dùng để xác minh JWT. Thay vì cấu hình thủ công từng khóa, ứng dụng có thể lấy metadata từ discovery endpoint. Metadata chỉ ra `jwks_uri`, tức URL chứa các khóa công khai.
+The resource server needs to know which public key to use to verify JWTs. Instead of manually configuring every key, the application can fetch metadata from the discovery endpoint. The metadata points to `jwks_uri`, the URL hosting the public keys.
 
 ~~~mermaid
 sequenceDiagram
@@ -34,30 +34,30 @@ sequenceDiagram
     META-->>API: issuer, jwks_uri, metadata
     API->>JWKS: GET jwks_uri
     JWKS-->>API: JSON Web Key Set
-    CLIENT->>API: Bearer JWT (header có kid)
-    API->>API: Chọn public key theo kid
-    API->>API: Verify signature và claims
-    API-->>CLIENT: Cho phép hoặc từ chối
+    CLIENT->>API: Bearer JWT (header has kid)
+    API->>API: Select public key by kid
+    API->>API: Verify signature and claims
+    API-->>CLIENT: Allow or reject
 ~~~
 
-Hai tài nguyên có vai trò riêng:
+The two resources have distinct roles:
 
-| Thành phần | Ví dụ | Mục đích |
+| Component | Example | Purpose |
 | --- | --- | --- |
-| Issuer | `https://identity.example.test` | Định danh nhà phát hành token |
-| Discovery metadata | `/.well-known/openid-configuration` | Công bố cấu hình của OpenID Provider |
-| `jwks_uri` | `/oauth2/jwks` | Địa chỉ lấy các public key |
-| JWKS | JSON chứa `keys[]` | Cung cấp public key, `kid`, thuật toán và metadata khóa |
-| JWT header | `{"alg":"RS256","kid":"signing-key-2026"}` | Gợi ý chọn khóa trong JWKS |
-| JWT claims | `iss`, `aud`, `sub`, `exp` | Thông tin issuer, bên nhận, chủ thể và thời hạn |
+| Issuer | `https://identity.example.test` | Identifies the token issuer |
+| Discovery metadata | `/.well-known/openid-configuration` | Publishes OpenID Provider configuration |
+| `jwks_uri` | `/oauth2/jwks` | Location to fetch public keys |
+| JWKS | JSON containing `keys[]` | Provides public keys, `kid`, algorithms, and key metadata |
+| JWT header | `{"alg":"RS256","kid":"signing-key-2026"}` | Hint for selecting a key in JWKS |
+| JWT claims | `iss`, `aud`, `sub`, `exp` | Issuer, intended recipient, subject, and expiration info |
 
-**Discovery không xác minh JWT.** Nó giúp ứng dụng tìm cấu hình và khóa. Sau đó thư viện JWT mới dùng khóa thích hợp để xác minh chữ ký; ứng dụng còn phải kiểm tra issuer, audience, thời gian và token profile.
+**Discovery does not verify JWTs.** It helps the application locate configuration and keys. Then the JWT library uses the appropriate key to verify the signature; the application must still check issuer, audience, timestamps, and token profile.
 
-**JWKS không chứa private key.** Authorization server giữ private key để ký token. Resource server nhận public key để xác minh. Không bao giờ đưa private key production vào discovery document hoặc JWKS.
+**JWKS does not contain private keys.** The authorization server holds the private key to sign tokens. The resource server receives public keys to verify them. Never put production private keys in a discovery document or JWKS.
 
-### Ví dụ discovery metadata
+### Discovery Metadata Example
 
-Với issuer gốc `https://identity.example.test`, metadata có thể trông như sau:
+With the root issuer `https://identity.example.test`, metadata might look like this:
 
 ~~~json
 {
@@ -69,13 +69,13 @@ Với issuer gốc `https://identity.example.test`, metadata có thể trông nh
 }
 ~~~
 
-Resource server thường cần `issuer` và `jwks_uri` để xác minh JWT. Các trường khác phục vụ những luồng OAuth/OIDC tương ứng; API không cần gọi authorization endpoint hay token endpoint chỉ để kiểm tra chữ ký access token.
+A resource server typically needs `issuer` and `jwks_uri` to verify JWTs. Other fields serve their respective OAuth/OIDC flows; an API does not need to call the authorization endpoint or token endpoint merely to check an access token signature.
 
-Đường dẫn discovery phụ thuộc loại metadata và issuer. Với issuer không có path, OpenID Connect Discovery thường dùng `/.well-known/openid-configuration` tại host. Khi issuer có path, quy tắc tạo URL có khác biệt giữa các chuẩn discovery; hãy để thư viện theo chuẩn tạo URL hoặc cấu hình URL chính xác theo tài liệu IdP. Trong test, stub đúng URL mà thư viện thực sự gọi, không tự giả định mọi issuer đều có cùng quy tắc nối chuỗi.
+The discovery path depends on the metadata type and issuer. For an issuer without a path, OpenID Connect Discovery typically uses `/.well-known/openid-configuration` at the host. When an issuer includes a path, URL construction rules differ across discovery standards; let a standards-compliant library construct the URL or configure the exact URL per the IdP documentation. In tests, stub the exact URL the library actually calls rather than assuming all issuers share the same string concatenation rule.
 
-## 2. JWKS và `kid`
+## 2. JWKS and `kid`
 
-Một JWKS chứa mảng `keys`. Ví dụ RSA public key:
+A JWKS contains a `keys` array. Example RSA public key:
 
 ~~~json
 {
@@ -92,33 +92,33 @@ Một JWKS chứa mảng `keys`. Ví dụ RSA public key:
 }
 ~~~
 
-Các trường thường gặp:
+Common fields:
 
-- `kty`: loại khóa, ví dụ `RSA` hoặc `EC`.
-- `use`: mục đích của khóa, thường là `sig` cho ký/xác minh.
-- `kid`: định danh khóa. JWT header thường mang `kid` để resource server tìm khóa tương ứng.
-- `alg`: thuật toán gắn với khóa nếu được công bố.
-- `n`, `e`: thành phần public key RSA ở dạng Base64URL.
-- Với EC, các trường khóa có cấu trúc khác, ví dụ `crv`, `x`, `y`.
+- `kty`: key type, such as `RSA` or `EC`.
+- `use`: key purpose, typically `sig` for signing/verification.
+- `kid`: key identifier. The JWT header usually carries `kid` so the resource server can locate the corresponding key.
+- `alg`: algorithm associated with the key if published.
+- `n`, `e`: RSA public key components in Base64URL form.
+- For EC, key fields have a different structure, such as `crv`, `x`, `y`.
 
-`kid` là chỉ dẫn chọn khóa, **không phải bằng chứng tin cậy**. Server phải lấy khóa từ JWKS của issuer đã được cấu hình tin cậy và xác minh chữ ký. Không tải URL do JWT tự khai báo trong `jku` hoặc `x5u` nếu ứng dụng không có một chính sách tin cậy rõ ràng cho các header đó.
+`kid` is a key selection hint, **not proof of trust**. The server must fetch keys from the JWKS of a configured trusted issuer and verify the signature. Do not fetch URLs self-declared by a JWT in `jku` or `x5u` unless the application has an explicit trust policy for those headers.
 
-Một JWKS có thể công bố nhiều khóa trong giai đoạn xoay khóa: khóa cũ để xác minh token còn hiệu lực, khóa mới để xác minh token vừa phát hành. Không giả định JWKS luôn chỉ có một phần tử.
+A JWKS can publish multiple keys during a key rotation window: the old key to verify still-valid tokens, and the new key to verify newly issued tokens. Do not assume a JWKS always has only a single element.
 
-## 3. WireMock trong integration test
+## 3. WireMock in Integration Tests
 
-WireMock tạo HTTP server cục bộ và cho phép định nghĩa phản hồi theo URL, header, method hoặc body. Trong bài này, ta dùng nó để mô phỏng:
+WireMock creates a local HTTP server and lets you define responses based on URL, headers, method, or body. In this lesson, we use it to simulate:
 
-- Discovery endpoint trả về metadata.
-- JWKS endpoint trả về public key.
-- Các phản hồi lỗi như 404, 500, JSON không hợp lệ hoặc endpoint chậm.
-- JWKS thay đổi khi issuer xoay khóa.
+- The discovery endpoint returning metadata.
+- The JWKS endpoint returning public keys.
+- Error responses such as 404, 500, invalid JSON, or slow endpoints.
+- JWKS updates when the issuer rotates keys.
 
-WireMock kiểm soát **HTTP dependency**. Nó không thay thế `JwtDecoder`, không giả lập kết quả chữ ký thành công và không chứng minh ứng dụng xác minh JWT đúng. Muốn test chuỗi thật, cần tạo JWT ký bằng private key test và để decoder xác minh bằng public key lấy qua WireMock.
+WireMock controls the **HTTP dependency**. It does not replace `JwtDecoder`, does not fake successful signature verification, and does not prove the application validates JWTs properly. To test the real chain, generate JWTs signed with a test private key and let the decoder verify them using the public key fetched via WireMock.
 
-### Dependency minh họa
+### Illustrative Dependencies
 
-Ví dụ dùng JUnit 5, WireMock và Spring Security OAuth2 Resource Server. Chọn phiên bản tương thích với Spring Boot/Spring Security của dự án:
+Example using JUnit 5, WireMock, and Spring Security OAuth2 Resource Server. Choose versions compatible with your project's Spring Boot/Spring Security version:
 
 ~~~xml
 <dependency>
@@ -135,9 +135,9 @@ Ví dụ dùng JUnit 5, WireMock và Spring Security OAuth2 Resource Server. Ch�
 </dependency>
 ~~~
 
-Các ví dụ bên dưới giả định Java hỗ trợ text block và một phiên bản WireMock tương thích với API JUnit/server được dùng. Nếu dự án quản lý dependency bằng Gradle, khai báo các dependency tương ứng trong source set test.
+The examples below assume Java supports text blocks and a WireMock version compatible with the JUnit/server API in use. If the project manages dependencies with Gradle, declare the corresponding dependencies in the test source set.
 
-### Khởi tạo server động
+### Initializing a Dynamic Server
 
 ~~~java
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
@@ -164,20 +164,20 @@ class DiscoveryAndJwksIntegrationTest {
         }
     }
 
-    // Các test và helper được đặt trong class này.
+    // Tests and helpers are placed in this class.
 }
 ~~~
 
-Dùng cổng động để tránh xung đột khi chạy test song song hoặc trên CI. Không cố định cổng production, không cần mở kết nối Internet. Mỗi test nên tự dựng server và dọn dẹp sau khi chạy.
+Use a dynamic port to avoid collisions when running tests in parallel or in CI. Do not hardcode production ports, and do not open Internet connections. Each test should spin up its own server and clean up afterward.
 
-## 4. Tạo khóa test và JWT có chữ ký thật
+## 4. Generating Test Keys and Really Signed JWTs
 
-Để kiểm tra JWKS, test cần một cặp khóa:
+To test JWKS, the test needs a key pair:
 
-- Private key chỉ dùng để ký JWT trong test.
-- Public key được công bố qua endpoint JWKS giả.
+- Private key used only to sign JWTs in tests.
+- Public key published via the mock JWKS endpoint.
 
-Ví dụ dùng Nimbus JOSE + JWT:
+Example using Nimbus JOSE + JWT:
 
 ~~~java
 import com.nimbusds.jose.JWSAlgorithm;
@@ -198,9 +198,9 @@ RSAKey signingKey = new RSAKeyGenerator(2048)
 String publicJwks = new JWKSet(signingKey.toPublicJWK()).toString();
 ~~~
 
-`publicJwks` chỉ chứa public key. Private key nằm trong `signingKey` và chỉ được dùng trong bộ test.
+`publicJwks` contains only the public key. The private key stays inside `signingKey` and is used only within the test suite.
 
-Tạo access token:
+Creating an access token:
 
 ~~~java
 String createAccessToken(
@@ -232,11 +232,11 @@ String createAccessToken(
 }
 ~~~
 
-Để cô lập từng điều kiện, test nên giữ nguyên private key, issuer, thời gian và token profile; chỉ thay một yếu tố như `kid`, `aud` hoặc `iss`. Khi test chữ ký sai, tạo token ký bằng một cặp khóa khác mà public key không có trong JWKS.
+To isolate each condition, tests should keep the private key, issuer, timestamps, and token profile unchanged, varying only one factor such as `kid`, `aud`, or `iss`. When testing an invalid signature, generate a token signed with a different key pair whose public key is not in JWKS.
 
-## 5. Stub discovery và JWKS
+## 5. Stubbing Discovery and JWKS
 
-Với issuer gốc chạy tại WireMock, test có thể dựng metadata và JWKS như sau:
+With the root issuer running at WireMock, the test can set up metadata and JWKS as follows:
 
 ~~~java
 String issuer = wireMock.baseUrl();
@@ -254,20 +254,20 @@ wireMock.stubFor(get(urlEqualTo("/oauth2/jwks"))
     .willReturn(okJson(publicJwks)));
 ~~~
 
-Các điểm cần giữ nhất quán:
+Points to keep consistent:
 
-1. `issuer` trong discovery phải bằng chính xác issuer mà ứng dụng cấu hình tin cậy.
-2. `jwks_uri` phải trỏ đến endpoint WireMock đang stub.
-3. JWT phải có `iss` khớp issuer đó.
-4. `kid` trong JWT header phải khớp một khóa trong JWKS.
-5. Chữ ký JWT phải được tạo bằng private key tương ứng với public key trong JWKS.
-6. `aud` phải là audience của resource server nếu test đang kiểm tra luồng chấp nhận token.
+1. `issuer` in discovery must exactly equal the issuer the application is configured to trust.
+2. `jwks_uri` must point to the stubbed WireMock endpoint.
+3. The JWT must have an `iss` matching that issuer.
+4. `kid` in the JWT header must match a key in JWKS.
+5. The JWT signature must be created using the private key corresponding to the public key in JWKS.
+6. `aud` must be the resource server's audience if the test is checking the token acceptance flow.
 
-Discovery metadata không nhất thiết phải chứa toàn bộ endpoint OAuth để resource server xác minh JWT. Chỉ stub các trường mà thư viện và cấu hình thực tế yêu cầu. Nếu thư viện gửi request đến một URL discovery khác, hãy kiểm tra request thực tế và sửa stub theo chuẩn mà thư viện đang dùng.
+Discovery metadata does not necessarily need every OAuth endpoint for a resource server to verify JWTs. Only stub the fields actually required by the library and configuration. If the library sends a request to a different discovery URL, inspect the actual request and adjust the stub to match the standard the library uses.
 
-### Tạo decoder từ issuer
+### Creating a Decoder from Issuer
 
-Với Spring Security, `JwtDecoders.fromIssuerLocation` có thể tạo decoder dựa trên issuer metadata:
+With Spring Security, `JwtDecoders.fromIssuerLocation` can build a decoder based on issuer metadata:
 
 ~~~java
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -289,9 +289,9 @@ assertThat(decoded.getSubject()).isEqualTo("user-42");
 assertThat(decoded.getIssuer().toString()).isEqualTo(issuer);
 ~~~
 
-Đoạn này minh họa luồng discovery → JWKS → xác minh chữ ký và các validator mặc định của decoder. **Cần cấu hình audience validator riêng** cho resource server nếu framework/configuration hiện tại chưa thực hiện kiểm tra audience. Không coi việc decode thành công là bằng chứng `aud` đúng.
+This snippet illustrates the discovery → JWKS → signature verification flow and the decoder's default validators. **You must configure a separate audience validator** for the resource server if the current framework/configuration does not already perform audience checks. Do not treat successful decoding as proof that `aud` is valid.
 
-Để chứng minh HTTP dependency đã được sử dụng:
+To prove the HTTP dependency was used:
 
 ~~~java
 wireMock.verify(getRequestedFor(
@@ -303,20 +303,20 @@ wireMock.verify(getRequestedFor(
 ));
 ~~~
 
-Một số thư viện cache discovery metadata hoặc JWKS. Nếu test dùng chung decoder giữa nhiều test, request có thể không được gửi lại mỗi lần. Muốn kiểm tra lần tải đầu, tạo decoder mới hoặc fixture độc lập cho test; không viết assertion rằng mỗi lần decode bắt buộc phải tải JWKS.
+Some libraries cache discovery metadata or JWKS. If tests share a decoder across multiple tests, requests might not be sent on every run. To test initial loading, create a new decoder or an independent fixture for the test; do not write assertions assuming every decode must fetch JWKS.
 
-## 6. Kiểm tra issuer, audience và chữ ký
+## 6. Checking Issuer, Audience, and Signature
 
-Discovery và JWKS chỉ cung cấp dữ liệu để xác minh. Resource server vẫn cần kiểm tra:
+Discovery and JWKS only supply data for verification. The resource server must still check:
 
-- Chữ ký bằng khóa được chọn từ JWKS của issuer tin cậy.
-- `iss` chính xác bằng issuer đã cấu hình.
-- `aud` chứa định danh resource server được chấp nhận.
-- `exp`, `nbf` và các điều kiện thời gian theo policy.
-- Token đúng loại/profile API chấp nhận.
-- Scope/role trước khi thực hiện thao tác nghiệp vụ.
+- Signature using a key selected from the trusted issuer's JWKS.
+- `iss` exactly matching the configured issuer.
+- `aud` containing an accepted resource server identifier.
+- `exp`, `nbf`, and time conditions per policy.
+- Token matches the type/profile accepted by the API.
+- Scope/role before executing business operations.
 
-Ví dụ cấu hình thêm audience validator với Spring Security:
+Example configuring an additional audience validator in Spring Security:
 
 ~~~java
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -339,40 +339,40 @@ decoder.setJwtValidator(
 );
 ~~~
 
-`AudienceValidator` ở đây là validator so khớp claim `aud` với API. Nếu ứng dụng đã có validator cho token profile, thời gian hoặc tenant policy, hãy kết hợp các validator cần thiết; không vô tình thay thế validator mặc định bằng một validator chỉ kiểm tra audience.
+`AudienceValidator` here is a validator matching the `aud` claim against the API. If the application already has validators for token profile, timestamps, or tenant policy, combine the necessary validators; do not accidentally overwrite the default validator with one that only checks audience.
 
-### Ma trận test tối thiểu
+### Minimum Test Matrix
 
-| Tình huống | Discovery/JWKS | JWT | Kết quả |
+| Scenario | Discovery/JWKS | JWT | Result |
 | --- | --- | --- | --- |
-| Khóa đúng, issuer đúng | Thành công | Chữ ký hợp lệ, `kid` có trong JWKS | Qua xác minh; tiếp tục audience/authorization |
-| Audience sai | Thành công | Chữ ký và issuer đúng, `aud` của API khác | 401 |
-| Issuer sai | Discovery của issuer tin cậy | Chữ ký hợp lệ nhưng `iss` khác | 401 |
-| `kid` không tồn tại | JWKS hợp lệ | Không tìm được khóa tương ứng | 401 |
-| Chữ ký sai | JWKS hợp lệ | Ký bằng private key khác | 401 |
-| Token hết hạn | JWKS hợp lệ | `exp` trong quá khứ | 401 |
-| Token chưa có hiệu lực | JWKS hợp lệ | `nbf` ở tương lai ngoài clock skew | 401 |
-| Discovery lỗi | Không lấy được metadata | Token bất kỳ | Không xác thực được |
-| JWKS lỗi | Metadata đọc được nhưng key endpoint lỗi | Token bất kỳ | Không xác thực được |
+| Right key, right issuer | Succeeds | Valid signature, `kid` present in JWKS | Passes verification; proceeds to audience/authorization |
+| Wrong audience | Succeeds | Valid signature and issuer, `aud` of another API | 401 |
+| Wrong issuer | Trusted issuer discovery | Valid signature, but different `iss` | 401 |
+| Nonexistent `kid` | Valid JWKS | No matching key found | 401 |
+| Invalid signature | Valid JWKS | Signed with a different private key | 401 |
+| Expired token | Valid JWKS | `exp` in the past | 401 |
+| Not-yet-valid token | Valid JWKS | `nbf` in the future beyond clock skew | 401 |
+| Discovery error | Cannot retrieve metadata | Any token | Cannot authenticate |
+| JWKS error | Metadata read, but key endpoint fails | Any token | Cannot authenticate |
 
-Khi test audience mismatch, hãy dùng token ký bằng đúng private key, issuer đúng và thời hạn hợp lệ. Nếu token đồng thời sai chữ ký và audience, test không chứng minh audience validator đã chạy.
+When testing audience mismatch, use a token signed with the right private key, right issuer, and valid expiration. If the token simultaneously has a bad signature and wrong audience, the test does not prove the audience validator ran.
 
-## 7. Kiểm thử lỗi discovery
+## 7. Testing Discovery Failures
 
-Một discovery document sai có thể khiến ứng dụng chọn nhầm issuer hoặc không tìm được JWKS. Dùng WireMock để mô phỏng từng lỗi riêng:
+An incorrect discovery document can cause an application to pick the wrong issuer or fail to locate JWKS. Use WireMock to simulate each failure individually:
 
-| Trường hợp | Phản hồi WireMock | Kỳ vọng |
+| Case | WireMock Response | Expectation |
 | --- | --- | --- |
-| Endpoint không tồn tại | 404 | Khởi tạo decoder hoặc xác thực thất bại |
-| IdP tạm lỗi | 500 | Không chấp nhận token khi chưa có trust configuration hợp lệ |
-| JSON sai cú pháp | Body JSON hỏng | Metadata không được sử dụng |
-| Thiếu `issuer` | Metadata thiếu trường | Từ chối cấu hình |
-| Thiếu `jwks_uri` | Metadata không có URL khóa | Không thể xác minh JWT |
-| `issuer` không khớp | Metadata trả issuer khác | Từ chối vì issuer mismatch |
-| `jwks_uri` không hợp lệ | URI sai định dạng | Không tải được khóa |
-| Phản hồi chậm | Delay vượt timeout | Xác thực thất bại theo timeout policy |
+| Endpoint does not exist | 404 | Decoder initialization or authentication fails |
+| Temporary IdP error | 500 | Does not accept tokens without valid trust configuration |
+| Malformed JSON | Corrupted JSON body | Metadata is not used |
+| Missing `issuer` | Metadata missing field | Reject configuration |
+| Missing `jwks_uri` | Metadata lacks key URL | Cannot verify JWT |
+| `issuer` mismatch | Metadata returns different issuer | Reject due to issuer mismatch |
+| Invalid `jwks_uri` | Malformed URI | Cannot load keys |
+| Slow response | Delay exceeds timeout | Authentication fails per timeout policy |
 
-Ví dụ metadata issuer mismatch:
+Example of issuer mismatch metadata:
 
 ~~~java
 wireMock.stubFor(get(urlEqualTo("/.well-known/openid-configuration"))
@@ -384,39 +384,39 @@ wireMock.stubFor(get(urlEqualTo("/.well-known/openid-configuration"))
         """.formatted(wireMock.baseUrl()))));
 ~~~
 
-Ứng dụng không được chấp nhận metadata chỉ vì endpoint trả HTTP 200. Giá trị `issuer` phải khớp chính xác issuer mà server đang tin cậy. Nếu metadata không khớp, không được âm thầm thay issuer cấu hình bằng giá trị nhận được.
+The application must not accept metadata merely because the endpoint returned HTTP 200. The `issuer` value must match the trusted issuer configured on the server exactly. If metadata does not match, never silently overwrite the configured issuer with the received value.
 
-### Không để discovery trở thành SSRF
+### Preventing Discovery from Becoming SSRF
 
-Issuer và discovery URL là dữ liệu thuộc trust configuration. Không nhận một issuer tùy ý từ query parameter hoặc JWT rồi gọi URL đó trực tiếp. Nếu kẻ tấn công điều khiển được URL discovery hoặc `jwks_uri`, server có thể bị ép truy cập địa chỉ nội bộ.
+Issuer and discovery URLs are trust configuration data. Do not accept an arbitrary issuer from a query parameter or JWT and call that URL directly. If an attacker controls the discovery URL or `jwks_uri`, the server can be forced to access internal addresses.
 
-Các biện pháp:
+Mitigations:
 
-- Chỉ cho phép issuer đã đăng ký trong cấu hình server.
-- Dùng HTTPS và kiểm tra TLS trong production.
-- Kiểm soát host/egress của `jwks_uri` theo chính sách IdP.
-- Không theo redirect đến host không được phép nếu thư viện/client cho phép cấu hình.
-- Đặt connect/read timeout, giới hạn kích thước response và xử lý lỗi rõ ràng.
-- Không dùng header `jku`/`x5u` của JWT làm URL thay thế cho JWKS tin cậy.
+- Only allow issuers registered in server configuration.
+- Use HTTPS and validate TLS in production.
+- Control host/egress of `jwks_uri` according to IdP policy.
+- Do not follow redirects to disallowed hosts if the library/client allows configuration.
+- Set connect/read timeouts, bound response sizes, and handle errors explicitly.
+- Do not use JWT `jku`/`x5u` headers as replacement URLs for trusted JWKS.
 
-Trong test, WireMock chạy HTTP localhost là lựa chọn phù hợp để cô lập mạng; điều này không có nghĩa production nên bỏ TLS.
+In tests, running WireMock on localhost HTTP is appropriate for network isolation; this does not mean production should skip TLS.
 
-## 8. Kiểm thử lỗi JWKS và chọn khóa
+## 8. Testing JWKS Errors and Key Selection
 
-JWKS endpoint có thể trả dữ liệu hợp lệ về HTTP nhưng không có khóa cần thiết. Các test quan trọng:
+The JWKS endpoint might return HTTP-valid data yet lack the required key. Critical tests:
 
-| Trường hợp | JWKS hoặc token | Kỳ vọng |
+| Case | JWKS or Token | Expectation |
 | --- | --- | --- |
-| JWKS rỗng | `{"keys":[]}` | Không tìm thấy khóa; từ chối token |
-| JWKS sai JSON | Body không parse được | Không xác minh được |
-| JWKS 500 | Server lỗi | Không xác minh được nếu không có khóa cache hợp lệ theo policy |
-| `kid` lạ | Token có `kid` không tồn tại | Từ chối sau quy trình refresh hợp lệ của thư viện |
-| Khóa sai loại | JWT RS256 nhưng JWKS không có khóa RSA phù hợp | Từ chối |
-| Thuật toán không cho phép | Token dùng thuật toán ngoài policy | Từ chối |
-| Nhiều khóa | JWKS có khóa cũ và mới | Chọn đúng khóa theo `kid` |
-| Chữ ký không khớp | `kid` có tồn tại nhưng token ký bằng khóa khác | Từ chối |
+| Empty JWKS | `{"keys":[]}` | Key not found; reject token |
+| Malformed JWKS JSON | Unparseable body | Cannot verify |
+| JWKS 500 | Server error | Cannot verify unless a valid cached key exists per policy |
+| Unknown `kid` | Token has nonexistent `kid` | Reject after the library's valid refresh procedure |
+| Wrong key type | RS256 JWT, but JWKS lacks a suitable RSA key | Reject |
+| Disallowed algorithm | Token uses an algorithm outside policy | Reject |
+| Multiple keys | JWKS has old and new keys | Select the right key by `kid` |
+| Signature mismatch | `kid` exists, but token signed with a different key | Reject |
 
-Ví dụ stub JWKS rỗng:
+Example empty JWKS stub:
 
 ~~~java
 wireMock.stubFor(get(urlEqualTo("/oauth2/jwks"))
@@ -425,7 +425,7 @@ wireMock.stubFor(get(urlEqualTo("/oauth2/jwks"))
         """)));
 ~~~
 
-Ví dụ endpoint lỗi:
+Example error endpoint:
 
 ~~~java
 wireMock.stubFor(get(urlEqualTo("/oauth2/jwks"))
@@ -437,11 +437,11 @@ wireMock.stubFor(get(urlEqualTo("/oauth2/jwks"))
             """)));
 ~~~
 
-Không nên bắt mọi exception rồi trả về một `Jwt` giả để test tiếp. Lỗi đọc JWKS phải khiến xác minh thất bại, trừ trường hợp thư viện còn một khóa cache hợp lệ và policy cho phép dùng khóa đó.
+Do not catch every exception and return a fake `Jwt` to keep tests passing. JWKS retrieval errors must cause verification to fail, unless the library still holds a valid cached key and policy allows using it.
 
-## 9. Kiểm thử xoay khóa (key rotation)
+## 9. Testing Key Rotation
 
-Trong vận hành, IdP có thể thay khóa ký. Một giai đoạn chuyển tiếp thường có cả khóa cũ và khóa mới trong JWKS:
+In operations, an IdP may rotate signing keys. A transition window normally includes both the old key and the new key in JWKS:
 
 ~~~json
 {
@@ -466,14 +466,14 @@ Trong vận hành, IdP có thể thay khóa ký. Một giai đoạn chuyển ti�
 }
 ~~~
 
-Test nên mô phỏng các giai đoạn:
+Tests should simulate these phases:
 
-1. **Trước xoay khóa:** JWKS chỉ có `key-old`; token ký bằng khóa cũ được chấp nhận.
-2. **Giai đoạn overlap:** JWKS có cả `key-old` và `key-new`; token ký bằng cả hai khóa được chấp nhận nếu các claims hợp lệ.
-3. **Sau xoay khóa:** JWKS chỉ còn `key-new`; token mới được chấp nhận khi decoder đã tải bộ khóa mới.
-4. **Khóa không còn được công bố:** token ký bằng `key-old` phải bị từ chối sau khi cache được làm mới và khóa cũ không còn được tin cậy.
+1. **Before rotation:** JWKS has only `key-old`; tokens signed with the old key are accepted.
+2. **Overlap phase:** JWKS has both `key-old` and `key-new`; tokens signed with either key are accepted if claims are valid.
+3. **After rotation:** JWKS has only `key-new`; new tokens are accepted once the decoder has loaded the new key set.
+4. **Key no longer published:** tokens signed with `key-old` must be rejected after the cache refreshes and the old key is no longer trusted.
 
-Ví dụ thay response JWKS:
+Example updating the JWKS response:
 
 ~~~java
 import java.util.List;
@@ -487,37 +487,37 @@ wireMock.stubFor(get(urlEqualTo("/oauth2/jwks"))
     ).toString())));
 ~~~
 
-Sau đó đổi stub sang chỉ `newSigningKey.toPublicJWK()` và kiểm tra hành vi của decoder theo cache policy của thư viện.
+Then change the stub to only `newSigningKey.toPublicJWK()` and verify the decoder's behavior according to the library's cache policy.
 
-### Lưu ý về cache
+### Caching Notes
 
-JWKS client thường cache key set để giảm request. Vì vậy:
+JWKS clients typically cache key sets to reduce requests. Consequently:
 
-- Một token ký bằng khóa cũ có thể vẫn xác minh được trong thời gian khóa cũ còn ở cache.
-- Khi gặp `kid` chưa biết, một số thư viện có thể chủ động refresh JWKS; hành vi và thời điểm refresh phụ thuộc thư viện.
-- Không viết test phụ thuộc cứng vào số lần HTTP request nếu cache chưa được kiểm soát.
-- Dùng decoder mới hoặc cấu hình cache test riêng khi cần xác minh lần tải đầu.
-- Với test refresh, kiểm tra kết quả xác thực sau khi refresh theo API/cache behavior của thư viện; không giả định mọi thư viện refresh giống nhau.
-- Chính sách cache cần cân bằng hiệu năng với thời gian thu hồi khóa. Xóa khóa khỏi JWKS không đảm bảo mọi resource server ngừng dùng khóa ngay lập tức.
+- A token signed with the old key may still verify while the old key remains in cache.
+- When encountering an unknown `kid`, some libraries proactively refresh JWKS; refresh behavior and timing depend on the library.
+- Do not write brittle tests tied to an exact HTTP request count if caching is not controlled.
+- Use a fresh decoder or dedicated test cache configuration when verifying initial loading.
+- For refresh tests, check verification results after refresh according to the library's API/cache behavior; do not assume all libraries refresh identically.
+- Cache policy must balance performance against key revocation latency. Removing a key from JWKS does not guarantee every resource server stops using it immediately.
 
-Nếu cần thu hồi token ngay lập tức, chỉ xoay khóa có thể không đủ do cache và thời hạn token. Cần cân nhắc thời hạn access token, introspection, denylist hoặc cơ chế thu hồi phù hợp với kiến trúc.
+If immediate token revocation is required, key rotation alone may be insufficient due to caching and token lifetime. Consider access token lifetimes, introspection, denylists, or a revocation mechanism fitting the architecture.
 
-## 10. Kiểm tra hành vi fail closed
+## 10. Verifying Fail-Closed Behavior
 
-Một resource server không được chấp nhận token khi không thể xác minh chữ ký bằng trust configuration hợp lệ. Test cần chứng minh các lỗi dependency không khiến ứng dụng chuyển sang chế độ tin token.
+A resource server must not accept tokens when it cannot verify signatures against a valid trust configuration. Tests must prove that dependency errors do not cause the application to fall back to trusting tokens.
 
-Các tình huống:
+Scenarios:
 
-- Discovery endpoint không truy cập được khi cần khởi tạo decoder.
-- JWKS endpoint timeout hoặc trả lỗi và cache không có khóa phù hợp.
-- JWKS không chứa `kid` của token.
-- Discovery trả issuer khác với issuer đã cấu hình.
-- JWKS được tải nhưng chữ ký không khớp.
-- Token có `alg` ngoài danh sách cho phép.
+- Discovery endpoint unreachable when decoder initialization is needed.
+- JWKS endpoint times out or returns an error and the cache has no matching key.
+- JWKS does not contain the token's `kid`.
+- Discovery returns a different issuer than configured.
+- JWKS is loaded, but the signature does not match.
+- Token has an `alg` outside the allowed list.
 
-Trong từng trường hợp, kỳ vọng là request được từ chối; controller và service nghiệp vụ không chạy. Không dùng public key nhúng trong token, không bỏ kiểm tra chữ ký và không chấp nhận mọi issuer để "khôi phục dịch vụ".
+In each case, the expectation is that the request is rejected; business controllers and services do not execute. Do not use a public key embedded in the token, do not skip signature checks, and do not accept any issuer to "keep the service running."
 
-Có thể kiểm tra side effect bằng mock service hoặc database test:
+You can verify side effects using a mock service or test database:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -527,56 +527,56 @@ mockMvc.perform(get("/api/orders")
 verify(orderService, never()).listOrders(any());
 ~~~
 
-Nếu lỗi discovery/JWKS xảy ra trong giai đoạn ứng dụng khởi động, test phải xác minh ứng dụng không khởi động ở trạng thái xác thực yếu. Nếu discovery/JWKS được tải lazy khi request đến, test phải xác minh request thất bại và không tạo side effect.
+If discovery/JWKS errors occur during application startup, tests must verify the application does not start in a weakened authentication state. If discovery/JWKS are fetched lazily on incoming requests, tests must verify requests fail without producing side effects.
 
-## 11. Những lỗi thường gặp khi viết test
+## 11. Common Mistakes When Writing Tests
 
-| Lỗi | Vì sao không đủ | Cách sửa |
+| Mistake | Why It Is Insufficient | How to Fix |
 | --- | --- | --- |
-| Mock `JwtDecoder` trả JWT hợp lệ | Bỏ qua discovery, JWKS và chữ ký | Dùng decoder thật và JWT ký bằng khóa test |
-| Chỉ stub JWKS, không test discovery | Không kiểm tra metadata có trỏ đúng JWKS hay không | Stub và verify cả hai endpoint |
-| JWT không có chữ ký thật | Không kiểm tra việc chọn public key | Ký bằng private key test |
-| `kid` không khớp JWKS | Test luôn thất bại trước khi kiểm tra logic mong muốn | Đồng bộ `kid` hoặc thay đổi có chủ đích |
-| Metadata issuer khác token issuer | Test có thể thất bại vì nhiều nguyên nhân | Cố định issuer đúng, chỉ thay yếu tố đang kiểm tra |
-| Chỉ assert HTTP 401 | Không chứng minh không có side effect | Verify controller/service/database không chạy |
-| Dùng issuer thật trên Internet | Test phụ thuộc mạng và IdP bên ngoài | Dùng issuer localhost của WireMock |
-| Dùng chung decoder giữa test xoay khóa | Cache làm kết quả khó dự đoán | Cô lập decoder/cache hoặc kiểm tra cache theo hợp đồng |
-| Tin rằng xóa key khỏi JWKS có hiệu lực tức thì | Public key có thể còn trong cache | Kiểm tra cache lifetime và refresh behavior |
-| Bỏ qua audience vì chữ ký đúng | Token dành cho API khác vẫn có thể được chấp nhận | Gắn audience validator riêng |
-| Dùng HTTP localhost cho production | Không bảo vệ metadata/JWKS trên mạng thật | Dùng HTTPS và TLS validation trong production |
+| Mocking `JwtDecoder` to return a valid JWT | Bypasses discovery, JWKS, and signature checks | Use a real decoder and JWTs signed with test keys |
+| Stubbing only JWKS without testing discovery | Fails to test whether metadata points to the right JWKS | Stub and verify both endpoints |
+| JWT without a real signature | Fails to test public key selection | Sign with a test private key |
+| `kid` does not match JWKS | Tests fail before exercising the intended logic | Align `kid` or change it intentionally |
+| Metadata issuer differs from token issuer | Tests may fail for multiple reasons | Pin the right issuer; vary only the condition under test |
+| Asserting only HTTP 401 | Does not prove there were no side effects | Verify controller/service/database did not run |
+| Using a real issuer on the Internet | Tests depend on network and external IdP | Use a localhost WireMock issuer |
+| Sharing a decoder across rotation tests | Caching makes results unpredictable | Isolate decoders/caches or test cache per contract |
+| Believing key removal from JWKS takes effect instantly | Public keys may remain in cache | Test cache lifetime and refresh behavior |
+| Ignoring audience because signature is valid | Tokens issued for another API could be accepted | Attach a dedicated audience validator |
+| Using localhost HTTP in production | Fails to protect metadata/JWKS on real networks | Use HTTPS and TLS validation in production |
 
-## 12. Checklist hoàn tất integration test
+## 12. Integration Test Completion Checklist
 
-- [ ] WireMock chạy bằng cổng động và được dọn dẹp sau test.
-- [ ] Discovery metadata trả `issuer` đúng và `jwks_uri` trỏ đúng endpoint giả.
-- [ ] JWKS chỉ công bố public key, có `kid` khớp JWT.
-- [ ] JWT được ký bằng private key test thật.
-- [ ] Decoder thật thực hiện discovery, tải JWKS và xác minh chữ ký.
-- [ ] Test xác minh issuer, audience, thời gian và token profile.
-- [ ] Có test issuer mismatch, audience mismatch, unknown `kid` và chữ ký sai.
-- [ ] Có test discovery 404/500, metadata hỏng/thiếu trường và JWKS lỗi.
-- [ ] Có test nhiều khóa và key rotation theo cache policy.
-- [ ] Lỗi discovery/JWKS khiến xác thực thất bại, không fallback sang trust không an toàn.
-- [ ] Request bị từ chối không chạy controller/service hoặc tạo side effect.
-- [ ] Không dùng token, private key hoặc JWKS production trong fixture.
-- [ ] Production dùng HTTPS, issuer allowlist, timeout và chính sách cache phù hợp.
+- [ ] WireMock runs on a dynamic port and is cleaned up after tests.
+- [ ] Discovery metadata returns the right `issuer` and `jwks_uri` pointing to the mock endpoint.
+- [ ] JWKS publishes only public keys, with `kid` matching the JWT.
+- [ ] JWT is signed with a real test private key.
+- [ ] Real decoder performs discovery, fetches JWKS, and verifies the signature.
+- [ ] Tests verify issuer, audience, timestamps, and token profile.
+- [ ] Tests cover issuer mismatch, audience mismatch, unknown `kid`, and bad signature.
+- [ ] Tests cover discovery 404/500, corrupted/incomplete metadata, and JWKS failures.
+- [ ] Tests cover multiple keys and key rotation per cache policy.
+- [ ] Discovery/JWKS failures cause authentication to fail without falling back to unsafe trust.
+- [ ] Rejected requests do not invoke controllers/services or create side effects.
+- [ ] No production tokens, private keys, or JWKS are used in fixtures.
+- [ ] Production uses HTTPS, an issuer allowlist, timeouts, and an appropriate cache policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Discovery metadata trả lời **lấy cấu hình và JWKS ở đâu**; JWKS trả lời **public key nào có thể dùng để xác minh chữ ký**.
-- `kid` chỉ giúp chọn khóa; độ tin cậy đến từ issuer đã cấu hình, metadata/JWKS được lấy qua kênh tin cậy và chữ ký được xác minh.
-- WireMock mô phỏng HTTP; decoder và chữ ký vẫn phải chạy thật trong integration test.
-- Test token sai cần cô lập một điều kiện tại một thời điểm để kết quả chỉ ra đúng nguyên nhân.
-- Cache JWKS ảnh hưởng thời điểm nhận biết khóa mới hoặc khóa bị loại bỏ; test phải phản ánh cache policy thực tế.
-- Khi discovery hoặc JWKS không thể cung cấp khóa đáng tin cậy, resource server phải fail closed.
+- Discovery metadata answers **where to fetch configuration and JWKS**; JWKS answers **which public keys can verify signatures**.
+- `kid` only aids key selection; trust comes from the configured issuer, metadata/JWKS retrieved over a trusted channel, and verified signatures.
+- WireMock simulates HTTP; decoders and signatures must still run for real in integration tests.
+- Negative token tests should isolate one condition at a time so results pinpoint the exact cause.
+- JWKS caching affects when new keys are picked up or removed keys are dropped; tests must reflect the actual cache policy.
+- When discovery or JWKS cannot provide trusted keys, the resource server must fail closed.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
-- **OpenID Connect Discovery:** metadata của OpenID Provider và `jwks_uri`.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** cơ chế discovery metadata cho authorization server.
-- **RFC 7517 — JSON Web Key (JWK):** định dạng JWK và JWKS.
-- **RFC 7515 — JSON Web Signature (JWS):** cấu trúc chữ ký và header như `kid`.
-- **RFC 7519 — JSON Web Token (JWT):** claims như `iss`, `aud`, `exp`, `nbf`.
-- **RFC 8725 — JWT Best Current Practices:** ràng buộc issuer, audience, thuật toán và cách tránh nhầm lẫn token.
-- **Spring Security Resource Server JWT documentation:** cấu hình issuer discovery, JWKS và validator cho JWT.
-- **WireMock documentation:** stub HTTP, verify request và kiểm thử lỗi dependency.
+- **OpenID Connect Discovery:** OpenID Provider metadata and `jwks_uri`.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** discovery metadata mechanism for authorization servers.
+- **RFC 7517 — JSON Web Key (JWK):** JWK and JWKS formats.
+- **RFC 7515 — JSON Web Signature (JWS):** signature structure and headers such as `kid`.
+- **RFC 7519 — JSON Web Token (JWT):** claims such as `iss`, `aud`, `exp`, `nbf`.
+- **RFC 8725 — JWT Best Current Practices:** binding issuer, audience, algorithms, and avoiding token confusion.
+- **Spring Security Resource Server JWT documentation:** configuring issuer discovery, JWKS, and JWT validators.
+- **WireMock documentation:** HTTP stubbing, request verification, and testing dependency failures.

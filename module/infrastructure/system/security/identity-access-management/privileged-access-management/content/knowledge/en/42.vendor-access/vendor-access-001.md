@@ -1,113 +1,113 @@
 # Vendor privileged account
 
-## 1. Tài khoản đặc quyền của nhà cung cấp là gì?
+## 1. What is a vendor privileged account?
 
-**Vendor privileged account** là tài khoản hoặc danh tính được dùng bởi nhân sự của nhà cung cấp, đối tác bảo trì hay đơn vị dịch vụ bên ngoài để thực hiện thao tác có quyền cao trên tài sản của tổ chức. Tài sản có thể là máy chủ, thiết bị mạng, cơ sở dữ liệu, nền tảng đám mây, ứng dụng nghiệp vụ hoặc chính hệ thống quản trị truy cập đặc quyền.
+A **vendor privileged account** is an account or identity used by personnel of a vendor, maintenance partner, or external service provider to perform high-privilege operations on an organization's assets. Assets may include servers, network devices, databases, cloud platforms, business applications, or the privileged access management system itself.
 
-Một kỹ sư của hãng phần mềm cần sửa cấu hình dịch vụ sản xuất; một đối tác cần nâng cấp firmware của thiết bị mạng; một đội vận hành thuê ngoài cần chẩn đoán lỗi cơ sở dữ liệu: cả ba đều có thể sử dụng tài khoản đặc quyền của nhà cung cấp.
+A software vendor engineer needing to fix a production service configuration; a partner needing to upgrade network device firmware; an outsourced operations team needing to diagnose a database error: all three may use a vendor privileged account.
 
-Điểm quyết định không nằm ở tên tài khoản có chữ `vendor` hay không. Điều cần xem là **ai đang sử dụng danh tính, họ đại diện cho bên nào, và danh tính đó có thể tác động đến đâu**. Tài khoản mang tên một nhân viên nội bộ nhưng được giao cho kỹ sư bên ngoài sử dụng vẫn tạo ra rủi ro truy cập của nhà cung cấp.
+The deciding factor does not lie in whether the account name contains the word `vendor`. What matters is **who is using the identity, which party they represent, and how far that identity can reach**. An account named after an internal employee but handed over to an external engineer still creates vendor access risk.
 
-Trong PAM, bài toán này cần giải quyết đồng thời bốn câu hỏi:
+In PAM, this problem must simultaneously answer four questions:
 
-1. Người đang kết nối là cá nhân nào của nhà cung cấp?
-2. Tổ chức đã cho phép cá nhân đó làm công việc gì, trên tài sản nào?
-3. Quyền được sử dụng trong khoảng thời gian và qua đường truy cập nào?
-4. Tổ chức có thể quan sát, dừng phiên và thu hồi toàn bộ quyền liên quan hay không?
+1. Which individual from the vendor is currently connecting?
+2. What work has the organization authorized that individual to perform, and on which assets?
+3. During what time window and through which access path are the privileges used?
+4. Can the organization observe, terminate the session, and revoke all related privileges?
 
-Tài khoản đăng nhập được không đồng nghĩa công việc đã được phê duyệt. Tương tự, có bản ghi phiên không đồng nghĩa mọi thao tác trong phiên đều hợp lệ.
+Being able to sign in with an account does not mean the work has been approved. Similarly, having a session recording does not mean every action taken during the session is legitimate.
 
-## 2. Vì sao loại tài khoản này cần được quản lý riêng?
+## 2. Why does this account type require separate management?
 
-Nhân sự bên ngoài thường không đi qua đầy đủ quy trình nhân sự nội bộ. Tổ chức có thể biết hợp đồng với một công ty dịch vụ nhưng không biết kỹ sư nào đã nghỉ việc, chuyển dự án, giao máy tính cho người khác hoặc chuyển công việc cho nhà thầu phụ.
+External personnel typically do not go through the full internal human resources lifecycle. An organization may know about a contract with a service company, yet not know which engineer has resigned, moved to another project, handed a laptop to someone else, or subcontracted the work.
 
-Một số đặc điểm làm rủi ro tăng lên:
+Several characteristics increase the risk:
 
-- **Nhu cầu không liên tục:** tài khoản chỉ cần vài giờ mỗi tháng nhưng thường được giữ hoạt động cả năm.
-- **Quyền rộng để hỗ trợ nhanh:** nhà cung cấp có thể yêu cầu quyền quản trị toàn hệ thống dù công việc chỉ liên quan một dịch vụ.
-- **Danh tính gián tiếp:** công ty biết tên nhà cung cấp nhưng không có danh tính riêng cho từng người thực hiện.
-- **Thiết bị ngoài quản lý:** máy tính dùng để kết nối có thể không thuộc phạm vi quản trị của tổ chức.
-- **Nhiều khách hàng trên một thiết bị:** một máy hỗ trợ có thể lưu thông tin của nhiều môi trường.
-- **Đường truy cập đặc biệt:** công cụ hỗ trợ từ xa, kết nối luôn bật hoặc tài khoản cục bộ có thể nằm ngoài hệ thống IAM thông thường.
-- **Khó thu hồi đầy đủ:** vô hiệu hóa tài khoản đăng nhập chưa chắc đã kết thúc phiên đang chạy hoặc xóa các khóa đã được cấp.
+- **Intermittent demand:** the account is only needed for a few hours per month but is often kept active year-round.
+- **Broad privileges for fast support:** a vendor may request system-wide administrative privileges even when the task only involves a single service.
+- **Indirect identity:** the company knows the vendor's name but has no separate identity for each individual performing the work.
+- **Unmanaged devices:** the computer used to connect may fall outside the organization's management scope.
+- **Multiple customers on one device:** a support workstation may store information from multiple environments.
+- **Special access paths:** remote support tools, always-on connections, or local accounts may sit outside the standard IAM system.
+- **Difficulty of complete revocation:** disabling the login account does not necessarily terminate an active session or delete issued keys.
 
-Một tình huống điển hình: tài khoản `support-admin` được tạo khi triển khai sản phẩm, mật khẩu được gửi cho đội hỗ trợ và không đổi trong nhiều năm. Khi có sự cố, nhiều kỹ sư dùng chung tài khoản. Nhật ký chỉ cho thấy `support-admin` đã đăng nhập; không chứng minh được người thực hiện, yêu cầu công việc hay người phê duyệt.
+A typical scenario: an account `support-admin` is created during product deployment, the password is sent to the support team, and it goes unchanged for years. During an incident, multiple engineers share the account. Logs only show that `support-admin` signed in; they cannot prove who performed the action, which work request authorized it, or who approved it.
 
-Mục tiêu quản lý là biến truy cập này từ một quyền thường trực khó truy vết thành **một quyền có chủ thể, có lý do, có phạm vi và có điểm kết thúc**.
+The management objective is to transform this access from a hard-to-trace standing privilege into **a privilege with an accountable subject, a justification, a scope, and an endpoint**.
 
-## 3. Phân biệt người truy cập, tài khoản đích và credential
+## 3. Distinguishing the accessing person, target account, and credential
 
-Một phiên hỗ trợ có thể đi qua nhiều lớp danh tính. Nếu gộp chúng thành một “tài khoản vendor”, việc thiết kế kiểm soát sẽ thiếu chính xác.
+A support session can traverse multiple identity layers. Lumping them together into a single "vendor account" leads to imprecise control design.
 
-| Thành phần | Ví dụ | Câu hỏi cần trả lời |
+| Component | Example | Question to answer |
 |---|---|---|
-| Cá nhân bên ngoài | Nguyễn An, kỹ sư của Vendor A | Người thật nào chịu trách nhiệm cho phiên? |
-| Danh tính truy cập | `ext.an.vendor-a` | Cá nhân xác thực vào cổng truy cập bằng cách nào? |
-| Quyền truy cập được duyệt | Bảo trì dịch vụ trên `app-prod-02` trong hai giờ | Ai cho phép, vì công việc gì và đến khi nào? |
-| Tài khoản đặc quyền đích | `svc-support-admin`, tài khoản quản trị cục bộ hoặc role tạm thời | Hệ thống đích thực thi quyền của tài khoản nào? |
-| Credential | Mật khẩu, khóa SSH, chứng thư hoặc token | Ai giữ, ai nhìn thấy, hiệu lực bao lâu và thu hồi bằng cách nào? |
-| Phiên làm việc | Phiên được broker qua PAM | Hoạt động nào đã diễn ra và có thể dừng ở đâu? |
+| External individual | Nguyen An, Vendor A engineer | Which real person is accountable for the session? |
+| Access identity | `ext.an.vendor-a` | How does the individual authenticate to the access portal? |
+| Approved access | Service maintenance on `app-prod-02` for two hours | Who authorized it, for what work, and until when? |
+| Target privileged account | `svc-support-admin`, local admin account, or temporary role | Under which account's privileges does the target system execute actions? |
+| Credential | Password, SSH key, certificate, or token | Who holds it, who sees it, how long is it valid, and how is it revoked? |
+| Session | Session brokered through PAM | What activities took place and where can the session be terminated? |
 
-**Một người – một danh tính truy cập** là nguyên tắc giúp quy trách nhiệm ở đầu vào. Điều này không buộc mọi hệ thống cũ phải có ngay một tài khoản quản trị riêng cho từng kỹ sư.
+**One person – one access identity** is the principle that establishes accountability at the entry point. This does not force every legacy system to immediately have a separate administrative account for each engineer.
 
-Ví dụ, thiết bị cũ chỉ hỗ trợ một tài khoản quản trị. PAM có thể giữ credential của tài khoản đó và cho các kỹ sư đã xác thực riêng đi qua broker. Tuy nhiên, tổ chức phải giữ được ánh xạ:
+For example, a legacy device may only support a single administrative account. PAM can hold that account's credential and allow individually authenticated engineers to pass through a broker. However, the organization must maintain the mapping:
 
 ```text
-Cá nhân bên ngoài
-    -> danh tính đăng nhập
-    -> yêu cầu và phê duyệt
-    -> phiên PAM
-    -> tài khoản đích
-    -> sự kiện tại hệ thống đích
+External individual
+    -> login identity
+    -> request and approval
+    -> PAM session
+    -> target account
+    -> events on the target system
 ```
 
-Nếu nhà cung cấp biết mật khẩu và có đường kết nối trực tiếp đến thiết bị, họ có thể bỏ qua broker. Khi đó, nhật ký PAM chỉ phản ánh các phiên đi qua PAM; nó không bao phủ toàn bộ việc sử dụng tài khoản đích.
+If the vendor knows the password and has a direct network path to the device, they can bypass the broker. In that case, PAM logs only reflect sessions that went through PAM; they do not cover all usage of the target account.
 
-## 4. Xác định đúng loại tài khoản trước khi cấp quyền
+## 4. Identifying the right account type before granting access
 
-### 4.1. Tài khoản dành cho cá nhân thực hiện hỗ trợ
+### 4.1. Account for the individual performing support
 
-Đây là danh tính gắn với một kỹ sư cụ thể. Nó cần có tên người, tổ chức sử dụng lao động, người bảo trợ nội bộ và trạng thái vòng đời rõ ràng.
+This is an identity tied to a specific engineer. It must have the person's name, employing organization, internal sponsor, and a clear lifecycle status.
 
-Không cho phép luân phiên nhiều kỹ sư dùng cùng danh tính đăng nhập để tiết kiệm số lượng tài khoản. Nếu một người vắng mặt và đồng nghiệp thay ca, người thay phải sử dụng danh tính riêng và nhận quyền phù hợp.
+Do not allow multiple engineers to rotate through the same login identity to save on account count. If one person is absent and a colleague covers the shift, the replacement must use their own identity and receive appropriate authorization.
 
-### 4.2. Tài khoản đích được PAM quản lý
+### 4.2. Target account managed by PAM
 
-Đây có thể là tài khoản cục bộ trên máy chủ hoặc thiết bị. Tổ chức giữ quyền quản lý credential và chỉ cung cấp khả năng thực hiện công việc đã được duyệt.
+This may be a local account on a server or device. The organization retains credential management and only provides the capability to perform approved work.
 
-Ưu tiên cơ chế broker hoặc credential injection để kỹ sư không phải nhận mật khẩu. Cơ chế này giảm việc tiết lộ credential, nhưng không tự loại bỏ khả năng một quản trị viên trong phiên tạo thêm tài khoản, khóa hoặc tác vụ duy trì truy cập. Quyền trong phiên và kiểm tra sau công việc vẫn cần được thiết kế riêng.
+Prefer broker or credential injection mechanisms so the engineer does not receive the password. This mechanism reduces credential exposure, but it does not by itself eliminate the ability of an administrator inside the session to create additional accounts, keys, or persistence tasks. In-session privileges and post-work verification still need to be designed separately.
 
-### 4.3. Danh tính máy dùng bởi dịch vụ của nhà cung cấp
+### 4.3. Machine identity used by a vendor service
 
-Agent giám sát, công cụ đồng bộ hoặc hệ thống hỗ trợ tự động có thể dùng API token, chứng thư hay workload identity. Đây là danh tính không tương tác, cần cơ chế xác thực và vòng đời phù hợp với máy.
+Monitoring agents, synchronization tools, or automated support systems may use API tokens, certificates, or workload identities. These are non-interactive identities requiring machine-appropriate authentication and lifecycle mechanisms.
 
-Không chuyển tài khoản người dùng sang “không yêu cầu MFA” chỉ để phục vụ tự động hóa. Tách danh tính máy, giới hạn tài sản và thao tác, xác định chủ sở hữu và quản lý secret theo cơ chế riêng.
+Do not convert a user account to "no MFA required" solely to serve automation. Separate machine identities, restrict target assets and operations, assign an owner, and manage secrets through dedicated mechanisms.
 
-### 4.4. Tài khoản khẩn cấp phục vụ hỗ trợ
+### 4.4. Emergency account for support
 
-Trong sự cố nghiêm trọng, tổ chức có thể cần đường hỗ trợ khẩn cấp. Tài khoản này vẫn cần được kiểm soát: người kích hoạt được định danh, lý do được ghi lại, quyền có thời hạn, phiên được theo dõi và có rà soát sau sử dụng.
+During a severe incident, the organization may need an emergency support path. This account still requires control: the activator is identified, the reason is recorded, privileges are time-bound, the session is monitored, and a post-use review is performed.
 
-Không coi tài khoản dùng hằng ngày của nhà cung cấp là tài khoản khẩn cấp để bỏ qua quy trình phê duyệt.
+Do not treat a vendor's everyday account as an emergency account to bypass the approval workflow.
 
-## 5. Một bản ghi kiểm kê hữu ích cần có gì?
+## 5. What does a useful inventory record contain?
 
-Kiểm kê không chỉ là danh sách username. Bản ghi phải đủ để quyết định tài khoản có còn cần thiết và có thể thu hồi được hay không.
+An inventory is not merely a list of usernames. The record must be sufficient to determine whether the account is still needed and whether it can be revoked.
 
-| Nhóm thông tin | Dữ liệu nên quản lý |
+| Information group | Data that should be managed |
 |---|---|
-| Danh tính | Mã danh tính, họ tên, nhà cung cấp, đơn vị trực tiếp sử dụng lao động |
-| Bảo trợ nội bộ | Người chịu trách nhiệm nghiệp vụ, chủ tài sản, đầu mối vận hành |
-| Mục đích | Dịch vụ được hỗ trợ, loại thao tác, môi trường được phép |
-| Tài sản | Nhóm máy chủ, thiết bị, ứng dụng hoặc subscription cụ thể |
-| Cơ sở cho phép | Hợp đồng hoặc thỏa thuận dịch vụ liên quan, ticket hoặc change |
-| Thời hạn | Ngày bắt đầu, ngày hết hạn danh tính, thời hạn từng lần cấp quyền |
-| Đường truy cập | Cổng truy cập, broker, connector và điều kiện thiết bị |
-| Quyền | Role, tài khoản đích, lệnh hoặc tác vụ được phép |
-| Credential | Loại credential, nơi quản lý, chính sách xoay vòng hoặc hủy |
-| Thu hồi | Chủ thể có quyền dừng phiên và cách vô hiệu hóa từng lớp |
-| Bằng chứng | Mã phê duyệt, mã phiên, vị trí lưu nhật ký, kết quả rà soát |
+| Identity | Identity ID, full name, vendor, direct employing entity |
+| Internal sponsorship | Business owner, asset owner, operational point of contact |
+| Purpose | Supported service, operation types, permitted environments |
+| Assets | Specific server group, device, application, or subscription |
+| Authorization basis | Related contract or service agreement, ticket, or change |
+| Duration | Start date, identity expiration date, per-grant duration |
+| Access path | Access portal, broker, connector, and device conditions |
+| Privileges | Role, target account, permitted commands or tasks |
+| Credential | Credential type, management location, rotation or revocation policy |
+| Revocation | Party authorized to terminate sessions and how to disable each layer |
+| Evidence | Approval ID, session ID, log storage location, review results |
 
-Ví dụ dưới đây là bản ghi minh họa, không phải schema của một sản phẩm PAM:
+The example below is an illustrative record, not a specific PAM product schema:
 
 ```yaml
 externalIdentity:
@@ -139,227 +139,227 @@ revocation:
   reconcileTargetChanges: true
 ```
 
-Ngày hết hạn danh tính là giới hạn cho quan hệ truy cập dài hạn; nó không có nghĩa kỹ sư được giữ quyền quản trị liên tục đến ngày đó. Một danh tính còn hiệu lực có thể chưa có bất kỳ quyền đặc quyền nào ở thời điểm hiện tại.
+The identity expiration date is a boundary on the long-term access relationship; it does not mean the engineer retains continuous administrative privileges until that date. An active identity may currently hold no privileged access whatsoever.
 
-## 6. Vòng đời tài khoản: từ yêu cầu đến xóa quyền
+## 6. Account lifecycle: from request to privilege removal
 
-### 6.1. Bước 1 — Xác nhận nhu cầu và người chịu trách nhiệm
+### 6.1. Step 1 — Confirm the need and accountable parties
 
-Trước khi tạo tài khoản, chủ tài sản nội bộ cần xác nhận:
+Before creating an account, the internal asset owner must confirm:
 
-- Nhà cung cấp đang hỗ trợ sản phẩm hay dịch vụ nào.
-- Người cụ thể nào cần tham gia và có được phép dùng nhà thầu phụ hay không.
-- Công việc có thực sự yêu cầu đặc quyền.
-- Môi trường, tài sản và thời gian dự kiến.
-- Ai phê duyệt, ai giám sát và ai có thể ra lệnh dừng.
+- Which product or service the vendor is supporting.
+- Which specific individual needs to participate and whether subcontractors are permitted.
+- Whether the work genuinely requires privileged access.
+- The target environment, assets, and expected duration.
+- Who approves, who monitors, and who can order termination.
 
-Người bảo trợ nội bộ chịu trách nhiệm xác nhận nhu cầu tồn tại. Người bảo trợ không mặc nhiên có quyền phê duyệt mọi tài sản; quyết định cấp quyền vẫn phải theo phạm vi được ủy quyền.
+The internal sponsor is responsible for confirming that the need exists. The sponsor does not automatically hold approval authority for every asset; the grant decision must still follow delegated authority within scope.
 
-Nếu nhà cung cấp chỉ cần xem log đã được lọc, có thể cung cấp dữ liệu đó thay vì mở một phiên quản trị hệ thống sản xuất.
+If the vendor only needs to inspect filtered logs, that data can be provided instead of opening a production administration session.
 
-### 6.2. Bước 2 — Tạo danh tính cá nhân và đăng ký xác thực
+### 6.2. Step 2 — Create an individual identity and enroll authentication
 
-Danh tính truy cập phải gắn với người thật đã được xác minh qua quy trình của tổ chức. Việc nhận một email mang tên công ty nhà cung cấp chưa đủ để chứng minh người đó được chỉ định cho công việc.
+The access identity must be tied to a real person verified through the organization's process. Receiving an email bearing the vendor company's name is not sufficient proof that the person is assigned to the work.
 
-Tài khoản nên được cấu hình để:
+The account should be configured to:
 
-- Sử dụng xác thực đa yếu tố phù hợp với mức rủi ro.
-- Có ngày hết hạn và người bảo trợ.
-- Không tự nhận nhóm quản trị mặc định.
-- Không dùng chung với công việc quản trị nội bộ.
-- Có cơ chế khóa và phục hồi xác thực do tổ chức kiểm soát.
+- Use multi-factor authentication commensurate with the risk level.
+- Have an expiration date and an internal sponsor.
+- Not automatically inherit default administrative groups.
+- Not be shared with internal administrative work.
+- Have locking and authentication recovery mechanisms controlled by the organization.
 
-Nếu dùng liên kết danh tính với nhà cung cấp, cần hiểu ai có thể phát hành hoặc thay đổi danh tính phía họ. Việc liên kết giúp giảm quản lý mật khẩu cục bộ, nhưng tổ chức vẫn cần kiểm soát ủy quyền ở phía mình và có khả năng chặn truy cập khi cần.
+If identity federation with the vendor is used, understand who can issue or modify identities on their side. Federation reduces local password management, but the organization still needs authorization control on its own side and the ability to block access when necessary.
 
-### 6.3. Bước 3 — Cấp quyền theo yêu cầu cụ thể
+### 6.3. Step 3 — Grant privileges per specific request
 
-Một yêu cầu có chất lượng cần mô tả tài sản đích, công việc, lý do cần đặc quyền, thời gian và kết quả mong đợi. “Hỗ trợ hệ thống theo hợp đồng” quá rộng để xác định quyền cho một phiên.
+A well-formed request must describe the target asset, the work, why privilege is needed, the duration, and the expected outcome. "System support per contract" is too broad to determine privileges for a session.
 
-Kết hợp:
+Combine:
 
-- **Least privilege:** chỉ cấp quyền đủ cho tác vụ.
-- **JIT:** kích hoạt quyền gần thời điểm sử dụng và tự hết hạn.
-- **JEA hoặc giới hạn tác vụ tương đương:** giới hạn hành động quản trị khi nền tảng hỗ trợ.
-- **Phê duyệt theo phạm vi:** đúng chủ tài sản hoặc người được ủy quyền.
+- **Least privilege:** grant only enough privilege for the task.
+- **JIT:** activate privileges close to the time of use and expire them automatically.
+- **JEA or equivalent task restriction:** constrain administrative actions where the platform supports it.
+- **Scoped approval:** approved by the appropriate asset owner or authorized delegate.
 
-JIT chỉ điều chỉnh thời gian; nếu cấp toàn quyền quản trị trong hai giờ, kỹ sư vẫn có toàn quyền trong hai giờ đó. Muốn giảm phạm vi hành động phải thiết kế role, endpoint quản trị hoặc công cụ được phép.
+JIT only regulates time; if full administrative privilege is granted for two hours, the engineer still holds full privilege during those two hours. Reducing the scope of actions requires designing roles, management endpoints, or permitted tools.
 
-### 6.4. Bước 4 — Thực hiện phiên qua đường được quản lý
+### 6.4. Step 4 — Execute the session through a managed path
 
-Quyền truy cập tài nguyên cần đi qua điểm kiểm soát được xác định. Việc mở VPN thành công không nên tự động cho phép truy cập toàn bộ mạng quản trị.
+Resource access must pass through a defined control point. Successfully establishing a VPN connection should not automatically grant access to the entire management network.
 
-Tùy kiến trúc, đường đi có thể là:
+Depending on the architecture, the path may be:
 
 ```text
-Kỹ sư được định danh
-    -> xác thực và kiểm tra điều kiện truy cập
-    -> yêu cầu đã được phê duyệt
-    -> PAM broker hoặc điểm quản trị được kiểm soát
-    -> đúng tài sản và tài khoản đích được cấp
+Identified engineer
+    -> authentication and access condition checks
+    -> approved request
+    -> PAM broker or controlled management point
+    -> exact granted asset and target account
 ```
 
-Hệ thống nên kiểm tra lại quyền khi bắt đầu phiên, không chỉ ở thời điểm tạo ticket. Một phê duyệt cũ không được dùng để bỏ qua tài khoản đã bị khóa, tài sản đã chuyển phạm vi hoặc cửa sổ bảo trì đã kết thúc.
+The system should re-verify authorization at session start, not solely when the ticket was created. An old approval must not be used to bypass a locked account, an asset that has changed scope, or a maintenance window that has closed.
 
-### 6.5. Bước 5 — Kết thúc công việc và đối soát
+### 6.5. Step 5 — Work completion and reconciliation
 
-Khi kỹ sư báo hoàn thành, cần xác nhận cả kết quả công việc lẫn trạng thái quyền:
+When the engineer reports completion, confirm both the work outcome and the privilege state:
 
-- Dịch vụ đã đạt điều kiện bàn giao.
-- Quyền tạm thời đã hết hoặc bị thu hồi.
-- Phiên đã đóng; phiên treo được xử lý.
-- Credential đã được xoay vòng, hủy hoặc để hết hạn theo thiết kế.
-- Các thay đổi tài khoản, khóa, nhóm và cấu hình được đối soát.
-- Nhật ký và phê duyệt có thể liên kết với nhau.
+- The service meets handover conditions.
+- Temporary privileges have expired or been revoked.
+- Sessions are closed; hung sessions are handled.
+- Credentials have been rotated, destroyed, or allowed to expire as designed.
+- Changes to accounts, keys, groups, and configurations are reconciled.
+- Logs and approvals can be correlated with one another.
 
-Không đánh giá công việc hoàn tất chỉ bằng việc đóng ticket trong khi phiên đặc quyền vẫn còn mở.
+Do not consider the work complete merely by closing the ticket while a privileged session remains open.
 
-### 6.6. Bước 6 — Rà soát và offboarding
+### 6.6. Step 6 — Review and offboarding
 
-Khi nhân sự thay đổi hoặc hợp đồng kết thúc, xử lý cả danh tính dài hạn và những khả năng truy cập phát sinh trong quá trình hỗ trợ.
+When personnel change or a contract ends, handle both the long-term identity and any access capabilities introduced during support.
 
-Các đối tượng cần rà soát gồm danh tính truy cập, nhóm quyền, tài khoản đích, chứng thư, token, khóa SSH, lịch tác vụ, connector hỗ trợ từ xa và phiên đang hoạt động.
+Items to review include access identities, permission groups, target accounts, certificates, tokens, SSH keys, scheduled tasks, remote support connectors, and active sessions.
 
-Tài khoản không sử dụng trong một khoảng thời gian có thể cần khóa để rà soát. Tuy nhiên, “không có log đăng nhập” chỉ có ý nghĩa khi nguồn log đủ bao phủ các đường truy cập liên quan.
+Accounts unused for a period of time may need to be locked for review. However, "no login logs" is only meaningful when log sources adequately cover the relevant access paths.
 
-## 7. Thiết kế quyền theo công việc, không theo nhãn nhà cung cấp
+## 7. Design privileges by task, not by vendor label
 
-Một cách cấp quyền dễ gây lỗi là tạo nhóm `VendorAdmins`, thêm mọi kỹ sư hỗ trợ vào nhóm và gán quyền quản trị cho toàn bộ máy chủ.
+An error-prone approach to granting access is creating a `VendorAdmins` group, adding every support engineer to it, and assigning administrative rights across all servers.
 
-Cách làm rõ hơn là mô tả công việc trước:
+A clearer approach is to describe the task first:
 
-| Công việc | Quyền có thể phù hợp | Quyền cần cân nhắc riêng |
+| Task | Potentially appropriate privilege | Privilege requiring separate consideration |
 |---|---|---|
-| Đọc trạng thái dịch vụ | Xem tình trạng và log đã được giới hạn | Đọc toàn bộ dữ liệu khách hàng |
-| Khởi động lại một dịch vụ | Điều khiển đúng dịch vụ qua tác vụ được giới hạn | Quản trị toàn máy chủ |
-| Thay đổi cấu hình ứng dụng | Ghi đúng cấu hình và chạy bước kiểm tra được duyệt | Tạo người dùng hoặc thay chính sách xác thực |
-| Nâng cấp phần mềm | Quyền triển khai trong cửa sổ bảo trì | Giữ quyền cài đặt thường trực |
-| Chẩn đoán cơ sở dữ liệu | Các phép quan sát cần thiết, tài khoản hoặc role phù hợp | Xuất toàn bộ dữ liệu hoặc tạo quản trị viên mới |
-| Bảo trì thiết bị cũ | Phiên broker đến thiết bị được chỉ định | Kết nối trực tiếp từ mọi nguồn |
+| Read service status | View health status and restricted logs | Read all customer data |
+| Restart a service | Control the specific service via a restricted task | Full server administration |
+| Modify application configuration | Write the specific configuration and run approved validation steps | Create users or alter authentication policies |
+| Upgrade software | Deployment privileges within a maintenance window | Retaining standing installation privileges |
+| Diagnose database | Required observability permissions, appropriate account or role | Exporting all data or creating new administrators |
+| Maintain legacy device | Brokered session to designated device | Direct connection from any source |
 
-Không phải tác vụ nào cũng giới hạn được bằng một tập lệnh đơn giản. Một lệnh có thể gọi shell, nạp plugin hoặc thực thi script khác; một trình soạn thảo chạy với quyền cao có thể trở thành đường thực thi lệnh tùy ý.
+Not every task can be constrained by a simple command list. A command may invoke a shell, load plugins, or execute other scripts; an editor running with elevated privileges can become an arbitrary command execution path.
 
-Khi tác vụ thực sự yêu cầu quyền rộng, cần thể hiện rõ điều đó trong yêu cầu và chọn biện pháp bổ sung: tài sản hẹp, thời gian ngắn, giám sát trực tiếp khi cần, hạn chế đường truyền tệp và đối soát thay đổi sau phiên.
+When a task genuinely requires broad privileges, state this explicitly in the request and select compensating controls: narrow asset scope, short duration, live monitoring when needed, restricted file transfer paths, and post-session change reconciliation.
 
-## 8. Quản lý credential của nhà cung cấp
+## 8. Managing vendor credentials
 
-### 8.1. Ưu tiên giữ credential trong phạm vi quản lý
+### 8.1. Prefer keeping credentials under management
 
-Nếu nền tảng cho phép, kỹ sư nên mở phiên mà không nhận mật khẩu tài khoản đích. Credential được giữ trong vault và sử dụng bởi broker hoặc cơ chế được kiểm soát.
+Where the platform allows, engineers should open sessions without receiving the target account password. Credentials are held in a vault and used by a broker or controlled mechanism.
 
-Lợi ích là giảm việc sao chép mật khẩu vào email, ticket, trình quản lý mật khẩu cá nhân hay máy tính hỗ trợ. Nhưng phải kiểm tra thực tế sản phẩm và giao thức: một nhãn “không lộ mật khẩu” không đảm bảo người có quyền quản trị trên hệ thống đích không thể tạo đường truy cập khác.
+The benefit is reducing password copying into emails, tickets, personal password managers, or support laptops. However, verify the actual product and protocol behavior: a "no password exposure" label does not guarantee that someone with administrative privileges on the target system cannot create another access path.
 
-### 8.2. Khi bắt buộc phải giao credential
+### 8.2. When credential handoff is unavoidable
 
-Một số thiết bị hoặc quy trình bảo trì có thể yêu cầu cung cấp credential trực tiếp. Khi đó cần có quy trình checkout rõ ràng:
+Some devices or maintenance procedures may require providing credentials directly. In that case, a clear checkout workflow is required:
 
-1. Xác thực cá nhân nhận credential.
-2. Xác nhận yêu cầu và phạm vi tài sản.
-3. Ghi nhận thời điểm cấp và giới hạn sử dụng.
-4. Kiểm soát đường truy cập tương ứng.
-5. Đổi hoặc thu hồi credential sau sử dụng theo thiết kế.
-6. Xác minh credential cũ không còn sử dụng được trong phạm vi cần bảo vệ.
+1. Authenticate the individual receiving the credential.
+2. Confirm the request and asset scope.
+3. Record the issuance timestamp and usage limits.
+4. Control the corresponding access path.
+5. Change or revoke the credential after use as designed.
+6. Verify that the old credential can no longer be used within the protected scope.
 
-Không ghi mật khẩu vào trường mô tả ticket hoặc bản ghi phiên. Nếu mật khẩu đã bị tiết lộ ngoài kênh được phép, việc đánh dấu ticket là riêng tư không thay thế cho thu hồi hoặc xoay vòng.
+Do not record passwords in ticket description fields or session notes. If a password is exposed outside an approved channel, marking the ticket private does not substitute for revocation or rotation.
 
-### 8.3. Phân biệt xoay vòng, hết hạn và thu hồi
+### 8.3. Distinguishing rotation, expiration, and revocation
 
-- **Xoay vòng mật khẩu:** thay giá trị bí mật dùng cho lần xác thực tiếp theo.
-- **Hết hạn credential:** credential không còn hợp lệ sau thời điểm được cấu hình và được hệ thống thực thi.
-- **Thu hồi credential:** chủ động làm credential mất hiệu lực trước hạn, nếu cơ chế hỗ trợ.
-- **Dừng phiên:** chấm dứt kết nối hoặc ngữ cảnh đã được thiết lập.
+- **Password rotation:** replacing the secret value used for the next authentication.
+- **Credential expiration:** the credential ceases to be valid after a configured time and is enforced by the system.
+- **Credential revocation:** actively invalidating a credential before expiration, if supported by the mechanism.
+- **Session termination:** ending an established connection or security context.
 
-Các hành động này không tương đương. Đổi mật khẩu có thể không kết thúc phiên đã xác thực. Thu hồi danh tính ở cổng truy cập có thể không làm token đã phát hành mất hiệu lực ngay. Chứng thư có thời hạn ngắn vẫn có cửa sổ sử dụng đến lúc hết hạn nếu đích không kiểm tra cơ chế thu hồi phù hợp.
+These actions are not equivalent. Changing a password may not terminate an already authenticated session. Revoking an identity at the access portal may not immediately invalidate an already issued token. A short-lived certificate still retains a window of usability until expiration if the target does not check an appropriate revocation mechanism.
 
-Vì vậy, quy trình thu hồi phải xác định hành động cho từng loại credential và từng lớp phiên, đồng thời kiểm tra kết quả thực tế.
+Therefore, the revocation workflow must define actions for each credential type and each session layer, and verify actual outcomes.
 
-### 8.4. Không xoay vòng mù tài khoản có phụ thuộc
+### 8.4. Do not blindly rotate accounts with dependencies
 
-Một tài khoản hỗ trợ đôi khi bị dùng thêm cho dịch vụ hoặc tác vụ định kỳ. Đổi mật khẩu mà không biết phụ thuộc có thể làm gián đoạn hệ thống.
+A support account is sometimes also used by services or scheduled tasks. Changing the password without knowing dependencies can disrupt the system.
 
-Cần tách tài khoản người thao tác khỏi tài khoản dịch vụ. Với phụ thuộc đã tồn tại, kiểm kê, chuyển đổi có kế hoạch và xác minh hoạt động trước khi coi việc xoay vòng là ổn định.
+Separate human operator accounts from service accounts. For existing dependencies, inventory them, migrate in a planned manner, and verify operations before considering rotation stable.
 
-## 9. Giám sát phiên và bằng chứng
+## 9. Session monitoring and evidence
 
-Một bộ bằng chứng hữu ích cần nối được **người – quyền được duyệt – hoạt động thực tế – kết quả thu hồi**.
+A useful evidence package must connect **person – approved privilege – actual activity – revocation outcome**.
 
-Các dữ liệu thường cần liên kết:
+Data that typically needs to be correlated includes:
 
-- Mã danh tính cá nhân và nhà cung cấp.
-- Mã yêu cầu, change hoặc sự cố.
-- Người phê duyệt và thời gian phê duyệt.
-- Tài sản, tài khoản đích và quyền được cấp.
-- Thời điểm bắt đầu, kết thúc, dừng hoặc hết hạn.
-- Nhật ký tại cổng truy cập, PAM và hệ thống đích.
-- Thao tác truyền tệp, nâng quyền hoặc tạo credential nếu thu thập được.
-- Kết quả thu hồi, xoay vòng và bàn giao công việc.
+- Individual identity ID and vendor identifier.
+- Request, change, or incident ID.
+- Approver and approval timestamp.
+- Asset, target account, and granted privileges.
+- Start, end, termination, or expiration timestamps.
+- Logs at the access portal, PAM, and target system.
+- File transfer, privilege escalation, or credential creation actions if captured.
+- Revocation, rotation, and work handover outcomes.
 
-Dùng mã phiên hoặc mã liên kết để đối chiếu các nguồn. Đồng bộ thời gian giúp dựng lại trình tự, nhưng không nên chỉ dựa vào timestamp nếu có nhiều phiên gần nhau.
+Use a session ID or correlation ID to reconcile across sources. Time synchronization helps reconstruct sequence, but do not rely solely on timestamps when multiple sessions occur closely together.
 
-### 9.1. Recording có giới hạn
+### 9.1. Recording has limitations
 
-Video màn hình không nhất thiết cho biết mọi lệnh chạy trong nền. Nhật ký lệnh không nhất thiết phản ánh đầy đủ nội dung thao tác qua giao diện đồ họa. Kết nối mã hóa hoặc giao thức không được proxy hỗ trợ có thể làm giảm mức quan sát.
+Screen video does not necessarily show every command running in the background. Command logs do not necessarily reflect all interactions performed through a graphical interface. Encrypted connections or protocols unsupported by the proxy can reduce visibility.
 
-Vì thế, cần biết rõ đang ghi cái gì, phần nào không quan sát được và khi nào phải bổ sung log tại đích. Quy tắc dừng hoặc không cho mở phiên khi ghi hình lỗi cũng phải được xác định theo loại công việc; không mặc định mọi hệ thống PAM có cùng hành vi.
+Therefore, clearly understand what is being captured, what is unobservable, and when target-side logs must be added. Rules to terminate or block sessions when recording fails must also be defined per work type; do not assume every PAM system behaves identically.
 
-### 9.2. Bảo vệ cả bằng chứng lẫn dữ liệu xuất hiện trong bằng chứng
+### 9.2. Protect both the evidence and data appearing in the evidence
 
-Bản ghi phiên có thể chứa dữ liệu nhạy cảm. Quyền xem, tải và xóa bản ghi phải được giới hạn; bản ghi cần có cơ chế bảo vệ tính toàn vẹn và thời hạn lưu theo chính sách đã được phê duyệt.
+Session recordings may contain sensitive data. Permissions to view, download, and delete recordings must be restricted; recordings need integrity protection and retention periods aligned with approved policy.
 
-Người thực hiện phiên không nên có khả năng tự xóa dấu vết của mình. Người quản trị PAM cũng cần được giám sát phù hợp, vì họ có thể tác động đến chính điểm kiểm soát.
+The session operator should not be able to delete their own audit trail. PAM administrators also require appropriate oversight, as they can affect the control point itself.
 
-## 10. Thu hồi phải đi qua nhiều lớp
+## 10. Revocation must traverse multiple layers
 
-Giả sử kỹ sư cần bị chặn ngay vì được phát hiện dùng sai quyền. Chỉ khóa tài khoản ngoài chưa đủ để kết luận truy cập đã kết thúc.
+Suppose an engineer needs to be blocked immediately after being detected misusing privileges. Locking only the external account is insufficient to conclude that access has ended.
 
-| Lớp | Hành động có thể cần | Bằng chứng cần kiểm tra |
+| Layer | Action that may be required | Evidence to verify |
 |---|---|---|
-| Danh tính đầu vào | Khóa danh tính, bỏ nhóm hoặc chặn liên kết tương ứng | Lần đăng nhập mới bị từ chối |
-| Quyền đã cấp | Hủy grant đang có và yêu cầu chưa sử dụng | Không thể mở phiên mới bằng phê duyệt cũ |
-| Phiên tại cổng hoặc PAM | Dừng phiên và kết nối liên quan | Phiên không còn hoạt động |
-| Phiên ở hệ thống đích | Chấm dứt ngữ cảnh còn tồn tại nếu cần | Hoạt động đặc quyền thực sự dừng |
-| Credential đã cấp | Đổi mật khẩu, hủy token, thu hồi khóa hoặc chứng thư theo cơ chế | Credential cũ không còn được chấp nhận hoặc đã hết hạn được xác minh |
-| Đường truy cập | Chặn tuyến truy cập được sử dụng trái phép | Không còn đường trực tiếp ngoài kiểm soát |
-| Thay đổi duy trì truy cập | Rà soát tài khoản, khóa, nhóm, tác vụ và agent mới | Không còn khả năng truy cập ngoài phạm vi đã duyệt |
+| Entry identity | Lock identity, remove groups, or block corresponding federation | New login attempts are rejected |
+| Granted privileges | Cancel active grants and unused requests | Unable to open a new session using old approval |
+| Portal or PAM session | Terminate sessions and related connections | Session is no longer active |
+| Target system session | Terminate remaining contexts if needed | Privileged activity has genuinely stopped |
+| Issued credentials | Change password, revoke tokens, revoke keys or certificates per mechanism | Old credentials are no longer accepted or expiration is verified |
+| Access path | Block unauthorized access routes | No unmanaged direct path remains |
+| Persistence changes | Review new accounts, keys, groups, scheduled tasks, and agents | No access capability remains outside approved scope |
 
-Dừng phiên ở broker cũng không đảm bảo mọi tiến trình con trên đích đều kết thúc. Một tác vụ đã được khởi chạy có thể tiếp tục chạy. Cần xác định xem điều đó là một phần hợp lệ của công việc hay cần xử lý trong quy trình ứng phó.
+Terminating the session at the broker does not guarantee that every child process on the target ends. An already launched task may continue running. Determine whether that is a legitimate part of the work or needs handling in the incident response workflow.
 
-Trong sự cố, việc bảo toàn bằng chứng và khôi phục dịch vụ cần được điều phối bởi đầu mối nội bộ. Nhà cung cấp không nên là bên duy nhất có khả năng thu hồi tài khoản mà chính họ đang sử dụng.
+During an incident, evidence preservation and service recovery must be coordinated by internal points of contact. The vendor should not be the sole party capable of revoking an account they themselves are using.
 
-## 11. Ví dụ xuyên suốt: hỗ trợ lỗi dịch vụ sản xuất
+## 11. End-to-end example: production service fault support
 
-### 11.1. Yêu cầu ban đầu
+### 11.1. Initial request
 
-Ứng dụng thanh toán gặp lỗi kết nối. Vendor A đề nghị một kỹ sư đăng nhập bằng tài khoản quản trị miền để kiểm tra toàn bộ cụm máy chủ.
+A payment application encounters a connection error. Vendor A proposes that an engineer sign in with a domain administrator account to inspect the entire server cluster.
 
-Chủ dịch vụ xác nhận cần hỗ trợ, nhưng yêu cầu ban đầu chưa chỉ ra vì sao phải có quyền quản trị miền. Đội nội bộ cung cấp thông tin chẩn đoán ban đầu, sau đó thu hẹp công việc thành kiểm tra và điều chỉnh cấu hình một dịch vụ trên `app-prod-02`.
+The service owner confirms support is needed, but the initial request does not justify why domain admin privileges are required. The internal team provides initial diagnostics, then narrows the task to inspecting and adjusting the configuration of one service on `app-prod-02`.
 
-### 11.2. Thiết kế phiên
+### 11.2. Session design
 
-- Kỹ sư Nguyễn An sử dụng danh tính cá nhân `ext-vendor-a-an`.
-- Người bảo trợ xác nhận kỹ sư được chỉ định cho yêu cầu này.
-- Chủ tài sản phê duyệt cửa sổ hỗ trợ hai giờ.
-- Quyền được cấp cho đúng máy và tác vụ cần thiết.
-- Kỹ sư mở phiên qua PAM; credential đích do tổ chức quản lý.
-- Truyền tệp chỉ được bật cho gói chẩn đoán đã được duyệt.
-- Nhân sự nội bộ theo dõi khi thao tác có tác động cao.
+- Engineer Nguyen An uses the individual identity `ext-vendor-a-an`.
+- The sponsor confirms the engineer is assigned to this request.
+- The asset owner approves a two-hour support window.
+- Privileges are granted for the exact machine and required tasks.
+- The engineer opens a session through PAM; the target credential is managed by the organization.
+- File transfer is enabled only for the approved diagnostic package.
+- Internal personnel observe when high-impact operations occur.
 
-Nếu phát hiện phải thay đổi ngoài phạm vi, kỹ sư dừng ở điểm kiểm soát để yêu cầu bổ sung. Việc đã được mở phiên không cấp thẩm quyền mở rộng công việc.
+If changes outside scope are found to be needed, the engineer stops at the control checkpoint to request an amendment. Already having an open session does not grant authority to expand the scope of work.
 
-### 11.3. Kết thúc và xác minh
+### 11.3. Closure and verification
 
-Sau khi sửa lỗi:
+After fixing the fault:
 
-1. Đội nội bộ kiểm tra dịch vụ và xác nhận cấu hình đã thay đổi.
-2. Phiên kết thúc và grant bị thu hồi.
-3. Credential được xử lý theo chính sách của loại tài khoản.
-4. Kiểm tra không có tài khoản hoặc khóa hỗ trợ mới ngoài thay đổi đã duyệt.
-5. Liên kết log, phê duyệt, kết quả kiểm tra và mã phiên vào hồ sơ công việc.
+1. The internal team checks the service and confirms the configuration change.
+2. The session ends and the grant is revoked.
+3. Credentials are handled according to the account type's policy.
+4. Verify no new support accounts or keys exist outside approved changes.
+5. Link logs, approval, verification results, and session ID to the work record.
 
-Khi hợp đồng còn hiệu lực, danh tính cá nhân có thể được giữ ở trạng thái phù hợp để sử dụng cho lần hỗ trợ sau. Nhưng lần hỗ trợ sau phải có quyền mới theo công việc mới, không kế thừa grant của phiên vừa kết thúc.
+While the contract remains active, the individual identity may be retained in an appropriate state for future support engagements. However, the next engagement must receive a new privilege grant for the new work, rather than inheriting the grant from the session that just ended.
 
-## 12. Mẫu logic quyết định cấp phiên
+## 12. Sample session authorization decision logic
 
-Logic dưới đây là mã giả để làm rõ các điều kiện độc lập; nó không phải cấu hình triển khai cho một sản phẩm:
+The logic below is pseudocode to clarify independent conditions; it is not a deployment configuration for a specific product:
 
 ```text
 function authorizeVendorSession(identity, request, target, now):
@@ -392,81 +392,81 @@ function authorizeVendorSession(identity, request, target, now):
     startManagedSession()
 ```
 
-Điểm hết hạn được tính khi mở phiên chỉ là một phần. Khi danh tính bị khóa hoặc grant bị thu hồi giữa phiên, hệ thống cần cơ chế thực thi thay đổi đó theo thiết kế. Nếu nền tảng chỉ kiểm tra lúc đăng nhập, tổ chức phải biết khoảng trống này và có cách dừng phiên phù hợp.
+Calculating the deadline when opening the session is only part of the picture. When an identity is locked or a grant is revoked mid-session, the system needs a mechanism to enforce that change as designed. If the platform only checks at login time, the organization must be aware of this gap and have an appropriate way to terminate the session.
 
-Cũng cần xử lý khác nhau giữa lỗi điều kiện truy cập và sự cố khẩn cấp. Nếu thiếu quan sát bắt buộc, không âm thầm mở phiên như bình thường; chuyển sang quy trình khẩn cấp được định nghĩa và ghi nhận đầy đủ nếu tổ chức cho phép.
+Access condition failures and emergency situations must also be handled differently. If mandatory observation is unavailable, do not silently open the session as normal; transition to a defined emergency procedure and log thoroughly if the organization permits it.
 
-## 13. Ngoại lệ và cách quản lý
+## 13. Exceptions and how to manage them
 
-### 13.1. Thiết bị chỉ có một tài khoản quản trị
+### 13.1. Device with only a single administrative account
 
-Giữ credential trong PAM, định danh từng người ở đầu vào, kiểm soát đường truy cập và liên kết phiên với tài khoản đích. Hạn chế sử dụng đồng thời nếu làm mất khả năng đối chiếu. Ghi rõ giới hạn quy trách nhiệm tại hệ thống đích.
+Keep the credential in PAM, identify each person at the entry point, control the access path, and bind the session to the target account. Restrict concurrent use if it undermines correlation. Explicitly document accountability limitations at the target system.
 
-### 13.2. Nhà cung cấp yêu cầu công cụ hỗ trợ riêng
+### 13.2. Vendor requires a proprietary support tool
 
-Kiểm tra công cụ có tạo kết nối luôn bật, tài khoản riêng, khả năng truyền tệp hoặc thực thi từ xa ngoài PAM hay không. Xác định người sở hữu, cách bật/tắt, log và cơ chế thu hồi.
+Check whether the tool creates always-on connections, dedicated accounts, file transfer capabilities, or remote execution outside PAM. Identify the owner, enable/disable controls, logs, and revocation mechanisms.
 
-Không coi việc phiên màn hình chính đã được ghi là đủ nếu công cụ còn một đường điều khiển khác không được quản lý.
+Do not treat main screen recording as sufficient if the tool maintains another unmanaged control channel.
 
-### 13.3. Cần hỗ trợ ngoài giờ
+### 13.3. After-hours support required
 
-Có thể chuẩn bị trước danh tính và quy trình trực ca, nhưng quyền đặc quyền chỉ được kích hoạt khi có công việc. Quy trình cần chỉ rõ ai có quyền duyệt ngoài giờ và ai có thể can thiệp vào phiên.
+Identities and on-call procedures can be prepared in advance, but privileged access is only activated when work arises. The procedure must specify who has after-hours approval authority and who can intervene in a session.
 
-### 13.4. Nhà thầu phụ thay người thực hiện
+### 13.4. Subcontractor substituting personnel
 
-Không chuyển giao tài khoản của kỹ sư cũ. Xác minh người mới, quan hệ với nhà cung cấp, phạm vi được phép và người bảo trợ; cấp danh tính và quyền riêng. Việc một công ty được ký hợp đồng không tự động xác nhận mọi người mà công ty đó giới thiệu đều được phép truy cập.
+Do not transfer the previous engineer's account. Verify the new person, their relationship with the vendor, permitted scope, and sponsor; issue a separate identity and grant. A company holding a contract does not automatically verify that every individual that company introduces is authorized to access systems.
 
-### 13.5. Bảo trì làm gián đoạn điểm kiểm soát PAM
+### 13.5. Maintenance disrupting PAM control points
 
-Lập kế hoạch đường quản trị và phục hồi trước khi bắt đầu. Nếu cần ngoại lệ khẩn cấp, xác định trước tài sản, người kích hoạt, thời hạn, cách lưu bằng chứng và bước thu hồi. Không để chính công việc bảo trì biến thành một ngoại lệ không có điểm kết thúc.
+Plan administrative and recovery paths before starting. If an emergency exception is needed, pre-define the assets, activator, duration, evidence preservation method, and revocation steps. Do not allow the maintenance work itself to turn into an open-ended exception.
 
-## 14. Những lỗi thường gặp và dấu hiệu nhận biết
+## 14. Common design flaws and warning signs
 
-| Lỗi thiết kế | Dấu hiệu | Cách điều chỉnh |
+| Design flaw | Symptom | Corrective action |
 |---|---|---|
-| Dùng chung danh tính đầu vào | Log chỉ có tên hãng hoặc đội hỗ trợ | Định danh cá nhân và ánh xạ từng phiên |
-| Cấp quyền theo thời hạn hợp đồng | Tài khoản quản trị luôn hoạt động nhiều tháng | Tách thời hạn danh tính và thời hạn grant |
-| Chỉ kiểm soát VPN | Kết nối mạng thành công là truy cập được nhiều máy | Thêm ủy quyền theo tài sản và tác vụ |
-| Có PAM nhưng vẫn có đường trực tiếp | Credential dùng được từ máy ngoài broker | Kiểm soát đường truy cập và credential |
-| Tin rằng ghi hình ngăn được mọi sai phạm | Không có quyền dừng hoặc rà soát tại đích | Kết hợp giới hạn quyền, giám sát và thu hồi |
-| Chỉ khóa tài khoản khi kết thúc | Phiên, token hoặc khóa vẫn còn hiệu lực | Thu hồi theo từng lớp và xác minh |
-| Cho phép tự tạo tài khoản hỗ trợ | Xuất hiện credential không có chủ sở hữu | Đối soát thay đổi và quản lý danh tính phát sinh |
-| Không có người bảo trợ | Không ai xác nhận tài khoản còn cần thiết | Gán chủ trách nhiệm và đặt lịch rà soát |
-| Trộn tài khoản người và dịch vụ | Xoay vòng làm agent hoặc tác vụ ngừng chạy | Tách danh tính và quản lý phụ thuộc |
-| Gia hạn tự động theo thói quen | Không có công việc cụ thể cho lần gia hạn | Yêu cầu xác nhận lại nhu cầu và phạm vi |
+| Shared entry identity | Logs only show vendor or support team name | Individual identification and per-session mapping |
+| Granting privileges for contract duration | Admin account stays active for months | Separate identity lifetime from grant lifetime |
+| Controlling only at VPN | Network connection succeeds and exposes many hosts | Add per-asset and per-task authorization |
+| PAM present alongside direct paths | Credentials usable from hosts outside the broker | Control access paths and credentials |
+| Believing recording prevents all misconduct | No ability to terminate or review at target | Combine privilege restriction, monitoring, and revocation |
+| Only locking the account on closure | Sessions, tokens, or keys remain valid | Revoke across each layer and verify |
+| Allowing self-creation of support accounts | Ownerless credentials appear | Reconcile changes and manage emergent identities |
+| No internal sponsor | No one confirms whether the account is still needed | Assign accountable owner and schedule reviews |
+| Mixing human and service accounts | Rotation breaks agents or scheduled jobs | Separate identities and manage dependencies |
+| Routine automatic renewals | No specific task tied to the renewal | Require re-verification of need and scope |
 
-## 15. Đánh giá hiệu quả kiểm soát
+## 15. Evaluating control effectiveness
 
-Một số chỉ số giúp phát hiện lỗ hổng vận hành:
+Several metrics help detect operational gaps:
 
-- Tỷ lệ danh tính nhà cung cấp có người bảo trợ và ngày hết hạn hợp lệ.
-- Số tài khoản đặc quyền thường trực còn tồn tại cho nhân sự bên ngoài.
-- Tỷ lệ phiên liên kết được với yêu cầu đã phê duyệt và một cá nhân cụ thể.
-- Số lần cấp quyền vượt thời hạn hoặc vượt phạm vi tài sản.
-- Thời gian từ khi có yêu cầu thu hồi đến khi chặn được truy cập ở các lớp liên quan.
-- Số credential hoặc đường hỗ trợ phát hiện ngoài kiểm kê.
-- Tỷ lệ kiểm tra sau phiên phát hiện tài khoản, khóa hoặc thay đổi chưa được duyệt.
-- Số ngoại lệ đã quá hạn mà chưa được xử lý.
+- Percentage of vendor identities with a valid internal sponsor and expiration date.
+- Number of standing privileged accounts still existing for external personnel.
+- Percentage of sessions linked to an approved request and a specific individual.
+- Number of grants exceeding approved duration or asset scope.
+- Time from revocation request to blocking access across relevant layers.
+- Number of credentials or support paths discovered outside inventory.
+- Percentage of post-session checks detecting unapproved accounts, keys, or changes.
+- Number of overdue exceptions not yet resolved.
 
-Cần xác định mẫu số và phạm vi quan sát. “100% phiên đi qua PAM có recording” không cho biết có bao nhiêu phiên đang đi ngoài PAM. “100% tài khoản trong kho đã xoay vòng” không chứng minh mọi tài khoản đặc quyền của nhà cung cấp đều đã được đưa vào kho.
+Define the denominator and observation scope clearly. "100% of sessions through PAM have recordings" does not indicate how many sessions are bypassing PAM. "100% of accounts in the vault have rotated" does not prove every vendor privileged account has been onboarded to the vault.
 
-Có thể dùng các tình huống kiểm tra vận hành như: hết hạn giữa phiên; nhân sự nhà cung cấp đổi đơn vị; cổng truy cập bị khóa nhưng token đích chưa hết hạn; đường truy cập trực tiếp vô tình được mở; hoặc dịch vụ recording không hoạt động. Kết quả cần phản ánh truy cập thực tế, không chỉ trạng thái cấu hình.
+Operational test scenarios can include: mid-session expiration; vendor staff changing assignments; access portal locked while target token has not expired; direct access path accidentally opened; or recording service unavailable. Results must reflect actual access behavior, not just configuration state.
 
-## 16. Tự kiểm tra sau bài học
+## 16. Post-lesson self-check
 
-1. **Tài khoản vendor có MFA và VPN đã đủ để được coi là kiểm soát tốt chưa?**  
-   Chưa. Cần kiểm soát quyền tại tài sản đích, thời hạn, phê duyệt, đường truy cập, hoạt động trong phiên và thu hồi. MFA chủ yếu củng cố bước xác thực; VPN chủ yếu cung cấp đường kết nối theo cấu hình.
+1. **Are MFA and VPN sufficient to consider a vendor account well-controlled?**  
+   Not yet. Controls are also needed for privileges at the target asset, duration, approval, access path, in-session activity, and revocation. MFA primarily strengthens the authentication step; VPN primarily provides a configured network path.
 
-2. **Một thiết bị dùng tài khoản quản trị chung có thể được quản lý trong PAM không?**  
-   Có thể, nếu tổ chức kiểm soát credential và đường truy cập, định danh từng người trước broker và giữ được liên kết với phiên. Khả năng quy trách nhiệm vẫn có giới hạn nếu còn đường trực tiếp hoặc log đích không phân biệt phiên.
+2. **Can a device using a shared administrative account be managed in PAM?**  
+   Yes, if the organization controls the credential and access path, identifies each individual before the broker, and maintains linkage to the session. Accountability still has limitations if direct paths remain or target logs do not distinguish sessions.
 
-3. **Đổi mật khẩu sau phiên có đảm bảo nhà cung cấp mất mọi quyền truy cập không?**  
-   Không. Cần xem phiên đang tồn tại, token, khóa, chứng thư, tài khoản mới và các cơ chế duy trì truy cập khác.
+3. **Does changing the password after a session guarantee the vendor has lost all access?**  
+   No. Active sessions, tokens, keys, certificates, newly created accounts, and other persistence mechanisms must also be examined.
 
-4. **Danh tính có ngày hết hạn sau sáu tháng có nên giữ quyền quản trị sáu tháng không?**  
-   Không nên suy diễn như vậy. Danh tính thể hiện quan hệ truy cập; grant đặc quyền phải gắn với nhu cầu và khoảng thời gian cụ thể.
+4. **Should an identity with an expiration date six months away keep administrative privileges for six months?**  
+   Do not draw that conclusion. The identity represents the access relationship; privileged grants must be tied to a specific need and time window.
 
-5. **Ai chịu trách nhiệm xác nhận công việc và thu hồi?**  
-   Trách nhiệm phải được phân công cho các đầu mối nội bộ: người bảo trợ, chủ tài sản, vận hành PAM và đầu mối ứng phó khi cần. Nhà cung cấp cung cấp thông tin và thực hiện công việc trong quyền được cấp.
+5. **Who is responsible for confirming work completion and revocation?**  
+   Responsibilities must be assigned to internal roles: sponsor, asset owner, PAM operations, and incident response leads when needed. The vendor provides information and performs work within granted privileges.
 
-Một vendor privileged account được quản lý tốt phải trả lời được: **ai dùng, dùng để làm gì, trên đâu, trong bao lâu, đã làm gì và quyền đã kết thúc như thế nào**.
+A well-managed vendor privileged account must be able to answer: **who used it, for what purpose, on which assets, for how long, what they did, and how the privileges ended**.

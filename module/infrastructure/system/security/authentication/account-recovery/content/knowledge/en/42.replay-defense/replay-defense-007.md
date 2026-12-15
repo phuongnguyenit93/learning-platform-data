@@ -1,96 +1,96 @@
-# Replay incident response — Ứng phó sự cố phát lại trong khôi phục tài khoản
+# Replay incident response — Responding to replay incidents in account recovery
 
-Một cảnh báo “recovery token đã được dùng lại” có thể xuất hiện khi người dùng bấm hai lần, trình duyệt gửi lại request sau lỗi mạng hoặc kẻ tấn công cố tận dụng một token bị lộ. Ba tình huống này có thể tạo log gần giống nhau nhưng cần phản ứng khác nhau.
+An alert saying "recovery token was reused" can appear when a user clicks twice, a browser resends a request after a network error, or an attacker tries to exploit a leaked token. These three situations can produce nearly identical logs yet require different responses.
 
-**Replay incident response** là quá trình xác định việc phát lại có tạo thêm quyền hoặc tác động trái phép hay không, ngăn tác động tiếp diễn, bảo toàn bằng chứng và đưa tài khoản về trạng thái được kiểm soát. Đếm số request bị từ chối chỉ là điểm bắt đầu; điều quan trọng là những thay đổi nào đã thực sự được commit và ai còn có thể sử dụng quyền sau đó.
+**Replay incident response** is the process of determining whether replay created additional privileges or unauthorized effects, halting ongoing impact, preserving evidence, and returning the account to a controlled state. Counting rejected requests is only the starting point; what matters is which changes were actually committed and who can still exercise privileges afterward.
 
-Bài học đặt sự cố trong bối cảnh khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực. Các mức ưu tiên, tên sự kiện và runbook dưới đây là thiết kế minh họa, cần được điều chỉnh theo hệ thống và rủi ro của tổ chức.
+This lesson frames incidents in the context of password, MFA, passkey, or authentication device recovery. The priority tiers, event names, and runbooks below are illustrative designs and must be tailored to the organization's systems and risks.
 
-## 1. Một sự kiện replay chưa đồng nghĩa tài khoản bị chiếm
+## 1. A replay event does not automatically mean account takeover
 
-Cần tách ba câu hỏi:
+Three questions must be separated:
 
-1. Có request hoặc bằng chứng bị gửi lại không?
-2. Hệ thống có thực hiện thêm một tác động ngoài quyền đã cấp không?
-3. Một người không được phép có đang kiểm soát credential, session hoặc kênh khôi phục không?
+1. Was a request or proof re-sent?
+2. Did the system execute an additional effect beyond the granted authority?
+3. Does an unauthorized party currently control credentials, sessions, or recovery channels?
 
-Câu trả lời cho câu trước không tự quyết định câu sau.
+The answer to an earlier question does not automatically decide the next.
 
-| Quan sát | Điều có thể kết luận | Điều chưa thể kết luận |
+| Observation | What can be concluded | What cannot yet be concluded |
 | --- | --- | --- |
-| Token đã dùng bị từ chối | Có lần thử với bằng chứng không còn hợp lệ | Có thêm lần đổi mật khẩu |
-| Hai phản hồi HTTP 200 | Hai request nhận phản hồi thành công ở tầng HTTP | Có hai transaction đổi credential |
-| Một grant gắn với hai thay đổi credential đã commit | Có dấu hiệu vi phạm thuộc tính dùng một lần | Người nào là chính chủ nếu chưa có bằng chứng khác |
-| MFA mới được gắn sau một lần khôi phục mà chủ tài khoản phủ nhận | Có dấu hiệu chiếm quyền cần xử lý khẩn | Toàn bộ phạm vi tài khoản hoặc hệ thống đã bị ảnh hưởng |
-| IP hoặc thiết bị khác nhau | Có khác biệt về nguồn truy cập quan sát được | Chắc chắn là hai người khác nhau |
+| Used token rejected | An attempt occurred with proof no longer valid | That another password change occurred |
+| Two HTTP 200 responses | Two requests received success responses at the HTTP layer | That two credential-change transactions occurred |
+| One grant linked to two committed credential changes | Evidence of a single-use property violation | Which party is the legitimate owner without other proof |
+| New MFA added after a recovery the owner denies | Evidence of hijacking requiring urgent handling | That the entire account scope or system was affected |
+| Different IPs or devices | Observed difference in access sources | That they are definitely two different people |
 
-Hai phản hồi 200 có thể là kết quả idempotent trả lại cùng một operation. Ngược lại, một phản hồi 500 có thể xảy ra sau khi thay đổi đã commit nhưng trước khi trả kết quả. Vì vậy, không dùng mã HTTP làm nguồn chuẩn duy nhất cho ảnh hưởng nghiệp vụ.
+Two 200 responses could be idempotent results returning the same operation. Conversely, a 500 response can occur after a change committed but before the result was returned. Therefore, never use HTTP status codes as the sole source of truth for business impact.
 
-Một kẻ tấn công sử dụng token trước chính chủ có thể chỉ tạo đúng một lần khôi phục thành công. Nếu chính chủ thử sau và bị chặn replay, cơ chế một lần vẫn hoạt động nhưng tài khoản có thể đã bị chiếm. Người nhận được kết quả thành công không mặc nhiên là người có quyền.
+An attacker using a token before the rightful owner may produce exactly one successful recovery. If the rightful owner tries afterward and is blocked for replay, the single-use mechanism still worked, yet the account may already be compromised. Whoever got the success response is not implicitly the authorized owner.
 
-## 2. Mục tiêu của phản ứng sự cố
+## 2. Goals of incident response
 
-Một runbook phù hợp cần đồng thời đạt các mục tiêu:
+A sound runbook must simultaneously achieve these goals:
 
-- Ngăn bằng chứng hoặc quyền khôi phục bị lạm dụng tiếp.
-- Xác định các thay đổi đã xảy ra và quyền còn tồn tại.
-- Giữ được dấu vết để phân tích nguyên nhân và phạm vi.
-- Khôi phục quyền kiểm soát cho người được xác minh phù hợp.
-- Giảm ảnh hưởng tới người dùng hợp lệ.
-- Khắc phục nguyên nhân khiến replay có thể gây tác động.
+- Prevent further abuse of recovery proof or privileges.
+- Identify changes that occurred and privileges that remain active.
+- Preserve trails for root-cause and scope analysis.
+- Restore control to a properly verified owner.
+- Minimize disruption to legitimate users.
+- Remediate the root cause that allowed replay to have an impact.
 
-NIST SP 800-61 Rev. 3 đặt ứng phó sự cố trong quản trị rủi ro an ninh mạng theo CSF 2.0, thay vì coi nó chỉ là công việc xử lý sau khi có cảnh báo. Xem [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
+NIST SP 800-61 Rev. 3 places incident response within cybersecurity risk management under CSF 2.0, rather than treating it solely as reactive work after an alert fires. See [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
 
-Trong phạm vi bài học, có thể hình dung quá trình xử lý như sau:
+Within this lesson's scope, the handling flow can be visualized as:
 
 ```mermaid
 flowchart TD
-    A[Nhận tín hiệu replay] --> B[Đối chiếu tác động và trạng thái chuẩn]
-    B --> C{Có tác động trái phép hoặc rủi ro đang tiếp diễn?}
-    C -->|Có| D[Khoanh vùng và vô hiệu hóa quyền phù hợp]
-    C -->|Chưa rõ| E[Giữ bằng chứng và đánh giá thêm theo thời hạn]
-    C -->|Chưa có bằng chứng| F[Theo dõi và hỗ trợ retry hợp lệ]
-    D --> G[Xác minh chủ tài khoản và khôi phục an toàn]
+    A[Receive replay signal] --> B[Correlate impact and authoritative state]
+    B --> C{Unauthorized impact or ongoing risk?}
+    C -->|Yes| D[Contain and invalidate appropriate privileges]
+    C -->|Unclear| E[Preserve evidence and review on a deadline]
+    C -->|No evidence| F[Monitor and assist legitimate retry]
+    D --> G[Verify account owner and recover safely]
     E --> B
-    G --> H[Khắc phục nguyên nhân và theo dõi]
+    G --> H[Remediate root cause and monitor]
     F --> H
 ```
 
-Bảo toàn bằng chứng và khoanh vùng có thể diễn ra song song. Không cần chờ phân tích hoàn hảo mới ngăn một hành vi chiếm tài khoản đang tiếp diễn, nhưng phải ghi rõ quyết định dựa trên dữ kiện nào và còn điều gì chưa biết.
+Evidence preservation and containment can happen in parallel. One need not wait for a perfect analysis before stopping an ongoing account takeover, but one must document which facts decisions relied upon and what remains unknown.
 
-## 3. Phân loại ban đầu theo tác động và độ tin cậy
+## 3. Initial triage by impact and confidence
 
-Một cách phân loại minh họa:
+An illustrative triage classification:
 
-| Mức xử lý | Dấu hiệu chính | Hướng xử lý |
+| Handling tier | Primary signal | Response direction |
 | --- | --- | --- |
-| Theo dõi | Request lặp cùng operation, không có tác động mới | Giữ dấu vết, hỗ trợ người dùng, điều chỉnh nhiễu cảnh báo nếu có cơ sở |
-| Điều tra ưu tiên | Nhiều lần dùng lại từ nguồn khác hoặc có báo cáo token bị lộ | Xác định quyền còn hoạt động, xem xét thu hồi đúng phạm vi |
-| Sự cố chiếm quyền nghi ngờ | Thay credential hoặc MFA bị chủ tài khoản phủ nhận | Hạn chế thay đổi nhạy cảm, xử lý session và xác minh độc lập |
-| Sự cố kỹ thuật đã xác nhận | Một grant tạo nhiều thay đổi đã commit hoặc quyền đã hủy vẫn được chấp nhận | Ngăn đường xử lý dễ tổn thương, mở rộng phạm vi điều tra |
-| Chưa xác định | Thiếu log hoặc trạng thái mâu thuẫn | Ghi nhận khoảng trống, đặt thời hạn đánh giá và chọn kiểm soát tạm thời tương xứng |
+| Monitor | Repeated requests for the same operation, no new impact | Keep trail, assist user, tune alert noise if justified |
+| Priority investigation | Multiple reuses from different sources or reported token leak | Identify still-active privileges, consider scoped revocation |
+| Suspected compromise incident | Credential or MFA change denied by account owner | Restrict sensitive changes, handle sessions, verify independently |
+| Confirmed technical defect | One grant produced multiple committed changes or revoked privilege accepted | Block vulnerable code path, expand scope investigation |
+| Undetermined | Missing logs or conflicting state | Document gaps, set review deadline, pick proportional interim controls |
 
-Các mức này không phải thang phân loại bắt buộc của một tiêu chuẩn. Tổ chức còn cần xét giá trị tài khoản, quyền quản trị, khả năng truy cập dữ liệu và mức độ lan rộng.
+These tiers are not a mandatory taxonomy from a standard. Organizations must also weigh account value, administrative privileges, data access, and blast radius.
 
-Không tự động khóa một tài khoản chỉ vì người ngoài liên tục gọi chức năng quên mật khẩu. Nếu tín hiệu công khai đủ để kích hoạt khóa, kẻ tấn công có thể dùng chính cơ chế phản ứng sự cố để từ chối dịch vụ cho nạn nhân.
+Do not automatically lock an account just because an outsider repeatedly triggers forgot-password. If public signals suffice to trigger a lock, an attacker can weaponize the incident response mechanism to deny service to the victim.
 
-Ngược lại, tài khoản quản trị có thay đổi MFA trái phép cần được ưu tiên ngay cả khi mới có một request đáng ngờ. Số lượng nhỏ không đồng nghĩa tác động nhỏ.
+Conversely, an administrative account with an unauthorized MFA change requires priority attention even from a single suspicious request. Low volume does not mean low impact.
 
-## 4. Bằng chứng cần thu thập
+## 4. Evidence to collect
 
-Nguồn chuẩn trước hết là trạng thái và lịch sử thay đổi mà hệ thống có thể tin cậy. Có thể đối chiếu:
+The primary source of truth is state and change history the system can trust. Correlate:
 
-| Nhóm dữ liệu | Câu hỏi cần trả lời |
+| Data group | Questions to answer |
 | --- | --- |
-| Hồ sơ recovery request và grant | Được phát hành cho ai, mục đích gì, khi nào, trạng thái hiện tại là gì? |
-| Lịch sử credential | Có bao nhiêu lần thay đổi đã commit, liên quan operation nào? |
-| Recovery session | Token nguồn có tạo quyền trung gian không, quyền đó còn hoạt động không? |
-| Session và refresh token | Quyền nào được tạo hoặc sử dụng sau sự kiện khôi phục? |
-| Kênh khôi phục và authenticator | Có thêm, xóa hoặc đổi email, số điện thoại, MFA, passkey không? |
-| Cấu hình và bản triển khai | Instance nào xử lý, dùng phiên bản logic và chế độ vận hành nào? |
-| Audit của công cụ hỗ trợ | Có nhân viên hoặc quy trình thủ công thay đổi tài khoản không? |
+| Recovery request and grant records | Who was it issued for, for what purpose, when, and what is its current state? |
+| Credential history | How many committed changes occurred, and to which operations do they link? |
+| Recovery sessions | Did the source token create intermediate privileges, and are they still active? |
+| Sessions and refresh tokens | Which privileges were created or used after the recovery event? |
+| Recovery channels and authenticators | Were email, phone, MFA, or passkeys added, removed, or changed? |
+| Configuration and deployments | Which instance handled it, under which logic version and operating mode? |
+| Support tool audits | Did staff or manual workflows modify the account? |
 
-Một tập thuộc tính sự kiện minh họa:
+An illustrative set of event attributes:
 
 ```json
 {
@@ -111,23 +111,23 @@ Một tập thuộc tính sự kiện minh họa:
 }
 ```
 
-Các ID trong ví dụ phục vụ đối chiếu nội bộ, không phải bearer credential. Nếu một ID thực tế cũng cấp quyền truy cập, nó phải được xem là bí mật và không được đưa vào log thông thường.
+The IDs in the example serve internal correlation, not bearer credentials. If an actual ID also grants access, it must be treated as a secret and excluded from normal logs.
 
-OWASP khuyến nghị log đủ ngữ cảnh về thời điểm, nơi phát sinh, chủ thể và hành động, đồng thời dùng interaction identifier để nối các sự kiện liên quan. Các bí mật như access token, mật khẩu và session ID thô cần được loại khỏi log. Xem [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends logging sufficient context regarding when, where, who, and what happened, while using an interaction identifier to link related events. Secrets such as access tokens, passwords, and raw session IDs must be excluded from logs. See [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Không yêu cầu người dùng gửi toàn bộ email chứa token hoặc cookie để “đối chiếu nhanh”. Có thể thu mã tham chiếu không cấp quyền và thời điểm tương đối qua kênh hỗ trợ phù hợp.
+Never ask users to send entire emails containing tokens or cookies for "quick verification." Non-privilege-granting reference codes and approximate timestamps can be collected via approved support channels.
 
-### Thời gian và nguồn dữ liệu cũng có thể gây nhầm lẫn
+### Timestamps and data sources can also mislead
 
-Thời điểm sự kiện phát sinh khác thời điểm log được thu nhận. Log tới muộn không chứng minh request xảy ra muộn. Hai đồng hồ lệch nhau không đủ để khẳng định thứ tự commit.
+When an event occurred differs from when a log was ingested. A late log does not prove the request happened late. Two skewed clocks are insufficient to assert commit ordering.
 
-Khi thứ tự có ý nghĩa, ưu tiên liên kết operation, phiên bản credential, phiên bản bảo mật và dữ liệu transaction phù hợp. Không coi một ID tăng dần bất kỳ hoặc timestamp do client gửi là thứ tự commit chắc chắn.
+When ordering matters, prioritize operation links, credential versions, security versions, and relevant transaction data. Never treat an arbitrary incrementing ID or client-supplied timestamp as guaranteed commit order.
 
-Trace ID do client cung cấp có thể bị giả hoặc tái sử dụng. Hệ thống nên có định danh do máy chủ kiểm soát và xác định rõ độ tin cậy của từng trường.
+Client-supplied trace IDs can be forged or reused. Systems should have server-controlled identifiers and clearly define the trustworthiness of each field.
 
-## 5. Bảo toàn bằng chứng mà không giữ quyền nguy hiểm
+## 5. Preserving evidence without keeping dangerous privileges active
 
-Trong thiết kế minh họa, hồ sơ sự cố có thể lưu:
+In the illustrative design, an incident record might store:
 
 ```text
 IncidentRecord
@@ -143,292 +143,292 @@ IncidentRecord
   nextReviewAt
 ```
 
-Các bản trích xuất cần có phạm vi, thời điểm thu thập, nguồn và người thực hiện. Có thể ghi hash của tệp bằng chứng để kiểm tra tính toàn vẹn sau khi thu thập, nhưng hash không tự chứng minh nguồn dữ liệu ban đầu là đáng tin.
+Extracts must include scope, collection time, source, and collector. File hashes of evidence can be recorded to check post-collection integrity, though a hash does not prove the original data source was trustworthy.
 
-Giữ dữ liệu gốc trong nơi lưu hạn chế quyền sửa; bản phân tích hoặc bản đã che thông tin được quản lý riêng. Không xóa hàng grant hoặc ghi đè trạng thái lịch sử chỉ để bảng dữ liệu trông “sạch”.
+Keep original data in write-restricted storage; manage analytical or redacted copies separately. Never delete grant rows or overwrite historical states merely to make database tables look "clean."
 
-Bảo toàn bằng chứng không có nghĩa tiếp tục cho token hoạt động. Có thể giữ thông tin grant, trạng thái thu hồi và liên kết audit trong khi vô hiệu hóa quyền của nó.
+Preserving evidence does not mean leaving tokens active. Grant metadata, revocation status, and audit links can be kept while disabling the privilege itself.
 
-Nếu phát hiện token thô đã lọt vào log, đây còn là một nguồn lộ bí mật. Cần hạn chế truy cập, xem xét các quyền có thể bị lộ và xử lý bản sao theo quy trình lưu giữ bằng chứng của tổ chức. Không chuyển nguyên log đó sang chat, ticket hoặc báo cáo rộng rãi.
+If raw tokens are discovered in logs, that is also a secret-exposure vector. Restrict access, review potentially exposed privileges, and handle copies under the organization's evidence-retention process. Do not paste those raw logs into chat, tickets, or broad reports.
 
-## 6. Dựng lại chuỗi sự kiện
+## 6. Reconstructing the chain of events
 
-Một chuỗi sự kiện hữu ích phải nối được việc cấp quyền với tác động:
+A useful timeline must connect privilege issuance to impact:
 
 ```text
-Phát hành grant
-    → gửi thông điệp hoặc tiếp nhận bằng chứng
-    → đổi grant thành quyền trung gian nếu có
-    → tiêu thụ quyền để thay credential
+Issue grant
+    → send message or receive proof
+    → exchange grant for intermediate privilege if applicable
+    → consume privilege to change credential
     → commit operation
-    → tạo hoặc sử dụng session
-    → thay đổi tiếp theo trong tài khoản
+    → create or use session
+    → subsequent changes in account
 ```
 
-Ví dụ hai nhánh có cùng cảnh báo replay:
+Example of two branches triggering the same replay alert:
 
-### Nhánh A: retry bị chặn đúng
+### Branch A: properly blocked retry
 
 ```text
-10:00:00  Grant G được tiêu thụ trong operation O1.
-10:00:01  Credential thay đổi một lần; O1 commit.
-10:00:02  Client mất phản hồi và gửi lại.
-10:00:03  Request sau bị từ chối vì G đã dùng.
+10:00:00  Grant G is consumed in operation O1.
+10:00:01  Credential changes once; O1 commits.
+10:00:02  Client loses response and resends.
+10:00:03  Later request is rejected because G is already used.
 ```
 
-Nếu không có dấu hiệu khác, đây có thể là lỗi trải nghiệm hoặc retry hợp lệ. Không cần suy ra rằng có hai lần đặt lại mật khẩu.
+Absent other signals, this may be a UX glitch or legitimate retry. Do not infer that two password resets occurred.
 
-### Nhánh B: replay có tác động
+### Branch B: impactful replay
 
 ```text
-10:00:00  Instance A đọc G là PENDING.
-10:00:00  Instance B cũng đọc G là PENDING.
-10:00:01  O1 đổi credential và commit.
-10:00:02  O2 lại đổi credential bằng cùng G và commit.
-10:00:03  Bảng grant cuối cùng chỉ còn một trạng thái CONSUMED.
+10:00:00  Instance A reads G as PENDING.
+10:00:00  Instance B also reads G as PENDING.
+10:00:01  O1 changes credential and commits.
+10:00:02  O2 changes credential again using the same G and commits.
+10:00:03  Final grant table shows only one CONSUMED state.
 ```
 
-Trạng thái cuối cùng của grant không phản ánh đủ số lần tác động. Cần lịch sử credential và operation để xác nhận vi phạm.
+The final state of the grant does not reflect the full number of effects. Credential and operation history are required to confirm the violation.
 
-Nếu chỉ có log “bắt đầu xử lý O2” mà không có bằng chứng commit hoặc tác động ngoài, chưa nên kết luận O2 đã thành công. Ngược lại, nếu có tác động ở hệ thống xác thực bên ngoài, rollback local không xóa được tác động đó; cần đối chiếu cả phía nhà cung cấp.
+If logs only show "started processing O2" without proof of commit or external effect, do not prematurely conclude O2 succeeded. Conversely, if an effect occurred in an external authentication system, a local rollback does not undo it; verify with the provider as well.
 
-## 7. Khoanh vùng: vô hiệu hóa đúng quyền còn nguy hiểm
+## 7. Containment: disabling the exact privileges still at risk
 
-Phạm vi khoanh vùng phụ thuộc cơ chế bị ảnh hưởng:
+Containment scope depends on the affected mechanism:
 
-| Tình huống | Phạm vi kiểm soát minh họa |
+| Scenario | Illustrative containment scope |
 | --- | --- |
-| Một grant bị lộ nhưng chưa có dấu hiệu lan rộng | Thu hồi grant và quyền trung gian được tạo từ grant đó |
-| Một tài khoản có thay đổi trái phép | Xử lý recovery grant, recovery session và session liên quan theo chính sách |
-| Lỗi dùng một lần ở một phiên bản dịch vụ | Hạn chế đường hoàn tất dễ tổn thương trên mọi instance liên quan |
-| Kho trạng thái thu hồi mất tính nhất quán | Ngừng cấp quyền nhạy cảm khi chưa kiểm tra được trạng thái chuẩn |
-| Khóa ký hoặc hạ tầng phát hành bị nghi lộ | Đánh giá các token và dịch vụ cùng miền tin cậy, phối hợp xử lý khóa |
+| One grant leaked without signs of spread | Revoke the grant and intermediate privileges created from it |
+| One account with unauthorized changes | Handle recovery grants, recovery sessions, and related sessions per policy |
+| Single-use bug in one service version | Restrict the vulnerable completion path across all relevant instances |
+| Revocation state store loses consistency | Halt issuing/accepting sensitive privileges while authoritative state cannot be verified |
+| Signing key or issuance infrastructure suspected compromised | Assess tokens and services sharing that trust domain, coordinate key handling |
 
-Không thay khóa ký toàn hệ thống chỉ vì có một request retry. Nếu thực sự có dấu hiệu lộ khóa, thu hồi riêng một grant có thể lại quá hẹp.
+Do not rotate system-wide signing keys over a single retry request. If there are genuine signs of key compromise, revoking just one grant may be far too narrow.
 
-Tương tự, chặn một IP không thu hồi token. Người giữ token có thể đổi mạng; IP chung cũng có thể đại diện nhiều người dùng hợp lệ.
+Similarly, blocking an IP does not revoke a token. A token holder can switch networks; a shared IP can also represent many legitimate users.
 
-### Thao tác khoanh vùng phải có tính nhất quán
+### Containment actions must be consistent
 
-Nếu dùng một `securityEpoch` để đánh dấu phiên bản bảo mật tài khoản, thao tác minh họa có thể là:
+If a `securityEpoch` marks the account's security version, an illustrative operation might be:
 
 ```text
-Trong cơ chế ghi nhất quán của tài khoản:
-    Nhận incidentId và mã hành động khoanh vùng.
-    Nếu hành động đó đã hoàn tất: trả kết quả an toàn đã ghi.
-    Khóa trạng thái bảo mật của tài khoản.
-    Tăng phiên bản bảo mật theo chính sách.
-    Thu hồi các recovery grant thuộc phạm vi.
-    Kết thúc recovery session bị ảnh hưởng.
-    Đánh dấu session hoặc refresh grant cần thu hồi.
-    Ghi audit và sự kiện thông báo.
-    Commit quyết định khoanh vùng.
+In the account's consistent write mechanism:
+    Receive incidentId and containment action ID.
+    If that action already completed: return recorded safe result.
+    Lock the account's security state.
+    Increment security version per policy.
+    Revoke recovery grants in scope.
+    Terminate affected recovery sessions.
+    Mark sessions or refresh grants requiring revocation.
+    Write audit and notification events.
+    Commit containment decision.
 ```
 
-Đây là mã giả cho một mô hình có thể phối hợp các trạng thái liên quan. Nếu credential, session và IdP nằm ở những hệ thống khác nhau, cần theo dõi từng hành động, xác nhận kết quả và xử lý trạng thái chưa đồng bộ; không tuyên bố tất cả đã thu hồi chỉ vì transaction local thành công.
+This is pseudocode for a model that coordinates related states. If credentials, sessions, and the IdP reside in different systems, track each action, confirm results, and handle unsynchronized states; never declare everything revoked solely because a local transaction succeeded.
 
-Mã hành động giúp retry của nhân viên hoặc công cụ không liên tục tăng epoch và phát thông báo trùng. Một hành động mới sau khi có bằng chứng mới cần được định danh rõ, thay vì tái sử dụng mã cũ cho phạm vi khác.
+An action ID prevents staff or tool retries from repeatedly incrementing the epoch and sending duplicate notifications. A new action following new evidence must be distinctly identified rather than reusing an old ID for a different scope.
 
-Việc tăng epoch chỉ có tác dụng ở nơi thực sự đối chiếu epoch đó. API chỉ kiểm tra chữ ký JWT và hạn dùng có thể vẫn chấp nhận token cũ.
+Incrementing the epoch only works where the epoch is actually checked. APIs that only check JWT signatures and expirations may still accept old tokens.
 
-### Quyền phản ứng sự cố cũng cần được bảo vệ
+### Incident response privileges must also be protected
 
-Chức năng thu hồi hoặc khóa cần có xác thực và phân quyền vận hành phù hợp, ghi nhận ai làm, làm với tài khoản nào và vì sao. Không cho endpoint công khai nhận một `accountId` rồi tự kích hoạt toàn bộ hành động quản trị.
+Revocation or lock functions need proper authentication and operational authorization, recording who acted, on which account, and why. Never allow a public endpoint to accept an `accountId` and automatically trigger administrative actions.
 
-Cần phối hợp với request đang chạy. Nếu thao tác khoanh vùng hoàn tất nhưng một request cũ vẫn có thể commit thay đổi sau đó, quyền chưa thực sự được kiểm soát. Đường hoàn tất phải kiểm tra phiên bản hoặc trạng thái trong cùng cơ chế ghi đã được dùng để khoanh vùng.
+Coordinate with in-flight requests. If containment finishes yet an old in-flight request can still commit changes afterward, privileges are not truly controlled. Completion paths must verify version or state in the same write mechanism used for containment.
 
-## 8. Xác định phạm vi ảnh hưởng
+## 8. Determining blast radius
 
-Không dừng ở tài khoản đầu tiên phát cảnh báo. Cũng không suy rộng rằng mọi tài khoản đều bị chiếm chỉ vì dùng chung một dịch vụ.
+Do not stop at the first account that triggered an alert. Also do not assume every account is compromised merely because it shares a service.
 
-Có thể mở rộng điều tra theo các trục:
+Investigation can expand along these axes:
 
-- Phiên bản logic xử lý token và khoảng thời gian phiên bản đó hoạt động.
-- Instance, region hoặc đường API bỏ qua kiểm tra trạng thái.
-- Loại grant, purpose hoặc recovery session bị ảnh hưởng.
-- Thời điểm cấu hình chuyển sang chế độ cho qua khi lỗi.
-- Các tài khoản có tác động thực tế phù hợp với cùng cơ chế.
-- Các log, hàng đợi hoặc công cụ hỗ trợ có thể làm lộ bí mật.
+- Token-handling logic version and the time window it was active.
+- Instances, regions, or API paths that bypassed state checks.
+- Affected grant types, purposes, or recovery sessions.
+- Times when configuration fell back to fail-open on error.
+- Accounts with actual impacts matching the same mechanism.
+- Logs, queues, or support tools that may have exposed secrets.
 
-Báo cáo phạm vi nên phân biệt:
+Scope reports should distinguish:
 
-| Nhóm | Ý nghĩa |
+| Group | Meaning |
 | --- | --- |
-| Đã xác nhận bị tác động | Có bằng chứng thay đổi hoặc quyền truy cập không được phép |
-| Có thể bị tác động | Nằm trong điều kiện dễ tổn thương nhưng chưa đủ dữ kiện về khai thác |
-| Đã kiểm tra trong phạm vi | Có bằng chứng hỗ trợ kết luận giới hạn cho phần đã xem xét |
-| Chưa xác định | Thiếu nguồn dữ liệu hoặc chưa hoàn tất đối chiếu |
+| Confirmed affected | Evidence of unauthorized changes or access |
+| Potentially affected | Met vulnerable conditions, insufficient data on exploitation |
+| Checked within scope | Evidence supporting bounded conclusions for reviewed portion |
+| Undetermined | Missing data sources or incomplete correlation |
 
-“Chưa thấy” không bằng “không có”. Nếu thời gian lưu audit ngắn hơn cửa sổ sự cố, phải ghi rõ phần không thể xác định.
+"Not observed" does not equal "did not happen." If audit retention is shorter than the incident window, explicitly document what cannot be determined.
 
-Trong hệ thống nhiều tenant, việc điều tra cũng phải tuân thủ ranh giới truy cập. Công cụ hỗ trợ một tenant không được dùng việc tìm token replay làm lý do đọc dữ liệu của tenant khác.
+In multi-tenant systems, investigations must also respect access boundaries. Support tools for one tenant must not use replay-token searches as a pretext to read another tenant's data.
 
-## 9. Khôi phục quyền kiểm soát cho chính chủ
+## 9. Restoring control to the legitimate owner
 
-Sau khi ngăn tác động tiếp diễn, cần xác lập ai có quyền lấy lại tài khoản bằng bằng chứng phù hợp. Một session đang tồn tại hoặc một email vừa được thay trong thời gian sự cố không tự là bằng chứng đáng tin.
+After halting ongoing impact, establish who has the right to reclaim the account using appropriate proof. An existing session or an email changed during the incident window is not inherently trustworthy proof.
 
-OWASP lưu ý rằng đặt lại mật khẩu đơn thuần có thể chưa đủ khi tài khoản bị xâm phạm: cần xét session, kênh khôi phục và authenticator bị thay đổi; không chỉ dựa vào thông tin khôi phục mới sửa và không tự động phục hồi địa chỉ cũ đã bị thay thế. Xem [Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
+OWASP notes that password reset alone may be insufficient when an account is compromised: sessions, recovery channels, and altered authenticators must be reviewed; do not rely solely on newly edited recovery details and do not automatically restore old replaced addresses. See [Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
 
-Một quy trình minh họa cho tài khoản bị chiếm có thể gồm:
+An illustrative workflow for compromised accounts may include:
 
-1. Xác minh người yêu cầu qua bằng chứng độc lập, đã được thiết lập phù hợp và còn đáng tin.
-2. Đối chiếu lịch sử thay đổi credential, MFA, passkey và kênh nhận.
-3. Vô hiệu hóa phương thức xác thực được xác định là bị lộ hoặc được thêm trái phép.
-4. Cho chính chủ thiết lập bằng chứng mới qua luồng đã kiểm soát.
-5. Kết thúc các quyền khôi phục và session cũ theo phạm vi sự cố.
-6. Thông báo bằng kênh đã được đánh giá an toàn và hướng dẫn đăng nhập lại.
+1. Verify the requester via independent, properly established, and still-trusted proof.
+2. Review history of changes to credentials, MFA, passkeys, and delivery channels.
+3. Disable authentication methods identified as compromised or added without authorization.
+4. Allow the owner to establish fresh credentials through a controlled flow.
+5. Terminate old recovery privileges and sessions per incident scope.
+6. Notify via an assessed-safe channel and guide re-authentication.
 
-Nếu người dùng mất toàn bộ thiết bị, không được giảm tiêu chuẩn chỉ vì quy trình khó. Hệ thống cần một lối hỗ trợ đã được thiết kế cho tình huống mất bằng chứng, với quyền hạn và bước xác minh tương ứng.
+If a user lost all devices, do not lower standards just because the process is difficult. The system needs a support path designed for lost-proof scenarios, with matching permissions and verification steps.
 
-Không tự gắn lại một passkey cũ hoặc phục hồi số điện thoại lịch sử. Thiết bị hoặc số đó có thể đã mất, bị chuyển chủ hoặc chính là nguyên nhân sự cố.
+Do not automatically re-attach an old passkey or restore a historical phone number. That device or number may have been lost, transferred, or the very cause of the incident.
 
-### Thu hồi session phải có hiệu lực phía máy chủ
+### Session revocation must take effect server-side
 
-Xóa cookie trên một trình duyệt không thu hồi bản sao session mà người khác đang giữ. OWASP yêu cầu việc vô hiệu hóa session được thực thi ở phía máy chủ. Xem [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+Deleting cookies in one browser does not revoke copies of the session held elsewhere. OWASP requires session invalidation to be enforced server-side. See [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Nếu kiến trúc có độ trễ do cache hoặc access token tự chứa, phải xác định thao tác nào còn được chấp nhận trong khoảng trễ. Các bước như thay kênh khôi phục hoặc thêm authenticator cần mức kiểm tra trạng thái tương ứng với rủi ro.
+If the architecture has latency from caching or self-contained access tokens, define which actions remain allowed during that lag window. Steps like changing recovery channels or adding authenticators require state freshness checks proportional to risk.
 
-Việc chủ tài khoản đăng nhập lại thành công chỉ chứng minh một phần quá trình phục hồi. Cần biết các quyền bị lộ đã hết tác dụng và các thay đổi trái phép không còn tạo đường quay lại.
+The account owner successfully signing back in proves only part of recovery. Confirm that exposed privileges have lost effect and unauthorized changes no longer leave a backdoor.
 
-## 10. Thông báo cho người dùng và phối hợp nội bộ
+## 10. User communication and internal coordination
 
-Một thông báo nên nói đúng những gì đã biết, hành động bảo vệ đã thực hiện và người dùng cần làm gì tiếp theo. Tránh khẳng định “tài khoản đã an toàn tuyệt đối” khi vẫn còn hành động thu hồi đang chờ.
+Notifications should accurately state what is known, protective actions taken, and what the user should do next. Avoid claiming "your account is completely safe" while revocation actions remain pending.
 
-Ví dụ cho tình huống đã xác nhận một thay đổi đáng ngờ:
+Example for a confirmed suspicious change:
 
 ```text
-Chúng tôi phát hiện một thay đổi phương thức xác thực cần được xác minh
-trên tài khoản của bạn.
+We detected an authentication method change on your account
+that requires verification.
 
-Các quyền khôi phục liên quan đã được hạn chế trong khi xử lý.
-Hãy mở ứng dụng chính thức hoặc địa chỉ dịch vụ bạn đã lưu
-để tiếp tục quy trình bảo mật.
+Related recovery privileges have been restricted while we investigate.
+Please open the official app or your bookmarked service address
+to continue the security process.
 
-Không gửi mật khẩu, OTP, recovery code hoặc đường dẫn khôi phục
-qua email, điện thoại hay chat.
+Do not share passwords, OTPs, recovery codes, or recovery links
+via email, phone, or chat.
 
-Mã tham chiếu hỗ trợ: IR-EXAMPLE-204
+Support reference: IR-EXAMPLE-204
 ```
 
-Mã tham chiếu chỉ dùng đối chiếu, không cấp quyền. Nội dung thực tế phải phù hợp với mức khoanh vùng đã có hiệu lực; nếu một phần vẫn đang xử lý, cần diễn đạt rõ.
+The reference code is for correlation only and grants no authority. Actual wording must reflect containment already in effect; if part is still pending, state so clearly.
 
-Thông báo không nên chỉ gửi tới địa chỉ vừa được thêm trong cửa sổ nghi vấn. Việc chọn kênh cần dựa trên đánh giá tin cậy và chính sách thông báo của dịch vụ.
+Notifications should not be sent solely to an address newly added during the suspicious window. Channel selection must rely on trust assessment and service notification policy.
 
-Nội bộ có thể phân vai:
+Internal roles can be divided:
 
-| Vai trò | Trách nhiệm minh họa |
+| Role | Illustrative responsibility |
 | --- | --- |
-| Điều phối sự cố | Quyết định ưu tiên, ghi nhận phạm vi và điều chưa biết |
-| Nhóm xác thực/khôi phục | Giải thích grant, epoch, session và đường thay đổi credential |
-| Nhóm nền tảng | Kiểm tra tính nhất quán, lưu trữ, triển khai và sự cố hạ tầng |
-| Hỗ trợ người dùng | Tiếp nhận báo cáo và hướng dẫn theo quy trình được phê duyệt |
-| Người phụ trách bằng chứng | Quản lý nguồn dữ liệu, quyền truy cập và các bản trích xuất |
+| Incident commander | Prioritize decisions, track scope and unknowns |
+| Auth/recovery team | Explain grants, epochs, sessions, and credential change paths |
+| Platform team | Check consistency, storage, deployments, and infra issues |
+| User support | Intake reports and guide users via approved procedures |
+| Evidence custodian | Manage data sources, access controls, and extracts |
 
-Không phát tán toàn bộ log hoặc thông tin xác minh danh tính tới mọi người tham gia. Mỗi vai trò chỉ cần dữ liệu phục vụ trách nhiệm của mình.
+Do not broadcast full logs or identity verification details to every participant. Each role needs only the data required for its responsibilities.
 
-## 11. Khắc phục theo nguyên nhân thực tế
+## 11. Remediating according to the actual root cause
 
-Phản ứng sự cố không kết thúc ở việc thu hồi token. Cần ngăn cơ chế gây sự cố tiếp tục tồn tại.
+Incident response does not end at revoking tokens. The mechanism enabling the incident must be stopped from persisting.
 
-| Nguyên nhân được xác nhận | Hướng khắc phục phù hợp |
+| Confirmed root cause | Appropriate remediation |
 | --- | --- |
-| Kiểm tra rồi ghi ở hai bước không nguyên tử | Phối hợp tiêu thụ quyền và thay đổi credential bằng transaction hoặc phép ghi có điều kiện phù hợp |
-| Chỉ đánh dấu đã dùng trong RAM | Chuyển quyết định quyền về trạng thái được mọi instance thực thi |
-| Instance cũ bỏ qua kiểm tra purpose hoặc epoch | Kiểm soát đường triển khai và loại bỏ đường xử lý không tuân thủ |
-| Cache hoặc replica quyết định quyền từ dữ liệu cũ | Đưa quyết định nhạy cảm về nguồn có mức nhất quán cần thiết |
-| Token nguồn sinh nhiều recovery session | Giới hạn cả việc chuyển quyền lẫn vòng đời quyền đích |
-| Retry cùng operation bị thực thi lại | Bổ sung ngữ nghĩa idempotency và phối hợp bản ghi operation với tác động |
-| Token bị lộ trong log hoặc công cụ hỗ trợ | Hạn chế nguồn lộ, xử lý các quyền bị lộ và thay đổi cách quan sát |
-| Khôi phục backup làm grant cũ hoạt động lại | Xử lý hiệu lực grant và thế hệ bảo mật trong quy trình phục hồi dữ liệu |
+| Non-atomic two-step check-then-write | Coordinate privilege consumption and credential change with transactions or suitable conditional writes |
+| Marking used only in RAM | Move privilege decisions to state enforced across all instances |
+| Older instances skipping purpose or epoch checks | Control deployment paths and retire non-compliant handlers |
+| Cache or replica deciding privileges from stale data | Route sensitive decisions to a source with required consistency |
+| Source token spawning multiple recovery sessions | Bound both the privilege exchange and the target privilege lifecycle |
+| Retries of the same operation re-executing | Add idempotency semantics and coordinate operation records with effects |
+| Tokens exposed in logs or support tools | Close exposure source, handle exposed privileges, change observability |
+| Backup restore reactivating old grants | Handle grant validity and security generations in data recovery procedures |
 
-Giảm TTL chỉ thu hẹp cửa sổ thời gian. Nó không sửa được hai request cùng tiêu thụ token trong một mili giây.
+Reducing TTL only narrows the time window. It does not fix two requests consuming a token within the same millisecond.
 
-Đổi từ token ngẫu nhiên sang JWT có chữ ký cũng không tự giải quyết việc dùng lại. Thuộc tính “đã sử dụng” hoặc “không còn quyền” vẫn phải được thực thi bởi kiến trúc tương ứng.
+Switching from random tokens to signed JWTs also does not automatically solve reuse. The "already used" or "no longer authorized" property still must be enforced by the corresponding architecture.
 
-Không chỉ đặt chặn ở giao diện. Một nút bị vô hiệu hóa sau lần bấm đầu không ngăn client khác gọi API.
+Do not place blocks only in the UI. A button disabled after the first click does not stop another client from calling the API.
 
-## 12. Điều kiện đưa luồng khôi phục trở lại hoạt động
+## 12. Criteria for returning the recovery flow to service
 
-Một thiết kế minh họa có thể yêu cầu bằng chứng cho các điểm sau trước khi gỡ hạn chế:
+An illustrative design may require evidence for these points before lifting restrictions:
 
-- Đường tạo tác động không còn chấp nhận quyền đã tiêu thụ hoặc bị thu hồi.
-- Quy tắc có hiệu lực trên các instance và đường API trong phạm vi.
-- Quyền trung gian, session và refresh grant bị ảnh hưởng đã được xử lý hoặc ghi nhận giới hạn còn lại.
-- Không còn cấu hình dự phòng cho phép bỏ qua trạng thái khi kho chuẩn lỗi.
-- Các tài khoản đã xác nhận bị chiếm có lối khôi phục đáng tin.
-- Nguồn lộ token được xử lý nếu sự cố có liên quan.
-- Có người chịu trách nhiệm theo dõi giai đoạn mở lại và tiêu chí hạn chế lại khi cần.
+- Execution paths no longer accept consumed or revoked privileges.
+- Rules are active across all in-scope instances and API paths.
+- Affected intermediate privileges, sessions, and refresh grants are handled or remaining limits documented.
+- No fallback configuration remains that skips state checks when the authoritative store fails.
+- Confirmed compromised accounts have a trusted recovery path.
+- Token exposure sources are addressed if relevant to the incident.
+- An owner is assigned to monitor the reopening phase and criteria to re-restrict if needed.
 
-Việc xác nhận hiệu quả của thay đổi phải diễn ra trong môi trường và quy trình được tổ chức cho phép. Không gửi lại token thật của người dùng trên production chỉ để chứng minh một bản sửa đã chặn replay.
+Verifying the effectiveness of changes must occur in environments and procedures approved by the organization. Never replay real user tokens in production merely to prove a fix blocks replay.
 
-Có thể mở lại theo phạm vi dịch vụ hoặc nhóm tài khoản nếu kiến trúc cho phép và nguy cơ còn lại được đánh giá. Không mở lại toàn bộ chỉ vì một instance đã được cập nhật.
+Service can be reopened by service scope or account group if architecture allows and residual risk is assessed. Never reopen everything just because one instance was updated.
 
-Cũng không đóng sự cố chỉ vì cảnh báo đã im. Cảnh báo có thể im do pipeline log ngừng hoạt động, endpoint đang bị tắt hoặc người dùng không còn truy cập được.
+Also never close an incident merely because alerts went silent. Alerts may go silent because the log pipeline stopped, the endpoint is disabled, or users can no longer reach it.
 
-## 13. Ví dụ xuyên suốt: replay trong khôi phục MFA
+## 13. End-to-end example: replay in MFA recovery
 
-Một dịch vụ phát hiện hai sự kiện liên quan grant G trong vòng vài giây. Người dùng báo rằng họ vừa mất điện thoại và không nhận ra passkey mới xuất hiện.
+A service detects two events involving grant G within seconds. A user reports losing their phone and not recognizing a newly appearing passkey.
 
-### Dữ kiện ban đầu
-
-```text
-11:20:00  G được phát hành cho quy trình khôi phục MFA.
-11:21:00  O1 tạo recovery session S1.
-11:21:01  O2 cũng tạo recovery session S2 từ G.
-11:22:00  S1 hoàn tất khôi phục.
-11:22:10  S2 gắn thêm một phương thức xác thực.
-```
-
-Nếu những tác động này được xác nhận, lỗi không chỉ nằm ở bước gắn phương thức cuối cùng. Một token nguồn đã tạo nhiều quyền trung gian, và quyền S2 không bị kết thúc sau lần hoàn tất đầu.
-
-### Quyết định xử lý minh họa
-
-Nhóm ứng phó hạn chế các thao tác khôi phục liên quan tài khoản, thu hồi G cùng S1/S2 và xử lý các session phát sinh theo chính sách. Đồng thời, nhóm giữ lịch sử operation và thay đổi authenticator để không mất dấu vết.
-
-Việc vô hiệu hóa phương thức bị nghi thêm trái phép dựa trên đánh giá và quy trình ứng phó được cấp quyền, không dựa đơn thuần vào tên thiết bị lạ. Người yêu cầu lấy lại tài khoản phải được xác minh độc lập với kênh vừa bị thay đổi.
-
-Điều tra mở rộng tìm các trường hợp cùng phiên bản dịch vụ tạo hơn một recovery session cho một grant. Kết quả được chia thành tài khoản đã xác nhận tác động, có thể bị ảnh hưởng và chưa đủ dữ liệu; không gộp tất cả thành cùng một kết luận.
-
-Khắc phục cần bao phủ cả bước đổi token thành session và bước kết thúc session sau khi hoàn tất. Chỉ thêm cờ “email token đã dùng” ở cuối quy trình vẫn có thể để nhiều session hoạt động trong khoảng trước đó.
-
-## 14. Báo cáo kết thúc và bài học vận hành
-
-Một báo cáo có ích phải phân biệt dữ kiện, suy luận và phần chưa biết. Mẫu nội dung:
+### Initial facts
 
 ```text
-Sự cố:
-    Loại quyền khôi phục bị ảnh hưởng và tác động đã xác nhận.
-
-Phạm vi:
-    Khoảng thời gian, thành phần và nhóm tài khoản liên quan.
-    Phần đã xác nhận, có thể bị ảnh hưởng và chưa xác định.
-
-Nguyên nhân:
-    Cơ chế cho phép replay tạo thêm quyền hoặc tác động.
-    Yếu tố phát hiện chậm hoặc khiến phạm vi khó xác định.
-
-Xử lý:
-    Hành động khoanh vùng, thời điểm có hiệu lực và người phụ trách.
-    Cách khôi phục chính chủ và xử lý quyền còn tồn tại.
-
-Trạng thái kết thúc:
-    Căn cứ để mở lại dịch vụ.
-    Giới hạn hoặc rủi ro còn lại và người tiếp nhận.
-
-Cải tiến:
-    Thay đổi kiến trúc, telemetry, công cụ hỗ trợ và quy trình.
-    Thời hạn cùng người chịu trách nhiệm cho từng việc.
+11:20:00  G is issued for an MFA recovery flow.
+11:21:00  O1 creates recovery session S1.
+11:21:01  O2 also creates recovery session S2 from G.
+11:22:00  S1 completes recovery.
+11:22:10  S2 enrolls an additional authentication method.
 ```
 
-Một chỉ số như “thời gian phát hiện” cần có mốc rõ: từ tác động trái phép đầu tiên đã biết hay từ cảnh báo đầu tiên. “Thời gian khoanh vùng” nên phản ánh lúc kiểm soát có hiệu lực tại nơi cấp quyền, không chỉ lúc nhân viên bấm nút thu hồi.
+If these impacts are confirmed, the bug was not only at the final enrollment step. One source token created multiple intermediate privileges, and privilege S2 was not terminated after the first completion.
 
-Không coi số request bị chặn tăng là bằng chứng tự động rằng hệ thống an toàn hơn. Cũng không coi số request giảm là bằng chứng sự cố kết thúc. Các chỉ số phải được nối với hiệu lực cấp quyền và khả năng sử dụng hợp lệ.
+### Illustrative handling decisions
 
-Điểm cốt lõi của ứng phó replay là trả lời bằng bằng chứng: **quyền nào đã bị dùng, tác động nào đã xảy ra, quyền nào còn tồn tại và điều gì ngăn chúng bị lạm dụng tiếp**.
+The response team restricts recovery operations for the account, revokes G along with S1/S2, and handles resulting sessions per policy. At the same time, the team preserves operation and authenticator change histories so no trail is lost.
 
-## Tài liệu tham khảo
+Disabling the suspected unauthorized method relies on assessment and authorized response procedures, not merely an unfamiliar device name. The person requesting account recovery must be verified independently of the recently altered channel.
 
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management](https://csrc.nist.gov/pubs/sp/800/61/r3/final): bối cảnh quản trị và phối hợp ứng phó sự cố.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu sự kiện, liên kết tương tác và loại trừ bí mật khỏi log.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): khôi phục tài khoản khi nghi bị xâm phạm.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): quản lý vòng đời và vô hiệu hóa session phía máy chủ.
+Expanded investigation searches for cases on the same service version that created more than one recovery session per grant. Results are divided into confirmed impacted accounts, potentially affected, and insufficient data; never lump everything into a single conclusion.
+
+Remediation must cover both exchanging the token for a session and terminating sessions upon completion. Merely adding an "email token used" flag at the very end of the flow can still leave multiple sessions active in the preceding interval.
+
+## 14. Post-incident report and operational lessons
+
+A useful report must distinguish facts, inferences, and unknowns. Content template:
+
+```text
+Incident:
+    Affected recovery privilege types and confirmed impact.
+
+Scope:
+    Time window, components, and related account groups.
+    Confirmed, potentially affected, and undetermined portions.
+
+Root cause:
+    Mechanism allowing replay to create additional privileges or impacts.
+    Factors that delayed detection or obscured scope.
+
+Response:
+    Containment actions, effective timestamps, and owners.
+    How legitimate owners were recovered and remaining privileges handled.
+
+Closure status:
+    Basis for reopening the service.
+    Remaining limitations or risks and who accepted them.
+
+Improvements:
+    Architecture, telemetry, support tooling, and process changes.
+    Deadlines and owners for each item.
+```
+
+A metric like "time to detect" needs a clear baseline: from the first known unauthorized effect or from the first alert. "Time to contain" should reflect when controls took effect at the authorization point, not merely when staff clicked revoke.
+
+Do not treat rising blocked-request counts as automatic proof that the system is safer. Also do not treat falling counts as proof the incident ended. Metrics must connect to privilege enforcement and legitimate usability.
+
+The essence of replay incident response is answering with evidence: **which privileges were used, which effects occurred, which privileges remain active, and what prevents their continued abuse**.
+
+## References
+
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management](https://csrc.nist.gov/pubs/sp/800/61/r3/final): governance context and incident response coordination.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): event data, interaction correlation, and excluding secrets from logs.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): account recovery under suspected compromise.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): server-side session lifecycle management and invalidation.

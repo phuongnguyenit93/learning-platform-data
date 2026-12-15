@@ -1,163 +1,163 @@
 # Clock skew handling
 
-## 1. Vì sao lệch đồng hồ ảnh hưởng tới recovery?
+## 1. Why does clock skew affect recovery?
 
-Một yêu cầu khôi phục tài khoản có thể đi qua nhiều thành phần: API nhận yêu cầu, dịch vụ xác minh, nơi phát token, worker gửi email và dịch vụ thực thi đổi mật khẩu hoặc MFA. Các thành phần đó không nhất thiết nhìn thấy cùng một thời điểm.
+An account recovery request can pass through multiple components: request intake API, verification service, token issuer, email worker, and the service executing password or MFA changes. Those components do not necessarily observe the same current time.
 
-**Clock skew** là sự chênh lệch giữa các đồng hồ được so sánh. **Clock drift** là xu hướng sai lệch tích lũy theo thời gian khi đồng hồ chạy nhanh hoặc chậm hơn nguồn tham chiếu. Việc hiệu chỉnh đồng hồ còn có thể làm thời gian tường nhảy tới hoặc lùi lại.
+**Clock skew** is the difference between compared clocks. **Clock drift** is the tendency for error to accumulate over time as a clock runs faster or slower than a reference source. Clock adjustments can also cause wall-clock time to jump forward or backward.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, lệch đồng hồ có thể khiến token bị coi là chưa có hiệu lực, hết hạn sớm hoặc còn dùng được lâu hơn dự kiến. Nó cũng ảnh hưởng thời hạn bằng chứng, approval request, grant dùng một lần, thời gian chờ và việc đối chiếu các sự kiện bảo mật.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, clock skew can cause a token to be treated as not yet valid, prematurely expired, or usable longer than intended. It also affects evidence expiration, approval requests, single-use grants, timeouts, and correlating security events.
 
-Mục tiêu không phải làm mọi request luôn thành công bất chấp thời gian không đáng tin. Hệ thống cần định nghĩa thời hạn rõ ràng, kiểm soát sai số và có cách tạm dừng thao tác nhạy cảm khi không đủ căn cứ xác nhận quyền còn hợp lệ.
+The goal is not to make every request always succeed despite untrusted time. The system must define clear expirations, bound errors, and have a way to pause sensitive operations when evidence is insufficient to confirm a grant remains valid.
 
-Ví dụ: node phát token chạy nhanh 40 giây, node kiểm tra chạy chậm 20 giây. Một token được cấp thời hạn 5 phút có thể được chấp nhận tới 6 phút thực tế, dù verifier không chủ động cộng thêm khoảng dung sai nào.
+Example: the token-issuing node runs 40 seconds fast, while the verifying node runs 20 seconds slow. A token issued with a 5-minute lifetime could be accepted up to 6 real minutes, even if the verifier does not actively add any leeway.
 
-## 2. Ba loại thời gian có vai trò khác nhau
+## 2. Three types of time with different roles
 
-| Loại | Dùng cho | Không nên dùng cho |
+| Type | Use for | Do not use for |
 |---|---|---|
-| Thời gian tuyệt đối, như UTC instant | Thời điểm cấp, hết hạn và đối chiếu giữa hệ thống | Suy ra chắc chắn thứ tự nhân quả chỉ từ timestamp |
-| Đồng hồ đơn điệu trong tiến trình | Đo khoảng chờ, timeout hoặc thời lượng cục bộ | Lưu deadline để node khác hoặc tiến trình sau restart đọc lại |
-| Thứ tự logic, version hoặc sequence | Kiểm soát phiên bản, quan hệ sự kiện và xử lý đồng thời | Chứng minh một quyền đã hết hạn theo thời gian thực |
+| Absolute time, such as UTC instant | Issuance time, expiration, and cross-system correlation | Definitively inferring causal order solely from timestamps |
+| In-process monotonic clock | Measuring wait intervals, timeouts, or local durations | Storing deadlines for other nodes or restarted processes to read |
+| Logical order, version, or sequence | Version control, event relationships, and concurrency handling | Proving a grant has expired in real time |
 
-Trong Java, `Instant` phù hợp để biểu diễn một thời điểm tuyệt đối. Nó không tự làm đồng hồ máy chủ chính xác. `System.nanoTime()` phù hợp đo chênh lệch trong cùng JVM theo hợp đồng của nó, nhưng giá trị gốc không phải Unix timestamp và không thể đem so giữa hai node.
+In Java, `Instant` is suitable for representing an absolute point in time. It does not by itself make the server clock accurate. `System.nanoTime()` is suitable for measuring elapsed differences within the same JVM per its contract, but its raw value is not a Unix timestamp and cannot be compared across two nodes.
 
-Ví dụ đo thời lượng cục bộ:
+Local duration measurement example:
 
 ```java
 long started = System.nanoTime();
-// Thực hiện một bước xử lý có giới hạn.
+// Execute a bounded processing step.
 long elapsedNanos = System.nanoTime() - started;
 ```
 
-Không lưu `started` vào cơ sở dữ liệu để một worker khác tính thời gian hết hạn. Cũng cần hiểu cách nền tảng xử lý sleep, suspend và giới hạn khoảng đo; đồng hồ đơn điệu không thay thế mọi chính sách deadline phân tán.
+Do not store `started` in a database for another worker to calculate expiration. Also understand how the platform handles sleep, suspend, and measurement range limits; a monotonic clock does not replace all distributed deadline policies.
 
-Sequence và case version hữu ích khi giải thích phê duyệt nào có trước một lần cấp quyền. Chúng không trả lời được token có còn trong thời hạn UTC hay không.
+Sequences and case versions are useful when explaining which approval preceded a grant issuance. They cannot answer whether a token is still within its UTC validity period.
 
-## 3. Định nghĩa cửa sổ hiệu lực và biên thời gian
+## 3. Define validity windows and time boundaries
 
-Một quyền recovery có thể chứa hoặc tham chiếu các thời điểm:
-
-```text
-issued_at: quyền được phát hành lúc nào.
-not_before: thời điểm sớm nhất được phép sử dụng, nếu có.
-expires_at: thời điểm quyền không còn được chấp nhận.
-consumed_at: thời điểm quyền đã được tiêu thụ thành công, nếu có.
-```
-
-Một quy tắc biên rõ ràng là cửa sổ nửa mở:
+A recovery grant may contain or reference these timestamps:
 
 ```text
-not_before <= thời điểm kiểm tra < expires_at
+issued_at: when the grant was issued.
+not_before: earliest time use is permitted, if present.
+expires_at: time when the grant is no longer accepted.
+consumed_at: time when the grant was successfully consumed, if present.
 ```
 
-Đúng bằng `expires_at` là đã hết hạn. Cần áp dụng nhất quán ở API, dịch vụ thực thi và nguồn dữ liệu có thẩm quyền, tránh một nơi dùng `<` còn nơi khác dùng `<=`.
+A clear boundary rule is the half-open window:
 
-Các timestamp phải có đơn vị và encoding rõ. Seconds, milliseconds và nanoseconds không thể hoán đổi. Một số nguyên được hiểu sai đơn vị có thể làm token hết hạn ngay hoặc tồn tại lâu hơn rất nhiều.
+```text
+not_before <= check_time < expires_at
+```
 
-Không dùng `LocalDateTime` thiếu ngữ cảnh múi giờ để so thời hạn giữa các vùng. Lưu thời điểm theo mô hình UTC thống nhất; chỉ chuyển sang múi giờ của người dùng để hiển thị. Thay đổi múi giờ hiển thị không được làm thay đổi hiệu lực token.
+At exactly `expires_at`, it is expired. Apply this consistently across APIs, executing services, and authoritative data sources, avoiding `<` in one place and `<=` in another.
 
-Thời hạn được xác lập khi cấp quyền hoặc theo nguồn chính sách có thẩm quyền. Retry xác minh không được đặt lại `expires_at = now + TTL`, vì mỗi lần thử sẽ kéo dài quyền.
+Timestamps must have explicit units and encodings. Seconds, milliseconds, and nanoseconds are not interchangeable. An integer misinterpreted by unit can make a token expire immediately or remain valid far longer.
 
-## 4. Dung sai có thể kéo dài quyền truy cập
+Do not use `LocalDateTime` lacking time zone context to compare expirations across regions. Store instants in a unified UTC model; convert to the user's time zone only for display. Changing display time zones must not change token validity.
 
-Giả sử verifier đọc thời gian là `T_v`, còn hệ thống cho dung sai `L`. Một cách kiểm tra thường gặp là:
+Expirations are established upon issuance or per the authoritative policy source. Verification retries must not reset `expires_at = now + TTL`, because each attempt would extend the grant.
+
+## 4. Leeway can extend access rights
+
+Suppose the verifier reads time `T_v` and the system allows leeway `L`. A common check is:
 
 ```text
 not_before <= T_v + L
 T_v < expires_at + L
 ```
 
-Hai phép nới trên có tác động khác nhau: cho phép sớm hơn ở đầu cửa sổ và muộn hơn ở cuối cửa sổ. Không nên gom chúng thành một cấu hình “tolerance” mà không hiểu hậu quả.
+Those two relaxations have different effects: allowing earlier at the start of the window and later at the end of the window. Do not combine them into one "tolerance" setting without understanding the consequences.
 
-Nếu issuer cấp TTL là `D`, sai số đồng hồ issuer là `e_i`, sai số verifier là `e_v`, thời điểm hết hiệu lực được verifier chấp nhận trong một mô hình đơn giản có thể tới:
+If the issuer grants TTL `D`, issuer clock error is `e_i`, and verifier clock error is `e_v`, the expiration time accepted by the verifier in a simple model can reach:
 
 ```text
-thời điểm cấp thực tế + D + e_i - e_v + L
+actual_issue_time + D + e_i - e_v + L
 ```
 
-Nếu biết cả hai sai số có trị tuyệt đối không vượt `B`, phần kéo dài có thể tới `2B + L`. Đây là kết quả dựa trên giả định có giới hạn sai số, không phải bảo đảm rằng đồng hồ thực tế luôn nằm trong giới hạn đó.
+If both clock errors are known to have absolute value not exceeding `B`, the extension can reach `2B + L`. This result relies on assuming bounded error, not a guarantee that real clocks always remain within those bounds.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Sự kiện | Thời gian thực | Đồng hồ liên quan |
+| Event | Real time | Relevant clock |
 |---|---|---|
-| Cấp token | 12:00:00 | Issuer đọc 12:00:40 |
-| Ghi thời điểm hết hạn với TTL 5 phút | 12:00:00 | `expires_at = 12:05:40` |
-| Verifier chậm 20 giây | 12:06:00 | Verifier mới đọc 12:05:40 |
+| Issue token | 12:00:00 | Issuer reads 12:00:40 |
+| Record expiration with 5-minute TTL | 12:00:00 | `expires_at = 12:05:40` |
+| Verifier 20 seconds slow | 12:06:00 | Verifier just reads 12:05:40 |
 
-Với phép kiểm tra nghiêm ngặt không cộng leeway, verifier có thể chấp nhận trước 12:06:00 thực tế. Nếu còn cộng 15 giây ở cuối, giới hạn trong ví dụ dịch thêm tới 12:06:15.
+With strict checking and no leeway added, the verifier may accept before 12:06:00 real time. If 15 seconds are also added at the end, the limit in the example shifts to 12:06:15.
 
-Do đó, một TTL ngắn không tự tạo ra cửa sổ thực tế ngắn nếu sai số không được quản lý. Không đặt dung sai rất lớn chỉ để làm biến mất lỗi “token hết hạn”. Cần xác định ngân sách sai số phù hợp với loại quyền và tính cả khoảng dung sai vào thời gian rủi ro được chấp nhận.
+Therefore, a short TTL does not automatically create a short real-world window if clock error is unmanaged. Do not configure huge tolerances just to make "token expired" errors disappear. Define an error budget appropriate for the grant type and factor the leeway into accepted risk duration.
 
-## 5. Chọn nguồn thời gian có thẩm quyền
+## 5. Choose an authoritative time source
 
-Một thiết kế cần nói rõ thành phần nào quyết định thời hạn của quyền và thành phần nào quyết định quyền đã được sử dụng.
+A design must state which component decides grant expiration and which component decides a grant has been used.
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- Một dịch vụ cấp và kiểm tra grant có nguồn thời gian được quản lý.
-- Thời gian của cơ sở dữ liệu dùng tại điểm kiểm tra trạng thái và tiêu thụ grant.
-- Các node đã đồng bộ trong giới hạn được giám sát, với chính sách sai số rõ ràng.
+- A grant-issuing and verifying service with a managed time source.
+- Database time used at the point of state checking and grant consumption.
+- Nodes synchronized within monitored bounds, with an explicit error policy.
 
-Không lấy thời gian client, header `Date` hoặc timestamp do người yêu cầu gửi làm đồng hồ quyết định recovery. Đồng hồ trên thiết bị người dùng có thể sai hoặc bị điều khiển.
+Do not take client time, the `Date` header, or a requester-submitted timestamp as the clock deciding recovery. Clocks on user devices can be wrong or manipulated.
 
-Nguồn thời gian của cơ sở dữ liệu giúp giảm chênh lệch giữa node ứng dụng ở một điểm quyết định, nhưng không tự giải quyết đồng hồ database chạy sai, failover sang node có thời gian khác hoặc phục hồi dữ liệu cũ.
+Database time helps reduce skew between application nodes at a single decision point, but does not by itself solve a misbehaving database clock, failover to a node with different time, or restoring old data.
 
-Nguồn có thẩm quyền cũng không nhất thiết là một hàm luôn trả “bây giờ” theo nghĩa mong muốn. Chẳng hạn trong PostgreSQL, `CURRENT_TIMESTAMP` gắn với thời điểm bắt đầu transaction, không phải đồng hồ thay đổi qua từng lệnh trong transaction. Nếu giữ transaction lâu, kiểm tra hết hạn bằng thời điểm cũ có thể không phù hợp. Cần chọn hàm và vị trí kiểm tra theo hợp đồng thực tế.
+An authoritative source also is not necessarily a function that always returns "now" in the expected sense. For instance, in PostgreSQL, `CURRENT_TIMESTAMP` is bound to the start of the transaction, not a clock advancing across statements within the transaction. If a transaction is held long, checking expiration using a stale timestamp may be inappropriate. Choose the function and check placement per actual contract.
 
-Không gọi dịch vụ thời gian bên ngoài cho mọi request mà bỏ qua rủi ro độ trễ, mất kết nối và tính tin cậy. Kiến trúc cần một cách vận hành thời gian có giới hạn và có phản ứng khi vượt giới hạn.
+Do not call an external time service on every request while ignoring latency, disconnection, and reliability risks. The architecture needs bounded time operation and defined reactions when bounds are exceeded.
 
-## 6. Đồng bộ và theo dõi sức khỏe đồng hồ
+## 6. Synchronize and monitor clock health
 
-Đồng bộ thời gian là trách nhiệm vận hành cần được thiết kế cùng ứng dụng. Nên có nguồn tham chiếu được quản lý, theo dõi offset, trạng thái đồng bộ và các sự kiện hiệu chỉnh bất thường.
+Time synchronization is an operational responsibility that must be designed alongside the application. Maintain a managed reference source, monitor offsets, synchronization status, and abnormal adjustment events.
 
-Các tín hiệu có ích:
+Useful signals:
 
-- Độ lệch ước tính so với nguồn tham chiếu của hệ thống.
-- Độ bất định của ước lượng và thời gian từ lần đồng bộ hợp lệ gần nhất.
-- Đồng hồ nhảy lùi, nhảy tới hoặc thay đổi nhanh bất thường.
-- Node mới khởi động, resume hoặc được phục hồi từ snapshot.
-- Thay đổi trạng thái time synchronization sau failover hoặc sự cố mạng.
+- Estimated offset relative to the system's reference source.
+- Uncertainty of the estimate and time since the last valid synchronization.
+- Clocks jumping backward, jumping forward, or slewing abnormally fast.
+- Nodes newly booted, resumed, or restored from snapshots.
+- Changes in time synchronization status after failover or network incidents.
 
-“Đã bật đồng bộ thời gian” không có nghĩa sai số luôn bằng không. Ứng dụng cần biết khi nào không còn đủ điều kiện tin vào giới hạn sai số mà chính sách đang giả định.
+"Time sync enabled" does not mean error is always zero. Applications need to know when conditions no longer justify trusting the error bound assumed by policy.
 
-Không nên tự sửa đồng hồ production một cách tùy tiện trong luồng recovery. Khi thời gian không đủ tin cậy, có thể ngừng phát grant mới, chuyển quyết định tới nguồn có thẩm quyền khác đã được thiết kế hoặc tạm dừng thao tác nhạy cảm.
+Production clocks should not be arbitrarily adjusted mid-recovery flow. When time is insufficiently reliable, stop issuing new grants, route decisions to another designed authoritative source, or pause sensitive operations.
 
-Một node có thể vẫn phục vụ nội dung không nhạy cảm trong khi chưa đủ điều kiện cấp quyền recovery. Chính sách khả dụng nên phân biệt theo hành động, thay vì dùng một chế độ “bỏ mọi kiểm tra thời gian” cho cả hệ thống.
+A node can continue serving non-sensitive content while ineligible to issue recovery grants. Availability policy should differentiate by action rather than using a system-wide "skip all time checks" mode.
 
-## 7. Kiểm tra bảo thủ bằng một khoảng thời gian có giới hạn
+## 7. Conservative checking using a bounded time interval
 
-Thay vì giả sử đồng hồ hiện tại chính xác tuyệt đối, hệ thống có thể biểu diễn thời gian thực ước tính nằm trong một khoảng:
+Instead of assuming the current clock is exact, the system can represent estimated real time as lying within an interval:
 
 ```text
-earliest <= thời gian thực hiện tại <= latest
+earliest <= current_real_time <= latest
 ```
 
-Khoảng này chỉ có giá trị khi cơ chế vận hành thực sự hỗ trợ giới hạn đó. Không tự gán sai số bằng 0 để làm thuật toán đơn giản.
+This interval is only meaningful when operational mechanisms genuinely support those bounds. Do not hardcode error to 0 just to simplify the algorithm.
 
-Nếu muốn chỉ chấp nhận khi toàn bộ khoảng nằm trong cửa sổ hiệu lực, có thể yêu cầu:
+To accept only when the entire interval lies inside the validity window, require:
 
 ```text
 earliest >= not_before
 latest < expires_at
 ```
 
-Khi khoảng chồng lên biên hết hạn, hệ thống không chắc quyền còn hiệu lực. Một phản ứng bảo thủ là không thực thi và yêu cầu kiểm tra lại qua nguồn đủ tin cậy, thay vì cộng thêm leeway không giới hạn.
+When the interval overlaps the expiration boundary, the system cannot be sure the grant remains valid. A conservative response is not executing and requiring re-verification through a sufficiently trusted source, rather than adding unbounded leeway.
 
-Ví dụ, token hết hạn lúc 12:05:00:
+Example, token expires at 12:05:00:
 
-| Khoảng thời gian ước tính | Kết luận theo mô hình bảo thủ |
+| Estimated time interval | Conclusion under conservative model |
 |---|---|
-| 12:04:40 đến 12:04:50 | Có thể đạt điều kiện thời gian nếu đã qua `not_before` |
-| 12:04:55 đến 12:05:05 | Chưa đủ chắc chắn, vì chồng lên biên hết hạn |
-| 12:05:00 đến 12:05:10 | Đã hết hạn |
+| 12:04:40 to 12:04:50 | Eligible by time if past `not_before` |
+| 12:04:55 to 12:05:05 | Uncertain, because it overlaps the expiration boundary |
+| 12:05:00 to 12:05:10 | Expired |
 
-Thiết kế này đánh đổi một phần khả dụng gần biên để tránh chấp nhận muộn theo giới hạn đã biết. Không phải mọi sản phẩm đều dùng cùng chiến lược; điều cần thiết là mô tả được mức rủi ro thay vì vô tình mở rộng thời hạn.
+This design trades some availability near the boundary to avoid late acceptance beyond known limits. Not every product uses the same strategy; what is essential is describing the risk level rather than accidentally extending deadlines.
 
-## 8. Minh họa bộ kiểm tra thời gian bằng Java
+## 8. Illustrative Java time checker
 
-Ví dụ dưới chỉ phân loại điều kiện thời gian. Đầu vào phải là các claim đã được xác thực hoặc bản ghi server có thẩm quyền, cùng khoảng thời gian lấy từ cơ chế được tin cậy.
+The example below only classifies time conditions. Inputs must be verified claims or authoritative server records, along with a time interval obtained from a trusted mechanism.
 
 ```java
 import java.time.Instant;
@@ -207,19 +207,19 @@ public final class RecoveryTimeGate {
 }
 ```
 
-`ELIGIBLE_BY_TIME` không có nghĩa recovery được phép hoàn tất. Backend còn phải kiểm tra token đúng mục đích, chủ thể, tenant, case, trạng thái thu hồi và điều kiện dùng một lần.
+`ELIGIBLE_BY_TIME` does not mean recovery is permitted to complete. The backend must still verify correct token purpose, subject, tenant, case, revocation status, and single-use conditions.
 
-Đoạn mã không tự tính độ bất định, không kiểm tra chữ ký và không đo sức khỏe đồng hồ. Đó là các trách nhiệm bên ngoài; một `TimeWindow` do client gửi không được dùng như nguồn thời gian tin cậy.
+The snippet does not compute uncertainty, verify signatures, or measure clock health. Those are external responsibilities; a client-sent `TimeWindow` must never be used as a trusted time source.
 
-Cũng cần kiểm tra các ràng buộc khi cấp quyền: cửa sổ hợp lệ, TTL không vượt giới hạn chính sách và các thời điểm có quan hệ đúng. Việc verifier thấy `expires_at` ở tương lai không chứng minh issuer đã cấp đúng thời hạn cho loại quyền đó.
+Constraints at issuance must also be checked: valid window, TTL within policy limits, and proper ordering of timestamps. A verifier seeing `expires_at` in the future does not prove the issuer granted the right duration for that grant type.
 
-Nếu kiểm tra một claim `issued_at` nằm quá xa trong tương lai, dùng giới hạn sai số đã định và kết quả đã được xác thực. Đừng coi timestamp tùy ý trong một token chưa xác thực là bằng chứng đồng hồ của hệ thống đang sai.
+When checking an `issued_at` claim far in the future, use defined error bounds and verified results. Do not treat an arbitrary timestamp in an unverified token as evidence that the system's clock is wrong.
 
-## 9. Kiểm tra thời gian và dùng một lần phải nhất quán
+## 9. Time checks and single-use consumption must be consistent
 
-Hai node có thể cùng thấy token còn hạn. Chúng vẫn không được dùng token hai lần. Clock skew handling không thay thế kiểm soát đồng thời và trạng thái tiêu thụ.
+Two nodes may both see a token as unexpired. They still must not use the token twice. Clock skew handling does not replace concurrency control and consumption state.
 
-Một cách thiết kế là giữ grant tại nguồn dữ liệu có thẩm quyền, khóa bản ghi trước khi quyết định và kiểm tra thời gian trong vùng xử lý nhất quán. Ví dụ khái niệm với PostgreSQL:
+One design keeps grants in an authoritative data source, locks the record before deciding, and checks time within a consistent processing region. Conceptual PostgreSQL example:
 
 ```sql
 BEGIN;
@@ -244,125 +244,125 @@ WHERE g.tenant_id = :tenant_id
   AND check_time.checked_at < g.expires_at
 RETURNING g.id;
 
--- Chỉ tiếp tục khi đúng một grant được tiêu thụ.
--- Ghi thay đổi xác thực và audit liên quan trong cùng transaction phù hợp.
--- Có lỗi ở bước bắt buộc thì ROLLBACK, không báo đã hoàn tất.
+-- Proceed only when exactly one grant is consumed.
+-- Write authentication changes and related audit in the same appropriate transaction.
+-- If an error occurs in a required step, ROLLBACK; do not report completion.
 
 COMMIT;
 ```
 
-SQL chỉ minh họa thời gian và trạng thái. Luồng thật còn phải kiểm tra quyền, giá trị kiểm chứng token, scope, trạng thái case và chính sách. Không chạy cập nhật chỉ dựa trên grantId do người gọi gửi.
+The SQL only illustrates time and state. A real flow must also verify permissions, token verification value, scope, case state, and policy. Do not execute the update solely based on a caller-supplied `grantId`.
 
-Việc lấy thời gian sau khi đã khóa giúp tránh dùng một thời điểm quá cũ trong khi chờ tranh chấp khóa. Transaction cần ngắn, không chờ email hoặc gọi dịch vụ bên ngoài trong lúc giữ khóa.
+Reading the time after acquiring the lock avoids using a stale timestamp collected while waiting on lock contention. Transactions must remain short, avoiding waiting on emails or calling external services while holding locks.
 
-Phải định nghĩa **điểm quyết định hiệu lực**: ví dụ, thời điểm kiểm tra và tiêu thụ grant trong transaction. Commit có thể xảy ra sau điểm đó; không được mô tả hệ thống là bảo đảm mọi hiệu ứng bên ngoài hoàn tất trước `expires_at` nếu thiết kế không cung cấp bảo đảm đó.
+Define the **effective decision point**: for example, the moment the grant is checked and consumed in the transaction. Commit may happen after that point; do not describe the system as guaranteeing all external effects finish before `expires_at` if the design does not provide that guarantee.
 
-Nếu thao tác được thực thi ở dịch vụ khác, không tiêu thụ token rồi chuyển một lệnh không có thời hạn qua hàng đợi vô hạn. Cần command hoặc capability có phạm vi, idempotency, điều kiện thực thi và kiểm tra cuối tại nơi có thẩm quyền.
+If the operation executes in another service, do not consume the token and pass an unbounded command through an unlimited queue. Scoped commands or capabilities with idempotency, execution conditions, and final validation at the authoritative party are needed.
 
-## 10. Hàng đợi, cache và tác vụ hết hạn
+## 10. Queues, caches, and expiration jobs
 
-Worker gửi email có thể nhận việc chậm hơn thời điểm tạo token. Thời hạn token không được bắt đầu lại từ lúc worker gửi hoặc từ lúc người dùng mở email, trừ khi đó là một quy trình cấp quyền mới được thiết kế rõ ràng.
+An email-sending worker may pick up work later than token creation time. Token lifetime must not restart from when the worker sends or when the user opens the email, unless that is a clearly designed new grant issuance flow.
 
-Nếu token đã hết hạn trước khi gửi, không phát nội dung như thể token còn dùng được. Có thể bỏ gửi, ghi trạng thái phù hợp hoặc thực hiện quy trình cấp lại được phép. Retry không tự tạo token mới ở mỗi lần thử.
+If a token already expired before sending, do not deliver content as if the token were still usable. Delivery can be skipped, appropriate state recorded, or an allowed re-issuance flow executed. Retries must not automatically create a new token on each attempt.
 
-Job đánh dấu case hết hạn hoặc TTL của cache giúp dọn dữ liệu, nhưng không phải cổng bảo mật cuối. Scheduler có thể chạy muộn và cache có thể chưa hết hạn do đồng hồ hoặc cơ chế lưu trữ khác nhau. Nơi dùng quyền phải kiểm tra điều kiện hiện hành.
+Jobs marking cases expired or cache TTLs help clean up data, but are not final security gates. Schedulers may run late and caches may not have expired yet due to differing clocks or storage mechanisms. The party using the grant must check current conditions.
 
-Ngược lại, một mục biến mất khỏi cache không nhất thiết chứng minh quyền đã được thu hồi trong mọi nơi. Trạng thái thu hồi và tiêu thụ cần có nguồn có thẩm quyền, không chỉ dựa vào sự tồn tại của một cache entry.
+Conversely, an entry disappearing from cache does not necessarily prove the grant was revoked everywhere. Revocation and consumption state require an authoritative source rather than relying solely on cache entry existence.
 
-Không tính lại tuổi quyền bằng thời điểm nhận sự kiện nếu sự kiện đã đến trễ. Giữ thời điểm cấp gốc và ngữ nghĩa deadline; thời điểm chuyển giao chỉ là metadata vận hành.
+Do not recalculate grant age from event receipt time when an event arrives late. Preserve original issuance time and deadline semantics; delivery time is only operational metadata.
 
-## 11. TOTP và đồng hồ thiết bị người dùng
+## 11. TOTP and user device clocks
 
-Một số luồng recovery dùng mã theo thời gian từ thiết bị đã đăng ký. Khi đó cần phân biệt lệch đồng hồ thiết bị với lệch đồng hồ giữa các server.
+Some recovery flows use time-based codes from an enrolled device. In such cases, distinguish device clock skew from skew between servers.
 
-Cửa sổ chấp nhận mã phải do chính sách của phương thức xác thực quy định. Cho phép thêm nhiều bước thời gian có thể tăng số mã có thể được chấp nhận và mở rộng cơ hội thử; không mở vô hạn chỉ vì người dùng báo mã sai.
+Code acceptance windows must be dictated by the authentication method's policy. Allowing more time steps increases accepted codes and widens guessing opportunities; do not open indefinitely just because a user reports an invalid code.
 
-Việc xử lý cần kết hợp giới hạn thử, chống dùng lại khi thiết kế yêu cầu và kiểm tra thiết bị hoặc secret đang được đăng ký hợp lệ. Không tự đồng bộ một sai số rất lớn chỉ từ vài mã do người chưa được xác minh gửi.
+Handling must combine attempt limits, replay prevention when required by design, and checks that the device or secret is validly enrolled. Do not automatically synchronize a huge offset solely from a few codes submitted by an unverified user.
 
-Timestamp trên thiết bị không trở thành thời gian có thẩm quyền của backend. Có thể hướng dẫn người dùng kiểm tra cài đặt giờ tự động, nhưng không yêu cầu gửi secret MFA, OTP cho nhân viên hay backup code qua cuộc trò chuyện để “sửa đồng hồ”.
+Device timestamps do not become the backend's authoritative time. Users can be guided to check automatic time settings, but never ask users to send MFA secrets, OTPs to staff, or backup codes over chat to "fix the clock."
 
-Dung sai TOTP và dung sai token recovery có ngữ nghĩa khác nhau. Không sao chép một cấu hình leeway chung sang mọi cơ chế xác thực.
+TOTP leeway and recovery token leeway have different semantics. Do not copy one shared leeway configuration across every authentication mechanism.
 
-## 12. Đồng hồ nhảy, restart, failover và restore
+## 12. Clock jumps, restarts, failovers, and restores
 
-Nếu đồng hồ nhảy lùi, phép tính `now - issued_at` có thể âm. Không tự kẹp về 0 rồi cấp thêm nguyên TTL, vì điều đó có thể kéo dài quyền. Cần nhận diện trạng thái thời gian không đáng tin và áp dụng chính sách đã định.
+If a clock jumps backward, `now - issued_at` can become negative. Do not clamp it to 0 and grant a full extra TTL, as that can extend the grant. Detect the untrusted time state and apply the defined policy.
 
-Nếu đồng hồ nhảy tới, nhiều quyền có thể bị coi là hết hạn sớm. Khi đồng hồ được sửa lại, không tự khôi phục mọi quyền đã bị kết thúc như thể chưa từng có quyết định. Trạng thái nghiệp vụ và thời gian cần được đối chiếu, không chỉ kiểm tra lại một timestamp.
+If a clock jumps forward, many grants may be considered prematurely expired. When the clock is corrected, do not automatically restore all terminated grants as if no decision occurred. Business state and time must be reconciled rather than merely rechecking a timestamp.
 
-Sau restart, không dùng deadline từ đồng hồ đơn điệu của tiến trình cũ. Sau failover, cần xác nhận node mới đáp ứng các điều kiện thời gian trước khi cấp hoặc tiêu thụ quyền nhạy cảm.
+After a restart, do not use deadlines from the old process's monotonic clock. After failover, confirm the new node meets time requirements before issuing or consuming sensitive grants.
 
-Restore còn có rủi ro khác: trạng thái đã dùng hoặc thu hồi có thể bị lùi theo snapshot. Ngay cả khi giờ hiện tại đúng, token chưa hết hạn trong snapshot có thể đã được dùng ở trạng thái mới hơn. Cần đối chiếu mốc bảo mật và lịch sử có thẩm quyền; chỉ kiểm tra `expires_at` là chưa đủ.
+Restores carry another risk: used or revoked states may roll back to an older snapshot. Even if current wall time is accurate, an unexpired token in a snapshot may already have been used in a newer state. Reconcile security watermarks and authoritative history; checking `expires_at` alone is insufficient.
 
-Một mốc thời gian lớn nhất từng thấy có thể hỗ trợ phát hiện rollback trong một thiết kế cụ thể, nhưng không tự chứng minh thời gian thực. Mốc phải có nguồn tin cậy, được bảo vệ và không dễ bị timestamp giả làm nhảy tới tương lai.
+A highest-seen timestamp can aid rollback detection in specific designs, but does not by itself prove real time. The watermark must come from a trusted source, be protected, and not be easily pushed into the future by forged timestamps.
 
-## 13. Phản ứng khi không thể tin thời gian
+## 13. Responding when time cannot be trusted
 
-Không nên biến sự cố đồng hồ thành kết luận rằng người dùng gian lận hoặc bằng chứng danh tính sai.
+A clock incident should not be turned into a conclusion that the user is fraudulent or identity evidence is wrong.
 
-| Tình huống | Phản ứng phù hợp có thể dùng |
+| Scenario | Appropriate response options |
 |---|---|
-| Node lệch vượt giới hạn | Ngừng xử lý thao tác recovery nhạy cảm trên node đó |
-| Khoảng thời gian chồng biên expiry | Kiểm tra lại qua nguồn đủ tin cậy hoặc không thực thi |
-| Không đọc được nguồn trạng thái dùng một lần | Chờ hoặc từ chối thao tác có kiểm soát, không dùng cache cũ để cấp quyền |
-| Token hết hạn rõ ràng | Hướng dẫn tuyến cấp lại được cho phép |
-| Lỗi cấu hình đơn vị hoặc policy | Chặn cấp quyền mới và sửa cấu hình theo quy trình vận hành |
+| Node skew exceeds limit | Stop handling sensitive recovery operations on that node |
+| Time interval overlaps expiry boundary | Recheck via sufficiently trusted source or do not execute |
+| Unable to read single-use state source | Wait or reject in a controlled way; do not use stale cache to authorize |
+| Clearly expired token | Guide toward permitted re-issuance path |
+| Unit or policy misconfiguration | Block new grant issuance and fix configuration via ops procedure |
 
-Nếu cần chuyển vùng hoặc chuyển node, chỉ chuyển tới nơi vẫn bảo đảm cùng trạng thái bảo mật và điều kiện thời gian. Không chọn một node “dễ chấp nhận hơn” bằng cách thử lần lượt tới khi có kết quả thành công.
+If failing over regions or nodes, only route to places guaranteeing the same security state and time requirements. Do not pick a "more permissive" node by trying sequentially until one succeeds.
 
-Phản hồi người dùng nên phân biệt lỗi tạm thời với yêu cầu không còn hiệu lực trong mức thông tin được phép. Nội bộ có thể ghi lý do `TIME_SOURCE_UNHEALTHY` hoặc `TIME_BOUNDARY_UNCERTAIN`; bên ngoài không cần tiết lộ cấu hình thời gian chi tiết.
+User-facing responses should distinguish temporary errors from no-longer-valid requests within allowed disclosure limits. Internally, reasons like `TIME_SOURCE_UNHEALTHY` or `TIME_BOUNDARY_UNCERTAIN` can be logged; externally, detailed time configuration need not be exposed.
 
-Khi tuyến recovery bị tạm dừng vì thời gian, các lựa chọn hỗ trợ tiếp theo vẫn phải giữ tiêu chuẩn xác minh. Nhân viên không được dùng sự cố này làm lý do bỏ qua MFA hoặc cấp grant thủ công không có hạn dùng.
+When a recovery path is paused due to time, fallback support options must still maintain verification standards. Staff must not use the incident as an excuse to skip MFA or issue manual grants with no expiration.
 
-## 14. Audit và quan sát hệ thống
+## 14. Audits and system observability
 
-Các trường có ích cho một quyết định thời gian có thể gồm:
+Useful fields for a time decision may include:
 
 ```text
 operation_reference / grant_reference
 issuer_reference / verifier_reference
 policy_version / time_policy_version
 issued_at / not_before / expires_at
-checked_at hoặc time_window_reference
+checked_at or time_window_reference
 estimated_uncertainty
 time_source_health_reference
 outcome / controlled_reason_code
 case_version / consumption_reference
 ```
 
-Không ghi token bản rõ hoặc OTP vào log để tiện so thời điểm. Grant reference và dữ liệu quyết định tối thiểu thường đủ để truy vết.
+Do not log plaintext tokens or OTPs to make comparing timestamps easier. Grant references and minimal decision data usually suffice for tracing.
 
-Các chỉ số đáng theo dõi gồm số request bị chặn vì thời gian không chắc chắn, tỷ lệ token có thời điểm cấp bất thường sau khi đã xác thực, offset theo node, độ trễ hàng đợi và số lần cấp lại do chậm gửi.
+Metrics worth tracking include requests blocked for uncertain time, rate of tokens with anomalous issuance times after authentication, per-node offset, queue lag, and re-issuances due to delivery delays.
 
-Một đợt tăng token hết hạn có thể do hàng đợi email chậm, không phải clock skew. Cần đối chiếu nhiều nguồn trước khi thay dung sai. Không tăng leeway chỉ để kéo một biểu đồ lỗi xuống.
+A spike in expired tokens can be caused by a slow email queue rather than clock skew. Cross-check multiple sources before changing leeway. Do not increase leeway just to pull an error chart down.
 
-Khi dựng timeline, lưu thời điểm xảy ra và thời điểm ghi nhận, đồng thời dùng quan hệ operation, revision và trạng thái. Không sắp timestamp rồi khẳng định chắc chắn một hành động đã được phê duyệt chỉ vì giờ hiển thị nhỏ hơn.
+When building timelines, store both occurrence time and recording time, and use operation, revision, and state relationships. Do not sort timestamps and assert an action was definitely approved simply because its displayed time is smaller.
 
-## 15. Tình huống xuyên suốt
+## 15. End-to-end scenario
 
-Một token thay MFA được phát tại vùng A và sử dụng tại vùng B. Hệ thống dùng grant server-side, có thời hạn cố định và trạng thái tiêu thụ chung.
+An MFA replacement token is issued in region A and used in region B. The system uses server-side grants with fixed expiration and shared consumption state.
 
-1. Issuer kiểm tra sức khỏe thời gian trước khi cấp, ghi `issued_at`, `expires_at`, case và scope vào nguồn có thẩm quyền.
-2. Worker gửi thông báo trễ. Nó không kéo dài grant theo thời điểm gửi; nếu grant không còn đủ điều kiện gửi, xử lý theo policy cấp lại.
-3. Vùng B xác thực request và token, rồi kiểm tra ngữ cảnh grant thay vì tin đồng hồ client.
-4. Một node B có độ bất định vượt giới hạn nên không thực thi thay MFA. Request chỉ được xử lý qua tuyến khác nếu tuyến đó giữ đủ trạng thái và bảo đảm cần thiết.
-5. Tại điểm tiêu thụ có thẩm quyền, hệ thống kiểm tra thời hạn cùng trạng thái dùng một lần trong ranh giới nhất quán.
-6. Hai request cùng token không thể cùng thành công; request sau thấy quyền đã tiêu thụ, dù theo đồng hồ của nó token vẫn còn hạn.
-7. Quyết định và thao tác hoàn tất được audit bằng tham chiếu, không log token.
-8. Nếu sau đó restore một snapshot cũ, hệ thống không làm sống lại grant chỉ vì snapshot ghi trạng thái chưa dùng.
+1. Issuer checks time health before issuance, recording `issued_at`, `expires_at`, case, and scope in the authoritative source.
+2. Notification worker runs late. It does not extend the grant to send time; if the grant is no longer eligible to send, handle per re-issuance policy.
+3. Region B authenticates the request and token, then checks the grant context instead of trusting the client clock.
+4. One node in B has uncertainty exceeding limits and does not execute MFA replacement. The request is only handled via another route if that route holds the required state and guarantees.
+5. At the authoritative consumption point, the system checks expiration together with single-use state within a consistent boundary.
+6. Two requests with the same token cannot both succeed; the second sees the grant already consumed, even if according to its own clock the token was still unexpired.
+7. Decisions and completed operations are audited by reference without logging tokens.
+8. If an old snapshot is later restored, the system does not revive grants merely because the snapshot shows an unused state.
 
-Khi người dùng gặp lỗi vì node không đủ tin cậy về thời gian, hướng dẫn tiếp tục qua kênh chính thức. Không yêu cầu họ đổi đồng hồ theo một giá trị bất kỳ hoặc gửi mã bí mật cho hỗ trợ.
+When users encounter errors because a node lacks sufficient time trust, guide them to continue through official channels. Do not ask them to change their clock to an arbitrary value or send secret codes to support.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-- **Tin thời gian client:** người gọi điều khiển điều kiện hiệu lực.
-- **Cộng dung sai lớn ở mọi nơi:** vô tình kéo dài quyền recovery ngoài ngân sách rủi ro.
-- **Đặt lại TTL khi retry hoặc gửi email:** mỗi lần xử lý làm quyền sống lâu hơn.
-- **Dùng đồng hồ đơn điệu giữa các node:** so sánh các giá trị không có cùng gốc.
-- **Dùng timestamp làm thứ tự quyết định duy nhất:** hiểu sai quan hệ giữa phê duyệt và thực thi.
-- **Tin scheduler là cổng hết hạn:** job chạy muộn khiến quyền cũ vẫn được dùng.
-- **Kiểm tra expiry trước khi chờ khóa lâu:** thao tác dựa trên thời điểm đã cũ.
-- **Chỉ kiểm tra thời gian, bỏ trạng thái tiêu thụ:** hai node cùng dùng được một token.
-- **Restore trạng thái cũ mà không đối chiếu thu hồi:** làm sống lại quyền đã dùng hoặc bị hủy.
-- **Đổ lỗi cho người dùng khi nguồn giờ lỗi:** xử lý sai nguyên nhân và có thể dẫn tới bỏ kiểm soát thủ công.
+- **Trusting client time:** the caller controls validity conditions.
+- **Adding large leeway everywhere:** accidentally extends recovery privileges beyond the risk budget.
+- **Resetting TTL on retries or email sends:** each processing attempt makes the grant live longer.
+- **Using monotonic clocks across nodes:** comparing values that lack a shared origin.
+- **Using timestamps as the sole decision order:** misinterpreting relationships between approval and execution.
+- **Trusting schedulers as expiration gates:** delayed jobs allow old grants to remain usable.
+- **Checking expiry before waiting on long locks:** operations act on stale timestamps.
+- **Checking time only without consumption state:** two nodes can both use one token.
+- **Restoring old state without reconciling revocations:** revives used or cancelled grants.
+- **Blaming users when time sources fail:** misdiagnoses root cause and can lead to manual control bypasses.
 
-Clock skew handling an toàn kết hợp nguồn thời gian có thẩm quyền, giới hạn sai số được giám sát, ngữ nghĩa thời hạn rõ và trạng thái recovery nhất quán. Điều kiện thời gian chỉ là một phần của quyền truy cập; nó phải được kiểm tra cùng scope, quyết định, thu hồi và dùng một lần tại nơi thực sự thực thi thay đổi bảo mật.
+Safe clock skew handling combines authoritative time sources, monitored error bounds, clear expiration semantics, and consistent recovery state. Time conditions are only one part of access authority; they must be verified alongside scope, decisions, revocations, and single-use enforcement right where the security change actually executes.

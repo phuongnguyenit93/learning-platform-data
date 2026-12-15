@@ -1,26 +1,26 @@
-# Kiểm tra exp, nbf, iat theo chính sách thời gian
+# Checking exp, nbf, and iat According to Time Policy
 
-## 1. Vì sao thời gian là một phần của xác minh JWT?
+## 1. Why Is Time Part of JWT Verification?
 
-JWT thường được phát hành để sử dụng trong một khoảng thời gian nhất định. Chữ ký hợp lệ chứng minh dữ liệu token khớp với khóa ký, nhưng không chứng minh token vẫn còn hiệu lực ở thời điểm request đến. Một token đã hết hạn vẫn có thể có chữ ký hoàn toàn chính xác.
+JWTs are typically issued for use within a defined time window. A valid signature proves the token data matches the signing key, but does not prove the token is still valid at the time a request arrives. An expired token can still carry a completely valid signature.
 
-Ba claims thời gian thường gặp trong JWT:
+Three time claims commonly appear in JWTs:
 
-- **exp (Expiration Time):** thời điểm token hết hạn; token không được chấp nhận tại hoặc sau thời điểm này, có thể áp dụng một khoảng dung sai nhỏ theo chính sách.
-- **nbf (Not Before):** thời điểm token bắt đầu có hiệu lực; token không được chấp nhận trước thời điểm này, có thể áp dụng dung sai nhỏ.
-- **iat (Issued At):** thời điểm token được phát hành; có thể dùng để kiểm tra tính hợp lý của thời điểm phát hành và giới hạn tuổi token.
+- **exp (Expiration Time):** the time when the token expires; the token must not be accepted at or after this time, optionally applying a small policy-defined tolerance.
+- **nbf (Not Before):** the time when the token becomes valid; the token must not be accepted before this time, optionally applying a small tolerance.
+- **iat (Issued At):** the time the token was issued; can be used to verify reasonableness of issuance time and enforce maximum token age.
 
-Các claims này dùng kiểu **NumericDate**, tính bằng giây kể từ Unix epoch theo RFC 7519. Chúng không phải chuỗi ngày giờ tùy ý và không mặc định là mili giây.
+These claims use the **NumericDate** type, measured in seconds since the Unix epoch per RFC 7519. They are not arbitrary datetime strings and are not milliseconds by default.
 
-Điều quan trọng là phân biệt quy tắc của chuẩn JWT với chính sách ứng dụng. RFC 7519 định nghĩa ý nghĩa và cách xử lý khi các claim xuất hiện; token profile hoặc hợp đồng ứng dụng quyết định claim nào bắt buộc, thời lượng sống tối đa, clock skew và các ràng buộc bổ sung. Không phải mọi JWT đều bắt buộc có cả exp, nbf và iat.
+It is important to distinguish JWT standard rules from application policy. RFC 7519 defines the meaning and processing rules when these claims are present; the token profile or application contract determines which claims are mandatory, maximum lifetime, clock skew, and additional constraints. Not every JWT is required to include all three of exp, nbf, and iat.
 
-Nội dung này thuộc Security - JSON Web Token (JWT), áp dụng chung cho mọi ngôn ngữ và nền tảng, không phụ thuộc Java hoặc Spring Security.
+This content belongs to Security - JSON Web Token (JWT) and applies generally across all languages and platforms, independent of Java or Spring Security.
 
-## 2. NumericDate: biểu diễn thời gian trong JWT
+## 2. NumericDate: Time Representation in JWT
 
-RFC 7519 định nghĩa NumericDate là một giá trị số biểu diễn số giây từ **1970-01-01T00:00:00Z** đến thời điểm được chỉ định, không tính giây nhuận. Giá trị có thể là số nguyên hoặc số có phần thập phân.
+RFC 7519 defines NumericDate as a numeric value representing the number of seconds from **1970-01-01T00:00:00Z** to the specified time, ignoring leap seconds. The value can be an integer or a number with a fractional part.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -30,24 +30,24 @@ Ví dụ minh họa:
 }
 ~~~
 
-Các giá trị trên tương ứng một khoảng thời gian 15 phút kể từ thời điểm phát hành. Đây chỉ là dữ liệu minh họa; hệ thống phải tính theo đồng hồ thực tế và policy của mình.
+The values above correspond to a 15-minute window from issuance. These are illustrative values; the system must compute against real clocks and its own policy.
 
-### 2.1. Giây, không phải mili giây
+### 2.1. Seconds, Not Milliseconds
 
-Một lỗi phổ biến là lấy Unix timestamp tính bằng mili giây rồi ghi trực tiếp vào JWT. Ví dụ:
+A common bug is taking a Unix timestamp in milliseconds and writing it directly into a JWT. For example:
 
-| Biểu diễn | Giá trị ví dụ | Ý nghĩa |
+| Representation | Example value | Meaning |
 | --- | ---: | --- |
-| Unix time theo giây | 1893456000 | NumericDate thường dùng trong JWT |
-| Unix time theo mili giây | 1893456000000 | Không phải đơn vị NumericDate theo RFC 7519 |
+| Unix time in seconds | 1893456000 | Standard NumericDate used in JWT |
+| Unix time in milliseconds | 1893456000000 | Not the NumericDate unit per RFC 7519 |
 
-Nếu bên phát hành ghi mili giây nhưng bên nhận hiểu là giây, token có thể được coi là còn hiệu lực trong hàng chục nghìn năm. Nếu bên phát hành ghi giây nhưng bên nhận hiểu là mili giây, token có thể bị coi là hết hạn gần như ngay lập tức.
+If the issuer writes milliseconds while the recipient interprets seconds, the token may be considered valid for tens of thousands of years. If the issuer writes seconds while the recipient interprets milliseconds, the token may be rejected as expired almost immediately.
 
-Hai phía phải thống nhất đơn vị theo chuẩn và profile. Không tự đoán đơn vị dựa trên số chữ số.
+Both sides must agree on the unit per standard and profile. Never guess units based on digit count.
 
-### 2.2. Số thập phân và độ chính xác
+### 2.2. Fractional Numbers and Precision
 
-NumericDate có thể có phần lẻ. Ví dụ:
+NumericDate can have a fractional part. For example:
 
 ~~~json
 {
@@ -55,13 +55,13 @@ NumericDate có thể có phần lẻ. Ví dụ:
 }
 ~~~
 
-Không được tự động làm tròn theo cách khiến token được chấp nhận lâu hơn policy. Bộ xác minh cần dùng kiểu số và phép so sánh đủ chính xác, kiểm tra tràn số và tránh mất độ chính xác khi chuyển đổi giữa các biểu diễn.
+Do not automatically round in a way that lets a token be accepted longer than policy permits. The verifier needs numeric types and comparisons of sufficient precision, checking for overflow and avoiding precision loss when converting across representations.
 
-Nếu profile của hệ thống quy định timestamp nguyên giây, phải áp dụng quy tắc đó một cách nhất quán ở cả bên phát hành và bên nhận. Đừng tự áp đặt quy tắc số nguyên cho mọi JWT nếu profile không yêu cầu.
+If the system's profile mandates whole-second timestamps, enforce that rule consistently on both issuer and recipient. Do not impose an integer-only rule on all JWTs unless the profile requires it.
 
-### 2.3. Kiểm tra kiểu dữ liệu
+### 2.3. Checking Data Types
 
-Claims exp, nbf và iat phải được biểu diễn bằng JSON number theo NumericDate. Các giá trị sau không hợp lệ theo kiểu dữ liệu của claim:
+The exp, nbf, and iat claims must be represented as JSON numbers per NumericDate. The following values are invalid for claim data types:
 
 ~~~json
 {
@@ -71,153 +71,153 @@ Claims exp, nbf và iat phải được biểu diễn bằng JSON number theo Nu
 }
 ~~~
 
-Không ép chuỗi thành số, boolean thành số hoặc object thành thời gian. Việc ép kiểu dễ khiến các thành phần trong hệ thống diễn giải cùng một token khác nhau.
+Never coerce strings to numbers, booleans to numbers, or objects to timestamps. Type coercion easily causes components in a system to interpret the same token differently.
 
-Ngoài kiểu dữ liệu, cần kiểm tra giá trị có nằm trong miền số mà hệ thống hỗ trợ hay không. Từ chối NaN, Infinity, giá trị gây tràn khi đổi đơn vị hoặc tính toán, và các giá trị ngoài phạm vi profile. JSON chuẩn không có literal NaN/Infinity; parser nghiêm ngặt vẫn cần bảo đảm không tạo ra giá trị không hữu hạn qua bước chuyển đổi.
+Beyond data type, check whether the value falls within the numeric range supported by the system. Reject NaN, Infinity, values causing overflow during unit conversion or arithmetic, and out-of-profile values. Standard JSON has no NaN/Infinity literals; strict parsers must still ensure conversions never yield non-finite values.
 
-## 3. Kiểm tra expiration time (exp)
+## 3. Checking Expiration Time (exp)
 
-Claim **exp** chỉ thời điểm sau đó token không còn được chấp nhận. Theo RFC 7519, nếu exp có mặt, token không được chấp nhận tại hoặc sau thời điểm hết hạn.
+The **exp** claim identifies the time after which the token is no longer accepted. Per RFC 7519, if exp is present, the token must not be accepted on or after the expiration time.
 
-Không có clock skew:
+Without clock skew:
 
 ~~~text
 accept_exp = now < exp
 reject_exp = now >= exp
 ~~~
 
-Ví dụ token có exp là 12:00:00 UTC:
+Example of a token with exp at 12:00:00 UTC:
 
-| Thời điểm kiểm tra | Kết quả khi không có leeway |
+| Evaluation time | Outcome without leeway |
 | --- | --- |
-| 11:59:59 UTC | Chưa hết hạn |
-| 12:00:00 UTC | Đã hết hạn |
-| 12:00:01 UTC | Đã hết hạn |
+| 11:59:59 UTC | Not yet expired |
+| 12:00:00 UTC | Expired |
+| 12:00:01 UTC | Expired |
 
-So sánh tại ranh giới phải nhất quán. Không dùng phép kiểm tra chỉ so ngày hoặc chỉ so phút; phải so timestamp đầy đủ với độ chính xác mà policy và NumericDate hỗ trợ.
+Boundary comparisons must be consistent. Do not compare only dates or only minutes; compare full timestamps at the precision supported by policy and NumericDate.
 
-### 3.1. exp là điều kiện thời gian, không phải thời hạn duy nhất
+### 3.1. exp Is a Temporal Condition, Not the Only Lifetime Limit
 
-exp xác định thời điểm kết thúc hiệu lực, nhưng một policy có thể đặt thêm giới hạn:
+exp marks the end of validity, yet a policy may impose additional limits:
 
-- Thời lượng sống tối đa của token, tính từ iat.
-- Thời gian tối đa kể từ lần xác thực người dùng.
-- Giới hạn riêng theo loại token hoặc mức độ nhạy cảm của tài nguyên.
-- Thời điểm kết thúc phiên hoặc trạng thái tài khoản được quản lý ngoài JWT.
+- Maximum token lifetime measured from iat.
+- Maximum elapsed time since user authentication.
+- Specific limits per token type or resource sensitivity.
+- Session termination or account status managed outside the JWT.
 
-Ví dụ, token có exp còn 24 giờ nhưng policy chỉ cho phép access token sống tối đa 15 phút kể từ iat thì token vẫn phải bị từ chối nếu vượt giới hạn tuổi.
+For example, a token whose exp is 24 hours away when policy allows access tokens to live at most 15 minutes from iat must still be rejected if it exceeds the age limit.
 
-### 3.2. exp không tự cung cấp cơ chế thu hồi
+### 3.2. exp Does Not Provide Revocation by Itself
 
-Một JWT đã phát hành thường không thể bị sửa exp mà vẫn giữ chữ ký hợp lệ. Tuy nhiên, việc chờ tới exp mới hết hiệu lực có thể không phù hợp khi người dùng đăng xuất, tài khoản bị khóa hoặc khóa ký bị lộ.
+Once issued, a JWT usually cannot have its exp altered while keeping its signature valid. However, waiting until exp to invalidate a token may be unsuitable when a user logs out, an account is locked, or a signing key is compromised.
 
-Nếu cần thu hồi sớm, hệ thống phải có cơ chế bổ sung như trạng thái phiên, denylist jti, introspection hoặc vô hiệu hóa khóa theo policy. Kiểm tra exp một mình không đảm bảo token chưa bị thu hồi.
+If early revocation is needed, the system must add mechanisms such as session state, a jti denylist, introspection, or policy-based key invalidation. Checking exp alone does not guarantee a token has not been revoked.
 
-## 4. Kiểm tra not-before time (nbf)
+## 4. Checking Not-Before Time (nbf)
 
-Claim **nbf** chỉ thời điểm trước đó token chưa được phép sử dụng. Nếu nbf có mặt, bên nhận không được chấp nhận token trước thời điểm này.
+The **nbf** claim identifies the time before which the token must not be accepted. If nbf is present, the recipient must reject the token prior to that time.
 
-Không có clock skew:
+Without clock skew:
 
 ~~~text
 accept_nbf = now >= nbf
 reject_nbf = now < nbf
 ~~~
 
-Ví dụ token được phát hành trước nhưng chỉ có hiệu lực từ 12:05:00 UTC:
+Example of a token issued in advance that becomes valid at 12:05:00 UTC:
 
-| Thời điểm kiểm tra | Kết quả khi không có leeway |
+| Evaluation time | Outcome without leeway |
 | --- | --- |
-| 12:04:59 UTC | Chưa có hiệu lực |
-| 12:05:00 UTC | Bắt đầu có hiệu lực |
-| 12:05:01 UTC | Có hiệu lực |
+| 12:04:59 UTC | Not yet valid |
+| 12:05:00 UTC | Becomes valid |
+| 12:05:01 UTC | Valid |
 
-nbf hữu ích khi token cần được phát hành trước thời điểm sử dụng, chẳng hạn credential được chuẩn bị cho một cửa sổ triển khai hoặc một nhiệm vụ đã lên lịch. Tuy nhiên, việc sử dụng nbf cần được cân nhắc vì đồng hồ bên phát hành và bên nhận có thể lệch nhau.
+nbf is useful when tokens must be minted ahead of use—such as credentials prepared for a deployment window or scheduled job. However, using nbf requires care because clocks between issuer and recipient may drift.
 
-### 4.1. Quan hệ giữa nbf và exp
+### 4.1. Relationship Between nbf and exp
 
-Nếu cả hai claim xuất hiện, policy nên yêu cầu khoảng hiệu lực có ý nghĩa:
+If both claims appear, policy should require a meaningful validity interval:
 
 ~~~text
 nbf < exp
 ~~~
 
-Nếu nbf bằng hoặc sau exp, không tồn tại khoảng thời gian token có thể được sử dụng theo cách thông thường. Nên từ chối token có quan hệ thời gian mâu thuẫn, trừ khi một profile đặc biệt định nghĩa rõ cách diễn giải khác.
+If nbf is equal to or after exp, no normal window exists where the token can be used. Tokens with contradictory time relationships should be rejected, unless a specialized profile explicitly defines another interpretation.
 
-Không suy ra nbf từ iat hoặc exp nếu issuer không phát hành claim đó và profile không định nghĩa phép suy luận.
+Do not infer nbf from iat or exp if the issuer did not emit that claim and the profile does not define such inference.
 
-## 5. Kiểm tra issued-at time (iat)
+## 5. Checking Issued-At Time (iat)
 
-Claim **iat** cho biết thời điểm token được phát hành. Khác với exp và nbf, iat không tự định nghĩa thời điểm token hết hạn hoặc bắt đầu có hiệu lực. Nó thường được dùng để kiểm tra tính hợp lý của token và thực thi giới hạn tuổi tối đa theo policy.
+The **iat** claim indicates when the token was issued. Unlike exp and nbf, iat does not by itself define when the token expires or takes effect. It is commonly used to check token reasonableness and enforce policy-defined maximum token age.
 
-### 5.1. Phát hiện iat nằm trong tương lai
+### 5.1. Detecting Future-Dated iat
 
-Nếu iat nằm quá xa trong tương lai so với đồng hồ hiện tại, có thể có:
+If iat sits too far in the future relative to the current clock, causes may include:
 
-- Đồng hồ bên phát hành bị cấu hình sai.
-- Đồng hồ bên nhận bị lệch.
-- Token được tạo với dữ liệu thời gian giả mạo hoặc bất thường.
-- Lỗi chuyển đổi đơn vị hoặc độ chính xác timestamp.
+- Misconfigured issuer clock.
+- Drifted recipient clock.
+- Token created with forged or anomalous timestamps.
+- Timestamp unit or precision conversion error.
 
-Policy có thể cho phép một sai số nhỏ, nhưng phải có giới hạn:
+Policy may allow a small tolerance, but must enforce an upper bound:
 
 ~~~text
 require iat <= now + allowedClockSkew
 ~~~
 
-Nếu iat vượt ranh giới này, từ chối token. Không chấp nhận một iat tương lai tùy ý chỉ vì exp vẫn nằm trong tương lai.
+If iat exceeds this boundary, reject the token. Never accept an arbitrarily future iat merely because exp is also in the future.
 
-### 5.2. Giới hạn tuổi token bằng iat
+### 5.2. Bounding Token Age with iat
 
-Nếu policy quy định tuổi tối đa **maxTokenAge**, kiểm tra:
+If policy specifies a maximum age **maxTokenAge**, verify:
 
 ~~~text
 token_age = now - iat
 require token_age <= maxTokenAge + applicableLeeway
 ~~~
 
-Việc cộng leeway vào max age cần được quy định rõ trong policy; một hệ thống có thể chọn không cộng hoặc áp dụng dung sai riêng. Không được để mỗi endpoint tự hiểu khác nhau.
+Whether leeway is added to max age must be stated explicitly in policy; a system may choose not to add leeway or to apply a distinct tolerance. Never let different endpoints interpret this differently.
 
-Ví dụ:
+Example:
 
-| Policy | Giá trị |
+| Policy | Value |
 | --- | ---: |
-| maxTokenAge | 900 giây |
-| clock skew | 60 giây |
+| maxTokenAge | 900 seconds |
+| clock skew | 60 seconds |
 | iat | 10:00:00 UTC |
 | now | 10:15:30 UTC |
 
-Tuổi token là 930 giây. Nếu policy cho phép leeway 60 giây cho phép kiểm tra tuổi, token vẫn nằm trong giới hạn 960 giây; nếu policy không áp leeway cho max age, token vượt giới hạn 900 giây và bị từ chối. Điểm quyết định là policy phải nêu rõ cách áp dụng dung sai, không để thư viện hoặc từng endpoint tự suy đoán.
+The token age is 930 seconds. If policy applies the 60-second leeway to the age check, the token remains within the 960-second limit; if policy does not apply leeway to max age, the token exceeds 900 seconds and is rejected. The decisive point is that policy must specify how tolerance applies, leaving neither the library nor individual endpoints to guess.
 
-### 5.3. iat không thay thế exp
+### 5.3. iat Does Not Replace exp
 
-Một token có iat rất mới vẫn có thể hết hạn nếu exp đã qua hoặc nằm trước thời điểm hiện tại. Ngược lại, token có exp xa trong tương lai vẫn có thể bị từ chối vì iat quá cũ theo maxTokenAge.
+A token with a very recent iat can still be expired if exp has passed or precedes the current time. Conversely, a token with a far-future exp can still be rejected if its iat is too old under maxTokenAge.
 
-Do đó:
+Therefore:
 
-- exp kiểm tra thời điểm kết thúc hiệu lực.
-- nbf kiểm tra thời điểm bắt đầu hiệu lực.
-- iat ghi nhận thời điểm phát hành và hỗ trợ kiểm tra tuổi/tính hợp lý.
+- exp checks the end of validity.
+- nbf checks the start of validity.
+- iat records issuance time and supports age/reasonableness checks.
 
-Không dùng riêng iat để xác định token còn hiệu lực.
+Never use iat alone to determine whether a token is currently valid.
 
-## 6. Chính sách thời gian tổng thể
+## 6. Overall Time Policy
 
-Một policy thời gian nên định nghĩa tối thiểu:
+A time policy should define at minimum:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Required claims | exp, nbf, iat có bắt buộc không? |
-| Maximum lifetime | Thời lượng exp - iat tối đa là bao nhiêu? |
-| Maximum token age | Token được phép cũ tối đa bao lâu tính từ iat? |
-| Clock skew/leeway | Hai đồng hồ được phép lệch bao nhiêu? |
-| Time source | Lấy thời gian hiện tại từ nguồn đồng hồ nào? |
-| Precision | So sánh tới giây hay hỗ trợ phần thập phân? |
-| Missing claims | Thiếu claim bắt buộc thì xử lý thế nào? |
-| Relationship | Quan hệ nbf, iat, exp nào phải thỏa mãn? |
-| Profile | Quy tắc riêng của access token, ID token hoặc assertion là gì? |
+| Required claims | Are exp, nbf, and iat mandatory? |
+| Maximum lifetime | What is the maximum exp - iat duration? |
+| Maximum token age | How old may a token be measured from iat? |
+| Clock skew/leeway | How much drift is permitted between clocks? |
+| Time source | Which clock source supplies current time? |
+| Precision | Whole-second comparison or fractional support? |
+| Missing claims | How are missing required claims handled? |
+| Relationship | Which nbf, iat, exp relationships must hold? |
+| Profile | What are the specific rules for access tokens, ID tokens, or assertions? |
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ~~~yaml
 timeValidation:
@@ -231,30 +231,30 @@ timeValidation:
   requireNbfBeforeExp: true
 ~~~
 
-Đây không phải cú pháp cấu hình chuẩn của JWT. Đây là cách biểu diễn một hợp đồng ứng dụng. Hệ thống thực tế cần xác định chính xác leeway được áp dụng cho từng điều kiện, thay vì dùng một giá trị dung sai không rõ phạm vi.
+This is not standard JWT configuration syntax; it illustrates an application contract. Real systems must specify exactly how leeway applies to each condition rather than using a single tolerance with ambiguous scope.
 
-### 6.1. Quy tắc thời gian phải gắn với token profile
+### 6.1. Time Rules Must Match the Token Profile
 
-Không nên dùng cùng một thời lượng sống cho mọi JWT:
+Do not apply the same lifetime to every JWT:
 
-| Loại token | Cách thiết kế thời gian thường gặp |
+| Token type | Common time-design approach |
 | --- | --- |
-| Access token | Thời hạn tương đối ngắn; giới hạn max age theo rủi ro API |
-| ID token | Theo OIDC Core và thời hạn do OpenID Provider phát hành; client kiểm tra exp và các điều kiện flow |
-| Client assertion | Thường có thời hạn ngắn và quy tắc chống replay theo profile |
-| JWT bearer assertion | Theo hợp đồng trao đổi token; có thể cần jti và kiểm tra sử dụng lại |
-| Token nội bộ | Theo rủi ro, khả năng đồng bộ đồng hồ và mức độ nhạy cảm giữa các dịch vụ |
-| Token dùng một lần | Ngoài thời gian còn cần trạng thái sử dụng/nonce/jti để chống replay |
+| Access token | Relatively short lifetime; max age bounded per API risk |
+| ID token | Per OIDC Core and OpenID Provider lifetime; client checks exp and flow conditions |
+| Client assertion | Typically short-lived with anti-replay rules per profile |
+| JWT bearer assertion | Per token exchange contract; may require jti and reuse checks |
+| Internal token | Based on risk, clock sync capability, and inter-service sensitivity |
+| Single-use token | Beyond timestamps, requires usage state/nonce/jti against replay |
 
-Đây là định hướng thiết kế, không phải giá trị thời hạn bắt buộc cho mọi hệ thống. Policy phải xuất phát từ profile và mô hình đe dọa cụ thể.
+These are design guidelines, not mandatory lifetimes for all systems. Policy must derive from the concrete profile and threat model.
 
-## 7. Clock skew và đồng bộ đồng hồ
+## 7. Clock Skew and Clock Synchronization
 
-**Clock skew** là độ lệch giữa đồng hồ của issuer, resource server và các hệ thống liên quan. Nếu issuer phát hành token với iat/nbf/exp theo đồng hồ nhanh hơn bên nhận, token hợp lệ có thể bị từ chối quá sớm. Nếu bên nhận có đồng hồ chậm, token hết hạn có thể được chấp nhận lâu hơn dự kiến.
+**Clock skew** is the offset between the clocks of the issuer, resource servers, and related systems. If the issuer mints tokens with iat/nbf/exp using a clock running ahead of the recipient, valid tokens may be rejected prematurely. If the recipient's clock runs slow, expired tokens may be accepted longer than intended.
 
-### 7.1. Dùng leeway nhỏ và nhất quán
+### 7.1. Use Small, Consistent Leeway
 
-Một policy có thể cho phép dung sai L:
+A policy may permit tolerance L:
 
 ~~~text
 exp: accept only when now < exp + L
@@ -262,37 +262,37 @@ nbf: accept only when now + L >= nbf
 iat: reject when iat > now + L
 ~~~
 
-Đây là cách biểu diễn phổ biến cho dung sai thời gian. Điều kiện max token age và maximum lifetime cần được quy định riêng; không mặc định cộng L vào mọi phép so sánh nếu policy không nói rõ.
+This is a common way to express time tolerance. Maximum token age and maximum lifetime conditions must be specified separately; do not assume L is added to every comparison unless policy explicitly says so.
 
-Leeway nên:
+Leeway should be:
 
-- Nhỏ và phù hợp với sai lệch đồng hồ đã đo được.
-- Giống nhau giữa các instance dùng chung policy.
-- Có giá trị tối đa được quản trị, không để request hoặc token tự chọn.
-- Được giám sát và giảm khi hạ tầng đồng bộ tốt hơn.
-- Không được dùng để che lỗi clock drift kéo dài.
+- Small and commensurate with measured clock offset.
+- Identical across instances sharing a policy.
+- Bounded by a managed maximum, never chosen by the request or token.
+- Monitored and reduced as infrastructure time sync improves.
+- Never used to mask chronic clock drift.
 
-Leeway quá lớn làm cửa sổ sử dụng token rộng hơn, khiến token hết hạn hoặc chưa có hiệu lực vẫn có thể được chấp nhận trong khoảng thời gian đáng kể.
+Excessive leeway widens the token acceptance window, allowing expired or not-yet-valid tokens to be accepted for a substantial duration.
 
-### 7.2. Đồng bộ thời gian hệ thống
+### 7.2. System Time Synchronization
 
-Các máy chủ cần đồng bộ thời gian UTC bằng nguồn tin cậy, thường thông qua dịch vụ đồng bộ thời gian của hạ tầng. Vận hành cần:
+Servers must synchronize UTC time from a trusted source, typically via infrastructure time-synchronization services. Operations should:
 
-- Theo dõi độ lệch đồng hồ giữa các node và cảnh báo khi vượt ngưỡng.
-- Bảo đảm container, VM và host dùng nguồn thời gian nhất quán.
-- Tránh chỉnh đồng hồ thủ công tùy tiện trong khi hệ thống đang phục vụ request.
-- Kiểm tra tình trạng đồng bộ sau khi resume VM, failover hoặc khôi phục máy chủ.
-- Dùng đồng hồ monotonic cho đo thời lượng và timeout; dùng đồng hồ wall-clock UTC đã đồng bộ để so sánh NumericDate.
+- Monitor clock offset across nodes and alert when thresholds are exceeded.
+- Ensure containers, VMs, and hosts share consistent time sources.
+- Avoid arbitrary manual clock adjustments while serving requests.
+- Check synchronization status after VM resume, failover, or server recovery.
+- Use a monotonic clock to measure durations and timeouts; use synchronized UTC wall-clock time to compare NumericDate.
 
-Đồng hồ monotonic không thay thế UTC wall clock khi so sánh timestamp Unix, nhưng hữu ích để đo elapsed time mà không bị ảnh hưởng bởi việc đồng hồ hệ thống được điều chỉnh.
+A monotonic clock does not replace UTC wall-clock time when comparing Unix timestamps, yet is valuable for measuring elapsed time unaffected by system clock jumps.
 
-### 7.3. Không tin thời gian do client gửi
+### 7.3. Never Trust Client-Supplied Time
 
-Không dùng header, query parameter hoặc body do client tự gửi làm thời điểm hiện tại để xác minh JWT. Thời điểm kiểm tra phải đến từ đồng hồ của bên xác minh hoặc nguồn thời gian nội bộ đã được tin cậy.
+Never use client-sent headers, query parameters, or body values as the current time for JWT verification. Evaluation time must come from the verifier's own clock or a trusted internal time source.
 
-## 8. Quan hệ giữa các claim thời gian
+## 8. Relationships Between Time Claims
 
-Khi profile yêu cầu nhiều claim, policy có thể kiểm tra các quan hệ hợp lý:
+When a profile requires multiple claims, policy may validate sensible relationships:
 
 ~~~text
 iat <= exp
@@ -301,35 +301,35 @@ exp - iat <= maxTokenLifetime
 now - iat <= maxTokenAge
 ~~~
 
-Các điều kiện này là ví dụ chính sách, không phải tất cả đều là yêu cầu bắt buộc của RFC 7519 cho mọi JWT. Cần xác định điều kiện nào thuộc chuẩn/profile và điều kiện nào là quy tắc bổ sung của ứng dụng.
+These conditions are policy examples; not all are mandatory under RFC 7519 for every JWT. Distinguish which conditions belong to the standard/profile and which are additional application rules.
 
-Một số trường hợp:
+Some cases:
 
-| Tình huống | Diễn giải | Hành vi theo policy thông thường |
+| Scenario | Interpretation | Typical policy behavior |
 | --- | --- | --- |
-| exp nhỏ hơn hoặc bằng iat | Token hết hạn trước hoặc ngay khi phát hành | Từ chối |
-| nbf bằng exp | Không có khoảng hiệu lực hữu ích | Từ chối |
-| nbf sau exp | Khoảng hiệu lực mâu thuẫn | Từ chối |
-| iat nằm quá xa trong tương lai | Đồng hồ hoặc token bất thường | Từ chối |
-| exp còn xa nhưng iat quá cũ | Token vượt max age | Từ chối nếu policy có giới hạn tuổi |
-| Không có exp nhưng policy yêu cầu exp | Thiếu claim bắt buộc | Từ chối |
-| Không có nbf và policy không yêu cầu | Claim tùy chọn vắng mặt | Tiếp tục kiểm tra các điều kiện khác |
+| exp less than or equal to iat | Token expires before or immediately at issuance | Reject |
+| nbf equals exp | No useful validity interval | Reject |
+| nbf after exp | Contradictory validity interval | Reject |
+| iat too far in future | Anomalous clock or token | Reject |
+| exp far away, but iat too old | Token exceeds max age | Reject if policy enforces age limit |
+| Missing exp when policy requires exp | Missing required claim | Reject |
+| Missing nbf when policy makes it optional | Optional claim absent | Continue checking remaining conditions |
 
-Không tự tạo giá trị mặc định cho claim bị thiếu. Nếu policy yêu cầu exp mà token không có exp, không được coi token là không bao giờ hết hạn.
+Do not synthesize default values for missing claims. If policy requires exp and the token lacks exp, never treat the token as never expiring.
 
-## 9. Ví dụ tính thời gian
+## 9. Time Calculation Examples
 
-Giả sử policy quy định:
+Suppose policy specifies:
 
-- exp bắt buộc.
-- iat bắt buộc.
-- nbf tùy chọn.
-- maxTokenLifetime = 900 giây.
-- maxTokenAge = 900 giây.
-- clock skew = 30 giây.
-- Leeway chỉ áp dụng cho exp, nbf và kiểm tra iat tương lai; maxTokenAge không cộng leeway.
+- exp required.
+- iat required.
+- nbf optional.
+- maxTokenLifetime = 900 seconds.
+- maxTokenAge = 900 seconds.
+- clock skew = 30 seconds.
+- Leeway applies only to exp, nbf, and future iat checks; maxTokenAge adds no leeway.
 
-Token có:
+Token has:
 
 ~~~json
 {
@@ -339,20 +339,20 @@ Token có:
 }
 ~~~
 
-| now (Unix seconds) | Kiểm tra | Kết quả |
+| now (Unix seconds) | Check | Outcome |
 | ---: | --- | --- |
-| 1893455970 | now + 30 = nbf | Có thể chấp nhận nbf theo leeway; vẫn kiểm tra các điều kiện khác |
-| 1893456000 | now = iat = nbf | Bắt đầu có hiệu lực |
-| 1893456750 | now < exp | Chưa hết hạn |
-| 1893456920 | now = exp + 20 | Có thể chấp nhận exp theo leeway 30 giây |
-| 1893456930 | now = exp + 30 | Hết dung sai nếu quy tắc yêu cầu now < exp + L |
-| 1893456960 | now = exp + 60 | Hết hạn, từ chối |
+| 1893455970 | now + 30 = nbf | Acceptable for nbf under leeway; still check other conditions |
+| 1893456000 | now = iat = nbf | Validity begins |
+| 1893456750 | now < exp | Not yet expired |
+| 1893456920 | now = exp + 20 | Acceptable for exp under 30-second leeway |
+| 1893456930 | now = exp + 30 | Out of tolerance if rule requires now < exp + L |
+| 1893456960 | now = exp + 60 | Expired, reject |
 
-Trong ví dụ này, token có thời lượng exp - iat đúng 900 giây. Nếu thời gian hiện tại vượt iat hơn 900 giây thì maxTokenAge cũng có thể làm token bị từ chối, kể cả khi exp còn nằm trong cửa sổ leeway. Các điều kiện phải được áp dụng đồng thời.
+In this example, the token duration exp - iat is exactly 900 seconds. If current time exceeds iat by more than 900 seconds, maxTokenAge can also reject the token even if exp still lies within the leeway window. All conditions must apply concurrently.
 
-## 10. Mã giả kiểm tra exp, nbf và iat
+## 10. Pseudocode for Checking exp, nbf, and iat
 
-Đoạn mã giả sau giả định chữ ký hoặc authenticated decryption đã thành công và claims đã được parse với kiểu dữ liệu đúng:
+The pseudocode assumes signature verification or authenticated decryption succeeded and claims were parsed with valid types:
 
 ~~~text
 function validateTimeClaims(claims, policy, trustedNow):
@@ -395,66 +395,66 @@ function validateTimeClaims(claims, policy, trustedNow):
     return TimeValidationResult(valid = true)
 ~~~
 
-Đây là pseudocode minh họa. Hệ thống phải xác định rõ maxTokenAge có áp dụng leeway hay không, cách xử lý NumericDate thập phân và các điều kiện riêng của profile. Hàm lấy thời điểm hiện tại phải dùng đồng hồ của bên xác minh đã được đồng bộ, không từ dữ liệu client.
+This is illustrative pseudocode. The system must explicitly specify whether maxTokenAge applies leeway, how fractional NumericDates are handled, and profile-specific conditions. The function obtaining current time must use the synchronized verifier clock, never client data.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | Avoidance |
 | --- | --- | --- |
-| Bỏ qua exp | Token có thể được dùng vô thời hạn | Bắt buộc exp theo profile access token và kiểm tra khi có |
-| Kiểm tra exp bằng ngày/phút | Chấp nhận quá hạn trong phần thời gian còn lại | So timestamp đầy đủ |
-| Nhầm giây với mili giây | Token hết hạn sai hoặc sống quá lâu | Dùng NumericDate theo giây |
-| Ép chuỗi thành NumericDate | Parser không nhất quán | Từ chối sai kiểu |
-| Bỏ qua nbf | Token được dùng trước thời điểm cho phép | Kiểm tra nbf khi có hoặc khi profile yêu cầu |
-| Coi iat là exp | Hiểu sai ý nghĩa thời gian | Dùng exp cho hết hạn; iat cho thời điểm phát hành/tuổi |
-| Không giới hạn max age | Token có exp xa vẫn được dùng lâu hơn dự kiến | Áp dụng maxTokenAge nếu rủi ro yêu cầu |
-| Clock skew quá lớn | Mở rộng cửa sổ chấp nhận token | Leeway nhỏ, có đo lường và giám sát |
-| Dùng đồng hồ client | Người gửi có thể điều khiển kết quả | Dùng trusted server clock |
-| Không kiểm tra quan hệ claims | Token có khoảng hiệu lực vô lý | Kiểm tra iat/nbf/exp theo policy |
-| Coi exp là cơ chế thu hồi | Token bị lộ vẫn dùng được tới exp | Có cơ chế revoke/session khi cần |
+| Ignoring exp | Token can be used indefinitely | Mandate exp per access-token profile and check when present |
+| Checking exp by date/minute | Accepting expired tokens within remaining interval | Compare full timestamps |
+| Confusing seconds with milliseconds | Premature expiration or overly long lifetime | Use NumericDate in seconds |
+| Coercing strings to NumericDate | Inconsistent parsers | Reject mistyped values |
+| Ignoring nbf | Token used before permitted time | Check nbf when present or required by profile |
+| Treating iat as exp | Misinterpreting temporal semantics | Use exp for expiration; iat for issuance time/age |
+| Not bounding max age | Token with distant exp used longer than intended | Apply maxTokenAge when risk warrants |
+| Excessive clock skew | Widens token acceptance window | Small, measured, monitored leeway |
+| Using client clock | Sender can manipulate evaluation | Use trusted server clock |
+| Not checking claim relationships | Nonsensical validity intervals | Check iat/nbf/exp per policy |
+| Treating exp as revocation | Compromised tokens stay usable until exp | Implement revocation/session checks where needed |
 
-## 12. Kiểm thử ranh giới thời gian
+## 12. Testing Time Boundaries
 
-Kiểm thử thời gian cần tập trung vào các giá trị ngay trước, đúng tại và ngay sau ranh giới:
+Time tests must target values immediately before, exactly at, and immediately after boundaries:
 
-| Claim | Ca kiểm thử |
+| Claim | Test cases |
 | --- | --- |
 | exp | now = exp - 1; now = exp; now = exp + 1 |
-| exp với leeway | now = exp + L - epsilon; now = exp + L; now = exp + L + epsilon |
+| exp with leeway | now = exp + L - epsilon; now = exp + L; now = exp + L + epsilon |
 | nbf | now = nbf - 1; now = nbf; now = nbf + 1 |
-| nbf với leeway | now = nbf - L; now = nbf - L - epsilon |
+| nbf with leeway | now = nbf - L; now = nbf - L - epsilon |
 | iat | iat = now; iat = now + L; iat = now + L + epsilon |
 | max age | now - iat = maxAge - 1; = maxAge; = maxAge + 1 |
-| maximum lifetime | exp - iat đúng giới hạn; vượt một giây; giá trị âm |
-| Claim presence | Thiếu exp/nbf/iat khi bắt buộc và khi tùy chọn |
-| Kiểu dữ liệu | String, boolean, null, object, số quá lớn, số thập phân |
-| Clock behavior | Đồng hồ lệch, đồng hồ nhảy, node khác nhau, sau failover/resume |
+| maximum lifetime | exp - iat at exact limit; one second over; negative value |
+| Claim presence | Missing exp/nbf/iat when required and when optional |
+| Data types | String, boolean, null, object, oversized number, fractional number |
+| Clock behavior | Clock drift, clock jumps, differing nodes, post-failover/resume |
 
-Nên cố định đồng hồ trong unit test thay vì chờ thời gian thực. Dùng epsilon phù hợp với độ chính xác của hệ thống; nếu profile hỗ trợ NumericDate phần lẻ, cần kiểm thử cả phần lẻ.
+Fix the clock in unit tests rather than sleeping for real time. Choose an epsilon matching the system's precision; if the profile supports fractional NumericDate, test fractional values too.
 
-### 12.1. Kiểm thử clock skew giữa nhiều node
+### 12.1. Testing Clock Skew Across Multiple Nodes
 
-Trong môi trường nhiều resource server, cùng một token không nên bị chấp nhận ở node này nhưng bị từ chối ở node khác chỉ vì cấu hình leeway khác nhau. Kiểm thử:
+In multi-resource-server environments, the same token should not be accepted on one node and rejected on another solely due to differing leeway configuration. Test that:
 
-- Các node dùng cùng policy thời gian.
-- Clock offset thực tế nằm trong giới hạn đã định.
-- Khi một node lệch giờ vượt ngưỡng, hệ thống cảnh báo hoặc đưa node ra khỏi phục vụ theo quy trình vận hành.
-- Sau khi đồng hồ được đồng bộ lại, token được đánh giá nhất quán.
+- Nodes share the same time policy.
+- Actual clock offset remains within defined bounds.
+- When a node drifts beyond threshold, the system alerts or drains the node per operational procedure.
+- After re-synchronization, tokens are evaluated consistently.
 
-## 13. Vận hành và giám sát thời gian
+## 13. Time Operations and Monitoring
 
-Thời gian là phụ thuộc vận hành. Cần theo dõi:
+Time is an operational dependency. Monitor:
 
-- Độ lệch đồng hồ giữa các máy chủ và nguồn thời gian.
-- Tỷ lệ token bị từ chối do exp, nbf, iat hoặc max age.
-- Số token có iat trong tương lai.
-- Số token có lifetime vượt policy.
-- Phân bố thời gian sống thực tế của token theo issuer/profile.
-- Các trường hợp cùng token cho kết quả khác nhau giữa các node.
+- Clock offset between servers and time sources.
+- Token rejection rates due to exp, nbf, iat, or max age.
+- Counts of tokens with future iat.
+- Counts of tokens exceeding policy lifetime.
+- Actual token lifetime distribution by issuer/profile.
+- Cases where the same token produces differing outcomes across nodes.
 
-Log chỉ nên ghi mã lỗi và metadata cần thiết như policy ID, issuer ID đã xác minh, thời điểm xử lý và loại claim gây lỗi. Không ghi toàn bộ token hoặc claims nhạy cảm.
+Logs should record only error codes and necessary metadata such as policy ID, verified issuer ID, processing timestamp, and offending claim type. Never log full tokens or sensitive claims.
 
-Ví dụ mã lỗi nội bộ:
+Example internal error codes:
 
 ~~~text
 TOKEN_EXPIRED
@@ -467,30 +467,30 @@ REQUIRED_TIME_CLAIM_MISSING
 CLOCK_OFFSET_OUT_OF_POLICY
 ~~~
 
-Phản hồi công khai có thể dùng thông báo xác thực không hợp lệ chung; log nội bộ mới phân biệt lý do để vận hành và điều tra.
+Public responses may use a generic invalid-authentication message; internal logs distinguish specific reasons for operations and investigation.
 
-## 14. Checklist triển khai
+## 14. Deployment Checklist
 
-1. [ ] exp, nbf và iat được parse như NumericDate theo giây, không phải mili giây.
-2. [ ] Sai kiểu, số không hợp lệ, tràn số và giá trị ngoài miền profile bị từ chối.
-3. [ ] exp được kiểm tra tại ranh giới now >= exp, có leeway nhỏ nếu policy cho phép.
-4. [ ] nbf được kiểm tra để từ chối token trước thời điểm có hiệu lực.
-5. [ ] iat không bị nhầm với exp; kiểm tra iat tương lai và max token age khi policy yêu cầu.
-6. [ ] Required claims được xác định theo token profile, không mặc định mọi JWT phải có cả ba.
-7. [ ] Quan hệ exp/iat/nbf và maximum lifetime được kiểm tra nếu policy quy định.
-8. [ ] Clock skew có giá trị nhỏ, thống nhất và được áp dụng rõ cho từng điều kiện.
-9. [ ] Thời gian hiện tại lấy từ trusted server clock; không dùng timestamp client.
-10. [ ] Các node được đồng bộ thời gian và có giám sát clock drift.
-11. [ ] Có negative tests tại ranh giới thời gian, số thập phân, sai đơn vị và thiếu claims.
-12. [ ] Có cơ chế thu hồi/phiên nếu cần vô hiệu token trước exp.
-13. [ ] Log không chứa token hoặc claims nhạy cảm.
+1. [ ] exp, nbf, and iat are parsed as NumericDate in seconds, not milliseconds.
+2. [ ] Wrong types, invalid numbers, overflows, and out-of-profile values are rejected.
+3. [ ] exp is checked at the boundary now >= exp, with small leeway if allowed by policy.
+4. [ ] nbf is checked to reject tokens before their valid start time.
+5. [ ] iat is not confused with exp; future iat and max token age are checked when required by policy.
+6. [ ] Required claims are determined by token profile; do not assume every JWT has all three.
+7. [ ] Relationships among exp/iat/nbf and maximum lifetime are checked if specified by policy.
+8. [ ] Clock skew is small, uniform, and explicitly applied per condition.
+9. [ ] Current time comes from a trusted server clock; never use client timestamps.
+10. [ ] Nodes are time-synchronized and clock drift is monitored.
+11. [ ] Negative tests cover time boundaries, fractional numbers, wrong units, and missing claims.
+12. [ ] Revocation/session mechanisms exist if tokens must be invalidated prior to exp.
+13. [ ] Logs contain no tokens or sensitive claims.
 
-## 15. Tài liệu tiêu chuẩn liên quan
+## 15. Reference Standards
 
-- **RFC 7519 — JSON Web Token (JWT):** NumericDate và các claims exp, nbf, iat.
-- **RFC 7518 — JSON Web Algorithms (JWA):** thuật toán JOSE; không thay thế quy tắc thời gian của JWT.
-- **RFC 8725 — JSON Web Token Best Current Practices:** thực hành xác minh JWT và áp dụng profile/claims.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** yêu cầu claims và validation cho access token dạng JWT.
-- **OpenID Connect Core 1.0:** quy tắc thời gian và xác minh ID token trong các authentication flow.
+- **RFC 7519 — JSON Web Token (JWT):** NumericDate and exp, nbf, and iat claims.
+- **RFC 7518 — JSON Web Algorithms (JWA):** JOSE algorithms; does not replace JWT time rules.
+- **RFC 8725 — JSON Web Token Best Current Practices:** JWT verification practices and profile/claims enforcement.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claim and validation requirements for JWT access tokens.
+- **OpenID Connect Core 1.0:** ID token time rules and verification across authentication flows.
 
-**Nguyên tắc ghi nhớ:** exp xác định thời điểm kết thúc hiệu lực, nbf xác định thời điểm bắt đầu hiệu lực, iat ghi nhận thời điểm phát hành và hỗ trợ kiểm tra tuổi token. Hãy parse đúng NumericDate, dùng đồng hồ đáng tin cậy, áp dụng leeway nhỏ theo policy và kiểm tra các quan hệ thời gian trước khi chấp nhận JWT.
+**Core principle:** exp marks the end of validity, nbf marks the start of validity, and iat records issuance time and supports token-age checks. Parse NumericDate accurately, use a trusted clock, apply small policy-defined leeway, and verify temporal relationships before accepting a JWT.

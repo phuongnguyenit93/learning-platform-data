@@ -1,56 +1,56 @@
-# Reauthentication — Xác thực lại trước hành động rủi ro cao
+# Reauthentication — Re-authenticating Before High-Risk Actions
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, một quyết định cấp quyền phải xét **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Chương **High-risk action** áp dụng nguyên tắc này cho các thao tác có hậu quả lớn: xóa tenant, chuyển quyền sở hữu, cấp quyền quản trị, đổi tài khoản nhận thanh toán, xuất dữ liệu nhạy cảm, tạo khóa API có đặc quyền hoặc thay đổi phương thức xác thực.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, an authorization decision must evaluate **subject, action, resource, and context**. The **High-risk action** chapter applies this principle to operations with major consequences: deleting a tenant, transferring ownership, granting admin privileges, changing a payout account, exporting sensitive data, creating privileged API keys, or changing authentication methods.
 
-**Reauthentication (xác thực lại)** là việc yêu cầu principal đang có phiên đăng nhập cung cấp **bằng chứng xác thực mới**, với độ bảo đảm phù hợp, trước khi thực thi một hành động nhạy cảm. Phiên đăng nhập vẫn có thể còn hợp lệ để đọc trang thông thường, nhưng hệ thống không vì thế mà được bỏ qua bước xác nhận mới cho thao tác nguy hiểm.
+**Reauthentication** means requiring a principal with an active login session to provide **fresh authentication evidence**, at an appropriate assurance level, before executing a sensitive action. The login session may still remain valid for viewing ordinary pages, yet the system must not skip fresh verification for dangerous operations.
 
-Ví dụ: Bob là quản trị viên tenant `org_a` và đã đăng nhập từ buổi sáng. Lúc 15:30, Bob muốn chuyển toàn bộ quyền quản trị tenant sang một người khác. Nếu trình duyệt bị đánh cắp session cookie, kẻ tấn công có thể dùng phiên cũ để thử lệnh đó. Yêu cầu xác thực lại bằng phương thức đủ mạnh sẽ tạo một **ranh giới bảo mật bổ sung**, nhưng phải được kết hợp với **authorization** theo đúng tenant/action/resource và với xác nhận ý định giao dịch; bản thân một mã OTP hoặc một nút “Xác nhận” không tự tạo quyền chuyển quản trị viên.
+For example: Bob is an administrator of tenant `org_a` and signed in during the morning. At 15:30, Bob wants to transfer full tenant administration rights to someone else. If the browser's session cookie was stolen, an attacker could reuse the old session to attempt that command. Requiring reauthentication with a sufficiently strong method establishes an **additional security boundary**, but must be combined with **authorization** for the exact tenant/action/resource and with transaction intent confirmation; an OTP code or a "Confirm" button alone does not grant authority to transfer an administrator.
 
-> **Nguyên tắc cốt lõi:** **Xác thực lại chứng minh mức độ tin cậy mới về chủ thể; authorization quyết định chủ thể đó có được làm hành động này hay không.** Cả hai phải được server xác minh theo đúng phiên, tenant, tài nguyên, ý định và thời điểm. Bằng chứng xác thực lại không được là một tấm vé dùng lại vô hạn hoặc đổi sang hành động khác.
+> **Core principle:** **Reauthentication proves fresh confidence in the subject; authorization decides whether that subject may perform this action.** Both must be verified by the server for the exact session, tenant, resource, intent, and timestamp. Reauthentication evidence must never act as a reusable, unbounded pass or transfer to another action.
 
-Bài học dùng SaaS nhiều tenant và các ví dụ TypeScript/SQL giả mã để minh họa. Các hạn mức, thời gian và policy trong ví dụ là **giả định giáo dục**, không phải giá trị bắt buộc cho mọi sản phẩm. Cơ chế cụ thể phải được rà soát theo threat model, tiêu chuẩn và yêu cầu vận hành của hệ thống.
+This lesson uses a multi-tenant SaaS model and TypeScript/SQL pseudocode examples for illustration. Thresholds, timeouts, and policies in examples are **pedagogical assumptions**, not mandatory values for every product. Concrete mechanisms must be reviewed against your threat model, standards, and operational requirements.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **authentication**, **reauthentication**, **MFA**, **step-up authentication**, **transaction authorization** và **business authorization**.
-2. Xác định các hành động rủi ro cao cần bằng chứng xác thực mới theo **action, resource, tenant và context**.
-3. Thiết kế luồng challenge/verification, phiên xác thực và bằng chứng xác thực lại **ngắn hạn, phạm vi hẹp, chống replay**.
-4. Ràng buộc bằng chứng với actor đã xác thực, session, action, tenant, resource và **ý định giao dịch đã chuẩn hóa**.
-5. Đánh giá tính phù hợp của password, TOTP, push, WebAuthn/passkey và phương thức phục hồi theo mức rủi ro.
-6. Đặt PEP/PDP/PIP tại server, tái kiểm quyền và trạng thái nghiệp vụ trước khi thực thi thay vì tin UI hoặc claim client.
-7. Chống race, account switching, session theft, MFA fatigue, CSRF, phishing, replay và TOCTOU.
-8. Thiết kế audit an toàn, UX thông báo rõ ràng và các test khẳng định **không có side effect khi từ chối**.
+1. Distinguish **authentication**, **reauthentication**, **MFA**, **step-up authentication**, **transaction authorization**, and **business authorization**.
+2. Identify high-risk actions requiring fresh authentication evidence by **action, resource, tenant, and context**.
+3. Design challenge/verification flows, authentication sessions, and reauthentication proofs that are **short-lived, narrowly scoped, and replay-resistant**.
+4. Bind evidence to the verified actor, session, action, tenant, resource, and **canonicalized transaction intent**.
+5. Evaluate the suitability of passwords, TOTP, push notifications, WebAuthn/passkeys, and recovery methods by risk level.
+6. Place PEP/PDP/PIP on the server, re-checking permissions and business state before execution rather than trusting UI or client claims.
+7. Defend against races, account switching, session theft, MFA fatigue, CSRF, phishing, replay, and TOCTOU.
+8. Design secure auditing, clear UX notifications, and tests confirming **zero side effects on denial**.
 
-## 2. Phân biệt năm khái niệm dễ nhầm
+## 2. Distinguishing five easily confused concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| **Authentication** | Ai đang sử dụng phiên này? | Đăng nhập với passkey hoặc password + MFA |
-| **Reauthentication** | Có bằng chứng **mới** rằng đúng chủ thể vẫn đang kiểm soát phiên không? | Xác minh lại bằng passkey trước khi đổi tài khoản nhận tiền |
-| **MFA** | Đã dùng từ hai **loại yếu tố độc lập** phù hợp chưa? | Password + authenticator OTP; passkey đa yếu tố phù hợp có user verification |
-| **Step-up authentication** | Hành động này có cần **mức bảo đảm cao hơn** mức hiện tại không? | Yêu cầu WebAuthn user verification cho action high-risk |
-| **Authorization** | Chủ thể hiện tại có quyền thực hiện **action trên resource trong tenant/context** không? | Chỉ billing_admin@org_a được đổi payout account org_a |
-| **Transaction authorization / intent binding** | Người dùng có xác nhận **chính giao dịch với các chi tiết nhạy cảm này** không? | Xác nhận chuyển khoản tới tài khoản X số tiền Y, không chỉ “tiếp tục” |
+| **Authentication** | Who is using this session? | Signing in with a passkey or password + MFA |
+| **Reauthentication** | Is there **fresh** evidence that the right subject still controls the session? | Re-verifying with a passkey before changing a payout account |
+| **MFA** | Have at least two appropriate **independent factor types** been used? | Password + authenticator OTP; suitable multi-factor passkey with user verification |
+| **Step-up authentication** | Does this action require a **higher assurance level** than the current one? | Requiring WebAuthn user verification for high-risk actions |
+| **Authorization** | Does the current subject have permission to perform the **action on the resource in this tenant/context**? | Only `billing_admin@org_a` may change `org_a`'s payout account |
+| **Transaction authorization / intent binding** | Did the user confirm **this exact transaction with these sensitive details**? | Confirming transfer to account X for amount Y, not merely "continue" |
 
-**Reauthentication không đồng nghĩa MFA.** Một hệ thống có thể yêu cầu người dùng nhập lại password và gọi đó là reauthentication, nhưng nếu threat model chống đánh cắp mật khẩu/phishing, cách đó có thể không đủ. Ngược lại, một authenticator mạnh đã dùng khi đăng nhập có thể cần **fresh assertion mới** và xác minh user verification trước action nhạy cảm.
+**Reauthentication does not equal MFA.** A system might ask the user to re-enter their password and call it reauthentication, yet under a threat model defending against password theft/phishing, that may be insufficient. Conversely, a strong authenticator already used at login may require a **fresh assertion** and user verification check before a sensitive action.
 
-**MFA không đồng nghĩa authorization.** Bob có thể hoàn tất MFA thành công nhưng vẫn không phải billing admin của tenant B. **Transaction authorization không đồng nghĩa chữ ký điện tử pháp lý**; nó là kỹ thuật ràng buộc xác nhận với nội dung giao dịch theo thiết kế sản phẩm.
+**MFA does not equal authorization.** Bob may complete MFA successfully yet still not be a billing admin of tenant B. **Transaction authorization does not equal a legally binding digital signature**; it is a technical pattern for binding confirmation to transaction content per product design.
 
-## 3. Tại sao phiên hợp lệ vẫn có thể thiếu độ bảo đảm?
+## 3. Why can a valid session still lack sufficient assurance?
 
-Một session cookie hoặc access token trả lời rằng request đang gắn với một phiên/identity hợp lệ theo điều kiện xác minh. Nó không luôn cho biết:
+A session cookie or access token tells you that a request is tied to a session/identity valid under its verification rules. It does not always tell you:
 
-- Principal có còn trực tiếp kiểm soát thiết bị không.
-- Session đã đăng nhập từ bao lâu và có bằng chứng xác thực mới không.
-- Thiết bị có bị đánh cắp hoặc phiên có bị sao chép không.
-- Trình duyệt có đang bị script độc hại/malware can thiệp không.
-- Chủ thể có thực sự xác nhận **giao dịch cụ thể** hay chỉ bị lừa nhấn nút.
-- Quyền và tenant membership có thay đổi kể từ lúc session được tạo không.
-- Authenticator ban đầu có đạt assurance level yêu cầu cho action hiện tại không.
+- Whether the principal still directly controls the device.
+- How long ago the session authenticated and whether fresh authentication evidence exists.
+- Whether the device was stolen or the session was copied.
+- Whether the browser is tampered with by malicious scripts/malware.
+- Whether the subject genuinely confirmed the **specific transaction** or was tricked into clicking a button.
+- Whether permissions and tenant membership changed since the session was created.
+- Whether the initial authenticator meets the assurance level required for the current action.
 
-Ví dụ policy:
+Policy example:
 
 ```text
 User session:
@@ -71,47 +71,47 @@ Requirement:
   repeat authorization and commit checks
 ```
 
-Thời gian session hoạt động 6 giờ **không tự làm session sai**, nhưng có thể vượt **freshness requirement** của thao tác. Cần tách **session lifetime** khỏi **reauth freshness window**.
+A 6-hour active session **does not make the session invalid**, yet it may exceed the operation's **freshness requirement**. Separate **session lifetime** from the **reauth freshness window**.
 
-## 4. Mô hình tấn công đối với thao tác rủi ro cao
+## 4. Threat model for high-risk operations
 
-| Tình huống | Rủi ro | Lớp kiểm soát liên quan |
+| Scenario | Risk | Relevant defense layers |
 | --- | --- | --- |
-| Kẻ tấn công có session cookie còn hạn | Gọi API bằng phiên hiện tại | Fresh reauthentication, session binding, policy |
-| Người dùng bị phishing password/OTP | Vượt reauth yếu | Phương thức chống phishing (ví dụ WebAuthn), origin/RP checks |
-| Tấn công MFA push fatigue | Người dùng chấp nhận push ngoài ý muốn | Number matching/intent context, rate limiting, phương thức mạnh |
-| Script độc hại trong trang | Thay form/action hoặc đánh cắp dữ liệu trình duyệt | XSS defense, intent binding, server-side validation, hạn chế token |
-| CSRF trên endpoint đổi quyền | Browser bị ép gửi request | CSRF defense + reauth + authorization |
-| Actor đổi tenant sau reauth | Dùng proof tenant A cho B | Tenant binding |
-| Proof được sao chép qua hai tab | Replay action khác hoặc action hai lần | One-time consumption + action/intent binding |
-| Account switch trong cùng browser | Proof Bob được gán sang Alice | Principal/session binding |
-| Role bị revoke sau khi vượt MFA | Ghi trái quyền tại commit | Current authorization + transaction/authority guard |
-| Worker xử lý command muộn | Token proof cũ bị tin vô hạn | Expiry, workload identity, execution-time policy |
-| Quên mật khẩu/chuyển thiết bị | Quy trình recovery yếu hơn action policy | Recovery assurance, cooldown/risk/secondary approval |
+| Attacker holds a valid session cookie | Calls APIs using the active session | Fresh reauthentication, session binding, policy |
+| User is phished for password/OTP | Bypasses weak reauth | Phishing-resistant methods (e.g., WebAuthn), origin/RP checks |
+| MFA push fatigue attack | User accidentally approves push | Number matching/intent context, rate limiting, stronger methods |
+| Malicious script in page | Alters form/action or steals browser data | XSS defense, intent binding, server-side validation, token minimization |
+| CSRF on permission-changing endpoint | Browser forced to send request | CSRF defense + reauth + authorization |
+| Actor switches tenant after reauth | Uses tenant A proof for B | Tenant binding |
+| Proof copied across two tabs | Replays another action or same action twice | One-time consumption + action/intent binding |
+| Account switch in same browser | Bob's proof attributed to Alice | Principal/session binding |
+| Role revoked after passing MFA | Unauthorized write at commit | Current authorization + transaction/authority guard |
+| Worker processes command late | Old proof token trusted indefinitely | Expiry, workload identity, execution-time policy |
+| Forgot password/device switch | Recovery flow weaker than action policy | Recovery assurance, cooldown/risk/secondary approval |
 
-**Không tuyên bố reauthentication loại bỏ hoàn toàn session hijack.** Nếu attacker kiểm soát chính thiết bị đã đăng nhập hoặc lừa người dùng xác nhận giao dịch, cần thêm bảo vệ như intent binding, transaction-specific confirmation, anomaly detection, independent approval và audit.
+**Never claim reauthentication completely eliminates session hijacking.** If an attacker controls the logged-in device itself or tricks the user into confirming a transaction, additional protections are needed: intent binding, transaction-specific confirmation, anomaly detection, independent approval, and auditing.
 
-## 5. Xác định action nào phải reauthenticate
+## 5. Determining which actions must reauthenticate
 
-Không nên chỉ dựa vào tên route hoặc “chỉ trang admin mới cần”. Xác định rủi ro dựa trên **tác động, quyền, dữ liệu, tính không thể đảo ngược, giá trị tài chính, phạm vi tenant và ngữ cảnh**.
+Do not rely solely on route names or "only admin pages need it." Assess risk based on **impact, privileges, data, irreversibility, financial value, tenant scope, and context**.
 
-| Hành động minh họa | Vì sao nguy hiểm | Điều kiện bổ sung có thể áp dụng |
+| Illustrative action | Why it is dangerous | Possible additional conditions |
 | --- | --- | --- |
-| `tenant:delete` | Xóa phạm vi dữ liệu lớn | Reauth mạnh, hai bước xác nhận, retention, approval |
-| `tenant:transfer-primary-admin` | Mất quyền kiểm soát tenant | Reauth, xác minh người nhận, SoD |
-| `member:grant-admin` | Leo thang đặc quyền | Reauth + permission theo tenant + audit |
-| `billing:change-payout-account` | Chuyển hướng tiền | Reauth mạnh, bind chi tiết tài khoản, risk check |
-| `api-key:create-privileged` | Tạo thông tin xác thực có đặc quyền | Reauth, scope/TTL tối thiểu, hiển thị secret một lần |
-| `security:disable-mfa` | Hạ bảo vệ tài khoản | Reauth phù hợp, phương thức phục hồi bảo đảm |
-| `document:export-sensitive` | Rò rỉ dữ liệu hàng loạt | Reauth, scope/field permission, download check |
-| `audit:delete-retention` | Phá hủy bằng chứng | Quyền riêng, approval độc lập; có thể cấm hoàn toàn |
-| `profile:change-display-name` | Thường rủi ro thấp | Không nhất thiết reauth |
+| `tenant:delete` | Deletes broad scope of data | Strong reauth, two-step confirmation, retention, approval |
+| `tenant:transfer-primary-admin` | Loss of tenant control | Reauth, recipient verification, SoD |
+| `member:grant-admin` | Privilege escalation | Reauth + tenant-scoped permission + audit |
+| `billing:change-payout-account` | Redirects funds | Strong reauth, account detail binding, risk checks |
+| `api-key:create-privileged` | Creates privileged credentials | Reauth, minimal scope/TTL, one-time secret display |
+| `security:disable-mfa` | Lowers account protection | Appropriate reauth, assured recovery method |
+| `document:export-sensitive` | Bulk data leakage | Reauth, scope/field permissions, download checks |
+| `audit:delete-retention` | Destroys evidence | Dedicated permission, independent approval; possibly prohibited outright |
+| `profile:change-display-name` | Usually low risk | Not necessarily requiring reauth |
 
-**Reauthentication là một policy obligation có điều kiện**, không phải thứ mọi action đều phải thực hiện. Ví dụ `member:grant-admin` có thể cần reauth khi cấp `owner` nhưng không cần cho vai trò ít quyền trong môi trường cụ thể. Tránh thiết kế “mọi POST đều phải nhập lại password” gây mệt mỏi, làm người dùng bấm chấp thuận theo thói quen.
+**Reauthentication is a conditional policy obligation**, not something every action must perform. For example, `member:grant-admin` might require reauth when granting `owner` but not for lower-privilege roles in a given environment. Avoid designing "every POST must re-enter password," which causes fatigue and habituates users to clicking through prompts blindly.
 
-## 6. Quyết định theo subject–action–resource–context
+## 6. Decisions by subject–action–resource–context
 
-Một request:
+A request:
 
 ```text
 subject:
@@ -136,22 +136,22 @@ context:
   policyVersion = billing-policy-v8
 ```
 
-Một quyết định `Permit` có thể cần **đồng thời**:
+A `Permit` decision may require **all of the following simultaneously**:
 
-1. Session đã xác thực của Bob còn hiệu lực.
-2. Bob là billing admin **trong tenant thật** của cấu hình payout.
-3. Không có explicit deny/suspension/delegation restriction áp dụng.
-4. Reauthentication đạt phương thức, mức bảo đảm và độ tươi theo policy cho action.
-5. Proof chưa dùng, thuộc đúng session/principal/tenant/action/resource.
-6. Proof/confirmation khớp **ý định giao dịch** được server chuẩn hóa.
-7. Resource hiện hành còn ở revision/trạng thái được phép thay đổi.
-8. Không vi phạm dual control, cooldown, risk policy hoặc các obligation khác.
+1. Bob's authenticated session is active.
+2. Bob is a billing admin **in the real tenant** of the payout configuration.
+3. No explicit deny/suspension/delegation restriction applies.
+4. Reauthentication meets the policy's method, assurance level, and freshness for the action.
+5. Proof is unused and belongs to the exact session/principal/tenant/action/resource.
+6. Proof/confirmation matches the server-canonicalized **transaction intent**.
+7. Current resource remains in an editable revision/state.
+8. No violation of dual control, cooldown, risk policy, or other obligations.
 
-Nếu một điều kiện bắt buộc không có bằng chứng, không được coi nó là “mặc định đúng”.
+If a mandatory condition lacks evidence, never treat it as "true by default."
 
-## 7. Reauthentication là obligation, không thay permission
+## 7. Reauthentication is an obligation, not a permission substitute
 
-Một policy engine có thể trả:
+A policy engine may return:
 
 ```text
 Decision:
@@ -161,61 +161,61 @@ Decision:
   bindToIntent = true
 
 After successful verification:
-  effect = Permit   (chỉ nếu permission và business constraints vẫn thỏa)
+  effect = Permit   (only if permissions and business constraints still hold)
 ```
 
-`Challenge` ở đây là **trạng thái quy trình ứng dụng** yêu cầu bước xác thực bổ sung, **không phải một effect PDP phổ quát** của mọi engine. Một PDP khác có thể trả `Permit` kèm nghĩa vụ `fresh-reauth` hoặc `Deny` với lý do `STEP_UP_REQUIRED`. Hệ thống cần một hợp đồng rõ:
+`Challenge` here is an **application workflow state** requesting an extra authentication step, **not a universal PDP effect** across every engine. Another PDP might return `Permit` with a `fresh-reauth` obligation or `Deny` with reason `STEP_UP_REQUIRED`. The system needs a clear contract:
 
-- **Deny / NotApplicable:** không có permission phù hợp, không thực thi.
-- **Indeterminate:** nguồn facts/authenticator/policy unavailable, không thực thi.
-- **Eligible but needs step-up:** có khả năng thực thi nếu hoàn thành obligation, chưa có quyền commit.
-- **Permit with satisfied obligations:** kiểm lại các điều kiện và guard trước side effect.
+- **Deny / NotApplicable:** lacks appropriate permission; do not execute.
+- **Indeterminate:** fact source/authenticator/policy unavailable; do not execute.
+- **Eligible but needs step-up:** potentially executable if the obligation is completed; not yet authorized to commit.
+- **Permit with satisfied obligations:** re-verify conditions and guards before side effects.
 
-**Không chạy mutation khi chỉ mới trả `Challenge`.** Một frontend hiển thị reauth modal không làm backend tự hiểu action đã được bảo vệ.
+**Never run mutations when only `Challenge` was returned.** A frontend displaying a reauth modal does not automatically inform the backend that the action is protected.
 
-## 8. Luồng tổng thể: từ click đến commit
+## 8. End-to-end flow: from click to commit
 
 ```mermaid
 flowchart TD
-  A["Client gửi ý định hành động rủi ro cao"] --> B["Server PEP: authenticate + parse intent"]
-  B --> C["Load resource/tenant thật + authorization precheck"]
-  C --> D{"Eligible và policy facts đầy đủ?"}
-  D -->|Deny| X["403/404; không side effect"]
+  A["Client submits high-risk action intent"] --> B["Server PEP: authenticate + parse intent"]
+  B --> C["Load real resource/tenant + authorization precheck"]
+  C --> D{"Eligible and policy facts complete?"}
+  D -->|Deny| X["403/404; no side effects"]
   D -->|Indeterminate| Y["503; fail closed"]
-  D -->|Có| E{"Có fresh proof phù hợp action/intention?"}
-  E -->|Chưa có| F["Tạo pending action + challenge ngắn hạn"]
-  F --> G["User verification bằng authenticator phù hợp"]
+  D -->|Yes| E{"Fresh proof matching action/intention exists?"}
+  E -->|Not yet| F["Create pending action + short-lived challenge"]
+  F --> G["User verification via appropriate authenticator"]
   G --> H["Verify origin/RP/challenge/identity/assurance"]
-  H --> I["Phát hành reauth proof giới hạn scope"]
-  I --> J["Client submit intent + proof"]
-  E -->|Đã có| J
+  H --> I["Issue narrowly scoped reauth proof"]
+  I --> J["Client submits intent + proof"]
+  E -->|Exists| J
   J --> K["Re-authenticate session + check proof integrity/binding/expiry"]
   K --> L["PDP reauthorize + current resource/version"]
-  L --> M{"Permit và proof chưa dùng?"}
-  M -->|Không| Z["Reject; không side effect"]
-  M -->|Có| N["Atomic consume proof + transaction guard"]
-  N --> O{"Commit thành công?"}
-  O -->|Không| W["Conflict/rollback; xử lý proof theo contract"]
-  O -->|Có| P["Audit/outbox + response an toàn"]
+  L --> M{"Permit and proof unused?"}
+  M -->|No| Z["Reject; no side effects"]
+  M -->|Yes| N["Atomic consume proof + transaction guard"]
+  N --> O{"Commit succeeds?"}
+  O -->|No| W["Conflict/rollback; handle proof per contract"]
+  O -->|Yes| P["Audit/outbox + safe response"]
 ```
 
-**Tách rõ:** reauth trước khi trình bày confirmation, nhưng **không thay thế bước authorize ở final request**. Nếu người dùng đổi thông tin giao dịch sau khi xác thực lại, phải tạo intent/proof mới hoặc quy trình tương đương đã được thiết kế bảo vệ thay đổi đó.
+**Separate clearly:** reauth before presenting confirmation, yet **never replace the final request's authorize step**. If the user changes transaction details after re-authenticating, you must create a new intent/proof or an equivalent flow designed to protect that change.
 
-## 9. Session freshness và phương thức xác thực
+## 9. Session freshness and authentication methods
 
-Thời gian liên quan:
+Relevant timestamps:
 
-| Thời điểm | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| `sessionAuthenticatedAt` | Lần xác thực khởi tạo session |
-| `lastVerifiedAt` | Lần xác thực lại được xác minh bởi server |
-| `challengeIssuedAt` | Khi challenge được phát hành |
-| `proofIssuedAt` | Khi bằng chứng reauth có hiệu lực |
-| `proofExpiresAt` | Hạn cuối proof có thể được dùng |
-| `actionRequestedAt` | Request final action đến server |
-| `actionCommittedAt` | Khi business transaction thành công |
+| `sessionAuthenticatedAt` | Initial login authentication of the session |
+| `lastVerifiedAt` | Last server-verified reauthentication |
+| `challengeIssuedAt` | When the challenge was issued |
+| `proofIssuedAt` | When the reauth proof became valid |
+| `proofExpiresAt` | Deadline by which the proof may be used |
+| `actionRequestedAt` | Final action request arrival at the server |
+| `actionCommittedAt` | When the business transaction succeeded |
 
-Một ví dụ giả định:
+An illustrative assumption:
 
 ```text
 Session duration: 12 hours
@@ -225,67 +225,67 @@ Action proof TTL: 90 seconds
 Proof usage: single use for one canonical intent
 ```
 
-Các giá trị trên **không phải khuyến cáo phổ quát**. Chúng phụ thuộc threat model, authenticator, hành động, sản phẩm và rủi ro. Quan trọng là **server** xác minh thời điểm bằng đồng hồ đáng tin, chịu được clock skew trong phạm vi được định nghĩa, không nhận `reauthenticatedAt` do client tự gửi.
+These values are **not universal recommendations**. They depend on threat model, authenticator, action, product, and risk. Crucially, the **server** verifies timestamps using a trusted clock within defined clock-skew tolerances, never accepting client-sent `reauthenticatedAt`.
 
-### Freshness không chỉ là thời gian
+### Freshness is more than just time
 
-Một assertion 30 giây trước có thể **không đạt** nếu nó thuộc user khác, session khác, action khác, tenant khác, hoặc xác thực bằng phương thức thấp hơn mức yêu cầu. Ngược lại, hành động ít rủi ro có thể không cần proof mới nếu session đã có đủ assurance và freshness theo policy.
+An assertion from 30 seconds ago may **fail** if it belongs to another user, another session, another action, another tenant, or used a weaker method than required. Conversely, low-risk actions may not need a fresh proof if the session already holds sufficient assurance and freshness per policy.
 
-## 10. Reauthentication khác “nhập lại mật khẩu” đơn giản
+## 10. Reauthentication is more than simple "re-enter password"
 
-Ví dụ UI yêu cầu người dùng nhập lại password:
+Example UI prompting for password re-entry:
 
 ```text
 Modal:
-  "Để tiếp tục, nhập lại mật khẩu"
+  "To continue, re-enter your password"
 ```
 
-Có thể là một bước xác thực lại hợp lệ trong một số chính sách, nhưng có hạn chế:
+This may be a valid reauthentication step under certain policies, but it has limitations:
 
-- Password có thể đã bị lộ hoặc bị phishing.
-- Kẻ tấn công có credential có thể vượt bước này.
-- Không xác nhận người dùng đang phê duyệt **nội dung giao dịch cụ thể**.
-- Nếu server lưu/log password reauth, sẽ tạo rủi ro mới.
-- Nếu endpoint verify password nhưng không ràng buộc session/intent, proof có thể bị dùng sai.
+- The password may already be leaked or phished.
+- An attacker possessing the credential can pass this step.
+- It does not confirm the user is approving **specific transaction content**.
+- If the server stores/logs password reauth poorly, it introduces new risks.
+- If the verify-password endpoint does not bind session/intent, the proof can be misused.
 
-**Không khuyên dùng mật khẩu đơn thuần cho mọi high-risk action.** Với rủi ro cao, ưu tiên phương thức chống phishing và yêu cầu user verification phù hợp khi triển khai được, kết hợp policy riêng cho phục hồi tài khoản và phương thức thay thế.
+**Do not recommend plain passwords for all high-risk actions.** For high risk, prioritize phishing-resistant methods and appropriate user verification where deployable, paired with dedicated policies for account recovery and fallback methods.
 
-## 11. So sánh các phương thức xác thực lại
+## 11. Comparing reauthentication methods
 
-| Phương thức | Ưu điểm | Giới hạn, điều kiện bảo vệ |
+| Method | Pros | Limitations, required protections |
 | --- | --- | --- |
-| Password re-entry | Triển khai quen thuộc | Bị phishing/reuse; không tạo factor độc lập; cần rate-limit và kênh an toàn |
-| TOTP authenticator | Thêm yếu tố sở hữu trong cấu hình phù hợp | Có thể bị phishing/realtime relay; verify mã chống replay |
-| SMS/email OTP | Dễ tiếp cận | SIM swap, email takeover, phishing, delivery delay; không thích hợp làm yếu tố mạnh duy nhất cho hành động rất nhạy cảm |
-| Push approval | UX nhanh | MFA fatigue, chấp nhận nhầm; cần number matching/transaction context và anti-abuse |
-| WebAuthn/passkey với user verification | Cryptographic challenge, RP/origin binding và resistance với phishing origin | Cần kiểm server thật; xác minh UV, credential binding, policy enrollment; không đồng nghĩa giao dịch đã được hiển thị chi tiết |
-| Hardware security key có user verification | Phishing-resistant khi cấu hình/kiểm đúng | Thiết bị dự phòng và recovery phải an toàn; vẫn phải bind action intent |
-| Independent approval (dual control) | Giảm rủi ro hành động một người | Không thay xác thực lại của actor hoặc authorization của approver thứ hai |
+| Password re-entry | Familiar implementation | Vulnerable to phishing/reuse; no independent factor; needs rate-limiting and secure channel |
+| TOTP authenticator | Adds possession factor when properly configured | Vulnerable to phishing/real-time relay; verify codes against replay |
+| SMS/email OTP | Accessible | SIM swap, email takeover, phishing, delivery delay; unsuitable as sole strong factor for highly sensitive actions |
+| Push approval | Fast UX | MFA fatigue, accidental approval; requires number matching/transaction context and anti-abuse |
+| WebAuthn/passkey with user verification | Cryptographic challenge, RP/origin binding, and phishing-origin resistance | Requires genuine server checks; verify UV, credential binding, enrollment policy; does not imply transaction details were displayed |
+| Hardware security key with user verification | Phishing-resistant when properly configured/verified | Backup devices and recovery must be secure; still must bind action intent |
+| Independent approval (dual control) | Reduces single-actor risk | Does not replace actor reauthentication or second approver's authorization |
 
-**Về passkey:** Một credential đồng bộ giữa thiết bị và một credential chỉ lưu trên phần cứng có thể có đặc tính bảo vệ khóa khác nhau. Không giả định mọi passkey đều là hardware-bound. Cần chọn policy theo assurance yêu cầu và các tín hiệu đáng tin từ authenticator.
+**Regarding passkeys:** A device-synced credential and a hardware-bound credential can have different key-protection properties. Never assume every passkey is hardware-bound. Select policies according to required assurance and trusted authenticator signals.
 
-### “Đã MFA khi đăng nhập” có phải reauthentication?
+### Does "completed MFA at login" count as reauthentication?
 
-Chỉ khi policy cho phép dùng **bằng chứng còn đủ mới và đủ mức bảo đảm**. Không nên chấp nhận vô hạn một cờ `mfa=true` đặt trong JWT từ nhiều giờ trước; nếu cần fresh user verification, phải có assertion mới hoặc cơ chế session assurance đáng tin đáp ứng freshness.
+Only when policy permits using **evidence that is still fresh enough and high enough in assurance**. Never accept indefinitely an `mfa=true` flag placed in a JWT hours earlier; if fresh user verification is needed, require a new assertion or a trusted session assurance mechanism meeting freshness rules.
 
-## 12. Threat model với WebAuthn và passkeys
+## 12. Threat model for WebAuthn and passkeys
 
-Một quy trình WebAuthn assertion an toàn cần:
+A secure WebAuthn assertion workflow requires:
 
-1. Server tạo **challenge ngẫu nhiên đủ mạnh**, lưu hoặc xác thực nó trong trạng thái challenge riêng.
-2. Challenge gắn với principal/session/flow/tenant và thời hạn.
-3. Client trình bày request assertion với authenticator thích hợp.
-4. Server xác minh **challenge**, RP ID hash, origin được phép, chữ ký, credential ID thuộc principal, trạng thái credential và flags cần thiết.
-5. Nếu policy yêu cầu **user verification**, server kiểm `UV` thực sự; không chỉ tin option client `userVerification:"required"`.
-6. Xử lý challenge **single-use**, không nhận lại assertion cũ.
-7. Áp chính sách về authenticator backup state, credential status và sign counter phù hợp; **không coi sign counter bằng 0 của passkey đồng bộ là bằng chứng tự động bị xâm phạm**.
-8. Ghi nhận mức assurance server đã xác minh, phát hành proof nhỏ hẹp cho intent.
+1. Server generates a **sufficiently strong random challenge**, stored or validated in dedicated challenge state.
+2. Challenge binds to principal/session/flow/tenant and expiration.
+3. Client presents assertion request to an appropriate authenticator.
+4. Server verifies **challenge**, RP ID hash, allowed origin, signature, credential ID belonging to principal, credential status, and required flags.
+5. If policy requires **user verification**, server checks actual `UV`; never trust client options like `userVerification:"required"` alone.
+6. Handle challenges as **single-use**, rejecting replays of old assertions.
+7. Apply appropriate policy for authenticator backup state, credential status, and sign counter; **never treat a sign counter of 0 on synced passkeys as automatic proof of compromise**.
+8. Record the server-verified assurance level and issue a narrow proof for the intent.
 
-**WebAuthn không tự xác nhận giao dịch tài chính cụ thể.** Một WebAuthn assertion thông thường chứng minh user presence/verification với relying party và challenge, nhưng không bảo đảm authenticator đã hiển thị đúng số tiền/tài khoản. Để đạt **transaction intent binding**, server cần ràng buộc challenge với canonical intent và hiển thị thông tin đó rõ ràng trong giao diện tin cậy; threat model đối với client bị chiếm quyền phải được đánh giá riêng.
+**WebAuthn does not automatically confirm a specific financial transaction.** A standard WebAuthn assertion proves user presence/verification to the relying party and challenge, but does not guarantee the authenticator displayed the exact amount/account. To achieve **transaction intent binding**, the server must bind the challenge to the canonical intent and display those details clearly in a trusted UI; threat models involving compromised clients must be evaluated separately.
 
-## 13. Canonical intent: xác nhận đúng giao dịch, không chỉ đúng người
+## 13. Canonical intent: confirming the right transaction, not just the right person
 
-Ví dụ thay payout account:
+Example payout account change:
 
 ```json
 {
@@ -302,18 +302,18 @@ Ví dụ thay payout account:
 }
 ```
 
-Server cần:
+The server must:
 
-- Normalize/validate theo schema nghiệp vụ, không hash trực tiếp body client bất kỳ.
-- Áp chính sách chuẩn hóa Unicode, số tài khoản, mã ngân hàng, whitespace và thứ tự field.
-- Định nghĩa **canonical representation** có version cho chính các field nhạy cảm.
-- Tính digest bằng thuật toán và serialization xác định từ **dữ liệu đã kiểm tra**.
-- Bind challenge/proof với digest, action, tenant, resource, expected version và principal/session.
-- Kiểm final request khớp digest và nguồn dữ liệu có thẩm quyền trước khi commit.
+- Normalize/validate against a business schema; never hash arbitrary client bodies directly.
+- Apply normalization rules for Unicode, account numbers, bank codes, whitespace, and field ordering.
+- Define a versioned **canonical representation** for the exact sensitive fields.
+- Compute the digest using a deterministic algorithm and serialization over **validated data**.
+- Bind challenge/proof to the digest, action, tenant, resource, expected version, and principal/session.
+- Verify the final request matches the digest and authoritative data sources before commit.
 
-Nếu Bob xác nhận đổi payout sang tài khoản X, không được cho một tab khác sử dụng proof ấy để đổi sang tài khoản Y, ngay cả khi Bob là admin và proof chưa hết hạn.
+If Bob confirms changing payout to account X, another tab must not be allowed to use that proof to switch to account Y, even if Bob is an admin and the proof is unexpired.
 
-### Canonicalization phải có phiên bản
+### Canonicalization must be versioned
 
 ```text
 intentVersion = 1
@@ -326,28 +326,28 @@ canonicalFields =
 intentDigest = SHA-256(typed, versioned canonical representation)
 ```
 
-Không dùng `JSON.stringify(req.body)` tự do làm chuẩn tin cậy: thứ tự key, giá trị mặc định, unicode, format số và các field không cho phép có thể tạo nhiều biểu diễn khác nhau của cùng một nghiệp vụ hoặc cho phép tráo field. Trong thực tế, thiết kế canonical encoder có test vectors và schema version rõ.
+Never rely on free-form `JSON.stringify(req.body)` as a trusted standard: key ordering, default values, Unicode, number formatting, and disallowed fields can produce different representations of the same business operation or enable field swapping. In practice, design a canonical encoder with clear test vectors and schema versions.
 
-## 14. Pending intent và challenge là hai thực thể khác nhau
+## 14. Pending intent and challenge are two separate entities
 
-Một thiết kế tách:
+A clean separation:
 
-| Đối tượng | Chức năng | Ràng buộc |
+| Entity | Function | Bindings |
 | --- | --- | --- |
-| **PendingAction** | Ghi nhận yêu cầu giao dịch đã validate, chưa thực thi | actor/session/tenant/action/resource/intentDigest/resourceVersion/expiry |
-| **AuthChallenge** | Challenge gửi tới authenticator | pendingActionId/actor/session/method/challenge/expiry/used |
-| **ReauthProof** | Bằng chứng server đã xác minh challenge cho pending action | pendingActionId/principal/session/assurance/authTime/expiry/consumed |
-| **Business mutation** | Action thật sau final authorization | Guard role, resource version, proof consumption, audit/outbox |
+| **PendingAction** | Records validated transaction request, not yet executed | actor/session/tenant/action/resource/intentDigest/resourceVersion/expiry |
+| **AuthChallenge** | Challenge sent to authenticator | pendingActionId/actor/session/method/challenge/expiry/used |
+| **ReauthProof** | Server-verified proof of challenge for pending action | pendingActionId/principal/session/assurance/authTime/expiry/consumed |
+| **Business mutation** | Actual action after final authorization | Role guard, resource version, proof consumption, audit/outbox |
 
-Tách đối tượng giúp:
+Separating entities helps:
 
-- Không lộ password/OTP trong payload nghiệp vụ.
-- Có thể giới hạn thử challenge và khóa pending action.
-- Không dùng cùng một proof cho hai hành động.
-- Có thể xác thực lại mà chưa tạo side effect.
-- Audit phân biệt reauth success/failure và business commit/rollback.
+- Avoid leaking passwords/OTPs in business payloads.
+- Limit challenge attempts and lock pending actions.
+- Prevent reusing one proof across two actions.
+- Re-authenticate without prematurely triggering side effects.
+- Audit reauth success/failure separately from business commit/rollback.
 
-Một state machine:
+A state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -366,11 +366,11 @@ stateDiagram-v2
   Rejected --> [*]
 ```
 
-**Không tự động chuyển `Rejected` về `Verified` sau khi user sửa intent.** Khi action/resource/critical field thay đổi, phải khởi tạo một pending intent phù hợp và yêu cầu xác nhận mới theo policy.
+**Never automatically transition `Rejected` back to `Verified` after the user edits the intent.** When action/resource/critical fields change, initialize an appropriate new pending intent and require fresh confirmation per policy.
 
-## 15. Proof phải ngắn hạn, một lần và được bind đầy đủ
+## 15. Proofs must be short-lived, single-use, and fully bound
 
-Một bản ghi proof minh họa:
+Illustrative proof record:
 
 ```json
 {
@@ -390,9 +390,9 @@ Một bản ghi proof minh họa:
 }
 ```
 
-Đây là **schema minh họa**, không phải một token tự có tính toàn vẹn. Nếu proof đi qua client dưới dạng bearer token, cần dùng opaque random reference hoặc token có chữ ký/mã hóa phù hợp, kiểm issuer/audience/scope và chống replay ở server. **Chỉ ký một JWT rồi đặt `used:false` trong payload không ngăn nó được gửi nhiều lần**; single-use cần trạng thái tiêu thụ đáng tin hoặc cơ chế chống replay tương đương.
+This is an **illustrative schema**, not a self-contained integrity token. If proofs pass through the client as bearer tokens, use opaque random references or properly signed/encrypted tokens, verify issuer/audience/scope, and enforce server-side anti-replay. **Signing a JWT with `used:false` in the payload does not prevent it from being sent multiple times**; single-use requires reliable consumption state or equivalent anti-replay enforcement.
 
-### Ranh giới kiểm chứng
+### Verification boundary
 
 ```text
 Current request:
@@ -416,14 +416,14 @@ ReauthProof:
 Only then proceed to final authorization + atomic guard.
 ```
 
-**Đừng truyền proof sang tenant khác, session khác, action khác, resource khác hoặc thay ý định giao dịch**. Nhận proof hợp lệ không đồng nghĩa role/ACL hiện hành vẫn còn; PDP phải kiểm lại.
+**Never carry a proof across tenants, sessions, actions, resources, or altered transaction intents.** Receiving a valid proof does not guarantee current roles/ACLs remain intact; the PDP must re-check.
 
-## 16. Cổng xác thực lại ở server: PEP và PDP
+## 16. Server-side reauthentication gate: PEP and PDP
 
 ```mermaid
 flowchart TD
   A["Final POST high-risk action"] --> B["Authenticate current session"]
-  B --> C["Parse canonical intent; load resource real tenant"]
+  B --> C["Parse canonical intent; load real resource tenant"]
   C --> D["PDP: current RBAC/ABAC/ACL/SoD permission"]
   D -->|Deny| X["403/404 no mutation"]
   D -->|Indeterminate| Y["503 no mutation"]
@@ -438,21 +438,21 @@ flowchart TD
   I -->|Yes| K["Audit/outbox + safe response"]
 ```
 
-Trong mô hình này:
+In this model:
 
-- **PEP:** controller + command service ngăn action khi chưa có Permit và proof.
-- **PDP:** đánh giá `billing:change-payout-account` trên payout configuration thật của tenant.
-- **PIP:** identity/session assurance, membership, resource owner/ACL, trạng thái tenant, recipient và risk.
-- **PAP:** nơi quản lý policy về ai có quyền, khi nào cần reauth mạnh và các obligation khác.
+- **PEP:** controller + command service blocks the action unless both Permit and proof exist.
+- **PDP:** evaluates `billing:change-payout-account` on the tenant's real payout configuration.
+- **PIP:** identity/session assurance, membership, resource owner/ACL, tenant status, recipient, and risk.
+- **PAP:** manages policies on who has permissions, when strong reauth is needed, and other obligations.
 
-**Hãy coi reauthentication là một điều kiện bổ sung, không phải đường tắt bỏ qua authorization.**
+**Treat reauthentication as an additional condition, not a shortcut to bypass authorization.**
 
-## 17. Không chuyển quyền xác thực lại cho frontend
+## 17. Do not delegate reauthentication authority to the frontend
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ```tsx
-// SAI nếu server chỉ tin giá trị này từ client.
+// WRONG if the server blindly trusts this value from the client.
 const [reauthenticated, setReauthenticated] = useState(false);
 
 async function changePayout(data: unknown) {
@@ -468,30 +468,30 @@ async function changePayout(data: unknown) {
 }
 ```
 
-User có thể sửa JavaScript, gửi request bằng client khác hoặc đặt `reauthenticated=true`. Frontend có thể dùng cờ để **điều hướng modal**, nhưng server phải xác minh challenge/proof và authorization.
+Users can edit JavaScript, send requests from another client, or set `reauthenticated=true`. The frontend may use flags to **drive modal navigation**, but the server must verify the challenge/proof and authorization.
 
-Tương tự, một nút disabled hoặc trang chỉ hiển thị “Bạn vừa xác thực lại” không phải bằng chứng bảo mật; session/token/challenge state phải được kiểm tại server.
+Similarly, a disabled button or a page displaying "You just re-authenticated" is not security evidence; session/token/challenge state must be checked on the server.
 
-## 18. Bảo mật challenge: entropy, expiry, attempts và single-use
+## 18. Challenge security: entropy, expiry, attempts, and single-use
 
-Một challenge có hiệu quả khi:
+A challenge is effective when:
 
-1. Được sinh bằng nguồn ngẫu nhiên mật mã phù hợp, **không dùng timestamp hoặc counter dự đoán được**.
-2. Có ID hoặc nonce duy nhất trong domain của issuer.
-3. Gắn với principal, session và pending intent; không phải challenge dùng chung mọi action.
-4. Có thời hạn ngắn, được kiểm bằng clock phía server.
-5. Có attempt limit và rate limiting hợp lý trên principal/session/IP/device/risk.
-6. Sau success/failure terminal phải có cơ chế vô hiệu hóa/chống replay.
-7. Lỗi chi tiết không giúp đoán user, credential ID hoặc account recovery state.
-8. Không ghi OTP, password hoặc raw cryptographic assertion vào log.
+1. Generated using an appropriate cryptographic random source, **never predictable timestamps or counters**.
+2. Has a unique ID or nonce within the issuer's domain.
+3. Bound to principal, session, and pending intent; not a generic challenge shared across all actions.
+4. Has a short lifetime checked against the server's clock.
+5. Enforces reasonable attempt limits and rate limiting per principal/session/IP/device/risk.
+6. After terminal success/failure, invalidates/blocks replay.
+7. Error details do not enable guessing users, credential IDs, or account recovery state.
+8. Never logs OTPs, passwords, or raw cryptographic assertions.
 
-### Challenge đã hết hạn có được “gia hạn”?
+### Can an expired challenge be "extended"?
 
-Không nên chỉ tăng `expiresAt` trên challenge cũ đã lộ hoặc đã hết hạn. Khi cần thử lại, tạo challenge mới và bind cùng pending action nếu policy còn cho phép; nếu pending action/intent đã thay đổi, lập lại yêu cầu.
+Never simply bump `expiresAt` on an already exposed or expired challenge. When a retry is needed, create a new challenge bound to the same pending action if policy still allows; if the pending action/intent changed, recreate the request.
 
-## 19. MFA, step-up và rủi ro downgrade
+## 19. MFA, step-up, and downgrade risks
 
-Người dùng có thể có nhiều authenticator:
+A user may have multiple authenticators:
 
 ```text
 Enrolled:
@@ -503,35 +503,35 @@ High-risk policy:
   requiredAssurance = phishing-resistant with UV
 ```
 
-Nếu người dùng chọn “Thử cách khác” và hệ thống tự động chấp nhận **email OTP** mà không kiểm lại assurance requirement, attacker có thể vượt qua bước mạnh bằng một phương thức yếu hơn. Đây là **assurance downgrade**.
+If the user clicks "Try another way" and the system automatically accepts **email OTP** without re-checking the assurance requirement, attackers can bypass the strong step via a weaker method. This is an **assurance downgrade**.
 
-Thiết kế:
+Design:
 
-- Liệt kê **chỉ các phương thức đạt policy**, hoặc đưa người dùng vào luồng recovery riêng với các control tăng cường.
-- Một reauth method không đạt requirement phải dẫn đến **không thể commit action**, không chỉ warning.
-- Không dùng `remember this device`, `trusted browser` hoặc MFA bypass flag như chứng nhận vĩnh viễn cho high-risk actions.
-- Nếu cần emergency break-glass, phải có principal/workflow riêng, phạm vi, approval, audit và thời hạn; không âm thầm dùng nút “bỏ qua reauth”.
-- Quản lý enrollment/removal authenticator cũng có thể là **high-risk action** và cần chính sách anti-lockout/anti-takeover.
+- List **only methods meeting policy**, or route users into a dedicated recovery flow with strengthened controls.
+- A reauth method failing requirements must **prevent committing the action**, not merely warn.
+- Never treat `remember this device`, `trusted browser`, or MFA bypass flags as permanent certification for high-risk actions.
+- If emergency break-glass is needed, require a separate principal/workflow, scope, approval, audit, and time bound; never silently add a "skip reauth" button.
+- Managing authenticator enrollment/removal can itself be a **high-risk action** requiring anti-lockout/anti-takeover policies.
 
-## 20. Phân quyền theo tenant, object và nguyên tắc least privilege
+## 20. Tenant, object, and least-privilege authorization
 
-Giả sử Lan có `billing_admin@org_b` và biết ID `payout_org_a`. Lan có thể hoàn tất WebAuthn rất mạnh; vẫn phải bị từ chối khi đổi payout của A.
+Suppose Lan holds `billing_admin@org_b` and knows ID `payout_org_a`. Lan might complete very strong WebAuthn; she must still be denied when modifying A's payout.
 
-| Bằng chứng | Đủ để đổi payout org_a? | Vì sao |
+| Evidence | Enough to change org_a's payout? | Why |
 | --- | --- | --- |
-| Session Lan hợp lệ | Không | Xác thực ≠ quyền trên resource |
-| WebAuthn reauth của Lan vừa thành công | Không | Chứng minh actor, không cấp role@A |
-| Lan là admin org_b | Không | Role sai tenant |
-| Bob là billing_admin@org_a | Chưa đủ | Cần reauth phù hợp + state/intent/policy |
-| Proof của Bob cho payout X | Không dùng cho payout Y | Intent binding |
-| Proof của Bob cho tenant A | Không dùng cho tenant B | Tenant scope |
-| Permission `billing:read` | Không | Action `billing:change-payout-account` riêng |
+| Lan's session is valid | No | Authentication ≠ resource permission |
+| Lan's WebAuthn reauth just succeeded | No | Proves actor, does not grant role@A |
+| Lan is admin of org_b | No | Role in wrong tenant |
+| Bob is `billing_admin@org_a` | Not yet enough | Needs appropriate reauth + state/intent/policy |
+| Bob's proof for payout X | Cannot use for payout Y | Intent binding |
+| Bob's proof for tenant A | Cannot use for tenant B | Tenant scope |
+| Permission `billing:read` | No | `billing:change-payout-account` is a distinct action |
 
-**Không dùng `isAdmin=true` hoặc `hasPassedMfa=true` toàn cục** để cho phép mọi high-risk operation. Với object thuộc tenant thật, PEP phải kiểm role/grant đúng scope và các rule SoD/ABAC liên quan.
+**Never use global `isAdmin=true` or `hasPassedMfa=true`** to allow every high-risk operation. For an object belonging to a real tenant, the PEP must check scoped roles/grants and relevant SoD/ABAC rules.
 
-## 21. TypeScript: contract cho pending action và reauth proof
+## 21. TypeScript: contract for pending actions and reauth proofs
 
-Ví dụ dưới đây mô tả **thay tài khoản nhận thanh toán**. Các kiểu và helper chỉ minh họa kiến trúc; chúng không phải thư viện xác thực chạy độc lập.
+The example below illustrates **changing a payout account**. Types and helpers only demonstrate architecture; they are not a standalone authentication library.
 
 ```ts
 type Action = "billing:change-payout-account";
@@ -543,7 +543,7 @@ type ReauthAssurance =
 type VerifiedPrincipal = {
   id: string;
   active: boolean;
-  sessionIdHash: string;       // Opaque/keyed reference từ server, không từ body
+  sessionIdHash: string;       // Server-issued opaque/keyed reference, not from body
 };
 
 type PayoutResource = {
@@ -604,21 +604,21 @@ type AuthzDecision =
   | { effect: "NotApplicable" }
   | { effect: "Indeterminate"; reason: string };
 
-const REAUTH_MAX_AGE_MS = 3 * 60 * 1000; // Minh họa.
+const REAUTH_MAX_AGE_MS = 3 * 60 * 1000; // Illustrative.
 ```
 
-### Các giả định quan trọng
+### Important assumptions
 
-- `VerifiedPrincipal` được tạo sau khi xác thực session ở server; **không dùng `principalId`/`sessionHash` từ JSON request**.
-- `sessionIdHash` nên là reference hoặc keyed digest do server tạo, không là raw session cookie và không là hash dễ dò được của một token yếu; so khớp theo session đã xác minh và bảo vệ giá trị trong audit/storage.
-- `PayoutResource` chứa tenant thật từ DB; chỉ nhận resource ID làm tham số tra cứu, sau đó xác minh quan hệ và scope.
-- `CanonicalIntent` là giá trị **sau runtime validation và normalization**, không phải raw request.
-- `AuthzDecision.revision` chỉ hữu ích khi service thực sự kiểm sự thay đổi authority tại commit.
-- `ReauthProof.assurance` đến từ verifier đã xác thực authenticator; không nhận từ input của client.
+- `VerifiedPrincipal` is constructed after server-side session authentication; **never take `principalId`/`sessionHash` from JSON requests**.
+- `sessionIdHash` should be a server-generated reference or keyed digest, not a raw session cookie or an easily guessable hash of a weak token; match against the verified session and protect the value in audits/storage.
+- `PayoutResource` contains the real tenant from DB; accept resource ID only as a lookup parameter, then verify relationships and scope.
+- `CanonicalIntent` is the value **after runtime validation and normalization**, not the raw request.
+- `AuthzDecision.revision` is only useful if the service genuinely checks authority changes at commit.
+- `ReauthProof.assurance` comes from the verifier that validated the authenticator; never accept it from client input.
 
-## 22. TypeScript: chuẩn hóa intent và tạo yêu cầu xác thực lại
+## 22. TypeScript: normalizing intent and creating a reauthentication request
 
-Pseudocode bắt đầu với request:
+Pseudocode starts with the request:
 
 ```http
 POST /api/tenants/org_a/payout/reauth-intents
@@ -638,7 +638,7 @@ X-CSRF-Token: <server-issued-value>
 }
 ```
 
-Server không thực thi thay đổi ngay lúc tạo intent:
+The server does not execute the change when creating the intent:
 
 ```ts
 async function createPayoutReauthIntent(req: Request, reply: Reply) {
@@ -683,7 +683,7 @@ async function createPayoutReauthIntent(req: Request, reply: Reply) {
       });
   }
 
-  // Parse + normalize ở server và chỉ hash trường được allowlist.
+  // Parse + normalize on server and hash only allowlisted fields.
   const canonical: CanonicalIntent =
     canonicalPayoutIntent({
       action: "billing:change-payout-account",
@@ -705,8 +705,8 @@ async function createPayoutReauthIntent(req: Request, reply: Reply) {
     resourceId: resource.id,
     expectedResourceVersion: resource.version,
     intentDigest,
-    // Server lưu canonical intent với quyền DB hạn chế;
-    // không dựa vào body client ở bước final.
+    // Server stores canonical intent with restricted DB privileges;
+    // never rely on client body at the final step.
     canonicalIntent: canonical,
     expiresInSeconds: 300
   });
@@ -719,11 +719,11 @@ async function createPayoutReauthIntent(req: Request, reply: Reply) {
 }
 ```
 
-**Lưu ý:** `policy.evaluate` trong ví dụ có thể kiểm cả membership/SoD/tenant tại thời điểm preflight; `Permit` ở preflight chỉ cho phép **khởi tạo workflow**, không cấp quyền cuối cùng để đổi tiền. `parsePayoutChangeRequest` phải reject unknown fields như `isAdmin`, `approvedBy`, `role`; `normalizeVerifiedPayoutChange` phải validate định dạng thực tế, không làm mất ký tự có nghĩa của số tài khoản.
+**Note:** `policy.evaluate` in this example may check membership/SoD/tenant at preflight; a preflight `Permit` only permits **initiating the workflow**, not final permission to change payout funds. `parsePayoutChangeRequest` must reject unknown fields such as `isAdmin`, `approvedBy`, `role`; `normalizeVerifiedPayoutChange` must validate actual formats without stripping significant characters like leading zeros from account numbers.
 
-### Phát hành WebAuthn challenge sau preflight
+### Issuing a WebAuthn challenge after preflight
 
-Sau khi server tạo pending action, một endpoint riêng phát hành challenge và chỉ trả **PublicKeyCredentialRequestOptions** cần thiết cho trình duyệt. Nó phải kiểm lại session/principal và pending action, không tự nhận một `pendingActionId` bất kỳ để cấp challenge:
+After the server creates a pending action, a separate endpoint issues a challenge and returns only the **PublicKeyCredentialRequestOptions** needed by the browser. It must re-verify session/principal and pending action, never blindly accepting an arbitrary `pendingActionId` to issue a challenge:
 
 ```ts
 async function startPayoutReauth(req: Request, reply: Reply) {
@@ -757,15 +757,15 @@ async function startPayoutReauth(req: Request, reply: Reply) {
 }
 ```
 
-`webAuthnService.issueChallenge` phải dùng nguồn ngẫu nhiên mật mã, lưu challenge và ràng buộc **principal/session/pendingActionId/intentDigest/expiry** trong nguồn đáng tin, giới hạn challenge đồng thời, không tin credential ID/assurance do caller khai. Tùy thiết kế, một pending action có thể có nhiều lần bắt đầu challenge nhưng mỗi challenge cũ phải được hủy hoặc quản lý duy nhất, không cho assertion cũ thắng khi đã có challenge mới.
+`webAuthnService.issueChallenge` must use a cryptographic random source, store the challenge bound to **principal/session/pendingActionId/intentDigest/expiry** in a trusted store, limit concurrent challenges, and ignore caller-claimed credential IDs/assurances. Depending on design, a pending action may start multiple challenge attempts, but each older challenge must be invalidated or uniquely managed so an old assertion cannot win after a new challenge is issued.
 
-### Không tiết lộ resource ngoài quyền
+### Do not disclose out-of-scope resources
 
-Nếu principal không được biết payout configuration tồn tại, endpoint preflight phải dùng response `403/404` phù hợp và **không trả tên ngân hàng, beneficiary hoặc owner**. Rate limiting, anti-enumeration và audit vẫn áp dụng cho yêu cầu tạo intent.
+If the principal is not permitted to know a payout configuration exists, the preflight endpoint must use an appropriate `403/404` response and **never return bank names, beneficiaries, or owners**. Rate limiting, anti-enumeration, and auditing still apply to intent creation requests.
 
-## 23. TypeScript: verify WebAuthn assertion và phát hành proof
+## 23. TypeScript: verifying WebAuthn assertion and issuing proof
 
-Pseudocode dưới đây giả định một WebAuthn verifier có khả năng xác thực assertion theo chuẩn và truy cập kho credential được đăng ký. **Không triển khai phép xác minh chữ ký/credential bằng vài dòng giả mã rồi coi là production.**
+The pseudocode below assumes a standards-compliant WebAuthn verifier with access to the registered credential store. **Do not implement signature/credential verification in a few lines of pseudocode and treat it as production.**
 
 ```ts
 type ServerVerifiedAssertion = {
@@ -829,10 +829,10 @@ async function finishPayoutReauth(req: Request, reply: Reply) {
     return reply.status(403).send({ error: "REAUTH_FAILED" });
   }
 
-  // Chỉ trusted verifier phát hành proof; không copy credential
-  // response, private key hoặc raw assertion vào proof.
+  // Only the trusted verifier issues the proof; do not copy
+  // credential responses, private keys, or raw assertions into proof.
   // issueForPendingAction: atomic insert proof + PENDING -> VERIFIED;
-  // reject nếu pending đã đổi, hết hạn hoặc đã có proof hợp lệ.
+  // reject if pending changed, expired, or already has a valid proof.
   const proof = await reauthProofStore.issueForPendingAction({
     pendingActionId: pending.id,
     principalId: actor.id,
@@ -849,19 +849,19 @@ async function finishPayoutReauth(req: Request, reply: Reply) {
 }
 ```
 
-### Điều kiện để `verifyAndConsumeChallenge` thực sự đáng tin
+### Requirements for `verifyAndConsumeChallenge` to be genuinely trustworthy
 
-Hàm phải kiểm đầy đủ cryptographic assertion, registered credential, RP ID hash, origin, challenge, loại operation, trạng thái credential, flag user verification và các thuộc tính policy yêu cầu. **Không tin `assertion.userVerified` do browser tự gán**: object `ServerVerifiedAssertion` chỉ được tạo **sau khi verifier server-side đã chứng minh** các điều kiện đó.
+The function must fully verify the cryptographic assertion, registered credential, RP ID hash, origin, challenge, operation type, credential status, user verification flag, and policy-required attributes. **Never trust a browser-assigned `assertion.userVerified`**: the `ServerVerifiedAssertion` object may only be created **after the server-side verifier has proven** those conditions.
 
-`verifyAndConsumeChallenge` phải consume challenge **atomically hoặc bằng cơ chế chống replay tương đương**, không check `used=false` ở một query rồi update bất đồng bộ. `reauthProofStore.issueForPendingAction` phải **ghi proof và chuyển pending action sang `VERIFIED` nguyên tử** (hoặc dùng giao thức đáng tin tương đương), chỉ khi pending còn `PENDING`, còn hạn và khớp challenge đã xác minh. Nó cũng phải từ chối phát proof thứ hai cho một pending đã verified/committed. Một assertion hợp lệ không cho phép tự chọn pending action khác sau đó.
+`verifyAndConsumeChallenge` must consume the challenge **atomically or via an equivalent anti-replay mechanism**—never querying `used=false` in one query and updating asynchronously. `reauthProofStore.issueForPendingAction` must **write the proof and transition the pending action to `VERIFIED` atomically** (or use an equivalent trusted protocol), only while pending is still `PENDING`, unexpired, and matches the verified challenge. It must also refuse issuing a second proof for an already verified/committed pending action. A valid assertion must not allow selecting a different pending action afterward.
 
-### Lưu ý về nguồn xác thực
+### Note on authentication sources
 
-`expectedRpId` và `allowedOrigins` trong ví dụ là placeholder cấu hình cho ứng dụng giả định. Trong hệ thống thật, danh sách phải khớp domain triển khai, không lấy từ `Host` hay `Origin` do request tự khai nếu chưa xác minh trust boundary.
+`expectedRpId` and `allowedOrigins` in the example are configuration placeholders for a hypothetical app. In a real system, the list must match deployed domains, never taken from request-asserted `Host` or `Origin` headers without verified trust boundaries.
 
-## 24. TypeScript: final PEP reauthorize, consume proof và commit
+## 24. TypeScript: final PEP reauthorize, consume proof, and commit
 
-Ở bước cuối, client chỉ gửi **ID pending action và proof tham chiếu**; giá trị giao dịch lấy từ bản canonical đã lưu/được so khớp ở server.
+At the final step, the client sends only the **pending action ID and proof reference**; transaction values come from the canonical record stored/matched on the server.
 
 ```http
 POST /api/tenants/org_a/payout/reauth-intents/pa_4c12/commit
@@ -942,8 +942,8 @@ async function commitPayoutChange(req: Request, reply: Reply) {
       });
   }
 
-  // Cùng authority/transaction domain: kiểm proof + resource version
-  // + quyền tại commit; không chấp nhận proof chỉ vì ID tồn tại.
+  // Same authority/transaction domain: check proof + resource version
+  // + permissions at commit; never accept proof just because ID exists.
   const outcome = await payoutCommands.commitWithReauthGuards({
     actorId: actor.id,
     sessionIdHash: actor.sessionIdHash,
@@ -973,18 +973,18 @@ async function commitPayoutChange(req: Request, reply: Reply) {
 }
 ```
 
-Trong ví dụ, business operation có thể chỉ đặt trạng thái `pending review` để hoàn tất **dual control** trước khi kích hoạt payout mới. `commitWithReauthGuards` phải tự thực thi những kiểm tra mà controller mô tả; việc truyền `expectedPolicyRevision` không có tác dụng nếu service bỏ qua nó.
+In this example, the business operation may simply set `pending review` status to complete **dual control** before activating the new payout. `commitWithReauthGuards` must itself enforce the checks described by the controller; passing `expectedPolicyRevision` accomplishes nothing if the service ignores it.
 
-Command service phải tải **canonical intent bất biến** từ pending record phía server, xác minh digest và so với proof, rồi mới dùng giá trị ngân hàng được lưu để tạo yêu cầu chờ duyệt. Không lấy lại thông tin người thụ hưởng từ một body commit khác, và không cho sửa pending record sau khi đã `VERIFIED`. Bất kỳ thay đổi action, resource, account hoặc version đều phải khởi tạo một intent mới.
+The command service must load the **immutable canonical intent** from the server-side pending record, verify the digest and compare against the proof, and only then use the stored bank values to create the review request. Never pull beneficiary details from a different commit body, and never allow editing a pending record once it is `VERIFIED`. Any change to action, resource, account, or version must initiate a new intent.
 
-**Ranh giới an toàn quan trọng:** Controller precheck và command guard phải nhất quán về actor/action/tenant/resource. Nếu nguồn permission ở identity DB độc lập với payout DB, một transaction ở payout DB **không tự khóa được việc thu hồi role trong identity DB**. Khi cần bảo đảm revocation ngay tại commit, cần authority fencing/coordination thực sự hoặc xác định rõ cửa sổ nhất quán được chấp nhận.
+**Critical security boundary:** The controller precheck and command guard must remain consistent on actor/action/tenant/resource. If the permission source resides in an identity DB separate from the payout DB, a transaction in the payout DB **cannot lock role revocation in the identity DB**. When immediate revocation at commit is required, use genuine authority fencing/coordination or define an explicit acceptable consistency window.
 
-## 25. SQL: tiêu thụ proof dùng một lần cùng business mutation
+## 25. SQL: consuming single-use proof alongside business mutation
 
-Một schema minh họa cho hệ thống có pending action, proof và payout configuration trong cùng transactional database:
+An illustrative schema for a system hosting pending actions, proofs, and payout configurations in the same transactional database:
 
 ```sql
--- PostgreSQL khái niệm; identifiers/types theo schema ứng dụng.
+-- Conceptual PostgreSQL; identifiers/types depend on application schema.
 CREATE TABLE pending_high_risk_actions (
   id UUID PRIMARY KEY,
   actor_id UUID NOT NULL,
@@ -1010,18 +1010,18 @@ CREATE TABLE reauth_proofs (
   verified_at TIMESTAMPTZ NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
   consumed_at TIMESTAMPTZ,
-  UNIQUE (pending_action_id)  -- Ví dụ: tối đa một proof/pending action
+  UNIQUE (pending_action_id)  -- Example: at most one proof per pending action
 );
 ```
 
-`canonical_intent_encrypted` là **một phương án** lưu payload đã xác minh, không phải yêu cầu duy nhất; nếu lưu canonical intent plaintext thì cần kiểm dữ liệu nhạy cảm, encryption at rest, access controls và retention phù hợp. Không để raw secret/OTP/password trong các bảng này.
+`canonical_intent_encrypted` is **one option** for storing validated payloads, not the sole requirement; if storing canonical intents in plaintext, apply sensitive data checks, encryption at rest, access controls, and proper retention. Never store raw secrets/OTPs/passwords in these tables.
 
-### Pattern transaction
+### Transaction pattern
 
 ```sql
 BEGIN;
 
--- Bước 1: Lock pending action của đúng actor/session/tenant.
+-- Step 1: Lock pending action for the exact actor/session/tenant.
 SELECT id, resource_id, intent_digest, expected_resource_version
 FROM pending_high_risk_actions
 WHERE id = :pending_id
@@ -1033,8 +1033,8 @@ WHERE id = :pending_id
   AND expires_at > CURRENT_TIMESTAMP
 FOR UPDATE;
 
--- Ứng dụng BẮT BUỘC kiểm SELECT có đúng 1 row.
--- Bước 2: Claim proof cùng pending action, đúng assurance/time.
+-- Application MUST verify SELECT returned exactly 1 row.
+-- Step 2: Claim proof for same pending action, matching assurance/time.
 UPDATE reauth_proofs
 SET consumed_at = CURRENT_TIMESTAMP
 WHERE id = :proof_id
@@ -1048,12 +1048,12 @@ WHERE id = :proof_id
   AND verified_at >= CURRENT_TIMESTAMP - INTERVAL '3 minutes'
 RETURNING id;
 
--- Ứng dụng BẮT BUỘC kiểm UPDATE claim đúng 1 row;
--- không được commit nếu không có proof hợp lệ.
+-- Application MUST verify UPDATE claimed exactly 1 row;
+-- must not commit without a valid proof.
 
--- Bước 3: Lock/guard payout config, tenant, version, state;
--- query phía dưới chỉ minh họa state guard, KHÔNG tự
--- kiểm membership, deny, policy revision hoặc dual control.
+-- Step 3: Lock/guard payout config, tenant, version, state;
+-- query below only illustrates state guard, does NOT automatically
+-- check membership, deny, policy revision, or dual control.
 UPDATE payout_configurations
 SET status = 'pending_review',
     version = version + 1
@@ -1063,47 +1063,47 @@ WHERE id = :verified_resource_id
   AND version = :expected_resource_version
 RETURNING id, tenant_id, version;
 
--- Ứng dụng PHẢI kiểm UPDATE đúng 1 row.
--- Bước 4: Mark pending committed, write audit/outbox
--- trong cùng transaction; nếu bất kỳ bước nào thất bại,
--- ROLLBACK tất cả, không trả thành công.
+-- Application MUST verify UPDATE touched exactly 1 row.
+-- Step 4: Mark pending committed, write audit/outbox
+-- in the same transaction; if any step fails,
+-- ROLLBACK all, never return success.
 COMMIT;
 ```
 
-**Khung SQL này chưa đầy đủ để chạy production:** không hiển thị điều kiện `intent_digest`/canonical intent trong UPDATE, không cập nhật payload payout mới và không khóa các nguồn authority nằm ngoài DB. Logic command phải đối chiếu pending row, proof, canonical payload, resource version, policy và trạng thái bằng các kiểm tra cụ thể. Đừng copy chuỗi `BEGIN...COMMIT` mà bỏ các kiểm tra sau mỗi câu SQL.
+**This SQL skeleton is incomplete for production:** it omits `intent_digest`/canonical intent checks in the UPDATE, updating the new payout payload, and locking external authority sources outside the DB. Command logic must cross-verify the pending row, proof, canonical payload, resource version, policy, and state with explicit checks. Never copy `BEGIN...COMMIT` while omitting checks after each SQL statement.
 
-### Tính một-lần phải có tính nguyên tử
+### Single-use must be atomic
 
-Hai request song song dùng cùng `proof_id`:
+Two concurrent requests using the same `proof_id`:
 
 ```text
 Request A: claim proof -> 1 row -> business transaction
 Request B: claim proof -> 0 rows -> reject
 ```
 
-Chỉ một request được phép **claim/consume** proof nếu kho và transaction thực hiện đúng cơ chế locking/unique constraints. Nếu proof được lưu ở auth service khác DB payout, muốn có tính một lần **end-to-end** phải thiết kế coordination, lease/claim lifecycle hoặc saga/đền bù phù hợp; một transaction cục bộ không tạo atomicity qua hai database độc lập.
+Only one request may **claim/consume** the proof if storage and transactions enforce proper locking/unique constraints. If proofs reside in an auth service separate from the payout DB, achieving **end-to-end** single-use requires coordination, lease/claim lifecycles, or sagas/compensation; a local transaction cannot create atomicity across two independent databases.
 
-### Rollback và việc dùng lại proof
+### Rollback and proof reuse
 
-Nếu claim và mutation nằm **cùng transaction**, rollback có thể hoàn tác `consumed_at`. Quy trình sau đó phải quyết định có cho retry cùng intent sau conflict tạm thời không. Với action rất nhạy cảm, có thể chọn **tiêu thụ proof vĩnh viễn sau một lần attempt** và yêu cầu reauth mới; lựa chọn đó cần được hỗ trợ bởi state machine và cơ chế commit riêng. **Không âm thầm cho proof cũ dùng lại với intent đã sửa.**
+If claiming and mutation share **the same transaction**, rollback reverts `consumed_at`. Your workflow must decide whether to permit retrying the same intent after a transient conflict. For highly sensitive actions, you may choose to **permanently consume a proof after one attempt** and require fresh reauth; that choice must be supported by a dedicated state machine and commit mechanism. **Never silently allow an old proof to be reused with a modified intent.**
 
-## 26. Idempotency khác với proof single-use
+## 26. Idempotency differs from single-use proofs
 
-Một API đổi payout có thể bị retry do network timeout sau commit. Client gửi lại cùng `idempotencyKey` và `proofId`.
+A payout-change API may be retried due to a network timeout after commit. The client resends the same `idempotencyKey` and `proofId`.
 
-**Idempotency** trả lại kết quả của **chính request đã commit trước đó**, chứ không được thực thi lần hai. **Single-use proof** ngăn request mới dùng lại quyền xác thực. Để kết hợp:
+**Idempotency** returns the outcome of the **exact previously committed request** rather than executing a second time. **Single-use proof** prevents new requests from reusing authentication authority. To combine both:
 
-- Lưu idempotency record theo actor/session/tenant/action/intent digest.
-- Kiểm key cùng scope và payload; nếu khác intent, reject.
-- Với request đã commit trước đó, có thể trả **kết quả đã lưu** (không chạy business mutation mới) sau khi xác thực caller và kiểm disclosure phù hợp.
-- Với key mới nhưng proof đã consumed, reject, kể cả nếu business resource còn chấp nhận thao tác.
-- Nếu pending action đã `COMMITTED`, không được nạp lại `VERIFIED` chỉ vì client retry.
+- Store idempotency records scoped by actor/session/tenant/action/intent digest.
+- Verify the key matches the same scope and payload; if intent differs, reject.
+- For a previously committed request, return the **stored outcome** (without running a new business mutation) after authenticating the caller and checking disclosure rules.
+- For a new key with an already-consumed proof, reject even if the business resource would still allow the operation.
+- Once a pending action is `COMMITTED`, never reset it to `VERIFIED` merely because the client retried.
 
-**Không dùng idempotencyKey do client tự chọn làm bằng chứng xác thực lại**; nó là cơ chế chống xử lý lặp nghiệp vụ, không phải authenticator.
+**Never use a client-chosen `idempotencyKey` as reauthentication evidence**; it is a business deduplication mechanism, not an authenticator.
 
-## 27. Reauthentication ở kiến trúc microservices và async job
+## 27. Reauthentication in microservices and async jobs
 
-Ví dụ:
+Example:
 
 ```text
 Browser -> Account API (reauth challenge)
@@ -1114,118 +1114,118 @@ Browser -> Account API (reauth challenge)
         -> Payout DB / downstream payment provider
 ```
 
-Cần phân biệt:
+Distinguish:
 
-1. **Reauth verification:** Auth Service xác minh assertion; phát bằng chứng gắn intent với issuer/assurance/expiry.
-2. **Command authorization:** Command Service kiểm actor, tenant/action/resource và proof; tạo command có scope đã xác minh.
-3. **Execution authorization:** Worker xác minh workload identity, command provenance, status và policy tại thời điểm execute.
-4. **Business transaction:** Guard version, role/revocation, approval flow; commit/outbox.
-5. **Downstream action:** Payment provider, export hoặc notification được kiểm quyền/service capability riêng.
+1. **Reauth verification:** Auth Service verifies the assertion; issues intent-bound proof with issuer/assurance/expiry.
+2. **Command authorization:** Command Service checks actor, tenant/action/resource, and proof; creates a scoped verified command.
+3. **Execution authorization:** Worker verifies workload identity, command provenance, status, and policy at execution time.
+4. **Business transaction:** Guards version, role/revocation, approval flow; commit/outbox.
+5. **Downstream action:** Payment provider, export, or notification enforced under separate service capabilities/permissions.
 
-Nếu job chạy sau khi proof hết hạn, phải **công bố semantics**: proof có thể là xác nhận cho intent được chấp nhận và niêm phong tại enqueue, còn worker thực hiện command đã được ủy quyền với expiry/authority bound phù hợp; hoặc worker phải yêu cầu fresh reauth tại execution. Không sử dụng mặc định một proof hết hạn như giấy phép vô hạn.
+If a job runs after the proof expires, **state the semantics explicitly**: either the proof served to confirm and seal the command at enqueue while the worker executes an authorized command with bounded expiry/authority, or the worker must require fresh reauth at execution. Never treat an expired proof as an unbounded license by default.
 
-### Chọn semantics cho hành động rủi ro cao
+### Choosing semantics for high-risk actions
 
-Một chính sách thận trọng cho đổi payout:
+A conservative policy for changing payouts:
 
-- Reauth proof phải hợp lệ, single-use khi **chấp nhận và niêm phong command**.
-- Command được xác thực nguồn, bind actor/tenant/resource/intent/nonce, có hạn execution.
-- Worker kiểm **current business authorization**, trạng thái resource, revocation và policy obligations tại lúc commit.
-- Nếu cần fresh human presence ngay khi execution mà job trễ, yêu cầu người dùng tạo lại workflow; không giữ cookie/password trong queue.
-- Không đưa raw WebAuthn assertion, OTP, access token hoặc session cookie vào message broker.
+- Reauth proof must be valid and single-use when **accepting and sealing the command**.
+- Command is source-authenticated, binds actor/tenant/resource/intent/nonce, and has an execution deadline.
+- Worker verifies **current business authorization**, resource state, revocations, and policy obligations at commit time.
+- If fresh human presence is required right at execution and the job was delayed, require the user to restart the workflow; never stash cookies/passwords in the queue.
+- Never place raw WebAuthn assertions, OTPs, access tokens, or session cookies in a message broker.
 
-**Đừng coi workload credential mạnh của worker là quyền nghiệp vụ thay cho actor.** Đây là rủi ro confused deputy.
+**Never treat a worker's broad workload credential as business authority on an actor's behalf.** That creates a confused deputy risk.
 
-## 28. Role, tenant hoặc session thay đổi giữa challenge và commit
+## 28. Role, tenant, or session changes between challenge and commit
 
 Timeline:
 
 ```text
-t0: Bob có billing_admin@org_a
-t1: Bob tạo pending action và verify passkey
-t2: Admin revoke billing_admin của Bob
-t3: Bob gửi final commit với reauth proof hợp lệ
+t0: Bob holds billing_admin@org_a
+t1: Bob creates pending action and verifies passkey
+t2: Admin revokes Bob's billing_admin role
+t3: Bob sends final commit with a valid reauth proof
 ```
 
-Ở `t3`, proof có thể hoàn toàn hợp lệ về authentication nhưng **authorization không còn Permit**. Server phải Deny và không tạo payout mutation. Tương tự:
+At `t3`, the proof may be completely valid regarding authentication, yet **authorization is no longer Permit**. The server must Deny and create no payout mutation. Similarly:
 
-- Payout config chuyển tenant hoặc version thay đổi.
-- Tenant bị suspended.
-- User bị disabled, session revoked hoặc account switched.
+- Payout config moves to another tenant or changes version.
+- Tenant is suspended.
+- User is disabled, session revoked, or account switched.
 - Pending action expired/cancelled.
-- Policy đổi mức assurance yêu cầu.
-- Một reviewer thứ hai thu hồi approval hoặc đối tượng nhận không còn hợp lệ.
-- Explicit deny xuất hiện trước commit.
+- Policy raises the required assurance level.
+- A second reviewer revokes approval or recipient becomes invalid.
+- An explicit deny appears before commit.
 
-**Đây là hai loại thời gian khác nhau:** freshness của authenticator và freshness của permission facts. Không thể thay current authorization bằng một timestamp `verifiedAt` gần đây.
+**These are two distinct clocks:** authenticator freshness and permission-fact freshness. You cannot substitute a recent `verifiedAt` timestamp for current authorization.
 
-## 29. Chống CSRF, XSS và clickjacking
+## 29. Defending against CSRF, XSS, and clickjacking
 
-Reauthentication không thay các bảo vệ web khác:
+Reauthentication does not replace other web protections:
 
-- **CSRF:** Các endpoint tạo intent, verify, commit và thay authenticator phải có cơ chế chống CSRF phù hợp nếu dùng cookie/session. Reauth proof không tự bảo vệ mọi loại CSRF.
-- **XSS:** Script cùng origin có thể đọc/điều khiển dữ liệu trang, tạo form giả hoặc lợi dụng proof trong JavaScript. Dùng output encoding, CSP phù hợp, giảm token trong JS, nghiêm ngặt intent binding và phân tích threat model.
-- **Clickjacking/UI redress:** Người dùng có thể bị dẫn nhấn confirmation ngoài ý muốn. Xem xét `frame-ancestors`/X-Frame-Options, confirmation rõ giao dịch và independent verification khi cần.
-- **Session fixation:** Quản lý session rotation/renewal sau authentication event phù hợp, bind proof với session identity hiện hành, không dùng session ID do client tự chọn.
-- **Cross-origin/Host confusion:** WebAuthn verifier phải kiểm RP/origin theo cấu hình tin cậy; không xây expected origin từ header tùy ý.
-- **Replay:** Challenge và proof đều cần single-use ở ranh giới tương ứng.
+- **CSRF:** Endpoints creating intents, verifying, committing, and modifying authenticators must enforce CSRF protections if using cookies/sessions. Reauth proofs do not automatically prevent all CSRF vectors.
+- **XSS:** Same-origin scripts can read/manipulate page data, forge forms, or abuse proofs in JavaScript. Use output encoding, strong CSP, minimal tokens in JS, strict intent binding, and threat-model analysis.
+- **Clickjacking/UI redress:** Users may be tricked into clicking unintended confirmations. Consider `frame-ancestors`/`X-Frame-Options`, clear transaction confirmation, and independent verification where needed.
+- **Session fixation:** Manage session rotation/renewal appropriately after authentication events, bind proofs to the active session identity, and never accept client-chosen session IDs.
+- **Cross-origin/Host confusion:** WebAuthn verifiers must validate RP/origin against trusted config; never construct expected origin from arbitrary headers.
+- **Replay:** Both challenges and proofs require single-use enforcement at their respective boundaries.
 
-**Không tuyên bố “passkey giúp tránh mọi XSS”.** Passkey giảm rủi ro phishing credential theo origin, nhưng script độc hại có quyền chạy trong origin hợp lệ vẫn có thể thao tác với giao diện và yêu cầu người dùng xác nhận sai ý định.
+**Never claim "passkeys prevent all XSS."** Passkeys mitigate origin-based credential phishing, yet a malicious script running inside a legitimate origin can still manipulate the UI and trick users into confirming unintended actions.
 
-## 30. Trải nghiệm người dùng: có bảo mật mà không gây chấp thuận máy móc
+## 30. User experience: security without approval fatigue
 
-Một quy trình tốt:
+A sound flow:
 
-1. Hiển thị **đúng hành động và hậu quả** trước reauth, ví dụ “Đổi tài khoản nhận thanh toán của org_a”.
-2. Hiển thị chi tiết quan trọng của intent (đã mask hợp lý): ngân hàng, bốn số cuối, tên người thụ hưởng, tenant.
-3. Giải thích vì sao cần xác thực lại: “Thao tác này có thể ảnh hưởng việc nhận thanh toán.”
-4. Chỉ đề xuất authenticator đáp ứng assurance policy; không làm nút fallback yếu trở thành mặc định.
-5. Cho hủy thao tác; huỷ phải vô hiệu hóa pending action/challenge.
-6. Khi lỗi, nêu bước tiếp theo an toàn, không tiết lộ account enumeration hoặc credential details.
-7. Khi thành công, phản hồi trạng thái thật: `pending_review` khác `applied`.
-8. Cho xem lịch sử hành động, kênh thông báo độc lập và cách báo cáo thay đổi đáng ngờ nếu phù hợp.
+1. Display the **exact action and impact** before reauth, e.g., "Change payout bank account for org_a."
+2. Display key intent details (appropriately masked): bank, last four digits, beneficiary name, tenant.
+3. Explain why reauthentication is needed: "This operation affects where payouts are sent."
+4. Present only authenticators satisfying the assurance policy; never make weak fallbacks the default.
+5. Allow cancellation; cancelling must invalidate the pending action/challenge.
+6. On failure, provide safe next steps without leaking account enumeration or credential details.
+7. On success, return the real state: `pending_review` differs from `applied`.
+8. Provide action history, independent notification channels, and ways to report suspicious changes where appropriate.
 
-### Khi accessibility hoặc mất authenticator
+### Accessibility or lost authenticators
 
-Không thiết kế hệ thống khiến người dùng hợp pháp bị khóa vĩnh viễn, nhưng cũng không hạ bảo đảm mà không đánh giá. Recovery có thể cần chứng minh danh tính theo quy trình riêng, thời gian chờ, thông báo, approval của người khác, giới hạn action và giám sát gian lận. Người dùng không được tự chọn “bỏ qua reauthentication” để đổi payout hay tắt MFA.
+Do not design a system that permanently locks out legitimate users, nor silently downgrade assurance without evaluation. Recovery may require dedicated identity proofing, waiting periods, notifications, secondary approvals, action restrictions, and fraud monitoring. Users must never self-select "skip reauthentication" to change payouts or disable MFA.
 
-## 31. Rate limiting và chống brute force / MFA fatigue
+## 31. Rate limiting and defending against brute force / MFA fatigue
 
-Một endpoint xác thực lại cần chính sách chống lạm dụng:
+A reauthentication endpoint needs abuse controls:
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Thử password/OTP lặp | Rate limit theo account/session/device, adaptive delay, monitoring |
-| MFA push spam | Giới hạn challenge, number matching/transaction context, phát hiện fatigue |
-| Tạo hàng nghìn pending action | Per-user/per-tenant quota, TTL và dọn pending |
-| Guess proof/challenge ID | Opaque random IDs, verification, rate limit, không phân biệt lỗi quá chi tiết |
-| Account enumeration | Generic errors, telemetry nội bộ, limit |
-| Replay assertion cũ | Challenge unique + consume atomically |
-| Credential stuffing | Password controls, detection, MFA mạnh, risk checks |
-| DoS lockout có chủ ý | Chính sách lockout cân bằng; recovery có kiểm soát, không khóa vĩnh viễn chỉ vì attacker spam |
+| Repeated password/OTP guesses | Rate limits per account/session/device, adaptive delays, monitoring |
+| MFA push spam | Challenge limits, number matching/transaction context, fatigue detection |
+| Creating thousands of pending actions | Per-user/per-tenant quotas, TTLs, and pending cleanup |
+| Guessing proof/challenge IDs | Opaque random IDs, verification, rate limits, non-verbose errors |
+| Account enumeration | Generic errors, internal telemetry, limits |
+| Replaying old assertions | Unique challenges + atomic consumption |
+| Credential stuffing | Password controls, detection, strong MFA, risk checks |
+| Intentional DoS lockouts | Balanced lockout policies; controlled recovery, never permanent lockout from attacker spam |
 
-**Đừng log password, OTP, raw WebAuthn authenticator data, session cookie hoặc proof secrets.** Log nên giữ request/correlation ID, principal ID (nếu được phép), action/tenant/resource reference tối thiểu, method class, decision và outcome.
+**Never log passwords, OTPs, raw WebAuthn authenticator data, session cookies, or proof secrets.** Logs should retain request/correlation ID, principal ID (when permitted), minimal action/tenant/resource references, method class, decision, and outcome.
 
-## 32. Chính sách đổi và thu hồi phương thức xác thực
+## 32. Policy for changing and revoking authentication methods
 
-Các thao tác `authenticator:enroll`, `authenticator:remove`, `recovery-code:regenerate` hoặc `mfa:disable` có thể đặc biệt nhạy cảm vì trực tiếp ảnh hưởng bảo vệ các high-risk actions khác.
+Operations like `authenticator:enroll`, `authenticator:remove`, `recovery-code:regenerate`, or `mfa:disable` are especially sensitive because they directly impact protections over other high-risk actions.
 
-Chính sách gợi ý:
+Suggested policies:
 
-- Không cho một session chỉ xác thực ở mức thấp xóa authenticator mạnh cuối cùng mà không có quy trình bảo đảm.
-- Khi thêm authenticator mới, chứng minh actor hiện tại đủ assurance, phát hiện account takeover và thông báo qua kênh an toàn.
-- Khi mất hết authenticator, xử lý recovery dưới quy trình riêng có giới hạn quyền/thời gian thay vì “dùng email OTP là xong”.
-- Không để support operator đặt `reauthenticated=true` trong DB để bypass, trừ khi có workflow break-glass đã kiểm soát rõ.
-- Khóa/revoke pending action và proof khi account disable, session invalidate, credential revoke hoặc risk signal nghiêm trọng theo policy.
-- Thông báo thay đổi security-critical bằng dữ liệu tối thiểu; audit cả actor và workload xử lý.
+- Do not let a low-assurance session delete the last strong authenticator without a secure workflow.
+- When adding a new authenticator, verify the current actor holds sufficient assurance, check for takeover signals, and notify via secure channels.
+- When all authenticators are lost, process recovery under a separate workflow with restricted privileges/time rather than "email OTP is enough."
+- Never allow support operators to set `reauthenticated=true` in the DB to bypass checks unless through a strictly governed break-glass workflow.
+- Lock/revoke pending actions and proofs upon account disablement, session invalidation, credential revocation, or severe risk signals per policy.
+- Notify on security-critical changes with minimal data; audit both actor and executing workload.
 
-### Một vòng lặp logic cần tránh
+### A logic loop to avoid
 
-Nếu “tắt MFA” yêu cầu MFA mạnh nhưng người dùng đã mất thiết bị, cần **đường recovery riêng**. Tuy nhiên recovery không tự được coi là cùng mức assurance; có thể áp hạn chế action trong khoảng thời gian sau recovery hoặc yêu cầu secondary approval cho thao tác giá trị cao.
+If "disabling MFA" requires strong MFA yet the user lost their device, provide a **separate recovery path**. However, recovery must not automatically inherit the same assurance level; apply post-recovery action restrictions or require secondary approval for high-value operations.
 
-## 33. Audit tách xác thực lại, authorization và kết quả giao dịch
+## 33. Auditing reauthentication, authorization, and transaction outcomes separately
 
-Ba event khác nhau:
+Three distinct events:
 
 ```json
 {
@@ -1269,43 +1269,43 @@ Ba event khác nhau:
 }
 ```
 
-**Reauth verified ≠ authorization Permit ≠ business COMMITTED.** Một người có thể xác thực lại thành công nhưng thiếu role; PDP có thể Permit nhưng DB rollback; command có thể chỉ tạo yêu cầu review chứ chưa đổi payout thật.
+**Reauth verified ≠ authorization Permit ≠ business COMMITTED.** A user may pass reauthentication yet lack the role; the PDP may Permit yet the DB rolls back; the command may only create a review request rather than switching the live payout.
 
-Không ghi đầy đủ số tài khoản, OTP, password, raw assertion, proof token hoặc secret vào audit chung. Hạn chế truy cập log theo tenant/role, bảo vệ tính toàn vẹn và retention; audit high-risk action không nên bị chính actor vừa thực hiện quyền xóa tùy ý.
+Never log full account numbers, OTPs, passwords, raw assertions, proof tokens, or secrets into general audit logs. Restrict log access by tenant/role, protect integrity and retention; high-risk action audits must not be arbitrarily deletable by the actor who performed the operation.
 
-## 34. Error semantics và không làm lộ thông tin
+## 34. Error semantics and preventing information disclosure
 
-| Trường hợp | Response/flow minh họa | Điều bắt buộc |
+| Case | Illustrative response/flow | Mandatory rule |
 | --- | --- | --- |
-| Chưa đăng nhập/session hết hạn | `401` hoặc redirect login an toàn | Không tạo/commit action |
-| Không có permission trên tenant/resource | `403` hoặc `404` che tồn tại | Không tiết lộ dữ liệu private |
-| Đủ role nhưng cần xác thực lại | `409 REAUTH_REQUIRED` hoặc flow challenge riêng | Chưa mutate |
-| Challenge sai/hết hạn/đã dùng | `400/403 REAUTH_FAILED` | Không phát proof |
-| Assurance thấp hơn mức yêu cầu | `403 STEP_UP_INSUFFICIENT` | Không downgrade |
-| Proof đúng nhưng intent khác | `409/403 REAUTH_INTENT_MISMATCH` | Không mutate |
-| Proof đã consumed | `409 REAUTH_ALREADY_USED` (hoặc generic) | Không thực thi lần hai |
-| Role bị thu hồi sau proof | `403/404` | Không mutate |
-| Resource/version đổi | `409/412` | Không sử dụng confirmation cũ |
+| Not logged in/session expired | `401` or safe login redirect | Do not create/commit action |
+| Lacks permission on tenant/resource | `403` or `404` hiding existence | Do not disclose private data |
+| Has role but needs reauth | `409 REAUTH_REQUIRED` or dedicated challenge flow | No mutation yet |
+| Challenge wrong/expired/used | `400/403 REAUTH_FAILED` | Do not issue proof |
+| Assurance lower than required | `403 STEP_UP_INSUFFICIENT` | Do not downgrade |
+| Valid proof but different intent | `409/403 REAUTH_INTENT_MISMATCH` | No mutation |
+| Proof already consumed | `409 REAUTH_ALREADY_USED` (or generic) | Do not execute twice |
+| Role revoked after proof | `403/404` | No mutation |
+| Resource/version changed | `409/412` | Do not use stale confirmation |
 | Auth/PDP/PIP/verification source unavailable | `503` | Fail closed |
-| Transaction thành công nhưng cần dual approval | `202`/response pending review | Không báo đã áp payout |
+| Transaction succeeded but needs dual approval | `202`/pending review response | Do not report payout applied |
 
-Mã status là **ví dụ contract**, không phải chuẩn bắt buộc cho mọi API. Với resource cần ẩn tồn tại, tránh trả lỗi tiết lộ tenant, owner, registered authenticator, proof reference hoặc người nhận. Internal audit có thể giữ mã lỗi cụ thể, response public nên ngắn gọn.
+Status codes are **contract examples**, not mandatory standards for every API. For resources whose existence should stay hidden, avoid errors leaking tenant, owner, registered authenticators, proof references, or recipients. Internal audits may keep specific error codes while public responses remain terse.
 
-## 35. Cần kiểm thử ba boundary, không chỉ form xác thực lại
+## 35. Test all three boundaries, not just the reauth modal
 
-Một test “user thấy modal và nhập OTP đúng” **không đủ**. Cần kiểm:
+A test verifying "user sees modal and enters valid OTP" is **insufficient**. Verify:
 
-1. **Initiation/preflight:** Chỉ principal có khả năng thực hiện action trong scope thật mới được tạo pending action. Không tiết lộ private resource hoặc vượt tenant.
-2. **Authenticator verification:** Challenge đúng principal/session/pending intent/origin/RP, assurance phù hợp, hạn, single-use và attempt limits.
-3. **Final commit:** Proof bind actor/session/action/tenant/resource/intent, permission/SoD/state còn đúng, commit guard và single-use proof có tính nguyên tử.
-4. **Side effects:** Khi Deny/expired/replay, DB, outbox, queue, payout configuration và notification không được thay đổi ngoài audit/attempt tracking hợp lệ.
-5. **Cross-surface:** Web form, mobile API, CLI, internal RPC, worker và legacy endpoint phải bảo vệ cùng action.
+1. **Initiation/preflight:** Only principals eligible to perform the action in the real scope may create pending actions. Never leak private resources or cross tenants.
+2. **Authenticator verification:** Challenge matches principal/session/pending intent/origin/RP, proper assurance, expiry, single-use, and attempt limits.
+3. **Final commit:** Proof binds actor/session/action/tenant/resource/intent, permissions/SoD/state still hold, and commit guards plus single-use proof consumption are atomic.
+4. **Side effects:** On Deny/expired/replay, DB, outbox, queue, payout configuration, and notifications must remain unchanged apart from legitimate audit/attempt tracking.
+5. **Cross-surface:** Web forms, mobile APIs, CLIs, internal RPCs, workers, and legacy endpoints must protect the same action.
 
-### Seed fixture độc lập
+### Independent seed fixture
 
 ```text
 Tenant org_a:
-  Bob = billing_admin, session s_bob, WebAuthn credential hợp lệ
+  Bob = billing_admin, session s_bob, valid WebAuthn credential
   Alice = viewer, session s_alice
   payout_org_a = active, version 42, bank account X
 
@@ -1314,17 +1314,17 @@ Tenant org_b:
   payout_org_b = active, version 7, bank account Z
 
 Policy:
-  billing:change-payout-account => billing_admin tại tenant thật
+  billing:change-payout-account => billing_admin in real tenant
   assurance => phishing-resistant-uv
   proof => single use, bound to intent, short TTL
   final state => pending review (dual approval workflow)
 ```
 
-**Positive control:** Bob hoàn tất reauth hợp lệ cho payout A, final request tạo đúng **một** yêu cầu pending review. **Negative controls:** Alice viewer, Lan admin tenant B, proof sai intent, role revoke, expired, replay không tạo yêu cầu hợp lệ.
+**Positive control:** Bob completes valid reauth for payout A, and the final request creates exactly **one** pending-review request. **Negative controls:** Alice viewer, Lan admin of tenant B, proof for wrong intent, revoked role, expired proof, and replay create zero valid requests.
 
-## 36. Integration tests: proof đúng, người đúng, giao dịch đúng
+## 36. Integration tests: right proof, right person, right transaction
 
-Đây là **giả mã kiểm thử**. Các helper `api`, `fixture`, `testDb`, `testOutbox` và `simulatedAuthenticator` được giả định là công cụ của dự án, không phải thư viện có sẵn.
+This is **test pseudocode**. Helpers `api`, `fixture`, `testDb`, `testOutbox`, and `simulatedAuthenticator` are assumed project test utilities, not built-in libraries.
 
 ```ts
 test("authorized Bob reauthenticates and submits exactly one intent",
@@ -1342,8 +1342,8 @@ test("authorized Bob reauthenticates and submits exactly one intent",
     });
     expect(intent.status).toBe(201);
 
-    // Test authenticator được kiểm soát, đã đăng ký với user_bob
-    // và ký challenge gắn đúng origin/RP/pending action.
+    // Controlled test authenticator registered to user_bob
+    // signing challenge bound to exact origin/RP/pending action.
     const proof = await simulatedAuthenticator.completeWebAuthn({
       actor: "user_bob",
       session: "s_bob",
@@ -1370,9 +1370,9 @@ test("authorized Bob reauthenticates and submits exactly one intent",
 );
 ```
 
-Không nên dùng một `fixture.forceReauthenticated=true` để giả lập assertion trong **mọi** test: nó có thể che lỗi challenge/verifier. Với nhóm negative WebAuthn, test phải cố tình tạo assertion sai RP/challenge/UV bằng authenticator test phù hợp.
+Never use a `fixture.forceReauthenticated=true` shortcut to mock assertions in **every** test: it can mask challenge/verifier bugs. For negative WebAuthn cases, tests must intentionally produce assertions with wrong RP/challenge/UV using an appropriate test authenticator.
 
-### Test thay intent nhưng giữ proof
+### Test changing intent while keeping proof
 
 ```ts
 test("proof for bank X cannot authorize bank Y", async () => {
@@ -1391,7 +1391,7 @@ test("proof for bank X cannot authorize bank Y", async () => {
     tenantId: "org_a",
     pendingActionId: x.pendingActionId,
     proofId: x.proofId,
-    // Test harness cố gắng đổi dữ liệu ở final request.
+    // Test harness attempts to alter data in final request.
     overrideChange: { accountNumber: "99999999999" }
   });
   expect([400, 403, 409]).toContain(response.status);
@@ -1402,9 +1402,9 @@ test("proof for bank X cannot authorize bank Y", async () => {
 });
 ```
 
-Trong API contract chuẩn của bài, final request **không nhận `overrideChange`**, vì canonical intent đã được lưu ở server. Test này cố tình gửi **field không được phép**; parser phải reject. Đồng thời cần một test nội bộ chứng minh command service so khớp digest với dữ liệu được ghi, không chỉ bỏ qua body ở HTTP.
+In this lesson's standard API contract, the final request **does not accept `overrideChange`**, because the canonical intent is already stored on the server. This test intentionally sends a **disallowed field**; the parser must reject it. Also write an internal test proving the command service checks the digest against the persisted data rather than merely ignoring HTTP body fields.
 
-### Test đổi session
+### Test switching sessions
 
 ```ts
 test("proof cannot be used from another session of same user", async () => {
@@ -1427,9 +1427,9 @@ test("proof cannot be used from another session of same user", async () => {
 });
 ```
 
-**Hai session thuộc cùng principal vẫn khác nhau về trust binding.** Nếu sản phẩm chủ động thiết kế proof vượt session, cần threat model, capability và cơ chế xác thực rõ; đó không phải mặc định cho high-risk action.
+**Two sessions of the same principal still differ in trust binding.** If a product deliberately designs cross-session proofs, it needs dedicated capability scopes, audiences, and threat modeling; that is not the default for high-risk actions.
 
-## 37. Integration tests: replay, race và revocation
+## 37. Integration tests: replay, race, and revocation
 
 ```ts
 test("a proof is consumed once even with two concurrent commits",
@@ -1484,17 +1484,17 @@ test("revoke billing_admin after reauth blocks final commit", async () => {
 });
 ```
 
-Để hai test trên có ý nghĩa, fixture phải:
+For these two tests to be meaningful, the fixture must:
 
-- Đảm bảo proof tồn tại và còn hạn trước khi thử cạnh tranh.
-- Dùng hai request **thực sự đồng thời** chứ không tự tuần tự hóa ở test harness.
-- Kiểm database, outbox/side effect, không chỉ số HTTP 200.
-- Xác minh revoke đã **commit ở authority** và contract consistency yêu cầu ngăn action sau revoke.
-- Dùng fixture sạch/transaction isolation cho từng test; test trước không được làm payout đổi version rồi khiến test sau pass chỉ vì `409` sai state.
+- Ensure the proof exists and is unexpired before testing concurrency.
+- Dispatch two **genuinely concurrent** requests rather than serializing them in the test harness.
+- Inspect the database and outbox/side effects, not just count HTTP 200s.
+- Verify the revocation **committed at the authority** and the consistency contract mandates blocking actions post-revocation.
+- Use clean fixtures/transaction isolation per test; an earlier test must not bump payout versions and cause a later test to pass trivially due to a wrong-state `409`.
 
-### Kiểm tra đúng lý do Deny
+### Verify the exact Deny reason
 
-Public API có thể trả lỗi chung, nhưng audit/test channel có quyền có thể so:
+Public APIs may return generic errors, while privileged audit/test channels can assert:
 
 ```ts
 const decision = await fixture.auditDecisionFor(response.requestId);
@@ -1503,205 +1503,205 @@ expect(decision.reason).toBe("ROLE_REVOKED");
 expect(decision.enforcementOutcome).toBe("NOT_EXECUTED");
 ```
 
-Không lộ user role, tenant owner hoặc credential enrollment detail qua public error để phục vụ test.
+Never expose user roles, tenant owners, or credential enrollment details via public errors for test convenience.
 
-## 38. Ma trận kiểm thử Reauthentication
+## 38. Reauthentication test matrix
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Bob đúng role, đúng tenant, WebAuthn UV và intent X | Positive: tạo một pending-review request |
-| 2 | Alice viewer xác thực lại thành công | Deny business action; không mutation |
-| 3 | Lan billing admin@org_b đổi payout org_a | Cross-tenant Deny |
-| 4 | Anonymous gọi API intent | 401, không pending action |
-| 5 | Session Bob revoked trước tạo intent | Không tạo intent |
-| 6 | Session Bob revoked sau verify trước commit | Không commit |
-| 7 | Bob dùng proof session s1 trên s2 | Reject |
-| 8 | Bob dùng proof trên tài khoản Alice | Reject |
-| 9 | Proof org_a dùng với org_b | Reject |
-| 10 | Proof action payout dùng cho grant-admin | Reject |
-| 11 | Proof payout resource A dùng cho payout resource B | Reject |
-| 12 | Proof cho tài khoản ngân hàng X dùng với Y | Reject |
-| 13 | Proof cho version 42 sau resource thành 43 | Conflict/reauth flow mới |
-| 14 | Proof đã hết hạn | Reject, không mutation |
-| 15 | Challenge hết hạn trước verify | Không phát proof |
-| 16 | Challenge đã verify gửi lại assertion | Replay bị chặn |
-| 17 | Hai commit đồng thời cùng proof | Chỉ một business attempt thành công |
-| 18 | Proof đã consumed, key mới | Reject, không mutation mới |
-| 19 | Cùng idempotency key sau commit, cùng intent | Trả outcome cũ, không execute lại |
-| 20 | Idempotency key cũ dùng cho intent khác | Reject conflict |
-| 21 | Client gửi `reauthenticated:true` | Không tạo quyền |
-| 22 | Client gửi `isAdmin:true` hoặc `role:billing_admin` | Không nâng quyền |
-| 23 | Client sửa `tenantId`/`actorId` trong JSON | Server dùng nguồn tin cậy |
-| 24 | Client dùng email OTP khi policy yêu cầu WebAuthn UV | Không downgrade |
-| 25 | WebAuthn assertion không có UV | Reject |
-| 26 | WebAuthn challenge khác pending action | Reject |
-| 27 | WebAuthn RP ID hash sai | Reject |
-| 28 | WebAuthn origin không nằm trong allowlist | Reject |
-| 29 | Credential ID không thuộc principal | Reject |
-| 30 | Assertion chữ ký sai | Reject |
-| 31 | Authenticator bị revoked/disabled | Reject |
-| 32 | WebAuthn response đã được dùng | Single-use chống replay |
-| 33 | Passkey sign counter 0 | Không tự coi là clone; theo policy credential |
-| 34 | Password đúng nhưng proof không bind intent | Test phát hiện replay/scope flaw |
-| 35 | TOTP sai/hết hạn/đã dùng | Reject theo verifier policy |
-| 36 | OTP spam qua nhiều phiên | Rate-limit + telemetry/abuse defense |
-| 37 | Push fatigue/approval không có transaction context | Không coi là intent confirmation mạnh |
-| 38 | Missing CSRF token trên cookie-based flow | Reject theo CSRF contract |
-| 39 | Modal frontend ẩn nhưng API commit vẫn gọi trực tiếp | Server chặn thiếu proof |
-| 40 | Client dùng HTTP API cũ không có reauth PEP | Regression test FAIL |
-| 41 | GraphQL/RPC gọi cùng action nhưng bỏ proof | Không bypass |
-| 42 | Worker credential có đặc quyền rộng, không actor binding | Confused deputy bị chặn |
-| 43 | Command queue thực thi sau role revoke | Reauthorize theo current-time policy |
-| 44 | Command queue tồn tại sau proof expiry | Theo sealed-command/expiry contract, không tin vô hạn |
-| 45 | Role Bob bị revoke giữa verify và commit | Không commit trái quyền |
-| 46 | Tenant bị suspended giữa verify và commit | Không commit |
-| 47 | Explicit deny được tạo sau verify | Không commit |
-| 48 | Payout config đổi owner/tenant/version | Guard fail |
-| 49 | PDP/PIP không sẵn sàng | Indeterminate/fail closed |
-| 50 | WebAuthn verifier outage | Không phát proof giả |
-| 51 | Proof storage không sẵn sàng | Không commit bằng cờ client |
-| 52 | Proof audit ghi success nhưng transaction rollback | Không ghi business COMMITTED |
-| 53 | DB rollback sau claim proof cùng transaction | Không side effect; retry semantics rõ |
-| 54 | Notification được gửi trước payout transaction | Test FAIL nếu báo sai outcome |
-| 55 | Account recovery dùng method yếu để tắt MFA | Áp recovery policy, không tự bypass |
-| 56 | Người dùng thêm authenticator mới | Authz/reauth/security notification phù hợp |
-| 57 | Người dùng xóa authenticator cuối | Anti-lockout + bảo đảm đủ mạnh |
-| 58 | Support operator đặt reauth flag để bypass | Deny hoặc controlled break-glass |
-| 59 | UI hiển thị X, server intent digest lại là Y | Không chấp nhận giao dịch lệch |
-| 60 | Canonical Unicode/whitespace cho beneficiary | Digest nhất quán theo schema |
-| 61 | Unknown field trong change payload | Reject/allowlist, không mass assignment |
-| 62 | Pending action bị hủy khi proof còn hạn | Không commit |
-| 63 | Rate limit tạo quá nhiều pending actions | Không DoS/không tạo vô hạn |
-| 64 | User chuyển tenant sau xác thực lại | Proof không chuyển quyền |
-| 65 | User đổi session sau step-up | Rebind/restart theo policy, không dùng proof cũ |
-| 66 | Client thử đọc proof của principal khác | Không tiết lộ proof/credential |
-| 67 | High-risk payout chứa tài khoản private trong audit | Không log full bank account/secret |
-| 68 | Dual approval chưa hoàn tất nhưng API trả “applied” | Test FAIL, chỉ trả pending-review |
-| 69 | Second approver là chính actor đầu | SoD/dual-control Deny |
-| 70 | Negative request trả 403 nhưng DB/outbox đổi | Test FAIL: side effect |
-| 71 | Expired proof nhưng cached Permit vẫn còn | Không dùng cache thay proof |
-| 72 | Evidence 2 phút tuổi cho requirement 1 phút | Reject theo freshness policy |
+| 1 | Bob right role, right tenant, WebAuthn UV, and intent X | Positive: creates one pending-review request |
+| 2 | Alice viewer reauthenticates successfully | Deny business action; no mutation |
+| 3 | Lan `billing_admin@org_b` changes `org_a` payout | Cross-tenant Deny |
+| 4 | Anonymous calls intent API | 401, no pending action |
+| 5 | Bob's session revoked before intent creation | No intent created |
+| 6 | Bob's session revoked after verify before commit | No commit |
+| 7 | Bob uses session s1's proof on s2 | Reject |
+| 8 | Bob uses proof on Alice's account | Reject |
+| 9 | Proof for `org_a` used with `org_b` | Reject |
+| 10 | Proof for payout action used for grant-admin | Reject |
+| 11 | Proof for payout resource A used for payout resource B | Reject |
+| 12 | Proof for bank account X used with Y | Reject |
+| 13 | Proof for version 42 after resource reaches 43 | Conflict/new reauth flow |
+| 14 | Proof expired | Reject, no mutation |
+| 15 | Challenge expired before verify | No proof issued |
+| 16 | Verified challenge assertion re-submitted | Replay blocked |
+| 17 | Two concurrent commits with same proof | Only one business attempt succeeds |
+| 18 | Proof already consumed, new key | Reject, no new mutation |
+| 19 | Same idempotency key after commit, same intent | Return prior outcome, do not re-execute |
+| 20 | Old idempotency key used for different intent | Reject conflict |
+| 21 | Client sends `reauthenticated:true` | Grants no permission |
+| 22 | Client sends `isAdmin:true` or `role:billing_admin` | Grants no privileges |
+| 23 | Client alters `tenantId`/`actorId` in JSON | Server uses trusted source |
+| 24 | Client uses email OTP when policy requires WebAuthn UV | No downgrade |
+| 25 | WebAuthn assertion lacks UV | Reject |
+| 26 | WebAuthn challenge differs from pending action | Reject |
+| 27 | WebAuthn RP ID hash wrong | Reject |
+| 28 | WebAuthn origin not in allowlist | Reject |
+| 29 | Credential ID does not belong to principal | Reject |
+| 30 | Invalid assertion signature | Reject |
+| 31 | Authenticator revoked/disabled | Reject |
+| 32 | WebAuthn response already used | Single-use anti-replay |
+| 33 | Passkey sign counter 0 | Not auto-treated as cloned; per credential policy |
+| 34 | Valid password but proof not bound to intent | Test catches replay/scope flaw |
+| 35 | TOTP wrong/expired/used | Reject per verifier policy |
+| 36 | OTP spam across sessions | Rate-limit + telemetry/abuse defense |
+| 37 | Push fatigue/approval lacking transaction context | Not treated as strong intent confirmation |
+| 38 | Missing CSRF token on cookie-based flow | Reject per CSRF contract |
+| 39 | Frontend modal hidden yet commit API called directly | Server blocks missing proof |
+| 40 | Client uses legacy HTTP API lacking reauth PEP | Regression test FAILS |
+| 41 | GraphQL/RPC calls same action omitting proof | No bypass |
+| 42 | Worker credential has broad privileges, no actor binding | Confused deputy blocked |
+| 43 | Queued command executes after role revocation | Reauthorize under current-time policy |
+| 44 | Queued command survives past proof expiry | Follows sealed-command/expiry contract, never trusted indefinitely |
+| 45 | Bob's role revoked between verify and commit | No unauthorized commit |
+| 46 | Tenant suspended between verify and commit | No commit |
+| 47 | Explicit deny added after verify | No commit |
+| 48 | Payout config changes owner/tenant/version | Guard fails |
+| 49 | PDP/PIP unavailable | Indeterminate/fail closed |
+| 50 | WebAuthn verifier outage | No fake proofs issued |
+| 51 | Proof storage unavailable | No commit via client flag |
+| 52 | Proof audit logs success yet transaction rolls back | Do not log business `COMMITTED` |
+| 53 | DB rolls back after proof claim in same transaction | No side effects; clear retry semantics |
+| 54 | Notification sent before payout transaction | Test FAILS if reporting wrong outcome |
+| 55 | Account recovery uses weak method to disable MFA | Enforce recovery policy, no auto-bypass |
+| 56 | User enrolls new authenticator | Appropriate authz/reauth/security notification |
+| 57 | User removes last authenticator | Anti-lockout + sufficient assurance |
+| 58 | Support operator sets reauth flag to bypass | Deny or controlled break-glass |
+| 59 | UI shows X, server intent digest is Y | Reject mismatched transaction |
+| 60 | Canonical Unicode/whitespace for beneficiary | Consistent digest per schema |
+| 61 | Unknown field in change payload | Reject/allowlist, no mass assignment |
+| 62 | Pending action cancelled while proof still valid | No commit |
+| 63 | Rate limit creating excessive pending actions | No DoS/unbounded creation |
+| 64 | User switches tenant after reauthentication | Proof does not transfer permissions |
+| 65 | User switches session after step-up | Rebind/restart per policy, reject old proof |
+| 66 | Client tries reading another principal's proof | Do not disclose proof/credential |
+| 67 | High-risk payout contains private account in audit | Do not log full bank account/secrets |
+| 68 | Dual approval incomplete yet API returns "applied" | Test FAILS, must return pending-review only |
+| 69 | Second approver is the first actor | SoD/dual-control Deny |
+| 70 | Negative request returns 403 yet DB/outbox changes | Test FAILS: side effect |
+| 71 | Expired proof while cached Permit still active | Never substitute cache for proof |
+| 72 | 2-minute-old evidence for 1-minute requirement | Reject per freshness policy |
 
-### Đo gì khi request bị từ chối?
+### What to assert when a request is rejected?
 
-Đừng chỉ assert `response.status !== 200`. Trước và sau negative attempt phải xác minh:
+Do not assert only `response.status !== 200`. Before and after a negative attempt, verify:
 
-- Payout config, version, beneficiary/bank info không thay đổi.
-- Không tạo pending-review record hợp lệ ngoài ý muốn.
-- Không tạo domain event `PayoutChanged`/`PayoutChangeApproved` sai.
-- Không enqueue transfer/payment/export job.
-- Không gửi email/webhook với thông tin payout mới như thể đã áp dụng.
-- Proof/challenge state phản ánh đúng failure, retry hoặc consumed semantics.
-- Audit chỉ có request/reauth/denial phù hợp; business outcome không ghi `COMMITTED`.
-- Không lộ secret, OTP, authenticator raw data hoặc tài khoản ngân hàng đầy đủ trong response/log.
+- Payout config, version, and beneficiary/bank info are unchanged.
+- No unintended valid pending-review record is created.
+- No false `PayoutChanged`/`PayoutChangeApproved` domain events are emitted.
+- No transfer/payment/export job is enqueued.
+- No email/webhook is sent with new payout info as if applied.
+- Proof/challenge state accurately reflects failure, retry, or consumed semantics.
+- Audit contains only appropriate request/reauth/denial events; business outcome does not record `COMMITTED`.
+- No secrets, OTPs, raw authenticator data, or full bank account numbers leak in responses/logs.
 
-## 39. Bài tập tình huống và lời giải
+## 39. Case study exercises and solutions
 
-### Tình huống A — MFA khi đăng nhập từ sáng
+### Scenario A — MFA from morning login
 
-Bob đăng nhập bằng password + TOTP lúc 08:00. Lúc 16:00, Bob muốn đổi tài khoản nhận thanh toán. Server chỉ kiểm `session.mfa=true` rồi cho phép.
+Bob signed in with password + TOTP at 08:00. At 16:00, Bob wants to change the payout account. The server checks only `session.mfa=true` and allows it.
 
-**Đáp án:** Không đủ nếu action yêu cầu **fresh reauthentication**. Cần kiểm thời điểm và mức assurance mới, action/intent binding và authorization hiện hành. `mfa=true` từ sáng không phải proof mới vô hạn.
+**Answer:** Insufficient if the action requires **fresh reauthentication**. You must verify fresh timestamp and assurance level, action/intent binding, and current authorization. `mfa=true` from the morning is not an indefinitely valid fresh proof.
 
-### Tình huống B — OTP của tenant khác
+### Scenario B — OTP from another tenant
 
-Lan hoàn thành xác thực lại bằng WebAuthn cho session của mình trong `org_b`. Lan dùng cùng proof để chuyển quyền quản trị tài liệu của `org_a`.
+Lan completes WebAuthn reauthentication for her session in `org_b`. Lan uses that same proof to transfer document administration rights in `org_a`.
 
-**Đáp án:** Proof phải bind principal/session/tenant/action/resource và intent. Dù WebAuthn hợp lệ, Lan còn thiếu authorization tenant A; PEP phải Deny.
+**Answer:** Proofs must bind principal/session/tenant/action/resource and intent. Even with valid WebAuthn, Lan lacks tenant A authorization; the PEP must Deny.
 
-### Tình huống C — Đổi tài khoản sau xác thực lại
+### Scenario C — Changing account after reauthentication
 
-Bob xác nhận bank account X; một tab khác gửi final commit thay thành Y với cùng proof.
+Bob confirms bank account X; another tab sends the final commit changing it to Y with the same proof.
 
-**Đáp án:** Pending action và proof cần gắn digest của **canonical intent X**. Server không nhận field mới trong final body hoặc so hash/phiên bản trước commit; thay đổi sang Y phải tạo workflow mới. Reauth identity đơn thuần không đủ.
+**Answer:** The pending action and proof must bind the digest of **canonical intent X**. The server rejects new fields in the final body or checks the hash/version before commit; changing to Y must initiate a new workflow. Identity-only reauth is insufficient.
 
-### Tình huống D — WebAuthn assertion có user presence nhưng không UV
+### Scenario D — WebAuthn assertion with user presence but no UV
 
-Một authenticator trả assertion chữ ký hợp lệ, có user presence nhưng không có cờ `UV`. Policy payout yêu cầu phishing-resistant method với user verification.
+An authenticator returns an assertion with a valid signature and user presence, but lacks the `UV` flag. Payout policy requires a phishing-resistant method with user verification.
 
-**Đáp án:** Chữ ký hợp lệ chưa đủ. Server verifier phải kiểm đúng flag/user verification và assurance policy; không nhận một giá trị `userVerification:"required"` do client tự khai làm bằng chứng UV.
+**Answer:** A valid signature is not enough. The server verifier must check the actual user verification flag and assurance policy; never accept a client-asserted `userVerification:"required"` as proof of UV.
 
-### Tình huống E — Proof sử dụng hai lần
+### Scenario E — Proof used twice
 
-Hai request đồng thời dùng cùng `reauthProofId`; cả hai đọc `consumed=false` rồi thực thi thay payout.
+Two concurrent requests use the same `reauthProofId`; both read `consumed=false` and execute the payout change.
 
-**Đáp án:** Check-then-act không nguyên tử gây replay. Cần atomic claim/row lock/unique guard gắn với business transaction hoặc cơ chế single-use phân tán phù hợp; một proof chỉ được cấp quyền cho một attempt hợp lệ theo contract.
+**Answer:** Non-atomic check-then-act causes replay. Use an atomic claim/row lock/unique guard coupled with the business transaction or an appropriate distributed single-use mechanism; one proof may authorize at most one valid attempt per contract.
 
-### Tình huống F — Role bị thu hồi
+### Scenario F — Role revoked
 
-Bob xác thực lại thành công lúc 10:00. Lúc 10:01 role billing admin bị thu hồi. Lúc 10:02 Bob gửi final request.
+Bob successfully reauthenticates at 10:00. At 10:01 the billing admin role is revoked. At 10:02 Bob submits the final request.
 
-**Đáp án:** Proof vẫn có thể đúng về identity nhưng **business authorization đã thay đổi**. PEP/PDP kiểm role tại tenant/resource và guard trước commit, Deny nếu không còn quyền. Không dùng `proof.verifiedAt` thay check membership.
+**Answer:** The proof may still be valid for identity, yet **business authorization has changed**. PEP/PDP checks roles on tenant/resource and guards before commit, Denying if permission is gone. Never substitute `proof.verifiedAt` for membership checks.
 
-### Tình huống G — Mất security key
+### Scenario G — Lost security key
 
-Một admin không còn security key. Ứng dụng cho nhập email OTP để tắt MFA rồi ngay lập tức chuyển payout không cần kiểm khác.
+An admin no longer has a security key. The app allows entering an email OTP to disable MFA and immediately change payout without further checks.
 
-**Đáp án:** Đây là downgrade/recovery bypass. Cần recovery workflow riêng với assurance, alert, rate limits, cooling period hoặc independent approval tương ứng threat model. Không mặc định email OTP tương đương security key cho high-risk action.
+**Answer:** This is a downgrade/recovery bypass. You need a dedicated recovery workflow with assurance, alerts, rate limits, cooling periods, or independent approval matching your threat model. Never treat email OTP as equivalent to a security key for high-risk actions.
 
-### Tình huống H — Worker chậm xử lý
+### Scenario H — Slow worker processing
 
-Bob hoàn tất reauth và enqueue command đổi payout. Worker xử lý sau 45 phút với proof đã hết hạn.
+Bob completes reauth and enqueues a change-payout command. A worker processes it 45 minutes later with an expired proof.
 
-**Đáp án:** Cần công bố semantics: proof đã **single-use để niêm phong intent và command** khi enqueue hay cần reauth còn mới tới lúc execute. Với policy bài, worker vẫn phải kiểm provenance, current authorization và state; không coi proof cũ là quyền thực thi không giới hạn.
+**Answer:** State the semantics explicitly: whether the proof served as **single-use to seal the intent and command** at enqueue or whether fresh reauth is required until execution. Under this lesson's policy, the worker must still check provenance, current authorization, and state; never treat an old proof as unbounded execution authority.
 
-### Tình huống I — CSRF hợp lệ nhưng thiếu role
+### Scenario I — Valid CSRF yet missing role
 
-Alice là viewer có session, CSRF token và xác thực lại hợp lệ. Alice gọi endpoint grant-admin.
+Alice is a viewer with a valid session, CSRF token, and reauthentication. Alice calls the `grant-admin` endpoint.
 
-**Đáp án:** CSRF, authentication và reauthentication không tạo permission. `member:grant-admin` cần RBAC/ABAC/tenant scope riêng, có thể thêm approval/SoD. PEP Deny và không có role grant side effect.
+**Answer:** CSRF, authentication, and reauthentication do not create permissions. `member:grant-admin` requires dedicated RBAC/ABAC/tenant scope, possibly with approval/SoD. PEP Denies with zero role-grant side effects.
 
-### Tình huống J — Return code đúng nhưng side effect sai
+### Scenario J — Right status code yet wrong side effect
 
-Server trả `403 REAUTH_REQUIRED`, nhưng trước đó đã enqueue `ChangePayoutCommand`.
+The server returns `403 REAUTH_REQUIRED`, yet had already enqueued `ChangePayoutCommand` beforehand.
 
-**Đáp án:** Đây là thất bại enforcement. Chặn trước side effect; commit/outbox chỉ xảy ra sau proof và authorization hợp lệ. Integration test phải kiểm queue/outbox/DB không đổi.
+**Answer:** This is an enforcement failure. Block before side effects; commit/outbox must occur only after valid proof and authorization. Integration tests must assert queue/outbox/DB remain unchanged.
 
-### Tình huống K — Đủ assurance nhưng không đúng phiên
+### Scenario K — Sufficient assurance yet wrong session
 
-Bob xác thực lại ở tab/session S1, rồi một browser khác có session S2 gửi proof của S1. Cả hai session đều là Bob.
+Bob reauthenticates in tab/session S1, then another browser with session S2 submits S1's proof. Both sessions belong to Bob.
 
-**Đáp án:** Proof của mô hình bài bị bind với session S1, nên S2 bị reject. Không chỉ so `principalId`. Nếu thiết kế cho cross-session proof, cần capability scope, audience và threat model riêng.
+**Answer:** Proofs in this lesson's model are bound to session S1, so S2 is rejected. Never compare `principalId` alone. If designing cross-session proofs deliberately, define dedicated capability scopes, audiences, and threat models.
 
-### Tình huống L — Bảo vệ bằng dual control
+### Scenario L — Protected by dual control
 
-Bob là người đề xuất đổi payout và đã xác thực lại thành công. Bob cũng là người duyệt cuối vì có role admin toàn tenant.
+Bob proposes the payout change and successfully reauthenticates. Bob is also the final approver because he holds a tenant-wide admin role.
 
-**Đáp án:** Nếu policy yêu cầu maker–checker, Bob **không được tự duyệt** yêu cầu của mình. Reauthentication mạnh không thay separation of duties; người duyệt thứ hai cần authority độc lập và có thể cần reauth riêng.
+**Answer:** If policy requires maker–checker, Bob **must not self-approve** his own request. Strong reauthentication does not replace separation of duties; the second approver needs independent authority and may require separate reauth.
 
-## 40. Checklist triển khai Reauthentication
+## 40. Reauthentication implementation checklist
 
-- [ ] Đã xác định rõ **action high-risk** nào cần reauthentication và theo risk tier?
-- [ ] Authentication, reauthentication, step-up và authorization được kiểm độc lập?
-- [ ] PEP/PDP/PIP kiểm subject/action/resource/tenant/context và explicit deny?
-- [ ] Freshness window và assurance requirement được server định nghĩa, không tin timestamp/cờ client?
-- [ ] Authenticator đáp ứng policy (phishing resistance, user verification, factor classes khi cần)?
-- [ ] WebAuthn verifier kiểm signature/challenge/RP ID/origin/registered credential/UV/challenge single-use?
-- [ ] Không tự downgrade từ phương thức mạnh sang email/SMS OTP cho action nhạy cảm?
-- [ ] Pending intent được normalize/validate bằng schema, có digest và version chuẩn hóa?
-- [ ] User nhìn thấy đúng thông tin giao dịch cần xác nhận; không xác nhận mơ hồ?
-- [ ] Challenge gắn principal/session/pending intent, entropy/expiry/attempt limits phù hợp?
-- [ ] Proof gắn principal/session/tenant/action/resource/intentDigest/assurance/expiry?
-- [ ] Proof là opaque/signed reference đáng tin, không chỉ `reauthenticated=true`?
-- [ ] Một proof chỉ được tiêu thụ một lần với atomic claim/chống replay?
-- [ ] Khi thay đổi bất kỳ field nhạy cảm của intent, proof cũ không dùng được?
-- [ ] Final request tái xác thực session và tái kiểm **current authorization** trước action?
-- [ ] Business guard kiểm tenant/resource/version/SoD/role/approval và không chỉ tin precheck?
-- [ ] Revocation/authority state ở service hoặc DB khác được đồng bộ theo consistency contract thực?
-- [ ] CSRF, XSS, clickjacking, session fixation và origin confusion được bảo vệ riêng?
-- [ ] Rate limiting, chống MFA fatigue và chống brute force áp dụng ở challenge/verification/commit?
-- [ ] Recovery, thêm/xóa authenticator và break-glass có policy riêng, audit và giới hạn scope?
-- [ ] Idempotency không cho thực thi lại business action bằng proof đã consumed?
-- [ ] Async worker không dùng session cookie/OTP trong queue, có provenance và execution-time checks?
-- [ ] Audit tách `REAUTH_VERIFIED`, `AUTHORIZATION_DECISION` và business outcome?
-- [ ] Không log password, OTP, raw assertion, proof secret hoặc chi tiết ngân hàng không cần thiết?
-- [ ] Tests bao phủ positive path, sai tenant/session/actor/intent, expiry, replay, revoke và race?
-- [ ] Khi bị Deny/Indeterminate, test xác minh **không mutation, grant, queue, outbox, email, export hoặc payment trái quyền**?
+- [ ] Clearly identified which **high-risk actions** require reauthentication and by which risk tier?
+- [ ] Authentication, reauthentication, step-up, and authorization checked independently?
+- [ ] PEP/PDP/PIP evaluate subject/action/resource/tenant/context and explicit denies?
+- [ ] Freshness window and assurance requirements defined server-side, never trusting client timestamps/flags?
+- [ ] Authenticators meet policy (phishing resistance, user verification, factor classes as needed)?
+- [ ] WebAuthn verifier checks signature/challenge/RP ID/origin/registered credential/UV/challenge single-use?
+- [ ] No silent downgrade from strong methods to email/SMS OTP for sensitive actions?
+- [ ] Pending intents normalized/validated by schema with canonical digest and version?
+- [ ] User sees exact transaction details to confirm; no ambiguous confirmations?
+- [ ] Challenges bound to principal/session/pending intent with appropriate entropy/expiry/attempt limits?
+- [ ] Proofs bound to principal/session/tenant/action/resource/intentDigest/assurance/expiry?
+- [ ] Proofs are trusted opaque/signed references, not merely `reauthenticated=true`?
+- [ ] Each proof consumed once via atomic claim/anti-replay?
+- [ ] Changing any sensitive intent field invalidates the old proof?
+- [ ] Final request re-authenticates session and re-checks **current authorization** before acting?
+- [ ] Business guard verifies tenant/resource/version/SoD/role/approval rather than trusting prechecks alone?
+- [ ] Revocation/authority state in other services or DBs synchronized per real consistency contract?
+- [ ] CSRF, XSS, clickjacking, session fixation, and origin confusion defended separately?
+- [ ] Rate limiting, anti-MFA-fatigue, and anti-brute-force applied at challenge/verification/commit?
+- [ ] Recovery, adding/removing authenticators, and break-glass have separate policies, audits, and scoped bounds?
+- [ ] Idempotency prevents re-executing business actions using an already-consumed proof?
+- [ ] Async workers keep session cookies/OTPs out of queues, enforcing provenance and execution-time checks?
+- [ ] Audit separates `REAUTH_VERIFIED`, `AUTHORIZATION_DECISION`, and business outcomes?
+- [ ] Never log passwords, OTPs, raw assertions, proof secrets, or unnecessary banking details?
+- [ ] Tests cover positive paths, wrong tenant/session/actor/intent, expiry, replay, revocation, and races?
+- [ ] On Deny/Indeterminate, tests verify **no unauthorized mutations, grants, queues, outbox events, emails, exports, or payments**?
 
-## 41. Kết luận
+## 41. Conclusion
 
-**Reauthentication** là một lớp bảo vệ cần thiết cho các hành động rủi ro cao, nhưng **không tự cấp quyền**. Một thiết kế an toàn yêu cầu bằng chứng xác thực mới đạt mức assurance phù hợp, **gắn với principal, session, tenant, action, resource và đúng ý định giao dịch**, có thời hạn ngắn và chống replay.
+**Reauthentication** is an essential defense layer for high-risk actions, yet **it does not grant permission by itself**. A secure design requires fresh authentication evidence at an appropriate assurance level, **bound to principal, session, tenant, action, resource, and exact transaction intent**, short-lived and replay-resistant.
 
-Ở bước cuối, server phải **tái kiểm RBAC/ABAC/ACL, tenant isolation, SoD, trạng thái tài nguyên và những điều kiện nghiệp vụ hiện hành**, rồi tiêu thụ proof một lần và thực hiện mutation với guard/transaction/audit nhất quán. Phương thức xác thực mạnh như WebAuthn/passkey giúp giảm một số loại tấn công phishing, nhưng không thay thế intent binding, CSRF/XSS defense, recovery policy, revocation semantics hoặc independent approval.
+At the final step, the server must **re-check RBAC/ABAC/ACL, tenant isolation, SoD, resource state, and current business conditions**, then consume the proof once and perform the mutation with consistent guards/transactions/audits. Strong authentication methods such as WebAuthn/passkeys reduce certain phishing risks, but do not replace intent binding, CSRF/XSS defenses, recovery policies, revocation semantics, or independent approvals.
 
-Khi thực thi nhất quán trên web, API, microservices và worker, quy trình **fresh authentication + current authorization + transaction-specific confirmation + atomic execution** sẽ giảm rủi ro chiếm quyền phiên, đổi giao dịch ngoài ý định, leo thang đặc quyền và thay đổi dữ liệu nhạy cảm trái phép — đúng tinh thần **least privilege**, **deny by default** và **fail closed** của module.
+When enforced consistently across web, APIs, microservices, and workers, combining **fresh authentication + current authorization + transaction-specific confirmation + atomic execution** reduces session hijacking, unintended transaction modification, privilege escalation, and unauthorized sensitive changes—aligned with the module's principles of **least privilege**, **deny by default**, and **fail closed**.

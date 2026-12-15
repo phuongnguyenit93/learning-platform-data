@@ -1,122 +1,122 @@
-# Authentication process — Quy trình xác thực danh tính
+# Authentication process — Identity Verification Workflow
 
-Khi một người nhập tên tài khoản, hệ thống mới biết người đó muốn được nhận diện là ai. Để chấp nhận lời khai này, hệ thống cần kiểm tra bằng chứng gắn với danh tính: mật khẩu, phản hồi từ thiết bị xác thực, chữ ký của khóa riêng hoặc kết quả xác thực từ một bên được tin cậy. Chuỗi xử lý đó tạo thành authentication process, tức quy trình xác thực.
+When someone enters an account name, the system only knows who that person claims to be. To accept this claim, the system must verify evidence bound to that identity: a password, a response from an authenticator device, a signature from a private key, or an authentication result from a trusted party. That processing sequence forms the authentication process.
 
-Trong IAM, quy trình xác thực nối danh tính đã được quản lý với một lần tương tác cụ thể. Nó không chỉ là so sánh mật khẩu và cũng không kết thúc ở thông báo “đăng nhập thành công”. Hệ thống phải biết kết quả được ràng buộc với ai, có hiệu lực trong ngữ cảnh nào, được duy trì bằng cách nào và lúc nào phải xác thực lại.
+In IAM, the authentication process connects a managed identity to a specific interaction. It is not merely password comparison, nor does it end at a “login successful” message. The system must know whom the result is bound to, in what context it is valid, how it is maintained, and when reauthentication is required.
 
-## 1. Xác thực trả lời câu hỏi nào?
+## 1. What question does authentication answer?
 
-Authentication kiểm tra liệu chủ thể đang tương tác có kiểm soát được phương tiện xác thực đã gắn với danh tính được khai báo hay không. NIST mô tả xác thực số theo việc kiểm chứng quyền kiểm soát một hoặc nhiều authenticator liên kết với tài khoản. Xem [NIST Digital Identity Guidelines — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html).
+Authentication checks whether the interacting subject controls the authenticator bound to the claimed identity. NIST describes digital authentication in terms of verifying possession and control of one or more authenticators associated with an account. See [NIST Digital Identity Guidelines — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Ví dụ, ứng dụng nhận lời khai “tôi là tài khoản `user-427`”. Nếu bằng chứng được kiểm tra hợp lệ theo chính sách, ứng dụng có thể tạo một ngữ cảnh đã xác thực cho `user-427`. Điều này chưa chứng minh người đang dùng thiết bị có đúng tên pháp lý của chủ tài khoản trong mọi hoàn cảnh, và chưa cho phép họ đọc mọi dữ liệu.
+For example, an application receives the claim “I am account `user-427`”. If the evidence is verified as valid according to policy, the application can create an authenticated context for `user-427`. This does not yet prove that the person currently using the device holds the account owner's legal name in all circumstances, nor does it allow them to read all data.
 
-| Hoạt động | Câu hỏi chính | Ví dụ |
+| Activity | Primary question | Example |
 | --- | --- | --- |
-| Identification — khai báo danh tính | Chủ thể muốn được nhận diện là ai? | Nhập username hoặc chọn tài khoản |
-| Identity proofing — kiểm chứng danh tính ban đầu | Tài khoản được gắn với người hoặc tổ chức nào, dựa trên bằng chứng nào? | Quy trình đăng ký và đối chiếu thông tin theo yêu cầu dịch vụ |
-| Authentication — xác thực | Chủ thể hiện tại có kiểm soát phương tiện xác thực của tài khoản không? | Kiểm tra mật khẩu và phản hồi của yếu tố bổ sung |
-| Authorization — phân quyền | Principal này được thực hiện hành động nào trên tài nguyên nào? | Được xem nhưng không được sửa hóa đơn |
-| Session management — quản lý phiên | Kết quả xác thực được duy trì và kết thúc ra sao? | Kiểm tra cookie phiên, thời hạn và thu hồi |
+| Identification — identity claim | Who does the subject want to be recognized as? | Entering a username or selecting an account |
+| Identity proofing — initial identity verification | Which person or organization is the account bound to, based on what evidence? | Registration process and information verification per service requirements |
+| Authentication | Does the current subject control the account's authenticator? | Verifying a password and an additional factor's response |
+| Authorization | Which actions may this principal perform on which resources? | Allowed to view but not edit invoices |
+| Session management | How is the authentication result maintained and terminated? | Validating session cookies, expiration, and revocation |
 
-Một người có thể xác thực thành công nhưng bị từ chối sửa hóa đơn do không có quyền. Ngược lại, một request không có danh tính người dùng vẫn có thể được phép xem một tài nguyên công khai. Vì vậy, “đã đăng nhập” và “được phép” là hai điều kiện khác nhau.
+A person may authenticate successfully yet be denied permission to edit an invoice because they lack authorization. Conversely, a request without a user identity may still be permitted to view a public resource. Therefore, “logged in” and “authorized” are two different conditions.
 
-## 2. Các thành phần tham gia
+## 2. Participating components
 
-### 2.1. Chủ thể và danh tính được khai báo
+### 2.1. Subject and claimed identity
 
-Chủ thể có thể là người dùng, tiến trình hoặc workload. Tên tài khoản, email hay client ID giúp hệ thống chọn đúng danh tính hoặc cơ chế xác thực. Chúng thường là định danh, không phải bí mật đủ để chứng minh danh tính.
+A subject can be a user, a process, or a workload. An account name, email, or client ID helps the system select the right identity or authentication mechanism. These are typically identifiers, not secrets sufficient to prove identity.
 
-Không nên dựa vào tên hiển thị để liên kết hoạt động bảo mật vì tên có thể đổi hoặc trùng. Ngữ cảnh nội bộ thường dùng một định danh ổn định như subject ID, kèm miền danh tính hoặc issuer nếu cần phân biệt nhiều nguồn.
+You should not rely on a display name to correlate security operations because display names can change or collide. Internal contexts typically use a stable identifier such as a subject ID, along with an identity domain or issuer when needed to distinguish multiple sources.
 
-### 2.2. Authenticator và bằng chứng xác thực
+### 2.2. Authenticator and authentication evidence
 
-Authenticator là phương tiện chủ thể dùng để xác thực. Bằng chứng là dữ liệu hoặc phản hồi mà giao thức đưa tới bên kiểm tra. Tùy phương thức, bằng chứng có thể là một bí mật được gửi qua kênh bảo vệ hoặc một chữ ký chứng minh quyền kiểm soát khóa riêng.
+An authenticator is the means a subject uses to authenticate. Evidence is the data or response that the protocol delivers to the verifying party. Depending on the method, evidence may be a secret sent over a protected channel or a signature proving control of a private key.
 
-| Nhóm yếu tố | Ý nghĩa | Ví dụ và giới hạn cần nhớ |
+| Factor category | Meaning | Examples and caveats to remember |
 | --- | --- | --- |
-| Something you know | Thứ chủ thể biết | Mật khẩu; có thể bị đoán, lộ hoặc tái sử dụng |
-| Something you have | Thứ chủ thể kiểm soát hoặc sở hữu | Thiết bị hoặc khóa xác thực; cần kiểm tra bằng chứng sở hữu theo giao thức |
-| Something you are | Đặc điểm sinh trắc | Thường dùng trong một cơ chế có thiết bị và bộ kiểm tra tương ứng; không mặc định được gửi trực tiếp tới server |
+| Something you know | Something the subject knows | Password; can be guessed, leaked, or reused |
+| Something you have | Something the subject controls or possesses | Device or security key; possession proof must be verified per protocol |
+| Something you are | Biometric characteristic | Typically used within a mechanism with a corresponding device and verifier; not sent directly to a server by default |
 
-Hai mật khẩu không tự tạo thành hai nhóm yếu tố độc lập. Một thao tác sinh trắc để mở khóa thiết bị có thể là một phần của phương thức xác thực nhiều yếu tố, nhưng phải xét cơ chế hoàn chỉnh và những gì bên xác minh thực sự kiểm chứng.
+Two passwords do not by themselves form two independent factor categories. A biometric action to unlock a device can be part of a multi-factor authentication method, but you must evaluate the complete mechanism and what the verifier actually checks.
 
-### 2.3. Bên xác minh và bên sử dụng kết quả
+### 2.3. Verifier and relying party
 
-Verifier kiểm tra bằng chứng. Relying party là dịch vụ dựa vào kết quả xác thực để phục vụ người dùng. Trong ứng dụng đăng nhập trực tiếp, hai vai trò có thể nằm trong cùng hệ thống. Với SSO, IdP thực hiện xác thực và ứng dụng tiếp nhận một kết quả được bảo vệ theo giao thức.
+The verifier checks the evidence. The relying party is the service that relies on the authentication result to serve the user. In a direct-login application, both roles may reside in the same system. With SSO, an IdP performs authentication and the application receives a result protected according to the protocol.
 
-Ngoài ra còn có kho tài khoản, chính sách xác thực, cơ chế giới hạn thử đăng nhập, hệ thống phiên và audit. Chỉ nhìn màn hình login sẽ bỏ sót phần lớn quá trình ở phía server.
+In addition, there are the account store, authentication policy, login attempt limiting mechanisms, session system, and audit logging. Looking only at the login screen misses most of the server-side process.
 
-## 3. Tiền đề: phương tiện xác thực đã được gắn đúng tài khoản
+## 3. Prerequisite: the authenticator is properly bound to the account
 
-Trước khi đăng nhập, hệ thống cần có quan hệ giữa tài khoản và phương tiện xác thực. Đây thường là kết quả của đăng ký, cấp phát tài khoản, đăng ký thiết bị hoặc cấu hình federation.
+Before login, the system must have a relationship between the account and the authenticator. This is usually the result of registration, account provisioning, device enrollment, or federation configuration.
 
-Ví dụ:
+For example:
 
-- Với mật khẩu, hệ thống có dữ liệu kiểm chứng mật khẩu đã được bảo vệ phù hợp.
-- Với khóa công khai, hệ thống có thông tin khóa và liên kết credential với tài khoản.
-- Với federation, ứng dụng biết issuer nào được tin và quy tắc liên kết danh tính nào được chấp nhận.
-- Với workload, nền tảng có quan hệ tin cậy giữa workload được phê duyệt và danh tính máy.
+- For passwords, the system holds appropriately protected password verification data.
+- For public keys, the system holds key information and binds the credential to the account.
+- For federation, the application knows which issuers are trusted and which identity binding rules are accepted.
+- For workloads, the platform establishes a trust relationship between an approved workload and a machine identity.
 
-Nếu kẻ tấn công gắn được authenticator của họ vào tài khoản của người khác, một lần xác thực sau đó có thể hợp lệ về mặt kỹ thuật nhưng quan hệ gắn ban đầu đã sai. Vì vậy, enrollment, thay authenticator và khôi phục tài khoản là các phần quan trọng trong vòng đời xác thực, không phải công việc phụ không liên quan.
+If an attacker manages to bind their own authenticator to someone else's account, a subsequent authentication may be technically valid, yet the initial binding was compromised. Therefore, enrollment, authenticator replacement, and account recovery are critical parts of the authentication lifecycle, not unrelated side tasks.
 
-Không dùng việc biết email của một tài khoản làm bằng chứng đủ để thay mật khẩu hoặc đăng ký yếu tố mới. Mức kiểm tra cho các thao tác này phải phù hợp với rủi ro chiếm quyền tài khoản.
+Do not treat knowing an account's email address as sufficient evidence to change a password or enroll a new factor. The verification level for these operations must match the risk of account takeover.
 
-## 4. Luồng xác thực tổng quát
+## 4. General authentication flow
 
-Một luồng có thể không cần người dùng nhập username trước, chẳng hạn giao thức tìm tài khoản từ credential được chọn. Tuy nhiên, hệ thống vẫn cần xác định đúng danh tính và kiểm tra bằng chứng tương ứng.
+A flow may not require the user to enter a username first—for example, a protocol that looks up the account from a selected credential. However, the system still needs to identify the correct identity and verify the corresponding evidence.
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu tương tác] --> B[Nhận yêu cầu và xác định danh tính hoặc credential]
-    B --> C[Áp chính sách và kiểm soát thử xác thực]
-    C --> D[Thu thập và kiểm tra bằng chứng]
-    D --> E{Bằng chứng hợp lệ?}
-    E -- Không --> F[Từ chối và ghi nhận sự kiện]
-    E -- Có --> G{Đã đủ yêu cầu xác thực?}
-    G -- Chưa --> H[Yêu cầu bằng chứng bổ sung trong giao dịch đang chờ]
+    A[Start interaction] --> B[Receive request and identify identity or credential]
+    B --> C[Apply policy and authentication attempt controls]
+    C --> D[Collect and verify evidence]
+    D --> E{Evidence valid?}
+    E -- No --> F[Reject and record event]
+    E -- Yes --> G{All authentication requirements satisfied?}
+    G -- Not yet --> H[Request additional evidence in pending transaction]
     H --> D
-    G -- Đủ --> I[Hoàn tất xác thực và tạo ngữ cảnh tin cậy]
-    I --> J[Tạo phiên hoặc cấp kết quả phù hợp giao thức]
-    J --> K[Kiểm tra quyền cho từng request tài nguyên]
+    G -- Satisfied --> I[Complete authentication and create trusted context]
+    I --> J[Create session or issue protocol-appropriate result]
+    J --> K[Check authorization for each resource request]
 ```
 
-### Bước 1 — Nhận yêu cầu trên kênh được bảo vệ
+### Step 1 — Receive request over a protected channel
 
-Client phải giao tiếp với đúng dịch vụ dự kiến và sử dụng cơ chế bảo vệ đường truyền phù hợp, thường là TLS. Phía server kiểm tra cấu trúc request, giới hạn kích thước và ngữ cảnh cần thiết. Không đưa mật khẩu hoặc token vào URL vì chúng có thể đi vào lịch sử, log hay thông tin chuyển tiếp.
+The client must communicate with the intended service and use appropriate transport protection, typically TLS. On the server side, validate request structure, size limits, and required context. Do not put passwords or tokens in URLs because they can end up in browser history, logs, or referrer headers.
 
-TLS giúp bảo vệ giao tiếp với endpoint đang được kết nối. Nó không tự bảo đảm người dùng đã tránh một trang phishing có tên miền khác nhưng cũng sử dụng TLS, và không loại bỏ rủi ro bí mật bị lấy từ thiết bị đầu cuối.
+TLS protects communication with the connected endpoint. It does not by itself guarantee the user avoided a phishing site on a different domain that also uses TLS, nor does it eliminate the risk of secrets being stolen from the endpoint device.
 
-### Bước 2 — Xác định tài khoản hoặc credential
+### Step 2 — Identify the account or credential
 
-Hệ thống tìm tài khoản theo quy tắc định danh đã xác định. Nếu cho phép nhiều tổ chức hoặc nhiều IdP, phải ràng buộc đúng miền danh tính. Cùng một email hiển thị ở hai hệ thống không tự có nghĩa là cùng một tài khoản.
+The system looks up the account according to defined identification rules. If multiple organizations or multiple IdPs are allowed, bind to the correct identity domain. Seeing the same display email in two systems does not automatically mean it is the same account.
 
-Dữ liệu từ client ở bước này vẫn là đầu vào chưa đáng tin. Client gửi `userId`, `tenantId` hoặc `isAdmin` không làm những giá trị đó trở thành thuộc tính đã xác thực.
+Client data at this step is still untrusted input. A client sending `userId`, `tenantId`, or `isAdmin` does not make those values authenticated attributes.
 
-### Bước 3 — Xác định chính sách áp dụng
+### Step 3 — Determine applicable policy
 
-Chính sách có thể yêu cầu một phương thức cụ thể, MFA, xác thực lại hoặc từ chối do tài khoản đã bị vô hiệu hóa. Quyết định cũng có thể phụ thuộc loại thao tác, trạng thái tài khoản và tín hiệu rủi ro đã được đánh giá.
+Policy may require a specific method, MFA, reauthentication, or rejection because the account has been disabled. The decision may also depend on the operation type, account status, and evaluated risk signals.
 
-Các tín hiệu như địa chỉ mạng, thiết bị mới hay vị trí bất thường có thể hỗ trợ quyết định, nhưng không tự là bằng chứng đủ để xác định danh tính. Hệ thống cũng cần kiểm soát số lần thử để hạn chế đoán credential và lạm dụng tài nguyên kiểm chứng.
+Signals such as network address, new device, or unusual location can assist the decision, but are not by themselves sufficient evidence to establish identity. The system must also control attempt counts to limit credential guessing and abuse of verification resources.
 
-### Bước 4 — Kiểm tra bằng chứng theo phương thức
+### Step 4 — Verify evidence according to the method
 
-Với mật khẩu, dùng chức năng kiểm chứng của thư viện hoặc hệ thống danh tính được chọn, dựa trên cơ chế lưu trữ mật khẩu phù hợp. Không lưu plaintext, không ghi password vào log và không tự thay phép kiểm tra mật khẩu bằng so sánh chuỗi hoặc mã băm nhanh tự viết.
+For passwords, use the verification function of the chosen library or identity system based on an appropriate password storage mechanism. Do not store plaintext, do not log passwords, and do not replace password verification with string comparison or a custom fast hash.
 
-Với challenge-response, bên xác minh kiểm tra phản hồi có khớp credential đã gắn và có thuộc đúng giao dịch đang chờ hay không. Một chữ ký hợp lệ trên một thông điệp bất kỳ chưa đủ: giao thức cần ràng buộc thông điệp, đối tượng nhận và ngữ cảnh để ngăn dùng lại hoặc dùng nhầm bằng chứng.
+For challenge-response, the verifier checks whether the response matches the bound credential and belongs to the right pending transaction. A valid signature over an arbitrary message is not enough: the protocol must bind the message, intended recipient, and context to prevent reuse or misuse of evidence.
 
-Với mã dùng một lần, cần kiểm tra điều kiện hợp lệ và chống sử dụng lại theo cơ chế đó. Không chấp nhận một mã vô thời hạn chỉ vì nó từng khớp tài khoản.
+For one-time codes, check validity conditions and replay protection according to that mechanism. Do not accept an indefinite code merely because it once matched the account.
 
-### Bước 5 — Hoàn thành các yêu cầu bổ sung
+### Step 5 — Complete additional requirements
 
-Nếu mật khẩu đúng nhưng chính sách còn yêu cầu MFA, trạng thái hiện tại chỉ là một giao dịch đang chờ. Không cấp một phiên đã xác thực đầy đủ rồi dựa vào giao diện để nhắc người dùng nhập yếu tố thứ hai.
+If the password is correct but policy also requires MFA, the current state is only a pending transaction. Do not issue a fully authenticated session and then rely on the UI to prompt the user for the second factor.
 
-Giao dịch đang chờ cần có thời hạn, giới hạn thử và ràng buộc với tài khoản cùng luồng bắt đầu. Request hoàn tất MFA không được tự chọn một tài khoản khác hoặc dùng lại giao dịch đã kết thúc. Việc đánh dấu hoàn tất phải ngăn hai request đồng thời sử dụng cùng bằng chứng khi giao thức không cho phép.
+A pending transaction needs an expiration time, attempt limits, and binding to both the account and the initiating flow. The request completing MFA must not be able to arbitrarily choose another account or reuse an already completed transaction. Completion marking must prevent two concurrent requests from using the same evidence when the protocol forbids it.
 
-### Bước 6 — Tạo ngữ cảnh đã xác thực
+### Step 6 — Create the authenticated context
 
-Khi mọi yêu cầu được đáp ứng, server xác định principal, cách xác thực đã dùng, thời điểm xác thực và ngữ cảnh liên quan. Chỉ dữ liệu đã được kiểm chứng hoặc lấy từ nguồn có thẩm quyền mới được đưa vào ngữ cảnh tin cậy.
+Once all requirements are met, the server establishes the principal, the authentication methods used, the authentication timestamp, and relevant context. Only verified data or data retrieved from an authoritative source may enter the trusted context.
 
-Ví dụ ngữ cảnh minh họa:
+Illustrative context example:
 
 ```json
 {
@@ -128,64 +128,64 @@ Ví dụ ngữ cảnh minh họa:
 }
 ```
 
-Đây là mô tả dữ liệu nội bộ, không phải token mà client có thể tự tạo để đăng nhập. Quyền nghiệp vụ vẫn phải được xác định và kiểm tra theo policy; không suy ra từ một trường client gửi lên.
+This illustrates internal data, not a token that a client can fabricate to log in. Business permissions must still be determined and enforced by policy; never infer them from a client-supplied field.
 
-### Bước 7 — Duy trì kết quả và kiểm tra truy cập
+### Step 7 — Maintain the result and check access
 
-Ứng dụng có thể tạo phiên hoặc sử dụng credential/token theo kiến trúc đã chọn. Request tiếp theo phải trình bày bằng chứng duy trì phiên hoặc credential còn hợp lệ. Sau khi nhận diện principal, server tiếp tục kiểm tra quyền trên hành động và tài nguyên được yêu cầu.
+The application may create a session or use credentials/tokens according to the chosen architecture. Subsequent requests must present valid session maintenance evidence or credentials. After identifying the principal, the server continues by checking authorization for the requested action and resource.
 
-Nếu bước xác minh không thể hoàn tất do lỗi phụ thuộc, hệ thống không được tự coi bằng chứng là hợp lệ. Phân biệt lỗi dịch vụ với credential sai ở phía vận hành, đồng thời bảo đảm phản hồi bên ngoài không tiết lộ thông tin không cần thiết.
+If the verification step cannot complete due to a dependency error, the system must not treat the evidence as valid by default. Distinguish service errors from invalid credentials operationally, while ensuring external responses do not leak unnecessary information.
 
-## 5. Kết quả xác thực được duy trì bằng cách nào?
+## 5. How is the authentication result maintained?
 
-### 5.1. Phiên phía server
+### 5.1. Server-side sessions
 
-Một ứng dụng web có thể lưu trạng thái phiên ở phía server và gửi cho trình duyệt một session identifier khó đoán. Trình duyệt gửi định danh đó trong các request tiếp theo; server tra cứu phiên, kiểm tra hiệu lực và gắn principal vào xử lý request.
+A web application can store session state on the server side and send the browser an unpredictable session identifier. The browser sends that identifier in subsequent requests; the server looks up the session, checks validity, and attaches the principal to request processing.
 
-Sau khi chuyển từ chưa xác thực sang đã xác thực, ứng dụng cần cấp mới hoặc thay định danh phiên theo cơ chế của framework để giảm rủi ro session fixation. OWASP cũng hướng dẫn tái sinh session ID khi thay đổi mức đặc quyền. Xem [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+After transitioning from unauthenticated to authenticated, the application must issue a new session identifier or rotate it using the framework's mechanism to reduce session fixation risk. OWASP also recommends regenerating the session ID upon privilege-level changes. See [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Cookie phiên cần cấu hình bảo vệ phù hợp như `Secure`, `HttpOnly`, phạm vi domain/path và `SameSite` theo luồng ứng dụng. Đồng thời kiểm soát CSRF cho thao tác thay đổi trạng thái. Một thuộc tính cookie riêng lẻ không thay thế toàn bộ quản lý phiên hoặc chống XSS.
+Session cookies require appropriate protection settings such as `Secure`, `HttpOnly`, domain/path scoping, and `SameSite` tailored to the application flow. Also enforce CSRF controls for state-changing operations. A single cookie attribute does not replace complete session management or XSS defense.
 
-Phiên cần chính sách thời hạn, kết thúc, thu hồi và xác thực lại. Không đưa password gốc vào session để dùng cho các request sau.
+Sessions need policies for expiration, termination, revocation, and reauthentication. Do not store the raw password in the session for use in later requests.
 
-### 5.2. Credential và token
+### 5.2. Credentials and tokens
 
-Ở kiến trúc dùng token, hệ thống đích kiểm tra token theo hợp đồng của nó. Với token có chữ ký, việc kiểm tra thường gồm nguồn khóa đáng tin cậy, chữ ký, issuer, audience và thời hạn phù hợp. Với opaque token, có thể cần tra cứu hoặc kiểm tra hiệu lực qua cơ chế được cấu hình.
+In a token-based architecture, the target system validates tokens according to their contract. For signed tokens, validation typically includes trusted key source, signature, issuer, audience, and appropriate expiration. For opaque tokens, lookup or validity checking via a configured mechanism may be required.
 
-| Loại dữ liệu | Vai trò thường gặp | Không nên suy diễn |
+| Data type | Common role | What must not be inferred |
 | --- | --- | --- |
-| Session ID | Tham chiếu tới trạng thái phiên | Có chuỗi session ID chưa chứng minh phiên còn hoạt động |
-| ID token trong OIDC | Truyền kết quả xác thực tới client dự kiến | Không tự trở thành credential được mọi API chấp nhận |
-| Access token | Cho phép client trình bày quyền truy cập tới resource server theo hợp đồng | Chữ ký hợp lệ chưa đủ nếu sai audience, issuer hoặc quyền |
-| Refresh token | Cho phép yêu cầu token mới theo chính sách của bên phát | Không dùng như access token để gọi API nghiệp vụ |
+| Session ID | Reference to session state | Having a session ID string does not prove the session is still active |
+| ID token in OIDC | Conveys authentication result to the intended client | Does not automatically become a credential accepted by every API |
+| Access token | Allows a client to present access rights to a resource server per contract | A valid signature is not enough if audience, issuer, or permissions are wrong |
+| Refresh token | Allows requesting new tokens per issuer policy | Not used like an access token to call business APIs |
 
-JWT là một định dạng, không phải bảo đảm rằng xác thực đã được triển khai đúng. Giải mã payload chỉ đọc được dữ liệu; nó không chứng minh chữ ký, nguồn phát hoặc mục đích sử dụng đã hợp lệ.
+JWT is a format, not a guarantee that authentication was implemented correctly. Decoding the payload only reads the data; it does not prove the signature, issuer, or intended usage is valid.
 
-Tương tự, token ký hợp lệ không có nghĩa quyền trong token vẫn phù hợp với trạng thái hiện tại. Nếu quyền đã bị gỡ hoặc tài khoản bị khóa, thiết kế phải xác định hệ thống đích nhận thay đổi bằng cách nào và trong bao lâu.
+Similarly, a validly signed token does not mean the permissions inside the token still match current state. If permissions were revoked or the account was locked, the design must define how and within what timeframe target systems receive that change.
 
-### 5.3. Logout và thu hồi không phải cùng một thao tác
+### 5.3. Logout and revocation are not the same operation
 
-Xóa cookie khỏi một trình duyệt chỉ loại bỏ bản tham chiếu ở nơi đó. Nếu phiên phía server còn hoạt động hoặc token đã bị sao chép, khả năng truy cập có thể vẫn tồn tại. Cần phân biệt kết thúc phiên local, kết thúc phiên ở IdP, thu hồi refresh token và xử lý access token đã phát.
+Deleting a cookie from one browser only removes the reference in that browser. If the server-side session remains active or a token was copied, access capability may still exist. Distinguish local session termination, IdP session termination, refresh token revocation, and handling of already issued access tokens.
 
-Với access token được kiểm tra cục bộ, chặn phát token mới không tự làm token cũ mất hiệu lực ngay. Cơ chế thu hồi có thể cần kiểm tra trạng thái, danh sách chặn, policy được cập nhật hoặc chờ hết hạn theo mô hình đã công bố. Không khẳng định “khóa tài khoản là dừng mọi truy cập tức thì” nếu chưa kiểm chứng các đường sử dụng credential.
+For locally validated access tokens, blocking new token issuance does not immediately invalidate old tokens. Revocation mechanisms may require status checks, blocklists, updated policies, or waiting for expiration according to the documented model. Do not claim “locking an account stops all access immediately” without verifying every credential usage path.
 
-## 6. Ví dụ: mật khẩu, MFA rồi truy cập hóa đơn
+## 6. Example: password, MFA, then invoice access
 
-Giả sử người dùng Lan có tài khoản `user-427`, role viewer ở tenant A. Chính sách của ứng dụng yêu cầu mật khẩu và yếu tố bổ sung trước khi tạo phiên đầy đủ.
+Suppose user Lan has account `user-427` with role `viewer` in tenant A. Application policy requires a password and an additional factor before creating a full session.
 
-| Thời điểm | Sự kiện | Trạng thái của ứng dụng |
+| Time | Event | Application state |
 | --- | --- | --- |
-| T0 | Lan mở trang đăng nhập | Chưa xác thực |
-| T1 | Lan khai báo tài khoản | Đã có lời khai danh tính, chưa có bằng chứng hợp lệ |
-| T2 | Mật khẩu được kiểm chứng | Giao dịch đang chờ yếu tố bổ sung |
-| T3 | Yếu tố bổ sung hợp lệ trong đúng giao dịch | Đủ yêu cầu để hoàn tất xác thực |
-| T4 | Server tạo phiên mới cho `user-427` | Có principal đã xác thực |
-| T5 | Lan yêu cầu xem hóa đơn của A | Server phân quyền và cho phép nếu policy khớp |
-| T6 | Lan yêu cầu sửa hóa đơn | Server từ chối vì viewer không có quyền sửa |
+| T0 | Lan opens the login page | Unauthenticated |
+| T1 | Lan declares the account | Identity claim present, no valid evidence yet |
+| T2 | Password is verified | Transaction pending additional factor |
+| T3 | Additional factor is valid in the right transaction | Requirements met to complete authentication |
+| T4 | Server creates a new session for `user-427` | Authenticated principal established |
+| T5 | Lan requests to view tenant A's invoices | Server checks authorization and allows if policy matches |
+| T6 | Lan requests to edit an invoice | Server denies because viewer lacks edit permission |
 
-Tại T2, endpoint nghiệp vụ không được coi Lan đã hoàn tất xác thực. Tại T6, từ chối sửa hóa đơn không phủ nhận rằng Lan đã xác thực đúng; đây là quyết định phân quyền.
+At T2, business endpoints must not treat Lan as having completed authentication. At T6, denying invoice edits does not negate that Lan authenticated properly; that is an authorization decision.
 
-Mã giả sau minh họa việc tách hai trạng thái; nó không thay thế một thư viện xác thực hoặc giao thức hoàn chỉnh:
+The following pseudocode illustrates separating the two states; it does not replace a complete authentication library or protocol:
 
 ```text
 beginAuthentication(request):
@@ -216,102 +216,102 @@ finishAdditionalProof(request):
     return completeAuthenticationWithNewSession(transaction.account)
 ```
 
-Các hàm kiểm tra trong nhánh hoàn tất phải dừng khi điều kiện không hợp lệ, không tiếp tục tạo phiên. Trạng thái “cần thêm bằng chứng” chỉ cấp quyền tiếp tục giao dịch xác thực, không cấp quyền gọi API hóa đơn.
+Validation functions in the completion branch must halt when a condition is invalid, rather than proceeding to create a session. The “additional proof required” state only grants permission to continue the authentication transaction, not permission to call invoice APIs.
 
-Nhánh lỗi tài khoản không tồn tại và nhánh sai mật khẩu trong mã giả cần được triển khai sao cho không tạo kênh dò tài khoản dễ khai thác qua nội dung, mã phản hồi hoặc khác biệt thời gian rõ rệt. Việc xử lý có thể bao gồm công việc kiểm chứng giả lập phù hợp; phải cân đối với giới hạn tài nguyên và chống lạm dụng, không chỉ thêm một khoảng chờ cố định.
+The non-existent account branch and wrong password branch in the pseudocode must be implemented so they do not create an easily exploitable account enumeration channel via response content, status codes, or clear timing differences. Handling may include appropriate dummy verification work; this must be balanced with resource limits and anti-abuse controls, rather than merely adding a fixed delay.
 
-## 7. Khi xác thực được thực hiện qua SSO
+## 7. When authentication is performed via SSO
 
-Trong đăng nhập liên kết, ứng dụng không nhất thiết nhìn thấy password hoặc authenticator của người dùng. IdP thực hiện bước kiểm chứng và trả kết quả theo giao thức federation.
+In federated login, the application does not necessarily see the user's password or authenticator. The IdP performs verification and returns a result according to the federation protocol.
 
-Luồng khái quát:
+High-level flow:
 
-1. Ứng dụng tạo giao dịch đăng nhập và chuyển người dùng tới IdP đã cấu hình.
-2. IdP xác thực theo chính sách của nó hoặc đánh giá phiên xác thực đang có.
-3. Ứng dụng nhận phản hồi và kiểm tra tính hợp lệ, nguồn phát cùng ràng buộc với giao dịch ban đầu.
-4. Ứng dụng ánh xạ subject từ nguồn được tin vào tài khoản phù hợp.
-5. Ứng dụng tạo ngữ cảnh hoặc phiên local rồi thực thi phân quyền của mình.
+1. The application creates a login transaction and redirects the user to the configured IdP.
+2. The IdP authenticates according to its policy or evaluates an existing authentication session.
+3. The application receives the response and verifies validity, issuer, and binding to the initial transaction.
+4. The application maps the subject from the trusted source to an appropriate account.
+5. The application creates a local context or session and enforces its own authorization.
 
-Với OIDC hoặc SAML, chi tiết kiểm tra phụ thuộc giao thức, loại client và profile được dùng. Sử dụng thư viện được duy trì và cấu hình theo hợp đồng, thay vì tự chấp nhận một JSON có trường `email` hoặc một assertion chỉ vì nó chứa tên người dùng mong đợi.
+With OIDC or SAML, verification details depend on the protocol, client type, and profile used. Use a maintained library configured according to the contract, rather than accepting a JSON object containing an `email` field or an assertion merely because it contains the expected username.
 
-SSO không có nghĩa “tin mọi người dùng từ bất kỳ IdP nào”, cũng không tự tạo quyền tenant. Nếu ứng dụng yêu cầu một mức xác thực cụ thể hoặc thời điểm xác thực đủ mới, nó phải kiểm tra kết quả và semantics mà IdP thực sự bảo đảm. Không diễn giải tùy ý tên một claim thành bằng chứng đã dùng MFA.
+SSO does not mean “trust every user from any IdP”, nor does it automatically grant tenant permissions. If the application requires a specific authentication level or sufficiently recent authentication time, it must verify the result and semantics that the IdP actually guarantees. Do not arbitrarily interpret a claim name as proof that MFA was used.
 
-Liên kết tài khoản cũng phải được quản lý. Chỉ thấy hai email giống nhau không phải cơ sở đủ để gộp tài khoản từ hai issuer. Một lỗi ánh xạ danh tính có thể dẫn tới chiếm tài khoản ngay cả khi xác thực ở từng IdP đều hoạt động đúng.
+Account linking must also be governed. Simply seeing two matching emails is not sufficient basis to merge accounts from two issuers. An identity mapping flaw can lead to account takeover even when authentication at each IdP works properly.
 
-## 8. Xác thực lại, step-up và vòng đời tài khoản
+## 8. Reauthentication, step-up, and account lifecycle
 
-### 8.1. Vì sao cần xác thực lại?
+### 8.1. Why is reauthentication needed?
 
-Kết quả xác thực có một thời điểm và một ngữ cảnh. Người dùng đăng nhập từ nhiều giờ trước không tự chứng minh rằng người đang thao tác hiện tại vẫn kiểm soát authenticator, nhất là khi thiết bị bị bỏ quên hoặc phiên bị đánh cắp.
+An authentication result has a timestamp and a context. A user who logged in hours ago does not automatically prove that the person currently interacting still controls the authenticator, especially if a device was left unattended or a session was stolen.
 
-Ứng dụng có thể yêu cầu xác thực lại trước khi đổi phương tiện xác thực, thay thông tin khôi phục, nâng quyền hoặc thực hiện thao tác nhạy cảm. Yêu cầu phải phù hợp với rủi ro và phương thức đã chọn; không biến mọi request thành một lần nhập mật khẩu mới.
+The application may require reauthentication before changing authenticators, updating recovery information, elevating privileges, or performing sensitive operations. The requirement must match the risk and chosen method; do not turn every request into a fresh password prompt.
 
-Step-up authentication là bổ sung bằng chứng để đáp ứng yêu cầu cao hơn cho một ngữ cảnh hoặc thao tác. Sau step-up, người dùng vẫn chỉ có quyền mà policy cấp. Một lần MFA thành công không tự biến viewer thành administrator.
+Step-up authentication is requiring additional evidence to meet a higher requirement for a context or operation. After step-up, the user still only holds the permissions granted by policy. A successful MFA check does not automatically turn a viewer into an administrator.
 
-### 8.2. Thay đổi và mất authenticator
+### 8.2. Authenticator changes and loss
 
-Khi mất thiết bị, lộ password hoặc nghi ngờ credential bị đánh cắp, hệ thống cần quy trình khôi phục và vô hiệu hóa phù hợp. Đăng ký yếu tố mới phải được kiểm soát vì nó có thể trao quyền truy cập lâu dài cho người đăng ký.
+When a device is lost, a password is leaked, or credential theft is suspected, the system needs proper recovery and invalidation workflows. Enrolling a new factor must be controlled because it can grant long-term access to whoever enrolls it.
 
-Đổi password, gỡ yếu tố, khóa account và logout có thể tác động khác nhau tới các phiên hiện có. Chính sách phải nói rõ tác động mong đợi, sau đó kiểm thử bằng phiên hoặc token được phát trước thay đổi.
+Changing a password, removing a factor, locking an account, and logging out can affect existing sessions differently. Policy must clearly state the expected impact, then test it using sessions or tokens issued before the change.
 
-Việc gỡ quyền khi chuyển nhóm hay nghỉ việc cũng cần phối hợp với hệ thống đích. Xác thực là một phần của vòng đời danh tính; nó không tự thay thế provisioning, thu hồi entitlement hoặc rà soát đặc quyền.
+Removing permissions when changing teams or leaving an organization must also be coordinated with target systems. Authentication is part of the identity lifecycle; it does not replace provisioning, entitlement revocation, or privilege reviews.
 
-## 9. Xác thực người dùng và xác thực workload
+## 9. User authentication and workload authentication
 
-Nguyên tắc “kiểm tra bằng chứng gắn với danh tính” áp dụng cho cả con người và máy, nhưng cách thực hiện khác nhau.
+The principle of “verifying evidence bound to an identity” applies to both humans and machines, though the implementation differs.
 
-| Ngữ cảnh | Ví dụ bằng chứng | Cần xác định |
+| Context | Evidence example | What must be established |
 | --- | --- | --- |
-| Người dùng tương tác | Password, thiết bị xác thực hoặc phương thức khóa công khai | Chủ thể, yêu cầu MFA, phiên và khôi phục |
-| Ứng dụng gọi API | Client authentication hoặc credential theo giao thức | Client nào, bên nhận nào, thời hạn và phạm vi |
-| Workload được nền tảng quản lý | Bằng chứng workload được xác minh, chứng thư hoặc token ngắn hạn | Workload nào được nhận danh tính máy và được gọi tài nguyên nào |
+| Interactive user | Password, authenticator device, or public-key method | Subject, MFA requirement, session, and recovery |
+| Application calling an API | Client authentication or protocol-based credential | Which client, which audience, expiration, and scope |
+| Platform-managed workload | Verified workload attestation, certificate, or short-lived token | Which workload receives the machine identity and which resources it may call |
 
-Không buộc job tự động dùng tài khoản cá nhân của một nhân viên rồi tắt MFA cho tài khoản đó. Dùng danh tính máy với owner, quyền tối thiểu và cơ chế cấp/thu hồi credential phù hợp.
+Do not force automated jobs to use an employee's personal account and then disable MFA for that account. Use a machine identity with an owner, least privilege, and appropriate credential issuance/revocation mechanisms.
 
-API key dạng bí mật dùng chung có thể giúp nhận diện bên gọi theo mô hình của dịch vụ, nhưng khi bị sao chép, bên nhận thường không phân biệt được người giữ hợp lệ và kẻ đã lấy được key. Credential đó không tự chứng minh một người dùng cụ thể đang hiện diện. Cần hiểu rõ loại bằng chứng và giới hạn của nó trước khi dùng kết quả cho quyết định nhạy cảm.
+A shared-secret API key can help identify a caller under the service's model, but once copied, the recipient typically cannot distinguish the legitimate holder from someone who obtained the key. That credential does not by itself prove a specific user is present. Understand the evidence type and its limits before using the result for sensitive decisions.
 
-## 10. Xử lý thất bại và ghi nhận sự kiện
+## 10. Failure handling and event logging
 
-### 10.1. Phản hồi bên ngoài và chẩn đoán bên trong
+### 10.1. External response and internal diagnostics
 
-Lỗi đăng nhập nên tránh tiết lộ không cần thiết việc tài khoản có tồn tại, bị khóa hay dùng sai password. Hệ thống vẫn cần nguyên nhân nội bộ đủ rõ để vận hành và điều tra. OWASP khuyến nghị xử lý thông báo và sự khác biệt phản hồi nhằm giảm khả năng dò tài khoản; xem [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+Login errors should avoid unnecessarily disclosing whether an account exists, is locked, or had the wrong password. The system still needs sufficiently clear internal reasons for operations and investigation. OWASP recommends handling messages and response differences to reduce account enumeration risk; see [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-Ví dụ phản hồi chung có thể là “Không thể hoàn tất xác thực bằng thông tin đã cung cấp”. Log nội bộ có thể phân loại credential sai, giao dịch hết hạn, account bị vô hiệu hóa hoặc phụ thuộc không khả dụng. Mức thông tin trả cho người dùng phải cân đối bảo mật và khả năng hỗ trợ, không phát nguyên nhân nội bộ trực tiếp cho mọi caller.
+For example, a generic response may be “Unable to complete authentication with the provided information”. Internal logs can classify wrong credential, expired transaction, disabled account, or unavailable dependency. The level of detail returned to users must balance security and supportability, without exposing internal causes directly to every caller.
 
-### 10.2. Giới hạn thử và chống lạm dụng
+### 10.2. Attempt limits and anti-abuse
 
-Các cơ chế có thể gồm giới hạn theo tài khoản, nguồn truy cập, thiết bị hoặc hành vi tổng thể. Không chỉ dựa vào IP vì nhiều người có thể dùng chung địa chỉ mạng, trong khi một cuộc tấn công có thể đến từ nhiều nguồn.
+Mechanisms may include limits by account, access source, device, or overall behavior. Do not rely solely on IP address because many people may share a network address, while an attack may come from many sources.
 
-Khóa tài khoản quá dễ có thể bị lợi dụng để chặn người dùng hợp lệ. Cần chính sách thử lại, hỗ trợ, cảnh báo và khôi phục phù hợp. Đặc biệt, bước gửi thông báo MFA hoặc mã xác thực cũng phải có kiểm soát để hạn chế lạm dụng và gây phiền nhiễu.
+Locking accounts too easily can be abused to block legitimate users. Appropriate retry, support, alerting, and recovery policies are required. In particular, sending MFA notifications or verification codes must also be controlled to curb abuse and nuisance.
 
-### 10.3. Nội dung audit
+### 10.3. Audit content
 
-Các sự kiện hữu ích gồm bắt đầu và hoàn tất xác thực, thất bại, thử vượt giới hạn, thêm/gỡ authenticator, khôi phục tài khoản và thu hồi phiên. Mỗi sự kiện cần thời điểm, nguồn dịch vụ, định danh tương quan và principal nếu đã xác định tin cậy.
+Useful events include authentication start and completion, failures, limit breaches, adding/removing authenticators, account recovery, and session revocation. Each event needs a timestamp, service source, correlation identifier, and principal if reliably established.
 
-Không ghi password, mã dùng một lần còn hiệu lực, private key, session cookie hoặc bearer token vào log. Thông tin thiết bị và địa chỉ mạng cũng cần kiểm soát truy cập và lưu giữ phù hợp với mục đích sử dụng.
+Do not log passwords, still-valid one-time codes, private keys, session cookies, or bearer tokens. Device information and network addresses also require access control and retention aligned with their intended use.
 
-Nếu đăng nhập thành công nhưng bước tạo phiên thất bại, hệ thống không nên báo cho client rằng đã có phiên hoạt động. Nếu cần bảo đảm audit cho một thao tác nhạy cảm, hành vi khi audit không sẵn sàng phải được định nghĩa rõ thay vì bỏ qua âm thầm.
+If login succeeds but session creation fails, the system must not tell the client that an active session exists. If auditing is required for a sensitive operation, behavior when audit logging is unavailable must be clearly defined rather than silently skipped.
 
-## 11. Những cách hiểu sai thường gặp
+## 11. Common misconceptions
 
-**“Biết username là đã xác thực được người dùng.”** Username chỉ giúp chọn danh tính; bằng chứng kiểm soát authenticator mới là phần cần kiểm chứng.
+**“Knowing the username means the user is authenticated.”** A username only selects an identity; evidence of controlling an authenticator is what must be verified.
 
-**“Password đúng thì có thể tạo phiên dù MFA chưa xong.”** Với chính sách yêu cầu MFA, đó chỉ là trạng thái xác thực từng phần. API nghiệp vụ phải chờ toàn bộ yêu cầu hoàn tất.
+**“If the password is correct, a session can be created even if MFA is not done.”** When policy requires MFA, that is only a partially authenticated state. Business APIs must wait until all requirements are completed.
 
-**“Bất kỳ token nào từ IdP đều dùng được ở mọi API.”** Bên nhận phải kiểm tra token đúng nguồn, đối tượng nhận, loại và mục đích theo hợp đồng của nó.
+**“Any token from the IdP works on every API.”** The recipient must validate the token's issuer, intended audience, type, and purpose according to its contract.
 
-**“Đăng nhập thành công thì không cần kiểm tra quyền nữa.”** Xác thực tạo principal; phân quyền vẫn xét hành động, tài nguyên, tenant và điều kiện liên quan cho từng truy cập.
+**“Once login succeeds, permission checks are no longer needed.”** Authentication establishes a principal; authorization still evaluates action, resource, tenant, and relevant conditions for every access.
 
-**“MFA ngăn mọi dạng chiếm tài khoản.”** Hiệu quả phụ thuộc phương thức, đăng ký/khôi phục, ràng buộc giao thức và bảo vệ phiên. Một phiên bị đánh cắp hoặc một đường khôi phục yếu vẫn có thể dẫn tới truy cập trái phép.
+**“MFA prevents every form of account takeover.”** Effectiveness depends on the method, enrollment/recovery, protocol bindings, and session protection. A stolen session or a weak recovery path can still lead to unauthorized access.
 
-**“Xóa cookie là thu hồi toàn bộ truy cập.”** Cần xét phiên phía server, token đã phát, thiết bị khác và phiên tại hệ thống liên kết.
+**“Deleting the cookie revokes all access.”** You must account for server-side sessions, issued tokens, other devices, and sessions at federated systems.
 
-**“Dùng một thư viện tốt là không cần xem luồng.”** Thư viện giúp thực hiện giao thức nhưng cấu hình trust, ánh xạ tài khoản, yêu cầu MFA và vòng đời phiên vẫn thuộc trách nhiệm của hệ thống tích hợp.
+**“Using a good library means there is no need to inspect the flow.”** Libraries implement protocols, but trust configuration, account mapping, MFA requirements, and session lifecycle remain the responsibility of the integrating system.
 
-## 12. Cách đọc và thiết kế một quy trình xác thực
+## 12. How to read and design an authentication process
 
-Khi xem một luồng, hãy lần theo lời khai danh tính, nguồn bằng chứng, nơi kiểm chứng và điểm tạo principal. Xác định điều gì được tin trước và sau mỗi bước. Nếu một giá trị do client tự khai có thể chuyển thẳng thành principal hoặc thuộc tính quyền, ranh giới tin cậy có thể đang bị bỏ qua.
+When reviewing a flow, trace the identity claim, the source of evidence, where verification happens, and where the principal is established. Identify what is trusted before and after each step. If a client-supplied value can turn directly into a principal or permission attribute, a trust boundary may be bypassed.
 
-Tiếp theo, tách trạng thái đang chờ khỏi trạng thái đã hoàn tất. Xem giao dịch có ràng buộc đúng tài khoản, có hết hạn và có thể bị dùng lại hay không. Kiểm tra sự cố ở từng bước có làm hệ thống cấp phiên ngoài ý muốn hoặc dùng nhầm bằng chứng của giao dịch khác không.
+Next, separate pending state from completed state. Check whether the transaction is bound to the right account, expires, and can be replayed. Verify whether failures at any step can cause the system to issue a session unintentionally or misuse evidence from another transaction.
 
-Cuối cùng, theo kết quả xác thực tới request tài nguyên và tới lúc thu hồi. Một quy trình đầy đủ phải nối được bốn việc: kiểm chứng bằng chứng, tạo ngữ cảnh đáng tin, duy trì kết quả đúng giới hạn và kết thúc khả năng truy cập theo chính sách. Ranh giới giữa xác thực và phân quyền rõ ràng giúp IAM thực hiện từng trách nhiệm mà không suy diễn rằng một lần đăng nhập thành công giải quyết mọi vấn đề truy cập.
+Finally, follow the authentication result through to resource requests and up to revocation. A complete process must connect four tasks: verifying evidence, creating a trustworthy context, maintaining the result within proper bounds, and terminating access capability according to policy. A clear boundary between authentication and authorization enables IAM to fulfill each responsibility without assuming a single successful login solves every access problem.

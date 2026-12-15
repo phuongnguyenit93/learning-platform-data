@@ -1,142 +1,142 @@
-# Các điểm vào của hành trình khôi phục tài khoản
+# Account Recovery Journey Entry Points
 
-## 1. Điểm vào khôi phục có vai trò gì?
+## 1. What Role Does a Recovery Entry Point Play?
 
-**Điểm vào hành trình khôi phục — recovery journey entry point — là nơi người dùng bắt đầu hoặc tiếp tục một yêu cầu lấy lại khả năng kiểm soát tài khoản khi không thể sử dụng phương tiện xác thực như dự kiến.** Đó có thể là liên kết “Quên mật khẩu”, lựa chọn “Không dùng được phương thức này”, trang hỗ trợ chính thức hoặc liên kết tiếp tục một yêu cầu đã được tạo.
+**A recovery journey entry point is where a user starts or resumes a request to regain control of an account when they cannot use an authentication factor as expected.** It can be a "Forgot password" link, a "Can't use this method" option, an official support page, or a link to continue an already created request.
 
-Trong chương Recovery Journey của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, điểm vào cần phục vụ cả mất mật khẩu, MFA, passkey và thiết bị xác thực. Mục tiêu là giúp người dùng tìm được một đường xử lý phù hợp, đồng thời không tạo ra đường tắt để người khác chiếm tài khoản.
+In the Recovery Journey chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, entry points need to serve lost passwords, MFA, passkeys, and authenticators alike. The goal is to help users find an appropriate resolution path while not creating a shortcut for someone else to take over the account.
 
-Một điểm vào tốt cần trả lời được ba câu hỏi:
+A good entry point should answer three questions:
 
-1. Người dùng đang gặp vấn đề gì và muốn khôi phục khả năng nào?
-2. Hệ thống đang biết gì một cách đáng tin cậy về tài khoản, phiên và yêu cầu?
-3. Bước tiếp theo nào được chính sách cho phép trong ngữ cảnh đó?
+1. What problem is the user facing, and which capability do they want to recover?
+2. What does the system reliably know about the account, session, and request?
+3. What next step is permitted by policy in that context?
 
-Việc mở được trang khôi phục không chứng minh người truy cập là chủ tài khoản. Việc nhập đúng email cũng không cấp quyền thay mật khẩu. Điểm vào chỉ tiếp nhận ý định, xác lập ngữ cảnh ban đầu và dẫn người dùng tới bước kiểm tra phù hợp.
+Being able to open the recovery page does not prove the visitor is the account owner. Entering the right email does not grant permission to change the password either. The entry point only receives the intent, establishes the initial context, and guides the user to the appropriate verification step.
 
-Ví dụ, một người bấm “Mất điện thoại” tại màn hình MFA. Hệ thống biết người đó đang đi qua một ngữ cảnh đăng nhập nào đó, nhưng chưa thể kết luận họ được phép xóa MFA, đổi email khôi phục hoặc tạo session đầy đủ. Những quyền này cần quyết định riêng dựa trên bằng chứng và chính sách.
+For example, someone clicks "Lost phone" on the MFA screen. The system knows that person is passing through a certain sign-in context, but it cannot yet conclude they are allowed to remove MFA, change the recovery email, or create a full session. Those permissions require separate decisions based on evidence and policy.
 
-## 2. Phân biệt bắt đầu, tiếp tục và báo sự cố
+## 2. Distinguishing Start, Continuation, and Incident Reporting
 
-Các vị trí đều có thể dẫn tới khu vực trợ giúp tài khoản nhưng không mang cùng ý nghĩa:
+Different locations can lead to the account help area, but they do not carry the same meaning:
 
-| Loại điểm vào | Chức năng chính | Điều không được suy diễn |
+| Entry point type | Primary function | What must not be inferred |
 | --- | --- | --- |
-| Khám phá trợ giúp | Giải thích các lựa chọn khi không đăng nhập được | Người xem đã tạo yêu cầu khôi phục |
-| Khởi tạo yêu cầu | Tiếp nhận mục tiêu và dữ liệu tối thiểu để xử lý | Tài khoản đã được xác minh hoặc đã được thay đổi |
-| Tiếp tục yêu cầu | Đưa người giữ ngữ cảnh hoặc bằng chứng hợp lệ về đúng bước | Mọi quyền khôi phục đều đã được cấp |
-| Quản lý trong phiên đã đăng nhập | Xử lý mất phương tiện hoặc bổ sung phương án dự phòng trong ngữ cảnh có phiên | Phiên hiện tại đủ mạnh cho mọi thay đổi bảo mật |
-| Báo thay đổi không do mình thực hiện | Tiếp nhận tín hiệu nghi chiếm đoạt để xử lý sự cố | Người gửi báo cáo được quyền đặt lại toàn bộ tài khoản |
+| Help discovery | Explains options when unable to sign in | That the viewer has already created a recovery request |
+| Request initiation | Receives the goal and minimal data for processing | That the account has been verified or modified |
+| Request continuation | Brings a holder of valid context or evidence back to the right step | That all recovery permissions have already been granted |
+| In-session management | Handles lost authenticators or adds backup options within a session context | That the current session is strong enough for every security change |
+| Reporting unauthorized changes | Receives signals of suspected compromise for incident handling | That the reporter is authorized to reset the entire account |
 
-Một liên kết trong email đặt lại mật khẩu thường là điểm tiếp tục của yêu cầu đã có. Trang “Tôi không yêu cầu thay đổi này” là điểm báo sự cố. Cả hai không nên bị gom thành một nút có tác dụng cấp ngay quyền quản lý tài khoản.
+A link in a password reset email is usually a continuation point for an existing request. An "I didn't request this change" page is an incident reporting point. The two should not be combined into a single button that immediately grants account management permissions.
 
-Tương tự, liên kết “Đăng nhập lại” sau khi session hết hạn vẫn có thể chỉ dẫn đến luồng xác thực thông thường. Chỉ khi người dùng không còn sử dụng được phương tiện xác thực, hệ thống mới cần đưa ra lựa chọn khôi phục phù hợp.
+Similarly, a "Sign in again" link after a session expires may still only lead to the normal authentication flow. Only when the user can no longer use an authentication factor should the system present an appropriate recovery option.
 
-Sự phân biệt này giúp thông điệp sản phẩm chính xác: “Đã tiếp nhận yêu cầu” khác với “Đã xác minh”, “Đã gửi hướng dẫn” khác với “Đã hoàn tất”.
+This distinction keeps product messaging accurate: "Request received" differs from "Verified," and "Instructions sent" differs from "Completed."
 
-## 3. Những điểm vào thường gặp
+## 3. Common Entry Points
 
-### 3.1. Từ màn hình đăng nhập bằng mật khẩu
+### 3.1. From the Password Sign-In Screen
 
-Liên kết “Quên mật khẩu” cần dễ tìm tại nơi người dùng nhập hoặc chọn cách xác thực bằng mật khẩu. Điểm vào này thường tiếp nhận định danh tài khoản, rồi áp dụng chính sách để quyết định có thể gửi hướng dẫn qua kênh nào.
+The "Forgot password" link should be easy to find where users enter or choose password authentication. This entry point typically accepts an account identifier and then applies policy to decide which channel can be used to send instructions.
 
-Không nên mặc định yêu cầu này còn cho phép:
+This request should not by default also allow:
 
-- Xóa MFA đang được đăng ký.
-- Đổi email hoặc số điện thoại khôi phục.
-- Đăng ký passkey do người yêu cầu chọn.
-- Đăng xuất mọi thiết bị chỉ vì biểu mẫu công khai đã được gửi.
+- Removing enrolled MFA.
+- Changing the recovery email or phone number.
+- Enrolling a passkey chosen by the requester.
+- Signing out all devices solely because a public form was submitted.
 
-Nếu người dùng đặt lại được mật khẩu nhưng vẫn mất MFA, hệ thống cần cho họ một đường xử lý tiếp theo đúng phạm vi. Không nên âm thầm bỏ MFA để biến một lần đặt lại mật khẩu thành đăng nhập thành công.
+If a user successfully resets their password but still lacks MFA, the system needs to give them a next path with the proper scope. It should not silently drop MFA to turn a password reset into a successful sign-in.
 
-### 3.2. Từ màn hình yêu cầu MFA
+### 3.2. From the MFA Challenge Screen
 
-Người dùng có thể nhớ mật khẩu nhưng mất điện thoại, khóa bảo mật hoặc không còn mã dự phòng. Lựa chọn “Không dùng được phương thức này” nên xuất hiện tại bước MFA để họ không phải quay lại tìm một biểu mẫu đặt lại mật khẩu không giải quyết đúng vấn đề.
+A user may remember their password but lose their phone, security key, or remaining backup codes. A "Can't use this method" option should appear at the MFA step so they do not have to go back and look for a password reset form that does not solve the actual problem.
 
-Trước hết, hệ thống có thể cho chọn một phương tiện khác còn hợp lệ nếu chính sách cho phép. Dùng một phương tiện đã đăng ký để hoàn tất đăng nhập không nhất thiết là một lần khôi phục tài khoản.
+First, the system can let them choose another still-valid factor if policy allows. Using an already enrolled factor to complete sign-in is not necessarily an account recovery event.
 
-Chỉ khi cần thay đổi hoặc thiết lập lại phương tiện, yêu cầu mới đi vào nhánh khôi phục tương ứng. Ngữ cảnh đã nhập đúng mật khẩu có thể được sử dụng theo chính sách, nhưng không tự đủ để vô hiệu hóa yêu cầu yếu tố bổ sung.
+Only when a factor needs to be replaced or re-configured does the request enter the corresponding recovery branch. The context of having entered the correct password can be used according to policy, but it is not sufficient on its own to waive the additional factor requirement.
 
-### 3.3. Từ trải nghiệm đăng nhập bằng passkey
+### 3.3. From the Passkey Sign-In Experience
 
-Một thao tác passkey không thành công có thể do người dùng hủy hộp thoại, chọn nhầm thiết bị, thiết bị không sẵn sàng hoặc không còn phương tiện phù hợp. Không nên coi mọi lỗi hoặc lần hủy là bằng chứng passkey đã mất.
+An unsuccessful passkey operation can occur because the user dismissed the dialog, picked the wrong device, the device is unavailable, or no matching authenticator remains. Every error or cancellation should not be treated as proof that the passkey is lost.
 
-Giao diện có thể cung cấp lựa chọn thử lại, dùng phương tiện đã đăng ký khác hoặc tìm trợ giúp khôi phục. Các lựa chọn này cần phản ánh những khả năng sản phẩm thực sự hỗ trợ.
+The UI can offer options to retry, use another enrolled method, or seek recovery help. These choices need to reflect the capabilities the product actually supports.
 
-Nếu người dùng mất phương tiện cuối cùng, luồng cần đánh giá bằng chứng khôi phục trước khi cho đăng ký passkey mới. Một nút “Tạo passkey mới” xuất hiện sau lỗi đăng nhập không được trở thành cách bỏ qua việc chứng minh quyền với tài khoản.
+If the user has lost their last factor, the flow must evaluate recovery evidence before allowing a new passkey to be enrolled. A "Create new passkey" button appearing after a sign-in failure must not become a way to bypass proving rights to the account.
 
-### 3.4. Từ trang bảo mật khi vẫn còn session
+### 3.4. From the Security Page While Still Having a Session
 
-Người dùng có thể còn đăng nhập trên máy tính nhưng đã mất điện thoại dùng cho MFA. Trang quản lý bảo mật là một điểm vào có ích vì người dùng vẫn giữ một phần ngữ cảnh truy cập.
+A user may still be signed in on a computer but have lost the phone used for MFA. The security management page is a useful entry point because the user still retains part of their access context.
 
-Tuy nhiên, session có thể đã cũ, bị đánh cắp hoặc chưa đáp ứng mức xác thực cần thiết. Hệ thống cần xác định những thay đổi nào đòi hỏi xác thực lại, bằng chứng bổ sung hoặc một quy trình khôi phục riêng.
+However, the session may be stale, stolen, or not meet the required authentication level. The system needs to determine which changes require re-authentication, additional evidence, or a separate recovery workflow.
 
-Một session đang hoạt động không mặc nhiên cho phép thay kênh khôi phục, xóa mọi phương tiện rồi đăng ký lại. Tài khoản đích của thao tác trong phiên cũng cần được lấy từ ngữ cảnh máy chủ có thẩm quyền, không chỉ từ trường định danh do trình duyệt gửi.
+An active session does not implicitly allow changing recovery channels, deleting all factors, and re-enrolling. The target account of an in-session operation also needs to be taken from authoritative server context, not solely from an identifier field sent by the browser.
 
-Nếu người dùng còn đủ phương tiện để thực hiện quản lý thông thường, nên dẫn đến chức năng quản lý phương tiện phù hợp. Không cần buộc họ khai báo mất toàn bộ khả năng truy cập để thêm một phương án dự phòng.
+If the user still has enough factors to perform normal management, they should be guided to the appropriate authenticator management feature. There is no need to force them to declare total loss of access just to add a backup option.
 
-### 3.5. Từ trang trợ giúp hoặc nhân viên hỗ trợ
+### 3.5. From a Help Page or Support Agent
 
-Trang trợ giúp chính thức cần giúp người dùng nhận diện tình huống và tìm đúng đường xử lý. Nhân viên có thể tiếp nhận hồ sơ, giải thích bước tiếp theo và xử lý ngoại lệ trong phạm vi được cấp.
+The official help page should help users identify their situation and find the right processing path. Agents can intake cases, explain next steps, and handle exceptions within granted authority.
 
-Việc nói chuyện được với nhân viên, cung cấp mã phiếu hỗ trợ hoặc biết thông tin hồ sơ không tự chứng minh quyền sở hữu tài khoản. Nhánh hỗ trợ phải tuân theo chính sách xác minh và thẩm quyền phù hợp, thay vì trở thành cách đi vòng qua những điều kiện của nhánh tự phục vụ.
+Talking to an agent, providing a support ticket ID, or knowing profile details does not by itself prove account ownership. The support branch must follow appropriate verification policies and authority rather than becoming a bypass around self-service conditions.
 
-Nhân viên không nên yêu cầu người dùng đọc mật khẩu mới, OTP, mã dự phòng hoặc bí mật thiết lập MFA qua điện thoại hay ghi chú hỗ trợ. Bước nhập bí mật cần diễn ra trên bề mặt được thiết kế cho mục đích đó.
+Agents should not ask users to read out a new password, OTP, backup code, or MFA setup secret over the phone or in support notes. Entering secrets needs to happen on a surface designed for that purpose.
 
-### 3.6. Từ thông báo hoặc liên kết tiếp tục
+### 3.6. From Notifications or Continuation Links
 
-Email, tin nhắn và thông báo có thể đưa người dùng về một yêu cầu đang chờ. Hệ thống cần kiểm tra quyền tiếp tục, thời hạn, mục đích và trạng thái hiện tại của yêu cầu.
+Emails, text messages, and notifications can bring a user back to a pending request. The system needs to check continuation permission, expiration, purpose, and the request's current state.
 
-Liên kết có thể hết hạn, đã được dùng, bị chuyển tiếp hoặc được mở trên một trình duyệt khác. Mỗi tình huống cần có kết quả rõ ràng, nhưng thông báo lỗi không được tiết lộ thông tin tài khoản cho người không có quyền xem.
+A link may be expired, already used, forwarded, or opened in a different browser. Each scenario needs a clear outcome, while error messages must not disclose account information to unauthorized viewers.
 
-Nếu liên kết được mở bởi trình xem trước hoặc công cụ kiểm tra thư, thao tác mở không nên tự hoàn thành thay đổi bảo mật hoặc tiêu thụ quyền thay đổi một lần. Việc tiếp tục tới hành động có tác động cần một bước được kiểm soát riêng.
+If a link is opened by an email previewer or mail scanner, the open action should not automatically complete a security change or consume a one-time modification grant. Proceeding to an impactful action requires a separately controlled step.
 
-### 3.7. Từ ứng dụng dùng nhà cung cấp danh tính bên ngoài
+### 3.7. From an Application Using an External Identity Provider
 
-Với đăng nhập liên kết, ứng dụng và nhà cung cấp danh tính có thể sở hữu các phần khác nhau của hành trình. Điểm vào cần xác định thành phần nào có thẩm quyền khôi phục phương tiện đang bị mất.
+With federated sign-in, the application and the identity provider may own different parts of the journey. The entry point needs to determine which party has authority to recover the lost factor.
 
-Nếu mật khẩu do nhà cung cấp danh tính quản lý, ứng dụng không thể sửa mật khẩu đó bằng một biểu mẫu nội bộ. Việc dẫn sang hệ thống phù hợp cần dựa trên cấu hình được tin cậy, không lấy một URL chuyển hướng tùy ý do người dùng gửi.
+If the password is managed by the identity provider, the application cannot change that password with an internal form. Routing to the appropriate system must rely on trusted configuration, not an arbitrary redirect URL submitted by the user.
 
-Không nên tự tạo một phương thức đăng nhập cục bộ yếu hơn chỉ để giúp người dùng bỏ qua nhà cung cấp đang yêu cầu xác minh. Một phương án thay thế chỉ hợp lệ khi đã được sản phẩm thiết kế và chính sách cho phép.
+One should not invent a weaker local sign-in method just to help users bypass an identity provider that requires verification. An alternative method is valid only when designed into the product and permitted by policy.
 
-## 4. Chọn đúng luồng từ thông tin đầu vào
+## 4. Choosing the Right Flow from Input Information
 
-Các điểm vào khác nhau nên hội tụ về những quy tắc quyết định nhất quán. Khác biệt về giao diện không phải lý do để cùng một thay đổi nhận yêu cầu xác minh yếu hơn ở một kênh khác.
+Different entry points should converge on consistent decision rules. Differences in UI are no reason for the same change to receive weaker verification requirements on another channel.
 
-Một cách phân loại ban đầu:
+An initial classification approach:
 
-| Tình huống người dùng nêu | Điều cần làm rõ | Hướng xử lý có thể phù hợp |
+| Situation stated by the user | What needs clarification | Potentially appropriate handling path |
 | --- | --- | --- |
-| Quên mật khẩu | Còn phương án xác minh nào được chấp nhận? | Đặt lại mật khẩu; vẫn giữ các yêu cầu MFA có hiệu lực |
-| Không dùng được một yếu tố MFA | Có yếu tố khác hoặc phương án dự phòng hợp lệ không? | Dùng phương án còn lại, hoặc khôi phục yếu tố theo chính sách |
-| Không đăng nhập được bằng passkey | Đây là lỗi thao tác, vấn đề thiết bị hay mất phương tiện? | Thử lại, chọn phương tiện khác hoặc bắt đầu khôi phục |
-| Mất thiết bị nhưng còn session | Session hiện tại có thẩm quyền đến đâu? | Xác thực bổ sung hoặc khôi phục để thay phương tiện và xử lý truy cập cũ |
-| Mất mọi phương án đã đăng ký | Có đường xác minh thay thế đáng tin cậy không? | Xét nhánh bổ sung được cho phép; không cam kết chắc chắn khôi phục |
-| Nghi tài khoản bị chiếm | Có thay đổi trái phép và đường truy cập nào cần xử lý? | Chuyển nhánh rủi ro phù hợp, vượt ra ngoài việc chỉ thay mật khẩu |
+| Forgot password | Which acceptable verification options remain? | Reset password; keep active MFA requirements in force |
+| Cannot use an MFA factor | Are there other valid factors or backup options? | Use a remaining option, or recover the factor per policy |
+| Cannot sign in with passkey | Is this an interaction error, device issue, or lost authenticator? | Retry, choose another method, or start recovery |
+| Lost device while still having a session | What authority does the current session hold? | Additional authentication or recovery to replace factors and handle old access |
+| Lost all enrolled options | Is there a reliable alternative verification path? | Consider permitted supplementary branch; do not guarantee recovery |
+| Suspected account compromise | What unauthorized changes and access paths need handling? | Route to appropriate risk branch beyond just changing the password |
 
-Người dùng chọn lý do là cung cấp một lời khai về vấn đề đang gặp. Lựa chọn đó không được trực tiếp điều khiển những trường như “bỏ qua MFA”, “đã xác minh” hoặc “cấp session đầy đủ”.
+The user selecting a reason provides a statement about the problem they are experiencing. That selection must not directly control fields such as "skip MFA," "verified," or "grant full session."
 
-Địa chỉ liên hệ mới do người yêu cầu nhập cũng chỉ là dữ liệu được khai báo. Không nên gửi quyền khôi phục vào đó rồi coi việc nhận được quyền ấy là bằng chứng độc lập rằng họ kiểm soát tài khoản cũ.
+A new contact address entered by the requester is likewise only declared data. One should not send recovery authority to it and then treat receiving that authority as independent proof that they control the old account.
 
-Nếu không có phương án nào đáp ứng chính sách, hệ thống cần giải thích hướng xử lý còn được hỗ trợ. Khả năng hỗ trợ người dùng không đồng nghĩa phải có một đường khôi phục thành công cho mọi trường hợp.
+If no option satisfies policy, the system should explain what handling paths are still supported. Supporting users does not mean there must be a successful recovery path for every case.
 
-## 5. Hợp đồng của bước khởi tạo yêu cầu
+## 5. Contract of the Request Initiation Step
 
-### 5.1. Dữ liệu tối thiểu và nguồn tin cậy
+### 5.1. Minimal Data and Sources of Trust
 
-Một yêu cầu khởi tạo có thể gồm định danh tài khoản, vấn đề đang gặp, ngôn ngữ và ngữ cảnh cần thiết để quay lại ứng dụng. Không phải trường nào do trình duyệt gửi cũng có cùng độ tin cậy.
+An initiation request can include an account identifier, the problem encountered, language, and context needed to return to the application. Not every field sent by the browser has the same level of trust.
 
-| Dữ liệu | Cách sử dụng phù hợp |
+| Data | Appropriate usage |
 | --- | --- |
-| Định danh tài khoản do người dùng nhập | Tìm đối tượng theo quy tắc chuẩn hóa của hệ thống; chưa phải bằng chứng |
-| Lý do khôi phục | Chọn nhánh cần đánh giá; chưa cấp quyền thực hiện |
-| Session hoặc thử thách đăng nhập trước đó | Kiểm tra tại máy chủ trước khi sử dụng làm ngữ cảnh |
-| Nguồn truy cập do giao diện gửi | Gợi ý điều hướng hoặc phân tích; không quyết định thẩm quyền |
-| Gợi ý tổ chức | Đối chiếu với cấu hình và quan hệ tài khoản đáng tin cậy |
-| Địa chỉ quay lại | Chỉ chấp nhận đích thuộc chính sách cho phép |
-| Kênh liên hệ mới | Dữ liệu cần xác minh trong quy trình riêng; không tự là kênh khôi phục tin cậy |
+| User-entered account identifier | Look up target per system normalization rules; not yet evidence |
+| Recovery reason | Select branch to evaluate; does not yet grant execution rights |
+| Prior session or sign-in challenge | Verify on the server before using as context |
+| Access source sent by the UI | Navigation hint or analytics; does not determine authority |
+| Organization hint | Cross-check against trusted configuration and account relationships |
+| Return address | Accept only destinations permitted by policy |
+| New contact channel | Data requiring verification in a separate flow; not automatically a trusted recovery channel |
 
-Ví dụ minh họa cho một yêu cầu công khai:
+Illustrative example of a public request:
 
 ```http
 POST /recovery/intents
@@ -150,250 +150,250 @@ Content-Type: application/json
 }
 ```
 
-Tên endpoint và trường chỉ có tính minh họa. Máy chủ cần giới hạn dữ liệu, kiểm tra các giá trị cho phép và gắn ngữ cảnh xác thực thực sự bằng cơ chế của mình. Giá trị `entry_surface` do client gửi không chứng minh người đó đã vượt qua bước mật khẩu.
+Endpoint and field names are illustrative only. The server needs to constrain inputs, validate allowed values, and bind real authentication context using its own mechanisms. A client-sent `entry_surface` value does not prove the person passed the password step.
 
-Không nhận các trường công khai như `verified=true`, `skip_mfa=true` hoặc `approved_actions` rồi dùng chúng làm quyết định bảo mật.
+Do not accept public fields like `verified=true`, `skip_mfa=true`, or `approved_actions` and use them to make security decisions.
 
-### 5.2. Phản hồi khởi tạo không phải kết quả khôi phục
+### 5.2. Initiation Response Is Not a Recovery Outcome
 
-Với một yêu cầu được tiếp nhận để xử lý, phản hồi có thể mang thông điệp nhất quán:
+For a request accepted for processing, the response can carry a consistent message:
 
 ```json
 {
   "status": "RECEIVED",
-  "message": "Nếu thông tin phù hợp với điều kiện khôi phục, hướng dẫn sẽ được gửi qua kênh được hỗ trợ."
+  "message": "If the information matches recovery eligibility criteria, instructions will be sent via a supported channel."
 }
 ```
 
-Phản hồi này không khẳng định tài khoản tồn tại, thư đã đến, bằng chứng đã đạt hoặc thay đổi đã được cho phép. Thực tế xử lý cần được quản lý riêng.
+This response does not assert that the account exists, the message arrived, evidence passed, or changes were permitted. Actual processing must be managed separately.
 
-Nếu sử dụng mã tiếp nhận để hiển thị tiến độ, mã đó không tự là quyền xem mọi dữ liệu hồ sơ. Việc tra cứu phải bảo vệ thông tin tài khoản và không mở ra một đường dò tài khoản khác.
+If an intake code is used to display progress, that code does not automatically grant permission to view all case data. Lookups must protect account information and not open another account enumeration vector.
 
-### 5.3. Không thay đổi bảo mật chỉ vì đã nhận yêu cầu
+### 5.3. Make No Security Changes Merely Because a Request Was Received
 
-Bước khởi tạo công khai không nên tự đặt lại mật khẩu, vô hiệu hóa MFA, xóa passkey hay thu hồi toàn bộ session của tài khoản được nhập.
+A public initiation step should not automatically reset passwords, disable MFA, delete passkeys, or revoke all sessions of the entered account.
 
-Nếu một người ngoài chỉ cần điền email là làm chủ tài khoản mất khả năng truy cập, biểu mẫu khôi phục đã trở thành công cụ gây gián đoạn. Những biện pháp ứng phó rủi ro cần có căn cứ và thẩm quyền tương ứng, tách khỏi thao tác tiếp nhận thông thường.
+If an outsider can cause the account owner to lose access simply by filling in an email address, the recovery form has become a disruption tool. Risk-response measures require corresponding grounds and authority, separate from routine intake operations.
 
-## 6. Các kiểm soát cần có ngay tại điểm vào
+## 6. Controls Needed Right at the Entry Point
 
-### 6.1. Hạn chế dò tìm tài khoản
+### 6.1. Limiting Account Enumeration
 
-Một biểu mẫu có thể làm lộ tài khoản tồn tại qua thông điệp, mã trạng thái, kích thước phản hồi, thời gian xử lý hoặc dữ liệu trả về. Chỉ đổi câu “email không tồn tại” thành câu chung chưa chắc đã che được các khác biệt khác.
+A form can leak account existence through messages, status codes, response sizes, processing times, or returned data. Merely changing "email does not exist" to a generic sentence may not hide other observable differences.
 
-Ở bề mặt chưa xác minh, nên thiết kế phản hồi nhất quán và giảm các khác biệt có thể quan sát giữa những định danh tồn tại và không tồn tại. Những chi tiết như tài khoản có MFA gì, có passkey hay không hoặc kênh khôi phục cụ thể nào không nên được hiển thị tùy tiện.
+On unverified surfaces, responses should be designed consistently to reduce observable differences between existing and non-existing identifiers. Details such as what MFA the account has, whether it has passkeys, or which specific recovery channels exist should not be displayed arbitrarily.
 
-Xử lý bất đồng bộ có thể giúp tách việc tiếp nhận khỏi gửi thông báo và giảm một số khác biệt, nhưng không tự bảo đảm chống dò tìm. Cần xét cả hành vi của hệ thống khi bị giới hạn tần suất, khi kênh gửi lỗi và khi người dùng tra cứu tiến độ.
+Asynchronous processing can help decouple intake from message delivery and reduce some differences, but it does not automatically guarantee anti-enumeration. One must also consider system behavior under rate limiting, channel delivery failures, and progress lookups.
 
-Thông tin chi tiết hơn có thể được cung cấp sau khi đã thiết lập ngữ cảnh có quyền phù hợp. Ranh giới này cần được xác định theo chính sách, không chỉ theo việc người truy cập đã biết một địa chỉ email.
+More detailed information can be provided after an appropriately authorized context is established. This boundary must be defined by policy, not merely by whether a visitor knows an email address.
 
-### 6.2. Hạn chế gửi hàng loạt và gây phiền nhiễu
+### 6.2. Limiting Mass Sending and Harassment
 
-Kẻ tấn công có thể sử dụng điểm vào để gửi liên kết liên tục, thử nhiều định danh hoặc ép bộ phận hỗ trợ mở hàng loạt hồ sơ.
+Attackers can use entry points to repeatedly send links, probe many identifiers, or force support to open large numbers of cases.
 
-Kiểm soát nên xét nhiều chiều, chẳng hạn nguồn truy cập, định danh đích, ngữ cảnh thiết bị và hành vi toàn hệ thống. Chỉ giới hạn theo địa chỉ IP có thể bỏ sót nguồn phân tán và gây ảnh hưởng người dùng cùng mạng.
+Controls should consider multiple dimensions, such as request origin, target identifier, device context, and system-wide behavior. Limiting solely by IP address can miss distributed sources and impact users sharing a network.
 
-Các biện pháp có thể gồm giới hạn tốc độ, gộp yêu cầu lặp, giới hạn gửi lại và thử thách chống tự động hóa khi phù hợp. Thử thách chống bot không phải bằng chứng sở hữu tài khoản; nó chỉ xử lý một phần vấn đề tự động hóa.
+Measures can include rate limiting, deduplicating repeated requests, resend limits, and anti-automation challenges where appropriate. Anti-bot challenges are not proof of account ownership; they only address part of the automation problem.
 
-Không nên khóa đăng nhập hợp lệ hoặc vô hiệu hóa phương tiện hiện có chỉ vì người ngoài gửi nhiều yêu cầu khôi phục. Khi phải áp dụng hạn chế, cần giữ đường xử lý cho người dùng hợp lệ và tránh phản hồi làm lộ trạng thái tài khoản.
+Valid sign-in should not be locked or existing factors disabled just because an outsider sends many recovery requests. When restrictions must be applied, keep a processing path open for legitimate users and avoid responses that leak account state.
 
-### 6.3. Giữ nguyên yêu cầu chính sách khi đổi kênh
+### 6.3. Preserving Policy Requirements Across Channel Switches
 
-Một người có thể thử bắt đầu ở web, chuyển sang ứng dụng rồi gọi hỗ trợ để tìm nhánh ít kiểm tra nhất. Nếu cùng một thay đổi được thực hiện qua nhiều kênh, các kênh phải tuân theo các điều kiện bảo mật áp dụng cho thay đổi đó.
+Someone might try starting on the web, switching to the app, and then calling support to look for the branch with the fewest checks. If the same change is performed across multiple channels, all channels must comply with the security conditions applicable to that change.
 
-Điều này không bắt buộc mọi kênh dùng giao diện giống hệt nhau. Nhánh thủ công có thể thu thập bằng chứng khác, nhưng phải có căn cứ để bằng chứng ấy đáp ứng chính sách. Không được tự hạ yêu cầu chỉ vì thao tác đến từ nhân viên hoặc vì người dùng chọn “thử cách khác”.
+This does not force every channel to use an identical UI. A manual branch may collect different evidence, but there must be a basis showing that evidence satisfies policy. Requirements must not be lowered just because an action comes from an agent or because the user chose "try another way."
 
-Trạng thái quan trọng cần nằm ở máy chủ và có quy tắc chuyển tiếp rõ ràng. Việc làm mới trang hoặc mở ứng dụng không được biến “đang chờ xác minh” thành “đã phê duyệt”.
+Critical state needs to reside on the server with clear transition rules. Refreshing the page or opening the app must not turn "awaiting verification" into "approved."
 
-### 6.4. Bảo vệ yêu cầu có trạng thái
+### 6.4. Protecting Stateful Requests
 
-Các thao tác sử dụng cookie hoặc phiên để tiếp tục cần được bảo vệ trước việc bị khởi tạo từ ngữ cảnh ngoài ý muốn. Tùy kiến trúc, cơ chế có thể gồm kiểm tra nguồn yêu cầu, token chống CSRF và cấu hình cookie phù hợp.
+Operations that use cookies or sessions to continue must be protected against initiation from unintended contexts. Depending on architecture, mechanisms can include request origin checks, anti-CSRF tokens, and appropriate cookie attributes.
 
-Một yêu cầu khôi phục cần liên kết đúng tài khoản, mục đích và bước hiện tại. Không cho phép lấy bằng chứng của hồ sơ A rồi áp dụng thay đổi lên tài khoản B bằng cách sửa tham số trong trình duyệt.
+A recovery request needs to bind the correct account, purpose, and current step. It must not be possible to take evidence from case A and apply a change to account B by modifying browser parameters.
 
-Trạng thái ngắn hạn trên trình duyệt cũng cần được bảo vệ theo chức năng của nó. Không đặt token khôi phục dài hạn trong bộ nhớ dễ bị nhiều thành phần đọc chỉ để tiện chuyển trang. Khi sử dụng cookie để giữ một phiên khôi phục, cần giới hạn quyền, thời hạn và đường sử dụng của phiên đó.
+Short-lived state in the browser also needs protection appropriate to its function. Do not place long-lived recovery tokens in storage easily read by many components just for page-navigation convenience. When using cookies to hold a recovery session, restrict that session's permissions, lifetime, and usage paths.
 
-### 6.5. Kiểm soát đích quay lại và nguồn liên kết
+### 6.5. Controlling Return Destinations and Link Origins
 
-Sau khôi phục, sản phẩm thường muốn đưa người dùng về đúng trang hoặc ứng dụng. Tham số như `return_to` không được trở thành URL chuyển hướng mở tới bất kỳ miền nào.
+After recovery, products often want to take the user back to the right page or app. Parameters such as `return_to` must not become an open redirect URL to arbitrary domains.
 
-Một thiết kế có thể ưu tiên đường dẫn nội bộ được cho phép, đối chiếu đích với cấu hình tin cậy và lưu ngữ cảnh quay lại phía máy chủ. Nếu có nhiều ứng dụng hoặc tổ chức, cần ràng buộc đích với ứng dụng, tổ chức và yêu cầu tương ứng.
+A design can prefer allowed internal paths, validate destinations against trusted configuration, and store return context on the server. If there are multiple applications or organizations, bind the destination to the corresponding app, organization, and request.
 
-Khi tạo liên kết gửi ra ngoài, nên sử dụng địa chỉ gốc đã được cấu hình tin cậy. Không tự xây URL khôi phục từ một giá trị host do yêu cầu công khai cung cấp mà chưa kiểm tra.
+When generating outbound links, use a pre-configured trusted origin address. Do not construct recovery URLs from an unvalidated host value supplied by a public request.
 
-Người dùng cũng cần nhận diện được miền và ứng dụng chính thức để tránh bị dẫn sang trang giả. Các hướng dẫn phải dẫn tới bề mặt do sản phẩm kiểm soát, thay vì yêu cầu người dùng gửi bí mật qua một cuộc trò chuyện bất kỳ.
+Users also need to recognize the official domain and app to avoid being led to fake pages. Instructions should direct to product-controlled surfaces rather than asking users to send secrets over an arbitrary chat.
 
-## 7. Liên kết tiếp tục và chuyển giữa web, ứng dụng, thiết bị
+## 7. Continuation Links and Moving Between Web, App, and Devices
 
-### 7.1. Phân biệt truy cập liên kết với tiêu thụ quyền
+### 7.1. Distinguishing Link Access from Grant Consumption
 
-Một liên kết chứa token là một cách mang quyền hoặc bằng chứng có giới hạn. Nó cần được kiểm tra về tài khoản đích, mục đích, thời hạn và trạng thái sử dụng theo thiết kế.
+A link containing a token is a way of carrying limited authority or evidence. It must be checked for target account, purpose, expiration, and usage state as designed.
 
-Tuy nhiên, lần truy cập đầu tiên có thể do hệ thống xem trước thư thực hiện. Vì vậy, mở một URL bằng yêu cầu đọc không nên tự đặt mật khẩu, vô hiệu hóa yếu tố hoặc tiêu thụ quyền thay đổi không thể lấy lại chỉ vì có một lượt tải trang.
+However, the first access may be performed by an email previewer. Therefore, opening a URL with a read request should not automatically set a password, disable a factor, or consume an unrecoverable modification grant solely from a page load.
 
-Có thể tách bước hiển thị hoặc kiểm tra khả năng tiếp tục khỏi bước xác nhận có tác động. Bước áp dụng thay đổi vẫn phải kiểm tra lại điều kiện hiện tại và tiêu thụ quyền một lần bằng cơ chế nhất quán.
+Displaying or checking continuation eligibility can be separated from the impactful confirmation step. The step that applies the change must still re-verify current conditions and consume the one-time grant through a consistent mechanism.
 
-Quyền được kiểm tra trước đó không được coi là còn hợp lệ mãi. Hồ sơ có thể đã hoàn tất, token có thể đã bị thu hồi hoặc một thay đổi quan trọng có thể làm quyết định cũ mất hiệu lực.
+Previously checked authority must not be treated as valid forever. The case may already be completed, the token may have been revoked, or an important change may have invalidated the prior decision.
 
-### 7.2. Tránh làm rò rỉ token trong hành trình
+### 7.2. Avoiding Token Leakage During the Journey
 
-URL chứa token có thể đi vào lịch sử, nhật ký, hệ thống phân tích hoặc dữ liệu được gửi kèm khi tải tài nguyên khác. Cần hạn chế nơi token xuất hiện và những thành phần có thể nhận nó.
+URLs containing tokens can enter history, logs, analytics systems, or data sent when loading other resources. Where the token appears and which components can receive it must be restricted.
 
-Một thiết kế có thể đổi token ban đầu sang một ngữ cảnh khôi phục giới hạn sau khi kiểm tra phù hợp, rồi chuyển người dùng sang một URL sạch. Cách thực hiện phải giữ đúng thời điểm tiêu thụ quyền và khả năng tiếp tục; không mặc định rằng bất kỳ lần đổi token nào cũng đã hoàn tất khôi phục.
+A design can exchange the initial token for a scoped recovery context after appropriate validation, and then redirect the user to a clean URL. The implementation must preserve the proper timing of grant consumption and continuation capability; never assume every token exchange means recovery is complete.
 
-Các trang mang dữ liệu khôi phục cần cân nhắc tài nguyên bên thứ ba, chính sách referrer và việc ghi log tại proxy hoặc dịch vụ giám sát. Không ghi token nguyên vẹn vào sự kiện phân tích chỉ để đo nguồn truy cập.
+Pages handling recovery data need to consider third-party resources, referrer policies, and logging at proxies or monitoring services. Do not log raw tokens in analytics events just to measure traffic sources.
 
-### 7.3. Chuyển sang ứng dụng không làm tăng độ tin cậy
+### 7.3. Switching to an App Does Not Increase Trust
 
-Liên kết mở ứng dụng cần sử dụng cơ chế liên kết và xác minh đích phù hợp với nền tảng. Việc một ứng dụng nhận được tham số từ URL không đủ chứng minh quyền thay đổi tài khoản.
+Links that open an app need to use platform-appropriate deep linking and destination verification mechanisms. The fact that an app received parameters from a URL is not sufficient proof of authority to modify the account.
 
-Backend vẫn phải kiểm tra token, hồ sơ và phạm vi. Tránh dựa hoàn toàn vào một tham số như `approved=true` hoặc việc ứng dụng đã mở thành công.
+The backend must still verify the token, case, and scope. Avoid relying solely on a parameter like `approved=true` or the fact that the app opened successfully.
 
-Nếu ứng dụng không được cài, đường quay về web cần giữ được ý nghĩa của hành trình và không gửi người dùng qua một chuỗi chuyển hướng ngoài kiểm soát. Đường dự phòng phải giữ nguyên yêu cầu xác minh.
+If the app is not installed, the fallback to web must preserve the journey's semantics and not send the user through an uncontrolled redirect chain. The fallback path must preserve verification requirements.
 
-### 7.4. Đổi trình duyệt hoặc mở lại liên kết
+### 7.4. Switching Browsers or Re-opening Links
 
-Có những thiết kế yêu cầu ngữ cảnh cùng trình duyệt; có những thiết kế cho phép tiếp tục trên thiết bị khác bằng bằng chứng riêng. Điều quan trọng là nêu rõ điều kiện và xử lý nhất quán.
+Some designs require the same browser context; some designs allow continuing on another device with separate evidence. What matters is stating conditions clearly and handling them consistently.
 
-Không nên buộc người dùng mở cùng thiết bị đã mất mà không cung cấp hướng xử lý được hỗ trợ. Ngược lại, cho phép đổi thiết bị cũng không có nghĩa bỏ mọi kiểm tra gắn kết yêu cầu.
+Users should not be forced to open the very device they lost without providing a supported path. Conversely, allowing a device switch does not mean dropping all request-binding checks.
 
-Nếu ngữ cảnh không hợp lệ, giao diện cần nói rõ cách tiếp tục an toàn hoặc bắt đầu lại. Không nên hiển thị lỗi chung rồi tự mở một yêu cầu mới vô hạn mỗi khi người dùng bấm lại liên kết.
+If the context is invalid, the UI should state clearly how to safely continue or start over. It should not show a generic error and endlessly open a new request every time the user clicks the link again.
 
-Một liên kết đã dùng có thể đưa người có quyền tới kết quả đã ghi nhận, nhưng không được cấp thêm một lần thay đổi. Một mã hồ sơ hoặc địa chỉ URL dễ chia sẻ không tự cấp quyền xem chi tiết tài khoản.
+An already-used link may bring an authorized person to the recorded outcome, but it must not grant another modification attempt. A case ID or easily shareable URL does not automatically grant permission to view account details.
 
-## 8. Trải nghiệm người dùng và thông điệp ở điểm vào
+## 8. User Experience and Messaging at Entry Points
 
-### 8.1. Dùng tên lựa chọn mô tả vấn đề
+### 8.1. Using Option Names That Describe the Problem
 
-Người dùng thường biết mình mất gì, nhưng không biết tên nội bộ của từng luồng. Các lựa chọn có thể mô tả vấn đề trực tiếp:
+Users usually know what they lost, not the internal names of individual flows. Options can describe the problem directly:
 
-| Ngữ cảnh | Lựa chọn có thể hiển thị |
+| Context | Option that can be displayed |
 | --- | --- |
-| Đăng nhập bằng mật khẩu | “Quên mật khẩu” |
-| Đang yêu cầu một yếu tố bổ sung | “Không dùng được phương thức này” |
-| Gặp khó khăn với passkey | “Thử lại” hoặc “Dùng cách đăng nhập khác” nếu được hỗ trợ |
-| Mất thiết bị xác thực | “Tôi bị mất thiết bị xác thực” |
-| Phát hiện thay đổi lạ | “Tôi không thực hiện thay đổi này” |
-| Đã có yêu cầu đang xử lý | “Tiếp tục yêu cầu” trong ngữ cảnh được phép |
+| Password sign-in | "Forgot password" |
+| Additional factor challenged | "Can't use this method" |
+| Difficulty with passkey | "Try again" or "Use another sign-in method" if supported |
+| Lost authenticator device | "I lost my authentication device" |
+| Unrecognized change spotted | "I didn't make this change" |
+| Request already in progress | "Continue request" within permitted context |
 
-Lựa chọn nên dẫn đến hành vi thực tế được sản phẩm hỗ trợ. “Dùng cách khác” không nên kết thúc bằng việc yêu cầu lại chính phương tiện mà người dùng vừa khai báo đã mất.
+Options should lead to actual behavior supported by the product. "Try another way" should not end up asking again for the exact factor the user just declared lost.
 
-Không nên đặt một hướng dẫn duy nhất như “Hãy đăng nhập để liên hệ hỗ trợ” trên mọi nhánh của người đang không thể đăng nhập. Nếu có kênh tiếp nhận ngoài phiên, cần nêu rõ rằng tiếp nhận hồ sơ chưa phải xác minh danh tính.
+Do not place a single instruction like "Sign in to contact support" on every branch for people who currently cannot sign in. If an unauthenticated intake channel exists, state clearly that submitting a case is not identity verification.
 
-### 8.2. Nói rõ điều đã xảy ra và bước tiếp theo
+### 8.2. Clearly Stating What Happened and What Comes Next
 
-| Trạng thái thực tế | Thông điệp phù hợp |
+| Actual state | Appropriate message |
 | --- | --- |
-| Đã nhận biểu mẫu công khai | Đã tiếp nhận; hướng dẫn sẽ được gửi nếu yêu cầu phù hợp với điều kiện |
-| Đang chờ người dùng thực hiện bước được cấp | Nêu bước tiếp theo trong ngữ cảnh có quyền xem |
-| Liên kết không còn cho phép tiếp tục | Giải thích không thể dùng liên kết này; cung cấp đường xử lý an toàn |
-| Người dùng chưa đủ bằng chứng | Nêu các lựa chọn được chính sách hỗ trợ, không hứa cấp quyền |
-| Thay đổi đã được áp dụng nhưng còn công việc bắt buộc | Nêu phần đã xảy ra và phần đang xử lý, nếu người xem có quyền biết |
-| Khôi phục đã hoàn tất | Nêu phạm vi đã hoàn tất và yêu cầu đăng nhập hoặc xác thực tiếp theo |
+| Public form received | Received; instructions will be sent if the request meets eligibility criteria |
+| Waiting for user to take a granted step | State the next step within an authorized viewing context |
+| Link no longer permits continuation | Explain that this link cannot be used; provide a safe handling path |
+| User lacks sufficient evidence | List policy-supported options without promising grant issuance |
+| Change applied with mandatory tasks remaining | State what occurred and what is still processing, if the viewer is authorized to know |
+| Recovery completed | State the completed scope and next required sign-in or authentication |
 
-Thông điệp cần tránh tạo cảm giác đã chiếm lại tài khoản khi hệ thống mới gửi thư. Cũng không nên nói “mọi thiết bị đã đăng xuất” nếu nơi thực thi truy cập chưa bảo đảm điều đó.
+Messages should avoid giving the impression that the account has already been reclaimed when the system has only sent an email. Nor should they say "all devices signed out" unless the access enforcement points have guaranteed it.
 
-Với người dùng dùng trình đọc màn hình, bàn phím hoặc thiết bị có hạn chế, các điểm vào vẫn cần dễ tìm và thao tác được. Một cơ chế chống lạm dụng không truy cập được có thể đẩy người dùng sang hỗ trợ thủ công mà vẫn không giải quyết được rủi ro ban đầu.
+For users relying on screen readers, keyboards, or constrained devices, entry points still need to be easy to find and operate. An inaccessible anti-abuse mechanism can push users to manual support without solving the underlying risk.
 
-### 8.3. Giữ thông tin hỗ trợ ở mức cần thiết
+### 8.3. Keeping Support Information Minimal
 
-Trước xác minh, không nên liệt kê phương tiện, địa chỉ liên hệ hoặc tiến độ chi tiết chỉ để người dùng thấy hành trình có vẻ cá nhân hóa.
+Before verification, do not list factors, contact addresses, or detailed progress just to make the journey look personalized.
 
-Sau khi có quyền xem phù hợp, thông tin gợi ý có thể giúp người dùng chọn đúng phương án. Phạm vi hiển thị cần theo chính sách; che một phần địa chỉ không tự làm mọi dữ liệu trở nên an toàn để công khai.
+Once appropriate viewing rights exist, hints can help users choose the right option. Display scope must follow policy; masking part of an address does not automatically make any piece of data safe to expose publicly.
 
-Giao diện cũng cần tránh yêu cầu quá nhiều dữ liệu nhạy cảm ở bước đầu. Việc thu thập bằng chứng nên có mục đích rõ ràng, quyền truy cập phù hợp và vị trí lưu trữ được kiểm soát.
+The UI should also avoid requesting too much sensitive data at the initial step. Evidence collection should have a clear purpose, proper access controls, and controlled storage locations.
 
-## 9. Ví dụ xuyên suốt: còn mật khẩu nhưng mất điện thoại MFA
+## 9. End-to-End Example: Retaining Password but Losing MFA Phone
 
-Mai không còn điện thoại dùng cho MFA nhưng vẫn nhớ mật khẩu. Mai bấm “Quên mật khẩu”, nhận hướng dẫn đặt lại mật khẩu, rồi lại bị chặn tại bước MFA. Đây là một hành trình có điểm vào dễ tìm nhưng định tuyến chưa giải quyết đúng nhu cầu.
+Mai no longer has the phone used for MFA but still remembers her password. Mai clicks "Forgot password," receives password reset instructions, and then gets blocked at the MFA step again. This is a journey with an easy-to-find entry point whose routing fails to solve the real need.
 
-Một thiết kế phù hợp hơn có thể diễn ra như sau:
+A better design could proceed as follows:
 
-1. Tại màn hình MFA, Mai chọn “Không dùng được phương thức này”.
-2. Máy chủ kiểm tra ngữ cảnh đăng nhập hiện tại và cho xem các phương án tiếp tục mà ngữ cảnh đó được phép biết.
-3. Nếu Mai còn phương tiện đã đăng ký khác, hệ thống có thể cho dùng phương tiện đó theo chính sách. Hoàn tất xác thực bằng phương án khác chưa nhất thiết là khôi phục.
-4. Nếu cần thay yếu tố đã mất, Mai đi vào yêu cầu khôi phục có mục đích rõ ràng là thay yếu tố đó.
-5. Hệ thống đánh giá bằng chứng, chống lạm dụng và cấp quyền thiết lập có giới hạn nếu đủ điều kiện.
-6. Mai xác nhận thiết lập phương tiện mới; hệ thống xử lý phương tiện cũ, session và quyền khôi phục theo kịch bản.
-7. Khi các điều kiện bắt buộc đạt, hồ sơ được hoàn tất; việc đăng nhập và quyền sử dụng tiếp theo được xử lý theo chính sách.
+1. On the MFA screen, Mai selects "Can't use this method."
+2. The server checks the current sign-in context and shows the continuation options that context is permitted to know.
+3. If Mai still has another enrolled factor, the system can let her use that factor per policy. Completing authentication via another option is not necessarily recovery.
+4. If the lost factor must be replaced, Mai enters a recovery request explicitly scoped to replacing that factor.
+5. The system evaluates evidence, runs anti-abuse controls, and issues a scoped setup grant if eligible.
+6. Mai confirms setup of the new factor; the system handles the old factor, sessions, and recovery grants according to the scenario.
+7. Once mandatory conditions are met, the case completes; subsequent sign-in and usage permissions are handled per policy.
 
-Nếu Mai chuyển từ web sang ứng dụng tại bước 4, quyền không được tự tăng lên. Nếu Mai gọi hỗ trợ, nhân viên cần làm việc với trạng thái và chính sách tương ứng, không mở một đường xóa MFA thiếu căn cứ.
+If Mai switches from web to the app at step 4, permissions must not automatically escalate. If Mai calls support, the agent must work with the corresponding state and policy rather than opening an unsubstantiated MFA removal path.
 
-Nếu Mai báo điện thoại đã bị đánh cắp và có hoạt động lạ, luồng cần đánh giá cả quyền truy cập đang tồn tại. Đây là thông tin thay đổi phạm vi rủi ro, không chỉ là một nhãn giao diện khác.
+If Mai reports that the phone was stolen and notices unusual activity, the flow needs to evaluate existing access as well. That information changes the risk scope, not merely a UI label.
 
-Ví dụ cho thấy điểm vào tốt phải giúp tìm đúng vấn đề, giữ ngữ cảnh phù hợp và ngăn sự nhầm lẫn giữa “chọn cách xử lý” với “đã được phép thực hiện thay đổi”.
+The example shows that a good entry point helps identify the right problem, preserves appropriate context, and prevents confusion between "choosing a path" and "already being authorized to make a change."
 
-## 10. Mô hình hội tụ các điểm vào
+## 10. Entry Point Convergence Model
 
 ```mermaid
 flowchart TD
-    A[Đăng nhập: quên mật khẩu] --> G[Tiếp nhận ý định và kiểm tra ngữ cảnh]
-    B[MFA hoặc passkey: không dùng được phương tiện] --> G
-    C[Trang bảo mật trong phiên] --> G
-    D[Trợ giúp hoặc hỗ trợ] --> G
-    E[Liên kết tiếp tục] --> H[Kiểm tra quyền tiếp tục và hồ sơ hiện tại]
-    F[Báo thay đổi không do mình thực hiện] --> I[Đánh giá sự cố và quyền của người báo]
-    H --> J[Áp dụng chính sách cho mục đích và tài khoản]
+    A[Sign-in: forgot password] --> G[Receive intent and check context]
+    B[MFA or passkey: cannot use factor] --> G
+    C[In-session security page] --> G
+    D[Help or support] --> G
+    E[Continuation link] --> H[Check continuation rights and existing case]
+    F[Report unauthorized change] --> I[Assess incident and reporter authority]
+    H --> J[Apply policy for purpose and account]
     G --> J
     I --> J
-    J --> K{Có đường xử lý được phép?}
-    K -->|Có| L[Bước xác minh hoặc xác thực phù hợp]
-    K -->|Chưa có| M[Hướng dẫn hoặc xử lý bổ sung theo chính sách]
-    L --> N{Đủ điều kiện cấp quyền thay đổi?}
-    N -->|Chưa| M
-    N -->|Đủ| O[Quyền khôi phục giới hạn theo phạm vi]
-    O --> P[Thiết lập và kiểm soát sau thay đổi]
+    J --> K{Permitted path exists?}
+    K -->|Yes| L[Appropriate verification or authentication step]
+    K -->|Not yet| M[Guidance or additional handling per policy]
+    L --> N{Eligible for change grant?}
+    N -->|Not yet| M
+    N -->|Yes| O[Scope-limited recovery grant]
+    O --> P[Setup and post-change controls]
 ```
 
-Sơ đồ chỉ minh họa sự hội tụ của chính sách; không yêu cầu mọi điểm vào tạo cùng một loại hồ sơ. Một người đã có bằng chứng hợp lệ có thể tiếp tục tại bước phù hợp thay vì luôn đi lại từ đầu.
+The diagram only illustrates policy convergence; it does not require every entry point to create the same case type. Someone who already holds valid evidence can resume at the appropriate step instead of always starting from scratch.
 
-Điểm cần giữ là mọi quyết định cấp quyền đều dựa trên ngữ cảnh và bằng chứng đã được kiểm tra. Nguồn truy cập, tên nút hay kênh hỗ trợ không tự là bằng chứng.
+The key rule to preserve is that every permission decision relies on verified context and evidence. Access source, button label, or support channel is not evidence on its own.
 
-## 11. Quan sát hành trình mà không làm lộ dữ liệu khôi phục
+## 11. Observing the Journey Without Leaking Recovery Data
 
-Đội sản phẩm cần biết người dùng có tìm được điểm vào và có bị đưa nhầm luồng hay không. Đội an ninh cần phát hiện lạm dụng. Việc quan sát nên sử dụng dữ liệu tối thiểu và phân quyền phù hợp.
+Product teams need to know whether users find entry points and whether they are misrouted. Security teams need to detect abuse. Observability should use minimal data and proper access control.
 
-Những mốc có thể theo dõi gồm:
+Trackable milestones include:
 
-- Điểm vào đã được hiển thị và được chọn.
-- Nhóm vấn đề người dùng khai báo.
-- Kết quả tiếp nhận theo mã nội bộ có kiểm soát.
-- Việc chuyển kênh hoặc tiếp tục yêu cầu.
-- Bước mà người dùng dừng lại hoặc cần hỗ trợ.
-- Số lần gửi lại và hành vi bị giới hạn.
-- Thời điểm đủ điều kiện, áp dụng thay đổi và hoàn tất.
+- Entry points displayed and selected.
+- User-declared problem category.
+- Intake outcome using controlled internal codes.
+- Channel switches or request continuations.
+- Steps where users drop off or seek support.
+- Resend counts and rate-limited actions.
+- Timestamps for eligibility, change application, and completion.
 
-Không ghi mật khẩu, OTP, token đầy đủ hoặc URL chứa token vào sự kiện phân tích. Nếu cần liên kết các mốc, dùng định danh phù hợp và kiểm soát ai có quyền tra ngược về tài khoản. Không coi một định danh đã biến đổi là dữ liệu vô hại trong mọi hoàn cảnh.
+Do not log passwords, OTPs, full tokens, or URLs containing tokens in analytics events. If milestones need correlation, use appropriate identifiers and control who has permission to trace back to the account. Do not treat a transformed identifier as harmless data under all circumstances.
 
-Cũng cần phân biệt nguồn do client khai báo với nguồn được máy chủ kiểm chứng. Một đối thủ có thể gửi `entry_surface=HELP_DESK`; giá trị đó không chứng minh thao tác thực sự do nhân viên hỗ trợ có thẩm quyền tạo ra.
+Also distinguish client-declared source from server-verified source. An adversary can send `entry_surface=HELP_DESK`; that value does not prove the action was actually created by an authorized support agent.
 
-Các chỉ số có ý nghĩa khác nhau:
+Metrics carry different meanings:
 
-| Chỉ số | Cho biết điều gì? | Không chứng minh điều gì? |
+| Metric | What does it show? | What does it not prove? |
 | --- | --- | --- |
-| Số lượt chọn điểm vào | Mức sử dụng lựa chọn | Có bấy nhiêu chủ tài khoản hợp lệ |
-| Số yêu cầu tiếp nhận | Khối lượng khởi tạo được xử lý | Mọi tài khoản đều tồn tại hoặc đủ điều kiện |
-| Số hướng dẫn được gửi | Kết quả bước gửi theo định nghĩa vận hành | Người dùng đã nhận, đã đọc hoặc đã khôi phục |
-| Tỷ lệ chuyển nhánh | Khả năng chọn nhầm luồng hoặc cần phương án khác | Mọi lần chuyển đều là tấn công |
-| Số hồ sơ hoàn tất | Số kết quả đạt điều kiện hoàn tất đã định nghĩa | Mọi người dùng đã đăng nhập lại hoặc mọi sự cố đã được xử lý xong |
+| Entry point selection count | Usage of the option | That there are that many legitimate account owners |
+| Intake requests count | Volume of initiations processed | That all accounts exist or are eligible |
+| Instructions sent count | Send-step outcome per operational definition | That users received, read, or recovered |
+| Branch switch rate | Likelihood of picking the wrong flow or needing alternatives | That every switch is an attack |
+| Completed cases count | Outcomes meeting completion criteria | That all users signed back in or all incidents are resolved |
 
-Tỷ lệ hoàn tất cao do bỏ bớt xác minh không phải là cải thiện đúng mục tiêu. Cần xem đồng thời tính thuận tiện, khả năng chống lạm dụng và kết quả kiểm soát tài khoản.
+A high completion rate achieved by dropping verification steps is not an improvement toward the right goal. Usability, abuse resistance, and account control outcomes must be evaluated together.
 
-## 12. Các tình huống cần giữ đúng hành vi
+## 12. Scenarios Requiring Correct Behavior
 
-| Tình huống | Hành vi cần giữ |
+| Scenario | Behavior to preserve |
 | --- | --- |
-| Nhập một định danh không tồn tại | Phản hồi công khai không tạo khác biệt tiết lộ không cần thiết |
-| Gửi nhiều lần vào tài khoản của người khác | Hạn chế lạm dụng; không tự khóa mọi phương tiện của chủ tài khoản |
-| Hủy hộp thoại passkey | Không tự xóa phương tiện hoặc kết luận mất tài khoản |
-| Còn mật khẩu nhưng mất MFA | Dẫn đúng nhánh; không hạ yêu cầu MFA chỉ vì đã biết mật khẩu |
-| Còn session nhưng muốn thay phương tiện | Kiểm tra thẩm quyền hiện tại và yêu cầu xác thực bổ sung phù hợp |
-| Chọn địa chỉ quay lại ngoài phạm vi | Từ chối hoặc dùng đích an toàn đã định nghĩa |
-| Công cụ xem trước thư mở liên kết | Không tự áp dụng thay đổi hoặc tiêu thụ quyền thay đổi một lần |
-| Mở liên kết đã dùng | Không phát sinh lần thay đổi mới; chỉ cung cấp kết quả nếu có quyền |
-| Sửa tài khoản đích khi tiếp tục | Không áp dụng bằng chứng của hồ sơ này sang tài khoản khác |
-| Chuyển từ tự phục vụ sang hỗ trợ | Giữ yêu cầu chính sách và phạm vi đã được kiểm tra |
-| Đăng nhập qua nhà cung cấp danh tính | Dẫn tới đúng nơi có thẩm quyền; không tự tạo đường bỏ qua yếu hơn |
-| Báo thay đổi trái phép | Tiếp nhận và đánh giá; không tự cấp quyền khôi phục đầy đủ cho người báo |
+| Entering a non-existent identifier | Public response creates no unnecessary disclosing differences |
+| Submitting repeatedly for someone else's account | Limit abuse; do not automatically lock all of the owner's factors |
+| Dismissing the passkey dialog | Do not automatically delete factors or conclude the account is lost |
+| Having password but losing MFA | Route to the right branch; do not weaken MFA requirements just because password is known |
+| Having a session and wanting to replace a factor | Check current authority and require appropriate additional authentication |
+| Choosing an out-of-scope return address | Reject or use a defined safe destination |
+| Email previewer opens link | Do not automatically apply changes or consume a one-time modification grant |
+| Opening an already-used link | Do not trigger a new change; only provide outcome if authorized |
+| Modifying target account during continuation | Do not apply this case's evidence to another account |
+| Switching from self-service to support | Preserve policy requirements and verified scope |
+| Signing in via identity provider | Route to the proper authority; do not invent a weaker bypass |
+| Reporting an unauthorized change | Intake and assess; do not automatically grant full recovery rights to the reporter |
 
-Khi đặc tả một điểm vào, hãy nêu nơi nó xuất hiện, mục đích được tiếp nhận, dữ liệu nào đáng tin cậy, bước tiếp theo được phép và các thay đổi tuyệt đối chưa được thực hiện tại thời điểm đó. Những thông tin này giúp đội giao diện, backend và hỗ trợ cùng hiểu một hành trình, từ lúc người dùng tìm trợ giúp đến khi có đủ điều kiện khôi phục an toàn.
+When specifying an entry point, state where it appears, what intent is accepted, which data is trusted, which next steps are allowed, and which changes must strictly not occur at that moment. This clarity helps UI, backend, and support teams share one understanding of the journey, from the moment a user seeks help until they meet the conditions for safe recovery.

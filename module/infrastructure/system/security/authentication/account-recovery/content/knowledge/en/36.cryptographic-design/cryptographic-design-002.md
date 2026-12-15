@@ -1,230 +1,230 @@
-# Hash algorithm selection — Chọn thuật toán băm cho bí mật khôi phục
+# Hash algorithm selection — Choosing a hash algorithm for recovery secrets
 
-## 1. Bắt đầu từ bí mật cần bảo vệ
+## 1. Starting from the secret to protect
 
-Không có một lựa chọn thuật toán duy nhất phù hợp với mọi giá trị được gọi là “recovery token”. Một liên kết chứa 32 byte ngẫu nhiên, một mã sáu chữ số và một cụm từ do người dùng tự chọn có đặc tính rất khác nhau.
+There is no single algorithm choice suited to every value called a "recovery token". A link containing 32 random bytes, a six-digit code, and a user-chosen passphrase have very different characteristics.
 
-**Hash algorithm selection** trong khôi phục tài khoản là quyết định dùng cơ chế nào để lưu và kiểm chứng bí mật, dựa trên:
+**Hash algorithm selection** in account recovery is the decision of which mechanism to use to store and verify a secret, based on:
 
-- Cách bí mật được tạo và không gian đoán thực tế.
-- Khả năng kẻ tấn công đọc dữ liệu lưu trữ.
-- Khả năng tách và bảo vệ khóa nếu dùng cơ chế có khóa.
-- Chi phí xác minh mà dịch vụ có thể chịu.
-- Cách quản lý phiên bản, thời hạn, thu hồi và sử dụng một lần.
+- How the secret is generated and its practical guessing space.
+- The likelihood that an attacker can read stored data.
+- The ability to separate and protect keys if a keyed mechanism is used.
+- The verification cost the service can tolerate.
+- How versioning, expiration, revocation, and single-use are managed.
 
-Mục tiêu thường là lưu **verifier**, tức giá trị giúp máy chủ kiểm chứng một bí mật, thay vì lưu token gốc trong bản ghi xác minh.
+The goal is usually to store a **verifier**—a value that lets the server validate a secret—rather than storing the raw token in the verification record.
 
-OWASP yêu cầu token đặt lại mật khẩu được tạo bằng nguồn ngẫu nhiên mật mã, đủ mạnh trước việc đoán, lưu an toàn, có thời hạn và dùng một lần. Chọn thuật toán băm chỉ giải quyết một phần của thiết kế đó. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP requires password reset tokens to be generated using a cryptographic randomness source, strong enough against guessing, stored securely, time-limited, and single-use. Choosing a hash algorithm addresses only part of that design. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Một lựa chọn đúng phải đi kèm giả định rõ ràng. Câu “dùng SHA-256” chưa đủ nếu không biết đầu vào là một bí mật ngẫu nhiên mạnh hay một mã ngắn dễ liệt kê.
+A sound choice must come with explicit assumptions. Saying "use SHA-256" is insufficient without knowing whether the input is a strong random secret or a short easily enumerable code.
 
-## 2. Phân biệt ba cơ chế
+## 2. Distinguishing three mechanisms
 
-| Cơ chế | Đầu vào chính | Mục tiêu liên quan đến khôi phục |
+| Mechanism | Primary input | Recovery-related goal |
 | --- | --- | --- |
-| Hash mật mã không khóa | Bí mật và dữ liệu được mã hóa theo quy tắc | Tạo verifier một chiều cho bí mật phù hợp |
-| MAC có khóa, chẳng hạn HMAC | Khóa bí mật cùng thông điệp | Kiểm chứng dựa trên khóa mà bên chỉ đọc database không có |
-| Hàm băm mật khẩu hoặc password KDF | Bí mật, salt và tham số chi phí | Làm việc đoán offline tốn tài nguyên hơn |
+| Unkeyed cryptographic hash | Secret and rule-encoded data | Produce a one-way verifier for an appropriate secret |
+| Keyed MAC, such as HMAC | Secret key together with message | Verification relying on a key that a read-only database attacker lacks |
+| Password hash or password KDF | Secret, salt, and cost parameters | Make offline guessing more resource-intensive |
 
-SHA-256 và HMAC-SHA-256 không phải hai tên của cùng một thao tác. SHA-256 không có khóa; HMAC-SHA-256 cần khóa để tính và kiểm chứng.
+SHA-256 and HMAC-SHA-256 are not two names for the same operation. SHA-256 has no key; HMAC-SHA-256 requires a key to compute and verify.
 
-Argon2id cũng không đơn giản là “SHA-256 với output dài hơn”. Nó được thiết kế với chi phí bộ nhớ và tính toán phù hợp cho những bí mật có nguy cơ bị đoán.
+Argon2id is also not simply "SHA-256 with a longer output". It is designed with memory and computational costs suited to secrets at risk of guessing.
 
-Cần phân biệt thêm với:
+Further distinctions are needed from:
 
-- **Mã hóa:** có thể khôi phục plaintext nếu có khóa; phù hợp với nhu cầu cần lấy lại dữ liệu, không tự thay cho verifier.
-- **Encoding:** Base64URL hoặc hex chỉ biểu diễn byte thành ký tự; không tăng tính bí mật.
-- **Chữ ký số:** thuộc một cơ chế xác minh khác; một digest không phải chữ ký.
-- **Hàm hash của ngôn ngữ:** `String.hashCode()` không phải cơ chế lưu bí mật khôi phục.
+- **Encryption:** can recover plaintext if the key is available; appropriate when data must be retrieved, not a drop-in replacement for a verifier.
+- **Encoding:** Base64URL or hex only represents bytes as characters; it adds no secrecy.
+- **Digital signatures:** belong to a different verification mechanism; a digest is not a signature.
+- **Language hash functions:** `String.hashCode()` is not a mechanism for storing recovery secrets.
 
-Nếu dịch vụ cần giữ token để thử gửi lại, phần lưu có thể giải mã phục vụ chuyển phát cần được thiết kế riêng. Không chọn mã hóa cho toàn bộ verifier chỉ vì một worker gửi email cần truy cập token trong thời gian ngắn.
+If the service must retain a token to retry delivery, the decryptable storage needed for delivery must be designed separately. Do not choose encryption for all verifiers merely because an email worker needs brief access to the token.
 
-## 3. Entropy quan trọng hơn độ dài chuỗi hash
+## 3. Entropy matters more than hash string length
 
-Giả sử mã được chọn đều từ N giá trị. Số bit thông tin tương ứng là:
+Suppose a code is chosen uniformly from N values. The corresponding bits of information are:
 
 ~~~text
 H = log2(N)
 ~~~
 
-Ví dụ:
+For example:
 
-| Bí mật được tạo đúng giả định | Không gian | Xấp xỉ số bit |
+| Secret generated under stated assumptions | Space | Approximate bits |
 | --- | --- | --- |
-| Mã sáu chữ số, kể cả số 0 ở đầu | 1.000.000 | 19,93 |
-| Mã tám chữ số, kể cả số 0 ở đầu | 100.000.000 | 26,58 |
-| 32 byte ngẫu nhiên độc lập | 2^256 | 256 |
+| Six-digit code, including leading zeros | 1,000,000 | 19.93 |
+| Eight-digit code, including leading zeros | 100,000,000 | 26.58 |
+| 32 independent random bytes | 2^256 | 256 |
 
-SHA-256 biến cả ba đầu vào thành digest 256 bit. Điều đó không biến mã sáu chữ số thành bí mật có 256 bit entropy.
+SHA-256 turns all three inputs into a 256-bit digest. That does not turn a six-digit code into a secret with 256 bits of entropy.
 
-Nếu kẻ tấn công có một verifier không khóa của mã sáu chữ số, họ có thể tính verifier cho các ứng viên trong không gian một triệu mã. Không cần “đảo ngược SHA-256” theo nghĩa giải một bài toán trên toàn bộ không gian 256 bit.
+If an attacker obtains an unkeyed verifier of a six-digit code, they can compute verifiers for candidates across the space of one million codes. They do not need to "invert SHA-256" in the sense of solving a problem across the entire 256-bit space.
 
-Tương tự, Base64URL của timestamp, account ID hoặc một bộ đếm có thể trông dài và khó đọc nhưng vẫn dự đoán được. Băm một dữ liệu dự đoán được không tự làm nguồn tạo bí mật trở nên an toàn.
+Likewise, Base64URL of a timestamp, account ID, or counter may look long and unreadable yet remain predictable. Hashing predictable data does not by itself make the secret-generation source secure.
 
-Với token ngẫu nhiên mạnh, phần ngẫu nhiên phải thật sự đến từ nguồn ngẫu nhiên mật mã. Độ dài của một UUID, chuỗi hex hoặc kết quả hash không tự chứng minh điều đó.
+For a strong random token, the random part must truly come from a cryptographic randomness source. The length of a UUID, hex string, or hash output does not prove that by itself.
 
-## 4. Khi hash nhanh phù hợp với token ngẫu nhiên mạnh
+## 4. When fast hashing fits strong random tokens
 
-Với giả định phần bí mật S gồm 32 byte ngẫu nhiên mật mã, một thiết kế verifier có thể là:
+Assuming a secret portion S consists of 32 cryptographically random bytes, a verifier design might be:
 
 ~~~text
 stored_verifier = SHA-256(S)
 ~~~
 
-Khi người dùng nộp C:
+When the user submits C:
 
 ~~~text
 candidate_verifier = SHA-256(C)
 matches = secure_compare(stored_verifier, candidate_verifier)
 ~~~
 
-Lý do hash nhanh có thể phù hợp ở đây là bí mật gốc có không gian đoán rất lớn. Mục tiêu không phải làm một mật khẩu dễ đoán trở nên đắt để thử, mà là tránh lưu trực tiếp một bearer secret vốn đã mạnh.
+The reason fast hashing can be appropriate here is that the underlying secret has a vast guessing space. The goal is not to make an easily guessable password expensive to try, but to avoid storing an already strong bearer secret directly.
 
-Thiết kế minh họa này có các giả định:
+This illustrative design carries these assumptions:
 
-- S được sinh đúng bằng CSPRNG và không bị rút ngắn thành một không gian nhỏ.
-- API chỉ chấp nhận bí mật gốc, không chấp nhận digest đã lưu như một token thay thế.
-- Kẻ chỉ đọc database không đồng thời lấy được token ở log, email hoặc kho chuyển phát.
-- Quyền ghi database và các trạng thái cấp quyền được bảo vệ riêng.
-- Verifier được gắn với đúng tài khoản, mục đích và luồng trong dữ liệu máy chủ.
+- S is properly generated with a CSPRNG and not shortened into a small space.
+- The API accepts only the original secret, not the stored digest as a substitute token.
+- An attacker with read-only database access does not simultaneously obtain the token from logs, email, or delivery queues.
+- Database write privileges and authorization states are protected separately.
+- The verifier is bound to the right account, purpose, and flow in server-side data.
 
-Có thể dùng selector không bí mật để định vị bản ghi trước khi tính và so verifier. Selector không được tính vào số bit bí mật nếu nó đã xuất hiện công khai cùng token.
+A non-secret selector may be used to locate the record before computing and comparing the verifier. The selector must not be counted toward secret bits if it already appears publicly alongside the token.
 
-Không cần mặc định chạy một hàm băm mật khẩu tốn bộ nhớ cho mọi token ngẫu nhiên mạnh. Chi phí đó cần có mục tiêu cụ thể; nó có thể làm endpoint khôi phục chịu tải lớn hơn mà không xử lý điểm yếu thật sự của hệ thống.
+There is no need to run a memory-hard password hash by default for every strong random token. That cost must serve a specific purpose; otherwise it can place heavy load on the recovery endpoint without addressing the system's real weakness.
 
-Đây không phải lý do dùng SHA-256 trực tiếp cho mật khẩu do người dùng chọn. Hai loại đầu vào có mô hình đoán khác nhau.
+This is not a reason to use SHA-256 directly for user-chosen passwords. The two input classes have different guessing models.
 
-## 5. Khi nên xét HMAC và bảo vệ khóa
+## 5. When to consider HMAC and key protection
 
-Một phương án khác là:
+Another approach is:
 
 ~~~text
 stored_verifier =
     HMAC-SHA-256(K, encode(context, S))
 ~~~
 
-K là khóa phía máy chủ. Context có thể gồm tên giao thức, phiên bản, tenant, account, purpose, flow và selector theo thiết kế.
+K is a server-side key. Context may include the protocol name, version, tenant, account, purpose, flow, and selector by design.
 
-HMAC là cơ chế xác thực thông điệp dựa trên hash và khóa bí mật, được mô tả trong [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104.html). Việc bài này chọn HMAC-SHA-256 là lựa chọn cụ thể cho ví dụ, không phải dùng lại các thuật toán lịch sử được nêu trong RFC.
+HMAC is a message authentication mechanism based on a hash and a secret key, described in [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104.html). Choosing HMAC-SHA-256 here is a specific choice for the example, not a reuse of historical algorithms mentioned in the RFC.
 
-Một lợi ích cần đánh giá: nếu chỉ database bị đọc còn K vẫn an toàn, kẻ tấn công không thể tự tính cùng verifier cho mỗi ứng viên mà không có khóa hoặc một đường gọi dịch vụ tính MAC.
+One benefit to evaluate: if only the database is read while K remains safe, an attacker cannot compute the same verifier for each candidate without the key or a path to call a MAC-computing service.
 
-Điều này đặc biệt đáng chú ý với mã có không gian nhỏ. Tuy nhiên:
+This is particularly notable for small-space codes. However:
 
-- HMAC không làm mã sáu chữ số có nhiều giá trị hơn.
-- Người gọi endpoint xác minh vẫn có thể thử mã online nếu thiếu giới hạn.
-- Nếu dịch vụ tính MAC bị biến thành oracle không giới hạn, ranh giới bảo vệ bị suy yếu.
-- Nếu cả khóa lẫn dữ liệu bị lấy, kẻ tấn công lại có thể thử offline theo cơ chế tương ứng.
-- Một khóa dùng chung quá rộng có thể làm phạm vi sự cố lớn hơn.
+- HMAC does not give a six-digit code more possible values.
+- Callers to the verification endpoint can still guess codes online if rate limits are missing.
+- If a MAC-computing service becomes an unrestricted oracle, the protection boundary weakens.
+- If both the key and the data are taken, the attacker can once again test offline under the corresponding mechanism.
+- An overly broad shared key can widen the blast radius of an incident.
 
-K cần được quản lý ngoài bản ghi token và giới hạn quyền sử dụng theo nhiệm vụ. Cất K trong một cột bên cạnh verifier không tạo ra cách ly trước việc đọc cả bảng.
+K must be managed outside the token record with usage permissions scoped to its role. Storing K in a column right next to the verifier does not isolate it against reading the whole table.
 
-Không tự thay HMAC bằng công thức ghép chuỗi như `SHA-256(key || message)`. Cấu trúc có khóa cần được dùng theo cơ chế đã được thiết kế và triển khai phù hợp, thay vì tự xây một MAC từ hash.
+Do not replace HMAC with string concatenation formulas like `SHA-256(key || message)`. A keyed construct must be used via a properly designed and implemented mechanism rather than building a custom MAC out of a hash.
 
-## 6. Khi cần hàm băm mật khẩu có chi phí
+## 6. When a costly password hash is required
 
-Nếu bí mật do người dùng chọn có đặc tính giống mật khẩu, cần cơ chế dành cho tình huống đó: salt riêng, tham số chi phí và thư viện verify phù hợp.
+If a user-chosen secret has password-like characteristics, a mechanism built for that situation is needed: a unique salt, cost parameters, and a suitable verification library.
 
-OWASP ưu tiên các hàm băm mật khẩu hiện đại như Argon2id cho lưu mật khẩu và giải thích vì sao hash nhanh không phù hợp với dữ liệu dễ bị đoán. [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+OWASP prefers modern password hashing functions such as Argon2id for password storage and explains why fast hashes are unsuitable for guessable data. [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
-Argon2 là một hàm memory-hard được mô tả trong [RFC 9106 — Argon2](https://www.rfc-editor.org/rfc/rfc9106.html). Khi lựa chọn Argon2id, cần quản lý cả biến thể, phiên bản, salt và tham số tài nguyên; chỉ ghi tên “Argon2” trong một ghi chú không đủ xác định verifier.
+Argon2 is a memory-hard function described in [RFC 9106 — Argon2](https://www.rfc-editor.org/rfc/rfc9106.html). When choosing Argon2id, the variant, version, salt, and resource parameters must all be managed; merely writing "Argon2" in a note is insufficient to specify a verifier.
 
-Một số phân biệt thực tế:
+Some practical distinctions:
 
-| Loại bí mật | Cách suy nghĩ khi chọn verifier |
+| Secret type | How to reason when choosing a verifier |
 | --- | --- |
-| Token URL ngẫu nhiên mạnh | Có thể xét hash nhanh hoặc HMAC theo mô hình đe dọa |
-| Mã ngẫu nhiên đủ dài để nhập tay | Đánh giá entropy thực; không phân loại chỉ vì người dùng gõ bằng tay |
-| Mã số ngắn | Không gian nhỏ; cần chiến lược lưu trữ phù hợp, giới hạn thử và thời hạn |
-| Cụm từ khôi phục do người dùng tự đặt | Có nguy cơ đoán như mật khẩu; xét password hashing |
-| Câu trả lời cá nhân dễ tìm | Không thể sửa vấn đề bằng cách chỉ chọn output hash dài hơn |
+| Strong random URL token | Can consider fast hash or HMAC depending on the threat model |
+| Random code long enough for manual entry | Evaluate real entropy; do not classify merely because the user types it |
+| Short numeric code | Small space; requires appropriate storage strategy, attempt limits, and expiration |
+| User-set recovery passphrase | Subject to password-like guessing; consider password hashing |
+| Easily searchable personal answers | Cannot fix the problem merely by choosing a longer hash output |
 
-Một hàm chậm có thể tăng chi phí đoán mã ngắn, nhưng không làm không gian hữu hạn đó biến mất. Không nên chỉ tăng chi phí đến mức endpoint dễ bị cạn CPU hoặc bộ nhớ rồi coi đó là toàn bộ bảo vệ.
+A slow function can raise the cost of guessing a short code, but it does not eliminate that finite space. Do not crank up costs to the point where the endpoint easily exhausts CPU or memory and treat that as the entire defense.
 
-Nếu dùng password KDF, tham số cần xuất phát từ yêu cầu an ninh, tài nguyên triển khai và hướng dẫn phù hợp tại thời điểm triển khai. Trong nội dung thiết kế, nên lưu được bộ tham số đã chọn và lý do lựa chọn.
+When using a password KDF, parameters must derive from security requirements, deployment resources, and relevant guidance at deployment time. In design documentation, record the chosen parameter set and the rationale behind it.
 
-Không tự viết vòng lặp hash nhiều lần để thay một password KDF đã được thiết kế cho mục tiêu đó.
+Do not write a custom multi-round hash loop to replace a password KDF designed for that purpose.
 
-## 7. Salt, khóa và bí mật token không có cùng chức năng
+## 7. Salts, keys, and token secrets do not share the same function
 
 ### Salt
 
-Salt thường là dữ liệu ngẫu nhiên công khai đi cùng verifier. Nó giúp các bản ghi không dùng chung một kết quả và làm giảm lợi ích của việc tính trước hoặc chia sẻ công việc giữa nhiều bản ghi.
+A salt is typically public random data stored alongside a verifier. It prevents records from sharing the same output and reduces the benefit of precomputation or sharing work across multiple records.
 
-Salt không phải khóa. Người lấy được database thường cũng có salt. Họ vẫn có thể thử hết không gian của một mã ngắn cho từng bản ghi.
+A salt is not a key. Someone who obtains the database usually obtains the salt as well. They can still test the entire space of a short code for each individual record.
 
-Với token ngẫu nhiên mạnh, mỗi bí mật vốn đã độc lập và khó đoán. Có thể thêm salt theo định dạng đã chọn, nhưng không nên cho rằng thiếu một salt riêng tự làm ví dụ SHA-256 trên token 256 bit trở thành giống lưu mật khẩu yếu.
+For strong random tokens, each secret is already independent and unpredictable. A salt can be added according to the chosen format, but one should not assume that lacking a separate salt turns the SHA-256 example on a 256-bit token into weak password storage.
 
-### Khóa hoặc pepper
+### Key or pepper
 
-Khóa cần bí mật và được quản lý ngoài dữ liệu verifier trong mô hình muốn chống lộ database riêng lẻ. Nó bổ sung một ranh giới tin cậy khác với salt.
+A key must remain secret and be managed outside the verifier data in a model intended to resist standalone database exposure. It adds a different trust boundary from a salt.
 
-Mất khóa có thể làm các verifier dùng khóa đó không còn kiểm chứng được. Lộ khóa có thể ảnh hưởng mọi bản ghi liên quan. Vì vậy, lựa chọn HMAC phải đi cùng quản lý vòng đời khóa.
+Losing the key can render verifiers using that key unverifiable. Key compromise can affect every associated record. Therefore, choosing HMAC must be paired with key lifecycle management.
 
-### Token gốc
+### Raw token
 
-Token gốc là bằng chứng người dùng nộp. Nó không được thay bằng salt, key ID hoặc verifier.
-
-~~~text
-salt công khai ≠ khóa bí mật
-key_id ≠ khóa
-verifier ≠ token gốc
-output 256 bit ≠ đầu vào có entropy 256 bit
-~~~
-
-Những phân biệt này giúp tránh lựa chọn thuật toán đúng tên nhưng sai chức năng.
-
-## 8. Chống collision không phải toàn bộ bài toán đoán token
-
-Hai khái niệm cần phân biệt:
-
-- **Preimage:** từ một giá trị hash đã biết, tìm một đầu vào khớp.
-- **Collision:** tìm hai đầu vào khác nhau có cùng hash.
-
-Trong tình huống verifier của token ngẫu nhiên đã được cấp, mục tiêu của kẻ tấn công thường liên quan đến tìm bí mật khớp hoặc một đầu vào được chấp nhận cho bản ghi đó. Điều này không giống việc tự chọn hai thông điệp bất kỳ có cùng hash.
-
-Vì vậy, không nên giải thích mọi quyết định bằng một câu “có collision nên có thể đọc lại mọi token”. Cũng không nên dựa vào sự phân biệt này để tiếp tục chọn thuật toán cũ ngoài danh mục an ninh được chấp nhận.
-
-Một lựa chọn thuật toán cần đáp ứng mục tiêu bảo mật của thiết kế và có triển khai đáng tin. Sự phổ biến hoặc việc runtime vẫn hỗ trợ một tên thuật toán không tự làm nó phù hợp cho một thiết kế khôi phục mới.
-
-Đặc biệt, đừng cắt digest hoặc MAC xuống vài ký tự để tiết kiệm cột database mà không đánh giá lại xác suất chấp nhận sai và số lượt thử. Độ dài verifier là một tham số an ninh, không chỉ là định dạng hiển thị.
-
-## 9. Quy tắc byte, context và biểu diễn phải nhất quán
-
-Một thuật toán đúng vẫn có thể được dùng sai nếu hai phía xử lý khác nhau.
-
-Ví dụ, nếu S là 32 byte ngẫu nhiên và được gửi dưới dạng Base64URL không padding:
+The raw token is the proof submitted by the user. It must never be replaced with a salt, key ID, or verifier.
 
 ~~~text
-Phát hành:
-    tạo S là 32 byte
-    gửi Base64URL(S)
-    lưu SHA-256(S)
-
-Xác minh:
-    kiểm tra định dạng chuỗi
-    giải mã về đúng 32 byte C
-    tính SHA-256(C)
-    so với verifier đã lưu
+public salt ≠ secret key
+key_id ≠ key
+verifier ≠ raw token
+256-bit output ≠ input with 256-bit entropy
 ~~~
 
-Không bên nào băm chuỗi Base64URL trong khi bên kia băm byte đã giải mã. Nếu thiết kế chọn băm biểu diễn văn bản, quy tắc đó phải được xác định và giữ nhất quán; không tự chuyển qua lại giữa hai hợp đồng.
+These distinctions prevent choosing an algorithm with the right name for the wrong function.
 
-Không tự đổi hoa/thường, cắt tiền tố hoặc bỏ ký tự của một bí mật máy sinh. Với mã nhập tay cho phép dấu nhóm, quy tắc chuẩn hóa phải là một phần của giao thức ngay từ đầu.
+## 8. Collision resistance is not the whole token-guessing problem
 
-Khi HMAC chứa context, cần tránh nối chuỗi nhập nhằng:
+Two concepts must be distinguished:
+
+- **Preimage:** given a known hash value, finding an input that matches it.
+- **Collision:** finding two different inputs that produce the same hash.
+
+When a verifier for an already issued random token exists, the attacker's goal typically relates to finding a matching secret or an accepted input for that record. That is different from freely choosing any two messages with the same hash.
+
+Therefore, do not explain every decision with a statement like "collisions allow reading back any token." Nor should one use this distinction to keep choosing legacy algorithms outside the approved security list.
+
+An algorithm choice must satisfy the design's security goals and have trustworthy implementations. Popularity or continued runtime support for an algorithm name does not make it suitable for a new recovery design.
+
+In particular, do not truncate a digest or MAC to a few characters to save a database column without re-evaluating false-acceptance probability and attempt counts. Verifier length is a security parameter, not merely a display format.
+
+## 9. Byte, context, and representation rules must be consistent
+
+Even a right algorithm can be used wrongly if the two sides process data differently.
+
+For example, if S is 32 random bytes and is sent as unpadded Base64URL:
 
 ~~~text
-encode("ab", "c") phải phân biệt với encode("a", "bc")
+Issuance:
+    generate S as 32 bytes
+    send Base64URL(S)
+    store SHA-256(S)
+
+Verification:
+    validate string format
+    decode into exact 32 bytes C
+    compute SHA-256(C)
+    compare against stored verifier
 ~~~
 
-Có thể dùng định dạng xác định hoặc từng trường có tiền tố độ dài. Tên giao thức và phiên bản giúp tách mục đích sử dụng. Context kỳ vọng phải được dựng từ dữ liệu tin cậy ở máy chủ, không chỉ lấy lại các claim do client tự khai.
+Neither side should hash the Base64URL string while the other hashes the decoded bytes. If a design chooses to hash the text representation, that rule must be defined and kept consistent; never switch back and forth between two contracts.
 
-Nếu MAC ràng buộc một trường, việc thay trường đó phải tuân theo giao thức cập nhật tương ứng. Nó không bảo vệ các trường không được đưa vào MAC và không tự chống phát lại một bản ghi hợp lệ cũ.
+Do not change case, strip prefixes, or drop characters from a machine-generated secret. For manually entered codes that allow grouping separators, normalization rules must be part of the protocol from the start.
 
-## 10. Ví dụ Java cho hai nhánh verifier
+When HMAC includes context, avoid ambiguous string concatenation:
 
-Ví dụ sau chỉ minh họa tính verifier cho phần bí mật ngẫu nhiên 32 byte. Nó không sinh endpoint hoàn chỉnh, không xử lý mã ngắn và chưa thực hiện giới hạn thử, kiểm tra trạng thái hay tiêu thụ token.
+~~~text
+encode("ab", "c") must be distinct from encode("a", "bc")
+~~~
+
+A deterministic format or length-prefixed fields can be used. Protocol names and versions help separate usage purposes. The expected context must be built from trusted server-side data, not merely copied from client-supplied claims.
+
+If a MAC binds a field, changing that field must follow the corresponding update protocol. It does not protect fields omitted from the MAC and does not by itself prevent replay of an old valid record.
+
+## 10. Java example for two verifier branches
+
+The following example only illustrates computing verifiers for a 32-byte random secret. It does not generate a complete endpoint, does not handle short codes, and does not yet implement attempt limits, state checks, or token consumption.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -283,110 +283,110 @@ public final class RecoveryVerifier {
 }
 ~~~
 
-`MessageDigest` cung cấp phép tính digest, còn `MessageDigest.isEqual` dành cho so sánh digest. Với ví dụ này, hai verifier có độ dài cố định. [Java SE 21 — MessageDigest](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html)
+`MessageDigest` provides digest computation, while `MessageDigest.isEqual` is for comparing digests. In this example, both verifiers have fixed length. [Java SE 21 — MessageDigest](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html)
 
-`Mac` là API cho MAC; tên chuẩn dùng ở đây là `HmacSHA256`. [Java SE 21 — Mac](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Mac.html)
+`Mac` is the API for MACs; the standard algorithm name used here is `HmacSHA256`. [Java SE 21 — Mac](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Mac.html)
 
-Những giới hạn của ví dụ cần được giữ rõ:
+The limitations of the example must stay clear:
 
-- `hashRandomSecret` không chứng minh đầu vào được sinh ngẫu nhiên; đó là trách nhiệm của đường phát hành.
-- `storedVerifier` phải đến từ bản ghi đáng tin, không phải giá trị kỳ vọng do client cung cấp.
-- Hàm MAC giả định caller đã tạo `encodedContextAndSecret` theo hợp đồng không nhập nhằng; nó không tự xác minh cấu trúc đó.
-- Khóa không được hardcode trong mã nguồn hoặc lưu cùng verifier theo cách phá giả định cách ly.
-- Lỗi khởi tạo thuật toán hoặc khóa phải làm thao tác kiểm chứng thất bại, không kích hoạt đường cho qua.
+- `hashRandomSecret` does not prove the input was randomly generated; that is the responsibility of the issuance path.
+- `storedVerifier` must come from a trusted record, not an expected value provided by the client.
+- The MAC function assumes the caller constructed `encodedContextAndSecret` under an unambiguous contract; it does not verify that structure itself.
+- Keys must not be hardcoded in source code or stored alongside the verifier in a way that breaks isolation assumptions.
+- Algorithm or key initialization failures must cause verification to fail, not trigger a bypass path.
 
-Không đưa mật khẩu hoặc một mã sáu chữ số vào `hashRandomSecret` rồi coi việc đủ 32 byte sau một phép tiền xử lý là đã đáp ứng giả định entropy. Padding hoặc hash trước không biến một bí mật dễ đoán thành token ngẫu nhiên mạnh.
+Do not pass a password or a six-digit code into `hashRandomSecret` and assume reaching 32 bytes after preprocessing satisfies the entropy assumption. Padding or pre-hashing does not turn a guessable secret into a strong random token.
 
-## 11. Lưu phiên bản thuật toán và quản lý thay đổi
+## 11. Storing algorithm versions and managing changes
 
-Bản ghi cần đủ dữ liệu để xác định cách kiểm chứng:
+The record needs enough data to determine how to verify:
 
 ~~~yaml
 verifier_scheme: HMAC_SHA256_CONTEXT_V1
 key_version: recovery-key-7
-verifier: "<32-byte-MAC-duoc-luu-theo-dinh-dang-da-quy-dinh>"
+verifier: "<32-byte-MAC-stored-in-specified-format>"
 context_version: 1
 token_generation: 4
 state: ACTIVE
 ~~~
 
-Với password KDF, định dạng còn cần salt và tham số chi phí phù hợp. Một số thư viện mã hóa các tham số này trong chuỗi verifier; cần dùng hàm verify đúng định dạng.
+With a password KDF, the format also needs the salt and appropriate cost parameters. Some libraries encode these parameters inside the verifier string; use a verify function matching that format.
 
-Máy chủ chọn scheme dựa trên dữ liệu và chính sách được kiểm soát. Không cho client tùy ý gửi `alg=...` rồi kích hoạt mọi thuật toán mà runtime biết.
+The server selects the scheme based on controlled data and policy. Do not let the client arbitrarily send `alg=...` and trigger any algorithm the runtime supports.
 
-Những quy tắc quan trọng:
+Key rules:
 
-- Scheme không nhận diện được là chưa kiểm chứng được.
-- Không tìm thấy khóa phù hợp thì không chuyển sang hash không khóa.
-- Một lỗi MAC không được thử tiếp bằng nhiều công thức cũ cho đến khi có công thức khớp.
-- Chỉ hỗ trợ những phiên bản còn được chính sách cho phép.
-- Không để một key ID từ đầu vào kích hoạt tải khóa từ đích tùy ý.
+- An unrecognized scheme means unverified.
+- If no matching key is found, do not fall back to an unkeyed hash.
+- A MAC failure must not fall through to trying multiple legacy formulas until one matches.
+- Support only versions still permitted by policy.
+- Do not let an input key ID trigger loading a key from an arbitrary destination.
 
-Nếu chỉ có `SHA-256(S)`, không thể tính `HMAC(K, S)` bằng cách băm lại digest cũ và gọi đó là migration tương đương. Công thức mới có đầu vào khác.
+If only `SHA-256(S)` exists, you cannot compute `HMAC(K, S)` by re-hashing the old digest and calling it an equivalent migration. The new formula takes a different input.
 
-Với token có thời hạn ngắn, một phương án thay đổi là cấp theo scheme mới và cho bản cũ hết hạn hoặc bị thu hồi theo chính sách chuyển đổi. Nếu reissue, phải xử lý hiệu lực token cũ và điều kiện cấp mới rõ ràng.
+For short-lived tokens, one transition approach is to issue under the new scheme and let old records expire or be revoked per migration policy. If reissuing, handle old token validity and reissuance conditions explicitly.
 
-Việc người dùng vừa nộp S hợp lệ có thể tạo cơ hội chuyển định dạng trong một số thiết kế. Tuy nhiên, token dùng một lần có thể được tiêu thụ ngay; không nhất thiết cần lưu một verifier nâng cấp cho token đã mất quyền.
+When a user has just submitted a valid S, that may offer a format-conversion opportunity in some designs. However, a single-use token can be consumed immediately; there is not necessarily any need to store an upgraded verifier for a token whose privilege has ended.
 
-## 12. Chi phí, khả năng vận hành và lỗi dịch vụ
+## 12. Cost, operability, and service failures
 
-Thuật toán phải được đặt vào endpoint có thể bị gọi bởi người chưa đăng nhập.
+The algorithm must sit behind an endpoint callable by unauthenticated users.
 
-Với hash nhanh hoặc HMAC, chi phí mỗi lần tính thấp nhưng không được bỏ giới hạn lưu lượng. Hàng triệu yêu cầu vẫn có thể gây tải database, dịch vụ khóa hoặc hệ thống gửi thông báo.
+With fast hashes or HMAC, per-computation cost is low, yet rate limiting must not be omitted. Millions of requests can still load the database, key service, or notification system.
 
-Với password KDF tốn bộ nhớ, cần quản lý cả số phép tính đồng thời. Một tham số hợp lý cho một lần verify có thể vẫn gây cạn tài nguyên nếu endpoint cho phép số lượng không giới hạn.
+With memory-hard password KDFs, concurrent computations must also be managed. Parameters reasonable for a single verification can still exhaust resources if the endpoint allows unlimited concurrency.
 
-Các lớp điều khiển cần được thiết kế trước bước tốn chi phí:
+Control layers must be designed ahead of costly steps:
 
-- Giới hạn kích thước và định dạng đầu vào.
-- Giới hạn yêu cầu theo nguồn, mục tiêu và luồng phù hợp.
-- Giới hạn số lần thử được chấp nhận ở máy chủ.
-- Giới hạn số tác vụ tính toán hoặc gọi kho khóa đồng thời.
-- Giữ phản hồi công khai không tiết lộ chi tiết bí mật hoặc tài khoản.
+- Input size and format limits.
+- Request limits by source, target, and appropriate flow.
+- Server-side limits on accepted attempts.
+- Concurrency limits on computational tasks or key-store calls.
+- Keeping public responses free of secret or account details.
 
-Không chỉ dựa vào thời hạn ngắn để bảo vệ một verifier yếu. Sau khi dữ liệu bị lấy, đối phương có thể tính offline mà không hỏi máy chủ. Thời hạn giới hạn cơ hội sử dụng token nếu máy chủ thực thi đúng; nó không làm phép đoán offline tự chậm lại.
+Do not rely solely on short expiration to protect a weak verifier. Once data is taken, an adversary can compute offline without asking the server. Expiration limits the window to use the token if the server enforces it properly; it does not slow down offline guessing by itself.
 
-Khi kho khóa không khả dụng, dịch vụ cần xử lý lỗi theo tuyến đã thiết kế. Không bỏ HMAC, không dùng một khóa mặc định công khai và không cấp quyền để tránh gián đoạn.
+When the key store is unavailable, the service must handle the error along the designed path. Do not drop HMAC, do not use a public default key, and do not grant access to avoid downtime.
 
-Tương tự, không ghi raw token, verifier hoặc khóa vào trace để “debug thuật toán”. Dữ liệu vận hành hữu ích thường là token ID không bí mật, scheme, key version, kết quả theo nhóm và correlation ID.
+Similarly, do not log raw tokens, verifiers, or keys in traces to "debug the algorithm". Useful operational data typically includes non-secret token IDs, scheme, key version, categorized outcomes, and correlation IDs.
 
-## 13. Kết quả băm khớp chưa đủ cho phép khôi phục
+## 13. A matching hash result is not enough to authorize recovery
 
-Dù dùng SHA-256, HMAC hay password KDF, kết quả khớp chỉ chứng minh điều kiện về bí mật theo cơ chế đã chọn.
+Whether using SHA-256, HMAC, or a password KDF, a match only proves the secret condition under the chosen mechanism.
 
-Quyết định tiếp tục vẫn cần:
+Proceeding still requires:
 
 ~~~text
-bí mật khớp
-and đúng tenant, account, flow và purpose
-and token còn hiện hành
-and chưa hết hạn
-and chưa bị thu hồi hoặc tiêu thụ
-and các ràng buộc bổ sung còn đạt
-and thao tác tiêu thụ nguyên tử thành công
+secret matches
+and matching tenant, account, flow, and purpose
+and token is still current
+and not expired
+and not revoked or consumed
+and additional constraints are satisfied
+and atomic consumption operation succeeds
 ~~~
 
-Hash không làm token tự hết hạn. HMAC không làm token tự dùng một lần. Password KDF không ngăn hai node đồng thời cấp quyền từ cùng trạng thái chưa dùng.
+Hashing does not make a token expire automatically. HMAC does not make a token single-use automatically. A password KDF does not prevent two concurrent nodes from granting access from the same unused state.
 
-Trong luồng khôi phục MFA hoặc passkey, một token đã kiểm chứng qua email vẫn chỉ có mức bằng chứng mà tuyến đó được phép cung cấp. Việc chọn thuật toán mạnh hơn không tự cho phép bỏ yếu tố xác thực còn lại hoặc nâng một session hạn chế thành session đăng nhập đầy đủ.
+In MFA or passkey recovery flows, an email-verified token still carries only the level of proof that channel is allowed to provide. Choosing a stronger algorithm does not authorize skipping remaining authentication factors or upgrading a restricted session into a full login session.
 
-Các điều kiện trạng thái và phạm vi phải được kiểm tra lại tại điểm chốt quyền, phối hợp với thay thế và thu hồi. Không lấy kết quả hash đã khớp trên snapshot cũ làm quyền sử dụng vĩnh viễn.
+State and scope conditions must be re-checked at the authorization commit point, coordinated with replacement and revocation. Do not treat a matched hash result from a stale snapshot as permanent permission to proceed.
 
-## 14. Những quyết định cần giải thích được
+## 14. Decisions that must be justifiable
 
-| Tình huống | Quyết định có cơ sở |
+| Scenario | Well-founded decision |
 | --- | --- |
-| Token URL có 32 byte ngẫu nhiên mật mã | Có thể xét SHA-256 làm verifier theo các giả định đã nêu |
-| Muốn bảo vệ thêm khi chỉ database bị đọc | Xét HMAC với khóa tách biệt và vòng đời khóa rõ ràng |
-| Mã sáu chữ số được băm SHA-256 | Không coi output 256 bit là bằng chứng chống liệt kê offline |
-| Bí mật do người dùng tự chọn | Xét password hashing như Argon2id với salt và tham số phù hợp |
-| Muốn tái sử dụng verifier của mật khẩu cho mọi token | Phân loại lại đầu vào và mục tiêu chi phí trước |
-| Thêm salt vào mã ngắn | Có lợi ích theo từng bản ghi, nhưng không tạo thêm entropy cho mã |
-| Chỉ có digest cũ nhưng muốn đổi sang HMAC của secret | Không thể tính công thức mới tương đương nếu thiếu secret |
-| Key version không còn khả dụng | Không kiểm chứng được; không fallback sang cơ chế yếu hơn |
-| Hai verifier khớp nhưng token đã dùng | Không cấp quyền lần nữa |
-| Token có chữ ký hoặc mã hóa | Dùng cơ chế kiểm chứng đúng giao thức; digest đơn thuần không thay thế |
-| Hệ thống bị lộ cả khóa và database | Đánh giá lại giả định, thu hồi và thay khóa theo phạm vi sự cố |
-| Một scheme đúng tên nhưng log giữ raw token | Bí mật vẫn có thể bị sử dụng từ đường rò khác |
+| URL token with 32 cryptographically random bytes | May consider SHA-256 as verifier under the stated assumptions |
+| Wanting extra protection when only the database is read | Consider HMAC with an isolated key and clear key lifecycle |
+| Six-digit code hashed with SHA-256 | Do not treat a 256-bit output as proof against offline enumeration |
+| User-chosen secret | Consider password hashing such as Argon2id with salt and proper parameters |
+| Wanting to reuse password verifiers for all tokens | Reclassify inputs and cost objectives first |
+| Adding a salt to a short code | Helps per record, but adds no entropy to the code |
+| Only having an old digest and wanting to switch to HMAC of the secret | Cannot compute an equivalent new formula without the secret |
+| Key version no longer available | Unverifiable; do not fall back to a weaker mechanism |
+| Two verifiers match but token is already used | Do not grant access again |
+| Signed or encrypted token | Use the protocol's proper verification mechanism; a plain digest is no substitute |
+| Both key and database compromised | Re-evaluate assumptions, revoke and rotate keys according to incident scope |
+| Scheme right in name, but logs retain raw tokens | Secrets can still be used via another leakage path |
 
-Lựa chọn thuật toán tốt bắt đầu từ loại bí mật và khả năng của đối phương, rồi mới đến tên hàm băm. Với khôi phục tài khoản, cần giữ liên hệ đó xuyên suốt: entropy của đầu vào, verifier được lưu, khóa nếu có, chi phí kiểm chứng và trạng thái cho phép sử dụng token.
+Good algorithm selection starts with the type of secret and the adversary's capabilities, and only then arrives at the hash function name. For account recovery, maintain that link end-to-end: input entropy, stored verifier, key if any, verification cost, and the state permitting token use.

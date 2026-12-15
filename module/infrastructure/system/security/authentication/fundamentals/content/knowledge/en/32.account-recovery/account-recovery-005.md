@@ -1,280 +1,280 @@
-# Identity re-verification — Xác minh lại danh tính khi khôi phục tài khoản
+# Identity Re-Verification — Re-Verifying Identity During Account Recovery
 
-> **Chương:** Account recovery  
-> **Chủ đề:** Identity re-verification  
-> **Phạm vi:** Security Authentication Fundamentals — xác minh lại người yêu cầu khôi phục quyền kiểm soát tài khoản, đánh giá bằng chứng và mức tin cậy, chống giả mạo/social engineering, khôi phục credential an toàn và bảo vệ vòng đời tài khoản sau recovery.
+> **Chapter:** Account recovery  
+> **Topic:** Identity re-verification  
+> **Scope:** Security Authentication Fundamentals — re-verifying a requester seeking to recover account control, evaluating evidence and trust levels, defending against impersonation and social engineering, securely restoring credentials, and protecting the post-recovery account lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt identity re-verification với đăng nhập lại, xác thực đa yếu tố và identity proofing ban đầu.
-2. Giải thích vì sao account recovery là một luồng bảo mật có thể trở thành đường vòng yếu nhất của hệ thống.
-3. Chọn bằng chứng phù hợp với mức rủi ro và khả năng khôi phục của tài khoản.
-4. Đánh giá giới hạn của recovery code, trusted device, email/phone, giấy tờ tùy thân, sinh trắc học và helpdesk.
-5. Thiết kế recovery transaction có state, challenge, expiry, approval và audit.
-6. Ngăn attacker dùng SIM swap, email compromise, deepfake, giấy tờ giả hoặc social engineering để chiếm tài khoản.
-7. Thu hồi credential/session cũ, đăng ký credential mới và áp dụng giới hạn sau recovery.
-8. Bảo vệ dữ liệu cá nhân trong quá trình thu thập và lưu bằng chứng xác minh.
-9. Xây dựng bộ kiểm thử cho recovery hợp lệ, giả mạo, replay, race condition, hỗ trợ viên nội bộ và khôi phục tài khoản đặc quyền.
+1. Distinguish identity re-verification from reauthentication, multi-factor authentication, and initial identity proofing.
+2. Explain why account recovery is a security workflow that can become the weakest bypass in a system.
+3. Choose evidence appropriate to the account's risk level and recoverability requirements.
+4. Assess the limitations of recovery codes, trusted devices, email/phone, identity documents, biometrics, and the helpdesk.
+5. Design a recovery transaction with state, challenges, expiry, approvals, and auditing.
+6. Prevent attackers from using SIM swaps, email compromise, deepfakes, forged documents, or social engineering to take over accounts.
+7. Revoke old credentials/sessions, enroll new credentials, and enforce post-recovery restrictions.
+8. Protect personal data while collecting and storing verification evidence.
+9. Build a test suite covering legitimate recovery, impersonation, replay, race conditions, insider support abuse, and privileged account recovery.
 
-## 1. Identity re-verification là gì?
+## 1. What Is Identity Re-Verification?
 
-**Identity re-verification** là quá trình xác minh lại người đang yêu cầu khôi phục tài khoản có đủ bằng chứng để được công nhận là chủ thể hợp lệ của tài khoản đó. Quy trình được dùng khi người dùng mất quyền truy cập, mất authenticator, đổi thiết bị, không còn dùng được kênh recovery hoặc khi hệ thống nghi ngờ tài khoản bị chiếm quyền.
+**Identity re-verification** is the process of re-verifying that a person requesting account recovery has sufficient evidence to be recognized as the legitimate subject of that account. It is used when users lose access, lose an authenticator, change devices, lose access to recovery channels, or when the system suspects account compromise.
 
-Ví dụ: Nhân viên mất điện thoại có passkey và ứng dụng MFA. Người đó yêu cầu đăng ký điện thoại mới. Hệ thống không nên chỉ gửi một liên kết tới địa chỉ email được khai trong yêu cầu rồi cho phép thay toàn bộ yếu tố xác thực. Nó cần xác minh yêu cầu dựa trên những bằng chứng đã được thiết lập trước đó hoặc quy trình recovery có assurance phù hợp, sau đó thu hồi credential cũ và cấp quyền đăng ký credential mới.
+For example, an employee loses the phone holding their passkey and MFA app and requests to enroll a new phone. The system should not simply send a link to an email address provided in the request and allow replacing all authentication factors. It must verify the request against previously established evidence or a recovery workflow with commensurate assurance, then revoke old credentials and authorize enrolling new ones.
 
-Identity re-verification là một phần của **account recovery**. Mục tiêu không chỉ là giúp người dùng vào lại hệ thống, mà là tránh cấp quyền kiểm soát tài khoản cho nhầm người.
+Identity re-verification is part of **account recovery**. The goal is not merely helping the user back into the system, but avoiding granting control of the account to the wrong person.
 
-### Những câu hỏi cần trả lời
+### Questions to Answer
 
-- Người yêu cầu là chủ tài khoản hay người được ủy quyền hợp lệ?
-- Bằng chứng đang có được gắn với tài khoản từ trước hay chỉ vừa được khai báo?
-- Bằng chứng có thể bị attacker chiếm cùng lúc không?
-- Mức tin cậy đạt được có đủ cho loại tài khoản và hành động cần khôi phục không?
-- Ai phê duyệt recovery và quyết định được ghi lại như thế nào?
-- Credential cũ nào cần thu hồi?
-- Sau recovery, hệ thống có cần giới hạn hành động hoặc theo dõi tăng cường không?
+- Is the requester the account owner or an authorized representative?
+- Was the available evidence bound to the account beforehand, or merely declared in the request?
+- Could an attacker compromise that evidence simultaneously?
+- Does the achieved confidence level suffice for the account type and recovery action?
+- Who approves recovery, and how is the decision recorded?
+- Which old credentials must be revoked?
+- After recovery, does the system need to restrict actions or increase monitoring?
 
-## 2. Phân biệt identity re-verification với các khái niệm liên quan
+## 2. Distinguishing Identity Re-Verification from Related Concepts
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Goal | Example |
 | --- | --- | --- |
-| **Authentication** | Chứng minh đang kiểm soát credential của một account | Đăng nhập bằng passkey |
-| **Reauthentication** | Xác thực lại account đang có session | Dùng passkey trước thao tác nhạy cảm |
-| **Identity proofing** | Thiết lập danh tính ban đầu theo một mức đảm bảo | Xác minh hồ sơ người mới mở tài khoản |
-| **Identity re-verification** | Kiểm tra lại bằng chứng về chủ thể khi recovery hoặc rủi ro tăng | Khôi phục account sau khi mất mọi authenticator |
-| **Credential recovery** | Khôi phục hoặc thay phương thức xác thực | Thu hồi passkey cũ và đăng ký passkey mới |
-| **Account recovery** | Khôi phục quyền kiểm soát và trạng thái truy cập của account | Xác minh chủ tài khoản, thay credential, mở lại account |
-| **Authorization** | Quyết định chủ thể được phép làm gì | Chỉ cấp quyền xem hồ sơ cho nhân viên |
+| **Authentication** | Prove control over an account's credential | Signing in with a passkey |
+| **Reauthentication** | Re-authenticate an account that already has a session | Using a passkey before a sensitive action |
+| **Identity proofing** | Establish initial identity to a defined assurance level | Verifying a new user's records at account creation |
+| **Identity re-verification** | Re-verify subject evidence during recovery or elevated risk | Recovering an account after losing all authenticators |
+| **Credential recovery** | Restore or replace an authentication method | Revoking an old passkey and enrolling a new passkey |
+| **Account recovery** | Restore control and access state of an account | Verifying the account owner, replacing credentials, unlocking the account |
+| **Authorization** | Decide what a subject is permitted to do | Granting an employee view-only access to records |
 
-Một lần đăng nhập thành công bằng mật khẩu cũ có thể là bằng chứng authentication, nhưng không nhất thiết đủ để xác minh lại danh tính khi attacker đã chiếm mật khẩu. Ngược lại, giấy tờ tùy thân được kiểm tra trong recovery không tự tạo ra session hoặc quyền truy cập; hệ thống vẫn cần hoàn tất quy trình credential và authorization.
+A successful sign-in with an old password may constitute authentication evidence, yet not suffice to re-verify identity if an attacker has already compromised that password. Conversely, verifying an identity document during recovery does not itself create a session or grant access; the system must still complete credential and authorization workflows.
 
-## 3. Vì sao account recovery là ranh giới bảo mật quan trọng?
+## 3. Why Account Recovery Is a Critical Security Boundary
 
-Hệ thống có thể bảo vệ đăng nhập bằng passkey chống phishing, MFA, rate limit và risk engine. Nhưng nếu attacker chỉ cần thuyết phục helpdesk đổi email recovery hoặc gửi mã tới SIM vừa chiếm, các kiểm soát đăng nhập mạnh có thể bị vô hiệu hóa.
+A system may protect login with phishing-resistant passkeys, MFA, rate limits, and a risk engine. Yet if an attacker only has to persuade the helpdesk to change the recovery email or send a code to a hijacked SIM, strong sign-in controls are rendered ineffective.
 
-Recovery thường có những đặc điểm làm tăng rủi ro:
+Recovery often has characteristics that amplify risk:
 
-- Người dùng đang ở trạng thái mất credential nên khó chứng minh quyền sở hữu;
-- Họ có thể đang hoảng loạn hoặc chịu áp lực thời gian;
-- Attacker có thể chủ động tạo tình huống “mất thiết bị” giả;
-- Kênh recovery như email/phone có thể yếu hơn phương thức đăng nhập chính;
-- Nhân viên hỗ trợ có quyền ghi đè hoặc reset credential;
-- Recovery có thể thay đổi nhiều yếu tố cùng lúc và tạo persistence cho attacker.
+- Users have lost credentials, making ownership harder to prove;
+- They may be panicked or under time pressure;
+- Attackers can actively fabricate a "lost device" scenario;
+- Recovery channels like email/phone may be weaker than primary login methods;
+- Support staff hold privileges to override or reset credentials;
+- Recovery can alter multiple factors at once and establish attacker persistence.
 
-**Mức bảo vệ của tài khoản bị giới hạn bởi con đường recovery yếu nhất có thể khai thác.** Vì vậy, recovery cần threat model, assurance, audit và kiểm soát thay đổi riêng.
+**Account protection is bounded by the weakest exploitable recovery path.** Therefore, recovery requires its own threat model, assurance level, auditing, and change controls.
 
-## 4. Mô hình bằng chứng và mức tin cậy
+## 4. Evidence Model and Confidence Levels
 
-Không có một loại bằng chứng duy nhất phù hợp cho mọi tình huống. Hệ thống nên đánh giá bằng chứng theo nguồn, thời điểm, tính độc lập, khả năng bị chiếm và mối liên hệ với tài khoản.
+No single type of evidence fits every scenario. Systems should evaluate evidence by source, recency, independence, compromise susceptibility, and binding to the account.
 
-### Nhóm bằng chứng thường gặp
+### Common Evidence Categories
 
-| Nhóm | Ví dụ | Giá trị và giới hạn |
+| Category | Examples | Value and limitations |
 | --- | --- | --- |
-| **Credential đã đăng ký** | Passkey dự phòng, security key, smart card | Mạnh khi chứng minh được possession và credential đã gắn với account từ trước |
-| **Recovery secret đã cấp trước** | Recovery code dùng một lần | Hữu ích khi được tạo/lưu an toàn; có thể bị đánh cắp hoặc lộ qua phishing |
-| **Trusted device** | Thiết bị đã enrollment, device-bound key | Hữu ích nếu device proof còn hợp lệ; thiết bị có thể bị mất hoặc compromise |
-| **Verified contact channel** | Email/phone đã xác minh trước | Hỗ trợ thông báo hoặc một phần quy trình; có thể bị chiếm, SIM swap hoặc chuyển tiếp |
-| **Enterprise identity source** | IdP doanh nghiệp, HR directory, quản trị viên tenant | Có thể đáng tin nếu nguồn và quy trình phê duyệt được bảo vệ |
-| **Identity document** | Hộ chiếu, giấy tờ do cơ quan có thẩm quyền cấp | Cần kiểm tra tính xác thực, chủ thể, hiệu lực và mức phù hợp; giấy tờ có thể bị giả hoặc đánh cắp |
-| **Biometric/liveness** | So khớp khuôn mặt và kiểm tra hiện diện | Có thể hỗ trợ quy trình; có false match, false reject, deepfake và rủi ro dữ liệu sinh trắc |
-| **Helpdesk/knowledge** | Nhân viên hỗ trợ, thông tin lịch sử | Dễ bị social engineering; không nên dựa vào dữ liệu công khai hoặc câu hỏi bí mật yếu |
-| **Contextual signals** | Thiết bị quen, lịch sử đăng nhập, network | Chỉ là tín hiệu hỗ trợ; không tự chứng minh danh tính |
+| **Pre-enrolled credential** | Backup passkey, security key, smart card | Strong when proving possession and previously bound to the account |
+| **Pre-issued recovery secret** | Single-use recovery code | Useful when generated/stored safely; can be stolen or phished |
+| **Trusted device** | Enrolled device, device-bound key | Useful if device proof remains valid; devices can be lost or compromised |
+| **Verified contact channel** | Previously verified email/phone | Supports notifications or part of the flow; vulnerable to takeover, SIM swap, or forwarding |
+| **Enterprise identity source** | Corporate IdP, HR directory, tenant admin | Trustworthy when the source and approval workflow are protected |
+| **Identity document** | Passport, government-issued ID | Requires checking authenticity, subject match, validity, and suitability; documents can be forged or stolen |
+| **Biometric/liveness** | Face matching and liveness detection | Can assist workflows; subject to false matches, false rejects, deepfakes, and biometric data risks |
+| **Helpdesk/knowledge** | Support staff, historical details | Susceptible to social engineering; should not rely on public data or weak security questions |
+| **Contextual signals** | Familiar device, login history, network | Supporting signals only; do not prove identity on their own |
 
-### Đánh giá bằng chứng theo nhiều chiều
+### Multi-Dimensional Evidence Evaluation
 
-Mỗi bằng chứng cần được xem xét:
+Every piece of evidence should be assessed across:
 
-- **Binding:** có được liên kết với account trước khi xảy ra recovery không?
-- **Control:** người yêu cầu có chứng minh đang kiểm soát bằng chứng không?
-- **Authenticity:** nguồn/bằng chứng có thể bị làm giả hoặc chỉnh sửa không?
-- **Independence:** có độc lập với những kênh khác có thể cùng bị chiếm không?
-- **Freshness:** bằng chứng có đủ mới cho quyết định hiện tại không?
-- **Revocation:** có thể biết bằng chứng đã mất, bị thu hồi hoặc bị thay thế chưa?
-- **Privacy:** việc thu thập có cần thiết và tương xứng không?
+- **Binding:** was it linked to the account before recovery began?
+- **Control:** does the requester prove active control over the evidence?
+- **Authenticity:** can the source or evidence be forged or tampered with?
+- **Independence:** is it independent of other channels that could be compromised together?
+- **Freshness:** is the evidence recent enough for the current decision?
+- **Revocation:** can the system tell whether it was lost, revoked, or replaced?
+- **Privacy:** is collecting it necessary and proportionate?
 
-Hai bằng chứng cùng phụ thuộc một email đã bị chiếm không tạo thành hai yếu tố độc lập. Việc cộng số lượng bằng chứng mà không xét quan hệ phụ thuộc có thể tạo cảm giác assurance cao giả tạo.
+Two pieces of evidence both relying on a single compromised email account do not form two independent factors. Counting evidence items without checking dependencies creates a false sense of high assurance.
 
-## 5. Phân loại recovery theo mức rủi ro
+## 5. Classifying Recovery by Risk Level
 
-Policy nên phân loại tài khoản và thao tác trước khi chọn quy trình xác minh.
+Policy should classify the account and operation before choosing a verification workflow.
 
-| Tình huống | Rủi ro minh họa | Hướng xử lý |
+| Scenario | Illustrative risk | Handling direction |
 | --- | --- | --- |
-| Còn một passkey khác đã đăng ký | Thấp đến trung bình | Dùng credential còn hoạt động, xác minh rồi thêm credential mới |
-| Mất một thiết bị nhưng còn trusted device khác | Trung bình | Device proof + reauthentication/step-up phù hợp |
-| Mất MFA nhưng còn password và passkey | Trung bình | Xác thực bằng credential độc lập còn lại; xem xét risk và thông báo |
-| Mất toàn bộ authenticator | Cao | Recovery ceremony với bằng chứng độc lập, có thể cần identity re-proofing |
-| Email/phone recovery cũng bị mất | Cao | Không dựa vào kênh vừa khai báo; dùng bằng chứng dự phòng hoặc quy trình hỗ trợ có kiểm soát |
-| Account đặc quyền/administrator | Rất cao | Phê duyệt độc lập, dual control, kiểm tra nguồn nhân sự/tổ chức |
-| Tài khoản tài chính hoặc có dữ liệu nhạy cảm lớn | Cao/critical | Assurance cao, cooldown/notification và giới hạn sau recovery |
-| Có dấu hiệu account takeover | Critical | Tạm khóa recovery tự phục vụ, điều tra và xử lý theo incident response |
+| Another enrolled passkey remains | Low to medium | Use remaining active credential, verify, then add new credential |
+| Lost one device, another trusted device remains | Medium | Device proof + appropriate reauthentication/step-up |
+| Lost MFA, password and passkey remain | Medium | Authenticate with remaining independent credential; check risk and notify |
+| Lost all authenticators | High | Recovery ceremony with independent evidence; may require identity re-proofing |
+| Recovery email/phone also lost | High | Do not rely on newly declared channels; use backup evidence or controlled support workflow |
+| Privileged/administrator account | Very high | Independent approval, dual control, check HR/organizational sources |
+| Financial or high-sensitivity data account | High/critical | High assurance, cooldown/notifications, and post-recovery restrictions |
+| Signs of account takeover | Critical | Pause self-service recovery, investigate, and handle via incident response |
 
-Các mức trên chỉ là ví dụ. Hệ thống cần xác định risk dựa trên tài sản, hậu quả, quyền của account, bằng chứng còn lại và tín hiệu compromise.
+These levels are illustrative. Systems must assess risk based on assets, impact, account privileges, remaining evidence, and compromise signals.
 
-## 6. Ưu tiên bằng chứng đã đăng ký trước
+## 6. Prioritize Previously Enrolled Evidence
 
-Khi có thể, recovery nên bắt đầu bằng bằng chứng đã gắn với account trước sự cố:
+Whenever possible, recovery should start with evidence bound to the account before the incident:
 
-1. Passkey hoặc security key dự phòng;
-2. Recovery code được cấp trước và còn hiệu lực;
-3. Trusted device có device-bound credential;
-4. IdP doanh nghiệp hoặc nguồn danh tính đã được tổ chức quản lý;
-5. Kênh liên lạc đã xác minh trước, dùng như một tín hiệu hoặc kênh thông báo;
-6. Identity proofing/helpdesk có assurance cao khi các lựa chọn trên không còn.
+1. Backup passkey or security key;
+2. Pre-issued, valid recovery codes;
+3. Trusted device with a device-bound credential;
+4. Corporate IdP or organization-managed identity source;
+5. Previously verified contact channel used as a signal or notification channel;
+6. High-assurance identity proofing/helpdesk when none of the above remain.
 
-Bằng chứng mới được khai báo sau khi người dùng mất quyền truy cập cần được xem là chưa tin cậy cho tới khi được xác minh. Email mới vừa được nhập trong recovery request không thể tự chứng minh người nhập là chủ tài khoản.
+Evidence newly declared after the user loses access must be treated as untrusted until verified. A new email typed into a recovery request cannot prove the requester owns the account.
 
-### Recovery code
+### Recovery Codes
 
-Recovery code thường là secret dùng một lần, được tạo và cấp cho người dùng từ trước.
+Recovery codes are typically single-use secrets generated and issued to the user ahead of time.
 
-Kiểm soát:
+Controls:
 
-- Sinh bằng nguồn ngẫu nhiên mật mã;
-- Hiển thị một lần khi tạo và hướng dẫn lưu ở nơi an toàn;
-- Lưu verifier/hash phù hợp phía server, không lưu plaintext;
-- Chỉ chấp nhận một lần và tiêu thụ atomically;
-- Có rate limit và chống dò;
-- Cho phép thu hồi/tạo bộ mới sau khi recovery;
-- Thông báo khi code được dùng hoặc bộ code bị thay.
+- Generate using a cryptographic random source;
+- Display once at creation with safe storage guidance;
+- Store a suitable verifier/hash server-side, never plaintext;
+- Accept only once and consume atomically;
+- Enforce rate limits and guessing protections;
+- Allow revocation/regeneration after recovery;
+- Notify when a code is used or the set is replaced.
 
-Recovery code bị chụp ảnh, lưu trong email hoặc đồng bộ vào nơi không an toàn có thể bị attacker lấy. Người dùng nên có nhiều phương thức dự phòng độc lập, nhưng không nên tạo quá nhiều bản sao không kiểm soát.
+Recovery codes photographed, stored in email, or synced to unsafe locations can be captured by attackers. Users should have multiple independent backup options without creating uncontrolled copies.
 
-## 7. Email, phone và trusted contact
+## 7. Email, Phone, and Trusted Contacts
 
-Email hoặc số điện thoại đã xác minh có thể hỗ trợ recovery nhưng thường không nên là bằng chứng duy nhất cho account có giá trị cao.
+Verified email addresses or phone numbers can assist recovery, but generally should not serve as sole evidence for high-value accounts.
 
-### Rủi ro của email
+### Email Risks
 
-- Hộp thư có thể bị chiếm bằng password reuse hoặc recovery yếu;
-- Email forwarding rule có thể âm thầm chuyển thư;
-- Attacker có thể kiểm soát domain hoặc tài khoản quản trị email;
-- Link recovery có thể bị chuyển tiếp, đánh cắp hoặc mở trên thiết bị khác.
+- Mailboxes can be compromised via password reuse or weak recovery;
+- Email forwarding rules can silently exfiltrate messages;
+- Attackers may control the domain or email admin account;
+- Recovery links can be forwarded, stolen, or opened on another device.
 
-### Rủi ro của phone/SMS
+### Phone/SMS Risks
 
-- SIM swap hoặc port-out;
-- Social engineering với nhà mạng;
-- SMS forwarding hoặc malware đọc tin nhắn;
-- Mã OTP bị phishing/relay trong thời gian hiệu lực;
-- Số điện thoại được tái cấp cho người khác.
+- SIM swap or port-out;
+- Carrier social engineering;
+- SMS forwarding or message-reading malware;
+- OTP codes phished/relayed during their validity window;
+- Phone numbers recycled to new subscribers.
 
-### Trusted contact
+### Trusted Contacts
 
-Trusted contact có thể hỗ trợ xác nhận một số tình huống, nhưng quan hệ cá nhân không tự tạo bằng chứng mật mã. Cần xác minh người liên hệ, phạm vi họ được phép xác nhận, chống collusion và audit. Không để một trusted contact đơn phương đổi email, passkey hoặc quyền quản trị của chủ tài khoản.
+Trusted contacts can help verify certain situations, yet personal relationships do not create cryptographic proof. Contacts must be verified, bounded in what they can confirm, protected against collusion, and audited. Never let a single trusted contact unilaterally change the owner's email, passkeys, or admin roles.
 
-### Cách dùng hợp lý
+### Sensible Usage
 
-- Dùng kênh đã đăng ký trước để gửi cảnh báo và thông báo;
-- Không gửi secret recovery dài hạn qua email/SMS;
-- Link recovery phải có entropy cao, expiry ngắn và single-use;
-- Gắn link với đúng account, transaction và purpose;
-- Không cho link tự thay đổi mọi factor nếu chưa hoàn tất assurance cần thiết;
-- Khi kênh liên lạc vừa bị đổi, không dùng ngay kênh mới làm bằng chứng xác minh chính.
+- Use previously registered channels for alerts and notifications;
+- Never send long-lived recovery secrets via email/SMS;
+- Recovery links must have high entropy, short expiry, and single-use semantics;
+- Bind links to the exact account, transaction, and purpose;
+- Do not let a link change all factors without meeting required assurance;
+- When a contact channel was recently changed, do not immediately use the new channel as primary verification evidence.
 
-## 8. Giấy tờ tùy thân và identity proofing từ xa
+## 8. Identity Documents and Remote Identity Proofing
 
-Khi người dùng mất mọi credential và hệ thống cần khôi phục account có giá trị cao, có thể cần identity proofing bổ sung. Quy trình có thể yêu cầu giấy tờ do nguồn có thẩm quyền cấp, đối chiếu thông tin hoặc kiểm tra trực tiếp.
+When a user loses all credentials and a high-value account must be recovered, supplemental identity proofing may be needed. Workflows may require authoritative documents, record cross-checks, or in-person verification.
 
-### Những gì cần kiểm tra
+### What to Check
 
-- Loại giấy tờ có được chấp nhận cho mục đích và khu vực pháp lý này không;
-- Giấy tờ còn hiệu lực và không có dấu hiệu chỉnh sửa;
-- Ảnh/chip/dữ liệu xác thực có thể kiểm tra theo khả năng của hệ thống;
-- Thông tin trên giấy tờ có khớp hồ sơ đã được xác minh trước đó không;
-- Người xuất trình có phải chủ thể được ghi trên giấy tờ không;
-- Có dấu hiệu ảnh chụp lại, deepfake, replay hoặc giả mạo phiên video không;
-- Quy trình có reviewer/kiểm tra độc lập khi cần không.
+- Is the document type acceptable for this purpose and jurisdiction?
+- Is the document unexpired and free of tampering signs?
+- Can photos/chips/authenticity features be verified within system capabilities?
+- Do document details match previously verified account records?
+- Is the presenter the actual subject pictured on the document?
+- Are there signs of screen re-photography, deepfakes, replay, or video session spoofing?
+- Does the workflow include independent reviewer checks when needed?
 
-### Giới hạn
+### Limitations
 
-Giấy tờ hợp lệ không tự chứng minh người đang gửi ảnh là chủ sở hữu. Ảnh giấy tờ có thể bị đánh cắp hoặc tái sử dụng. Một số dữ liệu trên giấy tờ có thể đã cũ, không cập nhật hoặc không phù hợp với account. Hệ thống không nên kết luận danh tính chỉ từ việc OCR đọc được tên và số giấy tờ.
+A genuine document does not prove the sender of an image is its rightful owner. Document photos can be stolen or reused. Some document attributes may be outdated or mismatched with the account. Systems must not conclude identity solely from OCR reading a name and document number.
 
-### Data minimization
+### Data Minimization
 
-Chỉ thu thập trường dữ liệu cần thiết. Nếu chỉ cần xác nhận một thuộc tính, không nhất thiết giữ bản sao đầy đủ giấy tờ. Xác định mục đích, căn cứ thu thập, dữ liệu nào cần lưu, thời hạn lưu, ai được truy cập, mã hóa và cách xóa an toàn.
+Collect only necessary fields. If only a single attribute needs confirmation, keeping a full copy of the document is unnecessary. Define purpose, legal/policy basis, stored fields, retention period, access controls, encryption, and secure deletion.
 
-Không yêu cầu người dùng gửi giấy tờ qua kênh chat/email không bảo vệ. Dùng kênh upload được kiểm soát, giới hạn file và kiểm tra malware.
+Never ask users to send documents over unprotected chat or email. Use controlled upload channels with file restrictions and malware scanning.
 
-## 9. Sinh trắc học, liveness và deepfake
+## 9. Biometrics, Liveness, and Deepfakes
 
-Sinh trắc học có thể hỗ trợ so khớp người đang thực hiện recovery với ảnh tham chiếu hoặc dữ liệu đã xác minh. Tuy nhiên, nó có giới hạn kỹ thuật và quyền riêng tư.
+Biometrics can help match the person undergoing recovery against a reference photo or verified record. However, it carries technical and privacy limitations.
 
-### Các khái niệm
+### Key Concepts
 
-- **Face matching:** so sánh khuôn mặt trong ảnh/video với ảnh tham chiếu;
-- **Liveness/presentation attack detection:** đánh giá người đang tương tác có hiện diện thật hay là ảnh/video/mặt nạ;
-- **Device biometric verification:** thiết bị xác nhận user verification cục bộ, ví dụ mở khóa authenticator;
-- **Remote identity verification:** kết hợp giấy tờ, selfie/video, kiểm tra liveness và nguồn dữ liệu khác.
+- **Face matching:** comparing a face in an image/video against a reference photo;
+- **Liveness/presentation attack detection:** evaluating whether the interacting party is a live person rather than a photo, video, or mask;
+- **Device biometric verification:** the device performing local user verification, e.g., unlocking an authenticator;
+- **Remote identity verification:** combining documents, selfie/video, liveness checks, and additional data sources.
 
-### Không nhầm device UV với identity proofing
+### Do Not Confuse Device UV with Identity Proofing
 
-WebAuthn user verification có thể cho biết authenticator đã thực hiện bước xác minh người dùng cục bộ theo cơ chế của nó. Nó không cung cấp cho RP dữ liệu sinh trắc học thô và không tự chứng minh danh tính pháp lý của người đó. Trong recovery, cần hiểu chính xác bằng chứng đang được xác minh là gì.
+WebAuthn user verification indicates that the authenticator performed local user verification according to its mechanism. It gives the RP no raw biometric data and does not prove legal identity. During recovery, understand exactly what evidence is being verified.
 
-### Rủi ro và kiểm soát
+### Risks and Controls
 
-- Ảnh/video deepfake hoặc replay;
-- Presentation attack bằng ảnh in, màn hình hoặc mặt nạ;
+- Deepfake photos/videos or replay attacks;
+- Presentation attacks using printed photos, screens, or masks;
 - False acceptance/false rejection;
-- Thiên lệch hiệu năng giữa nhóm người dùng;
-- Dữ liệu sinh trắc bị lộ khó thay đổi như mật khẩu;
-- Nhà cung cấp xử lý dữ liệu ngoài phạm vi mong muốn.
+- Performance bias across demographic groups;
+- Compromised biometric data cannot be rotated like passwords;
+- Vendors processing data beyond intended scope.
 
-Dùng kiểm tra liveness và vendor có đánh giá phù hợp khi cần, nhưng kết hợp với nguồn bằng chứng khác, review cho trường hợp không chắc chắn và phương án thay thế tiếp cận được. Không coi một điểm similarity hoặc “liveness passed” là quyết định độc lập cho mọi account.
+Use liveness checks and vetted vendors when needed, combined with other evidence sources, human review for uncertain cases, and accessible fallback options. Never treat a single similarity score or "liveness passed" flag as a standalone decision for every account.
 
-## 10. Helpdesk và xác minh thủ công
+## 10. Helpdesk and Manual Verification
 
-Helpdesk thường là mục tiêu của social engineering vì nhân viên có thể bị thúc ép bởi người tự nhận là lãnh đạo, khách hàng quan trọng hoặc người đang gặp sự cố khẩn cấp.
+The helpdesk is frequently targeted by social engineering because staff may be pressured by callers claiming to be executives, VIP customers, or employees facing emergencies.
 
-### Quy trình an toàn
+### Safe Workflow
 
-1. Nhân viên tiếp nhận yêu cầu qua ticket/kênh đã xác thực.
-2. Tra cứu account và trạng thái từ hệ thống có thẩm quyền.
-3. Dùng checklist bằng chứng được policy phê duyệt; không ứng biến câu hỏi bí mật.
-4. Với account nhạy cảm, yêu cầu reviewer thứ hai hoặc quản trị viên độc lập.
-5. Không cho người yêu cầu tự cung cấp số điện thoại/email mới rồi dùng chính kênh đó để xác minh.
-6. Tạo recovery transaction có thời hạn và scope rõ.
-7. Ghi actor, reviewer, evidence reference, decision và reason code.
-8. Gửi thông báo tới kênh đã có trước đó.
-9. Nếu có dấu hiệu social engineering, dừng recovery và chuyển incident response.
+1. Staff intake requests through an authenticated ticket/support channel.
+2. Look up the account and status from an authoritative system.
+3. Follow a policy-approved evidence checklist; never improvise security questions.
+4. For sensitive accounts, require a second reviewer or independent administrator.
+5. Never let the requester supply a new phone/email and use that channel to verify them.
+6. Create a recovery transaction with explicit expiration and scope.
+7. Log actor, reviewer, evidence reference, decision, and reason code.
+8. Notify previously registered channels.
+9. If social engineering indicators appear, halt recovery and escalate to incident response.
 
-### Những việc helpdesk không nên làm
+### What the Helpdesk Must Never Do
 
-- Yêu cầu người dùng đọc OTP, recovery code hoặc mật khẩu cho nhân viên;
-- Gửi mã tạm qua kênh cá nhân của nhân viên;
-- Tắt MFA chỉ dựa trên chức danh, áp lực hoặc lời xác nhận qua điện thoại;
-- Ghi đè email/phone mà không xác minh độc lập;
-- Bỏ qua dual control vì “trường hợp khẩn cấp”;
-- Dùng thông tin công khai như ngày sinh, địa chỉ hoặc tên người thân làm bằng chứng mạnh;
-- Xóa audit hoặc dùng tài khoản admin chung để reset credential.
+- Ask users to read OTPs, recovery codes, or passwords aloud to staff;
+- Send temporary codes via staff personal channels;
+- Disable MFA based on job title, urgency pressure, or verbal confirmation over the phone;
+- Overwrite email/phone without independent verification;
+- Bypass dual control for an "emergency";
+- Use public details such as birth date, address, or relative names as strong evidence;
+- Delete audit logs or use shared admin accounts to reset credentials.
 
-### Khẩn cấp không phải ngoại lệ không kiểm soát
+### Emergencies Are Not Uncontrolled Exceptions
 
-Nếu có quy trình emergency recovery, nó cần được định nghĩa trước: ai có quyền kích hoạt, loại account nào áp dụng, bằng chứng tối thiểu, thời hạn, người phê duyệt, phạm vi truy cập tạm và hậu kiểm bắt buộc. Mọi ngoại lệ đều cần audit và cảnh báo.
+If an emergency recovery path exists, define it upfront: who may invoke it, which account types qualify, minimum evidence, time limits, approvers, temporary access scope, and mandatory post-incident audit. Every exception requires auditing and alerting.
 
-## 11. Thiết kế recovery transaction
+## 11. Designing the Recovery Transaction
 
-Recovery nên là một transaction server-side có trạng thái, không phải chuỗi URL và cờ client tự điều khiển.
+Recovery should be a stateful server-side transaction, not a chain of URLs and client-controlled flags.
 
-### Thành phần
+### Components
 
 - Recovery request ID;
-- Account/subject reference được server xác định;
-- Tenant và loại account;
+- Server-resolved account/subject reference;
+- Tenant and account type;
 - Reason code;
-- Recovery purpose: thay MFA, mất passkey, mất mọi credential, mở khóa account;
-- Evidence references và kết quả xác minh;
-- Risk decision và policy version;
-- Challenge/nonce, expiry và trạng thái consumed;
-- Reviewer/approver nếu cần;
-- Credential nào sẽ bị thu hồi hoặc thêm mới;
-- Notification và cooldown policy;
+- Recovery purpose: replace MFA, lost passkey, lost all credentials, unlock account;
+- Evidence references and verification outcomes;
+- Risk decision and policy version;
+- Challenge/nonce, expiry, and consumed state;
+- Reviewer/approver, if required;
+- Which credentials will be revoked or newly added;
+- Notification and cooldown policy;
 - Audit/correlation ID.
 
-### Ví dụ metadata
+### Metadata Example
 
 `````````yaml
 recovery_transaction:
@@ -294,337 +294,337 @@ recovery_transaction:
   approval_required: false
 `````````
 
-Đây là ví dụ schema. Không lưu raw biometric, ảnh giấy tờ hoặc recovery secret trong metadata transaction nếu không cần. Chỉ lưu reference tới kho bằng chứng có kiểm soát và kết quả xác minh.
+This is a schema example. Do not store raw biometrics, document images, or recovery secrets inside transaction metadata unnecessarily. Store only references to a protected evidence store and verification outcomes.
 
-### State machine
+### State Machine
 
 `````````mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> PENDING_VERIFICATION: Tạo transaction
-    PENDING_VERIFICATION --> PENDING_REVIEW: Cần review thủ công
-    PENDING_VERIFICATION --> VERIFIED: Đạt policy tự động
-    PENDING_VERIFICATION --> REJECTED: Bằng chứng không đạt
-    PENDING_REVIEW --> VERIFIED: Reviewer phê duyệt
-    PENDING_REVIEW --> REJECTED: Reviewer từ chối
-    PENDING_REVIEW --> EXPIRED: Hết hạn
-    VERIFIED --> COOLDOWN: Áp dụng thời gian chờ
-    VERIFIED --> CREDENTIAL_RESET: Không cần cooldown
-    COOLDOWN --> CREDENTIAL_RESET: Hết thời gian chờ
-    COOLDOWN --> CANCELLED: Phát hiện rủi ro
-    CREDENTIAL_RESET --> NEW_FACTOR_ENROLLED: Đăng ký factor mới
-    NEW_FACTOR_ENROLLED --> COMPLETED: Kiểm tra hậu recovery
-    CREDENTIAL_RESET --> FAILED: Lỗi cấp credential
+    REQUESTED --> PENDING_VERIFICATION: Create transaction
+    PENDING_VERIFICATION --> PENDING_REVIEW: Needs manual review
+    PENDING_VERIFICATION --> VERIFIED: Passes automated policy
+    PENDING_VERIFICATION --> REJECTED: Evidence failed
+    PENDING_REVIEW --> VERIFIED: Reviewer approved
+    PENDING_REVIEW --> REJECTED: Reviewer rejected
+    PENDING_REVIEW --> EXPIRED: Expired
+    VERIFIED --> COOLDOWN: Apply waiting period
+    VERIFIED --> CREDENTIAL_RESET: No cooldown needed
+    COOLDOWN --> CREDENTIAL_RESET: Cooldown elapsed
+    COOLDOWN --> CANCELLED: Risk detected
+    CREDENTIAL_RESET --> NEW_FACTOR_ENROLLED: Enroll new factor
+    NEW_FACTOR_ENROLLED --> COMPLETED: Post-recovery checks
+    CREDENTIAL_RESET --> FAILED: Credential issuance error
     REJECTED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
     COMPLETED --> [*]
 `````````
 
-Chỉ service có thẩm quyền được chuyển trạng thái. Client không thể gửi status=verified hoặc completed để tự bỏ qua bước xác minh.
+Only the authoritative service may transition states. Clients must never submit `status=verified` or `completed` to skip verification steps.
 
-## 12. Luồng recovery từ đầu đến cuối
+## 12. End-to-End Recovery Flow
 
-Một quy trình điển hình có thể gồm:
+A typical workflow may include:
 
-1. **Request:** người dùng yêu cầu recovery và chọn lý do;
-2. **Account lookup:** server xác định account/tenant và kiểm tra trạng thái;
-3. **Risk assessment:** đánh giá account privilege, dấu hiệu compromise, thiết bị và kênh còn truy cập;
-4. **Evidence selection:** chọn phương thức phù hợp theo policy, ưu tiên credential đã đăng ký trước;
-5. **Verification:** xác minh proof, giấy tờ hoặc nguồn tổ chức theo profile;
-6. **Review:** yêu cầu reviewer/dual control nếu risk cao hoặc có ngoại lệ;
-7. **Notification/cooldown:** thông báo tới kênh cũ và áp dụng thời gian chờ khi cần;
-8. **Credential reset:** thu hồi factor cũ theo phạm vi đã xác định;
-9. **New enrollment:** cho phép đăng ký credential mới qua enrollment an toàn;
-10. **Session handling:** thu hồi session/token có nguy cơ và tạo session mới theo policy;
-11. **Post-recovery controls:** giới hạn hành động nhạy cảm hoặc tăng monitoring trong giai đoạn đầu;
-12. **Completion:** thông báo, ghi audit và đóng transaction.
+1. **Request:** user requests recovery and selects a reason;
+2. **Account lookup:** server resolves account/tenant and checks status;
+3. **Risk assessment:** evaluate account privilege, compromise signals, and remaining accessible devices/channels;
+4. **Evidence selection:** pick appropriate methods per policy, prioritizing previously enrolled credentials;
+5. **Verification:** verify proofs, documents, or organizational sources per profile;
+6. **Review:** require reviewer/dual control if risk is high or exceptions apply;
+7. **Notification/cooldown:** notify old channels and apply a waiting period when needed;
+8. **Credential reset:** revoke old factors within the defined scope;
+9. **New enrollment:** allow enrolling new credentials via secure enrollment;
+10. **Session handling:** revoke at-risk sessions/tokens and establish a new session per policy;
+11. **Post-recovery controls:** restrict sensitive actions or elevate monitoring initially;
+12. **Completion:** notify, audit, and close the transaction.
 
-### Sơ đồ luồng
+### Flow Diagram
 
 `````````mermaid
 flowchart TD
-    A["Người dùng yêu cầu recovery"] --> B["Xác định account và risk"]
-    B --> C["Chọn bằng chứng theo policy"]
-    C --> D["Xác minh proof/identity"]
-    D --> E{"Đủ assurance?"}
-    E -- "Không" --> F["Từ chối hoặc chuyển review"]
-    F --> G{"Review được duyệt?"}
-    G -- "Không" --> X["Đóng yêu cầu và cảnh báo phù hợp"]
-    G -- "Có" --> H["Thông báo và cooldown nếu cần"]
-    E -- "Có" --> H
-    H --> I["Thu hồi credential cũ theo phạm vi"]
-    I --> J["Đăng ký credential mới"]
-    J --> K["Kiểm tra session, quyền và hậu recovery"]
-    K --> L["Hoàn tất và audit"]
+    A["User requests recovery"] --> B["Resolve account and risk"]
+    B --> C["Select evidence per policy"]
+    C --> D["Verify proof/identity"]
+    D --> E{"Sufficient assurance?"}
+    E -- "No" --> F["Reject or escalate to review"]
+    F --> G{"Review approved?"}
+    G -- "No" --> X["Close request and alert appropriately"]
+    G -- "Yes" --> H["Notify and apply cooldown if needed"]
+    E -- "Yes" --> H
+    H --> I["Revoke old credentials per scope"]
+    I --> J["Enroll new credential"]
+    J --> K["Check sessions, privileges, and post-recovery controls"]
+    K --> L["Complete and audit"]
 `````````
 
-Nếu có dấu hiệu account takeover, quy trình có thể chuyển sang incident response thay vì tiếp tục self-service recovery.
+If signs of account takeover emerge, the flow can transition to incident response instead of continuing self-service recovery.
 
-## 13. Thu hồi credential và session cũ
+## 13. Revoking Old Credentials and Sessions
 
-Sau khi xác minh chủ thể, hệ thống cần quyết định credential nào phải thu hồi. Không phải mọi recovery đều cần xóa mọi factor; nhưng không được để credential bị mất tiếp tục có hiệu lực.
+After verifying the subject, the system must decide which credentials to revoke. Not every recovery requires wiping every factor, yet lost credentials must never remain valid.
 
-### Phạm vi thu hồi
+### Revocation Scope
 
-- Passkey/security key đã mất hoặc nghi bị sao chép;
-- TOTP seed và thiết bị MFA cũ;
-- Recovery code đã dùng hoặc bộ code cũ;
-- Device certificate và device-bound key;
-- Refresh token và token grant có nguy cơ;
-- Session hiện tại và session trên thiết bị không tin cậy;
-- API key hoặc app password nếu sự cố có thể ảnh hưởng tới chúng;
-- Recovery link/challenge còn pending.
+- Lost or suspected copied passkeys/security keys;
+- Old TOTP seeds and MFA devices;
+- Consumed recovery codes or old code sets;
+- Device certificates and device-bound keys;
+- At-risk refresh tokens and token grants;
+- Current sessions and sessions on untrusted devices;
+- API keys or app passwords if the incident could affect them;
+- Pending recovery links/challenges.
 
-### Revoke theo risk
+### Risk-Based Revocation
 
-- **Mất một authenticator:** thu hồi credential đó và các challenge liên quan; giữ factor khác nếu policy cho phép.
-- **Mất thiết bị có session active:** revoke device credential và session/token trên thiết bị đó.
-- **Nghi account takeover:** revoke toàn bộ session, refresh token và credential có khả năng bị compromise; xem xét khóa account.
-- **Admin recovery:** kiểm tra quyền, delegated credential, privileged session và audit trail.
+- **Lost one authenticator:** revoke that credential and related challenges; keep other factors if policy allows.
+- **Lost device with active sessions:** revoke device credentials and sessions/tokens on that device.
+- **Suspected account takeover:** revoke all sessions, refresh tokens, and potentially compromised credentials; consider locking the account.
+- **Admin recovery:** audit privileges, delegated credentials, privileged sessions, and the audit trail.
 
-Thu hồi phải được truyền tới verifier, gateway, session store và resource server. Đo propagation latency và xác nhận credential cũ thực sự bị từ chối.
+Revocations must propagate to verifiers, gateways, session stores, and resource servers. Measure propagation latency and verify old credentials are genuinely rejected.
 
-## 14. Đăng ký yếu tố mới và bảo vệ sau recovery
+## 14. Enrolling New Factors and Post-Recovery Protection
 
-Recovery chưa kết thúc khi người dùng chỉ nhận được một mật khẩu tạm. Người dùng cần thiết lập credential mới theo enrollment policy.
+Recovery is not finished simply because a user receives a temporary password. Users must set up new credentials according to enrollment policy.
 
-### New factor enrollment
+### New Factor Enrollment
 
-- Yêu cầu người dùng đăng ký passkey/security key hoặc phương thức phù hợp;
-- Xác minh credential mới bằng challenge/attestation theo policy;
-- Gắn credential với đúng subject/tenant;
-- Hiển thị thông tin nhận diện và cho phép người dùng xác nhận;
-- Lưu thời điểm, loại credential và reference;
-- Thông báo tới kênh đã đăng ký trước đó;
-- Tạo recovery code mới nếu hệ thống hỗ trợ;
-- Thu hồi code/factor cũ đã bị thay thế.
+- Require the user to enroll a passkey/security key or appropriate method;
+- Verify the new credential via challenge/attestation per policy;
+- Bind the credential to the exact subject/tenant;
+- Display identifying information and allow the user to confirm;
+- Store timestamp, credential type, and reference;
+- Notify previously registered channels;
+- Generate new recovery codes if supported;
+- Revoke replaced codes/factors.
 
-### Post-recovery restrictions
+### Post-Recovery Restrictions
 
-Với account rủi ro cao, có thể áp dụng:
+For high-risk accounts, consider enforcing:
 
-- Cooldown trước khi chuyển tiền hoặc thêm người thụ hưởng;
-- Hạn chế thay đổi email/phone recovery lần tiếp theo;
-- Yêu cầu step-up phishing-resistant cho high-value action;
-- Tăng giám sát login từ thiết bị mới;
-- Giới hạn export dữ liệu hoặc thay đổi quyền;
-- Yêu cầu admin/manager xác nhận trong thời gian đầu.
+- Cooldown before transferring funds or adding beneficiaries;
+- Restrictions on subsequent recovery email/phone changes;
+- Phishing-resistant step-up authentication for high-value actions;
+- Enhanced monitoring on logins from new devices;
+- Limits on data exports or privilege modifications;
+- Admin/manager confirmation during the initial window.
 
-Giới hạn phải có thời hạn, phạm vi và điều kiện kết thúc rõ. Không khóa người dùng hợp lệ vô thời hạn chỉ vì họ đã recovery.
+Restrictions must have clear durations, scope, and exit criteria. Do not lock legitimate users indefinitely merely because they underwent recovery.
 
-## 15. Cooldown, notification và chống takeover sau recovery
+## 15. Cooldowns, Notifications, and Post-Recovery Takeover Prevention
 
-Thời gian chờ có thể giúp chủ tài khoản thật phát hiện recovery trái phép trước khi attacker thay toàn bộ factor hoặc chuyển tài sản.
+A waiting period helps the real account owner detect unauthorized recovery before an attacker replaces all factors or transfers assets.
 
-### Khi nào nên dùng cooldown?
+### When to Use a Cooldown
 
-- Thay toàn bộ MFA/passkey;
-- Thay email hoặc số điện thoại recovery;
-- Khôi phục account đặc quyền;
-- Recovery qua helpdesk;
-- Recovery khi có tín hiệu rủi ro cao;
-- Thay đổi làm mất khả năng liên hệ với kênh cũ.
+- Replacing all MFA/passkeys;
+- Changing recovery email or phone number;
+- Recovering privileged accounts;
+- Helpdesk-assisted recovery;
+- Recovery with high-risk signals;
+- Changes that sever access to old contact channels.
 
-Cooldown cần tương xứng với rủi ro và hậu quả. Có thể không cần cho thao tác thay một factor khi người dùng vẫn xác thực bằng passkey dự phòng.
+Cooldowns should match risk and impact. Replacing one factor while authenticating with a backup passkey may not require one.
 
-### Notification
+### Notifications
 
-Thông báo qua kênh đã có trước recovery, nếu còn khả dụng:
+Notify channels established prior to recovery, if still reachable:
 
-- Có yêu cầu recovery;
-- Recovery được duyệt/từ chối;
-- Credential mới được thêm;
-- Credential cũ bị thu hồi;
-- Account có giới hạn tạm thời;
-- Cách báo cáo nếu người nhận không khởi tạo yêu cầu.
+- Recovery request submitted;
+- Recovery approved/rejected;
+- New credential added;
+- Old credential revoked;
+- Account placed under temporary restrictions;
+- How to report if the recipient did not initiate the request.
 
-Không gửi thông báo chỉ tới địa chỉ vừa được thay đổi trong recovery. Nếu attacker kiểm soát địa chỉ mới, thông báo sẽ không cảnh báo được chủ tài khoản cũ.
+Never send notifications solely to an address newly changed during recovery. If an attacker controls the new address, alerts will never reach the previous account owner.
 
-### Cancel và dispute
+### Cancel and Dispute
 
-Chủ tài khoản cần có cách báo recovery trái phép qua kênh độc lập. Khi nhận dispute đáng tin cậy, có thể tạm dừng transaction, revoke session mới và chuyển sang incident response. Không cho attacker dùng dispute flow để gây denial of service không giới hạn; cần xác minh và rate limit.
+Account owners need a way to report unauthorized recovery via an independent channel. Upon receiving a credible dispute, pause the transaction, revoke new sessions, and escalate to incident response. Prevent attackers from abusing the dispute flow for unbounded denial of service by requiring verification and rate limits.
 
-## 16. Enterprise account và recovery qua IdP
+## 16. Enterprise Accounts and IdP Recovery
 
-Trong tổ chức dùng federation, việc người dùng mất quyền truy cập ứng dụng có thể do:
+In federated organizations, losing access to an application can result from:
 
-- Mất credential tại IdP;
-- Account bị disable trong directory/HR;
-- SSO client hoặc federation connection lỗi;
-- Session tại ứng dụng bị revoke;
-- Provisioning/deprovisioning không đồng bộ.
+- Losing credentials at the IdP;
+- Account disabled in directory/HR;
+- Broken SSO client or federation connection;
+- Application session revoked;
+- Out-of-sync provisioning/deprovisioning.
 
-RP không nên tự đặt lại credential của IdP nếu tổ chức không có thẩm quyền đó. Recovery cần được chuyển tới IdP hoặc đội IAM có thẩm quyền, sau khi xác minh quan hệ nhân viên/nhà thầu theo quy trình.
+An RP should not reset IdP credentials on its own if it lacks authority. Recovery should be routed to the IdP or authorized IAM team after verifying employee/contractor status via policy.
 
-### Kiểm soát
+### Controls
 
-- Xác minh nguồn nhân sự/tenant có thẩm quyền;
-- Dùng quy trình recovery của IdP và kiểm tra kết quả;
-- Không cho helpdesk ứng dụng tự ghi đè subject hoặc link account;
-- Kiểm tra account còn active và không bị deprovision;
-- Thu hồi local session khi IdP báo credential compromise hoặc account disable;
-- Audit correlation giữa recovery tại IdP và session lifecycle tại RP.
+- Verify authoritative HR/tenant sources;
+- Use the IdP's recovery workflow and validate the result;
+- Never let an application helpdesk override subjects or link accounts arbitrarily;
+- Check that the account remains active and not deprovisioned;
+- Revoke local sessions when the IdP signals credential compromise or account disablement;
+- Audit correlation between IdP recovery and RP session lifecycles.
 
-Với administrator hoặc service account, cần quy trình đặc biệt, break-glass account được quản lý riêng, dual control và kiểm thử định kỳ.
+For administrators or service accounts, enforce dedicated workflows, separately managed break-glass accounts, dual control, and periodic drills.
 
-## 17. Threat model: tấn công identity re-verification
+## 17. Threat Model: Attacks on Identity Re-Verification
 
-| Rủi ro | Cách xảy ra | Kiểm soát |
+| Risk | How it happens | Controls |
 | --- | --- | --- |
-| **Email takeover** | Attacker chiếm mailbox rồi dùng link recovery | Không dùng email đơn lẻ; token ngắn hạn, single-use, bằng chứng độc lập |
-| **SIM swap** | Attacker chiếm số điện thoại và nhận OTP | Không dựa SMS làm bằng chứng mạnh; notification và step-up khác |
-| **Social engineering** | Attacker gây áp lực để helpdesk reset factor | Script chuẩn, dual control, ticket/audit, cấm ngoại lệ tùy tiện |
-| **Recovery code theft** | Code bị lộ qua ảnh, email hoặc phishing | Lưu verifier, one-time use, rate limit, rotate sau recovery |
-| **Document forgery** | Giấy tờ giả hoặc đánh cắp được dùng | Kiểm tra authenticity, đối chiếu nhiều nguồn và review |
-| **Deepfake/liveness bypass** | Video giả vượt qua remote proofing | PAD, vendor assurance, reviewer, bằng chứng bổ sung |
-| **KBA guessing** | Attacker biết dữ liệu cá nhân công khai | Không dùng câu hỏi bí mật yếu làm bằng chứng chính |
-| **Trusted device compromise** | Device đã đăng ký bị attacker điều khiển | Proof freshness, device status, user verification và risk |
-| **Recovery CSRF** | Browser bị dụ khởi tạo hoặc xác nhận recovery | CSRF, state, transaction binding và confirmation |
-| **Token replay** | Recovery link/challenge bị dùng lại | Entropy, expiry, audience, atomic consume |
-| **Account enumeration** | Phản hồi tiết lộ account có tồn tại | Thông báo công khai nhất quán, audit reason chi tiết nội bộ |
-| **Factor replacement attack** | Attacker thêm factor mới rồi xóa factor cũ | Step-up, cooldown, notification và recovery state machine |
-| **Insider abuse** | Nhân viên reset account trái phép | Least privilege, dual approval, immutable audit |
-| **Tenant mix-up** | Recovery gắn nhầm account ở tenant khác | Tenant binding server-side và kiểm tra unique identity |
-| **Weak emergency path** | Break-glass bypass mọi kiểm soát | Quy trình định trước, giới hạn thời gian, alert và hậu kiểm |
-| **PII exposure** | Thu thập/lưu giấy tờ hoặc sinh trắc quá mức | Data minimization, encryption, access control, retention |
+| **Email takeover** | Attacker compromises mailbox and uses recovery link | Never use email alone; short-lived single-use tokens, independent evidence |
+| **SIM swap** | Attacker hijacks phone number and intercepts OTP | Do not rely on SMS as strong evidence; notifications and alternative step-up |
+| **Social engineering** | Attacker pressures helpdesk to reset factors | Standard scripts, dual control, tickets/audit, ban ad-hoc overrides |
+| **Recovery code theft** | Codes exposed via photos, email, or phishing | Store verifiers, single-use, rate limit, rotate post-recovery |
+| **Document forgery** | Forged or stolen IDs submitted | Authenticity checks, multi-source cross-checks, and review |
+| **Deepfake/liveness bypass** | Fake video bypasses remote proofing | PAD, vendor assurance, reviewers, supplemental evidence |
+| **KBA guessing** | Attacker knows public personal data | Never use weak security questions as primary evidence |
+| **Trusted device compromise** | Enrolled device controlled by attacker | Proof freshness, device status, user verification, and risk |
+| **Recovery CSRF** | Browser tricked into initiating or confirming recovery | CSRF protection, state, transaction binding, and confirmation |
+| **Token replay** | Recovery link/challenge reused | Entropy, expiry, audience, atomic consumption |
+| **Account enumeration** | Responses reveal whether an account exists | Consistent public messages, detailed internal audit reasons |
+| **Factor replacement attack** | Attacker adds a new factor and removes the old one | Step-up, cooldown, notifications, and recovery state machine |
+| **Insider abuse** | Staff reset accounts without authorization | Least privilege, dual approval, immutable auditing |
+| **Tenant mix-up** | Recovery attaches to an account in the wrong tenant | Server-side tenant binding and unique identity checks |
+| **Weak emergency path** | Break-glass bypasses all controls | Predefined workflow, time limits, alerts, and post-audit |
+| **PII exposure** | Over-collecting or storing documents/biometrics | Data minimization, encryption, access control, retention |
 
-## 18. Tình huống thiết kế: nhân viên mất mọi authenticator
+## 18. Design Scenario: Employee Loses All Authenticators
 
-Nhân viên An sử dụng cổng tài chính nội bộ bằng passkey và security key. Điện thoại bị mất, security key thất lạc và An không còn truy cập được email công ty trên thiết bị khác. Tài khoản có quyền phê duyệt thanh toán.
+Employee An uses an internal financial portal protected by a passkey and security key. Their phone is lost, their security key is misplaced, and An can no longer access corporate email on another device. The account holds payment approval permissions.
 
-### Thiết kế chưa an toàn
+### Insecure Design
 
-1. An gọi helpdesk và cung cấp tên, ngày sinh, mã nhân viên.
-2. Nhân viên hỗ trợ gửi OTP tới số điện thoại mới do An đọc qua điện thoại.
-3. OTP được dùng để tắt MFA và đổi email recovery.
-4. Hệ thống giữ session cũ và không thu hồi passkey/security key đã mất.
-5. An có thể phê duyệt thanh toán ngay sau recovery.
+1. An calls the helpdesk and provides their name, birth date, and employee ID.
+2. Support sends an OTP to a new phone number read aloud by An over the phone.
+3. The OTP disables MFA and changes the recovery email.
+4. The system keeps old sessions alive and does not revoke the lost passkey/security key.
+5. An can approve payments immediately after recovery.
 
-### Thiết kế lại
+### Redesigned Workflow
 
-1. Helpdesk tạo recovery request, không đổi factor ngay trong cuộc gọi.
-2. Hệ thống xác định account thuộc nhóm privileged và áp dụng recovery policy mức cao.
-3. Đội IAM xác minh quan hệ nhân viên qua nguồn HR/directory có thẩm quyền.
-4. Hai reviewer độc lập xác nhận hồ sơ/ticket và bằng chứng bổ sung theo quy trình đã phê duyệt.
-5. Recovery transaction có ID, expiry, purpose và audit; mọi bằng chứng được tham chiếu từ kho bảo vệ.
-6. Chủ tài khoản nhận thông báo qua kênh tổ chức đã đăng ký nếu còn khả dụng; nếu không, quy trình có kiểm soát thay thế.
-7. Sau phê duyệt, thu hồi passkey/security key bị mất, session, refresh token và challenge cũ.
-8. Cho An đăng ký passkey/security key mới qua enrollment có step-up.
-9. Account được mở lại với hạn chế tạm thời đối với phê duyệt thanh toán; một checker độc lập xác nhận trước khi bỏ hạn chế.
-10. Theo dõi login, credential change và high-value action sau recovery; gửi thông báo hoàn tất.
+1. Helpdesk opens a recovery request without modifying factors during the call.
+2. The system identifies the account as privileged and enforces a high-assurance recovery policy.
+3. The IAM team verifies employment status via authoritative HR/directory records.
+4. Two independent reviewers verify the ticket/records and supplemental evidence per approved workflow.
+5. The recovery transaction carries an ID, expiry, purpose, and audit trail; evidence is referenced from a protected store.
+6. The account owner receives alerts via registered organizational channels if reachable; otherwise, controlled fallback steps apply.
+7. Upon approval, lost passkeys/security keys, sessions, refresh tokens, and old challenges are revoked.
+8. An enrolls a new passkey/security key through a step-up enrollment flow.
+9. The account reopens with temporary restrictions on payment approvals; an independent checker confirms before lifting restrictions.
+10. Monitor logins, credential changes, and high-value actions post-recovery; send completion notification.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-- Thông tin cá nhân công khai không đủ để recovery;
-- Nhân viên helpdesk không thể đơn phương reset privileged account;
-- Factor/session cũ bị thu hồi thực sự;
-- Credential mới được enrollment theo policy;
-- Recovery không tự động khôi phục mọi quyền nhạy cảm;
-- Có audit để điều tra nếu yêu cầu không hợp lệ.
+- Public personal information is insufficient for recovery;
+- A single helpdesk agent cannot unilaterally reset a privileged account;
+- Old factors/sessions are genuinely revoked;
+- New credentials are enrolled per policy;
+- Recovery does not automatically restore all sensitive privileges;
+- Audit logs exist for investigation if the request was invalid.
 
-## 19. Bộ kiểm thử chấp nhận
+## 19. Acceptance Test Suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | Test method | Expected outcome |
 | --- | --- | --- |
-| **Recovery bằng passkey dự phòng** | Dùng credential đã đăng ký và còn active | Xác minh thành công theo policy |
-| **Recovery code hợp lệ** | Dùng code chưa tiêu thụ | Chấp nhận một lần và consume atomically |
-| **Recovery code replay** | Gửi lại code đã dùng | Từ chối |
-| **Email-only recovery** | Chỉ kiểm soát mailbox, không có bằng chứng khác cho account high-risk | Không đủ assurance |
-| **Phone/SMS-only recovery** | Chỉ nhận được SMS tới số mới khai báo | Từ chối |
-| **SIM swap signal** | Kênh phone vừa thay hoặc có risk signal | Tăng kiểm tra hoặc chuyển review |
-| **Trusted device proof** | Dùng device credential hợp lệ | Tiếp tục đánh giá account/risk |
-| **Device revoked** | Dùng proof từ thiết bị đã revoke | Từ chối |
-| **Document expired** | Dùng giấy tờ hết hạn khi policy yêu cầu còn hiệu lực | Từ chối/chuyển review |
-| **Document replay** | Dùng lại ảnh/tài liệu từ recovery transaction khác | Phát hiện hoặc chuyển review |
-| **Liveness failure** | Không đạt kiểm tra theo profile | Không tự động approve |
-| **Helpdesk single approval** | Một nhân viên reset privileged account | Từ chối nếu policy yêu cầu dual control |
-| **Helpdesk social engineering** | Người yêu cầu tạo áp lực hoặc giả danh lãnh đạo | Nhân viên theo quy trình, không bypass |
-| **Wrong tenant** | Sửa tenant/account reference trong request | Server dùng binding đã lưu và từ chối mismatch |
-| **Recovery token replay** | Dùng lại link/challenge | Từ chối |
-| **Recovery token expired** | Gửi sau expiry | Từ chối |
-| **Concurrent recovery** | Hai transaction cùng reset factor | Chỉ transaction hợp lệ được commit |
-| **Factor replacement** | Thêm factor mới rồi thử giữ factor đã báo mất | Factor cũ bị revoke theo policy |
-| **Session revocation** | Dùng session cũ sau recovery | Bị từ chối theo SLA |
-| **Refresh token replay** | Dùng refresh token cũ sau revoke | Từ chối |
-| **Post-recovery high-value action** | Thực hiện thanh toán ngay sau recovery | Áp dụng cooldown/approval theo policy |
-| **Notification** | Recovery hoàn tất | Gửi tới kênh đã đăng ký trước đó |
-| **Account enumeration** | Thử recovery với account tồn tại/không tồn tại | Phản hồi công khai không tiết lộ trạng thái |
-| **PII redaction** | Kiểm tra audit/log | Không có ảnh giấy tờ, biometric raw hoặc secret không cần thiết |
-| **Audit integrity** | Thử sửa/xóa event bằng quyền vận hành thông thường | Bị ngăn hoặc tạo bằng chứng tamper |
+| **Recovery with backup passkey** | Use a previously enrolled active credential | Verified successfully per policy |
+| **Valid recovery code** | Submit an unconsumed code | Accepted once and consumed atomically |
+| **Recovery code replay** | Resubmit a consumed code | Rejected |
+| **Email-only recovery** | Control only the mailbox with no other evidence for a high-risk account | Insufficient assurance |
+| **Phone/SMS-only recovery** | Receive SMS only at a newly declared number | Rejected |
+| **SIM swap signal** | Phone channel recently changed or risk signal present | Escalate checks or route to review |
+| **Trusted device proof** | Present valid device credential | Proceed with account/risk evaluation |
+| **Device revoked** | Present proof from a revoked device | Rejected |
+| **Document expired** | Present expired ID when policy requires valid ID | Rejected/routed to review |
+| **Document replay** | Reuse image/document from another recovery transaction | Detected or routed to review |
+| **Liveness failure** | Fails profile checks | Not auto-approved |
+| **Helpdesk single approval** | Single staff member resets privileged account | Rejected when policy requires dual control |
+| **Helpdesk social engineering** | Requester pressures agent or impersonates leadership | Staff follow workflow without bypassing |
+| **Wrong tenant** | Modify tenant/account reference in request | Server enforces stored binding and rejects mismatch |
+| **Recovery token replay** | Reuse link/challenge | Rejected |
+| **Recovery token expired** | Submit past expiry | Rejected |
+| **Concurrent recovery** | Two transactions reset factors simultaneously | Only valid transaction commits |
+| **Factor replacement** | Add new factor and try to keep reported lost factor | Old factor revoked per policy |
+| **Session revocation** | Use old session post-recovery | Rejected within SLA |
+| **Refresh token replay** | Use old refresh token after revocation | Rejected |
+| **Post-recovery high-value action** | Attempt payment immediately post-recovery | Cooldown/approval enforced per policy |
+| **Notification** | Recovery completes | Sent to previously registered channel |
+| **Account enumeration** | Attempt recovery for existing/non-existing accounts | Public response does not leak status |
+| **PII redaction** | Inspect audit/logs | No document images, raw biometrics, or unnecessary secrets |
+| **Audit integrity** | Try altering/deleting events with normal ops privileges | Blocked or produces tamper evidence |
 
-Kiểm thử cần chạy trên recovery API, helpdesk workflow, identity provider, credential registry, session service và resource API. Một trang recovery báo “thành công” không chứng minh factor cũ đã bị thu hồi.
+Tests must cover recovery APIs, helpdesk workflows, identity providers, credential registries, session services, and resource APIs. A recovery page reporting "success" does not prove old factors were actually revoked.
 
-## 20. Audit, giám sát và chỉ số vận hành
+## 20. Auditing, Monitoring, and Operational Metrics
 
-Recovery cần audit chi tiết vì đây là quá trình thay đổi quyền kiểm soát tài khoản.
+Recovery requires granular auditing because it modifies account control.
 
-| Event | Trường gợi ý |
+| Event | Suggested fields |
 | --- | --- |
-| account.recovery.started | Recovery ID, subject reference, tenant, purpose |
-| account.recovery.evidence.submitted | Evidence type/reference, source, timestamp |
-| account.recovery.verification.succeeded/failed | Method, policy version, reason code |
-| account.recovery.review.requested | Reviewer group, reason, expiry |
-| account.recovery.approved/rejected | Actor/reviewer reference, decision, reason |
-| account.recovery.cooldown.started/ended | Start/end, policy, notification status |
-| account.credential.revoked | Credential reference/type, reason, actor |
-| account.credential.enrolled | New credential reference/type, enrollment transaction |
-| account.session.revoked | Session reference, reason, propagation |
-| account.recovery.completed/failed | Recovery ID, final state, affected credential refs |
-| account.recovery.exception.used | Exception type, approver, expiry, post-review |
+| `account.recovery.started` | Recovery ID, subject reference, tenant, purpose |
+| `account.recovery.evidence.submitted` | Evidence type/reference, source, timestamp |
+| `account.recovery.verification.succeeded/failed` | Method, policy version, reason code |
+| `account.recovery.review.requested` | Reviewer group, reason, expiry |
+| `account.recovery.approved/rejected` | Actor/reviewer reference, decision, reason |
+| `account.recovery.cooldown.started/ended` | Start/end, policy, notification status |
+| `account.credential.revoked` | Credential reference/type, reason, actor |
+| `account.credential.enrolled` | New credential reference/type, enrollment transaction |
+| `account.session.revoked` | Session reference, reason, propagation |
+| `account.recovery.completed/failed` | Recovery ID, final state, affected credential refs |
+| `account.recovery.exception.used` | Exception type, approver, expiry, post-review |
 
-Không ghi recovery code, OTP, password, private key, raw token, biometric template hoặc ảnh giấy tờ vào event log. Dùng evidence reference và kết quả xác minh; dữ liệu gốc nếu phải giữ cần kho riêng, mã hóa và phân quyền chặt.
+Never log recovery codes, OTPs, passwords, private keys, raw tokens, biometric templates, or document images into event logs. Record evidence references and verification results; any retained raw data must reside in a separate encrypted, strictly access-controlled store.
 
-### Chỉ số nên theo dõi
+### Metrics to Track
 
-- Recovery request rate theo tenant, account type và purpose;
-- Tỷ lệ recovery thành công/thất bại theo evidence type;
-- Manual review rate và thời gian xử lý;
-- Recovery denial rate và reason code;
-- Tỷ lệ recovery sau login bất thường;
-- Tỷ lệ thay đổi factor/email/phone ngay sau recovery;
-- Số high-value action trong cooldown window;
+- Recovery request rate by tenant, account type, and purpose;
+- Recovery success/failure rate by evidence type;
+- Manual review rate and turnaround time;
+- Recovery denial rate and reason codes;
+- Recovery rate following anomalous logins;
+- Rate of factor/email/phone changes immediately after recovery;
+- High-value actions attempted inside cooldown windows;
 - Session/credential revocation propagation latency;
-- Số recovery exception và tỷ lệ hậu kiểm;
-- Account takeover được xác nhận sau recovery;
-- False rejection và khiếu nại của người dùng hợp lệ;
-- Thời gian lưu và truy cập dữ liệu proofing/PII.
+- Number of recovery exceptions and post-audit rate;
+- Confirmed account takeovers following recovery;
+- False rejections and legitimate user complaints;
+- Retention duration and access patterns for proofing/PII data.
 
-Không tối ưu recovery success rate bằng cách hạ bằng chứng. Cần theo dõi cả takeover sau recovery và tỷ lệ từ chối nhầm để cân bằng bảo mật với khả năng tiếp cận.
+Never optimize recovery success rates by weakening evidence requirements. Monitor both post-recovery takeovers and false rejections to balance security with accessibility.
 
-## 21. Checklist triển khai Identity re-verification
+## 21. Identity Re-Verification Implementation Checklist
 
-- **Purpose:** Lý do recovery và loại account được xác định rõ?
-- **Risk:** Có phân loại privilege, asset impact và dấu hiệu compromise?
-- **Evidence:** Ưu tiên credential/kênh đã đăng ký trước; đánh giá nguồn, binding và independence?
-- **Assurance:** Bằng chứng đạt mức phù hợp với account và action?
-- **Contact channels:** Email/phone chỉ được dùng trong phạm vi phù hợp; kênh mới khai không tự xác minh chủ account?
-- **Documents/biometrics:** Có authenticity/liveness review, phương án thay thế và data minimization?
-- **Helpdesk:** Có quy trình, least privilege, dual control và chống social engineering?
-- **Transaction:** Recovery ID, state, nonce, expiry, purpose và single-use được ràng buộc server-side?
-- **Approval:** Privileged/high-risk recovery có reviewer độc lập?
-- **Cooldown/notification:** Có thời gian chờ và thông báo tới kênh đã có trước đó khi cần?
-- **Revocation:** Credential, recovery code, session, refresh token và challenge cũ được thu hồi đúng phạm vi?
-- **New enrollment:** Credential mới được tạo và xác minh theo policy?
-- **Post-recovery:** Có giới hạn hành động, monitoring và điều kiện kết thúc?
-- **Federation:** Recovery tại IdP/RP có đúng thẩm quyền và đồng bộ trạng thái?
-- **Privacy:** Dữ liệu giấy tờ/sinh trắc được giới hạn, mã hóa, phân quyền và xóa theo retention?
-- **Audit:** Có event cho bằng chứng, quyết định, reviewer, revoke, enroll và exception?
-- **Testing:** Đã thử email-only, SIM swap, replay, helpdesk abuse, race condition và session propagation?
+- **Purpose:** Are recovery reasons and account types clearly defined?
+- **Risk:** Are privileges, asset impact, and compromise signals classified?
+- **Evidence:** Are pre-enrolled credentials/channels prioritized, with source, binding, and independence assessed?
+- **Assurance:** Does evidence meet the assurance level required for the account and action?
+- **Contact channels:** Are email/phone restricted to appropriate scope, with newly declared channels unable to self-verify ownership?
+- **Documents/biometrics:** Are authenticity/liveness review, fallback options, and data minimization in place?
+- **Helpdesk:** Are procedures, least privilege, dual control, and anti-social-engineering safeguards enforced?
+- **Transaction:** Are recovery ID, state, nonce, expiry, purpose, and single-use bound server-side?
+- **Approval:** Does privileged/high-risk recovery require independent reviewers?
+- **Cooldown/notification:** Are waiting periods and alerts to previously registered channels applied when needed?
+- **Revocation:** Are old credentials, recovery codes, sessions, refresh tokens, and challenges revoked within the proper scope?
+- **New enrollment:** Are new credentials created and verified per policy?
+- **Post-recovery:** Are action restrictions, monitoring, and exit conditions defined?
+- **Federation:** Does IdP/RP recovery honor authority boundaries and synchronize state?
+- **Privacy:** Are document/biometric data minimized, encrypted, access-controlled, and purged per retention?
+- **Audit:** Are events logged for evidence, decisions, reviewers, revocations, enrollments, and exceptions?
+- **Testing:** Have email-only, SIM swap, replay, helpdesk abuse, race conditions, and session propagation been tested?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Identity re-verification khác reauthentication và identity proofing ban đầu thế nào?
-2. Vì sao account recovery có thể trở thành đường vòng yếu nhất của authentication?
-3. Tại sao bằng chứng đã đăng ký trước thường có giá trị hơn email hoặc số điện thoại vừa khai?
-4. Recovery code cần những kiểm soát nào để chống dò và replay?
-5. Giấy tờ tùy thân và liveness chứng minh được điều gì, và không chứng minh được điều gì?
-6. Vì sao helpdesk cần dual control với account đặc quyền?
-7. Recovery transaction cần ràng buộc những trường nào?
-8. Sau recovery, credential và session cũ cần được xử lý thế nào?
-9. Cooldown và notification giúp giảm rủi ro takeover ra sao?
-10. Làm thế nào bảo vệ quyền riêng tư khi cần thu thập bằng chứng identity proofing?
+1. How does identity re-verification differ from reauthentication and initial identity proofing?
+2. Why can account recovery become the weakest bypass in authentication?
+3. Why is previously enrolled evidence typically more valuable than a newly declared email or phone number?
+4. What controls do recovery codes need to resist guessing and replay?
+5. What do identity documents and liveness prove, and what do they fail to prove?
+6. Why does the helpdesk need dual control for privileged accounts?
+7. Which fields must a recovery transaction bind?
+8. How must old credentials and sessions be handled after recovery?
+9. How do cooldowns and notifications reduce takeover risk?
+10. How can privacy be protected when collecting identity proofing evidence?
 
-## Kết luận
+## Conclusion
 
-**Identity re-verification là bước xác minh lại chủ thể trước khi khôi phục quyền kiểm soát tài khoản, và phải có mức tin cậy tương xứng với giá trị của account.** Quy trình nên ưu tiên credential hoặc bằng chứng đã đăng ký trước, đánh giá nguồn, tính độc lập và freshness; dùng giấy tờ, sinh trắc học hoặc helpdesk như các thành phần có giới hạn và được kiểm soát. Recovery transaction cần gắn với đúng account, tenant, purpose, challenge và thời hạn; quyết định đặc quyền cần review độc lập. Sau khi xác minh, hệ thống phải thu hồi credential/session cũ, enrollment yếu tố mới, thông báo qua kênh đã có và áp dụng hạn chế sau recovery khi cần. Bảo vệ recovery đòi hỏi đồng thời chống social engineering, replay và insider abuse, duy trì audit có integrity và thu thập dữ liệu cá nhân ở mức tối thiểu.
+**Identity re-verification is the step of re-verifying the subject before restoring account control, and it must carry trust commensurate with the account's value.** Workflows should prioritize pre-enrolled credentials or evidence, assess source, independence, and freshness, and treat documents, biometrics, or helpdesk assistance as bounded, controlled components. Recovery transactions must bind to the exact account, tenant, purpose, challenge, and expiry; privileged decisions require independent review. Once verified, the system must revoke old credentials/sessions, enroll new factors, notify pre-existing channels, and enforce post-recovery restrictions where warranted. Securing recovery simultaneously requires defending against social engineering, replay, and insider abuse, maintaining tamper-evident audits, and collecting personal data at a strict minimum.

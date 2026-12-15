@@ -1,101 +1,101 @@
-# Xác minh quyền đổi token (Authorization for Token Exchange)
+# Authorization for Token Exchange
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Khi một dịch vụ nhận được access token và cần gọi một dịch vụ khác, **không thể mặc nhiên lấy token cũ đổi thành token mới**. Token có chữ ký hợp lệ chỉ chứng minh token được phát hành bởi một chủ thể tin cậy và chưa bị thay đổi; nó **không chứng minh bên đang cầm token có quyền đổi token**, được phép đại diện người dùng, hoặc được quyền truy cập API đích.
+When a service receives an access token and needs to call another service, **it cannot automatically swap the old token for a new token**. A validly signed token only proves that the token was issued by a trusted party and has not been altered; it **does not prove that the holder is authorized to exchange the token**, permitted to act on behalf of the user, or permitted to access the target API.
 
-**Xác minh quyền đổi token** là quyết định của **Authorization Server (AS)**, thường đóng vai trò **Security Token Service (STS)**, về việc có cấp token mới theo yêu cầu hay không. OAuth 2.0 Token Exchange được mô tả trong **RFC 8693**; chuẩn xác định giao thức yêu cầu/phản hồi, còn quan hệ tin cậy và chính sách cho phép đổi token do hệ thống triển khai quyết định.
+**Authorization for Token Exchange** is the decision made by the **Authorization Server (AS)**—often acting as a **Security Token Service (STS)**—on whether to issue a new token for the request. OAuth 2.0 Token Exchange is specified in **RFC 8693**; the standard defines the request/response protocol, while trust relationships and policies permitting token exchange are determined by the implementing system.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **xác thực client**, **xác minh token đầu vào**, **ủy quyền đổi token** và **kiểm tra token tại resource server**.
-2. Xác định vai trò của `subject`, `actor`, OAuth client, bên phát hành token và tài nguyên đích.
-3. Thiết kế chính sách kiểm tra grant type, nguồn token, quan hệ ủy quyền, `audience`, `resource`, `scope`, tenant và thời hạn.
-4. Phân biệt **delegation** (đại diện có danh tính actor) với **impersonation** (hoạt động theo danh tính subject) để tránh vượt quyền.
-5. Kiểm thử cả đường đi thành công và các tình huống token bị đánh cắp, sai đối tượng nhận, yêu cầu mở rộng quyền.
+1. Distinguish **client authentication**, **input token validation**, **token exchange authorization**, and **resource server token verification**.
+2. Identify the roles of `subject`, `actor`, OAuth client, token issuer, and target resource.
+3. Design policies checking grant type, token source, delegation relationships, `audience`, `resource`, `scope`, tenant, and lifetime.
+4. Distinguish **delegation** (acting on behalf of a subject with an actor identity) from **impersonation** (acting under the subject's identity) to prevent privilege escalation.
+5. Test both happy paths and scenarios involving stolen tokens, wrong recipients, and scope escalation requests.
 
-Phạm vi bài học nằm trong bảo mật token của OAuth 2.0/OIDC, bao gồm JWT, opaque token, access token và các rủi ro khi đổi token. **Token exchange không đồng nghĩa refresh token flow**: refresh thường xin access token mới dựa trên refresh token và grant riêng; exchange xin một token phù hợp với ngữ cảnh/dịch vụ đích theo chính sách STS. ID token của OIDC chứng minh thông tin xác thực đăng nhập cho client có `aud` phù hợp; không được tự coi ID token là access token cấp quyền truy cập API.
+The lesson scope lies within OAuth 2.0/OIDC token security, covering JWTs, opaque tokens, access tokens, and risks during exchange. **Token exchange is not synonymous with the refresh token flow**: refresh generally obtains a new access token based on a refresh token and separate grant; exchange requests a token suited to a target context/service per STS policy. An OIDC ID token proves login authentication to a client with the matching `aud`; never treat an ID token as an API access token.
 
-## 2. Ai đang xin đổi token, đổi cho ai và để làm gì?
+## 2. Who is requesting exchange, for whom, and why?
 
-Ví dụ: người dùng `user-42` gọi **API A** bằng access token có `aud=api-a` và quyền `orders.read`. API A muốn gọi **API B** thay mặt người dùng. API A gửi yêu cầu đến STS để xin một access token mới có `aud=api-b`. STS phải xét cả **quyền của API A được đổi token** và **quyền của user-42 được đọc đơn hàng tại API B**.
+Example: user `user-42` calls **API A** using an access token with `aud=api-a` and permission `orders.read`. API A wants to call **API B** on behalf of the user. API A sends a request to the STS for a new access token with `aud=api-b`. The STS must evaluate both **API A's permission to exchange tokens** and **`user-42`'s permission to read orders at API B**.
 
-| Thành phần | Ý nghĩa | Cần xác minh |
+| Component | Meaning | Must verify |
 | --- | --- | --- |
-| `subject` | Chủ thể mà token đại diện, chẳng hạn `user-42` | Danh tính hợp lệ, quyền nguồn, trạng thái tài khoản/tenant theo chính sách |
-| OAuth client | Ứng dụng gửi yêu cầu exchange, chẳng hạn `api-a` | Danh tính client, phương thức xác thực, được bật grant token exchange |
-| `actor` | Bên thực sự hành động thay subject khi dùng delegation | Danh tính actor, được subject/chính sách cho phép hành động, quan hệ với client |
-| `subject_token` | Token thể hiện subject được đem đi đổi | Loại token, issuer, hạn sử dụng, tính toàn vẹn, phạm vi sử dụng, trạng thái thu hồi |
-| `actor_token` | Token tùy chọn mô tả actor dự kiến | Nguồn tin cậy, tính hợp lệ và có khớp actor/client được phép hay không |
-| `audience` / `resource` | API/tài nguyên dự kiến sử dụng token mới | Có nằm trong danh sách đích được phép của client và subject hay không |
-| `scope` | Quyền được yêu cầu cho token mới | Chỉ cấp quyền được phép sau khi áp dụng giới hạn và ánh xạ chính sách |
-| STS / AS | Nơi xác minh và cấp token mới | Đưa ra quyết định **allow/deny**, phát hành token kèm ràng buộc phù hợp |
-| API B | Resource server nhận token đã exchange | Tự kiểm tra token mới, `aud`, scope, actor và quyền truy cập dữ liệu thực tế |
+| `subject` | Principal represented by the token, e.g., `user-42` | Valid identity, source permissions, account/tenant status per policy |
+| OAuth client | Application sending the exchange request, e.g., `api-a` | Client identity, authentication method, token exchange grant enabled |
+| `actor` | Party actually acting on behalf of the subject in delegation | Actor identity, permitted by subject/policy to act, relationship to client |
+| `subject_token` | Subject token submitted for exchange | Token type, issuer, expiration, integrity, usage boundary, revocation status |
+| `actor_token` | Optional token describing the intended actor | Trusted source, validity, and match with allowed actor/client |
+| `audience` / `resource` | Target API/resource expected to consume the new token | Within allowed target list for client and subject |
+| `scope` | Permissions requested for the new token | Grant only permitted permissions after applying bounds and policy mapping |
+| STS / AS | Entity verifying and issuing the new token | Renders **allow/deny** decision; issues token with appropriate constraints |
+| API B | Resource server receiving the exchanged token | Independently checks new token, `aud`, scope, actor, and actual data access rights |
 
-`client_id` không phải `sub`. Trong giao dịch người dùng, `sub` thường là danh tính người dùng; `client_id` nhận diện ứng dụng đã xin token; `act.sub` có thể biểu diễn dịch vụ đang hành động thay người dùng. Không được suy ra tất cả các danh tính này là một chỉ vì API A đang giữ access token.
+`client_id` is not `sub`. In user transactions, `sub` is typically the user identity; `client_id` identifies the application that requested the token; `act.sub` can represent the service acting on behalf of the user. Never assume all these identities are identical merely because API A holds the access token.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as API A (client)
     participant STS as Authorization Server / STS
     participant B as API B (resource server)
-    U->>A: Access token có aud=api-a
+    U->>A: Access token with aud=api-a
     A->>STS: Authenticate client + subject_token + audience=api-b + scope
-    STS->>STS: Xác minh token, actor, grant, policy, scope, tenant
-    alt Được phép
-        STS-->>A: Token mới có aud=api-b, quyền giới hạn
-        A->>B: Gọi API bằng token mới
-        B->>B: Kiểm tra issuer, audience, hạn, scope và dữ liệu
-        B-->>A: Dữ liệu được phép
-    else Bị từ chối
+    STS->>STS: Verify token, actor, grant, policy, scope, tenant
+    alt Permitted
+        STS-->>A: New token with aud=api-b, bounded permissions
+        A->>B: Call API with new token
+        B->>B: Check issuer, audience, expiry, scope, and data
+        B-->>A: Permitted data
+    else Denied
         STS-->>A: OAuth error
     end
 ```
 
-Điểm mấu chốt: **STS quyết định có được đổi token**, còn **API B quyết định có được thực hiện thao tác cụ thể**. Hai bước đều cần thiết; API B không nên tin token chỉ vì nó được nhận qua API A.
+Key point: **the STS decides whether token exchange is allowed**, while **API B decides whether the specific operation is allowed**. Both steps are necessary; API B must not trust a token merely because it arrived from API A.
 
-## 3. Bốn lớp kiểm tra bắt buộc trước khi cấp token
+## 3. Four mandatory verification layers before issuing a token
 
-### 3.1. Xác thực ứng dụng yêu cầu exchange
+### 3.1. Authenticating the application requesting exchange
 
-Trước khi phân quyền, STS xác định client bằng cơ chế phù hợp: `client_secret_basic`, `private_key_jwt`, mutual TLS (mTLS) hoặc cách khác được AS hỗ trợ. Ưu tiên cơ chế mạnh cho service-to-service và bảo vệ khóa/secret trong secret manager. **Có client ID không có nghĩa đã xác thực client**; client ID là định danh công khai trong nhiều ngữ cảnh.
+Before authorizing, the STS identifies the client using an appropriate mechanism: `client_secret_basic`, `private_key_jwt`, mutual TLS (mTLS), or another AS-supported method. Prefer strong methods for service-to-service calls and protect keys/secrets in a secret manager. **Having a client ID does not mean the client is authenticated**; a client ID is a public identifier in many contexts.
 
-STS cần kiểm tra:
+The STS must check:
 
-- Client đang hoạt động, dùng phương thức xác thực được đăng ký và được phép sử dụng grant `urn:ietf:params:oauth:grant-type:token-exchange`.
-- Client có được phép đổi token do issuer liên quan phát hành, đại diện subject/actor đó và xin token cho dịch vụ đích đó không.
-- Nếu có `actor_token`, danh tính actor trong token có phù hợp với client được xác thực và mô hình ủy quyền hay không. Không cho client A tự khai actor B để nhận quyền của B.
-- Với public client không thể giữ secret, chính sách phải xét rủi ro cầm token bị đánh cắp, sender constraint và các điều kiện bổ sung. RFC 8693 không bắt buộc mọi triển khai đều xác thực client, nhưng bỏ xác thực client làm giảm khả năng kiểm soát bên được phép exchange.
+- The client is active, uses a registered authentication method, and is authorized to use grant `urn:ietf:params:oauth:grant-type:token-exchange`.
+- Whether the client is permitted to exchange tokens issued by the relevant issuer, act for that subject/actor, and request tokens for that target service.
+- If `actor_token` is present, whether the actor identity inside matches the authenticated client and authorization model. Never let client A assert actor B to obtain B's privileges.
+- For public clients unable to hold secrets, policy must account for stolen-token risk, sender constraints, and supplementary conditions. RFC 8693 does not mandate client authentication in every deployment, but omitting client authentication weakens control over who may exchange tokens.
 
-**Sai lầm thường gặp:** chỉ cần `subject_token` hợp lệ là exchange thành công. Khi token nguồn bị lộ, kẻ cầm token có thể biến nó thành token dùng ở một API khác nếu STS không kiểm tra client, actor và target.
+**Common mistake:** allowing exchange to succeed whenever `subject_token` is valid. If a source token leaks, whoever holds it could turn it into a token for another API if the STS fails to check client, actor, and target.
 
-### 3.2. Xác minh token đầu vào
+### 3.2. Verifying the input token
 
-Việc khai `subject_token_type` chỉ **mô tả loại token**; STS không được tin giá trị đó mà bỏ qua kiểm tra token thực tế.
+Declaring `subject_token_type` merely **describes the token type**; the STS must not trust that value and skip verifying the actual token.
 
-| Loại token | Hướng xác minh | Lưu ý |
+| Token type | Verification approach | Notes |
 | --- | --- | --- |
-| JWT access token | Kiểm tra định dạng, chữ ký bằng khóa của issuer đáng tin, thuật toán được cho phép, `iss`, `exp`, `nbf`, `aud` theo policy, các claim cần thiết và trạng thái thu hồi nếu có | Không tin JWT chỉ vì decode được payload hoặc header `alg` tự khai |
-| Opaque access token | Xác minh qua kho token/authorization server hoặc introspection (RFC 7662), kiểm tra `active` cùng thuộc tính ngữ cảnh | Không suy đoán scope hay subject từ chuỗi token |
-| Refresh token | Chỉ chấp nhận nếu chính sách AS cho phép loại token này tham gia exchange, xác minh chủ sở hữu/binding và vòng đời riêng | Thông thường ưu tiên dùng refresh grant đúng mục đích, tránh biến refresh token thành vé đổi tự do |
-| OIDC ID token | Chỉ dùng khi chính sách và ngữ nghĩa exchange cho phép, kiểm tra issuer/audience/nonce theo ngữ cảnh | **Không dùng ID token thay access token** để kết luận quyền gọi API |
-| Token từ issuer khác | Kiểm tra trust federation, khóa, token type, audience và ánh xạ danh tính được cấu hình | Không tự động tin một JWT chỉ vì chữ ký hợp lệ bằng khóa bất kỳ |
+| JWT access token | Check format, signature using trusted issuer's key, allowed algorithm, `iss`, `exp`, `nbf`, `aud` per policy, required claims, and revocation status if available | Never trust a JWT just because payload decodes or based on a self-declared header `alg` |
+| Opaque access token | Verify via token store/authorization server or introspection (RFC 7662), checking `active` and context attributes | Never guess scope or subject from the token string |
+| Refresh token | Accept only if AS policy permits this token type in exchange; verify holder/binding and separate lifecycle | Typically prefer using the refresh grant as intended rather than turning refresh tokens into free exchange vouchers |
+| OIDC ID token | Use only when exchange policy and semantics permit; verify issuer/audience/nonce per context | **Never use an ID token as an access token** to infer API call permissions |
+| Token from another issuer | Verify trust federation, keys, token type, audience, and configured identity mapping | Never automatically trust a JWT merely because its signature verifies with an arbitrary key |
 
-Ngoài tính hợp lệ mật mã, STS phải kiểm tra token **được phép đem tới STS trong ngữ cảnh này**. Ví dụ: access token cấp cho API A không mặc nhiên hợp lệ để client khác đem tới đổi. Với JWT, kiểm tra `aud` theo quan hệ tin cậy/đích đã quy định; với opaque token, dùng metadata đã xác minh thay cho suy đoán. Có thể kiểm tra `jti`, trạng thái phiên, consent, tenant và revocation tùy thiết kế. **Chữ ký hợp lệ là điều kiện cần, không phải giấy phép exchange.**
+Beyond cryptographic validity, the STS must verify that the token **is permitted to be presented to the STS in this context**. For example, an access token issued for API A is not automatically valid for another client to submit for exchange. For JWTs, check `aud` per configured trust/target rules; for opaque tokens, use verified metadata instead of guessing. You may check `jti`, session state, consent, tenant, and revocation depending on design. **A valid signature is a necessary condition, not an exchange permit.**
 
-### 3.3. Xác minh quan hệ ủy quyền giữa subject và actor
+### 3.3. Verifying the delegation relationship between subject and actor
 
-**Impersonation:** client nhận token để hành động trong danh tính subject theo một phạm vi quyền được giới hạn. RFC 8693 mô tả trường hợp chỉ có `subject_token`, không có `actor_token` là dạng yêu cầu có ngữ nghĩa impersonation trong ví dụ của chuẩn. Do đó phải có chính sách rõ ràng cho phép client thực hiện kiểu hành động này; không nên bật rộng cho mọi service.
+**Impersonation:** the client receives a token to act under the subject's identity within a bounded permission scope. RFC 8693 describes the case with only `subject_token` and no `actor_token` as having impersonation semantics in the standard's examples. Therefore, an explicit policy must permit the client to perform this type of action; it should not be enabled broadly for every service.
 
-**Delegation:** actor là danh tính riêng đang hành động thay subject. Yêu cầu có thể có `actor_token` để chỉ ra actor; token mới dạng JWT có thể chứa `act` nhằm giữ danh tính actor. Cần kiểm tra actor có thực sự được ủy quyền trong quan hệ subject → actor và quyền được ủy quyền có bao gồm thao tác/đích đang xin hay không.
+**Delegation:** the actor is a distinct identity acting on behalf of the subject. The request may include `actor_token` to designate the actor; a new JWT may contain `act` to preserve the actor identity. Verify that the actor is genuinely authorized in the subject → actor relationship and that delegated permissions cover the requested operation/target.
 
-Hai claim liên quan:
+Two related claims:
 
-- `may_act` trong subject token, nếu có, biểu thị bên **được xác nhận có thể trở thành actor**. STS vẫn phải kiểm tra issuer, chính sách tin cậy, client, mục tiêu và điều kiện hiện hành; claim này không tự mở khóa mọi quyền.
-- `act` trong token mới biểu thị **actor đang hành động**. Với chuỗi ủy quyền nhiều bước, `act` có thể lồng nhau. Theo RFC 8693, khi resource server quyết định quyền truy cập, chỉ các claim cấp cao nhất và actor **hiện tại** ở `act` ngoài cùng có ý nghĩa áp dụng chính sách; actor lịch sử ở `act` lồng sâu là thông tin truy vết.
+- `may_act` in the subject token, if present, indicates a party **recognized as eligible to become an actor**. The STS must still verify issuer, trust policy, client, target, and current conditions; this claim does not unlock all permissions on its own.
+- `act` in the new token indicates the **acting actor**. In multi-hop delegation chains, `act` can be nested. Per RFC 8693, when a resource server makes an access decision, only top-level claims and the **current** outermost `act` carry policy-enforcement semantics; historical actors nested deeper are informational/traceability metadata.
 
-Ví dụ payload **rút gọn để minh họa**, sau khi STS xác minh việc API A được đại diện user-42 để đọc đơn hàng tại API B:
+Illustrative **abbreviated** payload after the STS verifies API A may represent `user-42` to read orders at API B:
 
 ```json
 {
@@ -110,30 +110,30 @@ Ví dụ payload **rút gọn để minh họa**, sau khi STS xác minh việc A
 }
 ```
 
-Payload trên chỉ có ngữ nghĩa delegation nếu nó thực sự được STS **phát hành và bảo vệ toàn vẹn** sau khi xét chính sách. Không thể để client tự thêm `act` hoặc `may_act` vào token rồi yêu cầu hệ thống tin. Trong môi trường nhiều issuer/tenant, định danh actor có thể cần kết hợp `iss` và `sub` để tránh trùng tên; dùng một chuỗi `sub` riêng lẻ không phải lúc nào cũng đủ.
+This payload carries delegation semantics only if it was genuinely **issued and integrity-protected** by the STS after policy evaluation. Clients cannot insert `act` or `may_act` into a token and demand trust. In multi-issuer/multi-tenant environments, actor identification may need to combine `iss` and `sub` to prevent name collisions; a standalone `sub` string is not always sufficient.
 
-### 3.4. Xác minh mục tiêu, quyền và thời hạn của token mới
+### 3.4. Verifying target, permissions, and lifetime of the new token
 
-STS nên dùng **allowlist đích** cụ thể cho từng client và tenant, tránh chấp nhận một `audience` do client tùy ý cung cấp. `audience` và `resource` là hai cách biểu đạt tài nguyên đích theo RFC 8693; yêu cầu chứa nhiều đích kết hợp với nhiều scope có thể tạo quyền rất rộng, nên cần giới hạn mạnh hoặc từ chối.
+The STS should enforce a specific **target allowlist** per client and tenant, avoiding acceptance of an arbitrary client-supplied `audience`. `audience` and `resource` are two ways to express target resources under RFC 8693; requests combining multiple targets with multiple scopes can yield overly broad privileges and should be tightly constrained or denied.
 
-STS xác định quyền phát hành bằng chính sách, không sao chép nguyên scope đầu vào:
+The STS determines issued permissions via policy rather than copying input scopes verbatim:
 
 ```text
-requested = quyền client xin tại API B
-subjectAllowed = quyền người dùng được phép tại API B
-actorAllowed = quyền API A được phép thực hiện thay người dùng tại API B
-targetAllowed = quyền API B hỗ trợ và chính sách môi trường cho phép
+requested = permissions client asks for at API B
+subjectAllowed = permissions user is allowed at API B
+actorAllowed = permissions API A is allowed to exercise for user at API B
+targetAllowed = permissions API B supports and environment policy permits
 
 issued = requested ∩ subjectAllowed ∩ actorAllowed ∩ targetAllowed
 ```
 
-Đây là **mô hình minh họa** khi các quyền đã được quy về cùng một tập permission. Trong thực tế, `orders.read` ở API A và `orders.view` ở API B có thể khác tên: phải qua **bảng ánh xạ quyền tường minh** trước khi giao tập. Không được dùng phép giao chuỗi scope một cách máy móc khi chúng mang ngữ nghĩa khác nhau. Nếu quyền yêu cầu không được chấp nhận, AS có thể từ chối hoặc cấp phạm vi hẹp hơn theo hợp đồng client; client phải kiểm tra scope thực nhận và không giả định toàn bộ quyền đã được cấp.
+This is an **illustrative model** assuming permissions have been normalized to a common permission set. In practice, `orders.read` at API A and `orders.view` at API B may have different names: they must go through an **explicit permission mapping table** before taking the set intersection. Never mechanically intersect scope strings when they carry different semantics. If requested permissions are unacceptable, the AS may reject or issue a narrower scope per the client contract; the client must check actually granted scopes rather than assuming full permissions were issued.
 
-Token phát hành nên có `aud` giới hạn cho API B, `iss` của STS tin cậy, thời hạn ngắn, `exp` không vượt giới hạn phiên/policy/token nguồn theo thiết kế, định danh chủ thể/actor rõ ràng và thuộc tính ràng buộc người giữ token khi có thể. **Đổi token không được làm tăng đặc quyền hoặc hồi sinh quyền đã bị thu hồi**; đặc biệt không tự nâng từ `orders.read` lên `orders.write`.
+The issued token should have `aud` restricted to API B, `iss` of the trusted STS, short lifetime, `exp` not exceeding session/policy/source-token bounds per design, explicit subject/actor identifiers, and holder-binding attributes where possible. **Token exchange must never elevate privileges or resurrect revoked permissions**; in particular, never escalate from `orders.read` to `orders.write`.
 
-## 4. Chính sách allow/deny: nhìn theo từng điều kiện
+## 4. Allow/deny policy: viewing by condition
 
-Giả sử có cấu hình nội bộ (không phải schema của RFC 8693):
+Suppose there is an internal configuration (not an RFC 8693 schema):
 
 ```yaml
 client: api-a
@@ -156,24 +156,24 @@ max_issued_ttl_seconds: 300
 cross_tenant: deny
 ```
 
-Chính sách chỉ minh họa cách mô hình hóa quyền; tên key phụ thuộc sản phẩm AS/STS. Không xem cấu hình mẫu này là cấu hình có thể đưa thẳng vào Keycloak, Spring Authorization Server hoặc một vendor cụ thể.
+This policy merely illustrates how to model permissions; key names depend on the AS/STS product. Do not treat this sample configuration as drop-in config for Keycloak, Spring Authorization Server, or any specific vendor.
 
-| Tình huống | Quyết định | Lý do |
+| Scenario | Decision | Reason |
 | --- | --- | --- |
-| `api-a` đã xác thực, subject hợp lệ, actor hợp lệ, xin `api-b` / `orders.read` cùng tenant | **ALLOW** | Khớp nguồn, quan hệ ủy quyền, đích và quyền |
-| Client `reporting-job` được xác thực nhưng không được bật token exchange | **DENY** | Không có quyền sử dụng grant |
-| `api-a` xin `aud=admin-api` không nằm trong allowlist | **DENY** | Đích không được cấp phép |
-| Subject chỉ có quyền đọc nhưng xin `orders.write` | **DENY** hoặc thu hẹp theo policy đã công bố | Không được nâng đặc quyền |
-| `api-a` tự trình token actor ghi `api-admin` | **DENY** | Actor không khớp danh tính/quyền được xác minh |
-| Token nguồn hết hạn, bị thu hồi hoặc issuer chưa được tin cậy | **DENY** | Không đủ cơ sở tin cậy |
-| Subject thuộc tenant X nhưng yêu cầu dữ liệu tenant Y khi không có ủy quyền liên tenant | **DENY** | Chống truy cập chéo tenant |
-| Yêu cầu đồng thời nhiều audience/scope tạo tập quyền quá rộng | **DENY** hoặc yêu cầu tách token | Giảm bề mặt tấn công |
+| Authenticated `api-a`, valid subject, valid actor, requesting `api-b` / `orders.read` in same tenant | **ALLOW** | Matches source, delegation relationship, target, and permissions |
+| Authenticated client `reporting-job` without token exchange enabled | **DENY** | Not authorized to use the grant |
+| `api-a` requests `aud=admin-api` outside allowlist | **DENY** | Target not permitted |
+| Subject only has read permission but requests `orders.write` | **DENY** or narrow per documented policy | Cannot escalate privileges |
+| `api-a` presents an actor token stating `api-admin` | **DENY** | Actor does not match verified identity/permissions |
+| Source token expired, revoked, or untrusted issuer | **DENY** | Insufficient trust basis |
+| Subject belongs to tenant X but requests tenant Y data without cross-tenant authorization | **DENY** | Prevent cross-tenant access |
+| Request combines multiple audiences/scopes yielding overly broad privileges | **DENY** or require separate tokens | Reduce attack surface |
 
-Nguyên tắc **deny by default**: thiếu một dữ kiện cần thiết để chứng minh quyền thì không phát hành token. Trong trường hợp policy phụ thuộc vào nhiều hệ thống (introspection, kho consent, danh sách thu hồi), lỗi xác minh quan trọng phải dẫn đến từ chối có kiểm soát thay vì tự cho phép.
+**Deny by default** principle: if any required fact proving authorization is missing, do not issue a token. When policy depends on external systems (introspection, consent store, revocation list), failures in critical checks must result in a controlled denial rather than permitting by default.
 
-## 5. Yêu cầu OAuth 2.0 Token Exchange cụ thể
+## 5. Concrete OAuth 2.0 Token Exchange request
 
-Client gửi `POST` đến token endpoint, dùng `application/x-www-form-urlencoded`. Ví dụ minh họa với client API A **đã được xác thực** bằng HTTP Basic; trong sản phẩm thật có thể dùng mTLS hoặc private-key JWT thay thế:
+The client sends a `POST` to the token endpoint using `application/x-www-form-urlencoded`. Illustrative example with client API A **authenticated** via HTTP Basic; in production, mTLS or private-key JWT can be used instead:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -189,9 +189,9 @@ grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange
 &scope=orders.read
 ```
 
-Các dấu xuống dòng phần body chỉ nhằm dễ đọc; HTTP form body thực tế được URL-encode thành một chuỗi. `subject_token` và `subject_token_type` là bắt buộc theo RFC 8693; `requested_token_type`, `audience`, `resource`, `scope` và `actor_token` là các tham số tùy chọn tùy ngữ cảnh. Nếu yêu cầu delegation có `actor_token`, phải gửi kèm `actor_token_type` và STS phải kiểm tra actor đó theo chính sách. Client authentication và actor token có thể cùng xác nhận những khía cạnh khác nhau; chúng **không tự thay thế nhau**.
+Line breaks in the body are only for readability; the actual HTTP form body is URL-encoded as a single string. `subject_token` and `subject_token_type` are required per RFC 8693; `requested_token_type`, `audience`, `resource`, `scope`, and `actor_token` are optional parameters depending on context. If delegation requires `actor_token`, `actor_token_type` must accompany it and the STS must check that actor against policy. Client authentication and actor token can verify different aspects; they **do not automatically substitute for each other**.
 
-Trường hợp thành công, phản hồi thường có dạng:
+On success, the response typically looks like:
 
 ```http
 HTTP/1.1 200 OK
@@ -207,119 +207,119 @@ Cache-Control: no-store
 }
 ```
 
-`issued_token_type` cho biết **kiểu security token được phát hành**; `token_type` (ví dụ `Bearer`) cho biết cách dùng access token ở OAuth resource server. Token trông giống JWT vẫn có thể được mô tả bằng `issued_token_type=...:access_token` vì token đó được cấp và được dùng như OAuth access token. Client cần dùng token mới để gọi API B, **không chuyển tiếp token của API A**. API B phải kiểm tra `aud=api-b` và các thuộc tính bảo mật liên quan.
+`issued_token_type` indicates **the security token type issued**; `token_type` (e.g., `Bearer`) indicates how to use the access token at the OAuth resource server. A token that looks like a JWT can still be described by `issued_token_type=...:access_token` because it is issued and used as an OAuth access token. The client must use the new token to call API B, **not forward API A's token**. API B must check `aud=api-b` and related security attributes.
 
-Một số lỗi chuẩn cần phân biệt:
+Standard errors to distinguish:
 
-| Tình huống | Mã lỗi OAuth | Cách xử lý |
+| Scenario | OAuth error code | Handling |
 | --- | --- | --- |
-| Token nguồn/actor không hợp lệ hoặc không chấp nhận theo policy exchange | `invalid_request` theo RFC 8693 `2.2.2 | Từ chối; tránh lộ chi tiết token qua thông báo |
-| Không thể/không muốn cấp token cho `resource` hay `audience` yêu cầu | `invalid_target` | Kiểm tra đích hợp lệ; không tự đổi sang một đích rộng hơn |
-| Client xác thực sai | `invalid_client` theo OAuth | Khắc phục xác thực client; không phát token |
-| Client không được phép dùng grant đã xin | `unauthorized_client` theo OAuth | Cập nhật đăng ký/chính sách bằng quy trình quản trị |
-| Scope không hợp lệ hoặc vượt quyền được AS chấp nhận | `invalid_scope` khi phù hợp | Chỉ xin quyền đủ dùng; không tự tăng quyền |
+| Invalid or unacceptable source/actor token per exchange policy | `invalid_request` per RFC 8693 §2.2.2 | Reject; avoid leaking token details in error messages |
+| Cannot/unwilling to issue token for requested `resource` or `audience` | `invalid_target` | Check valid target; never automatically switch to a broader target |
+| Client authentication failed | `invalid_client` per OAuth | Fix client authentication; do not issue token |
+| Client not permitted to use requested grant | `unauthorized_client` per OAuth | Update registration/policy via governance workflow |
+| Invalid scope or exceeds AS-permitted privileges | `invalid_scope` when appropriate | Request only needed permissions; never self-escalate |
 
-**Lưu ý:** provider có thể áp dụng chính sách và mô tả lỗi chi tiết khác nhau. Đặc biệt, với token nguồn/actor không hợp lệ hoặc không được chấp nhận, RFC 8693 quy định `invalid_request`; không tự giả định mọi hệ thống đều trả `invalid_grant` cho tình huống này.
+**Note:** providers may apply differing policies and detailed error descriptions. In particular, for an invalid or unacceptable source/actor token, RFC 8693 specifies `invalid_request`; do not assume every system returns `invalid_grant` for this scenario.
 
-## 6. Pseudocode kiểm tra quyền ở STS
+## 6. Authorization check pseudocode at the STS
 
-Ví dụ theo phong cách Java mô tả **thứ tự quyết định**, không phải mã hoàn chỉnh có thể chạy độc lập. Phần xác thực mật mã, introspection, kiểm tra thu hồi và ký token cần do thư viện/giao diện tin cậy thực hiện; không tự xây thuật toán JWT verifier.
+Java-style example illustrating **decision order**, not complete standalone code. Cryptographic verification, introspection, revocation checks, and token signing must be handled by trusted libraries/interfaces; never implement a custom JWT verifier from scratch.
 
 ```java
 ExchangeDecision authorize(AuthenticatedClient client, ExchangeRequest req) {
-    // 1. Client đã qua OAuth client authentication tại token endpoint.
+    // 1. Client has passed OAuth client authentication at the token endpoint.
     require(client.isActive(), "invalid_client");
     require(client.allowsGrant(TOKEN_EXCHANGE), "unauthorized_client");
 
-    // 2. Xác minh token nguồn theo loại token và issuer đáng tin.
+    // 2. Verify source token per token type and trusted issuer.
     ValidatedToken subject = tokenVerifier.verifySubject(req.subjectToken(),
                                                           req.subjectTokenType());
     require(subject.isActive() && subject.isValidNow(), "invalid_request");
     require(policy.acceptsSource(client, subject), "invalid_request");
 
-    // 3. Xác minh actor (nếu có) và quan hệ được ủy quyền.
+    // 3. Verify actor (if any) and authorized relationship.
     Actor actor = actorVerifier.resolveAndVerify(client, req.actorToken(),
                                                 req.actorTokenType());
     require(policy.mayActFor(actor, subject, client), "invalid_request");
 
-    // 4. Chặn xin token cho target/tenant không được phép.
+    // 4. Block requesting tokens for disallowed targets/tenants.
     Target target = policy.resolveTarget(req.audience(), req.resource());
     require(policy.targetAllowed(client, subject, actor, target), "invalid_target");
 
-    // 5. Ánh xạ quyền có kiểm soát; không phát hành quyền vượt thẩm quyền.
+    // 5. Controlled permission mapping; never issue excess privileges.
     Set<String> requested = parseAndValidateScopes(req.scope());
     Set<String> eligible = policy.mapEligibleScopes(subject, actor, client, target);
     require(eligible.containsAll(requested), "invalid_scope");
 
-    // 6. Ràng buộc hạn sống và người nắm giữ; audit theo decision.
+    // 6. Bound lifetime and holder; audit per decision.
     Duration ttl = policy.boundedLifetime(subject, actor, target);
     return ExchangeDecision.allow(subject.id(), actor.id(), target,
                                   requested, ttl, policy.senderConstraint(client));
 }
 ```
 
-Trong hệ thống thật, `resolveAndVerify` phải có nhánh riêng cho impersonation khi **không gửi** `actor_token`, và chỉ cho phép nhánh đó nếu policy chấp nhận. Hàm `mayActFor` cần xét issuer + subject + actor + tenant + consent/ủy quyền và trạng thái hiện hành, không chỉ so sánh chuỗi tên. `boundedLifetime` không được trả TTL dương khi nguồn/phiên đã hết hiệu lực. Có thể phát token scope hẹp hơn khi chính sách hỗ trợ và hợp đồng client cho phép, nhưng lựa chọn này cần được thiết kế và kiểm thử rõ ràng.
+In a real system, `resolveAndVerify` must handle a separate impersonation branch when `actor_token` is **not sent**, allowing it only if policy accepts it. `mayActFor` must evaluate issuer + subject + actor + tenant + consent/delegation and current state, not just compare name strings. `boundedLifetime` must never return a positive TTL when the source/session has expired. Narrower scopes may be issued when policy supports it and the client contract allows it, but that choice must be explicitly designed and tested.
 
-Quyết định nên lưu audit tối thiểu: thời gian, `client_id`, issuer/định danh tham chiếu của subject, actor, target, requested/granted scopes, kết quả và mã lý do. **Không log token thô, client secret, refresh token hoặc toàn bộ thông tin định danh nhạy cảm**. Nếu lưu `jti` hoặc hash để truy vết, cần áp dụng chính sách retention và bảo vệ log.
+Decisions should log at least minimal audit metadata: timestamp, `client_id`, issuer/reference identifiers of subject and actor, target, requested/granted scopes, outcome, and reason code. **Never log raw tokens, client secrets, refresh tokens, or full sensitive identity data.** If storing `jti` or hashes for traceability, enforce retention policies and log protection.
 
-## 7. Phòng chống token bị đánh cắp, phát lại và lạm dụng exchange
+## 7. Preventing token theft, replay, and exchange abuse
 
-**Đánh cắp token nguồn:** một bearer token bị lộ có thể bị bất kỳ ai đang giữ nó thử đưa tới STS. Giảm rủi ro bằng client authentication mạnh, policy actor/target rõ ràng, token ngắn hạn, kiểm tra revocation và hạn chế cách token nguồn được chấp nhận để exchange.
+**Source token theft:** a leaked bearer token can be presented to the STS by anyone holding it. Reduce risk via strong client authentication, clear actor/target policies, short-lived tokens, revocation checks, and limiting how source tokens are accepted for exchange.
 
-**Replay:** TLS bảo vệ token khi truyền nhưng không ngăn người đã có bản sao token phát lại. Khi hệ thống cần chứng minh bên đang sử dụng token là bên được cấp, cân nhắc **sender-constrained token** qua mTLS (RFC 8705) hoặc DPoP (RFC 9449), kiểm tra proof/binding tại đúng điểm sử dụng. Các kiểm soát như `jti`, nonce, timestamp hay one-time-use phải được triển khai đồng bộ theo loại token và use case; không mặc định mọi access token đều dùng một lần.
+**Replay:** TLS protects tokens in transit, but does not prevent someone who already possesses a copy from replaying it. When the system must prove the party presenting the token is the party it was issued to, consider **sender-constrained tokens** via mTLS (RFC 8705) or DPoP (RFC 9449), verifying proof/binding at the point of use. Controls such as `jti`, nonces, timestamps, or one-time-use must be implemented consistently per token type and use case; never assume every access token is single-use.
 
-**Token substitution và audience confusion:** không đưa token có `aud=api-a` sang API B chỉ vì API B xác minh được chữ ký. STS phải phát hành token có audience phù hợp; API B phải kiểm tra audience của chính nó và từ chối token phát hành cho dịch vụ khác.
+**Token substitution and audience confusion:** never send a token with `aud=api-a` to API B merely because API B can verify the signature. The STS must issue tokens with the proper audience; API B must check its own audience and reject tokens issued for other services.
 
-**Confused deputy:** API A có đặc quyền riêng có thể bị lợi dụng để xin token phục vụ hành vi mà user không được phép. Chính sách phải giao quyền user, quyền actor và quyền target; tránh “API A có quyền cao” trở thành “mọi user gọi qua API A đều có quyền cao”.
+**Confused deputy:** API A's elevated privileges can be abused to request tokens for operations the user is not authorized to perform. Policy must intersect user permissions, actor permissions, and target permissions; avoid turning "API A has high privilege" into "any user calling through API A gets high privilege."
 
-**Cross-tenant / cross-issuer:** tách chính sách theo tenant và trust boundary; xác thực liên kết định danh giữa các issuer, tránh ánh xạ hai `sub` giống tên thành cùng người dùng. Với ủy quyền nhiều chặng, giới hạn độ sâu ủy quyền hoặc yêu cầu phê duyệt từng bước theo rủi ro.
+**Cross-tenant / cross-issuer:** separate policies by tenant and trust boundary; validate identity linkage across issuers, avoiding mapping two colliding `sub` values to the same user. For multi-hop delegation, limit delegation depth or require per-step approval based on risk.
 
-**Quyền tồn tại quá lâu:** không cấp thời hạn dài cho token B chỉ vì token A còn hợp lệ tại thời điểm exchange. Cần cân nhắc trạng thái revocation, phiên, consent, risk signals và việc truyền/giám sát thay đổi quyền. RFC 8693 **không tự động định nghĩa chuỗi thu hồi token** giữa token nguồn và token đã đổi; hệ thống phải thiết kế cách xử lý phù hợp.
+**Excessive permission persistence:** do not grant token B a long lifetime merely because token A was valid at exchange time. Account for revocation status, sessions, consent, risk signals, and propagation/monitoring of permission changes. RFC 8693 **does not automatically define a token revocation chain** between source tokens and exchanged tokens; systems must design appropriate handling.
 
-## 8. Kiểm thử chính sách exchange
+## 8. Testing exchange policies
 
-Tối thiểu nên có các ca kiểm thử độc lập sau; mọi ca **DENY** đều phải xác minh rằng STS không phát hành token:
+At a minimum, maintain the following independent test cases; every **DENY** case must verify that the STS does not issue a token:
 
-1. **Luồng hợp lệ:** client A xác thực, subject/actor hợp lệ, scope và target được phép → cấp token B có `aud`, `scope`, `exp`, `act` đúng policy.
-2. **Client không có grant exchange:** dùng subject token hợp lệ nhưng client chưa được cấp grant → DENY.
-3. **Subject token hết hạn, bị thu hồi hoặc sai issuer:** mọi trường hợp → DENY, kể cả chữ ký có thể xác minh.
-4. **Sai actor:** client A trình actor token của client C hoặc actor không được subject/chính sách ủy quyền → DENY.
-5. **Xin quyền cao hơn:** nguồn chỉ được đọc nhưng yêu cầu ghi/xóa → DENY hoặc kết quả được thu hẹp theo policy, không phát quyền vượt mức.
-6. **Xin audience ngoài allowlist hoặc nhiều target quá rộng:** → DENY và kiểm tra mã lỗi phù hợp.
-7. **Vượt tenant / issuer:** token từ tenant X được dùng xin dữ liệu tenant Y khi không có bridge policy hợp lệ → DENY.
-8. **Dùng token sai API:** API B từ chối token gốc `aud=api-a`, còn API A từ chối token mới `aud=api-b` khi các policy không cho phép sử dụng chéo.
-9. **Bearer token bị copy/replay:** khi có sender constraint, yêu cầu thiếu/sai proof hoặc certificate-binding → DENY.
-10. **Thu hồi quyền khi token mới còn hạn:** xác định kết quả mong muốn theo chiến lược revocation/introspection/cache đã thiết kế, không giả định exchange tự động lan truyền thu hồi.
+1. **Valid flow:** client A authenticates, valid subject/actor, permitted scope and target → issue token B with `aud`, `scope`, `exp`, and `act` per policy.
+2. **Client lacks exchange grant:** valid subject token, but client has not been granted the exchange grant → DENY.
+3. **Expired, revoked, or wrong-issuer subject token:** all cases → DENY, even if the signature is verifiable.
+4. **Wrong actor:** client A presents client C's actor token or an actor not authorized by subject/policy → DENY.
+5. **Privilege escalation request:** source only permits read, but request asks for write/delete → DENY or downscoped per policy, never issuing excess permissions.
+6. **Audience outside allowlist or overly broad multi-target:** → DENY and check appropriate error code.
+7. **Cross-tenant / cross-issuer:** token from tenant X used to request tenant Y data without valid bridge policy → DENY.
+8. **Wrong-API token usage:** API B rejects original token `aud=api-a`, and API A rejects new token `aud=api-b` when policies forbid cross-use.
+9. **Copied/replayed bearer token:** with sender constraints, request missing or carrying wrong proof/certificate-binding → DENY.
+10. **Permission revoked while new token is still unexpired:** verify expected behavior per designed revocation/introspection/cache strategy rather than assuming exchange automatically propagates revocation.
 
-Mỗi test cần kiểm tra cả **quyết định tại STS** và **thực thi tại resource server**. Không dùng tình trạng HTTP `200` một mình để kết luận an toàn; phải đối chiếu các claim, scope, actor, thời hạn và quyền dữ liệu.
+Every test must check both the **STS decision** and **resource server enforcement**. Never rely on HTTP `200` alone to conclude security; inspect claims, scopes, actors, lifetimes, and data permissions.
 
-## 9. Checklist khi review thiết kế
+## 9. Design review checklist
 
-- [ ] Client được xác thực và có grant token exchange; danh tính client và actor được đối chiếu.
-- [ ] Token nguồn được xác minh đúng loại (JWT/opaque), issuer, thời hạn, audience, trạng thái và ngữ cảnh sử dụng.
-- [ ] Quan hệ subject–actor được xác minh trước khi cho impersonation/delegation; `may_act` không được tin độc lập với policy.
-- [ ] `audience`/`resource` có allowlist, scope được ánh xạ về quyền thực và không mở rộng đặc quyền.
-- [ ] Có kiểm tra tenant/issuer boundary, giới hạn TTL, revocation và sender constraint khi cần.
-- [ ] Token đích có claim/audience phù hợp và API đích tự thực thi quyền; audit không lộ token/secret.
-- [ ] Có test allow/deny, token bị đánh cắp/phát lại, sai audience và quyền bị thu hồi.
+- [ ] Client is authenticated and holds the token exchange grant; client identity and actor are reconciled.
+- [ ] Source token is verified for right type (JWT/opaque), issuer, lifetime, audience, status, and usage context.
+- [ ] Subject–actor relationship is verified before allowing impersonation/delegation; `may_act` is never trusted independently of policy.
+- [ ] `audience`/`resource` has an allowlist; scopes map to real permissions and never escalate privileges.
+- [ ] Tenant/issuer boundaries, TTL limits, revocation, and sender constraints are enforced where needed.
+- [ ] Target token has appropriate claims/audience and target API independently enforces authorization; audits never leak tokens/secrets.
+- [ ] Allow/deny tests, stolen/replayed token tests, wrong audience tests, and revoked permission tests exist.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Q1. Vì sao JWT có chữ ký hợp lệ vẫn không đủ để STS đồng ý đổi token?** Vì chữ ký chỉ chứng minh tính toàn vẹn/nguồn phát hành theo khóa tin cậy. Quyền exchange còn phụ thuộc client, actor, subject, mục tiêu, scope, tenant và chính sách hiện hành.
+**Q1. Why is a validly signed JWT still insufficient for the STS to allow token exchange?** Because the signature only proves integrity/origin under a trusted key. Exchange authorization also depends on client, actor, subject, target, scope, tenant, and active policy.
 
-**Q2. Client A có thể đổi mọi access token của user sang `aud=api-b` không?** Không. STS chỉ được phép khi token nguồn thích hợp, A có quyền dùng exchange, quan hệ đại diện hợp lệ và quyền cho API B không vượt giới hạn.
+**Q2. Can Client A exchange any user access token for `aud=api-b`?** No. The STS permits it only when the source token is eligible, A is allowed to use exchange, the delegation relationship is valid, and API B permissions stay within limits.
 
-**Q3. `act` và `may_act` khác nhau thế nào?** `act` ghi actor hiện tại trong token đã được phát hành có ngữ nghĩa delegation; `may_act` biểu thị actor được đề xuất/cho phép hành động theo thông tin do issuer cung cấp, phải qua xác minh policy trước khi STS cho phép.
+**Q3. How do `act` and `may_act` differ?** `act` records the current actor inside an issued token with delegation semantics; `may_act` indicates an actor proposed/eligible to act per issuer-provided data, which must pass STS policy verification before approval.
 
-**Q4. Refresh token và token exchange có giống nhau không?** Không. Refresh token grant chủ yếu gia hạn/lấy access token theo grant refresh; token exchange chuyển đổi ngữ cảnh token dựa trên ủy quyền và quyền đích, có thể thay audience, dạng token hoặc actor.
+**Q4. Are refresh tokens and token exchange the same?** No. The refresh token grant primarily renews/obtains access tokens under a refresh grant; token exchange transforms token context based on delegation and target permissions, potentially changing audience, token format, or actor.
 
-**Q5. Đã exchange thành công thì API B có thể bỏ qua authorization không?** Không. API B vẫn phải xác minh token mới và áp dụng quyền ở cấp endpoint, tài nguyên và dữ liệu.
+**Q5. Once exchange succeeds, can API B skip authorization?** No. API B must still verify the new token and enforce permissions at endpoint, resource, and data levels.
 
-## Tài liệu chuẩn để tra cứu
+## Reference standards
 
-- [RFC 8693 – OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): request/response, `subject_token`, `actor_token`, `act`, `may_act`, lỗi `invalid_target`.
-- [RFC 7662 – OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh trạng thái và thuộc tính opaque token.
-- [RFC 7009 – OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): cơ chế thu hồi token theo OAuth.
-- [RFC 8707 – Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): dùng `resource` để chỉ rõ tài nguyên đích.
-- [RFC 8705 – OAuth 2.0 Mutual-TLS](https://www.rfc-editor.org/rfc/rfc8705) và [RFC 9449 – DPoP](https://www.rfc-editor.org/rfc/rfc9449): ràng buộc token với bên nắm giữ.
-- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): các biện pháp giảm rủi ro trong OAuth hiện đại.
+- [RFC 8693 – OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): request/response, `subject_token`, `actor_token`, `act`, `may_act`, `invalid_target` error.
+- [RFC 7662 – OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque token status and attributes.
+- [RFC 7009 – OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): OAuth token revocation mechanism.
+- [RFC 8707 – Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): using `resource` to specify target resources.
+- [RFC 8705 – OAuth 2.0 Mutual-TLS](https://www.rfc-editor.org/rfc/rfc8705) and [RFC 9449 – DPoP](https://www.rfc-editor.org/rfc/rfc9449): binding tokens to the holder.
+- [RFC 9700 – Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): mitigations for modern OAuth risks.

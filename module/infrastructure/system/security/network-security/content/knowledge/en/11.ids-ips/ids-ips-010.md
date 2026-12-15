@@ -1,41 +1,41 @@
-# Tuning rule trong IDS và IPS: tăng chất lượng phát hiện, giảm rủi ro vận hành
+# Tuning Rules in IDS and IPS: Raising Detection Quality, Lowering Operational Risk
 
-Một hệ thống IDS có thể phát hàng nghìn cảnh báo mỗi ngày. Phần lớn cảnh báo trùng lặp, một số đến từ máy quét bảo mật đã được cho phép, nhưng trong đó có thể có một chuỗi truy cập bất thường vào hệ thống quản trị. Nếu tắt hết rule gây nhiều cảnh báo, nhóm vận hành có thể bỏ sót xâm nhập. Nếu chuyển tất cả rule sang chế độ chặn trên IPS, lưu lượng nghiệp vụ hợp lệ có thể bị gián đoạn.
+An IDS can generate thousands of alerts daily. Most are duplicates, some come from authorized security scanners, yet buried inside may be an anomalous access sequence targeting management systems. Disabling every noisy rule risks missing intrusions. Switching every rule to block mode on an IPS risks disrupting legitimate business traffic.
 
-**Tuning rule** là quá trình điều chỉnh có kiểm chứng các điều kiện phát hiện, phạm vi áp dụng, cơ chế giới hạn cảnh báo và cách phản ứng, nhằm làm tín hiệu từ IDS/IPS **đáng tin, hữu ích và phù hợp với rủi ro thực tế**. Đây là nội dung thuộc chương **IDS và IPS** trong module **SECURITY_NETWORK_SECURITY**: học cách quan sát lưu lượng, mô hình hóa đe dọa, phối hợp firewall, VPN/ZTNA, phân đoạn mạng, DNS, hạ tầng cloud và giám sát xâm nhập để xây dựng kiến trúc phòng thủ nhiều lớp.
+**Rule tuning** is the evidence-based process of refining detection conditions, scope, alert rate limits, and response behavior so IDS/IPS signals become **reliable, actionable, and aligned with real risk**. This topic belongs to the **IDS and IPS** chapter in **SECURITY_NETWORK_SECURITY**: learning to observe traffic, model threats, and coordinate firewalls, VPN/ZTNA, network segmentation, DNS, cloud infrastructure, and intrusion monitoring to build defense in depth.
 
-Nguyên tắc xuyên suốt: **không tối ưu bằng cách đơn giản xóa cảnh báo**. Một thay đổi tốt phải chứng minh được nó giảm nhiễu **mà không làm mất khả năng phát hiện hoặc ngăn chặn các tình huống quan trọng**.
+Core principle: **never optimize by simply deleting alerts**. Any valid change must prove it reduces noise **without blinding detection or prevention of critical scenarios**.
 
-## 1. Tuning rule là gì và cần đạt kết quả nào?
+## 1. What Is Rule Tuning and What Must It Achieve?
 
-### 1.1. Phân biệt IDS, IPS và cơ chế phản ứng
+### 1.1. Distinguishing IDS, IPS, and Response Mechanisms
 
-| Thành phần | Vị trí/hoạt động thường thấy | Tác động khi rule trúng | Rủi ro vận hành |
+| Component | Typical Placement/Activity | Impact on Rule Match | Operational Risk |
 |---|---|---|---|
-| **NIDS** (Network IDS) | Quan sát bản sao lưu lượng qua TAP/SPAN, sensor cloud hoặc điểm thu thập khác | Ghi event, cảnh báo, cung cấp bằng chứng | Miss traffic hoặc quá tải sensor, nhiều false positive |
-| **NIPS** (Network IPS) | Đặt inline hoặc tích hợp tại điểm có quyền thực thi | Có thể alert, drop, reject hay hành động khác tùy nền tảng | Chặn nhầm có thể làm gián đoạn ứng dụng |
-| **HIDS/HIPS** | Chạy trên host/endpoint, quan sát hành vi hoặc luồng tại host | Phát hiện hoặc ngăn hành vi theo khả năng agent | Tác động hiệu năng/quyền trên máy chủ |
-| **Firewall** | Thực thi chính sách kết nối, zone và trạng thái phiên | Allow/deny theo chính sách | Rule quá rộng hoặc sai thứ tự |
-| **WAF** | Phân tích HTTP/API ở lớp ứng dụng | Kiểm tra request, có thể challenge/block | Có thể bỏ sót giao thức không hỗ trợ hoặc chặn nhầm request |
+| **NIDS** (Network IDS) | Observes traffic copies via TAP/SPAN, cloud sensors, or other taps | Logs events, alerts, supplies evidence | Missing traffic or sensor overload; high false positives |
+| **NIPS** (Network IPS) | Placed inline or integrated at an enforcement point | Can alert, drop, reject, or act per platform | Mis-blocking can disrupt applications |
+| **HIDS/HIPS** | Runs on host/endpoint, watching local flows or behavior | Detects or prevents per agent capability | Host performance or privilege impacts |
+| **Firewall** | Enforces connection policies, zones, and session state | Allows/denies per policy | Overbroad or misordered rules |
+| **WAF** | Inspects HTTP/API at the application layer | Inspects requests; can challenge/block | Misses unsupported protocols or blocks valid requests |
 
-Một số NGFW tích hợp IPS và firewall trong cùng sản phẩm; cách phân chia vai trò tùy nền tảng. Bài này tập trung vào **rule phát hiện xâm nhập ở network IDS/IPS**, nhưng nhiều nguyên tắc tuning cũng dùng cho host IDS, WAF và hệ thống giám sát.
+Some NGFWs integrate IPS and firewall in one product; division of duties varies by platform. This lesson focuses on **intrusion detection rules in network IDS/IPS**, though many tuning principles apply equally to host IDS, WAFs, and monitoring platforms.
 
-**IDS phát cảnh báo không có nghĩa là đã chặn.** Ngược lại, một thiết bị inline có hành động drop không bảo đảm đã chặn mọi đường khác hoặc mọi gói trong cùng phiên. Khi đọc kết quả, luôn kiểm tra **sensor nằm ở đâu, thấy được luồng nào và action thực sự được thi hành thế nào**.
+**An IDS alert does not mean traffic was blocked.** Conversely, an inline device reporting drop does not guarantee alternate paths or all session packets were stopped. Always verify **where the sensor sits, which flows it sees, and which action executed**.
 
-### 1.2. Các mục tiêu phải cân bằng
+### 1.2. Goals to Balance
 
-- **Độ đúng của phát hiện:** cảnh báo tương ứng với hành vi cần điều tra hoặc vi phạm đã xác định.
-- **Phạm vi bao phủ:** những kiểu tấn công liên quan tới tài sản được bảo vệ vẫn có khả năng bị phát hiện.
-- **Khối lượng có thể xử lý:** đội SOC đủ năng lực triage trong thời gian cần thiết, không bị ngập bởi sự kiện trùng.
-- **Hiệu năng và độ trễ:** IPS, sensor, log pipeline không trở thành nút nghẽn.
-- **Độ an toàn khi thay đổi:** mỗi điều chỉnh có owner, phương pháp kiểm chứng, kế hoạch rollback.
-- **Khả năng truy vết:** có thể giải thích vì sao rule được sửa, rule nào có hiệu lực và bằng chứng nào hỗ trợ.
+- **Detection accuracy:** alerts correspond to behaviors truly needing investigation or defined violations.
+- **Coverage scope:** attack vectors targeting protected assets remain detectable.
+- **Manageable volume:** SOC analysts can triage within target SLAs without drowning in duplicates.
+- **Performance and latency:** IPS, sensors, and log pipelines do not become bottlenecks.
+- **Change safety:** every edit has an owner, verification method, and rollback plan.
+- **Traceability:** clear rationale for why a rule changed, which revision is active, and supporting evidence.
 
-Một rule có **nhiều hit** chưa chắc tốt; một rule có **ít hit** chưa chắc không cần thiết. Đo chất lượng bằng khả năng phân biệt tình huống cần phản ứng và tác động tới nghiệp vụ, không chỉ bằng số cảnh báo.
+A rule with **many hits** is not necessarily good; a rule with **few hits** is not necessarily useless. Judge quality by how well it isolates actionable threats and spares business traffic, not raw alert counts.
 
-## 2. Cấu tạo rule và điểm có thể tuning
+## 2. Rule Anatomy and Tunable Elements
 
-### 2.1. Mô hình logic của một signature
+### 2.1. Logical Model of a Signature
 
 ~~~text
 Rule:
@@ -51,34 +51,34 @@ Rule:
   output: alert event with context
 ~~~
 
-Đây là **mô hình mô tả**, không phải cú pháp chung của mọi IDS. Signature thường kết hợp:
+This is a **descriptive model**, not universal syntax across all IDSes. Signatures typically combine:
 
-| Thành phần | Ví dụ điều kiện | Tác động khi tuning |
+| Component | Example Conditions | Impact When Tuning |
 |---|---|---|
-| **Header rule** | action, protocol, source/destination IP/port, hướng kết nối | Thu hẹp đúng mạng/dịch vụ, giảm match ngoài phạm vi |
-| **Flow/state** | phiên đã thiết lập, chiều client → server, trạng thái luồng | Tránh nhầm gói phản hồi với request hoặc sai ngữ cảnh |
-| **Protocol parser** | HTTP URI, DNS query, TLS metadata, SMB fields | So khớp trường có ngữ nghĩa, giảm phụ thuộc vị trí byte tùy ý |
-| **Content/pattern** | Chuỗi, biểu thức, độ dài, quan hệ giữa các trường | Tăng độ đặc hiệu nhưng có thể bỏ sót biến thể |
-| **Threshold/filter** | Giới hạn số alert trong cửa sổ, nhóm theo nguồn/đích | Giảm alert volume, **không tự đảm bảo phát hiện đầy đủ** |
-| **Metadata** | ID, revision, loại mối đe dọa, độ ưu tiên, reference | Hỗ trợ triage, quản trị vòng đời và audit |
-| **Action** | Alert, drop, reject hoặc cơ chế riêng của sản phẩm | Thay đổi trực tiếp rủi ro gián đoạn trong chế độ inline |
+| **Rule header** | Action, protocol, source/destination IP/port, direction | Narrows to exact networks/services; cuts out-of-scope hits |
+| **Flow/state** | Established session, client → server direction, flow state | Prevents mistaking replies for requests or wrong context |
+| **Protocol parser** | HTTP URI, DNS query, TLS metadata, SMB fields | Matches semantic fields rather than arbitrary byte offsets |
+| **Content/pattern** | Strings, regexes, lengths, field relationships | Increases specificity yet risks missing variants |
+| **Threshold/filter** | Caps alerts per window, groups by source/destination | Trims alert volume; **does not ensure full detection** |
+| **Metadata** | ID, revision, threat type, priority, references | Aids triage, lifecycle governance, and auditing |
+| **Action** | Alert, drop, reject, or product-specific actions | Directly alters outage risk in inline mode |
 
-Trong Suricata/Snort, nhiều thành phần được thể hiện bằng rule header và rule options. Các từ khóa, thứ tự xử lý và ngữ nghĩa có thể khác nhau giữa engine và phiên bản; không copy một rule sang hệ thống khác mà bỏ qua bước kiểm tra tương thích.
+In Suricata/Snort, these map to rule headers and rule options. Keywords, evaluation order, and semantics vary across engines and versions; never copy rules between systems without compatibility testing.
 
-### 2.2. Điều chỉnh **phát hiện** khác điều chỉnh **thông báo**
+### 2.2. Tuning **Detection** vs. Tuning **Notifications**
 
-| Loại thay đổi | Ví dụ | Có thể thay đổi khả năng phát hiện? |
+| Change Type | Examples | Can It Alter Detection Capability? |
 |---|---|---|
-| **Detection tuning** | Sửa điều kiện content, flow, source/destination, protocol | **Có**: thay đổi những sự kiện được match |
-| **Alert tuning** | Giới hạn tần suất alert, nhóm event trùng, thay severity | Có thể không thay match cốt lõi, nhưng **giảm bằng chứng/độ phủ alert** nếu cấu hình sai |
-| **Response tuning** | Đổi alert sang drop, áp exception cho chặn | **Có**: thay đổi tác động lên lưu lượng |
-| **Deployment tuning** | Thay sensor placement, rule group, performance settings | **Có**: thay đổi luồng thấy được hoặc khả năng xử lý |
+| **Detection tuning** | Edit content, flow, source/destination, protocol conditions | **Yes**: changes which events match |
+| **Alert tuning** | Rate-limit alerts, group duplicates, adjust severity | May leave core match intact, yet **reduces alert evidence/coverage** if misconfigured |
+| **Response tuning** | Change alert to drop, add blocking exceptions | **Yes**: alters traffic enforcement impact |
+| **Deployment tuning** | Adjust sensor placement, rule groups, performance settings | **Yes**: alters visible flows or processing capacity |
 
-Không nên ghi nhận “rule vẫn hoạt động” chỉ vì giao diện vẫn hiển thị trạng thái enabled. Nếu đã áp threshold, suppression hoặc bypass, cần xác minh liệu event vẫn được đánh giá, có log, và có bị IPS chặn hay không. **Alert suppression và drop suppression không có cùng ngữ nghĩa trên mọi sản phẩm.**
+Never mark a rule "still active" solely because a UI shows it enabled. Once thresholds, suppressions, or bypasses apply, verify whether events are still evaluated, logged, and enforced by IPS. **Alert suppression and drop suppression do not share identical semantics across all products.**
 
-## 3. Chuẩn hóa bước điều tra trước khi sửa rule
+## 3. Standardizing Investigation Before Editing Any Rule
 
-Hãy bắt đầu bằng một **finding cụ thể**: rule nào gây vấn đề, trên tài sản nào và trong cửa sổ thời gian nào. Ví dụ:
+Start with a **concrete finding**: which rule misfires, on which assets, and over which time window. Example:
 
 ~~~text
 Finding: Excessive alerts from web scanner pattern
@@ -91,36 +91,36 @@ Suspected cause: authorized weekly scanner and application health check
 Decision status: needs owner and evidence validation
 ~~~
 
-Các giá trị trên **chỉ là dữ liệu giả định để học**; không suy ra một SID cụ thể ngoài thực tế có ý nghĩa tương tự.
+These values are **hypothetical learning data**; do not infer real-world meaning for that specific SID.
 
-### 3.1. Dữ liệu tối thiểu cần có
+### 3.1. Minimum Required Information
 
-- **Rule identifier:** SID/rule ID, revision, tên rule, category, source/feed và ngày cập nhật.
-- **Sensor/engine:** thiết bị, phiên bản engine, chế độ IDS hay IPS, điểm thu thập, zone, khả năng nhìn hai chiều.
-- **Thời gian:** timestamp có timezone, khoảng quan sát, lịch thay đổi policy, lưu lượng nghiệp vụ theo ca/ngày.
-- **Luồng liên quan:** nguồn, đích, giao thức, cổng, hành động, hướng, ứng dụng và tình trạng mã hóa.
-- **Bằng chứng:** log được lọc dữ liệu nhạy cảm, packet capture đã được phép xử lý, kết quả đối chiếu với host/application log.
-- **Owner:** chủ tài sản, đội SOC, đội network/platform và người phê duyệt thay đổi.
+- **Rule identifier:** SID/rule ID, revision, rule name, category, source/feed, and last update date.
+- **Sensor/engine:** device, engine version, IDS vs. IPS mode, tap point, zone, bidirectional visibility.
+- **Timing:** timezone-aware timestamps, observation window, policy change history, business shift patterns.
+- **Involved flows:** source, destination, protocol, port, action, direction, application, encryption status.
+- **Evidence:** sanitized logs, authorized packet captures, cross-checks with host/app logs.
+- **Owner:** asset owner, SOC, network/platform team, and change approver.
 
-Không nên lưu payload thô chứa mật khẩu, token, dữ liệu cá nhân hoặc nội dung khách hàng không cần thiết vào ticket. Nếu PCAP cần dùng để điều tra, áp phân quyền, giới hạn lưu trữ và chính sách redaction/retention.
+Avoid pasting raw payloads containing passwords, tokens, PII, or customer data into tickets. When PCAPs are needed, enforce access controls, bounded storage, and redaction/retention policies.
 
-### 3.2. Xác định cảnh báo đúng hay sai
+### 3.2. Determining Whether an Alert Is True or False
 
-Đặt ba câu hỏi theo thứ tự:
+Ask three questions in order:
 
-1. **Rule có match đúng điều kiện được thiết kế?** Kiểm tra trường giao thức, byte/chuỗi quan sát và bối cảnh flow.
-2. **Điều kiện đó có thực sự là hành vi cần phản ứng?** Một request quét được phê duyệt có thể trúng signature nhưng không phải cuộc tấn công trái phép.
-3. **Hệ thống có biện pháp kiểm soát khác và tài sản có phơi bày không?** IDS, firewall, WAF, patching, phân đoạn và quyền truy cập có thể thay đổi mức độ rủi ro.
+1. **Did the rule match its intended technical condition?** Verify protocol fields, bytes/strings, and flow context.
+2. **Is that condition genuinely actionable?** An authorized scanner may accurately match a scan signature without being an attack.
+3. **Are other controls in place, and is the asset actually exposed?** Firewalls, WAFs, patches, segmentation, and permissions shift real risk.
 
-Không nên gọi một event là “false positive” chỉ vì **không thấy thiệt hại**. Một hành vi có hại bị firewall/WAF ngăn trước khi gây tác động vẫn có thể là phát hiện đúng. Ngược lại, một rule match chính xác mẫu kiểm thử hợp lệ có thể là **benign true pattern**, cần phân loại lại theo ngữ cảnh thay vì tùy tiện sửa logic.
+Do not label an event "false positive" merely because **no damage occurred**. A malicious attempt stopped by a firewall/WAF can still be an accurate detection. Conversely, a rule accurately matching an authorized test pattern is a **benign true pattern**, requiring contextual re-classification rather than blindly altering detection logic.
 
-## 4. Các kỹ thuật tuning thường dùng
+## 4. Common Tuning Techniques
 
-### 4.1. Thu hẹp phạm vi theo tài sản và zone
+### 4.1. Narrowing Scope by Asset and Zone
 
-Một signature áp dụng cho toàn Internet nhưng chỉ liên quan tới sản phẩm cụ thể có thể sinh nhiễu lớn. Hãy xác định tài sản đang chạy sản phẩm đó, đường tới dịch vụ và zone thích hợp, sau đó áp **scope** được kiểm chứng.
+A signature enabled for the whole Internet yet relevant to only one product creates heavy noise. Identify which assets actually run that component, its service paths, and appropriate zones, then apply a verified **scope**.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
 ~~~text
 Before:
@@ -132,75 +132,75 @@ After:
   provided the protected assets run the affected component
 ~~~
 
-Scope quá hẹp có thể bỏ qua server mới, địa chỉ do autoscaling thay đổi, container được di chuyển hoặc đường truy cập qua proxy. Nên dựa vào **inventory/nhóm tài sản được quản lý** và có quy trình cập nhật tự động, thay vì chỉ hardcode một IP không còn ổn định.
+Overly narrow scopes can miss new servers, autoscaling IPs, migrating containers, or proxied paths. Rely on **managed inventories/asset groups** with automated updates rather than brittle hardcoded IPs.
 
-### 4.2. Dùng đúng hướng và trạng thái luồng
+### 4.2. Using Proper Direction and Flow State
 
-Một nội dung xuất hiện trong HTTP response không tương đương nội dung đó nằm trong HTTP request. Rule cần xét **to_server/to_client**, established flow khi có ý nghĩa, và loại giao thức thật.
+A string appearing in an HTTP response is not equivalent to appearing in an HTTP request. Rules should check **to_server/to_client**, established flows where meaningful, and actual protocol types.
 
-- Rule tìm request URI nên dùng trường HTTP URI nếu engine hỗ trợ, thay vì tìm tùy ý trong toàn gói.
-- Rule kiểm tra response nên giới hạn đúng chiều trả lời, trạng thái và metadata tương ứng.
-- Với DNS, cần phân biệt query/response, loại record và tên miền được kiểm tra.
-- Với giao thức nhị phân, ưu tiên parser của engine thay cho pattern trong raw payload nếu có thể.
+- Rules matching request URIs should inspect the HTTP URI buffer if supported rather than scanning the entire raw packet.
+- Rules checking responses should constrain to the reply direction, status, and matching metadata.
+- For DNS, distinguish queries vs. responses, record types, and target domains.
+- For binary protocols, prefer engine parsers over raw payload byte matching whenever possible.
 
-Các điều kiện bổ sung giúp giảm nhiễu nhưng cũng có nguy cơ **bỏ sót** khi lưu lượng bất thường không khớp mô hình đã giả định. Hãy thử các flow liên quan và kiểm tra khả năng parser, packet reassembly, fragmentation và traffic tunnel.
+Extra conditions cut noise while risking **misses** if anomalous traffic diverges from expected patterns. Test relevant flows and check parser support, TCP reassembly, fragmentation, and tunnels.
 
-### 4.3. Điều chỉnh pattern có căn cứ
+### 4.3. Evidence-Based Pattern Adjustments
 
-| Kỹ thuật | Có thể cải thiện | Rủi ro |
+| Technique | Potential Improvement | Risk |
 |---|---|---|
-| Chỉ match trong protocol buffer | Giảm trùng chuỗi ngẫu nhiên ngoài ngữ cảnh | Bỏ sót nếu parser không nhận được flow |
-| Bổ sung điều kiện trạng thái/hướng | Tránh cảnh báo từ response hoặc session không liên quan | Bỏ sót những dạng bất thường |
-| Kết hợp dấu hiệu độc lập | Tăng độ đặc hiệu | Rule trở nên quá chặt, giảm recall |
-| Bỏ một pattern quá chung | Giảm false positive hoặc chi phí so khớp | Có thể làm rule quá rộng nếu không thay bằng điều kiện tốt hơn |
-| Chỉnh độ ưu tiên và metadata | Tăng khả năng triage | Không thay được logic phát hiện sai |
+| Match only inside protocol buffer | Cuts coincidental out-of-context matches | Misses flows if parser fails to identify protocol |
+| Add state/direction constraints | Eliminates alerts from replies or invalid sessions | Misses malformed/unusual sequences |
+| Combine independent indicators | Boosts specificity | Rule becomes too brittle, hurting recall |
+| Drop overly generic pattern | Cuts false positives or CPU cost | Leaves rule too loose if unreplaced by stronger checks |
+| Adjust priority and metadata | Improves triage efficiency | Cannot fix broken detection logic |
 
-Không chỉnh content chỉ để một PCAP không còn phát alert. Tối thiểu phải có **mẫu traffic hợp lệ đa dạng**, tình huống có hại đã được xác nhận và những biến thể liên quan mà rule dự kiến nhận biết.
+Never tweak content solely to silence one PCAP. Validate against **diverse valid traffic**, confirmed threat scenarios, and expected variants.
 
-### 4.4. Threshold, rate filter và event aggregation
+### 4.4. Thresholds, Rate Filters, and Event Aggregation
 
-Nếu một client gửi 500 yêu cầu tương tự trong một phút, SOC có thể chỉ cần một nhóm sự kiện với số lần lặp, nguồn và khoảng thời gian, thay vì 500 ticket riêng.
+If a client fires 500 identical requests in one minute, the SOC typically needs one grouped case with repeat counts, source, and timeframe—not 500 separate tickets.
 
-Các lựa chọn:
+Options:
 
-- **Threshold:** điều kiện thời gian/số lần match trước khi sinh hoặc giới hạn cảnh báo, tùy engine và loại threshold.
-- **Suppression:** loại một tập alert theo rule + chủ thể cụ thể trong điều kiện được kiểm soát.
-- **Deduplication/grouping ở SIEM:** gộp event thành case nhưng vẫn có thể giữ số liệu và bằng chứng nguồn.
-- **Rate/concurrency control:** chặn hoặc hạn chế hành vi qua IPS/firewall/API gateway theo chính sách.
+- **Threshold:** count/time gates before emitting or capping alerts, varying by engine and threshold type.
+- **Suppression:** hides alerts for specific rule + entity combinations under controlled criteria.
+- **SIEM deduplication/grouping:** merges events into one case while retaining counts and raw evidence links.
+- **Rate/concurrency control:** blocks or throttles behavior via IPS/firewall/API gateway per policy.
 
-Không suy ra rằng event bị suppression nghĩa là IPS **không chặn** gói: một số cơ chế chỉ ảnh hưởng logging, còn action có thể vẫn được thực thi. Phải kiểm tra tài liệu engine, bản cấu hình và hiệu ứng trong lab. Đối với rule bảo vệ tài sản quan trọng, ưu tiên **grouping downstream** khi cần giảm noise nhưng không muốn thay đổi điều kiện phát hiện.
+Never assume a suppressed alert means the IPS **stopped blocking**: some controls alter logging only while enforcement stays active. Check engine docs, configs, and lab behavior. For rules guarding critical assets, prefer **downstream grouping** to cut noise without altering core detection logic.
 
-### 4.5. Exception có phạm vi và thời hạn
+### 4.5. Scoped, Time-Bound Exceptions
 
-Khi scanner bảo mật hợp lệ thường xuyên trúng một signature, cách xử lý không phải **tắt rule toàn mạng**. Có thể giới hạn ngoại lệ theo:
+When authorized security scanners repeatedly trigger a signature, the fix is not **disabling the rule network-wide**. Scope an exception by:
 
-- Rule ID và **nguồn scanner được xác minh**.
-- Đích/tài sản thuộc phạm vi quét được phê duyệt.
-- Khoảng thời gian chạy scan, ticket và người phụ trách.
-- Hành động cần thay đổi: alert grouping, notification routing hay response, tùy kết quả đánh giá.
+- Rule ID and **verified scanner identity/source**.
+- Targets/assets within the approved scan scope.
+- Scan schedule window, ticket reference, and owner.
+- Target behavior adjustment: alert grouping, notification routing, or response action per risk review.
 
-Danh sách ngoại lệ nên có **ngày hết hạn, owner, bằng chứng và lịch rà soát**. Scanner IP không tự là danh tính đáng tin nếu có khả năng bị dùng chung hoặc bị chiếm; kết hợp xác thực/quản trị scanner và segmentation.
+Exceptions must carry an **expiration date, owner, evidence, and review schedule**. A scanner IP alone is unreliable if shared or compromised; pair with scanner authentication/management and segmentation.
 
-### 4.6. Ưu tiên và xử lý cảnh báo theo rủi ro
+### 4.6. Risk-Based Alert Prioritization
 
-Một rule với severity cao chưa đủ để ưu tiên P1 trong mọi ngữ cảnh. Có thể kết hợp:
+A high-severity rule alone does not justify P1 everywhere. Combine:
 
-| Tín hiệu | Câu hỏi cần trả lời |
+| Signal | Question to Answer |
 |---|---|
-| Criticality của tài sản | Đích là test service hay hệ thống thanh toán production? |
-| Exposure | Endpoint công khai hay chỉ reachable qua VPN/ZTNA? |
-| Vulnerability/patch status | Thành phần có thực sự có điểm yếu liên quan không? |
-| Context của phiên | Có xác thực thành công, dấu hiệu lateral movement, thay đổi dữ liệu không? |
-| Nguồn cảnh báo khác | Host telemetry, DNS, firewall, WAF hay cloud audit có đồng thời bất thường? |
-| Outcome | IPS đã drop hay chỉ alert? Có session vẫn thành công qua đường khác không? |
+| Asset criticality | Is the target a test service or production payment system? |
+| Exposure | Publicly exposed or reachable only via VPN/ZTNA? |
+| Vulnerability/patch status | Does the target actually run a vulnerable component? |
+| Session context | Was there successful login, lateral movement, or data modification? |
+| Corroborating alerts | Are host telemetry, DNS, firewall, WAF, or cloud audits concurrently anomalous? |
+| Outcome | Did IPS drop it or just alert? Did another session succeed via an alternate path? |
 
-Việc đổi severity/prioritization **không được đánh đồng với vô hiệu hóa rule**. Cần giữ khả năng truy vấn sự kiện gốc và xem xét lại khi tài sản hoặc threat model thay đổi.
+Changing severity/prioritization **must never be equated with disabling the rule**. Preserve searchability of raw events and revisit when assets or threat models shift.
 
-## 5. Ví dụ rule Suricata trong môi trường lab được phép
+## 5. Suricata Rule Example in an Authorized Lab
 
-Suricata là một network threat detection engine có thể hoạt động dưới dạng IDS hoặc IPS. Ví dụ dưới đây dùng **request HTTP vô hại đến đường dẫn lab** để minh họa nguyên tắc về direction, protocol buffer và alert threshold; nó không mô phỏng khai thác lỗ hổng.
+Suricata is a network threat detection engine capable of IDS or IPS operation. The example below uses a **harmless HTTP request to a lab path** to illustrate direction, protocol buffers, and alert thresholds—not exploit simulation.
 
-### 5.1. Rule thử nghiệm cơ bản
+### 5.1. Basic Test Rule
 
 ~~~suricata
 alert http $EXTERNAL_NET any -> $HOME_NET any (
@@ -213,108 +213,108 @@ alert http $EXTERNAL_NET any -> $HOME_NET any (
 )
 ~~~
 
-**Các dòng được xuống hàng để dễ học;** khi đưa vào file rules, nên dùng một dòng hoặc đúng định dạng mà phiên bản engine hỗ trợ. Ví dụ một dòng:
+**Line breaks here improve readability;** in rule files, use a single line or syntax supported by your engine version. Single-line form:
 
 ~~~suricata
 alert http $EXTERNAL_NET any -> $HOME_NET any (msg:"LAB HTTP request to IDS training endpoint"; flow:established,to_server; http.uri; content:"/ids-training"; sid:1000001; rev:1;)
 ~~~
 
-Ý nghĩa:
+Breakdown:
 
-- **alert:** sinh cảnh báo khi điều kiện rule thỏa, không ngầm chỉ thị chặn.
-- **http:** chỉ kiểm tra những flow được engine phân loại/giải mã là HTTP ở lớp tương ứng.
-- **$EXTERNAL_NET → $HOME_NET:** định hướng nguồn/đích theo biến cấu hình. Cần đảm bảo chúng đúng với mạng phòng lab; không coi mọi kết nối tới server là external trong mọi topology.
-- **flow:established,to_server:** lọc theo trạng thái và hướng client tới server đã được engine nhận diện.
-- **http.uri + content:** tìm dấu hiệu trong trường URI của HTTP request thay vì raw TCP payload bất kỳ.
-- **sid/rev:** ID và revision để quản lý rule. Dùng dải SID riêng phù hợp với quy ước local, tránh trùng rule đang có.
+- **alert:** emits an alert on match; does not imply blocking.
+- **http:** inspects only flows identified/decoded by the engine as HTTP.
+- **$EXTERNAL_NET → $HOME_NET:** source/destination variables; ensure they reflect lab topology rather than assuming every server connection comes externally.
+- **flow:established,to_server:** filters to established sessions and client-to-server direction.
+- **http.uri + content:** searches inside the HTTP URI buffer rather than arbitrary raw TCP payloads.
+- **sid/rev:** local rule ID and revision; pick a private SID range avoiding collisions with existing feeds.
 
-Lưu ý về **sticky buffer**: trong Suricata, HTTP URI được xử lý theo parser và có các dạng normalized/raw phù hợp với trường. Chọn buffer đúng mục đích và xác minh những thay đổi do URI normalization có tác động tới mẫu cần phát hiện không.
+Note on **sticky buffers**: Suricata offers normalized and raw URI buffers; pick the right buffer and verify whether URI normalization impacts your target pattern.
 
-### 5.2. Giới hạn số cảnh báo cho rule thử nghiệm
+### 5.2. Rate-Limiting Alerts for the Test Rule
 
-Phiên bản minh họa có thể dùng tùy chọn threshold:
+An illustrative variant using a threshold option:
 
 ~~~suricata
 alert http $EXTERNAL_NET any -> $HOME_NET any (msg:"LAB HTTP request with limited alerts"; flow:established,to_server; http.uri; content:"/ids-training"; threshold:type limit, track by_src, count 2, seconds 60; sid:1000002; rev:1;)
 ~~~
 
-Với cú pháp threshold kiểu **limit** tương ứng của Suricata, mục tiêu là không sinh quá số alert được cấu hình cho mỗi nhóm nguồn trong cửa sổ. **Đây là giới hạn số thông báo, không phải khẳng định chỉ có hai request thực tế**, cũng không tự bảo đảm hành động drop thay đổi cùng cách. Cách nhóm nguồn theo IP có thể gây nhầm khi nhiều client chung NAT hoặc một nguồn thay IP.
+With Suricata's **limit** threshold syntax, alerts cap at the configured count per source within the window. **This caps notifications, not actual request counts**, nor does it guarantee drop behavior scales identically. Tracking by source IP can distort behavior across shared NATs or rotating client IPs.
 
-Không dùng đồng thời hai rule lab có điều kiện tương tự rồi cộng số cảnh báo để kết luận threshold “không hoạt động”: mỗi SID có counter/logic riêng. Hãy chủ động bật một phương án khi so sánh và ghi rõ rule set/revision.
+Never enable two similar lab rules simultaneously and sum alerts to claim thresholds "failed": each SID keeps independent counters/logic. Enable one variant at a time during comparisons and record exact ruleset/revision.
 
-### 5.3. Kiểm tra cú pháp và replay có kiểm soát
+### 5.3. Controlled Syntax Check and Replay
 
-Một quy trình lab điển hình:
+Typical lab workflow:
 
 ~~~bash
-# Chỉ kiểm tra cú pháp/config bằng các đường dẫn trong lab của bạn.
+# Syntax/config check only using your lab paths.
 suricata -T -c /etc/suricata/suricata.yaml -S /path/to/lab.rules
 
-# Chạy offline trên PCAP đã được phép sử dụng.
-# Thư mục /path/to/lab-output phải tồn tại và có quyền ghi.
+# Offline replay against an authorized PCAP.
+# /path/to/lab-output must exist and be writable.
 suricata -r /path/to/approved-lab.pcap -c /etc/suricata/suricata.yaml -S /path/to/lab.rules -l /path/to/lab-output
 ~~~
 
-Các đường dẫn là placeholder, **không phải file có sẵn**. Không chạy lệnh với interface/PCAP sản xuất hoặc trên thiết bị bảo mật đang phục vụ mạng thật nếu không có phê duyệt. Cần kiểm tra cấu hình HOME_NET/EXTERNAL_NET, version engine, decoder, cấu hình eve.json và việc PCAP thật sự có flow HTTP phù hợp. Một request dùng HTTPS mà sensor chỉ nhìn thấy dữ liệu mã hóa sẽ không match HTTP URI chỉ nhờ rule này.
+Paths are placeholders, **not pre-existing files**. Never run against production interfaces/PCAPs or live security appliances without approval. Verify `HOME_NET`/`EXTERNAL_NET`, engine version, decoders, `eve.json` settings, and that the PCAP contains valid HTTP flows. An HTTPS request seen as ciphertext will not match this HTTP URI rule.
 
-Nếu cần thử request hợp lệ, hãy sử dụng **web server lab tự quản lý** và packet capture lab; trường URI và chiều flow phải đúng. Không có cảnh báo có thể do sensor không thấy luồng, cấu hình mạng, HTTPS không được giải mã, hoặc rule sai, chứ không chỉ do logic pattern.
+To test valid requests, use a **self-managed lab web server** and lab packet captures with matching URI and flow direction. Zero alerts can stem from sensor blind spots, network config, undecrypted HTTPS, or rule errors—not just pattern logic.
 
-### 5.4. Điều không được suy ra từ ví dụ
+### 5.4. What Not to Infer from This Example
 
-- Rule lab trên không phải signature cho một CVE hoặc phương thức phát hiện xâm nhập thực tế.
-- Tuning trong SIEM có thể gộp cảnh báo nhưng không thay đổi cách Suricata inspect packet.
-- IPS ở chế độ inline cần kiểm tra riêng hành động **drop/reject**, khả năng fail-open/fail-closed và luồng trả về.
-- Một nguồn IP được đánh dấu “đã được phê duyệt” không có nghĩa toàn bộ request hoặc hoạt động trong nguồn đó đều an toàn.
-- Copy rule của Snort sang Suricata hay ngược lại có thể gặp khác biệt cú pháp và ngữ nghĩa.
+- The lab rule is not a real CVE signature or production intrusion detector.
+- SIEM tuning merges alerts without changing how Suricata inspects packets.
+- Inline IPS requires separate testing of **drop/reject** actions, fail-open/fail-closed behavior, and return paths.
+- An "approved" source IP does not mean every request or action from that host is safe.
+- Porting Snort rules to Suricata or vice versa hits syntax and semantic differences.
 
-## 6. Tuning hiệu năng và vị trí đặt sensor
+## 6. Performance Tuning and Sensor Placement
 
-Tuning không chỉ nằm trong một dòng signature. Nếu sensor thấy thiếu traffic hoặc bị quá tải, tăng độ đặc hiệu của rule cũng không giải quyết được toàn bộ vấn đề.
+Tuning goes beyond a single rule line. If a sensor misses traffic or saturates, refining signature specificity alone cannot fix everything.
 
-### 6.1. Các vị trí quan sát
+### 6.1. Observation Points
 
 ~~~mermaid
 flowchart LR
     I["Internet"] --> F["Firewall / Edge"]
     F --> W["Web / API"]
     W --> D["Data services"]
-    F -.->|"SPAN / TAP khi hỗ trợ"| S1["IDS vùng edge"]
-    W -.->|"East-west telemetry"| S2["IDS nội bộ"]
+    F -.->|"SPAN / TAP when supported"| S1["Edge IDS"]
+    W -.->|"East-west telemetry"| S2["Internal IDS"]
     S1 --> L["SOC / SIEM"]
     S2 --> L
 ~~~
 
-Nếu chỉ quan sát north–south ở edge, IDS có thể không thấy hoạt động lateral movement giữa các server. Nếu traffic được kết thúc TLS ở gateway hoặc service mesh, sensor đặt trước điểm giải mã thường chỉ thấy metadata mã hóa. Do đó:
+Watching only north–south traffic at the edge misses lateral movement across internal servers. If TLS terminates at a gateway or service mesh, pre-termination sensors see only encrypted metadata. Therefore:
 
-- Xác định **trust boundary** và các luồng cần phát hiện trước khi chọn điểm đặt.
-- Kiểm tra SPAN/TAP có mất gói khi tải cao, bất đối xứng route hoặc duplicate packet không.
-- Đo khả năng xử lý lưu lượng đỉnh, queue, packet drop của sensor, memory và CPU.
-- Xem có cần telemetry ở host, proxy, DNS, API gateway hay cloud flow logs để bổ sung thông tin không.
-- Không triển khai giải mã TLS trái quyền hoặc lưu payload nhạy cảm không cần thiết chỉ để tăng số rule match.
+- Identify **trust boundaries** and target flows before selecting placement.
+- Check SPAN/TAP for peak packet loss, asymmetric routing, or duplicate frames.
+- Measure peak processing capacity, queues, sensor packet drops, memory, and CPU.
+- Determine if host, proxy, DNS, API gateway, or cloud flow logs are needed to fill context.
+- Never deploy unauthorized TLS decryption or hoard sensitive payloads just to inflate rule hits.
 
-### 6.2. Hiệu năng của signature
+### 6.2. Signature Performance
 
-| Tình huống | Triệu chứng | Hướng kiểm tra |
+| Situation | Symptom | Checks |
 |---|---|---|
-| Rule có pattern quá chung | Nhiều ứng viên match, tăng CPU | Chọn buffer đúng, thêm điều kiện rẻ và đặc hiệu theo thiết kế engine |
-| Regex phức tạp hoặc backtracking | Độ trễ đánh giá tăng khi dữ liệu lớn | Kiểm thử performance trên traffic đại diện; đơn giản hóa điều kiện |
-| Số lượng rule lớn, chồng lắp | Nhiều event tương tự, khó triage | Quản lý rule group/feed, loại trùng lặp sau khi kiểm tra coverage |
-| Sensor mất packet | Nhiều flow không được phân tích đầy đủ | Kiểm tra NIC, capture, queue, offload, packet drop, capacity |
-| IPS inline quá tải | Tăng latency, mất kết nối hoặc failover bất thường | Test tải, giới hạn hoạt động đắt, kiểm tra HA và fail mode |
-| Giám sát log bị nghẽn | Alert trễ, event thiếu nhưng sensor vẫn hoạt động | Kiểm tra output queue, SIEM ingestion và retention |
+| Overly generic rule pattern | High prefilter candidates, rising CPU | Pick proper buffer; add cheap, selective engine conditions |
+| Complex regex or backtracking | Evaluation latency spikes on large inputs | Profile against representative traffic; simplify logic |
+| Large overlapping rulesets | Duplicate events, slow triage | Manage rule groups/feeds; remove redundancy after coverage checks |
+| Sensor dropping packets | Incomplete flow inspection | Inspect NIC, capture driver, queues, offloads, packet drops, capacity |
+| Inline IPS overloaded | Rising latency, dropped connections, erratic failover | Load test; cap expensive checks; verify HA and fail mode |
+| Log pipeline congested | Delayed alerts, missing events despite healthy sensor | Inspect output queues, SIEM ingestion, retention |
 
-Không tùy tiện tắt protocol parser hoặc giảm inspection depth mà không xác định mất gì. **Làm sensor nhanh hơn nhưng mù trước traffic cần bảo vệ không phải tuning thành công.**
+Never disable protocol parsers or slash inspection depth blindly without knowing what vanishes. **Making a sensor faster by blinding it to target traffic is failed tuning.**
 
-## 7. Đo chất lượng bằng precision, recall và ảnh hưởng nghiệp vụ
+## 7. Measuring Quality via Precision, Recall, and Business Impact
 
-Khi có tập dữ liệu đã gán nhãn theo tiêu chí thống nhất, có thể so sánh rule trước/sau tuning:
+With a consistently labeled dataset, compare rules pre- vs. post-tuning:
 
-| Kết quả | Thực tế có sự kiện cần phát hiện | Thực tế không có sự kiện cần phát hiện |
+| Outcome | Threat Event Present | Threat Event Absent |
 |---|---|---|
-| **Rule báo động** | True positive (TP) | False positive (FP) |
-| **Rule không báo động** | False negative (FN) | True negative (TN) |
+| **Rule alerts** | True positive (TP) | False positive (FP) |
+| **Rule silent** | False negative (FN) | True negative (TN) |
 
-Các chỉ số:
+Metrics:
 
 \[
 \text{Precision} = \frac{TP}{TP+FP}
@@ -328,150 +328,150 @@ Các chỉ số:
 \text{False Positive Rate} = \frac{FP}{FP+TN}
 \]
 
-Ví dụ tập kiểm thử **mô phỏng** có 200 tình huống cần phát hiện và 800 tình huống hợp lệ:
+Simulated test set with 200 threat cases and 800 legitimate cases:
 
-| Kết quả | Số lượng |
+| Outcome | Count |
 |---|---:|
 | TP | 180 |
 | FN | 20 |
 | FP | 40 |
 | TN | 760 |
-| **Precision** | **81,82%** = 180 / (180 + 40) |
+| **Precision** | **81.82%** = 180 / (180 + 40) |
 | **Recall** | **90%** = 180 / (180 + 20) |
 | **FPR** | **5%** = 40 / (40 + 760) |
 
-Các số trên **không phải benchmark của Suricata hay một rule cụ thể**. Trong traffic thực, không dễ biết toàn bộ false negative và true negative; do đó không nên công bố precision/recall như số đo chắc chắn nếu chưa có **tập mẫu đại diện và quy trình gán nhãn đáng tin**.
+These figures are **not benchmarks for Suricata or any specific rule**. In live traffic, knowing all FNs and TNs is difficult; never publish precision/recall as exact facts without **representative samples and reliable labeling**.
 
-Để so sánh có ý nghĩa:
+For valid comparisons:
 
-1. Cố định tiêu chí thế nào là event đáng báo và phiên bản rule/policy.
-2. Dùng các luồng có hại đã được xác minh, các flow hợp lệ đa dạng và ca biên.
-3. So sánh trên **cùng tập mẫu** và cùng điều kiện sensor nếu có thể.
-4. Tính thêm số alert/giờ, độ trễ phát hiện, effort triage, packet drop, CPU và latency.
-5. Thử tình huống quy mô lớn, backend có cache, kết nối mã hóa và workload định kỳ.
-6. Ghi rõ những trường hợp chưa thể kiểm tra hoặc chưa có dữ liệu gán nhãn.
+1. Lock down alert criteria and rule/policy versions.
+2. Include verified malicious flows, diverse legitimate flows, and edge cases.
+3. Evaluate across the **same test corpus** and sensor settings whenever possible.
+4. Track alerts/hour, detection latency, triage effort, packet drops, CPU, and latency.
+5. Test at scale, behind caching backends, over encrypted connections, and during scheduled jobs.
+6. Document untested cases and unlabeled gaps.
 
-### 7.1. Alert volume giảm có thể là tín hiệu xấu
+### 7.1. Lower Alert Volume Can Be a Bad Sign
 
-Ví dụ trước tuning có 10.000 alert/ngày, sau tuning có 500 alert/ngày. Giảm 95% có thể là tốt nếu 9.500 event chỉ là bản sao của một đợt quét hợp lệ; nhưng cũng có thể là xấu nếu rule vừa bị giới hạn chỉ xem một subnet trong khi nhiều ứng dụng mới nằm ngoài subnet đó.
+Suppose alerts drop from 10,000/day to 500/day after tuning. A 95% cut is positive if 9,500 were duplicates from a valid scan—yet terrible if the rule was narrowed to one subnet while new apps moved elsewhere.
 
-Vì vậy nên theo dõi **alert volume cùng coverage**, số sự kiện đã xác minh, độ trễ phát hiện và tỷ lệ tác động tới lưu lượng hợp lệ. Một chiến lược chỉ tối ưu “cảnh báo ít nhất” có thể đánh mất chức năng cốt lõi của IDS.
+Monitor **alert volume alongside coverage**, verified incident counts, detection latency, and false-impact rates. Optimizing purely for "fewest alerts" destroys IDS core value.
 
-## 8. Tuning trong IPS: thận trọng hơn IDS
+## 8. Tuning in IPS: Higher Stakes Than IDS
 
-Tuning rule ở chế độ **alert-only** chủ yếu ảnh hưởng khối lượng điều tra; tuning rule ở **inline IPS** có thể làm gián đoạn truy cập tức thì.
+Tuning **alert-only** rules mainly impacts SOC triage volume; tuning **inline IPS** rules can instantly break live access.
 
-### 8.1. Phân loại hành động trước khi đổi
+### 8.1. Classifying Actions Before Changing Them
 
-| Hành động | Ý nghĩa tổng quát | Điều phải xác minh |
+| Action | General Meaning | Must Verify |
 |---|---|---|
-| **Alert** | Ghi nhận sự kiện và cho phép luồng tiếp tục tùy policy khác | Có telemetry không, ai triage, có log đủ ngữ cảnh? |
-| **Drop** | Loại bỏ packet/flow theo khả năng engine | Hành động có thực thi inline? Ảnh hưởng state/NAT và retry? |
-| **Reject** | Từ chối và có thể gửi tín hiệu phản hồi phù hợp giao thức | Có làm lộ thông tin hay gây tác động tới client không? |
-| **Pass/bypass** | Cho phép bỏ qua một phần kiểm tra theo ngữ nghĩa sản phẩm | Có vô tình vượt nhiều rule quan trọng khác không? |
-| **Suppress/threshold** | Hạn chế hiển thị hoặc tần suất event theo engine | Có thay đổi action drop không? Có giữ được bằng chứng không? |
+| **Alert** | Logs event and lets flow continue per other policies | Telemetry intact, triage owner assigned, sufficient log context? |
+| **Drop** | Discards packet/flow per engine capability | Enforced inline? State/NAT and retry side effects? |
+| **Reject** | Denies and optionally sends protocol-appropriate reply | Leaks info or breaks client error handling? |
+| **Pass/bypass** | Skips partial inspection per product semantics | Accidentally bypasses other critical rules? |
+| **Suppress/threshold** | Caps notification display or event rate per engine | Does it leave drop active? Is investigative evidence preserved? |
 
-Tên hành động và thứ tự ưu tiên có thể khác giữa Suricata, Snort và NGFW. Đặc biệt, **không coi pass và suppress là tương đương**; một rule pass rộng có thể tạo khoảng trống detection ngoài dự kiến.
+Action names and precedence vary across Suricata, Snort, and NGFWs. Above all, **do not confuse pass with suppress**; an overly broad `pass` rule opens unintended detection gaps.
 
-### 8.2. Quy trình chuyển từ cảnh báo sang chặn
+### 8.2. Transitioning from Alert to Block
 
 ~~~mermaid
 flowchart TD
-    A["Chọn rule có giá trị và tài sản phù hợp"] --> B["Xác minh log, attack scenario, false positive"]
-    B --> C["Replay / test với traffic hợp lệ và tình huống xác nhận"]
-    C --> D{"Có bằng chứng đủ và rollback?"}
-    D -->|"Chưa"| E["Tiếp tục IDS observe và tuning"]
+    A["Select high-value rule and matching assets"] --> B["Verify logs, attack scenario, false positives"]
+    B --> C["Replay / test with valid traffic & confirmed threats"]
+    C --> D{"Sufficient evidence and rollback ready?"}
+    D -->|"Not yet"| E["Continue IDS observe & tune"]
     E --> B
-    D -->|"Có"| F["Canary inline trên phạm vi hẹp"]
-    F --> G["Đo dropped traffic, SLO, lỗi nghiệp vụ, performance"]
-    G --> H{"Kết quả đạt tiêu chí?"}
-    H -->|"Không"| I["Rollback, điều tra và chỉnh rule"]
-    H -->|"Có"| J["Mở rộng có phê duyệt, giám sát liên tục"]
+    D -->|"Yes"| F["Narrow inline canary"]
+    F --> G["Measure dropped traffic, SLOs, app errors, performance"]
+    G --> H{"Criteria met?"}
+    H -->|"No"| I["Rollback, investigate, adjust rule"]
+    H -->|"Yes"| J["Approved expansion, continuous monitoring"]
 ~~~
 
-Tiêu chí triển khai nên gồm **số lượng request hợp lệ bị chặn bằng 0 hoặc trong ngưỡng chấp nhận**, tỷ lệ lỗi, thời gian đáp ứng, connection reset, khả năng HA/failover, số event thật được nhận biết và số gói sensor đánh rơi. Ngưỡng cụ thể do tổ chức quyết định theo mức độ quan trọng của dịch vụ.
+Rollout criteria should require **zero (or strictly bounded) false-blocked legitimate requests**, stable error rates, latency within SLO, clean connection resets, verified HA/failover, accurate true hits, and minimal sensor packet drops. Exact thresholds depend on service criticality.
 
-Kiểm tra riêng:
+Explicitly verify:
 
-- **Fail-open/fail-closed:** khi IPS gặp lỗi hoặc mất điện, luồng được xử lý thế nào?
-- **High availability:** chuyển node có giữ policy, state và log đúng không?
-- **Bypass path:** có đường traffic không đi qua IPS hoặc đi qua thiết bị khác không?
-- **Rollback:** có backup policy và thử phục hồi được trong cửa sổ cho phép không?
-- **Operational ownership:** ai có quyền chỉnh action và ai trực sự cố khi rule chặn nhầm?
+- **Fail-open/fail-closed:** what happens if IPS fails or loses power?
+- **High availability:** does node failover preserve policies, states, and logs?
+- **Bypass paths:** do any flows bypass the IPS or take alternate devices?
+- **Rollback:** is a backup policy ready and tested within recovery windows?
+- **Operational ownership:** who holds action-change rights and who responds on false blocks?
 
-Không dùng rule drop diện rộng để thử trên production. Với tài sản quan trọng, cần kế hoạch canary, change window và cơ chế khôi phục do đội vận hành phê duyệt.
+Never test wide drop rules directly in production. For critical assets, enforce canary rollouts, change windows, and ops-approved rollback plans.
 
-## 9. Phối hợp IDS/IPS với firewall, DNS, VPN, cloud và ứng dụng
+## 9. Coordinating IDS/IPS with Firewalls, DNS, VPN, Cloud, and Apps
 
-| Nguồn quan sát | IDS/IPS cung cấp gì? | Vì sao cần nguồn khác? |
+| Source | What IDS/IPS Provides | Why Other Sources Are Needed |
 |---|---|---|
-| **Firewall / segmentation** | Alert cho dấu hiệu vượt vùng hoặc exploit trên kết nối được phép | Firewall biết đường được phép/chặn, IDS không thay chính sách zone |
-| **VPN/ZTNA/IdP** | Cảnh báo cho traffic đáng ngờ của phiên đã được cấp quyền | Cần user identity, MFA status và thời gian session để điều tra |
-| **DNS** | Phát hiện mẫu truy vấn bất thường trong phạm vi nhìn thấy | DNS log/resolver có thể có domain, response, client identity rõ hơn |
-| **WAF/API gateway** | IDS thấy một số dấu hiệu ở luồng backend hoặc edge | WAF có HTTP method, route, request ID và kết quả challenge/block |
-| **Cloud flow logs** | IDS cung cấp signature/protocol alerts tại điểm cảm biến | Flow log bổ sung đường mạng không nằm trong tầm quan sát của sensor |
-| **Endpoint/EDR** | IDS ghi hoạt động mạng trước/sau kết nối | Host log có process, user, command và persistence context |
-| **Application/database** | IDS cho thấy luồng kết nối có dấu hiệu bất thường | Application quyết định authz, dữ liệu và outcome nghiệp vụ |
+| **Firewall / segmentation** | Alerts on zone crossings or exploits over permitted paths | Firewalls track allow/deny; IDS does not replace zone policy |
+| **VPN/ZTNA/IdP** | Alerts on suspicious traffic in authorized sessions | Need user identity, MFA status, and session times for triage |
+| **DNS** | Flags odd query patterns within visible scope | Resolver logs hold clearer domains, replies, and client identities |
+| **WAF/API gateway** | IDS sees partial signals on backend/edge flows | WAF captures HTTP methods, routes, request IDs, and challenges/blocks |
+| **Cloud flow logs** | IDS yields signature/protocol alerts at sensor points | Flow logs cover network legs lacking packet sensors |
+| **Endpoint/EDR** | IDS records network activity around connections | Host logs provide processes, users, commands, and persistence |
+| **Application/database** | IDS highlights abnormal connection patterns | Apps enforce authz, data access, and business outcomes |
 
-### 9.1. Traffic mã hóa và giới hạn tầm nhìn
+### 9.1. Encrypted Traffic and Visibility Boundaries
 
-Khi HTTPS/TLS không được giải mã tại sensor, rule phụ thuộc HTTP URI/body **không hoạt động như mong muốn**. Có thể dựa vào metadata được phép quan sát hoặc telemetry từ điểm kết thúc TLS và ứng dụng. Không đánh giá “rule không cần thiết” chỉ vì chưa nhìn thấy nội dung mã hóa.
+When HTTPS/TLS is undecrypted at the sensor, HTTP URI/body rules **cannot work as expected**. Rely on allowed metadata or telemetry from TLS termination and apps. Never declare a rule "unnecessary" simply because it cannot see encrypted payloads.
 
-TLS 1.3, QUIC/HTTP3, DNS over HTTPS, encapsulation, service mesh và proxy có thể thay đổi những trường có thể quan sát. Thiết kế phát hiện nên dùng nhiều nguồn, không mặc định tất cả traffic là TCP/HTTP plaintext.
+TLS 1.3, QUIC/HTTP3, DNS over HTTPS, encapsulation, service meshes, and proxies shift observable fields. Build multi-source detections instead of assuming plaintext TCP/HTTP everywhere.
 
-### 9.2. Phân đoạn làm thay đổi vùng rủi ro
+### 9.2. Segmentation Alters Risk Profiles
 
-Ví dụ rule phát hiện truy cập DB từ Internet có ít alert sau khi firewall đóng port DB công khai. Điều này không chứng minh rule “vô dụng”: nó có thể tiếp tục hữu ích ở đường quản trị, luồng nội bộ và môi trường test được phê duyệt. Hãy xét rủi ro lateral movement, policy chặn ở upstream và những đường bypass.
+For example, a rule catching Internet DB access quiets down after firewalls close public DB ports. That does not render the rule "useless": it remains valuable for management paths, internal segments, and authorized test zones. Weigh lateral movement, upstream blocks, and bypass paths.
 
-Khi thêm tenant, mở VPC peering, đổi VPN hoặc chuyển workload sang Kubernetes, cần review HOME_NET/EXTERNAL_NET, zone, IP động, proxy NAT và sensor placement. **Rule đúng nhưng đặt sai ranh giới vẫn có thể gây false negative.**
+When onboarding tenants, opening VPC peering, altering VPNs, or migrating to Kubernetes, review `HOME_NET`/`EXTERNAL_NET`, zones, dynamic IPs, proxy NATs, and sensor placement. **An accurate rule on the wrong boundary still causes false negatives.**
 
-## 10. Kịch bản lỗi tuning thường gặp
+## 10. Common Tuning Failure Scenarios
 
-| ID | Sai lầm | Hậu quả | Cách phòng tránh |
+| ID | Mistake | Consequence | Prevention |
 |---|---|---|---|
-| R01 | Tắt signature vì alert volume cao | Mất phát hiện mối đe dọa thật | Triage nguồn, threshold/grouping, kiểm thử coverage |
-| R02 | Whitelist IP scanner toàn mạng | Hoạt động ngoài lịch vẫn có thể bypass kiểm soát | Ngoại lệ hẹp theo SID, đích, lịch, identity và owner |
-| R03 | Đổi alert sang drop ngay | Chặn nhầm traffic nghiệp vụ | Observe, canary, positive/negative tests, rollback |
-| R04 | Match trên raw content quá rộng | False positive và tốn CPU | Buffer có ngữ nghĩa, flow và scope phù hợp |
-| R05 | Sử dụng suppression mà không hiểu action | Vẫn drop dù không còn alert, hoặc mất bằng chứng | Kiểm thử và đọc ngữ nghĩa engine |
-| R06 | Thu hẹp HOME_NET bằng IP tĩnh | Bỏ sót workload mới/autoscaling | Đồng bộ inventory, kiểm tra drift |
-| R07 | Tuning chỉ với một PCAP | Overfit, bỏ sót biến thể và traffic hợp lệ | Bộ kiểm thử đa dạng, data labeling, ca biên |
-| R08 | Tin rằng zero-hit là không cần thiết | Bỏ mất phát hiện cho sự kiện hiếm/failover | Xét exposure, threat model, sensor visibility |
-| R09 | Không đo dropped packets/sensor lag | Detection suy giảm dù log ít hơn | Đo resource, capture drop và performance |
-| R10 | Rule update feed ghi đè sửa đổi local | Mất tuning hoặc policy thay đổi ngoài dự kiến | Quản trị rule source/revision, version control, CI validation |
-| R11 | Gộp event làm mất dữ liệu nguồn | Điều tra không tìm được source/flow liên quan | Ghi tổng số, cửa sổ thời gian và sample có kiểm soát |
-| R12 | Cho rằng alert từ IDS đồng nghĩa đã block | Hiểu sai tình trạng bảo vệ | Kiểm tra action, inline mode, state và downstream logs |
+| R01 | Disabling signature due to high alert volume | Loses detection of real threats | Triage root cause, threshold/group, test coverage |
+| R02 | Network-wide IP whitelisting for a scanner | Off-schedule activity can bypass controls | Narrow exception by SID, target, schedule, identity, owner |
+| R03 | Switching alert directly to drop | Breaks valid business traffic | Observe, canary, positive/negative tests, rollback |
+| R04 | Broad matching on raw content | False positives and high CPU | Use semantic buffers, flow, and matching scope |
+| R05 | Using suppression without knowing action semantics | Still drops traffic silently or loses evidence | Test and check engine documentation |
+| R06 | Narrowing HOME_NET to static IPs | Misses new/autoscaling workloads | Sync with inventory, audit drift |
+| R07 | Tuning against a single PCAP | Overfits; misses variants and valid traffic | Diverse test sets, labeled data, edge cases |
+| R08 | Assuming zero-hit rules are unneeded | Loses detection for rare/failover events | Weigh exposure, threat model, sensor visibility |
+| R09 | Ignoring dropped packets/sensor lag | Detection degrades silently as logs shrink | Monitor resources, capture drops, and performance |
+| R10 | Feed updates overwrite local edits | Tuning lost or policy shifts unexpectedly | Manage feeds/revisions in version control + CI validation |
+| R11 | Aggregating events strips source fields | Investigation loses related sources/flows | Retain totals, timeframes, and controlled samples |
+| R12 | Treating IDS alert as blocked | Misjudges protection posture | Check action, inline mode, state, downstream logs |
 
-## 11. Quy trình vận hành tuning có thể audit
+## 11. Auditable Tuning Workflow
 
-### Bước 1 — Xác định vấn đề có bằng chứng
+### Step 1 — Define the Problem with Evidence
 
-Không mở yêu cầu tuning chỉ bằng câu “quá nhiều alert”. Ghi rule ID/revision, sensor, asset, time range, volume, ảnh hưởng SOC, xác suất false positive và ví dụ event được đánh giá.
+Never open a tuning request saying only "too many alerts." Record rule ID/revision, sensor, asset, time range, volume, SOC burden, false-positive likelihood, and evaluated event samples.
 
-### Bước 2 — Phân tích ngữ nghĩa và ranh giới
+### Step 2 — Analyze Semantics and Boundaries
 
-Đọc rule, protocol parser, flow, source/destination, danh mục tài sản, point of inspection và những policy đã áp upstream/downstream. Phân biệt cảnh báo hợp lệ bị trùng với rule match quá rộng.
+Inspect the rule, protocol parser, flow, source/destination, asset inventory, inspection point, and upstream/downstream policies. Distinguish duplicate legitimate alerts from overly broad matching logic.
 
-### Bước 3 — Tạo giả thuyết và lựa chọn điều chỉnh nhỏ nhất
+### Step 3 — Form a Hypothesis and Smallest Fix
 
-Ví dụ: “Chỉ nhóm máy quét đã được cấp quyền gây phần lớn alert trong cửa sổ scan”. Lựa chọn có thể là **gom cảnh báo theo source + SID trong SIEM** thay vì sửa điều kiện detection; hoặc giới hạn exception cho scanner khi có chứng cứ phù hợp.
+Example: "Only the authorized scanner group drives most hits during scan hours." Options include **grouping alerts by source + SID in SIEM** without touching detection logic, or adding a tightly scoped scanner exception if evidence supports it.
 
-### Bước 4 — Kiểm thử trước/sau trên dữ liệu được phép
+### Step 4 — Test Before/After on Authorized Data
 
-Sử dụng replay offline, staging hoặc traffic capture được phê duyệt. Giữ cùng test cases trước/sau, có **positive** (cần phát hiện) và **negative** (không nên cảnh báo/chặn), cùng test hiệu năng và decoder/protocol.
+Use offline replay, staging, or approved traffic captures. Run identical before/after test cases covering **positives** (must detect) and **negatives** (must not alert/block), plus performance and parser checks.
 
-### Bước 5 — Phê duyệt và triển khai có giám sát
+### Step 5 — Approve and Deploy with Monitoring
 
-Lưu diff của rule/policy, phiên bản mới, owner, môi trường, thay đổi được mong đợi, kế hoạch rollback. Với IPS phải rõ phạm vi inline, impact và cửa sổ bảo trì. Theo dõi alert count, unique affected assets, traffic drop, workload SLA và sensor health.
+Save rule/policy diffs, new version, owner, environment, expected change, and rollback plan. For IPS, specify inline scope, impact, and maintenance window. Track alert counts, unique assets, traffic drops, workload SLOs, and sensor health.
 
-### Bước 6 — Rà soát định kỳ
+### Step 6 — Review Periodically
 
-Khi feed cập nhật signature, ứng dụng đổi phiên bản, asset đổi zone hoặc thêm cloud workload, review rule cũ. Tuning là **quy trình liên tục**: một exception hợp lệ hôm nay có thể trở nên nguy hiểm khi tài sản hoặc nguồn traffic đổi chủ.
+When feeds update signatures, apps upgrade, assets move zones, or cloud workloads scale, review older tuning. Tuning is **continuous**: an exception safe today turns risky if assets or source IPs change hands.
 
-### 11.1. Biểu mẫu ghi nhận tuning
+### 11.1. Tuning Change Record Template
 
 ~~~yaml
-# Mẫu hồ sơ vận hành, không phải cấu hình IDS/IPS thực thi.
+# Operational record template, not live IDS/IPS configuration.
 changeId: IDS-TUNE-LAB-001
 rule:
   sid: 1000001
@@ -499,54 +499,54 @@ rollback: restore_previous_policy_version
 reviewDate: to_be_scheduled
 ~~~
 
-Ví dụ khai báo **downstream_alert_grouping** thể hiện lựa chọn giảm số case ở SIEM; trong thực tế có thể không cần thay revision của rule IDS nếu signature không đổi. Khi đó chỉ phiên bản policy SIEM mới thay đổi, và hồ sơ phải ghi đúng component được chỉnh sửa.
+Declaring **downstream_alert_grouping** reflects trimming case noise in the SIEM; in practice, the IDS rule revision need not change if the signature itself stayed untouched. Only the SIEM policy version changes, and records must track the exact modified component.
 
-## 12. Bài tập tình huống và lời giải gợi ý
+## 12. Scenario Exercise and Suggested Answers
 
-**Bối cảnh:** Công ty có IDS quan sát Internet → gateway và IPS ở đường API → vùng dữ liệu. Mỗi ngày SOC nhận 12.000 alert, 8.000 trong số đó có chung một SID. Một scanner được phê duyệt chạy vào sáng thứ Hai. Hệ thống API dùng TLS tại gateway, ngoài ra một số kết nối từ ứng dụng di động sử dụng HTTP/3. Đội vận hành muốn “sửa nhanh” bằng cách tắt SID ở cả IDS và IPS.
+**Context:** A company runs an IDS watching Internet → gateway and an IPS between API → data zone. Daily, the SOC receives 12,000 alerts—8,000 from a single SID. An approved scanner runs Monday mornings. The API terminates TLS at the gateway, and some mobile clients use HTTP/3. Operations proposes a "quick fix" by disabling that SID across both IDS and IPS.
 
-**Dữ kiện minh họa sau 1 tuần phân tích:**
+**Illustrative figures after 1 week of analysis:**
 
-| Tập event | Số lượng | Kết luận hiện có |
+| Event Set | Count | Current Finding |
 |---|---:|---|
-| Alert từ scanner vào cửa sổ được phê duyệt | 6.000 | Có ticket và nguồn xác minh |
-| Alert SID tương tự ngoài cửa sổ scanner | 2.000 | Chưa phân loại đầy đủ |
-| Các SID khác | 4.000 | Trộn cả cảnh báo có ích và nhiễu |
-| Tình huống kiểm thử hành vi nguy hiểm đã xác minh | 20 | Cần tiếp tục phát hiện được |
-| Request nghiệp vụ thông thường dùng trong regression | 100 | Không nên bị IPS chặn |
+| Scanner alerts during approved window | 6,000 | Backed by ticket and verified source |
+| Same SID alerts outside scanner window | 2,000 | Not yet fully classified |
+| Other SIDs | 4,000 | Mix of useful alerts and noise |
+| Verified malicious test scenarios | 20 | Must continue detecting |
+| Normal business regression requests | 100 | Must not be blocked by IPS |
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao không nên tắt SID toàn cục chỉ vì 8.000 alert/ngày?
-2. Nếu chỉ có IDS nhìn traffic ngoài edge, những điểm mù nào có thể xuất hiện với HTTPS và HTTP/3?
-3. Tuning ở SIEM và thay đổi signature khác nhau thế nào?
-4. Cần thử những ca nào trước khi đổi action alert → drop ở IPS?
-5. Nên lưu trường metadata, rule version và log nào để chứng minh một ngoại lệ không vượt phạm vi?
+1. Why shouldn't the SID be disabled globally just because of 8,000 alerts/day?
+2. With only an edge IDS, what blind spots arise with HTTPS and HTTP/3?
+3. How does tuning in SIEM differ from modifying the signature?
+4. Which test cases are needed before switching alert → drop on the IPS?
+5. What metadata, rule versions, and logs prove an exception stays within bounds?
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-- Trong số 8.000 alert cùng SID, chỉ 6.000 có bằng chứng scanner hợp lệ; **2.000 alert còn lại chưa được phép kết luận nhiễu**. Cần phân tích source, destination, asset, thời điểm, log host/WAF và dấu hiệu xâm nhập.
-- Với scanner đã xác minh, cân nhắc **gộp event ở SIEM** theo SID/source/window, hoặc exception hẹp có hạn nếu hợp lý. Đừng bỏ rule trên tất cả tài sản.
-- Ở đường HTTPS/TLS không giải mã và HTTP/3/QUIC mà parser/placement không hỗ trợ, rule HTTP URI có thể không quan sát được payload; dùng WAF/application/endpoint telemetry khi phù hợp.
-- Thử lại cả 20 ca nguy hiểm, 100 request hợp lệ, tình huống có NAT/proxy, phiên đã thiết lập, policy failover và tải cao. Đánh giá không chỉ alert volume mà cả packet drop, latency và kết quả nghiệp vụ.
-- Ghi rule ID/revision, sensor/mode, ngoại lệ theo source và đích, thời hạn, người phê duyệt, phiên bản SIEM rule, event count trước/sau và kế hoạch rollback.
+- Out of 8,000 alerts on that SID, only 6,000 match the valid scanner; **the remaining 2,000 cannot be assumed benign**. Inspect sources, destinations, assets, timestamps, host/WAF logs, and intrusion signs.
+- For the verified scanner, consider **SIEM grouping** by SID/source/window, or a narrow time-bound exception if warranted. Never drop the rule across all assets.
+- On un-decrypted HTTPS/TLS and unsupported HTTP/3/QUIC, HTTP URI rules cannot inspect payloads; integrate WAF/application/endpoint telemetry as appropriate.
+- Re-test all 20 malicious cases, 100 valid requests, NAT/proxy cases, established sessions, failover policies, and high load. Measure packet drops, latency, and business outcomes—not alert volume alone.
+- Log rule ID/revision, sensor/mode, scoped source/destination exception, expiry, approver, SIEM rule version, before/after event counts, and rollback steps.
 
-## 13. Checklist tuning rule IDS/IPS
+## 13. IDS/IPS Rule Tuning Checklist
 
-- [ ] Xác minh sensor là IDS hay IPS, vị trí đặt, luồng nhìn thấy và hành động thực thi.
-- [ ] Hiểu SID/rule ID, revision, scope, protocol parser, flow direction và điều kiện match.
-- [ ] Có mẫu event cụ thể, thời gian, thiết bị, tài sản đích và thông tin owner.
-- [ ] Phân biệt cảnh báo trùng, benign match, false positive và false negative.
-- [ ] Không loại bỏ detection chỉ vì rule có hit cao hoặc ít.
-- [ ] Ưu tiên scope, buffer và điều kiện có ý nghĩa; không overfit theo một PCAP.
-- [ ] Kiểm tra threshold/suppression tác động tới alert và IPS action theo engine.
-- [ ] Mọi exception có phạm vi cụ thể, ngày hết hạn, owner, ticket và audit.
-- [ ] Có tập test positive/negative, kiểm thử lưu lượng mã hóa, NAT/proxy và các điều kiện biên.
-- [ ] Đo false positive/false negative bằng dữ liệu có nhãn phù hợp; ghi rõ giới hạn phép đo.
-- [ ] Theo dõi sensor packet drop, CPU, memory, queue, latency và log ingestion.
-- [ ] Đối chiếu IDS với firewall, WAF, DNS, IdP, host và ứng dụng để giảm điểm mù.
-- [ ] Với IPS, có canary, tiêu chí rollback, kiểm tra HA, fail-open/fail-closed và ảnh hưởng nghiệp vụ.
-- [ ] Quản lý rule/feed/revision và cấu hình ngoại lệ bằng kiểm soát thay đổi.
-- [ ] Rà soát lại khi ứng dụng, topology, tenant hoặc threat model thay đổi.
+- [ ] Verified whether sensor is IDS or IPS, its placement, visible flows, and enforced action.
+- [ ] Understood SID/rule ID, revision, scope, protocol parser, flow direction, and match criteria.
+- [ ] Gathered concrete event samples, timestamps, devices, target assets, and owner info.
+- [ ] Separated duplicate alerts, benign matches, false positives, and false negatives.
+- [ ] Avoided stripping detection simply due to high or low hit counts.
+- [ ] Preferred meaningful scopes, buffers, and conditions without overfitting a single PCAP.
+- [ ] Checked how thresholds/suppressions affect alerts vs. IPS actions per engine docs.
+- [ ] Gave every exception explicit scope, expiration date, owner, ticket, and audit trail.
+- [ ] Built positive/negative test suites covering encrypted traffic, NAT/proxy, and edge cases.
+- [ ] Measured FP/FN on appropriately labeled data, documenting measurement limits.
+- [ ] Monitored sensor packet drops, CPU, memory, queues, latency, and log ingestion.
+- [ ] Correlated IDS with firewall, WAF, DNS, IdP, host, and app logs to close blind spots.
+- [ ] For IPS, prepared canary rollouts, rollback criteria, HA checks, fail-open/fail-closed checks, and business impact tests.
+- [ ] Managed rules, feeds, revisions, and exceptions under formal change control.
+- [ ] Scheduled re-reviews whenever apps, topologies, tenants, or threat models change.
 
-**Ghi nhớ:** Tuning rule là **cân bằng độ chính xác, độ bao phủ, năng lực xử lý và độ an toàn của phản ứng**. Một hệ thống IDS/IPS tốt không phải nơi “không còn cảnh báo”, mà là nơi cảnh báo có ngữ cảnh, điều tra được, có khả năng phát hiện đe dọa liên quan và không gây gián đoạn không cần thiết khi chuyển từ quan sát sang ngăn chặn.
+**Remember:** Rule tuning is **balancing accuracy, coverage, processing capacity, and response safety**. A strong IDS/IPS is not one with "zero alerts," but one whose alerts carry context, enable investigation, catch relevant threats, and transition from observation to prevention without needless outages.

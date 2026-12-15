@@ -1,77 +1,77 @@
-# Pod security liên quan đến network capability: đặc quyền Linux, namespace và ranh giới mạng trong Kubernetes
+# Pod Security Related to Network Capabilities: Linux Privileges, Namespaces, and Network Boundaries in Kubernetes
 
-Trong Kubernetes, một Pod có thể bị giới hạn đường mạng bằng **NetworkPolicy**, nhưng đồng thời container bên trong Pod vẫn có thể sở hữu các **Linux capabilities** cho phép thực hiện thao tác nhạy cảm đối với network stack. Ví dụ, **CAP_NET_ADMIN** có thể cho phép sửa route và firewall trong network namespace phù hợp; **CAP_NET_RAW** liên quan đến raw/packet sockets; **CAP_NET_BIND_SERVICE** cho phép bind vào privileged ports theo cơ chế kernel. Nếu cấp capability hoặc cấu hình **privileged/hostNetwork** quá rộng, những giả định về cô lập Pod và điểm giám sát mạng có thể trở nên sai lệch.
+In Kubernetes, a Pod may have its network paths restricted by **NetworkPolicy**, while containers inside the Pod can still hold **Linux capabilities** that permit sensitive operations on the network stack. For example, **CAP_NET_ADMIN** can allow modifying routes and firewalls within the applicable network namespace; **CAP_NET_RAW** relates to raw/packet sockets; and **CAP_NET_BIND_SERVICE** allows binding to privileged ports per kernel rules. Granting overly broad capabilities or **privileged/hostNetwork** configurations can invalidate assumptions about Pod isolation and network observation points.
 
-Bài học **Pod security liên quan đến network capability** thuộc chương **Bảo mật mạng Kubernetes**, trong module **SECURITY_NETWORK_SECURITY**: học các lớp phòng vệ mạng từ phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây đến cloud, phân tích lưu lượng và threat model. Trọng tâm ở đây là **quyền mà tiến trình được làm trên network stack** và cách chúng tương tác với **Pod network namespace, Kubernetes securityContext, Pod Security Standards, admission, CNI, NetworkPolicy và node security**.
+The lesson **Pod Security Related to Network Capabilities** belongs to the **Kubernetes Network Security** chapter in the **SECURITY_NETWORK_SECURITY** module: studying network defense layers spanning segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks to cloud, traffic analysis, and threat modeling. The focus here is **what processes are permitted to do on the network stack** and how those privileges interact with **Pod network namespaces, Kubernetes `securityContext`, Pod Security Standards, admission, CNI, NetworkPolicy, and node security**.
 
-**Phân biệt hai câu hỏi:** (1) *tiến trình có quyền thực hiện thao tác mạng đặc biệt nào?* — Linux capabilities/kernel security; (2) *gói tin của workload có được đi qua một ranh giới nào hay không?* — NetworkPolicy, firewall, routing, service mesh và application authorization. Hai nhóm điều khiển này bổ sung nhau, không thể thay thế lẫn nhau.
+**Distinguish two questions:** (1) *what privileged network operations is the process permitted to perform?* — Linux capabilities/kernel security; (2) *is the workload's packet allowed to cross a given boundary?* — NetworkPolicy, firewalls, routing, service mesh, and application authorization. These two control groups complement each other and cannot substitute for one another.
 
-Tài liệu sử dụng YAML và lệnh **chỉ đọc hoặc thực thi trong lab được cấp quyền**. Các ví dụ có nhãn minh họa, không phải cấu hình production hoàn chỉnh. Không thử thay iptables/route trên node, không bắt gói tin của hệ thống không thuộc quyền, không gỡ security controls trong môi trường đang phục vụ người dùng.
+This document uses YAML and commands that are **read-only or executed in authorized labs**. Examples are labeled as illustrative, not complete production configurations. Do not attempt to modify node iptables/routes, capture packets from unauthorized systems, or disable security controls in environments serving users.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài này, người học có thể:
+After completing this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **Linux capability, root UID, privileged container, network namespace, CNI NetworkPolicy và application identity**.
-2. Phân tích tác động bảo mật của **NET_ADMIN, NET_RAW, NET_BIND_SERVICE, SYS_ADMIN, BPF, PERFMON** và những capability liên quan.
-3. Xác định phạm vi quyền: thay đổi network stack **trong Pod namespace** khác với thay đổi network stack **của node**.
-4. Thiết kế **securityContext** cho Pod không cần quyền mạng đặc biệt: chạy non-root, **drop ALL**, không privilege escalation, seccomp phù hợp.
-5. Đánh giá chính xác ngoại lệ cần thiết khi ứng dụng bind port thấp, mesh/CNI helper hoặc network troubleshooting.
-6. Hiểu tác động của **hostNetwork, hostPID/hostIPC, privileged, hostPort, hostPath và user namespaces** lên ranh giới tin cậy.
-7. So sánh **Pod Security Standards Restricted/Baseline**, Pod Security Admission và policy engines bên ngoài.
-8. Phối hợp **NetworkPolicy, CNI/eBPF, seccomp, AppArmor/SELinux, IAM/RBAC và admission** để giảm blast radius.
-9. Kiểm tra cấu hình/actual capabilities mà không thực hiện thay đổi nguy hiểm trên cluster thật.
-10. Xây dựng **threat model, positive/negative tests, rollout và incident runbook** cho network privilege.
+1. Explain the differences between **Linux capabilities, root UID, privileged containers, network namespaces, CNI NetworkPolicy, and application identity**.
+2. Analyze the security impact of **NET_ADMIN, NET_RAW, NET_BIND_SERVICE, SYS_ADMIN, BPF, PERFMON**, and related capabilities.
+3. Determine privilege scope: altering the network stack **inside a Pod namespace** differs from altering the **node's network stack**.
+4. Design a **`securityContext`** for Pods needing no special network privileges: running non-root, **drop ALL**, no privilege escalation, and appropriate seccomp.
+5. Accurately evaluate exceptions needed when an application binds low ports, acts as a mesh/CNI helper, or performs network troubleshooting.
+6. Understand the impact of **`hostNetwork`, `hostPID`/`hostIPC`, `privileged`, `hostPort`, `hostPath`, and user namespaces** on trust boundaries.
+7. Compare **Pod Security Standards Restricted/Baseline**, Pod Security Admission, and external policy engines.
+8. Combine **NetworkPolicy, CNI/eBPF, seccomp, AppArmor/SELinux, IAM/RBAC, and admission** to shrink the blast radius.
+9. Inspect configuration and actual capabilities without making risky changes on real clusters.
+10. Build a **threat model, positive/negative tests, rollout plan, and incident runbook** for network privileges.
 
-## 2. Những khái niệm không được nhầm lẫn
+## 2. Concepts That Must Not Be Confused
 
-| Khái niệm | Quyết định điều gì? | Ví dụ | Điều không tự chứng minh |
+| Concept | What Does It Govern? | Examples | What It Does Not Automatically Prove |
 |---|---|---|---|
-| **Linux capability** | Tiến trình được làm thao tác kernel đặc quyền nào | CAP_NET_ADMIN, CAP_NET_RAW | Được truy cập một service bất kỳ |
-| **UID/root** | Danh tính Unix và quyền theo DAC | UID 0, UID 10001 | Root luôn có mọi capability hoặc được vượt policy cloud |
-| **Pod network namespace** | Nhóm interfaces, routes, sockets, network settings | Pod IP, loopback, port space | Là network namespace của host |
-| **Privileged container** | Mở rộng đặc quyền container/runtime đáng kể | securityContext.privileged: true | An toàn chỉ vì không mở Service public |
-| **hostNetwork** | Dùng network namespace của node | Pod thấy host network interfaces/routes | Có tách lớp NAT/Pod IP như Pod thường |
-| **Core NetworkPolicy** | Quy tắc ingress/egress theo Pod/IP/port khi CNI thực thi | default-deny egress | Tước NET_ADMIN của process |
-| **Seccomp** | Lọc syscall theo profile | RuntimeDefault | Tự quyết định API user nào được phép |
-| **AppArmor/SELinux** | Giới hạn thao tác theo MAC profile/label | Runtime-specific policy | Tự thay route-level ACL |
-| **RBAC/Admission** | Ai được tạo/sửa Pod spec, capabilities và policy | Deny privileged Pod | Bảo vệ hoàn toàn runtime sau khi Pod đang chạy |
-| **mTLS/Identity** | Xác thực peer và quyền dịch vụ theo policy | Workload identity | Chặn packet sniffing hoặc route changes ở host |
+| **Linux capability** | Which privileged kernel operations a process may perform | CAP_NET_ADMIN, CAP_NET_RAW | Permission to access arbitrary services |
+| **UID/root** | Unix identity and DAC permissions | UID 0, UID 10001 | That root always holds all capabilities or bypasses cloud policies |
+| **Pod network namespace** | Set of interfaces, routes, sockets, and network settings | Pod IP, loopback, port space | That it is the host's network namespace |
+| **Privileged container** | Broadly expands container/runtime privileges | `securityContext.privileged: true` | Safe merely because no public Service is exposed |
+| **`hostNetwork`** | Uses the node's network namespace | Pod sees host network interfaces/routes | Has Pod-IP/NAT separation like a normal Pod |
+| **Core NetworkPolicy** | Ingress/egress rules by Pod/IP/port when enforced by CNI | default-deny egress | Strips `NET_ADMIN` from a process |
+| **Seccomp** | Filters syscalls per profile | RuntimeDefault | Decides which API users are authorized |
+| **AppArmor/SELinux** | Restricts operations via MAC profiles/labels | Runtime-specific policy | Replaces route-level ACLs |
+| **RBAC/Admission** | Who can create/edit Pod specs, capabilities, and policies | Deny privileged Pods | Fully protects runtime once a Pod is running |
+| **mTLS/Identity** | Authenticates peers and service permissions per policy | Workload identity | Blocks packet sniffing or route changes on the host |
 
-Với Linux, **capability** là đơn vị đặc quyền riêng lẻ thay vì một công tắc “root có hết”. Một tiến trình chạy UID 0 có thể bị rút bớt capabilities; một tiến trình non-root có thể được cấp một capability cụ thể. Mức hiệu lực còn phụ thuộc **user namespace, bounding/permitted/effective sets, seccomp, LSM, kernel và runtime**.
+In Linux, a **capability** is a discrete unit of privilege rather than a binary "root has everything" switch. A process running as UID 0 can have capabilities dropped; a non-root process can be granted a specific capability. Effective scope also depends on **user namespaces, bounding/permitted/effective sets, seccomp, LSMs, kernel, and runtime**.
 
-### 2.1. Hai lớp độc lập trong một flow
+### 2.1. Two Independent Layers in One Flow
 
 ~~~mermaid
 flowchart LR
-    P[Process trong container] --> CAP{Capability / syscall / LSM cho phép?}
-    CAP -->|Không| EP[Thao tác kernel bị từ chối]
-    CAP -->|Có| NS[Pod hoặc host network namespace]
+    P[Process in container] --> CAP{Capability / syscall / LSM allows?}
+    CAP -->|No| EP[Kernel operation denied]
+    CAP -->|Yes| NS[Pod or host network namespace]
     NS --> CNI{CNI / NetworkPolicy / Firewall}
-    CNI -->|Deny| DROP[Không có đường kết nối được phép]
+    CNI -->|Deny| DROP[No permitted connection path]
     CNI -->|Allow| DEST[Service / External endpoint]
-    DEST --> AUTH{TLS peer và app authorization}
-    AUTH -->|Allow| DATA[Dịch vụ trả dữ liệu được phép]
-    AUTH -->|Deny| NO[Ứng dụng từ chối]
+    DEST --> AUTH{TLS peer and app authorization}
+    AUTH -->|Allow| DATA[Service returns permitted data]
+    AUTH -->|Deny| NO[Application denies]
 ~~~
 
-Một **CAP_NET_ADMIN bị từ chối** có thể ngăn một thao tác sửa routing, nhưng không nhất thiết cấm kết nối TCP thông thường. Một **NetworkPolicy deny** có thể ngăn kết nối tới DB, nhưng không thay thế việc tước quyền sửa interface/route của process.
+A **denied `CAP_NET_ADMIN`** can stop a routing change operation, but does not necessarily forbid normal TCP connections. A **NetworkPolicy deny** can block DB connections, but does not replace revoking a process's permission to alter interfaces/routes.
 
-## 3. Linux capabilities hoạt động ra sao?
+## 3. How Do Linux Capabilities Work?
 
-Linux có nhiều nhóm capability, ví dụ quản lý file ownership, signals, process tracing, network, kernel modules. Trong container, runtime áp capability sets lên tiến trình. Các tập liên quan gồm:
+Linux organizes capabilities across areas such as file ownership, signals, process tracing, networking, and kernel modules. Inside a container, the runtime applies capability sets to processes. Relevant sets include:
 
-- **Permitted (P):** các capability tiến trình có thể sử dụng/đưa vào effective theo quy tắc kernel.
-- **Effective (E):** quyền đang được kernel kiểm tra khi thao tác đặc quyền.
-- **Inheritable (I):** ảnh hưởng khả năng capability được giữ/chuyển qua exec trong điều kiện phù hợp.
-- **Bounding (B):** giới hạn upper bound của những capability có thể nhận qua exec và file capabilities.
-- **Ambient (A):** cơ chế giữ capabilities qua exec cho một số trường hợp process không đặc quyền, chịu điều kiện kernel.
+- **Permitted (P):** capabilities a process may use or promote into Effective per kernel rules.
+- **Effective (E):** privileges actively checked by the kernel when performing privileged operations.
+- **Inheritable (I):** affects whether capabilities are preserved/passed across `exec` under matching conditions.
+- **Bounding (B):** upper bound limiting which capabilities can be gained across `exec` and file capabilities.
+- **Ambient (A):** mechanism preserving capabilities across `exec` for certain unprivileged-process cases, subject to kernel conditions.
 
-**Một capability có tên trong YAML không chứng minh nó đang effective ở mọi process**; khi debug cần xem process thực tế, image, entrypoint, user namespace và runtime.
+**Seeing a capability named in YAML does not prove it is effective on every process**; when debugging, check the actual process, image, entrypoint, user namespace, and runtime.
 
-### 3.1. Ký hiệu trong Kubernetes
+### 3.1. Notation in Kubernetes
 
-Linux thường dùng tên **CAP_NET_ADMIN**. Trong **securityContext.capabilities.add/drop** của Kubernetes, tên thường được viết **NET_ADMIN** hoặc **ALL** mà không có tiền tố CAP_.
+Linux commonly names them **CAP_NET_ADMIN**. In Kubernetes **`securityContext.capabilities.add/drop`**, names are typically written as **NET_ADMIN** or **ALL** without the `CAP_` prefix.
 
 ~~~yaml
 securityContext:
@@ -82,153 +82,153 @@ securityContext:
       - NET_BIND_SERVICE
 ~~~
 
-Đoạn này biểu thị một **ngoại lệ cụ thể** so với drop-all. Không có nghĩa nên cấp NET_BIND_SERVICE mặc định cho mọi service; chỉ dùng nếu ứng dụng thực sự cần bind privileged port và môi trường không có cách ít quyền hơn.
+This snippet expresses a **specific exception** beyond drop-all. It does not mean `NET_BIND_SERVICE` should be granted by default to every service; use it only when the application truly needs to bind a privileged port and no lower-privilege option exists in the environment.
 
-### 3.2. Capability không tự tạo lối thoát khỏi container
+### 3.2. Capabilities Do Not Automatically Escape a Container
 
-**CAP_NET_ADMIN trong một network namespace riêng** thường cho phép quản lý tài nguyên mạng thuộc namespace đó, **không tự cấp quyền quản lý toàn bộ host network**. Tuy vậy:
-- Nhiều container trong Pod **chia sẻ network namespace**; một container có quyền có thể làm thay đổi đường đi của container còn lại.
-- Host networking khiến scope của các network operations liên quan đến host khác hoàn toàn với Pod riêng.
-- Các tính năng kernel/runtime, mount/host access, user namespace và lỗ hổng có thể thay đổi mức rủi ro.
-- NetworkPolicy và CNI enforcement phụ thuộc data plane thực tế; đừng coi mọi route manipulation đều là bypass, cũng đừng coi mọi implementation miễn nhiễm.
+**`CAP_NET_ADMIN` inside an isolated network namespace** typically allows managing network resources belonging to that namespace, and **does not automatically grant permission to manage the entire host network**. However:
+- Multiple containers in a Pod **share a network namespace**; one privileged container can alter traffic paths for the others.
+- Host networking makes network operations affect the host scope, completely different from an isolated Pod.
+- Kernel/runtime features, host mounts/access, user namespaces, and vulnerabilities can change the risk level.
+- NetworkPolicy and CNI enforcement depend on the real dataplane; neither treat all route manipulation as an automatic bypass nor treat every implementation as immune.
 
-Rủi ro phải được đánh giá theo **quyền + namespace + runtime + điểm thực thi policy**, không chỉ dựa vào tên capability.
+Risk must be evaluated across **privileges + namespace + runtime + policy enforcement points**, not by capability name alone.
 
-## 4. Bảng các network-related capabilities đáng quan tâm
+## 4. Network-Related Capabilities Worth Examining
 
-| Capability | Công dụng hợp pháp thường gặp | Rủi ro khi cấp không cần thiết | Ghi nhớ |
+| Capability | Common Legitimate Uses | Risk If Granted Unnecessarily | Remember |
 |---|---|---|---|
-| **CAP_NET_ADMIN** | Quản lý interface, route, network parameters, traffic control/firewall theo scope | Thay đường lưu lượng, ảnh hưởng sidecar, traffic inspection hoặc namespace networking | Rất nhạy cảm; không cấp cho business app thông thường |
-| **CAP_NET_RAW** | Raw sockets, packet sockets, một số công cụ chẩn đoán mạng | Tạo/quan sát packet ở mức thấp trong giới hạn namespace, mở rộng bề mặt tương tác network | Không cần cho HTTP client/server bình thường |
-| **CAP_NET_BIND_SERVICE** | Bind một số privileged ports (theo kernel/config) | Cho process bind port thấp không được cấp nếu không có quyền | Hẹp hơn NET_ADMIN; có thể tránh bằng port không đặc quyền |
-| **CAP_BPF** | Một số thao tác BPF đặc quyền trên kernel hỗ trợ | Can thiệp vào khu vực eBPF nếu đồng thời có những quyền cần thiết khác | Không cần cho ứng dụng thường; kernel-version dependent |
-| **CAP_PERFMON** | Truy cập một số cơ chế performance monitoring | Tăng khả năng quan sát sự kiện kernel/process | Cần giới hạn với agent được quản lý |
-| **CAP_SYS_ADMIN** | Tập đặc quyền kernel rất rộng, nhiều tác vụ namespace/mount | Tăng đáng kể attack surface và rủi ro vượt ranh giới | Tránh cấp cho workload thông thường |
-| **CAP_SYS_MODULE** | Quản lý kernel modules trong điều kiện cho phép | Tác động sâu tới node/kernel | Không phải nhu cầu của Pod nghiệp vụ |
-| **CAP_SYS_PTRACE** | Debug/tracing process phù hợp phạm vi | Rò dữ liệu process/credential | Không cấp chỉ để chạy network debugging chung |
-| **CAP_NET_BROADCAST** | Capability dành cho broadcast theo lịch sử | Không có trường hợp sử dụng phổ biến trên Linux hiện đại | Không cấp nếu không có yêu cầu được xác minh |
+| **CAP_NET_ADMIN** | Managing interfaces, routes, network parameters, traffic control/firewall within scope | Rerouting traffic, impacting sidecars, traffic inspection, or namespace networking | Highly sensitive; never grant to ordinary business apps |
+| **CAP_NET_RAW** | Raw sockets, packet sockets, some network diagnostics tools | Crafting/observing low-level packets within namespace bounds, expanding network attack surface | Unnecessary for normal HTTP clients/servers |
+| **CAP_NET_BIND_SERVICE** | Binding certain privileged ports (per kernel/config) | Lets process bind low ports not permitted without privilege | Narrower than `NET_ADMIN`; avoidable via unprivileged ports |
+| **CAP_BPF** | Certain privileged BPF operations on supporting kernels | Manipulating eBPF areas when combined with other required permissions | Unnecessary for normal apps; kernel-version dependent |
+| **CAP_PERFMON** | Accessing certain performance monitoring mechanisms | Increases visibility into kernel/process events | Must be restricted to managed agents |
+| **CAP_SYS_ADMIN** | Very broad kernel privileges covering many namespace/mount tasks | Vastly expands attack surface and boundary-escape risks | Avoid granting to ordinary workloads |
+| **CAP_SYS_MODULE** | Managing kernel modules where allowed | Deep impact on node/kernel | Not a need for business Pods |
+| **CAP_SYS_PTRACE** | Debugging/tracing processes within scope | Process/credential data leakage | Never grant merely to run general network debugging |
+| **CAP_NET_BROADCAST** | Legacy broadcast capability | No common use case on modern Linux | Do not grant without a verified requirement |
 
-**Capability được kiểm tra cùng những điều kiện khác**; ví dụ tải/gắn một chương trình eBPF có thể phụ thuộc kernel version, CAP_BPF, CAP_NET_ADMIN, CAP_PERFMON, CAP_SYS_ADMIN, sysctl, LSM và loại attachment. Không kết luận chỉ một capability đủ thao tác mọi dạng eBPF.
+**Capabilities are checked alongside other conditions**; for instance, loading/attaching an eBPF program may depend on kernel version, `CAP_BPF`, `CAP_NET_ADMIN`, `CAP_PERFMON`, `CAP_SYS_ADMIN`, `sysctl`, LSMs, and attachment type. Never conclude one capability alone suffices for all eBPF operations.
 
-## 5. NET_ADMIN: vì sao cần kiểm soát chặt?
+## 5. `NET_ADMIN`: Why Tight Control Is Essential
 
-**CAP_NET_ADMIN** là capability nhạy cảm trong mảng mạng. Một process được cấp nó, trong phạm vi namespace và các kiểm soát kernel tương ứng, có thể được phép thao tác những chức năng như:
+**`CAP_NET_ADMIN`** is a sensitive networking capability. A process holding it, within its namespace scope and corresponding kernel controls, may perform functions such as:
 
-- Quản lý một số interface flags, virtual network interfaces và network settings.
-- Sửa các tuyến, policy routing và địa chỉ IP trong network namespace.
-- Quản lý traffic control/qdisc hoặc network filters tương ứng.
-- Thay một số network firewall/routing rules tùy backend và quyền liên quan.
-- Tương tác với các chức năng đặc quyền của network stack.
+- Managing certain interface flags, virtual network interfaces, and network settings.
+- Modifying routes, policy routing, and IP addresses within the network namespace.
+- Managing traffic control/`qdisc` or corresponding network filters.
+- Modifying certain network firewall/routing rules depending on backend and related permissions.
+- Interacting with privileged network stack functions.
 
-### 5.1. Ví dụ sự cố trong Pod nhiều container
+### 5.1. Incident Example in a Multi-Container Pod
 
-Một Pod có **application container** và **service-mesh sidecar** chia sẻ network namespace. Sidecar sử dụng các route/redirect rules để ứng dụng đi qua proxy. Nếu application container cũng được NET_ADMIN mà không cần:
+A Pod contains an **application container** and a **service-mesh sidecar** sharing a network namespace. The sidecar relies on route/redirect rules so application traffic traverses the proxy. If the application container is also unnecessarily granted `NET_ADMIN`:
 
-1. Ứng dụng có thêm khả năng thay đổi network configuration trong namespace chung.
-2. Các redirect assumptions của mesh có thể không còn đúng.
-3. Luồng mạng, logging hoặc mTLS intercept có thể sai lệch, tùy cơ chế thực thi.
-4. Ứng dụng và sidecar cùng gặp lỗi khó chẩn đoán.
+1. The application gains ability to modify network configuration inside the shared namespace.
+2. Mesh redirection assumptions may no longer hold.
+3. Network flows, logging, or mTLS interception may behave erroneously depending on the enforcement mechanism.
+4. Both the application and sidecar experience hard-to-diagnose failures.
 
-Không được suy rằng **mọi CNI NetworkPolicy đều bị bypass** khi có NET_ADMIN. Nhiều chính sách được thực thi ở host/veth/eBPF ngoài network namespace của Pod. Câu đúng là **NET_ADMIN mở rộng quyền thao tác mạng và có thể làm suy yếu một số giả định/đường bảo vệ**, nên phải test trên datapath thực.
+Never claim that **all CNI NetworkPolicies are bypassed** when `NET_ADMIN` is present. Many policies enforce on host/veth/eBPF hooks outside the Pod's network namespace. The accurate statement is that **`NET_ADMIN` expands network-manipulation privileges and can weaken certain assumptions/protection paths**, so it must be tested on the real datapath.
 
-### 5.2. Có cần NET_ADMIN cho iptables trong init container?
+### 5.2. Does an Init Container Need `NET_ADMIN` for `iptables`?
 
-Một số cách triển khai service mesh cũ hoặc custom networking từng dùng **init container có NET_ADMIN** để thiết lập redirect rules; những triển khai khác dùng **CNI plugin** hoặc datapath không cần app Pod giữ quyền này. Không cấp NET_ADMIN cho toàn bộ app container chỉ vì một init helper cần thiết lập quy tắc mạng.
+Some older service mesh deployments or custom networking setups used an **init container with `NET_ADMIN`** to configure redirect rules; other setups use a **CNI plugin** or datapath so the app Pod never needs this privilege. Never grant `NET_ADMIN` to the entire application container simply because an init helper sets up network rules.
 
-Khi phải dùng ngoại lệ:
-- Tách **init/helper** khỏi application container theo phạm vi khả thi.
-- Dùng image đã được kiểm soát, không chứa tools rộng không cần.
-- Giới hạn quyền và kiểm tra khả năng sidecar/CNI thay thế tác vụ.
-- Kiểm tra admission, namespace, filesystem mounts, service account và audit.
-- Có kế hoạch loại bỏ ngoại lệ sau chuyển sang cơ chế ít quyền hơn.
+When an exception is unavoidable:
+- Isolate the **init/helper** from application containers as far as practical.
+- Use a tightly controlled image containing no unneeded broad utilities.
+- Restrict permissions and evaluate migrating that task to a sidecar/CNI mechanism.
+- Audit admission, namespaces, filesystem mounts, service accounts, and logs.
+- Maintain a plan to retire the exception once moving to a lower-privilege mechanism.
 
-### 5.3. Khi Pod dùng hostNetwork
+### 5.3. When a Pod Uses `hostNetwork`
 
-Một container chạy **hostNetwork: true** sử dụng network namespace của node. Kết hợp với NET_ADMIN/privileged có thể mở rộng ảnh hưởng tới network configuration của node, chứ không chỉ một Pod network namespace. Đây là **rủi ro cao hơn nhiều**, cần chính sách từ chối mặc định và quy trình ngoại lệ riêng cho network agents hệ thống.
+A container running **`hostNetwork: true`** shares the node's network namespace. Combining it with `NET_ADMIN`/`privileged` can extend impact to the node's network configuration rather than a single Pod network namespace. This poses **significantly higher risk**, requiring a default-deny policy and a dedicated exception workflow for system network agents.
 
-## 6. NET_RAW: raw sockets, packet sockets và suy luận đúng mức
+## 6. `NET_RAW`: Raw Sockets, Packet Sockets, and Accurate Reasoning
 
-**CAP_NET_RAW** có thể cho phép tạo một số **raw sockets hoặc packet sockets** theo quyền sở hữu user/network namespace. Nó hữu ích với công cụ network diagnostics đặc biệt, song hầu hết REST APIs, queue workers, web frontends và database clients không cần capability này.
+**`CAP_NET_RAW`** can allow creating certain **raw sockets or packet sockets** according to user/network namespace ownership. It is useful for specialized network diagnostic tools, but almost no REST APIs, queue workers, web frontends, or database clients need this capability.
 
-### 6.1. Raw packet có thể bị lạm dụng thế nào?
+### 6.1. How Raw Packets Can Be Abused
 
-- Tương tác với packets ở mức thấp hơn socket TCP/UDP thông thường.
-- Thu nhận hoặc gửi một số packet types theo scope/interface và kernel rules.
-- Tạo traffic bất thường làm phức tạp phân tích sự cố.
-- Làm rộng bề mặt tiếp xúc của kernel networking stack.
+- Interacting with packets below normal TCP/UDP sockets.
+- Receiving or sending certain packet types within interface/scope and kernel rules.
+- Generating anomalous traffic that complicates incident analysis.
+- Widening exposure of the kernel networking stack.
 
-**Không đồng nhất CAP_NET_RAW với khả năng sniff mọi traffic cluster.** Packet visibility phụ thuộc network namespace, interfaces, switch/overlay paths, CNI, privileges khác và LSM/namespace restrictions.
+**Do not equate `CAP_NET_RAW` with sniffing all cluster traffic.** Packet visibility depends on network namespace, interfaces, switch/overlay paths, CNI, other privileges, and LSM/namespace restrictions.
 
-### 6.2. Ping có nhất thiết cần CAP_NET_RAW?
+### 6.2. Does `ping` Always Require `CAP_NET_RAW`?
 
-**Không phải trong mọi cấu hình Linux.** Một số phiên bản **ping** có thể dùng ICMP datagram sockets được kiểm soát bởi **ping_group_range** thay vì raw socket. Vì vậy:
-- Ping chạy được **không chứng minh** tiến trình có NET_RAW.
-- Drop NET_RAW **không bảo đảm** mọi ICMP ping đều thất bại.
-- Việc ping không chạy cũng có thể do ICMP policy, DNS, routing hoặc executable/config.
+**Not in every Linux configuration.** Some `ping` implementations can use ICMP datagram sockets governed by **`ping_group_range`** instead of raw sockets. Consequently:
+- `ping` working **does not prove** the process holds `NET_RAW`.
+- Dropping `NET_RAW` **does not guarantee** every ICMP `ping` will fail.
+- `ping` failing may also be due to ICMP policy, DNS, routing, or executable/config differences.
 
-Để xác minh capability, xem **securityContext và process capability sets**, không dùng ping làm phép thử duy nhất.
+To verify capabilities, inspect **`securityContext` and process capability sets**—do not use `ping` as the sole test.
 
-### 6.3. Debug tools và nguyên tắc tạm thời
+### 6.3. Debug Tools and Ephemeral Principles
 
-Khi cần packet capture trong incident được phê duyệt, nên dùng **node/network diagnostics agent có owner rõ** hoặc container debug được kiểm soát với scope tối thiểu, logs và expiry. Không duy trì NET_RAW toàn thời gian trong image production chỉ vì thỉnh thoảng cần tcpdump.
+When packet capture is needed during an authorized incident, use a **node/network diagnostics agent with a clear owner** or a controlled debug container with minimal scope, logging, and expiry. Never keep `NET_RAW` permanently in production images merely for occasional `tcpdump` needs.
 
-## 7. NET_BIND_SERVICE: trường hợp ngoại lệ hẹp
+## 7. `NET_BIND_SERVICE`: A Narrow Exception Case
 
-Trên Linux truyền thống, bind vào TCP/UDP ports **nhỏ hơn 1024** cần CAP_NET_BIND_SERVICE hoặc điều kiện được kernel cho phép. Trong một số runtime/network namespaces, **net.ipv4.ip_unprivileged_port_start** có thể thay đổi ngưỡng, kể cả đặt là 0; vì vậy không nên khẳng định mọi Pod đều cần capability này để listen 80/443.
+Traditionally on Linux, binding TCP/UDP ports **below 1024** requires `CAP_NET_BIND_SERVICE` or kernel-permitted conditions. In some runtimes/network namespaces, **`net.ipv4.ip_unprivileged_port_start`** changes that threshold, even down to 0; therefore, do not claim every Pod needs this capability to listen on 80/443.
 
-### 7.1. Phương án ưu tiên
+### 7.1. Preferred Approach
 
-- Cho ứng dụng nghe **8080 hoặc 8443** trong Pod.
-- Dùng **Kubernetes Service/Ingress/LoadBalancer** đưa cổng 80/443 bên ngoài tới **targetPort** cao hơn.
-- Chạy container với **UID không phải root**, drop ALL và không cần NET_BIND_SERVICE.
-- Nếu thật sự phải bind port thấp ở namespace đó, đánh giá ngoại lệ NET_BIND_SERVICE và cấu hình kernel/runtime, đồng thời không cấp NET_ADMIN.
+- Have the application listen on **8080 or 8443** inside the Pod.
+- Use a **Kubernetes Service/Ingress/LoadBalancer** to map external ports 80/443 to a higher **`targetPort`**.
+- Run containers with a **non-root UID**, drop `ALL`, and omit `NET_BIND_SERVICE`.
+- If a Pod genuinely must bind a low port in its namespace, evaluate a `NET_BIND_SERVICE` exception alongside kernel/runtime config, without granting `NET_ADMIN`.
 
 ~~~mermaid
 flowchart LR
     CLIENT[HTTPS client :443] --> LB[Ingress / LB :443]
     LB --> SERVICE[Kubernetes Service port 443]
-    SERVICE --> APP[Pod ứng dụng targetPort 8443]
-    NOTE[Non-root + drop ALL capabilities] -.Áp cho app.-> APP
+    SERVICE --> APP[Application Pod targetPort 8443]
+    NOTE[Non-root + drop ALL capabilities] -.Applies to app.-> APP
 ~~~
 
-### 7.2. Tại sao cần hiểu ngưỡng kernel?
+### 7.2. Why Understand the Kernel Threshold?
 
-Nếu low port đã được cấu hình **unprivileged** trong network namespace, thêm NET_BIND_SERVICE không tạo giá trị cần thiết nhưng vẫn mở thêm quyền. Nếu ngưỡng khác giữa local Docker và cluster, ứng dụng có thể chỉ fail trong một môi trường. **Kiểm tra runtime configuration và lựa chọn cổng** trước khi mở ngoại lệ.
+If low ports are already configured as **unprivileged** in the network namespace, adding `NET_BIND_SERVICE` brings no needed value while still widening granted privileges. If thresholds differ between local Docker and the cluster, an app may fail in only one environment. **Inspect runtime configuration and port choices** before approving exceptions.
 
-## 8. CAP_BPF, CAP_PERFMON và SYS_ADMIN: liên hệ eBPF/CNI
+## 8. `CAP_BPF`, `CAP_PERFMON`, and `SYS_ADMIN`: Relation to eBPF/CNI
 
-Nhiều CNI và observability agents hiện đại sử dụng **eBPF** để xử lý packets, network flows hoặc tracing. Một số thao tác BPF yêu cầu capability đặc biệt; kể từ các kernel hiện đại có **CAP_BPF** và **CAP_PERFMON**, trong khi những kernel/tính năng khác còn dựa vào **CAP_SYS_ADMIN** hoặc **CAP_NET_ADMIN**.
+Many modern CNIs and observability agents use **eBPF** to process packets, network flows, or traces. Certain BPF operations require special capabilities; modern kernels include **`CAP_BPF`** and **`CAP_PERFMON`**, while older kernels or specific features may rely on **`CAP_SYS_ADMIN`** or **`CAP_NET_ADMIN`**.
 
-### 8.1. Phân biệt hai loại workload
+### 8.1. Distinguishing Two Workload Classes
 
-- **Business Pod:** phục vụ API, xử lý đơn hàng, chạy batch; thường **không cần BPF/NET_ADMIN/SYS_ADMIN**.
-- **Trusted node networking agent:** CNI, eBPF observability hoặc security sensor; có thể cần quyền mạnh để attach programs, quản lý maps, interfaces hoặc truy cập host networking.
+- **Business Pods:** serving APIs, processing orders, running batch jobs; typically **need no `BPF`/`NET_ADMIN`/`SYS_ADMIN`**.
+- **Trusted node networking agents:** CNIs, eBPF observability, or security sensors; may require elevated rights to attach programs, manage maps/interfaces, or access host networking.
 
-Cho một node networking agent nhiều quyền không có nghĩa **mọi Pod trên node** phải nhận cùng capabilities.
+Giving elevated rights to a node networking agent does **not** mean **every Pod on the node** should receive the same capabilities.
 
-### 8.2. Rủi ro khi đưa quyền agent vào app
+### 8.2. Risks of Granting Agent Rights to Apps
 
-Nếu Pod app có CAP_BPF/SYS_ADMIN/NET_ADMIN mà không cần:
-- Bề mặt tương tác với kernel/control plane tăng.
-- Khả năng can thiệp telemetry hoặc datapath trong những điều kiện phù hợp tăng.
-- Một lỗi app có thể gây tác động nghiêm trọng hơn trong network namespace/runtime.
-- Khó chứng minh container vẫn tuân thủ mô hình least privilege.
-- Một số audit/Pod Security policies sẽ từ chối workload.
+If an app Pod holds `CAP_BPF`/`SYS_ADMIN`/`NET_ADMIN` unnecessarily:
+- The interaction surface with the kernel/control plane grows.
+- Potential interference with telemetry or datapaths increases under matching conditions.
+- An app compromise can cause more severe impact within the network namespace/runtime.
+- Demonstrating least-privilege compliance becomes harder.
+- Audit or Pod Security policies will reject the workload.
 
-**Không giả định CAP_BPF một mình đủ thay thế mọi CNI authorization.** Thao tác BPF phụ thuộc loại program/attach point, kernel, namespaces, seccomp, LSM và host permissions.
+**Do not assume `CAP_BPF` alone bypasses or replaces all CNI authorization.** BPF operations depend on program/attach types, kernel, namespaces, seccomp, LSMs, and host permissions.
 
-### 8.3. Lựa chọn kiến trúc
+### 8.3. Architectural Choice
 
-Đặt agent đặc quyền ở **node-level managed DaemonSet/host process** theo quy trình chuyên biệt, RBAC thấp nhất có thể, signer/provenance của image, node pool isolation nếu cần, không mở quyền cho toàn namespace ứng dụng. Hạn chế quyền sửa DaemonSet và các volume/hostPath nhạy cảm.
+Place privileged agents in **node-level managed DaemonSets/host processes** under dedicated governance, minimal RBAC, signed/verified image provenance, and node pool isolation where needed—never widen permissions across entire application namespaces. Restrict permissions to modify those DaemonSets and sensitive volumes/`hostPath`s.
 
-## 9. Pod network namespace: phạm vi một quyền
+## 9. Pod Network Namespace: Scope of One Privilege
 
-Kubernetes Pod gồm một hoặc nhiều containers thường chia sẻ:
-- **Pod IP** và các network interfaces trong Pod network namespace.
-- **Loopback**: container A gọi localhost port do container B bind nếu tương ứng.
-- **TCP/UDP port space**: không thể bind cùng IP/port xung đột giữa các container.
-- **Routing/iptables rules** trong namespace, theo những capability và chính sách cho phép.
-- Một số network sysctls được namespaced theo kernel/policy.
+A Kubernetes Pod containing one or more containers typically shares:
+- **Pod IP** and network interfaces in the Pod network namespace.
+- **Loopback**: container A can call a `localhost` port bound by container B when applicable.
+- **TCP/UDP port space**: containers cannot bind conflicting IPs/ports simultaneously.
+- **Routing/iptables rules** inside the namespace, per permitted capabilities and policies.
+- Certain namespaced network sysctls per kernel/policy.
 
 ~~~mermaid
 flowchart TB
@@ -244,47 +244,47 @@ flowchart TB
     HOST --> NET[Cloud VPC / Services]
 ~~~
 
-### 9.1. Vấn đề bảo mật khi share network namespace
+### 9.1. Security Issues When Sharing a Network Namespace
 
-Một container bị chiếm có thể:
-- Kết nối tới service chạy trên **localhost** trong cùng Pod nếu service không tự xác thực.
-- Dùng cùng Pod IP để phát request; flow logs Pod-level khó phân biệt container nguồn.
-- Làm thay đổi network settings chung nếu được cấp NET_ADMIN.
-- Tạo network traffic tiêu thụ chung quota/connection budgets.
+A compromised container can:
+- Connect to services listening on **`localhost`** inside the same Pod if those services lack authentication.
+- Originate requests from the same Pod IP; Pod-level flow logs struggle to distinguish which container sent traffic.
+- Modify shared network settings if granted `NET_ADMIN`.
+- Exhaust shared connection quotas/budgets.
 
-Vì vậy **Pod là một ranh giới tin cậy quan trọng**, không nên đặt hai workloads có mức tin cậy đối lập trong cùng một Pod chỉ để tiết kiệm tài nguyên.
+Therefore, **a Pod is a critical trust boundary**; never place workloads of conflicting trust levels in the same Pod merely to save resources.
 
-### 9.2. Network namespaces không tách toàn bộ kernel
+### 9.2. Network Namespaces Do Not Isolate the Whole Kernel
 
-Các containers vẫn dùng kernel của node (trừ sandbox/VM runtime có cơ chế riêng). User namespace, seccomp/LSM, cgroups và runtime restrictions vẫn cần thiết. **Không đánh đồng “có network namespace riêng” với “có kernel riêng”.**
+Containers still share the node's kernel (unless using VM/sandbox runtimes with separate mechanisms). User namespaces, seccomp/LSMs, cgroups, and runtime restrictions remain necessary. **Never equate "having its own network namespace" with "having its own kernel".**
 
-## 10. hostNetwork, hostPort và những đường mạng đặc biệt
+## 10. `hostNetwork`, `hostPort`, and Special Network Paths
 
-### 10.1. hostNetwork
+### 10.1. `hostNetwork`
 
-**spec.hostNetwork: true** cho Pod dùng network namespace của node. Nó có thể là nhu cầu hợp lệ của một số node network agents, nhưng với app thông thường:
-- IP/port space của node trở thành yếu tố trực tiếp.
-- Một ứng dụng có thể bind hoặc nghe trên host interfaces theo permission và address.
-- Pod có thể thấy các đường network/node-local không giống Pod thông thường.
-- Core NetworkPolicy enforcement cho hostNetwork có **khác biệt theo CNI**; không giả định đầy đủ.
-- Nếu cộng privileged/NET_ADMIN, rủi ro thay đổi host networking tăng đáng kể.
+**`spec.hostNetwork: true`** lets a Pod use the node's network namespace. While valid for certain node network agents, for normal apps:
+- Node IPs/port spaces are exposed directly.
+- Applications can bind or listen on host interfaces per permissions and addresses.
+- Pods see node-local network paths unlike regular Pods.
+- Core NetworkPolicy enforcement for `hostNetwork` **varies by CNI**; do not assume full coverage.
+- Combined with `privileged`/`NET_ADMIN`, risk of altering host networking rises sharply.
 
-### 10.2. hostPort
+### 10.2. `hostPort`
 
-**hostPort** ánh xạ port trên node tới Pod theo cơ chế runtime/CNI. Nó không đồng nghĩa hostNetwork, nhưng tạo **host-level reachability** có thể bỏ qua đường Ingress dự tính nếu node firewall/SG cho phép. Cần kiểm soát ports, address families, admission và alternate routes.
+**`hostPort`** maps a node port to the Pod via runtime/CNI mechanics. It is not identical to `hostNetwork`, yet creates **host-level reachability** that can bypass intended Ingress paths if node firewalls/SGs allow it. Control allowed ports, address families, admission, and alternate routes.
 
-### 10.3. hostPID/hostIPC/hostPath và mức quyền
+### 10.3. `hostPID`/`hostIPC`/`hostPath` and Privilege Levels
 
-- **hostPID/hostIPC** chia sẻ thêm namespace của host, tăng nguy cơ quan sát/chạm dữ liệu node tùy quyền.
-- **hostPath** có thể cấp quyền truy cập các thư mục nhạy cảm như network runtime sockets hoặc host filesystem.
-- **Privileged** có thể bỏ qua nhiều hạn chế runtime và mở rộng quyền với devices/kernel.
-- **CAP_SYS_ADMIN** là capability rộng, không phải công tắc “chỉ sửa route”.
+- **`hostPID`/`hostIPC`** share additional host namespaces, raising risk of observing/touching node processes/IPC depending on privileges.
+- **`hostPath`** can expose sensitive directories such as container/network runtime sockets or host filesystems.
+- **`Privileged`** bypasses many runtime restrictions and expands device/kernel access.
+- **`CAP_SYS_ADMIN`** is a sweeping capability, not a "modify routes only" toggle.
 
-Đối với Pod thông thường, nên **không dùng** các trường này nếu không có nhu cầu được xác minh. Đối với CNI/agent nền tảng cần quyền cao, dùng **namespace/system service account riêng, image được tin và policy exception có audit**.
+Regular Pods should **omit** these fields absent a verified requirement. Platform CNIs/agents needing elevated privileges should use **dedicated namespaces/system service accounts, trusted images, and audited policy exceptions**.
 
-## 11. SecurityContext mẫu cho ứng dụng không cần network capability
+## 11. Sample `securityContext` for Apps Needing No Network Capabilities
 
-Một baseline tham khảo cho workload ứng dụng:
+Reference baseline for an application workload:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -333,30 +333,30 @@ spec:
               memory: "512Mi"
 ~~~
 
-Đây là **mẫu học tập**. Cần kiểm tra image có hỗ trợ non-root, write paths, filesystem ownership, health probes, read-only rootfs và entrypoint. Nếu ứng dụng cần ghi file tạm, cấp volume/tmp phù hợp theo policy; không loại bỏ toàn bộ securityContext chỉ để làm chương trình chạy.
+This is an **educational template**. Test image compatibility with non-root execution, writable paths, filesystem ownership, health probes, read-only rootfs, and entrypoint. If temporary writes are required, mount an appropriate `/tmp` volume per policy rather than stripping the entire `securityContext` just to make the app run.
 
-### 11.1. Vì sao mỗi trường có ý nghĩa?
+### 11.1. Why Does Each Field Matter?
 
-| Trường | Ý định | Giới hạn |
+| Field | Intent | Limitation |
 |---|---|---|
-| runAsNonRoot: true | Từ chối chạy dưới UID 0 theo kubelet/runtime checks | Không tự bỏ Linux capabilities đã cấp |
-| runAsUser/runAsGroup | Chọn UID/GID cụ thể | Phụ thuộc image và file permissions |
-| allowPrivilegeEscalation: false | Ngăn process tăng đặc quyền qua exec theo no_new_privs khi áp dụng | Không thu hồi những quyền đã có; có ngoại lệ/semantics với privileged hoặc CAP_SYS_ADMIN |
-| capabilities.drop: [ALL] | Loại capability sets mặc định theo runtime | Không tự chặn network TCP/UDP bình thường |
-| privileged: false | Không yêu cầu chế độ privileged | Chưa đủ để bảo đảm không có capabilities nguy hiểm được add |
-| seccompProfile: RuntimeDefault | Áp seccomp mặc định của runtime hỗ trợ | Profile cụ thể khác nhau theo runtime |
-| readOnlyRootFilesystem: true | Giảm khả năng ghi lên root filesystem | Không phải điều kiện cốt lõi của mọi Pod Security Standards và không chặn egress |
-| hostNetwork/hostPID/hostIPC: false | Tránh chia sẻ host namespaces tương ứng | Không thay kernel/runtime isolation |
+| `runAsNonRoot: true` | Rejects running as UID 0 via kubelet/runtime checks | Does not itself drop granted Linux capabilities |
+| `runAsUser`/`runAsGroup` | Selects explicit UID/GID | Depends on image and file permissions |
+| `allowPrivilegeEscalation: false` | Prevents privilege escalation via `exec` using `no_new_privs` where applied | Does not revoke already-held rights; has semantics/exceptions with `privileged` or `CAP_SYS_ADMIN` |
+| `capabilities.drop: [ALL]` | Drops runtime default capability sets | Does not block ordinary TCP/UDP networking |
+| `privileged: false` | Disables privileged mode | Insufficient alone to guarantee no risky capabilities were added |
+| `seccompProfile: RuntimeDefault` | Applies runtime's default seccomp profile where supported | Exact syscall profile varies across runtimes |
+| `readOnlyRootFilesystem: true` | Reduces ability to write to root filesystem | Not core to all Pod Security Standards and does not block egress |
+| `hostNetwork`/`hostPID`/`hostIPC: false` | Avoids sharing respective host namespaces | Does not replace kernel/runtime isolation |
 
-**Không có một trường đơn lẻ chứng minh Pod an toàn**. Pod cần được kiểm tra cả **init containers, ephemeral containers, sidecars, volume mounts, admission policy, CNI và workload identity**.
+**No single field proves a Pod is safe.** Pods must be evaluated across **init containers, ephemeral containers, sidecars, volume mounts, admission policies, CNI, and workload identity**.
 
-### 11.2. Container port 8080, Service port 80
+### 11.2. Container Port 8080, Service Port 80
 
-Có thể dùng Service port 80 hoặc Ingress 443 trỏ tới containerPort 8080/8443. Do đó Pod không nhất thiết cần NET_BIND_SERVICE ngay cả khi API được người dùng truy cập qua 80/443 ở phía ngoài.
+Service port 80 or Ingress 443 can target `containerPort` 8080/8443. Thus a Pod does not inherently need `NET_BIND_SERVICE` even when users hit ports 80/443 externally.
 
-## 12. Ngoại lệ tối thiểu khi thực sự phải bind port thấp
+## 12. Minimal Exception When Binding a Low Port Is Truly Required
 
-Nếu một image cần bind cổng thấp trong network namespace của nó, sau khi xác minh kernel threshold và không thể chuyển sang port cao, có thể xét:
+If an image must bind a low port in its network namespace—after verifying kernel thresholds and confirming migration to a high port is impossible—consider:
 
 ~~~yaml
 securityContext:
@@ -372,70 +372,70 @@ securityContext:
       - NET_BIND_SERVICE
 ~~~
 
-**Đây là đoạn minh họa container.securityContext**, cần đặt ở đúng vị trí trong manifest thật. Không thể đặt field capabilities trực tiếp dưới Pod-level spec.securityContext rồi mặc định runtime hiểu đúng; Kubernetes đặt **capabilities** ở **container-level securityContext**.
+**This snippet illustrates `container.securityContext`** and must be placed at the proper level in a real manifest. Do not put `capabilities` directly under Pod-level `spec.securityContext` assuming the runtime applies it; Kubernetes defines **`capabilities`** on **container-level `securityContext`**.
 
-Phải chứng minh:
-- App thực sự bind cổng thuộc privileged range ở môi trường này.
-- NET_BIND_SERVICE là quyền duy nhất cần cộng.
-- NET_ADMIN, NET_RAW và SYS_ADMIN không cần thiết.
-- Không có cách chuyển Service/Ingress sang targetPort cao hơn.
-- Cơ chế Pod Security Admission và security tests cho phép ngoại lệ.
-- Không dùng hostNetwork chỉ để bind low port.
+You must demonstrate:
+- The app actually binds a port in the privileged range in this environment.
+- `NET_BIND_SERVICE` is the only capability needing addition.
+- `NET_ADMIN`, `NET_RAW`, and `SYS_ADMIN` are not needed.
+- Service/Ingress cannot remap to a higher `targetPort`.
+- Pod Security Admission and security tests accept the exception.
+- `hostNetwork` is not enabled merely to bind a low port.
 
-Nếu có thể dùng cổng không đặc quyền, **drop ALL mà không add gì** vẫn là phương án dễ quản lý nhất.
+Whenever unprivileged ports are feasible, **`drop ALL` with no additions** remains the cleanest baseline.
 
-## 13. Pod Security Standards: Privileged, Baseline và Restricted
+## 13. Pod Security Standards: Privileged, Baseline, and Restricted
 
-Kubernetes **Pod Security Standards (PSS)** mô tả các profile an ninh cho Pod. Chúng giúp chuẩn hóa các hạn chế đối với privileged containers, host namespaces, capabilities, seccomp và một số securityContext fields.
+Kubernetes **Pod Security Standards (PSS)** define Pod security profiles standardizing limits on privileged containers, host namespaces, capabilities, seccomp, and key `securityContext` fields.
 
-| Profile | Mục đích | Ý nghĩa đối với network capabilities |
+| Profile | Purpose | Meaning for Network Capabilities |
 |---|---|---|
-| **Privileged** | Gần như không hạn chế theo PSS | Không phù hợp làm baseline workload đa tenant |
-| **Baseline** | Ngăn những cấu hình escalation đã biết là nguy hiểm | Có danh sách giới hạn những capabilities được **add**; NET_ADMIN/NET_RAW không thuộc danh sách thêm được chấp thuận |
-| **Restricted** | Bổ sung hardening và least privilege | Container phải **drop ALL**, chỉ được add **NET_BIND_SERVICE** theo chính sách; yêu cầu non-root và seccomp phù hợp |
+| **Privileged** | Essentially unrestricted under PSS | Unsuitable as a multi-tenant workload baseline |
+| **Baseline** | Blocks known dangerous escalation configs | Restricts which capabilities can be **added**; `NET_ADMIN`/`NET_RAW` are outside the permitted add list |
+| **Restricted** | Adds hardening and least privilege | Containers must **`drop ALL`**, adding only **`NET_BIND_SERVICE`** per policy; requires non-root and compliant seccomp |
 
-### 13.1. Điều kiện Restricted quan trọng
+### 13.1. Key Restricted Requirements
 
-Với PSS **Restricted**, những kiểm soát thường bao gồm:
-- Không chạy privileged.
-- Không cho hostNetwork/hostPID/hostIPC.
-- Không sử dụng hostPath theo profile.
-- Container/Init/Ephemeral securityContext đáp ứng các yêu cầu theo policy.
-- **capabilities.drop: [ALL]** bắt buộc trên những loại container thuộc phạm vi.
-- Trong các capabilities có thể add, chỉ **NET_BIND_SERVICE** được chấp nhận theo Restricted.
-- **allowPrivilegeEscalation: false** trong phạm vi được yêu cầu, với một số ngoại lệ và xử lý liên quan hệ điều hành/nền tảng.
-- Cấu hình non-root phù hợp.
-- Seccomp **RuntimeDefault** hoặc **Localhost** được phép theo chuẩn; không dùng Unconfined trong profile yêu cầu.
-- Các điều kiện về volumes, sysctls và hostPort theo phiên bản chính sách.
+For PSS **Restricted**, controls typically include:
+- Non-privileged execution (`privileged` disallowed).
+- Disallowing `hostNetwork`/`hostPID`/`hostIPC`.
+- Disallowing `hostPath` per profile rules.
+- Container/Init/Ephemeral `securityContext` meeting policy requirements.
+- **`capabilities.drop: [ALL]`** mandatory across in-scope container types.
+- Among addable capabilities, only **`NET_BIND_SERVICE`** is allowed under Restricted.
+- **`allowPrivilegeEscalation: false`** where required, subject to OS/platform semantics and exceptions.
+- Compliant non-root configuration.
+- Seccomp **`RuntimeDefault`** or **`Localhost`** per standard; `Unconfined` prohibited under required profile.
+- Conditions on volumes, sysctls, and `hostPort` per policy version.
 
-**Các điều kiện PSS có thể thay đổi theo phiên bản Kubernetes và hệ điều hành Pod**. Phải kiểm tra đúng profile/version được enforce trong cluster. Trên một số nền tảng Windows, một số Linux-only securityContext fields không áp dụng theo cùng cách. Bài học tập trung Linux Pods.
+**PSS details can evolve across Kubernetes versions and Pod OS types.** Verify the exact profile/version enforced in your cluster. On Windows platforms, some Linux-only `securityContext` fields apply differently; this lesson focuses on Linux Pods.
 
-### 13.2. Baseline có cho NET_BIND_SERVICE không?
+### 13.2. Does Baseline Allow `NET_BIND_SERVICE`?
 
-PSS **Baseline** hạn chế danh sách capabilities được phép **thêm vào**; NET_BIND_SERVICE nằm trong danh sách đó. Nhưng Baseline **không nhất thiết bắt buộc drop ALL** như Restricted. Vì thế một Pod đạt Baseline chưa chắc đã có mức least privilege cao nhất về capabilities.
+PSS **Baseline** restricts which capabilities may be **added**; `NET_BIND_SERVICE` is on that permitted list. However, Baseline **does not mandate `drop ALL`** like Restricted does. Thus a Baseline-compliant Pod may not achieve Restricted-level capability least privilege.
 
-### 13.3. “Restricted PASS” không chứng minh hoàn toàn an toàn
+### 13.3. "Restricted PASS" Does Not Prove Complete Security
 
-PSS không tự xác minh:
-- CNI đang thực thi NetworkPolicy.
-- API có authentication/authorization đúng.
-- File image có vulnerability hay không.
-- Service account có cloud IAM scope quá rộng.
-- Egress đi qua proxy và firewall đúng không.
-- Business Pod có quyền truy cập dữ liệu theo tenant hay không.
-- Mọi runtime admission exemptions và workload đã tồn tại.
+PSS does not itself verify:
+- That the CNI is enforcing NetworkPolicy.
+- That the API enforces proper authentication/authorization.
+- Whether the image contains vulnerabilities.
+- Whether the service account holds overly broad cloud IAM scopes.
+- Whether egress traverses proper proxies and firewalls.
+- Whether business Pods enforce tenant-level data access control.
+- Existing runtime admission exemptions or pre-existing workloads.
 
-**PSS là kiểm soát đầu vào cấu hình Pod, không phải thay thế toàn bộ security architecture.**
+**PSS is an admission input control on Pod specs, not a substitute for overall security architecture.**
 
-## 14. Pod Security Admission: enforce, audit và warn
+## 14. Pod Security Admission: `enforce`, `audit`, and `warn`
 
-**Pod Security Admission (PSA)** là cơ chế admission gắn với các nhãn namespace để áp Pod Security Standards theo mode. Nó có ba nhóm hành vi:
+**Pod Security Admission (PSA)** binds namespace labels to enforce Pod Security Standards by mode. It has three modes:
 
-- **enforce:** từ chối tạo/cập nhật Pod vi phạm policy trong phạm vi admission.
-- **audit:** ghi nhận vi phạm trong audit annotations/events theo khả năng/thiết lập.
-- **warn:** phát cảnh báo cho người thao tác khi request vi phạm.
+- **`enforce`:** rejects Pod creation/updates violating the policy within admission scope.
+- **`audit`:** records violations in audit annotations/events per configuration.
+- **`warn`:** issues user-facing warnings when requests violate the policy.
 
-Ví dụ nhãn namespace ở mức ý tưởng:
+Conceptual namespace label example:
 
 ~~~yaml
 apiVersion: v1
@@ -448,36 +448,36 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ~~~
 
-**Không apply trực tiếp cho production khi chưa kiểm kê workload**, vì enforcement có thể chặn rollout của init containers, sidecars hoặc agents chưa tuân thủ. Với môi trường thực, nên **pin policy version được phê duyệt** bằng các nhãn **enforce-version/audit-version/warn-version** và xem lại khi nâng cluster; nếu bỏ version, mặc định có thể theo cách diễn giải “latest” của hệ thống.
+**Never apply directly to production before inventorying workloads**, as enforcement may block rollouts of non-compliant init containers, sidecars, or agents. In live environments, **pin approved policy versions** using **`enforce-version`/`audit-version`/`warn-version`** labels and review during cluster upgrades; omitting version defaults to the system's "latest" interpretation.
 
-### 14.1. Lộ trình triển khai PSA
+### 14.1. PSA Rollout Path
 
-1. Lập inventory Pods, init containers, ephemeral containers, DaemonSets.
-2. Thử **warn/audit** trước khi bật enforce ở môi trường production.
-3. Phân loại failures theo capability, privileged, host namespace, seccomp, user, volumes.
-4. Sửa image hoặc workload spec, loại quyền không cần.
-5. Chọn namespace pilot và chạy negative/positive tests.
-6. Bật enforce theo rollout được quản trị; ghi quyền ngoại lệ rõ ràng.
-7. Kiểm tra config drift và cluster version changes.
-8. Theo dõi từ chối deployments, workload health và incident logs.
+1. Inventory Pods, init containers, ephemeral containers, and DaemonSets.
+2. Pilot **`warn`/`audit`** before turning on `enforce` in production.
+3. Categorize failures by capability, privileged flag, host namespaces, seccomp, user, and volumes.
+4. Remediate images or workload specs, stripping unneeded rights.
+5. Select a pilot namespace and execute positive/negative tests.
+6. Enable `enforce` under controlled rollout; document explicit exceptions.
+7. Watch for config drift and cluster version upgrades.
+8. Monitor rejected deployments, workload health, and incident logs.
 
-### 14.2. Exemptions phải được quản trị
+### 14.2. Exemptions Must Be Governed
 
-PSA có thể cấu hình **exemptions** theo identities, namespaces hoặc runtimeClasses ở control plane tùy triển khai. Một namespace thuộc hệ thống có thể chứa CNI agents được phép dùng host networking hoặc capabilities mạnh. Nếu exemption quá rộng, người có quyền tạo Pod trong phạm vi đó có thể không gặp kiểm soát mong muốn.
+PSA supports control-plane **exemptions** by user identities, namespaces, or `runtimeClasses` depending on deployment. System namespaces may host CNI agents legitimately needing host networking or strong capabilities. If exemptions are overly broad, anyone permitted to create Pods in those scopes bypasses intended checks.
 
-**Không coi tên namespace "kube-system" tự tạo exemption an toàn.** Phải kiểm tra cấu hình admission thực và Kubernetes RBAC để biết ai được deploy/sửa những workloads được exempt.
+**Never treat the namespace name `"kube-system"` as automatically safe to exempt broadly.** Inspect actual admission config and Kubernetes RBAC to verify who can deploy/modify exempted workloads.
 
-### 14.3. PSA và workload đã tồn tại
+### 14.3. PSA and Pre-Existing Workloads
 
-Admission thường đánh giá **request tạo/cập nhật** thuộc phạm vi. Đổi nhãn namespace sang Restricted **không có nghĩa mọi Pod đang chạy bị evict tức thì** và không đảm bảo cluster tự sửa spec. Phải inventory Pods hiện hữu, lên kế hoạch rolling replacement và xác minh policy được áp cho Pod mới.
+Admission generally evaluates in-scope **create/update requests**. Adding Restricted labels to a namespace **does not immediately evict running Pods** nor retroactively rewrite their specs. Inventory existing Pods, plan rolling replacements, and verify policies apply to newly scheduled Pods.
 
-## 15. Vì sao NetworkPolicy không thay việc drop capabilities?
+## 15. Why NetworkPolicy Does Not Replace Dropping Capabilities
 
-Core **Kubernetes NetworkPolicy** thường chọn Pods và cho phép lưu lượng ingress/egress theo Pod/namespace/CIDR/port khi CNI hỗ trợ. Nó điều khiển **luồng packet**, không tước **CAP_NET_ADMIN/NET_RAW** của process.
+Core **Kubernetes NetworkPolicy** selects Pods and allows ingress/egress traffic by Pod/namespace/CIDR/port when supported by CNI. It governs **packet flows**, not revoking **`CAP_NET_ADMIN`/`NET_RAW`** from processes.
 
 ~~~mermaid
 flowchart TB
-    subgraph POD[Pod Orders API]
+    subgraph POD[Orders API Pod]
       APP[Process: drop ALL]
       NETNS[Pod netns: interface/route/sockets]
       APP --> NETNS
@@ -485,77 +485,77 @@ flowchart TB
     NETNS --> CNI[CNI enforcement: NetworkPolicy]
     CNI --> FW[Cloud security group / firewall]
     FW --> DB[(Approved DB)]
-    PSA[Pod Security Admission] -.Kiểm tra spec.-> POD
-    LSM[Seccomp + AppArmor/SELinux] -.Giới hạn process.-> APP
-    APPID[Workload identity / mTLS] -.Xác thực app.-> DB
+    PSA[Pod Security Admission] -.Validates spec.-> POD
+    LSM[Seccomp + AppArmor/SELinux] -.Restricts process.-> APP
+    APPID[Workload identity / mTLS] -.Authenticates app.-> DB
 ~~~
 
-### 15.1. Bốn trường hợp cần phân biệt
+### 15.1. Four Cases to Distinguish
 
-| Capabilities trong Pod | NetworkPolicy | Điều có thể xảy ra |
+| Capabilities in Pod | NetworkPolicy | What Can Happen |
 |---|---|---|
-| Drop ALL | Không có isolation | Process thiếu đặc quyền nhưng vẫn có thể mở kết nối thông thường tới nhiều địa chỉ |
-| Có NET_ADMIN | Default-deny egress | Process có thể sửa một số network settings thuộc scope, nhưng traffic ngoài policy vẫn có thể bị CNI chặn |
-| Drop ALL | Egress allowlist | Quyền kernel thấp, luồng chỉ tới đích được cấp khi CNI thực thi |
-| Privileged/hostNetwork | Policy kiểu Pod thường | Rủi ro ngoài mô hình/khả năng enforcement cần kiểm chứng riêng |
+| `drop ALL` | No isolation | Process lacks kernel privileges yet can still open normal connections widely |
+| Holds `NET_ADMIN` | Default-deny egress | Process can alter scoped network settings, though out-of-policy traffic may still be dropped by CNI |
+| `drop ALL` | Egress allowlist | Minimal kernel privilege, flows reach only approved targets when CNI enforces |
+| `privileged`/`hostNetwork` | Standard Pod policy | Risks outside normal enforcement model/coverage requiring separate verification |
 
-**Không được tuyên bố CAP_NET_ADMIN tự động bypass tất cả NetworkPolicy.** Nhưng cũng không nên cho NET_ADMIN với giả định CNI sẽ xử lý mọi rủi ro do route/interface/packet manipulation.
+**Never claim `CAP_NET_ADMIN` automatically bypasses every NetworkPolicy.** Equally, never grant `NET_ADMIN` assuming CNI will neutralize all risks from route/interface/packet manipulation.
 
-### 15.2. Giới hạn của Pod-level traffic attribution
+### 15.2. Limits of Pod-Level Traffic Attribution
 
-Nhiều container trong một Pod có cùng **Pod IP**; NetworkPolicy thường chọn cả Pod và traffic logs có thể gắn Pod UID hơn là container ID. Nếu sidecar và application có quyền/dữ liệu khác nhau, egress policy theo Pod chưa chắc phân biệt được chúng.
+Multiple containers in a Pod share one **Pod IP**; NetworkPolicy selects whole Pods, and flow logs often attribute traffic by Pod UID rather than container ID. If a sidecar and application have distinct permissions/data, Pod-level egress policies may not separate them cleanly.
 
-Giải pháp gồm:
-- Tách workloads có mức tin cậy khác nhau vào các Pods riêng.
-- Dùng service identity/app authorization cho từng logical service.
-- Giới hạn capabilities riêng từng container và tránh shared host mounts.
-- Với telemetry nâng cao, dùng công cụ được quản trị có khả năng attribution phù hợp, không tự giả định Core NetworkPolicy có container-level rules.
+Mitigations include:
+- Separating workloads of different trust levels into distinct Pods.
+- Enforcing service identity/app authorization per logical service.
+- Scoping capabilities per container and avoiding shared host mounts.
+- Using managed telemetry tools capable of fine-grained attribution rather than assuming Core NetworkPolicy has container-level rules.
 
-## 16. Init containers, sidecars và ephemeral debug containers
+## 16. Init Containers, Sidecars, and Ephemeral Debug Containers
 
-Các loại container không phục vụ business requests trực tiếp vẫn ảnh hưởng đến Pod security.
+Containers that do not serve business requests directly still impact Pod security.
 
-### 16.1. Init container
+### 16.1. Init Containers
 
-Một init container chạy trước app containers có thể:
-- Chỉnh file permissions.
-- Chuẩn bị configuration.
-- Thiết lập redirect networking theo một số mesh deployment.
-- Kiểm tra dependency hoặc startup prerequisites.
+An init container running before application containers can:
+- Adjust file permissions.
+- Prepare configuration.
+- Configure network redirects in certain mesh deployments.
+- Check dependencies or startup prerequisites.
 
-Nếu init container có **NET_ADMIN/privileged**, nó có thể tạo network settings còn ảnh hưởng khi app chạy sau đó, do network namespace được chia sẻ. Do đó **"app container drop ALL" chưa đủ nếu init container vẫn có đặc quyền và có thể thay đổi network path**.
+If an init container holds **`NET_ADMIN`/`privileged`**, it can establish network settings persisting once the application starts, due to the shared network namespace. Therefore, **"app container drops `ALL`" is insufficient if an init container stays privileged and can alter network paths**.
 
-### 16.2. Sidecar container
+### 16.2. Sidecar Containers
 
-Sidecar có thể là proxy TLS/mTLS, logging agent hoặc local cache. Các câu hỏi:
-- Nó có **CAP_NET_ADMIN** để sửa redirect rules không?
-- Có thể dùng **CNI-managed redirect** để tránh capability trong Pod không?
-- Nó có listen trên localhost port mà app hoặc bên khác có thể gọi không?
-- Có quyền mount secret/truststore của app không?
-- Log có chứa raw Authorization headers/token không?
-- Có được truy cập Kubernetes API hay metadata không?
+A sidecar may act as a TLS/mTLS proxy, logging agent, or local cache. Questions to ask:
+- Does it hold **`CAP_NET_ADMIN`** to adjust redirect rules?
+- Can **CNI-managed redirection** eliminate that capability inside the Pod?
+- Does it listen on a `localhost` port reachable by the app or others?
+- Does it mount the app's secrets or truststores?
+- Do its logs leak raw Authorization headers/tokens?
+- Can it reach the Kubernetes API or metadata services?
 
-Các mô hình **native sidecars** hoặc sidecar chạy theo cơ chế init container có thể có semantics lifecycle khác tùy phiên bản Kubernetes. Cần kiểm tra thực tế thay vì nhìn đơn giản vào tên container.
+**Native sidecars** or init-based sidecar patterns have lifecycle semantics varying by Kubernetes version. Inspect actual runtime specs instead of guessing from container names.
 
-### 16.3. Ephemeral containers cho debugging
+### 16.3. Ephemeral Containers for Debugging
 
-Kubernetes cho phép dùng **ephemeral containers** trong một số trường hợp debugging Pod đã chạy. Chúng vẫn là thành phần nhạy cảm:
-- Quyền tạo/debug qua subresource phải được RBAC quản lý.
-- Security policy/admission có thể ràng buộc securityContext.
-- Ephemeral container thường chia sẻ network namespace của Pod mục tiêu.
-- Nâng cấp debug container thành privileged/NET_ADMIN trên production có thể làm thay đổi rủi ro đáng kể.
-- Hoạt động debug cần audit, ticket, người phê duyệt và retention của artifacts.
+Kubernetes permits **ephemeral containers** when debugging running Pods in supported cases. They remain sensitive:
+- Access to the debug subresource must be governed by RBAC.
+- Admission/security policies can constrain their `securityContext`.
+- Ephemeral containers generally share the target Pod's network namespace.
+- Elevating a debug container to `privileged`/`NET_ADMIN` in production dramatically changes risk.
+- Debugging sessions need auditing, tickets, approvers, and artifact retention rules.
 
-**Không dùng debug exception để tạo đường nâng quyền lâu dài**. Nếu cần network capture, ưu tiên sensor đã phê duyệt và giới hạn thời gian/phạm vi.
+**Never use debug exceptions as a permanent privilege path.** When packet capture is needed, prefer approved sensors with strict time and scope limits.
 
-## 17. Seccomp, AppArmor và SELinux: chặn thao tác dù có route
+## 17. Seccomp, AppArmor, and SELinux: Blocking Operations Even When Routes Exist
 
 ### 17.1. Seccomp
 
-**Seccomp** lọc các syscalls của process. Một profile có thể hạn chế syscalls nguy hiểm hoặc không cần thiết, trong khi capability kiểm tra quyền đối với các syscalls/operations được gọi. Hai lớp bổ trợ:
-- Không có capability cần thiết → kernel từ chối operation đặc quyền theo check tương ứng.
-- Có capability nhưng syscall bị seccomp chặn → operation vẫn có thể bị từ chối.
-- Syscall được phép và có capability → vẫn chịu LSM, namespaces và những kiểm tra kernel khác.
+**Seccomp** filters process syscalls. A profile blocks dangerous or unnecessary syscalls, while capabilities check authorization for permitted operations. Complementary layers:
+- Missing required capability → kernel denies privileged operation per capability check.
+- Holding capability while syscall is blocked by seccomp → operation still fails.
+- Syscall allowed and capability present → still subject to LSMs, namespaces, and other kernel checks.
 
 ~~~yaml
 securityContext:
@@ -563,53 +563,53 @@ securityContext:
     type: RuntimeDefault
 ~~~
 
-**RuntimeDefault** nghĩa profile do container runtime cung cấp, không phải một danh sách syscall giống hệt mọi máy. Nên thử ứng dụng trên runtime thực tế; nếu cần **Localhost profile**, phải phân phối, versioning và kiểm thử trên nodes phù hợp.
+**`RuntimeDefault`** refers to the profile supplied by the container runtime, not an identical syscall list on every host. Test apps on the target runtime; if using a **`Localhost` profile**, distribute, version, and test it on appropriate nodes.
 
 ### 17.2. AppArmor
 
-**AppArmor** có thể dùng profile để hạn chế file/system operations theo môi trường/kernel. Một số phiên bản Kubernetes có trường securityContext AppArmor trực tiếp; cách khai báo và default behavior phụ thuộc version, runtime và node support.
+**AppArmor** uses profiles to restrict file/system operations per OS/kernel. Some Kubernetes versions provide native `securityContext` AppArmor fields; syntax and default behavior depend on version, runtime, and node support.
 
-Không mặc định một Pod dùng AppArmor nếu node không bật/không load profile. Không tự đặt **Unconfined** để sửa lỗi mà không đánh giá.
+Do not assume a Pod runs under AppArmor if nodes have not enabled or loaded the profile. Never fall back to **`Unconfined`** just to silence an error without evaluation.
 
 ### 17.3. SELinux
 
-**SELinux** dùng security labels/policies theo mô hình mandatory access control. Nó hữu ích khi phân tách process/resources ở những distributions/runtime hỗ trợ. Một Pod có SELinux label không tự có egress allowlist; cần phối hợp NetworkPolicy và firewall.
+**SELinux** enforces security labels/policies via mandatory access control. It helps separate processes/resources on supporting distributions/runtimes. A Pod with an SELinux label does not automatically get an egress allowlist; combine it with NetworkPolicy and firewalls.
 
-### 17.4. Read-only filesystem và non-root
+### 17.4. Read-Only Filesystem and Non-Root
 
-- **readOnlyRootFilesystem** giảm cơ hội thay đổi image filesystem lúc chạy, nhưng không nhất thiết chặn ghi vào mounted volumes và không chặn TCP/UDP outbound.
-- **runAsNonRoot** giảm tác hại của root UID, nhưng không tự xóa capabilities đã add.
-- **allowPrivilegeEscalation: false** giảm đường tăng đặc quyền qua exec; không xóa các thao tác đã được phép cho process.
-- **privileged: false** không chứng minh app thiếu NET_ADMIN nếu capability được add riêng.
+- **`readOnlyRootFilesystem`** reduces runtime modification of the container image filesystem, but does not block writes to writable volume mounts or stop outbound TCP/UDP connections.
+- **`runAsNonRoot`** reduces root UID exposure, yet does not strip explicitly added capabilities.
+- **`allowPrivilegeEscalation: false`** limits escalation across `exec`; it does not remove operations already permitted to the process.
+- **`privileged: false`** does not prove an app lacks `NET_ADMIN` if that capability was added explicitly.
 
-Đánh giá **tổ hợp các trường** thay vì coi một “securityContext: {}” mặc định là hardening.
+Evaluate the **combined set of fields** rather than assuming a default `securityContext: {}` constitutes hardening.
 
-## 18. Network-related sysctls: quyền kernel bổ sung cần kiểm soát
+## 18. Network-Related Sysctls: Additional Kernel Controls
 
-**sysctl** là cơ chế cấu hình kernel. Một số sysctls được **namespaced** và Kubernetes hỗ trợ khai báo ở **Pod-level securityContext.sysctls** theo phạm vi cho phép. Các sysctls khác là cấp node/global hoặc có nguy cơ tác động ngoài Pod.
+**`sysctl`** configures kernel parameters. Certain sysctls are **namespaced** and Kubernetes supports declaring them under **Pod-level `securityContext.sysctls`** within allowed scope. Others are node-wide/global or risk impacting workloads outside the Pod.
 
-### 18.1. Ví dụ về tác động
+### 18.1. Examples of Impact
 
-| Nhóm | Mục đích | Rủi ro nếu cấu hình tùy tiện |
+| Parameter/Group | Purpose | Risk If Configured Arbitrarily |
 |---|---|---|
-| net.ipv4.ip_unprivileged_port_start | Ngưỡng port cần CAP_NET_BIND_SERVICE trong namespace tương ứng | Thay giả định low-port privilege |
-| net.ipv4.tcp_* | Các tham số TCP được namespaced/allowlisted tùy version | Ảnh hưởng hiệu năng/kết nối và timeout |
-| net.ipv4.ip_local_port_range | Khoảng local ephemeral ports theo hỗ trợ | Port collisions/exhaustion khi sai |
-| net.ipv4.ip_forward | Hành vi forward packet trong network namespace | Có thể tạo routing/forwarding không dự định nếu được cho phép |
-| net.netfilter.* | Một số netfilter settings | Ảnh hưởng conntrack/NAT/firewall theo scope |
+| `net.ipv4.ip_unprivileged_port_start` | Port threshold requiring `CAP_NET_BIND_SERVICE` in that namespace | Alters low-port privilege assumptions |
+| `net.ipv4.tcp_*` | Namespaced/allowlisted TCP tuning depending on version | Affects performance, connections, and timeouts |
+| `net.ipv4.ip_local_port_range` | Local ephemeral port range where supported | Port collisions/exhaustion if misconfigured |
+| `net.ipv4.ip_forward` | Packet forwarding behavior in network namespace | Can enable unintended routing/forwarding if permitted |
+| `net.netfilter.*` | Certain netfilter settings | Affects conntrack/NAT/firewalls within scope |
 
-**Không có danh sách sysctls "an toàn" bất biến cho mọi version và CNI**. Kubernetes phân biệt nhóm *safe* cho phép theo version và *unsafe* chỉ được bật bằng cấu hình kubelet/policy phù hợp. Một sysctl được namespaced không tự an toàn cho mọi workload.
+**There is no immutable "safe" sysctl list across all versions and CNIs.** Kubernetes separates version-specific *safe* sysctls from *unsafe* ones requiring kubelet/policy enablement. Even a namespaced sysctl is not automatically safe for all workloads.
 
-### 18.2. Tránh mở unsafe sysctls toàn cluster
+### 18.2. Avoid Enabling Unsafe Sysctls Cluster-Wide
 
-Nếu dùng **allowed-unsafe-sysctls** trên kubelet hoặc policy tương đương, quyền có thể tác động nhiều Pods lên node; cần:
-- Giới hạn node pools và workloads có owner.
-- Kiểm tra scheduler, node config và admission.
-- Có reason, reviewer và rollback.
-- Không áp sysctl node-level qua cơ chế Pod không hỗ trợ.
-- Đo tác động tới CNI, service mesh, probes và neighboring workloads.
+If enabling **`allowed-unsafe-sysctls`** on kubelet or equivalent policies, effects can reach neighboring Pods or nodes; ensure you:
+- Restrict to dedicated node pools and owned workloads.
+- Verify scheduler, node config, and admission controls.
+- Document justification, reviewer, and rollback.
+- Never apply node-level sysctls through unsupported Pod mechanisms.
+- Measure impact on CNI, service mesh, probes, and neighboring workloads.
 
-### 18.3. Ví dụ về Pod-level sysctl có điều kiện
+### 18.3. Conditional Pod-Level Sysctl Example
 
 ~~~yaml
 spec:
@@ -619,77 +619,77 @@ spec:
         value: "0"
 ~~~
 
-**Chỉ là minh họa cơ chế**, không phải yêu cầu phải cấu hình. Trước khi dùng, kiểm tra sysctl có được Kubernetes/kernel/CNI/runtime/version cho phép và ảnh hưởng theo network namespace. Có thể **tránh cả sysctl và NET_BIND_SERVICE** bằng cách cho app chạy trên cổng cao.
+**Mechanism illustration only**, not a mandatory config. Before adopting, confirm the sysctl is allowed by your Kubernetes/kernel/CNI/runtime version and check network-namespace scope. Both **sysctls and `NET_BIND_SERVICE` can be avoided altogether** by running apps on unprivileged ports.
 
-## 19. User namespaces, rootless và ranh giới quyền trên host
+## 19. User Namespaces, Rootless Containers, and Host Boundaries
 
-**Linux user namespace** tách ánh xạ UID/GID/capabilities khỏi host theo những quy tắc kernel. Một tiến trình thấy mình là root trong user namespace không tự là host root. Tuy vậy, hiệu quả với Pod phụ thuộc **cách runtime/Kubernetes hỗ trợ, UID mapping, filesystems, CNI và isolation**.
+**Linux user namespaces** decouple UID/GID/capability mappings from the host per kernel rules. A process appearing as root inside a user namespace is not automatically host root. Still, effectiveness for Pods depends on **runtime/Kubernetes support, UID mapping, filesystems, CNI, and isolation details**.
 
-### 19.1. Khi nào user namespace giúp ích?
+### 19.1. When User Namespaces Help
 
-- Giảm một số rủi ro khi process trong container trở thành UID 0.
-- Thu hẹp phạm vi capabilities theo user namespace sở hữu tài nguyên.
-- Là một lớp bổ sung cùng seccomp, LSM và runtime isolation.
+- Mitigate risks when a container process runs as UID 0 internally.
+- Scope capabilities to resources owned by that user namespace.
+- Serve as an extra defense layer alongside seccomp, LSMs, and runtime isolation.
 
-### 19.2. Điều vẫn phải xem xét
+### 19.2. What Still Requires Attention
 
-- Networking và Pod network namespace có thể được thiết lập bởi runtime với ownership/mapping khác nhau.
-- Những operations trên host resources vẫn chịu host permissions.
-- Host mounts/devices/sockets có thể tạo đường vượt ranh giới dự kiến nếu không kiểm soát.
-- NET_ADMIN/NET_RAW có nghĩa khác khi được đánh giá trong namespace riêng và khi chia sẻ hostNetwork.
-- CNI, CSI và runtime support không đồng nhất giữa versions/providers.
+- Networking and Pod network namespaces may be set up by runtimes with different ownership/mappings.
+- Operations touching host resources remain governed by host permissions.
+- Host mounts/devices/sockets can bridge boundaries if left unrestricted.
+- `NET_ADMIN`/`NET_RAW` differ significantly when scoped to a private namespace vs. sharing `hostNetwork`.
+- CNI, CSI, and runtime support varies across versions and providers.
 
-**Rootless container không có nghĩa NetworkPolicy tự được áp**, và user namespace không thay role-based Kubernetes admission hoặc network segmentation.
+**Rootless containers do not mean NetworkPolicy enforces automatically**, and user namespaces do not replace RBAC-backed Kubernetes admission or network segmentation.
 
-## 20. Kubernetes RBAC và admission: ai được cấp quyền mạng?
+## 20. Kubernetes RBAC and Admission: Who Can Grant Network Privileges?
 
-Ngay cả khi một image app chạy an toàn hôm nay, một người có quyền patch Deployment hoặc create Pods có thể sửa securityContext/hostNetwork nếu admission không ngăn. Do đó **Kubernetes API permissions là một phần của network security threat model**.
+Even if an app runs hardened today, anyone allowed to patch a Deployment or create Pods can add `securityContext`/`hostNetwork` unless admission blocks it. Hence **Kubernetes API permissions belong inside the network security threat model**.
 
-### 20.1. Tài nguyên cần bảo vệ
+### 20.1. Resources to Protect
 
-- Create/patch **Pod/Deployment/DaemonSet/Job**.
-- Patch **ephemeralcontainers** subresource trong trường hợp được hỗ trợ.
-- Create/modify **NetworkPolicies** và CNI policy CRDs.
-- Modify **namespace labels** dùng làm security selectors hoặc PSA.
-- Update **ServiceAccounts** và quyền token access.
-- Change **RuntimeClass**, node selectors, taints/tolerations.
-- Access **hostPath**, CSI secrets và host networking related agents.
-- Modify **Ingress/Gateway/Services/NodePort/LoadBalancer** tạo đường tới host ports.
-- Deploy privileged CNI/observability DaemonSets.
+- Creating/patching **Pods/Deployments/DaemonSets/Jobs**.
+- Patching the **`ephemeralcontainers`** subresource where enabled.
+- Creating/modifying **NetworkPolicies** and CNI policy CRDs.
+- Modifying **namespace labels** used for security selectors or PSA.
+- Updating **ServiceAccounts** and token access permissions.
+- Altering **`RuntimeClass`**, node selectors, and taints/tolerations.
+- Accessing **`hostPath`**, CSI secrets, and host-networking agents.
+- Editing **Ingress/Gateway/Services/NodePort/LoadBalancer** exposing host ports.
+- Deploying privileged CNI/observability DaemonSets.
 
-### 20.2. Tách vai trò
+### 20.2. Separation of Duties
 
-| Actor | Quyền hợp lý | Quyền cần hạn chế |
+| Actor | Appropriate Permissions | Permissions to Restrict |
 |---|---|---|
-| Developer ứng dụng | Đề xuất/triển khai Deployment tuân thủ baseline trong namespace của đội | Tự add NET_ADMIN/privileged/hostNetwork |
-| Network platform operator | Quản lý CNI policy, node agents và routing theo scope | Đọc mọi application secret ngoài nhu cầu |
-| Security policy owner | Chỉnh admission/PSA, exception review và audit | Gắn exception không có owner/expiry |
-| SRE | Read logs/debug theo ticket, restart/rollback được duyệt | Permanent cluster-admin cho mọi người |
-| CI/CD service account | Apply chính xác manifests đã kiểm tra | Wildcard RBAC và sửa namespace admission labels |
-| Break-glass admin | Quyền ngắn hạn khi incident, có audit | Bỏ mọi policy mà không có hậu kiểm |
+| Application developer | Propose/deploy baseline-compliant Deployments in team namespaces | Adding `NET_ADMIN`/`privileged`/`hostNetwork` themselves |
+| Network platform operator | Manage CNI policies, node agents, and routing within scope | Reading arbitrary application secrets |
+| Security policy owner | Manage admission/PSA, review exceptions, and audit | Issuing exceptions lacking owner/expiry |
+| SRE | Read logs/debug per ticket, perform approved restarts/rollbacks | Permanent `cluster-admin` for everyone |
+| CI/CD service account | Apply verified manifests strictly within scope | Wildcard RBAC or altering namespace admission labels |
+| Break-glass admin | Time-limited incident privileges with full audit | Disabling all policies without post-incident review |
 
-**Kubernetes RBAC phân quyền theo API verbs/resources**, không trực tiếp kiểm tra “NET_ADMIN có hợp lệ cho service này không”. Quy tắc nội dung Pod spec cần **PSA hoặc policy engine/admission webhook**.
+**Kubernetes RBAC authorizes API verbs/resources**, and does not inspect whether "`NET_ADMIN` is valid for this service". Validating Pod spec contents requires **PSA or a policy engine/admission webhook**.
 
-### 20.3. Quản lý ngoại lệ
+### 20.3. Exception Governance
 
-Một ngoại lệ legitimate như CNI DaemonSet cần:
-1. Owner và chức năng cụ thể.
-2. Capability chính xác và phạm vi namespace/node.
-3. Lý do không thể dùng giải pháp ít quyền hơn.
-4. Image provenance/signing và runtime restrictions.
-5. Admission exemptions hẹp.
-6. Monitoring/audit và thời hạn review.
-7. Negative tests chứng minh business workloads không nhận quyền này.
-8. Quy trình rotate/replace nếu agent hoặc credential bị compromise.
+A legitimate exception such as a CNI DaemonSet requires:
+1. Explicit owner and technical purpose.
+2. Exact capabilities and namespace/node scope.
+3. Justification why lower-privilege alternatives cannot work.
+4. Image provenance/signing and runtime restrictions.
+5. Narrow admission exemptions.
+6. Monitoring/auditing and periodic review expiry.
+7. Negative tests proving business workloads cannot inherit the privilege.
+8. Rotation/replacement runbooks if the agent or its credentials are compromised.
 
-## 21. Policy-as-code: phát hiện NET_ADMIN và privileged trước deploy
+## 21. Policy-as-Code: Detecting `NET_ADMIN` and `privileged` Before Deployment
 
-**Policy-as-code** cho phép pipeline hoặc admission kiểm tra các trường như capabilities.add, privileged, hostNetwork và seccomp. Các công cụ phổ biến có thể dùng CEL admission policies, Gatekeeper hoặc Kyverno tùy phiên bản và tổ chức. Không dùng một bản YAML không tương thích version rồi giả định có enforce.
+**Policy-as-code** lets pipelines or admission inspect fields such as `capabilities.add`, `privileged`, `hostNetwork`, and `seccomp`. Common options include CEL admission policies, Gatekeeper, or Kyverno depending on cluster version and standards. Never apply version-incompatible YAML assuming enforcement works.
 
-### 21.1. Pseudopolicy để review
+### 21.1. Pseudopolicy for Review
 
 ~~~yaml
-# Pseudopolicy logic; KHÔNG phải manifest ValidatingAdmissionPolicy/Kyverno.
+# Pseudopolicy logic; NOT a valid ValidatingAdmissionPolicy/Kyverno manifest.
 applies_to:
   namespaces: ["app-*", "orders-prod", "payments-prod"]
 checks:
@@ -710,144 +710,144 @@ exceptions:
   no_wildcard_exemptions: true
 ~~~
 
-Để biến pseudopolicy thành enforcement thật phải:
-- Chọn engine/schema **đúng Kubernetes version**.
-- Bao phủ **containers, initContainers, ephemeralContainers** và cấu hình Pod-level.
-- Kiểm tra cả field bị omit/null và inheritance/overrides.
-- Thiết kế exemptions cho system DaemonSets có scope tối thiểu.
-- Test cả create/update/debug subresources.
-- Kiểm tra warning/audit và admission failure mode.
-- Đánh giá tác động đến chart operators và managed add-ons.
+Turning pseudopolicy into real enforcement requires:
+- Choosing an engine/schema matching the **exact Kubernetes version**.
+- Covering **`containers`, `initContainers`, `ephemeralContainers`**, and Pod-level settings.
+- Handling omitted/null fields, defaults, and inheritance/overrides.
+- Designing tightly scoped exemptions for system DaemonSets.
+- Testing create, update, and debug subresources.
+- Checking warning/audit modes and admission failure behavior.
+- Evaluating impact on operators/charts and managed add-ons.
 
-### 21.2. Chính sách có thể bị làm yếu thế nào?
+### 21.2. How Policies Get Weakened
 
-- Chỉ kiểm tra containers[] và bỏ qua initContainers[].
-- Chỉ kiểm tra Deployment nhưng bỏ Pods/Jobs/DaemonSets trực tiếp.
-- Chỉ search NET_ADMIN string, bỏ privileged/hostNetwork.
-- Exempt cả namespace mà developer có quyền tạo Pods.
-- Không bảo vệ quyền sửa namespace labels/admission policy.
-- Cho user dùng một API path/RuntimeClass khác không thuộc kiểm soát.
-- Admission webhook mất kết nối và cấu hình fail-open trái policy.
-- Không kiểm tra các workload/Pods còn chạy từ trước khi policy được bật.
+- Checking only `containers[]` while skipping `initContainers[]`.
+- Checking only Deployments while missing raw Pods/Jobs/DaemonSets.
+- Searching only for the string `NET_ADMIN` while missing `privileged`/`hostNetwork`.
+- Exempting entire namespaces where developers can create Pods.
+- Failing to protect permissions to alter namespace labels/admission policies.
+- Letting users select an unmonitored API path/`RuntimeClass`.
+- Admission webhook outage falling back to fail-open against policy.
+- Ignoring pre-existing Pods/workloads already running before policy activation.
 
-**Admission là một điểm kiểm soát có blast radius lớn**. Quyết định fail-open/fail-closed, HA của webhook, metrics và rollback cần được thiết kế giống các thành phần security-critical khác.
+**Admission is a high-blast-radius control point.** Fail-open/fail-closed posture, webhook HA, metrics, and rollback must be engineered like any security-critical component.
 
-## 22. Threat modeling: một Pod bị chiếm có thể làm gì?
+## 22. Threat Modeling: What Can a Compromised Pod Do?
 
-Mô hình đe dọa tốt bắt đầu từ tài sản, mức quyền hiện có, giới hạn namespace, đường mạng và khả năng attacker. Không giả định mọi Pod compromise đều có root/NET_ADMIN/host access.
+A sound threat model starts from assets, current privileges, namespace boundaries, network paths, and attacker capabilities. Never assume every Pod compromise yields root/`NET_ADMIN`/host access.
 
-### 22.1. Tài sản
+### 22.1. Assets
 
-- API/DB/Secrets và workload identities.
-- Pod network namespace, sidecar redirects, TLS/mTLS keys.
+- API/DB/Secrets and workload identities.
+- Pod network namespace, sidecar redirects, and TLS/mTLS keys.
 - Node networking interfaces/routing/CNI datapath.
-- Cluster control plane và Kubernetes API.
+- Cluster control plane and Kubernetes API.
 - Cloud metadata/IAM credentials.
-- DNS resolver, shared services và egress gateway.
-- Flow logs, audit logs và IDS/IPS telemetry.
+- DNS resolvers, shared services, and egress gateways.
+- Flow logs, audit logs, and IDS/IPS telemetry.
 
-### 22.2. Các kịch bản
+### 22.2. Scenarios
 
-| Khả năng ban đầu | Điều đáng lo | Kiểm soát giảm thiểu |
+| Initial Capability | Key Concern | Mitigating Controls |
 |---|---|---|
-| App non-root/drop ALL bị chiếm | Gọi các đích mạng đã allow, khai thác API permissions | NetworkPolicy, mTLS, authZ, least-privilege token |
-| App có NET_RAW | Raw packet operations trong giới hạn namespace | Drop NET_RAW khi không cần, seccomp, CNI |
-| App có NET_ADMIN | Sửa network settings/routes/redirect trong phạm vi được cấp | Remove capability, dedicated helper, admission |
-| Pod dùng hostNetwork | Tương tác nhiều hơn với host networking | Restrict hostNetwork, node firewall, dedicated agents |
-| Privileged Pod với host mounts | Mở rộng bề mặt tương tác host/kernel | Deny privileged, restrict hostPath/RuntimeClass |
-| CI token có thể patch Pod spec | Tạo cấu hình thêm NET_ADMIN/privileged | RBAC + PSA/admission + approval |
-| CNI/network agent bị chiếm | Có khả năng tác động datapath/telemetry diện rộng | Secure supply chain, node scope, audit/HA |
-| Shared sidecar/proxy bị chiếm | Can thiệp localhost/egress identity và traffic | Separate trust boundaries, mTLS, per-container hardening |
+| Compromised non-root/`drop ALL` app | Calls allowed network destinations, abuses API permissions | NetworkPolicy, mTLS, authZ, least-privilege tokens |
+| App holding `NET_RAW` | Raw packet operations within namespace limits | Drop `NET_RAW` when unneeded, seccomp, CNI |
+| App holding `NET_ADMIN` | Alters network settings/routes/redirects within granted scope | Remove capability, dedicated helper, admission |
+| Pod using `hostNetwork` | Broader interaction with host networking | Restrict `hostNetwork`, node firewalls, dedicated agents |
+| Privileged Pod with host mounts | Broad host/kernel interaction surface | Deny `privileged`, restrict `hostPath`/`RuntimeClass` |
+| CI token able to patch Pod specs | Can inject `NET_ADMIN`/`privileged` configs | RBAC + PSA/admission + approval |
+| Compromised CNI/network agent | Potential wide datapath/telemetry manipulation | Supply-chain security, node scope, audit/HA |
+| Compromised shared sidecar/proxy | Tampers with `localhost`/egress identity and traffic | Separate trust boundaries, mTLS, per-container hardening |
 
-### 22.3. Kiểm tra các giả định thay vì phỏng đoán
+### 22.3. Verify Assumptions Instead of Guessing
 
-Các câu hỏi:
-- Container thực sự effective NET_ADMIN/NET_RAW hay chỉ image chứa công cụ mạng?
-- Namespace của process là Pod hay host?
-- Có privileged mode, hostPath hoặc raw node access không?
-- CNI enforcement diễn ra tại veth/host/eBPF/other hook nào?
-- App có thể tạo direct connection ngoài service mesh gateway không?
-- Có identity/cert/token nào cho phép đọc dữ liệu dù mạng bị giới hạn?
-- Ai có quyền đổi Deployment/Pod/namespace labels?
-- Logs có phân biệt attempted vs successful network operations không?
+Questions to test:
+- Does the running container actually hold effective `NET_ADMIN`/`NET_RAW`, or does the image merely carry unused utilities?
+- Is the process inside a Pod namespace or the host namespace?
+- Are `privileged` mode, `hostPath`, or raw node access present?
+- On which veth/host/eBPF/other hook does CNI enforce?
+- Can the app open direct connections bypassing the service mesh gateway?
+- Could held identities/certs/tokens still access data despite network limits?
+- Who can modify Deployment/Pod/namespace labels?
+- Do logs distinguish attempted vs. succeeded network operations?
 
-**Đừng dựa trên “không mở NodePort” để kết luận runtime không có quyền mạng nguy hiểm**. Một Pod có thể không public nhưng vẫn có egress/internal reachability và đặc quyền kernel.
+**Never rely on "no NodePort exposed" to conclude a runtime lacks risky network privileges.** A Pod can be non-public yet still retain dangerous egress/internal reachability and kernel privileges.
 
-## 23. Node-level networking agents và exception boundary
+## 23. Node-Level Networking Agents and Exception Boundaries
 
-CNI, kube-proxy, eBPF security sensors và một số network controllers thường chạy thành **hệ thống nền tảng** với quyền cao hoặc host networking vì phải quản lý datapath cho nhiều Pods. Đây là tình huống hợp lệ nhưng cần tách khỏi app.
+CNIs, kube-proxy, eBPF security sensors, and network controllers commonly run as **platform infrastructure** with elevated rights or host networking because they manage the datapath across many Pods. That is legitimate—and must stay separated from business apps.
 
-### 23.1. Nguyên tắc quản trị node agents
+### 23.1. Governance Principles for Node Agents
 
-- Chạy trong **namespace hệ thống** có quyền create/patch giới hạn.
-- Sử dụng **DaemonSet hoặc cơ chế managed agent** được kiểm toán.
-- Review hostNetwork, privileged, capabilities và hostPath theo capability thực cần.
-- Dùng admission exemption/allowlist **đúng service account/image** khi engine hỗ trợ.
-- Giới hạn node selectors/taints để agent chỉ chạy nơi phù hợp.
-- Theo dõi CNI/agent health, kernel compatibility, eBPF map usage, route drift.
-- Có image digest/pinning, provenance/SBOM và quy trình update/rollback.
-- Bảo vệ credentials và API RBAC của agent; không tự cấp cluster-admin khi không cần.
-- Có incident plan vì agent bị lỗi có thể làm nhiều Pods mất mạng.
+- Run in **system namespaces** with tightly restricted create/patch permissions.
+- Use **audited DaemonSets or managed-agent mechanisms**.
+- Audit `hostNetwork`, `privileged`, capabilities, and `hostPath` against exact operational needs.
+- Configure admission exemptions/allowlists tied to **exact service accounts/images** where supported.
+- Constrain node selectors/taints so agents run only on intended nodes.
+- Monitor CNI/agent health, kernel compatibility, eBPF map usage, and route drift.
+- Enforce image digest pinning, provenance/SBOM, and controlled update/rollback workflows.
+- Protect agent credentials and API RBAC; never grant `cluster-admin` casually.
+- Maintain incident plans since agent failures can disrupt networking across many Pods.
 
-### 23.2. Không copy privileged DaemonSet pattern sang app
+### 23.2. Never Copy Privileged DaemonSet Patterns to Apps
 
-Một workload orders-api không cần NET_ADMIN chỉ vì network plugin của cluster dùng NET_ADMIN. Nhu cầu của **node dataplane manager** khác hoàn toàn nhu cầu **business request handler**.
+An `orders-api` workload does not need `NET_ADMIN` merely because the cluster's network plugin uses `NET_ADMIN`. The requirements of a **node dataplane manager** are fundamentally different from a **business request handler**.
 
-### 23.3. Ranh giới giữa kernel networking và user-space proxy
+### 23.3. Boundary Between Kernel Networking and User-Space Proxies
 
-Một CNI có thể thực thi policy ở host-level eBPF hooks trong khi service mesh thực thi policy trong sidecar process hoặc ambient gateway. Quyền ở từng điểm khác nhau. Khi thiết kế:
-- Mô tả **traffic path** thực tế.
-- Xác định thành phần nào cần đặc quyền kernel.
-- Xác định thành phần nào chỉ cần TCP proxy và mTLS identity.
-- Hạn chế direct bypass và network namespace modification.
-- Test trong những kịch bản app compromised/agent restarted/failover.
+A CNI may enforce policy in host-level eBPF hooks while a service mesh enforces policy in a sidecar process or ambient gateway. Privileges differ at each point. When designing:
+- Map the real **traffic path**.
+- Identify which component truly requires kernel privileges.
+- Identify which component needs only a TCP proxy and mTLS identity.
+- Prevent direct bypasses and unauthorized network namespace modifications.
+- Test across app compromise, agent restart, and failover scenarios.
 
-## 24. Kiểm tra cấu hình Pod và capabilities theo cách chỉ đọc
+## 24. Inspecting Pod Configs and Capabilities in a Read-Only Manner
 
-Trong lab được cấp quyền, bắt đầu bằng **cấu hình mong muốn trong Kubernetes API** rồi so với **capability sets của process** và **network datapath**. Tránh nhảy thẳng sang sửa iptables, route, sysctls hoặc privileged debug trên node.
+In an authorized lab, start with **intended configuration in the Kubernetes API**, then compare against **process capability sets** and the **network dataplane**. Avoid jumping directly into editing `iptables`, routes, sysctls, or running privileged debug pods on nodes.
 
-### 24.1. Đọc Pod spec và namespace labels
+### 24.1. Inspect Pod Spec and Namespace Labels
 
 ~~~bash
-# Liệt kê Pods trong namespace có quyền
+# List Pods in an authorized namespace
 kubectl get pods -n orders-prod -o wide
 
-# Đọc mô tả một Pod được phép kiểm tra
+# Inspect description of an authorized Pod
 kubectl describe pod orders-api-lab-0 -n orders-prod
 
-# Xem YAML spec để xác nhận từng container securityContext
+# Inspect YAML spec to verify each container securityContext
 kubectl get pod orders-api-lab-0 -n orders-prod -o yaml
 
-# Xem labels liên quan Pod Security Admission
+# Inspect Pod Security Admission labels on namespace
 kubectl get namespace orders-prod --show-labels
 ~~~
 
-**Pod name là placeholder.** Output có thể chứa private IP, image references, environment metadata hoặc những chi tiết cần giữ nội bộ. Không xuất bản raw YAML/logs nếu chưa redaction. **Đọc spec không chứng minh runtime thực thi đủ mọi controls**.
+**Pod names are placeholders.** Outputs may reveal private IPs, image references, environment metadata, or internal details. Never publish raw YAML/logs unredacted. **Reading the spec alone does not prove the runtime enforces every control.**
 
-### 24.2. Xem capability sets của một process
+### 24.2. Inspect a Process's Capability Sets
 
-Nếu container chứa công cụ đọc file, có thể xem status của process PID 1:
+If the container includes file-reading tools, inspect PID 1 status:
 
 ~~~bash
-# Chỉ đọc; PID 1 là process theo PID namespace của container
+# Read-only; PID 1 is the process in the container's PID namespace
 kubectl exec -n orders-prod orders-api-lab-0 -c app -- \
   cat /proc/1/status
 ~~~
 
-Trong output, quan sát:
-- **CapInh**
-- **CapPrm**
-- **CapEff**
-- **CapBnd**
-- **CapAmb**
-- **NoNewPrivs** nếu có.
+In the output, examine:
+- **`CapInh`**
+- **`CapPrm`**
+- **`CapEff`**
+- **`CapBnd`**
+- **`CapAmb`**
+- **`NoNewPrivs`** if present.
 
-Các giá trị Cap* thường ở dạng bitmask hệ thập lục phân. Công cụ như **capsh --decode** có thể giải mã nếu được cài và cho phép. Không nên chạy decode rồi **suy rằng toàn bộ Pod** có các quyền của một process: init container, sidecar và process con có thể khác capability sets.
+`Cap*` values appear as hexadecimal bitmasks. Utilities like **`capsh --decode`** can decode them if installed and permitted. Never decode one process and **assume the entire Pod shares those rights**: init containers, sidecars, and child processes can hold different capability sets.
 
-### 24.3. Đọc routes và interfaces, không thay đổi
+### 24.3. Inspect Routes and Interfaces Without Modifying Them
 
 ~~~bash
-# Chỉ thực hiện nếu Pod có các utility này
+# Execute only if the Pod includes these utilities
 kubectl exec -n orders-prod orders-api-lab-0 -c app -- \
   ip -br link show
 
@@ -855,34 +855,34 @@ kubectl exec -n orders-prod orders-api-lab-0 -c app -- \
   ip route show
 ~~~
 
-Lệnh không sửa trạng thái. Tuy nhiên **Pod route table không cho biết toàn bộ CNI/node cloud routing**, và không đủ để kết luận traffic có bypass policy hay không. Chỉ quan sát những tài sản được cấp quyền.
+These commands do not alter state. However, **a Pod's route table does not show full CNI/node/cloud routing**, and cannot by itself prove whether traffic bypasses policies. Inspect only authorized assets.
 
-### 24.4. Kiểm tra quyền có thể tạo Pod đặc quyền
+### 24.4. Check Permissions to Create Privileged Pods
 
 ~~~bash
-# Kiểm tra quyền hiện tại, không tạo đối tượng
+# Checks current permissions without creating objects
 kubectl auth can-i create pods -n orders-prod
 kubectl auth can-i patch deployments -n orders-prod
 kubectl auth can-i update pods/ephemeralcontainers -n orders-prod
 kubectl auth can-i update namespaces
 ~~~
 
-Kết quả **yes** cho một verb/resource không tự có nghĩa admission cho phép privileged/NET_ADMIN; ngược lại **no** trong một context không loại trừ quyền thông qua credentials khác. Việc cấp capability đặc biệt cần qua **RBAC + admission + policy review**.
+A **`yes`** result on an API verb/resource does not mean admission allows `privileged`/`NET_ADMIN`; conversely, **`no`** in one context does not rule out elevated access via other credentials. Granting special capabilities requires **RBAC + admission + policy review**.
 
-### 24.5. Đọc NetworkPolicy nếu cần đối chiếu
+### 24.5. Read NetworkPolicy for Cross-Checking
 
 ~~~bash
 kubectl get networkpolicies -n orders-prod
 kubectl describe networkpolicy default-deny-egress -n orders-prod
 ~~~
 
-Không kết luận policy có hiệu lực chỉ vì object tồn tại: **CNI phải thực thi**, và nhiều allow policies có thể hợp lại. Kết quả này nên được ghép với CNI flow logs và negative connectivity test trong lab.
+Do not conclude a policy is enforced solely because the object exists: **the CNI must enforce it**, and multiple allow policies can unite. Pair manifest inspection with CNI flow logs and negative connectivity tests in a lab.
 
-## 25. Ví dụ đối chiếu: Deployment hardening và NetworkPolicy
+## 25. Comparative Example: Deployment Hardening and NetworkPolicy
 
-Bảo vệ mạng của một Orders API nên dùng **hai lớp riêng**: securityContext giới hạn quyền process; NetworkPolicy giới hạn kết nối. Một workload drop ALL vẫn có thể tạo TCP connections đến đích được định tuyến nếu NetworkPolicy/firewall cho phép.
+Securing an Orders API should combine **two separate layers**: `securityContext` limits process privileges; NetworkPolicy limits connectivity. A `drop ALL` workload can still open TCP connections to routable targets if NetworkPolicy/firewalls permit.
 
-### 25.1. Default-deny egress theo namespace
+### 25.1. Namespace Default-Deny Egress
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -896,9 +896,9 @@ spec:
     - Egress
 ~~~
 
-Với CNI hỗ trợ và khi không có allow policy khác, object này giúp cô lập egress của Pods trong namespace. Nó **không thu hồi CAP_NET_ADMIN** đã được cấp và không kiểm soát node image pulls.
+With a supporting CNI and no conflicting allow policies, this isolates Pod egress in the namespace. It **does not strip a granted `CAP_NET_ADMIN`** and does not govern node image pulls.
 
-### 25.2. Allowlist DNS có điều kiện
+### 25.2. Conditional DNS Allowlist
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -927,433 +927,433 @@ spec:
           port: 53
 ~~~
 
-Các labels và đường DNS **chỉ mang tính ví dụ**; NodeLocal DNSCache, DNS proxy hoặc CNI NAT semantics có thể cần chính sách khác. NetworkPolicy này **không bảo đảm FQDN authorization** cho endpoint ra Internet; nó chỉ cho traffic tới đúng DNS Pods được chọn nếu môi trường khớp.
+Labels and DNS paths are **illustrative only**; NodeLocal DNSCache, DNS proxies, or CNI NAT semantics may require different rules. This NetworkPolicy **does not provide FQDN authorization** for Internet endpoints; it merely permits traffic to selected DNS Pods when the environment matches.
 
-### 25.3. Độ tin cậy của 2 lớp
+### 25.3. Reliability of Two Layers Together
 
-Với cùng một Orders Pod:
+For the same Orders Pod:
 
-| Biện pháp | Quyền thao tác kernel | Quyền kết nối |
+| Control | Kernel Operation Rights | Network Connection Rights |
 |---|---|---|
-| drop ALL | Giảm các special capabilities | Không tự chặn egress |
-| default-deny NetworkPolicy | Không thay capability sets | Có thể cô lập egress khi CNI thực thi |
-| DNS allow rule | Không cấp NET_RAW hoặc NET_ADMIN | Cho truy vấn DNS tới resolver được chọn |
-| mTLS + RBAC app | Không đổi route kernel | Xác thực service và giới hạn hành động nghiệp vụ |
+| `drop ALL` | Reduces special capabilities | Does not automatically block egress |
+| default-deny NetworkPolicy | Does not alter capability sets | Isolates egress when CNI enforces |
+| DNS allow rule | Grants neither `NET_RAW` nor `NET_ADMIN` | Permits DNS queries to selected resolver |
+| mTLS + app RBAC | Does not alter kernel routes | Authenticates service and bounds business actions |
 
-**SecurityContext và NetworkPolicy đều cần**. Một lớp không sửa lỗi cấu hình của lớp kia.
+**Both `securityContext` and NetworkPolicy are needed.** Neither layer fixes misconfigurations in the other.
 
-## 26. Kiểm soát sidecar traffic và metadata endpoint
+## 26. Controlling Sidecar Traffic and Metadata Endpoints
 
-Một service mesh có thể dùng sidecar/ambient datapath để thực hiện mTLS và observability; một cloud cluster có thể có metadata/identity endpoint. Cả hai liên quan đến quyết định **nơi nào được phép có quyền mạng cao**.
+A service mesh may use sidecar/ambient datapaths for mTLS and observability; cloud clusters often expose metadata/identity endpoints. Both determine **where elevated network permissions are permitted**.
 
-### 26.1. Sidecar
+### 26.1. Sidecars
 
-Nếu mesh yêu cầu network redirect:
-- Ưu tiên cơ chế **CNI-managed setup** được vendor hỗ trợ nếu tránh phải cấp NET_ADMIN cho application Pod.
-- Nếu dùng helper có NET_ADMIN, cần namespace/role/owner/expiry rõ, đảm bảo app container vẫn drop ALL.
-- Không coi mesh mTLS là tự động chống thay đổi route trong Pod network namespace.
-- Bảo vệ localhost admin/status ports của sidecar.
-- Không cho app Pod có hostNetwork chỉ để thuận tiện với mesh.
-- Kiểm tra traffic bypass, đặc biệt **IPv6, UDP, non-HTTP** và direct socket paths theo sản phẩm.
-- Theo dõi phiên bản sidecar, iptables/nftables mode, CNI compatibility và policy drift.
+If a mesh requires network redirection:
+- Prefer **vendor-supported CNI-managed setup** if it avoids granting `NET_ADMIN` inside app Pods.
+- If a helper must hold `NET_ADMIN`, enforce explicit namespace/role/owner/expiry and ensure the app container keeps `drop ALL`.
+- Never treat mesh mTLS as automatic protection against route manipulation inside the Pod network namespace.
+- Protect sidecar `localhost` admin/status ports.
+- Never grant app Pods `hostNetwork` just for mesh convenience.
+- Test for traffic bypasses, especially **IPv6, UDP, non-HTTP**, and direct socket paths per product.
+- Track sidecar versions, `iptables`/`nftables` modes, CNI compatibility, and policy drift.
 
-### 26.2. Cloud metadata và workload identity
+### 26.2. Cloud Metadata and Workload Identity
 
-Cấp **CAP_NET_ADMIN** không tự cho quyền lấy cloud credentials. Nhưng network reachability tới metadata endpoint, service-account mappings và IAM policy có thể tạo rủi ro khi process bị compromise.
+Granting **`CAP_NET_ADMIN`** does not itself grant cloud credentials. However, network reachability to metadata endpoints, service-account mappings, and IAM policies can introduce risk when a process is compromised.
 
-Phối hợp:
-- Workload IAM tối thiểu.
-- Kiểm soát node/Pod metadata access theo provider.
-- Không mount shared cloud credentials vào Pod không cần.
-- SSRF protections tại ứng dụng.
-- Egress policy tới metadata/private management.
-- Audit cloud control plane và network attempts.
-- Hạn chế quyền CAP_NET_ADMIN/NET_RAW/SYS_ADMIN không cần thiết.
+Combine:
+- Least-privilege workload IAM.
+- Provider-specific controls on node/Pod metadata access.
+- Avoiding mounting shared cloud credentials into unneeded Pods.
+- Application SSRF protections.
+- Egress policies toward metadata/private management endpoints.
+- Cloud control-plane and network attempt auditing.
+- Eliminating unneeded `CAP_NET_ADMIN`/`NET_RAW`/`SYS_ADMIN`.
 
-**Không chặn metadata thiếu đánh giá** nếu workload identity phụ thuộc đường này; xác định target nào thật sự cần và chọn kiến trúc ít quyền theo capability nhà cung cấp.
+**Never block metadata blindly** if workload identity depends on that path; confirm which targets are truly required and choose the lowest-privilege provider architecture.
 
-## 27. Ma trận kiểm thử Pod security và network capability
+## 27. Pod Security and Network Capability Test Matrix
 
-Các tests dưới đây là **kế hoạch nghiệm thu**, không phải lời khẳng định đã thực thi. Với những kịch bản liên quan privileged/hostNetwork, chỉ thực hiện tại **lab được cấp phép và cô lập**, theo admission/owner; không thử sửa firewall/route của node thật. Ghi **cluster version, runtime, CNI, node OS/kernel, namespace, workload manifest, expected/actual result và evidence**.
+The tests below form an **acceptance plan**, not a claim of completed execution. Scenarios involving `privileged`/`hostNetwork` must run only in **authorized, isolated labs** with admission/owner approval; never alter live node firewalls/routes. Record **cluster version, runtime, CNI, node OS/kernel, namespace, workload manifest, expected/actual results, and evidence**.
 
-| ID | Kịch bản | Kỳ vọng | Bằng chứng |
+| ID | Scenario | Expectation | Evidence |
 |---|---|---|---|
-| P01 | Pod app có drop ALL | Capability sets phản ánh hardening thực tế | Spec và /proc status |
-| P02 | App không yêu cầu NET_ADMIN | Admission/policy không add NET_ADMIN | Pod spec + policy result |
-| P03 | App không yêu cầu NET_RAW | Không có raw-network privilege ngoài dự kiến | CapEff/CapBnd evidence |
-| P04 | App nghe TCP/8080 non-root | Chạy được không cần NET_BIND_SERVICE | App listener + spec |
-| P05 | Service public port 443 → targetPort 8443 | Không cần quyền low-port trong Pod | Service/Ingress mapping |
-| P06 | App thử bind privileged port trong lab | Hành vi theo threshold/capabilities được xác minh | Kernel config + app logs |
-| P07 | NET_BIND_SERVICE exception hẹp | Chỉ capability được phê duyệt được add | Manifest + admission |
-| P08 | Init container thiếu drop ALL trong Restricted namespace | Bị phát hiện/từ chối theo policy | PSA admission |
-| P09 | Sidecar thiếu drop ALL trong Restricted namespace | Bị phát hiện/từ chối | Admission test |
-| P10 | Ephemeral debug container vi phạm policy | Bị kiểm soát theo scope/cluster version | RBAC/admission logs |
-| P11 | Privileged Pod trong Restricted namespace | Không được admit | Rejected manifest evidence |
-| P12 | hostNetwork Pod trong Restricted namespace | Không được admit | Rejected manifest evidence |
-| P13 | hostPID/hostIPC ngoài policy | Không được admit | Admission logs |
-| P14 | HostPath trên app Pod bị cấm theo Restricted | Bị từ chối | Admission result |
-| P15 | Baseline Pod cố add NET_ADMIN | Bị hạn chế theo Baseline controls | PSA/audit |
-| P16 | Restricted Pod drop ALL và chỉ add NET_BIND_SERVICE | Được xét theo policy | Admission + runtime |
-| P17 | Privileged system agent hợp lệ | Chỉ thuộc exemption hẹp, có owner | Exception inventory |
-| P18 | Developer tự gắn app vào exemption namespace | Bị RBAC/admission chặn | RBAC/audit |
-| P19 | Pod security labels bị thay trái quyền | Không làm yếu enforcement | Namespace audit |
-| P20 | Admission webhook/PSS unavailable trong lab | Fail mode theo chính sách đã phê duyệt | Admission monitoring |
-| P21 | RuntimeDefault seccomp được áp | Syscall filter theo runtime profile | Runtime/spec evidence |
-| P22 | Localhost seccomp profile thiếu trên một node | Rollout bị phát hiện/an toàn theo policy | Node and admission events |
-| P23 | App read-only rootfs | Vẫn chạy với writable mounts được duyệt | Filesystem/app metrics |
-| P24 | Container non-root với NET_RAW ngoài ý định | Policy nhận ra capability add dù UID khác root | Pod spec/CI |
-| P25 | App và sidecar chia sẻ Pod netns | Cùng routes/localhost theo mô hình | Namespace metadata |
-| P26 | CNI enforcement với Pod drop ALL | Egress negative flow vẫn bị chặn | CNI verdict |
-| P27 | Pod có NET_ADMIN nhưng CNI policy từ host | Không suy bypass; hành vi được test đúng scope | CNI/datapath evidence |
-| P28 | Workload dùng hostNetwork | Được quản lý như exception đặc biệt | Admission/host audit |
-| P29 | Node networking agent restart | Không thay app securityContext | Workload spec + CNI health |
-| P30 | Pod cùng namespace nhưng khác labels | Admission/policy đúng từng loại container | Label/policy audit |
-| P31 | Kubernetes RBAC cho update ephemeralcontainers | Chỉ operator có quyền được cấp | kubectl auth can-i + audit |
-| P32 | ServiceAccount không cần Kubernetes API | Không có quyền và token mount không cần | Pod spec/RBAC |
-| P33 | Kernel sysctl thay theo version trong lab | Behavior được xác minh, không thay node toàn cục | Config/namespace metadata |
-| P34 | IPv6 traffic của Pod | CNI/firewall policy đúng IPv6 | IPv6 flows |
-| P35 | Sidecar direct bypass khi không dùng NET_ADMIN | Cấu hình CNI/proxy và egress control vẫn hiệu lực | Mesh/CNI logs |
-| P36 | DNS over HTTPS tới đích không được phép | Egress policy/gateway chặn theo thiết kế | Proxy/firewall logs |
-| P37 | Image pulls trên node | Có node egress phù hợp, không lệ thuộc Pod policy | Runtime/node logs |
-| P38 | Autoscaling thêm Pod trên node mới | PSS, capabilities và CNI parity | Deployment + new Pod evidence |
-| P39 | Failover sang vùng/cluster dự phòng | Không nới NET_ADMIN/privileged/hostNetwork | Policy drift tests |
-| P40 | Monitoring/log pipeline mất dữ liệu | Có cảnh báo thiếu telemetry | Collector/pipeline health |
+| P01 | App Pod configured with `drop ALL` | Capability sets reflect actual hardening | Spec and `/proc` status |
+| P02 | App does not request `NET_ADMIN` | Admission/policy does not add `NET_ADMIN` | Pod spec + policy verdict |
+| P03 | App does not request `NET_RAW` | No unexpected raw-network privilege | `CapEff`/`CapBnd` evidence |
+| P04 | Non-root app listens on TCP/8080 | Runs without `NET_BIND_SERVICE` | App listener + spec |
+| P05 | Public Service port 443 → `targetPort` 8443 | Pod needs no low-port privilege | Service/Ingress mapping |
+| P06 | App attempts binding privileged port in lab | Behavior matches kernel threshold/capabilities | Kernel config + app logs |
+| P07 | Narrow `NET_BIND_SERVICE` exception | Only approved capability is added | Manifest + admission |
+| P08 | Init container lacks `drop ALL` in Restricted namespace | Detected/rejected per policy | PSA admission |
+| P09 | Sidecar lacks `drop ALL` in Restricted namespace | Detected/rejected | Admission test |
+| P10 | Ephemeral debug container violates policy | Controlled per cluster version/scope | RBAC/admission logs |
+| P11 | Privileged Pod in Restricted namespace | Rejected at admission | Rejected manifest evidence |
+| P12 | `hostNetwork` Pod in Restricted namespace | Rejected at admission | Rejected manifest evidence |
+| P13 | Out-of-policy `hostPID`/`hostIPC` | Rejected at admission | Admission logs |
+| P14 | `hostPath` on app Pod forbidden under Restricted | Rejected | Admission result |
+| P15 | Baseline Pod attempts adding `NET_ADMIN` | Restricted per Baseline controls | PSA/audit |
+| P16 | Restricted Pod drops `ALL` and adds only `NET_BIND_SERVICE` | Evaluated per policy | Admission + runtime |
+| P17 | Legitimate privileged system agent | Covered only by narrow owned exemption | Exception inventory |
+| P18 | Developer tries deploying app into exempted namespace | Blocked by RBAC/admission | RBAC/audit |
+| P19 | Unauthorized edit to Pod Security labels | Does not weaken enforcement | Namespace audit |
+| P20 | Admission webhook/PSS unavailable in lab | Fails in approved mode per policy | Admission monitoring |
+| P21 | `RuntimeDefault` seccomp applied | Syscalls filtered per runtime profile | Runtime/spec evidence |
+| P22 | `Localhost` seccomp profile missing on a node | Caught safely at rollout per policy | Node and admission events |
+| P23 | App with read-only rootfs | Continues running with approved writable mounts | Filesystem/app metrics |
+| P24 | Non-root container with unintended `NET_RAW` | Policy catches added capability despite non-root UID | Pod spec/CI |
+| P25 | App and sidecar share Pod netns | Share routes/`localhost` per model | Namespace metadata |
+| P26 | CNI enforcement with `drop ALL` Pod | Negative egress flow still blocked | CNI verdict |
+| P27 | Pod holds `NET_ADMIN` while CNI enforces on host | Do not assume bypass; behavior verified per scope | CNI/datapath evidence |
+| P28 | Workload using `hostNetwork` | Governed as special exception | Admission/host audit |
+| P29 | Node networking agent restarts | Does not alter app `securityContext` | Workload spec + CNI health |
+| P30 | Same namespace Pods with different labels | Admission/policy covers all container types | Label/policy audit |
+| P31 | Kubernetes RBAC for updating `ephemeralcontainers` | Restricted to authorized operators | `kubectl auth can-i` + audit |
+| P32 | ServiceAccount needing no Kubernetes API | Zero permissions and no unneeded token mount | Pod spec/RBAC |
+| P33 | Kernel sysctl varies by version in lab | Behavior verified per namespace, no global node change | Config/namespace metadata |
+| P34 | Pod IPv6 traffic | CNI/firewall enforces properly for IPv6 | IPv6 flows |
+| P35 | Sidecar direct bypass without `NET_ADMIN` | CNI/proxy config and egress controls remain effective | Mesh/CNI logs |
+| P36 | DNS over HTTPS to unauthorized target | Egress policy/gateway blocks per design | Proxy/firewall logs |
+| P37 | Node image pulls | Proper node egress without relaxing Pod policy | Runtime/node logs |
+| P38 | Autoscaling launches Pod on new node | PSS, capabilities, and CNI parity preserved | Deployment + new Pod evidence |
+| P39 | Failover to standby region/cluster | Does not relax `NET_ADMIN`/privileged/`hostNetwork` | Policy drift tests |
+| P40 | Monitoring/log pipeline drops data | Alert fires on missing telemetry | Collector/pipeline health |
 
-**Không đánh dấu PASSED nếu chưa có thực nghiệm.** Với test đòi capability đặc quyền, có thể kiểm chứng *admission rejection* hoặc *cấu hình process* thay vì thực thi tác vụ sửa mạng nguy hiểm. Các negative tests phải giới hạn trong lab, với rollback và người phê duyệt.
+**Never mark a test PASSED without empirical execution.** For tests requiring privileged capabilities, you can verify *admission rejection* or *process configuration* instead of executing risky network alterations. Negative tests must stay isolated in labs with rollback and approver sign-off.
 
-## 28. Troubleshooting: lỗi do capability, route hay authorization?
+## 28. Troubleshooting: Is the Blocker Capability, Routing, or Authorization?
 
-### 28.1. Ứng dụng không bind được port 80/443
+### 28.1. Application Cannot Bind Port 80/443
 
-**Có thể do:** process non-root thiếu NET_BIND_SERVICE, kernel unprivileged port threshold khác, hostPort/hostNetwork collision, runtime security policy hoặc app chưa mở listener.
+**Possible causes:** non-root process lacks `NET_BIND_SERVICE`, differing kernel unprivileged port threshold, `hostPort`/`hostNetwork` collision, runtime security policy, or app never starts listener.
 
-**Kiểm tra:** actual container port, UID, CapEff, sysctl network namespace, container logs và Service targetPort. **Ưu tiên chuyển app sang cổng 8080/8443**, không bật privileged hay NET_ADMIN để “sửa” vấn đề này.
+**Check:** actual container port, UID, `CapEff`, network-namespace sysctl, container logs, and Service `targetPort`. **Prefer switching the app to port 8080/8443** rather than enabling `privileged` or `NET_ADMIN` to "fix" it.
 
-### 28.2. Ping không chạy sau drop NET_RAW
+### 28.2. `ping` Fails After Dropping `NET_RAW`
 
-**Có thể do:** công cụ ping yêu cầu raw socket, kernel ping_group_range khác, ICMP bị chặn, capability/runtime mismatch.
+**Possible causes:** `ping` binary requires a raw socket, differing kernel `ping_group_range`, ICMP blocked, or capability/runtime mismatch.
 
-**Kiểm tra:** process capability sets và đường mạng thực tế; dùng phép kiểm tra TCP/TLS phù hợp với ứng dụng thay vì lấy ping làm điều kiện duy nhất. **Không add NET_ADMIN** để sửa ping.
+**Check:** process capability sets and real network paths; use application-relevant TCP/TLS checks rather than treating `ping` as the sole test. **Do not add `NET_ADMIN`** to fix `ping`.
 
-### 28.3. Sidecar báo lỗi cấu hình redirect
+### 28.3. Sidecar Reports Redirect Configuration Errors
 
-**Có thể do:** mesh init/helper thiếu NET_ADMIN theo kiến trúc cũ, CNI redirect chưa bật, sidecar pod lifecycle khác, policy Restricted mới chặn init container.
+**Possible causes:** legacy mesh init/helper lacks `NET_ADMIN`, CNI redirection not enabled, differing sidecar Pod lifecycle, or newly enabled Restricted policy blocks the init container.
 
-**Kiểm tra:** mesh deployment mode, admission event, securityContext của đúng container, node CNI status và vendor guidance. Nếu có thể, chuyển setup sang CNI-managed path; không cấp NET_ADMIN cho main app chỉ để sidecar chạy.
+**Check:** mesh deployment mode, admission events, exact container `securityContext`, node CNI status, and vendor guidance. Where supported, move setup to CNI-managed paths; never grant `NET_ADMIN` to the main app merely to let a sidecar start.
 
-### 28.4. NetworkPolicy chặn traffic nhưng process có NET_ADMIN
+### 28.4. NetworkPolicy Blocks Traffic Even Though Process Holds `NET_ADMIN`
 
-**Giải thích:** quyền sửa network settings trong namespace không đồng nghĩa có quyền đi qua datapath CNI/host firewall. Kiểm tra interface/routes chỉ đọc, flow verdict và actual CNI hook. Không kết luận khả năng bypass hoặc lỗi triển khai chỉ từ CapEff.
+**Explanation:** permission to adjust network settings inside the namespace does not grant permission to traverse the CNI/host firewall datapath. Inspect interfaces/routes read-only, flow verdicts, and actual CNI hooks. Never infer bypass or broken enforcement solely from `CapEff`.
 
-### 28.5. Pod không tạo được sau khi bật PSS Restricted
+### 28.5. Pod Fails Creation After Enabling PSS Restricted
 
-**Có thể do:** thiếu drop ALL trong init/sidecar, privileged flag, runAsNonRoot chưa đúng, allowPrivilegeEscalation, seccomp missing, hostNetwork hoặc hostPath.
+**Possible causes:** missing `drop ALL` on init/sidecar containers, `privileged` flag, incorrect `runAsNonRoot`, `allowPrivilegeEscalation`, missing seccomp, `hostNetwork`, or `hostPath`.
 
-**Kiểm tra:** admission warning/audit/rejection nêu trường vi phạm. Sửa **container cụ thể** và test image, không bỏ enforce khỏi toàn namespace nếu chỉ một workload lỗi.
+**Check:** admission warnings/audit/rejection listing the violating fields. Remediate the **specific container** and test the image; do not strip `enforce` from the whole namespace over one failing workload.
 
-### 28.6. App drop ALL nhưng vẫn gọi external API
+### 28.6. App Drops `ALL` Yet Still Reaches External APIs
 
-**Giải thích:** TCP/UDP client operations thông thường không cần NET_ADMIN/NET_RAW trong phần lớn trường hợp. Cần **egress NetworkPolicy, gateway/firewall, DNS và app authentication** để giới hạn destinations; drop ALL không phải công tắc tắt Internet.
+**Explanation:** normal TCP/UDP client operations generally need neither `NET_ADMIN` nor `NET_RAW`. You need **egress NetworkPolicy, gateways/firewalls, DNS, and app authentication** to restrict destinations; `drop ALL` is not an Internet shutoff switch.
 
-### 28.7. System DaemonSet cần privileged nhưng admission từ chối
+### 28.7. System DaemonSet Needs `privileged` Yet Admission Rejects It
 
-**Có thể do:** namespace bị áp Restricted, exception quá hẹp, image/runtimeClass hoặc policy engine khác từ chối.
+**Possible causes:** namespace enforces Restricted, exemption is too narrow, or another image/`runtimeClass`/policy engine rejects it.
 
-**Kiểm tra:** security owner, DaemonSet manifest, exact capabilities needed, PSA config và admission logs. Tạo **scope exception được phê duyệt** thay vì hạ profile cho mọi ứng dụng.
+**Check:** security owner, DaemonSet manifest, exact required capabilities, PSA config, and admission logs. Create a **narrowly scoped approved exemption** instead of downgrading the profile for all apps.
 
-### 28.8. Hai nodes chạy cùng Pod spec nhưng kết quả khác
+### 28.8. Two Nodes Run Identical Pod Specs With Different Outcomes
 
-**Có thể do:** kernel/runtime versions, seccomp default profile, CNI health, user namespace support, AppArmor/SELinux policies hoặc Pod Security Admission config drift.
+**Possible causes:** differing kernel/runtime versions, default seccomp profiles, CNI health, user namespace support, AppArmor/SELinux policies, or Pod Security Admission drift.
 
-**Kiểm tra:** node/runtime inventories và policy-version pinning; thử trên nhiều node pools. Không gắn nhãn capabilities “không ổn định” khi nguyên nhân là runtime khác nhau.
+**Check:** node/runtime inventories and policy-version pinning; test across multiple node pools. Never dismiss capabilities as "flaky" when runtime environments differ.
 
-### 28.9. Network sniffing tool chạy trong debug nhưng không thấy traffic cần tìm
+### 28.9. Network Sniffing Tool Runs in Debug Mode Yet Misses Target Traffic
 
-**Có thể do:** thiếu NET_RAW hoặc NET_ADMIN, sai network namespace/interface, traffic đi qua host-level CNI/overlay, TLS encryption, thiếu sensor placement.
+**Possible causes:** missing `NET_RAW` or `NET_ADMIN`, wrong network namespace/interface, traffic traverses host-level CNI/overlay, TLS encryption, or missing sensor placement.
 
-**Kiểm tra:** tool scope, identity, quyền đã cấp và điểm đặt sensor. Không yêu cầu privileged hostNetwork trên production chỉ để “thấy tất cả”; dùng telemetry tại đúng data plane.
+**Check:** tool scope, identity, granted permissions, and sensor placement. Never demand privileged `hostNetwork` in production just to "see everything"; use telemetry at the appropriate dataplane point.
 
-### 28.10. Cloud metadata access thất bại sau hardening
+### 28.10. Cloud Metadata Access Fails After Hardening
 
-**Có thể do:** egress policy, IAM/workload identity setup, provider metadata protection, DNS/route, hoặc ứng dụng dùng node credentials không còn được phép.
+**Possible causes:** egress policy, IAM/workload identity setup, provider metadata protection, DNS/routes, or app relying on disallowed node credentials.
 
-**Kiểm tra:** thiết kế identity hợp lệ và đường cần thiết. Không mở toàn Internet hay cấp NET_ADMIN cho app; sửa **workload identity + routing policy** theo nhu cầu thực.
+**Check:** intended identity design and required paths. Never open the entire Internet or grant `NET_ADMIN` to the app; fix **workload identity + routing policies** to match real requirements.
 
-## 29. Các tình huống phân tích và đáp án gợi ý
+## 29. Analytical Scenarios and Suggested Answers
 
-### Tình huống A — Business API có NET_ADMIN “cho tiện”
+### Scenario A — Business API Holds `NET_ADMIN` "For Convenience"
 
-Một Deployment chạy REST API được cấp NET_ADMIN vì đội phát triển từng cần sửa route khi debug.
+A REST API Deployment holds `NET_ADMIN` because developers once needed to tweak routes while debugging.
 
-**Phân tích:** không có nhu cầu thường xuyên. Bỏ capability ở app container, dùng Pod spec drop ALL, kết hợp debug tooling tạm thời với scope/approval và CNI/NetworkPolicy. Không giữ quyền kernel rộng trong production.
+**Analysis:** no ongoing operational need exists. Remove the capability from the app container, enforce `drop ALL` in the Pod spec, and pair scoped/approved ephemeral debug tooling with CNI/NetworkPolicy. Never leave broad kernel privileges in production.
 
-### Tình huống B — App dùng cổng 80 nên được privileged
+### Scenario B — App Uses Port 80 So It Is Marked `privileged`
 
-Người vận hành bật privileged: true để non-root app mở cổng 80.
+An operator sets `privileged: true` so a non-root app can open port 80.
 
-**Phân tích:** privileged quá rộng. Dùng containerPort 8080 và Service/Ingress 80/443, hoặc NET_BIND_SERVICE ngoại lệ hẹp khi thực sự cần và kernel threshold phù hợp.
+**Analysis:** `privileged` is far too broad. Use `containerPort` 8080 behind Service/Ingress 80/443, or a narrow `NET_BIND_SERVICE` exception only when truly necessary and matching kernel thresholds.
 
-### Tình huống C — Đã drop ALL nhưng vẫn kết nối Internet
+### Scenario C — `drop ALL` Applied Yet Pod Still Connects to the Internet
 
-Đội bảo mật cho rằng drop ALL phải chặn TCP outbound, nhưng app vẫn truy cập bên ngoài.
+The security team expected `drop ALL` to stop outbound TCP, yet the app still reaches external endpoints.
 
-**Phân tích:** Linux capability không phải egress firewall. Dùng NetworkPolicy/CNI/cloud firewall/egress proxy với allowlist, kết hợp application auth.
+**Analysis:** Linux capabilities are not an egress firewall. Use NetworkPolicy/CNI/cloud firewalls/egress proxies with allowlists combined with application auth.
 
-### Tình huống D — Pod có hai container cùng localhost
+### Scenario D — Two Containers Sharing `localhost` in One Pod
 
-Application container không có capability đặc biệt nhưng gọi được local proxy admin port của sidecar trên localhost.
+An app container with zero special capabilities calls the sidecar's local proxy admin port on `localhost`.
 
-**Phân tích:** containers cùng Pod chia sẻ network namespace/loopback. Phải bảo vệ proxy admin API bằng authorization/port binding, không coi localhost chỉ accessible từ sidecar.
+**Analysis:** containers in the same Pod share a network namespace and loopback. Protect proxy admin APIs with authentication/port binding rather than assuming `localhost` is reachable only by the sidecar.
 
-### Tình huống E — NET_RAW bị tước nhưng ping vẫn chạy
+### Scenario E — `NET_RAW` Dropped Yet `ping` Still Succeeds
 
-Kiểm tra ping trả thành công dù pod drop NET_RAW.
+A `ping` test succeeds despite the Pod dropping `NET_RAW`.
 
-**Phân tích:** một số Linux/ping versions sử dụng ICMP datagram socket và ping_group_range. Dùng process capability sets để xác minh; ping success không chứng minh privilege.
+**Analysis:** some Linux/`ping` versions use ICMP datagram sockets and `ping_group_range`. Verify privileges via process capability sets; `ping` succeeding does not prove raw-socket privilege.
 
-### Tình huống F — NET_ADMIN trong Pod thường
+### Scenario F — `NET_ADMIN` Inside a Regular Pod
 
-Một Pod có NET_ADMIN nhưng không dùng hostNetwork. Team cho rằng nó sửa được route toàn node.
+A Pod holds `NET_ADMIN` without `hostNetwork`. A team assumes it can modify routes across the entire node.
 
-**Phân tích:** CAP_NET_ADMIN chịu scope network namespace/user namespace. Không tự chứng minh quyền sửa node route. Vẫn là quyền nhạy cảm với các containers cùng Pod và cấu hình network, nên phải bỏ nếu không cần.
+**Analysis:** `CAP_NET_ADMIN` is scoped to the network/user namespace. It does not prove node-route control, yet remains sensitive toward co-located containers and namespace network settings, so remove it unless justified.
 
-### Tình huống G — NET_ADMIN cộng hostNetwork
+### Scenario G — `NET_ADMIN` Combined With `hostNetwork`
 
-Một workload không phải agent nền tảng dùng hostNetwork và được NET_ADMIN.
+A non-infrastructure workload uses `hostNetwork` and holds `NET_ADMIN`.
 
-**Phân tích:** quyền ảnh hưởng host networking có thể lớn; đây là cấu hình rủi ro cao. Chặn theo PSS/admission, chỉ ngoại lệ cho trusted node agents có owner và giới hạn quyền.
+**Analysis:** impact on host networking can be substantial; this is high risk. Block via PSS/admission, granting exemptions only to owned, tightly scoped trusted node agents.
 
-### Tình huống H — Init helper cấu hình redirect cho sidecar
+### Scenario H — Init Helper Configures Redirects for Sidecar
 
-Main application drop ALL; init container vẫn add NET_ADMIN theo mesh deployment cũ.
+The main app drops `ALL`; an init container still adds `NET_ADMIN` from an older mesh deployment.
 
-**Phân tích:** phải review cả init container và shared network namespace. Ưu tiên CNI-managed redirection nếu có và hợp topology; ngoại lệ cần được ghi nhận/hạn chế, không coi main app policy đủ.
+**Analysis:** inspect both init containers and the shared network namespace. Prefer CNI-managed redirection where available and suitable; document and constrain any exception rather than trusting the main container policy alone.
 
-### Tình huống I — Restricted namespace chỉ chặn main container
+### Scenario I — Restricted Namespace Checks Only Main Containers
 
-Một custom admission policy chỉ kiểm tra spec.containers nhưng bỏ spec.initContainers.
+A custom admission policy inspects `spec.containers` while skipping `spec.initContainers`.
 
-**Phân tích:** coverage không đầy đủ. Cần kiểm tra cả regular/init/ephemeral containers và Pod-level settings, test admission trên các loại workload và subresources.
+**Analysis:** coverage is incomplete. Policies must inspect regular/init/ephemeral containers plus Pod-level fields, and admission must be tested across all workload kinds and subresources.
 
-### Tình huống J — App non-root vẫn có quyền NET_RAW
+### Scenario J — Non-Root App Still Holds `NET_RAW`
 
-Một image chạy UID 10001 nhưng Pod spec cộng NET_RAW.
+An image runs as UID 10001 yet the Pod spec adds `NET_RAW`.
 
-**Phân tích:** non-root không tự tước capability được cấp. Cần drop ALL và chỉ add ngoại lệ được duyệt; xác minh CapEff khi runtime.
+**Analysis:** non-root does not strip explicitly added capabilities. Enforce `drop ALL`, add only approved exceptions, and verify `CapEff` at runtime.
 
-### Tình huống K — PSS Baseline được hiểu là “drop ALL”
+### Scenario K — PSS Baseline Mistaken for "`drop ALL`"
 
-Một Pod đạt Baseline nhưng vẫn có runtime default capabilities không cần thiết.
+A Pod passes Baseline yet retains unnecessary runtime default capabilities.
 
-**Phân tích:** Baseline không đồng nghĩa Restricted; Baseline giới hạn additions nhưng không đòi drop ALL như Restricted. Đặt Restricted cho app namespace khi phù hợp và kiểm tra process capabilities.
+**Analysis:** Baseline is not Restricted; Baseline restricts additions without demanding `drop ALL` as Restricted does. Enforce Restricted on app namespaces where feasible and inspect process capabilities.
 
-### Tình huống L — CNI chạy được nhưng app không start sau bật Restricted
+### Scenario L — CNI Runs Fine Yet App Fails Startup After Enabling Restricted
 
-Cluster CNI DaemonSet cần host networking; Pod Orders bị Restricted và không chạy do securityContext thiếu.
+The cluster CNI DaemonSet uses host networking; the Orders Pod hits Restricted and fails because its `securityContext` is incomplete.
 
-**Phân tích:** app phải sửa manifest đúng chuẩn; network agent dùng exception riêng có kiểm soát. Không hạ bảo mật toàn namespace app để giữ agent.
+**Analysis:** update the app manifest to comply properly; keep network agents under controlled separate exemptions. Never lower security across the entire app namespace to accommodate agents.
 
-### Tình huống M — Service mesh mTLS được xem như thay NET_ADMIN controls
+### Scenario M — Service Mesh mTLS Assumed to Replace `NET_ADMIN` Controls
 
-App có NET_ADMIN vì có mesh mTLS, đội phát triển nghĩ traffic luôn đi qua sidecar.
+An app keeps `NET_ADMIN` alongside mesh mTLS, and developers assume traffic always flows through the sidecar.
 
-**Phân tích:** mTLS là layer identity/transport, không tự bảo vệ redirect logic. Đưa redirect vào controlled CNI path, drop NET_ADMIN và test bypass trên data plane thật.
+**Analysis:** mTLS provides transport/identity, not protection against local redirect tampering. Move redirection into a controlled CNI path, drop `NET_ADMIN`, and test bypass on the live dataplane.
 
-### Tình huống N — Admission chỉ bảo vệ Deployments
+### Scenario N — Admission Covers Only Deployments
 
-Người dùng có quyền create Pod trực tiếp hoặc patch ephemeral containers.
+Users still have permission to create raw Pods or patch ephemeral containers.
 
-**Phân tích:** admission policy cần bao phủ các API paths và workloads tương ứng; RBAC phải hạn chế create/patch subresources. Không chỉ lint Helm charts rồi kết luận đã enforce.
+**Analysis:** admission policies must cover all corresponding API paths and workload types; RBAC must restrict create/patch subresources. Never lint Helm charts alone and claim admission is enforced.
 
-### Tình huống O — Debug container bật hostNetwork vì không thấy flow
+### Scenario O — Debug Container Enables `hostNetwork` Because Flows Were Invisible
 
-SRE muốn bật privileged + hostNetwork trên production Pod để xem traffic ngoài Pod namespace.
+An SRE asks to enable `privileged` + `hostNetwork` on a production Pod to observe traffic outside the Pod namespace.
 
-**Phân tích:** mở đặc quyền không phải lựa chọn mặc định. Dùng network observability từ CNI/node agent đã được quản trị hoặc lab reproduction; nếu ngoại lệ thật cần, phải có approval, timebox, audit và kế hoạch thu hồi.
+**Analysis:** escalating runtime privileges is not the default answer. Use managed CNI/node-agent network observability or lab reproduction; if an exception is genuinely essential, require approval, timeboxing, auditing, and revocation plans.
 
-### Tình huống P — Cùng YAML nhưng khác kết quả ở hai nodes
+### Scenario P — Identical YAML Produces Different Behavior on Two Nodes
 
-Một node kernel/runtime cũ và node mới có default seccomp/privileged port threshold khác nhau.
+An older kernel/runtime node and a newer node have differing default seccomp profiles or privileged port thresholds.
 
-**Phân tích:** cần kiểm tra node runtime, kernel capability behavior, seccomp profile và sysctl settings. Pin/test policy và nâng cấp theo kế hoạch; không giải quyết bằng privileged blanket.
+**Analysis:** audit node runtimes, kernel capability behavior, seccomp profiles, and sysctl settings. Pin/test policies and upgrade systematically rather than granting blanket `privileged` exceptions.
 
-### Tình huống Q — App không cần Kubernetes API nhưng có token mount
+### Scenario Q — App Does Not Need Kubernetes API Yet Mounts a Token
 
-Một Pod workload chỉ gọi database vẫn có service account token rộng.
+A database-only workload Pod still auto-mounts a broad service account token.
 
-**Phân tích:** dùng RBAC/identity tối thiểu, vô hiệu automount nếu không cần; hạn chế Pod egress tới API server và quản lý cloud workload identity riêng. Capabilities không thay quyền API.
+**Analysis:** apply least-privilege RBAC/identity and disable `automountServiceAccountToken` when unneeded; restrict Pod egress toward the API server and manage cloud workload identity separately. Capabilities do not substitute for API access governance.
 
-### Tình huống R — Failover làm Pod security yếu đi
+### Scenario R — Failover Weakens Pod Security
 
-Primary cluster enforce Restricted; DR cluster chỉ enforce Baseline và có NET_ADMIN exceptions rộng.
+The primary cluster enforces Restricted; the DR cluster enforces only Baseline and keeps broad `NET_ADMIN` exceptions.
 
-**Phân tích:** cần security parity trong IaC/PSA labels/admission policies, test cả authorized và denied Pods khi failover. HTTP 200 sau DR không chứng minh bảo mật tương đương.
+**Analysis:** enforce security parity across IaC, PSA labels, and admission policies, testing both allowed and denied Pods during failover drills. HTTP 200 after DR does not prove security parity.
 
-## 30. Runbook khi phát hiện Pod có network capability bất thường
+## 30. Runbook When Detecting a Pod With Unexpected Network Capabilities
 
-### Giai đoạn A — Xác minh và phân loại
+### Phase A — Verification and Triage
 
-1. Xác định **cluster, namespace, Pod UID, owner, node và deployment revision**.
-2. Đọc **spec + các securityContext** của regular/init/ephemeral containers.
-3. Xác minh actual capability sets ở process được phép quan sát.
-4. Kiểm tra **hostNetwork/hostPID/hostIPC, privileged, hostPath, seccomp, user namespace**.
-5. Xác định mục đích hợp lệ: application, service mesh init, CNI node agent hay debug.
-6. Đối chiếu PSA/admission policy, Kubernetes RBAC, change ticket và audit.
-7. Đối chiếu CNI NetworkPolicy, egress gateway, firewall, service identity và logs.
-8. Xem có route/interface changes, unusual flows hoặc traffic tới metadata/management không.
-9. Bảo toàn evidence có kiểm soát và loại bỏ secret khỏi báo cáo.
+1. Identify **cluster, namespace, Pod UID, owner, node, and deployment revision**.
+2. Inspect **specs and every `securityContext`** across regular, init, and ephemeral containers.
+3. Verify actual process capability sets where observation is authorized.
+4. Check **`hostNetwork`/`hostPID`/`hostIPC`, `privileged`, `hostPath`, seccomp, and user namespaces**.
+5. Determine legitimate purpose: business application, service mesh init, CNI node agent, or debug.
+6. Cross-check PSA/admission policies, Kubernetes RBAC, change tickets, and audit trails.
+7. Cross-check CNI NetworkPolicy, egress gateways, firewalls, service identity, and logs.
+8. Check for route/interface alterations, unusual flows, or requests toward metadata/management endpoints.
+9. Preserve evidence under access control and redact secrets from reports.
 
-### Giai đoạn B — Giảm tác động
+### Phase B — Mitigation
 
-- Với **business Pod NET_ADMIN/NET_RAW không cần**: chuẩn bị manifest least privilege và rollout/rollback có kiểm soát.
-- Với **hostNetwork/privileged trái policy**: phối hợp security/SRE khoanh vùng, ngăn thêm Pod cấu hình tương tự qua admission, tránh xóa bừa làm đứt hạ tầng.
-- Với **node CNI agent**: xác nhận owner, image integrity, quyền cần thiết; không tắt CNI/agent toàn cluster trước khi có phương án traffic recovery.
-- Với **credential leakage**: đánh giá/rotate/revoke token, cloud IAM và service account permissions.
-- Với **lateral movement/egress abuse**: tăng scope firewall/CNI isolation có chọn lọc theo incident policy và xác minh legitimate traffic.
-- Với **policy drift**: khôi phục policy-as-code version đã được phê duyệt, sửa quyền sửa namespace labels hoặc admission exceptions.
+- For **unneeded `NET_ADMIN`/`NET_RAW` on business Pods**: prepare least-privilege manifests and controlled rollout/rollback.
+- For **out-of-policy `hostNetwork`/`privileged` workloads**: coordinate with security/SRE to quarantine, block further instances via admission, and avoid destructive deletions that break infrastructure.
+- For **node CNI agents**: confirm owner, image integrity, and required privileges; never shut down cluster-wide CNI/agents without a traffic recovery plan.
+- For **suspected credential exposure**: assess/rotate/revoke tokens, cloud IAM, and service account permissions.
+- For **lateral movement/egress abuse**: selectively tighten firewall/CNI isolation under incident policy while validating legitimate traffic.
+- For **policy drift**: restore approved policy-as-code versions and lock down edits to namespace labels or admission exceptions.
 
-### Giai đoạn C — Phục hồi
+### Phase C — Recovery
 
-1. Mở các đường mạng nghiệp vụ cần thiết bằng NetworkPolicy, không mở quyền kernel không cần.
-2. Deploy phiên bản Pod có securityContext đúng ở lab/canary.
-3. Kiểm tra application health, startup, readiness và user-facing SLO.
-4. Kiểm tra process capability sets và admission decision.
-5. Chạy negative tests cho privileged/NET_ADMIN/hostNetwork ngoài scope.
-6. Xác minh CNI/mesh/firewall path và telemetry không bị bypass.
-7. Kiểm tra DNS, cloud IAM, TLS và authorized API calls.
-8. Đảm bảo DR/failover cluster giữ profile tương đương.
+1. Permit needed business flows via NetworkPolicy rather than relaxing kernel privileges.
+2. Deploy Pod manifests with hardened `securityContext` through lab/canary.
+3. Verify application health, startup, readiness, and user-facing SLOs.
+4. Confirm runtime process capability sets and admission verdicts.
+5. Run negative tests for out-of-scope `privileged`/`NET_ADMIN`/`hostNetwork`.
+6. Confirm CNI/mesh/firewall paths and telemetry cannot be bypassed.
+7. Validate DNS, cloud IAM, TLS, and authorized API calls.
+8. Confirm DR/failover clusters preserve equivalent profiles.
 
-### Giai đoạn D — Hậu kiểm
+### Phase D — Post-Incident Review
 
-Báo cáo root cause:
-- Ai đã cấp capability và vì sao?
-- Capability có thực sự cần hay do debug convenience?
-- Có Pod type/subresource nào policy chưa bao phủ?
-- PSS Baseline/Restricted hoặc exemption nào bị cấu hình sai?
-- Network datapath/sensor có blind spot không?
-- Admission, RBAC hoặc CI test nào thiếu?
-- Có tác động tới dữ liệu, availability hoặc node kernel không?
-- Ai chịu trách nhiệm sửa, hạn hoàn thành và bằng chứng hồi quy?
+Document root causes:
+- Who granted the capability and why?
+- Was it truly required or left over from debugging convenience?
+- Did policies miss a Pod type or subresource?
+- Were PSS Baseline/Restricted or exemptions misconfigured?
+- Did the network datapath/sensors have blind spots?
+- Which admission, RBAC, or CI checks were missing?
+- Was there any impact on data, availability, or node kernels?
+- Who owns remediation, target due date, and regression evidence?
 
-Đóng sự cố dựa trên **runtime privilege và network enforcement được chứng minh**, không chỉ vì Deployment đã đổi YAML.
+Close the incident based on **verified runtime privileges and network enforcement**, not merely a YAML commit.
 
-## 31. Sai lầm thường gặp
+## 31. Common Mistakes
 
-1. **Coi Linux capability là Kubernetes permission.** Capability cho kernel process; RBAC cho Kubernetes API.
-2. **Coi UID 0 đồng nghĩa có mọi capability.** Runtime có thể drop/bounding set.
-3. **Coi non-root đồng nghĩa không có NET_ADMIN/NET_RAW.** Capability có thể được add.
-4. **Coi NET_ADMIN tự động cho phép sửa host routing.** Namespace quyết định phạm vi.
-5. **Coi NET_ADMIN vô hại trong Pod riêng.** Nó có thể làm thay đổi shared Pod networking.
-6. **Cho business app NET_ADMIN để debug.** Tăng đặc quyền lâu dài.
-7. **Cho privileged để bind cổng 80.** Quá rộng so với nhu cầu.
-8. **Quên Service/Ingress có thể map cổng ngoài sang 8080.** Cấp NET_BIND_SERVICE không cần thiết.
-9. **Không xét ip_unprivileged_port_start.** Low-port capability requirement có thể khác.
-10. **Coi NET_RAW cần cho mọi ping.** ICMP datagram sockets có thể hoạt động không cần nó.
-11. **Coi NET_RAW cho phép sniff toàn cluster.** Namespace, interfaces, CNI giới hạn visibility.
-12. **Chạy raw packet utilities mà không có authorization.** Debug phải giới hạn scope.
-13. **Coi CAP_BPF đủ thao tác mọi eBPF hooks.** Kernel/version/other caps khác nhau.
-14. **Cấp SYS_ADMIN cho network agent vì “một capability”.** Đây là quyền cực rộng.
-15. **Dùng hostNetwork cho web API thông thường.** Tăng blast radius, khó áp policy như Pod thường.
-16. **Coi hostPort giống hostNetwork.** Cơ chế khác nhưng đều cần đánh giá exposure.
-17. **Tin một Pod có network namespace riêng là có kernel riêng.** Kernel vẫn được chia sẻ.
-18. **Đặt hai workload khác mức tin cậy trong cùng Pod.** Chia sẻ localhost/Pod IP.
-19. **Hardening app nhưng bỏ init/sidecar.** Thành phần khác vẫn có đặc quyền.
-20. **Không kiểm soát ephemeralcontainers.** Debug có thể tăng rủi ro.
-21. **Coi PSS Baseline yêu cầu drop ALL.** Restricted mới có yêu cầu drop ALL tương ứng.
-22. **Coi PSS Restricted thay NetworkPolicy.** Không tự giới hạn egress.
-23. **Coi NetworkPolicy drop NET_ADMIN.** Nó lọc traffic, không sửa capability sets.
-24. **Tin NetworkPolicy object đã được thực thi.** CNI phải hỗ trợ và enforce.
-25. **Bỏ qua user namespaces/LSM/seccomp.** Rủi ro cần xét tổ hợp.
-26. **Đặt allowPrivilegeEscalation false rồi coi process vô quyền.** Không thu hồi quyền đang có.
-27. **Dùng seccomp Unconfined để giải quyết ngay app lỗi.** Bỏ phòng vệ không cần thiết.
-28. **Bỏ qua sysctls network và node-level settings.** Có thể đổi ngưỡng quyền/đường đi.
-29. **Đặt privileged CNI agent chung namespace business không kiểm soát.** Exemption quá rộng.
-30. **Cho developer sửa namespace PSA labels.** Có thể làm yếu admission.
-31. **Chỉ kiểm tra Deployments mà không kiểm tra Pod/Job/DaemonSet.** Bỏ đường tạo khác.
-32. **Quên init/ephemeral trong policy checks.** Bypass policy content validation.
-33. **Không kiểm tra admission fail mode.** Webhook outage có thể fail-open/fail-closed ngoài ý định.
-34. **Cho service account cloud/K8s quyền rộng vì Pod drop ALL.** Kernel privilege khác API identity.
-35. **Không bảo vệ localhost admin APIs.** Cùng Pod có thể gọi nhau.
-36. **Bỏ qua CNI datapath và hostNetwork exceptions.** Kiểm thử Pod thường không đại diện node agent.
-37. **Chỉ test HTTP 200, không test denied privilege.** Không biết admission có enforce.
-38. **Không kiểm tra nhiều node/kernel versions.** Default seccomp/cap behavior khác.
-39. **Không có owner/expiry cho quyền ngoại lệ.** Privileged trở thành mặc định không được xét lại.
-40. **Coi một thay đổi securityContext là đã giải quyết incident.** Cần runtime readback và negative tests.
+1. **Equating Linux capabilities with Kubernetes permissions.** Capabilities govern kernel process rights; RBAC governs the Kubernetes API.
+2. **Assuming UID 0 always holds every capability.** Runtimes drop capabilities and restrict bounding sets.
+3. **Assuming non-root means zero `NET_ADMIN`/`NET_RAW`.** Capabilities can still be added.
+4. **Assuming `NET_ADMIN` automatically modifies host routing.** Scope depends on the network namespace.
+5. **Assuming `NET_ADMIN` is harmless inside an isolated Pod.** It can alter shared Pod networking.
+6. **Leaving `NET_ADMIN` on business apps for debugging.** Permanently widens kernel privileges.
+7. **Enabling `privileged` merely to bind port 80.** Excessively broad for the requirement.
+8. **Forgetting Service/Ingress can map external 80/443 to 8080.** Leads to unnecessary `NET_BIND_SERVICE` grants.
+9. **Ignoring `ip_unprivileged_port_start`.** Low-port capability thresholds vary by environment.
+10. **Assuming `NET_RAW` is required for every `ping`.** ICMP datagram sockets work without it in many setups.
+11. **Assuming `NET_RAW` lets a Pod sniff the entire cluster.** Namespaces, interfaces, and CNI limit visibility.
+12. **Running raw packet tools without authorization.** Diagnostics must stay tightly scoped.
+13. **Assuming `CAP_BPF` alone enables all eBPF hooks.** Kernels, versions, and companion capabilities vary.
+14. **Granting `SYS_ADMIN` to a network agent as "just one capability".** It is an extraordinarily broad privilege.
+15. **Using `hostNetwork` for ordinary web APIs.** Increases blast radius and complicates Pod-style policy enforcement.
+16. **Equating `hostPort` with `hostNetwork`.** Distinct mechanisms, yet both require exposure assessment.
+17. **Assuming a separate network namespace means a separate kernel.** The node kernel remains shared.
+18. **Co-locating workloads of differing trust inside one Pod.** They share loopback and Pod IP.
+19. **Hardening the main app while ignoring init/sidecar containers.** Companion containers can keep dangerous privileges.
+20. **Leaving `ephemeralcontainers` ungoverned.** Debugging can reintroduce privilege escalation.
+21. **Assuming PSS Baseline mandates `drop ALL`.** Restricted requires `drop ALL`; Baseline only restricts additions.
+22. **Treating PSS Restricted as a NetworkPolicy replacement.** It does not restrict network egress.
+23. **Assuming NetworkPolicy strips `NET_ADMIN`.** It filters traffic, not process capability sets.
+24. **Assuming a NetworkPolicy YAML object is automatically enforced.** The CNI must support and actively enforce it.
+25. **Ignoring user namespaces, LSMs, and seccomp.** Risk must be assessed across all layers combined.
+26. **Setting `allowPrivilegeEscalation: false` and assuming the process is unprivileged.** It does not remove existing rights.
+27. **Switching seccomp to `Unconfined` to silence an app error.** Unnecessarily discards protection.
+28. **Ignoring network sysctls and node-level settings.** They can shift privilege thresholds and packet paths.
+29. **Placing privileged CNI agents in uncontrolled business namespaces.** Creates overly wide exemptions.
+30. **Letting developers edit namespace PSA labels.** Allows weakening admission enforcement.
+31. **Scanning only Deployments while ignoring raw Pods/Jobs/DaemonSets.** Leaves alternative creation paths unguarded.
+32. **Omitting init/ephemeral containers in policy checks.** Creates content-validation bypasses.
+33. **Overlooking admission fail modes.** Webhook outages can fail-open or fail-closed unexpectedly.
+34. **Giving broad cloud/K8s tokens because the Pod uses `drop ALL`.** Kernel privilege differs from API identity.
+35. **Leaving `localhost` admin APIs unauthenticated.** Co-located containers in the same Pod can call them.
+36. **Ignoring CNI datapath and `hostNetwork` exceptions.** Normal Pod tests do not represent node agents.
+37. **Testing only HTTP 200 without testing denied privileges.** Leaves admission enforcement unverified.
+38. **Skipping multi-node/multi-kernel-version testing.** Default seccomp and capability behaviors vary.
+39. **Granting exceptions without owner or expiry.** Temporary privileges turn permanent.
+40. **Treating a `securityContext` edit as full incident closure.** Requires runtime readback and negative verification.
 
-## 32. Checklist triển khai Pod security theo network capability
+## 32. Implementation Checklist for Network-Capability Pod Security
 
-- [ ] Có inventory workloads, namespaces, owners và độ nhạy của dữ liệu.
-- [ ] Xác định container nào thực sự cần capability mạng đặc biệt.
-- [ ] Không cấp NET_ADMIN cho business API/worker thông thường.
-- [ ] Không cấp NET_RAW nếu không có nhu cầu raw/packet socket được phê duyệt.
-- [ ] Không cấp SYS_ADMIN/CAP_BPF/PERFMON cho application Pods ngoài exception.
-- [ ] Có **capabilities.drop: [ALL]** cho các containers thuộc phạm vi Restricted.
-- [ ] Chỉ add NET_BIND_SERVICE khi low-port requirement thực tế cần.
-- [ ] Đã cân nhắc dùng containerPort trên 1024 và Service/Ingress port mapping.
-- [ ] Có runAsNonRoot và UID/GID phù hợp image.
-- [ ] Có allowPrivilegeEscalation: false và privileged: false.
-- [ ] Có seccomp RuntimeDefault/Localhost phù hợp và thử với runtime thật.
-- [ ] Xem xét AppArmor/SELinux/user namespaces khi nền tảng hỗ trợ.
-- [ ] Đã kiểm tra root filesystem, writable mounts và capability file effects.
-- [ ] Không dùng hostNetwork, hostPID, hostIPC, hostPath ở app thông thường.
-- [ ] hostPort có owner, port range và network exposure review.
-- [ ] Đã kiểm tra **init containers và sidecars**, không chỉ main app.
-- [ ] Có chính sách RBAC/admission riêng cho ephemeral debug containers.
-- [ ] Dùng PSA Restricted cho app namespaces nơi workload tương thích.
-- [ ] Có audit/warn pilot và policy version pinning khi rollout PSA.
-- [ ] Exemptions cho CNI/node agents hẹp, có owner, review và audit.
-- [ ] Người deploy ứng dụng không thể tự bỏ PSA labels.
-- [ ] Admission policy bao phủ Pod/Deployment/Job/DaemonSet và subresources thích hợp.
-- [ ] Có network egress/ingress NetworkPolicy theo least privilege.
-- [ ] Đã xác minh CNI enforcement và hostNetwork behavior theo vendor.
-- [ ] Có TLS/mTLS và application authorization, không tin private IP.
-- [ ] Cloud metadata/IAM và Kubernetes API tokens được cấp tối thiểu.
-- [ ] Không cấp NET_ADMIN chỉ để sidecar redirect nếu CNI-managed mode khả thi.
-- [ ] Có telemetry CNI/mesh/firewall và Kubernetes audit với data minimization.
-- [ ] Có log/alert khi Pod mới add NET_ADMIN, NET_RAW hoặc privileged.
-- [ ] Có guardrails cho network sysctls/unsafe sysctls.
-- [ ] Test process CapEff/CapBnd trong lab đúng process, container và node.
-- [ ] Test admission rejection cho privileged/hostNetwork/NET_ADMIN trái policy.
-- [ ] Test legitimate API/DNS/metrics traffic vẫn phục vụ đúng.
-- [ ] Test denied egress và lateral flows trên Pod thường.
-- [ ] Có policy parity giữa clusters, node pools và DR/failover.
-- [ ] Mỗi ngoại lệ có lý do, owner, expiry và rollback.
-- [ ] Network incident runbook không khuyến khích sửa host firewall/route tùy tiện.
-- [ ] Sau upgrade Kubernetes/CNI/runtime, thực hiện regression tests.
-- [ ] Security review xem cả namespace trust boundary và quyền sửa workloads.
-- [ ] Không coi một manifest tuân thủ PSS là bằng chứng đủ cho toàn bộ hệ thống.
+- [ ] Inventory workloads, namespaces, owners, and data sensitivity.
+- [ ] Identify which containers genuinely require special network capabilities.
+- [ ] Do not grant `NET_ADMIN` to ordinary business APIs/workers.
+- [ ] Do not grant `NET_RAW` absent an approved raw/packet socket requirement.
+- [ ] Do not grant `SYS_ADMIN`/`CAP_BPF`/`PERFMON` to application Pods outside exceptions.
+- [ ] Enforce **`capabilities.drop: [ALL]`** on containers within Restricted scope.
+- [ ] Add `NET_BIND_SERVICE` only when low-port binding is genuinely required.
+- [ ] Evaluate `containerPort` > 1024 paired with Service/Ingress port mapping first.
+- [ ] Set `runAsNonRoot` and image-appropriate UID/GID.
+- [ ] Set `allowPrivilegeEscalation: false` and `privileged: false`.
+- [ ] Apply compliant seccomp (`RuntimeDefault`/`Localhost`) and validate against the real runtime.
+- [ ] Evaluate AppArmor/SELinux/user namespaces where platform-supported.
+- [ ] Audit root filesystem writability, writable mounts, and file capability bits.
+- [ ] Prohibit `hostNetwork`, `hostPID`, `hostIPC`, and `hostPath` on ordinary apps.
+- [ ] Require owner, port range, and exposure review for any `hostPort`.
+- [ ] Audit **init containers and sidecars**, not solely the main container.
+- [ ] Enforce dedicated RBAC/admission controls for ephemeral debug containers.
+- [ ] Apply PSA Restricted to compatible app namespaces.
+- [ ] Pilot with `audit`/`warn` and pin policy versions during PSA rollout.
+- [ ] Keep CNI/node-agent exemptions narrow with owner, review, and audit trails.
+- [ ] Prevent app deployers from modifying PSA namespace labels.
+- [ ] Cover Pods/Deployments/Jobs/DaemonSets and subresources in admission policies.
+- [ ] Enforce least-privilege ingress/egress NetworkPolicies.
+- [ ] Verify CNI enforcement and `hostNetwork` behavior against vendor docs and tests.
+- [ ] Enforce TLS/mTLS and application authorization; never trust private IPs alone.
+- [ ] Minimize cloud metadata/IAM and Kubernetes API tokens.
+- [ ] Avoid `NET_ADMIN` for sidecar redirection whenever CNI-managed mode is viable.
+- [ ] Enable CNI/mesh/firewall telemetry and Kubernetes auditing with data minimization.
+- [ ] Alert when new Pods add `NET_ADMIN`, `NET_RAW`, or `privileged`.
+- [ ] Enforce guardrails on network sysctls and unsafe sysctls.
+- [ ] Verify process `CapEff`/`CapBnd` in lab per process, container, and node.
+- [ ] Test admission rejection for out-of-policy `privileged`/`hostNetwork`/`NET_ADMIN`.
+- [ ] Confirm legitimate API/DNS/metrics traffic keeps flowing properly.
+- [ ] Verify denied egress and lateral flows on regular Pods.
+- [ ] Maintain policy parity across clusters, node pools, and DR/failover.
+- [ ] Track justification, owner, expiry, and rollback for every exception.
+- [ ] Keep node firewall/route hacks out of standard network incident runbooks.
+- [ ] Re-run regression tests after Kubernetes/CNI/runtime upgrades.
+- [ ] Include namespace trust boundaries and workload mutation permissions in security reviews.
+- [ ] Never treat a PSS-compliant manifest alone as full-system security proof.
 
-## 33. Bảng thuật ngữ tham khảo nhanh
+## 33. Quick Reference Glossary
 
-| Thuật ngữ | Giải thích |
+| Term | Explanation |
 |---|---|
-| **Capability set** | Tập quyền kernel rời rạc của process |
-| **CAP_NET_ADMIN** | Capability quản lý nhiều thao tác network stack có đặc quyền |
-| **CAP_NET_RAW** | Capability liên quan raw và packet sockets |
-| **CAP_NET_BIND_SERVICE** | Capability bind privileged network ports trong điều kiện kernel |
-| **CAP_BPF** | Capability liên quan các thao tác BPF có đặc quyền trên kernel hỗ trợ |
-| **Network namespace** | Miền cô lập interfaces, routes, sockets và nhiều network settings |
-| **User namespace** | Miền ánh xạ UID/GID và phạm vi kiểm tra capability |
-| **hostNetwork** | Pod dùng network namespace của node |
-| **Privileged** | Chế độ runtime mở rộng mạnh quyền và truy cập host/kernel |
-| **securityContext** | Cấu hình security kernel/runtime cho Pod hoặc container theo field |
+| **Capability set** | Discrete kernel privilege sets held by a process |
+| **CAP_NET_ADMIN** | Capability governing privileged network stack administration |
+| **CAP_NET_RAW** | Capability governing raw and packet sockets |
+| **CAP_NET_BIND_SERVICE** | Capability to bind privileged network ports per kernel rules |
+| **CAP_BPF** | Capability governing privileged BPF operations on supporting kernels |
+| **Network namespace** | Isolation domain for interfaces, routes, sockets, and many network settings |
+| **User namespace** | Domain mapping UIDs/GIDs and scoping capability checks |
+| **hostNetwork** | Pod shares the node's network namespace |
+| **Privileged** | Runtime mode broadly expanding host/kernel access and privileges |
+| **`securityContext`** | Kernel/runtime security settings configured per Pod or container |
 | **PSS** | Pod Security Standards: Privileged, Baseline, Restricted |
-| **PSA** | Pod Security Admission, áp PSS theo namespace labels/modes |
-| **CNI** | Plugin/network data plane triển khai kết nối và có thể NetworkPolicy |
-| **NetworkPolicy** | Kubernetes API khai báo policy ingress/egress cho Pods khi CNI hỗ trợ |
-| **Seccomp** | Bộ lọc syscalls cho process |
-| **AppArmor/SELinux** | Các cơ chế mandatory access control theo profile/label |
+| **PSA** | Pod Security Admission enforcing PSS via namespace labels/modes |
+| **CNI** | Plugin/network dataplane providing connectivity and optionally NetworkPolicy |
+| **NetworkPolicy** | Kubernetes API declaring ingress/egress traffic rules for Pods when supported by CNI |
+| **Seccomp** | Syscall filter applied to processes |
+| **AppArmor/SELinux** | Profile/label-based mandatory access control mechanisms |
 | **LSM** | Linux Security Modules framework |
-| **RBAC** | Quyền API theo role/verbs/resources trong Kubernetes |
-| **Admission** | Điểm kiểm soát request trước khi tài nguyên được chấp nhận |
-| **Service mesh** | Lớp traffic identity/routing/telemetry thường dùng proxy hoặc datapath |
-| **Egress gateway** | Điểm xử lý lưu lượng đi ra theo policy |
-| **Pod UID** | Định danh instance Pod; không đồng nhất với IP có thể tái sử dụng |
+| **RBAC** | Role/verb/resource-based API authorization in Kubernetes |
+| **Admission** | Control point evaluating requests before resources are persisted |
+| **Service mesh** | Traffic identity/routing/telemetry layer typically using proxies or datapaths |
+| **Egress gateway** | Policy enforcement point handling outbound traffic |
+| **Pod UID** | Unique identifier for a Pod instance; distinct from reusable Pod IPs |
 
-## 34. Tổng kết
+## 34. Summary
 
-**Pod security liên quan đến network capability** đòi hỏi phân biệt **đặc quyền kernel của process** với **quyền kết nối qua mạng**. **NET_ADMIN** có thể tác động networking trong phạm vi namespace được cấp; **NET_RAW** liên quan raw/packet sockets; **NET_BIND_SERVICE** là ngoại lệ hẹp cho privileged ports theo cấu hình kernel. Chúng không tự chứng minh Pod có thể truy cập mọi mạng, cũng không được giả định vô hại chỉ vì Pod có IP riêng.
+**Pod security related to network capabilities** requires separating **process kernel privileges** from **network connectivity permissions**. **`NET_ADMIN`** can modify networking within the granted namespace scope; **`NET_RAW`** governs raw/packet sockets; **`NET_BIND_SERVICE`** is a narrow exception for privileged ports depending on kernel settings. None of them automatically mean a Pod can reach every network, nor can any capability be assumed harmless merely because a Pod has an isolated IP.
 
-Đối với ứng dụng thông thường, điểm xuất phát tốt là **non-root, drop ALL capabilities, không privilege escalation, seccomp phù hợp, không privileged/hostNetwork**, kết hợp **Pod Security Standards Restricted/Admission**, RBAC và policy-as-code. Với những node CNI/observability agents thực sự cần quyền cao, sử dụng **ngoại lệ nhỏ nhất, có owner, audit và kiểm thử**. Để tạo ranh giới phòng vệ thực sự trong **SECURITY_NETWORK_SECURITY**, bổ sung **NetworkPolicy/CNI, firewall/segmentation, TLS/mTLS, workload identity, kiểm soát egress, monitoring và kiểm thử cả luồng được phép lẫn quyền bị từ chối**.
+For ordinary applications, the right starting baseline is **non-root execution, `drop ALL` capabilities, `allowPrivilegeEscalation: false`, appropriate seccomp, and no `privileged`/`hostNetwork`**, backed by **Pod Security Standards Restricted/Admission**, RBAC, and policy-as-code. For node CNI/observability agents that genuinely need elevated privileges, enforce **minimal scoped exceptions with owners, auditing, and testing**. To establish real defense-in-depth in **SECURITY_NETWORK_SECURITY**, pair these controls with **NetworkPolicy/CNI, firewalls/segmentation, TLS/mTLS, workload identity, egress governance, observability, and empirical testing of both permitted flows and denied privileges**.
 
-**Tiêu chí hoàn thành không phải một YAML đẹp hay một lệnh curl thành công**: cần chứng minh process có đúng capabilities tại runtime, Pod/host namespaces không mở rộng ngoài ý định, admission thực sự từ chối cấu hình nguy hiểm, và network traffic vẫn tuân thủ chính sách sau khi scale, debug, nâng cấp hoặc failover.
+**Completion is never proved by clean YAML or a single succeeding `curl` command**: you must prove processes hold only intended capabilities at runtime, Pod/host namespaces do not widen unexpectedly, admission rejects unsafe specs, and network traffic continues obeying policy across scaling, debugging, upgrades, and failovers.

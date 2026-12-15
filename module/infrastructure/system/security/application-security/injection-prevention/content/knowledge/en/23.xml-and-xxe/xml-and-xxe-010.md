@@ -1,142 +1,142 @@
-# XML error handling: xử lý lỗi XML an toàn, nhất quán và không làm lộ dữ liệu
+# XML Error Handling: Safe, Consistent, and Non-Leaking XML Error Processing
 
-> **Chương:** XML và XXE  
+> **Chapter:** XML and XXE  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Trọng tâm:** Cách ứng dụng phát hiện, phân loại, phản hồi, ghi log và phục hồi khi gặp XML không hợp lệ hoặc có cấu trúc nguy hiểm; đặc biệt là những lỗi liên quan DTD, XML External Entity (XXE), resource resolution, XML Schema, giới hạn tài nguyên và dữ liệu đi qua các sink khác.
+> **Focus:** How applications detect, classify, respond to, log, and recover from invalid or dangerous XML structures; specifically errors involving DTDs, XML External Entities (XXE), resource resolution, XML Schema, resource limits, and data flowing to downstream sinks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **lỗi cú pháp XML**, **lỗi chính sách bảo mật của parser**, **lỗi schema**, **lỗi dữ liệu nghiệp vụ**, **lỗi phân quyền** và **lỗi hệ thống**.
-2. Giải thích vì sao lỗi ở giai đoạn parser không được kích hoạt việc **fallback sang cấu hình yếu hơn**, và vì sao kiểm tra sau parse thường quá muộn để chặn XXE.
-3. Thiết kế response XML/API có **mã lỗi ổn định, thông điệp an toàn, request ID** và HTTP status phù hợp mà không phản chiếu raw input, parser trace, file path hay URI nhạy cảm.
-4. Ghi log/telemetry XML errors đủ để điều tra nhưng không làm lộ **secret, PII, raw XML, URI nội bộ hoặc stack trace** cho client.
-5. Thực hiện luồng **fail closed**, giới hạn kích thước và tài nguyên, validation theo thứ tự, không ghi dữ liệu nửa vời khi XML bị lỗi.
-6. Triển khai những ví dụ xử lý ngoại lệ an toàn với **Python defusedxml**, **Java JAXP** và **.NET XmlReader**.
-7. Hiểu những lỗi riêng ở XML Schema, XSLT, XInclude, chữ ký XML và parser lồng nhau.
-8. Viết **unit/integration tests** kiểm chứng cả response, logging, zero unauthorized I/O, timeout và tính toàn vẹn nghiệp vụ.
+1. Distinguish **XML syntax errors**, **parser security policy violations**, **schema errors**, **business data errors**, **authorization failures**, and **system errors**.
+2. Explain why parser-stage errors must never trigger **fallback to a weaker configuration**, and why post-parse checks are usually too late to block XXE.
+3. Design XML/API error responses with **stable error codes, safe messages, request IDs**, and appropriate HTTP statuses without echoing raw input, parser traces, file paths, or sensitive URIs.
+4. Log/emit telemetry for XML errors with enough detail for investigation without leaking **secrets, PII, raw XML, internal URIs, or stack traces** to clients.
+5. Implement a **fail-closed** flow with size and resource limits, ordered validation, and zero partial writes when XML fails.
+6. Implement safe exception-handling examples in **Python `defusedxml`**, **Java JAXP**, and **.NET `XmlReader`**.
+7. Understand error specifics in XML Schema, XSLT, XInclude, XML signatures, and nested parsers.
+8. Write **unit/integration tests** verifying responses, logging, zero unauthorized I/O, timeouts, and business integrity.
 
-## 1. Vì sao XML error handling là một phần của phòng vệ injection?
+## 1. Why Is XML Error Handling Part of Injection Defense?
 
-Một ứng dụng nhập XML thường có pipeline như sau:
+An XML-importing application typically has a pipeline like this:
 
 ```mermaid
 flowchart TD
-    A["HTTP XML / file upload / queue"] --> B["Kiểm tra quyền và giới hạn byte"]
-    B --> C["XML parser cấu hình an toàn"]
+    A["HTTP XML / file upload / queue"] --> B["Permission checks and byte limits"]
+    B --> C["Securely configured XML parser"]
     C --> D["XML structure / schema validation"]
     D --> E["Object-level authorization + business validation"]
-    E --> F["Ghi dữ liệu / phát sự kiện / trả kết quả"]
+    E --> F["Persist data / emit events / return result"]
     C --> G["Parser exception"]
     D --> H["Schema error"]
     E --> I["Business / permission error"]
-    G --> J["Bản đồ lỗi có kiểm soát"]
+    G --> J["Controlled error mapping"]
     H --> J
     I --> J
-    J --> K["Response an toàn + log/audit đã giảm dữ liệu"]
+    J --> K["Safe response + data-minimized logs/audit"]
 ```
 
-XML không chỉ là một string. Tùy parser và tùy cấu hình, quá trình đọc XML có thể diễn giải **DTD, entity declarations, external resources**, schema hoặc transformation. Khi đầu vào không tin cậy kích hoạt đường xử lý này, nó có thể tạo request HTTP hoặc đọc file **ngay trong quá trình parse**.
+XML is not merely a string. Depending on the parser and configuration, reading XML can interpret **DTDs, entity declarations, external resources**, schemas, or transformations. When untrusted input activates those paths, it can trigger HTTP requests or file reads **during parsing itself**.
 
-Hệ quả: **lỗi được phát hiện sau parse không bảo đảm side effect chưa xảy ra**. Nếu một parser đã tải external entity rồi báo “XML không hợp lệ”, việc ứng dụng trả HTTP 400 không xóa được request đã gửi hoặc file đã bị đọc.
+Consequence: **errors caught after parsing do not guarantee side effects have not already occurred**. If a parser fetched an external entity and then reported "invalid XML", returning HTTP 400 does not undo the outbound request or file read.
 
-**Nguyên tắc cốt lõi:** phòng vệ thực thi **trước và trong lúc parse**; error handling là lớp quyết định **từ chối an toàn, không thử lại yếu hơn, không lộ thông tin, không để trạng thái nửa vời**.
+**Core principle:** enforcement happens **before and during parsing**; error handling is the layer ensuring **safe rejection, no weaker retries, no information leakage, and no partial state**.
 
-### 1.1. Ba mục tiêu đồng thời
+### 1.1. Three Simultaneous Goals
 
-- **Tính bảo mật (confidentiality):** không đưa nội dung entity, đường dẫn file, cấu hình server, token, dữ liệu cá nhân hoặc stack trace vào response.
-- **Tính toàn vẹn (integrity):** XML lỗi không tạo bản ghi, thay quyền, phát event hoặc thực hiện cập nhật một phần.
-- **Tính sẵn sàng (availability):** XML quá lớn, nhiều node, entity expansion hoặc processor treo phải được từ chối/giới hạn tài nguyên.
+- **Confidentiality:** never put entity contents, file paths, server configs, tokens, personal data, or stack traces into responses.
+- **Integrity:** rejected XML must not create records, alter permissions, emit events, or perform partial updates.
+- **Availability:** oversized XML, excessive node counts, entity expansion, or hung processors must be rejected/resource-bounded.
 
-### 1.2. Những điều error handling không làm được một mình
+### 1.2. What Error Handling Cannot Do Alone
 
-Một `try/catch` quanh parser không tự ngăn XXE, SSRF hay DoS; nó chỉ bắt exception **nếu có**. Nếu cấu hình vẫn cho phép external entities, một XML có thể được parse thành công sau khi đọc file nhạy cảm mà **không ném lỗi nào**. Vì vậy không thể xem “đã bắt tất cả parser exception” là bằng chứng an toàn.
+A `try/catch` around a parser does not by itself prevent XXE, SSRF, or DoS; it only catches exceptions **if raised**. If external entities remain enabled, malicious XML can parse cleanly after reading a sensitive file while **throwing zero errors**. Therefore, "we catch all parser exceptions" is never proof of safety.
 
-## 2. Phân loại lỗi XML theo từng ranh giới
+## 2. Classifying XML Errors by Boundary
 
-Cách phân loại hữu ích nhất là dựa vào **giai đoạn nào phát hiện lỗi và hành động cần thực hiện**, không chỉ tên exception của thư viện.
+The most useful classification is based on **which stage detected the error and what action is required**, not just the library's exception name.
 
-| Nhóm | Ví dụ | Xử lý hợp lý |
+| Category | Example | Appropriate Handling |
 |---|---|---|
-| **Transport / request** | Content-Type không hỗ trợ, body vượt giới hạn, encoding không cho phép | Từ chối trước khi parser được tạo/chạy. |
-| **XML syntax / well-formedness** | Tag không đóng, quote sai, entity reference không khai báo, XML malformed | Thông báo chung “Tài liệu XML không hợp lệ”; không gửi nguyên parser message. |
-| **Security policy** | DOCTYPE bị cấm, entity declaration, external resource bị yêu cầu, giới hạn entity | Từ chối; không thử lại với parser cho phép DTD. |
-| **XML structure / schema** | Root sai, field thiếu, namespace sai, XML không đúng XSD do server chọn | Trả lỗi nghiệp vụ có mã ổn định, chỉ công bố field được phép. |
-| **Business value** | Số âm, ngày ngoài khoảng, trùng order ID | Không thay đổi dữ liệu; thông báo theo hợp đồng API. |
-| **Authentication / authorization** | Thiếu token, không có quyền nhập invoice, object thuộc tenant khác | Trả 401/403 hoặc response che tồn tại theo policy; không để lộ XML nội bộ. |
-| **Parser configuration / dependency** | Feature `disallow-doctype-decl` không hỗ trợ, external access flag thất bại | **Lỗi vận hành/bảo mật**, fail closed, không coi là “XML client sai”. |
-| **Resource / infrastructure** | Out-of-memory pressure, timeout, disk/network nội bộ không sẵn sàng | Dừng job theo quota, cleanup, response không tiết lộ nội bộ. |
-| **Downstream processor** | XSLT import thất bại, schema resolver lỗi, parse lại bởi một thư viện khác | Áp chính sách từng processor; không chuyển sang chế độ unrestricted. |
+| **Transport / request** | Unsupported Content-Type, body over limit, disallowed encoding | Reject before the parser is instantiated or run. |
+| **XML syntax / well-formedness** | Unclosed tags, bad quotes, undeclared entity references, malformed XML | Generic message `"Invalid XML document"`; do not forward raw parser message. |
+| **Security policy** | Prohibited DOCTYPE, entity declaration, requested external resource, entity limit | Reject; never retry with a DTD-allowing parser. |
+| **XML structure / schema** | Wrong root, missing field, wrong namespace, fails server-selected XSD | Return business error with stable code; expose only permitted fields. |
+| **Business value** | Negative numbers, out-of-range dates, duplicate order IDs | Do not mutate data; report per API contract. |
+| **Authentication / authorization** | Missing token, lacks invoice-import rights, cross-tenant object | Return 401/403 or existence-hiding response per policy; leak no internal XML. |
+| **Parser configuration / dependency** | `disallow-doctype-decl` unsupported, external access flag fails | **Operational/security failure**; fail closed; never treat as "client sent bad XML". |
+| **Resource / infrastructure** | Out-of-memory pressure, timeout, internal disk/network unavailable | Stop job per quota, clean up, return non-leaking response. |
+| **Downstream processor** | XSLT import fails, schema resolver error, re-parsed by another library | Enforce per-processor policy; never switch to unrestricted mode. |
 
-### 2.1. Một exception có thể đại diện nhiều nguyên nhân
+### 2.1. One Exception Class Can Represent Multiple Causes
 
-Ví dụ `SAXParseException` trong Java có thể báo XML malformed, DTD bị cấm, lỗi validation hoặc giới hạn resource. `XmlException` trong .NET cũng bao phủ nhiều tình huống. **Không nên phân loại nguyên nhân bảo mật chỉ bằng cách search text trong `exception.getMessage()`.**
+For instance, `SAXParseException` in Java can report malformed XML, prohibited DTDs, validation errors, or resource limits. `XmlException` in .NET similarly covers many cases. **Do not classify security causes solely by substring-searching `exception.getMessage()`.**
 
-Thông điệp parser có thể thay đổi theo version/provider/ngôn ngữ và đôi khi chứa **XML snippet, URI, tên file hoặc thông tin vị trí**. Nó phù hợp cho điều tra ở môi trường kiểm soát hơn là khóa API công khai.
+Parser messages vary across versions/providers/locales and sometimes contain **XML snippets, URIs, filenames, or positions**. They belong in controlled investigation channels rather than public API responses.
 
-### 2.2. Policy violation khác lỗi hệ thống
+### 2.2. Policy Violations Differ from System Errors
 
-- Nếu client gửi DOCTYPE trong endpoint **cấm DTD**, từ chối tài liệu là kết quả chính sách đúng.
-- Nếu ứng dụng **không thiết lập được** cờ cấm DTD khi khởi động, đây là **lỗi cấu hình hệ thống**. Không đánh dấu XML input là thủ phạm, và không cho ứng dụng parse với mặc định yếu.
-- Nếu một schema nội bộ do server quản lý bị thiếu, đó là lỗi dependency/deployment, không tự động là lỗi dữ liệu người dùng.
+- If a client sends DOCTYPE to an endpoint **prohibiting DTDs**, rejecting the document is the proper policy outcome.
+- If the application **fails to apply** the DTD-prohibiting flag at startup, that is a **system configuration error**. Do not blame the XML input, and never let the app parse with weak defaults.
+- If a server-managed internal schema is missing, that is a dependency/deployment failure, not automatically a user data error.
 
-Thiết kế error taxonomy phải giúp người vận hành phát hiện **sự cố cấu hình bảo mật**, thay vì che nó bằng mã chung “bad XML”.
+Error taxonomies must help operators detect **security configuration failures**, rather than masking them under a generic "bad XML" code.
 
-## 3. Xử lý lỗi phải bắt đầu trước khi parser nhận dữ liệu
+## 3. Error Handling Must Start Before the Parser Receives Data
 
-Đường xử lý an toàn cho một endpoint XML:
+Safe processing sequence for an XML endpoint:
 
-1. **Authentication / trust boundary:** xác định ai gửi, ai chịu trách nhiệm job và chính sách tenant.
-2. **Transport size limit:** giới hạn bytes tại reverse proxy/web framework/stream reader; không đọc hết một upload vô hạn rồi mới đo độ dài.
-3. **Content-Type/encoding policy:** chỉ chấp nhận định dạng và encoding được hỗ trợ; không biến mọi body thành XML theo suy đoán.
-4. **Parser cấu hình fail closed:** cấm DTD/entity/external resource nếu không cần; dùng resolver deny-all và giới hạn tài nguyên.
-5. **Parse trong phạm vi được kiểm soát:** timeout, giới hạn memory/depth/node/event theo khả năng; cleanup stream/reader khi lỗi.
-6. **Structure/schema validation:** root, namespace, element, attribute, số lượng và kiểu dữ liệu theo hợp đồng.
-7. **Business authorization + validation:** object ID/tenant/role, quota, trạng thái giao dịch.
-8. **Commit có kiểm soát:** chỉ ghi dữ liệu/phát event sau khi tất cả kiểm tra bắt buộc đã PASS.
-9. **Response/log:** thông điệp an toàn cho caller; telemetry có correlation ID và không chứa secret/raw XML.
+1. **Authentication / trust boundary:** identify the sender, job owner, and tenant policy.
+2. **Transport size limit:** cap bytes at the reverse proxy/web framework/stream reader; never read an unbounded upload into memory before checking length.
+3. **Content-Type/encoding policy:** accept only supported media types and encodings; never guess and treat arbitrary bodies as XML.
+4. **Fail-closed parser config:** disallow DTDs/entities/external resources if unneeded; attach a deny-all resolver and resource limits.
+5. **Controlled parse execution:** timeouts, memory/depth/node/event limits where supported; close streams/readers on failure.
+6. **Structure/schema validation:** root, namespace, elements, attributes, cardinality, and data types per contract.
+7. **Business authorization + validation:** object ID/tenant/role, quotas, transaction state.
+8. **Controlled commit:** write data/emit events only after all mandatory checks PASS.
+9. **Response/logs:** safe caller messages; telemetry with correlation IDs and zero secrets/raw XML.
 
-### 3.1. Không chỉ kiểm tra kích thước sau khi parse
+### 3.1. Do Not Check Size Only After Buffering/Parsing
 
 ```python
-# KHÔNG NÊN: ứng dụng đã đọc toàn bộ body, có thể rất lớn.
+# DO NOT: the application already read the entire, potentially huge body.
 xml_bytes = request.stream.read()
 if len(xml_bytes) > MAX_XML_BYTES:
     return error(413)
 ```
 
-Trong thực tế, đọc không giới hạn có thể đã tiêu tốn memory trước khi kiểm tra. Nên áp dụng giới hạn ngay ở proxy/ASGI/WSGI middleware và streaming đọc tối đa `MAX_XML_BYTES + 1` byte rồi từ chối nếu vượt.
+In practice, unbounded reads can exhaust memory before the check runs. Enforce caps right at proxy/ASGI/WSGI middleware and stream-read at most `MAX_XML_BYTES + 1` bytes before rejecting.
 
-### 3.2. Không dùng regex như XXE firewall
+### 3.2. Do Not Use Regex as an XXE Firewall
 
 ```python
-# KHÔNG ĐỦ: một chuỗi tìm từ khóa không thay cấu hình parser.
+# INSUFFICIENT: keyword substring checks do not replace parser config.
 if b"<!DOCTYPE" in xml_bytes:
     raise ValueError("Rejected")
 ```
 
-Có nhiều encoding và biến thể lexical; với XML malformed, parser có thể có cách xử lý khác. Mục tiêu là **parser không được phép resolve external entities** dù tiền kiểm tra chuỗi có nhận ra hay không. Nếu muốn có bước phát hiện sớm để tối ưu, vẫn phải giữ cấu hình parser an toàn làm ranh giới bắt buộc.
+There are multiple encodings and lexical variations; on malformed XML, parsers can behave differently. The goal is ensuring the **parser cannot resolve external entities** regardless of whether pre-checks catch a string. If adding early detection as an optimization, keep secure parser configuration as the mandatory boundary.
 
-### 3.3. Không “sửa dữ liệu” bằng fallback parser
+### 3.3. Do Not "Fix Data" with a Fallback Parser
 
 ```python
-# KHÔNG AN TOÀN: parser chặt lỗi -> retry bằng parser lỏng.
+# UNSAFE: strict parser fails -> retry with permissive parser.
 try:
     document = strict_parse(xml_bytes)
 except Exception:
     document = legacy_unsafe_parse(xml_bytes)
 ```
 
-Đây là **security downgrade**: một XML bị từ chối vì DOCTYPE/DTD/encoding lại được đưa vào parser thứ hai có external resolution bật.
+This is a **security downgrade**: XML rejected due to DOCTYPE/DTD/encoding gets fed into a second parser with external resolution enabled.
 
-Hướng đúng là trả lỗi thuộc một taxonomy ổn định, ghi nhận metadata phục vụ sửa tương thích, hoặc yêu cầu đối tác gửi lại XML theo schema. Nếu bắt buộc có luồng legacy hỗ trợ DTD, luồng đó phải được **thiết kế riêng, xác thực/định tuyến có chủ đích và giới hạn resolver**, không được kích hoạt chỉ vì parser an toàn ném exception.
+The right approach is returning an error under a stable taxonomy, logging metadata for compatibility fixes, or asking partners to resend conforming XML. If a legacy flow genuinely must support DTDs, that flow must be **explicitly designed, intentionally authenticated/routed, and resolver-restricted**, never triggered merely because the secure parser threw an exception.
 
-## 4. Định nghĩa response API an toàn và nhất quán
+## 4. Defining Safe, Consistent API Error Responses
 
-Một API thường cần cho caller biết **đã gửi dữ liệu sai ở đâu**, nhưng không cần tiết lộ nội bộ parser.
+An API often needs to tell callers **roughly where submitted data failed**, without revealing parser internals.
 
-Ví dụ phản hồi khi XML malformed:
+Example response for malformed XML:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -147,54 +147,54 @@ Cache-Control: no-store
 ```json
 {
   "type": "https://docs.example.invalid/problems/xml-invalid",
-  "title": "Tài liệu XML không hợp lệ",
+  "title": "Invalid XML document",
   "status": 400,
   "code": "XML_INVALID",
   "requestId": "req-demo-001",
-  "detail": "Không thể xử lý tài liệu XML theo định dạng được hỗ trợ."
+  "detail": "The XML document could not be processed in a supported format."
 }
 ```
 
-`docs.example.invalid` là URL minh họa cho mã lỗi có tài liệu, không phải endpoint thực tế. Ứng dụng có thể dùng response schema hiện có thay vì Problem Details; quan trọng là hợp đồng **nhất quán, an toàn, có thể kiểm thử**.
+`docs.example.invalid` is an illustrative error-documentation URL, not a live endpoint. Applications can use their existing response schema instead of Problem Details; what matters is a **consistent, safe, testable** contract.
 
-### 4.1. Bảng ánh xạ HTTP status tham khảo
+### 4.1. Reference HTTP Status Mapping Table
 
-| Điều kiện | HTTP status thường phù hợp | Public code gợi ý |
+| Condition | Typical Appropriate HTTP Status | Suggested Public Code |
 |---|---|---|
-| Content-Type không phải XML được hỗ trợ | `415 Unsupported Media Type` | `UNSUPPORTED_MEDIA_TYPE` |
-| Payload lớn hơn quota | `413 Content Too Large` | `PAYLOAD_TOO_LARGE` |
-| XML không well-formed | `400 Bad Request` | `XML_INVALID` |
-| DOCTYPE/entity bị cấm | `400 Bad Request` | `XML_UNSUPPORTED_FEATURE` |
-| XML hợp cú pháp nhưng không đúng cấu trúc/schema nghiệp vụ | `422 Unprocessable Content` hoặc `400` theo hợp đồng | `XML_SCHEMA_INVALID` |
-| Field nghiệp vụ không hợp lệ | `422` hoặc `400` theo hợp đồng | `INVALID_BUSINESS_DATA` |
-| Thiếu authentication | `401 Unauthorized` | `AUTH_REQUIRED` |
-| Không có quyền | `403 Forbidden` hoặc `404` nếu chính sách che tồn tại | `FORBIDDEN` |
-| Xung đột trạng thái nghiệp vụ | `409 Conflict` | `BUSINESS_CONFLICT` |
-| Vượt rate/concurrency limit | `429 Too Many Requests` hoặc `503` theo loại quota | `RATE_LIMITED` |
-| Parser/security feature không khởi tạo được | `500/503` tùy vận hành | `SERVICE_UNAVAILABLE` |
-| Downstream dependency tạm thời lỗi | `503 Service Unavailable` khi phù hợp | `SERVICE_UNAVAILABLE` |
+| Unsupported non-XML Content-Type | `415 Unsupported Media Type` | `UNSUPPORTED_MEDIA_TYPE` |
+| Payload exceeds quota | `413 Content Too Large` | `PAYLOAD_TOO_LARGE` |
+| XML not well-formed | `400 Bad Request` | `XML_INVALID` |
+| Prohibited DOCTYPE/entity | `400 Bad Request` | `XML_UNSUPPORTED_FEATURE` |
+| Syntactically valid XML failing business schema/structure | `422 Unprocessable Content` or `400` per contract | `XML_SCHEMA_INVALID` |
+| Invalid business field | `422` or `400` per contract | `INVALID_BUSINESS_DATA` |
+| Missing authentication | `401 Unauthorized` | `AUTH_REQUIRED` |
+| Unauthorized | `403 Forbidden` or `404` if existence-hiding policy | `FORBIDDEN` |
+| Business state conflict | `409 Conflict` | `BUSINESS_CONFLICT` |
+| Rate/concurrency limit exceeded | `429 Too Many Requests` or `503` per quota type | `RATE_LIMITED` |
+| Parser/security feature fails to initialize | `500/503` per operations | `SERVICE_UNAVAILABLE` |
+| Temporary downstream dependency error | `503 Service Unavailable` when appropriate | `SERVICE_UNAVAILABLE` |
 
-**Không máy móc dùng cùng một HTTP status cho mọi hệ thống.** Các mã status phải tuân theo hợp đồng API và cách framework biểu diễn lỗi; điều cốt lõi là không biến **security configuration failure** thành một request “khách hàng nhập sai XML” hoặc tiếp tục xử lý với parser yếu hơn.
+**Never apply HTTP statuses mechanically across every system.** Status codes must follow your API contract and framework conventions; the core rule is never turning a **security configuration failure** into a "client sent bad XML" error or continuing with a weaker parser.
 
-### 4.2. Những dữ liệu không nên trả cho caller
+### 4.2. Data Never to Return to Callers
 
-Không trả trực tiếp:
+Never return directly:
 
-- Raw `SAXParseException.getMessage()` / `XmlException.Message` / parser traceback.
-- `systemId` hoặc URI của external DTD/entity do parser cố resolve.
-- Đường dẫn như `C:\service\config\...` hay `/srv/app/...`.
-- Nội dung file, entity-expanded text hoặc XML fragment có PII.
-- Java stack trace, phiên bản thư viện nội bộ hoặc nội dung config file.
-- Tên database table, secret, token, danh sách tài nguyên tenant khác.
-- Những lỗi validator nội bộ chứa thông tin schema không công khai.
+- Raw `SAXParseException.getMessage()` / `XmlException.Message` / parser tracebacks.
+- `systemId` or URIs of external DTDs/entities the parser attempted to resolve.
+- Paths like `C:\service\config\...` or `/srv/app/...`.
+- File contents, entity-expanded text, or XML fragments containing PII.
+- Java stack traces, internal library versions, or config file contents.
+- Database table names, secrets, tokens, or other tenants' resource lists.
+- Internal validator errors revealing non-public schema details.
 
-Một số API có thể công bố **field path** được kiểm soát (ví dụ `invoice.code`), một **mã lỗi schema** và vị trí tương đối trong tài liệu nếu điều đó phù hợp threat model. Chỉ phát hành giá trị **đã được chuẩn hóa từ một allowlist**, không phản chiếu raw exception để tạo thông báo “chi tiết”.
+Some APIs may expose a **controlled field path** (such as `invoice.code`), a **schema error code**, and relative document position if fitting their threat model. Emit only values **normalized from an allowlist**, never echoing raw exceptions to produce "detailed" messages.
 
-## 5. Ghi log XML errors: đủ điều tra nhưng không lộ dữ liệu
+## 5. Logging XML Errors: Investigable Without Leaking Data
 
-Một log hữu ích trả lời: *giai đoạn nào lỗi, request nào, tenant/service nào, loại lỗi gì, phiên bản policy nào, có external I/O ngoài ý muốn không?* Nó không cần chứa toàn bộ XML input.
+Useful logs answer: *which stage failed, which request, which tenant/service, which error category, which policy version, and did unintended external I/O occur?* They do not need the full XML input.
 
-### 5.1. Ví dụ log có cấu trúc
+### 5.1. Structured Log Example
 
 ```json
 {
@@ -210,77 +210,76 @@ Một log hữu ích trả lời: *giai đoạn nào lỗi, request nào, tenant
 }
 ```
 
-Dữ liệu `requestId` phải do server sinh/kiểm soát hoặc được chuẩn hóa; không dùng nguyên chuỗi chứa newline từ client làm ID log. Nếu log tenant/user, tuân thủ chính sách phân loại dữ liệu và quyền xem log.
+`requestId` must be server-generated/controlled or sanitized; never log raw newline-bearing strings from clients as log IDs. When logging tenants/users, comply with data-classification and log-access policies.
 
-### 5.2. Những cách log có nguy cơ
+### 5.2. Risky Logging Practices
 
 ```python
-# KHÔNG NÊN: log raw XML và parser exception không kiểm soát.
+# DO NOT: log raw XML and uncontrolled parser exceptions.
 logger.error("parse failed: %s; body=%s", exc, raw_xml)
 ```
 
-Log này có thể gây:
+This log can cause:
 
-- Lộ PII, dữ liệu khách hàng, chữ ký XML, token hoặc secret trong body.
-- Lộ đường dẫn file/URI nội bộ do parser/validator đưa vào exception.
-- **Log injection / log forging** nếu XML chứa newline/control characters và log pipeline không escape đúng.
-- Tăng chi phí log/đĩa nếu input quá lớn.
-- Stored XSS trong trang quản trị log nếu viewer render log string thành HTML không an toàn.
+- Exposure of PII, customer data, XML signatures, tokens, or secrets in the body.
+- Exposure of internal file paths/URIs embedded in exceptions by parsers/validators.
+- **Log injection / log forging** if XML contains newlines/control characters and the log pipeline does not escape properly.
+- Inflated log/storage costs on huge inputs.
+- Stored XSS in admin log dashboards if viewers render log strings as unsafe HTML.
 
-### 5.3. Log metadata, không phải payload
+### 5.3. Log Metadata, Not Payloads
 
-Ưu tiên `errorCode` ổn định, `phase` và correlation ID. Nếu cần hash phục vụ đối chiếu, phải đánh giá rủi ro liên kết dữ liệu và các chính sách quyền riêng tư: hash một nội dung có không gian giá trị nhỏ không tự ẩn danh.
+Prioritize stable `errorCode`, `phase`, and correlation IDs. If hashing for correlation, assess data-linkage risks and privacy policies: hashing small-value spaces does not anonymize them.
 
-Stack trace và exception detail chỉ nên được lưu **trong kênh vận hành được phân quyền, có retention và redaction thích hợp** khi thật sự cần. Không copy toàn bộ error object có thể chứa URI/response body vào những sự kiện telemetry mà nhiều nhóm có quyền đọc.
+Stack traces and exception details should be stored only **in access-controlled operational channels with appropriate retention and redaction** when truly needed. Never copy full error objects containing URIs/request bodies into widely readable telemetry events.
 
-### 5.4. Tránh biến log thành một parser hoặc sink mới
+### 5.4. Avoid Turning Logs into a New Parser or Sink
 
-Khi phát log tới một công cụ index/search, web dashboard hoặc AI triage, **log text tiếp tục là dữ liệu không tin cậy**. Không render raw XML log bằng `innerHTML` hoặc biến lỗi parser thành prompt chỉ thị có quyền. Tại mỗi sink cần bảo vệ riêng.
+When forwarding logs to search/indexing tools, web dashboards, or AI triage, **log text remains untrusted data**. Never render raw XML logs via `innerHTML` or turn parser errors into privileged prompt instructions. Enforce sink-specific defenses at each boundary.
 
-## 6. Lỗi schema khác lỗi parser và khác lỗi quyền
+## 6. Schema Errors Differ from Parser Errors and Permission Errors
 
-XML có thể **well-formed** mà vẫn không đáp ứng contract:
+XML can be **well-formed** yet fail the contract:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <invoice>
   <code>INV-1001</code>
-  <totalCents>không-phải-số</totalCents>
+  <totalCents>not-a-number</totalCents>
 </invoice>
 ```
 
-Parser có thể tạo DOM thành công. Lỗi nằm ở **business type validation** hoặc schema: `totalCents` phải là số nguyên thuộc miền giá trị được phép.
+The parser builds the DOM cleanly. The error lies in **business type validation** or schema: `totalCents` must be an integer in the allowed value domain.
 
-### 6.1. Tách lớp xử lý
+### 6.1. Layer Separation
 
-- Parser: XML hợp cú pháp và không vi phạm chính sách DTD/entity/resolver.
-- Schema: element, namespace, cardinality, attribute/type đúng định dạng.
-- Business: giá, tiền tệ, ngày, trạng thái và logic miền.
-- Authorization: người gửi có được import đơn hàng hoặc tác động customer ID đó không?
+- Parser: XML is syntactically valid and obeys DTD/entity/resolver policies.
+- Schema: elements, namespaces, cardinality, attributes/types match the format.
+- Business: prices, currencies, dates, statuses, and domain logic.
+- Authorization: is the sender allowed to import orders or affect that customer ID?
 
-**Một XML hợp XSD không chứng minh người gửi có quyền thao tác mọi object** trong XML. Ngược lại, một request thiếu quyền có thể bị từ chối trước parse để tránh xử lý tốn tài nguyên không cần thiết.
+**XSD-valid XML does not prove the sender has permission to manipulate every object** inside it. Conversely, an unauthorized request can be rejected before parsing to avoid unnecessary compute cost.
 
-### 6.2. Schema cũng có nguồn tài nguyên ngoài
+### 6.2. Schemas Also Have External Resource Sources
 
-Các cơ chế XSD như `schemaLocation`, include/import hoặc external DTD có thể kích hoạt resource resolution nếu validator được cấu hình cho phép. **Chọn schema ở server**, không để client quyết định arbitrary URI; cấu hình external access restrictions và resolver cho chính validator.
+XSD features such as `schemaLocation`, includes/imports, or external DTDs can trigger resource resolution if permitted by validator configuration. **Choose schemas server-side**, never letting clients pick arbitrary URIs; configure external access restrictions and resolvers on the validator itself.
 
-Nếu schema validator báo lỗi, không được “khắc phục” bằng cách tự tải mọi schema URL mà XML đề xuất. Đó là cách biến **error handling** thành **SSRF**.
+If a schema validator reports an error, never "fix" it by fetching whatever schema URL the XML suggested. That turns **error handling** into **SSRF**.
 
-### 6.3. Vị trí dòng/cột là thông tin cần phân loại
+### 6.3. Line/Column Numbers Require Classification
 
-Một số parser hỗ trợ line/column cho lỗi well-formedness. Trả line/column có thể hữu ích với công cụ import dành cho nhà phát triển, nhưng:
+Some parsers report line/column numbers for well-formedness errors. Returning line/column can help developer-facing import tools, provided:
 
-- Không kèm raw line text trừ khi đã có chính sách kiểm soát nội dung.
-- Không trả `systemId`/resource path nội bộ.
-- Không coi dòng/cột là dữ liệu đáng tin để quyết định quyền.
-- Không xây một logic security dựa vào text/position của exception, vì parser khác nhau có thể báo vị trí khác nhau.
+- No raw line text is included unless covered by a strict content-control policy.
+- No internal `systemId`/resource path is returned.
+- Line/column is never treated as trusted data for permission decisions.
+- Security logic never depends on exception text/position, as different parsers report positions differently.
 
+## 7. Python: Safe Error Handling with `defusedxml`
 
-## 7. Python: xử lý lỗi an toàn bằng `defusedxml`
+When XML arrives via HTTP bodies, file uploads, or partner integrations, Python can use `defusedxml` to reject DTDs, entity declarations, and external references per policy. The parser must be configured **before receiving input**; error handling governs how policy violations are reported.
 
-Khi XML đến từ HTTP body, file upload hoặc partner integration, Python có thể dùng `defusedxml` để từ chối DTD, entity declaration và external references theo chính sách. Parser cần được cấu hình **trước khi nhận input**; error handling chỉ định cách phản hồi khi chính sách bị vi phạm.
-
-### 7.1. Tách parser error khỏi business validation
+### 7.1. Separating Parser Errors from Business Validation
 
 ```python
 import re
@@ -370,37 +369,37 @@ def parse_invoice_xml(body: bytes) -> InvoiceInput:
     )
 ```
 
-**Các giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- Input được kiểm tra độ dài trước parse, nhưng trong ứng dụng web thật phải thêm **body limit ngay ở transport**, vì bytes đã được cấp phát trước khi hàm chạy.
-- `forbid_dtd=True` chặn DTD; `forbid_entities` và `forbid_external` chặn thêm các khả năng entity/external resolution. `DefusedXmlException` được ánh xạ thành **public code ổn định**, không lấy text gốc.
-- Các `ParseError` hoặc lỗi Unicode được chuyển thành `XML_INVALID`. Nếu dependency `defusedxml` không tồn tại hoặc khởi tạo sai, **không fallback** sang một XML parser khác.
-- Parser không thực hiện side effect DB. Chỉ trả `InvoiceInput` sau khi tất cả kiểm tra trong hàm PASS.
-- Ví dụ cố ý **không hỗ trợ namespace**; định dạng thực tế có namespace cần xác minh đầy đủ qualified name, không bỏ qua bằng cách chỉ so local name.
-- UUID ở ví dụ mới kiểm tra hình dạng; còn phải xác thực **đúng tài nguyên khách hàng và tenant**. XML schema/format hợp lệ không cấp quyền.
+- Input length is checked pre-parse, yet real web apps must enforce **body limits at transport**, since bytes are allocated before this function runs.
+- `forbid_dtd=True` blocks DTDs; `forbid_entities` and `forbid_external` add entity/external resolution blocks. `DefusedXmlException` maps to a **stable public code** without forwarding raw text.
+- `ParseError` and Unicode errors map to `XML_INVALID`. If `defusedxml` is missing or fails to initialize, **never fall back** to another XML parser.
+- The parser performs zero DB side effects, returning `InvoiceInput` only after every check passes.
+- The example intentionally **does not support namespaces**; real formats using namespaces must verify fully qualified names rather than skipping namespaces and comparing only local names.
+- The UUID check validates format only; the app must still authorize the **exact customer resource and tenant**. Valid XML schema/format never grants permissions.
 
-### 7.2. Ánh xạ lỗi ra response không phản chiếu exception
+### 7.2. Mapping Errors to Responses Without Echoing Exceptions
 
 ```python
 def public_xml_problem(err: XmlClientError, request_id: str) -> dict:
     codes = {
-        "XML_INVALID": (400, "Tài liệu XML không hợp lệ"),
+        "XML_INVALID": (400, "Invalid XML document"),
         "XML_UNSUPPORTED_FEATURE": (
-            400, "XML chứa cấu trúc không được hỗ trợ"
+            400, "XML contains an unsupported feature"
         ),
         "XML_SCHEMA_INVALID": (
-            422, "XML không đúng cấu trúc yêu cầu"
+            422, "XML does not match required structure"
         ),
         "INVALID_BUSINESS_DATA": (
-            422, "Dữ liệu nghiệp vụ không hợp lệ"
+            422, "Invalid business data"
         ),
         "PAYLOAD_TOO_LARGE": (
-            413, "Dữ liệu gửi vượt giới hạn"
+            413, "Submitted payload exceeds limit"
         ),
     }
 
     status, title = codes.get(
-        err.code, (400, "Không thể xử lý XML")
+        err.code, (400, "Unable to process XML")
     )
     return {
         "status": status,
@@ -410,23 +409,23 @@ def public_xml_problem(err: XmlClientError, request_id: str) -> dict:
     }
 ```
 
-Đây là model response; framework phải thực sự đặt HTTP status và headers. `request_id` phải do ứng dụng sinh hoặc chuẩn hóa. Không thêm `str(err.__cause__)`, raw `ParseError`, file path, `systemId` hoặc XML fragment vào response.
+This is a response model; the framework must set HTTP status and headers appropriately. `request_id` must be application-generated or sanitized. Never include `str(err.__cause__)`, raw `ParseError`, file paths, `systemId`, or XML fragments in the response.
 
-### 7.3. Đừng catch `Exception` rồi coi là “client sai XML”
+### 7.3. Do Not Catch `Exception` and Treat It as "Client Sent Bad XML"
 
-Nếu package không được cài, parser/provider báo lỗi cấu hình, resource quota bị vượt hoặc code bug, báo cáo lỗi **hệ thống** khác lỗi input. Một `except Exception: return 400` có thể che việc XML security config không hoạt động.
+If a package is missing, the parser/provider reports a config failure, a resource quota is tripped, or a code bug occurs, report a **system error** separately from input errors. Writing `except Exception: return 400` can hide broken XML security configuration.
 
-Nên tách:
+Separate cleanly:
 
-- `XmlClientError`: 4xx theo API contract.
-- Security configuration không áp dụng được: fail startup/endpoint unavailable và cảnh báo vận hành.
-- Lỗi hệ thống không mong muốn: response 5xx tổng quát, cleanup, không tiết lộ nội bộ.
+- `XmlClientError`: 4xx per API contract.
+- Unenforceable security configuration: fail startup/endpoint unavailable and alert operations.
+- Unexpected system errors: generic 5xx response, cleanup, zero internal leaks.
 
-## 8. Java JAXP: cấm DTD trước, rồi mới xử lý `SAXException`
+## 8. Java JAXP: Prohibit DTDs First, Then Handle `SAXException`
 
-JAXP có các factory cho DOM, SAX, StAX, Transformer và Schema. Một luồng Java chỉ an toàn khi parser/provider **chấp nhận và thực thi** chính sách cấu hình. Bắt lỗi parser nhưng bỏ qua lỗi `setFeature` là cách tạo **downgrade**.
+JAXP provides factories for DOM, SAX, StAX, Transformers, and Schemas. A Java flow is secure only when the parser/provider **accepts and enforces** the configured policy. Catching parser errors while ignoring `setFeature` errors creates a **downgrade**.
 
-### 8.1. Ví dụ DOM parser deny DTD và external resolution
+### 8.1. Example DOM Parser Denying DTDs and External Resolution
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -509,41 +508,41 @@ public final class HardenedXmlParser {
 }
 ```
 
-Những lớp phòng vệ được thể hiện: cấm DOCTYPE; tắt external general/parameter entities và external DTD loading; đặt external access properties thành chuỗi rỗng; tắt XInclude; deny-all resolver. `FEATURE_SECURE_PROCESSING` bổ sung resource restrictions nhưng không thay các cờ cụ thể.
+Defensive layers shown: disallow DOCTYPE; disable external general/parameter entities and external DTD loading; set external access properties to empty strings; disable XInclude; attach a deny-all resolver. `FEATURE_SECURE_PROCESSING` adds resource restrictions without replacing explicit flags.
 
-**Các parser provider không bắt buộc hỗ trợ giống nhau mọi URI feature/attribute.** `setFeature` có thể ném `ParserConfigurationException`; `setAttribute` có thể ném `IllegalArgumentException` khi không hỗ trợ. Khi không xác minh được policy bắt buộc, phải **fail closed**, không tiếp tục parse.
+**Parser providers are not required to support every feature/attribute URI identically.** `setFeature` may throw `ParserConfigurationException`; `setAttribute` may throw `IllegalArgumentException` if unsupported. When mandatory policy cannot be verified, **fail closed** and do not parse.
 
-### 8.2. Phân biệt cấu hình lỗi và tài liệu lỗi
+### 8.2. Separating Configuration Failures from Bad Documents
 
-Đoạn khái niệm về service orchestration:
+Conceptual service orchestration snippet:
 
 ```java
-// Pseudocode: parser configuration nên được kiểm tra tại startup.
+// Pseudocode: parser configuration should be verified at startup.
 try {
     Document doc = secureXmlService.parse(xmlBytes);
     return validateAndProcess(doc);
 } catch (XmlInputException e) {
-    // Lỗi document, schema hoặc policy: public 4xx code ổn định.
+    // Document, schema, or policy error: stable public 4xx code.
     audit.info("XML_REJECTED", requestId);
     return invalidXmlProblem(requestId);
 } catch (XmlParserUnavailableException e) {
-    // Feature/security config không áp dụng được: vận hành lỗi.
+    // Feature/security config could not apply: operational failure.
     securityAlert("XML_PARSER_UNAVAILABLE", requestId);
     return unavailableProblem(requestId);
 }
 ```
 
-`secureXmlService`/hai exception là abstraction giả định của ứng dụng, không phải lớp có sẵn trong JAXP. Adapter phải tạo các exception có nghĩa **theo giai đoạn**: lỗi khởi tạo/configuration provider không gộp với lỗi parse XML từ client.
+`secureXmlService` and both exceptions are hypothetical application abstractions, not built-in JAXP classes. Adapters must emit meaningful exceptions **by stage**: initialization/provider configuration errors must not be lumped together with client XML parse errors.
 
-### 8.3. `ErrorHandler` không thay việc khóa entity
+### 8.3. `ErrorHandler` Does Not Replace Entity Lockdown
 
-Một `ErrorHandler` có thể báo validation warning/error/fatalError, nhưng **không bảo đảm** entity resolver không được gọi trước đó. Nếu policy là strict schema validation, lỗi không thể chấp nhận phải làm kết quả bị từ chối — không chỉ ghi warning rồi sử dụng DOM như hợp lệ.
+An `ErrorHandler` reports validation warnings/errors/fatalErrors, yet **does not guarantee** the entity resolver was not already called earlier. Under strict schema validation, unacceptable errors must reject the result — never just log a warning and use the DOM as valid.
 
-Cấu hình `ErrorHandler` cụ thể giúp tránh việc một số parser tự ghi diagnostics vào stderr; tuy nhiên log handler vẫn không nên công bố toàn bộ `SAXParseException.getMessage()` cho user.
+Configuring an explicit `ErrorHandler` prevents some parsers from printing diagnostics to stderr; however, log handlers still must never expose full `SAXParseException.getMessage()` to users.
 
-### 8.4. SAX/StAX là parser riêng
+### 8.4. SAX/StAX Are Separate Parsers
 
-Một XML được chấp nhận qua DOM parser an toàn có thể bị parse lại bởi SAX/StAX trong worker. Ví dụ StAX:
+XML accepted by a safe DOM parser might be re-parsed by SAX/StAX inside a worker. StAX example:
 
 ```java
 import javax.xml.stream.XMLInputFactory;
@@ -564,11 +563,11 @@ factory.setXMLResolver(
 );
 ```
 
-Phải xác minh provider chấp nhận cấu hình và **giới hạn số event, độ sâu, text length, thời gian** khi đọc streaming. SAX có tập cờ entity/DTD riêng, không tự hưởng policy từ DOM. Một fallback dùng parser khác khi XML lỗi là đường downgrade cần loại bỏ.
+Verify the provider accepts the settings and **limit event counts, depth, text length, and time** during streaming reads. SAX has its own set of entity/DTD flags and does not inherit DOM policies. Any fallback to another parser on XML failure is a downgrade that must be eliminated.
 
-## 9. .NET: `XmlReader`, `XmlException` và cleanup
+## 9. .NET: `XmlReader`, `XmlException`, and Cleanup
 
-Với XML nghiệp vụ không dùng DTD, một mẫu .NET phù hợp là tạo `XmlReaderSettings` an toàn, đưa reader này vào `XDocument.Load` và chỉ map `XmlException` thành lỗi client chung.
+For business XML needing no DTDs, a sound .NET pattern constructs a secure `XmlReaderSettings`, passes the reader to `XDocument.Load`, and maps `XmlException` strictly to a generic client error.
 
 ```csharp
 using System;
@@ -613,36 +612,35 @@ public static class SecureInvoiceXml
         }
         catch (XmlException)
         {
-            // Không công khai XmlException.Message/SourceUri.
+            // Never expose XmlException.Message/SourceUri.
             throw new XmlClientException();
         }
     }
 }
 ```
 
-- `DtdProcessing.Prohibit` cấm DTD; `XmlResolver = null` tránh cấp resolver tải resource.
-- `MaxCharactersInDocument` và `MaxCharactersFromEntities` hạn chế tài nguyên ở lớp parser; phải có body-byte cap ở HTTP layer.
-- `using` đóng stream/reader khi parse lỗi.
-- `XDocument.Load(reader)` dùng chính reader đã cấu hình; overload khác không được mặc nhiên coi tương đương.
-- `XmlException` có thể chứa line/position/URI/fragment trong message, không nên phản chiếu.
-- Lỗi hủy request, I/O hoặc timeout cần phân loại khác malformed XML, theo tầng.
+- `DtdProcessing.Prohibit` bans DTDs; `XmlResolver = null` avoids supplying a resource-fetching resolver.
+- `MaxCharactersInDocument` and `MaxCharactersFromEntities` limit resources at the parser layer; an HTTP-layer body-byte cap is still required.
+- `using` closes streams/readers on parse errors.
+- `XDocument.Load(reader)` uses the exact configured reader; other overloads must not be assumed equivalent.
+- `XmlException` can contain line/position/URI/fragment details in its message; never echo it.
+- Request cancellations, I/O errors, or timeouts should be classified separately from malformed XML per layer.
 
-**Điểm cần kiểm tra:** overload, behavior và defaults của XML APIs khác nhau theo .NET/runtime version. Những thành phần xử lý thứ cấp như XSD/XSLT cũng cần chính sách resource riêng.
+**Points to verify:** overloads, behavior, and defaults of XML APIs vary by .NET/runtime version. Secondary components like XSD/XSLT also require dedicated resource policies.
 
+## 10. Node.js: Standardizing Error Contracts at the XML Parser Adapter
 
-## 10. Node.js: chuẩn hóa error contract ở adapter XML parser
+Node.js has numerous XML parsing packages with differing defaults, feature flags, and exceptions; **there is no universal anti-XXE option across all npm libraries**. When choosing a package, verify that the library/version can reject DTDs, external entities, and resource loading as required. If unprovable, switch libraries or isolate processing.
 
-Node.js có nhiều package parse XML với defaults, feature flags và exception khác nhau; **không có một option chống XXE phổ quát cho mọi npm library**. Khi chọn package, cần xác minh thư viện/version có thể từ chối DTD, external entities và resource loading theo yêu cầu. Nếu không chứng minh được, nên đổi thư viện hoặc cô lập luồng xử lý.
+An appropriate adapter clearly separates:
 
-Một adapter phù hợp cần phân biệt rõ:
+- Allowed XML bytes and media types.
+- Initialized and verified security configuration.
+- Schema-typed parsed data containing no parser internals.
+- Input errors with stable codes.
+- Config/provider errors treated as system failures that fail closed.
 
-- XML bytes và kiểu media được phép.
-- Cấu hình bảo mật đã khởi tạo và được kiểm thử.
-- Kết quả parse dạng dữ liệu có schema, không chứa parser internal objects.
-- Lỗi input có mã ổn định.
-- Lỗi cấu hình/provider là lỗi hệ thống và phải fail closed.
-
-### 10.1. TypeScript: tách lỗi client khỏi lỗi vận hành
+### 10.1. TypeScript: Separating Client Errors from Operational Errors
 
 ```ts
 type XmlInputCode =
@@ -676,13 +674,13 @@ function mapXmlError(error: unknown, requestId: string) {
       body: {
         status,
         code: error.code,
-        title: "Không thể xử lý tài liệu XML",
+        title: "Unable to process XML document",
         requestId
       }
     };
   }
 
-  // Cấu hình/parser/internal error: không trả raw error.
+  // Config/parser/internal error: never return raw errors.
   reportOperationalFailure({
     event: "xml_import_failed",
     requestId,
@@ -694,19 +692,19 @@ function mapXmlError(error: unknown, requestId: string) {
     body: {
       status: 503,
       code: "SERVICE_UNAVAILABLE",
-      title: "Dịch vụ tạm thời không sẵn sàng",
+      title: "Service temporarily unavailable",
       requestId
     }
   };
 }
 ```
 
-`reportOperationalFailure` là hàm minh họa cần được triển khai với data minimization, quyền xem log và chính sách alert. `mapXmlError` **không chứng minh parser an toàn**: adapter ở tầng dưới bắt buộc dùng library được kiểm tra và parser policy đúng.
+`reportOperationalFailure` is an illustrative function requiring data minimization, log access controls, and alerting policies. `mapXmlError` **does not prove the parser is safe**: the underlying adapter must use an audited library and proper parser policy.
 
-### 10.2. Middleware không được phản chiếu raw `Error`
+### 10.2. Middleware Must Never Echo Raw `Error` Objects
 
 ```js
-// KHÔNG NÊN: parser exception có thể chứa đường dẫn/URI/XML.
+// DO NOT: parser exceptions can contain paths/URIs/XML.
 res.status(400).json({
   error: error.message,
   stack: error.stack,
@@ -714,144 +712,143 @@ res.status(400).json({
 });
 ```
 
-Ngoài controller, phải review **global error handler** của framework. Nếu controller đã map lỗi an toàn nhưng middleware tiếp theo tự serialize stack trace thì hợp đồng bảo mật vẫn bị phá vỡ.
+Beyond controllers, review the framework's **global error handler**. Even if a controller maps errors safely, middleware that automatically serializes stack traces breaks the security contract.
 
-### 10.3. Cần kiểm tra đường parse lồng nhau
+### 10.3. Inspect Nested Parse Paths
 
-Một backend có thể dùng parser A để validate XML rồi gửi **raw XML body** sang thư viện B tạo PDF, render SVG, đọc SOAP hoặc xử lý XML Schema. Nếu B có parser mặc định khác, lỗi XXE có thể xuất hiện **ở B**. Nên truyền DTO/plain values đã xác thực khi có thể; nếu phải truyền XML, **mỗi processor** phải có policy và test riêng.
+A backend might validate XML with parser A and then pass the **raw XML body** to library B to build a PDF, render an SVG, read SOAP, or validate XML Schema. If B has different parser defaults, XXE can appear **in B**. Pass validated DTOs/plain values whenever possible; if XML must be passed, **each processor** needs its own policy and tests.
 
-## 11. Lỗi từ XInclude, XSLT, XSD và chữ ký XML
+## 11. Errors from XInclude, XSLT, XSD, and XML Signatures
 
-Dừng external entity resolution tại XML parser là một lớp cần thiết, nhưng không tự khóa mọi khả năng **tải tài nguyên** trong hệ sinh thái XML.
+Stopping external entity resolution at the XML parser is necessary, yet does not lock down all **resource-loading** capabilities in the XML ecosystem.
 
 ### 11.1. XInclude
 
-Khi ứng dụng chủ động bật XInclude, `xi:include` có thể được bộ xử lý giải thành file/URI. Nếu quá trình include thất bại, **không nên** khắc phục bằng cách mở quyền đọc filesystem hoặc network theo `href` trong tài liệu người gửi. Cần cấm XInclude nếu không cần, hoặc dùng resolver có allowlist và quota riêng.
+When an application intentionally enables XInclude, `xi:include` can be resolved by the processor to files/URIs. If inclusion fails, **never** "fix" it by granting filesystem or network read permissions for `href` in sender documents. Prohibit XInclude when unneeded, or use an allowlist resolver with dedicated quotas.
 
 ### 11.2. XSLT
 
-Một stylesheet XSLT có thể tham chiếu `xsl:include`, `xsl:import` hoặc tài nguyên ngoài, tùy engine. Nếu một transformer báo lỗi “không tìm thấy stylesheet”, **không được fallback** sang cơ chế tự tải mọi URI từ tài liệu hoặc stylesheet do người dùng chỉ định.
+An XSLT stylesheet can reference `xsl:include`, `xsl:import`, or external resources depending on the engine. If a transformer reports "stylesheet not found", **never fall back** to auto-fetching arbitrary URIs from documents or user-specified stylesheets.
 
-Với JAXP, policy external access cho transformer có thể được đặt qua `XMLConstants.ACCESS_EXTERNAL_DTD` và `XMLConstants.ACCESS_EXTERNAL_STYLESHEET` khi provider hỗ trợ, nhưng phải kiểm tra implementation. Chỉ dùng stylesheet do ứng dụng sở hữu hoặc được review có chủ đích.
+In JAXP, transformer external access policies can be set via `XMLConstants.ACCESS_EXTERNAL_DTD` and `XMLConstants.ACCESS_EXTERNAL_STYLESHEET` when supported by the provider, verified against the implementation. Use only application-owned or deliberately reviewed stylesheets.
 
 ### 11.3. XML Schema/XSD
 
-Validator có thể tìm cách resolve `schemaLocation`, schema include/import hoặc external DTD. Không lấy URI do client gửi làm “đường sửa schema lỗi”. Server phải chọn XSD đáng tin, hạn chế `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA` và cung cấp resolver theo allowlist nếu có ngoại lệ.
+A validator may try resolving `schemaLocation`, schema includes/imports, or external DTDs. Never treat client-sent URIs as a "fix for schema errors". The server must select trusted XSDs, restrict `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA`, and supply an allowlist resolver for approved exceptions.
 
-### 11.4. XML Digital Signature/SAML
+### 11.4. XML Digital Signatures / SAML
 
-Lỗi signature validation, reference resolution hoặc canonicalization có cơ chế riêng. Một XML có chữ ký không tự an toàn với XXE, và lỗi xác minh chữ ký không được xử lý bằng cách **bỏ kiểm tra chữ ký**.
+Signature validation, reference resolution, and canonicalization failures have their own mechanisms. Signed XML is not automatically immune to XXE, and signature-verification errors must never be handled by **skipping signature verification**.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- Parser security: dữ liệu không làm parser tải file/URI ngoài.
-- Signature validation: chỉ chấp nhận nội dung và reference được ký theo hợp đồng.
-- Schema validation: cấu trúc/namespace/field đúng định dạng.
-- Authorization: người gửi thực sự có quyền dùng thông tin đã xác minh.
+- Parser security: data cannot cause the parser to load external files/URIs.
+- Signature validation: accept only signed content and references per contract.
+- Schema validation: structure/namespaces/fields match format.
+- Authorization: the sender actually has permission to use the verified information.
 
-Khi một bước thất bại, xử lý đúng lỗi của **bước đó**, không tự hạ thấp chính sách của bước khác.
+When a step fails, handle the error of **that step** properly without lowering the policy of another step.
 
-## 12. XML lỗi giữa chừng: transaction, idempotency và cleanup
+## 12. Mid-Stream XML Errors: Transactions, Idempotency, and Cleanup
 
-Một import XML có thể chứa nhiều record. Đối với endpoint yêu cầu **atomic import**, không nên viết database từng record trong lúc parser còn đang đọc body vì lỗi ở record cuối có thể đến **sau khi các record đầu đã được commit**.
+An XML import can contain multiple records. For endpoints requiring **atomic imports**, never write records to the database incrementally while the parser is still reading the body, because an error on the final record can happen **after earlier records were already committed**.
 
-### 12.1. Anti-pattern
+### 12.1. Anti-Pattern
 
 ```python
-# KHÔNG NÊN với import yêu cầu atomic:
+# DO NOT for imports requiring atomicity:
 for element in xml_stream:
     database.insert(convert(element))
-    # Nếu element cuối lỗi, các insert trước có thể đã commit.
+    # If the final element errors, prior inserts may already be committed.
 ```
 
-Hệ quả: client nhận 400 rồi retry, hệ thống có thể tạo dữ liệu trùng hoặc phát event hai lần dù request đã được báo “thất bại”.
+Consequence: the client gets 400 and retries, potentially creating duplicate data or emitting duplicate events even though the request was reported as "failed".
 
-### 12.2. Thiết kế atomic
+### 12.2. Atomic Design
 
 ```mermaid
 flowchart TD
-    A["XML body"] --> B["Parse an toàn với quota"]
-    B --> C["Validate toàn bộ structure/fields"]
-    C --> D["Authorization mọi object"]
-    D --> E["Bắt đầu DB transaction"]
-    E --> F["Ghi DTO đã validate"]
+    A["XML body"] --> B["Parse safely with quotas"]
+    B --> C["Validate entire structure/fields"]
+    C --> D["Authorize all objects"]
+    D --> E["Begin DB transaction"]
+    E --> F["Write validated DTOs"]
     F --> G["Commit"]
-    G --> H["Outbox/event job idempotent"]
-    B --> X["Lỗi: từ chối/cleanup"]
+    G --> H["Idempotent outbox/event job"]
+    B --> X["Error: reject/cleanup"]
     C --> X
     D --> X
-    E --> Y["Lỗi: rollback transaction"]
+    E --> Y["Error: rollback transaction"]
     F --> Y
 ```
 
-Nếu nghiệp vụ cho phép **partial import**, phải định nghĩa response per-record, audit, idempotency key, trạng thái retry và quyền của từng object. Đó là quyết định nghiệp vụ riêng, không phải fallback tự phát khi parser gặp lỗi.
+If business logic permits **partial imports**, specify per-record responses, auditing, idempotency keys, retry states, and per-object authorization upfront. That is a deliberate business contract, not an ad-hoc fallback when a parser errors.
 
-### 12.3. Side effects không tự rollback cùng database
+### 12.3. Side Effects Do Not Roll Back Automatically with the Database
 
-Một XML import có thể gửi email, gọi HTTP service hoặc tạo PDF. Nếu đã thực hiện những side effects này trước khi parse/validate hoàn tất, việc rollback DB không thu hồi chúng.
+An XML import might send emails, call HTTP services, or generate PDFs. If those side effects execute before parse/validation completes, a DB rollback will not undo them.
 
-Thích hợp hơn: ghi dữ liệu đã validate bằng transaction, tạo **outbox event** trong cùng transaction khi cần, sau commit mới xử lý side effects qua job với idempotency.
+Better pattern: persist validated data inside a transaction, create an **outbox event** in the same transaction when needed, and execute side effects post-commit via idempotent jobs.
 
-### 12.4. Streaming XML và timeouts
+### 12.4. Streaming XML and Timeouts
 
-Streaming SAX/StAX có thể giảm yêu cầu giữ toàn bộ DOM trong RAM, nhưng phải giới hạn:
+Streaming SAX/StAX avoids retaining a full DOM in RAM, yet must still bound:
 
-- Tổng số byte và số event.
-- Độ sâu element, text length, attribute count.
-- Thời gian parse, số job chạy song song và bộ nhớ.
-- DTD/entity resolution ngay từ parser.
-- Cơ chế hủy reader/stream khi client disconnect hoặc job timeout.
+- Total bytes and event counts.
+- Element depth, text length, attribute counts.
+- Parse duration, concurrent jobs, and memory.
+- DTD/entity resolution right at the parser.
+- Cancellation of readers/streams on client disconnect or job timeout.
 
-**Timeout không đủ cho mọi resource exhaustion.** Một input nhỏ có thể kích hoạt entity expansion nếu parser cho phép DTD; do đó parser policy là phòng vệ chính, timeout/quota là lớp bổ sung.
+**Timeouts do not prevent all resource exhaustion.** A tiny input can trigger entity expansion if the parser allows DTDs; parser policy is the primary defense, and timeouts/quotas are supplementary layers.
 
-## 13. XML error handling và downstream injection
+## 13. XML Error Handling and Downstream Injection
 
-Dữ liệu được parser trả về vẫn là **dữ liệu chưa tin cậy** đối với các ngữ cảnh tiếp theo. XXE là một ranh giới; SQL, XPath, HTML, shell và template là những ranh giới khác.
+Data returned by the parser remains **untrusted data** for subsequent contexts. XXE is one boundary; SQL, XPath, HTML, shell, and templates are separate boundaries.
 
-| Điểm dùng kết quả XML | Rủi ro nếu xử lý sai | Biện pháp |
+| Where XML Results Are Used | Risk If Mishandled | Mitigation |
 |---|---|---|
-| SQL query text | Field từ XML bị nối thành SQL | Bind parameter/prepared statement. |
-| XPath/XQuery | Giá trị từ XML tạo expression source | Bind variable, giữ XPath structure cố định. |
-| HTML/email | Memo/description được đưa vào HTML raw | Output encoding đúng context; sanitizer nếu rich HTML. |
-| Shell | XML field tạo command string | Executable cố định + argv tách biệt, option allowlist. |
-| Template | XML text được compile như template source | Bind named values vào template đáng tin. |
-| File path/URL | XML quyết định tài nguyên đọc/ghi | Server-managed IDs, allowlist và quyền. |
-| AI/tool pipeline | Nội dung XML bị hiểu là chỉ thị | Tách instruction/data, kiểm soát tool/action độc lập. |
-| Logs/observability | XML/exception có markup, newline hoặc secret | Structured logs, redaction, viewer output encoding. |
+| SQL query text | XML field concatenated into SQL | Bind parameters / prepared statements. |
+| XPath/XQuery | XML value builds expression source | Bind variables; keep XPath structure fixed. |
+| HTML/email | Memo/description inserted into raw HTML | Context-appropriate output encoding; sanitizer if rich HTML. |
+| Shell | XML field builds command string | Fixed executable + separated argv, option allowlist. |
+| Templates | XML text compiled as template source | Bind named values into trusted templates. |
+| File path/URL | XML decides read/write resources | Server-managed IDs, allowlists, and permissions. |
+| AI/tool pipelines | XML content interpreted as instructions | Separate instructions/data; independent tool/action controls. |
+| Logs/observability | XML/exceptions carry markup, newlines, or secrets | Structured logs, redaction, viewer output encoding. |
 
-### 13.1. XML đã parse thành công vẫn có thể sai quyền
+### 13.1. Successfully Parsed XML Can Still Lack Authorization
 
 ```xml
 <invoice>
   <customerId>5b0e6abe-f2ec-4ac7-93a0-cee2ea12ec5a</customerId>
-  <memo>Giao giờ hành chính</memo>
+  <memo>Deliver during business hours</memo>
 </invoice>
 ```
 
-`customerId` dù đúng UUID vẫn có thể thuộc tenant khác. Parser và schema không cấp quyền đọc/ghi object. Endpoint phải kiểm tra **authentication, tenant và object-level authorization** trước khi thực hiện side effect.
+Even a valid UUID `customerId` can belong to another tenant. Parsers and schemas do not grant object read/write permissions. Endpoints must verify **authentication, tenant, and object-level authorization** before performing side effects.
 
-### 13.2. Không dùng lỗi parser làm kênh lộ thông tin
+### 13.2. Do Not Let Parser Errors Become Information-Disclosure Channels
 
-Một attacker có thể thử nhiều XML và quan sát lỗi khác nhau. Response càng mô tả chi tiết đường dẫn file, URI resolver, rule nội bộ hoặc cấu trúc XML nhạy cảm thì càng tạo điều kiện thăm dò.
+An attacker can probe with varied XML and observe differing errors. The more a response describes file paths, resolver URIs, internal rules, or sensitive XML structures, the more reconnaissance it enables.
 
-Không nhất thiết trả cùng một mã cho **mọi lỗi**. Nên có taxonomy hữu ích cho client, nhưng chi tiết nhạy cảm phải giữ trong kênh vận hành có phân quyền.
+You do not have to return the exact same code for **every error**. Provide a useful client taxonomy while keeping sensitive diagnostic details inside permissioned operational channels.
 
-### 13.3. Không xây chức năng sửa lỗi bằng cách “thử parser khác cho đến khi thành công”
+### 13.3. Never Build "Error Repair" by Trying Other Parsers Until One Succeeds
 
-Các hành động như:
+Actions such as:
 
-- Parse thất bại vì DTD → bật external entities.
-- XSD không tải được → mở mọi network URL.
-- XML signature không hợp lệ → bỏ bước verify.
-- SAX lỗi → thử DOM parser với defaults.
-- Sanitized XML không parse được → dùng raw XML ban đầu.
+- Parse failed due to DTD → enable external entities.
+- XSD failed to load → open all network URLs.
+- Invalid XML signature → skip verification.
+- SAX error → try DOM parser with defaults.
+- Sanitized XML failed to parse → use original raw XML.
 
-…đều có thể biến **error recovery** thành một đường **bypass chính sách bảo mật**. Ngoại lệ tương thích phải được xác định trước bằng parser cấu hình riêng, quyền riêng và test cụ thể.
+...all turn **error recovery** into a **security policy bypass**. Compatibility exceptions must be pre-defined with isolated parsers, dedicated privileges, and explicit tests.
 
+## 14. Case Study: XML Invoice Import API Encountering DOCTYPE
 
-## 14. Case study: API nhập hóa đơn XML gặp DOCTYPE
-
-Giả sử một API nhận hóa đơn của đối tác:
+Suppose an API accepts partner invoices:
 
 ```http
 POST /api/invoices/import
@@ -859,7 +856,7 @@ Content-Type: application/xml
 Authorization: Bearer <access-token>
 ```
 
-Tài liệu hợp lệ:
+Valid document:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -867,11 +864,11 @@ Tài liệu hợp lệ:
   <code>INV-1001</code>
   <customerId>96f6843b-247c-46fd-89c1-177215d5e06e</customerId>
   <totalCents>150000</totalCents>
-  <memo>Giao giờ hành chính</memo>
+  <memo>Deliver during business hours</memo>
 </invoice>
 ```
 
-Một input khác khai báo entity:
+Another input declares an entity:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -886,45 +883,45 @@ Một input khác khai báo entity:
 </invoice>
 ```
 
-`/tmp/xml-demo-fixture.txt` là đường dẫn **fixture kiểm thử giả**, không phải file hệ thống nhạy cảm. Endpoint **không cần DTD**, vì vậy parser phải từ chối tài liệu.
+`/tmp/xml-demo-fixture.txt` is a **dummy test fixture path**, not a sensitive system file. The endpoint **needs no DTD**, so the parser must reject the document.
 
-### 14.1. Luồng sai: trả 400 nhưng đã gây side effect
+### 14.1. Flawed Flow: Returns 400 Yet Causes Side Effects
 
 ```text
-Request -> parser mặc định cho DTD
-        -> có thể thử resolve entity ngoài
-        -> ném lỗi sau khi truy cập tài nguyên
-        -> controller trả raw exception message
-        -> log raw XML + stack trace
-        -> DB đã được cập nhật một phần
+Request -> default parser allows DTD
+        -> attempts to resolve external entity
+        -> throws error after accessing resource
+        -> controller returns raw exception message
+        -> logs raw XML + stack trace
+        -> DB already partially updated
 ```
 
-Vấn đề: HTTP 400 không chứng minh file/network chưa bị truy cập, thông tin chưa rò qua log hoặc trạng thái nghiệp vụ chưa đổi.
+Problem: HTTP 400 does not prove files/networks went untouched, secrets were not leaked via logs, or business state remained unchanged.
 
-### 14.2. Luồng đúng: từ chối sớm, fail closed
+### 14.2. Proper Flow: Reject Early, Fail Closed
 
 ```text
 Authentication + input byte limit
-    -> parser deny DOCTYPE/external resources
-    -> reject trước khi làm việc với entity ngoài
+    -> parser denies DOCTYPE/external resources
+    -> rejects before touching external entity
     -> XML_UNSUPPORTED_FEATURE
-    -> không chạy schema/business/DB writes
-    -> public response ổn định + requestId
-    -> log metadata tối thiểu, không ghi XML/raw exception
+    -> skips schema/business/DB writes
+    -> stable public response + requestId
+    -> logs minimal metadata without XML/raw exceptions
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
   "status": 400,
   "code": "XML_UNSUPPORTED_FEATURE",
-  "title": "XML chứa cấu trúc không được hỗ trợ",
+  "title": "XML contains an unsupported feature",
   "requestId": "req-demo-002"
 }
 ```
 
-Audit event có thể ghi:
+Audit event logged:
 
 ```json
 {
@@ -936,54 +933,54 @@ Audit event có thể ghi:
 }
 ```
 
-Nếu muốn thêm `externalIoAttempts: 0` hoặc `dbWrites: 0`, chỉ được ghi như metric/bằng chứng khi hệ thống **có instrumentation thật**. Không tự gán zero trong log rồi coi đó là một kiểm chứng.
+Fields such as `externalIoAttempts: 0` or `dbWrites: 0` should only be emitted as metrics/evidence when the system **genuinely has instrumentation**. Never hardcode zero in logs and treat it as verification.
 
-### 14.3. Những trường hợp cần chính sách riêng
+### 14.3. Cases Requiring Explicit Policy
 
-- **XML well-formed nhưng sai XSD:** public schema error, không lộ XSD/URI nội bộ.
-- **Customer ID chéo tenant:** từ chối theo object-level authorization dù XML hợp lệ.
-- **Security flag không hỗ trợ ở parser provider:** service unavailable và alert; tuyệt đối không retry parser không an toàn.
-- **DB unavailable sau khi parse PASS:** rollback, response 5xx tổng quát, không leak connection string.
-- **Client disconnect/timeout khi streaming:** hủy đọc, dọn reader/stream và không commit trái hợp đồng.
-- **Đối tác legacy thực sự cần DTD:** endpoint/parser riêng với resolver cục bộ allowlist và quota, không mở quyền chung.
+- **Well-formed XML failing XSD:** public schema error; do not expose internal XSDs/URIs.
+- **Cross-tenant Customer ID:** reject via object-level authorization even when XML is valid.
+- **Unsupported security flag on parser provider:** service unavailable and alert; never retry with an insecure parser.
+- **DB unavailable after parse PASS:** rollback, generic 5xx response, no connection string leaks.
+- **Client disconnect/timeout during streaming:** cancel reading, close reader/stream, never commit out-of-contract data.
+- **Legacy partner genuinely requiring DTD:** isolated endpoint/parser with local allowlist resolver and quotas, never opened API-wide.
 
-## 15. Ma trận kiểm thử XML error handling
+## 15. XML Error Handling Test Matrix
 
-Một bài test không chỉ xem response code: phải đo cả **I/O, log, transaction, exception fallback**.
+Tests must inspect more than response codes: measure **I/O, logs, transactions, and exception fallbacks**.
 
-| Ca thử | Public response kỳ vọng | Kiểm tra nội bộ cần có |
+| Test Case | Expected Public Response | Required Internal Checks |
 |---|---|---|
-| XML hợp lệ | Thành công theo contract | Ghi đúng một transaction, dữ liệu đúng quyền. |
-| Body rỗng | `XML_INVALID`/400 | Không side effects. |
-| Body quá byte limit | `PAYLOAD_TOO_LARGE`/413 | Transport từ chối không buffer vô hạn. |
-| Media type lạ | `UNSUPPORTED_MEDIA_TYPE`/415 | Không parse thử mọi định dạng. |
-| Malformed tags | `XML_INVALID`/400 | Không lộ XML snippet/stack trace. |
-| Encoding lỗi | `XML_INVALID`/400 | Không fallback parser yếu. |
-| Root/namespace sai | `XML_SCHEMA_INVALID`/422 | Không map field tùy ý. |
-| Field thiếu/sai kiểu | Schema/business error | Không ghi DB. |
-| DOCTYPE nội bộ | `XML_UNSUPPORTED_FEATURE`/400 | Parser từ chối DTD. |
-| Internal entity lồng | `XML_UNSUPPORTED_FEATURE`/400 | Không expansion gây quá tải. |
-| External file entity | `XML_UNSUPPORTED_FEATURE`/400 | **Không đọc file fixture**. |
-| External HTTP entity | `XML_UNSUPPORTED_FEATURE`/400 | **Không gửi request mạng**. |
-| External parameter entity | `XML_UNSUPPORTED_FEATURE`/400 | Không resolve parameter entity/DTD. |
-| External DTD subset | `XML_UNSUPPORTED_FEATURE`/400 | Không tải URI DTD. |
-| Parser feature unsupported | 5xx/service unavailable | **Fail closed** và alert, không fallback. |
-| XSD schemaLocation ngoài | Lỗi validation phù hợp | Không tự tải URI do XML đưa. |
-| XSLT/XInclude bên ngoài | Lỗi processor phù hợp | Không tải stylesheet/file ngoài allowlist. |
-| XML chữ ký sai | Validation/signature error | Không bỏ qua kiểm tra chữ ký. |
-| Độ sâu/node quá lớn | Lỗi limit/422/413 theo hợp đồng | CPU/RAM/quota có hiệu lực. |
-| Disconnect/timeout | Request/job bị hủy | Reader đóng, rollback, không job treo. |
-| Lỗi DB sau parse | Lỗi 5xx không lộ nội bộ | Rollback, không duplicate event. |
-| XML từ DB/queue | Theo cùng policy | Worker không reparse bằng parser khác. |
-| SVG/Office XML | Error theo workflow | Parser thứ cấp cũng cấm tài nguyên ngoài. |
-| Customer ID khác tenant | 403/404 theo policy | Không leak sự tồn tại/dữ liệu ngoài quyền. |
-| Parser exception chứa file path | Public error chung | Không raw path/URI trong response. |
-| XML có newline/markup trong log | Log có cấu trúc | Không log forging hoặc stored XSS. |
-| Malformed XML được retry | 4xx | Queue không retry vô hạn. |
+| Valid XML | Success per contract | Writes exactly one transaction; authorized data only. |
+| Empty body | `XML_INVALID`/400 | Zero side effects. |
+| Body exceeds byte limit | `PAYLOAD_TOO_LARGE`/413 | Transport rejects without unbounded buffering. |
+| Unknown media type | `UNSUPPORTED_MEDIA_TYPE`/415 | Does not attempt parsing arbitrary formats. |
+| Malformed tags | `XML_INVALID`/400 | No XML snippets/stack traces leaked. |
+| Encoding error | `XML_INVALID`/400 | No fallback to permissive parser. |
+| Wrong root/namespace | `XML_SCHEMA_INVALID`/422 | No arbitrary field mapping. |
+| Missing/mistyped field | Schema/business error | Zero DB writes. |
+| Internal DOCTYPE | `XML_UNSUPPORTED_FEATURE`/400 | Parser rejects DTD. |
+| Nested internal entities | `XML_UNSUPPORTED_FEATURE`/400 | No resource-exhausting expansion. |
+| External file entity | `XML_UNSUPPORTED_FEATURE`/400 | **Zero reads of fixture file**. |
+| External HTTP entity | `XML_UNSUPPORTED_FEATURE`/400 | **Zero network requests sent**. |
+| External parameter entity | `XML_UNSUPPORTED_FEATURE`/400 | Parameter entity/DTD not resolved. |
+| External DTD subset | `XML_UNSUPPORTED_FEATURE`/400 | DTD URI not fetched. |
+| Unsupported parser feature | 5xx/service unavailable | **Fails closed** and alerts; no fallback. |
+| External XSD `schemaLocation` | Appropriate validation error | Does not auto-fetch XML-supplied URI. |
+| External XSLT/XInclude | Appropriate processor error | No out-of-allowlist stylesheet/file loads. |
+| Invalid XML signature | Validation/signature error | Does not skip signature checks. |
+| Excessive depth/nodes | Limit/422/413 per contract | CPU/RAM/quotas take effect. |
+| Disconnect/timeout | Request/job canceled | Reader closed, rollback, no hung jobs. |
+| DB error after parse | Generic 5xx without internals | Rollback, no duplicate events. |
+| XML from DB/queue | Same policy applied | Worker does not re-parse with another parser. |
+| SVG/Office XML | Workflow-appropriate error | Secondary parser also blocks external resources. |
+| Cross-tenant Customer ID | 403/404 per policy | Does not leak existence/unauthorized data. |
+| Parser exception contains file path | Generic public error | No raw paths/URIs in response. |
+| XML with newlines/markup in logs | Structured logs | No log forging or stored XSS. |
+| Malformed XML retried | 4xx | Queue does not retry infinitely. |
 
-### 15.1. Unit test bằng `pytest`
+### 15.1. Unit Tests with `pytest`
 
-Các fixture sau dùng hàm `parse_invoice_xml` ở mục 7:
+The fixtures below target `parse_invoice_xml` from Section 7:
 
 ```python
 import pytest
@@ -1041,9 +1038,9 @@ def test_body_size_limit():
     assert err.value.code == "PAYLOAD_TOO_LARGE"
 ```
 
-Đây là **fixture nhỏ trong môi trường được cấp phép**; không dùng file nhạy cảm hoặc endpoint mạng thật. Unit test chứng minh behavior của một hàm, không chứng minh mọi parser/layer của hệ thống đều an toàn.
+These are **small fixtures in an authorized environment**; never use sensitive files or live network endpoints. Unit tests verify one function's behavior, not that every parser/layer across the system is secure.
 
-### 15.2. Kiểm tra public response schema
+### 15.2. Testing Public Response Schemas
 
 ```python
 def test_public_problem_does_not_leak_debug_data():
@@ -1053,137 +1050,136 @@ def test_public_problem_does_not_leak_debug_data():
     assert response["status"] == 400
     assert response["code"] == "XML_INVALID"
 
-    # Đây chỉ là smoke test bổ sung; schema allowlist mới là
-    # hàng rào chính để không xuất raw exception.
+    # This is only an extra smoke test; schema allowlisting is the
+    # primary barrier keeping raw exceptions out.
     public_text = str(response)
     assert "Traceback" not in public_text
     assert "file://" not in public_text
     assert "/srv/" not in public_text
 ```
 
-Những assertion với vài chuỗi **không đủ làm chứng minh không rò dữ liệu**. Nên kiểm tra **danh sách field được phép** trong response và chạy integration test qua global error middleware.
+Substring assertions alone **do not prove zero data leakage**. Validate the **allowed field list** in the response and run integration tests through the global error middleware.
 
-### 15.3. Integration test zero unauthorized I/O
+### 15.3. Integration Tests for Zero Unauthorized I/O
 
-1. Dùng file fixture giả, network sandbox hoặc resolver giả có counter.
-2. Gửi request qua **HTTP endpoint thật** và cả worker/processor thứ cấp.
-3. Xác minh parser từ chối DTD **trước khi cố resolve tài nguyên**. Resolver không được gọi cũng là kết quả tốt.
-4. Kiểm tra **không có file read không cho phép**, không có outbound HTTP/DNS ngoài dự kiến.
-5. Kiểm tra response và log không chứa XML body, URI, file content hoặc stack trace.
-6. Kiểm tra không có DB write/outbox event/file artifact cho request bị từ chối.
-7. Thử provider không hỗ trợ security flag, xác minh unavailable/fail startup.
-8. Với streaming, test timeout, disconnect, quá node/depth và rollback.
+1. Use dummy fixture files, a network sandbox, or a counting mock resolver.
+2. Send requests through the **real HTTP endpoint** and secondary workers/processors.
+3. Verify the parser rejects DTDs **before attempting to resolve resources**. Zero resolver calls is also a good outcome.
+4. Verify **zero unauthorized file reads** and zero unexpected outbound HTTP/DNS traffic.
+5. Verify responses and logs omit XML bodies, URIs, file contents, and stack traces.
+6. Verify zero DB writes/outbox events/file artifacts for rejected requests.
+7. Test a provider that does not support a security flag; verify service-unavailable / startup failure.
+8. For streaming, test timeouts, disconnects, excess nodes/depth, and rollbacks.
 
-**Zero network requests không đủ nếu vẫn có thể đọc `file:`.** Đo cả filesystem behavior hoặc cấu hình deny external resources có test tương ứng.
+**Zero network requests is insufficient if `file:` reads remain possible.** Measure filesystem behavior or test explicit external-resource denial configs.
 
-### 15.4. Resource-exhaustion tests có giới hạn
+### 15.4. Bounded Resource-Exhaustion Tests
 
-Không chạy payload nặng trên hệ thống dùng chung. Sử dụng file rất nhỏ và quota test thấp để chứng minh:
+Never run heavy payloads on shared infrastructure. Use tiny files and low test quotas to verify:
 
-- Cấm DTD/entity expansion từ đầu.
-- Body limit áp dụng tại transport, không chỉ sau khi đã buffer.
-- Giới hạn parser node/depth/attribute/text/time.
-- Concurrency cap, cleanup/rollback và không retry vô hạn.
-- Error response an toàn khi một job bị timeout/exception.
+- DTDs/entity expansion are prohibited upfront.
+- Body limits apply at transport, not only after buffering.
+- Parser node/depth/attribute/text/time limits work.
+- Concurrency caps, cleanup/rollbacks, and non-infinite retries work.
+- Safe error responses return when a job times out or throws.
 
-## 16. Telemetry và vận hành khi lỗi XML tăng
+## 16. Telemetry and Operations When XML Errors Spike
 
-Một tỷ lệ lỗi XML tăng có thể đến từ thay đổi định dạng của đối tác hoặc hoạt động thăm dò XXE. Cần theo dõi đủ để điều tra nhưng không biến telemetry thành kênh lộ XML.
+Rising XML error rates can stem from partner format changes or XXE probing. Monitor enough to investigate without turning telemetry into an XML-disclosure channel.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `xml_requests_total` | Tổng request XML theo endpoint. |
-| `xml_rejected_total{code}` | Số request bị từ chối theo mã lỗi ổn định. |
-| `xml_parser_config_failure_total` | Security feature/provider lỗi — cảnh báo ưu tiên cao. |
-| `xml_parse_duration_ms` | Độ trễ parser, phát hiện khác thường. |
-| `xml_input_bytes` | Kích thước input. |
-| `xml_job_timeout_total` | Job vượt quota/time. |
-| `xml_external_resolver_calls_total` | Số lần resolver được hỏi, nếu có instrumentation. |
-| `xml_import_rollback_total` | Transaction bị rollback khi import lỗi. |
+| `xml_requests_total` | Total XML requests per endpoint. |
+| `xml_rejected_total{code}` | Rejected requests by stable error code. |
+| `xml_parser_config_failure_total` | Security feature/provider failures — high-priority alert. |
+| `xml_parse_duration_ms` | Parser latency, spotting anomalies. |
+| `xml_input_bytes` | Input size. |
+| `xml_job_timeout_total` | Jobs exceeding quotas/timeouts. |
+| `xml_external_resolver_calls_total` | Resolver invocations, if instrumented. |
+| `xml_import_rollback_total` | Transactions rolled back on import failure. |
 
-Không dùng raw XML, URI tùy ý, exception text hoặc input của client làm **metric labels**, dễ tạo high-cardinality và PII leak. Định nghĩa `code`/`phase` là enum ổn định.
+Never use raw XML, arbitrary URIs, exception text, or client input as **metric labels**, which creates high cardinality and PII leaks. Keep `code`/`phase` as stable enums.
 
-### 16.1. Xử lý các nhóm cảnh báo
+### 16.1. Responding to Alert Groups
 
-- **Malformed XML nhiều:** kiểm tra format/encoding đối tác, không tự bật DTD để “chấp nhận thêm”.
-- **DOCTYPE/entity nhiều:** điều tra nguồn gửi, cân nhắc rate limit và thông báo hợp đồng; không log raw payload.
-- **Security config failure:** fail closed, review runtime/provider update, alert ngay.
-- **CPU/memory/time tăng:** xem depth/size/streaming quotas, concurrency và parser algorithm.
-- **External I/O ngoài dự kiến:** áp dụng quy trình điều tra sự cố, hạn chế đường xử lý liên quan và đánh giá impact.
+- **High malformed XML:** check partner format/encoding; never enable DTDs to "accept more".
+- **High DOCTYPE/entity errors:** investigate sender source, consider rate limits and contract outreach; never log raw payloads.
+- **Security config failures:** fail closed, audit runtime/provider updates, alert immediately.
+- **CPU/memory/time spikes:** review depth/size/streaming quotas, concurrency, and parser algorithms.
+- **Unexpected external I/O:** follow incident investigation procedures, restrict affected paths, and assess impact.
 
-Việc thêm một độ trễ cố định vào lỗi parser không phải biện pháp ngăn **blind XXE**. Phòng vệ đúng là **không cho parser truy cập resource chưa được duyệt**.
+Adding a fixed artificial delay to parser errors is not a defense against **blind XXE**. The right defense is **preventing the parser from accessing unapproved resources**.
 
+## 17. Misconceptions That Turn Error Handling into a Vulnerability
 
-## 17. Những hiểu lầm khiến error handling trở thành lỗ hổng
+### "Catching all exceptions is enough against XXE"
 
-### “Catch tất cả exception là đủ chống XXE”
+Incorrect. A parser can resolve an external entity successfully **without throwing an error**; `try/catch` does not replace prohibiting DTDs/external resources.
 
-Không đúng. Parser có thể resolve external entity thành công mà **không ném lỗi**; `try/catch` không thay việc cấm DTD/external resources.
+### "Returning HTTP 400 means zero side effects occurred"
 
-### “Trả HTTP 400 nghĩa là không có side effect”
+Incorrect. The parser/validator may have already read a file or sent a network request; the service may also have written to the DB before hitting a bad element.
 
-Không đúng. Parser/validator có thể đã đọc file hoặc gửi request mạng; service cũng có thể đã ghi DB trước khi phát hiện một element lỗi.
+### "SAX `ErrorHandler` automatically prevents entity resolution"
 
-### “SAX ErrorHandler tự ngăn entity resolution”
+Incorrect. `ErrorHandler` manages diagnostics, whereas **entity resolvers and parser features** control resource loading. Entity resolution can occur before the error handler is called.
 
-Không đúng. ErrorHandler xử lý diagnostics, còn **entity resolver và parser features** kiểm soát tài nguyên được tải. Entity resolution có thể xảy ra trước khi error handler được gọi.
+### "Ignoring unsupported security flags helps availability"
 
-### “Bỏ security flag không hỗ trợ sẽ giúp availability”
+When a mandatory flag fails to apply, parsing with weak defaults is a **security downgrade**. Fail closed, switch providers or fix the config, and test on the real runtime.
 
-Nếu một flag bắt buộc không áp dụng được, parse với defaults yếu là **security downgrade**. Phải fail closed, thay provider hoặc sửa cấu hình, rồi kiểm thử trên runtime thực.
+### "Not logging the XML body is enough for safety"
 
-### “Không log XML body là đủ an toàn”
+Insufficient. `exception.message`, `systemId`, URIs, file paths, stack traces, metric labels, or log dashboards can still leak data.
 
-Chưa đủ. `exception.message`, `systemId`, URI, file path, stack trace, metric label hoặc dashboard log có thể tiếp tục làm lộ dữ liệu.
+### "DTD and XSD are standards, so enable them by default"
 
-### “DTD, XSD là chuẩn nên có thể bật mặc định”
+A feature being part of the XML standard does not mean business APIs should let clients specify files/URIs. Prohibit what is unneeded; for legacy exceptions, maintain dedicated allowlist resolvers and quotas.
 
-Tính chuẩn của XML feature không có nghĩa API nghiệp vụ cần cho client quyền chỉ định file/URI. Hãy cấm phần không cần; với ngoại lệ legacy phải có resolver allowlist/quota riêng.
+### "XML from queues or databases is trusted"
 
-### “XML từ queue hoặc database là trusted”
+Its origin may still be user/partner input. Workers must harden **their own parsers**, never trusting XML simply because it was stored.
 
-Nguồn gốc có thể vẫn là user/partner input. Worker phải harden **parser của chính nó**, không tin vì XML đã được lưu.
+### "XML was parsed safely once, so no re-checks are needed"
 
-### “XML đã parse an toàn một lần nên không cần kiểm tra lại”
+A downstream parser in XSLT, XInclude, SVG, Office, XML signatures, or PDF pipelines can have different defaults. Every processor/resource resolver is a separate boundary.
 
-Một parser downstream trong XSLT, XInclude, SVG, Office, XML signature hoặc PDF pipeline có thể có defaults khác. Mỗi processor/resource resolver là một ranh giới riêng.
+### "Because line/column is helpful, expose the full exception to callers"
 
-### “Có line/column nên nên công bố toàn bộ exception cho caller”
+Positions can be useful without raw XML excerpts, URIs, internal paths, or stack traces. Use an allowlisted response schema with safe messages.
 
-Vị trí có thể hữu ích nhưng không cần raw XML excerpt, URI, path nội bộ hoặc stack trace. Dùng response schema allowlist với thông điệp an toàn.
+### "Malformed XML should be retried until it succeeds"
 
-### “Malformed XML nên retry đến khi thành công”
+Syntax errors, prohibited DTDs, and bad schemas usually **cannot heal via retries**. In queues, separate non-retryable 4xx inputs from transient dependency errors; use backoff and idempotency when retrying.
 
-Lỗi cú pháp, DTD bị cấm hoặc schema sai thường **không thể tự sửa bằng retry**. Với queue, phân biệt non-retryable 4xx với lỗi dependency tạm thời; khi retry, dùng backoff và idempotency.
+## 18. Code Review and Operations Checklist
 
-## 18. Checklist code review và vận hành
+- [ ] Inventoried all XML parsers/processors in endpoints, workers, SOAP/RSS/SVG/Office, XSLT/XInclude/XSD, and secondary libraries.
+- [ ] Tested actual parsers/providers/versions rather than relying on unverified defaults.
+- [ ] XML not needing DTDs **rejects DOCTYPE**, external entities, and external resource loading.
+- [ ] Unsupported mandatory settings **fail closed**; no catch/ignore or weak-parser retries.
+- [ ] Enforced transport body-byte limits and appropriate node/depth/text/time/CPU/RAM/concurrency quotas.
+- [ ] Error codes distinguish malformed, security policy, schema, business, authorization, and infrastructure errors.
+- [ ] Responses contain only public allowlisted fields and stable status/code/requestId; zero raw XML, exceptions, file paths, URIs, or stack traces.
+- [ ] Global error middleware adheres to the response contract without returning debug data if a controller misses an exception.
+- [ ] Structured logs omit raw XML/user-provided URIs/exceptions from uncontrolled logs/metrics/dashboards.
+- [ ] Instrumentation/tests verify **zero unauthorized file/network access**, not merely HTTP status codes.
+- [ ] XSDs/stylesheets are server-selected; validation failures never auto-fetch XML-supplied URLs.
+- [ ] Legacy DTD resolvers use allowlists with zero unrestricted fallback.
+- [ ] Downstream parsers do not re-parse raw XML with unknown settings.
+- [ ] Schema validation verifies namespaces, elements/attributes, cardinality, formats, and value ranges.
+- [ ] Object-level authorization/tenant/permissions operate independently of XML validity.
+- [ ] Atomic imports never commit mid-parse; rollbacks/outboxes/idempotency are in place.
+- [ ] Readers/streams/jobs clean up on errors, client disconnects, or timeouts.
+- [ ] XML values flowing into XPath/SQL/HTML/shell/templates/AI are defended per **downstream sink**.
+- [ ] Unit tests cover malformed XML, DTDs, entities, external DTDs, schemas, body limits, public errors, and config failures.
+- [ ] Integration tests run on real providers/runtimes and secondary processors, observing I/O and side effects.
+- [ ] Telemetry alerts on parser configuration failures, violation spikes, and unexpected external I/O.
+- [ ] Parser/framework versions, security defaults, and retry behavior are reviewed prior to deployment.
 
-- [ ] Đã kiểm kê mọi XML parser/processor ở endpoint, worker, SOAP/RSS/SVG/Office, XSLT/XInclude/XSD và thư viện thứ cấp.
-- [ ] Parser/provider/version thực tế được kiểm thử, không dựa vào defaults chưa xác minh.
-- [ ] XML không cần DTD được **từ chối DOCTYPE**, external entities và external resource loading.
-- [ ] Cấu hình bắt buộc không được hỗ trợ thì **fail closed**; không catch/ignore hoặc retry parser yếu.
-- [ ] Có body-byte limit ở transport, node/depth/text/time/CPU/RAM/concurrency quota phù hợp.
-- [ ] Mã lỗi phân biệt malformed, security policy, schema, business, authorization và infrastructure.
-- [ ] Response chỉ chứa field public allowlist, status/code/requestId ổn định; không chứa raw XML, exception, file path, URI hoặc stack trace.
-- [ ] Global error middleware cũng tuân thủ response contract, không trả debug data khi controller bỏ sót exception.
-- [ ] Log có cấu trúc, không đưa raw XML/user-provided URI/exception vào log/metrics/dashboard không kiểm soát.
-- [ ] Có instrumentation/test xác minh **không có unauthorized file/network access**; không chỉ nhìn HTTP status.
-- [ ] XSD/stylesheet được server chọn; không tự tải URL do XML gửi khi validation bị lỗi.
-- [ ] Resolver cho legacy DTD có allowlist, không fallback unrestricted.
-- [ ] Parser downstream không parse lại raw XML với cấu hình không rõ.
-- [ ] Schema validation kiểm tra namespace, element/attribute, cardinality, format và giá trị miền.
-- [ ] Object-level authorization/tenant/permission độc lập với XML validity.
-- [ ] Atomic import không commit giữa lúc parse; có rollback/outbox/idempotency phù hợp.
-- [ ] Reader/stream/job cleanup khi lỗi, client disconnect hoặc timeout.
-- [ ] XML values đi vào XPath/SQL/HTML/shell/template/AI được bảo vệ theo **sink mới**.
-- [ ] Unit tests bao phủ malformed, DTD, entity, external DTD, schema, body limit, lỗi public và cấu hình.
-- [ ] Integration tests chạy trên provider/runtime thật và processor thứ cấp, có quan sát I/O/side effects.
-- [ ] Telemetry alert cho parser configuration failure, violation tăng đột biến và external I/O ngoài dự kiến.
-- [ ] Parser/framework version, security defaults và retry behavior được review trước khi triển khai.
+## 19. Self-Assessment Exercises
 
-## 19. Bài tập tự đánh giá
-
-### Bài A — Fallback sang parser khác
+### Exercise A — Falling Back to Another Parser
 
 ```python
 try:
@@ -1192,11 +1188,11 @@ except Exception:
     return legacy_parse(xml_bytes)
 ```
 
-**Hỏi:** Vì sao đây là lỗi bảo mật?
+**Question:** Why is this a security vulnerability?
 
-**Đáp án:** Một XML bị từ chối do DTD/entity/quota có thể được gửi sang parser yếu hơn. Đây là **downgrade**. Cần phân loại lỗi, fail closed; nếu phải hỗ trợ định dạng legacy, hãy dùng luồng riêng được review với resolver allowlist và quota.
+**Answer:** XML rejected due to DTDs/entities/quotas can be routed to a weaker parser. That is a **downgrade**. Classify errors properly and fail closed; if legacy formats must be supported, isolate a dedicated reviewed flow with an allowlist resolver and quotas.
 
-### Bài B — Công khai `SAXParseException`
+### Exercise B — Exposing `SAXParseException`
 
 ```java
 catch (SAXParseException e) {
@@ -1204,45 +1200,38 @@ catch (SAXParseException e) {
 }
 ```
 
-**Hỏi:** Có thể lộ gì?
+**Question:** What could leak?
 
-**Đáp án:** Parser message có thể chứa XML fragment, URI, `systemId`/đường dẫn file hoặc thông tin runtime. Nên trả code ổn định như `XML_INVALID` và request ID; metadata chẩn đoán nội bộ phải có phân quyền/giảm dữ liệu.
+**Answer:** The parser message can contain XML fragments, URIs, `systemId`/file paths, or runtime details. Return a stable code like `XML_INVALID` and a request ID; keep internal diagnostics permissioned and data-minimized.
 
-### Bài C — XSD lỗi nên tải URL từ client
+### Exercise C — XSD Fails, So Fetch Client URL
 
-XML có `xsi:schemaLocation` chứa URI do client chọn. Validator báo schema lỗi, developer muốn tự tải URI đó để thử lại.
+XML has `xsi:schemaLocation` containing a client-chosen URI. The validator reports a schema error, and the developer proposes fetching that URI to retry.
 
-**Đáp án:** Đây là external resource access/SSRF qua error recovery. Chỉ dùng schema do server quản lý, cấu hình external access restrictions và resolver allowlist.
+**Answer:** That creates external resource access/SSRF via error recovery. Use only server-managed schemas, restrict external access, and use allowlist resolvers.
 
-### Bài D — 99 bản ghi đã ghi, bản ghi cuối lỗi
+### Exercise D — 99 Records Written, Final Record Errors
 
-Một batch XML 100 record, service commit 99 record đầu rồi record cuối lỗi schema và trả 400.
+In a 100-record XML batch, the service commits the first 99 records, hits a schema error on the last record, and returns 400.
 
-**Đáp án:** Trạng thái và response không nhất quán, retry có thể gây duplicate. Với atomic contract, validate toàn bộ rồi transaction commit; với partial import, phải khai báo per-record status và idempotency ngay từ đầu.
+**Answer:** State and response are inconsistent, and retries can cause duplicates. For atomic contracts, validate everything first and commit in a transaction; for partial imports, define per-record status and idempotency upfront.
 
-### Bài E — Không trả nội dung file nên chắc chắn không có XXE?
+### Exercise E — No File Content Returned, So Zero XXE?
 
-Parser có external DTD enabled nhưng API trả một lỗi chung, không chứa file content.
+The parser has external DTDs enabled, yet the API returns a generic error containing no file content.
 
-**Đáp án:** Chưa đủ. Có thể có **blind XXE/SSRF** qua file/network access đã xảy ra. Phải khóa external resolution và kiểm chứng zero unauthorized I/O.
+**Answer:** Insufficient. **Blind XXE/SSRF** via file/network access may still have occurred. Lock down external resolution and verify zero unauthorized I/O.
 
-### Bài F — SDK thứ cấp báo không tìm được DTD
+### Exercise F — Secondary SDK Reports Missing DTD
 
-Một SDK xử lý XML trong bước tạo báo cáo trả lỗi “không resolve được external DTD”. Developer đề xuất catch lỗi rồi cho SDK chạy với network access rộng hơn.
+An XML-processing SDK in report generation errors with "unable to resolve external DTD". A developer proposes catching it and running the SDK with broader network access.
 
-**Đáp án:** Phải xác minh SDK/parser và nhu cầu DTD, sau đó cấu hình deny-all hoặc allowlist DTD tin cậy. Không mở network toàn phần hoặc bỏ security validation chỉ để report được tạo.
+**Answer:** Inspect the SDK/parser and DTD requirement, then configure a deny-all resolver or trusted DTD allowlist. Never open broad networking or skip security validation just to make the report succeed.
 
-## Ghi nhớ
+## Key Takeaways
 
-**XML error handling an toàn không chỉ là `try/catch` quanh XML parser.** Trước parse phải có body limit và parser/processor **từ chối DTD, external entities và truy cập tài nguyên ngoài** nếu nghiệp vụ không cần. Khi một security feature bắt buộc lỗi, **fail closed**, không retry bằng parser yếu.
+**Secure XML error handling is more than `try/catch` around an XML parser.** Before parsing, enforce body limits and configure parsers/processors to **reject DTDs, external entities, and external resource access** when unneeded. When a mandatory security feature fails, **fail closed**; never retry with a weaker parser.
 
-Khi lỗi phát sinh, tách **syntax/policy/schema/business/authorization** khỏi **infrastructure failure**. Response chỉ trả thông tin ổn định, không tiết lộ XML, URI, file path hoặc stack trace. Log metadata tối thiểu, giữ request ID và audit đúng quyền. Lỗi không được để **external I/O**, database writes hoặc side effects ngoài ý định.
+When errors occur, separate **syntax/policy/schema/business/authorization** errors from **infrastructure failures**. Responses should return only stable info, leaking no XML, URIs, file paths, or stack traces. Log minimal metadata, retain request IDs, and audit appropriately. Errors must leave zero unintended **external I/O**, database writes, or side effects.
 
-Cuối cùng, XML đã parse vẫn là dữ liệu chưa tin cậy tại SQL, XPath, HTML, shell, template hoặc AI tool. **Một XML không hợp lệ hoặc bị chính sách từ chối không được làm suy yếu parser policy, lộ dữ liệu nội bộ hay tạo trạng thái nghiệp vụ nửa vời.**
-
-
-
-
-
-
-
+Finally, parsed XML remains untrusted data at SQL, XPath, HTML, shell, template, or AI tool boundaries. **Invalid or policy-rejected XML must never weaken parser policies, leak internal data, or leave half-finished business state.**

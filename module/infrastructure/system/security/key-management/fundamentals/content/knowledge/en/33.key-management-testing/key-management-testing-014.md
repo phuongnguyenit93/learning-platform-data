@@ -1,85 +1,85 @@
 # Test audit event
 
-Kiểm thử audit event xác minh rằng hệ thống quản lý khóa ghi nhận đúng những gì đã xảy ra, đúng actor, đúng resource, đúng operation, đúng kết quả và đủ bằng chứng để điều tra sau này. Một API Encrypt trả về thành công chưa chứng minh audit hoạt động. Test phải kiểm tra event được tạo, chuyển qua pipeline, giữ đúng ngữ nghĩa, không lộ key material và có thể truy xuất theo request hoặc correlation ID.
+Audit event testing verifies that a key management system accurately records what happened, the exact actor, resource, operation, outcome, and sufficient evidence for future investigation. An Encrypt API returning success does not prove auditing works. Tests must verify events are created, traverse the pipeline, preserve exact semantics, expose no key material, and are queryable by request or correlation ID.
 
-Trong key management, audit event là một phần của security control. Các thao tác create/import/rotate/disable/destroy, encrypt/decrypt/wrap/unwrap/sign, thay key policy, cấp grant, restore backup và truy cập secret đều cần được ghi nhận theo yêu cầu tương ứng. Event thiếu actor hoặc key version có thể khiến incident responder không xác định được ai đã dùng khóa nào. Event ghi success trước khi provider hoàn tất có thể tạo bằng chứng sai. Event chứa plaintext, private key hoặc token lại biến log thành một kênh rò rỉ.
+In key management, audit events are part of the security controls. Operations such as create/import/rotate/disable/destroy, encrypt/decrypt/wrap/unwrap/sign, key policy updates, grant issuance, backup restores, and secret access all require recording per applicable requirements. Events lacking actor or key version can leave incident responders unable to tell who used which key. Events logged as success before the provider finishes can fabricate false evidence. Events containing plaintext, private keys, or tokens turn logs into a leakage channel.
 
-Bài học trình bày cách thiết kế kiểm thử cho audit event từ schema contract đến end-to-end pipeline: xác định coverage, kiểm tra event semantics, success/denied/failure, correlation, timestamp, retry/deduplication, gap detection, integrity, provenance, redaction, access control, retention và khả năng điều tra.
+This lesson explains how to design audit event tests from schema contracts to end-to-end pipelines: defining coverage, checking event semantics, success/denied/failure paths, correlation, timestamps, retries/deduplication, gap detection, integrity, provenance, redaction, access control, retention, and investigation readiness.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, người đọc cần có khả năng:
+After this lesson, readers should be able to:
 
-- Giải thích audit event và vai trò của nó trong key management.
-- Phân biệt audit event với application log, metric, trace, alert và incident.
-- Xây dựng event coverage matrix cho từng operation và lifecycle transition.
-- Kiểm tra schema, field bắt buộc, kiểu dữ liệu, version và tương thích.
-- Xác minh actor, action, resource, key version, tenant, outcome và reason.
-- Kiểm tra sự khác nhau giữa attempted, accepted, completed, denied và failed event.
-- Kiểm thử event cho KMS/HSM, IAM, secret manager, PKI và ứng dụng.
-- Xác minh request ID, trace ID, correlation ID và provider operation ID.
-- Kiểm tra timestamp, clock skew, event ordering, late arrival và duplicate.
-- Phát hiện event bị mất, sai thứ tự, sửa đổi hoặc giả mạo.
-- Xác minh redaction và ngăn log lộ key material, secret, token hoặc plaintext.
-- Kiểm tra access control, retention, export và evidence integrity.
-- Viết unit, contract, integration và end-to-end test.
-- Thiết kế fixture và test data an toàn, có thể lặp lại.
-- Đánh giá test coverage và xử lý lỗi audit pipeline.
+- Explain audit events and their role in key management.
+- Distinguish audit events from application logs, metrics, traces, alerts, and incidents.
+- Build an event coverage matrix for every operation and lifecycle transition.
+- Verify schemas, mandatory fields, data types, versions, and compatibility.
+- Verify actor, action, resource, key version, tenant, outcome, and reason.
+- Test differences between attempted, accepted, completed, denied, and failed events.
+- Test events across KMS/HSM, IAM, secret managers, PKI, and applications.
+- Verify request IDs, trace IDs, correlation IDs, and provider operation IDs.
+- Test timestamps, clock skew, event ordering, late arrivals, and duplicates.
+- Detect missing, out-of-order, tampered, or forged events.
+- Verify redaction and prevent logs from leaking key material, secrets, tokens, or plaintext.
+- Test access controls, retention, exports, and evidence integrity.
+- Write unit, contract, integration, and end-to-end tests.
+- Design safe, repeatable fixtures and test data.
+- Evaluate test coverage and handle audit pipeline failures.
 
-Phạm vi là kiểm thử audit event trong hệ thống quản lý khóa mật mã. Tên field và semantics thực tế phải theo provider, schema nội bộ và chính sách audit của hệ thống đang triển khai.
+The scope is testing audit events in cryptographic key management systems. Actual field names and semantics must conform to your deployed providers, internal schemas, and audit policies.
 
-## 2. Audit event là gì?
+## 2. What is an audit event?
 
-Audit event là bản ghi có cấu trúc mô tả một hành động, quyết định hoặc thay đổi trạng thái có ý nghĩa bảo mật. Event cần đủ thông tin để trả lời ai đã làm gì, với tài nguyên nào, khi nào, từ đâu, kết quả ra sao và operation thuộc request nào.
+An audit event is a structured record describing a security-relevant action, decision, or state transition. Events must contain enough information to answer who did what, to which resource, when, from where, with what result, and which request the operation belonged to.
 
-Ví dụ:
+Examples:
 
-- Workload payments-api gọi Decrypt trên key version 7.
-- Operator thay đổi key policy.
-- IAM cấp quyền Unwrap cho service account.
-- KMS từ chối request do key đã bị disable.
-- HSM ghi nhận operator login hoặc tamper alarm.
-- Secret manager cấp lease mới hoặc revoke lease.
-- Workflow schedule deletion và provider trả trạng thái pending deletion.
+- Workload payments-api called Decrypt on key version 7.
+- An operator modified a key policy.
+- IAM granted Unwrap permission to a service account.
+- KMS denied a request because the key was disabled.
+- HSM recorded an operator login or tamper alarm.
+- Secret manager issued a new lease or revoked a lease.
+- A workflow scheduled deletion and the provider returned pending deletion.
 
-Audit event nên được tạo từ thành phần đáng tin cậy quan sát operation. Không lấy nội dung do client tự khai báo làm bằng chứng actor hoặc outcome nếu chưa xác thực bằng identity/provider context.
+Audit events should be emitted by trusted components observing the operation. Never treat client-asserted payloads as proof of actor or outcome unless verified through identity/provider context.
 
-## 3. Phân biệt audit event với log, metric, trace và alert
+## 3. Distinguishing audit events from logs, metrics, traces, and alerts
 
-| Loại dữ liệu | Mục đích | Ví dụ |
+| Data type | Purpose | Example |
 |---|---|---|
-| Audit event | Bằng chứng về hành động hoặc quyết định | Principal A gọi Decrypt trên key K |
-| Application log | Chẩn đoán luồng xử lý | Request validation failed |
-| Metric | Đo lường số lượng/trạng thái theo thời gian | decrypt_requests_total |
-| Trace | Theo dõi một request qua nhiều service | Trace từ API tới KMS adapter |
-| Alert | Thông báo tín hiệu cần điều tra | Decrypt spike vượt baseline |
-| Incident | Hồ sơ điều phối ứng phó | Credential workload bị nghi lộ |
+| Audit event | Evidence of an action or decision | Principal A called Decrypt on key K |
+| Application log | Diagnostics for execution flows | Request validation failed |
+| Metric | Time-series volume/status measurement | decrypt_requests_total |
+| Trace | Following a single request across services | Trace from API to KMS adapter |
+| Alert | Signal notification requiring investigation | Decrypt spike above baseline |
+| Incident | Response coordination record | Workload credential suspected exposed |
 
-Một trace có thể chứa span metadata nhưng không thay thế audit record có retention và integrity phù hợp. Metric có thể cho biết số lần Decrypt nhưng không định danh từng key version. Alert là kết quả phân tích, không phải event nguồn.
+A trace may hold span metadata, but does not replace audit records with proper retention and integrity. Metrics show total Decrypt counts without identifying specific key versions. Alerts are analysis outputs, not source events.
 
-Test audit event phải kiểm tra đúng loại dữ liệu và nơi lưu trữ được yêu cầu. Không coi việc application log có dòng “decrypt succeeded” là bằng chứng KMS audit event đã được ghi.
+Audit event tests must inspect the exact required data type and storage sink. Never treat an application log line saying "decrypt succeeded" as proof that a KMS audit event was recorded.
 
-## 4. Nguồn audit cần kiểm thử
+## 4. Audit sources to test
 
-| Nguồn | Event cần xác minh |
+| Source | Events to verify |
 |---|---|
 | KMS | Create, import, encrypt, decrypt, wrap, unwrap, sign, verify, disable, rotate, schedule deletion, destroy |
 | HSM | Login, logout, role change, partition change, key generation, backup/restore, tamper |
 | IAM/Identity | Authentication, MFA, role assignment, grant, policy change, session revoke |
 | Secret manager | Read, version create, rotate, lease issue, renew, revoke, access denied |
 | PKI/CA | Certificate issue, renew, revoke, CRL/OCSP update, CA policy change |
-| Key service/application | Business authorization, key reference, request result, tenant context |
+| Key service/application | Business authorization, key reference, request outcome, tenant context |
 | Backup/recovery | Backup create, restore start/completion, integrity failure |
 | CI/CD | Workload identity, secret injection, pipeline permission change, deployment |
 | Audit pipeline | Collect, parse, normalize, enrich, store, export, retention/delete |
 
-Mỗi source cần owner, cách bật audit, retention, delivery mode, failure behavior và phương pháp test. Provider có thể không phát event cho một số operation hoặc chỉ cung cấp event qua control-plane audit service. Phải xác định semantics thực tế trước khi viết assertion.
+Each source needs an owner, audit enablement method, retention, delivery mode, failure behavior, and test method. Providers may omit events for some operations or emit them only via control-plane audit services. Confirm actual semantics before writing assertions.
 
 ## 5. Event coverage matrix
 
-Trước khi test, lập danh sách operation và event kỳ vọng. Đây là cách phát hiện khoảng trống mà một vài test happy path không thể bao phủ.
+Before testing, list operations and expected events. This exposes gaps that a handful of happy-path tests miss.
 
-| Operation | Event kỳ vọng | Các field quan trọng |
+| Operation | Expected event | Key fields |
 |---|---|---|
 | Create key | key.created | actor, key ID, algorithm, purpose |
 | Import key | key.imported | actor, source/reference, key ID, custody context |
@@ -95,30 +95,30 @@ Trước khi test, lập danh sách operation và event kỳ vọng. Đây là c
 | Access denied | key.operation.denied | actor, action, resource, reason |
 | Backup restore | key.restore.started/completed | backup ID, key ID/version, result |
 
-Tên event trong bảng là taxonomy minh họa. Nếu provider phát tên khác, mapper phải giữ original event name và chuyển sang canonical event type có version.
+Event names in the table are an illustrative taxonomy. If providers emit different names, mappers must preserve the original event name and map to a versioned canonical event type.
 
-Coverage matrix nên có thêm cột test ID, source, expected outcome, required fields, privacy rule, retention class và owner. Mỗi security-relevant operation phải có ít nhất một test success và một test denial/failure phù hợp.
+The coverage matrix should also include columns for test ID, source, expected outcome, required fields, privacy rules, retention class, and owner. Every security-relevant operation needs at least one success test and one denial/failure test.
 
-## 6. Event schema và field bắt buộc
+## 6. Event schema and required fields
 
-Một schema audit thường cần các nhóm field sau:
+An audit schema typically requires these field groups:
 
-| Nhóm | Field ví dụ | Lý do |
+| Group | Example fields | Purpose |
 |---|---|---|
-| Identity | event_id, source_event_id | Định danh và deduplicate |
-| Type | event_type, schema_version | Diễn giải event |
-| Time | event_time, observed_time, ingested_time | Timeline và độ trễ |
-| Actor | actor_id, actor_type, auth_context | Ai thực hiện |
-| Action | action, operation_category | Điều gì đã xảy ra |
-| Resource | key_id, key_version, tenant_id | Key nào bị tác động |
-| Context | environment, workload_id, source_ip | Bối cảnh operation |
-| Correlation | request_id, trace_id, correlation_id | Nối workflow |
-| Result | outcome, reason_code, provider_status | Kết quả thực tế |
-| Provenance | source_system, collector_id, integrity_ref | Nguồn và tính toàn vẹn |
+| Identity | event_id, source_event_id | Identification and deduplication |
+| Type | event_type, schema_version | Event interpretation |
+| Time | event_time, observed_time, ingested_time | Timeline and latency |
+| Actor | actor_id, actor_type, auth_context | Who performed it |
+| Action | action, operation_category | What occurred |
+| Resource | key_id, key_version, tenant_id | Which key was affected |
+| Context | environment, workload_id, source_ip | Operation context |
+| Correlation | request_id, trace_id, correlation_id | Linking workflows |
+| Result | outcome, reason_code, provider_status | Actual outcome |
+| Provenance | source_system, collector_id, integrity_ref | Origin and integrity |
 
-Không bắt buộc mọi nguồn có đủ mọi field. Schema phải phân biệt field required, optional, nullable và unavailable. Nếu một field không có từ source, ghi rõ absent/unknown theo schema; không tự điền giá trị giả để làm test pass.
+Not every source provides all fields. Schemas must distinguish required, optional, nullable, and unavailable fields. If a source lacks a field, record absent/unknown explicitly per schema; never backfill fake values to force tests to pass.
 
-### Ví dụ event metadata
+### Example event metadata
 
 ~~~~json
 {
@@ -147,128 +147,128 @@ Không bắt buộc mọi nguồn có đủ mọi field. Schema phải phân bi�
 }
 ~~~~
 
-Event mẫu chỉ chứa metadata. Không thêm key bytes, plaintext, password, bearer token, secret value hoặc raw Authorization header.
+This sample event holds metadata only. Never include key bytes, plaintext, passwords, bearer tokens, secret values, or raw Authorization headers.
 
-## 7. Kiểm thử semantics của event
+## 7. Testing event semantics
 
-Một event phải mô tả đúng giai đoạn của operation. Các trạng thái thường gặp:
+An event must accurately reflect the phase of the operation. Common states:
 
-- attempted: request đã được gửi hoặc nhận để xử lý.
-- accepted: provider chấp nhận request, nhưng operation có thể chưa hoàn tất.
-- completed: operation đã hoàn tất và có kết quả xác nhận.
-- denied: policy hoặc authorization từ chối operation.
-- failed: operation được xử lý nhưng thất bại.
-- unknown: chưa xác định được kết quả, thường do timeout hoặc mất kết nối.
+- attempted: request was sent or received for processing.
+- accepted: provider accepted the request, though the operation may not yet be finished.
+- completed: operation finished with a confirmed outcome.
+- denied: policy or authorization rejected the operation.
+- failed: operation was processed but failed.
+- unknown: outcome cannot be determined, typically due to timeout or connection loss.
 
-Không được phát event completed/success trước khi có bằng chứng operation hoàn tất. Với asynchronous deletion, event schedule accepted không có nghĩa key đã bị destroyed. Với provider timeout, kết quả có thể unknown và cần reconciliation.
+Never emit completed/success events before having proof the operation completed. For asynchronous deletion, a schedule-accepted event does not mean the key is already destroyed. On provider timeouts, the outcome may be unknown and require reconciliation.
 
-Test phải xác minh cả event type lẫn outcome. Chỉ kiểm tra event tồn tại là chưa đủ.
+Tests must verify both event type and outcome. Checking merely that an event exists is insufficient.
 
-## 8. Phân biệt actor, requester và executor
+## 8. Distinguishing actor, requester, and executor
 
-Trong workflow tự động, người tạo yêu cầu có thể khác workload thực thi:
+In automated workflows, the initiating user may differ from the executing workload:
 
-- requester: người hoặc service khởi tạo request.
-- approver: người xác nhận request.
-- executor: service identity gọi KMS/HSM.
-- effective principal: identity mà provider ghi nhận đã gọi API.
-- resource owner: người/team chịu trách nhiệm key.
+- requester: person or service initiating the request.
+- approver: person confirming/approving the request.
+- executor: service identity calling KMS/HSM.
+- effective principal: identity recorded by the provider as calling the API.
+- resource owner: person/team accountable for the key.
 
-Schema cần phân biệt các vai trò khi có liên quan. Không ghi requester thành actor của provider event nếu thực tế executor service gọi KMS. Test nên xác minh actor_id trong KMS event khớp provider principal, còn requester/approver được liên kết qua workflow audit event.
+Schemas should distinguish these roles where relevant. Never log the requester as the actor of a provider event when an executor service actually called KMS. Tests should verify actor_id in the KMS event matches the provider principal while requester/approver are linked via workflow audit events.
 
-## 9. Kiểm thử schema contract
+## 9. Testing schema contracts
 
-Contract test xác minh producer và consumer hiểu cùng một schema.
+Contract tests verify that producers and consumers interpret the same schema identically.
 
-Các assertion:
+Assertions:
 
-- Schema version hợp lệ.
-- Event type nằm trong taxonomy đã công bố.
-- Field required không null hoặc rỗng.
-- Timestamp parse được theo format quy định.
-- Outcome nằm trong enum hợp lệ.
-- Key ID/version không bị thay bằng alias mơ hồ.
-- Field numeric/string/boolean có đúng kiểu.
-- Event payload tuân theo size limit.
-- Unknown field được xử lý theo compatibility policy.
-- Event cũ vẫn được consumer hỗ trợ trong thời gian migration.
-- Breaking change phải tăng schema version và có migration plan.
+- Schema version is valid.
+- Event type belongs to the published taxonomy.
+- Required fields are non-null and non-empty.
+- Timestamps parse in the specified format.
+- Outcome belongs to the valid enum.
+- Key ID/version is not replaced by an ambiguous alias.
+- Numeric/string/boolean fields have exact types.
+- Event payloads comply with size limits.
+- Unknown fields follow compatibility policy.
+- Legacy events remain supported by consumers during migration windows.
+- Breaking changes increment schema version and provide migration plans.
 
-Contract test cần chạy trên payload do producer thật tạo ra và trên fixture đại diện các version đang hỗ trợ. Một JSON mẫu viết tay có thể bỏ sót lỗi serializer thực tế.
+Run contract tests against payloads generated by actual producers as well as fixtures representing every supported version. Handwritten JSON samples can miss real serializer bugs.
 
-## 10. Unit test cho audit publisher
+## 10. Unit tests for audit publishers
 
-Unit test tập trung vào việc component tạo event đúng khi operation thành công hoặc thất bại.
+Unit tests focus on ensuring components emit accurate events on success and failure.
 
-Nên kiểm tra:
+Verify:
 
-- Event type và action chính xác.
-- Actor được lấy từ authenticated security context.
-- Resource là key ID/version đã resolve.
-- Tenant và environment đúng.
-- Request/correlation ID được propagate.
-- Outcome phản ánh kết quả thực tế.
-- Reason code có mặt với denied/failed event.
-- Không có secret hoặc plaintext trong field.
-- Một operation không tạo event success trùng lặp.
-- Exception trong audit publisher được xử lý theo policy.
+- Event type and action are exact.
+- Actor is derived from authenticated security context.
+- Resource is the resolved key ID/version.
+- Tenant and environment are accurate.
+- Request/correlation IDs propagate.
+- Outcome reflects the real result.
+- Reason codes are present on denied/failed events.
+- No secrets or plaintext appear in fields.
+- A single operation does not emit duplicate success events.
+- Exceptions in the audit publisher are handled per policy.
 
-Không mock toàn bộ logic rồi chỉ assert rằng hàm publish được gọi. Hãy xác minh nội dung event và điểm gọi tương ứng với trạng thái operation.
+Do not mock all logic and assert only that publish was called. Verify event contents and exact emission timing relative to operation state.
 
-## 11. Test success path
+## 11. Testing the success path
 
-Với một Encrypt hoặc Decrypt thành công, test nên thực hiện operation qua service hoặc provider test double rồi truy vấn audit sink.
+For a successful Encrypt or Decrypt, tests should execute the operation through the service or provider test double and then query the audit sink.
 
-Ví dụ các điều kiện:
+Example conditions:
 
-1. Principal hợp lệ gọi operation.
-2. Provider trả success.
-3. Event xuất hiện trong thời hạn delivery SLA.
-4. Event có đúng actor, action, key ID/version và tenant.
-5. Outcome là success/completed theo semantics.
-6. Provider operation ID hoặc request ID được lưu.
-7. Không có field chứa key material hoặc plaintext.
-8. Event có thể truy xuất bằng event ID và correlation ID.
+1. Valid principal calls the operation.
+2. Provider returns success.
+3. Event arrives within the delivery SLA.
+4. Event carries exact actor, action, key ID/version, and tenant.
+5. Outcome is success/completed per semantics.
+6. Provider operation ID or request ID is persisted.
+7. No field contains key material or plaintext.
+8. Event is retrievable by event ID and correlation ID.
 
-Test phải chứng minh event phản ánh operation thực tế. Nếu provider trả lỗi sau khi application đã ghi success, test phải fail.
+Tests must prove events reflect the real operation. If the provider errors after the application already emitted success, the test must fail.
 
-## 12. Test denied và authorization failure
+## 12. Testing denied and authorization failure paths
 
-Denied event quan trọng vì chuỗi từ chối liên tiếp có thể cho thấy brute force, privilege probing hoặc cấu hình sai.
+Denied events matter because consecutive denials can signal brute force, privilege probing, or misconfiguration.
 
-Test các trường hợp:
+Test cases:
 
-- Principal không có quyền Decrypt.
-- Principal thuộc tenant khác.
-- Key disabled hoặc revoked.
-- Key purpose không phù hợp.
-- Approval chưa đủ quorum.
-- Request dùng key version không hợp lệ.
-- Policy condition không thỏa mãn.
-- HSM partition không cho phép operator.
-- Credential hết hạn hoặc session bị revoke.
+- Principal lacking Decrypt permission.
+- Principal from another tenant.
+- Disabled or revoked key.
+- Unsuitable key purpose.
+- Approval missing required quorum.
+- Request using an invalid key version.
+- Unsatisfied policy condition.
+- HSM partition disallowing the operator.
+- Expired credential or revoked session.
 
-Event cần ghi outcome denied và reason code đủ cụ thể để phân tích. Không ghi credential, token hoặc nội dung secret gây ra denial. Không phát event success khi provider từ chối operation.
+Events must record outcome denied and a reason code specific enough for analysis. Never log the credential, token, or secret content that triggered denial. Never emit a success event when the provider denies the operation.
 
-## 13. Test provider failure và kết quả không xác định
+## 13. Testing provider failures and indeterminate outcomes
 
-Provider failure khác authorization denial. Các tình huống:
+Provider failures differ from authorization denials. Scenarios:
 
-- KMS trả service unavailable.
-- HSM mất kết nối.
-- Request timeout trước khi biết provider đã nhận hay chưa.
-- Provider trả throttling.
-- Operation asynchronous chưa hoàn tất.
-- Response parse lỗi.
-- Network connection bị reset sau khi provider thực thi.
+- KMS returns service unavailable.
+- HSM loses connection.
+- Request times out before knowing whether the provider received it.
+- Provider returns throttling.
+- Asynchronous operation not yet complete.
+- Response parsing fails.
+- Network connection resets after the provider executed.
 
-Test cần xác minh event có outcome failure hoặc unknown phù hợp. Với timeout, không tự kết luận operation thất bại. Nếu provider trả operation ID, event phải giữ ID đó để reconcile.
+Tests must verify events carry the appropriate failure or unknown outcome. On timeouts, never assume the operation failed. If the provider returned an operation ID, events must preserve that ID for reconciliation.
 
-Không phát hai event completed chỉ vì client retry. Có thể có event attempted cho mỗi lần thử, nhưng operation-level completion cần gắn cùng operation identity và provider state.
+Never emit two completed events merely because the client retried. An attempted event per try is acceptable, while operation-level completion must bind to the same operation identity and provider state.
 
-## 14. Kiểm thử event cho key lifecycle
+## 14. Testing events across the key lifecycle
 
-Key lifecycle có nhiều bước và mỗi bước phải được ghi nhận theo semantics.
+The key lifecycle has multiple steps, and each step must be logged per semantics.
 
 ~~~~mermaid
 flowchart TD
@@ -282,151 +282,151 @@ flowchart TD
     A --> B --> C --> D --> E --> F --> G
 ~~~~
 
-Test theo từng transition:
+Test per transition:
 
-- Create: key ID, algorithm, purpose và owner.
-- Activate: state transition và actor.
-- Rotate: old/new version và workflow reference.
-- Retire: không còn new-write operation theo policy.
-- Schedule deletion: deletion date và approval reference.
-- Cancel deletion: actor, reason và provider state.
-- Destroy: chỉ ghi completed khi provider xác nhận final state.
+- Create: key ID, algorithm, purpose, and owner.
+- Activate: state transition and actor.
+- Rotate: old/new versions and workflow reference.
+- Retire: no new-write operations per policy.
+- Schedule deletion: deletion date and approval reference.
+- Cancel deletion: actor, reason, and provider state.
+- Destroy: emit completed only when the provider confirms final state.
 
-Nếu state transition bị từ chối, event phải phản ánh denied/failed và trạng thái key không được ghi như đã chuyển.
+If a state transition is rejected, events must reflect denied/failed and key state must not be recorded as transitioned.
 
-## 15. Correlation và propagation test
+## 15. Correlation and propagation tests
 
-Audit event từ nhiều service cần được nối bằng identifier ổn định.
+Audit events from multiple services must link via stable identifiers.
 
-Các ID thường gặp:
+Common IDs:
 
-| ID | Phạm vi |
+| ID | Scope |
 |---|---|
-| event_id | Một event |
-| source_event_id | Một event tại source |
-| request_id | Một request boundary |
-| trace_id | Một distributed trace |
-| correlation_id | Một workflow dài |
-| provider_operation_id | Một operation tại KMS/HSM |
-| incident_id | Một incident được liên kết sau này |
+| event_id | Single event |
+| source_event_id | Single event at source |
+| request_id | Single request boundary |
+| trace_id | Single distributed trace |
+| correlation_id | Long-running workflow |
+| provider_operation_id | Single KMS/HSM operation |
+| incident_id | Later-linked incident |
 
-Test propagation qua API gateway, application, key service, KMS adapter và event collector. Xác minh ID không bị thay đổi hoặc mất ở async queue, retry và batch worker.
+Test propagation across API gateways, applications, key services, KMS adapters, and event collectors. Verify IDs are not altered or dropped across async queues, retries, and batch workers.
 
-Không mặc định các event cùng correlation ID là cùng một hành động. Cần kiểm tra actor, resource và operation. Một workflow rotation có thể chứa hàng nghìn event; correlation chỉ là một thuộc tính nối nhóm.
+Do not assume events sharing a correlation ID represent the same action. Inspect actor, resource, and operation. A rotation workflow may emit thousands of events; correlation is only a grouping attribute.
 
-## 16. Timestamp, ordering và clock skew
+## 16. Timestamps, ordering, and clock skew
 
-Một pipeline có thể nhận event trễ hoặc sai thứ tự. Test cần phân biệt:
+Pipelines may receive events late or out of order. Tests must distinguish:
 
-- event_time: source ghi nhận hành động xảy ra.
-- observed_time: collector nhận event.
-- ingested_time: storage ghi event.
-- processed_time: detection engine xử lý event.
-
-Kiểm thử:
-
-- Timestamp UTC parse đúng.
-- Timezone gốc được giữ nếu source cung cấp.
-- Event đến trễ vẫn được lưu.
-- Event ordering dựa vào event_time/sequence phù hợp, không chỉ ingest_time.
-- Clock skew vượt ngưỡng được gắn quality flag.
-- Timestamp bất thường không làm event bị drop âm thầm.
-- Sequence gap được phát hiện.
-- Không suy diễn causal order chỉ từ timestamp gần nhau.
-
-Test nên dùng clock có thể điều khiển hoặc fixture timestamp cố định, tránh sleep và phụ thuộc đồng hồ máy chạy test.
-
-## 17. Duplicate, retry và idempotency
-
-Nhiều pipeline dùng at-least-once delivery nên event có thể đến nhiều lần. Consumer phải xử lý duplicate an toàn.
+- event_time: when the source recorded the action occurring.
+- observed_time: when the collector received the event.
+- ingested_time: when storage wrote the event.
+- processed_time: when the detection engine processed the event.
 
 Test:
 
-- Gửi lại cùng source_event_id.
-- Gửi event giống nội dung nhưng khác event ID.
-- Retry sau collector timeout.
-- Provider response bị mất sau khi operation hoàn tất.
-- Consumer restart giữa lúc xử lý.
-- Batch được gửi lại sau dead-letter replay.
+- UTC timestamps parse properly.
+- Original timezone preserved if provided by source.
+- Late-arriving events are still stored.
+- Event ordering relies on event_time/sequence appropriately, not solely ingest_time.
+- Out-of-bounds clock skew receives a quality flag.
+- Anomalous timestamps do not cause silent event drops.
+- Sequence gaps are detected.
+- Causal order is not inferred merely from close timestamps.
 
-Deduplication thường dựa vào source system + source event ID hoặc một khóa idempotency được định nghĩa. Không deduplicate chỉ theo timestamp và payload vì hai operation hợp lệ có thể giống nhau.
+Tests should use controllable clocks or fixed timestamp fixtures rather than sleeping or depending on test runner wall clocks.
 
-Kết quả mong đợi: raw delivery có thể xuất hiện nhiều lần theo delivery semantics, nhưng normalized event/incident/action không bị nhân đôi ngoài policy.
+## 17. Duplicates, retries, and idempotency
 
-## 18. Completeness và phát hiện audit gap
-
-Test completeness cần biết có bao nhiêu operation xảy ra và bao nhiêu event được thu thập.
-
-Các cách đối soát:
-
-- Provider operation count với số event nhận được.
-- Sequence number hoặc checkpoint.
-- Collector offset và queue lag.
-- Event ID range.
-- Batch manifest và checksum.
-- Synthetic canary operation định kỳ.
-- Reconciliation API của provider khi có hỗ trợ.
-
-Test tạo một operation có chủ đích rồi xác minh event đến end-to-end. Test thêm collector outage hoặc queue saturation để bảo đảm gap được phát hiện và cảnh báo.
-
-Không thể chứng minh không mất log chỉ bằng việc truy vấn một vài event có mặt. Cần kiểm tra completeness theo nguồn, time window và operation scope.
-
-## 19. Integrity và provenance test
-
-Audit event có thể bị sửa, xóa hoặc giả mạo trước khi tới storage. Test integrity cần bao gồm:
-
-- Hash/digest được tạo ở ingestion boundary.
-- Digest được xác minh khi đọc lại.
-- Signature/manifest có thể xác minh bằng trust anchor độc lập.
-- Source system và collector identity được ghi nhận.
-- Sequence/checkpoint phát hiện thiếu hoặc đổi thứ tự bất thường.
-- Event bị sửa sau ingest phải fail verification.
-- Unauthorized delete/update bị từ chối.
-- Export evidence giữ nguyên digest và provenance.
-- Key dùng ký audit không nằm cùng blast radius với hệ thống đang được audit.
-
-Hash chỉ chứng minh dữ liệu khớp digest đã lưu; không tự chứng minh nguồn event đáng tin. Chữ ký cũng không chứng minh semantics của event là đúng nếu producer bị compromise. Test phải xác minh cả source trust và integrity chain.
-
-## 20. Privacy và redaction test
-
-Audit cần đủ dữ liệu điều tra nhưng không lưu bí mật.
-
-Không được ghi:
-
-- Raw DEK, KEK, private key hoặc HSM PIN.
-- Password, API key, client secret, bearer token.
-- Plaintext trước hoặc sau Decrypt.
-- Full Authorization header hoặc cookie.
-- Secret manager response body.
-- Recovery share hoặc escrow package.
-- Wrapped key blob nếu policy không cho phép.
-
-Có thể ghi key ID/version, secret ID/version, operation, actor, outcome, provider operation ID và reference tới evidence an toàn.
-
-Redaction test nên dùng sentinel giả, ví dụ chuỗi TEST_SECRET_DO_NOT_STORE, rồi quét toàn bộ raw event, normalized event, dead-letter queue, error log và test report. Không chỉ kiểm tra UI đã mask; raw storage cũng phải không chứa giá trị nhạy cảm.
-
-## 21. Access control và retention test
-
-Kiểm tra ai có thể đọc, export, sửa hoặc xóa audit event.
+Many pipelines use at-least-once delivery, meaning events can arrive multiple times. Consumers must handle duplicates safely.
 
 Test:
 
-- Analyst chỉ đọc event theo scope được cấp.
-- Application runtime không được xóa audit.
-- Operator key không được sửa evidence của chính mình.
-- Export cần authorization và tạo access audit.
-- Retention policy áp dụng đúng loại event.
-- Legal hold chặn deletion khi cần.
-- Expired event được xử lý theo retention policy.
-- Backup/restore của audit store giữ integrity.
-- Search API không cho truy vấn cross-tenant trái phép.
-- Redaction hoặc privacy deletion không phá integrity của evidence còn phải giữ.
+- Resending the same source_event_id.
+- Sending events with identical content yet distinct event IDs.
+- Retries after collector timeouts.
+- Provider responses lost after operation completion.
+- Consumer restarts mid-processing.
+- Batches replayed from dead-letter queues.
 
-Test retention bằng clock/test environment hoặc lifecycle policy simulator. Không xóa dữ liệu production thật để chứng minh retention.
+Deduplication typically keys off source system + source event ID or a defined idempotency key. Never deduplicate solely by timestamp and payload, since two distinct valid operations can appear identical.
 
-## 22. Kiểm thử audit pipeline end-to-end
+Expected outcome: raw deliveries may appear multiple times per delivery semantics, but normalized events/incidents/actions must not be duplicated outside policy.
 
-Một pipeline tham khảo:
+## 18. Completeness and audit gap detection
+
+Completeness tests determine how many operations occurred versus how many events were collected.
+
+Reconciliation approaches:
+
+- Provider operation counts against received event counts.
+- Sequence numbers or checkpoints.
+- Collector offsets and queue lag.
+- Event ID ranges.
+- Batch manifests and checksums.
+- Periodic synthetic canary operations.
+- Provider reconciliation APIs where supported.
+
+Tests generate an intentional operation and verify end-to-end event arrival. Also inject collector outages or queue saturation to ensure gaps are detected and alerted.
+
+You cannot prove zero log loss merely by querying a few present events. Verify completeness per source, time window, and operation scope.
+
+## 19. Integrity and provenance tests
+
+Audit events can be modified, deleted, or forged before reaching storage. Integrity tests must cover:
+
+- Hashes/digests computed at ingestion boundaries.
+- Digests verified upon readback.
+- Signatures/manifests verifiable against an independent trust anchor.
+- Source systems and collector identities recorded.
+- Sequences/checkpoints detecting missing or suspiciously reordered events.
+- Events tampered post-ingest failing verification.
+- Unauthorized deletes/updates rejected.
+- Exported evidence preserving digests and provenance.
+- Audit signing keys kept outside the blast radius of the audited system.
+
+Hashes only prove data matches stored digests; they do not inherently prove the event source is trustworthy. Signatures also do not prove event semantics are truthful if the producer was compromised. Tests must verify both source trust and integrity chains.
+
+## 20. Privacy and redaction tests
+
+Audits require sufficient forensic data without storing secrets.
+
+Never log:
+
+- Raw DEKs, KEKs, private keys, or HSM PINs.
+- Passwords, API keys, client secrets, or bearer tokens.
+- Plaintext before or after Decrypt.
+- Full Authorization headers or cookies.
+- Secret manager response bodies.
+- Recovery shares or escrow packages.
+- Wrapped key blobs unless permitted by policy.
+
+You may log key ID/version, secret ID/version, operation, actor, outcome, provider operation ID, and safe evidence references.
+
+Redaction tests should use synthetic sentinels such as TEST_SECRET_DO_NOT_STORE, then scan raw events, normalized events, dead-letter queues, error logs, and test reports. Checking only UI masking is insufficient; raw storage must also remain free of sensitive values.
+
+## 21. Access control and retention tests
+
+Verify who can read, export, modify, or delete audit events.
+
+Tests:
+
+- Analysts read only events within their granted scope.
+- Application runtimes lack permissions to modify/delete audits.
+- Key operators cannot alter evidence of their own actions.
+- Exports require authorization and emit access audits.
+- Retention policies apply appropriately per event type.
+- Legal holds block deletion when active.
+- Expired events are processed per retention policy.
+- Backup/restore of the audit store preserves integrity.
+- Search APIs block unauthorized cross-tenant queries.
+- Redaction or privacy deletion does not break integrity of remaining retained evidence.
+
+Test retention using controllable clocks/test environments or lifecycle policy simulators. Never delete real production logs to prove retention.
+
+## 22. Testing the audit pipeline end-to-end
+
+A reference pipeline:
 
 ~~~~mermaid
 flowchart LR
@@ -440,39 +440,39 @@ flowchart LR
     K --> P --> C --> N --> Q --> S --> I
 ~~~~
 
-End-to-end test cần xác minh:
+End-to-end tests must verify:
 
-1. Thực hiện một operation trong test account/project.
-2. Provider phát audit event.
-3. Collector nhận đúng source event.
-4. Parser giữ raw event và tạo normalized event.
-5. Schema validation thành công.
-6. Queue delivery không làm mất hoặc nhân đôi event sai semantics.
-7. Storage lưu event với retention/access policy.
-8. Search API truy vấn được theo event ID, key ID và request ID.
-9. SIEM nhận event hoặc detection signal theo SLA.
-10. Export evidence vẫn giữ provenance và integrity.
+1. Execute an operation in a test account/project.
+2. Provider emits an audit event.
+3. Collector retrieves the exact source event.
+4. Parser preserves the raw event and produces the normalized event.
+5. Schema validation succeeds.
+6. Queue delivery neither drops nor semantically duplicates the event.
+7. Storage persists the event with retention/access policies.
+8. Search API retrieves by event ID, key ID, and request ID.
+9. SIEM receives the event or detection signal within SLA.
+10. Exported evidence retains provenance and integrity.
 
-Nếu provider audit có độ trễ không cố định, dùng bounded polling với deadline rõ ràng thay vì sleep cố định. Test phải báo timeout có chẩn đoán source, collector lag và queue state.
+When provider auditing has variable latency, use bounded polling with explicit deadlines instead of fixed sleeps. Tests must report timeouts with diagnostics covering source, collector lag, and queue state.
 
-## 23. Test failure của audit pipeline
+## 23. Testing audit pipeline failures
 
-Audit sink có thể ngừng hoạt động trong khi key operation vẫn tiếp tục. Policy phải xác định behavior theo loại operation.
+An audit sink may go down while key operations continue. Policy must define behavior by operation class.
 
-| Operation | Failure policy có thể áp dụng |
+| Operation | Applicable failure policy |
 |---|---|
-| Encrypt/decrypt runtime | Durable local buffer, cảnh báo và xử lý theo risk/availability policy |
-| Change key policy | Tạm dừng nếu audit bắt buộc không ghi được |
-| Export key material | Fail closed hoặc cấm export theo policy |
-| Schedule deletion/destroy | Tạm dừng nếu không thể ghi audit bắt buộc |
-| HSM ceremony | Dùng audit path thay thế đã phê duyệt và đối soát sau |
-| Read-only metadata | Có thể queue event nếu không làm giảm kiểm soát |
+| Encrypt/decrypt runtime | Durable local buffer, alert, and handle per risk/availability policy |
+| Change key policy | Halt if mandatory audit cannot be written |
+| Export key material | Fail closed or ban export per policy |
+| Schedule deletion/destroy | Halt if mandatory audit cannot be written |
+| HSM ceremony | Use approved alternate audit path and reconcile later |
+| Read-only metadata | May queue events if controls are not weakened |
 
-Test phải chứng minh behavior thực tế đúng với policy đã chọn. Không giả định mọi operation đều fail closed hoặc fail open. Nếu dùng buffer, kiểm tra durability, capacity, encryption, access control và replay sau recovery.
+Tests must prove actual behavior matches the chosen policy. Never assume every operation fails closed or fails open. When using buffers, test durability, capacity, encryption, access control, and post-recovery replay.
 
-## 24. Java 17: mô hình audit event
+## 24. Java 17: modeling an audit event
 
-Ví dụ record dưới đây giữ metadata của một operation. Nó không có field chứa key bytes, plaintext hay secret value.
+The record example below stores operation metadata. It has no fields for key bytes, plaintext, or secret values.
 
 ~~~~java
 import java.time.Instant;
@@ -523,11 +523,11 @@ public record KeyAuditEvent(
 }
 ~~~~
 
-Trong production, event time và observed time có thể đảo thứ tự do clock skew hoặc collector/source clock. Không nên ném exception chỉ vì observedTime sớm hơn eventTime; hãy giữ event và gắn timestamp quality flag. Đoạn record trên chỉ minh họa field validation cơ bản; phần timestamp anomaly cần được xử lý trong normalizer.
+In production, event time and observed time may invert due to clock skew or differing collector/source clocks. Do not throw exceptions merely because observedTime precedes eventTime; retain the event and attach a timestamp quality flag. This record shows only basic field validation; timestamp anomalies belong in the normalizer.
 
-## 25. Java 17: test publisher với JUnit 5
+## 25. Java 17: testing publishers with JUnit 5
 
-Ví dụ sau kiểm tra event được phát ra sau operation thành công và không ghi secret. AuditSink là test double để kiểm tra nội dung event.
+The example below verifies events are emitted after successful operations without logging secrets. AuditSink acts as a test double to inspect event contents.
 
 ~~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -621,11 +621,11 @@ final class KeyAuditPublisherTest {
 }
 ~~~~
 
-Ví dụ dùng API List.get(0), tương thích Java 17. Test double ở đây chỉ minh họa contract; service production phải phát event theo provider result thật, xử lý denied/failure và không để audit exception làm sai trạng thái operation.
+This snippet uses List.get(0), compatible with Java 17. The test double illustrates the contract only; production services must emit events based on real provider results, handle denied/failure cases, and ensure audit exceptions do not corrupt operation outcomes.
 
-## 26. Test denied path và bảo đảm không ghi secret
+## 26. Testing denied paths and preventing secret logging
 
-Test bổ sung nên kiểm tra cả denial và redaction:
+Additional tests should verify both denial and redaction:
 
 ~~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -658,82 +658,82 @@ void redactsCredentialMaterialBeforePublishingDeniedEvent() {
 }
 ~~~~
 
-AuditRedactor là thành phần redaction của ứng dụng cần được kiểm thử riêng; test phải gọi đúng implementation production thay vì tự viết hàm thay thế trong test. Dùng sentinel giả, không dùng credential thật. Với pipeline thực tế, quét raw event, normalized event, retry queue, dead-letter queue, application error log và exported test report. Redaction chỉ ở giao diện search không đủ.
+AuditRedactor is the application's redaction component that must be tested separately; tests must call the actual production implementation rather than writing a substitute function inside tests. Use synthetic sentinels, never real credentials. In real pipelines, scan raw events, normalized events, retry queues, dead-letter queues, application error logs, and exported test reports. Redaction only at the search UI is insufficient.
 
-## 27. Test event contract với schema version
+## 27. Testing event contracts across schema versions
 
-Khi schema thay đổi, consumer có thể parse sai hoặc bỏ field quan trọng. Test nên có:
+When schemas evolve, consumers may misparse or drop critical fields. Tests should include:
 
-- Fixture cho mọi schema version đang hỗ trợ.
+- Fixtures for every supported schema version.
 - Required field validation.
 - Enum validation.
-- Backward compatibility test.
+- Backward compatibility tests.
 - Unknown field handling.
-- Migration test giữa schema version.
-- Payload size limit.
-- Invalid timestamp/type test.
-- Producer serialization test.
-- Consumer parser test.
+- Migration tests across schema versions.
+- Payload size limits.
+- Invalid timestamp/type tests.
+- Producer serialization tests.
+- Consumer parser tests.
 
-Không tự động drop event không parse được. Giữ raw event trong quarantine/dead-letter storage có access control, alert parser failure và cho phép replay sau khi sửa parser.
+Never silently drop unparseable events. Route raw events to access-controlled quarantine/dead-letter storage, alert on parser failures, and support replay after fixing parsers.
 
-## 28. Test data và môi trường an toàn
+## 28. Safe test data and environments
 
-Audit test có thể tạo ra log lâu dài. Cần dùng test account/project, key giả và data tổng hợp.
+Audit tests can generate long-lived logs. Use test accounts/projects, dummy keys, and synthetic data.
 
-Nguyên tắc:
+Principles:
 
-- Không dùng production key hoặc production secret.
-- Dùng key test được tạo mới và có lifecycle cleanup.
-- Không đưa secret thật vào fixture hoặc test assertion.
-- Dùng tenant giả và workload identity test.
-- Không ghi plaintext nhạy cảm trong test log.
-- Không test destroy trên key dùng dữ liệu thật.
-- Test destructive lifecycle trong sandbox hoặc provider simulator.
-- Kiểm tra log/test report cũng không lộ material.
-- Dọn test resource theo TTL và policy.
-- Gắn marker test để phân biệt event thử nghiệm với production event.
+- Never use production keys or production secrets.
+- Use freshly generated test keys with lifecycle cleanup.
+- Never place real secrets in fixtures or test assertions.
+- Use synthetic tenants and test workload identities.
+- Never log sensitive plaintext in test logs.
+- Never test destroy on keys protecting real data.
+- Run destructive lifecycle tests in sandboxes or provider simulators.
+- Verify logs/test reports also leak no material.
+- Clean up test resources per TTL and policy.
+- Attach test markers to distinguish test events from production events.
 
-Nếu cần xác minh provider audit thật, dùng isolated account/project và giới hạn scope. Không làm giảm logging hoặc retention của production để test nhanh.
+When verifying real provider auditing, use isolated accounts/projects and restrict scope. Never weaken production logging or retention just to speed up tests.
 
-## 29. Kiểm thử access control của audit store
+## 29. Testing audit store access control
 
-Audit store thường chứa metadata nhạy cảm như tenant ID, actor, key usage và incident context. Test access control cần bao phủ:
+Audit stores often hold sensitive metadata such as tenant IDs, actors, key usage, and incident context. Access control tests must cover:
 
-- Runtime workload không có quyền sửa/xóa audit event.
-- Key operator chỉ đọc event theo role/scope được cấp.
-- Auditor có thể truy xuất evidence nhưng không thay đổi nội dung.
-- Cross-tenant search bị từ chối.
-- Export cần authorization và tạo access event.
-- Retention admin không thể âm thầm xóa event đang legal hold.
-- Break-glass access có TTL và được audit.
-- Search result không trả secret đã bị redaction.
-- Backup/restore không làm mất integrity metadata.
+- Runtime workloads lack permission to modify/delete audit events.
+- Key operators read only events within their granted role/scope.
+- Auditors can retrieve evidence without modifying contents.
+- Cross-tenant searches are denied.
+- Exports require authorization and generate access events.
+- Retention admins cannot silently delete events under legal hold.
+- Break-glass access has a TTL and is audited.
+- Search results never return redacted secrets.
+- Backup/restore preserves integrity metadata.
 
-Test bằng identity có quyền khác nhau, không chỉ mock một boolean isAdmin.
+Test with identities holding distinct permissions rather than mocking a simple isAdmin boolean.
 
-## 30. Kiểm thử retention và archive
+## 30. Testing retention and archiving
 
-Retention policy cần được xác minh theo loại event và yêu cầu tổ chức.
+Retention policies must be verified per event type and organizational requirements.
 
-Test:
+Tests:
 
-- Event được lưu đủ thời gian theo retention class.
-- Event hết hạn được xử lý đúng policy.
-- Legal hold ngăn xóa event trong phạm vi.
-- Archive có manifest/hash/signature nếu thiết kế yêu cầu.
-- Restore archive giữ event ID, source ID và timestamp.
-- Search có thể truy xuất archived event theo quy trình.
-- Access vào archive được ghi audit.
-- Lifecycle deletion không xóa event đang cần cho incident.
+- Events persist for the duration required by their retention class.
+- Expired events are processed per retention policy.
+- Legal holds block deletion within scope.
+- Archives include manifests/hashes/signatures if required by design.
+- Archive restores preserve event IDs, source IDs, and timestamps.
+- Search can retrieve archived events per procedure.
+- Archive access is audited.
+- Lifecycle deletion does not purge events still required for incidents.
 
-Test retention bằng clock/test environment hoặc lifecycle policy simulator. Không dùng test thực tế để xóa hàng loạt log production.
+Test retention using clocks/test environments or lifecycle policy simulators. Never run tests that purge batches of real production logs.
 
-## 31. Test detection dựa trên audit event
+## 31. Testing detection rules built on audit events
 
-Audit event có thể là input cho SIEM rule. Test detection cần xác minh event đủ dữ liệu để rule hoạt động.
+Audit events feed SIEM rules. Detection tests must confirm events carry enough data for rules to trigger accurately.
 
-Ví dụ:
+Example:
 
 ~~~~text
 WHEN
@@ -746,216 +746,215 @@ THEN
   attach source event IDs, principal, key IDs and time range
 ~~~~
 
-Một số test:
+Some tests:
 
-- Decrypt spike theo principal/key/tenant.
-- Denied-then-success.
-- Policy change trước privileged operation.
-- Destroy schedule không có approval reference.
-- Key usage từ workload/region chưa từng thấy.
-- HSM tamper hoặc operator login bất thường.
-- Event ingestion gap trong giờ có operation.
-- Audit sink outage và synthetic canary failure.
+- Decrypt spikes by principal/key/tenant.
+- Denied-then-success sequences.
+- Policy changes preceding privileged operations.
+- Scheduled destruction lacking an approval reference.
+- Key usage from unseen workloads/regions.
+- HSM tamper or anomalous operator logins.
+- Event ingestion gaps during hours with active operations.
+- Audit sink outages and synthetic canary failures.
 
-Test phải kiểm tra false positive với batch job, scheduled rotation và maintenance window. Detection rule không nên giả định một event đơn lẻ luôn là compromise.
+Tests must check false positives with batch jobs, scheduled rotations, and maintenance windows. Detection rules should not assume a single isolated event always indicates compromise.
 
-## 32. Metrics và tiêu chí pass
+## 32. Metrics and pass criteria
 
-Các chỉ số có thể theo dõi:
+Trackable metrics:
 
-- Event coverage theo operation.
-- Tỷ lệ operation có audit event.
+- Event coverage per operation.
+- Percentage of operations with audit events.
 - Required-field completeness.
 - Schema validation failure rate.
-- Collector availability và ingestion lag.
+- Collector availability and ingestion lag.
 - Duplicate rate.
 - Late event rate.
 - Sequence gap count.
 - Redaction violation count.
-- Integrity verification failure.
-- Unauthorized audit read/write attempt.
-- Retention/archive restore test result.
-- Time to search event theo request/key ID.
+- Integrity verification failures.
+- Unauthorized audit read/write attempts.
+- Retention/archive restore test outcomes.
+- Time to search events by request/key ID.
 
-Tiêu chí pass nên cụ thể:
+Pass criteria should be explicit:
 
-- Mỗi operation bắt buộc có event theo semantics đã định nghĩa.
-- Actor/resource/outcome không bị mất.
-- Denied/failure không bị ghi nhầm thành success.
-- Event không chứa secret hoặc plaintext.
-- Correlation ID và provider operation ID được giữ.
-- Duplicate/gap được xử lý đúng policy.
-- Tamper/access-control test bị từ chối hoặc phát hiện.
-- Search/export/retention đáp ứng yêu cầu.
+- Every mandatory operation emits events matching defined semantics.
+- Actor/resource/outcome are never lost.
+- Denied/failed operations are never misrecorded as success.
+- Events contain no secrets or plaintext.
+- Correlation IDs and provider operation IDs are preserved.
+- Duplicates/gaps are handled per policy.
+- Tampering/access-control tests are rejected or detected.
+- Search/export/retention meet requirements.
 
-Không đặt một tỷ lệ coverage chung mà không chỉ rõ operation nào được tính và event nào bắt buộc.
+Do not set a blanket coverage percentage without specifying which operations count and which events are mandatory.
 
-## 33. Lỗi kiểm thử thường gặp
+## 33. Common testing mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ assert API trả success | Không chứng minh event được ghi | Query audit sink và assert payload |
-| Chỉ test happy path | Bỏ sót denied/failure | Thêm negative path |
-| Tin event do client tạo | Actor/outcome có thể giả | Xác minh provider/authenticated context |
-| So sánh timestamp chính xác tuyệt đối | Test flaky do clock skew | Dùng tolerance và quality flag |
-| Sleep cố định để chờ log | Chậm và không ổn định | Poll có deadline |
-| Không test duplicate | Incident bị nhân đôi | Dedup theo source event ID |
-| Không đối soát event count | Không phát hiện log gap | Sequence/checkpoint/reconciliation |
-| Chỉ mask trên UI | Raw storage vẫn lộ secret | Redact trước ingest |
-| Hash nhưng không kiểm tra source | Provenance không được bảo đảm | Test source/collector trust |
-| Dùng production credential | Test tạo rủi ro rò rỉ | Dùng test identity và secret giả |
-| Test destroy trên key thật | Có thể mất dữ liệu | Sandbox/provider simulator |
-| Không test retention/archive | Evidence có thể mất | Lifecycle và restore tests |
+| Asserting only API success | Does not prove event was recorded | Query audit sink and assert payload |
+| Testing only happy paths | Misses denied/failure paths | Add negative paths |
+| Trusting client-generated events | Actor/outcome can be spoofed | Verify provider/authenticated context |
+| Comparing timestamps for exact equality | Flaky tests due to clock skew | Use tolerances and quality flags |
+| Fixed sleeps waiting for logs | Slow and flaky | Poll with deadlines |
+| Not testing duplicates | Incidents get duplicated | Deduplicate by source event ID |
+| Not reconciling event counts | Log gaps go undetected | Sequences/checkpoints/reconciliation |
+| Masking only in UI | Raw storage still leaks secrets | Redact before ingestion |
+| Hashing without checking source | Provenance unassured | Test source/collector trust |
+| Using production credentials | Tests risk leakage | Use test identities and dummy secrets |
+| Testing destroy on real keys | Risk of data loss | Sandboxes/provider simulators |
+| Not testing retention/archiving | Evidence may be lost | Lifecycle and restore tests |
 
-## 34. Tình huống thực tế
+## 34. Real-world scenarios
 
-### Tình huống A: Decrypt thành công nhưng thiếu key version
+### Scenario A: Successful Decrypt missing key version
 
-Một service gọi Decrypt thành công, nhưng normalized audit event chỉ chứa alias. Incident responder không thể xác định version nào đã được dùng sau một lần rotation.
+A service calls Decrypt successfully, yet the normalized audit event records only the alias. Incident responders cannot tell which version was used after a rotation.
 
-Contract test phải yêu cầu immutable key ID/version hoặc provider resource reference tương đương. Integration test tạo hai version và xác minh event trỏ đúng version thực tế.
+Contract tests must require immutable key ID/version or equivalent provider resource references. Integration tests create two versions and verify events point to the exact version used.
 
-### Tình huống B: Denied request bị ghi thành success
+### Scenario B: Denied request logged as success
 
-Application phát event success ngay khi nhận request, trước khi KMS trả kết quả. KMS từ chối do policy nhưng SIEM vẫn nhận success.
+The application emits a success event immediately upon receiving a request, before KMS returns a result. KMS denies due to policy, yet the SIEM receives success.
 
-Test cần điều khiển provider response denied và xác minh không có completed/success event. Có thể có attempted event, nhưng outcome phải phân biệt rõ.
+Tests must inject provider-denied responses and verify no completed/success event exists. An attempted event may exist, but outcome must remain clearly distinct.
 
-### Tình huống C: Retry tạo duplicate audit
+### Scenario C: Retry creates duplicate audit
 
-Provider đã hoàn tất operation nhưng response bị mất. Client retry và publisher tạo hai event success cho một provider operation.
+The provider completed an operation while the response was lost. The client retried and the publisher emitted two success events for one provider operation.
 
-Test mô phỏng timeout sau commit, retry cùng idempotency key và xác minh event được liên kết bằng operation ID; consumer deduplicate theo source semantics.
+Tests simulate post-commit timeouts, retry with the same idempotency key, and verify events link via operation ID; consumers deduplicate per source semantics.
 
-### Tình huống D: Secret bị ghi vào dead-letter queue
+### Scenario D: Secret written to dead-letter queue
 
-Parser lỗi khi event có field mở rộng và đẩy raw payload vào DLQ. Payload vô tình chứa Authorization header.
+A parser failed when an event contained an extended field and routed the raw payload to a DLQ. The payload inadvertently held an Authorization header.
 
-Redaction phải chạy trước queue hoặc theo boundary đã được xác định. Test quét cả DLQ, retry store và export để bảo đảm token giả không xuất hiện.
+Redaction must execute prior to queueing or at a defined boundary. Tests scan the DLQ, retry store, and exports to verify dummy tokens never appear.
 
-## 35. Checklist triển khai
+## 35. Implementation checklist
 
-### Event contract và coverage
+### Event contract and coverage
 
-- [ ] Có event taxonomy và schema version.
-- [ ] Có coverage matrix cho key lifecycle và key usage.
-- [ ] Field actor/resource/action/outcome được xác định rõ.
-- [ ] Provider source event name và ID được giữ.
-- [ ] Success, denied, failure và unknown có semantics riêng.
-- [ ] Key ID/version và tenant được ghi đúng.
+- [ ] Event taxonomy and schema versions defined.
+- [ ] Coverage matrix covers key lifecycle and key usage.
+- [ ] Actor/resource/action/outcome fields clearly specified.
+- [ ] Provider source event names and IDs preserved.
+- [ ] Success, denied, failure, and unknown carry distinct semantics.
+- [ ] Key ID/version and tenant recorded accurately.
 
-### Pipeline và integrity
+### Pipeline and integrity
 
-- [ ] Contract test chạy với producer payload thực tế.
-- [ ] Có unit, integration và end-to-end tests.
-- [ ] Request/trace/correlation/provider operation ID được propagate.
-- [ ] Có duplicate handling và idempotency.
-- [ ] Có sequence/gap monitoring và reconciliation.
-- [ ] Timestamp và clock skew được xử lý.
-- [ ] Integrity/provenance được xác minh.
+- [ ] Contract tests run against realistic producer payloads.
+- [ ] Unit, integration, and end-to-end tests exist.
+- [ ] Request/trace/correlation/provider operation IDs propagate.
+- [ ] Duplicate handling and idempotency implemented.
+- [ ] Sequence/gap monitoring and reconciliation implemented.
+- [ ] Timestamps and clock skew handled.
+- [ ] Integrity/provenance verified.
 
-### Privacy và operations
+### Privacy and operations
 
-- [ ] Redaction xảy ra trước khi lưu raw event.
-- [ ] Không có key material, secret, token hoặc plaintext.
-- [ ] Audit store có access control và cross-tenant isolation.
-- [ ] Retention/legal hold được test.
-- [ ] Archive restore giữ integrity.
-- [ ] Failure policy của audit sink được kiểm thử.
-- [ ] Detection rule có positive và false-positive tests.
-- [ ] Test data không dùng production secrets.
+- [ ] Redaction occurs before storing raw events.
+- [ ] Zero key material, secrets, tokens, or plaintext.
+- [ ] Audit store enforces access controls and cross-tenant isolation.
+- [ ] Retention/legal holds tested.
+- [ ] Archive restores preserve integrity.
+- [ ] Audit sink failure policies tested.
+- [ ] Detection rules have positive and false-positive tests.
+- [ ] Test data uses no production secrets.
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-check questions
 
-**1. Test audit event xác minh điều gì?**
+**1. What does audit event testing verify?**
 
-Xác minh hệ thống tạo, chuyển, lưu và cung cấp đúng event có đủ actor, action, resource, outcome và provenance.
+It verifies the system creates, transports, stores, and serves accurate events containing actor, action, resource, outcome, and provenance.
 
-**2. API trả success có chứng minh audit pass không?**
+**2. Does an API returning success prove auditing passed?**
 
-Không. Phải truy vấn audit sink và kiểm tra event payload.
+No. Query the audit sink and inspect the event payload.
 
-**3. Audit event khác application log thế nào?**
+**3. How do audit events differ from application logs?**
 
-Audit event là bản ghi có schema, provenance, integrity và retention phục vụ accountability; application log chủ yếu hỗ trợ chẩn đoán.
+Audit events are records with schemas, provenance, integrity, and retention for accountability; application logs primarily support diagnostics.
 
-**4. Vì sao cần event coverage matrix?**
+**4. Why is an event coverage matrix needed?**
 
-Để xác định operation nào cần event và tránh bỏ sót lifecycle transition hoặc denied path.
+To define which operations require events and avoid missing lifecycle transitions or denied paths.
 
-**5. Actor trong provider event nên là ai?**
+**5. Who should the actor be in a provider event?**
 
-Principal thực tế mà provider xác thực, thường là workload/executor identity.
+The actual principal authenticated by the provider, typically the workload/executor identity.
 
-**6. Requester và executor có thể khác nhau không?**
+**6. Can requester and executor differ?**
 
-Có. Workflow cần liên kết requester/approver với executor/provider event bằng request hoặc correlation reference.
+Yes. Workflows must link requester/approver to executor/provider events via request or correlation references.
 
-**7. Attempted khác completed thế nào?**
+**7. How does attempted differ from completed?**
 
-Attempted chỉ thể hiện request được gửi/nhận; completed yêu cầu bằng chứng operation hoàn tất.
+Attempted indicates only that the request was sent/received; completed requires proof the operation finished.
 
-**8. Provider timeout có luôn là failure không?**
+**8. Is a provider timeout always a failure?**
 
-Không. Kết quả có thể unknown nếu provider đã thực thi nhưng response bị mất.
+No. The outcome may be unknown if the provider executed the operation yet the response was lost.
 
-**9. Vì sao key version quan trọng?**
+**9. Why does key version matter?**
 
-Alias có thể đổi đích; key version giúp xác định chính xác material đã được dùng.
+Aliases can change targets; key version pinpoints the exact material used.
 
-**10. Request ID và trace ID có giống nhau không?**
+**10. Are request ID and trace ID the same?**
 
-Không. Request ID định danh request boundary; trace ID theo dõi luồng phân tán.
+No. Request ID identifies a single request boundary; trace ID follows a distributed flow.
 
-**11. Event duplicate nên được xử lý thế nào?**
+**11. How should duplicate events be handled?**
 
-Deduplicate theo source system/event ID hoặc idempotency identity đã định nghĩa.
+Deduplicate by source system/event ID or defined idempotency identity.
 
-**12. Làm sao phát hiện event bị mất?**
+**12. How are missing events detected?**
 
-Đối soát operation count, sequence/checkpoint, collector offset, canary và provider reconciliation.
+Reconcile operation counts, sequences/checkpoints, collector offsets, canaries, and provider reconciliation.
 
-**13. Timestamp ingest có thể thay event time không?**
+**13. Can ingest timestamps replace event time?**
 
-Không. Cần giữ cả hai để xử lý late arrival và clock skew.
+No. Retain both to handle late arrivals and clock skew.
 
-**14. Hash event có chứng minh source đáng tin không?**
+**14. Does an event hash prove a trusted source?**
 
-Không. Hash kiểm tra nội dung; source và collector provenance cần được xác thực riêng.
+No. Hashes verify content; source and collector provenance must be authenticated separately.
 
-**15. Có được ghi plaintext để phục vụ điều tra không?**
+**15. May plaintext be logged to aid investigations?**
 
-Không. Ghi metadata và reference an toàn, không ghi key material hoặc plaintext.
+No. Log metadata and safe references, never key material or plaintext.
 
-**16. Vì sao cần quét dead-letter queue?**
+**16. Why scan dead-letter queues?**
 
-Raw payload có thể đi vào DLQ khi parser lỗi và chứa dữ liệu nhạy cảm nếu redaction quá muộn.
+Raw payloads can land in DLQs upon parser errors and expose sensitive data if redaction happens too late.
 
-**17. Khi audit sink ngừng hoạt động, có phải dừng mọi key operation không?**
+**17. When an audit sink goes down, must all key operations stop?**
 
-Không có quy tắc chung. Behavior phải theo operation risk, durable buffer và policy fail-open/fail-closed.
+There is no universal rule. Behavior must match operation risk, durable buffering, and fail-open/fail-closed policy.
 
-**18. Vì sao cần test retention và restore?**
+**18. Why test retention and restore?**
 
-Để bảo đảm evidence tồn tại đủ thời gian và vẫn xác minh được sau archive/restore.
+To ensure evidence persists long enough and remains verifiable after archiving/restoration.
 
-**19. Test detection rule cần kiểm tra gì ngoài alert?**
+**19. What should detection rule tests check besides alerts?**
 
-Event references, principal, key IDs, time range, severity, deduplication và false positive behavior.
+Event references, principals, key IDs, time ranges, severity, deduplication, and false-positive behavior.
 
-**20. Khi nào audit event test được coi là đầy đủ?**
+**20. When is audit event testing considered complete?**
 
-Khi coverage, semantics, schema, delivery, integrity, privacy, access, retention và end-to-end retrieval đều được kiểm chứng.
+When coverage, semantics, schemas, delivery, integrity, privacy, access, retention, and end-to-end retrieval have all been verified.
 
-## 37. Tài liệu tham khảo
+## 37. References
 
-- NIST SP 800-53 Rev. 5 — Security and Privacy Controls, nhóm Audit and Accountability (AU).
+- NIST SP 800-53 Rev. 5 — Security and Privacy Controls, Audit and Accountability (AU) family.
 - NIST SP 800-92 — Guide to Computer Security Log Management.
 - NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management.
 - NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management.
 - RFC 5424 — The Syslog Protocol.
-- RFC 8785 — JSON Canonicalization Scheme, khi áp dụng canonical JSON.
+- RFC 8785 — JSON Canonicalization Scheme, where canonical JSON applies.
 - W3C Trace Context — Distributed tracing context propagation.
-- Tài liệu audit logging, event schema, retention và key lifecycle của KMS/HSM/secret manager đang triển khai.
-- Chính sách nội bộ về audit evidence, privacy, incident response và log retention.
-
+- Audit logging, event schema, retention, and key lifecycle documentation for your deployed KMS/HSM/secret manager.
+- Internal policies on audit evidence, privacy, incident response, and log retention.

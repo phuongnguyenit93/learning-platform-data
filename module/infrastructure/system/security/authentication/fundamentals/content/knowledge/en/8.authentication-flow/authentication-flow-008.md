@@ -1,259 +1,259 @@
-# Success path (Luồng xác thực thành công)
+# Success Path (Successful Authentication Flow)
 
-> **Chương:** Authentication flow  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — nguyên lý xác thực danh tính bằng credential, mật khẩu, MFA, passkey, chứng chỉ; cách dùng token, phiên, liên kết danh tính, khôi phục tài khoản; mô hình hóa ranh giới tin cậy để chống phishing, replay và lạm dụng đăng nhập.  
-> **Trọng tâm:** Theo dõi một yêu cầu hợp lệ đi từ trạng thái **chưa xác thực** đến **đã xác thực**, nhận phiên hoặc token thích hợp, rồi truy cập một tài nguyên **được phân quyền**. Mỗi bước phải có điều kiện thành công rõ ràng và được kiểm chứng bởi thành phần đáng tin cậy.
+> **Chapter:** Authentication flow  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — identity authentication principles using credentials, passwords, MFA, passkeys, and certificates; using tokens, sessions, identity federation, and account recovery; modeling trust boundaries to mitigate phishing, replay, and login abuse.  
+> **Focus:** Tracing a legitimate request from **unauthenticated** to **authenticated**, receiving an appropriate session or token, and accessing an **authorized** resource. Every step must have explicit success conditions verified by a trusted component.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **success path** hay **happy path** của một luồng xác thực và phân biệt kết quả xác thực với kết quả phân quyền.
-2. Chỉ ra vai trò của người dùng, client, authenticator, máy chủ xác thực/verifier, Identity Provider (IdP), ứng dụng và API; xác định các **ranh giới tin cậy** giữa chúng.
-3. Mô tả thứ tự xử lý an toàn từ yêu cầu đăng nhập, thử thách, kiểm chứng credential, MFA, thiết lập phiên/token đến request API đầu tiên.
-4. So sánh success path của **mật khẩu + TOTP**, **passkey/WebAuthn**, **OIDC Authorization Code + PKCE** và **xác thực dịch vụ** bằng mTLS hoặc credential phù hợp.
-5. Nhận biết các kiểm tra bắt buộc để chống phishing, replay, session fixation, chiếm cookie/token và liên kết tài khoản sai.
-6. Đọc sơ đồ trạng thái, sequence diagram và giả mã kiểm tra thành công, rồi vận dụng vào thiết kế luồng xác thực có khả năng kiểm thử.
+1. Explain the **success path** (or **happy path**) of an authentication flow and distinguish authentication outcomes from authorization decisions.
+2. Identify the roles of the user, client, authenticator, authentication server/verifier, Identity Provider (IdP), application, and API; map the **trust boundaries** between them.
+3. Describe the secure execution order from login request, challenge, credential verification, MFA, and session/token establishment to the first API request.
+4. Compare the success paths of **password + TOTP**, **passkeys/WebAuthn**, **OIDC Authorization Code + PKCE**, and **service-to-service authentication** via mTLS or appropriate credentials.
+5. Recognize mandatory checks to prevent phishing, replay, session fixation, cookie/token theft, and improper account linking.
+6. Read state diagrams, sequence diagrams, and verification pseudocode, applying them to testable authentication flow designs.
 
-## 1. Success path là gì?
+## 1. What is a success path?
 
-**Success path** là chuỗi sự kiện kỳ vọng khi chủ thể hợp lệ thực hiện đúng các bước và hệ thống kiểm chứng thành công tất cả điều kiện để xác lập trạng thái xác thực.
+A **success path** is the expected sequence of events when a legitimate principal follows every step correctly and the system verifies all conditions to establish an authenticated state.
 
-Ví dụ ngắn:
+Short example:
 
-1. Lan mở trang đăng nhập của ứng dụng học tập.
-2. Lan chọn tài khoản và chứng minh quyền kiểm soát credential đã đăng ký.
-3. Máy chủ kiểm chứng bằng chứng và chính sách tương ứng.
-4. Nếu chính sách yêu cầu MFA, Lan hoàn tất yếu tố tiếp theo một cách hợp lệ.
-5. Máy chủ tạo phiên an toàn hoặc phát hành token có phạm vi phù hợp.
-6. Lan yêu cầu xem khóa học của mình; API xác minh phiên/token **và kiểm tra quyền xem đúng khóa học**.
-7. Ứng dụng trả dữ liệu được phép.
+1. Lan opens the learning application's login page.
+2. Lan selects an account and proves control over a registered credential.
+3. The server verifies the evidence and applicable policy.
+4. If policy requires MFA, Lan validly completes the next factor.
+5. The server creates a secure session or issues an appropriately scoped token.
+6. Lan requests to view her course; the API verifies the session/token **and checks permission to view that exact course**.
+7. The application returns the permitted data.
 
-Thành công tại bước 4 hoặc 5 **không có nghĩa** mọi request về sau đều được chấp nhận. Một người đã xác thực vẫn có thể không có quyền quản trị hoặc không được xem khóa học của người khác.
+Succeeding at step 4 or 5 **does not mean** all future requests are approved. An authenticated user may still lack admin privileges or permission to view someone else's courses.
 
-### Điều kiện “thành công” cần chính xác
+### Defining "success" precisely
 
-| Mốc | Kết luận hợp lệ | Điều chưa được phép suy ra |
+| Milestone | Valid conclusion | What must NOT be inferred |
 | --- | --- | --- |
-| Client nhận response HTTP 200 của trang login | Giao tiếp đã nhận một phản hồi ứng dụng. | Chưa chứng minh credential hợp lệ; không thể dựa vào mã 200 đơn thuần. |
-| Password hoặc assertion được verifier chấp nhận | Một bằng chứng đã qua kiểm chứng. | Chưa chắc đạt MFA hoặc đủ chính sách cho thao tác nhạy cảm. |
-| Tất cả yêu cầu xác thực của luồng đạt | Có thể xác lập ngữ cảnh xác thực theo chính sách. | Chưa cấp quyền tới mọi tài nguyên. |
-| Session/token được tạo và gửi đúng client | Client có cơ chế trình kết quả đăng nhập cho các request tiếp theo. | Token chưa chắc dành cho mọi API; bearer token vẫn có nguy cơ bị đánh cắp. |
-| API kiểm tra bằng chứng và quyền thành công | Request cụ thể có thể thực hiện. | Không trao quyền vô hạn cho những request khác. |
+| Client receives HTTP 200 on the login page | Communication received an application response. | Does not prove valid credentials; never rely on status 200 alone. |
+| Password or assertion accepted by verifier | One piece of evidence passed verification. | Does not guarantee MFA completion or sufficient policy for sensitive operations. |
+| All flow auth requirements satisfied | Authentication context can be established per policy. | Does not grant access to every resource. |
+| Session/token created and delivered to right client | Client has a mechanism to present login state on subsequent requests. | Token may not apply to every API; bearer tokens still carry theft risks. |
+| API validates proof and permissions | This specific request may proceed. | Does not grant unlimited permission for other requests. |
 
-**Success path đúng nghĩa là chuỗi kiểm chứng an toàn**, không đơn giản là “nhập đúng mật khẩu rồi chuyển đến dashboard”.
+A **true success path is a chain of secure verifications**, not merely "enter right password and redirect to dashboard".
 
-## 2. Các thành phần tham gia và ranh giới tin cậy
+## 2. Participating components and trust boundaries
 
-Một luồng xác thực có thể có những vai trò sau:
+An authentication flow can involve the following roles:
 
-| Thành phần | Trách nhiệm | Giới hạn tin cậy |
+| Component | Responsibility | Trust limits |
 | --- | --- | --- |
-| **Người dùng/chủ thể** | Bắt đầu đăng nhập và kiểm soát authenticator hợp lệ. | Hành động có thể bị phishing hoặc thao túng; không dựa vào lời tự khai để cấp quyền. |
-| **Client (browser/mobile app)** | Hiển thị giao diện, gửi yêu cầu và nhận trạng thái phiên. | Có thể bị sửa, giả lập hoặc chịu XSS; dữ liệu do client gửi phải được xác minh. |
-| **Authenticator** | Bảo vệ hoặc sử dụng bí mật/khóa, tạo bằng chứng xác thực. | Cần được gắn với tài khoản và quản lý vòng đời; thiết bị có thể bị mất hoặc bị chiếm. |
-| **Verifier / dịch vụ xác thực** | Phát thử thách khi cần, xác minh credential, kiểm tra chính sách và quyết định xác thực. | Là thành phần tin cậy; phải bảo vệ secret, khóa, kết nối và trạng thái thử thách. |
-| **IdP** | Xác thực chủ thể và cung cấp kết quả theo giao thức liên kết cho ứng dụng tin cậy. | Ứng dụng chỉ chấp nhận assertion/token từ nguồn, đối tượng nhận và luồng đã cấu hình. |
-| **Ứng dụng (Relying Party, RP)** | Tiếp nhận kết quả xác thực, ánh xạ chủ thể, tạo phiên ứng dụng và điều phối trải nghiệm. | Phải kiểm chứng kết quả từ IdP; không lấy email làm căn cứ gộp tài khoản tùy tiện. |
-| **API / resource server** | Kiểm tra bằng chứng truy cập và quyền trên tài nguyên. | Không tin userId, role hay cờ mfaPassed do client tự đặt. |
-| **Kho lưu danh tính / phiên** | Lưu liên kết credential, trạng thái tài khoản, phiên và chính sách. | Chỉ các thành phần được cấp quyền mới được đọc/ghi; cần bảo vệ và thu hồi. |
+| **User / principal** | Initiates login and controls a valid authenticator. | Actions can be phished or manipulated; never grant privileges on self-claims. |
+| **Client (browser/mobile app)** | Renders UI, sends requests, and receives session state. | Can be modified, spoofed, or hit by XSS; client-sent data must be verified. |
+| **Authenticator** | Protects or uses secrets/keys to generate authentication evidence. | Must be bound to an account with lifecycle management; devices can be lost or compromised. |
+| **Verifier / auth service** | Issues challenges when needed, checks credentials, evaluates policy, decides auth. | Trusted component; must protect secrets, keys, links, and challenge state. |
+| **IdP** | Authenticates principals and supplies federated results to trusting apps. | App accepts assertions/tokens only from configured sources, audiences, and flows. |
+| **Application (Relying Party, RP)** | Receives auth outcome, maps principal, creates app session, orchestrates UX. | Must verify IdP outputs; never merge accounts by email arbitrarily. |
+| **API / resource server** | Validates access proof and resource permissions. | Never trusts client-set `userId`, `role`, or `mfaPassed` flags. |
+| **Identity / session store** | Stores credential bindings, account status, sessions, and policies. | Only authorized components may read/write; needs protection and revocation. |
 
-Không phải hệ thống nào cũng có tất cả vai trò dưới dạng dịch vụ riêng. Trong ứng dụng đơn giản, verifier, ứng dụng và kho phiên có thể nằm cùng máy chủ. Trong SSO, IdP thường nằm ở hệ thống khác. **Trách nhiệm kiểm chứng vẫn phải rõ ràng dù kiến trúc triển khai khác nhau.**
+Not every system deploys each role as a separate service. In a simple app, verifier, application, and session store may live on the same server. In SSO, the IdP usually runs externally. **Verification responsibilities must remain explicit regardless of deployment topology.**
 
-### Sơ đồ ranh giới
+### Boundary diagram
 
 ~~~mermaid
 flowchart LR
-    subgraph Untrusted["Phía người dùng / client"]
-        U["Người dùng"]
+    subgraph Untrusted["User / client side"]
+        U["User"]
         C["Browser / mobile"]
         K["Authenticator"]
         U --> C
         U --> K
     end
-    subgraph Trusted["Phía dịch vụ"]
+    subgraph Trusted["Service side"]
         V["Verifier / IdP"]
-        S["Dịch vụ phiên"]
-        R["Ứng dụng / API"]
-        D[("Danh tính và chính sách")]
+        S["Session service"]
+        R["App / API"]
+        D[("Identity and policy")]
         V --> D
-        V -->|"Kết quả hợp lệ"| S
+        V -->|"Valid outcome"| S
         S --> R
         R --> D
     end
-    C -->|"Yêu cầu, bằng chứng"| V
-    K -->|"Assertion / OTP theo luồng"| C
-    C -->|"Cookie / token cho request"| R
+    C -->|"Requests, evidence"| V
+    K -->|"Assertion / OTP per flow"| C
+    C -->|"Cookie / token per request"| R
 ~~~
 
-Các đường nối trong sơ đồ **không tự biểu thị quan hệ tin cậy**. Ví dụ, một JWT chỉ đáng tin sau khi dịch vụ nhận kiểm tra chữ ký, bên phát hành, audience, thời hạn và điều kiện áp dụng; một kết quả từ IdP chỉ đáng tin trong mối quan hệ liên kết được cấu hình đúng.
+Arrows in the diagram **do not imply automatic trust**. For example, a JWT is trusted only after the receiving service checks signature, issuer, audience, expiration, and applicable conditions; an IdP outcome is trusted only within a properly configured federation relationship.
 
-## 3. Điều kiện đầu vào để success path có thể xảy ra
+## 3. Preconditions for a success path to happen
 
-Trước khi đăng nhập, một số điều kiện thường đã có:
+Before login begins, several preconditions usually hold:
 
-1. **Danh tính/tài khoản đã tồn tại và ở trạng thái cho phép đăng nhập.** Việc tạo tài khoản hoặc kiểm chứng danh tính ngoài đời có thể thuộc quy trình enrollment riêng.
-2. **Credential hoặc authenticator đã được gắn hợp lệ** với tài khoản, chẳng hạn bản băm mật khẩu, khóa công khai passkey, bí mật TOTP hoặc chứng chỉ dịch vụ được chấp nhận.
-3. **Chính sách xác thực được xác định:** loại bằng chứng, MFA, yêu cầu user verification, mức assurance, giới hạn thử và hành động được phép.
-4. **Kênh truyền được bảo vệ:** ứng dụng dùng HTTPS/TLS và cấu hình domain, origin, redirect URI, RP ID, khóa hay trust anchor đúng trường hợp.
-5. **Hệ thống có thể tạo trạng thái đăng nhập:** bộ tạo session ID bảo mật, kho phiên, cơ chế ký/kiểm tra token và chính sách hiệu lực.
-6. **Kênh khôi phục và thu hồi được thiết kế:** thành công hôm nay không được khiến một credential đã vô hiệu hóa vẫn hoạt động về sau.
+1. **Identity/account exists and is eligible for login.** Account creation or real-world identity proofing belongs to a separate enrollment process.
+2. **Credential or authenticator is validly bound** to the account—e.g., password hash, passkey public key, TOTP secret, or accepted service certificate.
+3. **Authentication policy is defined:** evidence types, MFA, user verification rules, assurance level, attempt caps, and permitted actions.
+4. **Transport channel is protected:** app uses HTTPS/TLS and properly configures domains, origins, redirect URIs, RP IDs, keys, or trust anchors.
+5. **System can maintain login state:** secure session ID generator, session store, token signing/validation, and lifetime policies.
+6. **Recovery and revocation paths are designed:** succeeding today must not let a later-revoked credential continue working.
 
-Các điều kiện này là **tiền đề**. Khi chúng không đạt, hệ thống cần đi qua một nhánh lỗi hoặc khôi phục riêng; success path không được “nới kiểm tra cho thuận tiện” để buộc đăng nhập thành công.
+These are **preconditions**. When unmet, the system must route to an error or recovery branch; the success path must never "relax checks for convenience" just to force login through.
 
-## 4. Máy trạng thái: từ chưa xác thực đến phiên hợp lệ
+## 4. State machine: from unauthenticated to valid session
 
-Một cách thiết kế tốt là đặt tên rõ từng trạng thái và điều kiện để đi tiếp.
+A clean design names each state and its transition conditions explicitly.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Unauthenticated
-    Unauthenticated --> AuthenticationStarted: Bắt đầu luồng hợp lệ
-    AuthenticationStarted --> ChallengeIssued: Tạo thử thách / transaction
-    ChallengeIssued --> EvidencePresented: Client trình bằng chứng
-    EvidencePresented --> PrimaryVerified: Verifier kiểm chứng thành công
-    PrimaryVerified --> AdditionalVerification: Chính sách cần MFA / step-up
-    AdditionalVerification --> AuthenticationSatisfied: Yếu tố bổ sung hợp lệ
-    PrimaryVerified --> AuthenticationSatisfied: Chính sách đã đủ
-    AuthenticationSatisfied --> SessionEstablished: Tạo phiên / phát token an toàn
-    SessionEstablished --> ResourceRequest: Client gửi request tiếp theo
-    ResourceRequest --> AccessGranted: Bằng chứng + quyền đều hợp lệ
+    Unauthenticated --> AuthenticationStarted: Start valid flow
+    AuthenticationStarted --> ChallengeIssued: Issue challenge / transaction
+    ChallengeIssued --> EvidencePresented: Client presents evidence
+    EvidencePresented --> PrimaryVerified: Verifier succeeds
+    PrimaryVerified --> AdditionalVerification: Policy needs MFA / step-up
+    AdditionalVerification --> AuthenticationSatisfied: Supplemental factor valid
+    PrimaryVerified --> AuthenticationSatisfied: Policy satisfied
+    AuthenticationSatisfied --> SessionEstablished: Create session / issue secure token
+    SessionEstablished --> ResourceRequest: Client sends subsequent request
+    ResourceRequest --> AccessGranted: Proof + permissions both valid
     AccessGranted --> [*]
 ~~~
 
-Sơ đồ chỉ thể hiện **nhánh thành công**. Trong triển khai thực tế, tại mỗi bước đều có thể chuyển sang *từ chối, hết hạn, thử lại có kiểm soát, yêu cầu khôi phục hoặc kết thúc*. Không được đi thẳng từ **EvidencePresented** tới **SessionEstablished** nếu verifier chưa xác nhận toàn bộ điều kiện.
+The diagram shows only the **success branch**. In real systems, any step can transition to *denied, expired, controlled retry, recovery prompt, or termination*. Never jump straight from **EvidencePresented** to **SessionEstablished** unless the verifier has confirmed every condition.
 
-Điểm quan trọng của máy trạng thái:
+Key state-machine points:
 
-- **ChallengeIssued** có trạng thái, thời hạn và mối liên hệ với transaction/luồng; không chấp nhận challenge không khớp.
-- **PrimaryVerified** chưa đủ nếu cần thêm MFA.
-- **AuthenticationSatisfied** là kết luận **từ máy chủ tin cậy**, không phải cờ do trình duyệt đặt.
-- **SessionEstablished** cần tránh session fixation, giới hạn hiệu lực và lưu ngữ cảnh xác thực được phép.
-- **AccessGranted** là kết quả của **request cụ thể** với kiểm tra quyền, không phải đặc quyền vĩnh viễn.
+- **ChallengeIssued** carries state, lifetime, and binding to a transaction/flow; reject mismatched challenges.
+- **PrimaryVerified** is insufficient when MFA is required.
+- **AuthenticationSatisfied** is a **trusted server-side conclusion**, never a browser-set flag.
+- **SessionEstablished** must prevent session fixation, bound lifetimes, and store permitted auth context.
+- **AccessGranted** applies to a **specific request** after authorization, not a permanent blanket privilege.
 
-## 5. Các bước xử lý một success path tổng quát
+## 5. Processing steps of a general success path
 
-### Bước 1 — Bắt đầu yêu cầu xác thực
+### Step 1 — Initiate the authentication request
 
-Client khởi tạo luồng tới endpoint đăng nhập hoặc chuyển hướng đến IdP. Máy chủ gắn yêu cầu với một **transaction** hoặc trạng thái thích hợp để tránh nhầm lẫn các lần đăng nhập đồng thời và để hỗ trợ giới hạn thử sai.
+The client initiates the flow at the login endpoint or redirects to an IdP. The server binds the request to a **transaction** or appropriate state to avoid mixing concurrent logins and to support attempt limits.
 
-Tùy phương thức, người dùng có thể nhập tên tài khoản, chọn passkey, chọn IdP hoặc đăng nhập không cần nhập username. Tên tài khoản/email là **định danh đầu vào**, chưa phải bằng chứng danh tính.
+Depending on the method, the user may enter a username, pick a passkey, select an IdP, or use passwordless discovery. A username/email is an **input identifier**, not identity proof.
 
-**Điều kiện thành công:** luồng đã được khởi tạo trong ngữ cảnh hợp lệ; chưa có session xác thực được cấp chỉ vì người dùng mở trang.
+**Success condition:** flow initiated in a valid context; no authenticated session is issued merely for loading the page.
 
-### Bước 2 — Phát thử thách hoặc yêu cầu bằng chứng
+### Step 2 — Issue a challenge or prompt for evidence
 
-Với WebAuthn, verifier sinh **challenge ngẫu nhiên, khó đoán và mới**. Với password, client gửi bí mật qua kênh bảo mật để verifier kiểm tra; với OIDC, RP khởi tạo giao dịch liên kết cùng các giá trị chống nhầm lẫn/CSRF và PKCE khi dùng authorization code.
+For WebAuthn, the verifier generates a **fresh, unpredictable, random challenge**. For passwords, the client sends the secret over a protected channel for verification; for OIDC, the RP initiates a federated transaction with anti-confusion/CSRF values and PKCE for authorization codes.
 
-**Điều kiện thành công:** yêu cầu bằng chứng được ràng buộc với đúng luồng, đúng dịch vụ và có thời hạn/chính sách hợp lệ.
+**Success condition:** evidence prompt is bound to the right flow, right service, and valid lifetime/policy.
 
-### Bước 3 — Client/Authenticator trình bằng chứng
+### Step 3 — Client/Authenticator presents evidence
 
-Người dùng nhập password/TOTP, hoặc authenticator tạo assertion ký thử thách. Trong SSO, người dùng trình bằng chứng cho IdP theo chính sách của IdP rồi ứng dụng nhận kết quả theo giao thức đã thống nhất.
+The user enters a password/TOTP, or the authenticator signs the challenge into an assertion. In SSO, the user presents credentials to the IdP under IdP policies and the app receives the protocol result.
 
-**Điều kiện thành công:** client gửi được bằng chứng cho **đúng bên tiếp nhận** qua kênh phù hợp; việc hiển thị “Đã gửi” không có nghĩa verifier đã chấp nhận.
+**Success condition:** the client delivers evidence to the **right recipient** over an appropriate channel; displaying "Submitted" does not mean the verifier accepted it.
 
-### Bước 4 — Verifier xác minh bằng chứng
+### Step 4 — Verifier checks evidence
 
-Verifier thực hiện kiểm tra đặc thù: mật khẩu so với bản băm chuyên dụng; TOTP so với bí mật và cửa sổ thời gian kèm chống dùng lại; WebAuthn kiểm tra challenge, origin/RP ID, chữ ký, credential và các cờ cần thiết; dịch vụ kiểm chứng token/chứng chỉ theo chính sách.
+The verifier runs method-specific checks: password against dedicated hash; TOTP against secret and time window with anti-reuse; WebAuthn verifies challenge, origin/RP ID, signature, credential, and required flags; service auth verifies tokens/certificates per policy.
 
-Đồng thời kiểm tra tài khoản/credential còn hiệu lực, giao dịch chưa hết hạn, giới hạn thử và trạng thái rủi ro phù hợp.
+Simultaneously confirm the account/credential remain active, transaction is unexpired, attempt caps hold, and risk status is acceptable.
 
-**Điều kiện thành công:** bằng chứng hợp lệ và gắn với **đúng chủ thể** đã được xác định từ quá trình kiểm chứng, không phải một userId client tự khai.
+**Success condition:** evidence is valid and bound to the **exact principal** resolved during verification, never a client-declared `userId`.
 
-### Bước 5 — Hoàn tất MFA hoặc kiểm tra tăng cường khi được yêu cầu
+### Step 5 — Complete MFA or step-up checks when required
 
-Nếu chính sách cần MFA, verifier chỉ xác nhận hoàn thành khi **tất cả yếu tố bắt buộc** đã được xác minh và ràng buộc cùng một yêu cầu đăng nhập, cùng chủ thể.
+When policy demands MFA, the verifier confirms completion only after **all mandatory factors** pass and bind to the same login request and principal.
 
-Một phép kiểm tra password thành công **không được tự tạo full session** nếu TOTP/khóa bảo mật còn chưa hoàn tất. Có thể dùng trạng thái tạm thời giới hạn chỉ cho phép hoàn tất MFA; trạng thái này **không phải phiên đăng nhập đầy đủ** và không được dùng truy cập API thông thường.
+Passing a password check **must never mint a full session** if TOTP/security key steps remain unfinished. A restricted temporary state allowing only MFA completion may be used; that state **is not a full login session** and must not access regular APIs.
 
-**Điều kiện thành công:** đủ mức bảo đảm yêu cầu, không có lý do từ chối theo chính sách áp dụng.
+**Success condition:** required assurance level satisfied, with no policy reason to deny.
 
-### Bước 6 — Thiết lập ngữ cảnh xác thực và phiên
+### Step 6 — Establish authentication context and session
 
-Máy chủ tạo **session ID mới, ngẫu nhiên, khó đoán** hoặc phát hành token theo kiến trúc. Nếu đã có session trước đó, cần xoay danh tính phiên theo chính sách để giảm nguy cơ **session fixation**. Ngữ cảnh máy chủ có thể lưu:
+The server creates a **new, random, unpredictable session ID** or issues tokens per architecture. If a prior session existed, rotate the session identity per policy to mitigate **session fixation**. Server context can store:
 
-- Mã chủ thể nội bộ (subject ID).
-- Thời điểm xác thực đạt chính sách, phương thức/mức bảo đảm có căn cứ.
-- Thời điểm tạo, hết hạn, trạng thái và phạm vi phiên.
-- Dấu hiệu cần thiết để hỗ trợ đăng xuất, thu hồi, step-up và audit.
+- Internal principal ID (subject ID).
+- Timestamp when policy-compliant authentication completed, plus verified methods/assurance level.
+- Creation time, expiration, status, and session scope.
+- Signals supporting logout, revocation, step-up, and auditing.
 
-**Điều kiện thành công:** bằng chứng mang phiên được phát đúng client, với thời hạn và cách bảo vệ thích hợp; không đưa secret của authenticator vào response.
+**Success condition:** session carrier is delivered to the proper client with suitable lifetimes and protections; authenticator secrets never appear in responses.
 
-### Bước 7 — Client nhận kết quả và vào ứng dụng
+### Step 7 — Client receives outcome and enters the application
 
-Client nhận cookie phiên được đặt bằng **Set-Cookie** hoặc cơ chế token phù hợp rồi chuyển tới màn hình sau đăng nhập. Giao diện dựa vào **phản hồi hợp lệ của server**, không tự xem đã đăng nhập chỉ vì localStorage có chuỗi “loggedIn=true”.
+The client receives the session cookie via **Set-Cookie** or an appropriate token mechanism and navigates to the post-login view. The UI relies on **valid server responses**, never assuming login succeeded just because `localStorage` holds `"loggedIn=true"`.
 
-**Điều kiện thành công:** client có thể thực hiện request tiếp theo và ứng dụng xác định được trạng thái qua cơ chế phía máy chủ.
+**Success condition:** the client can send follow-up requests and the app resolves status via server-side mechanisms.
 
-### Bước 8 — API kiểm tra phiên/token và phân quyền
+### Step 8 — API verifies session/token and enforces authorization
 
-Khi client tải dữ liệu riêng tư, API kiểm tra:
+When the client loads private data, the API verifies:
 
-1. Session ID/token có hợp lệ, đúng nguồn và chưa hết hạn hoặc chưa bị thu hồi theo kiến trúc không?
-2. Bằng chứng có dành cho API này, đúng audience/phạm vi và ngữ cảnh không?
-3. Chủ thể có quyền thực hiện **hành động cụ thể trên tài nguyên cụ thể** không?
-4. Thao tác có yêu cầu mức bảo đảm, độ mới của xác thực hoặc step-up bổ sung không?
+1. Is the session ID/token valid, from a trusted source, and neither expired nor revoked per architecture?
+2. Is the proof intended for this API, with matching audience/scope and context?
+3. Does the principal have permission for the **specific action on the specific resource**?
+4. Does the operation demand extra assurance, freshness, or step-up?
 
-**Điều kiện thành công:** chỉ request thỏa **cả xác thực lẫn phân quyền** mới nhận dữ liệu/hành động.
+**Success condition:** only requests passing **both authentication and authorization** receive data or execute actions.
 
-### Bước 9 — Duy trì, giới hạn và kết thúc phiên
+### Step 9 — Maintain, bound, and terminate the session
 
-Trong phiên đang hoạt động, hệ thống tiếp tục áp thời hạn, xử lý đăng xuất, thay credential, khóa tài khoản và các sự kiện rủi ro. Nếu truy cập hành động nhạy cảm, có thể yêu cầu reauthentication/step-up thay vì dùng mãi kết quả đăng nhập ban đầu.
+During an active session, the system continues enforcing timeouts, logout, credential changes, account locks, and risk events. High-sensitivity actions may trigger re-authentication/step-up instead of trusting the initial login indefinitely.
 
-Success path đầy đủ vì vậy **không kết thúc ở một lần redirect**; nó còn bao gồm việc sử dụng và quản lý đúng kết quả xác thực.
+A full success path therefore **does not end at one redirect**; it spans proper use and lifecycle management of the authentication result.
 
-## 6. Sequence diagram: đăng nhập, cấp phiên và tải dữ liệu
+## 6. Sequence diagram: login, session issuance, and data retrieval
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
+    actor User as User
     participant Client as Browser / Mobile
     participant Auth as Verifier / Auth service
-    participant Store as Danh tính và phiên
+    participant Store as Identity & session store
     participant API as Resource API
-    User->>Client: Bắt đầu đăng nhập
-    Client->>Auth: Yêu cầu mở luồng xác thực
-    Auth->>Store: Tra chính sách và credential phù hợp
-    Store-->>Auth: Thông tin cần kiểm chứng
-    Auth-->>Client: Challenge / transaction hợp lệ
-    User->>Client: Trình bằng chứng bằng authenticator
-    Client->>Auth: Gửi bằng chứng trong luồng hiện tại
-    Auth->>Auth: Kiểm chứng bằng chứng và chính sách
-    opt Cần yếu tố bổ sung
-        Auth-->>Client: Yêu cầu MFA phù hợp
-        User->>Client: Hoàn thành thử thách MFA
-        Client->>Auth: Bằng chứng MFA
-        Auth->>Auth: Kiểm chứng cùng subject/transaction
+    User->>Client: Start login
+    Client->>Auth: Request opening auth flow
+    Auth->>Store: Lookup policy and matching credentials
+    Store-->>Auth: Verification metadata
+    Auth-->>Client: Valid challenge / transaction
+    User->>Client: Present evidence via authenticator
+    Client->>Auth: Submit evidence in current flow
+    Auth->>Auth: Verify evidence and policy
+    opt Additional factor needed
+        Auth-->>Client: Request appropriate MFA
+        User->>Client: Complete MFA challenge
+        Client->>Auth: MFA evidence
+        Auth->>Auth: Verify same subject/transaction
     end
-    Auth->>Store: Tạo phiên mới, ghi ngữ cảnh xác thực
-    Store-->>Auth: Phiên hợp lệ
-    Auth-->>Client: Set-Cookie / kết quả xác thực
-    Client->>API: Request với cookie/token
-    API->>Store: Kiểm tra trạng thái và quyền nếu cần
-    Store-->>API: Chủ thể, trạng thái, chính sách
-    API-->>Client: Trả dữ liệu đã được cho phép
+    Auth->>Store: Create new session, record auth context
+    Store-->>Auth: Valid session
+    Auth-->>Client: Set-Cookie / auth outcome
+    Client->>API: Request with cookie/token
+    API->>Store: Check status and permissions if needed
+    Store-->>API: Principal, status, policy
+    API-->>Client: Return authorized data
 ~~~
 
-Đây là sơ đồ **mang tính khái niệm**. Trong WebAuthn, authenticator thường tạo assertion mà trình duyệt chuyển đến verifier. Trong OIDC, các bên và thông điệp khác đi đáng kể. Không dùng sơ đồ này như mô tả chuẩn của mọi giao thức.
+This diagram is **conceptual**. In WebAuthn, the authenticator typically produces an assertion passed through the browser to the verifier. In OIDC, actors and messages differ considerably. Never treat this diagram as a literal wire specification for every protocol.
 
-## 7. Ví dụ A — Success path với mật khẩu và TOTP
+## 7. Example A — Success path with password and TOTP
 
-Xét ứng dụng dùng mật khẩu làm yếu tố thứ nhất và ứng dụng TOTP làm yếu tố thứ hai.
+Consider an app using a password as the first factor and a TOTP app as the second factor.
 
-### 7.1 Luồng thành công
+### 7.1 Success flow
 
-1. Minh truy cập trang đăng nhập qua HTTPS, nhập định danh và mật khẩu.
-2. Server tìm bản ghi xác thực, áp kiểm soát thử và kiểm tra mật khẩu với **bản băm có salt** do thuật toán chuyên dụng như Argon2id tạo.
-3. Mật khẩu hợp lệ; server tạo trạng thái **pending_mfa** ngắn hạn, gắn với tài khoản và giao dịch hiện tại.
-4. Minh mở ứng dụng TOTP đã đăng ký và nhập mã còn hợp lệ.
-5. Server kiểm tra mã theo bí mật của **chính tài khoản đó**, với cửa sổ thời gian, giới hạn thử và cơ chế tránh sử dụng lại mã thành công.
-6. Server đánh dấu giao dịch xác thực đã hoàn tất, vô hiệu hóa trạng thái tạm thời rồi tạo **session ID mới**.
-7. Server đặt cookie phiên, trả response thành công; Minh mở trang khóa học.
-8. API kiểm tra phiên và quyền truy cập khóa học, rồi trả dữ liệu cho Minh.
+1. Minh visits the login page over HTTPS and enters his identifier and password.
+2. The server fetches the verification record, enforces attempt controls, and checks the password against a **salted hash** produced by a dedicated algorithm such as Argon2id.
+3. Password matches; the server creates a short-lived **pending_mfa** state bound to the account and current transaction.
+4. Minh opens his registered TOTP app and enters a currently valid code.
+5. The server checks the code against **that exact account's** secret, honoring the time window, attempt limits, and replay prevention for accepted codes.
+6. The server marks the auth transaction complete, invalidates the temporary state, and creates a **fresh session ID**.
+7. The server sets the session cookie and returns success; Minh opens his course page.
+8. The API checks session validity and course access permissions, then returns Minh's data.
 
-### 7.2 Giả mã phía server
+### 7.2 Server-side pseudocode
 
 ~~~text
 function loginWithPasswordAndTotp(identifier, password, totpCode, context):
@@ -297,118 +297,118 @@ function loginWithPasswordAndTotp(identifier, password, totpCode, context):
     return setProtectedSessionCookie(session)
 ~~~
 
-Giả mã cố ý không triển khai thuật toán TOTP, kiểm tra mật khẩu hoặc session ID. Các bước này phải dùng thư viện/cấu hình phù hợp; chỉ minh họa **trình tự tin cậy và điều kiện chuyển trạng thái**. Trong triển khai hai request, bước kiểm tra mật khẩu và TOTP có thể tách endpoint; khi đó transaction pending MFA phải bị ràng buộc, hết hạn và không cấp quyền vượt quá việc hoàn tất MFA.
+The pseudocode deliberately omits TOTP math, password verification, and session ID generation. Those steps must use vetted libraries and configurations; the snippet illustrates **trust order and state transitions**. In two-request flows, password and TOTP verification occupy separate endpoints; the pending-MFA transaction must remain bound, expire quickly, and grant zero privileges beyond completing MFA.
 
-### 7.3 Kết quả bảo mật
+### 7.3 Security outcome
 
-Đây có thể là MFA nếu hai nhóm yếu tố đã được đăng ký và kiểm chứng đúng cách. Nhưng TOTP vẫn có thể bị **phishing thời gian thực**: trang giả lấy mật khẩu và mã để chuyển ngay đến server thật. Do đó, với tác vụ đòi hỏi chống phishing mạnh, nên cân nhắc passkey/FIDO2 hoặc phương thức đáp ứng chính sách phù hợp.
+This qualifies as MFA when two distinct factor classes are properly enrolled and verified. Still, TOTP remains vulnerable to **real-time phishing**: a spoofed site can harvest both password and code and relay them immediately to the real server. Consequently, for workflows demanding strong phishing resistance, consider passkeys/FIDO2 or policy-compliant alternatives.
 
-Không nên ghi password hoặc TOTP vào log. Thông điệp lỗi cho người dùng phải tránh tiết lộ tùy tiện tài khoản tồn tại hay không; việc này là một phần bảo vệ luồng, kể cả khi ví dụ đang mô tả nhánh thành công.
+Never log passwords or TOTP codes. User-facing error messages must avoid carelessly revealing account existence; this protects the flow even when describing the happy path.
 
-## 8. Ví dụ B — Success path với passkey/WebAuthn
+## 8. Example B — Success path with passkey/WebAuthn
 
-Passkey dựa trên mật mã khóa công khai. Khi đăng ký, **khóa công khai và credential ID** được gắn với tài khoản; **khóa riêng** được authenticator bảo vệ và không gửi cho server trong lần xác thực thông thường.
+Passkeys rely on public-key cryptography. During enrollment, a **public key and credential ID** bind to the account; the **private key** stays protected inside the authenticator and is never sent to the server during normal authentication.
 
-### 8.1 Luồng xác thực thành công
+### 8.1 Successful authentication flow
 
-1. Người dùng mở đúng origin của ứng dụng và chọn đăng nhập bằng passkey. Tùy thiết kế, giao diện có thể cho chọn tài khoản trước hoặc dùng **discoverable credential**.
-2. Server tạo challenge ngẫu nhiên mới, khó đoán, lưu liên kết với giao dịch, thời hạn và **Relying Party ID (RP ID)**.
-3. Browser gọi WebAuthn để lấy assertion từ authenticator phù hợp. Authenticator có thể yêu cầu mở khóa cục bộ bằng PIN hoặc sinh trắc và tạo chữ ký bằng khóa riêng.
-4. Browser gửi assertion về server. Server kiểm tra **challenge**, **origin**, **RP ID hash**, chữ ký theo khóa công khai đã lưu, credential ID, cờ **user presence** và **user verification** nếu chính sách yêu cầu, cùng các thông tin/điều kiện khác của giao thức.
-5. Server ánh xạ credential được kiểm chứng tới đúng tài khoản, kiểm tra trạng thái và chính sách; challenge được đánh dấu dùng xong.
-6. Server tạo phiên hoặc cấp kết quả xác thực mới, trả response hợp lệ.
-7. Client sử dụng phiên để gọi API; API kiểm tra quyền theo từng tài nguyên.
+1. The user navigates to the app's exact origin and selects passkey login. Depending on design, the UI may ask for an account first or use a **discoverable credential**.
+2. The server generates a fresh, unpredictable random challenge and stores it with the transaction, expiration, and **Relying Party ID (RP ID)**.
+3. The browser calls WebAuthn to retrieve an assertion from a suitable authenticator. The authenticator may prompt for local PIN or biometric unlock and sign with the private key.
+4. The browser sends the assertion to the server. The server validates **challenge**, **origin**, **RP ID hash**, signature against the stored public key, credential ID, **user presence** and **user verification** flags if required by policy, and other protocol checks.
+5. The server maps the verified credential to the right account, checks account status and policy, and marks the challenge consumed.
+6. The server establishes a session or issues a fresh authentication result with a valid response.
+7. The client uses the session to call APIs; APIs authorize each resource individually.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
+    actor User as User
     participant Browser as Browser
     participant Authenticator as Passkey authenticator
     participant Server as WebAuthn verifier
-    User->>Browser: Chọn đăng nhập bằng passkey
-    Browser->>Server: Xin authentication options
-    Server-->>Browser: Challenge mới, RP ID, options
+    User->>Browser: Choose passkey login
+    Browser->>Server: Request authentication options
+    Server-->>Browser: Fresh challenge, RP ID, options
     Browser->>Authenticator: navigator.credentials.get(options)
-    Authenticator->>Authenticator: Kiểm tra người dùng nếu được yêu cầu
-    Authenticator-->>Browser: Assertion đã ký
-    Browser->>Server: Gửi assertion và transaction
-    Server->>Server: Kiểm tra challenge/origin/RP ID/chữ ký/cờ
-    Server->>Server: Liên kết credential với subject hợp lệ
-    Server-->>Browser: Phiên đã xác thực
+    Authenticator->>Authenticator: Verify user locally if required
+    Authenticator-->>Browser: Signed assertion
+    Browser->>Server: Send assertion and transaction
+    Server->>Server: Verify challenge/origin/RP ID/signature/flags
+    Server->>Server: Map credential to eligible subject
+    Server-->>Browser: Authenticated session
 ~~~
 
-### 8.2 Vì sao success path này giúp chống phishing?
+### 8.2 Why does this success path resist phishing?
 
-WebAuthn ràng buộc phản hồi với RP ID và origin theo quy tắc giao thức, đồng thời dùng challenge mới. Website giả tại domain khác không thể đơn giản lấy một **mật khẩu dùng lại** hay một assertion hợp lệ cho RP thật.
+WebAuthn binds responses to RP ID and origin per protocol rules while enforcing fresh challenges. A spoofed website on another domain cannot trivially harvest a **reusable password** or an assertion valid for the real RP.
 
-Tuy nhiên, đăng nhập bằng passkey **không tự loại bỏ** nguy cơ đánh cắp session cookie, XSS, thiết bị bị chiếm hoặc quy trình khôi phục yếu. Mức bảo đảm cũng phụ thuộc cách authenticator giữ khóa, user verification, khả năng đồng bộ và các yêu cầu áp dụng.
+However, passkey login **does not eliminate** session-cookie theft, XSS, device compromise, or weak account recovery. Assurance also depends on how the authenticator stores keys, user verification enforcement, key syncing, and applicable requirements.
 
-**Không tự kết luận mọi passkey đều là MFA hoặc AAL3.** Cần xét kiểu authenticator, cờ xác minh người dùng, yêu cầu chính sách và toàn bộ profile bảo đảm nếu sử dụng nhãn AAL chính thức.
+**Never assume every passkey automatically equals MFA or AAL3.** Evaluate authenticator type, UV flags, policy constraints, and the full assurance profile before applying formal AAL labels.
 
-## 9. Ví dụ C — Success path SSO với OpenID Connect và PKCE
+## 9. Example C — SSO success path with OpenID Connect and PKCE
 
-Trong SSO, ứng dụng (**Relying Party/RP**) giao bước xác thực danh tính cho **Identity Provider (IdP)** được tin cậy. Một luồng phổ biến là **OIDC Authorization Code Flow** có **PKCE**.
+In SSO, the application (**Relying Party/RP**) delegates identity verification to a trusted **Identity Provider (IdP)**. A common flow is **OIDC Authorization Code Flow** with **PKCE**.
 
-### 9.1 Các bước chính
+### 9.1 Main steps
 
-1. Người dùng yêu cầu đăng nhập tại RP. RP tạo giao dịch và giá trị **state** để ràng buộc request/callback, **nonce** nếu luồng yêu cầu, cùng **code_verifier** bí mật và **code_challenge** dẫn xuất theo PKCE.
-2. RP chuyển browser đến **authorization endpoint** của đúng IdP đã cấu hình, kèm tham số phù hợp như client ID, redirect URI đã đăng ký, scope, state, nonce và code_challenge.
-3. IdP xác thực người dùng theo chính sách (có thể gồm MFA/passkey), rồi sau khi các điều kiện luồng được đáp ứng chuyển browser trở lại **redirect URI** đã đăng ký với **authorization code** và state.
-4. RP kiểm tra callback thuộc giao dịch đã khởi tạo, **state** khớp và các điều kiện bảo vệ callback. RP trao code với **token endpoint** của IdP qua kênh phù hợp, trình **code_verifier** và xác thực client nếu loại client yêu cầu.
-5. IdP kiểm chứng code và PKCE, cấp token theo giao thức. RP kiểm tra **ID token** theo cấu hình: chữ ký và thuật toán, **issuer**, **audience**, **thời hạn**, nonce và các điều kiện cần thiết.
-6. RP ánh xạ cặp **issuer + subject** từ ID token đã được kiểm chứng tới **tài khoản nội bộ đúng**. Không tự gộp hai tài khoản chỉ vì email trùng.
-7. RP tạo **session ứng dụng** cho người dùng. Khi ứng dụng gọi API, access token phải dành cho **resource server tương ứng** và được kiểm chứng theo chính sách; ID token không phải token dùng thay thế tùy tiện cho mọi API.
-8. API kiểm tra quyền của chủ thể và ngữ cảnh truy cập cho request cụ thể.
+1. The user requests login at the RP. The RP creates a transaction and **state** to bind request/callback, **nonce** if required by the flow, plus a secret **code_verifier** and derived PKCE **code_challenge**.
+2. The RP redirects the browser to the configured IdP's **authorization endpoint** with appropriate parameters such as client ID, registered redirect URI, scopes, state, nonce, and code_challenge.
+3. The IdP authenticates the user per policy (potentially including MFA/passkeys) and, once flow conditions pass, redirects the browser back to the registered **redirect URI** with an **authorization code** and state.
+4. The RP verifies the callback belongs to the initiated transaction, **state** matches, and callback guards pass. The RP exchanges the code at the IdP's **token endpoint** over an appropriate channel, presenting **code_verifier** and client authentication if required by client type.
+5. The IdP verifies code and PKCE and issues tokens per protocol. The RP validates the **ID token** per configuration: signature and algorithm, **issuer**, **audience**, **expiration**, nonce, and required conditions.
+6. The RP maps the verified **issuer + subject** pair from the ID token to the **exact internal account**. Never auto-merge two accounts solely because emails match.
+7. The RP creates an **application session** for the user. When calling APIs, access tokens must target the **corresponding resource server** and be validated per policy; ID tokens are not arbitrary substitutes for API tokens.
+8. APIs check principal permissions and access context for each request.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant RP as Ứng dụng (RP)
+    actor U as User
+    participant RP as Application (RP)
     participant B as Browser
     participant IdP as Identity Provider
-    U->>RP: Yêu cầu đăng nhập
-    RP->>RP: Sinh state, nonce, PKCE verifier/challenge
-    RP-->>B: Redirect đến authorization endpoint
+    U->>RP: Request login
+    RP->>RP: Generate state, nonce, PKCE verifier/challenge
+    RP-->>B: Redirect to authorization endpoint
     B->>IdP: Authorization request
-    IdP->>IdP: Xác thực người dùng theo chính sách
-    IdP-->>B: Redirect về RP với code + state
-    B->>RP: Callback với code + state
-    RP->>RP: Đối chiếu giao dịch và state
-    RP->>IdP: Đổi code tại token endpoint, dùng code_verifier
-    IdP-->>RP: Token response hợp lệ
-    RP->>RP: Xác minh ID token, issuer, audience, nonce
-    RP->>RP: Ánh xạ issuer + subject vào tài khoản
-    RP-->>B: Thiết lập session RP
+    IdP->>IdP: Authenticate user per policy
+    IdP-->>B: Redirect to RP with code + state
+    B->>RP: Callback with code + state
+    RP->>RP: Match transaction and state
+    RP->>IdP: Exchange code at token endpoint with code_verifier
+    IdP-->>RP: Valid token response
+    RP->>RP: Verify ID token, issuer, audience, nonce
+    RP->>RP: Map issuer + subject to account
+    RP-->>B: Establish RP session
 ~~~
 
-Sơ đồ mô tả một kiến trúc web với **RP backend** tham gia trao đổi code. Trong SPA/mobile, cách lưu và trao đổi token phụ thuộc loại client, profile bảo mật và thiết kế BFF/PKCE. Không được giả định có thể đưa client secret vào ứng dụng công khai rồi giữ nó bí mật.
+The diagram depicts a web architecture with an **RP backend** handling code exchange. In SPAs/mobile apps, token storage and exchange depend on client type, security profiles, and BFF/PKCE designs. Never assume a client secret placed inside a public app can stay secret.
 
-### 9.2 Ba phân biệt quan trọng
+### 9.2 Three critical distinctions
 
-**OIDC ID token** cung cấp thông tin về sự kiện xác thực cho đúng client khi được xác minh. **OAuth access token** được dùng để truy cập tài nguyên được cấp quyền theo audience và phạm vi. **Refresh token** nếu được cấp dùng để lấy token mới theo chính sách; nó cần được bảo vệ, giới hạn và xoay/thu hồi phù hợp.
+An **OIDC ID token** delivers authentication event details to the exact client once verified. An **OAuth access token** accesses authorized resources matching its audience and scopes. A **refresh token**, if issued, obtains fresh tokens per policy and requires secure storage, bounds, and rotation/revocation.
 
-Một token mới có **iat** mới **không chứng minh người dùng vừa xác thực lại**. Nếu cần độ mới cho hành động nhạy cảm, sử dụng ngữ nghĩa **auth_time** và cơ chế yêu cầu reauthentication/step-up được IdP hỗ trợ, với cách kiểm chứng phù hợp.
+A newly issued token with a fresh **`iat` does not prove the user just re-authenticated**. If sensitive actions require freshness, rely on **`auth_time`** semantics and IdP-supported re-authentication/step-up flows with proper validation.
 
-**SSO không phải một yếu tố xác thực mới.** IdP thực thi phương thức xác thực cụ thể; ứng dụng tiếp nhận phải biết đủ ngữ cảnh từ nguồn tin cậy nếu chính sách yêu cầu mức assurance nhất định.
+**SSO is not a new authentication factor.** The IdP executes specific auth methods; the receiving app must inspect sufficient trusted context when policy demands a given assurance level.
 
-## 10. Ví dụ D — Success path của dịch vụ gọi dịch vụ
+## 10. Example D — Service-to-service success path
 
-Trong hệ thống phân tán, chủ thể có thể là một **dịch vụ**, không phải con người.
+In distributed systems, the principal can be a **service** rather than a human.
 
-Ví dụ **dịch vụ đơn hàng** gọi **API thanh toán**:
+Suppose an **order service** calls a **payment API**:
 
-1. Dịch vụ đơn hàng có danh tính riêng và credential đã được cấp/đăng ký.
-2. Khi thiết lập kết nối **mTLS**, mỗi bên kiểm tra chứng chỉ và chứng minh quyền sở hữu khóa riêng tương ứng theo cơ chế TLS; API ánh xạ danh tính dịch vụ đã xác thực theo chính sách.
-3. Hoặc dịch vụ dùng một cơ chế cấp **access token cho workload/client** (ví dụ OAuth client credentials khi phù hợp), rồi gửi token dành cho API thanh toán.
-4. API kiểm chứng danh tính dịch vụ, trạng thái khóa/chứng chỉ hoặc token, audience, thời hạn và quyền tối thiểu đối với tác vụ.
-5. API chỉ chấp nhận thao tác được phép và ghi nhận sự kiện cần thiết.
+1. The order service holds its own identity and provisioned/registered credentials.
+2. When establishing **mTLS**, each side verifies the other's certificate and proves private-key possession per TLS rules; the API maps the authenticated service identity per policy.
+3. Alternatively, the service uses a **workload/client access-token** flow (e.g., OAuth client credentials where suitable) and presents a token scoped to the payment API.
+4. The API verifies service identity, key/certificate or token status, audience, expiration, and least-privilege permissions for the operation.
+5. The API permits only authorized actions and logs relevant events.
 
-Ví dụ logic:
+Logical example:
 
 ~~~text
-Service A --mTLS hoặc access token phù hợp--> API B
+Service A --mTLS or valid access token--> API B
 API B:
   verify service credential / token
   establish service identity
@@ -416,22 +416,22 @@ API B:
   execute operation only if allowed
 ~~~
 
-**Tên dịch vụ trong header HTTP do client tự đặt không phải credential.** Chứng chỉ hợp lệ của một thiết bị/dịch vụ cũng không tự chứng minh người dùng cuối đã thực hiện MFA.
+**A client-supplied service name in an HTTP header is not a credential.** Likewise, a valid device/service certificate does not prove an end user completed MFA.
 
-Nếu API thực hiện hành động **thay mặt người dùng**, cần mô hình ủy quyền hoặc trao đổi token phù hợp để phân biệt **dịch vụ đang gọi** và **người dùng được đại diện**; không tự sao chép userId từ request để coi đó là danh tính đã xác thực.
+When an API acts **on behalf of a user**, use an appropriate delegation or token-exchange model distinguishing the **calling service** from the **represented user**; never blindly copy a `userId` from a request as an authenticated identity.
 
-## 11. Phiên và token: làm sao duy trì kết quả thành công?
+## 11. Sessions and tokens: how to sustain a successful outcome?
 
-Phần lớn ứng dụng không muốn yêu cầu mật khẩu, passkey hoặc MFA cho **mỗi** request. Sau lần xác thực đủ điều kiện, hệ thống duy trì một ngữ cảnh truy cập bằng phiên hoặc token.
+Most apps avoid prompting for passwords, passkeys, or MFA on **every** request. After qualifying authentication, the system preserves an access context via sessions or tokens.
 
-| Cơ chế | Điều được lưu/trình | Kiểm tra cần thiết |
+| Mechanism | What is stored/presented | Required checks |
 | --- | --- | --- |
-| **Server-side session** | Browser giữ session ID; server lưu trạng thái và chủ thể liên quan. | ID khó đoán, tồn tại, còn hạn, chưa thu hồi, đúng ngữ cảnh, có quyền. |
-| **Access token** | Client trình token cho resource server phù hợp. | Chữ ký/MAC nếu dùng, issuer, audience, hạn dùng, phạm vi, trạng thái và ràng buộc theo chính sách. |
-| **Refresh token** | Credential có quyền xin access token mới trong phạm vi cho phép. | Lưu an toàn, giới hạn hiệu lực, phát hiện tái sử dụng/xoay vòng hoặc ràng buộc và thu hồi theo thiết kế. |
-| **ID token (OIDC)** | Truyền thông tin đăng nhập từ IdP tới RP nhận đúng client. | Kiểm tra token và ngữ cảnh giao thức; không dùng thay access token cho API khác. |
+| **Server-side session** | Browser holds session ID; server stores state and bound principal. | Unpredictable ID, exists, unexpired, unrevoked, right context, authorized. |
+| **Access token** | Client presents token to matching resource server. | Signature/MAC if used, issuer, audience, expiration, scopes, status, and policy bindings. |
+| **Refresh token** | Credential authorized to request fresh access tokens within scope. | Secure storage, bounded lifetime, reuse detection/rotation or binding, and revocation by design. |
+| **ID token (OIDC)** | Delivers login info from IdP to the exact RP client. | Verify token and protocol context; never substitute for another API's access token. |
 
-### Ví dụ response thiết lập phiên web
+### Web session setup response example
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -440,23 +440,23 @@ Set-Cookie: __Host-sid=<opaque-random-value>; Path=/; Secure; HttpOnly; SameSite
 Cache-Control: no-store
 ~~~
 
-Đây là **ví dụ cấu trúc**, không chứa session ID thật. Cookie có tiền tố **__Host-** phải đáp ứng điều kiện của trình duyệt, gồm Secure, Path=/ và không có thuộc tính Domain. **HttpOnly** giúp ngăn JavaScript đọc trực tiếp cookie; **Secure** giới hạn truyền qua kết nối bảo mật; **SameSite** hỗ trợ giảm một số tình huống CSRF, nhưng **không thay thế toàn bộ cơ chế chống CSRF**, đặc biệt ở các request thay đổi trạng thái.
+This is a **structural example**, containing no real session ID. Cookies prefixed with **`__Host-`** must meet browser rules: `Secure`, `Path=/`, and no `Domain` attribute. **`HttpOnly`** blocks direct JavaScript reads; **`Secure`** restricts transmission to secure connections; **`SameSite`** helps reduce certain CSRF scenarios, yet **does not replace full CSRF defenses**, especially on state-changing requests.
 
-Với ứng dụng browser, nhiều kiến trúc ưu tiên session qua cookie HttpOnly hoặc **Backend for Frontend (BFF)** để hạn chế token nhạy cảm xuất hiện trong JavaScript. Lưu bearer token bền lâu ở vùng dữ liệu mà JavaScript dễ đọc làm tăng hậu quả của XSS.
+For browser apps, many architectures prefer `HttpOnly` session cookies or a **Backend for Frontend (BFF)** to keep sensitive tokens out of JavaScript. Storing long-lived bearer tokens where JavaScript can easily read them magnifies XSS impact.
 
-### Thời hạn và chuyển trạng thái
+### Lifetimes and state transitions
 
-- **Idle timeout:** giảm thời gian phiên không hoạt động còn có thể bị sử dụng.
-- **Absolute timeout:** giới hạn thời gian tối đa bất kể hoạt động.
-- **Session rotation:** làm mới session ID sau các mốc nhạy cảm, đặc biệt khi chuyển từ chưa đăng nhập sang đã đăng nhập.
-- **Logout/revocation:** chấm dứt hiệu lực trong phạm vi kiến trúc; token tự chứa có thể tiếp tục dùng tới khi hết hạn nếu không có cơ chế xử lý bổ sung.
-- **Reauthentication/step-up:** xác minh lại hoặc nâng mức bảo đảm nếu hành động yêu cầu.
+- **Idle timeout:** limits how long an inactive session remains usable.
+- **Absolute timeout:** caps total lifetime regardless of activity.
+- **Session rotation:** refreshes the session ID across sensitive milestones, especially transitioning from unauthenticated to authenticated.
+- **Logout/revocation:** terminates validity within architectural bounds; self-contained tokens can remain valid until expiration without extra controls.
+- **Reauthentication/step-up:** re-verifies or elevates assurance when an action demands it.
 
-Có session hợp lệ chỉ có nghĩa **bằng chứng truy cập hiện tại qua các kiểm tra áp dụng**; nó không phải cam kết vĩnh viễn về người đang ngồi trước thiết bị.
+Holding a valid session means only that **current access proof passed applicable checks**; it is never a permanent guarantee about who sits at the keyboard.
 
-## 12. Thành công ở API: xác thực rồi mới phân quyền
+## 12. Success at the API: authenticate first, then authorize
 
-Giả sử Minh đã đăng nhập thành công và muốn xem một khóa học. API không thể chỉ dựa vào một URL chứa mã khóa học.
+Suppose Minh logged in successfully and wants to view a course. The API cannot rely solely on a URL containing a course ID.
 
 ~~~http
 GET /api/courses/course-123/progress HTTP/1.1
@@ -465,14 +465,14 @@ Cookie: __Host-sid=<opaque-random-value>
 Accept: application/json
 ~~~
 
-Server cần:
+The server must:
 
-1. Trích xuất bằng chứng phiên theo cách đã cấu hình.
-2. Kiểm chứng phiên hợp lệ, chưa hết hạn hoặc bị vô hiệu hóa.
-3. Xác định **subjectId đáng tin** từ phiên hoặc token; không lấy **subjectId** từ payload do client tự đặt.
-4. Kiểm tra subjectId có quyền xem **course-123** hoặc tiến độ học tương ứng.
-5. Áp các điều kiện nghiệp vụ, assurance/độ mới nếu thao tác cần.
-6. Trả đúng dữ liệu cho đúng chủ thể; nếu không đạt thì từ chối.
+1. Extract session proof using the configured mechanism.
+2. Verify the session is valid, unexpired, and unrevoked.
+3. Resolve the **trusted `subjectId`** from the session or token; never take `subjectId` from a client-supplied payload.
+4. Check whether `subjectId` is authorized to view **course-123** or its learning progress.
+5. Apply business rules and assurance/freshness checks if required.
+6. Return exact data for the exact principal; otherwise deny.
 
 ~~~text
 function getCourseProgress(request, courseId):
@@ -490,130 +490,130 @@ function getCourseProgress(request, courseId):
     return OK(progress)
 ~~~
 
-**Điểm kiểm soát:** dù client gửi **role=admin**, **isAuthenticated=true** hoặc một tên tài khoản khác, API vẫn phải sử dụng thông tin lấy từ **bằng chứng đã được xác minh và nguồn quyền đáng tin cậy**. Tránh lỗi IDOR/BOLA bằng phân quyền trên từng tài nguyên.
+**Control point:** even if the client sends `role=admin`, `isAuthenticated=true`, or another username, the API must still rely strictly on **verified proof and trusted authorization sources**. Prevent IDOR/BOLA via per-resource authorization.
 
-## 13. Success path và chống phishing, replay, chiếm phiên
+## 13. Success paths and preventing phishing, replay, and session hijacking
 
-Một luồng có thể *hoạt động đúng chức năng* nhưng vẫn thiếu bảo vệ bảo mật. Khi thiết kế nhánh thành công, cần biết **mỗi biện pháp bảo vệ áp vào bước nào**.
+A flow can *function correctly* yet lack security controls. When designing the happy path, know **which control guards each step**.
 
-| Rủi ro | Bước dễ bị khai thác | Kiểm soát thích hợp |
+| Risk | Vulnerable step | Appropriate control |
 | --- | --- | --- |
-| **Phishing mật khẩu/OTP** | Client nhập bằng chứng vào trang giả. | HTTPS/origin đúng, ưu tiên WebAuthn/passkey chống phishing khi rủi ro yêu cầu; truyền thông và kiểm tra luồng. |
-| **Credential stuffing** | Thử password hàng loạt. | Giới hạn thử theo rủi ro, kiểm tra mật khẩu bị lộ khi phù hợp, MFA, quan sát lạm dụng. |
-| **Replay challenge/OTP** | Gửi lại bằng chứng hợp lệ. | Challenge mới, thời hạn, nonce/ràng buộc luồng, chống dùng lại OTP trong cửa sổ được chấp nhận. |
-| **MFA bypass** | Tạo session sau bước thứ nhất. | Trạng thái pending MFA có quyền tối thiểu; chỉ cấp full session khi mọi yếu tố bắt buộc đạt. |
-| **Session fixation** | Giữ session ID có trước khi đăng nhập. | Cấp/xoay session ID mới khi nâng trạng thái xác thực. |
-| **Session hijacking** | Đánh cắp cookie hoặc bearer token. | Cookie bảo vệ, giảm XSS, token scope/TTL phù hợp, thu hồi, giám sát và reauthentication. |
-| **CSRF** | Trình duyệt gửi request có cookie ngoài ý muốn. | CSRF token hoặc cơ chế phù hợp, SameSite như biện pháp hỗ trợ, kiểm tra origin khi thích hợp. |
-| **OIDC mix-up / callback tampering** | Nhận callback/token sai luồng hoặc sai IdP. | Ràng buộc giao dịch, state, issuer, redirect URI, PKCE, nonce và xác minh token. |
-| **Gộp sai tài khoản liên kết** | Dùng email để nối danh tính từ IdP khác. | Ánh xạ issuer+subject, kiểm chứng quyền kiểm soát các tài khoản trước khi liên kết. |
-| **Lạm dụng khôi phục** | Thay authenticator bằng đường reset yếu. | Khôi phục/enrollment có mức bảo vệ tương xứng; thông báo thay đổi và xử lý phiên/credential cũ. |
-| **Lạm dụng quyền sau đăng nhập** | Dùng ID khác hoặc role tự khai. | API kiểm tra quyền theo subject, đối tượng, hành động và ngữ cảnh. |
+| **Password/OTP phishing** | Client enters evidence into a fake site. | HTTPS/exact origin, prefer phishing-resistant WebAuthn/passkeys when risk demands; clear channels and flow checks. |
+| **Credential stuffing** | Bulk password guessing. | Risk-based rate limits, breached-password checks where appropriate, MFA, abuse monitoring. |
+| **Challenge/OTP replay** | Resubmitting valid evidence. | Fresh challenges, lifetimes, nonce/flow bindings, blocking OTP reuse within accepted windows. |
+| **MFA bypass** | Issuing session after first factor. | Minimal-privilege pending-MFA state; mint full session only after all mandatory factors pass. |
+| **Session fixation** | Retaining pre-login session ID. | Issue/rotate fresh session ID upon elevating auth state. |
+| **Session hijacking** | Stealing cookies or bearer tokens. | Protected cookies, XSS mitigation, scoped/short-lived tokens, revocation, monitoring, and re-authentication. |
+| **CSRF** | Browser sends authenticated cookies unexpectedly. | CSRF tokens or equivalent controls, SameSite as support, origin checks where suitable. |
+| **OIDC mix-up / callback tampering** | Accepting callback/tokens from wrong flow or IdP. | Transaction binding, state, issuer, redirect URI, PKCE, nonce, and token verification. |
+| **Improper federated account merge** | Merging IdP identities solely by email. | Map issuer+subject, verify control of target accounts before linking. |
+| **Recovery abuse** | Swapping authenticators via weak reset paths. | Commensurate recovery/enrollment protections; notify changes and revoke/handle old sessions/credentials. |
+| **Post-login privilege abuse** | Swapping IDs or self-declaring roles. | API authorizes by principal, object, action, and context. |
 
-**Không có một yếu tố nào bảo vệ mọi bước.** MFA tăng khó khăn khi kẻ tấn công chỉ có một yếu tố; passkey giảm nguy cơ phishing; các biện pháp phiên và phân quyền bảo vệ giai đoạn **sau đăng nhập**.
+**No single control protects every step.** MFA raises the bar when attackers have one factor; passkeys cut phishing risk; session controls and authorization protect **post-login** operations.
 
-## 14. Logging và kiểm thử success path
+## 14. Logging and testing the success path
 
-Luồng thành công cần đủ dấu vết để vận hành, phát hiện bất thường và điều tra sự cố, nhưng không được đưa bí mật vào log.
+Success flows need enough audit trail for operations, anomaly detection, and incident response, without putting secrets in logs.
 
-### Sự kiện nên quan sát
+### Events to observe
 
-- Khởi tạo transaction và phương thức được yêu cầu, với mã giao dịch không nhạy cảm.
-- Phương thức xác thực hoàn thành; có đạt chính sách MFA/assurance cần thiết không.
-- Session mới được tạo, phiên được xoay hoặc xác thực lại được yêu cầu.
-- Đăng nhập qua IdP nào, với subject ID nội bộ và các định danh được rút gọn/giới hạn phù hợp.
-- API cho phép hay từ chối hành động nhạy cảm, dựa trên kết quả kiểm tra quyền.
-- Những thay đổi credential, khóa tài khoản và đăng xuất khi có ý nghĩa bảo mật.
+- Transaction start and requested method, using non-sensitive transaction IDs.
+- Completed authentication methods; whether required MFA/assurance policies passed.
+- New session creation, session rotation, or re-authentication prompts.
+- Which IdP was used, with internal subject ID and appropriately minimized/redacted identifiers.
+- Whether APIs permitted or denied sensitive actions based on authorization checks.
+- Security-relevant credential changes, account lockouts, and logouts.
 
-**Không ghi:** mật khẩu rõ, mã OTP, secret TOTP, khóa riêng, raw session ID, access/refresh token nguyên vẹn hoặc dữ liệu sinh trắc không cần thiết. Mã phiên nội bộ có thể được tham chiếu bằng ID audit riêng hoặc dạng dẫn xuất không cho phép tái sử dụng quyền truy cập.
+**Never log:** plaintext passwords, OTP codes, TOTP secrets, private keys, raw session IDs, intact access/refresh tokens, or unnecessary biometric data. Internal sessions can be referenced by a separate audit ID or non-reusable derived identifier.
 
-### Kịch bản kiểm thử có ý nghĩa
+### Meaningful test scenarios
 
-| Kịch bản | Kết quả đúng của success path |
+| Scenario | Correct success-path outcome |
 | --- | --- |
-| Credential hợp lệ, chính sách không cần MFA | Verifier xác thực thành công, cấp phiên mới, vào đúng tài khoản. |
-| Password hợp lệ và MFA bắt buộc | **Chỉ sau** khi MFA hợp lệ, full session mới được tạo. |
-| WebAuthn assertion đúng challenge/origin/RP ID | Verifier chấp nhận nếu mọi điều kiện khác đạt; challenge đã dùng không được chấp nhận lại. |
-| OIDC callback đúng state và code + PKCE hợp lệ | RP xác minh token, ánh xạ issuer+subject và tạo session đúng tài khoản. |
-| Người dùng có quyền xem tài nguyên | API chấp nhận phiên/token hợp lệ và trả **đúng dữ liệu được phép**. |
-| Đăng nhập thành công sau session vô danh | Server sử dụng session ID mới/xoay phiên để tránh fixation. |
-| Thao tác nhạy cảm yêu cầu reauthentication | Chỉ tiếp tục sau khi có ngữ cảnh mới, đủ bảo đảm và đủ mới. |
+| Valid credential, policy requires no MFA | Verifier authenticates, issues fresh session, enters exact account. |
+| Valid password and mandatory MFA | **Only after** valid MFA is a full session created. |
+| WebAuthn assertion with valid challenge/origin/RP ID | Verifier accepts if all other checks pass; spent challenge cannot be reused. |
+| OIDC callback with matching state and valid code + PKCE | RP verifies tokens, maps issuer+subject, and opens session for the right account. |
+| User authorized to view resource | API accepts valid session/token and returns **only permitted data**. |
+| Successful login after anonymous session | Server issues/rotates fresh session ID to stop fixation. |
+| Sensitive action requiring re-authentication | Proceeds only with fresh, sufficient assurance context. |
 
-Để kiểm chứng nhánh thành công **mang ý nghĩa bảo mật**, cũng cần bài kiểm thử nhánh từ chối cho cùng điểm kiểm soát: challenge sai/hết hạn, MFA chưa xong, token sai audience, phiên bị thu hồi, tài nguyên không có quyền. Những trường hợp này thuộc nhánh lỗi riêng, nhưng giúp chứng minh success path không bị bỏ qua kiểm tra.
+To verify that a success path is **meaningfully secure**, also pair negative tests at each checkpoint: wrong/expired challenge, incomplete MFA, wrong-audience token, revoked session, and unauthorized resource. Those belong to dedicated failure-path tests, proving the success path never skips validation.
 
-## 15. Những ngộ nhận về “đăng nhập thành công”
+## 15. Common misconceptions about "login succeeded"
 
-**Ngộ nhận 1 — “Frontend chuyển được vào dashboard nghĩa là đã xác thực.”**  
-Không. UI có thể bị sửa. API phải tự xác minh phiên/token từ cơ chế đáng tin cậy.
+**Misconception 1 — "Frontend redirected to the dashboard, so the user is authenticated."**  
+No. UIs can be tampered with. APIs must independently verify sessions/tokens via trusted mechanisms.
 
-**Ngộ nhận 2 — “Biết email/username là đủ xác định chủ tài khoản.”**  
-Không. Định danh chỉ giúp chọn hoặc tham chiếu hồ sơ; verifier còn phải kiểm tra bằng chứng được gắn với nó.
+**Misconception 2 — "Knowing the email/username suffices to identify the account owner."**  
+No. Identifiers only locate or reference a profile; the verifier must validate evidence bound to it.
 
-**Ngộ nhận 3 — “Mật khẩu đúng là được tạo full session dù MFA chưa xong.”**  
-Không. Khi MFA bắt buộc, trạng thái tạm chỉ phục vụ hoàn tất thử thách; không được trao quyền truy cập thông thường.
+**Misconception 3 — "A right password merits a full session even before MFA completes."**  
+No. When MFA is mandatory, temporary state only supports completing the challenge; never grant normal access privileges.
 
-**Ngộ nhận 4 — “TOTP có thời hạn ngắn nên không thể replay.”**  
-Không. Mã có thể bị dùng lại trong khoảng còn hiệu lực nếu server không áp cơ chế tránh tái sử dụng phù hợp.
+**Misconception 4 — "TOTP expires quickly, so it cannot be replayed."**  
+No. Codes can still be reused within their validity window unless the server enforces proper anti-reuse controls.
 
-**Ngộ nhận 5 — “Passkey hợp lệ nên mọi request trong phiên đều an toàn.”**  
-Không. Session/token có thể bị đánh cắp; từng tài nguyên vẫn cần kiểm tra quyền và đôi khi xác thực lại.
+**Misconception 5 — "Passkeys worked, so every request in the session is safe."**  
+No. Sessions/tokens can be stolen; each resource still requires authorization and sometimes re-authentication.
 
-**Ngộ nhận 6 — “OIDC access token và ID token dùng thay nhau được.”**  
-Không. Hai loại token có mục đích, đối tượng nhận và cách kiểm chứng khác nhau.
+**Misconception 6 — "OIDC access tokens and ID tokens are interchangeable."**  
+No. Each serves a distinct purpose, audience, and verification ruleset.
 
-**Ngộ nhận 7 — “Hai tài khoản trùng email nên tự liên kết được.”**  
-Không. Danh tính liên kết phải dựa trên nguồn issuer, subject và quy trình chứng minh quyền kiểm soát phù hợp.
+**Misconception 7 — "Two accounts with the same email can be auto-linked."**  
+No. Federated identity linking must rely on issuer, subject, and proper proof of account control.
 
-**Ngộ nhận 8 — “Client gửi mfaPassed=true để API biết đã đạt MFA.”**  
-Không. Chỉ dùng ngữ cảnh xác thực đã được kiểm chứng từ server/IdP, không tin cờ do client tự đặt.
+**Misconception 8 — "Client sends `mfaPassed=true` so the API knows MFA passed."**  
+No. Rely solely on server/IdP-verified auth context, never client-set flags.
 
-**Ngộ nhận 9 — “Mọi HTTP 200 là thành công bảo mật.”**  
-Không. Cần kiểm tra chính xác trạng thái nghiệp vụ, các bước xác thực, quyền, dữ liệu và các điều kiện của luồng.
+**Misconception 9 — "Any HTTP 200 means a security success."**  
+No. Check exact business state, verification steps, permissions, data, and flow constraints.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-**Câu 1.** Hãy nêu tối thiểu bốn kiểm tra server phải hoàn tất trước khi tạo phiên sau đăng nhập mật khẩu + TOTP.
+**Question 1.** Name at least four checks the server must complete before creating a session after password + TOTP login.
 
-**Đáp án:** Kiểm tra mật khẩu bằng cơ chế lưu trữ an toàn; TOTP thuộc authenticator đã đăng ký cho **cùng tài khoản**; mã còn hợp lệ và chưa bị dùng lại theo chính sách; giới hạn thử/trạng thái tài khoản/chính sách MFA đều đạt. Server sau đó cấp phiên mới, bảo vệ cookie/token và ghi ngữ cảnh cần thiết.
+**Answer:** Verify password via secure storage; confirm TOTP belongs to an enrolled authenticator for the **same account**; confirm code is valid and unused per policy; confirm attempt caps, account status, and MFA policies all pass. The server then issues a fresh session, protects cookies/tokens, and records needed context.
 
-**Câu 2.** Máy chủ xác thực passkey phải kiểm tra gì trong assertion?
+**Question 2.** What must a passkey verifier check inside an assertion?
 
-**Đáp án:** Tối thiểu những điều kiện phù hợp của WebAuthn như challenge mới và khớp giao dịch, origin/RP ID, credential ID và khóa công khai đã đăng ký, chữ ký, cờ user presence/user verification theo chính sách, trạng thái credential và các điều kiện xác thực liên quan. Không tin chỉ vì browser báo “success”.
+**Answer:** At minimum applicable WebAuthn checks: fresh challenge matching the transaction, origin/RP ID, registered credential ID and public key, signature, user presence/user verification flags per policy, credential status, and related conditions. Never trust merely because the browser reported "success".
 
-**Câu 3.** Vì sao pending MFA không được dùng gọi API xem dữ liệu riêng tư?
+**Question 3.** Why must pending-MFA state never be allowed to call private data APIs?
 
-**Đáp án:** Vì người dùng mới vượt qua một phần chính sách; cấp quyền đầy đủ trước khi yếu tố còn lại được kiểm chứng tạo đường bỏ qua MFA.
+**Answer:** Because the user satisfied only part of the policy; granting full access before remaining factors pass creates an MFA bypass.
 
-**Câu 4.** Khi OIDC callback trả về code và state, RP cần làm gì trước khi tạo session?
+**Question 4.** When an OIDC callback returns `code` and `state`, what must the RP do before creating a session?
 
-**Đáp án:** Đối chiếu state/giao dịch; đổi code qua kênh đúng với PKCE và các yêu cầu client; xác minh ID token (issuer, audience, chữ ký, hạn, nonce khi cần); ánh xạ issuer+subject vào đúng tài khoản; chỉ sau đó thiết lập session hợp lệ.
+**Answer:** Match state/transaction; exchange the code over the right channel with PKCE and client requirements; verify the ID token (issuer, audience, signature, expiration, nonce when needed); map issuer+subject to the exact account; only then establish a valid session.
 
-**Câu 5.** Một client vừa có access token hợp lệ nhưng request tải tiến độ học của người khác. Tại sao API có thể từ chối?
+**Question 5.** A client holds a valid access token yet requests someone else's course progress. Why might the API deny it?
 
-**Đáp án:** Token hợp lệ chỉ xác thực hoặc biểu thị quyền truy cập theo phạm vi nhất định; API vẫn phải kiểm tra quyền trên **tài nguyên cụ thể** đối với chủ thể đã xác thực.
+**Answer:** A valid token only authenticates or conveys scoped access; the API must still enforce authorization on the **specific resource** for the authenticated principal.
 
-**Câu 6.** Vì sao sau khi đăng nhập cần tạo hoặc xoay session ID thay vì dùng nguyên ID của phiên vô danh?
+**Question 6.** Why rotate or mint a fresh session ID after login instead of reusing the anonymous session ID?
 
-**Đáp án:** Để giảm nguy cơ session fixation: attacker có thể đã biết hoặc điều khiển ID cũ, nên nếu ID đó chuyển thành phiên xác thực thì họ có thể lợi dụng.
+**Answer:** To mitigate session fixation: an attacker might already know or control the old ID, so promoting it into an authenticated session lets them hijack access.
 
-**Câu 7.** Một access token có **iat** vừa được cập nhật có đủ chứng minh người dùng vừa xác thực lại không?
+**Question 7.** Does an access token with a recently updated **`iat`** prove the user just re-authenticated?
 
-**Đáp án:** Không. iat là thời điểm phát hành token; token mới có thể xuất hiện từ refresh token hoặc SSO session cũ. Cần nguồn ngữ cảnh xác thực đáng tin cậy để kiểm tra độ mới theo chính sách.
+**Answer:** No. `iat` marks token issuance time; a fresh token can come from a refresh token or older SSO session. Rely on trusted authentication context to evaluate freshness per policy.
 
-**Câu 8.** Vì sao mTLS giữa hai dịch vụ không tự chứng minh người dùng cuối đã MFA?
+**Question 8.** Why doesn't mTLS between two services prove the end user completed MFA?
 
-**Đáp án:** mTLS có thể chứng minh danh tính dịch vụ/thiết bị kiểm soát khóa riêng, không phải bằng chứng các yếu tố của con người. Nếu request thay mặt người dùng, cần cơ chế xác thực/ủy quyền người dùng riêng.
+**Answer:** mTLS proves a service/device controls a private key, not human authentication factors. If acting on a user's behalf, separate user authentication/delegation controls are required.
 
-**Câu 9.** Nếu một hệ thống báo login thành công nhưng API nhận **role=admin** từ JSON body để cho phép sửa dữ liệu, ranh giới nào đã bị vi phạm?
+**Question 9.** If a system reports login success yet an API accepts **`role=admin`** from a JSON body to permit data edits, which boundary was violated?
 
-**Đáp án:** API đã tin dữ liệu phân quyền do client tự khai vượt qua ranh giới tin cậy. Role/quyền phải được xác định và kiểm tra ở thành phần có thẩm quyền.
+**Answer:** The API trusted client-declared authorization data across the trust boundary. Roles/permissions must be resolved and checked by an authoritative component.
 
-**Câu 10.** Hãy chỉ ra ba nơi quan trọng cần kiểm soát replay trong success path.
+**Question 10.** Identify three critical places requiring replay protection in a success path.
 
-**Đáp án:** Challenge/nonce của phép xác thực mật mã; mã OTP trong cửa sổ còn hiệu lực; token hoặc thông điệp yêu cầu được áp điều kiện thời hạn, audience và cơ chế chống phát lại/ràng buộc phù hợp với nghiệp vụ.
+**Answer:** Cryptographic authentication challenges/nonces; OTP codes within their validity window; tokens or request messages protected by expiration, audience checks, and business-appropriate anti-replay/binding controls.
 
-## Ghi nhớ
+## Key takeaways
 
-**Success path của xác thực** là chuỗi điều kiện đã được **server/IdP có thẩm quyền kiểm chứng**: bắt đầu giao dịch hợp lệ, trình và kiểm tra bằng chứng gắn đúng danh tính, hoàn tất MFA nếu cần, tạo phiên/token được bảo vệ, rồi kiểm tra quyền ở từng API. Kết quả xác thực và quyết định phân quyền là hai bước riêng.
+An **authentication success path** is a chain of conditions **verified by an authoritative server/IdP**: start a valid transaction, submit and check identity-bound evidence, complete MFA if required, establish a protected session/token, and authorize every API call. Authentication outcomes and authorization decisions remain two separate steps.
 
-Khi triển khai với mật khẩu, TOTP, passkey, chứng chỉ hay OIDC, cần giữ nguyên những nguyên tắc cốt lõi: **đúng chủ thể, đúng bằng chứng, đúng giao dịch, đúng nguồn và đối tượng nhận, đúng chính sách, đúng phạm vi quyền**. Chống phishing và replay bảo vệ bằng chứng; bảo vệ cookie/token và kiểm soát phiên bảo vệ giai đoạn sau đăng nhập; phân quyền và step-up bảo vệ hành động nhạy cảm. Một luồng chỉ được coi là thành công an toàn khi **không có bước kiểm chứng bắt buộc nào bị bỏ qua**.
+Whether implementing passwords, TOTP, passkeys, certificates, or OIDC, preserve the core principles: **right principal, right evidence, right transaction, right issuer and audience, right policy, and right permission scope**. Phishing and replay protections safeguard evidence; cookie/token hardening and session controls safeguard post-login state; authorization and step-up safeguard sensitive actions. A flow counts as securely successful only when **no mandatory verification step is skipped**.

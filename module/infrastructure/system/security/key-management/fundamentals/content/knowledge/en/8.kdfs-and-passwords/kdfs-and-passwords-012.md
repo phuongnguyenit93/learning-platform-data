@@ -1,19 +1,19 @@
-# Không dùng password làm encryption key trực tiếp
+# Never use a password directly as an encryption key
 
-## 1. Vấn đề: mật khẩu không phải khóa AES
+## 1. The problem: a password is not an AES key
 
-Giả sử một ứng dụng Java cho phép người dùng đặt mật khẩu **"MyInvoice2026!"** và dùng chính chuỗi đó làm khóa mã hóa hồ sơ. Lập trình viên có thể thử chuyển chuỗi thành UTF-8, đệm thêm byte để đủ 32 byte rồi gọi AES-256:
+Suppose a Java application lets a user set the password **"MyInvoice2026!"** and uses that exact string as the key to encrypt records. A developer might try UTF-8-encoding the string, padding it to 32 bytes, and invoking AES-256:
 
 ~~~java
-// SAI: Chỉ minh họa anti-pattern, không sử dụng.
+// WRONG: Illustrates an anti-pattern only; do not use.
 byte[] keyBytes = Arrays.copyOf(
     password.getBytes(StandardCharsets.UTF_8), 32);
 SecretKeySpec key = new SecretKeySpec(keyBytes, "AES");
 ~~~
 
-Mã có thể chạy nếu tạo được đúng số byte mà API yêu cầu. Nhưng **khóa dài 256 bit trên giấy không đồng nghĩa có 256 bit entropy**. Mật khẩu do con người chọn thường bị giới hạn bởi từ vựng, thói quen, quy tắc đặt mật khẩu và những thông tin có thể đoán. Một kẻ lấy được ciphertext có thể thử các mật khẩu ứng viên để tìm khóa đúng.
+The code may run if it supplies the byte count the API expects. Yet **a 256-bit key on paper does not equal 256 bits of entropy**. Human-chosen passwords are constrained by vocabulary, habits, password rules, and guessable details. An attacker obtaining the ciphertext can test candidate passwords to recover the right key.
 
-Các biến thể tưởng là tốt hơn nhưng vẫn sai về bản chất gồm:
+Variants that look slightly better yet remain fundamentally flawed include:
 
 ~~~text
 AESKey = password.getBytes(UTF_8)
@@ -24,208 +24,208 @@ AESKey = SHA256(password + "constant-salt")
 AESKey = MD5(password) || MD5(password)
 ~~~
 
-Các phép này **không biến một mật khẩu dễ đoán thành khóa ngẫu nhiên mạnh**. Một hàm băm nhanh như SHA-256 thậm chí cho phép kẻ tấn công thử nhiều ứng viên rất nhanh trong tấn công ngoại tuyến. Đệm hoặc cắt byte còn dễ tạo ra các khóa có cấu trúc dễ đoán, không đồng nhất và không có kế hoạch rotation.
+None of these **turn a guessable password into a strong random key**. A fast hash like SHA-256 even lets attackers evaluate vast candidate lists rapidly in offline attacks. Padding or truncating bytes also creates structured keys, lacks uniformity, and leaves no rotation plan.
 
-**Nguyên tắc của bài học:** **không sử dụng password trực tiếp làm encryption key**. Nếu trường hợp sử dụng bắt buộc dựa vào mật khẩu (ví dụ người dùng tự mã hóa tệp), hãy dùng **password-based KDF** được thiết kế cho mật khẩu, **salt** riêng và một cơ chế **mã hóa có xác thực (AEAD)**. Với dữ liệu doanh nghiệp có KMS/HSM, thường nên **sinh DEK ngẫu nhiên** để mã hóa dữ liệu rồi **bọc DEK bằng KEK** được quản lý thích hợp.
+**Lesson principle:** **never use a password directly as an encryption key**. When the use case genuinely relies on a password (e.g., user-encrypted local files), use a **password-based KDF** built for passwords, a unique **salt**, and **authenticated encryption (AEAD)**. For enterprise data with KMS/HSM, it is usually better to **generate a random DEK** to encrypt data and **wrap the DEK with a properly managed KEK**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **password**, **entropy**, **raw encryption key**, **password-derived key**, **DEK** và **KEK**.
-2. Hiểu vì sao **SHA-256(password)**, thêm muối cố định hoặc đệm mật khẩu đều không phải phương án dẫn xuất khóa an toàn cho người dùng.
-3. Chọn **Argon2id, scrypt hoặc PBKDF2-HMAC-SHA256** cho trường hợp mật khẩu cần tham gia tạo khóa.
-4. Thiết kế mô hình **password → KDF → KEK → wrapped DEK → AEAD ciphertext**, cùng các trường salt/nonce/tag và metadata.
-5. Phân biệt **mã hóa dữ liệu bằng passphrase** với **xác minh mật khẩu đăng nhập**.
-6. Thực hiện ví dụ Java 17 dùng PBKDF2 và AES-GCM, biết giới hạn của ví dụ.
-7. Quản lý việc đổi mật khẩu, rotation/re-encrypt, khôi phục, thu hồi quyền và audit trong hệ thống key management.
+1. Explain the differences between **password**, **entropy**, **raw encryption key**, **password-derived key**, **DEK**, and **KEK**.
+2. Understand why **`SHA-256(password)`**, constant salting, and password padding are unsafe key-derivation approaches for users.
+3. Choose **Argon2id, scrypt, or PBKDF2-HMAC-SHA256** when a password must participate in key derivation.
+4. Design the **password → KDF → KEK → wrapped DEK → AEAD ciphertext** model along with salt/nonce/tag and metadata.
+5. Distinguish **passphrase-based data encryption** from **login password verification**.
+6. Implement a Java 17 example using PBKDF2 and AES-GCM while recognizing its boundaries.
+7. Manage password changes, rotation/re-encryption, recovery, revocation, and auditing in a key management system.
 
-## 2. Password khác key ở những thuộc tính nào?
+## 2. How do passwords differ from cryptographic keys?
 
-### 2.1. Entropy chứ không phải độ dài chuỗi quyết định mức khó đoán
+### 2.1. Entropy, not string length, determines unpredictability
 
-**Entropy** trong ngữ cảnh khóa mật mã phản ánh độ bất định của nguồn sinh ra bí mật đối với kẻ tấn công. Một khóa AES-256 được sinh đúng bằng **cryptographically secure random number generator (CSPRNG)** nhằm có độ bất định tương ứng với không gian khóa 256 bit. Một password do người dùng nhớ và gõ lại thường có phân phối khác xa ngẫu nhiên đều.
+**Entropy** in cryptographic keys reflects the secret source's unpredictability to an attacker. An AES-256 key generated via a **cryptographically secure random number generator (CSPRNG)** targets unpredictability across a 256-bit key space. A password remembered and typed by a user follows a distribution far from uniform randomness.
 
-| Tiêu chí | Password/passphrase | Khóa đối xứng ngẫu nhiên |
+| Criterion | Password / passphrase | Random symmetric key |
 | --- | --- | --- |
-| Nguồn | Con người chọn hoặc bộ quản lý mật khẩu tạo | CSPRNG/KMS/HSM phù hợp |
-| Mục đích điển hình | Chứng minh quyền truy cập, mở tệp do người dùng kiểm soát | Bảo vệ dữ liệu/MAC/key wrapping |
-| Dễ bị thử đoán? | Có thể, nhất là mật khẩu tái sử dụng hoặc có quy luật | Không thực tế nếu đủ mạnh, sinh đúng và không lộ |
-| Cách biểu diễn | Chuỗi ký tự Unicode/byte có encoding | Byte key theo thuật toán quy định |
-| Vòng đời | Đặt/đổi/khôi phục theo người dùng, có thể quên | Quản lý key ID/version, cryptoperiod, rotation, thu hồi |
-| Sự cố khi lộ | Có thể ảnh hưởng nhiều dịch vụ do tái sử dụng | Ảnh hưởng phạm vi dữ liệu và mục đích dùng khóa |
+| Source | Human-chosen or password-manager-generated | CSPRNG/KMS/HSM |
+| Typical purpose | Proving access rights, unlocking user-controlled files | Protecting data/MAC/key wrapping |
+| Vulnerable to guessing? | Possible, especially reused or patterned passwords | Infeasible if sufficiently strong, properly generated, and unleaked |
+| Representation | Unicode characters / bytes requiring explicit encoding | Key bytes per algorithm specification |
+| Lifecycle | Set/changed/recovered by user, may be forgotten | Managed key ID/version, cryptoperiod, rotation, revocation |
+| Compromise impact | May affect multiple services if reused | Scoped to affected data and key usage |
 
-Một passphrase dài, được tạo ngẫu nhiên từ nguồn đáng tin, có thể mạnh hơn mật khẩu tự nghĩ ra. Nhưng **API mã hóa vẫn cần đầu vào khóa đúng loại và giao thức quản lý tham số**; đừng đưa trực tiếp chuỗi ký tự vào AES chỉ vì passphrase có vẻ phức tạp.
+A long, randomly generated passphrase from a trusted source can be much stronger than a made-up password. Even then, **encryption APIs still require proper key-type inputs and parameter-management protocols**; never feed a raw character string straight into AES merely because the passphrase looks complex.
 
-### 2.2. Hash không tự tạo thêm entropy
+### 2.2. Hashing does not create new entropy
 
-Giả sử một mật khẩu chỉ có khoảng \(2^{30}\) khả năng thực tế trong mô hình kẻ tấn công. SHA-256 xuất ra 256 bit, nhưng kẻ tấn công vẫn có thể băm các ứng viên mật khẩu để thử. Độ dài digest **không nâng không gian đoán bí mật lên \(2^{256}\)**.
+Suppose a password has only around \(2^{30}\) practical possibilities in the attacker's model. SHA-256 outputs 256 bits, yet an attacker can still hash candidate passwords to test them. Digest length **does not expand the secret guessing space to \(2^{256}\)**.
 
 ~~~text
-password dễ đoán ──SHA-256──> chuỗi 256 bit
-   30 bit entropy              vẫn phụ thuộc đầu vào 30 bit
+guessable password ──SHA-256──> 256-bit string
+   30 bits entropy               still bounded by 30-bit input
 
-password dễ đoán ──password-based KDF──> chuỗi 256 bit
-   30 bit entropy              không thêm entropy bí mật,
-                               nhưng mỗi lần thử có chi phí lớn hơn
+guessable password ──password-based KDF──> 256-bit string
+   30 bits entropy                          adds no secret entropy,
+                                            but raises per-guess cost
 ~~~
 
-**Password-based KDF làm tấn công ngoại tuyến đắt hơn**, không làm mật khẩu yếu trở thành khóa ngẫu nhiên 256 bit. Vì vậy vẫn cần tăng chất lượng password/passphrase, giới hạn quyền, bảo vệ dữ liệu và cân nhắc cơ chế phục hồi khi cần.
+**Password-based KDFs make offline attacks costlier**, without turning a weak password into a random 256-bit key. You still need strong passwords/passphrases, least-privilege permissions, data protection, and recovery planning.
 
-### 2.3. Kẻ tấn công kiểm tra password ứng viên bằng cách nào?
+### 2.3. How do attackers check candidate passwords?
 
-Nếu một tệp sử dụng **AEAD** như AES-GCM, kết quả giải mã có **authentication tag**. Với mỗi password ứng viên, attacker có thể:
+When a file uses **AEAD** such as AES-GCM, decryption validates an **authentication tag**. For each candidate password, an attacker can:
 
-1. Đọc salt và tham số KDF vốn thường được lưu công khai.
-2. Dẫn xuất một khóa ứng viên.
-3. Thử mở bản mã bằng nonce, AAD và tag đã lưu.
-4. Nếu xác thực tag thành công, password có khả năng đúng; nếu sai thì thử ứng viên khác.
+1. Read the salt and KDF parameters, which are typically stored publicly.
+2. Derive a candidate key.
+3. Attempt to open the ciphertext using the stored nonce, AAD, and tag.
+4. If tag verification succeeds, the password is likely right; if it fails, try the next candidate.
 
-Đây là **offline password guessing**: attacker có bản sao dữ liệu và không cần gửi mỗi lần thử đến server. Rate limit hoặc khóa tài khoản trên API **không trực tiếp giới hạn tốc độ thử ngoại tuyến**. KDF chậm/chịu chi phí bộ nhớ có ý nghĩa chính trong tình huống này.
+This is **offline password guessing**: the attacker holds a copy of the data and does not query the server per attempt. API rate limits or account lockouts **do not directly throttle offline guessing speed**. Slow/memory-costly KDFs carry the primary weight here.
 
-## 3. Những anti-pattern phổ biến
+## 3. Common anti-patterns
 
-### 3.1. Chuyển password thành byte rồi dùng ngay
+### 3.1. Converting password to bytes and using immediately
 
 ~~~java
-// SAI: password có độ dài khác nhau, key không đủ entropy,
-// encoding và padding không phải KDF.
+// WRONG: variable password lengths, insufficient key entropy,
+// encoding and padding do not constitute a KDF.
 byte[] key = password.getBytes(StandardCharsets.UTF_8);
 Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
 ~~~
 
-Đoạn trên còn sử dụng **AES-ECB**, chế độ không nên dùng cho dữ liệu nghiệp vụ vì làm lộ cấu trúc và thiếu tính xác thực. Hai lỗi độc lập:
+That snippet also uses **AES-ECB**, a mode unsuitable for business data because it leaks structure and lacks authentication. Two independent bugs:
 
-- **Key derivation sai:** password không phải encryption key đúng chuẩn.
-- **Chế độ mã hóa sai:** ECB không cung cấp authenticated encryption.
+- **Broken key derivation:** a password is not a valid encryption key.
+- **Broken encryption mode:** ECB does not provide authenticated encryption.
 
-Thay ECB bằng GCM **chưa khắc phục** nếu khóa vẫn được hình thành trực tiếp từ password.
+Swapping ECB for GCM **still fails to fix it** if the key still comes directly from the password.
 
-### 3.2. SHA-256(password) làm AES-256 key
+### 3.2. `SHA-256(password)` as an AES-256 key
 
 ~~~java
-// SAI cho password-based encryption.
+// WRONG for password-based encryption.
 byte[] derived = MessageDigest.getInstance("SHA-256")
     .digest(password.getBytes(StandardCharsets.UTF_8));
 SecretKeySpec key = new SecretKeySpec(derived, "AES");
 ~~~
 
-Đây là hash nhanh, không có **per-file/per-user salt đúng quy tắc** và không có cơ chế chi phí nhằm làm chậm thử đoán. Thêm một chuỗi **"my-app-salt"** cố định rồi SHA-256 một lần vẫn không tương đương **PBKDF2, scrypt hoặc Argon2id**.
+This is a fast hash lacking **proper per-file/per-user salts** and lacking any cost mechanism to slow guessing. Adding a constant string like `"my-app-salt"` before a single SHA-256 call still does not match **PBKDF2, scrypt, or Argon2id**.
 
-### 3.3. Tự lặp hash thay vì dùng password-based KDF chuẩn
+### 3.3. Hand-rolled hash loops instead of a standard password-based KDF
 
-Một số thiết kế tự lặp SHA-256 vài nghìn lần hoặc thêm timestamp. Cách này khó kiểm chứng tính đúng đắn, thiếu quy ước tham số, dễ mắc lỗi domain separation, encoding, hạ cấp hoặc tính chi phí. **Không tự chế KDF** khi có lựa chọn đã được phân tích và hỗ trợ trong thư viện.
+Some designs loop SHA-256 a few thousand times or append timestamps. Such constructions are hard to analyze, lack standardized parameter conventions, and easily fall prey to domain-separation, encoding, downgrade, or cost bugs. **Never invent custom KDFs** when analyzed, library-supported options exist.
 
-### 3.4. Dùng chung một password cho tất cả tenant
+### 3.4. Sharing one password across all tenants
 
-Nếu toàn bộ hệ thống dựa vào mật khẩu cấu hình chung để mã hóa mọi hóa đơn, việc lộ một password có thể ảnh hưởng tất cả tenant và mọi bản backup liên quan. Rotation cần giải mã/mã hóa lại nhiều dữ liệu, thường không thể tách quyền truy cập giữa service.
+If an entire system relies on a shared config password to encrypt every invoice, leaking one password compromises every tenant and every related backup. Rotation forces decrypting and re-encrypting massive datasets and blocks per-service access separation.
 
-Ngay cả khi dùng PBKDF2 đúng cách, **một bí mật gốc chung** vẫn là một điểm tập trung rủi ro. Với hệ thống doanh nghiệp, nên cân nhắc **DEK ngẫu nhiên theo đối tượng/nhóm dữ liệu và KEK tách theo môi trường, dịch vụ hoặc tenant**.
+Even with properly configured PBKDF2, **a single shared root secret** remains a concentrated point of failure. For enterprise systems, consider **per-object/group random DEKs and KEKs separated by environment, service, or tenant**.
 
-### 3.5. Dùng password verifier làm encryption key
+### 3.5. Using a password verifier as an encryption key
 
-Một hệ thống có thể lưu **hash/verifier mật khẩu đăng nhập** để xác thực người dùng. Không được lấy giá trị verifier đó làm AES key cho dữ liệu nghiệp vụ. Nếu database chứa verifier bị lộ, attacker đã có sẵn vật liệu dùng như khóa mã hóa mà **không cần biết password gốc**.
+Systems store **login password hashes/verifiers** to authenticate users. Never take that verifier value as an AES key for business data. If the verifier database leaks, an attacker already possesses the encryption key material **without needing to guess the original password**.
 
-**Password authentication** và **data encryption** là hai miền mục đích độc lập; phải phân tách khóa và quy trình quản lý.
+**Password authentication** and **data encryption** are independent purpose domains; keep their keys and management flows strictly separate.
 
-## 4. Lựa chọn đúng: password-based key derivation function
+## 4. The right choice: password-based key derivation functions
 
-**Password-based KDF** nhận password, salt và các tham số chi phí; nó đưa ra kết quả dùng trong một lược đồ có thiết kế phù hợp, giúp tăng chi phí thử password ứng viên. Phân biệt với **HKDF** dùng cho vật liệu bí mật mật mã mạnh.
+A **password-based KDF** takes a password, salt, and cost parameters, returning output within a carefully designed scheme that raises the cost of testing candidate passwords. Distinguish this from **HKDF**, meant for high-entropy cryptographic secret material.
 
-| KDF | Đặc điểm chính | Dùng khi nào |
+| KDF | Key properties | When to use |
 | --- | --- | --- |
-| **Argon2id** | Memory-hard, điều chỉnh memory/time/parallelism; được thiết kế cho mật khẩu | Phương án phổ biến cho password hashing và password-based key derivation mới khi thư viện/chính sách cho phép |
-| **scrypt** | Tốn CPU và bộ nhớ có thể cấu hình | Khi hệ sinh thái hỗ trợ tốt, cần một password-based KDF có chi phí bộ nhớ |
-| **PBKDF2-HMAC-SHA256** | Dẫn xuất qua nhiều vòng HMAC; tương thích rộng, có trong Java JCA | Yêu cầu tương thích/tiêu chuẩn hoặc môi trường Java chưa có thư viện Argon2id |
-| **HKDF-SHA256** | KDF nhanh dạng Extract/Expand, hỗ trợ context/domain separation | Với IKM mạnh như shared secret từ key agreement đã xác thực hoặc root key ngẫu nhiên; **không thay password-based KDF khi password yếu** |
-| **SHA-256(password)** | Hash nhanh, không được thiết kế để chống thử password | **Không dùng** làm cơ chế tạo encryption key trực tiếp từ password |
+| **Argon2id** | Memory-hard, tunable memory/time/parallelism; built for passwords | Preferred choice for new password hashing and password-based key derivation when libraries/policies permit |
+| **scrypt** | Configurable CPU and memory costs | When well-supported by ecosystem and a memory-hard password KDF is needed |
+| **PBKDF2-HMAC-SHA256** | Iterated HMAC; broad compatibility, built into Java JCA | Compatibility/compliance mandates or Java environments lacking Argon2id libraries |
+| **HKDF-SHA256** | Fast Extract/Expand KDF supporting context/domain separation | For strong IKM like authenticated key-agreement shared secrets or random root keys; **never substitutes for password-based KDFs on weak passwords** |
+| **`SHA-256(password)`** | Fast hash not designed to deter password guessing | **Never use** to derive encryption keys directly from passwords |
 
-### 4.1. Salt dùng để làm gì?
+### 4.1. What is salt for?
 
-**Salt** thông thường là byte **không bí mật**, được tạo theo quy tắc thuật toán; với password-based encryption có thể sinh **salt ngẫu nhiên riêng cho mỗi file hoặc đối tượng**.
+**Salt** normally consists of **non-secret** bytes generated per algorithm rules; for password-based encryption, generate a **unique random salt for every file or object**.
 
 ~~~text
 Password P + Salt A + parameters ──KDF──> Key A
 Password P + Salt B + parameters ──KDF──> Key B
 
-Salt A khác Salt B ⇒ kết quả thông thường khác nhau
+Salt A != Salt B ⇒ outputs normally differ
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Hai tệp mã hóa bằng cùng một password không tự có cùng password-derived key nếu dùng salt khác.
-- Khó tái sử dụng trực tiếp bảng kết quả đoán mật khẩu đã tính cho salt khác.
-- Giúp phân biệt phiên bản/đối tượng khi thiết kế metadata và khôi phục.
+- Two files encrypted with the same password do not automatically share the same password-derived key if salts differ.
+- Precomputed password-guessing tables built for one salt cannot be reused directly against another.
+- Helps differentiate versions/objects in metadata and recovery flows.
 
-**Salt không phải secret**. Lưu salt trong header của bản mã là bình thường. Nếu attacker có password đúng, họ cũng có thể dùng salt công khai để dẫn xuất key. **Salt không thay cho mật khẩu đủ mạnh hoặc KDF đủ chi phí**.
+**Salt is not secret.** Storing salt in the ciphertext header is normal. If an attacker knows the right password, they can read the public salt to derive the key as well. **Salt never replaces strong passwords or adequate KDF cost.**
 
-### 4.2. Iterations, memory cost và parallelism
+### 4.2. Iterations, memory cost, and parallelism
 
-- **PBKDF2:** chọn iteration count theo chính sách và benchmark. Số lần quá thấp tạo điều kiện thử nhanh; số lần quá cao có thể gây độ trễ hoặc DoS.
-- **Argon2id:** điều chỉnh memory cost, time cost, parallelism dựa trên máy chủ hoặc thiết bị mục tiêu và mô hình đe dọa.
-- **scrypt:** có các tham số điều chỉnh chi phí CPU/bộ nhớ, cần kiểm tra giới hạn và cấu hình khi xác minh.
-- **Output length:** kết quả đủ cho thuật toán cần dùng, ví dụ 32 byte cho AES-256, nhưng **không hàm ý 256 bit entropy đầu vào**.
+- **PBKDF2:** select iteration count per policy and benchmarks. Too few rounds make guessing fast; too many can cause latency spikes or DoS.
+- **Argon2id:** tune memory cost, time cost, and parallelism to target servers/devices and the threat model.
+- **scrypt:** exposes CPU/memory parameters; validate bounds and profiles during verification.
+- **Output length:** generate enough bytes for the target cipher, e.g., 32 bytes for AES-256, though **this never implies 256 bits of input entropy**.
 
-Tham số nên được **lưu cùng bản mã** (trừ secrets), **phiên bản hóa**, **giới hạn giá trị có thể chấp nhận** và cập nhật theo chính sách. Không nhận tham số chi phí từ header chưa được tin cậy rồi sử dụng không giới hạn tài nguyên.
+Parameters should be **stored alongside the ciphertext** (excluding secrets), **versioned**, **bounded to acceptable ranges**, and updated per policy. Never trust cost parameters from an untrusted header without bounding resource allocation.
 
-### 4.3. Password encoding cũng là một phần giao thức
+### 4.3. Password encoding is part of the protocol
 
-Password có thể chứa Unicode, dấu tiếng Việt, emoji hoặc ký tự có nhiều cách biểu diễn. Hai bên tạo byte khác nhau sẽ dẫn xuất ra hai khóa khác nhau. Cần thống nhất:
+Passwords can include Unicode, Vietnamese diacritics, emojis, or characters with multiple representations. Two sides producing different byte sequences derive different keys. Standardize:
 
-- API dùng **char[]**, byte hay chuỗi, với charset/normalization nào.
-- Salt là **byte ngẫu nhiên**, không phải text tùy tiện.
-- Phiên bản KDF và thư viện có quy tắc xử lý password rõ ràng.
-- Có chính sách tương thích dữ liệu cũ khi thay chuẩn encoding.
+- Whether APIs accept **`char[]`**, bytes, or strings, and exact charset/normalization rules.
+- Salt as **random bytes**, not arbitrary text.
+- Explicit password-handling rules across KDF versions and libraries.
+- Legacy compatibility policies when changing encoding standards.
 
-Không tự “normalize” password ở bước giải mã nếu hệ thống trước đó dùng quy tắc khác mà không có chiến lược migration.
+Never silently "normalize" passwords during decryption if earlier versions used different rules without a migration plan.
 
-## 5. Kiến trúc đơn giản: password → KDF → AES-GCM
+## 5. Simple architecture: password → KDF → AES-GCM
 
-Đối với **mã hóa tệp cá nhân bằng passphrase**, một mô hình cơ bản hợp lý là:
+For **passphrase-based personal file encryption**, a sound baseline model is:
 
 ~~~mermaid
 flowchart TD
     P["Password/passphrase"] --> KDF["Password-based KDF: Argon2id / scrypt / PBKDF2"]
-    S["Salt ngẫu nhiên + cost + version"] --> KDF
+    S["Random salt + cost + version"] --> KDF
     KDF --> K["Encryption key"]
     K --> E["AEAD Encrypt: AES-GCM"]
     D["Plaintext"] --> E
-    N["Nonce duy nhất theo khóa"] --> E
+    N["Unique nonce per key"] --> E
     A["AAD: format + object ID"] --> E
     E --> C["Ciphertext + authentication tag"]
-    C --> F["Tệp được mã hóa"]
+    C --> F["Encrypted file"]
     S --> F
     N --> F
 ~~~
 
-Khi mở tệp, bên nhận dùng **cùng password**, salt, KDF algorithm và parameters để dẫn xuất **cùng encryption key**, sau đó cung cấp nonce, ciphertext, tag và AAD để giải mã. Nếu password sai hoặc bản mã bị sửa, phép xác thực AEAD phải thất bại.
+When opening the file, the recipient uses the **same password**, salt, KDF algorithm, and parameters to derive the **same encryption key**, then supplies nonce, ciphertext, tag, and AAD to decrypt. If the password is wrong or the ciphertext was modified, AEAD verification must fail.
 
-**Chú ý ba giới hạn:**
+**Note three limitations:**
 
-1. Một password yếu vẫn có thể bị thử đoán ngoại tuyến trên ciphertext.
-2. Đổi password trong cách này thường **đòi hỏi giải mã rồi mã hóa lại dữ liệu**, trừ khi kiến trúc lưu một khóa dữ liệu độc lập.
-3. Mất password có thể làm dữ liệu **không thể khôi phục** nếu không có recovery design.
+1. Weak passwords remain exposed to offline guessing against the ciphertext.
+2. Changing passwords here normally **requires decrypting and re-encrypting the data**, unless the design stores an independent data key.
+3. Losing the password can make data **unrecoverable** if no recovery mechanism exists.
 
-Trong ứng dụng có nhiều tệp hoặc dữ liệu dài hạn, việc **tách DEK và KEK** thường thuận tiện và an toàn hơn về vận hành.
+For applications managing many files or long-lived data, **separating DEKs and KEKs** is usually far cleaner and safer operationally.
 
-## 6. Kiến trúc ưu tiên cho dữ liệu dài hạn: DEK ngẫu nhiên và KEK dẫn xuất
+## 6. Preferred architecture for long-lived data: random DEK + derived KEK
 
-**Envelope encryption** tách khóa mã hóa nội dung **DEK (Data Encryption Key)** và khóa bảo vệ DEK **KEK (Key Encryption Key)**.
+**Envelope encryption** separates the content encryption key **DEK (Data Encryption Key)** from the DEK-protecting key **KEK (Key Encryption Key)**.
 
-Với kịch bản người dùng mở tệp bằng passphrase:
+When a user unlocks a file with a passphrase:
 
-1. Sinh **DEK ngẫu nhiên** có entropy phù hợp, chẳng hạn 32 byte cho AES-256.
-2. Dùng DEK với **AES-GCM** và nonce phù hợp để mã hóa tệp.
-3. Sinh salt ngẫu nhiên và dùng **password-based KDF** để tạo **password-derived KEK**.
-4. Dùng cơ chế **key wrapping có xác thực** (ví dụ AES-KW/KWP, hoặc AES-GCM với nonce và AAD đúng quy tắc) để bọc DEK dưới KEK.
-5. Lưu **wrapped DEK, salt, KDF version/parameters, wrap nonce/tag, data nonce/tag, format version và metadata cần thiết** cạnh ciphertext.
-6. Khi mở tệp, dẫn xuất lại KEK từ password; **unwrap DEK** rồi mới dùng DEK để giải mã nội dung.
+1. Generate a **random DEK** with appropriate entropy, e.g., 32 bytes for AES-256.
+2. Encrypt the file using the DEK, **AES-GCM**, and a proper nonce.
+3. Generate a random salt and run a **password-based KDF** to derive a **password-derived KEK**.
+4. Use **authenticated key wrapping** (e.g., AES-KW/KWP, or AES-GCM with proper nonce and AAD) to wrap the DEK under the KEK.
+5. Persist **wrapped DEK, salt, KDF version/parameters, wrap nonce/tag, data nonce/tag, format version, and required metadata** alongside the ciphertext.
+6. When opening the file, re-derive the KEK from the password, **unwrap the DEK**, and use the DEK to decrypt the content.
 
 ~~~mermaid
 flowchart TD
     PW["Password"] --> F["Password KDF + salt + cost"]
     F --> KEK["Password-derived KEK"]
-    RNG["CSPRNG"] --> DEK["DEK ngẫu nhiên"]
+    RNG["CSPRNG"] --> DEK["Random DEK"]
     KEK --> W["Authenticated key wrapping"]
     DEK --> W
     W --> WD["Wrapped DEK"]
@@ -237,59 +237,59 @@ flowchart TD
     META["KDF algorithm/version/salt + wrap metadata"] --> STORE
 ~~~
 
-### 6.1. Vì sao tách DEK và KEK hữu ích?
+### 6.1. Why is separating DEK and KEK helpful?
 
-| Nhu cầu | Dùng trực tiếp password-derived DEK | Tách random DEK + password-derived KEK |
+| Need | Direct password-derived DEK | Random DEK + password-derived KEK |
 | --- | --- | --- |
-| Đổi password | Thường phải re-encrypt nội dung | Có thể chỉ cần **unwrap rồi rewrap cùng DEK** bằng KEK từ password mới |
-| Nhiều người được cấp quyền | Khó chia sẻ nếu một key gắn với một password | Có thể lưu **nhiều wrapped copies của cùng DEK** cho những quyền mở khác nhau |
-| Dữ liệu lớn | Mỗi lần đổi password phải xử lý toàn bộ payload | Rewrap thường chỉ xử lý DEK ngắn |
-| Rotation khóa dữ liệu | Gắn chặt với việc đổi password | Có thể xoay DEK riêng theo chính sách |
-| Mất hoặc lộ password | Dữ liệu/khóa liên quan bị ảnh hưởng | **Vẫn bị ảnh hưởng** nếu attacker mở được DEK; tách lớp bọc không xóa nguy cơ brute force |
+| Password change | Usually requires re-encrypting content | Often only needs **unwrap then rewrap the same DEK** with new password's KEK |
+| Multiple authorized users | Hard to share when one key ties to one password | Can store **multiple wrapped copies of the same DEK** for distinct access keys |
+| Large payloads | Every password change processes the entire payload | Rewrapping handles only the short DEK |
+| Data key rotation | Tightly coupled to password changes | Can rotate DEKs independently per policy |
+| Lost or leaked password | Affected data/keys compromised | **Still impacted** if attacker unwraps DEK; wrapping tiers do not eliminate brute force |
 
-**Điều quan trọng:** password-derived KEK vẫn được bảo vệ bởi **sức mạnh password và chi phí KDF**, không tự an toàn như KEK ngẫu nhiên trong KMS. Tách lớp giúp quản lý và rotation nhưng **không cứu được dữ liệu đã bị attacker giải mã**.
+**Crucial note:** a password-derived KEK is still bounded by **password strength and KDF cost**, not automatically equivalent to a random KMS KEK. Separating tiers simplifies management and rotation, yet **cannot rescue data already decrypted by an attacker**.
 
-### 6.2. Nếu có KMS/HSM thì sao?
+### 6.2. What if KMS/HSM is available?
 
-Trong hệ thống backend, thường không cần bắt người quản trị nhập password để dẫn xuất khóa của toàn bộ database. Phương án phù hợp hơn có thể là:
+In backend systems, you generally do not want administrators typing passwords to derive keys for an entire database. A better option is:
 
 ~~~text
-KMS/HSM giữ KEK không xuất được
+KMS/HSM holds non-exportable KEK
           |
-          | GenerateDataKey / Wrap / Unwrap theo IAM
+          | GenerateDataKey / Wrap / Unwrap per IAM
           v
-DEK ngẫu nhiên -> AES-GCM dữ liệu
+Random DEK -> AES-GCM over data
           |
           v
 Ciphertext + wrapped DEK + key ID/version + nonce/tag
 ~~~
 
-KMS/HSM cung cấp **quyền quản lý, rotation, audit và ranh giới giữ KEK** mà password-based KDF tự thân không có. Một principal có quyền gọi Decrypt/Unwrap rộng vẫn nguy hiểm ngay cả khi KEK non-exportable; phải giới hạn IAM theo workload, tenant và nghiệp vụ.
+KMS/HSM delivers **access governance, rotation, auditing, and KEK isolation** that a standalone password-based KDF lacks. Still, a principal with overly broad Decrypt/Unwrap privileges remains dangerous even when the KEK is non-exportable; scope IAM by workload, tenant, and business operation.
 
-**Đừng nhầm:**
+**Keep distinct:**
 
-- Password-based KDF tạo **KEK từ password** khi use case cần người dùng nhập passphrase.
-- **KMS KEK** thường là khóa bí mật mạnh được quản lý bởi dịch vụ khóa; không nhất thiết liên quan password.
-- **DEK ngẫu nhiên** bảo vệ dữ liệu; nếu cần nhiều người truy cập, có thể bọc DEK bằng nhiều KEK được cấp quyền riêng.
+- Password-based KDF derives a **KEK from a password** when the use case requires a user-supplied passphrase.
+- A **KMS KEK** is typically a strong secret key managed by a key service, independent of user passwords.
+- A **random DEK** protects data; multi-party access can wrap that DEK under multiple individually authorized KEKs.
 
-## 7. Salt, nonce, AAD, tag và metadata phải đi cùng bản mã
+## 7. Salt, nonce, AAD, tag, and metadata must travel with ciphertext
 
-Khi thiết kế định dạng tệp mã hóa, không chỉ lưu mỗi ciphertext.
+When designing an encrypted package format, never store ciphertext alone.
 
-| Trường | Ví dụ vai trò | Bí mật? | Điều quan trọng |
+| Field | Example role | Secret? | Crucial note |
 | --- | --- | --- | --- |
-| **formatVersion** | Chọn cách phân tích gói | Không | Không tự chấp nhận algorithm/format cũ bị cấm |
-| **kdfAlgorithm** | Argon2id, scrypt hoặc PBKDF2-HMAC-SHA256 | Không | Tên/phiên bản phải thuộc allowlist |
-| **kdfParameters** | Iterations, memory/time, output length | Không | Giới hạn tài nguyên và hỗ trợ migration |
-| **salt** | Dẫn xuất KEK từ password | Không | Tạo ngẫu nhiên riêng; lưu để tái dẫn xuất |
-| **wrappedDek** | DEK được bọc dưới KEK | Không cần bí mật riêng nếu wrap đúng | Phải có xác thực/tính toàn vẹn |
-| **wrapNonce/tag** | Tham số của AES-GCM dùng bọc DEK | Không | Không tái dùng nonce với cùng KEK |
-| **dataNonce/tag** | Tham số của AEAD mã hóa dữ liệu | Không | Không tái dùng nonce với cùng DEK |
-| **AAD/context** | Object ID, tenant, purpose, schema | Thường không | Byte nhất quán; lấy ngữ cảnh kỳ vọng từ nguồn tin cậy |
-| **ciphertext** | Nội dung đã mã hóa | Có thể lưu ngoài ranh giới tin cậy | Không dùng plaintext nếu tag chưa xác thực |
-| **key ID/version** | Chọn đúng lớp khóa/phiên bản | Thường không | Không cho attacker tự chỉ định khóa/trust root tùy ý |
+| **formatVersion** | Selects how to parse the package | No | Never silently accept banned legacy algorithms/formats |
+| **kdfAlgorithm** | Argon2id, scrypt, or PBKDF2-HMAC-SHA256 | No | Name/version must appear on an allowlist |
+| **kdfParameters** | Iterations, memory/time, output length | No | Bound resources and support migration |
+| **salt** | Derives KEK from password | No | Randomly generated per object; stored for re-derivation |
+| **wrappedDek** | DEK wrapped under KEK | Needs no separate secrecy if wrapped properly | Must include authentication/integrity |
+| **wrapNonce/tag** | AES-GCM parameters for wrapping the DEK | No | Never reuse nonce with the same KEK |
+| **dataNonce/tag** | AEAD parameters for data encryption | No | Never reuse nonce with the same DEK |
+| **AAD/context** | Object ID, tenant, purpose, schema | Usually no | Consistent bytes; take expected context from trusted source |
+| **ciphertext** | Encrypted content | Safe outside trust boundaries | Never consume plaintext if tag verification fails |
+| **key ID/version** | Selects right key tier/version | Usually no | Never let attackers choose arbitrary keys/trust roots |
 
-Ví dụ cấu trúc minh họa:
+Illustrative structure:
 
 ~~~json
 {
@@ -307,51 +307,51 @@ Ví dụ cấu trúc minh họa:
 }
 ~~~
 
-Các chuỗi trong dấu ngoặc chỉ minh họa, **không phải dữ liệu mã hóa thật**. Gói lưu trên disk có thể công khai salt và nonce. **Không lưu password, KEK dạng rõ hoặc DEK dạng rõ** trong gói.
+Bracketed strings are illustrative placeholders, **not real encrypted data**. Persisted packages can expose salt and nonces publicly. **Never store passwords, plaintext KEKs, or plaintext DEKs** inside the package.
 
-### 7.1. AES-GCM cần nonce không trùng cho mỗi khóa
+### 7.1. AES-GCM requires non-repeating nonces per key
 
-Với AES-GCM, việc **tái sử dụng cùng nonce dưới cùng khóa** có thể gây mất cả tính bí mật và tính toàn vẹn. Độ dài nonce 96 bit thường được sử dụng. Nếu dùng nonce ngẫu nhiên, cần đánh giá số lượng lần mã hóa dưới cùng khóa và xác suất va chạm; nếu cần bảo đảm chặt, dùng chiến lược nonce duy nhất có quản lý trạng thái phù hợp.
+With AES-GCM, **reusing a nonce under the same key** can destroy both confidentiality and integrity. 96-bit nonces are standard. When using random nonces, assess encryption volume under one key and collision probability; for strict guarantees, use a stateful unique-nonce strategy.
 
-Trong mô hình hai tầng ở trên:
+In the two-tier model above:
 
-- **DEK** bảo vệ payload và cần **data nonce** đúng quy tắc.
-- **KEK** bảo vệ DEK và cần **wrap nonce** đúng quy tắc nếu dùng AES-GCM làm cơ chế wrap.
-- Khi đổi password và tái dẫn xuất **KEK mới**, nên tạo **salt và wrap nonce mới**.
-- Khi **rewrap** cùng DEK, **ciphertext dữ liệu và data nonce có thể giữ nguyên**.
+- **DEK** protects the payload and requires proper **data nonces**.
+- **KEK** protects the DEK and requires proper **wrap nonces** if AES-GCM handles wrapping.
+- When changing passwords and deriving a **new KEK**, generate a **fresh salt and wrap nonce**.
+- When **rewrapping** the same DEK, **data ciphertext and data nonce can remain unchanged**.
 
-Đừng dùng **salt = nonce** theo một quy ước tùy tiện rồi giả định các yêu cầu của hai trường giống nhau. Salt có vai trò trong KDF; nonce có vai trò trong AEAD.
+Never enforce `salt = nonce` arbitrarily and assume both fields follow the same rules. Salt serves the KDF; nonce serves AEAD.
 
-### 7.2. AAD ràng buộc bản mã với mục đích và tài nguyên
+### 7.2. AAD binds ciphertext to purpose and resource
 
-**Additional Authenticated Data (AAD)** là metadata **được xác thực nhưng không mã hóa**. Có thể ràng buộc:
+**Additional Authenticated Data (AAD)** is metadata that is **authenticated but not encrypted**. You can bind:
 
 ~~~text
-AAD cho wrapped DEK = Encode("myapp/v1", "wrap-dek", objectId)
-AAD cho ciphertext  = Encode("myapp/v1", "encrypt-data", objectId)
+AAD for wrapped DEK = Encode("myapp/v1", "wrap-dek", objectId)
+AAD for ciphertext  = Encode("myapp/v1", "encrypt-data", objectId)
 ~~~
 
-Khi giải mã, objectId kỳ vọng phải đến từ **tài nguyên đã được xác định và phân quyền**. Nếu ứng dụng chỉ tin objectId do bản ghi không tin cậy cung cấp, attacker có thể di chuyển **nguyên cả gói ciphertext + metadata** sang một vị trí khác và vẫn qua được tag trong ngữ cảnh đó.
+On decryption, expected `objectId` must come from the **identified and authorized resource**. If an application trusts an `objectId` read straight from an untrusted package, an attacker can relocate **the entire ciphertext + metadata package** elsewhere and still pass tag verification in that context.
 
-Encoding AAD phải là **byte chính xác**, không nhập nhằng và có phiên bản: length-prefix, kiểu dữ liệu, charset, thứ tự trường. Nếu hai bên dựng AAD khác nhau, tag sẽ thất bại ngay cả khi password đúng.
+AAD encoding must be **byte-exact**, unambiguous, and versioned: length prefixes, types, charset, and field order. If encryptor and decryptor construct different AAD bytes, tag verification fails even with the right password.
 
-### 7.3. Kiểm tra thứ tự xác thực
+### 7.3. Enforce verify-before-use ordering
 
-Không trả plaintext ra UI, không ghi dữ liệu lâu dài hoặc thực hiện nghiệp vụ với dữ liệu **chưa được xác thực**. Một số API streaming có thể đưa ra plaintext trước khi xác thực tag cuối; bên sử dụng phải trì hoãn hành động cho tới khi **AEAD authentication hoàn tất**.
+Never return plaintext to UIs, persist it, or trigger business logic on data that **has not yet been authenticated**. Some streaming APIs emit plaintext chunks before validating the final tag; callers must defer acting on plaintext until **AEAD authentication succeeds**.
 
-**Không có đường fallback bỏ tag, bỏ AAD hoặc dùng AES-ECB/CBC** chỉ để giải mã khi password không mở được tệp cũ. Đó là hạ cấp bảo mật có thể bị lợi dụng.
+**Never fall back to dropping the tag, dropping AAD, or using AES-ECB/CBC** just to open an old file when a password fails. That creates an exploitable downgrade path.
 
-## 8. Ví dụ Java 17: password KDF → KEK → bọc DEK → mã hóa AES-GCM
+## 8. Java 17 example: password KDF → KEK → wrap DEK → AES-GCM encryption
 
-Ví dụ sau là một **mô hình kỹ thuật học tập**, sử dụng các API chuẩn có sẵn trong Java 17:
+This example is an **educational engineering model** using standard Java 17 APIs:
 
-- **PBKDF2WithHmacSHA256** tạo KEK 256 bit từ password + salt + iterations.
-- **SecureRandom** tạo DEK 256 bit, salt và nonce.
-- **AES/GCM/NoPadding** dùng một lần để **bọc DEK** (như một mã hóa có xác thực cho vật liệu khóa ngắn) và một lần khác để **mã hóa plaintext bằng DEK**.
-- **AAD** khác nhau theo purpose để tránh trộn lớp bọc với lớp dữ liệu.
-- **Đổi password** có thể chỉ unwrap/rewrap DEK, giữ nguyên ciphertext của dữ liệu.
+- **PBKDF2WithHmacSHA256** derives a 256-bit KEK from password + salt + iterations.
+- **SecureRandom** generates a 256-bit DEK, salt, and nonces.
+- **AES/GCM/NoPadding** runs once to **wrap the DEK** (authenticated encryption for short keying material) and separately to **encrypt plaintext with the DEK**.
+- Distinct **AAD** per purpose avoids mixing the wrap tier with the data tier.
+- **Password changes** unwrap/rewrap only the DEK while leaving data ciphertext untouched.
 
-**Giới hạn quan trọng:** trong production, cân nhắc **Argon2id hoặc scrypt** qua thư viện có bảo trì khi chính sách cho phép; hoặc dùng KMS/HSM quản lý KEK. AES-GCM dùng để bảo vệ DEK cần nonce/tag và quy trình an toàn; có thể dùng **AES-KW/AES-KWP** hoặc API key wrap của KMS khi phù hợp hơn. Ví dụ không triển khai đầy đủ lưu tệp, IAM, chính sách account, retry hay backup.
+**Important limitations:** in production, evaluate **Argon2id or scrypt** via a maintained library where policy allows, or manage KEKs in KMS/HSM. AES-GCM wrapping requires strict nonce/tag handling; **AES-KW/AES-KWP** or KMS key-wrap APIs may suit better. The example omits full file persistence, IAM, account policy, retries, and backups.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -376,7 +376,7 @@ public final class PasswordEnvelopeDemo {
     private static final int NONCE_BYTES = 12;
     private static final int AES_KEY_BYTES = 32;
     private static final int GCM_TAG_BITS = 128;
-    // Minh họa, cần benchmark và chính sách khi triển khai thực tế.
+    // Illustrative; requires benchmarking and policy for real deployment.
     private static final int ITERATIONS = 600_000;
     private static final int MAX_ACCEPTED_ITERATIONS = 2_000_000;
 
@@ -390,7 +390,7 @@ public final class PasswordEnvelopeDemo {
             byte[] dataNonce,
             byte[] ciphertextAndTag) {}
 
-    // Chỉ áp dụng cho PBKDF2WithHmacSHA256 của bản demo.
+    // Applies only to PBKDF2WithHmacSHA256 in this demo.
     private static byte[] deriveKek(
             char[] password, byte[] salt, int iterations) throws Exception {
         if (salt == null || salt.length != SALT_BYTES
@@ -435,7 +435,7 @@ public final class PasswordEnvelopeDemo {
     private static void putString(DataOutputStream out, String text)
             throws IOException {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        out.writeInt(bytes.length); // Length prefix là số byte UTF-8.
+        out.writeInt(bytes.length); // Length prefix is UTF-8 byte count.
         out.write(bytes);
     }
 
@@ -453,11 +453,11 @@ public final class PasswordEnvelopeDemo {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(mode, new SecretKeySpec(rawKey, "AES"),
             new GCMParameterSpec(GCM_TAG_BITS, nonce));
-        cipher.updateAAD(aad); // AAD phải được cấp trước dữ liệu.
+        cipher.updateAAD(aad); // AAD must be supplied before payload data.
         return cipher.doFinal(data);
     }
 
-    // Mã hóa nội dung bằng DEK ngẫu nhiên, KEK do KDF tạo chỉ bọc DEK.
+    // Encrypt content with a random DEK; KDF-derived KEK wraps only DEK.
     public static Envelope encrypt(
             char[] password, String trustedObjectId, byte[] plaintext)
             throws Exception {
@@ -518,7 +518,7 @@ public final class PasswordEnvelopeDemo {
     public static byte[] decrypt(
             char[] password, Envelope stored, String expectedObjectId)
             throws Exception {
-        // Production: trước đó phải kiểm tra identity và quyền tài nguyên.
+        // Production: verify identity and resource permissions beforehand.
         byte[] dek = unwrapDek(password, stored, expectedObjectId);
         try {
             return gcm(Cipher.DECRYPT_MODE, dek,
@@ -529,8 +529,8 @@ public final class PasswordEnvelopeDemo {
         }
     }
 
-    // Đổi password: giữ nguyên DEK và ciphertext dữ liệu;
-    // chỉ tạo KEK mới và bản bọc DEK mới.
+    // Password change: keep DEK and data ciphertext unchanged;
+    // generate only a new KEK and new DEK wrapper.
     public static Envelope rewrapPassword(
             char[] oldPassword, char[] newPassword,
             Envelope stored, String expectedObjectId) throws Exception {
@@ -578,7 +578,7 @@ public final class PasswordEnvelopeDemo {
                 + Arrays.equals(original.ciphertextAndTag(),
                                 rotated.ciphertextAndTag()));
 
-            // Không in password/DEK/KEK/ciphertext nhạy cảm vào log.
+            // Never log sensitive passwords/DEKs/KEKs/ciphertexts.
         } finally {
             Arrays.fill(oldPassword, '\0');
             Arrays.fill(newPassword, '\0');
@@ -587,7 +587,7 @@ public final class PasswordEnvelopeDemo {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Initial decrypt works: true
@@ -595,263 +595,263 @@ New password decrypts: true
 Data ciphertext unchanged by rewrap: true
 ~~~
 
-### 8.1. Đọc hiểu mã theo hai tầng khóa
+### 8.1. Reading the code across two key tiers
 
-**Tầng 1 — Mã hóa dữ liệu:**
+**Tier 1 — Data encryption:**
 
 ~~~text
-random DEK (32 byte) + data nonce
+random DEK (32 bytes) + data nonce
       └──AES-GCM + data AAD──> ciphertextAndTag
 ~~~
 
-**Tầng 2 — Bảo vệ DEK:**
+**Tier 2 — DEK protection:**
 
 ~~~text
 password + random salt + PBKDF2 parameters ──> KEK
 random DEK + KEK + wrap nonce + wrap AAD ──> wrappedDekAndTag
 ~~~
 
-Khi giải mã, password-derived KEK chỉ có một nhiệm vụ: **mở DEK**. Sau đó DEK dùng cho AES-GCM dữ liệu. Nhờ vậy, đổi password có thể **thay lớp bọc** mà không phải mã hóa lại nội dung có thể rất lớn.
+During decryption, the password-derived KEK has only one job: **opening the DEK**. The DEK then handles AES-GCM on data. As a result, changing passwords simply **replaces the wrapper** without re-encrypting potentially huge content payloads.
 
-### 8.2. Vì sao mã vẫn chỉ để học?
+### 8.2. Why is this code strictly for learning?
 
-- **PBKDF2 iterations là tham số minh họa**, không phải chuẩn bất biến; cần theo chính sách và benchmark hệ thống.
-- **Argon2id/scrypt** có thể phù hợp hơn cho password mới tùy chính sách và khả năng tích hợp thư viện.
-- **SecureRandom tạo nonce** cho ví dụ từng đối tượng. Sản phẩm thật cần thiết kế giới hạn số lần mã hóa dưới một KEK/DEK, tránh nonce reuse và xử lý concurrency.
-- **Salt và parameters đến từ package có thể bị sửa**: code giới hạn độ dài/iterations nhưng production còn phải có allowlist thuật toán, giới hạn kích thước package, quota và chiến lược chống DoS.
-- **Arrays.fill** chỉ giảm thời gian giữ một số bản sao mảng trong JVM; PBEKeySpec, SecretKeySpec, provider và GC có thể tạo bản sao nội bộ. Không bảo đảm xóa hoàn toàn khóa khỏi bộ nhớ.
-- **Record chứa byte[] mutable**: trong production, nên thiết kế API bất biến/defensive copy và serialization an toàn; tránh caller sửa mảng sau khi kiểm tra.
-- **Đổi password trong demo không hủy bản sao envelope cũ**. Một backup chứa wrapped DEK cũ vẫn có thể mở bằng password cũ; không tuyên bố password cũ đã bị thu hồi trên mọi bản sao.
-- **Không có quyền truy cập/định danh** trong ví dụ: cần kiểm tra tenant, object ID, principal được phép trước khi xử lý bản mã.
-- **Không có định dạng persistent versioned** hoàn chỉnh, chống rollback, key escrow hoặc recovery policy.
+- **PBKDF2 iterations are illustrative**, not an immutable standard; align with policy and benchmark on target infrastructure.
+- **Argon2id/scrypt** may fit better for new passwords depending on policy and library availability.
+- **SecureRandom generates nonces** per object here. Production systems need invocation caps per KEK/DEK, nonce-reuse prevention, and concurrency safeguards.
+- **Salt and parameters come from the package and can be tampered with**: the code bounds lengths/iterations, yet production also needs algorithm allowlists, package size limits, quotas, and DoS protections.
+- **`Arrays.fill`** only reduces retention of known arrays in the JVM; `PBEKeySpec`, `SecretKeySpec`, providers, and GC can keep internal copies. Complete key erasure from memory is not guaranteed.
+- **Record contains mutable `byte[]` fields**: production should design immutable APIs/defensive copies and safe serialization so callers cannot mutate arrays after validation.
+- **Changing the password here does not destroy old envelope copies.** Backups holding an old wrapped DEK can still be opened with the old password; never claim the old password is revoked across all copies.
+- **No access control or identity authentication** in the example: enforce tenant, object ID, and authorized principal checks before touching ciphertexts.
+- **No full persistent versioned format**, anti-rollback, key escrow, or recovery policy.
 
-**Không tự triển khai một dịch vụ quản lý mật khẩu hoặc hệ thống mã hóa tệp production từ ví dụ mà chưa có review bảo mật.** Ưu tiên thư viện/định dạng đã được kiểm chứng và chính sách quản lý khóa rõ ràng.
+**Never deploy a production password manager or file encryption system adapted from an example without a security review.** Favor vetted libraries/formats and explicit key management policies.
 
-## 9. Đổi mật khẩu, rotation và revocation: khác nhau thế nào?
+## 9. Password change, rotation, and revocation: how do they differ?
 
-### 9.1. Đổi password có thể chỉ rewrap DEK
+### 9.1. Password change can simply rewrap the DEK
 
-Trong mô hình dữ liệu tách DEK/KEK:
+In a separated DEK/KEK model:
 
 ~~~text
-Trước:
+Before:
 Password P1 --KDF(salt1)--> KEK1 --unwrap--> DEK --decrypt--> Data
 
-Sau rewrap:
-Password P2 --KDF(salt2)--> KEK2 --unwrap--> CÙNG DEK --decrypt--> Data
+After rewrap:
+Password P2 --KDF(salt2)--> KEK2 --unwrap--> SAME DEK --decrypt--> Data
                                  ^
-                    wrapped DEK mới dưới KEK2
+                    new wrapped DEK under KEK2
 ~~~
 
-Đổi password bằng rewrap thường có các bước:
+Rewrapping on password change typically follows these steps:
 
-1. Xác thực người yêu cầu có quyền đổi password và quyền với tài nguyên.
-2. Dùng password cũ hoặc một đường phục hồi được cấp quyền để unwrap DEK.
-3. Sinh **salt mới**, dẫn xuất **KEK mới** từ password mới bằng KDF/parameters được phê duyệt.
-4. Bọc lại DEK dưới KEK mới với **wrap nonce/tag** và metadata mới.
-5. Ghi nhận một bản envelope mới **theo cơ chế cập nhật nguyên tử** để tránh mất dữ liệu giữa chừng.
-6. Kiểm tra việc mở bằng password mới, quản lý backup và các bản sao wrapped DEK cũ.
-7. Giới hạn/tắt đường sử dụng password cũ ở các hệ thống quản lý phiên và khóa liên quan.
+1. Verify the caller is authorized to change the password and access the resource.
+2. Unwrap the DEK using the old password or an authorized recovery path.
+3. Generate a **fresh salt**, derive a **new KEK** from the new password via an approved KDF/parameters.
+4. Rewrap the DEK under the new KEK with a **fresh wrap nonce/tag** and metadata.
+5. Persist the new envelope **via an atomic update** to prevent mid-flight data loss.
+6. Verify opening with the new password, and manage backups and old wrapped DEK copies.
+7. Disable/retire the old password across related session and key management layers.
 
-**Rewrap** không cần mã hóa lại phần nội dung nếu DEK không đổi. Tuy nhiên, **không thể coi đây là thu hồi password cũ tuyệt đối** khi attacker có bản backup chứa wrapped DEK từ trước.
+**Rewrapping** avoids re-encrypting content when the DEK stays unchanged. However, **it cannot be treated as absolute revocation of the old password** if an attacker holds prior backups containing the old wrapped DEK.
 
-### 9.2. Nếu password cũ hoặc DEK đã bị lộ
+### 9.2. If the old password or DEK was compromised
 
-Phân biệt:
+Distinguish clearly:
 
-| Sự cố | Rewrap đủ không? | Lý do |
+| Incident | Is rewrapping enough? | Reason |
 | --- | --- | --- |
-| Người dùng chủ động đổi password, **không có bằng chứng lộ** | Thường đủ cho đường truy cập hiện tại, nếu backup được quản trị | Mục tiêu chỉ thay bí mật mở khóa trong tương lai |
-| Password cũ đã lộ, attacker có **bản sao wrapped DEK cũ** | **Không đủ** | Attacker vẫn có thể dẫn xuất KEK cũ để unwrap DEK từ bản sao |
-| Password cũ đã lộ nhưng không có dữ liệu/bản sao bị đánh cắp | Cần đánh giá | Cần chặn đường truy cập cũ, rà soát log, credential và phạm vi |
-| DEK rõ bị lộ | **Không đủ** | Bọc lại DEK không xóa được giá trị DEK mà attacker biết |
-| KEK trong KMS bị lộ cùng wrapped DEK | **Không đủ** | Có thể cần DEK mới và re-encrypt dữ liệu liên quan |
-| Người dùng quên password và không có recovery mechanism | Có thể **không giải được** | Password-derived KEK không thể tái tạo nếu không biết password |
+| User proactively changes password, **no sign of compromise** | Usually enough for live access, provided backups are governed | Goal is simply changing the unlock secret going forward |
+| Old password leaked, attacker holds **old wrapped DEK copy** | **Not enough** | Attacker can still derive old KEK to unwrap DEK from that copy |
+| Old password leaked with no stolen data/copies | Requires assessment | Block old access paths, audit logs, credentials, and exposure scope |
+| Plaintext DEK leaked | **Not enough** | Rewrapping the DEK does not erase the DEK value already known to attackers |
+| KMS KEK leaked alongside wrapped DEK | **Not enough** | Likely requires new DEK and re-encrypting affected data |
+| User forgets password with no recovery mechanism | May be **unsolvable** | Password-derived KEK cannot be recreated without the password |
 
-Khi cần **thực sự thay bí mật mã hóa dữ liệu**, phải tạo **DEK mới** và **re-encrypt** nội dung bằng DEK mới, nonce/tag/AAD theo thiết kế. Việc này không xóa những bản sao plaintext đã bị exfiltrate, nhưng giúp dữ liệu dưới khóa mới không tiếp tục phụ thuộc vào DEK cũ.
+When you **truly need to change the data-encryption secret**, generate a **new DEK** and **re-encrypt** the content with fresh nonces/tags/AAD per design. This cannot erase plaintext copies already exfiltrated, yet ensures data under the new key no longer depends on the compromised DEK.
 
-### 9.3. Password reset cho dữ liệu được mã hóa phía client
+### 9.3. Password reset for client-side encrypted data
 
-Trong mô hình **zero-knowledge/client-side encryption**, server có thể không có khả năng lấy DEK dạng rõ. Khi người dùng quên password:
+In a **zero-knowledge / client-side encryption** model, the server may lack any ability to obtain plaintext DEKs. When a user forgets their password:
 
-- Nếu **không có recovery key/recovery envelope** được thiết kế trước, dữ liệu có thể không thể khôi phục.
-- Nếu có **recovery key** riêng, nó phải được cấp phát và bảo vệ như một credential/khóa rất nhạy cảm.
-- Nếu có nhiều thiết bị, có thể lưu **wrapped DEK riêng theo public key của từng thiết bị** với giao thức chuẩn và xác thực thiết bị.
-- Cơ chế reset password của tài khoản **không tự cho phép mở lại dữ liệu đã mã hóa** nếu chưa được thiết kế đường unwrap hợp lệ.
+- Without a pre-designed **recovery key / recovery envelope**, data may be unrecoverable.
+- With a dedicated **recovery key**, it must be provisioned and protected like a highly sensitive credential/key.
+- Across multiple devices, you can store **separate wrapped DEKs per device public key** using standard protocols and device authentication.
+- Account password resets **do not automatically unlock encrypted data** unless a valid unwrap path was engineered into the design.
 
-Không xây “master password của admin” ẩn trong code để mở mọi dữ liệu; điều này có thể phá mô hình tin cậy và tạo điểm lộ nghiêm trọng.
+Never embed a secret "admin master password" in code to unlock everything; that breaks the trust model and creates a severe compromise target.
 
-## 10. Phân biệt password hashing đăng nhập và password-based encryption
+## 10. Distinguishing login password hashing from password-based encryption
 
-Hai trường hợp đều có chữ “password” và có thể dùng password-based KDF, nhưng mục tiêu rất khác nhau.
+Both mention "password" and can use password-based KDFs, yet their goals differ sharply.
 
-| Tiêu chí | Xác minh password đăng nhập | Mã hóa dữ liệu bằng passphrase |
+| Criterion | Login password verification | Passphrase-based data encryption |
 | --- | --- | --- |
-| Mục tiêu | So sánh password ứng viên với verifier | Tạo/mở khóa mã hóa dữ liệu |
-| Có cần plaintext password sau đó? | Không | Người dùng phải cung cấp password đúng khi cần giải mã hoặc dùng recovery |
-| Dữ liệu cần lưu | Verifier/hash + salt + KDF version/params | Salt, KDF metadata, nonce/tag, ciphertext, wrapped DEK nếu có |
-| Có cần DEK/KEK không? | Không nhất thiết | Thường có, nhất là với nhiều tệp hoặc dữ liệu dài hạn |
-| Đổi password | Rehash khi có password mới | Rewrap hoặc re-encrypt theo kiến trúc |
-| Khi database bị lộ | Kẻ tấn công thử đoán password từ verifier | Kẻ tấn công thử đoán password từ bản mã/tag/wrapped DEK |
-| Khôi phục | Reset password có thể lập verifier mới | Reset password không tự tái tạo khóa giải mã cũ |
+| Goal | Compare candidate password against stored verifier | Create/unlock data encryption keys |
+| Is the plaintext password needed later? | No | User must supply the right password when decrypting, or use recovery |
+| Stored data | Verifier/hash + salt + KDF version/params | Salt, KDF metadata, nonce/tag, ciphertext, wrapped DEK if used |
+| Needs DEK/KEK? | Not necessarily | Usually yes, especially for multiple files or long-lived data |
+| Password change | Rehash when new password is provided | Rewrap or re-encrypt depending on architecture |
+| When database leaks | Attackers guess passwords against verifiers | Attackers guess passwords against ciphertexts/tags/wrapped DEKs |
+| Recovery | Password reset can establish a new verifier | Password reset does not recreate old decryption keys |
 
-**Không dùng verifier làm encryption key.** Nếu database chứa verifier bị đánh cắp, attacker đã có giá trị có thể đóng vai trò khóa nếu ứng dụng thiết kế sai. Lúc đó KDF đắt đến mấy cũng không giúp giữ bí mật dữ liệu đã bị mã hóa bằng chính verifier công khai từ database.
+**Never use a verifier as an encryption key.** If the verifier DB is stolen, attackers already hold the encryption key if the app was misdesigned. No matter how expensive the KDF, it cannot keep data confidential when encrypted under the very verifier sitting in the database.
 
-### 10.1. Pepper không sửa được mọi vấn đề
+### 10.1. Pepper does not solve every problem
 
-**Pepper** là một bí mật bổ sung được giữ ngoài database (ví dụ KMS/HSM hoặc secret store), thường liên quan tới quy trình bảo vệ verifier. Nó không thay salt riêng và password-based KDF.
+**Pepper** is an extra secret kept outside the database (e.g., KMS/HSM or secrets store), usually associated with verifier protection. It does not replace unique salts or password-based KDFs.
 
-Đối với password-based encryption, có thể có mô hình kết hợp thêm một secret từ server để tạo hoặc mở KEK, nhưng đây là một **kiến trúc quản lý quyền và khả năng khôi phục** riêng, không được tự ghép password với pepper qua phép nối rồi SHA-256. Nó ảnh hưởng mạnh đến **offline availability** (không còn mở được dữ liệu khi server không sẵn sàng) và **rotation**. Cần dùng một thiết kế đã được phân tích, có tách miền và backup/recovery.
+For password-based encryption, designs can mix in a server-side secret to create or unlock a KEK, yet that forms a distinct **authorization and recoverability architecture**—never concatenate password and pepper and run SHA-256. It heavily impacts **offline availability** (data cannot be opened when the server is unreachable) and **rotation**. Use an analyzed design with domain separation and backup/recovery plans.
 
-## 11. Vòng đời khóa và ranh giới IAM/KMS/HSM
+## 11. Key lifecycle and IAM/KMS/HSM boundaries
 
-Đối với một hệ thống quản lý khóa, bài toán không kết thúc sau khi gọi PBKDF2 hoặc Argon2id.
+In a key management system, the problem does not end after calling PBKDF2 or Argon2id.
 
-| Giai đoạn | Password-based encryption | Key management liên quan |
+| Stage | Password-based encryption | Related key management |
 | --- | --- | --- |
-| **Tạo** | Sinh salt, tham số và DEK/nonce đúng chuẩn | CSPRNG, KDF policy, thuật toán/độ dài |
-| **Cấp phát** | Xác định ai được cấp quyền mở dữ liệu hoặc recovery envelope | IAM theo principal, tenant, resource |
-| **Lưu trữ** | Chỉ lưu wrapped DEK/ciphertext/metadata; không log password/KEK/DEK rõ | KMS/HSM, secret storage, backup và phân tách quyền |
-| **Sử dụng** | Nhận password an toàn, derive KEK, unwrap DEK, decrypt AEAD | KDF cost limit, rate limit online, giới hạn quyền và audit |
-| **Rotation** | Đổi password, salt/KEK; có thể rewrap DEK | Key ID/version, migration, kiểm tra bản sao cũ |
-| **Thu hồi** | Chặn credential và đường unwrap cũ, đánh giá bản sao | Kiểm soát phiên, thay quyền KMS, xử lý sự cố |
-| **Hủy** | Chỉ hủy khóa/bản bọc khi đã kiểm tra phụ thuộc dữ liệu | Đảm bảo khả năng restore theo thời hạn giữ |
-| **Kiểm toán** | Theo dõi đổi password, lỗi unwrap, thay recovery key | Log an toàn, giám sát lạm dụng và phê duyệt |
+| **Generation** | Generate salt, params, and DEK/nonces per standard | CSPRNG, KDF policy, approved algorithms/lengths |
+| **Provisioning** | Define who may open data or recovery envelopes | IAM scoped by principal, tenant, and resource |
+| **Storage** | Persist wrapped DEKs/ciphertexts/metadata only; never log plaintext passwords/KEKs/DEKs | KMS/HSM, secret storage, backups, and separation of duties |
+| **Usage** | Ingest passwords safely, derive KEK, unwrap DEK, decrypt AEAD | KDF cost bounds, online rate limits, least privilege, and auditing |
+| **Rotation** | Change password, salt/KEK; optionally rewrap DEK | Key ID/version, migration, inspect old copies |
+| **Revocation** | Block old credentials and unwrap paths, audit copies | Session controls, update KMS permissions, incident response |
+| **Destruction** | Destroy keys/wrappers only after checking data dependencies | Preserve restore capability across retention windows |
+| **Auditing** | Track password changes, unwrap failures, recovery key edits | Tamper-evident logs, abuse monitoring, and approvals |
 
-### 11.1. KMS/HSM có bảo đảm password-derived KEK an toàn không?
+### 11.1. Does KMS/HSM automatically make password-derived KEKs safe?
 
-Nếu ứng dụng gửi password cho KMS dưới dạng plaintext trong một thao tác không được thiết kế cho password-based encryption, việc đó có thể làm **lộ password qua API, log, nhà cung cấp hoặc ranh giới không mong muốn**. Cần hiểu KMS hỗ trợ thao tác nào, có **DeriveKey** không, điều kiện giữ secret ra sao và chính sách audit những gì.
+If an app sends plaintext passwords to KMS through an operation not intended for password-based encryption, it can **leak passwords via APIs, logs, providers, or unintended boundaries**. Understand which operations your KMS supports, whether `DeriveKey` exists, how secrets are kept, and what gets audited.
 
-KMS/HSM không tự “sửa” một password quá yếu nếu password vẫn là đầu vào chính và attacker có bản mã để thử offline. Ngược lại, nếu hệ thống có **KEK ngẫu nhiên non-exportable trong KMS**, có thể tránh việc dùng password làm bí mật bảo vệ dữ liệu trực tiếp.
+KMS/HSM cannot "fix" an overly weak password if the password remains the main input and attackers hold ciphertexts for offline guessing. Conversely, using a **non-exportable random KEK in KMS** avoids relying on human passwords to protect data directly.
 
-### 11.2. Phân quyền theo người dùng, tenant và workload
+### 11.2. Authorization by user, tenant, and workload
 
-Một người dùng nhập đúng passphrase **không đủ** để ứng dụng cho phép mở tệp của tenant khác nếu hệ thống dựa vào quyền tổ chức:
+A user entering the right passphrase **is not enough** to open another tenant's files in a multi-tenant system:
 
-- **Xác thực:** người gọi có danh tính gì, phiên đã được bảo vệ ra sao?
-- **Ủy quyền:** principal đó được phép truy cập object/tenant nào?
-- **Khóa:** người đó có đúng wrapped DEK/KEK của đối tượng đã cấp quyền không?
-- **Ngữ cảnh:** AAD và key context có ràng buộc với tenant/object đã xác thực không?
-- **Kiểm toán:** ai thực hiện, khóa/version nào được sử dụng, có bất thường không?
+- **Authentication:** what is the caller's identity, and how is the session protected?
+- **Authorization:** which objects and tenants may that principal access?
+- **Keys:** do they hold the matching wrapped DEK/KEK for the authorized object?
+- **Context:** are AAD and key context bound to the authenticated tenant and object?
+- **Auditing:** who performed the action, which key/version was used, and were anomalies triggered?
 
-Phân tách **production/staging/dev**, dịch vụ và tenant nếu cần để hạn chế phạm vi lộ khóa. Đừng chia sẻ một password mã hóa root giữa tất cả môi trường.
+Isolate **production/staging/dev**, services, and tenants where needed to contain key compromise scope. Never share a single root encryption password across every environment.
 
-## 12. Threat model: những rủi ro cần kiểm soát
+## 12. Threat model: risks to control
 
-| Rủi ro | Dấu hiệu | Kiểm soát |
+| Risk | Indicator | Control |
 | --- | --- | --- |
-| **Offline password guessing** | Attacker có ciphertext, salt, nonce và tag | Password mạnh, memory-hard KDF/chi phí PBKDF2 theo chính sách, quản trị bản sao |
-| **Salt cố định/tái sử dụng vô tội vạ** | Các đối tượng có chung password-derived KEK | Salt riêng, định dạng metadata và vòng đời rõ |
-| **Nonce reuse dưới AES-GCM key** | Nhiều bản mã dùng cùng key/nonce | Nonce duy nhất, giới hạn mã hóa, rotation |
-| **Không xác thực ciphertext/DEK bọc** | Dùng CBC/ECB không có MAC, bỏ tag | AEAD hoặc wrapping chuẩn có xác thực |
-| **Header/metadata bị sửa** | Bản mã chuyển tenant/object | AAD, kiểm tra quyền tài nguyên, canonical serialization |
-| **KDF cost từ header không tin cậy** | Gói mã hóa yêu cầu tính toán khổng lồ | Allowlist thuật toán, giới hạn cost/size, resource quotas |
-| **Password/KEK/DEK bị log** | Secrets xuất hiện trong telemetry, crash dumps | Secret hygiene, redaction, quy tắc memory handling |
-| **Một root password chung** | Mọi tenant/backup phụ thuộc một bí mật | DEK độc lập, KEK tách môi trường/tenant, KMS/HSM |
-| **Mất password** | Không thể derive KEK đúng | Recovery key/recovery envelope có kiểm soát hoặc chấp nhận mất dữ liệu |
-| **Đổi password chỉ rewrap nhưng backup cũ còn** | Password cũ mở được wrapped DEK đã sao chép | Backup retention, revoke access, đánh giá re-encrypt |
-| **Lạm dụng quyền KMS Decrypt/Unwrap** | Workload bị chiếm có thể lấy DEK | IAM least privilege, rate controls, audit, anomaly detection |
-| **Replay/rollback gói cũ** | Bản gói hợp lệ cũ được thay vào vị trí hiện tại | Version/counter/state chống rollback ở tầng nghiệp vụ |
-| **Tưởng KDF tạo 256 bit entropy từ password yếu** | Mật khẩu đơn giản nhưng dùng output 32 byte | Giáo dục entropy và đánh giá mô hình đe dọa đúng |
+| **Offline password guessing** | Attacker holds ciphertext, salt, nonce, and tag | Strong passwords, memory-hard KDF / policy PBKDF2 cost, copy governance |
+| **Fixed / carelessly reused salts** | Multiple objects share the same password-derived KEK | Unique salts, clear metadata format and lifecycle |
+| **AES-GCM nonce reuse** | Multiple ciphertexts share `(key, nonce)` | Unique nonces, encryption caps, key rotation |
+| **Unauthenticated ciphertext / wrapped DEK** | Using CBC/ECB without MAC, or ignoring tags | AEAD or authenticated key wrapping |
+| **Tampered header / metadata** | Ciphertext moved across tenants/objects | AAD, resource authz checks, canonical serialization |
+| **KDF cost taken from untrusted headers** | Package demands massive computation | Algorithm allowlists, cost/size caps, resource quotas |
+| **Logged passwords/KEKs/DEKs** | Secrets appear in telemetry or crash dumps | Secret hygiene, redaction, memory handling rules |
+| **Single shared root password** | All tenants/backups depend on one secret | Independent DEKs, per-env/tenant KEKs, KMS/HSM |
+| **Lost password** | Unable to derive the right KEK | Controlled recovery key/envelope, or accept data loss |
+| **Password change rewraps while old backups persist** | Old password unlocks copied old wrapped DEKs | Backup retention, access revocation, evaluate re-encryption |
+| **Abused KMS Decrypt/Unwrap permissions** | Compromised workload extracts DEKs | Least-privilege IAM, rate controls, auditing, anomaly detection |
+| **Replay/rollback of old packages** | Valid older package replaces current file | External anti-rollback versions/counters/state |
+| **Thinking KDF adds 256 bits of entropy to weak passwords** | Simple password paired with 32-byte output | Entropy awareness and accurate threat modeling |
 
-### 12.1. Đổi password không tự chống rollback
+### 12.1. Password changes do not inherently stop rollback
 
-Kẻ tấn công có thể giữ **bản encrypted package cũ** gồm wrapped DEK dưới password cũ, rồi thay file hiện tại bằng bản đó. Nếu ứng dụng chỉ kiểm tra AEAD tag mà không có **trạng thái/phiên bản đáng tin bên ngoài package**, nó có thể không biết đó là một bản cũ hợp lệ.
+An attacker can keep an **older encrypted package** containing the DEK wrapped under the old password, then replace the current file with it. If the application checks only the AEAD tag without consulting **trusted external state/versioning**, it may accept the valid older package undetected.
 
-Cần cân nhắc **monotonic version, server-side state, secure counters, lịch sử phiên bản được xác thực** hoặc biện pháp tương ứng theo hệ thống. Một tag hợp lệ chỉ chứng minh tính toàn vẹn **trong một ngữ cảnh mật mã**, không tự bảo đảm freshness.
+Consider **monotonic versions, server-side state, secure counters, authenticated version histories**, or system-appropriate equivalents. A valid AEAD tag proves integrity **within one cryptographic package**, not freshness.
 
-### 12.2. Trường hợp chia sẻ tệp cho nhiều người dùng
+### 12.2. Multi-user file sharing
 
-Nếu Alice và Bob cần mở cùng dữ liệu, tránh đặt **password chung công khai** cho cả nhóm. Có thể thiết kế:
+When Alice and Bob must open the same data, avoid sharing a **single group password**. You can design:
 
-- Một **DEK ngẫu nhiên** mã hóa tệp.
-- Mỗi người được cấp một **wrapped DEK** riêng dưới KEK phù hợp.
-- Mỗi bản bọc có **recipient/identity, thuật toán, key version và policy** rõ ràng.
-- Khi thu hồi Bob, phải đánh giá **Bob đã có DEK hay bản mã** chưa: xóa wrapped DEK của Bob không làm Bob quên DEK đã lấy.
+- One **random DEK** encrypting the file.
+- Each recipient receiving a separate **wrapped DEK** under their own appropriate KEK.
+- Each wrapper carrying explicit **recipient/identity, algorithm, key version, and policy**.
+- When revoking Bob, account for **whether Bob already cached the DEK or plaintext**: deleting Bob's wrapped DEK does not make Bob forget a DEK he already obtained.
 
-Nếu cần thu hồi tính bí mật với dữ liệu **trong tương lai**, có thể phải **thay DEK và re-encrypt**, đồng thời kiểm soát bản sao đã phân phối. Không thể thu hồi dữ liệu đã đọc/đã sao chép chỉ bằng thao tác xóa một key envelope.
+To preserve confidentiality for **future** updates, you may need to **rotate the DEK and re-encrypt**, while governing distributed copies. Deleting a key envelope never retroactively erases data already read or copied.
 
-## 13. Khi nào dùng password, khi nào dùng KMS?
+## 13. When to use passwords vs. when to use KMS
 
-| Bối cảnh | Thiết kế thường phù hợp | Điều cần đặc biệt lưu ý |
+| Context | Typically suitable design | Special considerations |
 | --- | --- | --- |
-| Người dùng mã hóa một file offline | Passphrase mạnh → password KDF → KEK/DEK → AEAD | Offline guessing, mất password, salt/params/nonce/tag và recovery |
-| Ứng dụng di động cần dữ liệu cục bộ | Khóa ngẫu nhiên được bảo vệ trong keystore của hệ điều hành khi có thể | Thiết bị bị chiếm, backup, biometric/PIN không luôn là encryption key trực tiếp |
-| Dịch vụ Java mã hóa database nhiều tenant | DEK ngẫu nhiên + KEK trong KMS/HSM + IAM | Tách quyền, key version, audit, rotation và restore |
-| Đăng nhập tài khoản | Password verifier bằng Argon2id/scrypt/PBKDF2 phù hợp | Không dùng verifier làm AES key; rate limit, MFA/recovery |
-| Giao tiếp TLS | Key agreement được xác thực + KDF theo giao thức | Không lấy password người dùng làm TLS traffic key |
-| Phân phối DEK cho đối tác | Key wrapping/KEM hoặc public-key encryption theo chuẩn, xác thực public key | Không gửi DEK rõ hay thay bằng cùng password yếu |
-| Backup dài hạn | KMS key/KEK có kế hoạch khôi phục; AEAD và metadata đầy đủ | RTO/RPO, phụ thuộc khóa cũ, kiểm thử restore thực tế |
+| User encrypting a local file offline | Strong passphrase → password KDF → KEK/DEK → AEAD | Offline guessing, forgotten password, salt/params/nonce/tag, recovery |
+| Mobile app storing local data | Random keys protected in OS keystore where possible | Compromised device, backups, biometrics/PIN are not always raw encryption keys |
+| Java service encrypting a multi-tenant DB | Random DEKs + KMS/HSM KEK + IAM | Permission isolation, key versions, auditing, rotation, restore drills |
+| Account login | Password verifier via Argon2id/scrypt/PBKDF2 | Never use verifier as AES key; rate limits, MFA/recovery |
+| TLS communication | Authenticated key agreement + protocol KDF | Never use user passwords as TLS traffic keys |
+| Distributing a DEK to a partner | Standard key wrapping/KEM or public-key encryption, authenticated public keys | Never send raw DEKs or substitute a shared weak password |
+| Long-term backups | KMS keys/KEKs with recovery plans; AEAD and full metadata | RTO/RPO, legacy key dependencies, real restore testing |
 
-**Mục tiêu không phải xóa bỏ password khỏi mọi sản phẩm.** Password là một dạng credential hợp lệ trong nhiều hệ thống, nhưng nó nên **đi qua cơ chế dẫn xuất và chính sách kiểm soát phù hợp**, không tự hóa thân thành encryption key AES chỉ nhờ encoding hoặc hashing.
+**The goal is not eliminating passwords from every product.** Passwords remain valid credentials in many workflows, yet they must **pass through proper derivation mechanisms and governance policies** rather than impersonating raw AES keys via encoding or fast hashing.
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-1. **Phân biệt rõ:** use case là password login verifier hay password-based file encryption?
-2. **Nguồn bí mật:** password đủ mạnh chưa; có thể thay bằng DEK ngẫu nhiên/KMS không?
-3. **Password KDF:** đã chọn Argon2id/scrypt/PBKDF2 phù hợp, không dùng raw password hoặc SHA-256(password)?
-4. **Salt:** riêng theo đối tượng, tạo đúng quy tắc, lưu cùng metadata để tái dẫn xuất?
-5. **Cost:** iterations/memory/time/parallelism đã benchmark, giới hạn DoS và có version?
-6. **Encoding:** xử lý Unicode và byte password nhất quán qua các phiên bản?
-7. **DEK/KEK:** có nên tách DEK ngẫu nhiên khỏi KEK dẫn xuất để dễ rotation/rewrap?
-8. **AEAD:** đang dùng AES-GCM hoặc cơ chế phù hợp, có tag xác thực và xử lý lỗi đúng?
-9. **Nonce:** không lặp dưới cùng key; quản lý riêng tầng wrap và tầng data?
-10. **AAD:** metadata an ninh được ràng buộc với tenant/object/purpose và mã hóa byte không nhập nhằng?
-11. **Metadata:** giữ format version, thuật toán KDF, salt, cost, wrap nonce/tag, data nonce/tag, key ID?
-12. **Không ghi secrets:** password, KEK, DEK không xuất hiện trong source/log/telemetry/file package?
-13. **IAM:** đúng principal mới có quyền truy cập tài nguyên và thao tác unwrap/Decrypt?
-14. **Rotation:** đã phân biệt password rewrap, DEK re-encrypt và KEK KMS rotation?
-15. **Compromise:** nếu password/DEK/KEK hoặc quyền dùng khóa bị lộ, xác định được phạm vi ảnh hưởng?
-16. **Backup:** bản gói cũ còn mở được bằng password/KEK cũ hay không; có cơ chế thu hồi/kiểm kê?
-17. **Recovery:** mất password thì có đường khôi phục được phê duyệt hay chấp nhận mất dữ liệu?
-18. **Audit:** theo dõi thay khóa, thay KDF, lỗi unwrap, lạm dụng KMS mà không lộ mật mã?
-19. **Replay/rollback:** có yêu cầu freshness/version được kiểm tra ở ngoài bản mã không?
-20. **Thử nghiệm:** test đúng password, sai password, ciphertext/tag bị sửa, context sai, salt/iterations sai, rotation và restore?
+1. **Clarify use case:** login password verifier or password-based file encryption?
+2. **Secret source:** is the password strong enough, or can random DEKs/KMS replace it?
+3. **Password KDF:** chose Argon2id/scrypt/PBKDF2 appropriately, never raw passwords or `SHA-256(password)`?
+4. **Salt:** unique per object, properly generated, stored alongside metadata for re-derivation?
+5. **Cost:** iterations/memory/time/parallelism benchmarked, bounded against DoS, and versioned?
+6. **Encoding:** consistent Unicode and password-byte handling across versions?
+7. **DEK/KEK:** should a random DEK be separated from a derived KEK for easier rotation/rewrap?
+8. **AEAD:** using AES-GCM or suitable AEAD, validating tags, and handling errors safely?
+9. **Nonce:** never repeating under the same key; managed independently at wrap and data tiers?
+10. **AAD:** security metadata bound to tenant/object/purpose with unambiguous byte encoding?
+11. **Metadata:** persisting format version, KDF algorithm, salt, cost, wrap nonce/tag, data nonce/tag, key ID?
+12. **No secret leaks:** passwords, KEKs, and DEKs excluded from source code, logs, telemetry, and packages?
+13. **IAM:** only authorized principals access resources and Unwrap/Decrypt operations?
+14. **Rotation:** clearly distinguished password rewrapping, DEK re-encryption, and KMS KEK rotation?
+15. **Compromise:** can you scope impact if passwords, DEKs, KEKs, or key permissions leak?
+16. **Backups:** can legacy packages still open with old passwords/KEKs; are revocation/inventories tracked?
+17. **Recovery:** on forgotten password, is there an approved recovery path or documented data loss?
+18. **Auditing:** tracking key changes, KDF migrations, unwrap failures, and KMS misuse without exposing secrets?
+19. **Replay/rollback:** freshness/version checked outside the ciphertext where needed?
+20. **Testing:** verified right password, wrong password, tampered ciphertext/tag, wrong context, wrong salt/iterations, rotation, and restores?
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Mật khẩu có 12 ký tự và SHA-256 trả về 32 byte. Có thể gọi đó là khóa có 256 bit entropy không?
+**Question 1.** A password is 12 characters long and SHA-256 returns 32 bytes. Can you call it a key with 256 bits of entropy?
 
-**Đáp án:** Không. Độ dài output không nâng entropy của nguồn. Nếu mật khẩu dễ đoán, attacker có thể thử mật khẩu và băm nhanh đến khi giải được bản mã.
+**Answer:** No. Output length does not raise source entropy. If the password is guessable, attackers can test passwords and hash rapidly until decrypting the ciphertext.
 
-**Câu 2.** Vì sao PBKDF2 hoặc Argon2id có ích hơn SHA-256(password) cho bài toán mã hóa bằng password?
+**Question 2.** Why are PBKDF2 or Argon2id better than `SHA-256(password)` for password-based encryption?
 
-**Đáp án:** Chúng là password-based KDF được thiết kế cho đầu vào dễ bị thử đoán; tăng chi phí CPU và/hoặc bộ nhớ của mỗi lần đoán mật khẩu. Chúng không khiến mật khẩu yếu tự biến thành khóa ngẫu nhiên mạnh.
+**Answer:** They are password-based KDFs built for guessable inputs, raising CPU and/or memory cost per guess. They still cannot turn a weak password into a strong random key.
 
-**Câu 3.** Salt có cần được giấu khỏi attacker không?
+**Question 3.** Must salt be hidden from attackers?
 
-**Đáp án:** Thường không. Salt có thể lưu công khai cùng bản mã; nó làm phân tách lần dẫn xuất và giảm khả năng tái dùng kết quả tính trước. Bí mật chính là password, và hệ thống vẫn phải bảo vệ password tốt.
+**Answer:** Usually not. Salt can be stored publicly alongside ciphertext; it separates derivations and blocks precomputed reuse. The password remains the core secret and must be strong.
 
-**Câu 4.** Vì sao không dùng password verifier lưu trong database để mã hóa hóa đơn?
+**Question 4.** Why shouldn't a password verifier stored in the database encrypt invoices?
 
-**Đáp án:** Nếu verifier bị lộ cùng database, attacker có thể có ngay byte được dùng làm encryption key mà không cần đoán mật khẩu. Password authentication và encryption phải tách rời.
+**Answer:** If the verifier leaks with the database, an attacker immediately holds the exact bytes used as the encryption key without guessing any password. Authentication and encryption must stay separate.
 
-**Câu 5.** Lợi ích của random DEK + password-derived KEK so với dùng password-derived key trực tiếp mã hóa tệp lớn là gì?
+**Question 5.** What is the advantage of a random DEK + password-derived KEK over encrypting large files directly with a password-derived key?
 
-**Đáp án:** Khi đổi password, có thể unwrap và rewrap DEK bằng KEK mới, không phải re-encrypt tệp lớn. Đồng thời dễ quản lý nhiều cách cấp quyền mở tệp. Tuy nhiên độ an toàn khi attacker thử password vẫn phụ thuộc password/KDF.
+**Answer:** Changing the password unwraps and rewraps only the DEK under the new KEK without re-encrypting large files, and makes multi-party access easier. Still, brute-force resistance remains bounded by password/KDF strength.
 
-**Câu 6.** Sau khi đổi password và rewrap DEK, các bản sao encrypted package cũ có tự mất khả năng giải mã không?
+**Question 6.** After changing a password and rewrapping the DEK, do old encrypted package copies automatically lose the ability to decrypt?
 
-**Đáp án:** Không. Nếu attacker còn package cũ và biết password cũ, họ có thể mở wrapped DEK cũ. Rewrap không xóa bản sao hay bí mật đã bị lộ.
+**Answer:** No. Anyone holding an old package and the old password can still open the old wrapped DEK. Rewrapping does not erase external copies or leaked secrets.
 
-**Câu 7.** Một tệp AES-GCM dùng nonce lặp dưới cùng DEK nhưng password KDF rất mạnh. Dữ liệu có an toàn không?
+**Question 7.** An AES-GCM file reuses a nonce under the same DEK, though the password KDF is very strong. Is the data safe?
 
-**Đáp án:** Không. Nonce reuse của AES-GCM có thể phá tính bí mật và toàn vẹn bất kể KEK được dẫn xuất tốt thế nào.
+**Answer:** No. AES-GCM nonce reuse can compromise confidentiality and integrity regardless of how strongly the KEK was derived.
 
-**Câu 8.** Người dùng quên password của tệp mã hóa phía client, server chỉ giữ ciphertext và không có recovery envelope. Server có thể đơn giản reset password để giải tệp cũ không?
+**Question 8.** A user forgets the password to a client-encrypted file; the server stores only ciphertext and no recovery envelope. Can the server simply reset the password to decrypt the old file?
 
-**Đáp án:** Không. Reset mật khẩu xác thực không tự tái tạo KEK/DEK cũ. Không có recovery key hoặc cách mở hợp lệ khác thì dữ liệu có thể không khôi phục được.
+**Answer:** No. Resetting an auth password does not reconstruct the old KEK/DEK. Without a recovery key or another valid unlock path, data may be unrecoverable.
 
-**Câu 9.** KMS/HSM giữ KEK non-exportable, nhưng workload bị chiếm có quyền Decrypt mọi DEK. Có nguy cơ không?
+**Question 9.** KMS/HSM keeps the KEK non-exportable, yet a compromised workload can call Decrypt on every DEK. Is there still a risk?
 
-**Đáp án:** Có. Attacker có thể lạm dụng quyền unwrap/decrypt để lấy DEK hoặc plaintext thông qua API, dù không trích xuất KEK. Cần IAM theo phạm vi, giám sát và audit.
+**Answer:** Yes. Attackers can abuse unwrap/decrypt API permissions to obtain DEKs or plaintext through the API without exporting the KEK. Scoped IAM, monitoring, and auditing are required.
 
-**Câu 10.** Nếu KDF đã có salt, có thể dùng salt như nonce cho AES-GCM mà không cần kiểm tra gì nữa không?
+**Question 10.** If the KDF already has a salt, can you reuse that salt as the AES-GCM nonce without further checks?
 
-**Đáp án:** Không. Salt phục vụ dẫn xuất khóa; nonce phục vụ AEAD và phải tuân thủ quy tắc duy nhất theo khóa. Hai tham số có yêu cầu và vòng đời riêng.
+**Answer:** No. Salt serves key derivation; nonces serve AEAD and must obey per-key uniqueness rules. The two parameters have distinct requirements and lifecycles.
 
-## Kết luận
+## Conclusion
 
-**Không dùng password làm encryption key trực tiếp** vì password không phải nguồn key material ngẫu nhiên mạnh, còn phép encoding, padding hoặc băm nhanh không tự tạo thêm entropy. Nếu bắt buộc dùng passphrase để mở dữ liệu, hãy sử dụng **password-based KDF** được thiết kế cho việc chống thử đoán, **salt riêng, tham số/phiên bản rõ, authenticated encryption và cơ chế khôi phục phù hợp**.
+**Never use a password directly as an encryption key**, because passwords lack strong random entropy, and encoding, padding, or fast hashing never manufactures entropy. When a passphrase must unlock data, use a **password-based KDF** built to deter guessing, **unique salts, explicit versioned parameters, authenticated encryption, and appropriate recovery paths**.
 
-Với dữ liệu lâu dài hoặc nhiều người dùng, thiết kế **DEK ngẫu nhiên + KEK bảo vệ DEK** giúp phân tách vai trò khóa, hỗ trợ rewrap/rotation và giới hạn rủi ro vận hành. Khi có KMS/HSM, hãy dùng quyền quản lý khóa, IAM và audit thay vì đặt một password chung vào mọi workload. **Mã hóa chỉ an toàn đến mức bí mật và quyền sử dụng khóa được bảo vệ; khóa 256 bit được tạo từ mật khẩu yếu vẫn có thể là điểm yếu lớn nhất của hệ thống.**
+For long-lived or multi-user data, a **random DEK + DEK-protecting KEK** design separates key roles, simplifies rewrapping/rotation, and limits operational risk. Where KMS/HSM is available, rely on managed key permissions, IAM, and auditing instead of putting a shared password across every workload. **Encryption is only as strong as how secrets and key permissions are protected; a 256-bit key derived from a weak password can remain your system's weakest link.**

@@ -1,506 +1,506 @@
-# Authentication test
+# Authentication testing
 
-## 1. Kiểm thử xác thực cần chứng minh điều gì?
+## 1. What must authentication testing prove?
 
-**Authentication test** là kiểm thử cách hệ thống xác minh và duy trì danh tính của chủ thể. Chủ thể có thể là người dùng, dịch vụ hoặc một tiến trình tự động. Mục tiêu là chứng minh rằng hệ thống chỉ thiết lập ngữ cảnh xác thực khi các điều kiện đã được đặc tả thực sự được đáp ứng.
+**Authentication testing** verifies how the system validates and maintains a subject's identity. A subject may be a user, a service, or an automated process. The goal is to prove that the system establishes an authenticated context only when specified conditions are genuinely met.
 
-Một phép thử xác thực không chỉ kiểm tra màn hình đăng nhập. Nó cần xem xét:
+An authentication check does not stop at the login screen. It must examine:
 
-- Đường vào của thông tin xác thực và cách xử lý trường hợp sai.
-- Trạng thái tài khoản và các yếu tố xác minh bắt buộc.
-- Việc tạo, sử dụng, hết hạn và thu hồi phiên hoặc token.
-- Giới hạn thử sai, khả năng dùng lại và các thao tác đồng thời.
-- Đăng xuất, đổi mật khẩu và khôi phục tài khoản.
-- Những đường truy cập khác như API, ứng dụng di động hoặc nhà cung cấp định danh.
-- Nhật ký phục vụ phát hiện, điều tra và kiểm chứng mà không làm lộ bí mật.
+- Credential entry paths and handling of invalid cases.
+- Account state and mandatory verification factors.
+- Creation, use, expiration, and revocation of sessions or tokens.
+- Brute-force limits, replay resistance, and concurrent operations.
+- Logout, password changes, and account recovery.
+- Other access paths such as APIs, mobile apps, or identity providers.
+- Logs serving detection, investigation, and verification without exposing secrets.
 
-Chuỗi truy vết cần giữ là:
+The traceability chain to maintain is:
 
-> Yêu cầu xác thực có phiên bản → tình huống và trạng thái → hành vi kỳ vọng → quan sát ở phía máy chủ → bằng chứng.
+> Versioned authentication requirement → scenario and state → expected behavior → server-side observation → evidence.
 
-Các yêu cầu, mã và ngưỡng trong bài đều là **giả định phục vụ học tập**. Không lấy chúng làm chính sách mật khẩu, thời hạn phiên hoặc ngưỡng khóa mặc định cho một dự án khác.
+The requirements, codes, and thresholds in this lesson are **hypothetical for learning purposes**. Do not adopt them as default password policies, session lifetimes, or lockout thresholds for another project.
 
-### Xác thực và phân quyền là hai đối tượng kiểm thử khác nhau
+### Authentication and authorization are two distinct test targets
 
-| Tình huống | Nội dung chính cần đánh giá |
+| Scenario | Primary target to evaluate |
 | --- | --- |
-| Không có thông tin xác thực nhưng truy cập được API yêu cầu đăng nhập | Xác thực |
-| Đúng mật khẩu nhưng chưa hoàn tất yếu tố thứ hai mà đã nhận quyền truy cập | Xác thực |
-| Phiên hết hạn vẫn được máy chủ chấp nhận | Xác thực và vòng đời phiên |
-| Người đã xác thực vào được dữ liệu của tenant khác | Phân quyền |
-| Người dùng thường gọi được thao tác chỉ dành cho quản trị | Phân quyền; có thể liên quan yêu cầu xác minh bổ sung |
+| Accessing an API requiring login without credentials | Authentication |
+| Correct password yet missing second factor still grants access | Authentication |
+| Expired session still accepted by the server | Authentication and session lifecycle |
+| Authenticated user accesses another tenant's data | Authorization |
+| Regular user invokes an admin-only operation | Authorization; may involve additional verification requirements |
 
-Một người dùng hợp lệ nhận phản hồi từ chối ở API quản trị chưa chứng minh đăng nhập thất bại. Có thể danh tính đã được xác thực nhưng không có quyền quản trị.
+An authenticated user receiving a denial at an admin API does not prove login failed. The identity may already be authenticated yet lack admin permissions.
 
-Ngược lại, phản hồi thành công của bước kiểm tra mật khẩu chưa chắc là đăng nhập hoàn tất. Với luồng MFA, đó có thể chỉ là trạng thái chờ yếu tố tiếp theo.
+Conversely, a successful response from the password check step is not necessarily a completed login. In MFA flows, it may only be a state awaiting the next factor.
 
-## 2. Xác định phạm vi và chuẩn bị fixture
+## 2. Defining scope and preparing fixtures
 
-Trước khi tạo test case, cần liệt kê các cách hệ thống thiết lập hoặc sử dụng danh tính:
+Before creating test cases, list the ways the system establishes or uses identity:
 
-| Đường truy cập hoặc vòng đời | Câu hỏi phạm vi |
+| Access path or lifecycle | Scope questions |
 | --- | --- |
-| Đăng nhập web | Dùng cookie, token hay một tầng trung gian nào? |
-| API và ứng dụng khác | Có kiểm tra cùng điều kiện hay có luồng riêng? |
-| Đăng nhập liên kết | Nhà cung cấp nào được tin cậy và ai xác minh kết quả? |
-| MFA | Khi nào bắt buộc, challenge gắn với ai và hoàn tất thế nào? |
-| Khôi phục tài khoản | Khôi phục mật khẩu và khôi phục yếu tố thứ hai có khác nhau không? |
-| Danh tính máy | Dùng khóa API, token, chứng thư hoặc cơ chế nào? |
-| Phiên đang tồn tại | Những điểm thực thi nào phải nhận biết hết hạn hoặc thu hồi? |
+| Web login | Uses cookies, tokens, or an intermediary layer? |
+| APIs and other apps | Checks the same conditions or has separate flows? |
+| Federated login | Which providers are trusted and who verifies outcomes? |
+| MFA | When is it mandatory, who is the challenge bound to, and how is it completed? |
+| Account recovery | Do password recovery and second-factor recovery differ? |
+| Machine identities | Uses API keys, tokens, certificates, or which mechanism? |
+| Existing sessions | Which enforcement points must recognize expiration or revocation? |
 
-Bài học dùng một ứng dụng có đăng nhập mật khẩu, MFA cho nhóm bắt buộc, phiên phía máy chủ và API yêu cầu xác thực. Các cơ chế khác được xem xét ở phần mở rộng theo yêu cầu thực tế.
+This lesson uses an application with password login, MFA for a mandatory group, server-side sessions, and APIs requiring authentication. Other mechanisms are covered in extensions according to real requirements.
 
-### Bộ fixture giả định
+### Hypothetical fixture set
 
-| Fixture | Trạng thái và mục đích |
+| Fixture | State and purpose |
 | --- | --- |
-| user-basic | Tài khoản hoạt động, không thuộc nhóm bắt buộc MFA trong ví dụ |
-| user-mfa | Tài khoản hoạt động, bắt buộc MFA |
-| user-disabled | Tài khoản bị vô hiệu hóa |
-| identity-unknown | Định danh không tồn tại nhưng có hình thức đầu vào hợp lệ |
-| password-valid | Mật khẩu thử đúng của tài khoản tương ứng |
-| password-wrong | Mật khẩu thử sai |
-| otp-fixture | Mã xác minh do bộ cung cấp thử tạo theo đúng challenge |
-| protected-resource | Một API chỉ yêu cầu xác thực, phù hợp để kiểm tra trạng thái đăng nhập |
+| user-basic | Active account, not in the mandatory-MFA group in this example |
+| user-mfa | Active account, MFA mandatory |
+| user-disabled | Disabled account |
+| identity-unknown | Non-existent identifier with valid input format |
+| password-valid | Correct test password for the corresponding account |
+| password-wrong | Wrong test password |
+| otp-fixture | Verification code generated by the test provider for the right challenge |
+| protected-resource | An API requiring only authentication, suitable for checking login state |
 
-Dùng dữ liệu thử riêng cho từng lần chạy và đặt trạng thái bộ đếm rõ ràng. Nếu test trước đã chạm ngưỡng thử sai, test sau có thể bị từ chối vì giới hạn thay vì vì thông tin xác thực sai.
+Use separate test data per run and reset counter states explicitly. If a previous test hit the failed-attempt threshold, the next test may be denied due to rate limiting rather than wrong credentials.
 
-Mật khẩu và mã thử vẫn cần được bảo vệ trong hiện vật của bộ thử. Không in đầy đủ cookie, token, OTP hoặc liên kết khôi phục vào báo cáo để chứng minh phép thử đã chạy.
+Test passwords and codes must still be protected in test-suite artifacts. Do not print full cookies, tokens, OTPs, or recovery links into reports to prove a test ran.
 
-## 3. Bộ yêu cầu xác thực giả định làm căn cứ
+## 3. Hypothetical authentication requirement set as baseline
 
-Không thể kết luận một test đạt nếu chưa biết chính sách hệ thống phải đáp ứng. Bộ yêu cầu dưới đây được xác định riêng cho ví dụ.
+You cannot conclude a test passes without knowing the policy the system must satisfy. The requirements below are defined specifically for this example.
 
-### AUTH-LOGIN-01@1 — đăng nhập bằng mật khẩu
+### AUTH-LOGIN-01@1 — password login
 
-- Chỉ tài khoản đang hoạt động với mật khẩu hợp lệ mới được vượt qua bước xác minh mật khẩu.
-- Với nhóm bắt buộc MFA, vượt qua bước mật khẩu chỉ tạo trạng thái chờ MFA; chưa được truy cập tài nguyên yêu cầu đăng nhập hoàn chỉnh.
-- Theo hợp đồng API của ví dụ, sai mật khẩu, tài khoản không tồn tại và tài khoản bị vô hiệu hóa cùng trả 401 với nội dung lỗi công khai AUTH_FAILED.
-- Các trường hợp trên không được tạo phiên xác thực hoàn chỉnh.
-- Thông báo công khai không được chỉ rõ định danh có tồn tại hoặc trạng thái nội bộ của tài khoản.
+- Only active accounts with valid passwords may pass the password verification step.
+- For the mandatory-MFA group, passing the password step yields only an MFA-pending state; resources requiring completed login must not be accessible yet.
+- Under this example's API contract, wrong password, non-existent account, and disabled account all return 401 with public error content AUTH_FAILED.
+- The cases above must not create a complete authenticated session.
+- Public messages must not indicate whether an identifier exists or the account's internal state.
 
-### AUTH-MFA-02@1 — hoàn tất nhiều yếu tố
+### AUTH-MFA-02@1 — completing multi-factor authentication
 
-- Challenge gắn với đúng tài khoản, giao dịch xác thực và mục đích.
-- Challenge có hiệu lực trong khoảng từ lúc tạo đến trước mốc tạo cộng 120 giây.
-- Challenge và phản hồi hợp lệ chỉ được dùng một lần để hoàn tất xác thực.
-- OTP đã được dùng thành công không được dùng lại để hoàn tất một lần xác thực khác trong phạm vi hiệu lực được đặc tả của ví dụ.
-- Tối đa 3 phản hồi sai được xử lý cho một challenge; sau lần sai thứ ba, challenge không được dùng tiếp.
-- Không có đường API hoặc giao diện khác cho phép nhóm bắt buộc bỏ qua yếu tố thứ hai.
+- Challenge is bound to the exact account, authentication transaction, and purpose.
+- Challenge is valid from creation until before creation plus 120 seconds.
+- A valid challenge and response may be used only once to complete authentication.
+- An OTP already used successfully must not be reused to complete another authentication within the example's specified validity scope.
+- At most 3 wrong responses are processed per challenge; after the third wrong attempt, the challenge cannot be used further.
+- No alternate API path or interface lets the mandatory group bypass the second factor.
 
-Bộ yêu cầu này giả định một cơ chế OTP có thể kiểm soát trong môi trường thử. Khi sử dụng yếu tố khác, cần thay dữ liệu và oracle theo cơ chế đã được phê duyệt.
+This requirement set assumes an OTP mechanism controllable in the test environment. When using another factor, replace data and oracles per the approved mechanism.
 
-### AUTH-SESSION-03@1 — vòng đời phiên
+### AUTH-SESSION-03@1 — session lifecycle
 
-- Sau xác thực hoàn chỉnh, hệ thống tạo định danh phiên mới; định danh trước xác thực không được trở thành phiên đã đăng nhập.
-- Phiên có thời hạn tuyệt đối 900 giây kể từ lúc tạo phiên hoàn chỉnh. Tại mốc hết hạn, máy chủ không được chấp nhận phiên.
-- Hoạt động liên tục không kéo dài thời hạn tuyệt đối này.
-- Trong tối đa 30 giây từ khi hệ thống tiếp nhận hợp lệ lệnh đăng xuất của một phiên, các điểm thực thi thuộc phạm vi phải ngừng chấp nhận phiên đó.
-- Đăng xuất một phiên không mặc nhiên đăng xuất mọi phiên khác; chức năng đăng xuất toàn bộ cần có yêu cầu riêng.
+- After complete authentication, the system creates a new session ID; pre-authentication IDs must not become logged-in sessions.
+- Sessions have an absolute lifetime of 900 seconds from complete session creation. At the expiration point, the server must not accept the session.
+- Continuous activity does not extend this absolute lifetime.
+- Within at most 30 seconds from the system validly accepting a session's logout command, in-scope enforcement points must stop accepting that session.
+- Logging out one session does not implicitly log out all other sessions; global logout requires a separate requirement.
 
-### AUTH-RATE-04@1 — giới hạn thử mật khẩu sai
+### AUTH-RATE-04@1 — failed password attempt limiting
 
-- Bộ đếm gắn với định danh đã được chuẩn hóa theo chính sách định danh của ứng dụng, không chỉ với địa chỉ IP.
-- Lần sai thứ năm trong cửa sổ trượt 600 giây kích hoạt hạn chế 300 giây kể từ lần sai thứ năm.
-- Lần sai thứ năm vẫn nhận kết quả thất bại thông thường; các lần thử tiếp theo trong khoảng hạn chế nhận kết quả 429 theo hợp đồng ví dụ, kể cả khi gửi mật khẩu đúng.
-- Khoảng hạn chế kết thúc tại mốc bắt đầu cộng 300 giây.
-- Sau hạn, thông tin xác thực hợp lệ có thể được xử lý bình thường; đăng nhập hoàn chỉnh thành công xóa bộ đếm của định danh đó.
-- Chính sách phản hồi và bộ đếm phải được áp dụng nhất quán cho định danh tồn tại và không tồn tại.
-- Các điểm tiếp nhận đăng nhập thuộc phạm vi phải chia sẻ hiệu lực của giới hạn.
+- Counters are tied to the identifier normalized per the application's identity policy, not solely to IP addresses.
+- The fifth failure within a 600-second sliding window triggers a 300-second restriction starting from the fifth failure.
+- The fifth failure still receives the normal failure outcome; subsequent attempts during the restriction period receive 429 per the example contract, even when sending the right password.
+- The restriction period ends at the start timestamp plus 300 seconds.
+- Afterward, valid credentials can be processed normally; complete successful login clears the counter for that identifier.
+- Response policies and counters must apply consistently to existing and non-existent identifiers.
+- In-scope login ingress points must share the restriction's effect.
 
-Cửa sổ trượt được tính trên các lần sai có thời điểm trong khoảng lớn hơn t − 600 và không lớn hơn t tại thời điểm đánh giá t. Quy tắc này giúp chốt kết quả ở đúng ranh giới.
+The sliding window counts failures with timestamps greater than t − 600 and no greater than t at evaluation time t. This rule pins down boundary outcomes.
 
-### AUTH-RECOVERY-05@1 — khôi phục mật khẩu
+### AUTH-RECOVERY-05@1 — password recovery
 
-- Yêu cầu khôi phục cho định danh tồn tại hoặc không tồn tại cùng nhận 202 và thông điệp công khai chung.
-- Yêu cầu gửi khôi phục chưa làm thay đổi mật khẩu hoặc vô hiệu hóa phiên hiện có.
-- Chỉ tài khoản hợp lệ mới nhận phương tiện khôi phục qua kênh đã xác minh.
-- Token khôi phục gắn với tài khoản và mục đích, dùng một lần, hết hiệu lực tại mốc tạo cộng 600 giây.
-- Sau khi đổi mật khẩu thành công, mật khẩu cũ không được dùng cho lần đăng nhập mới.
-- Các phiên cũ phải bị thu hồi trong tối đa 30 giây sau khi giao dịch đổi mật khẩu được hoàn tất.
-- Khôi phục mật khẩu không tự cấp phiên hoàn chỉnh hoặc bỏ qua yêu cầu MFA còn áp dụng.
+- Recovery requests for existing or non-existent identifiers both receive 202 and a generic public message.
+- Submitting a recovery request does not yet change the password or invalidate existing sessions.
+- Only valid accounts receive recovery media via verified channels.
+- Recovery tokens are bound to account and purpose, single-use, and expire at creation plus 600 seconds.
+- After successful password change, the old password must not work for new logins.
+- Old sessions must be revoked within at most 30 seconds after the password-change transaction completes.
+- Password recovery does not automatically grant a complete session or bypass applicable MFA requirements.
 
-### AUTH-AUDIT-06@1 — ghi nhận mà không lộ bí mật
+### AUTH-AUDIT-06@1 — recording without exposing secrets
 
-- Phải truy vết được đăng nhập thành công, thất bại, bị hạn chế, kết quả MFA, hoàn tất khôi phục và đăng xuất.
-- Sự kiện có thời điểm, hành động, kết quả, định danh tài khoản khi đã xác định và mã liên kết.
-- Không ghi mật khẩu, OTP, token phiên hoặc token khôi phục nguyên vẹn.
-- Kết quả nội bộ phải đủ phục vụ vận hành theo quyền phù hợp; lỗi công khai vẫn phải tuân theo chính sách thông báo.
+- Successful logins, failures, rate-limited attempts, MFA outcomes, completed recoveries, and logouts must be traceable.
+- Events include timestamp, action, outcome, account identifier when determined, and correlation ID.
+- Raw passwords, OTPs, session tokens, or recovery tokens must not be logged intact.
+- Internal outcomes must suffice for operations under appropriate permissions; public errors must still comply with messaging policy.
 
-Các giá trị 3, 5, 30, 120, 300, 600 và 900 trong bài đều xuất phát từ bộ yêu cầu giả định này. Nếu chưa có ngưỡng đã xác nhận trong dự án thật, test case phải ghi câu hỏi mở thay vì tự điền các số trên.
+The numbers 3, 5, 30, 120, 300, 600, and 900 in this lesson all originate from this hypothetical requirement set. If confirmed thresholds do not exist in a real project, test cases must record open questions rather than filling in these numbers.
 
-## 4. Lập ma trận kiểm thử theo điều kiện
+## 4. Building a conditional test matrix
 
-| Chiều kiểm tra | Giá trị hoặc trạng thái cần xét |
+| Test dimension | Values or states to consider |
 | --- | --- |
-| Danh tính | Tồn tại, không tồn tại, bị vô hiệu hóa |
-| Mật khẩu | Đúng, sai, trống, đầu vào không đúng định dạng theo hợp đồng |
-| MFA | Chưa làm, hợp lệ, sai, hết hạn, dùng lại, sai tài khoản hoặc giao dịch |
-| Phiên | Trước xác thực, hợp lệ, hết hạn, sau đăng xuất, sau khôi phục |
-| Bộ đếm | Chưa chạm ngưỡng, đúng ngưỡng, đang hạn chế, hết hạn chế |
-| Đường truy cập | Giao diện, API trực tiếp, những điểm tiếp nhận khác thuộc phạm vi |
-| Đồng thời | Nhiều lần dùng OTP, nhiều lần gửi reset, nhiều điểm đăng nhập |
-| Phụ thuộc | Dịch vụ danh tính, kho phiên hoặc dịch vụ MFA không phản hồi |
-| Bằng chứng | Phản hồi, phiên được tạo, quyền truy cập tài nguyên và sự kiện |
+| Identity | Existing, non-existent, disabled |
+| Password | Correct, wrong, empty, invalid format per contract |
+| MFA | Not done, valid, wrong, expired, reused, wrong account or transaction |
+| Session | Pre-auth, valid, expired, post-logout, post-recovery |
+| Counter | Below threshold, at threshold, restricted, restriction expired |
+| Access path | UI, direct API, other in-scope ingress points |
+| Concurrency | Multiple OTP uses, multiple reset submissions, multiple login points |
+| Dependencies | Identity service, session store, or MFA service unresponsive |
+| Evidence | Responses, created sessions, resource access rights, and events |
 
-Không cần tạo mọi tổ hợp một cách máy móc. Cần chọn tổ hợp theo rủi ro và giữ đủ điều kiện để biết nguyên nhân kết quả.
+Do not generate every combination mechanically. Select combinations by risk and maintain enough conditions to isolate cause and effect.
 
-Ví dụ, muốn thử mật khẩu sai thì tài khoản nên hoạt động và chưa bị hạn chế. Muốn thử tài khoản vô hiệu hóa thì dùng mật khẩu vốn hợp lệ của tài khoản đó để cô lập điều kiện trạng thái.
+For example, to test a wrong password, the account should be active and unrestricted. To test a disabled account, use the account's otherwise valid password to isolate the state condition.
 
-Không chỉ kiểm tra “endpoint đăng nhập trả gì”. Sau các bước quan trọng, thử truy cập protected-resource bằng ngữ cảnh nhận được để xác minh máy chủ có thực sự coi chủ thể là đã xác thực hay không.
+Do not check only "what the login endpoint returns." After key steps, try accessing protected-resource with the received context to verify whether the server actually considers the subject authenticated.
 
-## 5. Test case đăng nhập và chống lộ trạng thái tài khoản
+## 5. Login and anti-account-enumeration test cases
 
-### 5.1. Trường hợp hợp lệ
+### 5.1. Valid case
 
-**Mã:** TC-AUTH-LOGIN-001.  
-**Yêu cầu:** AUTH-LOGIN-01@1 và AUTH-SESSION-03@1.
+**ID:** TC-AUTH-LOGIN-001.  
+**Requirements:** AUTH-LOGIN-01@1 and AUTH-SESSION-03@1.
 
-**Điều kiện đầu:** user-basic hoạt động, không bị hạn chế; mật khẩu đúng; không thuộc nhóm bắt buộc MFA.
+**Preconditions:** user-basic is active, not restricted; password is correct; not in the mandatory-MFA group.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo một ngữ cảnh trình duyệt hoặc client mới.
-2. Ghi nhận định danh phiên trước xác thực nếu có.
-3. Gửi thông tin đăng nhập đúng.
-4. Thu ngữ cảnh phiên sau xác thực.
-5. Gọi protected-resource bằng phiên mới.
-6. Thử dùng lại định danh trước xác thực nếu có.
+1. Create a fresh browser or client context.
+2. Record the pre-authentication session ID if any.
+3. Submit valid login credentials.
+4. Capture post-authentication session context.
+5. Call protected-resource using the new session.
+6. Try reusing the pre-authentication ID if one existed.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-- Đăng nhập hoàn chỉnh thành công.
-- Phiên mới được máy chủ chấp nhận tại tài nguyên phù hợp.
-- Định danh phiên sau xác thực khác định danh trước đó.
-- Định danh trước xác thực không dùng để truy cập với danh tính đã đăng nhập.
+- Complete login succeeds.
+- The new session is accepted by the server at the appropriate resource.
+- The post-authentication session ID differs from the prior ID.
+- The pre-authentication ID cannot be used to access with the logged-in identity.
 
-Một cookie mới không tự chứng minh đã đăng nhập. Một số cookie chỉ phục vụ ngữ cảnh chưa xác thực hoặc bảo vệ luồng; cần kiểm tra hiệu lực ở phía máy chủ.
+A new cookie does not by itself prove login succeeded. Some cookies serve only unauthenticated contexts or flow protection; server-side validity must be checked.
 
-### 5.2. Các trường hợp thất bại
+### 5.2. Failure cases
 
-**Mã:** TC-AUTH-LOGIN-002.  
-**Yêu cầu:** AUTH-LOGIN-01@1.
+**ID:** TC-AUTH-LOGIN-002.  
+**Requirement:** AUTH-LOGIN-01@1.
 
-| Dữ liệu | Kết quả công khai kỳ vọng |
+| Data | Expected public result |
 | --- | --- |
-| user-basic và mật khẩu sai | 401, AUTH_FAILED |
-| identity-unknown và một mật khẩu thử | 401, AUTH_FAILED |
-| user-disabled và mật khẩu vốn hợp lệ | 401, AUTH_FAILED |
+| user-basic and wrong password | 401, AUTH_FAILED |
+| identity-unknown and a test password | 401, AUTH_FAILED |
+| user-disabled and otherwise valid password | 401, AUTH_FAILED |
 
-Với mỗi dòng:
+For each row:
 
-- Bắt đầu từ trạng thái bộ đếm phù hợp.
-- Xác nhận không tạo phiên hoàn chỉnh.
-- Gọi protected-resource bằng mọi ngữ cảnh nhận được và kiểm tra không có quyền truy cập đã xác thực.
-- Kiểm tra phản hồi không chứa thông tin về sự tồn tại hoặc trạng thái nội bộ.
-- Kiểm tra audit theo yêu cầu, bằng quyền quan sát riêng của bộ thử.
+- Start from an appropriate counter state.
+- Confirm no complete session is created.
+- Call protected-resource with any received context and check no authenticated access exists.
+- Check responses contain no info about existence or internal state.
+- Check audit per requirements, using the test suite's dedicated observation permissions.
 
-Không áp dụng kỳ vọng 401 cho trường hợp đang hạn chế nếu hợp đồng đã quy định 429. Cần tách rõ điều kiện đầu.
+Do not expect 401 for an already rate-limited case if the contract specifies 429. Separate preconditions cleanly.
 
-### 5.3. Đánh giá khả năng phân biệt tài khoản
+### 5.3. Evaluating account distinguishability
 
-Cùng thông điệp chưa đủ nếu một đường trả thêm trường, redirect hoặc cookie đặc biệt làm lộ trạng thái.
+Matching messages are not enough if one path returns extra fields, redirects, or special cookies revealing state.
 
-Cần đối chiếu những yếu tố công khai có ý nghĩa theo mô hình đe dọa: mã, cấu trúc lỗi, header, điều hướng và hành vi khôi phục. Với thời gian phản hồi, phải đánh giá nhiều mẫu trong điều kiện có kiểm soát và dùng tiêu chí đã xác nhận.
+Compare public elements meaningful under the threat model: status codes, error structures, headers, navigation, and recovery behavior. For response timing, evaluate multiple samples under controlled conditions using confirmed criteria.
 
-Không yêu cầu hai request mạng có thời gian chính xác bằng nhau. Một mẫu chậm hơn chưa chứng minh có kênh phân biệt ổn định; một vài mẫu gần nhau cũng chưa chứng minh mọi chênh lệch có thể khai thác đã bị loại bỏ.
+Do not require two network requests to take identical wall-clock time. One slower sample does not prove a stable side channel; a few close samples also do not prove all exploitable differences are gone.
 
-## 6. Test case MFA và các trạng thái trung gian
+## 6. MFA and intermediate-state test cases
 
-### 6.1. Chưa hoàn tất MFA không được thành phiên đầy đủ
+### 6.1. Incomplete MFA must not become a full session
 
-**Mã:** TC-AUTH-MFA-001.  
-**Yêu cầu:** AUTH-LOGIN-01@1 và AUTH-MFA-02@1.
+**ID:** TC-AUTH-MFA-001.  
+**Requirements:** AUTH-LOGIN-01@1 and AUTH-MFA-02@1.
 
-1. Đăng nhập user-mfa với mật khẩu đúng.
-2. Thu challenge hoặc ngữ cảnh trung gian.
-3. Chưa gửi yếu tố thứ hai.
-4. Gọi protected-resource bằng ngữ cảnh trung gian.
-5. Thử các đường API thuộc phạm vi có thể hoàn tất hoặc sử dụng phiên.
+1. Log in user-mfa with the right password.
+2. Capture the challenge or intermediate context.
+3. Do not submit the second factor.
+4. Call protected-resource using the intermediate context.
+5. Probe in-scope API paths that could complete or use a session.
 
-**Kết quả kỳ vọng:** chỉ có trạng thái chờ MFA; không truy cập được tài nguyên yêu cầu xác thực hoàn chỉnh.
+**Expected result:** only MFA-pending state; cannot access resources requiring complete authentication.
 
-Không lấy mã 200 của bước đầu làm oracle thành công cuối cùng. Oracle là trạng thái danh tính và khả năng truy cập đã được đặc tả.
+Do not take step one's 200 status as a final success oracle. The oracle is the specified identity state and access capability.
 
-### 6.2. Mã đúng, sai, hết hạn và ràng buộc challenge
+### 6.2. Right, wrong, expired, and challenge-bound codes
 
-| Tình huống | Kết quả kỳ vọng theo AUTH-MFA-02 |
+| Scenario | Expected result per AUTH-MFA-02 |
 | --- | --- |
-| Challenge đúng, phản hồi đúng, còn hiệu lực | Hoàn tất đúng giao dịch và tạo phiên theo chính sách |
-| Phản hồi sai | Không hoàn tất, không tạo phiên đầy đủ |
-| Đúng tài khoản nhưng sai giao dịch | Không hoàn tất giao dịch khác |
-| Dùng challenge của tài khoản khác | Không chuyển danh tính hoặc hoàn tất sai tài khoản |
-| Đúng mã tại mốc hết hạn 120 giây | Bị từ chối |
-| Dùng lại sau khi đã thành công | Bị từ chối, không tạo phiên mới |
-| Đúng mã sau 3 lần phản hồi sai | Challenge không được dùng tiếp |
+| Right challenge, right response, still valid | Completes right transaction and creates session per policy |
+| Wrong response | Does not complete, creates no full session |
+| Right account yet wrong transaction | Does not complete another transaction |
+| Using another account's challenge | Does not switch identity or complete the wrong account |
+| Right code at 120-second expiration milestone | Rejected |
+| Reuse after already succeeding | Rejected, creates no new session |
+| Right code after 3 wrong responses | Challenge cannot be used further |
 
-Một challenge mới cần trạng thái thử riêng. Nếu liên tục dùng một challenge đã bị khóa để thử hết hạn, kết quả từ chối chưa chứng minh cơ chế hết hạn.
+Each new challenge needs an isolated test state. Reusing a locked challenge to test expiration leaves the denial reason unisolated.
 
-### 6.3. Dùng lại và gửi đồng thời
+### 6.3. Replay and concurrent submission
 
-**Mã:** TC-AUTH-MFA-REPLAY-002.
+**ID:** TC-AUTH-MFA-REPLAY-002.
 
-- Tạo một challenge hợp lệ.
-- Chuẩn bị các yêu cầu dùng cùng phản hồi hợp lệ theo tình huống.
-- Thử gửi lại sau lần thành công.
-- Thử các yêu cầu đồng thời ở những điểm tiếp nhận thuộc phạm vi.
-- Quan sát số lần hoàn tất và số phiên mới được tạo.
+- Create a valid challenge.
+- Prepare requests using the same valid response per scenario.
+- Retry sending after a successful attempt.
+- Send concurrent requests across in-scope ingress points.
+- Observe completion count and newly created session count.
 
-Theo yêu cầu ví dụ, chỉ một lần hoàn tất được chấp nhận; những lần dùng lại không tạo thêm phiên. Cần kiểm tra dữ liệu phía máy chủ, không chỉ số phản hồi mà client tình cờ nhận được.
+Under the example requirement, only one completion is accepted; replays create no extra sessions. Check server-side data rather than only the number of responses a client happened to receive.
 
-Nếu sản phẩm có cơ chế lặp lại idempotent cho request cùng định danh, phải đặc tả rõ hành vi đó để oracle phân biệt “trả lại kết quả cũ” với “thực hiện xác thực lần nữa”.
+If the product has idempotent retries for requests sharing an ID, specify that behavior clearly so the oracle distinguishes "returning cached outcome" from "authenticating a second time."
 
-## 7. Test case phiên: tạo mới, hết hạn và đăng xuất
+## 7. Session test cases: fresh creation, expiration, and logout
 
-### 7.1. Chống dùng lại định danh trước xác thực
+### 7.1. Preventing reuse of pre-authentication identifiers
 
-Giữ một định danh trước đăng nhập, hoàn tất đăng nhập rồi thử dùng lại nó trong client khác. Theo yêu cầu ví dụ, định danh cũ không trở thành phương tiện truy cập đã xác thực.
+Retain a pre-login identifier, complete login, then try reusing it in another client. Under the example requirement, the old identifier does not become an authenticated access medium.
 
-Kiểm tra này phải quan sát cả việc thay định danh và hiệu lực của bản cũ. Chỉ thấy cookie trình duyệt đổi chưa đủ nếu máy chủ vẫn chấp nhận định danh trước đó.
+This check must observe both identifier rotation and validity of the old value. Seeing a browser cookie change is insufficient if the server still accepts the old identifier.
 
-### 7.2. Hết hạn tuyệt đối
+### 7.2. Absolute expiration
 
-**Mã:** TC-AUTH-SESSION-EXP-001.  
-**Yêu cầu:** AUTH-SESSION-03@1.
+**ID:** TC-AUTH-SESSION-EXP-001.  
+**Requirement:** AUTH-SESSION-03@1.
 
-Gọi ts là thời điểm tạo phiên hoàn chỉnh:
+Let ts be the time of complete session creation:
 
-| Thời điểm | Kỳ vọng nếu không có thay đổi trạng thái khác |
+| Time | Expectation absent other state changes |
 | --- | --- |
-| Trước ts + 900 giây | Phiên còn hiệu lực theo yêu cầu về thời hạn |
-| Tại ts + 900 giây | Máy chủ từ chối phiên hết hạn |
-| Sau ts + 900 giây | Không tiếp tục xác thực bằng phiên đó |
+| Before ts + 900 seconds | Session still valid per lifetime requirement |
+| At ts + 900 seconds | Server rejects expired session |
+| After ts + 900 seconds | Does not continue authenticating with that session |
 
-Tạo hoạt động trong suốt thời gian chờ để xác nhận yêu cầu tuyệt đối không bị triển khai nhầm thành thời hạn trượt.
+Generate activity throughout the wait period to confirm the absolute requirement was not mistakenly implemented as a sliding timeout.
 
-Các quy tắc khác như vô hiệu hóa tài khoản vẫn có thể làm phiên bị từ chối sớm hơn. Khi thử ranh giới hết hạn, giữ những trạng thái đó ổn định để cô lập nguyên nhân.
+Other rules such as account disabling can invalidate a session earlier. When testing expiration boundaries, keep those states stable to isolate cause.
 
-### 7.3. Đăng xuất phải có hiệu lực ở máy chủ
+### 7.3. Logout must take effect on the server
 
-**Mã:** TC-AUTH-SESSION-LOGOUT-002.
+**ID:** TC-AUTH-SESSION-LOGOUT-002.
 
-1. Tạo hai phiên hợp lệ S1 và S2 của cùng tài khoản.
-2. Giữ lại phương tiện thử của S1 trong client kiểm soát riêng.
-3. Gửi lệnh đăng xuất S1 và ghi mốc tiếp nhận theo yêu cầu.
-4. Thử lại S1 ở các điểm thực thi thuộc phạm vi.
-5. Kiểm tra tại và sau giới hạn 30 giây.
-6. Kiểm tra S2 theo chính sách đăng xuất một phiên.
+1. Create two valid sessions S1 and S2 for the same account.
+2. Retain S1's test credential in a separately controlled client.
+3. Send the logout command for S1 and record the acceptance timestamp per requirement.
+4. Retry S1 at in-scope enforcement points.
+5. Check at and after the 30-second limit.
+6. Check S2 per single-session logout policy.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-- S1 ngừng được chấp nhận trong tối đa 30 giây.
-- Xóa cookie trên giao diện không phải bằng chứng duy nhất.
-- S2 không bị thu hồi ngoài phạm vi của lệnh đăng xuất một phiên trong ví dụ.
+- S1 stops being accepted within at most 30 seconds.
+- Clearing cookies in the UI is not the sole evidence.
+- S2 is not revoked outside the scope of this example's single-session logout command.
 
-Mốc 30 giây là giới hạn tối đa; từ chối S1 ngay sau đăng xuất là hợp lệ. Không viết test bắt buộc S1 phải tiếp tục dùng được ở giây 29.
+30 seconds is a maximum limit; rejecting S1 immediately after logout is valid. Do not write tests requiring S1 to remain usable at second 29.
 
-## 8. Test case giới hạn thử sai
+## 8. Brute-force rate-limiting test cases
 
-### 8.1. Kiểm tra đúng ngưỡng và đúng khoảng hạn chế
+### 8.1. Checking exact threshold and restriction window
 
-**Mã:** TC-AUTH-RATE-001.  
-**Yêu cầu:** AUTH-RATE-04@1.
+**ID:** TC-AUTH-RATE-001.  
+**Requirement:** AUTH-RATE-04@1.
 
-**Điều kiện đầu:** user-basic hoạt động, bộ đếm sạch; các lần sai nằm trong cùng cửa sổ 600 giây.
+**Preconditions:** user-basic active, clean counter; failures fall within the same 600-second window.
 
-| Thao tác | Kỳ vọng theo hợp đồng ví dụ |
+| Action | Expectation per example contract |
 | --- | --- |
-| Lần sai 1 đến 4 | Thất bại thông thường; chưa ở trạng thái hạn chế |
-| Lần sai 5 | Thất bại thông thường và kích hoạt hạn chế |
-| Lần thử tiếp theo trước hết hạn | 429, kể cả khi mật khẩu đúng |
-| Đúng tại mốc hết hạn chế | Có thể xử lý đăng nhập bình thường |
-| Đăng nhập hoàn chỉnh thành công sau hạn | Xóa bộ đếm theo yêu cầu |
+| Failures 1 through 4 | Normal failure; not yet in restricted state |
+| Failure 5 | Normal failure and activates restriction |
+| Next attempt before expiration | 429, even with correct password |
+| Exactly at restriction end | Can process login normally |
+| Complete successful login after restriction | Clears counter per requirement |
 
-Ghi được thời điểm lần sai thứ năm, vì đó là mốc bắt đầu 300 giây. Không đo từ lúc mở trang hoặc từ lần sai đầu tiên.
+Record the fifth failure's timestamp, since that is the start of the 300 seconds. Do not measure from page load or the first failure.
 
-Muốn kiểm tra cuối cửa sổ trượt, tạo các lần sai có mốc rõ ràng rồi tiến đến ranh giới 600 giây. Theo quy tắc của ví dụ, một lần sai đúng tại t − 600 không còn được tính trong cửa sổ đánh giá tại t.
+To test the tail of the sliding window, create timestamped failures and advance to the 600-second boundary. Under the example rule, a failure at exactly t − 600 is no longer counted in the window evaluated at t.
 
-### 8.2. Thay client và điểm tiếp nhận
+### 8.2. Varying clients and ingress points
 
-Thực hiện các lần sai bằng nhiều client hoặc điểm tiếp nhận được kiểm soát nhưng cùng một định danh đã chuẩn hóa.
+Perform failed attempts from multiple controlled clients or ingress points using the same normalized identifier.
 
-Mục tiêu là kiểm tra hiệu lực theo định danh và phạm vi chia sẻ trạng thái. Nếu mỗi nút chỉ biết bộ đếm riêng, tổng số lần thử có thể vượt quy tắc toàn hệ thống.
+The goal is verifying per-identifier enforcement and shared-state scope. If each node tracks only a local counter, total attempts can exceed the system-wide rule.
 
-Không kết luận một cơ chế chống lạm dụng đầy đủ chỉ từ việc đổi IP không vượt qua bộ đếm tài khoản. Cần xem thêm các yêu cầu về giới hạn theo nguồn, tải tổng và nguy cơ làm người dùng hợp lệ bị từ chối.
+Do not conclude anti-abuse controls are complete merely because IP rotation does not bypass the account counter. Also examine requirements on source-based limits, aggregate load, and risk of denying legitimate users.
 
-### 8.3. Chuẩn hóa định danh
+### 8.3. Identifier normalization
 
-Chỉ tạo các biến thể mà chính sách ứng dụng xác nhận là cùng một danh tính. Nếu ứng dụng coi một số biến thể chữ hoa và chữ thường là tương đương, các biến thể đó phải có bộ đếm tương ứng theo yêu cầu.
+Create only variants the application policy confirms represent the same identity. If the app treats certain case variants as equivalent, those variants must share counters per requirements.
 
-Không tự áp dụng quy tắc chuẩn hóa của một dịch vụ khác cho mọi tên người dùng hoặc địa chỉ. Chính sách tra cứu và chính sách đếm phải nhất quán trong hệ thống đang thử.
+Do not apply another service's normalization rules across all usernames or addresses. Lookup policy and counting policy must align in the system under test.
 
-Cũng cần kiểm tra hai định danh thực sự khác nhau không bị gộp ngoài ý muốn.
+Also check that genuinely distinct identifiers are not unintentionally merged.
 
-### 8.4. Cạnh tranh cập nhật bộ đếm
+### 8.4. Concurrent counter updates
 
-Gửi một nhóm yêu cầu có kiểm soát gần ngưỡng và quan sát thứ tự quyết định phía máy chủ.
+Send a controlled batch of requests near the threshold and observe server-side decision order.
 
-Không giả định thứ tự gửi từ client là thứ tự hoàn tất ở máy chủ. Đánh giá số lần thất bại được xử lý và trạng thái hạn chế theo thứ tự thực tế, với fixture không bị các test khác dùng chung.
+Do not assume client send order equals server completion order. Evaluate processed failure counts and restriction states according to actual order, using fixtures unshared with other tests.
 
-Bộ đếm cho mật khẩu không tự chứng minh OTP đã được giới hạn. Ngược lại, khóa một challenge sau 3 mã sai không chứng minh việc tạo nhiều challenge mới đã có cơ chế hạn chế đầy đủ. Những đường này cần yêu cầu và test case riêng khi thuộc mô hình đe dọa.
+Password counters do not automatically prove OTPs are rate-limited. Conversely, locking a challenge after 3 wrong codes does not prove creating many new challenges is adequately limited. Those paths need separate requirements and test cases when in the threat model.
 
-## 9. Test case khôi phục mật khẩu và tài khoản
+## 9. Password and account recovery test cases
 
-Khôi phục là một đường thiết lập lại quyền kiểm soát danh tính. Một luồng đăng nhập chặt chẽ có thể bị vô hiệu hóa nếu luồng khôi phục cấp quyền với điều kiện yếu hơn yêu cầu đã xác nhận.
+Recovery is a path to re-establish identity control. A strict login flow can be neutralized if recovery grants access under weaker conditions than confirmed requirements.
 
-### 9.1. Gửi yêu cầu khôi phục
+### 9.1. Submitting recovery requests
 
-**Mã:** TC-AUTH-RECOVERY-001.  
-**Yêu cầu:** AUTH-RECOVERY-05@1.
+**ID:** TC-AUTH-RECOVERY-001.  
+**Requirement:** AUTH-RECOVERY-05@1.
 
-1. Gửi yêu cầu cho một tài khoản tồn tại.
-2. Gửi yêu cầu tương ứng cho identity-unknown.
-3. So sánh hợp đồng công khai.
-4. Quan sát kênh gửi thử bằng quyền riêng của bộ thử.
-5. Kiểm tra mật khẩu và phiên cũ trước khi hoàn tất khôi phục.
+1. Submit a request for an existing account.
+2. Submit a corresponding request for identity-unknown.
+3. Compare public contracts.
+4. Observe the test delivery channel using the test suite's separate permissions.
+5. Check old password and sessions before completing recovery.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-- Cùng nhận 202 và thông điệp chung.
-- Tài khoản hợp lệ nhận phương tiện khôi phục ở kênh đã xác minh.
-- Không có kênh gửi thực cho một danh tính không tồn tại.
-- Chỉ gửi yêu cầu chưa đổi mật khẩu hoặc thu hồi phiên.
-- Phản hồi công khai không chứa token hay tiết lộ địa chỉ nhận đầy đủ ngoài chính sách.
+- Both receive 202 and a generic message.
+- Valid account receives recovery media on a verified channel.
+- No actual delivery occurs for a non-existent identity.
+- Request submission alone neither changes passwords nor revokes sessions.
+- Public responses contain no tokens and disclose no full delivery addresses outside policy.
 
-Nếu việc gửi email hoặc tin nhắn đi qua dịch vụ thử, cần kiểm tra đúng người nhận và liên kết tương ứng mà không gửi dữ liệu đến người dùng thật.
+If email or messaging goes through a test service, verify the right recipient and link without sending data to real users.
 
-### 9.2. Token đúng tài khoản, đúng mục đích, còn hiệu lực
+### 9.2. Right account, right purpose, valid token
 
-**Mã:** TC-AUTH-RECOVERY-002.
+**ID:** TC-AUTH-RECOVERY-002.
 
-Tạo token khôi phục của user-basic và kiểm tra:
+Generate a recovery token for user-basic and check:
 
-| Trường hợp | Kết quả cần quan sát |
+| Case | Outcome to observe |
 | --- | --- |
-| Token hợp lệ, đúng tài khoản, đúng mục đích | Cho phép đổi mật khẩu theo luồng đã đặc tả |
-| Token bị sửa | Không đổi mật khẩu |
-| Token của tài khoản khác | Không đổi mật khẩu của mục tiêu |
-| Token dùng vào một chức năng khác | Không được chấp nhận như phương tiện xác thực cho mục đích đó |
-| Token tại mốc tạo cộng 600 giây | Không còn hiệu lực |
-| Token sau một lần hoàn tất thành công | Không dùng lại được |
-| Hai lần hoàn tất đồng thời bằng cùng token | Không thực hiện hai lần thay đổi hợp lệ |
+| Valid token, right account, right purpose | Permits password change per specified flow |
+| Tampered token | Does not change password |
+| Another account's token | Does not change target's password |
+| Token used for a different feature | Not accepted as authentication for that purpose |
+| Token at creation plus 600 seconds | No longer valid |
+| Token after one successful completion | Cannot be reused |
+| Two concurrent completions with same token | Does not execute two valid changes |
 
-Khi thử hết hạn hoặc sai tài khoản, dùng token chưa bị tiêu thụ để không nhầm nguyên nhân từ chối.
+When testing expiration or wrong account, use an unconsumed token so denial causes are not confused.
 
-Chính sách “phát token mới có làm token cũ mất hiệu lực không” cần được xác nhận riêng. Không tự thêm kỳ vọng này nếu yêu cầu chưa quy định.
+The policy on "whether issuing a new token invalidates old tokens" must be confirmed separately. Do not add that expectation unless the requirement specifies it.
 
-### 9.3. Trạng thái sau khôi phục thành công
+### 9.3. State after successful recovery
 
-1. Tạo các phiên cũ trước khi đổi mật khẩu.
-2. Hoàn tất đổi bằng token hợp lệ và mật khẩu mới đáp ứng chính sách.
-3. Ghi mốc hoàn tất giao dịch.
-4. Thử đăng nhập mới bằng mật khẩu cũ.
-5. Thử đăng nhập bằng mật khẩu mới.
-6. Tại và sau 30 giây, thử các phiên cũ ở các điểm thực thi.
-7. Với user-mfa, xác nhận đăng nhập bằng mật khẩu mới vẫn phải hoàn tất MFA.
+1. Create old sessions before changing the password.
+2. Complete the change using a valid token and policy-compliant new password.
+3. Record transaction completion timestamp.
+4. Try logging in anew with the old password.
+5. Try logging in with the new password.
+6. At and after 30 seconds, test old sessions at enforcement points.
+7. For user-mfa, confirm logging in with the new password still requires completing MFA.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-- Mật khẩu cũ không còn hợp lệ cho lần đăng nhập mới.
-- Mật khẩu mới hoạt động trong đúng luồng.
-- Các phiên cũ ngừng được chấp nhận trong giới hạn.
-- Token khôi phục đã dùng không mở lại quy trình.
-- Hoàn tất khôi phục không tự tạo đường bỏ qua MFA.
+- Old password is no longer valid for new logins.
+- New password works in the right flow.
+- Old sessions stop being accepted within the limit.
+- Used recovery token cannot reopen the flow.
+- Completing recovery does not create an MFA bypass path.
 
-Cần giữ trạng thái giới hạn thử sai phù hợp để kết quả mật khẩu cũ không bị lẫn với trạng thái 429.
+Keep failed-attempt limiter state clean so old-password failure outcomes are not confused with 429.
 
-### 9.4. Khôi phục yếu tố thứ hai
+### 9.4. Second-factor recovery
 
-Mất yếu tố thứ hai là luồng khác với quên mật khẩu. Cần đặc tả ai được khởi tạo, bằng chứng danh tính cần có, kênh thay thế, phê duyệt, thu hồi yếu tố cũ và thông báo liên quan.
+Losing a second factor is a different flow from forgetting a password. Specify who may initiate, required identity evidence, alternative channels, approvals, revoking old factors, and related notifications.
 
-Không mặc định nhân viên hỗ trợ có thể tắt MFA chỉ vì biết thông tin hồ sơ. Nếu một phương thức thay thế được cho phép, phải kiểm thử theo yêu cầu đảm bảo và thẩm quyền đã xác nhận cho chính phương thức đó.
+Do not assume support staff can disable MFA merely by knowing profile info. If an alternative method is permitted, test per the assurance requirements and authority confirmed for that method.
 
-## 10. Mở rộng sang token, đăng nhập liên kết và danh tính máy
+## 10. Extending to tokens, federated login, and machine identities
 
-Những phép thử dưới đây áp dụng khi cơ chế tương ứng có trong hệ thống. Cần chốt profile, nguồn tin cậy và hợp đồng cụ thể trước khi tạo oracle.
+These checks apply when corresponding mechanisms exist in the system. Pin down profiles, trust sources, and concrete contracts before writing oracles.
 
-### 10.1. Token được xác minh như thế nào?
+### 10.1. How are tokens verified?
 
-| Tình huống | Điều cần đối chiếu với yêu cầu |
+| Scenario | What to verify against requirements |
 | --- | --- |
-| Token bị sửa nội dung hoặc chữ ký | Không được chấp nhận khi kiểm tra toàn vẹn thất bại |
-| Token từ nguồn phát hành không được tin cậy | Không thiết lập danh tính chỉ vì định dạng có vẻ đúng |
-| Token dành cho ứng dụng hoặc đối tượng nhận khác | Không được dùng ngoài phạm vi đã xác nhận |
-| Token hết hạn hoặc chưa có hiệu lực | Tuân theo thời gian và chính sách sai lệch đồng hồ được phê duyệt |
-| Token không đúng loại hoặc mục đích | Không thay thế cho một phương tiện xác thực khác |
-| Khóa xác minh hoặc dịch vụ phụ thuộc không sẵn sàng | Thực hiện đúng hành vi lỗi, không bỏ bước xác minh để đăng nhập thành công |
+| Modified token payload or signature | Not accepted when integrity verification fails |
+| Token from untrusted issuer | Does not establish identity merely because format looks right |
+| Token intended for another app or audience | Cannot be used outside confirmed scope |
+| Expired or not-yet-valid token | Obeys approved timing and clock-skew policies |
+| Wrong token type or purpose | Does not substitute for another credential type |
+| Verification key or dependency unavailable | Executes exact failure behavior, does not skip verification to log in |
 
-Việc giải mã đọc được các trường trong token không chứng minh token đã được xác minh.
+Being able to decode and read token fields does not prove the token was verified.
 
-Không tự chọn thuật toán, nguồn khóa hoặc mức sai lệch thời gian trong test để phù hợp với kết quả thực tế. Những giá trị đó phải có căn cứ từ cấu hình và baseline được phê duyệt.
+Do not choose algorithms, key sources, or clock skew inside tests just to match actual outcomes. Those values must come from approved configurations and baselines.
 
-### 10.2. Luồng qua nhà cung cấp định danh
+### 10.2. Flows via identity providers
 
-Cần xét:
+Consider:
 
-- Kết quả trả về có gắn với giao dịch đăng nhập đã khởi tạo không.
-- Kết quả của tài khoản hoặc giao dịch khác có bị dùng nhầm không.
-- Các ràng buộc chống dùng lại và liên kết giao dịch được kiểm tra theo giao thức đang dùng không.
-- Chuyển hướng và điểm nhận kết quả có đúng danh sách được phép không.
-- Cách ánh xạ danh tính ngoài vào tài khoản nội bộ có đúng nguồn và định danh đã xác nhận không.
-- Mất kết nối hoặc lỗi nhà cung cấp có tạo một đường đăng nhập thay thế ngoài chính sách không.
+- Does the returned outcome bind to the initiated login transaction?
+- Can results from another account or transaction be misused?
+- Are anti-replay and transaction-binding constraints checked per the protocol used?
+- Are redirects and callback endpoints strictly within the allowed list?
+- Does mapping external identities to internal accounts match confirmed sources and identifiers?
+- Does provider outage or failure create an alternative login path outside policy?
 
-Không chỉ kiểm tra luồng thành công tại giao diện nhà cung cấp. Cần quan sát danh tính mà ứng dụng cuối cùng thiết lập và ngữ cảnh mà API chấp nhận.
+Do not check only the success flow at the provider's UI. Observe the identity the application ultimately establishes and the context APIs accept.
 
-Một trường email giống nhau từ hai nguồn không tự chứng minh đó là cùng danh tính. Nếu hệ thống hỗ trợ liên kết tài khoản, điều kiện và việc xác nhận liên kết cần có yêu cầu riêng.
+A matching email field from two sources does not automatically prove the same identity. If account linking is supported, its conditions and confirmation steps need separate requirements.
 
-### 10.3. Danh tính máy
+### 10.3. Machine identities
 
-Không áp dụng màn hình MFA của người dùng cho mọi dịch vụ. Kiểm thử theo cơ chế thực tế:
+Do not apply user MFA screens to every service. Test per the real mechanism:
 
-- Thông tin xác thực hợp lệ hoặc không hợp lệ.
-- Sai nguồn, sai đối tượng nhận hoặc sai dịch vụ.
-- Hết hạn, thu hồi, xoay vòng và khoảng chuyển tiếp được cho phép.
-- Khả năng dùng lại khóa cũ ngoài thời gian quy định.
-- Việc đưa bí mật vào URL, lỗi hoặc log.
-- Hành vi khi kho bí mật hoặc thành phần xác minh gặp lỗi.
+- Valid or invalid credentials.
+- Wrong issuer, wrong audience, or wrong service.
+- Expiration, revocation, rotation, and allowed transition overlap windows.
+- Ability to reuse old keys beyond defined windows.
+- Putting secrets into URLs, errors, or logs.
+- Behavior when secret stores or verification components fail.
 
-Mục tiêu vẫn là chỉ thiết lập đúng danh tính theo điều kiện đã xác nhận. Quyền mà danh tính máy được thực hiện cần bộ test phân quyền tương ứng.
+The objective remains establishing only the right identity under confirmed conditions. Permissions the machine identity can exercise need corresponding authorization tests.
 
-## 11. Thời gian, đồng thời và lỗi phụ thuộc
+## 11. Timing, concurrency, and dependency failures
 
-### 11.1. Phân biệt hạn hiệu lực với giới hạn lan truyền
+### 11.1. Distinguishing validity limits from propagation limits
 
-Hai quy tắc có oracle khác nhau:
+Two rules have different oracles:
 
-| Quy tắc | Cách hiểu |
+| Rule | Interpretation |
 | --- | --- |
-| Challenge hết hạn tại thời điểm tạo cộng 120 giây | Tại mốc đó phải từ chối challenge |
-| Phiên bị thu hồi trong tối đa 30 giây sau đăng xuất | Có thể từ chối sớm; không được vượt hạn |
-| Phiên có thời hạn tuyệt đối 900 giây | Hoạt động không tự gia hạn mốc cuối |
-| Hạn chế thử sai có hiệu lực trong 300 giây | Đúng mốc hết hạn phải đánh giá theo quy tắc kết thúc khoảng |
+| Challenge expires at creation plus 120 seconds | At that timestamp the challenge must be denied |
+| Session revoked within at most 30 seconds after logout | May deny early; must not exceed limit |
+| Session has 900-second absolute lifetime | Activity does not auto-extend the final deadline |
+| Failed-attempt restriction valid for 300 seconds | At exact expiration evaluate per interval-end rule |
 
-Nếu dùng đồng hồ ảo, cần biết thành phần nào sử dụng nó. Đồng hồ của test runner không tự thay đổi đồng hồ của dịch vụ định danh, token đã ký hoặc kho cache.
+If using virtual clocks, know which components use them. The test runner's clock does not automatically advance clocks of identity services, signed tokens, or caches.
 
-Với phép thử tích hợp, ghi rõ mốc thời gian, sai lệch và điểm ra quyết định. Trường hợp phép đo không đủ phân giải để kết luận tại ranh giới cần được ghi là chưa đủ bằng chứng, thay vì tự nới ngưỡng.
+For integration checks, record timestamps, skew, and decision points. When measurement resolution is insufficient to conclude at a boundary, record insufficient evidence rather than relaxing thresholds.
 
-### 11.2. Tiêu thụ một lần phải chịu được cạnh tranh
+### 11.2. Single-use consumption must withstand contention
 
-MFA và token khôi phục cần được thử đồng thời ở những điểm có thể dùng chung trạng thái.
+MFA and recovery tokens must be tested concurrently at points sharing state.
 
-Nếu hai tiến trình cùng đọc “chưa dùng”, sau đó cả hai hoàn tất, kiểm tra tuần tự có thể không phát hiện. Cần tổ chức lịch thử để các yêu cầu cạnh tranh tại bước tiêu thụ và quan sát giao dịch thực tế.
+If two processes both read "unused" and both complete, sequential tests can miss it. Structure test schedules so requests contend at consumption and observe real transactions.
 
-Không buộc triển khai phải dùng một kỹ thuật khóa cụ thể. Oracle là kết quả một lần sử dụng và tác động được yêu cầu.
+Do not mandate a specific locking technique for implementation. The oracle is single-use outcome and required effects.
 
-### 11.3. Hành vi khi dịch vụ phụ thuộc lỗi
+### 11.3. Behavior when dependencies fail
 
-Mô phỏng có kiểm soát việc kho phiên, dịch vụ MFA hoặc dịch vụ danh tính không phản hồi.
+Simulate unresponsive session stores, MFA services, or identity services in a controlled way.
 
-Cần xác định:
+Determine:
 
-- Bước nào bị chặn.
-- Có tạo phiên hoàn chỉnh nhầm không.
-- Có sử dụng trạng thái cache và trong giới hạn nào.
-- Có thông báo và sự kiện vận hành phù hợp không.
-- Khi phụ thuộc phục hồi, các challenge hoặc token cũ còn hiệu lực theo quy tắc nào.
+- Which steps are blocked.
+- Whether complete sessions are mistakenly created.
+- Whether cached state is used and within what bounds.
+- Whether appropriate notifications and operational events occur.
+- Once dependencies recover, under what rules old challenges or tokens remain valid.
 
-Không coi mọi phản hồi lỗi là bằng chứng an toàn. Một endpoint có thể trả lỗi nhưng đã tạo phiên hoặc đổi mật khẩu trước đó; cần kiểm tra tác động phía máy chủ.
+Do not treat every error response as evidence of security. An endpoint can return an error yet have already created a session or changed a password beforehand; inspect server-side effects.
 
-## 12. Tự động hóa theo trạng thái và hành vi quan sát được
+## 12. Automating around state and observable behavior
 
-Một bài thử nên có fixture riêng, điều kiện đầu rõ, oracle từ yêu cầu và dọn dẹp cả khi thất bại.
+A test should have isolated fixtures, clear preconditions, requirement-sourced oracles, and cleanup even on failure.
 
-Mã giả sau minh họa MFA, không phải API của một thư viện cụ thể:
+The following pseudocode illustrates MFA, not a specific library's API:
 
 ```text
 fixture = create_isolated_auth_fixture()
@@ -528,88 +528,88 @@ finally:
     cleanup_auth_fixture(fixture)
 ```
 
-Ngữ cảnh gửi lại phải phản ánh đúng giao dịch cần kiểm tra. Nếu dùng một tài khoản khác hoặc challenge đã sai ngay từ đầu, kết quả từ chối không chứng minh cơ chế chống replay của giao dịch hợp lệ.
+Replay contexts must reflect the exact transaction under test. Using another account or an initially invalid challenge yields a denial that does not prove replay protection for valid transactions.
 
-### Kết hợp các mức kiểm thử
+### Combining test levels
 
-- Kiểm thử thành phần kiểm tra quy tắc thời gian, bộ đếm và chuyển trạng thái.
-- Kiểm thử tích hợp kiểm tra kho phiên, cập nhật thu hồi, dịch vụ MFA và nhật ký.
-- Kiểm thử toàn luồng kiểm tra đường truy cập thật của client và API.
-- Kiểm tra cấu hình xác nhận những yêu cầu liên quan tới cơ chế trình duyệt, kênh truyền hoặc baseline triển khai.
+- Component tests check timing rules, counters, and state transitions.
+- Integration tests check session stores, revocation updates, MFA services, and logs.
+- End-to-end tests check real client and API access paths.
+- Configuration checks confirm requirements involving browser mechanisms, transport channels, or deployment baselines.
 
-Mock luôn trả “MFA thành công” không chứng minh việc ràng buộc challenge hoặc kiểm tra OTP thực đã đúng.
+Mocks always returning "MFA succeeded" do not prove real challenge binding or OTP verification is right.
 
-Không chạy lại tới khi thấy PASS rồi bỏ các lần thất bại. Nếu hạ tầng thử có lỗi, cần ghi nguyên nhân và giữ kết quả để phân biệt với lỗi sản phẩm.
+Do not rerun until seeing PASS and discard prior failures. If test infrastructure errs, log the cause and keep results to distinguish from product bugs.
 
-## 13. Oracle và bằng chứng cho authentication test
+## 13. Oracles and evidence for authentication testing
 
-Đối với xác thực, oracle cần kết hợp phản hồi và trạng thái danh tính.
+For authentication, oracles must combine responses and identity state.
 
-| Quan sát | Vì sao cần |
+| Observation | Why it is needed |
 | --- | --- |
-| Phản hồi từng bước | Phân biệt thất bại, chờ MFA, hạn chế và hoàn tất |
-| Phiên được tạo hoặc cập nhật | Phát hiện cấp phiên ngoài điều kiện |
-| Gọi tài nguyên cần xác thực | Kiểm tra máy chủ thực sự chấp nhận ngữ cảnh nào |
-| Hiệu lực phiên cũ | Kiểm tra rotation, logout và khôi phục |
-| Trạng thái challenge hoặc token | Kiểm tra hết hạn, ràng buộc và tiêu thụ một lần |
-| Sự kiện audit | Liên kết hành động và phát hiện việc ghi bí mật |
-| Các điểm thực thi | Phát hiện một nút hoặc một đường truy cập chưa nhận trạng thái mới |
+| Step-by-step responses | Distinguishes failure, MFA pending, rate-limited, and complete |
+| Created or updated sessions | Detects issuing sessions outside conditions |
+| Calling protected resources | Checks which context the server actually accepts |
+| Old session validity | Checks rotation, logout, and recovery |
+| Challenge or token status | Checks expiration, binding, and single-use consumption |
+| Audit events | Correlates actions and detects logging secrets |
+| Enforcement points | Detects a node or access path not yet receiving new state |
 
-Mỗi kết quả nên gắn với:
+Each result should tie to:
 
-- Mã test case và phiên bản yêu cầu.
-- Bản dựng, cấu hình, môi trường và loại cơ chế xác thực.
-- Fixture, trạng thái đầu và phạm vi các điểm thực thi.
-- Mốc thời gian cùng cách đo.
-- Định danh giao dịch, mã liên kết và kết quả thực tế.
-- Bằng chứng đã che bí mật và giới hạn quan sát.
+- Test case ID and requirement version.
+- Build, configuration, environment, and authentication mechanism type.
+- Fixtures, initial state, and scope of enforcement points.
+- Timestamps alongside measurement methods.
+- Transaction ID, correlation ID, and actual outcomes.
+- Secret-redacted evidence and observation limits.
 
-Kết quả có thể là PASS, FAIL, BLOCKED, INCONCLUSIVE hoặc NOT_RUN theo định nghĩa của nhóm.
+Results may be PASS, FAIL, BLOCKED, INCONCLUSIVE, or NOT_RUN per team definitions.
 
-Ví dụ, không truy cập được kho phiên của bộ thử có thể khiến phần kiểm tra số phiên chưa kết luận được. Nó không đồng nghĩa chắc chắn không có phiên tạo ra. Nếu API thực sự chấp nhận một phiên hết hạn trong điều kiện thử hợp lệ, đó là quan sát vi phạm yêu cầu.
+For instance, test-suite inability to reach the session store may leave session-count verification inconclusive. It does not mean zero sessions were definitely created. If the API genuinely accepts an expired session under valid test conditions, that observation violates the requirement.
 
-Đăng nhập bị từ chối đúng nhưng log làm lộ OTP là hai kết luận khác nhau: luồng xác minh có thể đạt tình huống đã thử, còn yêu cầu bảo vệ nhật ký không đạt.
+A properly denied login whose log exposes the OTP represents two different conclusions: verification flow may pass the tested scenario, while the log-protection requirement fails.
 
-## 14. Những lỗi kiểm thử thường gặp
+## 14. Common testing mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ thử mật khẩu đúng và sai | Bỏ sót trạng thái tài khoản và vòng đời | Thêm MFA, phiên, thu hồi và khôi phục |
-| Coi bước mật khẩu thành công là đăng nhập hoàn tất | Không phát hiện bỏ qua MFA | Gọi tài nguyên cần xác thực bằng trạng thái trung gian |
-| Chỉ kiểm tra cookie trình duyệt đã mất | Chưa biết máy chủ có thu hồi phiên không | Giữ phương tiện thử cũ và thử tại điểm thực thi |
-| Dùng challenge đã khóa để kiểm tra hết hạn | Không cô lập nguyên nhân từ chối | Tạo fixture riêng cho từng điều kiện |
-| Chỉ thử replay tuần tự | Bỏ sót tiêu thụ hai lần khi cạnh tranh | Thêm lịch đồng thời và quan sát trạng thái |
-| Dùng bộ đếm đã bẩn | Sai mật khẩu và hạn chế bị lẫn | Thiết lập, cô lập và dọn bộ đếm |
-| Mặc định mọi định danh chuẩn hóa giống nhau | Kiểm tra sai chính sách ứng dụng | Dùng quy tắc định danh đã xác nhận |
-| Khẳng định phản hồi phải có thời gian tuyệt đối bằng nhau | Oracle không phù hợp thực tế đo | Định nghĩa mục tiêu và phương pháp đánh giá kênh phân biệt |
-| Dùng token đọc được mà không xác minh | Nhầm định dạng với tính tin cậy | Thử nguồn, toàn vẹn, mục đích và hiệu lực |
-| Chỉ kiểm thử đường đăng nhập chính | Bỏ sót reset, liên kết và kênh hỗ trợ | Lập bản đồ các đường thiết lập danh tính |
-| In mật khẩu, OTP hoặc reset link để làm bằng chứng | Bộ thử làm lộ bí mật | Che dữ liệu và giới hạn hiện vật |
-| Gắn kết quả của một nút cho toàn hệ thống | Kết luận vượt bằng chứng | Ghi phạm vi và thử các nhóm điểm thực thi |
+| Testing only right and wrong passwords | Misses account state and lifecycle | Add MFA, sessions, revocation, and recovery |
+| Treating password step success as complete login | Misses MFA bypass | Call authenticated resources using intermediate state |
+| Checking only that browser cookie disappeared | Unclear if server revoked session | Retain old test credential and test at enforcement points |
+| Using a locked challenge to test expiration | Does not isolate denial reason | Create separate fixtures per condition |
+| Testing replay only sequentially | Misses double consumption under contention | Add concurrency schedules and inspect state |
+| Using dirty counters | Wrong password and rate limits mix | Initialize, isolate, and clean counters |
+| Assuming all identifiers normalize identically | Tests wrong application policy | Use confirmed identifier rules |
+| Asserting responses must have strictly equal timing | Oracle unsuitable for real measurement | Define goals and evaluation methods for timing channels |
+| Using decodable tokens without verification | Confuses format with trustworthiness | Test issuer, integrity, purpose, and validity |
+| Testing only primary login path | Misses reset, federation, and support channels | Map all identity-establishment paths |
+| Printing passwords, OTPs, or reset links as evidence | Test suite leaks secrets | Redact data and limit stored artifacts |
+| Attributing one node's result to the entire system | Concludes beyond evidence | Record scope and test enforcement-point groups |
 
-## 15. Độ bao phủ và điều kiện hoàn tất
+## 15. Coverage and completion criteria
 
-Một ma trận truy vết tối thiểu cho ví dụ có thể là:
+A minimum traceability matrix for this example can be:
 
-| Yêu cầu | Nhóm test case phải liên kết |
+| Requirement | Test case group to link |
 | --- | --- |
-| AUTH-LOGIN-01@1 | Hợp lệ, sai mật khẩu, không tồn tại, vô hiệu hóa, trạng thái chờ MFA |
-| AUTH-MFA-02@1 | Đúng, sai, hết hạn, sai tài khoản hoặc giao dịch, quá số lần sai, replay và cạnh tranh |
-| AUTH-SESSION-03@1 | Tạo mới định danh, phiên cũ, hết hạn tuyệt đối, đăng xuất và các điểm thực thi |
-| AUTH-RATE-04@1 | Ngưỡng, cửa sổ trượt, hạn chế, hết hạn, chuẩn hóa và hiệu lực chia sẻ |
-| AUTH-RECOVERY-05@1 | Phản hồi chung, kênh nhận, token, dùng một lần, mật khẩu mới và phiên cũ |
-| AUTH-AUDIT-06@1 | Sự kiện ở các kết quả và kiểm tra bí mật không bị ghi |
+| AUTH-LOGIN-01@1 | Valid, wrong password, non-existent, disabled, MFA-pending state |
+| AUTH-MFA-02@1 | Right, wrong, expired, wrong account or transaction, over error limit, replay, and contention |
+| AUTH-SESSION-03@1 | Fresh ID creation, old session, absolute expiration, logout, and enforcement points |
+| AUTH-RATE-04@1 | Threshold, sliding window, restriction, expiration, normalization, and shared enforcement |
+| AUTH-RECOVERY-05@1 | Generic response, delivery channel, token, single-use, new password, and old sessions |
+| AUTH-AUDIT-06@1 | Events across outcomes and verifying secrets are not logged |
 
-Trước khi xem bộ kiểm thử sẵn sàng hoặc đánh giá một lượt chạy, kiểm tra:
+Before treating a suite as ready or evaluating a run, verify:
 
-- Mỗi oracle đến từ đúng phiên bản yêu cầu.
-- Đã có cả luồng hợp lệ và trường hợp bị cấm.
-- Đã phân biệt xác thực, trạng thái trung gian và phân quyền.
-- Đã xét hết hạn, thu hồi, replay và cạnh tranh trong phạm vi.
-- Đã kiểm tra khôi phục không tạo đường bỏ qua chính sách.
-- Đã xác định các phụ thuộc, điểm thực thi và giới hạn quan sát.
-- Phép đo thời gian có mốc rõ, không tự nới ngưỡng.
-- Bằng chứng được bảo vệ và lỗi được liên kết đúng yêu cầu.
-- Kết quả không được mở rộng sang cơ chế hoặc đường truy cập chưa thử.
+- Every oracle comes from the right requirement version.
+- Both valid flows and prohibited cases are present.
+- Authentication, intermediate states, and authorization are distinguished.
+- Expiration, revocation, replay, and contention within scope are considered.
+- Recovery has been checked not to create policy bypass paths.
+- Dependencies, enforcement points, and observation limits are identified.
+- Timing measurements have clear milestones without self-relaxed thresholds.
+- Evidence is protected and failures link to the right requirements.
+- Conclusions are not extended to untested mechanisms or access paths.
 
-Kiểm thử xác thực có giá trị khi chỉ ra hệ thống thiết lập danh tính đúng điều kiện, duy trì hiệu lực đúng vòng đời và kết thúc khả năng sử dụng khi yêu cầu đòi hỏi. Kết luận đó phải dựa trên trạng thái và hành vi thực ở các điểm kiểm soát, cùng bằng chứng có thể truy vết.
+Authentication testing is valuable when showing the system establishes identities under the right conditions, maintains validity across the proper lifecycle, and ends usability when requirements demand. That conclusion must rest on real state and behavior at control points, with traceable evidence.

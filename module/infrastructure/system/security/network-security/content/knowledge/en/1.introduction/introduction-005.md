@@ -1,53 +1,53 @@
-# Trust boundary giữa client, service và network zone
+# Trust Boundaries Between Clients, Services, and Network Zones
 
-Một hệ thống có thể đặt cơ sở dữ liệu trong mạng riêng, sử dụng HTTPS và bật firewall nhưng vẫn bị truy cập trái phép nếu API tin rằng mọi yêu cầu đi từ mạng nội bộ đều an toàn. Điểm sai nằm ở **ranh giới tin cậy (trust boundary)**: nơi dữ liệu, danh tính hoặc quyền điều khiển đi từ một phạm vi có mức bảo đảm này sang phạm vi khác. Mỗi lần vượt qua ranh giới, hệ thống phải xác minh những giả định bảo mật phù hợp.
+A system can place its database in a private network, use HTTPS, and enable firewalls, yet still suffer unauthorized access if the API assumes every request coming from the internal network is safe. The flaw lies at the **trust boundary**: the point where data, identity, or control passes from one domain with a certain assurance level to another. Every time a boundary is crossed, the system must verify the appropriate security assumptions.
 
-Bài học thuộc chương **Nhập môn** của **SECURITY_NETWORK_SECURITY**. Đây là nền tảng để hiểu phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, mạng không dây và hạ tầng đám mây; đồng thời giúp phân tích luồng lưu lượng, mô hình hóa mối đe dọa và thiết kế kiến trúc mạng an toàn.
+This lesson belongs to the **Introduction** chapter of **SECURITY_NETWORK_SECURITY**. It provides the foundation for understanding network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, wireless networks, and cloud infrastructure; while supporting traffic flow analysis, threat modeling, and secure network architecture design.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **client**, **service**, **network zone** và **trust boundary**; xác định ranh giới trong sơ đồ luồng dữ liệu.
-2. Giải thích vì sao IP nội bộ, kết nối VPN hoặc việc đi qua API gateway không tự động khiến một yêu cầu được tin cậy.
-3. Gắn từng luồng vượt ranh giới với kiểm soát tương ứng: định tuyến và firewall, TLS/mTLS, xác thực, phân quyền, kiểm tra đầu vào, kiểm soát egress và giám sát.
-4. Đọc một chính sách phân đoạn mạng cơ bản và kiểm tra cả đường đi được phép lẫn đường đi cần bị chặn.
-5. Phát hiện các lỗi thiết kế như tin vào header do client gửi, mở đường trực tiếp tới backend hoặc cho workload kết nối tùy ý sang zone dữ liệu.
+1. Distinguish **client**, **service**, **network zone**, and **trust boundary**; identify boundaries on a data flow diagram.
+2. Explain why an internal IP, a VPN connection, or passing through an API gateway does not automatically make a request trustworthy.
+3. Map each boundary-crossing flow to corresponding controls: routing and firewalls, TLS/mTLS, authentication, authorization, input validation, egress control, and monitoring.
+4. Read a basic network segmentation policy and test both allowed paths and paths that must be blocked.
+5. Spot design flaws such as trusting client-sent headers, leaving direct paths open to backends, or allowing workloads to connect arbitrarily to the data zone.
 
-## 2. Những khái niệm nền tảng
+## 2. Foundational Concepts
 
-**Client** là bên khởi tạo yêu cầu: trình duyệt, ứng dụng di động, thiết bị IoT, CLI hoặc một service khác. Client có thể là người dùng hợp lệ nhưng vẫn gửi dữ liệu sai, chạy phần mềm nhiễm mã độc hoặc cố ý tấn công. Vì vậy, thông tin do client kiểm soát phải được xem là *đầu vào chưa được tin cậy* cho đến khi được kiểm chứng.
+**Client** is the party initiating a request: a browser, mobile app, IoT device, CLI, or another service. A client may be a legitimate user yet still send malformed data, run malware-infected software, or act maliciously. Therefore, information controlled by the client must be treated as *untrusted input* until verified.
 
-**Service** là thành phần cung cấp chức năng qua một giao diện: REST API, gRPC, worker, dịch vụ đăng nhập, cơ sở dữ liệu hoặc DNS resolver. Một service vừa là *server* đối với bên gọi, vừa có thể là *client* khi gọi service khác. Vai trò của nó thay đổi theo từng luồng.
+**Service** is a component providing functionality through an interface: REST API, gRPC, worker, login service, database, or DNS resolver. A service acts as a *server* to its callers and can also act as a *client* when calling other services. Its role shifts depending on the flow.
 
-**Network zone** là nhóm tài nguyên được tổ chức theo yêu cầu kết nối và mức bảo vệ, ví dụ: Internet, vùng biên (edge/DMZ), vùng ứng dụng, vùng dữ liệu, vùng quản trị. Zone có thể được triển khai bằng VLAN, subnet, VPC/VNet, security group, firewall, Kubernetes NetworkPolicy hoặc cơ chế phân đoạn tương đương. Tên zone chỉ mô tả ý định kiến trúc; khả năng cô lập thực tế phụ thuộc cấu hình và enforcement.
+**Network zone** is a group of resources organized by connectivity requirements and protection level, such as Internet, edge/DMZ, application zone, data zone, and management zone. Zones can be implemented using VLANs, subnets, VPCs/VNets, security groups, firewalls, Kubernetes NetworkPolicies, or equivalent segmentation mechanisms. A zone name only states architectural intent; actual isolation depends on configuration and enforcement.
 
-**Trust boundary** là ranh giới giữa hai phạm vi có **giả định tin cậy, quyền hạn hoặc chủ thể kiểm soát khác nhau**. Nó có thể trùng với firewall hoặc subnet, nhưng cũng tồn tại giữa hai tiến trình trong cùng máy, hai microservice cùng subnet, một trình duyệt và API công khai, hoặc hai tenant dùng chung một ứng dụng.
+**Trust boundary** is the dividing line between two scopes that have **different trust assumptions, privileges, or controlling authorities**. It may coincide with a firewall or subnet, yet also exist between two processes on the same machine, two microservices in the same subnet, a browser and a public API, or two tenants sharing one application.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 |---|---|---|
-| Zone | Thành phần nằm ở đâu, có thể kết nối tới đâu? | API trong subnet riêng chỉ nhận kết nối từ gateway |
-| Boundary | Khi luồng vượt qua đây, điều gì không thể tiếp tục được giả định? | Header danh tính từ Internet đi vào hệ thống |
-| Authentication (xác thực) | Ai/đối tượng nào đang kết nối? | Xác minh chữ ký và thuộc tính của access token; mTLS xác minh service peer |
-| Authorization (phân quyền) | Chủ thể đó được làm thao tác nào trên tài nguyên nào? | Người dùng A không được xem đơn hàng của người dùng B |
-| Enforcement point | Thành phần nào thực sự chặn yêu cầu sai? | Firewall, API, ingress gateway hoặc policy engine |
+| Zone | Where does the component sit, and where can it connect? | API in a private subnet accepts connections only from the gateway |
+| Boundary | When a flow crosses here, what can no longer be assumed? | Identity headers entering the system from the Internet |
+| Authentication | Who or which entity is connecting? | Verifying signature and claims of an access token; mTLS verifying a service peer |
+| Authorization | Which operation may that subject perform on which resource? | User A cannot view User B's orders |
+| Enforcement point | Which component actually blocks invalid requests? | Firewall, API, ingress gateway, or policy engine |
 
-Một boundary **không nhất thiết** là một bước nhảy mạng. Ví dụ, khi service nhận giá trị `tenantId` từ request, việc dùng giá trị này để truy vấn dữ liệu tenant là một ranh giới về **quyền dữ liệu**, ngay cả khi toàn bộ xử lý diễn ra trong cùng một process.
+A boundary **does not have to be** a network hop. For example, when a service receives a `tenantId` value from a request, using that value to query tenant data crosses a **data-permission boundary**, even when all processing occurs inside a single process.
 
-### Ba nguyên tắc quan trọng
+### Three Core Principles
 
-- **Không kế thừa sự tin cậy chỉ từ vị trí mạng.** “Đến từ IP private”, “đã kết nối VPN” hoặc “đang ở cùng cluster” là thông tin về đường kết nối, không phải bằng chứng đầy đủ về danh tính và quyền truy cập.
-- **Xác minh đúng cấp độ.** TLS bảo vệ kênh truyền; xác thực nhận diện chủ thể; phân quyền quyết định thao tác; kiểm tra dữ liệu giảm rủi ro đầu vào. Một kiểm soát không thay thế các kiểm soát còn lại.
-- **Đặc quyền tối thiểu, mặc định từ chối.** Mỗi zone và service chỉ cho phép các luồng thực sự cần thiết, đồng thời ghi nhận và giám sát những lần đi qua boundary quan trọng.
+- **Do not inherit trust solely from network location.** "Coming from a private IP," "connected to the VPN," or "in the same cluster" describes the connection path, not sufficient proof of identity and access rights.
+- **Verify at the right layer.** TLS protects the transport channel; authentication identifies the subject; authorization decides the action; data validation mitigates input risk. One control does not replace the others.
+- **Least privilege, default deny.** Each zone and service permits only genuinely necessary flows, while logging and monitoring major boundary crossings.
 
-## 3. Nhận diện boundary trên sơ đồ kiến trúc
+## 3. Identifying Boundaries on an Architecture Diagram
 
-Giả sử một ứng dụng quản lý đơn hàng gồm trình duyệt khách hàng, gateway, API, PostgreSQL và đường quản trị. Mọi mũi tên là một **data flow**; dấu TB chỉ vị trí cần xem xét thay đổi miền tin cậy.
+Suppose an order management application consists of a customer browser, gateway, API, PostgreSQL, and an administrative path. Every arrow is a **data flow**; `TB` markers denote points to inspect changes in trust domains.
 
 ```mermaid
 flowchart LR
     C["Client: browser / mobile"]
-    A["Quản trị viên"]
+    A["Administrator"]
     subgraph EDGE["Edge zone / DMZ"]
         G["WAF / reverse proxy / API gateway"]
     end
@@ -63,57 +63,57 @@ flowchart LR
     C -->|"TB1: HTTPS"| G
     G -->|"TB2: TLS/mTLS + policy"| S
     S -->|"TB3: DB protocol + DB identity"| D
-    A -->|"TB4: MFA + thiết bị + phiên"| B
-    B -->|"TB5: đường quản trị hạn chế"| S
+    A -->|"TB4: MFA + device + session"| B
+    B -->|"TB5: restricted admin path"| S
 ```
 
-**Diễn giải các ranh giới:**
+**Interpreting the boundaries:**
 
-| Ranh giới | Giả định dễ bị sai | Kiểm soát cần kiểm tra |
+| Boundary | Assumption Likely to Fail | Controls to Verify |
 |---|---|---|
-| TB1 – Client → edge | Header, tham số, cookie và IP mà client trình bày đều đáng tin | HTTPS; chống lạm dụng; kiểm tra đầu vào; xác thực người dùng; xử lý header proxy đúng cách |
-| TB2 – Edge → service | Mọi request tới được API đã được gateway phân quyền đầy đủ | Chỉ cho gateway kết nối; xác thực service khi phù hợp; xác minh token/quyền tại API; bảo vệ header nội bộ |
-| TB3 – Service → data | Workload trong application zone có thể đọc mọi bảng hoặc mọi DB | ACL/security group/NetworkPolicy; danh tính DB riêng; quyền trên schema và dữ liệu; mã hóa đường truyền |
-| TB4 – Admin → quản trị | Có VPN là có quyền quản trị | MFA; xác minh người dùng và thiết bị; cấp quyền theo vai trò; ghi audit; phiên ngắn hạn |
-| TB5 – Kênh quản trị → service | Ai tới được bastion cũng có quyền shell hay thay cấu hình | Hạn chế lệnh/tài nguyên; đặc quyền tối thiểu; phê duyệt phù hợp; nhật ký hoạt động |
+| TB1 – Client → edge | Headers, parameters, cookies, and IP presented by the client are trustworthy | HTTPS; abuse protection; input validation; user authentication; proper proxy header handling |
+| TB2 – Edge → service | Every request reaching the API was already fully authorized by the gateway | Allow only the gateway to connect; service authentication where appropriate; token/permission verification at API; protect internal headers |
+| TB3 – Service → data | Workloads in the application zone can read all tables or all DBs | ACLs/security groups/NetworkPolicy; dedicated DB identity; schema and data permissions; transport encryption |
+| TB4 – Admin → management | Having VPN access equals having administrative privileges | MFA; user and device verification; role-based access; audit logging; short-lived sessions |
+| TB5 – Admin channel → service | Anyone reaching the bastion has shell or configuration privileges | Command/resource restrictions; least privilege; appropriate approvals; activity logs |
 
-Trong thực tế còn có đường đi từ API ra Internet, tới DNS, message broker, object storage, service thứ ba và các service ngang hàng (*east–west traffic*). Mỗi đường như vậy cũng cần được vẽ, vì **luồng outbound** có thể làm lộ dữ liệu hoặc bị khai thác qua SSRF.
+In practice, there are also paths from the API to the Internet, DNS, message brokers, object storage, third-party services, and peer services (*east–west traffic*). Every such path must be drawn as well, because **outbound flows** can leak data or be exploited via SSRF.
 
-### Cách khoanh boundary khi đọc một sơ đồ
+### How to Mark Boundaries When Reading a Diagram
 
-Với từng mũi tên, hỏi theo thứ tự:
+For each arrow, ask in order:
 
-1. **Nguồn là ai?** Người dùng, workload, thiết bị hay một bên thứ ba? Chủ thể nào có thể kiểm soát thông điệp?
-2. **Đích là đâu?** Một process, API, subnet, tenant, kho dữ liệu hoặc giao diện quản trị?
-3. **Dữ liệu có gì nhạy cảm?** Token, thông tin cá nhân, lệnh quản trị, bí mật, bản ghi tenant, kết quả truy vấn?
-4. **Giả định nào thay đổi?** Từ công khai sang nội bộ, từ người dùng sang service, từ tenant A sang dữ liệu tenant B, từ quyền đọc sang quyền ghi?
-5. **Ai thực thi kiểm soát?** Chỉ ghi “secure” trên sơ đồ là chưa đủ: phải chỉ ra gateway, service, firewall, identity provider hay database policy nào quyết định chấp nhận/từ chối.
+1. **Who is the source?** A user, workload, device, or third party? Which actor controls the message?
+2. **Where is the destination?** A process, API, subnet, tenant, data store, or management interface?
+3. **What sensitive data is involved?** Tokens, personal info, admin commands, secrets, tenant records, query results?
+4. **Which assumptions change?** From public to internal, from user to service, from tenant A to tenant B's data, from read to write?
+5. **Who enforces the control?** Writing "secure" on a diagram is insufficient: name the gateway, service, firewall, identity provider, or database policy that decides accept/reject.
 
-Một subnet riêng tạo ra **ranh giới kết nối**. Việc API xác minh “người này có được đọc đơn hàng `orderId` hay không” tạo ra **ranh giới ủy quyền**. Hai ranh giới bổ sung cho nhau.
+A private subnet establishes a **connectivity boundary**. Having the API verify "is this person allowed to read order `orderId`?" establishes an **authorization boundary**. The two boundaries complement each other.
 
-## 4. Đi theo một request từ client đến dữ liệu
+## 4. Following a Request from Client to Data
 
-Xét yêu cầu `GET /api/orders/827` từ người dùng đã đăng nhập.
+Consider a `GET /api/orders/827` request from a signed-in user.
 
-**Bước 1 – Client đến gateway:** Trình duyệt mở HTTPS tới domain công khai. TLS giúp bảo vệ dữ liệu khi truyền và xác thực máy chủ theo chứng chỉ, nhưng một request được mã hóa vẫn có thể chứa payload độc hại. Gateway giới hạn kích thước request, tốc độ truy cập và áp dụng bộ lọc phù hợp.
+**Step 1 – Client to gateway:** The browser opens HTTPS to the public domain. TLS protects data in transit and authenticates the server via its certificate, yet an encrypted request can still carry a malicious payload. The gateway limits request size, rate, and applies appropriate filtering.
 
-**Bước 2 – Ghi nhận danh tính:** Nếu dùng access token, thành phần chịu trách nhiệm xác thực phải kiểm tra chữ ký bằng khóa phù hợp và các thuộc tính như issuer (`iss`), audience (`aud`), thời hạn (`exp`), thời điểm hiệu lực (`nbf` nếu có), thuật toán được chấp nhận và phạm vi quyền (`scope` hoặc claim tương đương). Token hợp lệ về chữ ký vẫn chưa chứng minh được quyền đọc **đơn hàng 827**. Hệ thống phải có chính sách thu hồi/đổi khóa và xử lý token bị lộ phù hợp.
+**Step 2 – Establishing identity:** If an access token is used, the verifying component must check the signature with the appropriate key and validate claims such as issuer (`iss`), audience (`aud`), expiration (`exp`), not-before (`nbf` if present), accepted algorithms, and permission scopes (`scope` or equivalent claims). A token with a valid signature still does not prove permission to read **order 827**. The system must have appropriate key rotation/revocation and leaked-token handling policies.
 
-**Bước 3 – Gateway đến API:** Firewall/security group chỉ cho gateway được mở kết nối đến API qua cổng cần thiết. Nếu sử dụng mTLS, API có thể xác thực workload phía gateway thông qua chứng chỉ và danh tính service. API không nên tin một header kiểu `X-User-Id: 42` chỉ vì header đó xuất hiện trong request.
+**Step 3 – Gateway to API:** Firewalls/security groups allow only the gateway to open connections to the API on the required port. If mTLS is used, the API can authenticate the gateway workload via certificate and service identity. The API must not trust a header like `X-User-Id: 42` merely because that header appears in the request.
 
-**Bước 4 – Phân quyền tại API:** API xác định chủ thể từ nguồn thông tin đã được kiểm chứng, lấy chủ sở hữu đơn hàng từ dữ liệu tin cậy rồi áp dụng quy tắc: người dùng chỉ đọc đơn của mình hoặc đơn thuộc phạm vi được ủy quyền. Cần trả về kết quả từ chối thích hợp khi thiếu xác thực (thường là HTTP 401) hoặc thiếu quyền (thường là HTTP 403), đồng thời tránh để thông điệp lỗi tiết lộ thông tin không cần thiết.
+**Step 4 – Authorization at the API:** The API determines the subject from verified information, retrieves the order owner from trusted data, and applies the rule: users read only their own orders or orders within delegated authority. Return an appropriate denial when authentication is missing (commonly HTTP 401) or authorization is lacking (commonly HTTP 403), while avoiding error messages that leak unnecessary details.
 
-**Bước 5 – API đến DB:** API kết nối bằng danh tính DB riêng cho chức năng đặt hàng. Policy mạng chỉ cho phép luồng cần thiết, còn quyền DB giới hạn bảng, thao tác và schema. Truy vấn tham số hóa bảo vệ khỏi SQL injection. Kết quả chỉ được trả cho client sau khi logic phân quyền đã hoàn tất.
+**Step 5 – API to DB:** The API connects using a dedicated DB identity scoped to ordering functionality. Network policies permit only the required flow, while DB permissions constrain tables, operations, and schemas. Parameterized queries protect against SQL injection. Results are returned to the client only after authorization logic completes.
 
-**Bước 6 – Theo dõi:** Log nên ghi nhận thời gian, request ID, service nguồn/đích, kết quả xác thực và quyết định phân quyền; không ghi nguyên token, mật khẩu hoặc toàn bộ dữ liệu cá nhân. Kết hợp log ứng dụng với log gateway, firewall, network flow và cảnh báo xâm nhập để điều tra một chuỗi sự kiện.
+**Step 6 – Monitoring:** Logs should capture timestamps, request IDs, source/destination services, authentication results, and authorization decisions; do not log raw tokens, passwords, or full personal data. Combine application logs with gateway, firewall, network flow, and intrusion alerts to investigate a sequence of events.
 
-Đáng chú ý: nếu gateway và API cùng nằm trong vùng application, **TB2 vẫn tồn tại** vì chúng có trách nhiệm và quyền hạn khác nhau.
+Notably: even if the gateway and API sit in the same application zone, **TB2 still exists** because they have distinct responsibilities and privileges.
 
-## 5. Những lỗi phổ biến khi vượt ranh giới
+## 5. Common Mistakes When Crossing Boundaries
 
-### 5.1. Tin header do client tự khai
+### 5.1. Trusting Client-Asserted Headers
 
-Giả sử backend dùng header sau làm danh tính:
+Suppose a backend uses the following headers for identity:
 
 ```http
 GET /api/orders/827 HTTP/1.1
@@ -122,60 +122,60 @@ X-User-Id: admin
 X-Forwarded-For: 10.0.0.15
 ```
 
-Nếu client có thể gửi những header này và backend chấp nhận chúng làm nguồn sự thật, kẻ tấn công có thể giả mạo người dùng hoặc địa chỉ nguồn. `X-Forwarded-For` chỉ đáng sử dụng cho thông tin IP khi **reverse proxy đáng tin** quản lý chuỗi header và ứng dụng giới hạn tập proxy được tin. Bản thân IP nguồn cũng không phải cơ chế phân quyền.
+If clients can send these headers and the backend accepts them as a source of truth, an attacker can spoof a user or source address. `X-Forwarded-For` is trustworthy for IP information only when a **trusted reverse proxy** manages the header chain and the application restricts the set of trusted proxies. Source IP itself is not an authorization mechanism.
 
-Thiết kế an toàn hơn là: gateway loại bỏ/ghi đè các header định danh nội bộ do client gửi; chuyển thông tin định danh qua cơ chế được bảo vệ (ví dụ token đã xác minh với audience phù hợp, hoặc danh tính qua kết nối mTLS); backend kiểm tra nguồn và thực hiện phân quyền theo tài nguyên. Nếu hệ thống lựa chọn tin vào chứng thực do gateway cấp, phải bảo vệ toàn bộ đường đi đến backend và ngăn client gọi thẳng tới nó.
+A safer design: the gateway strips/overwrites internal identity headers sent by clients; passes identity information through a protected mechanism (such as a verified token with the right audience, or identity over mTLS); and the backend verifies the source and performs resource-level authorization. If the system chooses to trust assertions issued by the gateway, the entire path to the backend must be protected so clients cannot call the backend directly.
 
-### 5.2. Coi một địa chỉ private là bằng chứng tin cậy
+### 5.2. Treating Any Private Address as Proof of Trust
 
-“Chỉ mở API cho `10.0.0.0/8`” vẫn có thể cho phép những máy không liên quan trong mạng công ty hoặc workload bị xâm nhập truy cập. Dải IP private rất rộng; dùng policy theo service, subnet/identity cụ thể và cổng cần thiết. Với giao dịch nhạy cảm, kiểm tra danh tính và quyền ở lớp ứng dụng.
+"Open the API only to `10.0.0.0/8`" can still allow unrelated corporate machines or compromised workloads to connect. Private IP ranges are vast; scope policies by specific service, subnet/identity, and required port. For sensitive transactions, verify identity and permissions at the application layer.
 
-### 5.3. Mở đường tắt tới backend
+### 5.3. Leaving Shortcut Paths to the Backend
 
-Nếu API gateway bắt buộc xác thực nhưng backend vẫn có public IP, NodePort, cổng debug hoặc load balancer riêng có thể truy cập trực tiếp, người dùng có thể bỏ qua gateway. Cần rà soát **mọi đường vào** API, bao gồm IPv4, IPv6, ingress phụ, môi trường staging, endpoint quản trị, đường VPN và đường nội bộ.
+If the API gateway enforces authentication yet the backend still has a public IP, NodePort, debug port, or directly reachable separate load balancer, callers can bypass the gateway. Audit **every entry path** to the API, including IPv4, IPv6, secondary ingresses, staging environments, admin endpoints, VPN paths, and internal routes.
 
-### 5.4. Đánh đồng TLS với phân quyền
+### 5.4. Equating TLS with Authorization
 
-HTTPS bảo vệ một kênh truyền, không quyết định client được sửa tài khoản nào. mTLS giúp xác thực hai đầu kết nối, nhưng “service A được gọi service B” không đồng nghĩa “A được đọc mọi dữ liệu qua B”. Phân quyền theo chức năng, tài nguyên và tenant vẫn cần thiết.
+HTTPS protects a transport channel; it does not decide which account the client may modify. mTLS authenticates both ends of a connection, yet "Service A may call Service B" does not mean "A may read all data through B." Authorization by action, resource, and tenant remains essential.
 
-### 5.5. Không kiểm soát lưu lượng đi ra
+### 5.5. Failing to Control Outbound Traffic
 
-Một chức năng tải ảnh từ URL do người dùng cung cấp có thể khiến server gửi request tới địa chỉ nội bộ, endpoint metadata trên cloud hoặc dịch vụ quản trị: đây là một dạng **server-side request forgery (SSRF)**. Không chỉ kiểm tra chuỗi URL; nên có allowlist đích phù hợp nhu cầu, kiểm soát cả phân giải DNS và redirect, chặn dải địa chỉ nội bộ/link-local/metadata không cần thiết, đồng thời hạn chế egress tại lớp mạng. Quy tắc cụ thể phải xét cả IPv4 và IPv6, và nơi chạy workload.
+A feature that fetches images from a user-supplied URL can trick the server into sending requests to internal addresses, cloud metadata endpoints, or admin services: this is a form of **server-side request forgery (SSRF)**. Do not rely solely on URL string checks; maintain a destination allowlist matching business needs, control DNS resolution and redirects, block unnecessary internal/link-local/metadata address ranges, and restrict egress at the network layer. Concrete rules must account for both IPv4 and IPv6 and where workloads run.
 
-### 5.6. Mở rộng lòng tin xuyên tenant
+### 5.6. Extending Trust Across Tenants
 
-`tenant_id` nhận từ payload hoặc URL không thể tự nó quyết định phạm vi dữ liệu. Danh tính tenant cần được xác lập từ thông tin đã xác thực và ràng buộc với quyền của chủ thể; mọi truy vấn phải thực thi cách ly dữ liệu tương ứng. Đây là boundary logic có thể tồn tại dù tất cả tenant ở cùng một database.
+A `tenant_id` received from a payload or URL cannot by itself establish data scope. Tenant identity must be derived from authenticated context and bound to the subject's permissions; every query must enforce corresponding data isolation. This is a logical boundary that exists even when all tenants reside in the same database.
 
-## 6. Ghép các lớp phòng vệ với từng boundary
+## 6. Mapping Defense Layers to Each Boundary
 
-An toàn mạng có tính **phòng vệ nhiều lớp** (*defense in depth*). Mỗi lớp xử lý một câu hỏi khác nhau:
+Network security relies on **defense in depth**. Each layer addresses a different question:
 
-| Lớp kiểm soát | Chức năng chính | Giới hạn cần nhớ |
+| Control Layer | Primary Function | Limitations to Remember |
 |---|---|---|
-| Phân đoạn mạng (VLAN, subnet, VPC, security group, NetworkPolicy) | Giới hạn nơi workload có thể kết nối | Không tự phân quyền từng đơn hàng hay tenant |
-| Firewall / ACL | Chặn giao thức, nguồn, đích, cổng không cần thiết | Policy quá rộng hoặc đường đi khác có thể vô hiệu hóa ý định bảo vệ |
-| TLS / mTLS | Bảo vệ kênh, xác thực endpoint hoặc service peer | Không thay thế kiểm tra quyền nghiệp vụ |
-| VPN / ZTNA | Cung cấp đường truy cập từ xa và điều kiện truy cập | Vào được mạng vẫn phải xác thực và phân quyền ở hệ thống đích |
-| Gateway / WAF | Tập trung ingress, áp policy và chống một số mẫu lạm dụng | Không thay logic ủy quyền ở backend; cần ngăn gọi trực tiếp |
-| IAM / JWT / OAuth 2.0 / OIDC | Cung cấp cơ chế chứng thực danh tính, token và quyền được ủy thác | Phải kiểm tra claim, phạm vi và quyền trên tài nguyên thực tế |
-| IDS / IPS, log, flow monitoring | Phát hiện hoặc ngăn hành vi bất thường trên luồng quan sát được | Lưu lượng mã hóa có thể làm giảm khả năng nhìn nội dung; cần telemetry bổ trợ |
-| DNS control | Giới hạn/quan sát truy vấn tên miền, giảm một số rủi ro phân giải | DNS cho biết ánh xạ tên; bản thân tên miền không chứng minh service đáng tin |
-| Kiểm soát Wi-Fi và thiết bị | Phân đoạn guest/corporate, xác thực thiết bị, giảm truy cập ngang | Đã vào SSID công ty không đồng nghĩa được cấp mọi quyền |
+| Network segmentation (VLAN, subnet, VPC, security group, NetworkPolicy) | Limits where workloads can connect | Does not authorize individual orders or tenants |
+| Firewall / ACL | Blocks unneeded protocols, sources, destinations, and ports | Overly broad policies or alternate routes can nullify protection intent |
+| TLS / mTLS | Protects channel, authenticates endpoint or service peer | Does not replace business permission checks |
+| VPN / ZTNA | Provides remote access path and access conditions | Entering the network still requires authentication and authorization at target systems |
+| Gateway / WAF | Centralizes ingress, applies policies, mitigates some abuse patterns | Does not replace backend authorization logic; direct backend calls must be prevented |
+| IAM / JWT / OAuth 2.0 / OIDC | Provides identity assertions, tokens, and delegated permissions | Claims, scopes, and permissions on actual resources must still be checked |
+| IDS / IPS, logs, flow monitoring | Detects or blocks anomalous behavior in observed flows | Encrypted traffic can limit payload visibility; supporting telemetry is needed |
+| DNS controls | Restricts/observes domain queries, reduces certain resolution risks | DNS provides name mapping; a domain name itself does not prove a service is trusted |
+| Wi-Fi and device controls | Separates guest/corporate, authenticates devices, reduces lateral access | Joining the corporate SSID does not grant all privileges |
 
-**Điểm thiết kế:** firewall thường thực thi ranh giới mạng, còn ứng dụng thực thi ranh giới đối tượng và dữ liệu. Cần cả hai. Trong kiến trúc đám mây hoặc Kubernetes, kiểm soát phía hạ tầng cần phối hợp với IAM, admission, cấu hình workload và quyền ứng dụng.
+**Design takeaway:** firewalls typically enforce network boundaries, whereas applications enforce object and data boundaries. Both are needed. In cloud or Kubernetes architectures, infrastructure controls must coordinate with IAM, admission controls, workload configuration, and application permissions.
 
-### Traffic north–south và east–west
+### North–South and East–West Traffic
 
-- **North–south:** client bên ngoài đi vào hoặc traffic từ hạ tầng đi ra ngoài. Kiểm soát thường thấy: edge firewall, reverse proxy, gateway, egress gateway, DNS policy.
-- **East–west:** traffic giữa các workload nội bộ. Rủi ro gồm di chuyển ngang sau xâm nhập (*lateral movement*), service giả mạo service và sử dụng quyền quá rộng. Cần policy giữa service, danh tính workload, phân quyền giữa API và quan sát luồng nội bộ.
+- **North–south:** external clients entering or traffic leaving the infrastructure. Typical controls: edge firewalls, reverse proxies, gateways, egress gateways, DNS policies.
+- **East–west:** traffic among internal workloads. Risks include lateral movement after compromise, service impersonation, and over-privileged access. Requires inter-service policies, workload identities, API-to-API authorization, and internal flow visibility.
 
-Sự hiện diện của một mesh hoặc ingress controller không bảo đảm mọi kết nối đều qua policy của chúng; hãy kiểm tra tính bao phủ và các đường bypass.
+Having a service mesh or ingress controller does not guarantee every connection passes through its policies; inspect coverage and potential bypass paths.
 
-## 7. Ví dụ phân đoạn trong Kubernetes
+## 7. Segmentation Example in Kubernetes
 
-Giả sử namespace `edge` chứa pod `app=gateway`, namespace `app` chứa `app=order-api` và namespace `data` chứa `app=postgres`. API lắng nghe TCP 8080, DB lắng nghe TCP 5432; DNS cluster ở namespace `kube-system`.
+Suppose namespace `edge` runs pods with `app=gateway`, namespace `app` runs `app=order-api`, and namespace `data` runs `app=postgres`. The API listens on TCP 8080, the DB listens on TCP 5432, and cluster DNS is in `kube-system`.
 
-Chính sách sau **chọn các pod order-api** và chỉ mô tả các luồng ingress/egress cần thiết cho chúng:
+The following policy **selects `order-api` pods** and declares only the ingress/egress flows they need:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -226,96 +226,96 @@ spec:
           port: 53
 ```
 
-**Cách đọc và giới hạn:**
+**How to read this and its limitations:**
 
-1. Chỉ pod gateway có nhãn và namespace phù hợp được phép tạo kết nối TCP tới `order-api:8080` theo policy này. Một pod khác ở cùng namespace `edge` không tự có quyền chỉ vì ở cùng zone.
-2. `order-api` được phép kết nối tới pod PostgreSQL tương ứng trên TCP 5432 và DNS cluster trên TCP/UDP 53. Mọi luồng mới khác **không được policy này cho phép**; nếu workload cần gọi identity provider, message broker hoặc dịch vụ ngoài, phải thiết kế thêm đúng luồng cần thiết.
-3. NetworkPolicy chỉ có tác dụng khi CNI/network plugin thực thi loại policy đó. NetworkPolicy chuẩn là **cộng dồn quyền cho phép**: các policy khác cùng chọn pod có thể mở thêm luồng. Không thể suy ra “đã deny toàn bộ” nếu chưa rà soát policy khác.
-4. Hai phía của kết nối có thể cùng áp dụng chính sách: để API tới PostgreSQL thành công, phía PostgreSQL cũng cần cho phép ingress tương ứng nếu đã bị cách ly. Các nhãn của DNS pod thay đổi theo môi trường và phải được xác minh trước khi áp dụng.
-5. NetworkPolicy giới hạn kết nối, **không** xác thực người dùng ứng dụng và không thay mật khẩu DB, TLS, RBAC, backup hoặc phân quyền SQL. Ngoài ra cần kiểm tra các đường truy cập đặc biệt như host networking và các giới hạn của plugin đang sử dụng.
+1. Only gateway pods matching the specified labels and namespace may open TCP connections to `order-api:8080` under this policy. Another pod in the same `edge` namespace does not automatically gain access just by being in the same zone.
+2. `order-api` is permitted to connect to the matching PostgreSQL pods on TCP 5432 and cluster DNS on TCP/UDP 53. Any other new flow **is not allowed by this policy**; if the workload needs to call an identity provider, message broker, or external service, those exact required flows must be added by design.
+3. NetworkPolicy takes effect only when the CNI/network plugin enforces that policy type. Standard NetworkPolicies are **additive**: other policies selecting the same pods can open additional flows. You cannot infer "fully denied" without auditing other policies.
+4. Policies may apply on both ends of a connection: for the API to reach PostgreSQL successfully, the PostgreSQL side must also allow corresponding ingress if it is isolated. DNS pod labels vary across environments and must be verified before applying.
+5. NetworkPolicy restricts network connectivity; it does **not** authenticate application users and does not replace DB passwords, TLS, RBAC, backups, or SQL permissions. Special paths like host networking and plugin-specific limitations must also be checked.
 
-Trước khi đưa vào vận hành, đối chiếu chính sách trên với ma trận luồng thực tế, thử kết nối từ pod hợp lệ và pod bị chặn, đồng thời kiểm tra IPv6 nếu cluster dùng dual stack. Đừng dùng một chính sách minh họa như cấu hình sản xuất nếu topology chưa được xác minh.
+Before going to production, compare this policy against your actual flow matrix, test connectivity from both allowed and blocked pods, and verify IPv6 if the cluster uses dual stack. Do not treat an illustrative policy as production-ready without verifying the topology.
 
-## 8. Threat modeling: biến boundary thành câu hỏi bảo mật
+## 8. Threat Modeling: Turning Boundaries into Security Questions
 
-Một cách làm thực dụng là vẽ **Data Flow Diagram (DFD)** gồm tác nhân, process, kho dữ liệu và mũi tên trao đổi; sau đó đánh dấu boundary. Với mỗi luồng, phân tích nhóm mối đe dọa **STRIDE**:
+A practical approach is drawing a **Data Flow Diagram (DFD)** with actors, processes, data stores, and flow arrows, then marking boundaries. For each flow, analyze **STRIDE** threat categories:
 
-| STRIDE | Câu hỏi đặt tại boundary | Ví dụ với hệ thống đơn hàng |
+| STRIDE | Question to Ask at the Boundary | Order System Example |
 |---|---|---|
-| Spoofing – giả mạo | Ai có thể tự nhận danh tính khác? | Client tự thêm `X-User-Id` hoặc service giả mạo peer |
-| Tampering – sửa đổi | Dữ liệu/lệnh có thể bị sửa ở đâu? | Thay `orderId` hoặc thay payload trên đường không bảo vệ |
-| Repudiation – chối bỏ | Có bằng chứng để truy vết hoạt động không? | Không có audit log cho thao tác hoàn tiền |
-| Information disclosure – lộ thông tin | Luồng nào có thể làm lộ bí mật/dữ liệu? | API trả đơn hàng của tenant khác; log chứa access token |
-| Denial of service – từ chối dịch vụ | Boundary có thể bị làm cạn tài nguyên? | Request không giới hạn kích thước/tốc độ làm quá tải gateway |
-| Elevation of privilege – leo thang quyền | Quyền mới được cấp dựa trên giả định nào? | Chỉ cần đi qua VPN đã truy cập API quản trị |
+| Spoofing | Who can claim another identity? | Client injects `X-User-Id` or service impersonates a peer |
+| Tampering | Where can data or commands be altered? | Modifying `orderId` or payload over an unprotected path |
+| Repudiation | Is there evidence to trace actions? | Missing audit log for a refund operation |
+| Information disclosure | Which flow could leak secrets or data? | API returns another tenant's order; logs contain access tokens |
+| Denial of service | Can the boundary suffer resource exhaustion? | Unbounded request size/rate overloading the gateway |
+| Elevation of privilege | On what assumption are new privileges granted? | Passing through VPN grants access to admin APIs |
 
-### Ví dụ: từ một threat đến kiểm soát có thể kiểm chứng
+### Example: From a Threat to a Verifiable Control
 
-**Tài sản:** bản ghi đơn hàng và thông tin khách hàng. **Luồng:** trình duyệt → gateway → Order API → DB. **Threat:** người dùng A sửa `orderId` thành ID của B. **Điểm vượt boundary:** từ dữ liệu request do client kiểm soát sang quyết định đọc bản ghi tại API. **Kiểm soát:** xác thực danh tính, kiểm tra chủ sở hữu/role theo bản ghi, truy vấn giới hạn theo tenant, kiểm thử truy cập chéo tài khoản. **Bằng chứng:** test với hai tài khoản khác tenant phải cho thấy A không đọc được bản ghi của B, kể cả khi request đi qua gateway và có token hợp lệ.
+**Asset:** order records and customer details. **Flow:** browser → gateway → Order API → DB. **Threat:** user A changes `orderId` to B's ID. **Boundary crossed:** from client-controlled request data to record-reading decision at the API. **Controls:** identity authentication, per-record ownership/role check, tenant-scoped queries, cross-account access tests. **Evidence:** tests with two accounts in different tenants show A cannot read B's record, even through the gateway with a valid token.
 
-Điểm cốt lõi là xác định **ai có thể tạo dữ liệu**, **ai tiêu thụ dữ liệu** và **ai kiểm chứng giả định**. Gắn chữ “nội bộ” lên một service không loại bỏ được threat.
+The core point is identifying **who can produce data**, **who consumes data**, and **who verifies assumptions**. Labeling a service "internal" does not eliminate the threat.
 
-## 9. Kiểm thử ranh giới theo cả hai chiều
+## 9. Testing Boundaries in Both Directions
 
-Một policy chỉ có giá trị khi luồng hợp lệ hoạt động và luồng không hợp lệ bị từ chối. Có thể xây ma trận kiểm thử sau cho môi trường thử nghiệm:
+A policy is valuable only when valid flows succeed and invalid flows are rejected. Build the following test matrix for a staging/test environment:
 
-| Thử nghiệm | Kết quả kỳ vọng | Kiểm tra ở lớp nào? |
+| Test | Expected Result | Layer Tested |
 |---|---|---|
-| Client kết nối thẳng vào IP/cổng backend | Không có đường truy cập hoặc bị chặn | Topology, firewall, security group, ingress |
-| Gateway được phép gọi Order API qua cổng 8080 | Kết nối mạng thành công | NetworkPolicy/firewall |
-| Pod ngoài danh sách được phép gọi Order API | Kết nối bị chặn | NetworkPolicy/firewall và kiểm tra các policy cộng dồn |
-| Request không có chứng thực gọi endpoint cần đăng nhập | Bị từ chối, thường HTTP 401 | API/gateway tùy kiến trúc |
-| Token hợp lệ của A đọc đơn hàng B | Bị từ chối, thường HTTP 403 hoặc phản hồi che giấu tài nguyên theo thiết kế | Phân quyền nghiệp vụ |
-| Client tự đặt header `X-User-Id` và `X-Forwarded-For` | Không thể thay đổi danh tính/quyền đã xác thực | Trusted proxy và API |
-| API gửi traffic tới DB đúng cổng | Được phép với danh tính DB có quyền tối thiểu | Mạng + cơ sở dữ liệu |
-| API cố kết nối điểm đến Internet/metadata không nằm trong allowlist | Bị egress policy chặn | Egress firewall/proxy, DNS và xử lý SSRF |
-| Người dùng vào VPN rồi gọi thao tác admin thiếu quyền | Bị hệ thống đích từ chối | IAM/RBAC, kiểm tra thiết bị/phiên |
+| Client connects directly to backend IP/port | No route or connection blocked | Topology, firewall, security group, ingress |
+| Authorized gateway calls Order API on port 8080 | Network connection succeeds | NetworkPolicy/firewall |
+| Unlisted pod calls Order API | Connection blocked | NetworkPolicy/firewall and check for additive policies |
+| Unauthenticated request calls login-required endpoint | Denied, typically HTTP 401 | API/gateway depending on architecture |
+| Valid token for A reads B's order | Denied, typically HTTP 403 or resource-hiding response per design | Business authorization |
+| Client sets `X-User-Id` and `X-Forwarded-For` headers | Cannot alter authenticated identity/permissions | Trusted proxy and API |
+| API sends traffic to DB on proper port | Allowed with least-privilege DB identity | Network + database |
+| API attempts to reach unlisted Internet/metadata destination | Blocked by egress policy | Egress firewall/proxy, DNS, and SSRF handling |
+| User connects to VPN then calls unauthorized admin action | Denied by target system | IAM/RBAC, device/session checks |
 
-Nên kiểm tra cả **đường IPv4 và IPv6**, giao thức TCP/UDP được dùng, đường public và private, các endpoint phụ, ingress tạm thời, môi trường dự phòng và thay đổi sau deploy. Kết nối bị từ chối bởi firewall khác với phản hồi HTTP 403: hai kết quả đến từ những lớp kiểm soát khác nhau.
+Test both **IPv4 and IPv6 paths**, active TCP/UDP protocols, public and private routes, secondary endpoints, temporary ingresses, disaster-recovery environments, and post-deploy changes. A connection dropped by a firewall differs from an HTTP 403 response: those two results come from different control layers.
 
-### Telemetry và điều tra
+### Telemetry and Investigation
 
-Tại mỗi boundary đáng chú ý, xác định log/metric cần thu thập: kết nối bị chặn, request bị từ chối xác thực, quyết định phân quyền, lưu lượng bất thường giữa các zone, thay đổi policy, kết nối outbound hiếm gặp. Dùng correlation/request ID để nối dấu vết qua gateway và service. IDS/IPS hay NetFlow có thể giúp phát hiện quét cổng, lưu lượng ngang hoặc dữ liệu ra ngoài bất thường; cần kết hợp log ứng dụng vì sensor mạng có thể không thấy nội dung HTTPS/mTLS đã mã hóa.
+At each significant boundary, define logs/metrics to collect: blocked connections, rejected authentication requests, authorization decisions, anomalous inter-zone traffic, policy changes, and rare outbound connections. Use correlation/request IDs to stitch traces across gateways and services. IDS/IPS or NetFlow can help detect port scans, lateral traffic, or unusual exfiltration; combine with application logs since network sensors may not inspect encrypted HTTPS/mTLS payloads.
 
-Đặt cảnh báo có điều kiện và kiểm soát truy cập log: log chính nó có thể trở thành tài sản nhạy cảm. Kiểm thử việc ghi nhận cả trường hợp bị từ chối; một policy im lặng có thể khó đánh giá khi sự cố xảy ra.
+Configure conditional alerts and protect log access: logs themselves can become a sensitive asset. Verify that denied events are logged as well; a silent policy is hard to evaluate during an incident.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercise
 
-**Bối cảnh:** một công ty có ứng dụng web đặt hàng. Web gọi HTTPS vào gateway; gateway gọi Order API; API dùng PostgreSQL và cần gọi dịch vụ thanh toán bên thứ ba; nhân viên hỗ trợ dùng VPN để truy cập công cụ quản trị. Hiện tại tất cả VM và database ở chung một subnet, firewall cho phép mọi máy trong subnet truy cập mọi cổng.
+**Context:** a company operates an order web app. The web frontend calls the gateway over HTTPS; the gateway calls the Order API; the API uses PostgreSQL and must call a third-party payment service; support staff use a VPN to access admin tools. Currently, all VMs and the database sit in a single subnet, and the firewall allows every host in the subnet to access every port.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ ít nhất năm boundary có ý nghĩa: client–edge, edge–API, API–DB, API–payment, nhân viên–giao diện quản trị. Nêu chủ thể nguồn/đích và dữ liệu đi qua từng luồng.
-2. Đề xuất ma trận kết nối với nguồn, đích, giao thức/cổng, mục đích và danh tính bắt buộc. Xác định các kết nối mặc định cần chặn.
-3. Trả lời: Nếu nhân viên đã đăng nhập VPN, họ có tự động được xem mọi đơn hàng không? Nếu gateway đã xác minh JWT, tại sao API vẫn cần phân quyền?
-4. Viết ba ca kiểm thử âm tính nhằm chứng minh các ranh giới thật sự được thực thi.
+1. Draw at least five meaningful boundaries: client–edge, edge–API, API–DB, API–payment, staff–admin interface. Identify source/destination subjects and data crossing each flow.
+2. Propose a connectivity matrix showing source, destination, protocol/port, purpose, and required identity. Identify default connections to block.
+3. Answer: If a staff member has logged into the VPN, should they automatically see all orders? If the gateway already verified the JWT, why does the API still need authorization?
+4. Write three negative test cases proving that boundaries are genuinely enforced.
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Gateway được phép gọi API đúng cổng, API được phép gọi DB đúng cổng và gọi payment qua một lối egress được kiểm soát. Không công khai DB, không mở ngang mọi service.
-- VPN chỉ cung cấp một điều kiện/đường truy cập; công cụ quản trị vẫn phải xác thực, áp quyền theo vai trò và ghi audit. Gateway xác thực request không bảo đảm người gọi có quyền trên từng đơn hàng.
-- Thử truy cập DB từ client hoặc workload không được phép; giả mạo header danh tính ở phía client; thử tài khoản A truy cập đơn của B. Tất cả phải bị chặn bởi đúng lớp được thiết kế.
+- Gateway may call API on the right port; API may call DB on the right port and reach payment via a controlled egress path. Do not expose the DB publicly, and do not leave lateral access open across all services.
+- VPN provides only one access path/condition; the admin tool must still authenticate, enforce role-based permissions, and record audit logs. Gateway request authentication does not ensure the caller has rights to individual orders.
+- Attempt DB access from a client or unauthorized workload; spoof identity headers on the client side; attempt Account A reading B's order. All must be blocked at the designed control layer.
 
-## 11. Những hiểu lầm cần tránh
+## 11. Misconceptions to Avoid
 
-**“Ở cùng VPC nên hai service có thể tin nhau.”** VPC là phạm vi mạng; xác thực workload và quyền truy cập vẫn cần được xác định riêng. Một workload bị xâm nhập có thể trở thành điểm xuất phát cho di chuyển ngang.
+**"Two services are in the same VPC, so they can trust each other."** A VPC is a network scope; workload authentication and access rights still need separate enforcement. One compromised workload can become a launchpad for lateral movement.
 
-**“Đã bật WAF là hết rủi ro về authorization.”** WAF có thể chặn một số hành vi hoặc mẫu payload, nhưng không tự biết mọi quan hệ sở hữu dữ liệu và quy tắc nghiệp vụ.
+**"With a WAF enabled, authorization risk is gone."** A WAF can block certain behaviors or payload patterns, yet it cannot know all data ownership relationships and business rules.
 
-**“Bật HTTPS là đủ.”** HTTPS bảo vệ đường truyền và máy chủ được xác thực bằng chứng chỉ; không tự chứng minh người dùng được quyền làm việc đang yêu cầu.
+**"Enabling HTTPS is enough."** HTTPS protects the transport channel and authenticates the server via certificates; it does not prove the user is authorized to perform the requested action.
 
-**“Deny ingress là hệ thống không rò rỉ dữ liệu.”** Workload đã bị xâm nhập có thể đưa dữ liệu ra qua kết nối outbound nếu egress quá rộng.
+**"Denying ingress means the system cannot leak data."** A compromised workload can push data out through outbound connections if egress is overly broad.
 
-**“Có NetworkPolicy tức là chắc chắn chặn được.”** Phải xác nhận CNI thực thi, các policy khác không cho phép bổ sung, các luồng đặc biệt được xem xét và thử nghiệm thực tế đạt kỳ vọng.
+**"Having a NetworkPolicy guarantees blocking works."** You must confirm CNI enforcement, ensure other policies do not add extra allowances, account for special flows, and verify with live tests.
 
-## 12. Ghi nhớ và tự kiểm tra
+## 12. Takeaways and Self-Check
 
-Một trust boundary xuất hiện mỗi khi một dữ liệu, chủ thể hoặc quyền hạn đi vào phạm vi có giả định khác. Với mọi luồng, hãy ghi rõ **nguồn → đích → tài sản → mối đe dọa → điểm thực thi → phép thử**. Kết hợp phân đoạn mạng, kiểm tra danh tính, phân quyền tài nguyên, bảo vệ kênh truyền và giám sát sẽ giảm khả năng một điểm lỗi dẫn tới xâm nhập lan rộng.
+A trust boundary appears whenever data, a subject, or authority enters a domain with different assumptions. For every flow, record **source → destination → asset → threat → enforcement point → test**. Combining network segmentation, identity verification, resource authorization, transport protection, and monitoring reduces the chance that a single flaw leads to widespread compromise.
 
-Tự trả lời ba câu hỏi:
+Answer three questions on your own:
 
-1. **Vì sao mTLS giữa gateway và API chưa đủ để ngăn đọc đơn hàng của người khác?** Vì danh tính service và quyền truy cập của người dùng trên từng tài nguyên là hai quyết định khác nhau.
-2. **Nếu Order API chỉ nhận traffic từ gateway, còn ranh giới nào phía API cần thực thi?** Phân quyền cho từng chức năng/bản ghi/tenant, kiểm tra dữ liệu đầu vào, quyền tới DB và kiểm soát các kết nối outbound.
-3. **Cần bằng chứng gì để khẳng định data zone đã được cô lập?** Cấu hình policy có thể kiểm tra, ma trận kết nối mong muốn, thử nghiệm kết nối được phép và bị chặn từ nhiều nguồn, cùng log/telemetry xác nhận enforcement.
+1. **Why is mTLS between the gateway and API insufficient to prevent reading another user's order?** Because service identity and user access rights on individual resources are two distinct decisions.
+2. **If the Order API accepts traffic only from the gateway, which boundaries must the API still enforce?** Permissions per function/record/tenant, input validation, DB privileges, and outbound connection controls.
+3. **What evidence is needed to confirm the data zone is isolated?** Inspectable policy configurations, desired connectivity matrix, permitted and blocked connection tests from multiple sources, and logs/telemetry confirming enforcement.
 
-Các thuật ngữ nên nhớ: **trust boundary** (ranh giới tin cậy), **network segmentation** (phân đoạn mạng), **least privilege** (đặc quyền tối thiểu), **default deny** (mặc định từ chối), **north–south/east–west traffic** (lưu lượng vào-ra và ngang nội bộ), **lateral movement** (di chuyển ngang), **ingress/egress** (lưu lượng vào/ra), **authentication/authorization** (xác thực/phân quyền).
+Terms to remember: **trust boundary**, **network segmentation**, **least privilege**, **default deny**, **north–south/east–west traffic**, **lateral movement**, **ingress/egress**, **authentication/authorization**.

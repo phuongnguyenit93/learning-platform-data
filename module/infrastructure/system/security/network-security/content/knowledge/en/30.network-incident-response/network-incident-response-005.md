@@ -1,72 +1,72 @@
-# Chặn IOC tại DNS, firewall và proxy: containment nhiều lớp trong ứng phó sự cố mạng
+# Blocking IOCs at DNS, firewall, and proxy: multi-layer containment in network incident response
 
-Một SOC phát hiện máy trạm trong mạng doanh nghiệp liên tục truy vấn `beacon.bad.example.test`, sau đó tìm cách kết nối tới một địa chỉ IP không thuộc hệ thống được phê duyệt. Đội ứng phó có thể muốn chặn ngay để hạn chế command-and-control (C2), nhưng một quyết định quá rộng — chẳng hạn chặn cả dải IP của nhà cung cấp CDN chỉ vì một domain bị lợi dụng — có thể khiến hàng trăm dịch vụ hợp lệ ngừng hoạt động. Ngược lại, chỉ chặn một tên miền ở DNS cũng không đủ nếu mã độc đã biết địa chỉ IP hoặc dùng một resolver riêng.
+A SOC detects a corporate workstation repeatedly querying `beacon.bad.example.test` and attempting to connect to an unapproved IP address. The response team may want to block immediately to sever command-and-control (C2), yet an overly broad decision—such as blocking an entire CDN provider IP range just because one domain was abused—can take down hundreds of legitimate services. Conversely, blocking only a domain at DNS fails if the malware already knows the IP address or uses its own resolver.
 
-Vấn đề quan trọng không phải đơn thuần là *“thêm IOC vào blocklist”*, mà là **chặn đúng hành vi ở đúng điểm thực thi, đủ nhanh để giảm thiệt hại, có bằng chứng, có rollback và không làm mất kiểm soát hoạt động kinh doanh**.
+The core challenge is not merely *"adding an IOC to a blocklist,"* but **blocking the exact behavior at the right enforcement points—fast enough to reduce harm, backed by evidence, with a rollback plan, and without losing control over business operations**.
 
-**Indicator of Compromise (IOC)** là một dấu hiệu có thể hỗ trợ phát hiện hoạt động đã hoặc đang bị xâm nhập: tên miền, địa chỉ IP, URL, certificate fingerprint, file hash, process artifact hay một tổ hợp đặc điểm. Trong phạm vi bài này, chúng ta tập trung vào các IOC **có thể dùng tại DNS, firewall và proxy** — như FQDN, IPv4/IPv6, địa chỉ đích, cổng/giao thức, URL/host và đặc điểm kết nối.
+An **Indicator of Compromise (IOC)** is a clue that can aid in detecting past or ongoing compromise: a domain name, IP address, URL, certificate fingerprint, file hash, process artifact, or combination of attributes. Within this lesson, we focus on IOCs **usable at DNS, firewalls, and proxies**—such as FQDNs, IPv4/IPv6 addresses, destination ports/protocols, URLs/hosts, and connection characteristics.
 
-Bài học thuộc chương **Ứng phó sự cố mạng** trong module **SECURITY_NETWORK_SECURITY**. Những kỹ năng về phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, cloud, network telemetry, packet analysis và threat modeling sẽ được kết hợp để thực hiện **containment mạng theo bằng chứng**, không đồng nhất chặn chỉ báo với việc đã loại bỏ mã độc.
+This lesson belongs to the **Network Incident Response** chapter of the **SECURITY_NETWORK_SECURITY** module. Skills in segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, cloud, network telemetry, packet analysis, and threat modeling come together here to execute **evidence-based network containment**, without mistaking indicator blocking for malware eradication.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **IOC, indicator of attack (IOA), detection, containment, eradication và recovery**.
-2. Kiểm tra nguồn gốc, độ mới, mức tin cậy, ngữ cảnh và nguy cơ **false positive** trước khi chặn.
-3. Ánh xạ từng loại IOC đến **DNS resolver/RPZ, firewall egress/ingress và secure web proxy** có khả năng thực thi phù hợp.
-4. Thiết kế chính sách chặn theo **workload/user, destination, port, protocol, thời hạn và phạm vi** thay vì allow/deny rộng không kiểm soát.
-5. Hiểu sự khác nhau giữa **DNS name, resolved IP, SNI, HTTP Host, CONNECT authority, URL path và TLS identity**.
-6. Kiểm tra các đường vòng qua **DNS cache, hardcoded IP, DoH/DoT, QUIC/HTTP/3, VPN, NAT, IPv6, cloud private endpoints** và những kết nối đã thiết lập.
-7. Thiết lập triển khai canary, kiểm thử **blocked-path và business-positive control**, quan sát policy/log và rollback.
-8. Phối hợp IOC block với điều tra host, thu hồi credential, EDR, IAM và application authorization.
-9. Xây dựng playbook khẩn cấp, tiêu chí tự động hóa an toàn, vòng đời expiry/review và hậu kiểm.
+1. Distinguish **IOCs, indicators of attack (IOAs), detection, containment, eradication, and recovery**.
+2. Verify provenance, freshness, confidence, context, and **false-positive** risk before blocking.
+3. Map each IOC type to **DNS resolvers/RPZ, egress/ingress firewalls, and secure web proxies** with matching enforcement capabilities.
+4. Design blocking policies scoped by **workload/user, destination, port, protocol, expiration, and blast radius** instead of uncontrolled broad allows/denies.
+5. Understand the differences among **DNS name, resolved IP, SNI, HTTP Host, CONNECT authority, URL path, and TLS identity**.
+6. Check bypasses via **DNS caches, hardcoded IPs, DoH/DoT, QUIC/HTTP/3, VPNs, NAT, IPv6, cloud private endpoints**, and already-established connections.
+7. Set up canary rollouts, run **blocked-path negative tests and business-positive controls**, inspect policy/log hits, and execute rollbacks.
+8. Coordinate IOC blocks with host investigations, credential revocation, EDR, IAM, and application authorization.
+9. Build emergency playbooks, safe automation criteria, expiry/review lifecycles, and post-incident reviews.
 
-> **Giới hạn thực hành:** Tên miền dạng `example.test`, các dải địa chỉ tài liệu `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` và `2001:db8::/32` chỉ dành cho ví dụ. Không sử dụng các chỉ báo giả định trong chính sách production. Không thử truy cập cơ sở hạ tầng độc hại thật, không triển khai chặn mạng ngoài phạm vi có quyền và không xuất bản dữ liệu/credentials điều tra nhạy cảm.
+> **Practice boundaries:** Domains like `example.test` and documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, and `2001:db8::/32` are illustrative only. Never deploy fictional indicators into production policies. Never probe real malicious infrastructure, never deploy network blocks outside authorized scope, and never publish sensitive investigation data or credentials.
 
-## 1. Vì sao phải chặn IOC trong incident response?
+## 1. Why block IOCs during incident response?
 
-### 1.1. IOC block nhằm làm gì?
+### 1.1. What do IOC blocks aim to achieve?
 
-Các mục tiêu có thể là:
+Potential objectives include:
 
-- **Ngắt kết nối C2:** hạn chế máy nhiễm nhận lệnh hoặc báo trạng thái ra ngoài.
-- **Giảm exfiltration:** chặn những destination được xác nhận là kênh thoát dữ liệu.
-- **Giới hạn tải xuống payload:** ngăn truy cập tên miền/URL phát tán mã độc hoặc phishing.
-- **Khoanh vùng sự cố:** chặn đường lateral movement tới mục tiêu cụ thể.
-- **Giữ thời gian điều tra:** giảm khả năng attacker tiếp tục hành động trong lúc SOC xác định phạm vi.
-- **Bảo vệ các máy chưa bị ảnh hưởng:** giảm khả năng truy cập cùng infrastructure bị đánh giá nguy hiểm.
-- **Tạo tín hiệu giám sát:** theo dõi những nguồn tiếp tục tìm cách giao tiếp với chỉ báo đã bị chặn.
+- **Sever C2 communications:** stop infected hosts from receiving commands or reporting status externally.
+- **Curb exfiltration:** block destinations confirmed as data egress channels.
+- **Limit payload downloads:** prevent access to domains/URLs distributing malware or phishing.
+- **Contain the incident:** block lateral movement paths toward specific targets.
+- **Buy investigation time:** hinder ongoing attacker actions while the SOC determines scope.
+- **Protect unaffected machines:** reduce the chance of additional hosts reaching infrastructure assessed as malicious.
+- **Generate monitoring signals:** track which sources continue attempting to reach blocked indicators.
 
-**Chặn IOC không tự xóa persistence, gỡ mã độc, thu hồi token đã lộ, vá lỗ hổng hay đảm bảo dữ liệu chưa bị lấy đi.** Đó là hành động **containment**, thường cần phối hợp host isolation, EDR và identity response.
+**Blocking an IOC does not by itself remove persistence, clean malware, revoke exposed tokens, patch vulnerabilities, or guarantee data was not taken.** It is a **containment** action that typically pairs with host isolation, EDR, and identity response.
 
-### 1.2. Đặt IOC block vào vòng đời ứng phó
+### 1.2. Placing IOC blocks in the response lifecycle
 
 ```mermaid
 flowchart LR
-    A["Phát hiện tín hiệu"] --> B["Xác minh IOC + phạm vi"]
-    B --> C["Đánh giá rủi ro & phê duyệt"]
+    A["Detect signal"] --> B["Verify IOC + scope"]
+    B --> C["Assess risk & approve"]
     C --> D["Contain: DNS / Firewall / Proxy"]
-    D --> E["Xác minh ALLOW/DENY + telemetry"]
-    E --> F["Điều tra và loại bỏ nguyên nhân"]
-    F --> G["Khôi phục, giám sát và hết hạn rule"]
-    G --> H["Hậu kiểm, cập nhật detection"]
+    D --> E["Verify ALLOW/DENY + telemetry"]
+    E --> F["Investigate & eradicate root cause"]
+    F --> G["Recover, monitor & expire rule"]
+    G --> H["Post-incident review, update detections"]
 ```
 
-Trong một sự cố cấp bách, containment có thể triển khai **trước khi toàn bộ root cause rõ ràng**, nhưng phải ghi **lý do, phạm vi, owner, deadline và rollback**. Không cần có kết luận cuối cùng về mã độc mới được chặn một endpoint nguy hiểm đã có bằng chứng rõ; tuy nhiên thiếu thông tin về shared hosting/CDN có thể khiến hành động quá rộng.
+During an urgent incident, containment may roll out **before full root cause is clear**, provided **rationale, scope, owner, deadline, and rollback** are recorded. You do not need a final malware verdict to block a clearly evidenced harmful endpoint; however, ignoring shared hosting/CDN context can make the action overly broad.
 
-### 1.3. IOC khác IOA
+### 1.3. IOCs differ from IOAs
 
-| Dạng chỉ báo | Ví dụ | Giá trị | Hạn chế |
+| Indicator type | Example | Value | Limitations |
 |---|---|---|---|
-| **Domain IOC** | `beacon.bad.example.test` | Chặn qua DNS/proxy hostname | Thay domain, cache, IP direct hoặc DoH bypass |
-| **IP IOC** | Một host C2 có IP xác nhận | Chặn ở firewall L3/L4 | Cloud IP có thể chia sẻ/tái phân bổ |
-| **URL IOC** | `https://portal.example.test/login-fake` | Proxy/browser/email protection có thể chặn chi tiết | HTTP path HTTPS bị mã hóa nếu không giải mã |
-| **File hash IOC** | SHA-256 của payload | Endpoint/EDR kiểm tra artifact | Không thể chặn bằng DNS/firewall một cách trực tiếp |
-| **TLS certificate fingerprint** | Hash chứng chỉ hoặc key theo ngữ cảnh | Endpoint/proxy/cert telemetry nếu khả dụng | Cert rotation; nhiều handshake fields mã hóa |
-| **IOA/hành vi** | Service account mới gọi 100 admin endpoints | Giúp phát hiện biến thể chưa có IOC tĩnh | Cần baseline/context, dễ false positive |
+| **Domain IOC** | `beacon.bad.example.test` | Blocked via DNS/proxy hostname | Domain rotation, caches, direct IP, or DoH bypass |
+| **IP IOC** | Confirmed C2 host IP | Blocked at L3/L4 firewall | Cloud IPs may be shared or reallocated |
+| **URL IOC** | `https://portal.example.test/login-fake` | Proxies/browsers/email security can block granularly | HTTPS path encrypted unless TLS-inspected |
+| **File hash IOC** | Payload SHA-256 | Endpoint/EDR artifact checks | Cannot be blocked directly by DNS/firewalls |
+| **TLS certificate fingerprint** | Cert or key hash in context | Endpoint/proxy/cert telemetry if available | Cert rotation; many handshake fields encrypted |
+| **IOA / behavioral** | New service account calling 100 admin endpoints | Catches variants lacking static IOCs | Needs baseline/context; prone to false positives |
 
-IOC là **bằng chứng gợi ý**, không phải bản án độc lập. Một DNS lookup tới domain nghi vấn có thể do sandbox phân tích, threat intelligence checker, security product hoặc malware; cần xác minh source/intent và thời điểm.
+An IOC is **suggestive evidence**, not an independent verdict. A DNS lookup to a suspect domain might come from an analysis sandbox, threat-intel checker, security tool, or malware; verify source/intent and timing.
 
-### 1.4. Một địa chỉ độc hại không nói lên toàn bộ host
+### 1.4. One bad address does not define an entire host
 
 ```text
 IOC: destination 203.0.113.24
@@ -81,19 +81,19 @@ Questions before blocking:
   Is there a narrower FQDN/URL/method to block?
 ```
 
-Đặc biệt ở cloud, cùng IP có thể phục vụ nhiều tenants, hoặc một IP đã được giải phóng/tái phân bổ. **Đừng suy từ một kết nối quá khứ rằng toàn bộ CIDR/ASN vẫn độc hại hôm nay.**
+Especially in the cloud, one IP can serve many tenants or be released and reassigned. **Never assume from a past connection that an entire CIDR/ASN remains malicious today.**
 
-## 2. Ba lớp chặn bổ trợ: DNS, firewall và proxy
+## 2. Three complementary blocking layers: DNS, firewall, and proxy
 
-### 2.1. So sánh nhanh
+### 2.1. Quick comparison
 
-| Lớp | Đối tượng phù hợp | Điểm mạnh | Giới hạn |
+| Layer | Best suited for | Strengths | Limitations |
 |---|---|---|---|
-| **DNS security/resolver** | FQDN, zone/name patterns, query policy | Ngăn phân giải tên ở resolver kiểm soát | Không chặn IP hardcoded, DNS đã cache hoặc DNS bypass |
-| **Firewall L3/L4** | IPv4/IPv6, port, protocol, zone/interface/workload | Không phụ thuộc tên miền khi đã có IP, áp tại đường mạng | Không biết URL path/JWT; IP có thể dùng chung |
-| **HTTP(S) proxy/SWG** | Hostname/CONNECT authority, HTTP URL khi quan sát được, user/app policy | Chính sách theo ứng dụng/user, logs và web control | HTTPS path thường mã hóa nếu chỉ tunnel; traffic bypass proxy |
+| **DNS security/resolver** | FQDNs, zone/name patterns, query policies | Stops name resolution at managed resolvers | Misses hardcoded IPs, cached DNS, or DNS bypasses |
+| **L3/L4 Firewall** | IPv4/IPv6, ports, protocols, zones/interfaces/workloads | Domain-independent once IP is known; enforces on network path | Unaware of URL paths/JWTs; IPs may be shared |
+| **HTTP(S) Proxy/SWG** | Hostname/CONNECT authority, visible HTTP URLs, user/app policy | App/user-aware policy, rich logs, web controls | HTTPS path encrypted in tunnel-only mode; proxy-bypass traffic |
 
-Tầng không chặn thay thế được toàn bộ tầng khác. Ví dụ:
+No single blocking layer replaces all others. For example:
 
 ```text
 DNS policy:
@@ -109,7 +109,7 @@ Endpoint/identity:
   Isolate compromised device, revoke stolen credentials.
 ```
 
-### 2.2. Một sơ đồ tham chiếu
+### 2.2. A reference diagram
 
 ```mermaid
 flowchart LR
@@ -128,38 +128,38 @@ flowchart LR
     C --> P
 ```
 
-Đây là **sơ đồ chức năng**, không đảm bảo toàn bộ traffic luôn đi `firewall → proxy`. Một ứng dụng có thể gọi trực tiếp Internet, sử dụng private service endpoint, VPN/SD-WAN khác, hoặc proxy chỉ kiểm soát HTTP(S). Mỗi chính sách phải gắn với **điểm thực thi và đường dữ liệu đã xác minh**.
+This is a **functional diagram**, not a guarantee that all traffic flows `firewall → proxy`. An app may reach the Internet directly, use a private service endpoint, traverse another VPN/SD-WAN, or only HTTP(S) may use the proxy. Bind every policy to **verified enforcement points and data paths**.
 
-### 2.3. Chặn theo chiều nào?
+### 2.3. Which direction should you block?
 
-- **Outbound/egress:** thường ưu tiên khi muốn ngăn máy bị nghi nhiễm gọi C2 hoặc exfiltration endpoint.
-- **Inbound/ingress:** phù hợp khi IOC là nguồn đang quét/tấn công dịch vụ công khai, nhưng IP người dùng có thể qua CGNAT, CDN hoặc proxy nên cần cẩn thận.
-- **East–west:** cần firewall nội bộ/CNI/host policy khi attacker di chuyển giữa workloads, không phụ thuộc Internet gateway.
-- **Remote access/ZTNA:** có thể dùng danh tính người dùng/thiết bị/session để hạn chế kết nối; một IP VPN NAT không đại diện từng user.
+- **Outbound/egress:** usually prioritized to stop suspect machines from calling C2 or exfiltration endpoints.
+- **Inbound/ingress:** fits when the IOC is a source scanning/attacking public services, though user IPs behind CGNAT, CDNs, or proxies require caution.
+- **East–west:** internal firewalls/CNI/host policies are required when attackers move between workloads independently of Internet gateways.
+- **Remote access/ZTNA:** restrict connections using user/device/session identity; a VPN NAT IP does not represent individual users.
 
-Chặn outbound một IOC không chặn attacker đã có quyền truy cập ứng dụng nội bộ hoặc mã độc sử dụng những destinations mới.
+Blocking outbound to an IOC does not stop an attacker already inside an internal app or malware switching to new destinations.
 
-### 2.4. Quyền thực thi ở đâu quan trọng hơn nơi tạo rule
+### 2.4. Where enforcement executes matters more than where rules are authored
 
-Một IOC được gửi tới SOAR hoặc management console chưa chắc đã tới được tất cả PEP:
+An IOC pushed to SOAR or a management console has not necessarily reached every PEP:
 
-- DNS resolver ở chi nhánh có thể chưa nhận policy.
-- Firewall standby có thể chưa sync hoặc policy không match zone.
-- Proxy chỉ dành cho browser, workload CLI đi direct Internet.
-- Cloud workloads có egress qua NAT gateway khác.
-- Kubernetes CNI/host-level flow không đi qua proxy.
-- IPv6 có đường riêng dù IPv4 đã bị deny.
+- A branch DNS resolver may lack the updated policy.
+- A standby firewall may be out of sync or mismatch the zone.
+- The proxy may govern browsers only, while CLI workloads hit the Internet directly.
+- Cloud workloads may egress through a different NAT gateway.
+- Kubernetes CNI/host-level flows may bypass the proxy.
+- IPv6 may retain an open path even after IPv4 is denied.
 
-Vì vậy phải **kiểm tra trên lưu lượng thật hoặc synthetic lab flow từ đúng nguồn** thay vì chỉ chụp màn hình control plane báo đã thêm rule.
+Always **verify on real or synthetic lab traffic from the exact source** instead of relying on a control-plane screenshot showing the rule added.
 
-## 3. Kiểm tra và chuẩn hóa IOC trước khi đưa vào blocklist
+## 3. Validating and normalizing IOCs before blocklisting
 
-### 3.1. Tối thiểu phải có provenance và thời hạn
+### 3.1. Minimum requirement: provenance and expiration
 
-Một IOC record đủ dùng:
+A usable IOC record:
 
 ```yaml
-# Schema minh họa do bài học định nghĩa, KHÔNG phải API một sản phẩm.
+# Illustrative schema defined for this lesson, NOT a vendor API.
 indicator_id: ir-2026-045-ioc-01
 type: fqdn
 value: beacon.bad.example.test
@@ -178,33 +178,33 @@ expiry_utc: "2026-12-02T01:00:00Z"
 rollback_reference: "change-ir-2026-045"
 ```
 
-Những ngày/ID ở đây chỉ là ví dụ. **Thời hạn một rule phải xuất phát từ rủi ro/thỏa thuận của incident**, không có một TTL chuẩn phù hợp mọi IOC.
+Dates and IDs here are examples. **Rule lifetime must come from incident risk/agreement**—no single TTL fits every IOC.
 
-### 3.2. Nguồn IOC và mức tin cậy
+### 3.2. IOC sources and confidence
 
-| Nguồn | Giá trị | Việc cần làm |
+| Source | Value | Required action |
 |---|---|---|
-| Telemetry nội bộ đã xác minh | Liên hệ trực tiếp một asset/event | Kiểm tra source identity, timestamp, kết nối có thực sự thành công |
-| EDR/IDS alert | Có detection context/process | Loại false positives và kiểm tra alert policy |
-| Feed threat intelligence | Mở rộng IOC cần chú ý | Kiểm tra độ mới, danh tiếng feed, confidence, duplication |
-| Incident vendor/partner | Có thể chứa IoCs chuyên biệt theo chiến dịch | Xác minh provenance, license/handling và relevance |
-| Community report | Phát hiện sớm biến thể | Không tự chặn phạm vi lớn nếu bằng chứng yếu |
+| Verified internal telemetry | Directly tied to an asset/event | Check source identity, timestamp, and whether connection succeeded |
+| EDR/IDS alert | Includes detection/process context | Filter false positives and inspect alert policy |
+| Threat intelligence feed | Expands watchlists | Check freshness, feed reputation, confidence, deduplication |
+| Incident vendor/partner | Campaign-specific IOCs | Verify provenance, licensing/handling, and relevance |
+| Community reports | Early warning of variants | Do not auto-block broadly on weak evidence |
 
-Lọc IOC theo **độ tin cậy, độ chính xác, mức tác động và khả năng đảo ngược**, không đơn giản cho mọi feed vào một danh sách “deny forever”.
+Filter IOCs by **confidence, precision, impact, and reversibility**, rather than dumping every feed into a "deny forever" list.
 
 ### 3.3. Domain/FQDN normalization
 
-Trước khi chặn domain:
+Before blocking a domain:
 
-1. Tách hostname khỏi `scheme`, path, query string và port.
-2. Xử lý trailing dot (nếu nguồn chứa) và case-insensitive DNS name matching.
-3. Kiểm tra định dạng tên miền, IDN/Unicode và A-label Punycode.
-4. Xác định chính xác **apex** và các subdomain cần áp.
-5. Kiểm tra **public suffix** để tránh chặn toàn bộ nhà cung cấp/shared hosting.
-6. So domain mới với allowlist/critical business services.
-7. Ghi lý do tại sao chọn exact match hoặc suffix/wildcard match.
+1. Strip `scheme`, path, query string, and port to isolate the hostname.
+2. Handle trailing dots (if present in source) and case-insensitive DNS matching.
+3. Validate domain syntax, IDN/Unicode, and Punycode A-labels.
+4. Identify the exact **apex** and subdomains in scope.
+5. Check **public suffixes** to avoid blocking an entire hosting provider or shared platform.
+6. Cross-check against allowlists and critical business services.
+7. Document why exact match vs suffix/wildcard match was chosen.
 
-Ví dụ:
+Example:
 
 ```text
 Observed URL:
@@ -220,54 +220,54 @@ Suffix/wildcard semantics:
   depend on resolver/proxy product; do not assume all match apex.
 ```
 
-Một rule `*.example.test` thường **không nhất thiết** match `example.test`; với wildcard DNS nó cũng có semantics cụ thể. Đừng chặn cả `example.test` khi IOC thực chỉ là một subdomain thuộc nhiều tenants.
+A `*.example.test` rule typically **does not necessarily** match `example.test`; wildcard DNS also follows specific rules. Never block all of `example.test` when the real IOC is one multi-tenant subdomain.
 
 ### 3.4. IP/CIDR normalization
 
-- Phân biệt **IPv4** và **IPv6**.
-- Xác định **IP duy nhất** so với CIDR; một rule `/24` IPv4 rộng hơn rất nhiều so với `/32`.
-- Kiểm tra ASN/provider/shared load balancer/CDN và khả năng IP đổi chủ.
-- Phân biệt IP *thấy ở packet* với IP *do DNS phân giải*, *NAT* hoặc *proxy* cung cấp.
-- Nếu feed có `ip:port` hoặc protocol, giữ nguyên context thay vì chặn toàn bộ ports.
-- Phân biệt đích thực với source public NAT/CDN ingress của user.
+- Distinguish **IPv4** from **IPv6**.
+- Distinguish a **single IP** from a CIDR; an IPv4 `/24` rule is vastly broader than `/32`.
+- Inspect ASN/provider/shared load balancer/CDN status and IP churn likelihood.
+- Distinguish an IP *seen on the wire* from one returned by *DNS*, *NAT*, or a *proxy*.
+- If the feed includes `ip:port` or protocol, preserve that context instead of blocking all ports.
+- Distinguish true malicious destinations from shared user public NAT/CDN ingress IPs.
 
-Ví dụ:
+Example:
 
 ```text
 Precise IOC:  203.0.113.24/32, tcp/443, egress
 Broad rule:   203.0.113.0/24, any protocol, any direction
 ```
 
-Hai rule không tương đương. Broad rule có thể làm gián đoạn các tenants/partners không liên quan dù một IOC ban đầu chính xác.
+These two rules are not equivalent. The broad rule can disrupt unrelated tenants/partners even when the original IOC was accurate.
 
-### 3.5. URL normalization khó hơn hostname
+### 3.5. URL normalization is harder than hostnames
 
-Một URL có thể có:
+A URL can involve:
 
 - `scheme` (`http`, `https`).
 - Host, IDN, port.
-- Path case sensitivity phụ thuộc app.
-- Percent-encoding và normalization/redirect semantics.
-- Query parameters chứa session tokens hoặc IDs.
-- Fragment `#...` thường **không gửi trong HTTP request tới server**.
+- App-dependent path case sensitivity.
+- Percent-encoding and normalization/redirect semantics.
+- Query parameters holding session tokens or IDs.
+- Fragments `#...`, which are usually **never sent in HTTP requests to the server**.
 
-**Không log nguyên URL chứa token/PII**. URL IOC nên được lưu theo cấu trúc, redact phần nhạy cảm và xác định việc chặn nên ở **exact URL, path prefix hay hostname**. Với HTTPS qua CONNECT tunnel, proxy không TLS-inspect thường **không thấy path/query** nên không thể cam kết chặn chính xác URL path.
+**Never log raw URLs containing tokens/PII.** Store URL IOCs structurally with sensitive parts redacted, and specify whether blocking targets **exact URL, path prefix, or hostname**. Over HTTPS CONNECT tunnels, proxies without TLS inspection generally **cannot see paths/queries**, so they cannot promise URL-path blocking.
 
-### 3.6. IOC có thể là tài nguyên chia sẻ
+### 3.6. IOCs can be shared resources
 
-Các nguồn false positive thường gặp:
+Common false-positive sources include:
 
-- CDN/shared IP của nhiều domains.
-- SaaS multi-tenant subdomain hoặc common login endpoints.
-- Domain vừa bị tái phân bổ/chuyển chủ.
-- Cloud object storage cùng bucket/CDN path với nội dung hợp lệ.
-- Dynamic DNS hoặc DNS load balancing/fast-flux.
-- IP dùng cho threat-intel sandbox/testing.
-- URL chứa redirect chains, signed URLs hết hạn.
+- CDN/shared IPs hosting many domains.
+- Multi-tenant SaaS subdomains or shared login endpoints.
+- Recently reallocated/transferred domains.
+- Cloud object storage buckets/CDN paths shared with benign content.
+- Dynamic DNS or DNS load balancing / fast-flux.
+- IPs belonging to threat-intel sandboxes/testing.
+- Redirect chains or expired signed URLs.
 
-Nếu IOC có **low specificity**, ưu tiên quan sát thêm, giới hạn scope hoặc chọn lớp có thể phân biệt chính xác hơn (ví dụ proxy hostname thay vì IP chia sẻ).
+For **low-specificity** IOCs, prefer monitoring, narrowing scope, or choosing a more granular layer (such as proxy hostname instead of shared IP).
 
-### 3.7. Decision record quan trọng như IOC
+### 3.7. The decision record matters as much as the IOC
 
 ```text
 IOC value/type:
@@ -284,13 +284,13 @@ How to prove block worked:
 How to undo:
 ```
 
-Đây là cơ sở để một người trực ca khác hiểu **tại sao** rule tồn tại, không chỉ thấy một IP khó hiểu trong firewall policy.
+This explains to the next shift **why** a rule exists rather than leaving a mysterious IP in a firewall policy.
 
-## 4. Chặn IOC tại DNS: can thiệp vào bước phân giải tên
+## 4. Blocking IOCs at DNS: intervening in name resolution
 
-### 4.1. Điều gì xảy ra trong một DNS block?
+### 4.1. What happens during a DNS block?
 
-Một thiết bị muốn truy cập `beacon.bad.example.test` có thể cần hỏi resolver để lấy bản ghi `A`/`AAAA` hoặc các loại bản ghi liên quan. Một resolver do doanh nghiệp kiểm soát có thể **áp policy trước khi trả dữ liệu DNS**.
+A device wanting to reach `beacon.bad.example.test` typically queries a resolver for `A`/`AAAA` or related records. An enterprise-controlled resolver can **apply policy before returning DNS answers**.
 
 ```mermaid
 sequenceDiagram
@@ -310,38 +310,38 @@ sequenceDiagram
     end
 ```
 
-Sơ đồ mô tả **luồng logic**; không nhất thiết sản phẩm hỏi RPZ engine bằng một network call trên từng query. DNS policies có thể được đánh giá trong resolver, ở DNS security gateway hoặc endpoint agent.
+This illustrates **logical flow**; products do not necessarily make a separate network call per query to an RPZ engine. Policies may be evaluated inside the resolver, at a DNS security gateway, or on an endpoint agent.
 
-### 4.2. Các kiểu phản hồi và ý nghĩa
+### 4.2. Response types and their implications
 
-| Kiểu | Diễn giải | Hệ quả cần lưu ý |
+| Type | Interpretation | Consequences to note |
 |---|---|---|
-| **NXDOMAIN** | Tên được trả như không tồn tại theo policy | App có thể fail nhanh; negative DNS cache giữ kết quả trong thời gian nhất định |
-| **REFUSED** | Resolver từ chối thực hiện truy vấn theo policy | App có thể retry hoặc đổi resolver tùy cấu hình |
-| **NODATA / NOERROR không có answer** | Không có RRset của loại được hỏi theo phản hồi | Hành vi client/cache khác NXDOMAIN |
-| **Sinkhole A/AAAA** | Trả địa chỉ kiểm soát thay vì đích thực | Có thể quan sát attempts nhưng phải bảo vệ sinkhole và privacy |
-| **Walled-garden/block page** | Chuyển sang dịch vụ thông báo theo cơ chế phù hợp | Với HTTPS có thể gặp TLS certificate mismatch; không tùy ý giả certificate |
-| **Silent drop/timeouts** | Không trả lời DNS | Dễ gây retry/độ trễ, khó phân biệt outage và block |
+| **NXDOMAIN** | Name returned as non-existent per policy | Apps may fail fast; negative DNS caches hold result per TTL |
+| **REFUSED** | Resolver refuses to process query per policy | Clients may retry or fail over to another resolver |
+| **NODATA / NOERROR without answer** | No RRset for queried type per response | Client/caching behavior differs from NXDOMAIN |
+| **Sinkhole A/AAAA** | Returns defender-controlled IP instead of real target | Reveals connection attempts, but requires protecting sinkhole and privacy |
+| **Walled-garden / block page** | Redirects to notice page where supported | HTTPS triggers TLS cert mismatch; never forge arbitrary certs |
+| **Silent drop / timeouts** | No DNS reply sent | Causes retries/latency; hard to distinguish outage from block |
 
-Không giả mọi sản phẩm hỗ trợ tất cả response types. **DNSSEC và signed answers** cần được đánh giá khi resolver sửa kết quả bằng local response policy: downstream DNSSEC validation và cách resolver xử lý local policy khác nhau; tránh “sửa” bằng cách vô hiệu hóa validation trên diện rộng.
+Do not assume every product supports every response type. **DNSSEC and signed answers** require evaluation when resolvers rewrite results via local policy: downstream validation and policy behavior vary across implementations; never "fix" this by disabling validation globally.
 
-### 4.3. RPZ là gì?
+### 4.3. What is RPZ?
 
-**Response Policy Zone (RPZ)** là cách nhiều DNS recursive resolvers (ví dụ các triển khai hỗ trợ RPZ) áp chính sách lên tên miền/response theo cú pháp và cơ chế của sản phẩm. Một số kỹ thuật sử dụng:
+**Response Policy Zone (RPZ)** allows recursive DNS resolvers (such as implementations supporting RPZ) to apply policies over domain names/responses per product syntax and mechanics. Common techniques include:
 
-- `QNAME` trigger theo tên được truy vấn.
-- Triggers dựa trên địa chỉ IP của câu trả lời hoặc nameserver, nếu resolver hỗ trợ.
-- Actions như local-data, NXDOMAIN, NODATA hoặc PASSTHRU theo implementation.
+- `QNAME` triggers matching the queried name.
+- Triggers matching answer IPs or nameservers, if supported by the resolver.
+- Actions such as local-data, NXDOMAIN, NODATA, or PASSTHRU per implementation.
 
-RPZ là **policy response**, không nhất thiết là việc xóa domain khỏi authoritative DNS của Internet. Chỉ những clients **đang sử dụng resolver chịu policy** mới nhận kết quả đã điều chỉnh.
+RPZ is a **policy response**, not removing a domain from Internet authoritative DNS. Only clients **using the policy-enforcing resolver** receive altered answers.
 
-### 4.4. Mẫu RPZ lab minh họa
+### 4.4. Illustrative lab RPZ snippet
 
-Một ví dụ policy zone dùng với một resolver hỗ trợ cú pháp RPZ kiểu BIND:
+Example policy zone for a resolver supporting BIND-style RPZ syntax:
 
 ```dns
-; MINH HỌA zone contents. Chỉ dùng trong isolated DNS lab
-; sau khi cấu hình resolver được kiểm tra theo phiên bản.
+; ILLUSTRATIVE zone contents. Use only in an isolated DNS lab
+; after verifying resolver configuration for your exact version.
 $TTL 60
 $ORIGIN rpz.lab.example.test.
 @ IN SOA localhost. hostmaster.localhost. (
@@ -357,15 +357,15 @@ beacon.bad.example.test    CNAME .
 *.bad.example.test         CNAME .
 ```
 
-Trong một triển khai RPZ kiểu BIND, **`CNAME .` có thể biểu thị chính sách NXDOMAIN**; các ví dụ ở đây chỉ là tên giả. Cấu hình resolver để *enable response-policy*, zone origin, transfer/update, rule precedence và exception behavior **không được cung cấp** vì phụ thuộc môi trường. **Không copy snippet vào resolver production** rồi cho rằng policy đã được kích hoạt.
+In BIND-style RPZ, **`CNAME .` expresses an NXDOMAIN policy**; all names here are fictional. Resolver configuration to *enable `response-policy`*, zone origin, transfers/updates, rule precedence, and exception behavior **are omitted** because they are environment-specific. **Never paste this snippet into a production resolver** assuming policy is active.
 
-Trong ví dụ này, **owner names không có dấu chấm kết thúc** vì là các tên tương đối trong RPZ zone: `beacon.bad.example.test` được ghi thành owner thuộc `rpz.lab.example.test.` theo cú pháp zone file, đại diện cho QNAME trigger của domain gốc. Nếu viết FQDN owner tuyệt đối bên ngoài zone, resolver có thể bỏ qua dữ liệu ngoài zone. Khi dùng BIND thật cần kiểm tra syntax và kết quả query theo phiên bản trước khi triển khai.
+Here, **owner names lack trailing dots** because they are relative names inside the RPZ zone: `beacon.bad.example.test` becomes an owner under `rpz.lab.example.test.` per zone-file syntax, representing the QNAME trigger for the target domain. Writing an absolute out-of-zone FQDN owner may cause the resolver to ignore out-of-zone data. Always verify syntax and query responses on your actual BIND version before deployment.
 
-Lưu ý: `*.bad.example.test` không nhất thiết bao phủ apex `bad.example.test`. Với một giải pháp DNS security khác, wildcard/suffix match có semantics khác. Phải kiểm thử apex/subdomain/exact match.
+Note: `*.bad.example.test` does not automatically cover the apex `bad.example.test`. Other DNS security solutions have differing wildcard/suffix semantics. Always test apex, subdomain, and exact matches.
 
-### 4.5. DNS sinkhole dùng để quan sát, không phải “kết thúc incident”
+### 4.5. DNS sinkholes provide visibility, not "incident closure"
 
-Nếu resolver trả địa chỉ sinkhole do tổ chức kiểm soát:
+If a resolver returns a defender-controlled sinkhole IP:
 
 ```text
 Compromised host
@@ -374,101 +374,101 @@ Compromised host
          └─ Host attempts connection to sinkhole
 ```
 
-Sinkhole có thể giúp xác định còn những hosts nào đang thử liên lạc, nhưng:
+Sinkholes help reveal which hosts are still trying to beacon, but:
 
-- Có thể thu thông tin nhạy cảm hoặc nội dung từ clients → cần privacy/security controls.
-- Một HTTP/TLS client có thể nhận lỗi certificate hoặc kết nối timeout.
-- Sinkhole phải có đủ capacity, network isolation và policy chặn hành vi không mong muốn.
-- Nếu trả cùng IP cho nhiều IOC, cần liên kết DNS query logs để biết domain nào được yêu cầu.
-- Không biến sinkhole thành open service/proxy mà attacker có thể sử dụng.
+- They may capture sensitive client data/content → enforce privacy/security controls.
+- HTTP/TLS clients may hit certificate errors or timeouts.
+- Sinkholes require capacity, network isolation, and controls blocking unwanted behavior.
+- If one IP serves multiple IOCs, correlate DNS query logs to know which domain was requested.
+- Never turn a sinkhole into an open service/proxy attackers can abuse.
 
-**Địa chỉ sinkhole là môi trường kiểm soát của defender**, không được dùng IP ngẫu nhiên ngoài Internet để “đẩy traffic độc hại tới đó”.
+**A sinkhole must be defender-controlled infrastructure**; never point traffic to an arbitrary third-party Internet IP.
 
-### 4.6. Cache và TTL làm chậm/đổi hiệu lực
+### 4.6. Caches and TTLs delay or alter enforcement
 
-Một IOC DNS block có thể chưa ngăn ngay tất cả kết nối:
+A DNS IOC block may not halt every connection immediately:
 
-- Client/OS/browser cache còn IP cũ.
-- Recursive resolver khác chưa nhận policy.
-- Application giữ connection pool đang mở.
-- DNS negative caching có thể tồn tại sau khi bỏ block.
-- Một số application ghi cứng IP hoặc dùng DoH/DoT khác.
-- Domain có CNAME chains, CDN targets hoặc thay đổi địa chỉ nhanh.
+- Client/OS/browser caches still hold old IPs.
+- Other recursive resolvers may not yet have synced policy.
+- Applications keep existing connection pools open.
+- Negative DNS caching may persist after unblocking.
+- Applications may hardcode IPs or use DoH/DoT.
+- Domains may use CNAME chains, CDN targets, or rapid IP rotation.
 
-Không kết luận một policy DNS **không hoạt động** chỉ vì một thiết bị vẫn kết nối trong thời gian ngắn sau khi cập nhật. Cần xác minh **DNS query path, cache state và existing connection** đồng thời với firewall/proxy telemetry.
+Do not conclude a DNS policy **failed** simply because a device still connects briefly after an update. Inspect **DNS query paths, cache state, and active connections** alongside firewall/proxy telemetry.
 
-### 4.7. DNS over HTTPS/TLS và các đường vòng
+### 4.7. DNS over HTTPS/TLS and bypass paths
 
-Trong hệ thống có:
+Environments may encounter:
 
-- **DoH**: DNS đi trong HTTPS đến một resolver được chọn.
-- **DoT**: DNS đi qua TLS (thường port 853, không giới hạn ở đó).
-- **DoQ**: DNS over QUIC theo triển khai.
+- **DoH**: DNS over HTTPS to an external resolver.
+- **DoT**: DNS over TLS (commonly port 853, not exclusively).
+- **DoQ**: DNS over QUIC depending on implementation.
 - Browser/app private DNS settings.
-- VPN split tunnel hoặc DNS resolver trên mạng khác.
+- VPN split tunnels or resolvers on alternate networks.
 
-DNS policy trên resolver doanh nghiệp **không kiểm soát** những truy vấn đi thẳng đến resolver ngoài. Có thể giảm bypass bằng:
+Corporate resolver policies **do not govern** queries sent straight to external resolvers. Curb bypasses with:
 
-1. Endpoint managed DNS configuration và secure device posture.
-2. Egress controls tới resolvers được phê duyệt; không chỉ chặn UDP/53.
-3. Policy ở proxy/identity-aware gateway khi có.
-4. Quan sát encrypted DNS destinations, tùy quyền và visibility.
-5. Chặn direct-IP IOC qua firewall khi đã xác minh chính xác.
+1. Endpoint-managed DNS configuration and device posture enforcement.
+2. Egress controls allowing only approved resolvers, not just blocking UDP/53.
+3. Proxy/identity-aware gateway policies where available.
+4. Monitoring of encrypted DNS destinations within authorized visibility.
+5. Precise firewall blocks for verified direct-IP IOCs.
 
-Không đưa ra cam kết “chặn hết DoH” bằng việc đóng port 853; DoH có thể dùng **HTTPS/443**, còn ứng dụng hợp lệ cũng dùng port đó. Cần network+endpoint controls được quản trị.
+Never promise "all DoH is blocked" just by closing port 853; DoH runs over **HTTPS/443**, which legitimate apps also require. Managed network + endpoint controls are needed.
 
-### 4.8. DNS domain không tương đương TCP destination
+### 4.8. DNS domains do not equal TCP destinations
 
 ```text
 Domain X → CNAME Y → A/AAAA on shared CDN IP
 ```
 
-Một IOC domain chính xác có thể được DNS chặn theo **QNAME** mà không phải chặn toàn shared CDN IP. Ngược lại, một malware dùng hardcoded IP hoặc một alternate hostname có thể không cần truy vấn domain X.
+A specific domain IOC can be blocked at DNS by **QNAME** without blocking a shared CDN IP. Conversely, malware using hardcoded IPs or alternate hostnames bypasses domain X entirely.
 
-Do đó:
+Therefore:
 
-- Chặn hostname ở DNS khi hostname có **độ đặc hiệu cao**.
-- Chỉ thêm firewall IP rule nếu địa chỉ được xác minh không tạo collateral lớn.
-- Dùng proxy/domain-aware controls nếu cần bảo vệ cả những clients có cache.
-- Kiểm tra IPv4/IPv6 records và CNAME chains trong investigation.
+- Block hostnames at DNS when hostname **specificity is high**.
+- Add firewall IP rules only when the address will not cause major collateral outages.
+- Use proxy/domain-aware controls to protect clients holding stale caches.
+- Inspect IPv4/IPv6 records and CNAME chains during investigation.
 
-### 4.9. Khi cần kiểm tra DNS policy
+### 4.9. Testing DNS policy properly
 
-Một phép thử trong isolated lab:
+An isolated lab test:
 
 ```bash
-# Các IP/hostname dưới đây chỉ là placeholders dùng để minh họa.
-# Thay bằng approved test resolver và domain thuộc lab.
+# IPs/hostnames below are illustrative placeholders only.
+# Replace with your approved test resolver and lab domains.
 dig @192.0.2.53 beacon.bad.example.test A +time=2 +tries=1
 dig @192.0.2.53 beacon.bad.example.test AAAA +time=2 +tries=1
 dig @192.0.2.53 allowed.lab.example.test A +time=2 +tries=1
 ```
 
-Đánh giá:
+Evaluate:
 
-- Trả **rcode/answer** đúng theo policy của resolver đã chọn?
-- Có policy hit log tương ứng với client identity/time?
-- CNAME/wildcard/apex/AAAA có được bao phủ?
-- Domain hợp lệ **vẫn resolve bình thường**?
-- DNSSEC/caching behavior có nằm trong giả định đã được kiểm thử?
+- Did it return the expected **rcode/answer** per the chosen resolver policy?
+- Is there a matching policy-hit log with client identity/timestamp?
+- Are CNAMEs/wildcards/apex/AAAA covered?
+- Do legitimate domains **still resolve normally**?
+- Does DNSSEC/caching behavior match tested assumptions?
 
-Chỉ thấy `NXDOMAIN` một lần chưa chứng minh **tất cả endpoints/resolvers** đều enforce, và cũng có thể chỉ là domain giả chưa từng tồn tại. Cần **positive control** là truy vấn allow domain và **policy-specific log** chứng minh lý do trả lời bị sửa.
+Observing `NXDOMAIN` once does not prove **all endpoints/resolvers** enforce it, and might simply mean a fictional domain never existed. You need a **positive control** querying an allowed domain plus **policy-specific logs** proving why the answer was rewritten.
 
-## 5. Chặn IOC tại firewall: đích IP, hướng traffic và ngữ cảnh đường mạng
+## 5. Blocking IOCs at firewalls: target IP, direction, and path context
 
-### 5.1. Firewall có thể chặn điều gì?
+### 5.1. What can a firewall block?
 
-Một rule L3/L4 thông thường có thể khớp:
+A typical L3/L4 rule matches:
 
-- Source/destination IPv4, IPv6 hoặc CIDR.
-- Transport protocol TCP/UDP/ICMP, destination port/source port khi cần.
+- Source/destination IPv4, IPv6, or CIDR.
+- Transport protocol TCP/UDP/ICMP, destination/source ports as needed.
 - Ingress/egress direction, network zone/interface, VRF/VPC/namespace.
-- Connection state hoặc identity/group tags theo sản phẩm.
-- Thời gian, policy priority, rule-set và logging options.
+- Connection state or identity/group tags where supported.
+- Schedule, policy priority, rule-set, and logging options.
 
-Firewall L3/L4 **không tự biết URL path, JWT subject hoặc nội dung HTTPS**. Các chức năng L7/NGFW có thể quan sát thêm application/domain metadata khi được cấu hình và traffic đi qua đúng engine; không được gộp năng lực L7 đó vào mọi firewall.
+An L3/L4 firewall **does not natively see URL paths, JWT subjects, or HTTPS contents**. L7/NGFW features can inspect additional app/domain metadata when configured and in the datapath; never assume every firewall has those L7 capabilities.
 
-### 5.2. Egress chặn C2 và exfiltration
+### 5.2. Egress blocking of C2 and exfiltration
 
 ```mermaid
 flowchart LR
@@ -478,12 +478,12 @@ flowchart LR
     F -. "Decision logs" .-> SOC["SOC"]
 ```
 
-Để chặn outbound, xác định rule **tại đúng egress enforcement point**: chi nhánh, VPC/VNet route, NAT gateway, node/host firewall, Kubernetes CNI hoặc proxy. Một firewall ở data center không thể chặn cloud workload đi Internet bằng một egress gateway khác nếu không nằm trên path.
+To block outbound traffic, place rules **at the actual egress enforcement point**: branch firewall, VPC/VNet route, NAT gateway, node/host firewall, Kubernetes CNI, or proxy. A data-center firewall cannot block a cloud workload exiting through another Internet egress gateway outside its path.
 
-### 5.3. Chính sách minh họa, không phụ thuộc vendor
+### 5.3. Vendor-neutral illustrative policy
 
 ```yaml
-# PSEUDOCODE - KHÔNG PHẢI CONFIG API trực tiếp
+# PSEUDOCODE - NOT A DIRECT API CONFIG
 rule_id: ir-2026-045-egress-c2
 priority: incident-containment
 action: deny
@@ -506,152 +506,152 @@ review_due: "2026-11-29T01:00:00Z"
 expires_at: "2026-12-02T01:00:00Z"
 ```
 
-Mỗi triển khai thật cần **dịch schema và xác nhận rule evaluation** theo firewall/cloud/CNI dùng thực tế. Việc chặn cả TCP và UDP/443 trong ví dụ chỉ có ý nghĩa nếu IOC đã được xác minh ở cả hai đường; không tự mở rộng transport nếu không có bằng chứng.
+Every real deployment requires **translating the schema and verifying rule evaluation** for your specific firewall/cloud/CNI. Blocking both TCP and UDP/443 makes sense only if the IOC is verified on both transports; do not blindly broaden transports without evidence.
 
-### 5.4. Không chặn shared/CDN IP một cách máy móc
+### 5.4. Never mechanically block shared/CDN IPs
 
-Đặt câu hỏi:
+Ask:
 
 ```text
 IOC observed = one phishing URL
 Hosted on IP shared by 500 unrelated sites
 ```
 
-Một firewall deny IP sẽ làm **tất cả sites cùng IP** không truy cập được từ scope nguồn. Có thể thay bằng hostname/path-specific proxy protection, browser/endpoint policy, email URL rewriting hoặc DNS exact name block.
+A firewall IP deny breaks **every site sharing that IP** for the source scope. Alternatives include hostname/path-specific proxy controls, browser/endpoint protections, email URL rewriting, or exact DNS blocks.
 
-Nếu incident khẩn cấp và không có lớp khác, decision record phải mô tả **collateral impact, thời hạn và phê duyệt**. Khi nghi compromise nghiêm trọng, có thể cô lập affected device thay vì chặn cả IP chung ở toàn công ty.
+If an urgent incident lacks alternative layers, the decision record must state **collateral impact, expiration, and approval**. When severe compromise is suspected, isolate the affected device rather than blocking a shared IP company-wide.
 
-### 5.5. Existing sessions và stateful filtering
+### 5.5. Existing sessions and stateful filtering
 
-Một firewall stateful có thể giữ **connection entries** đã thiết lập. Rule mới chặn đích không mặc định làm mọi existing TCP session dừng ngay, tùy platform:
+A stateful firewall maintains **established connection entries**. A new destination block does not automatically terminate active TCP sessions instantly, depending on platform:
 
-- Policy có áp lại khi session được tạo hay với mỗi packet?
-- Có cơ chế session re-evaluation khi rule thay đổi?
-- Có cần selectively terminate tracked sessions/flows?
-- Nếu TCP connection đã đóng tại proxy rồi mở upstream, session nào cần bị hủy?
-- NAT states có giữ mapping cũ?
+- Is policy evaluated only at session creation or per packet?
+- Is there session re-evaluation upon rule updates?
+- Must tracked sessions/flows be selectively terminated?
+- If TCP terminates at a proxy and opens upstream, which session must be killed?
+- Do NAT states retain old mappings?
 
-Không xóa toàn bộ conntrack hoặc reset mọi sessions trong production để “đảm bảo block”. Nếu cần containment tức thì, thực hiện **targeted session termination** bằng thao tác được sản phẩm hỗ trợ và approved change plan, sau đó kiểm thử.
+Never flush the entire conntrack table or reset all production sessions just to "make sure the block works." When immediate cutoff is required, perform **targeted session termination** via supported product tools and an approved change plan, then test.
 
-### 5.6. Rule ordering và conflict
+### 5.6. Rule ordering and conflicts
 
-Một số firewall dùng first-match ordered rules, một số hệ thống dựa trên security group/policy scopes hoặc tầng đánh giá khác. Không tự giả định:
+Some firewalls use first-match ordered rules, while others use security groups/policy scopes or layered evaluation. Never assume:
 
 ```text
 DENY in policy set A always overrides any ALLOW in B.
 ```
 
-Phải xem:
+Verify:
 
 - Global vs local policy; zone vs interface.
-- Rule order, priority, pre-/post-rules.
-- Exceptions/allow lists có scope cao hơn.
+- Rule ordering, priorities, pre-/post-rules.
+- Higher-scope allowlists/exceptions.
 - Existing session behavior.
-- NAT stage khi evaluating IP selectors.
-- IPv6 rule set và policy target.
+- NAT stage relative to IP selector evaluation.
+- IPv6 rulesets and policy targets.
 
-Chỉ báo “rule installed” không bằng **rule hit đúng vào traffic từ nguồn bị ảnh hưởng**.
+"Rule installed" does not equal **the rule actually matching traffic from affected sources**.
 
-### 5.7. Ingress IOC và client identity
+### 5.7. Ingress IOCs and client identity
 
-Nếu nguồn IOC là một public IP đang truy cập website:
+When an IOC is a public IP hitting a website:
 
-- Một IP có thể chứa nhiều users qua CGNAT, corporate proxy hoặc VPN.
-- Nếu đứng sau CDN, origin server có thể thấy **CDN IP**, không thấy client IP nếu không có trusted forwarding context.
-- HTTP `X-Forwarded-For` có thể bị giả mạo nếu origin không kiểm tra trusted proxy chain.
-- IP của attacker có thể xoay nhanh.
+- One IP may represent many users behind CGNAT, corporate proxies, or VPNs.
+- Behind a CDN, the origin server sees the **CDN IP** unless trusted forwarding context exists.
+- HTTP `X-Forwarded-For` can be spoofed if the origin does not validate the trusted proxy chain.
+- Attacker IPs rotate rapidly.
 
-Đừng chặn CDN/ISP shared IP ở origin một cách sai lầm. Với HTTP abuse, WAF/bot controls và identity-aware rate limiting có thể chính xác hơn; với volumetric DDoS cần upstream/CDN/provider controls, không chỉ local firewall.
+Never block shared CDN/ISP IPs at the origin by mistake. For HTTP abuse, WAF/bot controls and identity-aware rate limiting are more precise; for volumetric DDoS, use upstream/CDN/provider mitigation rather than a local firewall alone.
 
-### 5.8. NAT, route và dual stack
+### 5.8. NAT, routing, and dual stack
 
-Một host riêng `10.0.1.7` đi Internet qua NAT có thể xuất hiện thành public egress IP tại external log. Nếu chặn **source public NAT** không đúng vị trí, sẽ ảnh hưởng nhiều workloads. Với firewall đặt trước NAT, source workload khác với sau NAT; đối chiếu session mapping.
+An internal host `10.0.1.7` behind NAT appears as a public egress IP in external logs. Blocking that **public NAT source** in the wrong place disrupts many workloads. On pre-NAT firewalls, source workloads differ from post-NAT logs; correlate session mappings.
 
-Một IOC có cả `A` và `AAAA`, hoặc một service dual-stack, cần đánh giá **IPv4 và IPv6**. Không coi deny IPv4 `/32` là đã chặn truy cập nếu client vẫn có global IPv6 route và endpoint IPv6 tương ứng.
+An IOC with both `A` and `AAAA` records, or a dual-stack service, requires evaluating **both IPv4 and IPv6**. Never treat an IPv4 `/32` deny as complete if the client retains a global IPv6 route and target IPv6 address.
 
-### 5.9. Cloud/container network policy
+### 5.9. Cloud/container network policies
 
-Cloud SG/NSG/firewall rules và Kubernetes NetworkPolicy có thể thực thi một phần IOC containment, nhưng:
+Cloud SG/NSG/firewall rules and Kubernetes NetworkPolicy support IOC containment, but:
 
-- SG/NSG là security policy trên network/interface/resource theo platform, không mặc định có hostname/path matching.
-- NetworkPolicy chuẩn là L3/L4 pod/namespace selectors + IP blocks/ports; không hỗ trợ FQDN/URL hoặc `deny` rule tường minh.
-- Nhiều NetworkPolicies **cộng gộp ALLOW**; thêm một policy “không cho kết nối” không tự tạo explicit deny khi có ALLOW khác.
-- CNI có thể có egress/FQDN/CIDR policy extensions riêng, cần đọc đúng phiên bản.
-- `ipBlock` và NAT/Service translation có các điều kiện thực thi khác nhau theo datapath.
+- SGs/NSGs are network/interface/resource policies per platform, lacking native hostname/path matching by default.
+- Standard Kubernetes NetworkPolicy covers L3/L4 pod/namespace selectors + IP blocks/ports; it lacks FQDN/URL matching or explicit `deny` rules.
+- Multiple NetworkPolicies **combine ALLOWs additively**; adding a "restrictive" policy does not override another ALLOW.
+- CNIs may offer custom egress/FQDN/CIDR extensions—read the exact version docs.
+- `ipBlock` and NAT/Service translation behave differently across datapaths.
 
-Không khẳng định một Kubernetes `NetworkPolicy` nào cũng dùng để chặn một IP đã được allow bởi policy khác. Nếu cần network deny cụ thể, dùng **CNI/provider policy hỗ trợ** hoặc sửa phạm vi ALLOW theo change plan; kiểm thử từ đúng Pods và đúng route.
+Never claim any Kubernetes `NetworkPolicy` can block an IP already allowed by another policy. To enforce explicit network denies, use **CNI/provider policies supporting deny** or tighten ALLOW scopes under change control, testing from the actual Pods and routes.
 
-### 5.10. Đọc policy và đường kết nối trước khi sửa
+### 5.10. Inspecting policies and paths read-only before editing
 
-Trong môi trường được cấp quyền:
+In authorized environments:
 
 ```bash
-# Linux host: CHỈ ĐỌC, không flush/change rules.
+# Linux host: READ-ONLY, do not flush or alter rules.
 ip route
 ip -6 route
 sudo nft list ruleset
 sudo iptables -S
 
-# Kubernetes: CHỈ ĐỌC, kiểm tra context trước.
+# Kubernetes: READ-ONLY, verify context first.
 kubectl config current-context
 kubectl get networkpolicy -n commerce
 kubectl get pods -n commerce --show-labels -o wide
 ```
 
-Kết quả `nft`/`iptables` không nhất thiết phản ánh toàn datapath khi dùng eBPF CNI, cloud SG/NSG hoặc hardware offload. Phải bổ sung **effective policy/logs** ở đúng điểm chặn.
+`nft`/`iptables` output may not show the full datapath when using eBPF CNIs, cloud SGs/NSGs, or hardware offloads. Supplement with **effective policies/logs** at the actual enforcement points.
 
-## 6. Chặn IOC tại proxy/SWG: phân biệt hostname, URL và HTTPS tunnel
+## 6. Blocking IOCs at proxy/SWG: separating hostname, URL, and HTTPS tunnel
 
-### 6.1. Khi nào proxy là lựa chọn tốt hơn DNS/firewall?
+### 6.1. When is a proxy better than DNS/firewall?
 
-Một **web proxy** hoặc **secure web gateway (SWG)** có thể kiểm tra những requests đi qua nó và, tùy năng lực:
+A **web proxy** or **secure web gateway (SWG)** inspects requests passing through it and, depending on capabilities, can:
 
-- Áp policy theo authenticated user, device, workload hoặc source network.
-- Chặn hostname/domain hoặc URL path khi có dữ liệu L7.
-- Ghi HTTP method, response status, proxy action và category.
-- Kiểm soát file downloads, malware scanning, reputation, rate/size limits tùy sản phẩm.
-- Chặn HTTPS `CONNECT` tới host/port được xác định, ngay cả khi không giải mã body.
-- Cấp block page và bằng chứng policy hit trong những trường hợp giao thức cho phép.
+- Apply policy by authenticated user, device, workload, or source network.
+- Block hostname/domain or URL path when L7 data is visible.
+- Log HTTP method, response status, proxy verdict, and category.
+- Enforce file download controls, malware scanning, reputation, and rate/size limits per product.
+- Block HTTPS `CONNECT` to a specified host:port even without decrypting bodies.
+- Serve block pages and policy-hit evidence where protocols allow.
 
-Nhưng **proxy chỉ có hiệu lực với traffic đi qua nó**. Một ứng dụng gọi trực tiếp IP:443, QUIC UDP/443 hoặc một egress VPC khác có thể bypass nếu route/policy không ép qua gateway.
+Yet **a proxy only governs traffic traversing it**. An app calling IP:443 directly, QUIC UDP/443, or another VPC egress bypasses the proxy unless routing/policy forces traffic through the gateway.
 
-### 6.2. Forward proxy, reverse proxy và egress gateway
+### 6.2. Forward proxy, reverse proxy, and egress gateway
 
-| Loại | Vai trò | IOC enforcement ví dụ |
+| Type | Role | Example IOC enforcement |
 |---|---|---|
-| **Forward/explicit web proxy** | Client gửi HTTP requests hoặc HTTPS CONNECT tới proxy | Chặn destination host, user/category, HTTP URL khi thấy |
-| **Transparent/intercept proxy** | Chặn/định tuyến traffic đi qua mà client không cấu hình rõ | Scope phụ thuộc routing/TLS và cơ chế interception |
-| **Reverse proxy/WAF** | Đứng trước web app nhận inbound requests | Chặn attacker source, path/query, exploit signatures theo quyền |
-| **Cloud egress gateway** | Điều phối outbound của workloads | Chặn domain/IP/protocol tùy khả năng datapath |
-| **Service mesh egress gateway** | Egress cho workloads đã enrollment | Workload identity + endpoint policy ở đúng mesh route |
+| **Forward/explicit web proxy** | Clients send HTTP requests or HTTPS CONNECT to proxy | Block destination host, user/category, visible HTTP URL |
+| **Transparent/intercept proxy** | Intercepts/routes traffic transparently without explicit client config | Scope depends on routing/TLS and interception mechanics |
+| **Reverse proxy/WAF** | Sits in front of web apps handling inbound requests | Block attacker source, path/query, exploit signatures per policy |
+| **Cloud egress gateway** | Controls outbound traffic from workloads | Block domain/IP/protocol per datapath capability |
+| **Service mesh egress gateway** | Egress point for enrolled workloads | Workload identity + endpoint policy on mesh route |
 
-Khi người dùng yêu cầu “chặn URL độc hại tại proxy”, cần xác định **proxy nào, ở chiều nào, có thấy URL path hay chỉ thấy CONNECT hostname**.
+When asked to "block a malicious URL at the proxy," clarify **which proxy, which direction, and whether it sees the URL path or only the CONNECT hostname**.
 
-### 6.3. HTTPS CONNECT có thể thấy gì?
+### 6.3. What can HTTPS CONNECT see?
 
-Ví dụ client sử dụng explicit HTTP proxy:
+Suppose a client uses an explicit HTTP proxy:
 
 ```text
 Client → Proxy:
   CONNECT portal.bad.example.test:443 HTTP/1.1
 
 Proxy → Client:
-  HTTP/1.1 200 Connection Established  (nếu được phép)
+  HTTP/1.1 200 Connection Established  (if allowed)
 
 Client ↔ Destination:
   TLS-encrypted application traffic through the tunnel
 ```
 
-Một proxy không TLS-inspect có thể quyết định **dựa trên CONNECT authority host:port**, authenticated client và proxy policy. Nó thường **không thấy**:
+A non-TLS-inspecting proxy decides based on **CONNECT authority `host:port`**, authenticated client, and proxy policy. It typically **cannot see**:
 
-- `GET /malicious/path` ở bên trong HTTPS.
-- Request/response body.
-- JWT claims hoặc cookies của website.
-- Application errors bên trong tunnel.
+- `GET /malicious/path` inside HTTPS.
+- Request/response bodies.
+- Website JWT claims or cookies.
+- Application-level errors inside the tunnel.
 
-Không hứa một rule `/malicious/path` sẽ hoạt động trên HTTPS tunnel nếu sản phẩm không có L7 decryption/application integration phù hợp.
+Never promise a `/malicious/path` rule will work over an HTTPS tunnel unless L7 decryption or application integration is actually present and authorized.
 
-### 6.4. Ví dụ URL IOC và lựa chọn lớp
+### 6.4. URL IOC example and layer selection
 
 ```text
 IOC:
@@ -661,56 +661,56 @@ Evidence:
   Path is harmful, shared host has legitimate tenants.
 ```
 
-Một domain-wide block `storage.example.test` có thể phá nhiều dịch vụ, còn chặn shared CDN IP càng rộng hơn. Các lựa chọn cần đánh giá:
+A domain-wide `storage.example.test` block breaks many services, and blocking the shared CDN IP is even broader. Options to weigh:
 
-1. EDR/browser/download reputation bảo vệ endpoint.
-2. SWG có thể inspect URL path theo quyền/chính sách.
-3. App-specific API filter nếu lưu lượng thuộc ứng dụng nội bộ.
-4. Chặn **riêng affected endpoints** theo thời gian nếu chưa có lớp path-aware.
-5. Theo dõi tải xuống/sha256 ở endpoint để xác minh remediation.
+1. EDR/browser/download reputation protecting endpoints.
+2. URL-path inspection at an SWG where authorized/licensed.
+3. App-specific API filtering if traffic belongs to an internal app.
+4. Temporarily isolating **only the affected endpoints** if no path-aware layer exists.
+5. Tracking file downloads/SHA-256 on endpoints to verify remediation.
 
-Nếu proxy không thể nhìn path, **không giả vờ có URL-level block**; báo rõ “domain/CONNECT-host block only” và residual risk.
+If the proxy cannot see paths, **never pretend a URL-level block exists**; state clearly "domain/CONNECT-host block only" and record residual risk.
 
-### 6.5. HTTP Host, TLS SNI, ECH và certificate identity
+### 6.5. HTTP Host, TLS SNI, ECH, and certificate identity
 
-Phân biệt:
+Distinguish:
 
-- **HTTP Host/`:authority`:** chỉ tiêu định tuyến HTTP request; có thể được nhìn khi HTTP plaintext hoặc L7 proxy đã xử lý.
-- **TLS SNI:** tên server do client thông báo ở handshake, có thể thấy ở một số quan sát thụ động nhưng **không tự chứng minh** certificate/user/app permissions.
-- **ECH (Encrypted ClientHello):** khi triển khai có thể che target hostname trong inner ClientHello; passive observer có thể chỉ thấy thông tin outer.
-- **DNS QNAME:** tên được client/resolver hỏi; không bảo đảm nó là tên dùng trong một TCP/TLS connection.
-- **Certificate SAN:** tên được chứng nhận theo TLS validation, không thay thế danh tính workload/user đã được xác thực.
+- **HTTP Host / `:authority`:** HTTP request routing header; visible in plaintext HTTP or after L7 proxy processing.
+- **TLS SNI:** server name announced by the client during handshake; visible to some passive sensors but **does not prove** certificate/user/app authorization.
+- **ECH (Encrypted ClientHello):** hides the true target hostname in the inner ClientHello; passive observers may see only outer metadata.
+- **DNS QNAME:** name queried by client/resolver; not guaranteed to match the name inside a TCP/TLS connection.
+- **Certificate SAN:** name certified under TLS validation; does not replace authenticated workload/user identity.
 
-Một NGFW/web proxy chỉ dựa vào passive SNI có thể không hoạt động theo kỳ vọng khi ECH/QUIC hoặc direct-IP use cases xuất hiện. Với **explicit CONNECT proxy**, destination authority vẫn có thể được biết ở nơi proxy nhận CONNECT, nhưng cần policy chống misuse của CONNECT requests.
+An NGFW/web proxy relying solely on passive SNI may miss ECH, QUIC, or direct-IP traffic. With an **explicit CONNECT proxy**, destination authority remains visible in the CONNECT request, though policies must prevent CONNECT abuse.
 
-### 6.6. TLS inspection: lợi ích và giới hạn
+### 6.6. TLS inspection: benefits and limits
 
-Một số môi trường doanh nghiệp được phép **TLS terminate/inspect/re-originate** tại SWG. Khi đó proxy có thể đọc URL/path và một số HTTP content, nhưng:
+Some enterprises authorize **TLS termination/inspection/re-origination** at the SWG. The proxy can then inspect URLs/paths and certain HTTP content, yet:
 
-- Phát sinh một trust boundary mới và yêu cầu quản lý CA/certificates nghiêm ngặt.
-- Có thể không tương thích mTLS, certificate pinning, HTTP/3, privacy-sensitive apps.
-- Có nguy cơ thu credentials, session cookies, health/financial/PII.
-- Tăng CPU/latency và chi phí logging.
-- Phải tuân thủ policy, luật và thông báo/quyền riêng tư liên quan.
+- Introduces a new trust boundary requiring strict CA/certificate lifecycle management.
+- Can break mTLS, certificate pinning, HTTP/3, and privacy-sensitive apps.
+- Risks capturing credentials, session cookies, and health/financial/PII data.
+- Increases CPU, latency, and logging overhead.
+- Must comply with organizational policy, laws, and privacy notices.
 
-**Không tắt TLS validation hoặc ép cài root CA tùy ý để chặn một URL.** Nếu traffic không được phép giải mã, chọn phương pháp hostname/endpoint reputation hoặc scope cô lập thích hợp.
+**Never disable TLS validation or push ad-hoc root CAs just to block one URL.** Where decryption is unauthorized, rely on hostname/endpoint reputation or scoped isolation.
 
-### 6.7. HTTP/3 và QUIC
+### 6.7. HTTP/3 and QUIC
 
-HTTP/3 chạy trên QUIC (thường UDP/443). Một explicit HTTP proxy có thể xử lý QUIC theo tính năng riêng; một proxy chỉ kiểm soát TCP CONNECT **không chắc** thấy traffic UDP/443 đi trực tiếp.
+HTTP/3 runs over QUIC (typically UDP/443). Explicit HTTP proxies may support QUIC selectively; a proxy handling only TCP CONNECT **will not** see direct UDP/443 traffic.
 
-Các hướng phòng vệ:
+Defensive options:
 
-- Managed browser/device proxy settings và network egress enforcement.
-- Chính sách đối với direct UDP/443 phù hợp nhu cầu (cân nhắc business impact).
-- HTTP/3-aware proxy/NGFW khi triển khai được hỗ trợ.
-- Endpoint/app telemetry, không đòi hỏi phải nhìn plaintext QUIC tại passive sensor.
+- Managed browser/device proxy policies paired with network egress enforcement.
+- Targeted policy on direct UDP/443 where appropriate (weighing business impact).
+- HTTP/3-aware proxies/NGFWs where supported.
+- Endpoint/app telemetry instead of expecting plaintext QUIC at passive sensors.
 
-**Không chặn UDP/443 toàn tổ chức như phản xạ mặc định**: có thể ảnh hưởng hiệu năng, fallback hoặc các ứng dụng hợp lệ; phải kiểm chứng các tuyến và fallback trước.
+**Do not reflexively block UDP/443 enterprise-wide**: it can degrade performance, fallback behavior, or legitimate apps; test routes and fallbacks first.
 
-### 6.8. Authentication, PAC, bypass và split tunnel
+### 6.8. Authentication, PAC, bypasses, and split tunnels
 
-Một doanh nghiệp có thể dùng Proxy Auto-Configuration (PAC), browser-managed proxy, VPN split tunneling hoặc từng ứng dụng tự xử lý HTTP stack. Khi proxy bypass:
+Enterprises use Proxy Auto-Configuration (PAC), browser-managed proxies, VPN split tunneling, or apps with custom HTTP stacks. When proxies are bypassed:
 
 ```text
 Browser → Explicit Proxy → Internet     (policy enforced)
@@ -718,17 +718,17 @@ CLI tool → Direct NAT → Internet        (policy bypass if no egress firewall
 Mobile app → Alternate DNS/QUIC         (different path)
 ```
 
-Chỉ có proxy blocklist không đủ để bảo vệ những callers không được ép đi qua proxy. Cần:
+A proxy blocklist alone fails to protect callers not forced through the proxy. You need:
 
-- Inventory clients/workloads và đường direct egress.
-- Egress firewall giới hạn direct Internet theo yêu cầu.
-- Device policy, managed proxy settings và proxy authentication.
-- Audit `DIRECT` exceptions, PAC bypass rules, service accounts.
-- Synthetic tests từ **đúng ứng dụng nguồn**, không chỉ browser đã được cấu hình.
+- Inventory of source clients/workloads and direct egress paths.
+- Egress firewalls restricting direct Internet per policy.
+- Device policy, managed proxy settings, and proxy authentication.
+- Auditing of `DIRECT` exceptions, PAC bypass rules, and service accounts.
+- Synthetic tests from **actual source apps**, not only configured browsers.
 
-### 6.9. Proxy log phải có đủ để chứng minh block
+### 6.9. Proxy logs must suffice to prove the block
 
-Một bản ghi minh họa:
+Illustrative log entry:
 
 ```json
 {
@@ -745,30 +745,30 @@ Một bản ghi minh họa:
 }
 ```
 
-Đây là **schema giả lập**, không phải output mặc định của vendor. Không log raw URL query chứa token; nếu gateway thấy authenticated user, logs cần tuân thủ quyền riêng tư và lưu dữ liệu tối thiểu.
+This is a **synthetic schema**, not a default vendor output. Never log raw URL queries containing tokens; when proxies log authenticated users, comply with privacy and data minimization policies.
 
-## 7. Chọn lớp chặn theo loại IOC và tình huống
+## 7. Selecting blocking layers by IOC type and scenario
 
-### 7.1. Bảng quyết định
+### 7.1. Decision table
 
-| IOC hoặc mục tiêu | DNS | Firewall L3/L4 | Proxy/SWG | Lớp bổ sung |
+| IOC or objective | DNS | L3/L4 Firewall | Proxy/SWG | Complementary layers |
 |---|---|---|---|---|
-| FQDN C2 xác nhận, không shared | **Ưu tiên** nếu dùng managed resolver | IP đích nếu chính xác | Host block | EDR, host isolation |
-| C2 IP hardcoded | Không đủ | **Ưu tiên** theo IP/proto/port | Có thể có IP policy | EDR/process controls |
-| URL path độc hại trên shared CDN | Domain block quá rộng | IP block nguy cơ lớn | **Path-specific nếu thấy L7** | Browser/EDR/URL reputation |
-| Phishing hostname riêng | DNS exact/suffix | Không lý tưởng với shared IP | Host/category block | Email/browser protection |
-| Attacker inbound qua shared ISP IP | Không liên quan trực tiếp | Cân nhắc scope/risk | WAF/reverse proxy tốt hơn cho HTTP | Rate limit, identity, DDoS edge |
-| DNS exfiltration qua domain riêng | DNS QNAME policy và DNS anomaly detection | DNS egress resolver controls | Không phải lớp chính | DLP, endpoint telemetry |
-| Exfil qua HTTPS tới SaaS hợp lệ | Không nên block SaaS rộng | IP thường dùng chung | User/app/path control nếu hỗ trợ | DLP, IAM, app audit |
-| Lateral movement nội bộ tới port admin | Không đủ | **Internal firewall/CNI/host** | Có thể không thấy | PAM/ZTNA/mTLS/IAM |
-| C2 qua QUIC UDP/443 | QNAME nếu dùng DNS | Destination UDP/443 nếu chính xác | QUIC-aware nếu có | Endpoint/NDR |
-| Suspicious file hash | Không trực tiếp | Không trực tiếp | Download malware scanner nếu có | EDR, file integrity |
+| Confirmed C2 FQDN, non-shared | **Preferred** if managed resolver used | Destination IP if precise | Host block | EDR, host isolation |
+| Hardcoded C2 IP | Insufficient | **Preferred** by IP/proto/port | Possible IP policy | EDR/process controls |
+| Malicious URL path on shared CDN | Domain block too broad | IP block high risk | **Path-specific if L7 visible** | Browser/EDR/URL reputation |
+| Dedicated phishing hostname | Exact/suffix DNS | Poor fit on shared IPs | Host/category block | Email/browser protection |
+| Inbound attacker via shared ISP IP | Not directly relevant | Weigh scope/risk | WAF/reverse proxy better for HTTP | Rate limits, identity, DDoS edge |
+| DNS exfiltration via dedicated domain | DNS QNAME policy & anomaly detection | DNS egress resolver controls | Not primary layer | DLP, endpoint telemetry |
+| HTTPS exfil to legitimate SaaS | Avoid broad SaaS block | IP usually shared | User/app/path control if supported | DLP, IAM, app audits |
+| Internal lateral movement to admin ports | Insufficient | **Internal firewall/CNI/host** | May not see traffic | PAM/ZTNA/mTLS/IAM |
+| C2 over QUIC UDP/443 | QNAME if DNS used | Destination UDP/443 if precise | QUIC-aware if supported | Endpoint/NDR |
+| Suspicious file hash | Not direct | Not direct | Download malware scanner if present | EDR, file integrity |
 
-**Ưu tiên** trong bảng không phải lệnh tự động. Phải dựa trên network path, độ tin cậy IOC, business impact và quyền vận hành.
+**"Preferred" in this table is not an automatic mandate.** Base decisions on network paths, IOC confidence, business impact, and operational authority.
 
-### 7.2. Độ đặc hiệu và blast radius
+### 7.2. Specificity and blast radius
 
-Một cách đánh giá thực dụng:
+A practical heuristic:
 
 ```text
 Rule specificity:
@@ -780,16 +780,16 @@ But:
   narrow IOC may be bypassed quickly if attacker rotates infrastructure.
 ```
 
-Đây là nguyên tắc **thường đúng về collateral**, không phải thứ tự an ninh tuyệt đối. Chặn quá hẹp có thể bỏ sót biến thể, chặn quá rộng có thể làm outage. Phải cân bằng theo incident severity, business criticality và evidence.
+This is a **general rule of thumb for collateral risk**, not an absolute security ranking. Too narrow can miss variants; too broad can cause outages. Balance against incident severity, business criticality, and evidence.
 
-### 7.3. Nhiều lớp giúp gì?
+### 7.3. How multiple layers help
 
 ```mermaid
 flowchart TD
     W["Workload suspected compromised"]
     W --> D{"DNS policy sees QNAME?"}
-    D -- Có --> B1["Block IOC domain"]
-    D -- Không --> F{"Egress firewall sees destination IP?"}
+    D -- Yes --> B1["Block IOC domain"]
+    D -- No --> F{"Egress firewall sees destination IP?"}
     D -- Allowed DNS --> F
     F -- Verified malicious IP --> B2["Block destination flow"]
     F -- IP not uniquely malicious --> P{"Proxy sees host/URL?"}
@@ -797,57 +797,57 @@ flowchart TD
     P -- Not visible / bypass --> R["Residual risk: endpoint/identity controls"]
 ```
 
-Thực tế có thể không theo thứ tự này vì DNS resolution xảy ra trước kết nối, và proxy có thể tự resolve DNS hoặc bắt kênh mới. Sơ đồ chỉ thể hiện **các khả năng containment khác nhau**, không phải packet-level data path cố định.
+In reality execution order varies since DNS resolution precedes connection setup, and proxies can resolve DNS themselves or open fresh connections. The diagram shows **distinct containment opportunities**, not a fixed packet path.
 
-### 7.4. Tránh “block everywhere” thiếu kiểm soát
+### 7.4. Avoid uncontrolled "block everywhere"
 
-Đẩy cùng một domain vào DNS, firewall và proxy mà không dịch đúng loại IOC có thể tạo:
+Pushing the same domain string blindly into DNS, firewalls, and proxies without translating IOC semantics causes:
 
-- Một IP động bị chặn lâu hơn hostname.
-- DNS fail khiến app retry liên tục, tăng latency.
-- Proxy block page làm client báo TLS errors, khó phân biệt.
-- Một allow exception không nhất quán giữa các địa điểm.
-- Logs trùng lặp và alert flood cho cùng source.
+- Dynamic IPs staying blocked long after the hostname changes.
+- DNS failures driving client retry storms and latency spikes.
+- Proxy block pages triggering confusing TLS errors on clients.
+- Inconsistent allow exceptions across sites.
+- Duplicate logs and alert floods for the same source.
 
-Nên định nghĩa một **incident policy intent** rồi sinh các rules **phù hợp với semantics** của từng PEP; giữ mapping và correlation ID.
+Define one **incident policy intent**, then compile **semantically valid rules** per PEP while keeping mapping and correlation IDs.
 
-## 8. Những đường bypass và giới hạn cần xử lý
+## 8. Bypasses and limits that must be addressed
 
 ### 8.1. Threat model
 
-Giả định một máy trạm đã nhiễm mã độc:
+Suppose a workstation is infected:
 
-1. Malware thử domain IOC tại resolver nội bộ.
-2. Nếu DNS bị chặn, thử IP đã cache/hardcoded.
-3. Nếu IP bị chặn, thử domain/IP mới hoặc cloud CDN.
-4. Nếu proxy bắt HTTP CONNECT, dùng direct socket/QUIC hoặc alternate egress.
-5. Có thể lợi dụng một endpoint SaaS hợp lệ đã được allow.
-6. Có thể dùng compromised credentials để truy cập API nội bộ.
+1. Malware queries the IOC domain via the internal resolver.
+2. If DNS is blocked, it falls back to cached or hardcoded IPs.
+3. If the IP is blocked, it rotates to new domains/IPs or cloud CDNs.
+4. If the proxy blocks HTTP CONNECT, it tries direct sockets/QUIC or alternate egress.
+5. It may abuse an already-allowlisted legitimate SaaS endpoint.
+6. It may use compromised credentials to access internal APIs.
 
-Chỉ một policy tên miền **không làm biến mất toàn bộ chuỗi hành vi trên**. Cần endpoint isolation/EDR, credential revocation, service authorization và giám sát bất thường.
+A single domain policy **never eliminates this entire chain**. Combine endpoint isolation/EDR, credential revocation, service authorization, and behavioral monitoring.
 
-### 8.2. Bảng các điểm mù
+### 8.2. Blind spots table
 
-| Điểm mù | Vì sao có | Giảm rủi ro |
+| Blind spot | Cause | Risk mitigation |
 |---|---|---|
-| DNS cache/hardcoded IP | Không có query mới | Firewall IP rule chính xác + endpoint response |
-| DoH/DoT/DoQ | Resolver không được quản trị | Managed DNS/egress/device controls |
-| Alternate VPN/split tunnel | Traffic không qua corporate gateway | Inventory routes, posture, egress enforcement |
-| Direct IP TCP/UDP | Proxy/DNS hostname không thấy | Firewall + endpoint telemetry |
-| ECH/QUIC | Passive metadata giảm | Explicit proxy/endpoint app logs theo khả năng |
-| Shared CDN/SaaS | Block IP/domain gây collateral | Path/user/workload-aware controls |
-| NAT/CGNAT | Source identity bị che | NAT session + workload/user correlation |
-| IPv6 | Rule chỉ áp IPv4 | Dual-stack routing/ACL test |
-| Cloud private endpoint | Traffic bypass central firewall | Effective route, SG/NSG, IAM |
-| Kubernetes hostNetwork/CNI alternate path | Không qua proxy hoặc Policy mong đợi | Node/host/cloud controls, coverage tests |
-| Existing TCP sessions | Stateful rule có thể không re-evaluate | Targeted session policy/termination |
-| DNS/HTTP redirects | IOC ban đầu thay đổi đích | Endpoint/proxy logs, redirect chain analysis |
-| Legitimate app abused for exfil | Destination vốn được phép | App audit, IAM least privilege, DLP |
-| Malware rotates IOC quickly | Blocklist tĩnh lạc hậu | Behavioral detection/IOAs và hunting |
+| DNS cache / hardcoded IP | No new query generated | Precise firewall IP rules + endpoint response |
+| DoH/DoT/DoQ | Unmanaged external resolvers | Managed DNS/egress/device controls |
+| Alternate VPN / split tunnel | Traffic bypasses corporate gateway | Inventory routes, posture, egress enforcement |
+| Direct IP TCP/UDP | Proxy/DNS hostnames bypassed | Firewall + endpoint telemetry |
+| ECH / QUIC | Reduced passive metadata | Explicit proxy/endpoint app logs where supported |
+| Shared CDN / SaaS | IP/domain block hits collateral | Path/user/workload-aware controls |
+| NAT / CGNAT | Source identity obscured | NAT session + workload/user correlation |
+| IPv6 | Rules cover IPv4 only | Dual-stack routing/ACL tests |
+| Cloud private endpoints | Traffic bypasses central firewalls | Effective routes, SG/NSG, IAM |
+| Kubernetes `hostNetwork`/CNI alternate paths | Skips expected proxy or policy | Node/host/cloud controls, coverage tests |
+| Existing TCP sessions | Stateful rules may not re-evaluate | Targeted session policies/termination |
+| DNS/HTTP redirects | Initial IOC shifts destination | Endpoint/proxy logs, redirect-chain analysis |
+| Legitimate app abused for exfil | Destination already permitted | App audits, IAM least privilege, DLP |
+| Rapid IOC rotation | Static blocklists go stale | Behavioral detection/IOAs and hunting |
 
-### 8.3. Chặn DNS không đồng nghĩa chặn kết nối
+### 8.3. Blocking DNS does not equal blocking connectivity
 
-Một phép thử:
+Consider this test:
 
 ```text
 Test A:
@@ -858,34 +858,34 @@ Test B:
   → may still connect if no firewall policy exists
 ```
 
-Test B **không phải hướng dẫn vượt chặn trên mạng không được cấp quyền**. Nó minh họa trong sandbox rằng DNS block chỉ tác động resolution; khi đánh giá production, dùng firewall effective policy/endpoint telemetry và tests đã được phê duyệt thay vì cố truy cập C2 thật.
+Test B **is not an instruction to bypass controls on unauthorized networks**. It illustrates in a sandbox that DNS blocks govern only name resolution; in production evaluations, rely on effective firewall policies, endpoint telemetry, and approved tests rather than probing real C2 infrastructure.
 
-### 8.4. Không coi remote IP của một application là chủ thể tấn công
+### 8.4. Never treat an application's remote IP as the attacking actor
 
-Với cloud workloads:
+In cloud workloads:
 
-- Pod có thể SNAT qua node/NAT gateway.
-- Reverse proxy dùng nguồn riêng để gọi upstream.
-- WAF nằm trước load balancer/CDN.
-- Partner API/IdP có nhiều địa chỉ IP thay đổi.
+- Pods may SNAT through nodes/NAT gateways.
+- Reverse proxies originate upstream calls from their own pools.
+- WAFs sit in front of load balancers/CDNs.
+- Partner APIs/IdPs rotate across many IPs.
 
-Chặn source NAT IP chung có thể chặn cả nghìn workloads. Gắn IOC vào **hostname/session/workload identity tại đúng thời điểm** để tránh đánh đồng các tenants.
+Blocking a shared source NAT IP can take down thousands of workloads. Bind IOCs to **time-anchored hostnames/sessions/workload identities** to avoid conflating tenants.
 
-### 8.5. IOC block phải gắn với bảo vệ control plane
+### 8.5. IOC blocks must pair with control-plane protection
 
-Nếu attacker có quyền chỉnh:
+If an attacker can edit:
 
-- Firewall policy, SG/NSG, routes/peering.
-- DNS resolver policies, device DNS configuration.
-- Proxy bypass/PAC hoặc policy exceptions.
+- Firewall policies, SGs/NSGs, routes/peering.
+- DNS resolver policies or device DNS settings.
+- Proxy bypasses/PACs or policy exceptions.
 - Kubernetes CNI/NetworkPolicy.
 - IAM/ServiceAccount credentials.
 
-thì có thể tạo đường mới hoặc gỡ block. Cần kiểm soát IAM/RBAC/PAM, change approvals, immutable/audit logs và cảnh báo policy drift. **IOC block không thay thế kiểm soát quyền sửa policy.**
+they can carve out new paths or delete blocks. Enforce IAM/RBAC/PAM, change approvals, immutable/audit logs, and policy-drift alerts. **IOC blocks never replace policy-modification access controls.**
 
-## 9. Vòng đời IOC rule: từ phát hiện đến hết hạn
+## 9. IOC rule lifecycle: from detection to expiration
 
-### 9.1. Bảy trạng thái tối thiểu
+### 9.1. Seven minimum states
 
 ```mermaid
 flowchart LR
@@ -900,17 +900,17 @@ flowchart LR
     C -. "Rejected / False positive" .-> X["Closed as not blocked"]
 ```
 
-Không phải IOC nào cũng cần được block. Một chỉ báo có thể được giữ ở trạng thái **monitor-only** hoặc **rejected** nếu:
+Not every IOC warrants blocking. An indicator may remain **monitor-only** or **rejected** when:
 
-- Confidence thấp, chưa có telemetry corroboration.
-- Chỉ có trên feed cũ, thiếu thời điểm quan sát.
-- Chặn có collateral cao hơn nguy cơ.
-- Rule trùng với bảo vệ khác.
-- Hành vi đã được ngăn tại endpoint và không cần sửa network policy.
+- Confidence is low without telemetry corroboration.
+- It comes only from an aging feed lacking observation timestamps.
+- Blocking collateral outweighs the threat.
+- Another control already mitigates it.
+- The activity was stopped at the endpoint without needing network policy changes.
 
-### 9.2. Policy intent và từng bản triển khai
+### 9.2. Policy intent vs per-PEP deployments
 
-Trong hệ thống nhiều địa điểm, có thể quản lý một quyết định trung tâm:
+Across multi-site environments, manage one central decision:
 
 ```text
 Incident: IR-045
@@ -929,35 +929,35 @@ Endpoint deployment:
   isolate suspicious process/device, rotate credentials
 ```
 
-Mỗi triển khai có **policy ID, owner, version, scope và status** riêng. Khi một resolver chưa nhận rule, incident record phải hiển thị *partial enforcement*, không báo “blocked everywhere”.
+Each deployment tracks its own **policy ID, owner, version, scope, and status**. While one resolver lacks the rule, the incident record must show *partial enforcement*, never "blocked everywhere."
 
-### 9.3. Ưu tiên thời hạn và review
+### 9.3. Prioritizing expirations and reviews
 
-Ví dụ về phân nhóm:
+Example groupings:
 
-| IOC | Gợi ý vòng đời | Lý do |
+| IOC | Suggested lifecycle | Rationale |
 |---|---|---|
-| URL phishing đã xác minh, short-lived | Ngắn, tự review | Redirect/hosting thay đổi nhanh |
-| IP cloud động | Ngắn, ưu tiên exact match | Dễ tái phân bổ/chung tenant |
-| Domain độc quyền C2 đang hoạt động | Trong incident và kỳ theo dõi | Có thể tiếp tục gây hại, vẫn cần review |
-| Shared SaaS hostname | Hạn chế và thận trọng | Business impact cao |
-| Internal management abuse | Theo policy/security architecture lâu dài | Có thể nên sửa segmentation, không để IOC rule tạm |
+| Verified short-lived phishing URL | Short, auto-review | Redirects and hosting shift rapidly |
+| Dynamic cloud IP | Short, prefer exact match | Easy reassignment / multi-tenancy |
+| Active dedicated C2 domain | Active incident + watch window | May keep harming; still requires review |
+| Shared SaaS hostname | Restricted and cautious | High business impact |
+| Internal management abuse | Long-term policy/security architecture | Fix segmentation rather than leaving temporary IOC rules |
 
-Không có “IOC TTL 24 giờ” cố định cho mọi tổ chức. Thời hạn là **policy decision**, có thể cần gia hạn bằng bằng chứng mới. Nếu rule không có owner/expiry, một ngày nó có thể trở thành nguồn outage âm thầm.
+There is no universal "24-hour IOC TTL." Lifetimes are **policy decisions** extendable with fresh evidence. Ownerless, non-expiring rules eventually become silent outage bombs.
 
-### 9.4. Rút rule và DNS cache
+### 9.4. Rule removal and DNS caching
 
-Khi bỏ block:
+When removing a block:
 
-- DNS negative caches còn giữ NXDOMAIN/REFUSED theo behavior/TTL.
-- Client/proxy caches còn lưu phản hồi cũ hoặc policy cache.
-- Firewall session states có thể chưa lập lại.
-- Replicas/branches chưa nhận policy rollback.
-- URL/domain reputations ở browser/endpoint có thể chưa hết hạn.
+- Negative DNS caches hold NXDOMAIN/REFUSED per behavior/TTL.
+- Client/proxy caches keep stale responses or policy caches.
+- Firewall session states may lag re-establishment.
+- Replicas/branches may miss policy rollbacks.
+- Browser/endpoint URL/domain reputations may linger.
 
-Hậu kiểm cần phân biệt *rule removed from management API* với *traffic actually restored*. Một rollback phải có **positive test từ đúng source và đúng resolver/proxy/route**, không chỉ xác minh thay đổi đã lưu.
+Post-removal checks must separate *rule deleted from management API* from *traffic actually restored*. Every rollback needs a **positive test from the real source through the real resolver/proxy/route**, not just verifying the config save.
 
-### 9.5. IOC records cần đủ cho audit
+### 9.5. Audit-ready IOC records
 
 ```yaml
 # Pseudocode, vendor-neutral.
@@ -987,36 +987,36 @@ review:
   expiry_utc: "2026-12-02T01:00:00Z"
 ```
 
-Một trường `state: verified` trong schema ví dụ không có tác dụng thực tế. Chỉ **effective-policy readback, policy hit telemetry và test từ nguồn tương ứng** mới chứng minh enforcement.
+A `state: verified` field in an example YAML does nothing on its own. Only **effective-policy readback, policy-hit telemetry, and source-originated tests** prove enforcement.
 
-## 10. Quy trình triển khai IOC containment: observe → canary → enforce
+## 10. IOC containment rollout workflow: observe → canary → enforce
 
-### 10.1. Quyết định mức khẩn cấp
+### 10.1. Assessing urgency
 
-Trước khi chặn:
+Before blocking:
 
-1. IOC có liên quan trực tiếp một endpoint bị compromise không?
-2. Có dấu hiệu data exfiltration/C2 đang diễn ra không?
-3. Nếu chậm chặn, hậu quả là gì?
-4. IOC có shared infrastructure hoặc là critical business dependency không?
-5. Có endpoint isolation hay token revocation nhanh và chính xác hơn không?
-6. Có người/nhóm chịu trách nhiệm ngay nếu policy gây outage không?
+1. Is the IOC directly tied to a compromised endpoint?
+2. Are there signs of active data exfiltration or C2?
+3. What is the consequence of delaying the block?
+4. Does the IOC hit shared infrastructure or a critical business dependency?
+5. Would host isolation or token revocation be faster and more surgical?
+6. Is an owner ready on-call if the policy causes an outage?
 
-Ở mức rủi ro cao, **containment ngay với phạm vi nhỏ** có thể đúng hơn chờ dashboard hoàn hảo. Nhưng không vì khẩn cấp mà quên bằng chứng tối thiểu, owner và khả năng khôi phục.
+At high risk, **immediate narrow containment** often beats waiting for a perfect dashboard. Even in emergencies, preserve minimal evidence, assign an owner, and prepare rollback.
 
-### 10.2. Thử trên mirror/simulate khi công cụ hỗ trợ
+### 10.2. Mirror/simulate modes where supported
 
-Có thể dùng:
+Leverage when available:
 
-- DNS policy “monitor/report-only” hoặc test resolver trước.
-- Firewall policy shadow/simulation/hit counters nếu platform hỗ trợ.
-- Proxy report-only/dry-run theo tính năng thực tế.
-- Source workload canary hoặc pilot office/namespace/region.
-- Synthetic IOC fixture nằm trong controlled lab.
+- DNS "monitor/report-only" policies or test resolvers first.
+- Firewall shadow/simulation/hit-counter modes if supported.
+- Proxy report-only/dry-run modes per product features.
+- Source workload canaries or pilot offices/namespaces/regions.
+- Synthetic IOC fixtures inside controlled labs.
 
-**Không phải mọi DNS RPZ/firewall/SG/NetworkPolicy đều có chế độ report-only.** Với trường hợp không hỗ trợ, thử trong sandbox và review effective policy trước change; không tự suy rằng `dry-run` có ý nghĩa data-plane.
+**Not every DNS RPZ, firewall, SG, or NetworkPolicy offers a report-only mode.** Where unsupported, test in a sandbox and review effective policies pre-change; never assume `dry-run` validates data-plane behavior.
 
-### 10.3. Triển khai theo phạm vi
+### 10.3. Scoped rollout flow
 
 ```mermaid
 flowchart TD
@@ -1032,21 +1032,21 @@ flowchart TD
     I -- Yes --> J["Monitor, review IOC, expire / revoke"]
 ```
 
-Đối với containment trực tiếp khi có nguy cơ nghiêm trọng, quy trình có thể rút gọn canary nhưng vẫn cần **rollback readiness, log fidelity và verification**.
+For urgent active threats, the canary stage may be compressed, yet **rollback readiness, log fidelity, and verification** remain mandatory.
 
-### 10.4. Kiểm tra chặn cả hai chiều kết quả
+### 10.4. Verify both sides of the outcome
 
-Một rule được xem là có hiệu lực khi:
+A rule is verified effective when:
 
-- **Security negative test:** Một request/kết nối **trái quyền** được đánh giá bởi đúng PEP và **bị chặn**.
-- **Business positive control:** Một request/kết nối **hợp lệ** tới destination tương tự hoặc dịch vụ phụ thuộc vẫn **thành công**.
-- **Policy hit evidence:** Có log/counter ghi đúng rule và source identity.
-- **No bypass evidence:** Các route/resolver/protocol ngoài ý định được kiểm kê và kiểm thử theo phạm vi có quyền.
-- **SLO:** Dịch vụ quan trọng, DNS latency, proxy throughput và firewall sessions không giảm vượt ngưỡng.
+- **Security negative test:** an **unauthorized** request/connection hits the intended PEP and is **blocked**.
+- **Business positive control:** a **legitimate** request/connection to a comparable destination or dependency still **succeeds**.
+- **Policy-hit evidence:** logs/counters record the exact rule and source identity.
+- **No bypass evidence:** unintended routes/resolvers/protocols are inventoried and tested within authorized scope.
+- **SLOs:** critical services, DNS latency, proxy throughput, and firewall sessions remain within thresholds.
 
-Chỉ thấy `curl timeout` tới một domain không tồn tại **không chứng minh** firewall/DNS IOC block đang hoạt động.
+Seeing `curl timeout` to a non-existent domain **proves nothing** about DNS/firewall IOC blocks working.
 
-### 10.5. Một kế hoạch kiểm thử nhỏ
+### 10.5. A minimal test plan
 
 ```text
 IOC test hostname:   blocked.lab.example.test
@@ -1063,24 +1063,24 @@ Expected:
   F. HTTPS CONNECT approved host → ALLOW
 ```
 
-Giả định này **không tạo lab endpoints**. Nếu địa chỉ tài liệu không được triển khai trong một lab cô lập, kết nối sẽ thất bại vì không có dịch vụ; không ghi PASS. Phải có actual fixtures và evidence nếu thực hiện.
+This outline **does not spin up lab endpoints**. Without real listeners/routes behind documentation IPs in an isolated lab, connections fail due to missing services—never mark PASS. Real fixtures and evidence are required.
 
-### 10.6. Mỗi rule phải có rollback cụ thể
+### 10.6. Every rule needs a surgical rollback
 
-Rollback có thể gồm:
+Rollbacks include:
 
-- Gỡ hoặc disable đúng DNS RPZ entry (không xóa cả zone).
-- Gỡ đúng firewall IOC rule, không reset ACL mặc định của toàn site.
-- Gỡ đúng proxy hostname/URL block, không vô hiệu SWG.
-- Xác minh từng policy đã rời data plane và logs tương ứng.
-- Kiểm tra DNS cache/negative TTL và phiên kết nối.
-- Kiểm thử business recovery và không mở những đường bảo vệ khác.
+- Removing/disabling the exact DNS RPZ entry (not deleting the whole zone).
+- Removing the exact firewall IOC rule (not resetting site-wide default ACLs).
+- Removing the exact proxy hostname/URL block (not disabling the SWG).
+- Confirming each policy exited the data plane and logs.
+- Checking DNS caches/negative TTLs and connection states.
+- Testing business recovery without opening unrelated protective rules.
 
-Không dùng emergency rollback bằng cách **tắt toàn DNS security, mở egress `0.0.0.0/0` hoặc xóa default deny** nếu chỉ một IOC bị chặn nhầm.
+Never perform an emergency rollback by **disabling all DNS security, opening `0.0.0.0/0` egress, or deleting default-deny** because one IOC caused a false positive.
 
-## 11. Tự động hóa từ threat intelligence tới SOAR: phòng ngừa tự chặn nhầm
+## 11. Threat intelligence to SOAR automation: preventing self-inflicted outages
 
-### 11.1. Một pipeline tốt phải có cổng kiểm soát
+### 11.1. Sound pipelines enforce gates
 
 ```mermaid
 flowchart LR
@@ -1096,64 +1096,64 @@ flowchart LR
     V --> M["Monitor + expiry / rollback"]
 ```
 
-Automate tốt không đồng nghĩa tự động đưa mọi IOC từ feed vào mọi thiết bị.
+Good automation does not push every feed IOC onto every device automatically.
 
-### 11.2. Các guardrails nên có
+### 11.2. Recommended guardrails
 
-- **Validation:** schema/type/IDN/IP parse, nguồn feed, chữ ký hoặc trust metadata khi có.
-- **Confidence:** chỉ tự chặn khi đủ độ tin cậy và nguồn độc lập theo policy.
-- **Critical allowlist:** ngăn chặn nhầm internal resolvers, IdP, payment/backup, CDN hosts cực quan trọng trừ khi có incident approval rõ.
-- **Blast-radius limit:** số domains/IPs, CIDR width, số endpoints bị ảnh hưởng, volume.
-- **Rate limit:** hạn số rules được triển khai mỗi phút/giờ.
-- **Idempotency:** cùng IOC không tạo hàng trăm rules trùng.
-- **Approval:** người có quyền review exception/high-impact/block shared infrastructure.
-- **Rollback:** lưu bản cấu hình trước và change reference.
-- **Expiry:** TTL và review, cleanup bỏ rules stale.
-- **Health validation:** negative và positive controls; data plane sync status.
-- **Audit:** ai tạo/sửa/gỡ rule, lý do, versions, timestamps.
+- **Validation:** schema/type/IDN/IP parsing, feed provenance, signatures or trust metadata where available.
+- **Confidence:** auto-block only when meeting high confidence and independent corroboration thresholds per policy.
+- **Critical allowlists:** guard internal resolvers, IdPs, payment/backup endpoints, and critical CDN hosts unless explicitly overridden by incident approval.
+- **Blast-radius limits:** cap domain/IP counts, CIDR widths, affected endpoint counts, and traffic volume.
+- **Rate limits:** cap rules deployed per minute/hour.
+- **Idempotency:** identical IOCs must not stack hundreds of duplicate rules.
+- **Approvals:** authorized humans review exceptions, high-impact changes, and shared infrastructure blocks.
+- **Rollbacks:** store prior configs and change references.
+- **Expiry:** enforce TTLs, reviews, and stale rule cleanup.
+- **Health checks:** negative and positive controls; data-plane sync state.
+- **Auditing:** track who/what created, edited, or removed rules, rationale, versions, and timestamps.
 
-### 11.3. Những hành động không nên tự động không kiểm soát
+### 11.3. Actions never to automate blindly
 
-- Chặn cả ASN vì một IP trong feed.
-- Chặn wildcard parent domain chứa critical SaaS.
-- Chặn toàn TCP/443 hoặc UDP/443 của doanh nghiệp.
-- Tắt DNSSEC/TLS inspection settings hoặc trust validation trên diện rộng.
-- Xóa mọi NAT/conntrack state.
-- Cập nhật policy mà không ghi owner/expiry.
-- Gửi IOC chứa thông tin nội bộ nhạy cảm lên feed công cộng không được phép.
-- Cô lập toàn cụm Kubernetes do một user báo website chậm.
+- Blocking an entire ASN over one IP in a feed.
+- Blocking a wildcard parent domain hosting critical SaaS.
+- Blocking enterprise-wide TCP/443 or UDP/443.
+- Disabling DNSSEC/TLS inspection or trust validation broadly.
+- Flushing all NAT/conntrack state.
+- Updating policies without owner/expiry metadata.
+- Uploading internal sensitive IOCs to unauthorized public feeds.
+- Isolating an entire Kubernetes cluster because one user reported a slow website.
 
-Trong một sự cố mã độc có confidence cao, endpoint-specific block hoặc EDR isolation được phê duyệt có thể **vừa nhanh vừa ít collateral** hơn mở rộng firewall toàn tổ chức.
+In a high-confidence malware incident, an endpoint-specific block or approved EDR isolation is often **faster and lower-collateral** than sweeping enterprise firewall edits.
 
-### 11.4. SOAR policy push không tự xác minh kết quả
+### 11.4. SOAR API push does not verify enforcement
 
-Một API trả `200 OK` có thể chỉ báo rule đã được management plane nhận. Cần:
+An API returning `200 OK` only means the management plane accepted the request. Verify:
 
-1. Kiểm tra config version trên active/standby/region/branch.
-2. Kiểm tra đúng source/zone/identity selectors.
-3. Kiểm tra priority/order hoặc policy conflicts.
-4. Xác nhận actual flow verdict theo rule.
-5. Chạy test chuẩn từ đúng client/VPC/Pod khi được phép.
-6. Đánh giá SLO và blocked attempts.
+1. Config versions across active/standby/regions/branches.
+2. Accurate source/zone/identity selectors.
+3. Rule priority/order and policy conflicts.
+4. Actual flow verdicts matching the rule.
+5. Synthetic tests from the exact client/VPC/Pod where authorized.
+6. Service SLOs and blocked attempt metrics.
 
-Nếu một PEP offline/chưa sync, báo **PARTIAL**, không báo toàn mạng đã containment hoàn toàn.
+If one PEP is offline or unsynced, report **PARTIAL**, never full network containment.
 
-### 11.5. Kill switch cho automation
+### 11.5. Automation kill switch
 
-Hệ thống tự động hóa nên có:
+Automation platforms need:
 
-- Pause/disable campaign-level rule distribution.
+- Campaign-level rule distribution pause/disable.
 - Bounded rollout batches.
-- Revert specific changes by ID.
-- Human escalation and on-call owner.
-- Detection of unexpected business error rate.
-- Audit trail independent of automation credentials.
+- Reversion of specific changes by ID.
+- Human escalation and on-call ownership.
+- Detection of unexpected business error rates.
+- An audit trail independent of automation credentials.
 
-**Kill switch không được xóa mọi security policy.** Nó phải dừng hoạt động **mới** và rollback **đúng rule batch lỗi**.
+**A kill switch must never wipe all security policies.** It halts **new** actions and rolls back **only the faulty rule batch**.
 
-## 12. False positive và tác động đến dịch vụ: đánh giá trước/sau chặn
+## 12. False positives and service impact: pre- and post-block evaluation
 
-### 12.1. Một ví dụ chặn nhầm CDN IP
+### 12.1. Example: blocking a shared CDN IP by mistake
 
 ```text
 Observed:
@@ -1167,27 +1167,27 @@ Unexpected result:
   CRM login and software updates fail.
 ```
 
-Vấn đề không phải firewall hoạt động sai — nó **thực hiện chính sách quá rộng**. Hành động tốt hơn có thể là proxy URL/host-specific, browser protection hoặc endpoint quarantine. Khi buộc phải chặn IP tạm thời, cần đánh giá và ghi nhận mức tác động.
+The firewall did not malfunction—it **enforced an overly broad policy**. Better options include proxy URL/host-specific rules, browser protection, or endpoint quarantine. If a temporary IP block is unavoidable, assess and document the collateral impact.
 
-### 12.2. Những dịch vụ nhạy cảm với IOC block
+### 12.2. Services sensitive to IOC blocks
 
-| Dependency | Rủi ro nếu chặn nhầm | Dấu hiệu cần giám sát |
+| Dependency | Risk if mis-blocked | Signals to monitor |
 |---|---|---|
-| IdP/MFA/JWKS | User/service không xác thực | Auth error, token validation fail |
-| Public DNS/resolver | Nhiều ứng dụng không resolve | SERVFAIL/NXDOMAIN, DNS latency |
-| CDN/SaaS | Người dùng mất truy cập | Regional synthetic SLI, 4xx/5xx/timeout |
-| Certificate OCSP/CRL | TLS validation bị ảnh hưởng tùy client | TLS handshake/validation errors |
-| NTP/time sync | Token/TLS clock skew hoặc log timeline lỗi | Clock drift, auth failures |
-| KMS/secrets | Workloads không decrypt hoặc rotate | API errors, credential/rotation failures |
-| Payment/ERP/backup | Giao dịch hoặc recovery thất bại | Business transaction SLI, job errors |
-| Cloud control plane | Deploy/scale/network operations lỗi | IAM/API failure, control plane alerts |
-| Security telemetry | Mất khả năng điều tra | Missing flow/log/exporter heartbeat |
+| IdP/MFA/JWKS | Users/services cannot authenticate | Auth errors, token validation failures |
+| Public DNS/resolvers | Apps fail to resolve names | SERVFAIL/NXDOMAIN spikes, DNS latency |
+| CDN/SaaS | Users lose access | Regional synthetic SLIs, 4xx/5xx/timeouts |
+| Certificate OCSP/CRL | TLS validation breaks depending on client | TLS handshake/validation errors |
+| NTP/time sync | Token/TLS clock skew or broken log timelines | Clock drift, auth failures |
+| KMS/secrets | Workloads cannot decrypt or rotate | API errors, credential/rotation failures |
+| Payment/ERP/backups | Transactions or recovery fail | Business transaction SLIs, job errors |
+| Cloud control plane | Deploy/scale/network ops fail | IAM/API failures, control-plane alerts |
+| Security telemetry | Investigation blinded | Missing flow/log/exporter heartbeats |
 
-Không block các destination dùng chung chỉ vì một domain phụ thuộc liên quan một IOC **nếu chưa đánh giá điều kiện thực tế và business owner**.
+Never block shared destinations merely because a sub-dependency links to an IOC **without evaluating actual conditions and consulting the business owner**.
 
-### 12.3. Đo collateral
+### 12.3. Measuring collateral
 
-Có thể dùng:
+Track:
 
 ```text
 Business SLI:
@@ -1206,46 +1206,46 @@ Coverage:
   % target PEPs with policy version, sensor health, IPv6 scope
 ```
 
-Nếu sau chặn rule hits tăng và business SLO giảm, không tự kết luận đó là thành công vì “chặn được nhiều”. Phải điều tra source, destination và legitimate dependency.
+If rule hits rise while business SLOs fall, never call it a success just because "we blocked lots of traffic." Investigate sources, destinations, and affected dependencies.
 
-### 12.4. Khi nào cho phép ngoại lệ?
+### 12.4. When are exceptions justified?
 
-Một exception chỉ hợp lý nếu:
+An exception is justified only when:
 
-- Có business requirement được xác minh.
-- Có giới hạn source identity, exact destination, thời hạn và owner.
-- Security risk được đánh giá, có compensating controls.
-- Có cách giám sát exception và ngày rà soát.
-- Không tạo allow override rộng làm vô hiệu những chặn khác.
+- A verified business requirement exists.
+- Source identity, exact destination, expiration, and owner are bounded.
+- Security risk is assessed with compensating controls.
+- Monitoring and a review date exist.
+- It creates no broad allow override neutralizing other blocks.
 
-Một external API hợp lệ vô tình nằm trong shared domain/IP cần được xử lý **có căn cứ**; không mặc định mọi request trong nhóm đó là benign.
+A legitimate external API caught inside a shared domain/IP requires **evidence-based handling**; never assume every request in that bucket is benign.
 
-### 12.5. Mối liên hệ giữa containment và reliability
+### 12.5. Reliability sustains containment
 
-Một block gây outage có thể khiến người trực ca dỡ bỏ **tất cả** security controls trong hoảng loạn. Để tránh:
+An outage caused by a block often panics on-call staff into tearing down **all** security controls. Prevent this by:
 
-1. Tổ chức theo dõi business SLI và security policy đồng thời.
-2. Sử dụng **narrow policy** ngay từ đầu.
-3. Có người phê duyệt và rollback trong cửa sổ sự cố.
-4. Biết cách phân biệt DNS block response, firewall drop và proxy deny.
-5. Sau rollback, vẫn giữ incident investigation/EDR controls hoạt động.
+1. Monitoring business SLIs alongside security policies.
+2. Writing **narrow policies** from the start.
+3. Keeping approvers and rollbacks ready throughout the incident window.
+4. Knowing how to tell DNS block responses, firewall drops, and proxy denies apart.
+5. Keeping endpoint investigation/EDR active even after a network rollback.
 
-Đây là lý do **rollback là một phần của containment design**, không phải dấu hiệu quy trình ứng phó thất bại.
+That is why **rollback is part of containment design**, not a sign of failure.
 
-## 13. Telemetry và bằng chứng: chứng minh IOC block có hiệu lực
+## 13. Telemetry and evidence: proving an IOC block worked
 
-### 13.1. Bốn lớp bằng chứng
+### 13.1. Four evidence tiers
 
-| Lớp | Bằng chứng | Không đủ để kết luận |
+| Tier | Evidence | Insufficient to conclude |
 |---|---|---|
-| **Policy intent** | Incident decision, IOC record, scope, rule definition | Chưa chứng minh rule nằm ở data plane |
-| **Control plane** | API update thành công, config version trên PEP | Chưa chứng minh traffic thực sự match |
-| **Data plane** | DNS policy action, firewall deny hit, proxy request reject | Chưa chứng minh mọi clients/paths bị chặn |
-| **Outcome** | Negative test fail đúng lý do, positive test pass, exfil/C2 không còn theo scope | Chưa chứng minh malware đã bị loại bỏ khỏi host |
+| **Policy intent** | Incident decision, IOC record, scope, rule definition | Does not prove rule is in data plane |
+| **Control plane** | API update succeeded, config version on PEP | Does not prove traffic actually matches |
+| **Data plane** | DNS policy action, firewall deny hit, proxy reject | Does not prove all clients/paths are blocked |
+| **Outcome** | Negative test fails for intended reason, positive passes, exfil/C2 stops in scope | Does not prove malware was eradicated from host |
 
-Một báo cáo hoàn thành phải phân biệt các lớp. Đặc biệt, không thể suy từ việc hết C2 alerts rằng *“đã khắc phục toàn bộ”* nếu endpoint đã mất network, telemetry bị tắt hoặc attacker đổi destination.
+A complete report separates these tiers. Above all, never infer *"fully remediated"* from vanishing C2 alerts if the endpoint lost network connectivity, telemetry broke, or the attacker rotated destinations.
 
-### 13.2. Tương quan một phiên cố kết nối
+### 13.2. Correlating a blocked connection attempt
 
 ```mermaid
 sequenceDiagram
@@ -1269,9 +1269,9 @@ sequenceDiagram
     end
 ```
 
-Những nhánh này **không nhất thiết xảy ra cùng một phiên**. Một thiết bị có thể chỉ gửi DNS query rồi dừng; client đã cache IP không tạo DNS event mới; client dùng direct socket không có proxy event. SOC phải ghép theo **asset identity, time, path, IOC version và session context**.
+These branches **do not always occur in the same session**. A host might query DNS and stop; a cached IP skips DNS; a direct socket skips the proxy. SOC must join by **asset identity, timestamp, path, IOC version, and session context**.
 
-### 13.3. Các trường dữ liệu nên giữ
+### 13.3. Recommended fields to retain
 
 **DNS:**
 
@@ -1308,9 +1308,9 @@ EDR alert ID, network connection telemetry,
 compromise state, credential revocations
 ```
 
-Các schemas là **mẫu logic**, không phải fields mặc định của mọi vendor. Không đưa raw bearer token, query chứa secret, PII không cần thiết hoặc đầy đủ HTTP payload vào logging pipeline.
+These schemas are **logical templates**, not universal vendor defaults. Keep raw bearer tokens, secret-bearing query strings, unnecessary PII, and full HTTP bodies out of logging pipelines.
 
-### 13.4. NAT và thời gian là vấn đề attribution
+### 13.4. NAT and time are attribution problems
 
 ```text
 10:00:00 Pod A uses 10.244.1.20
@@ -1318,28 +1318,28 @@ Các schemas là **mẫu logic**, không phải fields mặc định của mọi
 10:11:00 Pod B uses 10.244.1.20
 ```
 
-Một firewall record từ `10.244.1.20` lúc 10:05 phải được ghép với Pod A, **không phải Pod B** dựa vào snapshot lúc 10:20. Tương tự, NAT gateway IP dùng chung đòi mappings theo session/time.
+A firewall record from `10.244.1.20` at 10:05 belongs to Pod A, **not Pod B** from a 10:20 snapshot. Shared NAT gateway IPs likewise require session/time-aligned mappings.
 
-Đồng bộ NTP/chrony và ghi **event time vs ingestion time**, tránh ghép DNS query 10:05 với flow 10:10 chỉ vì collector nhận trễ.
+Sync clocks via NTP/chrony and separate **event time vs ingestion time** so a 10:05 DNS query is not mis-correlated with a 10:10 flow due to collector lag.
 
-### 13.5. KPI containment có ý nghĩa
+### 13.5. Meaningful containment KPIs
 
-| Chỉ số | Mục đích | Điểm dễ sai |
+| Metric | Purpose | Common trap |
 |---|---|---|
-| Time to validate IOC | Đánh giá tốc độ xác minh | Không ép xác minh nhanh bằng cách bỏ provenance |
-| Time to effective block | Tính tới **data-plane effective** | Không lấy thời gian nhấn nút SOAR làm kết quả |
-| PEP deployment coverage | DNS/FW/proxy targets nhận rule | Scope phải là expected PEPs, không phải tổng mọi thiết bị |
-| Blocked connection attempts | Đo nguồn còn thử IOC | Retries/cache có thể tăng volume |
-| Unexpected allows after block | Phát hiện bypass/config error | Thiếu telemetry không đồng nghĩa zero |
-| False positive/collateral incidents | Đo ảnh hưởng kinh doanh | Phải có business owner review |
-| Stale IOC rules | Giảm policy drift | Expiry không tự giải quyết persistence trên endpoint |
-| Sensor data freshness | Tránh blind spot | Một exporter offline có thể trông như traffic giảm |
+| Time to validate IOC | Measure verification speed | Do not skip provenance checks to look faster |
+| Time to effective block | Measure until **data-plane effective** | Do not stop the clock at the SOAR button click |
+| PEP deployment coverage | Target DNS/FW/proxy units synced | Denominator is expected PEPs, not all devices |
+| Blocked connection attempts | Track sources still attempting IOC | Retries/caches inflate counts |
+| Unexpected allows after block | Catch bypasses/config bugs | Missing telemetry does not equal zero |
+| False positive / collateral incidents | Measure business impact | Requires business owner review |
+| Stale IOC rules | Curb policy drift | Expiration does not remove endpoint persistence |
+| Sensor data freshness | Prevent blind spots | Offline exporters look like traffic dropped |
 
-Không dùng “số lượt block càng nhiều = càng an toàn” làm KPI đơn lẻ. Một máy nhiễm retry liên tục có thể làm số block rất lớn nhưng chưa được xử lý.
+Never treat "higher block count = safer" as a standalone KPI. An infected host retrying in a tight loop inflates block counts while remaining unaddressed.
 
-### 13.6. Alert có hành động rõ
+### 13.6. Actionable alerts
 
-Ví dụ:
+Example:
 
 ```text
 Alert: C2 IOC BLOCK HIT
@@ -1355,23 +1355,23 @@ Action: investigate source process and isolate if confirmed
 Owner: SOC incident responder
 ```
 
-Nếu alert chỉ có `destination IP denied 1000 times`, rất khó xác định source identity, policy reason, expected test hay incident urgency.
+An alert saying only `destination IP denied 1000 times` obscures source identity, policy rationale, test vs real status, and urgency.
 
-### 13.7. Bảo vệ hệ thống giám sát
+### 13.7. Protecting monitoring infrastructure
 
-Một attacker có thể thử xóa logs, thay resolver, chuyển sang network path không có cảm biến hoặc làm quá tải SIEM. Vì vậy giám sát IOC block phải có:
+Attackers may clear logs, switch resolvers, route around sensors, or flood SIEMs. Monitoring for IOC blocks requires:
 
-- Exporter/collector heartbeat và missing-data alerts.
-- Đường truyền log xác thực/mã hóa, queue/buffer khi cần.
-- Retention và quyền truy cập phân tách khỏi compromised assets.
-- Audit policy modification và disabling telemetry.
-- Correlation với endpoint/identity/network events độc lập.
+- Exporter/collector heartbeats and missing-data alerts.
+- Authenticated/encrypted log transport with buffering/queues.
+- Retention and access permissions isolated from compromised assets.
+- Auditing of policy edits and disabled telemetry.
+- Correlation with independent endpoint/identity/network signals.
 
-**Không có policy hits** có thể có ba nghĩa: không còn attempts, path bypass hoặc telemetry đã mất. Cần phân biệt chúng bằng evidence.
+**Zero policy hits** can mean three things: attempts stopped, traffic bypassed, or telemetry died. Distinguish them with evidence.
 
-## 14. Runbook ứng phó theo từng lớp
+## 14. Layer-by-layer response runbooks
 
-### 14.1. Runbook tổng quát
+### 14.1. General runbook
 
 ```text
 1. Classify the incident:
@@ -1405,248 +1405,248 @@ Một attacker có thể thử xóa logs, thay resolver, chuyển sang network p
     remove temporary rules when risk subsides, preserve evidence.
 ```
 
-### 14.2. Runbook A — Domain C2 đang hoạt động
+### 14.2. Runbook A — Active C2 domain
 
-**Tín hiệu:** workstation có DNS queries định kỳ tới một C2 domain có corroborated endpoint activity.
+**Signal:** workstation generates periodic DNS queries to a C2 domain with corroborated endpoint activity.
 
-**Bước xử lý:**
+**Steps:**
 
-1. Xác minh domain exact match và client source; loại trừ sandbox/security tools.
-2. Kiểm tra domain có shared hosting hoặc business dependencies không.
-3. Chặn qua managed recursive resolver/DNS policy với scope phù hợp.
-4. Nếu đã xác minh unique C2 IP, cân nhắc egress firewall rule hẹp.
-5. Nếu browser/HTTP clients liên quan, chặn CONNECT hostname tại SWG.
-6. Theo dõi DNS hit, firewall deny và direct-IP attempts.
-7. Thực hiện host containment/hunt, thu hồi tokens nếu có dấu hiệu compromise.
-8. Test approved business destinations và đánh giá residual DoH/cached-IP paths.
+1. Verify exact domain match and client source; rule out sandboxes/security tools.
+2. Check for shared hosting or business dependencies.
+3. Block via managed recursive resolver/DNS policy with appropriate scope.
+4. If a unique C2 IP is verified, consider a narrow egress firewall rule.
+5. For browser/HTTP clients, block CONNECT hostname at the SWG.
+6. Monitor DNS hits, firewall denies, and direct-IP attempts.
+7. Run host containment/hunting and revoke tokens if compromise is indicated.
+8. Test approved business destinations and evaluate residual DoH/cached-IP paths.
 
-**Không kết luận clean host** chỉ vì domain không resolve nữa.
+**Never declare a host clean** solely because the domain stops resolving.
 
-### 14.3. Runbook B — Malware dùng IP hardcoded
+### 14.3. Runbook B — Malware using a hardcoded IP
 
-**Tín hiệu:** Endpoint EDR chỉ ra process đang kết nối một IP xác minh là C2 mà không có DNS lookup.
+**Signal:** Endpoint EDR flags a process connecting directly to a verified C2 IP with no DNS lookup.
 
-**Bước xử lý:**
+**Steps:**
 
-1. Xác minh destination IP/time/protocol/port và vai trò IP (exclusive hay shared).
-2. Đặt firewall egress deny theo source group bị ảnh hưởng.
-3. Nếu cần cắt existing session, dùng API/công cụ session termination có phạm vi.
-4. Kiểm tra firewall policy hit và test từ source đã xác định.
-5. Nếu IP thuộc shared CDN, ưu tiên host isolation/EDR thay vì broad network block.
-6. Hunt các endpoints khác có cùng destination/process pattern.
-7. Đánh giá dữ liệu có thể đã rời tổ chức trước khi chặn.
+1. Verify destination IP/time/protocol/port and whether the IP is dedicated or shared.
+2. Deploy an egress firewall deny scoped to the affected source group.
+3. If active sessions must be severed, use scoped session-termination tools/APIs.
+4. Verify firewall policy hits and test from the identified source.
+5. If the IP belongs to a shared CDN, favor host isolation/EDR over broad network blocks.
+6. Hunt sibling endpoints exhibiting the same destination/process pattern.
+7. Assess whether data left the organization prior to the block.
 
-### 14.4. Runbook C — URL phishing trên CDN
+### 14.4. Runbook C — Phishing URL on a CDN
 
-**Tín hiệu:** Phishing URL thuộc một shared HTTPS hostname; DNS/IP block sẽ gây collateral lớn.
+**Signal:** Phishing URL resides on a shared HTTPS hostname where DNS/IP blocks would cause severe collateral damage.
 
-**Bước xử lý:**
+**Steps:**
 
-1. Tách exact hostname/path và loại bỏ token/PII khỏi IOC record.
-2. Kiểm tra có URL-level detection tại SWG/browser/email security không.
-3. Nếu HTTPS path không hiển thị vì CONNECT tunnel, không tuyên bố path block đã enforce.
-4. Dùng website/browser reputation, email URL removal, endpoint protection và targeted access restriction.
-5. Kiểm tra CDN/IP có đang phục vụ critical applications không.
-6. Bảo vệ người dùng đã truy cập bằng password reset/token revocation khi cần.
-7. Test legitimate URLs cùng hostname theo khả năng và privacy policy.
+1. Extract exact hostname/path and strip tokens/PII from the IOC record.
+2. Check whether URL-level controls exist in SWG/browser/email security.
+3. If the HTTPS path is hidden inside a CONNECT tunnel, do not claim path blocking is active.
+4. Use browser/website reputation, email URL removal, endpoint protection, and targeted access restrictions.
+5. Check whether the CDN/IP serves critical applications.
+6. Protect users who clicked via password resets/token revocation as needed.
+7. Test legitimate URLs on the same hostname within privacy policy limits.
 
-### 14.5. Runbook D — DNS security chặn nhầm IdP hoặc payment endpoint
+### 14.5. Runbook D — DNS security accidentally blocks IdP or payment endpoint
 
-**Tín hiệu:** Sau block, user login/checkout fail, DNS response mã lỗi tăng tại endpoints hợp lệ.
+**Signal:** Following a block, user logins/checkouts fail and DNS error responses jump for legitimate endpoints.
 
-**Bước xử lý:**
+**Steps:**
 
-1. Xác định exact IOC rule và dependency bị ảnh hưởng.
-2. Đánh giá domain/hostname có thật sự là IOC hay chỉ cùng parent/shared service.
-3. Hạn phạm vi hoặc rollback **đúng rule**, không disable toàn DNS security.
-4. Đối chiếu negative caching và resolver replica synchronization.
-5. Chạy positive synthetic authentication/checkout không phát sinh transaction thật.
-6. Duy trì containment cho affected hosts qua EDR/firewall hẹp nếu IOC vẫn đáng ngờ.
-7. Ghi lý do false positive, bổ sung guardrail/approval cho critical services.
+1. Identify the exact IOC rule and affected dependency.
+2. Verify whether the domain/hostname is truly an IOC or shares a parent/service.
+3. Narrow or roll back **that specific rule**—do not disable all DNS security.
+4. Account for negative caching and resolver replica sync lag.
+5. Run synthetic positive authentication/checkout tests without generating real financial transactions.
+6. Keep containment on affected hosts via narrow EDR/firewall controls if the IOC remains suspect.
+7. Document false-positive cause and add guardrails/approvals for critical services.
 
-### 14.6. Runbook E — Policy đã tạo nhưng vẫn thấy outbound connection
+### 14.6. Runbook E — Policy deployed yet outbound connections continue
 
-**Tín hiệu:** SIEM tiếp tục thấy TCP/443 tới destination sau khi SOAR báo success.
+**Signal:** SIEM still observes TCP/443 to the destination after SOAR reported success.
 
-**Bước xử lý:**
+**Steps:**
 
-1. Đối chiếu source workload, IP sau NAT và route thật.
-2. Kiểm tra policy đã tới active/standby/branch/VPC tương ứng chưa.
-3. Kiểm tra rule priority, zone/interface và IPv6 policy.
-4. Xem existing sessions/conntrack.
-5. Xem traffic có bypass qua VPN/direct egress/proxy/DoH không.
-6. Xác nhận timestamp và sensor; có thể flow log là record delayed.
-7. Test synthetic controlled traffic tới **lab equivalent IOC**, không thử gọi hạ tầng độc hại thật.
-8. Sửa targeted PEP/rule và report partial containment cho đến khi có evidence.
+1. Verify source workload, post-NAT IP, and actual route.
+2. Check whether policy synced to active/standby/branch/VPC units.
+3. Inspect rule priority, zones/interfaces, and IPv6 policies.
+4. Inspect existing sessions/conntrack.
+5. Check for VPN, direct egress, proxy, or DoH bypasses.
+6. Confirm timestamps and sensors; flow logs may simply be delayed records.
+7. Test controlled synthetic traffic against a **lab-equivalent IOC**—never probe real malicious infrastructure.
+8. Fix the targeted PEP/rule and report partial containment until verified.
 
-### 14.7. Runbook F — Nghi credentials bị lộ, không chỉ C2 IOC
+### 14.7. Runbook F — Suspected credential compromise alongside C2 IOC
 
-**Tín hiệu:** Một tài khoản cloud/service account có unusual API calls và C2 network connections.
+**Signal:** A cloud/service account shows unusual API calls alongside C2 network traffic.
 
-**Bước xử lý:**
+**Steps:**
 
-- Chặn network destinations đã xác minh theo phạm vi.
-- Revoke/rotate credentials/tokens, session và keys theo quy trình.
-- Phân tích IAM roles, cross-account trust, object access và application audit.
-- Kiểm tra attacker có sửa security policy/network routes không.
-- Harden workload/host và điều tra persistence/lateral movement.
-- Dùng app/IAM/data logs xác định unauthorized actions ngay cả nếu kết nối hợp lệ.
+- Block verified malicious network destinations within scope.
+- Revoke/rotate credentials, tokens, sessions, and keys per procedure.
+- Analyze IAM roles, cross-account trusts, object accesses, and application audits.
+- Check whether the attacker altered security policies or network routes.
+- Harden the workload/host and investigate persistence/lateral movement.
+- Inspect app/IAM/data logs for unauthorized actions even over valid connections.
 
-**Network IOC block không thay thế identity containment.** Một token đã lộ có thể dùng từ một IP hoàn toàn khác.
+**Network IOC blocks do not replace identity containment.** A leaked token works from completely different IPs.
 
-### 14.8. Runbook G — Feed IOC sai gây chặn hàng loạt
+### 14.8. Runbook G — Bad IOC feed triggers mass blocking
 
-**Tín hiệu:** Sau feed sync, số deny tăng bất thường và nhiều ứng dụng không hoạt động.
+**Signal:** After feed sync, denies spike and numerous apps fail.
 
-1. Tạm dừng batch auto-distribution có liên quan, không tắt toàn security stack.
-2. Xác định feed, IOC batches, policy IDs và change history.
-3. So critical allowlist, source scopes và business SLO.
-4. Rollback đúng batch chưa được xác minh hoặc đang gây collateral.
-5. Duy trì những IOC có confidence/urgency cao bằng targeted endpoints controls.
-6. Test business-positive, security-negative và policy synchronization.
-7. Phân tích guardrail thiếu: confidence, rate cap, approval hay expiry.
+1. Pause the offending batch auto-distribution without shutting down the whole security stack.
+2. Identify the feed, IOC batches, policy IDs, and change history.
+3. Cross-check critical allowlists, source scopes, and business SLOs.
+4. Roll back the unverified or collateral-causing batch.
+5. Keep high-confidence/urgent IOCs active via targeted endpoint controls.
+6. Test business-positive controls, security-negative tests, and policy sync.
+7. Fix missing guardrails: confidence gates, rate caps, approvals, or expirations.
 
-### 14.9. Runbook H — Threat actor chuyển sang egress hợp lệ
+### 14.9. Runbook H — Threat actor pivots to permitted egress
 
-**Tín hiệu:** Sau khi C2 IP/domain bị chặn, compromised workload dùng một SaaS API hoặc cloud storage đã được allow.
+**Signal:** After blocking the C2 IP/domain, the compromised workload uses an allowlisted SaaS API or cloud storage.
 
-1. Tương quan endpoint process, user/workload identity và API object actions.
-2. Kiểm tra SaaS auditing, upload volume, abnormal scopes và session origins.
-3. Giảm quyền hoặc thu hồi session/credentials bị lạm dụng theo IAM/app policy.
-4. Dùng DLP/casb/proxy policy khi phù hợp và có quyền.
-5. Không chặn toàn bộ SaaS/CDN nếu điều đó phá business functions.
-6. Kiểm tra local persistence và security control coverage.
+1. Correlate endpoint processes, user/workload identity, and API object operations.
+2. Inspect SaaS audits, upload volume, abnormal scopes, and session origins.
+3. Reduce permissions or revoke abused sessions/credentials per IAM/app policy.
+4. Apply DLP/CASB/proxy policies where appropriate and authorized.
+5. Avoid blocking the entire SaaS/CDN if business impact is disproportionate.
+6. Inspect local persistence and security control coverage.
 
-**Tín hiệu hành vi/IOA** có thể quan trọng hơn IOC tĩnh khi attacker dùng các destinations vốn hợp lệ.
+**Behavioral/IOA signals** matter more than static IOCs once attackers shift to legitimate destinations.
 
-## 15. Mười hai tình huống phân tích quyết định chặn IOC
+## 15. Twelve scenarios analyzing IOC blocking decisions
 
-### Tình huống 1 — Domain IOC có độ tin cậy cao nhưng IP là CDN
+### Scenario 1 — High-confidence domain IOC resolving to a CDN IP
 
-**Quan sát:** EDR ghi nhận process lạ truy vấn một hostname riêng, domain trỏ tới IP dùng chung CDN.
+**Observation:** EDR logs an unfamiliar process querying a distinct hostname resolving to a shared CDN IP.
 
-**Phân tích:** Exact domain có độ đặc hiệu cao; IP block có collateral lớn. DNS resolver và SWG host block là ứng viên chính; firewall block toàn IP có thể không phù hợp.
+**Analysis:** Exact domain specificity is high; IP blocking carries severe collateral. DNS resolver and SWG host blocks are primary candidates; firewall IP-wide blocking is unsuitable.
 
-**Xác minh:** Domain exact/suffix match, policy hit từ affected endpoint, legitimate CDN websites vẫn thành công. Đồng thời điều tra process và credential theft.
+**Verification:** Exact/suffix match accuracy, policy hits from the affected endpoint, legitimate CDN sites still work. Concurrently investigate the process and credential theft.
 
-### Tình huống 2 — IP IOC chỉ dùng cho C2 nhưng process không truy vấn DNS
+### Scenario 2 — C2-exclusive IP IOC where process skips DNS
 
-**Quan sát:** Compromised VM định kỳ kết nối hardcoded TCP/IP.
+**Observation:** A compromised VM periodically connects to a hardcoded TCP/IP.
 
-**Phân tích:** DNS RPZ không chạm traffic. Chặn egress tại VM/segment firewall với exact IP và protocol/port được xác minh, cân nhắc session termination có mục tiêu.
+**Analysis:** DNS RPZ never touches this traffic. Apply egress firewall blocking at the VM/segment level for the verified exact IP and protocol/port, considering targeted session termination.
 
-**Xác minh:** Firewall DENY từ đúng VM, không có bypass qua host/IPv6/alternate route; EDR hunt/host isolation tiếp tục.
+**Verification:** Firewall DENY from that exact VM, no host/IPv6/alternate-route bypasses; continue EDR hunting and host isolation.
 
-### Tình huống 3 — Một wildcard domain block làm hỏng đăng nhập
+### Scenario 3 — Wildcard domain block breaks login
 
-**Quan sát:** Security team block parent domain chứa cả domain login SaaS.
+**Observation:** The security team blocked a parent domain covering SaaS login subdomains.
 
-**Phân tích:** Lỗi rule scope. DNS suffix matching và allowed subdomains/critical dependencies không được review. Rule đã được áp đúng nhưng quyết định sai.
+**Analysis:** Rule-scoping failure. DNS suffix semantics and allowed critical subdomains were unreviewed. The rule executed correctly, but the decision was flawed.
 
-**Khắc phục:** Thu hẹp exact FQDN, rollback rule wildcard, xác minh cache, login success và IOC-negative tests.
+**Remediation:** Narrow to the exact FQDN, roll back the wildcard, verify caches, login success, and IOC negative tests.
 
-### Tình huống 4 — Browser block nhưng CLI service vẫn tải dữ liệu
+### Scenario 4 — Browser blocked yet CLI service keeps uploading
 
-**Quan sát:** SWG browser logs cho DENY phishing host, song service dùng direct HTTP library tiếp tục kết nối.
+**Observation:** SWG browser logs show DENY for a phishing host, yet a service using a direct HTTP library keeps connecting.
 
-**Phân tích:** PAC/managed proxy chỉ áp browser, service account dùng egress NAT khác.
+**Analysis:** PAC/managed proxy governs browsers only, while the service account uses another egress NAT.
 
-**Khắc phục:** Inventory ứng dụng nguồn và route, áp workload/network egress enforcement, kiểm tra direct IPv4/IPv6 và QUIC paths; không nói proxy rule đã bảo vệ mọi clients.
+**Remediation:** Inventory source apps and routes, enforce workload/network egress rules, and check direct IPv4/IPv6 and QUIC paths—never claim a proxy rule protects all clients.
 
-### Tình huống 5 — DNS RPZ trả NXDOMAIN nhưng thiết bị vẫn gửi SYN
+### Scenario 5 — DNS RPZ returns NXDOMAIN yet host still sends SYNs
 
-**Quan sát:** Endpoint vẫn có connection attempts tới IOC IP.
+**Observation:** Endpoint continues attempting connections to the IOC IP.
 
-**Phân tích:** Client có DNS cache, hardcoded IP, existing connection hoặc alternate resolver. Cũng có thể flow log là record đến trễ.
+**Analysis:** Client holds a DNS cache, hardcoded IP, existing connection, or alternate resolver—or flow logs arrived delayed.
 
-**Khắc phục:** Correlate event time/source, kiểm tra firewall/EDR state; chặn IP chính xác nếu an toàn, không gỡ DNS rule do cho rằng vô dụng.
+**Remediation:** Correlate event time/source, inspect firewall/EDR state; block the exact IP if safe, and do not delete the DNS rule thinking it failed.
 
-### Tình huống 6 — Quy tắc firewall deny được tạo nhưng active TCP tiếp tục
+### Scenario 6 — Firewall deny added yet active TCP continues
 
-**Quan sát:** SOAR policy API success, một TCP session vẫn truyền bytes sau thời điểm thay đổi.
+**Observation:** SOAR policy API succeeded, yet one TCP session keeps transferring bytes past the change time.
 
-**Phân tích:** Stateful session grandfathering/conntrack hoặc rule không match source/NAT stage. Cần phân biệt với flow log aggregated trễ.
+**Analysis:** Stateful session grandfathering/conntrack or rule mismatch on source/NAT stage. Also rule out delayed aggregated flow logs.
 
-**Khắc phục:** Kiểm tra policy semantics và session state, targeted session termination theo quyền, xác nhận rule hit và application SLO.
+**Remediation:** Check policy semantics and session states, run authorized targeted session termination, and verify rule hits and app SLOs.
 
-### Tình huống 7 — IPv4 block thành công, IPv6 vẫn mở
+### Scenario 7 — IPv4 blocked successfully while IPv6 stays open
 
-**Quan sát:** Workstation dual-stack tiếp tục giao tiếp qua IPv6 tới cùng dịch vụ.
+**Observation:** A dual-stack workstation continues reaching the same service over IPv6.
 
-**Phân tích:** IOC đã được bổ sung duy nhất `A`/IPv4; DNS `AAAA` và policy IPv6 không được xét.
+**Analysis:** Only `A`/IPv4 was added to the IOC block; DNS `AAAA` and IPv6 firewall policies were overlooked.
 
-**Khắc phục:** Inventory IPv6 endpoints/route, đánh giá IPv6 IOC riêng, áp policy tương ứng và test cả hai address families.
+**Remediation:** Inventory IPv6 endpoints/routes, assess IPv6 IOCs separately, deploy matching policies, and test both address families.
 
-### Tình huống 8 — DNS security bị bỏ qua qua DoH
+### Scenario 8 — DNS security bypassed via DoH
 
-**Quan sát:** Corporate resolver trả block, một ứng dụng vẫn resolve domain bằng HTTPS tới resolver khác.
+**Observation:** Corporate resolver blocks the domain, yet an app resolves it via HTTPS to another resolver.
 
-**Phân tích:** Quản trị DNS chỉ có hiệu lực với clients chọn managed resolver. Đường egress HTTPS chứa DoH có thể không bị chặn bằng UDP/53 policy.
+**Analysis:** Managed DNS governs only clients using the managed resolver. HTTPS egress carrying DoH escapes UDP/53 policies.
 
-**Khắc phục:** Device-managed DNS, approved egress destinations, app/proxy posture và endpoint controls; tránh block toàn HTTPS/443.
+**Remediation:** Device-managed DNS, approved egress destinations, app/proxy posture, and endpoint controls; avoid blocking all HTTPS/443.
 
-### Tình huống 9 — Một public IP bị xem là attacker, nhưng là VPN egress của đối tác
+### Scenario 9 — Public IP flagged as attacker turns out to be partner VPN egress
 
-**Quan sát:** WAF logs nhiều requests bất thường từ một IP công cộng.
+**Observation:** WAF logs many anomalous requests from one public IP.
 
-**Phân tích:** IP có thể là CGNAT/VPN outbound của nhiều người dùng. Có thể một account bị lạm dụng hoặc script lỗi.
+**Analysis:** Likely CGNAT or outbound VPN shared by many users. One account may be abused or running a buggy script.
 
-**Khắc phục:** Ưu tiên application identity, session/device, rate/behavior controls và origin logs; nếu buộc block IP, ghi rõ collateral/owner/time bound.
+**Remediation:** Prefer application identity, session/device, rate/behavioral controls, and origin logs; if IP blocking is forced, document collateral, owner, and time bound.
 
-### Tình huống 10 — Chặn IP của payment gateway và checkout fail
+### Scenario 10 — Payment gateway IP blocked, breaking checkout
 
-**Quan sát:** Business SLI giảm sau khi security feed tự chặn một IP thuộc payment provider.
+**Observation:** Business SLIs drop after a threat feed auto-blocks a payment provider IP.
 
-**Phân tích:** IP có thể là shared/reassigned, confidence của feed thấp; không có critical dependency validation.
+**Analysis:** IP may be shared/reassigned, feed confidence low, and critical dependency validation missing.
 
-**Khắc phục:** Pause đúng IOC batch, xác minh approved payment flow, rollback có mục tiêu, giữ endpoint containment cho hosts bị compromise và cải thiện guardrails.
+**Remediation:** Pause the offending IOC batch, verify approved payment flows, execute a targeted rollback, keep endpoint containment on compromised hosts, and strengthen guardrails.
 
-### Tình huống 11 — Security policy đã enforce nhưng SIEM không có block events
+### Scenario 11 — Security policy enforces yet SIEM shows zero block events
 
-**Quan sát:** Network probes bị deny đúng, nhưng dashboard IOC block hits bằng 0.
+**Observation:** Network probes are properly denied, yet the IOC block-hit dashboard shows 0.
 
-**Phân tích:** Logging không được bật cho rule, exporter offline, event sampling, collector lag, timezone mismatch hoặc SIEM parser sai.
+**Analysis:** Rule logging disabled, exporter offline, event sampling, collector lag, timezone skew, or broken SIEM parser.
 
-**Khắc phục:** Kiểm tra data-plane rule/counters và log delivery độc lập; tạo controlled test event trong lab; alert khi telemetry mất data.
+**Remediation:** Check data-plane rules/counters and independent log delivery; send a controlled lab test event; alert on missing telemetry.
 
-### Tình huống 12 — Sau khi chặn C2, attacker dùng SaaS hợp lệ
+### Scenario 12 — After C2 block, attacker switches to legitimate SaaS
 
-**Quan sát:** Compromised workload không còn gọi domain IOC nhưng upload bất thường lên một cloud API được phép.
+**Observation:** Compromised workload stops calling the IOC domain and starts unusual uploads to a permitted cloud API.
 
-**Phân tích:** Một allowed business flow có thể bị lạm dụng để exfiltration; IOC network block chỉ là một lớp.
+**Analysis:** Permitted business flows can be abused for exfiltration; network IOC blocks are only one layer.
 
-**Khắc phục:** IR host/identity, DLP/SaaS API audit, least privilege, endpoint detection và review dữ liệu bị truy cập. Không tự chặn toàn bộ SaaS nếu rủi ro business không tương xứng.
+**Remediation:** Host/identity IR, DLP/SaaS API audits, least privilege, endpoint detection, and data-access reviews. Do not blindly block the entire SaaS if business risk is disproportionate.
 
-### 15.13. Ma trận nguyên nhân
+### 15.13. Cause matrix
 
-| Tình huống | Lớp chặn có khả năng thiếu | Căn cứ bổ sung |
+| Scenarios | Likely missing control/check | Additional basis |
 |---|---|---|
-| 1, 3, 10 | Domain/IP granularity, business dependency | DNS/proxy effective rules, critical allowlist |
-| 2, 5, 6 | Hardcoded IP, cache, active sessions | Firewall/EDR/conntrack evidence |
-| 4, 8 | Proxy/DNS bypass | Actual egress path, managed device posture |
-| 7 | IPv6 coverage | AAAA, route/IPv6 firewall tests |
-| 9 | Source IP attribution | Trusted proxy chain, app identity, user session |
+| 1, 3, 10 | Domain/IP granularity, business dependencies | DNS/proxy effective rules, critical allowlists |
+| 2, 5, 6 | Hardcoded IPs, caches, active sessions | Firewall/EDR/conntrack evidence |
+| 4, 8 | Proxy/DNS bypasses | Actual egress paths, managed device posture |
+| 7 | IPv6 coverage | `AAAA` records, IPv6 route/firewall tests |
+| 9 | Source IP attribution | Trusted proxy chains, app identity, user sessions |
 | 11 | Telemetry loss | PEP hit counters, collector health |
-| 12 | Behavioral misuse of allowed flow | SaaS audit, IAM/EDR/DLP |
+| 12 | Behavioral abuse of allowed flows | SaaS audits, IAM/EDR/DLP |
 
-Mỗi ca đều nhắc lại một nguyên tắc: **một rule có thể đúng cú pháp nhưng sai đối tượng, sai scope, sai điểm thực thi hoặc không đủ để kết thúc sự cố**.
+Every case reinforces one rule: **a policy can be syntactically valid yet target the wrong object, wrong scope, wrong enforcement point, or fail to close the incident**.
 
-## 16. Lab: chặn IOC giả lập tại DNS, firewall và proxy
+## 16. Lab: blocking a simulated IOC at DNS, firewall, and proxy
 
-### 16.1. Mục tiêu
+### 16.1. Objective
 
-Người thực hành chứng minh một IOC giả lập có thể bị chặn ở ba lớp theo những điều kiện có thật, không gây truy cập tới hạ tầng độc hại ngoài Internet và không làm mất kết nối với tài nguyên được phép.
+Practitioners verify a simulated IOC can be blocked across three layers under realistic conditions, without contacting malicious Internet infrastructure or breaking permitted resources.
 
-**Chỉ tiến hành trên isolated network lab** gồm:
+**Conduct only inside an isolated network lab** containing:
 
-- Một workstation/client thử nghiệm.
-- Recursive DNS resolver hỗ trợ policy/sinkhole theo phiên bản.
-- Egress firewall hoặc router policy-capable.
-- Explicit HTTP(S) proxy lab có thể chặn CONNECT host theo policy.
-- Hai HTTP(S) test endpoints và một DNS test zone thuộc lab.
-- Log collector và một dashboard/service SLI đơn giản.
+- A test workstation/client.
+- A recursive DNS resolver supporting policy/sinkholing per version.
+- A policy-capable egress firewall or router.
+- A lab explicit HTTP(S) proxy capable of denying CONNECT hosts by policy.
+- Two HTTP(S) test endpoints and one lab DNS test zone.
+- A log collector and a basic SLI/dashboard view.
 
-Các hostnames `blocked.lab.example.test`, `allowed.lab.example.test` và địa chỉ dải tài liệu **chưa tồn tại mặc định**; cần được người phụ trách lab tạo trong network sandbox. Không dùng IOC thật trong phép thử.
+Hostnames `blocked.lab.example.test`, `allowed.lab.example.test`, and documentation-range IPs **do not exist by default**; the lab administrator must provision them inside the sandbox. Never use real IOCs in tests.
 
 ### 16.2. Lab topology
 
@@ -1662,12 +1662,12 @@ flowchart LR
     P -. "CONNECT decision" .-> L
 ```
 
-Client có thể cấu hình HTTP proxy để kiểm tra layer đó; riêng firewall rule cần một test flow **không phụ thuộc proxy DNS semantics** hoặc cần hiểu traffic thực tế đi qua proxy. Để phân biệt từng lớp, nên có các test paths riêng trong lab và giữ network/identity context rõ ràng.
+The client can configure the HTTP proxy to test that layer; meanwhile, firewall rules need a test flow **independent of proxy DNS semantics**, or you must track actual proxy-traversed paths. Keep distinct lab test paths and clear network/identity context to isolate each layer.
 
-### 16.3. Policy intent cho lab
+### 16.3. Lab policy intent
 
 ```yaml
-# VENDOR-NEUTRAL PSEUDOCODE - KHÔNG CHẠY TRỰC TIẾP
+# VENDOR-NEUTRAL PSEUDOCODE - DO NOT RUN DIRECTLY
 scenario: mock-c2-block
 dns:
   exact_fqdn: blocked.lab.example.test
@@ -1693,48 +1693,48 @@ audit:
   expiry: after-lab
 ```
 
-Nếu có reverse proxy/cdn, phải xác định **địa chỉ thực qua từng hop**. Trong isolated lab, các documentation IPs phải được gán cho test endpoints có listener/route, nếu không không thể suy timeout là firewall block.
+With reverse proxies/CDNs, map **actual addresses per hop**. In the isolated lab, assign documentation IPs to real test listeners/routes; otherwise timeouts merely reflect missing services, not firewall blocks.
 
-### 16.4. Lệnh read-only để xác định bối cảnh
+### 16.4. Read-only commands to inspect context
 
 ```bash
-# Trong lab/host được cấp quyền.
+# On an authorized lab host.
 ip -br address
 ip route
 ip -6 route
 cat /etc/resolv.conf
 
-# Chỉ đọc rules. Một số host không có cả nft và iptables.
+# Read-only rule inspection. Not every host runs both nft and iptables.
 sudo nft list ruleset
 sudo iptables -S
 ```
 
-Lệnh trên không thay policies. Không chạy `iptables -F`, `nft flush ruleset`, `conntrack -F` hoặc reset toàn router chỉ để tạo một phép thử.
+These commands make zero policy changes. Never run `iptables -F`, `nft flush ruleset`, `conntrack -F`, or reset an entire router just to run a test.
 
-### 16.5. Kiểm tra DNS rule đúng và không đúng
+### 16.5. Verifying DNS rules properly and improperly
 
 ```bash
-# Thay bằng IP resolver thật trong lab.
+# Substitute your actual lab resolver IP.
 dig @192.0.2.53 blocked.lab.example.test A +time=2 +tries=1
 dig @192.0.2.53 blocked.lab.example.test AAAA +time=2 +tries=1
 dig @192.0.2.53 allowed.lab.example.test A +time=2 +tries=1
 ```
 
-Ghi rõ:
+Record:
 
 - Expected policy rcode/answer.
-- Resolver instance/version và rule ID.
-- Client source identity, time, DNS policy log.
-- Positive control `allowed.lab.example.test` hoạt động.
-- Nếu domain blocked vốn không có RRset trước khi tạo lab, kết quả `NXDOMAIN` **không được coi là PASS** nếu không có evidence policy hit.
+- Resolver instance/version and rule ID.
+- Client source identity, timestamp, and DNS policy log.
+- Positive control `allowed.lab.example.test` working.
+- If the blocked domain had no RRset before the lab rule was added, an `NXDOMAIN` result **must not count as PASS** without policy-hit log evidence.
 
-### 16.6. Kiểm tra proxy CONNECT host
+### 16.6. Verifying proxy CONNECT host
 
-Một ví dụ lệnh chạy từ client có thể:
+An example client command:
 
 ```bash
-# --proxy chỉ là ví dụ, yêu cầu một proxy test được cấu hình trong lab.
-# Không dùng -k hoặc bypass HTTPS certificate validation.
+# --proxy is illustrative and requires a configured lab test proxy.
+# Never use -k or bypass HTTPS certificate validation.
 curl --proxy http://192.0.2.10:3128 \
   --max-time 8 --verbose \
   https://blocked.lab.example.test/
@@ -1744,11 +1744,11 @@ curl --proxy http://192.0.2.10:3128 \
   https://allowed.lab.example.test/
 ```
 
-**Cảnh báo:** `--verbose` có thể in request headers; chỉ sử dụng synthetic endpoints **không có credentials**, và không copy logs có secrets lên ticket công khai. Nếu blocked DNS name không resolve từ client nhưng explicit proxy tự resolve, vẫn cần xác định **ai resolve và policy nào đã thực sự deny**. Một `curl` fail do resolver/route không chứng minh proxy block; cần **proxy rule hit**.
+**Warning:** `--verbose` prints request headers; use only **credential-free synthetic endpoints**, and never copy logs containing secrets into public tickets. If the blocked DNS name fails client-side resolution while the explicit proxy resolves it itself, verify **who resolved it and which policy actually denied it**. A `curl` failure caused by DNS/routing does not prove a proxy block—require a **proxy rule hit**.
 
-### 16.7. Kiểm tra firewall layer riêng biệt
+### 16.7. Verifying the firewall layer independently
 
-Trong lab có quyền, tạo hai TCP listeners tại test IPs đã định tuyến và không liên quan C2 thật:
+In an authorized lab, run two TCP listeners on routed test IPs unrelated to real C2s:
 
 ```text
 Firewall negative test:
@@ -1761,42 +1761,42 @@ Evidence:
   FW rule hit + listener health + actual route
 ```
 
-Không cần hoặc không nên thực hiện kết nối thực đến IP ngoài Internet. Có thể đặt test IPs ở interface/virtual router lab isolating documentation network. Nếu không có listener/path thật, ghi **NOT RUN** hoặc **INCONCLUSIVE**.
+Never connect to external Internet IPs. Bind test IPs on interfaces or virtual routers inside an isolated documentation network. Without live listeners/paths, record **NOT RUN** or **INCONCLUSIVE**.
 
-### 16.8. Ma trận kiểm thử 26 trường hợp
+### 16.8. 26-case test matrix
 
-| ID | Trường hợp | Kỳ vọng và điều kiện evidence |
+| ID | Case | Expected outcome and evidence conditions |
 |---|---|---|
-| **IOC-01** | Exact FQDN ở managed resolver | Policy action mong đợi + log rule hit |
-| **IOC-02** | Allowed FQDN trên cùng resolver | Resolve bình thường, positive control |
-| **IOC-03** | `A` vs `AAAA` của blocked FQDN | Policy bao phủ đúng cả hai khi phù hợp |
-| **IOC-04** | Apex vs wildcard subdomain | Match đúng semantics, không mở rộng ngoài scope |
-| **IOC-05** | Truy vấn từ resolver replica khác | Mọi target PEP nhận đúng policy version |
-| **IOC-06** | Query trước/sau TTL/cache trong lab | Phân biệt cache với policy enforcement |
-| **IOC-07** | Client không dùng managed resolver | Ghi coverage gap/bypass; không giả DNS block đã toàn diện |
-| **IOC-08** | Exact firewall destination TCP/443 | DENY từ approved source, rule hit |
-| **IOC-09** | Approved test IP TCP/443 | ALLOW, healthy listener |
-| **IOC-10** | Firewall rule thiếu đúng source zone | Phát hiện mismatch, không tô PASS |
-| **IOC-11** | Existing TCP session qua policy change trong lab | Ghi session semantics, không giả đã cắt ngay |
-| **IOC-12** | IPv6 equivalent IOC | Policy IPv6 đúng hoặc gap được ghi |
-| **IOC-13** | Proxy CONNECT blocked host | DENY do proxy policy, không phải DNS error |
-| **IOC-14** | Proxy CONNECT approved host | ALLOW qua proxy, certificate validation OK |
-| **IOC-15** | Proxy HTTPS path-only IOC | Ghi **không quan sát được** nếu không inspect L7 |
-| **IOC-16** | Browser dùng proxy, CLI app direct egress | Phát hiện bypass path qua flow/routes |
-| **IOC-17** | Test QUIC UDP/443 trong controlled lab | Xác định actual enforcement point và coverage |
-| **IOC-18** | Shared CDN IP impact simulation | Chặn exact hostname/path nếu có, business control vẫn pass |
-| **IOC-19** | NAT source identity correlation | Ghép đúng pre/post NAT session theo time |
-| **IOC-20** | Policy update canary rồi rollback | Chỉ rule liên quan được thay, logs còn |
-| **IOC-21** | DNS negative cache sau rollback | Quan sát delay/TTL theo resolver/client |
-| **IOC-22** | Một PEP replica không sync | Báo partial containment, không thành công giả |
-| **IOC-23** | Log collector tạm offline trong sandbox | Alert telemetry gap, không hiểu block hits=0 là sạch |
-| **IOC-24** | Feed confidence thấp + critical SaaS | Rule bị giữ để review, không auto-block |
-| **IOC-25** | Endpoint vẫn có EDR alert sau block | Incident chưa đóng; tiếp tục host/identity response |
-| **IOC-26** | End-to-end recovery drill | IOC block hợp lệ, user SLO ổn, expiry/rollback có evidence |
+| **IOC-01** | Exact FQDN on managed resolver | Expected policy action + rule-hit log |
+| **IOC-02** | Allowed FQDN on same resolver | Resolves normally; positive control |
+| **IOC-03** | `A` vs `AAAA` of blocked FQDN | Policy covers both as intended |
+| **IOC-04** | Apex vs wildcard subdomain | Matches exact semantics without over-blocking |
+| **IOC-05** | Query from alternate resolver replica | Every target PEP runs the right policy version |
+| **IOC-06** | Pre/post-TTL/cache query in lab | Separates caching from policy enforcement |
+| **IOC-07** | Client bypasses managed resolver | Documents coverage gap/bypass; does not claim full DNS protection |
+| **IOC-08** | Exact firewall destination TCP/443 | DENIED from approved source with rule hit |
+| **IOC-09** | Approved test IP TCP/443 | ALLOWED with healthy listener |
+| **IOC-10** | Firewall rule missing right source zone | Catches mismatch rather than faking PASS |
+| **IOC-11** | Active TCP session across policy update | Records session semantics rather than assuming instant drop |
+| **IOC-12** | IPv6 equivalent IOC | IPv6 policy works or gap documented |
+| **IOC-13** | Proxy CONNECT blocked host | DENIED by proxy policy, not DNS failure |
+| **IOC-14** | Proxy CONNECT approved host | ALLOWED via proxy with valid cert verification |
+| **IOC-15** | Proxy HTTPS path-only IOC | Recorded **unobservable** if L7 inspection absent |
+| **IOC-16** | Browser uses proxy; CLI uses direct egress | Bypass spotted via flows/routes |
+| **IOC-17** | Controlled lab QUIC UDP/443 test | Verifies actual enforcement point and coverage |
+| **IOC-18** | Shared CDN IP impact simulation | Blocks exact hostname/path if available; business control passes |
+| **IOC-19** | NAT source identity correlation | Pre/post-NAT sessions matched accurately by time |
+| **IOC-20** | Policy canary update then rollback | Only target rule changed; logs intact |
+| **IOC-21** | Negative DNS cache post-rollback | TTL/delay observed per resolver/client |
+| **IOC-22** | One PEP replica out of sync | Reports partial containment, not false success |
+| **IOC-23** | Log collector temporarily offline in sandbox | Fires telemetry gap alert rather than reading 0 hits as clean |
+| **IOC-24** | Low-confidence feed + critical SaaS | Held for review, not auto-blocked |
+| **IOC-25** | Endpoint keeps firing EDR alerts post-block | Incident stays open; continue host/identity response |
+| **IOC-26** | End-to-end recovery drill | Valid IOC block, stable user SLO, evidenced expiry/rollback |
 
-Những trường hợp liên quan session termination, alternate route, DoH/QUIC, mirrored traffic hoặc mất collector **phải thực hiện trong lab cô lập và có phê duyệt**. Không cố tạo malware C2 thật hay tấn công hệ thống đối tác để kiểm thử.
+Cases involving session termination, alternate routes, DoH/QUIC, mirrored traffic, or collector outages **must run in an isolated, authorized lab**. Never generate real C2 traffic or attack partner systems to test.
 
-### 16.9. Một biên bản test chuẩn
+### 16.9. Standard test record
 
 ```text
 Test ID: IOC-13
@@ -1831,163 +1831,163 @@ Timestamp:
 Cleanup:
 ```
 
-### 16.10. Lab kết thúc khi nào?
+### 16.10. When is the lab complete?
 
-Kết luận đủ khi:
+Completion requires:
 
-- IOC chính xác bị deny ở đúng PEP với evidence.
-- Business flows không bị chặn ngoài ý định.
-- Caching, session, IPv6, direct egress và proxy coverage có kết quả phù hợp scope.
-- Logs/timestamps đủ tương quan.
-- Rules thử có owner/expiry và được gỡ khi hết buổi.
-- Không có malware thật, public endpoint mới hoặc credentials để lại.
+- Exact IOC denied at the right PEP with evidence.
+- Business flows unaffected unintentionally.
+- Caching, sessions, IPv6, direct egress, and proxy coverage tested within scope.
+- Logs/timestamps sufficiently correlated.
+- Test rules carry owners/expiries and are cleaned up afterward.
+- Zero real malware, new public exposures, or leftover credentials.
 
-**Một rule có mặt trong cấu hình không phải kết quả thực nghiệm**; số test PASS phải phản ánh traffic và logs được quan sát thật.
+**A rule sitting in config is not experimental evidence**; PASS counts must reflect observed traffic and logs.
 
-## 17. Khả dụng, hiệu năng và chế độ lỗi của các điểm chặn
+## 17. Availability, performance, and failure modes of blocking points
 
-### 17.1. Vì sao IOC block có thể gây sự cố hệ thống?
+### 17.1. Why can IOC blocking trigger system incidents?
 
-Các thao tác sau có thể gây tác động:
+Potential side effects:
 
-- Thêm hàng trăm nghìn DNS RPZ entries làm tăng memory/lookup/replication cost.
-- Firewall policy updates lớn làm tăng thời gian compile/propagation.
-- Proxy block policy quá rộng dẫn đến nhiều retries và authentication failures.
-- Sinkhole bất ngờ nhận lưu lượng lớn từ hàng nghìn endpoints.
-- SOAR API rate limit làm PEPs cập nhật không đồng bộ.
-- DNS resolver/proxy bị outage đúng lúc mọi clients bị ép qua một endpoint duy nhất.
-- Logs từ một IOC bị retry liên tục làm đầy pipeline hoặc tăng chi phí SIEM.
+- Loading hundreds of thousands of DNS RPZ entries spikes memory/lookup/replication overhead.
+- Large firewall policy updates slow compilation/propagation.
+- Overly broad proxy blocks cause retry storms and auth failures.
+- Sinkholes get flooded by thousands of infected clients.
+- SOAR API rate limits desynchronize PEPs.
+- DNS resolvers/proxies overload when all clients are forced onto one endpoint.
+- High-retry IOC logs saturate SIEM pipelines or inflate costs.
 
-Tùy thiết bị và quy mô, tác động không nhất thiết lớn nhưng **phải được đo**. Không giả rằng thêm một rule nào cũng “không ảnh hưởng CPU vì là control plane”.
+Impact depends on hardware and scale, yet **must be measured**. Never assume adding a rule "costs zero CPU because it's control plane."
 
-### 17.2. Theo dõi các chỉ số
+### 17.2. Metrics to watch
 
-| Component | Chỉ số nên đo | Tín hiệu có thể cần phản ứng |
+| Component | Metrics to measure | Signals needing action |
 |---|---|---|
-| DNS resolver | QPS, cache hit, policy lookup latency, SERVFAIL/REFUSED/NXDOMAIN, memory | Resolver latency tăng, cache/buffer quá tải |
+| DNS resolver | QPS, cache hits, policy lookup latency, SERVFAIL/REFUSED/NXDOMAIN, memory | Rising resolver latency, cache/buffer exhaustion |
 | Firewall | PPS, active sessions, conntrack/NAT, CPU, rule hit/drop rates | Session exhaustion, routing/forwarding errors |
-| Proxy/SWG | Active connections, CONNECT errors, auth failures, TLS CPU, p95/p99 | User latency/5xx tăng, proxy capacity bị bão hòa |
-| Policy controller | API success, config propagation lag, target versions | Một vùng chưa nhận rule, drift sau failover |
-| SIEM/log pipeline | Ingest lag, queue drops, parser errors, missing sources | Mất khả năng chứng minh block và điều tra |
-| Business services | Login/checkout success, app SLO, endpoint health | False positive hoặc đường truyền hỏng |
+| Proxy/SWG | Active connections, CONNECT errors, auth failures, TLS CPU, p95/p99 | Rising 5xx/user latency, saturated proxy capacity |
+| Policy controller | API success, config propagation lag, target versions | Unsynced region, post-failover drift |
+| SIEM/log pipeline | Ingest lag, queue drops, parser errors, missing sources | Loss of block proof and investigative visibility |
+| Business services | Login/checkout success, app SLOs, endpoint health | False positives or broken network paths |
 
-Một chỉ số `DNS NXDOMAIN tăng` có thể do chính IOC block mới, chưa chắc là **DNS outage**. Cần đo cả *approved-domain positive controls* và resolver latency.
+Rising `DNS NXDOMAIN` counts may stem from the new IOC block itself rather than a **DNS outage**. Monitor *approved-domain positive controls* alongside resolver latency.
 
-### 17.3. Khi DNS resolver bị lỗi
+### 17.3. When DNS resolvers fail
 
-Nếu các clients buộc dùng resolver doanh nghiệp:
+If clients are forced onto enterprise resolvers:
 
-- DNS security policy có thể ngừng thực thi khi client chuyển resolver dự phòng không có rule.
-- Hoặc DNS resolution có thể ngừng hoàn toàn nếu không có dự phòng.
-- Một số caching resolvers tiếp tục trả cache cũ, gồm blocked results.
-- Failover có thể làm DNS logs chia về nhiều collector instances.
+- DNS security ceases if clients fail over to an un-enforced backup resolver.
+- Or name resolution stops completely without redundancy.
+- Caching resolvers may keep serving stale cached entries, including old blocks.
+- Failover may split DNS logs across multiple collector instances.
 
-Phải định nghĩa **điểm nào được phép fail-open/fail-closed** theo business/security objectives, kiểm thử từng failure mode và giám sát các clients thực sự dùng resolver nào.
+Define **fail-open vs fail-closed** per business/security goals, test each failure mode, and monitor which resolvers clients actually query.
 
-### 17.4. Firewall và proxy failover
+### 17.4. Firewall and proxy failover
 
-- Stateful firewall pair có thể chia sẻ/không chia sẻ session state theo cấu hình.
-- Một policy mới có thể tồn tại trên active nhưng chưa có trên standby.
-- Proxy pool có thể có instance chưa nhận IOC category update.
-- Load balancer có thể gửi client sang PEP mà policy version cũ.
-- Cloud route chuyển AZ/region có thể bypass path đang enforce.
+- Stateful firewall pairs may or may not sync session state depending on config.
+- New policies may exist on the active unit but miss the standby unit.
+- Proxy pools may contain instances running stale IOC categories.
+- Load balancers may route clients to a PEP with an outdated policy version.
+- Cloud AZ/region failover routes may bypass enforced paths.
 
-Không kết luận "chặn thành công" từ một test trên một instance nếu môi trường có nhiều PEPs hoặc nhiều đường đi. Kiểm tra **replica/version consistency và failover routes** trong khả năng được phê duyệt.
+Never declare "block successful" from testing one instance in multi-PEP or multi-path environments. Verify **replica/version consistency and failover routes** as authorized.
 
-### 17.5. Cách tính coverage
+### 17.5. Calculating coverage
 
-Một cách thống kê:
+One metric:
 
 \[
 \text{Deployment coverage}
-= \frac{\text{Số PEP trong phạm vi đã xác minh có policy hiệu lực}}
-{\text{Tổng số PEP thuộc phạm vi dự kiến}}
+= \frac{\text{In-scope PEPs verified with effective policy}}
+{\text{Total expected in-scope PEPs}}
 \times 100\%.
 \]
 
-Ví dụ 18/20 PEPs đã có effective policy ⇒ **90% deployment coverage**. Nhưng đây mới là **coverage theo thiết bị**, chưa đồng nghĩa 90% traffic được bảo vệ: hai PEP thiếu policy có thể phục vụ 60% người dùng.
+For instance, 18/20 PEPs holding effective policy = **90% deployment coverage**. Yet this measures **device coverage**, not 90% traffic protection: the two missing PEPs could serve 60% of users.
 
-Vì vậy cần kết hợp **traffic-weighted critical path coverage** và source/service inventory, không dùng một tỷ lệ thiết bị để đánh giá toàn bộ rủi ro.
+Combine **traffic-weighted critical path coverage** with source/service inventories rather than judging total risk from device counts alone.
 
-### 17.6. False positive rate cần định nghĩa rõ
+### 17.6. False-positive rates must be clearly defined
 
-Không dùng:
+Avoid:
 
 ```text
 false-positive rate = number of business complaints / number of block hits
 ```
 
-vì một block có thể ảnh hưởng nhiều requests/users, còn nhiều retries từ một host làm mẫu số phình. Cần đo:
+because one bad block impacts many users/requests while retries from one host bloat the denominator. Instead measure:
 
-- Số rule bị xác nhận chặn nhầm sau review.
-- Số workloads/business journeys bị ảnh hưởng.
-- User error budget consumption.
-- Thời gian phát hiện và rollback false-positive rule.
-- Tỷ lệ automatic actions phải đảo ngược theo change ID.
+- Number of rules confirmed as false blocks upon review.
+- Number of impacted workloads/business journeys.
+- User error-budget burn.
+- Time to detect and roll back a false-positive rule.
+- Percentage of automated actions reverted by change ID.
 
-Nếu chưa có evidence đầy đủ, ghi **unknown** thay vì bịa một tỷ lệ chính xác.
+If data is incomplete, report **unknown** rather than inventing a precise ratio.
 
-## 18. Bảo quản bằng chứng, phối hợp IR và tiêu chí kết thúc containment
+## 18. Evidence preservation, IR coordination, and containment exit criteria
 
-### 18.1. Các bên thường tham gia
+### 18.1. Typical stakeholders
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Incident commander | Ưu tiên rủi ro, phê duyệt emergency decisions, điều phối |
-| SOC/Threat intelligence | Xác minh IOC, provenance, correlation, detections |
-| DNS/network/firewall team | Chọn PEP, policy precedence, change/rollback |
-| Web proxy/identity team | URL/CONNECT control, device/user identity, privacy |
+| Incident commander | Prioritizes risk, approves emergency decisions, coordinates |
+| SOC/Threat intelligence | Verifies IOCs, provenance, correlation, detections |
+| DNS/network/firewall team | Selects PEPs, rule precedence, changes/rollbacks |
+| Web proxy/identity team | URL/CONNECT controls, device/user identity, privacy |
 | Endpoint/EDR team | Host isolation, process investigation, malware eradication |
 | Cloud/Kubernetes platform | SG/NSG/routes/CNI, workload inventory, IaC controls |
-| Application/business owner | Đánh giá legitimate flows, SLO, false positives |
-| Privacy/legal/compliance (khi cần) | Phạm vi dữ liệu, notification, evidence retention |
+| Application/business owner | Evaluates legitimate flows, SLOs, false positives |
+| Privacy/legal/compliance (as needed) | Data scope, notifications, evidence retention |
 
-**Không cần nhiều cuộc phê duyệt nối tiếp cho mọi IOC** nếu tổ chức đã có emergency change policy; nhưng người trực ca phải biết rõ **mức hành động nào được ủy quyền** và khi nào phải escalates.
+**You do not need sequential multi-committee meetings for every IOC** when emergency change policies exist, yet on-call staff must know **exact delegated thresholds** and escalation triggers.
 
-### 18.2. Chain of custody và dữ liệu nhạy cảm
+### 18.2. Chain of custody and sensitive data
 
-Khi lưu IOC/flow logs/PCAP:
+When retaining IOC/flow logs/PCAPs:
 
-- Ghi source event timestamp, collection timestamp và timezone.
-- Lưu hash/tệp gốc khi phục vụ pháp lý theo chính sách.
-- Kiểm soát RBAC và access logs.
-- Không gửi raw credentials/session cookies, full user URLs hoặc private keys vào tickets/feed ngoài.
-- Lưu mapping giữa IOC record, rule ID, incident ID và log evidence.
-- Xác nhận retention/secure deletion và legal hold nếu áp dụng.
+- Record source event timestamp, collection timestamp, and timezone.
+- Hash and preserve originals per legal/retention policies.
+- Enforce RBAC and access audit logs.
+- Keep raw credentials/session cookies, full user URLs, and private keys out of tickets and external feeds.
+- Link IOC records, rule IDs, incident IDs, and log evidence.
+- Enforce retention/secure deletion and legal holds where applicable.
 
-Một file hash chỉ chứng minh tệp không bị thay đổi kể từ thời điểm tạo hash, **không chứng minh IOC là độc hại hoặc logs đã đầy đủ**.
+A file hash proves bytes remained unchanged since hashing; **it does not prove the IOC is malicious or logs are complete**.
 
-### 18.3. Các trạng thái incident không nên bị gộp
+### 18.3. Incident states that must never be conflated
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **IOC identified** | Đã ghi nhận chỉ báo nghi vấn |
-| **IOC validated** | Đã có bằng chứng đủ cho quyết định |
-| **Policy deployed** | Management/control plane nhận cấu hình |
-| **Policy effective** | Đã có data-plane evidence tại scope định nghĩa |
-| **Containment achieved** | Đường tấn công trong phạm vi đã bị hạn chế và residual risks có xử lý |
-| **Eradication achieved** | Malware/persistence và nguyên nhân kỹ thuật được xử lý |
-| **Recovery verified** | Dịch vụ/identity trở lại an toàn và hoạt động |
-| **Incident closed** | Đã hoàn tất báo cáo, lessons learned, owners và follow-ups |
+| **IOC identified** | Suspicious indicator logged |
+| **IOC validated** | Sufficient evidence for decision-making |
+| **Policy deployed** | Management/control plane accepted config |
+| **Policy effective** | Data-plane evidence verified across defined scope |
+| **Containment achieved** | In-scope attack paths restricted and residual risks managed |
+| **Eradication achieved** | Malware/persistence and technical root causes fixed |
+| **Recovery verified** | Services/identities safely restored and operating |
+| **Incident closed** | Report, lessons learned, owners, and follow-ups complete |
 
-Một incident chỉ có trạng thái `Policy deployed` không nên tự chuyển thẳng sang `Incident closed`.
+An incident at `Policy deployed` must never jump straight to `Incident closed`.
 
-### 18.4. Tiêu chí đóng phase containment
+### 18.4. Exit criteria for the containment phase
 
-Cần ghi nhận:
+Document:
 
-1. **Affected assets identified** với mức độ chắc chắn và còn asset nào chưa được xác định.
-2. **Confirmed IOC(s)** có provenance/time/confidence.
-3. Các **communication paths** cần hạn chế đã được chặn hoặc có alternative mitigation.
-4. Effective-policy + deny event tests ở DNS/firewall/proxy targets liên quan.
-5. Business-positive controls và logging pipelines khỏe.
-6. Existing sessions/hardcoded IP/DoH/IPv6/proxy bypass được đánh giá.
-7. Host/identity/data investigation vẫn có owner và lịch.
-8. Rule expiry/review/rollback đã xác định.
+1. **Affected assets identified** with certainty levels and remaining unknowns.
+2. **Confirmed IOC(s)** with provenance, timestamps, and confidence.
+3. Targeted **communication paths** blocked or mitigated alternatively.
+4. Effective-policy + deny-event tests at involved DNS/firewall/proxy targets.
+5. Healthy business-positive controls and logging pipelines.
+6. Assessment of existing sessions, hardcoded IPs, DoH, IPv6, and proxy bypasses.
+7. Host/identity/data investigations assigned owners and schedules.
+8. Rule expirations, reviews, and rollbacks defined.
 
-Không buộc mọi incident phải có cả ba lớp DNS/firewall/proxy nếu một lớp không phù hợp; quan trọng là **đường nguy hiểm đã được giảm theo phạm vi được chứng minh**.
+Not every incident needs all three layers (DNS/firewall/proxy) when one is unsuitable; what matters is **verified risk reduction across the scoped threat paths**.
 
-### 18.5. Bảng báo cáo quyết định cuối
+### 18.5. Final decision report template
 
 ```text
 Incident ID:
@@ -2025,261 +2025,261 @@ Next steps:
   Rollback reference:
 ```
 
-### 18.6. Hậu kiểm: biến IOC tạm thời thành kiểm soát bền vững
+### 18.6. Post-incident review: turning temporary IOCs into durable controls
 
-Sau sự cố, nên trả lời:
+After the incident, answer:
 
-- Tại sao nguồn bị compromise có thể đến C2 từ đầu?
-- Egress network segmentation có quá rộng không?
-- Có lý do để yêu cầu managed DNS/proxy/identity cho nhóm workload này không?
-- Detection của IOA có thể nhận ra hành vi khi domain/IP đổi không?
-- Cần update EDR/patch/secrets management/DB authorization không?
-- Những IOC rules nào có thể được gỡ an toàn?
-- Chúng ta đã làm ảnh hưởng legitimate users ở đâu và điều gì sẽ ngăn tái diễn?
+- Why could the compromised source reach C2 in the first place?
+- Was egress network segmentation overly permissive?
+- Should managed DNS/proxies/identities be mandated for this workload tier?
+- Can IOA detections catch the behavior if domains/IPs rotate?
+- Do EDR, patching, secrets management, or DB authorizations need updates?
+- Which temporary IOC rules can be retired safely?
+- Where did we impact legitimate users, and what prevents recurrence?
 
-**Mục đích không phải giữ một blocklist vô hạn**, mà là tăng khả năng phát hiện/ngăn chặn sớm, thu hẹp blast radius và rút ngắn thời gian phản ứng trong lần sau.
+**The goal is not an infinite blocklist**, but earlier detection/prevention, narrower blast radii, and faster response next time.
 
-## 19. Câu hỏi ôn tập và đáp án định hướng
+## 19. Review questions and guided answers
 
-### Câu 1. IOC là gì và chặn IOC phục vụ giai đoạn nào của incident response?
+### Question 1. What is an IOC, and which IR phase does IOC blocking primarily serve?
 
-**Định hướng:** IOC là dấu hiệu có thể cho biết compromise/hoạt động nguy hiểm, gồm domain/IP/URL/file hash... Chặn IOC tại mạng chủ yếu là **containment**, không tự gỡ persistence hay chứng minh data chưa bị lấy đi.
+**Guidance:** An IOC is an indicator suggesting compromise or malicious activity (domain, IP, URL, file hash, etc.). Network IOC blocking is primarily **containment**; it neither removes persistence nor proves data remained untouched.
 
-### Câu 2. Tại sao IOC khác IOA?
+### Question 2. Why do IOCs differ from IOAs?
 
-**Định hướng:** IOC thường là artifact cụ thể như domain/IP, IOA mô tả hành vi/chuỗi hành động. Attacker đổi domain/IP nhanh nên kết hợp detection theo hành vi.
+**Guidance:** IOCs are specific artifacts like domains/IPs, whereas IOAs describe behaviors or action sequences. Because attackers rotate domains/IPs quickly, pair static IOCs with behavioral detection.
 
-### Câu 3. Tại sao một threat feed có 50.000 IP không nên được block tự động toàn bộ?
+### Question 3. Why shouldn't a 50,000-IP threat feed be auto-blocked wholesale?
 
-**Định hướng:** Feed có độ mới/confidence khác nhau, cloud IP tái phân bổ, shared CDN và business impact. Cần validate, deduplicate, guardrails, approval, scope/expiry.
+**Guidance:** Feeds vary in freshness/confidence, cloud IPs reallocate, CDNs share IPs, and business impact can be severe. Require validation, deduplication, guardrails, approvals, and scoping/expiry.
 
-### Câu 4. DNS block có chặn một client đang dùng hardcoded IP không?
+### Question 4. Does a DNS block stop a client using a hardcoded IP?
 
-**Định hướng:** Không nếu client không cần resolver đã được áp policy. Kết hợp endpoint/egress firewall khi địa chỉ có đủ độ đặc hiệu và có quyền.
+**Guidance:** No, if the client bypasses the policy-enforcing resolver. Pair with endpoint controls and precise egress firewall rules when authorized.
 
-### Câu 5. `NXDOMAIN` và `REFUSED` giống nhau không?
+### Question 5. Are `NXDOMAIN` and `REFUSED` identical?
 
-**Định hướng:** Không. NXDOMAIN báo tên không tồn tại theo câu trả lời; REFUSED báo resolver từ chối. Caching/retry/client behavior khác nhau.
+**Guidance:** No. NXDOMAIN states the name does not exist; REFUSED means the resolver rejected the query. Caching, retries, and client fallback behaviors differ.
 
-### Câu 6. DNS sinkhole có những rủi ro nào?
+### Question 6. What risks accompany DNS sinkholing?
 
-**Định hướng:** Cần mạng/host do defender quản lý, capacity, privacy, certificate/HTTP behavior, logs và không thành open proxy. Không sinkhole tới IP bên thứ ba tùy ý.
+**Guidance:** Requires defender-managed hosts/networks, capacity, privacy controls, handling of TLS/HTTP errors, logging, and preventing open-proxy abuse. Never sinkhole to arbitrary third-party IPs.
 
-### Câu 7. RPZ là gì và phạm vi hiệu lực?
+### Question 7. What is RPZ and its enforcement scope?
 
-**Định hướng:** Local response policy của resolver hỗ trợ, có thể dùng QNAME/response triggers. Chỉ ảnh hưởng clients/resolvers đi qua PEP đó; cần test wildcard/apex/DNSSEC.
+**Guidance:** A local response policy on supporting resolvers using QNAME/response triggers. It affects only clients/resolvers traversing that PEP; test wildcard/apex/DNSSEC behavior.
 
-### Câu 8. Tại sao block `*.bad.example.test` chưa chắc block cả `bad.example.test`?
+### Question 8. Why might blocking `*.bad.example.test` miss `bad.example.test`?
 
-**Định hướng:** Wildcard/exact/parent matching phụ thuộc DNS product/policy; cần rule/test apex riêng thay vì suy đoán.
+**Guidance:** Wildcard, exact, and parent matching depend on DNS product semantics; explicitly test and cover apex names rather than assuming.
 
-### Câu 9. Đâu là vấn đề khi lấy IP của một domain C2 để chặn trên firewall?
+### Question 9. What is the pitfall of extracting a C2 domain's IP to block on a firewall?
 
-**Định hướng:** Có thể là IP shared CDN/hosting hoặc thay đổi theo thời gian; cần xác minh ownership, TTL, các legitimate tenants và scope thích hợp.
+**Guidance:** It may be a shared CDN/hosting IP or rotate rapidly; verify ownership, TTLs, legitimate tenants, and scope first.
 
-### Câu 10. Vì sao một TCP session vẫn chạy sau khi firewall deny rule được thêm?
+### Question 10. Why might an active TCP session keep running after adding a firewall deny rule?
 
-**Định hướng:** Stateful connection tracking, policy re-evaluation hoặc proxy sessions/flow log delay. Kiểm tra session semantics và targeted termination khi có quyền.
+**Guidance:** Stateful connection tracking, lack of re-evaluation, proxy upstream sessions, or delayed flow logs. Check session semantics and run authorized targeted termination.
 
-### Câu 11. Một firewall chặn TCP/443 có chặn HTTP/3 không?
+### Question 11. Does a firewall rule blocking TCP/443 block HTTP/3?
 
-**Định hướng:** Không chắc; HTTP/3 thường dùng QUIC qua UDP/443. Cần xét đúng protocol, application behavior và egress route.
+**Guidance:** Not necessarily; HTTP/3 typically uses QUIC over UDP/443. Check exact protocols, app behavior, and egress paths.
 
-### Câu 12. Tại sao không nên block toàn UDP/443 chỉ vì lo QUIC C2?
+### Question 12. Why avoid blocking all UDP/443 out of fear of QUIC C2?
 
-**Định hướng:** Có thể ảnh hưởng dịch vụ hợp lệ và fallback/latency; cần IOC cụ thể, target scope, app/proxy support và business tests.
+**Guidance:** Breaks legitimate services and worsens fallback/latency; require specific IOCs, target scoping, app/proxy support, and business tests.
 
-### Câu 13. `RequestAuthentication`/mTLS trong service mesh có thay firewall IP IOC block không?
+### Question 13. Do `RequestAuthentication`/mTLS in a service mesh replace firewall IP IOC blocks?
 
-**Định hướng:** Không hoàn toàn. Mesh xác thực service principal/authorization cho mesh traffic; IP egress/host/unenrolled traffic có thể ngoài scope. Phải ghép controls theo đường đi.
+**Guidance:** Not fully. Mesh validates service principals/authZ for enrolled mesh traffic; direct IP egress, host traffic, and unenrolled workloads sit outside mesh scope. Combine controls along the path.
 
-### Câu 14. Proxy HTTPS CONNECT không TLS-inspect có nhìn URL path không?
+### Question 14. Does a non-TLS-inspecting HTTPS CONNECT proxy see URL paths?
 
-**Định hướng:** Thông thường không; proxy có thể thấy destination authority host:port và client identity, còn HTTPS payload/path bên trong tunnel được mã hóa.
+**Guidance:** Generally no; it sees the `host:port` CONNECT authority and client identity, while HTTPS payloads/paths remain encrypted inside the tunnel.
 
-### Câu 15. Khi nào proxy chặn URL path tốt hơn firewall IP?
+### Question 15. When is proxy URL-path blocking better than a firewall IP block?
 
-**Định hướng:** Khi IOC chỉ là một path độc hại trên shared CDN và proxy thực sự có L7 visibility theo chính sách/giấy phép; chặn IP có collateral lớn.
+**Guidance:** When the IOC is one malicious path on a shared CDN and the proxy has authorized L7 visibility; IP blocking causes massive collateral.
 
-### Câu 16. DoH làm mất tác dụng DNS block trong tình huống nào?
+### Question 16. When does DoH defeat a DNS block?
 
-**Định hướng:** Khi ứng dụng trực tiếp dùng external resolver qua HTTPS ngoài managed DNS. Endpoint/egress/proxy controls giúp giới hạn route; chặn port 53 đơn lẻ không đủ.
+**Guidance:** When an app queries an external resolver directly over HTTPS outside managed DNS. Managed endpoints, egress rules, and proxies curb routes; blocking port 53 alone fails.
 
-### Câu 17. Có thể suy user identity từ IP source NAT không?
+### Question 17. Can you infer user identity from a source NAT IP?
 
-**Định hướng:** Không; nhiều clients/workloads dùng chung NAT. Cần NAT session/time, auth logs và user/device/workload identity đáng tin.
+**Guidance:** No; multiple clients/workloads share NAT. Correlate time-aligned NAT sessions, auth logs, and trusted user/device/workload identities.
 
-### Câu 18. Tại sao `X-Forwarded-For` không luôn là nguồn sự thật?
+### Question 18. Why is `X-Forwarded-For` not always trustworthy?
 
-**Định hướng:** Header có thể bị giả từ client; chỉ tin khi được proxy chain đáng tin xử lý/chuẩn hóa theo chính sách.
+**Guidance:** Clients can spoof headers; trust it only when stripped/normalized by a trusted proxy chain per policy.
 
-### Câu 19. Vì sao cần chặn/kiểm thử cả IPv4 lẫn IPv6?
+### Question 19. Why block and test both IPv4 and IPv6?
 
-**Định hướng:** Dual-stack endpoint/route có thể tiếp tục qua IPv6 khi IPv4 đã bị deny. Test AAAA, global IPv6 và PEP policy scope.
+**Guidance:** Dual-stack endpoints/routes continue via IPv6 if only IPv4 is denied. Test `AAAA` records, global IPv6, and PEP IPv6 policy scope.
 
-### Câu 20. Khi nào phải kiểm tra rule priority/exception?
+### Question 20. When must rule priority and exceptions be verified?
 
-**Định hướng:** Luôn khi triển khai policy mới; engine có first-match, allow exceptions, zones và global/local precedence khác nhau. Cần effective rules và test hit.
+**Guidance:** On every policy deployment; engines differ on first-match, allow exceptions, zones, and global/local precedence. Inspect effective rules and hit logs.
 
-### Câu 21. IOC ở management console với trạng thái “deployed” đã đủ báo containment thành công chưa?
+### Question 21. Is "deployed" status in a management console enough to declare containment complete?
 
-**Định hướng:** Chưa. Cần data-plane evidence, negative/positive tests, đúng source/path, policy version trên tất cả target PEPs.
+**Guidance:** No. Require data-plane evidence, negative/positive tests, exact source/path validation, and policy version verification across all target PEPs.
 
-### Câu 22. Một HTTPS `403` từ proxy khác firewall `DROP` như thế nào?
+### Question 22. How does an HTTPS `403` from a proxy differ from a firewall `DROP`?
 
-**Định hướng:** 403 là L7 response của một component; DROP là packet forwarding decision. Cần biết response tạo bởi proxy/WAF/app nào, không suy từ HTTP status ra firewall.
+**Guidance:** `403` is an L7 response from a component; `DROP` is a packet forwarding verdict. Identify which proxy/WAF/app returned the status rather than assuming a firewall caused it.
 
-### Câu 23. Một `curl timeout` tới domain giả chưa tồn tại chứng minh điều gì?
+### Question 23. What does a `curl timeout` to a non-existent dummy domain prove?
 
-**Định hướng:** Không chứng minh DNS/firewall/proxy policy hoạt động. Có thể là DNS missing, route/listener không có. Cần mock endpoint, policy hit và approved positive control.
+**Guidance:** Nothing about DNS/firewall/proxy enforcement—it could simply be missing DNS or no route/listener. Use real mock endpoints, policy hits, and approved positive controls.
 
-### Câu 24. Tại sao feed automation cần rate limit và CIDR width guardrail?
+### Question 24. Why do automated threat feeds need rate limits and CIDR-width guardrails?
 
-**Định hướng:** Để ngăn một feed lỗi triển khai hàng loạt broad denies làm ảnh hưởng availability và khó rollback.
+**Guidance:** To prevent a bad feed from pushing sweeping broad denies that wreck availability and resist rollback.
 
-### Câu 25. IOC rule có cần expiry không?
+### Question 25. Do IOC rules need expirations?
 
-**Định hướng:** Có review/expiry theo risk và incident context để tránh stale cloud IP/shared host blocks; gia hạn cần bằng chứng chứ không vô hạn.
+**Guidance:** Yes—risk-based reviews and expirations prevent stale blocks on reassigned cloud IPs or shared hosts; extensions require fresh evidence.
 
-### Câu 26. Khi gỡ DNS block mà client vẫn thấy NXDOMAIN, vì sao?
+### Question 26. After removing a DNS block, why might clients still receive NXDOMAIN?
 
-**Định hướng:** Có thể negative DNS caching, resolver replica chưa sync hoặc client cache. Phải xác minh effective-policy và chờ/kiểm soát cache theo kế hoạch.
+**Guidance:** Negative DNS caching, unsynced resolver replicas, or client caches. Verify effective policy and manage cache/TTL windows per plan.
 
-### Câu 27. Dùng số lượt bị chặn làm KPI bảo mật duy nhất có tốt không?
+### Question 27. Is total block count a good standalone security KPI?
 
-**Định hướng:** Không. Retry từ một host có thể tạo nhiều hits. Cần outcome, incident scope, source identity, false positive, coverage và telemetry health.
+**Guidance:** No. One retrying host inflates hit counts. Measure outcomes, incident scope, source attribution, false positives, coverage, and telemetry health.
 
-### Câu 28. Vì sao cloud SG/NSG hoặc Kubernetes NetworkPolicy không thể chặn URL path theo API chuẩn?
+### Question 28. Why can't standard cloud SGs/NSGs or Kubernetes NetworkPolicies block URL paths?
 
-**Định hướng:** Các controls chủ yếu áp ở network L3/L4. URL/HTTP semantics ở L7; cần proxy/mesh/application policy có visibility đúng.
+**Guidance:** They enforce primarily at L3/L4. URL/HTTP semantics live at L7, requiring proxies, meshes, or app policies with proper visibility.
 
-### Câu 29. Nếu có NetworkPolicy tên `deny-c2` trong Kubernetes API, có chắc IP C2 bị chặn không?
+### Question 29. If a Kubernetes NetworkPolicy named `deny-c2` exists in the API, is the C2 IP definitely blocked?
 
-**Định hướng:** Không. NetworkPolicy chuẩn không có explicit deny semantics; ALLOW policies cộng gộp và cần CNI enforcement. Xem effective rules và traffic tests.
+**Guidance:** No. Standard NetworkPolicy lacks explicit deny semantics; ALLOW rules combine additively and rely on CNI enforcement. Check effective rules and traffic tests.
 
-### Câu 30. Một IOC block đã thành công nhưng EDR vẫn báo malicious process, nên làm gì?
+### Question 30. An IOC block succeeded yet EDR still shows a malicious process—what next?
 
-**Định hướng:** Không đóng incident. Tiếp tục host isolation/remediation, credentials revocation, hunting, data-access investigation.
+**Guidance:** Keep the incident open. Continue host isolation/remediation, credential revocation, hunting, and data-access investigation.
 
-### Câu 31. Tại sao cần lưu event timestamp và ingestion timestamp riêng?
+### Question 31. Why store event timestamps and ingestion timestamps separately?
 
-**Định hướng:** Log export/collectors có thể delay; nếu chỉ dùng ingestion time có thể ghép nhầm connection trước khi policy được áp thành “policy bypass”.
+**Guidance:** Log exports/collectors lag; using ingestion time alone misclassifies pre-block connections as "policy bypasses."
 
-### Câu 32. Làm sao phân biệt “không có IOC hits” với sensor mất dữ liệu?
+### Question 32. How do you distinguish "zero IOC hits" from a blind sensor?
 
-**Định hướng:** Exporter heartbeat, ingestion freshness, independent probes, PEP counters và expected log sources.
+**Guidance:** Exporter heartbeats, ingestion freshness, independent probes, PEP counters, and expected log-source monitoring.
 
-### Câu 33. Khi nào chặn IP attacker inbound có thể làm hại người dùng hợp lệ?
+### Question 33. When can blocking an inbound attacker IP hurt legitimate users?
 
-**Định hướng:** IP có thể là CGNAT, CDN, corporate VPN; nhiều người dùng cùng địa chỉ. Dùng identity-aware WAF/proxy/rate controls khi thích hợp.
+**Guidance:** When the IP is CGNAT, a CDN, or a corporate VPN shared by many users. Prefer identity-aware WAF/proxy/rate controls.
 
-### Câu 34. Chặn IOC có thay được application object-level authorization không?
+### Question 34. Does IOC blocking replace application object-level authorization?
 
-**Định hướng:** Không. Attacker có thể lạm dụng app/SaaS destinations đã được cho phép để đọc dữ liệu; cần IAM/app audit/DB roles/DLP.
+**Guidance:** No. Attackers can abuse permitted apps/SaaS destinations to exfiltrate data; IAM, app audits, DB roles, and DLP remain essential.
 
-### Câu 35. “Partial containment” nghĩa là gì?
+### Question 35. What does "partial containment" mean?
 
-**Định hướng:** Một số PEPs/paths đã chặn nhưng còn nơi chưa sync hoặc residual bypass chưa xử lý; báo trạng thái đúng để incident commander có quyết định.
+**Guidance:** Some PEPs/paths enforce the block while others lack sync or retain bypasses; report accurately so the incident commander can act.
 
-### Câu 36. Những bằng chứng nào cần có trước khi đóng phase containment?
+### Question 36. What evidence is required before closing the containment phase?
 
-**Định hướng:** IOC validated, affected assets/scopes, effective rules/negative tests, business-positive controls, residual paths và endpoint/identity response, owner/expiry/rollback.
+**Guidance:** Validated IOCs, affected assets/scopes, effective rules/negative tests, business-positive controls, residual-path checks, endpoint/identity actions, and owner/expiry/rollback.
 
-## 20. Checklist chặn IOC tại DNS, firewall và proxy
+## 20. Checklist for blocking IOCs at DNS, firewall, and proxy
 
-### 20.1. Trước khi ra quyết định
+### 20.1. Pre-decision
 
-- [ ] Xác định incident ID, severity, người phê duyệt và owner xử lý.
-- [ ] IOC có nguồn gốc, first/last seen, context, confidence và loại dữ liệu rõ ràng.
-- [ ] Đã phân biệt IOC vs IOA và ghi lý do block thay vì monitor-only.
-- [ ] Đã kiểm tra IPv4/IPv6, IDN/Punycode, hostname normalization, URL path và port/protocol.
-- [ ] Đã đánh giá IP shared/CDN/ASN, public suffix, dynamic hosting và khả năng chặn nhầm.
-- [ ] IOC được gắn với affected assets/workloads và network path thật theo thời gian.
-- [ ] Có phân tích user/business/critical dependencies có thể bị ảnh hưởng.
-- [ ] Xác định biện pháp host/EDR/IAM bổ sung thay vì xem network IOC block là đầy đủ.
+- [ ] Incident ID, severity, approver, and owner identified.
+- [ ] IOC has clear provenance, first/last seen, context, confidence, and data type.
+- [ ] IOC vs IOA distinguished, with rationale for blocking instead of monitor-only.
+- [ ] IPv4/IPv6, IDN/Punycode, hostname normalization, URL path, and port/protocol verified.
+- [ ] Shared IP/CDN/ASN, public suffix, dynamic hosting, and false-block risk evaluated.
+- [ ] IOC linked to time-anchored affected assets/workloads and actual network paths.
+- [ ] Impact analysis on users, business flows, and critical dependencies completed.
+- [ ] Complementary host/EDR/IAM controls identified rather than treating network blocks as complete.
 
 ### 20.2. DNS containment
 
-- [ ] Đã xác định managed resolver/DNS security service thực sự được clients sử dụng.
-- [ ] Exact name/wildcard/suffix/apex semantics được kiểm tra, không block parent domain rộng ngoài ý định.
-- [ ] RPZ hoặc resolver policy được enable đúng, có log rule/action và version rõ.
-- [ ] Đã chọn NXDOMAIN/REFUSED/NODATA/sinkhole theo mục đích, hiểu caching/availability effects.
-- [ ] DNSSEC và signed-response policy behavior được xác minh theo resolver.
-- [ ] Đã kiểm tra `A`, `AAAA`, CNAME chains và expected legitimate domains.
-- [ ] Có visibility và risk mitigation cho DNS cache, hardcoded IP, DoH/DoT/DoQ và external resolvers.
-- [ ] Sinkhole nếu dùng phải thuộc quyền quản lý của tổ chức, an toàn về capacity/privacy.
-- [ ] Có positive query control và policy-specific log chứng minh block, không chỉ một NXDOMAIN ngẫu nhiên.
+- [ ] Verified which managed resolvers/DNS security services clients actually use.
+- [ ] Exact/wildcard/suffix/apex semantics checked to avoid over-blocking parent domains.
+- [ ] RPZ or resolver policy properly enabled with rule/action logging and clear versioning.
+- [ ] NXDOMAIN/REFUSED/NODATA/sinkhole chosen intentionally with caching/availability effects understood.
+- [ ] DNSSEC and signed-response behavior verified for the resolver.
+- [ ] `A`, `AAAA`, CNAME chains, and expected legitimate domains checked.
+- [ ] Visibility and mitigations assessed for DNS caches, hardcoded IPs, DoH/DoT/DoQ, and external resolvers.
+- [ ] Any sinkhole is organization-owned with adequate capacity and privacy controls.
+- [ ] Positive query control and policy-specific logs confirm the block, not a random NXDOMAIN.
 
-### 20.3. Firewall và network segmentation
+### 20.3. Firewall and network segmentation
 
-- [ ] Rule khớp đúng source/zone/identity, destination IP, port, protocol và direction.
-- [ ] Không chặn toàn CIDR/ASN/shared public IP nếu chỉ một IOC cụ thể chưa đủ bằng chứng.
-- [ ] Đã kiểm tra NAT mapping, transit/peering/cloud route và direct egress bypass.
-- [ ] Đã kiểm tra active/standby firewall, rule order/priority/allow exceptions.
-- [ ] Đã đánh giá existing sessions/conntrack và phương án target termination nếu thật sự cần.
-- [ ] IPv4 và IPv6 datapaths/rules được kiểm tra.
-- [ ] Cloud SG/NSG, CNI và host firewall semantics được xác minh theo platform.
-- [ ] Không suy NetworkPolicy chuẩn có explicit DENY khi chỉ thấy object tên `deny`.
-- [ ] Có firewall rule hit/flow verdict và test từ đúng source, positive control cho approved services.
+- [ ] Rule matches right source/zone/identity, destination IP, port, protocol, and direction.
+- [ ] Broad CIDRs/ASNs/shared public IPs not blocked without sufficient justification.
+- [ ] NAT mappings, transit/peering/cloud routes, and direct egress bypasses checked.
+- [ ] Active/standby firewalls, rule order/priority, and allow exceptions checked.
+- [ ] Existing sessions/conntrack and targeted termination options evaluated.
+- [ ] IPv4 and IPv6 datapaths and rules verified.
+- [ ] Cloud SG/NSG, CNI, and host firewall semantics verified per platform.
+- [ ] Never assumed standard NetworkPolicy enforces explicit DENY based solely on an object named `deny`.
+- [ ] Firewall rule hits/flow verdicts, source-originated tests, and positive controls verified.
 
 ### 20.4. Proxy/SWG/WAF
 
-- [ ] Đã xác định forward proxy, SWG, reverse proxy/WAF hay egress gateway là PEP cần dùng.
-- [ ] Biết proxy thấy HTTP hostname, CONNECT authority, TLS SNI hoặc URL path ở mức nào.
-- [ ] Không hứa URL path block khi traffic HTTPS chỉ đi qua CONNECT tunnel mà không có L7 visibility.
-- [ ] Đã kiểm tra TLS inspection/decryption policy, compatibility và privacy trước khi cần.
-- [ ] HTTP/3/QUIC, ECH, split tunnel, PAC/DIRECT và direct socket egress được đánh giá.
-- [ ] Proxy logs có authenticated identity, hostname/action/policy/version trong giới hạn privacy.
-- [ ] Có positive test với legitimate site cùng shared infrastructure khi phù hợp.
-- [ ] Không cấm toàn dịch vụ/cloud provider vì một URL path duy nhất nếu có cách chính xác hơn.
+- [ ] Clarified whether forward proxy, SWG, reverse proxy/WAF, or egress gateway is the PEP.
+- [ ] Verified whether proxy sees HTTP hostname, CONNECT authority, TLS SNI, or URL path.
+- [ ] Never promised URL path blocking over HTTPS CONNECT tunnels lacking L7 visibility.
+- [ ] TLS inspection/decryption policies, compatibility, and privacy checked where applicable.
+- [ ] HTTP/3/QUIC, ECH, split tunnels, PAC/`DIRECT`, and direct socket egress evaluated.
+- [ ] Proxy logs capture authenticated identity, hostname/action/policy/version within privacy bounds.
+- [ ] Positive test executed for legitimate sites on shared infrastructure where relevant.
+- [ ] Entire services/cloud providers not banned for one URL path when surgical alternatives exist.
 
-### 20.5. Policy rollout và tự động hóa
+### 20.5. Policy rollout and automation
 
-- [ ] Có decision record, owner, change approval/emergency authority và rollback ID.
-- [ ] IOC policies được versioned, tách bạch control-plane deployed và data-plane effective.
-- [ ] Có canary/simulator/report-only khi sản phẩm và mức khẩn cấp cho phép.
-- [ ] Automation có confidence gate, dedup, rate limit, critical allowlist và blast-radius threshold.
-- [ ] Các bước high-impact như ASN/CIDR rộng, critical SaaS block phải có human approval theo policy.
-- [ ] Có per-PEP status, nhận biết partial sync và failover/replica policy version.
-- [ ] Rules tạm có expiry/review và quy trình remove an toàn, không trở thành allow/deny rác.
-- [ ] Có kill switch dừng batch gây lỗi mà không tắt toàn bộ controls.
-- [ ] Không flush all firewall sessions, reset DNS security hoặc mở all egress để phục hồi một IOC cụ thể.
+- [ ] Decision record, owner, change approval/emergency authority, and rollback ID documented.
+- [ ] IOC policies versioned, separating control-plane deployed from data-plane effective.
+- [ ] Canary/simulator/report-only used where product and urgency allow.
+- [ ] Automation enforces confidence gates, dedup, rate limits, critical allowlists, and blast-radius thresholds.
+- [ ] High-impact blocks (broad ASN/CIDR, critical SaaS) require human approval per policy.
+- [ ] Per-PEP status tracked, catching partial syncs and failover/replica versions.
+- [ ] Temporary rules have expiries/reviews and safe cleanup so they do not become stale clutter.
+- [ ] Kill switch halts faulty batches without turning off all controls.
+- [ ] Never flush all firewall sessions, disable DNS security, or open all egress to recover from one bad IOC.
 
-### 20.6. Kiểm chứng và vận hành
+### 20.6. Verification and operations
 
-- [ ] Negative test bị deny đúng lý do tại đúng DNS/firewall/proxy PEP.
-- [ ] Positive business control tới approved destinations vẫn thành công.
-- [ ] Test data phản ánh actual endpoint/listener/path; không coi timeout do domain giả thiếu record là PASS.
-- [ ] Có evidence theo source identity, policy ID, timestamp và log collection health.
-- [ ] Đã kiểm tra DNS caches, existing sessions, direct IP, IPv6 và proxy bypass theo scope.
-- [ ] Đã đối chiếu ứng dụng SLI, DNS latency, proxy throughput, firewall/NAT sessions và log ingest health.
-- [ ] Mất telemetry/collector được báo là coverage gap, không diễn giải là không có attack.
-- [ ] Đã phân biệt denied attempts với successful malicious actions trong app/DB/IAM logs.
+- [ ] Negative test denied for the right reason at the exact DNS/firewall/proxy PEP.
+- [ ] Positive business control to approved destinations continues to succeed.
+- [ ] Test data uses real endpoints/listeners/paths; missing-record timeouts never marked PASS.
+- [ ] Evidence captures source identity, policy ID, timestamp, and log pipeline health.
+- [ ] DNS caches, existing sessions, direct IPs, IPv6, and proxy bypasses verified within scope.
+- [ ] App SLIs, DNS latency, proxy throughput, firewall/NAT sessions, and log ingest health checked.
+- [ ] Lost telemetry/collectors reported as coverage gaps, never interpreted as zero attacks.
+- [ ] Denied attempts distinguished from successful malicious actions in app/DB/IAM logs.
 
-### 20.7. Điều tra và hậu kiểm
+### 20.7. Investigation and post-incident review
 
-- [ ] Endpoint/process/credential compromise có owner, không chỉ có network block rule.
-- [ ] EDR/hunting/host isolation, IAM credential revocation và application data review được thực hiện theo nhu cầu.
-- [ ] Incident record có residual risk, coverage gaps và collateral được đánh giá trung thực.
-- [ ] PCAP/logs/IOCs có data minimization, access control, retention và chain-of-custody nếu cần.
-- [ ] Khi phục hồi, rollback đúng policy rule, kiểm tra negative cache/replica sync/active sessions.
-- [ ] Có report MTTD/MTTC hoặc time to effective block với timestamp definition rõ.
-- [ ] IoCs quá hạn được review/gỡ, đặc biệt cloud IP/shared CDN vốn có thể đổi chủ.
-- [ ] Đã cập nhật detection theo hành vi và kiến trúc egress/segmentation để giảm tái diễn.
+- [ ] Endpoint/process/credential compromise assigned an owner beyond network block rules.
+- [ ] EDR/hunting/host isolation, IAM credential revocation, and app data reviews executed as needed.
+- [ ] Incident record honestly documents residual risks, coverage gaps, and collateral.
+- [ ] PCAPs/logs/IOCs follow data minimization, access controls, retention, and chain of custody.
+- [ ] On recovery, roll back the exact rule and check negative caches, replica sync, and active sessions.
+- [ ] MTTD/MTTC or time-to-effective-block reported with explicit timestamp definitions.
+- [ ] Expired IOCs reviewed/retired, especially reassigned cloud IPs and shared CDNs.
+- [ ] Behavioral detections and egress/segmentation architecture updated to reduce recurrence.
 
-### 20.8. Bảng quyết định cuối cùng
+### 20.8. Final decision summary table
 
-| Mục tiêu | Control thích hợp | Bằng chứng phải có |
+| Objective | Appropriate control | Mandatory evidence |
 |---|---|---|
-| Chặn tên C2 xác nhận | Managed DNS RPZ/security policy | Query policy action + positive resolver test |
-| Chặn hardcoded C2 IP | Source-scoped egress firewall/host policy | Rule hit và packet/flow verdict |
-| Chặn URL độc hại trên shared domain | L7-aware SWG/browser/email defense | URL-specific deny + legitimate content allowed |
-| Chặn inbound HTTP abuse | WAF/reverse proxy/identity/rate policy | Trusted source attribution + app outcome |
-| Chặn direct-IP/DoH/proxy bypass | Managed endpoint + egress network controls | Actual path/source tests và logs |
-| Ngăn lateral movement | Internal firewall/CNI + mTLS/app auth | Denied forbidden path và allowed business path |
-| Ứng phó credential theft | IAM/session/token revocation + EDR | Invalidated sessions, audit và endpoint evidence |
-| Phát hiện IOC policy chưa sync | Policy version/PEP coverage + probes | Per-PEP effective state, no missing target |
-| Hạn chế false positive | Scoped exact rule + approvals/expiry | SLO/critical-service positive controls |
-| Đóng containment phase | Effective network + endpoint/identity actions | IR evidence, residual risk và owner |
+| Block confirmed C2 name | Managed DNS RPZ/security policy | Query policy action + positive resolver test |
+| Block hardcoded C2 IP | Source-scoped egress firewall/host policy | Rule hit and packet/flow verdict |
+| Block malicious URL on shared domain | L7-aware SWG/browser/email defense | URL-specific deny + legitimate content allowed |
+| Block inbound HTTP abuse | WAF/reverse proxy/identity/rate policy | Trusted source attribution + app outcome |
+| Block direct-IP/DoH/proxy bypass | Managed endpoint + egress network controls | Actual path/source tests and logs |
+| Curb lateral movement | Internal firewall/CNI + mTLS/app auth | Forbidden path denied and business path allowed |
+| Respond to credential theft | IAM/session/token revocation + EDR | Invalidated sessions, audit, and endpoint evidence |
+| Catch unsynced IOC policy | Policy version/PEP coverage + probes | Per-PEP effective state, zero missing targets |
+| Minimize false positives | Scoped exact rules + approvals/expiry | SLO/critical-service positive controls |
+| Close containment phase | Effective network + endpoint/identity actions | IR evidence, residual risk, and owner |
 
-**Ghi nhớ:** **DNS chặn cách một ứng dụng phân giải tên, firewall chặn luồng mạng theo IP/protocol/port, còn proxy chặn những yêu cầu/đích mà nó thực sự nhìn thấy.** Mỗi lớp có phạm vi khác nhau và có thể bị bỏ qua qua cache, hardcoded IP, encrypted DNS, QUIC, NAT hoặc alternate routes. Trong ứng phó sự cố, một IOC chỉ nên chuyển thành rule khi đã có căn cứ, biết collateral, có owner/expiry/rollback và kiểm chứng tại data plane. Thành công không đo bằng số mục trong blocklist mà bằng **khả năng giới hạn hành vi tấn công, giữ hoạt động hợp lệ và tiếp tục xử lý gốc rễ trên endpoint, danh tính và ứng dụng**.
+**Key takeaway:** **DNS blocks how an app resolves names, firewalls block network flows by IP/protocol/port, and proxies block requests/destinations they actually observe.** Each layer covers different scopes and can be bypassed via caches, hardcoded IPs, encrypted DNS, QUIC, NAT, or alternate routes. During incident response, turn an IOC into a rule only when substantiated, with known collateral, an owner/expiry/rollback, and data-plane verification. Success is measured not by blocklist size, but by **containing attack behavior, keeping legitimate operations running, and eradicating root causes across endpoints, identities, and applications**.

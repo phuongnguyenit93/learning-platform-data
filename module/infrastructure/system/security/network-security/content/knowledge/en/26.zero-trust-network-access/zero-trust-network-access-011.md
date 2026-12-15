@@ -1,77 +1,77 @@
-# Đường đi di động và truy cập ngoài văn phòng
+# Mobile Paths and Off-Office Access
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** Zero Trust Network Access  
-> **Trọng tâm:** Thiết kế và vận hành truy cập ứng dụng an toàn khi nhân viên, nhà thầu và thiết bị di chuyển giữa Wi-Fi văn phòng, Wi-Fi gia đình, mạng công cộng, mạng di động và các vùng địa lý; ứng dụng nguyên tắc **Zero Trust Network Access (ZTNA)** để bảo vệ danh tính, thiết bị, phiên truy cập và đường kết nối mà không mặc định tin mạng nội bộ.
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** Zero Trust Network Access  
+> **Focus:** Designing and operating secure application access as employees, contractors, and devices move across office Wi-Fi, home Wi-Fi, public networks, cellular networks, and geographic regions; applying **Zero Trust Network Access (ZTNA)** principles to protect identity, devices, sessions, and connectivity without implicitly trusting internal networks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners will be able to:
 
-1. Diễn giải các đường đi thực của client từ ngoài văn phòng đến ứng dụng private, SaaS và dịch vụ quản trị.
-2. Phân biệt **mạng đang kết nối**, **danh tính người dùng**, **danh tính thiết bị**, **posture**, **phiên**, **danh tính ứng dụng** và **quyền truy cập**.
-3. Mô tả kiến trúc ZTNA gồm identity provider (IdP), policy decision point (PDP), policy enforcement point (PEP), client/agent, broker và application connector.
-4. Phân tích roaming giữa Wi-Fi và LTE/5G, IP đổi, NAT/CGNAT, IPv6, DNS split-horizon, captive portal và ảnh hưởng tới TLS, tunnel, token và session.
-5. So sánh ZTNA theo ứng dụng, VPN truyền thống, per-app VPN, full/split tunnel và mô hình SSE/SASE theo phạm vi chức năng thực.
-6. Thiết kế kiểm tra truy cập theo **identity + device trust + ứng dụng + bối cảnh + quyền tối thiểu**, có tái đánh giá phù hợp khi nguy cơ đổi.
-7. Xây dựng cơ chế fail-closed/fail-restricted, revoke sessions, xử lý mất thiết bị và bảo vệ kết nối khi mạng di động mất ổn định.
-8. Thiết kế logs, metrics, kiểm thử và runbook chứng minh cả **truy cập hợp lệ** lẫn **đường đi bị chặn** được kiểm soát.
+1. Trace real client paths from outside the office to private applications, SaaS, and management services.
+2. Distinguish **the active network**, **user identity**, **device identity**, **posture**, **session**, **application identity**, and **access permissions**.
+3. Describe a ZTNA architecture spanning identity provider (IdP), policy decision point (PDP), policy enforcement point (PEP), client/agent, broker, and application connectors.
+4. Analyze Wi-Fi ↔ LTE/5G roaming, IP changes, NAT/CGNAT, IPv6, split-horizon DNS, captive portals, and impacts on TLS, tunnels, tokens, and sessions.
+5. Compare app-scoped ZTNA, traditional VPNs, per-app VPNs, full/split tunnels, and SSE/SASE models by actual functional scope.
+6. Design access checks combining **identity + device trust + application + context + least privilege**, with appropriate re-evaluation as risks shift.
+7. Implement fail-closed/fail-restricted modes, session revocation, lost-device response, and connection resilience on unstable cellular links.
+8. Design logs, metrics, tests, and runbooks proving both **legitimate access** and **blocked paths** remain controlled.
 
-## 1. Vấn đề của truy cập di động
+## 1. The Challenge of Mobile Access
 
-Một người dùng không còn làm việc ở một địa chỉ mạng cố định. Buổi sáng, laptop dùng Wi-Fi văn phòng; buổi trưa chuyển sang hotspot điện thoại; chiều dùng Wi-Fi gia đình; tối mở ứng dụng từ khách sạn. Trong hành trình đó, **IP nguồn, DNS resolver, độ trễ, proxy, NAT, MTU và khả năng tới gateway** có thể thay đổi.
+Users no longer work from one fixed network address. In the morning a laptop uses office Wi-Fi; at lunch it switches to a phone hotspot; in the afternoon home Wi-Fi; in the evening hotel Wi-Fi. Along that journey, **source IPs, DNS resolvers, latency, proxies, NAT, MTU, and gateway reachability** all shift.
 
-Nếu hệ thống chỉ cho phép theo nguyên tắc “IP thuộc VPN hoặc LAN công ty thì đáng tin”, người dùng có thể được cấp khả năng tới cả subnet mà không cần thiết. Khi một endpoint bị xâm nhập, bề mặt dò tìm nội bộ và lateral movement tăng.
+When systems trust “any IP on the VPN or corporate LAN”, endpoints can reach entire subnets unnecessarily. If an endpoint is compromised, internal discovery and lateral movement surfaces expand dramatically.
 
-**Zero Trust Network Access (ZTNA)** thay điểm tựa từ **vị trí mạng** sang **danh tính, ngữ cảnh và chính sách truy cập tài nguyên cụ thể**. Việc ở trong LAN, kết nối VPN hoặc dùng IP của công ty **không tự cấp quyền** vào toàn bộ mạng.
+**Zero Trust Network Access (ZTNA)** shifts the trust anchor from **network location** to **identity, context, and resource-specific access policy**. Being on the office LAN, connected to a VPN, or holding a corporate IP **never automatically grants network-wide access**.
 
-### Ba thay đổi liên tục cần phân biệt
+### Three Continuous Shifts to Separate
 
-- **Đường kết nối:** Wi-Fi → cellular, private subnet → CGNAT, IPv4 → IPv6, thay access point hoặc gateway.
-- **Trạng thái bảo mật:** thiết bị bị mất quản lý MDM, EDR ngừng hoạt động, hệ điều hành không còn đạt baseline, phiên đăng nhập bị thu hồi.
-- **Nhu cầu truy cập:** user mở ứng dụng HR, API developer, SSH bastion hay SaaS; mỗi đích có policy và mức nhạy cảm khác.
+- **Connectivity path:** Wi-Fi → cellular, private subnet → CGNAT, IPv4 → IPv6, changing APs or regional gateways.
+- **Security state:** device loses MDM management, EDR stops reporting, OS drops below patch baseline, or sessions get revoked.
+- **Access needs:** user opens HR apps, developer APIs, an SSH bastion, or SaaS—each target carrying distinct policy and sensitivity.
 
-Mobility không nên khiến hệ thống buộc user đăng nhập lại sau **mọi packet**, nhưng cũng không được để phiên đã có quyền cao tồn tại vô điều kiện sau khi tín hiệu rủi ro quan trọng thay đổi.
+Mobility should not force users to re-authenticate on **every packet**, yet high-privilege sessions must never survive indefinitely once critical risk signals change.
 
-## 2. Nguyên tắc Zero Trust áp vào truy cập từ xa
+## 2. Applying Zero Trust Principles to Remote Access
 
-Zero Trust không có nghĩa “không tin ai”; nó có nghĩa **không mặc định tin** chỉ vì client đang ở một mạng được coi nội bộ.
+Zero Trust does not mean “trust nobody”; it means **never implicitly trust** a client merely for residing on a supposedly internal network.
 
-| Nguyên tắc | Ý nghĩa trên thiết bị di động/ngoài văn phòng |
+| Principle | Meaning for Mobile / Off-Office Endpoints |
 |---|---|
-| **Verify explicitly** | Đánh giá user, thiết bị, credential, ứng dụng, ngữ cảnh và tín hiệu rủi ro |
-| **Least privilege** | Cho đúng application/API/operation, không mở cả dải mạng theo mặc định |
-| **Assume breach** | Hạn chế khả năng tiếp cận nội bộ khi endpoint hoặc credential đã bị chiếm |
-| **Continuous evaluation** | Tái đánh giá theo sự kiện, TTL, risk signal và tài nguyên, không “tin mãi” sau login |
-| **Protect the resource** | Ứng dụng và backend vẫn xác thực/ủy quyền; broker không thay mọi lớp bên trong |
-| **Visibility** | Có logs về policy decision, session, connector, endpoint posture và đường dữ liệu |
-| **Fail securely** | Khi không thể xác minh điều kiện bắt buộc, không tự chuyển sang đường không bảo vệ |
+| **Verify explicitly** | Evaluate user, device, credential, application, context, and risk signals |
+| **Least privilege** | Grant exact application/API/operations rather than broad network prefixes |
+| **Assume breach** | Constrain internal lateral reach if an endpoint or credential is breached |
+| **Continuous evaluation** | Re-evaluate on events, TTLs, risk shifts, and resource sensitivity rather than trusting forever post-login |
+| **Protect the resource** | Apps and backends still authenticate/authorize; brokers do not replace inner layers |
+| **Visibility** | Log policy decisions, sessions, connectors, endpoint posture, and data paths |
+| **Fail securely** | Never silently drop into unprotected paths when mandatory checks fail |
 
-**Tái đánh giá liên tục** là mục tiêu kiến trúc, không đồng nghĩa PDP phải xử lý từng packet. Quyết định có thể được cache ngắn hạn, buộc re-evaluate khi bối cảnh thay đổi và có giới hạn thời gian rõ; phải kiểm chế độ hoạt động thực của sản phẩm.
+**Continuous evaluation** is an architectural goal, not a claim that the PDP evaluates every packet synchronously. Decisions may be short-cached, re-evaluated on context shifts, and tightly time-bounded; verify your product's actual behavior.
 
-## 3. Thuật ngữ cần dùng chính xác
+## 3. Precise Terminology
 
-| Thành phần | Chức năng | Không nên nhầm |
+| Component | Function | Do Not Mistake For |
 |---|---|---|
-| **IdP** | Xác thực user, phát hành assertion/token và các tín hiệu login | Không thay application-level authorization |
-| **MFA/FIDO2** | Xác minh thêm yếu tố, có thể chống phishing khi dùng cơ chế phù hợp | Không chứng minh thiết bị không bị malware |
-| **Endpoint agent / ZTNA client** | Nhận chính sách, kiểm posture và/hoặc tạo secure access path | Không phải mọi ZTNA buộc có agent |
-| **MDM/UEM** | Quản lý thiết bị, cấu hình và compliance state | Posture có thể trễ hoặc bị giả mạo nếu thiếu attestation |
-| **EDR** | Phát hiện/điều tra hành vi endpoint | Không phải một danh tính truy cập |
-| **PDP** | Ra quyết định policy theo nguồn dữ liệu được phép | Không nhất thiết nằm inline trên data path |
-| **PEP** | Thực thi allow/deny/challenge tại một cửa truy cập | Một PEP không bảo vệ đường bypass |
-| **ZTNA broker/gateway** | Trung gian kết nối client tới ứng dụng theo policy | Không mặc nhiên kiểm mọi egress Internet |
-| **Application connector** | Kết nối được quản lý tới private app; nhiều mô hình dùng outbound-only | Không tự thay app authentication |
-| **Device identity** | Credential/chứng thư hoặc attested identity cho endpoint | Không đồng nghĩa user identity |
-| **Session** | Trạng thái truy cập có thời hạn và ràng buộc policy | IP nguồn không phải session identity ổn định |
-| **Posture** | Đánh giá điều kiện thiết bị tại thời điểm nhất định | Không tự miễn trừ malware hoặc stolen credentials |
-| **SSE/SASE** | Tập hợp dịch vụ edge/network/security theo sản phẩm/kiến trúc | Không đồng nghĩa mọi vendor có cùng tính năng ZTNA |
+| **IdP** | Authenticates users; issues assertions/tokens and login signals | Does not replace application-level authorization |
+| **MFA/FIDO2** | Verifies an additional factor—phishing-resistant when properly bound | Does not prove the device is malware-free |
+| **Endpoint agent / ZTNA client** | Receives policy, checks posture, and/or builds secure access paths | Not every ZTNA architecture requires an agent |
+| **MDM/UEM** | Manages devices, configurations, and compliance state | Posture may lag or be spoofed absent attestation |
+| **EDR** | Detects and investigates endpoint threats | Not an access principal on its own |
+| **PDP** | Computes policy decisions from trusted inputs | Does not always sit inline on the data path |
+| **PEP** | Enforces allow/deny/challenge at an access gate | One PEP cannot protect unguarded bypass paths |
+| **ZTNA broker/gateway** | Mediates client-to-app access under policy | Does not automatically inspect all Internet egress |
+| **Application connector** | Managed link to private apps; often outbound-only | Does not replace backend authentication |
+| **Device identity** | Issued cert/credential or attested endpoint identity | Not synonymous with user identity |
+| **Session** | Time-bounded, policy-bound access state | Source IP is never a stable session identity |
+| **Posture** | Point-in-time evaluation of device conditions | Does not exempt malware or stolen credentials |
+| **SSE/SASE** | Bundled edge/network/security services | Different vendors do not offer identical ZTNA features |
 
-## 4. Kiến trúc ZTNA tham chiếu
+## 4. Reference ZTNA Architecture
 
 ```mermaid
 flowchart LR
-    subgraph ENDPOINT["Người dùng di động / ngoài văn phòng"]
+    subgraph ENDPOINT["Mobile / off-office user"]
       U["User"]
       D["Managed laptop / phone"]
       A["ZTNA agent or browser"]
@@ -94,17 +94,17 @@ flowchart LR
     CONN -. "Connector/access logs" .-> SLOG
 ```
 
-### Trust boundaries
+### Trust Boundaries
 
-1. **Endpoint → Internet/access edge:** không tin Wi-Fi, ISP hoặc IP nguồn; dùng TLS/mTLS/tunnel theo khả năng hệ thống.
-2. **Access edge → policy services:** IdP, device posture, risk signals và configuration phải được xác thực, đồng bộ đúng phiên bản.
-3. **PEP → application connector:** chỉ đến đúng ứng dụng/port theo principal, không trở thành unrestricted reverse tunnel.
-4. **Connector → backend:** giới hạn route, firewall, service identity và application authorization.
-5. **Ứng dụng → dữ liệu:** quyền truy cập từng bản ghi, tenant và operation vẫn phải được kiểm.
+1. **Endpoint → Internet/access edge:** never trust Wi-Fi, ISPs, or source IPs; require TLS/mTLS/tunnels as supported.
+2. **Access edge → policy services:** IdP, device posture, risk feeds, and configs must be authenticated and version-synced.
+3. **PEP → application connector:** forward solely to exact approved app/ports per principal, never acting as an unrestricted reverse tunnel.
+4. **Connector → backend:** constrain routes, firewalls, service identities, and application authorization.
+5. **Application → data:** still enforce record-, tenant-, and operation-level permissions.
 
-**Hình vẽ là kiến trúc tham chiếu**, không phải mô tả bắt buộc của mọi sản phẩm. Agentless browser ZTNA, client-based tunnel và identity-aware reverse proxy có đường dữ liệu khác nhau.
+**This diagram is a reference architecture**, not a rigid layout for every product. Agentless browser ZTNA, client-based tunnels, and identity-aware reverse proxies carry distinct data paths.
 
-## 5. Hành trình truy cập một ứng dụng private
+## 5. Journey of Accessing a Private Application
 
 ```mermaid
 sequenceDiagram
@@ -130,54 +130,54 @@ sequenceDiagram
     end
 ```
 
-### Các điểm cần chứng minh
+### What Must Be Proven
 
-- **User identity** được xác minh từ IdP có issuer, audience, expiry và signature đúng.
-- **Device posture** được thu từ nguồn được tin và có timestamp/snapshot đủ mới.
-- **App authorization** ràng buộc user và tài nguyên, không chỉ dựa vào “token đã có”.
-- **Session state** có TTL, refresh, revocation hoặc re-evaluation khi policy yêu cầu.
-- **Data path** qua PEP bắt buộc; không tồn tại route trực tiếp tới cùng private app bỏ qua policy.
-- **Backend** có controls riêng: ACL, API RBAC/ABAC, database scopes, audit.
+- **User identity** verified from an IdP with valid issuer, audience, expiry, and signature.
+- **Device posture** gathered from a trusted source with a fresh timestamp/snapshot.
+- **App authorization** binds user to exact resources rather than relying solely on “having a token”.
+- **Session state** enforces TTLs, refresh rules, revocation, and policy-driven re-evaluation.
+- **Data path** forces traffic through the PEP with zero direct backend bypasses.
+- **Backend** enforces independent controls: ACLs, API RBAC/ABAC, DB scopes, and audits.
 
-## 6. Mạng thay đổi nhưng principal không được thay theo IP
+## 6. Networks Change, Yet Principals Must Not Change by IP
 
-Một laptop có thể đổi địa chỉ nguồn khi:
+A laptop's source address shifts whenever:
 
-- Ngắt Wi-Fi công ty và chuyển sang hotspot LTE.
-- Đi giữa các AP/router và lấy lease DHCP mới.
-- ISP NAT thay public IP dù mạng Wi-Fi không thay.
-- Đổi eSIM/5G hoặc roaming giữa các nhà mạng.
-- Chuyển giữa IPv4 và IPv6 theo policy của carrier.
-- VPN/mesh client thiết lập lại tunnel qua một edge khác.
-- Browser kết nối đến một CDN/access POP mới.
+- Disconnecting office Wi-Fi onto an LTE hotspot.
+- Roaming across APs/routers with fresh DHCP leases.
+- An ISP NAT swaps public IPs on unchanged Wi-Fi.
+- Switching eSIM/5G or roaming between carriers.
+- Shifting between IPv4 and IPv6 per carrier preference.
+- Re-establishing a VPN/mesh tunnel across a new edge POP.
+- Browser connecting to a different CDN/access POP.
 
-**IP mới không tự là credential mới hay dấu hiệu gian lận.** Nhưng network transition có thể là một **risk signal** khi kết hợp cùng thay đổi quốc gia bất thường, device health, token theft hoặc tài nguyên nhạy cảm.
+**A fresh IP is neither a fresh credential nor automatic fraud.** Still, network transitions contribute a **risk signal** alongside unusual country shifts, degraded device health, token theft indicators, or resource sensitivity.
 
-### Policy nên phản ứng ra sao?
+### How Should Policy Respond?
 
-| Sự kiện | Phản ứng có thể phù hợp |
+| Event | Appropriate Policy Response |
 |---|---|
-| IP thay nhưng device identity, user, session và posture vẫn tin cậy | Rebind/reconnect tunnel, ghi sự kiện, evaluate theo policy |
-| Wi-Fi công cộng mới | Tăng bảo vệ transport và kiểm posture; step-up nếu app nhạy cảm |
-| Đồng thời có hai phiên từ những vị trí khó giải thích | Risk assessment/step-up/revoke theo bằng chứng và policy |
-| MDM compliance chuyển sang fail | Hạn chế hoặc chặn app nhạy cảm theo điều kiện bắt buộc |
-| Phát hiện credential compromise | Thu hồi session/credential, chặn ở PEP và app |
-| Device bị báo mất | Lock/wipe/revoke theo quy trình được phép |
-| Không có risk feed tạm thời | Dùng policy TTL/fail-restricted; không tự allow-any |
+| IP shifts while device identity, user, session, and posture stay valid | Rebind/reconnect tunnel, log event, evaluate under policy |
+| New public Wi-Fi | Maintain strict transport security and posture checks; step-up on sensitive apps |
+| Simultaneous sessions from implausible locations | Trigger risk evaluation, step-up, or revocation backed by evidence |
+| MDM compliance flips to fail | Restrict or deny sensitive apps per mandatory controls |
+| Detected credential compromise | Revoke sessions/credentials and block at PEP and app |
+| Device reported lost | Trigger authorized remote lock/wipe/revocation procedures |
+| Risk feed temporarily missing | Enforce policy TTL / fail-restricted; never default allow-any |
 
-**Không dùng địa lý IP làm chứng cứ tuyệt đối.** CGNAT, carrier routing, VPN exit nodes, proxy và geolocation database có thể tạo vị trí ước tính sai. Tránh khóa user vô căn cứ chỉ vì một ASN/địa chỉ mới.
+**Never treat IP geolocation as absolute proof.** CGNAT, carrier routing, VPN exits, proxies, and GeoIP databases mislocate users constantly. Avoid locking users out solely over a new ASN or IP.
 
-## 7. Đi từ Wi-Fi văn phòng ra mạng di động
+## 7. Moving from Office Wi-Fi to Cellular Networks
 
-Giả sử thiết bị đã có phiên truy cập ứng dụng private. Khi user rời văn phòng:
+Suppose a device holds an active session to a private app when the user walks out of the office:
 
-1. Wi-Fi signal yếu, hệ điều hành chuyển đường ra sang 4G/5G.
-2. Source IP, NAT mapping, DNS server và latency thay đổi.
-3. Transport đang dùng có thể mất socket/TCP connection hoặc được tiếp tục/migrate nếu protocol/implementation hỗ trợ.
-4. ZTNA client hoặc browser thử thiết lập lại đường kết nối bảo vệ.
-5. PEP kiểm session vẫn hợp lệ, posture/identity không đổi ngoài ngưỡng và chính sách mới.
-6. Gateway/connector tiếp tục cho **ứng dụng được phép**, không mở rộng network routes.
-7. App có thể yêu cầu retry an toàn, idempotency key hoặc reauth với thao tác nhạy cảm.
+1. Wi-Fi weakens; the OS switches traffic to 4G/5G.
+2. Source IP, NAT mapping, DNS resolver, and latency change.
+3. Active TCP sockets may drop or migrate depending on protocol/implementation support.
+4. The ZTNA client or browser re-establishes its protected link.
+5. The PEP confirms the session remains valid, posture/identity stay within bounds, and policy still holds.
+6. The gateway/connector resumes solely the **approved application**, without opening wider network routes.
+7. The app may trigger safe retries, idempotency checks, or re-auth for sensitive actions.
 
 ```mermaid
 flowchart TD
@@ -197,124 +197,124 @@ flowchart TD
     AUTH -->|"Fail"| BLOCK
 ```
 
-**Không phải mọi TCP session tự “di cư” sang cellular.** QUIC có hỗ trợ migration theo điều kiện, VPN tunnels có cơ chế roaming tùy sản phẩm, còn nhiều TCP flows sẽ cần reconnect. Ứng dụng phải chuẩn bị cho retry/recovery, không dựa hoàn toàn vào network layer.
+**Not every TCP session “migrates” seamlessly to cellular.** QUIC supports conditional connection migration and some VPNs support roaming, while many TCP connections require reconnects. Apps must handle retries and recovery cleanly rather than trusting the network layer alone.
 
-## 8. Những môi trường ngoài văn phòng cần threat modeling
+## 8. Off-Office Environments Requiring Threat Modeling
 
-| Môi trường | Tính chất | Rủi ro / kiểm soát |
+| Environment | Characteristics | Risks / Controls |
 |---|---|---|
-| **Wi-Fi gia đình** | Router cá nhân, IoT chung LAN | DNS/router compromise, default passwords; dùng protected access path và endpoint controls |
-| **Wi-Fi quán cà phê/khách sạn** | Shared/public AP, captive portal | Evil twin, local interception, portal redirect; verify TLS, không bypass agent lâu dài |
-| **Hotspot điện thoại** | Cell uplink + Wi-Fi local | Hotspot password và thiết bị host có thể bị chiếm; vẫn cần IdP/PEP |
-| **LTE/5G carrier** | Carrier NAT/IPv6, IP changes | CGNAT, MTU, non-UDP path; bảo vệ reconnect/session |
-| **Máy kiosk/thiết bị dùng chung** | Quản lý endpoint hạn chế | Chỉ browser-managed session hoặc chặn ứng dụng nhạy cảm theo policy |
-| **Thiết bị BYOD** | Chưa chắc có MDM/EDR đầy đủ | Phân tầng ứng dụng, browser isolation, VDI, data controls |
-| **Chi nhánh/partner site** | NAT, VPN, local DNS/SD-WAN | Không tin whole subnet; conditional access tới đúng app |
-| **Vùng mất kết nối thường xuyên** | Network intermittent, captive portal | Offline policy, stale posture, token expiry và data at rest |
+| **Home Wi-Fi** | Consumer router, shared LAN IoT | Router/DNS compromises, default passwords; protect access paths and endpoints |
+| **Cafe / hotel Wi-Fi** | Shared/public APs, captive portals | Evil twins, local interception, portal hijacks; verify TLS, never bypass agents permanently |
+| **Phone hotspot** | Cellular uplink + local Wi-Fi | Weak hotspot passwords or breached phones; still require IdP/PEP |
+| **LTE/5G carrier** | Carrier NAT/IPv6, shifting IPs | CGNAT, MTU limits, blocked UDP; harden reconnects and sessions |
+| **Kiosks / shared machines** | Limited endpoint management | Browser-managed sessions only or block sensitive apps per policy |
+| **BYOD devices** | Unverified MDM/EDR coverage | App tiering, browser isolation, VDI, strict data controls |
+| **Branch / partner sites** | NAT, VPNs, local DNS/SD-WAN | Never trust whole subnets; conditional per-app access |
+| **Low-connectivity zones** | Intermittent links, captive portals | Offline policies, stale posture rules, token expiries, data-at-rest protection |
 
-**Không suy “mạng di động được mã hóa ở lớp radio” là đủ bảo vệ ứng dụng end-to-end.** TLS đúng hostname, device protection và authorization vẫn cần.
+**Never mistake cellular radio encryption for end-to-end app security.** Hostname-verified TLS, endpoint protection, and backend authorization stay mandatory.
 
-## 9. Wi-Fi công cộng, captive portal và evil twin
+## 9. Public Wi-Fi, Captive Portals, and Evil Twins
 
-Một captive portal yêu cầu user chấp nhận điều khoản hoặc đăng nhập mạng trước khi Internet hoạt động. Một **evil twin** có thể giả SSID quen thuộc để dụ thiết bị kết nối qua AP do attacker kiểm soát.
+A captive portal forces users to accept terms or sign in before Internet traffic passes. An **evil twin** mimics a familiar SSID to intercept traffic through an attacker-controlled AP.
 
-### Trải nghiệm phổ biến
+### Common Symptoms
 
-- DNS hoặc HTTP probe bị redirect đến captive portal.
-- ZTNA client không reach edge trước khi user hoàn thành portal.
-- TLS tới ZTNA edge thất bại do proxy/interception hoặc CA trust lạ.
-- Portal có thể yêu cầu HTTP allowlist tối thiểu để user xác thực mạng.
-- Một số mạng chặn UDP/QUIC, chỉ cho HTTPS/TCP hoặc proxy bắt buộc.
+- DNS or HTTP probes redirect to the captive portal.
+- The ZTNA client cannot reach the edge until portal completion.
+- TLS connections to the ZTNA edge fail from interception or untrusted CAs.
+- Portals may require brief minimal HTTP allowances solely for network login.
+- Some networks drop UDP/QUIC, permitting only HTTPS/TCP or mandatory proxies.
 
-### Thiết kế an toàn
+### Safe Design Practices
 
-1. Thiết bị xác định captive portal bằng cơ chế hệ điều hành/client hỗ trợ; không tự tắt TLS verification.
-2. Tách **kết nối tới portal để có Internet** khỏi **truy cập private application**.
-3. Trong lúc portal chưa hoàn tất, chỉ cho traffic cần thiết để khôi phục network access theo allowlist hẹp có giới hạn.
-4. ZTNA client tiếp tục xác minh server certificate, hostname và chính sách truy cập khi kết nối lại.
-5. Không cho browser nhập enterprise credentials vào một captive portal giả danh IdP.
-6. Dùng phishing-resistant MFA và đăng nhập IdP qua domain hợp lệ.
-7. Telemetry ghi captive portal state, TLS errors và đường phục hồi mà không lưu mật khẩu.
+1. Detect captive portals via OS/client-supported hooks; never disable TLS verification.
+2. Separate **portal sign-in for Internet bootstrap** from **private application access**.
+3. Before portal completion, allow only tightly bounded bootstrap traffic needed to restore connectivity.
+4. Once online, require the ZTNA client to validate edge server certs, hostnames, and access policies.
+5. Never type corporate credentials into a captive portal impersonating your IdP.
+6. Rely on phishing-resistant MFA and verify legitimate IdP domains.
+7. Log captive portal states, TLS errors, and recovery events without capturing passwords.
 
-**Captive portal exceptions không được là “allow all private routes”**. Nếu thiết bị được phép truy cập app khi ZTNA không sẵn sàng, đó là ngoại lệ chính sách lớn cần được review rõ ràng.
+**Captive portal exceptions must never become “allow all private routes”.** Bypassing ZTNA whenever edges are unreachable constitutes a major policy exception demanding formal review.
 
-## 10. LTE/5G, CGNAT và thay đổi public IP
+## 10. LTE/5G, CGNAT, and Shifting Public IPs
 
-Trong mạng di động, nhiều thuê bao chia sẻ public IPv4 qua **Carrier-Grade NAT (CGNAT)**. Cũng có những mạng ưu tiên IPv6 hoặc dùng NAT64/464XLAT. IP mà server thấy không nhất thiết ổn định hay duy nhất cho người dùng.
+On cellular networks, many subscribers share public IPv4 addresses behind **Carrier-Grade NAT (CGNAT)**, or run IPv6-preferred links with NAT64/464XLAT. Server-observed IPs are neither stable nor unique per subscriber.
 
-### Hệ quả với ZTNA
+### Consequences for ZTNA
 
-- **Không dùng public IP làm danh tính user.**
-- Một source public IP có thể đồng thời đại diện nhiều thuê bao.
-- Source port có thể thay khi carrier NAT mapping được tái tạo.
-- Idle timeout ở NAT có thể ngắt tunnel; client cần keepalive/reconnect theo thiết kế có kiểm soát.
-- UDP path có thể bị hạn chế, khiến transport fallback sang TLS/TCP theo khả năng sản phẩm.
-- IPv6 path có thể khác IPv4 về firewall, route, DNS và monitoring.
-- Application sessions cần **token/session binding** phù hợp thay vì gắn cứng vào một địa chỉ IP duy nhất.
+- **Never use public IPs as user identity.**
+- One public source IP commonly represents many simultaneous subscribers.
+- Source ports shift whenever carrier NAT mappings recycle.
+- Short carrier NAT idle timeouts drop tunnels; tune keepalives/reconnects carefully.
+- Carriers may block UDP, requiring fallback to TLS/TCP transport per product support.
+- IPv6 paths differ from IPv4 in firewalls, routes, DNS, and monitoring.
+- Bind application sessions to **tokens/sessions/keys**, never pinned to one source IP.
 
-### Không lạm dụng keepalive
+### Avoid Aggressive Keepalives
 
-Keepalive quá dày có thể tiêu tốn pin, dữ liệu di động và server resources; quá thưa có thể khiến NAT state hết hạn. Cấu hình theo **client/transport/edge behavior và quan sát thực tế**, không áp một chu kỳ chung cho mọi carrier.
+Overly frequent keepalives drain batteries, mobile data, and edge capacity; overly sparse keepalives let NAT state expire. Tune intervals against **client/transport/edge telemetry and real-world measurements**, not a single hardcoded number across carriers.
 
-## 11. IPv6, NAT64/464XLAT và dual-stack remote access
+## 11. IPv6, NAT64/464XLAT, and Dual-Stack Remote Access
 
-Một số mobile providers sử dụng IPv6 native, NAT64/DNS64 hoặc cơ chế translation. Client có thể kết nối tới edge qua IPv6 nhưng private app là IPv4, hoặc ngược lại.
+Mobile networks frequently run native IPv6 paired with NAT64/DNS64 translation. Clients may connect via IPv6 to the edge while private apps run IPv4—or vice versa.
 
-| Thành phần | Cần kiểm tra |
+| Component | What to Inspect |
 |---|---|
-| **Client** | IPv4/IPv6 stacks, DNS A/AAAA, address selection và VPN client support |
-| **Access edge** | IPv6 listeners, TLS identity, routing, anti-DDoS và WAF/PEP |
-| **Tunnel** | Outer transport IPv4/IPv6 và inner application traffic không nhất thiết cùng family |
-| **Connector** | Có route đến private IPv4/IPv6 app, không expose subnet ngoài scope |
-| **Firewall** | Rules IPv4 và IPv6 độc lập, không có alternate path bypass |
-| **Telemetry** | Log actual source/edge/inner destination/address family và decision |
-| **DNS64/NAT64** | Name resolution/translation có thể đổi địa chỉ nhìn thấy tại các tầng |
+| **Client** | IPv4/IPv6 stacks, DNS A/AAAA, address selection, client support |
+| **Access edge** | IPv6 listeners, TLS identity, routing, anti-DDoS, WAF/PEP |
+| **Tunnel** | Outer IPv4/IPv6 transport and inner app traffic can differ in family |
+| **Connector** | Scoped routes to private IPv4/IPv6 apps without exposing full subnets |
+| **Firewalls** | Independent IPv4 and IPv6 rules with zero bypass paths |
+| **Telemetry** | Log real client, edge, inner destination, address family, and verdicts |
+| **DNS64/NAT64** | Name translation alters addresses visible across layers |
 
-### Những sai lầm
+### Common Mistakes
 
-- Chỉ test IPv4, sau đó quên app có IPv6 direct listener.
-- Giả định một rule deny `0.0.0.0/0` tương đương deny IPv6.
-- Dùng IP literal IPv4 cố định trong môi trường IPv6-only cần translation.
-- Nhầm public IPv6 của client với stable device identity.
-- Bỏ qua IPv4-mapped IPv6 và special-use classification trong egress security.
+- Testing IPv4 only while leaving an exposed direct IPv6 listener on the app.
+- Assuming a `0.0.0.0/0` block also blocks IPv6.
+- Hardcoding IPv4 literals inside IPv6-only cellular networks needing DNS64 translation.
+- Confusing a client's public IPv6 prefix for a durable device identity.
+- Ignoring IPv4-mapped IPv6 addresses or special-use ranges in egress filtering.
 
-**Thiết kế phải bảo vệ đường mạng thực**, không chỉ IP được ghi trong slide kiến trúc. Với doanh nghiệp sử dụng mobile roaming xuyên quốc gia, test IPv6 và DNS64 trên mạng mô phỏng hoặc nhà mạng được phép.
+**Security must cover the live network path**, not just architecture slide diagrams. Test IPv6 and DNS64 across simulated or authorized carrier environments whenever global mobile roaming applies.
 
-## 12. QUIC, TLS/TCP và network path migration
+## 12. QUIC, TLS/TCP, and Network Path Migration
 
-Một số ZTNA/VPN transports dùng UDP hoặc QUIC-like mechanisms. **QUIC** có khả năng hỗ trợ connection migration theo giao thức và implementation; các products khác vẫn dùng TCP/TLS, DTLS, IPsec, WireGuard hoặc cơ chế riêng.
+Many ZTNA/VPN transports use UDP or QUIC-inspired protocols. **QUIC** supports connection migration depending on client/server implementation; others use TCP/TLS, DTLS, IPsec, WireGuard, or proprietary transports.
 
-### Phải phân biệt
+### Critical Distinctions
 
-- **IP route đổi** không tự đảm bảo application connection còn sống.
-- **Transport migration** không tự thay authorization/session validation.
-- **Session token còn hạn** không đồng nghĩa transport hiện tại an toàn.
-- **TLS handshake/resumption** có thể khác với fresh authentication theo thiết kế; chính sách có thể buộc reauth.
-- **0-RTT/early data** có nguy cơ replay cho request không idempotent nếu được hỗ trợ và không được giới hạn phù hợp; không nên cho phép nhầm ở thao tác nhạy cảm.
+- **A changed IP route** does not preserve every app socket automatically.
+- **Transport migration** never substitutes for authorization or session validation.
+- **An unexpired token** does not guarantee the current network context remains valid.
+- **TLS session resumption** differs from fresh user authentication; policies may still mandate re-auth.
+- **0-RTT/early data** risks replay on non-idempotent requests unless disabled or strictly bounded—never enable carelessly on sensitive mutations.
 
-### Quy tắc bảo vệ
+### Protective Rules
 
-- Kiểm hostname/certificate và peer identity khi thiết lập hoặc tái thiết lập secure path.
-- Không hạ cấp sang plaintext khi UDP/QUIC bị chặn.
-- Fallback transport phải đáp ứng cùng policy identity và encryption.
-- Giữ session TTL, risk evaluation và revoke semantics độc lập sự tiện lợi của connection migration.
-- Dùng idempotency key cho nghiệp vụ có side effects nếu app có retry tự động.
-- Đo reconnect success, latency, duplicate requests và auth failures khi đổi Wi-Fi/cellular.
+- Verify server hostnames/certificates and peer identities on every new or re-established path.
+- Never downgrade to plaintext when UDP/QUIC is blocked.
+- Fallback transports must enforce equivalent identity and encryption controls.
+- Keep session TTLs, risk evaluation, and revocation decoupled from transport migration convenience.
+- Require idempotency keys on state-changing APIs where automatic retries occur.
+- Monitor reconnect success rates, latencies, duplicate calls, and auth drops during Wi-Fi/cellular handoffs.
 
-**Không lấy “QUIC hỗ trợ migration” để hứa mọi gRPC, VPN hay app flow đều seamless**. Yêu cầu thực phụ thuộc server, client, middleboxes và cách ứng dụng xử lý state.
+**Never take “QUIC supports migration” to promise seamless handoffs for every gRPC, VPN, or app workflow.** Real stability depends on servers, clients, middleboxes, and app state.
 
-## 13. DNS ở thiết bị di động và split-horizon names
+## 13. Mobile DNS and Split-Horizon Naming
 
-Private app có thể có hostname giống `erp.corp.example.test` không public trên Internet. Một số kiến trúc ZTNA dùng DNS resolution đặc biệt để chỉ định tuyến **các ứng dụng đã được phép**.
+Private apps often carry internal hostnames like `erp.corp.example.test` absent from public DNS. ZTNA designs frequently route **authorized applications** through specialized DNS resolution.
 
-### Các luồng resolution có thể tồn tại
+### Resolution Paths That Coexist
 
-- **Public DNS** cho SaaS và website thông thường.
-- **Enterprise split DNS** cho private applications.
-- **ZTNA agent-resolved/app mapping** gắn application ID với protected hostname.
-- **OS/browser secure DNS (DoH/DoT)** theo policy, có thể bỏ qua resolver doanh nghiệp.
-- **Captive portal DNS** khi mới vào Wi-Fi.
-- **VPN profile DNS** được đẩy vào interface ảo.
+- **Public DNS** for SaaS and everyday websites.
+- **Enterprise split DNS** for private applications.
+- **ZTNA agent/app-mapped resolution** tying app IDs to protected hostnames.
+- **OS/browser encrypted DNS (DoH/DoT)** which may bypass corporate resolvers unless governed.
+- **Captive portal DNS** on initial Wi-Fi join.
+- **VPN-pushed DNS** bound to virtual tunnel adapters.
 
 ```mermaid
 flowchart TD
@@ -331,136 +331,136 @@ flowchart TD
     POLICY --> PUBLIC --> ISP --> WWW
 ```
 
-### Lỗi cấu hình thường gặp
+### Common Misconfigurations
 
-- Split DNS resolver không hoạt động sau khi network changes.
-- Browser tự dùng DoH khác OS DNS và không resolve được private name.
-- Proxy PAC/auto-config đẩy lưu lượng ra Internet thay vì private app connector.
-- DNS caching giữ IP/gateway cũ sau network transition.
-- Private DNS record lộ cấu trúc nội bộ qua resolver public.
-- DNS64 chuyển đích theo đường không được security policy dự kiến.
+- Split DNS stops resolving properly after network transitions.
+- Browsers default to DoH, skipping OS/enterprise resolvers for internal names.
+- Proxy PAC/auto-config routes private traffic out to the Internet instead of connectors.
+- Stale DNS caches retain outdated IPs/gateways post-roam.
+- Private DNS records leak internal names onto public resolvers.
+- DNS64 routes traffic outside expected security policy paths.
 
-**DNS không phải authorization.** Việc resolve được tên private app không cấp quyền tới app; ngược lại, chặn DNS mà vẫn có direct IP route có thể để lại bypass. Cần enforce ở PEP và backend.
+**DNS is never authorization.** Resolving a private app hostname grants zero permissions; conversely, hiding DNS while leaving direct IP routes open leaves a wide bypass. Enforce at the PEP and backend.
 
-## 14. Split tunnel, full tunnel và per-application routing
+## 14. Split Tunnel, Full Tunnel, and Per-Application Routing
 
-Một enterprise remote access solution có thể dùng:
+Enterprise remote access generally selects among:
 
-- **Full tunnel:** phần lớn/all traffic đi vào secure tunnel theo policy.
-- **Split tunnel:** chỉ một số prefixes, domains hoặc applications đi trong tunnel.
-- **Per-app tunnel/ZTNA:** chỉ các applications được quy định được gán protected access path.
-- **Direct SaaS access với cloud security controls:** không nhất thiết đi qua private WAN.
-- **Browser-based isolation/gateway:** một số ứng dụng được truy cập qua browser proxy mà không có layer-3 VPN.
+- **Full tunnel:** sends virtually all traffic through a secure tunnel per policy.
+- **Split tunnel:** tunnels only listed IP prefixes, domains, or apps.
+- **Per-app tunnel/ZTNA:** binds protected paths strictly to explicitly named apps.
+- **Direct cloud-controlled SaaS:** accesses SaaS directly via edge controls without private WAN backhaul.
+- **Browser isolation/gateway:** delivers apps over a browser proxy without L3 VPN drivers.
 
-| Chiến lược | Ưu điểm | Rủi ro/chú ý |
+| Strategy | Benefits | Risks / Caveats |
 |---|---|---|
-| Full tunnel | Dễ tập trung Internet inspection theo một mô hình | Hairpin latency, gateway bandwidth, privacy, high dependency |
-| Split tunnel theo CIDR | Giảm backhaul, cải thiện latency | Route overlap, local network bypass, IP dynamic |
-| Split tunnel theo DNS/FQDN | Dễ theo app domain khi có hỗ trợ | DNS rebinding/caching, hostname/IP mismatch |
-| Per-app ZTNA | Giới hạn attack surface tới ứng dụng cụ thể | Non-HTTP protocol support, app discovery, bypass route |
-| Browser-based | BYOD không cần tunnel toàn hệ điều hành | App compatibility, data/download controls, browser session risk |
+| Full tunnel | Centralized Internet inspection under one model | Hairpin latency, gateway bottlenecks, privacy scope, single choke point |
+| CIDR split tunnel | Cuts backhaul and latency | Route overlaps, local LAN bypasses, dynamic cloud IPs |
+| DNS/FQDN split tunnel | Intuitive per-app domain routing | DNS rebinding/caching, hostname/IP mismatches |
+| Per-app ZTNA | Narrows attack surface to named apps | Non-HTTP app compatibility, discovery, direct bypass routes |
+| Browser-based | Zero OS tunnel needed on BYOD | App compatibility, download/data controls, browser risks |
 
-**Không có lựa chọn đúng cho mọi ứng dụng.** Thiết kế cần phân biệt tài nguyên public SaaS, private API, SSH/RDP, legacy thick clients, management interfaces và dữ liệu nhạy cảm.
+**No single mode fits all applications.** Distinguish public SaaS, private APIs, SSH/RDP, legacy thick clients, management consoles, and restricted datasets.
 
-### Rủi ro “split tunnel cho mọi private IP”
+### Risks of “Split-Tunneling All Private IPs”
 
-Nếu một VPN client đưa route tới toàn bộ RFC1918 mà app chỉ cần một service, endpoint bị chiếm có thể thử quét/lateral movement tới nhiều dải nội bộ. ZTNA theo app hướng đến giới hạn **destination + identity + authorization** thay vì mở network plane rộng.
+Routing all of RFC1918 into a VPN client when an employee needs one service lets compromised endpoints scan and pivot across entire internal networks. App-scoped ZTNA pins **destination + identity + authorization** tightly rather than opening wide network planes.
 
-## 15. ZTNA khác VPN truyền thống ở đâu?
+## 15. How ZTNA Differs from Traditional VPNs
 
-VPN xây dựng một kênh mạng bảo vệ giữa client và gateway, có thể đưa endpoint vào một hoặc nhiều vùng định tuyến. VPN hiện đại hoàn toàn có thể kết hợp MFA, device posture, microsegmentation và per-app policy; không nên coi mọi VPN đều yếu.
+VPNs build encrypted tunnels placing endpoints onto routed network zones. Modern VPNs can pair MFA, device posture, microsegmentation, and per-app rules—never label all VPNs weak automatically.
 
-| Tiêu chí | VPN network-level thường gặp | ZTNA theo ứng dụng thường gặp |
+| Criterion | Typical Network-Level VPN | Typical App-Scoped ZTNA |
 |---|---|---|
-| Đối tượng cấp quyền | Network/subnet/route và ACL | Application/service/resource scoped |
-| User identity | VPN auth/MFA, directory policy | IdP + conditional access per app |
-| Device posture | Có thể tích hợp | Thường là tín hiệu trọng tâm |
-| Discoverability | Tùy routes, firewall và ACL | Private apps có thể ẩn khỏi public scanning nếu connector brokered |
-| Roaming | Tunnel rekey/reconnect theo sản phẩm | Client/edge rebind và session re-evaluation theo sản phẩm |
-| Legacy protocol | IPsec/SSL VPN thường hỗ trợ nhiều IP protocols | Phụ thuộc client-based vs browser-based ZTNA |
-| Enforcement | VPN concentrator + network firewall | PEP/broker + connector + app authorization |
-| Fail mode | Tùy tunnel/ACL/IdP | Tùy PEP/IdP/posture/connector, cần kiểm downgrade |
-| Logging | Tunnel/session IP và identity | App/session/policy decision, nếu product hỗ trợ |
+| Grant target | Network/subnet/routes + ACLs | Application/service/resource scoped |
+| User identity | VPN auth/MFA, directory policy | IdP + per-app conditional access |
+| Device posture | Optional integration | Usually central policy input |
+| Discoverability | Depends on routes, firewalls, ACLs | Private apps stay hidden from public scans behind outbound connectors |
+| Roaming | Tunnel rekey/reconnect per vendor | Client/edge rebind + session re-evaluation per vendor |
+| Legacy protocols | IPsec/SSL VPN carries broad IP protocols | Depends on client-based vs. browser-based ZTNA |
+| Enforcement | VPN concentrator + network firewalls | PEP/broker + connector + app authorization |
+| Failure modes | Tunnel/ACL/IdP dependencies | PEP/IdP/posture/connector dependencies; check downgrades |
+| Logging | Tunnel/session IPs and identities | App/session/policy decisions where supported |
 
-**ZTNA không phải phép màu.** Nếu PEP cho wildcard destination/port, posture quá lỏng hoặc connector có route toàn VPC và backend không kiểm authz, “ZTNA” trên nhãn sản phẩm chưa đảm bảo least privilege.
+**ZTNA is no magic shield.** Allowing wildcard destinations/ports at the PEP, accepting weak posture, giving connectors whole-VPC access, or skipping backend authZ leaves “ZTNA” as empty branding.
 
-## 16. Danh tính người dùng: MFA và token lifecycle
+## 16. User Identity: MFA and Token Lifecycles
 
-Một remote access decision thường cần danh tính người dùng từ IdP với chính sách phù hợp.
+Remote access verdicts depend on strong IdP identity governed by policy.
 
-### Một số lớp xác thực
+### Authentication Layers
 
-- Account/SSO có quản lý lifecycle, offboarding và group/role.
-- MFA chống phishing khi có thể: ví dụ **FIDO2/WebAuthn/passkeys hoặc hardware security keys** với origin binding phù hợp.
-- Risk-based step-up theo ứng dụng, thay đổi thiết bị hoặc tín hiệu nghi vấn.
-- IdP-issued tokens/assertions được PEP kiểm signature, issuer, audience, expiry, nonce/state và policy constraints theo giao thức.
-- Session TTL, refresh và revocation hỗ trợ giảm thời gian credential bị lộ còn dùng được.
-- Backend application vẫn kiểm user-level scopes và resource authorization.
+- Lifecycle-managed SSO accounts enforcing clean offboarding and group scopes.
+- Phishing-resistant MFA wherever viable—**FIDO2/WebAuthn/passkeys or hardware keys** bound to exact origins.
+- Risk-triggered step-up authentication by app sensitivity, device changes, or anomalies.
+- PEP verification of IdP token signatures, issuers, audiences, expirations, and `nonce`/`state`.
+- Bounded session TTLs, controlled refreshes, and revocation shrinking theft windows.
+- Backend enforcement of user scopes and resource ownership.
 
-### Những câu hỏi vận hành
+### Operational Questions
 
-1. Một browser SSO session còn hạn có được dùng cho SSH production không?
-2. Khi user bị disable ở IdP, PEP cập nhật state trong bao lâu?
-3. Nếu PEP cache policy/tokens khi IdP outage, thời gian cache bao lâu và tài nguyên nào được phép?
-4. Network roaming có buộc phishing-resistant MFA lại không? Khi nào là cần thiết?
-5. Nếu attacker lấy token từ endpoint, token có bị ràng buộc với device/DPoP/mTLS/session keys theo khả năng sản phẩm không?
-6. Có log các quyết định challenge/deny nhưng không ghi tokens không?
+1. Should a still-valid browser SSO session unlock production SSH automatically?
+2. When an account is disabled at the IdP, how fast does the PEP block access?
+3. During an IdP outage, how long do PEP token/policy caches last and which apps stay open?
+4. Does network roaming trigger phishing-resistant MFA unnecessarily, or only on risky shifts?
+5. If a token is stolen off an endpoint, is it sender-constrained via device/DPoP/mTLS/session keys?
+6. Are challenges and denials logged cleanly without leaking raw tokens?
 
-**MFA đã pass không đảm bảo endpoint sạch** hoặc app tự kiểm tenant permissions. Điều này giải thích vì sao device posture và application authorization cần được đánh giá song song.
+**Passing MFA never guarantees a clean device** or valid tenant permissions inside the app. Evaluate device posture and application authorization alongside identity.
 
-## 17. Danh tính thiết bị và posture
+## 17. Device Identity and Posture
 
-Tín hiệu posture có thể gồm:
+Posture checks commonly evaluate:
 
-- Device enrolled trong MDM/UEM, ownership và quản lý policy.
-- OS version, security patch level, disk encryption và screen lock.
-- EDR health, malware signals, tamper detection.
-- Secure boot/TPM hoặc hardware-backed attestation nếu nền tảng hỗ trợ.
-- Certificate/key được lưu trong TPM/secure enclave/keystore nếu khả thi.
-- Jailbreak/root status trên mobile OS, app integrity signals.
-- Endpoint firewall, local DNS/proxy settings và approved ZTNA client version.
-- Timestamp của lần đo và khoảng chấp nhận **staleness**.
+- MDM/UEM enrollment, ownership tier, and policy assignment.
+- OS version, security patches, disk encryption, and screen locks.
+- EDR agent health, malware detections, and anti-tamper flags.
+- Secure Boot / TPM / hardware attestation where supported.
+- Machine certificates/keys anchored in TPM/Secure Enclave/keystore.
+- Mobile OS jailbreak/root status and app integrity checks.
+- Host firewall, local DNS/proxy health, and approved ZTNA client versions.
+- Measurement timestamps and acceptable **staleness** bounds.
 
-### Posture là tín hiệu, không phải sự thật vĩnh viễn
+### Posture Is a Snapshot Signal, Never Permanent Truth
 
-Một compliance report lúc 08:00 không chứng minh thiết bị vẫn compliant lúc 17:00. Agent có thể offline, MDM webhook trễ hoặc endpoint bị compromise sau lần đo trước.
+A clean report at 08:00 does not guarantee compliance at 17:00. Agents crash, MDM webhooks lag, or endpoints get breached mid-day.
 
-| Posture state | Đề xuất xử lý |
+| Posture State | Suggested Handling |
 |---|---|
-| **Compliant & fresh** | Cho ứng dụng đúng quyền, giới hạn session theo policy |
-| **Noncompliant** | Deny app nhạy cảm; cho self-service remediation nếu chính sách |
-| **Unknown/offline** | Hạn chế/từ chối theo sensitivity; không tự coi unknown = healthy |
-| **Stale quá thời hạn** | Recheck, step-up hoặc degrade; có TTL được phê duyệt |
-| **EDR critical alert** | Thu hồi/khóa đường truy cập có liên quan và điều tra |
-| **Unmanaged/BYOD** | Chỉ công cụ/ứng dụng ít dữ liệu hơn, browser isolation/VDI khi phù hợp |
+| **Compliant & fresh** | Permit authorized apps within session limits |
+| **Noncompliant** | Deny sensitive apps; allow policy-defined self-remediation |
+| **Unknown/offline** | Restrict or deny by sensitivity; never treat unknown as healthy |
+| **Stale past TTL** | Recheck, step-up, or degrade per approved TTL policy |
+| **Critical EDR alert** | Revoke/quarantine related access immediately and investigate |
+| **Unmanaged/BYOD** | Restrict to low-data tools, browser isolation, or VDI where fitting |
 
-**Không giả định agent là một phần không thể bị giả mạo.** Device identity cần gắn với cryptographic credentials và attestation phù hợp; PEP không nên chỉ tin header do client tự khai như `X-Device-Compliant: true`.
+**Never assume an endpoint agent is unspoofable.** Anchor device identities in cryptographic keys and attestation; never trust plain client headers like `X-Device-Compliant: true`.
 
-## 18. Chính sách ABAC theo resource, device và context
+## 18. ABAC Policies Across Resources, Devices, and Context
 
-Zero Trust thường cần nhiều thuộc tính hơn RBAC thuần túy. Một **ABAC** hoặc policy engine có thể xét:
+Zero Trust typically demands richer context than plain RBAC. An **ABAC** or policy engine evaluates:
 
-- **Subject:** principal, employment/contractor status, group, just-in-time privilege.
-- **Device:** enrollment, posture, attestation level, client version.
-- **Resource:** app ID, environment (dev/prod), data classification, protocol/port.
-- **Action:** read, write, deploy, admin, SSH/RDP command scope hoặc API operation.
-- **Environment:** request time, network risk, device location signal, session age, observed anomalies.
-- **Obligations:** require MFA, read-only mode, browser isolation, enhanced logging, shorter session.
+- **Subject:** principal, employee/contractor status, groups, JIT grants.
+- **Device:** enrollment, posture, attestation strength, client version.
+- **Resource:** app ID, environment (dev/prod), classification, protocol/port.
+- **Action:** read, write, deploy, admin, SSH/RDP command scope, or API call.
+- **Environment:** request timestamp, network risk, location signals, session age, anomalies.
+- **Obligations:** require step-up MFA, read-only mode, browser isolation, audit elevation, shorter TTLs.
 
-### Ví dụ quyết định
+### Illustrative Decision Table
 
-| User/device/app | Quyết định | Lý do |
+| User / Device / App | Decision | Rationale |
 |---|---|---|
-| Employee, managed laptop, compliant, HR portal | Allow theo role | Điều kiện user/device/app đạt |
-| Contractor, unmanaged BYOD, production SSH | Deny | Không có quyền/quy chuẩn thiết bị |
-| Admin, managed laptop, production bastion, MFA mới | JIT allow ngắn hạn | Quyền admin chỉ trong cửa sổ được phê duyệt |
-| Employee, device posture stale, source IP đổi | Step-up/recheck | Không coi roaming tự nguy hiểm, nhưng posture cần làm mới |
-| Terminated user, token còn cache | Deny/revoke theo policy | Offboarding phải thắng session cũ |
-| Known user nhưng app không thuộc scope | Deny | Least privilege áp theo resource |
+| Employee, managed compliant laptop, HR portal | Allow per role | User, device, and app rules satisfied |
+| Contractor, unmanaged BYOD, production SSH | Deny | Lacks role and compliant device tier |
+| Admin, managed laptop, production bastion, fresh MFA | Short JIT allow | Privileged rights valid strictly in approved window |
+| Employee, stale posture, source IP shifted | Step-up / recheck | Roaming is not inherently hostile, yet stale posture needs refresh |
+| Offboarded user, cached token lingers | Deny / revoke per policy | Offboarding overrides stale sessions |
+| Valid user requesting out-of-scope app | Deny | Least privilege enforced per resource |
 
-**Không gửi PEP một chuỗi “allow” mà không có expiry, subject và resource binding**. Decision phải ràng buộc với ngữ cảnh cụ thể để tránh reuse ở ứng dụng/port khác.
+**Never pass a bare “allow” without expiration, subject, and resource binding.** Bind every grant tightly to context so it cannot be replayed across apps or ports.
 
-## 19. PDP, PEP và thời điểm tái đánh giá
+## 19. PDP, PEP, and When Re-Evaluation Fires
 
 ```mermaid
 flowchart TD
@@ -479,44 +479,44 @@ flowchart TD
     WATCH -->|"Risk, revocation, TTL expiry"| FACTS
 ```
 
-### Những trường hợp cần re-evaluate
+### Events Warranting Re-Evaluation
 
-- Token/session hết hạn hoặc IdP gửi revoke/disable signal.
-- MDM/EDR báo mất compliance, thiết bị bị đánh dấu lost/stolen.
-- Chuyển đến ứng dụng nhạy cảm hơn hoặc request privilege escalation.
-- Threat intelligence/UEBA nêu tín hiệu đáng kể, có evidence được đánh giá.
-- Network path thay đổi, khi chính sách coi điều đó là điều kiện cần kiểm.
-- Connector/PEP policy version đổi; entitlement của user thay đổi.
-- Mất khả năng kiểm posture quá thời gian stale limit.
+- Token/session expiry or IdP revoke/disable event.
+- MDM/EDR flagging lost, stolen, or noncompliant endpoints.
+- Moving into a higher-sensitivity app or requesting privilege elevation.
+- Verified high-confidence threat intelligence or UEBA alerts.
+- Network path shifts when policy explicitly keys on them.
+- Connector/PEP policy revision or entitlement changes.
+- Posture telemetry going stale past maximum allowed age.
 
-### Không nên xây hệ thống gây đăng nhập vòng lặp
+### Avoid Triggering Login Loops
 
-Nếu bắt reauth mỗi lần IP cellular đổi hoặc NAT mapping reset, người dùng có thể bị endless prompts, dẫn tới workaround kém an toàn. Thiết kế **event-triggered evaluation + bounded TTL + risk-based step-up** có thể cân bằng usability và security.
+Forcing full re-authentication on every cellular IP change or NAT recycle causes prompt fatigue and pushes staff toward insecure workarounds. Combine **event-triggered checks + bounded TTLs + risk-scaled step-up** to balance usability and defense.
 
-## 20. mTLS, TLS và credential binding trên đường từ xa
+## 20. mTLS, TLS, and Credential Binding on Remote Paths
 
-Một kiến trúc có thể có nhiều TLS contexts:
+Remote architectures often chain multiple TLS hops:
 
-1. **Client → ZTNA edge:** TLS hoặc tunnel có xác thực gateway, có thể thêm device certificate/mTLS tùy sản phẩm.
-2. **Edge → private connector:** kênh đã xác thực giữa PEP và connector, có policy identity.
-3. **Connector → backend app:** TLS/mTLS nội bộ hoặc proxy tới app; không mặc định cùng mức end-to-end cryptographic identity.
-4. **User browser → SaaS:** public HTTPS, IdP federation và app-specific authorization.
+1. **Client → ZTNA edge:** TLS or authenticated tunnel, optionally enforcing device certificates/mTLS.
+2. **Edge → private connector:** mutually authenticated channel carrying policy identity.
+3. **Connector → backend app:** internal TLS/mTLS or proxied connection—not automatically carrying end-to-end cryptographic identity.
+4. **Browser → SaaS:** public HTTPS, IdP federation, and SaaS authorization.
 
-### Quy tắc
+### Rules
 
-- Certificate phải đúng hostname/SAN, issuer/CA và thời hạn.
-- Không bỏ verify/“trust all” khi chuyển mạng hoặc gặp captive portal.
-- Device certificate và user token có lifecycle khác nhau: mất device có thể cần revoke cả hai.
-- Client/connector private keys được bảo vệ bởi keystore/TPM hoặc cơ chế thích hợp.
-- Revocation latency và active connections phải được định nghĩa; revoke certificate không luôn cắt ngay mọi established tunnel.
-- Nếu sử dụng session-bound/proof-of-possession tokens, phải xác minh sản phẩm thực thi binding tại PEP.
-- App identity và resource authorization vẫn phải được kiểm sau TLS.
+- Validate cert hostnames/SANs, issuers/CAs, and validity periods strictly.
+- Never disable verification or “trust all” across roaming transitions or captive portals.
+- Manage device certificates and user tokens separately—a lost laptop often requires revoking both.
+- Protect client/connector private keys in TPM/keystores wherever supported.
+- Define revocation lag and active-tunnel rules—revoking a cert rarely drops already-open tunnels immediately.
+- Verify PEP enforcement of session-bound or proof-of-possession tokens rather than relying on checkboxes alone.
+- Keep enforcing app identity and resource authZ behind TLS.
 
-**TLS mã hóa traffic không tự ẩn metadata ở mọi tầng**. DNS queries, destination IP, SNI (nếu không dùng cơ chế phù hợp), packet sizes và timing có thể nhìn thấy tùy giao thức; network privacy cần threat model riêng.
+**Transport encryption hides payloads, not every layer of metadata.** DNS lookups, edge IPs, unencrypted SNI, packet sizes, and timing may still leak depending on protocol—threat-model network privacy separately.
 
-## 21. Application connector và nguyên tắc không mở toàn subnet
+## 21. Application Connectors and Never Opening Whole Subnets
 
-Trong nhiều mô hình ZTNA, application connector nằm gần private app và tạo một hoặc nhiều **kênh outbound được xác thực tới broker/edge**, thay vì phải mở cổng inbound công khai trên app server. Cơ chế thực tế phụ thuộc sản phẩm và topology.
+Many ZTNA systems deploy lightweight connectors beside private apps establishing **authenticated outbound tunnels** to the broker/edge, removing public inbound firewall ports on app servers. Specific mechanics vary by vendor and topology.
 
 ```mermaid
 flowchart LR
@@ -535,121 +535,121 @@ flowchart LR
     C -. "No general subnet routing" .-> UN
 ```
 
-### Connector là một privileged path
+### Connectors Are Privileged Paths
 
-Connector thường cần network reachability tới ứng dụng được publish. Nếu connector có route rộng tới toàn bộ data center/VPC, lỗi policy hoặc lộ connector credential có thể tăng blast radius.
+Connectors hold network reachability to published apps. Allowing a connector broad routes into entire data centers/VPCs explodes blast radii if policies fail or connector credentials leak.
 
-### Quy tắc
+### Connector Rules
 
-- **Chỉ khai báo các applications** và TCP/UDP ports thực sự cần; không sử dụng một wildcard `10.0.0.0/8:*` cho toàn bộ nhân viên.
-- Firewall ở app zone chỉ cho connector identities/IPs cần thiết; không mặc định tin mọi traffic nội bộ.
-- Nếu connector và ứng dụng chạy trên Kubernetes, dùng `NetworkPolicy` (sau khi CNI được xác minh có thực thi) để giới hạn Pod ingress/egress theo đúng nguồn/đích. NetworkPolicy chuẩn có quy tắc allow cộng dồn và không thay host firewall cho mọi luồng node/host; vì vậy vẫn phải chặn đường trực tiếp tới backend ngoài ZTNA PEP.
-- Broker xác thực connector bằng credentials có rotation, hạn dùng và policy scope.
-- IdP session/PEP decision ràng buộc **principal, app ID, action và TTL**.
-- Connector không tự cho phép user access dựa vào tên DNS hoặc source IP.
-- Có mTLS/TLS giữa connector và backend khi phù hợp, xác minh server identity.
-- Chạy nhiều connector instances/availability zones để tránh single point of failure; kiểm chúng đều nhận cùng policy.
-- Quản lý credentials connector như secret: không in vào logs, không dùng token chung vô thời hạn.
-- Đo connector health, applied policy version, active flows, denial và routing.
+- **Publish solely approved apps** and exact TCP/UDP ports—never grant wildcard `10.0.0.0/8:*` to employees.
+- Restrict app-zone firewalls strictly to designated connector identities/IPs; never trust arbitrary internal hosts.
+- When running connectors and apps on Kubernetes, pair them with **`NetworkPolicy`** (verified against a policy-enforcing CNI) constraining Pod ingress/egress cleanly. Remember core NetworkPolicy rules are additive and do not replace node/host firewalls across all host-network paths; still block direct backend access outside the PEP.
+- Rotate, expire, and narrowly scope connector broker credentials.
+- Bind IdP sessions/PEP decisions to **principal, app ID, action, and TTL**.
+- Connectors must never authorize users solely from DNS names or source IPs.
+- Enforce mTLS/TLS between connectors and backends with server identity checks.
+- Deploy redundant connectors across availability zones with synchronized policy versions.
+- Guard connector secrets rigorously—keep them out of logs and avoid eternal shared tokens.
+- Monitor connector health, active policy revisions, flows, denials, and routing.
 
-**Outbound-only connector không đồng nghĩa ứng dụng không thể bị truy cập qua đường khác.** Cần xác minh không có public ALB, NodePort, VPN route hoặc private peering bypass PEP.
+**Outbound-only connectors do not prove apps are unreachable elsewhere.** Audit ALBs, NodePorts, VPNs, and VPC peering for PEP bypasses.
 
-## 22. Đường đi của ứng dụng web, SSH, RDP và giao thức cũ
+## 22. Access Paths for Web Apps, SSH, RDP, and Legacy Protocols
 
-Khái niệm “truy cập ứng dụng” không chỉ là HTTPS browser:
+“Application access” encompasses far more than browser HTTPS:
 
-| Giao thức / ứng dụng | Hình thức triển khai có thể | Yêu cầu bảo mật bổ sung |
+| Protocol / App | Viable Deployment Pattern | Extra Security Requirements |
 |---|---|---|
-| **HTTPS web app** | Identity-aware proxy/browser/client tunnel | OIDC/SAML, cookie/session security, CSRF, per-resource authz |
-| **REST/gRPC APIs** | ZTNA app gateway, mTLS, token auth | Audience/scopes, method-level authorization, rate limits |
-| **SSH** | Approved bastion hoặc client-based ZTNA TCP tunnel | Short-lived SSH certs/keys, MFA/JIT, audit session/commands theo policy |
-| **RDP/desktop** | Protected remote desktop gateway/broker | Strong identity, clipboard/file transfer control, screen/session audit |
-| **Legacy TCP database** | Per-app TCP forwarding tới đúng DB host/port | DB TLS, credential isolation, database authorization |
-| **UDP hoặc non-TCP app** | Chỉ khi ZTNA client/edge hỗ trợ | Không giả định browser-only ZTNA có UDP/ICMP support |
-| **Voice/video real-time** | Direct secure media hoặc optimized edge | Latency, NAT traversal, session binding, media encryption |
-| **SaaS** | IdP federation/conditional access, CASB/SSE nếu cần | Per-tenant authorization, data controls, independent vendor auth |
+| **HTTPS web app** | Identity-aware proxy, browser access, or client tunnel | OIDC/SAML, cookie security, CSRF, per-resource authZ |
+| **REST/gRPC APIs** | ZTNA app gateway, mTLS, token auth | Audience/scopes, method-level authZ, rate limits |
+| **SSH** | Scoped bastion or client ZTNA TCP tunnel | Short-lived SSH certs/keys, MFA/JIT, session/command audits |
+| **RDP / desktop** | Authenticated remote desktop gateway/broker | Strong identity, clipboard/drive limits, session auditing |
+| **Legacy TCP databases** | Per-app TCP forwarding to exact host:port | DB TLS, isolated credentials, DB-level authorization |
+| **UDP / non-TCP apps** | Only where client/edge natively supports protocol | Never assume browser-only ZTNA handles UDP/ICMP |
+| **Real-time voice/video** | Direct secure media or optimized edge routing | Latency budgets, NAT traversal, session binding, encryption |
+| **SaaS** | IdP federation / conditional access, CASB/SSE | Per-tenant authZ, data controls, independent vendor checks |
 
-### SSH production
+### Production SSH
 
-Không cấp nhân viên “IP reachability tới tất cả servers” chỉ vì họ cần SSH vào một bastion. Có thể dùng JIT access tới đúng host, short-lived credentials, approval và session recording theo chính sách. Nếu chỉ giới hạn TCP 22 mà account trên server có quyền root rộng, ZTNA mới bảo vệ **đường đến cổng**, chưa đủ giảm quyền bên trong.
+Never hand staff “IP reachability to all servers” just to open one bastion. Enforce JIT target scoping, short-lived credentials, approvals, and session recording per policy. Locking TCP/22 alone achieves little if server accounts still carry blanket `root`/`sudo`.
 
 ### RDP
 
-RDP có clipboard, drive mapping và file transfer theo tính năng. Nếu người dùng làm việc ở BYOD, cần policy data protection riêng; không mặc định mã hóa transport là đủ để chống dữ liệu nhạy cảm rời môi trường.
+RDP enables clipboards, drive redirection, and file transfers natively. For BYOD access, enforce explicit data-handling policies rather than assuming encrypted transport prevents exfiltration.
 
-## 23. BYOD, mobile apps và browser-only access
+## 23. BYOD, Mobile Apps, and Browser-Only Access
 
-Thiết bị ngoài quản lý của công ty (BYOD) có thể cần mức truy cập khác thiết bị được enroll MDM.
+Unmanaged endpoints (BYOD) require stricter scoping than corporate MDM-enrolled laptops.
 
-### Một mô hình phân tầng
+### Tiered Access Model
 
-| Loại thiết bị | Ứng dụng được xem xét | Bảo vệ gợi ý |
+| Device Tier | Candidate Applications | Recommended Protections |
 |---|---|---|
-| **Managed corporate** | HR, finance, source repo, một số production tools | FIDO2 MFA, fresh posture, device-bound credential, app-scoped policies |
-| **Managed partner** | Một số portal/API được ký hợp đồng | Segmented app access, contract expiration, separate tenant roles |
-| **Unmanaged BYOD** | Low-risk browser-based portals | Browser-only ZTNA, conditional access, no local download nếu cần |
-| **Shared/public device** | Thường hạn chế/deny dữ liệu nhạy cảm | Không lưu persistent cookies, device management hoặc VDI khi phù hợp |
-| **Lost/noncompliant device** | Không truy cập app yêu cầu posture | Revoke access, remediation flow, investigation |
+| **Managed corporate** | HR, finance, source repos, scoped prod tools | FIDO2 MFA, fresh posture, device-bound credentials, per-app rules |
+| **Managed partner** | Contractually approved portals/APIs | Segmented app scope, contract expiration, isolated tenant roles |
+| **Unmanaged BYOD** | Low-risk browser portals | Browser-only ZTNA, conditional access, blocked downloads where feasible |
+| **Shared / public machine** | Generally deny sensitive data | Block persistent cookies, enforce strict session limits or VDI |
+| **Lost / noncompliant** | Blocked from posture-gated apps | Immediate access revocation, remediation workflow, investigation |
 
-### Application-level bảo vệ dữ liệu
+### Application-Layer Data Protections
 
-- Session cookies nên có thuộc tính phù hợp (Secure, HttpOnly, SameSite theo luồng ứng dụng).
-- Sensitive workflows có step-up hoặc reauth, không phụ thuộc chỉ vào thời điểm đăng nhập edge.
-- Download/screenshot/clipboard restrictions có giới hạn theo OS/browser và chưa thể bảo đảm tuyệt đối; cần nêu rõ phạm vi.
-- Với BYOD, tránh đòi thu thập telemetry cá nhân quá rộng nếu có thể thiết kế browser isolation/remote workspace.
-- Remote desktop/VDI có thể giảm lưu trữ dữ liệu trên endpoint nhưng vẫn cần kiểm file transfer, clipboard, copy/paste, print, screen capture và session hijack.
+- Harden session cookies (`Secure`, `HttpOnly`, appropriate `SameSite`).
+- Enforce step-up or re-auth on sensitive workflows rather than trusting initial edge login alone.
+- Recognize OS/browser limits on download/screenshot/clipboard blocks and document coverage accurately.
+- On BYOD, favor browser isolation or remote workspaces over intrusive endpoint surveillance where appropriate.
+- VDI/remote desktops keep files off endpoints yet still require controls over file transfer, clipboards, printing, screen capture, and session hijacking.
 
-**Device posture phải đi cùng quyền riêng tư và khả năng giải thích.** Người dùng nên biết điều kiện nào khiến access bị hạn chế và có đường khắc phục chính đáng.
+**Device posture must pair with privacy and explainability.** Tell users clearly why access was restricted and provide clean remediation steps.
 
-## 24. Local network access, printers và nguy cơ hairpin/bypass
+## 24. Local Network Access, Printers, and Hairpin/Bypass Risks
 
-Khi laptop ở nhà hoặc khách sạn, một ZTNA/VPN profile có thể đồng thời xử lý:
+At home or in hotels, ZTNA/VPN profiles juggle multiple traffic classes at once:
 
-- Đường tới private applications.
-- DNS cho internal domains.
-- Internet trực tiếp tới SaaS/public sites.
-- Mạng local tới printer, Chromecast hoặc NAS.
-- Captive portal detection.
-- Traffic tới security updates/MDM/EDR endpoints.
+- Private enterprise applications.
+- Split DNS for internal domains.
+- Direct Internet access to public SaaS/sites.
+- Local LAN devices (printers, Chromecasts, NAS).
+- Captive portal probes.
+- OS updates and MDM/EDR telemetry.
 
-### Vấn đề
+### Conflicts
 
-Nếu bật **full tunnel**, local printer hoặc captive portal có thể không hoạt động như trước. Nếu bật **local LAN bypass**, endpoint có thể kết nối tới thiết bị cùng Wi-Fi có cấu hình yếu. Nếu split tunnel quá rộng, malware có thể tìm đường tới app admin ngoài PEP.
+**Full tunnels** can break local printers or captive portals. Broad **local LAN bypasses** expose endpoints to hostile neighbors on shared hotel Wi-Fi. Broad **split tunnels** let malware reach admin apps around the PEP.
 
-### Quy tắc đánh giá
+### Evaluation Guidelines
 
-1. Xác định local LAN access có thực sự cần cho nhóm thiết bị và user không.
-2. Không để route đến corporate private ranges trùng với home network gây nhầm (ví dụ nhiều mạng dùng `192.168.1.0/24`).
-3. Ưu tiên routing theo **application identity/destination** khi feasible, có cơ chế xử lý overlap.
-4. Chặn inbound lateral movement tới endpoint bằng host firewall.
-5. Nếu cho phép local printers, giới hạn protocol/port theo policy; không đồng nhất “local” là trusted.
-6. Kiểm DNS proxy/split DNS và đường Internet của SaaS độc lập.
-7. Đo hiệu quả với Mac/Windows/iOS/Android theo tính năng thực.
+1. Decide whether local LAN access is genuinely needed per user/device group.
+2. Prevent corporate IP prefixes colliding with home subnets (e.g., ubiquitous `192.168.1.0/24`).
+3. Prefer **application/destination-based routing** with conflict handling where feasible.
+4. Keep host firewalls active against inbound lateral probes on shared Wi-Fi.
+5. If permitting local printers, restrict strictly by protocol/port—never mark “local” as trusted.
+6. Test split DNS/proxies and direct SaaS paths independently.
+7. Validate behavior across macOS, Windows, iOS, and Android clients.
 
-**Split tunnel không phải lỗ hổng mặc định, và full tunnel không tự an toàn.** Mức độ bảo vệ phụ thuộc route scope, PEP coverage, DNS/egress controls và ứng dụng.
+**Split tunnels are not inherently broken, and full tunnels are not automatically secure.** Security depends on route scoping, PEP enforcement, DNS/egress controls, and backend authZ.
 
-## 25. SASE, SSE, CASB, SWG và ZTNA
+## 25. SASE, SSE, CASB, SWG, and ZTNA
 
-Nhiều sản phẩm đóng gói các capabilities vào dịch vụ cloud edge:
+Modern cloud platforms bundle capabilities across edges:
 
-- **ZTNA:** truy cập tài nguyên private hoặc ứng dụng có policy identity/device.
-- **SWG (Secure Web Gateway):** kiểm soát outbound web/internet traffic.
-- **CASB:** một số khả năng kiểm SaaS usage, dữ liệu và policy theo cloud apps.
-- **DLP:** kiểm soát luồng dữ liệu nhạy cảm theo ngữ cảnh và loại dữ liệu.
-- **FWaaS:** firewall security functions dưới dạng dịch vụ.
-- **SSE:** tập hợp security services at the edge theo định nghĩa/nhà cung cấp.
-- **SASE:** mô hình hội tụ network (thường bao gồm WAN/SD-WAN) với security services.
+- **ZTNA:** identity/device-governed access to private resources/apps.
+- **SWG (Secure Web Gateway):** filters outbound Internet/web traffic.
+- **CASB:** governs SaaS usage, cloud data, and app policies.
+- **DLP:** controls sensitive data movement by context and content class.
+- **FWaaS:** cloud-delivered firewall filtering.
+- **SSE:** Security Service Edge—security suite delivered at cloud edges.
+- **SASE:** Secure Access Service Edge—converging WAN/SD-WAN networking with SSE security.
 
-### Cần tránh hai giả định
+### Avoid Two Wrong Assumptions
 
-- “Đã có ZTNA” không chắc thiết bị có secure web gateway kiểm mọi URL Internet.
-- “Đã có SASE” không chắc ứng dụng backend có per-resource authorization hoặc certificate pinning.
+- “Having ZTNA” does not mean devices pass through a SWG inspecting Internet URLs.
+- “Having SASE” does not mean backend apps enforce per-resource authorization or cert pinning.
 
-**Chọn capabilities theo dữ liệu flow thực tế.** SaaS direct access, private app access, web browsing, SSH production và mobile API có những policy enforcers và session lifecycles khác nhau.
+**Select capabilities from real traffic flows.** SaaS, private APIs, web browsing, production SSH, and mobile APIs enforce policy at different layers with distinct session lifecycles.
 
-## 26. SD-WAN, VPN và hybrid/private routing
+## 26. SD-WAN, VPNs, and Hybrid/Private Routing
 
-Mạng doanh nghiệp có thể dùng site-to-site VPN, SD-WAN, transit gateway hoặc private link để nối các data centers, branches và clouds. Client di động có thể đi tới ZTNA edge gần nhất, còn edge/connector đi qua mạng private khác.
+Enterprises connect branches, data centers, and clouds over site-to-site VPNs, SD-WAN, transit hubs, and private interconnects. Mobile users hit the nearest ZTNA POP, which forwards via connectors over private fabrics.
 
 ```mermaid
 flowchart LR
@@ -665,123 +665,123 @@ flowchart LR
     CONNECT --> HUB --> APP2
 ```
 
-### Câu hỏi bảo mật
+### Security Checklist Questions
 
-- Edge có thể route tới toàn bộ hybrid network hay chỉ apps được publish?
-- Connector identity và firewall ở VPC/on-prem có giống nhau?
-- VPN/peering có đường trực tiếp user→app bypass ZTNA?
-- DNS private names có được resolve ở đúng nơi không?
-- MTU/PMTUD và MSS có phù hợp khi lồng tunnel/VPN?
-- Logs có nối được user session với connector→backend flow qua NAT/proxy không?
-- Nếu gateway failover sang region khác, policy và trust domain có giữ nguyên không?
-- Latency tăng có làm user chuyển sang shadow IT hay insecure workaround?
+- Can the edge route across the entire hybrid WAN, or strictly to published apps?
+- Do connector identities and firewalls enforce parity across VPCs and on-prem?
+- Do existing VPNs/peerings leave direct user → app bypass routes open?
+- Does private DNS resolve accurately at the right points?
+- Are MTU/PMTUD and MSS tuned safely across stacked tunnels?
+- Can logs correlate user sessions cleanly across NAT/proxies into connector → backend flows?
+- During regional edge failovers, do policies and trust domains stay identical?
+- Does added latency push users toward shadow IT or unsafe workarounds?
 
-**Network reachability không phải authorization.** Cần chặn tại PEP và ứng dụng, kể cả khi hybrid VPN đã bảo vệ lớp transport giữa sites.
+**Reachability across sites is not authorization.** Keep PEPs and backend authZ locked down even over encrypted hybrid VPNs.
 
-## 27. Mạng không ổn định: timeout, retries, MTU và QoS
+## 27. Unstable Networks: Timeouts, Retries, MTU, and QoS
 
-Người dùng di động thường trải qua jitter, packet loss, throughput thay đổi, NAT timeout và transient DNS failure. Một giải pháp Zero Trust cần **khả dụng** nhưng không được tự nới kiểm soát khi mạng kém.
+Mobile networks face jitter, packet loss, shifting throughput, NAT timeouts, and brief DNS drops. Zero Trust must stay **resilient** without weakening security gates under bad connectivity.
 
-### Những lỗi đặc trưng
+### Common Mobile Failure Patterns
 
-| Triệu chứng | Lớp có thể liên quan |
+| Symptom | Likely Layer |
 |---|---|
-| App load lúc Wi-Fi nhưng không lúc 4G | Carrier NAT, UDP block, IPv6, ZTNA transport |
-| Login success nhưng app timeout | Connector route, firewall, DNS hoặc backend |
-| HTTP/2 streams bị ngắt khi roaming | Transport/session continuity, TCP reconnect |
-| File upload lớn bị treo | MTU/PMTUD, proxy body limit, idle timeout |
-| RDP lag nhưng web ổn | Latency/jitter, RDP transport, edge region |
-| Repeated MFA prompts | Session binding quá cứng vào IP/network transitions |
-| Chỉ một app lỗi | App connector/policy/port hoặc app-level authorization |
-| Chỉ một carrier lỗi | IPv6-only, DNS64, transport filtering hoặc route |
-| Login qua captive portal không xong | Portal detection, bootstrap allowlist, TLS errors |
+| App works on Wi-Fi, fails on 4G | Carrier NAT, blocked UDP, IPv6, ZTNA transport |
+| Login passes, app times out | Connector route, firewall, DNS, or backend health |
+| HTTP/2 streams snap during roaming | Transport continuity / TCP reconnect handling |
+| Large uploads hang | MTU/PMTUD, proxy body caps, idle timeouts |
+| RDP lags while web runs fine | Jitter/latency, RDP transport, distant edge region |
+| Repeated MFA challenges | Over-rigid IP/network pinning inside sessions |
+| Only one app fails | App connector, policy rule, port, or app authZ |
+| Only one mobile carrier fails | IPv6-only, DNS64, carrier filtering, or routing |
+| Captive portal login loops | Portal detection, bootstrap allowlists, TLS failures |
 
-### Đặt budgets
+### Setting Engineering Budgets
 
-- Connect timeout và **end-to-end deadline** cho từng loại ứng dụng.
-- Retry có backoff/jitter; tránh retry trên operations không idempotent.
-- Session refresh trước expiry nhưng không giữ token vô thời hạn.
-- Keepalive theo client/carrier/NAT behavior, cân bằng pin và dữ liệu.
-- MTU discovery/MSS clamping khi cần và theo mô hình tunnel.
-- Network congestion/latency metrics để phân biệt security deny với packet loss.
+- Tune connect timeouts and **end-to-end deadlines** per app class.
+- Use backoff/jitter on retries while protecting non-idempotent mutations.
+- Refresh sessions cleanly pre-expiry without keeping eternal tokens.
+- Balance NAT keepalives against carrier timeouts, battery life, and server load.
+- Handle MTU discovery / MSS clamping appropriately per tunnel overhead.
+- Track congestion and latency telemetry to separate network loss from security denies.
 
-**Không cấu hình “bỏ hết timeout, tắt xác thực và mở mọi port” để tăng độ ổn định.** Đó là thay security posture, không phải resilience.
+**Never “fix flakiness” by stripping timeouts, skipping auth, and opening all ports.** That trades away security posture rather than building resilience.
 
-## 28. Control plane outage và fail-closed/fail-restricted
+## 28. Control-Plane Outages and Fail-Closed / Fail-Restricted Modes
 
-ZTNA phụ thuộc IdP, policy engine, posture service, edge, connector và network. Khi một thành phần lỗi, cần phân biệt **established access** với **new access**.
+ZTNA relies on IdPs, PDPs, posture engines, edges, connectors, and networks. During faults, separate **established sessions** from **new access attempts**.
 
-| Thành phần lỗi | Điều cần cân nhắc | Không nên làm |
+| Failing Component | Considerations | Never Do |
 |---|---|---|
-| **IdP** | Existing sessions còn TTL? New login/step-up có deny? | Bỏ MFA hoặc accept mọi user |
-| **Posture service** | Cached posture còn trong freshness window? | Unknown = compliant vô thời hạn |
-| **PDP** | Cached decision scope/TTL? Policy version? | Bật allow-all cho mọi app |
-| **PEP/edge** | HA POP, session re-establish, failover | Bypass trực tiếp backend không policy |
-| **Connector** | Nhiều connectors, health routing | Mở public app endpoint để tránh outage |
-| **DNS** | Alternate approved resolver, stale cache policy | Tự đổi sang untrusted DNS cho private names |
-| **Endpoint agent** | Reconnect/remediation, reject revoked sessions | Disable TLS checks khi agent lỗi |
-| **SIEM** | Lưu buffer logs có giới hạn | Tắt enforcement vì logging tạm unavailable |
+| **IdP** | Do valid sessions hold bounded TTLs? Are new logins/step-ups denied? | Disable MFA or admit anyone |
+| **Posture engine** | Are cached assertions still inside freshness bounds? | Flip unknown → permanently compliant |
+| **PDP** | Are cached decisions scoped/TTL-bounded and versioned? | Flip all apps to allow-all |
+| **PEP / edge** | HA POPs, clean reconnects, failover parity | Bypass straight to unguarded backends |
+| **Connector** | Multi-connector HA and health routing | Expose private apps publicly to dodge outages |
+| **DNS** | Approved secondary resolvers and bounded stale caches | Pivot private lookups to untrusted public DNS |
+| **Endpoint agent** | Reconnect/remediate safely while rejecting revoked sessions | Disable TLS validation on agent crashes |
+| **SIEM** | Buffer logs cleanly under bounded queues | Drop policy enforcement just to keep moving |
 
-### Mô hình degradation được duyệt
+### Approved Degradation Tiers
 
-- **Low sensitivity:** cho tiếp tục một số sessions đã được xác minh với TTL ngắn và audit, nếu chính sách cho phép.
-- **High sensitivity:** deny new privileged access hoặc buộc xác thực lại khi IdP/PDP phục hồi.
-- **Public emergency communications:** có thể có kênh riêng không chứa dữ liệu nhạy cảm để gửi hướng dẫn khắc phục.
-- **Security incident:** revoke/contain có thể được ưu tiên hơn availability.
+- **Low sensitivity:** permit verified active sessions within short TTLs under audit if policy approves.
+- **High sensitivity:** deny new privileged requests and require re-verification upon recovery.
+- **Emergency comms:** use dedicated non-sensitive status channels for recovery instructions.
+- **Active security incidents:** prioritize containment/revocation over convenience.
 
-**Không có một cấu hình fail-closed duy nhất cho tất cả dịch vụ.** Quyết định được phê duyệt theo risk classification, offline tolerance, legal/safety constraints và khả năng khôi phục; nhưng **không bao giờ âm thầm chuyển sang unprotected route** trái policy.
+**No single fail-closed toggle fits all apps.** Tailor degradation by sensitivity, offline needs, safety/compliance rules, and recovery speed—yet **never silently route users onto unguarded bypass paths**.
 
-## 29. Thu hồi phiên, mất thiết bị và sự kiện offboarding
+## 29. Session Revocation, Lost Devices, and Offboarding
 
-Một nhân viên báo mất laptop lúc 10:15. Thiết bị có thể còn lưu SSO cookies, refresh tokens, device certificate, ZTNA tunnel secrets và dữ liệu cache offline.
+An employee reports a stolen laptop at 10:15. That hardware may hold SSO cookies, refresh tokens, device certificates, ZTNA tunnel keys, and cached offline data.
 
-### Các hành động có thể cần
+### Typical Response Steps
 
-1. Đánh dấu thiết bị lost/noncompliant trong MDM/IdP/EDR.
-2. Revoke sessions/refresh tokens theo provider capabilities.
-3. Thu hồi hoặc vô hiệu hóa device certificate/tunnel identity theo hệ thống PKI.
-4. Cập nhật PDP/PEP decision cache và kiểm **revocation propagation delay**.
-5. Chặn access tại gateway và backend service nếu session vẫn tồn tại.
-6. Đánh giá các persistent connections, WebSockets, RDP/SSH sessions đã mở.
-7. Kích hoạt remote lock/wipe khi có hỗ trợ và được phê duyệt, không coi wipe success là chắc chắn nếu device offline.
-8. Kiểm dữ liệu local đã được disk-encrypted và các secrets cần rotate.
-9. Thu log identity, app, session, device, policy decision để đánh giá có truy cập bất thường.
-10. Khôi phục quyền user trên thiết bị thay thế bằng attestation và xác thực mới.
+1. Mark the device lost/noncompliant across MDM, IdP, and EDR.
+2. Revoke sessions and refresh tokens per provider support.
+3. Revoke device certificates and tunnel credentials in PKI/ZTNA.
+4. Flush PDP/PEP decision caches and verify **revocation propagation delay**.
+5. Terminate/block active access at gateways and backends if sessions persist.
+6. Force-close open persistent channels: WebSockets, RDP, SSH.
+7. Issue remote lock/wipe commands where supported—never assume offline wipe succeeded yet.
+8. Verify disk encryption status and rotate exposed local secrets.
+9. Audit identity, app, session, device, and decision logs for abnormal activity.
+10. Re-provision user access solely on verified replacement hardware with fresh auth.
 
-### Điểm dễ sai
+### Common Blind Spot
 
-**Revoke SSO login** không đảm bảo mọi token/cookie và **đường tunnel đã thiết lập** tự biến mất tức thì; độ trễ phụ thuộc session model và khả năng back-channel revocation. Test thời gian từ “mark lost” đến “new requests denied” và cách xử lý current sessions.
+**Disabling SSO login** does not instantly erase active tokens, cookies, or **already-open tunnels**; real cutoff latency depends on session models and back-channel revocation. Measure time from “marked lost” to “new requests fail” plus active-session handling.
 
-## 30. Threat modeling STRIDE cho mobile ZTNA
+## 30. STRIDE Threat Model for Mobile ZTNA
 
-| STRIDE | Kịch bản điển hình | Biện pháp |
+| STRIDE | Typical Scenario | Mitigations |
 |---|---|---|
-| **Spoofing** | Attacker dùng stolen cookie/token hoặc giả compliance header | FIDO2 MFA, token/session binding, trusted posture, app auth |
-| **Tampering** | Captive portal/proxy thay đường, client config bị sửa, fake connector | Authenticated updates, TLS verification, signed policy/config |
-| **Repudiation** | Không biết ai cấp app exception hoặc khi nào session được step-up | Identity/policy logs, change ticket, request/session IDs |
-| **Information Disclosure** | Split tunnel mở direct app path, cache dữ liệu trên BYOD, DNS leaks | PEP coverage, browser isolation, DLP controls, DNS policy |
-| **Denial of Service** | IdP/PEP/connector unavailable, mobile roaming quá nhiều reconnect | HA, retry budgets, pre-approved restricted degradation |
-| **Elevation of Privilege** | Connector được phép toàn VPC; app tin VPN subnet làm admin | Least-privilege app publishing, service authorization, JIT PAM |
+| **Spoofing** | Stolen cookie/token replay or forged compliance header | FIDO2 MFA, sender/device token binding, attested posture, app auth |
+| **Tampering** | Portal/proxy redirects, tampered client config, rogue connector | Signed updates, strict TLS validation, signed policies/configs |
+| **Repudiation** | Unclear who granted an exception or when step-up fired | Correlated identity/policy logs, tickets, request/session IDs |
+| **Information Disclosure** | Split tunnels leaking direct paths, BYOD local downloads, DNS leaks | Inline PEPs, browser isolation, DLP, governed DNS |
+| **Denial of Service** | IdP/PEP/connector outages, reconnect storms during roaming | HA, retry budgets, pre-approved restricted degradation |
+| **Elevation of Privilege** | Over-broad connector routing; backends trusting VPN subnets as admin | Scoped app publishing, service authZ, JIT PAM |
 
-### Threat statement ví dụ
+### Sample Threat Statement
 
-> Nhân viên sử dụng laptop do công ty quản lý để truy cập ứng dụng tài chính qua ZTNA. Khi laptop chuyển sang Wi-Fi khách sạn, một captive portal giả mạo lừa người dùng mở trang yêu cầu đăng nhập doanh nghiệp và ZTNA client gặp lỗi DNS. Nếu user nhập mật khẩu vào domain không hợp lệ hoặc tổ chức cho client bỏ verify để “thông mạng”, attacker có thể chiếm credential/session. Giảm thiểu bằng phishing-resistant MFA, captive portal detection an toàn, TLS hostname verification, PEP re-evaluation và đào tạo xử lý portal.
+> An employee uses a corporate laptop to reach a finance app over ZTNA. Switching onto hotel Wi-Fi, a spoofed captive portal imitates corporate SSO while disrupting ZTNA DNS. If the user types corporate credentials into an untrusted domain—or if the org disabled cert checks “to get users online”—attackers harvest credentials/sessions. Mitigate with phishing-resistant MFA, safe OS portal detection, strict TLS hostname checks, PEP re-evaluation, and portal awareness training.
 
-**Không suy “có rủi ro spoofing” là bằng chứng credential đã bị đánh cắp.** Cần identity/audit/endpoint evidence trước khi kết luận sự cố thật.
+**Possessing a spoofing risk never proves credentials were stolen.** Confirm incidents using identity, audit, and endpoint evidence.
 
-## 31. Telemetry: nối hành trình mạng với quyết định truy cập
+## 31. Telemetry: Linking Network Journeys to Access Decisions
 
-Một truy cập ZTNA thường có ít nhất các nguồn quan sát:
+Remote ZTNA visibility spans multiple telemetry sources:
 
-- Endpoint agent: network transitions, posture, tunnel reconnect và lỗi TLS (giới hạn quyền riêng tư).
-- IdP: login, MFA, token/session events, disabled users.
-- PDP: chính sách/phiên bản, context snapshot, allow/deny/step-up và TTL.
-- PEP/edge: app ID, authenticated principal, transport, policy decision, session ID.
-- Connector: route health, app-to-connector mapping và backend connection result.
-- App/backend: resource authorization, business actions, audit.
-- DNS resolver: private/public domain resolution theo policy và sampling.
-- Firewall/IDS/NDR: egress routes, direct bypass attempts và traffic anomalies.
-- MDM/EDR: device posture changes, unmanaged/lost device events.
+- Endpoint agent: network handoffs, posture, reconnects, TLS errors (privacy-bounded).
+- IdP: logins, MFA prompts, tokens/sessions, disabled accounts.
+- PDP: policy IDs/versions, context snapshots, allow/deny/step-up verdicts, TTLs.
+- PEP/edge: app IDs, verified principals, transports, policy decisions, session IDs.
+- Connectors: route health, app-to-connector bindings, backend socket outcomes.
+- App/backend: object authorization, business actions, audits.
+- DNS resolvers: private/public queries per policy and sampling.
+- Firewalls/IDS/NDR: egress flows, direct bypass probes, anomalies.
+- MDM/EDR: posture shifts, unmanaged/lost device flags.
 
 ```mermaid
 flowchart TD
@@ -804,7 +804,7 @@ flowchart TD
     CORR --> SOC
 ```
 
-### Event schema minh họa
+### Illustrative Event Schema
 
 ```json
 {
@@ -828,32 +828,32 @@ flowchart TD
 }
 ```
 
-**Dữ liệu là giả lập**, không phải schema chuẩn của ZTNA hay IdP. Không log tokens, refresh secrets, URLs chứa PII, định vị chính xác của user hoặc nội dung tài liệu nhạy cảm nếu không cần thiết. Lưu thời hạn và quyền xem log theo quy định nội bộ/pháp luật.
+**Data above is synthetic**, not a standard ZTNA/IdP schema. Never log raw tokens, refresh secrets, PII-laden URLs, exact user coordinates, or sensitive document payloads unnecessarily. Govern retention and log RBAC under law and policy.
 
-## 32. Metrics, SLO và cảnh báo có ý nghĩa
+## 32. Meaningful Metrics, SLOs, and Alerts
 
-| Chỉ số | Mục đích | Một cảnh báo hữu ích |
+| Metric | Purpose | Useful Alert Trigger |
 |---|---|---|
-| **Access success rate** theo ứng dụng | Phân biệt app lỗi với PEP deny | Đột ngột giảm sau policy rollout |
-| **Authentication latency** | Đo MFA/IdP ảnh hưởng người dùng | p95/p99 tăng cao theo region |
-| **Policy decision latency** | Sức khỏe PDP/cache | Timeout làm request không thể xác minh |
-| **Posture freshness** | Biết thiết bị có dữ liệu trạng thái mới không | Nhiều sessions dựa vào posture stale |
-| **Tunnel reconnect latency** | Trải nghiệm roaming | Wi-Fi→LTE quá thời gian SLO |
-| **Transport fallback share** | Phát hiện carrier chặn UDP/QUIC | Fallback tăng bất thường nhưng TLS vẫn bảo vệ |
-| **Connector health** | Backend reachability | Một region mất connectors hoặc route |
-| **Unauthorized direct-app attempts** | Phát hiện đường bypass PEP | Tăng từ unknown network |
-| **Revocation propagation** | Mất thiết bị/offboarding | Session vẫn truy cập lâu hơn policy |
-| **TLS errors** | SNI/CA/cert/clock mismatch | Tăng theo hotspot/carrier/client version |
-| **DNS resolution failures** | Split DNS/DoH/client roaming | Private app fail ở một network |
-| **Session step-up rate** | UX và security balance | Quá nhiều prompt do IP đổi thường xuyên |
+| **Access success rate** per app | Separates app faults from PEP blocks | Sudden drop post-policy deployment |
+| **Authentication latency** | Measures MFA/IdP UX impact | p95/p99 regional spike |
+| **Policy decision latency** | PDP and cache health | Timeouts blocking access checks |
+| **Posture freshness** | Confirms timely endpoint state | Surge in decisions hitting stale posture |
+| **Tunnel reconnect latency** | Roaming UX quality | Wi-Fi → LTE exceeds SLO budget |
+| **Transport fallback share** | Detects carrier UDP/QUIC blocking | Fallback spikes while TLS holds cleanly |
+| **Connector health** | Backend availability | Regional connector loss or route drops |
+| **Unauthorized direct-app attempts** | Spots PEP bypass probes | Spikes from unknown origins |
+| **Revocation propagation** | Lost-device / offboarding speed | Sessions survive past policy limits |
+| **TLS errors** | SNI/CA/cert/clock mismatches | Spikes by carrier, hotspot, or client build |
+| **DNS resolution failures** | Split DNS / DoH / roaming glitches | Private apps fail on one carrier/LAN |
+| **Session step-up rate** | Security vs. UX balance | Excessive prompts from routine IP shifts |
 
-### Chỉ đo “có truy cập được” là chưa đủ
+### Measuring “Can Connect” Alone Is Insufficient
 
-Một giải pháp có thể đạt 99,9% availability **do fail-open trực tiếp tới backend**. Vì vậy SLO security phải kèm **mTLS/TLS correctness, policy decision coverage, blocked unauthorized paths và revocation timeliness**.
+A setup can hit 99.9% availability by **failing open straight to backends**. Pair uptime SLOs with **TLS/mTLS verification, policy coverage, blocked bypass paths, and revocation timeliness**.
 
-## 33. Policy mẫu ZTNA theo người dùng, thiết bị và ứng dụng
+## 33. Sample ZTNA Policy Across User, Device, and Application
 
-Đây là **policy intent trung lập sản phẩm**, không phải cấu hình có thể chạy trực tiếp trên bất kỳ ZTNA vendor, Istio, Open Policy Agent, Cilium hoặc Kubernetes.
+This is a **vendor-neutral policy intent model**, not directly runnable configuration for any specific ZTNA vendor, Istio, Open Policy Agent, Cilium, or Kubernetes cluster.
 
 ```yaml
 policyId: ZTNA-MOBILE-REMOTE-011
@@ -900,140 +900,140 @@ telemetry:
   trackReconnectionAndRevocationDelay: true
 ```
 
-**Các giá trị 10/15/30 phút chỉ để minh họa.** Thời gian phù hợp phải được xác định từ risk appetite, device telemetry freshness, privacy policy, SLO và giới hạn sản phẩm; không coi bảng này là chính sách được nhà cung cấp xác thực.
+**Values of 10/15/30 minutes are purely illustrative.** Choose intervals grounded in risk appetite, telemetry freshness, privacy policy, SLOs, and product limits—not as vendor-certified defaults.
 
-### Quy tắc kiểm hiệu lực
+### Enforcement Validation Rules
 
-- Một user thuộc `employees` nhưng không có `finance-analyst` phải bị deny finance data.
-- Một admin dùng thiết bị unmanaged phải bị deny production SSH.
-- Một thiết bị managed có MDM posture stale không được mặc định compliant.
-- Khi IP thay nhưng identity/device/app vẫn hợp lệ, policy có thể cho reconnect mà **không cấp thêm tài nguyên**.
-- Khi IdP session revoked, request mới phải bị deny trong thời gian propagation đã phê duyệt.
-- Không có network bypass tới backend cho một session bị deny tại PEP.
+- An employee outside `finance-analyst` must be denied finance data.
+- An admin on an unmanaged endpoint must be denied production SSH.
+- A managed device with stale MDM posture must never default to compliant.
+- When source IP shifts while identity, device, and app stay valid, reconnect without **widening resource scope**.
+- Upon IdP session revocation, new requests must deny within approved propagation bounds.
+- Denied PEP sessions must hold zero direct network bypasses to the backend.
 
-## 34. Case study A — Wi-Fi khách sạn và captive portal
+## 34. Case Study A — Hotel Wi-Fi and Captive Portals
 
-**Bối cảnh giả định:** Nhân viên dùng laptop quản lý bởi công ty để truy cập hệ thống ERP trong chuyến công tác. Wi-Fi khách sạn chặn Internet cho đến khi hoàn tất portal và ép DNS redirect.
+**Hypothetical scenario:** An employee uses a corporate laptop to open ERP while traveling. Hotel Wi-Fi blocks Internet access behind a captive portal and forces DNS redirects.
 
-### Tín hiệu
+### Signals
 
-- ZTNA client báo không resolve/không reach edge.
-- Browser thấy portal login của khách sạn.
-- Portal hiện banner giống công ty, đề nghị đăng nhập SSO.
-- Một số website public load nhưng ERP private app không.
+- ZTNA client reports failures resolving or reaching the edge.
+- Browser renders the hotel portal login page.
+- Portal mimics a corporate banner asking for SSO login.
+- Some public sites load while private ERP fails.
 
-### Rủi ro
+### Risk
 
-Portal giả có thể dụ user nhập thông tin IdP hoặc cài root CA không đáng tin. Client không được disable certificate verification để kết nối private ERP.
+A rogue portal tricks users into submitting IdP credentials or installing untrusted root CAs. Clients must never disable certificate verification just to reach ERP.
 
-### Quy trình phù hợp
+### Safe Workflow
 
-1. Xác định portal có đúng thuộc mạng đang sử dụng bằng cơ chế OS và thao tác an toàn.
-2. Không nhập corporate password vào trang tự nhận là SSO ngoài domain IdP đã phê duyệt.
-3. Hoàn tất network portal theo quy định, không nới VPN/ZTNA app policy.
-4. Khi Internet có lại, client xác minh ZTNA edge TLS/identity và posture.
-5. Thực hiện MFA/reauth khi PEP yêu cầu.
-6. Test truy cập ERP và negative test direct-to-private IP trong lab nếu cần.
-7. Ghi network error loại DNS/portal riêng với authz deny để tránh mở allow-any.
+1. Confirm via safe OS mechanisms that the portal belongs to the local Wi-Fi network.
+2. Never enter corporate passwords into SSO-lookalike pages outside approved IdP domains.
+3. Complete the network portal cleanly without relaxing VPN/ZTNA app rules.
+4. Once online, verify ZTNA edge TLS/identity and device posture.
+5. Complete MFA/re-auth when prompted by the PEP.
+6. Test ERP access and lab negative direct-IP checks if investigating issues.
+7. Separate DNS/portal network failures from authZ denies in logs so teams never disable controls.
 
-**Bài học:** Quản trị captive portal là vấn đề **bootstrap Internet**, không phải lý do cho phép truy cập tài nguyên nội bộ không có policy.
+**Lesson:** Captive portals are an **Internet bootstrap hurdle**, never grounds for unguarded access to private apps.
 
-## 35. Case study B — Nhân viên chuyển Wi-Fi → 5G khi đang họp
+## 35. Case Study B — Switching Wi-Fi → 5G Mid-Meeting
 
-**Bối cảnh giả định:** Laptop đang chạy video meeting và kết nối developer portal qua ZTNA. User ra khỏi tòa nhà, laptop chuyển sang 5G hotspot; carrier dùng CGNAT/IPv6.
+**Hypothetical scenario:** A laptop runs a video call and developer portal over ZTNA. Stepping outside, the laptop hands off to a 5G hotspot behind carrier CGNAT/IPv6.
 
-### Vấn đề
+### Challenges
 
-- Video call có thể giật/đứt khi transport đổi.
-- Một tunnel cũ bị timeout vì NAT mapping mất.
-- Device posture vẫn healthy và user session còn hợp lệ.
-- PEP policy có thể nhầm IP mới với tài khoản khác nếu binding quá cứng.
+- Video calls stutter or drop across transport handoff.
+- Legacy tunnels time out after NAT mapping resets.
+- Device posture stays healthy and user session stays unexpired.
+- Rigid IP-pinned PEP policies risk mistaking the new IP for a different user.
 
-### Thiết kế tốt
+### Sound Design
 
-1. Endpoint phát hiện network transition và thiết lập secure path mới.
-2. Chứng thư gateway/edge được xác minh trên transport mới.
-3. Session được ràng buộc với user/device/app; IP là tín hiệu phụ, không quyết định quyền một mình.
-4. Risk engine ghi network change; step-up khi có chỉ báo đáng tin hoặc app rất nhạy cảm.
-5. Ứng dụng retry/resume theo protocol; không mặc định mọi TCP session migrate.
-6. Connector chỉ tiếp tục luồng đã cấp, không mở subnet rộng.
-7. SLO đo reconnect time và session reauth loops.
+1. Endpoint detects transition and builds a fresh secure channel.
+2. Gateway/edge certificates verify cleanly over the new path.
+3. Session stays bound to user, device, and app—treating IP solely as a secondary signal.
+4. Risk engine logs the transition, invoking step-up only if verified threat signals or critical sensitivity apply.
+5. Apps handle protocol retries/resumes rather than expecting universal TCP socket migration.
+6. Connectors resume strictly pre-approved app paths without widening subnets.
+7. SLOs track reconnect time and prompt loops.
 
-**Bài học:** Mobility resilience tốt không yêu cầu bỏ auth, mà cần **rebind/reconnect có kiểm soát**.
+**Lesson:** Resilient mobility relies on **controlled session rebinding**, never disabling authentication.
 
-## 36. Case study C — Thiết bị BYOD truy cập dữ liệu tài chính
+## 36. Case Study C — BYOD Accessing Financial Data
 
-**Bối cảnh giả định:** Nhà thầu dùng tablet riêng không có MDM và đề nghị truy cập báo cáo tài chính trong private app.
+**Hypothetical scenario:** A contractor on a personal tablet lacking MDM requests access to financial reports in a private app.
 
-### Phân tích
+### Analysis
 
-- User identity hợp lệ không chứng minh device compliance.
-- Mã hóa TLS không ngăn file đã tải xuống lưu trong local app hoặc cloud sync.
-- Yêu cầu cài device agent toàn quyền trên BYOD có thể ảnh hưởng quyền riêng tư.
-- Một browser session với restricted app scope có thể phù hợp hơn VPN network-level.
+- Valid user identity does not establish device compliance.
+- TLS encryption does not prevent downloaded reports sitting unencrypted or syncing to personal clouds.
+- Demanding invasive full-device agents on personal tablets raises privacy concerns.
+- Scoped browser sessions beat network-wide VPN tunnels.
 
-### Policy phân tầng
+### Tiered Policy
 
-- Cho tài nguyên low-risk qua browser identity-aware proxy khi contractual policy cho phép.
-- Với dữ liệu nhạy cảm, yêu cầu managed device hoặc isolated remote workspace/VDI.
-- Giới hạn file download/clipboard/print theo năng lực và công bố giới hạn.
-- Yêu cầu MFA mạnh, session TTL, per-resource RBAC/ABAC.
-- Không cấp route tới toàn finance subnet chỉ vì có một report cần xem.
-- Ghi audit đọc/export dữ liệu ở ứng dụng, không chỉ ở ZTNA edge.
+- Permit low-risk apps via identity-aware browser proxies where contracts allow.
+- Require managed corporate devices or isolated VDI/workspaces for sensitive financial data.
+- Restrict downloads, clipboards, and printing within realistic OS/browser guarantees.
+- Enforce strong MFA, tight session TTLs, and per-resource RBAC/ABAC.
+- Never grant routes to the whole finance subnet just to read one report.
+- Audit reads and exports inside the application itself, not solely at the ZTNA edge.
 
-**Bài học:** Zero Trust cần đánh giá **thiết bị và dữ liệu**, không chỉ đường hầm được mã hóa.
+**Lesson:** Zero Trust evaluates **both the endpoint and the data lifecycle**, not merely encrypted tunnels.
 
-## 37. Case study D — ZTNA edge outage và đường bypass không được duyệt
+## 37. Case Study D — Regional ZTNA Edge Outage and Unapproved Bypass
 
-**Bối cảnh giả định:** Một regional ZTNA edge không hoạt động. Nhóm vận hành đề nghị mở trực tiếp private application qua public load balancer “trong vài giờ” để tránh gián đoạn.
+**Hypothetical scenario:** A regional ZTNA edge fails. Operations proposes temporarily exposing the private app via a public load balancer “for a few hours” to avoid downtime.
 
-### Rủi ro
+### Risks
 
-- Access path mới bỏ qua PEP, posture/step-up và session authorization.
-- App có thể tin client source IP hoặc header được proxy chuẩn hóa từ gateway cũ.
-- Cloud firewall chưa hề thiết kế để kiểm app users.
-- Sau khi edge hồi phục, cửa bypass có thể bị quên không đóng.
+- The temporary public path skips the PEP, posture checks, step-up MFA, and session rules.
+- The backend may still blindly trust headers normalized by the old proxy.
+- Cloud firewalls were never built for user/application authorization.
+- Temporary bypass routes routinely get forgotten after edges recover.
 
-### Phương án phục hồi
+### Recovery Approach
 
-1. Chuyển sang edge/connector dự phòng **giữ nguyên identity và policy enforcement**.
-2. Nếu không có standby, dùng restricted degradation đã được security và business owner phê duyệt, không tự mở admin/data apps.
-3. Với kênh emergency, chỉ cho chức năng/mức nhạy cảm phù hợp, có owner/expiry và audit.
-4. Xác minh direct backend routes vẫn đóng.
-5. Theo dõi connectivity, policy decisions và business SLO sau failover.
-6. Ghi root cause và kiểm bypass rules đã được xóa nếu từng có exception hợp lệ.
+1. Fail over to standby edges/connectors preserving **full identity and policy parity**.
+2. Absent standby capacity, invoke restricted degradation approved by security and business owners—never blindly expose admin/data apps.
+3. Limit emergency paths strictly by function, owner, expiry, and auditing.
+4. Confirm direct backend bypass routes remain closed.
+5. Monitor connectivity, policy verdicts, and business SLOs post-failover.
+6. Document root causes and verify any temporary exceptions closed on schedule.
 
-**Bài học:** High availability đúng nghĩa là **đường dự phòng an toàn**, không phải bypass.
+**Lesson:** True high availability means **secure redundant paths**, never turning off security boundaries.
 
-## 38. Case study E — Laptop bị đánh dấu mất nhưng tunnel cũ vẫn hoạt động
+## 38. Case Study E — Laptop Marked Lost While Old Tunnel Persists
 
-**Bối cảnh giả định:** EDR/MDM đánh dấu laptop lost/noncompliant, IdP thu hồi refresh token. Một ứng dụng nội bộ dùng WebSocket lâu sống vẫn gửi dữ liệu qua một ZTNA tunnel đã thiết lập.
+**Hypothetical scenario:** EDR/MDM marks a laptop lost/noncompliant and the IdP revokes refresh tokens. Yet an internal app using a long-lived WebSocket continues streaming over an established ZTNA tunnel.
 
-### Câu hỏi điều tra
+### Diagnostic Questions
 
-- PEP có nhận được device status event không? Trong bao lâu?
-- Session đã mở có chính sách re-evaluate và terminate hay chỉ chặn new login?
-- Backend có application session/cookie độc lập IdP không?
-- WebSocket/mTLS transport có được đóng khi token revoked không?
-- Có active endpoints/privileged actions sau thời điểm mark lost không?
+- Did the PEP receive the device status event, and how fast?
+- Do open sessions trigger re-evaluation and teardown, or does policy only block fresh logins?
+- Does the backend maintain independent cookies/sessions apart from the IdP?
+- Are WebSocket/mTLS sockets closed when tokens revoke?
+- Did any sensitive or privileged API calls succeed after the lost timestamp?
 
-### Khắc phục
+### Remediation
 
-- Phân biệt revocation ở IdP, PDP, PEP, connector và backend.
-- Đo propagation latency và enforce session TTL hợp lý.
-- Có cơ chế close/drain active connections khi incident policy yêu cầu.
-- Xác minh endpoint backup/sessions/device certificates cũng được xử lý.
-- Audit hành động sau incident timestamp bằng application logs.
+- Separate revocation responsibilities across IdP, PDP, PEP, connectors, and backends.
+- Measure propagation delays and tune session TTLs realistically.
+- Support draining/terminating open connections when incident policy demands it.
+- Revoke device certificates, backup credentials, and endpoint sessions simultaneously.
+- Audit all backend app activity past the incident timestamp.
 
-**Bài học:** “Đã vô hiệu hóa user ở IdP” không tự chứng minh mọi kênh đang mở đã kết thúc.
+**Lesson:** “Account disabled at the IdP” does not automatically prove every open channel closed.
 
-## 39. Lab an toàn: mô phỏng đường đi remote access
+## 39. Safe Lab: Simulating Remote Access Paths
 
-### Mục tiêu và phạm vi
+### Objectives and Boundaries
 
-Thực hành chỉ sử dụng **test IdP, policy engine/PEP mock, application mock và network simulation** do tổ chức sở hữu. Không tiến hành quét mạng công cộng, vượt captive portal người khác hoặc thử mật khẩu của hệ thống thật.
+Run simulations strictly against **organization-owned test IdPs, mock policy engines/PEPs, mock apps, and network labs**. Never scan public networks, bypass third-party captive portals, or test live production credentials.
 
-### Mô hình
+### Topology
 
 ```mermaid
 flowchart TD
@@ -1052,30 +1052,30 @@ flowchart TD
     D -. "Blocked" .-> DIRECT
 ```
 
-### Test cases
+### Test Cases
 
-| Case | Input/tình trạng | Kết quả mong đợi |
+| Case | Input / State | Expected Outcome |
 |---|---|---|
-| 1 | Managed compliant, đúng role, Wi-Fi test | Allow đúng mock app |
-| 2 | Cùng user/device đổi sang cellular | Reconnect/re-evaluate, không tự đổi quyền |
-| 3 | Unknown user | Deny ở IdP/PEP |
-| 4 | Device lost/noncompliant | Deny sensitive app; hạn chế/cắt session |
-| 5 | BYOD unmanaged tới production SSH | Deny |
-| 6 | App khác ngoài entitlement | Deny dù tunnel còn hoạt động |
-| 7 | UDP/QUIC bị chặn ở lab | Secure transport fallback nếu sản phẩm hỗ trợ; không plaintext |
-| 8 | IPv6-only simulation | Kết nối an toàn hoặc fail-restricted có log, không bypass |
-| 9 | Split DNS lỗi | Không route trực tiếp tới backend; error rõ |
-| 10 | Captive portal mock trước Internet | Chỉ bootstrap traffic được duyệt, không private app |
-| 11 | Edge primary unavailable | Secondary edge với policy tương đương hoặc deny |
-| 12 | PDP unavailable | Cache TTL/restricted behavior đúng policy |
-| 13 | Token đã bị revoke | New requests bị deny trong thời gian mục tiêu |
-| 14 | Direct private/backend IP test | Block tại firewall/backend policy |
-| 15 | Long-lived websocket sau revoke | Terminate/re-evaluate theo security requirements |
-| 16 | Tenant khác dùng cùng CGNAT IP | Không được hưởng quyền của user hợp lệ |
+| 1 | Compliant managed laptop, right role, test Wi-Fi | Allows mock app only |
+| 2 | Same user/device transitions to cellular | Reconnects/re-evaluates without privilege gain |
+| 3 | Unknown user | Denied at IdP/PEP |
+| 4 | Lost/noncompliant device | Sensitive app denied; active session restricted/cut |
+| 5 | Unmanaged BYOD targeting prod SSH | Denied |
+| 6 | Out-of-entitlement app | Denied despite active tunnel |
+| 7 | UDP/QUIC blocked in lab | Falls back to supported encrypted transport—never plaintext |
+| 8 | IPv6-only simulation | Connects securely or fails restricted cleanly with logs; no bypass |
+| 9 | Split DNS misconfigured | Never falls back to direct unguarded backend; clear error |
+| 10 | Mock captive portal pre-Internet | Allows bootstrap traffic only; private apps stay locked |
+| 11 | Primary edge outage | Secondary edge preserves policy parity or denies |
+| 12 | PDP outage | Enforces bounded cache/restricted failure rules cleanly |
+| 13 | Revoked token | New requests fail within target propagation window |
+| 14 | Direct private/backend IP probe | Blocked by firewall/backend policy |
+| 15 | Open WebSocket post-revocation | Terminated or re-evaluated per security target |
+| 16 | Distinct tenant behind shared CGNAT IP | Inherits zero sessions or privileges from valid user |
 
-**Điều kiện đo:** Ghi thời gian chuyển mạng, thời gian PEP quyết định, ứng dụng và policy verdict. Một lần TCP timeout không đủ để chứng minh firewall deny, cần CNI/host/cloud firewall hoặc mock PEP event xác nhận.
+**Measurement rule:** Record network handoff times, PEP verdict timestamps, app responses, and policy decisions. A bare TCP timeout never proves firewall denial—confirm with CNI/host/cloud firewall or PEP events.
 
-## 40. Gherkin — kiểm thử remote/mobile ZTNA
+## 40. Gherkin — Testing Remote and Mobile ZTNA
 
 ```gherkin
 Feature: Zero Trust access remains scoped while users roam across networks
@@ -1193,239 +1193,238 @@ Feature: Zero Trust access remains scoped while users roam across networks
     And ZTNA network approval does not override business authorization
 ```
 
-## 41. Troubleshooting mobile ZTNA theo các tầng
+## 41. Layer-by-Layer Mobile ZTNA Troubleshooting
 
-### Quy trình chẩn đoán
+### Diagnostic Checklist
 
-1. **User/app:** user nào, app ID nào, action nào, error code cụ thể?
-2. **Endpoint status:** agent running, device posture fresh, MDM/EDR state, OS version?
-3. **Connectivity:** Wi-Fi/cellular, captive portal, DNS, routes, proxy/PAC, IPv4/v6?
-4. **IdP:** login/MFA success, token issuer/audience/expiry, account state?
-5. **PDP:** policy matched, decision TTL, step-up reason, entitlement và posture snapshot?
-6. **PEP:** access edge được chọn, tunnel TLS, transport fallback, session binding/revoke?
-7. **Connector:** healthy, route đến đúng private app, firewall, certificate?
-8. **Backend:** listener, TLS, API auth, resource authorization, application errors?
-9. **Time:** network transition, config deploy, device compliance change, outage?
-10. **Telemetry:** correlate request/trace/session ID giữa các hệ thống; tránh lưu secrets.
+1. **User/app:** which user, app ID, action, and exact error code?
+2. **Endpoint:** is the agent healthy, posture fresh, MDM/EDR synced, OS supported?
+3. **Connectivity:** Wi-Fi/cellular, captive portal, DNS, routes, proxy/PAC, IPv4/IPv6?
+4. **IdP:** login/MFA outcome, token issuer/audience/expiry, account state?
+5. **PDP:** matched policy, decision TTL, step-up reason, entitlement and posture snapshot?
+6. **PEP:** selected edge, tunnel TLS, fallback transport, session binding/revocation?
+7. **Connector:** healthy, routing to exact private app, firewalls, certs?
+8. **Backend:** listener, TLS, API auth, object authorization, app faults?
+9. **Timing:** network switch, config deploy, compliance flip, or outage?
+10. **Telemetry:** correlate request/trace/session IDs across layers without storing secrets.
 
-### Bảng triệu chứng
+### Symptom Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Không truy cập được ở Wi-Fi khách sạn | Captive portal/DNS/proxy | Portal bootstrap, trusted DNS và TLS |
-| Wi-Fi chạy, cellular không | IPv6, carrier UDP block, DNS64, NAT | Dual-stack/transport path, edge reachability |
-| MFA login pass, app trả 403 | Backend resource authorization hoặc PEP app entitlement | IdP vs PDP vs application decision |
-| Tunnel Connected nhưng app timeout | Connector route/firewall/backend | Connector health và backend flow logs |
-| App dùng hostname sai sau roaming | Split DNS/caching | Resolver path, A/AAAA, agent mapping |
-| Chỉ production SSH không vào | JIT approval/role/device requirement | PDP policy và bastion logs |
-| Network đổi là MFA liên tục | Session IP binding quá cứng/risk logic | Decision TTL và session design |
-| Device lost nhưng app vẫn mở | Revocation propagation/current sessions | PEP/backend session lifecycle |
-| Sau failover chỉ một region lỗi | Policy/trust/connector drift | Version/hash + synthetic tests |
-| HTTPS cert error | Wrong gateway, captive portal interception, time skew | Chain/SAN/time, không tắt verify |
-| Private app accessible bằng direct IP | PEP bypass/firewall gap | Host/VPC/connector policy review |
+| Fails on hotel Wi-Fi | Captive portal, DNS, proxy interception | Portal bootstrap, trusted DNS, TLS |
+| Works on Wi-Fi, fails on cellular | IPv6, carrier UDP block, DNS64, CGNAT | Dual-stack/transport fallback, edge reachability |
+| MFA passes, app returns 403 | Backend resource authZ or PEP app role | Separate IdP vs. PDP vs. app decisions |
+| Tunnel connects, app times out | Connector route, firewall, or backend down | Connector health and backend flow logs |
+| Wrong IP resolved after roam | Split DNS or stale caches | Resolver path, A/AAAA, agent mappings |
+| Only production SSH fails | JIT approval, role, or device tier | PDP policy and bastion logs |
+| Network change triggers endless MFA | Rigid IP-pinned sessions / risk tuning | Decision TTLs and session binding |
+| Lost device keeps app open | Revocation lag or lingering sockets | PEP/backend session lifecycles |
+| One region fails post-failover | Policy, trust, or connector drift | Version hashes + synthetic probes |
+| HTTPS cert errors | Wrong gateway, portal interception, clock skew | Cert chain/SAN/NTP—never disable verification |
+| App reachable via direct IP | PEP bypass or firewall gap | Host/VPC/connector policies |
 
-### Lệnh chẩn đoán ở client — chỉ đọc
+### Read-Only Client Diagnostic Commands
 
-Thực hiện trên **thiết bị thử nghiệm do bạn sở hữu hoặc có quyền quản trị**. Không thu token, credential hoặc endpoint sensitive details lên kênh công cộng.
+Run strictly on **test devices you own or administer**. Never post tokens, credentials, or sensitive internal endpoints onto public channels.
 
 ```bash
-# Linux/macOS: xác nhận DNS kết quả của hostname test được phép.
+# Linux/macOS: verify DNS resolution for an authorized test hostname.
 nslookup portal.example.test
 
-# Linux: đọc route và network interface trạng thái, không đổi route.
+# Linux: inspect routes and interface state without modifying routing.
 ip route
 ip -6 route
 
-# Kiểm TLS hostname/cert của test endpoint được phép.
-# Lệnh sau chỉ dùng khi đã có hostname test do tổ chức cung cấp:
+# Inspect TLS hostname/cert on an authorized organizational test endpoint:
 openssl s_client -connect portal.example.test:443 \
   -servername portal.example.test -brief
 ```
 
-**Ghi chú:** `ip` không phải lệnh mặc định của macOS; dùng công cụ route/network tương đương có trong OS. `openssl s_client` có thể in certificate chain và metadata server; không tự động chứng minh ZTNA PEP đã authorize ứng dụng.
+**Note:** macOS lacks Linux's `ip` command; use native route/network utilities instead. `openssl s_client` verifies the server certificate chain/metadata, not ZTNA PEP authorization.
 
 ```powershell
-# Windows PowerShell: đọc DNS, địa chỉ và tuyến mạng, không sửa cấu hình.
+# Windows PowerShell: inspect DNS, addresses, and routes read-only.
 Resolve-DnsName portal.example.test
 Get-NetIPConfiguration
 Get-NetRoute | Select-Object DestinationPrefix, NextHop, InterfaceIndex
 
-# Chỉ kiểm khả năng tới test host/port đã được cấp phép.
+# Verify reachability solely to an authorized test host/port.
 Test-NetConnection portal.example.test -Port 443
 ```
 
-**Không dùng “thử ping IP admin thật” để kiểm policy**. Với ZTNA, một ping thất bại không có nghĩa app TCP đã bị cấm đúng; phải kiểm đúng identity/PEP/application policy và mock services.
+**Never “ping real admin IPs” to validate ZTNA policies.** Failed ICMP proves nothing about application TCP controls; validate actual identities, PEPs, app policies, and mock targets.
 
-## 42. Rollout ZTNA cho người dùng di động
+## 42. Rolling Out ZTNA for Mobile Users
 
-### Giai đoạn 1 — Inventory và phân loại
+### Phase 1 — Inventory and Classification
 
-- Xác định users/contractors, device types, IdP, MDM/EDR coverage.
-- Phân loại apps theo sensitivity, protocol, user group, geography và data classification.
-- Vẽ đường đi thật từ remote clients qua VPN/edge/connector tới backend.
-- Inventory legacy VPN CIDRs, firewalls, DNS, split tunnel và direct routes.
-- Định nghĩa service accounts, resource authorization, logs và ownership.
+- Map employees/contractors, device types, IdP, and MDM/EDR coverage.
+- Classify apps by sensitivity, protocol, audience, geography, and data tier.
+- Trace real client paths across VPN/edges/connectors to backends.
+- Inventory legacy VPN CIDRs, firewalls, DNS, split tunnels, and direct routes.
+- Define service accounts, resource authorization, logs, and owners.
 
-### Giai đoạn 2 — Thiết kế chính sách
+### Phase 2 — Policy Design
 
-- Mỗi app có principal/role, device requirement, protocol, port, session TTL.
-- Quyết định cách xử lý BYOD, lost device, stale posture và IdP outage.
-- Chọn phishing-resistant MFA cho sensitive resources.
-- Bảo đảm app connectors không trở thành open tunnel tới whole subnet.
-- Kiểm DNS names, public/private exposure, edge regions và trust anchors.
-- Xác định policy exceptions có owner, thời hạn, reason và audit.
+- Assign each app principals/roles, device posture tiers, protocols, ports, and session TTLs.
+- Define rules for BYOD, lost devices, stale posture, and IdP outages.
+- Mandate phishing-resistant MFA on sensitive targets.
+- Lock connectors so none proxy entire subnets.
+- Audit DNS records, public/private listeners, edge regions, and trust anchors.
+- Govern policy exceptions with owners, expirations, justifications, and audits.
 
-### Giai đoạn 3 — Test staging/canary
+### Phase 3 — Staging / Canary Testing
 
-- Test Wi-Fi văn phòng, Wi-Fi gia đình, captive portal mock, cellular, IPv6/NAT64 simulation.
-- Test transition Wi-Fi→cellular và reconnect UX.
-- Test BYOD, compliant/noncompliant, token revoke, account disable.
-- Test protocol compatibility: browser, API, SSH/RDP, gRPC.
-- Test connector down, edge failover, PDP/IdP unavailable.
-- Test direct-backend bypass bị chặn và per-resource authorization.
-- Đo latency/availability/security indicators trước/sau.
+- Test office Wi-Fi, home Wi-Fi, mock captive portals, cellular, and IPv6/NAT64 labs.
+- Test Wi-Fi → cellular handoffs and reconnect UX.
+- Test BYOD, compliant/noncompliant transitions, token revocations, and disabled accounts.
+- Test protocol compatibility across browsers, APIs, SSH/RDP, and gRPC.
+- Test connector drops, edge failovers, and PDP/IdP outages.
+- Verify direct-backend blocks and per-resource authorization.
+- Benchmark latency, availability, and security indicators before and after.
 
-### Giai đoạn 4 — Migration
+### Phase 4 — Migration
 
-- Chuyển từng application/group khỏi broad network VPN sang app-scoped path khi khả thi.
-- Không xóa VPN route cần cho critical legacy workload trước khi có phương án thay thế an toàn.
-- Tránh áp all-user agent update cùng lúc mà không có rollout ring/canary.
-- Giám sát help desk issues: DNS, captive portal, printers, VPN coexistence, proxy conflicts.
-- Đồng bộ IdP groups, posture attributes và backend IAM scopes.
-- Bảo đảm policy version consistency giữa regional edges/connectors.
+- Move apps/groups incrementally from broad VPNs onto app-scoped paths where viable.
+- Never pull critical legacy VPN routes before validated replacements run cleanly.
+- Roll out endpoint agents in staged rings/canaries rather than pushing everyone simultaneously.
+- Track support friction: DNS, captive portals, printers, VPN coexistence, and proxy conflicts.
+- Sync IdP groups, posture feeds, and backend IAM scopes.
+- Enforce policy version parity across regional edges and connectors.
 
-### Giai đoạn 5 — Vận hành dài hạn
+### Phase 5 — Long-Term Operations
 
-- Định kỳ recertify entitlement và JIT privileged access.
-- Đánh giá connector/app exposure drift, private route bypass và certificate expiry.
-- Kiểm revocation latency, long-lived sessions, IPv6 coverage và lost-device procedure.
-- Tự động phát hiện apps trực tiếp public mà đáng lẽ phải đi qua gateway.
-- Duy trì incident contacts, disaster recovery và người phê duyệt policy ngoại lệ.
+- Periodically re-certify entitlements and JIT privileged access.
+- Audit connector/app exposure drift, private route bypasses, and expiring certs.
+- Continuously benchmark revocation lag, long-lived sessions, IPv6 parity, and lost-device drills.
+- Alert automatically on apps accidentally exposed publicly around gateways.
+- Keep incident contacts, DR plans, and exception approvers current.
 
-**Mục tiêu migration không chỉ là “số users đã cài client”**. Cần chứng minh apps không còn direct exposed, users chỉ thấy đúng resources và đường truy cập hợp lệ vẫn đáp ứng SLO.
+**Migration success is never “how many agents installed”.** Prove zero direct exposure remains, users reach solely entitled apps, and valid workflows meet SLOs.
 
-## 43. Những hiểu nhầm phổ biến
+## 43. Common Misconceptions
 
-**“Zero Trust nghĩa không có VPN.”** Không bắt buộc. VPN có thể là một transport thành phần khi policy ràng buộc app/identity, dù VPN network-level rộng thường cần bổ sung segmentation.
+**“Zero Trust means banning all VPNs.”** Not required. VPNs can act as transport when scoped by app/identity, though broad network VPNs require added segmentation.
 
-**“Đã ở Wi-Fi văn phòng thì không cần MFA.”** Không. Network location không tự là identity/authorization.
+**“On office Wi-Fi, MFA isn't needed.”** False. Network location never proves user identity or authorization.
 
-**“Có ZTNA nghĩa mọi SaaS web traffic đều được SWG/DLP kiểm tra.”** Không. ZTNA, SWG, CASB, DLP là các capabilities khác nhau.
+**“Deploying ZTNA means SWG/DLP inspects all SaaS web traffic.”** False. ZTNA, SWG, CASB, and DLP address distinct functions.
 
-**“Đổi IP cellular là bằng chứng tài khoản bị hack.”** Không. CGNAT, roaming và carrier routing khiến IP thay thường xuyên.
+**“Cellular IP changes mean account hijacking.”** False. CGNAT, roaming, and carrier routing rotate IPs constantly.
 
-**“Một IP công cộng chỉ đại diện một user.”** Không. CGNAT làm nhiều người dùng chia sẻ IP.
+**“One public IP equals one user.”** False. CGNAT groups many subscribers behind shared public IPs.
 
-**“Mạng 5G đã mã hóa nên không cần HTTPS.”** Sai. Vẫn cần TLS và ứng dụng kiểm identity.
+**“5G encrypts radio traffic, so HTTPS isn't needed.”** Wrong. End-to-end TLS and application identity checks stay mandatory.
 
-**“Captive portal là IdP công ty.”** Không. Cần phân biệt portal nhà mạng/Wi-Fi với login domain của doanh nghiệp.
+**“Captive portals are corporate IdP logins.”** False. Separate local Wi-Fi portals strictly from corporate IdP domains.
 
-**“Tắt certificate validation tạm thời giúp kết nối an toàn.”** Không. Đó là hạ bảo mật vận chuyển và identity.
+**“Turning off cert validation briefly makes connections work safely.”** False. That strips transport authentication and enables MITM.
 
-**“Có device MDM compliant là không có malware.”** Không. Posture chỉ là tín hiệu hiện tại với độ tin cậy hữu hạn.
+**“MDM compliant means malware-free.”** False. Posture reflects bounded telemetry at a point in time.
 
-**“Tất cả thiết bị BYOD phải cài agent giám sát toàn bộ máy.”** Không. Có thể dùng browser-based access, VDI hoặc chính sách hạn chế phù hợp privacy/sensitivity.
+**“Every BYOD device must install a full monitoring agent.”** False. Browser isolation, VDI, or tightly scoped web access protect privacy and data.
 
-**“Source-IP allowlist bằng device trust.”** Không. IP có thể bị NAT/proxy/đổi khi roaming.
+**“Source-IP allowlists equal device trust.”** False. NAT, proxies, and roaming break static IP trust.
 
-**“Một session đã MFA được phép truy cập mọi app.”** Không. Entitlement và authorization phải theo từng resource.
+**“One MFA session unlocks every application.”** False. Entitlements and authorization remain per-resource.
 
-**“Token revoke tức TCP/WebSocket đã mở lập tức dừng.”** Không được giả định. Phải kiểm session lifecycle và propagation.
+**“Revoking tokens snaps open TCP/WebSockets shut instantly.”** Never assume that; verify session lifecycles and propagation delays.
 
-**“ZTNA edge là lớp auth duy nhất.”** Không. Backend/app authorization vẫn cần.
+**“The ZTNA edge is the only auth layer needed.”** False. Backend resource authorization stays essential.
 
-**“Per-app split tunnel là full tunnel trá hình.”** Không. Phạm vi route/trust khác; phải xác định implementation.
+**“Per-app split tunneling is just a disguised full tunnel.”** False. Routing and trust scopes differ; verify implementation behavior.
 
-**“Full tunnel luôn an toàn hơn mọi split tunnel.”** Không tuyệt đối. Chính sách, routing, data control và latency quyết định.
+**“Full tunnels are always safer than all split tunnels.”** Not universally. Security depends on policy, routing, data controls, and UX/latency.
 
-**“QUIC luôn giữ được kết nối khi đổi Wi-Fi sang LTE.”** Không. Hỗ trợ migration phụ thuộc client/server/middlebox và ngữ nghĩa app.
+**“QUIC always preserves sessions cleanly across Wi-Fi to LTE.”** False. Depends on client, server, middleboxes, and app protocol state.
 
-**“IPv6 không cần kiểm vì policy IPv4 đã chặn.”** Sai. Alternate address family có thể mở đường khác.
+**“IPv6 needs no checks because IPv4 policy blocks traffic.”** False. Dual-stack paths easily bypass IPv4-only rules.
 
-**“Private app có DNS nội bộ nên không ai gọi được nếu thiếu ZTNA.”** Không. Direct IP/VPN/peering có thể vẫn tồn tại.
+**“Private DNS names mean no one can reach the app without ZTNA.”** False. Direct IPs, VPNs, and peering remain reachable unless blocked.
 
-**“Outbound-only connector bảo đảm mọi backend đều ẩn.”** Không. Phải audit tất cả ingress/alternative routes.
+**“Outbound-only connectors guarantee every backend is hidden.”** False. Audit every ingress and alternate route.
 
-**“Edge failover có thể bỏ MFA tạm thời.”** Không mặc định. Phải giữ equivalent policy hoặc restricted service.
+**“Edge failovers can drop MFA temporarily.”** Never by default; retain equivalent policy or run restricted degradation.
 
-**“Một 200 OK chứng minh truy cập đúng quyền.”** Chưa đủ nếu nội dung cached hoặc resource authz chưa được kiểm; test cần đủ identity, app và action.
+**“HTTP 200 OK proves proper authorization.”** Insufficient if cached or missing object authZ; verify identity, app, and action.
 
-**“Không có PEP log nghĩa không có request.”** Không. Có thể bypass path hoặc telemetry gap.
+**“No PEP logs means no requests hit the app.”** False. Bypasses or telemetry gaps explain zero PEP logs too.
 
-**“Đường đi remote access là một vấn đề chỉ của firewall.”** Không. Đó là hệ thống gồm endpoint, IdP, DNS, transport, PDP, PEP, connector, app authz và cloud networking.
+**“Remote access security is strictly a firewall problem.”** False. It spans endpoints, IdP, DNS, transport, PDP, PEP, connectors, backend authZ, and cloud networking.
 
-## 44. Checklist bảo mật đường đi di động và remote access
+## 44. Security Checklist for Mobile Paths and Remote Access
 
-- [ ] Có inventory private apps, SaaS, SSH/RDP, developer/admin protocols và nhóm người dùng.
-- [ ] Phân biệt mạng văn phòng, gia đình, Wi-Fi công cộng, captive portal, LTE/5G, VPN và peered VPC.
-- [ ] Không dùng source IP hoặc subnet công ty làm chứng cứ danh tính duy nhất.
-- [ ] Users được quản lý IdP lifecycle, offboarding, group/role và MFA phù hợp sensitivity.
-- [ ] Sensitive apps áp phishing-resistant MFA khi khả thi và có step-up theo risk.
-- [ ] Application entitlements được cấp đúng resource/action, không wildcard network rộng.
-- [ ] Device identity/MDM/EDR signals có freshness, provenance và xử lý unknown/stale rõ.
-- [ ] BYOD được phân tầng app access, privacy và data-handling controls.
-- [ ] PEP ràng buộc decisions với user/device/app/action/TTL, không cho tái sử dụng ở đích khác.
-- [ ] Session refresh và revocation latency được đo và test với active connections.
-- [ ] Lost-device procedure xử lý cả IdP tokens, ZTNA cert, backend session và local data.
-- [ ] Giao thức TLS/QUIC/VPN được xác thực đúng peer; không trust-all hoặc plaintext fallback.
-- [ ] Captive portal bootstrap có allowance tối thiểu, không mở private app bypass.
-- [ ] DNS split-horizon/DoH/DoT/proxy và resolver paths được kiểm ở mobile OS thực.
-- [ ] Kiểm IPv4/IPv6, NAT64/DNS64, CGNAT và public IP thay khi roaming.
-- [ ] Wi-Fi→cellular transition không cấp quyền thêm, gây login loop hoặc bỏ validation.
-- [ ] Secure transport fallback khi carrier chặn UDP không chuyển sang plaintext.
-- [ ] Route overlap giữa home LAN và corporate private IP ranges được xử lý.
-- [ ] Split tunnel/full tunnel/per-app routing được thiết kế theo sensitivity và protocol.
-- [ ] Local-LAN access không vô tình mở lateral movement tới endpoint.
-- [ ] Browser-only và client-based ZTNA chỉ dùng cho protocols mà sản phẩm thật hỗ trợ.
-- [ ] Application connector được xác thực, có scopes hẹp, secret rotation và HA.
-- [ ] Connector/app firewall chỉ cho đúng destination/port, không cho mọi private subnet.
-- [ ] Không có NodePort, public LB, VPN, VPC peering hoặc direct-IP route bypass PEP.
-- [ ] Backend áp TLS/mTLS và authentication/authorization riêng khi cần.
-- [ ] Apps kiểm resource/tenant permission, không coi PEP allow là admin access.
-- [ ] SSH/RDP admin access có JIT/PAM/audit và policy với clipboard/file transfer nếu cần.
-- [ ] Phân biệt ZTNA với SWG, CASB, DLP và cloud security services khác.
-- [ ] Khi IdP/PDP/posture unavailable có fail-closed/fail-restricted theo app classification.
-- [ ] HA regional edges/connector giữ equivalent identity, crypto và policy enforcement.
-- [ ] Retry/timeout/NAT keepalive được cấu hình theo đo đạc để hạn chế pin/data và DoS.
-- [ ] Telemetry gồm user/device/session/app/PEP/connector/policy version nhưng không lộ token/PII quá mức.
-- [ ] IDS/NDR/SOC có thể phát hiện direct backend attempts, revoked sessions và posture changes.
-- [ ] Metrics riêng cho auth success, policy deny, reconnect, DNS, IPv6 và revocation.
-- [ ] Kiểm thử positive flows với đúng principal/device/app trên Wi-Fi và cellular.
-- [ ] Kiểm thử negative flows cho unknown identity, noncompliant device, wrong app, direct route, replay/expired session.
-- [ ] Test captive portal, edge failover, IdP outage, connector outage và IPv6-only lab.
-- [ ] Mỗi policy exception có owner, approval, expiry và audit.
-- [ ] Có canary rollout, change rollback không mở bypass và migration plan từ VPN.
-- [ ] Thay ứng dụng/edge/client/IdP/CNI/cloud route phải re-test remote access.
-- [ ] Users được hướng dẫn nhận biết IdP phishing, captive portal, lost-device reporting và remediation.
-- [ ] Tài liệu privacy/retention phù hợp luật và không ghi location chi tiết nếu không cần.
-- [ ] Security review đo **đường đi bị chặn có bằng chứng**, không chỉ số thiết bị đã cài agent.
+- [ ] Inventoried private apps, SaaS, SSH/RDP, developer/admin tools, and user cohorts.
+- [ ] Distinguished office, home, public Wi-Fi, captive portals, LTE/5G, VPNs, and peered VPCs.
+- [ ] Eliminated reliance on source IPs or corporate subnets as sole identity proof.
+- [ ] Managed user lifecycles, offboarding, groups/roles, and risk-tiered MFA in IdP.
+- [ ] Applied phishing-resistant MFA on sensitive resources plus risk-based step-up.
+- [ ] Scoped entitlements per resource/action rather than broad network wildcards.
+- [ ] Fed fresh, sourced MDM/EDR device signals with clear unknown/stale rules.
+- [ ] Tiered BYOD app access, privacy boundaries, and data-handling rules.
+- [ ] Bound PEP decisions tightly to user, device, app, action, and TTL without cross-target reuse.
+- [ ] Measured session refresh and revocation latencies across active connections.
+- [ ] Built lost-device procedures spanning IdP tokens, ZTNA certs, backend sessions, and local caches.
+- [ ] Validated TLS/QUIC/VPN peer identities strictly with zero trust-all or plaintext fallbacks.
+- [ ] Scoped captive portal bootstrap traffic narrowly without opening private app bypasses.
+- [ ] Tested split-horizon DNS, DoH/DoT, proxies, and resolvers on real mobile OS stacks.
+- [ ] Verified IPv4/IPv6, NAT64/DNS64, CGNAT, and roaming IP shifts.
+- [ ] Confirmed Wi-Fi → cellular handoffs never expand rights, loop logins, or drop checks.
+- [ ] Ensured UDP-blocking fallbacks stay encrypted without dropping to plaintext.
+- [ ] Resolved address overlaps between home LANs and corporate RFC1918 ranges.
+- [ ] Aligned split, full, or per-app routing to sensitivity and protocol requirements.
+- [ ] Locked local-LAN access so endpoints never bridge lateral threats.
+- [ ] Used browser-only vs. client-based ZTNA strictly for supported protocols.
+- [ ] Authenticated connectors with narrow scopes, rotating secrets, and HA replicas.
+- [ ] Locked connector/app firewalls strictly to target ports rather than entire private subnets.
+- [ ] Eliminated NodePort, public LB, VPN, peering, and direct-IP PEP bypasses.
+- [ ] Enforced independent TLS/mTLS and authN/authZ on backends where needed.
+- [ ] Maintained resource/tenant checks inside apps—never equating PEP allows with admin powers.
+- [ ] Enforced JIT/PAM, auditing, and clipboard/transfer rules on remote SSH/RDP admin.
+- [ ] Distinguished ZTNA clearly from SWG, CASB, DLP, and other edge controls.
+- [ ] Defined app-tiered fail-closed/fail-restricted behavior when IdP/PDP/posture fail.
+- [ ] Kept identity, crypto, and policy parity across HA regional edges and connectors.
+- [ ] Tuned retries, timeouts, and NAT keepalives for battery/data efficiency and DoS safety.
+- [ ] Logged user, device, session, app, PEP, connector, and policy version without leaking secrets/excess PII.
+- [ ] Enabled IDS/NDR/SOC alerts for direct backend hits, revoked sessions, and posture drops.
+- [ ] Tracked separate metrics for auth passes, policy denies, reconnects, DNS, IPv6, and revocation.
+- [ ] Passed positive flow tests on both Wi-Fi and cellular across valid principals/devices/apps.
+- [ ] Passed negative flow tests for unknown identities, noncompliant devices, wrong apps, direct routes, and expired/replayed sessions.
+- [ ] Tested captive portals, edge failovers, IdP/connector outages, and IPv6-only labs.
+- [ ] Assigned owners, approvals, expirations, and audits to every policy exception.
+- [ ] Planned canary rollouts, bypass-free rollbacks, and staged VPN migrations.
+- [ ] Re-tested remote paths whenever apps, edges, clients, IdPs, CNIs, or cloud routes change.
+- [ ] Trained staff to spot IdP phishing, handle captive portals safely, and report lost devices.
+- [ ] Complied with privacy/retention mandates and avoided logging unnecessary fine geolocation.
+- [ ] Evaluated security readiness by **verified blocked paths**, not merely agent install counts.
 
-## 45. Kết luận và tài liệu học sâu
+## 45. Conclusion and Further Reading
 
-**Đường đi di động và truy cập ngoài văn phòng** là môi trường thử thách quan trọng của Zero Trust: địa chỉ IP, DNS, carrier NAT, transport và latency có thể đổi liên tục, trong khi **danh tính, chính sách truy cập và ranh giới bảo vệ tài nguyên phải giữ nhất quán**. Giải pháp không nên dựa vào “ở mạng nào” để cấp quyền, mà dựa trên **người dùng, thiết bị, trạng thái, ứng dụng, hành động và rủi ro tại thời điểm có ý nghĩa**.
+**Mobile paths and off-office access** test Zero Trust relentlessly: IPs, DNS, carrier NATs, transports, and latencies shift constantly while **identities, access policies, and resource boundaries must stay rock-solid**. Trust must rest not on *which network* a device rides, but on **verified user, device, posture, application, action, and risk at meaningful checkpoints**.
 
-Một kiến trúc ZTNA vận hành tốt cần:
+Well-run mobile ZTNA unites:
 
-- IdP với xác thực phù hợp, posture có độ mới, PDP quyết định theo tài nguyên và PEP không bị bypass.
-- Secure client/edge transport khi roaming Wi-Fi ↔ LTE/5G, có DNS/IPv4/IPv6 và captive portal handling đúng.
-- Connector và firewall giới hạn đường tới **ứng dụng cụ thể**, không mở toàn subnet.
-- Backend application authorization, TLS/mTLS, IAM và DLP/data controls đúng phạm vi.
-- Session revocation, offline/restricted failure policy, regional failover và telemetry có khả năng chứng minh enforcement.
-- Kiểm thử đồng thời **đường được cho phép** và **đường không được cho phép**, ở các network và trạng thái thiết bị đại diện.
+- Properly authenticated IdP identity, fresh posture, resource-scoped PDPs, and bypass-free PEPs.
+- Resilient client/edge transport across Wi-Fi ↔ LTE/5G handoffs with clean DNS, IPv4/IPv6, and captive portal behavior.
+- Connectors and firewalls pinned strictly to **specific applications**, never whole subnets.
+- Backend application authorization, TLS/mTLS, IAM, and data controls aligned to sensitivity.
+- Measurable session revocation, restricted offline failure modes, regional failover, and traceable telemetry.
+- Continuous testing of **both permitted paths and prohibited paths** across representative networks and device states.
 
-**Giá trị của Zero Trust không nằm ở nhãn sản phẩm**, mà ở việc một request từ thiết bị di động **chỉ truy cập đúng tài nguyên được phê duyệt, trong khoảng thời gian đúng, qua đường được bảo vệ**, dù network path thay đổi.
+**The true measure of Zero Trust is never a product label**—it is guaranteeing a mobile request reaches **only its approved resource, for the right duration, over a protected channel**, no matter how the underlying network path moves.
 
-### Tài liệu tham khảo
+### References
 
-- **NIST SP 800-207 — Zero Trust Architecture:** chính sách dựa trên identity/resource, PDP, PEP và các nguyên tắc trust evaluation.
-- **NIST SP 800-46 Rev. 2 — Guide to Enterprise Telework, Remote Access, and Bring Your Own Device (BYOD) Security:** risk controls cho remote access/endpoints.
-- **NIST SP 800-63 series — Digital Identity Guidelines:** định danh, authentication assurance, phishing-resistant authenticators và session considerations.
-- **CISA Zero Trust Maturity Model** và hướng dẫn bảo vệ remote access: maturity pillars, visibility, conditional access.
-- **RFC 8446 — TLS 1.3:** secure transport, peer authentication, session resumptions.
-- **RFC 9000 — QUIC:** transport và connection migration semantics; xem thêm tài liệu QUIC security/HTTP3 theo ứng dụng.
-- **RFC 1918, RFC 4193 và IANA Special-Purpose Address Registries:** private IPv4, IPv6 unique-local và network address classes.
-- **OWASP Authentication Cheat Sheet, Session Management Cheat Sheet, Transport Layer Security Cheat Sheet:** identity, session, TLS application defense.
-- **FIDO Alliance/WebAuthn standards:** origin-bound phishing-resistant authentication và device/platform considerations.
-- **Tài liệu chính thức của IdP, ZTNA/SSE/SASE, MDM/EDR, VPN, cloud network và browser/OS** theo **đúng phiên bản đang dùng**, đặc biệt về mobile handoff, session revocation, DoH, IPv6 và failover.
+- **NIST SP 800-207 — Zero Trust Architecture:** identity/resource policies, PDP, PEP, and continuous trust evaluation principles.
+- **NIST SP 800-46 Rev. 2 — Guide to Enterprise Telework, Remote Access, and Bring Your Own Device (BYOD) Security:** risk controls for remote access and endpoints.
+- **NIST SP 800-63 series — Digital Identity Guidelines:** digital identity, authentication assurance, phishing-resistant factors, and session governance.
+- **CISA Zero Trust Maturity Model** and remote access guidance: maturity pillars, visibility, and conditional access.
+- **RFC 8446 — TLS 1.3:** secure transport, peer verification, and session resumption considerations.
+- **RFC 9000 — QUIC:** transport and connection migration semantics (review app-specific QUIC/HTTP3 security alongside).
+- **RFC 1918, RFC 4193, and IANA Special-Purpose Address Registries:** private IPv4, IPv6 ULAs, and address classifications.
+- **OWASP Authentication, Session Management, and TLS Cheat Sheets:** application identity, session, and transport hardening.
+- **FIDO Alliance / WebAuthn Standards:** origin-bound phishing-resistant authentication and platform considerations.
+- **Official vendor/platform docs** for your exact versions of IdP, ZTNA/SSE/SASE, MDM/EDR, VPN, cloud networking, and mobile/desktop OSes—especially around mobile handoff, session revocation, DoH, IPv6, and failover.
 
-**Giới hạn:** Cơ chế per-app tunnel, posture freshness, token binding, QUIC migration, cross-region policy replication, connector transport và offline access **khác nhau theo sản phẩm và phiên bản**. Các policy, sơ đồ, địa chỉ và lệnh kiểm thử trong bài là minh họa học tập; phải xác minh trên hệ thống lab có quyền và dựa vào evidence từ PEP, IdP, endpoint và ứng dụng trước khi triển khai production.
+**Scope limitation:** Per-app tunneling, posture freshness, token binding, QUIC migration, multi-region policy sync, connector transport, and offline behavior **vary across vendors and versions**. Policies, diagrams, documentation addresses, and test commands above are educational illustrations; verify everything inside authorized labs using PEP, IdP, endpoint, and backend evidence prior to production rollout.

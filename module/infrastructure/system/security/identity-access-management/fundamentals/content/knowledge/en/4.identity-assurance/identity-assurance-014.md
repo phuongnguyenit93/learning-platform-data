@@ -1,282 +1,282 @@
-# Risk-based assurance: bảo đảm danh tính dựa trên rủi ro
+# Risk-Based Assurance: Identity Assurance Grounded in Risk
 
-## 1. Vì sao xác thực thành công chưa đủ?
+## 1. Why Successful Authentication Is Not Enough
 
-Một nhân viên đăng nhập vào cổng quản trị bằng đúng thông tin tài khoản. Điều đó trả lời được một phần câu hỏi “bên đang truy cập đã chứng minh quyền sử dụng tài khoản như thế nào?”. Nó chưa trả lời đầy đủ các câu hỏi khác:
+An employee signs in to the admin portal using valid account credentials. That answers part of the question "how did the accessing party prove right to use the account?" It does not fully answer other questions:
 
-- Danh tính được gắn với tài khoản đó đã được kiểm chứng đến đâu?
-- Bằng chứng xác thực hiện tại có đủ mạnh và đủ mới cho thao tác sắp thực hiện không?
-- Thiết bị, phiên và ứng dụng nhận quyền có dấu hiệu bị chiếm dụng không?
-- Nếu thao tác này bị thực hiện trái phép, hậu quả sẽ lớn đến mức nào?
-- Tài khoản có thực sự được phép thực hiện thao tác đó không?
+- To what extent has the identity bound to that account been verified?
+- Is the current authentication evidence strong enough and fresh enough for the upcoming operation?
+- Do the device, session, and receiving application show signs of compromise?
+- If this operation is performed without authorization, how severe would the consequences be?
+- Is the account actually permitted to perform that operation?
 
-**Risk-based assurance** là cách xác định và yêu cầu mức bảo đảm phù hợp với rủi ro của từng lần truy cập hoặc hành động. Hệ thống kết hợp mức nhạy cảm của tài nguyên, tác động của hành động, bằng chứng danh tính và xác thực đang có, cùng tín hiệu ngữ cảnh để quyết định có cần bổ sung biện pháp kiểm soát hay không.
+**Risk-based assurance** is determining and requiring an assurance level matched to the risk of each access or action. The system combines resource sensitivity, action impact, existing identity and authentication evidence, and contextual signals to decide whether additional controls are needed.
 
-Ví dụ, cùng một tài khoản đã đăng nhập:
+For example, the same signed-in account:
 
-| Tình huống | Cách xử lý minh họa |
+| Scenario | Illustrative Handling |
 |---|---|
-| Đọc tài liệu nội bộ thông thường từ thiết bị quen thuộc | Cho phép nếu quyền và bằng chứng hiện tại đáp ứng chính sách |
-| Đổi tài khoản ngân hàng nhận lương | Yêu cầu xác thực bổ sung còn mới, thông báo thay đổi và biện pháp chống lạm dụng phù hợp |
-| Xuất tập dữ liệu khách hàng lớn từ thiết bị chưa được quản lý | Chặn xuất hoặc chuyển sang luồng phê duyệt theo chính sách |
-| Cấp đặc quyền quản trị trong phiên có dấu hiệu bị chiếm dụng | Từ chối, xử lý phiên và chuyển sự kiện cho bộ phận vận hành |
+| Reading routine internal documents from a familiar device | Allow if permissions and current evidence satisfy policy |
+| Changing payroll bank account | Require fresh additional authentication, change notification, and appropriate anti-abuse controls |
+| Exporting a large customer dataset from an unmanaged device | Block export or route to an approval flow per policy |
+| Granting administrative privileges in a session showing signs of compromise | Deny, handle the session, and escalate the event to operations |
 
-Các quyết định trên là ví dụ thiết kế, không phải bộ quy tắc bắt buộc cho mọi hệ thống. Một tổ chức phải xác định chính sách dựa trên loại tài nguyên, mối đe dọa và mức tác động thực tế của mình.
+These decisions are design examples, not mandatory rule sets for every system. An organization must define policies based on its actual resource types, threats, and impact levels.
 
-Trong IAM, cách tiếp cận này liên kết xác thực, MFA, quản lý phiên, RBAC/ABAC, SSO và quản lý đặc quyền. Nó không tạo quyền mới: người vượt qua xác thực bổ sung vẫn phải có quyền đối với tài nguyên và hành động được yêu cầu.
+In IAM, this approach connects authentication, MFA, session management, RBAC/ABAC, SSO, and privilege management. It creates no new permissions: someone passing additional authentication must still hold permission for the requested resource and action.
 
-## 2. Phân biệt rủi ro, mức bảo đảm và quyền hạn
+## 2. Distinguishing Risk, Assurance Levels, and Permissions
 
-### 2.1. Rủi ro là mức tổn thất có thể xảy ra
+### 2.1. Risk Is Potential Loss
 
-Một cách tư duy hữu ích là:
+A useful mental model is:
 
-> Rủi ro phụ thuộc vào khả năng xảy ra hành vi trái phép và mức tác động nếu hành vi đó thành công.
+> Risk depends on the likelihood of unauthorized behavior and the impact if that behavior succeeds.
 
-Đây là mô hình khái niệm. Trong thực tế, khả năng xảy ra thường được ước lượng bằng quy tắc, thống kê hoặc mô hình. Một điểm rủi ro 80/100 không tự động có nghĩa là xác suất bị chiếm tài khoản bằng 80%.
+This is a conceptual model. In practice, likelihood is typically estimated via rules, statistics, or models. A risk score of 80/100 does not automatically mean an 80% probability of account takeover.
 
-Hai yêu cầu từ cùng một phiên có thể có rủi ro khác nhau. Đọc một thông báo chung và thay đổi quyền của quản trị viên có tác động rất khác, dù cùng địa chỉ mạng và thiết bị.
+Two requests from the same session can carry different risks. Reading a general announcement and altering administrator permissions carry vastly different impacts, despite sharing the same network address and device.
 
-### 2.2. Mức bảo đảm phản ánh sức mạnh của bằng chứng
+### 2.2. Assurance Levels Reflect Strength of Evidence
 
-Mức bảo đảm liên quan đến việc hệ thống có những bằng chứng gì và có thể dựa vào chúng đến đâu:
+Assurance levels relate to what evidence the system holds and how far it can rely on it:
 
-- **Kiểm chứng danh tính ban đầu:** tài khoản được gắn với một người hoặc tổ chức thông qua quy trình nào, với bằng chứng nào?
-- **Xác thực:** bên truy cập chứng minh quyền kiểm soát yếu tố xác thực ra sao? Yếu tố đó có chống được các mối đe dọa liên quan không?
-- **Liên kết danh tính:** ứng dụng nhận được kết quả xác thực từ nhà cung cấp danh tính bằng cơ chế nào, và đã kiểm tra kết quả đó ra sao?
-- **Tính liên tục của phiên:** bằng chứng từ lần đăng nhập trước còn phù hợp cho yêu cầu hiện tại hay đã quá cũ hoặc bị suy yếu bởi sự kiện mới?
+- **Initial identity verification:** through which process and with what evidence was the account bound to a person or organization?
+- **Authentication:** how does the accessing party prove control over authentication factors? Do those factors resist relevant threats?
+- **Identity federation:** via which mechanism does the application receive authentication results from an identity provider, and how did it verify those results?
+- **Session continuity:** is evidence from an earlier login still suitable for the current request, or has it grown stale or been weakened by new events?
 
-Khi gặp các thuật ngữ như IAL, AAL và FAL, cần hiểu chúng mô tả những khía cạnh khác nhau của bảo đảm danh tính. Không nên gộp chúng thành một điểm chung rồi suy ra rằng đăng nhập nhiều yếu tố có thể bù cho một quy trình gắn danh tính ban đầu yếu.
+When encountering terms like IAL, AAL, and FAL, understand that they describe different facets of identity assurance. One should not collapse them into one aggregate score and infer that multi-factor login compensates for a weak initial identity-binding process.
 
-Một passkey hoặc khóa bảo mật có thể cung cấp bằng chứng xác thực mạnh cho một tài khoản. Riêng việc dùng nó không chứng minh người sở hữu tài khoản đã được kiểm chứng tên pháp lý hay quan hệ lao động đầy đủ.
+A passkey or security key can provide strong authentication evidence for an account. Using it alone does not prove the account owner's legal name or employment status was thoroughly verified.
 
-### 2.3. Quyền hạn xác định hành động nào được phép
+### 2.3. Permissions Define Which Actions Are Allowed
 
-RBAC có thể quy định nhân viên thuộc vai trò nào. ABAC có thể xét thêm đơn vị, loại dữ liệu, thiết bị hoặc thuộc tính tài nguyên. Risk-based assurance bổ sung điều kiện về mức bảo đảm và ngữ cảnh khi thực thi quyền đó.
+RBAC can specify which roles an employee holds. ABAC can evaluate department, data classification, device, or resource attributes. Risk-based assurance adds conditions on assurance levels and context when enforcing those permissions.
 
-Có thể biểu diễn điều kiện cấp truy cập như sau:
+Access grant conditions can be expressed as:
 
 ```text
-Cho phép khi đồng thời thỏa mãn:
-  danh tính/tài khoản còn hợp lệ
-  AND có quyền đối với hành động và tài nguyên
-  AND đáp ứng mức bảo đảm tối thiểu của chính sách
-  AND ngữ cảnh đáp ứng điều kiện truy cập
-  AND không có điều kiện chặn bắt buộc
+Allow when simultaneously satisfied:
+  identity/account remains valid
+  AND permitted for the action and resource
+  AND satisfies policy minimum assurance level
+  AND context satisfies access conditions
+  AND no mandatory blocking condition applies
 ```
 
-Ví dụ, kế toán viên có quyền đề nghị thanh toán nhưng không có quyền tự phê duyệt khoản do mình tạo. Hoàn thành MFA bổ sung không được phép xóa bỏ quy tắc phân tách nhiệm vụ này.
+For example, an accountant has permission to propose a payment but lacks permission to self-approve an item they created. Completing extra MFA must not override this separation-of-duties rule.
 
-## 3. Xác định mức bảo đảm cần có từ tài nguyên và hành động
+## 3. Determining Required Assurance from Resources and Actions
 
-Thiết kế nên bắt đầu từ tài nguyên và hành động cần bảo vệ. Nếu chỉ bắt đầu từ “đăng nhập có đáng ngờ không?”, hệ thống dễ bỏ sót các thao tác nhạy cảm diễn ra trong một phiên vốn trông bình thường.
+Design should start from the resources and actions needing protection. Starting solely from "does this login look suspicious?" easily misses sensitive operations occurring inside an otherwise normal-looking session.
 
-Với mỗi nhóm hành động, cần xác định:
+For each action group, determine:
 
-1. Dữ liệu hoặc đặc quyền nào có thể bị lộ, sửa đổi hay cấp phát?
-2. Hậu quả có thể đảo ngược không, và cần bao lâu để khắc phục?
-3. Người hoặc workload nào được phép thực hiện?
-4. Loại bằng chứng xác thực, độ mới và điều kiện thiết bị nào là tối thiểu?
-5. Khi tín hiệu rủi ro tăng hoặc thiếu dữ liệu, hệ thống được phép giảm khả năng truy cập đến đâu?
+1. Which data or privileges can be exposed, modified, or granted?
+2. Are consequences reversible, and how long does remediation take?
+3. Which people or workloads are permitted to execute it?
+4. What minimum authentication evidence, freshness, and device conditions apply?
+5. When risk signals rise or data is missing, how far may the system degrade access?
 
-Ví dụ về một ma trận chính sách nội bộ:
+Example of an internal policy matrix:
 
-| Hành động | Điều kiện nền | Bảo đảm và kiểm soát bổ sung minh họa |
+| Action | Baseline Conditions | Illustrative Assurance and Additional Controls |
 |---|---|---|
-| Xem thông báo nội bộ | Tài khoản đang hoạt động, có quyền đọc | Phiên còn hiệu lực và không có điều kiện chặn |
-| Xem dữ liệu nhân sự nhạy cảm | Đúng phạm vi dữ liệu được giao | Phương thức xác thực được chấp nhận; áp dụng điều kiện thiết bị nếu chính sách yêu cầu |
-| Thay yếu tố xác thực | Người dùng hợp lệ trong luồng quản lý tài khoản | Kiểm chứng phù hợp bằng yếu tố hiện có hoặc luồng khôi phục được kiểm soát; thông báo thay đổi |
-| Cấp vai trò quản trị | Được phép đề nghị hoặc phê duyệt cấp quyền | Xác thực mạnh còn mới, phê duyệt độc lập nếu cần, quyền có thời hạn |
-| Xuất dữ liệu hàng loạt | Có quyền xuất đúng tập dữ liệu | Hạn mức, kiểm soát thiết bị, giám sát và phê duyệt theo mức tác động |
+| View internal announcements | Account active, has read permission | Active session and no blocking conditions |
+| View sensitive HR data | Within assigned data scope | Accepted authentication method; apply device conditions if policy requires |
+| Change authentication factor | Valid user in account management flow | Appropriate verification via existing factor or controlled recovery flow; change notification |
+| Grant administrative role | Permitted to propose or approve grants | Recent strong auth, independent approval if needed, time-bound permissions |
+| Bulk data export | Permitted to export exact dataset | Quotas, device controls, monitoring, and approval by impact level |
 
-Các điều kiện nền là **sàn bắt buộc**. Điểm rủi ro thấp không được hạ thấp yêu cầu xác thực tối thiểu cho một chức năng đặc quyền.
+Baseline conditions are a **mandatory floor**. Low risk scores must not lower minimum authentication requirements for privileged features.
 
-Các yếu tố như độ mới của xác thực, giới hạn thời gian nâng quyền hoặc thời gian chờ thay đổi nên được cấu hình theo từng nhóm hành động. Không có một thời hạn duy nhất phù hợp cho mọi nghiệp vụ.
+Factors like authentication freshness, privilege elevation duration, or change waiting periods should be configured per action group. No single timeout fits every business function.
 
-## 4. Tín hiệu rủi ro: dùng được nhưng phải hiểu giới hạn
+## 4. Risk Signals: Useful, Yet Limits Must Be Understood
 
-### 4.1. Những nhóm tín hiệu thường gặp
+### 4.1. Common Signal Categories
 
-| Nhóm tín hiệu | Ví dụ | Giới hạn cần nhớ |
+| Signal Category | Examples | Limits to Remember |
 |---|---|---|
-| Tài khoản và vòng đời | Tài khoản bị khóa, vừa khôi phục, vừa nhận vai trò mới | Khóa hoặc thu hồi quyền có thể là điều kiện chặn trực tiếp; không chỉ là điểm cộng vào rủi ro |
-| Bằng chứng xác thực | Phương thức đã dùng, thời điểm xác thực, kết quả step-up | “Có MFA” chưa mô tả đủ khả năng chống lừa đảo hoặc cách các yếu tố được kết hợp |
-| Thiết bị | Trạng thái quản lý, chứng nhận thiết bị, tình trạng tuân thủ | Một cookie nhận diện thiết bị không tương đương bằng chứng thiết bị được quản lý |
-| Mạng | Địa chỉ IP, mạng doanh nghiệp, vị trí suy ra, tín hiệu proxy | VPN, NAT, chuyển mạng di động và sai số định vị có thể làm tín hiệu kém chính xác |
-| Hành vi | Tần suất tải dữ liệu, chuỗi thao tác bất thường, thay đổi thói quen | Thay đổi công việc hợp lệ có thể tạo bất thường; lịch sử cũng có thể chưa đủ |
-| Tài nguyên và hành động | Mức nhạy cảm dữ liệu, cấp quyền, thao tác hàng loạt | Tác động nghiệp vụ phải được xác định bằng chính sách và ngữ cảnh tài nguyên |
-| Phiên và sự kiện an ninh | Báo cáo mất thiết bị, nghi lộ token, thu hồi yếu tố xác thực | Cần biết sự kiện có ảnh hưởng tới tài khoản, phiên hay token cụ thể nào |
+| Account and lifecycle | Account locked, recently recovered, newly received new role | Locks or revoked permissions can be direct blocking rules, not merely risk-score additions |
+| Authentication evidence | Method used, authentication timestamp, step-up results | "Has MFA" does not sufficiently describe phishing resistance or how factors combine |
+| Device | Management state, device attestation, compliance status | A device-recognition cookie is not equivalent to proof of a managed device |
+| Network | IP address, corporate network, inferred location, proxy signals | VPNs, NAT, mobile handoffs, and geolocation errors can reduce signal accuracy |
+| Behavior | Data download frequency, unusual operation sequences, habit changes | Legitimate job changes can trigger anomalies; history may also be sparse |
+| Resource and action | Data sensitivity, permission grants, bulk actions | Business impact must be defined by policy and resource context |
+| Session and security events | Reported lost device, suspected token leak, revoked factor | Must know whether events affect a specific account, session, or token |
 
-Một vị trí “không thể di chuyển kịp” giữa hai lần truy cập là dấu hiệu để xem xét. Nó không tự chứng minh tài khoản bị chiếm dụng, vì hai lần truy cập có thể đi qua các điểm thoát mạng khác nhau.
+An "impossible travel" location between two accesses is a sign to investigate. It does not by itself prove account compromise, since two requests might exit through different network egress points.
 
-Tương tự, đăng nhập từ mạng nội bộ không chứng minh thiết bị an toàn. Thiết bị hợp lệ cũng không chứng minh mọi hành động từ phiên đều do đúng người chủ ý thực hiện.
+Similarly, logging in from the internal network does not prove the device is safe. A valid device also does not prove every action from the session was intentionally performed by the right person.
 
-### 4.2. Chất lượng tín hiệu là một phần của quyết định
+### 4.2. Signal Quality Is Part of the Decision
 
-Mỗi tín hiệu nên có thông tin nguồn và thời điểm quan sát, cùng trạng thái như `known`, `unknown` hoặc `stale`. Hệ thống phải phân biệt rõ:
+Each signal should carry source metadata and observation time, alongside states such as `known`, `unknown`, or `stale`. The system must clearly distinguish:
 
-- “Thiết bị không tuân thủ”.
-- “Chưa có dữ liệu tuân thủ”.
-- “Dữ liệu tuân thủ đã quá thời hạn chấp nhận”.
+- "Device non-compliant."
+- "Compliance data unavailable."
+- "Compliance data expired past acceptable age."
 
-Ba trạng thái này có thể dẫn tới cách xử lý khác nhau. Việc dịch vụ kiểm tra thiết bị đang lỗi không được tự động biến thiết bị thành “an toàn”.
+These three states can lead to different handling. A failing device-check service must not automatically turn devices into "safe."
 
-Không phải mọi nguồn đều đáng tin như nhau. Thuộc tính do client tự gửi chỉ có thể được dùng trong giới hạn tin cậy tương ứng; client không được tự khai `risk=low`, `managed=true` hoặc `mfa_passed=true` rồi quyết định quyền truy cập.
+Not all sources are equally trustworthy. Client-submitted attributes can only be used within corresponding trust bounds; clients must not self-declare `risk=low`, `managed=true`, or `mfa_passed=true` to decide access permissions.
 
-### 4.3. Tránh cộng điểm một cách máy móc
+### 4.3. Avoid Mechanical Score Addition
 
-Các tín hiệu có thể tương quan. “IP mới”, “quốc gia mới” và “mạng mới” có thể cùng xuất phát từ một lần bật VPN. Cộng cả ba như các bằng chứng độc lập dễ tạo quá nhiều cảnh báo sai.
+Signals can be correlated. "New IP," "new country," and "new network" may all stem from turning on a VPN once. Summing all three as independent evidence easily generates excessive false alerts.
 
-Ngược lại, tín hiệu tài khoản đã bị đình chỉ không nên bị trung hòa bằng nhiều tín hiệu thuận lợi. Những trạng thái mang tính bắt buộc cần được thực thi bằng điều kiện chính sách riêng, trước khi xét phần điều chỉnh theo rủi ro.
+Conversely, a signal that an account is suspended must not be neutralized by multiple favorable signals. Mandatory states must be enforced via separate policy rules before considering risk-based adjustments.
 
-## 5. Từ tín hiệu đến hành động kiểm soát
+## 5. From Signals to Control Actions
 
-Một quy trình quyết định hữu ích gồm năm bước:
+A useful five-step decision flow:
 
-1. **Xác định yêu cầu:** chủ thể, phiên, client, hành động, tài nguyên và phạm vi tổ chức.
-2. **Kiểm tra điều kiện nền:** trạng thái tài khoản, quyền hiện hành, giới hạn nghiệp vụ và các lệnh chặn.
-3. **Xác định bằng chứng cần có:** loại xác thực, độ mới, điều kiện thiết bị hoặc phê duyệt.
-4. **Đánh giá ngữ cảnh:** tín hiệu rủi ro, chất lượng dữ liệu và tình huống bất thường.
-5. **Thực thi quyết định:** cho phép, yêu cầu bổ sung, giới hạn, từ chối hoặc chuyển xử lý.
+1. **Identify the request:** subject, session, client, action, resource, and organization scope.
+2. **Check baseline conditions:** account status, active permissions, business limits, and blocks.
+3. **Determine required evidence:** authentication type, freshness, device conditions, or approvals.
+4. **Evaluate context:** risk signals, data quality, and anomalous situations.
+5. **Enforce decision:** allow, request additional steps, restrict, deny, or escalate.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu truy cập hoặc thao tác] --> B{Tài khoản và quyền hợp lệ?}
-    B -- Không --> C[Từ chối và ghi nhận lý do]
-    B -- Có --> D[Xác định mức bảo đảm cần có]
-    D --> E[Đánh giá bằng chứng và tín hiệu ngữ cảnh]
-    E --> F{Có điều kiện phải chặn?}
-    F -- Có --> C
-    F -- Không --> G{Bằng chứng đã đủ và còn mới?}
-    G -- Có --> H[Cho phép trong phạm vi được cấp]
-    G -- Không --> I{Có luồng bổ sung phù hợp?}
-    I -- Có --> J[Step-up hoặc phê duyệt được kiểm soát]
-    J --> K[Đánh giá lại yêu cầu]
+    A[Access or operation request] --> B{Account and permissions valid?}
+    B -- No --> C[Deny and record reason]
+    B -- Yes --> D[Determine required assurance level]
+    D --> E[Evaluate evidence and context signals]
+    E --> F{Mandatory blocking condition?}
+    F -- Yes --> C
+    F -- No --> G{Evidence sufficient and fresh?}
+    G -- Yes --> H[Allow within granted scope]
+    G -- No --> I{Suitable supplemental flow exists?}
+    I -- Yes --> J[Controlled step-up or approval]
+    J --> K[Re-evaluate request]
     K --> B
-    I -- Không --> L[Giới hạn hoặc từ chối theo chính sách]
+    I -- No --> L[Restrict or deny per policy]
 ```
 
-Các kết quả không chỉ có “cho qua” và “bắt MFA”:
+Outcomes are not just "pass" or "prompt MFA":
 
-| Kết quả | Khi nào hữu ích | Điều kiện thực thi |
+| Outcome | When Useful | Enforcement Condition |
 |---|---|---|
-| Cho phép | Quyền, bằng chứng và ngữ cảnh đều đáp ứng | Chỉ cho phép hành động và phạm vi đã được đánh giá |
-| Step-up | Thiếu bằng chứng có thể bổ sung bằng một luồng phù hợp | Chỉ chấp nhận phương thức được chính sách cho phép |
-| Giới hạn | Có thể cung cấp một tập chức năng ít nhạy cảm hơn | Giới hạn phải được thực thi tại máy chủ/API |
-| Tạm giữ để phê duyệt | Nghiệp vụ cần người có thẩm quyền kiểm tra | Chưa thực hiện hành động trước khi phê duyệt hợp lệ |
-| Từ chối hoặc thu hồi | Có điều kiện chặn hoặc dấu hiệu xâm phạm đủ nghiêm trọng | Áp dụng ở các điểm thực thi liên quan và ghi nhận sự kiện |
+| Allow | Permissions, evidence, and context all comply | Permit only the evaluated action and scope |
+| Step-up | Missing evidence can be supplied via an appropriate flow | Accept only policy-permitted methods |
+| Restrict | Can offer a less sensitive subset of features | Restrictions must be enforced at server/API |
+| Hold for approval | Business requires authorized reviewer check | Do not execute action prior to valid approval |
+| Deny or revoke | Blocking condition or severe compromise indicator | Enforce at relevant enforcement points and log event |
 
-Phê duyệt nghiệp vụ và xác thực bổ sung giải quyết hai vấn đề khác nhau. Có người phê duyệt khoản chi không có nghĩa là bên khởi tạo đã đáp ứng yêu cầu xác thực; hoàn thành MFA cũng không thay thế người phê duyệt độc lập.
+Business approval and additional authentication solve two different problems. Having an expense approver does not mean the initiator met authentication requirements; completing MFA also does not replace an independent approver.
 
-## 6. Step-up phải bổ sung đúng bằng chứng còn thiếu
+## 6. Step-Up Must Supply the Exact Missing Evidence
 
-**Step-up authentication** là yêu cầu thêm bằng chứng xác thực khi bằng chứng hiện có chưa đáp ứng thao tác hiện tại. Một thiết kế đúng cần trả lời được: đang thiếu điều gì, luồng bổ sung bù được điều gì, và kết quả có hiệu lực trong phạm vi nào?
+**Step-up authentication** requests additional authentication evidence when current evidence does not cover the current operation. A proper design must answer: what is missing, what does the supplemental flow compensate for, and within what scope does the result remain valid?
 
-### 6.1. Yêu cầu phương thức phù hợp với mối đe dọa
+### 6.1. Require Methods Matched to Threats
 
-Yêu cầu nhập lại mật khẩu có thể làm mới một bằng chứng, nhưng không tự tạo ra xác thực nhiều yếu tố. Hai lần nhập cùng một loại bí mật cũng không mặc nhiên tạo hai yếu tố độc lập.
+Prompting to re-enter a password can refresh one piece of evidence, yet does not create multi-factor authentication. Entering the same secret type twice also does not implicitly create two independent factors.
 
-Khi mối đe dọa là lừa đảo lấy thông tin đăng nhập, chính sách nên xét khả năng chống lừa đảo của phương thức xác thực được triển khai. Một lời nhắc bổ sung mà người dùng có thể vô tình chấp nhận vẫn có giới hạn riêng.
+When the threat is credential phishing, policy should consider the phishing resistance of deployed authentication methods. An extra push prompt that users can accidentally approve still carries its own limits.
 
-Không nên cho phép người dùng chọn bất kỳ phương thức nào thuận tiện nếu một số phương thức không đạt yêu cầu cho thao tác. Nếu thiếu phương thức phù hợp, cần một luồng xử lý riêng có kiểm soát, thay vì tự hạ yêu cầu của thao tác.
+Users should not be allowed to pick any convenient method if some methods do not meet requirements for the operation. If suitable methods are missing, a controlled separate handling flow is needed rather than lowering operation requirements.
 
-### 6.2. Phân biệt xác thực gần đây với phiên mới được làm mới
+### 6.2. Distinguish Recent Authentication from Newly Refreshed Sessions
 
-Phiên vừa gia hạn hoặc token vừa được phát hành chưa chắc có nghĩa người dùng vừa xác thực lại. Chính sách cần dựa vào bằng chứng xác thực và thời điểm xác thực thực sự, theo ngữ nghĩa mà hệ thống danh tính cung cấp.
+A recently extended session or newly issued token does not necessarily mean the user just reauthenticated. Policy must rely on authentication evidence and actual authentication timestamps, per semantics supplied by the identity system.
 
-Ví dụ, quy tắc “cấp quyền quản trị cần xác thực phù hợp trong vòng 5 phút” phải được kiểm tra dựa trên lần xác thực đáp ứng quy tắc đó. Con số 5 phút ở đây chỉ là lựa chọn minh họa; phát hành lại token sau một giờ không được tự làm bằng chứng cũ trở thành mới.
+For example, the rule "granting admin rights requires appropriate authentication within 5 minutes" must be checked against an authentication event satisfying that rule. The 5-minute figure here is merely an illustrative choice; re-issuing a token an hour later must not turn old evidence into fresh evidence.
 
-### 6.3. Giới hạn kết quả và đánh giá lại sau step-up
+### 6.3. Scope Results and Re-Evaluate After Step-Up
 
-Hoàn thành step-up không nên mở khóa mọi chức năng nhạy cảm vô thời hạn. Có thể giới hạn hiệu lực theo hành động, tài nguyên, phiên, thời gian hoặc lần sử dụng.
+Completing step-up should not unlock every sensitive feature indefinitely. Validity can be scoped by action, resource, session, time, or single use.
 
-Sau step-up, máy chủ cần kiểm tra lại quyền và điều kiện hiện hành. Trong lúc người dùng xác thực bổ sung, vai trò có thể đã bị thu hồi hoặc tài nguyên có thể đã thay đổi.
+After step-up, the server must re-check active permissions and conditions. While the user was completing additional authentication, roles may have been revoked or resources modified.
 
-Đối với giao dịch có tác động lớn, cần làm rõ người dùng đang xác nhận nội dung nào. Nếu số tiền, người nhận hoặc phạm vi cấp quyền thay đổi, kết quả xác nhận trước đó không nên tự áp dụng cho yêu cầu mới. Step-up xác thực và cơ chế ràng buộc xác nhận với nội dung giao dịch là hai phần cần được thiết kế phối hợp.
+For high-impact transactions, clarify exactly which content the user is confirming. If monetary amounts, recipients, or grant scopes change, earlier confirmation outcomes should not automatically carry over to the new request. Authentication step-up and transaction-content binding are two pieces that must be designed together.
 
-### 6.4. Đăng ký và khôi phục không được trở thành đường tắt
+### 6.4. Enrollment and Recovery Must Not Become Shortcuts
 
-Thêm một yếu tố MFA mới, đổi email khôi phục hoặc đặt lại mật khẩu đều là hành động nhạy cảm. Kẻ đang kiểm soát một phiên yếu có thể cố dùng các hành động này để duy trì quyền truy cập.
+Adding a new MFA factor, changing a recovery email, or resetting a password are all sensitive actions. Someone controlling a weak session may attempt these actions to persist access.
 
-Luồng đăng ký hoặc khôi phục cần có bằng chứng và kiểm soát phù hợp, ví dụ kiểm chứng bằng yếu tố hiện có, kiểm tra bổ sung, thông báo qua kênh đã biết hoặc thời gian hạn chế với thay đổi đặc biệt nhạy cảm. Không nên coi yếu tố vừa được thêm từ một luồng yếu là đủ để ngay lập tức vượt qua mọi yêu cầu bảo đảm cao.
+Enrollment or recovery flows need appropriate evidence and controls—such as verification via an existing factor, additional checks, notices via known channels, or restriction windows for especially sensitive changes. A factor freshly added from a weak flow should not immediately satisfy all high-assurance requirements.
 
-## 7. Ví dụ xuyên suốt: cấp vai trò quản trị qua SSO
+## 7. End-to-End Example: Granting Admin Roles via SSO
 
-Giả sử công ty có cổng quản trị dùng SSO. Người dùng Lan đang có vai trò cho phép đề nghị cấp quyền, và muốn cấp vai trò quản trị cho một đồng nghiệp trong thời hạn hai giờ.
+Suppose a company runs an admin portal using SSO. User Lan holds a role allowing permission requests and wants to grant an admin role to a colleague for two hours.
 
-Chính sách minh họa yêu cầu:
+Illustrative policy requires:
 
-- Người đề nghị và người phê duyệt phải khác nhau.
-- Người đề nghị phải xác thực bằng phương thức được chấp nhận cho thao tác đặc quyền, trong thời hạn còn mới do chính sách quy định.
-- Thiết bị phải có bằng chứng quản lý còn hiệu lực.
-- Người nhận quyền phải là tài khoản đang hoạt động, thuộc đúng phạm vi quản trị.
-- Việc cấp quyền phải có lý do, thời hạn và dấu vết kiểm toán.
+- Requester and approver must be distinct.
+- Requester must authenticate using a method accepted for privileged operations, within a policy-defined freshness window.
+- Device must show valid management evidence.
+- Grantee must be an active account within the proper administrative scope.
+- Grant must carry a reason, duration, and audit trail.
 
-Luồng xử lý:
+Processing flow:
 
-1. API nhận đề nghị, xác định tài khoản Lan, đối tượng nhận quyền và vai trò cần cấp.
-2. Máy chủ kiểm tra quyền đề nghị, phạm vi tổ chức và trạng thái của cả hai tài khoản.
-3. Bộ quyết định thấy phiên SSO hiện tại chỉ có bằng chứng xác thực chưa đạt yêu cầu, nên trả về yêu cầu step-up.
-4. Ứng dụng bắt đầu luồng xác thực bổ sung với IdP và giữ thông tin liên kết an toàn với đề nghị đang chờ.
-5. Sau callback, ứng dụng kiểm tra phản hồi và bằng chứng xác thực được trả về, rồi đánh giá lại đề nghị ở máy chủ.
-6. Đề nghị chỉ chuyển sang chờ phê duyệt khi mọi điều kiện cần thiết đã đáp ứng. Step-up không tự cấp vai trò.
-7. Khi phê duyệt hợp lệ, dịch vụ cấp quyền kiểm tra lại điều kiện có liên quan và tạo quyền có thời hạn.
-8. Khi hết hạn hoặc có lệnh thu hồi, hệ thống cập nhật quyền và thực thi hiệu lực theo cơ chế đã thiết kế.
+1. API receives request, identifies Lan's account, grantee, and requested role.
+2. Server checks request permission, organizational scope, and status of both accounts.
+3. Decision engine observes the current SSO session lacks sufficient authentication evidence, returning a step-up requirement.
+4. Application starts an additional authentication flow with the IdP and maintains secure binding to the pending request.
+5. After callback, application validates the response and returned authentication evidence, then re-evaluates the request on the server.
+6. The request moves to pending approval only once all necessary conditions are met. Step-up does not grant roles automatically.
+7. Upon valid approval, the provisioning service re-checks relevant conditions and creates time-bound permissions.
+8. Upon expiration or revocation command, the system updates permissions and enforces effectiveness per designed mechanisms.
 
-Nếu Lan hoàn thành step-up nhưng dữ liệu thiết bị cho thấy thiết bị không đáp ứng điều kiện, đề nghị vẫn chưa được phép tiếp tục. Xác thực mạnh không tự khắc phục trạng thái thiết bị.
+If Lan completes step-up yet device data shows the device fails conditions, the request must still not proceed. Strong authentication does not fix device compliance state.
 
-### Lưu ý khi truyền bằng chứng qua OAuth/OIDC
+### Notes on Passing Evidence via OAuth/OIDC
 
-OAuth liên quan đến ủy quyền truy cập; OIDC bổ sung lớp xác thực danh tính trên cơ chế đó. Không nên suy ra người dùng đã đáp ứng một mức bảo đảm cụ thể chỉ vì ứng dụng có access token hoặc đã đăng nhập SSO.
+OAuth concerns access delegation; OIDC adds an identity authentication layer on top of that mechanism. One should not infer a user satisfied a specific assurance level merely because an application holds an access token or logged in via SSO.
 
-Một số khái niệm có thể gặp trong tích hợp OIDC:
+Concepts encountered in OIDC integrations:
 
-| Thành phần | Vai trò trong thiết kế | Lỗi cần tránh |
+| Component | Role in Design | Mistakes to Avoid |
 |---|---|---|
-| `acr` | Biểu thị ngữ cảnh/lớp xác thực theo cách các bên đã thống nhất | Tự coi mọi chuỗi `acr` là một cấp có thứ tự giống nhau ở mọi IdP |
-| `amr` | Mô tả phương thức xác thực theo ngữ nghĩa được cung cấp | Suy diễn một tổ hợp yếu tố hoặc khả năng chống lừa đảo mà IdP chưa cam kết |
-| `auth_time` | Cho biết thời điểm xác thực theo ngữ nghĩa của giao thức và IdP | Dùng thời điểm phát hành token để thay thế thời điểm xác thực |
-| `acr_values`, `max_age` | Có thể dùng để yêu cầu ngữ cảnh hoặc độ mới trong luồng xác thực được hỗ trợ | Cho rằng gửi yêu cầu đồng nghĩa kết quả chắc chắn đã đạt yêu cầu |
-| Issuer, audience và các kiểm tra giao thức | Giúp xác nhận phản hồi đến từ đúng bên, dành cho đúng đối tượng và thuộc đúng luồng | Tin một claim tách rời khỏi việc xác minh token/phản hồi và ràng buộc phiên |
+| `acr` | Expresses authentication context class per bilateral agreement | Treating every `acr` string as an identically ordered tier across all IdPs |
+| `amr` | Describes authentication methods per supplied semantics | Inferring factor combinations or phishing resistance the IdP never committed to |
+| `auth_time` | Indicates authentication timestamp per protocol and IdP semantics | Using token issuance time to substitute for authentication time |
+| `acr_values`, `max_age` | Can be used to request context or freshness in supported flows | Assuming sending a request guarantees the result met requirements |
+| Issuer, audience, and protocol checks | Help confirm response came from right party, for right recipient, and right flow | Trusting a claim in isolation from token/response validation and session binding |
 
-Ứng dụng phải kiểm tra kết quả thực tế theo hợp đồng tích hợp, bao gồm tính hợp lệ của phản hồi, các ràng buộc giao thức và ý nghĩa của claim. Các giá trị được gửi vào yêu cầu chỉ biểu đạt điều ứng dụng muốn nhận; chúng không thay thế việc kiểm tra điều đã nhận.
+Applications must verify actual outcomes per integration contract, including response validity, protocol bindings, and claim semantics. Values sent in requests only express what the application wants to receive; they do not replace checking what was received.
 
-API phải xác minh token dành cho mình và thực thi quyền riêng của API. Không dùng ID token như một sự thay thế mặc định cho access token gọi API. Nếu API cần bằng chứng assurance, bằng chứng đó phải được chuyển đến qua cơ chế đáng tin đã thiết kế, chẳng hạn claim được thống nhất hoặc quyết định máy chủ có ràng buộc với yêu cầu.
+APIs must validate tokens intended for them and enforce API-specific permissions. Do not use ID tokens as a default substitute for API access tokens. If an API needs assurance evidence, that evidence must arrive via a designed trusted mechanism—such as agreed claims or server decisions bound to the request.
 
-## 8. Đánh giá lại trong vòng đời phiên
+## 8. Re-Evaluation During Session Lifecycle
 
-Đánh giá rủi ro một lần tại màn hình đăng nhập chỉ bảo vệ một thời điểm. Sau đó có thể xảy ra:
+Evaluating risk once at the login screen protects only a single point in time. Afterward, events may occur:
 
-- Người dùng đổi thiết bị hoặc chuyển sang môi trường truy cập khác.
-- Tài khoản bị đình chỉ hoặc rời tổ chức.
-- Quyền đặc quyền được cấp thêm, hết hạn hoặc bị thu hồi.
-- Yếu tố xác thực bị báo mất hay bị đặt lại.
-- Hệ thống phát hiện dấu hiệu lạm dụng dữ liệu trong phiên đang hoạt động.
+- User switches devices or moves to another access environment.
+- Account is suspended or leaves the organization.
+- Privileges are added, expire, or are revoked.
+- Authentication factor is reported lost or reset.
+- System detects data-abuse signals within the active session.
 
-Vì vậy, nên đánh giá tại các điểm có ý nghĩa: đăng nhập, cấp hoặc làm mới token, bắt đầu thao tác nhạy cảm, nâng quyền, và khi nhận sự kiện an ninh liên quan. Không phải mọi yêu cầu đều cần gọi một dịch vụ rủi ro từ xa; có thể dùng dữ liệu đã xác minh và bộ nhớ đệm với thời hạn rõ ràng.
+Therefore, evaluation should occur at meaningful points: sign-in, token issuance or refresh, starting sensitive operations, privilege elevation, and upon receiving relevant security events. Not every request needs a remote risk-service call; verified data and caches with explicit lifetimes can be used.
 
-Cần thiết kế riêng hiệu lực của quyết định đối với từng loại thông tin xác thực:
+Decision validity must be designed separately for each credential type:
 
-- Thu hồi phiên tại IdP không tự bảo đảm mọi phiên ứng dụng đã chấm dứt ngay.
-- Thu hồi refresh token không tự vô hiệu hóa mọi access token đã phát hành.
-- Token tự chứa có thể còn được chấp nhận đến khi hết hạn nếu tài nguyên không có cơ chế cập nhật hoặc kiểm tra thu hồi phù hợp.
+- Revoking a session at the IdP does not guarantee all application sessions end immediately.
+- Revoking a refresh token does not automatically invalidate all already-issued access tokens.
+- Self-contained tokens can remain accepted until expiration if resources lack suitable status updates or revocation checks.
 
-Có thể phối hợp thời hạn token, kiểm tra trạng thái, sự kiện thu hồi và việc đánh giá lại tại tài nguyên. Lựa chọn cần phù hợp với yêu cầu về độ trễ thu hồi và khả năng sẵn sàng. Hệ thống phải biết khoảng thời gian tối đa mà một quyền bị thu hồi vẫn có thể còn được sử dụng.
+Token lifetimes, status checks, revocation events, and resource-side re-evaluation can be coordinated. Choices must match latency requirements for revocation and availability. Systems must know the maximum window a revoked permission could still remain usable.
 
-Quyết định rủi ro được lưu đệm cũng cần gắn với đúng tài khoản, phiên, client, hành động và phạm vi tài nguyên. Không tái sử dụng kết quả “được xem hồ sơ” để cho phép “xuất toàn bộ hồ sơ”.
+Cached risk decisions must also bind to the exact account, session, client, action, and resource scope. Do not reuse a "can view profile" decision to permit "export all profiles."
 
-## 9. Điểm thực thi và giả mã chính sách
+## 9. Enforcement Points and Policy Pseudocode
 
-Một kiến trúc thường có các trách nhiệm sau, dù có thể gộp chúng vào cùng dịch vụ:
+An architecture typically separates these responsibilities, even if consolidated into the same service:
 
-- Nơi cung cấp tín hiệu: IdP, dịch vụ thiết bị, trạng thái tài khoản và sự kiện an ninh.
-- Nơi ra quyết định: kết hợp quyền, mức bảo đảm cần có, tín hiệu và chính sách.
-- Nơi thực thi: gateway, API hoặc dịch vụ sở hữu tài nguyên.
-- Nơi ghi nhận: lưu sự kiện cần thiết để giải thích, điều tra và đo chất lượng quyết định.
+- Signal providers: IdP, device services, account status, and security events.
+- Decision point: combines permissions, required assurance, signals, and policies.
+- Enforcement point: gateway, API, or resource-owning service.
+- Recording point: stores events needed to explain, investigate, and measure decision quality.
 
-Giao diện có thể hiển thị yêu cầu step-up, nhưng việc ẩn nút không phải kiểm soát truy cập. API phải từ chối nếu điều kiện chưa đáp ứng.
+The UI can display step-up prompts, yet hiding buttons is not access control. APIs must deny if conditions remain unmet.
 
-Giả mã dưới đây thể hiện thứ tự xử lý, không phải thuật toán chấm điểm hay mã triển khai hoàn chỉnh:
+The pseudocode below illustrates processing order, not a scoring algorithm or complete implementation code:
 
 ```text
 evaluate(request, account, session, evidence, signals, policy):
@@ -313,57 +313,57 @@ evaluate(request, account, session, evidence, signals, policy):
     return ALLOW(scope=request.scope, obligations=effective_required.controls)
 ```
 
-`strengthen_requirements` chỉ được điều chỉnh trong phạm vi chính sách cho phép và không được làm yếu sàn bắt buộc. `evidence.satisfies` phải dùng quy tắc rõ ràng về loại bằng chứng, nguồn tin cậy, độ mới và ràng buộc với chủ thể/phiên, thay vì so sánh hai chuỗi tùy ý.
+`strengthen_requirements` may only adjust within policy-permitted bounds and must never weaken mandatory floors. `evidence.satisfies` must apply explicit rules on evidence type, trusted source, freshness, and subject/session binding, rather than arbitrary string comparison.
 
-Quyết định `ALLOW` có thể kèm nghĩa vụ như giới hạn tập dữ liệu, ghi nhật ký hoặc chỉ cho phép một lần. Điểm thực thi phải có khả năng thực hiện các nghĩa vụ đó; nếu không, không được coi quyết định là đã thực thi đầy đủ.
+An `ALLOW` decision may carry obligations like dataset limits, audit logging, or single-use allowance. The enforcement point must be able to fulfill those obligations; otherwise, the decision must not be treated as fully enforced.
 
-Khi yêu cầu phải qua step-up hoặc phê duyệt, cần đánh giá lại trước khi tạo tác động cuối cùng. Dịch vụ cũng cần tránh để cùng một kết quả xác nhận bị dùng lại cho nhiều yêu cầu khác nhau ngoài phạm vi được phép.
+When a request requires step-up or approval, re-evaluate before producing final side effects. Services must also prevent the same confirmation result from being reused across multiple requests beyond permitted scope.
 
-## 10. Danh tính workload và tài khoản đặc quyền
+## 10. Workload Identities and Privileged Accounts
 
-### 10.1. Workload không thể xử lý như người dùng tương tác
+### 10.1. Workloads Cannot Be Handled Like Interactive Users
 
-Một dịch vụ chạy nền không thể bấm xác nhận MFA như con người. Với workload, bằng chứng phù hợp có thể đến từ nền tảng chạy, chứng thư, danh tính workload, cơ chế liên kết hoặc thông tin xác thực có thời hạn ngắn.
+A background service cannot tap MFA confirmations like a human. For workloads, appropriate evidence may come from the runtime platform, certificates, workload identities, federation mechanisms, or short-lived credentials.
 
-Ví dụ, một job xuất báo cáo chạy đúng môi trường đã khai báo, dùng danh tính chỉ có quyền đọc một tập dữ liệu và nhận token đúng audience. Nếu cùng danh tính đó xuất hiện ở môi trường ngoài dự kiến hoặc xin quyền rộng hơn, hệ thống có thể từ chối cấp token, giới hạn quyền hoặc yêu cầu luồng phê duyệt triển khai.
+For example, a report-export job runs in its declared environment, uses an identity permitted only to read one dataset, and receives tokens with the exact audience. If that same identity appears in an unexpected environment or requests broader permissions, the system can deny token issuance, restrict rights, or require deployment approval flows.
 
-Các điều kiện cần gắn với nguồn bằng chứng đáng tin. Một trường `environment=production` do workload tự khai không đủ để chứng minh workload đang chạy ở production.
+Conditions must tie to trusted evidence sources. An `environment=production` field self-declared by the workload is insufficient to prove it runs in production.
 
-Mục tiêu vẫn là ít quyền nhất: danh tính riêng theo workload khi phù hợp, phạm vi truy cập hẹp, thông tin xác thực được quản lý và vòng đời cấp/thu hồi rõ ràng. Không áp nguyên các mức bảo đảm của người dùng cho workload khi chưa có mô hình tương ứng.
+The goal remains least privilege: separate per-workload identities where appropriate, narrow access scopes, managed credentials, and clear issuance/revocation lifecycles. Do not apply user assurance tiers directly to workloads without an appropriate model.
 
-### 10.2. Đặc quyền cần sàn bảo đảm cao và thời hạn rõ ràng
+### 10.2. Privileges Need High Assurance Floors and Explicit Durations
 
-Với tài khoản hoặc hành động quản trị, có thể kết hợp xác thực mạnh, nâng quyền theo yêu cầu, phê duyệt, quyền có thời hạn và giám sát phù hợp. Rủi ro thấp không nên biến một tài khoản thường thành quản trị viên thường trực.
+For administrative accounts or actions, strong authentication, just-in-time elevation, approvals, time-bound permissions, and monitoring can be combined. Low risk should not turn a regular account into a standing administrator.
 
-Tài khoản truy cập khẩn cấp cần một chính sách riêng: ai được sử dụng, dùng khi nào, giới hạn nào được áp dụng và ai xem xét sau đó. Việc kích hoạt phải được ghi nhận và cảnh báo theo thiết kế. Không dùng khái niệm “khẩn cấp” như một ngoại lệ chung để bỏ mọi điều kiện mà không có trách nhiệm giải trình.
+Emergency access accounts need a dedicated policy: who may use them, when, which limits apply, and who reviews afterward. Activation must be logged and alerted by design. Do not use "emergency" as a blanket exception dropping all conditions without accountability.
 
-## 11. Khi dịch vụ tín hiệu hoặc step-up gặp lỗi
+## 11. When Signal or Step-Up Services Fail
 
-Sự cố của dịch vụ rủi ro là tình huống vận hành phải được thiết kế trước. Cần phân biệt:
+Risk-service outages are operational scenarios that must be designed beforehand. Distinguish:
 
-- Rủi ro được đánh giá là thấp.
-- Không tính được rủi ro.
-- Tín hiệu bắt buộc đã quá hạn.
-- Phương thức step-up tạm thời không hoạt động.
+- Risk evaluated as low.
+- Unable to compute risk.
+- Required signals are stale.
+- Step-up method temporarily unavailable.
 
-Không nên ánh xạ cả bốn thành “cho phép”. Một chính sách suy giảm chức năng có thể giữ các tác vụ đọc ít nhạy cảm trong phạm vi đã định, đồng thời tạm dừng cấp quyền, xuất dữ liệu nhạy cảm hoặc thay đổi thông tin khôi phục khi thiếu bằng chứng bắt buộc.
+All four should not map to "allow." A graceful-degradation policy may preserve low-sensitivity reads within defined scopes while pausing permission grants, sensitive data exports, or recovery info changes when mandatory evidence is missing.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- Đặt thời gian chờ và ngân sách độ trễ cho dịch vụ phụ thuộc.
-- Chỉ dùng quyết định lưu đệm trong đúng phạm vi và thời hạn được phép.
-- Không để một kết quả lưu đệm bỏ qua sự kiện thu hồi đã biết.
-- Không âm thầm chuyển từ phương thức xác thực bắt buộc sang phương thức yếu hơn khi có lỗi.
-- Cung cấp đường xử lý hỗ trợ hoặc khôi phục có kiểm soát cho người dùng hợp lệ.
-- Có khả năng quay lại phiên bản chính sách đã biết, mà vẫn giữ các kiểm soát nền cần thiết.
+- Set timeouts and latency budgets for dependent services.
+- Use cached decisions only within permitted scopes and durations.
+- Never let a cached decision bypass known revocation events.
+- Never silently downgrade from a mandatory authentication method to a weaker one upon error.
+- Provide controlled support or recovery paths for legitimate users.
+- Maintain rollback capability to known-good policy versions while keeping necessary baseline controls.
 
-Chọn từ chối khi thiếu điều kiện bắt buộc không có nghĩa phải khóa toàn bộ hệ thống vì một tín hiệu phụ gặp lỗi. Quyết định cần được xác định theo hành động và các điều kiện mà hành động đó thực sự yêu cầu.
+Choosing deny when mandatory conditions are missing does not mean locking down the entire system because an auxiliary signal failed. Decisions must be scoped to the action and the conditions that action genuinely requires.
 
-## 12. Nhật ký, quyền riêng tư và khả năng giải thích
+## 12. Logs, Privacy, and Explainability
 
-Một quyết định nên có đủ dấu vết để trả lời: yêu cầu gì, dùng chính sách nào, bằng chứng có đáp ứng không, và tại sao hệ thống cho phép hoặc chặn.
+A decision should carry enough trail to answer: what was requested, which policy applied, did evidence comply, and why did the system allow or block?
 
-Ví dụ bản ghi đã tối giản:
+Minimized record example:
 
 ```json
 {
@@ -381,71 +381,71 @@ Ví dụ bản ghi đã tối giản:
 }
 ```
 
-Đây là cấu trúc minh họa. Tham chiếu tài khoản, phiên hoặc tài nguyên vẫn có thể là dữ liệu nhạy cảm và cần kiểm soát truy cập. Không ghi mật khẩu, OTP, mã khôi phục, cookie phiên, access token hoặc refresh token vào nhật ký quyết định.
+This is an illustrative structure. Account, session, or resource references can still be sensitive data requiring access control. Do not log passwords, OTPs, recovery codes, session cookies, access tokens, or refresh tokens in decision logs.
 
-Thu thập tín hiệu hành vi và vị trí cần có mục đích cụ thể, giới hạn độ chi tiết, thời gian lưu và người được truy cập. Không thu thập mọi dữ liệu có thể lấy được chỉ vì một mô hình có thể dùng đến nó.
+Collecting behavioral and location signals requires specific purposes, granularity limits, retention periods, and restricted access. Do not collect every available datum simply because a model might use it.
 
-Thông báo cho người dùng nên đủ rõ để họ biết bước tiếp theo, chẳng hạn “Bạn cần xác thực lại để thay đổi quyền quản trị”. Chi tiết điều tra và quy tắc phát hiện nhạy cảm được cung cấp cho đúng vai trò vận hành. Khi có quyết định sai, cần có cơ chế xem xét mà không biến hỗ trợ khách hàng thành đường bỏ qua xác thực.
+User notices should be clear enough to show the next step, such as "You need to reauthenticate to modify admin permissions." Investigation details and sensitive detection rules belong to appropriate operational roles. When wrong decisions occur, a review mechanism is needed without turning customer support into an authentication bypass.
 
-## 13. Đo hiệu quả và triển khai theo từng giai đoạn
+## 13. Measuring Effectiveness and Phased Rollout
 
-Mục tiêu không phải tạo ra nhiều yêu cầu MFA nhất. Mục tiêu là giảm khả năng truy cập trái phép và tác động của nó, trong khi giữ luồng hợp lệ có thể sử dụng được.
+The goal is not generating the maximum number of MFA prompts. The goal is reducing unauthorized access likelihood and impact while keeping legitimate flows usable.
 
-Các chỉ số nên được xem cùng nhau:
+Metrics should be examined together:
 
-| Chỉ số | Điều cần tìm hiểu |
+| Metric | What to Investigate |
 |---|---|
-| Tỷ lệ yêu cầu step-up và tỷ lệ hoàn thành | Có tạo ma sát quá mức hoặc có nhóm người dùng thường xuyên không hoàn tất không? |
-| Tỷ lệ từ chối được xác nhận là sai | Quy tắc hoặc nguồn tín hiệu nào đang làm gián đoạn truy cập hợp lệ? |
-| Sự cố được xác nhận đã vượt qua kiểm soát | Có thiếu tín hiệu, sai điều kiện, sai điểm thực thi hoặc khoảng trễ thu hồi không? |
-| Độ trễ quyết định và tỷ lệ tín hiệu thiếu/quá hạn | Dịch vụ phụ thuộc có làm chính sách trở nên khó thực thi không? |
-| Thời gian thu hồi có hiệu lực | Quyền hoặc phiên mất bao lâu để ngừng được chấp nhận tại các tài nguyên? |
-| Số ngoại lệ và số lần xử lý hỗ trợ | Có tồn tại đường vòng thường xuyên hoặc nguyên nhân gốc chưa được giải quyết không? |
+| Step-up prompt rate and completion rate | Is excessive friction created, or do specific user groups repeatedly fail to complete? |
+| Confirmed false-deny rate | Which rules or signal sources are disrupting legitimate access? |
+| Incidents confirmed to bypass controls | Are signals missing, conditions wrong, enforcement points misplaced, or revocation delays too long? |
+| Decision latency and missing/stale signal rate | Are dependent services making policy hard to enforce? |
+| Effective revocation time | How long does it take revoked permissions or sessions to stop being accepted at resources? |
+| Exception counts and support interventions | Are frequent workarounds or unresolved root causes present? |
 
-Tỷ lệ chặn cao không tự chứng minh kiểm soát tốt; tỷ lệ chặn thấp cũng không tự chứng minh an toàn. Cần liên hệ với sự kiện đã được xác minh và bối cảnh sử dụng. Khi chưa có nhãn sự cố đáng tin, phải nêu rõ giới hạn của việc đo phát hiện đúng hoặc bỏ sót.
+High block rates do not prove good controls; low block rates also do not prove safety. Metrics must be correlated with verified events and usage context. When reliable incident labels are lacking, explicitly note limits in measuring true positives or misses.
 
-Một lộ trình triển khai hợp lý:
+A sensible rollout roadmap:
 
-1. Lập danh mục hành động nhạy cảm và định nghĩa sàn bảo đảm cho từng nhóm.
-2. Kiểm tra nguồn bằng chứng, ý nghĩa claim và nơi thực thi chính sách.
-3. Quan sát thử các quy tắc mới trên luồng được phép; vẫn thực thi các điều kiện bảo vệ đang có.
-4. Áp dụng dần cho phạm vi nhỏ, theo dõi lỗi và tác động tới người dùng.
-5. Mở rộng sau khi đã xác định đường khôi phục, suy giảm chức năng và quay lại chính sách.
-6. Xem xét lại khi xuất hiện loại tài nguyên, phương thức xác thực hoặc mối đe dọa mới.
+1. Inventory sensitive actions and define assurance floors per group.
+2. Verify evidence sources, claim meanings, and policy enforcement points.
+3. Shadow-observe new rules on permitted flows while continuing to enforce existing protections.
+4. Roll out gradually to small scopes, monitoring errors and user impact.
+5. Expand after establishing recovery, graceful degradation, and policy rollback paths.
+6. Re-evaluate when new resource types, authentication methods, or threats emerge.
 
-## 14. Những lỗi thiết kế dễ gặp
+## 14. Design Mistakes Easy to Make
 
-| Lỗi | Hậu quả | Cách sửa hướng thiết kế |
+| Mistake | Consequence | Design-Level Fix |
 |---|---|---|
-| Coi điểm rủi ro thấp là đủ để cấp mọi quyền | Vượt nguyên tắc ít quyền nhất và phân tách nhiệm vụ | Kiểm tra quyền và sàn bảo đảm độc lập với điểm rủi ro |
-| Coi mọi MFA là tương đương | Bằng chứng không phù hợp với mối đe dọa của thao tác | Định nghĩa phương thức được chấp nhận và cách kiểm chứng kết quả |
-| Chỉ xét rủi ro lúc đăng nhập | Bỏ sót thay đổi quyền, thu hồi và lạm dụng trong phiên | Đánh giá lại ở thao tác nhạy cảm và khi có sự kiện liên quan |
-| Tin kết quả do trình duyệt tự khai | Client có thể ảnh hưởng điều kiện cấp truy cập | Xác minh bằng chứng tại máy chủ và nguồn tin cậy |
-| Step-up thành công mở khóa toàn bộ phiên lâu dài | Phạm vi sử dụng rộng hơn mục đích xác thực bổ sung | Giới hạn thời gian, hành động và tài nguyên của kết quả |
-| Thiếu dữ liệu được coi là an toàn | Sự cố dịch vụ hoặc tín hiệu quá hạn làm yếu kiểm soát | Xử lý trạng thái không biết/quá hạn bằng chính sách rõ ràng |
-| Cho rằng đăng xuất SSO thu hồi ngay mọi truy cập | Phiên ứng dụng hoặc token vẫn được chấp nhận | Thiết kế và đo hiệu lực thu hồi tại từng tài nguyên |
-| Bỏ qua luồng khôi phục và đăng ký yếu tố | Đường phụ làm suy yếu yêu cầu bảo đảm chính | Đưa vòng đời yếu tố vào cùng mô hình bảo đảm |
+| Treating low risk score as enough to grant all permissions | Violates least privilege and separation of duties | Enforce permissions and assurance floors independently of risk score |
+| Treating all MFA as equivalent | Evidence mismatches the operation's threats | Define accepted methods and outcome verification |
+| Evaluating risk only at login | Misses permission changes, revocations, and in-session abuse | Re-evaluate on sensitive operations and relevant events |
+| Trusting browser-asserted outcomes | Clients can manipulate access conditions | Verify evidence at server and trusted sources |
+| Successful step-up unlocks the whole session long-term | Usage scope exceeds the supplemental auth purpose | Scope results by duration, action, and resource |
+| Treating missing data as safe | Service outages or stale signals weaken controls | Handle unknown/stale states via explicit policy |
+| Assuming SSO logout immediately revokes all access | Application sessions or tokens remain accepted | Design and measure revocation effectiveness per resource |
+| Ignoring recovery and factor enrollment flows | Side paths undermine primary assurance requirements | Bring factor lifecycles into the same assurance model |
 
-## 15. Tự kiểm tra bằng tình huống
+## 15. Self-Check Through Scenarios
 
-**Tình huống 1: người dùng đang đi công tác.** Một nhân viên có quyền xem hồ sơ nhận cảnh báo vị trí mới nhưng dùng thiết bị được quản lý và phương thức xác thực đáp ứng yêu cầu. Có nên khóa tài khoản ngay không?
+**Scenario 1: user traveling for business.** An employee authorized to view records triggers a new-location alert yet uses a managed device and compliant authentication method. Should the account be locked immediately?
 
-Không thể kết luận chỉ từ vị trí mới. Cần xét chất lượng định vị, hành động yêu cầu, bằng chứng còn hiệu lực và các tín hiệu khác. Nếu chính sách cho phép, có thể xác thực bổ sung hoặc giới hạn thao tác nhạy cảm. Một tín hiệu ngữ cảnh không nên bị coi là bằng chứng tuyệt đối về việc chiếm tài khoản.
+One cannot conclude solely from a new location. Location signal quality, requested action, active evidence, and other signals must be weighed. If policy permits, additional authentication or restricting sensitive operations can apply. A single contextual signal should not be treated as absolute proof of account takeover.
 
-**Tình huống 2: kế toán vượt qua MFA nhưng không có quyền phê duyệt.** Có được chấp nhận khoản thanh toán không?
+**Scenario 2: accountant passes MFA without approval permission.** Should the payment be approved?
 
-Không. Bằng chứng xác thực đáp ứng chỉ giải quyết điều kiện về assurance. Quyền phê duyệt và quy tắc phân tách nhiệm vụ vẫn phải được kiểm tra.
+No. Compliant authentication evidence only satisfies the assurance condition. Approval permissions and separation-of-duties rules must still be checked.
 
-**Tình huống 3: token vừa phát hành, lần xác thực đã cách đây nhiều giờ.** Có được coi là vừa xác thực lại cho thao tác quản trị không?
+**Scenario 3: token freshly issued, authentication occurred hours ago.** Does this count as just reauthenticated for an admin operation?
 
-Không tự động. Cần kiểm tra bằng chứng về lần xác thực đáp ứng yêu cầu và thời điểm của nó. Thời điểm phát hành token không thay thế thời điểm xác thực.
+Not automatically. Evidence of an authentication event meeting requirements and its timestamp must be checked. Token issuance time does not replace authentication time.
 
-**Tình huống 4: dịch vụ rủi ro không phản hồi khi người dùng yêu cầu xuất dữ liệu nhạy cảm.** Có thể cho qua vì phiên đang hoạt động không?
+**Scenario 4: risk service unresponsive when user requests sensitive data export.** Can it pass because the session is active?
 
-Chỉ được thực hiện nếu chính sách đã xác định rõ các bằng chứng hiện có vẫn đủ cho thao tác trong tình huống đó. Nếu đang thiếu điều kiện bắt buộc, phải tạm giữ, giới hạn hoặc từ chối theo thiết kế. Một phiên đang hoạt động không tự bù cho dữ liệu bắt buộc bị thiếu.
+Only if policy explicitly defines that existing evidence remains sufficient for the operation in that scenario. If mandatory conditions are missing, hold, restrict, or deny per design. An active session does not compensate for missing mandatory data.
 
-**Tình huống 5: workload chạy nền cần thêm quyền.** Có thể dùng cơ chế MFA của nhân viên vận hành để nâng quyền thường trực cho workload không?
+**Scenario 5: background workload needs extra permissions.** Can an operator's MFA mechanism permanently elevate the workload's permissions?
 
-Không nên gộp hai danh tính. Người vận hành có thể phê duyệt một thay đổi theo quy trình, còn workload vẫn phải được cấp quyền qua danh tính, bằng chứng môi trường và vòng đời thông tin xác thực riêng. Quyền bổ sung cần có phạm vi và thời hạn phù hợp.
+The two identities should not be conflated. An operator can approve a change per workflow, while the workload must still receive permissions via its own identity, environment evidence, and credential lifecycle. Added permissions require appropriate scope and duration.
 
-Sau bài học, người học cần giải thích được một quyết định truy cập bằng bốn yếu tố cụ thể: hành động và tác động của nó, quyền hiện hành, bằng chứng bảo đảm đang có, cùng điều kiện ngữ cảnh. Từ đó có thể chọn kiểm soát phù hợp, xác định nơi thực thi và biết khi nào phải đánh giá lại.
+After this lesson, learners should be able to explain an access decision using four concrete elements: the action and its impact, current permissions, available assurance evidence, and contextual conditions. From there, they can choose fitting controls, locate enforcement points, and know when to re-evaluate.

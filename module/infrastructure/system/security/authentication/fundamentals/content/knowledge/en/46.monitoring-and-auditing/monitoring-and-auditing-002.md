@@ -1,78 +1,78 @@
-# Login metric — Đo lường hoạt động đăng nhập
+# Login metric — Measuring login activity
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một hệ thống đăng nhập có thể vẫn trả HTTP 200 nhưng người dùng không hoàn tất được xác thực vì MFA provider chậm, callback OIDC lỗi, session không được tạo hoặc token không được phát hành. Ngược lại, tỷ lệ đăng nhập thất bại tăng có thể do người dùng nhập sai mật khẩu, bot thử credential bị lộ, hoặc dịch vụ xác thực đang gặp sự cố. Nếu chỉ đếm request HTTP hoặc tổng số lần đăng nhập thành công, đội vận hành khó phân biệt trải nghiệm người dùng, độ sẵn sàng của dịch vụ và dấu hiệu tấn công.
+A login system may still return HTTP 200 while users fail to complete authentication because the MFA provider is slow, the OIDC callback fails, the session is not created, or the token is not issued. Conversely, a rising login failure rate might be caused by users mistyping passwords, bots trying leaked credentials, or the authentication service experiencing an outage. If operations only count HTTP requests or total successful logins, it is hard to distinguish user experience, service availability, and signs of an attack.
 
-**Login metric (chỉ số đăng nhập)** là các phép đo định lượng mô tả số lượng, kết quả, thời gian và đặc điểm vận hành của các bước trong quy trình đăng nhập. Chúng giúp theo dõi trải nghiệm, xác định điểm nghẽn, đánh giá SLI/SLO và phát hiện hành vi bất thường. Metric là dữ liệu tổng hợp; để điều tra một lần đăng nhập cụ thể, hệ thống còn cần security event, audit record và trace có kiểm soát.
+**Login metrics** are quantitative measurements describing the volume, outcomes, timing, and operational characteristics of steps in the login flow. They help track user experience, pinpoint bottlenecks, evaluate SLIs/SLOs, and detect anomalous behavior. Metrics are aggregated data; to investigate a specific login attempt, a system also needs security events, audit records, and controlled traces.
 
-Bài học thuộc chương **Monitoring và audit** của mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Mô-đun tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Login metric theo dõi những luồng này để người vận hành hiểu hệ thống đang hoạt động ra sao, người dùng gặp trở ngại ở đâu và khi nào cần điều tra rủi ro.
+This lesson belongs to the **Monitoring and auditing** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Login metrics monitor these flows so operators understand how the system is behaving, where users encounter friction, and when risks need investigation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các bước và điểm đo trong một login transaction.
-- Phân biệt counter, gauge, histogram, event, log, trace và audit record.
-- Định nghĩa login success rate, failure rate, completion rate, latency và MFA conversion.
-- Thiết kế metric cho password, passkey, MFA, SSO, token refresh và account recovery.
-- Xây dựng SLI/SLO phù hợp với trải nghiệm và độ sẵn sàng của dịch vụ xác thực.
-- Instrument ứng dụng bằng metric có nhãn giới hạn và không chứa PII/secret.
-- Phân tích credential stuffing, password spraying, MFA fatigue và lỗi provider.
-- Thiết kế dashboard, alert, baseline và correlation với security event.
-- Kiểm soát cardinality, privacy, retention và chất lượng telemetry.
-- Xây dựng ví dụ Java/Micrometer, PromQL và bộ kiểm thử metric.
+- Identify the steps and measurement points within a login transaction.
+- Distinguish counters, gauges, histograms, events, logs, traces, and audit records.
+- Define login success rate, failure rate, completion rate, latency, and MFA conversion.
+- Design metrics for passwords, passkeys, MFA, SSO, token refresh, and account recovery.
+- Build SLIs/SLOs aligned with user experience and authentication service availability.
+- Instrument applications with bounded-label metrics that contain no PII or secrets.
+- Analyze credential stuffing, password spraying, MFA fatigue, and provider errors.
+- Design dashboards, alerts, baselines, and correlation with security events.
+- Control telemetry cardinality, privacy, retention, and quality.
+- Build Java/Micrometer examples, PromQL queries, and a metric test suite.
 
-## 1. Login metric giải quyết vấn đề gì?
+## 1. What problems do login metrics solve?
 
-Đăng nhập là một chuỗi hoạt động qua nhiều thành phần: client, API gateway, authentication service, credential verifier, MFA provider, Identity Provider (IdP), token service và session store. Một lỗi ở bất kỳ bước nào đều có thể làm người dùng không truy cập được ứng dụng.
+Logging in is a sequence of operations spanning multiple components: client, API gateway, authentication service, credential verifier, MFA provider, Identity Provider (IdP), token service, and session store. A failure at any step can prevent users from accessing the application.
 
-Metric giúp trả lời các câu hỏi vận hành:
+Metrics help answer operational questions:
 
-- Có bao nhiêu login transaction bắt đầu và bao nhiêu transaction kết thúc?
-- Tỷ lệ xác thực thành công thay đổi ra sao theo phương thức?
-- Người dùng mất bao lâu để hoàn tất đăng nhập?
-- MFA challenge được gửi, hoàn tất, từ chối hoặc hết hạn với tỷ lệ nào?
-- Passkey và password có tỷ lệ hoàn tất khác nhau không?
-- OIDC/SAML callback hoặc token exchange có lỗi tăng đột biến không?
-- Refresh token thất bại do hết hạn, reuse detection hay provider outage?
-- Có dấu hiệu credential stuffing, password spraying hoặc MFA fatigue không?
-- Tỷ lệ login service error có vi phạm SLO không?
-- Telemetry có bị mất, trễ hoặc ghi nhận trùng không?
+- How many login transactions started and how many completed?
+- How does the authentication success rate vary by method?
+- How long does it take a user to complete login?
+- At what rates are MFA challenges issued, completed, denied, or expired?
+- Do passkeys and passwords have different completion rates?
+- Is there a spike in OIDC/SAML callback or token exchange errors?
+- Are refresh tokens failing due to expiration, reuse detection, or provider outage?
+- Are there signs of credential stuffing, password spraying, or MFA fatigue?
+- Is the login service error rate violating SLOs?
+- Is telemetry being dropped, delayed, or double-counted?
 
-### Ba góc nhìn cần tách biệt
+### Three perspectives to separate
 
-| Góc nhìn | Câu hỏi | Chỉ số ví dụ |
+| Perspective | Question | Example Metrics |
 | --- | --- | --- |
-| **Product/experience** | Người dùng có hoàn tất đăng nhập thuận lợi không? | Completion rate, abandonment, MFA completion, client-perceived latency |
-| **Reliability/operations** | Dịch vụ xác thực có sẵn sàng và phản hồi đúng hạn không? | Service error rate, timeout rate, p95/p99 latency, SLO |
-| **Security/risk** | Có hành vi bất thường hoặc lạm dụng luồng đăng nhập không? | Failure burst, credential stuffing signals, lockout rate, MFA denial/replay |
+| **Product/experience** | Are users completing login smoothly? | Completion rate, abandonment, MFA completion, client-perceived latency |
+| **Reliability/operations** | Is the authentication service available and responding on time? | Service error rate, timeout rate, p95/p99 latency, SLO |
+| **Security/risk** | Is there anomalous behavior or abuse of the login flow? | Failure burst, credential stuffing signals, lockout rate, MFA denial/replay |
 
-Không dùng một con số duy nhất làm đại diện cho cả ba góc nhìn. Login failure rate tăng có thể là dấu hiệu tấn công, nhưng cũng có thể do một IdP bị lỗi hoặc một bản phát hành ứng dụng gửi sai request.
+Do not use a single number to represent all three perspectives. A rising login failure rate can be a sign of an attack, but it can also be caused by a failing IdP or an application release sending malformed requests.
 
-### Metric không phải audit
+### Metrics are not audits
 
-Metric tổng hợp cho biết xu hướng và mức độ. Nó thường không lưu đủ chi tiết để trả lời ai đã thực hiện một hành động cụ thể, vào lúc nào, với quyết định nào. Audit record và security event có mục đích khác: ghi lại sự kiện có ý nghĩa bảo mật, actor, target, outcome và lý do theo schema được kiểm soát.
+Aggregated metrics show trends and magnitude. They typically do not retain enough detail to answer who performed a specific action, at what time, and with what decision. Audit records and security events serve a different purpose: recording security-relevant events, actor, target, outcome, and reason under a controlled schema.
 
-Một dashboard có thể cho biết MFA denial tăng gấp ba; audit/event pipeline mới hỗ trợ điều tra một challenge cụ thể. Không cố nhét mọi chi tiết audit vào metric label.
+A dashboard might show MFA denials tripling; the audit/event pipeline is what supports investigating a specific challenge. Do not try to cram every audit detail into metric labels.
 
-## 2. Mô hình hóa login transaction trước khi đo
+## 2. Modeling a login transaction before measuring
 
-Muốn đo đúng, trước hết cần định nghĩa một lần đăng nhập. Một người dùng có thể bấm nút nhiều lần, client có thể retry do timeout, browser có thể mở nhiều tab và một transaction có thể đi qua nhiều bước MFA. Nếu mỗi HTTP request được tính là một login độc lập, metric sẽ bị phóng đại.
+To measure accurately, you must first define a single login. A user may click a button multiple times, a client may retry on timeout, a browser may open multiple tabs, and a transaction may traverse multiple MFA steps. If every HTTP request is counted as an independent login, metrics will be inflated.
 
 ### Login transaction
 
-Một login transaction là một lần thực hiện có chủ đích để thiết lập hoặc khôi phục trạng thái xác thực cho một subject/client context. Transaction có thể gồm:
+A login transaction is a deliberate execution to establish or restore authentication state for a subject/client context. A transaction may include:
 
-1. Bắt đầu từ client.
-2. Khởi tạo authentication request.
-3. Kiểm tra credential hoặc nhận assertion từ IdP.
-4. Thực hiện MFA/step-up nếu policy yêu cầu.
-5. Xác minh callback, token hoặc assertion.
-6. Tạo session hoặc phát hành token.
-7. Kết thúc với success, failure, blocked, cancelled hoặc timeout.
+1. Initiating from the client.
+2. Creating the authentication request.
+3. Checking primary credentials or receiving an assertion from an IdP.
+4. Performing MFA/step-up if required by policy.
+5. Verifying the callback, token, or assertion.
+6. Creating a session or issuing a token.
+7. Concluding with `success`, `failure`, `blocked`, `cancelled`, or `timeout`.
 
-Một transaction có ID ngẫu nhiên/correlation ID để nối các bước trong log và trace. ID này không phải metric label có cardinality cao.
+A transaction has a random ID/correlation ID to tie steps together across logs and traces. This ID is not a metric label due to high cardinality.
 
-### Sơ đồ luồng và điểm đo
+### Flow diagram and measurement points
 
 ```mermaid
 sequenceDiagram
@@ -95,67 +95,67 @@ sequenceDiagram
     A-->>C: Login result
 ```
 
-Đặt metric tại ranh giới có ý nghĩa: transaction bắt đầu, primary verification hoàn tất, MFA challenge được tạo/hoàn tất, token/session được tạo và transaction kết thúc. Không cộng cùng một kết quả ở cả gateway lẫn auth service nếu chúng cùng mô tả một transaction.
+Place metrics at meaningful boundaries: transaction started, primary verification completed, MFA challenge issued/completed, token/session created, and transaction ended. Do not add the same result at both the gateway and the auth service if they describe the same transaction.
 
 ### Outcome taxonomy
 
-Dùng một tập kết quả hữu hạn, có semantics ổn định:
+Use a finite set of outcomes with stable semantics:
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| success | Xác thực và thiết lập session/token hoàn tất |
-| invalid_credential | Credential chính không hợp lệ |
-| mfa_denied | Người dùng hoặc authenticator từ chối challenge |
-| mfa_expired | Challenge hết hạn |
-| policy_denied | Policy từ chối, ví dụ account suspended hoặc risk block |
-| rate_limited | Request bị giới hạn trước khi xác thực hoàn tất |
-| provider_error | IdP/MFA/token provider gặp lỗi kỹ thuật |
-| timeout | Transaction vượt quá thời hạn xử lý |
-| cancelled | Người dùng hoặc client chủ động hủy |
-| internal_error | Lỗi nội bộ chưa phân loại cụ thể |
+| `success` | Authentication and session/token establishment completed |
+| `invalid_credential` | Primary credential invalid |
+| `mfa_denied` | User or authenticator denied the challenge |
+| `mfa_expired` | Challenge expired |
+| `policy_denied` | Policy rejected, e.g., account suspended or risk block |
+| `rate_limited` | Request throttled before authentication completed |
+| `provider_error` | IdP/MFA/token provider encountered a technical error |
+| `timeout` | Transaction exceeded processing deadline |
+| `cancelled` | User or client actively cancelled |
+| `internal_error` | Uncategorized internal error |
 
-Không gộp invalid credential, rate limit và provider error thành một failure category duy nhất. Chúng có ý nghĩa khác nhau cho security, support và reliability.
+Do not lump invalid credentials, rate limits, and provider errors into a single failure category. They mean very different things for security, support, and reliability.
 
-### Started, completed và abandoned
+### Started, completed, and abandoned
 
-Một transaction đã bắt đầu có thể không bao giờ phát ra kết quả cuối cùng vì người dùng đóng browser hoặc mất mạng. Nên đo started và completed riêng. Abandonment có thể được suy ra theo cohort hoặc trạng thái timeout sau một thời gian chờ; không đánh dấu abandoned ngay khi request bắt đầu chỉ vì chưa có response trong cùng giây.
+A started transaction may never emit a final outcome because the user closes the browser or loses connectivity. Measure `started` and `completed` separately. Abandonment can be inferred by cohort or via timeout state after a waiting period; do not mark a transaction abandoned the moment a request starts simply because there is no response in the same second.
 
-## 3. Các loại metric và khi nào dùng
+## 3. Metric types and when to use them
 
-| Loại | Mô tả | Ví dụ login |
+| Type | Description | Login Example |
 | --- | --- | --- |
-| **Counter** | Chỉ tăng, thường dùng cho số lần xảy ra | Số login completed, MFA denied |
-| **Gauge** | Giá trị có thể tăng/giảm | Số challenge đang pending, số worker đang xử lý |
-| **Histogram** | Phân phối giá trị theo bucket | Login duration, MFA latency |
-| **Summary** | Tính quantile ở client theo cách triển khai | Latency quantile, với hạn chế khi tổng hợp |
-| **Event** | Một sự kiện có thời điểm và context | login_succeeded, credential_revoked |
-| **Log** | Bản ghi có cấu trúc hoặc văn bản | Lỗi token exchange đã redacted |
-| **Trace** | Chuỗi span qua các service | Browser callback đến auth service và token endpoint |
-| **Audit record** | Bản ghi phục vụ trách nhiệm giải trình | Admin revoke session của một account |
+| **Counter** | Monotonically increasing, typically for occurrence counts | Logins completed, MFA denied |
+| **Gauge** | Value that can go up or down | Pending challenges, active workers |
+| **Histogram** | Value distribution across buckets | Login duration, MFA latency |
+| **Summary** | Computes client-side quantiles by implementation | Latency quantiles, with aggregation limits |
+| **Event** | A point-in-time occurrence with context | `login_succeeded`, `credential_revoked` |
+| **Log** | Structured or text record | Redacted token exchange error |
+| **Trace** | Chain of spans across services | Browser callback to auth service and token endpoint |
+| **Audit record** | Record serving accountability | Admin revokes a user's session |
 
-Counter phù hợp để tính rate qua thời gian. Histogram phù hợp để xem phân phối latency và tính quantile ở hệ thống giám sát. Gauge hữu ích cho backlog/pending state nhưng không nên dùng để đếm sự kiện tích lũy.
+Counters are suited for computing rates over time. Histograms are suited for inspecting latency distributions and computing quantiles in the monitoring backend. Gauges are useful for backlogs/pending states, not for counting cumulative events.
 
-Event và audit record có thể lưu từng lần xảy ra; metric thường tổng hợp nhiều lần. Không thay event/audit bằng counter nếu cần điều tra sau sự cố.
+Events and audit records can store individual occurrences; metrics usually aggregate many occurrences. Do not replace events/audits with counters when post-incident investigation is required.
 
-## 4. Định nghĩa login metric cốt lõi
+## 4. Defining core login metrics
 
-Metric cần có tên, đơn vị, thời điểm tăng, mẫu số, phạm vi và quy tắc loại trừ. Nếu hai dashboard dùng cùng tên nhưng mẫu số khác nhau, chúng có thể dẫn đến quyết định sai.
+Metrics require a name, unit, increment point, denominator, scope, and exclusion rules. If two dashboards share a name but use different denominators, they can lead to wrong decisions.
 
 ### Login attempts started
 
-Số transaction đăng nhập mới được khởi tạo. Tăng một lần tại điểm server chấp nhận bắt đầu transaction, sau khi request đã qua kiểm tra định dạng và chống spam cơ bản.
+Number of newly initiated login transactions. Increment once when the server accepts the start of a transaction, after passing format and basic anti-spam checks.
 
-Không tăng counter này ở mọi lần retry HTTP của cùng transaction. Nếu client tạo transaction ID mới mỗi lần retry, cần deduplicate theo idempotency/correlation semantics hoặc ghi nhận riêng số request retry.
+Do not increment this counter on every HTTP retry of the same transaction. If the client generates a new transaction ID on every retry, deduplicate via idempotency/correlation semantics or track retry requests separately.
 
 ### Login attempts completed
 
-Số transaction đã có outcome cuối cùng. Nên tách theo kết quả hữu hạn như success, invalid_credential, mfa_denied, policy_denied, provider_error hoặc timeout.
+Number of transactions that reached a final outcome. Separate by finite outcomes such as `success`, `invalid_credential`, `mfa_denied`, `policy_denied`, `provider_error`, or `timeout`.
 
-Không coi mọi HTTP 4xx là login failure. Một request thiếu field hoặc sai protocol có thể bị từ chối trước khi có authentication transaction hợp lệ.
+Do not treat every HTTP 4xx as a login failure. A request missing a field or violating the protocol may be rejected before a valid authentication transaction even exists.
 
 ### Login success rate
 
-Một định nghĩa có thể dùng:
+A usable definition:
 
 ```text
 success_rate =
@@ -164,13 +164,13 @@ success_rate =
     (successful_completed_transactions + failed_authentication_transactions)
 ```
 
-Mẫu số chỉ gồm các transaction đã đi tới kết quả xác thực success hoặc failure. Blocked, cancelled và provider error nên được báo riêng để tránh làm sai ý nghĩa. Nếu tổ chức muốn tính blocked vào một chỉ số khác, phải đặt tên rõ và công bố semantics.
+The denominator includes only transactions that reached an authentication `success` or `failure` outcome. `blocked`, `cancelled`, and `provider_error` should be reported separately to avoid distorting the meaning. If an organization wants to include `blocked` in another metric, it must name it clearly and publish its semantics.
 
-Không tính success rate bằng số session hiện còn hoạt động chia cho số login attempts trong cùng cửa sổ; session có thể tồn tại nhiều ngày và không cùng cohort.
+Do not calculate success rate by dividing currently active sessions by login attempts in the same window; sessions can live for days and belong to a different cohort.
 
 ### Login failure rate
 
-Có thể tính trên cùng mẫu số với success rate:
+Can be calculated over the same denominator as success rate:
 
 ```text
 failure_rate =
@@ -179,82 +179,82 @@ failure_rate =
     (successful_completed_transactions + failed_authentication_transactions)
 ```
 
-Theo dõi failure theo method và category. Tỷ lệ invalid credential cao có thể là typo hoặc credential stuffing; provider error cao thường là sự cố kỹ thuật.
+Track failures by method and category. High invalid credential rates may indicate typos or credential stuffing; high provider errors typically indicate a technical incident.
 
-### Completion rate và abandonment
+### Completion rate and abandonment
 
-Completion rate đo số transaction bắt đầu và hoàn tất trong cùng cohort. Với dữ liệu metric dạng rate theo cửa sổ, started và completed trong cùng 5 phút không nhất thiết thuộc cùng nhóm transaction vì transaction có thể kéo dài qua nhiều cửa sổ.
+Completion rate measures transactions started and completed within the same cohort. With windowed rate metrics, `started` and `completed` in the same 5-minute window do not necessarily belong to the same set of transactions because transactions can span multiple windows.
 
-Để đo chính xác funnel/abandonment, dùng event hoặc warehouse cohort theo transaction ID và thời gian bắt đầu. Có thể định nghĩa abandonment là transaction không có outcome sau timeout policy và không bị hủy có chủ đích.
+To measure funnels/abandonment accurately, use events or warehouse cohorts keyed by transaction ID and start time. Abandonment can be defined as transactions without an outcome after the policy timeout that were not intentionally cancelled.
 
 ### Login latency
 
-Đo thời gian từ khi server chấp nhận bắt đầu transaction đến khi transaction hoàn tất. Nên tách:
+Measures elapsed time from when the server accepts the start of a transaction until completion. Separate into:
 
 - Primary credential verification latency.
 - MFA challenge wait/verification latency.
 - Federation redirect/callback latency.
 - Token issuance/session creation latency.
 - End-to-end server processing latency.
-- Client-perceived latency nếu có telemetry client được thu thập có kiểm soát.
+- Client-perceived latency if client telemetry is collected in a controlled manner.
 
-Dùng histogram để xem p50, p90, p95 và p99. Trung bình có thể che giấu một nhóm nhỏ người dùng phải chờ rất lâu. Không cộng thời gian chờ người dùng nhập OTP vào server processing latency nếu metric được định nghĩa là thời gian xử lý backend; đo user wait riêng.
+Use histograms to inspect p50, p90, p95, and p99. Averages can hide a small group of users waiting much longer. Do not include user OTP entry wait time in server processing latency if the metric is defined as backend processing time; measure user wait time separately.
 
-### Metric mẫu
+### Sample metrics
 
-| Metric | Loại | Đơn vị | Thời điểm ghi |
+| Metric | Type | Unit | When Recorded |
 | --- | --- | --- | --- |
-| auth_login_started_total | Counter | transaction | Khi bắt đầu transaction |
-| auth_login_completed_total | Counter | transaction | Khi transaction có outcome cuối |
-| auth_login_duration_seconds | Histogram | giây | Khi transaction kết thúc |
-| auth_primary_verification_total | Counter | lần | Sau khi kiểm tra credential chính |
-| auth_primary_verification_duration_seconds | Histogram | giây | Sau primary verification |
-| auth_mfa_challenges_issued_total | Counter | challenge | Khi phát hành challenge |
-| auth_mfa_challenges_completed_total | Counter | challenge | Khi challenge có outcome cuối |
-| auth_mfa_duration_seconds | Histogram | giây | Khi MFA verification kết thúc |
-| auth_token_issuance_total | Counter | token issuance | Khi phát hành hoặc thất bại |
-| auth_session_creation_total | Counter | session | Khi tạo session thành công/thất bại |
-| auth_rate_limit_decisions_total | Counter | decision | Khi policy rate limit quyết định |
-| auth_recovery_requests_total | Counter | request | Theo stage/outcome recovery |
+| `auth_login_started_total` | Counter | transaction | When transaction starts |
+| `auth_login_completed_total` | Counter | transaction | When transaction reaches final outcome |
+| `auth_login_duration_seconds` | Histogram | seconds | When transaction ends |
+| `auth_primary_verification_total` | Counter | attempts | After checking primary credential |
+| `auth_primary_verification_duration_seconds` | Histogram | seconds | After primary verification |
+| `auth_mfa_challenges_issued_total` | Counter | challenge | When issuing challenge |
+| `auth_mfa_challenges_completed_total` | Counter | challenge | When challenge reaches final outcome |
+| `auth_mfa_duration_seconds` | Histogram | seconds | When MFA verification ends |
+| `auth_token_issuance_total` | Counter | token issuance | Upon issuance or failure |
+| `auth_session_creation_total` | Counter | session | Upon session creation success/failure |
+| `auth_rate_limit_decisions_total` | Counter | decision | When rate limit policy decides |
+| `auth_recovery_requests_total` | Counter | request | By recovery stage/outcome |
 
-Tên và label cụ thể phụ thuộc telemetry stack. Điều quan trọng là mỗi metric có một điểm ghi duy nhất và semantics được tài liệu hóa.
+Exact names and labels depend on the telemetry stack. What matters is that each metric has a single point of emission and documented semantics.
 
-## 5. Metric theo phương thức xác thực
+## 5. Metrics by authentication method
 
-Không phải mọi phương thức đăng nhập có cùng các bước. Một dashboard cần phân biệt method để tìm bottleneck mà không tạo hàng nghìn series.
+Not all login methods share the same steps. A dashboard must distinguish methods to isolate bottlenecks without creating thousands of series.
 
 ### Password
 
-Có thể đo:
+Can measure:
 
-- Primary verification attempts và outcomes.
+- Primary verification attempts and outcomes.
 - Password hash verification latency.
 - Invalid credential rate.
-- Password reset initiated/completed.
-- Rate-limit decision và account lockout.
-- Credential stuffing signal theo network/device risk bucket đã được chuẩn hóa.
+- Password resets initiated/completed.
+- Rate-limit decisions and account lockouts.
+- Credential stuffing signals by normalized network/device risk bucket.
 
-Không ghi password, password hash, username hoặc email vào metric label. Không dùng chuỗi exception từ password verifier làm reason label.
+Do not put passwords, password hashes, usernames, or emails into metric labels. Do not use exception strings from the password verifier as reason labels.
 
 ### Passkey/WebAuthn
 
-Có thể đo:
+Can measure:
 
 - Registration ceremony started/completed/failed.
 - Authentication assertion started/completed/failed.
-- Challenge expiry và challenge replay detected.
+- Challenge expiry and challenge replay detected.
 - User verification required/satisfied.
 - Signature verification latency.
-- Credential not found, revoked hoặc invalidated outcomes.
+- Credential not found, revoked, or invalidated outcomes.
 
-Không ghi challenge, credential ID, public key fingerprint hoặc user handle vào metric label. Những giá trị đó có thể được tham chiếu trong event bảo mật có kiểm soát nếu thực sự cần.
+Do not put challenges, credential IDs, public key fingerprints, or user handles into metric labels. Such values can be referenced in controlled security events if genuinely required.
 
 ### MFA
 
-Các metric hữu ích:
+Useful metrics:
 
-- Challenge issued.
-- Challenge completed.
+- Challenges issued.
+- Challenges completed.
 - User denied.
 - Challenge expired.
 - Verification invalid.
@@ -262,60 +262,60 @@ Các metric hữu ích:
 - Push delivery latency.
 - Number of prompts per transaction.
 - MFA fallback selected.
-- MFA fatigue/risk policy intervention.
+- MFA fatigue/risk policy interventions.
 
-Tỷ lệ challenge completion cần phân biệt challenge được phát hành với challenge đã có outcome. Một challenge pending chưa phải thất bại. Push notification được gửi thành công cũng không có nghĩa người dùng đã approve.
+Challenge completion rates must distinguish issued challenges from challenges that reached an outcome. A pending challenge is not yet a failure. A successfully sent push notification does not mean the user approved it.
 
-### Federation: OIDC và SAML
+### Federation: OIDC and SAML
 
-Đo riêng:
+Measure separately:
 
-- Authorization request initiated.
-- Callback received.
-- State/nonce validation failure.
-- Token exchange success/failure.
-- ID token validation failure.
-- SAML response signature/issuer/audience/destination failure.
-- IdP timeout và metadata/JWKS fetch failure.
+- Authorization requests initiated.
+- Callbacks received.
+- State/nonce validation failures.
+- Token exchange successes/failures.
+- ID token validation failures.
+- SAML response signature/issuer/audience/destination failures.
+- IdP timeouts and metadata/JWKS fetch failures.
 - Federation end-to-end latency.
 
-Không ghi authorization code, state, nonce, ID token hoặc SAML assertion vào metric/log. Nếu cần trace một flow, dùng correlation ID ngẫu nhiên và giữ secret trong bộ nhớ xử lý.
+Do not log authorization codes, states, nonces, ID tokens, or SAML assertions in metrics or logs. To trace a flow, use a random correlation ID and keep secrets only in processing memory.
 
-### Token refresh và session
+### Token refresh and sessions
 
-Theo dõi:
+Track:
 
-- Refresh attempts/success/failure.
-- Refresh token reuse detection.
+- Refresh attempts/successes/failures.
+- Refresh token reuse detections.
 - Revocation request outcomes.
 - Session create/renew/revoke.
-- Concurrent session count ở dạng gauge tổng hợp hoặc event-derived metric.
+- Concurrent session count as an aggregated gauge or event-derived metric.
 - Session invalidation propagation delay.
-- Token provider latency/error.
+- Token provider latency/errors.
 
-Refresh token reuse có thể là tín hiệu compromise, nhưng cũng cần kiểm tra race do nhiều tab hoặc nhiều request refresh đồng thời. Không tự động coi mọi duplicate refresh là attacker; policy rotation/reuse detection cần phân biệt concurrency hợp lệ với reuse sau khi token family đã chuyển trạng thái.
+Refresh token reuse can signal compromise, but also check for race conditions from multiple tabs or concurrent refresh requests. Do not automatically treat every duplicate refresh as an attacker; rotation/reuse detection policies should distinguish legitimate concurrency from reuse after a token family has transitioned state.
 
-## 6. MFA và login funnel
+## 6. MFA and login funnels
 
-Funnel cho biết người dùng rời quy trình ở bước nào. Cần xác định các bước là event trong cùng transaction và không đếm retry thành một người dùng mới.
+Funnels show where users drop out of the process. Steps must be defined as events within the same transaction, without counting retries as new users.
 
-### Funnel minh họa
+### Illustrative funnel
 
-| Bước | Event | Chỉ số |
+| Step | Event | Metric |
 | --- | --- | --- |
-| 1 | login_started | Số transaction bắt đầu |
-| 2 | primary_auth_succeeded | Tỷ lệ qua credential chính |
-| 3 | mfa_challenge_issued | Số transaction cần MFA |
-| 4 | mfa_succeeded | Tỷ lệ MFA hoàn tất |
-| 5 | token_issued | Tỷ lệ cấp token |
-| 6 | session_created | Tỷ lệ tạo session |
-| 7 | login_completed | Tỷ lệ hoàn tất end-to-end |
+| 1 | `login_started` | Number of transactions started |
+| 2 | `primary_auth_succeeded` | Primary credential pass rate |
+| 3 | `mfa_challenge_issued` | Transactions requiring MFA |
+| 4 | `mfa_succeeded` | MFA completion rate |
+| 5 | `token_issued` | Token issuance rate |
+| 6 | `session_created` | Session creation rate |
+| 7 | `login_completed` | End-to-end completion rate |
 
-Nếu policy không yêu cầu MFA, transaction có thể đi từ primary auth tới token/session. Không tính các transaction không cần MFA là MFA failure.
+If policy does not require MFA, the transaction can proceed from primary auth directly to token/session. Do not count transactions not requiring MFA as MFA failures.
 
 ### MFA conversion
 
-Có thể định nghĩa theo cohort:
+Can be defined by cohort:
 
 ```text
 mfa_completion_rate =
@@ -324,47 +324,47 @@ mfa_completion_rate =
     mfa_challenges_issued_that_reached_outcome
 ```
 
-Cần báo thêm challenge pending/expired và thời gian chờ. Với push MFA, delivery success, prompt displayed và user approval là ba bước khác nhau.
+Also report pending/expired challenges and wait times. With push MFA, delivery success, prompt displayed, and user approval are three distinct steps.
 
-### Prompt count và fatigue
+### Prompt count and fatigue
 
-Theo dõi số prompt trung bình trên một login transaction, số prompt bị từ chối liên tiếp và tỷ lệ user deny. Prompt lặp bất thường có thể chỉ ra retry bug hoặc MFA fatigue attack. Metric tổng hợp giúp phát hiện xu hướng; điều tra account cụ thể cần security event với truy cập hạn chế.
+Track average prompts per login transaction, consecutive denied prompts, and user denial rates. Unusual prompt repetition may indicate a retry bug or an MFA fatigue attack. Aggregated metrics spot trends; investigating specific accounts requires security events with restricted access.
 
-### Không tối ưu completion bằng cách hạ bảo mật
+### Do not optimize completion by lowering security
 
-Nếu MFA completion giảm, không tự động bỏ MFA hoặc hạ assurance để tăng conversion. Phân tích delivery provider, UX, thiết bị, thời gian chờ và phương án authenticator. Quyết định thay đổi policy phải dựa trên risk assessment và được phê duyệt.
+If MFA completion drops, do not automatically disable MFA or downgrade assurance to boost conversion. Analyze the delivery provider, UX, devices, wait times, and authenticator options. Policy changes must be based on risk assessment and formally approved.
 
-## 7. Login metric cho SSO và identity federation
+## 7. Login metrics for SSO and identity federation
 
-SSO có thể làm trải nghiệm người dùng nhanh hơn nhưng thêm phụ thuộc vào IdP và callback flow.
+SSO can speed up user experience but introduces dependencies on IdPs and callback flows.
 
-### Các chỉ số cần theo dõi
+### Metrics to track
 
-- Số authorization request theo issuer/provider class.
-- Callback success/failure.
-- State mismatch và nonce mismatch.
-- Token endpoint timeout/error.
-- ID token validation failure theo category.
-- SAML response validation failure.
-- IdP discovery/JWKS/metadata refresh error.
+- Authorization requests by issuer/provider class.
+- Callback successes/failures.
+- State mismatches and nonce mismatches.
+- Token endpoint timeouts/errors.
+- ID token validation failures by category.
+- SAML response validation failures.
+- IdP discovery/JWKS/metadata refresh errors.
 - Federation round-trip latency.
-- Tỷ lệ fallback sang local authentication nếu policy cho phép.
+- Fallback rate to local authentication if policy allows.
 
-Provider label cần được kiểm soát. Nếu mỗi tenant có thể cấu hình URL/issuer tùy ý, không đưa issuer URL hoặc tenant ID vào label metric. Dùng nhóm provider hữu hạn, cấu hình alias được allowlist hoặc tổng hợp ở tầng analytics.
+Provider labels must be bounded. If each tenant can configure arbitrary URLs/issuers, do not put issuer URLs or tenant IDs into metric labels. Use finite provider classes, allowlisted aliases, or aggregate in the analytics layer.
 
-### Tách lỗi của ứng dụng và lỗi của IdP
+### Separating application errors from IdP errors
 
-Nếu callback không tới, có thể do browser/network hoặc IdP. Nếu token exchange timeout, có thể do IdP hoặc network. Nếu ID token invalid, có thể là clock skew, key rotation, issuer mismatch hoặc token giả.
+If a callback never arrives, it may be a browser/network issue or the IdP. If token exchange times out, it may be the IdP or the network. If an ID token is invalid, it may be clock skew, key rotation, issuer mismatch, or a forged token.
 
-Dùng trace/span và event reason category để xác định thành phần. Không coi mọi federation failure là lỗi người dùng.
+Use traces/spans and event reason categories to isolate the component. Do not treat every federation failure as a user error.
 
-## 8. Reliability: SLI và SLO cho login
+## 8. Reliability: SLIs and SLOs for login
 
-Login là một luồng quan trọng, nhưng SLO cần đo những gì dịch vụ có thể kiểm soát. Tỷ lệ người dùng nhập sai mật khẩu không phải là service availability failure.
+Login is a critical flow, yet SLOs must measure what the service controls. The rate of users mistyping passwords is not a service availability failure.
 
 ### Login availability SLI
 
-Một SLI có thể đo tỷ lệ transaction hợp lệ được xử lý mà không gặp lỗi kỹ thuật:
+An SLI can measure the proportion of eligible transactions processed without technical errors:
 
 ```text
 login_service_availability =
@@ -373,11 +373,11 @@ login_service_availability =
     eligible_login_transactions
 ```
 
-Định nghĩa eligible phải rõ. Có thể loại invalid credential, policy denied, user cancelled và rate-limited khỏi numerator/denominator availability, nhưng phải báo riêng. Provider outage, internal error và timeout do dịch vụ thường thuộc service error theo phạm vi SLO.
+The definition of `eligible` must be explicit. You can exclude `invalid_credential`, `policy_denied`, `user_cancelled`, and `rate_limited` from the availability numerator and denominator, while reporting them separately. Provider outages, internal errors, and service-side timeouts typically count as service errors within the SLO scope.
 
 ### Latency SLI
 
-Ví dụ:
+Example:
 
 ```text
 login_latency_sli =
@@ -386,228 +386,228 @@ login_latency_sli =
     eligible_completed_transactions
 ```
 
-Đặt target theo loại flow và trải nghiệm sản phẩm. Login password không MFA có thể có mục tiêu khác flow SSO có redirect và push MFA. Không gộp mọi method nếu điều đó che giấu sự cố ở một nhánh.
+Set targets by flow type and product experience. Password logins without MFA may have different targets than SSO flows with redirects and push MFA. Do not combine all methods if doing so masks an issue in one branch.
 
-### SLO và error budget
+### SLOs and error budgets
 
-SLO có thể gồm:
+SLOs may include:
 
-- Tỷ lệ login transaction không lỗi kỹ thuật trong cửa sổ 28 ngày.
-- Tỷ lệ transaction backend hoàn tất dưới ngưỡng latency.
-- Tỷ lệ token/session issuance thành công sau authentication.
-- Tính sẵn sàng của MFA provider integration.
+- Proportion of login transactions without technical errors over a 28-day window.
+- Proportion of backend transactions completing below a latency threshold.
+- Token/session issuance success rate after authentication.
+- Availability of MFA provider integrations.
 
-Không có một ngưỡng phổ quát cho mọi hệ thống. Đội sản phẩm và vận hành cần chọn mục tiêu dựa trên mức độ quan trọng, dữ liệu lịch sử và cam kết dịch vụ. Error budget giúp quyết định có nên ưu tiên reliability work trước khi phát hành tính năng mới.
+There is no universal threshold for all systems. Product and operations teams must choose targets based on criticality, historical data, and service commitments. Error budgets help decide whether reliability work should take priority before shipping new features.
 
-### Dependency SLO
+### Dependency SLOs
 
-Một login flow có thể phụ thuộc IdP, email/SMS provider, push service, database, KMS và session store. Theo dõi từng dependency để xác định lỗi đến từ đâu. Không cộng các latency độc lập một cách máy móc nếu chúng chạy song song.
+A login flow may depend on an IdP, email/SMS provider, push service, database, KMS, and session store. Track each dependency to isolate where errors originate. Do not mechanically sum independent latencies if dependencies execute in parallel.
 
-## 9. Security metric và phát hiện lạm dụng đăng nhập
+## 9. Security metrics and detecting login abuse
 
-Security metric tìm tín hiệu bất thường ở quy mô lớn. Một metric đơn lẻ hiếm khi chứng minh có tấn công; cần kết hợp nhiều tín hiệu, baseline và event điều tra.
+Security metrics look for anomalous signals at scale. A single metric rarely proves an attack; it must be combined with multiple signals, baselines, and investigative events.
 
 ### Credential stuffing
 
-Credential stuffing dùng username/password bị lộ từ dịch vụ khác để thử đăng nhập hàng loạt.
+Credential stuffing uses usernames/passwords leaked from other services to attempt logins en masse.
 
-Tín hiệu có thể gồm:
+Signals may include:
 
-- Invalid credential tăng trên nhiều account.
-- Nhiều account được thử từ một network/device fingerprint bucket.
-- Nhiều lần thử phân tán qua nhiều IP nhưng có đặc điểm client giống nhau.
-- Tỷ lệ success bất thường sau một chuỗi failure.
-- Nhiều account bị thử với cùng một mẫu mật khẩu hoặc automation pattern.
+- Rising invalid credentials across many accounts.
+- Many accounts attempted from one network/device fingerprint bucket.
+- Attempts distributed across many IPs with similar client characteristics.
+- Unusual success rates following a series of failures.
+- Many accounts tried with the same password pattern or automation pattern.
 
-Không thu thập password để phát hiện pattern. Dùng telemetry request, risk engine và threat intelligence được phép; không đưa raw IP/device fingerprint vào metric label.
+Do not collect passwords to detect patterns. Use request telemetry, risk engines, and authorized threat intelligence; do not put raw IPs/device fingerprints into metric labels.
 
 ### Password spraying
 
-Password spraying thử một số ít mật khẩu phổ biến trên nhiều account để tránh lockout theo từng account. Chỉ nhìn số lần thất bại trên một account có thể bỏ sót.
+Password spraying tries a small number of common passwords across many accounts to evade per-account lockouts. Looking solely at failure counts per account can miss it.
 
-Theo dõi aggregate theo network/device/risk bucket và số lượng account bị tác động. Dùng cửa sổ thời gian phù hợp, rate limit đa chiều và alert theo baseline.
+Track aggregates by network/device/risk bucket and the count of affected accounts. Use appropriate time windows, multi-dimensional rate limits, and baseline-driven alerts.
 
 ### MFA fatigue
 
-Attacker liên tục gửi push prompt để người dùng mệt mỏi và vô tình approve. Metric hữu ích:
+Attackers repeatedly send push prompts hoping the user becomes fatigued and accidentally approves. Useful metrics:
 
 - Push challenge count per transaction/account risk bucket.
-- Deny/timeout streak.
-- Prompt rate vượt policy.
-- Approval xảy ra sau nhiều lần deny.
-- MFA challenge được gửi khi không có primary auth transaction hợp lệ.
+- Deny/timeout streaks.
+- Prompt rate exceeding policy.
+- Approvals occurring after multiple denials.
+- MFA challenges sent when no valid primary auth transaction exists.
 
-Metric tổng hợp nên không có account ID label. Rule theo account cụ thể có thể chạy trên event/risk store với kiểm soát truy cập và retention.
+Aggregated metrics should not contain account ID labels. Account-specific rules can run on the event/risk store with proper access control and retention.
 
 ### Account enumeration
 
-Nếu response khác nhau giữa account tồn tại và không tồn tại, attacker có thể dò danh sách người dùng. Theo dõi số lượng request recovery/login theo endpoint, tỷ lệ response code/category và pattern probing. Public response nên tránh tiết lộ trạng thái account.
+If responses differ between existing and non-existing accounts, attackers can probe for user lists. Track recovery/login request counts per endpoint, response code/category ratios, and probing patterns. Public responses should avoid revealing account state.
 
-### Lockout và denial of service
+### Lockouts and denial of service
 
-Account lockout tăng có thể do attacker cố tình khóa tài khoản người dùng. Theo dõi lockout rate, số account bị ảnh hưởng, unlock/recovery volume và rate-limit action. Không dùng lockout làm biện pháp duy nhất vì attacker có thể gây denial of service cho nạn nhân.
+Rising account lockouts may indicate an attacker intentionally locking user accounts. Track lockout rates, affected account counts, unlock/recovery volumes, and rate-limit actions. Do not use lockout as the sole defense because attackers can cause denial of service to victims.
 
-### Metric không tự động kết luận attacker
+### Metrics do not automatically prove an attacker
 
-IP lạ, ASN mới, địa lý khác thường hoặc user-agent mới chỉ là tín hiệu. Người dùng có thể đi du lịch, dùng VPN, mạng di động hoặc thiết bị mới. Kết hợp risk scoring, device context, velocity, credential result và step-up policy; tránh khóa tài khoản chỉ từ một tín hiệu đơn.
+An unfamiliar IP, new ASN, unusual geography, or new user-agent is only a signal. Users may be traveling, using a VPN, on mobile networks, or on a new device. Combine risk scoring, device context, velocity, credential outcomes, and step-up policies; avoid locking accounts based on a single signal alone.
 
-## 10. Thiết kế metric name và label an toàn
+## 10. Designing safe metric names and labels
 
-Prometheus-style metric thường gắn label để phân nhóm. Label không kiểm soát có thể làm cardinality tăng mạnh, tăng chi phí và gây mất ổn định hệ thống giám sát.
+Prometheus-style metrics often attach labels for grouping. Uncontrolled labels can cause cardinality explosions, drive up costs, and destabilize monitoring systems.
 
-### Label hữu hạn
+### Bounded labels
 
-Ví dụ label có thể dùng nếu taxonomy được kiểm soát:
+Example labels usable if the taxonomy is controlled:
 
-- method: password, passkey, totp, push, oidc, saml.
-- result: success, invalid_credential, denied, timeout, provider_error.
-- client_type: web, ios, android, service.
-- factor: totp, push, security_key, platform_authenticator.
-- provider_class: enterprise_idp, social_idp, internal, other.
-- environment: production, staging.
+- `method`: `password`, `passkey`, `totp`, `push`, `oidc`, `saml`.
+- `result`: `success`, `invalid_credential`, `denied`, `timeout`, `provider_error`.
+- `client_type`: `web`, `ios`, `android`, `service`.
+- `factor`: `totp`, `push`, `security_key`, `platform_authenticator`.
+- `provider_class`: `enterprise_idp`, `social_idp`, `internal`, `other`.
+- `environment`: `production`, `staging`.
 
-Chỉ dùng nhãn có tập giá trị hữu hạn và được quản lý. Nếu label đến từ cấu hình tenant hoặc provider do người dùng tự đặt, cần chuẩn hóa thành nhóm cố định trước khi đưa vào metrics.
+Only use labels with finite, managed value sets. If labels come from tenant configs or user-defined providers, normalize them into fixed buckets before emitting to metrics.
 
-### Không dùng làm label
+### Do not use as labels
 
-Không đưa các giá trị sau vào label metric:
+Never put these values into metric labels:
 
-- Username, email, phone number hoặc subject ID.
-- Raw IP address hoặc full user-agent.
-- Session ID, transaction ID, correlation ID.
-- Access token, refresh token, authorization code, state hoặc nonce.
-- Credential ID, device ID hoặc certificate serial number không giới hạn.
-- URL/path có ID động hoặc exception message.
-- Tenant ID tùy ý nếu số tenant lớn.
+- Username, email, phone number, or subject ID.
+- Raw IP address or full user-agent.
+- Session ID, transaction ID, or correlation ID.
+- Access token, refresh token, authorization code, state, or nonce.
+- Unbounded credential ID, device ID, or certificate serial number.
+- URLs/paths with dynamic IDs or exception messages.
+- Arbitrary tenant IDs when the tenant count is large.
 
-Những giá trị này có thể chứa PII, secret hoặc tạo hàng triệu time series. Nếu cần điều tra, dùng event/log có schema, quyền truy cập, redaction và retention riêng.
+These values can contain PII, secrets, or generate millions of time series. When investigation is needed, use schema-bound events/logs with dedicated access controls, redaction, and retention.
 
 ### Cardinality
 
-Cardinality là số tổ hợp label khác nhau. Một metric có 5 method, 6 result và 3 client_type có tối đa 90 series cho các label đó. Nếu thêm user ID với hàng triệu giá trị, số series có thể bùng nổ.
+Cardinality is the number of distinct label combinations. A metric with 5 methods, 6 results, and 3 client types has at most 90 series for those labels. Adding a user ID with millions of values causes series count to explode.
 
-Giữ label set nhỏ, dùng enum và kiểm tra cardinality trong review. Không thêm label mới chỉ để trả lời một câu hỏi điều tra tạm thời; dùng log/event analytics cho truy vấn chi tiết.
+Keep label sets small, use enums, and check cardinality in code reviews. Do not add new labels just to answer an ad-hoc investigative question; use log/event analytics for detailed queries.
 
-## 11. Privacy, security và data minimization
+## 11. Privacy, security, and data minimization
 
-Login telemetry chứa thông tin nhạy cảm về hành vi truy cập. Cần thu thập đủ để vận hành và phát hiện rủi ro, nhưng không giữ bí mật xác thực hoặc dữ liệu cá nhân không cần thiết.
+Login telemetry contains sensitive information about access behavior. Collect enough to operate and detect risks, without retaining authentication secrets or unnecessary personal data.
 
-### Tuyệt đối không ghi
+### Strictly never log
 
-- Password hoặc password hash.
-- OTP, TOTP seed, recovery code.
-- Access token, refresh token, ID token, authorization code.
-- Private key, client secret hoặc signing key.
-- Raw assertion, full SAML response hoặc WebAuthn challenge/proof.
-- Session cookie hoặc bearer authorization header.
+- Passwords or password hashes.
+- OTPs, TOTP seeds, or recovery codes.
+- Access tokens, refresh tokens, ID tokens, or authorization codes.
+- Private keys, client secrets, or signing keys.
+- Raw assertions, full SAML responses, or WebAuthn challenges/proofs.
+- Session cookies or bearer authorization headers.
 
-### Giới hạn dữ liệu định danh
+### Limiting identifying data
 
-Nếu cần nối sự kiện trong một khoảng thời gian, dùng pseudonymous subject reference hoặc keyed hash có rotation/retention và quyền truy cập phù hợp. Hash email không tự động biến email thành dữ liệu vô danh; không gian email có thể bị dò từ điển. Không đưa pseudonymous subject reference vào metric label.
+If events must be linked over a period, use a pseudonymous subject reference or keyed hash with rotation/retention and appropriate access controls. Hashing an email does not automatically make it anonymous; the email space is susceptible to dictionary attacks. Do not put pseudonymous subject references into metric labels.
 
-IP address và device signals có thể là dữ liệu cá nhân hoặc nhạy cảm theo luật/chính sách. Chỉ xử lý khi có mục đích rõ, giới hạn retention, access control, masking/aggregation và cơ sở pháp lý phù hợp.
+IP addresses and device signals may be personal or sensitive data under laws/policies. Process them only with a clear purpose, bounded retention, access controls, masking/aggregation, and an appropriate legal basis.
 
-### Retention theo mục đích
+### Retention by purpose
 
-- Metric tổng hợp có thể giữ lâu hơn event chi tiết.
-- Security event cần retention theo threat model, điều tra và nghĩa vụ pháp lý.
-- Audit record cần chính sách retention và chống sửa đổi.
-- Trace có thể sampling; không sampling mất toàn bộ lỗi hiếm nếu cần điều tra.
-- Khi kết thúc retention, xóa hoặc aggregate dữ liệu theo policy.
+- Aggregated metrics can be kept longer than detailed events.
+- Security events need retention aligned with threat models, investigations, and legal obligations.
+- Audit records require retention policies and tamper resistance.
+- Traces can be sampled; do not sample away all rare errors if investigation requires them.
+- When retention expires, delete or aggregate data per policy.
 
-## 12. Event schema và correlation
+## 12. Event schema and correlation
 
-Metric cho xu hướng; event giúp nối các bước của một transaction. Một schema event ổn định giúp các service không tự phát minh tên và ý nghĩa khác nhau.
+Metrics show trends; events connect the steps of a transaction. A stable event schema prevents services from inventing divergent names and meanings.
 
-### Event fields gợi ý
+### Suggested event fields
 
-| Field | Ý nghĩa | Quy tắc |
+| Field | Meaning | Rules |
 | --- | --- | --- |
-| event_name | login_started, mfa_denied, login_succeeded | Enum ổn định |
-| event_time | Thời điểm xảy ra | UTC, độ chính xác phù hợp |
-| observed_time | Thời điểm collector nhận event | Hữu ích đo ingest delay |
-| transaction_ref | Correlation reference | Ngẫu nhiên, không dùng làm metric label |
-| subject_ref | Pseudonymous subject reference | Chỉ ở event store có kiểm soát |
-| client_type | web, ios, android, service | Enum |
-| auth_method | password, passkey, oidc, saml | Enum |
-| factor | totp, push, security_key | Nullable, enum |
-| outcome | success/failure/blocked/timeout | Enum |
-| reason_category | invalid_credential, provider_error | Không chứa exception text |
-| duration_ms | Thời lượng bước | Không âm, đơn vị rõ |
-| issuer_class | Nhóm issuer | Không lưu URL tùy ý |
-| policy_version | Phiên bản policy | Giúp giải thích quyết định |
-| trace_id | Liên kết trace | Không chứa credential |
-| schema_version | Phiên bản event schema | Hỗ trợ migration |
+| `event_name` | `login_started`, `mfa_denied`, `login_succeeded` | Stable enum |
+| `event_time` | Occurrence timestamp | UTC, appropriate precision |
+| `observed_time` | Collector receipt timestamp | Useful for measuring ingest delay |
+| `transaction_ref` | Correlation reference | Random, not used as metric label |
+| `subject_ref` | Pseudonymous subject reference | Only in controlled event store |
+| `client_type` | `web`, `ios`, `android`, `service` | Enum |
+| `auth_method` | `password`, `passkey`, `oidc`, `saml` | Enum |
+| `factor` | `totp`, `push`, `security_key` | Nullable, enum |
+| `outcome` | `success`/`failure`/`blocked`/`timeout` | Enum |
+| `reason_category` | `invalid_credential`, `provider_error` | No exception text |
+| `duration_ms` | Step duration | Non-negative, clear unit |
+| `issuer_class` | Issuer group | Do not store arbitrary URLs |
+| `policy_version` | Policy version | Helps explain decisions |
+| `trace_id` | Trace link | Contains no credentials |
+| `schema_version` | Event schema version | Supports migration |
 
-Không phải event nào cũng cần mọi field. Event collector phải validate schema, giới hạn kích thước, chuẩn hóa thời gian và loại bỏ secret. Không tin field subject/role/tenant do client tự khai; backend phải dựng từ context đã xác minh.
+Not every event needs every field. Event collectors must validate schemas, enforce size limits, normalize timestamps, and strip secrets. Do not trust client-asserted `subject`/`role`/`tenant` fields; the backend must construct them from verified context.
 
-### Correlation qua nhiều service
+### Cross-service correlation
 
-Dùng trace ID hoặc transaction reference ngẫu nhiên để nối gateway, auth service, MFA provider adapter và token service. Không dùng token hoặc session ID làm correlation ID. Nếu truyền context qua redirect federation, giữ reference phía server hoặc state transaction có bảo vệ; không đưa dữ liệu nhạy cảm vào query string.
+Use a trace ID or random transaction reference to link the gateway, auth service, MFA provider adapter, and token service. Do not use tokens or session IDs as correlation IDs. When passing context across federation redirects, keep references server-side or in protected transaction state; never put sensitive data in query strings.
 
-### Event delivery và duplicate
+### Event delivery and duplicates
 
-Telemetry pipeline có thể at-least-once nên consumer có thể nhận event trùng. Dùng event ID và deduplication nếu cần đếm chính xác. Metric được increment tại service source một lần theo transaction lifecycle; không increment lại khi event được replay trong analytics.
+Telemetry pipelines can be at-least-once, meaning consumers can receive duplicate events. Use event IDs and deduplication when exact counts are required. Metrics are incremented once at the source service per transaction lifecycle; do not re-increment them when replaying events in analytics.
 
-Theo dõi dropped events, queue lag, schema rejection và ingest delay. Nếu telemetry bị mất, dashboard có thể trông bình thường trong khi hệ thống không ghi nhận được sự cố.
+Monitor dropped events, queue lag, schema rejections, and ingest delay. If telemetry is lost, dashboards may look normal while the system fails to record an incident.
 
-## 13. Dashboard và alert
+## 13. Dashboards and alerts
 
-Dashboard nên giúp người trực hiểu tình hình trong vài giây, sau đó đi sâu theo method/provider/outcome. Không nhồi quá nhiều chart hoặc label vào một màn hình.
+Dashboards should help on-call engineers grasp the situation in seconds, then drill down by method/provider/outcome. Do not cram too many charts or labels onto one screen.
 
-### Dashboard vận hành login
+### Login operations dashboard
 
-Các panel gợi ý:
+Suggested panels:
 
-1. Login started/completed per second.
-2. Success/failure rate theo method.
+1. Logins started/completed per second.
+2. Success/failure rates by method.
 3. p50/p95/p99 login duration.
-4. Primary verification và MFA latency.
-5. Provider error/timeout theo provider class.
+4. Primary verification and MFA latency.
+5. Provider errors/timeouts by provider class.
 6. Token issuance/session creation errors.
-7. Rate-limit và policy-deny decisions.
-8. Recovery request volume và completion trend.
-9. Telemetry ingest delay/dropped event.
-10. SLO burn rate và error budget còn lại.
+7. Rate-limit and policy-deny decisions.
+8. Recovery request volume and completion trend.
+9. Telemetry ingest delay/dropped events.
+10. SLO burn rate and remaining error budget.
 
-### Dashboard security
+### Security dashboard
 
 - Invalid credential velocity.
-- Tỷ lệ failure trên các account/risk bucket đã aggregate.
-- MFA deny/timeout/prompt burst.
-- Lockout và recovery surge.
-- Refresh-token reuse detection.
-- Challenge replay detection.
-- Login từ risk bucket bất thường.
-- Session creation/revocation anomaly.
-- Admin/security action liên quan account hoặc authenticator.
+- Failure rates across aggregated account/risk buckets.
+- MFA deny/timeout/prompt bursts.
+- Lockout and recovery surges.
+- Refresh-token reuse detections.
+- Challenge replay detections.
+- Logins from unusual risk buckets.
+- Session creation/revocation anomalies.
+- Admin/security actions involving accounts or authenticators.
 
-Dashboard security không cần hiển thị raw email/IP cho mọi người xem. Điều tra chi tiết phải qua workflow có phân quyền.
+Security dashboards do not need to display raw emails/IPs to every viewer. Detailed investigations must go through an access-controlled workflow.
 
-### Alert cần có ngữ cảnh
+### Alerts need context
 
-Một alert tốt có:
+A good alert includes:
 
-- Metric và condition cụ thể.
-- Cửa sổ đánh giá.
-- Ngưỡng tuyệt đối hoặc baseline.
-- Mức độ ảnh hưởng.
-- Nhóm owner/on-call.
-- Dashboard/runbook liên quan.
-- Hành động đầu tiên an toàn.
-- Cách phân biệt sự cố provider với tấn công.
+- Specific metric and condition.
+- Evaluation window.
+- Absolute or baseline threshold.
+- Impact scope.
+- Owner/on-call team.
+- Related dashboard/runbook.
+- Safe first action.
+- How to distinguish a provider incident from an attack.
 
-Không alert cho mọi spike ngắn. Dùng duration, multi-window hoặc burn-rate alert để giảm noise. Với credential stuffing, có thể kết hợp ngưỡng failure, số account bị tác động và nguồn/risk bucket; không chỉ dựa tổng failure.
+Do not alert on every brief spike. Use duration, multi-window, or burn-rate alerts to reduce noise. For credential stuffing, combine failure thresholds, affected account counts, and source/risk buckets; do not rely solely on total failures.
 
-### Ngưỡng không phổ quát
+### No universal thresholds
 
-Không áp dụng một tỷ lệ login failure hoặc p95 latency chung cho mọi hệ thống. Hãy dùng baseline theo giờ/ngày, method, khu vực, client version và mùa vụ; đặt ngưỡng dựa trên dữ liệu thực tế, SLO và hậu quả rủi ro.
+Do not apply a single login failure rate or p95 latency across all systems. Use baselines by hour/day, method, region, client version, and seasonality; set thresholds based on actual data, SLOs, and risk consequences.
 
-## 14. Prometheus và PromQL minh họa
+## 14. Illustrative Prometheus and PromQL
 
-Giả sử hệ thống xuất metric với label hữu hạn method, result và client_type.
+Assume the system exports metrics with bounded labels `method`, `result`, and `client_type`.
 
-### Đếm tốc độ login hoàn tất
+### Completed login rate
 
 ```promql
 sum by (method) (
@@ -615,7 +615,7 @@ sum by (method) (
 )
 ```
 
-### Success rate trên authentication outcomes
+### Success rate on authentication outcomes
 
 ```promql
 sum(rate(auth_login_completed_total{result="success"}[5m]))
@@ -625,7 +625,7 @@ sum(rate(auth_login_completed_total{result="success"}[5m]))
 )
 ```
 
-Trong ví dụ này, provider_error, timeout, blocked và cancelled được báo riêng; mẫu số chỉ gồm outcome xác thực success hoặc failure. Nếu taxonomy khác, phải cập nhật cả biểu thức và tài liệu định nghĩa.
+In this example, `provider_error`, `timeout`, `blocked`, and `cancelled` are reported separately; the denominator includes only authentication `success` or `failure` outcomes. If the taxonomy differs, update both the expression and the definition docs.
 
 ### Provider error rate
 
@@ -658,11 +658,11 @@ sum(rate(auth_mfa_challenges_completed_total{result="denied"}[10m]))
 )
 ```
 
-Các query chỉ minh họa. Metric name, label và result enum phải khớp instrumentation thực tế. Biểu thức so sánh mẫu số với 0 để không phát ra tỷ lệ khi chưa có traffic; dashboard nên hiển thị “no data” thay vì khiến người xem hiểu nhầm tỷ lệ là 0%. Không thay mẫu số bằng một hằng số lớn như 1 vì điều đó làm sai tỷ lệ khi tốc độ request thấp hơn một request mỗi giây.
+These queries are illustrative only. Metric names, labels, and result enums must match actual instrumentation. Comparing the denominator against 0 prevents emitting a ratio when there is no traffic; dashboards should show “no data” rather than misleading viewers into thinking the rate is 0%. Do not replace the denominator with a constant like 1, which distorts ratios when request rates are below one request per second.
 
-## 15. Java: instrument login bằng Micrometer
+## 15. Java: instrumenting login with Micrometer
 
-Ví dụ dưới đây minh họa cách ghi counter và timer với label hữu hạn. Không đưa username, email, IP, token, transaction ID hoặc exception message vào tag.
+The example below illustrates recording counters and timers with bounded labels. Do not put usernames, emails, IPs, tokens, transaction IDs, or exception messages into tags.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -744,9 +744,9 @@ final class LoginMetrics {
 }
 ```
 
-Trong ứng dụng thật, có thể giữ Counter/Timer reference hoặc dùng Observation API để giảm lookup lặp lại. Chỉ gọi started một lần cho transaction và completed đúng một lần khi có outcome cuối. Nếu request retry, deduplicate ở lifecycle layer hoặc định nghĩa retry metric riêng.
+In a real application, you can cache Counter/Timer references or use the Observation API to reduce repeated lookups. Call `started` once per transaction and `completed` strictly once when a final outcome is reached. If requests retry, deduplicate at the lifecycle layer or define a separate retry metric.
 
-### Instrument ở ranh giới xử lý
+### Instrumenting at the processing boundary
 
 ```java
 long startNanos = System.nanoTime();
@@ -765,9 +765,9 @@ try {
 }
 ```
 
-Đoạn pseudocode cần được điều chỉnh cho luồng thực tế: result phải được khởi tạo an toàn cho mọi nhánh, và chỉ hoàn tất metric một lần. Nếu exception xảy ra trước khi có transaction hợp lệ, ghi request validation metric riêng thay vì giả thành login attempt. Không ghi exception message vào label.
+This pseudocode must be adapted for real flows: `result` must be safely initialized for every branch, and the metric must complete only once. If an exception occurs before a valid transaction exists, record a separate request-validation metric rather than treating it as a login attempt. Do not put exception messages into labels.
 
-### Metric cho MFA
+### Metrics for MFA
 
 ```java
 void recordMfaOutcome(
@@ -784,127 +784,127 @@ void recordMfaOutcome(
 }
 ```
 
-Trong production, dùng enum hoặc allowlist cho factor/result; không truyền chuỗi trực tiếp từ request. Challenge issued và challenge outcome nên là hai sự kiện/metric riêng để đo pending và completion đúng nghĩa.
+In production, use enums or allowlists for `factor`/`result`; never pass raw strings directly from requests. Challenge issued and challenge outcome should be two separate events/metrics to properly measure pending and completion states.
 
-## 16. Chất lượng metric và kiểm thử instrumentation
+## 16. Metric quality and testing instrumentation
 
-Metric sai có thể nguy hiểm như không có metric: dashboard tạo cảm giác an toàn giả hoặc alert khiến on-call bỏ qua tín hiệu thật.
+Inaccurate metrics can be as dangerous as having no metrics: dashboards create a false sense of security or alerts cause on-call engineers to ignore real signals.
 
-### Các lỗi cần kiểm tra
+### Failure modes to check
 
-- Counter bị tăng hai lần khi retry hoặc callback lặp.
-- Transaction bắt đầu nhưng không bao giờ ghi outcome.
-- Login success ghi trước khi session/token được tạo thành công.
-- Provider timeout bị gán nhầm invalid credential.
-- MFA challenge issue được coi là MFA success.
-- Latency đo cả thời gian chờ người dùng nhưng dashboard gọi là server processing.
-- Label chứa user ID hoặc URL động.
-- Result enum thay đổi nhưng PromQL không được cập nhật.
-- Một service increment cùng metric cho cùng transaction với gateway.
-- Metric bị mất khi collector hoặc exporter lỗi.
-- Clock giữa các service lệch làm event order sai.
-- Sampling trace làm mất lỗi hiếm mà không có counter tổng hợp.
+- Counters incremented twice on retries or duplicate callbacks.
+- Transactions started that never record an outcome.
+- Login success recorded before the session/token is actually created.
+- Provider timeout misclassified as `invalid_credential`.
+- MFA challenge issuance treated as MFA success.
+- Latency including user wait time while dashboards label it server processing.
+- Labels containing user IDs or dynamic URLs.
+- Result enum changed without updating PromQL queries.
+- A backend service incrementing the same metric for the same transaction as the gateway.
+- Metrics lost when collectors or exporters fail.
+- Clock skew between services corrupting event ordering.
+- Trace sampling dropping rare errors without aggregated counters.
 
-### Bảng kiểm thử
+### Test matrix
 
-| Trường hợp | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected Result |
 | --- | --- | --- |
-| Login success | Credential hợp lệ và session được tạo | Started +1, completed success +1, timer ghi một lần |
-| Invalid password | Credential sai | Completed invalid_credential, không gán provider_error |
-| MFA denied | Người dùng từ chối | MFA denied và login outcome đúng policy |
-| MFA pending | Challenge mới được phát hành | Issued tăng, chưa tăng approved/denied |
-| MFA expired | Challenge hết hạn | Expired tăng, transaction kết thúc theo policy |
-| Provider outage | IdP/MFA timeout | Provider error/timeout tách biệt invalid credential |
-| Token issuance failure | Primary auth đúng nhưng token service lỗi | Login chưa được tính success |
-| Session store failure | Không tạo được session bắt buộc | Transaction không thành công |
-| Client cancellation | Người dùng đóng flow | Cancelled/abandoned theo định nghĩa, không tính invalid credential |
-| Retry duplicate | Cùng transaction callback đến hai lần | Completed chỉ ghi một lần |
-| Concurrent request | Hai node xử lý cùng transaction | Counter không bị nhân đôi theo semantics |
-| Unknown method | Request có method không nằm allowlist | Từ chối/normalize; không tạo label tùy ý |
-| High-cardinality input | Gửi user ID, IP, URL động vào tag | Instrumentation không chấp nhận label |
-| Secret redaction | Kiểm tra log và metric | Không có token, OTP, password hoặc challenge |
-| Latency bucket | Request nhanh và chậm | Histogram ghi đúng đơn vị và bucket |
-| Clock skew | Event time lệch giữa service | Observed time và event time phân biệt |
-| Telemetry outage | Exporter/collector không khả dụng | Ứng dụng vẫn có hành vi theo policy; có alert về telemetry |
-| Schema change | Thêm outcome mới | Dashboard/alert được cập nhật có kiểm soát |
-| No traffic | Không có login transaction | Dashboard hiển thị no data, không gây hiểu nhầm 0% |
-| Passkey failure | Credential không tồn tại hoặc bị revoke | Category rõ, không gộp internal error |
-| OIDC state mismatch | Callback state sai | Security event; không ghi state thô |
-| Refresh token reuse | Token family phát hiện reuse | Metric risk tăng và event có correlation |
-| Credential stuffing simulation | Nhiều account bị thử nhanh | Detection rule kích hoạt theo baseline |
-| Password spraying simulation | Thử ít lần trên nhiều account | Aggregate detector phát hiện pattern phân tán |
-| MFA fatigue simulation | Nhiều prompt bị deny/timeout | Alert theo prompt velocity và deny streak |
-| Account enumeration | Request dò account tồn tại | Public response không tiết lộ account state |
-| Event duplicate | Collector nhận event lặp | Dedup hoặc đếm theo semantics đã định |
-| Metric label audit | Kiểm tra toàn bộ label | Không có PII/secret hoặc ID không giới hạn |
+| Login success | Valid credentials and session created | Started +1, completed success +1, timer recorded once |
+| Invalid password | Wrong credential | Completed `invalid_credential`, not classified as `provider_error` |
+| MFA denied | User denies | MFA denied and login outcome match policy |
+| MFA pending | New challenge issued | Issued increments; approved/denied not yet incremented |
+| MFA expired | Challenge expires | Expired increments; transaction ends per policy |
+| Provider outage | IdP/MFA timeout | Provider error/timeout separated from invalid credential |
+| Token issuance failure | Primary auth passes but token service errors | Login not counted as success |
+| Session store failure | Mandatory session cannot be created | Transaction does not succeed |
+| Client cancellation | User exits flow | Cancelled/abandoned per definition, not invalid credential |
+| Retry duplicate | Same transaction callback arrives twice | Completed recorded only once |
+| Concurrent request | Two nodes process the same transaction | Counter not doubled under semantics |
+| Unknown method | Request carries method outside allowlist | Rejected/normalized; no arbitrary label created |
+| High-cardinality input | User ID, IP, dynamic URL passed to tag | Instrumentation rejects the label |
+| Secret redaction | Inspect logs and metrics | No token, OTP, password, or challenge present |
+| Latency buckets | Fast and slow requests | Histogram records right units and buckets |
+| Clock skew | Event times drift across services | Observed time and event time distinguished |
+| Telemetry outage | Exporter/collector unavailable | Application still enforces policy; telemetry alert fires |
+| Schema change | New outcome added | Dashboards/alerts updated in a controlled way |
+| No traffic | No login transactions | Dashboard shows no data, not a misleading 0% |
+| Passkey failure | Credential missing or revoked | Clear category, not lumped into internal error |
+| OIDC state mismatch | Callback state wrong | Security event emitted; raw state not logged |
+| Refresh token reuse | Token family detects reuse | Risk metric rises and event includes correlation |
+| Credential stuffing simulation | Many accounts tried rapidly | Detection rule triggers against baseline |
+| Password spraying simulation | Few tries across many accounts | Aggregate detector spots distributed pattern |
+| MFA fatigue simulation | Many prompts denied/timed out | Alerts on prompt velocity and deny streak |
+| Account enumeration | Probes checking account existence | Public response does not reveal account state |
+| Event duplicate | Collector receives duplicate event | Deduplicated or counted per defined semantics |
+| Metric label audit | Inspect all labels | No PII/secrets or unbounded IDs |
 
-### Kiểm thử alert
+### Testing alerts
 
-Không chỉ test hàm ghi metric. Dùng dữ liệu giả lập để xác minh query, threshold, no-data handling, alert duration, routing và runbook. Kiểm tra cả false positive như giờ cao điểm, chiến dịch đăng nhập, thay đổi app version và IdP bảo trì.
+Do not test only metric recording functions. Use simulated data to verify queries, thresholds, no-data handling, alert durations, routing, and runbooks. Also test false-positive scenarios such as peak hours, login campaigns, app version changes, and IdP maintenance.
 
-## 17. Lỗi triển khai thường gặp
+## 17. Common implementation pitfalls
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ đo HTTP status | Không biết authentication có hoàn tất hay không | Đo transaction outcome ở auth lifecycle |
-| Đếm mỗi HTTP request là một login | Retry làm phóng đại volume | Transaction ID và dedup semantics |
-| Gộp mọi failure | Không phân biệt attack, user error và provider outage | Outcome taxonomy |
-| Tính invalid password vào availability error | SLO phản ánh sai độ sẵn sàng | Tách auth outcome khỏi service error |
-| Ghi success trước session/token issuance | Dashboard báo thành công dù người dùng không có session | Chỉ success sau điểm hoàn tất được định nghĩa |
-| Coi MFA issue là MFA success | Đánh giá sai hiệu quả MFA | Tách issued, delivered, approved, denied và expired |
-| Dùng average latency | Che giấu tail latency | Histogram và p95/p99 |
-| Đưa user ID/IP vào label | Cardinality cao và rủi ro privacy | Label enum; event store có kiểm soát |
-| Dùng exception message làm reason | Label bùng nổ và lộ dữ liệu | Reason category hữu hạn |
-| Dùng metric thay audit | Không đủ bằng chứng điều tra | Event/audit record riêng |
-| Alert theo ngưỡng cố định thiếu baseline | Nhiều false positive/negative | Baseline, multi-window và context |
-| Tự động khóa theo failure aggregate | Attacker có thể gây denial of service | Risk-based throttling và nhiều tín hiệu |
-| Bỏ qua telemetry pipeline health | Dashboard trống bị hiểu là không có sự cố | Monitor dropped event, queue lag và scrape health |
-| Không version schema | Dashboard sai khi taxonomy thay đổi | Schema version và migration |
-| Trace chứa token | Credential lộ qua observability backend | Redaction và allowlist attribute |
-| Không phân biệt user wait với server latency | Tối ưu sai bottleneck | Đo các span riêng |
-| Đếm lại event khi replay collector | Volume sai | Event ID và deduplication |
-| Dùng success rate làm security verdict | Một tỷ lệ tốt vẫn có thể có account takeover | Kết hợp event, risk và incident signals |
+| Measuring only HTTP status | Unknown whether authentication actually completed | Measure transaction outcomes in the auth lifecycle |
+| Counting every HTTP request as a login | Retries inflate volume | Transaction IDs and deduplication semantics |
+| Lumping all failures together | Cannot distinguish attacks, user errors, and provider outages | Outcome taxonomy |
+| Counting invalid passwords as availability errors | SLOs distort availability | Separate auth outcomes from service errors |
+| Recording success before session/token issuance | Dashboard reports success while user has no session | Record success only after defined completion point |
+| Treating MFA issue as MFA success | Misjudges MFA effectiveness | Separate issued, delivered, approved, denied, and expired |
+| Using average latency | Hides tail latency | Histograms and p95/p99 |
+| Putting user ID/IP into labels | High cardinality and privacy risk | Enum labels; controlled event store |
+| Using exception messages as reasons | Label explosion and data leakage | Bounded reason categories |
+| Using metrics instead of audits | Insufficient investigative evidence | Separate events/audit records |
+| Static alert thresholds without baselines | High false positives/negatives | Baselines, multi-window, and context |
+| Auto-locking on aggregate failures | Attackers can cause denial of service | Risk-based throttling and multi-signal correlation |
+| Ignoring telemetry pipeline health | Blank dashboards mistaken for zero incidents | Monitor dropped events, queue lag, and scrape health |
+| Unversioned schemas | Dashboards break when taxonomies change | Schema versioning and migration |
+| Traces containing tokens | Credentials leak via observability backend | Redaction and attribute allowlists |
+| Conflating user wait with server latency | Optimizing the wrong bottleneck | Measure separate spans |
+| Re-counting events during collector replay | Corrupted volume counts | Event IDs and deduplication |
+| Using success rate as a security verdict | A good ratio can still hide account takeover | Combine events, risk, and incident signals |
 
-## 18. Checklist thiết kế login metric
+## 18. Login metric design checklist
 
-Trước khi phát hành dashboard hoặc alert, hãy trả lời:
+Before shipping dashboards or alerts, answer:
 
-1. **Transaction:** Một login transaction bắt đầu và kết thúc ở đâu?
-2. **Semantics:** Started, completed, success, failure, blocked, cancelled và timeout được định nghĩa thế nào?
-3. **Denominator:** Mỗi tỷ lệ có mẫu số rõ và cùng cohort không?
-4. **Method:** Password, passkey, MFA, federation và service login có được phân biệt không?
-5. **Latency:** Đang đo server processing, provider wait hay client-perceived time?
-6. **Reliability:** SLI có loại trừ invalid credential và user cancellation đúng cách không?
-7. **Security:** Có tín hiệu credential stuffing, spraying, MFA fatigue, replay và enumeration không?
-8. **Labels:** Mọi label có tập giá trị hữu hạn và không chứa PII/secret không?
-9. **Cardinality:** Có giới hạn số series và kiểm tra trước khi thêm label không?
-10. **Audit:** Có event/audit record để điều tra chi tiết ngoài metric tổng hợp không?
-11. **Correlation:** Transaction/trace reference có nối được các service mà không dùng token làm ID không?
-12. **Privacy:** Retention, masking, access control và mục đích xử lý đã được xác định chưa?
-13. **Telemetry health:** Có theo dõi dropped event, ingest lag, scrape failure và schema rejection không?
-14. **Alert:** Ngưỡng dựa baseline/SLO và có owner/runbook không?
-15. **Testing:** Có test retry, duplicate, concurrency, no traffic, provider outage và high-cardinality input không?
-16. **Change management:** Khi taxonomy hoặc schema thay đổi, dashboard, query và alert được cập nhật cùng lúc không?
+1. **Transaction:** Where does a login transaction start and end?
+2. **Semantics:** How are `started`, `completed`, `success`, `failure`, `blocked`, `cancelled`, and `timeout` defined?
+3. **Denominator:** Does each ratio have a clear denominator from the same cohort?
+4. **Method:** Are password, passkey, MFA, federation, and service logins distinguished?
+5. **Latency:** Are you measuring server processing, provider wait, or client-perceived time?
+6. **Reliability:** Do SLIs properly exclude invalid credentials and user cancellations?
+7. **Security:** Are there signals for credential stuffing, spraying, MFA fatigue, replay, and enumeration?
+8. **Labels:** Do all labels have bounded values and zero PII/secrets?
+9. **Cardinality:** Are series counts bounded and reviewed before adding labels?
+10. **Audit:** Are there events/audit records for detailed investigation beyond aggregated metrics?
+11. **Correlation:** Do transaction/trace references link services without using tokens as IDs?
+12. **Privacy:** Are retention, masking, access controls, and processing purposes defined?
+13. **Telemetry health:** Are dropped events, ingest lag, scrape failures, and schema rejections monitored?
+14. **Alerting:** Are thresholds based on baselines/SLOs with owners and runbooks?
+15. **Testing:** Have retries, duplicates, concurrency, no traffic, provider outages, and high-cardinality inputs been tested?
+16. **Change management:** When taxonomies or schemas change, are dashboards, queries, and alerts updated together?
 
-## 19. Bài tập vận dụng
+## 19. Applied exercise
 
-Một ứng dụng doanh nghiệp hỗ trợ password, passkey và OIDC SSO. Sau khi phát hành phiên bản mới, số login failure tăng 40%, MFA completion giảm 18%, p95 login latency tăng từ 700 ms lên 2,4 giây. Đồng thời, số request từ client Android tăng mạnh. Dashboard hiện chỉ có tổng login success/failure; mọi lỗi đều được gộp thành một category. Log có username và raw IP; metric label chứa user ID. Đội vận hành chưa biết vấn đề đến từ app, MFA provider hay credential stuffing.
+An enterprise application supports passwords, passkeys, and OIDC SSO. After releasing a new version, login failures rise 40%, MFA completion drops 18%, and p95 login latency rises from 700 ms to 2.4 seconds. Simultaneously, requests from the Android client surge. The current dashboard shows only total login successes/failures; all errors are lumped into a single category. Logs contain usernames and raw IPs; metric labels include user IDs. Operations does not yet know whether the issue comes from the app, the MFA provider, or credential stuffing.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Thiết kế outcome taxonomy tách invalid credential, policy denial, MFA denial/expiry, provider error, timeout và internal error.
-2. Xác định các điểm instrument từ login_started tới session_created.
-3. Định nghĩa success rate, failure rate, completion rate và MFA completion rate với mẫu số chính xác.
-4. Đề xuất histogram và dashboard phân tách method/client type/provider class.
-5. Thiết kế SLI/SLO để không tính password sai thành service outage.
-6. Đề xuất metric/rule phân biệt regression Android, MFA provider outage và credential stuffing.
-7. Loại bỏ user ID khỏi metric label; thiết kế event correlation và pseudonymous reference có retention.
-8. Đề xuất alert theo baseline và hướng điều tra khi p95 tăng.
-9. Viết test cho duplicate callback, provider timeout, MFA pending, high-cardinality label và telemetry loss.
-10. Xác định những dữ liệu nào tuyệt đối không được ghi vào log/metric.
+1. Design an outcome taxonomy separating invalid credentials, policy denials, MFA denials/expiries, provider errors, timeouts, and internal errors.
+2. Identify instrumentation points from `login_started` to `session_created`.
+3. Define success rate, failure rate, completion rate, and MFA completion rate with exact denominators.
+4. Propose histograms and dashboards splitting method, client type, and provider class.
+5. Design SLIs/SLOs so wrong passwords are not counted as service outages.
+6. Propose metrics/rules distinguishing an Android regression, an MFA provider outage, and credential stuffing.
+7. Remove user IDs from metric labels; design event correlation and pseudonymous references with retention.
+8. Propose baseline-driven alerts and an investigation path when p95 rises.
+9. Write tests for duplicate callbacks, provider timeouts, MFA pending, high-cardinality labels, and telemetry loss.
+10. Identify data that must strictly never be recorded in logs or metrics.
 
-**Gợi ý tự đánh giá:** Tổng failure không cho biết nguyên nhân. Cần phân rã theo method, client version, provider class và outcome hữu hạn. p95 tăng phải được chia theo từng span. User ID/IP raw không thuộc metric label. Security detection cần aggregate nhiều account và nhiều tín hiệu; không khóa tài khoản chỉ vì một spike.
+**Self-assessment hints:** Total failures do not reveal root cause. Break down by method, client version, provider class, and bounded outcomes. Rising p95 must be decomposed across spans. Raw user IDs/IPs do not belong in metric labels. Security detection requires aggregating across many accounts and signals; never lock accounts from a single spike.
 
 ---
 
-**Điểm cần nhớ:** Login metric có giá trị khi **định nghĩa transaction và mẫu số chính xác, đo từng bước có ý nghĩa, tách trải nghiệm/reliability/security, và giữ label hữu hạn không chứa PII hoặc secret**. Success rate không thay thế SLO; failure spike không tự chứng minh có tấn công; metric không thay audit. Kết hợp counter, histogram, event, trace và audit record giúp đội vận hành phát hiện vấn đề mà vẫn bảo vệ dữ liệu xác thực.
+**Key Takeaway:** Login metrics are valuable when **transactions and denominators are precisely defined, meaningful steps are measured, experience/reliability/security are separated, and labels remain bounded with no PII or secrets**. Success rates do not replace SLOs; failure spikes do not automatically prove an attack; metrics do not replace audits. Combining counters, histograms, events, traces, and audit records enables operations to detect issues while protecting authentication data.

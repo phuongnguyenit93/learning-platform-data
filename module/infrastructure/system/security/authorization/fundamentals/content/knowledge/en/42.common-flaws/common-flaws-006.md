@@ -1,46 +1,46 @@
-# BFLA (Broken Function Level Authorization): lỗi phân quyền theo chức năng
+# BFLA (Broken Function Level Authorization): Function-Level Authorization Flaws
 
-## 1. BFLA là gì và vì sao nguy hiểm?
+## 1. What is BFLA and why is it dangerous?
 
-**Broken Function Level Authorization (BFLA)** là lỗ hổng xảy ra khi ứng dụng **không kiểm tra hoặc kiểm tra sai quyền gọi một chức năng/hành động** tại phía server. Người dùng có thể đã được xác thực hợp lệ nhưng không được phép dùng chức năng như xóa tài khoản, phê duyệt hóa đơn, thay đổi vai trò, xuất toàn bộ báo cáo hoặc chỉnh sửa cấu hình. Nếu endpoint chỉ kiểm tra đăng nhập, hoặc tin vào việc giao diện đã ẩn nút bấm, người dùng có thể gọi trực tiếp chức năng vượt quyền.
+**Broken Function Level Authorization (BFLA)** is a vulnerability that occurs when an application **omits or improperly checks permission to invoke a function or action** on the server. A user may be validly authenticated yet lack authority to perform functions like deleting accounts, approving invoices, changing roles, exporting full reports, or modifying configuration. If an endpoint only checks login state, or relies on the UI having hidden a button, users can call privileged functions directly.
 
-Ví dụ: trang quản trị chỉ hiển thị nút **Gán vai trò** cho quản trị viên. Nhưng server triển khai:
+Example: an admin page renders the **Assign Role** button only for administrators. Yet the server implements:
 
 ```http
 PATCH /api/tenants/tenant-A/users/user-19/role
-Authorization: Bearer <access-token-cua-user-thuong>
+Authorization: Bearer <regular-user-access-token>
 Content-Type: application/json
 
 { "role": "tenant-admin" }
 ```
 
-Nếu endpoint chỉ xác minh access token mà không kiểm tra quyền **`tenant:role:assign`**, người dùng thường có thể tự nâng quyền hoặc sửa quyền của người khác. Ẩn nút ở frontend **không phải** là cơ chế phân quyền; mọi client có thể gửi HTTP request theo cách riêng.
+If the endpoint merely validates the access token without checking the **`tenant:role:assign`** permission, a regular user can escalate their own privileges or alter someone else's roles. Hiding buttons on the frontend is **not** an authorization mechanism; any client can craft HTTP requests directly.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, BFLA thể hiện sự nhầm lẫn giữa **authentication** (xác định chủ thể) và **authorization** (quyết định chủ thể được làm gì). Phòng tránh BFLA phải đặt trong mô hình **subject – action – resource – context**, kết hợp RBAC, ABAC, quyền đối tượng, tenant, policy management, audit và kiểm thử tại server.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, BFLA highlights confusion between **authentication** (identifying the subject) and **authorization** (deciding what the subject may do). Preventing BFLA belongs in the **subject – action – resource – context** model, combining RBAC, ABAC, object-level rights, tenants, server-side enforcement, policy management, auditing, and testing.
 
-### Dấu hiệu đặc trưng
+### Typical warning signs
 
-- Một chức năng đặc quyền có đường API hoặc handler nhưng thiếu kiểm tra action/permission tương ứng.
-- Middleware chỉ có `requireLogin`, không có kiểm tra chức năng được gọi.
-- Service chấp nhận một role quá rộng, dùng sai phạm vi tenant, hoặc áp dụng quyền `read` cho `update`/`delete`.
-- Cùng một nghiệp vụ có nhiều đường vào; đường chính đã kiểm tra quyền nhưng API khác, GraphQL mutation hoặc worker lại bỏ qua.
-- Backend tin `isAdmin`, `role`, `canApprove` hoặc `action` do client tự khai báo.
+- A privileged function has an API route or handler missing the corresponding action/permission check.
+- Middleware uses only `requireLogin`, without checking the invoked function.
+- Services accept an overly broad role, apply the wrong tenant scope, or reuse `read` permission for `update`/`delete`.
+- Multiple entry points reach the same business operation; the primary path checks permissions while another API, GraphQL mutation, or worker skips it.
+- The backend trusts client-asserted `isAdmin`, `role`, `canApprove`, or `action`.
 
-**BFLA là lỗi ở quyền thực hiện chức năng**, không chỉ ở khả năng đoán URL. Đoán URL quản trị chỉ là một cách làm lộ chức năng thiếu kiểm soát; cốt lõi là server cho phép thực hiện hành động không được cấp quyền.
+**BFLA is a failure to authorize function execution**, not merely URL guessability. Guessing admin URLs merely exposes an unprotected function; the root flaw is the server executing an ungranted action.
 
-## 2. Phân biệt BFLA với BOLA/IDOR và các lỗi liên quan
+## 2. Distinguishing BFLA from BOLA/IDOR and related flaws
 
-| Dạng lỗi | Câu hỏi phân quyền bị bỏ sót | Ví dụ |
+| Flaw Type | Missed Authorization Question | Example |
 |---|---|---|
-| **BFLA** | *Chủ thể có được gọi chức năng/hành động này không?* | User chỉ có quyền xem lại gọi được `POST /invoices/{id}/approve`. |
-| **BOLA/IDOR** | *Chủ thể có được thao tác trên đối tượng cụ thể này không?* | Người được phép đọc tài liệu của mình đổi `documentId` để đọc tài liệu người khác. |
-| **Broken authentication** | *Danh tính/credential có được xác thực đúng không?* | API chấp nhận JWT giả mạo hoặc token hết hạn. |
-| **Mass assignment** | *Các trường dữ liệu nào được phép thay đổi?* | API cập nhật hồ sơ cho phép client ghi thêm `isAdmin=true`. |
-| **Tenant authorization failure** | *Quyền có được giới hạn trong tenant thích hợp không?* | Admin tenant A dùng quyền quản trị trên tài khoản thuộc tenant B. |
+| **BFLA** | *Is the subject allowed to invoke this function/action?* | A read-only user calls `POST /invoices/{id}/approve`. |
+| **BOLA/IDOR** | *Is the subject allowed to act on this specific object?* | A user permitted to read their own document changes `documentId` to read someone else's. |
+| **Broken authentication** | *Were identity and credentials verified properly?* | API accepts forged JWTs or expired tokens. |
+| **Mass assignment** | *Which data fields may be modified?* | A profile update API lets clients write `isAdmin=true`. |
+| **Tenant authorization failure** | *Are privileges bounded to the right tenant?* | Tenant A admin exercises admin rights on accounts in tenant B. |
 
-BFLA và BOLA thường **xảy ra đồng thời**. Một user có thể có quyền `invoice:approve` trên các hóa đơn của bộ phận mình, nhưng không có quyền phê duyệt `invoice-88` của bộ phận khác: gọi chức năng đúng nhưng chọn sai object là BOLA. Ngược lại, user `viewer` không có quyền phê duyệt **bất kỳ** hóa đơn nào; nếu endpoint vẫn chấp nhận `approve`, đó là BFLA ngay cả khi hóa đơn thuộc cùng tenant.
+BFLA and BOLA frequently **occur together**. A user may hold `invoice:approve` for their department's invoices, yet lack authority to approve `invoice-88` in another department: right function, wrong object (BOLA). Conversely, a `viewer` lacks permission to approve **any** invoice; if the endpoint allows `approve`, that is BFLA even within the same tenant.
 
-Để bảo vệ đầy đủ, cần kiểm tra cả hai chiều:
+Complete protection checks both dimensions:
 
 ```text
 ALLOW = authenticated(subject)
@@ -49,28 +49,28 @@ ALLOW = authenticated(subject)
     AND resource_and_tenant_constraints_hold
 ```
 
-Đây là công thức **khái niệm**. Trong hệ thống có delegated access, explicit deny, nhiều policy hoặc ABAC, thuật toán quyết định có thể phức tạp hơn; điểm bất biến là **không có chứng cứ cấp quyền thì mặc định từ chối**.
+This is a **conceptual** formula. In systems with delegated access, explicit denies, multiple policies, or ABAC, evaluation algorithms can be richer; the invariant is **without proof of authorization, deny by default**.
 
-## 3. Mô hình hóa chức năng thành action và permission rõ ràng
+## 3. Modeling functions as explicit actions and permissions
 
-Nếu policy chỉ dùng role `admin` hoặc `user` mà không đặt tên từng action, việc kiểm soát endpoint mới sẽ khó review. Hãy xây dựng danh mục action có ngữ nghĩa nghiệp vụ ổn định:
+If policies only check coarse `admin` or `user` roles without naming individual actions, new endpoints become hard to review. Establish a catalog of actions with stable business semantics:
 
-| Chức năng | Action đề xuất | Resource và điều kiện đáng chú ý |
+| Function | Suggested Action | Key Resource and Conditions |
 |---|---|---|
-| Xem chi tiết tài liệu | `document:read` | Document ID, owner/ACL, tenant, classification. |
-| Chỉnh sửa tài liệu | `document:update` | Ownership, trạng thái, tenant, workflow. |
-| Xóa tài liệu | `document:delete` | Quyền cao hơn update, trạng thái bị khóa, retention. |
-| Xuất báo cáo | `report:export` | Tenant, loại báo cáo, MFA, số lượng bản ghi, giới hạn dữ liệu. |
-| Phê duyệt hóa đơn | `invoice:approve` | Role approver, tenant, trạng thái `PENDING`, tách nhiệm vụ. |
-| Gán vai trò | `tenant:role:assign` | Quyền người thực hiện, tenant của target, role đích, chống tự nâng quyền. |
-| Đổi policy | `policy:activate` | Người duyệt, phiên bản, phạm vi tenant/service, separation of duties. |
-| Xem audit log | `audit:read` | Phạm vi tenant, phân loại dữ liệu, quyền kiểm toán. |
+| View document details | `document:read` | Document ID, owner/ACL, tenant, classification. |
+| Edit document | `document:update` | Ownership, status, tenant, workflow. |
+| Delete document | `document:delete` | Higher privilege than update, locked state, retention. |
+| Export report | `report:export` | Tenant, report type, MFA, record count, data limits. |
+| Approve invoice | `invoice:approve` | Approver role, tenant, `PENDING` status, separation of duties. |
+| Assign role | `tenant:role:assign` | Actor rights, target's tenant, target role, anti-self-escalation. |
+| Activate policy | `policy:activate` | Approver, version, tenant/service scope, separation of duties. |
+| View audit logs | `audit:read` | Tenant scope, data classification, auditor permissions. |
 
-Tên action nên gắn với **nghiệp vụ**, không suy ra chỉ từ HTTP method. `POST` có thể vừa tạo tài liệu, phê duyệt hóa đơn hoặc kích hoạt chính sách; mỗi việc có mức quyền khác nhau. Tương tự, `GET /reports/export` vẫn có thể tạo hoặc trả dữ liệu nhạy cảm dù dùng method GET. HTTP method là tín hiệu quan trọng nhưng không đủ để định nghĩa quyền.
+Action names should reflect **business semantics**, never inferred solely from HTTP methods. `POST` can create a document, approve an invoice, or activate a policy—each carrying different risk. Likewise, `GET /reports/export` can generate or return sensitive data despite using `GET`. HTTP method is an important signal, not a complete permission definition.
 
-### Phân biệt quyền chức năng và quyền đối tượng
+### Distinguishing functional rights from object rights
 
-Trong RBAC, role có thể mang permission theo phạm vi tenant:
+In RBAC, roles carry tenant-scoped permissions:
 
 ```text
 tenant-A:
@@ -80,70 +80,70 @@ tenant-A:
   tenant-admin -> tenant:role:assign, audit:read
 ```
 
-Bảng này chỉ là **ví dụ chính sách**; production cần quản lý role-permission theo phiên bản và nguyên tắc quyền tối thiểu. Role `tenant-admin` ở tenant A không trở thành admin ở tenant B. Hơn nữa, permission `document:update` không tự cấp quyền sửa **mọi** tài liệu; object-level và ABAC vẫn phải xét ở bước truy cập.
+This table is a **policy illustration**; production systems require versioned role-permission mappings following least privilege. Role `tenant-admin` in tenant A does not make someone an admin in tenant B. Moreover, `document:update` does not grant editing rights on **every** document; object-level and ABAC checks still apply at access time.
 
-## 4. BFLA thường xuất hiện tại những đường vào nào?
+## 4. Which entry points commonly suffer from BFLA?
 
-| Điểm vào | Sai sót thường gặp | Điều phải kiểm tra |
+| Entry Point | Common Mistake | What Must Be Checked |
 |---|---|---|
-| **REST route** | Có `requireAuth` nhưng thiếu `requirePermission` | Action cho mỗi route, role/permission theo tenant và object scope. |
-| **Đường quản trị cũ/ẩn** | UI đã bỏ chức năng nhưng endpoint vẫn hoạt động | Kiểm soát ở server hoặc xóa/khóa route theo kế hoạch. |
-| **Đổi HTTP method** | `GET` có guard, `PATCH`/`DELETE` dùng chung handler không guard | Quyền theo từng method **và hành vi thực tế**. |
-| **GraphQL** | Query được kiểm tra nhưng mutation/field resolver được gọi không guard | Authorization ở resolver/service cho từng action. |
-| **gRPC/WebSocket** | Chỉ xác thực khi tạo kết nối, không kiểm tra từng lệnh | Quyền trên mỗi method/message, resource và tenant. |
-| **Bulk endpoint** | Kiểm tra quyền trên một object rồi sửa nhiều object khác | Kiểm tra toàn bộ phạm vi/từng object và kết quả phần tử. |
-| **Search/export/download** | Trang chi tiết có guard nhưng luồng liệt kê/xuất dữ liệu không guard | Quyền function `list/export/download` và lọc tài nguyên. |
-| **Background job/queue** | API tạo job kiểm tra quyền nhưng worker dùng credential đặc quyền mà không ràng buộc job | Caller, action, resource, tenant, thời điểm hiệu lực và quyền workload. |
-| **Internal service/admin tooling** | Cho rằng mạng nội bộ hoặc service account luôn đáng tin | Xác thực service và policy cho hành động, tránh confused deputy. |
+| **REST routes** | Has `requireAuth` but lacks `requirePermission` | Action per route, tenant-scoped role/permission, object scope. |
+| **Legacy/hidden admin paths** | Removed from UI yet endpoint remains live | Enforce server-side or retire/lock routes cleanly. |
+| **HTTP method swaps** | `GET` guarded, `PATCH`/`DELETE` share unguarded handler | Permissions per method **and actual behavior**. |
+| **GraphQL** | Queries guarded yet mutations/field resolvers left unguarded | Authorization in resolver/service per action. |
+| **gRPC/WebSocket** | Authenticated only on connect, never per message | Permissions per method/message, resource, and tenant. |
+| **Bulk endpoints** | Checked one object then modified many others | Check entire scope/each object and per-item outcomes. |
+| **Search/export/download** | Detail view guarded, listing/exporting unguarded | `list/export/download` function rights and resource filtering. |
+| **Background jobs/queues** | Enqueue API checked rights, worker runs broad credentials unbound | Caller, action, resource, tenant, validity time, workload rights. |
+| **Internal services/admin tooling** | Assumed internal network or service accounts are always trusted | Service authentication and action policy to prevent confused deputy. |
 
-Một biện pháp kiểm soát tại API gateway hữu ích nhưng không thể mặc định bao phủ tất cả: route có thể được gọi qua đường nội bộ, event consumer, worker hoặc API được bổ sung sau. Phòng tránh BFLA đòi hỏi **một nguồn quyết định quyền dùng chung ở tầng service** và guard rõ ở các điểm truy cập.
+API gateway controls help, yet cannot be assumed to cover everything: routes can be invoked via internal paths, event consumers, workers, or later APIs. Preventing BFLA requires **a shared authorization decision point at the service layer** alongside explicit guards at entry points.
 
-## 5. Threat model: đường đi từ UI đến thao tác đặc quyền
+## 5. Threat model: path from UI to privileged operation
 
 ```mermaid
 flowchart TD
-  U[User thường đã đăng nhập] --> C[Client / HTTP request]
-  C --> A[API route yêu cầu gán role]
-  A --> B{Authentication hợp lệ?}
-  B -->|Không| R401[401]
-  B -->|Có| P[PEP: tạo subject/action/resource/context]
-  P --> D[PDP: policy RBAC/ABAC/tenant/object]
+  U[Logged-in regular user] --> C[Client / HTTP request]
+  C --> A[API route to assign role]
+  A --> B{Valid authentication?}
+  B -->|No| R401[401]
+  B -->|Yes| P[PEP: build subject/action/resource/context]
+  P --> D[PDP: RBAC/ABAC/tenant/object policy]
   D --> E{Decision}
-  E -->|DENY| R403[403/404, không thay đổi dữ liệu]
-  E -->|ERROR| R503[Fail closed + ghi lỗi]
-  E -->|ALLOW| S[Service thực thi nghiệp vụ]
-  S --> DB[(DB: ràng buộc tenant và trạng thái)]
-  DB --> AU[Audit kết quả + policy version]
+  E -->|DENY| R403[403/404, no data changes]
+  E -->|ERROR| R503[Fail closed + log error]
+  E -->|ALLOW| S[Service executes business logic]
+  S --> DB[(DB: enforce tenant and state)]
+  DB --> AU[Audit outcome + policy version]
 ```
 
-Ranh giới quan trọng: **client không được chọn quyền của mình; endpoint không tự suy ra quyền từ việc user đăng nhập; service không được dùng quyền kỹ thuật của mình để bỏ qua chính sách cho người gọi**.
+Key boundary: **clients never choose their own permissions; endpoints never infer permissions from login status; services never lend their technical privileges to bypass caller policies**.
 
-Trong một cuộc review, hãy chỉ ra ít nhất ba câu hỏi:
+During review, ask at least three questions:
 
-1. Endpoint thực hiện **action** nghiệp vụ nào? Có permission riêng hay đang dùng một role/flag quá rộng?
-2. Chủ thể và tenant có được lấy từ nguồn **đáng tin cậy** không? Service có thể bị gọi không qua UI/gateway không?
-3. Nếu PEP từ chối hoặc PDP lỗi, có đường nào vẫn cập nhật DB, phát event, tạo file hay gửi lệnh cho worker không?
+1. Which business **action** does the endpoint execute? Does it have a dedicated permission or rely on an overly broad role/flag?
+2. Are subject and tenant obtained from **authoritative** sources? Can the service be invoked bypassing the UI/gateway?
+3. If the PEP denies or the PDP errors, can any branch still update the DB, emit events, create files, or enqueue worker commands?
 
-## 6. Code không an toàn: chỉ xác thực mà không kiểm tra chức năng
+## 6. Insecure code: authenticating without checking function rights
 
-Ví dụ TypeScript/Express dưới đây cố ý mô tả lỗi:
+The TypeScript/Express snippet below intentionally demonstrates the flaw:
 
 ```ts
-// KHÔNG AN TOÀN — chỉ dùng để nhận diện BFLA
+// INSECURE — for recognizing BFLA only
 app.post("/api/invoices/:id/approve", requireAuthenticated, async (req, res) => {
   const invoiceId = req.params.id;
-  // Bất kỳ user đăng nhập nào cũng đi được tới nhánh duyệt hóa đơn.
+  // Any authenticated user reaches the invoice approval branch.
   const result = await invoiceRepository.approve(invoiceId);
   res.json(result);
 });
 ```
 
-`requireAuthenticated` có thể xác thực JWT đúng mọi tiêu chí. Nhưng nó không trả lời: *user này có `invoice:approve` không? Được phép duyệt hóa đơn cụ thể này không? Có phải tenant của mình không? Hóa đơn ở trạng thái phù hợp không? Người duyệt có phải chính người tạo hóa đơn không?*
+`requireAuthenticated` may validate JWTs strictly. Yet it fails to answer: *Does this user have `invoice:approve`? May they approve this specific invoice? Is it in their tenant? Is the invoice in an approvable state? Is the approver the same person who created it?*
 
-### Lỗi thứ hai: tin role hoặc permission do client gửi
+### Second flaw: trusting client-supplied role or permission
 
 ```ts
-// KHÔNG AN TOÀN — dữ liệu client không phải nguồn chứng minh quyền
+// INSECURE — client data is never proof of authority
 app.post("/api/invoices/:id/approve", requireAuthenticated, async (req, res) => {
   if (req.body.role !== "approver") return res.sendStatus(403);
   await invoiceRepository.approve(req.params.id);
@@ -151,16 +151,16 @@ app.post("/api/invoices/:id/approve", requireAuthenticated, async (req, res) => 
 });
 ```
 
-Client kiểm soát `role` trong body, nên điều kiện không có giá trị bảo mật. Thay bằng `req.user.role` vẫn chưa đủ nếu đó là role toàn cục hoặc role của tenant khác, hoặc token chứa role đã bị thu hồi trong khi yêu cầu cần dữ liệu quyền hiện hành.
+Clients control `role` in the body, rendering the check worthless. Replacing it with `req.user.role` remains insufficient if that role is global, belongs to another tenant, or comes from a token whose role was revoked when fresh permission data is required.
 
-## 7. Một triển khai an toàn hơn ở tầng server
+## 7. Safer server-side implementation
 
-Ví dụ sau dùng nghiệp vụ **phê duyệt hóa đơn**, yêu cầu đồng thời quyền chức năng `invoice:approve`, quyền trên hóa đơn và điều kiện công việc. Mã cố ý tách **PDP** khỏi **PEP**, lấy principal từ middleware xác thực và metadata hóa đơn từ repository đáng tin cậy.
+The example below models **invoice approval**, requiring simultaneously the functional permission `invoice:approve`, object-level authority on the invoice, and workflow constraints. It intentionally separates **PDP** from **PEP**, obtaining the principal from authentication middleware and invoice metadata from an authoritative repository.
 
 ```ts
 type VerifiedPrincipal = {
   subjectId: string;
-  activeTenantId: string; // membership đã được server kiểm tra
+  activeTenantId: string; // membership verified by server
 };
 
 type InvoiceAuthz = {
@@ -182,7 +182,7 @@ async function approveInvoice(
   invoiceIdFromRoute: string,
   requestId: string
 ) {
-  // ID trong URL là đầu vào client; metadata từ nguồn authoritative.
+  // Route ID is client input; metadata comes from authoritative source.
   const invoice: InvoiceAuthz | null =
     await invoiceRepository.getAuthorizationSnapshot(invoiceIdFromRoute);
   if (!invoice) throw new NotFoundError();
@@ -192,7 +192,7 @@ async function approveInvoice(
     decision = await policyEngine.evaluate({
       subjectId: principal.subjectId,
       subjectTenantId: principal.activeTenantId,
-      action: "invoice:approve", // server gán theo nghiệp vụ, không nhận từ body
+      action: "invoice:approve", // server-assigned per operation, never from body
       resource: invoice,
       context: { separationOfDuties: true }
     });
@@ -215,11 +215,11 @@ async function approveInvoice(
     policyVersion: decision.policyVersion
   });
 
-  // PEP chặn cả DENY và ERROR trước khi gọi hàm cập nhật.
+  // PEP blocks both DENY and ERROR before calling mutation.
   if (decision.effect === "ERROR") throw new ServiceUnavailableError();
   if (decision.effect !== "ALLOW") throw new ForbiddenError();
 
-  // Chặn TOCTOU: trạng thái/tenant/version có thể đổi sau bước PDP.
+  // Prevent TOCTOU: state/tenant/version could change after PDP check.
   const updated = await invoiceRepository.approveIfAuthorizedState({
     invoiceId: invoice.id,
     tenantId: principal.activeTenantId,
@@ -232,13 +232,13 @@ async function approveInvoice(
 }
 ```
 
-**Giới hạn của ví dụ:** `policyEngine` phải tự kiểm tra quyền `invoice:approve` từ role/permission của subject **trong tenant hợp lệ**, quy tắc không tự duyệt, trạng thái invoice và mọi điều kiện ABAC thực tế. Đoạn code chưa triển khai middleware, repository, audit, exception hay transaction; chúng là adapter cần xây dựng. `context.separationOfDuties` là cấu hình nghiệp vụ do server chọn, không phải chứng cứ duyệt quyền. Nếu quyền phụ thuộc thuộc tính khác như hạn mức tiền, mối quan hệ tổ chức hoặc MFA, chúng cũng cần đi vào đánh giá và bảo đảm nhất quán lúc thực thi.
+**Limitations of the example:** `policyEngine` must independently verify `invoice:approve` from the subject's role/permissions **within the valid tenant**, anti-self-approval rules, invoice status, and all real ABAC rules. Middleware, repository, audit, exceptions, and transactions are left as adapters to implement. `context.separationOfDuties` is a server-selected business configuration, not proof of approval rights. If permission also depends on monetary thresholds, organizational relationships, or MFA, those must be evaluated and kept consistent at execution time.
 
-Lệnh `approveIfAuthorizedState` phải thực sự **kiểm tra các điều kiện được truyền trong truy vấn hoặc transaction**; chỉ đặt tên hàm như vậy không tạo ra bảo mật. Nếu action tạo sự kiện, bút toán hoặc tác dụng ngoài DB, cần tổ chức transaction/outbox để `DENY`/lỗi cạnh tranh không gây tác động phụ ngoài ý muốn.
+`approveIfAuthorizedState` must genuinely **enforce the passed conditions inside the query or transaction**; merely naming the method safely provides no security. If the action emits events, ledger entries, or external side effects, use transactions/outboxes so `DENY` or concurrency conflicts never trigger unintended side effects.
 
-### SQL kiểm soát trạng thái khi thực thi
+### SQL enforcing state at execution time
 
-Một câu truy vấn minh họa cho chính sách cấm người tạo tự duyệt:
+Illustrative query for a policy forbidding creators from self-approving:
 
 ```sql
 UPDATE invoices
@@ -251,39 +251,39 @@ WHERE id = :invoice_id
   AND created_by <> :verified_subject_id;
 ```
 
-Ứng dụng phải kiểm tra số hàng được cập nhật; không được trả thành công nếu không có hàng nào. Đây là **lớp bảo vệ lúc dùng dữ liệu**, không thay thế việc PDP kiểm tra **quyền chức năng** `invoice:approve`. Một user không có permission vẫn không được chạy câu UPDATE dù predicate trên DB có thể khớp.
+The application must verify the updated row count; never report success when zero rows changed. This is a **data-use guard**, not a replacement for the PDP checking the **`invoice:approve` functional permission**. A user lacking that permission must never execute the `UPDATE` even if DB predicates match.
 
-### Phải bảo vệ cả service method
+### Service methods must also be protected
 
-Guard ở route không đủ khi `approveInvoice()` còn được gọi qua GraphQL, admin CLI hoặc worker. Đặt bước authorization ở **entrypoint dùng chung của nghiệp vụ** hoặc bảo đảm các entrypoint độc lập đều gọi PEP trước mọi side effect. Nếu có trường hợp hệ thống chạy bằng service identity riêng, hãy định nghĩa action/policy cho **service initiated operation** thay vì truyền flag `skipAuth=true` tùy tiện.
+Route guards are insufficient when `approveInvoice()` can also be invoked via GraphQL, admin CLI, or workers. Place authorization at the **shared business entry point** or ensure every independent entry point calls the PEP before any side effects. When an operation legitimately runs under a service identity, define policies for **service-initiated operations** rather than passing arbitrary `skipAuth=true` flags.
 
-## 8. Vai trò, chức năng và nguyên tắc quyền tối thiểu
+## 8. Roles, functions, and least privilege
 
-Phòng BFLA cần một mô hình permission rõ, có thể kiểm thử và không tạo quyền bất ngờ khi thêm endpoint mới:
+Preventing BFLA requires an explicit permission model that is testable and avoids unintended exposure when new endpoints are added:
 
-- **Deny by default:** function/action chưa có mapping permission thì không được tự động mở cho mọi user đã đăng nhập.
-- **Explicit route-to-action mapping:** mỗi operation có tên permission rõ ràng; route đổi tên vẫn giữ kiểm soát theo hành vi thực tế.
-- **Role được giải quyết đúng phạm vi:** một subject có role `approver` ở tenant A không có quyền duyệt ở tenant B.
-- **ABAC và nghiệp vụ:** hành động có thể chỉ hợp lệ trong giờ làm việc, khi tài liệu ở trạng thái phù hợp, có MFA hoặc khi user không phải người khởi tạo.
-- **Least privilege:** role phổ biến không mang các action nguy hiểm như `user:role:assign`, `policy:activate`, `audit:export` nếu không thực sự cần.
-- **Separation of duties:** tài khoản tạo hóa đơn không đồng thời duyệt hóa đơn nếu quy trình yêu cầu độc lập, kể cả khi có vai trò approver.
-- **Policy có phiên bản và audit:** thay đổi role-to-permission/ABAC phải được review, rollout, test và lưu phiên bản để tái dựng quyết định.
+- **Deny by default:** functions/actions lacking a permission mapping must never open automatically to all logged-in users.
+- **Explicit route-to-action mapping:** every operation has a distinct permission name; renaming routes preserves controls by actual behavior.
+- **Properly scoped roles:** a subject holding `approver` in tenant A holds no approval rights in tenant B.
+- **ABAC and business rules:** actions may require business hours, valid resource state, MFA, or that the user is not the creator.
+- **Least privilege:** common roles do not bundle dangerous actions like `user:role:assign`, `policy:activate`, or `audit:export` unless strictly needed.
+- **Separation of duties:** the account creating an invoice cannot also approve it when independence is required, even if holding the approver role.
+- **Versioned and audited policies:** changes to role-to-permission/ABAC mappings are reviewed, rolled out, tested, and versioned so decisions can be reconstructed.
 
-### Permission matrix làm hợp đồng kiểm thử
+### Permission matrix as a testing contract
 
-| Subject trong đúng tenant | `document:read` | `document:update` | `invoice:approve` | `tenant:role:assign` |
+| Subject in matching tenant | `document:read` | `document:update` | `invoice:approve` | `tenant:role:assign` |
 |---|---|---|---|---|
-| `viewer` | Cho phép nếu object/context hợp lệ | Từ chối | Từ chối | Từ chối |
-| `editor` | Cho phép nếu object/context hợp lệ | Cho phép nếu object/context hợp lệ | Từ chối | Từ chối |
-| `approver` | Theo permission được cấp riêng | Từ chối nếu không có quyền riêng | Cho phép nếu hóa đơn/context hợp lệ | Từ chối |
-| `tenant-admin` | Theo policy | Theo policy | Theo policy, không mặc định | Cho phép trong tenant và giới hạn role đích |
-| User không có role liên quan | Từ chối theo default deny | Từ chối | Từ chối | Từ chối |
+| `viewer` | Allow if object/context valid | Deny | Deny | Deny |
+| `editor` | Allow if object/context valid | Allow if object/context valid | Deny | Deny |
+| `approver` | Per explicitly granted read rights | Deny unless explicitly granted | Allow if invoice/context valid | Deny |
+| `tenant-admin` | Per policy | Per policy | Per policy, not by default | Allow within tenant for permitted target roles |
+| User with no relevant role | Deny by default | Deny | Deny | Deny |
 
-Bảng này là **một giả định thiết kế phục vụ bài học**, không phải ma trận role mặc định cho mọi sản phẩm. Điều quan trọng là nhóm phát triển và bảo mật phải thống nhất kỳ vọng về từng action và viết test đối chiếu với matrix thay vì suy từ code đang chạy.
+This table is a **design assumption for this lesson**, not a universal default role matrix. Development and security teams must agree on expectations per action and test against the matrix rather than inferring intent from running code.
 
-## 9. Cùng một chức năng qua nhiều API: bảo đảm không có đường bypass
+## 9. Same function across multiple APIs: ensuring no bypasses
 
-Những đường vào sau có thể thực hiện cùng action `invoice:approve`:
+All of these paths can execute the same `invoice:approve` action:
 
 ```text
 POST /api/invoices/{id}/approve          (REST)
@@ -293,36 +293,36 @@ InvoiceApprovalJob(invoiceId)            (background worker)
 admin-cli invoices approve <id>          (admin tooling)
 ```
 
-Chỉ đặt kiểm tra quyền trong REST route là không đủ nếu worker hoặc GraphQL gọi thẳng repository. Cần **danh mục entrypoint**, mapping từ chức năng tới action, và quy định PEP cho mỗi đường thực thi. Các chức năng có cùng action có thể dùng chung policy engine, nhưng vẫn phải truyền đúng principal/actor, tenant, object và context.
+Placing checks only in the REST route fails if workers or GraphQL call the repository directly. Maintain an **entry-point inventory**, map functions to actions, and mandate PEPs on every execution path. Paths sharing an action can share a policy engine, while passing accurate principal/actor, tenant, object, and context.
 
-Một lỗi gần với **confused deputy** là worker mang service account đủ quyền duyệt hóa đơn cho mọi tenant, nhưng nhận `invoiceId` từ job do user thường tạo. Nếu worker chỉ kiểm tra service credential của mình, nó có thể thực hiện BFLA thay caller. Cần gắn job với người yêu cầu, quyền `invoice:approve`, tài nguyên, tenant, thời hạn và kiểm tra quyền tại thời điểm phù hợp.
+A flaw akin to **confused deputy** arises when a worker holds a service account permitted to approve invoices across all tenants, yet pulls `invoiceId` from a job enqueued by a regular user. If the worker validates only its own service credentials, it executes BFLA on the caller's behalf. Bind jobs to requester, `invoice:approve` permission, resource, tenant, and lifetime, re-checking permissions at the appropriate time.
 
-Khi API có bulk operation, quyền phải được kiểm tra trên **toàn bộ danh sách** hoặc từng phần tử, với hợp đồng rõ về kết quả từng phần. Kiểm tra phần tử đầu tiên rồi duyệt mọi phần tử còn lại là lỗi phạm vi. Với search/export, phải có permission cho action đó và lọc dữ liệu theo quyền object/tenant ở nguồn, không chỉ kiểm soát nút export trên UI.
+For bulk operations, check permissions across the **entire list** or per item, with clear contracts on partial results. Checking only the first item and applying to the rest is a scope flaw. For search/export, check the action's permission and filter data at the source by object/tenant rights rather than hiding the export button in the UI.
 
-## 10. Kiểm thử BFLA trên API thực và policy unit test
+## 10. Testing BFLA against real APIs and policy unit tests
 
-**Mục tiêu kiểm thử:** user **được phép** dùng đúng chức năng phải thành công, user **không được phép** phải bị chặn **trước khi có tác động**, và ranh giới object/tenant vẫn đúng. Phải kiểm tra cả mã phản hồi, body, trạng thái DB, event và audit.
+**Testing objective:** users **authorized** for a function must succeed, **unauthorized** users must be blocked **before side effects**, and object/tenant boundaries must hold. Verify status codes, bodies, DB state, events, and audits.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| `viewer` gọi API xem tài liệu hợp lệ | `ALLOW` nếu đúng resource/tenant/context. |
-| `viewer` gọi `invoice:approve` | `DENY`; hóa đơn vẫn `PENDING`. |
-| `editor` gọi `document:delete` khi chỉ có quyền update | `DENY`; dữ liệu không bị xóa. |
-| `approver` hợp lệ duyệt hóa đơn `PENDING` | `ALLOW` nếu tenant, quyền đối tượng và separation of duties thỏa. |
-| `approver` của tenant A duyệt invoice tenant B | `DENY`; không dùng role của A trên B. |
-| `approver` duyệt hóa đơn do chính mình tạo | `DENY` nếu chính sách cấm tự duyệt. |
-| `tenant-admin` ở A gán role cho user tenant B | `DENY`; không sửa membership B. |
-| User thường tự đặt `isAdmin=true` hoặc `role=admin` trong body | Không làm thay đổi quyền thực tế; API kiểm tra principal đã xác minh. |
-| Cùng action qua REST/GraphQL/job | Mọi entrypoint đều gọi PEP và dùng cùng quy tắc hoặc chính sách tương đương. |
-| Client gọi endpoint quản trị dù UI ẩn nút | `DENY`; giao diện không phải lớp kiểm soát. |
-| PDP timeout hoặc không lấy được role | `ERROR`/fail closed; không thực hiện side effect. |
-| Policy mới thu hồi permission sau khi cache có `ALLOW` | Cache được làm mới/kiểm tra phiên bản; user không tiếp tục thực hiện chức năng trái quyền. |
-| Đổi HTTP method/path hoặc dùng endpoint version cũ | Guard vẫn bảo vệ action tương ứng; không có đường legacy mở. |
-| Mutation mass assignment thêm trường nhạy cảm | Chỉ các trường được phép cập nhật; field đặc quyền có kiểm soát riêng. |
+| `viewer` calls valid document read API | `ALLOW` if resource/tenant/context match. |
+| `viewer` calls `invoice:approve` | `DENY`; invoice remains `PENDING`. |
+| `editor` calls `document:delete` with only update rights | `DENY`; data is not deleted. |
+| Valid `approver` approves `PENDING` invoice | `ALLOW` if tenant, object rights, and separation of duties hold. |
+| `approver` of tenant A approves tenant B invoice | `DENY`; A's role does not apply in B. |
+| `approver` approves an invoice they created | `DENY` if policy forbids self-approval. |
+| `tenant-admin` in A assigns role to tenant B user | `DENY`; B's membership unchanged. |
+| Regular user sends `isAdmin=true` or `role=admin` in body | Does not alter effective rights; API checks verified principal. |
+| Same action via REST/GraphQL/job | Every entry point calls PEP and applies identical or equivalent policy. |
+| Client calls admin endpoint despite hidden UI button | `DENY`; UI is not a control layer. |
+| PDP timeout or role lookup failure | `ERROR`/fail closed; no side effects. |
+| New policy revokes permission while cache holds `ALLOW` | Cache invalidated/version-checked; user can no longer execute forbidden function. |
+| Swapped HTTP method/path or legacy endpoint version | Guard still protects the underlying action; no open legacy path. |
+| Mass-assignment mutation adds sensitive fields | Only permitted fields updated; privileged fields separately controlled. |
 
-### 10.1. Ví dụ unit test cho policy
+### 10.1. Policy unit test example
 
-Giả sử policy evaluator nhận subject/action/resource/context đã được chuẩn hóa. Đoạn Vitest dưới đây là **mẫu kiểm thử khái niệm**; `evaluateInvoicePolicy` và các fixture cần được hệ thống triển khai:
+Assume the policy evaluator receives normalized subject/action/resource/context. The Vitest snippet below is a **conceptual test template**; `evaluateInvoicePolicy` and fixtures must be implemented by the system:
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -342,27 +342,27 @@ const actor = (role: string, tenantId = "tenant-A") => ({
 });
 
 describe("invoice:approve permission", () => {
-  it("từ chối viewer dù cùng tenant", () => {
+  it("denies viewer even within same tenant", () => {
     expect(evaluateInvoicePolicy(actor("viewer"), "invoice:approve", validInvoice())
       .effect).toBe("DENY");
   });
 
-  it("cho approver có quyền và hóa đơn đúng phạm vi", () => {
+  it("allows authorized approver on in-scope invoice", () => {
     expect(evaluateInvoicePolicy(actor("approver"), "invoice:approve", validInvoice())
       .effect).toBe("ALLOW");
   });
 
-  it("từ chối approver của tenant khác", () => {
+  it("denies approver from another tenant", () => {
     expect(evaluateInvoicePolicy(actor("approver", "tenant-B"),
       "invoice:approve", validInvoice()).effect).toBe("DENY");
   });
 
-  it("từ chối gọi action không được cấp", () => {
+  it("denies invoking an ungranted action", () => {
     expect(evaluateInvoicePolicy(actor("approver"),
       "tenant:role:assign", validInvoice()).effect).toBe("DENY");
   });
 
-  it("từ chối tự phê duyệt theo separation of duties", () => {
+  it("denies self-approval per separation of duties", () => {
     const invoice = { ...validInvoice(), createdBy: "user-approver" };
     expect(evaluateInvoicePolicy(actor("approver"),
       "invoice:approve", invoice).effect).toBe("DENY");
@@ -370,15 +370,15 @@ describe("invoice:approve permission", () => {
 });
 ```
 
-Unit test chính sách trả `DENY` đúng **không chứng minh** route đã gọi evaluator. Cần thêm integration test dùng hai principal khác role/tenant, gửi request tới endpoint thực và xác nhận invoice không đổi. Khi kiểm thử URL hoặc method khác, mục đích là bảo đảm không có đường thực thi không gọi PEP, không phải chỉ đoán rằng lỗi `404` nghĩa là an toàn.
+A policy unit test returning `DENY` **does not prove** that routes actually invoke the evaluator. Pair with integration tests using two principals differing in role/tenant, hitting real endpoints, and asserting the invoice remains unchanged. When probing alternate URLs or methods, verify no unguarded execution paths exist rather than assuming `404` automatically implies safety.
 
-### 10.2. Tích hợp kiểm thử HTTP và side effect
+### 10.2. HTTP integration and side-effect testing
 
-Ví dụ khung kiểm thử với Supertest, dùng API/test DB cục bộ và hàm cấp token test do bộ fixture cung cấp:
+Example test harness using Supertest, local test API/DB, and fixture-issued test tokens:
 
 ```ts
-// MINH HỌA: app, testTokens, testDb, seedInvoice là test fixtures.
-it("viewer không thể phê duyệt hóa đơn qua API", async () => {
+// ILLUSTRATIVE: app, testTokens, testDb, seedInvoice are test fixtures.
+it("viewer cannot approve an invoice via the API", async () => {
   const invoice = await seedInvoice({
     id: "invoice-42", tenantId: "tenant-A", status: "PENDING"
   });
@@ -393,11 +393,11 @@ it("viewer không thể phê duyệt hóa đơn qua API", async () => {
 });
 ```
 
-Mã dùng fixture giả định và chưa phải bài test chạy độc lập. Trong sản phẩm thật, test cần xác nhận cả các hệ thống phụ như outbox, message queue và audit để phát hiện tình huống “API trả 403 nhưng side effect đã xảy ra”. Có thể chọn `404` để không tiết lộ object tùy hợp đồng API; assertion cần khớp hợp đồng đã thống nhất.
+This code relies on hypothetical fixtures and is not standalone runnable. In real projects, verify downstream systems such as outboxes, message queues, and audits to catch "API returns 403 yet side effects occurred". Status `404` may be chosen to conceal objects per API contract; assertions must match the agreed contract.
 
-## 11. Quan sát và kiểm toán các lần thử gọi chức năng trái quyền
+## 11. Observing and auditing unauthorized function attempts
 
-Khi PEP đưa ra `DENY` hoặc `ERROR`, audit event nên có đủ dữ liệu để trả lời **ai gọi chức năng gì trên resource nào và tại sao bị chặn**:
+When the PEP yields `DENY` or `ERROR`, audit events should capture enough context to answer **who invoked which function on which resource and why it was blocked**:
 
 ```json
 {
@@ -416,13 +416,13 @@ Khi PEP đưa ra `DENY` hoặc `ERROR`, audit event nên có đủ dữ liệu �
 }
 ```
 
-Không ghi raw token, session cookie, API key hoặc payload nhạy cảm. Một người bị từ chối quyền không đồng nghĩa là kẻ tấn công: có thể dùng client cũ hoặc vừa bị thu hồi role. Dù vậy, tỷ lệ `DENY` trên `tenant:role:assign`, `policy:activate` hay `report:export` tăng bất thường là tín hiệu cần điều tra. Đối chiếu với access log, thay đổi role/policy, mã HTTP và **trạng thái dữ liệu thực tế** để xác định tác động.
+Never log raw tokens, session cookies, API keys, or sensitive payloads. A denied request does not automatically prove malicious intent: clients may be outdated or a role may have been recently revoked. Nevertheless, spikes in `DENY` rates on `tenant:role:assign`, `policy:activate`, or `report:export` warrant investigation. Correlate with access logs, role/policy changes, HTTP codes, and **actual data state** to assess impact.
 
-Audit log không thể thay thế PEP: nếu service ghi `DENY` rồi vẫn gọi repository, bảo mật đã thất bại. Nên giám sát cả **đường bị từ chối** lẫn sự thay đổi bất thường trong số lần các chức năng đặc quyền thực sự hoàn thành.
+Audit logs never substitute for a PEP: if a service logs `DENY` and then calls the repository anyway, security has failed. Monitor both **denied attempts** and anomalous spikes in privileged functions actually completing.
 
-## 12. Bài thực hành: phát hiện BFLA trong endpoint đổi vai trò
+## 12. Hands-on exercise: spotting BFLA in a role-change endpoint
 
-Xét mã giả sau trong ứng dụng đa tenant:
+Consider this pseudocode in a multi-tenant application:
 
 ```ts
 app.patch("/api/tenants/:tenantId/users/:userId/role", requireLogin,
@@ -437,20 +437,20 @@ app.patch("/api/tenants/:tenantId/users/:userId/role", requireLogin,
 );
 ```
 
-**Câu hỏi:** tìm ít nhất năm vấn đề về authorization và đề xuất cách kiểm thử.
+**Question:** identify at least five authorization flaws and propose how to test them.
 
-**Gợi ý đáp án:** (1) `requireLogin` chỉ xác thực, thiếu permission `tenant:role:assign`; (2) không xác minh caller có quyền quản trị trong tenant đích; (3) tin tenant từ URL mà không đối chiếu membership/tenant của target; (4) không kiểm tra **role đích** có nằm trong danh sách caller được phép gán, có thể tự nâng quyền; (5) không kiểm tra người thực hiện có tự sửa role của chính mình hoặc vi phạm separation of duties không; (6) không giới hạn trạng thái/quyền object và thiếu kiểm toán; (7) thiếu bảo vệ transaction/race và trạng thái khi role bị đổi đồng thời. Cần đưa PEP vào service, policy RBAC/ABAC và tenant/object, kiểm tra role escalation và thay đổi DB có điều kiện. Test user thường gọi endpoint, admin A sửa user B, tự gán superadmin, thay role chưa được cấp và gọi qua đường API thay vì UI; mọi ca trái quyền phải không tạo side effect.
+**Reference solution:** (1) `requireLogin` only authenticates, missing the `tenant:role:assign` permission; (2) fails to verify the caller holds admin rights in the target tenant; (3) trusts tenant from URL without verifying the target's membership/tenant; (4) fails to validate whether the **target role** is within the allowlist of roles the caller may assign, enabling self-escalation; (5) fails to check whether the actor is modifying their own role or violating separation of duties; (6) lacks object/state bounds and auditing; (7) lacks transaction/race protection when roles change concurrently. Move the PEP into the service, enforce RBAC/ABAC and tenant/object policies, check role escalation, and make DB writes conditional. Test regular users calling the endpoint, admin A modifying B's users, assigning `superadmin` to oneself, assigning ungranted roles, and calling APIs directly instead of UI; all unauthorized attempts must create zero side effects.
 
-## 13. Checklist rà soát BFLA trước khi triển khai
+## 13. Pre-deployment BFLA review checklist
 
-1. **Lập danh mục chức năng:** REST methods, GraphQL resolver, RPC, WebSocket, CLI, worker, search/export/download và admin actions.
-2. **Gắn action rõ ràng:** mỗi chức năng quan trọng có permission riêng, không chỉ dựa vào `requireLogin` hoặc vai trò tổng quát.
-3. **Kiểm tra server-side:** PEP tại service/entrypoint phù hợp, PDP đánh giá subject/action/resource/context và mặc định từ chối.
-4. **Giữ phạm vi tenant/object:** role đúng tenant, kiểm tra owner/ACL/resource status và role đích; repository có predicate/transaction bảo vệ.
-5. **Loại bỏ dữ liệu quyền do client tự khai:** không tin `role`, `isAdmin`, `canApprove`, `tenantId` hoặc `skipAuthorization` từ body/header.
-6. **Không có đường vòng:** các đường legacy, internal, GraphQL, batch, scheduled job và worker đều dùng cơ chế authorization phù hợp.
-7. **Quản lý thay đổi quyền:** version policy/role mapping, review, test trường hợp `DENY -> ALLOW`, làm mới cache khi quyền được thu hồi.
-8. **Kiểm tra cả tác động:** negative integration tests xác nhận dữ liệu, queue, file export và sự kiện không thay đổi sau `DENY` hoặc `ERROR`.
-9. **Audit an toàn:** ghi đúng subject, action, resource, tenant, policy version, reason code và kết quả chặn; không log secret.
+1. **Inventory functions:** REST methods, GraphQL resolvers, RPCs, WebSockets, CLIs, workers, search/export/download, and admin actions.
+2. **Assign explicit actions:** every critical function has a dedicated permission, never relying solely on `requireLogin` or broad roles.
+3. **Check server-side:** PEP at the appropriate service/entry point, PDP evaluating subject/action/resource/context and denying by default.
+4. **Preserve tenant/object scope:** tenant-scoped roles, owner/ACL/resource-status and target-role checks; repositories protected by predicates/transactions.
+5. **Eliminate self-asserted client permissions:** never trust `role`, `isAdmin`, `canApprove`, `tenantId`, or `skipAuthorization` from body/headers.
+6. **Eliminate bypass paths:** legacy, internal, GraphQL, batch, scheduled jobs, and workers all enforce appropriate authorization.
+7. **Manage permission changes:** version policy/role mappings, review, test `DENY -> ALLOW` cases, and invalidate caches when rights are revoked.
+8. **Assert real effects:** negative integration tests verify data, queues, export files, and events stay unchanged after `DENY` or `ERROR`.
+9. **Audit safely:** record accurate subject, action, resource, tenant, policy version, reason code, and block outcome; never log secrets.
 
-**BFLA** nhắc rằng một chức năng tồn tại trong hệ thống không có nghĩa mọi người đã đăng nhập đều được gọi nó. Muốn phòng tránh lỗ hổng, hãy đặt quyền **trên chính hành động nghiệp vụ**, thực thi tại server ở mọi đường vào, kết hợp kiểm tra đối tượng/tenant và chứng minh bằng kiểm thử rằng các lời gọi trái quyền không gây bất kỳ tác động nhạy cảm nào.
+**BFLA** reminds us that because a function exists in the system does not mean every authenticated user may invoke it. To prevent this flaw, bind permissions **to the business action itself**, enforce on the server across all entry points, combine object/tenant checks, and prove through tests that unauthorized calls trigger zero sensitive effects.

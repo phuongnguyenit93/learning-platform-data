@@ -1,126 +1,126 @@
 # DOM-based XSS
 
-## 1. DOM-based XSS là gì?
+## 1. What is DOM-based XSS?
 
-DOM-based Cross-Site Scripting là tình huống mã JavaScript phía trình duyệt đưa dữ liệu không tin cậy vào một điểm sử dụng có khả năng diễn giải dữ liệu đó thành HTML hoặc mã thực thi. Khi ranh giới giữa dữ liệu và mã bị phá vỡ, nội dung do bên khác kiểm soát có thể chạy trong ngữ cảnh trang của ứng dụng.
+DOM-based Cross-Site Scripting occurs when browser-side JavaScript code passes untrusted data into a usage point capable of interpreting that data as HTML or executable code. When the boundary between data and code is broken, content controlled by another party can run inside the application's page context.
 
-Một trang có thể nhận HTML ban đầu từ server hoàn toàn bình thường nhưng phát sinh lỗi khi JavaScript xử lý URL, dữ liệu lưu trong trình duyệt hoặc thông điệp từ cửa sổ khác. Vì vậy, chỉ kiểm tra HTML response từ server không đủ để đánh giá DOM-based XSS.
+A page may receive completely normal initial HTML from the server yet develop a bug when JavaScript processes URLs, browser-stored data, or messages from another window. Therefore, inspecting only server HTML responses is insufficient to evaluate DOM-based XSS.
 
-Trong thiết kế yêu cầu bảo mật, câu hỏi chính là:
+In security requirements design, the central question is:
 
-> Dữ liệu nào có thể bị kiểm soát từ ngoài thành phần, nó đi qua những phép biến đổi nào, và tại điểm nào trình duyệt được phép diễn giải nó thành nội dung có khả năng thực thi?
+> Which data can be controlled from outside the component, what transformations does it pass through, and at which point is the browser permitted to interpret it as potentially executable content?
 
-Bài học này tập trung vào việc chuyển câu trả lời thành yêu cầu cụ thể cho giao diện web: phân loại source và sink, chọn API phù hợp, kiểm soát các ngoại lệ cần rich HTML, đồng thời xác định bằng chứng chấp nhận.
+This lesson focuses on turning answers into concrete requirements for web UIs: classifying sources and sinks, choosing appropriate APIs, controlling rich HTML exceptions, and specifying acceptance evidence.
 
-### 1.1. Tác động xuất phát từ quyền của trang
+### 1.1. Impact stems from page privileges
 
-Khi JavaScript ngoài ý muốn chạy trong origin của ứng dụng, nó có thể thao tác DOM, đọc dữ liệu mà script trong trang được quyền đọc và gửi request trong ngữ cảnh phiên người dùng.
+When unintended JavaScript executes within the application's origin, it can manipulate the DOM, read data accessible to in-page scripts, and send requests within the user's session context.
 
-Cookie có thuộc tính HttpOnly không thể bị đọc trực tiếp bằng JavaScript. Tuy nhiên, thuộc tính này không ngăn script độc hại thực hiện hành động từ trang đang có phiên đăng nhập hoặc đọc dữ liệu hiển thị trong giao diện. Vì vậy, không thể dùng việc “cookie đã HttpOnly” để kết luận XSS không còn tác động.
+Cookies with the `HttpOnly` attribute cannot be read directly by JavaScript. However, that attribute does not stop malicious scripts from performing actions from a logged-in page or reading data displayed in the UI. Therefore, having `HttpOnly` cookies cannot be used to conclude XSS has no impact.
 
-Phạm vi tác động cụ thể phụ thuộc chức năng, quyền người dùng, chính sách trình duyệt và những cơ chế bảo vệ khác. Yêu cầu cần gắn với tài sản thực tế, chẳng hạn tính toàn vẹn của màn hình thanh toán, dữ liệu cá nhân trong dashboard hoặc thao tác quản trị.
+Specific impact scope depends on features, user privileges, browser policies, and other protections. Requirements should tie to real assets, such as integrity of checkout screens, personal data in dashboards, or admin operations.
 
-### 1.2. DOM-based không đồng nghĩa với chỉ phản chiếu từ URL
+### 1.2. DOM-based does not mean reflected from URL only
 
-Hai cách phân loại thường bị trộn lẫn:
+Two classification axes are often mixed up:
 
-| Câu hỏi phân loại | Một số khả năng |
+| Classification question | Some possibilities |
 |---|---|
-| Dữ liệu đến từ đâu và có được lưu lại không? | Phản chiếu từ request, lưu trong hệ thống, lưu ở client |
-| Thành phần nào đưa dữ liệu vào ngữ cảnh nguy hiểm? | Rendering phía server, JavaScript thao tác DOM phía client |
+| Where does data come from and is it persisted? | Reflected from request, stored in backend, stored on client |
+| Which component places data into a dangerous context? | Server-side rendering, client-side JavaScript manipulating DOM |
 
-Một bình luận được lưu trong cơ sở dữ liệu có thể đến trình duyệt qua JSON rồi bị đưa vào innerHTML. Trường hợp đó có nguồn dữ liệu được lưu và điểm chèn phía DOM.
+A comment stored in the database can arrive at the browser via JSON and then be passed into `innerHTML`. That case involves stored data as source and a DOM-side insertion point.
 
-Ngược lại, dữ liệu fragment trong URL có thể được JavaScript xử lý hoàn toàn tại client; fragment không tự được gửi trong HTTP request. Server có thể không nhìn thấy dữ liệu gây lỗi trong request thông thường.
+Conversely, URL fragment data can be processed by JavaScript entirely on the client; fragments are not automatically sent in HTTP requests. The server may never see the offending data in normal requests.
 
-Do đó, không nên đặt yêu cầu rằng DOM-based XSS “chỉ cần kiểm tra tham số query” hoặc “chỉ xảy ra với dữ liệu chưa lưu”.
+Hence, requirements must never state that DOM-based XSS "only needs checking query parameters" or "occurs only with unstored data."
 
-## 2. Mô hình source → biến đổi → sink
+## 2. Source → transformation → sink model
 
-### 2.1. Source: nơi dữ liệu không tin cậy đi vào
+### 2.1. Source: where untrusted data enters
 
-Source là điểm mã phía client nhận dữ liệu có thể chịu ảnh hưởng từ bên ngoài ranh giới tin cậy của thành phần.
+A source is a point where client-side code receives data that may be influenced from outside the component's trust boundary.
 
-Ví dụ:
+Examples:
 
-| Source | Vì sao cần xem xét |
+| Source | Why it must be examined |
 |---|---|
-| Query và fragment của URL | Có thể được người khác tạo thành liên kết |
-| Nội dung biểu mẫu | Người dùng nhập; có thể được chia sẻ hoặc lưu lại |
-| Response API | Có thể chứa dữ liệu do người dùng khác tạo |
-| localStorage, sessionStorage, IndexedDB | Là nơi lưu dữ liệu, không tự bảo đảm dữ liệu đáng tin |
-| Thông điệp postMessage | Có thể đến từ cửa sổ hoặc frame khác |
-| document.referrer | Phụ thuộc trang điều hướng đến và chính sách referrer |
-| Giá trị từ thuộc tính DOM hoặc data-* | Mức tin cậy phụ thuộc nguồn đã tạo thuộc tính |
-| Dữ liệu thư viện, widget hoặc script tích hợp trả về | Có ranh giới tin cậy giữa ứng dụng và thành phần ngoài |
+| URL query and fragment | Can be crafted into links by others |
+| Form content | User-entered; may be shared or stored |
+| API responses | May contain data created by other users |
+| `localStorage`, `sessionStorage`, `IndexedDB` | Storage locations, not guarantees that data is trusted |
+| `postMessage` messages | May arrive from another window or frame |
+| `document.referrer` | Depends on referring page and referrer policy |
+| Values from DOM attributes or `data-*` | Trust level depends on the source that created the attribute |
+| Data returned by libraries, widgets, or integrated scripts | Trust boundary exists between app and external components |
 
-Không phải mọi giá trị đọc từ các API trên đều là dữ liệu nguy hiểm. Điều cần làm là xác định khả năng kiểm soát và ngữ cảnh sử dụng, thay vì coi tên API như một kết luận tự động.
+Not every value read from the APIs above is dangerous data. What must be done is assess controllability and usage context rather than treating an API name as an automatic verdict.
 
-Một response JSON từ API nội bộ vẫn có thể chứa tên hiển thị, mô tả hoặc bình luận do người dùng khác nhập. “Đến từ server của mình” không đồng nghĩa “được phép diễn giải thành HTML”.
+A JSON response from an internal API can still contain display names, descriptions, or comments entered by other users. "Came from our own server" does not mean "permitted to be interpreted as HTML."
 
-### 2.2. Phép biến đổi không tự tạo độ tin cậy
+### 2.2. Transformations do not inherently create trust
 
-Dữ liệu có thể đi qua:
+Data may pass through:
 
-- Parse query bằng URLSearchParams.
-- Giải mã JSON.
+- Parsing queries with `URLSearchParams`.
+- Decoding JSON.
 - Percent-decoding.
-- Ghép chuỗi hoặc template literal.
-- Chuyển chữ hoa, chữ thường hoặc cắt độ dài.
-- Ghi vào state của component.
-- Lưu rồi đọc lại từ bộ nhớ trình duyệt.
+- String concatenation or template literals.
+- Uppercasing, lowercasing, or length truncation.
+- Writing into component state.
+- Storing and reading back from browser storage.
 
-Những bước này có thể thay đổi biểu diễn nhưng không tự làm dữ liệu an toàn cho HTML hoặc JavaScript.
+These steps may change representation, yet they do not automatically make data safe for HTML or JavaScript.
 
-Chẳng hạn, JSON.parse xác nhận một chuỗi có cấu trúc JSON hợp lệ và tạo giá trị JavaScript tương ứng. Nó không có nhiệm vụ loại bỏ HTML nguy hiểm trong một trường string. Tương tự, dữ liệu đã qua URL decoding vẫn cần được sử dụng bằng API phù hợp với ngữ cảnh đích.
+For instance, `JSON.parse` validates JSON structure and creates matching JavaScript values. It is not tasked with stripping dangerous HTML inside a string field. Likewise, URL-decoded data still must be used with APIs matching the target context.
 
-### 2.3. Sink: nơi dữ liệu được diễn giải
+### 2.3. Sink: where data is interpreted
 
-Sink là điểm dữ liệu được đưa vào một cơ chế diễn giải có ý nghĩa bảo mật.
+A sink is a point where data enters an interpretation mechanism with security significance.
 
-Một số nhóm cần chú ý:
+Groups requiring attention:
 
-| Nhóm sink | Ví dụ | Nguy cơ cần kiểm soát |
+| Sink group | Examples | Risk to control |
 |---|---|---|
-| Phân tích HTML | innerHTML, outerHTML, insertAdjacentHTML | Dữ liệu bị biến thành cấu trúc DOM |
-| Ghi tài liệu | document.write | Chèn nội dung vào luồng phân tích tài liệu |
-| Biên dịch hoặc đánh giá JavaScript | eval, new Function | Dữ liệu trở thành mã |
-| Timer nhận chuỗi | setTimeout hoặc setInterval với đối số string | Chuỗi được đánh giá như mã |
-| Thuộc tính xử lý sự kiện | Gán chuỗi vào thuộc tính on* | Dữ liệu trở thành event handler |
-| URL điều hướng hoặc tải tài nguyên | href, src, location tùy phần tử và cách dùng | Scheme hoặc đích có thể không được phép |
-| API escape hatch của framework | API render HTML thô | Bỏ qua cơ chế escape mặc định |
+| HTML parsing | `innerHTML`, `outerHTML`, `insertAdjacentHTML` | Data turned into DOM structure |
+| Document writing | `document.write` | Injecting content into document parse stream |
+| JavaScript compilation or evaluation | `eval`, `new Function` | Data becomes code |
+| String-accepting timers | `setTimeout` or `setInterval` with string argument | String evaluated as code |
+| Event-handling attributes | Assigning strings to `on*` attributes | Data becomes event handler |
+| Navigation or resource-loading URLs | `href`, `src`, `location` depending on element and usage | Scheme or destination may be disallowed |
+| Framework escape hatches | Raw HTML render APIs | Bypassing default escaping mechanisms |
 
-Các sink không có cùng cách xử lý. textContent có thể giải quyết nhu cầu hiển thị văn bản, nhưng không xác nhận một URL là đích được phép. Một HTML sanitizer có thể hỗ trợ rich HTML, nhưng không biến eval thành lựa chọn tốt để chạy dữ liệu.
+Different sinks do not share the same mitigation. `textContent` solves text display needs, yet does not validate whether a URL is an allowed destination. An HTML sanitizer can support rich HTML, yet does not turn `eval` into a good choice for running data.
 
-Điều quan trọng là phân loại chính xác chức năng của điểm đích.
+What matters is accurately classifying the function of the target sink.
 
-## 3. Ví dụ: query parameter đi vào innerHTML
+## 3. Example: query parameter entering innerHTML
 
-### 3.1. Cách viết làm mất ranh giới dữ liệu
+### 3.1. Code that loses the data boundary
 
-Giả sử một màn hình hiển thị từ khóa lấy từ URL:
+Suppose a screen displays a keyword taken from the URL:
 
 ```javascript
 const params = new URL(window.location.href).searchParams;
 const query = params.get("q") ?? "";
 
 const resultTitle = document.querySelector("#result-title");
-resultTitle.innerHTML = "Kết quả cho: " + query;
+resultTitle.innerHTML = "Results for: " + query;
 ```
 
-Ở đây:
+Here:
 
 ```text
-Source: tham số q
-Biến đổi: parse query và nối chuỗi
+Source: parameter q
+Transformation: query parsing and string concatenation
 Sink: innerHTML
 ```
 
-Nếu query chứa markup, trình duyệt có thể tạo phần tử thay vì chỉ hiển thị ký tự. Khả năng dẫn đến thực thi phụ thuộc cấu trúc được chèn và ngữ cảnh, nhưng lỗi thiết kế đã xuất hiện ngay khi một trường chỉ cần văn bản được chuyển sang parser HTML.
+If `query` contains markup, the browser can create elements instead of merely showing characters. Whether execution results depends on inserted structure and context, yet the design flaw already occurred the moment a field needing only text was handed to the HTML parser.
 
-Không nên dùng việc “script tag chèn bằng innerHTML không chạy trong một trường hợp thử” để kết luận sink an toàn. Những cấu trúc HTML và thuộc tính khác cũng có thể tạo hành vi ngoài ý muốn.
+Do not conclude a sink is safe just because "a script tag inserted via `innerHTML` did not run in one test case." Other HTML structures and attributes can still trigger unintended behavior.
 
-### 3.2. Cách viết phù hợp với nhu cầu văn bản
+### 3.2. Code suited for text needs
 
 ```javascript
 const params = new URL(window.location.href).searchParams;
@@ -131,30 +131,30 @@ if (!resultTitle) {
     throw new Error("Missing result-title element");
 }
 
-resultTitle.textContent = "Kết quả cho: " + query;
+resultTitle.textContent = "Results for: " + query;
 ```
 
-textContent đặt nội dung dạng văn bản. Nếu query là:
+`textContent` sets content as text. If `query` is:
 
 ```text
-<b>ví dụ</b>
+<b>example</b>
 ```
 
-người dùng nhìn thấy các ký tự của chuỗi đó; một phần tử b mới không được tạo bởi thao tác gán textContent.
+the user sees those exact characters; no new `b` element is created by assigning `textContent`.
 
-Yêu cầu bảo mật có thể viết:
+The security requirement can state:
 
-> Thành phần hiển thị từ khóa tìm kiếm phải đưa giá trị q đã parse vào DOM bằng API văn bản. Dữ liệu q không được truyền tới HTML parser hoặc bộ đánh giá JavaScript. Các chuỗi có dấu ngoặc nhọn phải được hiển thị nguyên dạng dữ liệu.
+> The search-keyword display component must insert parsed `q` values into the DOM using a text API. `q` data must not pass to an HTML parser or JavaScript evaluator. Strings containing angle brackets must display verbatim as data.
 
-Yêu cầu này mô tả cả phương pháp dự kiến lẫn kết quả quan sát được, thay vì chỉ nói “chống XSS”.
+This requirement describes both the intended method and observable outcome, rather than merely saying "prevent XSS."
 
-### 3.3. Khi cần cả cấu trúc cố định và dữ liệu động
+### 3.3. When both fixed structure and dynamic data are needed
 
-Nếu cần nhấn mạnh từ khóa, không nhất thiết phải nối một chuỗi HTML:
+If needing to emphasize the keyword, concatenating an HTML string is unnecessary:
 
 ```javascript
 function renderSearchTitle(container, rawQuery) {
-    const prefix = document.createTextNode("Kết quả cho: ");
+    const prefix = document.createTextNode("Results for: ");
     const strong = document.createElement("strong");
     strong.textContent = rawQuery;
 
@@ -162,46 +162,46 @@ function renderSearchTitle(container, rawQuery) {
 }
 ```
 
-Cấu trúc strong do ứng dụng tạo bằng tên phần tử cố định; dữ liệu người dùng được gán như văn bản. Không có bước biến rawQuery thành markup.
+The `strong` structure is created by the application using a fixed element name; user data is assigned as text. There is no step converting `rawQuery` into markup.
 
-API tạo DOM chỉ giúp giữ ranh giới khi tên phần tử, thuộc tính và giá trị có ý nghĩa thực thi cũng được kiểm soát. Ví dụ, tạo phần tử script hoặc gán URL không được kiểm tra vẫn có rủi ro dù không dùng innerHTML.
+DOM creation APIs preserve boundaries only when element names, attributes, and values with execution semantics are also controlled. For instance, creating a `script` element or assigning an unvalidated URL still carries risk even without `innerHTML`.
 
-## 4. Chọn biện pháp theo ngữ cảnh thực tế
+## 4. Choosing controls by actual context
 
-### 4.1. Văn bản: ưu tiên API văn bản
+### 4.1. Text: prefer text APIs
 
-Các nhu cầu như tên người dùng, trạng thái, thông báo và từ khóa tìm kiếm thường chỉ cần văn bản.
+Needs such as usernames, statuses, notices, and search keywords normally require only text.
 
-Yêu cầu nên ưu tiên:
+Requirements should prioritize:
 
-- textContent cho một vùng hiển thị văn bản.
-- createTextNode khi xây dựng cây DOM gồm nhiều phần tử.
-- Binding văn bản mặc định của framework đã được xác định rõ.
-- Thuộc tính dữ liệu có mục đích cụ thể, không tự ghép thành mã hoặc markup sau đó.
+- `textContent` for a text display region.
+- `createTextNode` when building a DOM tree spanning multiple elements.
+- Clearly defined default text bindings of frameworks.
+- Purpose-specific data attributes that are never later concatenated into code or markup.
 
-Tránh quy tắc “encode một lần lúc nhập rồi mọi nơi dùng được”. Một giá trị có thể được hiển thị trong HTML, đưa vào URL, JSON hoặc log; các ngữ cảnh có yêu cầu khác nhau.
+Avoid the rule "encode once on input and use everywhere." One value may be displayed in HTML, placed in URLs, JSON, or logs; contexts have differing requirements.
 
-### 4.2. Thuộc tính: xét ý nghĩa của thuộc tính
+### 4.2. Attributes: examine attribute semantics
 
-Gán thuộc tính bằng setAttribute không tự làm mọi thuộc tính an toàn.
+Setting attributes via `setAttribute` does not automatically make every attribute safe.
 
-Ví dụ:
+For example:
 
 ```javascript
 element.setAttribute("title", userText);
 ```
 
-có mục đích hiển thị văn bản trong thuộc tính title. Nhưng:
+aims to display text inside the `title` attribute. Yet:
 
 ```javascript
 element.setAttribute("onclick", userText);
 ```
 
-đưa dữ liệu vào một thuộc tính có ý nghĩa thực thi.
+passes data into an attribute with execution semantics.
 
-Yêu cầu cần kiểm soát tên thuộc tính, không để người dùng tùy ý chọn tên và giá trị của mọi thuộc tính. Những thuộc tính nhận URL, CSS hoặc mã phải có chính sách riêng.
+Requirements must control attribute names rather than letting users freely pick attribute names and values. Attributes accepting URLs, CSS, or code must have dedicated policies.
 
-Khi tạo event handler, gắn một hàm do ứng dụng định nghĩa:
+When creating event handlers, attach an application-defined function:
 
 ```javascript
 button.addEventListener("click", () => {
@@ -209,13 +209,13 @@ button.addEventListener("click", () => {
 });
 ```
 
-itemId vẫn cần validation và kiểm tra quyền ở chức năng showDetails, nhưng nó không được nối thành một chuỗi JavaScript để thực thi.
+`itemId` still needs validation and authorization checks inside `showDetails`, yet it is not concatenated into a JavaScript string for execution.
 
-### 4.3. URL: parse và kiểm tra chính sách đích
+### 4.3. URLs: parse and enforce destination policy
 
-Đối với href hoặc các thao tác điều hướng, HTML encoding hay gán property không tự loại bỏ scheme không mong muốn.
+For `href` or navigation operations, HTML encoding or property assignment does not strip unwanted schemes.
 
-Một ví dụ chính sách cho liên kết tài liệu chỉ cho phép HTTPS cùng origin:
+An example policy for document links permitting only same-origin HTTPS:
 
 ```javascript
 function parseAllowedDocumentUrl(rawValue) {
@@ -244,13 +244,13 @@ function renderDocumentLink(anchor, rawLabel, rawUrl) {
 }
 ```
 
-Ví dụ này có chính sách cố ý hẹp: môi trường HTTPS, cùng origin. Một sản phẩm cần liên kết ngoài phải có danh sách đích hoặc quy tắc được thiết kế riêng. Cùng origin cũng không tự có nghĩa mọi route bên trong được phép; cần bổ sung giới hạn route nếu chức năng yêu cầu.
+This example has an intentionally narrow policy: HTTPS environment, same origin. A product needing external links must have a designed allowlist or ruleset. Same origin also does not automatically mean every internal route is permitted; add route restrictions if the feature requires them.
 
-Điểm cốt lõi là parse URL bằng API, kiểm tra các thành phần có ý nghĩa rồi sử dụng giá trị đã kiểm tra. Không lấy một chuỗi đã HTML-encode làm bằng chứng URL có thể điều hướng an toàn.
+The core point is parsing URLs via API, validating meaningful components, and then using the validated value. Never treat an HTML-encoded string as proof a URL can navigate safely.
 
-### 4.4. JavaScript: dùng dữ liệu và hàm, tránh tạo mã từ chuỗi
+### 4.4. JavaScript: use data and functions, avoid generating code from strings
 
-Nếu server trả về hành động cần thực hiện, nên dùng một tập hành động hữu hạn:
+If the server returns an action to execute, use a finite set of actions:
 
 ```javascript
 const actions = new Map([
@@ -269,48 +269,48 @@ function dispatchAction(actionName) {
 }
 ```
 
-Không dùng eval để chạy tên hàm hoặc đoạn code do API trả về. Dữ liệu phải lựa chọn trong hợp đồng hành vi được ứng dụng định nghĩa, không trở thành chương trình tùy ý.
+Never use `eval` to run function names or code snippets returned by an API. Data must select within an application-defined behavioral contract, never become arbitrary programs.
 
-Tương tự, timer nên nhận hàm:
+Similarly, timers should accept functions:
 
 ```javascript
 setTimeout(() => refreshList(), 1000);
 ```
 
-thay vì một chuỗi code.
+instead of a code string.
 
-## 5. Rich HTML: ngoại lệ phải có chính sách rõ ràng
+## 5. Rich HTML: exceptions must have explicit policies
 
-### 5.1. Escape và sanitize giải quyết hai nhu cầu khác nhau
+### 5.1. Escaping and sanitizing solve two different needs
 
-Nếu yêu cầu chỉ là hiển thị văn bản, hãy giữ nó là văn bản.
+If the requirement is solely displaying text, keep it as text.
 
-Nếu sản phẩm cho phép một tập con HTML, chẳng hạn đoạn văn, danh sách và liên kết trong mô tả khóa học, cần sanitization theo chính sách rich HTML. Sanitization phân tích nội dung và chỉ giữ những cấu trúc được phép.
+If the product allows an HTML subset, such as paragraphs, lists, and links in course descriptions, sanitization under a rich HTML policy is needed. Sanitization parses content and keeps only permitted structures.
 
-| Nhu cầu | Biện pháp phù hợp |
+| Need | Appropriate measure |
 |---|---|
-| Hiển thị ký tự do người dùng nhập | API văn bản hoặc escaping theo ngữ cảnh |
-| Giữ một tập con định dạng HTML | HTML sanitizer với chính sách cụ thể |
-| Cho chạy JavaScript do người dùng nhập | Không thuộc cùng mô hình bảo vệ; cần kiến trúc cách ly riêng |
-| Hiển thị HTML hoàn chỉnh từ bên ngoài | Cần đánh giá cách ly, quyền và nguồn; không coi sanitizer là lời giải mặc định cho mọi tài liệu |
+| Display user-entered characters | Text APIs or contextual escaping |
+| Retain a subset of HTML formatting | HTML sanitizer with concrete policy |
+| Execute user-supplied JavaScript | Does not belong to same defense model; requires dedicated isolation architecture |
+| Display complete external HTML | Requires isolation, privilege, and provenance evaluation; never assume a sanitizer is a default solution for all documents |
 
-Một regex xóa chuỗi script không phải một HTML sanitizer đáng tin cậy. HTML có nhiều cách biểu diễn, nhiều thuộc tính và quy tắc phân tích không thể được kiểm soát bằng vài phép thay thế chuỗi đơn giản.
+A regex stripping `script` strings is not a reliable HTML sanitizer. HTML has too many representations, attributes, and parsing rules to control with a few simple string replacements.
 
-### 5.2. Chính sách rich HTML cần mô tả gì?
+### 5.2. What must a rich HTML policy describe?
 
-Một chính sách nên xác định:
+A policy should specify:
 
-- Tập phần tử được phép và mục đích của chúng.
-- Tập thuộc tính được phép trên từng loại phần tử.
-- Chính sách URL của href hoặc src nếu cho phép.
-- Cách xử lý event handler, style, SVG, MathML, form, iframe và custom element.
-- Cách xử lý nội dung không phù hợp: loại bỏ, giữ như văn bản hoặc từ chối.
-- Giới hạn kích thước và độ sâu nếu cần bảo vệ khả dụng.
-- Thành phần chịu trách nhiệm sanitize, nơi chèn kết quả và cách quản lý cập nhật.
+- Permitted element set and their purposes.
+- Permitted attribute set per element type.
+- URL policy for `href` or `src` if allowed.
+- Handling of event handlers, `style`, SVG, MathML, `form`, `iframe`, and custom elements.
+- Handling of non-conforming content: strip, keep as text, or reject.
+- Size and depth limits if availability protection is required.
+- Which component owns sanitization, where output is inserted, and how updates are managed.
 
-Không phải ứng dụng nào cũng phải cho phép ảnh, SVG hoặc CSS tùy ý. Một tập định dạng nhỏ đáp ứng đủ nghiệp vụ sẽ dễ xác định yêu cầu và kiểm chứng hơn.
+Not every application needs to allow images, SVG, or arbitrary CSS. A smaller formatting set meeting business needs is easier to specify and verify.
 
-### 5.3. Minh họa ranh giới sanitizer
+### 5.3. Sanitizer boundary illustration
 
 ```javascript
 function renderRichDescription(container, rawHtml, richHtmlSanitizer) {
@@ -319,59 +319,59 @@ function renderRichDescription(container, rawHtml, richHtmlSanitizer) {
 }
 ```
 
-Đây là minh họa kiến trúc, không phải cài đặt sanitizer. Đối tượng richHtmlSanitizer phải là thành phần đã được lựa chọn, cấu hình và duy trì theo chính sách của sản phẩm.
+This is an architectural illustration, not a sanitizer implementation. `richHtmlSanitizer` must be a component selected, configured, and maintained per product policy.
 
-Ngoại lệ innerHTML ở đây phải được giới hạn trong một wrapper có chủ sở hữu. Không cho phép các màn hình khác tự bỏ qua wrapper bằng cách gắn nhãn “đã sanitize” lên chuỗi tùy ý.
+The `innerHTML` exception here must be confined inside an owned wrapper. Do not let other screens bypass the wrapper by attaching a "sanitized" label to arbitrary strings.
 
-Nếu ứng dụng áp dụng Trusted Types, wrapper cần tích hợp kiểu giá trị được chính sách Trusted Types chấp nhận, thay vì giả định một string sẽ luôn được phép truyền vào sink.
+If the application enforces Trusted Types, the wrapper must integrate the value type accepted by the Trusted Types policy rather than assuming a string will always be permitted into the sink.
 
-### 5.4. Không làm mất bảo đảm sau sanitization
+### 5.4. Do not undo guarantees after sanitization
 
-Sau khi sanitize, những phép biến đổi tiếp theo có thể phá vỡ giả định ban đầu. Ví dụ:
+After sanitizing, subsequent transformations can break initial assumptions. Examples:
 
-- Nối thêm một đoạn HTML chưa kiểm soát.
-- Decode entity hoặc percent-encoding ngoài hợp đồng.
-- Đưa nội dung sang một ngữ cảnh khác.
-- Để một thư viện khác viết lại thuộc tính hoặc markup.
-- Parse rồi serialize lại theo cách tạo cấu trúc khác.
+- Concatenating an uncontrolled HTML snippet.
+- Decoding entities or percent-encoding out of contract.
+- Moving content to a different context.
+- Letting another library rewrite attributes or markup.
+- Parsing and re-serializing in a way producing different structure.
 
-Yêu cầu cần xác định đường đi từ sanitizer đến sink và những phép biến đổi được phép. Không coi kết quả sanitize là dữ liệu “an toàn ở mọi nơi”.
+Requirements must define the path from sanitizer to sink and permitted transformations. Do not treat sanitizer output as "safe everywhere" data.
 
-Nội dung rich HTML được lưu trong cơ sở dữ liệu cũng cần có chính sách phiên bản và cập nhật. Một nhãn “đã sanitize” từ quá khứ không tự chứng minh nó đáp ứng chính sách hiện hành.
+Rich HTML stored in a database also needs versioning and update policies. A "sanitized" tag from the past does not prove it meets current policy.
 
-## 6. Framework giúp gì và giới hạn nằm ở đâu?
+## 6. How frameworks help and where limits lie
 
-Nhiều framework có binding văn bản tự escape theo ngữ cảnh của template. Điều này giảm rủi ro khi nhà phát triển dùng đúng API mặc định.
+Many frameworks provide text bindings that auto-escape per template context. This reduces risk when developers use default APIs properly.
 
-Nhưng bảo đảm đó có thể bị bỏ qua bởi:
+Yet those guarantees can be bypassed by:
 
-- API render HTML thô.
-- Chức năng bypass hoặc đánh dấu dữ liệu là trusted.
-- Component dùng ref để thao tác DOM trực tiếp.
-- Thư viện bên thứ ba nhận chuỗi HTML.
-- Template được tạo động từ dữ liệu.
-- Event handler hoặc URL được xây dựng bằng chuỗi không có chính sách.
-- Logic hydrate hoặc tích hợp server/client có những giả định khác nhau về dữ liệu.
+- Raw HTML render APIs.
+- Functions bypassing or marking data as trusted.
+- Components using refs to manipulate DOM directly.
+- Third-party libraries accepting HTML strings.
+- Templates generated dynamically from data.
+- Event handlers or URLs built via strings without policy.
+- Hydration logic or server/client integration holding differing assumptions about data.
 
-Không nên viết yêu cầu:
+Do not write a requirement:
 
-> Ứng dụng dùng framework có auto-escape nên không cần kiểm soát DOM-based XSS.
+> The application uses a framework with auto-escape, so DOM-based XSS controls are unnecessary.
 
-Nên viết:
+Write instead:
 
-> Mọi trường văn bản phải dùng binding mặc định hoặc API văn bản. Các điểm render HTML thô phải được kiểm kê, giới hạn vào wrapper rich HTML được phê duyệt và có chủ sở hữu, chính sách sanitization cùng tiêu chí chấp nhận.
+> All text fields must use default bindings or text APIs. Raw HTML render points must be inventoried and restricted to approved, owned rich HTML wrappers with sanitization policies and acceptance criteria.
 
-Khi tích hợp thư viện ngoài, cần biết API nhận text hay HTML. Tên tham số như label, title hoặc content không đủ để kết luận cách thư viện render.
+When integrating external libraries, determine whether APIs accept text or HTML. Parameter names like `label`, `title`, or `content` are not enough to know how the library renders.
 
-Một component dùng textContent ở đầu vào nhưng truyền cùng chuỗi cho thư viện dựng tooltip bằng innerHTML vẫn có luồng dữ liệu cần kiểm soát ở sink cuối.
+A component using `textContent` on input yet passing the same string to a tooltip library that builds via `innerHTML` still has a data flow requiring control at the final sink.
 
-## 7. Dữ liệu postMessage và storage
+## 7. postMessage and storage data
 
-### 7.1. postMessage có hai ranh giới độc lập
+### 7.1. postMessage has two independent boundaries
 
-Một thông điệp từ cửa sổ khác cần được kiểm tra nguồn gửi và cấu trúc dữ liệu trước khi sử dụng.
+Messages from another window must have both sender origin and data structure checked before use.
 
-Ví dụ cho widget đã biết cửa sổ và origin:
+Example for a widget with known window and origin:
 
 ```javascript
 const trustedWidgetOrigin = "https://widget.example";
@@ -407,176 +407,176 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Kiểm tra origin không có nghĩa mọi trường của thông điệp được phép trở thành HTML. Kiểm tra schema cũng không tự làm nội dung text phù hợp với innerHTML.
+Checking origin does not mean every message field is allowed to become HTML. Schema validation also does not make text content suitable for `innerHTML`.
 
-Ngược lại, dùng textContent không thay thế kiểm tra origin nếu một thông điệp có thể điều khiển hành vi nghiệp vụ. Hai ranh giới giải quyết hai câu hỏi khác nhau: ai được gửi dữ liệu và dữ liệu được diễn giải như thế nào.
+Conversely, using `textContent` does not replace origin checking if a message can steer business behavior. Two boundaries answer two distinct questions: who is permitted to send data, and how data is interpreted.
 
-Ở phía gửi, chọn targetOrigin cụ thể theo hợp đồng thay vì dùng wildcard cho thông điệp nhạy cảm.
+On the sending side, pick a concrete `targetOrigin` per contract instead of using wildcards for sensitive messages.
 
-### 7.2. Storage không phải điểm kết thúc validation
+### 7.2. Storage is not the end of validation
 
-Dữ liệu có thể được ghi vào storage từ phiên bản giao diện cũ, tiện ích tích hợp, thao tác người dùng hoặc một luồng dữ liệu khác. Khi đọc lại, ứng dụng phải diễn giải theo schema và ngữ cảnh sử dụng hiện tại.
+Data may be written into storage from older UI versions, browser extensions, user actions, or another data flow. Upon reading back, the application must interpret it per current schema and usage context.
 
-Ví dụ:
+Example:
 
 ```javascript
 const savedLabel = localStorage.getItem("saved-label") ?? "";
 labelElement.textContent = savedLabel;
 ```
 
-Không có lý do để đổi sang innerHTML chỉ vì chuỗi “đã nằm trong localStorage”.
+There is no reason to switch to `innerHTML` just because the string "already lives in localStorage."
 
-Đối với state JSON trong storage, parse cấu trúc và kiểm tra schema vẫn cần thiết, nhưng sink cuối cũng phải phù hợp. Validation dữ liệu và an toàn rendering là những yêu cầu bổ sung cho nhau.
+For JSON state in storage, parsing structure and checking schema remain necessary, yet the final sink must also be appropriate. Data validation and rendering safety are complementary requirements.
 
-## 8. CSP và Trusted Types trong thiết kế phòng vệ
+## 8. CSP and Trusted Types in defense design
 
-### 8.1. CSP là lớp giảm thiểu tác động
+### 8.1. CSP is an impact-mitigation layer
 
-Content Security Policy có thể hạn chế nguồn script và một số hình thức thực thi. Một thiết kế hạn chế script tùy ý, quản lý nonce hoặc hash đúng cách có thể làm nhiều chuỗi tấn công khó hoạt động hơn.
+Content Security Policy can restrict script origins and certain execution forms. A design restricting arbitrary scripts and properly managing nonces or hashes can make many attack chains harder to run.
 
-Tuy nhiên:
+However:
 
-- CSP không sửa một luồng dữ liệu đang dùng sai sink.
-- DOM injection không thực thi script vẫn có thể làm thay đổi nội dung, giao diện hoặc liên kết.
-- Script đã được phép có thể có chức năng nguy hiểm nếu nhận dữ liệu ngoài kiểm soát.
-- Chính sách quá rộng hoặc có ngoại lệ không được kiểm soát làm giảm hiệu quả.
+- CSP does not fix a data flow using the wrong sink.
+- Non-script-executing DOM injection can still alter content, UI, or links.
+- Already-permitted scripts may contain dangerous gadgets if fed uncontrolled data.
+- Overly broad policies or uncontrolled exceptions reduce effectiveness.
 
-Yêu cầu CSP cần được xây dựng cho kiến trúc tải tài nguyên thực tế, có cách triển khai và theo dõi vi phạm. Không nên chép một policy mẫu rồi coi đó là bằng chứng mọi sink đã an toàn.
+CSP requirements must be designed for the actual resource-loading architecture, with rollout and violation monitoring. Never copy a sample policy and treat it as proof all sinks are safe.
 
-Report-only hữu ích để quan sát ảnh hưởng trước khi enforce, nhưng chế độ báo cáo không tự chặn hành vi. Báo cáo có thể chứa dữ liệu nhạy cảm và cần được thu thập theo chính sách phù hợp.
+Report-only mode helps observe impact before enforcing, yet reporting mode does not block behavior. Reports may contain sensitive data and must be collected under an appropriate policy.
 
-### 8.2. Trusted Types quản lý quyền đi vào sink
+### 8.2. Trusted Types manages sink entry privileges
 
-Trusted Types hỗ trợ giới hạn việc truyền string vào một số sink DOM có nguy cơ, khi được trình duyệt và cấu hình triển khai hỗ trợ.
+Trusted Types helps restrict passing raw strings into certain risky DOM sinks when supported by browser and deployment configuration.
 
-Ý tưởng là tạo một ranh giới rõ ràng: chỉ những giá trị đi qua policy được kiểm soát mới được chuyển tới sink được bảo vệ.
+The idea is creating an explicit boundary: only values produced through controlled policies may pass to protected sinks.
 
-Trusted Types không tự xác định một chuỗi HTML có an toàn hay không. Nếu policy trả về nguyên đầu vào mà không kiểm tra, policy chỉ đổi nhãn dữ liệu.
+Trusted Types does not determine whether an HTML string is safe. If a policy returns raw input without checking, the policy merely re-labels the data.
 
-Yêu cầu nên mô tả:
+Requirements should describe:
 
-- Những điểm được phép tạo policy và tên policy được cho phép.
-- Cách policy tạo giá trị trusted từ dữ liệu.
-- Sanitizer hoặc validation được gọi trong policy theo từng loại nội dung.
-- Cách ngăn policy tùy tiện trả lại chuỗi thô.
-- Hành vi đối với môi trường không thực thi được cơ chế này.
-- Cách xử lý, giám sát và triage vi phạm.
+- Which places may create policies and permitted policy names.
+- How policies construct trusted values from data.
+- Which sanitizer or validation runs inside policies per content type.
+- How policies are prevented from arbitrarily returning raw strings.
+- Behavior in environments that do not enforce the mechanism.
+- Violation handling, monitoring, and triage.
 
-Một thiết kế vẫn phải dùng text API và sanitizer phù hợp khi Trusted Types không có hiệu lực. Khả năng tương thích của cơ chế bổ sung không được trở thành lý do cho phép raw HTML ở luồng chính.
+A design must still use appropriate text APIs and sanitizers when Trusted Types is inactive. Compatibility of supplementary mechanisms must never excuse allowing raw HTML in main flows.
 
-### 8.3. Defense in depth không được che mất yêu cầu gốc
+### 8.3. Defense in depth must not obscure root requirements
 
-Có thể hình dung:
+We can visualize:
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu từ URL / API / storage / message"] --> B["Parse và kiểm tra schema"]
-    B --> C{"Nhu cầu hiển thị"}
-    C -->|Văn bản| D["Text binding / textContent"]
-    C -->|Rich HTML đã được cho phép| E["Sanitizer theo chính sách"]
-    E --> F["Wrapper HTML có kiểm soát"]
+    A["Data from URL / API / storage / message"] --> B["Parse and validate schema"]
+    B --> C{"Display need"}
+    C -->|Text| D["Text binding / textContent"]
+    C -->|Permitted rich HTML| E["Policy-based sanitizer"]
+    E --> F["Controlled HTML wrapper"]
     D --> G["DOM"]
     F --> G
-    H["CSP và Trusted Types theo thiết kế"] -. "Lớp phòng vệ bổ sung" .-> F
-    H -. "Giảm khả năng thực thi ngoài ý muốn" .-> G
+    H["CSP and Trusted Types per design"] -. "Supplementary defense layer" .-> F
+    H -. "Reduces unintended execution" .-> G
 ```
 
-Mỗi lớp có trách nhiệm và giới hạn riêng. Không dùng sự tồn tại của CSP, validation hoặc sanitizer để cho phép bỏ qua những lớp còn lại ở các ngữ cảnh khác.
+Each layer has its own responsibility and limits. Never use the presence of CSP, validation, or sanitizers to excuse skipping remaining layers in other contexts.
 
-## 9. Chuyển threat model thành yêu cầu bảo mật
+## 9. Translating threat models into security requirements
 
-### 9.1. Xác định tài sản và tình huống lạm dụng
+### 9.1. Identify assets and abuse scenarios
 
-Ví dụ một dashboard có thông báo lấy từ API:
+Example of a dashboard showing notifications fetched from an API:
 
 ```text
-Tài sản:
-- Dữ liệu tài khoản đang hiển thị.
-- Quyền thực hiện hành động của người dùng.
-- Tính toàn vẹn của nội dung dashboard.
+Assets:
+- Displayed account data.
+- User's privilege to perform actions.
+- Integrity of dashboard content.
 
-Dữ liệu có thể bị kiểm soát:
-- Tiêu đề và nội dung thông báo do người dùng khác tạo.
+Controllable data:
+- Notification titles and bodies created by other users.
 
-Luồng:
-- API JSON → state giao diện → component thông báo.
+Flow:
+- JSON API → UI state → notification component.
 
-Tình huống cần ngăn:
-- Nội dung thông báo được diễn giải thành markup có hành vi ngoài hợp đồng.
+Scenario to prevent:
+- Notification content gets interpreted as markup with out-of-contract behavior.
 ```
 
-Từ đó, nếu thông báo chỉ cần văn bản, yêu cầu đơn giản hơn nhiều so với việc cố sanitize mọi HTML có thể có.
+From there, if notifications need only text, requirements are far simpler than attempting to sanitize arbitrary HTML.
 
-### 9.2. Mẫu yêu cầu cho văn bản
+### 9.2. Sample requirement for text
 
-> Component NotificationTitle phải render trường title từ API như văn bản, kể cả khi giá trị có cú pháp giống HTML. Luồng dữ liệu từ title không được đi qua innerHTML, insertAdjacentHTML, thuộc tính xử lý sự kiện hoặc cơ chế đánh giá JavaScript. Khi cập nhật state hoặc mở lại thông báo đã lưu, ràng buộc này vẫn áp dụng.
+> The `NotificationTitle` component must render the API `title` field as text, even when the value has HTML-like syntax. Data flowing from `title` must not pass through `innerHTML`, `insertAdjacentHTML`, event-handling attributes, or JavaScript evaluation mechanisms. When updating state or reopening stored notifications, this constraint remains in force.
 
-Các yếu tố có thể kiểm chứng:
+Verifiable elements:
 
-- Tên component và trường dữ liệu.
-- Các đường cập nhật phải được bao phủ.
-- Cách trình bày mong đợi.
-- Các sink không phù hợp cần tránh.
+- Component name and data field.
+- Update paths that must be covered.
+- Expected presentation.
+- Inappropriate sinks to avoid.
 
-### 9.3. Mẫu yêu cầu cho rich HTML
+### 9.3. Sample requirement for rich HTML
 
-> Trường description cho phép định dạng phải đi qua wrapper RichDescription trước khi chèn vào DOM. Wrapper áp dụng chính sách phần tử, thuộc tính và URL đã công bố. Mọi kết quả từ API, storage hoặc bản nháp đều sử dụng cùng ranh giới kiểm soát. Không có thao tác nối HTML chưa kiểm soát sau sanitization.
+> The formatting-enabled `description` field must pass through the `RichDescription` wrapper before DOM insertion. The wrapper enforces published element, attribute, and URL policies. All results from API, storage, or drafts use the same control boundary. No unchecked HTML concatenation occurs after sanitization.
 
-Để yêu cầu hoàn chỉnh, đặc tả chính sách phải có danh sách cấu trúc được phép và hành vi với phần không phù hợp, thay vì để từ “sanitize” không có định nghĩa.
+For the requirement to be complete, the policy specification must list permitted structures and behavior for disallowed parts, rather than leaving the word "sanitize" undefined.
 
-### 9.4. Mẫu yêu cầu cho URL động
+### 9.4. Sample requirement for dynamic URLs
 
-> Thành phần tạo liên kết hỗ trợ phải parse giá trị bằng URL parser, kiểm tra scheme và đích theo chính sách liên kết hỗ trợ, sau đó gán URL đã chấp nhận vào property của phần tử. Nhãn liên kết được render như văn bản. Dữ liệu không hợp lệ không được gán tạm vào DOM trước khi kiểm tra.
+> The support-link builder component must parse values with a URL parser, validate scheme and destination against the support-link policy, and then assign the accepted URL to the element property. Link labels render as text. Invalid data must never be temporarily assigned to the DOM prior to checking.
 
-Yêu cầu này tách nhãn văn bản khỏi đích URL. Hai trường không được xử lý bằng cùng một hàm “escape” chung.
+This requirement separates text labels from URL targets. The two fields must not be processed with a single generic "escape" function.
 
-### 9.5. Mẫu yêu cầu về quản lý ngoại lệ
+### 9.5. Sample requirement for exception management
 
-> Mọi điểm sử dụng sink phân tích HTML phải có mục đích nghiệp vụ, chủ sở hữu, luồng dữ liệu đầu vào, chính sách xử lý và tiêu chí chấp nhận. Ngoại lệ chỉ được phép trong wrapper đã kiểm soát; các component khác không gọi trực tiếp sink tương ứng.
+> Every usage of an HTML-parsing sink must have a business purpose, owner, input data flow, handling policy, and acceptance criteria. Exceptions are permitted only inside controlled wrappers; other components must not call the corresponding sink directly.
 
-Không nhất thiết cấm mọi innerHTML trong toàn bộ codebase, vì có thể tồn tại nội dung cố định do ứng dụng sở hữu. Nhưng phải phân biệt hằng đáng tin với dữ liệu động và tránh để ngoại lệ mở rộng thành quyền chèn chuỗi tùy ý.
+Banning every `innerHTML` across an entire codebase is not strictly required, as fixed application-owned content may exist. However, trusted constants must be separated from dynamic data, preventing exceptions from expanding into arbitrary string insertion rights.
 
-## 10. Ma trận truy vết yêu cầu và bằng chứng
+## 10. Requirement and evidence traceability matrix
 
-| Rủi ro | Quyết định thiết kế | Bằng chứng chấp nhận |
+| Risk | Design decision | Acceptance evidence |
 |---|---|---|
-| Query biến thành HTML | Dùng text API | Chuỗi giống markup hiển thị nguyên dạng, không tạo phần tử mới |
-| API JSON chứa nội dung của người dùng khác | Duy trì mức tin cậy qua state | Các đường render đều áp dụng chính sách của trường |
-| Double decoding thay đổi dữ liệu trước sink | Chỉ decode theo hợp đồng từng lớp | Không có bước decode bổ sung ngoài thiết kế |
-| Rich HTML có thuộc tính ngoài chính sách | Sanitize qua wrapper | Chỉ cấu trúc cho phép xuất hiện trong DOM cuối |
-| URL động có scheme không được phép | Parse và kiểm tra URL | URL bị từ chối trước khi gán vào đích điều hướng |
-| postMessage giả mạo hoặc sai cấu trúc | Kiểm tra origin, source và schema | Thông điệp không phù hợp không thay đổi trạng thái được bảo vệ |
-| Dữ liệu storage quay lại sink nguy hiểm | Rendering theo schema hiện tại | Khôi phục dữ liệu không bỏ qua ranh giới kiểm soát |
-| Framework escape hatch bị dùng tùy tiện | Giới hạn API render HTML thô | Mỗi ngoại lệ có chủ sở hữu và luồng kiểm soát |
-| Policy Trusted Types không kiểm tra | Policy hẹp, có xử lý thực tế | Không có policy trả thẳng đầu vào không tin cậy |
-| Chỉ dựa vào CSP | Sửa luồng source-sink | Dữ liệu vẫn không trở thành HTML hay mã ngoài hợp đồng |
+| Query turns into HTML | Use text APIs | Markup-like strings display literally, create no new elements |
+| JSON API contains another user's content | Preserve trust level through state | All render paths apply the field's policy |
+| Double decoding alters data before sink | Decode only per layer contract | No extra decoding steps outside design |
+| Rich HTML has out-of-policy attributes | Sanitize via wrapper | Only permitted structures appear in final DOM |
+| Dynamic URL has disallowed scheme | Parse and validate URL | URL rejected before assignment to navigation target |
+| Forged or malformed `postMessage` | Check origin, source, and schema | Non-conforming messages do not alter protected state |
+| Storage data returns to dangerous sink | Render per current schema | Data restoration does not bypass control boundaries |
+| Framework escape hatch used arbitrarily | Restrict raw HTML render APIs | Every exception has owner and controlled flow |
+| Unchecking Trusted Types policy | Narrow policy with real processing | No policy returns untrusted input verbatim |
+| Relying solely on CSP | Fix source–sink flows | Data still does not become out-of-contract HTML or code |
 
-Bảng này giúp liên kết từng kiểm soát với một vấn đề cụ thể. “Đã bật CSP” hoặc “đã dùng framework” không đủ thay cho bằng chứng về luồng dữ liệu.
+This table links each control to a specific problem. "CSP enabled" or "used a framework" does not substitute for data flow evidence.
 
-## 11. Tiêu chí chấp nhận và cách quan sát
+## 11. Acceptance criteria and observation methods
 
-Các tình huống dưới đây mô tả cách kiểm chứng khi triển khai hệ thống; chúng không phải kết quả kiểm thử đã chạy cho một ứng dụng cụ thể.
+The scenarios below describe how to verify during system implementation; they are not claims of executed tests for a concrete application.
 
-### 11.1. Kiểm tra một trường văn bản
+### 11.1. Testing a text field
 
-Với trường chỉ cho phép text, dùng dữ liệu có cấu trúc giống HTML nhưng có thể quan sát an toàn:
+For text-only fields, use data with HTML-like structure that is safely observable:
 
 ```text
-<b data-marker="dom-text-check">Nội dung thử</b>
+<b data-marker="dom-text-check">Test content</b>
 ```
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Nội dung hiển thị dưới dạng ký tự.
-- Không xuất hiện phần tử b có data-marker tương ứng do dữ liệu đó tạo ra.
-- Các lần cập nhật, lọc, sắp xếp hoặc mở lại component giữ cùng hành vi.
-- Không có thay đổi thuộc tính hoặc cấu trúc DOM ngoài phần được thiết kế.
+- Content displays as literal characters.
+- No `b` element with the matching `data-marker` appears from that data.
+- Component updates, filtering, sorting, or reopening preserve the same behavior.
+- No unintended attribute or DOM structure changes occur outside the design.
 
-Ví dụ minh họa assertion cho một vùng được dựng riêng:
+Illustrative assertion example for an isolated region:
 
 ```javascript
 const container = document.createElement("div");
-const rawValue = '<b data-marker="dom-text-check">Nội dung thử</b>';
+const rawValue = '<b data-marker="dom-text-check">Test content</b>';
 
 renderSearchTitle(container, rawValue);
 
@@ -589,125 +589,125 @@ if (container.querySelector('[data-marker="dom-text-check"]') !== null) {
 }
 ```
 
-Marker không thực thi này kiểm tra một ranh giới cơ bản. Nó không thay thế toàn bộ đánh giá XSS, nhất là khi hệ thống có rich HTML, URL động hoặc thư viện dựng DOM phức tạp.
+This non-executing marker checks one fundamental boundary. It does not replace full XSS evaluation, especially when systems feature rich HTML, dynamic URLs, or complex DOM-building libraries.
 
-### 11.2. Kiểm tra các đường dữ liệu, không chỉ một màn hình
+### 11.2. Test data paths, not just a single screen
 
-Một trường có thể đi tới nhiều vị trí:
+One field can flow to multiple locations:
 
 ```text
-Tên người dùng từ API
-    → tiêu đề hồ sơ
+Username from API
+    → profile heading
     → tooltip
-    → danh sách tìm kiếm
-    → hộp thoại xác nhận
-    → dữ liệu lưu tạm rồi khôi phục
+    → search results list
+    → confirmation dialog
+    → temporarily stored data then restored
 ```
 
-Một vị trí dùng text API không chứng minh các vị trí còn lại an toàn. Tiêu chí chấp nhận nên bao phủ các component tiêu thụ dữ liệu và những lần cập nhật bất đồng bộ.
+One location using a text API does not prove remaining locations are safe. Acceptance criteria should cover consuming components and asynchronous updates.
 
-Cần xem xét trạng thái khởi tạo, cập nhật sau API, điều hướng client-side, mở lại modal và phục hồi bản nháp nếu những đường đó có trong chức năng.
+Consider initial state, post-API updates, client-side navigation, reopening modals, and draft restoration if those paths exist in the feature.
 
-### 11.3. Kiểm tra rich HTML theo chính sách
+### 11.3. Testing rich HTML against policy
 
-Các tình huống cần xác minh gồm:
+Scenarios to verify include:
 
-| Nhóm dữ liệu | Kết quả mong đợi |
+| Data group | Expected outcome |
 |---|---|
-| Phần tử và thuộc tính được phép | Giữ định dạng cần thiết |
-| Thuộc tính sự kiện ngoài chính sách | Không tồn tại như hành vi thực thi trong DOM cuối |
-| URL không đúng chính sách | Bị loại bỏ hoặc từ chối theo hợp đồng |
-| Cấu trúc lồng hoặc markup lỗi | Được xử lý ổn định, không mở rộng quyền sau parse |
-| Nội dung sau khi thư viện xử lý lại | Vẫn tuân thủ chính sách |
-| Nội dung cũ được đọc từ storage | Không bỏ qua wrapper |
-| Dữ liệu vượt giới hạn | Xử lý lỗi có kiểm soát |
+| Permitted elements and attributes | Preserves required formatting |
+| Out-of-policy event attributes | Do not exist as executable behavior in final DOM |
+| Non-compliant URLs | Stripped or rejected per contract |
+| Nested structures or malformed markup | Handled stably, never expanding privileges post-parse |
+| Content re-processed by libraries | Remains compliant with policy |
+| Legacy content read from storage | Does not bypass wrapper |
+| Out-of-bounds data | Controlled error handling |
 
-Kiểm tra kết quả DOM và hành vi, không chỉ tìm kiếm chuỗi bị cấm trong output. Parser HTML có thể thay đổi cấu trúc so với văn bản ban đầu.
+Inspect DOM outcomes and behavior, not merely searching for banned strings in output. HTML parsers can alter structure relative to original text.
 
-### 11.4. Kiểm tra điều kiện chặn và điều kiện cho phép
+### 11.4. Testing block conditions and allow conditions
 
-Một chính sách phải vừa ngăn điều không được phép vừa giữ chức năng hợp lệ:
+A policy must both prevent disallowed behavior and preserve legitimate functionality:
 
-- Văn bản tiếng Việt, dấu nháy, dấu và và ký tự giống HTML hiển thị đúng.
-- Rich HTML hợp lệ giữ định dạng đã công bố.
-- Liên kết được phép vẫn hoạt động.
-- Dữ liệu sai chính sách không được gán trước rồi mới thu hồi.
-- Lỗi parse hoặc sanitizer không dẫn đến fallback render chuỗi thô.
-- Trạng thái rỗng và lỗi API có cách render an toàn như trạng thái bình thường.
+- Vietnamese text, quotes, ampersands, and HTML-like characters display accurately.
+- Valid rich HTML retains published formatting.
+- Permitted links continue working.
+- Policy-violating data is never assigned first and retracted later.
+- Parse or sanitizer failures do not fall back to rendering raw strings.
+- Empty states and API errors have safe rendering matching normal states.
 
-Một lỗi thường gặp là trong đường thành công dùng wrapper, nhưng trong catch lại gọi innerHTML với dữ liệu gốc để “hiển thị tạm”. Yêu cầu phải áp dụng cả đường lỗi.
+A common bug is using a wrapper on the success path while calling `innerHTML` with raw data inside `catch` for "temporary display." Requirements must apply to error paths too.
 
-### 11.5. Phân biệt loại bằng chứng
+### 11.5. Distinguishing types of evidence
 
-Các loại bằng chứng bổ sung cho nhau:
+Different evidence types complement one another:
 
-| Loại bằng chứng | Điều có thể chứng minh | Giới hạn |
+| Evidence type | What it can prove | Limitations |
 |---|---|---|
-| Kiểm kê source-sink | Biết những điểm cần kiểm soát | Không tự chứng minh runtime đúng |
-| Rà soát wrapper và binding | Biết thiết kế giữ ranh giới ở đâu | Có thể bỏ sót đường gọi động |
-| Kiểm tra DOM trong trình duyệt | Quan sát kết quả parse/render thực tế | Chỉ bao phủ tình huống đã chạy |
-| Kiểm tra chính sách CSP hoặc Trusted Types | Biết cơ chế bổ sung có hiệu lực | Không thay thế an toàn dữ liệu |
-| Quan sát vi phạm sau triển khai | Phát hiện đường sử dụng ngoài dự kiến | Có thể có nhiễu và không bao phủ mọi lỗi |
+| Source–sink inventory | Identifies points needing control | Does not prove runtime correctness |
+| Wrapper and binding review | Shows where design maintains boundaries | Can miss dynamic call paths |
+| Browser DOM testing | Observes actual parse/render outcomes | Covers only executed scenarios |
+| CSP or Trusted Types policy checks | Verifies supplementary mechanisms are active | Does not replace data safety |
+| Post-deployment violation monitoring | Detects unexpected usage paths | Can be noisy and miss bugs |
 
-Không có một công cụ đơn lẻ nào chứng minh toàn bộ ứng dụng không còn DOM-based XSS. Phạm vi bằng chứng cần khớp với phạm vi yêu cầu và tài sản cần bảo vệ.
+No single tool proves an entire application is free of DOM-based XSS. Evidence scope must align with requirement scope and assets requiring protection.
 
-## 12. Những sai lầm trong đặc tả và triển khai
+## 12. Mistakes in specification and implementation
 
-### 12.1. Chỉ cấm chuỗi script
+### 12.1. Banning only the `script` string
 
-Một danh sách từ khóa hoặc regex chặn một vài tag không mô hình hóa được parser HTML và các ngữ cảnh thực thi. Quy tắc phù hợp là giữ dữ liệu ở text sink hoặc áp dụng chính sách rich HTML qua thành phần chuyên dụng.
+Keyword lists or regexes blocking a few tags cannot model HTML parsers and execution contexts. The proper rule keeps data in text sinks or enforces rich HTML policies through dedicated components.
 
-### 12.2. Escape ở đầu vào rồi decode trước khi render
+### 12.2. Escaping on input then decoding before rendering
 
-Nếu dữ liệu được encode khi lưu rồi lại decode trước innerHTML, ranh giới có thể bị phá vỡ ở bước cuối. Encoding phải phù hợp với ngữ cảnh sử dụng; không coi “đã escape ở đâu đó” là thuộc tính tin cậy toàn cục.
+If data is encoded when saved and then decoded before `innerHTML`, the boundary breaks at the final step. Encoding must match usage context; never treat "escaped somewhere" as a global trust property.
 
-Việc encode lặp còn có thể làm hiển thị sai. Không nên xử lý lỗi hiển thị bằng cách thêm các bước decode tùy tiện.
+Repeated encoding can also corrupt display. Never fix display bugs by adding arbitrary decode steps.
 
-### 12.3. Cho rằng JSON không thể dẫn đến XSS
+### 12.3. Assuming JSON cannot lead to XSS
 
-JSON là định dạng trao đổi dữ liệu. Một string lấy từ JSON vẫn có thể tới HTML sink. Đảm bảo response JSON đúng kiểu nội dung và parse đúng là cần thiết, nhưng không giải quyết việc render trường string sai ngữ cảnh.
+JSON is a data exchange format. A string extracted from JSON can still reach an HTML sink. Ensuring JSON responses have proper content type and parse cleanly is necessary, yet does not fix rendering string fields in the wrong context.
 
-### 12.4. Tin dữ liệu vì nó thuộc tài khoản hiện tại
+### 12.4. Trusting data because it belongs to the current account
 
-Dữ liệu tự người dùng nhập vẫn có thể được chia sẻ, đồng bộ, nhập từ nguồn khác hoặc xuất hiện trong tài khoản quản trị. Ngoài ra, một luồng chỉ ảnh hưởng chính người nhập hôm nay có thể được tái sử dụng thành luồng nhiều người dùng sau này.
+Self-entered user data can still be shared, synced, imported from other sources, or shown in admin accounts. Moreover, a flow affecting only the submitter today may be reused as a multi-user flow later.
 
-Ràng buộc rendering nên gắn với kiểu dữ liệu và sink, không chỉ dựa vào suy đoán ai nhập nội dung.
+Rendering constraints should bind to data types and sinks rather than guesses about who entered the content.
 
-### 12.5. Dùng sanitizer rồi bỏ qua những sink khác
+### 12.5. Using a sanitizer and ignoring other sinks
 
-Một HTML sanitizer không xác nhận chuỗi là đoạn JavaScript an toàn, CSS an toàn ở mọi vị trí hoặc URL được phép cho mọi mục đích. Mỗi ngữ cảnh vẫn cần chính sách riêng.
+An HTML sanitizer does not verify a string is safe JavaScript, safe CSS everywhere, or a permitted URL for all purposes. Every context still needs its own policy.
 
-### 12.6. Tạo policy trusted cho tiện
+### 12.6. Creating trusted policies for convenience
 
-Một API bypass hoặc policy Trusted Types trả nguyên chuỗi thô có thể làm mất ý nghĩa của cơ chế bảo vệ. Ngoại lệ phải có mục đích, phạm vi, chủ sở hữu và cách kiểm chứng.
+A bypass API or Trusted Types policy returning raw strings verbatim defeats the protection mechanism. Exceptions must have purpose, scope, owners, and verification methods.
 
-### 12.7. Chỉ kiểm tra HTML response của server
+### 12.7. Inspecting only server HTML responses
 
-DOM-based XSS có thể phát sinh sau khi JavaScript chạy, sau điều hướng trong SPA hoặc khi nhận thông điệp. Cần quan sát DOM và hành vi phía trình duyệt trên đúng các đường dữ liệu.
+DOM-based XSS can arise after JavaScript executes, after SPA navigation, or upon receiving messages. Observe DOM and browser behavior along exact data paths.
 
-## 13. Vận hành và thay đổi hệ thống
+## 13. Operations and system changes
 
-Yêu cầu phòng chống DOM-based XSS không kết thúc ở lần phát hành đầu tiên. Một thay đổi nhỏ ở component hoặc thư viện có thể đổi cách dữ liệu được diễn giải.
+DOM-based XSS prevention requirements do not end at the first release. A small component or library change can alter how data is interpreted.
 
-Những thay đổi cần xem xét lại ranh giới gồm:
+Changes requiring boundary review include:
 
-- Chuyển một trường text thành rich HTML.
-- Thêm tooltip, Markdown renderer hoặc thư viện hiển thị nội dung.
-- Tích hợp widget bằng postMessage.
-- Mở rộng danh sách URL được phép.
-- Thay sanitizer hoặc cấu hình của nó.
-- Thêm API bypass escaping của framework.
-- Đưa dữ liệu cũ từ storage vào một component mới.
-- Thay đổi CSP hoặc policy Trusted Types.
+- Turning a text field into rich HTML.
+- Adding tooltips, Markdown renderers, or content display libraries.
+- Integrating widgets via `postMessage`.
+- Expanding the permitted URL list.
+- Changing sanitizers or their configuration.
+- Adding framework escaping bypass APIs.
+- Feeding legacy data from storage into a new component.
+- Changing CSP or Trusted Types policies.
 
-Với mỗi thay đổi, cần xác định source mới, sink cuối, trách nhiệm kiểm soát và tiêu chí chấp nhận bị ảnh hưởng.
+For each change, identify new sources, final sinks, control responsibilities, and affected acceptance criteria.
 
-Sự kiện hoặc báo cáo vi phạm nên chứa đủ thông tin định vị component và đường gọi, nhưng tránh thu thập nguyên văn nội dung nhạy cảm nếu không cần thiết. Thu thập log để xử lý lỗi không được tạo thêm nơi phát tán dữ liệu người dùng.
+Events or violation reports should hold enough information to pinpoint components and call paths while avoiding collecting sensitive verbatim content needlessly. Collecting logs for debugging must not create additional places dispersing user data.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-DOM-based XSS phát sinh khi mã phía client đưa dữ liệu không tin cậy vào một cơ chế có thể diễn giải nó thành HTML hoặc mã ngoài hợp đồng.
+DOM-based XSS occurs when client-side code passes untrusted data into a mechanism capable of interpreting it as out-of-contract HTML or code.
 
-Với nhu cầu văn bản, lựa chọn API văn bản giữ được ranh giới đơn giản nhất. Với rich HTML, cần một chính sách sanitization cụ thể và đường đi có kiểm soát đến sink. URL, event handler và mã JavaScript có các ràng buộc riêng, không dùng chung một hàm escape tổng quát.
+For text needs, choosing text APIs preserves boundaries most simply. For rich HTML, a concrete sanitization policy and controlled path to sinks are required. URLs, event handlers, and JavaScript code carry dedicated constraints and never share a generic escape function.
 
-Yêu cầu bảo mật tốt chỉ rõ source, sink, ngữ cảnh, chủ sở hữu và kết quả có thể quan sát. Framework, CSP và Trusted Types hỗ trợ thiết kế này khi được áp dụng đúng, còn bằng chứng chấp nhận phải cho thấy dữ liệu thực tế vẫn giữ vai trò dữ liệu qua toàn bộ luồng phía trình duyệt.
+Good security requirements specify sources, sinks, contexts, owners, and observable outcomes. Frameworks, CSP, and Trusted Types support this design when properly applied, while acceptance evidence must demonstrate real data stays in the role of data across the entire browser-side flow.

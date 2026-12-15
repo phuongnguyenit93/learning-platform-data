@@ -1,58 +1,58 @@
-# Di trú thuật toán hoặc khóa mà không mở rộng danh sách tin cậy tùy tiện
+# Migrating Algorithms or Keys Without Arbitrarily Expanding the Trust Allowlist
 
-## 1. Mục tiêu và nguyên tắc an toàn
+## 1. Objectives and Security Principles
 
-Một hệ thống JWT có thể cần thay khóa ký, chuyển từ HMAC sang chữ ký bất đối xứng, đổi RSA sang ECDSA/EdDSA hoặc thay thư viện JOSE. Những thay đổi này thường diễn ra khi hệ thống vẫn đang phục vụ request và có token cũ chưa hết hạn.
+A JWT system may need to rotate signing keys, migrate from HMAC to asymmetric signatures, switch from RSA to ECDSA/EdDSA, or replace a JOSE library. These changes frequently occur while the system is actively serving requests and previously issued tokens have not yet expired.
 
-Rủi ro lớn nhất trong quá trình di trú là làm cho verifier “dễ chấp nhận hơn” để tránh gián đoạn: cho phép mọi thuật toán mà thư viện hỗ trợ, tin bất kỳ khóa nào xuất hiện trong JWKS, thêm issuer mới mà chưa xác minh, hoặc thử nhiều khóa/thuật toán cho đến khi chữ ký khớp. Cách làm đó biến một thay đổi vận hành thành việc mở rộng ranh giới tin cậy.
+The greatest risk during migration is making the verifier "more permissive" to avoid disruption: allowing every algorithm supported by the library, trusting any key appearing in a JWKS, adding new issuers without proper verification, or trying multiple keys/algorithms until a signature verifies. That approach turns an operational change into an expansion of the trust boundary.
 
-Mục tiêu của di trú an toàn:
+Goals of a safe migration:
 
-- Chỉ chấp nhận issuer đã được phê duyệt.
-- Chỉ chấp nhận token profile và audience đã được định nghĩa cho resource server.
-- Chỉ cho phép tập thuật toán tường minh, phù hợp với profile và chính sách mật mã.
-- Chỉ dùng khóa được liên kết trước với issuer, thuật toán, mục đích và phiên bản cụ thể.
-- Giới hạn thời gian chấp nhận token được ký bằng khóa/thuật toán cũ.
-- Có kế hoạch triển khai, quan sát, rollback và kết thúc hỗ trợ khóa cũ.
+- Accept only approved issuers.
+- Accept only token profiles and audiences defined for the resource server.
+- Permit only an explicit set of algorithms matching the profile and cryptographic policy.
+- Use only keys pre-bound to a specific issuer, algorithm, purpose, and version.
+- Bound the acceptance window for tokens signed with old keys/algorithms.
+- Maintain a clear plan for rollout, observability, rollback, and retiring legacy key support.
 
-**Di trú là thay đổi có kiểm soát bên trong trust boundary đã xác định. Không biến header của token, JWKS tùy ý hoặc khả năng của thư viện thành nguồn cấp quyền tin cậy.**
+**Migration is a controlled change inside a defined trust boundary. Never let token headers, arbitrary JWKS endpoints, or library capabilities act as trust-granting authorities.**
 
-Bài viết thuộc phạm vi **Security - JSON Web Token (JWT)** tổng quát, tập trung vào di trú thuật toán và khóa mà không mở rộng danh sách tin cậy tùy tiện, không phụ thuộc ngôn ngữ lập trình hay framework.
+This article falls under general **Security - JSON Web Token (JWT)**, focusing on migrating algorithms and keys without arbitrarily expanding the trust allowlist, independent of programming language or framework.
 
-## 2. Phân biệt thay khóa và thay thuật toán
+## 2. Distinguishing Key Replacement from Algorithm Migration
 
-Hai loại thay đổi thường bị gọi chung là “key rotation”, nhưng tác động khác nhau.
+Two distinct changes are often lumped together as "key rotation," yet their impacts differ.
 
-| Thay đổi | Ví dụ | Điều thay đổi | Điều cần giữ ổn định |
+| Change | Example | What changes | What stays stable |
 | --- | --- | --- | --- |
-| Rotation cùng thuật toán | RS256 key A → RS256 key B | Key pair và `kid` | Issuer, audience, token profile, thuật toán |
-| Di trú thuật toán | RS256 → PS256 hoặc ES256 | Thuật toán và thường cả loại khóa | Issuer, audience, token profile và chính sách tin cậy |
-| Di trú mô hình khóa | HS256 → RS256 | Secret đối xứng → private/public key | Danh tính issuer và hợp đồng token |
-| Thay thư viện | JOSE library A → library B | Implementation và cách gọi API | Ngữ nghĩa chuẩn, trust configuration và hành vi xác minh |
-| Thay issuer | issuer cũ → issuer mới | Nguồn phát hành token | Phải có quy trình onboarding trust riêng, không phải rotation thông thường |
+| Same-algorithm rotation | RS256 key A → RS256 key B | Key pair and `kid` | Issuer, audience, token profile, algorithm |
+| Algorithm migration | RS256 → PS256 or ES256 | Algorithm and often key type | Issuer, audience, token profile, and trust policy |
+| Key model migration | HS256 → RS256 | Symmetric secret → private/public key | Issuer identity and token contract |
+| Library replacement | JOSE library A → library B | Implementation and API calls | Standard semantics, trust configuration, and verification behavior |
+| Issuer migration | old issuer → new issuer | Token issuing authority | Requires a dedicated trust onboarding process, not ordinary rotation |
 
-Rotation cùng thuật toán thường đơn giản hơn: verifier cần biết thêm public key mới trong một khoảng thời gian có giới hạn. Di trú thuật toán đòi hỏi kiểm tra hỗ trợ chuẩn, kiểu khóa, định dạng chữ ký, chính sách allowlist và khả năng tương tác của tất cả issuer/verifier.
+Same-algorithm rotation is usually simpler: verifiers only need to recognize an additional public key for a bounded interval. Algorithm migration requires verifying standards support, key types, signature serialization, allowlist policies, and interoperability across all issuers and verifiers.
 
-Thay issuer là thay đổi trust relationship. Không nên coi việc thêm issuer mới vào allowlist như một bước phụ của key rotation.
+Changing issuers changes the trust relationship. Never treat adding a new issuer to the allowlist as a side step of key rotation.
 
-## 3. Trust registry phải được cấu hình tường minh
+## 3. The Trust Registry Must Be Configured Explicitly
 
-### 3.1. Không để token tự mở rộng danh sách tin cậy
+### 3.1. Do Not Let Tokens Expand the Trust List
 
-Protected header của JWS chứa `alg` và có thể chứa `kid`. Trước khi chữ ký được xác minh, cả header lẫn payload đều là dữ liệu đầu vào không đáng tin. Verifier có thể đọc header để định tuyến việc chọn khóa, nhưng chỉ được dùng các giá trị đó bên trong cấu hình tin cậy đã có.
+A JWS protected header contains `alg` and may contain `kid`. Before signature verification, both header and payload are untrusted input. The verifier may read the header to route key lookup, but must use those values strictly within pre-existing trusted configuration.
 
-Không làm các việc sau:
+Never:
 
-- Chấp nhận mọi giá trị `alg` mà thư viện hỗ trợ.
-- Dùng `alg` từ token để tự động chuyển sang một thuật toán khác.
-- Tải `jku` hoặc `x5u` từ URL do token cung cấp.
-- Thêm issuer chỉ vì token tự khai `iss`.
-- Tin `kid` như một chứng cứ rằng khóa tương ứng đã được phê duyệt.
-- Thử mọi khóa và mọi thuật toán cho đến khi có một phép xác minh thành công.
+- Accept every `alg` value supported by the library.
+- Use `alg` from a token to switch automatically to another algorithm.
+- Fetch `jku` or `x5u` from a URL supplied in the token.
+- Trust an issuer solely because the token claims `iss`.
+- Treat `kid` as proof that the corresponding key is approved.
+- Try every key and every algorithm until one verification succeeds.
 
-### 3.2. Mô hình ràng buộc khóa
+### 3.2. Key Binding Model
 
-Một trust registry có thể biểu diễn logic như sau:
+A trust registry can logically look like:
 
 ~~~yaml
 trusted_issuers:
@@ -69,92 +69,92 @@ trusted_issuers:
         status: active
 ~~~
 
-Đây là cấu hình khái niệm, không phải schema bắt buộc của một sản phẩm. Điểm quan trọng là mối liên hệ giữa:
+This is a conceptual configuration, not a mandatory product schema. The critical point is the relationship connecting:
 
-- Issuer đã được tin cậy.
-- Token profile/type được chấp nhận.
-- Audience của resource server.
-- Thuật toán được allowlist.
-- `kid` và khóa tương ứng.
-- Loại khóa, mục đích sử dụng và trạng thái vòng đời.
+- Trusted issuer.
+- Accepted token profile/type.
+- Resource server audience.
+- Allowlisted algorithms.
+- `kid` and corresponding key.
+- Key type, usage, and lifecycle status.
 
-Không dùng một `kid` để trỏ đến một tập khóa không phân biệt thuật toán hoặc mục đích. Mỗi khóa cần được kiểm tra các thuộc tính phù hợp với thuật toán đã cấu hình.
+Never let one `kid` point to an undifferentiated bag of keys without distinguishing algorithm or purpose. Each key must be validated for attributes matching the configured algorithm.
 
-### 3.3. Kiểm tra thuộc tính JWK
+### 3.3. Checking JWK Attributes
 
-Với khóa bất đối xứng trong JWK/JWKS, verifier nên kiểm tra các thuộc tính liên quan:
+For asymmetric keys in JWK/JWKS, the verifier should check relevant attributes:
 
-| Thuộc tính | Ý nghĩa vận hành |
+| Attribute | Operational meaning |
 | --- | --- |
-| `kid` | Định danh khóa trong tập khóa của issuer |
-| `kty` | Loại khóa, ví dụ RSA hoặc EC |
-| `alg` | Thuật toán mà khóa được dự kiến sử dụng, nếu được cung cấp |
-| `use` | Mục đích khóa, ví dụ `sig` |
-| `key_ops` | Các thao tác được phép, ví dụ `verify` |
-| `crv` | Curve đối với khóa EC/OKP |
-| `n`, `e` | Thành phần public của RSA |
-| `x`, `y` | Thành phần public của EC |
+| `kid` | Key identifier within the issuer's key set |
+| `kty` | Key type, e.g., RSA or EC |
+| `alg` | Intended algorithm for the key, if provided |
+| `use` | Key usage, e.g., `sig` |
+| `key_ops` | Allowed operations, e.g., `verify` |
+| `crv` | Curve for EC/OKP keys |
+| `n`, `e` | RSA public components |
+| `x`, `y` | EC public components |
 
-Các thuộc tính phải phù hợp với allowlist và profile. Ví dụ, không dùng khóa EC để xác minh RS256 hoặc dùng khóa có `use: enc` làm khóa chữ ký. Nếu JWK có `alg`, giá trị đó phải tương thích với thuật toán đã cấu hình.
+Attributes must match the allowlist and profile. For example, never use an EC key to verify `RS256` or use a key with `use: enc` as a signing key. If a JWK includes `alg`, that value must match the configured algorithm.
 
-### 3.4. `kid` chỉ là chỉ mục, không phải trust anchor
+### 3.4. `kid` Is Only an Index, Not a Trust Anchor
 
-`kid` không bí mật và không tự xác thực khóa. Nó giúp chọn một khóa trong tập khóa đã được tin cậy. Verifier phải:
+`kid` is neither secret nor self-authenticating. It merely selects a key from an already-trusted key set. The verifier must:
 
-1. Xác định issuer từ cấu hình tin cậy.
-2. Lấy JWKS từ URI đã cấu hình cho issuer đó.
-3. Tìm `kid` trong JWKS đã được lấy qua kênh tin cậy.
-4. Kiểm tra loại khóa, mục đích và thuật toán.
-5. Xác minh chữ ký bằng khóa phù hợp.
+1. Identify the issuer from trusted configuration.
+2. Fetch JWKS from the URI configured for that issuer.
+3. Locate `kid` within the JWKS obtained over the trusted channel.
+4. Validate key type, usage, and algorithm.
+5. Verify the signature with the matching key.
 
-Không lấy URL từ `jku`/`x5u` trong token rồi tải khóa tùy ý. Nếu hệ thống dùng certificate chain (`x5c`), phải có chính sách xác minh certificate path và trust anchor rõ ràng; không coi việc token mang theo certificate là đủ để tin issuer.
+Never fetch URLs from `jku`/`x5u` in a token to load arbitrary keys. If the system uses certificate chains (`x5c`), it must enforce an explicit certificate path validation policy and trust anchor; never treat a certificate carried inside a token as sufficient proof to trust an issuer.
 
-## 4. Lập kế hoạch di trú trước khi thay đổi
+## 4. Planning Migration Before Making Changes
 
-Trước khi triển khai, lập inventory cho từng issuer/resource server:
+Before rollout, compile an inventory for each issuer/resource server:
 
-- Thuật toán và key ID hiện tại.
-- Loại khóa, kích thước/curve và nơi lưu private key/secret.
-- Token profile, `typ`, issuer, audience và claims bắt buộc.
-- Thời hạn access token lớn nhất và clock skew được chấp nhận.
-- Thời gian cache JWKS tại từng verifier.
-- Tất cả consumer còn sử dụng token cũ.
-- Phiên bản thư viện/provider/HSM có hỗ trợ thuật toán đích không.
-- Quy trình rollback và người chịu trách nhiệm đóng migration window.
+- Current algorithm and key IDs.
+- Key types, sizes/curves, and private key/secret storage locations.
+- Token profile, `typ`, issuer, audience, and required claims.
+- Maximum access token lifetime and accepted clock skew.
+- JWKS cache duration at each verifier.
+- All consumers still relying on legacy tokens.
+- Whether library/provider/HSM versions support the target algorithm.
+- Rollback procedure and the owner accountable for closing the migration window.
 
-Không chỉ kiểm tra cấu hình tại issuer. Một verifier cũ có thể vẫn chạy ở một region, worker nền, gateway hoặc đối tác tích hợp. Nếu không biết hết consumer, việc gỡ khóa cũ có thể gây lỗi; ngược lại, giữ khóa cũ vô thời hạn sẽ kéo dài trust window.
+Do not inspect configuration at the issuer alone. A legacy verifier may still be running in another region, background worker, gateway, or partner integration. If you miss consumers, retiring the old key causes an outage; conversely, keeping old keys indefinitely stretches the trust window.
 
-### 4.1. Chọn thuật toán đích theo chính sách
+### 4.1. Choosing the Target Algorithm by Policy
 
-Thuật toán đích phải đáp ứng:
+The target algorithm must satisfy:
 
-- Profile JOSE/JWT đang dùng.
-- Chính sách mức an toàn và yêu cầu compliance.
-- Khả năng hỗ trợ đồng nhất của issuer và verifier.
-- Khả năng tạo/lưu khóa tại HSM/KMS nếu có.
-- Định dạng chữ ký và interoperability.
-- Hiệu năng và kích thước token đã được đo trên workload đại diện.
+- Active JOSE/JWT profile.
+- Security level policy and compliance requirements.
+- Uniform support across issuers and verifiers.
+- Key generation/storage support in HSM/KMS if applicable.
+- Signature format and interoperability.
+- Performance and token size measured on representative workloads.
 
-Không chọn thuật toán chỉ vì một thư viện có thể xử lý nó. Không hạ mức an toàn hoặc dùng tham số yếu để làm cho hệ cũ tương thích.
+Never choose an algorithm merely because a library can execute it. Never downgrade security or use weak parameters to make legacy systems compatible.
 
-### 4.2. Xác định migration window
+### 4.2. Defining the Migration Window
 
-Migration window là khoảng thời gian có giới hạn mà verifier tạm thời chấp nhận cả cấu hình cũ và cấu hình mới. Window phải được xác định bằng các mốc có thể kiểm chứng:
+The migration window is a bounded period during which verifiers temporarily accept both old and new configurations. The window must be defined by verifiable milestones:
 
-- Thời điểm public key mới được công bố.
-- Thời điểm tất cả verifier nhận được cấu hình mới.
-- Thời điểm issuer bắt đầu ký bằng khóa/thuật toán mới.
-- Thời hạn tối đa của token cũ.
-- Clock skew và thời gian cache/propagation.
-- Thời điểm cuối cùng token cũ có thể được chấp nhận.
+- Time when the new public key is published.
+- Time when all verifiers receive the new configuration.
+- Time when the issuer begins signing with the new key/algorithm.
+- Maximum lifetime of old tokens.
+- Clock skew and cache/propagation margin.
+- Final deadline after which old tokens are rejected.
 
-Không dùng một khoảng “để sau tính” hoặc giữ cấu hình cũ không thời hạn. Cần có ngày/điều kiện đóng window và người chịu trách nhiệm.
+Never use an open-ended "we will clean it up later" approach or retain legacy config indefinitely. Set a closing date/condition and assign an owner.
 
-## 5. Di trú thuật toán có kiểm soát
+## 5. Controlled Algorithm Migration
 
-### 5.1. Allowlist chuyển tiếp phải hẹp
+### 5.1. Transition Allowlist Must Stay Narrow
 
-Giả sử hệ thống đang dùng RS256 và muốn chuyển sang ES256. Trong thời gian chuyển tiếp, verifier có thể cần chấp nhận hai thuật toán:
+Suppose the system currently uses `RS256` and wants to migrate to `ES256`. During the transition, verifiers may need to accept both algorithms:
 
 ~~~yaml
 allowed_algorithms:
@@ -162,80 +162,80 @@ allowed_algorithms:
   - ES256
 ~~~
 
-Danh sách này chỉ an toàn nếu cả hai thuật toán đều đã được phê duyệt, khóa được ràng buộc đúng loại/thuật toán và migration window có thời hạn. Đây không phải lý do để bật toàn bộ thuật toán JOSE.
+This list is safe only if both algorithms are approved, keys are bound to their exact types/algorithms, and the migration window is time-bounded. It is never a justification for enabling all JOSE algorithms.
 
-Nếu có nhiều issuer hoặc nhiều token profile, allowlist nên được xác định riêng theo issuer/profile/resource. Không tạo một danh sách toàn cục rộng khiến mọi API chấp nhận mọi thuật toán cho mọi token.
+If there are multiple issuers or token profiles, define allowlists separately per issuer/profile/resource. Never create a broad global list letting every API accept every algorithm for every token.
 
-### 5.2. Ràng buộc từng thuật toán với đúng khóa
+### 5.2. Binding Each Algorithm to Its Exact Key
 
-Trong thời gian chuyển tiếp:
+During transition:
 
-| Issuer | Profile | `alg` | `kid` | Loại khóa | Trạng thái |
+| Issuer | Profile | `alg` | `kid` | Key type | Status |
 | --- | --- | --- | --- | --- | --- |
-| authorization.example.org | access token | RS256 | `as-rs256-old` | RSA public | Verify legacy |
-| authorization.example.org | access token | ES256 | `as-es256-new` | EC P-256 public | Verify new |
+| authorization.example.org | access token | `RS256` | `as-rs256-old` | RSA public | Verify legacy |
+| authorization.example.org | access token | `ES256` | `as-es256-new` | EC P-256 public | Verify new |
 
-Verifier không được:
+The verifier must never:
 
-- Thử khóa RSA với ES256 hoặc ngược lại.
-- Dùng một secret HMAC như public key RSA.
-- Bỏ qua `alg`/key type mismatch.
-- Chọn thuật toán thay thế khi xác minh thất bại.
-- Chấp nhận khóa không có trong registry/JWKS tin cậy.
+- Try an RSA key with `ES256` or vice versa.
+- Use an HMAC secret as an RSA public key.
+- Ignore an `alg`/key type mismatch.
+- Pick an alternative algorithm when verification fails.
+- Accept keys missing from the trusted registry/JWKS.
 
-### 5.3. Không để client thương lượng thuật toán ký access token
+### 5.3. Never Let Clients Negotiate Access Token Signing Algorithms
 
-Thuật toán phát hành là quyết định của issuer theo token contract. Client không được yêu cầu tùy ý `alg` để issuer ký bằng một thuật toán khác. Resource server cũng không được để token quyết định allowlist.
+Issuance algorithm is an issuer decision per the token contract. Clients must not request an arbitrary `alg` to make the issuer sign with another algorithm. Resource servers must likewise never let tokens dictate the allowlist.
 
-Nếu cần hỗ trợ nhiều thế hệ consumer, issuer có thể phát hành token theo profile/cấu hình đã đăng ký cho từng audience/client khi có lý do tương tác rõ ràng. Mỗi profile phải có quy tắc xác minh riêng, không để một endpoint suy đoán tùy tiện.
+If multiple consumer generations must be supported, the issuer may issue tokens according to a registered profile/config per audience/client when there is a clear interoperability need. Each profile must have its own validation rules; never let a single endpoint guess arbitrarily.
 
-### 5.4. Tránh algorithm confusion
+### 5.4. Avoiding Algorithm Confusion
 
-Một lỗi nghiêm trọng là dùng cùng một luồng xác minh cho HMAC và chữ ký bất đối xứng mà không ràng buộc loại khóa. Ví dụ, một implementation sai có thể diễn giải public key RSA như secret HMAC khi token đổi `alg` từ RS256 sang HS256.
+A severe flaw is sharing one verification path for HMAC and asymmetric signatures without binding key types. For example, a flawed implementation might interpret an RSA public key as an HMAC secret when a token switches `alg` from `RS256` to `HS256`.
 
-Phòng vệ:
+Defenses:
 
-- Allowlist thuật toán độc lập với token.
-- Mỗi thuật toán chỉ dùng với loại khóa tương ứng.
-- Tách cấu hình verifier cho HMAC và asymmetric khi cần.
-- Không fallback giữa các thuật toán.
-- Kiểm thử token đổi `alg`, khóa sai loại và header bất thường.
+- Algorithm allowlist independent of the token.
+- Each algorithm usable only with its matching key type.
+- Separate verifier configurations for HMAC vs. asymmetric when needed.
+- No fallback across algorithms.
+- Test tokens with swapped `alg`, wrong key types, and anomalous headers.
 
-## 6. Rotation khóa trong cùng một thuật toán
+## 6. Key Rotation Within the Same Algorithm
 
-Rotation cùng thuật toán thường ít phức tạp hơn migration thuật toán, nhưng vẫn cần đồng bộ issuer và verifier.
+Same-algorithm rotation is typically less complex than algorithm migration, yet still requires coordination between issuer and verifiers.
 
-### 6.1. Trình tự rotation bình thường
+### 6.1. Normal Rotation Sequence
 
 ~~~mermaid
 sequenceDiagram
     participant AS as Issuer
     participant JWKS as JWKS endpoint
     participant RS as Resource Server
-    AS->>AS: Tạo key pair mới, kid mới
-    AS->>JWKS: Công bố public key mới
+    AS->>AS: Generate new key pair, new kid
+    AS->>JWKS: Publish new public key
     RS->>JWKS: Refresh JWKS
-    JWKS-->>RS: Public key cũ + mới
-    AS->>AS: Chuyển signer sang private key mới
-    AS-->>RS: Phát hành JWT với kid mới
-    RS->>RS: Chọn public key mới và verify
-    Note over AS,RS: Giữ public key cũ trong thời gian token cũ còn hợp lệ
-    AS->>JWKS: Gỡ public key cũ sau sunset
+    JWKS-->>RS: Old + new public keys
+    AS->>AS: Switch signer to new private key
+    AS-->>RS: Issue JWT with new kid
+    RS->>RS: Select new public key and verify
+    Note over AS,RS: Keep old public key while old tokens remain valid
+    AS->>JWKS: Remove old public key after sunset
 ~~~
 
-Trình tự:
+Sequence:
 
-1. Tạo khóa mới bằng hệ thống quản lý khóa tin cậy.
-2. Gán `kid` mới, không tái sử dụng `kid` cũ.
-3. Công bố public key mới trong JWKS.
-4. Chờ verifier refresh JWKS hoặc xác nhận key cache đã cập nhật.
-5. Chuyển issuer sang ký token mới bằng khóa mới.
-6. Theo dõi tỷ lệ token dùng `kid` mới và lỗi xác minh.
-7. Chỉ gỡ khóa cũ khi mọi token ký bằng khóa đó đã hết cửa sổ chấp nhận.
+1. Generate a new key via a trusted key management system.
+2. Assign a new `kid`; never reuse an old `kid`.
+3. Publish the new public key in JWKS.
+4. Wait for verifiers to refresh JWKS or confirm key caches updated.
+5. Switch the issuer to sign new tokens with the new key.
+6. Monitor the ratio of tokens using the new `kid` and verification errors.
+7. Remove the old key only once all tokens signed with it have passed their acceptance window.
 
-### 6.2. Thời điểm gỡ khóa cũ
+### 6.2. When to Remove the Old Key
 
-Thời gian giữ public key cũ phải bao phủ:
+Retention of the old public key must cover:
 
 ~~~text
 old_key_retirement_time >=
@@ -245,379 +245,379 @@ old_key_retirement_time >=
     + verifier_cache_and_propagation_margin
 ~~~
 
-Đây là mô hình tính thời điểm, không phải công thức thay thế chính sách cache. Nếu verifier có thể giữ JWKS cũ lâu hơn dự kiến, cần tính cả thời gian đó hoặc có cơ chế invalidation được xác nhận.
+This is a timing model, not a substitute for cache policy. If verifiers can hold stale JWKS longer than expected, include that duration or use a verified invalidation mechanism.
 
-Không gỡ public key cũ ngay khi issuer đổi signer; token cũ vẫn có thể còn hiệu lực. Ngược lại, không giữ khóa cũ vô hạn chỉ vì chưa biết consumer nào còn dùng nó. Cần telemetry và lịch sunset.
+Never remove the old public key immediately upon switching the signer; old tokens may still be valid. Conversely, never keep old keys indefinitely simply because you do not know which consumers still use them. Use telemetry and a sunset schedule.
 
-### 6.3. `kid` không được tái sử dụng
+### 6.3. `kid` Must Not Be Reused
 
-Không gán lại cùng một `kid` cho khóa mới. Cache có thể tiếp tục ánh xạ `kid` cũ tới key material cũ, tạo lỗi xác minh hoặc hành vi không nhất quán. `kid` nên duy nhất trong phạm vi issuer và được quản lý như một định danh phiên bản bất biến.
+Never assign the same `kid` to a new key. Caches can continue mapping the old `kid` to old key material, causing verification failures or inconsistent behavior. `kid` should be unique within the issuer's scope and managed as an immutable version identifier.
 
-## 7. Chuyển từ HMAC sang chữ ký bất đối xứng
+## 7. Migrating from HMAC to Asymmetric Signatures
 
-Chuyển HS256 sang RS256/ES256/EdDSA là thay đổi cả thuật toán lẫn mô hình quyền khóa.
+Switching `HS256` to `RS256`/`ES256`/`EdDSA` changes both the algorithm and the key privilege model.
 
-### 7.1. Vì sao cần migration riêng?
+### 7.1. Why Does This Require a Dedicated Migration?
 
-Với HMAC:
+With HMAC:
 
-- Issuer và verifier giữ cùng secret.
-- Mọi verifier có khả năng tạo chữ ký.
-- Secret phải được phân phối đến từng verifier.
+- Issuer and verifiers share the same secret.
+- Every verifier has the ability to forge signatures.
+- The secret must be distributed to every verifier.
 
-Với chữ ký bất đối xứng:
+With asymmetric signatures:
 
-- Issuer giữ private key.
-- Verifier chỉ cần public key.
-- Public key có thể phân phối qua JWKS.
-- Verifier không có quyền ký nếu chỉ giữ public key.
+- The issuer holds the private key.
+- Verifiers need only the public key.
+- Public keys can be distributed via JWKS.
+- Verifiers cannot sign tokens if they only hold the public key.
 
-Do đó, migration không chỉ đổi chuỗi `alg`. Nó còn cần thay đổi quyền truy cập secret, key provider, cấu hình JWKS và cách xử lý sự cố.
+Thus, migration is not merely changing the `alg` string. It also requires updating secret access controls, key providers, JWKS configuration, and incident response plans.
 
-### 7.2. Các bước chuyển đổi
+### 7.2. Transition Steps
 
-1. Tạo cặp khóa bất đối xứng mới.
-2. Công bố public key mới qua JWKS của đúng issuer đã tin cậy.
-3. Cấu hình verifier hỗ trợ đúng thuật toán mới và đúng key type.
-4. Xác nhận tất cả resource server có thể lấy và xác minh public key mới.
-5. Chuyển issuer sang ký token mới bằng private key.
-6. Trong migration window, chỉ chấp nhận HS cũ và thuật toán bất đối xứng mới đã phê duyệt, gắn với các khóa tương ứng.
-7. Ngừng phát hành token HMAC.
-8. Chờ token HMAC cũ hết cửa sổ chấp nhận hoặc thu hồi chúng theo kế hoạch.
-9. Gỡ HMAC secret khỏi verifier và secret distribution system.
-10. Xác nhận không còn request hợp lệ nào cần khóa cũ; đóng allowlist cũ.
+1. Generate a new asymmetric key pair.
+2. Publish the new public key via the trusted issuer's JWKS.
+3. Configure verifiers to support the exact new algorithm and key type.
+4. Confirm all resource servers can fetch and verify with the new public key.
+5. Switch the issuer to sign new tokens with the private key.
+6. During the migration window, accept only the legacy HS algorithm and approved new asymmetric algorithm, each bound to its respective keys.
+7. Stop issuing HMAC tokens.
+8. Wait for legacy HMAC tokens to pass their acceptance window or revoke them per plan.
+9. Remove the HMAC secret from verifiers and the secret distribution system.
+10. Confirm no valid requests require the old key; close the legacy allowlist.
 
-### 7.3. Không phát tán HMAC secret trong JWKS công khai
+### 7.3. Never Leak HMAC Secrets in Public JWKS
 
-JWK có thể biểu diễn khóa đối xứng bằng trường `k`, nhưng HMAC secret không phải public key. Không đưa secret HMAC vào JWKS công khai hoặc endpoint mà verifier/đối tác không có quyền ký có thể đọc.
+JWK can represent symmetric keys using field `k`, but an HMAC secret is not a public key. Never put an HMAC secret into a public JWKS or any endpoint readable by verifiers or partners lacking signing authority.
 
-Trong giai đoạn chuyển tiếp, nếu verifier vẫn cần xác minh HS token, secret phải được phân phối qua kênh bí mật có kiểm soát. Điều này có nghĩa các verifier đó vẫn có quyền ký cho đến khi secret bị gỡ.
+During the transition window, if verifiers still need to verify HS tokens, the secret must be distributed over a controlled secret channel. This means those verifiers retain signing capability until the secret is removed.
 
-### 7.4. Kết thúc quyền ký ở verifier
+### 7.4. Ending Signing Capability at Verifiers
 
-Sau khi migration hoàn tất:
+Once migration completes:
 
-- Verifier asymmetric chỉ giữ public key.
-- Private key chỉ nằm tại issuer hoặc dịch vụ ký chuyên trách.
-- HMAC secret cũ bị xóa khỏi secret store, cấu hình, backup hoạt động và runtime theo quy trình quản lý bí mật.
-- Quyền truy cập key-management service được rà soát.
-- Audit xác nhận không còn thành phần cần secret cũ.
+- Asymmetric verifiers hold only the public key.
+- The private key resides solely at the issuer or dedicated signing service.
+- The old HMAC secret is purged from secret stores, configs, active backups, and runtimes per secret management procedures.
+- KMS access permissions are audited.
+- Audit confirms no component still depends on the old secret.
 
-Xóa secret khỏi một file cấu hình chưa đủ nếu secret còn trong environment, snapshot, image, log hoặc backup. Xử lý các bản sao theo chính sách retention và incident response.
+Deleting a secret from one config file is insufficient if copies linger in environment variables, snapshots, container images, logs, or backups. Handle residual copies per retention and incident response policy.
 
-## 8. JWKS publication, cache và đồng bộ verifier
+## 8. JWKS Publication, Caching, and Verifier Synchronization
 
-### 8.1. Công bố khóa mới trước khi ký
+### 8.1. Publish the New Key Before Signing
 
-Với chữ ký bất đối xứng, public key mới phải có sẵn cho verifier trước khi issuer phát hành token đầu tiên dùng private key tương ứng. Nếu issuer ký trước, một số RS chưa cập nhật JWKS sẽ không tìm thấy `kid` và từ chối token hợp lệ.
+With asymmetric signatures, the new public key must be available to verifiers before the issuer signs the first token with the corresponding private key. If the issuer signs prematurely, resource servers with unrefreshed JWKS will not find the `kid` and will reject valid tokens.
 
-Trình tự an toàn:
+Safe sequence:
 
-1. Tạo key pair mới và xác minh public key có thể được parse bởi các thư viện đích.
-2. Thêm public JWK mới vào JWKS của issuer.
-3. Kiểm tra JWKS response, TLS, cache headers và khả năng truy cập từ từng vùng.
-4. Làm mới cache hoặc chờ cache refresh theo chính sách.
-5. Chạy kiểm thử xác minh token thử nghiệm bằng key mới.
-6. Chuyển issuer sang ký token production bằng key mới.
+1. Generate the new key pair and verify target libraries can parse the public key.
+2. Add the new public JWK to the issuer's JWKS.
+3. Verify JWKS responses, TLS, cache headers, and reachability from every region.
+4. Refresh caches or wait for cache refresh per policy.
+5. Verify test tokens signed with the new key.
+6. Switch the issuer to sign production tokens with the new key.
 
-Không đưa private key vào JWKS. Không công bố HMAC secret ở endpoint JWKS công khai.
+Never put private keys in JWKS. Never expose HMAC secrets on a public JWKS endpoint.
 
-### 8.2. Xử lý `kid` chưa biết
+### 8.2. Handling Unknown `kid`
 
-Khi verifier nhận token có `kid` chưa nằm trong cache:
+When a verifier receives a token whose `kid` is not in its cache:
 
-1. Kiểm tra issuer đã được cấu hình tin cậy.
-2. Refresh JWKS từ URI tin cậy với timeout và giới hạn tần suất.
-3. Tìm lại đúng `kid`.
-4. Kiểm tra `kty`, `alg`, `use`, `key_ops` và curve/modulus nếu có.
-5. Nếu không có khóa phù hợp, từ chối token.
+1. Verify the issuer is configured as trusted.
+2. Refresh JWKS from the trusted URI with timeouts and rate limiting.
+3. Look up the exact `kid` again.
+4. Validate `kty`, `alg`, `use`, `key_ops`, and curve/modulus if applicable.
+5. If no matching key exists, reject the token.
 
-Không tải khóa từ URL do token cung cấp. Không refresh JWKS trên mọi request có `kid` lạ; dùng cooldown hoặc negative cache ngắn để tránh refresh storm.
+Never fetch keys from a URL supplied by the token. Never refresh JWKS on every request with an unknown `kid`; use a cooldown or short negative cache to prevent refresh storms.
 
-### 8.3. Cache phải hỗ trợ rotation và sự cố
+### 8.3. Caches Must Support Both Rotation and Incidents
 
-Cache JWKS cần có:
+JWKS caches need:
 
-- TTL và quy tắc refresh rõ ràng.
-- Cơ chế cập nhật khóa mới.
-- Cơ chế loại bỏ khóa bị thu hồi.
-- Giới hạn kích thước response và số lượng khóa.
-- Timeout, retry có giới hạn và circuit breaker.
-- Metrics về cache hit/miss, refresh lỗi và `kid` không tìm thấy.
+- Explicit TTL and refresh rules.
+- Mechanism to pick up new keys.
+- Mechanism to evict revoked keys.
+- Limits on response size and key count.
+- Timeouts, bounded retries, and circuit breakers.
+- Metrics on cache hit/miss, refresh failures, and missing `kid`.
 
-Trong sự cố khóa bị lộ, TTL dài có thể khiến verifier tiếp tục tin khóa đã bị thu hồi. Cần có cơ chế invalidation khẩn cấp hoặc policy block key ID, không phụ thuộc hoàn toàn vào cache expiration bình thường.
+During a key compromise incident, a long TTL can cause verifiers to keep trusting a revoked key. Maintain an emergency invalidation mechanism or policy-level key ID blocklist rather than relying solely on normal cache expiration.
 
-## 9. Xử lý token cũ và token được cấp trong thời gian di trú
+## 9. Handling Old Tokens and Tokens Issued During Migration
 
-### 9.1. Token cũ vẫn có thể hợp lệ trong thời gian giới hạn
+### 9.1. Old Tokens May Remain Valid for a Bounded Window
 
-Sau khi issuer chuyển sang thuật toán/khóa mới, token cũ không tự biến mất. Nếu token cũ chưa hết hạn và verifier vẫn chấp nhận khóa cũ, nó tiếp tục hợp lệ theo chính sách hiện hành.
+After the issuer switches to a new key/algorithm, existing tokens do not vanish. While unexpired and while verifiers still accept the old key, they remain valid under current policy.
 
-Migration plan phải xác định:
+The migration plan must specify:
 
-- Thời điểm cuối cùng issuer được phép phát hành token cũ.
-- Maximum lifetime của token cũ.
-- Clock skew mà verifier chấp nhận.
-- Thời gian cache JWKS và propagation.
-- Cách xử lý refresh token hoặc session có thể tiếp tục tạo access token cũ.
-- Cách xác định consumer còn gửi token cũ.
+- Last timestamp at which the issuer may issue old tokens.
+- Maximum lifetime of old tokens.
+- Clock skew accepted by verifiers.
+- JWKS cache and propagation time.
+- Handling of refresh tokens or sessions that could keep minting old access tokens.
+- How to identify consumers still sending old tokens.
 
-Đừng chỉ dựa vào `iat` để cho rằng token cũ đã hết hiệu lực. Verifier phải kiểm tra chữ ký, thời hạn và các claims theo profile; việc đóng migration dựa trên mốc phát hành cuối cùng và cửa sổ chấp nhận thực tế.
+Do not rely solely on `iat` to assume old tokens have expired. Verifiers must still check signatures, expiration, and profile claims; closing migration relies on the final issuance milestone and actual acceptance window.
 
-### 9.2. Không tự động re-sign token cũ
+### 9.2. Never Automatically Re-Sign Old Tokens
 
-Không decode một JWT cũ rồi ký lại payload bằng khóa mới một cách máy móc. Việc này có thể:
+Never decode an old JWT and mechanically re-sign its payload with a new key. Doing so can:
 
-- Chuyển tiếp claims đã lỗi thời hoặc quyền đã bị thu hồi.
-- Bỏ qua việc xác minh issuer, audience, profile và chữ ký ban đầu.
-- Giữ nguyên `exp` hoặc `jti` không còn phù hợp.
-- Biến token được cấp theo chính sách cũ thành credential mới mà không đánh giá lại grant.
+- Carry forward stale claims or revoked permissions.
+- Bypass verifying the original issuer, audience, profile, and signature.
+- Preserve an inappropriate `exp` or `jti`.
+- Turn a token issued under legacy policy into a fresh credential without re-evaluating the grant.
 
-Nếu cần cấp token theo khóa mới, hãy thực hiện lại quy trình phát hành có thẩm quyền: xác minh client/grant, kiểm tra trạng thái và quyền hiện tại, tạo claims mới rồi ký token mới. Nếu client cần credential mới, dùng cơ chế refresh/re-authentication theo giao thức.
+To issue a token under the new key, run the authoritative issuance workflow again: verify client/grant, check current status and permissions, construct fresh claims, and sign a new token. If clients need fresh credentials, use standard refresh or re-authentication flows.
 
-### 9.3. Token type và audience vẫn phải được tách biệt
+### 9.3. Token Type and Audience Must Still Remain Separated
 
-Trong thời gian có hai thuật toán, không để verifier chấp nhận một token chỉ vì chữ ký hợp lệ. Vẫn phải kiểm tra:
+While two algorithms are active, never let verifiers accept a token based on signature validity alone. They must still validate:
 
-- Token profile/type, ví dụ access token profile.
-- Issuer chính xác.
-- Audience của resource server.
-- Claims bắt buộc và kiểu dữ liệu.
-- `exp`, `nbf`, `iat` và clock skew.
-- Scope/permission theo hợp đồng.
+- Token profile/type, e.g., access token profile.
+- Exact issuer.
+- Resource server audience.
+- Required claims and data types.
+- `exp`, `nbf`, `iat`, and clock skew.
+- Scope/permissions per contract.
 
-Không dùng cùng một validator rộng cho ID token, access token, client assertion và các JWT nội bộ nếu các profile có mục đích khác nhau.
+Never share a single broad validator across ID tokens, access tokens, client assertions, and internal JWTs if their profiles serve different purposes.
 
-## 10. Ứng phó khi khóa cũ bị lộ hoặc bị nghi ngờ
+## 10. Responding When an Old Key Is Compromised or Suspected
 
-Di trú định kỳ khác với ứng phó sự cố. Khi khóa bị lộ, mục tiêu ưu tiên là ngăn attacker tiếp tục tạo token giả; không nhất thiết giữ overlap để tránh gián đoạn.
+Scheduled migration differs from incident response. When a key is compromised, the top priority is stopping attackers from forging new tokens; preserving overlap to prevent disruption is secondary.
 
-### 10.1. Các bước ứng phó
+### 10.1. Response Steps
 
-1. Xác định issuer, `kid`, thuật toán, môi trường và resource server bị ảnh hưởng.
-2. Đánh giá liệu attacker có thể ký token mới bằng khóa bị lộ hay không.
-3. Tạo khóa mới từ nguồn tin cậy và chuyển issuer sang khóa mới.
-4. Phát tín hiệu thu hồi/invalidation cho tất cả verifier.
-5. Ngừng chấp nhận `kid` hoặc secret bị ảnh hưởng theo chính sách khẩn cấp.
-6. Thu hồi session, refresh token hoặc credential liên quan nếu cần.
-7. Kiểm tra log/audit để xác định token giả hoặc hành vi bất thường.
-8. Rà soát nơi khóa có thể còn tồn tại: secret manager, HSM, CI/CD, runtime, image, backup và log.
-9. Xác minh mọi region, gateway, worker và consumer đã áp dụng trust update.
+1. Identify affected issuers, `kid`s, algorithms, environments, and resource servers.
+2. Assess whether an attacker can sign new tokens with the compromised key.
+3. Generate new keys from a trusted source and switch the issuer to the new key.
+4. Broadcast revocation/invalidation signals to all verifiers.
+5. Stop accepting the affected `kid` or secret via emergency policy.
+6. Revoke related sessions, refresh tokens, or credentials if necessary.
+7. Inspect logs/audits for forged tokens or anomalous activity.
+8. Audit everywhere the key might still exist: secret managers, HSM, CI/CD, runtime, images, backups, and logs.
+9. Verify all regions, gateways, workers, and consumers have applied the trust update.
 
-### 10.2. Không giữ khóa bị xâm phạm chỉ để duy trì tương thích
+### 10.2. Never Keep a Compromised Key Merely for Compatibility
 
-Trong rotation bình thường, giữ khóa cũ để xác minh token còn hiệu lực là hợp lý. Khi khóa bị xâm phạm, giữ khóa trong allowlist cho phép attacker tiếp tục tạo token có chữ ký hợp lệ. Cần quyết định rõ giữa tính sẵn sàng và rủi ro giả mạo; với credential có quyền cao, thường phải ưu tiên loại bỏ khóa bị xâm phạm và buộc cấp lại token.
+In routine rotation, keeping the old key to verify unexpired tokens is reasonable. When a key is compromised, leaving it in the allowlist lets attackers continue minting validly signed tokens. Make an explicit decision weighing availability against forgery risk; for high-privilege credentials, removing the compromised key and forcing token re-issuance usually takes precedence.
 
-### 10.3. Nếu HMAC secret bị lộ
+### 10.3. If an HMAC Secret Is Compromised
 
-Vì mọi verifier giữ HMAC secret đều có khả năng ký, cần xác định mọi thành phần từng nhận secret, không chỉ issuer. Thu hồi secret tại tất cả verifier và secret distribution system; kiểm tra bản sao trong backup hoặc môi trường không còn hoạt động. Chuyển sang secret mới hoặc mô hình asymmetric theo incident plan.
+Because every verifier holding an HMAC secret can sign tokens, identify every component that ever received the secret, not just the issuer. Revoke the secret at all verifiers and secret distribution systems; check backups and decommissioned environments. Rotate to a new secret or asymmetric model per the incident plan.
 
-### 10.4. Nếu private key bất đối xứng bị lộ
+### 10.4. If an Asymmetric Private Key Is Compromised
 
-Public key tương ứng phải bị loại khỏi trust set của verifier. Công bố key mới và cập nhật issuer. Không giữ public key cũ trong JWKS chỉ vì một số token còn hạn nếu attacker có thể tiếp tục ký token giả. Có thể cần thu hồi toàn bộ token được ký bằng key đó hoặc dùng trạng thái token tập trung.
+The corresponding public key must be removed from verifier trust sets. Publish a new key and update the issuer. Never leave the old public key in JWKS just because some tokens remain unexpired if an attacker can keep signing forged tokens. You may need to revoke all tokens signed with that key or enforce centralized token state checks.
 
-## 11. Rollout, quan sát và rollback
+## 11. Rollout, Observability, and Rollback
 
-### 11.1. Rollout theo giai đoạn
+### 11.1. Phased Rollout
 
-Một kế hoạch triển khai có thể gồm:
+A rollout plan may follow these phases:
 
-| Giai đoạn | Thay đổi | Điều kiện chuyển bước |
+| Phase | Change | Gate to advance |
 | --- | --- | --- |
-| 0. Inventory | Ghi nhận issuer, verifier, key, algorithm, token lifetime và cache | Không còn consumer chưa xác định |
-| 1. Prepare | Tạo khóa mới, kiểm tra thư viện và công bố public key | Verifier đọc được key mới |
-| 2. Enable verification | Bật đúng thuật toán/khóa mới trong allowlist hẹp | Test token mới xác minh thành công ở mọi vùng |
-| 3. Switch signer | Issuer bắt đầu ký bằng khóa/thuật toán mới | Metrics xác nhận token mới được chấp nhận |
-| 4. Observe | Theo dõi token cũ, lỗi verify và consumer | Không còn consumer hợp lệ cần token cũ |
-| 5. Sunset | Ngừng chấp nhận khóa/thuật toán cũ | Qua maximum lifetime + skew + propagation |
-| 6. Cleanup | Gỡ secret/key cũ và cấu hình chuyển tiếp | Audit xác nhận trust set cuối cùng |
+| 0. Inventory | Document issuers, verifiers, keys, algorithms, token lifetimes, and caches | No unidentified consumers remain |
+| 1. Prepare | Generate new key, verify libraries, and publish public key | Verifiers can read the new key |
+| 2. Enable verification | Enable exact new algorithm/key in narrow allowlist | New test tokens verify in all regions |
+| 3. Switch signer | Issuer begins signing with new key/algorithm | Metrics confirm new tokens are accepted |
+| 4. Observe | Monitor old tokens, verify errors, and consumers | No valid consumers require old tokens |
+| 5. Sunset | Stop accepting old key/algorithm | Past max lifetime + skew + propagation |
+| 6. Cleanup | Remove old secrets/keys and transition config | Audit confirms final trust set |
 
-Không chuyển bước chỉ dựa trên một request thử nghiệm. Cần quan sát tất cả region, replica và loại consumer.
+Never advance stages based on a single test request. Observe all regions, replicas, and consumer types.
 
-### 11.2. Metrics cần theo dõi
+### 11.2. Metrics to Monitor
 
-- Số token xác minh theo issuer, `kid`, `alg` và token profile.
-- Tỷ lệ token mới so với token cũ.
-- Lỗi invalid signature, unknown `kid`, issuer/audience mismatch và expired token.
-- JWKS cache hit/miss và refresh error.
-- Độ trễ xác minh p50/p95/p99.
-- Request bị từ chối do policy và do credential.
-- Số consumer vẫn sử dụng thuật toán/khóa cũ.
+- Token verification counts by issuer, `kid`, `alg`, and token profile.
+- Ratio of new tokens vs. old tokens.
+- Counts of invalid signature, unknown `kid`, issuer/audience mismatch, and expired token errors.
+- JWKS cache hit/miss and refresh errors.
+- Verification latency p50/p95/p99.
+- Requests rejected by policy vs. credential failure.
+- Number of consumers still using legacy algorithms/keys.
 
-Không ghi raw token hoặc secret vào metrics/log. Có thể ghi các định danh cấu hình như issuer đã biết, `kid`, thuật toán và mã lỗi tổng quát.
+Never put raw tokens or secrets in metrics or logs. Log controlled configuration identifiers such as known issuer, `kid`, algorithm, and general error codes.
 
-### 11.3. Rollback an toàn
+### 11.3. Safe Rollback
 
-Rollback phải được định nghĩa trước khi chuyển signer:
+Rollback must be defined before switching the signer:
 
-- Có thể chuyển signer về khóa cũ nếu khóa cũ vẫn an toàn, chưa bị thu hồi và còn trong trust registry.
-- Verifier có thể tiếp tục xác minh cả hai khóa trong migration window đã phê duyệt.
-- Không mở rộng allowlist sang thuật toán không liên quan để “chữa cháy”.
-- Không rollback về khóa đã bị lộ hoặc thuật toán đã bị cấm.
-- Nếu đã đóng migration window và gỡ khóa cũ, rollback cần một kế hoạch mới được phê duyệt; không tự bật lại trust cũ.
+- The signer may revert to the old key only if the old key remains secure, unrevoked, and still in the trust registry.
+- Verifiers can keep verifying both keys during the approved migration window.
+- Never widen the allowlist to unrelated algorithms as an emergency "fix."
+- Never roll back to a compromised key or banned algorithm.
+- Once the migration window is closed and old keys are removed, rollback requires a newly approved plan; never re-enable legacy trust unilaterally.
 
-Rollback không có nghĩa là chấp nhận mọi token từng được phát hành. Mỗi token vẫn phải qua cùng issuer, audience, profile, time và authorization checks.
+Rollback does not mean accepting every token ever issued. Every token must still pass the same issuer, audience, profile, time, and authorization checks.
 
-## 12. Di trú thư viện và khả năng tương tác
+## 12. Library Migration and Interoperability
 
-Thay thư viện JOSE/JWT cũng là một dạng migration. Hai thư viện có thể cùng tuyên bố hỗ trợ một thuật toán nhưng khác nhau về API, mặc định xác minh, kiểu dữ liệu khóa, xử lý claims hoặc định dạng chữ ký.
+Replacing a JOSE/JWT library is also a migration. Two libraries can claim support for the same algorithm while differing in APIs, verification defaults, key data types, claim parsing, or signature formatting.
 
-### 12.1. Kiểm tra tương thích chuẩn
+### 12.1. Verify Standards Compliance
 
-Trước khi thay thư viện, xác minh:
+Before switching libraries, verify:
 
-- JWS Compact Serialization và signing input được tạo đúng.
-- Thuật toán JOSE được hỗ trợ đúng profile.
-- ECDSA signature dùng định dạng JOSE fixed-width R || S, không nhầm với ASN.1 DER.
-- RSA-PSS dùng đúng tham số theo JOSE profile, không chỉ cùng tên PSS.
-- EdDSA/curve được hỗ trợ đúng theo RFC 8037.
-- JWK/JWKS được parse đúng và kiểm tra thuộc tính khóa.
-- NumericDate, audience dạng chuỗi/mảng và claims tùy chỉnh được xử lý nhất quán.
-- Token type/profile và validation rules không bị thay đổi ngầm.
+- JWS Compact Serialization and signing input are constructed accurately.
+- JOSE algorithms are supported per exact profile.
+- ECDSA signatures use JOSE fixed-width `R || S`, not ASN.1 DER.
+- RSA-PSS uses exact JOSE profile parameters, not just any PSS mode.
+- EdDSA/curves are supported per RFC 8037.
+- JWK/JWKS are parsed properly and key attributes are enforced.
+- NumericDate, string/array audiences, and custom claims behave consistently.
+- Token types/profiles and validation rules are not silently altered.
 
-### 12.2. Giữ nguyên chính sách xác minh
+### 12.2. Preserve Verification Policy
 
-Khi thay thư viện, không vô tình đổi:
+When changing libraries, do not inadvertently alter:
 
-- Tập thuật toán được phép.
-- Quy tắc issuer và audience.
-- Clock skew và cách kiểm tra `exp`, `nbf`, `iat`.
-- Quy tắc required claims và kiểu dữ liệu.
-- Cách chọn khóa và kiểm tra `kid`.
-- Cách phân biệt invalid token với lỗi key provider.
+- Permitted algorithm set.
+- Issuer and audience rules.
+- Clock skew and `exp`, `nbf`, `iat` checks.
+- Required claim rules and data types.
+- Key selection and `kid` checks.
+- Distinction between invalid tokens and key-provider errors.
 
-Một thư viện mới trả về “valid” không có nghĩa nó tương đương thư viện cũ nếu cấu hình validation khác nhau. So sánh hành vi bằng test vectors và negative tests, không chỉ bằng một token hợp lệ.
+A new library returning "valid" does not prove behavioral equivalence if validation defaults differ. Compare behavior with test vectors and negative tests, not just a single valid token.
 
-### 12.3. Dùng test vectors và kiểm thử chéo
+### 12.3. Using Test Vectors and Cross-Testing
 
-Tạo bộ token test được phát hành bằng implementation A và xác minh bằng implementation B, sau đó đảo chiều nếu B cũng phát hành. Bộ kiểm thử cần bao gồm:
+Generate a test token suite issued by implementation A and verified by implementation B, then reverse if B also issues. The suite should cover:
 
-- Mỗi thuật toán/curve/key size đang dùng.
-- Token có claims tối thiểu và claims mở rộng.
-- Token có audience dạng chuỗi và mảng nếu profile cho phép.
-- Token hết hạn, chưa có hiệu lực và sai issuer/audience.
-- Chữ ký sai, payload/header bị sửa và `kid` không tồn tại.
-- JWK có key type, use, key_ops hoặc alg không phù hợp.
+- Every deployed algorithm/curve/key size.
+- Tokens with minimal claims and extended claims.
+- Tokens with string and array audiences if permitted by profile.
+- Expired, not-yet-valid, and wrong issuer/audience tokens.
+- Invalid signatures, tampered payloads/headers, and missing `kid`s.
+- JWKs with mismatched key type, `use`, `key_ops`, or `alg`.
 
-Không dùng private key production trong bộ test. Tạo khóa test riêng và bảo đảm chúng không được tin cậy ở production.
+Never put production private keys into test suites. Generate dedicated test keys and ensure they are never trusted in production.
 
-## 13. Kiểm thử migration trước và trong rollout
+## 13. Testing Migration Before and During Rollout
 
-### 13.1. Test matrix
+### 13.1. Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Token cũ, đúng issuer/profile/audience và còn hạn trong migration window | Chấp nhận bằng đúng khóa/thuật toán cũ |
-| Token mới, đúng issuer/profile/audience | Chấp nhận bằng đúng khóa/thuật toán mới |
-| Token cũ sau thời điểm sunset | Từ chối |
-| Token dùng thuật toán ngoài allowlist | Từ chối |
-| Token khai `alg` mới nhưng dùng key type cũ không tương thích | Từ chối |
-| `kid` mới nhưng không có trong JWKS tin cậy | Refresh có giới hạn, sau đó từ chối |
-| `kid` trùng nhưng key material khác với registry/cache | Không chấp nhận thay đổi không được quản lý; báo lỗi cấu hình |
-| Token từ issuer chưa được phê duyệt | Từ chối |
-| Token đúng chữ ký nhưng sai audience | Từ chối |
-| Token có `jku`/`x5u` trỏ đến host tùy ý | Không tải URL đó |
-| JWKS endpoint lỗi, cache còn key hợp lệ theo policy | Xử lý theo cache/availability policy đã định nghĩa |
-| JWKS endpoint lỗi và không có key tin cậy | Không bỏ qua xác minh |
-| Key cũ bị thu hồi khẩn cấp | Từ chối token theo key ID bị block |
-| Token ID/access/assertion sai profile | Từ chối theo quy tắc token type |
+| Old token, valid issuer/profile/audience, unexpired in migration window | Accepted with exact old key/algorithm |
+| New token, valid issuer/profile/audience | Accepted with exact new key/algorithm |
+| Old token after sunset timestamp | Rejected |
+| Token using algorithm outside allowlist | Rejected |
+| Token claiming new `alg` but paired with incompatible old key type | Rejected |
+| New `kid` absent from trusted JWKS | Bounded refresh, then rejected |
+| Duplicate `kid` with key material differing from registry/cache | Reject unmanaged change; report config error |
+| Token from unapproved issuer | Rejected |
+| Token with valid signature but wrong audience | Rejected |
+| Token with `jku`/`x5u` pointing to arbitrary host | URL not fetched |
+| JWKS endpoint fails while cache holds valid key per policy | Handled per defined cache/availability policy |
+| JWKS endpoint fails and no trusted key available | Do not skip verification |
+| Old key revoked in emergency | Reject tokens matching blocked key ID |
+| ID/access/assertion token used on wrong profile | Rejected per token type rules |
 
-### 13.2. Kiểm thử thời gian và cache
+### 13.2. Timing and Cache Testing
 
-Test các mốc:
+Test these milestones:
 
-- Trước khi public key mới được công bố.
-- Sau khi JWKS có key mới nhưng verifier chưa refresh.
-- Sau khi verifier refresh và trước khi issuer chuyển signer.
-- Ngay sau khi issuer chuyển signer.
-- Gần thời điểm token cũ hết hạn.
-- Sau maximum lifetime + clock skew + cache propagation.
-- Sau khi khóa cũ bị gỡ hoặc bị block khẩn cấp.
+- Before the new public key is published.
+- After JWKS has the new key but before verifiers refresh.
+- After verifiers refresh and before the issuer switches signers.
+- Immediately after the issuer switches signers.
+- Near expiration of old tokens.
+- After maximum lifetime + clock skew + cache propagation.
+- After the old key is removed or emergency-blocked.
 
-Các mốc này giúp phát hiện lỗi rollout và xác nhận sunset thật sự đóng được trust path cũ.
+These milestones surface rollout defects and confirm sunset truly closes the old trust path.
 
-### 13.3. Kiểm thử multi-region và consumer cũ
+### 13.3. Multi-Region and Legacy Consumer Testing
 
-Không chỉ test một instance. Kiểm tra:
+Do not test only on a single instance. Check:
 
-- Mọi region và replica có cùng trust registry.
-- Gateway, background worker và service-to-service consumer.
-- Client/partner không tự giữ logic verify cũ.
-- JWKS cache tại các node được cập nhật đúng.
-- Không có instance cũ khởi động lại rồi nạp lại cấu hình trust đã hết hạn.
+- All regions and replicas share the same trust registry.
+- Gateways, background workers, and service-to-service consumers.
+- Clients/partners do not retain hardcoded legacy verification logic.
+- JWKS caches across nodes update properly.
+- No restarting old instance reloads expired trust configuration.
 
-## 14. Những cách làm mở rộng trust không an toàn
+## 14. Unsafe Ways Trust Gets Expanded
 
-1. **Bật mọi thuật toán thư viện hỗ trợ:** làm rộng bề mặt chấp nhận và có thể mở đường cho algorithm confusion.
-2. **Tin `alg` trong token:** để dữ liệu không tin cậy quyết định chính sách mật mã.
-3. **Thử mọi khóa:** làm mất ràng buộc giữa issuer, `kid`, thuật toán và key type.
-4. **Tải `jku`/`x5u` tùy ý:** cho token quyết định nguồn khóa và có thể tạo SSRF hoặc trust injection.
-5. **Thêm issuer mới để xử lý token lỗi:** biến sự cố migration thành thay đổi trust relationship.
-6. **Giữ khóa cũ vô thời hạn:** kéo dài khả năng chấp nhận token/khóa yếu hoặc bị lộ.
-7. **Gỡ public key cũ ngay sau khi đổi signer:** làm token cũ còn hạn bị từ chối ngoài kế hoạch.
-8. **Tái sử dụng `kid`:** gây cache ambiguity và chọn nhầm key material.
-9. **Tự động re-sign payload cũ:** chuyển tiếp claims cũ mà không đánh giá lại grant.
-10. **Dùng chung verifier cho mọi token type:** tạo cross-token confusion.
-11. **Rollback bằng cách bật thuật toán bị cấm:** biến rollback thành hạ cấp bảo mật.
-12. **Không kiểm tra mọi consumer:** để một region hoặc đối tác tiếp tục dùng đường xác minh cũ.
-13. **Không có sunset owner:** migration window trở thành cấu hình vĩnh viễn.
-14. **Xóa secret khỏi một nơi duy nhất:** bỏ sót bản sao trong runtime, image, backup hoặc pipeline.
+1. **Enabling every algorithm the library supports:** widens the acceptance surface and opens paths to algorithm confusion.
+2. **Trusting `alg` inside tokens:** lets untrusted input dictate cryptographic policy.
+3. **Trying all keys:** breaks binding between issuer, `kid`, algorithm, and key type.
+4. **Fetching arbitrary `jku`/`x5u`:** lets tokens dictate key sources, creating SSRF or trust injection risks.
+5. **Adding a new issuer to silence failing tokens:** turns a migration error into a trust relationship change.
+6. **Keeping old keys indefinitely:** prolongs acceptance of weak or compromised keys/tokens.
+7. **Removing old public keys immediately after switching signers:** breaks valid unexpired legacy tokens unexpectedly.
+8. **Reusing `kid`:** causes cache ambiguity and wrong key selection.
+9. **Automatically re-signing old payloads:** propagates stale claims without re-evaluating grants.
+10. **Sharing one verifier across all token types:** causes cross-token confusion.
+11. **Rolling back by re-enabling banned algorithms:** turns rollback into a security downgrade.
+12. **Not auditing all consumers:** leaves a region or partner relying on the legacy verification path.
+13. **No sunset owner:** turns temporary migration windows into permanent configuration.
+14. **Removing secrets from only one place:** leaves copies in runtimes, images, backups, or pipelines.
 
-## 15. Checklist di trú an toàn
+## 15. Safe Migration Checklist
 
-### Trust boundary
+### Trust Boundary
 
-- [ ] Issuer đã được phê duyệt và không được thêm chỉ dựa trên claim từ token.
-- [ ] Audience và token profile được giữ đúng.
-- [ ] Allowlist thuật toán tường minh theo issuer/profile/resource.
-- [ ] Mỗi thuật toán được ràng buộc với đúng key type và key purpose.
-- [ ] Không tin URL khóa từ `jku`/`x5u` tùy ý.
-- [ ] `kid` chỉ được dùng để chọn khóa trong tập khóa tin cậy.
-- [ ] Không có fallback hoặc thử mọi thuật toán/khóa.
+- [ ] Issuers are approved and never added solely from token claims.
+- [ ] Audience and token profiles remain strictly enforced.
+- [ ] Algorithm allowlist is explicit per issuer/profile/resource.
+- [ ] Each algorithm is bound to the exact key type and key purpose.
+- [ ] Key URLs from arbitrary `jku`/`x5u` are never trusted.
+- [ ] `kid` is used only to select a key within the trusted key set.
+- [ ] No fallback or trying multiple algorithms/keys.
 
-### Kế hoạch migration
+### Migration Plan
 
-- [ ] Đã inventory issuer, verifier, consumer, token lifetime và cache.
-- [ ] Thuật toán đích đáp ứng chính sách an toàn và hỗ trợ interoperability.
-- [ ] Migration window có thời điểm bắt đầu, kết thúc và owner.
-- [ ] Public key mới được công bố trước khi signer sử dụng.
-- [ ] Token cũ được giữ trong thời gian cần thiết, có giới hạn.
-- [ ] Có quy tắc xử lý refresh token/session và consumer cũ.
+- [ ] Issuers, verifiers, consumers, token lifetimes, and caches inventoried.
+- [ ] Target algorithm meets security policy and interoperability support.
+- [ ] Migration window has start time, end time, and owner.
+- [ ] New public key published before signer uses it.
+- [ ] Old tokens retained only for the bounded required window.
+- [ ] Rules exist for refresh tokens/sessions and legacy consumers.
 
-### Rotation và ứng phó
+### Rotation and Response
 
-- [ ] `kid` mới duy nhất và không tái sử dụng.
-- [ ] Key rotation có lịch và trạng thái rõ ràng.
-- [ ] Có đường thu hồi/invalidation khẩn cấp.
-- [ ] Khóa bị lộ không được giữ lại chỉ để tương thích.
-- [ ] HMAC secret được gỡ khỏi mọi verifier sau migration HS-to-asymmetric.
-- [ ] Có kế hoạch xử lý token/credential được ký bằng khóa bị xâm phạm.
+- [ ] New `kid` is unique and never reused.
+- [ ] Key rotation has a clear schedule and lifecycle states.
+- [ ] Emergency revocation/invalidation path exists.
+- [ ] Compromised keys are never retained merely for compatibility.
+- [ ] HMAC secrets removed from all verifiers after HS-to-asymmetric migration.
+- [ ] Response plan exists for tokens/credentials signed by a compromised key.
 
-### Rollout và xác minh
+### Rollout and Verification
 
-- [ ] Có test positive/negative cho thuật toán, key type, issuer, audience và token profile.
-- [ ] Có test JWKS cache, unknown kid, refresh failure và key rotation.
-- [ ] Có test multi-region và mọi loại consumer.
-- [ ] Theo dõi token cũ/mới, verify error, cache và p95/p99.
-- [ ] Rollback chỉ dùng khóa/thuật toán còn được phê duyệt và chưa bị xâm phạm.
-- [ ] Đóng migration window và gỡ cấu hình cũ sau sunset.
-- [ ] Audit xác nhận trust registry cuối cùng không rộng hơn chính sách đã duyệt.
+- [ ] Positive/negative tests cover algorithm, key type, issuer, audience, and token profile.
+- [ ] Tests cover JWKS cache, unknown `kid`, refresh failures, and key rotation.
+- [ ] Tests cover multi-region and all consumer types.
+- [ ] Monitoring tracks old/new tokens, verify errors, cache, and p95/p99.
+- [ ] Rollback uses only approved, uncompromised keys/algorithms.
+- [ ] Migration window closed and legacy config removed after sunset.
+- [ ] Audit confirms final trust registry is no broader than approved policy.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Di trú thuật toán và khóa cần giữ nguyên trust boundary trong khi thay đổi có kiểm soát những thành phần bên trong nó. Phân biệt key rotation với algorithm migration và issuer migration; ràng buộc issuer, token profile, audience, thuật toán, `kid` và thuộc tính khóa; công bố public key mới trước khi ký; giới hạn overlap theo maximum token lifetime, clock skew và cache propagation; sau đó đóng cấu hình cũ.
+Algorithm and key migrations must preserve the trust boundary while changing components inside it in a controlled manner. Distinguish key rotation from algorithm migration and issuer migration; bind issuer, token profile, audience, algorithm, `kid`, and key attributes; publish new public keys before signing; bound overlap by maximum token lifetime, clock skew, and cache propagation; and then retire legacy configuration.
 
-Với migration từ HMAC sang chữ ký bất đối xứng, cần loại bỏ dần quyền ký khỏi resource server bằng cách gỡ HMAC secret khỏi verifier. Với sự cố khóa bị lộ, ưu tiên thu hồi trust path bị xâm phạm thay vì duy trì overlap vì tương thích. Khi thay thư viện, giữ nguyên chính sách xác minh và dùng test vectors/negative tests để chứng minh hành vi tương đương.
+When migrating from HMAC to asymmetric signatures, progressively remove signing authority from resource servers by stripping HMAC secrets from verifiers. When a key is compromised, prioritize revoking the compromised trust path over maintaining compatibility overlap. When replacing libraries, preserve verification policy and use test vectors and negative tests to prove equivalent behavior.
 
-**Không mở rộng trust chỉ để migration dễ hơn. Mỗi issuer, thuật toán và khóa mới phải được phê duyệt, ràng buộc rõ ràng, kiểm thử và có thời điểm sunset.**
+**Never widen trust simply to make migration easier. Every new issuer, algorithm, and key must be approved, explicitly bound, tested, and given a sunset deadline.**
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): protected header, signing input và xác minh chữ ký.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK, JWKS và thuộc tính khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JOSE và ràng buộc khóa.
-- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): EdDSA và OKP key types.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): metadata issuer và JWKS endpoint.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm verification, key trust và token confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token profile và validation.
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): mô hình khóa HMAC đối xứng.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): protected headers, signing input, and signature verification.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK, JWKS, and key attributes.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms and key bindings.
+- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): EdDSA and OKP key types.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): issuer metadata and JWKS endpoints.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm verification, key trust, and token confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token profile and validation.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): symmetric HMAC key model.

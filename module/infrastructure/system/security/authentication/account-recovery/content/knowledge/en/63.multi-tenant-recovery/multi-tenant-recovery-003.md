@@ -1,70 +1,70 @@
-# Tenant contact configuration — Cấu hình liên hệ theo tenant cho khôi phục tài khoản
+# Tenant contact configuration for account recovery
 
-## 1. Liên hệ đúng tenant là một phần của ranh giới bảo mật
+## 1. The right tenant contact is part of the security boundary
 
-Trong hệ thống nhiều tenant, người dùng có thể thuộc nhiều tổ chức và mỗi tổ chức có bộ phận hỗ trợ, đầu mối an ninh hoặc nhà cung cấp danh tính riêng. Khi họ mất mật khẩu, MFA, passkey hay thiết bị xác thực, hệ thống cần định tuyến yêu cầu và thông báo đến đúng nơi có trách nhiệm.
+In a multi-tenant system, users may belong to multiple organizations, and each organization has its own support team, security point of contact, or identity provider. When they lose a password, MFA, passkey, or authentication device, the system must route requests and notifications to the responsible party.
 
-Tenant contact configuration là cấu hình mô tả các đầu mối liên hệ của một tenant, mục đích sử dụng, trạng thái xác minh và điều kiện áp dụng. Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, cấu hình này hỗ trợ tiếp nhận yêu cầu, gửi cảnh báo và chuyển xử lý khi người dùng không thể tự khôi phục.
+Tenant contact configuration describes a tenant's points of contact, their intended purposes, verification status, and conditions of use. In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, this configuration supports request intake, alert delivery, and escalation when users cannot self-recover.
 
-Một cấu hình sai có thể làm lộ thông tin hồ sơ sang tenant khác hoặc khiến người dùng được dẫn đến một kênh do kẻ tấn công kiểm soát. Rủi ro càng lớn nếu sản phẩm coi người kiểm soát hộp thư liên hệ là người được phép đặt lại mọi credential của tenant.
+A misconfiguration can leak profile information to another tenant or direct users to an attacker-controlled channel. The risk is even greater if the product treats whoever controls a contact mailbox as authorized to reset every credential in the tenant.
 
-Vì vậy, cần giữ một ranh giới rõ ràng:
+Therefore, a clear boundary must be maintained:
 
-> Được nhận thông báo hoặc được hiển thị là đầu mối hỗ trợ không tự có nghĩa được phê duyệt, thực thi khôi phục hoặc sở hữu danh tính người dùng.
+> Being able to receive notifications or being displayed as a support contact does not automatically grant authority to approve, execute recovery, or own user identities.
 
-Cấu hình liên hệ giải quyết bài toán tìm đúng người hoặc hệ thống để liên lạc. Quyền thay đổi tài khoản vẫn phải được quyết định bởi chính sách xác thực, phân quyền, bằng chứng và phạm vi quản lý riêng.
+Contact configuration solves the problem of finding the right person or system to contact. Authority to modify accounts must still be determined separately by authentication policy, authorization, evidence, and administrative scope.
 
-## 2. Phân biệt các loại liên hệ
+## 2. Distinguish contact types
 
-Một trường tổng quát như `recoveryEmail` dễ bị sử dụng cho nhiều mục đích trái nhau. Nên mô tả rõ mỗi loại liên hệ được dùng làm gì.
+A generic field like `recoveryEmail` is easily overloaded for conflicting purposes. Each contact type should explicitly state what it is used for.
 
-| Loại liên hệ | Mục đích | Không được tự suy ra |
+| Contact type | Purpose | Must not be inferred |
 |---|---|---|
-| Liên hệ hỗ trợ công khai | Hướng dẫn người dùng tìm nơi tiếp nhận hoặc trang hỗ trợ | Có quyền đọc mọi hồ sơ hoặc đặt lại tài khoản |
-| Liên hệ nhận cảnh báo bảo mật | Nhận thông tin phù hợp về sự kiện và rủi ro thuộc tenant | Được nhận token khôi phục của người dùng |
-| Liên hệ chuyển cấp | Tiếp nhận trường hợp cần xử lý khi tuyến thông thường không hoạt động | Được bỏ qua bằng chứng hoặc tự phê duyệt |
-| Tham chiếu người hoặc nhóm phê duyệt | Tìm chủ thể có thể được đánh giá quyền phê duyệt trong cổng quản trị | Một địa chỉ email tự tạo ra vai trò phê duyệt |
-| Đầu mối nhà cung cấp danh tính | Hướng người dùng hoặc nhóm hỗ trợ đến hệ thống có thẩm quyền quản lý credential | Ứng dụng cục bộ được quyền sửa MFA ở hệ thống bên ngoài |
-| Kênh khôi phục cá nhân | Phương tiện đã được cho phép để một chủ thể lấy lại quyền truy cập | Có thể thay bằng hộp thư hỗ trợ chung của tenant |
+| Public support contact | Guide users to intake channels or support pages | Permission to read all profiles or reset accounts |
+| Security alert contact | Receive appropriate information on tenant events and risks | Receiving users' recovery tokens |
+| Escalation contact | Handle cases when standard routes do not work | Bypassing evidence or self-approving |
+| Approver person or group reference | Locate subjects whose approval rights can be evaluated in the admin portal | An email address automatically creating an approval role |
+| Identity provider contact | Direct users or support teams to the system authoritative for credentials | Local app having permission to modify MFA in an external system |
+| Personal recovery channel | Authorized means for a subject to regain access | Replaceable by the tenant's shared support mailbox |
 
-Một địa chỉ có thể được dùng cho nhiều mục đích nếu chính sách cho phép, nhưng quyền và nội dung gửi vẫn phải tách riêng. Ví dụ, cùng một nhóm nhận cả cảnh báo và yêu cầu chuyển cấp không có nghĩa mọi thành viên nhóm đều được thực thi khôi phục.
+One address may be used for multiple purposes if policy permits, yet permissions and outbound contents must remain separate. For instance, the same group receiving both alerts and escalation requests does not mean every member of that group may execute recovery.
 
-Không nên lấy một liên hệ công khai rồi tự thêm nó vào danh sách kênh khôi phục cá nhân của mọi người dùng. Cách đó biến việc quản lý hộp thư hỗ trợ thành một đường chiếm tài khoản hàng loạt.
+A public contact must never be automatically added to every user's personal recovery channels. Doing so turns support mailbox management into a mass account-takeover path.
 
-## 3. Xác định thẩm quyền trong mô hình nhiều tenant
+## 3. Determining authority in a multi-tenant model
 
-### 3.1. Tài khoản và tư cách thành viên có thể khác phạm vi
+### 3.1. Accounts and memberships may have different scopes
 
-Một danh tính toàn cục có thể là thành viên của tenant A và tenant B. Quản trị viên A thường có quyền xử lý những việc được giao trong A, không tự có quyền thay credential toàn cục để ảnh hưởng đến cả B.
+A global identity can be a member of tenant A and tenant B. An administrator of A typically has authority to handle assigned tasks in A, and does not automatically hold authority to alter global credentials affecting B as well.
 
-Cấu hình liên hệ phải đi cùng mô hình này. Liên hệ A có thể nhận yêu cầu về tư cách thành viên của A, trong khi yêu cầu thay mật khẩu toàn cục cần chuyển đến bên có thẩm quyền đối với danh tính toàn cục.
+Contact configuration must align with this model. Contact A may receive requests regarding A's membership, whereas global password-change requests must be routed to an entity with authority over the global identity.
 
-Nếu credential do nhà cung cấp danh tính của tổ chức quản lý, luồng khôi phục cần hướng về đúng hệ thống đó. Không tạo mật khẩu cục bộ hoặc kênh dự phòng mới chỉ để một đầu mối hỗ trợ có thể xử lý nhanh hơn.
+If credentials are managed by the organization's identity provider, the recovery flow must point to that system. Do not create a new local password or fallback channel merely so a support contact can process things faster.
 
-### 3.2. Không lấy tenant do bên gọi khai báo làm thẩm quyền
+### 3.2. Do not treat caller-declared tenant as authority
 
-URL, hostname hoặc lựa chọn tenant trên giao diện có thể giúp định tuyến ban đầu. Máy chủ vẫn phải đối chiếu chúng với cấu hình được phép và ngữ cảnh yêu cầu trước khi đọc, sửa hoặc sử dụng dữ liệu riêng của tenant.
+URLs, hostnames, or UI tenant selections can help with initial routing. The server must still cross-check them against permitted configuration and request context before reading, modifying, or using tenant-private data.
 
-Đối với thao tác quản trị, tenant hiệu lực phải được xác định từ ngữ cảnh có thẩm quyền và quyền hiện tại của người vận hành. Một trường `tenantId` trong JSON không cho người gọi quyền đổi liên hệ của tenant đó.
+For administrative operations, the effective tenant must be determined from the authoritative context and the operator's current permissions. A `tenantId` field in JSON does not grant the caller permission to modify that tenant's contacts.
 
-Đối với luồng chưa xác thực, chỉ hiển thị thông tin hỗ trợ được phép công khai trong ngữ cảnh đã xác định. Không dùng phản hồi liên hệ khác nhau để tiết lộ rằng một email cụ thể có tồn tại hoặc thuộc một tenant nào.
+For unauthenticated flows, display only publicly permitted support information within the resolved context. Do not use differing contact responses to disclose whether a specific email exists or belongs to a particular tenant.
 
-### 3.3. Tuyến dự phòng cũng phải có phạm vi
+### 3.3. Fallback routes must also be scoped
 
-Nếu liên hệ A không dùng được, không lấy liên hệ B vì “cùng một người quản trị” hoặc “cùng domain”. Tuyến dự phòng phải được thiết lập và cho phép trước, chẳng hạn một đầu mối vận hành nền tảng có phạm vi hỗ trợ đã xác định.
+If contact A is unavailable, do not fall back to contact B because of "the same administrator" or "the same domain." Fallback routes must be pre-established and pre-authorized, such as a platform operations contact with a defined support scope.
 
-Ngay cả tuyến nền tảng cũng cần giới hạn thông tin được xem và quyền được thực hiện. Vai trò tiếp nhận chuyển cấp không phải quyền tự quyết định danh tính chủ tài khoản.
+Even platform routes need limits on viewable information and actionable permissions. An escalation-intake role is not authority to unilaterally decide account ownership.
 
-## 4. Mô hình cấu hình có phiên bản
+## 4. Versioned configuration model
 
-Một cấu hình có thể tách thông tin hiển thị khỏi các điểm nhận thông báo đã được kiểm soát. Ví dụ:
+A configuration can separate display information from controlled notification endpoints. For example:
 
 ```json
 {
   "tenantId": "tenant-A",
   "revision": 12,
   "support": {
-    "displayName": "Hỗ trợ tổ chức A",
+    "displayName": "Organization A Support",
     "publicUrl": "https://support.tenant-a.example/recovery"
   },
   "contacts": [
@@ -88,96 +88,96 @@ Một cấu hình có thể tách thông tin hiển thị khỏi các điểm nh
 }
 ```
 
-Đây là ví dụ dữ liệu lưu phía máy chủ, không phải một payload mà phía trình duyệt được phép tự đặt các cờ `VERIFIED` hoặc `ACTIVE`.
+This is an example of server-stored data, not a payload where the browser is allowed to self-set the `VERIFIED` or `ACTIVE` flags.
 
-Trong triển khai, bản ghi còn có thể cần thời điểm xác minh, phiên bản điểm nhận, người thay đổi, người phê duyệt nếu áp dụng, hiệu lực, lịch sử và các tham chiếu quyền. Những thuộc tính này phải do các quy trình có thẩm quyền cập nhật.
+In practice, the record may also require verification timestamp, endpoint version, modifier, approver if applicable, effective time, history, and permission references. These attributes must be updated by authoritative workflows.
 
-Phân biệt `verificationState` và `lifecycleState` giúp tránh nhầm lẫn: địa chỉ đã từng được xác minh có thể đã bị ngừng sử dụng; địa chỉ mới được đề xuất có thể đã có bản ghi nhưng chưa được phép nhận thông tin nhạy cảm.
+Separating `verificationState` and `lifecycleState` prevents confusion: a previously verified address may have been deactivated; a newly proposed address may already have a record yet not be permitted to receive sensitive information.
 
-Không suy ra quyền từ chuỗi domain trong `destination`. Một hộp thư cùng domain có thể là nhóm chia sẻ hoặc tài khoản không còn phù hợp. Ngược lại, một nhà cung cấp hỗ trợ bên ngoài có thể dùng domain khác nhưng vẫn được tổ chức ủy quyền rõ ràng theo quy trình.
+Do not infer permissions from the domain string in `destination`. A mailbox on the same domain may be a shared group or an account that is no longer appropriate. Conversely, an external support provider may use a different domain yet still be explicitly authorized by the organization through workflow.
 
-## 5. Đăng ký liên hệ và xác minh điểm nhận
+## 5. Contact registration and endpoint verification
 
-Cần tách hai câu hỏi: ai có quyền đề xuất cấu hình cho tenant, và ai kiểm soát điểm nhận được đề xuất. Xác minh hộp thư chỉ trả lời câu hỏi thứ hai ở mức mà cơ chế đó hỗ trợ.
+Two questions must be separated: who has the right to propose configuration for a tenant, and who controls the proposed endpoint. Mailbox verification only answers the second question to the extent supported by that mechanism.
 
-Một luồng đăng ký có thể gồm:
+A registration flow may include:
 
-1. Người vận hành được xác thực và có quyền cấu hình liên hệ trong đúng tenant.
-2. Máy chủ tạo phiên bản đề xuất với mục đích và điểm nhận cụ thể.
-3. Hệ thống gửi một thử thách xác minh tới điểm nhận qua kênh phù hợp.
-4. Kết quả được đối chiếu với tenant, liên hệ, phiên bản, mục đích, thời hạn và trạng thái chưa dùng.
-5. Chính sách đánh giá điều kiện kích hoạt, kể cả phê duyệt độc lập hoặc thời gian chờ nếu cần.
-6. Hệ thống kích hoạt đúng phiên bản và lưu dấu vết.
+1. An authenticated operator with permission to configure contacts in the exact tenant.
+2. The server creates a proposed revision with a specific purpose and endpoint.
+3. The system sends a verification challenge to the endpoint via the appropriate channel.
+4. The result is checked against the tenant, contact, revision, purpose, expiration, and unused state.
+5. Policy evaluates activation conditions, including independent approval or a waiting period if needed.
+6. The system activates the exact revision and records an audit trail.
 
-Thử thách cần có thời hạn, giới hạn thử và cơ chế dùng một lần thích hợp. Nếu điểm nhận thay đổi trong lúc chờ, kết quả xác minh cũ không nên kích hoạt điểm nhận mới.
+Challenges need an expiration, attempt limit, and proper one-time-use enforcement. If the endpoint changes while pending, an old verification result must not activate the new endpoint.
 
-Link xác minh địa chỉ không nên đồng thời tạo một phiên quản trị hoặc gán vai trò khôi phục. Người được chuyển tiếp email có thể mở link; việc đó không chứng minh họ có thẩm quyền quản lý tenant.
+An address verification link must not simultaneously create an administrative session or assign a recovery role. Someone forwarded the email could open the link; that does not prove they hold authority to manage the tenant.
 
-Với một hộp thư dùng chung, tổ chức cần quản lý ai truy cập được và cách thay đổi thành viên. Các quyết định phê duyệt nhạy cảm nên được gắn với chủ thể xác thực có thể truy vết trong hệ thống quản trị, thay vì chỉ ghi “đã nhận email từ nhóm hỗ trợ”.
+For a shared mailbox, the organization needs to manage who has access and how membership changes. Sensitive approval decisions should be tied to a traceable authenticated subject in the admin system, rather than merely recording "received email from support group."
 
-## 6. Thay đổi liên hệ là một thay đổi nhạy cảm
+## 6. Changing a contact is a sensitive change
 
-Kẻ tấn công chiếm một phiên quản trị có thể đổi đầu mối để nhận thông tin về các lần khôi phục tiếp theo hoặc dẫn người dùng tới một trang giả mạo. Vì vậy, thay đổi liên hệ cần được đánh giá theo tác động, không chỉ như sửa văn bản giao diện.
+An attacker who compromises an administrative session could change the contact to receive information about subsequent recoveries or direct users to a phishing page. Therefore, contact changes must be evaluated by impact, not treated like editing UI text.
 
-Chính sách có thể yêu cầu xác thực lại, giới hạn vai trò, phê duyệt độc lập hoặc thời gian chờ cho những loại thay đổi có rủi ro cao. Các yêu cầu cụ thể phụ thuộc mô hình vận hành và không nên bị thay thế chỉ bằng một mã gửi đến địa chỉ mới.
+Policy may require re-authentication, role restrictions, independent approval, or a waiting period for high-risk changes. Specific requirements depend on the operational model and should not be replaced solely by a code sent to the new address.
 
-Một phiên bản mới nên đi qua trạng thái đề xuất, xác minh và kích hoạt. Không ghi đè điểm nhận đang hoạt động rồi mới tìm cách xác minh sau, trong khi hệ thống đã bắt đầu gửi hồ sơ nhạy cảm tới địa chỉ đó.
+A new revision should progress through proposed, verified, and active states. Do not overwrite the active endpoint and try to verify later while the system has already started sending sensitive cases to that address.
 
-Thông báo về thay đổi có thể cần gửi đến những đầu mối đã được thiết lập theo chính sách. Tuy nhiên, không gửi mù quáng mọi chi tiết tới kênh cũ nếu có căn cứ kênh đó đã bị chiếm. Quy trình cần quyết định nội dung, người nhận và mức khẩn phù hợp với tình huống.
+Change notifications may need to be sent to established contacts per policy. However, do not blindly send all details to the old channel if there is reason to believe that channel is compromised. The workflow must decide content, recipients, and urgency appropriate to the situation.
 
-Nếu thay đổi bị từ chối hoặc hết hạn, giữ được lịch sử đề xuất nhưng không dùng điểm nhận chưa được kích hoạt. Việc gửi lại email xác minh không nên âm thầm cấp quyền mới hoặc làm sống lại một đề xuất đã bị thu hồi.
+If a change is rejected or expires, keep the proposal history without using the unactivated endpoint. Resending a verification email must not silently grant new permissions or revive a revoked proposal.
 
-## 7. Nội dung được gửi phải phù hợp với mục đích
+## 7. Sent content must match the purpose
 
-Một liên hệ hợp lệ không có nghĩa được nhận toàn bộ dữ liệu của mọi hồ sơ. Cần có chính sách về nội dung cho từng loại thông báo.
+A valid contact does not mean it should receive all data from every case. A content policy is needed for each notification type.
 
-| Mục đích | Nội dung có thể phù hợp | Nội dung không nên gửi chỉ vì có địa chỉ liên hệ |
+| Purpose | Content that may be appropriate | Content that should not be sent merely because a contact address exists |
 |---|---|---|
-| Hướng dẫn hỗ trợ công khai | Cách liên lạc, giờ phục vụ, đường dẫn hỗ trợ đã được kiểm soát | Sự tồn tại của tài khoản hoặc chi tiết hồ sơ riêng |
-| Cảnh báo bảo mật | Loại sự kiện, mức ưu tiên, định danh tham chiếu và đường dẫn cổng được bảo vệ | Token đặt lại mật khẩu, mã khôi phục, seed MFA |
-| Chuyển cấp | Mã hồ sơ và thông tin tối thiểu để đơn vị có thẩm quyền tiếp nhận | Toàn bộ giấy tờ định danh hoặc bằng chứng nhạy cảm qua email thông thường |
-| Thông báo cho người có thể phê duyệt | Yêu cầu đăng nhập vào cổng để xem nhiệm vụ được phép | Quyền phê duyệt vô điều kiện chỉ bằng việc sở hữu link |
+| Public support guidance | Contact methods, service hours, controlled support URL | Existence of accounts or private profile details |
+| Security alert | Event type, priority level, reference ID, and protected portal URL | Password reset tokens, recovery codes, MFA seeds |
+| Escalation | Case ID and minimal info for the authorized unit to pick up | Full identity documents or sensitive evidence over standard email |
+| Notification to potential approvers | Instruction to sign in to the portal to view permitted tasks | Unconditional approval authority merely by possessing the link |
 
-Đường dẫn tới cổng quản trị không thay thế kiểm tra quyền khi mở hồ sơ. Nếu người nhận mất vai trò sau lúc gửi, họ không nên tiếp tục xem hay phê duyệt chỉ vì email cũ vẫn còn.
+Links to the admin portal do not replace authorization checks when opening the case. If a recipient loses their role after sending, they must not continue viewing or approving merely because the old email remains.
 
-Các mẫu thông báo cần tránh lộ thêm tenant hoặc tài khoản ngoài phạm vi. Khi một danh tính tham gia nhiều tổ chức, thông tin dành cho A không nên liệt kê tư cách thành viên của họ ở B nếu không có căn cứ cho phép.
+Notification templates should avoid leaking additional tenants or out-of-scope accounts. When an identity participates in multiple organizations, information intended for A should not list their membership in B without authorization.
 
-## 8. Định tuyến tại thời điểm sử dụng cấu hình
+## 8. Routing at configuration usage time
 
-Một yêu cầu có thể được tạo trước lúc liên hệ thay đổi và chỉ được xử lý sau đó. Hệ thống phải quyết định sẽ dùng phiên bản nào và kiểm tra điều kiện nào trước khi gửi.
+A request may be created before the contact changes and processed only afterward. The system must decide which revision to use and which conditions to check before sending.
 
-Không có một quy tắc “luôn dùng cũ” hoặc “luôn dùng mới” phù hợp với mọi loại thông báo. Thông báo về chính thay đổi liên hệ có thể cần tham chiếu những điểm nhận khác với một cảnh báo phát sinh sau khi phiên bản mới đã có hiệu lực.
+No single "always use old" or "always use new" rule fits all notification types. A notice about the contact change itself may need to reference different endpoints than an alert raised after the new revision has taken effect.
 
-Tuy vậy, các bất biến cần giữ là:
+Nevertheless, invariants to preserve are:
 
-- Tenant của sự kiện, hồ sơ và cấu hình được chọn phải khớp theo thẩm quyền.
-- Mục đích của liên hệ phải phù hợp với loại thông báo.
-- Điểm nhận phải có trạng thái được phép sử dụng theo chính sách tại bước gửi.
-- Không chuyển sang địa chỉ chưa xác minh chỉ vì cấu hình mới vừa được đề xuất.
-- Không gửi tới điểm nhận đã bị cấm sử dụng mà chỉ dựa vào một snapshot cũ trong hàng đợi.
-- Quyết định chọn người nhận phải có đủ dấu vết để đối chiếu.
+- The tenant of the event, case, and selected configuration must match under authority.
+- The contact's purpose must match the notification type.
+- The endpoint must be in a policy-permitted state at the send step.
+- Do not switch to an unverified address merely because a new configuration was just proposed.
+- Do not send to an endpoint prohibited from use based solely on an old snapshot in the queue.
+- Recipient-selection decisions must have an adequate trail for reconciliation.
 
-Một luồng chọn liên hệ có thể được mô tả như sau:
+A contact selection flow can be described as follows:
 
 ```text
-Đọc sự kiện từ nguồn nội bộ có thẩm quyền
-  → xác định tenant và loại thông báo
-  → tải hồ sơ trong đúng tenant nếu cần
-  → áp dụng quy tắc chọn phiên bản cấu hình
-  → chọn liên hệ đúng mục đích và trạng thái cho phép
-  → kiểm tra lại giới hạn tiết lộ thông tin
-  → tạo công việc gửi có định danh chống xử lý lặp
+Read event from authoritative internal source
+  → determine tenant and notification type
+  → load case in exact tenant if needed
+  → apply configuration revision selection rules
+  → select contact with matching purpose and permitted state
+  → re-check information disclosure limits
+  → create delivery job with idempotency identifier
 ```
 
-Không cho phép payload sự kiện từ một nguồn chưa được tin cậy chỉ định tùy ý địa chỉ nhận. Nếu có tích hợp bên ngoài, quyền tạo sự kiện và dữ liệu được phép cung cấp phải được kiểm tra trước khi vào luồng này.
+Do not allow an event payload from an untrusted source to arbitrarily specify the recipient address. If external integrations exist, event-creation permissions and allowed data must be verified before entering this flow.
 
-Khi cache cấu hình, khóa cache cần bao gồm tenant và các chiều ảnh hưởng đến kết quả, chẳng hạn mục đích và phiên bản. Một cache chỉ dùng khóa `recovery-contact` có thể trả liên hệ của tenant trước đó cho tenant khác.
+When caching configuration, the cache key must include the tenant and dimensions affecting the result, such as purpose and revision. A cache keyed only by `recovery-contact` could return the previous tenant's contact to another tenant.
 
-Thời hạn cache không thay thế cơ chế ngừng sử dụng một điểm nhận nguy hiểm. Thiết kế cần có cách làm mới hoặc kiểm tra trạng thái phù hợp khi liên hệ bị thu hồi khẩn cấp.
+Cache TTL does not replace a mechanism to deactivate a dangerous endpoint. The design must provide a way to refresh or check status appropriately when a contact is revoked urgently.
 
-## 9. Ví dụ mô hình khóa tra cứu trong Java
+## 9. Example lookup key model in Java
 
-Ví dụ dưới đây minh họa cách thể hiện phạm vi trong khóa tra cứu. Nó không triển khai xác thực người gọi hoặc quyết định nội dung thông báo.
+The example below illustrates how to express scope in lookup keys. It does not implement caller authentication or decide notification content.
 
 ```java
 enum ContactPurpose {
@@ -200,100 +200,100 @@ record DeliveryReference(
 }
 ```
 
-`tenantId` trong những đối tượng này phải đến từ ngữ cảnh được máy chủ xác lập, không phải giá trị mà trình duyệt tự chọn để vượt phạm vi. Lớp lưu trữ cũng phải truy vấn đúng tenant khi tải liên hệ, thay vì chỉ lọc dữ liệu sau khi đã trả cả danh sách nhiều tenant cho bên gọi.
+`tenantId` in these objects must come from a server-established context, not a value the browser chooses to bypass scope. The storage layer must also query the exact tenant when loading contacts, rather than filtering data only after returning a multi-tenant list to the caller.
 
-`DeliveryReference` giúp lưu lại liên hệ nào và phiên bản nào đã được chọn mà không cần sao chép toàn bộ nội dung nhạy cảm vào log. Trước khi gửi lại một công việc thất bại, hệ thống cần áp dụng lại quy tắc về hiệu lực điểm nhận; định danh công việc không phải giấy phép gửi đến một địa chỉ đã bị thu hồi.
+`DeliveryReference` helps record which contact and revision were selected without copying full sensitive content into logs. Before resending a failed job, the system must re-apply endpoint validity rules; a job ID is not a license to send to a revoked address.
 
-Nếu có nhiều liên hệ cùng mục đích, chính sách cần quy định gửi đến tất cả, dùng thứ tự ưu tiên hay chuyển cấp sau lỗi. Không chọn phần tử đầu tiên của một truy vấn không có quy tắc chỉ vì mã nguồn dễ viết hơn.
+If multiple contacts share the same purpose, policy must specify whether to send to all, use a priority order, or escalate after failure. Do not pick the first element of an unordered query merely because the code is easier to write.
 
-## 10. Bảo vệ địa chỉ, URL và tích hợp thông báo
+## 10. Protecting addresses, URLs, and notification integrations
 
-### 10.1. Địa chỉ email và nội dung hiển thị
+### 10.1. Email addresses and display content
 
-Địa chỉ cần được kiểm tra cú pháp và xử lý bằng cơ chế gửi thư phù hợp, không ghép thẳng dữ liệu chưa kiểm tra vào header hoặc cấu trúc lệnh. Tên hiển thị và văn bản hỗ trợ cũng cần được hiển thị an toàn, tránh diễn giải thành mã hoặc nội dung ngoài dự kiến.
+Addresses must be syntax-checked and handled via an appropriate mail-sending mechanism, without concatenating unchecked input directly into headers or command structures. Display names and support text must also be rendered safely to avoid interpretation as code or unintended content.
 
-Chuẩn hóa để tra cứu phải có quy tắc rõ ràng và không tự coi mọi địa chỉ trông giống nhau là cùng một hộp thư. Việc sửa hoặc rút gọn một điểm nhận có thể làm thay đổi ý nghĩa của nó.
+Normalization for lookups must follow explicit rules and not treat every similar-looking address as the same mailbox. Modifying or truncating an endpoint can change its meaning.
 
-### 10.2. Đường dẫn hỗ trợ
+### 10.2. Support URLs
 
-Một URL được cấu hình sai có thể trở thành đường dẫn lừa người dùng trong thời điểm họ đang lo mất tài khoản. Cần giới hạn giao thức và các thuộc tính được phép, quản lý thẩm quyền thay đổi, đồng thời có quy trình kiểm tra điểm đến phù hợp.
+A misconfigured URL can become a phishing vector when users are anxious about losing an account. Allowed protocols and attributes must be restricted, change authority governed, and appropriate destination checks maintained.
 
-Link chứa trong thông báo nên được dựng từ cấu hình máy chủ đã được cho phép. Không lấy trực tiếp host hoặc URL do yêu cầu chưa được tin cậy cung cấp để tạo một link khôi phục có vẻ chính thức.
+Links inside notifications should be constructed from authorized server configuration. Do not take a host or URL directly from an untrusted request to construct an official-looking recovery link.
 
-Nếu cho tenant dùng trang hỗ trợ bên ngoài, cần phân biệt việc xác minh quyền cấu hình với việc trang đó có quyền xử lý credential. Không yêu cầu người dùng nhập mật khẩu hiện tại, seed MFA hoặc mã khôi phục vào một trang chỉ được đăng ký làm đầu mối hỗ trợ.
+If a tenant is allowed an external support page, distinguish verifying configuration authority from whether that page is permitted to handle credentials. Do not ask users to enter their current password, MFA seed, or recovery code on a page registered only as a support contact.
 
-### 10.3. Webhook hoặc điểm nhận tự động
+### 10.3. Webhooks or automated endpoints
 
-Nếu sản phẩm hỗ trợ webhook, đó là một kênh riêng với chính sách riêng, không chỉ là một URL thay cho email. Cần kiểm soát đích mà máy chủ được phép kết nối, chuyển hướng và mạng nội bộ để tránh biến cấu hình liên hệ thành khả năng gọi tùy ý từ hạ tầng.
+If the product supports webhooks, that is a separate channel with its own policy, not just a URL substituting for email. Destinations the server is allowed to connect to, redirects, and internal networks must be controlled to prevent turning contact configuration into arbitrary outbound calls from infrastructure.
 
-Cơ chế xác thực thông báo, quản lý bí mật và xử lý lặp cũng phải được thiết kế tương ứng. Không lưu bí mật ký webhook vào các trường hiển thị công khai hoặc ghi nguyên giá trị vào log hỗ trợ.
+Notification authentication, secret management, and deduplication must be designed accordingly. Do not store webhook signing secrets in publicly viewable fields or log raw values in support logs.
 
-Việc tự động truy cập một URL để kiểm tra cấu hình cũng phải chịu các giới hạn kết nối đó. Không cần phát sinh lời gọi có quyền rộng chỉ vì người quản trị vừa bấm lưu địa chỉ.
+Automatically accessing a URL to validate configuration must also obey those connection limits. Do not trigger broad-privilege calls merely because an administrator just clicked save on an address.
 
-## 11. Xử lý lỗi gửi và giữ đúng mức bảo đảm
+## 11. Handling delivery failures and preserving assurance
 
-Trạng thái gửi cần phân biệt đã tạo công việc, nhà cung cấp đã nhận, báo lỗi, hoặc chưa rõ kết quả. Nhà cung cấp chấp nhận email không chứng minh người có thẩm quyền đã đọc, đồng ý hay thực hiện hành động.
+Delivery states should distinguish job created, provider accepted, error reported, or outcome unknown. Provider acceptance of an email does not prove an authorized person read it, agreed, or took action.
 
-Nếu gửi thất bại, cần thử lại theo chính sách với giới hạn phù hợp, ghi nhận kết quả và chuyển cấp khi cần. Không thay địa chỉ bằng một giá trị từ yêu cầu hiện tại để làm cho thông báo gửi được.
+If delivery fails, retry according to policy with appropriate limits, record the result, and escalate when needed. Do not substitute the address with a value from the current request just to make the notification go through.
 
-Các trạng thái và cách xử lý có thể gồm:
+States and handling may include:
 
-| Tình huống | Cách xử lý phù hợp |
+| Situation | Appropriate handling |
 |---|---|
-| Lỗi tạm thời của nhà cung cấp | Thử lại có kiểm soát, giữ định danh sự kiện và phạm vi |
-| Điểm nhận không còn tồn tại | Đánh dấu cần quản trị viên có thẩm quyền cập nhật, dùng tuyến dự phòng đã được phép nếu có |
-| Điểm nhận bị thu hồi vì nghi xâm nhập | Ngừng sử dụng theo chính sách, không gửi lại mù quáng các công việc cũ |
-| Cấu hình chưa có liên hệ hợp lệ cho mục đích bắt buộc | Ghi trạng thái thiếu cấu hình và áp dụng giới hạn hoặc chuyển cấp tương ứng |
-| Chưa biết thông báo đã gửi hay chưa | Đối chiếu bằng định danh công việc, tránh khẳng định đã được người nhận xử lý |
+| Temporary provider error | Controlled retry, preserving event ID and scope |
+| Endpoint no longer exists | Flag for update by authorized administrator, use pre-authorized fallback route if available |
+| Endpoint revoked due to suspected compromise | Stop using per policy, do not blindly resend old jobs |
+| Configuration lacks a valid contact for a required purpose | Record missing-configuration state and apply corresponding limits or escalation |
+| Unknown whether notification was sent | Reconcile using job ID, avoid claiming the recipient has processed it |
 
-Việc thiếu một liên hệ không nên tạo ra đường bỏ qua phê duyệt. Nếu quy trình cần một người có thẩm quyền mà hiện không tìm được, phải chuyển xử lý theo quy trình đã thiết lập thay vì cho phép tự duyệt.
+The absence of a contact should not create an approval-bypass path. If a workflow requires an authorized person who cannot currently be reached, it must route according to established procedures rather than allowing self-approval.
 
-Giờ phục vụ hoặc múi giờ có thể giúp định tuyến hỗ trợ. Chúng không tự thay đổi hạn token, hạn phê duyệt hoặc cho phép trì hoãn cảnh báo trái chính sách của sự kiện.
+Service hours or time zones can help route support. They do not automatically extend token expirations, approval deadlines, or allow delaying alerts contrary to the event's policy.
 
-## 12. Khi tenant mất toàn bộ quản trị viên khả dụng
+## 12. When a tenant loses all usable administrators
 
-Một tình huống đặc biệt là mọi quản trị viên đều mất phương tiện xác thực hoặc tài khoản cuối cùng có quyền cấu hình không còn sử dụng được. Không thể giải quyết an toàn bằng cách gửi một mã tới bất kỳ email nào được người yêu cầu khai báo.
+A special situation occurs when all administrators lose their authentication methods or the last account with configuration privileges becomes unusable. It cannot be safely solved by sending a code to whatever email the requester declares.
 
-Đầu mối chuyển cấp được thiết lập trước có thể giúp bắt đầu quy trình. Tuy nhiên, việc người đó đọc được email vẫn không tự chứng minh họ sở hữu tổ chức hoặc được phép chọn quản trị viên thay thế.
+A pre-established escalation contact may help start the workflow. However, that person being able to read email still does not prove they own the organization or are allowed to appoint replacement administrators.
 
-Quy trình phục hồi thẩm quyền cần được thiết kế riêng: bằng chứng phù hợp với tổ chức, người hoặc nhóm có quyền thẩm định, phân tách trách nhiệm, hành động được phép và dấu vết. Cấu hình liên hệ chỉ là một đầu vào định tuyến trong quy trình đó.
+Authority recovery workflows must be designed separately: evidence suited to the organization, an authorized reviewing person or group, separation of duties, permitted actions, and audit trails. Contact configuration is only a routing input in that workflow.
 
-Nếu cần cơ chế truy cập khẩn cấp, quyền kích hoạt và tác động của nó phải được xác định trước. Không giấu một tài khoản quản trị toàn quyền phía sau một hộp thư hỗ trợ thông thường.
+If an emergency access mechanism is needed, its activation authority and impact must be predefined. Do not hide a full-privilege admin account behind an ordinary support mailbox.
 
-Khi đã khôi phục được chủ thể quản trị hợp lệ, việc cập nhật liên hệ mới vẫn phải đi qua điều kiện kích hoạt tương ứng. Không giữ một địa chỉ tạm chưa kiểm soát rõ làm đầu mối lâu dài chỉ vì nó đã được dùng trong sự cố.
+Once a valid administrative principal is recovered, updating new contacts must still go through the corresponding activation conditions. Do not keep an inadequately controlled temporary address as a long-term contact merely because it was used during an incident.
 
-## 13. Ví dụ xuyên suốt: thay hộp thư chuyển cấp của tenant A
+## 13. End-to-end example: changing tenant A's escalation mailbox
 
-Tenant A đang dùng `recovery-team@tenant-a.example` để tiếp nhận chuyển cấp. Một quản trị viên được phép đề xuất chuyển sang hộp thư mới. Máy chủ tạo phiên bản đề xuất 13 và giữ phiên bản 12 hoạt động trong phạm vi mà chính sách còn cho phép.
+Tenant A is using `recovery-team@tenant-a.example` to receive escalations. An authorized administrator proposes switching to a new mailbox. The server creates proposed revision 13 and keeps revision 12 active within policy-permitted bounds.
 
-Hộp thư mới nhận thử thách gắn với tenant A, mục đích chuyển cấp và phiên bản 13. Hoàn thành thử thách chỉ ghi nhận quyền kiểm soát điểm nhận. Người vận hành vẫn phải đạt các điều kiện thay đổi cấu hình, chẳng hạn xác thực lại và phê duyệt độc lập nếu chính sách yêu cầu.
+The new mailbox receives a challenge bound to tenant A, escalation purpose, and revision 13. Completing the challenge only records control of the endpoint. The operator must still satisfy configuration-change conditions, such as re-authentication and independent approval if policy requires.
 
-Trong lúc chờ, người dùng Lan mở một hồ sơ mất MFA của danh tính có tư cách ở cả A và B. Luồng của A chỉ tạo thông tin chuyển cấp thuộc phạm vi A; nó không thông báo cho B hoặc cho phép đầu mối A thay credential toàn cục nếu A không có thẩm quyền đó.
+Meanwhile, user Lan opens an MFA-loss case for an identity holding memberships in both A and B. A's flow generates escalation data strictly within A's scope; it does not notify B or allow A's contact to change global credentials if A lacks that authority.
 
-Sau khi phiên bản 13 có hiệu lực, một công việc thông báo cũ được lấy ra khỏi hàng đợi. Dịch vụ không gửi tùy tiện tới bất kỳ địa chỉ mới nhất nào. Nó áp dụng quy tắc của loại sự kiện, kiểm tra điểm nhận còn được phép và lưu lại phiên bản đã sử dụng.
+After revision 13 takes effect, an old notification job is dequeued. The service does not arbitrarily send to whatever the latest address is. It applies the rules for that event type, checks whether the endpoint is still permitted, and records the revision used.
 
-Nếu hộp thư cũ bị xác định đã bị chiếm, các công việc chưa gửi phải xử lý theo quyết định thu hồi và tuyến dự phòng được phép. Không gửi chi tiết hồ sơ đến hộp thư đó chỉ vì nó có mặt trong snapshot lúc tạo sự kiện.
+If the old mailbox is found to be compromised, unsent jobs must be handled under the revocation decision and permitted fallback route. Do not send case details to that mailbox merely because it appeared in the snapshot when the event was created.
 
-Người nhận ở hộp thư mới bấm link mở hồ sơ. Cổng quản trị vẫn yêu cầu xác thực và kiểm tra quyền hiện tại. Việc được nhận email không tự gán vai trò phê duyệt hoặc quyền vô hiệu MFA của Lan.
+The recipient at the new mailbox clicks the link to open the case. The admin portal still requires authentication and checks current permissions. Receiving the email does not automatically grant an approval role or authority to disable Lan's MFA.
 
-## 14. Dấu vết, duy trì cấu hình và lỗi cần tránh
+## 14. Audit trails, configuration maintenance, and mistakes to avoid
 
-Nhật ký cần liên kết được tenant, liên hệ, mục đích, phiên bản, người đề xuất, kết quả xác minh, người cho phép kích hoạt nếu có và thời điểm hiệu lực. Với thông báo, cần truy được sự kiện nào đã chọn điểm nhận nào và kết quả gửi ra sao.
+Logs must link the tenant, contact, purpose, revision, proposer, verification result, activation authorizer if any, and effective time. For notifications, it must be traceable which event selected which endpoint and what the delivery result was.
 
-Địa chỉ liên hệ và thông tin hồ sơ là dữ liệu cần được giới hạn quyền xem. Báo cáo vận hành có thể chỉ dùng định danh hoặc giá trị đã che khi không cần địa chỉ đầy đủ. Không đưa mã xác minh, token khôi phục hoặc bí mật tích hợp vào nhật ký.
+Contact addresses and case details are data requiring restricted read access. Operational reports can use identifiers or masked values when full addresses are unnecessary. Do not put verification codes, recovery tokens, or integration secrets into logs.
 
-Cấu hình cần được duy trì khi nhân sự nghỉ việc, nhóm hỗ trợ thay đổi, hợp đồng tích hợp kết thúc hoặc tenant chuyển nhà cung cấp danh tính. Tần suất xác nhận lại và cách phát hiện điểm nhận không còn phù hợp nên gắn với rủi ro, không mặc định một lần xác minh là đủ mãi mãi.
+Configurations must be maintained when staff leave, support teams change, integration contracts end, or the tenant switches identity providers. Re-confirmation frequency and ways to detect stale endpoints should align with risk, rather than assuming one verification suffices forever.
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| Dùng một email tổng quát cho mọi mục đích | Nhầm thông báo với quyền khôi phục hoặc làm lộ dữ liệu quá mức |
-| Tin `tenantId` do bên gọi tự khai báo | Đọc hoặc sửa cấu hình tenant khác |
-| Xác minh địa chỉ rồi tự gán quyền quản trị | Người kiểm soát hộp thư có thể chiếm thẩm quyền ngoài ý muốn |
-| Kích hoạt địa chỉ mới trước khi đủ điều kiện | Gửi hồ sơ đến điểm nhận chưa được phép |
-| Cache cấu hình thiếu khóa tenant | Trộn đầu mối giữa các tổ chức |
-| Gửi lại công việc cũ mà không xét thu hồi điểm nhận | Làm lộ thông tin cho kênh đã bị cấm sử dụng |
-| Gửi token khôi phục cá nhân tới hộp thư hỗ trợ chung | Biến nhóm liên hệ thành đường truy cập tài khoản người dùng |
-| Dùng tuyến dự phòng chưa được ủy quyền | Vượt ranh giới tenant hoặc làm mất dấu người chịu trách nhiệm |
-| Coi email gửi thành công là phê duyệt | Bỏ qua xác thực, quyền và quyết định của chủ thể có thẩm quyền |
+| Using one generic email for all purposes | Confusing notifications with recovery authority or over-disclosing data |
+| Trusting caller-declared `tenantId` | Reading or modifying another tenant's configuration |
+| Verifying an address then automatically granting admin rights | Mailbox controller can gain unintended authority |
+| Activating a new address before conditions are met | Sending cases to an unauthorized endpoint |
+| Configuration cache missing tenant key | Mixing contacts across organizations |
+| Resending old jobs without checking endpoint revocation | Leaking info to a prohibited channel |
+| Sending personal recovery tokens to a shared support mailbox | Turning a contact group into a path to user accounts |
+| Using an unauthorized fallback route | Crossing tenant boundaries or losing accountability |
+| Treating email delivery success as approval | Bypassing authentication, authorization, and decision of the authoritative subject |
 
-Cấu hình liên hệ đáng tin cậy phải giữ đúng tenant, mục đích và phiên bản tại cả lúc quản trị lẫn lúc sử dụng. Khi các đầu mối chỉ có khả năng liên lạc đã được cho phép, còn quyền thay đổi tài khoản được kiểm tra riêng, hệ thống có thể hỗ trợ người dùng hiệu quả mà không tạo thêm một đường vượt qua quy trình khôi phục.
+Reliable tenant contact configuration must maintain the exact tenant, purpose, and revision both at management time and at usage time. When contacts carry only authorized communication capabilities while account-modification authority is checked separately, the system can support users effectively without creating another bypass around recovery workflows.

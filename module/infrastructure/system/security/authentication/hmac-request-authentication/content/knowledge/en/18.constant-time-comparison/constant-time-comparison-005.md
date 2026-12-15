@@ -1,36 +1,36 @@
-# So sánh cùng độ dài trong constant-time comparison của chữ ký HMAC
+# Equal-Length Comparison in Constant-Time Comparison of HMAC Signatures
 
-**So sánh cùng độ dài** là điều kiện thiết kế quan trọng trước khi verifier so sánh chữ ký HMAC. Client thường gửi một **chuỗi Base64/hex**, nhưng HMAC-SHA256 tạo một **tag nhị phân 32 byte**. Server phải giải mã chuỗi đúng hợp đồng, **bắt buộc tag nhận được có độ dài mà server quy định**, tính lại tag mong đợi trên canonical request, rồi mới so sánh **toàn bộ hai tag cùng độ dài**. Không được lấy độ dài tag do client gửi làm độ dài để cắt tag mong đợi.
+**Equal-length comparison** is a crucial design condition before a verifier compares HMAC signatures. Clients typically send a **Base64/hex string**, whereas HMAC-SHA256 produces a **32-byte binary tag**. The server must decode the string strictly per contract, **enforce that the received tag has the server-specified length**, recompute the expected tag over the canonical request, and then compare **the entirety of two equal-length tags**. Never use the length of a client-sent tag to truncate the expected tag.
 
-Bài thuộc chương **Constant-time comparison**, module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module thiết kế xác thực HTTP request bằng **shared secret** và **canonical request** chứa method, URI, signed headers hoặc body theo hợp đồng ký; thực hành kiểm tra HMAC, chống replay bằng timestamp/nonce, quản lý key rotation, thử nghiệm proxy/gateway và tách **xác thực** khỏi **phân quyền**. Trọng tâm của bài là **quy tắc hai tag cùng độ dài** và giới hạn của kiểm tra constant-time trong một hệ thống HTTP thực.
+This lesson belongs to the **Constant-time comparison** chapter, module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. The module designs HTTP request authentication using a **shared secret** and a **canonical request** containing the method, URI, signed headers, or body per a signing contract; practices HMAC verification, replay protection with timestamp/nonce, key rotation management, proxy/gateway testing, and separating **authentication** from **authorization**. The lesson focuses on **the equal-length tag rule** and the limits of constant-time checks in a real HTTP system.
 
-**Ghi nhớ ngay từ đầu:** Với hợp đồng HMAC-SHA256 **full tag**, phép kiểm tra đúng là:
+**Keep in mind from the start:** For a **full-tag** HMAC-SHA256 contract, the proper check is:
 
 ~~~text
-expectedTag = HMAC_SHA256(secret, canonicalRequestBytes) // 32 byte
-receivedTag = strictDecode(X-Signature)                  // phải 32 byte
+expectedTag = HMAC_SHA256(secret, canonicalRequestBytes) // 32 bytes
+receivedTag = strictDecode(X-Signature)                  // must be 32 bytes
 
 valid = length(expectedTag) == 32
     AND length(receivedTag) == 32
     AND MessageDigest.isEqual(expectedTag, receivedTag)
 ~~~
 
-Nếu chuỗi chữ ký có đúng alphabet nhưng chỉ giải mã được **16 byte**, kết quả phải là **reject**, không phải so sánh 16 byte đầu. Kiểm tra độ dài là một phần của **chính sách giao thức**, còn `MessageDigest.isEqual` giải quyết yêu cầu **không kết thúc sớm vì nội dung byte khác nhau**.
+If a signature string uses the valid alphabet yet decodes to only **16 bytes**, the outcome must be **reject**, not comparing the first 16 bytes. Length validation is part of **protocol policy**, while `MessageDigest.isEqual` addresses **not terminating early based on differing byte contents**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **độ dài tag HMAC nhị phân**, **độ dài chuỗi chữ ký được encode** và **độ dài canonical request**.
-2. Giải thích vì sao so sánh cùng độ dài là tiền điều kiện hợp lý cho việc so sánh full HMAC tag, nhưng **không đủ** để tuyên bố cả verifier constant-time.
-3. Phân tích các lỗi so sánh **prefix, truncation theo input**, zero-padding và so sánh chuỗi Base64.
-4. Áp dụng `MessageDigest.isEqual` trong Java 17 với hai `byte[]` đã được kiểm tra đúng **32 byte**.
-5. Thiết kế luồng xác thực gồm strict parsing, HMAC recomputation, kiểm tra timestamp/nonce, key rotation và authorization.
-6. Viết kiểm thử tag đúng, tag thiếu/thừa byte, sai byte đầu/cuối, body/URI bị sửa, replay và key đã thu hồi.
+1. Distinguish **binary HMAC tag length**, **encoded signature string length**, and **canonical request length**.
+2. Explain why equal-length comparison is a sound precondition for comparing full HMAC tags, yet **insufficient** to declare the whole verifier constant-time.
+3. Analyze bugs involving **prefix matching, input-driven truncation**, zero-padding, and comparing Base64 strings.
+4. Apply `MessageDigest.isEqual` in Java 17 on two `byte[]` arrays already verified to be **32 bytes**.
+5. Design an authentication flow incorporating strict parsing, HMAC recomputation, timestamp/nonce checks, key rotation, and authorization.
+6. Write tests for valid tags, short/long tags, first/last byte mismatches, tampered bodies/URIs, replays, and revoked keys.
 
-## 2. Ba kiểu độ dài không thể đánh đồng
+## 2. Three Lengths That Must Not Be Conflated
 
-Ví dụ một request:
+Example request:
 
 ~~~http
 POST /v1/transfers?currency=VND HTTP/1.1
@@ -46,101 +46,101 @@ X-Signature: <base64-standard-padded-signature>
 {"transferId":"t-123","amount":50000}
 ~~~
 
-Các chuỗi `<...>` chỉ là placeholder mô tả format. Khi request thật được gửi, signer điền giá trị đã tính toán.
+`<...>` strings are merely placeholders illustrating format. When a real request is sent, the signer fills in computed values.
 
-| Dữ liệu | Ý nghĩa | Độ dài trong hợp đồng mẫu |
+| Data | Meaning | Length in Sample Contract |
 | --- | --- | --- |
-| `bodyBytes` | Byte JSON thực gửi, không phải chuỗi JSON được server serialize lại | Phụ thuộc request |
-| `SHA256(bodyBytes)` | Digest không khóa để ràng buộc body vào canonical | **32 byte** |
-| `x-content-sha256` | Digest body đã chuyển sang hex lowercase | **64 ký tự ASCII** |
-| `canonicalRequestBytes` | Method + raw URI + signed fields + body digest, mã hóa UTF-8 | Phụ thuộc dữ liệu, **không cố định 32 byte** |
-| `expectedTag` | `HMAC_SHA256(secret, canonicalRequestBytes)` do verifier tính | **32 byte** |
-| `receivedTag` | Byte thu được sau khi decode `X-Signature` | **Bắt buộc 32 byte** |
-| `X-Signature` Base64 chuẩn, có padding | Cách đưa 32-byte tag vào HTTP header | **44 ký tự ASCII**, kết thúc một `=` |
-| `X-Signature` Base64url, không padding | Một định dạng **khác** có thể dùng ở giao thức khác | **43 ký tự ASCII** |
-| `X-Signature` hex lowercase | Một định dạng **khác** nữa | **64 ký tự ASCII** |
+| `bodyBytes` | Actual JSON bytes sent, not JSON re-serialized by server | Request-dependent |
+| `SHA256(bodyBytes)` | Unkeyed digest binding body to canonical request | **32 bytes** |
+| `x-content-sha256` | Lowercase hex encoding of body digest | **64 ASCII chars** |
+| `canonicalRequestBytes` | Method + raw URI + signed fields + body digest, UTF-8 encoded | Data-dependent, **not fixed at 32 bytes** |
+| `expectedTag` | `HMAC_SHA256(secret, canonicalRequestBytes)` computed by verifier | **32 bytes** |
+| `receivedTag` | Bytes obtained after decoding `X-Signature` | **Must be 32 bytes** |
+| `X-Signature` standard padded Base64 | Wire transport for the 32-byte tag in HTTP header | **44 ASCII chars**, ending with one `=` |
+| `X-Signature` unpadded Base64URL | A **different** format usable in other protocols | **43 ASCII chars** |
+| `X-Signature` lowercase hex | Yet **another** format | **64 ASCII chars** |
 
-Vì 32 byte chia 3 được 10 nhóm đủ và dư 2 byte, biểu diễn Base64 chuẩn cần \(44\) ký tự với **một dấu `=` cuối**. Số ký tự **44** thuộc *wire encoding*, trong khi số byte cần so sánh là **32**. Không được đem `X-Signature` dài 44 ký tự so với `expectedTag` 32 byte hoặc so hai chuỗi bằng `String.equals` rồi mặc định bảo đảm chống timing attack.
+Because 32 bytes divide into 10 full 3-byte groups with 2 bytes remaining, standard Base64 requires \(44\) characters ending with **one `=`**. The character count **44** belongs to *wire encoding*, while the byte count to compare is **32**. Never compare a 44-character `X-Signature` against a 32-byte `expectedTag`, or compare two strings with `String.equals` and assume timing-attack protection.
 
-### 2.1. HMAC tag và body digest có thể đều dài 32 byte nhưng không tương đương
-
-~~~text
-bodyHash = SHA256(bodyBytes)                  // không có secret
-macTag   = HMAC_SHA256(secret, canonical)    // có secret
-~~~
-
-Body digest bảo đảm verifier biết nội dung byte nào phải được đưa vào canonical; HMAC mới là phần xác thực có khóa. Nếu so sánh `x-content-sha256` với `X-Signature` vì chúng cùng “liên quan SHA-256”, việc xác thực đã sai từ gốc.
-
-### 2.2. “Cùng độ dài” không phải “cùng nội dung”
-
-Hai tag đều dài 32 byte nhưng một byte khác nhau sẽ **không** được xác thực:
+### 2.1. HMAC Tag and Body Digest May Both Be 32 Bytes Yet Are Not Equivalent
 
 ~~~text
-expectedTag = [ 32 byte do server tính ]
-receivedTag = [ 32 byte do client gửi ]
-
-32 == 32              -> chỉ PASS kiểm tra độ dài
-secureEqual(...)       -> vẫn có thể FALSE
+bodyHash = SHA256(bodyBytes)                  // unkeyed
+macTag   = HMAC_SHA256(secret, canonical)     // keyed
 ~~~
 
-Hợp đồng kiểm tra độ dài **trước**, rồi kiểm tra toàn bộ nội dung tag; không chọn một trong hai.
+The body digest ensures the verifier knows which exact bytes enter the canonical request; HMAC is the keyed authentication component. Comparing `x-content-sha256` against `X-Signature` because both “involve SHA-256” makes authentication fundamentally broken.
 
-## 3. Lỗ hổng so sánh độ dài do client quyết định
+### 2.2. “Equal Length” Does Not Mean “Equal Content”
 
-### 3.1. Lỗi prefix matching
+Two tags that are both 32 bytes long yet differ in a single byte will **not** authenticate:
 
-Đoạn mã dưới đây **nguy hiểm**:
+~~~text
+expectedTag = [ 32 bytes computed by server ]
+receivedTag = [ 32 bytes sent by client ]
+
+32 == 32              -> PASSES length check only
+secureEqual(...)       -> can still be FALSE
+~~~
+
+The contract checks length **first**, then compares the entire tag contents; never treat one as a substitute for the other.
+
+## 3. Client-Controlled Length Comparison Vulnerabilities
+
+### 3.1. Prefix-Matching Bug
+
+The snippet below is **dangerous**:
 
 ~~~java
-// SAI: suppliedTag có độ dài do người gửi kiểm soát.
+// WRONG: suppliedTag length is controlled by the sender.
 boolean ok = java.util.Arrays.equals(
     java.util.Arrays.copyOf(expectedTag, suppliedTag.length),
     suppliedTag
 );
 ~~~
 
-Nếu kẻ tấn công gửi **1 byte**, phép kiểm tra chỉ đòi 1 byte đầu đúng. Với tag HMAC phân bố gần ngẫu nhiên, xác suất đoán đúng một byte là khoảng \(2^{-8}\), dễ hơn cực nhiều so với đoán đúng full 32-byte tag với xác suất lý tưởng \(2^{-256}\) cho một lần đoán, nếu khóa và HMAC được dùng đúng. Trường hợp `suppliedTag.length == 0` còn có thể khiến hai mảng rỗng so sánh bằng nhau!
+If an attacker sends **1 byte**, the check only requires the first byte to match. With a nearly uniformly distributed HMAC tag, guessing one byte succeeds with probability around \(2^{-8}\), vastly easier than guessing a full 32-byte tag with ideal single-try probability \(2^{-256}\) when keys and HMAC are used properly. Even worse, `suppliedTag.length == 0` can cause two empty arrays to compare equal!
 
-| Độ dài attacker gửi | Độ khó đoán tag theo số bit của prefix | Có chấp nhận trong HMAC-SHA256 full-tag contract? |
+| Attacker-Sent Length | Bit Strength of Prefix Guess | Accepted in Full-Tag HMAC-SHA256 Contract? |
 | ---: | ---: | --- |
-| 0 byte | 0 bit; mảng rỗng có thể so sánh bằng nhau | **Không** |
-| 1 byte | 8 bit | **Không** |
-| 4 byte | 32 bit | **Không** |
-| 8 byte | 64 bit | **Không** |
-| 16 byte | 128 bit | **Không** |
-| 31 byte | 248 bit | **Không** |
-| **32 byte** | **256 bit của full tag** | **Có thể tiếp tục so sánh** |
-| 33 byte | Không phải full HMAC-SHA256 tag | **Không** |
+| 0 bytes | 0 bits; empty arrays may compare equal | **No** |
+| 1 byte | 8 bits | **No** |
+| 4 bytes | 32 bits | **No** |
+| 8 bytes | 64 bits | **No** |
+| 16 bytes | 128 bits | **No** |
+| 31 bytes | 248 bits | **No** |
+| **32 bytes** | **Full 256-bit tag** | **Proceed to comparison** |
+| 33 bytes | Not a full HMAC-SHA256 tag | **No** |
 
-Các con số ở cột giữa mô tả **số bit của giá trị tag cần đoán trong mô hình lý tưởng**, không phải cam kết an toàn tổng thể. An toàn thực tế còn phụ thuộc entropy của key, số lần thử, replay protection, policy thuật toán và việc HMAC không bị triển khai sai.
+The numbers in the middle column describe **tag bits needing to be guessed in an ideal model**, not a guarantee of overall security. Actual security also depends on key entropy, attempt limits, replay protection, algorithm policy, and bug-free HMAC implementation.
 
-**Cách đúng:** định nghĩa `EXPECTED_TAG_BYTES = 32` trong server policy và từ chối ngay khi `receivedTag.length != 32`, bất kể byte đầu có giống HMAC mong đợi hay không.
+**Correct approach:** define `EXPECTED_TAG_BYTES = 32` in server policy and reject immediately when `receivedTag.length != 32`, regardless of whether leading bytes match the expected HMAC.
 
-### 3.2. Zero-padding cũng không phải cách sửa
+### 3.2. Zero-Padding Is Not a Fix Either
 
-Một đoạn code “tự cân bằng độ dài” dễ bị viết sai:
+An easy mistake when trying to “normalize lengths”:
 
 ~~~java
-// SAI: không tự lấp tag ngắn bằng byte 0 hoặc cắt tag dài.
+// WRONG: never zero-pad short tags or truncate long tags.
 byte[] normalized = java.util.Arrays.copyOf(receivedTag, 32);
 boolean ok = java.security.MessageDigest.isEqual(
     expectedTag, normalized
 );
 ~~~
 
-`Arrays.copyOf` **thêm các byte 0** khi input ngắn và **cắt bỏ** khi input dài. Điều này tạo một quy tắc chấp nhận biểu diễn khác với contract full tag, dù ở một số trường hợp so sánh vẫn không khớp. Nó phá tính rõ ràng về độ dài; không được chuyển “mã lỗi format” thành “mã tag đã chuẩn hóa”.
+`Arrays.copyOf` **pads with zero bytes** when input is short and **truncates** when input is long. This silently creates acceptance rules diverging from the full-tag contract, even if comparisons fail in most cases. It blurs length clarity; never convert a “format error” into a “normalized tag.”
 
-### 3.3. Truncated HMAC có thể là một thiết kế riêng, không phải lựa chọn của request
+### 3.3. Truncated HMAC Can Be an Explicit Design, Never a Request Option
 
-Một số giao thức thực sự định nghĩa **truncated MAC** với một độ dài **cố định từ trước**, có phân tích độ an toàn tương ứng. Việc đó **khác hoàn toàn** với cho client gửi 8, 12, 16 hay 32 byte tùy ý và server chọn `suppliedTag.length` để so sánh.
+Some protocols genuinely define a **truncated MAC** with a **pre-agreed fixed** length and corresponding security analysis. That is **completely different** from letting a client send 8, 12, 16, or 32 bytes at will and having the server compare `suppliedTag.length` bytes.
 
-Nếu API định hỗ trợ một tag ngắn hơn, phải lập **version/algorithm policy riêng**, yêu cầu đúng độ dài duy nhất của phiên bản, đánh giá số lần yêu cầu có thể thử, quản trị key và cách migration. Bài này cố định **HMAC-SHA256 full 32 byte**. Không triển khai fallback “nếu không khớp 32 byte thì thử 16 byte”.
+If an API plans to support a shorter tag, establish a **dedicated version/algorithm policy**, enforce that version’s exact single length, evaluate query budgets, key management, and migration. This lesson fixes **full 32-byte HMAC-SHA256**. Do not implement a fallback such as “if 32 bytes fails, try 16 bytes.”
 
-## 4. Constant-time có và không có nghĩa gì?
+## 4. What Does Constant-Time Mean and Not Mean?
 
-### 4.1. Vòng lặp dừng tại byte sai đầu tiên
+### 4.1. Loop Exiting at the First Differing Byte
 
-Ví dụ không phù hợp cho MAC:
+Unsuitable example for MACs:
 
 ~~~java
 static boolean earlyReturnEquals(byte[] expected, byte[] received) {
@@ -149,18 +149,18 @@ static boolean earlyReturnEquals(byte[] expected, byte[] received) {
     }
     for (int i = 0; i < expected.length; i++) {
         if (expected[i] != received[i]) {
-            return false; // Thời gian phụ thuộc vị trí sai đầu tiên.
+            return false; // Timing depends on first mismatch position.
         }
     }
     return true;
 }
 ~~~
 
-Khi byte đầu sai, hàm có thể kết thúc sớm hơn khi 31 byte đầu đúng và byte cuối sai. Chênh lệch thời gian có thể là một **side channel** nếu đối thủ gửi nhiều phép thử và thống kê được tín hiệu. HTTP có jitter và nhiều nguyên nhân thay đổi độ trễ, nhưng không nên dựa vào “mạng đủ nhiễu” như một cơ chế an toàn.
+When the first byte differs, the function can finish sooner than when the first 31 bytes match and only the last byte differs. The timing gap can form a **side channel** if an adversary submits many probes and extracts the signal statistically. HTTP has jitter and other latency sources, yet you must never rely on “the network is noisy enough” as a security mechanism.
 
-### 4.2. So sánh bitwise tổng hợp lỗi
+### 4.2. Error-Accumulating Bitwise Comparison
 
-Một mô hình dễ hiểu (mang tính giáo dục, **không thay thế thư viện chuẩn**) cho các mảng đã biết bằng nhau về độ dài:
+An intuitive model (for teaching, **not replacing standard libraries**) for arrays already known to have equal length:
 
 ~~~java
 static boolean educationalEqualLengthCompare(
@@ -176,86 +176,86 @@ static boolean educationalEqualLengthCompare(
 }
 ~~~
 
-Vòng lặp kiểm tra đủ 32 vị trí và không trả về sớm theo byte không khớp. Tuy nhiên, **không suy ra từ source code Java rằng máy thực thi có thời gian tuyệt đối không đổi**: JIT, tối ưu hóa compiler, CPU cache và thao tác xung quanh còn tác động. Đó là lý do production nên dùng API chuyên dụng thay vì tự triển khai primitive so sánh.
+The loop inspects all 32 positions without returning early on mismatch. However, **do not deduce from Java source code alone that machine execution takes strictly invariant time**: JIT, compiler optimizations, CPU caches, and surrounding operations still affect timing. That is why production should use a dedicated API rather than a custom comparison primitive.
 
 ### 4.3. Java 17: `MessageDigest.isEqual`
 
 ~~~java
 import java.security.MessageDigest;
 
-// Phải xác minh trước rằng cả hai tag dài đúng 32 byte.
+// Must verify beforehand that both tags are exactly 32 bytes long.
 boolean matches =
     expectedTag.length == 32 &&
     receivedTag.length == 32 &&
     MessageDigest.isEqual(expectedTag, receivedTag);
 ~~~
 
-`MessageDigest.isEqual(byte[], byte[])` là API của JCA thiết kế để so sánh dữ liệu digest/tag theo cách tránh **kết thúc sớm vì byte đầu không khớp**. Tài liệu JDK mô tả thời gian tính toán phụ thuộc vào độ dài của mảng đầu tiên, không phụ thuộc nội dung hai mảng theo các điều kiện API quy định. Việc ta cố định **expectedTag.length == 32** và **receivedTag.length == 32** giúp loại trừ độ dài tùy ý khỏi đường so sánh mật mã.
+`MessageDigest.isEqual(byte[], byte[])` is the JCA API designed to compare digest/tag data while avoiding **early exit on the first mismatched byte**. JDK documentation states that computation time depends on the length of the first array, not on the contents of the two arrays under the API’s documented conditions. Pinning **expectedTag.length == 32** and **receivedTag.length == 32** eliminates arbitrary lengths from the cryptographic comparison path.
 
-**Quan trọng:** kiểm tra `receivedTag.length != 32` rồi reject **có thể có thời gian khác** với request chứa tag 32 byte. Điều đó **không tự là lỗ hổng timing của bí mật**: độ dài chữ ký do bên gửi chọn, đã bị giao thức công khai quy định và có thể từ chối sớm. Mục tiêu là tránh làm **thời gian khi so sánh full tag phụ thuộc prefix bí mật nào đã khớp**. Không thể suy ra toàn bộ HTTP request verification có “constant-time end-to-end” chỉ vì dùng một hàm.
+**Important:** checking `receivedTag.length != 32` and rejecting early **can take a different amount of time** than a request carrying a 32-byte tag. That is **not automatically a secret timing leak**: the signature length is chosen by the sender, publicly specified by the protocol, and safe to reject early. The goal is avoiding making **full-tag comparison time depend on how much of a secret prefix matched**. You cannot infer that the entire HTTP request verification is “end-to-end constant-time” merely from calling one function.
 
-### 4.4. Độ dài nào được xem là công khai, điều gì cần bảo vệ?
+### 4.4. Which Lengths Are Public and What Needs Protection?
 
-| Yếu tố | Có thể thay đổi thời gian? | Gợi ý thiết kế |
+| Factor | May Vary Timing? | Design Guidance |
 | --- | --- | --- |
-| Encoded signature sai số ký tự | Có, vì fail format sớm | Giới hạn kích thước, reject theo contract. |
-| Decoded tag dài 0/16/33 byte | Có, vì fail length sớm | Độ dài do attacker chọn; không dùng để cắt expected tag. |
-| Hai full tag 32 byte khác ở byte đầu hay cuối | **Không nên** tạo sai biệt theo vị trí byte | Dùng `MessageDigest.isEqual` trên hai tag cố định. |
-| Key ID tồn tại hay không | Có, do tra key store | Giới hạn enumeration, response và chính sách lookup theo threat model. |
-| Body dài 100 byte hay 1 MB | Có, do đọc/hash body | Giới hạn body; không thể bắt mọi request chạy cùng thời gian. |
-| Replay nonce đã dùng hay chưa | Có, do store/network I/O | Atomic claim, response hạn chế thông tin, chống flood. |
-| Authorization của mỗi resource | Có, do truy vấn dữ liệu | Tách khỏi kiểm tra MAC và quản trị side channel ở cấp hệ thống. |
+| Wrong character count in encoded signature | Yes, fails format early | Enforce size limits; reject per contract. |
+| Decoded tag is 0/16/33 bytes | Yes, fails length early | Attacker-chosen length; never use to slice expected tag. |
+| Two full 32-byte tags differing at first vs. last byte | **Should not** vary by byte index | Use `MessageDigest.isEqual` on two fixed tags. |
+| Whether Key ID exists | Yes, due to key-store lookup | Curb enumeration via responses and lookup policy per threat model. |
+| 100-byte vs. 1 MB body | Yes, due to reading/hashing body | Cap body size; cannot force all requests to run in equal time. |
+| Whether replay nonce was already used | Yes, due to store/network I/O | Atomic claim, minimal-info responses, flood protection. |
+| Resource-level authorization | Yes, due to data queries | Separate from MAC checks and manage side channels at system level. |
 
-## 5. Kiểm tra độ dài ở bước nào trong verifier?
+## 5. Where Does Length Checking Sit in the Verifier?
 
 ~~~mermaid
 flowchart TD
-    A["Request tại ingress đáng tin"] --> B["Strict HTTP parse, giới hạn kích thước, chặn duplicate"]
-    B --> C["Đọc đúng một X-Signature"]
-    C --> D["Kiểm tra encoding canonical và decode"]
-    D --> E{"Received tag đúng 32 bytes?"}
-    E -->|Không| X["Authentication reject"]
-    E -->|Có| F["Kiểm tra method, URI, signed headers, body digest"]
-    F --> G["Tra đúng secret theo client ID/key ID và policy"]
-    G --> H["Tạo canonical bytes, tính expected HMAC-SHA256"]
-    H --> I{"Expected tag 32 bytes và isEqual?"}
-    I -->|Không| X
-    I -->|Có| J["Freshness + atomic nonce claim"]
-    J -->|Replay/hết hạn| X
-    J -->|Hợp lệ| K["Authorization, idempotency và nghiệp vụ"]
+    A["Request at trusted ingress"] --> B["Strict HTTP parse, size limits, block duplicates"]
+    B --> C["Read exactly one X-Signature"]
+    C --> D["Validate canonical encoding and decode"]
+    D --> E{"Received tag exactly 32 bytes?"}
+    E -->|No| X["Authentication reject"]
+    E -->|Yes| F["Validate method, URI, signed headers, body digest"]
+    F --> G["Look up exact secret by client ID/key ID and policy"]
+    G --> H["Build canonical bytes, compute expected HMAC-SHA256"]
+    H --> I{"Expected tag 32 bytes and isEqual?"}
+    I -->|No| X
+    I -->|Yes| J["Freshness + atomic nonce claim"]
+    J -->|Replay/expired| X
+    J -->|Valid| K["Authorization, idempotency, and business logic"]
 ~~~
 
-Đây là **luồng minh họa**. Một số kiểm tra định dạng/timestamp có thể được thực hiện trước HMAC để giảm chi phí; điều kiện không thay đổi là **không công nhận identity, không claim nonce cho MAC giả và không thực thi nghiệp vụ khi MAC chưa hợp lệ**.
+This is an **illustrative flow**. Certain format or timestamp checks may run before HMAC to save work; the invariant that must hold is **never recognizing an identity, claiming a nonce for a forged MAC, or executing business logic before the MAC is valid**.
 
-Quy trình chi tiết:
+Detailed sequence:
 
-1. **HTTP parser/ingress:** từ chối framing mâu thuẫn, giới hạn header/body, các header bảo mật trùng/mơ hồ, CR/LF injection, request smuggling. Không coi một header `X-Verified` do client gửi là bằng chứng.
-2. **Encoded signature:** lấy đúng **một** `X-Signature`. Kiểm tra alphabet/ASCII/padding đúng hợp đồng, không dùng `trim()` hoặc MIME decoder để cứu chuỗi sai.
-3. **Decode:** chuyển Base64 thành `byte[]`; bắt buộc tag đúng **32 byte**, kiểm tra round-trip canonical.
-4. **Request fields:** lấy method, raw path/query, signed header values và body bytes từ **request được thực thi**, không dựa vào lời client tự gửi về canonical string.
-5. **Key lookup:** dùng client ID + key ID để tra secret theo server policy, kiểm tra hiệu lực/thu hồi, audience, algorithm và route. Client ID trước HMAC chỉ là **tên tra cứu chưa được xác thực**.
-6. **Recompute:** tính lại body SHA-256; dựng canonical request theo version, thứ tự field, LF, UTF-8; tính HMAC-SHA256.
-7. **Compare:** xác nhận expected tag dài 32 byte, so sánh **toàn bộ** với received tag 32 byte bằng `MessageDigest.isEqual`.
-8. **Replay:** kiểm tra freshness timestamp đã ký, nonce mới và atomic claim trên shared store; idempotency cho thao tác có side effect.
-9. **Authorization:** quyết định client có quyền method/action/tenant/resource hay không, kể cả khi HMAC khớp.
+1. **HTTP parser/ingress:** reject conflicting framing, enforce header/body limits, reject duplicate/ambiguous security headers, CR/LF injection, and request smuggling. Never treat a client-sent `X-Verified` header as proof.
+2. **Encoded signature:** extract **one** `X-Signature`. Check alphabet/ASCII/padding per contract; never use `trim()` or a MIME decoder to rescue bad strings.
+3. **Decode:** convert Base64 into `byte[]`; require **32 bytes** and canonical round-trip equality.
+4. **Request fields:** extract method, raw path/query, signed header values, and body bytes from **the executed request**, never relying on a client-sent canonical string.
+5. **Key lookup:** use client ID + key ID to retrieve the secret per server policy, checking validity/revocation, audience, algorithm, and route. Before HMAC passes, client ID is an **unauthenticated lookup key**.
+6. **Recompute:** recompute body SHA-256; build canonical request per version, field order, LF, UTF-8; compute HMAC-SHA256.
+7. **Compare:** confirm expected tag is 32 bytes and compare **in full** against the 32-byte received tag via `MessageDigest.isEqual`.
+8. **Replay:** verify signed timestamp freshness, fresh nonce, and atomic claim in a shared store; enforce idempotency for operations with side effects.
+9. **Authorization:** decide whether the client is permitted the method/action/tenant/resource, even when the HMAC matches.
 
-## 6. Hợp đồng HMAC-EQUAL-LENGTH-V1
+## 6. The `HMAC-EQUAL-LENGTH-V1` Contract
 
-Để ví dụ Java kiểm tra được byte chính xác, dùng hợp đồng riêng cho endpoint tạo chuyển khoản mô phỏng:
+To let the Java example check exact bytes, use a dedicated contract for a simulated transfer endpoint:
 
-| Thuộc tính | Policy mẫu |
+| Property | Sample Policy |
 | --- | --- |
 | Version | `HMAC-EQUAL-LENGTH-V1` |
-| Method | `POST` chính xác, case-sensitive |
+| Method | Exact `POST`, case-sensitive |
 | Raw request target | `/v1/transfers?currency=VND` |
-| Audience | `transfers-api` do verifier quy định |
+| Audience | `transfers-api` defined by verifier |
 | Signed fields | Client ID, key ID, timestamp, nonce, Content-Type, body hash |
-| Body | Byte JSON thực nhận; `SHA256(bodyBytes)` hex lowercase |
-| Canonical string | Các dòng có thứ tự cố định, nối LF, UTF-8, **không LF cuối** |
-| Signature encoding | Base64 chuẩn padded, đúng 44 ASCII chars |
-| Tag length | HMAC-SHA256 full **32 byte**, không cho client chọn |
-| Key | Shared secret chọn theo `client ID + key ID` từ trusted key store |
-| Replay | Freshness + nonce claim nguyên tử sau HMAC |
+| Body | Actual received JSON bytes; lowercase hex `SHA256(bodyBytes)` |
+| Canonical string | Fixed-order lines, LF-joined, UTF-8, **no trailing LF** |
+| Signature encoding | Standard padded Base64, strictly 44 ASCII chars |
+| Tag length | Full **32-byte** HMAC-SHA256, not client-selectable |
+| Key | Shared secret selected by `client ID + key ID` from trusted key store |
+| Replay | Freshness + atomic nonce claim after HMAC |
 
 Canonical request:
 
@@ -272,7 +272,7 @@ content-type:application/json
 x-content-sha256:<64-lowercase-hex-characters>
 ~~~
 
-Các giá trị trong `<...>` là placeholder; signer phải thay bằng giá trị thực. HMAC được tính:
+`<...>` values are placeholders; the signer must substitute real values. HMAC computation:
 
 ~~~text
 canonicalBytes = UTF8(joinWithLF(exactCanonicalLines))
@@ -280,35 +280,35 @@ expectedTag    = HMAC_SHA256(sharedSecret, canonicalBytes)
 wireSignature  = Base64StandardPadded(expectedTag)
 ~~~
 
-Signature **không nằm trong canonical** để tránh tự tham chiếu. Đối với content encoding, method override, Host/authority, query duplicate hoặc proxy rewrite, verifier và backend cần một **policy rõ ràng** để bảo đảm ngữ nghĩa được bảo vệ. Bài chọn `Content-Type: application/json` và một raw target cố định; header không nằm trong phạm vi ký **không được âm thầm quyết định identity, effective method, tenant hoặc resource**.
+The signature **is not part of the canonical input** to avoid self-reference. For content encoding, method overrides, Host/authority, duplicate query parameters, or proxy rewrites, verifier and backend need an **explicit policy** ensuring semantics remain protected. This lesson fixes `Content-Type: application/json` and one raw target; unsigned headers **must never silently dictate identity, effective method, tenant, or resource**.
 
-### 6.1. Tại sao ký key ID?
+### 6.1. Why Sign the Key ID?
 
-Key ID là metadata để verifier tìm khóa, **chưa chứng minh identity** trước khi MAC khớp. Nếu key ID không nằm trong canonical, một proxy có thể thay nó và làm verifier dùng sai key/policy; nếu key lookup có alias hoặc dùng chung key, còn có thể dẫn tới nhập nhằng. Ràng buộc client ID và key ID trong canonical, đồng thời kiểm tra key đang active, đúng audience và scope, làm rõ khóa nào đang được dùng.
+Key ID is metadata telling the verifier which key to look up; it **does not prove identity** prior to MAC verification. If key ID is omitted from the canonical string, a proxy could swap it and make the verifier select a different key/policy; if key lookup supports aliases or shared keys, ambiguity can arise. Binding client ID and key ID in the canonical request while checking active state, audience, and scope clarifies exactly which key is used.
 
-### 6.2. Encoding nên được validate strict
+### 6.2. Encoding Should Be Strictly Validated
 
-Với Base64 chuẩn padded của HMAC-SHA256 32 byte:
+For standard padded Base64 of a 32-byte HMAC-SHA256 tag:
 
 ~~~text
 Decoded bytes: 32
 Encoded chars: 44
 Alphabet:      A-Z a-z 0-9 + /
-Padding:       đúng một '=' cuối
+Padding:       exactly one trailing '='
 ~~~
 
-Java Base64 decoder có thể chấp nhận một số biến thể **không padding**. Vì vậy contract không chỉ gọi `Base64.getDecoder().decode`: nó xác nhận format, độ dài và **encode lại để đối chiếu chính tắc**. Nếu hệ thống muốn Base64url không padding, phải dùng hợp đồng khác gồm alphabet `-`, `_` và 43 ký tự, chứ không tự thử decoder thay thế cho request thất bại.
+Java’s Base64 decoder can accept some **unpadded** variants. Therefore, the contract does not stop at `Base64.getDecoder().decode`: it verifies format, length, and **re-encodes to verify canonical equality**. If a system wants unpadded Base64URL, it must use a separate contract specifying `-`, `_`, and 43 characters, rather than trying fallback decoders on failed requests.
 
-## 7. Java 17: full-tag HMAC-SHA256 với hai mảng cùng 32 byte
+## 7. Java 17: Full-Tag HMAC-SHA256 With Two 32-Byte Arrays
 
-Chương trình dưới đây có thể đặt trong một file `EqualLengthHmacExample.java` trên Java 17. Nó mô phỏng client và verifier cùng một tiến trình, không gửi HTTP ra mạng. Chương trình:
+The program below fits in a single `EqualLengthHmacExample.java` file on Java 17. It simulates client and verifier in one process without network HTTP traffic. It:
 
-- Tạo secret test bằng `SecureRandom`, body JSON UTF-8 và nonce 16 byte ngẫu nhiên.
-- Tính HMAC-SHA256 từ canonical request, truyền chữ ký bằng Base64 chuẩn padded.
-- Decode chữ ký **strict** và yêu cầu `receivedTag.length == 32`.
-- Tra bản ghi key theo identity/key ID, kiểm tra key active/revoked và tính lại HMAC.
-- So sánh hai mảng **cùng 32 byte** bằng `MessageDigest.isEqual`, sau đó claim nonce.
-- Test tag đúng; tag sai byte đầu/cuối; tag rỗng/ngắn/dài; body bị sửa; key revoked; replay và timestamp hết hạn.
+- Creates a test secret via `SecureRandom`, a UTF-8 JSON body, and a random 16-byte nonce.
+- Computes HMAC-SHA256 over the canonical request and transports the signature in standard padded Base64.
+- Decodes the signature **strictly** and requires `receivedTag.length == 32`.
+- Looks up the key record by identity/key ID, checks active/revoked status, and recomputes HMAC.
+- Compares two **equal 32-byte** arrays with `MessageDigest.isEqual`, then claims the nonce.
+- Tests valid tags; wrong first/last byte tags; empty/short/long tags; modified bodies; revoked keys; replays; and expired timestamps.
 
 ~~~java
 import java.net.URI;
@@ -354,7 +354,7 @@ public final class EqualLengthHmacExample {
         Instant activeFrom, Instant expiresAt, boolean revoked
     ) {}
 
-    // Demo chỉ trong một JVM, không TTL; production dùng shared store.
+    // Demo only within a single JVM, no TTL; production uses a shared store.
     static final class DemoNonceStore {
         private final Set<String> used =
             ConcurrentHashMap.newKeySet();
@@ -373,7 +373,7 @@ public final class EqualLengthHmacExample {
 
     static byte[] hmacSha256(byte[] secret, String canonical)
             throws GeneralSecurityException {
-        // Mỗi request tạo Mac riêng; Mac là đối tượng có trạng thái.
+        // Create a separate Mac per request; Mac is stateful.
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret, "HmacSHA256"));
         return mac.doFinal(
@@ -391,7 +391,7 @@ public final class EqualLengthHmacExample {
             !timestamp.matches("[1-9][0-9]{0,18}") ||
             nonce == null || !nonce.matches("[0-9a-f]{32}") ||
             bodyHash == null || !bodyHash.matches("[0-9a-f]{64}")) {
-            throw new IllegalArgumentException("Sai signing contract");
+            throw new IllegalArgumentException("Signing contract violation");
         }
         return String.join("\n",
             "HMAC-EQUAL-LENGTH-V1",
@@ -403,11 +403,11 @@ public final class EqualLengthHmacExample {
             "x-nonce:" + nonce,
             "content-type:" + contentType,
             "x-content-sha256:" + bodyHash
-        ); // Không có LF cuối.
+        ); // No trailing LF.
     }
 
-    // Chỉ chấp nhận Base64 basic padded và HMAC-SHA256 full 32 byte.
-    // Không dùng độ dài do client đưa để cắt tag mong đợi.
+    // Accept only standard padded Base64 and full 32-byte HMAC-SHA256.
+    // Never use client-supplied length to truncate expected tag.
     static byte[] decodeStrictFullTag(String text) {
         if (text == null ||
             !text.matches("[A-Za-z0-9+/]{43}=")) {
@@ -443,7 +443,7 @@ public final class EqualLengthHmacExample {
         );
         byte[] tag = hmacSha256(secret, message);
         if (tag.length != TAG_BYTES) {
-            throw new IllegalStateException("HMAC provider tag length sai");
+            throw new IllegalStateException("Wrong HMAC provider tag length");
         }
         String signature = Base64.getEncoder().encodeToString(tag);
         return new SignedRequest(
@@ -456,13 +456,13 @@ public final class EqualLengthHmacExample {
             Map<String, KeyRecord> keyring, Clock clock,
             DemoNonceStore nonces)
             throws GeneralSecurityException {
-        // Production phải giới hạn toàn bộ HTTP body/header tại ingress.
+        // Production must bound all HTTP bodies/headers at ingress.
         if (request == null || request.body() == null ||
             request.body().length > 65536) {
             return false;
         }
 
-        // Gate 1: đúng 32 decoded bytes, không có short/long tag.
+        // Gate 1: exact 32 decoded bytes, no short/long tags.
         byte[] receivedTag = decodeStrictFullTag(request.signature());
         if (receivedTag == null || receivedTag.length != TAG_BYTES) {
             return false;
@@ -484,7 +484,7 @@ public final class EqualLengthHmacExample {
             return false;
         }
 
-        // Freshness dùng server clock; không claim nonce trước HMAC.
+        // Freshness uses server clock; never claim nonce before HMAC.
         final long timestamp;
         try {
             timestamp = Long.parseLong(request.timestamp());
@@ -497,7 +497,7 @@ public final class EqualLengthHmacExample {
             return false;
         }
 
-        // ID vẫn chưa được xác thực; chỉ dùng cho key lookup có policy.
+        // IDs are still unauthenticated; only used for policy-checked lookup.
         KeyRecord key = keyring.get(
             request.clientId() + ":" + request.keyId()
         );
@@ -513,7 +513,7 @@ public final class EqualLengthHmacExample {
         }
 
         byte[] expectedTag = hmacSha256(key.secret(), message);
-        // Gate 2: cả expected và received đều là full tag 32 byte.
+        // Gate 2: both expected and received are full 32-byte tags.
         if (expectedTag.length != TAG_BYTES ||
             receivedTag.length != expectedTag.length) {
             return false;
@@ -522,7 +522,7 @@ public final class EqualLengthHmacExample {
             return false;
         }
 
-        // Chỉ claim nonce khi HMAC hợp lệ.
+        // Claim nonce only when HMAC is valid.
         return nonces.claim(request.clientId(), request.nonce());
     }
 
@@ -553,13 +553,13 @@ public final class EqualLengthHmacExample {
             "b0344c61d8db38535ca8afceaf0bf12" +
             "b881dc200c9833da726e9376c2e32cff7";
         check(expected.equals(actual),
-            "HMAC-SHA256 RFC 4231 test vector sai");
+            "HMAC-SHA256 RFC 4231 test vector mismatch");
     }
 
     public static void main(String[] args) throws Exception {
         rfc4231Vector();
         byte[] secret = new byte[32];
-        RANDOM.nextBytes(secret); // Chỉ là key demo.
+        RANDOM.nextBytes(secret); // Demo key only.
         Clock fixed = Clock.fixed(
             Instant.parse("2026-11-28T02:00:00Z"), ZoneOffset.UTC
         );
@@ -573,7 +573,7 @@ public final class EqualLengthHmacExample {
         Map<String, KeyRecord> keys = Map.of(keyRef, active);
         SignedRequest signed = sign(secret, fixed);
 
-        // Client java.net.http minh họa; không gửi HTTP ra mạng.
+        // Illustrative java.net.http client; sends no network HTTP.
         HttpRequest request = HttpRequest.newBuilder(
                 URI.create("https://api.example.test" + signed.target()))
             .header("Content-Type", signed.contentType())
@@ -585,15 +585,15 @@ public final class EqualLengthHmacExample {
             .header("X-Signature", signed.signature())
             .POST(HttpRequest.BodyPublishers.ofByteArray(signed.body()))
             .build();
-        check(METHOD.equals(request.method()), "Sai method client");
+        check(METHOD.equals(request.method()), "Wrong client method");
         check(verify(signed, keys, fixed, new DemoNonceStore()),
-            "Request đúng phải được xác thực");
+            "Valid request must authenticate");
 
         byte[] fullTag = decodeStrictFullTag(signed.signature());
         check(fullTag != null && fullTag.length == TAG_BYTES,
-            "Full decoded tag phải đúng 32 byte");
+            "Full decoded tag must be 32 bytes");
 
-        // Hai tag CÙNG độ dài nhưng sai byte đầu hoặc cuối phải reject.
+        // Two EQUAL-length tags differing at first or last byte must reject.
         for (int index : new int[] {0, 31}) {
             byte[] tamperedTag = fullTag.clone();
             tamperedTag[index] ^= 1;
@@ -601,37 +601,37 @@ public final class EqualLengthHmacExample {
                 signed, Base64.getEncoder().encodeToString(tamperedTag)
             );
             check(!verify(modified, keys, fixed, new DemoNonceStore()),
-                "Tag sai byte đầu/cuối vẫn phải fail");
+                "Tag wrong at first/last byte must fail");
         }
 
-        // Độ dài 0/1/16/31/33 đều không được biến thành so sánh prefix.
+        // Lengths 0/1/16/31/33 must never turn into prefix comparison.
         for (int length : new int[] {0, 1, 16, 31, 33}) {
             byte[] wrongLengthTag = Arrays.copyOf(fullTag, length);
             String encoded = Base64.getEncoder()
                 .encodeToString(wrongLengthTag);
             check(!verify(withSignature(signed, encoded),
                            keys, fixed, new DemoNonceStore()),
-                "Tag sai độ dài phải bị từ chối: " + length);
+                "Wrong-length tag must be rejected: " + length);
         }
 
-        // Một tag full 32 byte ngẫu nhiên cũng không thể qua HMAC.
+        // A random 32-byte full tag cannot pass HMAC either.
         byte[] wrongFullTag = fullTag.clone();
         wrongFullTag[8] ^= 1;
         check(!verify(withSignature(
                     signed, Base64.getEncoder()
                         .encodeToString(wrongFullTag)),
                 keys, fixed, new DemoNonceStore()),
-            "Tag đủ 32 byte nhưng sai nội dung phải fail");
+            "32-byte tag with wrong content must fail");
 
-        // Ngay cả khi JDK decoder có thể nhận Base64 thiếu padding,
-        // signing contract vẫn phải reject vì không canonical.
+        // Even if JDK decoder accepts unpadded Base64,
+        // signing contract must reject it as non-canonical.
         check(!verify(
                 withSignature(
                     signed, signed.signature().substring(0, 43)),
                 keys, fixed, new DemoNonceStore()),
-            "Thiếu padding phải bị từ chối");
+            "Missing padding must be rejected");
 
-        // Body thay byte phải làm digest hoặc HMAC sai.
+        // Flipping a body byte must fail digest or HMAC.
         byte[] changedBody = signed.body().clone();
         changedBody[0] ^= 1;
         SignedRequest changed = new SignedRequest(
@@ -642,9 +642,9 @@ public final class EqualLengthHmacExample {
             signed.signature(), changedBody
         );
         check(!verify(changed, keys, fixed, new DemoNonceStore()),
-            "Body bị sửa phải bị từ chối");
+            "Modified body must be rejected");
 
-        // Key bị thu hồi phải reject dù MAC tính bằng key đó vẫn khớp.
+        // Revoked key must reject even when MAC computed with it still matches.
         KeyRecord revoked = new KeyRecord(
             CLIENT_ID, KEY_ID, secret,
             active.activeFrom(), active.expiresAt(), true
@@ -652,19 +652,19 @@ public final class EqualLengthHmacExample {
         check(!verify(
                 signed, Map.of(keyRef, revoked),
                 fixed, new DemoNonceStore()),
-            "Key revoked phải bị từ chối");
+            "Revoked key must be rejected");
 
         DemoNonceStore replay = new DemoNonceStore();
         check(verify(signed, keys, fixed, replay),
-            "Request lần đầu phải được nhận");
+            "First request must succeed");
         check(!verify(signed, keys, fixed, replay),
-            "Replay phải bị nonce store từ chối");
+            "Replay must be rejected by nonce store");
 
         Clock expired = Clock.offset(
             fixed, Duration.ofSeconds(301)
         );
         check(!verify(signed, keys, expired, new DemoNonceStore()),
-            "Timestamp quá hạn phải bị từ chối");
+            "Expired timestamp must be rejected");
         System.out.println(
             "PASS: 32-byte equal-length HMAC comparison and replay"
         );
@@ -672,17 +672,17 @@ public final class EqualLengthHmacExample {
 }
 ~~~
 
-### 7.1. Tách riêng kiểm tra độ dài khỏi so sánh mật mã
+### 7.1. Separating Length Checking From Cryptographic Comparison
 
-Trong `verify` có hai cổng:
+In `verify`, there are two gates:
 
 ~~~java
-// Gate 1: đầu vào sau decode phải có đúng độ dài theo server policy.
+// Gate 1: decoded input must match exact server-policy length.
 if (receivedTag == null || receivedTag.length != TAG_BYTES) {
     return false;
 }
 
-// Gate 2: HMAC từ thuật toán đã chọn cũng phải có đúng độ dài.
+// Gate 2: HMAC from the chosen algorithm must also have exact length.
 if (expectedTag.length != TAG_BYTES ||
     receivedTag.length != expectedTag.length) {
     return false;
@@ -690,177 +690,177 @@ if (expectedTag.length != TAG_BYTES ||
 return MessageDigest.isEqual(expectedTag, receivedTag);
 ~~~
 
-Gate 1 ngăn attacker quyết định độ dài MAC bằng dữ liệu gửi vào; Gate 2 tránh lỗi thuật toán hoặc policy làm so sánh khác format. Trong ví dụ `Mac.getInstance("HmacSHA256")` luôn trả tag 32 byte theo provider phù hợp; kiểm tra độ dài expected ở Gate 2 là một bất biến rõ ràng, không phải cách “rút ngắn” tag.
+Gate 1 prevents attackers from controlling MAC length via input; Gate 2 guards against algorithm or policy bugs causing format mismatches during comparison. Here `Mac.getInstance("HmacSHA256")` always returns a 32-byte tag under compliant providers; checking expected length at Gate 2 is an explicit invariant, never a way to “shorten” tags.
 
-### 7.2. Không được nhầm “cùng độ dài” với “bắt buộc chạy mọi bước như nhau”
+### 7.2. Do Not Confuse “Equal Length” With “Forcing Identical Steps Everywhere”
 
-Một request gửi `X-Signature: abc` bị loại trước khi HMAC được tính. Điều đó là hợp lý vì **độ dài và format là dữ liệu công khai do client kiểm soát** và hệ thống cần chống lạm dụng tài nguyên. Với hai request có **tag đã decode đúng 32 byte**, việc so sánh nội dung được giao cho `MessageDigest.isEqual` thay vì vòng lặp early return.
+A request sending `X-Signature: abc` is rejected before HMAC is computed. That makes sense because **length and format are public client-controlled data**, and the system must prevent resource abuse. For two requests carrying **properly decoded 32-byte tags**, content comparison is delegated to `MessageDigest.isEqual` rather than an early-return loop.
 
-Đừng dùng các vòng `Thread.sleep` ngẫu nhiên để “làm constant-time” hay thử ép mọi request HTTP có độ trễ giống nhau. Cần đúng primitive, rate limiting, quan sát thời gian, chính sách lỗi và threat model hợp lý.
+Do not insert random `Thread.sleep` calls to “make it constant-time” or force every HTTP request to have identical latency. You need the right primitive, rate limiting, timing observability, error policies, and a sound threat model.
 
-### 7.3. Giới hạn của mã minh họa
+### 7.3. Limitations of the Illustrative Code
 
-- `SignedRequest` là record test đã parse. Server thật phải reject **duplicate signed headers**, request smuggling, CR/LF, framing mâu thuẫn và lấy raw URI/body thực nhận ở **trust boundary** đáng tin.
-- `KeyRecord` chỉ biểu diễn vài trường của key store. Production cần kiểm soát client status, audience, route scope, phiên bản thuật toán, thời gian key rotation và chính sách revoke; secret nên nằm trong hệ thống quản lý khóa an toàn.
-- `DemoNonceStore` chỉ đồng bộ trong **một JVM** và không TTL. Production dùng storage chia sẻ với atomic claim và TTL bao phủ toàn bộ cửa sổ timestamp; riêng nghiệp vụ side effect cần idempotency.
-- Mẫu chỉ xác minh HMAC theo endpoint cố định và không thực sự cấp quyền. Backend vẫn phải thực thi **authorization** theo identity/tenant/resource.
-- Không chạy request thật qua proxy/gateway. Cần integration test bảo đảm same signed method/raw path/query, headers và body xuyên qua HTTP/1.1, HTTP/2 và các hop.
-- Mẫu dùng Base64 chuẩn padded và tag HMAC-SHA256 full 32 byte; không tự chuyển Base64url, hex hay tag truncated để tăng tỷ lệ “verify thành công”.
+- `SignedRequest` is a pre-parsed test record. A real server must reject **duplicate signed headers**, request smuggling, CR/LF, and conflicting framing, and extract the true received raw URI/body at a trusted **trust boundary**.
+- `KeyRecord` models only a few key-store fields. Production must enforce client status, audience, route scope, algorithm versions, key rotation schedules, and revocation policies; secrets belong in a secure key management system.
+- `DemoNonceStore` synchronizes only within **a single JVM** with no TTL. Production uses shared storage with atomic claims and TTLs covering the entire timestamp window; side-effecting operations additionally require idempotency.
+- The sample verifies HMAC only on a fixed endpoint and grants no permissions. The backend must still enforce **authorization** by identity/tenant/resource.
+- It sends no live traffic through a proxy/gateway. Integration tests are needed to guarantee identical signed method/raw path/query, headers, and body across HTTP/1.1, HTTP/2, and intermediary hops.
+- The sample uses standard padded Base64 and full 32-byte HMAC-SHA256 tags; never auto-convert to Base64URL, hex, or truncated tags to boost “verification success rates.”
 
-## 8. Các lỗi thường gặp khi triển khai so sánh cùng độ dài
+## 8. Common Mistakes When Implementing Equal-Length Comparison
 
-| Lỗi | Tác động | Phòng tránh |
+| Mistake | Impact | Prevention |
 | --- | --- | --- |
-| Cắt `expectedTag` đến `receivedTag.length` | Cho phép attacker chọn độ mạnh prefix | **Reject tag sai độ dài trước** khi compare. |
-| Đệm tag ngắn bằng byte 0 | Âm thầm biến malformed tag thành format khác | Không sửa/normalize byte tag; từ chối. |
-| Chấp nhận `expectedTag.length >= suppliedTag.length` | Cho phép MAC truncation không kiểm soát | Bắt buộc cả hai cùng đúng **32 byte**. |
-| Dùng `Arrays.equals` trong đường xác thực bí mật | Có thể dừng sớm theo byte sai | Dùng `MessageDigest.isEqual`. |
-| So sánh hai chuỗi Base64 bằng `String.equals` | Không có bảo đảm timing phù hợp, dễ sai encoding | Strict decode rồi compare raw bytes. |
-| Dùng Base64 decoder “linh hoạt” như MIME decoder | Có thể bỏ qua ký tự ngoài alphabet | Cố định alphabet, padding, round-trip canonical. |
-| Xem tag 44 ký tự nghĩa là HMAC đúng | Người lạ cũng tạo được text đúng form | Recompute MAC với shared secret. |
-| Dùng key ID từ request làm bằng chứng identity | Attacker có thể tự điền key ID bất kỳ | Tra key để verify, chỉ tin identity sau MAC và policy. |
-| Claim nonce trước khi MAC đúng | Attacker có thể đốt nonce của request hợp lệ | Claim sau HMAC hợp lệ. |
-| Cố chạy constant-time toàn hệ thống bằng padding delay | Không khắc phục nội dung canonical/logic sai | Correct-by-design verification, giới hạn request và kiểm tra side channel. |
-| Bỏ method/URI/body khỏi canonical | HMAC đúng vẫn không bảo vệ hành động thật | Ký đủ ngữ nghĩa và route nhất quán. |
+| Slicing `expectedTag` to `receivedTag.length` | Lets attacker choose prefix bit strength | **Reject wrong-length tags before** comparing. |
+| Zero-padding short tags | Silently morphs malformed tags into another format | Never alter/normalize tag bytes; reject. |
+| Accepting `expectedTag.length >= suppliedTag.length` | Permits uncontrolled MAC truncation | Require both to be strictly **32 bytes**. |
+| Using `Arrays.equals` in secret auth paths | Can exit early on mismatch | Use `MessageDigest.isEqual`. |
+| Comparing two Base64 strings via `String.equals` | Lacks suitable timing guarantees, error-prone encoding | Strictly decode then compare raw bytes. |
+| Using a “flexible” Base64 decoder like MIME decoder | May ignore out-of-alphabet characters | Pin alphabet, padding, and canonical round-trip. |
+| Treating a 44-char tag as proof of valid HMAC | Anyone can generate syntactically valid text | Recompute MAC with shared secret. |
+| Using request key ID as proof of identity | Attacker can supply any key ID | Look up key to verify; trust identity only after MAC and policy. |
+| Claiming nonce before valid MAC | Attacker can burn nonces of legitimate requests | Claim only after valid HMAC. |
+| Trying to force system-wide constant-time via delay padding | Does not fix flawed canonical content or logic | Correct-by-design verification, request bounds, and side-channel testing. |
+| Omitting method/URI/body from canonical request | Valid HMAC fails to protect real action | Sign full semantics and route consistently. |
 
-## 9. Proxy/gateway và giới hạn của full-tag comparison
+## 9. Proxies/Gateways and Limits of Full-Tag Comparison
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant P as Proxy không tin cậy
+    participant P as Untrusted proxy
     participant G as Trusted ingress
     participant V as HMAC verifier
     participant N as Shared nonce store
     participant B as Backend
     C->>P: Request + Base64 full tag
-    P->>G: Chuyển tiếp hoặc rewrite header/path/body
-    G->>V: Strict HTTP parse, raw target và body đã capture
-    V->>V: Decode đúng 32-byte tag; canonical + HMAC
+    P->>G: Forward or rewrite header/path/body
+    G->>V: Strict HTTP parse, captured raw target and body
+    V->>V: Decode exact 32-byte tag; canonical + HMAC
     V->>V: MessageDigest.isEqual full tags
-    alt MAC đúng, freshness hợp lệ
+    alt Valid MAC, valid freshness
         V->>N: Atomic claim(client ID, nonce)
-        alt Nonce mới
+        alt Fresh nonce
             N-->>V: Accepted
-            V->>B: Verified identity và request
+            V->>B: Verified identity and request
             B->>B: Authorization + idempotency
-        else Nonce trùng
+        else Duplicate nonce
             N-->>V: Replayed
             V-->>C: Reject
         end
-    else MAC sai hoặc tag sai length
+    else Bad MAC or bad tag length
         V-->>C: Reject
     end
 ~~~
 
-Một proxy không biết shared secret thường không thể sửa các trường đã ký và vẫn tạo được HMAC hợp lệ. Nhưng có nhiều trường hợp full-tag comparison **không đủ**:
+A proxy unaware of the shared secret normally cannot modify signed fields and still produce a valid HMAC. Yet many scenarios exist where full-tag comparison **is not enough**:
 
-| Trường hợp | Điều gì có thể sai dù code so sánh đúng? | Thiết kế đúng |
+| Scenario | What Can Go Wrong Despite Proper Comparison Code? | Proper Design |
 | --- | --- | --- |
-| Proxy sửa path/query hoặc percent-encoding | Verifier và router có thể xử lý URI khác nhau | Ràng buộc raw target đã được xử lý, kiểm tra tại boundary phù hợp. |
-| Proxy gộp signed header trùng | Mất bằng chứng duplicate; hai hop chọn value khác | Reject tại ingress trước gộp. |
-| Gateway đổi Content-Encoding hoặc transform body | Client/verifier hash byte khác | Chốt representation đã ký, reject transform không được quy định. |
-| Backend tin `X-Verified: true` do client gửi | Có đường bypass xác thực | Xóa header không tin; xác thực hop nội bộ. |
-| Method override sau khi HMAC đã xác minh `POST` | Effective method có thể thành `DELETE` | Vô hiệu hoặc ràng buộc override trong hợp đồng trước routing. |
-| Proxy phát lại nguyên request có full tag đúng | HMAC comparison vẫn PASS | Timestamp/nonce store chống replay. |
-| Client biết key nhưng gọi tài nguyên ngoài quyền | Chữ ký đúng nhưng authorization sai | ACL/scope/tenant/resource check riêng sau authentication. |
+| Proxy alters path/query or percent-encoding | Verifier and router may resolve different URIs | Bind handled raw target; inspect at the right boundary. |
+| Proxy merges duplicate signed headers | Loses duplicate evidence; hops pick different values | Reject at ingress before merging. |
+| Gateway changes Content-Encoding or transforms body | Client and verifier hash different bytes | Pin signed representation; reject unspecified transforms. |
+| Backend trusts client-sent `X-Verified: true` | Creates authentication bypass path | Strip untrusted headers; authenticate internal hops. |
+| Method override after HMAC verified `POST` | Effective method can become `DELETE` | Disable or bind overrides in contract before routing. |
+| Proxy replays exact request with valid full tag | HMAC comparison still PASSES | Timestamp/nonce store blocks replays. |
+| Client holds key yet targets unauthorized resource | Valid signature but wrong authorization | Separate ACL/scope/tenant/resource checks after authn. |
 
-HTTP/2 hoặc HTTP/3 dùng pseudo-header `:method`, `:path` thay vì request line HTTP/1.1. Conversion qua gateway có thể thay đổi biểu diễn URI hoặc tên field; cần test signer/verifier/backend cùng hiểu **method, target, signed header values và body bytes**. **Constant-time comparison không thể sửa một lỗi canonicalization**.
+HTTP/2 and HTTP/3 use `:method` and `:path` pseudo-headers rather than an HTTP/1.1 request line. Gateway translation can alter URI representations or field names; verify that signer, verifier, and backend agree on **method, target, signed header values, and body bytes**. **Constant-time comparison cannot fix a canonicalization bug.**
 
-## 10. Timing side channel: đánh giá thực tế và sai lầm khi benchmark
+## 10. Timing Side Channels: Practical Assessment and Benchmarking Pitfalls
 
-Để đánh giá tính phù hợp của so sánh tag, cần tách:
+To assess tag comparison suitability, separate:
 
-- **Phân tích code và API:** khẳng định không có vòng lặp do ứng dụng viết sẽ dừng ở byte sai; dùng API chuyên dụng, tag size cố định.
-- **Phân tích đe dọa:** ai quan sát được độ trễ, giới hạn số lần thử, độ phân giải thời gian, jitter mạng, vị trí attacker (nội mạng hay Internet), key lookup và cache behavior.
-- **Đo đạc có kiểm soát:** chạy test trong môi trường không sản xuất với dữ liệu giả, tập đầu vào đã chọn, đủ số mẫu và phân tích thống kê; không lấy một vài mili-giây khác nhau làm bằng chứng trực tiếp của một timing oracle.
-- **Phòng vệ toàn hệ thống:** HTTPS, request rate limit, thông báo lỗi không làm lộ secret, giới hạn CPU/body, chống replay, kiểm tra resource authorization.
+- **Code and API analysis:** confirm no application-written loop stops on a mismatched byte; use a dedicated API and fixed tag size.
+- **Threat analysis:** who can observe latency, attempt limits, timing resolution, network jitter, attacker vantage point (internal network vs. Internet), key lookup, and cache behavior.
+- **Controlled measurement:** test in non-production with dummy data, selected input classes, sufficient samples, and statistical analysis; never treat a few milliseconds of difference as direct proof of a timing oracle.
+- **System-wide defense:** HTTPS, request rate limits, secret-free error messages, CPU/body limits, replay protection, and resource authorization checks.
 
-**Không nên** viết microbenchmark với `System.nanoTime()` một lần cho “tag sai byte đầu” và một lần cho “sai byte cuối” rồi kết luận đã chứng minh constant-time. JVM có JIT/warm-up, garbage collection, scheduler và nhiều nguồn nhiễu. Kiểm thử timing là hoạt động chuyên sâu, **không thay thế code review và chính sách tag length**.
+**Never** write a `System.nanoTime()` microbenchmark running once for “first-byte wrong” and once for “last-byte wrong” and claim you proved constant-time execution. JVMs have JIT/warm-up, garbage collection, schedulers, and many noise sources. Timing testing is a specialized activity, **never a replacement for code review and tag-length policy**.
 
-### 10.1. Có cần ẩn độ dài chữ ký do client gửi không?
+### 10.1. Should Client-Sent Signature Length Be Hidden?
 
-Trong hợp đồng mẫu, HMAC-SHA256 full tag 32 byte và Base64 44 ký tự là thông tin **công khai**. Một attacker biết mình vừa gửi 16 hay 33 byte. Server reject nhanh hơn với tag sai chiều dài không tiết lộ một prefix bí mật nào của expected HMAC; đừng ép padding/hashing vô nghĩa để cố làm các lỗi format chạy cùng thời gian.
+In the sample contract, a 32-byte full HMAC-SHA256 tag and 44-character Base64 string are **public** specifications. An attacker already knows whether they sent 16 or 33 bytes. The server rejecting wrong-length tags faster leaks no secret prefix of the expected HMAC; do not force pointless padding/hashing to equalize timing for format errors.
 
-Điều cần thận trọng hơn là các tín hiệu liên quan **key tồn tại hay không, tenant hoặc resource có tồn tại hay không, quyền truy cập**, vì đó có thể là thông tin không nên lộ. Cùng một HTTP status có thể giúp giảm lộ thông tin, nhưng side channel phải được đánh giá ở cấp hệ thống.
+Far greater care is needed for signals tied to **key existence, tenant or resource existence, and access permissions**, as those may be sensitive non-public details. Identical HTTP status codes can help limit disclosure, though side channels must be assessed at the system level.
 
-## 11. Replay, rotation và authorization dù hai tag cùng độ dài
+## 11. Replay, Rotation, and Authorization Despite Equal-Length Tags
 
-### 11.1. Timestamp và nonce vẫn bắt buộc
+### 11.1. Timestamp and Nonce Remain Mandatory
 
-Khi hacker phát lại nguyên request hợp lệ, `expectedTag` và `receivedTag` vẫn cùng 32 byte **và so sánh bằng nhau**. Vì vậy timestamp/nonce phải được ký trong canonical:
+When an attacker replays an intact valid request, `expectedTag` and `receivedTag` are still both 32 bytes **and compare equal**. Thus timestamp/nonce must be signed inside the canonical request:
 
-1. Server kiểm tra timestamp bằng **server clock**, ví dụ policy cho phép tối đa 300 giây quá khứ và 60 giây tương lai.
-2. Nonce nên sinh từ nguồn ngẫu nhiên mật mã, ví dụ 16 byte của `SecureRandom`.
-3. Sau MAC hợp lệ, server **claim nonce nguyên tử** trong store chia sẻ giữa các replica; nếu đã dùng thì reject.
-4. TTL nonce phải kéo dài đến hết thời gian timestamp còn có thể được chấp nhận (tính cả biên độ clock/storage).
-5. Với request có side effect, retry bằng nonce mới có thể vẫn gây tác dụng lặp; cần **idempotency key đã được ký** và storage nghiệp vụ nguyên tử.
+1. Server validates timestamp against the **server clock**, e.g., a policy allowing up to 300 seconds past and 60 seconds future.
+2. Nonces should come from a cryptographic RNG, e.g., 16 bytes from `SecureRandom`.
+3. After a valid MAC, the server **atomically claims the nonce** in a store shared across replicas; reject if already used.
+4. Nonce TTL must extend throughout the time the timestamp remains acceptable (including clock/storage margins).
+5. For requests with side effects, retries using a fresh nonce can still cause duplicate effects; use a **signed idempotency key** and atomic business storage.
 
-### 11.2. Key rotation không cho phép thay đổi tag length linh động
+### 11.2. Key Rotation Does Not Allow Dynamic Tag Lengths
 
-Trong giai đoạn rotation có thể cùng tồn tại key cũ và mới còn được policy chấp nhận, nhưng mỗi request dùng **một key ID đã ký** trỏ tới **một key record** có audience, algorithm, active window và trạng thái revoke rõ ràng. Server không tự “thử 16 byte tag với key cũ” nếu 32 byte không khớp. Nếu muốn chuyển sang algorithm/tag size khác, hãy lập contract version mới và migration plan.
+During rotation, old and new keys permitted by policy may coexist, yet each request carries **one signed key ID** pointing to **one key record** with explicit audience, algorithm, active window, and revocation state. The server must never “try a 16-byte tag with the old key” if 32 bytes fails. To migrate to another algorithm or tag size, define a new contract version and migration plan.
 
-Key revoked phải bị từ chối **dù full tag 32 byte tính bằng chính secret đó khớp hoàn toàn**.
+A revoked key must be rejected **even when the full 32-byte tag computed with that exact secret matches completely**.
 
-### 11.3. HMAC đúng không quyết định authorization
+### 11.3. Valid HMAC Does Not Determine Authorization
 
-Một client có shared secret hợp lệ có thể ký request chuyển khoản của tenant khác. **Authentication** xác nhận request được ký bằng secret hợp lệ và dữ liệu ký không thay đổi; **authorization** kiểm tra client có quyền đối với tenant, tài khoản, hạn mức, amount và hành động `POST` hay không. Hai tag cùng độ dài và khớp là điều kiện xác thực, **không phải giấy phép thực hiện mọi nghiệp vụ**.
+A client with a valid shared secret can sign a transfer request for another tenant. **Authentication** confirms the request was signed with a valid secret and signed data is intact; **authorization** verifies the client’s permission over the tenant, account, limits, amount, and `POST` action. Two equal-length matching tags satisfy authentication, **not a blank check for every business operation**.
 
-## 12. Ma trận kiểm thử
+## 12. Test Matrix
 
-Các ca dưới đây áp dụng cho **HMAC-EQUAL-LENGTH-V1** của bài, HMAC-SHA256 full 32 byte, Base64 chuẩn padded 44 ký tự. Với test replay, giữ cùng nonce; các test khác dùng nonce/store mới.
+The cases below apply to this lesson’s **HMAC-EQUAL-LENGTH-V1**, full 32-byte HMAC-SHA256, 44-character standard padded Base64. For replay tests, keep the same nonce; other tests use fresh nonces/stores.
 
-| Ca kiểm thử | Input/thao tác | Kết quả mong đợi |
+| Test Case | Input/Action | Expected Result |
 | --- | --- | --- |
-| HMAC hợp lệ | Cả hai full tag dài 32 byte và byte bằng nhau | MAC comparison PASS; tiếp tục replay và quyền. |
-| RFC 4231 known-answer | Key 20 byte `0x0b`, message `Hi There` | HMAC-SHA256 hex `b0344c61...2e32cff7`. |
-| Received tag 0 byte | Base64 của byte array rỗng | Reject; **không** so hai mảng rỗng. |
-| Received tag 1 byte | Base64 của 1-byte prefix | Reject; không giảm độ khó xuống 8 bit. |
-| Received tag 8/16 byte | Base64 của prefix | Reject theo policy full 32 byte. |
-| Received tag 31 byte | 31-byte prefix | Reject, không chấp nhận “gần đủ”. |
-| Received tag 33 byte | Dãy có thêm một byte | Reject, không cắt về 32 byte. |
-| Sai byte đầu, đủ 32 byte | Lật byte index 0 của received tag | `MessageDigest.isEqual` FAIL. |
-| Sai byte cuối, đủ 32 byte | Lật byte index 31 của received tag | `MessageDigest.isEqual` FAIL, không trả kết quả đúng do chỉ so prefix. |
-| Sai byte giữa, đủ 32 byte | Lật byte index 8 | FAIL dù độ dài giống nhau. |
-| Base64 thiếu padding | 43 ký tự thay vì 44 | Reject theo wire contract. |
-| Base64 có whitespace | SP/CRLF trong encoded signature | Reject format, không `trim()`. |
-| Base64url 43 ký tự | `-`/`_` alphabet URL-safe, no padding | Reject vì sai contract (dù tag bytes có thể giống). |
-| Digest body sai | JSON body bị đổi sau ký | Reject SHA-256/body/HMAC. |
-| Method/URI bị đổi | `POST` đổi `DELETE` hoặc query khác | Reject contract hoặc HMAC sai. |
-| Header bảo mật trùng | Hai `X-Signature` hay hai `X-Key-Id` | Ingress reject trước khi gộp. |
-| HTTP/2 ↔ HTTP/1.1 | Proxy sắp xếp lại header khác tên | Verify đúng nếu canonicalization đã định nghĩa và dữ liệu ký không đổi. |
-| Proxy đổi raw path/body | HMAC verifier/backend có nguy cơ khác ngữ nghĩa | Reject hoặc bảo vệ original request trong trusted boundary. |
-| Key revoked | HMAC đúng bằng key không còn hiệu lực | Reject theo key policy. |
-| Timestamp quá hạn | MAC đúng nhưng quá 300 giây | Reject freshness. |
-| Replay tuần tự | Hai request cùng HMAC/nonce | Nonce store từ chối lần hai. |
-| Replay đồng thời | Hai replica claim cùng nonce | Tối đa một atomic claim thành công. |
-| Thiếu quyền tenant/resource | HMAC đầy đủ đúng và nonce mới | Authentication PASS, authorization DENY. |
+| Valid HMAC | Both full tags 32 bytes and byte-identical | MAC comparison PASSES; proceed to replay and authorization. |
+| RFC 4231 known-answer | 20-byte `0x0b` key, message `Hi There` | HMAC-SHA256 hex `b0344c61...2e32cff7`. |
+| Received tag 0 bytes | Base64 of empty byte array | Reject; **do not** compare two empty arrays. |
+| Received tag 1 byte | Base64 of 1-byte prefix | Reject; do not lower difficulty to 8 bits. |
+| Received tag 8/16 bytes | Base64 of prefix | Reject per full 32-byte policy. |
+| Received tag 31 bytes | 31-byte prefix | Reject; do not accept “almost long enough.” |
+| Received tag 33 bytes | Sequence with an extra byte | Reject; do not truncate to 32 bytes. |
+| Wrong first byte, 32 bytes | Flip index 0 of received tag | `MessageDigest.isEqual` FAILS. |
+| Wrong last byte, 32 bytes | Flip index 31 of received tag | `MessageDigest.isEqual` FAILS; never pass via prefix comparison. |
+| Wrong middle byte, 32 bytes | Flip index 8 | FAILS despite equal length. |
+| Base64 missing padding | 43 chars instead of 44 | Reject per wire contract. |
+| Base64 with whitespace | SP/CRLF inside encoded signature | Reject format; do not `trim()`. |
+| 43-char Base64URL | `-`/`_` URL-safe alphabet, unpadded | Reject for violating contract (even if tag bytes match). |
+| Wrong body digest | JSON body changed after signing | Reject SHA-256/body/HMAC. |
+| Altered method/URI | `POST` changed to `DELETE` or different query | Contract reject or HMAC mismatch. |
+| Duplicate security header | Two `X-Signature` or two `X-Key-Id` | Ingress rejects before merging. |
+| HTTP/2 ↔ HTTP/1.1 | Proxy reorders headers or changes casing | Verifies properly if canonicalization is defined and signed data unchanged. |
+| Proxy alters raw path/body | Verifier/backend semantics risk diverging | Reject or preserve original request in trusted boundary. |
+| Revoked key | Valid HMAC under expired/revoked key | Reject per key policy. |
+| Expired timestamp | Valid MAC but over 300s old | Reject freshness. |
+| Sequential replay | Two requests with same HMAC/nonce | Nonce store rejects second request. |
+| Concurrent replay | Two replicas claiming same nonce | At most one atomic claim succeeds. |
+| Lacking tenant/resource permission | Valid full HMAC and fresh nonce | Authentication PASSES, authorization DENIES. |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao server phải kiểm tra cả `receivedTag.length == 32` và `expectedTag.length == 32` trước `MessageDigest.isEqual`?
-2. Nếu verifier cắt expected HMAC theo `suppliedTag.length`, attacker gửi tag 0 hoặc 1 byte có thể gây lỗi gì?
-3. Vì sao “cùng độ dài” chưa chứng minh tag hợp lệ hoặc toàn bộ verifier constant-time?
-4. Một contract dùng truncated HMAC cố định khác gì so với tag length do client tự yêu cầu trên mỗi request?
-5. `MessageDigest.isEqual` có ngăn proxy thay body hoặc header ngoài canonical không? Nếu không, thiết kế cần gì?
-6. Tại sao có thể reject nhanh request Base64 sai length mà vẫn xem đường so sánh full tag là an toàn trước prefix timing leak?
-7. Vì sao HMAC đúng vẫn cần timestamp/nonce, key rotation và authorization?
+1. Why must the server check both `receivedTag.length == 32` and `expectedTag.length == 32` before `MessageDigest.isEqual`?
+2. If a verifier slices the expected HMAC to `suppliedTag.length`, what bug can an attacker sending a 0- or 1-byte tag trigger?
+3. Why does “equal length” prove neither tag validity nor constant-time behavior across the whole verifier?
+4. How does a contract using a fixed truncated HMAC differ from a per-request client-chosen tag length?
+5. Does `MessageDigest.isEqual` stop a proxy from altering the body or headers outside the canonical string? If not, what does the design need?
+6. Why can a server quickly reject wrong-length Base64 requests while still treating full-tag comparison as safe against prefix timing leaks?
+7. Why does a valid HMAC still require timestamp/nonce, key rotation, and authorization?
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Hợp đồng quy định **tag length cố định**: HMAC-SHA256 full **32 byte** trong bài, không dựa vào client input.
-- [ ] Chỉ chấp nhận **một** signature encoding đã định nghĩa: Base64 chuẩn padded 44 ký tự; không fallback sang Base64url/hex.
-- [ ] HTTP parser đáng tin reject duplicate signed header, request smuggling, header injection và body vượt giới hạn.
-- [ ] Decode signature **strict**, kiểm tra alphabet/padding/ASCII, round-trip canonical và đúng **32 byte**.
-- [ ] **Không** so prefix, tự cắt/đệm tag hay biến một tag ngắn thành full tag.
-- [ ] Dựng lại canonical từ method, raw URI/query, signed headers và body bytes thực nhận; bảo đảm newline/UTF-8/thứ tự chính xác.
-- [ ] Chọn đúng secret theo client ID/key ID, kiểm tra audience, thuật toán, key active/revoked và key rotation.
-- [ ] Tính expected tag từ `HmacSHA256`; đảm bảo hai mảng cùng **32 byte** và dùng `MessageDigest.isEqual`.
-- [ ] Không dùng `String.equals` trên Base64, early-return byte loop hoặc so SHA-256 không khóa thay cho HMAC.
-- [ ] Có test tag sai byte đầu/cuối, ngắn/dài, zero bytes, padding bất thường, body/URI tampering, key revoked và replay.
-- [ ] Timestamp/nonce nằm trong chữ ký; claim nonce sau MAC hợp lệ bằng shared atomic store có TTL đúng; idempotency cho side effect.
-- [ ] Reverse proxy/gateway phải giữ đúng ngữ nghĩa request đã ký, không cho backend bypass xác thực bằng header tự khai.
-- [ ] Log/anomaly monitoring và rate limiting không làm lộ secret; đánh giá timing side channel ở **cấp pipeline**, không chỉ một dòng so sánh.
-- [ ] Sau authentication, **authorization theo tenant, action và resource** là bước riêng bắt buộc.
+- [ ] Contract mandates a **fixed tag length**: full **32-byte** HMAC-SHA256 in this lesson, independent of client input.
+- [ ] Accept only **one** defined signature encoding: 44-character standard padded Base64; no fallback to Base64URL/hex.
+- [ ] Trusted HTTP parser rejects duplicate signed headers, request smuggling, header injection, and oversized bodies.
+- [ ] **Strictly** decode signature, checking alphabet/padding/ASCII, canonical round-trip, and exact **32 bytes**.
+- [ ] **Never** compare prefixes, auto-truncate/pad tags, or promote short tags to full tags.
+- [ ] Rebuild canonical string from actual received method, raw URI/query, signed headers, and body bytes; guarantee exact newlines/UTF-8/ordering.
+- [ ] Select exact secret by client ID/key ID, checking audience, algorithm, active/revoked status, and key rotation.
+- [ ] Compute expected tag via `HmacSHA256`; ensure both arrays are **32 bytes** and use `MessageDigest.isEqual`.
+- [ ] Do not use `String.equals` on Base64, early-return byte loops, or unkeyed SHA-256 instead of HMAC.
+- [ ] Include tests for wrong first/last byte tags, short/long tags, zero bytes, malformed padding, body/URI tampering, revoked keys, and replays.
+- [ ] Timestamp/nonce are inside the signature; claim nonces after a valid MAC in a shared atomic store with proper TTL; enforce idempotency for side effects.
+- [ ] Reverse proxies/gateways preserve signed request semantics and prevent backends from bypassing auth via self-declared headers.
+- [ ] Logs/anomaly monitoring and rate limiting never expose secrets; assess timing side channels at the **pipeline level**, not just one comparison line.
+- [ ] After authentication, **tenant, action, and resource authorization** is a mandatory separate step.
 
-**Kết luận:** Trong constant-time comparison của chữ ký HMAC, **so sánh cùng độ dài** nghĩa là verifier buộc cả expected tag và received tag khớp **đúng độ dài của thuật toán được server chấp nhận**, rồi mới so sánh **toàn bộ byte** bằng primitive thích hợp. Với HMAC-SHA256 full tag, đó là **32 byte**, không phải “ít nhất 1 byte đúng” và không phải 44 byte của chuỗi Base64. Điều kiện này chống lỗi prefix/truncation và giảm rò rỉ vị trí byte sai, nhưng bảo mật request vẫn phụ thuộc canonicalization, key policy, replay protection, proxy/gateway và authorization.
+**Conclusion:** In constant-time comparison of HMAC signatures, **equal-length comparison** means the verifier forces both the expected tag and received tag to match **the exact length of the server-accepted algorithm** before comparing **all bytes** using an appropriate primitive. For full-tag HMAC-SHA256, that is **32 bytes**—not “at least 1 matching byte” and not the 44 characters of the Base64 string. This rule blocks prefix/truncation flaws and limits leaks of mismatched byte positions, while request security still depends on canonicalization, key policy, replay protection, proxies/gateways, and authorization.

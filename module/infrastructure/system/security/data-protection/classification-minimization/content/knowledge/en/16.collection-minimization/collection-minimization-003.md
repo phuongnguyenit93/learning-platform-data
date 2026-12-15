@@ -1,203 +1,203 @@
-# Form field tối thiểu – Thiết kế biểu mẫu chỉ thu thập dữ liệu thật sự cần thiết
+# Minimal Form Fields – Designing Forms That Collect Only Truly Necessary Data
 
-**Form field tối thiểu (minimal form fields)** là cách thiết kế biểu mẫu sao cho **mỗi trường được yêu cầu, hiển thị, nhận và lưu đều có mục đích rõ ràng, cần thiết cho thao tác hiện tại và chỉ lấy độ chi tiết đủ để hoàn thành mục đích đó**. Đây là một biện pháp thực hành của **data minimization tại thời điểm thu thập**: giảm dữ liệu ngay từ đầu thay vì thu thập nhiều rồi hy vọng có thể xóa, masking hoặc phân quyền sau.
+**Minimal form fields** is the practice of designing forms so that **every field requested, displayed, accepted, and stored has a clear purpose, is necessary for the current action, and captures only the level of detail sufficient to fulfill that purpose**. This is a practical control of **data minimization at collection time**: reducing data from the start rather than collecting broadly and hoping to delete, mask, or restrict access later.
 
-Ví dụ, chức năng “Thông báo đơn giao chậm” của một nền tảng thương mại điện tử chỉ cần biết đơn nào đang gặp vấn đề và cách phản hồi phù hợp. Nếu người mua đã đăng nhập và tài khoản gắn với đơn hàng, biểu mẫu thường **không cần yêu cầu nhập lại họ tên, email, số điện thoại, địa chỉ nhà hoặc ảnh giấy tờ**. Những dữ liệu này có thể tồn tại trong hệ thống khác cho mục đích giao nhận hay xác minh; chúng không tự động trở thành trường cần thu thập trong mọi form.
+For example, the "Report Delayed Order" feature of an e-commerce platform only needs to know which order has an issue and how to respond appropriately. If the buyer is already signed in and the account is linked to the order, the form usually **does not need to ask again for full name, email, phone number, home address, or identity document photos**. Such data may exist in another system for delivery or verification purposes; it does not automatically become a field to collect in every form.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, thiết kế form tối thiểu nối trực tiếp việc **kiểm kê trường dữ liệu, gắn nhãn nhạy cảm, xác định mục đích sử dụng và giới hạn chia sẻ** với masking, quyền truy cập, retention/xóa và bảo vệ log, cache, file xuất, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, minimal form design directly connects **field inventory, sensitivity labeling, purpose definition, and sharing boundaries** with masking, access control, retention/deletion, and protecting logs, caches, exports, copies, and test data across the entire lifecycle.
 
-> **Nguyên tắc trọng tâm:** không hỏi trường dữ liệu chỉ vì “có thể sẽ cần sau này”, vì một hệ thống khác đang lưu trường đó, hoặc vì biểu mẫu mẫu có sẵn trường đó. Mỗi trường phải vượt qua phép kiểm tra **cần thiết – phù hợp mục đích – đủ chi tiết – đúng thời điểm – đúng người nhận**.
+> **Core Principle:** Never ask for a data field merely because "it might be needed later", because another system stores it, or because a template form happens to include it. Every field must pass the test of **necessity – purpose alignment – sufficient granularity – right timing – right recipients**.
 
-## 1. Tối thiểu hóa form giải quyết những rủi ro nào?
+## 1. What Risks Does Form Minimization Address?
 
-Biểu mẫu là nơi dữ liệu được đưa vào hệ thống lần đầu hoặc được sao chép từ nguồn khác. Một trường không cần thiết tạo ra nhiều hệ quả:
+A form is where data first enters the system or gets copied from another source. One unnecessary field creates multiple consequences:
 
-| Hệ quả | Ví dụ | Vấn đề phát sinh |
+| Consequence | Example | Problem Created |
 | --- | --- | --- |
-| **Thu thập dư** | Hỏi ngày sinh trong form đăng ký nhận trạng thái giao hàng | Không chứng minh được sự cần thiết cho mục đích hiện tại. |
-| **Mở rộng bề mặt lộ dữ liệu** | Hỏi cả email và điện thoại khi chỉ gửi phản hồi trong ứng dụng | Thêm thông tin nhạy cảm cần phân quyền, mã hóa và kiểm soát export. |
-| **Trùng dữ liệu và lỗi cập nhật** | Nhập lại địa chỉ trong nhiều form không có SoR rõ | Các bản sao có thể khác nhau hoặc tồn tại sau khi người dùng sửa thông tin. |
-| **Chia sẻ ngoài mục đích** | Form bảo hành thu số người nhận hộ rồi đẩy sang marketing | Thông tin được dùng ngoài lý do thu thập ban đầu. |
-| **Retention phức tạp** | Tài liệu định danh được tải lên dù không phục vụ nghiệp vụ | Phải bảo vệ, kiểm kê, xử lý yêu cầu xóa và backup không cần thiết. |
-| **Gây khó cho người dùng** | Form hỗ trợ yêu cầu 15 trường bắt buộc dù chỉ cần mã đơn và mô tả lỗi | Tăng lỗi nhập và khiến người dùng tìm cách điền giá trị giả. |
-| **Rủi ro dữ liệu tự do** | Trường “Ghi chú thêm” không có hướng dẫn, người dùng dán mật khẩu hoặc token | Hệ thống nhận dữ liệu đặc biệt nhạy cảm ngoài dự kiến. |
+| **Over-collection** | Asking date of birth on a delivery status alert signup form | Cannot prove necessity for the current purpose. |
+| **Expanded exposure surface** | Asking both email and phone when replies are only sent in-app | Adds sensitive data requiring authorization, encryption, and export controls. |
+| **Data duplication and update errors** | Re-entering address across multiple forms without a clear SoR | Copies may diverge or persist after the user updates their information. |
+| **Out-of-purpose sharing** | Warranty form collects recipient's alternate contact and pushes it to marketing | Information is used outside the original collection reason. |
+| **Complex retention** | Identity documents uploaded despite serving no business need | Forces unnecessary protection, inventorying, erasure handling, and backups. |
+| **User friction** | Support form requires 15 mandatory fields when only order ID and bug description are needed | Increases input errors and drives users to enter fake values. |
+| **Free-text risks** | An unguided "Additional notes" field where users paste passwords or tokens | The system receives unexpectedly sensitive data. |
 
-**Tối thiểu hóa không có nghĩa luôn ít trường nhất về mặt số lượng.** Một form cần thu thập thêm một trường để bảo đảm đúng người nhận, xác minh quyền hoặc phòng ngừa gửi dữ liệu sai địa chỉ có thể hợp lý nếu mục đích và rủi ro được đánh giá. Tiêu chí là **ít dữ liệu nhất vẫn đủ an toàn và hoàn thành mục đích**, không phải một cuộc thi giảm số ô nhập.
+**Minimization does not always mean the fewest possible fields in absolute count.** A form needing one extra field to verify the right recipient, validate permissions, or prevent sending data to the wrong address can be justified if purpose and risk are evaluated. The criterion is **the least data still sufficient to be safe and fulfill the purpose**, not a contest to shrink the number of input boxes.
 
-## 2. Form field tối thiểu khác optional field, masking và retention
+## 2. Minimal Form Fields Differ from Optional Fields, Masking, and Retention
 
-Một biểu mẫu có ít trường bắt buộc chưa chắc đã tối thiểu nếu các trường tùy chọn vẫn thu thập quá nhiều dữ liệu hoặc frontend tự gửi dữ liệu ẩn.
+A form with few required fields is not necessarily minimal if optional fields still collect excessive data or the frontend silently sends hidden data.
 
-| Khái niệm | Câu hỏi | Ví dụ | Điều không thể thay thế |
+| Concept | Question | Example | What It Cannot Replace |
 | --- | --- | --- | --- |
-| **Collection minimization** | Có cần nhận trường này cho tác vụ hiện tại không? | Bỏ trường ngày sinh khỏi form yêu cầu hỗ trợ thông thường | Không thể thay bằng việc chỉ đổi trường thành optional. |
-| **Required/optional** | Người dùng bắt buộc hay có thể bỏ qua trường? | Email phản hồi chỉ bắt buộc nếu chọn kênh email | Optional vẫn phải có mục đích và giới hạn dùng. |
-| **Conditional collection** | Chỉ thu thập khi một điều kiện nghiệp vụ xảy ra? | Hỏi địa chỉ nhận mới khi cần gửi lại hàng | Không nên hiện mọi trường ngay từ đầu. |
-| **Progressive disclosure/collection** | Khi nào mới cần yêu cầu thông tin? | Chỉ xin số điện thoại khi chọn giao nhận cần gọi | Không lấy dữ liệu trước rồi ẩn trường đi. |
-| **Masking** | Khi hiển thị, cần lộ bao nhiêu ký tự? | Hiển thị c***@example.test | Dữ liệu đầy đủ vẫn đã được thu thập và lưu ở nguồn. |
-| **Redaction/anonymization** | Có thể loại hoặc biến đổi dữ liệu đã có? | Bỏ email khỏi bản báo cáo | Không biện minh cho thu thập thừa từ đầu. |
-| **Retention** | Được giữ dữ liệu bao lâu và khi nào xóa? | Xóa bản nháp hoặc file tạm khi hết mục đích | Không biến việc thu thập không cần thiết thành hợp lý. |
+| **Collection minimization** | Does this field need to be accepted for the current task? | Removing date of birth from a general support request form | Cannot be replaced by merely switching the field to optional. |
+| **Required/optional** | Must the user provide or can they skip the field? | Reply email is required only when email channel is selected | Optional still requires a purpose and usage limit. |
+| **Conditional collection** | Collect only when a business condition occurs? | Ask for a new delivery address only when redelivery is needed | Should not show every field upfront. |
+| **Progressive disclosure/collection** | When should information be requested? | Ask for phone number only when selecting delivery requiring a call | Do not collect data early and hide the field. |
+| **Masking** | When displaying, how many characters should be shown? | Displaying c***@example.test | Full data was still collected and stored at the source. |
+| **Redaction/anonymization** | Can existing data be removed or transformed? | Dropping email from a report | Does not justify over-collection from the start. |
+| **Retention** | How long is data kept and when is it deleted? | Deleting drafts or temp files once purpose ends | Does not make unnecessary collection legitimate. |
 
-**Ẩn một field bằng CSS không phải là tối thiểu hóa.** Giá trị vẫn có thể nằm trong DOM, được trình duyệt tự điền, được gửi trong request hoặc bị SDK thu thập. **Chỉ đánh dấu optional** cũng không đủ nếu hệ thống mặc định điền, đọc hoặc lưu giá trị mà người dùng không cần cung cấp.
+**Hiding a field with CSS is not minimization.** The value may still sit in the DOM, get autofilled by the browser, be transmitted in the request, or be captured by SDKs. **Merely marking a field optional** is also insufficient if the system defaults, reads, or stores values the user did not need to supply.
 
-## 3. Bắt đầu từ mục đích và bước nghiệp vụ, không từ database schema
+## 3. Start from Purpose and Business Step, Not Database Schema
 
-Một cách thiết kế sai thường gặp là tạo form bằng cách liệt kê toàn bộ cột của bảng customer rồi quyết định trường nào được đánh dấu required. Cách đúng hơn là **phác thảo từng tác vụ của người dùng trước**, rồi chọn thông tin tối thiểu để hoàn thành tác vụ.
+A common mistake is building a form by listing every column of the customer table and deciding which ones to mark required. A better approach is **sketching each user task first**, then choosing the minimum information to complete the task.
 
-### Quy trình đặt câu hỏi
+### Questioning Process
 
-1. **Tác vụ là gì?** Người dùng đang đăng ký tài khoản, gửi yêu cầu hỗ trợ, giao hàng, nhận hóa đơn hay khôi phục quyền truy cập?
-2. **Kết quả nào phải đạt?** Tạo ticket, xác nhận đơn, trả lời một tin nhắn, hoặc chuyển phát một kiện hàng.
-3. **Những quyết định nào cần dữ liệu?** Ví dụ cần xác định đúng đơn, kênh phản hồi và điều kiện giao nhận.
-4. **Có nguồn dữ liệu đáng tin cậy sẵn có không?** Nếu người dùng đã đăng nhập, có thể dùng accountRef và kiểm tra quyền với đơn thay vì yêu cầu nhập lại email?
-5. **Có lựa chọn ít nhạy cảm hơn không?** Mã tham chiếu thay cho email đầy đủ, tỉnh/thành thay cho địa chỉ chi tiết, trạng thái xác minh thay cho ảnh giấy tờ.
-6. **Cần độ chính xác nào?** Báo cáo theo vùng không cần số nhà; giao hàng tận nơi lại có thể cần địa chỉ đầy đủ.
-7. **Có thật sự cần trường ngay lúc này?** Nếu chỉ một số người dùng cần yêu cầu giao lại, hãy hỏi thông tin liên quan khi nhánh đó được chọn.
-8. **Ai sẽ đọc và trong bao lâu?** Không chấp nhận trường mới nếu chưa xác định người nhận, quyền, retention và đường xóa.
+1. **What is the task?** Is the user registering an account, submitting a support request, arranging delivery, receiving an invoice, or recovering access?
+2. **What outcome must be achieved?** Creating a ticket, confirming an order, replying to a message, or dispatching a parcel.
+3. **Which decisions require data?** For example, identifying the exact order, reply channel, and delivery conditions.
+4. **Is a trusted data source already available?** If the user is signed in, can accountRef and order permission checks replace re-entering email?
+5. **Is there a less sensitive alternative?** A reference ID instead of full email, province/city instead of street address, verification status instead of document photos.
+6. **What precision is needed?** Regional reporting does not need house numbers; home delivery may need the full address.
+7. **Is the field truly needed right now?** If only some users request redelivery, ask for the relevant details when that branch is selected.
+8. **Who will read it and for how long?** Do not approve a new field without defining recipients, permissions, retention, and deletion path.
 
-Nếu không có lời giải thích cụ thể cho một trường, nên **loại bỏ hoặc hoãn thu thập** cho đến khi có use case được phê duyệt.
+If there is no concrete explanation for a field, **remove or defer collection** until an approved use case exists.
 
-### Ví dụ so sánh theo mục đích
+### Purpose-Based Comparison Examples
 
-| Form/tác vụ | Dữ liệu thường cần | Dữ liệu thường không cần ở bước này |
+| Form / Task | Usually Needed Data | Usually Unneeded at This Step |
 | --- | --- | --- |
-| **Gửi ticket khi đã đăng nhập** | Mã đơn hoặc chủ đề, loại vấn đề, nội dung tối thiểu, kênh trả lời phù hợp | Ngày sinh, địa chỉ nhà, ảnh giấy tờ, mọi số điện thoại cũ |
-| **Đăng ký nhận email thông tin** | Email cần nhận và thông tin lựa chọn liên quan đến loại thông báo | Địa chỉ giao hàng, mã định danh chính thức, hồ sơ mua hàng |
-| **Xem giá vận chuyển ước tính** | Khu vực đi/đến đủ để tính giá, loại kiện hàng | Tên người nhận và số nhà khi chưa tạo đơn |
-| **Đặt giao hàng vật lý** | Tên/địa chỉ người nhận và kênh liên lạc nếu thực sự cần cho giao nhận | Thông tin không liên quan như giới tính hoặc liên hệ khẩn cấp |
-| **Báo cáo số ticket theo tháng** | Kỳ, loại ticket và số lượng | Email, số điện thoại, nội dung ticket đầy đủ |
-| **Khôi phục tài khoản** | Định danh kênh khôi phục hoặc phương thức đã đăng ký theo chính sách | Bắt người dùng cung cấp hàng loạt thông tin cá nhân chỉ để đối chiếu yếu |
+| **Submit ticket while signed in** | Order ID or topic, issue type, minimal description, appropriate reply channel | Date of birth, home address, document photos, all old phone numbers |
+| **Subscribe to informational emails** | Target email and preference selections tied to notification types | Delivery address, official ID numbers, purchase history |
+| **View estimated shipping cost** | Origin/destination area sufficient to price, parcel type | Recipient name and house number before order creation |
+| **Place physical delivery order** | Recipient name/address and contact channel if truly needed for delivery | Unrelated details such as gender or emergency contact |
+| **Monthly ticket count report** | Period, ticket category, and count | Email, phone number, full ticket text |
+| **Account recovery** | Recovery channel identifier or policy-registered method | Forcing users to supply mass personal data merely for weak matching |
 
-Các ví dụ là **hướng thiết kế**, không phải khẳng định mọi hệ thống đều có cùng yêu cầu. Các thông tin cần để phòng gian lận, nghĩa vụ riêng hoặc xác minh có thể khác theo bối cảnh; khi đó phải giải thích và giới hạn rõ.
+These examples are **design directions**, not assertions that every system has identical requirements. Information needed for fraud prevention, specific obligations, or verification may vary by context; in such cases, explain and scope it clearly.
 
-## 4. Field inventory: mỗi trường phải có hồ sơ quyết định
+## 4. Field Inventory: Every Field Must Have a Decision Record
 
-Trước khi triển khai form, nên lập **field inventory** để rà soát mức cần thiết, độ nhạy cảm và tác động vận hành.
+Before implementing a form, create a **field inventory** to review necessity, sensitivity, and operational impact.
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Questions to Answer |
 | --- | --- |
-| **fieldId / API property** | Trường có định danh ổn định, không nhập nhằng với trường khác? |
-| **Business purpose** | Trường phục vụ tác vụ cụ thể nào, purposeRef nào đã được duyệt? |
-| **Necessity justification** | Vì sao không thể hoàn thành mục đích bằng dữ liệu ít hơn hoặc từ nguồn đã có? |
-| **Collection trigger** | Cần ngay, chỉ khi chọn nhánh, hay khi phát sinh tình huống đặc biệt? |
-| **Required rule** | Bắt buộc với ai, trong điều kiện nào, có lựa chọn khác phù hợp không? |
-| **Data category & sensitivity** | CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET, tài liệu tự do, mức nhạy cảm theo ngữ cảnh? |
-| **Precision / granularity** | Cần thành phố, địa chỉ đầy đủ, ngày, tháng/năm hay trạng thái boolean? |
-| **Source of record** | Form có tạo SoR mới hay chỉ tham chiếu giá trị từ SoR hiện có? |
-| **Recipients & access** | Service nào, người nào, nhà cung cấp nào nhận dữ liệu? |
-| **Storage & retention** | Lưu ở đâu, bắt đầu tính hạn từ sự kiện nào, có bản sao nào? |
-| **Validation & misuse risks** | Phép kiểm tra cần thiết và nguy cơ người dùng nhập dữ liệu ngoài dự kiến? |
-| **Owner & review status** | Ai duyệt trường, ai chịu trách nhiệm sửa khi mục đích thay đổi? |
+| **fieldId / API property** | Does the field have a stable identifier, unambiguous from other fields? |
+| **Business purpose** | Which specific task does the field serve; which purposeRef is approved? |
+| **Necessity justification** | Why can the purpose not be met with less data or an existing source? |
+| **Collection trigger** | Needed immediately, only on a chosen branch, or in a special situation? |
+| **Required rule** | Required for whom, under which conditions, and are suitable alternatives available? |
+| **Data category & sensitivity** | CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET, free-form document, contextual sensitivity? |
+| **Precision / granularity** | City, full address, full date, month/year, or boolean status needed? |
+| **Source of record** | Does the form create a new SoR or reference a value from an existing SoR? |
+| **Recipients & access** | Which services, people, and vendors receive the data? |
+| **Storage & retention** | Where stored, which event starts the clock, and what copies exist? |
+| **Validation & misuse risks** | Necessary checks and risks of users entering unexpected data? |
+| **Owner & review status** | Who approved the field and who updates it when purposes change? |
 
-Ví dụ bảng quyết định cho form “Báo giao hàng chậm” khi người dùng đã đăng nhập:
+Example decision table for the "Report Delivery Delay" form when signed in:
 
-| Field đề xuất | Quyết định | Lý do |
+| Proposed Field | Decision | Rationale |
 | --- | --- | --- |
-| orderRef | **Cần** | Xác định đúng đơn; kiểm tra quyền với accountRef ở backend. |
-| issueType | **Cần** | Phân luồng loại vấn đề; chỉ cho chọn từ tập mã định nghĩa. |
-| detail | **Có điều kiện/giới hạn** | Chỉ yêu cầu mô tả khi mã lỗi chưa đủ; hướng dẫn không nhập bí mật. |
-| replyChannel | **Có thể cần** | Chỉ khi người dùng chọn phản hồi ngoài ứng dụng. |
-| contactEmail | **Không mặc định thu** | Có thể resolve qua SoR sau khi kiểm tra quyền và purpose. |
-| mobilePhone | **Không mặc định thu** | Không cần nếu phản hồi qua ứng dụng/email. |
-| homeAddress | **Bỏ** | Không phục vụ việc tạo ticket báo trễ thông thường. |
-| identityDocument | **Bỏ** | Không có lý do thu thập cho tác vụ này. |
-| emergencyContact | **Bỏ** | Dữ liệu người thứ ba không liên quan. |
+| orderRef | **Needed** | Identifies exact order; verified against accountRef on backend. |
+| issueType | **Needed** | Routes issue category; allow selection only from defined codes. |
+| detail | **Conditional/Limited** | Request description only when error code is insufficient; instruct not to enter secrets. |
+| replyChannel | **May be needed** | Only when user chooses an out-of-app reply. |
+| contactEmail | **Do not collect by default** | Can resolve via SoR after checking permissions and purpose. |
+| mobilePhone | **Do not collect by default** | Unneeded if replying via app/email. |
+| homeAddress | **Remove** | Does not serve routine delay-ticket creation. |
+| identityDocument | **Remove** | No collection rationale for this task. |
+| emergencyContact | **Remove** | Unrelated third-party data. |
 
-Quyết định này phải được thay đổi có kiểm soát nếu thêm nghiệp vụ mới. Ví dụ nhánh **giao lại** có thể cần xác nhận địa chỉ giao hàng, nhưng không vì thế mà form tạo ticket thông thường phải lấy địa chỉ mọi người.
+This decision must be updated under change control if new workflows are added. For instance, a **redelivery** branch may require confirming a delivery address, yet that does not justify collecting everyone's address on a routine ticket form.
 
-## 5. Phép kiểm tra tính cần thiết (necessity test) cho từng field
+## 5. Necessity Test for Each Field
 
-Không đủ để tuyên bố “dữ liệu hữu ích cho trải nghiệm”. Cần đánh giá **tính cần thiết tương ứng với mục đích đã xác định**, giải pháp thay thế ít dữ liệu hơn và hậu quả khi bỏ trường.
+Saying "the data helps user experience" is insufficient. Evaluate **necessity relative to the defined purpose**, lower-data alternatives, and the consequence of removing the field.
 
-Một bộ câu hỏi thực dụng:
+A practical question set:
 
-1. **Nếu bỏ trường này, tác vụ có thực hiện được không?** Nếu có, cần lý do mạnh hơn để giữ.
-2. **Có thể dùng dữ liệu suy ra từ trạng thái giao dịch hoặc tham chiếu không?** Ví dụ dùng orderRef thay cho nhập lại email và địa chỉ.
-3. **Có thể thu ở độ chi tiết thấp hơn không?** Độ tuổi thay vì ngày sinh đầy đủ; tỉnh/thành thay vì địa chỉ nhà, nếu phù hợp.
-4. **Có thể hỏi sau không?** Chỉ xin số điện thoại khi người dùng chọn gọi lại.
-5. **Giá trị có cần lưu không?** Một giá trị có thể chỉ cần kiểm tra tại thời điểm xử lý, không nhất thiết lưu nguyên bản.
-6. **Trường có tạo nhu cầu xử lý phát sinh không?** Chỉ vì form nhận ảnh giấy tờ mà phải mở rộng pipeline virus scan, storage, OCR và quy trình xóa.
-7. **Có ảnh hưởng đến người thứ ba không?** Thông tin của người nhận hộ hoặc liên hệ khẩn cấp cần xem xét riêng.
-8. **Có thể bảo vệ người dùng bằng lựa chọn ít dữ liệu hơn?** Ví dụ xác minh quyền qua phiên đã đăng nhập và hành động trong ứng dụng thay vì tập hợp câu hỏi bảo mật tĩnh.
+1. **If this field is removed, can the task still be completed?** If yes, stronger justification is needed to keep it.
+2. **Can data derived from transaction state or references be used?** For example, orderRef instead of re-entering email and address.
+3. **Can it be collected at lower granularity?** Age instead of full birth date; province/city instead of street address, where appropriate.
+4. **Can it be asked later?** Ask for a phone number only when the user requests a callback.
+5. **Does the value need to be stored?** A value may only need checking at processing time, not persistent storage of the original.
+6. **Does the field create derivative processing burdens?** Merely accepting document photos forces virus scanning, storage, OCR, and deletion pipelines.
+7. **Does it affect third parties?** Details of alternate recipients or emergency contacts require separate review.
+8. **Can users be protected with lower-data options?** For instance, verifying authorization via signed-in session and in-app actions instead of static security questions.
 
-**Đầu ra của necessity test** không chỉ là keep/remove. Có thể là **KEEP**, **REMOVE**, **CONDITIONAL**, **DERIVE_FROM_TRUSTED_SOURCE**, **REDUCE_PRECISION**, **PROCESS_WITHOUT_PERSISTING**, hoặc **PENDING_REVIEW** khi chưa đủ cơ sở. Với mỗi kết luận cần nêu owner và reason.
+**The output of a necessity test** is not just keep/remove. It can be **KEEP**, **REMOVE**, **CONDITIONAL**, **DERIVE_FROM_TRUSTED_SOURCE**, **REDUCE_PRECISION**, **PROCESS_WITHOUT_PERSISTING**, or **PENDING_REVIEW** when evidence is lacking. Each conclusion must record owner and reason.
 
-Không nên dùng một tỷ lệ cố định như “mỗi form tối đa năm trường”: tác vụ và bối cảnh khác nhau, nên ngưỡng số trường không thể thay cho phân tích mục đích.
+Do not use an arbitrary quota such as "maximum five fields per form": tasks and contexts differ, so a field-count cap cannot substitute for purpose analysis.
 
-## 6. Progressive collection và biểu mẫu theo điều kiện
+## 6. Progressive Collection and Conditional Forms
 
-**Progressive collection** thu thập đúng thông tin ở thời điểm thực sự cần thay vì gom tất cả vào bước đầu. **Conditional collection** chỉ mở trường khi người dùng đi vào một nhánh có căn cứ nghiệp vụ.
+**Progressive collection** collects the right information at the moment it is actually needed instead of gathering everything in step one. **Conditional collection** reveals fields only when the user enters a justified business branch.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng đã đăng nhập chọn Báo vấn đề đơn hàng"] --> B["Chọn orderRef và loại vấn đề"]
-    B --> C{"Loại vấn đề?"}
-    C -->|Giao hàng chậm| D["Tạo ticket và phản hồi trong ứng dụng"]
-    C -->|Muốn giao lại| E["Kiểm tra thông tin giao hiện có qua SoR"]
-    E --> F{"Có cần cập nhật địa chỉ cho lần giao mới?"}
-    F -->|Không| G["Xác nhận địa chỉ đang áp dụng"]
-    F -->|Có| H["Chỉ hỏi trường địa chỉ cần thay đổi"]
-    C -->|Muốn được gọi lại| I["Kiểm tra kênh điện thoại được phép"]
-    I --> J{"Có cần số mới?"}
-    J -->|Có| K["Hỏi số mới và xác minh khi cần"]
-    J -->|Không| L["Dùng tham chiếu kênh đã có"]
-    D --> M["Lưu payload tối thiểu theo purpose"]
+    A["Signed-in user selects Report Order Issue"] --> B["Select orderRef and issue type"]
+    B --> C{"Issue type?"}
+    C -->|Delivery delay| D["Create ticket and reply in-app"]
+    C -->|Request redelivery| E["Check existing delivery info via SoR"]
+    E --> F{"Need to update address for redelivery?"}
+    F -->|No| G["Confirm active address"]
+    F -->|Yes| H["Ask only address fields needing change"]
+    C -->|Request callback| I["Check permitted phone channel"]
+    I --> J{"Need a new number?"}
+    J -->|Yes| K["Ask new number and verify when needed"]
+    J -->|No| L["Use existing channel reference"]
+    D --> M["Store minimal purpose-scoped payload"]
     G --> M
     H --> M
     K --> M
     L --> M
 ~~~
 
-### Những điểm cần tránh khi triển khai
+### Pitfalls to Avoid During Implementation
 
-- Không tải sẵn giá trị nhạy cảm của tất cả nhánh vào trình duyệt rồi chỉ ẩn bằng giao diện.
-- Không dùng biểu mẫu nhiều bước như lý do để lưu **toàn bộ bản nháp thô** ở mỗi lần nhấn Next.
-- Không yêu cầu người dùng cung cấp số điện thoại “dự phòng” nếu không có tình huống sử dụng rõ ràng.
-- Nếu giá trị đã có từ SoR, có thể **hiển thị bản masking hoặc trạng thái** để người dùng chọn, thay vì trả nguyên bản cho mọi màn hình.
-- Không thu một thông tin nhạy cảm từ người dùng trước khi xác định liệu tác vụ đó có thực sự được phép thực hiện hay không.
-- Khi người dùng hủy quy trình, phải có chính sách cleanup đối với form draft, upload tạm, pre-signed URL và session cache.
+- Do not preload sensitive values for all branches into the browser and merely hide them in the UI.
+- Do not use multi-step forms as an excuse to save **full raw drafts** on every Next click.
+- Do not require users to provide a "backup" phone number without a clear usage scenario.
+- If a value already exists in an SoR, **display a masked value or status** for user confirmation rather than returning cleartext to every screen.
+- Do not collect sensitive information from users before verifying whether the task itself is permitted to proceed.
+- When a user cancels a flow, maintain a cleanup policy for form drafts, temp uploads, pre-signed URLs, and session caches.
 
-Việc hoãn thu thập là hữu ích nếu **không làm thiếu thông tin cần bảo vệ an toàn**. Ví dụ cần xác minh đúng người nhận ở bước giao dữ liệu nhạy cảm thì phải thực hiện kiểm tra tại thời điểm phù hợp, không bỏ qua chỉ để giảm field.
+Deferring collection is helpful provided **it does not omit information needed for safety**. For example, if recipient verification is required before handing over sensitive data, perform that check at the appropriate moment rather than skipping it merely to reduce fields.
 
-## 7. Required, optional và default value phải có ý nghĩa
+## 7. Required, Optional, and Default Values Must Be Meaningful
 
-Một trường được đánh dấu **required** nên phản ánh điều kiện nghiệp vụ thật, không phải sự thuận tiện của schema database. Trường **optional** cũng cần mục đích và cách xử lý rõ, không được tự động thu chỉ vì có thể làm phân tích sau này.
+A field marked **required** should reflect real business conditions, not database schema convenience. An **optional** field also needs a clear purpose and handling rules, never auto-collected just for future analytics.
 
-### Required theo bối cảnh
+### Contextual Requirements
 
-| Tình huống | Ví dụ required hợp lý | Ví dụ required không phù hợp |
+| Scenario | Reasonable Required Example | Inappropriate Required Example |
 | --- | --- | --- |
-| Nhận thông báo qua email | Email/kênh đã xác minh nếu chưa có SoR phù hợp | Số điện thoại và ngày sinh. |
-| Giao hàng vật lý | Địa chỉ đủ chi tiết để giao | Mạng xã hội, sở thích mua sắm. |
-| Đăng ký tài khoản chỉ dùng trong ứng dụng | Thuộc tính cần tạo danh tính/tài khoản theo thiết kế | Địa chỉ nhà ngay khi đăng ký nếu chưa có giao hàng. |
-| Gửi ticket khi đã đăng nhập | Loại vấn đề và tham chiếu đơn/ticket khi cần | Nhập lại thông tin tài khoản backend đã xác thực. |
+| Receive email notifications | Verified email/channel if no suitable SoR exists | Phone number and date of birth. |
+| Physical delivery | Address detailed enough to deliver | Social media handle, shopping preferences. |
+| Account signup for in-app use only | Attributes needed to create account identity per design | Home address at signup before any delivery exists. |
+| Submit ticket while signed in | Issue type and order/ticket reference when needed | Re-entering account info already authenticated by backend. |
 
-**Default values** cần được kiểm tra vì chúng có thể làm hệ thống thu thập hoặc sử dụng thông tin ngoài dự định. Ví dụ mặc định bật một lựa chọn liên lạc khác mục đích không thể được coi là bằng chứng hợp lệ cho mọi yêu cầu; quy tắc phụ thuộc chính sách và khuôn khổ áp dụng.
+**Default values** must be reviewed because they can cause unintended collection or usage. For example, pre-checking an option for a different contact purpose cannot be treated as valid proof for every requirement; rules depend on applicable policies and frameworks.
 
-Một form không nên khiến việc bỏ qua trường optional trở nên khó hơn việc điền, hoặc dùng ngôn ngữ gây nhầm lẫn để người dùng cung cấp dữ liệu không cần thiết.
+A form must not make skipping an optional field harder than filling it out, nor use misleading wording to nudge users into providing unnecessary data.
 
-## 8. Chọn độ chi tiết dữ liệu vừa đủ
+## 8. Choosing Sufficient Data Granularity
 
-Không phải cứ có nhu cầu dùng một **loại dữ liệu** thì cần thu thập **độ chi tiết cao nhất** của loại đó.
+Needing a **category of data** does not mean collecting the **highest precision** of that category.
 
-| Nhu cầu | Dữ liệu thường đủ | Dữ liệu có thể dư thừa |
+| Need | Usually Sufficient Data | Potentially Excessive Data |
 | --- | --- | --- |
-| Phân nhóm đơn theo khu vực | Thành phố/khu vực | Tên đường, số nhà, tọa độ chính xác |
-| Kiểm tra đủ tuổi theo điều kiện cụ thể | Kết quả xác minh đủ điều kiện hoặc khoảng tuổi khi phù hợp | Lưu bản sao giấy tờ và ngày sinh đầy đủ nếu không cần |
-| Gửi thông báo qua ứng dụng | accountRef/notificationRef | Email và điện thoại ở từng request |
-| Xác định kênh được chọn | contactPointRef + channel | Trả toàn bộ số điện thoại/email cho frontend |
-| Thống kê lỗi giao nhận | Mã lỗi, số lượng, kỳ | Tên người nhận, địa chỉ đầy đủ, nội dung ticket |
-| Đối soát tài khoản đã xác minh | Verification state và nguồn/hiệu lực | Lưu lại mật khẩu hoặc mã OTP đã dùng |
+| Group orders by area | City/region | Street name, house number, exact coordinates |
+| Check age eligibility under specific conditions | Eligibility verification result or age range when suitable | Storing copies of ID documents and full birth date if unneeded |
+| Send in-app notifications | accountRef/notificationRef | Email and phone on every request |
+| Identify selected channel | contactPointRef + channel | Returning full phone number/email to frontend |
+| Summarize delivery errors | Error code, count, period | Recipient name, full address, ticket text |
+| Reconcile verified accounts | Verification state and source/validity | Retaining used passwords or OTP codes |
 
-**Băm hoặc token hóa không tự động làm giảm nguy cơ đến mức có thể bỏ mọi kiểm soát**. Giá trị băm của email hoặc số điện thoại có thể được dò đoán hoặc liên kết; contactPointRef có thể truy ngược người thật trong SoR. Dữ liệu đã biến đổi vẫn cần đánh giá category, sensitivity, người nhận và retention.
+**Hashing or tokenization does not automatically lower risk enough to drop controls.** Hashes of email or phone numbers can be guessed or linked; contactPointRef can trace back to a real person in the SoR. Transformed data still requires assessing category, sensitivity, recipients, and retention.
 
-Trong một số trường hợp, **độ chính xác cao hơn là cần thiết** (ví dụ tọa độ để hoàn tất cứu hộ hoặc địa chỉ chi tiết để giao hàng). Quyết định cần gắn với mục đích và phạm vi sử dụng, không suy ra mọi form trong cùng ứng dụng đều cần độ chính xác ấy.
+In some cases, **higher precision is necessary** (such as coordinates for rescue dispatch or detailed street addresses for delivery). Decisions must tie to purpose and usage scope, not assume every form in the application needs the same precision.
 
-## 9. Thiết kế hợp đồng API: chỉ nhận field được duyệt
+## 9. Designing API Contracts: Accept Only Approved Fields
 
-**Frontend không phải ranh giới tin cậy.** Người gọi có thể gửi request thủ công, thêm trường không hiển thị hoặc sửa giá trị hệ thống. Backend phải kiểm tra danh sách trường được phép, kiểu dữ liệu, purpose, quyền tài nguyên và điều kiện nghiệp vụ.
+**The frontend is not a trust boundary.** Callers can craft manual requests, add hidden fields, or tamper with system values. The backend must validate allowed fields, data types, purpose, resource authorization, and business conditions.
 
-### Ví dụ request thu thập quá mức
+### Example Over-Collecting Request
 
 ~~~json
 {
@@ -205,16 +205,16 @@ Trong một số trường hợp, **độ chính xác cao hơn là cần thiết
   "issueType": "DELIVERY_DELAY",
   "contactEmail": "person@example.test",
   "phone": "+84xxxxxxxxx",
-  "homeAddress": "<dia-chi-day-du>",
+  "homeAddress": "<full-address>",
   "birthDate": "1990-01-01",
-  "identityDocument": "<tai-lieu-dinh-danh>",
+  "identityDocument": "<identity-document>",
   "replyChannel": "IN_APP"
 }
 ~~~
 
-Nếu tác vụ chỉ cần tạo ticket, API không nên nhận và lưu các trường thừa dù phía giao diện không hiển thị chúng.
+If the task only needs to create a ticket, the API should not accept and store extra fields even if the UI does not display them.
 
-### Hợp đồng tối thiểu theo purpose
+### Minimal Contract by Purpose
 
 ~~~json
 {
@@ -224,9 +224,9 @@ Nếu tác vụ chỉ cần tạo ticket, API không nên nhận và lưu các t
 }
 ~~~
 
-Đối với nhánh gọi lại, schema có thể cho phép thêm một tham chiếu tới số điện thoại đã được phê duyệt hoặc số mới khi có điều kiện. Nhưng **không nên đưa mọi trường vào một DTO lớn rồi tin rằng frontend chỉ gửi trường cần**.
+For the callback branch, the schema can allow an approved phone reference or a new number conditionally. However, **never put every field into one large DTO and trust the frontend to send only needed fields**.
 
-### Mã giả kiểm tra allowlist và chống mass assignment
+### Pseudocode for Allowlist Checking and Mass-Assignment Prevention
 
 ~~~text
 function createDeliveryIssue(actor, submittedBody):
@@ -271,81 +271,81 @@ function createDeliveryIssue(actor, submittedBody):
     return { "ticketRef": ticket.reference, "status": ticket.status }
 ~~~
 
-Mã giả minh họa **không chấp nhận các field ngoài schema**, không lấy accountId do client tự khai và không gắn trực tiếp giá trị request vào entity có quyền rộng. Ở hệ thống thật cần thêm chống lạm dụng, kiểm soát file, CSRF khi phù hợp với cơ chế xác thực, giới hạn tốc độ, kiểm tra dữ liệu đầu vào và phân quyền trên tài nguyên.
+This pseudocode illustrates **rejecting out-of-schema fields**, not accepting client-supplied accountId, and not binding request values directly onto wide-privilege entities. Real systems also need abuse prevention, file controls, CSRF protection where applicable to the auth mechanism, rate limiting, input validation, and resource authorization.
 
-### Reject hay ignore field lạ?
+### Reject or Ignore Unknown Fields?
 
-**Từ chối field ngoài allowlist** giúp phát hiện API client gửi dữ liệu thừa và lỗi hợp đồng. Có thể tồn tại trường hợp cần bỏ qua thuộc tính không nguy hiểm vì tương thích, nhưng phải là quy tắc có chủ đích và bảo đảm **không lưu, không log, không đưa vào event hay analytics**. Không im lặng chấp nhận mọi thuộc tính theo thói quen.
+**Rejecting fields outside the allowlist** helps catch API clients sending excess data and contract violations. Cases may exist where harmless attributes must be ignored for compatibility, but that must be an intentional rule ensuring **no storage, no logging, and no forwarding to events or analytics**. Do not silently accept arbitrary properties out of habit.
 
-## 10. Frontend: không tạo thu thập gián tiếp
+## 10. Frontend: Do Not Create Indirect Collection
 
-Một form có thể chỉ hiện ba ô, nhưng trình duyệt, thư viện form, analytics SDK, error tracker hoặc hệ thống hỗ trợ chat vẫn có thể thu thêm dữ liệu từ trang và request.
+A form may show only three inputs, yet the browser, form library, analytics SDK, error tracker, or support chat widget may still collect additional data from the page and requests.
 
-| Nguồn thu thập ngầm | Ví dụ | Cách hạn chế |
+| Silent Collection Source | Example | Mitigation |
 | --- | --- | --- |
-| **Auto capture analytics** | Gửi giá trị input, tên người hoặc email theo event click | Chỉ gửi sự kiện và metadata cần thiết; cấu hình không thu field nhạy cảm. |
-| **Session replay** | Ghi lại nội dung form, thao tác gõ, ảnh giấy tờ hiện trên màn hình | Tắt hoặc mask đúng vùng; kiểm tra bản ghi thực tế và nhà cung cấp. |
-| **Error reporting** | Đính kèm toàn bộ request body vào báo lỗi | Chỉ ghi loại lỗi, route template, correlationId, không payload. |
-| **Browser autofill** | Điền sẵn email, điện thoại hoặc địa chỉ vào field ẩn | Không tạo field thừa, xác minh điều kiện gửi và giá trị được phép nhận. |
-| **Query string/URL** | Đưa email hoặc số điện thoại vào đường dẫn | Dùng mã tham chiếu không tiết lộ dữ liệu; tránh URL chứa bí mật. |
-| **Form draft/local storage** | Lưu toàn bộ địa chỉ/file tự động để khôi phục khi reload | Chỉ lưu khi cần, giới hạn nội dung, hạn dùng và cách dọn. |
-| **Clipboard/file preview** | Sao chép hoặc render toàn bộ tài liệu người dùng tải lên | Giới hạn quyền, bộ nhớ tạm và thời gian tồn tại, xử lý preview an toàn. |
-| **Third-party widget** | Form bị nhúng vào plugin lấy dữ liệu nhập | Rà soát script và người nhận; chỉ cấp quyền và mục đích cần thiết. |
+| **Auto-capture analytics** | Sending input values, names, or emails on click events | Send only needed events and metadata; configure to exclude sensitive fields. |
+| **Session replay** | Recording form entries, keystrokes, or document images on screen | Disable or properly mask regions; inspect actual recordings and vendor handling. |
+| **Error reporting** | Attaching full request body to bug reports | Record only error type, route template, correlationId; no payloads. |
+| **Browser autofill** | Auto-populating email, phone, or address into hidden fields | Do not render unneeded fields; verify submission conditions and permitted values. |
+| **Query string/URL** | Putting email or phone number in the URL path | Use non-revealing reference IDs; keep secrets out of URLs. |
+| **Form draft/local storage** | Auto-saving full address/files to restore on reload | Save only when needed; limit content, expiry, and cleanup. |
+| **Clipboard/file preview** | Copying or rendering entire user-uploaded documents | Restrict permissions, temp memory, and lifetime; handle previews safely. |
+| **Third-party widget** | Form embedded in a plugin capturing typed inputs | Audit scripts and recipients; grant only needed permissions and purposes. |
 
-**Masking ở UI không thay thế việc tắt auto-capture hoặc lọc request**. Nếu SDK ghi lại giá trị thô trước khi field được che, dữ liệu vẫn có thể đã chuyển đến nhà cung cấp. Phải kiểm thử cả luồng dữ liệu ra ngoài, không chỉ ảnh giao diện.
+**UI masking does not substitute for disabling auto-capture or filtering requests.** If an SDK captures raw values before the field is masked, data may already have been sent to the vendor. Test outgoing data flows, not just UI screenshots.
 
-## 11. Free text và upload: “một trường” vẫn có thể chứa nhiều dữ liệu
+## 11. Free Text and Uploads: "One Field" Can Still Hold Lots of Data
 
-Trường mô tả và upload thường là nơi data minimization khó nhất, bởi người dùng có thể cung cấp **bất kỳ nội dung nào**.
+Description and upload fields are often the hardest places for data minimization because users can supply **any content**.
 
-### Trường văn bản tự do
+### Free-Text Fields
 
-Nên:
+Do:
 
-1. Dùng lựa chọn cấu trúc (issueType, reasonCode) khi đủ giải quyết nghiệp vụ.
-2. Nếu cần mô tả tự do, ghi **hướng dẫn rõ dữ liệu nào cần và không được gửi**, như không nhập mật khẩu, mã OTP hay thông tin giấy tờ khi không yêu cầu.
-3. Giới hạn độ dài theo nhu cầu thật, nhưng không coi giới hạn ký tự là biện pháp phát hiện bí mật.
-4. Áp dụng xử lý nội dung không mong đợi theo quy trình đã duyệt; không tự động đưa mọi nội dung vào log và hệ thống tìm kiếm.
-5. Với nội dung đặc biệt nhạy cảm bị nhập nhầm, có quy trình hạn chế quyền, redaction/xóa và xử lý sự cố khi cần.
+1. Use structured choices (`issueType`, `reasonCode`) whenever sufficient for business logic.
+2. When free-form description is needed, show **clear guidance on what should and must not be submitted**, such as not entering passwords, OTP codes, or document details when unrequested.
+3. Bound length to actual need, without treating character limits as a secret-detection mechanism.
+4. Apply approved unexpected-content handling; do not automatically feed all content into logs and search indexes.
+5. For accidentally entered highly sensitive content, have workflows to restrict access, redact/delete, and handle incidents when needed.
 
-### File upload
+### File Uploads
 
-Một trường file có thể chứa ảnh giấy tờ, bảng tính danh sách khách hàng, PDF scan, ZIP nhiều tầng hoặc ảnh chụp màn hình có token. Trước khi cho phép upload, phải trả lời:
+A file field can hold ID photos, customer spreadsheets, scanned PDFs, nested ZIPs, or screenshots containing tokens. Before enabling uploads, answer:
 
-- **Có thực sự cần file** hay mã giao dịch và mô tả lỗi đã đủ?
-- Chỉ nhánh nào có quyền tải file lên và **định dạng/kích thước** nào cần hỗ trợ?
-- File được đưa vào **vùng tạm** nào, ai có quyền xem, khi nào được chuyển sang kho chính?
-- Có quét an toàn và xử lý thành phần nhúng/mã độc, mà không thực thi nội dung không đáng tin?
-- Có cần OCR/preview không; dữ liệu trích xuất được lưu ở đâu và bao lâu?
-- Khi người dùng hủy form, **bản upload tạm, thumbnail, OCR output và retry** được dọn ra sao?
-- Ai xem được file sau khi ticket đóng và khi nào cần xóa?
+- **Is a file truly needed**, or are transaction ID and error description enough?
+- Which branches are permitted to upload files, and which **formats/sizes** must be supported?
+- Which **staging area** holds the file, who can view it, and when is it moved to primary storage?
+- Is there safe scanning and handling of embedded content/malware without executing untrusted content?
+- Is OCR/preview needed; where is extracted data stored and for how long?
+- When the user abandons the form, how are **temp uploads, thumbnails, OCR outputs, and retries** cleaned up?
+- Who can access the file after the ticket closes and when must it be deleted?
 
-Đừng mặc định đưa mọi file lên dịch vụ OCR/AI bên ngoài chỉ để “kiểm tra đầu vào”. Đó là một luồng truyền dữ liệu mới cần xác định mục đích, người nhận, quyền và retention.
+Do not push every file by default to an external OCR/AI service just for "input checking". That is a new data transfer flow requiring purpose, recipients, permissions, and retention.
 
-## 12. Form field và data classification: nhãn không làm dữ liệu thừa trở nên cần thiết
+## 12. Form Fields and Data Classification: Labels Do Not Make Excess Data Necessary
 
-Form minimization và classification bổ sung nhau:
+Form minimization and classification complement each other:
 
-- **Category** cho biết trường thuộc nhóm nào, ví dụ CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET, FINANCIAL_DATA, FREE_TEXT.
-- **Sensitivity** mô tả tác động khi tiết lộ hoặc sử dụng sai, ví dụ INTERNAL, CONFIDENTIAL, RESTRICTED theo ma trận đã phê duyệt.
-- **Purpose** xác định lý do thu thập/sử dụng.
-- **Collection decision** trả lời trường có nên được yêu cầu ở bước này không.
-- **Handling/retention policy** xác định bảo vệ và thời hạn sau khi đã thu một cách hợp lệ.
+- **Category** tells what group a field belongs to, e.g., CONTACT_DATA, IDENTITY_DATA, AUTH_SECRET, FINANCIAL_DATA, FREE_TEXT.
+- **Sensitivity** describes impact upon disclosure or misuse, e.g., INTERNAL, CONFIDENTIAL, RESTRICTED per approved matrix.
+- **Purpose** defines the reason for collection/use.
+- **Collection decision** answers whether the field should be requested at this step.
+- **Handling/retention policy** defines protection and duration once validly collected.
 
-| Field | Category minh họa | Sensitivity theo bối cảnh | Quyết định cho form hỗ trợ |
+| Field | Illustrative Category | Contextual Sensitivity | Decision for Support Form |
 | --- | --- | --- | --- |
-| issueType | TRANSACTION_DATA | INTERNAL hoặc cao hơn tùy liên kết | Cần để phân luồng. |
-| orderRef | TRANSACTION_DATA/IDENTITY_DATA tùy cơ chế liên kết | CONFIDENTIAL khi có thể truy ra hồ sơ | Cần, nhưng kiểm tra quyền và không dùng mã đoán được như bằng chứng xác thực. |
-| contactEmail | CONTACT_DATA | Thường cần bảo vệ như CONFIDENTIAL khi gắn cá nhân | Không hỏi lại nếu đã có kênh phù hợp tại SoR. |
-| customerMessage | FREE_TEXT | Có thể chứa nhiều loại bất ngờ | Chỉ hỏi khi mã chọn chưa đủ, kèm hướng dẫn và giới hạn. |
-| identityDocument | IDENTITY_DATA/DOCUMENT_ATTACHMENT | Có thể RESTRICTED | Không thu cho yêu cầu giao chậm thông thường. |
-| accessToken dán nhầm | AUTH_SECRET | RESTRICTED theo policy minh họa | Ngăn/giảm lưu, đánh giá sự cố; không chấp nhận như field thường. |
+| issueType | TRANSACTION_DATA | INTERNAL or higher depending on linkage | Needed for routing. |
+| orderRef | TRANSACTION_DATA/IDENTITY_DATA depending on linkage | CONFIDENTIAL if traceable to profile | Needed, but check authorization and do not use guessable IDs as auth proof. |
+| contactEmail | CONTACT_DATA | Typically protected as CONFIDENTIAL when tied to a person | Do not ask again if suitable channel exists in SoR. |
+| customerMessage | FREE_TEXT | Can contain unexpected sensitive types | Ask only when option codes are insufficient, with guidance and limits. |
+| identityDocument | IDENTITY_DATA/DOCUMENT_ATTACHMENT | Potentially RESTRICTED | Do not collect for routine delay inquiries. |
+| Accidentally pasted accessToken | AUTH_SECRET | RESTRICTED per illustrative policy | Prevent/reduce storage; assess incident; never accept as a normal field. |
 
-Một trường có nhãn RESTRICTED phải được bảo vệ nghiêm ngặt **nếu có lý do thu thập**. Nhưng cách tốt nhất cho form không cần nó thường là **không thu thập**. Ngược lại, nhãn PUBLIC không có nghĩa được tự thu từ mọi người cho mọi mục đích.
+A field labeled RESTRICTED must be strictly protected **if there is a reason to collect it**. Yet the best approach for a form that does not need it is usually **not collecting it**. Conversely, a PUBLIC label does not mean permission to collect from everyone for any purpose.
 
-## 13. Metadata form spec và decision record
+## 13. Form Spec Metadata and Decision Records
 
-Có thể quản lý yêu cầu field như artifact được review cùng với API schema và data catalog. Ví dụ YAML sau **không phải cấu hình sẵn chạy của một framework**, mà mô tả thiết kế:
+Field requirements can be managed as artifacts reviewed alongside API schemas and data catalogs. The following YAML example is **not ready-to-run configuration for a specific framework**, but describes the design:
 
 ~~~yaml
 formSpec:
@@ -363,27 +363,27 @@ formSpec:
       source: USER_SELECTION
       categoryRefs: [TRANSACTION_DATA]
       precision: OPAQUE_ORDER_REFERENCE
-      necessityReason: "Gắn ticket với đơn được xác thực"
+      necessityReason: "Bind ticket to verified order"
       serverSideAuthorizationRequired: true
 
     - id: issueType
       requiredWhen: ALWAYS
       source: USER_SELECTION
       allowedValues: [DELIVERY_DELAY, REDELIVERY_REQUEST, OTHER]
-      necessityReason: "Phân luồng xử lý"
+      necessityReason: "Route processing flow"
 
     - id: detail
       requiredWhen: ISSUE_TYPE_OTHER
       source: USER_INPUT
       categoryRefs: [FREE_TEXT]
       maxLengthPolicyRef: SUPPORT_DETAIL_SIZE_LIMIT
-      necessityReason: "Bổ sung thông tin khi loại vấn đề chưa đủ"
+      necessityReason: "Supplement info when issue type alone is insufficient"
 
     - id: replyChannel
       requiredWhen: EXTERNAL_REPLY_REQUESTED
       source: USER_SELECTION
       allowedValues: [IN_APP, EMAIL, PHONE]
-      necessityReason: "Chọn kênh phản hồi phù hợp"
+      necessityReason: "Select appropriate reply channel"
 
   prohibitedDirectCollection:
     - birthDate
@@ -411,65 +411,65 @@ formSpec:
     - new_upload_capability
 ~~~
 
-Mẫu minh họa cho thấy **field được duyệt có chủ sở hữu và lý do cần thiết**. Không đủ để giữ một cờ approved=true nếu chưa có đánh giá thực tế. Với các trường conditional, backend phải tự tính điều kiện từ dữ liệu được xác thực, không chỉ tin một giá trị condition do client khai báo.
+This illustrative sample shows that **approved fields have owners and necessity rationales**. Keeping a flag `approved=true` without actual evaluation is insufficient. For conditional fields, the backend must compute conditions from authenticated data rather than trusting a client-declared condition value.
 
-### Khi thay đổi form cần version gì?
+### What Needs Versioning When Changing a Form?
 
-- **Form spec/schema version:** tập trường, điều kiện required và kiểu dữ liệu.
-- **Collection policy version:** tiêu chí necessity, phép giảm chi tiết và phạm vi xử lý.
-- **Label vocabulary/assignment version:** nghĩa nhãn và đánh giá tài sản có dữ liệu mới.
-- **Handling/retention policy version:** biện pháp bảo vệ và thời hạn theo mục đích/loại hồ sơ.
-- **API/event contract version:** producer và consumer có hiểu payload mới không.
+- **Form spec/schema version:** field set, required conditions, and data types.
+- **Collection policy version:** necessity criteria, precision reduction rules, and processing scope.
+- **Label vocabulary/assignment version:** label semantics and asset re-evaluation with new data.
+- **Handling/retention policy version:** safeguards and duration by purpose/record type.
+- **API/event contract version:** whether producers and consumers understand the new payload.
 
-Đổi một trường optional thành required có thể làm **tăng lượng dữ liệu bắt buộc thu thập**; phải được review như thay đổi purpose và rủi ro, không chỉ sửa giao diện.
+Changing an optional field to required can **increase mandatory data collection**; it must be reviewed like a purpose and risk change, not merely a UI tweak.
 
-## 14. Không biến validation thành lý do thu nhiều dữ liệu
+## 14. Do Not Turn Validation into an Excuse to Collect More Data
 
-**Validation** giúp kiểm tra tính hợp lệ của dữ liệu cần thu, nhưng không nên mở rộng thu thập ngoài mục đích.
+**Validation** verifies validity of data that needs collection, but should not expand collection beyond purpose.
 
-Ví dụ:
+For example:
 
-- Nếu cần xác minh một email, có thể dùng quy trình gửi thử thách an toàn; không cần tự động yêu cầu cả số điện thoại và địa chỉ nhà.
-- Nếu địa chỉ giao hàng có lỗi định dạng, chỉ hỏi bổ sung thành phần địa chỉ cần cho việc giao, không yêu cầu ngày sinh.
-- Nếu mã đơn không hợp lệ, cần kiểm tra quyền và nguồn có thẩm quyền, không bắt nhập ảnh giấy tờ tùy tiện để “chắc chắn”.
-- Nếu người dùng bỏ qua trường optional, hệ thống không nên tự suy ra và lưu giá trị nhạy cảm khác để thay thế khi không có căn cứ.
+- If verifying an email is needed, use a secure challenge flow; do not automatically demand both phone number and home address.
+- If a shipping address has a formatting error, ask only for the address component needed for delivery, not date of birth.
+- If an order ID is invalid, check permissions and authoritative sources rather than arbitrarily demanding an ID document photo "to be sure".
+- If a user skips an optional field, the system should not infer and store another sensitive value as a substitute without justification.
 
-### Những kiểm tra cần thiết ở backend
+### Necessary Backend Checks
 
-| Kiểm tra | Mục đích | Lưu ý tránh thu thừa |
+| Check | Purpose | Caution to Avoid Over-Collection |
 | --- | --- | --- |
-| **Schema allowlist** | Chặn dữ liệu ngoài hợp đồng | Không tự lưu unknown fields vào JSON metadata. |
-| **Type/format/size** | Giảm lỗi và lạm dụng | Không dùng quy tắc format để tạo thêm field không cần. |
-| **Authorization** | Bảo đảm actor được thao tác với đơn/ticket | Lấy identity từ phiên xác thực, không hỏi lại dữ liệu nhạy cảm vô ích. |
-| **Conditional rule** | Chỉ nhận trường cho nhánh hợp lệ | Không để client tự bật nhánh privileged bằng cờ tùy ý. |
-| **Content safety** | Hạn chế file độc hại và dữ liệu không mong đợi | Bảo vệ pipeline parser, không nhân bản nội dung để debug. |
-| **Purpose/recipient constraint** | Chặn dùng sai mục đích và truyền thừa | Không phát toàn bộ object sang event/analytics. |
-| **Storage/retention** | Chỉ lưu thông tin được duyệt trong thời hạn cần | Không lưu cả request thô trong bảng audit. |
+| **Schema allowlist** | Block out-of-contract data | Do not automatically store unknown fields in JSON metadata. |
+| **Type/format/size** | Reduce errors and abuse | Do not use format rules to create unneeded extra fields. |
+| **Authorization** | Ensure actor can act on order/ticket | Derive identity from authenticated session; do not uselessly re-ask sensitive data. |
+| **Conditional rule** | Accept fields only for valid branch | Do not let clients toggle privileged branches via arbitrary flags. |
+| **Content safety** | Limit malicious files and unexpected data | Protect parser pipelines; do not duplicate content for debugging. |
+| **Purpose/recipient constraint** | Block misuse and excess transmission | Do not emit entire objects to events/analytics. |
+| **Storage/retention** | Store only approved data for needed duration | Do not store full raw requests in audit tables. |
 
-**Mass assignment/overposting** xảy ra khi backend tự gắn mọi thuộc tính request vào entity, bao gồm cả thuộc tính không có trong UI hoặc người dùng không có quyền sửa. Form tối thiểu phải được thực thi ở server cùng với phân quyền, không chỉ bằng thiết kế màn hình.
+**Mass assignment/overposting** occurs when the backend automatically binds all request properties onto an entity, including properties absent from the UI or that the user is unauthorized to modify. Minimal forms must be enforced server-side alongside authorization, not just via screen design.
 
-## 15. Luồng dữ liệu sau submit: không để field thừa quay lại qua bản sao
+## 15. Post-Submit Data Flow: Do Not Let Excess Fields Return via Copies
 
-Giảm số field ở form là bước đầu. Một request tối thiểu vẫn có thể bị mở rộng khi API nội bộ trả entity đầy đủ, event chứa quá nhiều thuộc tính hoặc logging tự lưu payload.
+Reducing form fields is the first step. A minimal request can still expand if internal APIs return full entities, events carry excessive properties, or logging captures payloads.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng nhập field được duyệt"] --> F["Frontend form có điều kiện"]
-    F --> A["API allowlist + xác thực + kiểm tra purpose"]
-    A --> S["SoR: chỉ trường phục vụ tác vụ"]
-    S --> E["Event DTO tối thiểu"]
-    E --> C["Consumer đã được phép"]
-    A --> L["Audit metadata không chứa input thô"]
-    S --> I["Index / cache có quyền và TTL riêng"]
-    S --> B["Backup theo vòng đời nguồn"]
+    U["User enters approved fields"] --> F["Conditional frontend form"]
+    F --> A["API allowlist + auth + purpose check"]
+    A --> S["SoR: only task-serving fields"]
+    S --> E["Minimal event DTO"]
+    E --> C["Authorized consumer"]
+    A --> L["Audit metadata without raw input"]
+    S --> I["Scoped index / cache with separate TTL"]
+    S --> B["Backup aligned with source lifecycle"]
     C --> R["Retention + delete propagation"]
     I --> R
     B --> R
 ~~~
 
-Với từng mũi tên cần ghi **trường được truyền, người nhận, mục đích, thời điểm cần, label, quyền và cách xóa**. Nếu support service chỉ cần mã đơn và loại lỗi, event không nên tự mang đầy đủ contactEmail, địa chỉ và lịch sử mua hàng chỉ vì có trong entity ở SoR.
+For each arrow, document **transmitted fields, recipients, purpose, required timing, labels, permissions, and deletion method**. If the support service only needs order ID and issue category, events should not automatically carry full contactEmail, address, and purchase history simply because they exist on the SoR entity.
 
-### Log và quan sát
+### Logs and Observability
 
 ~~~json
 {
@@ -483,90 +483,90 @@ Với từng mũi tên cần ghi **trường được truyền, người nhận,
 }
 ~~~
 
-Không có email, số điện thoại, địa chỉ hoặc nội dung mô tả trong sự kiện này. Mã ticket và correlationId vẫn có thể liên kết ngược tới người thật, nên log vẫn cần nhãn, quyền và retention phù hợp.
+No email, phone number, address, or description text appears in this event. Ticket ID and correlationId can still link back to a real person, so logs still require appropriate labels, permissions, and retention.
 
-### Draft, cache, retry và backup
+### Drafts, Caches, Retries, and Backups
 
-- Form draft chỉ nên lưu trường cần cho khôi phục thao tác; có expiry và cách xóa khi hủy.
-- Queue/retry/DLQ cần hạn chế payload; không giữ nguyên file upload hoặc toàn bộ form khi chỉ cần reference.
-- Search index không nên đưa dữ liệu form vào toàn văn nếu search không cần.
-- File export, báo cáo BI hoặc bản copy kiểm thử phải được đánh giá theo nội dung thực, không dựa vào tên môi trường.
-- Backup được bảo vệ và quản lý vòng đời riêng; khi restore phải đối chiếu yêu cầu sửa/xóa đã hoàn tất.
+- Form drafts should store only fields needed to resume work, with expiry and cleanup on cancellation.
+- Queues/retries/DLQs must restrict payloads; do not retain full uploaded files or entire forms when references suffice.
+- Search indexes should not full-text index form data if search does not require it.
+- File exports, BI reports, or test copies must be evaluated by actual content, not environment name.
+- Backups are protected and lifecycle-managed separately; on restore, reconcile completed modification/deletion requests.
 
-## 16. Retention và xóa cho các trường đã thu hợp lệ
+## 16. Retention and Deletion for Validly Collected Fields
 
-Dù form đã tối thiểu, dữ liệu nhận được vẫn phải có **chính sách thời hạn** theo mục đích, loại hồ sơ, nghĩa vụ và sự kiện bắt đầu tính hạn.
+Even when a form is minimal, received data still needs a **retention policy** based on purpose, record type, obligations, and clock-start events.
 
-| Dữ liệu | Vòng đời minh họa | Điều kiện kiểm tra |
+| Data | Illustrative Lifecycle | Verification Criteria |
 | --- | --- | --- |
-| **Thông tin ticket** | Phục vụ giải quyết và theo dõi yêu cầu | Tình trạng ticket, chính sách hồ sơ hỗ trợ, nghĩa vụ liên quan. |
-| **Contact channel snapshot** | Chỉ cần nếu việc phản hồi/phối hợp thực sự yêu cầu | Khi kênh đổi hoặc ticket đóng, có còn lý do giữ snapshot? |
-| **Địa chỉ giao lại** | Phục vụ nhánh giao lại được chọn | Có còn nhiệm vụ giao nhận, tranh chấp hoặc nghĩa vụ được duyệt? |
-| **File upload tạm** | Tồn tại trong lúc gửi/xử lý | Người dùng hủy, upload thất bại hoặc upload hoàn tất thì cleanup thế nào? |
-| **Audit event** | Chứng minh tác vụ được thực hiện | Có thể lưu metadata tối thiểu, khác thời hạn của payload gốc. |
-| **Test sample** | Chỉ để kiểm thử tình huống cụ thể | Ưu tiên synthetic; nếu dùng thật, có quyền, thời hạn và xóa riêng. |
+| **Ticket details** | Serves resolution and request tracking | Ticket state, support record policy, related obligations. |
+| **Contact channel snapshot** | Needed only if reply/coordination truly requires it | When channel changes or ticket closes, is retaining the snapshot still justified? |
+| **Redelivery address** | Serves selected redelivery branch | Are there remaining delivery duties, disputes, or approved obligations? |
+| **Temp file upload** | Exists during submission/processing | On user cancel, upload failure, or completion, how is cleanup performed? |
+| **Audit event** | Proves the action occurred | Can store minimal metadata, with a different duration than original payload. |
+| **Test sample** | Only for testing specific scenarios | Prefer synthetic; if real data is used, require separate permissions, duration, and deletion. |
 
-**Sensitivity label không tự quyết định thời hạn lưu.** Một trường CONFIDENTIAL có thể cần xóa ngay khi mục đích chấm dứt hoặc cần giữ thêm theo nghĩa vụ đã xác định. Không áp dụng các mốc cứng như “mọi email giữ một năm” mà không có căn cứ.
+**Sensitivity labels do not independently determine retention period.** A CONFIDENTIAL field may need immediate deletion once purpose ends or longer retention under defined obligations. Do not apply rigid rules like "keep all emails for one year" without basis.
 
-Khi xóa, phải tra data map để xử lý SoR, cache, index, file export, queue/DLQ, log, bên nhận, backup và bản test theo chính sách tương ứng. **Không tuyên bố dữ liệu đã biến mất ở mọi nơi** nếu còn đích chưa đối soát hoặc backup chưa đến vòng đời hết hạn.
+When deleting, consult the data map to handle SoR, caches, indexes, exports, queues/DLQs, logs, recipients, backups, and test copies under their respective policies. **Do not claim data vanished everywhere** if destinations remain unreconciled or backups have not reached expiration.
 
-## 17. Đo lường và kiểm thử khả năng tối thiểu hóa
+## 17. Measuring and Testing Minimization Effectiveness
 
-Không chỉ đếm số field giao diện: cần chứng minh những trường bị loại **không lọt vào API, storage, event và nhà cung cấp**.
+Do not merely count UI fields: prove removed fields **do not slip into APIs, storage, events, or vendors**.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Tạo ticket khi đã đăng nhập | Không yêu cầu nhập lại dữ liệu contact nếu reply trong ứng dụng là đủ. |
-| Gửi thêm homeAddress/birthDate trong request | Backend từ chối hoặc bỏ qua an toàn theo hợp đồng, tuyệt đối không lưu/chuyển tiếp. |
-| Chọn nhánh gọi lại | Chỉ khi đó mới resolve hoặc yêu cầu phone theo policy. |
-| Không chọn gọi lại | Phone không được thu thập chỉ vì frontend có field ẩn. |
-| Form có optional free text | Bỏ trống được nếu không cần; không tự tạo nội dung hoặc lưu placeholder như dữ liệu thật. |
-| Dán token giả vào free text | Không bị in ra log/error tracker; áp dụng quy trình nội dung không mong đợi. |
-| Hủy upload hoặc đóng tab | File và preview tạm được dọn theo chính sách; có sweeper khi crash. |
-| Bật analytics/session replay | Không thu input thô, PII hoặc file upload; kiểm tra dữ liệu thực gửi tới SDK. |
-| Sinh event từ ticket | DTO không tự chứa email, địa chỉ và nội dung ngoài nhu cầu consumer. |
-| Export báo cáo số lượng | Chỉ xuất số liệu phù hợp; không kèm contactEmail hoặc customerMessage. |
-| Quyền xem ticket bị thu hồi | API và đường export không bypass qua endpoint khác. |
-| Người dùng thay đổi contact channel | Bản sao/queue hợp lệ được xem xét cập nhật, không gửi nhầm kênh cũ. |
-| Hết purpose hoặc retention | Xử lý bản nguồn và các bản sao có kết quả đối soát. |
-| Copy dữ liệu sang test | Không tự giảm nhãn; ưu tiên synthetic, nếu có ngoại lệ phải quản trị. |
+| Create ticket while signed in | Does not require re-entering contact data when in-app reply suffices. |
+| Submit extra homeAddress/birthDate in request | Backend rejects or safely drops per contract; strictly never stores or forwards. |
+| Select callback branch | Only then resolves or requests phone per policy. |
+| Do not select callback | Phone is not collected merely because frontend has a hidden field. |
+| Form with optional free text | Can be left blank if unneeded; does not auto-generate content or store placeholders as real data. |
+| Paste fake token into free text | Not printed to logs/error trackers; applies unexpected-content workflow. |
+| Cancel upload or close tab | Temp files and previews cleaned per policy; sweeper handles crashes. |
+| Enable analytics/session replay | Does not capture raw input, PII, or file uploads; verify actual data sent to SDK. |
+| Emit event from ticket | DTO does not automatically include email, address, or text outside consumer need. |
+| Export count report | Exports only appropriate metrics; never includes contactEmail or customerMessage. |
+| Ticket view permission revoked | APIs and export paths cannot be bypassed via another endpoint. |
+| User changes contact channel | Valid copies/queues are reviewed for update; does not send to old channel by mistake. |
+| Purpose or retention expires | Source and copies handled with reconciled results. |
+| Copy data to test | Do not auto-downgrade labels; prefer synthetic; govern any exceptions. |
 
-### Các chỉ số hữu ích
+### Useful Metrics
 
-- **Field necessity coverage:** tỷ lệ field có purposeRef, reason, owner và review state.
-- **Required field ratio:** tỷ lệ required theo nhánh nghiệp vụ, dùng như tín hiệu đánh giá chứ không phải mục tiêu tự thân.
-- **Unknown/extra field rejection:** số request gửi dữ liệu ngoài schema.
-- **Hidden-field transmission:** số trường không hiển thị nhưng vẫn được nhận hoặc gửi.
-- **Excess payload detection:** số API/event/export có trường không nằm trong allowlist theo mục đích.
-- **Draft/upload cleanup:** số artifact tạm quá hạn và số job dọn dẹp lỗi.
-- **Third-party data flow:** số SDK/provider nhận dữ liệu form và tình trạng phê duyệt.
-- **Deletion/retention outcome:** số bản sao chưa xử lý hoặc chưa xác minh.
-- **Form completion/error:** hỗ trợ phát hiện yêu cầu quá mức làm tăng bỏ dở, nhưng không thay phép kiểm tra necessity.
+- **Field necessity coverage:** percentage of fields with purposeRef, reason, owner, and review state.
+- **Required field ratio:** required ratio per business branch, used as an evaluation signal rather than a standalone target.
+- **Unknown/extra field rejection:** count of requests sending out-of-schema data.
+- **Hidden-field transmission:** count of undisplayed fields still received or sent.
+- **Excess payload detection:** count of APIs/events/exports containing fields outside purpose allowlists.
+- **Draft/upload cleanup:** count of expired temp artifacts and failed cleanup jobs.
+- **Third-party data flow:** count of SDKs/providers receiving form data and approval status.
+- **Deletion/retention outcome:** count of unhandled or unverified copies.
+- **Form completion/error:** helps spot excessive requirements causing drop-offs, though does not replace necessity testing.
 
-Không đưa toàn bộ giá trị người dùng nhập vào monitoring chỉ để đo mức tối thiểu. Có thể dùng mã field, loại dữ liệu, số lượng, trạng thái và nguyên nhân từ chối.
+Do not feed full user inputs into monitoring just to measure minimization. Use field IDs, data categories, counts, statuses, and rejection reasons.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Vì sao chưa đúng | Cách sửa |
+| Mistake | Why It Is Incorrect | Fix |
 | --- | --- | --- |
-| Form ít required field nên đã tối thiểu | Optional và field ẩn vẫn có thể thu dữ liệu thừa | Rà soát mọi field/SDK/request theo purpose. |
-| Có cột database nên cho người dùng nhập | Schema không chứng minh nhu cầu tại tác vụ | Thiết kế use case và necessity decision trước. |
-| Ẩn field bằng CSS là không thu | DOM/request/analytics có thể vẫn chứa giá trị | Không tải/khởi tạo/submit field không cần. |
-| Chọn mọi contact point để “linh hoạt” | Tạo thêm bản sao và nguy cơ liên lạc sai mục đích | Chỉ resolve kênh phù hợp khi cần. |
-| Lưu raw request để debug | Tái tạo kho PII và token trong log | Dùng structured audit không chứa payload. |
-| Client kiểm soát schema đầy đủ | Có thể overpost field quyền cao hoặc dữ liệu thừa | Backend allowlist, validation và authorization. |
-| Free text là một field nên ít rủi ro | Có thể chứa rất nhiều loại bí mật | Hướng dẫn, giới hạn, xử lý nội dung không mong đợi. |
-| File upload luôn optional là đủ | Người dùng vẫn có thể gửi giấy tờ không cần | Chỉ bật upload có điều kiện, hạn định dạng và cleanup. |
-| Dùng email hash thì hết dữ liệu cá nhân | Vẫn có thể liên kết hoặc dò đoán | Đánh giá khả năng nhận diện và purpose. |
-| Masking sau khi lưu làm thu thập ban đầu hợp lý | Dữ liệu gốc đã tồn tại trong SoR và bản sao | Hỏi ít hơn, không lưu nếu không cần. |
-| Required chỉ cần frontend xác định | Client có thể sửa điều kiện hoặc bỏ qua | Backend xác minh nhánh nghiệp vụ. |
-| Dùng production data cho test để tiết kiệm công | Tạo bản sao nhạy cảm ngoài mục đích | Ưu tiên dữ liệu giả, ngoại lệ có kiểm soát. |
-| Label cao nghĩa là được giữ lâu | Nhãn phản ánh bảo vệ, không phải thời hạn | Retention theo purpose, nghĩa vụ và hồ sơ. |
-| Chỉ xóa ở bảng chính | Cache, queue, index, file tạm còn bản sao | Data map và delete propagation có đối soát. |
+| Form has few required fields, so it is minimal | Optional and hidden fields can still over-collect | Review all fields/SDKs/requests by purpose. |
+| DB column exists, so let users fill it in | Schema does not prove necessity at the task | Design use cases and necessity decisions first. |
+| Hiding field with CSS means not collecting | DOM/requests/analytics may still carry the value | Do not load/initialize/submit unneeded fields. |
+| Collecting all contact points "for flexibility" | Creates extra copies and risk of off-purpose outreach | Resolve only the appropriate channel when needed. |
+| Saving raw requests for debugging | Recreates PII and token stores in logs | Use structured audits without payloads. |
+| Client enforces full schema | Can overpost privileged fields or excess data | Backend allowlist, validation, and authorization. |
+| Free text is one field so low risk | Can hold many types of secrets | Guide, bound, and handle unexpected content. |
+| Making file upload optional is enough | Users can still send unneeded documents | Enable uploads conditionally; limit formats and cleanup. |
+| Hashing email eliminates personal data | Can still be linked or guessed | Evaluate identifiability and purpose. |
+| Masking after storage justifies initial collection | Raw data already exists in SoR and copies | Ask less; do not store if unneeded. |
+| Only frontend needs to determine required | Clients can alter conditions or bypass | Backend verifies business branch. |
+| Using production data for test saves effort | Creates off-purpose sensitive copies | Prefer synthetic data; govern exceptions. |
+| High label means keep long | Label reflects protection, not duration | Retention by purpose, obligations, and records. |
+| Deleting only from primary table | Caches, queues, indexes, temp files hold copies | Data map and reconciled delete propagation. |
 
-## 19. Tình huống thực hành: tinh gọn form đăng ký bảo hành
+## 19. Practical Scenario: Streamlining a Warranty Registration Form
 
-Một hệ thống có form “Yêu cầu hỗ trợ bảo hành” với các trường:
+A system has a "Warranty Support Request" form with these fields:
 
 ~~~text
 required:
@@ -595,23 +595,23 @@ telemetry:
   errorLogger = logs_request_body
 ~~~
 
-Giả định người dùng đã đăng nhập, sản phẩm đã được liên kết tài khoản, và mục đích ban đầu chỉ là **ghi nhận yêu cầu kiểm tra tình trạng bảo hành và hẹn phản hồi**. Nếu sau đó cần gửi sản phẩm qua bưu điện, ứng dụng sẽ mở nhánh tiếp nhận giao hàng riêng.
+Assume the user is already signed in, the product is already linked to the account, and the initial purpose is solely **recording a warranty eligibility check request and scheduling a reply**. If mailing the product is later required, the app opens a separate shipping intake branch.
 
-### Yêu cầu
+### Requirements
 
-1. Phân nhóm field thành **KEEP, REMOVE, CONDITIONAL, DERIVE_FROM_SOR, PENDING_REVIEW** và giải thích.
-2. Xây dựng payload API tối thiểu cho bước tạo yêu cầu.
-3. Đề xuất cách thu thập thêm địa chỉ/kênh liên hệ **đúng nhánh và đúng thời điểm**.
-4. Chỉ ra những rủi ro từ hidden fields, session replay, error logger và attachment.
-5. Ghi metadata inventory cho ba field quan trọng và đánh giá nhãn theo ngữ cảnh.
-6. Thiết kế test chứng minh không còn field thừa ở frontend, backend, event, log, cache và môi trường test.
-7. Xác định đường retention/xóa sau khi yêu cầu được giải quyết.
+1. Group fields into **KEEP, REMOVE, CONDITIONAL, DERIVE_FROM_SOR, PENDING_REVIEW** and explain.
+2. Construct a minimal API payload for the request creation step.
+3. Propose how to collect address/contact channel **on the right branch and at the right time**.
+4. Identify risks from hidden fields, session replay, error logger, and attachments.
+5. Record inventory metadata for three key fields and evaluate contextual labels.
+6. Design tests proving no excess fields remain across frontend, backend, events, logs, caches, and test environments.
+7. Define retention/deletion paths after the request is resolved.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-**Bước 1 – Đánh giá field.** productSerial có thể cần dưới dạng productRef đã gắn tài khoản; issueDescription có thể cần nhưng nên hỗ trợ chọn reasonCode để giảm free text; preferredContactChannel cần nếu nhiều kênh phản hồi. birthDate, emergencyContactPhone và identityDocumentImage không có lý do rõ cho bước tạo ticket thông thường, nên REMOVE hoặc PENDING_REVIEW nếu bộ phận chính sách có yêu cầu riêng được chứng minh. Email/phone không cần bắt nhập cả hai nếu SoR đã có kênh phù hợp.
+**Step 1 – Field Evaluation.** productSerial may be needed as an account-linked productRef; issueDescription may be needed but should offer reasonCode selection to curb free text; preferredContactChannel is needed if multiple reply channels exist. birthDate, emergencyContactPhone, and identityDocumentImage lack clear justification for routine ticket creation, so REMOVE or PENDING_REVIEW if policy owners establish a verified special requirement. Email/phone need not both be mandatory if the SoR already holds an appropriate channel.
 
-**Bước 2 – API nhỏ.** Có thể dùng productRef, reasonCode, detail chỉ khi cần, replyChannel. Backend lấy accountRef từ phiên xác thực, kiểm tra quyền với sản phẩm, rồi lưu đúng các trường trong contract. Không nhận accountId do client tự chọn như căn cứ truy cập.
+**Step 2 – Small API.** Use productRef, reasonCode, detail only when needed, replyChannel. Backend reads accountRef from the authenticated session, verifies product authorization, and stores only contract fields. Never accept client-supplied accountId as an access basis.
 
 ~~~json
 {
@@ -621,32 +621,32 @@ Giả định người dùng đã đăng nhập, sản phẩm đã được liê
 }
 ~~~
 
-**Bước 3 – Progressive collection.** Nếu người dùng chọn gửi sản phẩm, hỏi địa chỉ giao nhận trong nhánh tiếp theo; nếu cần gọi lại, resolve contactPointRef đã được phép hoặc yêu cầu số mới với validation/verification phù hợp. Không tải toàn bộ savedAddresses lên client để ẩn sau form.
+**Step 3 – Progressive Collection.** If the user selects mailing the product, ask for the shipping address in the subsequent branch; if callback is needed, resolve an authorized contactPointRef or ask for a new number with proper validation/verification. Never preload all savedAddresses to the client hidden behind the form.
 
-**Bước 4 – Dữ liệu ngầm.** Tắt/giới hạn session replay đối với dữ liệu form, không ghi raw request khi lỗi, không tự gửi marketingPreference hoặc allSavedAddresses. File đính kèm chỉ bật khi phục vụ chẩn đoán và có giới hạn định dạng/kích thước/vòng đời.
+**Step 4 – Silent Data.** Disable/restrict session replay on form data, stop logging raw requests on error, and avoid auto-sending marketingPreference or allSavedAddresses. Enable attachments only when diagnostic use requires them, with format/size/lifecycle limits.
 
-**Bước 5 – Phân loại.** productRef có thể liên kết tài khoản; issueDescription có thể chứa thông tin tự do; contactEmail là CONTACT_DATA và có thể nhận diện cá nhân. Đánh giá sensitivity theo nội dung, đường chia sẻ và policy, không gắn tất cả INTERNAL chỉ vì đây là form nội bộ.
+**Step 5 – Classification.** productRef can link to an account; issueDescription can hold free-text details; contactEmail is CONTACT_DATA and can identify an individual. Assess sensitivity by content, sharing paths, and policy—never label everything INTERNAL just because it is an internal form.
 
-**Bước 6 – Kiểm thử.** Thử overposting birthDate/identityDocumentImage, lựa chọn nhánh, hidden-field transmission, analytics/error logs, event payload và file tạm. Xác minh không có đường đọc hoặc export bypass ranh giới quyền.
+**Step 6 – Testing.** Test overposting birthDate/identityDocumentImage, branch selection, hidden-field transmission, analytics/error logs, event payloads, and temp files. Verify no read or export paths bypass permission boundaries.
 
-**Bước 7 – Vòng đời.** Khi yêu cầu kết thúc, chính sách ticket quyết định việc giữ/xóa theo mục đích và nghĩa vụ. Bản nháp, ảnh tạm, email gửi tới nhà cung cấp, queue, log, search index, backup và test có vòng đời/đường xóa tương ứng; báo cáo chỉ hoàn tất khi từng phạm vi được đối soát hoặc ghi ngoại lệ.
+**Step 7 – Lifecycle.** Once the request closes, ticket policies determine retention/deletion per purpose and obligations. Drafts, temp photos, emails sent to providers, queues, logs, search indexes, backups, and tests have matching lifecycles/deletion paths; reporting completes only when each scope is reconciled or exceptions are logged.
 
-## 20. Checklist tự đánh giá
+## 20. Self-Assessment Checklist
 
-- Tôi có mô tả được **form field tối thiểu khác optional field, masking và retention**?
-- Tôi bắt đầu thiết kế từ **tác vụ và mục đích**, không chép nguyên cấu trúc database?
-- Mỗi field đều có **necessity reason, purposeRef, owner, điều kiện thu thập và độ chi tiết cần thiết**?
-- Tôi đã xem xét **bỏ, hoãn, hỏi theo nhánh, dùng tham chiếu hoặc dữ liệu từ SoR** trước khi tạo ô mới?
-- Required field có được xác định **theo điều kiện nghiệp vụ thực**, không phải sở thích thiết kế?
-- Có giới hạn và hướng dẫn cho **free text, upload và các dữ liệu ngoài dự kiến**?
-- Frontend không tải/gửi **hidden field, autofill hoặc dữ liệu từ các nhánh chưa được chọn**?
-- Backend có **allowlist, type validation, mass-assignment protection và authorization**?
-- Tôi có biết những dữ liệu nào bị thu qua **analytics, session replay, error tracker và widget bên thứ ba**?
-- API, event, file export, log, cache và index có **trường tối thiểu theo purpose**?
-- Contact data, định danh, bí mật và nội dung tự do có **nhãn và quyền tương ứng**, nhưng nhãn không thay phép kiểm tra necessity?
-- Có chính sách riêng cho **form draft, upload tạm, queue/DLQ, backup và dữ liệu kiểm thử**?
-- Retention/xóa dựa trên **mục đích, loại hồ sơ, nghĩa vụ và trigger**, không lấy từ nhãn?
-- Tôi có test tự động cho **overposting, conditional fields, hidden capture, raw log và delete propagation**?
-- Mỗi thay đổi schema hoặc mục đích có kích hoạt **field review và versioning** trước khi phát hành?
+- Can I explain how **minimal form fields differ from optional fields, masking, and retention**?
+- Did I start designing from **task and purpose**, not by copying the database structure?
+- Does every field have a **necessity reason, purposeRef, owner, collection condition, and needed granularity**?
+- Did I consider **removing, deferring, branch-asking, referencing, or sourcing from SoR** before adding a new input?
+- Are required fields determined by **real business conditions**, not design preference?
+- Are there limits and guidance for **free text, uploads, and unexpected data**?
+- Does the frontend avoid loading/sending **hidden fields, autofill, or data from unselected branches**?
+- Does the backend enforce **allowlists, type validation, mass-assignment protection, and authorization**?
+- Do I know what data is collected via **analytics, session replay, error trackers, and third-party widgets**?
+- Do APIs, events, file exports, logs, caches, and indexes have **purpose-minimal fields**?
+- Do contact data, identifiers, secrets, and free text carry **appropriate labels and permissions**, without labels replacing necessity checks?
+- Are there separate policies for **form drafts, temp uploads, queues/DLQs, backups, and test data**?
+- Is retention/deletion based on **purpose, record type, obligations, and triggers**, rather than derived from labels?
+- Do I have automated tests for **overposting, conditional fields, hidden capture, raw logs, and delete propagation**?
+- Does every schema or purpose change trigger **field review and versioning** before release?
 
-**Kết quả học tập mong đợi:** người học có thể đánh giá sự cần thiết của từng trường trong một biểu mẫu, thiết kế required/optional/conditional phù hợp với mục đích, chọn độ chi tiết vừa đủ, tận dụng tham chiếu tới nguồn dữ liệu có thẩm quyền thay vì sao chép giá trị nhạy cảm, bảo đảm frontend và backend chỉ nhận các field được duyệt, đồng thời kiểm chứng việc phân loại, hạn chế chia sẻ, masking, logging, retention, xóa và bảo vệ bản sao/dữ liệu kiểm thử trong toàn bộ vòng đời thu thập.
+**Expected Learning Outcome:** learners can evaluate the necessity of each field in a form, design required/optional/conditional rules aligned with purpose, choose sufficient granularity, leverage references to authoritative data sources instead of copying sensitive values, ensure both frontend and backend accept only approved fields, and verify classification, sharing restrictions, masking, logging, retention, deletion, and protection of copies/test data throughout the collection lifecycle.

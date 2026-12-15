@@ -1,144 +1,144 @@
-# Dữ liệu lưu cục bộ trên thiết bị
+# Local Data Stored on Devices
 
-Một ứng dụng di động có thể không gửi một bản ghi nào lên máy chủ nhưng vẫn tạo rủi ro quyền riêng tư: ứng dụng lưu địa chỉ người dùng trong SQLite, giữ bản xem trước ảnh trong cache, để refresh token trong file cấu hình, hoặc đưa dữ liệu nhạy cảm vào bản sao lưu đám mây. Khi điện thoại bị mất, được dùng chung, bị sao lưu, bị can thiệp hoặc khi người dùng đăng xuất, các bản sao đó có thể tồn tại lâu hơn mục đích ban đầu.
+A mobile application might never send a single record to a server and still create privacy risks: the app saves user addresses in SQLite, keeps photo previews in cache, leaves refresh tokens in config files, or includes sensitive data in cloud backups. When a phone is lost, shared, backed up, tampered with, or when the user logs out, those copies may persist longer than the original purpose.
 
-Trong chương **Ứng dụng di động và thiết bị** của mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, chủ đề **dữ liệu lưu cục bộ trên thiết bị** yêu cầu áp dụng **Privacy by Design** ngay từ lúc lựa chọn nơi lưu: xác định mục đích, tối thiểu hóa dữ liệu, giới hạn truy cập, thông báo minh bạch, quản lý việc sao lưu và chia sẻ, đặt thời hạn lưu/xóa, hỗ trợ quyền chủ thể dữ liệu và đánh giá tác động quyền riêng tư khi cần.
+In the **Mobile Applications and Devices** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, the topic of **local data stored on devices** requires applying **Privacy by Design** from the moment storage locations are chosen: purpose specification, data minimization, access restriction, transparent notice, backup and sharing management, retention/deletion limits, supporting data subject rights, and conducting privacy impact assessments when needed.
 
-**Câu hỏi xuyên suốt:** «Dữ liệu này có thực sự phải nằm trên thiết bị không; nếu có, nó được bảo vệ, sao lưu, truy cập, đồng bộ và xóa như thế nào?»
+**Guiding question:** "Does this data truly need to reside on the device; if so, how is it protected, backed up, accessed, synced, and deleted?"
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, người học có thể:
+After studying this lesson, learners will be able to:
 
-1. Nhận diện các nơi dữ liệu cá nhân có thể tồn tại trên Android và iOS: preferences, database, file, cache, WebView, log, ảnh thu nhỏ, bản sao lưu, clipboard và vùng chia sẻ.
-2. Chọn nơi lưu theo mức nhạy cảm, yêu cầu offline và thời hạn cần thiết; phân biệt **app sandbox** với **lưu trữ bí mật an toàn**.
-3. Giải thích cách dùng Android Keystore và iOS Keychain, cơ chế bảo vệ tệp và quản trị khóa mà không coi mã hóa là bảo đảm tuyệt đối.
-4. Thiết kế đăng xuất, đổi tài khoản, thu hồi phiên, đồng bộ và xóa dữ liệu, kể cả dữ liệu phụ trong cache và backup.
-5. Xây dựng checklist và các phép kiểm thử thực tế cho nguy cơ lộ dữ liệu cục bộ.
+1. Identify places where personal data can exist on Android and iOS: preferences, databases, files, caches, WebView, logs, thumbnails, backups, clipboard, and shared storage.
+2. Select storage locations based on sensitivity, offline needs, and required retention; distinguish **app sandbox** from **secure secret storage**.
+3. Explain how to use Android Keystore and iOS Keychain, file protection mechanisms, and key management without treating encryption as an absolute guarantee.
+4. Design logout, account switching, session revocation, sync, and data deletion—including secondary data in caches and backups.
+5. Build checklists and practical tests for local data exposure risks.
 
-## 2. Dữ liệu cục bộ là gì và thường nằm ở đâu?
+## 2. What Is Local Data and Where Does It Usually Reside?
 
-**Dữ liệu lưu cục bộ** là thông tin mà ứng dụng, thư viện hoặc hệ điều hành ghi trên bộ nhớ thiết bị để có thể dùng lại sau khi thao tác hiện tại kết thúc. Nó có thể là dữ liệu được người dùng nhập, dữ liệu tải về, dữ liệu tạm hoặc thông tin suy ra từ hành vi.
+**Locally stored data** is information written to device storage by an app, library, or OS for reuse after the current operation completes. It can be user-entered data, downloaded data, temporary data, or behaviorally inferred information.
 
-| Vị trí | Ví dụ | Rủi ro quyền riêng tư |
+| Location | Examples | Privacy Risk |
 |---|---|---|
-| **Preferences / Settings** | Ngôn ngữ, tùy chọn giao diện, trạng thái onboarding. | Vô tình lưu token, email, trạng thái sức khỏe hoặc ID lâu dài dưới dạng rõ. |
-| **Database cục bộ** | Room/SQLite, Core Data/SwiftData, bản nháp, danh sách offline. | Bản ghi đầy đủ, index, file WAL/journal hoặc dữ liệu cũ còn tồn tại. |
-| **App-private files** | PDF tải về, ảnh, hóa đơn, tệp JSON. | Tệp rõ nội dung cá nhân, sao lưu không mong muốn hoặc đường dẫn bị chia sẻ. |
-| **Cache** | Thumbnail ảnh, kết quả API, bản đồ offline, tệp tạm. | Bản sao bị bỏ quên, không được xóa khi đối tượng chính hết hạn. |
-| **Secure storage** | Refresh token, khóa/secret được phép giữ trên thiết bị. | Chọn sai lớp bảo vệ, vòng đời khóa hoặc thao tác khi thiết bị đã mở khóa. |
-| **WebView / browser storage** | Cookie, localStorage, IndexedDB, Cache Storage. | ID tracking, dữ liệu đăng nhập hoặc bản sao nội dung web không nằm trong database chính của app. |
-| **Logs / crash reports** | URL, exception, request body, device identifier. | PII/secret được gửi sang hệ thống thu thập lỗi và nhà cung cấp bên ngoài. |
-| **Shared / exported storage** | Ảnh lưu vào thư viện, tài liệu được xuất qua Share Sheet, tệp chia sẻ. | Ứng dụng khác, bản sao đám mây, người dùng khác có thể tiếp cận. |
-| **Backup / sync** | Bản sao lưu thiết bị, đồng bộ tài khoản, app groups. | Dữ liệu tiếp tục tồn tại ngoài thiết bị gốc hoặc được chuyển sang thiết bị khác. |
+| **Preferences / Settings** | Language, UI theme, onboarding state. | Accidentally storing tokens, emails, health status, or persistent IDs in plaintext. |
+| **Local Database** | Room/SQLite, Core Data/SwiftData, drafts, offline lists. | Full records, indexes, WAL/journal files, or stale deleted data lingering. |
+| **App-private Files** | Downloaded PDFs, photos, invoices, JSON files. | Plaintext personal contents, unwanted backups, or shared paths. |
+| **Cache** | Image thumbnails, API responses, offline maps, temp files. | Forgotten copies not deleted when primary objects expire. |
+| **Secure Storage** | Refresh tokens, keys/secrets permitted on device. | Wrong protection class, key lifecycle issues, or exposure while unlocked. |
+| **WebView / Browser Storage** | Cookies, localStorage, IndexedDB, Cache Storage. | Tracking IDs, login data, or web copies outside the app's main database. |
+| **Logs / Crash Reports** | URLs, exceptions, request bodies, device identifiers. | PII/secrets transmitted to error-tracking systems and external vendors. |
+| **Shared / Exported Storage** | Photos saved to gallery, documents exported via Share Sheet, shared files. | Accessible to other apps, cloud copies, or other users. |
+| **Backup / Sync** | Device backups, account sync, app groups. | Data persists outside the original device or migrates to another device. |
 
-Một tệp không nằm trong thư mục tài liệu chính **không có nghĩa là dữ liệu không còn tồn tại**. SDK quảng cáo, thư viện phân tích, bộ nhớ WebView và cơ chế tự động chụp/khôi phục của hệ điều hành có thể tạo các bản sao riêng.
+A file absent from the main documents directory **does not mean the data no longer exists**. Ad SDKs, analytics libraries, WebView storage, and OS snapshot/restore mechanisms can create separate copies.
 
-### 2.1. Dữ liệu cá nhân không chỉ là họ tên
+### 2.1. Personal Data Is More Than Full Names
 
-Định danh trực tiếp như email, số điện thoại, địa chỉ giao hàng và ảnh người dùng dễ nhận thấy. Nhưng mã tài khoản, chuỗi hoạt động, ID thiết bị, lịch sử vị trí, tên file, metadata ảnh hoặc tổ hợp timestamp và tọa độ cũng có thể cho phép nhận dạng một người khi kết hợp nguồn khác.
+Direct identifiers like emails, phone numbers, shipping addresses, and user photos are obvious. However, account IDs, activity sequences, device IDs, location histories, filenames, photo metadata, or combinations of timestamps and coordinates can also identify a person when combined with other sources.
 
-**Mã ngẫu nhiên không tự động là dữ liệu vô danh.** Một ID được giữ ổn định trên thiết bị và đồng bộ với tài khoản vẫn có thể liên kết hành vi. Đánh giá nên xem cả *khả năng liên kết*, *mục đích xử lý* và *người có quyền truy cập*.
+**A random ID is not automatically anonymous data.** An ID persisted steadily on a device and synced with an account can still link behavior. Assessments must consider *linkability*, *processing purpose*, and *who has access*.
 
-## 3. Phân loại dữ liệu trước khi quyết định lưu
+## 3. Classify Data Before Deciding Where to Store It
 
-Bước đầu tiên là lập **bản đồ trường dữ liệu** theo mục đích; không quyết định nơi lưu chỉ dựa trên việc một API lưu trữ thuận tiện.
+The first step is creating a **data field map** by purpose; never choose storage merely because a storage API is convenient.
 
-| Nhóm dữ liệu | Ví dụ | Gợi ý xử lý |
+| Data Category | Examples | Handling Suggestion |
 |---|---|---|
-| **Công khai / ít nhạy cảm** | Mã ngôn ngữ `vi`, chế độ sáng/tối. | Preferences thông thường; vẫn có giới hạn thời hạn và phạm vi đồng bộ. |
-| **Dữ liệu cá nhân thông thường** | Tên hiển thị, giỏ hàng, lịch sử tìm kiếm. | Chỉ lưu khi cần; app-private storage, giảm độ chi tiết và xóa theo vòng đời. |
-| **Dữ liệu nhạy cảm hoặc có tác động cao** | Tài liệu y tế, tài chính, vị trí chính xác, ảnh giấy tờ, cuộc trò chuyện riêng. | Chứng minh nhu cầu offline; giới hạn người truy cập; cân nhắc mã hóa cấp ứng dụng và bảo vệ tệp theo nền tảng. |
-| **Thông tin xác thực / bí mật** | Refresh token, credential, khóa dùng để mở dữ liệu. | Keychain/Keystore và cơ chế quản trị khóa chuyên dụng; không đưa vào preferences, log hoặc clipboard. |
-| **Dữ liệu tái tạo được** | Thumbnail, API cache, trang sản phẩm tải về. | Cache có TTL và khả năng xóa; tránh sao lưu mặc định nếu có thể tái tạo. |
-| **Dữ liệu do người dùng chủ động tạo** | Bản nháp chưa đồng bộ, ghi chú offline. | Thiết kế độ bền dữ liệu, thông báo về đồng bộ/backup, tránh xóa bất ngờ khi logout. |
+| **Public / Low-sensitivity** | Language code `vi`, light/dark mode. | Standard preferences; still enforce retention and sync scope limits. |
+| **Ordinary personal data** | Display name, shopping cart, search history. | Store only if needed; app-private storage, reduce granularity, and delete per lifecycle. |
+| **Sensitive or high-impact data** | Medical/financial documents, precise location, ID photos, private chats. | Justify offline need; restrict access; consider app-level encryption and platform file protection. |
+| **Credentials / Secrets** | Refresh tokens, credentials, keys unlocking data. | Keychain/Keystore and dedicated key management; never in preferences, logs, or clipboard. |
+| **Rebuildable data** | Thumbnails, API cache, downloaded product pages. | Cache with TTL and purge capability; avoid default backup if regenerable. |
+| **User-generated data** | Unsynced drafts, offline notes. | Design durability, disclose sync/backup behavior, avoid unexpected wipe on logout. |
 
-**Hai chiều cần đánh giá độc lập:** *độ nhạy* và *giá trị nếu mất dữ liệu*. Một bản nháp ít nhạy cảm có thể rất quan trọng đối với người dùng; một thumbnail nhạy cảm có thể dễ tái tạo. Chính sách xóa phải giải quyết cả rủi ro lộ lọt lẫn nguy cơ mất dữ liệu ngoài ý muốn.
+**Two independent dimensions to evaluate:** *sensitivity* and *impact of data loss*. A low-sensitivity draft may be vital to the user; a sensitive thumbnail may be easy to regenerate. Deletion policies must address both leakage risks and unintended data loss.
 
-### 3.1. Mô hình ra quyết định khi thêm một trường
+### 3.1. Decision Model When Adding a Field
 
-Với mỗi trường, ghi tối thiểu:
+For each field, document at least:
 
-1. **Mục đích:** tính năng nào cần dữ liệu này?
-2. **Nguồn:** người dùng cung cấp, API trả về, hay SDK tự tạo?
-3. **Mức chi tiết:** có thể thay địa chỉ đầy đủ bằng mã vùng, vị trí chính xác bằng khu vực?
-4. **Lưu cục bộ hay tính lại:** có thực sự phải tồn tại qua nhiều phiên không?
-5. **Thời hạn:** đến hết request, phiên, sau một số ngày, hay cho đến khi người dùng xóa?
-6. **Bên truy cập:** chỉ ứng dụng, tiện ích mở rộng, hệ thống chia sẻ, backup hay SDK bên thứ ba?
-7. **Khả năng xóa:** cách xóa ở dữ liệu gốc, cache, index, file tạm, bản sao đồng bộ và bản sao lưu.
+1. **Purpose:** which feature needs this data?
+2. **Source:** user-provided, API-returned, or SDK-generated?
+3. **Granularity:** can full address be replaced by area code, or precise location by region?
+4. **Store locally or recompute:** does it truly need to persist across sessions?
+5. **Retention:** until end of request, session, N days, or user deletion?
+6. **Accessible parties:** app only, extensions, share sheets, backups, or third-party SDKs?
+7. **Deletability:** how to delete from primary storage, caches, indexes, temp files, synced copies, and backups.
 
-Nếu không thể giải thích rõ mục đích và thời hạn, chưa nên lưu trường đó lâu dài.
+If purpose and retention cannot be clearly explained, do not store the field long-term.
 
-## 4. Mô hình đe dọa của lưu trữ trên thiết bị
+## 4. Threat Model for On-Device Storage
 
-**App-private/sandbox storage** cung cấp cách ly giữa ứng dụng trong điều kiện hệ điều hành hoạt động bình thường. Nó không giải quyết hết mọi tình huống.
+**App-private/sandbox storage** isolates apps under normal OS operation. It does not solve every scenario.
 
-| Tình huống | Điều có thể xảy ra | Kiểm soát cần xem xét |
+| Scenario | What Can Happen | Controls to Consider |
 |---|---|---|
-| Điện thoại bị mất khi **khóa màn hình** | Bên giữ thiết bị cố truy cập dữ liệu lưu. | Mã hóa thiết bị, khóa màn hình, lớp bảo vệ file/secret và giới hạn phiên. |
-| Điện thoại bị lấy khi **đã mở khóa** | Người cầm máy có thể dùng UI hoặc phiên còn hoạt động. | Xác thực lại hành động nhạy cảm, khóa ứng dụng theo rủi ro, thu hồi phiên từ xa khi phù hợp. |
-| Thiết bị bị **root/jailbreak** hoặc có phần mềm độc hại quyền cao | Sandbox và các cơ chế bảo vệ có thể bị vượt qua. | Hạn chế lượng dữ liệu offline, khóa/phiên ngắn, tín hiệu rủi ro thiết bị, giám sát bất thường. |
-| Tệp bị **xuất ra vùng chia sẻ** | Ứng dụng khác, thư viện ảnh hoặc đồng bộ đám mây có thể giữ bản sao. | Xuất có chủ đích, cảnh báo người dùng, giới hạn metadata; không giả định có thể thu hồi mọi bản sao. |
-| **Backup/restore** thiết bị | Dữ liệu quay lại sau khi đã xóa ở ứng dụng hoặc chuyển sang thiết bị khác. | Quy tắc backup, dữ liệu không được backup, chính sách retention và kiểm thử khôi phục. |
-| **Đổi tài khoản** trên cùng điện thoại | Người dùng sau thấy dữ liệu tài khoản trước. | Phân vùng cache theo tài khoản, dọn dữ liệu trước khi mở tài khoản mới. |
-| **SDK hoặc log** giữ bản sao | Dữ liệu truyền khỏi phạm vi ứng dụng. | Kiểm kê SDK, chính sách telemetry, chặn ghi PII/secret, kiểm soát nhà cung cấp. |
+| Phone lost while **locked** | Possessor attempts to extract stored data. | Device encryption, screen lock, file/secret protection classes, and session limits. |
+| Phone taken while **unlocked** | Possessor can use active UI or sessions. | Re-authenticate sensitive actions, risk-based app lock, remote session revocation when appropriate. |
+| Device **rooted/jailbroken** or has privileged malware | Sandbox and protections can be bypassed. | Minimize offline data, short keys/sessions, device risk signals, anomaly monitoring. |
+| File **exported to shared area** | Other apps, photo libraries, or cloud sync retain copies. | Intentional export, user warnings, strip metadata; do not assume all copies can be recalled. |
+| Device **backup/restore** | Data returns after app deletion or transfers to another device. | Backup rules, non-backed-up exclusions, retention policy, and restore testing. |
+| **Account switch** on same phone | Next user sees previous account's data. | Partition caches by account, purge data before opening new account. |
+| **SDK or logs** keep copies | Data leaves app boundary. | SDK inventory, telemetry policy, block PII/secret logging, vendor governance. |
 
-Không có một biện pháp đơn lẻ phù hợp mọi đối thủ. Ví dụ, mã hóa tệp bằng khóa được giải trong lúc ứng dụng đang hoạt động giúp giảm một số rủi ro khi thiết bị khóa, nhưng không thể ngăn hoàn toàn mã độc có quyền cao hoặc việc người dùng đã mở khóa bị lừa xuất dữ liệu.
+No single measure fits every adversary. For instance, encrypting files with keys decrypted while the app runs reduces some locked-device risks, yet cannot fully stop privileged malware or an unlocked user tricked into exporting data.
 
-## 5. Những nơi lưu chính trên Android và iOS
+## 5. Primary Storage Locations on Android and iOS
 
 ### 5.1. Android
 
-Các cơ chế thường gặp:
+Common mechanisms:
 
-- **App-specific internal storage:** tệp riêng của app trong sandbox; phù hợp dữ liệu ứng dụng có kiểm soát quyền truy cập. `MODE_PRIVATE` giới hạn truy cập tệp qua API ứng dụng, nhưng **không mã hóa nội dung ở cấp ứng dụng**.
-- **DataStore / SharedPreferences:** giá trị cấu hình đơn giản. DataStore có lợi cho quản lý dữ liệu bất đồng bộ và cập nhật an toàn, nhưng bản thân nó **không phải kho bí mật được bảo vệ bằng khóa phần cứng**.
-- **Room / SQLite:** dữ liệu offline có cấu trúc. Cần xem xét mã hóa nếu mức nhạy cảm yêu cầu và kiểm tra tệp phụ, WAL, migration và bản sao.
-- **Cache directory:** dữ liệu tạm có thể bị hệ điều hành dọn, nhưng không có bảo đảm rằng cache sẽ bị xóa đúng thời điểm mà nghiệp vụ cần.
-- **Android Keystore:** quản lý khóa mật mã, có thể được bảo vệ bởi phần cứng trên một số thiết bị/cấu hình. Khóa thường được dùng để mã hóa dữ liệu lưu ở nơi khác; Keystore không phải API lưu một cơ sở dữ liệu tùy ý.
-- **Shared/external storage, MediaStore, content URI:** thuận tiện khi người dùng chủ động chia sẻ/xuất, nhưng thay đổi phạm vi ứng dụng và các bản sao có thể quản lý được.
+- **App-specific internal storage:** app-private files inside the sandbox; suitable for access-controlled app data. `MODE_PRIVATE` restricts file access via app APIs, yet **does not apply app-level content encryption**.
+- **DataStore / SharedPreferences:** simple config values. DataStore improves async management and safe updates, yet itself **is not a hardware-key-backed secret store**.
+- **Room / SQLite:** structured offline data. Consider encryption if sensitivity demands and check auxiliary files, WAL, migrations, and copies.
+- **Cache directory:** temp data that the OS may purge, but there is no guarantee caches are cleared at the exact time business rules require.
+- **Android Keystore:** manages cryptographic keys, which can be hardware-backed on certain devices/configs. Keys typically encrypt data stored elsewhere; Keystore is not an API for arbitrary database storage.
+- **Shared/external storage, MediaStore, content URIs:** convenient when users actively share/export, but alters app scope and manageability of copies.
 
-Android hiện đại cung cấp các cơ chế mã hóa ở cấp hệ thống, nhưng ứng dụng vẫn cần xem xét dữ liệu có thể lộ khi thiết bị mở khóa, qua backup hoặc trong quá trình ứng dụng xử lý.
+Modern Android provides system-level encryption, yet apps must still account for exposure while unlocked, through backups, or during in-app processing.
 
 ### 5.2. iOS / iPadOS
 
-Các cơ chế thường gặp:
+Common mechanisms:
 
-- **UserDefaults:** cấu hình nhỏ, không phù hợp với mật khẩu, token và bí mật.
-- **Application container:** Documents, Library/Application Support và Library/Caches; lựa chọn nơi lưu theo việc dữ liệu cần bền vững, tái tạo được hoặc có cần sao lưu không.
-- **Core Data / SwiftData / SQLite:** lưu cấu trúc offline; phải đánh giá bảo vệ tệp cơ sở dữ liệu, file phụ và vòng đời các bản ghi.
-- **File Data Protection:** gán lớp bảo vệ tệp theo khả năng truy cập khi thiết bị khóa/mở; mức bảo vệ phù hợp phụ thuộc nhu cầu chạy nền và trải nghiệm.
-- **Keychain:** lưu credential, secret và một số dữ liệu nhỏ có độ nhạy cao với chính sách truy cập thích hợp. Một số lớp bảo vệ hỗ trợ ràng buộc với trạng thái thiết bị và hạn chế di chuyển giữa thiết bị.
-- **App Groups, Share Extensions, Files, Photos và iCloud:** có thể mở rộng phạm vi nơi dữ liệu xuất hiện; phải kiểm soát mục đích và quyền liên quan.
+- **UserDefaults:** small configs; unsuitable for passwords, tokens, and secrets.
+- **Application container:** Documents, Library/Application Support, and Library/Caches; choose locations based on durability, regenerability, and backup needs.
+- **Core Data / SwiftData / SQLite:** structured offline storage; evaluate database file protection, auxiliary files, and record lifecycles.
+- **File Data Protection:** assigns file protection classes controlling access when locked/unlocked; appropriate levels depend on background tasks and UX.
+- **Keychain:** stores credentials, secrets, and small high-sensitivity items with proper accessibility policies. Certain protection classes bind to device state and restrict cross-device migration.
+- **App Groups, Share Extensions, Files, Photos, and iCloud:** can expand where data appears; control purposes and related permissions.
 
-Không mặc định rằng dữ liệu trong Keychain bị xóa khi ứng dụng gỡ cài đặt, hoặc mọi dữ liệu trong Documents đều không được sao lưu. Hành vi thực tế phụ thuộc API, cấu hình, nền tảng và loại dữ liệu; thiết kế phải kiểm thử trên phiên bản mục tiêu.
+Never assume Keychain items are automatically deleted on app uninstall, or that Documents data is never backed up. Actual behavior depends on APIs, configuration, OS, and data types; designs must be tested on target versions.
 
-### 5.3. So sánh quyết định lưu trữ
+### 5.3. Storage Decision Comparison
 
-| Nhu cầu | Android | iOS/iPadOS | Ghi nhớ |
+| Need | Android | iOS/iPadOS | Remember |
 |---|---|---|---|
-| Lưu ngôn ngữ/giao diện | DataStore/preferences. | UserDefaults. | Không đưa bí mật vào kho cấu hình. |
-| Lưu refresh token | Cơ chế bảo vệ token/khóa dựa trên Android Keystore, theo thiết kế bảo mật phù hợp. | Keychain với accessibility phù hợp. | Token phải có cơ chế thu hồi từ máy chủ. |
-| Lưu hồ sơ offline nhạy cảm | App-private DB/file, mã hóa và khóa quản lý phù hợp khi cần. | App container + Data Protection; cân nhắc mã hóa cấp ứng dụng khi cần. | Kiểm tra backup, bản sao và lúc thiết bị mở khóa. |
-| Lưu cache có thể tải lại | Cache directory, TTL và cleanup. | Library/Caches, TTL và cleanup. | Không dựa hoàn toàn vào OS để xóa đúng thời hạn. |
-| Người dùng chủ động xuất tệp | API chia sẻ có cấp quyền phù hợp. | Share Sheet/Files theo hành động người dùng. | Sau xuất, app không kiểm soát hết bản sao bên ngoài. |
+| Save language/theme | DataStore / preferences. | UserDefaults. | Keep secrets out of config stores. |
+| Save refresh token | Token/key protection mechanism based on Android Keystore per sound security design. | Keychain with appropriate accessibility. | Tokens must support server-side revocation. |
+| Save sensitive offline records | App-private DB/files, appropriate encryption and key management when needed. | App container + Data Protection; consider app-level encryption when needed. | Check backups, copies, and unlocked-device exposure. |
+| Save reloadable cache | Cache directory, TTL, and cleanup. | Library/Caches, TTL, and cleanup. | Do not rely solely on OS to purge on schedule. |
+| User actively exports file | Permission-scoped sharing APIs. | Share Sheet / Files on user action. | Post-export, app loses full control over external copies. |
 
-## 6. Mã hóa và quản trị khóa: tách «dữ liệu» khỏi «bí mật»
+## 6. Encryption and Key Management: Separating "Data" From "Secrets"
 
-**Mã hóa dữ liệu lưu (at rest)** có thể bảo vệ bản sao file/database khi không có khóa giải mã. Nhưng chính sách tốt còn cần:
+**Encryption at rest** protects file/database copies when decryption keys are absent. Sound policy also requires:
 
-1. Chọn dữ liệu đáng lưu; dữ liệu không thu thập/lưu sẽ không có bản sao bị lộ.
-2. Lưu khóa hoặc secret bằng cơ chế chuyên dụng của nền tảng; không hardcode khóa trong ứng dụng, không lưu khóa bên cạnh ciphertext.
-3. Dùng thuật toán và thư viện được kiểm định/phù hợp với nền tảng; nếu tự mã hóa nội dung, ưu tiên **authenticated encryption** (ví dụ AES-GCM) với nonce/IV hợp lệ, không tái sử dụng nonce cùng khóa.
-4. Kiểm soát lúc nào được giải mã và ai trong ứng dụng có thể yêu cầu giải mã.
-5. Tính đến việc khóa có thể bị mất/không di chuyển sau backup hoặc cài lại ứng dụng; thiết kế khôi phục theo mục đích và giới hạn quyền.
-6. Có chiến lược xoay/thu hồi khóa, logout, migration và xóa dữ liệu.
+1. Selecting what is worth storing; data neither collected nor stored has no copies to leak.
+2. Storing keys or secrets via dedicated platform mechanisms; never hardcode keys in the app or store keys alongside ciphertext.
+3. Using vetted/platform-appropriate algorithms and libraries; if encrypting content directly, prefer **authenticated encryption** (e.g., AES-GCM) with valid nonces/IVs, never reusing a nonce with the same key.
+4. Controlling when decryption occurs and which app components can request it.
+5. Accounting for keys that may be lost or non-migratable after backup or reinstall; design recovery per purpose and access limits.
+6. Having strategies for key rotation/revocation, logout, migration, and data deletion.
 
-**Phân biệt:** Android Keystore/iOS Keychain hỗ trợ bảo vệ khóa và bí mật, nhưng **không làm mọi file trong app tự được mã hóa theo chính sách riêng**. Mã hóa cũng không thay thế xác thực, phân quyền, chống log rò rỉ hoặc chính sách xóa.
+**Distinction:** Android Keystore / iOS Keychain protect keys and secrets, yet **do not automatically encrypt every app file under custom policies**. Encryption also does not replace authentication, authorization, anti-leak logging, or deletion policies.
 
-### 6.1. Ví dụ iOS: giữ token trong Keychain
+### 6.1. iOS Example: Storing a Token in Keychain
 
-Mẫu Swift minh họa cách lưu một refresh token giả lập bằng Keychain với lớp truy cập `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, nhấn mạnh dữ liệu chỉ cần khả dụng khi thiết bị đang mở khóa và không được thiết kế để chuyển sang thiết bị khác. Cần cân nhắc loại tác vụ nền, chính sách đăng nhập và yêu cầu khôi phục thực tế trước khi chọn lớp này.
+This Swift sample illustrates saving a mock refresh token in Keychain with accessibility class `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, emphasizing availability only while unlocked and no cross-device migration. Evaluate background tasks, login policies, and recovery requirements before choosing this class.
 
 ```swift
 import Foundation
@@ -195,46 +195,46 @@ struct TokenStore {
 }
 ```
 
-**Giới hạn:** Ví dụ là minh họa Keychain API, không phải giải pháp xác thực đầy đủ. Khi lưu token mới, cần đồng bộ cách cập nhật thuộc tính Keychain nếu chính sách accessibility thay đổi; phải bổ sung hàm đọc, xử lý lỗi và test theo cấu hình thiết bị. Đặc biệt, xóa token tại client **không thay thế thu hồi/đặt hết hạn token phía máy chủ**. Không ghi giá trị token vào log, crash report hoặc analytics.
+**Limitations:** This example demonstrates the Keychain API, not a complete auth solution. When updating tokens, also update Keychain accessibility attributes if policy changes; add read functions, error handling, and device-config tests. Specifically, deleting client tokens **does not replace server-side token revocation/expiration**. Never write token values to logs, crash reports, or analytics.
 
-### 6.2. Android: quản lý khóa và ciphertext theo lớp
+### 6.2. Android: Layered Key and Ciphertext Management
 
-Luồng thiết kế thường là:
+A typical design flow:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu cần bảo vệ"] --> B["Mã hóa xác thực bằng khóa ứng dụng"]
-    C["Android Keystore: quản lý khóa"] --> B
-    B --> D["Ciphertext + IV/metadata vào app-private storage"]
-    D --> E["Giải mã qua khóa khi được phép"]
+    A["Data to protect"] --> B["Authenticated encryption with app key"]
+    C["Android Keystore: key management"] --> B
+    B --> D["Ciphertext + IV/metadata in app-private storage"]
+    D --> E["Decrypt via key when authorized"]
     C --> E
 ```
 
-**Nguyên tắc triển khai:** Sử dụng API mật mã được hỗ trợ của Android/Android Keystore hoặc thư viện đã được đánh giá. Với AES-GCM, IV/nonce phải được tạo theo quy tắc an toàn và không được tái sử dụng cùng khóa; lưu IV cạnh ciphertext thường chấp nhận được, nhưng **không lưu khóa bí mật ở đó**. Kiểm tra hành vi khi khóa bị xóa, thiết bị thay đổi xác thực, ứng dụng bị gỡ/cài lại hoặc restore một ciphertext mà khóa giải mã không còn.
+**Implementation principles:** Use supported Android / Android Keystore cryptographic APIs or vetted libraries. For AES-GCM, generate IVs/nonces securely and never reuse them with the same key; storing IVs beside ciphertext is generally acceptable, but **never store secret keys there**. Test behavior when keys are deleted, device auth changes, app is reinstalled, or ciphertext is restored without its decryption key.
 
-Không tự xây thuật toán mã hóa bằng cách XOR, Base64, băm một chiều hay «giấu» giá trị trong source. Base64 chỉ là mã hóa biểu diễn, không bảo vệ bí mật.
+Never roll custom encryption using XOR, Base64, one-way hashes, or "hiding" values in source code. Base64 is merely encoding, offering zero secret protection.
 
-## 7. Quy tắc backup và đồng bộ là một phần của bảo vệ cục bộ
+## 7. Backup and Sync Rules Are Part of Local Protection
 
-Bản sao lưu là đường đi quan trọng nhất khiến dữ liệu tưởng chỉ nằm trên thiết bị lại xuất hiện ở nơi khác.
+Backups are the primary pathway causing data thought to be device-only to appear elsewhere.
 
 ### 7.1. Android
 
-Xem xét các cấu hình sao lưu theo phiên bản Android/target SDK, bao gồm `android:allowBackup`, quy tắc `dataExtractionRules` cho thiết bị hỗ trợ và cơ chế cấu hình backup cũ khi cần. Đánh giá **cả cloud backup và chuyển dữ liệu trực tiếp giữa thiết bị**, vì hành vi cụ thể phụ thuộc phiên bản hệ điều hành và nhà sản xuất.
+Review backup configurations per Android version / target SDK, including `android:allowBackup`, `dataExtractionRules` for supported devices, and legacy backup configs when needed. Assess **both cloud backups and direct device-to-device transfers**, as exact behavior depends on OS version and manufacturer.
 
-Chẳng hạn, cache có thể tải lại và tệp chứa ciphertext không thể giải mã sau khi khóa thiết bị bị mất có thể **không phù hợp để sao lưu**. Dữ liệu người dùng tạo nhưng chưa đồng bộ có thể cần chính sách khác để tránh mất dữ liệu; không bỏ backup một cách máy móc nếu ứng dụng hứa khả năng khôi phục.
+For example, reloadable caches and ciphertext files undecryptable after device key loss may be **unsuitable for backup**. User-created unsynced data may need a different policy to prevent data loss; do not blindly disable backups if the app promises recovery.
 
 ### 7.2. iOS/iPadOS
 
-Lựa chọn thư mục lưu và thuộc tính loại trừ backup cho dữ liệu có thể tái tạo. Với tài liệu cần bảo vệ, áp dụng lớp file protection phù hợp; xem xét iCloud hoặc App Group nếu tính năng thực sự cần đồng bộ/chia sẻ.
+Choose storage directories and backup exclusion attributes for regenerable data. For documents needing protection, apply appropriate file protection classes; review iCloud or App Groups if features truly need sync/sharing.
 
-Ví dụ Swift minh họa lưu tệp offline có thể tải lại và yêu cầu loại trừ backup:
+Swift example saving a rebuildable offline cache file and requesting backup exclusion:
 
 ```swift
 import Foundation
 
 func saveRebuildableOfflineCache(_ data: Data, to url: URL) throws {
-    // Đường dẫn url phải thuộc vị trí app được phép ghi.
+    // Path url must belong to a location where the app is allowed to write.
     try data.write(
         to: url,
         options: [.atomic, .completeFileProtection]
@@ -247,185 +247,185 @@ func saveRebuildableOfflineCache(_ data: Data, to url: URL) throws {
 }
 ```
 
-**Chú ý:** `.completeFileProtection` có thể khiến tệp không dùng được khi thiết bị khóa. Nếu ứng dụng phải xử lý nền khi khóa, cần chọn lớp bảo vệ khác sau khi đánh giá rủi ro. Thuộc tính loại trừ backup nên được áp dụng và kiểm chứng trên đường dẫn/vị trí thích hợp; nó không tự xóa các bản sao đã được xuất khỏi vùng app.
+**Caution:** `.completeFileProtection` may render files inaccessible when the device is locked. If the app must process in the background while locked, choose another protection class after risk assessment. Backup exclusion attributes must be applied and verified on proper paths/locations; they do not delete copies already exported outside the app container.
 
-### 7.3. Đừng đồng nhất backup với lưu trữ chính
+### 7.3. Do Not Equate Backups With Primary Storage
 
-Sơ đồ vòng đời minh họa:
+Illustrative lifecycle diagram:
 
 ```mermaid
 flowchart TD
-    A["Người dùng tạo dữ liệu"] --> B["App-private DB/file"]
-    B --> C["Cache / index / thumbnail"]
-    B --> D["Backup hoặc sync nếu cấu hình cho phép"]
-    B --> E["Chia sẻ / export theo lựa chọn"]
-    B --> F["Đăng xuất / hết hạn / yêu cầu xóa"]
-    F --> G["Xóa dữ liệu chính và bản phụ trong quyền kiểm soát"]
-    D --> H["Quy trình retention/xóa ở nền tảng liên quan"]
-    E --> I["Bản sao ngoài phạm vi app cần thông báo rõ"]
-    G --> J["Kiểm tra không còn dữ liệu truy cập được"]
+    A["User creates data"] --> B["App-private DB/files"]
+    B --> C["Cache / index / thumbnails"]
+    B --> D["Backup or sync if config permits"]
+    B --> E["Share / export per user choice"]
+    B --> F["Logout / expiry / deletion request"]
+    F --> G["Delete primary data and secondary copies within control"]
+    D --> H["Retention/deletion workflow on relevant platform"]
+    E --> I["Copies outside app scope require clear disclosure"]
+    G --> J["Verify no accessible data remains"]
 ```
 
-Các mũi tên tới backup và bản xuất không phải lúc nào cũng xảy ra. Điều quan trọng là xác định chúng **có thể** xảy ra hay không với đúng cấu hình của sản phẩm và thiết bị.
+Arrows to backup and export do not always fire. What matters is knowing whether they **can** fire under the product's and device's exact configuration.
 
-## 8. Cache, SQLite, WebView và các bản sao dễ bỏ sót
+## 8. Cache, SQLite, WebView, and Easily Overlooked Copies
 
-### 8.1. Cơ sở dữ liệu và file phụ
+### 8.1. Databases and Auxiliary Files
 
-SQLite có thể tạo file `-wal`, `-shm` hoặc journal tùy chế độ. Sau khi xóa một dòng, nội dung cũ có thể còn trong trang lưu trữ, file phụ hoặc backup trong một thời gian. Tính nhất quán dữ liệu khi xóa không đồng nghĩa bảo đảm toàn bộ bit vật lý đã bị ghi đè.
+SQLite can create `-wal`, `-shm`, or journal files depending on mode. After deleting a row, old contents may persist in storage pages, auxiliary files, or backups for some time. Transactional deletion consistency does not guarantee every physical bit was overwritten.
 
-- Giới hạn dữ liệu đầu vào và tuổi thọ của bản ghi.
-- Khi cần, sử dụng giải pháp mã hóa database đã được đánh giá và quản lý khóa thích hợp.
-- Thiết kế xóa theo tài khoản và quyền chủ thể, xử lý dữ liệu dẫn xuất và file phụ.
-- Kiểm tra cơ chế bảo trì database, dọn file tạm và retention của bản sao.
-- Không đưa dữ liệu cá nhân vào tên database, tên file hoặc key index có thể rò vào log.
+- Limit input data and record lifetimes.
+- When needed, use vetted database encryption solutions with proper key management.
+- Design deletion by account and subject rights, handling derived data and auxiliary files.
+- Check database maintenance, temp file cleanup, and copy retention.
+- Keep personal data out of database names, filenames, or index keys that might leak into logs.
 
-### 8.2. Cache ảnh và nội dung
+### 8.2. Image and Content Caches
 
-Ảnh hồ sơ, tài liệu, bản xem trước PDF và ảnh tải từ CDN có thể được cache bởi thư viện ảnh của ứng dụng. Khi một người dùng đăng xuất, ảnh đã xem của họ không nên tự động xuất hiện với tài khoản khác trên cùng điện thoại.
+Profile photos, documents, PDF previews, and CDN images may be cached by the app's image library. When a user logs out, images they viewed must not automatically appear for another account on the same phone.
 
-Với nội dung nhạy cảm, cân nhắc **không ghi cache xuống đĩa** nếu tính năng vẫn sử dụng được. Nếu cần cache offline, đặt TTL, giới hạn dung lượng, tách theo user/tenant, kiểm soát sao lưu và thực hiện dọn khi tài khoản không còn được phép truy cập.
+For sensitive content, consider **not caching to disk** if usability permits. If offline caching is required, enforce TTL, size limits, partitioning by user/tenant, backup controls, and cleanup when access is revoked.
 
 ### 8.3. WebView
 
-Màn hình web nhúng có thể dùng cookie, localStorage, IndexedDB, Service Worker Cache Storage và bộ nhớ đệm khác. Dù app xóa Room/Core Data, WebView vẫn có thể giữ ID phiên hoặc nội dung đã tải.
+Embedded web screens may use cookies, localStorage, IndexedDB, Service Worker Cache Storage, and other caches. Even if the app clears Room/Core Data, WebView may retain session IDs or downloaded content.
 
-Cần thiết kế một bước xóa phù hợp với **các kho của WebView có liên quan đến tài khoản**, cân nhắc cookie store, website data store, cache và dữ liệu đã gửi cho server. Việc xóa toàn bộ web storage cũng có thể làm mất trạng thái của tính năng khác; hãy thiết kế phạm vi theo mục đích, giải thích trong trải nghiệm người dùng và kiểm thử thực tế.
+Design a cleanup step covering **WebView stores tied to the account**, accounting for cookie stores, website data stores, caches, and server-side sessions. Wiping all web storage might disrupt other features; scope cleanup by purpose, explain in UX, and test on devices.
 
-### 8.4. Log, crash report và analytic SDK
+### 8.4. Logs, Crash Reports, and Analytics SDKs
 
-Những kênh này thường được xem là «không phải lưu trữ ứng dụng», nhưng có thể giữ bản sao request, token, URL, vị trí hoặc nội dung người dùng:
+These channels are often viewed as "not app storage", yet can retain copies of requests, tokens, URLs, locations, or user content:
 
-- Không ghi password, access/refresh token, cookie, OTP hoặc toàn bộ request body.
-- Dùng event code, route template và mã request ngẫu nhiên thay cho dữ liệu thật khi đủ dùng.
-- Đánh giá dữ liệu tự thu thập của SDK; kiểm soát người nhận, mục đích, thời hạn và cấu hình chặn dữ liệu nhạy cảm.
-- Kiểm tra báo lỗi/crash ở môi trường debug lẫn production; tránh xuất screenshot nhạy cảm vào ticket.
+- Never log passwords, access/refresh tokens, cookies, OTPs, or full request bodies.
+- Use event codes, route templates, and random request IDs instead of real data when sufficient.
+- Evaluate automatic SDK collection; govern recipients, purposes, retention, and sensitive-data scrubbing configs.
+- Inspect crash/error reports in both debug and production; avoid attaching sensitive screenshots to tickets.
 
-## 9. Clipboard, ảnh chụp màn hình và khu vực hiển thị gần đây
+## 9. Clipboard, Screenshots, and Recent Apps Switcher
 
-Không phải rủi ro nào cũng xuất phát từ database.
+Not every risk originates from a database.
 
-**Clipboard:** nếu app tự sao chép số tài khoản, token hoặc dữ liệu nhạy cảm vào clipboard, ứng dụng khác hoặc dịch vụ hệ thống có thể truy cập tùy hệ điều hành và quyền. Chỉ sao chép khi người dùng chủ động yêu cầu, giải thích nội dung được đưa vào clipboard, hạn chế lưu lâu và tránh sao chép bí mật xác thực.
+**Clipboard:** if the app copies account numbers, tokens, or sensitive data to the clipboard, other apps or system services may read it depending on OS and permissions. Copy only upon explicit user request, disclose what is placed on the clipboard, limit persistence, and avoid copying auth secrets.
 
-**App switcher / recent apps:** snapshot màn hình có thể hiện số dư, tài liệu hoặc thông tin y tế ngay cả khi người dùng rời ứng dụng. Có thể hiển thị giao diện thay thế cho màn hình nhạy cảm khi app vào nền, dùng cơ chế bảo vệ screenshot/recording theo nền tảng và mức rủi ro. Không cho rằng mọi giải pháp ẩn snapshot đều chặn được camera ngoài hoặc thiết bị đã bị kiểm soát.
+**App switcher / recent apps:** screen snapshots can display balances, documents, or medical info even after leaving the app. Show a placeholder overlay on sensitive screens when backgrounded, and apply platform screenshot/recording protections per risk level. Do not assume snapshot-hiding blocks external cameras or compromised devices.
 
-**Thông báo:** nội dung notification xuất hiện trên màn hình khóa hoặc trong lịch sử thông báo có thể lộ dữ liệu dù database được mã hóa. Ưu tiên thông điệp ít nhạy cảm như «Bạn có thông báo mới» khi phù hợp; cho người dùng chọn mức hiển thị và tôn trọng thiết lập bảo mật của hệ điều hành.
+**Notifications:** notification content on lock screens or notification history can expose data even when the database is encrypted. Prefer low-sensitivity alerts like "You have a new notification" when appropriate; let users choose visibility levels and respect OS security settings.
 
-**Bàn phím/autofill:** dữ liệu được nhập có thể đi qua thành phần hệ thống hoặc bên thứ ba theo lựa chọn người dùng. Đánh giá các trường mật khẩu, số thẻ, mã OTP và nội dung nhạy cảm theo API nhập liệu của nền tảng; không giả định một UI riêng đã kiểm soát được toàn bộ luồng dữ liệu.
+**Keyboards / autofill:** typed input may pass through system or third-party components per user settings. Configure password, card number, OTP, and sensitive fields using platform input APIs; never assume custom UI controls the entire data path.
 
-## 10. Đăng xuất, đổi tài khoản và xóa dữ liệu
+## 10. Logout, Account Switching, and Data Deletion
 
-**Đăng xuất an toàn là thay đổi trạng thái cả trên máy chủ lẫn trên thiết bị.** Xóa một token hoặc đưa người dùng về màn hình đăng nhập chưa đủ nếu database, ảnh và WebView còn dữ liệu của tài khoản trước.
+**Secure logout is a state change on both the server and the device.** Clearing a single token or returning to the login screen is insufficient if databases, images, and WebViews still hold the previous account's data.
 
-### 10.1. Quy trình logout mẫu
+### 10.1. Sample Logout Workflow
 
-1. Dừng request/worker có thể ghi thêm dữ liệu thuộc tài khoản đang đăng xuất.
-2. Thu hồi hoặc làm hết hiệu lực token/phiên phía server theo cơ chế ứng dụng hỗ trợ; xử lý trường hợp offline theo chính sách.
-3. Xóa credential, token và reference secret cục bộ bằng API lưu trữ tương ứng.
-4. Xóa hoặc cô lập database, file, cache, ảnh, offline queue, WebView storage và metadata gắn với tài khoản theo phạm vi đã xác định.
-5. Hủy hoặc làm mất hiệu lực các tác vụ nền, notification, shortcut và deep link có thể hiển thị dữ liệu cũ.
-6. Xóa trạng thái trong bộ nhớ và không để màn hình trước đó hiển thị qua app switcher.
-7. Kiểm tra đăng nhập tài khoản B không truy cập được tài nguyên của A.
+1. Stop requests/workers that might write more data belonging to the logging-out account.
+2. Revoke or invalidate server-side tokens/sessions per app capability; handle offline logout per policy.
+3. Delete local credentials, tokens, and secret references using corresponding storage APIs.
+4. Delete or isolate databases, files, caches, images, offline queues, WebView storage, and metadata tied to the account within defined scope.
+5. Cancel or invalidate background jobs, notifications, shortcuts, and deep links that could display stale data.
+6. Clear in-memory state and prevent the prior screen from showing in the app switcher.
+7. Verify that logging into Account B cannot access Account A's resources.
 
-**Dữ liệu chưa đồng bộ:** Nếu người dùng có bản nháp quan trọng chỉ tồn tại cục bộ, giao diện nên báo rõ hậu quả của đăng xuất/xóa hoặc cung cấp cách lưu an toàn theo mục đích. Không xóa dữ liệu do người dùng tạo mà không giải thích tác động khi sản phẩm có cam kết giữ lại bản nháp.
+**Unsynced data:** If the user holds important drafts stored only locally, UI should warn of logout/deletion consequences or provide safe retention per purpose. Never wipe user-created data without explaining impact when the product promises draft preservation.
 
-### 10.2. Xóa theo yêu cầu chủ thể dữ liệu
+### 10.2. Deletion Upon Data Subject Request
 
-Khi nhận yêu cầu xóa dữ liệu cá nhân, cần xác định phần **nằm trong thiết bị** và phần **đã đồng bộ hoặc sao lưu**:
+When receiving a personal data deletion request, identify data **on the device** and data **synced or backed up**:
 
-| Phạm vi | Câu hỏi cần giải quyết |
+| Scope | Questions to Resolve |
 |---|---|
-| Dữ liệu chính trong app | Có thể xác định đúng tài khoản/bản ghi cần xóa và không xóa nhầm dữ liệu người khác? |
-| Cache/ảnh/thumbnails | Có file hoặc index nào vẫn có thể xem nội dung cũ? |
-| Token/Keychain/Keystore | Có cần xóa reference/secret hoặc thu hồi server-side không? |
-| Dữ liệu WebView | Cookie, storage và cache của tài khoản cũ đã được xử lý chưa? |
-| Cloud/backup | Dữ liệu từng được upload/backup ở đâu và có thể xử lý theo chính sách gì? |
-| Nhà cung cấp SDK | Có bên nhận nào đang giữ dữ liệu liên quan không? |
-| Nghĩa vụ lưu giữ | Có căn cứ hợp lệ để giữ một phần dữ liệu trong thời hạn nhất định không? |
+| Main app data | Can the exact account/records be targeted without deleting others' data? |
+| Caches / images / thumbnails | Do any files or indexes still allow viewing old content? |
+| Tokens / Keychain / Keystore | Should references/secrets be deleted or revoked server-side? |
+| WebView data | Have old account cookies, storage, and caches been handled? |
+| Cloud / backup | Where was data uploaded/backed up and how can it be handled per policy? |
+| SDK vendors | Do any recipients retain related data? |
+| Retention obligations | Is there a valid basis to keep part of the data for a specific period? |
 
-Hạn chế kỹ thuật quan trọng: trên thiết bị dùng **flash storage**, việc ghi đè file không bảo đảm xóa vật lý mọi bản sao do wear leveling, snapshot và backup. Thiết kế nên ưu tiên **mã hóa có quản lý khóa, hạn lưu và xóa khóa khi phù hợp** cùng quy trình xóa ở các kho thực tế. Cần giải thích trung thực phạm vi và ngoại lệ có thể áp dụng, không hứa «xóa tuyệt đối khỏi mọi bản sao» nếu không kiểm chứng được.
+Critical technical limitation: on **flash storage**, file overwriting does not guarantee physical erasure of all copies due to wear leveling, snapshots, and backups. Designs should prioritize **encryption with key management, retention limits, and key deletion when appropriate** alongside actual store deletions. Honestly explain applicable scope and exceptions; never promise "absolute erasure from every copy" unless verifiable.
 
-### 10.3. Uninstall không giải quyết toàn bộ vòng đời
+### 10.3. Uninstall Does Not Resolve the Full Lifecycle
 
-Gỡ ứng dụng thường xóa nhiều dữ liệu thuộc app container, nhưng **backup/cloud sync, bản xuất, dữ liệu phía máy chủ và một số cơ chế lưu bí mật có hành vi khác**. Tái cài đặt có thể khôi phục dữ liệu tùy nền tảng và cấu hình; nên kiểm tra theo phiên bản hệ điều hành, cài đặt backup và tài khoản. Không lấy uninstall làm chiến lược xóa dữ liệu duy nhất.
+Uninstalling an app usually deletes much of the app container, yet **backups/cloud sync, exports, server-side data, and certain secret stores behave differently**. Reinstallation may restore data depending on platform and config; test across OS versions, backup settings, and accounts. Never rely on uninstall as the sole deletion strategy.
 
-## 11. Thiết kế cho trạng thái offline và đồng bộ
+## 11. Designing for Offline State and Synchronization
 
-Để hỗ trợ offline, ứng dụng thường phải chấp nhận lưu một phần dữ liệu trên thiết bị. Mức tối thiểu cần được xác định dựa trên chức năng ngoại tuyến cụ thể.
+To support offline use, apps often must store a subset of data on-device. The minimum scope must be defined by the specific offline feature.
 
-**Ví dụ:** Ứng dụng giao hàng hỗ trợ nhân viên xem danh sách đơn phải giao trong ca làm việc. Những gì cần khi offline có thể là mã đơn, khung giờ, khu vực, tên/điểm liên hệ theo phạm vi nhiệm vụ và chỉ dẫn cần thiết. **Không tự tải** toàn bộ lịch sử đơn của mọi khách hàng, số giấy tờ, các đơn ngoài ca làm hoặc dữ liệu không phục vụ công việc.
+**Example:** A delivery app lets couriers view orders assigned for their shift. Offline needs may include order ID, time window, zone, contact name/point within task scope, and necessary instructions. **Never auto-download** full order histories of all customers, ID document numbers, out-of-shift orders, or data unrelated to the task.
 
-Các quyết định chính:
+Key decisions:
 
-- Chỉ tải dữ liệu theo **tài khoản, vai trò, ca làm, địa bàn và phạm vi quyền** đã xác minh.
-- Dữ liệu nhạy cảm chỉ giải mã khi cần; yêu cầu xác thực lại cho thao tác có tác động cao nếu phù hợp.
-- Đồng bộ theo quyền hiện tại và thu hồi quyền sau khi thiết bị kết nối lại; quy định rõ cách xử lý khi quyền bị thu hồi nhưng máy vẫn offline.
-- Đặt thời hạn khả dụng offline; xử lý xung đột khi dữ liệu sửa ở cả thiết bị và máy chủ.
-- Dùng queue offline có TTL, không giữ payload nhạy cảm vô thời hạn; mã hóa khi cần và dọn bản ghi đã gửi thành công.
-- Kiểm tra payload lỗi/retry/dead-letter, log đồng bộ và cache; không phát tán dữ liệu dư sang telemetry.
-- Nêu minh bạch rằng một số dữ liệu được lưu trên thiết bị để dùng ngoại tuyến và mô tả điều kiện xóa/đồng bộ phù hợp.
+- Download data strictly scoped to verified **account, role, shift, territory, and permission scope**.
+- Decrypt sensitive data only when needed; require re-authentication for high-impact actions if appropriate.
+- Sync according to current permissions and enforce revocation upon reconnect; clearly specify behavior when permissions are revoked while offline.
+- Set offline availability limits; resolve conflicts when data is modified on both device and server.
+- Use offline queues with TTL, avoiding indefinite storage of sensitive payloads; encrypt when needed and purge successfully sent records.
+- Inspect error/retry/dead-letter payloads, sync logs, and caches; prevent leaking excess data into telemetry.
+- Transparently disclose that certain data is cached on-device for offline use and describe applicable sync/deletion conditions.
 
-### 11.1. Luồng dữ liệu đề xuất
+### 11.1. Recommended Data Flow
 
 ```mermaid
 flowchart LR
-    A["API: dữ liệu trong phạm vi quyền"] --> B["Client chọn trường cần offline"]
-    B --> C["App-private store / bảo vệ tệp"]
-    C --> D["Hiển thị khi cần"]
-    C --> E["Đồng bộ thay đổi có kiểm soát"]
+    A["API: data within authorized scope"] --> B["Client selects fields needed offline"]
+    B --> C["App-private store / file protection"]
+    C --> D["Display when needed"]
+    C --> E["Controlled change sync"]
     E --> A
-    F["TTL / quyền hết hạn / logout"] --> G["Dọn store, cache, queue, secret"]
+    F["TTL / expired permission / logout"] --> G["Purge store, cache, queue, secrets"]
     G --> C
 ```
 
-Ở đây «chọn trường» mang nghĩa **thiết kế contract và kiểm soát dữ liệu**; tốt nhất API đã trả về payload tối thiểu cho nghiệp vụ, thay vì gửi toàn bộ hồ sơ xuống máy rồi để client tự loại bỏ.
+Here "selects fields" implies **contract design and data control**; ideally the API already returns the minimal payload for the task rather than sending entire profiles to the device for the client to filter out.
 
-## 12. Privacy by Design trong vòng đời dữ liệu cục bộ
+## 12. Privacy by Design in the Local Data Lifecycle
 
-| Giai đoạn | Việc phải xác minh | Bằng chứng có thể lưu |
+| Stage | What to Verify | Evidence to Retain |
 |---|---|---|
-| **Xác định mục đích** | Vì sao phải lưu ở thiết bị; có cách không lưu hoặc dùng dữ liệu ít chi tiết hơn không? | Ma trận trường – mục đích – người dùng – thời hạn. |
-| **Thu thập/tải xuống** | Client/API có chuyển nhiều dữ liệu hơn cần thiết không? | Contract, kiểm tra request/response trên thiết bị thử. |
-| **Lưu trữ** | Đúng kho, quyền truy cập và lớp bảo vệ chưa? | Sơ đồ storage, cấu hình Keychain/Keystore, file protection. |
-| **Sử dụng** | Ai có thể xem khi app chạy, thiết bị khóa hoặc đổi tài khoản? | Test khóa màn hình, đổi tài khoản, phân quyền. |
-| **Chia sẻ/backup** | File nào được export, sync hoặc backup? Bên nào nhận? | Quy tắc backup, danh mục SDK, dataflow và đánh giá đối tác. |
-| **Lưu giữ** | Có TTL, dọn cache/queue/index và quản lý dữ liệu nhạy cảm? | Job cleanup, test hết hạn, hồ sơ retention. |
-| **Xóa** | Logout/uninstall/quyền chủ thể có xử lý bản sao trong phạm vi kiểm soát? | Kịch bản kiểm thử xóa và kết quả kiểm tra. |
-| **Minh bạch** | Người dùng được giải thích dữ liệu offline, backup, quyền và lựa chọn? | Nội dung thông báo, màn hình cài đặt, quy trình hỗ trợ. |
+| **Purpose Specification** | Why must it be stored on-device; can we avoid storing or use coarser data? | Field – purpose – user – retention matrix. |
+| **Collection / Download** | Do client/APIs transfer more data than needed? | Contracts, request/response inspections on test devices. |
+| **Storage** | Proper store, access rights, and protection class? | Storage diagram, Keychain/Keystore config, file protection. |
+| **Usage** | Who can see it when running, locked, or switching accounts? | Lock screen, account switch, and authorization tests. |
+| **Sharing / Backup** | Which files are exported, synced, or backed up? Who receives them? | Backup rules, SDK inventory, dataflows, and vendor assessments. |
+| **Retention** | Are TTLs, cache/queue/index cleanup, and sensitive data controls in place? | Cleanup jobs, expiry tests, retention records. |
+| **Deletion** | Do logout/uninstall/subject rights handle copies within control? | Deletion test scenarios and verification results. |
+| **Transparency** | Are users informed about offline data, backups, rights, and choices? | Notice texts, settings screens, support procedures. |
 
-Đối với dữ liệu nhạy cảm, vị trí địa lý, hành vi chi tiết hoặc lượng lớn dữ liệu cá nhân, cần đánh giá rủi ro kỹ hơn và thực hiện đánh giá tác động quyền riêng tư nếu trường hợp xử lý thuộc diện cần thiết theo pháp luật/chính sách áp dụng. Mức bảo vệ nên gắn với **khả năng nhận dạng, mức độ thiệt hại và bối cảnh truy cập**, không chỉ quy mô file.
+For sensitive data, geolocation, detailed behavior, or large volumes of personal data, conduct deeper risk reviews and execute privacy impact assessments when required by applicable law/policy. Protection levels should match **identifiability, harm severity, and access context**, not just file size.
 
-## 13. Kiểm thử dữ liệu cục bộ trên thiết bị thật
+## 13. Testing Local Data on Real Devices
 
-Không nên chỉ xem code và kết luận «đã dùng sandbox nên an toàn». Cần kiểm thử thiết bị và cấu hình thực, bằng **tài khoản và dữ liệu giả lập**.
+Never review code alone and conclude "sandboxed means safe". Test actual devices and configurations using **synthetic accounts and test data**.
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Tạo bản nháp nhạy cảm rồi khóa thiết bị | Dữ liệu không lộ qua snapshot, notification; lớp bảo vệ file phù hợp với chính sách truy cập khi khóa. |
-| Lưu token và kiểm tra preferences/database | Không có refresh/access token rõ ở kho cấu hình hoặc DB không được bảo vệ. |
-| Ứng dụng ở nền và phát sinh crash | Không ghi token, nội dung nhạy cảm hoặc thông tin xác thực vào crash/log. |
-| Đăng xuất tài khoản A rồi đăng nhập B | Không nhìn thấy offline data, ảnh, tìm kiếm, WebView và queue của A trong bối cảnh B. |
-| Xóa một bản ghi nhạy cảm | Dữ liệu không còn truy cập được qua UI, DB, cache, thumbnail, tìm kiếm và cơ chế sync thuộc phạm vi kiểm soát. |
-| Backup/restore trên thiết bị thử nghiệm | Chỉ dữ liệu đã cho phép xuất hiện lại; khóa/secret không rò rỉ hoặc làm dữ liệu không thể dùng mà không có xử lý lỗi. |
-| Mất kết nối khi đang đồng bộ | Queue không lưu payload nhạy cảm vô thời hạn, retry không đưa nội dung vào log. |
-| Chia sẻ một tệp | Chỉ tệp đã chọn được xuất; metadata cá nhân dư được giảm khi có thể; giải thích rõ phạm vi ngoài app. |
-| Gỡ và cài lại ứng dụng | Ứng xử với token, cache, backup và dữ liệu cũ đúng như thiết kế; không mặc định khôi phục phiên ngoài ý muốn. |
-| Thay đổi quyền tài khoản lúc thiết bị offline | Sau reconnect, quyền bị thu hồi được áp dụng, bản sao offline không còn được truy cập trái phép. |
+| Create sensitive draft then lock device | Data does not leak via snapshots or notifications; file protection class matches locked-access policy. |
+| Save token and inspect preferences/database | No plaintext refresh/access tokens in config stores or unprotected DBs. |
+| App backgrounded and crashes | Tokens, sensitive contents, or credentials are not written to crash reports/logs. |
+| Logout Account A then login Account B | No offline data, images, search history, WebView, or queue from A visible under B. |
+| Delete a sensitive record | Data is no longer accessible via UI, DB, cache, thumbnails, search, and controlled sync. |
+| Backup/restore on test device | Only permitted data reappears; keys/secrets do not leak or break data without error handling. |
+| Connectivity lost during sync | Queue does not retain sensitive payloads indefinitely; retries do not log contents. |
+| Share a file | Only selected file is exported; excess personal metadata stripped if possible; external scope clearly disclosed. |
+| Uninstall and reinstall app | Handling of tokens, caches, backups, and old data matches design; no unintended session restoration. |
+| Account permissions changed while offline | On reconnect, revoked permissions take effect; offline copies can no longer be accessed improperly. |
 
-### 13.2. Quy trình kiểm tra thực nghiệm
+### 13.2. Empirical Verification Procedure
 
-1. Tạo tài khoản thử và bộ dữ liệu giả chứa các marker dễ nhận thấy như `SYNTHETIC_SECRET_001`, email mẫu ở domain `.test`, ảnh mẫu và tệp offline.
-2. Thực hiện đầy đủ luồng tạo dữ liệu, background, nhận notification, đổi tài khoản, logout và xóa.
-3. Theo quyền kiểm thử được phép, kiểm tra dữ liệu app-private, prefs, database, file, cache, WebView, log và backup; **không trích xuất dữ liệu của người dùng thật**.
-4. Thử restore trong môi trường được phép và kiểm tra bản ghi/ciphertext đã được sao lưu, khả năng khôi phục khóa và hành vi sau cài lại.
-5. Chụp bằng chứng đã che secret và không đưa dữ liệu nhạy cảm thật vào bug tracker.
-6. Ghi kết quả theo **phiên bản OS, loại thiết bị, trạng thái khóa, cấu hình backup và phiên bản ứng dụng**; một lần thử không chứng minh mọi thiết bị đều giống nhau.
+1. Create test accounts and synthetic datasets containing obvious markers like `SYNTHETIC_SECRET_001`, `.test` emails, sample images, and offline files.
+2. Execute full flows: data creation, backgrounding, notifications, account switching, logout, and deletion.
+3. Within authorized testing boundaries, inspect app-private data, prefs, databases, files, caches, WebView, logs, and backups; **never extract real user data**.
+4. Test restore in an authorized environment and inspect backed-up records/ciphertext, key recovery, and post-reinstall behavior.
+5. Capture screenshots with secrets redacted and never attach real sensitive data to bug trackers.
+6. Record results by **OS version, device model, lock state, backup config, and app version**; one test run does not prove identical behavior across all devices.
 
-### 13.3. Mẫu chính sách lưu cục bộ dạng contract
+### 13.3. Local Storage Policy Contract Template
 
-Đây là ví dụ **schema quản trị**, không phải định dạng native của Android/iOS:
+This is an example **governance schema**, not a native Android/iOS format:
 
 ```yaml
 local_storage_policy:
@@ -460,85 +460,85 @@ local_storage_policy:
       delete_on_logout: true
 ```
 
-Các từ `disallowed`, `expire_when` hoặc `server_revocation_required` cần được chuyển thành **cơ chế thực thi** và test riêng; việc khai báo trong YAML không tự bảo vệ dữ liệu.
+Terms like `disallowed`, `expire_when`, or `server_revocation_required` must be translated into **enforcement mechanisms** and dedicated tests; declaring them in YAML does not protect data by itself.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Nhận định vội | Vì sao chưa đúng | Cách sửa |
+| Hasty Assumption | Why It Is Wrong | Fix |
 |---|---|---|
-| «File nằm trong sandbox nên đủ an toàn.» | Thiết bị bị chiếm quyền, backup, export hoặc tài khoản tiếp theo vẫn có thể tạo rủi ro. | Kết hợp tối thiểu hóa, chính sách file/secret, backup, quyền và vòng đời. |
-| «Dùng Base64 để mã hóa token.» | Base64 dễ giải mã ngược, không bảo vệ bí mật. | Dùng Keychain/Keystore và cơ chế mật mã đúng mục đích. |
-| «Mã hóa database là không cần xóa dữ liệu.» | Dữ liệu có thể lộ khi giải mã, từ log/cache, hoặc sau khi sao lưu khóa. | TTL, xóa dữ liệu/khóa khi phù hợp và kiểm soát bản sao. |
-| «Xóa dòng trong SQLite là không còn bit cũ.» | WAL/journal/backup và lưu trữ flash có thể giữ dấu vết. | Quản lý bảo vệ và vòng đời cả file phụ, backup, khóa. |
-| «Đăng xuất chỉ cần xóa cookie/token.» | DB, ảnh, WebView, notification và queue còn nội dung cũ. | Thiết kế logout theo từng kho và từng tài khoản. |
-| «Đóng ứng dụng là dữ liệu biến mất.» | Cache, preferences, file và DB vẫn tồn tại qua nhiều phiên. | Chọn lưu ngắn hạn hoặc chỉ giữ trong bộ nhớ khi đủ dùng. |
-| «Xóa app sẽ xóa mọi dữ liệu ở mọi nơi.» | Backup, bản xuất, server và một số secret có vòng đời riêng. | Phân tích xóa theo từng hệ thống và kiểm thử restore. |
-| «Không có mạng thì không có rủi ro riêng tư.» | Dữ liệu offline có thể bị xem, trích xuất hoặc sao chép sau đó. | Đánh giá device loss và việc mở khóa/đổi chủ thiết bị. |
-| «Cứ backup tất cả để khỏi mất dữ liệu.» | Dữ liệu nhạy cảm có thể di chuyển hoặc tồn tại ngoài thời hạn. | Phân loại dữ liệu, chỉ backup phần cần và có căn cứ. |
-| «Dữ liệu trong app chỉ app mới nhìn thấy.» | Share Sheet, WebView, SDK, log, keyboard và UI có thể mở rộng phạm vi. | Kiểm kê các kênh và test đường đi thực tế. |
+| "Files are in the sandbox so they are safe enough." | Compromised devices, backups, exports, or subsequent accounts still pose risks. | Combine minimization, file/secret policies, backups, authorization, and lifecycles. |
+| "Use Base64 to encrypt tokens." | Base64 is trivially reversible and offers no secret protection. | Use Keychain/Keystore and purpose-built cryptographic mechanisms. |
+| "Encrypting the DB means no need to delete data." | Data can leak upon decryption, from logs/caches, or via backed-up keys. | Apply TTLs, delete data/keys when appropriate, and control copies. |
+| "Deleting a row in SQLite erases old bits." | WAL/journal/backups and flash storage can retain traces. | Manage protection and lifecycle of auxiliary files, backups, and keys. |
+| "Logout only needs deleting cookies/tokens." | DBs, images, WebViews, notifications, and queues still hold old content. | Design logout cleanup across every store and per account. |
+| "Closing the app makes data vanish." | Caches, preferences, files, and DBs persist across sessions. | Choose short-lived storage or keep in memory only when sufficient. |
+| "Uninstalling the app deletes data everywhere." | Backups, exports, servers, and some secret stores have separate lifecycles. | Analyze deletion per system and test restores. |
+| "No network means no privacy risk." | Offline data can be viewed, extracted, or copied later. | Assess device loss and unlocked/reassigned device risks. |
+| "Back up everything so no data is lost." | Sensitive data may migrate or persist past retention limits. | Classify data, back up only what is necessary and justified. |
+| "Only the app can see data inside the app." | Share Sheets, WebViews, SDKs, logs, keyboards, and UI can expand exposure. | Inventory channels and test actual data paths. |
 
-## 15. Tình huống thực tế và cách xử lý
+## 15. Real-World Scenarios and Remediation
 
-### Tình huống A — Đăng xuất nhưng còn dữ liệu khách hàng
+### Scenario A — Logged Out Yet Customer Data Remains
 
-Một ứng dụng bán hàng dùng SQLite cache thông tin người mua để làm việc offline. Nhân viên A đăng xuất, nhân viên B đăng nhập trên cùng điện thoại và nhìn thấy danh sách khách hàng của A.
+A sales app uses SQLite to cache buyer info for offline work. Employee A logs out, Employee B logs into the same phone, and sees A's customer list.
 
-**Phân tích:** Thiếu tách dữ liệu theo tài khoản và cơ chế cleanup khi chuyển danh tính. Nếu dữ liệu offline cần tồn tại để hoàn thành tác vụ, việc giữ lại phải có scope, mã hóa, quyền và chính sách rõ ràng.
+**Analysis:** Lack of account-based data isolation and cleanup upon identity switch. If offline data must persist to finish a task, retention must have explicit scope, encryption, permissions, and policy.
 
-**Cách xử lý:** Định danh vùng lưu theo tài khoản/tenant hoặc dùng khóa riêng theo scope, dọn cache và truy cập cũ trước khi cho B sử dụng. Kiểm thử cả ảnh, tìm kiếm, file, queue đồng bộ và WebView. Nếu A còn bản nháp chưa gửi, cần cho người dùng biết cách bảo toàn theo chính sách trước khi xóa.
+**Remediation:** Partition storage by account/tenant or use scoped keys, purging caches and old access before B uses the app. Test images, search, files, sync queues, and WebView. If A has unsent drafts, inform users how they are preserved or handled per policy before deletion.
 
-### Tình huống B — Refresh token trong SharedPreferences/UserDefaults
+### Scenario B — Refresh Token in SharedPreferences/UserDefaults
 
-Một ứng dụng đặt refresh token vào cấu hình thông thường vì «đường dẫn lưu đã là private».
+An app places refresh tokens in standard settings because "the storage path is already private".
 
-**Phân tích:** Cơ chế cấu hình không được thiết kế chuyên cho bí mật; dữ liệu có thể đi vào backup hoặc bị đọc khi môi trường bị xâm phạm, và khó quản lý vòng đời khóa.
+**Analysis:** Standard config stores are not built for secrets; data can enter backups or be read on compromised devices, and key lifecycles are hard to manage.
 
-**Cách xử lý:** Chuyển lưu trữ bí mật sang Keychain/thiết kế dựa trên Keystore, hạn chế phạm vi truy cập, xoay và thu hồi token từ server, ngăn log và xóa tại logout. Đánh giá việc migrate và xử lý bản sao cũ; không chỉ đổi nơi lưu cho token mới.
+**Remediation:** Migrate secrets to Keychain/Keystore-backed designs, restrict access scope, rotate and revoke tokens server-side, block logging, and delete on logout. Plan migration and cleanup of old copies rather than changing storage for new tokens only.
 
-### Tình huống C — Hồ sơ sức khỏe được sao lưu tự động
+### Scenario C — Health Records Auto-Backed Up
 
-Ứng dụng hỗ trợ người dùng lưu ghi chú sức khỏe offline. Thư mục dữ liệu này được sao lưu cùng app mà nhóm chưa ghi nhận trong tài liệu quyền riêng tư.
+An app lets users save offline health notes. That data folder gets backed up with the app without being documented in privacy disclosures.
 
-**Phân tích:** Dữ liệu đã di chuyển ra ngoài thiết bị gốc; lời mô tả «chỉ lưu trên máy» có thể không chính xác. Không phải dữ liệu nhạy cảm nào cũng nên sao lưu tự động, nhưng cấm backup mọi thứ có thể làm mất ghi chú quan trọng của người dùng.
+**Analysis:** Data migrated off the original device; claims like "stored on-device only" become inaccurate. Not all sensitive data should be auto-backed up, yet blocking all backups could lose critical user notes.
 
-**Cách xử lý:** Đánh giá mục đích khôi phục, cơ chế mã hóa, quyền và sự lựa chọn của người dùng; quyết định phạm vi backup/sync, minh bạch với chủ thể và kiểm thử restore. Nếu thay đổi chính sách, xử lý các bản sao đã có trong phạm vi kiểm soát và yêu cầu áp dụng.
+**Remediation:** Assess recovery needs, encryption, rights, and user choice; define backup/sync scope, disclose transparently to data subjects, and test restores. If policies change, handle existing copies within control and applicable requirements.
 
-### Tình huống D — Ảnh giấy tờ vẫn nằm trong thumbnail cache
+### Scenario D — ID Document Photo Remains in Thumbnail Cache
 
-Người dùng đã xóa ảnh giấy tờ trong danh sách chính nhưng ảnh thu nhỏ còn hiển thị ở màn hình gần đây.
+A user deleted an ID photo from the main list, yet its thumbnail still renders in the recent screen.
 
-**Phân tích:** Xóa dữ liệu gốc chưa dọn bản sao dẫn xuất; nguy cơ có thể xuất hiện ở cache ứng dụng và bản xem trước hệ thống.
+**Analysis:** Deleting primary records did not clean derived copies; exposure can occur in app caches and system previews.
 
-**Cách xử lý:** Có registry nơi sinh ảnh thu nhỏ, bảo vệ hoặc tránh cache nhạy cảm, xóa thumbnail/index khi bản chính không còn hợp lệ, cập nhật màn hình gần đây và kiểm tra log/crash report liên quan.
+**Remediation:** Maintain a registry of thumbnail locations, protect or avoid caching sensitive items, purge thumbnails/indexes when primary objects become invalid, refresh recent views, and check related logs/crash reports.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-Release Checklist
 
-- [ ] Mỗi nhóm dữ liệu lưu trên thiết bị có **mục đích, chủ sở hữu, mức nhạy cảm và thời hạn** xác định.
-- [ ] Chỉ tải/trữ trường cần cho tính năng, ưu tiên dữ liệu đã làm thô hoặc tính lại an toàn khi phù hợp.
-- [ ] Bí mật xác thực không nằm trong preferences, database không bảo vệ, source code, clipboard hoặc log.
-- [ ] Keychain/Keystore và lớp bảo vệ tệp phù hợp với tình huống khóa/mở khóa, tác vụ nền và backup.
-- [ ] Đã kiểm soát database phụ, cache, thumbnail, WebView, file tạm, crash log và SDK.
-- [ ] Quy tắc cloud backup/chuyển thiết bị và hành vi restore được ghi nhận, kiểm thử theo nền tảng mục tiêu.
-- [ ] Quyền chia sẻ/export/extension và các bản sao bên ngoài được người dùng hiểu rõ.
-- [ ] Logout và đổi tài khoản xóa/cô lập dữ liệu cũ, không để tài khoản sau truy cập.
-- [ ] Token hết hạn hoặc bị thu hồi ở server ngay cả khi client còn giữ bản cũ.
-- [ ] Offline queue và dữ liệu chưa đồng bộ có chính sách giữ/xóa rõ, không làm mất dữ liệu người dùng ngoài ý muốn.
-- [ ] Việc xóa có tính đến backup, index, cache, file phụ và những giới hạn vật lý của lưu trữ flash.
-- [ ] Có quy trình thực hiện quyền chủ thể và thông báo minh bạch về lưu/đồng bộ dữ liệu cục bộ.
-- [ ] Đánh giá tác động quyền riêng tư được thực hiện khi yêu cầu pháp lý/chính sách và mức rủi ro đòi hỏi.
-- [ ] Có kiểm thử thực tế trên thiết bị với trạng thái khóa, offline, restore, logout và thay đổi tài khoản.
+- [ ] Every on-device data category has a defined **purpose, owner, sensitivity, and retention limit**.
+- [ ] Only fields needed by features are downloaded/stored; prefer coarsened data or safe recomputation when appropriate.
+- [ ] Auth secrets are never placed in preferences, unprotected databases, source code, clipboard, or logs.
+- [ ] Keychain/Keystore and file protection classes match lock/unlock, background task, and backup scenarios.
+- [ ] Auxiliary DB files, caches, thumbnails, WebViews, temp files, crash logs, and SDKs are controlled.
+- [ ] Cloud backup/device-transfer rules and restore behavior are documented and tested on target platforms.
+- [ ] Sharing/export/extension permissions and external copies are clearly understood by users.
+- [ ] Logout and account switch purge/isolate old data so subsequent accounts cannot access it.
+- [ ] Server-side tokens expire or revoke even if clients retain stale copies.
+- [ ] Offline queues and unsynced data have clear retention/deletion rules without unintended data loss.
+- [ ] Deletion accounts for backups, indexes, caches, auxiliary files, and physical limits of flash storage.
+- [ ] Workflows exist for data subject rights and transparent notice regarding local storage/sync.
+- [ ] Privacy impact assessments are completed when required by law/policy and risk level.
+- [ ] Tested on physical devices across locked, offline, restore, logout, and account-switching states.
 
-## 17. Ghi nhớ cốt lõi
+## 17. Core Takeaways
 
-**Dữ liệu lưu cục bộ là một phần của vòng đời dữ liệu cá nhân.** App sandbox, cơ chế mã hóa thiết bị và secure storage chỉ giải quyết từng lớp rủi ro. Muốn bảo vệ quyền riêng tư hiệu quả, cần kết hợp **thu thập tối thiểu, lựa chọn nơi lưu phù hợp, quản trị khóa, giới hạn người nhận, chính sách backup, thời hạn sử dụng, xóa dữ liệu và kiểm tra được bằng chứng thực tế**.
+**Locally stored data is part of the personal data lifecycle.** App sandboxes, device encryption, and secure storage each address only specific risk layers. Effective privacy protection requires combining **minimal collection, appropriate storage selection, key management, recipient restriction, backup policies, retention limits, data deletion, and empirical verification**.
 
-Trước khi thêm một trường vào bộ nhớ thiết bị, hãy hỏi: **«Không lưu nó thì tính năng có còn hoạt động không; nếu phải lưu, cần giữ tới khi nào, ai có thể đọc, bản sao ở đâu và cách xóa thế nào?»**
+Before adding a field to device storage, ask: **"Can the feature still work without storing this; if it must be stored, until when, who can read it, where are its copies, and how is it deleted?"**
 
-### Tài liệu tham khảo định hướng
+### Reference Resources
 
-- **Android Developers — Data and file storage / Android Keystore / Backup and restore:** chọn nơi lưu, bảo vệ khóa và quản lý backup theo phiên bản thiết bị.
-- **Apple Developer Documentation — Keychain Services / Protecting Data Using On-Disk Encryption / File System Programming:** quản lý bí mật, bảo vệ file và chính sách dữ liệu.
-- **OWASP MASVS và MASTG (Mobile Application Security Verification Standard / Testing Guide):** yêu cầu và cách kiểm tra bảo vệ dữ liệu di động, lưu trữ cục bộ và rò rỉ thông tin.
-- **NIST Privacy Framework:** hướng dẫn quản trị rủi ro quyền riêng tư trong toàn bộ vòng đời xử lý dữ liệu.
+- **Android Developers — Data and file storage / Android Keystore / Backup and restore:** selecting storage, protecting keys, and managing backups by device version.
+- **Apple Developer Documentation — Keychain Services / Protecting Data Using On-Disk Encryption / File System Programming:** secret management, file protection, and data policies.
+- **OWASP MASVS and MASTG (Mobile Application Security Verification Standard / Testing Guide):** requirements and testing guides for mobile data protection, local storage, and information leakage.
+- **NIST Privacy Framework:** guidance on managing privacy risks across the data processing lifecycle.
 
-Các tài liệu kỹ thuật hỗ trợ thiết kế; việc thông báo, căn cứ xử lý, lưu giữ, chia sẻ và thực hiện quyền của chủ thể dữ liệu phải được đối chiếu với **quy định pháp luật áp dụng và chính sách cụ thể của tổ chức**.
+Technical references support design; disclosures, processing bases, retention, sharing, and data subject rights must align with **applicable laws and specific organizational policies**.

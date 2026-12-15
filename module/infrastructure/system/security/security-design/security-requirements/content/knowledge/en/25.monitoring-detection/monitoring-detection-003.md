@@ -1,287 +1,287 @@
-# Alert theo authorization failure
+# Alerting on authorization failures
 
-## 1. Từ sự kiện từ chối đến một tín hiệu có thể xử lý
+## 1. From denial events to an actionable signal
 
-Alert theo authorization failure là cảnh báo được tạo từ các quyết định từ chối quyền hoặc một mẫu tương quan của chúng, nhằm phát hiện hoạt động cần được xem xét.
+An authorization failure alert is an alert generated from access denial decisions or a correlated pattern thereof, aimed at detecting activity that warrants review.
 
-Một request bị từ chối có thể là dấu hiệu dò tài nguyên, thử vượt phạm vi hoặc lạm dụng credential. Nó cũng có thể xuất phát từ liên kết cũ, thay đổi vai trò hợp lệ, lỗi giao diện hoặc cấu hình workload sai.
+A denied request may indicate resource enumeration, scope-bypass attempts, or credential abuse. It can also stem from stale links, valid role changes, UI bugs, or misconfigured workloads.
 
-Vì vậy, yêu cầu “cảnh báo khi có lỗi phân quyền” chưa đủ. Cần xác định:
+Therefore, a requirement to "alert on authorization errors" is insufficient. You must specify:
 
-- Sự kiện nào là đầu vào hợp lệ?
-- Đơn vị đếm là request, quyết định hay bản sao log?
-- Gom nhóm theo actor, tenant, tài nguyên và hành động thế nào?
-- Trong cửa sổ nào, bao nhiêu sự kiện tạo điều kiện cảnh báo?
-- Cảnh báo được tạo và tới đúng nơi trong bao lâu?
-- Ai tiếp nhận, cách giảm nhiễu và cách kiểm chứng phần bỏ sót?
-- Khi dữ liệu đầu vào lỗi hoặc thiếu, hệ thống báo tình trạng nào?
+- Which events are valid inputs?
+- Is the counting unit a request, a decision, or a log copy?
+- How are events grouped by actor, tenant, resource, and action?
+- Over what window and count does the alert condition trigger?
+- How quickly must the alert be generated and delivered to the right destination?
+- Who receives it, how is noise reduced, and how are misses verified?
+- When input data fails or is missing, what status does the system report?
 
-OWASP yêu cầu thiết kế logging, giám sát và cảnh báo theo rủi ro, đồng thời lưu ý rằng áp dụng máy móc có thể tạo quá nhiều cảnh báo khiến tín hiệu thật bị bỏ qua. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#which-events-to-log).
+OWASP requires designing logging, monitoring, and alerting based on risk, while noting that mechanical application can generate excessive noise that causes real signals to be ignored. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#which-events-to-log).
 
-Mục tiêu của bài là chuyển một giả thuyết phát hiện thành yêu cầu bảo mật có thể đo và kiểm chứng, từ nguồn sự kiện đến nơi xử lý cảnh báo.
+This lesson aims to turn a detection hypothesis into measurable and verifiable security requirements, from event sources to alert handling.
 
-## 2. Phân biệt event, detection, alert và incident
+## 2. Distinguishing events, detections, alerts, and incidents
 
-| Khái niệm | Ý nghĩa | Điều không được suy ra |
-| --- | --- | --- |
-| Event | Bản ghi về một quyết định hoặc hoạt động | Một event không tự là tấn công |
-| Detection condition | Điều kiện hoặc mẫu cần phát hiện | Điều kiện đúng chưa chứng minh ý đồ |
-| Detection candidate | Kết quả máy xác định mẫu đã khớp | Chưa chắc đã được gửi tới người xử lý |
-| Alert | Tín hiệu có ngữ cảnh và vòng đời để xử lý | Đã tạo alert không có nghĩa đã có người đọc |
-| Incident | Sự cố được xác định theo quy trình có thẩm quyền | Không phải mọi alert đều trở thành incident |
-| Response | Hành động ứng phó | Alert không tự cấp quyền khóa hoặc thay dữ liệu |
+| Concept | Meaning | What must not be inferred |
+|---|---|---|
+| Event | Record of a decision or activity | A single event is not an attack |
+| Detection condition | Condition or pattern to detect | A matching condition does not prove intent |
+| Detection candidate | Machine determination that a pattern matched | Not guaranteed to have been delivered to handlers |
+| Alert | Signal with context and lifecycle for handling | Creating an alert does not mean someone read it |
+| Incident | Incident declared under an authoritative process | Not every alert becomes an incident |
+| Response | Remediation action | An alert does not grant authority to lock accounts or alter data |
 
-### 2.1. Authorization denied khác authentication failure
+### 2.1. Authorization denied differs from authentication failure
 
-Principal đã được xác thực nhưng không có quyền đọc đối tượng là một loại sự kiện. Không xác minh được credential là loại khác.
+An authenticated principal lacking permission to read an object is one event type. Failure to verify credentials is another.
 
-Lỗi dịch vụ đánh giá quyền cũng cần phân biệt với việc chính sách đã xác định thiếu quyền. Nếu hạ tầng không trả quyết định, không nên tăng bộ đếm “người dùng thử quyền sai” như thể đã có bằng chứng đó.
+Authorization-evaluation service errors must also be distinguished from policy determinations of insufficient privilege. If infrastructure fails to return a decision, do not increment a "user attempted unauthorized privilege" counter as if that evidence existed.
 
-Trong bài, quy tắc chính sử dụng quyết định DENY hợp lệ từ điểm thực thi có thẩm quyền. Các lỗi đầu vào hoặc đánh giá được theo dõi bằng nhóm tín hiệu riêng.
+In this lesson, the primary rule uses valid DENY decisions from authoritative enforcement points. Input or evaluation errors are tracked by a separate signal group.
 
-### 2.2. HTTP status không thay thế ngữ nghĩa sự kiện
+### 2.2. HTTP status codes do not replace event semantics
 
-Đếm 403 ở proxy có thể gồm nhiều nguyên nhân không phải phân quyền nghiệp vụ. Một API cũng có thể che tài nguyên bị cấm bằng phản hồi khác hoặc trả lỗi từng phần trong batch.
+Counting 403 responses at a proxy can include many causes unrelated to business authorization. An API may also mask forbidden resources with different responses or return partial errors in batches.
 
-Detector cần sự kiện có loại, nguồn và kết quả quyết định rõ. Mã phản hồi có thể hỗ trợ ngữ cảnh nhưng không phải căn cứ duy nhất.
+Detectors need events with explicit type, source, and decision outcomes. Response codes can add context but are not the sole basis.
 
-### 2.3. Không có DENY không chứng minh an toàn
+### 2.3. Absence of DENY does not prove security
 
-Một đường bypass có thể cho phép truy cập mà không tạo lần từ chối nào. Một credential có quyền rộng bị chiếm cũng có thể chỉ tạo hành động được cho phép.
+A bypass path may allow access without generating any denials. A compromised credential with broad privileges may also perform only permitted actions.
 
-Cảnh báo từ DENY có phạm vi phát hiện riêng. Không nên dùng nó làm bằng chứng đã phát hiện mọi hành vi vượt quyền.
+DENY-based alerts have their own detection scope. Do not use them as proof that all unauthorized privilege use is detected.
 
-## 3. Xây dựng giả thuyết phát hiện theo rủi ro
+## 3. Building risk-based detection hypotheses
 
-### 3.1. Nêu hành vi cần tìm
+### 3.1. State the behavior to look for
 
-Ví dụ một giả thuyết:
+Example hypothesis:
 
-> Một principal đã xác thực liên tục thử đọc nhiều tham chiếu tài nguyên ngoài phạm vi trong thời gian ngắn; hệ thống cần tạo tín hiệu để kiểm tra khả năng dò tài nguyên hoặc lỗi tích hợp.
+> An authenticated principal repeatedly attempts to read multiple out-of-scope resource references within a short time; the system must emit a signal to check for resource enumeration or integration errors.
 
-Giả thuyết nói rõ actor, hành động, mức đa dạng mục tiêu và thời gian. Nó không kết luận rằng mọi principal đáp ứng mẫu đều là kẻ tấn công.
+The hypothesis specifies actor, action, target diversity, and timeframe. It does not conclude that every principal matching the pattern is an attacker.
 
-Một giả thuyết khác có thể là workload vốn không cần chức năng quản trị lại liên tục gọi hành động đó. Không nhất thiết dùng cùng ngưỡng với hành vi đọc tài nguyên thông thường.
+Another hypothesis might be a workload that should never need administrative functions repeatedly calling that action. It need not use the same threshold as routine resource reads.
 
-### 3.2. Từ đe dọa đến đặc tính quy tắc
+### 3.2. From threat to rule properties
 
-| Tình huống | Điều muốn phát hiện | Điều kiện cần xem xét |
-| --- | --- | --- |
-| Thử nhiều mã đối tượng | Dò phạm vi tài nguyên | Số quyết định và số tham chiếu mục tiêu khác nhau |
-| Gọi chức năng quản trị ngoài nhiệm vụ | Thử tăng quyền hoặc cấu hình sai | Nhóm hành động và loại actor |
-| Nhiều lỗi tenant | Truy cập chéo hoặc sai ánh xạ | Ngữ cảnh tenant đáng tin cậy |
-| Từ chối tăng ngay sau deploy | Lỗi chính sách hoặc client | Phiên bản ứng dụng và lịch thay đổi |
-| Nhiều principal cùng lỗi đánh giá | Sự cố phụ thuộc chung | Event hạ tầng riêng, không gộp vào DENY |
-| Một actor thử chậm trong thời gian dài | Né quy tắc ngắn hạn | Quy tắc hoặc phân tích có cửa sổ khác |
-| Nhiều actor phối hợp | Phân tán hành vi | Tín hiệu liên kết được phép, không chỉ IP |
+| Scenario | What to detect | Conditions to consider |
+|---|---|---|
+| Trying multiple object IDs | Resource scope enumeration | Decision count and distinct target reference count |
+| Calling admin functions outside duties | Privilege escalation attempt or misconfiguration | Action group and actor type |
+| Multiple tenant errors | Cross-tenant access or mapping bugs | Trusted tenant context |
+| Spike in denials right after deployment | Policy or client bug | Application version and deployment history |
+| Multiple principals failing evaluation simultaneously | Shared dependency outage | Separate infrastructure events; do not merge into DENY |
+| One actor probing slowly over a long period | Evading short-window rules | Rules or analysis with different windows |
+| Multiple coordinated actors | Distributed behavior | Permitted linkage signals, not IP alone |
 
-Một quy tắc không cần giải quyết mọi hàng của bảng. Nhưng phạm vi và điểm mù phải được ghi rõ.
+One rule does not have to address every row in the table. However, scope and blind spots must be documented.
 
-### 3.3. Mức ưu tiên và độ tin cậy là hai chiều
+### 3.3. Priority and confidence are two dimensions
 
-Một hành động nhạy cảm có thể có tác động cao, dù bằng chứng tấn công còn yếu. Một mẫu đếm có thể khớp chắc chắn, nhưng nguyên nhân vẫn có thể là hoạt động hợp lệ.
+A sensitive action may carry high impact even when attack evidence is weak. A counting pattern may match with certainty while the root cause remains legitimate activity.
 
-Nên phân biệt mức tác động, độ tin cậy của đầu vào, độ chắc chắn rằng mẫu khớp và đánh giá nguyên nhân sau điều tra.
+Distinguish impact level, input trustworthiness, certainty that the pattern matched, and post-investigation root-cause assessment.
 
-Không gán “tấn công đã xác nhận” chỉ vì một ngưỡng số học đã đạt.
+Do not label something a "confirmed attack" merely because an arithmetic threshold was crossed.
 
-## 4. Hợp đồng dữ liệu đầu vào
+## 4. Input data contract
 
-### 4.1. Trường cần cho quy tắc
+### 4.1. Fields required for rules
 
-| Nhóm | Dữ liệu cần có |
-| --- | --- |
-| Nguồn | Dịch vụ, điểm thực thi và phạm vi producer tin cậy |
-| Quyết định | Loại event, outcome, reason và decision reference |
-| Actor | Principal, miền phát hành và trạng thái xác minh |
-| Tenant | Phạm vi được nguồn tin cậy xác lập |
-| Hành động | Action hoặc action group theo ánh xạ có phiên bản |
-| Mục tiêu | Loại và tham chiếu được xử lý an toàn |
-| Thời gian | Mốc sự kiện và mốc đầu vào tiếp nhận |
-| Liên kết | Event ID, interaction hoặc request reference phù hợp |
-| Ngữ cảnh | Phiên bản chính sách, ứng dụng và thông tin cần cho phân tích |
+| Group | Required data |
+|---|---|
+| Source | Service, enforcement point, and trusted producer scope |
+| Decision | Event type, outcome, reason, and decision reference |
+| Actor | Principal, issuer domain, and verification status |
+| Tenant | Scope established by a trusted source |
+| Action | Action or action group via versioned mapping |
+| Target | Type and safely handled reference |
+| Time | Event timestamp and ingestion reception timestamp |
+| Linkage | Event ID, interaction, or appropriate request reference |
+| Context | Policy version, application, and details needed for analysis |
 
-Không cần đưa password, token, toàn request body hoặc nội dung tài nguyên vào alert.
+Do not include passwords, tokens, full request bodies, or resource contents in alerts.
 
-### 4.2. Trường có thẩm quyền và giá trị tự khai
+### 4.2. Authoritative fields vs. self-asserted values
 
-Principal và tenant dùng để gom nhóm phải đến từ ngữ cảnh đã xác minh, không phải header hoặc JSON mà caller tự đặt.
+Principals and tenants used for grouping must come from verified context, not headers or JSON set by callers.
 
-Nếu không có principal đủ tin cậy, không gộp mọi event thành một người tên UNKNOWN rồi tạo cảnh báo sai. Cần trạng thái dữ liệu chưa đủ, nhóm xử lý riêng và chỉ báo mức phủ.
+If a sufficiently trusted principal is unavailable, do not lump all events into one user named UNKNOWN and generate false alerts. Require an insufficient-data state, separate handling bucket, and coverage reporting.
 
-Tham chiếu tài nguyên được yêu cầu không chứng minh tài nguyên tồn tại. Detector có thể đếm những tham chiếu khác nhau mà không đọc nội dung hoặc truy vấn chủ sở hữu ngoài nhu cầu.
+A requested resource reference does not prove the resource exists. Detectors can count distinct references without reading content or querying owners unnecessarily.
 
-### 4.3. Đơn vị đếm phải được định nghĩa
+### 4.3. Counting units must be defined
 
-Trong ví dụ, đơn vị là quyết định từ chối logic cuối cùng tại điểm thực thi được quy tắc chọn.
+In this example, the unit is a final logical denial decision at the enforcement point selected by the rule.
 
-Bản mô tả cùng quyết định từ nhiều lớp hoặc bản sao vận chuyển không tăng số đếm. Một batch có nhiều quyết định độc lập cần hợp đồng rõ về mức phần tử.
+Descriptions of the same decision across multiple layers or transport duplicates must not increment counts. A batch containing multiple independent decisions requires a clear per-item contract.
 
-Một request mới bị từ chối từ cache vẫn có thể là quyết định logic mới. Không bỏ nó chỉ vì không gọi dịch vụ chính sách.
+A new request denied from cache can still be a new logical decision. Do not drop it merely because the policy service was not called.
 
-Event ID và decision reference cần phạm vi duy nhất phù hợp. Request ID do caller tái sử dụng không phải khóa an toàn để xóa các lần thử độc lập.
+Event IDs and decision references need appropriate uniqueness scopes. A Request ID reused by a caller is not a safe key for dropping independent attempts.
 
-## 5. Đặc tả một quy tắc minh họa
+## 5. Specifying an illustrative rule
 
-### 5.1. Phạm vi và giả định
+### 5.1. Scope and assumptions
 
-Giả sử hệ thống nhiều tenant có hành động đọc tài liệu. Quy tắc mẫu tìm một principal thử nhiều tham chiếu mục tiêu và bị từ chối trong thời gian ngắn.
+Suppose a multi-tenant system has document-read actions. The sample rule looks for one principal attempting multiple target references and getting denied within a short period.
 
-Các con số sau chỉ là giả định học tập, không phải ngưỡng chuẩn cho mọi hệ thống:
+The following numbers are learning assumptions, not standard thresholds for every system:
 
-- Cửa sổ trượt 60 giây theo thời gian sự kiện.
-- Ít nhất 20 quyết định từ chối logic riêng biệt.
-- Ít nhất 10 tham chiếu mục tiêu khác nhau.
-- Gom nhóm theo miền danh tính, principal, tenant đáng tin cậy và nhóm hành động.
-- Chỉ dùng nguồn và loại quyết định đã được chọn.
+- 60-second sliding window by event time.
+- At least 20 distinct logical denial decisions.
+- At least 10 distinct target references.
+- Grouped by identity issuer, principal, trusted tenant, and action group.
+- Only selected sources and decision types included.
 
-Tập lý do được phép gồm thiếu quyền hành động và không phù hợp phạm vi tài nguyên. Lỗi hạ tầng đánh giá quyền không nằm trong số đếm này.
+Allowed reasons include missing action permission and resource scope mismatch. Authorization-evaluation infrastructure errors are excluded from this count.
 
-### 5.2. Điều kiện hình thức
+### 5.2. Formal conditions
 
-Gọi G là một nhóm:
+Let G be a group:
 
 ~~~text
 G = (identity_issuer, principal_ref, actor_tenant_ref, action_group)
 
-E_G(t) = các quyết định hợp lệ, riêng biệt thuộc G
-         có occurred_at trong khoảng (t - 60 giây, t]
+E_G(t) = valid, distinct decisions belonging to G
+         with occurred_at in the interval (t - 60 seconds, t]
 
-Quy tắc khớp khi:
-    số phần tử E_G(t) >= 20
-và số tham chiếu mục tiêu khác nhau trong E_G(t) >= 10
+The rule matches when:
+    count(E_G(t)) >= 20
+and count(distinct target references in E_G(t)) >= 10
 ~~~
 
-Mốc đúng t - 60 giây bị loại; mốc t được tính. Cần chọn và giữ nhất quán quy tắc ranh giới, không để bộ kiểm thử và engine hiểu khác nhau.
+The exact point t - 60 seconds is excluded; t is included. Choose and maintain consistent boundary rules so tests and the engine do not interpret them differently.
 
-Cửa sổ trượt không đồng nghĩa bucket theo phút lịch. Một chuỗi qua ranh giới phút vẫn có thể nằm trong 60 giây và phải được đánh giá.
+A sliding window is not the same as calendar-minute buckets. A sequence spanning a minute boundary can still fall within 60 seconds and must be evaluated.
 
-t có thể là thời gian của một sự kiện làm tập quyết định đủ điều kiện. Khi dữ liệu đến sai thứ tự, engine phải đánh giá lại các cửa sổ liên quan theo hợp đồng.
+t may be the timestamp of an event that causes the decision set to satisfy conditions. When data arrives out of order, the engine must re-evaluate affected windows per contract.
 
-### 5.3. Chỉ đếm bằng chứng có ngữ nghĩa đúng
+### 5.3. Count only semantically valid evidence
 
-Một event transport gửi lại không tăng số quyết định. Nhiều bản mô tả cùng decision cũng không tăng số đếm.
+Redelivered transport events do not increment decision counts. Multiple logs describing the same decision do not increment counts either.
 
-Nếu cùng principal_ref có thể tồn tại ở hai miền phát hành, phải có identity_issuer trong khóa. Nếu dùng cùng ID giữa tenant, khóa tenant không được bỏ.
+If the same `principal_ref` can exist in two issuers, `identity_issuer` must be part of the key. If IDs can overlap across tenants, the tenant key must not be omitted.
 
-Tham chiếu mục tiêu cần kiểu và namespace phù hợp. Không coi hai cách encoding của cùng tham chiếu là hai mục tiêu nếu hợp đồng chuẩn hóa xác định chúng tương đương.
+Target references need appropriate types and namespaces. Do not treat two encodings of the same reference as two targets if normalization contracts define them as equivalent.
 
-Đồng thời, không chuẩn hóa tùy tiện làm gộp những ID thực sự khác nhau.
+At the same time, do not arbitrarily normalize in ways that merge genuinely distinct IDs.
 
-### 5.4. Mẫu khớp không chứng minh tài nguyên đã bị đọc
+### 5.4. A pattern match does not prove resources were read
 
-Quy tắc đếm những yêu cầu bị từ chối và các tham chiếu được thử. Nó không chứng minh các tài nguyên tồn tại, dữ liệu đã bị lộ hoặc actor có ý đồ xấu.
+The rule counts denied requests and attempted references. It does not prove those resources exist, that data was exposed, or that the actor had malicious intent.
 
-Nếu một chương trình hợp lệ thử 20 lần trên 12 tham chiếu và tất cả bị từ chối, mẫu vẫn khớp theo đặc tả. Việc đánh giá đó là cảnh báo hữu ích hay nhiễu thuộc phân tích mục đích, ngữ cảnh và hiệu chỉnh có phiên bản.
+If a legitimate program tries 20 times across 12 references and all are denied, the pattern still matches the specification. Judging whether that is a useful alert or noise belongs to root-cause analysis, context, and versioned tuning.
 
-Không tùy ý bỏ kết quả chỉ vì người kiểm thử biết chương trình là hợp lệ mà quy tắc chưa có điều kiện ngoại lệ tương ứng.
+Do not arbitrarily discard results just because a tester knows the program is legitimate when the rule lacks a corresponding exception condition.
 
-## 6. Thời gian sự kiện, dữ liệu đến muộn và độ trễ
+## 6. Event time, late-arriving data, and latency
 
-### 6.1. Các mốc phải khác nhau
+### 6.1. Milestones must be distinct
 
-Một mô hình có thể dùng:
+A model may use:
 
-- T_qualify: thời gian sự kiện tại cửa sổ đủ điều kiện.
-- T_ready: mốc đầu vào đã tiếp nhận đủ tập event cần để chứng minh điều kiện.
-- T_candidate: candidate và thông tin liên kết đã được ghi bền.
-- T_destination_ack: đích đã xác nhận tiếp nhận theo hợp đồng.
-- T_human_ack: người có trách nhiệm xác nhận xử lý.
+- T_qualify: event time at which the window meets conditions.
+- T_ready: milestone when ingestion has received the full set of events needed to prove the condition.
+- T_candidate: candidate and linkage info durably persisted.
+- T_destination_ack: destination acknowledges receipt per contract.
+- T_human_ack: accountable person acknowledges handling.
 
-T_ready phải dựa trên timestamp do thành phần đầu vào đáng tin cậy xác lập. Không dùng thời điểm engine bắt đầu chạy để reset độ trễ khi nó đã tồn đọng nhiều phút.
+T_ready must rely on timestamps established by a trusted ingestion component. Never use the time the engine started processing to reset latency when it was backlogged for minutes.
 
-Việc phân biệt thời gian xảy ra với thời gian quan sát cũng xuất hiện trong mô hình log của OpenTelemetry qua Timestamp và ObservedTimestamp. Các tên trường của bài là ví dụ thiết kế, không phải ánh xạ mặc định sang mọi hệ thống. [OpenTelemetry, Logs](https://opentelemetry.io/docs/concepts/signals/logs/).
+Distinguishing occurrence time from observation time also appears in OpenTelemetry's log model via Timestamp and ObservedTimestamp. Field names in this lesson are design examples, not a default mapping to every system. [OpenTelemetry, Logs](https://opentelemetry.io/docs/concepts/signals/logs/).
 
-### 6.2. Đặc tả latency theo từng đoạn
+### 6.2. Specifying latency per segment
 
-Ví dụ chọn:
+Example choices:
 
 ~~~text
-T_candidate - T_ready <= 30 giây
+T_candidate - T_ready <= 30 seconds
 
-T_destination_ack - T_candidate <= 30 giây
+T_destination_ack - T_candidate <= 30 seconds
 ~~~
 
-Đây là thời hạn tạo candidate và giao đến đích, không phải cam kết người trực đã đọc trong 30 giây.
+These are deadlines for candidate creation and delivery to the destination, not promises that an on-call responder has read it in 30 seconds.
 
-Nếu nguồn có thể mất nhiều phút mới tới đầu vào, hai giới hạn này không chứng minh phát hiện đầu cuối nhanh. Cần yêu cầu riêng về vận chuyển, độ mới, sai lệch đồng hồ và mô hình sự cố.
+If sources can take minutes to reach ingestion, these two bounds do not prove fast end-to-end detection. Separate requirements are needed for transport, freshness, clock skew, and failure models.
 
-Nếu mục tiêu là một deadline đầu cuối, ngân sách phải bao phủ mọi đoạn, việc ghi bền và độ chính xác phép đo. Không chỉ công bố thời gian xử lý của truy vấn.
+If targeting an end-to-end deadline, the budget must cover every segment, durable writes, and measurement accuracy. Do not report only query execution time.
 
-### 6.3. Sự kiện đến muộn
+### 6.3. Late-arriving events
 
-Giả sử đường xử lý thời gian thực chấp nhận độ trễ đầu vào tối đa 30 giây theo cách đo đã chọn.
+Suppose the realtime processing path accepts up to 30 seconds of input lateness under the chosen measurement method.
 
-State phải được giữ đủ cho cửa sổ, độ muộn và nhu cầu phục hồi. Không xóa ngay dữ liệu cửa sổ chỉ vì đồng hồ xử lý đã đi qua thời gian sự kiện.
+State must be retained long enough for the window, lateness, and recovery needs. Do not immediately evict window data simply because processing wall-clock time has moved past event time.
 
-Event trong giới hạn được cập nhật vào cửa sổ liên quan và có thể tạo candidate sau khi chuỗi đã xảy ra. Alert phải phản ánh đúng khoảng thời gian hành vi.
+Events within limits update relevant windows and may generate candidates after the sequence occurred. Alerts must reflect the actual behavior timeframe.
 
-Nếu chỉ cần chứng minh ngưỡng bằng những event đã có và điều kiện không cần chờ dữ liệu khác, không nên vô cớ chờ hết watermark mới tạo candidate.
+If threshold proof already holds from available events and conditions do not require waiting for other data, do not unnecessarily wait for watermark completion before creating a candidate.
 
-### 6.4. Event ngoài giới hạn và replay lịch sử
+### 6.4. Out-of-bounds events and historical replay
 
-Event quá muộn không được âm thầm biến mất khỏi mọi báo cáo. Cần chính sách backfill, phân tích lịch sử hoặc đánh dấu không thuộc bảo đảm thời gian thực.
+Events that are too late must not silently disappear from all reports. Require a backfill policy, historical analysis, or tagging as outside realtime guarantees.
 
-Alert từ replay phải có nhãn phù hợp. Không mô tả một chuỗi diễn ra hôm qua như một cuộc tấn công đang xảy ra chỉ vì nó được nạp hôm nay.
+Alerts from replay must carry appropriate labels. Do not depict a sequence from yesterday as an ongoing attack simply because it was ingested today.
 
-Timestamp tương lai bất thường hoặc thiếu phải có xử lý chất lượng dữ liệu. Không tự thay toàn bộ bằng thời điểm nhận mà vẫn báo quy tắc event-time nguyên vẹn.
+Missing or anomalous future timestamps require data quality handling. Do not replace everything with receive time while still claiming intact event-time semantics.
 
-## 7. Vòng đời alert, chống trùng và giao đúng nơi
+## 7. Alert lifecycle, deduplication, and routing to the right place
 
-### 7.1. Từ rule match đến người xử lý
+### 7.1. From rule match to handler
 
 ~~~mermaid
 flowchart LR
-    A["Sự kiện tin cậy"] --> B["Chuẩn hóa và loại bản sao"]
-    B --> C["Tính cửa sổ và điều kiện"]
-    C --> D["Candidate được ghi bền"]
-    D --> E["Gom nhóm, ưu tiên và định tuyến"]
-    E --> F["Đích xác nhận tiếp nhận"]
-    F --> G["Người xử lý xác nhận và phân tích"]
-    G --> H["Kết luận hoặc chuyển quy trình sự cố"]
+    A["Trusted events"] --> B["Normalize and deduplicate"]
+    B --> C["Compute windows and conditions"]
+    C --> D["Candidate durably persisted"]
+    D --> E["Group, prioritize, and route"]
+    E --> F["Destination acknowledges receipt"]
+    F --> G["Handler acknowledges and analyzes"]
+    G --> H["Conclude or escalate to incident process"]
 ~~~
 
-Một dashboard có candidate không chứng minh hàng đợi xử lý đã nhận. Một đích ACK cũng không chứng minh người trực đã xem.
+A dashboard showing a candidate does not prove the handling queue received it. A destination ACK also does not prove an on-call person read it.
 
-Mỗi trạng thái cần mốc và nguồn xác nhận. Lỗi định tuyến phải có retry, giới hạn và cơ chế phát hiện riêng.
+Each state needs timestamps and confirmation sources. Routing failures must have bounded retries and separate detection mechanisms.
 
-### 7.2. Một chuỗi không cần tạo alert mới cho mỗi event
+### 7.2. One sequence need not create a new alert per event
 
-Trong ví dụ, sau lần kích hoạt đầu tiên, các match tiếp theo cùng nhóm có thể cập nhật cùng episode cảnh báo.
+In the example, after the initial trigger, subsequent matches in the same group can update the same alert episode.
 
-Cooldown minh họa là 300 giây tính từ mốc thông báo đã ghi nhận. Trong thời gian này vẫn cập nhật số lượng, mục tiêu và bằng chứng; chỉ giảm việc gửi lặp theo quy tắc.
+An illustrative cooldown is 300 seconds from the recorded notification milestone. During this period, counts, targets, and evidence continue updating; only repeated notifications are throttled per rule.
 
-Không reset cooldown mỗi lần có event mới, vì cách đó có thể làm thông báo tiếp theo bị trì hoãn vô hạn.
+Do not reset the cooldown on every new event, as that can delay subsequent notifications indefinitely.
 
-Nếu có điều kiện tăng mức nghiêm trọng, chính sách có thể yêu cầu thông báo bổ sung mà không chờ cooldown. Điều kiện này phải được đặc tả và kiểm thử.
+If severity escalation conditions trigger, policy may require supplemental notification without waiting for cooldown. This condition must be specified and tested.
 
-### 7.3. Bỏ trùng giao nhận khác với giảm nhiễu
+### 7.3. Delivery deduplication differs from noise reduction
 
-Candidate hoặc alert cần ID ổn định để retry cùng thông báo không tạo nhiều case khi đích có hỗ trợ idempotency.
+Candidates or alerts need stable IDs so retrying the same notification does not create multiple cases when the destination supports idempotency.
 
-Không hứa giao đúng một lần nếu đích không có khả năng tương ứng. Cần biết hệ thống xử lý ACK mất hoặc thông báo trùng thế nào.
+Do not promise exactly-once delivery if the destination lacks that capability. Specify how lost ACKs or duplicate notifications are handled.
 
-Bỏ trùng không được gộp tenant, principal hoặc rule version khác nhau chỉ vì cùng một tiêu đề cảnh báo.
+Deduplication must not merge different tenants, principals, or rule versions just because alert titles match.
 
-### 7.4. Restart và kết thúc episode
+### 7.4. Restarts and closing episodes
 
-Checkpoint cửa sổ, offset đầu vào và sổ alert cần có mô hình phục hồi nhất quán. Sau restart, không nên quên một nửa chuỗi hoặc phát lại hàng loạt cảnh báo đã gửi.
+Window checkpoints, input offsets, and alert ledgers need a consistent recovery model. After a restart, do not forget half a sequence or re-send bursts of previously delivered alerts.
 
-Một episode có thể được đóng theo thời gian yên lặng hoặc quyết định xử lý đã định. Nhưng không có event mới trong lúc pipeline mất dữ liệu không chứng minh hành vi đã dừng.
+An episode can close after a quiet period or defined handling decision. However, having no new events while the pipeline lost data does not prove activity stopped.
 
-Trạng thái cảnh báo và sức khỏe dữ liệu phải được xem cùng nhau. Phục hồi hoặc replay không được tự đóng case chưa được giải quyết.
+Alert status and data health must be viewed together. Recovery or replay must not automatically close unresolved cases.
 
-## 8. Nội dung alert phải đủ dùng và có giới hạn
+## 8. Alert contents must be sufficient and bounded
 
-### 8.1. Những thông tin cần có
+### 8.1. Required information
 
-Một alert nên có rule ID và version, giả thuyết, nhóm actor, tenant được phép xem, cửa sổ, số quyết định, số mục tiêu và tham chiếu bằng chứng.
+An alert should include rule ID and version, hypothesis, actor group, authorized tenant scope, window, decision count, target count, and evidence reference.
 
-Cần phân biệt mức tác động, kết quả khớp mẫu và kết luận điều tra. Không đưa nhãn “đã xâm nhập” chỉ từ các lần bị từ chối.
+Distinguish impact level, pattern-match result, and investigation conclusion. Do not label "compromised" from denials alone.
 
-Đường dẫn bằng chứng phải kiểm tra quyền khi truy cập. Biết alert ID không tự cho phép tải log của tenant khác.
+Evidence links must enforce authorization on access. Knowing an alert ID does not grant permission to download logs of another tenant.
 
-### 8.2. Ví dụ alert tổng hợp
+### 8.2. Summary alert example
 
 ~~~json
 {
@@ -313,223 +313,223 @@ Cần phân biệt mức tác động, kết quả khớp mẫu và kết luận
 }
 ~~~
 
-Ví dụ dùng dữ liệu tổng hợp. Đích đã nhận không có nghĩa người xử lý đã xác nhận.
+The example uses synthetic data. Destination acknowledgment does not mean a handler has acknowledged it.
 
-Không cần kèm toàn bộ 20 event, nguyên credential hoặc nội dung tài liệu trong thông báo. Chi tiết có thể nằm ở kho bằng chứng với quyền riêng.
+All 20 events, raw credentials, or document contents do not belong in notifications. Details can reside in an evidence store with separate authorization.
 
-Tham chiếu principal và tenant vẫn là dữ liệu cần bảo vệ, không tự trở thành thông tin công khai vì đã dùng mã.
+Principal and tenant references remain protected data; they do not become public information merely because opaque IDs are used.
 
-## 9. Giảm nhiễu mà không làm mất phạm vi phát hiện
+## 9. Reducing noise without losing detection scope
 
-### 9.1. Hiểu hoạt động bình thường
+### 9.1. Understanding normal activity
 
-Các nguyên nhân hợp lệ có thể tạo nhiều DENY:
+Legitimate causes can generate many DENYs:
 
-- Người dùng mở liên kết cũ sau khi bị thu hồi một quyền.
-- Client còn hiển thị chức năng đã bị bỏ khỏi vai trò.
-- Job gọi nhầm API hoặc ánh xạ tenant sai.
-- Một lần triển khai thay phiên bản chính sách.
-- Tác vụ kiểm chứng được phép tạo dữ liệu thử theo kế hoạch.
+- Users opening old links after a permission was revoked.
+- Clients still displaying features removed from a role.
+- Jobs calling wrong APIs or mis-mapped tenants.
+- A deployment changing policy versions.
+- Authorized verification tasks generating test data as planned.
 
-Những tình huống này vẫn có giá trị vận hành. Cần phân loại hoặc định tuyến phù hợp, không mặc định bỏ toàn bộ.
+These situations still have operational value. Classify or route them appropriately instead of blindly discarding all of them.
 
-Một workload nội bộ hoặc principal có role cao cũng có thể bị chiếm. Không dùng loại actor đó làm ngoại lệ chung cho mọi quy tắc.
+An internal workload or highly privileged principal can also be compromised. Do not exempt that actor type across all rules.
 
-### 9.2. Count, diversity và ratio trả lời các câu hỏi khác nhau
+### 9.2. Count, diversity, and ratio answer different questions
 
-Số quyết định cho biết khối lượng. Số tham chiếu khác nhau cho biết mức đa dạng mục tiêu. Tỷ lệ từ chối có thể giúp so với tổng hoạt động.
+Decision count indicates volume. Distinct reference count indicates target diversity. Denial ratio can help compare against total activity.
 
-Nếu dùng tỷ lệ, phải có mẫu số đúng phạm vi: cùng actor, tenant, hành động, cửa sổ và loại request. Không chia DENY nghiệp vụ cho tổng mọi request bao gồm health check rồi coi đó là tỷ lệ lỗi quyền.
+If using ratios, the denominator must match the exact scope: same actor, tenant, action, window, and request type. Do not divide business DENYs by total requests including health checks and call that a privilege error rate.
 
-Một principal có một lần bị từ chối trên một request có tỷ lệ 100% nhưng ít bằng chứng về một chuỗi. Có thể cần số lượng tối thiểu cùng ngữ cảnh.
+A principal with one denial on one request has a 100% ratio but little evidence of a sequence. Minimum counts alongside context may be needed.
 
-Ngược lại, actor có lưu lượng lớn vẫn có thể tạo nhiều lần thử ngoài quyền dù tỷ lệ thấp. Không chỉ nhìn một phần trăm.
+Conversely, a high-volume actor can still make many unauthorized attempts despite a low ratio. Do not look solely at percentages.
 
-### 9.3. Ngoại lệ cần owner và hết hạn
+### 9.3. Exceptions need owners and expirations
 
-Một suppression hợp lệ cần:
+A valid suppression requires:
 
-- Phạm vi actor, tenant, hành động và quy tắc.
-- Lý do và nguồn quyết định.
-- Người chịu trách nhiệm.
-- Thời điểm bắt đầu và hết hiệu lực.
-- Điều kiện xem xét hoặc thu hồi.
-- Dấu vết thay đổi.
+- Actor, tenant, action, and rule scope.
+- Rationale and decision source.
+- Accountable owner.
+- Start and expiration times.
+- Review or revocation conditions.
+- Change audit trail.
 
-Không tự gia hạn suppression vì event tiếp tục xuất hiện. Không dùng danh sách tên “trusted” không có vòng đời.
+Do not auto-extend suppressions just because events keep appearing. Do not use unlifecycle-managed "trusted" lists.
 
-Suppression có thể giảm thông báo hoặc thay ưu tiên theo chính sách, nhưng không tự cho phép xóa sự kiện gốc hoặc che số lượng đã bị suppression.
+Suppression can reduce notifications or adjust priority per policy, but must not delete raw events or hide suppressed match counts.
 
-Sau hết hạn, quy tắc phải trở lại hành vi đã định. Việc này cần kiểm thử, không chỉ có một trường expires_at.
+Upon expiration, the rule must revert to its defined behavior. This must be tested, not assumed from having an `expires_at` field.
 
-### 9.4. Hiệu chỉnh có phiên bản
+### 9.4. Versioned tuning
 
-Thay ngưỡng, ánh xạ action, danh sách reason hoặc khóa gom nhóm có thể làm thay phạm vi phát hiện.
+Changing thresholds, action mappings, reason lists, or grouping keys can alter detection scope.
 
-Cần ghi version, lý do, dữ liệu đánh giá và thời điểm hiệu lực. Backtest theo cùng một version phải có kết quả tái tạo được trong các giả định đã công bố.
+Record version, rationale, evaluation data, and effective time. Backtesting under the same version must produce reproducible results under published assumptions.
 
-Không tăng ngưỡng chỉ để giảm số alert mà không xem các mẫu có thể bị bỏ sót. Nếu chủ động chấp nhận điểm mù, phải ghi rõ và xác định kiểm soát hoặc detector bổ sung khi cần.
+Do not raise thresholds solely to cut alert volume without examining patterns that may be missed. If deliberately accepting a blind spot, document it and identify compensating controls or detectors where needed.
 
-Cold start hoặc thiếu dữ liệu nền cũng cần trạng thái riêng. Một baseline chưa có lịch sử không tự trở thành căn cứ mạnh để gắn nhãn bất thường.
+Cold start or missing baseline data also needs a dedicated state. A baseline without history does not become strong grounds for labeling anomalies.
 
-### 9.5. Giới hạn của quy tắc ngắn hạn
+### 9.5. Limits of short-term rules
 
-Quy tắc 20 quyết định trong 60 giây có thể bỏ qua actor thử chậm hơn, dùng nhiều principal hoặc chỉ thực hiện một hành động có tác động cao.
+A rule of 20 decisions in 60 seconds can miss actors probing slower, using multiple principals, or performing a single high-impact action.
 
-Có thể cần quy tắc cửa sổ dài, quy tắc theo hành động nhạy cảm hoặc tương quan nhiều nguồn. Chúng cần yêu cầu riêng, không được ngầm tuyên bố đã được quy tắc mẫu bao phủ.
+Long-window rules, sensitive-action rules, or multi-source correlation may be needed. They require separate requirements and must not be implicitly claimed as covered by the sample rule.
 
-Không gộp mọi principal cùng IP thành một actor chắc chắn. Proxy, NAT và nguồn IP không được xác minh có thể tạo tương quan sai.
+Do not group all principals sharing an IP as definitely the same actor. Proxies, NAT, and unverified IPs can create false correlations.
 
-## 10. Sức khỏe dữ liệu và sức khỏe detector
+## 10. Data health and detector health
 
-### 10.1. Không có alert có nhiều nguyên nhân
+### 10.1. Absence of alerts has many causes
 
-Có thể thực sự không có mẫu khớp. Cũng có thể nguồn ngừng phát, collector dừng, schema đổi, rule bị tắt hoặc đích cảnh báo không nhận.
+There may genuinely be no matching patterns. Or the source stopped emitting, the collector halted, the schema changed, the rule was disabled, or the alert destination stopped receiving.
 
-Cần một lớp quan sát riêng cho:
+A separate observability layer is needed for:
 
-- Mức phủ nguồn và điểm thực thi.
-- Event đầu vào, hợp lệ, không đủ trường hoặc bị loại theo lý do.
-- Độ trễ đầu vào và số event quá muộn.
-- Checkpoint, queue, lỗi xử lý và tình trạng state.
-- Rule đang bật và phiên bản thực tế.
-- Candidate đã ghi, thông báo đã ACK và lỗi giao.
-- Suppression còn hiệu lực và số match chịu tác động.
+- Source and enforcement point coverage.
+- Input events: valid, missing fields, or dropped by reason.
+- Ingestion latency and overly late events.
+- Checkpoints, queues, processing errors, and state health.
+- Enabled rules and actual running versions.
+- Persisted candidates, ACKed notifications, and delivery failures.
+- Active suppressions and affected match counts.
 
-Heartbeat chứng minh một mức kết nối, không chứng minh mọi quyết định đã được ghi đủ. Cần đối soát phù hợp nếu yêu cầu độ đầy đủ cao hơn.
+Heartbeats prove a level of connectivity, not that every decision was completely recorded. Appropriate reconciliation is needed if higher completeness is required.
 
-### 10.2. Không giấu mất dữ liệu trong bộ lọc
+### 10.2. Do not hide lost data inside filters
 
-Một lần đổi schema có thể làm tất cả event không còn đạt điều kiện actor hoặc reason. Nếu chỉ nhìn số alert bằng không, hệ thống có thể trông khỏe hơn trong khi thực tế bị mù.
+A schema change can cause all events to fail actor or reason filters. Looking only at zero alerts makes the system appear healthy when it is actually blind.
 
-Bộ lọc cần số liệu theo lý do loại và cảnh báo chất lượng. Event không đủ điều kiện không được gán bừa vào nhóm UNKNOWN để duy trì số đếm.
+Filters need metrics by drop reason and quality alerts. Unqualified events must not be dumped into an UNKNOWN group just to maintain counts.
 
-Cần phân biệt bị loại đúng chính sách với không thể xử lý do lỗi hợp đồng dữ liệu.
+Distinguish policy-compliant filtering from inability to process due to data contract errors.
 
-### 10.3. Khả năng chịu tải và state có giới hạn
+### 10.3. Load capacity and bounded state
 
-Yêu cầu tải phải gồm tốc độ event, số nhóm đồng thời, mức đa dạng mục tiêu, cửa sổ, độ muộn và nhu cầu replay.
+Load requirements must specify event rate, concurrent groups, target diversity, window length, lateness, and replay demand.
 
-Một hệ thống chịu được nhiều event cho một principal chưa chắc chịu được cùng lượng event phân tán trên hàng nghìn principal.
+A system handling high event volume for one principal may not handle the same volume distributed across thousands of principals.
 
-Nếu state bị loại vì cạn tài nguyên, cần thể hiện phần bảo đảm không còn đạt. Không âm thầm quên các nhóm rồi báo không có hành vi đáng ngờ.
+If state is evicted due to resource exhaustion, surface that guarantees are no longer met. Do not silently forget groups and report no suspicious activity.
 
-Backpressure, buffer và phục hồi đều có giới hạn. Phạm vi tải và mô hình sự cố phải được lựa chọn trước khi khẳng định SLA.
+Backpressure, buffers, and recovery all have limits. Load profiles and failure models must be chosen before claiming SLAs.
 
-### 10.4. Detector lỗi không được làm yếu phân quyền
+### 10.4. Detector failures must not weaken authorization
 
-Hệ thống quan sát có thể không sẵn sàng nhưng điểm thực thi vẫn phải giữ chính sách truy cập bắt buộc.
+Observability systems may become unavailable while enforcement points must still uphold mandatory access policies.
 
-Không có alert không trở thành bằng chứng request được phép. Lỗi detector cũng không được biến DENY thành ALLOW.
+Absence of alerts does not become evidence that a request was allowed. Detector errors must also never turn DENY into ALLOW.
 
-Nếu thiết kế cần một quyết định chặn trực tuyến từ hệ thống rủi ro, đó là một kiểm soát khác với cảnh báo bất đồng bộ và cần yêu cầu lỗi riêng.
+If a design needs an inline blocking decision from a risk system, that is a different control from asynchronous alerting and needs separate failure requirements.
 
-### 10.5. Phát hiện lỗi giao cảnh báo
+### 10.5. Detecting alert delivery failures
 
-Nếu đích không ACK, cần retry có giới hạn và trạng thái chờ hoặc thất bại rõ.
+If a destination does not ACK, require bounded retries and clear pending or failed statuses.
 
-Cần cách phát hiện việc giao bị lỗi không chỉ phụ thuộc vào chính kênh đã hỏng. Có thể là kênh dự phòng được xác định, dashboard có người giám sát hoặc cơ chế sức khỏe riêng.
+Detecting delivery failures must not depend solely on the broken channel itself. It can be a defined fallback channel, a monitored dashboard, or an independent health mechanism.
 
-Không ghi DELIVERED chỉ vì hàm gửi đã trả về trước khi đích thực sự tiếp nhận theo hợp đồng.
+Do not record DELIVERED merely because the send function returned before the destination actually accepted receipt per contract.
 
-## 11. Chủ sở hữu, quyền riêng tư và phản ứng sau cảnh báo
+## 11. Ownership, privacy, and post-alert response
 
-### 11.1. Một alert cần nơi tiếp nhận cụ thể
+### 11.1. An alert needs a concrete intake point
 
-Cần xác định đội hoặc vai trò phụ trách theo dịch vụ, tenant, mức tác động và thời gian trực.
+Define the team or role responsible by service, tenant, impact level, and on-call hours.
 
-Các mốc nên phân biệt:
+Milestones to distinguish:
 
-- Đích tiếp nhận.
-- Người xử lý xác nhận.
-- Bắt đầu phân tích.
-- Chuyển nhóm hoặc nâng cấp.
-- Có kết luận hoặc chuyển thành incident.
+- Intake destination.
+- Handler acknowledgment.
+- Analysis start.
+- Reassignment or escalation.
+- Conclusion or incident declaration.
 
-Ví dụ, nếu sau 5 phút từ ACK của đích chưa có người xác nhận trong phạm vi trực đã cam kết, hệ thống phải chuyển cấp theo quy trình mẫu. Đây là yêu cầu phát hiện và chuyển tiếp khi quá hạn, không phải cam kết máy có thể buộc con người đọc.
+For instance, if no human acknowledges within 5 minutes of destination ACK during committed on-call coverage, the system must escalate per the sample workflow. This is an overdue detection and forwarding requirement, not a machine promise that forces a human to read.
 
-Lịch trực, múi giờ và phạm vi ngoài giờ phải được xác định. Không mặc định mọi nhóm đều trực liên tục.
+On-call schedules, time zones, and after-hours coverage must be defined. Do not assume all teams are continuously staffed.
 
-### 11.2. Runbook cần bắt đầu từ xác minh
+### 11.2. Runbooks must start with verification
 
-Các bước xem xét có thể gồm:
+Review steps may include:
 
-1. Kiểm tra nguồn và độ đầy đủ dữ liệu.
-2. Xác nhận group, cửa sổ và quy tắc đúng version.
-3. Loại bản sao, lỗi client hoặc thay chính sách đã biết.
-4. Xem hành động, mức nhạy cảm và quan hệ quyền phù hợp.
-5. Đối chiếu thay đổi quyền hoặc hành động liên quan nếu có nguồn.
-6. Đánh giá cần chuyển sự cố, sửa tích hợp hay tiếp tục theo dõi.
-7. Ghi kết luận và bằng chứng tối thiểu.
+1. Check source health and data completeness.
+2. Confirm group, window, and exact rule version.
+3. Rule out duplicates, client bugs, or known policy changes.
+4. Inspect actions, sensitivity, and relevant privilege relationships.
+5. Reconcile privilege changes or related actions if sources exist.
+6. Assess whether to escalate to an incident, fix an integration, or keep monitoring.
+7. Record the conclusion and minimum evidence.
 
-Không cần mở dữ liệu tài nguyên bị cấm để chứng minh actor đã thử truy cập nó.
+You do not need to open forbidden resource contents to prove an actor attempted to access them.
 
-### 11.3. Không phản ứng tự động chỉ từ một nhãn
+### 11.3. Do not react automatically from a single label
 
-Nếu alert có thể kích hoạt khóa tài khoản, thu hồi credential hoặc chặn tenant, cơ chế phản ứng cần quyền, điều kiện và audit riêng.
+If an alert can trigger account locking, credential revocation, or tenant blocking, the response mechanism needs separate authorization, conditions, and audits.
 
-Actor không được đưa lệnh tùy ý vào một trường alert rồi khiến hệ thống ứng phó thực thi nó. Runbook và hành động tự động phải dựa trên cấu hình có thẩm quyền.
+Actors must not be able to inject arbitrary commands into an alert field and cause response systems to execute them. Runbooks and automated actions must rely on authoritative configuration.
 
-Cần xét khả năng kẻ tấn công tạo tín hiệu để gây khóa nhầm người khác. Cảnh báo về một IP hoặc ID chưa được xác minh không đủ để quy trách nhiệm chắc chắn.
+Consider whether attackers can generate signals to cause false lockouts against others. An alert referencing an unverified IP or ID is insufficient to establish definitive attribution.
 
-Biện pháp phản ứng có thể cần kiểm tra lại ngữ cảnh hiện tại, tính idempotent và đường xử lý nhầm.
+Response measures may require re-checking current context, idempotency, and false-positive recovery paths.
 
-### 11.4. Bằng chứng và thông báo có quyền riêng
+### 11.4. Evidence and notifications have separate permissions
 
-Alert có thể chứa principal, tenant, địa chỉ nguồn và lịch sử hoạt động. Cần giới hạn người nhận và dữ liệu trong nội dung gửi.
+Alerts may contain principals, tenants, source addresses, and activity histories. Limit recipients and data in sent payloads.
 
-Không đưa nguyên token hoặc nội dung tài liệu vào tin nhắn. Không dùng URL chứa credential để chia sẻ bằng chứng.
+Do not put raw tokens or document contents into messages. Do not use URLs containing credentials to share evidence.
 
-Người nhận alert không tự có quyền xem mọi tenant. Kho bằng chứng cần kiểm tra quyền khi truy cập, không chỉ lúc tạo liên kết.
+Alert recipients do not implicitly gain permission to view every tenant. Evidence stores must check permissions at access time, not only at link creation.
 
-Candidate, case, notification, export và dữ liệu kiểm thử đều có retention phù hợp. Đóng case không tự có nghĩa xóa ngay mọi bằng chứng, cũng không phải lý do giữ vô hạn.
+Candidates, cases, notifications, exports, and test data all need appropriate retention. Closing a case does not mean immediately deleting all evidence, nor retaining it indefinitely.
 
-## 12. Bộ yêu cầu đo được cho quy tắc mẫu
+## 12. Measurable requirement set for the sample rule
 
-### 12.1. Phạm vi bảo đảm
+### 12.1. Assurance scope
 
-Quy tắc mẫu áp dụng cho nguồn từ chối đọc tài liệu đã được kiểm kê, có actor và tenant đáng tin cậy, event có hợp đồng định danh và thời gian phù hợp.
+The sample rule applies to inventoried document-read denial sources with trusted actors and tenants, where events follow identity and timing contracts.
 
-Các ngưỡng của bài gồm cửa sổ 60 giây, 20 quyết định, 10 tham chiếu, độ muộn đầu vào 30 giây, thời gian tạo candidate 30 giây, ACK đích 30 giây và cooldown 300 giây.
+Thresholds in this lesson include a 60-second window, 20 decisions, 10 references, 30-second input lateness, 30-second candidate creation, 30-second destination ACK, and 300-second cooldown.
 
-Đối với sức khỏe nguồn trong ví dụ, chọn heartbeat mỗi 10 giây. Nguồn được đánh dấu STALE khi quá 20 giây không có heartbeat hợp lệ theo mốc quan sát đáng tin cậy. Đây chỉ là một tín hiệu kết nối; vẫn cần các kiểm tra độ đầy đủ khác.
+For source health in the example, heartbeats are every 10 seconds. A source is marked STALE when more than 20 seconds elapse without a valid heartbeat per trusted observation timestamps. This is only a connectivity signal; other completeness checks remain necessary.
 
-Phạm vi tải, số nhóm, khả năng phục hồi và giới hạn đồng hồ phải được chốt trước khi kiểm chứng. Không dùng một thử nghiệm ít dữ liệu để cam kết cùng latency cho tải không giới hạn.
+Load profiles, group counts, recovery capability, and clock bounds must be locked before verification. Do not use a small-data test to promise the same latency for unbounded load.
 
-### 12.2. Ma trận yêu cầu và tiêu chí chấp nhận
+### 12.2. Requirement and acceptance criteria matrix
 
-| ID | Yêu cầu | Tiêu chí chấp nhận |
-| --- | --- | --- |
-| DA-01 | Chỉ quyết định DENY có loại, nguồn và ngữ cảnh hợp lệ được đếm | Authentication failure, lỗi đánh giá hoặc event giả không tăng số đếm; lỗi dữ liệu được quan sát riêng |
-| DA-02 | Gom nhóm theo issuer, principal, tenant đáng tin cậy và action group có phiên bản | Principal cùng tên ở miền khác hoặc event tenant khác không bị cộng chung ngoài chính sách |
-| DA-03 | Tạo candidate khi có ít nhất 20 quyết định và 10 tham chiếu riêng trong (t - 60 giây, t] | Kiểm tra đủ ngưỡng, thiếu một điều kiện và đúng ranh giới; không thay bằng bucket phút |
-| DA-04 | Bản sao vận chuyển không tăng đếm, quyết định độc lập không bị gộp sai | Gửi lại event không tạo ngưỡng giả; lặp request độc lập và cache DENY được tính đúng |
-| DA-05 | Event đến muộn trong 30 giây được xử lý theo event-time, ngoài giới hạn có chính sách riêng | Có thể tái đánh giá cửa sổ liên quan; backfill không giả là phát hiện thời gian thực |
-| DA-06 | Candidate được ghi bền trong tối đa 30 giây từ T_ready | Đo theo mốc tiếp nhận đủ input, không reset về thời điểm engine bắt đầu tính |
-| DA-07 | Đích ACK trong tối đa 30 giây từ candidate theo hợp đồng giao | Mất ACK dẫn tới retry hoặc trạng thái lỗi; không ghi người đã đọc từ ACK máy |
-| DA-08 | Cooldown 300 giây không bị kéo dài chỉ vì event mới; match vẫn được cập nhật | Không gửi một alert mới cho mọi event; không làm mất bằng chứng hoặc chặn escalation được quy định |
-| DA-09 | Nguồn STALE và các lỗi chất lượng dữ liệu không bị diễn giải là không có hành vi | Điều kiện STALE mẫu có cảnh báo sức khỏe trong tối đa 60 giây từ khi đạt; nguồn thiếu trường có chỉ báo và owner |
-| DA-10 | Restart, replay và thay phiên bản không âm thầm làm mất cửa sổ hoặc nhân đôi case | Checkpoint và ledger được đối soát; phần không phục hồi được được báo chưa đủ bảo đảm |
-| DA-11 | Alert được định tuyến theo phạm vi, có owner và quyền đọc bằng chứng | Người ngoài tenant không xem được chi tiết; sau 5 phút chưa có xác nhận trong phạm vi trực thì chuyển cấp theo kế hoạch |
-| DA-12 | Thay rule và suppression có thẩm quyền, version, audit và thời hạn | Caller không tắt rule hoặc tự thêm ngoại lệ; suppression hết hạn khôi phục hành vi đã định và vẫn có số liệu tác động |
+| ID | Requirement | Acceptance criteria |
+|---|---|---|
+| DA-01 | Only DENY decisions with valid type, source, and context are counted | Auth failures, evaluation errors, or spoofed events do not increment counts; data errors tracked separately |
+| DA-02 | Group by issuer, principal, trusted tenant, and versioned action group | Principals sharing names across issuers or cross-tenant events are not merged outside policy |
+| DA-03 | Create candidate when at least 20 decisions and 10 distinct references occur in (t - 60s, t] | Verify thresholds, missing one condition, and exact boundaries; do not substitute minute buckets |
+| DA-04 | Transport duplicates do not increment counts; independent decisions are not wrongly merged | Event redelivery creates no false threshold; independent request repeats and cache DENYs count properly |
+| DA-05 | Late events within 30 seconds are processed by event-time; out-of-bounds follow separate policy | Relevant windows can be re-evaluated; backfills do not masquerade as realtime detections |
+| DA-06 | Candidate is durably persisted within 30 seconds from T_ready | Measured from complete-input milestone, not reset to when the engine began computing |
+| DA-07 | Destination ACKs within 30 seconds of candidate per delivery contract | Missing ACKs trigger retries or error status; machine ACKs are not recorded as human reads |
+| DA-08 | 300-second cooldown is not extended merely by new events; matches keep updating | Does not send a new alert per event; does not lose evidence or block defined escalations |
+| DA-09 | STALE sources and data quality errors are not interpreted as zero activity | Sample STALE condition triggers health alert within 60 seconds of occurring; missing-field sources have indicators and owners |
+| DA-10 | Restarts, replays, and version changes do not silently drop windows or duplicate cases | Checkpoints and ledgers reconcile; unrecoverable segments are reported as lacking assurance |
+| DA-11 | Alerts are routed by scope with owners and evidence access permissions | Cross-tenant users cannot read details; missing acknowledgment within 5 minutes of on-call scope escalates per plan |
+| DA-12 | Rule and suppression changes require authorization, versioning, auditing, and expiration | Callers cannot disable rules or add exceptions; expired suppressions restore defined behavior and retain impact metrics |
 
-DA-09 không hứa heartbeat chứng minh mọi event đã tới. Nó yêu cầu không nhầm một nguồn không còn quan sát được với một nguồn không có từ chối.
+DA-09 does not promise heartbeats prove every event arrived. It requires not confusing an unobservable source with a source having zero denials.
 
-DA-10 không khẳng định mọi sự cố đều không ảnh hưởng SLA. Nếu phục hồi vượt giới hạn, phải báo vi phạm và xử lý bù, không thay mốc đo để biến thành đạt.
+DA-10 does not claim every outage leaves SLAs unaffected. If recovery exceeds limits, report violations and remediate rather than shifting baselines to mark a pass.
 
-### 12.3. Ví dụ đặc tả có truy vết
+### 12.3. Traceable specification example
 
 ~~~yaml
 requirement_id: DA-03
 risk_id: TH-DETECTION-02
-hypothesis: Một principal thử đọc nhiều tham chiếu ngoài quyền trong thời gian ngắn
+hypothesis: A principal attempts to read multiple unauthorized references in a short time
 rule_id: AUTHZ-DENY-ENUM
 rule_version: demo-v1
 input_contract:
   event_type: authorization.denied
   outcome: DENY
   actor_state: VERIFIED
-  source: Điểm thực thi đọc tài liệu thuộc inventory
+  source: Document-read enforcement point in inventory
   allowed_reasons:
     - MISSING_ACTION_PERMISSION
     - RESOURCE_SCOPE_MISMATCH
@@ -549,163 +549,163 @@ thresholds:
   minimum_distinct_requested_refs: 10
 late_input:
   maximum_realtime_delay_seconds: 30
-  outside_limit: Đánh dấu và xử lý theo chính sách backfill
+  outside_limit: Flag and process per backfill policy
 alert_behavior:
   candidate_deadline_from_ready_seconds: 30
   destination_ack_deadline_seconds: 30
   cooldown_seconds: 300
   keep_evidence_during_cooldown: true
 failure_behavior:
-  - Không nới phân quyền vì detector lỗi
-  - Không gộp dữ liệu thiếu principal thành một actor giả
-  - Báo trạng thái không đủ bảo đảm và chuyển owner
+  - Do not relax authorization because detector failed
+  - Do not merge events missing principal into a synthetic actor
+  - Report insufficient-assurance status and notify owner
 verification:
-  - Kiểm tra ngưỡng và ranh giới
-  - Kiểm tra tenant, issuer và bản sao
-  - Kiểm tra đến muộn, restart và suppression
-owner: Nhóm dịch vụ tài liệu và nhóm giám sát bảo mật
+  - Test thresholds and boundaries
+  - Test tenant, issuer, and duplicates
+  - Test late arrival, restart, and suppression
+owner: Document service team and security monitoring team
 ~~~
 
-Đây là đặc tả minh họa, không phải cấu hình của một sản phẩm. Khi áp dụng cần gắn với inventory, schema, mô hình tải và cơ chế giao nhận cụ thể.
+This is an illustrative specification, not a configuration for a specific product. When applied, bind it to specific inventories, schemas, load models, and delivery mechanisms.
 
-## 13. Đánh giá chất lượng mà không nhầm số liệu
+## 13. Evaluating quality without misreading metrics
 
-### 13.1. Tách tính đúng của engine và ích lợi phát hiện
+### 13.1. Separating engine correctness from detection utility
 
-Tính đúng của engine trả lời: dữ liệu đáp ứng quy tắc thì có candidate đúng không, không đáp ứng thì có bị đếm sai không?
+Engine correctness answers: when data satisfies the rule, is the candidate produced accurately; when it does not, is it miscounted?
 
-Ích lợi phát hiện trả lời: candidate đó giúp tìm tình huống rủi ro đến đâu, gây bao nhiêu công việc không cần thiết và bỏ sót những hành vi nào?
+Detection utility answers: how well does the candidate locate risky situations, how much unnecessary work does it cause, and what behaviors does it miss?
 
-Một batch hợp lệ đáp ứng đúng ngưỡng có thể tạo candidate đúng đặc tả nhưng vẫn là tín hiệu ít giá trị cho mục tiêu phát hiện tấn công. Đó là vấn đề hiệu chỉnh giả thuyết hoặc ngữ cảnh, không nhất thiết là bug của bộ đếm.
+A legitimate batch hitting the threshold can produce a candidate per spec yet provide low value for attack detection. That is a hypothesis or context-tuning issue, not necessarily a counter bug.
 
-### 13.2. Precision và recall cần tập nhãn rõ
+### 13.2. Precision and recall require clear labeled sets
 
-Nếu đánh giá theo các episode đã có ground truth:
+When evaluating over episodes with ground truth:
 
 ~~~text
-TP: episode mục tiêu được phát hiện
-FP: episode không thuộc mục tiêu nhưng bị cảnh báo như thuộc mục tiêu
-FN: episode mục tiêu bị bỏ sót
-TN: episode không thuộc mục tiêu và không bị cảnh báo
+TP: target episode detected
+FP: non-target episode alerted as target
+FN: target episode missed
+TN: non-target episode not alerted
 
 precision = TP / (TP + FP)
 recall    = TP / (TP + FN)
 ~~~
 
-Cần thống nhất đơn vị là episode, case hoặc đơn vị đã chọn, không trộn số event với số incident.
+Keep units consistent—episode, case, or chosen unit—without mixing event counts with incident counts.
 
-Nếu mẫu số bằng không, phải báo không xác định hoặc không đủ dữ liệu theo quy tắc đo, không tự ghi 100%.
+If the denominator is zero, report undefined or insufficient data per measurement rules; never default to 100%.
 
-Tỷ lệ cảnh báo bị kết luận không phải sự cố không tự là false-positive rate. FPR dùng mẫu số FP + TN trong một tập có nhãn phù hợp; mẫu số này thường không đầy đủ trong vận hành thực tế.
+The proportion of alerts concluded not to be incidents is not itself the false-positive rate. FPR uses FP + TN as its denominator in an appropriately labeled set; this denominator is often incomplete in live operations.
 
-### 13.3. Không đo recall chỉ bằng alert đã có
+### 13.3. Do not measure recall solely from existing alerts
 
-Danh sách alert đã điều tra không cho biết mọi hành vi đã bị bỏ sót. Cần tập kiểm chứng có nhãn, ca mô phỏng hoặc nguồn đánh giá khác.
+Investigated alert lists do not reveal all missed behaviors. Labeled verification sets, simulated cases, or other evaluation sources are required.
 
-Số liệu production cũng có thể lệch do chỉ một phần alert được điều tra. Case còn chưa rõ không nên tự được gán là false positive.
+Production numbers can also skew because only a subset of alerts gets investigated. Undetermined cases should not automatically be labeled false positives.
 
-Các kết quả cần có phạm vi dữ liệu, thời kỳ, version quy tắc, đơn vị đo và phần chưa biết.
+Results must include data scope, time period, rule version, measurement unit, and unknowns.
 
-### 13.4. Đo thời gian theo từng mốc
+### 13.4. Measure timing by milestone
 
-Nên tách độ trễ nguồn, thời gian xử lý candidate, giao tới đích, người xác nhận và thời gian phân tích.
+Separate source latency, candidate processing time, destination delivery, human acknowledgment, and analysis time.
 
-Nếu cam kết là giới hạn tối đa, trung bình hoặc p95 không đủ chứng minh mọi trường hợp đạt. Cần xem vi phạm, event quá muộn và đoạn không quan sát được.
+If the commitment is a hard maximum, averages or p95 are insufficient to prove all cases pass. Examine violations, overly late events, and unobservable intervals.
 
-Một detector nhanh trên input đến muộn vẫn có thể không đáp ứng mục tiêu ứng phó. Ngược lại, một alert giao nhanh nhưng không có owner vẫn chưa thành khả năng xử lý hữu ích.
+A fast detector on late inputs may still miss response goals. Conversely, a rapidly delivered alert without an owner is not yet a useful handling capability.
 
-## 14. Thiết kế kiểm chứng theo rủi ro
+## 14. Risk-based verification design
 
-### 14.1. Bộ dữ liệu và kỳ vọng trước khi chạy
+### 14.1. Dataset and expectations prior to execution
 
-Dùng event tổng hợp hoặc môi trường thử được phép. Mỗi ca cần input, group, thời gian, nhãn nguồn, rule version và kết quả mong đợi.
+Use synthetic events or authorized test environments. Each case needs inputs, group, timing, source labels, rule version, and expected outcomes.
 
-Định nghĩa oracle kiểm thử từ đặc tả, không chỉ sao chép cùng một truy vấn của engine rồi dùng nó làm đáp án.
+Define the test oracle from the specification rather than copying the engine's own query and using it as the answer key.
 
-Không cần gọi trái quyền vào dữ liệu thật để tạo mẫu. Nếu kiểm chứng nguồn phát, dùng tenant và tài nguyên tổng hợp trong phạm vi được phép.
+Do not make unauthorized calls against real data to generate samples. When verifying emitters, use synthetic tenants and resources within permitted scope.
 
-### 14.2. Ma trận ca thử cơ bản
+### 14.2. Basic test matrix
 
-| Ca | Dữ liệu hoặc điều kiện | Kỳ vọng |
-| --- | --- | --- |
-| Đủ hai ngưỡng | 20 quyết định, 10 tham chiếu cùng group trong cửa sổ | Candidate đúng phạm vi |
-| Thiếu số quyết định | 19 quyết định và đủ tham chiếu | Chưa khớp quy tắc mẫu |
-| Thiếu độ đa dạng | 20 quyết định nhưng 9 tham chiếu | Chưa khớp quy tắc mẫu |
-| Bản sao đẩy số lượng | 19 quyết định và một bản gửi lại | Không biến thành 20 |
-| Trùng tên khác issuer | Mỗi issuer có phần chưa đủ ngưỡng | Không cộng sai |
-| Khác tenant | Mỗi tenant có phần chưa đủ ngưỡng | Không tạo cảnh báo do cộng chéo |
-| Khác action group | Hai nhóm riêng chưa đủ điều kiện | Không trộn ngoài ánh xạ đã định |
-| Đúng ranh giới trái | Một event tại đúng t - 60 giây | Event đó không được tính |
-| Qua phút lịch | Chuỗi đủ điều kiện trong 60 giây nhưng qua ranh giới phút | Vẫn khớp |
-| Lỗi đánh giá quyền | Event UNAVAILABLE hoặc INVALID | Không tăng DENY; theo dõi tín hiệu riêng |
-| Principal chưa rõ | Không có actor đáng tin cậy | Không gán vào principal UNKNOWN chung |
-| Hoạt động hợp lệ khớp mẫu | Batch hợp lệ vẫn đủ 20 và 10 | Candidate đúng đặc tả; đánh giá nhiễu theo mục tiêu |
+| Case | Data or condition | Expectation |
+|---|---|---|
+| Meets both thresholds | 20 decisions, 10 references in same group within window | Properly scoped candidate |
+| Below decision count | 19 decisions and sufficient references | Does not match sample rule |
+| Below diversity count | 20 decisions but 9 references | Does not match sample rule |
+| Duplicates inflate count | 19 decisions and one redelivery | Does not become 20 |
+| Same name, different issuer | Each issuer below threshold individually | Not wrongly summed |
+| Different tenant | Each tenant below threshold individually | No alert from cross-tenant summing |
+| Different action group | Two separate groups each below threshold | Not mixed outside defined mapping |
+| Exact left boundary | One event at exact t - 60 seconds | That event is excluded |
+| Across calendar minute | Qualifying sequence within 60 seconds crossing a minute boundary | Still matches |
+| Policy evaluation error | UNAVAILABLE or INVALID event | Does not increment DENY; tracked on separate signal |
+| Unknown principal | No trusted actor | Not dumped into shared UNKNOWN principal |
+| Legitimate batch matches pattern | Legitimate batch hits 20 and 10 | Candidate per spec; noise evaluated against goals |
 
-Các ca đủ ngưỡng phải có nguồn và trường hợp lệ. Không dùng event sai schema làm ca dương rồi kết luận engine bỏ sót hành vi.
+Positive threshold cases must have valid sources and fields. Do not use schema-invalid events in a positive case and conclude the engine missed behavior.
 
-### 14.3. Thời gian, đến muộn và cửa sổ
+### 14.3. Timing, late arrival, and windows
 
-Tạo các event có thứ tự sự kiện khác thứ tự tiếp nhận. Event đến muộn trong giới hạn phải cập nhật được cửa sổ đúng.
+Generate events whose event order differs from ingestion order. Late events within bounds must update windows accurately.
 
-Thử timestamp tương lai, thiếu timestamp và vượt độ muộn. Kết quả phải theo chính sách chất lượng hoặc backfill, không tự đổi thành thời gian hiện tại để đếm.
+Test future timestamps, missing timestamps, and out-of-bounds lateness. Outcomes must follow quality or backfill policies, not overwrite with current time to be counted.
 
-Đo T_ready từ mốc đầu vào, T_candidate từ bản ghi bền và ACK từ đích. Khi tạm dừng engine, thời gian chờ vẫn phải xuất hiện trong số đo.
+Measure T_ready from ingestion, T_candidate from durable write, and ACK from the destination. When pausing the engine, wait time must still appear in measurements.
 
-Kiểm thử cửa sổ trượt với chuỗi gần biên. Không chỉ dùng event nằm gọn trong một phút vì ca đó không phát hiện lỗi bucket cố định.
+Test sliding windows with near-boundary sequences. Do not use events fitting neatly inside one calendar minute, as that misses fixed-bucket bugs.
 
-### 14.4. Cooldown, suppression và version
+### 14.4. Cooldown, suppression, and versioning
 
-Cho chuỗi tiếp tục sau khi alert đầu tiên được tạo. Xác nhận cập nhật cùng episode, giữ bằng chứng và không gửi lại cho mọi event.
+Continue a sequence after the first alert is created. Confirm the same episode updates, evidence is retained, and alerts are not resent for every event.
 
-Tạo match gần cuối cooldown để chứng minh nó không kéo dài thời hạn do event mới. Kiểm tra điều kiện escalation không bị suppression thông báo lặp che mất.
+Trigger matches near the end of cooldown to prove new events do not extend its duration. Verify escalation conditions are not masked by repeat-notification suppression.
 
-Thử suppression sai phạm vi, hết hạn và bị thu hồi. Event gốc và số liệu match không được biến mất.
+Test wrong-scope, expired, and revoked suppressions. Raw events and match metrics must not disappear.
 
-Thay rule version và ánh xạ action theo kế hoạch. Kết quả phải truy được version áp dụng; không dùng rule mới để viết lại lời giải thích của alert cũ.
+Change rule versions and action mappings as planned. Results must trace to the active version; never use a new rule to rewrite explanations of old alerts.
 
-### 14.5. Restart, replay và tải
+### 14.5. Restarts, replays, and load
 
-Restart sau khi đã có một phần chuỗi, sau khi tạo candidate và sau khi gửi nhưng chưa ghi ACK.
+Restart mid-sequence, after candidate creation, and after sending before recording ACK.
 
-Đối soát state, offset, alert ID và case tại đích. Không bỏ sót phần trước restart hoặc tạo case mới do mất sổ giao nhận.
+Reconcile state, offsets, alert IDs, and destination cases. Neither lose pre-restart data nor duplicate cases due to lost delivery ledgers.
 
-Replay lịch sử cần nhãn và quy tắc gửi riêng, tránh phát tán lại hàng loạt cảnh báo cũ như sự kiện hiện tại.
+Historical replay needs labels and separate delivery rules to avoid blasting old alerts as current incidents.
 
-Thử tải theo profile đã chọn, gồm nhiều group và nhiều tham chiếu. Nếu vượt khả năng giữ state, cần quan sát được suy giảm và phần bảo đảm không đạt, không trả dashboard xanh sai.
+Load test per selected profile, including many groups and many references. If state capacity is exceeded, observe degradation and unmet guarantees rather than a false green dashboard.
 
-### 14.6. Dữ liệu, định tuyến và phản ứng
+### 14.6. Data, routing, and responses
 
-Thử caller giả tenant, principal, event ID và reason. Những giá trị đó không được ghi đè trường có thẩm quyền.
+Test callers spoofing tenant, principal, event ID, and reason. Those values must not overwrite authoritative fields.
 
-Đưa secret tổng hợp hoặc chuỗi điều khiển vào các trường dễ lọt vào thông báo. Kiểm tra candidate, notification, đường lỗi và export theo giới hạn dữ liệu.
+Inject synthetic secrets or control strings into fields likely to enter notifications. Inspect candidates, notifications, error paths, and exports against data limits.
 
-Thử người nhận ngoài quyền mở bằng chứng. Alert ID hoặc link không được tự cấp quyền.
+Test unauthorized recipients opening evidence. Alert IDs or links must not grant access.
 
-Mô phỏng đích không ACK, người không xác nhận và kênh chính lỗi. Trạng thái, retry và chuyển cấp phải đúng, không tự đánh dấu đã xử lý.
+Simulate missing destination ACKs, missing human acks, and primary channel outages. Statuses, retries, and escalations must work accurately without marking handled falsely.
 
-Nếu có phản ứng tự động, kiểm thử riêng quyền, phạm vi, idempotency và khả năng cảnh báo giả gây tác động sai. Việc detector khớp mẫu không thay các điều kiện này.
+If automated responses exist, separately test authorization, scope, idempotency, and false-alert impact. A detector pattern match does not substitute for these conditions.
 
-## 15. Vận hành và những cách đặc tả cần sửa
+## 15. Operations and specification fixes
 
-Nên theo dõi độ đầy đủ nguồn, chất lượng trường, event quá muộn, độ trễ từng đoạn, số candidate, alert được gửi, suppression, case chưa có người nhận và kết quả điều tra.
+Monitor source completeness, field quality, overly late events, per-stage latency, candidate counts, sent alerts, suppressions, unacknowledged cases, and investigation outcomes.
 
-Số alert giảm có thể do ít hành vi, hiệu chỉnh tốt hơn, nguồn bị mất hoặc rule bị tắt. Không kết luận từ một con số.
+Decreasing alert counts may mean less activity, better tuning, lost sources, or disabled rules. Do not conclude from one number.
 
-Các thay đổi cần owner và audit. Người có quyền điều tra không tự có quyền sửa ngưỡng hoặc suppression toàn hệ thống.
+Changes require owners and audits. People authorized to investigate do not automatically hold authority to change system-wide thresholds or suppressions.
 
-| Cách viết chưa đủ | Rủi ro | Cách làm rõ |
-| --- | --- | --- |
-| Có 403 thì báo tấn công | Sai nguyên nhân và tạo nhiễu | Dùng event DENY có ngữ nghĩa, nguồn và ngữ cảnh |
-| 20 lỗi trong một phút | Không rõ đơn vị, group và cửa sổ | Quyết định logic, khóa group và ranh giới trượt |
-| Cùng IP là cùng người | Tương quan sai | Dùng danh tính đáng tin, IP chỉ là ngữ cảnh phù hợp |
-| Log trùng cũng là lần thử mới | Ngưỡng giả | Bỏ bản sao theo định danh có thẩm quyền |
-| Actor chưa biết thì gộp chung | Một group giả có khối lượng rất lớn | Đường chất lượng dữ liệu riêng |
-| Event đến hôm nay là hành vi hôm nay | Báo sai replay hoặc tồn đọng | Tách event-time, receive-time và mode backfill |
-| Tạo alert là xong | Không ai nhận hoặc xử lý | ACK đích, owner, xác nhận và chuyển cấp |
-| Mỗi match reset cooldown | Im lặng vô hạn | Mốc cooldown gắn với thông báo, không với mọi event |
-| Tắt alert cho bot nội bộ | Bỏ sót credential bị chiếm | Ngoại lệ có phạm vi, owner và thời hạn |
-| Precision cao nghĩa không bỏ sót | Nhầm precision và recall | Tập nhãn, đơn vị và chỉ số riêng |
-| Không có alert là hệ thống an toàn | Có thể mất nguồn hoặc thiếu phạm vi | Quan sát sức khỏe và điểm mù |
-| Alert tự cho phép khóa tài khoản | Có thể gây gián đoạn từ cảnh báo giả | Chính sách phản ứng và quyền độc lập |
+| Insufficient phrasing | Risk | Clarification |
+|---|---|---|
+| Report an attack on 403 | Wrong root cause and noise | Use semantic DENY events, sources, and context |
+| 20 errors in one minute | Unclear unit, group, and window | Logical decisions, grouping key, and sliding boundaries |
+| Same IP means same user | False correlation | Trusted identity; IP only as appropriate context |
+| Duplicate logs count as new tries | False thresholds | Deduplicate by authoritative ID |
+| Merge unknown actors together | One giant synthetic group | Separate data quality path |
+| Events arriving today happened today | Misreports replays or backlogs | Separate event-time, receive-time, and backfill mode |
+| Creating an alert is enough | Nobody receives or handles it | Destination ACK, owner, human ack, and escalation |
+| Every match resets cooldown | Infinite silence | Tie cooldown timestamp to notification, not every event |
+| Turn off alerts for internal bots | Misses compromised credentials | Scoped, owned, time-limited exceptions |
+| High precision means zero misses | Confuses precision and recall | Labeled sets, consistent units, and separate metrics |
+| No alerts means system is safe | May miss lost sources or missing scope | Monitor health and blind spots |
+| Alerts authorize account locking | False alerts cause disruption | Independent response policy and authorization |
 
-Một đặc tả alert theo authorization failure cần nối được giả thuyết rủi ro, dữ liệu đáng tin, logic cửa sổ, vòng đời giao nhận và người xử lý. Khi các mốc và giới hạn được ghi rõ, hệ thống mới có thể chứng minh cảnh báo vừa được tạo đúng vừa có khả năng dẫn tới hành động phù hợp.
+An authorization failure alert specification must connect risk hypotheses, trusted data, window logic, delivery lifecycles, and accountable handlers. Only when milestones and boundaries are explicit can a system prove alerts are both accurately generated and capable of driving appropriate action.

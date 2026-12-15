@@ -1,107 +1,107 @@
-# Delete replica: xóa dữ liệu khỏi bản sao và ngừng duy trì replica không còn cần thiết
+# Delete replica: Deleting Data from Replicas and Decommissioning Unneeded Replicas
 
-**Delete replica** trong bảo vệ dữ liệu là việc **xử lý đúng vòng đời của dữ liệu ở các bản sao được tạo từ nguồn**, bao gồm hai bài toán liên quan nhưng không giống nhau: **(1) bảo đảm một record/field đã được quyết định xóa hoặc hạn chế tại nguồn không tiếp tục được phục vụ qua replica** và **(2) ngừng, xóa hoặc hủy một replica/dataset bản sao không còn mục đích sử dụng**. Cả hai đòi hỏi quản lý **quyền, topology, độ trễ đồng bộ, bản dẫn xuất, backup, retention, bằng chứng và phục hồi**.
+**Delete replica** in data protection means **handling the data lifecycle properly across copies created from a source**, encompassing two related yet distinct problems: **(1) ensuring a record/field decided for deletion or restriction at the source is no longer served via replicas** and **(2) decommissioning, deleting, or destroying a replica/copy dataset that no longer has a valid purpose**. Both require governing **permissions, topology, synchronization lag, derived copies, backups, retention, evidence, and recovery**.
 
-Bài thuộc chương **Data deletion** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Phạm vi học là **thiết kế chính sách phân loại và tối thiểu hóa dữ liệu**, từ kiểm kê và gắn nhãn nhạy cảm đến xác định mục đích và phạm vi chia sẻ, kết hợp **masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời**. Delete replica thực thi nguyên tắc đó ở nơi một bản ghi dễ bị **nhân ra nhiều vùng, dịch vụ và môi trường**, rồi tiếp tục tồn tại sau khi nơi gốc đã thay đổi.
+This lesson belongs to the **Data deletion** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The learning scope covers **designing data classification and minimization policies**, from inventory and sensitivity labeling to defining processing purposes and sharing boundaries, combined with **masking, collection minimization, retention, data deletion, and protecting logs, copies, and test data throughout the entire lifecycle**. Delete replica applies those principles wherever a record easily **multiplies across regions, services, and environments**, continuing to exist after the source has changed.
 
-> **Điểm cốt lõi:** **“Đã xóa ở primary” không tự chứng minh “không thể đọc từ replica”; “đã xóa read replica” không tự chứng minh backup, export, log hay những bản đã sao chép của nó biến mất.** Phải định nghĩa phạm vi xóa, những điểm thực thi, cách ngăn tái xuất hiện và mức bằng chứng đủ để công bố kết quả.
+> **Core point:** **"Deleted on primary" does not automatically prove "unreadable from replicas"; "deleted read replica" does not automatically prove its backups, exports, logs, or copied snapshots vanished.** You must define deletion scope, enforcement points, anti-resurrection controls, and sufficient evidence to report outcomes.
 
-**Mục tiêu học tập:** Phân biệt replica với backup, snapshot, cache, mirror và bản sao ứng dụng; hiểu physical/logical/synchronous/asynchronous replication; thiết kế xóa theo record/field và xóa instance replica an toàn; quản lý tombstone, outbox, CDC, acknowledgement, độ trễ, quorum/failover, legal hold, restore reconciliation; bảo vệ data lineage và log; triển khai policy, mô hình SQL, Java/Spring Boot và các kiểm thử phá vỡ giả định; xây tiêu chí đóng một yêu cầu xóa có thể kiểm chứng.
+**Learning objectives:** Distinguish replicas from backups, snapshots, caches, mirrors, and application copies; understand physical/logical/synchronous/asynchronous replication; design safe per-record/field deletion and replica-instance deletion; manage tombstones, outboxes, CDC, acknowledgments, lag, quorum/failover, legal holds, and restore reconciliation; protect data lineage and logs; implement policies, SQL models, Java/Spring Boot, and assumption-breaking tests; and establish verifiable closure criteria for deletion requests.
 
-**Lưu ý:** Các sơ đồ và ví dụ SQL/Java/YAML là **mẫu kiến trúc**, không phải một lệnh xóa production có thể chạy ngay. Tính năng xóa instance, topology, replication semantics, bản sao tự động, backup/PITR, quyền và SLA phụ thuộc công nghệ/provider đang dùng. Không suy thời hạn pháp lý hoặc quyền xóa bắt buộc từ một ví dụ kỹ thuật; áp dụng quy định và chính sách được phê duyệt trong bối cảnh thực tế.
+**Note:** Diagrams and SQL/Java/YAML examples are **architectural patterns**, not ready-to-run production deletion commands. Instance deletion features, topology, replication semantics, automatic copies, backups/PITR, permissions, and SLAs depend on the technology/provider in use. Do not infer legal deadlines or mandatory deletion rights from a technical example; apply approved regulations and policies in your real context.
 
-## 1. Delete replica có hai nghĩa cần phân biệt
+## 1. Two Distinct Meanings of Delete Replica
 
-| Nhiệm vụ | Đối tượng thực sự | Cách thực hiện thường gặp | Điều cần xác minh |
+| Task | True Target | Common Implementation | What Must Be Verified |
 | --- | --- | --- | --- |
-| **Propagate record deletion** | Một cá nhân/record/field trên các replica còn phục vụ. | Xóa hoặc hạn chế ở system of record; phát thay đổi an toàn tới replica và consumers. | Không còn đường đọc dữ liệu cũ, event/lag được xử lý. |
-| **Delete a replica resource** | Một read replica, materialized copy, dataset clone, mirror hoặc instance không còn được dùng. | Ngừng traffic và replication, tháo dependencies, thực hiện delete có quyền qua control plane. | Không còn endpoint/copy đang chạy, backups/snapshots có trạng thái rõ. |
-| **Delete a derived copy** | Warehouse table, search document, cache entry, export artifact. | Xóa/invalidate theo semantics của hệ đích, dựa trên lineage. | Không tái tạo từ job/queue cũ, không còn version đang được phục vụ. |
-| **Backup disposition** | Snapshot/PITR/recovery image có dữ liệu cũ. | Quản trị retention, expiry, isolate restore, provider-aware cleanup. | Không phá khả năng phục hồi hợp lệ; sau restore có reconciliation. |
+| **Propagate record deletion** | One person/record/field across active serving replicas. | Delete or restrict at the system of record; emit safe changes to replicas and consumers. | No remaining read path serves old data; events/lag handled. |
+| **Delete a replica resource** | A read replica, materialized copy, dataset clone, mirror, or unused instance. | Drain traffic and replication, detach dependencies, execute authorized control-plane delete. | No running endpoints/copies remain; backups/snapshots have clear status. |
+| **Delete a derived copy** | Warehouse table, search document, cache entry, export artifact. | Delete/invalidate per target system semantics based on lineage. | Not recreated by old jobs/queues; no old version still served. |
+| **Backup disposition** | Snapshots/PITR/recovery images holding old data. | Govern retention, expiry, isolated restores, provider-aware cleanup. | Valid recoverability unbroken; reconciliation runs after restore. |
 
-**Một replica instance có thể chứa hàng triệu hồ sơ của nhiều người.** Không được xóa toàn bộ instance chỉ vì một người yêu cầu xóa một record; ngược lại, xóa một row không phải cách ngừng một database replica đã hết nhiệm vụ.
+**A single replica instance can contain millions of profiles belonging to many people.** Never delete an entire instance just because one person requested deletion of one record; conversely, deleting one row is not how you retire a database replica whose mission has ended.
 
-### Ví dụ gốc
+### Baseline Example
 
-Hệ thống bán hàng có PostgreSQL primary, một read replica phục vụ reporting, CDC tới warehouse và search index. Khách A được duyệt xóa số liên hệ giao hàng sau khi hết mục đích, nhưng invoice/transaction của A vẫn phải được xử lý theo lịch giữ riêng.
+A retail system has a PostgreSQL primary, a read replica for reporting, CDC to a warehouse, and a search index. Customer A is approved for deletion of their delivery contact phone after purpose ends, while Customer A's invoices/transactions must still follow a separate retention schedule.
 
-- **Primary:** thay đổi hoặc loại đúng trường/record theo policy, không xóa invoice tùy tiện.
-- **Read replica:** bảo đảm bản thay đổi/xóa được replay và reader không còn thấy contact cũ.
-- **CDC/warehouse/search:** consumer phải áp cùng quyết định theo identity/version, không giữ bản raw ngoài purpose.
-- **Old backups:** có thể còn trạng thái trước xóa theo cửa sổ phục hồi; phải áp lại trạng thái xóa khi restore.
-- **Reporting replica không còn sử dụng:** sau review có thể loại hẳn replica resource, nhưng không coi là xóa tất cả file backup/export.
+- **Primary:** modifies or removes exact fields/records per policy, without deleting invoices arbitrarily.
+- **Read replica:** ensures the change/deletion replays and readers no longer see the old contact.
+- **CDC/warehouse/search:** consumers must apply the same decision by identity/version, without keeping raw copies out of purpose.
+- **Old backups:** may still hold pre-deletion state within the recovery window; must reapply deletion state on restore.
+- **Unused reporting replica:** after review, the replica resource itself may be retired, though this does not count as deleting all backups/exports.
 
-## 2. Phân biệt replica, replication, backup, snapshot, cache và export
+## 2. Distinguishing Replicas, Replication, Backups, Snapshots, Caches, and Exports
 
-| Thành phần | Mục đích | Mối quan hệ với source | Quy tắc xóa cần chú ý |
+| Component | Purpose | Relationship to Source | Key Deletion Rules |
 | --- | --- | --- | --- |
-| **Physical read replica** | Availability, phân tải đọc, DR. | Phát lại thay đổi vật lý/log từ primary theo engine. | Thao tác ghi/xóa trên primary thường được replay; không giả định có thể sửa trực tiếp standby. |
-| **Logical replica/subscriber** | Chọn bảng/luồng thay đổi, tích hợp dữ liệu. | Apply insert/update/delete theo publication/consumer config. | DELETE có thể không được publish, apply lỗi hoặc không match key. |
-| **Synchronous replica** | Xác nhận theo ngưỡng đồng bộ đã cấu hình. | Chờ một hoặc nhiều mức acknowledgement. | “Commit đồng bộ” không mặc định có nghĩa mọi downstream copy đã xóa và bị chặn đọc. |
-| **Asynchronous replica** | Hiệu năng và tính sẵn sàng, vùng xa. | Có độ trễ, có thể mất kết nối. | Phải đo replay lag, read fences hoặc chặn stale reads khi xóa nhạy cảm. |
-| **Read-only reporting copy** | Dashboard/analytics. | Có thể dựa trên ETL/ELT thay vì replication gốc. | Không chắc tự nhận row-delete; cần data contract và delete propagation riêng. |
-| **Cache** | Giảm latency. | TTL và invalidate theo phiên bản/khóa. | TTL dài có thể tiếp tục phục vụ dữ liệu cũ dù DB đã xóa. |
-| **Search index/OCR/vector store** | Tìm kiếm, retrieval, analytics. | Dẫn xuất từ source qua pipeline. | Phải xóa document/chunk/index và ngăn replay; embeddings không tự là anonymous. |
-| **Backup/snapshot/PITR log** | Khôi phục lịch sử/điểm thời gian. | Dữ liệu lịch sử độc lập theo chính sách phục hồi. | Không có nghĩa nhận DELETE theo thời gian thực; không tự prune từng record trong immutable snapshot. |
-| **Export artifact** | Chia sẻ hoặc xử lý theo một tác vụ. | Một bản chụp dữ liệu được materialize, có recipient. | Link hết hạn khác object deletion, file đã tải khác bản đang lưu. |
-| **Development/test clone** | Kiểm thử/tái hiện lỗi. | Có thể copy production một lần và tách rời. | Không tự nhận thay đổi/delete; ưu tiên synthetic, nếu ngoại lệ phải có TTL và cleanup. |
+| **Physical read replica** | Availability, read scaling, DR. | Replays physical/log changes from primary per engine. | Writes/deletes on primary generally replay; do not assume standbys can be patched directly. |
+| **Logical replica/subscriber** | Selective tables/change streams, data integration. | Applies insert/update/delete per publication/consumer config. | DELETE may be unpublished, fail to apply, or miss key matches. |
+| **Synchronous replica** | Confirms per configured sync threshold. | Waits for one or more acknowledgment levels. | "Synchronous commit" does not automatically mean every downstream copy deleted and blocked reads. |
+| **Asynchronous replica** | Performance and availability, remote regions. | Has lag and may disconnect. | Measure replay lag, apply read fences, or block stale reads on sensitive deletes. |
+| **Read-only reporting copy** | Dashboards/analytics. | May rely on ETL/ELT rather than native replication. | May not auto-receive row deletes; needs data contracts and separate delete propagation. |
+| **Cache** | Latency reduction. | TTL and version/key invalidation. | Long TTLs can keep serving stale data even after DB delete. |
+| **Search index/OCR/vector store** | Search, retrieval, analytics. | Derived from source via pipelines. | Must delete documents/chunks/indexes and block replay; embeddings are not automatically anonymous. |
+| **Backup/snapshot/PITR log** | Historical/point-in-time recovery. | Independent historical data per recovery policy. | Does not receive real-time DELETEs; cannot auto-prune individual records in immutable snapshots. |
+| **Export artifact** | Sharing or task-specific processing. | Materialized data snapshot with recipients. | Link expiry differs from object deletion; downloaded files differ from stored copies. |
+| **Development/test clone** | Testing/bug reproduction. | Often a one-time detached production copy. | Does not auto-receive changes/deletes; prefer synthetic data, or enforce TTL and cleanup on exceptions. |
 
-**Replication không phải backup**: replica có thể đồng bộ ngay thao tác xóa lỗi hoặc corruption; backup được thiết kế để phục hồi trạng thái cũ. **Backup không phải replica**: bản backup không tự trở thành bộ đọc production, trừ khi restore/mount vào môi trường phục vụ. Phân loại đúng sẽ quyết định biện pháp xóa, retention và khả năng khôi phục.
+**Replication is not a backup:** replicas can immediately propagate erroneous deletions or corruption; backups are built to restore past state. **Backups are not replicas:** a backup does not serve production reads unless restored/mounted into a serving environment. Proper classification dictates deletion methods, retention, and recoverability.
 
-## 3. Threat model và mục đích bảo vệ dữ liệu
+## 3. Threat Model and Data Protection Objectives
 
-Một kế hoạch delete replica nên bắt đầu với rủi ro:
+A delete replica plan should start with the risks:
 
-- Người dùng có quyền đọc primary không còn thấy PII, nhưng **BI replica vẫn trả bản cũ**.
-- Một **replica lag** kéo dài sau khi xóa, mở cửa sổ phục vụ thông tin đã hạn chế.
-- Consumer CDC bỏ qua delete event, vì chỉ xử lý `INSERT`/`UPDATE`.
-- Search index giữ snippet hoặc embedding dù source record đã bị loại.
-- Phía nhận có **CSV export**, replica DB của đối tác hoặc file offline không nhận lệnh xóa.
-- Một **DR failover** bật standby có trạng thái cũ hoặc quyền rộng hơn.
-- Phục hồi snapshot tạo lại record đã xóa và ứng dụng phục vụ ngay.
-- Test database copy production không nối replication nên không bao giờ nhận tombstone.
-- Một operator xóa nhầm **replica instance phục vụ DR**, mất RPO/RTO và có thể làm sai topology.
-- Một service account có quyền xóa replica cloud trên toàn account, gây availability risk khi automation lỗi.
+- Readers on primary no longer see PII, yet the **BI replica still returns the old copy**.
+- Prolonged **replica lag** after deletion opens a window serving restricted info.
+- A CDC consumer ignores delete events because it only handles `INSERT`/`UPDATE`.
+- Search index keeps snippets or embeddings even though the source record was removed.
+- Recipients hold **CSV exports**, partner replica DBs, or offline files that never receive delete commands.
+- A **DR failover** promotes a standby with stale state or broader permissions.
+- Restoring a snapshot recreates deleted records and the app serves them immediately.
+- A production-cloned test database lacks replication and never receives tombstones.
+- An operator mistakenly deletes a **DR replica instance**, breaking RPO/RTO and corrupting topology.
+- A service account holds account-wide cloud replica delete permissions, risking availability if automation misfires.
 
-### Câu hỏi cần trả lời
+### Questions That Must Be Answered
 
-1. **Dữ liệu gì?** Record type/field/category/label nào, có thông tin cá nhân hoặc secret?
-2. **Vì sao đang được lưu?** Purpose nào còn hiệu lực, trigger retention nào, có hold?
-3. **Replica nào?** Primary, physical standby, logical subscriber, read pool, analytics, cache, search, DR, test?
-4. **Ai có quyền thực tế?** DB role, IAM, KMS, API, BI, đối tác và service account?
-5. **Đường xóa?** CDC/WAL, tombstone event, deletion API, TTL/cache invalidation, resource deletion?
-6. **Độ trễ?** Khi nào từng nơi ngừng trả dữ liệu cũ, có failover/partition?
-7. **Bản sao lịch sử?** Backup/snapshot/logs giữ tới khi nào, restore phải reconcile thế nào?
-8. **Bằng chứng?** Scope của kiểm tra và điều chưa thể quan sát phải được ghi trung thực.
+1. **What data?** Which record types/fields/categories/labels—any personal data or secrets?
+2. **Why is it stored?** Which purposes remain active, which retention triggers apply, are there holds?
+3. **Which replicas?** Primary, physical standby, logical subscriber, read pool, analytics, caches, search, DR, test?
+4. **Who actually has access?** DB roles, IAM, KMS, APIs, BI, partners, and service accounts?
+5. **What is the deletion path?** CDC/WAL, tombstone events, deletion APIs, TTL/cache invalidation, resource deletion?
+6. **What is the latency?** When does each copy stop returning stale data; what about failover/partitions?
+7. **What about historical copies?** Until when are backups/snapshots/logs kept, and how must restores reconcile?
+8. **What is the evidence?** Verification scope and unobservable items must be recorded truthfully.
 
-**Ranh giới an toàn:** Không nên bảo đảm “xóa tức thì trên mọi replica” nếu hệ thống có async consumers, offline clients hoặc immutable backup. Thiết kế cần phân biệt **commit tại nguồn, propagation, enforcement, verification và residual risk**.
+**Safety boundary:** Never guarantee "instant deletion across all replicas" if the system includes async consumers, offline clients, or immutable backups. Designs must separate **source commit, propagation, enforcement, verification, and residual risk**.
 
-## 4. Data inventory và bản đồ những nơi cần xóa
+## 4. Data Inventory and Map of Places Needing Deletion
 
-Một yêu cầu deletion không thể hoàn tất đáng tin chỉ với `DELETE FROM customers WHERE id = ...` nếu dữ liệu đi qua nhiều pipeline.
+A deletion request cannot reliably finish with `DELETE FROM customers WHERE id = ...` alone if data flows through multiple pipelines.
 
-| Metadata | Vì sao cần |
+| Metadata | Why Needed |
 | --- | --- |
-| `source_asset_ref` / `record_type` | Xác định hồ sơ gốc và retention policy, tránh xóa nhầm chứng từ. |
-| `tenant_ref` / `stable_subject_ref` | Gắn đúng miền dữ liệu và người/record; chống xóa chéo tenant. |
-| `field_id/data_category` | Xóa đúng trường nhạy cảm, không mặc định xóa toàn record. |
-| `purpose_ref` | Xác định phần còn được phép giữ và sử dụng. |
-| `replica_asset_ref` / `replica_type` | Phân biệt physical, logical, warehouse, search, backup và clone. |
-| `owner_ref` / `processing_role` | Ai quyết định, ai thực thi, ai có thể xác minh. |
-| `lineage_edge` | Quan hệ source → consumer và những bản dẫn xuất. |
-| `replication_cursor` / `schema_version` | Theo dõi thay đổi, replay, key và consumer state. |
-| `classification/label` | Quyền và độ ưu tiên khi có PII/secret. |
-| `retention_ref` / `hold_ref` | Giới hạn disposition và recovery. |
-| `last_seen/accessibility` | Replica còn online, offline, stale, exposed hay đã ngừng? |
-| `verification_method` | Query synthetic/metadata/cursor/provider status phù hợp. |
+| `source_asset_ref` / `record_type` | Identifies original record and retention policy; prevents deleting required documents by mistake. |
+| `tenant_ref` / `stable_subject_ref` | Binds exact domain and subject/record; prevents cross-tenant deletion. |
+| `field_id/data_category` | Deletes exact sensitive fields rather than defaulting to full-record deletion. |
+| `purpose_ref` | Determines what may remain retained and usable. |
+| `replica_asset_ref` / `replica_type` | Distinguishes physical, logical, warehouse, search, backup, and clone copies. |
+| `owner_ref` / `processing_role` | Who decides, who executes, who can verify. |
+| `lineage_edge` | Source → consumer relationships and derived copies. |
+| `replication_cursor` / `schema_version` | Tracks changes, replays, keys, and consumer state. |
+| `classification/label` | Access rights and priority when PII/secrets exist. |
+| `retention_ref` / `hold_ref` | Bounds disposition and recovery. |
+| `last_seen/accessibility` | Is the replica online, offline, stale, exposed, or retired? |
+| `verification_method` | Appropriate synthetic/metadata/cursor/provider status checks. |
 
-**Các tham chiếu cũng có thể là dữ liệu cá nhân hoặc metadata nhạy cảm**, nên data map và deletion ledger có ACL/retention riêng. Không lưu plaintext tên/địa chỉ/phone trong deletion job chỉ để định danh record.
+**References themselves can be personal data or sensitive metadata**, so data maps and deletion ledgers need dedicated ACLs/retention. Never store plaintext names/addresses/phones in deletion jobs merely to identify records.
 
-## 5. Kiến trúc source of truth và deletion propagation
+## 5. Source-of-Truth Architecture and Deletion Propagation
 
 ```mermaid
 flowchart TD
-    REQ["Yêu cầu xóa/hạn chế có xác thực"] --> GOV["Data owner + retention/hold policy"]
+    REQ["Authenticated delete/restrict request"] --> GOV["Data owner + retention/hold policy"]
     GOV --> PLAN["Scoped deletion plan: tenant/record/field/version"]
     PLAN --> SRC["Primary / system of record"]
     SRC --> O[("Transactional outbox / CDC log")]
@@ -123,115 +123,115 @@ flowchart TD
     BACKUP --> RESTORE["Restore requires deletion/restriction replay"]
 ```
 
-**Ý nghĩa các nhánh:**
+**Meaning of the branches:**
 
-- **Primary** ra quyết định ghi nguồn với version/precondition.
-- **Physical replica** thường replay thay đổi từ primary theo cơ chế DB; không nhất thiết nhận outbox event qua message broker.
-- **Logical/derived copies** có consumer và mapping riêng, phải xử lý delete/tombstone đúng.
-- **Backup** là lịch sử có retention riêng, cần ngăn đưa trạng thái cũ vào serving khi restore.
-- **Verification** phải xem trạng thái **có thể phục vụ qua access path**, không chỉ đánh dấu một queue đã consume.
+- **Primary** issues the source write decision with version/preconditions.
+- **Physical replicas** typically replay changes from primary per DB mechanics; they do not necessarily consume outbox events via a message broker.
+- **Logical/derived copies** have distinct consumers and mappings and must handle deletes/tombstones accurately.
+- **Backups** hold history under separate retention, requiring safeguards against serving old state upon restore.
+- **Verification** must check **servability via read paths**, not merely mark a queue consumed.
 
-Không có nghĩa một event bus đủ thay database consistency, encryption, entitlement và quản trị retention.
+An event bus alone does not replace database consistency, encryption, entitlements, and retention governance.
 
-## 6. Phân biệt xóa logic, xóa vật lý, masking và crypto-erasure
+## 6. Distinguishing Logical Deletion, Physical Deletion, Masking, and Crypto-Erasure
 
-| Phương pháp | Kết quả tại nguồn | Giá trị cho replica | Giới hạn |
+| Method | Result at Source | Value for Replicas | Limitations |
 | --- | --- | --- | --- |
-| **Logical/soft delete** | `deleted_at`/`status` đánh dấu, raw data có thể còn. | Có thể ngăn đọc nếu mọi reader filter và state được replicate. | Không phải physical erasure; query/backup/copy bypass có thể thấy. |
-| **Hard delete** | Loại row/logical entry khỏi bảng phục vụ. | Replication có thể truyền DELETE; storage/WAL/backup lịch sử có thể còn. | Không tự là secure overwrite mọi byte, không tự xoá downstream độc lập. |
-| **Field redaction/nulling** | Loại riêng contact/PII còn không cần, giữ record transaction. | UPDATE/field tombstone phải propagate và được consumers áp. | Cột cũ trong warehouse/export có thể còn; đổi null sai nghĩa nghiệp vụ. |
-| **Masking/projection** | Hạn chế giá trị trả cho caller. | Bảo vệ truy cập trong khi xử lý deletion/restriction. | Không xóa ciphertext/plaintext ở storage. |
-| **Access restriction** | Ngăn phục vụ cho purpose/action không còn hợp lệ. | Có thể ngăn stale reads ngay cả khi xóa async chưa hoàn tất. | Không thay retention/disposition cuối. |
-| **Crypto-erasure** | Tiêu hủy khả năng giải mã qua hủy vật liệu khóa được duyệt. | Có thể bảo vệ nhiều bản mã cùng key. | Phải xét key copies, scope, backup/hold; hủy key chung có thể phá dữ liệu hợp lệ. |
-| **Delete replica resource** | Ngừng/xóa một instance/dataset bản sao. | Phạm vi toàn replica, không chỉ record. | Không chứng minh old snapshots, exports và physical media đã được dọn. |
+| **Logical/soft delete** | Marks `deleted_at`/`status`; raw data may remain. | Can block reads if all readers filter and state replicates. | Not physical erasure; bypassed queries/backups/copies can see data. |
+| **Hard delete** | Removes row/logical entry from serving table. | Replication may transmit DELETE; historical storage/WAL/backups may remain. | Does not guarantee secure overwrite of all bytes or independent downstream purge. |
+| **Field redaction/nulling** | Removes unneeded contact/PII only, keeping transaction record. | UPDATE/field tombstone must propagate and be applied by consumers. | Old columns in warehouse/exports may remain; nulling can alter business semantics. |
+| **Masking/projection** | Restricts values returned to callers. | Protects access while deletion/restriction processes. | Does not remove ciphertext/plaintext in storage. |
+| **Access restriction** | Blocks serving for purposes/actions no longer valid. | Prevents stale reads even before async cleanup completes. | Does not replace final retention/disposition. |
+| **Crypto-erasure** | Destroys decryption capability via approved key destruction. | Can protect multiple ciphertexts sharing that key. | Must assess key copies, scope, backups/holds; destroying shared keys breaks valid data. |
+| **Delete replica resource** | Retires/deletes a copy instance/dataset. | Scoped to whole replica, not a single record. | Does not prove old snapshots, exports, and physical media were cleaned. |
 
-### Cách đặt mục tiêu chính xác
+### Setting Precise Objectives
 
-Thay vì yêu cầu chung chung “delete customer everywhere”, định nghĩa:
+Instead of a vague demand to "delete customer everywhere," specify:
 
-> Với `SHIPPING_CONTACT` của `customer_ref` được xác minh ở tenant T, sau retention trigger đã duyệt và không còn hold áp dụng: không phục vụ giá trị cũ trên primary/API/read replicas/search/warehouse/caches thuộc phạm vi kiểm soát; xử lý derived artifacts theo lịch và quyền tương ứng; backup tuân recovery retention, khi restore phải áp deletion ledger trước serving; giữ evidence tối thiểu về trạng thái đã xác minh.
+> For `SHIPPING_CONTACT` of verified `customer_ref` in tenant T, after the approved retention trigger and with no active holds: stop serving old values on primary/APIs/read replicas/search/warehouse/caches within controlled scope; handle derived artifacts per schedule and authority; backups follow controlled recovery retention and must replay the deletion ledger before serving on restore; retain minimal evidence of verified state.
 
-**Không áp mục tiêu đó máy móc lên invoice hoặc payment record có retention/obligation khác.**
+**Do not apply that objective mechanically to invoices or payment records governed by different retention/obligations.**
 
-## 7. Retention, legal hold và data minimization trước khi xóa
+## 7. Retention, Legal Holds, and Data Minimization Before Deleting
 
-Một hồ sơ đa mục đích thường có nhiều phần dữ liệu:
+A multi-purpose profile typically spans multiple data categories:
 
-| Loại dữ liệu minh họa | Purpose | Hành động khi hết mục đích |
+| Illustrative Data Category | Purpose | Action When Purpose Ends |
 | --- | --- | --- |
-| `shipping_contact` | Giao và liên hệ giao hàng. | Giảm/xóa trường liên hệ và copies khi được duyệt. |
-| `invoice_record` | Chứng từ giao dịch. | Giữ theo chính sách/nghĩa vụ áp dụng; không xóa chỉ vì contact hết hạn. |
-| `support_note` | Xử lý ticket. | Review nội dung nhạy cảm, xóa/redact hoặc restrict theo lifecycle ticket. |
-| `debug_trace` | Vận hành, chẩn đoán. | Tránh raw PII từ đầu; dùng log retention riêng, cleanup sau trigger. |
-| `daily_sales_aggregate` | Báo cáo doanh thu. | Có thể lưu dữ liệu tổng hợp khi mục đích còn; đánh giá nhóm nhỏ/tái nhận diện. |
-| `export_artifact` | Báo cáo/chia sẻ theo tác vụ cụ thể. | Revoke quyền, cleanup file khi hết nhu cầu, tách khỏi source retention. |
-| `backup_recovery_point` | Disaster recovery/PITR. | Giữ/xóa theo chính sách recovery; restore gate với deletion state. |
+| `shipping_contact` | Delivery and delivery contact. | Minimize/delete contact fields and copies when approved. |
+| `invoice_record` | Transaction documentation. | Retain per applicable policy/obligations; do not delete merely because contact expired. |
+| `support_note` | Ticket resolution. | Review sensitive content; delete/redact or restrict per ticket lifecycle. |
+| `debug_trace` | Operations, diagnostics. | Avoid raw PII upfront; use separate log retention and post-trigger cleanup. |
+| `daily_sales_aggregate` | Revenue reporting. | May retain aggregates while purpose holds; evaluate small groups/re-identification. |
+| `export_artifact` | Task-specific reporting/sharing. | Revoke access, clean up files once unneeded, separate from source retention. |
+| `backup_recovery_point` | Disaster recovery / PITR. | Retain/delete per recovery policy; restore gate with deletion state. |
 
-**Không suy một thời hạn cố định theo ngày/tháng là hợp lệ ở mọi nơi.** Retention phải có owner, trigger, data category, hồ sơ và nghĩa vụ/hold tương ứng.
+**Do not assume one fixed duration in days/months is valid everywhere.** Retention needs an owner, trigger, data category, record linkage, and applicable obligations/holds.
 
-### Thứ tự quyết định
+### Decision Order
 
-1. Xác minh yêu cầu hoặc trigger disposition và **đúng subject/record/tenant**.
-2. Đối chiếu purpose, record type, legal/contractual obligations và holds.
-3. Xác định **phần được xóa**, phần phải giữ nhưng hạn chế dùng.
-4. Liệt kê source và replicas/copies/partners theo data map.
-5. Chọn cách xóa phù hợp từng nơi, kèm khả năng phục hồi.
-6. Kiểm soát đường đọc ngay khi cần, trước khi async physical cleanup hoàn tất.
-7. Thực thi có version guard, kiểm tra, báo trạng thái/residual scope.
+1. Verify the disposition request/trigger and **exact subject/record/tenant**.
+2. Cross-check purpose, record type, legal/contractual obligations, and holds.
+3. Identify **parts eligible for deletion** vs. parts retained with restricted use.
+4. Enumerate sources and replicas/copies/partners from the data map.
+5. Choose suitable per-target deletion methods alongside recoverability checks.
+6. Restrict read paths promptly when required, prior to async physical cleanup finishing.
+7. Execute with version guards, verify, and report statuses/residual scope.
 
-**DLP finding hoặc yêu cầu xóa không tự cấp quyền xóa dữ liệu tùy ý.** Cần phân biệt xác minh quyết định với thực thi kỹ thuật.
+**A DLP finding or deletion request does not grant arbitrary deletion authority.** Separate decision verification from technical execution.
 
-## 8. Physical replication: cơ chế phát lại và ý nghĩa đối với DELETE
+## 8. Physical Replication: Replay Mechanics and Implications for DELETE
 
-Trong **physical streaming replication**, standby thường dựa trên log/thay đổi vật lý được phát từ primary và **không nhận ghi trực tiếp như một bảng độc lập**. Tác vụ `DELETE` hoặc `UPDATE` trên primary được phản ánh trên physical standby khi **replay đã tới điểm log tương ứng**.
+In **physical streaming replication**, standbys typically apply physical log/block changes streamed from primary and **do not accept direct independent table writes**. A `DELETE` or `UPDATE` on primary appears on a physical standby once **replay reaches the corresponding log position**.
 
-Những điều cần biết:
+Key facts:
 
-- Một `COMMIT` tại primary không chứng minh **mọi async standby** đã replay và không còn serve bản cũ.
-- Cơ chế synchronous replication có nhiều mức xác nhận và có thể chờ một tập standby, **không mặc định chờ mọi replica hoặc mọi downstream**.
-- Standby đang lag/offline có thể **chưa nhận/delete**, nhưng nếu bị ngắt theo chính sách có thể không còn đường phục vụ.
-- Read routing/load balancer có thể gửi request đến standby chưa kịp replay.
-- Trong tình huống failover, phải xác định **primary mới đã chứa deletion transaction** hay chưa, và các replica khác đang ở state nào.
-- Replication lag thường được đo bằng **WAL/log positions, replay timestamps, apply cursors**; chỉ kiểm “kết nối xanh” không đủ.
+- A `COMMIT` on primary does not prove **every async standby** has replayed it and stopped serving old copies.
+- Synchronous replication offers various acknowledgment modes and may wait on a subset of standbys, **not by default all replicas or downstream systems**.
+- Lagging/offline standbys may **not yet have received the delete**, though disconnecting them per policy stops them from serving.
+- Read routing / load balancers might direct requests to a standby that has not replayed yet.
+- During failover, confirm whether the **new primary already contains the deletion transaction** and check other replicas' states.
+- Replication lag is typically tracked via **WAL/log positions, replay timestamps, and apply cursors**; checking "green connection" alone is insufficient.
 
-### Read-after-delete barrier
+### Read-After-Delete Barriers
 
-Với dữ liệu nhạy cảm, có thể cần **read fence**:
+For sensitive data, a **read fence** may be required:
 
-1. Sau khi commit deletion, ghi nhận một **commit/replay marker** được provider hỗ trợ.
-2. Một read replica chỉ được dùng phục vụ scoped query khi **replay đã vượt marker**.
-3. Nếu chưa vượt, **route tới nguồn đã cập nhật hoặc deny/đợi theo SLA được duyệt**, thay vì trả stale sensitive field.
-4. Trên failover, đánh giá lại membership/marker và lineage; không tin marker phiên cũ không còn tương ứng topology.
-5. Đối với consumer không hỗ trợ read fences, áp **central access restriction** để không có đường trả raw trong thời gian chờ.
+1. After committing deletion, capture a provider-supported **commit/replay marker**.
+2. A read replica may serve scoped queries only once **replay passes that marker**.
+3. If not yet caught up, **route to the updated source or deny/wait per approved SLA**, instead of returning stale sensitive fields.
+4. Across failovers, re-evaluate membership/markers and lineage; never trust a stale session marker detached from current topology.
+5. For consumers lacking read fences, apply **central access restrictions** so no path returns raw values while waiting.
 
-**Không coi `SELECT COUNT(*) = 0` trên một replica là bằng chứng toàn bộ backup và các bản sao đã xóa**; đó chỉ là kiểm chứng một view/trạng thái tại một thời điểm.
+**Do not treat `SELECT COUNT(*) = 0` on one replica as proof all backups and copies are gone**; it verifies only one view/state at one point in time.
 
-## 9. Logical replication: DELETE có thể bị bỏ qua dù UPDATE vẫn chạy
+## 9. Logical Replication: DELETE Can Be Dropped While UPDATE Keeps Running
 
-**Logical replication** có thể chọn bảng, operation và bộ cột/đầu ra theo publication/connector. Một hệ đích có thể xử lý insert/update nhưng **không xử lý delete**, hoặc không có khóa nhận diện row ở subscriber.
+**Logical replication** can select specific tables, operations, and column sets per publication/connector. A destination might process inserts/updates while **ignoring deletes**, or lack a matching key to identify rows on the subscriber.
 
-Các nguyên nhân:
+Common causes:
 
-- Publication/connector không phát hoặc lọc `DELETE`.
-- Consumer code chỉ map `INSERT`/`UPDATE`, bỏ `DELETE`.
-- Đích dùng index key khác source và không xác định đúng record cần xóa.
-- Replication slot/consumer lag, network partition, offset commit trước khi apply.
-- Message có tombstone nhưng compaction/consumer semantics không như dự kiến.
-- Chuyển đổi schema làm thay đổi field ID hoặc tenant mapping.
-- Permission/transaction bị lỗi nhưng hệ thống xử lý như đã thành công.
-- Một job backfill cũ **upsert lại row đã xóa** sau khi subscriber apply tombstone.
+- Publication/connector omits or filters out `DELETE`.
+- Consumer code maps only `INSERT`/`UPDATE`, ignoring `DELETE`.
+- Destination uses a different index key than source and fails to match the row to delete.
+- Replication slot/consumer lag, network partitions, or offsets committed before applying.
+- Messages carry tombstones, yet compaction/consumer semantics behave unexpectedly.
+- Schema changes alter field IDs or tenant mappings.
+- Permission/transaction failures get swallowed and reported as successes.
+- An old backfill job **upserts a deleted row back** after the subscriber applied the tombstone.
 
-### Replication identity và khóa bền vững
+### Replication Identity and Durable Keys
 
-Hệ đích nên có **stable key** để xác định record, thường gồm tenant + immutable record ID khi multi-tenant. Nếu nguồn thiếu khóa chính phù hợp, một số engine cần cấu hình **replica identity**; ở PostgreSQL, việc sử dụng `REPLICA IDENTITY FULL` trong những tình huống thích hợp có thể đưa nhiều dữ liệu old-row vào luồng logical replication và tăng rủi ro lộ/volume. Không bật “FULL” như cách sửa mặc định mà không review data minimization và replication requirements.
+Destinations should have a **stable key** identifying records—often tenant + immutable record ID in multi-tenant systems. If the source lacks a suitable primary key, some engines require configuring **replica identity**; in PostgreSQL, using `REPLICA IDENTITY FULL` in applicable scenarios can emit extensive old-row data into logical replication streams, increasing exposure risk and volume. Never enable `FULL` as a quick default fix without reviewing data minimization and replication needs.
 
-**Khuyến nghị kiến trúc:** Duy trì primary key bền vững, data contract cho `DELETE`/`RESTRICT`, decoder/consumer tests và state reconciliation; không chỉ dựa vào cờ “replication enabled”.
+**Architectural recommendation:** Maintain durable primary keys, data contracts for `DELETE`/`RESTRICT`, decoder/consumer tests, and state reconciliation; never rely solely on a "replication enabled" flag.
 
-## 10. Tombstone, delete event và anti-resurrection
+## 10. Tombstones, Delete Events, and Anti-Resurrection
 
-**Tombstone** là bản ghi trạng thái cho biết một thực thể/field không còn được phục vụ, thường mang **ID, version/sequence và loại hành động** thay vì payload PII. Một tombstone giúp các consumer độc lập **biết phải xóa/invalidate** dù họ không thể đọc row nguồn đã biến mất.
+A **tombstone** is a state record indicating an entity/field must no longer be served, typically carrying **IDs, versions/sequences, and action types** instead of PII payloads. Tombstones let independent consumers **know what to delete/invalidate** even when they can no longer read the vanished source row.
 
-Ví dụ message:
+Example message:
 
 ```json
 {
@@ -248,35 +248,35 @@ Ví dụ message:
 }
 ```
 
-**Đây là schema minh họa**; một thực thi thực cần phân biệt field nào `DELETE` và field nào `RESTRICT`, retention/hold decision và schema validation. Các record refs có thể liên kết cá nhân, vì vậy event cũng cần **encryption/ACL/retention và consumer purpose**.
+**This is an illustrative schema**; real implementations must distinguish which fields are `DELETE` vs. `RESTRICT`, retention/hold decisions, and schema validation. Record refs remain personally linkable, so events also require **encryption/ACLs/retention and consumer purposes**.
 
-### Nguyên tắc version-aware
+### Version-Aware Principles
 
-- Một event upsert ở version 152 đến **sau** deletion version 153 **không được resurrect** giá trị cũ.
-- Một tombstone trùng version 153 nên **idempotent**.
-- Event có tenant/record không khớp nguồn đáng tin **bị từ chối**, không xóa dữ liệu khác.
-- Consumer phải lưu **high-water mark/last applied version** hoặc state tương đương cho record.
-- Nếu cần hỗ trợ restore/backfill trước đây, một **deletion ledger** hoặc authoritative restriction service phải được kiểm tra trước khi serving.
-- Tombstone có thể cần tồn tại qua thời gian các nguồn replay/backfill còn có thể gửi dữ liệu cũ. **TTL quá ngắn** có thể cho phép dữ liệu tái xuất hiện.
-- TTL tombstone không được quyết định ngẫu nhiên theo file cleanup; phải phù hợp **event retention/replay horizon, offline consumers và policy**.
+- An upsert event at version 152 arriving **after** deletion version 153 **must not resurrect** old values.
+- A duplicate tombstone at version 153 should be **idempotent**.
+- Events whose tenant/record mismatches trusted sources are **rejected**, never deleting unrelated data.
+- Consumers must persist a **high-water mark / last applied version** or equivalent per-record state.
+- If prior restores/backfills must be supported, consult a **deletion ledger** or authoritative restriction service before serving.
+- Tombstones may need to outlive any replay/backfill source still capable of emitting old data. **Overly short TTLs** permit data resurrection.
+- Tombstone TTLs must not be picked arbitrarily by log cleanup; align them with **event retention/replay horizons, offline consumers, and policy**.
 
-### Tombstone không thay xóa bản cũ
+### Tombstones Do Not Replace Deleting Old Copies
 
-Một consumer nhận `DELETE` nhưng vẫn giữ raw payload trong `dead_letter_queue`, S3 staging, snapshots hoặc search cache thì chưa hoàn thành xử lý bản copy. Tombstone điều khiển trạng thái; **cleanup và verification** phải theo từng downstream asset.
+If a consumer processes a `DELETE` while retaining raw payloads in `dead_letter_queue`, S3 staging, snapshots, or search caches, copy disposition is unfinished. Tombstones control state; **cleanup and verification** must follow for every downstream asset.
 
-## 11. Transactional outbox và sự cố dual-write
+## 11. Transactional Outbox and Dual-Write Failures
 
-Nếu primary xóa record rồi riêng biệt gửi event `DELETE` lên message broker, có thể xảy ra:
+If the primary deletes a record and separately sends a `DELETE` event to a message broker, the following can happen:
 
-1. `DELETE` trong DB commit thành công.
-2. Process crash trước khi publish event.
-3. Primary không còn record, warehouse/search vẫn còn bản cũ.
+1. DB `DELETE` commits successfully.
+2. Process crashes before publishing the event.
+3. Primary lacks the record, while warehouse/search still hold old copies.
 
-Ngược lại, publish event trước khi DB commit rồi transaction rollback có thể khiến consumer xóa nhầm dữ liệu vẫn hợp lệ.
+Conversely, publishing before DB commit followed by a transaction rollback can cause consumers to delete still-valid data.
 
-### Transactional outbox
+### Transactional Outbox
 
-Ghi **thay đổi nguồn và event cần xuất** trong cùng transaction database (nếu kiến trúc hỗ trợ), sau đó một worker/CDC đọc outbox và publish **ít nhất một lần**, với consumer **idempotent**. Điều này giảm cửa sổ “commit xóa nhưng event thất lạc” nhưng **không tự bảo đảm consumer đã xử lý đúng**, vì downstream vẫn có lỗi, lag hoặc schema mismatch.
+Persist **the source change and outbound event** in the same database transaction (where supported), then have a worker/CDC read the outbox and publish **at least once** to **idempotent** consumers. This closes the "delete committed, event lost" gap, yet **does not guarantee consumers processed correctly**, since downstream failures, lag, or schema mismatches can still occur.
 
 ```mermaid
 sequenceDiagram
@@ -297,11 +297,11 @@ sequenceDiagram
     LED-->>API: Reconciliation state
 ```
 
-**Không gắn `source committed` với `downstream verified` thành cùng một trạng thái.** Cần job reconcile riêng và evidence theo từng loại replica.
+**Never equate `source committed` with `downstream verified`.** Run separate reconciliation jobs and collect per-replica-type evidence.
 
-## 12. State machine của một yêu cầu xóa nhiều bản sao
+## 12. Multi-Replica Deletion Request State Machine
 
-Một deletion workflow nên lưu ít dữ liệu nhưng đủ phân biệt các bước:
+A deletion workflow should store minimal state while still distinguishing each phase:
 
 ```mermaid
 stateDiagram-v2
@@ -324,43 +324,43 @@ stateDiagram-v2
     CLOSED --> [*]
 ```
 
-**Không gắn mọi hệ thống vào một cờ boolean `is_deleted`**. Ví dụ `SOURCE_APPLIED` có nghĩa primary đã được xử lý; `PARTIAL` phản ánh tồn tại consumer chưa áp; `VERIFIED` chỉ đúng khi các **điểm trong scope đã được kiểm tra theo yêu cầu**, với sự ghi nhận đầy đủ những bản sao lịch sử hoặc bên ngoài không thể xóa/quan sát tức thì.
+**Do not collapse every system onto a boolean `is_deleted` flag.** For instance, `SOURCE_APPLIED` means primary was processed; `PARTIAL` reflects unapplied consumers; `VERIFIED` is accurate only when all **in-scope checkpoints have passed required checks**, with full disclosure of historical or external copies that cannot be erased/observed immediately.
 
-Trường hợp chỉ **hạn chế sử dụng** chứ chưa xóa vật lý cần trạng thái riêng (`RESTRICTED`), không trộn với `HARD_DELETED` và không công bố “đã xóa”.
+Cases requiring only **use restriction** without physical deletion need a distinct state (`RESTRICTED`), rather than mixing with `HARD_DELETED` or reporting "deleted."
 
-## 13. Deletion ledger: dấu vết tối thiểu để đối soát và chống tái xuất hiện
+## 13. Deletion Ledger: Minimal Trace for Reconciliation and Anti-Resurrection
 
-Một **deletion ledger** là nơi ghi **quyết định xử lý và trạng thái đã áp dụng**, không phải kho sao chép hồ sơ của người dùng. Nó hữu ích khi có nhiều consumer, backup cũ và sự kiện bất đồng bộ.
+A **deletion ledger** records **disposition decisions and applied states**, not a mirror of user profiles. It is essential when dealing with multiple consumers, old backups, and asynchronous events.
 
-| Trường logic | Mục đích | Kiểm soát |
+| Logical Field | Purpose | Control |
 | --- | --- | --- |
-| `deletion_ref` | ID bất biến cho workflow và idempotency. | Opaque, không nhúng PII. |
-| `tenant_ref`, `subject_ref`/`record_ref` | Xác định đối tượng, chống cross-tenant. | Trusted identity, phân quyền chính ledger. |
-| `field_ids`/`disposition_scope` | Xóa trường nào hay cả record, có restriction không? | Allowlist và data classification. |
-| `record_type`/`purpose_ref` | Lý do xử lý, phân biệt invoice/contact. | Không lấy từ request tự khai. |
-| `decision_ref`/`policy_version` | Chứng minh phê duyệt/hold được xét. | Retention riêng, immutable audit hợp lý. |
-| `source_version`/`commit_marker` | Điểm thay đổi tại nguồn. | Dùng để chống replay và verify. |
-| `replica_target_ref` | Đích nào bắt buộc nhận disposition. | Inventory có owner, loại nguồn và trạng thái. |
-| `ack_version`/`ack_outcome` | Consumer đã áp version nào, có xác minh? | Không tin `ACK_SENT` như `ACK_VERIFIED`. |
-| `restore_reconcile_state` | Backup/DR phải áp lại disposition khi phục vụ. | Tách với raw backup metadata. |
-| `created_at`/`last_verified_at` | SLA và độ mới bằng chứng. | UTC/timezone minh bạch. |
-| `residual_risk`/`exception_ref` | Bản còn trong phạm vi retention hoặc ngoài kiểm soát. | Có owner và lý do hợp lệ. |
+| `deletion_ref` | Immutable workflow and idempotency ID. | Opaque, embeds no PII. |
+| `tenant_ref`, `subject_ref`/`record_ref` | Identifies target; prevents cross-tenant action. | Trusted identity, access controls on ledger itself. |
+| `field_ids`/`disposition_scope` | Which fields vs. whole record, or restriction? | Allowlist and data classification. |
+| `record_type`/`purpose_ref` | Disposition basis; separates invoices from contacts. | Never taken from self-declared request values. |
+| `decision_ref`/`policy_version` | Proves approval/holds were evaluated. | Separate retention, appropriate immutable audit. |
+| `source_version`/`commit_marker` | Source mutation point. | Used to block replays and verify. |
+| `replica_target_ref` | Which targets must receive disposition. | Inventory with owner, source type, and state. |
+| `ack_version`/`ack_outcome` | Which version consumer applied, and whether verified. | Do not trust `ACK_SENT` as `ACK_VERIFIED`. |
+| `restore_reconcile_state` | Backup/DR must reapply disposition on restore. | Separated from raw backup metadata. |
+| `created_at`/`last_verified_at` | SLA and evidence freshness. | Explicit UTC/timezone. |
+| `residual_risk`/`exception_ref` | Copies within retention or outside control. | Accountable owner and valid reason. |
 
-**Ledger là dữ liệu xử lý có thể liên kết tới cá nhân**. Không lưu raw PII, bản JSON toàn record, full export path có thông tin khách hoặc secret. Quyền xem/ghi ledger nên tách; retention của metadata cần có mục đích và căn cứ riêng, không mặc định giữ vô hạn.
+**Ledgers are personally linkable processing data.** Do not store raw PII, full-record JSON, full export paths with customer details, or secrets. Separate read/write access on the ledger; metadata retention needs its own purpose and basis, never indefinite by default.
 
-### Hai loại sự thật cần giữ riêng
+### Two Distinct Truths to Keep Separate
 
-- **Authoritative decision:** record/field nào phải bị xóa hoặc hạn chế, phiên bản nào.
-- **Observed state:** replica/consumer nào báo đã áp, điểm nào có bằng chứng không thể phục vụ dữ liệu cũ.
+- **Authoritative decision:** which records/fields must be deleted or restricted, and at which version.
+- **Observed state:** which replicas/consumers reported applying it, and which points have evidence that old data cannot be served.
 
-Một consumer gửi `ACK_APPLIED` chưa đủ khi **đường query khác** còn thấy dữ liệu, search cache vẫn lưu snippet hoặc replica phục vụ snapshot cũ.
+A consumer returning `ACK_APPLIED` is insufficient while **another query path** still shows the data, search caches keep snippets, or replicas serve old snapshots.
 
-## 14. Mô hình PostgreSQL: deletion requests, targets và outbox
+## 14. PostgreSQL Model: Deletion Requests, Targets, and Outbox
 
-Ví dụ schema khái niệm lưu trạng thái xóa, không lưu payload nhạy cảm:
+Conceptual schema storing deletion state without sensitive payloads:
 
 ```sql
--- PostgreSQL: mẫu giáo dục, cần migration, quyền, RLS và audit thực tế.
+-- PostgreSQL: educational sample; requires real migrations, permissions, RLS, and audit.
 CREATE TABLE deletion_requests (
     deletion_ref UUID PRIMARY KEY,
     tenant_ref TEXT NOT NULL,
@@ -411,37 +411,37 @@ CREATE INDEX deletion_targets_pending_idx
     ON deletion_targets (apply_status, last_ack_at);
 ```
 
-**Giới hạn của schema:**
+**Schema limitations:**
 
-1. `scope_ref` cần trỏ tới cấu trúc field/tenant/action **được đóng băng theo decision version**, không có mutable scope do client sửa sau approval.
-2. `expected_source_version` phải dùng **optimistic concurrency/transaction predicate**, tránh xóa nhầm record đã đổi.
-3. `deletion_targets` chưa chứa tenant key trực tiếp; cần constraint/authorization chống join cross-tenant trong thiết kế thật.
-4. `deletion_outbox` phải được ghi **cùng transaction với source mutation** nếu muốn tránh dual-write; cần unique operation/version guard và outbox cleanup theo chính sách.
-5. Chưa thể hiện hold release, provider actions, audit integrity, thông báo, error taxonomy hay backup/DR ledger.
-6. Database metadata không thể đại diện **mọi file đã tải ở đối tác**; trạng thái `UNOBSERVABLE` phải được báo trung thực.
-7. Vì state thay đổi nhiều, cần **transition validation**, tránh bất kỳ worker nào sửa trực tiếp `VERIFIED` khi chưa kiểm tra.
+1. `scope_ref` must point to a **frozen field/tenant/action structure per decision version**, not mutable scope editable by clients post-approval.
+2. `expected_source_version` must be enforced via **optimistic concurrency / transaction predicates** to prevent deleting modified records.
+3. `deletion_targets` does not yet carry a direct tenant key; real designs need constraints/authorization blocking cross-tenant joins.
+4. `deletion_outbox` must be written **in the same transaction as the source mutation** to avoid dual-write issues; requires unique operation/version guards and policy-driven outbox cleanup.
+5. Does not yet cover hold releases, provider actions, audit integrity, notifications, error taxonomy, or backup/DR ledgers.
+6. Database metadata cannot represent **every file downloaded at partners**; `UNOBSERVABLE` must be reported truthfully.
+7. Because state changes frequently, **transition validation** is needed so no worker directly sets `VERIFIED` without checks.
 
-Schema chỉ làm rõ thông tin cần có. **Không sao chép y nguyên thành production database** mà thiếu tenancy, role, encryption, retry/ack và reconciliation.
+This schema only clarifies required information. **Do not copy verbatim into a production database** lacking tenancy, roles, encryption, retries/acks, and reconciliation.
 
-## 15. Transaction xóa source: chọn đúng phạm vi và tránh race
+## 15. Source Deletion Transaction: Exact Scope and Avoiding Races
 
-Với nguồn giao dịch, thao tác xóa nên có:
+For transactional sources, deletion operations should enforce:
 
-- **Verified subject/tenant/record identity**, không dựa duy nhất vào email hoặc user-supplied ID.
-- **Decision ref + policy version** đã được data owner/authority duyệt.
-- **Expected row version** để tránh một job cũ ghi đè thay đổi mới.
-- **Record type và field allowlist** để không xóa invoice khi chỉ contact hết hạn.
-- **Atomic source change + outbox write** khi cùng DB transaction.
-- **Audit tối thiểu** và lỗi có phân loại, không log raw field.
-- **Quy tắc retry/idempotency** khi worker chạy lại sau timeout.
-- **Delete fence** hoặc restriction ngay tại API nếu downstream chưa xóa xong.
+- **Verified subject/tenant/record identity**, never relying solely on email or user-supplied IDs.
+- **Decision ref + policy version** approved by the data owner/authority.
+- **Expected row version** to prevent stale jobs from overwriting newer updates.
+- **Record type and field allowlist** so invoices are not deleted when only contacts expire.
+- **Atomic source change + outbox write** when sharing a DB transaction.
+- **Minimal audit** and classified errors without logging raw fields.
+- **Retry/idempotency rules** when workers recover from timeouts.
+- **Delete fences** or immediate API restrictions while downstream cleanup is still running.
 
-### Pseudocode SQL minh họa
+### Illustrative SQL Pseudocode
 
 ```sql
--- Giả định deletion request đã được thẩm định ở tầng nghiệp vụ.
+-- Assumes deletion request was validated at the business layer.
 -- Bind :verified_tenant, :record_ref, :expected_version, :event_ref,
--- :deletion_ref, :next_version từ nguồn tin cậy.
+-- :deletion_ref, :next_version from trusted sources.
 BEGIN;
 
 UPDATE shipment_contacts
@@ -454,8 +454,8 @@ WHERE tenant_ref = :verified_tenant
   AND record_ref = :record_ref
   AND record_version = :expected_version;
 
--- Ứng dụng PHẢI kiểm tra đúng một row được thay đổi ở trên
--- trước khi ghi outbox và COMMIT; nếu 0 row, ROLLBACK/re-evaluate.
+-- Application MUST verify exactly one row was modified above
+-- before writing outbox and COMMIT; if 0 rows, ROLLBACK/re-evaluate.
 
 INSERT INTO deletion_outbox (
     event_ref, deletion_ref, source_version, event_kind
@@ -466,85 +466,85 @@ INSERT INTO deletion_outbox (
 COMMIT;
 ```
 
-**Không chạy bản minh họa như script tự động**: cơ chế xác nhận affected rows, rollback/commit và concurrency phải được implement đúng driver/framework; khi 0 rows hoặc sai schema, không commit một event giả.
+**Do not run illustrations as automated scripts:** affected-row checks, rollbacks/commits, and concurrency must be properly implemented with your driver/framework; on 0 rows or schema mismatch, never commit a fake event.
 
-### Delete vs null semantics
+### Delete vs. Null Semantics
 
-`NULL` có thể nghĩa là “chưa biết”, “không cung cấp” hoặc “đã xóa”. Nếu ứng dụng cần phân biệt, có thể dùng **restricted status/tombstone** ở metadata, không phải giữ raw PII để làm bằng chứng. Nếu source data model không cho null, cần migration domain model với data owner, không ép xóa bằng một giá trị giả có thể bị consumer hiểu nhầm.
+`NULL` can mean "unknown," "not provided," or "deleted." If the application must distinguish them, use a **restricted status/tombstone** in metadata rather than keeping raw PII as proof. If the source data model forbids nulls, run a domain model migration with the data owner rather than forcing deletion via fake sentinel values consumers might misinterpret.
 
-## 16. Quản lý acknowledgement: nhận event khác với áp thành công
+## 16. Managing Acknowledgments: Receiving an Event Differs from Successful Application
 
-Một consumer có thể gửi ack ở nhiều điểm:
+A consumer can send acks at multiple stages:
 
-| Mức ack | Điều chứng minh | Điều chưa chứng minh |
+| Ack Level | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| `RECEIVED` | Broker/consumer nhận event. | Chưa áp thay đổi ở storage. |
-| `VALIDATED` | Schema, nguồn, version và scope hợp lệ. | Chưa xóa được document/row. |
-| `APPLIED` | Hệ đích báo mutation thành công. | Cache/alternate read path có thể chưa cập nhật. |
-| `QUERY_VERIFIED` | Điểm đọc được kiểm tra theo policy và snapshot/version. | Backup/partner/offline copy có thể còn. |
-| `CONTINUOUS_GUARD_ACTIVE` | Có fence/quyền ngăn stale data phục vụ. | Không đồng nghĩa vật lý đã được xóa. |
-| `IRRELEVANT_WITH_REASON` | Target không có dữ liệu phù hợp theo lineage/decision. | Cần bằng chứng và owner, không tự skip lỗi. |
-| `UNOBSERVABLE` | Chưa thể kiểm chứng bên nhận hoặc hệ không có telemetry. | Không được đánh dấu clean. |
+| `RECEIVED` | Broker/consumer received event. | Storage mutation not yet applied. |
+| `VALIDATED` | Schema, source, version, and scope valid. | Document/row not yet deleted. |
+| `APPLIED` | Target system reports mutation succeeded. | Caches/alternate read paths may be stale. |
+| `QUERY_VERIFIED` | Read paths checked per policy and snapshot/version. | Backups/partners/offline copies may remain. |
+| `CONTINUOUS_GUARD_ACTIVE` | Fence/permissions block stale data serving. | Not equivalent to physical erasure. |
+| `IRRELEVANT_WITH_REASON` | Target held no matching data per lineage/decision. | Requires evidence and owner; never silently skip errors. |
+| `UNOBSERVABLE` | Cannot verify recipient or system lacks telemetry. | Must not be marked clean. |
 
-**Không đặt `VERIFIED` ngay khi broker offset được commit**. Offset có thể được commit trước khi database sink ghi xong; phải thiết kế thứ tự acknowledgement và retry cho từng consumer.
+**Never set `VERIFIED` simply when a broker offset commits.** Offsets may commit before the database sink finishes writing; design acknowledgment order and retries per consumer.
 
-### Quorum và scope
+### Quorum and Scope
 
-Một replication quorum có thể xác nhận đủ số replica để commit hoặc availability. Nhưng **quorum để vận hành database không phải quorum để tuyên bố xóa trên mọi bản sao bắt buộc**. Nếu kế hoạch deletion yêu cầu 5 hệ đích, ack của 3 hệ không cho phép nói 5 hệ đều đã xóa. Tách hai đại lượng:
+A replication quorum confirms enough replicas for commit or availability. However, **quorums for database operations are not quorums for declaring deletion across all required copies**. If a deletion plan requires 5 target systems, acks from 3 do not permit saying all 5 deleted. Separate two metrics:
 
-- **Operational consistency target:** số node/ack để hệ thống hoạt động theo SLA.
-- **Deletion coverage target:** tập đích trong data map phải xử lý hoặc có exception được duyệt.
+- **Operational consistency target:** nodes/acks needed for system availability per SLA.
+- **Deletion coverage target:** set of targets in the data map that must process or hold approved exceptions.
 
-## 17. Lag, unavailable consumers và chiến lược fail secure
+## 17. Lag, Unavailable Consumers, and Fail-Secure Strategies
 
-Giả sử xóa contact trên primary lúc T0, nhưng read replica ở vùng khác lag 90 giây. Trong khoảng đó, một API vẫn route `GET /customer/contact` sang replica.
+Suppose a contact is deleted on primary at T0, while a read replica in another region lags by 90 seconds. Meanwhile, an API routes `GET /customer/contact` to that replica.
 
-### Lựa chọn bảo vệ
+### Protection Options
 
-| Chiến lược | Ưu điểm | Trade-off |
+| Strategy | Pros | Trade-Offs |
 | --- | --- | --- |
-| **Read routing to updated primary** | Phục vụ kết quả mới ngay nếu primary đã cập nhật. | Tăng tải, phải bảo đảm không có cache stale. |
-| **Replica replay fence** | Chỉ cho đọc khi replica đã replay qua commit marker. | Có thể tăng latency hoặc làm request chờ/timeout. |
-| **Central restriction/deny** | Chặn disclose khi deletion chưa verified. | Có thể tạm giảm availability của action cần dữ liệu. |
-| **Force session/cache invalidation** | Giảm stale data từ các lớp trung gian. | Phải nắm các cache và TTL, không thu hồi file đã tải. |
-| **Quarantine unavailable replica** | Không cho replica lag/partition phục vụ sensitive reads. | Giảm capacity và ảnh hưởng routing. |
-| **Eventual cleanup with explicit pending** | Cho phép hệ thống xử lý async và theo dõi đầy đủ. | Chỉ phù hợp nếu đường đọc được bảo vệ trong thời gian chờ. |
+| **Read routing to updated primary** | Serves fresh results immediately if primary updated. | Adds load; must ensure no stale caches. |
+| **Replica replay fence** | Permits reads only after replica replays past commit marker. | May add latency or cause waits/timeouts. |
+| **Central restriction/deny** | Blocks disclosure while deletion is unverified. | Can temporarily reduce availability of features needing that data. |
+| **Force session/cache invalidation** | Reduces stale data in intermediate layers. | Must cover all caches and TTLs; cannot recall downloaded files. |
+| **Quarantine unavailable replica** | Stops lagging/partitioned replicas from serving sensitive reads. | Reduces capacity and affects routing. |
+| **Eventual cleanup with explicit pending** | Allows async processing with full tracking. | Appropriate only if read paths are protected during the wait. |
 
-**Không cho response trả bản dữ liệu cũ rồi ghi `deletion pending` trong audit là đủ.** Nếu policy yêu cầu ngừng cung cấp field, enforcement phải chặn stale serving. Mặt khác, không khóa toàn bộ hệ thống không cần thiết nếu có thể **omit field hoặc route đúng endpoint**.
+**Never return old data in a response and think logging `deletion pending` in audit suffices.** If policy demands stopping field disclosure, enforcement must block stale serving. Conversely, avoid locking down the entire system unnecessarily when **omitting the field or routing to the right endpoint** works.
 
-### Consumer offline lâu ngày
+### Long-Offline Consumers
 
-Khi subscriber trở lại, nó có thể nhận một loạt event cũ. Nếu tombstone bị compact/expired hoặc backfill bỏ qua ledger, dữ liệu có thể resurrect. Vì vậy, on-reconnect phải **reconcile authoritative deletion state** với local records, thay vì tin rằng đọc lại event log luôn đầy đủ.
+When a subscriber reconnects, it may receive a burst of old events. If tombstones were compacted/expired or backfills bypass the ledger, data can resurrect. Therefore, on-reconnect must **reconcile authoritative deletion state** against local records rather than assuming replaying event logs suffices.
 
-## 18. Reorder, duplicate và late events trong CDC/streaming
+## 18. Reordered, Duplicate, and Late Events in CDC/Streaming
 
-Các hệ thống bất đồng bộ có thể giao event:
+Asynchronous systems can deliver events as:
 
-- **Duplicate:** cùng DELETE hai lần.
-- **Out of order:** UPSERT v150 đến sau DELETE v153.
-- **Partition out of order:** event của một record đi qua topic/shard khác.
-- **Delayed:** sự kiện trước khi xóa đến rất muộn.
-- **Replay:** consumer khởi động lại từ offset cũ.
-- **Backfill:** job snapshot tạo lại full dataset dựa trên nguồn lịch sử.
-- **Schema drift:** event v2 đổi field path, consumer không hiểu tombstone.
-- **Reparent/failover:** primary mới phát sequence hoặc cursor khác.
+- **Duplicate:** same `DELETE` twice.
+- **Out of order:** `UPSERT v150` arrives after `DELETE v153`.
+- **Partition out of order:** events for one record cross different topics/shards.
+- **Delayed:** pre-deletion event arrives very late.
+- **Replay:** consumer restarts from an older offset.
+- **Backfill:** snapshot job reloads a full dataset from historical sources.
+- **Schema drift:** v2 event alters field paths and consumer fails to parse tombstones.
+- **Reparent/failover:** new primary emits different sequences or cursors.
 
-### Quy tắc thiết kế
+### Design Rules
 
-1. Dùng **monotonic version/sequence per record** hoặc một cơ chế ordering đáng tin theo hệ thống nguồn.
-2. So sánh **tenant + record + field/domain + version**, không chỉ raw event timestamp có thể lệch đồng hồ.
-3. Khi áp DELETE, giữ **minimum deletion version** hoặc thông tin tương đương đủ chống UPSERT cũ.
-4. Event trùng phải **idempotent**; không tạo side effect như xóa nhầm dữ liệu mới.
-5. Event mất metadata hoặc sai scope phải đưa vào **quarantine/review**, không đoán và xóa theo key trùng.
-6. Định nghĩa rõ khi nào có thể **hồi sinh record hợp lệ bằng một phiên bản mới** sau quyết định/hồ sơ mới; không mặc định mọi upsert mãi mãi bị cấm.
-7. Khi recover từ backup, **reconcile ledger** trước khi bật consumer/serving.
-8. Nếu versioning không đủ để phân biệt tính nhân quả, cần protocol/source-of-truth phù hợp thay vì vá bằng `last_updated_at` thiếu tin cậy.
+1. Use **per-record monotonic versions/sequences** or a trusted ordering mechanism from the source system.
+2. Compare **tenant + record + field/domain + version**, not raw event timestamps subject to clock skew.
+3. On applying `DELETE`, retain a **minimum deletion version** or equivalent sufficient to block old `UPSERT`s.
+4. Duplicate events must be **idempotent**; never cause side effects like deleting newer data.
+5. Events missing metadata or mismatched in scope go to **quarantine/review**, never guessed and deleted by matching keys.
+6. Clearly define when a **legitimate new record version can recreate data** after a new decision/record; never assume all future upserts are banned forever.
+7. Upon recovering from backups, **reconcile the ledger** before enabling consumers/serving.
+8. Where versioning cannot establish causality, fix the protocol/source-of-truth rather than patching with unreliable `last_updated_at` timestamps.
 
-**Không dùng wall-clock event time làm tiêu chuẩn duy nhất** nếu nhiều producer có thời gian không đồng bộ. Trong thực tế cần thiết kế ordering/key semantics nhất quán theo domain.
+**Never rely solely on wall-clock event times** when multiple producers may have unsynchronized clocks. Real systems require domain-consistent ordering/key semantics.
 
-## 19. Java/Spring Boot: consumer áp tombstone có kiểm tra version
+## 19. Java/Spring Boot: Consumer Applying Tombstones with Version Checks
 
-Ví dụ dưới là **pseudocode kiến trúc**, không phải Spring component chạy ngay. Nó minh họa một sink/consumer chỉ xóa các bản cũ đúng tenant và ghi acknowledgement sau khi transaction storage thành công.
+The example below is **architectural pseudocode**, not a ready-to-run Spring component. It illustrates a sink/consumer deleting only older tenant-matched copies and recording acknowledgments after storage transactions succeed.
 
 ```java
 DeletionAck applyDeletionEvent(
@@ -603,21 +603,21 @@ DeletionAck applyDeletionEvent(
 }
 ```
 
-**Không bỏ qua những giới hạn sau:**
+**Do not overlook these constraints:**
 
-- `VerifiedDeletionEvent` phải được xác thực từ broker/connector với consumer ACL, source authenticity và chống replay/scope mixing phù hợp.
-- `deletionAuthority` không nên trả raw PII; chỉ quyết định, version, allowed field IDs và purpose/hold status.
-- Trạng thái `deletedScopeWatermark` phải được **giữ bền vững kể cả sau khi xóa row**; nếu không UPSERT cũ có thể tạo lại record khi không còn state. Mốc này chỉ dành cho scope đã xóa, không phải `lastAppliedVersion` chung của mọi field.
-- Với field-level delete, **version của record và field** phải được thiết kế nhất quán; một update mới của field không liên quan **không được làm hệ thống bỏ qua quyết định xóa còn hiệu lực**. Nếu một field nhạy cảm được tạo lại có căn cứ mới, cần policy/version và authority mới, không tự hồi sinh từ event cũ.
-- `sinkTransaction` phải thực sự bao gồm mutation + checkpoint/ack outbox trong cùng phạm vi atomicity có thể, không chỉ transaction giả.
-- Broker offset chỉ được tiến theo giao ước delivery/ack thích hợp, không phải bất cứ khi nào method trả `APPLIED`.
-- `APPLIED` không bảo đảm cache, index replicas hoặc export đã hết dữ liệu; cần read-path verification.
-- Nếu source version nhỏ hơn trạng thái hiện tại nhưng có conflict về purpose/record ID, cần triage; không xóa bằng rule “mới nhất thắng” thiếu authority.
-- Không serialize raw customer entity trong logs, DLQ hoặc exceptions.
+- `VerifiedDeletionEvent` must be authenticated from the broker/connector with consumer ACLs, source authenticity, and anti-replay/scope-mixing guards.
+- `deletionAuthority` must not return raw PII; only decisions, versions, allowed field IDs, and purpose/hold statuses.
+- `deletedScopeWatermark` state must be **persisted durably even after row deletion**; otherwise old `UPSERT`s could recreate the record once state disappears. This watermark applies strictly to the deleted scope, not as a shared `lastAppliedVersion` for all fields.
+- For field-level deletions, **record and field versions** must be designed consistently; a new update to an unrelated field **must not cause the system to skip an active deletion decision**. If a sensitive field is validly recreated on new grounds, it needs a new policy/version and authority rather than resurrecting from old events.
+- `sinkTransaction` must genuinely wrap both the mutation and checkpoint/ack outbox within the same atomic boundary where possible, not a fake transaction.
+- Broker offsets advance only per delivery/ack guarantees, not whenever a method returns `APPLIED`.
+- `APPLIED` does not guarantee caches, index replicas, or exports are clear; read-path verification is needed.
+- If source version is below current state alongside purpose/record ID conflicts, triage rather than deleting via an unauthenticated "latest wins" rule.
+- Never serialize raw customer entities in logs, DLQs, or exceptions.
 
-## 20. Deletion API và idempotency của yêu cầu ở nguồn
+## 20. Deletion API and Source Request Idempotency
 
-Một API xử lý yêu cầu xóa có thể nhận **reference**, nhưng không nên để người gọi tự quyết policy bằng `force=true`.
+A deletion-request API may accept **references**, yet should never let callers override policy with `force=true`.
 
 ```http
 POST /v1/data-deletion-requests
@@ -633,95 +633,95 @@ Content-Type: application/json
 }
 ```
 
-**Ví dụ chỉ mô tả hợp đồng dữ liệu**, không phải endpoint production. Server phải:
+**The example illustrates data contracts only**, not a production endpoint. The server must:
 
-- Xác minh identity, chủ thể/đại diện hợp lệ, tenant và loại yêu cầu.
-- Kiểm tra **record ownership**, authority, purpose, retention/hold; không tin `purpose_ref` do client nói là approved.
-- Chuyển yêu cầu qua review khi cần, không cam kết đã xóa ngay khi trả HTTP 202.
-- Sinh `deletion_ref` và scope/version được server quyết định; không nhận raw SQL/table path từ client.
-- Dùng idempotency theo requester/tenant/request scope, tránh hai yêu cầu giống nhau dẫn tới xóa chéo.
-- Trả trạng thái trung thực: `ACCEPTED`/`VALIDATING` không đồng nghĩa `SOURCE_APPLIED` hay `VERIFIED`.
-- Có endpoint tra trạng thái dùng authorization, không tiết lộ người/record khác chỉ vì biết `deletion_ref`.
+- Verify identity, valid subject/representative, tenant, and request type.
+- Check **record ownership**, authority, purpose, retention/holds; never trust client-asserted `purpose_ref` as approved.
+- Route requests through review when required rather than promising immediate erasure on HTTP 202.
+- Generate `deletion_ref` and server-determined scope/version; never accept raw SQL/table paths from clients.
+- Enforce idempotency scoped by requester/tenant/request so two similar requests do not cross-delete.
+- Return truthful statuses: `ACCEPTED`/`VALIDATING` does not mean `SOURCE_APPLIED` or `VERIFIED`.
+- Provide an authorized status-polling endpoint that does not disclose others' records merely from knowing `deletion_ref`.
 
-### Sự khác biệt giữa retry request và tái yêu cầu hợp lệ
+### Difference Between Retrying a Request and a Valid Re-Request
 
-Một retry cùng idempotency key với payload khác phải bị **từ chối hoặc review**, không “thay scope” ngầm. Một yêu cầu mới sau khi record thay đổi phải được thẩm định lại và tạo version/decision mới, không dùng approval cũ để xóa dữ liệu mới ngoài phạm vi.
+A retry with the same idempotency key and a different payload must be **rejected or reviewed**, never silently changing scope. A new request after the record changed must be re-evaluated and receive a new version/decision, never using old approvals to delete newer out-of-scope data.
 
-## 21. Search index, cache, materialized view và vector store
+## 21. Search Indexes, Caches, Materialized Views, and Vector Stores
 
-Các bản dẫn xuất thường **không tự biến mất** vì database primary phát một SQL DELETE.
+Derived copies generally **do not vanish automatically** just because the primary DB ran a SQL `DELETE`.
 
-| Đích | Cần xử lý | Rủi ro còn lại |
+| Target | What Must Be Handled | Residual Risk |
 | --- | --- | --- |
-| **Redis/application cache** | Invalidate key theo tenant/record/field, ngăn cache refill từ stale read. | TTL dài, key aliases, object serialization. |
-| **CDN/object cache** | Invalidate/purge theo provider và kiểm tra các URL/versions. | Edge TTL, client offline, bearer URL. |
-| **Full-text search** | Delete document/token index và snippet, reindex đúng version. | Search results cache và index refresh lag. |
-| **OCR/preview** | Remove derived text/thumbnail/preview theo document lineage. | Source đã xóa nhưng preview còn public. |
-| **Vector/embedding store** | Delete vector/chunks và association refs, review backups. | Embeddings có thể tiết lộ nội dung, không tự anonymous. |
-| **Materialized view** | Refresh/incremental update có DELETE semantics đúng. | View lưu kết quả cũ, refresh job không chạy. |
-| **Data warehouse** | Row/field delete hoặc transform/aggregate rebuild. | Raw landing zone, historical partitions và export. |
-| **Feature store** | Delete entity feature keyed đúng identity/version. | Offline training datasets và model artifacts cần đánh giá riêng. |
+| **Redis/application cache** | Invalidate keys by tenant/record/field; block refill from stale reads. | Long TTLs, key aliases, object serialization. |
+| **CDN/object cache** | Invalidate/purge per provider and check URLs/versions. | Edge TTLs, offline clients, bearer URLs. |
+| **Full-text search** | Delete doc/token index and snippets; reindex exact version. | Search result caches and index refresh lag. |
+| **OCR/preview** | Remove derived text/thumbnails/previews per document lineage. | Source deleted while previews stay public. |
+| **Vector/embedding store** | Delete vectors/chunks and association refs; review backups. | Embeddings can reveal content; not automatically anonymous. |
+| **Materialized view** | Refresh/incremental update with proper DELETE semantics. | View serves stale results when refresh fails. |
+| **Data warehouse** | Row/field delete or transform/aggregate rebuild. | Raw landing zones, historical partitions, and exports. |
+| **Feature store** | Delete entity features keyed by exact identity/version. | Offline training datasets and model artifacts need separate review. |
 
-**Nên có source-to-derived lineage** đủ chỉ ra record/field nào tạo ra document/chunk/index entry; nếu chỉ biết một file name hoặc một hash chung, xóa có thể quá rộng hoặc thiếu. Sau xóa phải kiểm tra **các query paths** phù hợp và quyền đọc/tenant filters.
+**Maintain source-to-derived lineage** sufficient to pinpoint which records/fields generated which documents/chunks/index entries; knowing only a filename or generic hash leads to over- or under-deletion. After deletion, verify **query paths**, read permissions, and tenant filters.
 
-### Ngăn “cache refill từ replica cũ”
+### Preventing "Cache Refill from Old Replicas"
 
-Trình tự nguy hiểm:
+Dangerous sequence:
 
-1. Primary xóa contact.
-2. Cache entry bị invalidate.
-3. API đọc read replica đang lag.
-4. API ghi lại contact cũ vào cache với TTL mới.
+1. Primary deletes contact.
+2. Cache entry is invalidated.
+3. API reads from a lagging read replica.
+4. API writes the old contact back into cache with a fresh TTL.
 
-Giải pháp là **read fence/restriction trong thời gian propagation**, hoặc dùng source có marker đã cập nhật; cache invalidation một lần không giải quyết vòng lặp trên.
+The solution is a **read fence/restriction during propagation**, or routing to an updated marker source; one-shot cache invalidation does not break this loop.
 
-## 22. Replicas trong analytics, CDC, DLQ và non-production
+## 22. Replicas in Analytics, CDC, DLQ, and Non-Production
 
-Một consumer analytics có thể giữ dữ liệu **nhiều hơn mục đích ban đầu** vì đăng ký full row. Sau deletion:
+An analytics consumer may retain **more data than originally intended** because it subscribed to full rows. After deletion:
 
-- Warehouse sink phải áp `DELETE` hoặc rebuild projection đúng scope.
-- Raw landing zone/ETL staging phải được quản lý riêng, không chỉ sửa final table.
-- CDC retention và DLQ có thể còn payload cũ; giảm raw content ở nguồn và xử lý theo policy.
-- Consumer mới đăng ký sau này phải nhận **deletion state** trước khi dùng historical backfill.
-- Offline training/test artifacts có thể cần quy trình riêng: restrict, recreate synthetic, cleanup có owner.
-- BI dashboard có cache/extract riêng và quyền export khác source.
-- Data contracts nên khai báo **field allowlist**, purpose, retention và deletion propagation capability.
-- Nếu source đã xóa nhưng warehouse aggregate vẫn được giữ, đánh giá khả năng tái nhận diện và purpose; không tự cho rằng mọi aggregate đều phải xóa hoặc đều vô hại.
+- Warehouse sinks must apply `DELETE` or rebuild projections within scope.
+- Raw landing zones/ETL staging must be managed separately, not just the final table.
+- CDC retention and DLQs may retain old payloads; minimize raw content at source and manage per policy.
+- Newly registered consumers must receive **current deletion state** before running historical backfills.
+- Offline training/test artifacts may require dedicated workflows: restrict, recreate synthetically, owner-governed cleanup.
+- BI dashboards have separate caches/extracts and different export rights than sources.
+- Data contracts should declare **field allowlists**, purposes, retention, and delete propagation capability.
+- If source is deleted while warehouse aggregates stay, assess re-identifiability and purpose; never assume every aggregate must be deleted or every aggregate is harmless.
 
-### Backfill là một deletion boundary
+### Backfills Are a Deletion Boundary
 
-Đừng cho job `snapshot_to_warehouse` khởi chạy từ bản chụp cũ rồi upsert dữ liệu trước ngày xóa. Trước khi publish, phải:
+Do not let a `snapshot_to_warehouse` job read from an old snapshot and upsert pre-deletion data. Before publishing, it must:
 
-1. Xác định source snapshot/version và processing purpose.
-2. Đọc authoritative deletion/restriction state có quyền.
-3. Filter/tombstone các record/field không còn được phục vụ.
-4. Đảm bảo write versions không thắng deletion mới bằng một timestamp sai.
-5. Kiểm tra output allowlist và synthetic markers trước khi mở consumer.
+1. Identify source snapshot/version and processing purpose.
+2. Read the authoritative deletion/restriction state.
+3. Filter/tombstone records/fields no longer servable.
+4. Ensure write versions do not override newer deletions via wrong timestamps.
+5. Check output allowlists and synthetic markers before opening to consumers.
 
-## 23. Xóa toàn bộ replica resource: điều kiện trước khi thực hiện
+## 23. Deleting an Entire Replica Resource: Preconditions
 
-**Ngừng một read replica hoặc database copy không còn cần thiết** là bài toán infrastructure decommissioning, khác xóa một row.
+**Retiring an unneeded read replica or database copy** is an infrastructure decommissioning task, distinct from deleting a row.
 
-### Pre-deletion checklist
+### Pre-Deletion Checklist
 
-1. **Owner và purpose**: Ai tạo replica, vì sao, còn nhiệm vụ báo cáo/DR/khả dụng không?
-2. **Topology**: Replica là follower của node nào, có child replicas, replication slots, listeners, DNS hay load balancer?
-3. **Traffic**: Ứng dụng, BI, connector nào đang đọc? Có alternate route hoặc cutover được duyệt?
-4. **Failover/DR**: Replica có nằm trong chiến lược HA, RPO/RTO hoặc vị trí DR bắt buộc không?
-5. **Dependencies**: Backup agent, monitoring, alerting, read pool, CDC subscriptions, jobs và pipelines.
-6. **Data classification**: Có dữ liệu Restricted/PII, key/IAM/access logging gì?
-7. **Retention/hold**: Replica resource và snapshot tạo từ nó có phải giữ vì nghĩa vụ hay điều tra không?
-8. **Recovery**: Cần giữ recovery point nào theo policy, restore drill có kết quả?
-9. **Permissions**: Ai được `DELETE_REPLICA`? Có JIT, separation of duties, change approval?
-10. **Identity/version guard**: Đúng cluster, environment, region và resource ID/version, không dùng tên “prod-replica” mơ hồ.
-11. **Cost**: Ước lượng tiết kiệm thực tế, phần backup/snapshot/egress còn tính phí.
-12. **Verification**: Sau delete, kiểm provider inventory, DNS/routes, snapshot artifacts, grants và billing.
+1. **Owner and purpose:** Who created the replica, why, and does it still serve reporting/DR/availability?
+2. **Topology:** Which primary does it follow; are there child replicas, replication slots, listeners, DNS, or load balancers?
+3. **Traffic:** Which apps, BI tools, or connectors read from it? Are alternate routes or approved cutovers ready?
+4. **Failover/DR:** Is the replica part of HA strategy, RPO/RTO, or mandatory DR placement?
+5. **Dependencies:** Backup agents, monitoring, alerting, read pools, CDC subscriptions, jobs, and pipelines.
+6. **Data classification:** Does it hold Restricted/PII data; what keys/IAM/access logging exist?
+7. **Retention/holds:** Must the replica resource or its snapshots be kept for obligations or investigations?
+8. **Recovery:** Which recovery points must remain per policy, and how did restore drills perform?
+9. **Permissions:** Who holds `DELETE_REPLICA`? Are JIT, separation of duties, and change approvals enforced?
+10. **Identity/version guard:** Exact cluster, environment, region, and resource ID/version—never an ambiguous name like `prod-replica`.
+11. **Cost:** Realistic savings estimates, accounting for remaining billed backups/snapshots/egress.
+12. **Verification:** Post-delete, verify provider inventory, DNS/routes, snapshot artifacts, grants, and billing.
 
-### Nguy cơ lớn nhất: xóa nhầm bản phục vụ DR
+### Biggest Risk: Deleting a DR Standby by Mistake
 
-Một runbook “không thấy query 7 ngày → delete read replica” có thể xóa **cold standby chỉ dùng khi thảm họa**. Cần review **vai trò khôi phục, RPO/RTO, các thử nghiệm failover** trước khi đánh giá là bản sao thừa. Không tự suy “không có traffic” = “không có purpose”.
+A runbook saying "no queries in 7 days → delete read replica" can wipe out a **cold standby used only during disasters**. Review **recovery roles, RPO/RTO, and failover tests** before judging a copy redundant. Never assume "zero traffic" equals "zero purpose."
 
-## 24. Workflow xóa replica instance theo control plane
+## 24. Control-Plane Replica Instance Deletion Workflow
 
 ```mermaid
 flowchart TD
@@ -739,67 +739,67 @@ flowchart TD
     J --> K["Close change with evidence and owner"]
 ```
 
-**Thứ tự thực thi khác nhau theo engine/provider**: có nơi không cần detach, có nơi không cho delete khi còn children/replication slot, có nơi giữ automated backups hoặc final snapshot. Luôn dùng **runbook đã thử trong staging**, đọc provider-specific API semantics trong deployment thật, có precondition/idempotency và không hứa “delete API 200” đồng nghĩa xóa dữ liệu vật lý lập tức.
+**Execution order varies by engine/provider:** some require no detach, some forbid deletion while children/replication slots remain, and some retain automated backups or final snapshots. Always use a **staging-tested runbook**, read provider-specific API semantics for your actual deployment, enforce preconditions/idempotency, and never assume "delete API 200" means immediate physical data erasure.
 
-### Xóa replica không đồng nghĩa xóa primary
+### Deleting a Replica Does Not Delete the Primary
 
-Một read replica của primary có thể được hủy mà primary tiếp tục phục vụ, nhưng phải kiểm tra **replication topology và chức năng failover**; không ra lệnh `DROP DATABASE` hoặc `DELETE PRIMARY` khi mục tiêu chỉ là instance follower.
+A primary's read replica can be terminated while the primary keeps serving, yet you must verify **replication topology and failover settings**; never issue `DROP DATABASE` or `DELETE PRIMARY` when only a follower instance is targeted.
 
-## 25. Khác biệt giữa replica drop, failover, switchover và scale-in
+## 25. Differences Between Replica Drop, Failover, Switchover, and Scale-In
 
-| Hành động | Mục đích | Điều phải kiểm |
+| Action | Purpose | What Must Be Checked |
 | --- | --- | --- |
-| **Drop/delete follower** | Loại bỏ một bản sao không còn cần. | Ownership, traffic, children, backups, DR capacity. |
-| **Planned switchover** | Đổi node primary có kiểm soát. | Replication state, application endpoints, transaction continuity. |
-| **Unplanned failover** | Đưa standby lên phục vụ khi primary lỗi. | Last applied deletion marker, possible lag/loss, access/retention controls. |
-| **Scale-in read pool** | Giảm số replica để tiết kiệm chi phí. | Read latency, SLA, load balancer và sự thay đổi HA. |
-| **Regional evacuation** | Di chuyển/hủy các copies ở vùng không còn dùng. | Residency, keys, replication, retained snapshots, routing. |
-| **Delete data on all replicas** | Bảo đảm một scope dữ liệu không còn phục vụ. | Transaction/propagation/consumers, không nhất thiết drop instance. |
+| **Drop/delete follower** | Remove an unneeded replica. | Ownership, traffic, children, backups, DR capacity. |
+| **Planned switchover** | Controlled primary swap. | Replication state, application endpoints, transaction continuity. |
+| **Unplanned failover** | Promote standby when primary fails. | Last applied deletion marker, possible lag/loss, access/retention controls. |
+| **Scale-in read pool** | Reduce replica count to save cost. | Read latency, SLAs, load balancers, and HA impact. |
+| **Regional evacuation** | Move/destroy copies in retired region. | Residency, keys, replication, retained snapshots, routing. |
+| **Delete data on all replicas** | Ensure a data scope stops being served. | Transactions/propagation/consumers; does not necessarily drop instances. |
 
-**Failover không phải sự kiện bảo đảm deletion.** Khi standby được promote, nó có thể chưa áp mọi transaction từ primary cũ tùy kiến trúc và failure mode. Cần **read gate/deletion ledger reconciliation** trước khi trả sensitive data.
+**Failover does not guarantee deletion.** When a standby is promoted, it may lack recent transactions from the old primary depending on architecture and failure mode. Run **read gates/deletion ledger reconciliation** before returning sensitive data.
 
-## 26. Backup và PITR: lịch sử cũ tồn tại có điều kiện
+## 26. Backups and PITR: Historical Copies Persist Conditionally
 
-**Point-in-time recovery (PITR)** có thể phục hồi trạng thái trước một yêu cầu xóa. Backup/snapshot có cơ chế retention riêng, thường **không áp delete realtime** vào ảnh bất biến.
+**Point-in-time recovery (PITR)** can restore state from prior to a deletion request. Backups/snapshots carry separate retention and typically **do not apply real-time deletes** to immutable images.
 
-### Phân loại tác vụ
+### Task Classification
 
-| Tác vụ | Nguyên tắc |
+| Task | Principle |
 | --- | --- |
-| **Source delete** | Xử lý record/field ở nguồn phục vụ theo quyết định. |
-| **Replica catch-up** | Replay/cursor/consumer áp source change và read restrictions. |
-| **Backup retention** | Giữ/xóa theo DR, policy và nghĩa vụ, không tùy tiện phá chain. |
-| **Snapshot lifecycle cleanup** | Prune theo dependencies và chính sách provider; xác minh bản còn. |
-| **Restore to isolation** | Khôi phục vào boundary không mở public serving. |
-| **Restore reconciliation** | Áp deletion/restriction/permission changes sau recovery point. |
-| **Historical data access** | Chỉ người/workload có purpose, review và quyền hạn mới được đọc phục hồi. |
+| **Source delete** | Process record/field at serving source per decision. |
+| **Replica catch-up** | Replay/cursors/consumers apply source changes and read restrictions. |
+| **Backup retention** | Keep/delete per DR, policy, and obligations without arbitrarily breaking chains. |
+| **Snapshot lifecycle cleanup** | Prune per dependencies and provider policy; verify remaining copies. |
+| **Restore to isolation** | Recover into a boundary closed to public serving. |
+| **Restore reconciliation** | Apply deletions/restrictions/permission changes post-recovery-point. |
+| **Historical data access** | Only principals/workloads with purpose, review, and rights may read restored copies. |
 
-### Khi nào được tuyên bố xóa?
+### When Can Deletion Be Declared?
 
-Không thể nói “không còn bất kỳ byte nào ở bất kỳ nơi đâu” chỉ vì source DELETE đã commit. Có thể phát biểu có phạm vi:
+You cannot claim "no bytes remain anywhere" simply because the source `DELETE` committed. You can make a scoped statement:
 
-> Đã xác minh record/field không còn được phục vụ tại primary, hai read replicas và search index thuộc hệ thống theo scope; warehouse đang đối soát; recovery snapshots vẫn được giữ theo lịch phục hồi có kiểm soát và được yêu cầu reconcile deletion trước khi serving.
+> Verified that the record/field is no longer served on primary, two read replicas, and the in-scope search index; warehouse is reconciling; recovery snapshots remain retained under controlled recovery policy and require deletion reconciliation prior to serving.
 
-Đây là cách nói **trung thực, kiểm chứng được** và phù hợp vận hành hơn.
+This phrasing is **truthful, verifiable**, and operationally sound.
 
-## 27. Restore reconciliation: không để bản ghi đã xóa sống lại
+## 27. Restore Reconciliation: Preventing Deleted Records from Resurrecting
 
-Giả sử lúc **D0** snapshot được chụp, lúc **D1** contact đã được xóa hợp lệ ở primary và các read replicas, đến **D2** một sự cố buộc DR restore snapshot D0. Nếu hệ thống mở API ngay sau khi database báo `healthy`, contact từ D0 có thể **được phục vụ trở lại**, mặc dù yêu cầu D1 từng được xác nhận hoàn thành.
+Suppose at **D0** a snapshot is captured, at **D1** a contact is validly deleted on primary and read replicas, and at **D2** an incident forces DR to restore snapshot D0. If APIs open immediately once the DB reports `healthy`, the contact from D0 can **be served again**, even though the D1 request had been confirmed complete.
 
-### Runbook bảo vệ restore
+### Restore Protection Runbook
 
-1. **Restore vào môi trường cách ly**: chưa mở đường public/client, credentials và key scopes giới hạn.
-2. **Xác minh recovery point**: snapshot/backup ID, timezone, log position, region, schema, data classification.
-3. **Nạp authoritative deletion/restriction ledger** được bảo vệ, có version và độ tin cậy độc lập với snapshot cũ.
-4. **Đối chiếu mọi quyết định sau recovery point**: xóa, hạn chế xử lý, thay đổi nhãn, role/revocation và thay đổi purpose có liên quan.
-5. **Áp disposition** tới restored primary/replicas/consumer targets theo đúng record/field và hold.
-6. **Chặn replay cũ** làm upsert raw data từ CDC/ETL/queues hoặc offline clients.
-7. **Invalidate search/cache/index** và derived copies được khôi phục từ bản cũ.
-8. **Kiểm thử bằng synthetic deleted records** và verify authorized/unauthorized read paths.
-9. **Mở phục vụ có điều kiện** sau khi deletion/permission gates đạt, với owner phê duyệt.
-10. **Ghi lại verification và residual risks**; không hứa xóa lịch sử backup ngoài policy.
+1. **Restore into an isolated environment:** keep public/client paths closed, with restricted credentials and key scopes.
+2. **Verify the recovery point:** snapshot/backup ID, timezone, log position, region, schema, data classification.
+3. **Load the authoritative deletion/restriction ledger**—protected, versioned, and trusted independently of the old snapshot.
+4. **Reconcile all post-recovery-point decisions:** deletions, processing restrictions, label changes, role revocations, and relevant purpose changes.
+5. **Apply dispositions** across restored primary/replicas/consumer targets matching exact records/fields and holds.
+6. **Block old replays** from upserting raw data via CDC/ETL/queues or offline clients.
+7. **Invalidate search/caches/indexes** and derived copies restored from old state.
+8. **Test with synthetic deleted records** and verify authorized/unauthorized read paths.
+9. **Open serving conditionally** after deletion/permission gates pass, with owner approval.
+10. **Record verification and residual risks**; do not promise out-of-policy erasure of backup history.
 
-### Sơ đồ phục hồi
+### Recovery Diagram
 
 ```mermaid
 flowchart TD
@@ -815,77 +815,77 @@ flowchart TD
     DEC -- "Yes" --> READY["Authorized controlled cutover"]
 ```
 
-**Điểm yếu quan trọng:** Nếu deletion ledger cũng bị restore lùi về D0, các quyết định D1 sẽ mất. Vì vậy phải bảo vệ durability, backup, IAM và khả năng truy nguyên của **authoritative deletion state** độc lập hoặc có cơ chế phục hồi đầy đủ, không lưu nó chỉ trong một bảng cùng bị rollback mà không có kế hoạch.
+**Critical weakness:** If the deletion ledger itself gets restored back to D0, D1's decisions disappear. Ensure durability, backups, IAM, and traceability of **authoritative deletion state** independently or via full recovery mechanics—never keep it solely inside a table that gets rolled back without a plan.
 
-## 28. Khóa mã hóa và crypto-erasure đối với replicas
+## 28. Encryption Keys and Crypto-Erasure for Replicas
 
-Nếu dữ liệu trên các replica được mã hóa, khóa có thể được quản lý theo **tenant, record, field, data domain hoặc cả hệ thống**. Xóa bản mã và hủy khóa là hai việc khác nhau.
+If replica data is encrypted, keys may be scoped per **tenant, record, field, data domain, or entire system**. Deleting ciphertext and destroying keys are two distinct actions.
 
-| Thao tác | Ý nghĩa | Nguy cơ |
+| Action | Meaning | Risk |
 | --- | --- | --- |
-| Xóa field ciphertext tại source | Đường phục vụ nguồn không còn giá trị. | Old snapshots, backup, search exports vẫn có thể có copy. |
-| Propagate ciphertext deletion | Đích liên quan cập nhật hoặc xóa cùng field. | Consumer/replica lag hoặc không hỗ trợ DELETE. |
-| Revoke decrypt permission | Principal không còn quyền dùng key/service. | Key vẫn tồn tại; principal khác có thể decrypt. |
-| Disable KEK/key | Cản một số operation theo semantics provider. | Có thể reversible; không bằng tiêu hủy. |
-| Destroy per-record DEK | Có thể hỗ trợ crypto-erasure nếu mọi bản key/material bị xử lý. | Phải xác minh wrapped DEK copies, escrow, DR và legal hold. |
-| Destroy shared KEK | Ảnh hưởng mọi record mã hóa dưới miền khóa ấy. | Có thể làm mất invoice và dữ liệu hợp lệ; không dùng để xóa một người tùy tiện. |
-| Delete database replica instance | Xóa tài nguyên lưu/truy cập một bản sao theo control plane. | Không bảo đảm các snapshot/key backups đã biến mất. |
+| Delete ciphertext field at source | Source serving path loses value. | Old snapshots, backups, and search exports may still keep copies. |
+| Propagate ciphertext deletion | Related targets update or delete the same field. | Consumer/replica lag or lack of DELETE support. |
+| Revoke decrypt permission | Principal loses key/service access. | Key still exists; other principals may still decrypt. |
+| Disable KEK/key | Blocks certain operations per provider semantics. | May be reversible; not equivalent to destruction. |
+| Destroy per-record DEK | Can support crypto-erasure if all key copies/material are handled. | Must verify wrapped DEK copies, escrow, DR, and legal holds. |
+| Destroy shared KEK | Impacts every record encrypted under that key domain. | Can destroy invoices and valid data; never destroy arbitrarily for one person. |
+| Delete database replica instance | Removes storage/access resource for a copy via control plane. | Does not guarantee snapshots/key backups vanished. |
 
-**Không tuyên bố “xóa key luôn là xóa đúng một hồ sơ”** nếu nhiều record dùng cùng DEK/KEK hoặc còn bản sao khóa. Key lifecycle cần được review cùng data owner, encryption/key owner, DR và retention authority.
+**Do not claim "deleting a key always deletes one exact profile"** if multiple records share the DEK/KEK or key copies remain. Key lifecycles require review with data owners, encryption/key owners, DR, and retention authorities.
 
-### Field-level encryption không thay delete propagation
+### Field-Level Encryption Does Not Replace Delete Propagation
 
-Một bản encrypted `delivery_phone` vẫn cần **retention, purpose và revoke/deletion semantics**. Nếu warehouse có quyền decrypt hoặc lưu bản plaintext trước khi nguồn mã hóa, việc hủy ciphertext trên replica DB không giải quyết bản warehouse.
+An encrypted `delivery_phone` still needs **retention, purpose, and revocation/deletion semantics**. If a warehouse holds decrypt permissions or stored plaintext prior to source encryption, destroying ciphertext in a replica DB does not resolve the warehouse copy.
 
-## 29. Phân quyền xóa replica và quyền xóa dữ liệu cá nhân
+## 29. Separating Replica Deletion Permissions from Personal Data Deletion Permissions
 
-Hai nhóm quyền không nên gộp:
+Two permission sets must not be merged:
 
-| Quyền | Đối tượng | Ai nên có theo nguyên tắc |
+| Permission | Target | Who Should Hold It in Principle |
 | --- | --- | --- |
-| `REQUEST_PERSONAL_DATA_DELETION` | Yêu cầu cho đối tượng dữ liệu đúng thẩm quyền. | Subject/đại diện được xác thực hoặc hệ thống retention scheduler. |
-| `APPROVE_DISPOSITION` | Scope và legal/hold/purpose review. | Data owner/authority được phân quyền. |
-| `APPLY_SCOPED_SOURCE_DELETE` | Field/record cụ thể. | Workload xử lý deletion theo decision. |
-| `PUBLISH_DELETE_EVENT` | Outbox/CDC. | Trusted connector/publisher, không cần raw data bulk. |
-| `APPLY_REPLICA_TOMBSTONE` | Đích theo tenant/record/version. | Consumer identity chỉ đúng scope. |
-| `VERIFY_DELETION` | Read/path metadata/synthetic tests. | Reviewer có quyền vừa đủ, không được full database export mặc định. |
-| `DELETE_REPLICA_RESOURCE` | Cả DB replica/storage copy. | Cloud/DB operator JIT + change approval/SoD. |
-| `DELETE_SNAPSHOT_OR_KEY` | Recovery assets và key material. | Authority riêng, guard, không tự đến từ DSAR workflow. |
+| `REQUEST_PERSONAL_DATA_DELETION` | Requests for authorized data subjects. | Authenticated subject/representative or retention scheduler. |
+| `APPROVE_DISPOSITION` | Scope and legal/hold/purpose review. | Authorized data owner/authority. |
+| `APPLY_SCOPED_SOURCE_DELETE` | Specific fields/records. | Deletion-processing workload following decision. |
+| `PUBLISH_DELETE_EVENT` | Outbox/CDC. | Trusted connector/publisher; no bulk raw data access needed. |
+| `APPLY_REPLICA_TOMBSTONE` | Targets by tenant/record/version. | Consumer identity strictly within scope. |
+| `VERIFY_DELETION` | Read/path metadata/synthetic tests. | Reviewer with sufficient rights; no default full DB export. |
+| `DELETE_REPLICA_RESOURCE` | Entire DB replica/storage copy. | Cloud/DB operator with JIT + change approval/SoD. |
+| `DELETE_SNAPSHOT_OR_KEY` | Recovery assets and key material. | Separate authority and guards; never granted automatically from DSAR workflows. |
 
-**Một request xóa dữ liệu của khách không tự cấp quyền `DROP REPLICA INSTANCE`**. Ngược lại, cloud operator có quyền xóa read replica không tự quyết được một hồ sơ khách phải bị hard-delete hay giữ.
+**A customer data deletion request does not grant `DROP REPLICA INSTANCE`.** Conversely, a cloud operator authorized to delete a read replica does not decide whether a customer profile must be hard-deleted or retained.
 
-### Các guard bắt buộc
+### Mandatory Guards
 
 - Verified tenant/resource/region/environment.
-- Scope và version được owner duyệt, không nhận từ client.
-- Separation of Duties khi high-impact hoặc irrecoverable.
-- JIT với TTL ngắn cho admin actions.
-- Conditional checks để ngăn xóa primary hoặc DR standby cần thiết.
-- Provider action ref, audit metadata, hậu kiểm effective resource state.
-- Không hardcode key admin/DB root credentials trong automation.
+- Owner-approved scope and version, never taken from client input.
+- Separation of Duties for high-impact or irrecoverable actions.
+- Short-TTL JIT for admin actions.
+- Conditional checks preventing deletion of primaries or required DR standbys.
+- Provider action refs, audit metadata, and post-checks on effective resource state.
+- Never hardcode key admin or DB root credentials in automation.
 
-## 30. Monitoring replica lag và dấu hiệu deletion drift
+## 30. Monitoring Replica Lag and Signs of Deletion Drift
 
-Một dashboard chỉ hiển thị `replica_status=green` không đủ chứng minh delete propagation thành công. Cần đo:
+A dashboard showing only `replica_status=green` is insufficient to prove delete propagation succeeded. Measure:
 
-- **Replay/apply lag** theo replica, operation và criticality.
-- **Oldest pending deletion** có target vẫn `PENDING`/`FAILED`.
-- **Deletion version gap** giữa source và consumer per-record/partition nếu có telemetry phù hợp.
-- **Tombstone processing errors** và retry/DLQ backlog.
-- **Resurrection detections** sau backfill, restore hoặc failover.
-- **Unowned replicas** và consumer không thuộc current data inventory.
-- **Dangling replication slots/streams** sau khi remove replica.
-- **Stale reads** từ API/search/cache dù source đã xóa.
-- **Snapshot/backup retention mismatch** với kế hoạch đã duyệt.
-- **Non-production copies** tồn tại quá thời gian ngoại lệ.
-- **Cross-region IAM drift** khiến replica bị chia sẻ rộng hơn nguồn.
-- **Deletion ledger accessibility** và checksum/integrity sau recovery.
+- **Replay/apply lag** by replica, operation, and criticality.
+- **Oldest pending deletion** where targets remain `PENDING`/`FAILED`.
+- **Deletion version gap** between source and consumers per record/partition where telemetry allows.
+- **Tombstone processing errors** and retry/DLQ backlogs.
+- **Resurrection detections** after backfills, restores, or failovers.
+- **Unowned replicas** and consumers missing from the current data inventory.
+- **Dangling replication slots/streams** left after removing replicas.
+- **Stale reads** from APIs/search/caches despite source deletion.
+- **Snapshot/backup retention mismatches** against approved plans.
+- **Non-production copies** outliving exception windows.
+- **Cross-region IAM drift** exposing replicas more broadly than sources.
+- **Deletion ledger accessibility** and checksum/integrity after recovery.
 
-### PostgreSQL quan sát replication (chỉ ví dụ)
+### Observing PostgreSQL Replication (Example Only)
 
 ```sql
--- Chạy tại primary có quyền giám sát phù hợp.
--- Thống kê phản ánh trạng thái tại thời điểm truy vấn và topology thực.
+-- Run on primary with appropriate monitoring permissions.
+-- Metrics reflect state at query time and actual topology.
 SELECT
     application_name,
     client_addr,
@@ -899,42 +899,42 @@ SELECT
 FROM pg_stat_replication;
 ```
 
-**Quan trọng:** Các cột/thống kê hỗ trợ và cách diễn giải phụ thuộc version/configuration; `replay_lag` hoặc vị trí LSN **không tự chứng minh một deletion transaction cụ thể đã apply trên mọi target**, nhất là với logical replication hoặc downstream khác. Để chứng minh delete đã replay cần **commit marker** đáng tin, mapping tới target và kiểm tra ở điểm đọc tương ứng.
+**Important:** Supported columns/stats and their interpretation depend on version/configuration; `replay_lag` or LSN positions **do not automatically prove a specific deletion transaction applied to every target**, especially with logical replication or other downstream systems. Proving a delete replayed requires a reliable **commit marker**, mapping to the target, and checks on the corresponding read paths.
 
-### Đo đúng chất lượng
+### Measuring Quality Accurately
 
-Nếu scan job không thấy record do permission denied hoặc replica tạm offline, trạng thái phải là **UNKNOWN/UNVERIFIED**, không tự kết luận data đã xóa. Không tạo query đọc raw PII chỉ để làm KPI nếu có thể kiểm bằng metadata, count synthetic, version hoặc role-scoped tests.
+If a scan job sees no records due to permission denied or a temporarily offline replica, status must be **UNKNOWN/UNVERIFIED**, never concluding data was deleted. Avoid queries reading raw PII solely for KPIs when metadata, synthetic counts, versions, or role-scoped tests suffice.
 
-## 31. Reconciliation job: kiểm tra định kỳ thay vì tin hoàn toàn vào ack
+## 31. Reconciliation Jobs: Periodic Verification Instead of Blindly Trusting Acks
 
-Event-driven delete có tốc độ tốt, nhưng không miễn trừ reconciliation. Một job định kỳ có thể:
+Event-driven deletion offers good speed, yet never replaces reconciliation. A periodic job can:
 
-1. Đọc **deletion decisions đang active** từ ledger được ủy quyền.
-2. Liệt kê required targets theo **data map/lineage version hiện hành**.
-3. Đối chiếu `source_version` với `target_ack_version` hoặc proof tương đương.
-4. Kiểm tra API/DB/search/cache có còn **khả năng phục vụ dữ liệu đã hạn chế**.
-5. Tìm consumers/copies mới không có trong deletion target list cũ.
-6. Đánh dấu `STALE_ACK`, `PARTIAL`, `UNOBSERVABLE` hoặc `VERIFIED` theo từng target.
-7. Retry idempotent hoặc mở incident khi vượt SLO.
-8. Đối soát **backfill/replay windows** và tombstone retention.
-9. Ghi audit metadata tối thiểu, không tạo bảng raw PII để kiểm tra.
-10. Sau failover/restore, chạy reconciliation **trước khi mở consumer** khi mục tiêu bảo vệ yêu cầu.
+1. Read **active deletion decisions** from the authorized ledger.
+2. List required targets per the **current data map/lineage version**.
+3. Compare `source_version` with `target_ack_version` or equivalent proof.
+4. Check whether APIs/DBs/search/caches still have **any path serving restricted data**.
+5. Detect new consumers/copies missing from older deletion target lists.
+6. Mark `STALE_ACK`, `PARTIAL`, `UNOBSERVABLE`, or `VERIFIED` per target.
+7. Run idempotent retries or open incidents when SLOs breach.
+8. Reconcile **backfill/replay windows** and tombstone retention.
+9. Record minimal audit metadata without building a raw PII table for checking.
+10. After failover/restore, run reconciliation **before opening consumers** when protection goals require it.
 
-### Reconciliation bằng dữ liệu synthetic
+### Reconciliation Using Synthetic Data
 
-Thay vì đưa một người thật vào test, có thể tạo `customer_demo_027` với contact marker giả trong môi trường được phép, xác nhận dòng thời gian:
+Rather than placing a real person into tests, create `customer_demo_027` with a fake contact marker in an authorized environment and verify the timeline:
 
-- Primary commit deletion version 153.
-- Read replica A đã replay qua marker.
-- Search document và cache key của record synthetic đã bị xóa.
-- Warehouse không phục vụ field sau upsert/backfill.
-- Khôi phục snapshot cũ không làm record xuất hiện lại sau reconcile.
+- Primary commits deletion version 153.
+- Read replica A replayed past the marker.
+- Search document and cache keys for the synthetic record are deleted.
+- Warehouse does not serve the field after upserts/backfills.
+- Restoring an old snapshot does not bring the record back after reconciliation.
 
-**Không suy kết quả synthetic chứng minh mọi record production đã được xóa**, nhưng nó kiểm tra **cơ chế và kênh phục vụ**. Production verification có thể kết hợp target acknowledgements, metadata và kiểm tra ngẫu nhiên có quyền theo rủi ro.
+**Do not treat synthetic pass results as proof every production record was deleted**, though they verify **mechanisms and serving channels**. Production verification can combine target acknowledgments, metadata, and risk-based authorized spot checks.
 
-## 32. Policy-as-code cho Delete replica
+## 32. Policy-as-Code for Delete Replica
 
-Ví dụ YAML là **một policy thiết kế**, không tự chạy trên PostgreSQL, cloud hoặc queue:
+This YAML example is a **design policy**, not self-executing on PostgreSQL, clouds, or queues:
 
 ```yaml
 replica_deletion_policy:
@@ -999,18 +999,18 @@ replica_deletion_policy:
     retention_ref: deletion_audit_schedule
 ```
 
-**Không lấy YAML do client gửi làm authority.** Mỗi `tenant_ref`, record ID, field set, target và exception phải xuất phát từ nguồn tin cậy và policy đã được phê duyệt. Bảng `preserve_record_types` chỉ nhắc review: một field vẫn có thể thuộc nhiều nghĩa vụ và cần phân tích mapping trong hệ thống thực.
+**Do not accept client-sent YAML as authority.** Every `tenant_ref`, record ID, field set, target, and exception must come from trusted sources and approved policies. `preserve_record_types` is only a review reminder: a single field can belong to multiple obligations and requires real-system mapping analysis.
 
-### Tách policy data deletion và replica infrastructure deletion
+### Separating Data Deletion Policy from Replica Infrastructure Deletion
 
-Không dùng cùng một rule tự động:
+Never apply the same automated rule:
 
 ```text
 WHEN data_subject_requests_delete(customer)
     => DELETE_REPLICA_INSTANCE
 ```
 
-Vì instance chứa dữ liệu nhiều đối tượng và có vai trò availability. Đúng hơn:
+Because an instance holds many subjects' data and serves availability. Better:
 
 ```text
 DATA_DELETE:
@@ -1024,100 +1024,100 @@ REPLICA_DECOMMISSION:
   verify resource, endpoints, backups and residual copies
 ```
 
-## 33. SLO và KPI: cần đo khả năng xóa thực, không chỉ số lệnh DELETE
+## 33. SLOs and KPIs: Measure Real Deletion, Not Just DELETE Counts
 
-| Chỉ số | Mục đích | Sai lầm cần tránh |
+| Metric | Purpose | Pitfall to Avoid |
 | --- | --- | --- |
-| `source_disposition_latency` | Thời gian từ decision hợp lệ tới source mutation. | Không tính từ `REQUESTED` nếu chưa được duyệt. |
-| `read_replica_replay_lag` | Độ trễ replay/catch-up. | Không đồng nghĩa mọi consumers đã xóa. |
-| `target_ack_coverage` | Số targets đã applied/verified trên total required. | Không bỏ những target offline khỏi mẫu số mà không giải thích. |
-| `oldest_pending_delete_age` | Yêu cầu đang chờ lâu nhất. | Không ẩn `PARTIAL` bằng retry status. |
-| `stale_sensitive_read_attempts` | Có yêu cầu đọc trên replica chưa qua fence. | Đường đọc bị chặn vẫn cần đánh giá root cause routing. |
-| `resurrection_events` | Record đã xóa xuất hiện lại do backfill/restore. | Phải phân biệt upsert hợp lệ tạo record mới. |
-| `tombstone_replay_conflicts` | Out-of-order/duplicate/missing key. | Không tự xóa data mới khi conflict. |
-| `unknown_replica_count` | Bản sao chưa owner/purpose/lineage. | Số giảm do connector mất quyền không phải cải thiện. |
-| `undecommissioned_copy_age` | Replica resource hết purpose nhưng còn tồn tại. | Xác minh DR/cold standby trước delete. |
-| `derived_copy_cleanup_coverage` | Index/cache/warehouse/export đã xử lý. | Source zero rows không chứng minh copies. |
-| `restore_gate_failures` | Dữ liệu xóa xuất hiện trước kiểm soát serving. | Mọi test phải dùng synthetic, không phục vụ real PII để thử. |
-| `replica_delete_change_success` | Decommission đúng scope/version. | API success không bằng mọi backup/snapshot đã xóa. |
-| `backup_retention_exceptions` | Retained copies ngoài lịch/hold. | Không tự xóa chain khôi phục. |
-| `deletion_audit_privacy_findings` | Log/ledger không tạo PII copies mới. | Không lưu raw values chỉ để đo KPI. |
-| `overprivileged_replication_accounts` | Service identities có quyền quá rộng. | “Read only” vẫn có thể dump dữ liệu. |
+| `source_disposition_latency` | Time from valid decision to source mutation. | Do not measure from `REQUESTED` if unapproved. |
+| `read_replica_replay_lag` | Replay/catch-up delay. | Does not mean all consumers deleted. |
+| `target_ack_coverage` | Targets applied/verified over total required. | Do not drop offline targets from denominator silently. |
+| `oldest_pending_delete_age` | Longest-waiting request. | Do not hide `PARTIAL` behind retry statuses. |
+| `stale_sensitive_read_attempts` | Reads hitting replicas before passing fence. | Blocked reads still need root-cause routing review. |
+| `resurrection_events` | Deleted records reappearing via backfill/restore. | Distinguish valid upserts creating new records. |
+| `tombstone_replay_conflicts` | Out-of-order/duplicate/missing keys. | Do not auto-delete new data on conflict. |
+| `unknown_replica_count` | Copies lacking owner/purpose/lineage. | Count dropping because connector lost access is not improvement. |
+| `undecommissioned_copy_age` | Copies past purpose still running. | Verify DR/cold standbys before deleting. |
+| `derived_copy_cleanup_coverage` | Indexes/caches/warehouse/exports handled. | Source zero rows does not prove copies. |
+| `restore_gate_failures` | Deleted data appearing prior to serving gate. | All tests must use synthetic data, never serve real PII to test. |
+| `replica_delete_change_success` | Decommissions matching exact scope/version. | API success does not mean backups/snapshots gone. |
+| `backup_retention_exceptions` | Copies kept outside normal schedule/holds. | Do not break recovery chains arbitrarily. |
+| `deletion_audit_privacy_findings` | Logs/ledgers free of new PII copies. | Never log raw values just to compute KPIs. |
+| `overprivileged_replication_accounts` | Overly broad service identities. | "Read-only" can still dump entire datasets. |
 
-### Diễn giải đúng biểu đồ
+### Interpreting Charts Accurately
 
-Một ngày có nhiều delete requests hơn không nhất thiết hệ thống xấu; có thể là chiến dịch dọn retention đúng kế hoạch. Một dashboard hiển thị `100% ACK` vẫn đáng nghi nếu các consumer chỉ ack `RECEIVED`, bỏ search cache hoặc chưa đánh giá backup. Cần hiển thị **scope, semantics của ack, freshness và số phần chưa xác minh**.
+More delete requests on a given day does not necessarily mean a bad system; it could be a planned retention sweep. A dashboard showing `100% ACK` remains suspect if consumers only ack `RECEIVED`, skip search caches, or ignore backups. Display **scope, ack semantics, freshness, and unverified counts**.
 
-## 34. Xử lý sự cố: khi delete không propagation hoặc dữ liệu tái xuất hiện
+## 34. Incident Handling: When Deletes Fail to Propagate or Data Reappears
 
-Một sự cố có thể phát hiện qua:
+An incident may be detected via:
 
-- API trả contact cũ sau khi primary đã remove.
-- CDC consumer không hiểu tombstone, warehouse còn record.
-- Replica failover promote standby thiếu deletion commit.
-- Snapshot cũ được restore trực tiếp vào production.
-- Export tiếp tục tạo lại raw rows mỗi đêm.
-- Một operator xóa nhầm replica DR.
-- Deletion ledger sai tenant/key và xóa nhầm data bên khác.
-- Scanner không đủ quyền nên báo clean dù replica chưa đọc được.
+- API returning old contacts after primary removed them.
+- CDC consumer ignoring tombstones, leaving records in the warehouse.
+- Replica failover promoting a standby missing the deletion commit.
+- An old snapshot restored straight into production.
+- Nightly exports regenerating raw rows.
+- An operator accidentally deleting a DR replica.
+- Deletion ledger mismatching tenant/key and deleting another tenant's data.
+- Scanner lacking permissions reporting clean on unreadable replicas.
 
-### Incident response theo hai nhánh
+### Two-Track Incident Response
 
-| Sự cố | Containment | Điều tra/root cause |
+| Incident | Containment | Investigation / Root Cause |
 | --- | --- | --- |
-| **Stale read có PII** | Chặn route/field, đưa read tới nguồn cập nhật, invalidate cache. | Replay lag, pool routing, TTL và ack semantics. |
-| **Warehouse resurrect** | Chặn consumer/export, áp authoritative delete fence. | Out-of-order event, backfill, tombstone expiry. |
-| **Wrong-tenant delete** | Tạm dừng automation, bảo toàn audit tối thiểu, đánh giá impact. | Identity mapping, tenant predicate, permission/version guard. |
-| **DR replica bị xóa nhầm** | Kích hoạt availability/DR incident runbook. | Resource ID, approvals, topology, restore capability. |
-| **Backup restore resurrect** | Không mở serving, isolate môi trường. | Recovery-point marker, ledger durability, reconciliation. |
-| **Partner copy còn giữ** | Thu hồi shared grant, dùng contract/communication phù hợp. | Recipient evidence, deletion limits và follow-up. |
-| **Crypto key bị hủy sai** | Cô lập thay đổi, khởi chạy key/DR recovery theo thẩm quyền. | Shared key scope, approval và recoverability. |
+| **Stale read with PII** | Block route/field, route reads to updated source, invalidate caches. | Replay lag, pool routing, TTL, and ack semantics. |
+| **Warehouse resurrection** | Pause consumer/exports, apply authoritative delete fence. | Out-of-order events, backfills, tombstone expiry. |
+| **Wrong-tenant delete** | Pause automation, preserve minimal audit, assess impact. | Identity mapping, tenant predicates, permission/version guards. |
+| **DR replica accidentally deleted** | Activate availability/DR incident runbook. | Resource ID, approvals, topology, recoverability. |
+| **Backup restore resurrection** | Keep serving closed, isolate environment. | Recovery-point marker, ledger durability, reconciliation. |
+| **Partner copy still held** | Revoke shared grants, use contractual/communication channels. | Recipient evidence, deletion limits, and follow-up. |
+| **Crypto key destroyed wrongly** | Isolate change, initiate authorized key/DR recovery. | Shared key scope, approvals, and recoverability. |
 
-**Phân biệt incident về bảo mật dữ liệu với incident availability:** Xóa nhầm read replica có thể chủ yếu gây mất khả dụng; phục hồi từ replica cũ có thể gây **cả availability và privacy/data deletion regression**. Không cố “sửa” bằng cách restore dữ liệu thật sang staging không được phép.
+**Distinguish data-protection incidents from availability incidents:** deleting the wrong read replica primarily hurts availability; recovering from an old replica can cause **both availability and privacy/data-deletion regressions**. Never try to "fix" it by restoring real data into unauthorized staging.
 
-## 35. Negative tests: kiểm tra xóa theo từng đường đi
+## 35. Negative Tests: Verifying Deletion Along Every Path
 
-Dùng dữ liệu **synthetic** và các principal/tenant giả có quyền rõ. Không cần lấy khách thật để chứng minh lỗ hổng.
+Use **synthetic data** and fake principals/tenants with clear permissions. Real customers are never needed to prove vulnerabilities.
 
-| Test case | Kịch bản | Kết quả bắt buộc |
+| Test Case | Scenario | Mandatory Outcome |
 | --- | --- | --- |
-| Primary delete, async replica lag | Read sau delete tới standby đang lag. | Không trả field cũ; read fence/route/restrict. |
-| Synchronous quorum partial | Chỉ một phần replicas ack replay. | Không kết luận mọi downstream đã xóa. |
-| Physical replica offline | Replica chưa replay, sau đó reconnect. | Catch-up/verify trước serving; không giả định clean. |
-| Logical publisher ignores DELETE | Upserts đến nhưng delete không phát. | Reconciliation phát hiện và xử lý. |
-| Missing replica identity | Consumer không tìm đúng row. | Fail/review, không ack applied. |
-| Duplicate tombstone | Cùng delete event gửi nhiều lần. | Idempotent; không xóa nhầm version mới. |
-| Old upsert after delete | v152 đến sau delete v153. | Không resurrect contact. |
-| Cross-tenant tombstone | Event tenant A trỏ row B. | Deny, audit an toàn. |
-| CDC key/schema changed | Consumer không nhận key version. | Quarantine/upgrade, không skip lặng lẽ. |
-| Consumer ack before write | Offset commit nhưng DB sink chưa cập nhật. | Reconciliation phát hiện stale data. |
-| DLQ raw payload | Message lỗi chứa phone synthetic marker. | Không đưa raw PII vào DLQ ngoài policy. |
-| Tombstone expired too early | Replay snapshot cũ sau expiry. | Authoritative ledger ngăn resurrect. |
-| Backfill from old snapshot | Job full reload ghi lại record đã xóa. | Filter/guard with deletion state. |
-| Search snippet survives | Index doc xóa nhưng cached snippet còn. | Verify query/cache paths. |
-| Redis refill from stale replica | Cache invalidated rồi ghi lại data cũ. | Read fence ngăn refill. |
-| Warehouse raw landing | Final table sạch, staging còn field. | Trạng thái PARTIAL, cleanup scope. |
-| Vector chunks | Source doc xóa, embeddings còn trong store. | Delete/limit derived entries, verify references. |
-| Backup old record | D0 backup còn record đã xóa D1. | Không phục vụ trước restore reconcile. |
-| Failover behind deletion | Standby promote thiếu last transaction. | Restrict reads and reconcile ledger. |
-| Same tenant wrong record | Requester xóa record không sở hữu. | Deny/review; không lộ dữ liệu. |
-| Hold active | Contact thuộc hold có phạm vi. | Không hard-delete trước review. |
-| Mixed record types | Invoice và contact chung order. | Chỉ xóa field/copy đúng scope. |
-| Stale approval | Deletion scope bị sửa sau duyệt. | Version mismatch chặn. |
-| Lost outbox publish | DB commit nhưng event chưa publish. | Outbox retry, không mất event. |
-| Two concurrent requests | Retry xóa trùng và record update. | Idempotency/optimistic version guard. |
-| Decommission wrong region | Resource ID giống tên ở region khác. | Exact resource/region guard. |
-| Decommission DR standby | Replica không có traffic nhưng là HA. | DR impact review chặn xóa. |
-| Child replication dependency | Replica có cascading child. | Không bỏ tài sản phụ thuộc; safe teardown. |
-| Automated final snapshot | Provider giữ snapshot khi xóa instance. | Report backup residual, không nói gone everywhere. |
-| IAM privilege drift | Deletion worker có `DELETE_ALL_DB`. | Least privilege/JIT review. |
-| KMS key shared | Hủy key làm mất invoice còn giữ. | Reject high-impact destruction. |
-| Unknown external copy | Recipient đã tải file và không có telemetry. | UNKNOWN/OUT_OF_CONTROL, owner follow-up. |
-| Scanner access denied | Scanner không đọc được replica. | UNVERIFIED, không ZERO_MATCH_CLEAN. |
-| Audit payload leak | Ledger/log chứa raw synthetic PII. | Test fail; log metadata tối thiểu. |
-| Retry status false success | API DELETE 200 nhưng target còn active. | Not VERIFIED until effective state checked. |
+| Primary delete, async replica lag | Post-delete read hits lagging standby. | Does not return old field; read fence/route/restrict applies. |
+| Synchronous quorum partial | Only some replicas ack replay. | Does not conclude all downstream deleted. |
+| Physical replica offline | Replica missed replay, later reconnects. | Catches up/verifies before serving; never assumes clean. |
+| Logical publisher ignores DELETE | Upserts flow while deletes are dropped. | Reconciliation detects and remediates. |
+| Missing replica identity | Consumer cannot match exact row. | Fails/reviews; does not ack applied. |
+| Duplicate tombstone | Same delete event sent repeatedly. | Idempotent; never deletes newer versions. |
+| Old upsert after delete | `v152` arrives after `delete v153`. | Does not resurrect contact. |
+| Cross-tenant tombstone | Tenant A event targets Tenant B row. | Denied, safely audited. |
+| CDC key/schema changed | Consumer fails to parse key version. | Quarantined/upgraded, never silently skipped. |
+| Consumer ack before write | Offset commits before DB sink updates. | Reconciliation detects stale data. |
+| DLQ raw payload | Failed message carries synthetic phone marker. | No out-of-policy raw PII in DLQ. |
+| Tombstone expired too early | Old snapshot replays after expiry. | Authoritative ledger blocks resurrection. |
+| Backfill from old snapshot | Full reload writes deleted records back. | Filtered/guarded by deletion state. |
+| Search snippet survives | Index doc deleted while cached snippet remains. | Query/cache paths checked. |
+| Redis refill from stale replica | Cache invalidated then repopulated with old data. | Read fence blocks refill. |
+| Warehouse raw landing | Final table clean, staging keeps fields. | `PARTIAL` status; cleanup scoped. |
+| Vector chunks | Source doc deleted, embeddings stay in store. | Derived entries deleted/restricted; refs verified. |
+| Backup old record | D0 backup holds record deleted at D1. | Not served prior to restore reconciliation. |
+| Failover behind deletion | Promoted standby lacks last transaction. | Restrict reads and reconcile ledger. |
+| Same tenant wrong record | Requester deletes unowned record. | Denied/reviewed; no data leaked. |
+| Hold active | Contact under scoped hold. | No hard delete prior to review. |
+| Mixed record types | Invoice and contact share order. | Only in-scope fields/copies deleted. |
+| Stale approval | Deletion scope changed post-approval. | Version mismatch blocks. |
+| Lost outbox publish | DB commits but event unemitted. | Outbox retries; event not lost. |
+| Two concurrent requests | Duplicate delete retry and record update. | Idempotency / optimistic version guards. |
+| Decommission wrong region | Identical resource name in other region. | Exact resource/region guard. |
+| Decommission DR standby | Zero-traffic replica provides HA. | DR impact review blocks deletion. |
+| Child replication dependency | Replica has cascading children. | Dependent assets preserved; safe teardown. |
+| Automated final snapshot | Provider keeps snapshot upon instance delete. | Report backup residual; do not claim gone everywhere. |
+| IAM privilege drift | Deletion worker holds `DELETE_ALL_DB`. | Caught by least-privilege/JIT review. |
+| Shared KMS key | Destroying key breaks retained invoices. | High-impact destruction rejected. |
+| Unknown external copy | Recipient downloaded file without telemetry. | `UNKNOWN`/`OUT_OF_CONTROL`, owner follow-up. |
+| Scanner access denied | Scanner cannot read replica. | `UNVERIFIED`, not `ZERO_MATCH_CLEAN`. |
+| Audit payload leak | Ledger/log holds raw synthetic PII. | Test fails; metadata-only logging enforced. |
+| Retry status false success | DELETE API returns 200 while target active. | Not `VERIFIED` until effective state checked. |
 
-### Bất biến
+### Invariants
 
 ```text
 A. Deletion decisions are authoritative, scoped and versioned.
@@ -1135,221 +1135,214 @@ L. Shared encryption keys are not destroyed to delete one record without review.
 M. Every residual replica/copy has owner, purpose, retention and next action.
 ```
 
-## 36. Khả năng kiểm thử và DR drills
+## 36. Testability and DR Drills
 
-**Unit tests** kiểm tra state machine, scope/tenant validation, version comparison và field allowlist.
+**Unit tests** verify state machines, scope/tenant validation, version comparisons, and field allowlists.
 
-**Integration tests** chạy primary + replica/consumer mô phỏng, có thể gây lag, duplicate/out-of-order messages, kết nối rớt và backfill. Dùng synthetic marker và kiểm tra điểm đọc, không chỉ event handler return.
+**Integration tests** run primary + simulated replicas/consumers, injecting lag, duplicate/out-of-order messages, dropped connections, and backfills. Use synthetic markers and verify read paths, not just event handler return values.
 
-**End-to-end tests** bao phủ API, read routing, warehouse, index, cache, export, logging và quyền IAM.
+**End-to-end tests** cover APIs, read routing, warehouses, indexes, caches, exports, logging, and IAM permissions.
 
-**Restore drills** khôi phục snapshot chứa dữ liệu giả đã xóa sau snapshot, xác minh barrier và reapply ledger trước serving.
+**Restore drills** recover snapshots containing synthetic records deleted after the snapshot, verifying barriers and ledger reapplication prior to serving.
 
-**Chaos tests** có thể mô phỏng failover, mất một AZ/region, KMS/provider unavailable, consumer offline, replication slot backlog và CDC schema change. Không thực hiện thử nghiệm phá hủy trên production khi không có runbook, môi trường và quyền phù hợp.
+**Chaos tests** simulate failovers, AZ/region loss, KMS/provider unavailability, offline consumers, replication slot backlogs, and CDC schema changes. Never run destructive experiments in production without proper runbooks, environments, and approvals.
 
-### Ví dụ tiêu chí kiểm thử có thể kiểm chứng
+### Examples of Verifiable Test Criteria
 
-- Source đã áp decision version 153.
-- Tất cả online required replicas có applied marker tương ứng hoặc bị quarantine khỏi sensitive reads.
-- API không thể trả contact marker khi caller có role summary và khi replica lag.
-- Search/warehouse/cache không trả data cũ ở những query đã xác định trong scope.
-- Recovery snapshot trước version 153 được restore vào sandbox, ledger được áp và test pass **trước** mở serving.
-- Khi network partition, trạng thái workflow là `PARTIAL` và có owner/escalation chứ không tự `VERIFIED`.
-- Một request xóa một customer không làm hỏng invoice của customer khác hoặc mất khả năng DR.
+- Source applied decision version 153.
+- All required online replicas hold the corresponding applied marker or are quarantined from sensitive reads.
+- API cannot return the contact marker to summary-role callers even under replica lag.
+- Search/warehouse/cache return no old data on in-scope queries.
+- Recovery snapshot predating version 153 is restored to sandbox, ledger applied, and tests pass **before** opening serving.
+- Under network partition, workflow status is `PARTIAL` with owner/escalation rather than auto-`VERIFIED`.
+- Deleting one customer does not corrupt another customer's invoices or break DR capability.
 
-## 37. Case study: xóa thông tin giao nhận trong hệ thống bán hàng đa vùng
+## 37. Case Study: Deleting Delivery Info in a Multi-Region Retail System
 
-**Bối cảnh giả định:** Nền tảng thương mại điện tử nhiều tenant vận hành PostgreSQL primary vùng A, hai read replicas vùng A/B, CDC tới warehouse, search index phục vụ Support, Redis cache và các backup DR. Một reporting replica cũ từ snapshot production đang được cân nhắc loại bỏ.
+**Hypothetical scenario:** A multi-tenant e-commerce platform operates a PostgreSQL primary in region A, two read replicas in regions A/B, CDC to a warehouse, a Support search index, Redis caches, and DR backups. An old reporting replica cloned from a production snapshot is being considered for removal.
 
-Data catalog tách các hồ sơ: `ORDER_TRANSACTION`, `INVOICE_RECORD`, `SHIPPING_CONTACT` (phone/address), `SUPPORT_NOTE` và `EXPORT_ARTIFACT`. Contact giao nhận đã hết purpose theo quyết định được duyệt, trong khi invoice vẫn có nghĩa vụ riêng.
+The data catalog separates records: `ORDER_TRANSACTION`, `INVOICE_RECORD`, `SHIPPING_CONTACT` (phone/address), `SUPPORT_NOTE`, and `EXPORT_ARTIFACT`. Delivery contact info reached end of purpose per an approved decision, while invoices still carry separate obligations.
 
-**Timeline ngày 30/11/2026 (giả định):**
+**Timeline on 2026-11-30 (hypothetical):**
 
-- 08:00 UTC: decision xóa contact của `customer_demo_027` được duyệt, không có hold cho trường đó.
-- 08:02 UTC: primary null đúng phone/address, commit source version 153 và ghi outbox.
-- 08:03 UTC: read replica B đang mất kết nối, chưa replay; API cache miss đọc B và **refill contact cũ** vào Redis.
-- 08:04 UTC: CDC consumer warehouse bỏ qua DELETE vì chỉ xử lý UPSERT.
-- 08:05 UTC: search document bị xóa, nhưng preview cache còn snippet.
-- 08:07 UTC: job backfill từ snapshot cũ **upsert lại row** ở warehouse.
-- 08:10 UTC: ops dự tính delete replica B để tiết kiệm chi phí vì không thấy traffic.
-- 08:20 UTC: DR owner xác nhận B là thành phần recovery topology cần giữ hoặc thay thế có kiểm soát.
-- Ngày hôm sau: restore thử snapshot D0 chứa phone, hệ thống chưa áp deletion ledger D1.
+- 08:00 UTC: contact deletion decision for `customer_demo_027` approved; no holds on those fields.
+- 08:02 UTC: primary nulls exact phone/address, commits source version 153, and writes outbox.
+- 08:03 UTC: read replica B disconnects and hasn't replayed; an API cache miss reads B and **refills old contact** into Redis.
+- 08:04 UTC: warehouse CDC consumer ignores `DELETE` because it handles only `UPSERT`.
+- 08:05 UTC: search document deleted, yet preview cache still holds a snippet.
+- 08:07 UTC: a backfill job from an old snapshot **upserts the row back** in the warehouse.
+- 08:10 UTC: ops considers deleting replica B to cut costs due to no observed traffic.
+- 08:20 UTC: DR owner confirms B is part of the recovery topology that must be kept or replaced safely.
+- Next day: restore drill mounts snapshot D0 containing phone; the system has not yet applied deletion ledger D1.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân biệt **xóa field qua mọi serving replica** với **decommission resource B**.
-2. Xác định source-of-truth, verified tenant/record key, decision/field scope và version.
-3. Lập data map primary → physical replicas, outbox/CDC → warehouse, cache/search và backup.
-4. Xác định mọi đường còn có thể **trả contact cũ** sau source commit.
-5. Đề xuất read fence/route và invalidation để ngăn Redis refill từ B.
-6. Sửa consumer xử lý DELETE và UPSERT đến muộn; lưu tombstone/version.
-7. Định nghĩa `ACK_APPLIED`, `QUERY_VERIFIED` và `PARTIAL` cho từng target.
-8. Phân tích khi nào B có thể được xóa mà không giảm RPO/RTO/HA.
-9. Xử lý raw landing, preview/snippet, export artifacts và data contract Analytics.
-10. Thiết kế restore gate bảo đảm xóa D1 được áp trước serving snapshot D0.
-11. Nêu dữ liệu invoice phải giữ và contact có thể xóa; không trộn retention.
-12. Đặt ít nhất 10 negative tests và 5 KPI.
-13. Xác định owner cho external/offline copies chưa thể xác minh.
-14. Đề xuất cách chứng minh producer không tạo lại raw PII sau release tiếp theo.
+1. Distinguish **deleting fields across all serving replicas** from **decommissioning resource B**.
+2. Identify source-of-truth, verified tenant/record keys, decision/field scope, and versions.
+3. Draw the data map from primary → physical replicas, outbox/CDC → warehouse, caches/search, and backups.
+4. Identify every path still able to **return the old contact** after source commit.
+5. Propose read fences/routing and invalidation to stop Redis refills from B.
+6. Fix consumers to handle `DELETE` and late `UPSERT`s; persist tombstones/versions.
+7. Define `ACK_APPLIED`, `QUERY_VERIFIED`, and `PARTIAL` per target.
+8. Analyze when B could safely be deleted without degrading RPO/RTO/HA.
+9. Handle raw landing zones, previews/snippets, export artifacts, and Analytics data contracts.
+10. Design a restore gate ensuring D1 deletions apply before serving snapshot D0.
+11. Specify which invoice data stays vs. contact data that deletes; avoid mixing retention.
+12. Define at least 10 negative tests and 5 KPIs.
+13. Assign owners for external/offline copies that cannot be verified.
+14. Propose how to prove producers will not regenerate raw PII in the next release.
 
-### Hướng giải tham khảo
+### Guided Reference Solution
 
-| Thành phần | Vấn đề | Biện pháp |
+| Component | Issue | Mitigation |
 | --- | --- | --- |
-| Primary | Contact đã remove, invoice vẫn còn. | Giữ decision/source version, outbox atomic và audit metadata. |
-| Replica A | Có thể đã replay đủ. | Verify replay marker và đường đọc, không chỉ health check. |
-| Replica B | Offline/lag, phục vụ contact cũ có rủi ro. | Quarantine khỏi sensitive reads, catch-up/verify trước routing. |
-| Redis | API refill dữ liệu từ B sau invalidation. | Delete fence, cache version và re-invalidate sau catch-up. |
-| Warehouse | DELETE bị bỏ qua, backfill từ snapshot cũ. | Versioned tombstone + authoritative ledger, cleanup raw copies. |
-| Search/preview | Index đã xóa nhưng snippet cache còn. | Delete/expire derived artifacts, query verification. |
-| DR/backup | Snapshot cũ vẫn chứa dữ liệu theo policy. | Restore isolation, reconcile decision sau snapshot trước serving. |
-| Replica B decommission | B giữ vai trò DR, dù không có traffic. | Không delete trước dependency/DR review và phương án thay thế. |
-| Audit/log | Có thể giữ raw phone trong DLQ/traces. | Metadata-only event, cleanup theo policy và hạn chế quyền. |
-| Analytics | Chỉ cần tổng hợp, không cần phone/address. | Sửa producer projection/data contract, không tạo bản copy mới. |
+| Primary | Contact removed, invoice remains. | Keep decision/source version, atomic outbox, and audit metadata. |
+| Replica A | May have replayed sufficiently. | Verify replay marker and read paths, not just health checks. |
+| Replica B | Offline/lagging; risk of serving old contacts. | Quarantine from sensitive reads; catch up/verify before routing. |
+| Redis | API refilled stale data from B after invalidation. | Delete fence, cache version, and re-invalidate after catch-up. |
+| Warehouse | `DELETE` skipped; old snapshot backfilled. | Versioned tombstones + authoritative ledger; clean up raw copies. |
+| Search/preview | Index deleted while snippet cache remained. | Delete/expire derived artifacts; query verification. |
+| DR/backup | Old snapshot holds data per policy. | Isolated restore; reconcile post-snapshot decisions before serving. |
+| Replica B decommission | B serves a DR role despite zero traffic. | Do not delete before dependency/DR review and replacement plan. |
+| Audit/logs | May hold raw phones in DLQs/traces. | Metadata-only events, policy cleanup, and restricted access. |
+| Analytics | Needs aggregates only, not phone/address. | Fix producer projections/data contracts to stop creating new copies. |
 
-**Điều kiện đạt:** Mọi serving path thuộc scope không trả contact ngoài purpose, kể cả khi replica lag, cache refill, backfill hoặc restore; invoice và năng lực DR vẫn được giữ đúng nghĩa vụ. Những phần không thể xác minh có owner và trạng thái thực, không ghi “mọi nơi đã xóa”.
+**Acceptance criteria:** Every serving path in scope stops returning out-of-purpose contacts even under replica lag, cache refills, backfills, or restores; invoices and DR capabilities remain protected per obligations. Unverifiable items carry explicit owners and true statuses rather than claiming "deleted everywhere."
 
-## 38. Bài tập thực hành và câu hỏi tự kiểm tra
+## 38. Hands-On Exercises and Self-Check Questions
 
-### Bài tập A — xóa ở physical và logical replicas
+### Exercise A — Deletion Across Physical and Logical Replicas
 
-Primary xóa một record và physical read replica đã bắt kịp WAL, nhưng logical subscriber còn row. Hãy nêu năm nguyên nhân và cách xác minh. **Gợi ý:** publication/connector không phát DELETE, key/replica identity, consumer bỏ event, lag, sai tenant mapping, backfill và offset được ack quá sớm.
+Primary deletes a record and the physical read replica caught up with WAL, yet a logical subscriber still holds the row. Give five reasons and how to verify. **Hint:** publication/connector omits `DELETE`, keys/replica identity, consumer drops events, lag, wrong tenant mapping, backfill, and prematurely acked offsets.
 
-### Bài tập B — retention theo record type
+### Exercise B — Retention by Record Type
 
-`orders` chứa invoice ref, shipping contact và support note. Contact đã hết purpose, invoice còn nghĩa vụ giữ, ticket đang hold. Hãy xác định disposition cho từng field/source/copy và lệnh nào **không** được thực hiện.
+`orders` contains invoice refs, shipping contacts, and support notes. Contact purpose ended, invoices carry retention obligations, and tickets are on hold. Determine disposition per field/source/copy and state which commands **must not** run.
 
-### Bài tập C — xóa replica ít traffic
+### Exercise C — Deleting Low-Traffic Replicas
 
-Một read replica không có query 30 ngày. Bạn cần kiểm gì trước khi xóa instance? **Gợi ý:** DR/cold standby, failover topology, cascading children, routing, backup, keys, region, approval, rollback và khả năng phục hồi.
+A read replica has had zero queries for 30 days. What must you check before deleting the instance? **Hint:** DR/cold standby, failover topology, cascading children, routing, backups, keys, regions, approvals, rollback, and recoverability.
 
-### Bài tập D — replay và idempotency
+### Exercise D — Replay and Idempotency
 
-Consumer nhận UPSERT v17, DELETE v19, UPSERT v18 rồi DELETE v19 lần nữa. Final state nào hợp lệ? **Gợi ý:** v18 không resurrect, duplicate v19 idempotent; giữ deletion watermark đủ lâu qua replay/backfill.
+A consumer receives `UPSERT v17`, `DELETE v19`, `UPSERT v18`, and `DELETE v19` again. Which final state is valid? **Hint:** `v18` must not resurrect; duplicate `v19` is idempotent; retain deletion watermark long enough across replays/backfills.
 
-### Bài tập E — consumer offline lâu
+### Exercise E — Long-Offline Consumer
 
-Consumer mất mạng 20 ngày, event retention chỉ 7 ngày, deletion xảy ra ngày 10. Có thể chờ broker phát đủ event không? **Gợi ý:** không; cần authoritative ledger/rebaseline, chặn serving cũ cho tới khi reconcile.
+A consumer loses network for 20 days while event retention is only 7 days, and a deletion occurred on day 10. Can you wait for the broker to replay all events? **Hint:** no; requires an authoritative ledger/rebaseline, blocking stale serving until reconciled.
 
-### Bài tập F — restore backup trước ngày xóa
+### Exercise F — Restoring a Pre-Deletion Backup
 
-DR restore từ snapshot trước deletion, source chính không còn. Viết trình tự lấy lại deletion ledger, apply restrictions, kiểm thử và mở serving, không bỏ qua nghĩa vụ phục hồi.
+DR restores from a snapshot predating deletion while the original source is gone. Write the sequence to retrieve the deletion ledger, apply restrictions, test, and open serving without skipping recovery obligations.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao source commit không chứng minh async replica đã áp DELETE?
-2. Có nên chạy DELETE trực tiếp trên physical standby để “sửa” lag không?
-3. Khi nào logical subscriber có thể bỏ DELETE?
-4. Tombstone khác soft delete ở điểm nào?
-5. Vì sao phải có source version thay vì chỉ dựa thời gian event?
-6. Quorum cho availability có bằng chứng xóa mọi copies không?
-7. `ACK_RECEIVED` khác `QUERY_VERIFIED` thế nào?
-8. Vì sao Redis có thể phục hồi data cũ sau khi invalidate?
-9. Backfill từ old snapshot tạo resurrection bằng cách nào?
-10. Xóa replica instance và xóa record khác nhau thế nào?
-11. Vì sao cold standby không có traffic vẫn có purpose?
-12. Backup/PITR khác serving replica ở retention và deletion ra sao?
-13. Có nên hủy KEK dùng chung để xóa một khách không?
-14. Restore D0 sau xóa D1 cần gate gì?
-15. Vì sao deletion ledger cũng phải có ACL/retention?
-16. Một bản file bên đối tác không còn kiểm soát được phải báo thế nào?
-17. Read fence và source-of-truth có vai trò gì khi lag?
-18. Data lineage giúp xóa OCR/search/warehouse chính xác ra sao?
+1. Why doesn't source commit prove async replicas applied `DELETE`?
+2. Should you run `DELETE` directly on a physical standby to "fix" lag?
+3. When might a logical subscriber miss a `DELETE`?
+4. How do tombstones differ from soft deletes?
+5. Why require source versions instead of relying solely on event timestamps?
+6. Is an availability quorum proof that all copies deleted?
+7. How does `ACK_RECEIVED` differ from `QUERY_VERIFIED`?
+8. Why can Redis restore stale data after invalidation?
+9. How do backfills from old snapshots cause resurrection?
+10. How does deleting a replica instance differ from deleting a record?
+11. Why can a zero-traffic cold standby still have a purpose?
+12. How do backups/PITR differ from serving replicas regarding retention and deletion?
+13. Should you destroy a shared KEK to delete one customer?
+14. What gate does restoring D0 after deleting D1 require?
+15. Why must a deletion ledger also have ACLs and retention?
+16. How must an external partner file beyond direct control be reported?
+17. What roles do read fences and source-of-truth play during lag?
+18. How does data lineage enable accurate deletion across OCR/search/warehouses?
 
-**Đáp án nền tảng:** Xóa trên replica là việc **đồng bộ quyết định xóa/hạn chế đúng record/field**, kèm chống stale reads và replay. Xóa cả replica resource là **decommissioning được phê duyệt**, cần review topology/DR/backup. Cả hai đều cần bằng chứng theo từng target và báo trung thực phần không thể xác minh.
+**Core answer:** Replica deletion means **synchronizing deletion/restriction decisions across exact records/fields**, while blocking stale reads and replays. Deleting an entire replica resource is an **approved decommissioning**, requiring topology/DR/backup reviews. Both require per-target evidence and truthful reporting of unverifiable items.
 
-## 39. Anti-pattern: những kết luận sai khi Delete replica
+## 39. Anti-Patterns: Wrong Conclusions in Delete Replica
 
-**“Primary đã xóa nghĩa là mọi nơi đã xóa.”** Replicas có thể lag, offline hoặc không nhận delete; bản dẫn xuất và backup có vòng đời riêng.
+**"Primary deleted means deleted everywhere."** Replicas may lag, be offline, or drop deletes; derived copies and backups have separate lifecycles.
 
-**“Đã gửi tombstone thì đã xong.”** Consumer có thể chưa apply, bị lỗi hoặc cache vẫn trả bản cũ.
+**"Tombstone sent means done."** Consumers may not have applied it, may have failed, or caches still serve old copies.
 
-**“Broker ack nghĩa là record không thể đọc.”** Ack received/offset khác sink commit và read-path verification.
+**"Broker ack means record is unreadable."** Received/offset acks differ from sink commits and read-path verification.
 
-**“Timestamp event đủ để chống mọi replay.”** Clock skew/out-of-order cần version/ordering đáng tin.
+**"Event timestamps suffice against all replays."** Clock skew/reordering requires trusted versions/ordering.
 
-**“Có thể chạy DELETE thủ công trên physical standby.”** Standby thường theo log primary; sửa ở source hoặc replication protocol.
+**"We can run manual DELETEs on physical standbys."** Standbys follow primary logs; fix at the source or via replication protocol.
 
-**“Xóa replica instance là hoàn thành DSAR.”** Nhiều hệ khác vẫn có raw data, còn replica chứa dữ liệu nhiều người khác.
+**"Deleting a replica instance completes the DSAR."** Many other systems hold raw data, and the replica holds many other people's data.
 
-**“Read replica ít traffic nên có thể hủy.”** Có thể là DR standby hoặc upstream của child replicas.
+**"Low-traffic read replicas can just be deleted."** They may be DR standbys or upstream of child replicas.
 
-**“Read-only replica không gây rò.”** SELECT rộng có thể dump dữ liệu.
+**"Read-only replicas cannot leak."** Broad `SELECT` access can still dump data.
 
-**“Tombstone TTL 24 giờ là đủ.”** Replay, offline consumer, backups có horizon lớn hơn.
+**"A 24-hour tombstone TTL is enough."** Replays, offline consumers, and backups have longer horizons.
 
-**“Warehouse chỉ lưu lịch sử nên miễn deletion.”** Purpose, retention và quyền vẫn phải review.
+**"Warehouses only store history so they're exempt from deletion."** Purposes, retention, and permissions still need review.
 
-**“Xóa search document cũng xóa preview/embedding.”** Các bản dẫn xuất có thể tồn tại riêng.
+**"Deleting search documents also deletes previews/embeddings."** Derived copies can exist independently.
 
-**“Cache invalidate bảo đảm không còn stale data.”** Reader có thể refill từ lagging replica.
+**"Cache invalidation guarantees no stale data."** Readers can refill from lagging replicas.
 
-**“Xóa snapshot không ảnh hưởng backup chain.”** Có thể phá recovery dependencies hoặc nghĩa vụ giữ.
+**"Deleting snapshots doesn't hurt backup chains."** It can break recovery dependencies or retention obligations.
 
-**“Hủy key chung để xóa một field.”** Có thể gây mất cả hồ sơ hợp lệ và key copies vẫn còn.
+**"Destroy shared keys to delete one field."** Can lose valid records and leave key copies intact.
 
-**“Ledger có thể restore lùi cùng database mà không ảnh hưởng.”** Decision xảy ra sau snapshot có thể mất.
+**"Ledgers can roll back alongside the database safely."** Decisions after the snapshot can be lost.
 
-**“Replica healthy nghĩa là replay đã qua delete marker.”** Health không chứng minh transaction cụ thể đã apply.
+**"Healthy replica means replay passed the delete marker."** Health does not prove a specific transaction applied.
 
-**“Không scan được replica thì coi clean.”** Phải báo unknown/unverified.
+**"If a replica can't be scanned, count it clean."** Must report unknown/unverified.
 
-**“Log toàn bộ row trước xóa là audit tốt.”** Tạo thêm kho PII; chỉ giữ metadata/bằng chứng cần.
+**"Logging entire rows before deletion is good auditing."** Creates a new PII store; retain only needed metadata/evidence.
 
-**“API delete trả 200 thì chuyển VERIFIED.”** Phải xác minh provider/read-path/downstream theo scope.
+**"Delete API returned 200 so mark VERIFIED."** Verify providers/read paths/downstream within scope.
 
-**“Dọn một lần là đủ dù ETL tiếp tục SELECT *.”** Producer có thể tái tạo dữ liệu mỗi ngày.
+**"One-time cleanup suffices even if ETL keeps running `SELECT *`."** Producers will recreate the data daily.
 
-## 40. Checklist triển khai Delete replica
+## 40. Delete Replica Implementation Checklist
 
-- [ ] Phân biệt **xóa record/field xuyên replica** và **decommission replica resource**.
-- [ ] Có data inventory/lineage cho primary, physical/logical replicas, cache, index, warehouse, export, backups và clones.
-- [ ] Source-of-truth, verified tenant/subject/record/field identity và source version đã xác minh.
-- [ ] Decision xét record type, purpose, retention trigger, hold và nghĩa vụ; không xóa invoice vì contact hết hạn.
-- [ ] Quyền request, approve, execute, verify và delete infrastructure tách phù hợp; admin JIT/SoD khi cần.
-- [ ] Source mutation + outbox atomic hoặc có protocol khôi phục tương đương.
-- [ ] Delete/tombstone schema có source version, stable key, scope và consumer authentication.
-- [ ] Không ghi raw PII/secret/row vào ledger, outbox, DLQ, audit hoặc monitoring.
-- [ ] Logical replication có hỗ trợ/kiểm thử DELETE, replica identity và row-key mapping.
-- [ ] Physical replicas theo dõi replay marker/lag, không suy mọi standby đã catch-up ngay lúc commit.
-- [ ] Có read fence/deny hoặc route để ngăn stale sensitive data trong thời gian lag.
-- [ ] Cache không refill từ replica chưa đủ freshness.
-- [ ] Consumer offline có recovery/reconciliation; tombstone không hết trước replay horizon khi không có ledger dự phòng.
-- [ ] Upsert cũ/duplicate event không resurrect data và không xóa nhầm version mới.
-- [ ] Ack tách RECEIVED, APPLIED, VERIFIED và UNOBSERVABLE.
-- [ ] Target list từ trusted data map, không chỉ từ những connector hiện online.
-- [ ] Search/OCR/preview/embeddings, cache, warehouse/raw landing, export và test clones có disposition phù hợp.
-- [ ] CDC/DLQ/ETL không giữ payload ngoài purpose; backfill từ snapshot cũ áp deletion ledger.
-- [ ] API kiểm quyền subject/tenant/record/field/action, không trả raw qua endpoint bypass.
-- [ ] Non-prod dùng synthetic; production clone là ngoại lệ có owner, scope, expiry và cleanup.
-- [ ] Backup/snapshot/PITR có recovery/retention/key dependencies được duyệt.
-- [ ] Restore cách ly và áp post-snapshot deletion/restriction trước khi serving.
-- [ ] Deletion ledger có durability/recovery riêng đủ để không rollback mất quyết định.
-- [ ] Không hủy shared KEK/DEK cho một record mà chưa review blast radius và nghĩa vụ.
-- [ ] Trước delete replica instance, review traffic, topology, children, DR/HA, cutover và backup.
-- [ ] Control-plane delete có exact resource/region/version, owner approvals và least privilege.
-- [ ] Sau decommission kiểm provider inventory, endpoints, replication slots, backup/snapshot copies.
-- [ ] Không báo “đã xóa mọi nơi” nếu còn external/immutable copies chưa thể xác minh.
-- [ ] Audit tối thiểu ghi decision, target, source version, status, owner, time và verification method.
-- [ ] KPI phân biệt source commit, applied acknowledgement, read verification và residual coverage.
-- [ ] Negative tests cho lag, failover, replay, duplicate, wrong tenant, hold, backfill và stale approval.
-- [ ] Restore drills xác nhận deletion không resurrect; security context không nới rộng sau failover.
-- [ ] Reconciliation định kỳ và khi có sự kiện, có escalation cho PARTIAL/UNKNOWN.
-- [ ] Closure criteria có scope, backup limits, retained copies, owner, residual risks và follow-up.
-- [ ] Sửa root cause ở collection/CDC/ETL/exports, không chỉ dọn một bản sao.
-- [ ] Báo cáo kết quả kỹ thuật không tự suy đã hoàn thành QA chuyên môn hoặc phê duyệt pháp lý.
+- [ ] Distinguished **per-record/field deletion across replicas** from **decommissioning a replica resource**.
+- [ ] Maintained data inventory/lineage for primary, physical/logical replicas, caches, indexes, warehouses, exports, backups, and clones.
+- [ ] Verified source-of-truth, tenant/subject/record/field identities, and source versions.
+- [ ] Decisions evaluate record type, purpose, retention triggers, holds, and obligations; never delete invoices because contacts expired.
+- [ ] Separated request, approve, execute, verify, and infrastructure-delete permissions; JIT/SoD for admins where needed.
+- [ ] Source mutation + outbox atomic or backed by equivalent recovery protocols.
+- [ ] Delete/tombstone schemas include source version, stable key, scope, and consumer authentication.
+- [ ] No raw PII/secrets/rows written to ledgers, outboxes, DLQs, audits, or monitoring.
+- [ ] Logical replication supports/tests `DELETE`, replica identity, and row-key mappings.
+- [ ] Physical replicas track replay markers/lag without assuming all standbys caught up at commit.
+- [ ] Read fences/denies or routing block stale sensitive data during lag.
+- [ ] Caches cannot refill from insufficiently fresh replicas.
+- [ ] Offline consumers have recovery/reconciliation; tombstones do not expire before replay horizons without fallback ledgers.
+- [ ] Old upserts/duplicate events neither resurrect data nor delete newer versions.
+- [ ] Acks distinguish `RECEIVED`, `APPLIED`, `VERIFIED`, and `UNOBSERVABLE`.
+- [ ] Target lists come from trusted data maps, not solely currently online connectors.
+- [ ] Search/OCR/previews/embeddings, caches, warehouse/raw landing, exports, and test clones have proper disposition.
+- [ ] CDC/DLQs/ETL do not retain out-of-purpose payloads; backfills from old snapshots apply deletion ledgers.
+- [ ] APIs enforce subject/tenant/record/field/action checks without raw bypass endpoints.
+- [ ] Non-prod uses synthetic data; production clones are exceptions with owners, scope, expiry, and cleanup.
+- [ ] Backups/snapshots/PITR have approved recovery/retention/key dependencies.
+- [ ] Restores are isolated and apply post-snapshot deletions/restrictions before serving.
+- [ ] Deletion ledgers have independent durability/recovery so rollbacks do not lose decisions.
+- [ ] Shared KEKs/DEKs are never destroyed for one record without blast-radius and obligation reviews.
+- [ ] Before deleting replica instances, reviewed traffic, topology, children, DR/HA, cutovers, and backups.
+- [ ] Control-plane deletes enforce exact resource/region/version, owner approvals, and least privilege.
+- [ ] Post-decommission verified provider inventory, endpoints, replication slots, and backup/snapshot copies.
+- [ ] Never report "deleted everywhere" if unverifiable external/immutable copies remain.
+- [ ] Minimal audits capture decision, target, source version, status, owner, timestamp, and verification method.
+- [ ] KPIs separate source commits, applied acks, read verification, and residual coverage.
+- [ ] Negative tests cover lag, failover, replay, duplicates, wrong tenants, holds, backfills, and stale approvals.
+- [ ] Restore drills confirm deletions do not resurrect and security contexts do not widen after failover.
+- [ ] Scheduled and event-driven reconciliation runs with escalation for `PARTIAL`/`UNKNOWN`.
+- [ ] Closure criteria list scope, backup limits, retained copies, owners, residual risks, and follow-up.
+- [ ] Fixed root causes at collection/CDC/ETL/exports rather than merely cleaning one copy.
+- [ ] Technical results do not presume specialized QA completion or legal approvals.
 
-## 41. Tổng kết
+## 41. Summary
 
-**Delete replica** là bài toán **giữ đúng quyết định xử lý dữ liệu xuyên qua những bản sao và đường đọc**, không đơn giản là chạy một câu `DELETE` hoặc xóa instance trên cloud. Khi primary đã loại dữ liệu, các read replicas vẫn có thể lag; logical consumers có thể bỏ tombstone; cache, search, analytics, exports và backups có thể giữ dữ liệu cũ hoặc tái tạo từ event/backfill/snapshot lịch sử. Cần **tách ngăn stale serving khỏi tiến độ cleanup bất đồng bộ**.
+**Delete replica** is the problem of **preserving accurate data-handling decisions across copies and read paths**, not merely executing a `DELETE` statement or deleting a cloud instance. Even after primary removes data, read replicas can lag; logical consumers may drop tombstones; and caches, search, analytics, exports, and backups can retain stale data or recreate it from historical events/backfills/snapshots. **Blocking stale serving must be decoupled from asynchronous cleanup progress.**
 
-Thiết kế đáng tin kết hợp **classification, purpose, retention, hold, source-of-truth, data lineage, transactional outbox, versioned deletion events, read fences, acknowledgement, reconciliation, controlled resource decommissioning, backup lifecycle và restore gates**. Mỗi replica/derived copy có owner, quyền, phương pháp verify và trạng thái riêng; một consumer offline hoặc bản copy bên ngoài không thể tự biến thành `VERIFIED`.
+A reliable design combines **classification, purpose, retention, holds, source-of-truth, data lineage, transactional outboxes, versioned deletion events, read fences, acknowledgments, reconciliation, controlled resource decommissioning, backup lifecycles, and restore gates**. Every replica/derived copy has its own owner, permissions, verification method, and status; an offline consumer or external copy can never become `VERIFIED` automatically.
 
-**Tiêu chí cuối không phải “mọi lệnh xóa đều trả thành công”**, mà là **đúng dữ liệu được xử lý theo quyết định có thẩm quyền; các đường đọc không còn phục vụ giá trị ngoài mục đích; dữ liệu cần giữ và khả năng DR vẫn được bảo vệ; các bản sao không cần được loại bỏ có kiểm chứng; và phần chưa thể xác minh được ghi trung thực cùng người chịu trách nhiệm xử lý tiếp theo**.
-
-
-
-
-
-
-
+**The final criterion is not "all delete commands returned success,"** but rather that **the right data was handled per authoritative decisions; read paths no longer serve out-of-purpose values; required retained data and DR capabilities remain protected; unneeded copies are verifiably removed; and unverifiable parts are truthfully recorded with an accountable owner for follow-up**.

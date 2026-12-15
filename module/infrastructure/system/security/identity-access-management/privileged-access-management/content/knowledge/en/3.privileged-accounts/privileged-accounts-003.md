@@ -1,116 +1,116 @@
 # Shared admin account
 
-## 1. Tài khoản quản trị dùng chung là gì?
+## 1. What is a shared admin account?
 
-**Shared admin account** là tài khoản đặc quyền trên một hệ thống đích được nhiều người sử dụng để thực hiện công việc quản trị. Ví dụ, nhiều kỹ sư cùng đăng nhập bằng một tài khoản quản trị cục bộ trên thiết bị, một tài khoản quản trị của ứng dụng cũ hoặc một tài khoản có quyền cao trong cơ sở dữ liệu.
+A **shared admin account** is a privileged account on a target system used by multiple people to perform administrative work. For example, multiple engineers logging in with a single local administrative account on an appliance, an administrative account of a legacy application, or a highly privileged database account.
 
-Điểm “dùng chung” nằm ở **principal tại hệ thống đích**: các hoạt động có thể cùng xuất hiện dưới một tên tài khoản, dù người khởi tạo khác nhau. Tài khoản đó có thể được dùng bằng cách chia sẻ mật khẩu trực tiếp hoặc được PAM quản lý để mở phiên cho từng người.
+The "shared" aspect lies in the **principal on the target system**: activities may appear under the same account name even though different individuals initiated them. That account might be used by directly sharing a password or managed by PAM to open sessions for individual users.
 
-PAM — Privileged Access Management — cần kiểm soát ai được sử dụng tài khoản, dùng vào việc gì, trên tài nguyên nào, trong bao lâu và hoạt động được ghi nhận như thế nào. Đưa một mật khẩu dùng chung vào vault là một phần của việc quản lý, nhưng chưa tự giải quyết được toàn bộ vấn đề cấp quyền, truy vết và thu hồi.
+PAM—Privileged Access Management—must control who is allowed to use the account, for what purpose, on which resources, for how long, and how activities are recorded. Placing a shared password into a vault is part of management, yet by itself does not solve the full problem of authorization, traceability, and revocation.
 
-### Ví dụ cơ bản
+### Basic example
 
-Một thiết bị chỉ có tài khoản quản trị đích tên `device-admin`. Ba kỹ sư vận hành đều cần quản trị thiết bị này.
+An appliance has only a target administrative account named `device-admin`. Three operations engineers all need to administer this device.
 
-- Nếu cả ba biết cùng mật khẩu và đăng nhập trực tiếp, nhật ký tại đích có thể chỉ ghi `device-admin`.
-- Nếu mỗi kỹ sư xác thực bằng danh tính cá nhân vào PAM, rồi PAM mở phiên đến tài khoản đích, hệ thống có thể liên kết phiên với người khởi tạo nếu các nguồn bằng chứng được thiết kế đầy đủ.
-- Trong cả hai trường hợp, tài khoản tại đích vẫn là tài khoản dùng chung. Mức độ kiểm soát khác nhau nằm ở cách cấp truy cập, quản lý credential, giới hạn đường sử dụng và liên kết hoạt động.
+- If all three know the same password and log in directly, target logs may record only `device-admin`.
+- If each engineer authenticates with a personal identity into PAM, and PAM opens a session to the target account, the system can link the session to the initiator provided evidence sources are adequately designed.
+- In both cases, the account at the target remains a shared account. The difference in control level lies in how access is granted, how credentials are managed, how usage paths are restricted, and how activities are correlated.
 
-Vì vậy, cần phân biệt **tài khoản đích dùng chung** với **mật khẩu được chia sẻ tự do**. Có thể phải giữ một tài khoản đích dùng chung vì giới hạn nền tảng, nhưng không nên vì thế chấp nhận việc ai cũng biết và sử dụng credential ngoài kiểm soát.
+Therefore, distinguish between a **shared target account** and a **freely shared password**. Keeping a shared target account may be necessary due to platform limitations, yet that should not mean accepting uncontrolled knowledge and usage of the credential.
 
-## 2. Những trường hợp dễ bị nhầm lẫn
+## 2. Commonly confused cases
 
-| Trường hợp | Có phải shared admin account không? | Điểm cần hiểu |
+| Case | Is it a shared admin account? | Point to understand |
 |---|---|---|
-| Mỗi người có tài khoản riêng, cùng thuộc nhóm quản trị | Không chỉ vì cùng nhóm hoặc role | Principal tại đích vẫn khác nhau; quyền có thể giống nhau |
-| Nhiều người dùng cùng một tài khoản quản trị đích | Có | Cần cơ chế liên kết hoạt động với từng người |
-| Mỗi người vào PAM bằng tài khoản riêng nhưng dùng chung tài khoản đích | Có ở hệ thống đích | PAM có thể bổ sung liên kết cá nhân, không làm tài khoản đích trở thành nhiều tài khoản |
-| Tài khoản chỉ dành cho một workload nhưng có nhiều người làm chủ sở hữu vận hành | Không tự động là tài khoản quản trị dùng chung của con người | Chủ sở hữu và chủ thể trực tiếp sử dụng là hai khái niệm khác nhau |
-| Tài khoản dịch vụ bị nhiều người dùng để đăng nhập sửa lỗi | Có hiện tượng dùng lẫn giữa con người và workload | Cần tách mục đích, quyền và vòng đời |
-| Tài khoản khẩn cấp do nhiều người có thể được phép sử dụng khi cần | Có thể là tài khoản dùng chung | Phải kiểm soát điều kiện kích hoạt và người sử dụng thực tế |
-| Nhiều người có cùng tên tài khoản trên các hệ thống độc lập | Chưa đủ thông tin để kết luận | Cần biết principal, credential và phạm vi hệ thống thực tế |
+| Each person has a separate account, belonging to the same admin group | Not merely because of sharing a group or role | Target principals remain distinct; permissions may be similar |
+| Multiple people use the same target administrative account | Yes | Mechanisms are needed to link activities to each individual |
+| Each person enters PAM with a personal account but shares the target account | Yes at the target system | PAM can add personal linkage, but does not turn the target account into multiple accounts |
+| Account dedicated to a workload with multiple operational owners | Not automatically a human shared admin account | Owner and direct using subject are two different concepts |
+| Service account used by multiple people to log in for troubleshooting | Mixed usage between humans and workload | Must separate purpose, permissions, and lifecycle |
+| Emergency account multiple people may be authorized to use when needed | Can be a shared account | Must control activation conditions and actual user |
+| Multiple people having the same account name on independent systems | Insufficient information to conclude | Must know actual principal, credential, and system scope |
 
-Một trường hợp khác là người dùng đăng nhập bằng tài khoản cá nhân rồi chuyển sang ngữ cảnh đặc quyền chung trên hệ điều hành. Cần xem hệ thống có giữ được liên kết giữa người đăng nhập, thao tác nâng quyền và các hoạt động sau đó hay không. Chỉ thấy tên tài khoản có quyền cao trong log cuối cùng sẽ chưa đủ để kết luận toàn bộ chuỗi đã được truy vết.
+Another case is a user logging in with an individual account and then switching into a shared privileged context on the operating system. Check whether the system preserves the link between the logging-in user, the elevation action, and subsequent actions. Seeing only the high-privilege account name in final logs is not sufficient to conclude the entire chain is traced.
 
-## 3. Vì sao tài khoản quản trị dùng chung có rủi ro cao?
+## 3. Why do shared admin accounts carry high risk?
 
-### 3.1. Khó xác định ai đã thực hiện hành động
+### 3.1. Hard to determine who performed an action
 
-Nếu nhiều người biết cùng credential, một sự kiện mang tên tài khoản đích không tự chỉ ra người thao tác. Địa chỉ IP cũng chưa đủ nếu nhiều người truy cập qua cùng máy trung gian hoặc địa chỉ NAT.
+If multiple people know the same credential, an event bearing the target account name does not itself identify the operator. IP addresses are also insufficient if multiple people connect through the same jump host or NAT address.
 
-Việc biết “ai đã lấy mật khẩu từ vault” hỗ trợ điều tra, nhưng không tự chứng minh rằng người đó là người đã thực hiện mọi thao tác sau này. Credential có thể được sao chép, dùng ở nơi khác hoặc tiếp tục được sử dụng sau thời gian đã khai báo.
+Knowing "who retrieved the password from the vault" aids investigation, but does not by itself prove that person performed all subsequent actions. Credentials can be copied, used elsewhere, or continue to be used after the declared window.
 
-### 3.2. Khó thu hồi riêng một người
+### 3.2. Hard to revoke a single person
 
-Với tài khoản cá nhân, có thể thu hồi principal hoặc role của một người. Với credential dùng chung đã được nhiều người biết, việc xóa quyền truy cập vault của một cá nhân không xóa bản sao credential mà họ đã có.
+With an individual account, one person's principal or role can be revoked. With a shared credential known by multiple people, removing one individual's vault access does not erase copies of the credential they already hold.
 
-Muốn loại bỏ khả năng dùng lại credential đó, cần xem xét luân chuyển hoặc vô hiệu hóa tại hệ thống đích, đồng thời xử lý các yếu tố xác thực, token, khóa và phiên liên quan. Việc này có thể ảnh hưởng đến những người vẫn có nhu cầu hợp lệ.
+To eliminate the ability to reuse that credential, rotation or disabling at the target system must be considered, along with handling related authentication factors, tokens, keys, and sessions. This can disrupt people who still have legitimate needs.
 
-### 3.3. Quyền thường rộng hơn nhiệm vụ
+### 3.3. Permissions are often broader than the task
 
-Một tài khoản dùng chung thường được tạo để đáp ứng nhiều loại công việc. Người chỉ cần khởi động lại một dịch vụ có thể vì thế nhận khả năng sửa hệ thống, đọc secret hoặc tạo tài khoản mới.
+A shared account is often created to satisfy multiple types of work. Someone who only needs to restart a service may consequently receive capabilities to modify the system, read secrets, or create new accounts.
 
-Dùng chung không bắt buộc phải toàn quyền, nhưng cách tổ chức này dễ dẫn đến role được thiết kế theo tổng nhu cầu của cả nhóm thay vì nhu cầu cụ thể của từng phiên.
+Sharing does not strictly require full privileges, yet this arrangement easily leads to roles designed around the union of the whole group's needs rather than the specific needs of each session.
 
-### 3.4. Credential lan sang nhiều nơi
+### 3.4. Credentials spread to many places
 
-Mật khẩu có thể đi vào tệp ghi chú, công cụ kết nối, script, kho mã hoặc hội thoại. Càng nhiều bản sao không được quản lý, việc xác định ai còn khả năng sử dụng và credential đã lộ ở đâu càng khó.
+Passwords can end up in note files, connection tools, scripts, code repositories, or chats. The more unmanaged copies exist, the harder it becomes to know who can still use the credential and where it has been exposed.
 
-Nếu một credential còn được dùng lại trên nhiều máy hoặc nhiều môi trường, việc mất một bản sao có thể tạo ảnh hưởng trên toàn bộ các tài nguyên liên quan.
+If a credential is also reused across multiple hosts or environments, losing one copy can impact all related resources.
 
-### 3.5. Truy cập đồng thời làm việc liên kết phức tạp hơn
+### 3.5. Concurrent access complicates correlation
 
-Hai người cùng sử dụng tài khoản đích tại một thời điểm có thể tạo các thay đổi đan xen. Nếu log không có định danh phiên đủ rõ, rất khó gắn từng hành động với một người.
+Two people using the target account at the same time can create interleaved changes. If logs lack clear session identifiers, it is very hard to tie each action to one person.
 
-Ngoài vấn đề truy vết, các thao tác đồng thời còn có thể ghi đè cấu hình, làm gián đoạn công việc của nhau hoặc tạo hiểu nhầm khi khôi phục.
+Beyond traceability issues, concurrent operations can overwrite configurations, disrupt each other's work, or cause confusion during recovery.
 
-### 3.6. Thay đổi credential có thể gây gián đoạn
+### 3.6. Changing credentials can cause disruption
 
-Một mật khẩu tưởng chỉ dành cho quản trị thủ công có thể đang được script hoặc công cụ giám sát sử dụng. Luân chuyển mà không kiểm kê phụ thuộc có thể làm hỏng tác vụ hợp lệ.
+A password thought to be solely for manual administration may actually be used by a script or monitoring tool. Rotating without inventorying dependencies can break legitimate tasks.
 
-Rủi ro vận hành không phải lý do để giữ nguyên credential vô thời hạn. Nó là lý do phải phân tách mục đích sử dụng, hiểu phụ thuộc và thiết kế quy trình luân chuyển có xác nhận.
+Operational risk is not a reason to keep credentials static indefinitely. It is a reason to separate usage purposes, understand dependencies, and design verified rotation workflows.
 
-## 4. Khi nào cần thay thế và khi nào phải quản lý ngoại lệ?
+## 4. When to replace and when to manage as an exception?
 
-Hướng thiết kế thường mong muốn là dùng danh tính cá nhân hoặc cơ chế cấp quyền theo từng chủ thể khi nền tảng hỗ trợ. Tài khoản cá nhân kết hợp role phù hợp giúp quản lý vòng đời và liên kết trách nhiệm rõ hơn.
+The generally desired design direction is to use personal identities or per-subject authorization mechanisms when the platform supports them. Personal accounts combined with appropriate roles make lifecycle management and accountability linkage clearer.
 
-Tuy nhiên, một số hệ thống cũ, thiết bị hoặc quy trình khôi phục có giới hạn tài khoản và tích hợp. Khi chưa thể loại bỏ tài khoản dùng chung, cần quản lý nó như một ngoại lệ có chủ sở hữu, phạm vi và kiểm soát rõ ràng.
+However, some legacy systems, appliances, or recovery procedures have account and integration limits. When a shared account cannot yet be eliminated, manage it as an exception with clear ownership, scope, and controls.
 
-| Tình huống | Hướng xử lý nên xem xét |
+| Situation | Handling direction to consider |
 |---|---|
-| Hệ thống hỗ trợ đầy đủ tài khoản cá nhân và role phù hợp | Chuyển sang principal cá nhân hoặc cấp quyền theo danh tính |
-| Chỉ cần một số tác vụ được xác định | Cung cấp cơ chế tác vụ hoặc endpoint quản trị hạn chế nếu khả thi |
-| Hệ thống chỉ hỗ trợ tài khoản đích dùng chung | Kiểm soát qua PAM, giảm lộ credential và bổ sung truy vết |
-| Tài khoản tồn tại nhưng không còn mục đích hợp lệ | Xác minh phụ thuộc, thu hồi và loại bỏ theo kế hoạch |
-| Tài khoản dùng lẫn cho người và tự động hóa | Tách danh tính workload khỏi luồng quản trị của con người |
-| Tài khoản dành cho khôi phục khẩn cấp | Giữ theo kịch bản phục hồi được xác định, hạn chế dùng thường ngày |
+| System fully supports personal accounts and suitable roles | Migrate to personal principals or identity-based authorization |
+| Only certain defined tasks are needed | Provide restricted administrative task mechanisms or endpoints if feasible |
+| System supports only a shared target account | Control via PAM, reduce credential exposure, and add traceability |
+| Account exists but no longer has a valid purpose | Verify dependencies, revoke, and remove according to plan |
+| Account mixed between humans and automation | Separate workload identity from human administrative flows |
+| Account reserved for emergency recovery | Keep under defined recovery scenarios, restrict daily usage |
 
-Một ngoại lệ cần có lý do cụ thể và điều kiện xem xét lại. “Nhóm vẫn dùng như vậy từ trước” không mô tả được nhu cầu kỹ thuật, phạm vi rủi ro hoặc trách nhiệm quản lý.
+An exception requires a concrete justification and review conditions. "The team has always used it that way" does not describe technical need, risk scope, or management accountability.
 
-Không nên vô hiệu hóa một tài khoản quản trị sẵn có khi chưa biết nó có phải đường khôi phục cần thiết hay không. Việc thay thế phải bảo đảm có đường truy cập quản trị hợp lệ và phương án phục hồi phù hợp.
+Do not disable an existing administrative account without knowing whether it is a required recovery path. Replacement must ensure valid administrative access paths and appropriate recovery options remain intact.
 
-## 5. Kiểm kê trước khi đưa vào PAM
+## 5. Inventorying before onboarding to PAM
 
-Trước khi thay đổi cách sử dụng một tài khoản, cần biết chính xác nó tồn tại ở đâu và ai đang phụ thuộc vào nó.
+Before changing how an account is used, know precisely where it exists and who depends on it.
 
-| Nhóm thông tin | Nội dung cần làm rõ |
+| Information group | Details to clarify |
 |---|---|
-| Principal đích | Tài khoản nào, thuộc thiết bị, ứng dụng hoặc miền quản trị nào |
-| Chủ sở hữu | Người hoặc nhóm chịu trách nhiệm về mục đích, quyền và vòng đời |
-| Người sử dụng | Những cá nhân hoặc nhóm được phép yêu cầu truy cập |
-| Phạm vi quyền | Hành động, tài nguyên, dữ liệu và khả năng cấp thêm quyền |
-| Đường truy cập | CLI, web, API, console, công cụ quản trị hoặc các đường khác |
-| Credential | Loại credential, nơi quản lý, ai có thể đã biết hoặc giữ bản sao |
-| Mục đích | Quản trị thường ngày, bảo trì, hỗ trợ hoặc truy cập khẩn cấp |
-| Phụ thuộc | Script, công cụ hoặc dịch vụ đang dùng cùng principal hoặc credential |
-| Phiên và token | Cách phát hành, thời hạn, khả năng liệt kê và chấm dứt |
-| Bằng chứng | Nhật ký hiện có và khả năng liên kết người với hoạt động |
-| Phục hồi | Cách khôi phục nếu thay credential hoặc cấu hình truy cập thất bại |
-| Kế hoạch thay thế | Có thể chuyển sang tài khoản cá nhân hoặc cơ chế tác vụ khi nào |
+| Target principal | Which account, belonging to which device, application, or administrative domain |
+| Owner | Person or group accountable for purpose, permissions, and lifecycle |
+| Users | Individuals or groups authorized to request access |
+| Permission scope | Actions, resources, data, and ability to grant additional permissions |
+| Access paths | CLI, web, API, console, management tools, or other paths |
+| Credential | Credential type, management location, who may already know or hold copies |
+| Purpose | Daily administration, maintenance, support, or emergency access |
+| Dependencies | Scripts, tools, or services using the same principal or credential |
+| Sessions and tokens | Issuance method, duration, listing, and termination capabilities |
+| Evidence | Existing logs and ability to correlate individuals with activity |
+| Recovery | How to recover if changing credentials or access configuration fails |
+| Replacement plan | When migration to personal accounts or task-based mechanisms is possible |
 
-**Chủ sở hữu tài khoản** không đồng nghĩa với người thực hiện mọi hành động bằng tài khoản đó. Chủ sở hữu chịu trách nhiệm về vòng đời và phạm vi; mỗi lần sử dụng vẫn cần liên kết với người hoặc workload thực tế.
+An **account owner** is not synonymous with the person executing every action using that account. The owner is accountable for lifecycle and scope; each usage still needs correlation to the actual person or workload.
 
-Ví dụ một hồ sơ khái niệm:
+Example conceptual profile:
 
 ```json
 {
@@ -127,283 +127,283 @@ Ví dụ một hồ sơ khái niệm:
 }
 ```
 
-Đây là dữ liệu minh họa, không phải schema của sản phẩm PAM hay policy thực thi. Danh sách phụ thuộc rỗng chỉ có ý nghĩa sau khi đã kiểm kê phù hợp; việc ghi rỗng không tự chứng minh không có công cụ nào sử dụng tài khoản.
+This is illustrative data, not a PAM product schema or enforcement policy. An empty dependency list is meaningful only after proper inventory; writing empty does not prove no tools use the account.
 
-Không lưu giá trị mật khẩu, token hoặc khóa riêng trong hồ sơ kiểm kê.
+Do not store password values, tokens, or private keys in inventory profiles.
 
-## 6. Hai cách cung cấp quyền sử dụng tài khoản
+## 6. Two ways to grant account usage
 
-### 6.1. PAM môi giới phiên, hạn chế hiển thị credential
+### 6.1. PAM brokers the session, hiding credentials when feasible
 
-Người dùng xác thực bằng danh tính cá nhân, gửi yêu cầu phù hợp và được PAM mở phiên tới hệ thống đích. Khi tích hợp cho phép, PAM sử dụng credential mà không hiển thị trực tiếp cho người dùng.
+Users authenticate with personal identities, submit an appropriate request, and PAM opens a session to the target system. When integration permits, PAM uses the credential without displaying it directly to the user.
 
 ```text
-Người vận hành cụ thể
-    -> Xác thực cá nhân và kiểm tra điều kiện
-    -> Yêu cầu tác vụ, tài nguyên và thời gian
-    -> Quyết định cấp truy cập
-    -> PAM mở phiên bằng tài khoản đích dùng chung
-    -> Ghi nhận người khởi tạo, phiên và thao tác
-    -> Kết thúc truy cập theo cơ chế đã thiết kế
+Specific operator
+    -> Personal authentication and condition checks
+    -> Request task, resource, and duration
+    -> Access grant decision
+    -> PAM opens session using shared target account
+    -> Record initiator, session, and operations
+    -> End access according to designed mechanism
 ```
 
-Cách này giảm nhu cầu sao chép mật khẩu và tạo điểm liên kết giữa danh tính cá nhân với phiên đặc quyền.
+This approach reduces the need to copy passwords and creates a link point between the personal identity and the privileged session.
 
-Tuy nhiên, cần hiểu giới hạn:
+However, limitations must be understood:
 
-- Người trong phiên vẫn có thể lạm dụng những quyền mà tài khoản đích cho phép.
-- Một số tác vụ hoặc giao thức có thể không đi qua cơ chế môi giới đó.
-- Đường đăng nhập trực tiếp bằng credential đã biết từ trước có thể vẫn tồn tại.
-- Tài khoản có quyền cao có thể tạo tài khoản mới, token hoặc đường truy cập khác nếu không bị giới hạn.
-- Ghi hình phiên không tự ngăn thao tác phá hoại hoặc bảo đảm quan sát được mọi hành động.
+- The user inside the session can still abuse whatever permissions the target account permits.
+- Some tasks or protocols may not pass through that brokering mechanism.
+- Direct login paths using previously known credentials may still exist.
+- A high-privilege account can create new accounts, tokens, or other access paths if unrestricted.
+- Session recording does not by itself prevent destructive operations or guarantee observation of every action.
 
-### 6.2. Cấp credential để người dùng đăng nhập trực tiếp
+### 6.2. Issuing credentials for direct user login
 
-Một số trường hợp buộc người vận hành nhận credential, thường được gọi là **credential checkout** hoặc nhận secret để sử dụng trong khoảng thời gian cho phép.
+Some cases force operators to receive the credential, commonly called **credential checkout** or retrieving a secret for use during an allowed window.
 
-Cần quản lý việc ai được lấy, lấy cho tài nguyên nào, lý do, thời gian và điều kiện xử lý sau sử dụng. Tuy nhiên, thời hạn ghi trên yêu cầu không tự khiến mật khẩu ngừng hoạt động tại đích.
+Control who can retrieve it, for which resource, reason, duration, and post-use handling conditions. However, the expiration written on the request does not automatically stop the password from working at the target.
 
-Sau khi credential đã được hiển thị, phải giả định nó có thể được sao chép. Việc người dùng “trả lại” credential hoặc bấm kết thúc yêu cầu không xóa được bản sao. Khả năng dùng lại chỉ thay đổi khi có cơ chế thực sự như thay credential tại đích, vô hiệu hóa khả năng xác thực liên quan hoặc giới hạn bằng cơ chế của nền tảng.
+Once a credential has been displayed, assume it may be copied. A user "checking in" the credential or clicking end request does not delete copies. Reusability changes only when an actual mechanism takes effect, such as changing the credential at the target, disabling related authentication capability, or restricting via platform mechanisms.
 
-| Tiêu chí | Môi giới phiên, không hiển thị credential khi khả thi | Hiển thị credential để truy cập |
+| Criterion | Session brokering, hiding credentials when feasible | Displaying credentials for access |
 |---|---|---|
-| Khả năng sao chép mật khẩu | Giảm trong luồng được môi giới | Người nhận có thể sao chép giá trị |
-| Liên kết người với phiên | Có thể được tạo ngay tại điểm mở phiên | Cần đối chiếu thêm với sự kiện tại đích |
-| Sử dụng ngoài đường PAM | Cần chặn các đường còn tồn tại | Dễ phát sinh nếu credential được dùng trực tiếp |
-| Xử lý kết thúc | Dừng phiên và quyền theo cơ chế thực tế | Cần tính cả credential đã biết, phiên và token phát sinh |
-| Phạm vi quyền | Vẫn phải giới hạn tài khoản hoặc tác vụ | Vẫn phải giới hạn tài khoản hoặc tác vụ |
+| Password copying possibility | Reduced within the brokered flow | Recipient can copy the value |
+| User-to-session linkage | Can be created directly at session initiation | Requires additional correlation with target events |
+| Usage outside PAM path | Remaining paths must be blocked | Easily occurs if credential is used directly |
+| Termination handling | Stop session and access per actual mechanism | Must account for known credentials, sessions, and generated tokens |
+| Permission scope | Still must restrict account or tasks | Still must restrict account or tasks |
 
-Không nên tuyên bố một cách truy cập an toàn chỉ vì có tên tính năng PAM. Cần đánh giá đường đi, quyền tại đích và khả năng thu hồi thực tế.
+An access method should not be declared secure solely because a PAM feature name is present. Evaluate paths, target permissions, and practical revocation capability.
 
-## 7. Các kiểm soát cần phối hợp
+## 7. Controls that must work together
 
-### 7.1. Xác thực từng người trước khi cấp đặc quyền
+### 7.1. Authenticate each individual before granting privilege
 
-Mỗi người cần sử dụng danh tính cá nhân với cơ chế xác thực phù hợp mức rủi ro. Quy trình đăng ký, thay đổi và khôi phục yếu tố xác thực cũng phải được bảo vệ.
+Each person must use a personal identity with authentication mechanisms matching the risk level. Registration, replacement, and recovery workflows for authentication factors must also be protected.
 
-Chia sẻ thêm một yếu tố xác thực của tài khoản đích cho cả nhóm không tự giải quyết việc xác định người sử dụng. Nếu nền tảng cần yếu tố chung, cần kiểm soát việc sử dụng qua luồng gắn với danh tính cá nhân và hiểu các đường có thể bỏ qua luồng đó.
+Sharing an additional authentication factor of the target account with the whole group does not solve individual user identification. If the platform requires a shared factor, control its usage through a flow tied to personal identity and understand paths that can bypass that flow.
 
-### 7.2. Least privilege và JEA
+### 7.2. Least privilege and JEA
 
-**Least privilege** là chỉ cấp quyền cần thiết cho nhiệm vụ. **JEA — just-enough administration** giới hạn khả năng quản trị ở đúng tác vụ cần làm.
+**Least privilege** means granting only the permissions needed for the task. **JEA — just-enough administration** limits administrative capability to the exact task required.
 
-Nếu tài khoản dùng chung có thể được giới hạn role, cần thu hẹp quyền theo mục đích. Nếu không thể tách đủ tại đích, có thể xem xét endpoint tác vụ hoặc cơ chế kiểm soát phù hợp mà nền tảng hỗ trợ.
+If the shared account's role can be restricted, narrow permissions by purpose. If it cannot be separated sufficiently at the target, consider task endpoints or suitable control mechanisms supported by the platform.
 
-Các giới hạn phải xét cả tham số, thực thi mã, khả năng đọc secret và đường tự nâng quyền. Một danh sách lệnh ngắn vẫn có thể rất mạnh nếu một lệnh cho phép chạy script tùy ý.
+Restrictions must consider parameters, code execution, secret reading capability, and self-elevation paths. A short command allowlist can still be very powerful if one command permits running arbitrary scripts.
 
-### 7.3. JIT và thời hạn sử dụng
+### 7.3. JIT and usage duration
 
-**JIT — just-in-time access** giới hạn thời điểm có thể yêu cầu hoặc sử dụng đặc quyền. Ví dụ, một người được mở phiên quản trị cho nhiệm vụ bảo trì trong cửa sổ đã xác định.
+**JIT — just-in-time access** limits when privileges can be requested or used. For example, one person is allowed to open an administrative session for a maintenance task within a defined window.
 
-Cần phân biệt:
+Distinguish between:
 
-- Thời hạn được phép gửi yêu cầu hoặc lấy credential.
-- Thời hạn role tại hệ thống quản lý.
-- Thời hạn credential hoặc token tại đích.
-- Thời gian tồn tại của phiên đang hoạt động.
+- Duration allowed to submit requests or retrieve credentials.
+- Duration of the role in the management system.
+- Duration of credentials or tokens at the target.
+- Lifetime of an active session.
 
-Các thời hạn này không mặc nhiên trùng nhau. Muốn tuyên bố truy cập kết thúc đúng hạn, phải biết cơ chế nào dừng từng khả năng liên quan.
+These durations do not inherently coincide. To claim access ends on time, know which mechanism stops each related capability.
 
-### 7.4. Giới hạn đường truy cập
+### 7.4. Restrict access paths
 
-PAM cần được phối hợp với các kiểm soát tại đích và đường kết nối để hạn chế đăng nhập ngoài luồng dự kiến. Phải xét cả web, API, CLI, console và công cụ tự động hóa.
+PAM must be paired with controls at the target and connection paths to restrict logins outside expected flows. Consider web, API, CLI, console, and automation tools alike.
 
-Một tường lửa giới hạn nguồn kết nối có thể giảm nơi truy cập, nhưng địa chỉ nguồn không thay thế danh tính cá nhân. Ngược lại, có danh tính cá nhân ở PAM cũng chưa đủ nếu credential đích vẫn dùng được tự do từ nơi khác.
+A firewall restricting connection sources can reduce where access originates, yet source addresses do not replace personal identity. Conversely, having personal identity at PAM is insufficient if target credentials remain freely usable from elsewhere.
 
-### 7.5. Phân tách quyền quản trị PAM và bằng chứng
+### 7.5. Separate PAM administration and evidence permissions
 
-Người được dùng tài khoản đích không nên mặc nhiên được sửa policy cấp credential, mở rộng nhóm người dùng hoặc xóa nhật ký trung tâm. Tài khoản quản trị vault và hệ thống môi giới phiên cũng cần được kiểm soát vì có thể ảnh hưởng nhiều tài khoản đích.
+Users allowed to use target accounts should not inherently be allowed to edit credential-granting policies, expand user groups, or delete central logs. Vault administrative accounts and session brokering systems also require control because they can affect many target accounts.
 
-Mức phân tách và phê duyệt cần phù hợp với rủi ro. Không phải mọi thao tác đều cần nhiều người duyệt, nhưng một người tự cấp quyền rộng, sử dụng rồi xóa dấu vết là tổ hợp khả năng cần tránh.
+Separation and approval levels should match risk. Not every operation needs multiple approvers, but one person self-granting broad permissions, using them, and deleting traces is a combination of capabilities to avoid.
 
-## 8. Truy cập đồng thời và ý nghĩa của checkout/check-in
+## 8. Concurrent access and the meaning of checkout/check-in
 
-### 8.1. Khóa nhận credential chưa phải khóa mọi phiên
+### 8.1. Credential checkout lock is not a lock on all sessions
 
-Một vault có thể cho phép chỉ một người nhận credential tại một thời điểm. Điều đó giúp kiểm soát việc cấp secret trong luồng đó, nhưng không tự ngăn:
+A vault may allow only one person to check out a credential at a time. That helps control secret issuance within that flow, yet does not automatically prevent:
 
-- Người đã biết mật khẩu từ trước đăng nhập trực tiếp.
-- Một phiên cũ tiếp tục hoạt động sau khi kết thúc checkout.
-- Công cụ tự động hóa dùng cùng tài khoản.
-- Token hoặc khóa khác cùng xác thực được vào principal.
-- Người dùng mở nhiều kết nối sau khi đã nhận credential.
+- Someone who already knows the password from logging in directly.
+- An older session from continuing to operate after checkout ends.
+- Automation tools from using the same account.
+- Other tokens or keys from authenticating to the same principal.
+- A user from opening multiple connections after receiving the credential.
 
-Vì vậy, cần phân biệt **khóa cấp credential** với **kiểm soát truy cập đồng thời tại đích**.
+Therefore, distinguish **credential issuance locking** from **concurrent access control at the target**.
 
-### 8.2. Khi buộc phải có nhiều phiên
+### 8.2. When multiple sessions are unavoidable
 
-Nếu nền tảng hỗ trợ nhiều phiên cùng tài khoản, cần định danh được từng phiên và liên kết với từng người. Nhật ký tại PAM và tại đích phải có đủ thông tin để đối chiếu, không chỉ dựa vào một khoảng thời gian rộng.
+If the platform permits multiple sessions for the same account, identify each session and link it to each individual. Logs at PAM and at the target must carry enough detail to correlate, not rely merely on a broad time window.
 
-Có thể cần giới hạn một số hoạt động thay đổi để tránh xung đột, hoặc tách phiên theo nhiệm vụ. Giải pháp cụ thể phụ thuộc thiết bị, ứng dụng và cơ chế quản lý phiên.
+It may be necessary to restrict certain modification activities to prevent conflicts, or separate sessions by task. Concrete solutions depend on the appliance, application, and session management mechanisms.
 
-### 8.3. Check-in không xóa credential khỏi trí nhớ hoặc thiết bị
+### 8.3. Check-in does not erase credentials from memory or devices
 
-**Check-in** thường biểu thị người dùng trả quyền sử dụng theo quy trình. Nó không phải bằng chứng rằng mọi bản sao secret đã biến mất.
+**Check-in** typically indicates the user returns usage authorization per workflow. It is not proof that all copies of the secret have vanished.
 
-Nếu quy trình cần ngăn dùng lại mật khẩu sau sử dụng, phải có thao tác thay credential hoặc cơ chế tương ứng tại đích và kiểm chứng kết quả. Đồng thời, cần xử lý các phiên hoặc token được tạo trong thời gian sử dụng; chỉ thay mật khẩu có thể chưa đủ.
+If the workflow requires preventing password reuse after use, there must be a credential change or equivalent mechanism at the target with verified results. At the same time, handle sessions or tokens created during usage; changing only the password may be insufficient.
 
-## 9. Luân chuyển credential mà không tạo ra trạng thái mơ hồ
+## 9. Rotating credentials without creating ambiguous states
 
-Luân chuyển là thay credential theo chính sách hoặc sự kiện, chẳng hạn sau khi một người đã biết mật khẩu không còn quyền, sau khi nghi lộ hoặc khi kết thúc một lần sử dụng cần xử lý.
+Rotation is replacing a credential according to policy or event—for example, after someone who knew the password loses access, after suspected exposure, or after concluding a usage requiring handling.
 
-Một quy trình hợp lý phải phân biệt được các bước:
+A sound workflow must distinguish steps:
 
-1. **Chuẩn bị:** xác định phụ thuộc, phiên đang hoạt động, khả năng phục hồi và cơ chế thay credential được hỗ trợ.
-2. **Thực hiện thay đổi:** dùng cơ chế được quản lý để thay credential tại hệ thống đích và cập nhật đối tượng quản lý tương ứng.
-3. **Xác minh đồng bộ:** kiểm tra credential được quản lý có thể sử dụng theo yêu cầu và trạng thái thu hồi credential cũ phù hợp cơ chế của đích.
-4. **Xác nhận phụ thuộc:** kiểm tra các công cụ hợp lệ đã được cập nhật hoặc đã dùng cơ chế nhận credential phù hợp.
-5. **Ghi nhận kết quả:** lưu sự kiện và trạng thái thành công hoặc lỗi mà không ghi giá trị bí mật.
-6. **Xử lý phần còn lại:** xem xét phiên, token, khóa và khả năng duy trì truy cập đã phát sinh.
+1. **Preparation:** identify dependencies, active sessions, recovery capabilities, and supported credential change mechanisms.
+2. **Execute change:** use a managed mechanism to change the credential at the target system and update the corresponding managed object.
+3. **Verify synchronization:** check that the managed credential works as required and that the old credential's revocation state matches the target's mechanism.
+4. **Confirm dependencies:** check that legitimate tools are updated or already use an appropriate credential-retrieval mechanism.
+5. **Record result:** log the event and success or failure status without recording secret values.
+6. **Handle remaining items:** review sessions, tokens, keys, and generated persistence capabilities.
 
-Thứ tự cập nhật chi tiết phụ thuộc khả năng của nền tảng và cơ chế tích hợp. Điểm cần đạt là không đánh dấu hoàn thành chỉ vì một phía đã thay đổi.
+Detailed update ordering depends on platform capabilities and integration mechanisms. The goal is not marking completion simply because one side changed.
 
-| Trạng thái lỗi | Hệ quả có thể xảy ra | Điều cần xử lý |
+| Failure state | Possible consequence | What needs handling |
 |---|---|---|
-| Vault đã cập nhật nhưng đích chưa thay credential | Credential được quản lý có thể không dùng được; credential cũ vẫn còn hiệu lực | Xác minh trạng thái hai phía và hòa giải theo quy trình |
-| Đích đã thay nhưng vault chưa cập nhật đúng | Người hợp lệ mất đường truy cập được quản lý | Khôi phục khả năng truy cập bằng cơ chế được kiểm soát |
-| Credential mới hoạt động nhưng phụ thuộc chưa cập nhật | Tác vụ hợp lệ thất bại | Xử lý phụ thuộc và theo dõi dịch vụ |
-| Mật khẩu đã thay nhưng phiên cũ tiếp tục tồn tại | Đối tượng vẫn có thể thao tác trong phiên | Dừng hoặc xử lý phiên theo khả năng của hệ thống |
-| Chỉ thay mật khẩu, bỏ sót khóa hoặc token khác | Đường truy cập khác vẫn còn | Kiểm kê và thu hồi đúng loại credential |
+| Vault updated but target did not change credential | Managed credential may be unusable; old credential remains valid | Verify two-sided state and reconcile per workflow |
+| Target changed but vault did not update properly | Legitimate users lose managed access path | Restore accessibility via controlled mechanism |
+| New credential works but dependencies not updated | Legitimate tasks fail | Handle dependencies and monitor services |
+| Password changed but old sessions persist | Subject can still operate inside sessions | Terminate or handle sessions per system capability |
+| Only password changed, missing keys or other tokens | Other access paths remain | Inventory and revoke the right credential types |
 
-Nếu không thể luân chuyển ngay, cần ghi rõ lý do, phạm vi credential có thể đã lộ, giới hạn tạm thời, người chịu trách nhiệm và điều kiện xử lý tiếp. Không nên mô tả trạng thái chưa được xác minh là “đã thu hồi hoàn toàn”.
+If immediate rotation is impossible, document the reason, potentially exposed credential scope, temporary limits, accountable owner, and conditions for follow-up. An unverified state should not be described as "fully revoked".
 
-## 10. Vòng đời tài khoản quản trị dùng chung
+## 10. Lifecycle of a shared admin account
 
-### 10.1. Khi đưa tài khoản vào quản lý
+### 10.1. When onboarding the account into management
 
-Cần xác định quyền hiện có, các người dùng và những nơi credential đã được phân phối. Việc thêm một bản sao mật khẩu vào vault không làm các bản sao cũ mất hiệu lực.
+Identify existing permissions, users, and where credentials have been distributed. Adding a copy of the password to the vault does not invalidate old copies.
 
-Sau khi đã chuẩn bị phụ thuộc và đường phục hồi, cần xử lý credential đã biết từ trước theo kế hoạch phù hợp. Đồng thời, giới hạn đường truy cập và xác nhận khả năng mở phiên, ghi nhận, thu hồi.
+Once dependencies and recovery paths are prepared, handle previously known credentials according to an appropriate plan. Also restrict access paths and confirm capabilities to open sessions, log, and revoke.
 
-### 10.2. Khi thêm hoặc thay đổi người sử dụng
+### 10.2. When adding or changing users
 
-Cấp quyền yêu cầu truy cập theo nhiệm vụ, thay vì gửi credential trực tiếp. Khi một người đổi nhóm, cần xem lại quyền đối với tài khoản dùng chung, các phiên hoặc token liên quan và credential mà họ từng được hiển thị.
+Grant access request rights by task instead of sending credentials directly. When someone changes teams, review access to shared accounts, related sessions or tokens, and credentials previously displayed to them.
 
-Không nên để quyền tích lũy chỉ vì tài khoản đích được nhiều nhóm sử dụng.
+Permissions should not accumulate simply because a target account is used by multiple teams.
 
-### 10.3. Khi một người rời nhiệm vụ hoặc nghỉ việc
+### 10.3. When someone leaves the role or organization
 
-Thu hồi quyền của họ tại PAM hoặc hệ thống nhận dạng là một bước. Cần kiểm tra thêm:
+Revoking their permissions in PAM or the identity system is one step. Also check:
 
-- Họ có từng biết credential còn hiệu lực không?
-- Có phiên đang mở, token hoặc khóa cá nhân nào còn được phép dùng không?
-- Họ có thể tạo principal hoặc đường truy cập khác trong quá trình quản trị không?
-- Credential có đang dùng lại trên tài nguyên khác không?
-- Có phụ thuộc tự động hóa nào gắn với cách truy cập của họ không?
+- Did they ever know a still-valid credential?
+- Are any open sessions, personal tokens, or keys still allowed?
+- Could they have created other principals or access paths during administration?
+- Is the credential reused on other resources?
+- Are any automation dependencies tied to their access method?
 
-Không nhất thiết phải vô hiệu hóa tài khoản đích của cả nhóm trong mọi trường hợp. Cần lựa chọn cách khoanh vùng theo mức rủi ro và khả năng hệ thống, đồng thời bảo đảm quyền sử dụng hợp lệ vẫn được quản lý.
+Disabling the target account for the whole team is not required in every case. Choose containment proportional to risk and system capabilities while ensuring legitimate usage remains managed.
 
-### 10.4. Khi tài khoản không còn cần thiết
+### 10.4. When the account is no longer needed
 
-Xác minh không còn nhiệm vụ hoặc phụ thuộc hợp lệ, bảo toàn bằng chứng cần thiết và loại bỏ các đường xác thực liên quan theo kế hoạch. Nếu tài khoản là thành phần tích hợp sẵn không thể xóa, cần áp dụng trạng thái và giới hạn mà nền tảng hỗ trợ.
+Verify no valid tasks or dependencies remain, preserve necessary evidence, and remove related authentication paths per plan. If the account is a built-in component that cannot be deleted, apply the state and restrictions the platform supports.
 
-Tài khoản phục hồi cần được xem xét theo kịch bản riêng, tránh loại bỏ đường khôi phục cần thiết hoặc để nó trở thành đường quản trị thường ngày không được quan sát.
+Recovery accounts must be reviewed under separate scenarios, avoiding removing needed recovery paths or letting them become unmonitored daily administrative paths.
 
-## 11. Bằng chứng nào giúp truy vết đáng tin cậy?
+## 11. What evidence supports reliable traceability?
 
-Mục tiêu là nối được danh tính cá nhân với phạm vi quyền và hành động trên tài khoản dùng chung.
+The objective is to connect personal identity with permission scope and actions on the shared account.
 
-| Giai đoạn | Bằng chứng nên liên kết |
+| Stage | Evidence to correlate |
 |---|---|
-| Xác thực | Danh tính cá nhân, thời điểm, phương thức và kết quả |
-| Yêu cầu | Tài khoản đích, tài nguyên, mục đích, thời hạn, mã công việc |
-| Quyết định cấp quyền | Policy hoặc người phê duyệt, phạm vi được chấp thuận |
-| Cấp credential hoặc mở phiên | Người nhận, định danh phiên, tài khoản đích, thời điểm |
-| Hoạt động tại đích | Thao tác, tài nguyên bị tác động, kết quả và mã liên kết nếu có |
-| Kết thúc | Trạng thái phiên, quyền và credential sau sử dụng |
-| Luân chuyển hoặc thu hồi | Kết quả thực tế, lỗi nếu có, thời điểm và phụ thuộc liên quan |
+| Authentication | Personal identity, timestamp, method, and result |
+| Request | Target account, resource, purpose, duration, work ticket |
+| Grant decision | Policy or approver, approved scope |
+| Credential issuance or session start | Recipient, session ID, target account, timestamp |
+| Activity at target | Operation, affected resource, result, and correlation ID if present |
+| Termination | State of session, permissions, and credential after use |
+| Rotation or revocation | Actual outcome, errors if any, timestamp, and related dependencies |
 
-Định danh phiên và thời gian nhất quán giúp đối chiếu các nguồn log. Bằng chứng cần được bảo vệ khỏi sửa, xóa trái phép và không chứa giá trị credential. Bản ghi phiên có thể chứa dữ liệu nhạy cảm nên cũng cần giới hạn quyền xem và sử dụng.
+Consistent session identifiers and timestamps help cross-check log sources. Evidence must be protected from unauthorized modification or deletion and must not contain credential values. Session recordings may contain sensitive data and therefore also require viewing and usage restrictions.
 
-Ghi lại tài khoản cá nhân khởi tạo phiên hỗ trợ quy trách nhiệm nhưng không tự chứng minh người đó chủ ý thực hiện mọi hành động. Nếu nghi tài khoản cá nhân hoặc phiên bị chiếm dụng, điều tra phải xem xét thêm ngữ cảnh.
+Recording the individual account that initiated a session aids accountability but does not itself prove that person intended every action. If a personal account or session is suspected compromised, investigations must consider broader context.
 
-Khi log không đủ để phân biệt hai người dùng đồng thời hoặc không quan sát được một đường truy cập, cần ghi nhận mức độ chưa xác định. Không nên suy ra chắc chắn người thao tác chỉ từ danh sách những người được quyền lấy credential.
+When logs cannot distinguish two concurrent users or fail to observe an access path, record the degree of uncertainty. Never infer the actor with certainty solely from the list of people authorized to retrieve the credential.
 
-## 12. Ví dụ: nhóm vận hành dùng tài khoản quản trị của ứng dụng cũ
+## 12. Example: operations team using a legacy application's admin account
 
-Một ứng dụng cũ chỉ có một tài khoản quản trị đầy đủ. Ba kỹ sư nội bộ và một chuyên gia nhà cung cấp có thể cần sử dụng nó. Trước đây, mật khẩu được gửi qua hội thoại và một script bảo trì cũng dùng cùng credential.
+A legacy application has only one full-privilege admin account. Three internal engineers and one vendor specialist may need to use it. Previously, the password was sent via chat and a maintenance script also used the same credential.
 
-### Các vấn đề cần nhận diện
+### Issues to identify
 
-- Không biết những bản sao credential nào còn tồn tại.
-- Tài khoản cung cấp nhiều quyền hơn một số nhiệm vụ hỗ trợ.
-- Nhà cung cấp có thể tiếp tục dùng credential sau khi đợt hỗ trợ kết thúc.
-- Nhật ký ứng dụng chỉ có tài khoản quản trị chung.
-- Đổi mật khẩu ngay có thể làm hỏng script bảo trì.
-- Khóa tài khoản đích có thể làm mọi người mất khả năng xử lý sự cố.
+- Unknown which copies of the credential still exist.
+- The account provides more permissions than some support tasks require.
+- The vendor could continue using the credential after the support engagement ends.
+- Application logs show only the shared admin account.
+- Changing the password immediately could break the maintenance script.
+- Locking the target account could deprive everyone of incident-handling capability.
 
-### Thiết kế chuyển đổi minh họa
+### Illustrative transition design
 
-| Việc cần làm | Kết quả mong muốn |
+| Action item | Desired outcome |
 |---|---|
-| Xác định chủ sở hữu tài khoản và từng người được phép sử dụng | Có trách nhiệm quản lý và danh sách người yêu cầu rõ ràng |
-| Tách script sang danh tính workload phù hợp nếu nền tảng cho phép | Giảm phụ thuộc giữa truy cập con người và tự động hóa |
-| Xử lý credential đã phân phối sau khi chuẩn bị phụ thuộc | Giảm khả năng dùng lại bản sao cũ |
-| Mở phiên qua PAM bằng danh tính cá nhân | Liên kết người khởi tạo với phiên tại đích |
-| Cấp quyền có thời hạn cho nhà cung cấp | Hạn chế truy cập ngoài đợt hỗ trợ |
-| Hạn chế đường đăng nhập ngoài luồng được quản lý | Giảm khả năng dùng credential ngoài kiểm soát |
-| Thu hẹp tác vụ nếu ứng dụng hoặc cơ chế trung gian hỗ trợ | Giảm quyền vượt nhu cầu |
-| Ghi nhận sự kiện ứng dụng và hoạt động phiên | Bổ sung chuỗi bằng chứng |
-| Lập kế hoạch thay ứng dụng hoặc nâng cấp mô hình tài khoản | Có hướng giảm dần ngoại lệ dùng chung |
+| Identify account owner and each authorized user | Clear management accountability and requester list |
+| Separate script onto an appropriate workload identity if platform permits | Reduce dependency between human access and automation |
+| Handle distributed credentials after preparing dependencies | Reduce reuse of old copies |
+| Open sessions via PAM using personal identity | Link initiator to target session |
+| Grant time-bound access for vendor | Restrict access outside support window |
+| Restrict logins outside managed flows | Reduce uncontrolled credential usage |
+| Narrow tasks if application or intermediary supports it | Reduce excessive permissions |
+| Log application events and session activity | Strengthen evidence chain |
+| Plan application replacement or account model upgrade | Provide path to gradually reduce shared exceptions |
 
-Nếu không thể tách quyền chi tiết, nhóm phải ghi nhận giới hạn đó. Phê duyệt một phiên không biến tài khoản toàn quyền thành role chỉ hỗ trợ; các biện pháp bù đắp cần được mô tả đúng khả năng.
+If granular permission separation is impossible, the team must record that limitation. Approving a session does not turn a full-privilege account into a support-only role; compensating controls must be described accurately according to their real capability.
 
-### Một sự kiện cần xử lý
+### An event to handle
 
-Chuyên gia nhà cung cấp kết thúc đợt hỗ trợ. Trong lần làm việc trước, hệ thống buộc phải hiển thị mật khẩu để họ thực hiện một tác vụ chưa được môi giới.
+The vendor specialist concludes their support engagement. During the previous work session, the system had to display the password so they could perform an unbrokered task.
 
-Chỉ xóa quyền vào PAM của chuyên gia chưa đủ để loại bỏ khả năng dùng mật khẩu đã biết. Cần xử lý credential đó tại đích theo kế hoạch, thu hồi các phương tiện xác thực liên quan và xem xét phiên hoặc token còn tồn tại. Đồng thời, kiểm tra tác động đến người dùng hợp lệ và công cụ phụ thuộc.
+Merely removing the specialist's PAM access is insufficient to eliminate use of the known password. Handle that credential at the target per plan, revoke related authentication means, and inspect remaining sessions or tokens. Also verify impact on legitimate users and dependent tools.
 
-Nếu sau đó phát hiện thay đổi không rõ nguồn gốc, cần đối chiếu phiên PAM, log ứng dụng và lịch sử thay đổi. Không nên kết luận người đã checkout gần nhất là thủ phạm khi vẫn có đường đăng nhập trực tiếp hoặc bản sao credential ngoài kiểm soát.
+If an unattributed change is later discovered, correlate PAM sessions, application logs, and change history. Do not conclude the person who most recently checked out the password is the perpetrator when direct login paths or uncontrolled credential copies still exist.
 
-## 13. Kiểm chứng mô hình quản lý
+## 13. Validating the management model
 
-Trong môi trường hoặc đợt diễn tập có phạm vi được cho phép, có thể đánh giá các yêu cầu sau:
+In an authorized test environment or exercise, the following requirements can be evaluated:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Một người không thuộc phạm vi được cấp yêu cầu tài khoản | Bị từ chối và có sự kiện phù hợp |
-| Người hợp lệ mở phiên cho đúng nhiệm vụ | Thành công, có liên kết cá nhân và tài khoản đích |
-| Người dùng thử đi qua đường truy cập ngoài luồng dự kiến | Bị chặn hoặc được xử lý theo policy đã công bố |
-| Hai người cùng dùng tài khoản theo mô hình cho phép | Có thể phân biệt phiên và hoạt động; nếu không cho đồng thời thì giới hạn được thực thi |
-| Một người kết thúc checkout nhưng giữ bản sao mật khẩu | Quy trình xử lý credential tại đích ngăn dùng lại theo mục tiêu đã đặt |
-| Quyền hết hạn khi phiên vẫn mở | Hành vi phiên khớp với cơ chế và mục tiêu được công bố |
-| Luân chuyển thất bại một phía | Không đánh dấu thành công; có cảnh báo và quy trình hòa giải |
-| Một người rời nhiệm vụ | Quyền, credential đã biết, phiên và token liên quan được xử lý phù hợp |
-| Một thao tác cần điều tra | Có thể nối yêu cầu, danh tính, phiên và sự kiện tại đích trong phạm vi được quan sát |
+| Someone outside authorized scope requests the account | Denied with appropriate event logged |
+| Valid user opens session for the right task | Succeeds, with linkage between individual and target account |
+| User attempts access via path outside expected flow | Blocked or handled per published policy |
+| Two people use the account concurrently under permitted model | Sessions and activities distinguishable; if concurrency disallowed, limit enforced |
+| Someone ends checkout while keeping a password copy | Target credential-handling workflow prevents reuse per stated goal |
+| Permissions expire while session remains open | Session behavior matches mechanism and published goal |
+| Rotation fails on one side | Not marked successful; alert and reconciliation workflow triggered |
+| Someone leaves the role | Permissions, known credentials, related sessions, and tokens handled appropriately |
+| An operation requires investigation | Request, identity, session, and target events can be linked within observed scope |
 
-Bảng này là gợi ý kiểm chứng cho người học, không phải tuyên bố các kiểm thử đã được thực hiện trên hệ thống thực tế.
+This table is a validation guide for learners, not a claim that tests have been performed on a live system.
 
-Các chỉ số như số tài khoản đưa vào vault hoặc số lần luân chuyển chỉ phản ánh một phần công việc. Cần quan tâm thêm credential còn bị hiển thị ở đâu, đường đi vòng, khả năng liên kết phiên, kết quả thu hồi và các ngoại lệ chưa được xử lý.
+Metrics such as number of vaulted accounts or rotation counts reflect only part of the work. Also watch where credentials remain exposed, bypass paths, session correlation capability, revocation outcomes, and unhandled exceptions.
 
-## 14. Những cách hiểu cần tránh
+## 14. Pitfalls to avoid
 
-- **“Vault có mật khẩu nên không còn ai truy cập ngoài PAM.”** Các bản sao cũ và đường đăng nhập trực tiếp có thể vẫn hoạt động.
-- **“Người cuối cùng lấy mật khẩu chắc chắn là người gây thay đổi.”** Checkout không tự chứng minh chủ thể của mọi hành động tại đích.
-- **“Check-in nghĩa là credential đã được trả lại hoàn toàn.”** Giá trị bí mật có thể đã được sao chép.
-- **“Đổi mật khẩu là dừng mọi truy cập.”** Phiên, token, khóa hoặc principal mới có thể còn hiệu lực.
-- **“MFA cho tài khoản chung là đủ xác định từng người.”** Cần danh tính cá nhân và liên kết hoạt động, không chỉ một yếu tố được nhiều người dùng.
-- **“Tài khoản chỉ cho người quản trị dùng nên không cần kiểm kê phụ thuộc.”** Script hoặc công cụ có thể đang dùng cùng credential.
-- **“Có ghi hình thì có thể giữ nguyên toàn quyền.”** Ghi nhận không thay thế giới hạn khả năng tác động.
-- **“Chuyển sang tài khoản cá nhân là tự động đạt least privilege.”** Tài khoản cá nhân vẫn có thể có quyền quá rộng hoặc đường nâng quyền gián tiếp.
+- **"The password is in the vault, so nobody accesses outside PAM."** Old copies and direct login paths may still work.
+- **"The last person to check out the password definitely made the change."** Checkout does not itself prove the actor for every action at the target.
+- **"Check-in means the credential has been fully returned."** The secret value may have been copied.
+- **"Changing the password stops all access."** Sessions, tokens, keys, or newly created principals may remain valid.
+- **"MFA on the shared account is enough to identify each person."** Personal identity and activity correlation are needed, not merely a shared factor used by multiple people.
+- **"The account is only for admins, so dependency inventory is unnecessary."** Scripts or tools may be using the same credential.
+- **"With session recording, full privileges can be left intact."** Recording does not replace limiting impact capability.
+- **"Switching to personal accounts automatically achieves least privilege."** Personal accounts can still hold overly broad permissions or indirect elevation paths.
 
-## 15. Tình huống tự luyện
+## 15. Practice scenario
 
-Một nhóm có năm kỹ sư cùng dùng tài khoản `platform-admin`. Mỗi người đăng nhập vault bằng tài khoản cá nhân và có thể xem mật khẩu. Vault chỉ cho một người checkout tại một thời điểm. Hệ thống đích cho phép nhiều phiên đồng thời, có API token riêng và vẫn chấp nhận đăng nhập trực tiếp. Một nhân viên vừa chuyển nhóm.
+A team has five engineers sharing the `platform-admin` account. Each logs into the vault with a personal account and can view the password. The vault allows only one person to check out at a time. The target system allows multiple concurrent sessions, has separate API tokens, and still accepts direct logins. One employee just transferred teams.
 
-Hãy phân tích:
+Analyze:
 
-1. Cơ chế checkout hiện tại có ngăn được mọi truy cập đồng thời không?
-2. Vì sao xóa quyền vào vault của nhân viên chuyển nhóm chưa đủ trong mọi trường hợp?
-3. Cần kiểm kê những credential, phiên và token nào trước khi thu hồi?
-4. Bằng chứng nào cần có để phân biệt các hành động trong hai phiên cùng tài khoản?
-5. Có thể chuyển phần nào sang danh tính cá nhân, role tạm thời hoặc tác vụ hạn chế?
-6. Nếu luân chuyển mật khẩu làm một công cụ hợp lệ ngừng hoạt động, quy trình đã thiếu thông tin gì?
+1. Does the current checkout mechanism prevent all concurrent access?
+2. Why is removing the transferred employee's vault permission insufficient in all cases?
+3. Which credentials, sessions, and tokens need inventorying before revocation?
+4. What evidence is needed to distinguish actions across two sessions of the same account?
+5. What parts can be migrated to personal identities, temporary roles, or restricted tasks?
+6. If password rotation breaks a legitimate tool, what information was the workflow missing?
 
-Gợi ý: bắt đầu từ principal đích, các phương tiện xác thực và mọi đường sử dụng, rồi mới xem giới hạn của checkout. Sau đó xác định người đã biết credential, phụ thuộc tự động hóa và khả năng liên kết hoạt động theo từng phiên.
+Hint: start from the target principal, authentication means, and all usage paths, then examine checkout limitations. Next identify who knew the credential, automation dependencies, and per-session activity linkage capability.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Tài khoản quản trị dùng chung tạo ra thách thức về liên kết cá nhân, giới hạn quyền và thu hồi. Khi nền tảng hỗ trợ, nên chuyển sang danh tính cá nhân hoặc cơ chế cấp quyền theo từng chủ thể và nhiệm vụ.
+Shared admin accounts create challenges in personal attribution, permission restriction, and revocation. When the platform supports it, migrate to personal identities or per-subject, task-bound authorization mechanisms.
 
-Khi phải giữ tài khoản đích dùng chung, cần quản lý toàn bộ luồng sử dụng: xác thực từng người, giới hạn người yêu cầu và tác vụ, kiểm soát credential, hạn chế đường đi vòng, xử lý truy cập đồng thời, ghi nhận bằng chứng và thu hồi có hiệu lực tại đích. PAM có giá trị khi các kiểm soát đó phối hợp được với nhau và các giới hạn còn lại được nhận diện rõ.
+When a shared target account must be retained, manage the entire usage flow: per-person authentication, restricting requesters and tasks, controlling credentials, blocking bypass paths, handling concurrent access, recording evidence, and executing effective revocation at the target. PAM adds value when those controls work together and remaining limitations are clearly recognized.

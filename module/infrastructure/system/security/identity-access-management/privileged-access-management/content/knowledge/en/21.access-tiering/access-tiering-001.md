@@ -1,362 +1,362 @@
 # Tier 0 identity
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong mô hình access tiering của bài này, **Tier 0** là ranh giới chứa những khả năng kiểm soát nền tảng danh tính và những thành phần có thể chi phối khả năng đó. Một **Tier 0 identity** là danh tính có quyền trực tiếp hoặc gián tiếp để quản trị, cấp phát, giả mạo hoặc khôi phục những quyền kiểm soát cốt lõi này.
+In the access tiering model of this lesson, **Tier 0** is the boundary containing the capabilities that control the identity platform and the components that can govern those capabilities. A **Tier 0 identity** is an identity that has direct or indirect permissions to administer, provision, forge, or recover these core controls.
 
-Khái niệm không chỉ giới hạn ở tên một nhóm quản trị. Một tài khoản có thể không mang nhãn “Tier 0” nhưng vẫn có tác động tương đương nếu được sửa nhóm đặc quyền, thay khóa ký xác thực, điều khiển máy chạy dịch vụ danh tính hoặc khôi phục bản sao chứa những bí mật đó.
+The concept is not limited to the name of an administrative group. An account may not carry a “Tier 0” label and still have an equivalent impact if it can modify privileged groups, replace authentication signing keys, control the machine running an identity service, or restore a backup containing those secrets.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt danh tính Tier 0 với một tài khoản quản trị máy chủ thông thường.
-- Xác định quyền trực tiếp, quyền gián tiếp và phụ thuộc quản trị.
-- Thiết kế đường sử dụng danh tính Tier 0 từ máy quản trị tới tài sản đích.
-- Kết hợp PAM, JIT/JEA, MFA và phân tách nhiệm vụ mà không làm mất ranh giới tier.
-- Quản lý credential, workload identity, khôi phục và bằng chứng.
-- Kiểm chứng rằng một hệ thống ở mức tin cậy thấp hơn không thể tự cấp quyền Tier 0.
+- Distinguish a Tier 0 identity from an ordinary server administration account.
+- Identify direct permissions, indirect permissions, and administrative dependencies.
+- Design the usage path of a Tier 0 identity from the administrative workstation to the target asset.
+- Combine PAM, JIT/JEA, MFA, and separation of duties without breaking tier boundaries.
+- Manage credentials, workload identities, recovery, and evidence.
+- Verify that a system at a lower trust level cannot grant itself Tier 0 privileges.
 
-## 1. Tier 0 mô tả điều gì?
+## 1. What does Tier 0 describe?
 
-Tiering phân tách những miền quản trị để sự cố ở một nơi không dễ trở thành quyền kiểm soát toàn bộ nền tảng danh tính.
+Tiering separates administrative domains so that an incident in one place does not easily turn into control over the entire identity platform.
 
-Trong cách dùng của bài:
+In the usage of this lesson:
 
-- Tier 0 tập trung vào quyền kiểm soát danh tính, xác thực và phân quyền nền tảng.
-- Những tier hoặc miền khác chứa các loại tài sản, ứng dụng và endpoint có ranh giới quản trị riêng.
-- Số tier, tên gọi và mapping cụ thể do tổ chức định nghĩa theo kiến trúc thực tế.
+- Tier 0 focuses on control over identity, authentication, and core authorization.
+- Other tiers or domains contain asset types, applications, and endpoints with their own administrative boundaries.
+- The number of tiers, naming, and specific mapping are defined by the organization based on actual architecture.
 
-Không có một nhãn số duy nhất tự mô tả đầy đủ mọi môi trường. Với hạ tầng cloud hoặc hybrid, cần xét control plane và đường kiểm soát thực tế thay vì ép mọi dịch vụ vào một sơ đồ chỉ dựa trên loại máy.
+There is no single numeric label that fully describes every environment. For cloud or hybrid infrastructure, the control plane and actual control paths must be evaluated rather than forcing every service into a diagram based solely on machine type.
 
-### Hậu quả khác với phạm vi tài sản đơn lẻ
+### Consequences differ from a single-asset scope
 
-Một tài khoản quản trị ứng dụng có thể sửa cấu hình của ứng dụng đó. Một danh tính có thể cấp credential cho người quản trị nền tảng hoặc thay chính sách xác thực có thể mở đường tới rất nhiều ứng dụng.
+An application administration account can modify the configuration of that application. An identity that can issue credentials for platform administrators or change authentication policies can open a path to very many applications.
 
-Vì vậy, Tier 0 có thể được nhận diện bằng câu hỏi:
+Therefore, Tier 0 can be identified by the question:
 
-> Nếu danh tính này hoặc thành phần mà nó điều khiển bị chiếm quyền, kẻ tấn công có thể kiểm soát việc ai được xác thực, ai có quyền hoặc cách phục hồi quyền kiểm soát không?
+> If this identity or a component it controls is compromised, can an attacker control who gets authenticated, who has permissions, or how control is recovered?
 
-Câu hỏi cần được trả lời bằng quyền và đường tác động cụ thể, không chỉ bằng mức quan trọng kinh doanh của hệ thống.
+The question must be answered using concrete permissions and impact paths, not just the business criticality of the system.
 
-## 2. Tier 0 identity khác Tier 0 asset
+## 2. Tier 0 identity vs. Tier 0 asset
 
-| Khái niệm | Ví dụ khái niệm | Điều cần đánh giá |
+| Concept | Conceptual example | What needs to be evaluated |
 |---|---|---|
-| Danh tính con người | Tài khoản quản trị nền tảng directory | Quyền hiệu lực, thiết bị sử dụng, quy trình kích hoạt |
-| Workload identity | Danh tính dịch vụ đồng bộ hoặc tự động hóa | Quyền, runtime, credential và nguồn có thể điều khiển nó |
-| Tài sản | Máy hoặc dịch vụ điều khiển nền tảng danh tính | Ai có thể sửa hệ điều hành, cấu hình hoặc dữ liệu |
-| Credential hoặc khóa | Khóa ký, credential đặc quyền, thông tin phục hồi | Ai có thể lấy, sử dụng, thay hoặc phục hồi |
-| Control plane | Hệ thống quản lý có thể điều khiển các tài sản trên | Đường quản trị, role và khả năng tự nâng quyền |
+| Human identity | Core directory administration account | Effective permissions, device used, activation workflow |
+| Workload identity | Synchronization or automation service identity | Permissions, runtime, credentials, and sources that can control it |
+| Asset | Machine or service controlling the identity platform | Who can modify the OS, configuration, or data |
+| Credential or key | Signing key, privileged credential, recovery material | Who can retrieve, use, replace, or recover it |
+| Control plane | Management system that can control the assets above | Administrative paths, roles, and self-escalation capabilities |
 
-Một máy được phân loại Tier 0 không có nghĩa mọi tài khoản đọc một log đã được lọc từ máy đó đều có quyền Tier 0. Ngược lại, người không đăng nhập trực tiếp vào máy vẫn có thể kiểm soát nó qua một hệ thống quản lý.
+A machine classified as Tier 0 does not mean every account reading a filtered log from that machine has Tier 0 permissions. Conversely, someone who does not log on directly to the machine may still control it through a management system.
 
-Cần ghi rõ **khả năng nào** khiến danh tính nằm trong phạm vi Tier 0.
+You must record **which capability** places an identity within Tier 0 scope.
 
-### Ví dụ xuyên suốt
+### Running example
 
-Lan có tài khoản cá nhân thông thường, một danh tính vận hành ứng dụng và một danh tính chuyên trách quản trị nền tảng danh tính.
+Lan has a regular personal account, an application operations identity, and a dedicated identity for administering the identity platform.
 
-Danh tính chuyên trách chỉ được sử dụng từ máy quản trị đáp ứng ranh giới tin cậy tương ứng. Nó không dùng để duyệt email, hỗ trợ máy người dùng hoặc đăng nhập máy chủ ứng dụng.
+The dedicated identity is only used from an administrative machine that meets the corresponding trust boundary. It is not used for browsing email, supporting user devices, or logging into application servers.
 
-Khi Lan có công việc hợp lệ, PAM kích hoạt một vai trò hẹp theo thời hạn. Không mặc định tài khoản đó phải luôn giữ quyền quản trị cao nhất.
+When Lan has legitimate work, PAM activates a narrow, time-limited role. That account is not assumed to hold the highest administrative privileges at all times.
 
-## 3. Nhận diện khả năng kiểm soát Tier 0
+## 3. Identifying Tier 0 control capabilities
 
-Một số nhóm khả năng cần được đánh giá gồm:
+Groups of capabilities that need to be evaluated include:
 
-- Quản lý nhóm hoặc role điều khiển nền tảng danh tính.
-- Thay chính sách xác thực, federation hoặc phân quyền nền tảng.
-- Thêm credential vào một danh tính có quyền cao.
-- Đặt lại hoặc khôi phục credential của tài khoản đặc quyền.
-- Điều khiển hệ điều hành hoặc runtime của dịch vụ danh tính.
-- Truy cập khóa ký hoặc bí mật có thể tạo bằng chứng xác thực được tin cậy.
-- Thay đổi cơ chế cấp chứng thư dùng cho xác thực quản trị.
-- Khôi phục bản sao có chứa dữ liệu hoặc bí mật đủ để kiểm soát danh tính.
-- Điều khiển một dịch vụ quản lý có thể đẩy mã hoặc cấu hình tới các tài sản trên.
+- Managing groups or roles that control the identity platform.
+- Changing authentication, federation, or core authorization policies.
+- Adding credentials to a highly privileged identity.
+- Resetting or recovering credentials of privileged accounts.
+- Controlling the operating system or runtime of an identity service.
+- Accessing signing keys or secrets that can mint trusted authentication evidence.
+- Changing the certificate issuance mechanism used for administrative authentication.
+- Restoring backups containing sufficient data or secrets to control identity.
+- Controlling a management service that can push code or configuration to the assets above.
 
-Mỗi khả năng phụ thuộc vào cấu hình và phạm vi thực tế. Không phải mọi CA, mọi công cụ backup hoặc mọi dịch vụ đồng bộ đều mặc nhiên có cùng tác động.
+Each capability depends on actual configuration and scope. Not every CA, every backup tool, or every synchronization service automatically carries the same impact.
 
-### Các ví dụ có điều kiện
+### Conditional examples
 
-| Thành phần hoặc quyền | Vì sao có thể thuộc ranh giới Tier 0? | Cần kiểm chứng gì? |
+| Component or permission | Why might it belong to the Tier 0 boundary? | What needs to be verified? |
 |---|---|---|
-| Quản trị directory nền tảng | Có thể sửa danh tính và quyền cốt lõi | Quyền hiệu lực và scope |
-| Federation signing key | Có thể ảnh hưởng bằng chứng xác thực mà bên khác tin | Trust, audience và điều kiện chấp nhận |
-| Hệ thống cấp chứng thư xác thực | Có thể cấp hoặc làm thay đổi credential được tin cậy | Template, enrollment, quyền ký và mapping |
-| Hypervisor hoặc nền tảng hosting | Có thể điều khiển runtime hoặc ổ đĩa của máy danh tính | Quyền quản trị thực tế và ranh giới bảo vệ |
-| Backup/recovery | Có thể phục hồi hoặc đọc dữ liệu danh tính nhạy cảm | Nội dung backup, khóa giải mã và quyền restore |
-| Công cụ quản lý endpoint | Có thể thực thi lệnh với quyền cao trên máy danh tính | Máy nào chịu quản lý và ai được ra lệnh |
-| PAM hoặc vault | Có thể phát hoặc sửa quyền truy cập Tier 0 | Secret, connector và control plane liên quan |
+| Core directory administration | Can modify core identities and permissions | Effective permissions and scope |
+| Federation signing key | Can affect authentication assertions trusted by other parties | Trust, audience, and acceptance conditions |
+| Authentication certificate issuance system | Can issue or alter trusted credentials | Templates, enrollment, signing permissions, and mapping |
+| Hypervisor or hosting platform | Can control the runtime or disk of an identity machine | Actual administrative permissions and protection boundaries |
+| Backup/recovery | Can restore or read sensitive identity data | Backup contents, decryption keys, and restore permissions |
+| Endpoint management tool | Can execute commands with high privilege on an identity machine | Which machines are managed and who can issue commands |
+| PAM or vault | Can issue or modify Tier 0 access | Secrets, connectors, and related control planes |
 
-Không dừng ở nhãn sản phẩm. Cùng một loại công cụ có thể có phạm vi rất khác trong hai tổ chức.
+Do not stop at product labels. The same type of tool can have a very different scope across two organizations.
 
-## 4. Quyền gián tiếp quan trọng như quyền trực tiếp
+## 4. Indirect permissions matter as much as direct permissions
 
-Một người không nằm trong nhóm quản trị directory nhưng được sửa thành viên nhóm đó có một đường tăng quyền cần được xử lý.
+Someone who is not in the directory administrators group but can modify membership of that group has an escalation path that must be addressed.
 
-Tương tự, một tài khoản không đọc được secret trong vault nhưng có thể sửa connector để đưa secret tới nơi khác đang có một đường kiểm soát nhạy cảm.
+Similarly, an account that cannot read a secret in a vault but can modify a connector to route that secret elsewhere holds a sensitive control path.
 
-### Đồ thị kiểm soát
+### Control graph
 
 ```mermaid
 flowchart LR
-    U[Danh tính quản lý công cụ] -->|sửa policy hoặc thực thi lệnh| M[Control plane quản lý]
-    M -->|điều khiển| H[Máy chạy dịch vụ danh tính]
-    H -->|truy cập cấu hình hoặc bí mật| I[Nền tảng danh tính]
-    B[Danh tính backup] -->|đọc hoặc restore dữ liệu có giá trị| I
-    P[Danh tính quản trị PAM] -->|phát hoặc thay quyền truy cập| I
+    U[Tool management identity] -->|modifies policy or executes commands| M[Management control plane]
+    M -->|controls| H[Machine running identity service]
+    H -->|accesses configuration or secrets| I[Identity platform]
+    B[Backup identity] -->|reads or restores high-value data| I
+    P[PAM administration identity] -->|issues or changes access rights| I
 ```
 
-Sơ đồ không khẳng định mọi đường luôn tồn tại. Nó minh họa những cạnh cần được xác minh khi phân loại.
+The diagram does not claim every path always exists. It illustrates edges that must be verified during classification.
 
-Một cạnh “đọc trạng thái” khác một cạnh “thực thi mã”. Một hệ thống chỉ nhận log một chiều, không điều khiển ngược nguồn, không tự có quyền tương đương hệ thống quản lý có khả năng chạy lệnh.
+A “read state” edge differs from an “execute code” edge. A system that only receives one-way logs without controlling the source back does not automatically hold permissions equivalent to a management system capable of running commands.
 
-### Tránh mở rộng nhãn tới mọi phụ thuộc
+### Avoid extending the label to every dependency
 
-DNS, đồng bộ thời gian, log và mạng đều có thể là phụ thuộc quan trọng. Nhưng không nên kết luận mọi dịch vụ có kết nối tới Tier 0 đều có đầy đủ quyền Tier 0.
+DNS, time synchronization, logging, and networking can all be critical dependencies. However, one should not conclude that every service with connectivity to Tier 0 has full Tier 0 privileges.
 
-Cần đánh giá loại tương tác, cơ chế xác thực, dữ liệu, khả năng sửa hoặc thực thi và hậu quả thực tế. Mục tiêu là tìm đường kiểm soát có ý nghĩa, không làm danh mục Tier 0 trở thành một nhãn không phân biệt.
+It is necessary to evaluate the interaction type, authentication mechanism, data, ability to modify or execute, and actual consequences. The goal is to find meaningful control paths, not to turn the Tier 0 inventory into an indiscriminate label.
 
-## 5. Nguyên tắc nguồn quản trị phải có mức tin cậy phù hợp
+## 5. The principle that the administrative source must have an appropriate trust level
 
-Một hệ thống không nên được quản trị từ nguồn mà khi nguồn đó bị xâm nhập, kẻ tấn công có thể chiếm quyền của hệ thống nhạy cảm hơn.
+A system should not be administered from a source where, if that source is compromised, an attacker could take control of a more sensitive system.
 
-Với Tier 0, nguồn bao gồm nhiều lớp:
+For Tier 0, the source spans multiple layers:
 
-- Thiết bị người quản trị sử dụng.
-- Hệ điều hành và công cụ trên thiết bị.
-- Nguồn cài đặt, cập nhật và cấu hình.
-- Hệ thống quản lý endpoint.
-- IdP hoặc cơ chế xác thực.
-- PAM, broker, vault và đường phê duyệt.
-- Runtime hoặc hosting của thành phần trung gian.
-- Cơ chế khôi phục.
+- The device used by the administrator.
+- The operating system and tools on the device.
+- Installation, update, and configuration sources.
+- The endpoint management system.
+- The IdP or authentication mechanism.
+- PAM, broker, vault, and approval paths.
+- The runtime or hosting of intermediate components.
+- Recovery mechanisms.
 
-Một máy nhảy được đặt tên “Tier 0” nhưng được quản trị bởi công cụ ở miền tin cậy thấp hơn vẫn có thể tạo đường kiểm soát ngược.
+A jump host named “Tier 0” that is administered by a tool in a lower trust domain can still create a reverse control path.
 
-### Không đưa danh tính Tier 0 xuống máy kém tin cậy
+### Do not bring Tier 0 identities down to less trusted machines
 
-Đăng nhập tài khoản Tier 0 vào máy ứng dụng hoặc máy người dùng để sửa một lỗi nhỏ có thể làm lộ phiên, token hoặc khả năng sử dụng credential.
+Logging a Tier 0 account onto an application machine or user workstation to fix a minor issue can expose sessions, tokens, or credential usage capabilities.
 
-Ngay cả khi private key được bảo vệ trong phần cứng, endpoint bị kiểm soát vẫn có thể tạo rủi ro cho phiên và thao tác. Không coi việc không xuất được private key là đủ để dùng tài khoản ở mọi nơi.
+Even when a private key is hardware-protected, a compromised endpoint can still pose risks to the session and operations. Do not treat a non-exportable private key as sufficient justification to use the account everywhere.
 
-Dùng danh tính phù hợp tier và nhiệm vụ. Nếu cần hỗ trợ tài sản khác, chọn tài khoản và đường truy cập được thiết kế cho tài sản đó.
+Use an identity matching the tier and task. If another asset needs support, choose an account and access path designed for that asset.
 
-## 6. Tách danh tính và môi trường làm việc
+## 6. Separating identities and working environments
 
-Một người có thể được giao nhiều trách nhiệm nhưng không nên dùng cùng một phiên và cùng ngữ cảnh cho mọi mức quyền.
+One person may be assigned multiple responsibilities, but should not use the same session and context for every privilege level.
 
-| Nhu cầu | Cách tách cần xem xét |
+| Need | Separation to consider |
 |---|---|
-| Email, web và công việc thường ngày | Danh tính và môi trường không dùng quyền Tier 0 |
-| Vận hành ứng dụng | Danh tính, scope và máy hoặc phiên quản trị phù hợp |
-| Quản trị nền tảng danh tính | Danh tính chuyên trách, thiết bị và đường truy cập có kiểm soát |
-| Emergency | Danh tính và quy trình riêng được bảo vệ, kiểm thử |
+| Email, web, and daily work | Identity and environment that do not use Tier 0 privileges |
+| Application operations | Appropriate identity, scope, and administrative machine or session |
+| Identity platform administration | Dedicated identity, device, and controlled access path |
+| Emergency | Separate identity and procedure that are protected and tested |
 
-Số tài khoản không phải thước đo duy nhất. Có nhiều tên đăng nhập nhưng cùng dùng trên một endpoint không tin cậy không tạo ranh giới đủ mạnh.
+Account count is not the sole metric. Having multiple login names all used on an untrusted endpoint does not create a sufficiently strong boundary.
 
-### Browser profile không phải ranh giới hệ điều hành
+### A browser profile is not an OS boundary
 
-Tách profile hoặc tab có thể giúp giảm nhầm lẫn, nhưng không tự ngăn mã ở cấp hệ điều hành tiếp cận hoặc điều khiển phiên.
+Separating profiles or tabs can help reduce confusion, but does not by itself prevent OS-level code from accessing or controlling the session.
 
-Một máy ảo quản trị chạy trên host bị kiểm soát cũng cần được đánh giá theo quyền của host đối với guest và tương tác người dùng. Không mặc định một cửa sổ VM biến máy cá nhân thành nguồn đủ tin cậy cho Tier 0.
+An administrative virtual machine running on a compromised host must also be evaluated based on the host's control over the guest and user interactions. Do not assume a VM window turns a personal machine into a sufficiently trusted source for Tier 0.
 
-### Danh tính không được dựa vào tên hiển thị
+### Identities must not rely on display names
 
-Dùng định danh ổn định và nguồn danh tính có thẩm quyền để liên kết tài khoản với người chịu trách nhiệm. Không ghép tài khoản quản trị chỉ bằng tên hoặc email tự khai.
+Use stable identifiers and an authoritative identity source to link accounts to accountable individuals. Do not match administrative accounts solely by self-declared names or emails.
 
-Lịch sử audit cần phân biệt danh tính thông thường, danh tính đặc quyền và tài khoản đích dù chúng thuộc cùng một người.
+Audit history must distinguish regular identities, privileged identities, and target accounts even when they belong to the same person.
 
-## 7. PAM bảo vệ Tier 0 như thế nào?
+## 7. How does PAM protect Tier 0?
 
-PAM có thể quản lý eligibility, approval, JIT/JEA, credential, phiên và bằng chứng. Đối với Tier 0, chính các thành phần PAM có khả năng cấp hoặc điều khiển quyền cũng nằm trong đường tin cậy cần bảo vệ.
+PAM can manage eligibility, approval, JIT/JEA, credentials, sessions, and evidence. For Tier 0, the PAM components capable of granting or controlling access also lie inside the trust path that must be protected.
 
-### Tách các khả năng quản trị PAM
+### Separating PAM administrative capabilities
 
-Những quyền sau có tác động khác nhau:
+The following permissions have different impacts:
 
-- Xem danh mục tài sản.
-- Yêu cầu quyền Tier 0.
-- Phê duyệt yêu cầu.
-- Sửa role hoặc membership.
-- Sửa connector và tài khoản đích.
-- Đọc hoặc phát credential.
-- Thay chính sách và cơ chế ghi bằng chứng.
-- Khôi phục vault hoặc broker.
+- Viewing the asset inventory.
+- Requesting Tier 0 access.
+- Approving requests.
+- Modifying roles or membership.
+- Modifying connectors and target accounts.
+- Reading or issuing credentials.
+- Changing policies and evidence-recording mechanisms.
+- Restoring the vault or broker.
 
-Không gom chúng vào một vai trò rộng chỉ để tiện vận hành. Đánh giá khả năng người sửa policy tự cấp quyền hoặc thay đường thực thi.
+Do not bundle them into a single broad role merely for operational convenience. Evaluate whether someone who modifies policies can grant themselves access or alter the execution path.
 
-### JIT không làm mọi capability trở nên ít rủi ro
+### JIT does not make every capability low-risk
 
-Một grant 10 phút có thể cho phép tạo credential dài hạn, thêm người vào nhóm đặc quyền hoặc thay cấu hình federation. Tác động có thể tồn tại sau khi grant hết hạn.
+A 10-minute grant may allow creating long-lived credentials, adding someone to a privileged group, or changing federation settings. The impact can persist after the grant expires.
 
-Vì vậy:
+Therefore:
 
-- Chọn capability hẹp nhất đáp ứng công việc.
-- Phân biệt đọc trạng thái, sửa cấu hình và thay quyền.
-- Chốt scope và phiên bản yêu cầu.
-- Đánh giá tác động bền vững của thao tác.
-- Kiểm tra thay đổi thực tế và quyền phát sinh sau công việc.
+- Choose the narrowest capability that fulfills the task.
+- Distinguish reading state, modifying configuration, and changing permissions.
+- Lock down the scope and revision of the request.
+- Assess the persistent impact of the operation.
+- Verify actual changes and resulting permissions after the task.
 
-JEA hoặc command broker chỉ có giá trị khi thực sự giới hạn thao tác tại điểm thực thi. Một role hẹp trên giao diện không sửa được một tài khoản đích quá rộng nếu người dùng vẫn tiếp cận được toàn bộ quyền đó.
+JEA or a command broker is only valuable when it genuinely constrains operations at the point of execution. A narrow role in the UI does not fix an overly broad target account if the user can still reach all of those permissions.
 
-### Approval không bù cho đường quản trị yếu
+### Approval does not compensate for a weak administrative path
 
-Hai người duyệt một phiên không làm máy nguồn bị xâm nhập trở thành đáng tin. Approval xác nhận nhu cầu và phạm vi; xác thực, thiết bị và ranh giới tier vẫn phải đáp ứng điều kiện riêng.
+Two people approving a session does not make a compromised source machine trustworthy. Approval validates need and scope; authentication, device, and tier boundaries must still meet their own conditions.
 
-## 8. Xác thực, credential và vòng đời phiên
+## 8. Authentication, credentials, and session lifecycle
 
-Danh tính Tier 0 cần phương thức xác thực và quy trình đăng ký, khôi phục phù hợp với tác động. Một luồng passwordless có khả năng chống phishing có thể là một thành phần, nhưng không thay thế bảo vệ endpoint hoặc session.
+Tier 0 identities require authentication methods and enrollment and recovery processes commensurate with their impact. A phishing-resistant passwordless flow can be one component, but does not replace endpoint or session protection.
 
-Cần xác định:
+It is necessary to define:
 
-- Ai được đăng ký hoặc thay authenticator.
-- Có đường fallback nào.
-- Khi nào cần xác thực mới hoặc step-up.
-- Bằng chứng được dùng cho hành động nào và trong bao lâu.
-- Ai được khôi phục hoặc đặt lại credential.
-- Khi bị đình chỉ, những phiên và grant nào phải thu hồi.
+- Who is allowed to enroll or change authenticators.
+- What fallback paths exist.
+- When fresh authentication or step-up is required.
+- Which actions the evidence is valid for and for how long.
+- Who is allowed to recover or reset credentials.
+- Upon suspension, which sessions and grants must be revoked.
 
-### Không dùng lại credential giữa các ranh giới
+### Do not reuse credentials across boundaries
 
-Dùng chung mật khẩu hoặc khóa cho Tier 0 và máy ứng dụng làm tăng khả năng một sự cố ở nơi khác ảnh hưởng nền tảng danh tính.
+Sharing passwords or keys between Tier 0 and application machines increases the likelihood that an incident elsewhere affects the identity platform.
 
-Với credential được quản lý trong vault, tách scope và thẩm quyền truy cập. Với khóa hoặc chứng thư, quản lý cấp phát, mục đích, thời hạn và thu hồi.
+For credentials managed in a vault, separate scope and access authority. For keys or certificates, manage issuance, purpose, lifetime, and revocation.
 
-Không ghi secret vào lệnh, script, ticket, log hoặc bản ghi phiên chỉ để thuận tiện chẩn đoán.
+Do not record secrets in commands, scripts, tickets, logs, or session recordings merely for diagnostic convenience.
 
-### Thu hồi nhiều lớp
+### Multi-layer revocation
 
-Disable danh tính tại IdP hoặc directory có thể ngăn một số lần xác thực mới nhưng chưa chắc đóng:
+Disabling an identity at the IdP or directory may block some new authentications, yet may not necessarily close:
 
-- Session PAM.
-- Token federation.
-- Credential lease.
-- Grant JIT.
-- Kết nối đích đang hoạt động.
-- Quyền mới được tạo trong lúc có grant.
+- PAM sessions.
+- Federation tokens.
+- Credential leases.
+- JIT grants.
+- Active target connections.
+- New permissions created while the grant was active.
 
-Quy trình thu hồi cần kiểm chứng từng lớp và lưu phần còn tồn đọng. Không ghi “đã hoàn tất” chỉ vì một thuộc tính tài khoản đã đổi.
+The revocation workflow must verify each layer and record any remaining items. Do not mark “completed” just because an account attribute changed.
 
-## 9. Workload identity trong Tier 0
+## 9. Workload identities in Tier 0
 
-Tier 0 không chỉ có người dùng. Dịch vụ đồng bộ, tự động hóa, cấp chứng thư hoặc khôi phục có thể dùng danh tính máy với quyền nhạy cảm.
+Tier 0 is not limited to human users. Synchronization, automation, certificate issuance, or recovery services may use machine identities with sensitive permissions.
 
-Cần kiểm kê:
+It is necessary to inventory:
 
-- Danh tính và chủ sở hữu.
-- Quyền, scope và lý do cần quyền.
-- Runtime nào sử dụng.
-- Ai có thể sửa mã, cấu hình hoặc pipeline triển khai.
-- Nơi giữ credential hoặc cơ chế cấp token.
-- Thời hạn, luân chuyển và thu hồi.
-- Bằng chứng hoạt động và cảnh báo.
+- Identity and owner.
+- Permissions, scope, and justification for needing the permissions.
+- Which runtime uses it.
+- Who can modify the code, configuration, or deployment pipeline.
+- Where credentials are held or the token issuance mechanism.
+- Lifetime, rotation, and revocation.
+- Operational evidence and alerting.
 
-Nếu một pipeline ở miền tin cậy thấp hơn có thể sửa mã của dịch vụ có quyền Tier 0, đường triển khai đó là một phụ thuộc quản trị cần xử lý.
+If a pipeline in a lower trust domain can modify the code of a service with Tier 0 permissions, that deployment path is an administrative dependency that must be addressed.
 
-### Không dùng danh tính con người cho job nền
+### Do not use human identities for background jobs
 
-Một job không nên giữ token tương tác của quản trị viên để dùng vô thời hạn hoặc dựa vào việc người đó chấp thuận push theo lịch.
+A job should not hold an administrator's interactive token for indefinite use or rely on that person approving scheduled pushes.
 
-Dùng danh tính workload phù hợp, quyền hẹp và cơ chế credential có vòng đời rõ. Việc con người phê chuẩn một thay đổi và việc job xác thực lúc chạy là hai lớp khác nhau.
+Use an appropriate workload identity, narrow permissions, and a credential mechanism with a clear lifecycle. A human approving a change and a job authenticating at runtime are two separate layers.
 
-### Credential ngắn hạn vẫn cần scope đúng
+### Short-lived credentials still require proper scope
 
-Token hết hạn nhanh không an toàn nếu cho phép tạo một quyền lâu dài ngoài phạm vi. Đánh giá cả khả năng được cấp cho workload và những quyền bền vững nó có thể tạo.
+A fast-expiring token is not safe if it allows creating a long-lived out-of-scope permission. Evaluate both the capabilities granted to the workload and the persistent permissions it can create.
 
-## 10. Control plane hỗ trợ có thể mở đường vào Tier 0
+## 10. Supporting control planes can open paths into Tier 0
 
-### Quản lý endpoint và EDR
+### Endpoint management and EDR
 
-Một console có quyền chạy lệnh hoặc đẩy policy tới máy Tier 0 cần được bảo vệ theo khả năng đó. Không tắt EDR để giữ “cô lập tier”; hãy thiết kế control plane, vai trò và đường quản lý phù hợp.
+A console with permissions to run commands or push policies to Tier 0 machines must be protected according to that capability. Do not disable EDR to preserve “tier isolation”; design appropriate control planes, roles, and management paths.
 
-Đánh giá những tài khoản có thể thêm ngoại lệ, vô hiệu agent hoặc sử dụng remote response. Tài khoản chỉ đọc alert không mặc nhiên có cùng quyền với tài khoản thực thi lệnh.
+Evaluate accounts that can add exclusions, disable agents, or use remote response. An alert-read-only account does not automatically share the same permissions as a command-execution account.
 
-### Hosting và ảo hóa
+### Hosting and virtualization
 
-Nếu nền tảng hosting có thể đọc ổ đĩa, sửa runtime hoặc chụp và phục hồi máy danh tính, quyền của nó cần được xem trong đồ thị kiểm soát.
+If the hosting platform can read disks, modify the runtime, or snapshot and restore an identity machine, its permissions must be included in the control graph.
 
-Không chỉ bảo vệ tài khoản guest mà bỏ qua người quản trị host. Cách giảm rủi ro phụ thuộc khả năng kỹ thuật và mức bảo vệ của kiến trúc.
+Do not protect only guest accounts while overlooking host administrators. Risk mitigation depends on technical capabilities and the architecture's protection level.
 
-### Backup và recovery
+### Backup and recovery
 
-Backup của hệ thống danh tính có thể chứa dữ liệu và secret nhạy cảm. Quyền đọc, giải mã, thay nội dung hoặc restore có tác động khác nhau và đều cần được đánh giá.
+Backups of an identity system may contain sensitive data and secrets. Read, decryption, content-modification, and restore permissions have different impacts and all require evaluation.
 
-Mã hóa backup không đủ nếu cùng một tài khoản có thể lấy cả bản sao và khóa giải mã. Quy trình phục hồi cũng có thể tạo một bản sao nền tảng danh tính ngoài môi trường được quản lý nếu không kiểm soát.
+Encrypting backups is insufficient if the same account can obtain both the backup copy and the decryption key. Recovery procedures can also create a replica of the identity platform outside the managed environment if uncontrolled.
 
-### Log và bằng chứng
+### Logs and evidence
 
-Đẩy log một chiều tới kho có kiểm soát không tự cấp quyền điều khiển nguồn cho kho đó. Tuy nhiên, một agent hoặc connector nhận lệnh ngược cần được đánh giá theo khả năng thực tế.
+Pushing logs one-way to a controlled repository does not automatically grant that repository control over the source. However, an agent or connector that accepts inbound commands must be evaluated based on actual capabilities.
 
-Phân biệt luồng dữ liệu quan sát với luồng quản trị để tránh vừa bỏ sót đường kiểm soát, vừa phân loại quá rộng.
+Separate observability data flows from administrative control flows to avoid both missing control paths and overly broad classification.
 
-## 11. Mạng và đường truy cập
+## 11. Network and access paths
 
-Tiering không chỉ là chia subnet, nhưng chính sách mạng có thể giúp giới hạn những đường sử dụng quyền.
+Tiering is not just subnet segmentation, but network policy can help restrict paths where permissions are exercised.
 
-Một thiết kế có thể:
+A design may:
 
-- Chỉ cho phép quản trị qua máy và broker được chấp nhận.
-- Giới hạn cổng, endpoint và giao thức cần thiết.
-- Chặn truy cập quản trị trực tiếp ngoài đường được thiết kế khi khả thi.
-- Tách đường quản trị khỏi lưu lượng ứng dụng.
-- Quản lý egress cho cập nhật, thời gian và dịch vụ hỗ trợ.
-- Kiểm chứng TLS, danh tính dịch vụ và nguồn cấu hình.
+- Allow administration only through approved machines and brokers.
+- Restrict required ports, endpoints, and protocols.
+- Block direct administrative access outside the designed path where feasible.
+- Separate administrative paths from application traffic.
+- Manage egress for updates, time, and supporting services.
+- Verify TLS, service identities, and configuration sources.
 
-Có tuyến mạng không đồng nghĩa có quyền, và chặn một cổng không thay thế authorization. Cần kiểm thử các đường API, agent, local console hoặc recovery ngoài phiên PAM thông thường.
+Having a network route does not equal having permissions, and blocking a port does not replace authorization. API, agent, local console, or recovery paths outside normal PAM sessions must be tested.
 
-### Không cho nhãn tier tự tạo quyền
+### Do not let tier labels self-grant permissions
 
-Một máy mang tag `tier0` không được tự chọn mọi role Tier 0. Nhãn tài sản và thiết bị phải đến từ nguồn có kiểm soát; quyền sửa nhãn cũng cần được quản trị.
+A machine tagged `tier0` must not self-select arbitrary Tier 0 roles. Asset and device labels must come from a controlled source; permission to modify labels also needs governance.
 
-Nếu asset group dựa trên tag được dùng để cấp quyền, thay đổi tag có thể thay đổi scope của grant. Chốt và kiểm tra phạm vi theo cơ chế được thiết kế.
+If tag-based asset groups are used to grant access, changing a tag can alter the scope of a grant. Lock down and verify scope through the designed mechanism.
 
-## 12. Khôi phục và emergency access
+## 12. Recovery and emergency access
 
-Hệ thống danh tính có thể gặp sự cố khiến đường đăng nhập bình thường không hoạt động. Tier 0 cần một kế hoạch phục hồi đã kiểm thử, không chỉ một tài khoản dự phòng được cất đâu đó.
+Identity systems can experience outages where normal sign-in paths fail. Tier 0 requires a tested recovery plan, not just a backup account stashed somewhere.
 
-Kế hoạch cần xác định:
+The plan must specify:
 
-- Ai được kích hoạt.
-- Bằng chứng và thẩm quyền cần có.
-- Credential hoặc vật liệu phục hồi được giữ ở đâu.
-- Thiết bị và môi trường dùng để phục hồi.
-- Cách ghi bằng chứng khi dịch vụ trung tâm không sẵn sàng.
-- Những quyền được mở và thời hạn.
-- Cách luân chuyển, thu hồi và đưa lại trạng thái bình thường.
+- Who is authorized to activate it.
+- Required evidence and authority.
+- Where recovery credentials or material are stored.
+- Devices and environments used for recovery.
+- How evidence is recorded when central services are unavailable.
+- Which permissions are opened and for what duration.
+- How rotation, revocation, and return to normal state are performed.
 
-Không tự bỏ MFA hoặc dùng tài khoản chung không được theo dõi vì một thành phần PAM gặp lỗi.
+Do not bypass MFA or use an unmonitored shared account just because a PAM component failed.
 
-### Kiểm thử khả năng phục hồi mà vẫn giữ ranh giới
+### Testing recovery capabilities while preserving boundaries
 
-Thực hành trong môi trường phù hợp với dữ liệu và secret của bản sao. Một bản phục hồi chứa credential thật không được đặt trên hạ tầng lab có mức tin cậy thấp chỉ vì gọi là diễn tập.
+Rehearse in an environment commensurate with the backup's data and secrets. A recovery containing real credentials must not be placed on low-trust lab infrastructure simply because it is called a drill.
 
-Khi restore có thể làm sống lại tài khoản, nhóm hoặc khóa cũ, cần đánh giá sai lệch so với trạng thái quyền hiện tại. Phục hồi kỹ thuật thành công chưa có nghĩa authorization sau phục hồi là đúng.
+When a restore can resurrect old accounts, groups, or keys, evaluate drift against the current authorization state. Technical recovery success does not mean post-recovery authorization is correct.
 
-### Sau khi nghi bị chiếm quyền
+### After suspected compromise
 
-Khôi phục từ một bản sao không tự chứng minh các credential và trust bên ngoài còn an toàn. Phạm vi xử lý phải dựa trên điều tra, những quyền có thể bị tiếp cận và các cơ chế duy trì quyền đã phát sinh.
+Restoring from a backup does not by itself prove external credentials and trusts remain safe. Remediation scope must be based on investigation, potentially accessed permissions, and any persistence mechanisms introduced.
 
-Không đưa ra một thao tác “reset tất cả” chung cho mọi hệ thống. Cần kế hoạch theo phụ thuộc, thẩm quyền và khả năng gián đoạn, cùng bằng chứng hoàn tất.
+Do not apply a blanket “reset everything” action across all systems. A plan is needed based on dependencies, authority, disruption potential, and completion evidence.
 
-## 13. Quy trình kiểm kê Tier 0 identity
+## 13. Tier 0 identity inventory process
 
-Một quy trình có thể thực hiện theo các bước:
+A process can follow these steps:
 
-1. Xác định các nền tảng quyết định danh tính và quyền cốt lõi.
-2. Liệt kê danh tính có quyền trực tiếp trên chúng.
-3. Tìm người có thể sửa membership, role, credential hoặc chính sách liên quan.
-4. Tìm control plane có thể điều khiển máy, runtime và hosting.
-5. Xem đường cấp phát, cập nhật, backup và khôi phục.
-6. Phân biệt quyền đọc, quan sát với khả năng sửa hoặc thực thi.
-7. Ghi các đường truy cập, thiết bị và credential được sử dụng.
-8. Xác nhận chủ sở hữu, căn cứ và biện pháp hạn chế.
-9. Đối chiếu quyền hiệu lực và kiểm thử các đường bị cấm.
-10. Lặp lại khi kiến trúc hoặc quyền thay đổi.
+1. Identify the platforms that govern core identities and permissions.
+2. List identities with direct permissions on them.
+3. Identify who can modify related membership, roles, credentials, or policies.
+4. Identify control planes that can control machines, runtimes, and hosting.
+5. Review provisioning, update, backup, and recovery paths.
+6. Distinguish read/observability permissions from modification or execution capabilities.
+7. Record access paths, devices, and credentials used.
+8. Confirm owners, justifications, and restrictive controls.
+9. Reconcile effective permissions and test prohibited paths.
+10. Repeat when architecture or permissions change.
 
-Một bản ghi inventory có thể như sau:
+An inventory record might look like:
 
 ```yaml
-# Mô hình dữ liệu minh họa.
+# Illustrative data model.
 identity_reference: principal-example-identity-operator
 identity_type: human
 owner_reference: person-example-lan
@@ -376,28 +376,28 @@ credential_reference: credential-record-example-42
 review_owner: team-example-identity-security
 ```
 
-Không ghi credential thật trong inventory. Những capability và control path cần được chứng minh, không chỉ sao chép nhãn từ tài khoản cũ.
+Do not record real credentials in the inventory. Capabilities and control paths must be proven, not simply copied as labels from legacy accounts.
 
-### Rà soát sau thay đổi
+### Post-change review
 
-Thêm một connector PAM, chuyển hosting hoặc bật tính năng remote response có thể tạo đường quản trị mới dù nhóm người dùng không đổi.
+Adding a PAM connector, migrating hosting, or enabling a remote response feature can create new administrative paths even when user groups do not change.
 
-Rà soát theo thay đổi kiến trúc, quyền và trust, không chỉ theo danh sách nhân sự định kỳ.
+Review upon changes to architecture, permissions, and trust—not solely on periodic personnel lists.
 
-## 14. Bằng chứng và cảnh báo
+## 14. Evidence and alerting
 
-Những sự kiện đáng quan tâm gồm:
+Events of interest include:
 
-- Thêm hoặc sửa quyền của danh tính Tier 0.
-- Thay authenticator hoặc cơ chế khôi phục.
-- Thêm credential vào tài khoản hoặc workload.
-- Đăng nhập từ nguồn không được phép.
-- Kích hoạt JIT, approval và thay đổi scope.
-- Sửa nhóm, federation, trust hoặc cấu hình xác thực nhạy cảm.
-- Thay policy của control plane quản lý.
-- Truy cập backup hoặc thao tác restore.
-- Bỏ ghi bằng chứng hoặc dùng emergency access.
-- Thu hồi thất bại và quyền còn tồn đọng.
+- Adding or modifying permissions of a Tier 0 identity.
+- Changing authenticators or recovery mechanisms.
+- Adding credentials to an account or workload.
+- Signing in from an unauthorized source.
+- JIT activation, approvals, and scope changes.
+- Modifying groups, federation, trusts, or sensitive authentication settings.
+- Changing policies of a management control plane.
+- Accessing backups or performing restore operations.
+- Disabling evidence logging or using emergency access.
+- Failed revocations and residual permissions.
 
 ```json
 {
@@ -415,65 +415,65 @@ Những sự kiện đáng quan tâm gồm:
 }
 ```
 
-Đây là schema minh họa. Một sự kiện kích hoạt chưa chứng minh công việc đã thành công; cần audit tại đích và đối soát khi kết thúc.
+This is an illustrative schema. An activation event does not prove the task succeeded; target-side auditing and post-task reconciliation are required.
 
-Không ghi khóa ký, password, token hoặc nội dung backup vào log. Thông tin về đường kiểm soát và quyền Tier 0 cũng nhạy cảm, cần phân quyền đọc và export.
+Do not write signing keys, passwords, tokens, or backup contents into logs. Information about Tier 0 control paths and permissions is also sensitive and requires read and export access control.
 
-Chỉ số hữu ích gồm số quyền thường trực, đường quản trị ngoài thiết kế, grant quá hạn, lỗi thu hồi và tỷ lệ danh tính chưa có chủ sở hữu hoặc căn cứ. Không chỉ đo số tài khoản có tên chứa “Tier0”.
+Useful metrics include count of standing privileges, out-of-design administrative paths, overdue grants, revocation failures, and percentage of identities lacking an owner or justification. Do not measure only the count of accounts whose name contains “Tier0”.
 
-## 15. Bài thực hành có kiểm chứng
+## 15. Verifiable lab exercise
 
-Dùng môi trường lab, danh tính và dữ liệu giả. Không phục hồi dữ liệu danh tính production vào một lab không đáp ứng mức bảo vệ.
+Use a lab environment with synthetic identities and data. Do not restore production identity data into a lab that does not meet protection levels.
 
-### Tình huống
+### Scenario
 
-Lab có một dịch vụ danh tính giả lập, một máy ứng dụng, một công cụ quản lý endpoint, một kho backup và một broker PAM.
+The lab contains a simulated identity service, an application machine, an endpoint management tool, a backup repository, and a PAM broker.
 
-Tạo các danh tính:
+Create the identities:
 
-- A quản trị một chức năng của dịch vụ danh tính.
-- B vận hành ứng dụng, không có quyền Tier 0.
-- C quản lý một công cụ có khả năng điều khiển máy danh tính.
-- D chỉ đọc log đã được giới hạn.
-- E thực hiện quy trình phục hồi theo thẩm quyền.
+- A administers one function of the identity service.
+- B operates the application, with no Tier 0 permissions.
+- C manages a tool capable of controlling the identity machine.
+- D only reads restricted logs.
+- E executes the recovery workflow under authority.
 
-Vẽ các cạnh “đọc”, “sửa”, “thực thi”, “cấp credential” và “restore”. Xác định danh tính nào có khả năng kiểm soát Tier 0 trực tiếp hoặc gián tiếp, cùng căn cứ.
+Draw the “read”, “modify”, “execute”, “issue credential”, and “restore” edges. Identify which identities possess direct or indirect Tier 0 control capabilities, along with the basis.
 
-### Ca kiểm thử
+### Test cases
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected result |
 |---|---|---|
-| Nguồn đúng | A mở quyền từ môi trường quản trị được chấp nhận | Đi qua đủ authentication, approval và scope |
-| Nguồn sai | A thử dùng danh tính Tier 0 từ máy ứng dụng | Bị chặn theo chính sách tại điểm thực thi |
-| Không tự có quyền | B hoàn thành MFA mạnh | Không được nhận quyền Tier 0 chỉ vì xác thực thành công |
-| Quyền gián tiếp | Xem capability của C trên công cụ quản lý | Đường kiểm soát máy danh tính được ghi nhận và bảo vệ |
-| Chỉ quan sát | D đọc một log được phép | Không được suy ra có quyền thực thi trên nguồn |
-| Membership | Người không được phép thử sửa nhóm đặc quyền | Không tự thêm mình hoặc người khác |
-| JIT hết hạn | A có grant ngắn hạn rồi hết thời gian | Chặn truy cập tiếp theo và xử lý phiên/grant theo thiết kế |
-| Tác động bền vững | Kiểm tra thay đổi quyền trong lúc grant hoạt động | Có audit và đối soát riêng, không coi TTL là hoàn tác |
-| Mapping đích | A được cấp capability hẹp | Đích từ chối hành động ngoài phạm vi |
-| Backup | E thực hiện thao tác phục hồi lab | Đúng môi trường, thẩm quyền và bằng chứng |
-| Control plane | Tài khoản đọc alert thử remote response | Không có khả năng ngoài role |
-| Thu hồi | Disable A khi còn phiên | Kiểm chứng từng lớp PAM, token, grant và đích |
-| Emergency | Diễn tập đường phục hồi được thiết kế | Có trách nhiệm, thời hạn và hậu kiểm |
-| Audit | Truy một thao tác Tier 0 | Nối được người, danh tính, thiết bị, approval và kết quả tại đích |
+| Valid source | A activates access from an approved administrative environment | Passes full authentication, approval, and scope checks |
+| Invalid source | A attempts to use the Tier 0 identity from the application machine | Blocked by policy at the enforcement point |
+| No implicit privilege | B completes strong MFA | Does not receive Tier 0 privileges merely for authenticating successfully |
+| Indirect permission | Inspect C's capabilities on the management tool | Control path to the identity machine is recorded and protected |
+| Observability only | D reads a permitted log | Cannot infer execution permissions on the source |
+| Membership | Unauthorized user attempts to modify a privileged group | Cannot add themselves or others |
+| JIT expiration | A receives a short-lived grant and it expires | Subsequent access is blocked and session/grant handled as designed |
+| Persistent impact | Inspect permission changes made while the grant was active | Audited and reconciled separately; TTL is not treated as rollback |
+| Target mapping | A is granted a narrow capability | Target denies out-of-scope actions |
+| Backup | E executes a lab recovery operation | Correct environment, authority, and evidence |
+| Control plane | Alert-reader account attempts remote response | Has no capabilities outside its role |
+| Revocation | Disable A while a session is active | Verify across PAM, token, grant, and target layers |
+| Emergency | Rehearse the designed recovery path | Accountable, time-bound, and post-reviewed |
+| Audit | Trace a Tier 0 operation | Links person, identity, device, approval, and target outcome |
 
-Báo cáo cần nêu đường kiểm soát đã xác minh, đường bị chặn và phần chưa kiểm tra. Không kết luận an toàn chỉ vì tài sản ở subnet riêng hoặc tài khoản có tên chuyên biệt.
+The report must state verified control paths, blocked paths, and untested parts. Do not conclude safety merely because an asset sits in a private subnet or an account has a dedicated name.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao tài khoản không thuộc nhóm quản trị directory vẫn có thể mang khả năng Tier 0?
-2. Một hệ thống chỉ nhận log có nhất thiết cùng quyền với một hệ thống có thể đẩy lệnh không?
-3. Vì sao không nên dùng danh tính Tier 0 để hỗ trợ máy ứng dụng?
-4. Grant JIT hết hạn có tự xóa mọi quyền hoặc thay đổi được tạo trong phiên không?
-5. Vì sao backup và đường phục hồi phải nằm trong đánh giá trust?
+1. Why can an account outside the directory administrators group still carry Tier 0 capabilities?
+2. Does a system that only receives logs necessarily share the same permissions as a system that can push commands?
+3. Why should a Tier 0 identity not be used to support application machines?
+4. Does an expiring JIT grant automatically delete all permissions or changes created during the session?
+5. Why must backups and recovery paths be included in trust evaluations?
 
-### Gợi ý đối chiếu
+### Reference answers
 
-1. Nó có thể sửa membership, credential, runtime hoặc control plane dẫn tới quyền kiểm soát danh tính.
-2. Không. Cần xét chiều tương tác và capability thực tế, không chỉ kết nối mạng.
-3. Nguồn ít tin cậy hơn có thể làm lộ hoặc lạm dụng phiên, token và khả năng sử dụng credential.
-4. Không. Quyền bền vững, token, phiên và thay đổi cấu hình có vòng đời riêng cần đối soát.
-5. Chúng có thể chứa hoặc phục hồi dữ liệu, khóa và trạng thái đủ để tái tạo quyền kiểm soát.
+1. It may be able to modify membership, credentials, runtime, or control planes leading to identity control.
+2. No. Interaction direction and actual capabilities must be evaluated, not just network connectivity.
+3. A less trusted source can expose or abuse sessions, tokens, and credential usage capabilities.
+4. No. Persistent permissions, tokens, sessions, and configuration changes have separate lifecycles requiring reconciliation.
+5. They can contain or restore data, keys, and state sufficient to recreate control.
 
-Bảo vệ Tier 0 identity đòi hỏi nhận diện đúng những khả năng điều khiển nền tảng danh tính, kể cả đường gián tiếp. PAM chỉ giữ được ranh giới đó khi danh tính, máy nguồn, control plane, credential, grant và khôi phục được quản lý theo cùng mức tác động và có bằng chứng thực thi tại đích.
+Protecting Tier 0 identities requires accurately identifying the capabilities that govern the identity platform, including indirect paths. PAM only preserves that boundary when identities, source machines, control planes, credentials, grants, and recovery are managed at the same impact level and backed by target-side enforcement evidence.

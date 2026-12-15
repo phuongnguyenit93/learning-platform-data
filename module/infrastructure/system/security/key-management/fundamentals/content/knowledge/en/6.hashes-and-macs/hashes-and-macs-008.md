@@ -1,18 +1,18 @@
-# MAC key — Khóa bí mật dùng để xác thực thông điệp
+# MAC keys — Secret keys used to authenticate messages
 
-## 1. MAC key là gì và vì sao quan trọng?
+## 1. What is a MAC key and why does it matter?
 
-**MAC key** là khóa bí mật được dùng bởi một thuật toán **Message Authentication Code (MAC)** để tạo và kiểm tra mã xác thực của thông điệp. Bên gửi và bên nhận hợp lệ biết hoặc có quyền sử dụng cùng vật liệu khóa, hoặc các khóa tương ứng theo giao thức đối xứng được thiết kế. Một mã xác thực hợp lệ cho biết thông điệp được tạo bằng khóa được tin cậy và không bị thay đổi trong phạm vi thuật toán, dữ liệu và ngữ cảnh được xác thực.
+A **MAC key** is a secret key used by a **Message Authentication Code (MAC)** algorithm to generate and verify message authentication codes. The legitimate sender and receiver know or have permission to use the same key material, or corresponding keys per a designed symmetric protocol. A valid authentication code indicates that the message was created using a trusted key and has not been altered within the scope of the algorithm, authenticated data, and context.
 
-Ví dụ, một dịch vụ thanh toán gửi webhook về đơn hàng. Nếu chỉ gửi JSON chứa trạng thái đơn hàng, bên thứ ba có thể sửa số tiền, trạng thái hoặc tự tạo yêu cầu giả. Khi hai dịch vụ chia sẻ một **MAC key đủ mạnh**, bên gửi tính HMAC trên nội dung và các trường ngữ cảnh đã quy định; bên nhận tính lại HMAC bằng khóa tương ứng và chỉ chấp nhận thông điệp khi giá trị kiểm tra khớp.
+For instance, a payment service sends an order-status webhook. Sending only JSON containing order status allows third parties to alter amounts, statuses, or fabricate fake requests. When two services share a **sufficiently strong MAC key**, the sender computes an HMAC over the content and specified context fields; the receiver recomputes the HMAC using the corresponding key and accepts the message only if the check values match.
 
-Trong chương **Hash và MAC** của mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, điều cần hiểu không chỉ là cách gọi hàm HMAC. MAC key phải được tạo đúng, phân phối đến đúng bên, giữ bí mật, giới hạn phạm vi sử dụng, xoay vòng, thu hồi và hủy có kiểm soát. Các cơ chế **KMS/HSM, kiểm soát truy cập, kiểm toán** và đôi khi **envelope encryption** giúp hệ thống thực hiện các công việc đó.
+In the **Hashes and MACs** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, understanding goes beyond calling an HMAC function. A MAC key must be properly generated, distributed to the right parties, kept secret, restricted in usage scope, rotated, revoked, and destroyed under control. Mechanisms like **KMS/HSM, access control, auditing**, and sometimes **envelope encryption** help systems accomplish these tasks.
 
-> **Điểm cốt lõi:** MAC key dùng để tạo bằng chứng xác thực **giữa các bên cùng tin cậy bí mật chung**. MAC không mã hóa dữ liệu, không tự xác nhận danh tính của một người gửi cụ thể trong nhóm biết khóa và không tự ngăn việc gửi lại thông điệp cũ.
+> **Core point:** MAC keys produce authentication proof **between parties trusting a shared secret**. MACs do not encrypt data, do not identify one specific sender within a group sharing the key, and do not stop old messages from being replayed on their own.
 
-## 2. MAC key, MAC tag và thông điệp được bảo vệ
+## 2. MAC keys, MAC tags, and protected messages
 
-Một sơ đồ MAC điển hình có hai phép toán:
+A typical MAC scheme has two operations:
 
 ~~~text
 tag = MAC.Generate(secretKey, messageBytes)
@@ -20,160 +20,160 @@ tag = MAC.Generate(secretKey, messageBytes)
 isValid = MAC.Verify(secretKey, messageBytes, receivedTag)
 ~~~
 
-Trong đó:
+Where:
 
-| Thuật ngữ | Ý nghĩa | Yêu cầu bảo vệ |
+| Term | Meaning | Protection requirement |
 | --- | --- | --- |
-| **MAC key** | Bí mật mà thuật toán MAC sử dụng | Phải giữ bí mật, đủ entropy, đúng phạm vi và mục đích |
-| **Message bytes** | Chuỗi byte được đưa vào tính MAC | Hai bên phải thống nhất chính xác cách biểu diễn và các trường được bảo vệ |
-| **MAC tag** | Kết quả của phép tính MAC | Có thể gửi kèm thông điệp, nhưng phải kiểm tra đúng trước khi chấp nhận |
-| **Algorithm / key ID** | Thuật toán và định danh khóa dùng để tính tag | Phải được quản lý, không cho bên không tin cậy tự ý hạ cấu hình |
-| **Context** | Mục đích, tenant, phiên bản giao thức, thời gian, nonce nghiệp vụ… | Phải đưa vào phần dữ liệu được MAC xác thực nếu quyết định bảo mật phụ thuộc vào chúng |
+| **MAC key** | Secret used by the MAC algorithm | Must remain secret, sufficient entropy, exact scope and purpose |
+| **Message bytes** | Byte sequence fed into the MAC calculation | Both sides must agree on exact representation and protected fields |
+| **MAC tag** | Result of the MAC computation | Can travel with the message, yet must be verified properly before acceptance |
+| **Algorithm / key ID** | Algorithm and key identifier used to compute the tag | Must be managed; never allow untrusted parties to downgrade configs |
+| **Context** | Purpose, tenant, protocol version, timestamp, business nonce… | Must be included in MAC-authenticated data if security decisions depend on them |
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Dịch vụ gửi A
-    participant B as Dịch vụ nhận B
-    Note over A,B: Đã cấp phát cùng MAC key theo kênh an toàn
+    participant A as Sending service A
+    participant B as Receiving service B
+    Note over A,B: Same MAC key provisioned over secure channel
     A->>A: tag = HMAC(key, message + context)
     A->>B: message + context + keyId + tag
-    B->>B: Xác định keyId hợp lệ và dựng đúng message bytes
+    B->>B: Validate keyId and reconstruct exact message bytes
     B->>B: expectedTag = HMAC(key, message + context)
-    B->>B: So sánh tag an toàn và kiểm tra chống replay
-    alt Hợp lệ, chưa dùng lại và đủ quyền
-        B-->>A: Chấp nhận
-    else Tag sai, quá hạn hoặc trùng request
-        B-->>A: Từ chối
+    B->>B: Safe tag comparison and replay check
+    alt Valid, unseen, and authorized
+        B-->>A: Accept
+    else Invalid tag, expired, or duplicate request
+        B-->>A: Reject
     end
 ~~~
 
-**Vì tag không phải bí mật**, việc đối thủ nhìn thấy tag không làm lộ trực tiếp MAC key khi sơ đồ MAC đủ mạnh và được dùng đúng cách. Nhưng **nếu key bị lộ**, đối thủ có thể tự tạo tag hợp lệ cho thông điệp giả. Bảo vệ MAC key quan trọng không kém việc chọn thuật toán.
+**Because tags are not secrets**, an adversary observing a tag does not directly learn the MAC key when the MAC scheme is strong and properly used. However, **if the key leaks**, the adversary can forge valid tags for fake messages. Protecting the MAC key is just as critical as choosing the algorithm.
 
-### 2.1. Tính toàn vẹn và tính xác thực khác tính bí mật
+### 2.1. Integrity and authentication differ from confidentiality
 
-MAC giúp phát hiện thay đổi thông điệp và chứng minh người tạo tag có khả năng dùng đúng khóa. Nó **không làm plaintext trở nên bí mật**: người quan sát vẫn có thể đọc nội dung JSON hoặc HTTP body nếu không có lớp mã hóa phù hợp như TLS hoặc AEAD.
+MAC detects message tampering and proves the tag creator could use the right key. It **does not make plaintext confidential**: observers can still read JSON or HTTP bodies without an appropriate encryption layer such as TLS or AEAD.
 
-Nếu cần đồng thời **giữ bí mật và xác thực nội dung**, ưu tiên cơ chế **AEAD** như AES-GCM hoặc ChaCha20-Poly1305 theo giao thức được thiết kế. Trong AEAD, authentication tag là một phần của cơ chế mã hóa có xác thực; ứng dụng không mặc định phải tự thêm một MAC key HMAC bên ngoài.
+When both **confidentiality and content authentication** are needed, prefer an **AEAD** mechanism such as AES-GCM or ChaCha20-Poly1305 per protocol design. In AEAD, the authentication tag is built into authenticated encryption; applications do not automatically need to add an external HMAC key.
 
-### 2.2. MAC không phải chữ ký số
+### 2.2. MAC is not a digital signature
 
-Vì cả A và B đều có thể tạo HMAC hợp lệ bằng bí mật chung, khi kiểm tra thành công B chỉ có thể kết luận rằng **một chủ thể có quyền dùng khóa** đã tạo tag. B không thể dùng tag đó như bằng chứng mật mã độc lập rằng chỉ A mới có thể là người ký.
+Because both A and B can produce valid HMACs with a shared secret, upon successful verification B can conclude only that **a principal authorized to use the key** created the tag. B cannot use that tag as independent cryptographic proof that only A could have signed it.
 
-Đối với **chữ ký số**, private key của người ký được giữ bí mật và bên xác minh dùng public key đã được xác thực. Đây là mô hình phù hợp khi cần bên thứ ba xác minh nguồn gốc chữ ký theo chính sách danh tính. MAC thường phù hợp cho giao tiếp dịch vụ đã chia sẻ bí mật và muốn xác thực thông điệp với hiệu năng tốt.
+For **digital signatures**, the signer's private key stays secret and verifiers use an authenticated public key. This model fits when third parties must verify signature origin under an identity policy. MACs typically fit service-to-service communication that already shares secrets and seeks high-performance message authentication.
 
-## 3. Phân biệt hash, MAC, chữ ký số và AEAD
+## 3. Distinguishing hashes, MACs, digital signatures, and AEAD
 
-| Cơ chế | Có khóa bí mật? | Bảo vệ chính | Có che nội dung? | Ghi chú |
+| Mechanism | Has secret key? | Primary protection | Hides content? | Notes |
 | --- | --- | --- | --- | --- |
-| **SHA-256 thông thường** | Không | Tạo giá trị băm, phát hiện thay đổi khi digest gốc được bảo vệ độc lập | Không | Đối thủ sửa message có thể tính lại hash, nên hash đơn thuần không xác thực người gửi |
-| **HMAC-SHA-256** | Có: MAC key | Toàn vẹn và xác thực bằng bí mật chung | Không | Các bên giữ cùng bí mật đều có thể tạo tag |
-| **AES-CMAC / AES-GMAC** | Có: khóa AES | MAC với tính chất và điều kiện của từng cơ chế | Không | GMAC đòi hỏi nonce/IV đúng quy tắc |
-| **Chữ ký số** | Có private key của người ký | Toàn vẹn, xác minh chữ ký bằng public key | Không | Public key phải gắn đúng danh tính người ký |
-| **AES-GCM (AEAD)** | Có khóa mã hóa bí mật | Mã hóa + xác thực ciphertext và AAD | **Có**, đối với plaintext được mã hóa | Tag thuộc AEAD; nonce phải được quản lý đúng |
+| **Plain SHA-256** | No | Computes hash value; detects changes when original digest is protected independently | No | Adversary altering message can recompute hash, so plain hash does not authenticate sender |
+| **HMAC-SHA-256** | Yes: MAC key | Integrity and authentication via shared secret | No | All parties holding the same secret can create tags |
+| **AES-CMAC / AES-GMAC** | Yes: AES key | MAC with each mechanism's properties and conditions | No | GMAC requires proper nonce/IV rules |
+| **Digital signature** | Yes: signer's private key | Integrity, signature verification via public key | No | Public key must bind to signer's real identity |
+| **AES-GCM (AEAD)** | Yes: secret encryption key | Encryption + authentication of ciphertext and AAD | **Yes**, for encrypted plaintext | Tag belongs to AEAD; nonces must be managed properly |
 
-Một phép hash như **SHA-256(message)** không dùng bí mật. Kẻ tấn công thay đổi message có thể tính lại SHA-256 của phiên bản đã sửa. Ngược lại, HMAC dùng khóa bí mật theo một cấu trúc đã được chuẩn hóa để bên ngoài khó tạo tag mới khi không biết khóa.
+A hash such as **SHA-256(message)** uses no secret. An attacker modifying the message can recompute SHA-256 of the altered version. Conversely, HMAC uses a secret key in a standardized construction so outsiders cannot easily forge new tags without knowing the key.
 
-**Không tự xây MAC bằng cách nối trực tiếp key và message rồi hash**, chẳng hạn SHA-256(key || message) hoặc SHA-256(message || key). Một số cấu trúc đơn giản có thể chịu tấn công phụ thuộc đặc tính hàm băm và cách ghép dữ liệu. Hãy dùng HMAC, CMAC, GMAC, KMAC hoặc cơ chế được chuẩn hóa phù hợp với yêu cầu.
+**Never build a MAC by directly concatenating key and message and hashing**, such as SHA-256(key \|\| message) or SHA-256(message \|\| key). Naive constructions can suffer attacks depending on hash characteristics and byte concatenation. Use HMAC, CMAC, GMAC, KMAC, or a standardized mechanism suited to your requirements.
 
-## 4. Những thuật toán MAC sử dụng loại key nào?
+## 4. Which key types do MAC algorithms use?
 
-### 4.1. HMAC: MAC dựa trên hàm băm
+### 4.1. HMAC: hash-based MAC
 
-**HMAC (Hash-based Message Authentication Code)** kết hợp một khóa bí mật và hàm băm mật mã theo cấu trúc được định nghĩa, ví dụ **HMAC-SHA-256** hoặc **HMAC-SHA-384**.
+**HMAC (Hash-based Message Authentication Code)** combines a secret key and a cryptographic hash function in a defined construction, such as **HMAC-SHA-256** or **HMAC-SHA-384**.
 
-Một cách hình dung đơn giản:
+Simple mental model:
 
 ~~~text
 tag = HMAC-SHA-256(macKey, messageBytes)
 ~~~
 
-Các điểm cần nhớ:
+Points to remember:
 
-- HMAC-SHA-256 thường cho **tag đầy đủ 256 bit (32 byte)**; đây là kích thước đầu ra, **không tự quy định MAC key phải dài 256 bit**.
-- Với thiết kế mới, khóa HMAC được sinh ngẫu nhiên **256 bit (32 byte)** là một cấu hình phổ biến và dễ quản lý; mức an toàn thật còn phụ thuộc entropy, độ dài tag chấp nhận và cách sử dụng.
-- HMAC có quy tắc xử lý khóa dài/ngắn theo chuẩn. Tăng chiều dài khóa vượt mức hợp lý **không tự tăng vô hạn mức độ mạnh**, nhất là khi entropy nguồn không tăng.
-- Có thể dùng tag rút gọn **nếu giao thức đã quy định rõ** và đã đánh giá xác suất giả mạo, giới hạn số yêu cầu cùng chính sách bảo mật; không tùy tiện cắt tag để tiết kiệm băng thông.
+- HMAC-SHA-256 typically produces a **full 256-bit (32-byte) tag**; this is the output size and **does not mandate the MAC key itself be 256 bits**.
+- For new designs, a randomly generated **256-bit (32-byte)** HMAC key is a common, easy-to-manage configuration; actual security still depends on entropy, accepted tag length, and usage.
+- HMAC specifies rules for handling long/short keys per standard. Increasing key length beyond a reasonable point **does not indefinitely increase strength**, especially if source entropy stays low.
+- Truncated tags may be used **only if the protocol explicitly specifies it** and forgery probability, request rate limits, and security policies have been evaluated; never arbitrarily chop tags to save bandwidth.
 
-HMAC thường được dùng trong webhook, xác thực yêu cầu giữa các dịch vụ, KDF và một số giao thức mạng. Tuy cùng xuất hiện trong HKDF, **MAC key phục vụ xác thực thông điệp** và **khóa/PRK dùng trong dẫn xuất khóa** cần được quản lý theo mục đích riêng.
+HMAC is commonly used in webhooks, service-to-service request authentication, KDFs, and network protocols. Although both appear in HKDF, a **MAC key for message authentication** and a **key/PRK used in key derivation** must be managed for their distinct purposes.
 
-### 4.2. AES-CMAC: MAC dựa trên mã khối
+### 4.2. AES-CMAC: block-cipher-based MAC
 
-**CMAC (Cipher-based MAC)** có thể sử dụng AES làm primitive bên dưới. Khi đó MAC key là khóa AES với kích thước hợp lệ **128, 192 hoặc 256 bit**, tùy thuật toán/provider/chính sách. AES-CMAC tạo tag có độ dài tối đa bằng kích thước khối AES là **128 bit**, thường được giao thức quyết định cách sử dụng hoặc rút gọn.
+**CMAC (Cipher-based MAC)** can use AES as its underlying primitive. Its MAC key is an AES key with valid lengths of **128, 192, or 256 bits**, depending on algorithm/provider/policy. AES-CMAC produces a tag up to the AES block size of **128 bits**, typically governed or truncated by protocol.
 
-Không dùng một khóa AES cho cả **mã hóa dữ liệu** và **CMAC** theo hai mục đích độc lập nếu thiết kế không có cơ chế tách khóa hợp lệ. Ưu tiên khóa riêng hoặc dẫn xuất các khóa con tách mục đích bằng KDF được chuẩn hóa.
+Never use the same AES key for both **data encryption** and **CMAC** as two independent purposes unless the design includes a valid key-separation mechanism. Prefer distinct keys or derive purpose-separated subkeys via a standardized KDF.
 
-### 4.3. AES-GMAC: MAC dùng nền tảng GCM
+### 4.3. AES-GMAC: GCM-based MAC
 
-**GMAC** là trường hợp xác thực thông điệp dựa trên chế độ GCM mà không mã hóa plaintext. MAC key là khóa AES thích hợp, nhưng **nonce/IV là tham số quan trọng** và không phải MAC key.
+**GMAC** is message authentication based on GCM mode without encrypting plaintext. Its MAC key is an appropriate AES key, while **nonce/IV is a critical parameter** and not the MAC key.
 
-Đối với GMAC/GCM, việc **tái sử dụng cùng nonce với cùng khóa** có thể dẫn tới phá hủy tính an toàn nghiêm trọng. Không chọn GMAC chỉ vì đã có một khóa AES nếu ứng dụng chưa có cách quản lý nonce đủ tin cậy. Khi chọn thuật toán cần xem giới hạn số lượt sử dụng, quy tắc tạo IV và yêu cầu của tiêu chuẩn đang áp dụng.
+For GMAC/GCM, **reusing the same nonce with the same key** can lead to catastrophic security breaks. Do not choose GMAC merely because an AES key already exists if the application lacks reliable nonce management. When choosing algorithms, review usage count limits, IV generation rules, and applicable standard requirements.
 
-### 4.4. Poly1305 và cơ chế dùng một lần
+### 4.4. Poly1305 and one-time mechanisms
 
-**Poly1305** là một MAC có khóa xác thực một lần. Khi dùng Poly1305 độc lập, phải tuân thủ yêu cầu **không tái sử dụng cùng one-time key** để xác thực các thông điệp khác nhau. Trong **ChaCha20-Poly1305**, khóa Poly1305 cho từng thông điệp được tạo theo cách giao thức quy định từ khóa ChaCha20 và nonce; vì thế nonce cũng cần được quản lý nghiêm ngặt.
+**Poly1305** is a one-time-key message authentication code. When using standalone Poly1305, you must strictly obey **never reusing the same one-time key** across different messages. In **ChaCha20-Poly1305**, the per-message Poly1305 key is derived per protocol from the ChaCha20 key and nonce; hence nonces must also be managed strictly.
 
-Không lấy một chuỗi bí mật cố định rồi tùy tiện dùng nó làm khóa Poly1305 cho mọi thông điệp. Đó là lỗi khác với HMAC, vốn được thiết kế để dùng một khóa bí mật qua nhiều thông điệp trong phạm vi sử dụng hợp lý.
+Never take a fixed secret string and reuse it as a Poly1305 key across messages. That mistake differs from HMAC, which is designed to reuse a secret key across many messages within reasonable usage bounds.
 
-### 4.5. KMAC và các lựa chọn khác
+### 4.5. KMAC and other options
 
-**KMAC** là họ MAC dựa trên cấu trúc SHA-3/cSHAKE và có tham số khóa, độ dài đầu ra, ngữ cảnh theo đặc tả. Hỗ trợ của JDK, provider hoặc KMS/HSM có thể khác với HMAC. Khi chọn thuật toán, cần biết chính xác **họ MAC**, độ dài và loại khóa, tham số, mức an toàn mục tiêu và khả năng tương thích thực tế.
+**KMAC** is a MAC family built on SHA-3/cSHAKE with key, output length, and customization string parameters per specification. Support across JDKs, providers, or KMS/HSMs may differ from HMAC. When selecting an algorithm, know the exact **MAC family**, key length and type, parameters, target security level, and real interoperability.
 
-## 5. Chọn MAC key size và tạo khóa an toàn
+## 5. Choosing MAC key sizes and generating keys securely
 
-### 5.1. Key size không đồng nghĩa độ dài tag
+### 5.1. Key size does not equal tag length
 
-| Ví dụ | Kích thước MAC key | Độ dài tag | Điểm cần chú ý |
+| Example | MAC key size | Tag length | Key points to note |
 | --- | --- | --- | --- |
-| HMAC-SHA-256 với khóa ngẫu nhiên 32 byte | **256 bit** | Đầy đủ **256 bit** | Hai số có thể bằng nhau ở cấu hình này nhưng giữ vai trò khác nhau |
-| HMAC-SHA-256 với khóa ngẫu nhiên 64 byte | **512 bit** | Đầy đủ **256 bit** | Khóa dài hơn không làm digest SHA-256 dài hơn |
-| AES-CMAC với AES-128 | **128 bit** | Tối đa **128 bit** | Tag có thể bị rút gọn theo giao thức phù hợp |
-| AES-GMAC với AES-256 | **256 bit** | Thường **128 bit** | Còn phải quản lý nonce/IV chính xác |
-| Poly1305 độc lập | Khóa một lần theo đặc tả **256 bit** | **128 bit** | Không tái sử dụng one-time key cho nhiều thông điệp |
+| HMAC-SHA-256 with 32-byte random key | **256 bits** | Full **256 bits** | Both numbers match in this config but serve different roles |
+| HMAC-SHA-256 with 64-byte random key | **512 bits** | Full **256 bits** | A longer key does not lengthen the SHA-256 digest |
+| AES-CMAC with AES-128 | **128 bits** | Up to **128 bits** | Tag can be truncated per appropriate protocol |
+| AES-GMAC with AES-256 | **256 bits** | Typically **128 bits** | Must also manage nonces/IVs accurately |
+| Standalone Poly1305 | **256-bit** one-time key per spec | **128 bits** | Never reuse one-time keys across multiple messages |
 
-**Entropy (độ khó đoán)** quan trọng hơn việc một biến có đúng số byte mong muốn. Khóa HMAC 32 byte được sinh bằng **CSPRNG** phù hợp có thể có 256 bit entropy trong mô hình lý tưởng. Nhưng mật khẩu ngắn được đệm thành 32 byte chỉ có mức entropy của mật khẩu ban đầu.
+**Entropy (unpredictability)** matters more than a variable simply holding the expected byte count. A 32-byte HMAC key generated by an appropriate **CSPRNG** ideally holds 256 bits of entropy. A short password padded to 32 bytes only has the entropy of the original password.
 
-### 5.2. Tạo MAC key thế nào?
+### 5.2. How to generate MAC keys?
 
-Với khóa cấp cho dịch vụ:
+For service-provisioned keys:
 
-1. Chọn thuật toán MAC được hỗ trợ, mức bảo mật mục tiêu và độ dài khóa theo chuẩn/giao thức.
-2. Sinh vật liệu khóa bằng **CSPRNG** hoặc **KMS/HSM** có chức năng tương ứng; không dùng timestamp, hàm random thông thường, ID đơn hàng hay chuỗi đoán được.
-3. Gắn **key ID, version, algorithm, owner, purpose, trạng thái** và chính sách truy cập.
-4. Cấp phát cho đúng workload qua cơ chế xác thực và được bảo vệ; tránh đưa khóa dạng rõ qua email, chat, Git hoặc container image.
-5. Giữ khóa tách biệt theo môi trường, đối tác, tenant và mục đích khi cần giới hạn phạm vi sự cố.
+1. Select a supported MAC algorithm, target security level, and key length per standard/protocol.
+2. Generate key material via a **CSPRNG** or **KMS/HSM** with the right capability; never use timestamps, ordinary random functions, order IDs, or predictable strings.
+3. Attach **key ID, version, algorithm, owner, purpose, state**, and access policies.
+4. Provision to the exact workload over authenticated, protected channels; avoid exposing plaintext keys over email, chat, Git, or container images.
+5. Isolate keys by environment, partner, tenant, and purpose when blast-radius containment is needed.
 
-Nếu bắt buộc dùng bí mật nguồn là mật khẩu người dùng, cần một **password-based KDF** phù hợp với salt và tham số chống đoán mật khẩu. KDF tăng chi phí tấn công nhưng **không thể bù hoàn toàn entropy yếu**. Đối với giao tiếp server-to-server, thường nên dùng **khóa ngẫu nhiên dài** thay vì mật khẩu do con người chọn.
+If compelled to use a user password as the source secret, apply an appropriate **password-based KDF** with salt and guessing-resistant parameters. A KDF raises attack cost but **cannot fully compensate for weak entropy**. For server-to-server communication, always prefer **long random keys** over human-chosen passwords.
 
-### 5.3. Tách khóa theo mục đích
+### 5.3. Separating keys by purpose
 
-Trong cùng hệ thống có thể tồn tại:
+One system may simultaneously contain:
 
-- **DEK:** Khóa đối xứng mã hóa dữ liệu, ví dụ AES-GCM.
-- **KEK:** Khóa bảo vệ hoặc wrap DEK và có thể bảo vệ cả MAC key theo một thiết kế phù hợp.
-- **MAC key:** Bí mật tạo/kiểm tra mã xác thực thông điệp.
-- **Private key chữ ký số:** Khóa bất đối xứng tạo chữ ký, khác MAC key dùng chung.
-- **Root key:** Khóa cấp cao trong một hệ phân cấp khóa, có thể bảo vệ nhiều khóa khác.
+- **DEK:** symmetric key encrypting data, e.g., AES-GCM.
+- **KEK:** key protecting or wrapping DEKs, and optionally wrapping MAC keys in a suitable design.
+- **MAC key:** secret generating/verifying message authentication codes.
+- **Digital signature private key:** asymmetric signing key, distinct from a shared MAC key.
+- **Root key:** top-level key in a key hierarchy capable of protecting multiple keys.
 
-Không dùng một khóa duy nhất làm tất cả các vai trò chỉ để giảm số lượng bí mật phải lưu. Khi một bí mật gốc cần tạo nhiều khóa con, dùng KDF được chuẩn hóa như HKDF với **nhãn mục đích và ngữ cảnh khác nhau**, cùng cơ chế quản lý phiên bản. Việc dẫn xuất khóa vẫn yêu cầu bí mật gốc đủ mạnh và có quy trình thu hồi phù hợp.
+Never use a single key across all roles merely to store fewer secrets. When one root secret must yield multiple subkeys, use a standardized KDF such as HKDF with **distinct purpose labels and contexts**, plus version management. Key derivation still demands a sufficiently strong root secret and proper revocation procedures.
 
 ~~~mermaid
 flowchart TD
-    R["Root secret / secret gốc<br/>Bảo vệ nghiêm ngặt"] --> KDF["KDF được chuẩn hóa<br/>Tách miền bằng context"]
-    KDF --> M1["MAC key cho webhook partner A"]
-    KDF --> M2["MAC key cho webhook partner B"]
-    KDF --> E["Encryption key riêng"]
-    M1 --> T1["HMAC cho message của A"]
-    M2 --> T2["HMAC cho message của B"]
-    E --> C["Mã hóa dữ liệu"]
+    R["Root secret<br/>Strictly protected"] --> KDF["Standardized KDF<br/>Domain separation via context"]
+    KDF --> M1["MAC key for Partner A webhooks"]
+    KDF --> M2["MAC key for Partner B webhooks"]
+    KDF --> E["Separate encryption key"]
+    M1 --> T1["HMAC for A's messages"]
+    M2 --> T2["HMAC for B's messages"]
+    E --> C["Data encryption"]
 ~~~
 
-Sơ đồ chỉ minh họa **domain separation**. Không phải mọi KMS hỗ trợ xuất khóa con từ root secret; cũng không nên tự triển khai cấu trúc khóa nhiều tầng nếu có giao thức/KMS đã đáp ứng yêu cầu.
+The diagram illustrates **domain separation**. Not every KMS supports deriving subkeys from a root secret; nor should you invent multi-tier key hierarchies yourself when a standard protocol/KMS already satisfies the requirement.
 
-## 6. Định nghĩa chính xác dữ liệu được MAC xác thực
+## 6. Defining the exact data authenticated by MAC
 
-Một MAC tag chỉ bảo vệ **những byte thật sự đưa vào phép tính**. Nếu bên gửi và bên nhận không thống nhất cách biểu diễn, thông điệp hợp lệ có thể bị từ chối; nguy hiểm hơn, một cấu trúc ghép trường mơ hồ có thể cho phép thay đổi cách hiểu mà vẫn giữ nguyên chuỗi byte.
+A MAC tag protects **only the bytes actually passed into the computation**. If sender and receiver disagree on representation, valid messages can be rejected; worse, an ambiguous field concatenation can let an attacker alter interpretation while keeping the exact same bytes.
 
-Ví dụ cách ghép yếu:
+Example of weak concatenation:
 
 ~~~text
 MAC(key, userId || amount)
@@ -182,32 +182,32 @@ userId="12", amount="345" -> "12345"
 userId="123", amount="45" -> "12345"
 ~~~
 
-Hai bộ dữ liệu khác nhau tạo cùng chuỗi đầu vào **vì cách ghép mơ hồ**, dù HMAC không bị phá. Cần dùng định dạng **canonical, không nhập nhằng**: độ dài trường, mã hóa nhị phân có schema, phân tách có quy tắc escaping hoặc chuẩn serialization được hai bên thống nhất.
+Two distinct data pairs produce the exact same input string **due to ambiguous concatenation**, even though HMAC itself was not broken. Use a **canonical, unambiguous** format: field lengths, schema-driven binary encoding, escaped delimiters, or a mutually agreed serialization standard.
 
-Khi xác thực HTTP request/webhook nên quyết định rõ:
+When authenticating HTTP requests/webhooks, decide explicitly:
 
-- **Method, path và query:** Có nằm trong MAC không? Việc mã hóa URL, chữ hoa/thường và thứ tự query được chuẩn hóa thế nào?
-- **HTTP body:** Xác thực chính xác byte nhận được hay JSON canonical? Nếu một bên parse rồi serialize lại JSON, khoảng trắng hoặc thứ tự trường có thể làm tag sai.
-- **Timestamp và request ID/nonce nghiệp vụ:** Có được MAC cùng message để tránh bị thay đổi không?
-- **Tenant, recipient, purpose và API version:** Có được đưa vào dữ liệu xác thực để chống chuyển thông điệp giữa các ngữ cảnh không?
-- **Key ID và thuật toán:** Hệ thống xác định bộ khóa và thuật toán theo cấu hình đáng tin cậy nào? Có chấp nhận thuật toán yếu do client yêu cầu không?
+- **Method, path, and query:** Are they inside the MAC? How are URL encoding, casing, and query order normalized?
+- **HTTP body:** Authenticate exact received bytes or canonical JSON? If one side parses and re-serializes JSON, whitespace or field order changes can break the tag.
+- **Timestamp and request ID/business nonce:** Are they MACed alongside the message to prevent tampering?
+- **Tenant, recipient, purpose, and API version:** Are they included in authenticated data to prevent cross-context message shifting?
+- **Key ID and algorithm:** Which trusted config determines the key set and algorithm? Are client-requested weak algorithms rejected?
 
-**Không chỉ MAC mỗi payload** nếu quyền, số tiền, môi trường hoặc đích nhận được quyết định bởi header/path nằm ngoài payload. Những trường đó cũng cần được xác thực hoặc ràng buộc bằng một cơ chế đáng tin cậy khác.
+**Never MAC only the payload** if authorization, amounts, environments, or recipients are decided by headers/paths outside the payload. Those fields must also be authenticated or bound by another trusted mechanism.
 
-### 6.1. Tách ngữ cảnh (domain separation)
+### 6.1. Context separation (domain separation)
 
-Nếu một MAC key phải phục vụ nhiều định dạng do ràng buộc hệ thống, nên thiết kế **nhãn mục đích và phiên bản** trong dữ liệu xác thực, chẳng hạn một prefix cố định, duy nhất cho giao thức. Tốt hơn nữa là sử dụng **MAC key riêng cho từng giao thức hoặc mục đích**.
+If a MAC key must serve multiple formats due to system constraints, design **purpose labels and versions** into the authenticated data—for example, a fixed, protocol-unique prefix. Better still is using **separate MAC keys for each protocol or purpose**.
 
-Ví dụ, cùng byte nội dung có thể được dùng ở thông báo hoàn tiền và xác nhận đơn hàng. Nếu cả hai loại sử dụng cùng khóa và cùng thông điệp tính MAC mà không có nhãn loại yêu cầu, tag từ một ngữ cảnh có thể bị diễn giải sai ở ngữ cảnh khác.
+For instance, the same content bytes might appear in both a refund notice and an order confirmation. If both use the same key and MAC input without a request-type label, a tag from one context can be misinterpreted in the other.
 
-## 7. Thực hành Java: tạo và kiểm tra HMAC-SHA-256
+## 7. Java practice: creating and verifying HMAC-SHA-256
 
-Java hỗ trợ HMAC thông qua **Java Cryptography Architecture (JCA)**, với lớp **javax.crypto.Mac**. Ví dụ dưới đây minh họa:
+Java supports HMAC through the **Java Cryptography Architecture (JCA)** via **javax.crypto.Mac**. The example below demonstrates:
 
-1. Sinh **32 byte ngẫu nhiên** làm MAC key, thay vì lấy từ mật khẩu.
-2. Tính **HMAC-SHA-256** trên chính xác các byte của thông điệp, cùng một nhãn ngữ cảnh cố định.
-3. Kiểm tra tag đầy đủ bằng **MessageDigest.isEqual** để giảm rủi ro so sánh lệ thuộc vào nội dung.
-4. Từ chối thông điệp khi một byte đã bị thay đổi.
+1. Generating **32 random bytes** as a MAC key instead of deriving from a password.
+2. Computing **HMAC-SHA-256** over the exact message bytes alongside a fixed context label.
+3. Checking the full tag with **MessageDigest.isEqual** to minimize content-dependent comparison timing risks.
+4. Rejecting the message when a single byte is modified.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -222,15 +222,15 @@ import javax.crypto.spec.SecretKeySpec;
 public final class MacKeyDemo {
     private static final byte[] DOMAIN =
             "orders-webhook:v1".getBytes(StandardCharsets.UTF_8);
-    private static final int TAG_SIZE_BYTES = 32; // HMAC-SHA-256 đầy đủ
+    private static final int TAG_SIZE_BYTES = 32; // Full HMAC-SHA-256
 
     private MacKeyDemo() {}
 
     static SecretKey newHmacKey() {
-        byte[] raw = new byte[32]; // 256 bit ngẫu nhiên
+        byte[] raw = new byte[32]; // 256 random bits
         new SecureRandom().nextBytes(raw);
         try {
-            // SecretKeySpec giữ bản sao các byte của key trong ví dụ này.
+            // SecretKeySpec retains a copy of the key bytes in this example.
             return new SecretKeySpec(raw, "HmacSHA256");
         } finally {
             Arrays.fill(raw, (byte) 0);
@@ -242,7 +242,7 @@ public final class MacKeyDemo {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(key);
 
-        // Tách ngữ cảnh: prefix độ dài cố định và nội dung domain.
+        // Domain separation: fixed length prefix and domain content.
         mac.update((byte) DOMAIN.length);
         mac.update(DOMAIN);
         mac.update(message);
@@ -276,30 +276,30 @@ public final class MacKeyDemo {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Original valid: true
 Modified valid: false
 ~~~
 
-**Giải thích các điểm bảo mật trong ví dụ:**
+**Security notes on the example:**
 
-- HMAC-SHA-256 tạo tag **32 byte**; khóa ví dụ cũng 32 byte nhưng hai kích thước có ý nghĩa khác nhau.
-- Hàm **computeTag** khởi tạo đối tượng **Mac mới** cho mỗi thao tác. Đối tượng Mac có trạng thái và không nên dùng chung đồng thời giữa các luồng nếu không có cơ chế đồng bộ an toàn.
-- **MessageDigest.isEqual** được thiết kế để so sánh digest theo cách giảm phụ thuộc thời gian vào nội dung; bước kiểm tra độ dài tag có thể từ chối sớm vì độ dài yêu cầu là cố định. Không tự viết vòng lặp trả về ngay khi tìm thấy byte khác đầu tiên.
-- Prefix **orders-webhook:v1** phân tách mục đích của tag. Trong giao thức thật, cần quản lý cả thuật toán, key ID/version, sender ID, method/path và quy tắc serialization của toàn bộ message.
-- **Arrays.fill** chỉ xóa một mảng tạm mà ứng dụng nắm giữ. Nó không bảo đảm xóa mọi bản sao do JVM/provider tạo; không ghi khóa vào log và tránh giữ bí mật trong bộ nhớ lâu hơn cần thiết.
-- Ví dụ chỉ xác minh sự thay đổi byte. **Nó chưa chống replay và chưa thực hiện phân quyền nghiệp vụ**; hai phần đó phải có ở tầng ứng dụng.
+- HMAC-SHA-256 produces a **32-byte** tag; the demo key is also 32 bytes, though the two sizes have different meanings.
+- **computeTag** instantiates a **fresh Mac object** per call. Mac objects are stateful and must not be shared concurrently across threads without safe synchronization.
+- **MessageDigest.isEqual** is designed to compare digests in a way that reduces timing dependence on content; the tag-length check can reject early because the required length is fixed. Never hand-write a loop that returns immediately on the first differing byte.
+- The **orders-webhook:v1** prefix separates tag purpose. In a real protocol, also manage algorithm, key ID/version, sender ID, method/path, and serialization rules for the entire message.
+- **Arrays.fill** wipes only one temporary array held by the application. It does not guarantee wiping all copies created by the JVM/provider; never log keys and avoid retaining secrets in memory longer than needed.
+- The example only checks byte modification. **It lacks replay protection and business authorization**; both must live at the application layer.
 
-Trong production, MAC key không nên được tạo mỗi lần ứng dụng khởi động rồi bị mất: bên gửi và nhận cần một bí mật được **cấp phát, lưu, phiên bản hóa và khôi phục** theo quy trình quản lý khóa. Nếu sử dụng KMS/HSM có hỗ trợ tạo và xác minh HMAC nội bộ, ứng dụng có thể gọi API đó thay vì nạp key bytes vào bộ nhớ; mức hỗ trợ thực tế tùy dịch vụ.
+In production, MAC keys must not be regenerated on every application startup and lost: sender and receiver need a secret **provisioned, stored, versioned, and recoverable** under key management procedures. If using a KMS/HSM supporting internal HMAC creation and verification, applications can call that API instead of loading key bytes into memory; actual support depends on the service.
 
-## 8. Ví dụ webhook: xác thực nội dung và chống replay
+## 8. Webhook example: authenticating content and preventing replay
 
-Giả sử một dịch vụ gửi thông báo trạng thái đơn hàng tới hệ thống đối tác. Hệ thống định nghĩa đầu vào ký một cách rõ ràng:
+Suppose a service delivers order status notifications to a partner system. The system explicitly defines its signing input:
 
 ~~~text
-signature-input (định dạng minh họa, phải được đặc tả chính xác):
+signature-input (illustrative format, must be specified precisely):
   protocolVersion
   senderId
   method
@@ -310,144 +310,144 @@ signature-input (định dạng minh họa, phải được đặc tả chính x
 
 tag = HMAC-SHA-256(macKeyForSender, canonicalEncode(signature-input))
 
-Headers gửi kèm:
+Accompanying headers:
   Key-Id: partner-a-v3
   Timestamp: ...
   Request-Id: ...
-  Signature: <tag đã mã hóa theo định dạng quy định>
+  Signature: <tag encoded per specified format>
 ~~~
 
-Đây là **một sơ đồ giao thức minh họa**, không phải format chuẩn phổ quát. Cần chọn cơ chế encode không nhập nhằng (ví dụ trường có tiền tố độ dài), bảo vệ timestamp/requestId trong dữ liệu được HMAC xác thực và chỉ tin key ID theo danh sách đã cấu hình; không lấy key ID từ request rồi tùy ý tra một bí mật có quyền rộng.
+This is an **illustrative protocol layout**, not a universal standard format. Choose an unambiguous encoding (e.g., length-prefixed fields), protect timestamp/requestId inside the HMAC-authenticated data, and trust key IDs only against a configured list; never take a key ID from the request to arbitrarily look up a broadly privileged secret.
 
-**Bên nhận** nên thực hiện các bước:
+**The recipient** should execute these steps:
 
-1. Kiểm tra schema, kích thước yêu cầu và thuật toán/phiên bản được cho phép; xác định đúng đối tác, tenant và MAC key được chấp nhận.
-2. Tạo lại **canonical bytes** theo đặc tả từ request nhận được. Với raw body, kiểm tra chính xác byte đã nhận, không tự serialize JSON theo cách khác.
-3. Tính lại MAC và dùng hàm so sánh tag phù hợp; không chấp nhận tag sai hoặc tag có độ dài không hợp lệ.
-4. Kiểm tra **khoảng thời gian cho phép** của timestamp và **requestId đã từng được xử lý hay chưa**; việc ghi nhận chống replay cần mang tính nguyên tử trong phạm vi chia sẻ giữa các instance.
-5. Kiểm tra quyền nghiệp vụ: sender có được thao tác đơn hàng này không, trạng thái chuyển đổi có hợp lệ không, dữ liệu có thuộc đúng tenant không?
-6. Xử lý nghiệp vụ theo cơ chế idempotency, ghi log metadata cần thiết và tránh log MAC key/credential/plaintext nhạy cảm.
+1. Validate schema, request size, and allowed algorithm/version; identify the exact partner, tenant, and accepted MAC key.
+2. Reconstruct **canonical bytes** per specification from the received request. For raw bodies, verify the exact received bytes without re-serializing JSON differently.
+3. Recompute the MAC and use an appropriate tag-comparison function; reject invalid tags or invalid tag lengths.
+4. Check the **allowed time window** for timestamp and whether **requestId was already processed**; recording anti-replay state must be atomic across instances.
+5. Check business permissions: is the sender allowed to act on this order, is the state transition valid, and does the data belong to the right tenant?
+6. Process business logic idempotently, log necessary metadata, and avoid logging MAC keys/credentials/sensitive plaintext.
 
-### 8.1. Vì sao MAC không tự chặn replay?
+### 8.1. Why doesn't a MAC block replays by itself?
 
-Kẻ tấn công có thể sao chép một **message + tag hợp lệ** rồi gửi lại nguyên vẹn. HMAC vẫn đúng vì không có byte nào thay đổi. Nếu đây là lệnh hoàn tiền, việc xử lý lại có thể gây hậu quả.
+An attacker can copy a **valid message + tag** and resend it intact. The HMAC remains valid because no bytes changed. If this is a refund command, reprocessing can cause damage.
 
-Để chống replay, đặt timestamp, requestId, phiên bản hoặc sequence number vào dữ liệu được MAC và áp dụng **giới hạn thời gian + nơi ghi nhận yêu cầu đã dùng**. Chỉ dùng timestamp mà không nhớ requestId thường chưa đủ để ngăn phát lại trong cùng một cửa sổ thời gian.
+To block replays, put timestamp, requestId, version, or sequence number inside the MACed data and enforce **time limits + a store tracking used requests**. Using timestamps alone without remembering requestIds is normally insufficient to block replays inside the same time window.
 
-### 8.2. Vì sao xác thực MAC không thay thế authorization?
+### 8.2. Why doesn't MAC authentication replace authorization?
 
-Một đối tác có MAC key hợp lệ có thể gửi yêu cầu hợp lệ về mặt mật mã nhưng **không được phép** sửa đơn hàng của đối tác khác. Phải kiểm tra quan hệ sender–tenant–resource và quyền nghiệp vụ. Khi nhiều đối tác dùng chung một MAC key, việc xác định nguồn gây sự cố và thu hồi một đối tác trở nên khó hơn; nên **tách key theo đối tác** khi có thể.
+A partner with a valid MAC key can send a cryptographically valid request yet **lack permission** to modify another partner's order. Check the sender–tenant–resource relationship and business permissions. When multiple partners share one MAC key, attributing incidents and revoking a single partner becomes harder; **separate keys per partner** whenever possible.
 
-## 9. MAC key trong KMS/HSM và envelope encryption
+## 9. MAC keys in KMS/HSM and envelope encryption
 
-### 9.1. Lưu MAC key ở đâu?
+### 9.1. Where to store MAC keys?
 
-Một hệ thống có thể sử dụng:
+A system may use:
 
-- **KMS/HSM có chức năng MAC:** Tạo và xác minh HMAC trong ranh giới an toàn mà không xuất vật liệu khóa cho ứng dụng, nếu dịch vụ hỗ trợ thuật toán và API tương ứng.
-- **Kho bí mật được quản lý:** Lưu MAC key đã được bảo vệ, phân quyền cho đúng workload, cung cấp qua kênh xác thực và hạn chế xuất hiện trong log/bản build.
-- **Envelope encryption:** Bảo vệ MAC key như một bí mật được wrap dưới KEK, rồi chỉ unwrap trong phạm vi ứng dụng cần sử dụng và được cho phép.
+- **KMS/HSM with MAC capability:** Generates and verifies HMACs inside a secure boundary without exporting key material to the application, if the service supports the corresponding algorithm and APIs.
+- **Managed secret store:** Stores protected MAC keys, restricts access to authorized workloads, delivers over authenticated channels, and prevents exposure in logs/builds.
+- **Envelope encryption:** Protects a MAC key as a secret wrapped under a KEK, unwrapping it only inside authorized application contexts when needed.
 
-Không phải mọi **KMS key** đều có thể làm HMAC key. Một KMS có thể phân biệt **symmetric encryption key** và **HMAC key**, với mục đích, kích thước, API và policy khác nhau. Không lấy một AES KEK hiện có dùng trực tiếp cho HMAC chỉ vì cả hai đều là bí mật đối xứng.
+Not every **KMS key** can serve as an HMAC key. A KMS may separate **symmetric encryption keys** from **HMAC keys**, with different purposes, sizes, APIs, and policies. Never use an existing AES KEK directly for HMAC simply because both are symmetric secrets.
 
 ~~~mermaid
 flowchart LR
-    A["Workload A"] --> AUTH["Xác thực + quyền sử dụng"]
+    A["Workload A"] --> AUTH["AuthN + usage permissions"]
     B["Workload B"] --> AUTH
-    AUTH --> KMS["KMS/HSM hoặc kho bí mật"]
-    KMS --> MAC["MAC key dùng đúng mục đích"]
+    AUTH --> KMS["KMS/HSM or secret store"]
+    KMS --> MAC["Purpose-bound MAC key"]
     MAC --> G["Generate / Verify MAC"]
     G --> AUDIT["Audit: key ID, actor, action, result"]
 ~~~
 
-Nếu MAC key không xuất được khỏi HSM, bên gửi/nhận có thể dùng API GenerateMac/VerifyMac tương ứng nếu thiết kế cho phép. Nếu phải phân phối bản sao bí mật đến một đối tác độc lập, cần có cơ chế **xuất/cấp phát được phê duyệt** hoặc chọn mô hình mật mã khác. **Không xuất khóa gốc hoặc thay đổi chính sách non-exportable chỉ để “dễ tích hợp”.**
+If the MAC key cannot be exported from the HSM, sender/receiver can call GenerateMac/VerifyMac APIs when the design permits. If secret copies must be distributed to an independent partner, establish an **approved export/provisioning mechanism** or pick a different cryptographic model. **Never export root keys or weaken non-exportable policies merely for "easy integration."**
 
-### 9.2. Ranh giới phân quyền và kiểm toán
+### 9.2. Access boundaries and auditing
 
-Phân biệt các quyền:
+Distinguish permissions:
 
-- **Generate MAC:** Có thể tạo tag hợp lệ cho thông điệp mới, nên là quyền nhạy cảm.
-- **Verify MAC:** Có thể kiểm tra tag bằng khóa hoặc qua dịch vụ; giới hạn theo yêu cầu, khóa và phạm vi nghiệp vụ.
-- **Manage key:** Tạo, đổi chính sách, xoay vòng, vô hiệu hóa hoặc xóa khóa.
-- **Export/import key:** Thường nhạy cảm nhất; chỉ cho phép khi mô hình và chính sách thực sự cần.
+- **Generate MAC:** Can forge valid tags for new messages, making it a sensitive privilege.
+- **Verify MAC:** Checks tags via key or service; restrict by request, key, and business scope.
+- **Manage key:** Create, update policies, rotate, disable, or delete keys.
+- **Export/import key:** Typically the most sensitive; allow only when model and policy genuinely demand it.
 
-Log nên ghi **ai**, **thao tác nào**, **key ID/version**, **kết quả** và ngữ cảnh phù hợp. Không ghi MAC key dạng rõ, bản sao key, token xác thực hoặc dữ liệu nghiệp vụ nhạy cảm không cần thiết. Cảnh báo các sự kiện bất thường như nhiều lần Verify thất bại, Generate từ workload lạ hoặc thay đổi quyền ngoài quy trình.
+Logs should capture **who**, **which operation**, **key ID/version**, **outcome**, and relevant context. Never log plaintext MAC keys, key copies, auth tokens, or unnecessary sensitive business data. Alert on anomalies such as repeated Verify failures, Generate calls from unfamiliar workloads, or out-of-process permission changes.
 
-## 10. Vòng đời MAC key: tạo đến hủy
+## 10. MAC key lifecycle: generation to destruction
 
-| Giai đoạn | Mục tiêu và công việc | Lỗi cần tránh |
+| Stage | Goal and tasks | Mistakes to avoid |
 | --- | --- | --- |
-| **Tạo (generation)** | Chọn HMAC/CMAC/GMAC phù hợp; sinh khóa đủ entropy và đúng độ dài theo thuật toán | Khóa từ mật khẩu ngắn, timestamp, RNG không dùng cho mật mã |
-| **Cấp phát (provisioning)** | Gắn khóa với đúng đối tác/workload, tenant, mục đích; truyền qua kênh đáng tin cậy | Gửi khóa qua email/chat, commit vào Git, chia sẻ một khóa cho tất cả đối tác |
-| **Lưu trữ (storage)** | Mã hóa/wrap hoặc giữ trong KMS/HSM; hạn chế truy cập, sao lưu có kiểm soát | Đặt raw key trong source, container image, file cấu hình công khai |
-| **Sử dụng (usage)** | MAC đúng byte và ngữ cảnh, giới hạn quyền, xác minh tag, chống replay | Ký thiếu trường quan trọng, so sánh tag không an toàn, tái sử dụng nonce GMAC |
-| **Xoay vòng (rotation)** | Tạo khóa mới, ký mới bằng key mới, xác minh khóa cũ có giới hạn trong giai đoạn chuyển tiếp | Đổi khóa đột ngột làm mọi webhook hợp lệ đang trên đường truyền bị từ chối |
-| **Thu hồi / vô hiệu hóa** | Ngăn tạo hoặc xác minh bằng khóa bị lộ theo kế hoạch ứng phó; xử lý cache và các bản sao | Chỉ xóa một biến cấu hình nhưng các instance khác vẫn dùng khóa |
-| **Hủy (destruction)** | Xác minh không còn nghiệp vụ/tài liệu cần kiểm tra bằng key cũ, xử lý bản sao và backup theo chính sách | Hủy trước khi hết cửa sổ xác minh, hoặc để key đã thu hồi tồn tại không kiểm soát |
+| **Generation** | Choose appropriate HMAC/CMAC/GMAC; generate keys with sufficient entropy and algorithm length | Keys from short passwords, timestamps, non-cryptographic RNGs |
+| **Provisioning** | Bind key to exact partner/workload, tenant, purpose; deliver via trusted channel | Sending keys via email/chat, committing to Git, sharing one key across all partners |
+| **Storage** | Encrypt/wrap or retain inside KMS/HSM; restrict access, controlled backups | Placing raw keys in source, container images, public config files |
+| **Usage** | MAC exact bytes and context, restrict permissions, verify tags, block replays | Omitting critical fields, unsafe tag comparison, reusing GMAC nonces |
+| **Rotation** | Create new key, sign new items with new key, bounded old-key verification during transition | Abrupt key swap rejecting all valid in-flight webhooks |
+| **Revocation / disabling** | Stop creating or verifying with compromised key per response plan; flush caches and copies | Deleting one env var while other instances keep using the key |
+| **Destruction** | Confirm no business/records still need old-key checks; clean copies and backups per policy | Destroying before verification window ends, or leaving revoked keys lingering unchecked |
 
-### 10.1. Xoay vòng không làm gián đoạn giao tiếp
+### 10.1. Zero-downtime communication rotation
 
-Ví dụ dịch vụ đang dùng MAC key phiên bản **v1**, muốn chuyển sang **v2**:
+Suppose services use MAC key version **v1** and want to migrate to **v2**:
 
-1. Sinh v2 bằng nguồn ngẫu nhiên an toàn, lưu trong KMS/HSM hoặc kho bí mật, gắn key ID và chính sách.
-2. Phân phối v2 đến đúng bên và kiểm thử xác thực trong môi trường được phép.
-3. Chuyển **bên gửi sang chỉ tạo tag bằng v2** từ thời điểm được quy định.
-4. Trong cửa sổ chuyển tiếp có kiểm soát, bên nhận có thể **xác minh bằng v2 và v1** tùy key ID, hạn chế thời hạn và lưu lượng hợp lệ.
-5. Theo dõi tần suất thông điệp v1, trạng thái các đối tác/instance, rồi ngừng chấp nhận v1 khi cửa sổ đã hết.
-6. Vô hiệu hóa và hủy v1 khi không còn nghĩa vụ xác minh phù hợp, đồng thời xử lý cache/bản sao/backup theo chính sách.
+1. Generate v2 with a secure random source, store in KMS/HSM or secret store, attach key ID and policy.
+2. Distribute v2 to the right parties and test authentication in approved environments.
+3. Switch the **sender to generating tags exclusively with v2** at the designated time.
+4. During a controlled transition window, the receiver can **verify with v2 and v1** based on key ID, constrained by expiration and valid traffic.
+5. Monitor v1 message rates and partner/instance status, then stop accepting v1 once the window ends.
+6. Disable and destroy v1 when no valid verification obligations remain, cleaning caches/copies/backups per policy.
 
-**Không nên thử tất cả các khóa đang lưu một cách vô hạn** cho mỗi yêu cầu. Dùng key ID đã được kiểm soát, giới hạn phiên bản được phép, theo dõi lỗi và tránh biến API Verify thành nơi dò tìm cấu hình khóa. Key ID giúp chọn khóa nhưng **không phải bằng chứng xác thực riêng** nếu kẻ tấn công có thể tự thay nó.
+**Never try all stored keys endlessly** per request. Use controlled key IDs, constrain allowed versions, track errors, and avoid turning the Verify API into a key-discovery oracle. Key IDs select keys, yet **are not standalone proof of authenticity** if an attacker can swap them freely.
 
-### 10.2. Khi MAC key bị lộ
+### 10.2. When a MAC key is compromised
 
-Nếu đối thủ có MAC key, họ có thể **giả mạo tag** cho các thông điệp mà hệ thống sẽ chấp nhận dưới khóa đó. Quy trình xử lý thường gồm:
+If an adversary obtains the MAC key, they can **forge tags** for messages the system will accept under that key. Standard procedures usually include:
 
-- Chặn hoặc hạn chế các chủ thể/dịch vụ có thể đang lạm dụng khóa; điều tra đường lộ và bảo toàn log.
-- Xác định những đối tác, tenant, mục đích và khoảng thời gian đã sử dụng key bị ảnh hưởng.
-- Sinh, phân phối và kích hoạt khóa mới; thu hồi hoặc ngừng chấp nhận key cũ sớm theo mức độ sự cố.
-- Kiểm tra các thông điệp/transaction đã được chấp nhận trong khoảng ảnh hưởng để tìm giả mạo, replay hoặc chỉnh sửa nghiệp vụ.
-- Sửa nguồn lộ khóa ở source, log, backup, IAM/policy, hệ thống build và các bản sao trước khi kết thúc ứng phó.
+- Block or restrict principals/services potentially abusing the key; investigate leak vectors and preserve logs.
+- Identify affected partners, tenants, purposes, and exposure timeframes.
+- Generate, distribute, and activate a new key; revoke or stop accepting the old key rapidly per incident severity.
+- Audit messages/transactions accepted during the impact window for forgery, replay, or business tampering.
+- Remediate the leak source across source code, logs, backups, IAM/policies, build pipelines, and copies before closing response.
 
-**Thay MAC key không thể tự vô hiệu hóa giao dịch giả đã được xử lý**, và không che được nội dung thông điệp đã truyền ở dạng rõ. Sự cố cần được đánh giá ở cả tầng mật mã lẫn tầng nghiệp vụ.
+**Replacing a MAC key does not automatically undo already-processed fraudulent transactions**, nor hide plaintext messages already transmitted. Incidents must be assessed at both cryptographic and business layers.
 
-## 11. Những lỗi triển khai hay gặp
+## 11. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ gửi SHA-256(message) để “xác thực” | Kẻ sửa message có thể tạo hash mới | Dùng MAC có bí mật hoặc chữ ký số theo yêu cầu |
-| Dùng một mật khẩu dễ đoán làm HMAC key | Có thể thử đoán khóa từ các thông điệp/tag quan sát được | Dùng CSPRNG/KMS; bảo vệ entropy và vòng đời |
-| So sánh tag từng byte và dừng khi khác | Có thể làm lộ thông tin qua timing trong mô hình tấn công phù hợp | Dùng API so sánh digest an toàn, kiểm soát độ dài tag |
-| Tính HMAC trên chuỗi ghép mơ hồ | Các bộ trường khác nhau có thể có cùng bytes để ký | Canonical encoding, length-prefix hoặc serialization đúng chuẩn |
-| Bỏ path, timestamp hoặc tenant khỏi MAC | Có thể chuyển thông điệp sang ngữ cảnh khác | Ràng buộc tất cả trường ảnh hưởng quyền/quyết định bảo mật |
-| Tin rằng tag hợp lệ nghĩa là không bị replay | Thông điệp cũ vẫn có tag đúng | Timestamp được xác thực, request ID duy nhất và kho chống replay |
-| Dùng chung một MAC key cho mọi đối tác | Khó thu hồi từng đối tác, tăng phạm vi ảnh hưởng | Tách khóa, key ID và quyền theo đối tác/tenant |
-| Dùng cùng khóa cho AES-GCM và HMAC tùy tiện | Trộn mục đích, khó phân tích độ an toàn của tổ hợp | Tách khóa hoặc KDF có domain separation |
-| Dùng GMAC mà lặp lại nonce với cùng key | Rủi ro giả mạo và phá tính an toàn | Quản lý nonce nghiêm ngặt, giới hạn sử dụng và rotation |
-| Dùng lại khóa Poly1305 một lần cho nhiều thông điệp | Vi phạm giả định an toàn của Poly1305 | Dùng cơ chế dẫn xuất one-time key đúng chuẩn theo giao thức |
-| Rotate chỉ ở một instance | Gửi/nhận lỗi không ổn định và phiên cũ vẫn sống | Điều phối phiên bản, cache, thời hạn chấp nhận key cũ |
-| Lưu MAC key trong log hoặc image triển khai | Lộ khóa dẫn đến giả mạo thông điệp | Secrets/KMS/HSM, hạn chế xuất khóa và kiểm toán |
+| Sending only SHA-256(message) to "authenticate" | Anyone modifying message can compute new hash | Use secret-keyed MAC or digital signature per requirements |
+| Using a guessable password as HMAC key | Key can be guessed from observed messages/tags | Use CSPRNG/KMS; protect entropy and lifecycle |
+| Comparing tags byte-by-byte returning on first mismatch | Can leak tag bytes via timing under suitable attack models | Use safe digest comparison API, enforce tag length |
+| Computing HMAC over ambiguous concatenated strings | Different field sets yield identical signed bytes | Canonical encoding, length-prefix, or standardized serialization |
+| Omitting path, timestamp, or tenant from MAC | Messages can be shifted across contexts | Bind all fields affecting security/authorization decisions |
+| Assuming a valid tag means no replay | Old messages still carry valid tags | Authenticated timestamps, unique request IDs, and replay store |
+| Sharing one MAC key across all partners | Hard to revoke one partner, widens blast radius | Separate keys, key IDs, and permissions per partner/tenant |
+| Reusing same key for AES-GCM and HMAC arbitrarily | Mixes purposes, hard to analyze security of combination | Separate keys or KDF with domain separation |
+| Reusing GMAC nonces under the same key | Forgery risk and breaks security guarantees | Strict nonce management, usage limits, and rotation |
+| Reusing a one-time Poly1305 key across messages | Violates Poly1305 security assumptions | Use standard one-time key derivation per protocol |
+| Rotating on only one instance | Unstable send/verify errors and old version lingers | Coordinate versions, caches, and old-key acceptance limits |
+| Storing MAC keys in logs or deployment images | Key exposure leads to message forgery | Secrets/KMS/HSM, restrict export, and audit |
 
-## 12. Checklist đánh giá MAC key trong hệ thống thực
+## 12. Checklist for reviewing MAC keys in real systems
 
-Khi review một dịch vụ dùng MAC, hãy trả lời:
+When reviewing a service using MACs, answer:
 
-1. **Thuật toán:** HMAC-SHA-256, CMAC, GMAC hay Poly1305? Tại sao chọn và có đáp ứng giao thức không?
-2. **Nguồn khóa:** MAC key được sinh bằng CSPRNG/KMS/HSM đủ entropy hay đến từ chuỗi dễ đoán?
-3. **Độ dài:** Key size, tag size, nonce/IV và mức an toàn mục tiêu có được phân biệt rõ không?
-4. **Phân phối:** Những bên nào giữ cùng MAC key? Có tách theo tenant/đối tác/môi trường/mục đích?
-5. **Dữ liệu ký:** Có đặc tả canonical bytes và ràng buộc method, path, body, context, thời gian, ID theo nhu cầu?
-6. **Kiểm tra tag:** Có kiểm tra đúng thuật toán, version, độ dài và so sánh bằng API an toàn không?
-7. **Replay/authorization:** Có chống phát lại và xác minh quyền nghiệp vụ sau khi MAC hợp lệ?
-8. **Lưu trữ:** Khóa được bảo vệ trong KMS/HSM/kho bí mật; có tránh source, log, dump và bản sao lưu thiếu bảo vệ?
-9. **Vòng đời:** Có key ID/version, cửa sổ chuyển tiếp khi rotate, quy trình thu hồi/hủy, thử khôi phục khi cần?
-10. **Kiểm toán:** Có thể truy vết ai tạo/xác minh/sửa quyền đối với khóa, và phát hiện bất thường mà không lộ bí mật?
+1. **Algorithm:** HMAC-SHA-256, CMAC, GMAC, or Poly1305? Why chosen, and does it meet the protocol?
+2. **Key source:** Was the MAC key generated via high-entropy CSPRNG/KMS/HSM or a guessable string?
+3. **Lengths:** Are key size, tag size, nonce/IV, and target security level clearly distinguished?
+4. **Distribution:** Which parties hold the same MAC key? Are keys separated by tenant/partner/environment/purpose?
+5. **Signed data:** Are canonical bytes specified, binding method, path, body, context, time, and ID as needed?
+6. **Tag check:** Are algorithm, version, and length validated and compared via a safe API?
+7. **Replay/authorization:** Are anti-replay and business permission checks enforced after MAC validation?
+8. **Storage:** Is the key protected in KMS/HSM/secret store; kept out of source, logs, dumps, and unprotected backups?
+9. **Lifecycle:** Are key ID/version, rotation overlap windows, revocation/destruction flows, and restore tests (if needed) defined?
+10. **Auditing:** Can you trace who generated/verified/modified key permissions and spot anomalies without leaking secrets?
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **MAC key là bí mật dùng để tạo/xác minh mã xác thực thông điệp.** MAC bảo vệ tính toàn vẹn và xác thực theo bí mật chung, **không mã hóa dữ liệu**.
-- **HMAC-SHA-256** là lựa chọn phổ biến; khóa ngẫu nhiên 256 bit thuận tiện trong nhiều thiết kế. **Key size khác tag size và entropy**.
-- **HMAC, CMAC, GMAC và Poly1305** có các quy tắc dùng khóa khác nhau. Đặc biệt, GMAC/GCM phụ thuộc quản lý nonce; Poly1305 độc lập có yêu cầu one-time key.
-- **Một tag đúng không tự xác minh người gửi duy nhất, không chống replay và không thay thế authorization.** Phải ràng buộc đúng message bytes, ngữ cảnh, timestamp/request ID và quyền nghiệp vụ.
-- **KMS/HSM, phân tách khóa, kiểm toán và quy trình tạo–cấp phát–lưu trữ–sử dụng–xoay vòng–thu hồi–hủy** quyết định khả năng bảo vệ MAC key trong thực tế.
+- **A MAC key is a secret used to create/verify message authentication codes.** MAC protects integrity and shared-secret authenticity; **it does not encrypt data**.
+- **HMAC-SHA-256** is a common choice; 256-bit random keys are convenient in many designs. **Key size differs from tag size and entropy**.
+- **HMAC, CMAC, GMAC, and Poly1305** have different key-usage rules. In particular, GMAC/GCM depends on nonce management; standalone Poly1305 mandates one-time keys.
+- **A valid tag does not prove a unique sender, stop replays, or replace authorization.** Bind exact message bytes, context, timestamp/request ID, and business permissions.
+- **KMS/HSM, key separation, auditing, and the generation–provisioning–storage–usage–rotation–revocation–destruction process** determine real-world MAC key protection.
 
-Khi thiết kế cơ chế MAC cho một hệ thống Java, hãy bắt đầu bằng ba câu hỏi: **Ai được giữ hoặc dùng MAC key? Chính xác những byte và ngữ cảnh nào được xác thực? Điều gì xảy ra nếu key bị lộ hoặc phải xoay vòng?** Trả lời rõ ba câu hỏi này giúp tránh nhiều lỗi mà việc chọn thuật toán mạnh một mình không giải quyết được.
+When designing a MAC mechanism for a Java system, start with three questions: **Who may hold or use the MAC key? Which exact bytes and context are authenticated? What happens if the key leaks or must rotate?** Answering these three clearly prevents many mistakes that strong algorithm choices alone cannot solve.

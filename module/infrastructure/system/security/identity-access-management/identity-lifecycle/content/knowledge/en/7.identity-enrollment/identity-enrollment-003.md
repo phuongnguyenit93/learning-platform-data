@@ -1,152 +1,152 @@
-# Gán employee identifier trong Identity enrollment
+# Assigning Employee Identifiers in Identity Enrollment
 
-Trong quy trình **Identity enrollment** (ghi nhận và thiết lập danh tính), **employee identifier** là mã định danh mà tổ chức dùng để nhận biết một hồ sơ nhân sự trong phạm vi được quy định. Khi HRIS (Human Resources Information System) xác nhận một người gia nhập tổ chức, IAM (Identity and Access Management) cần tiếp nhận hoặc liên kết chính xác mã đó với danh tính số, rồi mới tạo tài khoản và cấp quyền theo chính sách. Mục tiêu không đơn thuần là “điền mã nhân viên vào một trường dữ liệu”, mà là **gắn đúng một hồ sơ nhân sự với đúng chủ thể, tài khoản và quan hệ làm việc có hiệu lực**.
+In the **Identity enrollment** workflow (recording and establishing identities), an **employee identifier** is the identifier an organization uses to recognize an HR record within a defined scope. When the HRIS (Human Resources Information System) confirms that a person has joined the organization, IAM (Identity and Access Management) must ingest or accurately link that identifier to a digital identity before creating accounts and granting permissions per policy. The goal is not merely to "populate an employee ID field," but to **bind the right HR record to the right principal, accounts, and active employment relationship**.
 
-Ví dụ, nhân viên có mã HR **004281** được tiếp nhận vào bộ phận hỗ trợ. IAM cần biết đây là mã thuộc hệ thống HR nào, phạm vi duy nhất của mã là gì, hồ sơ đã được xác minh hay chưa, tài khoản IdP nào thuộc về người đó và các quyền nào được phép cấp. Nếu nhập mã sai hoặc ghép nhầm với tài khoản có sẵn, hệ thống có thể cấp quyền cho người khác. Nếu đổi email mà coi đó là nhân viên mới, hệ thống có thể sinh tài khoản trùng hoặc bỏ sót quyền cũ khi thu hồi.
+For example, an employee with HR ID **004281** is onboarded into the support department. IAM needs to know which HR system issued this ID, what the uniqueness scope of the ID is, whether the profile has been verified, which IdP account belongs to that person, and which permissions may be granted. Entering the wrong ID or binding it to an existing account can grant access to the wrong person. Treating an email change as a new hire can create duplicate accounts or miss old permissions during revocation.
 
-Bài học nằm trong chương **Identity enrollment** của module quản lý vòng đời danh tính IAM. Nội dung kết nối việc gán mã nhân viên với **Joiner–Mover–Leaver (JML)**, xác minh danh tính, cấp tài khoản, IdP/SSO, SCIM, RBAC/ABAC, đối soát, kiểm toán và giảm quyền truy cập tồn dư. Không có một cách đặt mã nhân viên duy nhất áp dụng cho mọi doanh nghiệp; phạm vi và quy tắc cấp mã phải lấy từ nguồn dữ liệu có thẩm quyền cùng chính sách của tổ chức.
+This lesson sits in the **Identity enrollment** chapter of the IAM identity lifecycle management module. It connects employee identifier assignment to **Joiner–Mover–Leaver (JML)**, identity proofing, account provisioning, IdP/SSO, SCIM, RBAC/ABAC, reconciliation, auditing, and reducing residual access. There is no single employee ID scheme applicable to every enterprise; scope and issuance rules must come from authoritative data sources and organizational policy.
 
-## 1. Employee identifier là gì và không phải là gì?
+## 1. What is an employee identifier, and what is it not?
 
-**Employee identifier** (mã nhân viên) là một giá trị dùng để định danh bản ghi hoặc quan hệ nhân sự trong **một phạm vi đã xác định**. Tùy HRIS, giá trị này có thể được gọi là employee number, personnel number, employee ID hoặc mã nhân sự. Những tên gọi đó **không bảo đảm cùng ngữ nghĩa** giữa các hệ thống: có nơi mã gắn với một con người xuyên suốt thời gian, có nơi mã gắn với từng lần tuyển dụng, hợp đồng, pháp nhân hoặc hồ sơ trả lương.
+An **employee identifier** (employee ID / employee number) is a value used to identify an HR record or employment relationship within **a defined scope**. Depending on the HRIS, this value may be called employee number, personnel number, employee ID, or staff code. These labels **do not guarantee identical semantics** across systems: in some places the identifier stays with a person over time, while in others it is tied to each hire, contract, legal entity, or payroll record.
 
-Một mã nhân viên **không phải** bằng chứng người đang đăng nhập là chủ mã, không phải mật khẩu, không phải quyền truy cập và không thay thế quy trình identity proofing. Nếu một người biết hoặc đoán được mã nhân viên của người khác, họ không được phép dùng mã đó để tự nhận danh tính hay yêu cầu reset MFA mà thiếu các bước xác minh bổ sung.
+An employee identifier is **not** proof that the person signing in owns the identifier, not a password, not an access permission, and not a substitute for identity proofing. If someone knows or guesses another person's employee number, they must not be allowed to claim that identity or request an MFA reset without additional verification steps.
 
-### 1.1. Phân biệt các định danh thường gặp
+### 1.1. Distinguishing common identifiers
 
-| Thuật ngữ | Đối tượng được định danh | Đặc điểm cần nhớ |
+| Term | Entity identified | Key characteristics to remember |
 | --- | --- | --- |
-| **Person identifier** | Một con người trong miền quản lý danh tính. | Có thể ổn định qua nhiều quan hệ lao động nếu tổ chức có quy trình và căn cứ liên kết phù hợp; không phải tổ chức nào cũng có. |
-| **Employee identifier / Employee number** | Hồ sơ nhân sự hoặc quan hệ nhân viên theo định nghĩa của HRIS. | Phải biết nguồn cấp, phạm vi duy nhất và quy tắc khi nghỉ việc/tái tuyển. |
-| **Employment / Assignment identifier** | Một quan hệ lao động, hợp đồng, vị trí hoặc assignment cụ thể. | Một người có thể có nhiều quan hệ công việc và nhiều mã assignment trong lịch sử. |
-| **Identity ID trong IAM/IGA** | Bản ghi danh tính số do nền tảng IAM quản lý. | Dùng làm khóa nội bộ cho liên kết account, chính sách và audit; có thể khác mã HR. |
-| **Directory/IdP account ID** | Một đối tượng tài khoản trong directory hoặc IdP. | Thường được hệ thống đích tạo và quản lý; một người có thể có nhiều account. |
-| **Username / Email** | Tên dùng để đăng nhập hoặc liên lạc. | Có thể đổi, bị trùng ở miền khác hoặc được tái sử dụng; không nên mặc định là khóa bất biến. |
-| **SCIM User.id** | Tài nguyên User trên một SCIM service provider. | Do service provider cấp cho tài nguyên; không phải mặc định là mã nhân viên HR. |
-| **SCIM externalId** | Khóa mà provisioning client cung cấp để nhận biết tài nguyên của mình. | Cần xác định đúng client, namespace và quy tắc ánh xạ; không mặc nhiên trùng employee number. |
-| **OIDC subject (sub)** | Subject mà OpenID Provider xác định trong phạm vi issuer và quy tắc client. | Không nên coi sub là mã nhân viên; một IdP có thể dùng public hoặc pairwise subject. |
-| **Service/workload identity** | Ứng dụng, service account, job hoặc workload phi con người. | Cần mã định danh và owner riêng; thông thường không được gán employee identifier như một nhân viên. |
+| **Person identifier** | An individual within the identity management domain. | Can persist across multiple employment relationships if the organization has suitable linking rules and evidence; not all organizations maintain one. |
+| **Employee identifier / Employee number** | HR record or employee relationship as defined by the HRIS. | Must know the issuing source, uniqueness scope, and offboarding/rehire rules. |
+| **Employment / Assignment identifier** | A specific employment relationship, contract, position, or assignment. | One person may have multiple work relationships and multiple assignment IDs historically. |
+| **Identity ID in IAM/IGA** | Digital identity record managed by the IAM platform. | Used as an internal key for account linking, policies, and auditing; may differ from the HR ID. |
+| **Directory/IdP account ID** | An account object in a directory or IdP. | Typically generated and managed by the target system; one person may have multiple accounts. |
+| **Username / Email** | Name used for signing in or contacting a user. | Can change, collide in another domain, or be reused; should not default to an immutable key. |
+| **SCIM User.id** | A User resource on a SCIM service provider. | Assigned by the service provider to the resource; not by default the HR employee number. |
+| **SCIM externalId** | Key supplied by a provisioning client to recognize its own resource. | Requires knowing the client, namespace, and mapping rules; does not inherently equal employee number. |
+| **OIDC subject (sub)** | Subject identified by the OpenID Provider within issuer scope and client rules. | Do not assume `sub` is an employee number; an IdP may use public or pairwise subjects. |
+| **Service/workload identity** | Non-human application, service account, job, or workload. | Requires its own identifier and owner; typically not assigned an employee identifier like a human employee. |
 
-**Ví dụ:** một người có person ID nội bộ **person-739**, employee number **004281**, IAM identity ID **iam-10018**, IdP account ID **idp-71a** và tài khoản CRM **crm-8821**. Đây là **năm đối tượng/khóa ở các miền khác nhau** nhưng có thể liên kết tới cùng một người. Việc giữ các quan hệ liên kết minh bạch giúp thay đổi username mà không làm mất lịch sử và giúp offboarding tìm đủ các tài khoản cần thu hồi.
+**Example:** an individual has internal person ID **person-739**, employee number **004281**, IAM identity ID **iam-10018**, IdP account ID **idp-71a**, and CRM account **crm-8821**. These are **five objects/keys across different domains** that can link to the same person. Keeping these linkage relationships explicit allows changing usernames without losing history and helps offboarding find all accounts that must be revoked.
 
-### 1.2. Hai cách hiểu employee number có thể cùng hợp lệ
+### 1.2. Two equally valid interpretations of employee number
 
-**Mô hình A — mã theo con người:** HRIS cấp một employee number và giữ lại khi nhân viên đổi đơn vị hoặc được tuyển lại, trong phạm vi chính sách. IAM có thể dùng cặp **nguồn + employee number** làm một tín hiệu mạnh để liên kết hồ sơ, nhưng vẫn phải kiểm tra các điều kiện xác minh và xung đột.
+**Model A — person-scoped identifier:** The HRIS issues an employee number and retains it when the employee transfers units or is rehired, within policy limits. IAM can use the **source + employee number** pair as a strong signal for linking records, while still checking verification conditions and conflicts.
 
-**Mô hình B — mã theo quan hệ lao động:** một người rời tổ chức rồi quay lại được cấp employee number mới, hoặc có mã khác nhau ở hai pháp nhân. IAM cần một lớp liên kết person/identity riêng nếu nghiệp vụ cho phép, đồng thời giữ mỗi employment record có trạng thái và thời điểm hiệu lực của nó.
+**Model B — employment-scoped identifier:** Someone who leaves and returns is issued a new employee number, or holds different numbers across two legal entities. IAM needs a separate person/identity linking layer if business rules allow it, while keeping each employment record's own state and effective period.
 
-Không nên tự giả định mô hình A rồi áp dụng cho mọi doanh nghiệp. Quy định của HRIS và hợp đồng dữ liệu giữa HR với IAM quyết định cách diễn giải đúng.
+Do not assume Model A applies to every enterprise. HRIS rules and the data contract between HR and IAM dictate the correct interpretation.
 
-## 2. Yêu cầu đối với một employee identifier đáng tin cậy
+## 2. Requirements for a trustworthy employee identifier
 
-### 2.1. Phải xác định phạm vi duy nhất (uniqueness scope)
+### 2.1. Uniqueness scope must be defined
 
-Mã **004281** có thể duy nhất trên toàn tổ chức, hoặc chỉ duy nhất trong một công ty con, tenant HR hay nguồn dữ liệu. Vì vậy, khóa nhận diện có thể là **(sourceSystem, namespace, employeeIdentifier)** thay vì chỉ **employeeIdentifier**.
+Identifier **004281** might be unique across the whole organization, or only within a subsidiary, HR tenant, or data source. Thus, the identifying key may need to be **(sourceSystem, namespace, employeeIdentifier)** rather than **employeeIdentifier** alone.
 
-| Yêu cầu | Ví dụ câu hỏi kiểm tra | Hậu quả nếu bỏ qua |
+| Requirement | Sample verification question | Consequence if ignored |
 | --- | --- | --- |
-| **Authority** — thẩm quyền cấp mã | HRIS nào cấp mã? Có nguồn nhân sự khác cùng ghi trường này không? | Hai hệ thống tự cấp mã xung đột. |
-| **Scope** — phạm vi duy nhất | Mã duy nhất theo tập đoàn, pháp nhân hay tenant? | Hai người cùng mã bị nhập thành một danh tính. |
-| **Stability** — tính ổn định | Mã có đổi khi chuyển phòng ban, pháp nhân, hợp đồng hay không? | Cập nhật thuộc tính bị hiểu thành tạo người mới. |
-| **Reuse policy** — quy tắc tái sử dụng | Mã của người nghỉ việc có thể cấp lại không? Sau thời gian bao lâu? | Account hoặc quyền lịch sử bị ghép nhầm sang người mới. |
-| **Canonical format** — dạng chuẩn | Có số 0 đầu chuỗi? Có phân biệt chữ hoa/thường, dấu cách, dấu gạch? | Chuẩn hóa sai làm thay đổi định danh thực tế. |
-| **Evidence** — bằng chứng liên kết | Có hồ sơ nhân sự đã xác nhận và trạng thái hiệu lực không? | Gán mã dựa trên dữ liệu chưa được kiểm chứng. |
-| **History** — lịch sử thay đổi | Có lưu mã cũ, mã mới, nguồn, lý do và thời điểm hiệu lực không? | Không truy được tài khoản và quyền đã phát sinh trước thay đổi. |
-| **Security & Privacy** | Ai được xem/sửa mã? Mã có thể bị dùng để tra cứu hàng loạt không? | Lộ dữ liệu nhân sự hoặc mở đường giả mạo tài khoản. |
+| **Authority** — issuance authority | Which HRIS issues the ID? Can another HR source write to this field? | Two systems issue conflicting IDs independently. |
+| **Scope** — uniqueness scope | Is the ID unique per enterprise, legal entity, or tenant? | Two people with the same ID are merged into one identity. |
+| **Stability** — stability | Does the ID change upon department, legal entity, or contract changes? | Attribute updates are misinterpreted as a new hire. |
+| **Reuse policy** — reuse rules | Can a departed employee's ID be reissued? After how long? | Accounts or historical permissions are misbound to a new person. |
+| **Canonical format** — standard format | Are leading zeros preserved? Are case, spaces, or hyphens significant? | Wrong normalization alters the actual identifier. |
+| **Evidence** — linkage evidence | Is there a confirmed HR record and effective status? | ID assignment occurs on unverified data. |
+| **History** — change history | Are old ID, new ID, source, reason, and effective time logged? | Cannot trace accounts and permissions created prior to a change. |
+| **Security & Privacy** | Who can view/edit the ID? Can the ID be used for bulk lookup? | HR data exposure or account spoofing vectors. |
 
-**Mã nhân viên thường nên được xử lý như chuỗi**, ngay cả khi chỉ chứa chữ số. Chuỗi **"004281"** khác **"4281"** nếu nguồn HR coi số 0 đầu là một phần của mã. Không chuyển mã thành số nguyên, tự cắt số 0 hay tự đổi chữ hoa/thường nếu không có quy tắc chuẩn hóa được HR phê duyệt.
+**Employee identifiers should generally be handled as strings**, even when numeric-only. String **"004281"** differs from **"4281"** if the HR source treats leading zeros as part of the identifier. Never cast the ID to an integer, strip leading zeros, or alter casing without HR-approved normalization rules.
 
-### 2.2. Không dùng employee identifier làm bí mật xác thực
+### 2.2. Do not use employee identifiers as authentication secrets
 
-Mã nhân viên có thể xuất hiện trên thẻ, phiếu lương, tài liệu nội bộ hoặc URL. Vì thế:
+Employee IDs may appear on badges, payslips, internal documents, or URLs. Therefore:
 
-- Không dùng employee number làm **mật khẩu**, yếu tố MFA hoặc câu trả lời xác minh duy nhất.
-- Không dùng việc nhập đúng employee number để tự liên kết account IdP hoặc khôi phục quyền.
-- Không cấp role/entitlement chỉ vì client tự khai một employee number trong request.
-- Tránh hiển thị mã trong URL, thông báo lỗi hoặc log ngoài phạm vi cần thiết; hạn chế khả năng dò mã liên tiếp.
-- Luôn xác định **issuer/source** và kiểm tra quyền của hệ thống gửi thay đổi; dữ liệu từ nguồn chưa tin cậy chỉ nên được coi là thông tin cần xác minh.
+- Do not use an employee number as a **password**, MFA factor, or sole verification answer.
+- Do not allow entering a valid employee number to automatically link an IdP account or recover access.
+- Do not grant roles/entitlements simply because a client supplies an employee number in a request.
+- Avoid exposing the identifier in URLs, error messages, or logs outside necessary scope; limit sequential enumeration.
+- Always verify the **issuer/source** and check the permissions of the system submitting changes; data from untrusted sources should be treated as unverified input.
 
-Các yêu cầu này đặc biệt quan trọng khi tích hợp nhiều HRIS, hệ thống nhà thầu hoặc quy trình self-service onboarding.
+These requirements are especially critical when integrating multiple HRIS platforms, contractor systems, or self-service onboarding flows.
 
-## 3. Ai thực sự gán mã nhân viên?
+## 3. Who actually assigns employee identifiers?
 
-Trong kiến trúc thông dụng, **HRIS hoặc quy trình quản lý nhân sự được ủy quyền** cấp employee number. IAM tiếp nhận, kiểm tra và liên kết mã tới identity record. IAM có thể cấp **identity ID nội bộ riêng**, nhưng không nên tự tạo một employee number “thay HR” nếu hợp đồng dữ liệu không trao quyền đó cho IAM.
+In common architectures, the **HRIS or an authorized HR management process** issues the employee number. IAM ingests, validates, and binds that identifier to the identity record. IAM may generate its own **internal identity ID**, but should not invent an employee number "on HR's behalf" unless the data contract explicitly delegates that authority to IAM.
 
-Các vai trò điển hình:
+Typical roles:
 
-| Vai trò / Thành phần | Trách nhiệm |
+| Role / Component | Responsibility |
 | --- | --- |
-| **HR / Authoritative HRIS** | Xác nhận hồ sơ, quan hệ lao động, employee number, trạng thái và thời điểm hiệu lực. |
-| **Identity proofing / Enrollment owner** | Xác minh đúng người/hồ sơ theo mức rủi ro, xử lý bằng chứng thiếu hoặc mâu thuẫn. |
-| **IAM/IGA** | Chuẩn hóa theo quy tắc, kiểm tra trùng, tạo/liên kết identity, tính quyền và quản trị workflow. |
-| **Directory / IdP** | Quản lý tài khoản xác thực; lưu ID tài khoản riêng và các thuộc tính được phép đồng bộ. |
-| **Provisioning connector / SCIM client** | Gửi thay đổi đã được phép tới tài nguyên và account của ứng dụng đích. |
-| **Application owner** | Xác định entitlement nào phù hợp với vai trò, trạng thái và thuộc tính nhân viên. |
-| **Security / Audit / Data stewardship** | Kiểm tra việc cấp nhầm, quyền tồn dư, dấu vết thay đổi và điều kiện bảo vệ dữ liệu. |
+| **HR / Authoritative HRIS** | Confirms profiles, employment relationships, employee numbers, statuses, and effective dates. |
+| **Identity proofing / Enrollment owner** | Verifies the right person/record according to risk level; handles missing or conflicting evidence. |
+| **IAM/IGA** | Normalizes per policy, checks duplicates, creates/links identities, evaluates access, and governs workflows. |
+| **Directory / IdP** | Manages authentication accounts; stores its own account ID and permitted synced attributes. |
+| **Provisioning connector / SCIM client** | Sends authorized changes to target application resources and accounts. |
+| **Application owner** | Defines which entitlements match employee roles, statuses, and attributes. |
+| **Security / Audit / Data stewardship** | Monitors misprovisioning, residual access, audit trails, and data protection controls. |
 
-Một yêu cầu tuyển dụng đã được tạo **không đồng nghĩa** việc đã xác minh danh tính hoặc có quan hệ làm việc được phép kích hoạt. Tùy chính sách, hệ thống có thể chuẩn bị trước identity/account ở trạng thái chờ, nhưng việc **kích hoạt đăng nhập và cấp quyền** phải dựa vào mốc nghiệp vụ được phê duyệt.
+Creating a hiring requisition **does not mean** identity proofing has occurred or an activatable employment relationship exists. Depending on policy, the system may pre-stage an identity/account in a pending state, while **login activation and access grants** must wait for approved business milestones.
 
-## 4. Quy trình gán và liên kết employee identifier khi enrollment
+## 4. Workflow for assigning and linking employee identifiers during enrollment
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS: hồ sơ đã được xác nhận + employee number"] --> VAL["IAM kiểm tra nguồn, định dạng, phạm vi, hiệu lực"]
-    VAL --> LOOKUP{"Đã tồn tại binding cùng khóa?"}
-    LOOKUP -->|Không| LINK{"Có bằng chứng liên kết person cũ?"}
-    LOOKUP -->|Có, nhất quán| EXIST["Dùng identity hiện có"]
-    LOOKUP -->|Có, mâu thuẫn| REVIEW["Dừng liên kết và rà soát thủ công"]
-    LINK -->|Có, được duyệt| EXIST
-    LINK -->|Không| NEW["Tạo IAM identity mới"]
-    EXIST --> BIND["Lưu binding có lịch sử, kiểm tra uniqueness"]
+    HR["HRIS: confirmed record + employee number"] --> VAL["IAM validates source, format, scope, effective status"]
+    VAL --> LOOKUP{"Existing binding for same key?"}
+    LOOKUP -->|No| LINK{"Evidence linking to prior person?"}
+    LOOKUP -->|Yes, consistent| EXIST["Use existing identity"]
+    LOOKUP -->|Yes, conflicting| REVIEW["Halt linking and perform manual review"]
+    LINK -->|Yes, approved| EXIST
+    LINK -->|No| NEW["Create new IAM identity"]
+    EXIST --> BIND["Persist binding with history, check uniqueness"]
     NEW --> BIND
-    BIND --> POLICY["Tính desired access theo JML, RBAC/ABAC, phê duyệt"]
-    POLICY --> PROV["Tạo/liên kết account tại IdP và ứng dụng"]
-    PROV --> VERIFY["Readback/đối soát tài khoản, quyền và audit"]
-    VERIFY -->|Sai lệch| REMED["Ticket lỗi, owner, khắc phục"]
-    VERIFY -->|Khớp| DONE["Enrollment được xác nhận hoàn tất"]
+    BIND --> POLICY["Evaluate desired access per JML, RBAC/ABAC, approvals"]
+    POLICY --> PROV["Create/link accounts in IdP and applications"]
+    PROV --> VERIFY["Readback/reconcile accounts, permissions, and audit"]
+    VERIFY -->|Mismatch| REMED["Error ticket, owner, remediation"]
+    VERIFY -->|Match| DONE["Enrollment confirmed complete"]
     REMED --> VERIFY
 ~~~
 
-### Bước 1 — Nhận bản ghi từ nguồn có thẩm quyền
+### Step 1 — Receive records from the authoritative source
 
-Tối thiểu cần xác định **source system**, **employee identifier**, **phạm vi mã**, **identity/relationship status**, **effective date**, và một tham chiếu hồ sơ đủ tin cậy để kiểm tra. Nhiều nguồn có thể có mã trùng; không được trộn chỉ vì giá trị chuỗi giống nhau.
+At minimum, identify the **source system**, **employee identifier**, **ID scope**, **identity/relationship status**, **effective date**, and a reliable record reference for verification. Multiple sources may contain colliding IDs; never merge them merely because the string values match.
 
-Ví dụ, cùng một chuỗi **004281** ở HRIS-A của pháp nhân A và HRIS-B của pháp nhân B có thể là hai người khác nhau. Định danh an toàn phải giữ nguồn/namespace trong khóa liên kết.
+For example, the same string **004281** in HRIS-A of legal entity A and HRIS-B of legal entity B may belong to two different individuals. Safe identification must retain source/namespace in the binding key.
 
-### Bước 2 — Xác minh và kiểm tra tính hợp lệ
+### Step 2 — Verify and validate eligibility
 
-Kiểm tra hồ sơ có hợp lệ theo quy trình nhân sự không; mã có tuân thủ dạng và phạm vi do nguồn công bố; trạng thái có cho phép tạo identity ở thời điểm này không; event có bị trùng, đến muộn hoặc thay thế bằng phiên bản mới không.
+Verify that the record is valid under HR workflows; that the ID conforms to the format and scope published by the source; that the status permits identity creation at this time; and whether the event is duplicated, late-arriving, or superseded by a newer version.
 
-**Identity proofing** xác minh một con người theo bằng chứng phù hợp; việc mã nhân viên xuất hiện trong HRIS **không tự động** thực hiện proofing. Nếu thiếu hồ sơ, nguồn không đáng tin hoặc nhiều bản ghi mâu thuẫn, workflow phải chuyển sang xác minh chứ không “đoán” người phù hợp nhất.
+**Identity proofing** verifies an individual using appropriate evidence; the mere appearance of an employee number in HRIS **does not automatically** perform proofing. If records are missing, the source is untrusted, or multiple records conflict, the workflow must route to verification rather than "guessing" the best match.
 
-### Bước 3 — Kiểm tra trùng và liên kết với identity có sẵn
+### Step 3 — Check duplicates and link to existing identities
 
-IAM tìm mapping của khóa **(sourceSystem, namespace, employeeIdentifier)**. Nếu khóa đã gắn với identity phù hợp, xử lý như một thay đổi hoặc cập nhật hiện có. Nếu chưa có, kiểm tra liệu có liên kết person-level đã được xác minh, ví dụ một trường hợp rehire. Nếu chưa đủ bằng chứng, tạo danh tính mới theo quy trình; nếu có dấu hiệu collision hoặc hai identity cùng nhận một mã, **không tự merge**.
+IAM looks up the mapping for key **(sourceSystem, namespace, employeeIdentifier)**. If the key is already bound to a consistent identity, handle it as an existing update or change. If not, check for a verified person-level link, such as a rehire case. Without sufficient evidence, create a new identity per workflow; if collision signs appear or two identities claim the same ID, **do not auto-merge**.
 
-Tuyệt đối không coi **email giống nhau**, **tên trùng nhau** hoặc **ngày sinh trùng nhau** là đủ để tự kết luận hai hồ sơ là cùng một người. Việc merge/split identity ảnh hưởng quyền truy cập và lịch sử kiểm toán, nên cần bằng chứng, quy trình phê duyệt và khả năng phục hồi thích hợp.
+Never treat **identical emails**, **matching names**, or **matching dates of birth** as sufficient to automatically conclude two records belong to the same person. Merging or splitting identities affects access permissions and audit history, requiring evidence, approval workflows, and appropriate rollback capability.
 
-### Bước 4 — Ghi binding và lịch sử
+### Step 4 — Persist binding and history
 
-Lưu employee identifier như một **external identity binding** có source và phạm vi. Nếu một employee number được HR thay đổi, cần biết **giá trị cũ**, **giá trị mới**, **thời điểm hiệu lực**, **nguyên nhân và hệ thống đã đồng bộ**; không xóa dấu vết gắn với tài khoản cũ.
+Store the employee identifier as an **external identity binding** with source and scope. If an employee number is changed by HR, record the **old value**, **new value**, **effective time**, **reason, and synchronized systems**; never erase linkage traces to old accounts.
 
-Phần mềm cần ngăn xung đột đồng thời: hai yêu cầu enrollment đến cùng lúc không được tạo hai IAM identity cho một khóa được xác minh là duy nhất. Kiểm tra bằng truy vấn ở tầng ứng dụng nên đi cùng ràng buộc nhất quán hoặc thao tác ghi nguyên tử theo thiết kế của kho dữ liệu.
+The software must prevent concurrency conflicts: two simultaneous enrollment requests must not create two IAM identities for a key verified as unique. Application-layer lookup checks should be paired with consistency constraints or atomic write operations suited to the data store design.
 
-### Bước 5 — Cấp account/quyền theo điều kiện, rồi xác minh
+### Step 5 — Provision accounts/permissions conditionally, then verify
 
-Sau khi identity được liên kết, IAM mới tính **desired access** từ trạng thái lao động, role, department, location và các thuộc tính được xác minh. **RBAC** có thể cấp quyền nền tảng theo vai trò; **ABAC** có thể kiểm tra điều kiện bổ sung ở tài nguyên hoặc thời điểm truy cập.
+Only after the identity is linked does IAM compute **desired access** from employment status, role, department, location, and verified attributes. **RBAC** can grant baseline role permissions; **ABAC** can evaluate additional conditions at the resource or request time.
 
-Việc gán employee identifier **không tự nó cấp quyền**. Hệ thống phải tách rõ:
+Assigning an employee identifier **does not by itself grant access**. The system must clearly separate:
 
-- **Identity bound**: đã xác định đúng mã HR ↔ identity.
-- **Account provisioned**: IdP/ứng dụng đã tạo hoặc liên kết tài khoản.
-- **Access granted**: các entitlement hợp lệ đã được áp dụng.
-- **Verified**: trạng thái thực tế tại đích được đối soát và phù hợp quyết định.
+- **Identity bound:** HR ID ↔ identity accurately established.
+- **Account provisioned:** IdP/application account created or linked.
+- **Access granted:** valid entitlements applied.
+- **Verified:** actual target state reconciled and matches the decision.
 
-Nếu một connector bị lỗi, cần ghi nhận lỗi/owner xử lý; không đánh dấu toàn bộ quy trình thành công chỉ vì IAM đã lưu employee number.
+If a connector fails, record the error and responsible owner; never mark the entire process successful simply because IAM saved the employee number.
 
-## 5. Mô hình dữ liệu tham khảo
+## 5. Reference data model
 
-### 5.1. Bản ghi identity và binding
+### 5.1. Identity and binding record
 
 ~~~json
 {
@@ -175,22 +175,22 @@ Nếu một connector bị lỗi, cần ghi nhận lỗi/owner xử lý; không 
 }
 ~~~
 
-Đây là **schema minh họa do bài học xây dựng**, không phải payload của một chuẩn IAM. Các trường được tách để tránh dùng một giá trị cho nhiều mục đích:
+This is an **illustrative schema constructed for this lesson**, not an official payload of any IAM standard. Fields are separated to avoid overloading a single value for multiple purposes:
 
-- **identityId** là khóa quản lý danh tính nội bộ IAM.
-- **employeeIdentifier** là mã nhân viên đúng theo ngữ nghĩa HRIS.
-- **employmentRecordId** định danh quan hệ/hồ sơ nhân sự nếu nguồn cung cấp.
-- **targetAccountId** là khóa tài khoản do IdP hoặc ứng dụng quản lý.
-- **effectiveFrom/effectiveTo** giúp xác định binding có hiệu lực theo thời gian.
-- **sourceVersion** hỗ trợ nhận biết cập nhật cũ/mới nếu nguồn có version có ngữ nghĩa đáng tin.
+- **identityId** is IAM's internal identity management key.
+- **employeeIdentifier** is the employee ID following HRIS semantics.
+- **employmentRecordId** identifies the employment relationship/record if supplied by the source.
+- **targetAccountId** is the account key managed by the IdP or application.
+- **effectiveFrom/effectiveTo** determine when the binding is active over time.
+- **sourceVersion** helps identify stale vs. newer updates when the source supplies meaningful versions.
 
-Trong hệ thống thực tế có thể cần thêm person identity, nhiều employment binding, nhiều account, lịch sử phê duyệt và các trạng thái ngoại lệ. Không nên “nhồi” mọi quan hệ vào duy nhất trường employee number.
+Real systems may require a separate person identity, multiple employment bindings, multiple accounts, approval history, and exception states. Avoid cramming every relationship into a single employee number field.
 
-### 5.2. Quy tắc uniqueness và xử lý concurrency
+### 5.2. Uniqueness rules and concurrency handling
 
-Một thiết kế hợp lý có thể tạo khóa tra cứu gồm **sourceSystem + namespace + employeeIdentifier** và ràng buộc sao cho trong cùng thời điểm hiệu lực, một khóa không đồng thời được liên kết tới hai identity xung đột. Nếu HR có chính sách tái sử dụng mã hoặc nhiều hợp đồng, khóa và lịch sử hiệu lực phải phản ánh đúng mô hình đó; không áp đặt tùy tiện uniqueness toàn thời gian khi nghiệp vụ không cho phép.
+A sound design can build a lookup key of **sourceSystem + namespace + employeeIdentifier** and constrain it so that within the same effective interval, one key cannot simultaneously bind to two conflicting identities. If HR permits ID reuse or concurrent contracts, the key and effective-dating history must accurately reflect that model; do not impose arbitrary all-time uniqueness if the business model prohibits it.
 
-Pseudocode dưới đây minh họa thứ tự kiểm soát:
+The pseudocode below illustrates the order of controls:
 
 ~~~text
 enroll(hrEvent):
@@ -226,41 +226,41 @@ enroll(hrEvent):
     return PENDING_TARGET_VERIFICATION
 ~~~
 
-Pseudocode **không phải triển khai production**. Hệ thống thực cần xác thực nguồn, quản lý transaction/ràng buộc, quy tắc hồi phục, bất biến về identity linking, xử lý race condition và mô hình event ordering phù hợp. Việc tạo account ở ứng dụng ngoài transaction dữ liệu IAM phải được quản lý bằng tác vụ có trạng thái, idempotency/retry và đối soát sau thực thi.
+Pseudocode is **not a production implementation**. Real systems require source authentication, transaction/constraint management, recovery rules, identity-linking invariants, race-condition handling, and an appropriate event-ordering model. Creating accounts in external applications outside the IAM data transaction must be managed via stateful jobs, idempotency/retries, and post-execution reconciliation.
 
-### 5.3. Vì sao không dùng employee number làm khóa chính cho mọi bảng?
+### 5.3. Why not use employee number as the primary key for every table?
 
-Giả sử tất cả entitlement và audit đều tham chiếu trực tiếp employee number. Nếu HR phải đổi mã do hợp nhất pháp nhân hoặc người được tái tuyển với mã mới, nhiều liên kết cần thay đổi và có nguy cơ mất lịch sử. Một **identity ID nội bộ không phụ thuộc định dạng mã HR** giúp duy trì liên kết, còn employee identifier được lưu như binding có source và thời hạn.
+Suppose all entitlements and audit logs directly reference the employee number. If HR must change the ID due to a legal-entity merger or a rehire receives a new ID, numerous links must be rewritten, risking loss of audit history. An **internal identity ID independent of HR ID formats** preserves linkage, while the employee identifier is stored as a source-scoped, time-bounded binding.
 
-Điều đó không có nghĩa identity ID nội bộ tự động chứng minh hai HR record là một người. Việc liên kết vẫn cần kiểm soát và bằng chứng xác minh.
+This does not mean an internal identity ID automatically proves two HR records belong to the same person. Linking still requires governance and verification evidence.
 
-## 6. Ánh xạ employee identifier tới IdP, SSO và SCIM
+## 6. Mapping employee identifiers to IdP, SSO, and SCIM
 
-### 6.1. IdP và SSO sử dụng định danh của miền xác thực
+### 6.1. IdP and SSO use authentication-domain identifiers
 
-Directory/IdP thường có account ID riêng, username và các thuộc tính mở rộng. IAM có thể đồng bộ employee number để tra cứu và đối soát **nếu việc chia sẻ được phép và cần thiết**. Tuy nhiên:
+Directories/IdPs typically have their own account IDs, usernames, and extended attributes. IAM can synchronize the employee number for lookup and reconciliation **when sharing is permitted and necessary**. However:
 
-- **IdP account ID** không bắt buộc trùng employee number.
-- **Username/email** có thể đổi khi người dùng đổi tên, domain hoặc phòng ban.
-- **OIDC sub** cần được hiểu trong ngữ cảnh issuer và cách IdP tạo subject; không dùng employee number làm giả định mặc định cho sub.
-- **SAML NameID** có nhiều định dạng và vòng đời khác nhau; không tự suy ra nó là khóa HR bất biến.
-- **SSO xác thực** và chuyển thông tin nhận dạng; nó không tự bảo đảm tài khoản ứng dụng đã được cấp quyền hợp lệ hoặc được thu hồi.
+- **IdP account ID** does not have to match the employee number.
+- **Username/email** may change when a user changes names, domains, or departments.
+- **OIDC `sub`** must be interpreted within the issuer context and IdP subject generation rules; never assume employee number is the default for `sub`.
+- **SAML `NameID`** has multiple formats and lifecycles; do not assume it is an immutable HR key.
+- **SSO authenticates** and passes identity assertions; it does not guarantee that the application account holds valid permissions or has been revoked.
 
-Một ứng dụng cần identity correlation phải dùng mapping đã được thiết kế giữa subject tại IdP và account trong ứng dụng, thay vì chỉ so khớp tên hiển thị hoặc email.
+An application requiring identity correlation must use a designed mapping between the IdP subject and the application account rather than matching solely on display name or email.
 
-### 6.2. SCIM có employeeNumber nhưng không bắt buộc mọi ứng dụng hỗ trợ
+### 6.2. SCIM has `employeeNumber`, but not all applications support it
 
-Trong **SCIM 2.0**, thuộc tính **employeeNumber** được định nghĩa trong **Enterprise User extension** (RFC 7643), không phải một thuộc tính bắt buộc trong User core schema. Cần kiểm tra ứng dụng đích có hỗ trợ extension này, cách mapping và giới hạn dữ liệu của ứng dụng.
+In **SCIM 2.0**, the **employeeNumber** attribute is defined in the **Enterprise User extension** (RFC 7643), not as a required attribute in the User core schema. Check whether the target application supports this extension, its mapping behavior, and data constraints.
 
-Ba trường thường gặp với vai trò khác nhau:
+Three common fields with distinct roles:
 
-| Trường SCIM | Ý nghĩa | Cách sử dụng thận trọng |
+| SCIM field | Meaning | Cautious usage |
 | --- | --- | --- |
-| **User.id** | ID tài nguyên do SCIM service provider cấp. | Dùng cho thao tác trên tài nguyên ở chính provider đó; không gán lại bằng mã HR theo giả định. |
-| **externalId** | ID tham chiếu do provisioning client cung cấp cho tài nguyên. | Có thể dùng IAM identity ID hoặc khóa được thiết kế riêng theo hợp đồng kết nối. |
-| **Enterprise User.employeeNumber** | Mã nhân viên trong Enterprise User extension. | Có thể chứa employee identifier từ HR nếu ứng dụng hỗ trợ và việc đồng bộ phù hợp. |
+| **User.id** | Resource ID assigned by the SCIM service provider. | Used for resource operations on that specific provider; do not overwrite with HR ID by assumption. |
+| **externalId** | Reference ID supplied by the provisioning client for the resource. | Can carry the IAM identity ID or a custom key per connector contract. |
+| **Enterprise User.employeeNumber** | Employee ID in the Enterprise User extension. | Can hold the HR employee identifier if the app supports it and synchronization is appropriate. |
 
-Ví dụ **payload tạo User minh họa** cho một provider hỗ trợ Enterprise User extension:
+Example **illustrative User creation payload** for a provider supporting the Enterprise User extension:
 
 ~~~json
 {
@@ -278,106 +278,106 @@ Ví dụ **payload tạo User minh họa** cho một provider hỗ trợ Enterpr
 }
 ~~~
 
-Trường **active: false** ở ví dụ biểu diễn account được chuẩn bị nhưng chưa kích hoạt; cách thực tế phải theo chính sách và khả năng provider. Phản hồi tạo tài nguyên thường có **id của provider** cần lưu về account binding. Mã HR nên được truyền dưới dạng chuỗi; không mặc nhiên biến nó thành username hoặc khóa truy cập.
+In the example, **`active: false`** represents an account staged before activation; actual behavior depends on policy and provider capabilities. The creation response typically returns the **provider's `id`**, which must be saved back to the account binding. The HR ID should be transmitted as a string; never automatically turn it into a username or access key.
 
-Nếu provider chỉ hỗ trợ SCIM core hoặc không hỗ trợ employeeNumber, IAM có thể chỉ lưu mapping nội bộ và gửi thuộc tính thật sự được ứng dụng hỗ trợ. Không nên lạm dụng các field khác như department, costCenter hoặc địa chỉ để chứa employee number.
+If a provider supports only SCIM core or lacks `employeeNumber`, IAM can keep the mapping internally and send only attributes genuinely supported by the application. Do not abuse other fields such as `department`, `costCenter`, or address fields to store employee numbers.
 
-### 6.3. API riêng và ứng dụng chưa hỗ trợ SCIM
+### 6.3. Custom APIs and applications without SCIM
 
-Với ứng dụng dùng API riêng hoặc provisioning thủ công, vẫn cần:
+For applications using custom APIs or manual provisioning, still maintain:
 
-1. Khóa tài khoản tại ứng dụng và mapping ổn định với IAM identity ID.
-2. Quy tắc rõ ràng để tìm account khi email/username thay đổi.
-3. Kết quả tạo/cập nhật/khóa account có log và mã tác vụ.
-4. Phát hiện account trùng hoặc orphaned account sau đồng bộ.
-5. Đối soát định kỳ vì quyền có thể được admin cấp trực tiếp ngoài IAM.
+1. Target application account key and stable mapping to IAM identity ID.
+2. Clear rules for locating accounts when email/username changes.
+3. Logged account create/update/disable results with task IDs.
+4. Detection of duplicate or orphaned accounts after sync.
+5. Periodic reconciliation, since permissions may be granted directly by admins outside IAM.
 
-Định danh chính xác chỉ giải quyết câu hỏi **“đây là account của ai?”**; quyền được phép sử dụng phải tiếp tục được quyết định bởi chính sách và phê duyệt.
+Accurate identification only answers **"whose account is this?"**; authorized permissions must still be governed by policy and approvals.
 
-## 7. Joiner–Mover–Leaver tác động tới employee identifier như thế nào?
+## 7. How Joiner–Mover–Leaver affects employee identifiers
 
-### 7.1. Joiner: tạo liên kết và kích hoạt đúng thời điểm
+### 7.1. Joiner: establish linkage and activate on time
 
-**Tình huống:** HRIS tạo employee number **004281** cho nhân viên mới, ngày vào làm 01/08. Trước ngày đó, IAM có thể ghi nhận identity ở trạng thái chờ, kiểm tra dữ liệu và chuẩn bị account tùy chính sách. Khi đủ điều kiện:
+**Scenario:** HRIS generates employee number **004281** for a new hire starting on Aug 1. Before that date, IAM may record the identity in a pending state, validate data, and stage accounts per policy. Once eligible:
 
-1. Nhận sự kiện onboarding từ HRIS có thẩm quyền.
-2. Xác minh/chấp nhận bằng chứng về người và quan hệ lao động.
-3. Kiểm tra trùng khóa nhân sự trong đúng namespace.
-4. Gán hoặc liên kết identity ID nội bộ và employee identifier.
-5. Tính baseline access, xử lý phê duyệt quyền nhạy cảm.
-6. Provisioning tới IdP/SCIM/API, thiết lập yêu cầu MFA và xác minh kết quả.
+1. Receive the onboarding event from the authoritative HRIS.
+2. Verify/accept evidence of the person and employment relationship.
+3. Check for duplicate HR keys in the appropriate namespace.
+4. Assign or bind the internal identity ID and employee identifier.
+5. Compute baseline access and process approvals for sensitive permissions.
+6. Provision to IdP/SCIM/API, enforce MFA requirements, and verify outcomes.
 
-**Employee identifier đã tồn tại** không có nghĩa phải cấp access ngay lập tức; HR có thể tạo hồ sơ trước ngày bắt đầu.
+The **existence of an employee identifier** does not mean access must be granted immediately; HR often creates records ahead of the start date.
 
-### 7.2. Mover: thông thường giữ định danh và đổi quyền
+### 7.2. Mover: usually keep the identifier and update permissions
 
-**Tình huống:** một nhân viên chuyển từ hỗ trợ sang tài chính nhưng vẫn cùng quan hệ lao động. Employee number thường **không cần thay đổi**, trừ khi chính sách HR có quy định khác. IAM cập nhật thuộc tính vai trò, department hoặc location, tính lại desired access, **gỡ quyền cũ không còn phù hợp** rồi cấp quyền mới sau các bước phê duyệt.
+**Scenario:** an employee transfers from support to finance under the same employment relationship. The employee number usually **does not need to change**, unless HR policy dictates otherwise. IAM updates role, department, or location attributes, recalculates desired access, **removes obsolete permissions**, and grants new ones after required approvals.
 
-Mã nhân viên giúp hệ thống xác định sự kiện thuộc đúng identity dù người đó đổi email hoặc username. Trong quyền quản trị, cần kiểm tra **Segregation of Duties (SoD)** và rà soát quyền thừa; việc giữ mã nhân viên ổn định không cho phép giữ tất cả quyền của role cũ.
+The employee identifier helps IAM correlate the event to the right identity even if the user changed email or username. For administrative permissions, evaluate **Segregation of Duties (SoD)** and prune excess access; keeping a stable employee number never justifies retaining all old-role privileges.
 
-**Biến thể:** chuyển sang pháp nhân khác có thể sinh employment record hoặc employee identifier mới theo HRIS. Khi đó không nên tự coi là người mới hoặc tự đồng nhất hai hồ sơ; IAM phải dùng bằng chứng person-linking và quy tắc chuyển giao đã được phê duyệt.
+**Variant:** transferring to a different legal entity may generate a new employment record or employee identifier in the HRIS. In that case, do not automatically treat them as a brand-new person or automatically equate the two profiles; IAM must rely on person-linking evidence and approved transfer rules.
 
-### 7.3. Leaver: vô hiệu hóa quyền nhưng vẫn giữ liên kết kiểm toán cần thiết
+### 7.3. Leaver: disable access while preserving necessary audit links
 
-Khi HR xác nhận người nghỉ việc, IAM dùng identity và account bindings để tìm **toàn bộ account liên quan**, rồi disable/deprovision theo chính sách, gỡ entitlement, xử lý session/token/credential nếu cần và xác minh ở ứng dụng đích.
+When HR confirms an employee's departure, IAM uses identity and account bindings to locate **all related accounts**, then disables/deprovisions them per policy, removes entitlements, handles active sessions/tokens/credentials as needed, and verifies target applications.
 
-Không nên xóa hoặc tái sử dụng employee number trong kho IAM một cách làm đứt lịch sử kiểm toán. Tuy nhiên, việc **lưu giữ** identifier phải có căn cứ và thời hạn theo chính sách bảo vệ dữ liệu; không mặc định giữ mọi dữ liệu mãi mãi.
+Employee numbers should not be deleted or reused in the IAM store in a way that breaks audit history. However, **retention** of identifiers must have a valid basis and timeframe per data protection policies; do not assume all data is kept indefinitely.
 
-Quy trình Leaver hoàn tất khi các đường truy cập phải chặn đã được **xác minh**, không phải khi trường trạng thái tại HRIS vừa đổi thành terminated.
+The Leaver process is complete only when required access paths have been **verified as blocked**, not merely when the HRIS status field flips to terminated.
 
-### 7.4. Rehire: câu hỏi “người cũ” hay “hồ sơ mới”?
+### 7.4. Rehire: "returning person" or "new profile"?
 
-Một người từng làm việc quay lại sau hai năm. Các khả năng:
+A former employee returns after two years. Possibilities include:
 
-| Chính sách HR | Xử lý enrollment cần thiết |
+| HR policy | Required enrollment handling |
 | --- | --- |
-| **Cấp lại cùng employee number** | Kiểm tra lịch sử và bằng chứng cùng người; tái thiết lập quan hệ hiệu lực; tính lại quyền từ đầu. |
-| **Cấp employee number mới** | Xác minh liên kết với person/identity cũ khi được phép; ghi binding mới; không dựa trên email hoặc tên để tự merge. |
-| **Mã cũ được tái sử dụng cho người khác** | Phải phân biệt bằng source, namespace, lịch sử hiệu lực và thông tin đã xác minh; không gán account/quyền của người trước cho người mới. |
-| **Người có nhiều hợp đồng đồng thời** | Có thể có nhiều employment/assignment IDs; quyết định dùng một hay nhiều identity/accounts theo chính sách, bảo đảm phân biệt quyền từng quan hệ. |
+| **Reissue the same employee number** | Check history and same-person evidence; re-establish active relationship; recompute permissions from scratch. |
+| **Issue a new employee number** | Verify linkage to prior person/identity where permitted; record new binding; never auto-merge solely by email or name. |
+| **Old ID reused for a different person** | Distinguish via source, namespace, effective history, and verified attributes; never assign predecessor's accounts/permissions to the new hire. |
+| **Concurrent multiple contracts** | May hold multiple employment/assignment IDs; decide single vs. multiple identities/accounts per policy while isolating permissions per relationship. |
 
-Rehire **không phải** lý do khôi phục mặc định toàn bộ quyền cũ. Quyền mới cần được đánh giá theo trạng thái, role, phạm vi công việc và phê duyệt hiện tại.
+A rehire is **not** grounds to restore all previous permissions by default. New access must be evaluated against current status, role, scope of work, and approvals.
 
-## 8. Xử lý những trường hợp khó khi gán mã
+## 8. Handling edge cases in identifier assignment
 
-### 8.1. Trùng mã giữa các nguồn
+### 8.1. Cross-source identifier collisions
 
-HRIS-A và HRIS-B cùng gửi **004281** cho hai nhân viên khác nhau. Nếu IAM chỉ tra theo chuỗi employeeNumber, hệ thống có thể gắn nhầm hai người thành một identity và làm lộ quyền. Cần dùng **source/namespace** theo quy tắc định danh, đối soát dữ liệu và chặn các thao tác merge thiếu chứng cứ.
+HRIS-A and HRIS-B both send **004281** for two different employees. If IAM looks up solely by the `employeeNumber` string, it could merge two people into one identity and expose permissions. Always include **source/namespace** per identification rules, reconcile data, and block merges lacking evidence.
 
-### 8.2. Đổi employee number do sửa dữ liệu hoặc chuyển hệ thống
+### 8.2. Employee number changes due to data correction or system migration
 
-Khi HR đổi mã từ **004281** thành **004982**, hệ thống phải xác định đây là **cùng một người/quan hệ đã được xác minh**, một bản ghi nhân sự mới hay việc sửa lỗi nhập dữ liệu. Quy trình cần lưu lịch sử alias/binding cũ và mới, cập nhật các liên kết kỹ thuật có phụ thuộc mã cũ và kiểm tra lại account trong ứng dụng. Nếu một hệ thống dùng employee number làm username, thay đổi phải được lập kế hoạch và phối hợp để tránh đứt đăng nhập.
+When HR changes an ID from **004281** to **004982**, the system must determine whether this is **the same verified person/relationship**, a new HR record, or a data-entry correction. The workflow must preserve old and new alias/binding history, update technical links that depend on the old ID, and re-verify application accounts. If a system uses employee number as a username, the change must be planned and coordinated to prevent login disruption.
 
-### 8.3. Sự kiện đến trễ hoặc bị phát lại
+### 8.3. Late-arriving or replayed events
 
-Giả sử HR gửi phiên bản 18 cập nhật mã hợp lệ rồi một hàng đợi phát lại phiên bản 17. Nếu hệ thống ghi đè theo thứ tự nhận, mapping có thể bị đảo ngược và cấp quyền sai. Khi nguồn hỗ trợ **event ID, source version và effective time**, IAM cần quy tắc xử lý idempotency/ordering, giữ lịch sử và xác minh trạng thái hiện hành tại nguồn.
+Suppose HR emits version 18 with a valid ID update, and later a queue replays version 17. If the system overwrites in arrival order, mappings can revert and misgrant permissions. When sources supply **event IDs, source versions, and effective times**, IAM must enforce idempotency/ordering rules, maintain history, and verify current source state.
 
-### 8.4. Hai hồ sơ trông giống một người
+### 8.4. Two records that look like the same person
 
-Những trường hợp tên, email hoặc số điện thoại giống nhau có thể là lỗi nhân sự, trường hợp sử dụng lại dữ liệu liên hệ hoặc hai cá nhân khác nhau. Không được tự gộp identity dựa trên điểm tương đồng đơn giản. Cần xác minh bằng nguồn có thẩm quyền và quy trình có người chịu trách nhiệm, nhất là khi một hồ sơ có quyền đặc quyền hoặc dữ liệu nhạy cảm.
+Shared names, emails, or birth dates may result from HR typos, recycled contact details, or two distinct individuals. Never auto-merge identities based on superficial similarity. Verify via authoritative sources and accountable workflows, especially when either profile holds privileged access or sensitive data.
 
-### 8.5. Nhân viên chưa có mã
+### 8.5. New hires without an employee number yet
 
-Một số HRIS cấp mã muộn hơn ngày khởi tạo hồ sơ. Tổ chức có thể dùng **provisional identity ID** do IAM tạo ở trạng thái chờ, gắn với yêu cầu nhân sự hợp lệ, và bổ sung employee identifier khi HR cấp. Quyền cấp trong giai đoạn chờ cần được chính sách hạn chế rõ ràng; không dùng giá trị giả như **000000** cho mọi nhân viên vì sẽ tạo collision.
+Some HRIS platforms issue employee numbers after initial profile creation. Organizations can use an IAM-generated **provisional identity ID** in a pending state, tied to a valid HR requisition, and attach the employee identifier once HR issues it. Access granted during the pending phase must be strictly constrained by policy; never use dummy placeholders like **000000** for multiple employees, as this creates collisions.
 
-### 8.6. Nhà thầu và tài khoản phi con người
+### 8.6. Contractors and non-human accounts
 
-Không phải đối tượng IAM nào cũng có employee number. Nhà thầu có thể có **contractor ID** hoặc **partner identity ID** và người bảo trợ; workload/service account cần **workload ID**, owner, mục đích và credential lifecycle riêng. Nếu chủ sở hữu service account nghỉ việc, IAM cần chuyển ownership và đánh giá quyền service chứ không xóa account dựa trên employee identifier của người chủ cũ.
+Not every IAM principal has an employee number. Contractors may have a **contractor ID** or **partner identity ID** and a sponsor; workloads/service accounts require their own **workload ID**, owner, purpose, and credential lifecycle. If a service account owner leaves, IAM must transfer ownership and review service permissions rather than deleting the account based on the former owner's employee identifier.
 
-## 9. Accountability, audit và bảo vệ employee identifier
+## 9. Accountability, auditing, and protecting employee identifiers
 
-Một quyết định liên kết employee number nên có bằng chứng đủ để trả lời: **ai hoặc nguồn nào cung cấp mã, ai xác minh, mã liên kết với identity nào, khi nào có hiệu lực, tài khoản nào đã được tạo và quyền nào đã được cấp/thu hồi?**
+An employee-number binding decision should carry sufficient evidence to answer: **who or which source supplied the ID, who verified it, which identity it bound to, when it took effect, which accounts were created, and which permissions were granted or revoked?**
 
-| Bằng chứng | Tác dụng |
+| Evidence | Purpose |
 | --- | --- |
-| Source system, namespace, event ID, bản ghi HR tham chiếu | Xác định căn cứ và phạm vi mã được cấp. |
-| Employee identifier trước/sau, identity ID, effective time | Truy vết thay đổi mã mà không nhầm đối tượng. |
-| Kết quả proofing/correlation và người phê duyệt ngoại lệ | Giải thích vì sao một mã được gắn với một identity có sẵn. |
-| IdP/app account IDs, connector task ID, kết quả SCIM/API | Chứng minh account nào được tạo, cập nhật hoặc khóa. |
-| Policy/version, role/ABAC attributes liên quan, approval | Giải thích quyền nào được phép và lý do. |
-| Reconciliation/verification và ticket xử lý lỗi | Chứng minh trạng thái thực tế phù hợp quyết định. |
+| Source system, namespace, event ID, HR record ref | Establishes basis and scope of the issued identifier. |
+| Before/after employee identifier, identity ID, effective time | Traces ID changes without confusing principals. |
+| Proofing/correlation outcome and exception approver | Explains why an ID was linked to an existing identity. |
+| IdP/app account IDs, connector task ID, SCIM/API outcomes | Proves which accounts were created, updated, or disabled. |
+| Policy/version, relevant role/ABAC attributes, approvals | Explains which permissions were authorized and why. |
+| Reconciliation/verification and remediation tickets | Proves actual target state matches the decision. |
 
-### 9.1. Ví dụ bản ghi sự kiện liên kết đã xác nhận
+### 9.1. Example confirmed binding event record
 
 ~~~json
 {
@@ -404,34 +404,34 @@ Một quyết định liên kết employee number nên có bằng chứng đủ 
 }
 ~~~
 
-Đây là ví dụ nội bộ; nó không thay thế event schema chuẩn của một sản phẩm. Khi phát sinh lỗi, cần lưu các sự kiện riêng cho **review required**, **correction**, **relink** hoặc **reconciliation failure**, để không che mất quyết định trước đó.
+This is an internal example; it does not replace any product's standard event schema. When errors occur, record separate events for **review required**, **correction**, **relink**, or **reconciliation failure** so prior decisions are never overwritten.
 
-### 9.2. Bảo vệ dữ liệu và dấu vết liên kết
+### 9.2. Protecting data and linkage trails
 
-- **Data minimization:** chỉ truyền employee identifier đến hệ thống thực sự cần; nhiều ứng dụng chỉ cần IAM ID hoặc account mapping đã liên kết.
-- **Access control:** giới hạn người có thể đọc/sửa mã hoặc tự liên kết identity; thao tác quan trọng cần phê duyệt hoặc phân tách nhiệm vụ thích hợp.
-- **Audit integrity:** ghi sự kiện sửa mapping và thay đổi owner; bảo vệ log khỏi chỉnh/xóa trái phép.
-- **Chống enumeration:** API tra cứu theo employee number cần xác thực, phân quyền, giới hạn tốc độ và thông báo lỗi không tiết lộ quá mức.
-- **Không log bí mật xác thực:** employee number không nên được xem là secret, nhưng không vì thế được phép ghi token, password hoặc giấy tờ proofing chi tiết vào log.
-- **Retention có chủ đích:** lịch sử được lưu đủ cho đối soát, kiểm toán hoặc nghĩa vụ áp dụng và xử lý/xóa theo chính sách hợp lệ.
+- **Data minimization:** pass employee identifiers only to systems that genuinely need them; many applications only require an IAM ID or linked account mapping.
+- **Access control:** restrict who can read/edit identifiers or manually link identities; sensitive operations require approvals or appropriate segregation of duties.
+- **Audit integrity:** log mapping edits and owner changes; protect logs from unauthorized modification or deletion.
+- **Anti-enumeration:** APIs querying by employee number require authentication, authorization, rate limiting, and non-disclosing error messages.
+- **Do not log authentication secrets:** although an employee number should not be treated as a secret, never log tokens, passwords, or detailed proofing documents alongside it.
+- **Purposeful retention:** preserve history long enough for reconciliation, audits, or applicable obligations, and archive/delete per valid policy.
 
-Đặc biệt, đừng công khai endpoint cho phép đổi account ID chỉ bằng employee number. Kẻ tấn công có thể biết mã và tìm cách liên kết account của mình với hồ sơ HR của người khác để nhận quyền.
+In particular, never expose an endpoint allowing account ID changes solely by supplying an employee number. Attackers could obtain an ID and attempt to bind their own account to someone else's HR profile to gain privileges.
 
-## 10. Ví dụ xuyên suốt: Joiner, đổi email, Mover và Leaver
+## 10. End-to-end example: Joiner, email change, Mover, and Leaver
 
-**Bối cảnh:** HRIS-A cấp mã **004281** cho Hà, thuộc nhóm vận hành tại văn phòng HCM. IAM tạo identity nội bộ **iam-person-739**; IdP cấp account **idp-71a**.
+**Context:** HRIS-A assigns ID **004281** to Hà in the operations team at the HCM office. IAM creates internal identity **iam-person-739**; the IdP issues account **idp-71a**.
 
-| Thời điểm | Sự kiện | Điều hệ thống phải bảo đảm |
+| Milestone | Event | What the system must ensure |
 | --- | --- | --- |
-| **Joiner** | HR xác nhận nhân viên và mã 004281, có ngày bắt đầu. | Verify nguồn và liên kết đúng identity; tạo account theo thời điểm và quyền được duyệt. |
-| **Đổi email** | Email công ty của Hà thay đổi. | Không tạo identity mới; cập nhật username/địa chỉ trên các target hỗ trợ, giữ audit liên kết với identity/account ID. |
-| **Mover** | Hà chuyển từ vận hành sang kiểm toán nội bộ. | Cùng employee number trong chính sách HR này; gỡ quyền vận hành và cấp quyền mới sau kiểm tra SoD, least privilege. |
-| **Leaver** | HR xác nhận Hà kết thúc hợp đồng. | Tìm tất cả account qua binding, disable/revoke quyền/credential cần thiết và xác minh target. |
-| **Rehire** | Hà quay lại theo mã HR mới hoặc cũ tùy chính sách. | Xác minh liên kết person, tạo quan hệ hiệu lực mới và tính lại quyền; tránh khôi phục quyền cũ tự động. |
+| **Joiner** | HR confirms the hire and ID 004281 with a start date. | Verify source and bind to the right identity; create accounts on schedule with approved permissions. |
+| **Email change** | Hà's corporate email changes. | Do not create a new identity; update username/address on supported targets while keeping audit links to identity/account IDs. |
+| **Mover** | Hà moves from operations to internal audit. | Same employee number under this HR policy; remove operations permissions and grant new ones after SoD and least-privilege checks. |
+| **Leaver** | HR confirms Hà's contract ends. | Locate all accounts via bindings, disable/revoke required permissions/credentials, and verify targets. |
+| **Rehire** | Hà returns under a new or old HR ID per policy. | Verify person linkage, create a new active relationship, and recompute permissions; avoid auto-restoring old permissions. |
 
-Giả sử sau Mover, tài khoản ứng dụng cũ vẫn còn role quản trị vì connector lỗi. Employee identifier giúp IAM xác định đúng account để kiểm tra, nhưng **không tự thu hồi quyền**. IAM phải đo desired state, thực thi deprovisioning và xác minh actual state; lỗi cần ticket và owner. Nếu sau Leaver, IdP account đã disable nhưng ứng dụng có local account hoặc session độc lập, vẫn có thể còn **residual access** cần xử lý.
+Suppose after a Mover event, an old application account still holds an admin role due to a connector error. The employee identifier helps IAM locate the right account to inspect, but **does not revoke permissions on its own**. IAM must evaluate desired state, execute deprovisioning, and verify actual state; failures require tickets and owners. If after a Leaver event the IdP account is disabled while an application retains a local account or independent session, **residual access** may still remain to address.
 
-Một cách nhìn dữ liệu xuyên suốt:
+An end-to-end data view:
 
 ~~~text
 HRIS-A / legal-entity-VN01 / employeeIdentifier "004281"
@@ -448,54 +448,54 @@ IAM identity "iam-person-739"
            +--- Audit events --------------> Decisions / execution / verification
 ~~~
 
-Đối với mỗi target, account ID và entitlement cần được đối soát theo hệ thống. Không thể chỉ tìm một chuỗi employee number trên mọi ứng dụng rồi coi đó là bằng chứng định danh chính xác.
+For each target, account IDs and entitlements must be reconciled per system. One cannot simply search for an employee number string across every application and treat that as conclusive identity proof.
 
-## 11. Các sai lầm triển khai thường gặp
+## 11. Common implementation mistakes
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Coi email hoặc username là employee identifier bất biến. | Đổi email tạo identity trùng hoặc mất mapping. | Tách HR employee number, IAM identity ID và account ID. |
-| Chỉ lưu employee number, không lưu nguồn/namespace. | Trùng mã giữa HRIS/pháp nhân bị merge sai. | Dùng khóa định danh đủ phạm vi đã được HR xác nhận. |
-| Chuyển employee number kiểu chuỗi thành số. | Mất số 0 đầu, gây lỗi tìm kiếm và liên kết. | Giữ chuỗi đúng hợp đồng dữ liệu. |
-| IAM tự phát mã HR khi chưa được giao thẩm quyền. | Nguồn dữ liệu nhân sự bị phân mảnh và mâu thuẫn. | HRIS cấp mã; IAM chỉ cấp ID nội bộ hoặc mã tạm có ngữ nghĩa riêng. |
-| Tự merge theo tên/email giống nhau. | Trộn quyền và lịch sử của hai người. | Bắt buộc kiểm tra proofing, evidence và quy trình conflict review. |
-| Dùng employee number như yếu tố xác thực. | Dễ đoán, dễ lộ, tăng nguy cơ chiếm tài khoản. | AuthN/MFA tách khỏi mã nhân sự. |
-| Coi SCIM id/externalId là employeeNumber. | Gắn sai ngữ nghĩa, thay đổi ID làm đứt account correlation. | Dùng mapping theo schema thực tế và hợp đồng connector. |
-| Cứ có mã là tự cấp tất cả baseline quyền. | Cấp quyền trước ngày làm việc hoặc cho hồ sơ không hợp lệ. | Kiểm tra trạng thái, effective time, role/policy và approval. |
-| Mover chỉ thêm role mới, không gỡ role cũ. | Tích lũy quyền và vi phạm SoD. | Tính desired state mới và đối soát quyền cũ/mới. |
-| Leaver xóa mọi mapping ngay. | Mất bằng chứng kiểm toán và khó phát hiện orphaned account. | Chặn truy cập, giữ lịch sử theo retention và reconcile các target. |
-| Hai worker xử lý cùng sự kiện tạo hai identity. | Duplicate identities/accounts, quyền phân tán. | Idempotency, ràng buộc khóa và ghi nguyên tử. |
-| Dùng mã nhân viên của owner cho service account. | Vòng đời workload phụ thuộc sai vào một nhân sự. | Workload identity và ownership được quản lý riêng. |
+| Treating email or username as an immutable employee identifier. | Email changes create duplicate identities or break mappings. | Separate HR employee number, IAM identity ID, and account ID. |
+| Storing employee number without source/namespace. | ID collisions across HRIS/legal entities are mis-merged. | Use a properly scoped key confirmed by HR. |
+| Casting string employee numbers to integers. | Drops leading zeros, breaking lookups and correlation. | Preserve string type per the data contract. |
+| IAM inventing HR IDs without authority. | HR data sources become fragmented and inconsistent. | HRIS issues HR IDs; IAM issues internal IDs or distinct provisional IDs. |
+| Auto-merging by identical name/email. | Mixes permissions and history of two people. | Enforce proofing, evidence checks, and conflict review workflows. |
+| Using employee number as an authentication factor. | Easy to guess or expose, increasing account takeover risk. | Keep AuthN/MFA independent of staff numbers. |
+| Equating SCIM `id`/`externalId` with `employeeNumber`. | Semantic mismatch; ID changes break account correlation. | Map according to actual schema and connector contract. |
+| Granting all baseline roles merely because an ID exists. | Pre-start-date access or provisioning invalid records. | Check status, effective time, role/policy, and approvals. |
+| Mover adds new roles without removing old ones. | Privilege creep and SoD violations. | Compute new desired state and reconcile old vs. new entitlements. |
+| Leaver deletes all mappings immediately. | Loses audit evidence and hinders orphaned account detection. | Block access, keep history per retention, and reconcile targets. |
+| Two workers processing the same event create two identities. | Duplicate identities/accounts, fragmented permissions. | Idempotency, key constraints, and atomic writes. |
+| Using an owner's employee ID for a service account. | Workload lifecycle wrongly depends on an individual. | Manage workload identity and ownership separately. |
 
-## 12. Checklist thiết kế và câu hỏi thực hành
+## 12. Design checklist and practice scenarios
 
-Trước khi đưa quy trình **gán employee identifier** vào sản xuất, nên trả lời được:
+Before deploying **employee identifier assignment** to production, you should be able to answer:
 
-1. **Nguồn:** hệ thống nào có thẩm quyền cấp employee number? Có nhiều nguồn hoặc pháp nhân không?
-2. **Ngữ nghĩa:** mã đại diện person, employment record hay một quan hệ nghiệp vụ khác? Có được tái sử dụng không?
-3. **Định dạng:** phạm vi duy nhất, số 0 đầu, độ dài, phân biệt hoa/thường và quy tắc canonicalization được xác định chưa?
-4. **Proofing:** đã có bằng chứng danh tính/hồ sơ hợp lệ chưa? Ai xử lý hai hồ sơ mâu thuẫn hoặc trùng người?
-5. **Binding:** IAM identity ID, employee number, nguồn, account IDs và lịch sử hiệu lực có tách biệt rõ không?
-6. **Concurrency:** event trùng, đến trễ hoặc hai thao tác đồng thời có làm tạo nhiều identity cho cùng người không?
-7. **Provisioning:** các ứng dụng và SCIM connector có thật sự hỗ trợ thuộc tính/mapping dự kiến không?
-8. **JML:** Joiner có được kích hoạt đúng thời điểm? Mover có gỡ quyền cũ? Leaver có tìm đủ account để thu hồi và đối soát?
-9. **Governance:** có log nguồn, quyết định liên kết, phê duyệt, kết quả thực thi và owner sửa lỗi không?
-10. **An toàn:** employee identifier có bị dùng làm bí mật xác thực hoặc bị đưa quá rộng vào log/API không?
+1. **Source:** Which system has authority to issue employee numbers? Are there multiple sources or legal entities?
+2. **Semantics:** Does the ID represent a person, an employment record, or another business relationship? Can it be reused?
+3. **Format:** Are uniqueness scope, leading zeros, length, case sensitivity, and canonicalization rules defined?
+4. **Proofing:** Is there valid identity/profile evidence? Who resolves conflicting records or duplicate people?
+5. **Binding:** Are IAM identity ID, employee number, source, account IDs, and effective history cleanly separated?
+6. **Concurrency:** Could duplicate, late-arriving, or concurrent events create multiple identities for one person?
+7. **Provisioning:** Do target applications and SCIM connectors genuinely support the planned attributes/mappings?
+8. **JML:** Are Joiners activated on time? Do Movers remove old permissions? Do Leavers find all accounts to revoke and reconcile?
+9. **Governance:** Are source logs, linking decisions, approvals, execution outcomes, and error owners tracked?
+10. **Security:** Is the employee identifier prevented from being used as an auth secret or overly exposed in logs/APIs?
 
-### Tình huống A — Hai HRIS cùng một mã
+### Scenario A — Two HRIS systems with the same ID
 
-HRIS-A và HRIS-B cùng phát employee number **004281** nhưng thuộc hai người khác nhau. Một phép so khớp chỉ theo số sẽ có vấn đề gì? Hãy đề xuất khóa định danh, bước kiểm tra và cách ngăn cấp quyền sai khi hai sự kiện đến gần nhau.
+HRIS-A and HRIS-B both emit employee number **004281**, belonging to two different people. What problem arises from matching by number alone? Propose an identifying key, verification checks, and how to prevent misprovisioning when both events arrive closely together.
 
-### Tình huống B — Tái tuyển dụng với mã mới
+### Scenario B — Rehire with a new ID
 
-Nhân viên từng có employee number **004281**, sau ba năm quay lại với mã **009731**. Email cũng đã khác. Hãy giải thích vì sao không được tạo liên kết person tự động chỉ bằng tên, và những bằng chứng/quan hệ nào phải được giữ nếu quyết định nối hai employment record vào cùng một identity.
+An employee previously held employee number **004281** and returns three years later with ID **009731**. Their email has also changed. Explain why automatic person linking by name alone is prohibited, and what evidence/relationships must be preserved if both employment records are linked to one identity.
 
-### Tình huống C — SCIM provider không hỗ trợ Enterprise User
+### Scenario C — SCIM provider does not support Enterprise User
 
-Ứng dụng đích chỉ hỗ trợ core User schema và cấp **User.id** riêng. IAM muốn provisioning account cho nhân viên có employee number **004281**. Hãy xác định nên lưu mapping ở đâu, các field nào có thể dùng theo hợp đồng, và vì sao không được ép employee number vào một field không đúng ngữ nghĩa.
+A target application supports only the core User schema and issues its own **User.id**. IAM needs to provision an account for an employee with employee number **004281**. Determine where the mapping should be stored, which fields may be used per contract, and why the employee number must not be forced into a semantically wrong field.
 
-### Tình huống D — Thu hồi quyền sau Mover
+### Scenario D — Permission revocation after Mover
 
-HR đổi role của Hà từ vận hành sang kiểm toán. Employee number không đổi, IdP account vẫn tồn tại, nhưng ứng dụng Git giữ quyền admin cũ. Hãy phân biệt trách nhiệm của **identity binding**, **policy evaluation**, **deprovisioning** và **reconciliation**; xác định bằng chứng cần có trước khi kết luận quyền đã được thu hồi.
+HR changes Hà's role from operations to audit. The employee number stays unchanged and the IdP account remains active, yet the Git application retains the old admin privilege. Distinguish the responsibilities of **identity binding**, **policy evaluation**, **deprovisioning**, and **reconciliation**; identify the evidence required before concluding the privilege was revoked.
 
-**Điểm cần ghi nhớ:** Employee identifier là **khóa nhân sự có nguồn và phạm vi xác định**, được gán hoặc xác nhận theo quy trình HR có thẩm quyền. IAM cần **liên kết đúng người và quan hệ làm việc**, giữ **identity ID, employee number và account ID** như các khái niệm khác nhau, xử lý an toàn việc trùng/đổi/tái tuyển, rồi dùng trạng thái và chính sách JML để **cấp, rà soát và thu hồi quyền có kiểm chứng**. Việc “đã có mã nhân viên” là điểm bắt đầu của quản lý danh tính có trách nhiệm, không phải bằng chứng tự đủ để đăng nhập hay được truy cập.
+**Key takeaway:** An employee identifier is a **source-scoped and domain-scoped HR key**, assigned or confirmed via authoritative HR processes. IAM must **link the right person and employment relationship**, keep **identity ID, employee number, and account ID** as distinct concepts, safely handle collisions/changes/rehires, and use lifecycle states and JML policies to **grant, review, and verifiably revoke permissions**. Simply "having an employee number" is the starting point of accountable identity management, not self-sufficient proof for login or access.

@@ -1,95 +1,95 @@
-# Phát hiện command bất thường
+# Anomalous command detection
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), phát hiện command bất thường là nhận ra thao tác hoặc chuỗi thao tác lệch khỏi mục đích đã được cấp quyền, cách làm việc thường thấy và mức rủi ro chấp nhận được của tài sản. Đối tượng có thể là người quản trị, nhà thầu hoặc tài khoản dịch vụ đang thao tác trên hệ điều hành, cơ sở dữ liệu hay thiết bị hạ tầng.
+In Privileged Access Management (PAM), anomalous command detection identifies operations or sequences of operations that deviate from authorized purpose, typical working patterns, and the acceptable risk level of an asset. Subjects may be administrators, contractors, or service accounts operating on operating systems, databases, or infrastructure devices.
 
-Một câu lệnh hợp lệ về cú pháp vẫn có thể nằm ngoài phạm vi công việc. Ngược lại, một command chưa từng xuất hiện có thể là thao tác bảo trì hợp lệ. Vì vậy, kết quả phân tích cần trả lời đồng thời:
+A syntactically valid command can still fall outside work scope. Conversely, a never-before-seen command may be a legitimate maintenance operation. Therefore, analytical output must answer simultaneously:
 
-- Ai khởi tạo thao tác, dùng tài khoản nào và thực thi với quyền hiệu lực nào?
-- Thao tác tác động đến tài sản, dữ liệu hoặc chính sách nào?
-- Phiên được phê duyệt làm gì, trong khoảng thời gian nào?
-- Hành vi lệch khỏi lịch sử và nhóm công việc tương đồng đến mức nào?
-- Có đủ bằng chứng để điều tra hoặc can thiệp hay chưa?
+- Who initiated the operation, which account was used, and under what effective privilege did it execute?
+- Which asset, data, or policy does the operation affect?
+- What was the session approved to do, and during what time interval?
+- How far does the behavior deviate from history and peer work groups?
+- Is there sufficient evidence to investigate or intervene yet?
 
-Sau bài này, người học có thể thiết kế dữ liệu đầu vào, kết hợp quy tắc với đường cơ sở hành vi, xây dựng cảnh báo giải thích được và kiểm thử cơ chế phát hiện bằng dữ liệu mô phỏng.
+After this lesson, learners can design input data, combine rules with behavioral baselines, construct explainable alerts, and test detection mechanisms using simulated data.
 
-Trọng tâm là kiểm soát hành vi trong phiên đặc quyền. Vault, JIT/JEA, luân chuyển credential và giám sát phiên cung cấp ngữ cảnh hoặc biện pháp phản ứng; chúng không tự chứng minh rằng mọi thao tác trong phiên đều phù hợp.
+The focus is controlling behavior within privileged sessions. Vaults, JIT/JEA, credential rotation, and session monitoring provide context or response measures; they do not by themselves prove every operation inside a session is appropriate.
 
-## 2. Phân biệt bất thường, vi phạm và dấu hiệu xâm nhập
+## 2. Distinguishing anomaly, violation, and compromise indicator
 
-Ba khái niệm này có quan hệ nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong PAM | Cách sử dụng kết quả |
+| Concept | Key question | Example in PAM | How results are used |
 | --- | --- | --- | --- |
-| Bất thường hành vi | Thao tác có khác cách làm việc thường thấy không? | Tài khoản dịch vụ lần đầu mở phiên tương tác | Bổ sung ngữ cảnh và điều tra |
-| Vi phạm chính sách | Thao tác có trái quy định hoặc ngoài phạm vi đã cấp không? | Phiên chỉ được xem cấu hình nhưng lại sửa quyền | Áp dụng quy trình xử lý vi phạm đã định nghĩa |
-| Dấu hiệu xâm nhập | Có bằng chứng hỗ trợ giả thuyết tài khoản hoặc máy bị chiếm dụng không? | Thay đổi quyền, truy cập dữ liệu nhạy cảm rồi kết nối đến đích chưa được phép | Liên kết nhiều nguồn để điều tra sự cố |
+| Behavioral anomaly | Does the operation differ from typical working patterns? | A service account opens an interactive session for the first time | Enrich context and investigate |
+| Policy violation | Does the operation violate policy or exceed granted scope? | A view-only config session modifies permissions | Apply defined violation-handling workflows |
+| Compromise indicator | Is there evidence supporting a hypothesis of account or host compromise? | Changing permissions, accessing sensitive data, then connecting to an unapproved destination | Correlate multiple sources for incident investigation |
 
-Một hành vi có thể thuộc nhiều nhóm. Ví dụ, tài khoản chỉ đọc sửa cấu hình là vi phạm dù thao tác đó đã xuất hiện nhiều lần trong lịch sử. Nếu dùng lịch sử làm chuẩn duy nhất, hệ thống có thể học cả hành vi sai thành “bình thường”.
+One behavior can belong to multiple categories. For example, a read-only account modifying configuration is a violation even if that operation appeared many times historically. Using history as the sole standard can cause the system to learn improper behavior as "normal."
 
-Ngược lại, thao tác nâng cấp lần đầu có thể có độ hiếm cao nhưng phù hợp change ticket, đúng máy đích và được thực hiện trong cửa sổ bảo trì. Độ hiếm vẫn hữu ích cho quan sát, nhưng riêng nó không đủ để kết luận có tấn công.
+Conversely, a first-time upgrade operation may have high rarity yet align with a change ticket, target the right host, and run inside a maintenance window. Rarity remains useful for observation, though by itself it is insufficient to conclude an attack.
 
-Nên phân biệt ba trạng thái khi đối chiếu phạm vi: `MATCH`, `MISMATCH` và `UNKNOWN`. Thiếu ticket, chưa đồng bộ danh mục tài sản hoặc không xác định được command không được coi mặc nhiên là đã được phê duyệt.
+Three states should be distinguished when checking scope: `MATCH`, `MISMATCH`, and `UNKNOWN`. Missing tickets, unsynchronized asset inventories, or unresolved commands must never be treated by default as approved.
 
-## 3. Tình huống xuyên suốt
+## 3. Running scenario
 
-Một doanh nghiệp cấp phiên JIT cho kỹ sư vận hành trên `db-prod-02`. Yêu cầu `CHG-2048` cho phép:
+An enterprise grants a JIT session to an operations engineer on `db-prod-02`. Request `CHG-2048` permits:
 
-- Xem trạng thái dịch vụ cơ sở dữ liệu.
-- Đọc log vận hành đã được phân quyền.
-- Không thay đổi cấu hình, quyền truy cập hoặc xuất dữ liệu khách hàng.
-- Sử dụng quyền từ 02:00 đến trước 02:30 UTC.
+- Viewing database service status.
+- Reading authorized operational logs.
+- Not modifying configuration, access permissions, or exporting customer data.
+- Using privileges from 02:00 to before 02:30 UTC.
 
-Trong phiên, hệ thống quan sát các sự kiện:
+During the session, the system observes these events:
 
-| Thời điểm UTC | Hành vi đã chuẩn hóa | Ngữ cảnh | Đánh giá ban đầu |
+| Time UTC | Normalized behavior | Context | Initial assessment |
 | --- | --- | --- | --- |
-| 02:05 | `service.status.read` | Đúng máy, đúng phạm vi | Phù hợp yêu cầu |
-| 02:07 | `service.log.read` | Đúng nhóm log vận hành | Phù hợp yêu cầu |
-| 02:11 | `identity.permission.change` | Tác động đến quyền truy cập | Ngoài phạm vi chỉ đọc |
-| 02:12 | `sensitive_data.export` | Có truy cập dữ liệu khách hàng | Ngoài phạm vi và tác động cao |
-| 02:13 | `network.destination.connect` | Đích chưa có trong danh sách được phép | Cần liên kết tiến trình và lưu lượng |
+| 02:05 | `service.status.read` | Right host, within scope | Matches request |
+| 02:07 | `service.log.read` | Right operational log group | Matches request |
+| 02:11 | `identity.permission.change` | Affects access permissions | Outside read-only scope |
+| 02:12 | `sensitive_data.export` | Accesses customer data | Out of scope and high impact |
+| 02:13 | `network.destination.connect` | Destination not in allowed list | Requires linking process and traffic |
 
-Bảng mô tả sự kiện phân tích, không phải một chuỗi lệnh để chạy. Tên hành vi là taxonomy minh họa do tổ chức xây dựng, không phải tên trường chuẩn của mọi sản phẩm PAM.
+The table describes analytical events, not a command sequence to run. Behavior names are an illustrative taxonomy created by an organization, not standard field names of every PAM product.
 
-Một lần chạy công cụ quản trị không đủ để suy ra toàn bộ chuỗi trên. Cần chứng cứ về đối tượng bị tác động, kết quả thực thi, tiến trình và kết nối tương ứng. Nếu mới có bản ghi nhập command, chỉ có thể khẳng định ý định hoặc thao tác được yêu cầu ở mức nguồn đó quan sát được.
+A single admin tool invocation is insufficient to infer that entire chain. Evidence is required on affected objects, execution outcomes, processes, and corresponding connections. If only command-input records exist, you can assert only intent or requested operation at the level observed by that source.
 
-## 4. Thu thập đúng lớp bằng chứng
+## 4. Collecting the right evidence layer
 
-### 4.1. Nguồn dữ liệu và giới hạn quan sát
+### 4.1. Data sources and observation limits
 
-| Nguồn | Giá trị đối với phân tích | Giới hạn cần ghi rõ |
+| Source | Value for analysis | Limitations to state explicitly |
 | --- | --- | --- |
-| PAM gateway hoặc proxy | Phiên, yêu cầu truy cập, tài khoản đích, dữ liệu tương tác | Chỉ quan sát đường truy cập đi qua thành phần đó |
-| Ghi hình hoặc terminal recording | Diễn biến phiên và nội dung hiển thị | Không thay thế đầy đủ sự kiện tiến trình hay kết quả thay đổi |
-| Audit hệ điều hành hoặc endpoint | Tiến trình, người dùng thực thi, quan hệ cha con, sự kiện tài nguyên tùy cấu hình | Mức chi tiết phụ thuộc nền tảng và chính sách thu thập |
-| Audit cơ sở dữ liệu hoặc thiết bị | Thao tác theo ngữ nghĩa tài nguyên | Có thể không có biểu diễn shell command |
-| Ticket, JIT, JEA và danh mục tài sản | Mục đích, quyền được cấp, thời hạn, độ nhạy cảm | Dữ liệu có thể thiếu hoặc đồng bộ chậm |
-| Telemetry mạng | Đích kết nối, hướng lưu lượng, khối lượng và thời gian | Cần liên kết với tiến trình hoặc phiên trước khi quy kết |
+| PAM gateway or proxy | Sessions, access requests, target accounts, interactive data | Observes only access paths traversing that component |
+| Screen or terminal recording | Session progression and displayed content | Does not fully replace process events or change outcomes |
+| OS or endpoint audit | Processes, execution user, parent–child links, resource events per config | Detail depends on platform and collection policy |
+| Database or device audit | Operations with resource-level semantics | May lack shell command representations |
+| Tickets, JIT, JEA, and asset inventory | Purpose, granted privileges, duration, sensitivity | Data may be missing or sync slowly |
+| Network telemetry | Connection destination, traffic direction, volume, and timing | Requires linking to process or session before attribution |
 
-Không dùng shell history làm nguồn duy nhất. Nó không bao phủ toàn bộ thao tác, có thể không được ghi kịp thời và không chứng minh kết quả thực thi.
+Do not use shell history as the sole source. It does not cover all operations, may not be written promptly, and does not prove execution outcomes.
 
-Không phải mọi thao tác đều tạo một tiến trình mới. Shell built-in, script, công cụ chạy dài, thủ tục trong cơ sở dữ liệu hoặc thao tác qua API có thể cần nguồn audit khác. Một lần khởi chạy interpreter cũng không cho biết toàn bộ nội dung đã được thực thi bên trong.
+Not every operation creates a new process. Shell built-ins, scripts, long-running tools, database stored procedures, or API calls may require other audit sources. A single interpreter launch also does not reveal all content executed internally.
 
-Với PowerShell, shell trên Linux, công cụ SQL hoặc CLI của thiết bị mạng, nên có bộ chuẩn hóa phù hợp từng ngôn ngữ và nguồn. Không áp dụng một parser hoặc một biểu thức chính quy cho mọi dạng command.
+For PowerShell, Linux shells, SQL tools, or network device CLIs, provide normalizers tailored to each language and source. Never apply a single parser or single regex to all command forms.
 
-### 4.2. Danh tính người yêu cầu và danh tính thực thi
+### 4.2. Requester identity and execution identity
 
-Cần giữ riêng:
+Keep separate:
 
-- Người hoặc workload yêu cầu phiên.
-- Tài khoản đặc quyền được checkout hoặc được ánh xạ.
-- Danh tính hiệu lực tại thời điểm thực thi.
-- Danh tính workload, pipeline hoặc dịch vụ khởi tạo thao tác tự động.
+- Human or workload requesting the session.
+- Privileged account checked out or mapped.
+- Effective identity at execution time.
+- Workload, pipeline, or service identity initiating automated operations.
 
-Nếu chỉ lưu `root` hoặc một tài khoản quản trị dùng chung, đội điều tra khó biết ai thực sự hành động. Ngược lại, chỉ lưu người yêu cầu mà bỏ qua thay đổi quyền hiệu lực sẽ che mất các bước chuyển quyền trong phiên.
+Storing only `root` or a shared admin account makes it hard for investigators to know who actually acted. Conversely, storing only the requester while omitting effective privilege changes conceals privilege-switching steps inside the session.
 
-Liên kết các lớp danh tính bằng bằng chứng từ PAM và nền tảng đích. Khi không ánh xạ chắc chắn, ghi rõ mức tin cậy; không ghép chỉ vì hai sự kiện có tên người dùng giống nhau.
+Link identity layers using evidence from PAM and target platforms. When deterministic mapping fails, record confidence explicitly; never join merely because two events share a similar username.
 
-## 5. Thiết kế sự kiện chuẩn hóa
+## 5. Designing normalized events
 
-Một schema phân tích nên giữ cả dữ liệu nguồn và dữ liệu đã diễn giải. Ví dụ dưới đây đã rút gọn và dùng giá trị giả lập:
+An analytical schema should preserve both source data and interpreted data. The example below is simplified and uses synthetic values:
 
 ```json
 {
@@ -117,27 +117,27 @@ Một schema phân tích nên giữ cả dữ liệu nguồn và dữ liệu đ�
 }
 ```
 
-`process_instance_id` phải đủ phân biệt các lần tái sử dụng PID trên máy đích; PID đơn lẻ thường không đủ cho liên kết dài hạn. Cách tạo khóa cụ thể phụ thuộc nguồn telemetry, chẳng hạn kết hợp máy, lần khởi động và thời điểm bắt đầu tiến trình.
+`process_instance_id` must sufficiently distinguish PID reuse on target hosts; a standalone PID is usually insufficient for long-term linkage. Exact key generation depends on the telemetry source, such as combining host, boot instance, and process start time.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-1. `event_time` phản ánh thời điểm hành vi tại nguồn; `ingest_time` phản ánh khi hệ thống nhận sự kiện.
-2. Lưu múi giờ nhất quán, độ lệch đồng hồ đã biết và chất lượng đồng bộ thời gian.
-3. Mỗi sự kiện phải truy nguyên được đến bản ghi nguồn bằng khóa ổn định.
-4. `UNKNOWN`, `NOT_APPLICABLE`, `FAILED` và `SUCCESS` có nghĩa riêng; không thay giá trị thiếu bằng một giá trị thành công.
-5. Chỉ gán `SUCCESS` khi nguồn cung cấp bằng chứng phù hợp. Một lần nhập command không chứng minh thao tác đã hoàn tất.
-6. Dữ liệu nguồn cần được bảo toàn theo chính sách bằng chứng; dữ liệu chuẩn hóa có thể được tái tạo và gắn phiên bản parser.
-7. Phát hiện trùng phải dựa vào khóa nguồn hoặc định danh phù hợp. Không loại mọi command giống nhau vì người dùng có thể thực thi lặp thật.
+1. `event_time` reflects behavior time at the source; `ingest_time` reflects when the system received the event.
+2. Store consistent timezones, known clock skew, and time-synchronization quality.
+3. Every event must be traceable to its source record via a stable key.
+4. `UNKNOWN`, `NOT_APPLICABLE`, `FAILED`, and `SUCCESS` carry distinct meanings; never replace missing values with success values.
+5. Assign `SUCCESS` only when the source provides appropriate evidence. Entering a command does not prove the operation completed.
+6. Source data must be preserved per evidence policy; normalized data can be regenerated and tagged with parser versions.
+7. Duplicate detection must rely on source keys or appropriate identifiers. Never drop all identical commands because users can genuinely execute commands repeatedly.
 
-Trường `operation` trong ví dụ là kết quả phân loại ngữ nghĩa, không phải chuỗi lấy trực tiếp từ command rồi tin tuyệt đối. Nếu parser không hỗ trợ cú pháp hoặc thiếu ngữ cảnh, cần để trạng thái chưa xác định và giảm mức chắc chắn của suy luận liên quan.
+The `operation` field in the example is a semantic classification result, not a string taken straight from the command and trusted blindly. If a parser does not support syntax or lacks context, leave status unresolved and lower certainty of related inferences.
 
-## 6. Chuẩn hóa command mà không làm mất ý nghĩa
+## 6. Normalizing commands without losing meaning
 
-### 6.1. Giữ hai biểu diễn phục vụ hai mục đích
+### 6.1. Keep two representations for two purposes
 
-Biểu diễn nguồn hỗ trợ điều tra và đối chiếu. Biểu diễn chuẩn hóa hỗ trợ tìm kiếm, so sánh và tạo đặc trưng. Không ghi đè biểu diễn nguồn bằng fingerprint đã rút gọn.
+Source representations support investigation and verification. Normalized representations support search, comparison, and feature generation. Never overwrite source representations with condensed fingerprints.
 
-Ví dụ, có thể tạo fingerprint từ:
+For example, fingerprints can be built from:
 
 ```text
 executable_identity
@@ -147,144 +147,144 @@ executable_identity
 + execution_context
 ```
 
-Không nên đưa timestamp, mã yêu cầu ngẫu nhiên hoặc tên tệp tạm vào mọi fingerprint vì chúng làm các thao tác cùng loại trở nên “mới” một cách giả tạo. Tuy nhiên, bỏ toàn bộ tham số cũng sai: tham số thường quyết định đọc hay ghi, môi trường thử nghiệm hay production, tài nguyên thông thường hay nhạy cảm.
+Do not include timestamps, random request IDs, or temporary filenames in every fingerprint, as they make similar operations appear artificially "new." However, stripping all parameters is also wrong: parameters often decide read versus write, test versus production environment, or ordinary versus sensitive resources.
 
-### 6.2. Không đánh đồng tên công cụ với hành vi
+### 6.2. Do not equate tool names with behavior
 
-Các công cụ như shell, trình quản trị dịch vụ hoặc trình khách cơ sở dữ liệu phục vụ nhiều mục đích hợp lệ. Phát hiện chỉ dựa vào tên executable dễ tạo nhiều cảnh báo thiếu ngữ cảnh.
+Tools such as shells, service managers, or database clients serve many legitimate purposes. Detection based solely on executable name easily generates contextless alerts.
 
-Nên phân tích theo các lớp:
+Analyze across layers:
 
-- Danh tính executable: đường dẫn đã quan sát và thông tin tin cậy mà nguồn thực sự cung cấp.
-- Cấu trúc lệnh: subcommand, toán tử shell, tham số và dữ liệu đầu vào khi có thể hiểu đúng.
-- Đối tượng: máy đích, tài nguyên, loại dữ liệu và môi trường.
-- Quyền: danh tính hiệu lực và các bước chuyển quyền.
-- Hệ quả: audit thay đổi, tiến trình con, truy cập tài nguyên hoặc kết nối liên quan.
+- Executable identity: observed path and trust metadata actually supplied by the source.
+- Command structure: subcommand, shell operators, parameters, and input data when reliably understood.
+- Target object: target host, resource, data type, and environment.
+- Privilege: effective identity and privilege-switching steps.
+- Effects: change audits, child processes, resource accesses, or related connections.
 
-Không tự khẳng định executable đáng tin chỉ vì tên giống một tiện ích hệ thống.
+Do not assume an executable is trustworthy just because its name matches a system utility.
 
-### 6.3. Giới hạn parser và giải mã
+### 6.3. Parser and decoding limits
 
-Chuỗi nhập vào terminal có thể chứa dấu nháy, pipeline, chuyển hướng, biến hoặc nhiều lớp interpreter. Tách token bằng khoảng trắng không mô phỏng đúng cú pháp shell.
+Terminal input strings can include quotes, pipelines, redirections, variables, or multiple interpreter layers. Splitting tokens by whitespace does not accurately model shell syntax.
 
-Nếu dữ liệu có biểu diễn mã hóa hoặc nén, việc chuyển đổi để phân tích phải có giới hạn kích thước, độ sâu và tài nguyên. Giữ nguyên dấu vết chuyển đổi. Không chạy command, script hay nội dung giải mã chỉ để biết nó có “độc hại” hay không.
+If data contains encoded or compressed representations, transformation for analysis must bound size, depth, and resources. Retain transformation trails. Never execute commands, scripts, or decoded content simply to find out if it is "malicious."
 
-Một command dùng mã hóa chỉ là tín hiệu ngữ cảnh. Công cụ quản trị và tự động hóa hợp lệ cũng có thể dùng cách biểu diễn này. Khi không giải thích được ngữ nghĩa, báo khoảng trống phân tích; không tự gán hành vi xuất dữ liệu hoặc sửa quyền.
+An encoded command is only a contextual signal. Legitimate administrative and automation tools may also use this representation. When semantics cannot be explained, report an analysis gap; do not automatically assign data-exfiltration or permission-modification behavior.
 
-## 7. Xây dựng đường cơ sở hành vi
+## 7. Building behavioral baselines
 
-Đường cơ sở (baseline) mô tả hành vi thường gặp trong một ngữ cảnh đã định nghĩa. Chọn phạm vi đủ tương đồng trước khi thống kê.
+A baseline describes typical behavior within a defined context. Select sufficiently homogeneous scopes before computing statistics.
 
-| Chiều phân nhóm | Cách sử dụng | Rủi ro nếu bỏ qua |
+| Grouping dimension | How to use | Risk if omitted |
 | --- | --- | --- |
-| Người quản trị hoặc workload | So sánh với lịch sử của cùng chủ thể | Lẫn tự động hóa với thao tác tương tác |
-| Vai trò công việc | So sánh với nhóm có nhiệm vụ tương đồng | Kỹ sư cơ sở dữ liệu bị so với quản trị mạng |
-| Loại và độ nhạy tài sản | Phân biệt production, lab, máy quản lý danh tính | Hành vi ở lab làm loãng tín hiệu trên tài sản quan trọng |
-| Kiểu phiên | Tách tương tác, batch, pipeline, break-glass | Tần suất command không còn cùng ý nghĩa |
-| Cửa sổ vận hành | Nhận diện bảo trì hoặc lịch chạy định kỳ | Báo động giả với tác vụ hợp lệ ngoài giờ hành chính |
+| Administrator or workload | Compare with the same subject's history | Mixes automation with interactive operations |
+| Job role | Compare with peer groups sharing similar duties | Database engineers compared against network admins |
+| Asset type and sensitivity | Separate production, lab, identity-management hosts | Lab behavior dilutes signals on critical assets |
+| Session type | Separate interactive, batch, pipeline, break-glass | Command frequencies lose common meaning |
+| Operational window | Recognize maintenance or scheduled recurring tasks | False alerts on legitimate after-hours jobs |
 
-Phân nhóm quá nhỏ tạo mẫu ít và baseline không ổn định. Phân nhóm quá rộng che khuất bất thường. Có thể dùng baseline theo thứ bậc: lịch sử riêng của chủ thể nếu đủ mẫu, sau đó nhóm vai trò trên cùng lớp tài sản, rồi mức tổng quát hơn; luôn ghi nhận mức dữ liệu đã dùng.
+Overly small groups yield few samples and unstable baselines. Overly broad groups mask anomalies. Hierarchical baselines can be used: the subject's own history if sample count suffices, then peer role on the same asset class, then broader levels; always record which data tier was used.
 
-### 7.1. Các đặc trưng hữu ích
+### 7.1. Useful features
 
-- Command hoặc loại thao tác xuất hiện lần đầu đối với chủ thể.
-- Tài sản, lớp tài nguyên hoặc đích kết nối chưa từng được sử dụng.
-- Tỷ lệ thao tác thay đổi quyền so với tổng thao tác có ngữ nghĩa xác định.
-- Số tài sản khác nhau được tiếp cận trong một phiên hoặc cửa sổ thời gian.
-- Chuỗi chuyển từ đọc trạng thái sang thay đổi quyền, rồi đến dữ liệu nhạy cảm.
-- Tài khoản dịch vụ chuyển sang tương tác khi chính sách chỉ cho chạy workload.
-- Tần suất hoặc tốc độ thao tác lệch đáng kể khỏi các phiên tương đồng.
-- Hành vi tiếp diễn ngoài thời hạn được cấp hoặc sau khi quyền bị thu hồi, nếu có chứng cứ thời gian và thực thi.
+- Command or operation type appearing for the first time for a subject.
+- Asset, resource class, or connection destination never previously used.
+- Ratio of permission-changing operations to total semantically resolved operations.
+- Number of distinct assets touched within a session or time window.
+- Transition chain from reading status to modifying permissions, then to sensitive data.
+- Service account switching to interactive mode when policy allows only workloads.
+- Operation rate or velocity deviating markedly from peer sessions.
+- Activity continuing past granted duration or after privilege revocation, given timing and execution evidence.
 
-“Mới đối với người dùng” và “hiếm trong nhóm” là hai tín hiệu khác nhau. Một kỹ sư mới vào nhóm thường có nhiều hành vi mới đối với cá nhân, nhưng các thao tác đó có thể phổ biến trong nhóm được phân công.
+"New for the user" and "rare in the group" are two distinct signals. An engineer new to a team often exhibits many personally new behaviors, yet those operations may be common within the assigned team.
 
-### 7.2. Công thức đơn giản và cách đọc
+### 7.2. Simple formula and how to read it
 
-Với một nhóm ngữ cảnh có `N` phiên đủ chất lượng, gọi `n(c)` là số phiên có xuất hiện fingerprint `c`. Một tỷ lệ có làm trơn minh họa là:
+For a context group with `N` sufficient-quality sessions, let `n(c)` be the number of sessions where fingerprint `c` appears. An illustrative smoothed proportion is:
 
 ```text
 p(c) = (n(c) + 1) / (N + 2)
 rarity(c) = -ln(p(c))
 ```
 
-Đây là cách làm trơn tỷ lệ hiện diện/không hiện diện của một fingerprint theo phiên, không phải một phân phối xác suất cộng lại bằng 1 cho mọi command. Chọn đơn vị phiên giúp giảm việc một script lặp command hàng nghìn lần chi phối thống kê. Nếu chọn đơn vị sự kiện thay vì phiên, cần định nghĩa lại tử số và mẫu số.
+This smooths the presence/absence rate of a fingerprint per session, not a probability distribution summing to 1 across all commands. Choosing the session unit prevents a script repeating a command thousands of times from dominating statistics. If choosing event units instead of sessions, redefine numerator and denominator accordingly.
 
-Ví dụ `N = 98`, `n(c) = 0` cho `p(c) = 0,01` và `rarity(c) ≈ 4,61`. Đây là thước đo độ hiếm trong mẫu đã chọn, không phải xác suất command độc hại.
+For example, `N = 98`, `n(c) = 0` yields `p(c) = 0.01` and `rarity(c) ≈ 4.61`. This measures rarity in the selected sample, not the probability of a malicious command.
 
-Baseline ít mẫu phải mang nhãn `LOW_SUPPORT`. Không xử lý tài khoản mới bằng cách coi mọi thao tác đầu tiên là sự cố nghiêm trọng. Hãy dựa thêm vào nhóm tương đồng, quyền đã cấp và các quy tắc có ngữ nghĩa rõ.
+Low-sample baselines must carry a `LOW_SUPPORT` label. Do not handle new accounts by treating every first operation as a severe incident. Rely additionally on peer groups, granted privileges, and semantically clear rules.
 
-### 7.3. Chống học nhầm hành vi xấu
+### 7.3. Preventing baselines from learning bad behavior
 
-Không đưa mọi dữ liệu mới vào baseline ngay lập tức. Cần có khoảng trễ cập nhật, phiên bản baseline và quy tắc xử lý dữ liệu đang điều tra. Một tài khoản bị chiếm dụng có thể tạo hành vi lặp đủ nhiều để làm hành vi đó trở nên phổ biến trong lịch sử.
+Do not feed all new data into baselines immediately. Maintain update delays, baseline versioning, and rules for handling data under investigation. A compromised account may generate enough repeated activity for that behavior to become common in history.
 
-Dữ liệu vi phạm chính sách đã xác nhận không nên trở thành mẫu “hợp lệ” chỉ vì xuất hiện nhiều. Đồng thời, phải theo dõi thay đổi thật như triển khai công cụ mới hoặc chuyển lịch vận hành để baseline không lỗi thời kéo dài.
+Confirmed policy-violating data should never become a "legitimate" pattern simply because it occurred often. At the same time, track real changes such as new tool rollouts or operational schedule shifts so baselines do not remain stale indefinitely.
 
-## 8. Kết hợp các lớp phát hiện
+## 8. Combining detection layers
 
-### 8.1. Quy tắc dựa trên chính sách
+### 8.1. Policy-based rules
 
-Các điều kiện có thể giải thích rõ thường phù hợp làm lớp đầu:
+Explicitly explainable conditions usually fit well as a first layer:
 
-- Thao tác thay đổi quyền nhưng phê duyệt chỉ cho phép đọc.
-- Tài nguyên đích nằm ngoài phạm vi được cấp.
-- Tài khoản dịch vụ dùng kiểu truy cập tương tác trái chính sách.
-- Thao tác đặc quyền xảy ra ngoài thời hạn đã cấp, với dấu thời gian đáng tin.
-- Thay đổi hoặc yêu cầu thay đổi cơ chế ghi log trong phiên không được phê duyệt cho nhiệm vụ đó.
+- Operation modifies permissions while approval permits only reading.
+- Target resource falls outside granted scope.
+- Service account uses interactive access violating policy.
+- Privileged operation occurs outside granted timeframe, with trusted timestamps.
+- Modifying or requesting modification of logging mechanisms inside a session unapproved for that task.
 
-Lần thử thay đổi cũng có thể đáng cảnh báo dù thao tác thất bại. Tuy nhiên, cảnh báo phải phân biệt “đã thử” và “đã thay đổi thành công” để không phóng đại tác động.
+Attempted modifications can still warrant alerting even if the operation fails. However, alerts must distinguish "attempted" from "successfully modified" so impact is not overstated.
 
-Đối chiếu phê duyệt nên dùng tập phạm vi có cấu trúc: hành vi, tài nguyên, danh tính, kiểu phiên, thời hạn và điều kiện bổ sung. Ticket có chữ “bảo trì” không đồng nghĩa được phép làm mọi việc.
+Approval reconciliation should use structured scope sets: behavior, resource, identity, session type, duration, and additional conditions. A ticket containing the word "maintenance" does not grant permission to do everything.
 
-### 8.2. Phát hiện độ lệch
+### 8.2. Deviation detection
 
-Độ lệch bổ sung khả năng nhận ra hành vi chưa được viết thành quy tắc:
+Deviation complements rules by catching behaviors not yet codified:
 
-- Fingerprint mới trong nhóm đã có đủ mẫu.
-- Tăng bất thường số tài sản tiếp cận trong một cửa sổ.
-- Tỷ lệ thao tác nhạy cảm tăng so với các phiên cùng loại.
-- Trình tự thao tác khác với quy trình vận hành đã quan sát.
+- New fingerprint in a group with sufficient sample size.
+- Unusual spike in assets accessed within a window.
+- Elevated ratio of sensitive operations compared to peer sessions.
+- Sequence of operations differing from observed operational workflows.
 
-Không nên gọi mô hình độ lệch là bộ phân loại đúng/sai tuyệt đối. Cần cho người điều tra biết cửa sổ lịch sử, số mẫu và yếu tố nào làm điểm tăng.
+Do not call a deviation model an absolute true/false classifier. Show investigators the historical window, sample count, and which factors raised the score.
 
-### 8.3. Tương quan chuỗi hành vi
+### 8.3. Behavior sequence correlation
 
-Một chuỗi đáng chú ý có thể gồm:
+A notable sequence might consist of:
 
 ```text
-thay đổi quyền
-    → truy cập dữ liệu nhạy cảm
-    → kết nối đến đích chưa được phép
+permission change
+    → sensitive data access
+    → connection to unapproved destination
 ```
 
-Chuỗi này chỉ hỗ trợ giả thuyết cần điều tra. Các sự kiện gần nhau về thời gian có thể thuộc các công việc khác nhau.
+This chain only supports an investigative hypothesis. Events close in time may belong to separate tasks.
 
-Khi tương quan, ưu tiên khóa phiên, tài sản, danh tính và quan hệ tiến trình. Nêu rõ loại liên kết: chắc chắn từ cùng tiến trình, cùng phiên có nhiều tiến trình, hay suy đoán từ cửa sổ thời gian.
+When correlating, prefer session keys, assets, identities, and process relationships. State the linkage type explicitly: certain from the same process, same session with multiple processes, or inferred from a time window.
 
-Cửa sổ 5 hoặc 10 phút là tham số vận hành minh họa, không phải chuẩn cố định. Với tác vụ chạy lâu, cần mô hình khác và cơ chế giới hạn trạng thái để tránh ghép các phiên không liên quan.
+A 5- or 10-minute window is an illustrative operational parameter, not a fixed standard. For long-running tasks, use different models and state-bounding mechanisms to avoid merging unrelated sessions.
 
-## 9. Chấm điểm rủi ro và chất lượng bằng chứng
+## 9. Risk scoring and evidence quality
 
-Nên giữ riêng điểm rủi ro và độ tin cậy telemetry. Một tài sản rất nhạy cảm làm tăng hậu quả tiềm tàng nhưng không làm parser chính xác hơn.
+Keep risk score and telemetry confidence separate. A highly sensitive asset increases potential consequence without making parsers any more accurate.
 
-Ví dụ mô hình cộng điểm minh họa:
+Example illustrative additive scoring model:
 
-| Tín hiệu | Điểm ví dụ | Điều kiện áp dụng |
+| Signal | Example points | Applicability condition |
 | --- | --- | --- |
-| Ngoài phạm vi phê duyệt | 40 | Có đủ dữ liệu để kết luận `MISMATCH` |
-| Thao tác nhạy cảm đã xác định | 25 | Nhận diện được hành vi và đối tượng |
-| Hành vi hiếm | 15 | Baseline đủ mẫu và đặc trưng phù hợp |
-| Tài sản quan trọng | 10 | Danh mục tài sản được quản lý |
-| Chuỗi hành vi có nhiều nguồn hỗ trợ | 20 | Có liên kết ngữ cảnh đủ tin cậy |
+| Outside approval scope | 40 | Sufficient data to conclude `MISMATCH` |
+| Identified sensitive operation | 25 | Behavior and target object recognized |
+| Rare behavior | 15 | Baseline has sufficient samples and fitting features |
+| Critical asset | 10 | Managed asset catalog |
+| Behavior chain backed by multiple sources | 20 | Sufficiently reliable context linkage |
 
-Có thể chặn tổng ở 100, nhưng thang điểm phải được hiệu chỉnh theo dữ liệu và khả năng xử lý của tổ chức. Điểm 80 không có nghĩa xác suất xâm nhập là 80%.
+Totals can be capped at 100, though scales must be calibrated to an organization's data and triage capacity. A score of 80 does not mean an 80% probability of compromise.
 
-Nếu một tín hiệu kéo theo tín hiệu khác từ cùng bằng chứng, cộng cả hai có thể đếm trùng. Ví dụ “thao tác sửa quyền” và “command thuộc nhóm sửa quyền” có thể chỉ là một đặc trưng. Cần đánh giá sự phụ thuộc, giới hạn đóng góp theo nhóm hoặc dùng quy tắc ưu tiên.
+If one signal entails another from the same evidence, adding both can double-count. For example, "permission-modifying operation" and "command belongs to permission-modification group" may be one feature. Assess dependencies, cap per-group contributions, or apply precedence rules.
 
-Thiếu telemetry cần có luồng xử lý riêng. Khi nguồn audit mất dữ liệu, hệ thống không được hiển thị “không có bất thường” như thể đã quan sát đầy đủ. Có thể vừa giữ mức rủi ro từ các chứng cứ còn lại, vừa phát cảnh báo sức khỏe dữ liệu và hạn chế phản ứng tự động có yêu cầu bằng chứng cao.
+Missing telemetry requires a dedicated handling track. When audit sources lose data, the system must never display "no anomalies" as if fully observed. Retain risk levels from remaining evidence while raising data-health alerts and restricting high-evidence automated responses.
 
-## 10. Ví dụ logic phát hiện có thể kiểm thử
+## 10. Example testable detection logic
 
-Mã giả sau minh họa cách phát hiện thao tác nhạy cảm ngoài phạm vi hoặc có dấu hiệu mới. Đây không phải cấu hình của một sản phẩm cụ thể.
+The pseudocode below illustrates detecting sensitive operations out of scope or exhibiting novelty. This is not configuration for a specific product.
 
 ```text
 function evaluate(event, approvalSnapshot, baseline):
@@ -307,9 +307,9 @@ function evaluate(event, approvalSnapshot, baseline):
         eventTime = event.event_time,
         approval = approvalSnapshot
     )
-    # compareApproval trả MATCH, MISMATCH hoặc UNKNOWN.
-    # Khoảng hiệu lực dùng [valid_from, valid_to).
-    # operation không xác định khiến đối chiếu hành vi trả UNKNOWN.
+    # compareApproval returns MATCH, MISMATCH, or UNKNOWN.
+    # Validity intervals use [valid_from, valid_to).
+    # Unresolved operations cause behavior comparison to return UNKNOWN.
 
     sensitive = event.operation in {
         "identity.permission.change",
@@ -355,57 +355,57 @@ function evaluate(event, approvalSnapshot, baseline):
     }
 ```
 
-Một số điểm cố ý tách rõ:
+Several points are deliberately kept distinct:
 
-- Vi phạm phạm vi có thể tạo cảnh báo dù command không hiếm.
-- Baseline thiếu mẫu làm bỏ qua phép tính độ hiếm, không tự biến độ hiếm thành 0.
-- `UNKNOWN` không được chuyển thành `MATCH`.
-- Nhãn tài sản quan trọng không tự tạo cảnh báo khi chưa có tín hiệu hành vi.
-- Trường `risk` phục vụ ưu tiên trong mô hình minh họa; quyết định tạo cảnh báo là điều kiện riêng.
-- Logic không tự chặn command. Hệ thống chặn trước thực thi cần một điểm cưỡng chế và chính sách riêng.
+- Scope violations can alert even when the command is not rare.
+- Insufficient baseline samples skip rarity calculation rather than setting rarity to 0.
+- `UNKNOWN` is never converted into `MATCH`.
+- A critical asset label does not generate alerts without behavioral signals.
+- `risk` serves prioritization in the illustrative model; alerting is a separate condition.
+- Logic does not block commands on its own. Pre-execution blocking requires an enforcement point and separate policy.
 
-Trong triển khai thật, `compareApproval` phải dùng phiên bản phê duyệt có hiệu lực khi sự kiện xảy ra. Không dùng một ticket được sửa hoặc gia hạn sau đó để tự động hợp thức hóa hành vi trước thời điểm thay đổi.
+In real deployments, `compareApproval` must use the approval version active when the event occurred. Do not use a ticket edited or extended afterward to retroactively legitimize behavior prior to the change.
 
-### Bộ dữ liệu kiểm thử tối thiểu
+### Minimal test dataset
 
-Giả sử ngưỡng độ hiếm đã cấu hình và các đầu vào cần thiết đều có mặt trừ khi bảng nói khác.
+Assume `configuredRarityThreshold` is set and all required inputs are present unless the table specifies otherwise.
 
-| Ca | Dữ kiện chính | Kết quả mong đợi |
+| Case | Key facts | Expected outcome |
 | --- | --- | --- |
-| A | Đọc trạng thái, đúng phê duyệt, không hiếm, tài sản thường | Không cảnh báo hành vi |
-| B | Sửa quyền, ngoài phạm vi, tài sản quan trọng, không hiếm | Cảnh báo; điểm 75; có lý do vi phạm và thao tác nhạy cảm |
-| C | Xuất dữ liệu được phê duyệt đúng phạm vi, hiếm, tài sản quan trọng | Cảnh báo ứng viên hành vi; điểm 50; chưa kết luận vi phạm |
-| D | Parser không hỗ trợ, thiếu đối tượng nên phạm vi chưa xác định | Có vấn đề dữ liệu; chưa đủ căn cứ kết luận phạm vi khớp |
-| E | Sửa quyền ngoài phạm vi, baseline thiếu mẫu, tài sản thường | Cảnh báo; điểm 65; không cần điểm độ hiếm |
-| F | Thao tác yêu cầu ngoài phạm vi nhưng thực thi thất bại | Có thể vẫn cảnh báo vi phạm; nội dung ghi rõ lần thử thất bại |
+| A | Read status, valid approval, not rare, standard asset | No behavioral alert |
+| B | Modify permissions, out of scope, critical asset, not rare | Alert; score 75; violation and sensitive-operation reasons |
+| C | Data export approved within scope, rare, critical asset | Behavioral candidate alert; score 50; violation not yet concluded |
+| D | Unsupported parser, missing target so scope undetermined | Data issue present; insufficient grounds to conclude scope match |
+| E | Modify permissions out of scope, insufficient baseline samples, standard asset | Alert; score 65; no rarity score needed |
+| F | Out-of-scope operation requested yet execution failed | May still alert violation; content notes failed attempt |
 
-Bổ sung kiểm thử ngay sát thời điểm hết hạn. Với khoảng `[02:00, 02:30)`, sự kiện đáng tin ở 02:30 không còn nằm trong cửa sổ. Nếu đồng hồ nguồn có sai số đáng kể, kết quả cần phản ánh sự không chắc chắn thay vì đưa ra kết luận chính xác giả tạo.
+Add tests right around expiration boundaries. With `[02:00, 02:30)`, a trusted event at 02:30 is no longer inside the window. If source clocks have significant skew, results must reflect uncertainty rather than delivering false precision.
 
-## 11. Dữ liệu đến trễ, trùng và không đúng thứ tự
+## 11. Late, duplicate, and out-of-order data
 
-Phát hiện chuỗi dựa vào `event_time`, đồng thời theo dõi độ trễ qua `ingest_time`. Hai sự kiện đến sau không nhất thiết xảy ra sau.
+Sequence detection relies on `event_time`, while monitoring latency via `ingest_time`. Two events arriving later did not necessarily occur later.
 
-Một cách vận hành:
+An operational pattern:
 
-1. Khử trùng theo định danh nguồn phù hợp.
-2. Đưa sự kiện vào trạng thái tương quan theo khóa phiên và tài sản.
-3. Chờ trong khoảng trễ cho phép theo đặc tính nguồn.
-4. Khi có dữ liệu bổ sung, cập nhật cảnh báo hoặc phát một bản bổ sung có liên kết.
-5. Hết thời gian giữ trạng thái thì kết thúc cửa sổ; sự kiện quá muộn được xử lý bằng quy trình bổ sung đã định nghĩa.
+1. Deduplicate by appropriate source identifiers.
+2. Place events into correlation state keyed by session and asset.
+3. Wait within allowed latency tolerances per source characteristics.
+4. When supplemental data arrives, update alerts or emit a linked update.
+5. Upon state-retention expiration, close the window; overly late events follow defined supplemental workflows.
 
-Watermark là mốc hệ thống dùng để ước lượng rằng phần lớn sự kiện trước một thời điểm đã đến, không phải bảo đảm tuyệt đối không còn dữ liệu muộn. Cần lựa chọn giữa độ trễ phát hiện và độ đầy đủ của chuỗi.
+Watermarks are system estimates that most events before a point have arrived, not absolute guarantees no late data remains. Trade off detection latency against sequence completeness.
 
-Không trì hoãn mọi cảnh báo chờ tương quan hoàn tất. Vi phạm chính sách rõ ràng có thể được báo sớm, sau đó bổ sung bằng chứng. Cũng không phát hàng chục cảnh báo độc lập cho cùng một chuỗi nếu có thể cập nhật một vụ việc bằng khóa ổn định.
+Do not delay all alerts waiting for correlation to complete. Clear policy violations can be alerted early, with evidence appended later. Nor should dozens of independent alerts be fired for one sequence when one case can be updated using a stable key.
 
-Khi audit bị gián đoạn giữa phiên, cần đánh dấu đoạn thiếu. “Không có sự kiện xuất dữ liệu trong khoảng đó” khác với “đã chứng minh không xuất dữ liệu”.
+When auditing drops mid-session, flag the missing interval. "No data-export events seen in that interval" differs from "proven no data export occurred."
 
-## 12. Thiết kế cảnh báo để người vận hành hành động được
+## 12. Designing alerts operators can act on
 
-Một cảnh báo tốt cần nêu hành vi, bối cảnh, bằng chứng và điều chưa biết. Ví dụ:
+A good alert states behavior, context, evidence, and unknowns. Example:
 
 ```yaml
 alert_id: pam-ca-0042
-title: Thay đổi quyền ngoài phạm vi phiên chỉ đọc
+title: Permission change outside read-only session scope
 rule_id: PAM-CMD-SCOPE-01
 rule_version: demo-1
 session_id: pam-session-023
@@ -420,193 +420,193 @@ approval_match: MISMATCH
 risk_score: 75
 telemetry_confidence: HIGH
 reasons:
-  - Phạm vi được cấp chỉ cho phép đọc trạng thái và log vận hành
-  - Sự kiện nguồn ghi nhận thao tác thay đổi quyền
-  - Tài sản được phân loại quan trọng
+  - Granted scope permits only reading status and operational logs
+  - Source event recorded a permission-change operation
+  - Asset is classified critical
 evidence:
   - event_id: evt-0104
     source_ref: endpoint-audit/host02-7781
 unknowns:
-  - Chưa xác định phạm vi ảnh hưởng của thay đổi
-recommended_next_step: Đối chiếu audit thay đổi và xác minh với người quản lý phiên
+  - Impact scope of the change not yet determined
+recommended_next_step: Cross-check change audit and verify with session manager
 ```
 
-Không đưa credential, token hoặc toàn bộ nội dung dữ liệu khách hàng vào cảnh báo. Có thể cung cấp liên kết có kiểm soát đến bằng chứng gốc đã được bảo vệ.
+Do not place credentials, tokens, or full customer data contents into alerts. Provide controlled links to protected raw evidence.
 
-Cảnh báo nên chứa phiên bản quy tắc, baseline và snapshot phạm vi được dùng để đánh giá. Nhờ đó đội điều tra có thể giải thích vì sao một sự kiện bị gắn cờ ở thời điểm đó, kể cả khi chính sách hoặc lịch sử đã thay đổi.
+Alerts should contain rule version, baseline version, and scope snapshot used for evaluation. This lets investigators explain why an event was flagged at that time, even if policies or history have since changed.
 
-## 13. Điều tra và phản ứng theo mức chứng cứ
+## 13. Investigation and response by evidence level
 
-### 13.1. Trình tự phân tích
+### 13.1. Analysis sequence
 
-Bắt đầu từ chất lượng dữ liệu, sau đó mới kết luận hành vi:
+Start with data quality before concluding behavior:
 
-1. Kiểm tra định danh nguồn, thời gian, phạm vi thu thập và khả năng trùng.
-2. Xác minh người yêu cầu, tài khoản thực thi và cách liên kết với phiên.
-3. Đọc phê duyệt có hiệu lực tại thời điểm hành vi, kể cả thay đổi phạm vi hợp lệ.
-4. Đối chiếu thao tác được yêu cầu với bằng chứng về kết quả.
-5. Kiểm tra các sự kiện trước và sau trong cùng ngữ cảnh.
-6. Xác định ảnh hưởng, quyết định phản ứng và lưu lý do xử lý.
+1. Check source identifiers, timing, collection scope, and potential duplicates.
+2. Verify requester, execution account, and session linkage.
+3. Read approvals active at behavior time, including valid scope changes.
+4. Reconcile requested operations against outcome evidence.
+5. Inspect preceding and following events in the same context.
+6. Determine impact, decide response, and record handling rationale.
 
-Một command thất bại do thiếu quyền có thể chứng minh biện pháp least privilege đã ngăn tác động, nhưng vẫn đặt ra câu hỏi vì sao thao tác ngoài nhiệm vụ được thử. Không đóng cảnh báo chỉ vì mã thoát khác 0.
+A command failing due to insufficient privileges may prove least privilege prevented impact, yet still raises the question of why an out-of-scope operation was attempted. Do not close alerts merely because exit code was non-zero.
 
-### 13.2. Phân cấp phản ứng
+### 13.2. Tiered responses
 
-| Điều kiện đã xác minh | Phản ứng phù hợp có thể được cấu hình |
+| Verified condition | Appropriate configurable response |
 | --- | --- |
-| Chỉ có độ hiếm, chưa có vi phạm rõ | Ghi nhận, bổ sung ngữ cảnh, chuyển điều tra |
-| Hành vi nhạy cảm cần xác minh người thực hiện | Yêu cầu xác thực bổ sung tại điểm hỗ trợ hoặc phê duyệt tiếp |
-| Vi phạm chính sách có bằng chứng đủ và quy trình cho phép | Hạn chế thao tác hoặc kết thúc phiên tại điểm cưỡng chế phù hợp |
-| Có dấu hiệu credential bị lộ hoặc tài khoản bị chiếm dụng | Thực hiện quy trình thu hồi, luân chuyển credential và xử lý phiên/token liên quan |
-| Telemetry mất hoặc không tin cậy | Cảnh báo sức khỏe giám sát; áp dụng chính sách duy trì truy cập đã được tổ chức phê duyệt |
+| Rarity alone, no clear violation yet | Record, enrich context, route to investigation |
+| Sensitive behavior needing actor verification | Require step-up authentication at supporting points or continued approval |
+| Policy violation with sufficient evidence and authorized workflow | Restrict operations or terminate session at appropriate enforcement point |
+| Signs of credential exposure or account compromise | Execute revocation, credential rotation, and related session/token handling workflows |
+| Telemetry lost or untrusted | Monitoring-health alert; apply organization-approved access continuity policy |
 
-Không đồng nhất kết thúc phiên PAM với dừng mọi tiến trình hoặc thu hồi mọi token trên hệ thống đích. Cũng không đồng nhất đổi mật khẩu với vô hiệu hóa toàn bộ phiên đã xác thực. Phải xác minh hiệu lực thực tế của từng biện pháp trên các hệ thống liên quan.
+Do not equate terminating a PAM session with stopping all processes or revoking all tokens on target systems. Nor equate changing a password with invalidating all authenticated sessions. Actual effectiveness of each measure must be verified across relevant systems.
 
-Đối với tài khoản dịch vụ, luân chuyển credential cần phối hợp với cơ chế phân phối secret và workload phụ thuộc để tránh sự cố vận hành. Với break-glass, đường phản ứng cần giữ khả năng khôi phục hệ thống theo quy trình đã được thiết kế.
+For service accounts, credential rotation must coordinate with secret distribution mechanisms and dependent workloads to avoid operational outages. For break-glass, response paths must preserve system recovery capabilities per designed procedures.
 
-Phản ứng tự động phải có chủ sở hữu, phạm vi, điều kiện kích hoạt và cách phục hồi. Điểm bất thường đơn lẻ không nên trở thành lý do mặc định để ngắt một tác vụ production quan trọng.
+Automated responses must have an owner, scope, trigger conditions, and recovery procedures. A single anomaly score should not become a default reason to kill a critical production job.
 
-## 14. Giảm cảnh báo sai mà vẫn giữ khả năng phát hiện
+## 14. Reducing false alerts while preserving detection capability
 
-### 14.1. Ngoại lệ có thời hạn và phạm vi cụ thể
+### 14.1. Time-bounded and specifically scoped exceptions
 
-Một ngoại lệ cho triển khai công cụ mới nên gắn với:
+An exception for a new tool rollout should bind to:
 
-- Chủ thể hoặc workload cụ thể.
-- Tài sản hoặc nhóm tài sản được phép.
-- Loại hành vi và mục đích.
-- Thời điểm bắt đầu, hết hạn.
-- Người chịu trách nhiệm và yêu cầu thay đổi liên quan.
+- Specific subject or workload.
+- Permitted asset or asset group.
+- Behavior type and purpose.
+- Start and expiration timestamps.
+- Accountable owner and related change request.
 
-Tránh ngoại lệ kiểu “bỏ qua mọi command của tài khoản admin”. Một command hợp lệ trong một cửa sổ bảo trì không mặc nhiên hợp lệ trên mọi tài sản và trong tương lai.
+Avoid exceptions like "ignore all commands from admin accounts." A valid command during one maintenance window is not automatically valid across all assets and future times.
 
-Ngoại lệ có thể điều chỉnh cách tạo hoặc định tuyến cảnh báo nhưng không nên xóa bằng chứng nguồn. Các tín hiệu khác nằm ngoài phạm vi ngoại lệ vẫn cần được đánh giá.
+Exceptions can tune alert generation or routing without deleting source evidence. Other signals outside exception scope must still be evaluated.
 
-### 14.2. Tách thay đổi môi trường với thay đổi hành vi nguy hiểm
+### 14.2. Separating environment changes from dangerous behavioral shifts
 
-Triển khai hệ điều hành, pipeline hoặc công cụ mới có thể làm fingerprint thay đổi hàng loạt. Cần đối chiếu với lịch phát hành và phân phối thay đổi theo nhóm tài sản.
+New OS deployments, pipelines, or tools can shift fingerprints en masse. Reconcile against release schedules and change distribution across asset groups.
 
-Nếu chỉ một tài khoản xuất hiện hành vi mới trên máy quản lý danh tính ngoài thời gian triển khai, ngữ cảnh khác với hàng trăm máy nhận công cụ chuẩn qua pipeline đã phê duyệt.
+If only one account shows new behavior on an identity-management host outside rollout windows, that context differs from hundreds of hosts receiving standard tooling via an approved pipeline.
 
-### 14.3. Học từ kết quả điều tra
+### 14.3. Learning from investigation outcomes
 
-Gán nhãn đủ cụ thể, chẳng hạn:
+Assign sufficiently specific labels, such as:
 
-- Vi phạm đã xác nhận.
-- Hoạt động hợp lệ trong phạm vi được cấp.
-- Phân loại command sai.
-- Phê duyệt thiếu dữ liệu.
-- Không đủ bằng chứng để kết luận.
+- Confirmed violation.
+- Legitimate activity within granted scope.
+- Command misclassification.
+- Incomplete approval data.
+- Insufficient evidence to conclude.
 
-Không gộp mọi cảnh báo được đóng thành “false positive”. Một cảnh báo có thể đúng về bất thường nhưng hoạt động cuối cùng được xác nhận hợp lệ; hoặc cảnh báo có cơ sở nhưng chưa đủ dữ liệu xác định tác động.
+Do not lump every closed alert into "false positive." An alert may accurately reflect an anomaly yet confirm legitimate activity; or be well-founded yet lack enough data to determine impact.
 
-## 15. Bảo vệ dữ liệu command và bằng chứng
+## 15. Protecting command data and evidence
 
-Command line có thể chứa mật khẩu, token, chuỗi kết nối, tên khách hàng hoặc dữ liệu nghiệp vụ. Chính hệ thống giám sát có thể trở thành nơi tập trung dữ liệu nhạy cảm nếu thu thập và hiển thị không có kiểm soát.
+Command lines can contain passwords, tokens, connection strings, customer names, or business data. The monitoring system itself can become a concentration point for sensitive data if collected and displayed without control.
 
-Nên thiết kế:
+Design for:
 
-- Che dữ liệu nhạy cảm trước khi đưa vào chỉ mục tìm kiếm phổ thông hoặc thông báo.
-- Phân quyền riêng cho bản ghi gốc, bản đã che và chức năng xuất bằng chứng.
-- Ghi audit việc truy cập, giải mã hoặc tải bản ghi.
-- Chính sách lưu giữ phù hợp từng lớp dữ liệu và mục đích điều tra.
-- Mã hóa và kiểm soát toàn vẹn cho luồng thu thập và kho bằng chứng.
-- Tách người vận hành tài sản với quyền sửa hoặc xóa bằng chứng của chính họ.
+- Redacting sensitive data before entering general search indices or notifications.
+- Separate authorization for raw records, redacted records, and evidence exports.
+- Auditing access, decryption, or downloads of records.
+- Retention policies aligned to each data class and investigative purpose.
+- Encryption and integrity controls across collection streams and evidence stores.
+- Separating asset operators from permission to alter or delete their own evidence.
 
-Không dùng hash đơn giản làm biện pháp ẩn danh tuyệt đối cho giá trị có không gian đoán nhỏ. Nếu cần liên kết ổn định mà hạn chế lộ dữ liệu, phải chọn cơ chế phù hợp và quản lý khóa, quyền truy cập cùng thời hạn lưu giữ.
+Never use plain hashes as absolute anonymization for values with small guessable domains. If stable linkage is needed while limiting data exposure, choose appropriate mechanisms and govern keys, access rights, and retention periods.
 
-Khi đưa command vào giao diện điều tra, coi nội dung là dữ liệu không tin cậy: mã hóa đầu ra phù hợp ngữ cảnh hiển thị, xử lý ký tự điều khiển và không để nút xem hoặc tìm kiếm vô tình thực thi command. Mẫu command trong cảnh báo cũng không nên biến thành một thao tác chạy trực tiếp.
+When displaying commands in investigation UIs, treat content as untrusted data: encode output for display context, handle control characters, and prevent view or search buttons from accidentally executing commands. Sample commands in alerts must also never become directly runnable actions.
 
-## 16. Đánh giá hiệu quả phát hiện
+## 16. Evaluating detection effectiveness
 
-Đo cả chất lượng phân tích lẫn sức khỏe thu thập.
+Measure both analytical quality and collection health.
 
-| Nhóm chỉ số | Ví dụ | Ý nghĩa |
+| Metric group | Example | Meaning |
 | --- | --- | --- |
-| Bao phủ | Tỷ lệ tài sản trọng yếu có nguồn audit hoạt động | Cho biết phạm vi thực sự quan sát được |
-| Độ đầy đủ | Tỷ lệ sự kiện thiếu danh tính, phiên hoặc đối tượng | Cho biết khả năng giải thích hành vi |
-| Độ trễ | Từ thời điểm sự kiện đến tạo cảnh báo, theo phân vị | Cho biết tốc độ phản ứng và ảnh hưởng của dữ liệu muộn |
-| Chất lượng cảnh báo | Tỷ lệ cảnh báo đã điều tra có kết luận hữu ích | Cho biết mức tải điều tra có giá trị |
-| Năng lực phát hiện | Tỷ lệ tình huống kiểm thử có tín hiệu mong đợi | Đánh giá trên tập có nhãn và phạm vi đã biết |
-| Vận hành | Cảnh báo trên mỗi 100 phiên tương đồng, thời gian xử lý | Theo dõi tải và thay đổi theo quy mô sử dụng |
+| Coverage | Share of critical assets with active audit sources | Shows what scope is genuinely observed |
+| Completeness | Share of events missing identity, session, or target | Shows ability to explain behavior |
+| Latency | Time from event occurrence to alert creation, by percentile | Shows response speed and late-data impact |
+| Alert quality | Share of investigated alerts yielding useful conclusions | Shows proportion of valuable triage load |
+| Detection capability | Share of test scenarios producing expected signals | Evaluated on labeled sets with known scope |
+| Operational | Alerts per 100 peer sessions, handling time | Tracks load and changes as usage scales |
 
-Nếu dùng precision, phải định nghĩa “dương tính thật” theo mục tiêu: vi phạm chính sách hay sự cố xâm nhập. Hai mục tiêu khác nhau có mẫu số và cách gán nhãn khác nhau.
+When using precision, define "true positive" per goal: policy violation or compromise incident. Different goals have different denominators and labeling rules.
 
-Recall chỉ tính được khi có tập hành vi dương tính được biết trong phạm vi đánh giá. Không thể suy ra đầy đủ số sự cố bị bỏ sót chỉ từ danh sách cảnh báo sản xuất.
+Recall can only be computed against a known positive behavior set within evaluation scope. Total missed incidents cannot be inferred solely from production alert lists.
 
-Khi đánh giá baseline, tách dữ liệu theo thời gian để tránh dùng thông tin tương lai dự đoán quá khứ. Chạy lại sự kiện phải dùng phiên bản chính sách, baseline và dữ liệu phê duyệt phù hợp; nếu dùng trạng thái hiện tại, kết quả không còn tái hiện đúng quyết định lịch sử.
+When evaluating baselines, split data temporally to avoid using future information to predict the past. Event replay must use matching policy versions, baselines, and approval data; using current state fails to reproduce historical decisions accurately.
 
-Đánh giá riêng tài khoản con người, tài khoản dịch vụ, production và lab. Một con số tổng có thể che mất nhóm có nhiều cảnh báo sai hoặc nhiều khoảng trống.
+Evaluate human accounts, service accounts, production, and labs separately. An aggregate number can conceal a group suffering high false alerts or large blind spots.
 
-## 17. Bài thực hành bằng dữ liệu mô phỏng
+## 17. Practical lab with simulated data
 
-Không cần chạy command đặc quyền để thực hiện bài tập. Hãy tạo bảng sự kiện giả lập hoặc xử lý trong bộ nhớ.
+You do not need to run privileged commands to complete this exercise. Build a synthetic event table or process in memory.
 
-### Bước 1 — Xác định bối cảnh
+### Step 1 — Define context
 
-Chuẩn bị hai lớp tài sản, hai loại chủ thể và một yêu cầu chỉ đọc:
+Prepare two asset classes, two subject types, and one read-only request:
 
-- `db-prod-02`: tài sản quan trọng.
-- `app-lab-01`: tài sản thử nghiệm.
-- `engineer-17`: tài khoản con người.
-- `svc-backup`: workload chỉ được chạy tác vụ tự động.
-- `CHG-2048`: chỉ đọc trạng thái và log trên `db-prod-02`, từ 02:00 đến trước 02:30 UTC.
+- `db-prod-02`: critical asset.
+- `app-lab-01`: test asset.
+- `engineer-17`: human account.
+- `svc-backup`: workload allowed only automated tasks.
+- `CHG-2048`: read-only status and logs on `db-prod-02`, from 02:00 to before 02:30 UTC.
 
-### Bước 2 — Tạo tập sự kiện
+### Step 2 — Generate event set
 
-Tập dữ liệu phải có ít nhất:
+The dataset must include at least:
 
-1. Một thao tác bình thường đúng phạm vi.
-2. Một thao tác sửa quyền ngoài phạm vi.
-3. Một thao tác mới nhưng được phê duyệt riêng đầy đủ.
-4. Một lần thử thao tác nhạy cảm bị từ chối.
-5. Một sự kiện parser chưa hỗ trợ.
-6. Một bản ghi đến muộn.
-7. Một bản gửi lại trùng định danh nguồn.
-8. Một phiên tương tác của `svc-backup` trái chính sách kiểu phiên.
+1. One normal in-scope operation.
+2. One out-of-scope permission change.
+3. One novel operation with full separate approval.
+4. One denied attempt at a sensitive operation.
+5. One event with unsupported parser syntax.
+6. One late-arriving record.
+7. One duplicate resend sharing the same source identifier.
+8. One interactive session of `svc-backup` violating session-type policy.
 
-Mỗi sự kiện cần có dữ liệu đủ để biết kết luận nào được hỗ trợ và kết luận nào chưa thể đưa ra. Không điền giả `SUCCESS` cho sự kiện thiếu kết quả.
+Each event needs sufficient data to distinguish which conclusions are supported and which cannot yet be made. Never fabricate `SUCCESS` for events lacking outcomes.
 
-### Bước 3 — Thực hiện phát hiện
+### Step 3 — Run detection
 
-Đối chiếu phê duyệt theo từng chiều, tính độ hiếm chỉ khi baseline đủ mẫu và gom các sự kiện có liên kết thành cùng một vụ việc.
+Reconcile approvals per dimension, calculate rarity only when baselines have sufficient samples, and group linked events into the same case.
 
-Cho bản ghi đến muộn bổ sung vào chuỗi đã tạo. Cho bản ghi trùng đi qua đường khử trùng mà không làm tăng số lần thực thi. Hai sự kiện có command giống nhau nhưng khác định danh thực thi vẫn phải được giữ là hai lần quan sát.
+Let the late-arriving record supplement the created sequence. Route the duplicate record through deduplication without increasing execution counts. Two events with identical commands yet different execution identifiers must still remain two distinct observations.
 
-### Bước 4 — Kiểm tra kết quả
+### Step 4 — Verify outcomes
 
-Đầu ra cần cho thấy:
+Output must demonstrate:
 
-- Sửa quyền ngoài phạm vi bị phát hiện dù thao tác không hiếm.
-- Hành vi mới được cấp phép không bị tự động kết luận là vi phạm.
-- Lần thử thất bại không bị mô tả thành thay đổi thành công.
-- Parser không hỗ trợ làm xuất hiện vấn đề chất lượng dữ liệu.
-- Thiếu phê duyệt không biến thành phê duyệt hợp lệ.
-- Dữ liệu muộn có thể bổ sung vụ việc và vẫn truy nguyên được.
-- Dữ liệu trùng không làm tăng giả tốc độ command hoặc điểm chuỗi.
-- Vi phạm kiểu phiên của tài khoản dịch vụ có lý do riêng, không phụ thuộc tên command.
+- Out-of-scope permission changes are detected even if not rare.
+- Newly authorized behavior is not automatically concluded a violation.
+- Failed attempts are not described as successful changes.
+- Unsupported parsers surface data-quality issues.
+- Missing approvals do not turn into valid approvals.
+- Late data can enrich cases while staying traceable.
+- Duplicate data does not falsely inflate command velocity or sequence scores.
+- Service account session-type violations carry their own reason, independent of command names.
 
-Sản phẩm bài tập gồm schema sự kiện, định nghĩa phạm vi, logic phát hiện, bảng kết quả mong đợi và một cảnh báo có bằng chứng tham chiếu. Không đưa secret thật hoặc bản ghi production vào dữ liệu học tập.
+Lab deliverables include event schema, scope definition, detection logic, expected-results table, and one alert with evidence references. Never place real secrets or production records into training data.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa thiết kế |
+| Mistake | Consequence | Design fix |
 | --- | --- | --- |
-| Command hiếm luôn bị coi là độc hại | Cảnh báo dồn vào tác vụ mới hoặc nhân sự mới | Kết hợp phê duyệt, vai trò và nhóm tương đồng |
-| Chỉ tìm tên công cụ đáng ngờ | Bỏ qua tham số và tài nguyên, nhiều cảnh báo sai | Phân tích ngữ nghĩa và hệ quả được quan sát |
-| Tin mọi thao tác trong phiên đã phê duyệt | Bỏ qua việc vượt phạm vi sau khi vào phiên | Đối chiếu từng hành vi với quyền và mục đích |
-| Dùng chuỗi con để xác định quyền được phép | Nhầm đối tượng, cú pháp hoặc mục đích | Dùng phạm vi có cấu trúc và parser phù hợp |
-| Command xuất hiện trong recording nghĩa là đã thành công | Đánh giá sai tác động | Tách yêu cầu, thực thi và kết quả |
-| Mất log được coi là không có bất thường | Tạo cảm giác an toàn giả | Theo dõi sức khỏe dữ liệu và đánh dấu khoảng trống |
-| Học baseline từ mọi dữ liệu mới | Hành vi sai lặp lại trở thành bình thường | Quản lý cập nhật, nhãn điều tra và phiên bản baseline |
-| Gộp chuỗi chỉ vì gần thời gian | Quy kết nhầm giữa nhiều công việc | Liên kết phiên, tiến trình, danh tính và tài sản |
-| Điểm cao tự động ngắt mọi phiên | Có thể gây gián đoạn ngoài mong muốn | Định nghĩa phản ứng theo chứng cứ và điểm cưỡng chế |
-| Đưa command nguyên bản vào thông báo rộng | Làm lộ secret hoặc dữ liệu nghiệp vụ | Che dữ liệu và kiểm soát truy cập bằng chứng |
+| Rare commands always treated as malicious | Alerts pile up on new tasks or new staff | Combine approvals, roles, and peer groups |
+| Searching only suspicious tool names | Ignores parameters and resources; many false alerts | Analyze semantics and observed effects |
+| Trusting every operation inside an approved session | Misses scope creep after session entry | Check each behavior against privileges and purpose |
+| Using substrings to determine granted scope | Confuses target objects, syntax, or intent | Use structured scope and appropriate parsers |
+| Command appearing in recording means it succeeded | Misjudges impact | Separate request, execution, and outcome |
+| Missing logs treated as no anomalies | Creates false sense of security | Monitor data health and flag visibility gaps |
+| Learning baselines from all new data | Repeated improper behavior becomes normal | Govern updates, investigation labels, and baseline versions |
+| Grouping sequences solely by temporal proximity | Misattributes across multiple tasks | Join sessions, processes, identities, and assets |
+| High scores auto-kill every session | Can cause unintended outages | Define responses by evidence and enforcement points |
+| Putting raw commands into broad notifications | Exposes secrets or business data | Redact data and control evidence access |
 
-## 19. Các điểm cần ghi nhớ
+## 19. Key takeaways
 
-Phát hiện command bất thường trong PAM phải đặt thao tác vào bối cảnh danh tính, quyền hiệu lực, tài sản, mục đích và thời hạn được cấp. Độ hiếm giúp phát hiện điều đáng xem xét; chính sách xác định điều được phép; bằng chứng từ nền tảng đích giúp xác định điều thực sự xảy ra.
+Anomalous command detection in PAM must place operations in the context of identity, effective privilege, asset, purpose, and granted timeframe. Rarity surfaces what deserves review; policy defines what is permitted; target-platform evidence establishes what actually happened.
 
-Một cơ chế hữu ích cần vừa phát hiện được vi phạm quen thuộc, vừa nhận ra hành vi mới, đồng thời thể hiện trung thực những gì telemetry chưa quan sát được. Cảnh báo phải giải thích được, truy nguyên được và hỗ trợ phản ứng phù hợp với mức chứng cứ.
+A useful mechanism must detect familiar violations, recognize novel behaviors, and honestly represent what telemetry has not yet observed. Alerts must be explainable, traceable, and support responses proportional to evidence strength.
 
-Least privilege, JIT/JEA, vault và luân chuyển credential giúp giới hạn hoặc xử lý rủi ro. Command analytics bổ sung khả năng nhìn thấy cách quyền đặc biệt được sử dụng trong từng phiên, để tổ chức kiểm tra việc sử dụng đó và lưu bằng chứng phục vụ điều tra, kiểm toán.
+Least privilege, JIT/JEA, vaults, and credential rotation limit or remediate risk. Command analytics adds visibility into how special privileges are used within each session, allowing organizations to audit usage and preserve evidence for investigation and compliance.

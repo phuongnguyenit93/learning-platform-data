@@ -1,244 +1,244 @@
-# Tài liệu định danh trong Identity proofing
+# Identity Documents in Identity Proofing
 
-## 1. Vai trò của tài liệu định danh
+## 1. Role of Identity Documents
 
-**Tài liệu định danh** (*identity evidence* hoặc *identity documents* trong từng ngữ cảnh) là những bằng chứng được dùng để xác lập hoặc củng cố tuyên bố về **danh tính của một chủ thể**. Chúng có thể là giấy tờ vật lý như hộ chiếu, thẻ căn cước, giấy phép cư trú; bằng chứng điện tử do nguồn được tin cậy phát hành; hoặc những hồ sơ, xác nhận phù hợp với quy trình xác minh của tổ chức. Không phải bằng chứng nào cũng có cùng giá trị, và không phải mọi trường hợp xác minh đều cần thu thập một bản sao giấy tờ.
+**Identity documents** (*identity evidence* or *identity documents* depending on context) are pieces of evidence used to establish or corroborate claims about a **subject's identity**. They may be physical documents such as passports, national identity cards, or residence permits; electronic evidence issued by a trusted source; or records and confirmations aligned with the organization's verification workflow. Not every piece of evidence carries the same weight, and not every verification case requires collecting a copy of a document.
 
-Trong **Identity proofing**, tài liệu định danh giúp trả lời ba câu hỏi liên quan nhưng khác nhau:
+In **Identity proofing**, identity documents help answer three related but distinct questions:
 
-1. **Thông tin danh tính được tuyên bố là gì?** Chẳng hạn họ tên, ngày sinh hoặc một định danh do cơ quan phát hành cấp.
-2. **Bằng chứng có hợp lệ và đáng tin cậy không?** Cần biết nguồn phát hành, tính nguyên vẹn, tình trạng hiệu lực và dấu hiệu giả mạo.
-3. **Bằng chứng ấy có thực sự gắn với người đang đăng ký không?** Một hộ chiếu thật bị đánh cắp vẫn không chứng minh người đang sử dụng nó là chủ sở hữu hợp pháp.
+1. **What identity information is being claimed?** For instance, full name, date of birth, or an identifier assigned by an issuing authority.
+2. **Is the evidence valid and trustworthy?** One must know the issuing source, integrity, validity status, and signs of tampering.
+3. **Is that evidence genuinely bound to the person registering?** Even a genuine stolen passport does not prove that the person presenting it is its rightful holder.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, việc đánh giá tài liệu định danh là một đầu vào của **quản lý vòng đời danh tính** theo **Joiner–Mover–Leaver (JML)**. Khi kết quả proofing đủ tin cậy, tổ chức có thể liên kết người với một bản ghi danh tính chuẩn, rồi triển khai tài khoản qua IdP, SSO, SCIM hoặc API và cấp quyền theo RBAC/ABAC. Ngược lại, tài liệu mâu thuẫn hoặc chưa được xác minh phải được giải quyết **trước khi dùng danh tính ấy để cấp quyền nhạy cảm**.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, evaluating identity documents is an input to **identity lifecycle management** under **Joiner–Mover–Leaver (JML)**. When proofing outcomes are sufficiently trustworthy, the organization can link the person to a canonical identity record, then deploy accounts via IdP, SSO, SCIM, or APIs and grant permissions under RBAC/ABAC. Conversely, conflicting or unverified documents must be resolved **before using that identity to grant sensitive access**.
 
-> Mục tiêu của tài liệu định danh là cung cấp bằng chứng cho một quyết định danh tính có thể giải trình. Tài liệu **không tự cấp quyền truy cập**, không thay thế chính sách cấp quyền và không đảm bảo rằng mọi thông tin bên trong tài liệu đều còn hiện hành.
+> The goal of identity documents is to provide evidence for an accountable identity decision. A document **does not by itself grant access**, does not replace access policies, and does not guarantee that all details inside the document remain current.
 
-Sau bài học, người học có thể phân loại bằng chứng định danh, phân biệt kiểm tra tài liệu với xác minh chủ thể, thiết kế quy trình proofing và lưu dấu vết, nhận diện các tình huống gian lận, đồng thời liên hệ dữ liệu được xác minh với vòng đời IAM.
+After this lesson, learners will be able to classify identity evidence, distinguish document validation from subject verification, design proofing workflows and audit trails, recognize fraud scenarios, and connect verified data to the IAM lifecycle.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-Một quy trình IAM thường chứa nhiều bằng chứng và thủ tục có tên gần giống nhau.
+An IAM workflow frequently involves multiple forms of evidence and procedures with similar names.
 
-| Khái niệm | Câu hỏi mà nó trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Identity evidence** — bằng chứng/tài liệu định danh | Có cơ sở nào để xác lập các thuộc tính danh tính được tuyên bố? | Hộ chiếu, thẻ căn cước, thông điệp eID tin cậy |
-| **Evidence validation** — kiểm tra tính hợp lệ của bằng chứng | Tài liệu có xác thực, nguyên vẹn, còn phù hợp và có nguồn phát hành đáng tin cậy không? | Kiểm tra bảo an, hiệu lực, chữ ký số, nguồn phát hành |
-| **Identity verification** — đối chiếu với chủ thể | Người đang thực hiện quy trình có gắn với danh tính được tài liệu thể hiện không? | So khớp có kiểm soát hoặc xác minh trực tiếp bởi nhân sự được đào tạo |
-| **Identity resolution** — phân giải/đối sánh danh tính | Bản ghi này là chủ thể mới hay đã tồn tại trong hệ thống? | Liên kết với `identityId` qua các tín hiệu được phép sử dụng |
-| **Authentication** — xác thực đăng nhập | Người đang truy cập có kiểm soát phương tiện xác thực gắn với tài khoản không? | MFA, passkey, chứng chỉ, token do IdP kiểm tra |
-| **Authorization** — ủy quyền truy cập | Chủ thể đã xác thực có quyền thực hiện thao tác này trên tài nguyên này không? | Chính sách RBAC/ABAC, kiểm tra quyền API |
-| **Source of truth** — nguồn có thẩm quyền | Hệ thống hoặc quy trình nào quyết định giá trị đúng của một thuộc tính? | HRIS xác nhận trạng thái nhân viên; chủ hợp đồng xác nhận thời hạn nhà thầu |
+| **Identity evidence** | What basis supports the claimed identity attributes? | Passport, national ID card, trusted eID message |
+| **Evidence validation** | Is the document authentic, intact, still appropriate, and from a trusted issuer? | Checking security features, validity, digital signatures, issuing authority |
+| **Identity verification** | Is the person executing the workflow bound to the identity represented by the document? | Controlled matching or in-person verification by trained staff |
+| **Identity resolution** | Is this record a new subject or already existing in the system? | Linking to `identityId` using permitted signals |
+| **Authentication** | Does the accessing person control the authentication factor tied to the account? | MFA, passkey, certificate, token verified by IdP |
+| **Authorization** | Does the authenticated subject have permission for this action on this resource? | RBAC/ABAC policy, API permission check |
+| **Source of truth** | Which system or workflow decides the authoritative value of an attribute? | HRIS confirms employee status; contract owner confirms contractor term |
 
-**Proofing thường diễn ra khi thiết lập hoặc khôi phục liên kết danh tính**, còn **authentication diễn ra khi sử dụng tài khoản**. Đăng nhập MFA thành công chứng minh sự kiểm soát phương tiện xác thực theo mức bảo đảm của hệ thống; nó không tự chứng minh rằng dữ liệu trên hộ chiếu ban đầu đã được kiểm tra đúng. Tương tự, một giấy tờ hợp lệ không chứng minh người dùng được phép đọc cơ sở dữ liệu sản xuất.
+**Proofing generally occurs when establishing or recovering an identity link**, whereas **authentication occurs when using an account**. A successful MFA login proves control over the authentication factor under the system's assurance level; it does not by itself prove that the data on the original passport was verified accurately. Similarly, a valid ID document does not prove a user is permitted to read a production database.
 
-### Tài liệu định danh khác với thuộc tính định danh và credential
+### Identity Documents Differ From Identity Attributes and Credentials
 
-- **Tài liệu:** một nguồn bằng chứng cụ thể, có thể có nhà phát hành, số hiệu, ngày hết hạn hoặc chữ ký số.
-- **Thuộc tính:** thông tin rút ra và được xác minh trong một phạm vi, ví dụ `legalName`, `birthDate`, `nationality`; mức tin cậy phải gắn với nguồn và thời điểm kiểm tra.
-- **Định danh kỹ thuật:** `identityId` trong IAM hoặc `sub` do IdP cấp; dùng để liên kết hồ sơ và tài khoản theo quy tắc rõ ràng.
-- **Credential đăng nhập:** mật khẩu, passkey, khóa riêng hoặc phương tiện xác thực khác. Credential không nên được suy ra từ số giấy tờ hoặc lưu lẫn với tài liệu định danh.
+- **Document:** a specific source of evidence, potentially containing an issuer, serial number, expiration date, or digital signature.
+- **Attribute:** information extracted and verified within a scope, e.g., `legalName`, `birthDate`, `nationality`; trust level must remain tied to the source and check timestamp.
+- **Technical identifier:** `identityId` in IAM or `sub` issued by the IdP; used to link records and accounts under explicit rules.
+- **Login credential:** password, passkey, private key, or other authenticator. Credentials must never be derived from document numbers or stored alongside identity documents.
 
-Đặc biệt, **số giấy tờ không phải khóa liên kết danh tính duy nhất mặc định**: tài liệu có thể được cấp lại, thay số, hết hạn; các hệ thống có thể mã hóa hoặc định dạng khác nhau. Nên sử dụng một khóa danh tính chuẩn ổn định, đồng thời bảo vệ dữ liệu nhạy cảm của tài liệu theo chính sách.
+Notably, a **document number is not a default unique identity-linking key**: documents can be reissued, change numbers, or expire; systems may encode or format them differently. Use a stable canonical identity key while protecting sensitive document data per policy.
 
-## 3. Những loại bằng chứng thường gặp
+## 3. Common Types of Evidence
 
-Giá trị của một bằng chứng phụ thuộc **nhà phát hành, phương thức kiểm tra, mức bảo đảm cần đạt, quy định địa phương và trường hợp sử dụng**, nên bảng sau chỉ mô tả khả năng sử dụng điển hình, không phải thứ hạng pháp lý áp dụng toàn cầu.
+The value of a piece of evidence depends on **issuer, verification method, required assurance level, local regulations, and use case**, so the following table describes typical usability rather than a universal legal ranking.
 
-| Bằng chứng | Thuộc tính có thể hỗ trợ | Khả năng/giới hạn cần lưu ý |
+| Evidence | Attributes Supported | Capabilities / Limits to Note |
 | --- | --- | --- |
-| **Hộ chiếu** | Họ tên, ngày sinh, quốc tịch, ảnh, số và hạn giấy tờ | Có đặc tính bảo an; phải kiểm tra tính xác thực và người sử dụng, không dựa riêng vào bản chụp |
-| **Thẻ căn cước/ID quốc gia** | Danh tính pháp lý và thông tin theo thiết kế của nước phát hành | Hình thức, dữ liệu điện tử và phương thức xác minh khác nhau theo quốc gia |
-| **Giấy phép cư trú** | Danh tính và một số thông tin cư trú | Không tự chứng minh mọi tư cách lao động hoặc quyền truy cập doanh nghiệp |
-| **Giấy phép lái xe** | Họ tên, ảnh, địa chỉ hoặc ngày sinh tùy nơi phát hành | Mức độ chấp nhận làm bằng chứng định danh tùy chính sách và quy định |
-| **Thông tin định danh điện tử/eID** | Thuộc tính được nguồn điện tử phát hành hoặc xác nhận | Cần kiểm tra chứng thư, chữ ký, issuer, đối tượng nhận và tính hiệu lực của dữ liệu được chia sẻ |
-| **Giấy khai sinh, hồ sơ hộ tịch** | Một số dữ liệu gốc về cá nhân, quan hệ gia đình | Thường thiếu ảnh hoặc bằng chứng hiện tại để gắn tài liệu với người trình diện |
-| **Thẻ nhân viên/thẻ sinh viên** | Quan hệ với một tổ chức, mã nội bộ hoặc ảnh | Có thể hỗ trợ kiểm tra quan hệ nhưng thường không thay thế xác minh pháp lý khi quy trình yêu cầu |
-| **Thông tin từ HRIS/hệ thống nhà thầu** | Trạng thái tuyển dụng, bộ phận, loại hợp đồng, sponsor | Là nguồn nghiệp vụ phù hợp, nhưng có thể cần proofing danh tính riêng khi tạo tài khoản lần đầu |
-| **Hóa đơn tiện ích/xác nhận địa chỉ** | Địa chỉ hoặc quan hệ với địa điểm tại một thời điểm | Không tự chứng minh người cung cấp là người có danh tính được tuyên bố |
-| **Ảnh chụp màn hình, ảnh tài liệu gửi qua chat** | Thông tin tham khảo ban đầu | Dễ bị chỉnh sửa; không mặc nhiên đủ tin cậy cho proofing rủi ro cao |
+| **Passport** | Full name, date of birth, nationality, photo, document number and expiry | Has security features; must check authenticity and bearer, not rely solely on a photo upload |
+| **National ID card** | Legal identity and details per issuing country's design | Formats, electronic chips, and verification methods vary by country |
+| **Residence permit** | Identity and certain residency details | Does not by itself prove all employment statuses or enterprise access rights |
+| **Driver's license** | Full name, photo, address, or date of birth depending on issuer | Acceptance as identity evidence depends on policy and regulations |
+| **Electronic identity / eID** | Attributes issued or confirmed by an electronic source | Must verify certificates, signatures, issuer, audience, and validity of shared data |
+| **Birth certificate, civil records** | Certain foundational personal facts, family relationships | Typically lacks a photo or current proof binding the document to the presenter |
+| **Employee / student badge** | Relationship with an organization, internal code, or photo | Can assist relationship checks but usually does not replace legal verification when required |
+| **HRIS / contractor system data** | Hiring status, department, contract type, sponsor | Appropriate business source, but may require separate identity proofing at initial account creation |
+| **Utility bill / proof of address** | Address or association with a location at a point in time | Does not by itself prove the submitter holds the claimed identity |
+| **Screenshots, ID photos sent over chat** | Initial reference info | Easily altered; not inherently trustworthy for high-risk proofing |
 
-### Bằng chứng vật lý, bản chụp và bằng chứng số gốc
+### Physical Evidence, Copies, and Digitally Native Evidence
 
-Cần phân biệt **tài liệu vật lý gốc được kiểm tra trực tiếp**, **ảnh hoặc bản quét của tài liệu**, và **bằng chứng điện tử có khả năng kiểm chứng mật mã**. Một file PDF có hình con dấu hoặc một ảnh chứa mã QR không tự động là chứng thư điện tử đáng tin cậy. Mã QR có thể chỉ chứa URL hoặc văn bản không ký; chỉ khi có cơ chế kiểm chứng tin cậy mới có thể dựa vào nó để xác nhận nguồn và tính toàn vẹn dữ liệu.
+Distinguish between **original physical documents inspected directly**, **photos or scans of documents**, and **cryptographically verifiable electronic evidence**. A PDF containing a stamp image or a photo holding a QR code is not automatically a trustworthy electronic credential. A QR code may contain just a URL or unsigned text; only when a trusted verification mechanism exists can it be relied upon to confirm provenance and integrity.
 
-Một số tài liệu máy đọc được có vùng MRZ, chip hoặc dữ liệu ký số. **Kiểm tra checksum trong MRZ giúp phát hiện lỗi nhập/định dạng**, nhưng tự nó không chứng minh tài liệu là thật. Nếu quy trình hỗ trợ đọc chip và xác minh chữ ký/chứng thư phù hợp, mức bảo đảm có thể được tăng lên; mọi cơ chế phải được triển khai đúng với tiêu chuẩn và phạm vi nhà phát hành tương ứng.
+Some machine-readable documents include an MRZ, chip, or digitally signed data. **Checking MRZ checksums helps catch input/formatting errors**, yet by itself does not prove a document is genuine. If a workflow supports reading the chip and verifying appropriate signatures/certificates, assurance may increase; all mechanisms must be implemented faithfully to the corresponding standard and issuer scope.
 
-## 4. Chọn bằng chứng theo mục đích và rủi ro
+## 4. Choosing Evidence by Purpose and Risk
 
-Yêu cầu tài liệu cần xuất phát từ **mức độ tin cậy cần thiết để thực hiện nghiệp vụ**, không chỉ dựa vào việc “ứng dụng nào cũng yêu cầu tải ảnh căn cước”. Tùy chính sách, người dùng đăng ký một diễn đàn ít rủi ro có thể không cần kiểm tra giấy tờ nhà nước, trong khi mở tài khoản có quyền truy cập dữ liệu nhạy cảm có thể cần bằng chứng mạnh hơn và bước đối chiếu chủ thể rõ ràng.
+Document requirements should stem from the **degree of confidence needed to execute the business function**, not merely because "every app asks users to upload an ID card photo". Depending on policy, someone signing up for a low-risk forum may need no government ID check, while opening an account accessing sensitive data may require stronger evidence and an explicit subject-matching step.
 
-Các câu hỏi để lựa chọn:
+Questions to guide selection:
 
-1. **Tuyên bố cần kiểm tra là gì?** Danh tính pháp lý, tuổi tối thiểu, quan hệ với đối tác, quyền đại diện doanh nghiệp hay chỉ địa chỉ email?
-2. **Rủi ro nếu tuyên bố sai là gì?** Mạo danh để nhận quyền, gian lận giao dịch, truy cập dữ liệu nhạy cảm hay vi phạm hợp đồng?
-3. **Nguồn nào đáng tin cậy cho tuyên bố này?** Cơ quan phát hành giấy tờ, dịch vụ eID, HRIS, hệ thống quản lý đối tác hoặc một quy trình bảo trợ?
-4. **Cần thu thập dữ liệu tối thiểu nào?** Có thể nhận xác nhận “đủ tuổi” mà không lưu toàn bộ ngày sinh hay ảnh giấy tờ không?
-5. **Ai có quyền xem và quyết định?** Người kiểm tra, người duyệt ngoại lệ, bộ phận xử lý khiếu nại và kiểm toán có phạm vi quyền riêng.
-6. **Quy định địa phương và hợp đồng yêu cầu gì?** Một loại tài liệu có thể được chấp nhận ở vùng này nhưng không ở vùng khác.
+1. **What claim needs verification?** Legal identity, minimum age, partner relationship, corporate representative authority, or merely an email address?
+2. **What is the risk if the claim is false?** Impersonation to gain access, transaction fraud, sensitive data exposure, or contract breach?
+3. **Which source is trustworthy for this claim?** Document-issuing agency, eID service, HRIS, partner management system, or a sponsorship workflow?
+4. **What is the minimal data needed?** Can we receive an "of age" confirmation without storing full date of birth or a document photo?
+5. **Who has authority to view and decide?** Reviewers, exception approvers, appeals handlers, and auditors have distinct permission scopes.
+6. **What do local regulations and contracts mandate?** A document type acceptable in one region may not be acceptable in another.
 
-Những khung thực hành như **NIST SP 800-63** phân biệt mức bảo đảm nhận diện danh tính (*Identity Assurance Level — IAL*) với mức bảo đảm xác thực đăng nhập (*Authenticator Assurance Level — AAL*). Chúng là những khái niệm khác nhau: hệ thống có MFA mạnh chưa chắc có quy trình kiểm tra giấy tờ mạnh. Không nên tự tuyên bố một quy trình đạt IAL cụ thể chỉ dựa trên số loại giấy tờ đã thu thập; việc đánh giá phải dựa vào toàn bộ yêu cầu của phiên bản tiêu chuẩn và cấu hình đang áp dụng.
+Frameworks like **NIST SP 800-63** separate identity proofing assurance (*Identity Assurance Level — IAL*) from login authentication assurance (*Authenticator Assurance Level — AAL*). These are different concepts: a system with strong MFA does not necessarily have strong document checks. One should not claim a process achieves a specific IAL based merely on the count of document types collected; evaluation must cover all requirements of the standard edition and configuration in use.
 
-## 5. Quy trình sử dụng tài liệu trong Identity proofing
+## 5. Workflow for Using Documents in Identity Proofing
 
-Một luồng proofing tốt gồm nhiều kiểm tra có mục đích riêng và khả năng xử lý ngoại lệ.
+A sound proofing flow contains purpose-built checks and exception-handling capabilities.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu tạo/liên kết danh tính"] --> B["Xác định mục đích và mức rủi ro"]
-    B --> C["Thông báo, xác lập cơ sở xử lý dữ liệu"]
-    C --> D["Thu nhận bằng chứng cần thiết"]
-    D --> E["Kiểm tra nguồn phát hành, cấu trúc, tính nguyên vẹn, hiệu lực"]
-    E --> F{"Bằng chứng đủ tin cậy?"}
-    F -->|Không / chưa rõ| G["Yêu cầu bổ sung hoặc kiểm tra thủ công"]
-    F -->|Có| H["Xác minh bằng chứng gắn đúng chủ thể"]
-    H --> I{"Đối chiếu thành công?"}
-    I -->|Không / chưa rõ| G
-    I -->|Có| J["Phân giải và liên kết identity hiện có"]
-    J --> K{"Trùng lặp hay xung đột?"}
-    K -->|Có| G
-    K -->|Không| L["Lưu kết quả quyết định và nguồn gốc"]
-    L --> M["IAM/IGA áp dụng workflow cấp tài khoản/quyền"]
-    M --> N["Đối soát và theo dõi vòng đời JML"]
-    G --> O["Đóng, từ chối hoặc xử lý lại theo quy trình"]
+    A["Request to create/link identity"] --> B["Determine purpose and risk level"]
+    B --> C["Notify, establish data processing basis"]
+    C --> D["Collect required evidence"]
+    D --> E["Validate issuer, structure, integrity, validity"]
+    E --> F{"Evidence trustworthy?"}
+    F -->|No / unclear| G["Request supplement or manual review"]
+    F -->|Yes| H["Verify evidence binds to right subject"]
+    H --> I{"Binding successful?"}
+    I -->|No / unclear| G
+    I -->|Yes| J["Resolve and link existing identity"]
+    J --> K{"Duplicate or conflict?"}
+    K -->|Yes| G
+    K -->|No| L["Store decision outcome and provenance"]
+    L --> M["IAM/IGA runs account/access provisioning workflow"]
+    M --> N["Reconcile and track JML lifecycle"]
+    G --> O["Close, reject, or reprocess per workflow"]
 ```
 
-Trong nhiều hệ thống, kiểm tra trùng lặp được thực hiện song song hoặc sớm hơn để phát hiện đăng ký đáng ngờ; sơ đồ minh họa **các điều kiện logic cần thỏa**, không bắt buộc thứ tự thực thi tuyệt đối.
+In many systems, duplicate checks run in parallel or earlier to detect suspicious registrations; the diagram illustrates **logical conditions to satisfy**, not an absolute execution order.
 
-### Bước 1 — Xác định phạm vi và tạo yêu cầu
+### Step 1 — Define Scope and Create Request
 
-Trước khi thu thập giấy tờ, cần xác nhận loại chủ thể (nhân viên, nhà thầu, đối tác, khách hàng), mục đích, quyền dự kiến, nguồn có thẩm quyền và người hoặc bộ phận chịu trách nhiệm. Ví dụ tài khoản nhà thầu cần sponsor, hợp đồng và thời hạn sử dụng; thông tin đó **bổ sung** cho việc xác minh cá nhân, không tự thay thế nó.
+Before collecting documents, confirm the subject type (employee, contractor, partner, customer), purpose, intended access, authoritative source, and accountable person or unit. For example, a contractor account requires a sponsor, contract, and usage period; that information **supplements** individual verification rather than replacing it.
 
-### Bước 2 — Thu nhận bằng chứng có kiểm soát
+### Step 2 — Controlled Evidence Capture
 
-Chỉ yêu cầu loại giấy tờ phù hợp. Nếu dùng thiết bị di động hoặc cổng web, phải bảo vệ quá trình truyền dữ liệu, hạn chế upload không cần thiết, có quy tắc xử lý tệp và không đưa ảnh tài liệu vào log hệ thống. Với quy trình gặp trực tiếp, nhân viên tiếp nhận cần quy trình thống nhất để tránh xử lý tùy cảm tính.
+Request only appropriate document types. When using a mobile device or web portal, secure data transmission, avoid unnecessary uploads, enforce file-handling rules, and keep document images out of system logs. For in-person workflows, intake staff need uniform procedures to prevent subjective judgment.
 
-**Tách việc thu thập và việc lưu giữ.** Có thể cần xem tài liệu để xác minh nhưng không nhất thiết phải giữ bản quét dài hạn. Nếu cần lưu bằng chứng, phải có mục đích, thời hạn, nơi lưu an toàn và phân quyền rõ ràng.
+**Separate collection from retention.** Inspecting a document may be required to verify without needing long-term scan storage. If evidence retention is necessary, define purpose, duration, secure storage location, and clear access controls.
 
-### Bước 3 — Kiểm tra tính hợp lệ (*evidence validation*)
+### Step 3 — Evidence Validation
 
-Đánh giá tài liệu có thuộc loại được chấp nhận không; nhà phát hành có thể tin cậy không; cấu trúc, ngày hiệu lực, số hiệu và đặc tính bảo an có hợp lý không; có dấu hiệu bị sửa, thay ảnh, dán ảnh hoặc làm giả không. Với bằng chứng điện tử, kiểm tra chữ ký số, chuỗi tin cậy và điều kiện sử dụng phù hợp thay vì chỉ đọc các trường thông tin.
+Evaluate whether the document is an accepted type; whether the issuer is trustworthy; whether structure, effective dates, numbers, and security features are plausible; and whether there are signs of editing, photo swapping, pasting, or forgery. For electronic evidence, validate digital signatures, trust chains, and usage conditions instead of merely parsing data fields.
 
-Kết quả có thể là `VALID`, `INVALID` hoặc `INCONCLUSIVE` (*chưa đủ bằng chứng*). Một thuật toán phát hiện giả mạo chỉ trả về điểm số không nên tự động thay thế quyết định theo chính sách khi tín hiệu yếu hoặc trường hợp có hậu quả lớn.
+Results can be `VALID`, `INVALID`, or `INCONCLUSIVE`. A fraud-detection algorithm returning only a score should not automatically override policy decisions when signals are weak or consequences are severe.
 
-### Bước 4 — Xác minh chủ thể (*identity verification*)
+### Step 4 — Subject Verification (*Identity Verification*)
 
-Phải thiết lập liên kết giữa người thực hiện yêu cầu và danh tính trên bằng chứng. Quy trình có thể gồm kiểm tra trực tiếp bởi nhân sự được đào tạo, đối chiếu ảnh theo phương thức được chấp nhận hoặc xác minh qua dịch vụ định danh điện tử được tin cậy. Với xác minh từ xa, tổ chức có thể áp dụng các biện pháp chống dùng lại ảnh/video, phát hiện thao túng luồng camera và xác minh sự hiện diện (*liveness/presentation-attack detection*) nếu phù hợp.
+A binding must be established between the requester and the identity on the evidence. Workflows may include in-person checks by trained personnel, accepted photo matching, or verification via a trusted eID service. For remote verification, organizations may apply anti-reuse of photos/videos, camera-stream manipulation detection, and presence verification (*liveness/presentation-attack detection*) where appropriate.
 
-**Kiểm tra khuôn mặt trùng ảnh hoặc liveness đạt không tự chứng minh tài liệu là thật.** Ngược lại, xác minh chữ ký số của tài liệu không tự chứng minh người đang đăng ký là chủ sở hữu tài liệu. Hai nhóm kiểm soát giải quyết hai rủi ro khác nhau.
+**Passing a face match or liveness check does not prove the document is genuine.** Conversely, verifying a document's digital signature does not prove the registering person owns the document. The two control sets address different risks.
 
-### Bước 5 — Phân giải danh tính và ra quyết định
+### Step 5 — Identity Resolution and Decision
 
-Sau khi bằng chứng và liên kết chủ thể đạt điều kiện, IAM kiểm tra chủ thể đã có `identityId` chưa, có thay đổi tên/giấy tờ hay không, có dấu hiệu trùng lặp hoặc gộp nhầm người không. Trường hợp xung đột cần có quy trình kiểm tra; không tự tạo bản ghi mới vô điều kiện, cũng không tự gộp chỉ vì cùng email hoặc họ tên.
+Once evidence and subject binding pass requirements, IAM checks whether the subject already has an `identityId`, whether names/documents changed, and whether duplicate or mismerge risks exist. Conflicts require a review workflow; neither blindly create a new record nor auto-merge merely on matching email or full name.
 
-Quyết định có thể là:
+Decisions can be:
 
-- `APPROVED`: đạt các điều kiện của chính sách proofing áp dụng cho phạm vi này.
-- `PENDING_REVIEW`: chưa đủ thông tin hoặc có bất thường cần nhân sự xử lý.
-- `REJECTED`: không đáp ứng điều kiện, có bằng chứng không hợp lệ hoặc vi phạm chính sách; hỗ trợ cơ chế khiếu nại/khắc phục phù hợp.
+- `APPROVED`: satisfies requirements of the proofing policy for this scope.
+- `PENDING_REVIEW`: insufficient info or anomalies requiring human handling.
+- `REJECTED`: fails requirements, involves invalid evidence, or violates policy; support appropriate appeal/remediation mechanisms.
 
-Khi được chấp thuận, **mới** đưa danh tính vào workflow tạo/liên kết tài khoản và xét cấp quyền. Phê duyệt proofing và phê duyệt quyền truy cập là **hai quyết định độc lập**.
+Only upon approval does the identity enter account creation/linking and access review workflows. Proofing approval and access approval are **two independent decisions**.
 
-## 6. Kiểm tra giấy tờ mà không nhầm lẫn các lớp tin cậy
+## 6. Inspecting Documents Without Confusing Trust Layers
 
-### 6.1 Tính xác thực, nguyên vẹn và hiệu lực
+### 6.1 Authenticity, Integrity, and Validity
 
-**Tính xác thực** đặt câu hỏi “bằng chứng có xuất phát từ nhà phát hành mà nó tuyên bố không?”. **Tính nguyên vẹn** đặt câu hỏi “nội dung có bị thay đổi trái phép không?”. **Hiệu lực** xem xét thời hạn, tình trạng thu hồi nếu có nguồn kiểm chứng, phiên bản tài liệu hoặc điều kiện áp dụng. Một tài liệu có chữ ký mật mã đúng nhưng đã hết giá trị sử dụng theo chính sách vẫn có thể không được chấp nhận.
+**Authenticity** asks "did the evidence originate from the issuer it claims?". **Integrity** asks "was the content altered without authorization?". **Validity** examines expiration, revocation status where checkable, document version, or usage conditions. A cryptographically signed document that has expired under policy may still be rejected.
 
-Với tài liệu giấy, người kiểm tra cần dấu hiệu bảo an hoặc quy trình kiểm chứng phù hợp; **nhìn ảnh chụp mà không thấy dấu hiệu bất thường không chứng minh tài liệu thật**. Với tài liệu điện tử ký số, cần kiểm tra đúng chữ ký, chứng thư/khóa được tin cậy, nội dung ký, phạm vi và thời điểm phù hợp. Nếu nguồn phát hành hỗ trợ kiểm tra trạng thái trực tuyến hợp pháp, kết quả đó có thể là một đầu vào bổ sung.
+For paper documents, inspectors need security features or appropriate verification processes; **looking at a photo and seeing no obvious flaws does not prove a document is real**. For digitally signed documents, validate the exact signature, trusted certificate/key, signed payload, scope, and relevant timestamp. If the issuer lawfully supports online status checks, that result can serve as an additional input.
 
-### 6.2 Tính nhất quán của thuộc tính
+### 6.2 Attribute Consistency
 
-Tên, ngày sinh, mã nhân sự hoặc thông tin khác có thể có sai khác hợp lệ do phiên âm, dấu tiếng Việt, đổi tên, tên ghép, hệ chữ viết hoặc dữ liệu cũ. **Sai khác không tự động là gian lận**. Cần định nghĩa quy tắc chuẩn hóa cho đối sánh, lưu giá trị gốc khi có cơ sở và đưa những trường hợp không rõ vào quy trình kiểm tra thay vì tự sửa hồ sơ pháp lý.
+Names, birth dates, employee IDs, or other details may legitimately vary due to transliteration, Vietnamese diacritics, legal name changes, compound names, scripts, or legacy records. **A discrepancy is not automatically fraud.** Define normalization rules for matching, retain original values when justified, and route ambiguous cases to review instead of overwriting legal records.
 
-Không nên suy ra rằng dữ liệu trên một giấy tờ hết hạn luôn vô giá trị cho mọi mục đích. Ví dụ một số thuộc tính lịch sử có thể còn hữu ích, nhưng việc **chấp nhận làm bằng chứng proofing tại thời điểm hiện tại** phải theo chính sách cụ thể.
+One should not conclude that data on an expired document is useless for every purpose. For example, certain historical attributes may remain informative, yet **accepting it as current proofing evidence** must follow explicit policy.
 
-### 6.3 Nguồn dữ liệu và sự độc lập của bằng chứng
+### 6.3 Data Sources and Independence of Evidence
 
-Nhiều bản sao của cùng một tài liệu không tạo thành nhiều nguồn độc lập. Nếu người dùng gửi hộ chiếu dưới dạng ảnh và PDF, hai tệp này vẫn có thể xuất phát từ một giấy tờ. Khi yêu cầu xác minh chéo bằng nhiều nguồn, cần hiểu **mức độ độc lập thực sự** của các nguồn, tránh cộng điểm tin cậy giả tạo.
+Multiple copies of the same document do not create multiple independent sources. If a user submits a passport as both a photo and a PDF, both files may still originate from a single document. When cross-checking across multiple sources is required, understand the **true independence** of sources to avoid inflating trust artificially.
 
-Một bản ghi HRIS và thẻ nhân viên có thể cùng được tạo từ dữ liệu ban đầu của người xin việc. Nếu quy trình yêu cầu kiểm tra độc lập một thuộc tính nhạy cảm, phải xác định nguồn thứ hai thực sự xác nhận thuộc tính ấy theo cơ chế riêng.
+An HRIS record and an employee badge may both originate from the applicant's initial intake data. If a workflow requires independent verification of a sensitive attribute, identify a second source that genuinely confirms that attribute via a separate mechanism.
 
-## 7. Mối liên hệ với nguồn sự thật và liên kết danh tính
+## 7. Relationship to Sources of Truth and Identity Linking
 
-Một tài liệu hợp lệ có thể chứng minh một số thông tin **tại thời điểm được phát hành hoặc kiểm tra**; nó không mặc nhiên là nguồn hiện hành về vai trò công việc, bộ phận, quyền truy cập, tình trạng hợp đồng hoặc việc người đó đã nghỉ việc.
+A valid document may prove certain facts **at the time it was issued or checked**; it is not inherently the current source of truth for job role, department, access rights, contract status, or whether the person has resigned.
 
-| Thông tin | Nguồn thích hợp thường gặp | Vai trò tài liệu định danh |
+| Information | Common Appropriate Source | Role of Identity Document |
 | --- | --- | --- |
-| Họ tên pháp lý, ngày sinh | Nguồn định danh có thẩm quyền hoặc quy trình proofing | Hỗ trợ kiểm chứng thuộc tính danh tính theo chính sách |
-| Danh tính chuẩn `identityId` | IAM/identity registry | Bằng chứng để tạo hoặc liên kết đúng chủ thể |
-| Trạng thái nhân viên `ACTIVE/TERMINATED` | HRIS | Không tự quyết được tình trạng lao động hiện tại |
-| Bộ phận, quản lý, vị trí | HRIS hoặc hệ thống được phân quyền | Không quyết định vai trò và quyền truy cập |
-| Nhà thầu còn hợp đồng | Vendor/contract management, sponsor | Có thể xác minh con người nhưng không thay thế quyết định hợp đồng |
-| Tài khoản IdP và MFA | IdP | Không tự thay thế credential xác thực |
-| Quyền RBAC/ABAC được chấp thuận | IGA, người sở hữu ứng dụng/tài nguyên, chính sách | Không tự cấp quyền |
-| Quyền thực tế tại ứng dụng | Ứng dụng đích, hệ thống đối soát | Không xác nhận ứng dụng đã thu hồi quyền hay chưa |
+| Legal full name, date of birth | Authoritative identity source or proofing workflow | Supports verifying identity attributes per policy |
+| Canonical `identityId` | IAM / identity registry | Evidence to create or link the right subject |
+| Employee status `ACTIVE/TERMINATED` | HRIS | Cannot determine current employment status itself |
+| Department, manager, position | HRIS or delegated system | Does not decide roles or access permissions |
+| Contractor active contract | Vendor/contract management, sponsor | Can verify the person but cannot replace contract decisions |
+| IdP account and MFA | IdP | Does not replace authentication credentials |
+| Approved RBAC/ABAC permissions | IGA, app/resource owner, policy | Does not automatically grant permissions |
+| Actual app permissions | Target apps, reconciliation systems | Does not confirm whether apps revoked access |
 
-### Ví dụ đổi giấy tờ
+### Document Renewal Example
 
-Người lao động đã có `identityId=id-1042`, sau đó được cấp lại thẻ định danh với số khác. Hệ thống cần cập nhật tham chiếu bằng chứng và xác minh thay đổi theo quy trình, **giữ liên kết danh tính chuẩn** khi có đủ căn cứ, thay vì tự tạo người mới. Nếu có hai hồ sơ cùng tên, việc gộp tự động theo tên hoặc email có thể ghép sai hai người, dẫn tới lộ dữ liệu và cấp nhầm quyền.
+A worker already holds `identityId=id-1042` and is later issued a replacement ID card with a new number. The system should update the evidence reference and verify the change per workflow, **preserving the canonical identity link** when sufficiently substantiated rather than creating a new person. If two profiles share a name, auto-merging by name or email could merge two different people, leading to data leaks and wrong permissions.
 
-Khi dùng một dịch vụ eID làm nguồn xác nhận, cần biết rõ **issuer**, **định danh chủ thể trong ngữ cảnh issuer**, **thuộc tính nào đã được xác minh**, **khi nào**, và **quy trình tin cậy áp dụng**. Không mặc định một claim tên gọi giống nhau từ hai IdP khác nhau có ý nghĩa hoặc độ tin cậy giống nhau.
+When using an eID service as a confirmation source, clearly understand the **issuer**, **subject identifier within the issuer's context**, **which attributes were verified**, **when**, and the **applicable trust framework**. Never assume identically named claims from two different IdPs carry equal meaning or assurance.
 
-## 8. Tài liệu định danh trong Joiner–Mover–Leaver
+## 8. Identity Documents in Joiner–Mover–Leaver
 
-### Joiner — xác minh trước khi cấp phát
+### Joiner — Verify Before Provisioning
 
-Một nhân viên mới được tuyển dụng có thể cần hoàn tất identity proofing để liên kết người thật với bản ghi nhân sự và tài khoản số. Sau đó IAM dùng dữ liệu HRIS có thẩm quyền để xác định bộ phận, vai trò và ngày hiệu lực. Hệ thống IdP thiết lập phương tiện đăng nhập; công cụ IGA và provisioning qua SCIM/API có thể tạo tài khoản ứng dụng. **Quyền ban đầu** vẫn phải đáp ứng RBAC/ABAC và các bước phê duyệt cần thiết.
+A newly hired employee may need to complete identity proofing to link the real person to the HR record and digital account. IAM then uses authoritative HRIS data to determine department, role, and effective date. The IdP sets up login credentials; IGA and provisioning via SCIM/API can create application accounts. **Initial permissions** must still satisfy RBAC/ABAC and required approvals.
 
-Với nhà thầu hoặc guest, tài liệu xác minh người chỉ giải quyết một phần: còn phải xác minh **hợp đồng, sponsor, phạm vi và hạn truy cập**. Một người có giấy tờ thật nhưng không có sponsor hợp lệ chưa đủ điều kiện truy cập hệ thống nội bộ.
+For contractors or guests, personal ID documents address only one part: **contract, sponsor, scope, and access duration** must also be verified. Someone holding a genuine passport without a valid sponsor is not eligible for internal system access.
 
-### Mover — cập nhật quan hệ và xác minh khi cần
+### Mover — Update Relationships and Verify When Needed
 
-Nhân viên chuyển phòng ban thường **không cần thu thập lại giấy tờ chỉ vì đổi vai trò**, nếu liên kết danh tính vẫn tin cậy và không có dấu hiệu mạo danh. Thay đổi bộ phận và quản lý được HRIS xác nhận, IGA đánh giá lại quyền RBAC/ABAC; quyền cũ không còn phù hợp phải được thu hồi. Nếu chuyển giao liên quan tình huống có rủi ro cao, sửa thuộc tính định danh pháp lý, nghi ngờ chiếm đoạt hoặc yêu cầu pháp lý, chính sách có thể yêu cầu tái xác minh có mục tiêu.
+Employees transferring departments typically **do not need to re-submit ID documents solely for a role change**, provided the identity link remains trusted and no spoofing signals appear. Department and manager updates are confirmed by HRIS, IGA re-evaluates RBAC/ABAC permissions, and obsolete permissions must be revoked. If a transfer involves high-risk situations, legal identity attribute edits, suspected compromise, or regulatory mandates, policy may trigger targeted re-verification.
 
-### Leaver — thu hồi quyền không phụ thuộc việc giấy tờ còn hiệu lực
+### Leaver — Revoke Access Regardless of Document Validity
 
-Người nghỉ việc có thể vẫn giữ hộ chiếu/thẻ định danh còn hiệu lực; điều đó **không cho phép họ tiếp tục đăng nhập**. HRIS hoặc nguồn có thẩm quyền kích hoạt offboarding; IdP và ứng dụng thực thi khóa hoặc thu hồi theo quy trình. Cần kiểm tra cả phiên đang hoạt động, token, tài khoản cục bộ, nhóm và quyền chia sẻ nếu có. Tài liệu định danh có thể được lưu/xóa theo thời hạn hồ sơ và pháp luật áp dụng, **không dùng thời hạn giấy tờ làm thời hạn quyền lao động**.
+A departing employee still holds a valid passport or national ID card; that **does not permit them to keep logging in**. HRIS or an authoritative source triggers offboarding; the IdP and applications execute locks or revocations per workflow. Active sessions, tokens, local accounts, groups, and shared permissions must also be checked where applicable. Identity documents may be archived or deleted per record retention and applicable law, **never using document expiration dates as employment access expiration**.
 
-### Khôi phục tài khoản hoặc thay phương tiện MFA
+### Account Recovery or Changing MFA Factors
 
-Khi người dùng mất phương tiện MFA hoặc tài khoản bị nghi chiếm đoạt, quá trình **account recovery** có thể cần tái kiểm tra danh tính. Mức kiểm tra phải tương xứng rủi ro, tránh dùng các câu hỏi dễ đoán hoặc tài liệu được gửi qua kênh không tin cậy. Người hỗ trợ không nên bỏ qua proofing chỉ vì người gọi biết số nhân viên hoặc biết thông tin hiển thị trong hệ thống.
+When a user loses an MFA device or account compromise is suspected, **account recovery** may require identity re-verification. Rigor must match risk, avoiding guessable questions or documents sent over untrusted channels. Support staff must not skip proofing simply because a caller knows an employee number or details visible inside the system.
 
-## 9. Ngoại lệ: danh tính phi con người và tài liệu tổ chức
+## 9. Exception: Non-Human Identities and Organizational Artifacts
 
-**Service account, workload identity và tài khoản máy không có hộ chiếu hay khuôn mặt để đối chiếu**. Đối với chúng, “identity proofing” tập trung vào việc xác minh **ứng dụng/dịch vụ sở hữu workload, nguồn khởi tạo, môi trường, mục đích, owner chịu trách nhiệm và cơ chế tin cậy kỹ thuật**. Không áp dụng máy móc quy trình thu ảnh giấy tờ người dùng cho một service account.
+**Service accounts, workload identities, and machine accounts have no passport or face to match.** For them, "identity proofing" focuses on verifying the **application/service owning the workload, creation source, environment, purpose, accountable owner, and technical trust mechanisms**. Never mechanically apply user document-photo collection to a service account.
 
-Bằng chứng phù hợp có thể gồm:
+Appropriate evidence may include:
 
-- Hồ sơ đăng ký ứng dụng và người chịu trách nhiệm trong service catalog hoặc CMDB.
-- Yêu cầu tạo service account đã được người có thẩm quyền chấp thuận.
-- Danh tính workload từ nền tảng cloud, orchestration hoặc CI/CD với issuer/audience/subject đã định nghĩa.
-- Liên kết với kho mã, deployment, môi trường và phạm vi truy cập được duyệt.
-- Chứng chỉ hoặc khẳng định mật mã của workload có thể kiểm chứng theo kiến trúc được chấp thuận.
+- Application registration record and accountable owner in a service catalog or CMDB.
+- Service account creation request approved by an authorized person.
+- Workload identity from cloud, orchestration, or CI/CD platforms with defined issuer/audience/subject.
+- Binding to code repository, deployment, environment, and approved access scope.
+- Verifiable workload certificates or cryptographic assertions under an approved architecture.
 
-Ví dụ, `svc-invoice-export` được tạo bởi pipeline triển khai được tin cậy cho dịch vụ lập hóa đơn. Tổ chức cần xác minh workload gắn với service ID nào, ai là owner, có được chạy trong production không và quyền truy cập hàng đợi/bucket nào được duyệt. Sau đó IAM/PAM hoặc nền tảng workload identity cấp phương tiện xác thực, ưu tiên khóa ngắn hạn hoặc workload federation nếu hỗ trợ.
+For example, `svc-invoice-export` is created by a trusted deployment pipeline for the invoicing service. The organization must verify which service ID the workload maps to, who owns it, whether it is authorized to run in production, and which queue/bucket permissions are approved. Afterwards, IAM/PAM or the workload identity platform issues authentication credentials, preferring short-lived keys or workload federation if supported.
 
-Khi chủ dịch vụ nghỉ việc, cần **chuyển giao owner hoặc đánh giá ngừng dịch vụ**. Việc người tạo ban đầu có hộ chiếu được xác minh không giúp chứng minh rằng tài khoản máy vẫn có mục đích hợp lệ sau nhiều năm.
+When a service owner leaves the company, **transfer ownership or evaluate decommissioning**. The fact that the original creator had a verified passport does not prove a machine account retains a valid purpose years later.
 
-## 10. Phòng ngừa giả mạo và gian lận trong proofing
+## 10. Preventing Forgery and Fraud in Proofing
 
-| Tình huống | Rủi ro chính | Kiểm soát cần cân nhắc |
+| Scenario | Key Risk | Controls to Consider |
 | --- | --- | --- |
-| Ảnh tài liệu bị sửa | Thuộc tính giả, số giấy tờ giả | Kiểm tra tính nguyên vẹn, dấu hiệu sửa đổi và nguồn phát hành |
-| Tài liệu thật bị đánh cắp | Người nộp không phải chủ tài liệu | Kiểm tra liên kết với chủ thể, kênh xác minh bổ sung |
-| Video/ảnh phát lại hoặc deepfake | Vượt qua bước gặp mặt từ xa | Chống phát lại, kiểm soát nguồn hình, phân tích presentation attack có đánh giá sai số |
-| Danh tính tổng hợp (*synthetic identity*) | Ghép nhiều thông tin có vẻ hợp lệ thành người giả | Đối sánh nguồn độc lập, phát hiện bất thường, review theo rủi ro |
-| Dữ liệu từ issuer/IdP không tin cậy | Chấp nhận khẳng định không có thẩm quyền | Kiểm tra issuer, chữ ký, audience và hợp đồng tin cậy |
-| Trùng danh tính | Một người có nhiều tài khoản, hoặc gộp sai hai người | Correlation theo khóa đã xác minh, kiểm soát thay email/tên, hàng đợi xử lý xung đột |
-| Nhân viên nội bộ tự bỏ qua kiểm tra | Cấp quyền từ danh tính chưa được kiểm chứng | Phân tách nhiệm vụ, ghi dấu vết ngoại lệ, kiểm tra hậu kiểm |
-| Bản quét bị lộ | Lộ dữ liệu cá nhân và tăng nguy cơ mạo danh | Mã hóa, phân quyền truy cập, giới hạn lưu giữ, xóa đúng hạn |
-| Kết quả sinh trắc học sai | Từ chối nhầm hoặc chấp nhận nhầm | Đo sai số theo nhóm/ngữ cảnh phù hợp, cơ chế thay thế và xét duyệt có kiểm soát |
+| Altered document image | Fake attributes, fake document numbers | Inspect integrity, tampering indicators, and issuing source where possible |
+| Genuine document stolen | Submitter is not the document owner | Verify binding to subject, supplemental verification channels |
+| Replayed video/photo or deepfake | Bypassing remote face-to-face checks | Anti-replay, image-source control, presentation attack analysis with error-rate evaluation |
+| Synthetic identity | Combining plausible facts into a fictitious person | Cross-check independent sources, anomaly detection, risk-based review |
+| Data from untrusted issuer/IdP | Accepting unauthorized assertions | Validate issuer, signatures, audience, and trust agreements |
+| Duplicate identities | One person with multiple accounts, or merging two people wrongly | Correlate via verified keys, control email/name changes, conflict queues |
+| Insider bypassing checks | Provisioning from unverified identities | Separation of duties, exception audit trails, post-hoc audits |
+| Leaked scans | PII exposure and heightened impersonation risk | Encryption, access control, retention limits, timely deletion |
+| Biometric false results | False rejects or false accepts | Measure error rates across relevant groups/contexts, alternative paths, and controlled review |
 
-**Điểm tin cậy không bằng chứng tuyệt đối.** Công cụ OCR trích xuất đúng thông tin không có nghĩa tài liệu thật; một mô hình AI dự đoán ảnh hợp lệ không tự chứng minh chủ thể là người sở hữu; liveness đạt không xác nhận quyền lao động. Tổ chức phải đánh giá độ chính xác, phạm vi áp dụng và cách xử lý ca không rõ theo rủi ro.
+**Confidence scores are not absolute proof.** An OCR tool extracting text accurately does not mean a document is genuine; an AI model predicting a valid image does not prove the subject is the owner; passing liveness does not confirm employment eligibility. Organizations must assess accuracy, applicability, and risk-based handling of unclear cases.
 
-### Vì sao không nên tích trữ sinh trắc học tùy tiện?
+### Why Should Biometrics Not Be Hoarded Arbitrarily?
 
-Ảnh khuôn mặt, mẫu sinh trắc và các thuộc tính nhạy cảm có thể mang rủi ro cao nếu bị lộ hoặc sử dụng sai mục đích. Nếu cần dùng công nghệ đối chiếu sinh trắc, phải xác định cơ sở xử lý, yêu cầu pháp lý, độ chính xác, rủi ro thiên lệch, cách bảo vệ mẫu và thời hạn lưu; cân nhắc phương án thay thế khi cần thiết. Một tổ chức không nên tự động lưu vĩnh viễn bản quét gương mặt chỉ vì đã dùng nó trong một lượt xác minh.
+Facial images, biometric templates, and sensitive attributes pose high risk if leaked or misused. When biometric matching is needed, establish processing grounds, legal requirements, accuracy, bias risks, template protection, and retention limits; consider alternatives where necessary. An organization must not automatically retain facial scans permanently simply because they were used during one verification session.
 
-## 11. Hồ sơ kết quả và audit trail
+## 11. Result Records and Audit Trails
 
-Một hồ sơ proofing nên thể hiện **quyết định có thể kiểm chứng**, thay vì bắt buộc mọi bộ phận IAM đọc trực tiếp ảnh giấy tờ. Ví dụ JSON sau là **mô hình nghiệp vụ minh họa**, không phải schema tiêu chuẩn hay dữ liệu cá nhân thật:
+A proofing record should reflect a **verifiable decision**, rather than forcing every IAM component to view raw document photos directly. The following JSON is an **illustrative business model**, not a normative schema or real personal data:
 
 ```json
 {
@@ -268,96 +268,96 @@ Một hồ sơ proofing nên thể hiện **quyết định có thể kiểm ch�
 }
 ```
 
-Các khóa như `evidenceRef` nên trỏ vào kho bằng chứng được bảo vệ và chỉ có tác dụng nếu tổ chức thật sự cần lưu. **Không nên đưa số căn cước, ảnh hộ chiếu, ảnh khuôn mặt hay token eID vào mọi sự kiện IAM, dashboard hoặc log.** Tài liệu gốc có thể được xóa sau khi hoàn thành theo chính sách, trong khi giữ kết quả, dấu vết kiểm tra và tham chiếu cần thiết để giải trình.
+Pointers such as `evidenceRef` should point into a protected evidence vault and apply only when the organization genuinely needs to retain them. **Do not emit national ID numbers, passport photos, facial images, or eID tokens into every IAM event, dashboard, or log.** Raw documents may be deleted post-completion per policy while retaining the outcome, inspection trail, and references required for accountability.
 
-Một bản ghi quyết định tốt có thể bao gồm:
+A sound decision record may include:
 
-- **Nguồn và ngữ cảnh:** loại tài liệu, issuer/nguồn kiểm tra, phương pháp thu thập, mục đích và phiên bản chính sách.
-- **Kết quả:** validation, liên kết chủ thể, resolution, quyết định chấp thuận/từ chối/chờ review và lý do theo mức chi tiết được phép.
-- **Thời gian:** lúc thu nhận, kiểm tra, đưa ra quyết định, thời điểm chứng cứ có hiệu lực nếu phù hợp.
-- **Trách nhiệm:** reviewer/role phê duyệt, quy trình xử lý ngoại lệ và mã tương quan để điều tra.
-- **Bảo vệ dữ liệu:** phân loại nhạy cảm, vị trí lưu, quyền đọc, thời hạn xóa và nhật ký truy cập.
+- **Source and context:** document type, issuer/check source, capture method, purpose, and policy version.
+- **Outcomes:** validation, subject binding, resolution, approve/reject/pending-review decision, and rationale at permitted detail.
+- **Timestamps:** ingestion, inspection, decision, and evidence validity windows if applicable.
+- **Accountability:** approving reviewer/role, exception workflow, and correlation ID for investigations.
+- **Data protection:** sensitivity classification, storage location, read permissions, deletion deadline, and access logs.
 
-Nếu dùng hash hoặc số tham chiếu để nhận dạng một tài liệu, phải xem xét nguy cơ tái nhận dạng và kiểm tra trùng lặp. Việc băm trực tiếp một số giấy tờ có không gian giá trị nhỏ **không tự đảm bảo ẩn danh**; phải thiết kế cơ chế bảo vệ phù hợp.
+If using hashes or reference numbers to identify a document, evaluate re-identification and duplicate-check risks. Directly hashing small-keyspace document numbers **does not automatically ensure anonymity**; appropriate protection mechanisms must be designed.
 
-## 12. Tích hợp với IdP, SSO, SCIM và chính sách cấp quyền
+## 12. Integration With IdP, SSO, SCIM, and Access Policies
 
-Sau proofing, hệ thống IAM thường tạo hoặc xác nhận một danh tính chuẩn trước khi cấp credential và quyền:
+After proofing, IAM typically creates or confirms a canonical identity before issuing credentials and permissions:
 
 ```mermaid
 flowchart LR
-    A["Identity proofing<br/>Kiểm chứng bằng chứng"] --> B["Identity registry<br/>identityId + mức tin cậy"]
-    C["HRIS / Contract registry<br/>Quan hệ và ngày hiệu lực"] --> B
+    A["Identity proofing<br/>Evidence verification"] --> B["Identity registry<br/>identityId + trust level"]
+    C["HRIS / Contract registry<br/>Relationship and effective date"] --> B
     B --> D["IGA / Policy<br/>Joiner–Mover–Leaver"]
-    D --> E["IdP<br/>Credential, MFA, SSO"]
+    D --> E["IdP<br/>Credentials, MFA, SSO"]
     D --> F["SCIM / API<br/>Provisioning"]
-    E --> G["Ứng dụng / API"]
+    E --> G["Applications / APIs"]
     F --> G
-    G --> H["Đối soát quyền thực tế"]
+    G --> H["Actual permission reconciliation"]
     H --> D
 ```
 
-- **IdP/SSO:** sử dụng danh tính đã liên kết để thiết lập phương tiện xác thực và phiên đăng nhập. Proofing không mặc nhiên mang lại MFA hay đảm bảo mọi lần đăng nhập đều hợp lệ.
-- **SCIM/API:** tạo, cập nhật, vô hiệu hóa hoặc xóa tài khoản tùy khả năng ứng dụng; cần xử lý lỗi và đối soát. Một lệnh cấp phát thành công chưa chứng minh mọi hệ thống đích đã đạt trạng thái mong muốn.
-- **RBAC:** cấp quyền theo vai trò có căn cứ từ nguồn nghiệp vụ phù hợp; tài liệu định danh không chứa “quyền quản trị” chỉ vì có chữ ký hợp lệ.
-- **ABAC:** dùng thuộc tính đã xác minh đúng nguồn và còn hiệu lực; ngày sinh có thể là thuộc tính được xác minh, còn `department` hoặc `contractActive` phải đến từ hệ thống được phân quyền.
-- **Kiểm toán:** nối quyết định proofing với sự kiện tạo/liên kết identity và quyết định quyền bằng ID tương quan, đồng thời hạn chế việc tiết lộ tài liệu nhạy cảm cho người chỉ cần đọc log cấp quyền.
+- **IdP / SSO:** uses the linked identity to set up authentication factors and login sessions. Proofing does not inherently provide MFA or guarantee every login is valid.
+- **SCIM / API:** creates, updates, disables, or deletes accounts depending on app capabilities; requires error handling and reconciliation. A successful provisioning command does not prove every target system reached the desired state.
+- **RBAC:** assigns roles grounded in appropriate business sources; an identity document does not contain "admin privileges" merely because it bears a valid signature.
+- **ABAC:** uses verified attributes from authoritative sources that remain valid; date of birth may be a verified attribute, whereas `department` or `contractActive` must originate from delegated systems.
+- **Auditing:** ties proofing decisions to identity creation/linking events and permission decisions via correlation IDs, while limiting exposure of sensitive documents to those who only need provisioning logs.
 
-Đối với một người đã được proofing, quy trình đổi vai trò thường cập nhật thuộc tính nghiệp vụ và quyền mà không cần làm lại toàn bộ proofing. Tuy nhiên, trường hợp nghi mạo danh, cập nhật thuộc tính pháp lý hoặc khôi phục tài khoản rủi ro cao có thể kích hoạt một vòng kiểm chứng mới theo chính sách.
+For a proofed person, role-change workflows typically update business attributes and permissions without redoing all proofing. However, suspected impersonation, legal attribute updates, or high-risk account recovery may trigger a fresh verification cycle per policy.
 
-## 13. Tình huống thực tế: nhân viên mới và nhà thầu bên ngoài
+## 13. Practical Scenarios: New Employees and External Contractors
 
-### 13.1 Nhân viên mới có giấy tờ hợp lệ nhưng hồ sơ nhân sự chưa khớp
+### 13.1 New Employee Has Valid Documents Yet HR Record Differs
 
-Một ứng viên đã được HR phê duyệt tuyển dụng. Khi làm thủ tục onboarding, người này cung cấp tài liệu định danh còn hiệu lực; nhân viên kiểm tra xác nhận tài liệu đáng tin cậy và người trình diện phù hợp, nhưng tên trong HRIS thiếu một thành phần so với tài liệu. Quy trình đúng là **giữ yêu cầu ở trạng thái cần đối chiếu**, gửi bộ phận có thẩm quyền điều chỉnh hoặc xác nhận sai khác, rồi liên kết đúng `identityId`.
+A candidate has been approved for hire by HR. During onboarding, they provide valid ID documents; the verifier confirms the document is trustworthy and the presenter matches, yet the name in HRIS lacks one component compared to the document. The right procedure is to **hold the request in a reconciliation state**, route to the authoritative unit to amend or confirm the discrepancy, and then link the proper `identityId`.
 
-Không nên tự sửa dữ liệu HRIS bằng cách sao chép văn bản OCR chưa kiểm tra, cũng không nên tạo danh tính trùng để tránh xử lý sai khác. Khi dữ liệu được xác minh, IAM hoàn tất liên kết, IdP tạo phương tiện đăng nhập và IGA cấp quyền tối thiểu theo vai trò, ngày bắt đầu và phê duyệt.
+Never hand-edit HRIS data by copying unverified OCR text, nor create duplicate identities to avoid resolving discrepancies. Once data is verified, IAM completes the link, the IdP sets up login credentials, and IGA grants least-privilege access per role, start date, and approval.
 
-### 13.2 Nhà thầu có giấy tờ thật nhưng hợp đồng đã kết thúc
+### 13.2 Contractor Has Genuine Documents Yet Contract Ended
 
-Một kỹ sư của đối tác đến yêu cầu đăng nhập cổng nội bộ và xuất trình giấy tờ hợp lệ. Việc xác minh người thành công **không đủ** để chấp thuận quyền. Registry hợp đồng cho thấy công việc đã kết thúc và sponsor chưa gia hạn. Hệ thống cần từ chối hoặc chờ phê duyệt truy cập mới theo quy trình, dù danh tính pháp lý của người đó không có vấn đề.
+A partner engineer arrives requesting internal portal login and presents valid documents. Successful person verification is **not sufficient** to approve access. The contract registry indicates work has concluded and the sponsor has not renewed. The system must deny or await new access approval per workflow, even though the person's legal identity is undisputed.
 
-Nếu nhà thầu đã có tài khoản từ giai đoạn trước, hệ thống phải rà soát trạng thái guest, nhóm quyền, token hoặc phiên còn hiệu lực và thu hồi theo offboarding. Có thể lưu kết quả proofing theo chính sách nhưng **không giữ quyền tồn dư** dựa trên bằng chứng định danh còn giá trị.
+If the contractor held an account from an earlier phase, the system must audit guest status, permission groups, active tokens, or sessions and revoke them per offboarding. Proofing results may be retained per policy, yet **no residual access may remain** based on still-valid ID documents.
 
-### 13.3 Mất thiết bị xác thực, yêu cầu cấp lại MFA
+### 13.3 Lost Authenticator Requiring MFA Re-Issuance
 
-Nhân viên báo mất khóa bảo mật và muốn khôi phục tài khoản. Người hỗ trợ có thể cần quy trình xác minh lại danh tính ở mức phù hợp, nhưng **không nên chỉ hỏi ngày sinh hoặc số giấy tờ** vì thông tin có thể đã bị lộ. Có thể kết hợp kênh liên hệ được đăng ký tin cậy và thủ tục proofing được phê duyệt, ghi dấu vết quyết định rồi thay credential cũ, hủy các phương tiện/phiên không còn tin cậy theo chính sách.
+An employee reports losing a security key and requests account recovery. Support staff may need an appropriately rigorous identity re-verification workflow, yet **must not merely ask for date of birth or document number** since those details may already be exposed. A combination of trusted registered contact channels and approved proofing procedures can be used, recording the decision trail before replacing old credentials and revoking untrusted factors/sessions per policy.
 
-Ba tình huống cho thấy cần tách **bằng chứng một người là ai**, **trạng thái quan hệ nghiệp vụ** và **khả năng kiểm soát credential hiện tại**. Những câu hỏi này có thể thay đổi ở các thời điểm khác nhau của JML.
+These three scenarios show the necessity of separating **evidence of who a person is**, **business relationship status**, and **current control over credentials**. These conditions can change at different points across JML.
 
-## 14. Các sai lầm phổ biến và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-**Sai lầm 1 — Xem OCR là xác minh danh tính.** OCR chỉ chuyển ảnh sang văn bản. Cần kiểm tra tính hợp lệ của tài liệu và đối chiếu với người trình diện.
+**Mistake 1 — Treating OCR as identity verification.** OCR only converts images to text. Document validity and matching to the presenter must still be checked.
 
-**Sai lầm 2 — Lưu bản chụp giấy tờ ở mọi ứng dụng.** Nên dùng kho bằng chứng có bảo vệ hoặc tham chiếu kết quả proofing và áp dụng nguyên tắc tối thiểu hóa dữ liệu, thời hạn lưu rõ ràng.
+**Mistake 2 — Storing document scans in every application.** Use a protected evidence vault or reference proofing outcomes and enforce data minimization and explicit retention limits.
 
-**Sai lầm 3 — Dùng số giấy tờ làm mật khẩu hoặc identity ID công khai.** Số giấy tờ có thể bị tiết lộ, thay đổi và là dữ liệu cá nhân nhạy cảm. Sử dụng định danh nội bộ bền vững và credential riêng.
+**Mistake 3 — Using document numbers as passwords or public identity IDs.** Document numbers can be exposed, change, and constitute sensitive personal data. Use persistent internal identifiers and separate credentials.
 
-**Sai lầm 4 — Coi liveness đạt là nhận diện pháp lý hoàn chỉnh.** Nó chỉ hỗ trợ một nhóm kiểm soát chống trình diễn giả; vẫn cần xác minh bằng chứng và liên kết đúng chủ thể.
+**Mistake 4 — Treating liveness pass as complete legal identification.** It supports only one set of anti-presentation controls; evidence validation and proper subject binding are still needed.
 
-**Sai lầm 5 — Bỏ qua trường hợp giấy tờ khác cách viết tên.** Phải có cơ chế chuẩn hóa và review, nhất là thay đổi tên hợp pháp và khác biệt ngôn ngữ.
+**Mistake 5 — Ignoring name spelling differences across documents.** Implement normalization and review workflows, especially for legal name changes and linguistic variations.
 
-**Sai lầm 6 — Gán quyền dựa vào tài liệu định danh.** Giấy tờ pháp lý không xác định bộ phận, vai trò, quyền truy cập hay hợp đồng. IAM phải kiểm tra các nguồn nghiệp vụ có thẩm quyền.
+**Mistake 6 — Granting permissions from identity documents.** Legal IDs do not establish department, role, access rights, or contracts. IAM must consult authoritative business sources.
 
-**Sai lầm 7 — Không hỗ trợ khiếu nại hoặc xử lý thủ công.** Hệ thống tự động có thể từ chối nhầm, đặc biệt với tài liệu hiếm, ảnh chất lượng thấp hoặc người dùng có nhu cầu hỗ trợ tiếp cận.
+**Mistake 7 — Omitting appeals or manual handling.** Automated systems can falsely reject, especially with uncommon documents, poor image quality, or accessibility needs.
 
-**Sai lầm 8 — Không gắn proofing với offboarding.** Người đã được xác minh đúng vẫn phải bị thu hồi quyền khi nghỉ việc, hết hợp đồng hoặc ngừng quan hệ với tổ chức.
+**Mistake 8 — Failing to tie proofing to offboarding.** Properly verified people must still have access revoked upon resignation, contract expiry, or relationship termination.
 
-## 15. Checklist thiết kế một quy trình tài liệu định danh
+## 15. Design Checklist for an Identity Document Workflow
 
-Trước khi vận hành proofing cho loại danh tính mới, đội IAM và bộ phận nghiệp vụ nên thống nhất:
+Before operating proofing for a new identity category, IAM and business teams should agree on:
 
-1. **Phạm vi:** chủ thể là nhân viên, nhà thầu, khách hay workload? Tuyên bố danh tính nào thật sự cần chứng minh?
-2. **Chính sách:** mức rủi ro, yêu cầu proofing, loại bằng chứng được chấp nhận, thẩm quyền phê duyệt và phương án thay thế là gì?
-3. **Thu thập:** dữ liệu nào tối thiểu cần nhận, qua kênh nào, với thông báo và cơ sở xử lý dữ liệu phù hợp?
-4. **Kiểm tra bằng chứng:** ai xác nhận nhà phát hành, tính nguyên vẹn, trạng thái hiệu lực và các tín hiệu gian lận?
-5. **Liên kết chủ thể:** làm cách nào để chứng minh người trình diện gắn đúng với tài liệu và chống phát lại/mạo danh theo rủi ro?
-6. **Tương quan identity:** khóa nào liên kết đến bản ghi IAM? Khi đổi số giấy tờ, đổi tên hoặc rehire sẽ tránh trùng và gộp sai ra sao?
-7. **Quyết định:** trạng thái `APPROVED`, `PENDING_REVIEW`, `REJECTED` được ghi và kiểm soát thế nào? Có kênh xử lý ngoại lệ không?
-8. **Bảo vệ dữ liệu:** cần lưu ảnh gốc hay chỉ cần kết quả? Ai được đọc, trong bao lâu, xóa theo quy trình nào?
-9. **Cấp quyền:** kết quả proofing được nối với HRIS, IdP, SSO, SCIM và RBAC/ABAC như thế nào mà không tự cấp quyền vượt nhu cầu?
-10. **Vòng đời:** khi mover, leaver hoặc khôi phục tài khoản, tình huống nào cần tái proofing, tình huống nào chỉ cần cập nhật quyền?
-11. **Vận hành:** có cảnh báo kiểm tra thất bại, review quá hạn, trùng danh tính, tài khoản mồ côi và bằng chứng audit không?
-12. **Kiểm toán:** có truy lại được quy trình đã dùng, nguồn chứng cứ, kết quả kiểm tra, ai duyệt, quyết định lúc nào và liên kết tài khoản nào phát sinh không?
+1. **Scope:** is the subject an employee, contractor, customer, or workload? Which identity claim genuinely needs proving?
+2. **Policy:** what are the risk level, proofing requirements, accepted evidence types, approval authorities, and alternative paths?
+3. **Collection:** what minimal data is needed, over which channels, with appropriate privacy notice and processing basis?
+4. **Evidence checks:** who validates issuer, integrity, validity status, and fraud signals?
+5. **Subject binding:** how is the presenter proven to match the document and protected against replay/impersonation per risk?
+6. **Identity correlation:** which key links to the IAM record? How are duplicates and mismerges prevented upon document number changes, name changes, or rehires?
+7. **Decisions:** how are `APPROVED`, `PENDING_REVIEW`, and `REJECTED` statuses recorded and controlled? Is there an exception path?
+8. **Data protection:** are raw images needed or just outcomes? Who can read them, for how long, and under what deletion workflow?
+9. **Provisioning:** how do proofing outcomes connect to HRIS, IdP, SSO, SCIM, and RBAC/ABAC without granting excess access?
+10. **Lifecycle:** at mover, leaver, or account recovery, which cases require re-proofing and which only require access updates?
+11. **Operations:** are there alerts for failed checks, overdue reviews, duplicate identities, orphan accounts, and audit trails?
+12. **Auditing:** can you trace which workflow ran, evidence sources, check outcomes, who approved, when the decision occurred, and which accounts resulted?
 
-**Tài liệu định danh là bằng chứng để xây dựng niềm tin vào một danh tính, không phải giấy phép truy cập vĩnh viễn.** Thiết kế tốt kết hợp kiểm tra nguồn phát hành, tính xác thực của bằng chứng, việc gắn đúng tài liệu với chủ thể, bảo vệ dữ liệu cá nhân và quy trình xử lý ngoại lệ. Kết quả proofing sau đó được sử dụng có kiểm soát trong mô hình JML cùng các hệ thống IdP, SSO, SCIM, RBAC/ABAC và đối soát kiểm toán, giúp hạn chế tạo nhầm danh tính, mạo danh và quyền truy cập tồn dư.
+**Identity documents are evidence to build confidence in an identity, not a permanent access pass.** Good design combines issuer verification, evidence authenticity, proper binding of document to subject, personal data protection, and exception workflows. Proofing outcomes are then used deliberately in the JML model alongside IdP, SSO, SCIM, RBAC/ABAC, and audit reconciliation, helping curb miscreated identities, impersonation, and residual access.

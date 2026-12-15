@@ -1,208 +1,208 @@
-# Định danh máy (Machine Identity) trong IAM
+# Machine Identity in IAM
 
-Khi một người đăng nhập vào ứng dụng, hệ thống có thể dùng tài khoản người dùng, mật khẩu hoặc khóa bảo mật và chính sách MFA để xác minh họ. Nhưng khi một dịch vụ gọi API của dịch vụ khác, một pipeline CI/CD triển khai phần mềm hay một tác vụ tự động kết nối cơ sở dữ liệu, **ai đang đăng nhập và quyền đó thuộc về ai?**
+When a person signs in to an application, the system can use a user account, password or security key, and MFA policy to verify them. But when one service calls another service's API, a CI/CD pipeline deploys software, or an automated task connects to a database, **who is signing in and who owns those permissions?**
 
-Câu trả lời là **định danh máy (machine identity)**: một danh tính được dùng để xác thực và phân quyền cho một thành phần kỹ thuật thay vì một người thao tác trực tiếp. Trong hệ thống hiện đại, số lượng dịch vụ, container, job, bot và tích hợp có thể vượt xa số lượng nhân viên. Nếu chỉ quản lý danh tính con người mà bỏ quên nhóm này, tổ chức vẫn có thể tồn tại khóa API lâu năm, tài khoản dịch vụ dùng chung, chứng chỉ hết hạn hoặc quyền truy cập không còn chủ sở hữu.
+The answer is **machine identity**: an identity used to authenticate and authorize a technical component rather than a human operating interactively. In modern systems, the number of services, containers, jobs, bots, and integrations can far exceed the number of employees. Managing only human identities while overlooking this group leaves an organization exposed to long-lived API keys, shared service accounts, expired certificates, or unowned access.
 
-Trong phạm vi **Identity and Access Management (IAM)**, định danh máy cũng phải trải qua vòng đời **xác minh nguồn gốc → tạo danh tính → cấp quyền → sử dụng và giám sát → thay đổi → thu hồi**. Những kỹ thuật như IdP, OAuth/OIDC, PKI, mTLS, workload identity, RBAC/ABAC và quản lý bí mật thường được kết hợp để thực hiện vòng đời đó.
+Within **Identity and Access Management (IAM)**, machine identities must also go through a lifecycle of **source verification → identity creation → authorization → usage and monitoring → modification → revocation**. Techniques such as IdP, OAuth/OIDC, PKI, mTLS, workload identity, RBAC/ABAC, and secrets management are commonly combined to implement that lifecycle.
 
-## 1. Định danh máy là gì?
+## 1. What Is Machine Identity?
 
-**Định danh máy** là thông tin nhận diện logic hoặc mật mã của một **thực thể phi con người** (non-human identity, NHI), cho phép hệ thống nhận biết chủ thể kỹ thuật đang yêu cầu truy cập và liên kết chủ thể ấy với chính sách, chủ sở hữu, lịch sử hoạt động và quyền được phép sử dụng.
+A **machine identity** is the logical or cryptographic identification of a **non-human entity** (non-human identity, NHI), enabling systems to recognize the technical principal requesting access and associate it with policies, an owner, activity history, and permitted entitlements.
 
-Từ “máy” ở đây không chỉ nói đến một máy chủ vật lý. Chủ thể có thể là một ứng dụng, tiến trình, dịch vụ chạy trong container, pipeline tự động, thiết bị, bot hoặc workload tạm thời trên nền tảng đám mây.
+Here, "machine" does not refer only to a physical server. The subject may be an application, process, containerized service, automated pipeline, device, bot, or ephemeral cloud workload.
 
-Ví dụ:
+Examples:
 
-- Dịch vụ `order-api` có danh tính riêng để gọi `inventory-api`.
-- Job `nightly-report` đọc dữ liệu tổng hợp từ một kho dữ liệu.
-- Pipeline `deploy-staging` lấy token ngắn hạn để triển khai đúng môi trường staging.
-- Một thiết bị IoT dùng chứng chỉ thiết bị để kết nối an toàn tới nền tảng tiếp nhận dữ liệu.
-- Bot tích hợp tạo phiếu công việc qua API với quyền giới hạn.
+- The `order-api` service has its own identity to call `inventory-api`.
+- The `nightly-report` job reads aggregated data from a data warehouse.
+- The `deploy-staging` pipeline obtains a short-lived token to deploy specifically to the staging environment.
+- An IoT device uses a device certificate to connect securely to an ingestion platform.
+- An integration bot creates work tickets via API with restricted permissions.
 
-Những danh tính này **không nên bị đồng nhất với tài khoản của nhân viên đã tạo ra chúng**. Nhân viên có thể nghỉ việc nhưng dịch vụ còn hoạt động; khi đó định danh của dịch vụ vẫn cần một owner mới và quyền được đánh giá lại. Ngược lại, khi dịch vụ bị ngừng sử dụng, quyền của nó phải được thu hồi dù người từng tạo ra nó vẫn đang làm việc.
+These identities **should not be conflated with the employee account that created them**. An employee may leave while the service continues running; in that case, the service identity still needs a new owner and a re-evaluation of its permissions. Conversely, when a service is decommissioned, its permissions must be revoked even if its original creator is still employed.
 
-### 1.1. Phân biệt identity, principal, account và credential
+### 1.1. Distinguishing Identity, Principal, Account, and Credential
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **Machine identity** | Danh tính logic ổn định của một thành phần kỹ thuật trong phạm vi quản trị. | `svc-inventory-prod` đại diện dịch vụ Inventory production. |
-| **Principal** | Chủ thể mà hệ thống xác thực/phân quyền nhìn thấy trong một giao dịch. | Subject `spiffe://example.internal/ns/prod/sa/inventory` trong một thiết kế SPIFFE. |
-| **Service account** | Một hình thức tài khoản dành cho ứng dụng hoặc dịch vụ. | Tài khoản dịch vụ cho job sao lưu dữ liệu. |
-| **Credential** | Bằng chứng dùng xác thực hoặc yêu cầu token; có thể thay đổi mà identity vẫn giữ nguyên. | Khóa riêng, client secret, chứng chỉ X.509, token ngắn hạn. |
-| **Workload** | Đơn vị công việc thực thi sử dụng identity. | Một Pod, container, serverless function hoặc job. |
-| **Authorization grant/role** | Quyền được gán hoặc chính sách quyết định thao tác được phép. | Chỉ cho phép `orders:read` trong môi trường staging. |
+| **Machine identity** | Stable logical identity of a technical component within governance scope. | `svc-inventory-prod` representing the production Inventory service. |
+| **Principal** | Subject recognized by the authentication/authorization system in a transaction. | Subject `spiffe://example.internal/ns/prod/sa/inventory` in a SPIFFE design. |
+| **Service account** | A form of account dedicated to an application or service. | Service account for a data backup job. |
+| **Credential** | Proof used to authenticate or request tokens; can change while the identity stays the same. | Private key, client secret, X.509 certificate, short-lived token. |
+| **Workload** | Executing unit of work using the identity. | A Pod, container, serverless function, or job. |
+| **Authorization grant/role** | Assigned permission or policy governing allowed operations. | Allow only `orders:read` in the staging environment. |
 
-Một identity có thể đi qua nhiều lần **rotation credential** mà không đổi định danh. Tương tự, hàng chục bản sao container của cùng một dịch vụ có thể dùng chung *danh tính logic của dịch vụ* theo thiết kế, nhưng phải có cơ chế chứng minh workload nào thực sự được phép mang danh tính ấy. Không nên chia sẻ tùy tiện một khóa tĩnh giữa tất cả các bản sao nếu có thể dùng danh tính workload ngắn hạn hoặc chứng chỉ được cấp động.
+An identity can go through multiple **credential rotations** without changing its identifier. Likewise, dozens of container replicas of the same service may share the *logical service identity* by design, provided there is a mechanism proving which workload is genuinely authorized to carry that identity. A static key should not be casually shared across all replicas when short-lived workload identities or dynamically issued certificates can be used.
 
-### 1.2. Machine identity và device identity có giống nhau không?
+### 1.2. Are Machine Identity and Device Identity the Same?
 
-**Device identity** (định danh thiết bị) là trường hợp định danh một thiết bị cụ thể, ví dụ đầu đọc thẻ, máy chủ hoặc cảm biến. **Workload identity** gắn với ứng dụng/tiến trình đang chạy, có thể di chuyển giữa nhiều máy. **Service identity** thường gắn với dịch vụ logic, dù dịch vụ có nhiều instance.
+**Device identity** refers specifically to identifying a particular device—such as a badge reader, server, or sensor. **Workload identity** is tied to a running application or process, which may move across multiple machines. **Service identity** is typically bound to a logical service, even across many instances.
 
-Trong cách dùng rộng, cả ba có thể nằm trong nhóm machine/non-human identities, nhưng chúng có **đơn vị sở hữu và vòng đời khác nhau**:
+In broad usage, all three fall under machine/non-human identities, but they have **different units of ownership and lifecycles**:
 
-- Thiết bị có thể được đăng ký, thay phần cứng và hủy đăng ký.
-- Workload có thể được tạo và hủy trong vài giây theo hệ thống điều phối.
-- Dịch vụ có thể tồn tại nhiều năm, trong khi token hoặc chứng chỉ cho từng lần chạy chỉ sống rất ngắn.
+- A device can be enrolled, undergo hardware replacement, and be decommissioned.
+- A workload can be created and destroyed within seconds by an orchestrator.
+- A service may exist for years, while tokens or certificates for individual runs are very short-lived.
 
-Việc chọn cấp định danh phải dựa vào **điều cần xác thực và giới hạn quyền**. Chỉ dùng định danh máy chủ để đại diện cho mọi ứng dụng trên máy chủ đó có thể khiến ứng dụng này sử dụng nhầm quyền của ứng dụng khác.
+Choosing the right identity granularity must be based on **what needs to be authenticated and how permissions should be scoped**. Using only a host identity to represent every application on that host can allow one application to misuse another application's privileges.
 
-## 2. Những dạng định danh máy thường gặp
+## 2. Common Forms of Machine Identity
 
-| Dạng | Mục đích phổ biến | Điểm cần kiểm soát |
+| Form | Common Purpose | Control Points |
 |---|---|---|
-| **Service account** | Ứng dụng truy cập database, thư mục, API hay tài nguyên cloud. | Quyền tối thiểu, owner, phương thức xác thực, giới hạn môi trường. |
-| **OAuth/OIDC client** | Ứng dụng hoặc workload nhận access token để gọi API. | Đăng ký client, xác thực client, audience, scope, vòng đời secret/khóa. |
-| **Workload identity** | Pod, VM, function hoặc job được nền tảng chứng thực. | Ánh xạ workload → principal, trust policy, token ngắn hạn. |
-| **X.509 certificate identity** | Thiết bị hoặc dịch vụ chứng minh danh tính bằng chứng chỉ. | Private key, issuer, SAN/subject, thời hạn, rotation và thu hồi. |
-| **API key identity** | Tích hợp dùng khóa để được nhận diện và có thể được phân quyền. | Người sở hữu, lưu trữ an toàn, phạm vi, hết hạn và khả năng thu hồi. |
-| **Automation/bot account** | Chạy tác vụ, tự động hóa quản trị hoặc tích hợp công việc. | Tách tài khoản người, ghi nhật ký, giới hạn hành động. |
+| **Service account** | Applications accessing databases, directories, APIs, or cloud resources. | Least privilege, owner, authentication method, environment boundaries. |
+| **OAuth/OIDC client** | Applications or workloads obtaining access tokens to call APIs. | Client registration, client authentication, audience, scopes, secret/key lifecycle. |
+| **Workload identity** | Pods, VMs, functions, or jobs attested by the platform. | Workload-to-principal mapping, trust policy, short-lived tokens. |
+| **X.509 certificate identity** | Devices or services proving identity via certificates. | Private key, issuer, SAN/subject, validity period, rotation, and revocation. |
+| **API key identity** | Integrations using a key for identification and optionally authorization. | Owner, secure storage, scope, expiration, and revocation capability. |
+| **Automation/bot account** | Running tasks, administrative automation, or workflow integrations. | Separation from human accounts, logging, action restrictions. |
 
-Một **API key không phải lúc nào cũng là danh tính độc lập**: nhiều hệ thống dùng khóa như một credential thuộc về một principal hoặc account đã tồn tại. Tương tự, một chứng chỉ X.509 không tự động chứng minh quyền được phép thực hiện hành động; hệ thống nhận phải kiểm tra chuỗi tin cậy, thuộc tính định danh, tình trạng chứng chỉ và chính sách phân quyền tương ứng.
+An **API key is not always an independent identity**: many systems treat a key as a credential belonging to an existing principal or account. Similarly, an X.509 certificate does not automatically prove authorization to perform an action; the receiving system must verify the trust chain, identity attributes, certificate status, and applicable authorization policy.
 
-Không có một chuẩn duy nhất buộc mọi doanh nghiệp phải dùng cùng dạng định danh. Điều quan trọng là mọi dạng được quản lý bằng **inventory**, chủ sở hữu rõ ràng, chính sách và quy trình thu hồi có thể kiểm chứng.
+No single standard forces every enterprise to use the same identity form. What matters is managing every form through an **inventory**, clear ownership, policies, and verifiable revocation processes.
 
-## 3. Vì sao danh tính máy dễ trở thành điểm mù bảo mật?
+## 3. Why Do Machine Identities Easily Become Security Blind Spots?
 
-Danh tính máy có một số đặc điểm khác với người dùng:
+Machine identities have characteristics that differ from human users:
 
-1. **Hoạt động liên tục và tự động**: hệ thống có thể gọi API cả ngày đêm, không có bước đăng nhập tương tác hay MFA theo kiểu người dùng.
-2. **Tồn tại nhiều lớp**: một dịch vụ có principal ở IdP, service account tại cloud, chứng chỉ mTLS ở service mesh và secret cho hệ thống cũ.
-3. **Thời gian sống không đồng nhất**: workload rất ngắn hạn nhưng tài khoản và khóa đã cấp có thể tồn tại nhiều năm.
-4. **Dễ bị gắn quyền rộng vì tiện vận hành**: đội phát triển đôi khi cấp quyền admin để xử lý nhanh lỗi tích hợp.
-5. **Thiếu quy trình nghỉ việc tự nhiên**: không có bản ghi HRIS báo rằng một bot hoặc một cron job đã ngừng được sử dụng.
+1. **Continuous, automated operation**: systems call APIs around the clock without interactive login or human-style MFA prompts.
+2. **Multi-layer presence**: a single service may have an IdP principal, a cloud service account, an mTLS certificate in a service mesh, and a secret for a legacy system.
+3. **Mismatched lifetimes**: workloads are ephemeral, yet issued accounts and keys may persist for years.
+4. **Over-permissioning for convenience**: development teams sometimes grant admin rights to quickly bypass integration errors.
+5. **Lack of natural offboarding triggers**: no HRIS record signals that a bot or cron job is no longer in use.
 
-Một cấu hình điển hình có rủi ro là đặt **client secret hoặc khóa API dài hạn** trong mã nguồn hay biến môi trường được sao chép khắp nhiều máy. Nếu bí mật bị lộ, người khác có thể xác thực như dịch vụ mà không cần đăng nhập tài khoản nhân viên. Nếu cả tổ chức dùng chung một service account, nhật ký cũng khó truy ra workload chịu trách nhiệm.
+A typical risky setup places **long-lived client secrets or API keys** in source code or environment variables copied across many machines. If leaked, anyone can authenticate as the service without signing into an employee account. If the whole organization shares a single service account, logs also cannot trace which workload was responsible.
 
-Tuy nhiên, rủi ro không nằm ở việc “máy không có mật khẩu mạnh” đơn thuần. Vấn đề là **bằng chứng danh tính, phạm vi quyền và vòng đời của credential không được ràng buộc rõ với workload đang hoạt động**.
+However, the risk is not simply that "machines lack strong passwords." The core issue is that **identity proof, permission scope, and credential lifecycle are not tightly bound to the active workload**.
 
-## 4. Danh tính máy tham gia IAM như thế nào?
+## 4. How Machine Identity Participates in IAM
 
-Một mô hình có thể gồm bốn lớp:
+A model can be organized into four layers:
 
-- **Nguồn danh tính và inventory**: danh mục ứng dụng, hệ thống triển khai, thiết bị hoặc cấu hình quản lý dịch vụ; xác định workload có hợp lệ không và ai chịu trách nhiệm.
-- **Cơ chế tin cậy/xác thực**: IdP, hệ thống cấp token, PKI hoặc nền tảng workload identity xác minh chủ thể.
-- **Điểm thực thi phân quyền**: API gateway, resource server, cloud IAM, database hoặc service mesh kiểm tra quyền.
-- **Governance và audit**: phê duyệt, kiểm kê, thay đổi quyền, rotation, chứng nhận định kỳ và đối soát.
+- **Identity source and inventory**: application catalog, deployment systems, devices, or service management configs; determines whether a workload is valid and who is accountable.
+- **Trust/authentication mechanism**: IdP, token service, PKI, or workload identity platform verifying the subject.
+- **Authorization enforcement point**: API gateway, resource server, cloud IAM, database, or service mesh checking permissions.
+- **Governance and audit**: approvals, inventory, entitlement changes, rotation, periodic certification, and reconciliation.
 
 ```mermaid
 flowchart LR
-    D["Service catalog / Deploy pipeline<br/>Owner, workload, môi trường"] --> I["Identity registry / IdP / PKI<br/>Thiết lập danh tính, trust"]
-    W["Workload đang chạy"] --> A["Chứng thực workload<br/>OIDC token / certificate"]
+    D["Service catalog / Deploy pipeline<br/>Owner, workload, environment"] --> I["Identity registry / IdP / PKI<br/>Establish identity, trust"]
+    W["Running workload"] --> A["Workload attestation<br/>OIDC token / certificate"]
     I --> A
-    A --> T["Token service / STS<br/>Credential giới hạn"]
-    T --> R["API / Cloud / Database<br/>Kiểm tra quyền"]
-    D --> P["Chính sách IAM / IGA<br/>RBAC, ABAC, phê duyệt"]
+    A --> T["Token service / STS<br/>Scoped credentials"]
+    T --> R["API / Cloud / Database<br/>Check permissions"]
+    D --> P["IAM / IGA policies<br/>RBAC, ABAC, approvals"]
     P --> R
     A --> L["Audit / Reconciliation"]
     R --> L
     P --> L
 ```
 
-Sơ đồ là minh họa khái niệm. Trong triển khai cụ thể, IdP và token service có thể là cùng một thành phần; PKI và IdP có thể dùng các giao thức khác nhau. Một danh tính máy cũng có thể không đi qua hệ thống SSO của người dùng.
+This diagram is a conceptual illustration. In specific implementations, the IdP and token service may be the same component; PKI and IdP may use different protocols. A machine identity also does not necessarily go through the user SSO system.
 
-### 4.1. Xác thực và phân quyền là hai bước khác nhau
+### 4.1. Authentication and Authorization Are Two Separate Steps
 
-Giả sử `billing-worker` có một certificate hợp lệ:
+Suppose `billing-worker` holds a valid certificate:
 
-1. Hệ thống đích xác minh chứng chỉ từ CA được tin cậy và kiểm tra danh tính gắn với certificate.
-2. Hệ thống ánh xạ danh tính chứng chỉ đến principal `billing-worker`.
-3. Chính sách phân quyền quyết định principal này chỉ được gửi thông điệp tới hàng đợi `billing-events`.
-4. Yêu cầu xóa dữ liệu khách hàng phải bị từ chối nếu không có quyền tương ứng.
+1. The target system verifies the certificate against a trusted CA and inspects the identity bound to the certificate.
+2. The system maps the certificate identity to the `billing-worker` principal.
+3. The authorization policy decides this principal may only publish messages to the `billing-events` queue.
+4. A request to delete customer data must be denied if the corresponding permission is absent.
 
-**Chứng chỉ hợp lệ không đồng nghĩa với quyền admin**. Tương tự, access token đã được ký đúng vẫn cần được kiểm tra issuer, audience, thời hạn, các điều kiện khác và scope/claims theo cơ chế của resource server. Một hệ thống có thể xác thực thành công mà vẫn **từ chối truy cập**.
+**A valid certificate does not equal admin rights**. Likewise, a properly signed access token still requires validating issuer, audience, expiration, other conditions, and scopes/claims per the resource server's rules. A system can succeed at authentication and still **deny access**.
 
-## 5. Các cách chứng thực machine identity
+## 5. Methods for Authenticating Machine Identity
 
-### 5.1. Bí mật tĩnh: password, API key và client secret
+### 5.1. Static Secrets: Passwords, API Keys, and Client Secrets
 
-Cách đơn giản là lưu một thông tin bí mật cho ứng dụng, rồi ứng dụng gửi bí mật ấy khi kết nối. Cách này được nhiều hệ thống hỗ trợ, nhưng tạo chi phí vận hành lớn:
+The simplest approach stores a secret for an application, which the application presents when connecting. Many systems support this, but it incurs high operational overhead:
 
-- Secret phải được cấp, phân phối, lưu trữ và luân chuyển an toàn.
-- Việc sao chép secret khiến khó biết có bao nhiêu bản đang tồn tại.
-- Secret bị lộ có thể được dùng từ môi trường khác nếu hệ thống không áp dụng ràng buộc bổ sung.
-- Khi một chủ sở hữu rời dự án, rất khó xác định những secret họ từng có thể đọc.
+- Secrets must be issued, distributed, stored, and rotated securely.
+- Copying secrets makes it hard to know how many copies exist.
+- A leaked secret can be used from another environment unless additional constraints are enforced.
+- When an owner leaves a project, it is difficult to determine which secrets they could read.
 
-Nếu buộc phải dùng secret tĩnh, cần lưu trong công cụ quản lý bí mật phù hợp, hạn chế quyền đọc, không ghi vào repository hoặc log, thiết lập ngày hết hạn/rotation và có quy trình thu hồi nhanh. **Rotation** phải được thiết kế với khả năng chấp nhận hai phiên bản trong khoảng chuyển đổi nếu hệ thống hỗ trợ, để tránh gián đoạn dịch vụ khi thay khóa.
+If static secrets must be used, store them in an appropriate secrets manager, restrict read access, never commit them to repositories or logs, set expiration/rotation dates, and maintain rapid revocation procedures. **Rotation** must be designed to accept two overlapping versions during a transition window if supported, preventing service outages during key replacement.
 
-### 5.2. Chứng chỉ X.509 và mTLS
+### 5.2. X.509 Certificates and mTLS
 
-Với **mutual TLS (mTLS)**, cả bên gọi và bên nhận có thể xác thực danh tính qua chứng chỉ. Danh tính dịch vụ có thể được gắn trong thuộc tính của certificate theo quy ước hoặc tiêu chuẩn phù hợp, và hệ thống phải xác minh CA, mục đích sử dụng, thời hạn cùng các ràng buộc liên quan.
+With **mutual TLS (mTLS)**, both caller and receiver can authenticate via certificates. Service identities can be embedded in certificate attributes following appropriate conventions or standards, and systems must verify the CA, key usage purposes, validity period, and related constraints.
 
-Các vấn đề cần quản lý:
+Operational concerns to manage:
 
-- Private key được tạo và lưu ở đâu? Ai hoặc tiến trình nào có thể truy cập?
-- Ai được cấp chứng chỉ cho tên workload nào?
-- Chứng chỉ sống bao lâu và gia hạn trước khi hết hạn ra sao?
-- Khi workload bị thu hồi, hệ thống bên nhận phát hiện và chặn chứng chỉ cũ bằng cách nào?
-- Cơ chế kiểm soát phải tính đến độ trễ cập nhật danh sách thu hồi/chính sách, chứ không giả định rằng thu hồi sẽ có hiệu lực tức thì trong mọi hệ thống.
+- Where is the private key generated and stored? Which user or process can access it?
+- Who is authorized to issue certificates for which workload names?
+- How long do certificates live, and how are they renewed before expiration?
+- When a workload is revoked, how do receiving systems detect and reject the old certificate?
+- Controls must account for update propagation latency in revocation lists/policies rather than assuming instant revocation everywhere.
 
-mTLS có ích khi dịch vụ cần xác thực lẫn nhau ở tầng kết nối. Việc **phân quyền nghiệp vụ** vẫn cần kiểm tra thêm dựa trên danh tính và hành động.
+mTLS is useful when services need mutual authentication at the transport layer. **Business-level authorization** still requires additional checks based on identity and action.
 
-### 5.3. Workload identity federation và token ngắn hạn
+### 5.3. Workload Identity Federation and Short-Lived Tokens
 
-Một hướng tiếp cận hiện đại là để nền tảng chạy workload xác nhận **job, Pod hoặc service nào đang thực thi**, sau đó cho phép workload đổi bằng chứng ngắn hạn thành token phục vụ truy cập tài nguyên. Ví dụ có thể dùng cơ chế OIDC federation và Security Token Service (STS) của nhà cung cấp; chi tiết phụ thuộc nền tảng.
+A modern approach lets the workload runtime platform attest **which job, Pod, or service is executing**, then allows the workload to exchange short-lived proof for a token to access resources. For example, OIDC federation and a provider's Security Token Service (STS) may be used; details depend on the platform.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```mermaid
 sequenceDiagram
-    participant P as Pipeline CI/CD
-    participant I as Issuer tin cậy
+    participant P as CI/CD Pipeline
+    participant I as Trusted Issuer
     participant S as Token service / STS
     participant R as Artifact registry
 
-    P->>I: Yêu cầu bằng chứng workload
-    I-->>P: Token có subject, audience, expiry
-    P->>S: Đổi token theo trust policy
-    S->>S: Kiểm issuer, signature, audience, claims
-    S-->>P: Credential ngắn hạn, quyền giới hạn
-    P->>R: Tải artifact bằng credential
-    R->>R: Kiểm quyền theo resource/action
-    R-->>P: Kết quả
+    P->>I: Request workload proof
+    I-->>P: Token with subject, audience, expiry
+    P->>S: Exchange token per trust policy
+    S->>S: Verify issuer, signature, audience, claims
+    S-->>P: Short-lived, scoped credential
+    P->>R: Pull artifact with credential
+    R->>R: Check resource/action permissions
+    R-->>P: Result
 ```
 
-Nhờ đó, pipeline có thể thực hiện công việc mà không cần mang theo một khóa cloud tồn tại hàng tháng. Tuy nhiên federation chỉ an toàn khi **trust policy đủ chặt**: phải ràng buộc đúng issuer, audience, repository/project, môi trường hoặc chủ thể workload theo thông tin đáng tin cậy mà issuer thực sự cung cấp.
+This allows the pipeline to perform its job without carrying a cloud key that lives for months. However, federation is only secure when the **trust policy is sufficiently strict**: it must constrain the exact issuer, audience, repository/project, environment, or workload subject based on trustworthy claims genuinely guaranteed by the issuer.
 
-Ví dụ, chỉ tin mọi token từ một issuer CI/CD mà không giới hạn pipeline nào được đại diện cho production có thể cho phép workload không mong muốn nhận quyền production.
+For instance, trusting every token from a CI/CD issuer without restricting which pipeline may represent production could allow an unintended workload to obtain production privileges.
 
-### 5.4. SPIFFE/SPIRE và service identity
+### 5.4. SPIFFE/SPIRE and Service Identity
 
-Trong một số kiến trúc phân tán, **SPIFFE** cung cấp mô hình định danh workload có dạng URI (SPIFFE ID) và các tài liệu chứng thực tương ứng; **SPIRE** là một triển khai có thể cấp và quản lý danh tính workload dựa trên việc xác minh workload/agent.
+In some distributed architectures, **SPIFFE** defines a URI-based workload identity model (SPIFFE ID) and corresponding verifiable identity documents; **SPIRE** is an implementation that can issue and manage workload identities based on workload/agent attestation.
 
-Ví dụ định danh minh họa:
+Illustrative identity example:
 
 ```text
 spiffe://example.internal/ns/payments/sa/billing-worker
 ```
 
-Dạng này giúp biểu diễn workload bằng danh tính độc lập với IP tạm thời. Tuy nhiên, việc một workload nhận được SPIFFE ID phải dựa trên cơ chế attestation và chính sách đăng ký; chỉ tự khai báo một URI không tạo ra danh tính đáng tin cậy. Hệ thống nhận vẫn phải áp dụng authorization policy với danh tính đó.
+This format represents a workload with an identity independent of ephemeral IP addresses. However, receiving a SPIFFE ID must rely on attestation mechanisms and registration policies; self-asserting a URI does not create a trusted identity. Receiving systems must still enforce authorization policies against that identity.
 
-## 6. Vòng đời định danh máy: tương ứng Joiner–Mover–Leaver
+## 6. Machine Identity Lifecycle: Mapping to Joiner–Mover–Leaver
 
-Mô hình **Joiner–Mover–Leaver (JML)** trong IAM thường được giới thiệu bằng sự kiện nhân sự. Với danh tính máy, có thể áp dụng tư duy tương tự, nhưng **nguồn phát sinh sự kiện** là vòng đời ứng dụng, workload, thiết bị, hợp đồng tích hợp hoặc hạ tầng.
+The **Joiner–Mover–Leaver (JML)** model in IAM is typically introduced using HR events. For machine identities, the same thinking applies, except the **event triggers** come from the lifecycle of applications, workloads, devices, integration contracts, or infrastructure.
 
-| Giai đoạn | Sự kiện ở machine identity | Tác vụ chính |
+| Stage | Machine Identity Event | Key Tasks |
 |---|---|---|
-| **Joiner / Onboard** | Dịch vụ được đăng ký, thiết bị được đưa vào sử dụng, integration được phê duyệt. | Xác minh workload/owner; tạo principal; cấp credential hoặc thiết lập federation; cấp quyền tối thiểu. |
-| **Active / Operate** | Workload hoạt động bình thường. | Giám sát sử dụng; gia hạn token/chứng chỉ; rotation khi đến hạn; ghi audit và rà soát quyền. |
-| **Mover / Change** | Dịch vụ đổi môi trường, di chuyển cluster, thay trách nhiệm hoặc tích hợp thêm API. | Tính lại quyền; thay trust/attribute; cấp quyền mới cần thiết và thu hồi quyền cũ. |
-| **Suspended / Incident** | Workload có dấu hiệu bị xâm nhập hoặc chưa xác minh được owner. | Tạm khóa, revoke credential/phiên theo khả năng; đánh giá ảnh hưởng. |
-| **Leaver / Offboard** | Dịch vụ bị hủy, job ngừng chạy, thiết bị thanh lý, integration kết thúc. | Chặn xác thực; thu hồi vai trò, token/khóa/chứng chỉ; dọn phụ thuộc và xác nhận không còn truy cập. |
-| **Retained / Archived** | Chỉ còn hồ sơ phục vụ vận hành/kiểm toán. | Giữ thông tin cần thiết theo chính sách; không còn quyền truy cập. |
+| **Joiner / Onboard** | Service registered, device placed into use, integration approved. | Verify workload/owner; create principal; issue credentials or configure federation; grant least privilege. |
+| **Active / Operate** | Workload operates normally. | Monitor usage; renew tokens/certificates; rotate on schedule; log audits and review permissions. |
+| **Mover / Change** | Service changes environment, migrates clusters, changes responsibilities, or integrates additional APIs. | Recompute permissions; update trust/attributes; grant needed new permissions and revoke old ones. |
+| **Suspended / Incident** | Workload shows signs of compromise or lacks a verified owner. | Suspend access, revoke credentials/sessions where supported; assess impact. |
+| **Leaver / Offboard** | Service decommissioned, job retired, device disposed, integration terminated. | Block authentication; revoke roles, tokens/keys/certificates; clean up dependencies and confirm access removal. |
+| **Retained / Archived** | Only records remain for operations/audit. | Retain necessary records per policy; no remaining access rights. |
 
-### 6.1. Joiner: chứng minh workload có thật và có chủ sở hữu
+### 6.1. Joiner: Proving the Workload Exists and Has an Owner
 
-Khi tạo một định danh máy, cần trả lời:
+When creating a machine identity, the following questions must be answered:
 
-1. Workload nào yêu cầu danh tính? Có mã ứng dụng hoặc đối tượng triển khai được quản lý hay không?
-2. Nhóm nào chịu trách nhiệm về bảo mật và vận hành của danh tính?
-3. Danh tính được sử dụng ở môi trường `dev`, `staging` hay `prod`? Có thực sự cần truy cập liên môi trường?
-4. Cần thực hiện **hành động cụ thể** nào trên tài nguyên nào?
-5. Sử dụng phương thức chứng thực nào, ai có thể phát hành hoặc truy xuất credential?
-6. Khi nào danh tính cần rà soát hoặc tự động hết hiệu lực?
+1. Which workload is requesting the identity? Is there a managed application code or deployment object?
+2. Which team is accountable for the security and operation of the identity?
+3. Is the identity used in `dev`, `staging`, or `prod`? Is cross-environment access genuinely needed?
+4. What **specific actions** on which resources are required?
+5. Which authentication method is used, and who can issue or retrieve credentials?
+6. When must the identity be reviewed or automatically expire?
 
-Thông tin tối thiểu trong inventory có thể biểu diễn như sau (YAML minh họa về dữ liệu quản trị, **không phải schema IAM chung**):
+Minimum inventory metadata can be represented as follows (illustrative YAML for governance data, **not a universal IAM schema**):
 
 ```yaml
 identityId: svc-inventory-sync-prod
@@ -211,7 +211,7 @@ application: inventory-sync
 environment: production
 ownerTeam: supply-platform
 technicalContact: platform-oncall
-purpose: "Đồng bộ tồn kho sang dịch vụ báo cáo"
+purpose: "Sync inventory to reporting service"
 authentication:
   method: workload-federation
 authorization:
@@ -223,42 +223,42 @@ lifecycle:
   state: ACTIVE
 ```
 
-Trường owner cần phản ánh trách nhiệm hiện hành. Nếu nhóm bị giải thể hoặc hệ thống chuyển chủ, cần chuyển ownership chính thức. Không nên dùng email cá nhân làm thông tin owner duy nhất cho danh tính tồn tại lâu dài.
+The owner field must reflect current accountability. If a team is dissolved or a system changes hands, ownership must be formally transferred. Personal email addresses should not serve as the sole owner record for long-lived identities.
 
-### 6.2. Mover: giảm quyền khi hệ thống thay đổi
+### 6.2. Mover: Reducing Privileges When Systems Evolve
 
-Giả sử một job từng đọc trực tiếp dữ liệu nhạy cảm, sau đó kiến trúc chuyển sang nhận dữ liệu đã được làm sạch qua một API mới. Cập nhật Mover đúng nghĩa là:
+Suppose a job previously read sensitive data directly, and the architecture later shifts to consuming sanitized data via a new API. A proper Mover update means:
 
-- Cấp quyền gọi API mới theo chính sách.
-- Thu hồi quyền đọc trực tiếp cơ sở dữ liệu cũ.
-- Xóa các credential cũ hoặc quyền cloud không còn sử dụng.
-- Thay trust policy khi workload chuyển sang nền tảng/cluster khác.
-- Đối soát rằng tài nguyên cũ thực sự từ chối yêu cầu từ danh tính đó.
+- Granting permission to call the new API per policy.
+- Revoking old direct read permissions on the database.
+- Deleting unused legacy credentials or cloud permissions.
+- Updating trust policies when the workload moves to a different platform/cluster.
+- Reconciling to confirm the old resource genuinely denies requests from that identity.
 
-Nếu chỉ cấp thêm quyền mà không rà soát quyền cũ, tài khoản máy sẽ tích lũy **quyền tồn dư (residual access)** tương tự tài khoản nhân viên.
+Simply adding new permissions without reviewing old ones causes machine accounts to accumulate **residual access**, just like employee accounts.
 
-Trong mô hình **RBAC**, thay đổi có thể là gỡ role `db-reader`, cấp role `api-publisher`. Trong **ABAC**, quyền còn phụ thuộc nhãn môi trường, namespace, workload type, owner hoặc mức nhạy cảm tài nguyên. Các thuộc tính phải được lấy từ nguồn tin cậy, tránh cho workload tự tùy ý khai báo một nhãn được dùng để cấp quyền.
+In **RBAC**, the change might involve removing the `db-reader` role and granting `api-publisher`. In **ABAC**, access also depends on environment labels, namespace, workload type, owner, or resource sensitivity. Attributes must come from a trusted source rather than allowing a workload to arbitrarily self-declare labels used for authorization.
 
-### 6.3. Leaver: ngừng dịch vụ không đồng nghĩa đã thu hồi định danh
+### 6.3. Leaver: Stopping a Service Does Not Mean the Identity Is Revoked
 
-Khi một dịch vụ bị xóa khỏi cluster, service account hoặc khóa API có thể vẫn tồn tại ở nhà cung cấp dịch vụ bên ngoài. Ngược lại, một principal có thể bị xóa nhưng các khóa được sao chép trước đó vẫn có tác dụng trong hệ thống không liên kết trạng thái.
+When a service is deleted from a cluster, its service account or API key may still exist in external service providers. Conversely, a principal may be deleted while previously copied keys continue working in systems without synchronized state.
 
-Một luồng Leaver đáng tin cậy nên:
+A reliable Leaver flow should:
 
-1. Nhận sự kiện ngừng sử dụng từ nguồn quản trị dịch vụ/workload hoặc quyết định của owner.
-2. Chặn việc cấp **credential mới** cho danh tính đó, vô hiệu hóa trust hoặc account khi cần.
-3. Thu hồi quyền trên từng ứng dụng đích; revoke/expire credential đang tồn tại theo cơ chế hỗ trợ.
-4. Kiểm tra khả năng truy cập qua API key, refresh token, chứng chỉ, secret hoặc tài khoản cục bộ.
-5. Ghi nhận kết quả theo từng hệ thống; tạo tác vụ khắc phục cho trường hợp thất bại.
-6. Lưu bằng chứng và dọn các tài nguyên không còn sử dụng theo chính sách.
+1. Receive the decommission event from the service/workload governance source or owner decision.
+2. Block issuance of **new credentials** for that identity, disabling trust bindings or accounts as needed.
+3. Revoke permissions in each target application; revoke/expire existing credentials as supported.
+4. Check access paths via API keys, refresh tokens, certificates, secrets, or local accounts.
+5. Record outcomes per system; create remediation tasks for failures.
+6. Archive evidence and clean up unused resources per policy.
 
-Với chứng chỉ/token **chưa thể thu hồi tức thì**, cần chú ý thời gian hết hạn còn lại và khả năng chặn tại resource server/gateway. Thời gian sống ngắn giảm cửa sổ rủi ro, nhưng không thay thế chính sách từ chối truy cập ở hệ thống đích khi yêu cầu khẩn cấp.
+For certificates/tokens that **cannot be revoked immediately**, account for remaining expiration time and blocking capabilities at the resource server/gateway. Short lifetimes reduce the window of exposure, but do not replace explicit access denial at the target system during urgent incidents.
 
-## 7. Quản lý quyền: least privilege, RBAC, ABAC và quyền đặc biệt
+## 7. Permission Management: Least Privilege, RBAC, ABAC, and Privileged Access
 
-Trong quản lý định danh máy, **least privilege** không có nghĩa “cấp ít role nhất có thể” theo số lượng; nó có nghĩa chỉ cho phép các **hành động, tài nguyên, môi trường và thời hạn** thực sự cần.
+In machine identity management, **least privilege** does not mean "grant the fewest roles by count"; it means allowing only the **actions, resources, environments, and durations** genuinely required.
 
-Một policy đơn giản mang tính minh họa:
+A simple illustrative policy:
 
 ```json
 {
@@ -271,145 +271,145 @@ Một policy đơn giản mang tính minh họa:
 }
 ```
 
-Đây là **JSON mô tả chính sách khái niệm**, không phải cú pháp cấu hình chung cho AWS, Azure, Google Cloud hoặc một cổng API cụ thể. Trong hệ thống thật, cần ánh xạ từng thành phần vào ngôn ngữ policy và cơ chế thực thi của sản phẩm đang sử dụng.
+This is **conceptual policy JSON**, not universal configuration syntax for AWS, Azure, Google Cloud, or any specific API gateway. In production systems, each component must map to the policy language and enforcement mechanisms of the target platform.
 
 ### 7.1. RBAC
 
-**Role-Based Access Control (RBAC)** phù hợp khi nhiều workload có cùng nhiệm vụ. Ví dụ role `report-writer` chỉ có quyền tạo báo cáo trong khu vực được giao. Role có thể được gán cho từng principal của job hoặc dịch vụ.
+**Role-Based Access Control (RBAC)** works well when multiple workloads share the same responsibilities. For example, a `report-writer` role grants permission only to generate reports in an assigned area. Roles can be assigned to individual job or service principals.
 
-Cần tránh cấp role quản trị toàn hệ thống chỉ để thực hiện một thao tác dữ liệu; cũng tránh dùng chung một role quá rộng cho cả workload sản xuất và thử nghiệm.
+Avoid granting system-wide administrative roles just to perform a single data operation; also avoid sharing an overly broad role across both production and test workloads.
 
 ### 7.2. ABAC
 
-**Attribute-Based Access Control (ABAC)** bổ sung điều kiện từ thuộc tính chủ thể và tài nguyên: `environment=prod`, `namespace=payments`, `dataClassification=internal` hoặc region được phép. Ví dụ, pipeline staging không được triển khai bản phát hành production dù cùng mang role “deployer”.
+**Attribute-Based Access Control (ABAC)** adds conditions from subject and resource attributes: `environment=prod`, `namespace=payments`, `dataClassification=internal`, or allowed region. For example, a staging pipeline must not deploy a production release even if both hold a "deployer" role.
 
-Vì các thuộc tính ảnh hưởng trực tiếp tới quyết định quyền, hệ thống phải xác định **ai được gắn thuộc tính và xác minh nó**, đặc biệt khi thuộc tính xuất phát từ token hoặc metadata của nền tảng triển khai.
+Because attributes directly affect access decisions, the system must establish **who is authorized to attach and verify them**, especially when attributes originate from tokens or deployment platform metadata.
 
-### 7.3. JIT và quyền đặc quyền
+### 7.3. JIT and Privileged Access
 
-Các tác vụ đặc biệt như chạy migration production, khôi phục dữ liệu hoặc quản trị cluster nên có quyền **Just-in-Time (JIT)**: cấp có thời hạn, kèm phê duyệt/ràng buộc tương ứng và tự hết hạn. Nếu bắt buộc phải dùng tài khoản đặc quyền lâu dài, cần tăng kiểm soát credential, scope, phiên truy cập và audit.
+Special tasks such as running production migrations, restoring data, or administering clusters should use **Just-in-Time (JIT)** access: time-bound grants with appropriate approvals/constraints that expire automatically. If long-lived privileged accounts are unavoidable, strengthen controls around credentials, scope, access sessions, and auditing.
 
-Một danh tính máy chỉ nên có quyền đại diện công việc của chính nó; không nên được “mượn” để vượt qua kiểm soát quyền người dùng hay quy trình phê duyệt.
+A machine identity should hold only the permissions needed for its own workload; it must not be "borrowed" to bypass user access controls or approval workflows.
 
-## 8. Ví dụ thực tế: pipeline CI/CD triển khai staging
+## 8. Practical Example: CI/CD Pipeline Deploying to Staging
 
-Giả sử một repository có pipeline tự động triển khai ứng dụng thử nghiệm. Mục tiêu là cho pipeline đẩy bản phát hành lên môi trường staging mà không lưu khóa quản trị cloud dài hạn trong biến môi trường.
+Suppose a repository has an automated pipeline deploying a test application. The goal is to let the pipeline push releases to staging without storing long-lived cloud admin keys in environment variables.
 
-**Bước 1 — Đăng ký:** đội nền tảng ghi nhận identity `ci-release-staging`, ứng dụng, owner, repository/workflow hợp lệ và môi trường staging.
+**Step 1 — Registration:** The platform team registers identity `ci-release-staging`, its application, owner, valid repository/workflow, and the staging environment.
 
-**Bước 2 — Thiết lập trust:** token service chỉ chấp nhận bằng chứng OIDC từ issuer CI/CD đã xác minh; trust policy giới hạn đúng repository, workflow và môi trường staging theo claims có thể tin cậy.
+**Step 2 — Trust Setup:** The token service accepts OIDC proof only from the verified CI/CD issuer; the trust policy restricts to the exact repository, workflow, and staging environment using trustworthy claims.
 
-**Bước 3 — Cấp quyền:** principal nhận role chỉ cho phép đẩy artifact và cập nhật tài nguyên staging cần thiết, không có quyền chạm production.
+**Step 3 — Authorization:** The principal receives a role allowing only artifact uploads and updates to necessary staging resources, with zero access to production.
 
-**Bước 4 — Thực thi:** mỗi lần pipeline chạy, nó lấy token từ issuer, đổi lấy credential ngắn hạn và thực hiện deployment. Tất cả hành động được gắn với principal cùng thông tin phiên chạy thích hợp.
+**Step 4 — Execution:** On each run, the pipeline fetches a token from the issuer, exchanges it for short-lived credentials, and executes the deployment. All actions are attributed to the principal along with appropriate run context.
 
-**Bước 5 — Mover:** khi chuyển sang công cụ CI/CD khác hoặc đổi workflow, đội nền tảng cập nhật trust và thu hồi quyền của đường cũ.
+**Step 5 — Mover:** When migrating to another CI/CD tool or changing workflows, the platform team updates trust rules and revokes permissions for the old path.
 
-**Bước 6 — Leaver:** khi pipeline bị hủy, trust cũ và role liên quan bị vô hiệu hóa; kiểm tra không còn token/credential đang sử dụng trái chính sách.
+**Step 6 — Leaver:** When the pipeline is retired, the old trust and associated roles are disabled; verification ensures no tokens or credentials remain in unauthorized use.
 
-Điều khác biệt với giải pháp lưu một API key tĩnh là **mỗi lần chạy được chứng thực bằng ngữ cảnh workload** và credential có thời hạn ngắn. Tuy nhiên, bảo mật vẫn phụ thuộc vào chính sách issuer, cấu hình trust, quyền thao tác và khả năng kiểm tra các giao dịch thực tế.
+Unlike storing a static API key, **every run is attested by workload context** and credentials are short-lived. However, security still depends on issuer policy, trust configuration, operational permissions, and verification of actual transactions.
 
-## 9. Phối hợp IdP, SSO, SCIM và hệ thống danh tính máy
+## 9. Coordinating IdP, SSO, SCIM, and Machine Identity Systems
 
-Trong IAM lifecycle, các cơ chế dành cho người dùng có thể liên quan đến machine identity nhưng không mặc nhiên quản lý được mọi workload.
+In the IAM lifecycle, user-oriented mechanisms may intersect with machine identities but do not automatically manage every workload.
 
-| Cơ chế | Liên hệ với định danh máy | Giới hạn cần hiểu |
+| Mechanism | Relevance to Machine Identity | Limitations to Understand |
 |---|---|---|
-| **IdP** | Có thể lưu application/client principal, phát hành token hoặc thiết lập liên kết danh tính. | Cần xác định IdP nào có quyền cấp token cho workload và principal nào ở hệ thống đích. |
-| **SSO** | Chủ yếu hỗ trợ đăng nhập tương tác của người dùng qua SAML/OIDC; đôi khi cùng hạ tầng IdP phục vụ ứng dụng. | SSO cho nhân viên không tự giải quyết xác thực của pipeline hoặc service-to-service. |
-| **SCIM** | Có thể quản lý vòng đời đối tượng tài khoản/nhóm ở ứng dụng nếu hai bên hỗ trợ luồng tương ứng. | SCIM không phải giao thức phổ quát để cấp workload identity, rotation secret hay revoke token đang lưu hành. |
-| **RBAC/ABAC** | Áp dụng quyền và điều kiện truy cập cho principal máy. | Cần nguồn thuộc tính đáng tin cậy và readback quyền thực tế. |
-| **PKI/mTLS** | Chứng thực thiết bị/dịch vụ qua chứng chỉ và khóa riêng. | Quản lý chứng chỉ, khóa, trust, expiry và thu hồi là phần riêng của lifecycle. |
-| **IGA / Governance** | Quản lý owner, approval, review, SoD, ngoại lệ và bằng chứng. | Công cụ chỉ hiệu quả khi inventory machine identity được cập nhật. |
+| **IdP** | Can store application/client principals, issue tokens, or establish identity links. | Must specify which IdP is authorized to issue workload tokens and which principal applies at targets. |
+| **SSO** | Primarily supports interactive user logins via SAML/OIDC; sometimes shares IdP infrastructure with apps. | Employee SSO does not inherently solve pipeline or service-to-service authentication. |
+| **SCIM** | Can manage account/group lifecycle objects in applications where both sides support the flows. | SCIM is not a universal protocol for issuing workload identities, rotating secrets, or revoking active tokens. |
+| **RBAC/ABAC** | Applies permissions and access conditions to machine principals. | Requires trusted attribute sources and readback of effective permissions. |
+| **PKI/mTLS** | Authenticates devices/services via certificates and private keys. | Certificate, key, trust, expiration, and revocation management form a separate lifecycle track. |
+| **IGA / Governance** | Manages owners, approvals, reviews, SoD, exceptions, and evidence. | Tools are only effective when the machine identity inventory is kept current. |
 
-Một ứng dụng có thể dùng SSO cho nhân viên, đồng thời dùng OAuth client credentials hoặc workload federation cho API. Hai loại danh tính phải được phân quyền và kiểm toán rõ ràng để tránh một service account có thể impersonate người dùng tùy ý.
+An application may use SSO for employees while using OAuth client credentials or workload federation for APIs. Both identity types must be authorized and audited distinctly so a service account cannot arbitrarily impersonate a human user.
 
-## 10. Kiểm kê, giám sát và kiểm toán định danh máy
+## 10. Inventory, Monitoring, and Auditing of Machine Identities
 
-Muốn thu hồi được danh tính máy, trước tiên phải **biết nó tồn tại**. Inventory nên tổng hợp từ service catalog, tài khoản cloud, secrets manager, certificate authority, IdP, CI/CD, API gateway, cluster và hệ thống ứng dụng. Mỗi bản ghi cần có:
+To revoke a machine identity, you must first **know it exists**. Inventory should aggregate from service catalogs, cloud accounts, secrets managers, certificate authorities, IdPs, CI/CD, API gateways, clusters, and application systems. Each record should include:
 
-- Định danh/principal và mọi account hoặc credential có liên quan.
-- Loại workload, ứng dụng, môi trường và owner chịu trách nhiệm.
-- Mục đích nghiệp vụ, quyền được cấp, tài nguyên và điểm thực thi.
-- Phương thức chứng thực, nơi quản lý credential, issuer và kỳ hạn.
-- Ngày cấp, lần sử dụng cuối (nếu đo được), ngày review/rotation và thời hạn.
-- Trạng thái vòng đời, yêu cầu/phê duyệt, sự kiện thu hồi và kết quả đối soát.
+- Identifier/principal and all associated accounts or credentials.
+- Workload type, application, environment, and accountable owner.
+- Business purpose, granted permissions, target resources, and enforcement points.
+- Authentication method, credential management location, issuer, and validity period.
+- Issuance date, last used timestamp (if measurable), review/rotation dates, and expiration.
+- Lifecycle state, requests/approvals, revocation events, and reconciliation results.
 
-**Không đưa giá trị bí mật thực tế vào inventory hay audit log.** Chỉ lưu metadata tham chiếu đến vault hoặc trình quản lý chứng chỉ, fingerprint/ID phù hợp và thông tin phục vụ truy vết.
+**Never place actual secret values into inventory records or audit logs.** Store only metadata references to the vault or certificate manager, appropriate fingerprints/IDs, and traceability details.
 
-### 10.1. Các câu hỏi kiểm toán quan trọng
+### 10.1. Key Audit Questions
 
-1. Danh tính `svc-x` do ai chịu trách nhiệm và vì sao còn hoạt động?
-2. Quyền thực tế có vượt quá policy mục tiêu không?
-3. Có service account nào không được sử dụng trong thời gian dài nhưng vẫn có quyền nhạy cảm?
-4. Credential nào đã quá hạn rotation, hết hạn hoặc phát hành không đúng nguồn?
-5. Có danh tính nào gắn với dự án, dịch vụ hoặc nhà thầu đã ngừng hoạt động?
-6. Một sự kiện Leaver đã thực sự chặn quyền ở tất cả target hay mới tạo yêu cầu?
-7. Có sự kiện truy cập nào sử dụng credential của dịch vụ từ môi trường hoặc phạm vi bất thường?
+1. Who is accountable for identity `svc-x`, and why is it still active?
+2. Do effective permissions exceed the target policy?
+3. Are there service accounts unused for a long time that still retain sensitive permissions?
+4. Which credentials are overdue for rotation, expired, or issued from an unapproved source?
+5. Are any identities tied to decommissioned projects, services, or contractors?
+6. Did a Leaver event actually block access across all targets, or merely create a request?
+7. Are there access events using a service credential from an unusual environment or scope?
 
-### 10.2. Một số chỉ số vận hành
+### 10.2. Operational Metrics
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 |---|---|
-| **Owned identity coverage** | Tỷ lệ danh tính máy có owner và purpose hợp lệ. |
-| **Credential age / expiry exposure** | Số credential dài hạn, sắp hết hạn hoặc quá kỳ rotation. |
-| **Overprivileged principal count** | Số danh tính bị xác định có quyền vượt nhu cầu hiện hành. |
-| **Orphan machine identity count** | Số danh tính không còn gắn với workload hoặc owner hợp lệ. |
-| **Offboarding latency** | Thời gian từ khi dịch vụ ngừng sử dụng đến lúc quyền thực tế bị chặn. |
-| **Reconciliation coverage** | Tỷ lệ hệ thống đích có thể đối soát quyền và trạng thái thật. |
-| **Failed revocation tasks** | Số tác vụ thu hồi thất bại hoặc chưa có bằng chứng hoàn tất. |
+| **Owned identity coverage** | Percentage of machine identities with a valid owner and business purpose. |
+| **Credential age / expiry exposure** | Count of long-lived, expiring, or overdue-for-rotation credentials. |
+| **Overprivileged principal count** | Count of identities identified with permissions exceeding current need. |
+| **Orphan machine identity count** | Count of identities no longer linked to a valid workload or owner. |
+| **Offboarding latency** | Time from service retirement until access is actually blocked. |
+| **Reconciliation coverage** | Percentage of target systems where actual permissions and state can be reconciled. |
+| **Failed revocation tasks** | Count of revocation tasks that failed or lack completion evidence. |
 
-Một cảnh báo như “chứng chỉ còn 7 ngày sẽ hết hạn” là tín hiệu vận hành hữu ích; một phát hiện “principal production không có owner” là vấn đề governance. Cả hai thuộc cùng vòng đời danh tính máy, nhưng cách xử lý khác nhau.
+An alert like "certificate expires in 7 days" is a useful operational signal; a finding like "production principal has no owner" is a governance issue. Both belong to the machine identity lifecycle, but require different handling.
 
-## 11. Rotation và xử lý sự cố credential
+## 11. Credential Rotation and Incident Response
 
-**Rotation** là thay thế credential bằng credential mới. **Revocation** là làm cho credential hoặc quyền không còn được chấp nhận. **Deprovisioning** là thu hồi account/quyền khi danh tính không còn được phép hoạt động. Ba thao tác này liên quan nhưng không đồng nghĩa.
+**Rotation** replaces an existing credential with a new one. **Revocation** renders a credential or permission no longer acceptable. **Deprovisioning** removes accounts/entitlements when an identity is no longer authorized to operate. These three operations are related but not synonymous.
 
-Ví dụ khi một API key bị nghi lộ:
+Example when an API key is suspected of compromise:
 
-1. Xác định identity, owner, hệ thống đích và phạm vi quyền mà khóa đang đại diện.
-2. Đánh giá nguy cơ tiếp diễn; khi cần chặn ngay, revoke khóa hoặc hạn chế quyền trực tiếp tại hệ thống đích.
-3. Cấp credential thay thế cho workload hợp lệ qua kênh an toàn.
-4. Cập nhật ứng dụng sử dụng credential mới, xác minh chức năng và kiểm tra dấu hiệu sử dụng trái phép.
-5. Tìm tất cả bản sao của khóa cũ; cập nhật chính sách để giảm nguy cơ tái diễn.
-6. Lưu diễn biến và kết quả kiểm chứng theo quy trình ứng phó sự cố.
+1. Identify the identity, owner, target systems, and permission scope the key represents.
+2. Assess ongoing risk; when immediate blocking is required, revoke the key or restrict permissions directly at the target system.
+3. Issue a replacement credential to the legitimate workload over a secure channel.
+4. Update the application to use the new credential, verify functionality, and inspect logs for unauthorized usage.
+5. Locate all copies of the old key; update policies to reduce recurrence risk.
+6. Document the timeline and verification results per incident response procedures.
 
-Nếu khóa cũ được phát hành cho nhiều dịch vụ dùng chung, việc thu hồi có thể làm gián đoạn hàng loạt. Đây là lý do cần **tách identity và credential theo workload/ứng dụng**, thay vì gom nhiều hệ thống dưới một khóa chung.
+If the old key was shared across multiple services, revoking it can cause widespread outages. This is why **identities and credentials must be separated per workload/application** instead of grouping many systems under one shared key.
 
-Với credential có vòng đời ngắn, rủi ro từ một lần lộ thường bị giới hạn theo thời hạn, nhưng token vẫn có thể bị lạm dụng cho tới khi hết hiệu lực nếu hệ thống đích không hỗ trợ chặn sớm. Vì vậy cần phối hợp **TTL hợp lý, kiểm soát quyền, phát hiện bất thường và phương án thu hồi**.
+With short-lived credentials, exposure from a single leak is bounded by lifetime, though a token can still be abused until expiry if the target system lacks early revocation. Therefore, combine **reasonable TTLs, permission controls, anomaly detection, and revocation plans**.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Dùng tài khoản nhân viên cho automation. | Khi nhân viên đổi việc/nghỉ việc, job dễ hỏng hoặc tiếp tục có quyền cá nhân. | Dùng principal kỹ thuật riêng với owner theo nhóm. |
-| Chia sẻ một service account toàn hệ thống. | Khó truy trách nhiệm và phạm vi sự cố lớn. | Tách danh tính theo ứng dụng, môi trường và mục đích. |
-| Lưu client secret/API key trong repository. | Secret có thể bị sao chép, rò rỉ lâu dài. | Dùng vault; ưu tiên federation/credential ngắn hạn khi khả thi. |
-| Gán role admin để “cho chắc chạy được”. | Workload bị xâm nhập có thể làm nhiều việc ngoài nhiệm vụ. | Xác định action/resource cụ thể, áp dụng least privilege. |
-| Chỉ đổi secret mà không kiểm tra quyền. | Identity vẫn giữ quyền tồn dư. | Rà soát authorization policy cùng lịch rotation. |
-| Chỉ xóa Pod/server khi ngừng dịch vụ. | Principal, cert, token và account ở hệ thống khác còn tồn tại. | Workflow Leaver xuyên các target và xác minh readback. |
-| Chỉ tin vào danh sách tài khoản IdP. | Bỏ sót cloud principal, certificates, local accounts và API keys. | Kiểm kê từ nhiều nguồn, đối soát định kỳ. |
-| Không kiểm tra audience/issuer/trust claims. | Workload ngoài phạm vi có thể được cấp token không mong muốn. | Ràng buộc chính xác chính sách tin cậy. |
-| Không có chủ sở hữu hoặc ngày rà soát. | Identity bị bỏ quên và trở thành quyền tồn dư. | Bắt buộc owner, purpose, trạng thái và review/expiry. |
+| Using an employee account for automation. | When the employee transfers or leaves, jobs break or retain personal privileges. | Use dedicated technical principals with team-based ownership. |
+| Sharing one service account system-wide. | Hard to attribute actions and large blast radius. | Separate identities by application, environment, and purpose. |
+| Storing client secrets/API keys in repositories. | Secrets get copied and remain leaked long-term. | Use a vault; prefer federation/short-lived credentials where feasible. |
+| Granting admin roles "to make sure it works." | A compromised workload can act far beyond its duties. | Define specific actions/resources and enforce least privilege. |
+| Rotating secrets without reviewing permissions. | Identity retains residual privileges. | Review authorization policies alongside rotation schedules. |
+| Only deleting Pods/servers on decommissioning. | Principals, certs, tokens, and accounts in other systems persist. | Run Leaver workflows across targets and verify via readback. |
+| Relying solely on the IdP account list. | Misses cloud principals, certificates, local accounts, and API keys. | Inventory from multiple sources and reconcile periodically. |
+| Not checking audience/issuer/trust claims. | Out-of-scope workloads may obtain unintended tokens. | Strictly constrain trust policies. |
+| Lacking an owner or review date. | Identity is forgotten and becomes residual access. | Require owner, purpose, status, and review/expiry dates. |
 
-## 13. Bài tập tình huống
+## 13. Case Study Exercise
 
-Một nhóm có dịch vụ `invoice-exporter` chạy mỗi đêm. Dịch vụ sử dụng API key không hết hạn để đọc tất cả dữ liệu hóa đơn trên cả staging lẫn production. Khóa được lưu trong biến môi trường của một máy chủ dùng chung. Người tạo tích hợp đã chuyển sang bộ phận khác. Sau khi chuyển sang kiến trúc mới, job cũ không còn được sử dụng nhưng API key vẫn hoạt động.
+A team runs a nightly `invoice-exporter` service. The service uses a non-expiring API key to read all invoice data across both staging and production. The key is stored in an environment variable on a shared server. The engineer who built the integration transferred to another department. After migrating to a new architecture, the old job is no longer used, yet the API key still works.
 
-Hãy thử trả lời:
+Try answering:
 
-1. Đâu là **machine identity**, **credential**, **workload** và **owner** trong tình huống này? Thông tin nào chưa rõ?
-2. Sự kiện nào tương đương **Mover** và **Leaver**?
-3. Vì sao chỉ xóa mã nguồn/job sẽ không giải quyết đầy đủ rủi ro?
-4. Cần xác minh điều gì ở API đích để kết luận quyền đã được thu hồi?
-5. Nếu triển khai lại job, làm thế nào để giảm quyền và tránh phụ thuộc vào khóa tĩnh lâu dài?
+1. What are the **machine identity**, **credential**, **workload**, and **owner** in this scenario? Which information is unclear?
+2. Which events correspond to **Mover** and **Leaver**?
+3. Why does deleting only the source code/job fail to fully resolve the risk?
+4. What must be verified at the target API to conclude that access has been revoked?
+5. If re-implementing the job, how would you reduce privileges and avoid relying on long-lived static keys?
 
-**Gợi ý giải quyết:** nhóm cần xác minh account/principal mà API key đại diện, thiết lập owner mới để chịu trách nhiệm quyết định, đối soát việc sử dụng thực tế, thu hồi quyền và key của job cũ, xác minh API từ chối truy cập bằng credential cũ. Nếu xây dựng phiên bản mới, nên tách staging/production, cấp đúng quyền chỉ đọc tập dữ liệu cần thiết, ưu tiên credential ngắn hạn hoặc federation khi hệ thống hỗ trợ và gắn ngày rà soát.
+**Suggested solution:** The team must verify which account/principal the API key represents, assign a new owner to make decisions, reconcile actual usage, revoke permissions and the key for the old job, and confirm the API rejects requests using the old credential. If building a new version, separate staging/production, grant read-only access strictly to the required dataset, prefer short-lived credentials or federation where supported, and set a review date.
 
-## Kết luận
+## Conclusion
 
-**Định danh máy** là danh tính dùng để nhận diện và phân quyền cho dịch vụ, workload, thiết bị hay tác vụ tự động. Nó có thể gắn với service account, OAuth client, workload identity, chứng chỉ hoặc API key, nhưng cần phân biệt **bản thân danh tính** với **credential dùng để chứng minh danh tính** và **quyền mà danh tính được cấp**.
+A **machine identity** is used to identify and authorize a service, workload, device, or automated task. It may correspond to a service account, OAuth client, workload identity, certificate, or API key, but **the identity itself** must be distinguished from the **credentials used to prove it** and the **permissions granted to it**.
 
-Trong IAM lifecycle, quản lý machine identity phải trải dài từ **đăng ký, xác minh nguồn gốc, gắn owner, cấp quyền tối thiểu**, qua **rotation, thay đổi vai trò/thuộc tính và rà soát định kỳ**, đến **vô hiệu hóa, thu hồi credential/quyền và đối soát kết quả**. Tư duy Joiner–Mover–Leaver vẫn hữu ích, với sự kiện đến từ vòng đời workload thay vì chỉ từ hồ sơ nhân sự.
+In the IAM lifecycle, machine identity management must span from **registration, provenance verification, owner assignment, and least-privilege grants**, through **rotation, role/attribute updates, and periodic reviews**, to **deactivation, credential/permission revocation, and outcome reconciliation**. Joiner–Mover–Leaver thinking remains valuable, with triggers driven by the workload lifecycle rather than HR records alone.
 
-Một hệ thống được quản trị tốt có thể trả lời rõ: *định danh kỹ thuật này thuộc workload nào, ai chịu trách nhiệm, vì sao nó có quyền hiện tại, credential còn hiệu lực đến khi nào và làm sao chứng minh đã thu hồi khi không còn cần thiết?*
+A well-governed system can clearly answer: *which workload does this technical identity belong to, who is accountable, why does it hold its current permissions, when do its credentials expire, and how do we prove access was revoked when no longer needed?*

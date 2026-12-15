@@ -1,325 +1,325 @@
 # Backup administrator
 
-## 1. Vì sao quản trị backup là một vai trò đặc quyền?
+## 1. Why is backup administration a privileged role?
 
-Backup administrator là người hoặc danh tính tự động vận hành quy trình sao lưu, quản lý bản sao và hỗ trợ phục hồi cơ sở dữ liệu theo trách nhiệm được giao.
+A backup administrator is a human or automated identity that operates backup workflows, manages copies, and supports database recovery according to assigned responsibilities.
 
-Tên vai trò này không đồng nghĩa với một role kỹ thuật có cùng quyền trên mọi hệ quản trị. Có hệ thống tách riêng quyền tạo backup, đọc file backup, phục hồi, thay retention và sử dụng khóa; cũng có sản phẩm gom nhiều khả năng vào một tài khoản quản trị rộng.
+This role name does not correspond to a technical role with identical privileges across every database management system. Some systems separate privileges to create backups, read backup files, restore, change retention, and use keys; other products bundle many capabilities into a single broad administrative account.
 
-Trong Database PAM, quyền backup cần được xem xét ở cả hai chiều:
+In Database PAM, backup privileges must be examined along two dimensions:
 
-- **Bảo mật dữ liệu:** bản sao có thể chứa dữ liệu nhạy cảm, cấu trúc, cấu hình hoặc thông tin khác cần bảo vệ.
-- **Khả năng phục hồi:** thay lịch backup, xóa bản sao, làm mất chuỗi log hoặc vô hiệu hóa khóa có thể khiến tổ chức không phục hồi được khi có sự cố.
+- **Data confidentiality:** copies can contain sensitive data, structure, configuration, or other information requiring protection.
+- **Recoverability:** changing backup schedules, deleting copies, breaking log chains, or disabling keys can prevent the organization from recovering during an incident.
 
-Một tài khoản không được truy vấn trực tiếp bảng nghiệp vụ vẫn có thể có đường tiếp cận dữ liệu nếu đồng thời lấy được bản sao, sử dụng khóa cần thiết và phục hồi ở nơi mình kiểm soát. Đây là phân tích về tổ hợp khả năng, không phải khẳng định mọi quyền backup tự động cho quyền đọc plaintext.
+An account not permitted to directly query business tables can still have a path to access data if it can simultaneously obtain a copy, use the necessary keys, and restore to a location it controls. This is an analysis of combined capabilities, not an assertion that every backup privilege automatically grants plaintext read access.
 
-Do đó, “chỉ là tài khoản backup” không phải lý do để bỏ qua kiểm kê, least privilege, giám sát và thu hồi quyền.
+Therefore, "just a backup account" is not a reason to skip inventory, least privilege, monitoring, and privilege revocation.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you can:
 
-1. Phân biệt quyền tạo backup với quyền lấy bản sao, giải mã, phục hồi và xóa.
-2. Chia quyền giữa con người, agent, storage và hệ thống khóa.
-3. Thiết kế truy cập có phạm vi và thời hạn cho các tác vụ backup, restore.
-4. Thu thập bằng chứng về tính toàn vẹn và khả năng phục hồi.
-5. Đánh giá quyền phát sinh và rủi ro khi kết thúc một phiên đặc quyền.
+1. Distinguish privileges to create backups from privileges to retrieve copies, decrypt, restore, and delete.
+2. Separate privileges among humans, agents, storage, and key systems.
+3. Design scoped and time-bound access for backup and restore tasks.
+4. Collect evidence regarding integrity and recoverability.
+5. Assess resulting privileges and risks when terminating a privileged session.
 
-## 2. Bản đồ quyền từ database tới bản phục hồi
+## 2. Privilege map from database to restored copy
 
-Một luồng khái quát:
+A high-level flow:
 
 ```mermaid
 flowchart LR
-    D["Database nguồn"] --> A["Agent hoặc dịch vụ backup"]
-    A --> S["Kho lưu bản sao"]
-    K["Hệ thống khóa"] --> A
-    S --> R["Môi trường phục hồi"]
+    D["Source database"] --> A["Backup agent or service"]
+    A --> S["Backup repository"]
+    K["Key system"] --> A
+    S --> R["Recovery environment"]
     K --> R
-    R --> V["Kiểm chứng dữ liệu và dịch vụ"]
-    A --> L["Audit và catalog"]
+    R --> V["Data and service verification"]
+    A --> L["Audit and catalog"]
     S --> L
     R --> L
 ```
 
-Sơ đồ mô tả các miền quản trị cần đánh giá. Không phải mọi sản phẩm đều truyền dữ liệu hoặc dùng khóa theo đúng một kiến trúc này.
+The diagram depicts the administrative domains to evaluate. Not every product transfers data or uses keys following this exact architecture.
 
-### 2.1. Quyền ở database nguồn
+### 2.1. Privileges at the source database
 
-Tùy cơ chế backup, principal có thể cần quyền thực hiện thao tác backup, đọc dữ liệu, dùng giao thức replication hoặc gọi API dịch vụ quản lý.
+Depending on the backup mechanism, the principal may need privileges to perform backup operations, read data, use the replication protocol, or call managed service APIs.
 
-Cần xác định phạm vi là một database, một nhóm đối tượng hay toàn instance hoặc cluster. Không suy luận từ tên job rằng chỉ dữ liệu của một ứng dụng được sao lưu.
+Determine whether the scope is one database, a group of objects, or the entire instance or cluster. Do not infer from a job name that only one application's data is being backed up.
 
-### 2.2. Quyền của tiến trình thực thi
+### 2.2. Privileges of the executing process
 
-Tài khoản đăng nhập database và tài khoản hệ điều hành chạy engine hoặc agent có thể khác nhau.
+The database login account and the operating system account running the engine or agent may differ.
 
-Một thao tác có đủ quyền SQL vẫn có thể thất bại vì tiến trình thực thi không ghi được đường dẫn đích. Ngược lại, quyền hệ điều hành đọc được toàn bộ vùng dữ liệu có thể tạo đường truy cập ngoài quyền SQL đang rà soát.
+An operation with sufficient SQL privileges can still fail because the executing process cannot write to the target path. Conversely, OS privileges able to read the entire data directory can create an access path outside the SQL privileges being reviewed.
 
-### 2.3. Quyền ở kho backup
+### 2.3. Privileges at the backup repository
 
-Cần tách các khả năng:
+Separate the capabilities:
 
-- Tạo đối tượng mới.
-- Liệt kê catalog hoặc metadata.
-- Đọc và tải bản sao.
-- Ghi đè hoặc tạo phiên bản khác.
-- Xóa bản sao.
-- Thay retention, lifecycle hoặc khóa bảo vệ.
-- Chia sẻ hoặc sao chép sang miền khác.
+- Creating new objects.
+- Listing catalog or metadata.
+- Reading and downloading copies.
+- Overwriting or creating new versions.
+- Deleting copies.
+- Changing retention, lifecycle, or protection locks.
+- Sharing or replicating to another domain.
 
-“Có quyền ghi backup” phải được ánh xạ tới những permission cụ thể. Một số công cụ cần thêm quyền để kiểm tra, hoàn tất hoặc xử lý phần truyền dữ liệu chưa xong; cần cấp đúng nhu cầu, không mở rộng thành quản trị toàn kho.
+"Has backup write privilege" must be mapped to specific permissions. Some tools need additional permissions to verify, finalize, or clean up incomplete transfers; grant only what is needed rather than expanding into full repository administration.
 
-### 2.4. Quyền với khóa
+### 2.4. Privileges with keys
 
-Phải phân biệt sử dụng khóa cho hoạt động hợp lệ với quyền quản trị khóa.
+Distinguish using a key for legitimate operations from key administration privileges.
 
-Tùy kiến trúc, một công việc có thể cần mã hóa, giải mã, unwrap hoặc một cơ chế do dịch vụ thực hiện. Không mặc định mọi người chạy backup đều cần xuất hoặc quản trị vật liệu khóa.
+Depending on architecture, a job may need to encrypt, decrypt, unwrap, or rely on a service-executed mechanism. Do not assume everyone running backups needs to export or administer key material.
 
-### 2.5. Quyền ở môi trường phục hồi
+### 2.5. Privileges in the recovery environment
 
-Restore có thể cần tạo database, quản lý file, dùng khóa hoặc cấu hình dịch vụ. Những quyền đó không nên tự động đi kèm tài khoản chạy backup định kỳ.
+Restore may require creating databases, managing files, using keys, or configuring services. Those privileges should not automatically accompany accounts running scheduled backups.
 
-Một môi trường restore có quyền truy cập dữ liệu thật cũng là một môi trường chứa dữ liệu nhạy cảm, dù không phục vụ người dùng production.
+A restore environment with access to real data is also an environment containing sensitive data, even if it does not serve production users.
 
-## 3. Kiểm kê theo công việc và phương thức backup
+## 3. Inventorying by task and backup method
 
-### 3.1. Những thông tin cần biết
+### 3.1. Information needed
 
-| Nhóm thông tin | Câu hỏi cần trả lời |
+| Information group | Questions to answer |
 |---|---|
-| Nguồn | Database hoặc instance nào, môi trường nào? |
-| Phương thức | Logical export, physical backup, snapshot hay dịch vụ quản lý? |
-| Phạm vi dữ liệu | Có chứa cấu hình, tài khoản hoặc dữ liệu ngoài dự kiến không? |
-| Principal | Ai yêu cầu, agent nào chạy, danh tính nào có hiệu lực? |
-| Nơi lưu | Kho, đường dẫn hoặc recovery point nào? |
-| Mã hóa | Cơ chế nào, khóa hoặc certificate tham chiếu nào? |
-| Phụ thuộc | Có base backup, log hoặc metadata cần đi cùng không? |
-| Vòng đời | Ai quy định retention, ai được xóa, ai có quyền ngoại lệ? |
-| Phục hồi | Đích nào được phép, cần quyền và tài nguyên gì? |
-| Bằng chứng | Catalog, audit và kết quả restore test ở đâu? |
+| Source | Which database or instance, which environment? |
+| Method | Logical export, physical backup, snapshot, or managed service? |
+| Data scope | Does it include configuration, accounts, or unexpected data? |
+| Principal | Who requests, which agent runs, which identity is effective? |
+| Storage location | Which repository, path, or recovery point? |
+| Encryption | Which mechanism, which key or certificate reference? |
+| Dependencies | Are base backups, logs, or metadata required alongside? |
+| Lifecycle | Who sets retention, who can delete, who holds exception privileges? |
+| Recovery | Which targets are permitted, what privileges and resources are needed? |
+| Evidence | Where are catalog, audit, and restore test results? |
 
-Không lưu password hoặc nội dung khóa trong bảng kiểm kê.
+Do not store passwords or key contents in the inventory table.
 
-### 3.2. Logical và physical không có cùng phạm vi
+### 3.2. Logical and physical do not have the same scope
 
-Logical backup thường biểu diễn dữ liệu và cấu trúc ở mức đối tượng logic. Physical backup liên quan những file hoặc khối dữ liệu và cơ chế phục hồi của engine.
+Logical backups typically represent data and structure at the logical object level. Physical backups involve data files or blocks and the engine's recovery mechanism.
 
-Cần hiểu khả năng và giới hạn của công cụ đang dùng, bao gồm đối tượng nào được chứa, đối tượng nào không được chứa và cách tái tạo trạng thái nhất quán.
+Understand the capabilities and limitations of the tool in use, including which objects are included, which are excluded, and how a consistent state is reconstructed.
 
-Không coi một file export của một database là bản sao đầy đủ mọi thành phần phục hồi của cả hệ thống.
+Do not treat an export file of one database as a complete copy of every recovery component of the entire system.
 
-### 3.3. Snapshot không tự chứng minh tính nhất quán ứng dụng
+### 3.3. Snapshots do not automatically prove application consistency
 
-Một snapshot cần được đánh giá theo cơ chế phối hợp với database, transaction log và storage.
+A snapshot must be evaluated according to its coordination mechanism with the database, transaction logs, and storage.
 
-Cần xác định mức nhất quán được đảm bảo, những phụ thuộc phải khôi phục cùng nhau và quy trình engine sử dụng khi mở lại dữ liệu.
+Determine the guaranteed consistency level, dependencies that must be restored together, and the procedure the engine uses when reopening data.
 
-Không chỉ thấy snapshot hoàn thành rồi kết luận đã đạt mọi mục tiêu phục hồi.
+Do not merely see a snapshot complete and conclude all recovery objectives are met.
 
-### 3.4. Replication không tự thay backup
+### 3.4. Replication does not automatically replace backups
 
-Bản sao đồng bộ có thể nhận cả thay đổi sai, xóa dữ liệu hoặc tác động của sự cố logic.
+A synchronous or asynchronous replica can receive erroneous changes, deletions, or effects of logical incidents.
 
-Một hệ thống có replica vẫn cần xác định khả năng quay về trạng thái trước một sự kiện và khả năng bảo vệ các điểm phục hồi độc lập.
+A system with replicas still needs the ability to return to a state prior to an event and to protect independent recovery points.
 
-Các bản sao cần được phân tích theo miền lỗi và miền quản trị, không chỉ đếm số instance đang chạy.
+Copies must be analyzed by failure domain and administrative domain, not merely by counting running instances.
 
-## 4. Đối chiếu quyền trên hệ quản trị thực tế
+## 4. Mapping privileges on real database management systems
 
 ### 4.1. PostgreSQL base backup
 
-Tài liệu PostgreSQL mô tả pg_basebackup dùng giao thức replication và yêu cầu danh tính có quyền REPLICATION hoặc superuser, cùng điều kiện kết nối phù hợp.
+PostgreSQL documentation states that pg_basebackup uses the replication protocol and requires an identity with REPLICATION or superuser privilege, along with appropriate connection conditions.
 
-Công cụ lấy base backup ở phạm vi database cluster, không chọn riêng một bảng hoặc database như một logical export. Vì vậy, scope của principal và dữ liệu nhận được cần được đánh giá đúng với cơ chế này. [PostgreSQL — pg_basebackup](https://www.postgresql.org/docs/18/app-pgbasebackup.html).
+The tool takes a base backup at the database cluster scope, rather than selecting a single table or database like a logical export. Therefore, the principal's scope and received data must be assessed according to this mechanism. [PostgreSQL — pg_basebackup](https://www.postgresql.org/docs/18/app-pgbasebackup.html).
 
-Không cấp superuser chỉ vì đó là một phương án kỹ thuật có thể chạy công cụ. Cần đánh giá quyền tối thiểu theo phiên bản và cách triển khai thực tế.
+Do not grant superuser simply because it is a technical option that makes the tool run. Evaluate minimum privileges for the actual version and deployment.
 
 ### 4.2. SQL Server backup
 
-SQL Server có các quyền BACKUP DATABASE, BACKUP LOG và những role được cấp quyền tương ứng theo mặc định, trong đó có db_backupoperator ở cấp database.
+SQL Server provides BACKUP DATABASE, BACKUP LOG permissions, and roles granted corresponding permissions by default, including db_backupoperator at the database level.
 
-Quyền SQL và quyền truy cập file đích là hai lớp khác nhau; tài khoản dịch vụ thực thi còn cần quyền trên thiết bị hoặc thư mục backup phù hợp. [Microsoft Learn — BACKUP permissions](https://learn.microsoft.com/en-us/sql/t-sql/statements/backup-transact-sql?view=sql-server-ver17).
+SQL permissions and target file access permissions are two separate layers; the executing service account also needs permissions on the appropriate backup device or directory. [Microsoft Learn — BACKUP permissions](https://learn.microsoft.com/en-us/sql/t-sql/statements/backup-transact-sql?view=sql-server-ver17).
 
-Role backup không nên được diễn giải thành quyền restore mọi database vào mọi đích. Cần đối chiếu các điều kiện và quyền của RESTORE riêng. [Microsoft Learn — RESTORE](https://learn.microsoft.com/en-us/sql/t-sql/statements/restore-statements-transact-sql?view=sql-server-ver17).
+A backup role must not be interpreted as permission to restore any database to any target. Reconcile the conditions and permissions of RESTORE separately. [Microsoft Learn — RESTORE](https://learn.microsoft.com/en-us/sql/t-sql/statements/restore-statements-transact-sql?view=sql-server-ver17).
 
-### 4.3. Database được cloud quản lý
+### 4.3. Cloud-managed databases
 
-Với dịch vụ được quản lý, thao tác snapshot hoặc restore có thể được điều khiển bằng cloud IAM thay vì một lệnh SQL từ người vận hành.
+With managed services, snapshot or restore operations can be controlled via cloud IAM rather than an SQL command from an operator.
 
-Cần kiểm kê riêng danh tính quản trị dịch vụ, quyền đọc hoặc copy recovery point, quyền sử dụng khóa và quyền tạo instance đích.
+Separately inventory service administrative identities, permissions to read or copy recovery points, permissions to use keys, and permissions to create target instances.
 
-Không kết luận một người không có database login thì không có đường tiếp cận dữ liệu thông qua snapshot hoặc restore.
+Do not conclude that someone without a database login has no path to access data via snapshots or restores.
 
-### 4.4. Không dùng một mẫu grant chung
+### 4.4. Do not use a universal grant template
 
-Cùng tên backup administrator nhưng permission, phạm vi và hành vi có thể khác theo engine, phiên bản, công cụ và dịch vụ.
+Even under the name backup administrator, permissions, scope, and behavior vary by engine, version, tool, and service.
 
-Mẫu vai trò nội bộ cần được ánh xạ và kiểm chứng trên hệ thống đích. Không sao chép một tập quyền của hệ quản trị này sang hệ khác.
+Internal role templates must be mapped and verified on the target system. Do not copy a privilege set from one database management system to another.
 
-## 5. Phân chia trách nhiệm và tách nhiệm vụ
+## 5. Division of responsibilities and separation of duties
 
-Một mô hình phân công minh họa:
+An illustrative assignment model:
 
-| Chức năng | Quyền chính cần xem xét | Quyền không mặc định đi kèm |
+| Function | Primary privileges to consider | Privileges not included by default |
 |---|---|---|
-| Theo dõi backup | Xem trạng thái và metadata được phép | Tải dữ liệu, giải mã, xóa |
-| Chạy backup định kỳ | Đọc nguồn hoặc gọi cơ chế backup, ghi đích được duyệt | Restore tùy ý, đổi retention |
-| Quản lý lịch và chính sách | Sửa kế hoạch theo phê duyệt | Tự xuất dữ liệu hoặc vô hiệu hóa khóa |
-| Thực thi restore | Đọc bản được chọn, dùng khóa theo luồng, ghi đích được duyệt | Restore sang mọi tài khoản hoặc mạng |
-| Quản trị storage | Quản lý hạ tầng kho theo phạm vi | Tự giải mã hoặc thay yêu cầu bảo vệ dữ liệu |
-| Quản trị khóa | Quản lý vòng đời và chính sách khóa | Tự lấy mọi bản sao để đọc dữ liệu |
-| Kiểm chứng phục hồi | Kiểm tra kết quả và chỉ tiêu | Giữ bản dữ liệu thật vô thời hạn |
-| Phê duyệt xóa | Chấp thuận đúng đối tượng đủ điều kiện | Xóa toàn bộ kho hoặc sửa audit |
+| Monitor backups | View permitted status and metadata | Download data, decrypt, delete |
+| Run scheduled backups | Read source or invoke backup mechanism, write to approved target | Arbitrary restore, alter retention |
+| Manage schedules and policies | Modify plans per approval | Self-export data or disable keys |
+| Execute restores | Read selected copy, use key via flow, write to approved target | Restore to any account or network |
+| Administer storage | Manage repository infrastructure per scope | Self-decrypt or alter data protection requirements |
+| Administer keys | Manage key lifecycle and policies | Self-fetch copies to read data |
+| Verify recovery | Validate results and metrics | Retain real data copies indefinitely |
+| Approve deletions | Authorize eligible objects only | Delete entire repository or edit audit |
 
-Đây là mô hình trách nhiệm, không phải permission set có thể áp dụng trực tiếp vào sản phẩm.
+This is a responsibility model, not a permission set directly applicable to a product.
 
-### 5.1. Tách người yêu cầu và người phê duyệt
+### 5.1. Separate requester and approver
 
-Những việc như restore dữ liệu nhạy cảm ra môi trường mới, đổi retention hoặc xóa recovery point quan trọng có thể cần phê duyệt độc lập.
+Tasks such as restoring sensitive data to a new environment, altering retention, or deleting critical recovery points may require independent approval.
 
-Phê duyệt phải gắn với đúng nguồn, bản sao, đích và mục đích. Một ticket “kiểm tra backup” không tự cho phép restore production sang máy cá nhân.
+Approvals must bind to the exact source, copy, target, and purpose. A "backup check" ticket does not authorize restoring production to a personal machine.
 
-### 5.2. Kiểm tra quyền quản trị upstream
+### 5.2. Check upstream administrative privileges
 
-Tách role chỉ có ý nghĩa khi một người không dễ dàng tự cấp cả hai phía qua một đường quản trị khác.
+Separating roles only matters when one person cannot easily self-grant both sides via another administrative path.
 
-Cần xem ai sửa được:
+Check who can modify:
 
-- Nhóm có quyền backup hoặc restore.
-- Policy của kho lưu trữ.
-- Quyền sử dụng và quản trị khóa.
-- Cấu hình broker PAM.
-- Pipeline chạy backup.
-- Danh sách approver.
-- Đường audit.
+- Groups with backup or restore privileges.
+- Storage repository policies.
+- Key usage and administration permissions.
+- PAM broker configuration.
+- Backup execution pipelines.
+- Approver lists.
+- Audit paths.
 
-### 5.3. Con người và agent nên có danh tính riêng
+### 5.3. Humans and agents should have separate identities
 
-Job backup định kỳ không nên phụ thuộc credential cá nhân của một nhân viên.
+Scheduled backup jobs should not depend on an employee's personal credential.
 
-Dùng danh tính workload phù hợp giúp xác định owner, vòng đời, lịch hoạt động và phạm vi quyền. Người vận hành quản lý job bằng danh tính cá nhân được xác thực, còn agent thực thi bằng danh tính riêng được kiểm soát.
+Using an appropriate workload identity establishes owner, lifecycle, run schedule, and privilege scope. Operators manage jobs with authenticated personal identities, while agents execute with separate controlled identities.
 
-Không dùng một service account quản trị chung cho backup mọi ứng dụng nếu có thể phân chia hợp lý theo nhiệm vụ và miền dữ liệu.
+Do not use one shared administrative service account to back up all applications if responsibilities and data domains can reasonably be separated.
 
-## 6. Bản backup là một tài sản dữ liệu
+## 6. Backups are a data asset
 
-### 6.1. Phân loại theo nội dung thực tế
+### 6.1. Classify by actual contents
 
-Bản sao có thể chứa:
+A copy may contain:
 
-- Dữ liệu khách hàng và giao dịch.
-- Cấu trúc, stored procedure hoặc chức năng database.
-- Thông tin tài khoản hoặc quyền, tùy phương thức.
-- Cấu hình và metadata hệ thống.
-- Dữ liệu đã bị xóa khỏi nguồn sau thời điểm backup.
-- Những giá trị nhạy cảm mà ứng dụng đã lưu trong database.
+- Customer and transaction data.
+- Schema, stored procedures, or database functions.
+- Account or privilege information, depending on method.
+- System configuration and metadata.
+- Data deleted from the source after the backup timestamp.
+- Sensitive values stored by the application in the database.
 
-Không hạ mức bảo vệ chỉ vì file được nén, đổi đuôi hoặc không dễ mở bằng công cụ thông thường.
+Do not lower protection merely because files are compressed, renamed, or inconvenient to open with standard tools.
 
-### 6.2. Phân quyền nguồn không tự giữ nguyên trên mọi đích
+### 6.2. Source authorization does not automatically hold on every target
 
-Một bản restore có thể mang theo một phần cấu hình quyền của database, nhưng môi trường đích còn có administrator, cloud policy, mạng và credential riêng.
+A restored copy may carry part of the database's privilege configuration, but the target environment also has its own administrators, cloud policies, network, and credentials.
 
-Nếu người kiểm soát đích có khả năng quản trị dữ liệu phục hồi, không thể mặc định hạn chế truy vấn của tài khoản trên nguồn sẽ tiếp tục bảo vệ dữ liệu theo cùng cách.
+If whoever controls the target can administer the restored data, you cannot assume query restrictions on source accounts will continue protecting data the same way.
 
-Cần đánh giá quyền ở đích như một hệ thống riêng.
+Evaluate privileges at the target as a separate system.
 
-### 6.3. Masking và dữ liệu phục vụ thử nghiệm
+### 6.3. Masking and test data
 
-Nếu mục đích chỉ cần kiểm thử chức năng, cần xem có thể dùng dữ liệu tổng hợp hoặc bản đã xử lý phù hợp hay không.
+If the purpose is only functional testing, check whether synthetic data or an appropriately sanitized copy can be used.
 
-Khi phải restore dữ liệu thật để thực hiện masking, giai đoạn trước masking vẫn chứa dữ liệu nhạy cảm. Cần cô lập và giới hạn truy cập từ trước khi dữ liệu được mở.
+When real data must be restored to perform masking, the pre-masking phase still contains sensitive data. Isolate and restrict access before data becomes accessible.
 
-Không coi “sẽ masking sau” là lý do để mở rộng quyền ngay từ lúc restore.
+Do not treat "will mask later" as a reason to broaden privileges right at restore time.
 
-### 6.4. Chia sẻ, copy và liên kết tải
+### 6.4. Sharing, copying, and download links
 
-Khả năng copy backup sang kho khác hoặc tạo liên kết tải có thể mở rộng phạm vi tiếp cận dữ liệu.
+The ability to copy backups to another repository or generate download links can expand data access scope.
 
-Quyền này cần được kiểm soát riêng với quyền tạo backup. Không đưa liên kết còn hiệu lực hoặc credential truy cập kho vào ticket và log dùng chung.
+This privilege must be controlled separately from backup creation. Do not place active links or repository access credentials into shared tickets and logs.
 
-## 7. Mã hóa và vòng đời khóa
+## 7. Encryption and key lifecycle
 
-### 7.1. Mã hóa cần đi cùng phân quyền
+### 7.1. Encryption must go hand in hand with authorization
 
-Nếu một principal vừa tải được backup vừa tự sử dụng mọi khóa để giải mã ở đích tùy ý, mã hóa không tạo ra ranh giới trách nhiệm như mong muốn.
+If a single principal can both download backups and freely use any key to decrypt at an arbitrary target, encryption does not establish the intended separation boundary.
 
-Cần xác định ai được dùng khóa, cho công việc gì, với loại tài nguyên hoặc điều kiện nào mà nền tảng hỗ trợ.
+Define who can use keys, for which tasks, and with which resource types or conditions supported by the platform.
 
-Không cần cấp quyền xuất private key khi công việc chỉ cần một dịch vụ thực hiện thao tác được kiểm soát.
+Do not grant private key export permissions when the task only requires a service performing a controlled operation.
 
-### 7.2. Phải phục hồi được cả phụ thuộc khóa
+### 7.2. Key dependencies must also be recoverable
 
-SQL Server lưu ý rằng bản backup được mã hóa cần certificate hoặc asymmetric key liên quan sẵn có tại instance phục hồi; mất phụ thuộc này có thể làm bản sao không sử dụng được. Tài liệu cũng phân biệt mã hóa backup với các phụ thuộc của TDE. [Microsoft Learn — Backup encryption](https://learn.microsoft.com/en-us/sql/relational-databases/backup-restore/backup-encryption?view=sql-server-ver17).
+SQL Server notes that encrypted backups require the associated certificate or asymmetric key to be available on the restore instance; losing that dependency can render the copy unusable. The documentation also distinguishes backup encryption from TDE dependencies. [Microsoft Learn — Backup encryption](https://learn.microsoft.com/en-us/sql/relational-databases/backup-restore/backup-encryption?view=sql-server-ver17).
 
-Vì vậy, kế hoạch phục hồi cần kiểm chứng đường lấy hoặc sử dụng đúng khóa, không chỉ kiểm tra file backup còn tồn tại.
+Therefore, recovery plans must verify the path to obtain or use the right key, not merely check that the backup file exists.
 
-### 7.3. Rotation không được làm mất khả năng mở bản cũ
+### 7.3. Rotation must not break opening older copies
 
-Bản sao cũ có thể còn phụ thuộc một phiên bản khóa hoặc certificate trước đó.
+Older copies may still depend on a previous key version or certificate.
 
-Khi rotate, cần biết cơ chế có tự hỗ trợ đọc dữ liệu cũ, cần giữ phiên bản khóa nào và khi nào có thể kết thúc phụ thuộc.
+When rotating, understand whether the mechanism natively supports reading older data, which key versions must be retained, and when dependencies can end.
 
-Không xóa khóa cũ chỉ vì database đang dùng khóa mới. Cần đối chiếu các bản sao, thời hạn lưu và kết quả kiểm chứng phục hồi.
+Do not delete old keys simply because the database uses a new key. Reconcile against existing copies, retention periods, and recovery verification results.
 
-### 7.4. Khóa và bản sao không nên cùng một điểm thất bại
+### 7.4. Keys and copies should not share a single point of failure
 
-Cần phân tích trường hợp mất vùng, tài khoản, máy quản trị, vault hoặc identity provider.
+Analyze scenarios involving loss of a region, account, management host, vault, or identity provider.
 
-Giữ file backup ở nơi khác nhưng mọi phương tiện mở nó chỉ nằm trong thành phần đã mất có thể khiến phục hồi không thực hiện được.
+Keeping backup files elsewhere while every means to open them resides inside the lost component can prevent recovery.
 
-Tách miền bảo vệ cần đi cùng khả năng truy cập khẩn cấp có kiểm soát, owner và diễn tập; không đồng nghĩa sao chép khóa rộng rãi.
+Separating protection domains must be paired with controlled emergency access, ownership, and drills; it does not mean copying keys widely.
 
-## 8. Bảo vệ retention và bản sao trước hành động phá hoại
+## 8. Protecting retention and copies against destructive actions
 
-### 8.1. Xóa dữ liệu nguồn không phải rủi ro duy nhất
+### 8.1. Deleting source data is not the only risk
 
-Người có quyền quản trị backup có thể gây mất khả năng phục hồi bằng cách:
+Someone with backup administrative privileges can destroy recoverability by:
 
-- Dừng lịch hoặc bỏ nguồn khỏi kế hoạch.
-- Chuyển bản sao tới đích không được bảo vệ.
-- Rút ngắn retention.
-- Xóa base backup hoặc phần log phụ thuộc.
-- Làm mất catalog hoặc thông tin cần khôi phục.
-- Vô hiệu hóa khóa.
-- Làm đầy kho hoặc tạo lỗi khiến job mới không hoàn tất.
+- Stopping schedules or removing sources from the plan.
+- Redirecting copies to an unprotected destination.
+- Shortening retention.
+- Deleting base backups or dependent log segments.
+- Losing catalogs or recovery information.
+- Disabling keys.
+- Filling storage or inducing errors so new jobs fail to complete.
 
-Phải theo dõi cả cấu hình và kết quả, không chỉ sự kiện xóa file.
+Monitor both configuration and outcomes, not just file deletion events.
 
-### 8.2. Immutability có phạm vi cụ thể
+### 8.2. Immutability has a specific scope
 
-Một cơ chế không cho sửa hoặc xóa recovery point trong thời hạn không tự bảo đảm:
+A mechanism preventing modification or deletion of recovery points during a period does not automatically guarantee:
 
-- Backup mới vẫn được tạo.
-- Nội dung backup không bị hỏng trước khi lưu.
-- Chuỗi phục hồi đầy đủ.
-- Khóa luôn dùng được.
-- Bản sao không bị tải hoặc chia sẻ.
-- Ứng dụng phục hồi đúng.
-- Mọi miền quản trị đều bị giới hạn giống nhau.
+- New backups continue to be created.
+- Backup contents are not corrupted prior to storage.
+- The recovery chain is complete.
+- Keys remain usable.
+- Copies are not downloaded or shared.
+- The application recovers properly.
+- Every administrative domain is restricted identically.
 
-Cần đọc chính xác đối tượng được bảo vệ và những quyền quản trị có thể thay điều kiện.
+Read precisely which object is protected and which administrative privileges can alter those conditions.
 
-### 8.3. Ví dụ về chế độ khóa trên dịch vụ
+### 8.3. Example of service lock modes
 
-AWS Backup Vault Lock phân biệt Governance mode và Compliance mode. Governance mode có thể được gỡ bởi người có đủ quyền; Compliance mode sau thời gian chờ có những ràng buộc không thể thay đổi hoặc gỡ khi còn recovery point theo điều kiện dịch vụ.
+AWS Backup Vault Lock distinguishes Governance mode and Compliance mode. Governance mode can be removed by someone with sufficient permissions; Compliance mode after a grace period imposes constraints that cannot be altered or removed while recovery points exist under service conditions.
 
-Điều này cho thấy không thể chỉ ghi “đã bật khóa” rồi suy ra mọi chế độ có cùng khả năng bảo vệ. [AWS — Backup Vault Lock](https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html).
+This shows you cannot simply write "lock enabled" and assume all modes provide the same protection. [AWS — Backup Vault Lock](https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html).
 
-Khi thiết kế cần đánh giá phạm vi, thời điểm hiệu lực và retention trước khi áp dụng. Bài học này không yêu cầu thực hiện thay đổi khóa thực tế.
+When designing, evaluate scope, effective timing, and retention before applying. This lesson does not require performing live lock modifications.
 
-### 8.4. Xóa phải xét cả dependency
+### 8.4. Deletion must account for dependencies
 
-Một artifact không còn là bản mới nhất vẫn có thể cần cho chuỗi phục hồi.
+An artifact that is no longer the latest copy may still be required for a recovery chain.
 
-Quy trình xóa cần kiểm tra recovery set, các phụ thuộc, retention và các yêu cầu giữ lại đã được chủ sở hữu xác định. Không chỉ dựa vào tuổi file hoặc tên thư mục.
+Deletion workflows must check recovery sets, dependencies, retention, and owner-defined hold requirements. Do not rely solely on file age or directory names.
 
-Cleanup không phải ngoại lệ cho việc xóa rộng ngoài phạm vi đã được phê duyệt.
+Cleanup is not an exception permitting broad deletions outside approved scope.
 
-## 9. Thiết kế một job backup có kiểm soát
+## 9. Designing a controlled backup job
 
-### 9.1. Đầu vào phải ràng buộc đúng nguồn và đích
+### 9.1. Inputs must bind the right source and target
 
 ```yaml
 backup_job_reference: BACKUP-JOB-DEMO-417
@@ -352,50 +352,50 @@ ownership:
   backup_owner_reference: database-recovery-team
 ```
 
-Đây là dữ liệu quản trị minh họa. Các tên trong schema không phải permission thật của một engine hoặc cloud.
+This is illustrative governance data. The names in the schema are not real engine or cloud permissions.
 
-### 9.2. Principal chạy job chỉ nhận quyền cần thiết
+### 9.2. Job-running principal receives only needed privileges
 
-Cần ánh xạ công việc sang quyền tại database, agent, storage và khóa.
+Map the job to privileges at the database, agent, storage, and keys.
 
-Nếu công cụ cần liệt kê metadata hoặc đọc một phần để kiểm tra, cấp đúng phạm vi đã xác minh. Không gọi cấu hình “write-only” nếu thực tế có quyền đọc dữ liệu và xóa tùy ý.
+If the tool needs to list metadata or read partially for verification, grant the exact verified scope. Do not label a configuration "write-only" if it actually carries read-data and arbitrary-delete permissions.
 
-Các đường dẫn, endpoint và lựa chọn khóa phải được ràng buộc. Không để người chỉ được chạy job đổi đích thành kho cá nhân qua một tham số không kiểm tra.
+Paths, endpoints, and key selections must be constrained. Do not let someone only permitted to trigger a job redirect the target to a personal store via an unchecked parameter.
 
-### 9.3. Quản lý credential theo từng lần chạy
+### 9.3. Per-run credential management
 
-Có thể dùng credential ngắn hạn hoặc lấy bí mật qua vault theo khả năng của hệ thống.
+Short-lived credentials or vault-retrieved secrets can be used per system capabilities.
 
-Cần xác định:
+Determine:
 
-- Danh tính nào được nhận credential.
-- Credential có quyền gì và đích nào.
-- Thời hạn có phù hợp công việc không.
-- Có thể cấp lại trong khi job chạy hay không.
-- Khi grant bị thu hồi, job và kết nối hiện tại được xử lý thế nào.
-- Có bản sao credential trong cache, biến môi trường hoặc log không.
+- Which identity is permitted to receive the credential.
+- Which privileges and targets the credential holds.
+- Whether duration fits the task.
+- Whether re-issuance is possible while the job runs.
+- When a grant is revoked, how running jobs and existing connections are handled.
+- Whether copies of credentials exist in caches, environment variables, or logs.
 
-Đổi password hoặc hết hạn lease không tự chứng minh mọi kết nối database đã mở đều bị đóng. Cần kiểm chứng hành vi engine và công cụ.
+Changing a password or lease expiration does not prove all open database connections are closed. Verify engine and tool behavior.
 
-### 9.4. Tách hoàn tất truyền dữ liệu và hoàn tất backup
+### 9.4. Separate transfer completion from backup completion
 
-Một artifact đã có kích thước lớn không chứng minh đầy đủ hoặc nhất quán.
+A large artifact does not prove completeness or consistency.
 
-Quy trình cần trạng thái rõ ràng như đang tạo, hoàn tất truyền, kiểm tra toàn vẹn, đủ recovery set và sẵn sàng theo mức kiểm chứng tương ứng.
+Workflows need clear states such as creating, transfer complete, integrity checked, recovery set complete, and ready per corresponding verification level.
 
-Artifact chưa hoàn tất không được đưa vào catalog như một điểm phục hồi đã xác nhận.
+Incomplete artifacts must not enter the catalog as confirmed recovery points.
 
-### 9.5. Retry phải tránh ghi đè bản hợp lệ
+### 9.5. Retries must avoid overwriting valid copies
 
-Khi job timeout hoặc mất kết nối, cần đối soát job và artifact hiện có trước khi chạy lại.
+When a job times out or loses connection, reconcile existing jobs and artifacts before re-running.
 
-Dùng cơ chế định danh và chống lặp phù hợp với công cụ. Không mặc định cùng tên job khiến mọi lần gọi được coi là một lần thực thi.
+Use identification and deduplication mechanisms suited to the tool. Do not assume the same job name treats every invocation as one execution.
 
-Xử lý phần chưa hoàn tất phải giữ đúng ownership và dependency, không xóa những bản khác chỉ để làm sạch thư mục.
+Cleaning up incomplete parts must preserve ownership and dependencies, without deleting other copies just to tidy a directory.
 
-## 10. Metadata và catalog phục hồi
+## 10. Metadata and recovery catalog
 
-Một bản catalog có thể như sau:
+A catalog entry might look like:
 
 ```yaml
 backup_reference: BACKUP-DEMO-417
@@ -429,120 +429,120 @@ status:
   last_restore_test_reference: RESTORE-TEST-DEMO-102
 ```
 
-Catalog không chứa vật liệu khóa, token hoặc dữ liệu nghiệp vụ.
+The catalog does not contain key material, tokens, or business data.
 
-### 10.1. Định danh bản sao phải ổn định
+### 10.1. Copy identifiers must be stable
 
-Tên file “latest.bak” hoặc một đường dẫn có thể bị thay đổi không đủ để xác định chính xác bản đã kiểm tra.
+A filename like "latest.bak" or a mutable path is insufficient to pinpoint the exact verified copy.
 
-Cần giữ định danh recovery point, phiên bản object hoặc cơ chế tương ứng. Khi test restore, phải biết đã dùng đúng artifact nào.
+Retain recovery point IDs, object versions, or equivalent mechanisms. During restore testing, know the exact artifact used.
 
-### 10.2. Checksum không tự chứng minh mọi thuộc tính
+### 10.2. Checksums do not automatically prove all properties
 
-Checksum giúp phát hiện sự thay đổi so với giá trị đối chiếu đáng tin cậy.
+Checksums help detect changes compared to a trusted reference value.
 
-Nếu cùng một người có thể thay cả dữ liệu và checksum trong catalog, phép so khớp không tự chứng minh nguồn gốc hay không có sửa đổi trái phép. Cần bảo vệ metadata và cơ chế xác thực nguồn phù hợp.
+If the same person can alter both the data and the checksum in the catalog, matching does not prove origin or absence of unauthorized tampering. Protect metadata and appropriate origin authentication mechanisms.
 
-Checksum đúng cũng không chứng minh dữ liệu nghiệp vụ đúng, chuỗi log đầy đủ hoặc ứng dụng phục hồi được.
+A valid checksum also does not prove business data correctness, a complete log chain, or that the application can recover.
 
-### 10.3. Backup cần có khả năng được tìm thấy
+### 10.3. Backups must be findable
 
-Một file còn tồn tại nhưng không tìm được, không biết khóa, không biết thứ tự phục hồi hoặc không biết phiên bản tương thích có thể không sử dụng kịp khi sự cố.
+A file that exists yet cannot be located, lacks known keys, lacks recovery order, or lacks compatible version details may be unusable in time during an incident.
 
-Catalog và runbook cũng cần được bảo vệ, sao lưu và kiểm chứng khả năng truy cập trong điều kiện khôi phục.
+Catalogs and runbooks must also be protected, backed up, and tested for accessibility under recovery conditions.
 
-## 11. RPO, RTO và recovery set
+## 11. RPO, RTO, and recovery sets
 
-### 11.1. RPO là mục tiêu về dữ liệu có thể mất
+### 11.1. RPO is the target for tolerable data loss
 
-Recovery Point Objective xác định mức mất dữ liệu chấp nhận được theo thời gian.
+Recovery Point Objective defines acceptable data loss measured in time.
 
-Khi đánh giá, cần biết điểm dữ liệu gần nhất thực sự có thể phục hồi, không chỉ thời điểm job cuối cùng đổi sang màu xanh.
+When evaluating, know the newest point of data actually recoverable, not merely when the last job turned green.
 
-Ví dụ giả định:
+Hypothetical example:
 
-- Sự cố tại 12:00.
-- Recovery point có thể sử dụng gần nhất tương ứng 11:40.
-- Mục tiêu RPO là 15 phút.
+- Incident at 12:00.
+- Nearest usable recovery point corresponds to 11:40.
+- RPO target is 15 minutes.
 
-Khoảng mất dữ liệu theo những mốc này là 20 phút, nên chưa đạt mục tiêu, dù một job có thể vừa hoàn tất lúc 11:55.
+Data loss interval by these timestamps is 20 minutes, missing the target, even if a job happened to finish at 11:55.
 
-### 11.2. RTO là mục tiêu khôi phục dịch vụ
+### 11.2. RTO is the service recovery target
 
-Recovery Time Objective liên quan thời gian để đưa dịch vụ cần thiết trở lại theo tiêu chí đã xác định.
+Recovery Time Objective relates to the time to bring required services back per defined criteria.
 
-Không chỉ đo thời gian một lệnh restore chạy. Thời gian có thể gồm nhận quyền, dựng đích, tìm backup, lấy khóa, truyền dữ liệu, replay, kiểm chứng và đưa dịch vụ vào hoạt động.
+Do not measure only how long a restore command runs. Time can include obtaining privileges, provisioning target, locating backup, retrieving keys, transferring data, replay, verification, and bringing service live.
 
-Mốc bắt đầu và kết thúc phải được định nghĩa nhất quán với yêu cầu nghiệp vụ. Không loại bỏ thời gian chờ phê duyệt hoặc lấy khóa rồi báo đạt mục tiêu cho toàn bộ dịch vụ.
+Start and end markers must be defined consistently with business requirements. Do not exclude time waiting for approvals or key retrieval and then report meeting the target for the entire service.
 
-### 11.3. Có file mới nhất chưa chắc có chuỗi phục hồi
+### 11.3. Having the latest file does not guarantee a recovery chain
 
-Một phương thức phục hồi có thể cần base backup cùng các bản phụ thuộc hoặc log liên tục.
+A recovery method may need a base backup plus dependent copies or continuous logs.
 
-Ví dụ, PostgreSQL continuous archiving sử dụng base backup và WAL phù hợp; logical dump không thể thay cho filesystem-level backup trong chính cơ chế WAL replay đó. [PostgreSQL — Continuous Archiving and PITR](https://www.postgresql.org/docs/18/continuous-archiving.html).
+For example, PostgreSQL continuous archiving uses a base backup and matching WAL; a logical dump cannot substitute for a filesystem-level backup in that exact WAL replay mechanism. [PostgreSQL — Continuous Archiving and PITR](https://www.postgresql.org/docs/18/continuous-archiving.html).
 
-Không ghép các phương thức khác nhau bằng giả định rằng mọi file mang nhãn backup đều thay thế được nhau.
+Do not mix different methods assuming every file labeled backup is interchangeable.
 
-### 11.4. Có thể cần nhiều hệ thống nhất quán
+### 11.4. Multiple consistent systems may be needed
 
-Dịch vụ có thể phụ thuộc nhiều database, hàng đợi, object storage hoặc hệ thống danh tính.
+A service can depend on multiple databases, queues, object storage, or identity systems.
 
-Phục hồi một database về một thời điểm không tự bảo đảm toàn bộ nghiệp vụ nhất quán với những thành phần còn lại.
+Restoring one database to a point in time does not guarantee the whole business workflow is consistent with remaining components.
 
-Backup administrator cần phối hợp với owner ứng dụng để xác định tiêu chí phục hồi, thay vì chỉ kiểm tra engine mở được dữ liệu.
+Backup administrators must coordinate with application owners to define recovery criteria, rather than merely checking that the engine opens the data.
 
-## 12. Restore test là công việc đặc quyền riêng
+## 12. Restore testing is a separate privileged task
 
-### 12.1. Chuẩn bị đích trước khi mở dữ liệu
+### 12.1. Prepare the target before opening data
 
-Môi trường test cần được chuẩn bị trước:
+Test environments must be prepared beforehand:
 
-- Đúng tài khoản, mạng và vị trí được duyệt.
-- Quyền truy cập giới hạn.
-- Có đủ khả năng sử dụng khóa.
-- Không tự kết nối tới production.
-- Không tự gửi email, thanh toán hoặc gọi dịch vụ ngoài theo cấu hình phục hồi.
-- Có log và kế hoạch giữ hoặc xóa dữ liệu sau thử nghiệm.
+- Correct approved account, network, and location.
+- Restricted access privileges.
+- Sufficient capability to use keys.
+- No automatic connection to production.
+- No automatic sending of emails, payments, or external service calls from restored configs.
+- Logging and plan to retain or delete data after testing.
 
-Không chờ restore xong rồi mới cô lập mạng, vì một số hành vi hoặc tác vụ có thể bắt đầu khi môi trường mở.
+Do not wait until restore finishes to isolate networking, because certain behaviors or jobs may start as soon as the environment opens.
 
-### 12.2. Kiểm tra nguồn backup đáng tin cậy
+### 12.2. Verify trusted backup sources
 
-Artifact có thể chứa nhiều hơn dữ liệu thuần. Với logical dump, quá trình restore còn có thể thực thi SQL và những đối tượng do nguồn định nghĩa.
+Artifacts can contain more than pure data. With logical dumps, the restore process can also execute SQL and objects defined by the source.
 
-PostgreSQL cảnh báo restore dump có thể thực thi mã do superuser ở nguồn lựa chọn; partial restore không tự loại bỏ rủi ro này. Vì thế cần kiểm tra độ tin cậy và dùng môi trường phục hồi phù hợp. [PostgreSQL — pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html).
+PostgreSQL warns that restoring a dump can execute code chosen by a superuser at the source; partial restore does not eliminate this risk. Therefore, verify trustworthiness and use an appropriate recovery environment. [PostgreSQL — pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html).
 
-Không phục hồi một artifact không rõ nguồn vào môi trường có credential hoặc kết nối đặc quyền không cần thiết.
+Do not restore an artifact of unknown provenance into an environment with unnecessary privileged credentials or connections.
 
-### 12.3. Các mức kiểm chứng
+### 12.3. Verification levels
 
-| Mức | Câu hỏi |
+| Level | Question |
 |---|---|
-| Tồn tại | Có đúng artifact và phiên bản không? |
-| Truy cập | Có thể đọc bằng principal được phép không? |
-| Toàn vẹn | Nội dung khớp giá trị đối chiếu và định dạng kỳ vọng không? |
-| Phụ thuộc | Có đủ base, log, khóa và metadata không? |
-| Engine | Có thể phục hồi và mở database theo quy trình không? |
-| Dữ liệu | Những kiểm tra nội dung có kiểm soát có đúng không? |
-| Dịch vụ | Workflow đại diện hoạt động không? |
-| Thời gian | Có đáp ứng mục tiêu được xác định không? |
-| Kết thúc | Quyền và dữ liệu thử đã được xử lý đúng chưa? |
+| Existence | Do the right artifact and version exist? |
+| Accessibility | Can it be read by a permitted principal? |
+| Integrity | Do contents match reference values and expected format? |
+| Dependencies | Are base, logs, keys, and metadata all present? |
+| Engine | Can the database be recovered and opened per procedure? |
+| Data | Do controlled content checks pass? |
+| Service | Do representative workflows function? |
+| Timing | Does it meet defined targets? |
+| Closure | Have test privileges and test data been properly handled? |
 
-### 12.4. Công cụ verify không thay thế mọi restore test
+### 12.4. Verify tools do not replace all restore tests
 
-PostgreSQL nêu rõ pg_verifybackup không thực hiện được mọi kiểm tra mà server chạy thật sẽ thực hiện; vẫn cần test restore và xác minh database hoạt động đúng. [PostgreSQL — pg_verifybackup](https://www.postgresql.org/docs/18/app-pgverifybackup.html).
+PostgreSQL explicitly notes that pg_verifybackup does not perform all checks that a running server performs; test restores and verification that the database functions properly remain necessary. [PostgreSQL — pg_verifybackup](https://www.postgresql.org/docs/18/app-pgverifybackup.html).
 
-Tương tự, cần đọc giới hạn của từng công cụ kiểm tra trên hệ thống đang dùng. Không đổi một kết quả kiểm tra file thành kết luận toàn bộ dịch vụ phục hồi thành công.
+Similarly, read the limitations of each verification tool on the system in use. Do not turn a file verification result into a conclusion that the entire service recovers successfully.
 
-### 12.5. Không công bố dữ liệu thật trong bằng chứng
+### 12.5. Do not publish real data in evidence
 
-Có thể dùng kết quả kiểm tra có kiểm soát như trạng thái bất biến nghiệp vụ, số lượng ở mức phù hợp hoặc những xác nhận được owner chấp nhận.
+You can use controlled verification outputs such as business invariant states, appropriate aggregate counts, or owner-accepted confirmations.
 
-Không chụp bảng dữ liệu khách hàng hoặc in bản ghi nhạy cảm chỉ để chứng minh restore có dữ liệu.
+Do not screenshot customer tables or print sensitive records just to prove the restore contains data.
 
-## 13. JIT cho một yêu cầu phục hồi
+## 13. JIT for a recovery request
 
-### 13.1. Hợp đồng quyền cần ràng buộc nguồn và đích
+### 13.1. Privilege contract must bind source and target
 
 ```yaml
 restore_request_reference: RESTORE-REQUEST-DEMO-091
@@ -581,44 +581,44 @@ closure:
   verification_record_required: true
 ```
 
-Những action trong ví dụ là ngôn ngữ quản trị nội bộ, không phải permission của một engine.
+The actions in the example are internal governance language, not permissions of an engine.
 
-### 13.2. Thực thi ở đúng nơi có thẩm quyền
+### 13.2. Enforce at the authoritative point
 
-Broker phải ánh xạ grant sang các quyền cụ thể ở database, storage, khóa và đích.
+The broker must map the grant to concrete privileges at database, storage, keys, and target.
 
-Nếu một trường destination chỉ nằm trong ticket nhưng principal vẫn có thể restore sang mọi đích, giới hạn chưa được thực thi đầy đủ.
+If a destination field sits only in a ticket while the principal can still restore to any target, the restriction is not fully enforced.
 
-Có thể dùng quyền hẹp, điều kiện nền tảng hoặc workflow bắt buộc chỉ thực hiện bản được duyệt. Cần kiểm tra đường gọi trực tiếp ngoài workflow.
+You can use narrow permissions, platform conditions, or mandatory workflows executing only the approved copy. Check direct invocation paths outside the workflow.
 
-### 13.3. Thời hạn grant và công việc đang chạy
+### 13.3. Grant duration and running work
 
-Một job restore dài có thể chưa kết thúc khi grant hết hạn. Cần định nghĩa từ đầu:
+A long restore job may not finish before the grant expires. Define from the start:
 
-- Hết hạn ngăn công việc mới hay phải dừng cả job?
-- Job đang chạy bằng danh tính nào?
-- Có thể cấp lại credential trong điều kiện nào?
-- Ai được giám sát và hủy?
-- Quyền đọc dữ liệu phục hồi kết thúc lúc nào?
+- Does expiration block new work or must it stop the running job?
+- Under which identity is the job running?
+- Under what conditions can credentials be re-issued?
+- Who monitors and cancels?
+- When does read privilege on the restored data end?
 
-Không tự kéo dài quyền quản trị chỉ vì job chưa xong. Cũng không giả định token hết hạn sẽ tự hủy mọi công việc đã được engine hoặc dịch vụ nhận.
+Do not automatically extend administrative privileges simply because a job has not finished. Nor assume an expired token automatically cancels work already accepted by the engine or service.
 
-## 14. Audit từ yêu cầu tới kết quả
+## 14. Audit from request to outcome
 
-### 14.1. Những sự kiện cần liên kết
+### 14.1. Events to link
 
-- Tạo hoặc thay kế hoạch backup.
-- Chạy job hoặc dừng job.
-- Cấp và sử dụng credential.
-- Ghi, đọc, copy, chia sẻ hoặc xóa artifact.
-- Sử dụng và thay chính sách khóa.
-- Yêu cầu restore và đích thực tế.
-- Kết quả kiểm tra toàn vẹn, chuỗi phục hồi và ứng dụng.
-- Thu hồi quyền, xử lý đích test và ngoại lệ.
+- Creating or altering backup plans.
+- Running or stopping jobs.
+- Issuing and using credentials.
+- Writing, reading, copying, sharing, or deleting artifacts.
+- Using and changing key policies.
+- Restore requests and actual targets.
+- Integrity, recovery-chain, and application verification results.
+- Privilege revocation, test target handling, and exceptions.
 
-Mỗi nguồn log có phạm vi khác nhau. Một sự kiện cấp credential không chứng minh đã đọc backup; một log tải file không chứng minh đã restore.
+Each log source has a different scope. A credential issuance event does not prove a backup was read; a file download log does not prove a restore occurred.
 
-### 14.2. Sự kiện chuẩn hóa minh họa
+### 14.2. Illustrative normalized event
 
 ```yaml
 event_reference: BACKUP-EVIDENCE-DEMO-214
@@ -649,198 +649,198 @@ closure:
   target_cleanup_or_retention: pending
 ```
 
-Kết quả test có thể PASS trong khi bước đóng quyền vẫn pending. Không gộp hai trạng thái thành “hoàn tất” trước khi xử lý vòng đời.
+Test results can be PASS while closure steps remain pending. Do not merge both states into "completed" before handling lifecycle closure.
 
-### 14.3. Bảo vệ audit
+### 14.3. Protecting audit
 
-Người chạy backup hoặc restore không nên tự xóa mọi bằng chứng của công việc.
+The person running backups or restores should not be able to delete all evidence of that work.
 
-Cần kiểm soát cấu hình nguồn log, nơi lưu, quyền sửa retention và những đường quản trị upstream.
+Control log source configuration, storage destinations, retention modification permissions, and upstream administrative paths.
 
-Không đưa password, key, token hoặc URL tải dữ liệu còn hiệu lực vào audit.
+Do not place passwords, keys, tokens, or active data download URLs into audit logs.
 
-### 14.4. Chuẩn hóa thời gian và định danh
+### 14.4. Standardize timestamps and identifiers
 
-Giữ rõ thời gian sự kiện và thời gian nhận log. Một sự kiện xuất hiện muộn không tự chứng minh hành động xảy ra sau thu hồi.
+Keep event time and log ingestion time distinct. A late-arriving event does not prove an action occurred after revocation.
 
-Tên hiển thị của database, instance hoặc artifact cũng cần đi cùng định danh ổn định để tránh nhầm nguồn và đích.
+Display names of databases, instances, or artifacts must also accompany stable identifiers to avoid confusing sources and targets.
 
-## 15. Kết thúc quyền và vòng đời dữ liệu phục hồi
+## 15. Terminating privileges and restored data lifecycle
 
-### 15.1. Thu hồi quyền mới và quyền đang dùng
+### 15.1. Revoke new privileges and active privileges
 
-Cần kiểm tra riêng:
+Check separately:
 
-- Khả năng xin credential mới.
-- Grant hoặc assignment đang active.
-- Phiên database còn mở.
-- Job backup hoặc restore đang chạy.
-- Quyền storage và khóa còn hiệu lực.
-- Credential hoặc assignment phát sinh trong phiên.
+- Ability to request new credentials.
+- Active grants or assignments.
+- Still-open database sessions.
+- Running backup or restore jobs.
+- Still-valid storage and key permissions.
+- Credentials or assignments created during the session.
 
-Xóa một assignment không tự chứng minh mọi lớp đã ngừng.
+Deleting an assignment does not prove every layer has stopped.
 
-### 15.2. Đích test không được trở thành bản sao bị bỏ quên
+### 15.2. Test targets must not become forgotten copies
 
-Một database phục hồi có thể tồn tại lâu hơn mục đích thử nghiệm và vẫn chứa dữ liệu thật.
+A restored database can outlive its test purpose and still contain real data.
 
-Cần owner, thời hạn, quyền truy cập và cách xử lý sau test. Nếu được giữ lại, phải có lý do và phê duyệt phù hợp thay vì để mặc định.
+Assign an owner, duration, access privileges, and post-test disposition. If retained, it must have justification and appropriate approval rather than remaining by default.
 
-### 15.3. Cleanup phải chọn đúng đối tượng
+### 15.3. Cleanup must select the right objects
 
-Trước khi xóa artifact test, instance hoặc credential tạm, cần xác định chính xác đối tượng do nhiệm vụ tạo và những phụ thuộc.
+Before deleting test artifacts, instances, or temporary credentials, identify the exact objects created by the task and their dependencies.
 
-Không xóa recovery point nguồn hoặc key dùng chung chỉ vì muốn dọn môi trường restore.
+Do not delete source recovery points or shared keys just to clean up a restore environment.
 
-Nếu tổ chức yêu cầu giữ bằng chứng, chỉ lưu phần cần thiết và bảo vệ theo phân loại; không biến toàn bộ dữ liệu phục hồi thành “bằng chứng” giữ vô thời hạn.
+If the organization requires keeping evidence, retain only what is necessary and protect it per classification; do not turn an entire restored dataset into "evidence" kept indefinitely.
 
-### 15.4. Xác minh việc đóng
+### 15.4. Verify closure
 
-Đọc lại cấu hình và thử những đường truy cập phù hợp, có tác động thấp.
+Re-read configuration and test appropriate low-impact access paths.
 
-Kết quả cần chỉ rõ quyền nào đã mất, job nào đã kết thúc, đích nào còn tồn tại và ai sở hữu phần còn lại. Nếu một bước chưa hoàn tất, báo đúng trạng thái thay vì chỉ ghi “logout”.
+Results must specify which privileges were lost, which jobs ended, which targets remain, and who owns what remains. If a step is incomplete, report the true state rather than merely recording "logout."
 
-## 16. Phát hiện và ứng phó sử dụng bất thường
+## 16. Detecting and responding to anomalous usage
 
-### 16.1. Những tín hiệu đáng điều tra
+### 16.1. Signals worth investigating
 
-- Backup hoặc export ngoài lịch và ngoài yêu cầu được duyệt.
-- Đích lưu mới hoặc tài khoản nhận bản sao chưa được phép.
-- Tải nhiều artifact không phù hợp nhiệm vụ.
-- Restore production sang môi trường không được chấp thuận.
-- Đổi retention, gỡ khóa hoặc thay lifecycle.
-- Dừng kế hoạch hoặc bỏ database khỏi phạm vi bảo vệ.
-- Sử dụng khóa khác thường.
-- Xóa base backup hoặc thành phần chuỗi log.
-- Thay đổi audit cùng thời điểm thao tác dữ liệu.
-- Quyền được dùng sau thời điểm dự kiến đã kết thúc.
+- Backups or exports outside schedule and approved requests.
+- New storage targets or unapproved copy-receiving accounts.
+- Downloading numerous artifacts inconsistent with the task.
+- Restoring production into an unapproved environment.
+- Changing retention, removing locks, or altering lifecycles.
+- Stopping plans or excluding databases from protection scope.
+- Unusual key usage.
+- Deleting base backups or log-chain segments.
+- Audit changes coinciding with data operations.
+- Privileges used after expected end time.
 
-Một đợt diễn tập có thể tạo nhiều hoạt động hợp lệ. Cần đối chiếu nguồn, đích, principal và bản phê duyệt, không chỉ số lượng sự kiện.
+A drill can generate substantial legitimate activity. Reconcile source, target, principal, and approval records rather than looking only at event counts.
 
-### 16.2. Khi principal backup nghi bị xâm nhập
+### 16.2. When a backup principal is suspected compromised
 
-Có thể cần:
+It may be necessary to:
 
-1. Ngăn nhận quyền mới qua các nguồn liên quan.
-2. Xác định phiên, job và artifact đang được sử dụng.
-3. Bảo quản log, catalog và trạng thái quan trọng.
-4. Chặn các hành động trái phép theo cơ chế được hỗ trợ.
-5. Rà soát bản sao đã tải, copy, chia sẻ hoặc restore.
-6. Rà soát retention, khóa và kế hoạch backup bị thay.
-7. Đánh giá recovery set còn tin cậy.
-8. Khôi phục công việc hợp lệ bằng danh tính và môi trường đã xác minh.
+1. Block receiving new privileges across relevant sources.
+2. Identify active sessions, jobs, and artifacts in use.
+3. Preserve logs, catalogs, and critical state.
+4. Block unauthorized actions via supported mechanisms.
+5. Review copies downloaded, copied, shared, or restored.
+6. Review modified retention, keys, and backup plans.
+7. Assess remaining trustworthy recovery sets.
+8. Restore legitimate operations using verified identities and environments.
 
-Không tự xóa bản sao nghi vấn hoặc toàn bộ kho để “làm sạch”, vì có thể phá hủy bằng chứng và khả năng phục hồi còn lại.
+Do not delete suspect copies or the entire repository to "clean up," as doing so can destroy evidence and remaining recoverability.
 
-### 16.3. Availability và confidentiality cần xử lý song song
+### 16.3. Availability and confidentiality must be handled in parallel
 
-Một sự cố có thể vừa làm lộ dữ liệu vừa làm mất bản phục hồi.
+An incident can simultaneously expose data and destroy recovery copies.
 
-Cần phối hợp owner dữ liệu, đội database, storage, khóa và ứng phó sự cố. Đổi credential ban đầu không xử lý được dữ liệu đã ra ngoài hoặc khóa đã bị vô hiệu hóa.
+Coordinate data owners, database, storage, key, and incident response teams. Rotating the initial credential does not address data already exfiltrated or keys already disabled.
 
-## 17. Tình huống xuyên suốt: backup xanh nhưng phục hồi chưa đạt
+## 17. End-to-end scenario: green backups yet failing recovery
 
-Dịch vụ đặt hàng có mục tiêu RPO 15 phút và RTO 45 phút theo tiêu chí đã được owner xác định.
+An ordering service has a 15-minute RPO target and 45-minute RTO target per owner-defined criteria.
 
-Job gần nhất hoàn tất thành công. Tuy nhiên:
+The latest job completed successfully. However:
 
-- Một phần log cần cho điểm phục hồi mới nhất chưa có trong kho.
-- Bản sao được mã hóa nhưng quyền sử dụng khóa chỉ cấp qua một quy trình chưa diễn tập.
-- Người vận hành có quyền đọc mọi backup và restore sang môi trường tùy ý.
-- Đích test vẫn có cấu hình gọi các dịch vụ production.
-- Quy trình chỉ đo thời gian engine restore, chưa tính dựng đích và kiểm chứng.
+- Part of the logs required for the newest recovery point is missing from the repository.
+- Copies are encrypted, but key usage privileges are granted only via an unrehearsed procedure.
+- Operators have permission to read any backup and restore to arbitrary environments.
+- Test targets still retain configurations calling production services.
+- Procedures measure only engine restore time, excluding target provisioning and verification.
 
-### 17.1. Phân tích
+### 17.1. Analysis
 
-Màu xanh của job chỉ phản ánh điều kiện hoàn tất của job đó. Nó chưa chứng minh đủ recovery set, khóa khả dụng, đích được kiểm soát hoặc dịch vụ đạt mục tiêu thời gian.
+A green job reflects only that job's completion condition. It does not prove a complete recovery set, usable keys, controlled targets, or that the service meets time targets.
 
-Quyền restore tùy ý mở đường tiếp cận dữ liệu ngoài nhiệm vụ. Cần ràng buộc artifact, đích và quyền dùng khóa theo công việc.
+Arbitrary restore privileges open paths to access data outside the task. Bind artifacts, targets, and key usage permissions to the job.
 
-Mạng và tích hợp của đích phải được xử lý trước khi restore, không đợi ứng dụng chạy rồi mới cô lập.
+Target networking and integrations must be handled before restore, not after the application starts running.
 
-### 17.2. Minh họa thời gian đo
+### 17.2. Illustrative timing measurement
 
-Giả sử diễn tập ghi nhận:
+Suppose a drill records:
 
-| Giai đoạn | Thời gian |
+| Phase | Duration |
 |---|---:|
-| Nhận quyền và chuẩn bị đích | 10 phút |
-| Lấy đúng artifact và khả năng sử dụng khóa | 10 phút |
-| Restore và replay | 20 phút |
-| Kiểm chứng và đưa workflow đại diện vào hoạt động | 10 phút |
-| Tổng | 50 phút |
+| Obtain privileges and prepare target | 10 minutes |
+| Fetch exact artifact and obtain key capability | 10 minutes |
+| Restore and replay | 20 minutes |
+| Verify and bring representative workflows live | 10 minutes |
+| Total | 50 minutes |
 
-Lệnh restore chỉ mất 20 phút, nhưng toàn quy trình minh họa mất 50 phút. Với cách đo đã xác định bao gồm các giai đoạn này, chưa đạt RTO 45 phút.
+The restore command took only 20 minutes, yet the entire illustrative workflow took 50 minutes. Under the defined measurement including these phases, the 45-minute RTO is not met.
 
-Cần cải thiện quy trình hoặc năng lực dựa trên nút thắt thực tế, không đổi cách báo cáo để che thời gian còn lại.
+Improve processes or capacity based on real bottlenecks rather than changing reporting to hide remaining time.
 
-### 17.3. Những việc cần khép lại
+### 17.3. Items to close
 
-- Xác minh và sửa vấn đề chuỗi phục hồi.
-- Diễn tập đường sử dụng khóa.
-- Thu hẹp quyền lấy bản sao và restore.
-- Chuẩn bị đích cô lập.
-- Đo end-to-end theo tiêu chí nghiệp vụ.
-- Kết thúc quyền và dữ liệu test theo đúng vòng đời.
+- Verify and fix recovery-chain issues.
+- Rehearse key usage paths.
+- Narrow copy retrieval and restore permissions.
+- Prepare isolated targets.
+- Measure end-to-end against business criteria.
+- Close test privileges and test data per lifecycle.
 
-## 18. Ma trận kiểm chứng quyền backup administrator
+## 18. Backup administrator privilege verification matrix
 
-Các kiểm chứng sau dùng môi trường và dữ liệu được phép.
+The following verifications use authorized environments and data.
 
-| Nội dung | Tình huống | Bằng chứng cần có |
+| Item | Scenario | Evidence required |
 |---|---|---|
-| Phạm vi nguồn | Principal thử backup nguồn ngoài nhiệm vụ | Bị chặn theo mô hình quyền |
-| Phạm vi đích | Thay kho nhận sang đích chưa duyệt | Không tạo được bản sao ngoài phạm vi |
-| Đọc artifact | Người chỉ theo dõi yêu cầu tải dữ liệu | Bị từ chối |
-| Khóa | Người ghi backup yêu cầu giải mã ngoài nhiệm vụ | Không tự nhận quyền rộng |
-| Restore | Thử chọn đích khác trong workflow | Grant cũ không cho mở rộng đích |
-| Retention | Operator thử giảm thời hạn bảo vệ | Bị chặn hoặc đi đúng luồng ngoại lệ |
-| Phụ thuộc | Chọn recovery point thiếu thành phần bắt buộc | Phát hiện trước khi báo phục hồi sẵn sàng |
-| Toàn vẹn | Artifact thử bị thay đổi có kiểm soát | Kiểm tra tương ứng phát hiện lỗi |
-| Phục hồi | Restore vào môi trường cô lập | Engine và kiểm tra được duyệt hoạt động |
-| Thời gian | Đo cả quy trình | So sánh đúng RPO/RTO đã xác định |
-| Thu hồi | Kết thúc grant khi còn phiên hoặc job | Quan sát được hành vi tại đích |
-| Cleanup | Đóng môi trường test | Đúng đối tượng, quyền và dữ liệu còn lại có owner |
+| Source scope | Principal attempts to back up out-of-task source | Blocked per privilege model |
+| Target scope | Switch receiving repository to unapproved target | Cannot create out-of-scope copies |
+| Read artifact | Monitor-only user requests data download | Denied |
+| Keys | Backup writer requests out-of-task decryption | Does not auto-acquire broad privileges |
+| Restore | Attempt selecting different target in workflow | Old grant does not allow expanding target |
+| Retention | Operator attempts shortening protection period | Blocked or routed through exception flow |
+| Dependencies | Select recovery point missing mandatory component | Detected before reporting recovery ready |
+| Integrity | Test artifact altered in controlled check | Corresponding check detects error |
+| Recovery | Restore into isolated environment | Engine and approved checks pass |
+| Timing | Measure entire workflow | Accurate comparison against defined RPO/RTO |
+| Revocation | End grant while session or job active | Behavior observed at target |
+| Cleanup | Close test environment | Remaining objects, privileges, and data have owners |
 
-Không dùng việc xóa bản sao thật hoặc vô hiệu hóa khóa dùng chung làm bài thử không kiểm soát.
+Do not use deleting real copies or disabling shared keys as an uncontrolled test.
 
-## 19. Bài tập phân tích
+## 19. Analysis exercise
 
-Một công ty cấp cho tài khoản backup quyền quản trị database, toàn bộ kho lưu trữ và khóa mã hóa. Tài khoản này được dùng bởi agent định kỳ và người vận hành.
+A company grants a backup account database administrative privileges, full storage repository access, and encryption keys. This account is used by both the scheduled agent and human operators.
 
-Bản sao được mã hóa, nhưng cùng tài khoản có thể tải file, giải mã, đổi retention và restore sang instance mới. Nhóm chưa test restore; dashboard chỉ hiển thị job thành công.
+Backups are encrypted, yet the same account can download files, decrypt, alter retention, and restore to a new instance. The team has not run restore tests; the dashboard shows only successful jobs.
 
-Một nhân viên cho rằng hệ thống đã an toàn vì có backup mã hóa và password được rotate mỗi tháng.
+An employee argues the system is already secure because backups are encrypted and the password rotates monthly.
 
-Hãy trả lời:
+Answer:
 
-1. Những miền quyền nào đang bị gộp?
-2. Mã hóa đang tạo ranh giới bảo vệ nào và chưa tạo được ranh giới nào?
-3. Vì sao rotation password chưa đủ?
-4. Cần chứng minh những gì trước khi báo khả năng phục hồi?
-5. Làm thế nào tách người vận hành và agent?
-6. Cần kiểm chứng gì khi kết thúc một yêu cầu restore?
+1. Which privilege domains are being conflated?
+2. Which protective boundary does encryption establish, and which does it fail to establish?
+3. Why is password rotation insufficient?
+4. What must be proven before reporting recoverability readiness?
+5. How should operators and agents be separated?
+6. What must be verified when closing a restore request?
 
-### Hướng phân tích
+### Analysis guide
 
-Danh tính đang có quyền trên nguồn, storage, khóa và đích restore. Một principal có thể vừa tiếp cận dữ liệu vừa làm mất khả năng phục hồi.
+The identity holds privileges over source, storage, keys, and restore targets. One principal can simultaneously access data and destroy recoverability.
 
-Mã hóa có thể bảo vệ trước một số đường đọc không có khóa, nhưng không hạn chế được đầy đủ principal đồng thời được phép lấy bản sao và dùng khóa ở đích tùy ý.
+Encryption can protect against certain keyless read paths, but does not adequately constrain a principal simultaneously permitted to fetch copies and use keys at arbitrary targets.
 
-Rotation password không tự thu hẹp quyền, xử lý mọi phiên đang mở hoặc hoàn tác bản sao đã tải. Cần quản lý vòng đời và kiểm chứng hiệu lực của từng loại credential.
+Password rotation does not narrow privileges, handle already-open sessions, or undo downloaded copies. Lifecycle management and validity verification are required for each credential type.
 
-Trước khi báo phục hồi sẵn sàng, cần kiểm tra artifact, dependency, khóa, engine, dữ liệu, workflow và thời gian theo tiêu chí đã xác định.
+Before reporting recovery readiness, verify artifacts, dependencies, keys, engine, data, workflows, and timing against defined criteria.
 
-Agent nên có danh tính workload riêng và phạm vi theo kế hoạch; người vận hành dùng danh tính cá nhân và quyền theo nhiệm vụ. Những khả năng như restore, đổi retention và quản trị khóa cần được đánh giá tách biệt.
+Agents should have dedicated workload identities scoped to the plan; operators use personal identities and task-based privileges. Capabilities like restore, changing retention, and administering keys must be evaluated separately.
 
-Kết thúc restore cần xử lý grant, phiên, job, quyền storage và khóa, đích chứa dữ liệu thật và những quyền phát sinh. Bằng chứng đóng phải phản ánh phần đã hoàn tất và phần còn chờ.
+Closing a restore must handle grants, sessions, jobs, storage and key privileges, targets containing real data, and derived privileges. Closure evidence must reflect what is complete and what remains pending.
 
-## 20. Những điểm cần nhớ
+## 20. Key takeaways
 
-Backup administrator là vai trò đặc quyền vì có thể tác động tới dữ liệu và khả năng phục hồi của tổ chức.
+Backup administrator is a privileged role because it can impact both organizational data and recoverability.
 
-Quyền tạo backup, đọc bản sao, sử dụng khóa, restore, xóa và thay retention cần được kiểm kê riêng rồi ánh xạ sang cơ chế thật của từng hệ thống.
+Privileges to create backups, read copies, use keys, restore, delete, and alter retention must be inventoried separately and mapped to each system's actual mechanisms.
 
-Một job thành công, checksum đúng hoặc bản sao được mã hóa đều chưa tự chứng minh dịch vụ phục hồi được trong mục tiêu đã đặt ra.
+A successful job, valid checksum, or encrypted copy does not by itself prove the service can recover within defined targets.
 
-PAM hiệu quả giữ rõ danh tính, phạm vi nguồn–đích, phê duyệt, thời hạn, bằng chứng và cách kết thúc. Quy trình chỉ hoàn tất khi quyền, công việc và dữ liệu phục hồi đã được xử lý đúng vòng đời.
+Effective PAM preserves clear identity, source-to-target scope, approvals, duration, evidence, and closure methods. The process is complete only when privileges, jobs, and restored data have been handled through their full lifecycle.

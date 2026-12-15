@@ -1,71 +1,71 @@
-# Consent record
+# Consent Record
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt consent record, OAuth authorization grant, access token và hồ sơ chứng minh cơ sở xử lý dữ liệu.
-- Xác định thông tin cần lưu để chứng minh ai đã đồng ý, đồng ý với nội dung nào, cho client nào, vào thời điểm và trong phạm vi nào.
-- Thiết kế vòng đời consent có cấp, cập nhật, hết hạn, rút lại và lưu vết thay đổi.
-- Liên kết consent với scope, resource, purpose, tenant và token issuance mà không biến access token thành kho lưu bằng chứng pháp lý.
-- Kiểm thử việc cấp token, thay đổi scope, rút consent, đồng bộ trạng thái và truy xuất audit evidence.
+- Distinguish a consent record, an OAuth authorization grant, an access token, and records proving a legal basis for data processing.
+- Identify the information that must be stored to prove who consented, what they consented to, for which client, at what time, and within what scope.
+- Design a consent lifecycle covering grant, update, expiration, withdrawal, and change auditing.
+- Link consent to scope, resource, purpose, tenant, and token issuance without turning access tokens into repositories of legal evidence.
+- Test token issuance, scope changes, consent withdrawal, state synchronization, and audit evidence retrieval.
 
-## 1. Consent record là gì?
+## 1. What Is a Consent Record?
 
-**Consent record** là bản ghi có cấu trúc lưu bằng chứng về một quyết định đồng ý, từ chối hoặc rút lại sự đồng ý của một chủ thể. Trong hệ thống dùng OAuth 2.0/OIDC, bản ghi này có thể giúp authorization server chứng minh một client đã được cấp quyền trong phạm vi cụ thể, đồng thời giúp hệ thống xác định consent còn hiệu lực hay đã bị thay đổi.
+A **consent record** is a structured record storing evidence of a subject's decision to grant, deny, or withdraw consent. In systems using OAuth 2.0/OIDC, this record helps the authorization server prove that a client was granted permissions within a specific scope, and helps the system determine whether consent remains valid or has changed.
 
-Ví dụ, một người dùng kết nối ứng dụng quản lý chi tiêu với tài khoản ngân hàng. Ứng dụng yêu cầu đọc số dư và lịch sử giao dịch. Consent record cần giúp trả lời:
+For example, a user connects an expense-tracking app to their bank account. The app requests read access to balances and transaction history. The consent record must help answer:
 
-- Ai đã đưa ra quyết định?
-- Họ đang hành động với tư cách cá nhân hay đại diện cho một tổ chức?
-- Client nào nhận quyền?
-- Dữ liệu hoặc resource nào được truy cập?
-- Mục đích và phạm vi quyền đã được giải thích ra sao?
-- Người dùng đã đồng ý vào lúc nào, qua giao diện/phiên bản thông báo nào?
-- Consent hiện còn hiệu lực, đã hết hạn hay đã bị rút lại?
+- Who made the decision?
+- Were they acting as an individual or on behalf of an organization?
+- Which client received the permissions?
+- Which data or resources are accessed?
+- How were the purpose and scope of permissions explained?
+- When did the user consent, and via which UI/notice version?
+- Is the consent currently active, expired, or withdrawn?
 
-Consent record là bằng chứng và trạng thái quản trị. Nó không phải access token, không phải refresh token và cũng không tự nó thực thi quyền truy cập. Resource server vẫn phải xác minh token, audience, scope và policy ở mỗi request.
+A consent record is evidence and governance state. It is not an access token, not a refresh token, and does not enforce access control on its own. Resource servers must still verify the token, audience, scope, and policy on every request.
 
-## 2. Phân biệt consent, authorization và authentication
+## 2. Distinguishing Consent, Authorization, and Authentication
 
-Ba khái niệm này thường xuất hiện trong cùng một luồng nhưng có ý nghĩa khác nhau:
+These three concepts frequently appear in the same flow but carry distinct meanings:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| Authentication | Ai đang đăng nhập? | Identity Provider xác thực user-42 |
-| Consent | Chủ thể đã đồng ý điều gì, với ai và theo thông tin nào? | User-42 đồng ý cho finance-app đọc số dư |
-| Authorization | Request hiện tại có được phép thực hiện hành động này không? | Token hợp lệ có scope balance.read và đúng audience |
+| Authentication | Who is signing in? | The Identity Provider authenticates user-42 |
+| Consent | What did the subject agree to, with whom, and under what notice? | User-42 agrees to let finance-app read balances |
+| Authorization | Is the current request permitted to perform this action? | A valid token has scope `balance.read` and the right audience |
 
-Một user đăng nhập thành công không có nghĩa họ đã đồng ý chia sẻ dữ liệu với mọi client. Ngược lại, có consent record cũng không có nghĩa mọi request sau đó đều được phép: token có thể hết hạn, bị thu hồi, sai audience, scope không đủ hoặc quyền đã thay đổi.
+Successful user authentication does not mean they consented to share data with every client. Conversely, having a consent record does not mean every subsequent request is permitted: a token may be expired, revoked, have the wrong audience, lack sufficient scope, or permissions may have changed.
 
-OAuth 2.0 mô tả authorization grant và scope. Scope biểu diễn phạm vi quyền được cấp trong giao thức, nhưng **một chuỗi scope trong access token không phải bằng chứng đầy đủ về consent**. Muốn chứng minh nội dung đã trình bày và quyết định của người dùng, hệ thống cần lưu consent evidence riêng theo policy của mình.
+OAuth 2.0 defines authorization grants and scopes. Scopes represent the permission boundaries granted in the protocol, but **a scope string inside an access token is not complete evidence of consent**. To prove what notice was presented and what the user decided, the system must store consent evidence separately per its policy.
 
-### Consent không phải lúc nào cũng là cơ sở xử lý dữ liệu
+### Consent Is Not Always the Basis for Data Processing
 
-Trong các quy định về bảo vệ dữ liệu cá nhân, consent có thể là một cơ sở pháp lý để xử lý dữ liệu, nhưng không phải cơ sở duy nhất. Tùy tình huống, tổ chức có thể dựa vào hợp đồng, nghĩa vụ pháp lý, lợi ích hợp pháp hoặc cơ sở khác được quy định. Không được ép người dùng bấm đồng ý nếu hoạt động xử lý thực tế dựa trên một cơ sở khác, hoặc coi việc cấp OAuth scope là tự động chứng minh mọi yêu cầu pháp lý về consent đã được đáp ứng.
+Under personal data protection regulations, consent may be one legal basis for processing data, but it is not the only basis. Depending on the situation, an organization may rely on contract performance, legal obligation, legitimate interest, or another applicable basis. Do not force users to click consent if the actual processing relies on a different basis, or assume that granting an OAuth scope automatically satisfies all legal consent requirements.
 
-Với machine-to-machine/client credentials, quyền thường được quản trị viên hoặc chủ sở hữu hệ thống cấu hình theo hợp đồng và policy. Không nên giả định luôn có một người dùng cuối thực hiện consent tương tác. Hãy ghi rõ loại quyết định, người/role phê duyệt và căn cứ áp dụng.
+For machine-to-machine / client credentials flows, permissions are typically configured by administrators or system owners under contracts and policies. Do not assume an end user always performs interactive consent. Record the decision type, the approving person/role, and the applicable basis.
 
-## 3. Consent record cần chứa những gì?
+## 3. What Should a Consent Record Contain?
 
-Một record hữu ích cần đủ thông tin để chứng minh quyết định và tái dựng phạm vi quyền tại thời điểm cấp. Schema cụ thể phụ thuộc hệ thống; OAuth 2.0 và OIDC không định nghĩa một cấu trúc consent record phổ quát.
+A useful record needs enough information to prove the decision and reconstruct the permission scope at issuance time. The exact schema depends on the system; OAuth 2.0 and OIDC do not define a universal consent record structure.
 
-| Nhóm dữ liệu | Trường gợi ý | Mục đích |
+| Data Category | Suggested Fields | Purpose |
 | --- | --- | --- |
-| Định danh | consent_id, grant_id | Tra cứu record và liên kết authorization grant |
-| Chủ thể | subject, subject_type | Xác định người dùng hoặc principal được đại diện |
-| Người ra quyết định | actor, actor_role | Ghi nhận người dùng hoặc quản trị viên đã thực hiện quyết định |
-| Tenant | tenant_id | Phân tách consent theo tổ chức/khách hàng |
-| Client | client_id, client_name/version | Xác định ứng dụng nhận quyền |
-| Resource | resource/audience | Xác định API hoặc nhóm dữ liệu được truy cập |
-| Quyền | scopes, authorization_details | Ghi rõ quyền được cấp ở mức cần thiết |
-| Mục đích | purpose, data_categories | Ghi lại mục đích và nhóm dữ liệu được giải thích |
-| Thông báo | notice_id, notice_version, locale | Xác định nội dung người dùng được trình bày |
-| Bằng chứng | decision, captured_at, capture_method | Ghi quyết định, thời gian và cách thu nhận |
-| Trạng thái | status, expires_at, withdrawn_at | Quản lý vòng đời consent |
-| Nguồn | source, policy_version | Biết hệ thống/luồng và policy đã áp dụng |
+| Identifiers | `consent_id`, `grant_id` | Look up records and link authorization grants |
+| Subject | `subject`, `subject_type` | Identify the user or represented principal |
+| Decision maker | `actor`, `actor_role` | Record the user or administrator who made the decision |
+| Tenant | `tenant_id` | Isolate consent by organization/customer |
+| Client | `client_id`, `client_name/version` | Identify the application receiving permissions |
+| Resource | `resource/audience` | Identify the API or data group accessed |
+| Permissions | `scopes`, `authorization_details` | Record granted permissions at the necessary granularity |
+| Purpose | `purpose`, `data_categories` | Record the explained purpose and data categories |
+| Notice | `notice_id`, `notice_version`, `locale` | Identify the content presented to the user |
+| Evidence | `decision`, `captured_at`, `capture_method` | Record the decision, timestamp, and capture method |
+| Status | `status`, `expires_at`, `withdrawn_at` | Manage consent lifecycle |
+| Provenance | `source`, `policy_version` | Identify the originating system/flow and applied policy |
 
-Ví dụ record minh họa:
+Illustrative example record:
 
 ~~~json
 {
@@ -105,103 +105,103 @@ Ví dụ record minh họa:
 }
 ~~~
 
-Các giá trị trong ví dụ là dữ liệu giả. Schema trên là thiết kế ứng dụng minh họa, không phải schema bắt buộc của OAuth/OIDC. Không lưu raw access token, refresh token, mật khẩu hoặc dữ liệu cá nhân không cần thiết trong consent record. Nếu cần lưu bản thông báo chính xác, tham chiếu tới bản nội dung đã version hóa và bảo vệ tính toàn vẹn; một content hash đơn lẻ không chứng minh người dùng thực sự đã nhìn thấy nội dung đó.
+Values in the example are dummy data. The schema above is an illustrative application design, not a mandatory OAuth/OIDC schema. Do not store raw access tokens, refresh tokens, passwords, or unnecessary personal data in consent records. If the exact notice text must be preserved, reference a versioned content artifact and protect its integrity; a standalone content hash alone does not prove the user actually saw that text.
 
-## 4. Ghi nhận bằng chứng consent có thể kiểm chứng
+## 4. Capturing Verifiable Consent Evidence
 
-### 4.1 Lưu nội dung đã trình bày
+### 4.1 Store What Was Presented
 
-Consent record cần liên kết tới phiên bản thông báo mà người dùng đã được trình bày. Phiên bản đó nên bao gồm:
+A consent record must link to the notice version presented to the user. That version should include:
 
-- Tên client và bên nhận dữ liệu.
-- Mục đích xử lý được diễn đạt rõ.
-- Nhóm dữ liệu hoặc resource được yêu cầu.
-- Scope/permission cụ thể và hệ quả thực tế.
-- Thời hạn hoặc điều kiện hết hiệu lực nếu có.
-- Cách rút lại consent và ảnh hưởng của việc rút lại.
-- Ngôn ngữ và phiên bản giao diện/thông báo.
+- The client's name and data recipients.
+- Clearly stated processing purposes.
+- Requested data categories or resources.
+- Specific scopes/permissions and their practical effect.
+- Expiration duration or conditions, if any.
+- How to withdraw consent and the effects of withdrawal.
+- Language/locale and UI/notice version.
 
-Nếu wording thay đổi đáng kể, không được chỉ cập nhật text tại cùng một version rồi mất khả năng tái dựng nội dung cũ. Giữ các phiên bản thông báo bất biến hoặc lưu bản snapshot được kiểm soát truy cập.
+If wording changes significantly, do not overwrite the text under the same version and lose the ability to reconstruct prior wording. Keep notice versions immutable or store access-controlled snapshots.
 
-### 4.2 Ghi nhận hành động rõ ràng
+### 4.2 Record Explicit Actions
 
-Lưu hành động mà người dùng thực hiện: grant, deny, withdraw hoặc update. Không suy diễn consent chỉ từ việc người dùng tiếp tục dùng dịch vụ, không phản hồi hoặc đóng cửa sổ. Với checkbox hay nút đồng ý, giao diện phải thể hiện rõ hành động và phạm vi; không chọn sẵn tùy tiện nếu policy yêu cầu hành động chủ động.
+Record the action performed by the user: grant, deny, withdraw, or update. Do not infer consent merely from continued service usage, lack of response, or closing a dialog. For checkboxes or consent buttons, the UI must clearly display the action and scope; do not pre-select options arbitrarily when policy requires affirmative action.
 
-### 4.3 Ghi thời gian và nguồn gốc
+### 4.3 Record Timestamps and Provenance
 
-Ghi timestamp theo UTC, đồng bộ đồng hồ hệ thống và lưu nguồn phát sinh sự kiện. Có thể lưu request/session reference hoặc audit correlation ID để điều tra, nhưng không lưu toàn bộ request có chứa token hay bí mật.
+Record timestamps in UTC with synchronized system clocks and store the event source. A request/session reference or audit correlation ID may be stored for investigation, but do not store full requests containing tokens or secrets.
 
-### 4.4 Bảo vệ tính toàn vẹn
+### 4.4 Protect Integrity
 
-Consent evidence có thể cần chống sửa đổi trái phép. Các biện pháp thường dùng:
+Consent evidence may need protection against unauthorized modification. Common measures include:
 
-- Phân quyền ghi/sửa record theo service identity.
-- Dùng append-only event log hoặc audit store có kiểm soát.
-- Lưu version và correlation ID để nối các sự kiện grant/update/withdraw.
-- Theo dõi ai đã truy cập hoặc thay đổi metadata quản trị.
-- Dùng chữ ký, MAC hoặc cơ chế tamper-evident khi mô hình đe dọa yêu cầu.
+- Restricting write/update permissions by service identity.
+- Using an append-only event log or controlled audit store.
+- Storing versions and correlation IDs to link grant/update/withdraw events.
+- Tracking who accessed or changed governance metadata.
+- Using signatures, MACs, or tamper-evident mechanisms when required by the threat model.
 
-Không nhất thiết mọi trường dữ liệu đều phải bất biến tuyệt đối. Có thể cập nhật trạng thái hiện tại trong bảng projection, đồng thời giữ event history chỉ-ghi-thêm để truy vết quyết định.
+Not every field must be strictly immutable. Current state can be updated in a projection table while maintaining an append-only event history to trace decisions.
 
-## 5. Vòng đời consent
+## 5. Consent Lifecycle
 
-Consent không phải trạng thái vĩnh viễn. Hệ thống nên mô hình hóa các chuyển đổi rõ ràng:
+Consent is not a permanent state. The system should model explicit transitions:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> ACTIVE: Người có thẩm quyền đồng ý
-    PENDING --> DENIED: Từ chối
-    ACTIVE --> UPDATED: Thay đổi phạm vi/thông báo
-    UPDATED --> ACTIVE: Chấp nhận phiên bản mới
-    ACTIVE --> WITHDRAWN: Rút consent
-    ACTIVE --> EXPIRED: Hết thời hạn
-    DENIED --> PENDING: Yêu cầu mới
-    WITHDRAWN --> PENDING: Xin cấp lại
-    EXPIRED --> PENDING: Xin cấp lại
+    PENDING --> ACTIVE: Authorized party consents
+    PENDING --> DENIED: Denied
+    ACTIVE --> UPDATED: Scope/notice changed
+    UPDATED --> ACTIVE: New version accepted
+    ACTIVE --> WITHDRAWN: Consent withdrawn
+    ACTIVE --> EXPIRED: Expired
+    DENIED --> PENDING: New request
+    WITHDRAWN --> PENDING: Re-consent requested
+    EXPIRED --> PENDING: Re-consent requested
 ~~~
 
-Trạng thái có thể được thiết kế khác tùy domain. Ví dụ, thay đổi consent có thể tạo record mới và liên kết supersedes_consent_id thay vì cập nhật record cũ. Cách tiếp cận event/version giúp giữ lịch sử rõ ràng.
+States may be designed differently depending on the domain. For example, updating consent can create a new record linked via `supersedes_consent_id` rather than mutating the old record. An event/version approach keeps history clear.
 
 ### Grant
 
-Khi chủ thể đồng ý, server lưu bằng chứng, tạo hoặc cập nhật authorization grant, rồi mới cấp token trong phạm vi được phép. Giao dịch giữa consent store và token issuance cần có cơ chế nhất quán: nếu lưu consent thành công nhưng token issuance thất bại, record vẫn phải phản ánh trạng thái hợp lệ; nếu consent chưa được lưu bền vững thì không nên cấp quyền dựa trên một quyết định chưa được ghi nhận.
+When the subject consents, the server saves evidence, creates or updates the authorization grant, and only then issues tokens within the permitted scope. The transaction between the consent store and token issuance requires consistency: if saving consent succeeds but token issuance fails, the record must still reflect a valid state; if consent has not been durably saved, do not grant access based on an unrecorded decision.
 
 ### Update
 
-Nếu client xin thêm scope, resource hoặc mục đích mới, hệ thống phải đánh giá lại consent. Không tự động mở rộng grant cũ chỉ vì user đã đồng ý một scope khác trước đó. Có thể yêu cầu consent mới cho phần quyền bổ sung và giữ nguyên phần grant còn hiệu lực.
+If a client requests additional scopes, resources, or new purposes, the system must re-evaluate consent. Do not silently expand an existing grant simply because the user previously approved another scope. A new consent can be requested for the added permissions while preserving the still-valid portion of the grant.
 
 ### Withdraw
 
-Khi người dùng rút consent, lưu sự kiện withdraw với thời gian, actor và phạm vi. Cập nhật authorization grant, revoke refresh token/session liên quan và ngăn phát hành token mới dựa trên consent đã rút. Với access token đang còn hiệu lực, cần có cơ chế revoke/introspection/denylist hoặc policy TTL để giới hạn thời gian tiếp tục truy cập.
+When a user withdraws consent, record a withdraw event with timestamp, actor, and scope. Update the authorization grant, revoke related refresh tokens/sessions, and block new token issuance based on the withdrawn consent. For still-valid access tokens, provide revocation/introspection/denylist mechanisms or TTL policies to bound continued access.
 
-Việc rút consent không tự động quyết định mọi dữ liệu đã xử lý trước đó phải bị xóa ngay trong mọi trường hợp. Nghĩa vụ tiếp tục lưu, xóa hoặc hạn chế dữ liệu phụ thuộc cơ sở xử lý, nghĩa vụ pháp lý và quy định áp dụng. Hệ thống cần tách **withdraw consent**, **revoke authorization grant** và **data deletion request** thành các hành động liên quan nhưng không đồng nhất.
+Withdrawing consent does not automatically dictate that all previously processed data must be deleted immediately in every case. Obligations to retain, delete, or restrict data depend on the processing basis, legal obligations, and applicable regulations. The system must separate **withdraw consent**, **revoke authorization grant**, and **data deletion request** as related but distinct actions.
 
 ### Expire
 
-Khi consent hết hạn, không cấp token mới dựa trên record đó. Xử lý token đã cấp trước thời điểm hết hạn theo policy rõ ràng; không giả định token tự hết hạn cùng consent nếu token có exp dài hơn. Nên đặt token TTL phù hợp với thời hạn grant và có kiểm tra trạng thái nếu cần hiệu lực revoke nhanh.
+When consent expires, do not issue new tokens based on that record. Handle tokens issued prior to expiration under a clear policy; do not assume tokens automatically expire with consent if token `exp` is longer. Set token TTLs aligned with grant lifetimes and use status checks when rapid revocation enforcement is required.
 
-## 6. Liên kết consent với OAuth 2.0/OIDC
+## 6. Linking Consent to OAuth 2.0/OIDC
 
-### 6.1 Consent trước token issuance
+### 6.1 Consent Before Token Issuance
 
-Một authorization server có thể dùng luồng:
+An authorization server can use this flow:
 
-1. Xác thực resource owner.
-2. Xác định client và redirect URI đã đăng ký.
-3. Đánh giá scope/resource được yêu cầu.
-4. Tìm consent/grant hiện có, kiểm tra chủ thể, client, tenant, mục đích và trạng thái.
-5. Nếu cần, trình bày màn hình consent và lưu quyết định mới.
-6. Tạo authorization code hoặc grant phù hợp.
-7. Phát hành access token với audience/scope được phép.
+1. Authenticate the resource owner.
+2. Identify the registered client and redirect URI.
+3. Evaluate requested scopes/resources.
+4. Look up existing consent/grants, verifying subject, client, tenant, purpose, and status.
+5. If needed, present the consent screen and save the new decision.
+6. Create an appropriate authorization code or grant.
+7. Issue access tokens with permitted audiences/scopes.
 
-Authorization server không được coi tham số scope do client gửi lên là bằng chứng người dùng đã đồng ý. Client chỉ yêu cầu phạm vi; server quyết định có cấp hay không dựa trên policy và consent/authorization tương ứng.
+The authorization server must not treat the `scope` parameter sent by the client as proof of user consent. The client only requests a scope; the server decides whether to grant it based on policy and the corresponding consent/authorization.
 
-### 6.2 Scope và resource
+### 6.2 Scope and Resource
 
-Scope nên có ý nghĩa rõ, ví dụ balance.read hoặc payments.initiate. Tránh scope quá rộng như all nếu không có ranh giới quyền cụ thể. Khi cần quyền chi tiết theo tài nguyên, OAuth 2.0 Rich Authorization Requests (RFC 9396) định nghĩa tham số authorization_details để biểu diễn yêu cầu quyền có cấu trúc. Điều này có thể giúp hệ thống liên kết consent với resource/action cụ thể, nhưng vẫn không cung cấp một schema consent record chung.
+Scopes should have clear semantics, such as `balance.read` or `payments.initiate`. Avoid overly broad scopes like `all` without concrete permission boundaries. When resource-granular permissions are needed, OAuth 2.0 Rich Authorization Requests (RFC 9396) defines the `authorization_details` parameter to express structured authorization requests. This helps link consent to specific resources/actions, though it still does not provide a universal consent record schema.
 
-Ví dụ yêu cầu quyền có cấu trúc (rút gọn):
+Illustrative structured authorization request (abbreviated):
 
 ~~~json
 {
@@ -212,17 +212,17 @@ Ví dụ yêu cầu quyền có cấu trúc (rút gọn):
 }
 ~~~
 
-Consent store có thể tham chiếu đến các authorization details đã được chấp thuận. Khi token được cấp, resource server vẫn cần xác minh token và enforce quyền tương ứng.
+The consent store can reference the approved authorization details. When tokens are issued, the resource server must still verify the token and enforce corresponding permissions.
 
-### 6.3 Token không phải consent receipt
+### 6.3 Tokens Are Not Consent Receipts
 
-Access token có thể chứa scope, audience, subject, client và một số claim ứng dụng. Không nên nhồi toàn bộ nội dung consent, bản thông báo, IP, lịch sử thao tác hoặc PII vào JWT. Token có thể được gửi qua nhiều dịch vụ và có thể xuất hiện trong log nếu hệ thống cấu hình sai.
+Access tokens may contain scope, audience, subject, client, and certain application claims. Do not stuff full consent contents, notice text, IP addresses, interaction history, or PII into JWTs. Tokens pass through multiple services and can appear in logs if systems are misconfigured.
 
-Nếu cần truy xuất consent, token có thể mang một grant ID hoặc consent reference opaque theo policy. Resource server không nên tự tin vào một consent ID chưa được kiểm tra trạng thái; authorization server hoặc policy service cần xác nhận grant còn hiệu lực khi yêu cầu mức cập nhật cao.
+If consent lookup is needed, a token can carry an opaque grant ID or consent reference per policy. Resource servers should not blindly trust an unchecked consent ID; the authorization server or policy service must confirm the grant remains active when high freshness is required.
 
-## 7. Rút lại consent và đồng bộ revoke
+## 7. Consent Withdrawal and Revocation Synchronization
 
-Một sự kiện withdraw cần lan truyền tới các thành phần thực thi quyền:
+A withdrawal event must propagate to permission-enforcing components:
 
 ~~~text
 User withdraw
@@ -239,88 +239,88 @@ Consent service ----> Consent event/audit log
       +----> Resource server / gateway cache invalidated
 ~~~
 
-Thiết kế event nên có:
+Event design should include:
 
-- Event ID duy nhất để consumer xử lý idempotent.
-- Consent ID, grant ID và phiên bản trạng thái.
-- Actor, timestamp và phạm vi bị thay đổi.
-- Loại sự kiện: granted, updated, withdrawn, expired.
-- Correlation ID để theo dõi quá trình phân phối.
+- A unique Event ID so consumers process idempotently.
+- Consent ID, grant ID, and state version.
+- Actor, timestamp, and affected scope.
+- Event type: `granted`, `updated`, `withdrawn`, `expired`.
+- Correlation ID to trace distribution.
 
-Consumer phải xử lý sự kiện trùng lặp và đến sai thứ tự. Ví dụ, event withdrawn phiên bản 5 không được bị event active cũ phiên bản 4 ghi đè. Dùng version/sequence và quy tắc monotonic để trạng thái thu hồi không bị đảo ngược bởi message cũ.
+Consumers must handle duplicate and out-of-order events. For example, a version 5 `withdrawn` event must not be overwritten by an older version 4 `active` event. Use versions/sequences and monotonic rules so revocation state cannot be reverted by stale messages.
 
-Đo thời gian từ lúc withdraw được ghi nhận tới khi mọi resource server từ chối token liên quan. Nếu token JWT được xác minh hoàn toàn stateless, hệ thống cần chấp nhận rõ cửa sổ còn hiệu lực tới exp hoặc bổ sung cơ chế trạng thái.
+Measure the time from withdrawal recording until every resource server rejects related tokens. If JWTs are verified completely statelessly, the system must explicitly accept the validity window until `exp` or add a stateful check.
 
-## 8. Quyền riêng tư, lưu trữ và retention
+## 8. Privacy, Storage, and Retention
 
-Consent record là dữ liệu có thể gắn với cá nhân. Chỉ lưu những trường cần thiết để chứng minh và thực thi quyết định. Tránh sao chép toàn bộ profile, dữ liệu giao dịch hoặc nội dung token vào audit record.
+Consent records are data linkable to individuals. Store only fields needed to prove and enforce decisions. Avoid copying entire profiles, transaction data, or token contents into audit records.
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- **Data minimization:** lưu subject reference thay vì sao chép thông tin định danh dư thừa.
-- **Purpose limitation:** dùng record cho mục đích quản lý consent, kiểm toán và thực thi quyền đã công bố.
-- **Access control:** chỉ service/role được phép mới đọc hoặc thay đổi record.
-- **Retention:** xác định thời hạn lưu theo mục đích, nghĩa vụ và policy áp dụng.
-- **Deletion/anonymization:** xử lý dữ liệu hết hạn theo yêu cầu hợp lệ, nhưng bảo toàn phần audit bắt buộc nếu có cơ sở phù hợp.
-- **Encryption:** bảo vệ dữ liệu nhạy cảm khi lưu và truyền; quản lý key riêng.
-- **Audit:** ghi lại truy cập và thay đổi đối với consent evidence.
+- **Data minimization:** store subject references instead of duplicating excess identifying data.
+- **Purpose limitation:** use records for consent governance, auditing, and enforcing disclosed permissions.
+- **Access control:** only authorized services/roles may read or modify records.
+- **Retention:** define retention periods by purpose, obligations, and applicable policies.
+- **Deletion/anonymization:** process expired data upon valid requests while preserving mandatory audit elements if a proper basis applies.
+- **Encryption:** protect sensitive data at rest and in transit; manage keys separately.
+- **Audit:** log access to and changes on consent evidence.
 
-Theo GDPR, khi consent là cơ sở xử lý, tổ chức cần có khả năng chứng minh consent đã được đưa ra; người dùng có quyền rút lại và việc rút lại phải dễ như việc đưa ra consent. GDPR cũng quy định nguyên tắc accountability và các yêu cầu liên quan đến lưu trữ/xóa dữ liệu. Việc áp dụng cụ thể phụ thuộc vai trò controller/processor, loại dữ liệu và cơ sở pháp lý của từng hoạt động.
+Under GDPR, when processing is based on consent, the organization must be able to demonstrate that consent was given; users have the right to withdraw consent, and withdrawing must be as easy as giving it. GDPR also sets accountability principles and requirements regarding data storage/erasure. Specific application depends on controller/processor roles, data types, and the legal basis of each activity.
 
-Không dùng một khoảng retention mặc định cho mọi consent record. Xác định thời hạn theo quy định áp dụng, mục đích chứng minh, thời hiệu khiếu nại và policy nội bộ đã được phê duyệt. Khi cần xóa dữ liệu chủ thể, đánh giá cả consent store, audit store, backup và bản sao downstream.
+Do not use one default retention period for all consent records. Determine retention according to applicable regulations, evidentiary purposes, complaint limitation periods, and approved internal policies. When subject data deletion is required, evaluate the consent store, audit store, backups, and downstream replicas.
 
-## 9. Ví dụ kiểm thử consent record
+## 9. Examples of Consent Record Testing
 
-### 9.1 Test cấp consent
+### 9.1 Consent Grant Test
 
 Scenario:
 
-1. User A đã xác thực và có membership ở Tenant A.
-2. Client finance-app yêu cầu balance.read cho accounts-api.
-3. Authorization server trình bày notice version 3.2.
-4. User chọn đồng ý.
-5. Consent record được lưu với subject, tenant, client, resource, scope, purpose, notice version và timestamp.
-6. Authorization server cấp grant/token trong đúng phạm vi.
+1. User A is authenticated and holds membership in Tenant A.
+2. Client `finance-app` requests `balance.read` for `accounts-api`.
+3. The authorization server presents notice version 3.2.
+4. The user chooses to grant consent.
+5. The consent record is saved with subject, tenant, client, resource, scope, purpose, notice version, and timestamp.
+6. The authorization server issues a grant/token within the exact approved scope.
 
 Assertions:
 
-- Record có trạng thái ACTIVE và decision GRANTED.
-- Client/resource/scope trùng với nội dung được chấp thuận.
-- Không có scope hoặc resource ngoài yêu cầu được tự động thêm.
-- Token có audience đúng và scope không vượt grant.
-- Audit event chứa consent ID và correlation ID, không chứa raw token.
+- The record has status `ACTIVE` and decision `GRANTED`.
+- Client/resource/scope match the approved values.
+- No unrequested scopes or resources are automatically added.
+- The token has the correct audience and scope not exceeding the grant.
+- The audit event contains the consent ID and correlation ID, without raw tokens.
 
-### 9.2 Test scope escalation
+### 9.2 Scope Escalation Test
 
-User đã đồng ý balance.read. Client gửi yêu cầu mới transactions.read hoặc payments.initiate. Hệ thống không được âm thầm mở rộng grant cũ. Cần trình bày và lưu quyết định mới theo policy; nếu user từ chối, token không được chứa scope bổ sung.
+The user has approved `balance.read`. The client sends a new request for `transactions.read` or `payments.initiate`. The system must not silently expand the old grant. A new decision must be presented and saved per policy; if the user denies, the token must not include the additional scopes.
 
-### 9.3 Test withdraw
+### 9.3 Withdrawal Test
 
-Sau khi consent ACTIVE:
+After consent is `ACTIVE`:
 
-- User rút consent.
-- Consent record tạo trạng thái/sự kiện WITHDRAWN.
-- Grant bị disable; refresh token/session liên quan bị revoke.
-- Token issuance tiếp theo dựa trên grant đó bị từ chối.
-- Resource server từ chối access token cũ theo cơ chế revoke đã công bố.
-- Event consumer xử lý lại cùng event không làm trạng thái sai.
+- The user withdraws consent.
+- The consent record generates a `WITHDRAWN` status/event.
+- The grant is disabled; related refresh tokens/sessions are revoked.
+- Subsequent token issuance based on that grant is rejected.
+- Resource servers reject old access tokens per the published revocation mechanism.
+- Reprocessing the same event by an event consumer does not corrupt state.
 
-### 9.4 Test multi-tenant và actor
+### 9.4 Multi-Tenant and Actor Test
 
-User A không thể rút consent thuộc Tenant B chỉ bằng cách sửa consent ID. Quản trị viên tenant chỉ được thay đổi consent trong phạm vi role được giao. Nếu admin cấp consent thay mặt tổ chức, record phải ghi actor và vai trò đại diện; không ghi nhầm admin thành subject cá nhân đã đồng ý.
+User A cannot withdraw consent belonging to Tenant B simply by changing a consent ID. Tenant administrators may only modify consent within their assigned role scope. If an admin grants consent on behalf of an organization, the record must log the actor and representative role; do not misrecord the admin as the individual data subject who consented.
 
-### 9.5 Test version và audit
+### 9.5 Versioning and Audit Test
 
-- Thông báo version 3.2 vẫn truy xuất được sau khi version 3.3 được phát hành.
-- Record mới tham chiếu đúng locale và notice version.
-- Sửa nội dung thông báo không làm thay đổi bằng chứng của consent cũ.
-- Actor không có quyền không thể sửa decision/timestamp.
-- Event cũ không ghi đè trạng thái mới hơn.
-- Retention job không xóa record còn thuộc thời hạn lưu đã xác định.
+- Notice version 3.2 remains retrievable after version 3.3 is published.
+- New records reference the correct locale and notice version.
+- Editing notice content does not alter evidence of prior consents.
+- Unauthorized actors cannot modify decisions/timestamps.
+- Stale events do not overwrite newer states.
+- Retention jobs do not delete records still within their defined retention period.
 
-## 10. Mô hình Java minh họa
+## 10. Illustrative Java Model
 
-Đoạn code dưới đây mô tả kiểm tra một consent trước khi cấp grant. Đây là logic domain minh họa, không phải thư viện OAuth server hoàn chỉnh.
+The code below illustrates checking consent before issuing a grant. This is illustrative domain logic, not a complete OAuth server library.
 
 ~~~java
 import java.time.Instant;
@@ -373,45 +373,45 @@ final class ConsentPolicy {
 }
 ~~~
 
-Trong ứng dụng thật, phải xác minh principal và tenant context trước khi tạo TokenRequest; không nhận các trường này như dữ liệu tự khai từ client. Cần xử lý concurrency giữa consent withdrawal và token issuance bằng transaction, version check hoặc cơ chế đồng bộ phù hợp. Nếu consent bị rút đồng thời với request cấp token, hệ thống phải có quy tắc nhất quán xác định request nào được phép hoàn tất.
+In a real application, verify the principal and tenant context before constructing `TokenRequest`; do not accept these fields as self-asserted client input. Handle concurrency between consent withdrawal and token issuance using transactions, version checks, or appropriate synchronization. If consent is withdrawn concurrently with a token issuance request, the system must have consistent rules determining which request may complete.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-1. **Coi scope là consent evidence:** scope cho biết quyền trong token, không lưu được nội dung thông báo hay hành động người dùng đã thực hiện.
-2. **Chỉ lưu boolean consented=true:** không biết ai đồng ý, với client nào, scope nào, notice version nào và lúc nào.
-3. **Không lưu phiên bản thông báo:** không thể tái dựng nội dung được trình bày tại thời điểm cấp.
-4. **Cho phép scope tăng tự động:** client có thể nhận thêm quyền mà người dùng chưa chấp thuận.
-5. **Rút consent nhưng không revoke grant/token:** request cũ vẫn có thể truy cập trong khi hệ thống hiển thị consent đã rút.
-6. **Dùng chung consent giữa tenant:** quyền của một tổ chức bị áp dụng nhầm cho tổ chức khác.
-7. **Ghi admin thành subject:** không phân biệt người đại diện phê duyệt và người/chủ thể được xử lý dữ liệu.
-8. **Lưu raw token trong audit record:** biến consent store thành nơi chứa credential nhạy cảm.
-9. **Xóa record ngay khi withdraw:** có thể làm mất bằng chứng cần thiết; phải áp dụng retention và data protection policy phù hợp.
-10. **Cho event cũ ghi đè event mới:** trạng thái ACTIVE có thể xuất hiện trở lại sau WITHDRAWN.
+1. **Treating scope as consent evidence:** scope describes token permissions; it cannot store the notice content or the user's action.
+2. **Storing only a boolean `consented=true`:** loses who consented, for which client, which scopes, which notice version, and when.
+3. **Not storing notice versions:** prevents reconstructing what was presented at issuance time.
+4. **Allowing automatic scope expansion:** clients can receive extra permissions the user never approved.
+5. **Withdrawing consent without revoking grants/tokens:** old requests continue working while the UI shows consent withdrawn.
+6. **Sharing consent across tenants:** one organization's permissions get misapplied to another organization.
+7. **Recording an admin as the subject:** conflates the approving representative with the data subject.
+8. **Storing raw tokens in audit records:** turns the consent store into a repository of sensitive credentials.
+9. **Deleting records immediately upon withdrawal:** can destroy necessary evidence; apply proper retention and data protection policies instead.
+10. **Letting stale events overwrite newer events:** `ACTIVE` state can reappear after `WITHDRAWN`.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Định nghĩa consent record và phân biệt với OAuth grant, access token, refresh token.
-- [ ] Ghi subject, actor, tenant, client, resource, scope, purpose và quyết định.
-- [ ] Lưu notice ID/version/locale và bản nội dung có thể truy xuất.
-- [ ] Ghi timestamp UTC, capture method và correlation ID.
-- [ ] Không lưu raw token, secret hoặc PII không cần thiết.
-- [ ] Có state transition rõ cho grant, deny, update, withdraw và expire.
-- [ ] Scope/resource/purpose tăng thêm cần đánh giá consent mới theo policy.
-- [ ] Withdraw làm grant và token liên quan mất hiệu lực theo SLA đã xác định.
-- [ ] Event consumer xử lý idempotent và không cho event cũ ghi đè trạng thái mới.
-- [ ] Tenant và actor authorization được kiểm tra khi đọc, sửa hoặc rút consent.
-- [ ] Có retention, access control, encryption và audit cho consent evidence.
-- [ ] Test cấp, từ chối, cập nhật, rút lại, hết hạn, scope escalation và concurrency.
+- [ ] Define consent records and distinguish them from OAuth grants, access tokens, and refresh tokens.
+- [ ] Record subject, actor, tenant, client, resource, scope, purpose, and decision.
+- [ ] Store notice ID/version/locale and retrievable notice content.
+- [ ] Record UTC timestamps, capture method, and correlation ID.
+- [ ] Do not store raw tokens, secrets, or unnecessary PII.
+- [ ] Define explicit state transitions for grant, deny, update, withdraw, and expire.
+- [ ] Additional scopes/resources/purposes trigger new consent evaluation per policy.
+- [ ] Withdrawal invalidates related grants and tokens within the defined SLA.
+- [ ] Event consumers process idempotently and prevent stale events from overwriting newer state.
+- [ ] Tenant and actor authorization are enforced when reading, modifying, or withdrawing consent.
+- [ ] Apply retention, access control, encryption, and auditing to consent evidence.
+- [ ] Test grant, deny, update, withdraw, expire, scope escalation, and concurrency.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Consent record phải chứng minh một quyết định cụ thể trong một phạm vi cụ thể.** Hãy lưu ai quyết định, cho client nào, trên resource/scope/purpose nào, theo phiên bản thông báo nào và vào thời điểm nào. Liên kết record với authorization grant để kiểm soát token issuance, nhưng giữ bằng chứng consent ở kho riêng. Khi consent thay đổi hoặc bị rút, cập nhật grant, refresh/session, trạng thái access token và cache; đồng thời giữ audit history theo retention policy phù hợp.
+**A consent record must prove a specific decision within a specific scope.** Record who decided, for which client, on which resource/scope/purpose, under which notice version, and at what time. Link records to authorization grants to govern token issuance, while keeping consent evidence in a separate store. When consent changes or is withdrawn, update grants, refresh tokens/sessions, access token status, and caches, while retaining audit history under an appropriate retention policy.
 
-### Tài liệu tham khảo
+### References
 
-- IETF RFC 6749 — The OAuth 2.0 Authorization Framework, authorization grants và scope: https://www.rfc-editor.org/rfc/rfc6749
+- IETF RFC 6749 — The OAuth 2.0 Authorization Framework, authorization grants and scope: https://www.rfc-editor.org/rfc/rfc6749
 - IETF RFC 7009 — OAuth 2.0 Token Revocation: https://www.rfc-editor.org/rfc/rfc7009
 - IETF RFC 7662 — OAuth 2.0 Token Introspection: https://www.rfc-editor.org/rfc/rfc7662
 - IETF RFC 9396 — OAuth 2.0 Rich Authorization Requests (RAR): https://www.rfc-editor.org/rfc/rfc9396
-- Regulation (EU) 2016/679 (GDPR), đặc biệt Articles 5, 7 và 17: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+- Regulation (EU) 2016/679 (GDPR), especially Articles 5, 7, and 17: https://eur-lex.europa.eu/eli/reg/2016/679/oj
 - European Data Protection Board — Guidelines 05/2020 on consent under Regulation 2016/679: https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en

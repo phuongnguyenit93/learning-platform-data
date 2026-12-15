@@ -1,325 +1,325 @@
-# Security hotspot trong Static Analysis: nhận diện điểm nhạy cảm và review theo ngữ cảnh
+# Security Hotspots in Static Analysis: Identifying Sensitive Points and Context-Based Review
 
-## 1. Vì sao security hotspot quan trọng?
+## 1. Why Are Security Hotspots Important?
 
-Một nhóm phát triển nền tảng học tập Java/Spring Boot chạy static analysis trước khi merge pull request. Công cụ phát hiện các đoạn mã sử dụng API mã hóa, cấu hình CORS, sinh số ngẫu nhiên và ghi log dữ liệu người dùng. Chúng đều được gắn nhãn **security hotspot**. Trưởng nhóm hỏi: “Có bốn hotspot, vậy có phải hệ thống đang có bốn lỗ hổng không?”
+A Java/Spring Boot learning platform team runs static analysis prior to merging a pull request. The tool flags code snippets using cryptographic APIs, CORS configuration, random number generation, and user-data logging. All are labeled **security hotspots**. The team lead asks: “There are four hotspots—does that mean the system has four vulnerabilities?”
 
-**Không nhất thiết.** Một lời gọi API mật mã có thể được sử dụng hoàn toàn hợp lệ; một cấu hình CORS rộng có thể là quyết định có căn cứ trong một ứng dụng chỉ phục vụ dữ liệu công khai; một lời gọi `Random` có thể dùng để tạo dữ liệu mô phỏng không liên quan đến bảo mật. Nhưng cũng chính các cấu trúc này, trong ngữ cảnh khác, có thể làm lộ thông tin xác thực, mở rộng quyền truy cập hoặc khiến người tấn công đoán được token.
+**Not necessarily.** A cryptographic API call might be used completely properly; a broad CORS configuration might be a well-grounded decision in an application serving only public data; a `Random` call might generate simulation ordering unrelated to security. Yet those exact same constructs, in a different context, can leak credentials, broaden unauthorized access, or let attackers predict tokens.
 
-Đây là mục đích của **security hotspot**: **chỉ ra những vị trí mã hoặc cấu hình có tác động tiềm tàng đến bảo mật, nơi con người cần xem xét ngữ cảnh trước khi đưa ra kết luận**.
+This is the purpose of a **security hotspot**: **to pinpoint security-sensitive code or configuration locations where a human must inspect the context before reaching a conclusion**.
 
-Security hotspot không nên được xử lý bằng cách luôn sửa tất cả, cũng không nên bị gạt bỏ bằng một cú nhấp “Safe” để làm đẹp dashboard. Review tốt phải giải thích **đoạn mã làm gì, dữ liệu nào đi qua, ai có thể tác động, giả định bảo mật nào được áp dụng, rủi ro có thật hay không và bằng chứng nào hỗ trợ kết luận**.
+Security hotspots should neither be handled by blindly rewriting everything nor dismissed with a single click of “Safe” just to clean up a dashboard. A sound review must explain **what the code does, what data passes through, who can influence it, what security assumptions apply, whether the risk is real, and what evidence supports the conclusion**.
 
-Trong chương **Static analysis** của module **SECURITY_SECURITY_ASSURANCE**, hotspot review là một mắt xích của **security assurance liên tục**: kết nối risk scenarios và security requirements với các controls trong mã nguồn, verification evidence, audit và quá trình khắc phục findings suốt phát triển và vận hành.
+In the **Static analysis** chapter of the **SECURITY_SECURITY_ASSURANCE** module, hotspot review is a link in **continuous security assurance**: connecting risk scenarios and security requirements to controls in source code, verification evidence, audits, and finding remediation across development and operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa security hotspot và phân biệt với vulnerability finding, code smell, false positive và risk acceptance.
-2. Đọc đúng nội dung một hotspot: rule, vị trí, ngữ cảnh, nguồn dữ liệu, sink, phiên bản mã và phạm vi kiểm tra.
-3. Thực hiện quy trình review có căn cứ, từ hiểu chức năng đến đưa ra trạng thái và hành động.
-4. Đánh giá ví dụ Java/Spring Boot về mã hóa, random, CORS, CSRF, logging, redirect, SSRF và phân quyền.
-5. Ghi kết quả review đủ để audit và liên kết với requirement, control, test, build/release.
-6. Thiết kế quy tắc CI/CD và chỉ số quản trị hotspot mà không đánh đồng chất lượng với số lượng cảnh báo.
+1. Define a security hotspot and distinguish it from a vulnerability finding, code smell, false positive, and risk acceptance.
+2. Read a hotspot accurately: rule, location, context, data source, sink, code version, and inspection scope.
+3. Perform an evidence-based review process, from understanding functionality to assigning status and actions.
+4. Evaluate Java/Spring Boot examples involving cryptography, randomness, CORS, CSRF, logging, redirects, SSRF, and authorization.
+5. Document review outcomes sufficiently for auditing and link them to requirements, controls, tests, and builds/releases.
+6. Design CI/CD rules and hotspot governance metrics without equating quality to raw alert counts.
 
-## 2. Khái niệm nền tảng
+## 2. Foundational Concepts
 
-**Static application security testing (SAST)** phân tích source code, bytecode hoặc artifact liên quan để tìm mẫu có thể ảnh hưởng bảo mật mà không nhất thiết phải chạy ứng dụng. Các công cụ có cách tổ chức rule và loại kết quả khác nhau: warning, issue, vulnerability, security hotspot hoặc một nhãn tương đương.
+**Static application security testing (SAST)** analyzes source code, bytecode, or related artifacts to find patterns that may affect security without necessarily running the application. Tools organize rules and result types differently: warnings, issues, vulnerabilities, security hotspots, or equivalent labels.
 
-**Security hotspot** là dấu hiệu cho biết code đang dùng một thao tác hoặc cấu hình **nhạy cảm về bảo mật**, và cần **review thủ công theo bối cảnh**. Nó **chưa tự khẳng định** code có điểm yếu có thể khai thác.
+A **security hotspot** indicates that code uses a **security-sensitive operation or configuration**, requiring **manual context-based review**. It **does not by itself assert** that the code contains an exploitable weakness.
 
-| Khái niệm | Ý nghĩa | Hành động phù hợp |
+| Concept | Meaning | Appropriate action |
 |---|---|---|
-| **Security hotspot** | Đoạn mã cần người đánh giá xem xét tính an toàn trong ngữ cảnh | Review code, data flow, yêu cầu và controls; ghi kết luận |
-| **Vulnerability finding** | Công cụ hoặc người đánh giá chỉ ra điểm yếu bảo mật có cơ sở | Xác minh, ưu tiên, sửa/giảm thiểu và retest |
-| **Potential vulnerability** | Có dấu hiệu lỗ hổng, nhưng exploitability hoặc điều kiện áp dụng chưa rõ | Triage với evidence; không tuyên bố chắc chắn |
-| **False positive** | Cảnh báo khẳng định hoặc nhận diện sai trường hợp trong phạm vi đã kiểm tra | Ghi cơ sở bác bỏ và kiểm soát rule/suppression |
-| **Safe after review** | Vị trí nhạy cảm đã được kiểm tra, cách sử dụng phù hợp các tiêu chí bảo mật | Ghi phạm vi, lý do, reviewer và bằng chứng |
-| **Remediated hotspot** | Cấu trúc nhạy cảm đã được thay đổi/loại bỏ, kiểm tra theo tiêu chí | Review diff và test/scan lại bản phù hợp |
-| **Risk acceptance** | Chủ rủi ro có thẩm quyền cho phép tồn tại rủi ro đã biết trong điều kiện xác định | Ghi approval, phạm vi, controls, thời hạn và trigger |
-| **Code smell** | Dấu hiệu về khả năng bảo trì/thiết kế code, không nhất thiết là lỗ hổng bảo mật | Xử lý theo chất lượng phần mềm và ảnh hưởng thực tế |
+| **Security hotspot** | Code location requiring reviewer assessment of safety in context | Review code, data flow, requirements, and controls; record conclusion |
+| **Vulnerability finding** | Tool or reviewer identifies a substantiated security weakness | Verify, prioritize, fix/mitigate, and retest |
+| **Potential vulnerability** | Signs of a vulnerability, though exploitability or applicability is unclear | Triage with evidence; do not state with certainty |
+| **False positive** | Alert erroneously asserts or misidentifies a case within inspected scope | Record dismissal rationale and control rules/suppressions |
+| **Safe after review** | Sensitive location inspected; usage meets security criteria | Record scope, rationale, reviewer, and evidence |
+| **Remediated hotspot** | Sensitive construct changed/removed, verified against criteria | Review diff and retest/rescan matching build |
+| **Risk acceptance** | Authorized risk owner permits a known risk under defined conditions | Record approval, scope, controls, expiry, and triggers |
+| **Code smell** | Indicator of code maintainability/design, not necessarily a security flaw | Address per software quality and practical impact |
 
-### Lưu ý về tên trạng thái
+### Note on Status Names
 
-Các công cụ khác nhau có thể cung cấp trạng thái như “To Review”, “Reviewed”, “Safe”, “Fixed”, “Acknowledged” hoặc quy ước khác. **Không nên giả định một nút hay trạng thái trong công cụ có cùng ý nghĩa bảo mật ở mọi sản phẩm/phiên bản.** Tổ chức cần chuẩn hóa ý nghĩa nội bộ: khi nào gọi là đã review, khi nào xác nhận có lỗ hổng và khi nào một quyết định rủi ro hợp lệ.
+Different tools provide statuses such as “To Review,” “Reviewed,” “Safe,” “Fixed,” “Acknowledged,” or other conventions. **Do not assume a button or status in a tool carries identical security meaning across all products/versions.** Organizations must standardize internal definitions: when something counts as reviewed, when a vulnerability is confirmed, and when a risk decision is valid.
 
-### Hotspot là tín hiệu, không phải kết luận
+### Hotspots Are Signals, Not Conclusions
 
-Một hotspot về `SecureRandom` có thể đúng và an toàn nếu dùng để tạo token; một hotspot về `java.util.Random` có thể không có vấn đề nếu sinh thứ tự hiển thị ngẫu nhiên. Nhưng nếu `Random` sinh mã reset mật khẩu, đây là trường hợp cần điều tra và có khả năng xác nhận một vulnerability.
+A hotspot on `SecureRandom` may be accurate and safe when generating tokens; a hotspot on `java.util.Random` may pose no issue when randomizing display order. Yet if `Random` generates password reset codes, it requires investigation and will likely be confirmed as a vulnerability.
 
-Một rule tĩnh thường không nhìn thấy đầy đủ ý định nghiệp vụ, dữ liệu nhạy cảm, chính sách truy cập, cấu hình runtime hoặc các lớp kiểm soát bên ngoài. Vì vậy hotspot review phải kết hợp **ngữ cảnh hệ thống** và **phương pháp kiểm chứng bổ sung**.
+Static rules generally cannot see full business intent, data sensitivity, access policies, runtime configuration, or external control layers. Thus, hotspot review must combine **system context** with **supplemental verification methods**.
 
-## 3. Mối quan hệ giữa security hotspot, risk và security assurance
+## 3. Relationship Between Security Hotspots, Risk, and Security Assurance
 
-Mục tiêu của security assurance không phải “không còn biểu tượng cảnh báo”, mà là có đủ căn cứ để kết luận các mục tiêu bảo mật đang được đáp ứng trong phạm vi xác định.
+The goal of security assurance is not “zero warning icons remaining,” but having sufficient basis to conclude security objectives are met within a defined scope.
 
-Một chuỗi truy vết ví dụ:
+An example traceability chain:
 
 **Risk scenario → Security objective → Requirement → Control → Sensitive code → Hotspot review → Evidence → Finding/decision → Monitoring.**
 
 ```mermaid
 flowchart TD
-    A["Risk: kẻ tấn công đoán token khôi phục mật khẩu"] --> B["Objective: token không thể dự đoán trong thời hạn hiệu lực"]
-    B --> C["Requirement: sinh token bằng CSPRNG, TTL và sử dụng một lần"]
+    A["Risk: attacker guesses password recovery token"] --> B["Objective: token unpredictable within validity window"]
+    B --> C["Requirement: generate token with CSPRNG, TTL, and single-use"]
     C --> D["Control: token generator + storage/verification policy"]
-    D --> E["Static analysis nhận diện random API"]
-    E --> F{"Review theo ngữ cảnh"}
-    F -->|An toàn, đủ bằng chứng| G["Reviewed safe + claim/evidence"]
-    F -->|Có điểm yếu| H["Vulnerability finding"]
-    F -->|Chưa đủ thông tin| I["Needs investigation / owner"]
+    D --> E["Static analysis flags random API"]
+    E --> F{"Context-based review"}
+    F -->|Safe, sufficient evidence| G["Reviewed safe + claim/evidence"]
+    F -->|Weakness found| H["Vulnerability finding"]
+    F -->|Insufficient info| I["Needs investigation / owner"]
     H --> J["Fix + regression/security tests"]
-    J --> K["Retest + cập nhật evidence"]
+    J --> K["Retest + update evidence"]
     I --> F
-    G --> L["Theo dõi thay đổi code/config"]
+    G --> L["Monitor code/config changes"]
     K --> L
 ```
 
-Hotspot review tạo **bằng chứng thiết kế và thực thi** cho security controls. Một kết luận có giá trị cần trả lời:
+Hotspot reviews produce **design and implementation evidence** for security controls. A valuable conclusion must answer:
 
-- Code nào đang được xét, ở revision nào?
-- Chức năng thuộc luồng nghiệp vụ nào và bảo vệ tài sản gì?
-- Điều kiện nào khiến code này an toàn hoặc nguy hiểm?
-- Đã xem những nguồn dữ liệu, đường đi và lớp kiểm soát nào?
-- Có test hoặc cấu hình nào hỗ trợ kết luận?
-- Người nào review; còn giả định và khoảng trống nào?
-- Khi thay đổi thiết kế hoặc threat model, kết luận có cần xem lại không?
+- Which code is being examined, at which revision?
+- Which business flow does the function belong to, and what assets does it protect?
+- What conditions make this code safe or dangerous?
+- Which data sources, paths, and control layers were inspected?
+- What tests or configurations support the conclusion?
+- Who reviewed it; what assumptions and gaps remain?
+- When design or threat models change, must the conclusion be revisited?
 
-## 4. Vì sao công cụ phát hiện được hotspot nhưng chưa thể tự kết luận?
+## 4. Why Tools Detect Hotspots Without Auto-Concluding
 
-Static analyzer thường nhận diện những **security-sensitive APIs** hoặc **security-sensitive configurations**. Ví dụ:
+Static analyzers typically detect **security-sensitive APIs** or **security-sensitive configurations**. Examples:
 
-- Tạo số ngẫu nhiên hoặc token.
-- Mã hóa, hash, ký hoặc quản lý khóa.
-- CORS, CSRF, cookie và các security headers.
-- Ghi file, gọi URL, đọc nội dung từ nguồn bên ngoài.
-- Deserialization, xử lý XML, HTML/template hoặc chạy command.
-- Ghi log, hiển thị exception và lưu dữ liệu nhạy cảm.
-- Xác thực, phân quyền, kiểm tra chứng thư TLS.
+- Random number or token generation.
+- Encryption, hashing, signing, or key management.
+- CORS, CSRF, cookies, and security headers.
+- Writing files, fetching URLs, reading content from external sources.
+- Deserialization, XML processing, HTML/templates, or command execution.
+- Logging, displaying exceptions, and storing sensitive data.
+- Authentication, authorization, TLS certificate checks.
 
-Cùng một đoạn mã có thể có hành vi khác biệt tùy **data flow, threat model và runtime configuration**.
+The exact same code snippet can behave very differently depending on **data flow, threat model, and runtime configuration**.
 
-### Ví dụ một đoạn mã có thể an toàn hoặc không
+### Example of a Snippet That Can Be Safe or Unsafe
 
 ```java
 Random random = new Random();
 int value = random.nextInt(1000000);
 ```
 
-| Ngữ cảnh sử dụng `value` | Nhận định sơ bộ |
+| Context using `value` | Preliminary assessment |
 |---|---|
-| Hiển thị một câu hỏi ngẫu nhiên trong giao diện demo | Thường không đòi hỏi tính không dự đoán được về bảo mật |
-| Tạo mã khôi phục mật khẩu cho người dùng thật | Không phù hợp nếu dùng generator không bảo mật |
-| Sinh tên file tạm trong luồng chứa dữ liệu nhạy cảm | Phải xét khả năng đoán, collision và quyền truy cập; có thể không an toàn |
-| Sinh request ID để tương quan log | Đánh giá yêu cầu về uniqueness, trust boundary và khả năng đoán; không tự động xem như secret |
+| Showing a random question in a demo UI | Usually does not require cryptographic unpredictability |
+| Generating a password recovery code for real users | Unsuitable if using a non-security generator |
+| Generating temporary filenames in a sensitive-data flow | Must assess guessability, collisions, and access rights; may be unsafe |
+| Generating a request ID for log correlation | Assess uniqueness, trust boundaries, and guessability requirements; do not automatically treat as a secret |
 
-Kết luận không thể chỉ dựa trên từ khóa `Random`. Reviewer phải xem **giá trị được dùng làm gì, ai nhìn thấy nó, nó bảo vệ tài sản nào và có yêu cầu secrecy/unpredictability hay không**.
+Conclusions cannot rest solely on the keyword `Random`. Reviewers must inspect **what the value is used for, who can observe it, what asset it protects, and whether secrecy/unpredictability is required**.
 
-### Những giới hạn của static analysis
+### Limitations of Static Analysis
 
-| Giới hạn | Ý nghĩa khi review |
+| Limitation | Review implication |
 |---|---|
-| Không biết đầy đủ ý định nghiệp vụ | Cần requirement hoặc giải thích của feature owner |
-| Taint/data flow chưa đủ sâu | Cần xem cả caller, callee và nguồn nhập |
-| Reflection và code sinh động | Cần review framework wiring, plugin, serialization, runtime |
-| Cấu hình theo môi trường | Dev/staging/prod có thể khác nhau |
-| Authorization ở lớp khác | Một code path không thể đánh giá độc lập với policy enforcement |
-| Điều kiện threat thay đổi | “Nội bộ” hôm nay có thể thành public endpoint ngày mai |
-| Rule và analyzer được cập nhật | Cảnh báo có thể xuất hiện/biến mất vì rule version, không phải vì code an toàn hơn |
-| Test không bao phủ mọi nhánh | Test pass không chứng minh không có lỗ hổng ngoài phạm vi thử |
+| Lacks full business intent | Needs requirements or feature-owner explanation |
+| Insufficiently deep taint/data flow | Must examine callers, callees, and entry sources |
+| Reflection and dynamically generated code | Needs review of framework wiring, plugins, serialization, runtime |
+| Environment-specific configuration | Dev/staging/prod may differ |
+| Authorization in another layer | A code path cannot be judged independently of policy enforcement |
+| Shifting threat conditions | “Internal” today could become a public endpoint tomorrow |
+| Rule and analyzer updates | Alerts can appear/vanish due to rule versions, not safer code |
+| Tests do not cover every branch | Passing tests do not prove no vulnerabilities exist outside test scope |
 
-**Không có cảnh báo không đồng nghĩa không có lỗ hổng.** Hotspot là một tín hiệu trong tập biện pháp bảo đảm, cần phối hợp với threat modeling, code review, kiểm thử và quan sát vận hành.
+**No alerts does not mean no vulnerabilities.** Hotspots are one signal in an assurance suite, needing coordination with threat modeling, code review, testing, and operational monitoring.
 
-## 5. Những câu hỏi nền tảng khi review một hotspot
+## 5. Foundational Questions When Reviewing a Hotspot
 
-Trước khi bấm “Safe” hoặc sửa code, reviewer nên trả lời theo thứ tự:
+Before clicking “Safe” or editing code, a reviewer should answer in order:
 
-1. **Rule phát hiện điều gì?** Security property bị ảnh hưởng, trường hợp an toàn và nguy hiểm được mô tả ra sao?
-2. **Đây là code nào?** Repository, module, file, method, commit, branch và bản build liên quan.
-3. **Vị trí này chạy trong ngữ cảnh nào?** Build-time, test, development, production, scheduled job hay internal tool?
-4. **Những dữ liệu nào được xử lý?** Public, internal, credential, personal data, điểm thi, file do người dùng cung cấp.
-5. **Nguồn dữ liệu có đáng tin không?** User input, HTTP header, queue, database, file, third-party API, config hay secret store.
-6. **Ai có thể kích hoạt đoạn mã?** Người học, giảng viên, admin, workload nội bộ, Internet client hoặc kẻ chiếm tài khoản.
-7. **Có trust boundary nào bị vượt qua?** Browser → API, API → worker, service → database, tenant A → tenant B.
-8. **Control nằm ở đâu?** Authorization, validation, sandbox, TLS, input limits, policy, logging, rate limiting.
-9. **Control có áp dụng cho mọi đường không?** Export, batch, cache, async jobs, admin path và error path.
-10. **Bằng chứng nào xác nhận kết luận?** Review call graph, config, test, runtime trace, CI, audit event.
-11. **Kết luận có giới hạn gì?** Chưa kiểm thử tenant đặc biệt, plugin, môi trường hoặc feature flag.
-12. **Ai có quyền ra quyết định?** Reviewer code, security reviewer, service owner và risk owner tùy mức rủi ro.
+1. **What did the rule detect?** Which security property is affected, and how are safe vs dangerous cases described?
+2. **What code is this?** Relevant repository, module, file, method, commit, branch, and build.
+3. **In what context does this location run?** Build-time, test, development, production, scheduled job, or internal tool?
+4. **What data is processed?** Public, internal, credentials, personal data, exam grades, user-supplied files.
+5. **Is the data source trusted?** User input, HTTP headers, queues, databases, files, third-party APIs, configs, or secret stores.
+6. **Who can trigger this code?** Learners, instructors, admins, internal workloads, Internet clients, or compromised accounts.
+7. **Is a trust boundary crossed?** Browser → API, API → worker, service → database, tenant A → tenant B.
+8. **Where are the controls?** Authorization, validation, sandboxing, TLS, input limits, policies, logging, rate limiting.
+9. **Do controls apply to every path?** Exports, batches, caches, async jobs, admin paths, and error paths.
+10. **What evidence confirms the conclusion?** Call graph review, configs, tests, runtime traces, CI, audit events.
+11. **What are the limitations of the conclusion?** Untested special tenants, plugins, environments, or feature flags.
+12. **Who has decision authority?** Code reviewer, security reviewer, service owner, and risk owner depending on risk level.
 
-Những câu hỏi này biến hotspot thành một **review có phương pháp**, tránh hai cực đoan: phán đoán hời hợt hoặc yêu cầu sửa mọi code nhạy cảm mà không xét tác động.
+These questions turn a hotspot into a **methodical review**, avoiding two extremes: superficial guesses or demanding rewrites of every sensitive line without assessing impact.
 
-## 6. Quy trình review security hotspot có thể kiểm toán
+## 6. Auditable Security Hotspot Review Process
 
-### Bước 1 — Ghi nhận hotspot
+### Step 1 — Record the Hotspot
 
-Thu thập rule ID, mô tả, file, vị trí, source revision, tool version, thời điểm scan, project/branch và trạng thái. Nếu pipeline phân tích snapshot khác release mục tiêu, phải ghi giới hạn ngay.
+Collect rule ID, description, file, location, source revision, tool version, scan timestamp, project/branch, and status. If the pipeline analyzed a snapshot different from the target release, record that limitation immediately.
 
-### Bước 2 — Xác định tài sản và yêu cầu bảo mật
+### Step 2 — Identify Assets and Security Requirements
 
-Làm rõ endpoint/feature liên quan, dữ liệu nhạy cảm, security objective và acceptance criteria. Nếu chưa có requirement, review là dịp phát hiện nhu cầu bổ sung.
+Clarify the relevant endpoint/feature, sensitive data, security objectives, and acceptance criteria. If requirements are missing, the review is an opportunity to flag the gap.
 
-### Bước 3 — Lần theo luồng dữ liệu và đường thực thi
+### Step 3 — Trace Data Flows and Execution Paths
 
-Từ nơi nhận đầu vào đến hành vi nhạy cảm, xem caller/callee, exception handling, worker, cache và các nhánh điều kiện. Đừng chỉ xem ba dòng code mà scanner đánh dấu.
+From input entry to the sensitive operation, examine callers/callees, exception handling, workers, caches, and conditional branches. Do not look only at the three lines highlighted by the scanner.
 
-### Bước 4 — Phân tích điều kiện gây rủi ro
+### Step 4 — Analyze Risk Conditions
 
-Phát biểu kịch bản cụ thể: tác nhân nào, input gì, quyền nào, điều kiện nào và hậu quả gì. Liên hệ CWE/OWASP nếu phù hợp; phân biệt lỗ hổng thực tế với dấu hiệu chung.
+Articulate a concrete scenario: which actor, what input, what privileges, what conditions, and what impact. Link CWE/OWASP where appropriate; distinguish real vulnerabilities from generic indicators.
 
-### Bước 5 — Xác minh controls và giả định
+### Step 5 — Verify Controls and Assumptions
 
-Code/config/thiết kế có control phù hợp không? Control có thể bị bypass không? Có phụ thuộc vào “chỉ chạy nội bộ”, “người gọi luôn đáng tin” hoặc “không có ai gửi giá trị lạ” mà chưa kiểm chứng?
+Do code/config/design provide adequate controls? Can controls be bypassed? Do they rely on unverified assumptions like “internal only,” “callers are always trusted,” or “nobody sends weird values”?
 
-### Bước 6 — Chọn quyết định và ghi rationale
+### Step 6 — Choose a Decision and Document Rationale
 
-- **Safe within reviewed scope:** có bằng chứng đủ để cho rằng cách sử dụng phù hợp.
-- **Vulnerability confirmed:** có điểm yếu cần quản lý như security finding.
-- **Needs investigation:** chưa đủ thông tin, giao owner, deadline và evidence cần bổ sung.
-- **Risk acceptance/exception:** có rủi ro đã biết nhưng được chấp nhận trong thẩm quyền, có điều kiện/hạn.
+- **Safe within reviewed scope:** sufficient evidence that usage is appropriate.
+- **Vulnerability confirmed:** weakness requiring management as a security finding.
+- **Needs investigation:** insufficient information; assign owner, deadline, and needed evidence.
+- **Risk acceptance/exception:** known risk accepted under proper authority, with conditions/expiry.
 
-Tùy công cụ, trạng thái kỹ thuật có thể không tương ứng trực tiếp với bốn nhãn này. Dùng issue/risk register để giữ ý nghĩa quyết định rõ ràng.
+Depending on the tool, technical statuses may not map 1:1 to these four labels. Use an issue/risk register to keep decision meanings unambiguous.
 
-### Bước 7 — Sửa và xác minh khi cần
+### Step 7 — Fix and Verify When Needed
 
-Nếu phát hiện vulnerability, lập ticket liên kết hotspot, sửa đúng nguyên nhân, chạy test/scan lại, kiểm tra release artifact và xác nhận finding closure. Nếu quyết định safe, lưu lý do, test/config/ADR và trigger re-review.
+If a vulnerability is found, file a ticket linked to the hotspot, fix the root cause, re-run tests/scans, inspect the release artifact, and verify finding closure. If decided safe, store rationale, tests/configs/ADRs, and re-review triggers.
 
-### Bước 8 — Giám sát tác động của thay đổi
+### Step 8 — Monitor Change Impact
 
-Khi đổi source, caller, feature flag, quyền hoặc exposure, kết luận cũ có thể không còn đúng. Cần chính sách reopen/tái review cho hotspot bị ảnh hưởng.
+When sources, callers, feature flags, permissions, or exposure change, prior conclusions may no longer hold. Maintain reopen/re-review policies for affected hotspots.
 
 ```mermaid
 flowchart TD
-    A["SAST sinh security hotspot"] --> B["Nhận diện rule, version và code scope"]
+    A["SAST generates security hotspot"] --> B["Identify rule, version, and code scope"]
     B --> C["Assets, requirements, trust boundaries"]
-    C --> D["Review source, call chain, config và controls"]
-    D --> E{"Có đủ bằng chứng?"}
-    E -->|Không| F["Needs investigation: owner, deadline"]
+    C --> D["Review source, call chain, config, and controls"]
+    D --> E{"Sufficient evidence?"}
+    E -->|No| F["Needs investigation: owner, deadline"]
     F --> D
-    E -->|Có| G{"Cách sử dụng có điểm yếu?"}
-    G -->|Không| H["Reviewed safe: rationale + evidence"]
-    G -->|Có| I["Vulnerability finding + risk triage"]
+    E -->|Yes| G{"Does usage have a weakness?"}
+    G -->|No| H["Reviewed safe: rationale + evidence"]
+    G -->|Yes| I["Vulnerability finding + risk triage"]
     I --> J["Fix / mitigate / accepted exception"]
-    J --> K["Retest code, config và build"]
-    K --> L["Đóng finding hoặc tiếp tục xử lý"]
-    H --> M["Lưu review, theo dõi thay đổi"]
+    J --> K["Retest code, config, and build"]
+    K --> L["Close finding or continue tracking"]
+    H --> M["Store review, monitor changes"]
     L --> M
 ```
 
-## 7. Ví dụ 1 — Random và token bảo mật trong Java
+## 7. Example 1 — Randomness and Security Tokens in Java
 
-### 7.1. Hotspot: sử dụng generator không dành cho bảo mật
+### 7.1. Hotspot: Using a Non-Security Generator
 
-Giả sử một dịch vụ gửi mã xác nhận để reset mật khẩu:
+Suppose a service sends a verification code for password resets:
 
 ```java
-// Không phù hợp để tạo bí mật xác thực hoặc token khôi phục.
+// Unsuitable for generating authentication secrets or recovery tokens.
 Random random = new Random();
 String resetCode = String.format("%06d", random.nextInt(1_000_000));
 ```
 
-Đoạn mã có một điểm nhạy cảm: `java.util.Random` là generator phục vụ thống kê/mô phỏng thông thường, **không phải cryptographically secure pseudorandom number generator (CSPRNG)**.
+The snippet has a sensitive point: `java.util.Random` is a general statistical/simulation generator, **not a cryptographically secure pseudorandom number generator (CSPRNG)**.
 
-Nếu `resetCode` là yếu tố bảo vệ tài khoản, cần xét:
+If `resetCode` protects an account, evaluate:
 
-- Kẻ tấn công có thể đoán hoặc thử mã không?
-- Mã có TTL, giới hạn số lần thử và ràng buộc với người dùng/hành động không?
-- Có dùng một lần rồi vô hiệu hóa không?
-- Mã có bị ghi vào log, URL, analytics hoặc lưu plaintext lâu dài không?
-- Có rủi ro brute force ngay cả khi dùng CSPRNG, do mã chỉ có sáu chữ số không?
+- Can an attacker guess or brute-force the code?
+- Does the code have a TTL, attempt limit, and binding to the user/action?
+- Is it single-use and invalidated afterward?
+- Is the code logged, placed in URLs, sent to analytics, or stored plaintext long-term?
+- Is there brute-force risk even with a CSPRNG because the code is only six digits?
 
-Với cùng `Random` dùng để chọn câu hỏi minh họa trong một bài học không bảo mật, kết luận có thể là **safe after review**. Với reset code, cần quản lý như vulnerability hoặc design defect tùy tiêu chí.
+With the same `Random` used to pick an illustrative question in a non-security lesson, the verdict may be **safe after review**. For a reset code, manage it as a vulnerability or design defect per criteria.
 
-### 7.2. Hướng thiết kế tốt hơn
+### 7.2. Better Design Direction
 
 ```java
 private static final SecureRandom RNG = new SecureRandom();
 
 String resetCode = String.format("%06d", RNG.nextInt(1_000_000));
-// Cần bổ sung TTL, giới hạn thử, ràng buộc người dùng/hành động,
-// sử dụng một lần và lưu trữ an toàn; CSPRNG riêng lẻ là chưa đủ.
+// Must add TTL, attempt limits, user/action binding,
+// single-use enforcement, and secure storage; CSPRNG alone is insufficient.
 ```
 
-Đây là **minh họa một phần của control**, không phải thiết kế reset mật khẩu hoàn chỉnh. CSPRNG không giải quyết hết rủi ro brute force đối với mã ngắn. Nếu dùng token dài, có thể chọn cách sinh byte ngẫu nhiên đủ entropy, mã hóa thành chuỗi an toàn cho URL, và bảo vệ vòng đời token phù hợp.
+This illustrates **only part of a control**, not a complete password-reset design. A CSPRNG does not eliminate brute-force risk for short codes. For long tokens, generate random bytes with sufficient entropy, encode them into URL-safe strings, and protect the token lifecycle properly.
 
-### 7.3. Evidence và quyết định
+### 7.3. Evidence and Decisions
 
-| Trường hợp | Quyết định có thể phù hợp | Evidence cần có |
+| Case | Potentially appropriate decision | Required evidence |
 |---|---|---|
-| Random phục vụ sắp xếp danh sách gợi ý | Safe trong phạm vi tính năng | Data flow và requirement không đòi hỏi unpredictable |
-| Random sinh mã reset mật khẩu | Confirm vulnerability/require fix | Call chain, auth requirements, threat scenario |
-| SecureRandom tạo token nhưng không giới hạn số lần thử | Cần review thêm control toàn bộ flow | Design doc, rate-limit test, token-lifecycle tests |
-| Token dùng trong thử nghiệm và không vào runtime production | Scope-specific safe/không ảnh hưởng production theo bằng chứng | Build scope, test config, runtime inventory |
+| Random used to order recommendation lists | Safe within feature scope | Data flow and requirements do not demand unpredictability |
+| Random generates password reset codes | Confirm vulnerability/require fix | Call chain, auth requirements, threat scenario |
+| SecureRandom creates tokens without attempt limits | Needs further review of full flow controls | Design doc, rate-limit tests, token-lifecycle tests |
+| Token used in tests and excluded from production runtime | Scope-specific safe/no production impact per evidence | Build scope, test config, runtime inventory |
 
-## 8. Ví dụ 2 — Cryptographic API và mục đích sử dụng
+## 8. Example 2 — Cryptographic APIs and Intended Purpose
 
-Hotspot liên quan mật mã không thể được kết luận chỉ dựa vào tên thuật toán. Phải xác định **mục đích sử dụng, tài sản, cách quản lý khóa, chế độ hoạt động và ngữ cảnh**.
+Cryptography hotspots cannot be resolved solely by algorithm name. You must determine **intended purpose, assets, key management, mode of operation, and context**.
 
-### 8.1. Hash có thể hợp lệ hoặc không
+### 8.1. Hashing May Be Valid or Invalid
 
 ```java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 byte[] hash = digest.digest(inputBytes);
 ```
 
-SHA-256 có thể phù hợp để tạo checksum hoặc định danh nội dung trong một số trường hợp, nhưng **không thích hợp để lưu mật khẩu người dùng chỉ bằng một lần hash nhanh, không có cơ chế password hashing phù hợp**.
+SHA-256 may be suitable for checksums or content identifiers in certain cases, yet **unsuitable for storing user passwords via a single fast hash without proper password hashing mechanisms**.
 
-| Mục đích | Câu hỏi review |
+| Purpose | Review questions |
 |---|---|
-| Kiểm tra file có thay đổi | Digest được lấy và đối chiếu từ nguồn tin cậy nào? Có cần chống giả mạo hay chỉ cần phát hiện thay đổi ngẫu nhiên? |
-| Lưu password | Có dùng password hashing chuyên dụng, salt riêng và cost parameter phù hợp? |
-| Chứng thực message | Có cần MAC/chữ ký với khóa, thay vì chỉ hash không khóa? |
-| Chống trùng file | Có xử lý collision risk và quyền truy cập tới hash/dữ liệu? |
+| File integrity check | Where is the reference digest obtained and verified from? Is tamper resistance needed or only accidental corruption detection? |
+| Password storage | Is a dedicated password hashing function with unique salts and appropriate cost parameters used? |
+| Message authentication | Is a keyed MAC/signature needed rather than an unkeyed hash? |
+| File deduplication | Are collision risks and access rights to hashes/data addressed? |
 
-Không nên quy mọi hotspot dùng SHA-256 thành nguy hiểm. Nhưng cũng không được gắn “safe” khi nhóm dùng digest không khóa như một cơ chế xác thực mà không có threat model.
+Do not label every SHA-256 hotspot dangerous. Yet never mark “safe” when teams use an unkeyed digest as an authentication mechanism without a threat model.
 
-### 8.2. Mã hóa và quản lý khóa
+### 8.2. Encryption and Key Management
 
-Hotspot có thể xuất hiện khi code:
+Hotspots can appear when code:
 
-- Chọn thuật toán/chế độ mã hóa.
-- Sinh IV/nonce.
-- Tạo hoặc nạp encryption key.
-- Bỏ qua kiểm tra chứng thư.
-- Viết custom cryptography thay vì thư viện được đánh giá.
+- Selects an encryption algorithm/mode.
+- Generates an IV/nonce.
+- Creates or loads encryption keys.
+- Skips certificate validation.
+- Writes custom cryptography instead of evaluated libraries.
 
-Reviewer cần hỏi:
+Reviewers must ask:
 
-1. Bài toán là encryption, integrity, signature hay password hashing?
-2. Thuật toán và mode có phù hợp tiêu chuẩn/chính sách tổ chức?
-3. Nonce/IV có yêu cầu uniqueness/unpredictability như thế nào và đã đáp ứng chưa?
-4. Key lấy từ nguồn tin cậy nào; rotation/revocation và phân quyền ra sao?
-5. Có authenticated encryption hoặc integrity protection khi yêu cầu?
-6. Error path có lộ ciphertext, plaintext, key hoặc thông báo có thể tạo oracle?
+1. Is the problem encryption, integrity, signature, or password hashing?
+2. Do the algorithm and mode conform to standards/organizational policy?
+3. What are the nonce/IV uniqueness/unpredictability requirements, and are they met?
+4. Where do keys come from; how are rotation/revocation and access permissions handled?
+5. Is authenticated encryption or integrity protection present when required?
+6. Can error paths leak ciphertext, plaintext, keys, or oracle-enabling messages?
 
-Một câu lệnh mật mã có thể **trông đúng nhưng toàn bộ thiết kế không đúng**, ví dụ dùng AES-GCM nhưng tái sử dụng nonce với cùng key. Bằng chứng phải xem rộng hơn một dòng `Cipher.getInstance(...)`.
+A crypto statement can **look right yet belong to a flawed design**—for instance, using AES-GCM while reusing nonces under the same key. Evidence must look beyond a single `Cipher.getInstance(...)` line.
 
-## 9. Ví dụ 3 — CORS trong Spring Boot
+## 9. Example 3 — CORS in Spring Boot
 
-**CORS (Cross-Origin Resource Sharing)** là chính sách browser kiểm soát việc đọc response từ origin khác trong các trường hợp áp dụng. Nó **không phải cơ chế thay thế authentication hoặc authorization ở server**.
+**CORS (Cross-Origin Resource Sharing)** is a browser policy controlling cross-origin response reads in applicable cases. It is **not a replacement for server-side authentication or authorization**.
 
-### 9.1. Cấu hình cần review
+### 9.1. Configuration Requiring Review
 
 ```java
 @CrossOrigin(origins = "*")
 @RestController
 class PublicCourseController {
-    // Endpoint minh họa trả dữ liệu danh mục khóa học công khai.
+    // Illustrative endpoint returning public course catalog data.
 }
 ```
 
-Wildcard origin là một security-sensitive configuration. Nhưng câu hỏi cần trả lời là:
+A wildcard origin is a security-sensitive configuration. Questions to answer:
 
-- API chỉ trả thông tin công khai, hay có dữ liệu người học/tenant?
-- Trình duyệt có gửi cookie hoặc credential gì không?
-- Các origin khác có được phép đọc response hay không?
-- Có endpoint trên cùng controller trả dữ liệu nhạy cảm?
-- CORS thực tế có được định nghĩa ở gateway, Spring MVC và Spring Security nhất quán?
-- Có cấu hình allow credentials đi cùng logic origin phù hợp và giới hạn không?
+- Does the API return only public information, or does it include learner/tenant data?
+- Does the browser send cookies or any credentials?
+- Are other origins permitted to read responses?
+- Does any endpoint on the same controller return sensitive data?
+- Is CORS defined consistently across the gateway, Spring MVC, and Spring Security?
+- Is allow-credentials configured alongside appropriate, bounded origin logic?
 
-**Nếu endpoint thật sự chỉ trả dữ liệu công khai và không dùng credential**, CORS rộng có thể được chấp nhận theo thiết kế. Nếu controller cũng cung cấp thông tin cá nhân, quyền truy cập cần được bảo vệ và cấu hình phải được đánh giá chặt hơn.
+**If the endpoint truly returns only public data and uses no credentials**, broad CORS may be acceptable by design. If the controller also exposes personal information, access must be protected and configuration evaluated more strictly.
 
-### 9.2. Thiết kế theo allowlist khi cần
+### 9.2. Allowlist Design When Needed
 
 ```java
 @Bean
@@ -330,7 +330,7 @@ CorsConfigurationSource corsConfigurationSource() {
     );
     config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
     config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
-    config.setAllowCredentials(false); // Ví dụ API dùng bearer token, cần review riêng.
+    config.setAllowCredentials(false); // Example API using bearer tokens; review separately.
 
     UrlBasedCorsConfigurationSource source =
         new UrlBasedCorsConfigurationSource();
@@ -339,67 +339,67 @@ CorsConfigurationSource corsConfigurationSource() {
 }
 ```
 
-Đoạn code trên chỉ minh họa cấu hình, chưa gồm đầy đủ Spring Security filter-chain wiring và policy của một ứng dụng cụ thể. Tên miền là ví dụ giả định. Việc thiết lập `allowCredentials(false)` **không chứng minh** ứng dụng không dùng cookie hoặc token ở những đường khác; cần review luồng xác thực thực tế.
+The snippet above only illustrates configuration, omitting full Spring Security filter-chain wiring and application-specific policies. Domains are hypothetical examples. Setting `allowCredentials(false)` **does not prove** the app never uses cookies or tokens on other paths; actual authentication flows must be reviewed.
 
 ### 9.3. Evidence
 
-- Data classification và danh mục API.
-- Danh sách origin được phép và business rationale.
-- Security config theo môi trường production.
-- Integration tests với `Origin` hợp lệ và không hợp lệ.
-- Test rằng server-side authorization vẫn từ chối request không đủ quyền, kể cả khi request không xuất phát từ browser.
+- Data classification and API catalog.
+- List of permitted origins and business rationale.
+- Production-environment security configuration.
+- Integration tests with valid and invalid `Origin` headers.
+- Tests proving server-side authorization still denies unauthorized requests even when not sent from a browser.
 
-**CORS không chặn mọi loại client.** Một script hay HTTP client không bị ràng buộc bởi cơ chế kiểm soát đọc cross-origin của browser như một trang web; server-side permissions phải độc lập.
+**CORS does not block every client.** A script or raw HTTP client is not constrained by browser cross-origin read controls like a web page; server-side permissions must stand independently.
 
-## 10. Ví dụ 4 — CSRF và cấu hình Spring Security
+## 10. Example 4 — CSRF and Spring Security Configuration
 
-Hotspot thường xuất hiện khi code vô hiệu hóa CSRF protection:
+Hotspots frequently appear when code disables CSRF protection:
 
 ```java
 http.csrf(csrf -> csrf.disable());
 ```
 
-Không thể kết luận ngay đây là một lỗ hổng hoặc cấu hình an toàn. **CSRF risk phụ thuộc vào cách trình duyệt tự động gửi credentials và khả năng một website khác kích hoạt yêu cầu có side effects**.
+One cannot immediately conclude this is a vulnerability or safe configuration. **CSRF risk depends on how browsers automatically attach credentials and whether another website can trigger state-changing requests.**
 
-| Bối cảnh | Hướng review |
+| Context | Review direction |
 |---|---|
-| Web app dùng session cookie để xác thực request thay đổi dữ liệu | Cần CSRF protection phù hợp; disable có thể nguy hiểm |
-| API chỉ nhận bearer token do client chủ động gắn trong `Authorization` và không chấp nhận ambient credentials | Có thể có cơ sở disable CSRF cho một tập endpoint nếu threat model xác nhận |
-| API hỗn hợp cookie và bearer | Cần phân vùng rõ cơ chế bảo vệ theo endpoint/security filter chain |
-| Endpoint công khai nhưng có hành động thay đổi quan trọng | Xem xét request abuse, rate limiting và business authorization, không chỉ CSRF |
-| Stateless service nhưng dùng Basic Auth hoặc cookie browser tự gửi | Nhãn “stateless” một mình không chứng minh không có CSRF risk |
+| Web app using session cookies to authenticate state-changing requests | Appropriate CSRF protection required; disabling can be dangerous |
+| API accepting only bearer tokens explicitly attached in `Authorization` and rejecting ambient credentials | May have basis to disable CSRF for a defined endpoint set if threat model confirms |
+| Hybrid cookie and bearer API | Must clearly partition protection mechanisms per endpoint/security filter chain |
+| Public endpoint performing significant state changes | Assess request abuse, rate limiting, and business authorization, not just CSRF |
+| Stateless service using Basic Auth or browser auto-sent cookies | A “stateless” label alone does not prove zero CSRF risk |
 
-### Những điểm phải xem
+### Points to Inspect
 
-1. Browser xác thực bằng cookie/session, HTTP Basic, client certificate hay token do JS tự gửi?
-2. Có endpoint thay đổi dữ liệu nào được gọi từ browser?
-3. `SameSite`, CORS, CSRF token và session handling thực tế như thế nào?
-4. Có filter chain/route không thuộc cấu hình đang review?
-5. Có điều kiện fail-open hoặc bypass qua method khác, multipart/form hoặc GraphQL?
+1. Do browsers authenticate via cookies/sessions, HTTP Basic, client certificates, or JS-attached tokens?
+2. Are any state-changing endpoints called from browsers?
+3. How are `SameSite`, CORS, CSRF tokens, and session handling actually configured?
+4. Are there filter chains/routes outside the reviewed configuration?
+5. Are there fail-open conditions or bypasses via alternate HTTP methods, multipart/form, or GraphQL?
 
-**Kết luận “CSRF disabled là safe” chỉ hợp lệ khi chứng minh các giả định về authentication và endpoint scope.** Nếu đổi sang cookie-based session, phải review lại.
+**Concluding “CSRF disabled is safe” is valid only after proving authentication and endpoint scope assumptions.** If switching to cookie-based sessions later, re-review is mandatory.
 
-## 11. Ví dụ 5 — Logging và dữ liệu nhạy cảm
+## 11. Example 5 — Logging and Sensitive Data
 
-### 11.1. Đoạn mã nhạy cảm
+### 11.1. Sensitive Code Snippet
 
 ```java
 log.info("Login request: {}", request);
 ```
 
-Nếu đối tượng `request` có phương thức `toString()` chứa password, token, email hoặc thông tin cá nhân, đây có thể là lộ dữ liệu qua log. Nhưng trong ngữ cảnh đối tượng chỉ chứa metadata phi nhạy cảm, đoạn logging có thể được chấp nhận sau review.
+If `request`'s `toString()` method includes passwords, tokens, emails, or personal info, this can expose data via logs. Conversely, if the object contains only non-sensitive metadata, the logging statement may be acceptable after review.
 
-### 11.2. Những câu hỏi cần trả lời
+### 11.2. Questions to Answer
 
-- Có dữ liệu gì trong object khi render log thực tế?
-- Lombok/record/generated `toString()` có bao gồm secret không?
-- Log được gửi tới đâu: console, file, SIEM, cloud logging, support dashboard?
-- Ai có quyền đọc, retention bao lâu, có masking/redaction và export logs không?
-- Log level có thay đổi theo environment hoặc debugging flag?
-- Có log headers như `Authorization`, session cookie, signed URL, reset token không?
-- Log user input có thể gây injection, newline forgery hoặc định dạng không an toàn?
+- What data appears in the object when rendered in real logs?
+- Does Lombok/record/generated `toString()` include secrets?
+- Where are logs sent: console, file, SIEM, cloud logging, support dashboards?
+- Who has read access, what is retention, and are masking/redaction and log exports controlled?
+- Do log levels change by environment or debugging flags?
+- Are headers like `Authorization`, session cookies, signed URLs, or reset tokens logged?
+- Can logging user input cause log injection, newline forgery, or unsafe formatting?
 
-### 11.3. Hướng cải thiện
+### 11.3. Improvement Direction
 
 ```java
 log.info(
@@ -410,17 +410,17 @@ log.info(
 );
 ```
 
-Đây là ví dụ **structured logging có chọn lọc**, không đưa raw request vào log. `safePrincipalReference` phải được tạo theo chính sách dữ liệu tối thiểu và không làm lộ tài khoản không cần thiết. Các security audit events có thể cần thông tin sâu hơn, nhưng phải lưu ở kênh được phân quyền, có integrity và retention phù hợp.
+This illustrates **selective structured logging**, avoiding logging raw requests. `safePrincipalReference` must follow data-minimization policies and not expose accounts unnecessarily. Security audit events may require deeper details, yet must go to access-controlled channels with appropriate integrity and retention.
 
-### 11.4. Bằng chứng phù hợp
+### 11.4. Appropriate Evidence
 
-Code review và unit test cho redaction; mẫu log của integration test với secret giả; cấu hình log exporter; quyền truy cập và retention; kết quả kiểm tra rằng token/PII không xuất hiện trong luồng log thuộc phạm vi.
+Code review and unit tests for redaction; sample logs from integration tests with fake secrets; log exporter config; access permissions and retention; verification that tokens/PII do not appear in scoped log streams.
 
-**Không chỉ review source code.** Một filter, proxy hoặc exception mapper bên ngoài method có thể tự động ghi toàn bộ request/response, làm vô hiệu mục tiêu giảm dữ liệu.
+**Do not review source code alone.** An external filter, proxy, or exception mapper outside the method might automatically log full requests/responses, defeating data-minimization goals.
 
-## 12. Ví dụ 6 — Gọi URL bên ngoài và nguy cơ SSRF
+## 12. Example 6 — External URL Calls and SSRF Risk
 
-Một service tạo thumbnail hoặc import tài liệu nhận URL từ user rồi tải nội dung:
+A service generating thumbnails or importing documents takes a URL from users and downloads content:
 
 ```java
 @PostMapping("/api/import")
@@ -429,66 +429,66 @@ public ImportResult importFromUrl(@RequestParam String url) {
 }
 ```
 
-Đoạn controller đơn lẻ là **hotspot cần xem luồng dữ liệu**, chưa chứng minh tồn tại Server-Side Request Forgery (SSRF). Nhưng nếu `downloadAndProcess` cho phép client điều khiển đích truy cập mà không giới hạn, service có thể bị lợi dụng để truy cập địa chỉ nội bộ hoặc metadata service.
+The controller snippet alone is a **hotspot requiring data-flow review**—it does not yet prove Server-Side Request Forgery (SSRF). However, if `downloadAndProcess` lets clients control the target destination unrestricted, the service can be abused to reach internal addresses or metadata services.
 
-### Câu hỏi review
+### Review Questions
 
-- URL là do người dùng nhập hay lấy từ danh sách đối tác cố định?
-- Ứng dụng cho phép những scheme và host nào?
-- Có kiểm tra DNS resolution, địa chỉ IP nội bộ/link-local và redirect chain?
-- Khi DNS thay đổi giữa lúc xác minh và kết nối, có cơ chế chống bypass phù hợp?
-- Request có mang credential, token hoặc header nội bộ ra ngoài không?
-- Có giới hạn kích thước tải xuống, thời gian, chuyển hướng và loại nội dung?
-- Worker xử lý file tải về có chạy trong sandbox và quyền tối thiểu?
-- Có egress network policy ngăn kết nối ngoài phạm vi cho phép?
+- Is the URL user-entered or drawn from a fixed partner list?
+- Which schemes and hosts does the application allow?
+- Are DNS resolution, internal/link-local IPs, and redirect chains checked?
+- If DNS changes between verification and connection, are anti-bypass controls present?
+- Do requests carry credentials, tokens, or internal headers outbound?
+- Are download size, timeout, redirects, and content types limited?
+- Does the worker processing downloaded files run in a sandbox with least privilege?
+- Is there an egress network policy preventing connections outside permitted scope?
 
-### Thiết kế giảm rủi ro
+### Risk-Reducing Design
 
-Một cách tiếp cận thường phù hợp là **allowlist những host đích đáng tin** và xác minh kết nối ở nhiều lớp, xử lý redirects cẩn trọng, không tự động forward secrets, giới hạn timeout/size, và áp dụng egress network controls. Nếu hệ thống thực sự cần tải URL tùy ý, cần threat model và môi trường cô lập tương ứng.
-
-### Bằng chứng
-
-- Data flow diagram: actor → API → downloader → network.
-- Code/config review của validation, DNS/redirect và HTTP client.
-- Egress policy thực tế và giới hạn IAM.
-- Negative tests dùng đích kiểm thử nội bộ giả được dựng trong môi trường có quyền, không gọi metadata endpoint thật ngoài phạm vi.
-- Kết quả test error handling và download limits.
-
-**Vẫn là hotspot cho tới khi có bằng chứng về điều kiện rủi ro.** Nếu kiểm tra xác nhận đường tấn công, cần mở vulnerability finding và xử lý thay vì chỉ gắn trạng thái “reviewed”.
-
-## 13. Ví dụ 7 — TLS và kiểm tra chứng thư
-
-Một codebase có thể tạo HTTP client tùy chỉnh, trust manager hoặc hostname verifier. Đây là khu vực nhạy cảm bởi xác thực phía máy chủ và chống giả mạo kênh truyền có thể bị vô hiệu hóa.
-
-### Cấu hình nguy hiểm điển hình
-
-```java
-// Pseudocode minh họa sai sót cần tìm trong review.
-hostnameVerifier = (hostname, session) -> true;
-```
-
-Nếu đây thực sự là verifier được dùng trong kết nối TLS production, việc chấp nhận mọi hostname có thể làm mất một phần xác minh danh tính server và tăng nguy cơ man-in-the-middle. Nhưng cần kiểm tra code path và nơi cấu hình được áp dụng, thay vì kết luận mọi file chứa lambda này đều chạy trên production.
-
-### Reviewer cần xác định
-
-- Đây có phải đường HTTP client thực tế được tạo bởi dependency injection không?
-- Có code chỉ dùng ở unit test hoặc môi trường local development?
-- Có profile/feature flag nào vô tình bật ở production không?
-- Certificate chain validation và hostname verification có đang được kiểm soát đúng?
-- Có quản lý truststore và certificate rotation không?
-- Những request nào mang personal data, token, secret hoặc quản trị đặc quyền?
-
-Nếu cần kết nối tới một service dùng chứng thư chưa hợp lệ, **không nên dùng “trust all” làm giải pháp lâu dài**. Cần sửa hệ thống chứng thư, trust anchor hoặc cách triển khai tích hợp đúng chính sách.
+A generally sound approach is **allowlisting trusted target hosts** and verifying connections across multiple layers, handling redirects cautiously, not automatically forwarding secrets, bounding timeouts/sizes, and enforcing egress network controls. If the system genuinely must fetch arbitrary URLs, an appropriate threat model and isolated environment are required.
 
 ### Evidence
 
-TLS client configuration, environment profiles, actual connection tests với chứng thư không tin cậy/hostname sai, runtime property, review các đoạn code test-only và production path.
+- Data-flow diagram: actor → API → downloader → network.
+- Code/config review of validation, DNS/redirects, and HTTP client.
+- Actual egress policy and IAM restrictions.
+- Negative tests using simulated internal test targets in an authorized environment, never calling real out-of-scope metadata endpoints.
+- Test results for error handling and download limits.
 
-## 14. Ví dụ 8 — Object-level authorization và multi-tenant access
+**It remains a hotspot until evidence establishes risk conditions.** If inspection confirms an attack path, open a vulnerability finding and remediate rather than merely marking “reviewed.”
 
-Mặc dù công cụ static analysis có thể đánh dấu một số đoạn security-sensitive code, những lỗi **business authorization** thường đòi hỏi kiến thức domain để xác nhận.
+## 13. Example 7 — TLS and Certificate Verification
 
-Ví dụ:
+A codebase may construct custom HTTP clients, trust managers, or hostname verifiers. This is sensitive because server identity authentication and anti-spoofing channel protections can be disabled.
+
+### Typical Dangerous Configuration
+
+```java
+// Pseudocode illustrating a flaw to look for during review.
+hostnameVerifier = (hostname, session) -> true;
+```
+
+If this verifier is actually used in production TLS connections, accepting every hostname removes part of server identity verification and raises man-in-the-middle risk. Yet verify the code path and where the config applies rather than assuming every file containing this lambda runs in production.
+
+### What Reviewers Must Determine
+
+- Is this the actual HTTP client path wired by dependency injection?
+- Is some code used only in unit tests or local development?
+- Could any profile/feature flag accidentally enable it in production?
+- Are certificate chain validation and hostname verification properly enforced?
+- Are truststores and certificate rotation managed?
+- Which requests carry personal data, tokens, secrets, or administrative privileges?
+
+If connecting to a service with an invalid certificate is needed, **never use “trust all” as a long-term solution**. Fix the certificate setup, trust anchor, or integration deployment per policy.
+
+### Evidence
+
+TLS client configuration, environment profiles, live connection tests against untrusted certificates/wrong hostnames, runtime properties, and review of test-only vs production paths.
+
+## 14. Example 8 — Object-Level Authorization and Multi-Tenant Access
+
+While static analysis tools can highlight certain security-sensitive code, **business authorization** flaws often require domain knowledge to confirm.
+
+Example:
 
 ```java
 @GetMapping("/api/results/{resultId}")
@@ -497,18 +497,18 @@ public ResultDto getResult(@PathVariable UUID resultId) {
 }
 ```
 
-Tại controller, chưa nhìn thấy kiểm tra quyền đối tượng. Không thể kết luận chỉ từ method name: `resultService.findById` có thể đã enforcement bên trong, hoặc có thể chưa.
+At the controller, no object-level permission check is visible. One cannot conclude from method name alone: `resultService.findById` might enforce it internally, or might not.
 
-Reviewer cần theo dõi:
+Reviewers must trace:
 
-1. Security context/identity lấy từ đâu?
-2. Backend xác định tenant của `resultId` và quyền của user thế nào?
-3. Repository có scope theo tenant không?
-4. Có đường export, cache, batch hoặc job dùng cùng service mà không qua policy?
-5. Request sai tenant có bị từ chối trước khi dữ liệu được đọc/trả về không?
-6. Có kiểm thử cho learner, teacher, admin với đối tượng thuộc tenant khác?
+1. Where does security context/identity originate?
+2. How does the backend determine `resultId`'s tenant and the user's permissions?
+3. Does the repository scope by tenant?
+4. Do export, cache, batch, or job paths use the same service while bypassing policy?
+5. Are wrong-tenant requests denied before data is read/returned?
+6. Are there tests for learners, teachers, and admins against out-of-tenant objects?
 
-Một cách thể hiện design intention rõ hơn:
+A clearer expression of design intent:
 
 ```java
 @GetMapping("/api/results/{resultId}")
@@ -521,208 +521,208 @@ public ResultDto getResult(
 }
 ```
 
-Tên hàm `findAuthorizedResult` chỉ là gợi ý; **không tự chứng minh đã kiểm soát quyền**. Evidence cần code review policy thực, test âm tính và kiểm tra side effects (không có export/job/file được tạo trái quyền).
+The method name `findAuthorizedResult` is only a hint; **it does not by itself prove permission enforcement**. Evidence requires reviewing the actual policy code, negative tests, and checking side effects (no unauthorized exports/jobs/files created).
 
-Trong security assurance, review của hotspot có thể mở ra finding về lỗ hổng nghiệp vụ **không có CVE hoặc rule SAST trực tiếp**. Đây là lý do không được giới hạn review vào cảnh báo công cụ.
+In security assurance, hotspot reviews can uncover business-logic findings **with no CVE or direct SAST rule**. This is why reviews must never be limited solely to tool alerts.
 
-## 15. Tình huống “safe” có căn cứ và “safe” không có căn cứ
+## 15. Substantiated “Safe” vs Unsubstantiated “Safe”
 
-### 15.1. Ví dụ kết luận an toàn có căn cứ
+### 15.1. Example of a Substantiated Safe Conclusion
 
-Hotspot: `Random` trong `LessonSuggestionDemo`.
+Hotspot: `Random` in `LessonSuggestionDemo`.
 
-Reviewer xác nhận:
+Reviewer confirms:
 
-- Giá trị chỉ ảnh hưởng thứ tự thẻ gợi ý trong module hướng dẫn.
-- Không được dùng làm credential, session, token, key, nonce hoặc quyết định phân quyền.
-- Code path chạy trong tính năng công khai, không có side effect dữ liệu nhạy cảm.
-- Tests và code references xác nhận giới hạn này ở commit `C`.
-- Chủ tính năng xác nhận requirement không đòi hỏi unpredictability.
+- The value affects only display ordering of suggestion cards in the tutorial module.
+- It is never used as a credential, session, token, key, nonce, or authorization decision.
+- The code path runs in a public feature with no sensitive data side effects.
+- Tests and code references confirm these bounds at commit `C`.
+- The feature owner confirms requirements do not demand unpredictability.
 
-Kết luận hợp lý: **Safe within reviewed scope**, kèm commit, call graph/evidence, reviewer và trigger nếu giá trị random sau này được dùng cho authentication.
+Reasonable conclusion: **Safe within reviewed scope**, with commit, call graph/evidence, reviewer, and trigger if random values are ever used for authentication later.
 
-### 15.2. Ví dụ kết luận không đủ căn cứ
+### 15.2. Example of an Unsubstantiated Conclusion
 
-Hotspot: tắt CSRF trong Spring Security.
+Hotspot: disabling CSRF in Spring Security.
 
-Ghi chú: “Ứng dụng là REST API nên không cần CSRF”.
+Note: “The app is a REST API so it doesn't need CSRF.”
 
-Thiếu thông tin:
+Missing facts:
 
-- REST API có dùng cookie/session hoặc Basic Auth mà browser tự gửi không?
-- Có endpoint dùng browser và thay đổi trạng thái không?
-- `csrf.disable()` áp dụng toàn bộ filter chain hay chỉ một API?
-- Có chứng cứ test/architecture để xác nhận không có ambient credentials?
+- Does the REST API use cookies/sessions or Basic Auth auto-sent by browsers?
+- Are any endpoints called by browsers and state-changing?
+- Does `csrf.disable()` apply to the entire filter chain or one API?
+- Is there test/architecture evidence confirming no ambient credentials?
 
-Trạng thái phù hợp là **Needs investigation** hoặc finding nếu xác định có điểm yếu. Không nên xem nhận xét một dòng là evidence đủ để approve.
+Appropriate status is **Needs investigation** or a finding if a weakness is confirmed. A one-line comment must not count as sufficient approval evidence.
 
-### 15.3. Ví dụ chấp nhận rủi ro không phải “safe”
+### 15.3. Example of Risk Acceptance (Not “Safe”)
 
-Nhóm phát hiện logger đang ghi metadata nhạy cảm, nhưng chưa thể thay vì yêu cầu vận hành. Nếu risk owner có thẩm quyền chấp nhận tạm thời, record cần có phạm vi, ảnh hưởng, controls (giảm quyền đọc log, rút retention, masking), thời hạn và kế hoạch sửa. Đây là **accepted residual risk**, **không phải “safe”**.
+A team finds a logger writing sensitive metadata, yet cannot change it immediately due to operational constraints. If an authorized risk owner grants temporary acceptance, the record needs scope, impact, controls (restricted log access, shortened retention, masking), expiry, and a remediation plan. This is **accepted residual risk**, **not “safe.”**
 
-Nếu công cụ không hỗ trợ trạng thái chi tiết, hệ thống issue/risk register phải bảo toàn thông tin này. Không dùng “Safe” để che giấu lỗ hổng chưa sửa hoặc được miễn trừ.
+If the tool lacks granular statuses, an issue/risk register must preserve this distinction. Never use “Safe” to mask an unfixed or waived vulnerability.
 
-## 16. Phân biệt hotspot review với các hoạt động kiểm chứng khác
+## 16. Distinguishing Hotspot Review from Other Verification Activities
 
-| Hoạt động | Câu hỏi chính | Điểm mạnh | Giới hạn |
+| Activity | Primary question | Strengths | Limitations |
 |---|---|---|---|
-| **Security hotspot review** | Cách dùng code nhạy cảm này có an toàn trong bối cảnh đã xét? | Buộc xem ngữ cảnh, giảm việc sửa máy móc | Phụ thuộc kiến thức hệ thống và evidence |
-| **SAST vulnerability analysis** | Có mẫu/data flow cho thấy khả năng vi phạm control? | Phân tích quy mô lớn, sớm trong SDLC | False positive/negative và coverage |
-| **Code review** | Diff có đúng logic, requirement và policy? | Kết hợp domain knowledge | Dễ bỏ sót nếu không có checklist/risk |
-| **Threat modeling** | Ai có thể làm gì qua đường tấn công nào? | Xem toàn kiến trúc và trust boundaries | Không chứng minh implementation đã đúng |
-| **DAST/API tests** | Ứng dụng đang chạy phản hồi thế nào khi thử? | Kiểm chứng hành vi thực ở scope thử | Chỉ bao phủ đường được thử |
-| **SCA/dependency review** | Dependency bị ảnh hưởng bởi advisory nào? | Quản lý lỗ hổng thành phần | Không hiểu đầy đủ business logic |
-| **Penetration testing** | Có thể kết hợp điều kiện thành đường tấn công? | Phát hiện vấn đề liên lớp/ngữ cảnh | Tính thời điểm, chi phí và phạm vi |
-| **Audit/assurance review** | Claim/control có bằng chứng và quyết định đủ tin cậy? | Truy vết, độc lập, quản trị risk | Phụ thuộc chất lượng và freshness evidence |
+| **Security hotspot review** | Is this usage of sensitive code safe in the examined context? | Forces contextual inspection, reduces mechanical rewrites | Depends on system knowledge and evidence |
+| **SAST vulnerability analysis** | Does a pattern/data flow indicate potential control violation? | Large-scale analysis, early in SDLC | False positives/negatives and coverage limits |
+| **Code review** | Does the diff match logic, requirements, and policy? | Incorporates domain knowledge | Easy to miss issues without checklists/risk focus |
+| **Threat modeling** | Who can do what via which attack paths? | Views full architecture and trust boundaries | Does not prove implementation correctness |
+| **DAST/API tests** | How does the running app respond when probed? | Verifies real behavior in tested scope | Covers only tested paths |
+| **SCA/dependency review** | Which advisories affect dependencies? | Manages component vulnerabilities | Does not understand full business logic |
+| **Penetration testing** | Can conditions be chained into attack paths? | Uncovers cross-layer/contextual issues | Point-in-time, costly, and scoped |
+| **Audit/assurance review** | Are claims/controls backed by trustworthy evidence and decisions? | Traceable, independent, risk-governed | Depends on evidence quality and freshness |
 
-Kết hợp các hoạt động theo risk. Ví dụ SAST đánh dấu CORS hotspot; architecture review xác định các origin/cookie; integration test kiểm tra response; audit đối chiếu approval với bản release đang chạy.
+Combine activities by risk. For example, SAST flags a CORS hotspot; architecture review identifies origins/cookies; integration tests verify responses; audits match approvals against the running release.
 
-## 17. Thiết lập ownership và workflow quản lý hotspot
+## 17. Establishing Ownership and Hotspot Management Workflows
 
-### 17.1. Vai trò
+### 17.1. Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Developer/feature owner** | Hiểu code path, data flow, requirement; đề xuất giải pháp và evidence |
-| **Code reviewer/tech lead** | Kiểm tra tính đúng đắn của reasoning, source/diff và scope |
-| **AppSec/security reviewer** | Hướng dẫn threat scenarios, tiêu chí an toàn và ưu tiên rủi ro |
-| **Service owner** | Đảm bảo finding, remediation và test được thực hiện trong dịch vụ |
-| **Risk owner** | Quyết định residual risk/exception trong thẩm quyền, không mặc định là AppSec |
-| **Platform/DevOps** | Vận hành analyzer, CI, rule set, credentials, retention và report |
-| **Audit/assurance reviewer** | Kiểm tra mẫu record, quality of evidence và hiệu lực quyết định |
+| **Developer/feature owner** | Understands code paths, data flow, requirements; proposes fixes and evidence |
+| **Code reviewer/tech lead** | Checks soundness of reasoning, source/diff, and scope |
+| **AppSec/security reviewer** | Guides threat scenarios, safety criteria, and risk prioritization |
+| **Service owner** | Ensures findings, remediation, and tests are completed in the service |
+| **Risk owner** | Decides residual risk/exceptions within authority—not AppSec by default |
+| **Platform/DevOps** | Operates analyzers, CI, rule sets, credentials, retention, and reports |
+| **Audit/assurance reviewer** | Samples records, evidence quality, and decision validity |
 
-### 17.2. Phân quyền đánh giá “safe”
+### 17.2. Authorization to Mark “Safe”
 
-Không nên để mọi người bấm “Safe” với bất kỳ hotspot nào mà không có trách nhiệm giải trình. Một chính sách có thể quy định:
+Do not allow anyone to click “Safe” on any hotspot without accountability. A policy can specify:
 
-- Người thực hiện review phải hiểu code và requirement.
-- Với code nhạy cảm (cryptography, authentication, authorization, data export), yêu cầu thêm reviewer có năng lực bảo mật.
-- Người tự viết code có thể cung cấp evidence, nhưng quyết định ở risk cao cần mức độc lập phù hợp.
-- Những review thiếu evidence không được tính là hoàn tất.
-- Nếu xác nhận vulnerability vượt risk appetite, cần route đến triage/remediation và thẩm quyền release gate.
+- Reviewers must understand the code and requirements.
+- For sensitive areas (cryptography, authentication, authorization, data export), require an additional security-qualified reviewer.
+- Code authors can supply evidence, yet high-risk decisions require appropriate independence.
+- Reviews lacking evidence do not count as complete.
+- If a confirmed vulnerability exceeds risk appetite, route it to triage/remediation and release gate authority.
 
-Quy định mức review phải cân xứng với tác động, không gây chậm không cần thiết cho mọi hotspot có rủi ro thấp.
+Review rigor must remain proportional to impact, avoiding unnecessary friction on low-risk hotspots.
 
-## 18. Tích hợp security hotspot vào quy trình CI/CD
+## 18. Integrating Security Hotspots into CI/CD Workflows
 
-Hotspot review hiệu quả nhất khi diễn ra **gần thời điểm code được thay đổi** và vẫn giữ đường truy vết tới release.
+Hotspot reviews work best **close to when code changes** while retaining traceability to releases.
 
-### 18.1. Quy trình pull request
+### 18.1. Pull Request Workflow
 
-1. Phân tích trên đúng commit/branch hoặc pull request.
-2. Hiển thị hotspot mới/chưa review và rule metadata.
-3. Định danh owner, loại source/config thay đổi và phạm vi ảnh hưởng.
-4. Reviewer phân tích data flow và security requirement.
-5. Nếu an toàn, lưu rationale/evidence ở tool hoặc issue có liên kết.
-6. Nếu có vulnerability, mở finding, ưu tiên xử lý và test bản sửa.
-7. Ghi quyết định trước merge theo policy, liên kết CI result với commit.
-8. Sau merge/release, bảo đảm records có thể truy xuất và kiểm tra lại khi code/config thay đổi.
+1. Analyze the exact commit/branch or pull request.
+2. Surface new/unreviewed hotspots and rule metadata.
+3. Identify owners, changed source/config types, and impact scope.
+4. Reviewers analyze data flows and security requirements.
+5. If safe, record rationale/evidence in the tool or linked issue.
+6. If vulnerable, open a finding, prioritize, and test the fix.
+7. Record decisions prior to merge per policy, linking CI results to the commit.
+8. After merge/release, ensure records remain retrievable and re-checked when code/config changes.
 
-### 18.2. Tránh các release gate gây hiểu nhầm
+### 18.2. Avoiding Misleading Release Gates
 
-Hai cách cực đoan đều có vấn đề:
+Both extremes are problematic:
 
-- **Chặn mọi hotspot:** dễ khiến nhóm sửa code hợp lệ, tạo suppression không có rationale hoặc bỏ qua scanner để giảm cảnh báo.
-- **Không quản lý hotspot:** cảnh báo tích tụ và những vị trí nhạy cảm không bao giờ được kiểm tra.
+- **Blocking every hotspot:** pushes teams to rewrite valid code, create unjustified suppressions, or bypass scanners to cut alerts.
+- **Not managing hotspots:** alerts pile up and sensitive points are never inspected.
 
-Chính sách hợp lý thường phân biệt:
+A sound policy typically distinguishes:
 
-- Hotspot **mới trong code thay đổi**, có owner và thời hạn review rõ.
-- Hotspot **trọng yếu với risk cao**, cần review trước merge/release.
-- Hotspot **đã review an toàn**, có evidence và trigger tái review.
-- Hotspot **đã xác nhận vulnerability**, được quản lý theo vulnerability/remediation gate.
-- Hotspot **chưa đủ thông tin**, cần điều tra, không tự động đóng.
+- **New hotspots in changed code**, with clear owners and review deadlines.
+- **Critical high-risk hotspots**, requiring review before merge/release.
+- **Hotspots reviewed safe**, with evidence and re-review triggers.
+- **Confirmed vulnerabilities**, managed under the vulnerability/remediation gate.
+- **Insufficient information hotspots**, requiring investigation rather than auto-closing.
 
-Một quality gate phụ thuộc công cụ và phiên bản; không nên tuyên bố tất cả hệ thống SAST đều cho phép chặn “unreviewed hotspots” theo cùng một cơ chế. Tổ chức có thể kiểm soát bằng API công cụ, ticket workflow hoặc policy CI bên ngoài.
+Quality gates depend on tool and version; do not claim all SAST systems block “unreviewed hotspots” via the same mechanism. Organizations can enforce controls through tool APIs, ticket workflows, or external CI policies.
 
 ```mermaid
 flowchart TD
     A["PR commit + SAST run"] --> B["Hotspot inventory: new/existing"]
-    B --> C{"Hotspot mới thuộc scope bắt buộc review?"}
-    C -->|Không| D["Tạo backlog + owner theo policy"]
-    C -->|Có| E["Reviewer: rule, data flow, threat model"]
-    E --> F{"Kết luận"}
-    F -->|Safe within scope| G["Lưu rationale + evidence"]
+    B --> C{"New hotspot in mandatory review scope?"}
+    C -->|No| D["Create backlog + owner per policy"]
+    C -->|Yes| E["Reviewer: rule, data flow, threat model"]
+    E --> F{"Conclusion"}
+    F -->|Safe within scope| G["Save rationale + evidence"]
     F -->|Confirmed vulnerability| H["Fix / mitigate / risk process"]
     F -->|Unknown| I["Needs investigation, owner, deadline"]
     H --> J["Security regression tests + rescan"]
     I --> E
-    G --> K["Release gate: evidence và approvals"]
+    G --> K["Release gate: evidence and approvals"]
     J --> K
     D --> K
     K --> L["Release artifact + monitoring"]
 ```
 
-## 19. Baseline, false positives và quy tắc suppression
+## 19. Baselines, False Positives, and Suppression Rules
 
-Trong một dự án lớn, scan lần đầu có thể sinh hàng trăm hotspot. Nếu buộc xử lý tất cả ngay, đội ngũ dễ rơi vào hoạt động hình thức. **Baseline** giúp phân biệt cảnh báo đã có từ trước với hotspot phát sinh trong thay đổi mới, nhưng không xóa trách nhiệm với rủi ro cũ.
+In a large project, an initial scan can generate hundreds of hotspots. Forcing immediate review of all at once encourages box-ticking. **Baselines** separate pre-existing alerts from hotspots introduced by new changes without erasing responsibility for legacy risk.
 
-### 19.1. Baseline đúng cách
+### 19.1. Proper Baselining
 
-- Ghi snapshot commit, rule set, analyzer version và tổng số hotspot.
-- Phân loại theo service, security-sensitive categories, mức exposure và chủ sở hữu.
-- Ưu tiên review các đường authentication, authorization, payment, export dữ liệu, key và secret.
-- Giao mốc xử lý backlog với risk owner và thẩm quyền rõ.
-- Đặt quy tắc chặt cho hotspot mới trong code thay đổi.
-- Theo dõi các thay đổi làm hotspot cũ trở nên rủi ro hơn.
+- Record snapshot commit, rule set, analyzer version, and total hotspots.
+- Categorize by service, security-sensitive category, exposure, and owner.
+- Prioritize reviewing authentication, authorization, payment, data export, key, and secret paths.
+- Assign backlog milestones with clear risk owners and authority.
+- Apply strict rules for new hotspots in changed code.
+- Monitor changes that increase risk on old hotspots.
 
-### 19.2. Suppression khác quyết định safe
+### 19.2. Suppression Differs from a Safe Decision
 
-**Suppress** có thể làm công cụ không hiển thị hoặc không tính một cảnh báo trong một phạm vi. Nó là hành động đối với công cụ, **không phải bằng chứng về tính an toàn**.
+**Suppressing** can hide or exclude an alert from tool counts within a scope. It is a tool action, **not proof of safety**.
 
-Trước suppression cần có:
+Before suppressing, ensure:
 
-1. Lý do cụ thể liên quan đến rule/case.
-2. Phạm vi tối thiểu: file, rule, method hoặc issue, không vô hiệu hóa toàn bộ bộ quy tắc nếu không cần.
-3. Reviewer/approver và trách nhiệm giải trình.
-4. Evidence supporting false positive hoặc safe usage.
-5. Thời hạn/trigger review lại nếu ngữ cảnh có thể thay đổi.
-6. Kiểm tra suppression không che các finding khác do rule tương tự.
+1. Specific reason tied to the rule/case.
+2. Minimal scope: file, rule, method, or issue—do not disable entire rulesets unnecessarily.
+3. Reviewer/approver and accountability.
+4. Evidence supporting false positive or safe usage.
+5. Expiry/re-review trigger if context can shift.
+6. Verification that suppression does not hide other findings under similar rules.
 
-Một rule kém phù hợp có thể được cấu hình lại ở cấp project, nhưng quyết định phải dựa trên dữ liệu về false positives, coverage và risk, không chỉ nhằm giảm số cảnh báo.
+An ill-fitting rule can be reconfigured at project level, yet decisions must rely on data regarding false positives, coverage, and risk—not solely on shrinking alert counts.
 
-## 20. Ma trận review cho các nhóm hotspot phổ biến
+## 20. Review Matrix for Common Hotspot Categories
 
-| Nhóm hotspot | Risk scenario cần xét | Evidence nên xem | Khi nào cần escalated review |
+| Hotspot category | Risk scenario to examine | Evidence to inspect | When escalated review is required |
 |---|---|---|---|
-| **Random/token** | Token có thể đoán, brute force | Data flow, TTL, token policy, tests | Token xác thực, reset mật khẩu, signing secrets |
-| **Cryptography** | Weak mode, nonce reuse, key exposure | Threat model, crypto config, key lifecycle | Mã hóa dữ liệu nhạy cảm hoặc xác thực message |
-| **CORS** | Cross-origin data read ngoài policy | API data classification, security filters, browser tests | API dùng cookie/credential và dữ liệu cá nhân |
-| **CSRF** | Trình duyệt kích hoạt side effect trái ý user | Auth flow, cookie/session, endpoint tests | Tắt CSRF trong app có ambient credentials |
-| **TLS verification** | MITM/impersonation | Truststore, client config, negative TLS tests | Production client bỏ hostname/certificate check |
-| **Logging** | Lộ PII/secret hoặc log injection | Redaction tests, log sink permissions, sample | Logging token, password, auth headers |
-| **SSRF/URL fetch** | Truy cập mạng nội bộ hoặc exfiltration | URL flow, egress policy, redirect/DNS tests | URL do user chọn đến service có đặc quyền |
-| **Serialization** | Hành vi nguy hiểm từ dữ liệu không tin cậy | Input origin, allowlist types, parser config | Deserialization input chưa kiểm soát |
-| **File handling** | Path traversal, upload abuse, overwriting | Canonical path checks, storage permissions, tests | Tạo file từ user-supplied paths |
-| **Command execution** | Chạy command dưới quyền service | Argument/source validation, subprocess environment | Command string có dữ liệu bên ngoài |
-| **Errors** | Lộ stack trace hoặc thông tin nội bộ | Error contract, response samples, exception mapping | Lỗi chứa credential, query hoặc topology |
-| **Authorization** | Truy cập dữ liệu trái quyền/tenant | Access matrix, policy implementation, negative tests | Multi-tenant data và admin endpoints |
+| **Random/token** | Predictable token, brute force | Data flow, TTL, token policy, tests | Auth tokens, password resets, signing secrets |
+| **Cryptography** | Weak mode, nonce reuse, key exposure | Threat model, crypto config, key lifecycle | Encrypting sensitive data or message authentication |
+| **CORS** | Out-of-policy cross-origin reads | API data classification, security filters, browser tests | APIs using cookies/credentials and personal data |
+| **CSRF** | Browser triggers unwanted side effects | Auth flow, cookie/session, endpoint tests | Disabling CSRF in apps with ambient credentials |
+| **TLS verification** | MITM/impersonation | Truststore, client config, negative TLS tests | Production clients skipping hostname/cert checks |
+| **Logging** | PII/secret leak or log injection | Redaction tests, log sink permissions, samples | Logging tokens, passwords, auth headers |
+| **SSRF/URL fetch** | Internal network access or exfiltration | URL flow, egress policy, redirect/DNS tests | User-chosen URLs on privileged services |
+| **Serialization** | Dangerous behavior from untrusted data | Input origin, allowlist types, parser config | Uncontrolled input deserialization |
+| **File handling** | Path traversal, upload abuse, overwriting | Canonical path checks, storage permissions, tests | File creation from user-supplied paths |
+| **Command execution** | Running commands under service privileges | Argument/source validation, subprocess environment | Command strings containing external data |
+| **Errors** | Stack trace or internal info exposure | Error contracts, response samples, exception mapping | Errors exposing credentials, queries, or topology |
+| **Authorization** | Unauthorized cross-tenant/data access | Access matrix, policy implementation, negative tests | Multi-tenant data and admin endpoints |
 
-Một bảng chung không thể thay thế threat model theo nghiệp vụ. Nó chỉ giúp reviewer **biết cần thu thập thông tin gì**, chứ không cho phép kết luận theo nhãn rule.
+A general table cannot replace a business-specific threat model. It only helps reviewers **know what information to gather**, never permitting conclusions solely by rule label.
 
-## 21. Hồ sơ review chuẩn hóa
+## 21. Standardized Review Records
 
-Một review record có ích cho security assurance nên đủ để người khác kiểm tra lại kết luận, ngay cả khi reviewer ban đầu đã rời dự án.
+A review record useful for security assurance should let someone else re-verify the conclusion even if the original reviewer has left the project.
 
-### 21.1. Metadata nên có
+### 21.1. Recommended Metadata
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| **Hotspot identity** | Tool, rule ID, issue ID, category, severity/priority theo tool nếu có |
+| **Hotspot identity** | Tool, rule ID, issue ID, category, tool severity/priority if any |
 | **Code scope** | Repo, module, path, method, branch, commit/build, line range |
-| **Context** | Tính năng, endpoint, loại dữ liệu, actor, trust boundary, environment |
-| **Security objective** | Risk/requirement/control ID và tiêu chí cần đạt |
-| **Sensitive operation** | API/cấu hình tạo hotspot, ý nghĩa và source/sink liên quan |
-| **Threat scenario** | Cách tác nhân có thể gây tác động nếu control sai |
-| **Review evidence** | Call graph, code review, config, test, ADR, runtime evidence |
-| **Conclusion** | Safe within scope, vulnerability, unknown hoặc exception |
-| **Rationale** | Vì sao evidence đủ/chưa đủ để hỗ trợ kết luận |
-| **Owner/reviewer** | Người chịu trách nhiệm, người đánh giá, ngày thực hiện |
-| **Action** | Remediation, regression test, bổ sung evidence, risk review |
-| **Limitations/trigger** | Phần chưa bao phủ và khi nào cần mở review lại |
-| **Artifact/release linkage** | Commit, CI run, artifact digest và release nếu liên quan |
+| **Context** | Feature, endpoint, data type, actor, trust boundary, environment |
+| **Security objective** | Risk/requirement/control ID and criteria to satisfy |
+| **Sensitive operation** | API/config triggering the hotspot, meaning, and related source/sink |
+| **Threat scenario** | How an actor could cause impact if controls fail |
+| **Review evidence** | Call graph, code review, configs, tests, ADRs, runtime evidence |
+| **Conclusion** | Safe within scope, vulnerability, unknown, or exception |
+| **Rationale** | Why evidence is sufficient/insufficient to support the conclusion |
+| **Owner/reviewer** | Accountable owner, reviewer, review date |
+| **Action** | Remediation, regression test, supplemental evidence, risk review |
+| **Limitations/triggers** | Uncovered areas and when review must reopen |
+| **Artifact/release linkage** | Commit, CI run, artifact digest, and release if applicable |
 
-### 21.2. Ví dụ YAML của một hotspot đã review
+### 21.2. YAML Example of a Reviewed Hotspot
 
 ```yaml
 hotspot_id: "HS-DEMO-014"
@@ -741,29 +741,29 @@ context:
   actors:
     - "authenticated learner"
   sensitive_operation: "Random.nextInt for display ordering"
-  output_usage: "Sắp xếp ngẫu nhiên các gợi ý không nhạy cảm"
+  output_usage: "Random ordering of non-sensitive recommendations"
   trust_boundary: "API -> public recommendation response"
 assessment:
-  threat_scenario: "Đoán thứ tự gợi ý; không dùng làm bí mật bảo mật"
+  threat_scenario: "Guessing recommendation order; not used as a security secret"
   decision: "SAFE_WITHIN_REVIEWED_SCOPE"
   rationale: >
-    Giá trị không dùng cho authentication, recovery token,
-    authorization, cryptographic nonce hoặc session identity.
+    Value is not used for authentication, recovery tokens,
+    authorization, cryptographic nonces, or session identity.
   evidence:
     - "code-review://<review-id>"
     - "test-report://<test-id>"
     - "requirement://<requirement-id>"
   limitations:
-    - "Phải review lại nếu random trở thành security token"
+    - "Must re-review if random value becomes a security token"
 owner: "suggestion-service-owner"
 reviewer: "authorized-code-reviewer"
 reviewed_at: "<review-timestamp>"
 release_reference: "<release-or-build-id>"
 ```
 
-Mẫu trên là **dữ liệu giả định**, các URI và giá trị phải thay bằng evidence thực. Trạng thái `SAFE_WITHIN_REVIEWED_SCOPE` là cách tổ chức ghi nhận lý do, không phải một trạng thái tiêu chuẩn bắt buộc trong mọi công cụ.
+The sample above is **hypothetical data**; URIs and values must be replaced with real evidence. `SAFE_WITHIN_REVIEWED_SCOPE` is an organizational convention to capture rationale, not a mandatory standard status in every tool.
 
-### 21.3. Ví dụ hotspot chuyển thành vulnerability
+### 21.3. Example of a Hotspot Converted into a Vulnerability
 
 ```yaml
 hotspot_id: "HS-DEMO-021"
@@ -772,8 +772,8 @@ security_requirement: "REQ-WEB-SESSION-02"
 assessment:
   decision: "VULNERABILITY_CONFIRMED"
   reason: >
-    Endpoint thay đổi thông tin thanh toán sử dụng session cookie
-    nhưng CSRF protection bị tắt trong filter chain áp dụng.
+    Payment-update endpoint uses session cookies
+    yet CSRF protection is disabled in the applicable filter chain.
   evidence:
     - "design://<web-auth-flow>"
     - "test://<csrf-negative-test>"
@@ -781,51 +781,51 @@ finding:
   id: "F-WEB-031"
   status: "OPEN"
   owner: "web-platform-team"
-  priority: "Theo risk assessment của tổ chức"
+  priority: "Per organizational risk assessment"
   remediation:
-    - "Thiết lập CSRF protection phù hợp với session-based requests"
-    - "Review toàn bộ state-changing endpoints liên quan"
-    - "Retest trong build mới và cấu hình production tương ứng"
+    - "Configure CSRF protection suitable for session-based requests"
+    - "Review all related state-changing endpoints"
+    - "Retest in new build and matching production configuration"
 review_requirements:
   - "Security reviewer sign-off"
   - "Verified regression tests"
 ```
 
-Tình huống minh họa, không phải finding của hệ thống đang chạy. Nếu công cụ chỉ có nhãn “Reviewed”, cần dùng ticket để giữ rõ **lỗ hổng vẫn mở và đang được xử lý**.
+Illustrative scenario, not a finding from a live system. If the tool only offers a “Reviewed” label, use tickets to clearly show the **vulnerability remains open and in progress**.
 
-## 22. Ví dụ xuyên suốt: hotspot ở nền tảng học tập nhiều tenant
+## 22. End-to-End Example: Hotspots in a Multi-Tenant Learning Platform
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Nền tảng Java/Spring Boot gồm:
+A Java/Spring Boot platform consists of:
 
-- `identity-service` quản lý session, token và khôi phục mật khẩu.
-- `learning-api` trả nội dung công khai lẫn dữ liệu riêng của học viên.
-- `report-service` cho giảng viên xuất bảng điểm theo lớp và tenant.
-- `document-import-worker` nhận file qua queue và xử lý nền.
-- Hệ thống dùng gateway, PostgreSQL, object storage và logging tập trung.
+- `identity-service` managing sessions, tokens, and password recovery.
+- `learning-api` returning both public content and private learner data.
+- `report-service` letting instructors export class gradebooks by class and tenant.
+- `document-import-worker` consuming files from a queue and processing asynchronously.
+- The system uses a gateway, PostgreSQL, object storage, and centralized logging.
 
-Một pull request bổ sung chức năng xuất báo cáo và thay một số security configurations. SAST tạo bốn hotspot:
+A pull request adds report export features and changes some security configs. SAST generates four hotspots:
 
-| Hotspot | Vị trí | Dấu hiệu |
+| Hotspot | Location | Signal |
 |---|---|---|
-| HS-01 | `identity-service` | Sinh mã khôi phục mật khẩu bằng `Random` |
+| HS-01 | `identity-service` | Generates password recovery code with `Random` |
 | HS-02 | `learning-api` | `@CrossOrigin(origins="*")` |
-| HS-03 | `report-service` | Ghi `ExportRequest` vào debug log |
-| HS-04 | `document-import-worker` | Gọi `URI.create(inputUrl)` rồi tải tài liệu |
+| HS-03 | `report-service` | Logs `ExportRequest` at debug level |
+| HS-04 | `document-import-worker` | Calls `URI.create(inputUrl)` and fetches document |
 
-### 22.2. Review theo dữ liệu và rủi ro
+### 22.2. Reviewing by Data and Risk
 
-| Hotspot | Câu hỏi cần xác minh | Kết luận minh họa |
+| Hotspot | Questions to verify | Illustrative conclusion |
 |---|---|---|
-| **HS-01** | Mã random có phải secret auth và có TTL/rate limit? | Nếu dùng reset mật khẩu, cần sửa và test |
-| **HS-02** | Controller chỉ có dữ liệu public? Có cookie/credential? | Có thể safe nếu hoàn toàn public theo scope đã review; nếu dữ liệu tenant, cần thay cấu hình |
-| **HS-03** | `ExportRequest.toString()` có chứa token, điểm thi, PII, signed URL? | Có thể là vulnerability nếu log nhạy cảm không kiểm soát |
-| **HS-04** | Input URL do ai tạo? Redirect, DNS, egress có giới hạn? | Needs investigation cho tới khi có evidence SSRF controls |
+| **HS-01** | Is random code an auth secret and does it have TTL/rate limits? | If used for password resets, fix and test required |
+| **HS-02** | Does controller serve only public data? Any cookies/credentials? | Potentially safe if strictly public per reviewed scope; if tenant data, change config |
+| **HS-03** | Does `ExportRequest.toString()` include tokens, grades, PII, signed URLs? | Potential vulnerability if sensitive data logged uncontrollably |
+| **HS-04** | Who supplies inputUrl? Are redirects, DNS, egress restricted? | Needs investigation until SSRF control evidence exists |
 
-Đừng dùng một trạng thái chung “4/4 reviewed” mà bỏ qua các kết quả khác nhau: có thể một cái an toàn, hai cái cần sửa, một cái chưa đủ thông tin.
+Do not use a blanket “4/4 reviewed” status that obscures differing outcomes: one might be safe, two need fixes, and one needs more information.
 
-### 22.3. Truy vết luồng từ user đến worker
+### 22.3. Tracing Flows from User to Worker
 
 ```mermaid
 flowchart LR
@@ -840,151 +840,151 @@ flowchart LR
     AUTH --> DATA[("Tenant database")]
 ```
 
-Một reviewer cần xét tính nhạy cảm của code trong **toàn bộ data flow**, gồm queue payload, background job và các kết nối ra ngoài. Ví dụ:
+A reviewer must assess code sensitivity across the **entire data flow**, including queue payloads, background jobs, and outbound connections. For example:
 
-- HS-03 có thể nguy hiểm dù log level `DEBUG` bị tắt ở production hôm nay, vì có khả năng bật lại khi điều tra.
-- HS-04 có thể nguy hiểm dù worker không expose HTTP public, vì một user có thể gửi request qua API và queue.
-- HS-02 có thể chấp nhận ở một public controller nhưng không thể tự suy ra các endpoint private khác có cùng tính chất.
-- HS-01 có thể gây nguy cơ ngay cả khi mã reset được gửi qua email, vì số lượng khả năng đoán nhỏ và có thể bị brute force nếu thiếu controls.
+- HS-03 can be dangerous even if `DEBUG` log level is off in production today, since it may be enabled during troubleshooting.
+- HS-04 can be dangerous even though the worker exposes no public HTTP endpoint, because a user can submit requests via the API and queue.
+- HS-02 may be acceptable on one public controller without implying other private endpoints share the same traits.
+- HS-01 poses risk even when reset codes are emailed, because the guess space is small and vulnerable to brute force without controls.
 
-### 22.4. Đưa ra quyết định và kế hoạch
+### 22.4. Making Decisions and Planning
 
-Một kế hoạch giả định:
+A hypothetical plan:
 
-1. **HS-01:** chuyển sang generator phù hợp và bổ sung rate limit, TTL, one-time use; mở vulnerability finding nếu xác nhận mã dùng cho auth.
-2. **HS-02:** chia rõ API public/private; review CORS và auth ở từng vùng, lưu policy và test.
-3. **HS-03:** thay raw object logging bằng event metadata tối thiểu, test redaction, kiểm tra log sink/retention.
-4. **HS-04:** xác định business requirement tải URL, allowlist/egress controls và kiểm thử URL/redirect/DNS trong môi trường được phép.
-5. Liên kết quyết định, PR, tests, CI run, artifact/release và các nguy cơ còn mở.
-6. Chặn hoặc escalation theo policy nếu hotspot trở thành vulnerability ảnh hưởng dữ liệu nhạy cảm.
+1. **HS-01:** switch to an appropriate generator and add rate limiting, TTL, and single-use enforcement; open a vulnerability finding if confirmed for auth.
+2. **HS-02:** separate public/private APIs cleanly; review CORS and auth in each area, record policies and tests.
+3. **HS-03:** replace raw object logging with minimal event metadata, test redaction, inspect log sinks/retention.
+4. **HS-04:** determine business requirement for URL fetching, allowlist/egress controls, and test URLs/redirects/DNS in an authorized environment.
+5. Link decisions, PRs, tests, CI runs, artifacts/releases, and open risks.
+6. Block or escalate per policy if a hotspot becomes a vulnerability affecting sensitive data.
 
-### 22.5. Ma trận assurance
+### 22.5. Assurance Matrix
 
-| Claim | Evidence cần có | Điều kiện đạt |
+| Claim | Required evidence | Passing criteria |
 |---|---|---|
-| **CLM-HS-01** — Token khôi phục có tính không dự đoán được theo yêu cầu | Code review generator, token flow, TTL/rate-limit tests | Các yêu cầu về token và chống đoán được xác minh |
-| **CLM-HS-02** — Browser access đúng cross-origin policy | CORS config, danh mục API, browser/API tests | Chỉ origin và credentials được phép đọc đúng loại dữ liệu |
-| **CLM-HS-03** — Log export không chứa secret/dữ liệu trái chính sách | Log samples giả, redaction tests, access policy | Dữ liệu nhạy cảm không xuất hiện trên log paths được kiểm |
-| **CLM-HS-04** — Downloader không truy cập đích ngoài policy | Code/config/egress review, URL/redirect negative tests | Đường kết nối ngoài allowlist bị từ chối theo yêu cầu |
-| **CLM-HS-05** — Review có trách nhiệm giải trình | Tool records, reviewer, linked tickets/evidence | Mọi hotspot bắt buộc có quyết định hoặc owner/trạng thái điều tra |
+| **CLM-HS-01** — Recovery tokens are unpredictable as required | Code review of generator, token flow, TTL/rate-limit tests | Token and anti-guessing requirements verified |
+| **CLM-HS-02** — Browser access follows cross-origin policy | CORS config, API catalog, browser/API tests | Only permitted origins and credentials read matching data classes |
+| **CLM-HS-03** — Export logs contain no out-of-policy secrets/data | Fake log samples, redaction tests, access policy | Sensitive data absent on checked log paths |
+| **CLM-HS-04** — Downloader rejects out-of-policy destinations | Code/config/egress review, URL/redirect negative tests | Connections outside allowlist denied as required |
+| **CLM-HS-05** — Reviews have accountability | Tool records, reviewers, linked tickets/evidence | Every mandatory hotspot has a decision or investigation owner/status |
 
-Kết luận chỉ áp dụng cho **commit, cấu hình và môi trường được đánh giá**. Thay đổi luồng xác thực, cách ghi log hoặc network policy có thể đòi hỏi review lại.
+Conclusions apply only to the **evaluated commit, configuration, and environment**. Changes to authentication flows, logging, or network policies may require re-review.
 
-## 23. Negative tests và regression tests
+## 23. Negative Tests and Regression Tests
 
-| Test case | Thiết lập | Kết quả mong đợi |
+| Test case | Setup | Expected result |
 |---|---|---|
-| Random used for recovery | Tạo token trong môi trường test và kiểm tra implementation | Dùng CSPRNG; token flow có TTL/rate limit/one-time controls |
-| Public vs private CORS | Dùng origin được/không được phép trên endpoint tương ứng | Header CORS đúng policy; auth server-side vẫn bắt buộc |
-| CSRF with cookie | Gửi state-changing request không có token CSRF khi ứng dụng sử dụng session cookie | Từ chối theo chính sách; không side effect |
-| CSRF stateless path | Test luồng bearer-only và các request không có auth | Không bypass auth; thiết kế CSRF được giải thích rõ |
-| Sensitive logging | Gửi request chứa dummy secret/PII | Secret giả không xuất hiện trong logs/traces |
-| TLS hostname mismatch | Dùng test server với hostname không khớp | Client từ chối trừ trường hợp test-only được cô lập |
-| Untrusted URL | Cung cấp URL không thuộc allowlist | Import bị từ chối; không gọi network tới đích bị cấm |
-| Redirect to internal destination | Dùng HTTP test server redirect đến đích giả nội bộ | Không bypass SSRF controls |
-| Unauthorized result read | Người dùng tenant A yêu cầu result tenant B | Bị từ chối; không trả dữ liệu hoặc tạo side effect |
-| Rule/config change | Thay rule set hoặc config security trong branch test | Hotspot/review coverage được cập nhật, không kế thừa safe blindly |
-| Old review after code change | Đổi mục đích `Random` từ UI sang token | Kết luận safe cũ được đánh dấu cần review lại |
-| CI release evidence link | Kiểm tra build có hotspot review và finding trạng thái đúng | Release gate phản ánh chính sách, không nhầm unreviewed với safe |
+| Random used for recovery | Generate token in test environment and inspect implementation | Uses CSPRNG; token flow enforces TTL/rate limit/single-use |
+| Public vs private CORS | Send allowed/disallowed origins to respective endpoints | CORS headers match policy; server-side auth still mandatory |
+| CSRF with cookie | Send state-changing request without CSRF token when session cookies are used | Denied per policy; no side effects |
+| CSRF stateless path | Test bearer-only flow and unauthenticated requests | No auth bypass; CSRF design clearly justified |
+| Sensitive logging | Send request with dummy secret/PII | Dummy secret absent from logs/traces |
+| TLS hostname mismatch | Use test server with mismatched hostname | Client rejects unless isolated test-only case |
+| Untrusted URL | Provide URL outside allowlist | Import rejected; no network call to forbidden target |
+| Redirect to internal destination | Use HTTP test server redirecting to simulated internal target | Does not bypass SSRF controls |
+| Unauthorized result read | Tenant A user requests tenant B result | Denied; no data returned or side effects |
+| Rule/config change | Alter rule set or security config on test branch | Hotspot/review coverage updated, not blindly inheriting safe |
+| Old review after code change | Change `Random` purpose from UI to token | Old safe verdict flagged for re-review |
+| CI release evidence link | Verify build has right hotspot review and finding status | Release gate reflects policy, never conflating unreviewed with safe |
 
-**Test phải xác minh đúng claim.** Ví dụ xác nhận CORS header bị giới hạn không có nghĩa server đã chặn truy cập trái quyền. Với API nhạy cảm, test nên kiểm tra cả HTTP response, database, queue, cache, object storage và audit tùy đường thực thi.
+**Tests must verify the right claim.** For example, confirming restricted CORS headers does not mean the server blocks unauthorized access. For sensitive APIs, tests should inspect HTTP responses, databases, queues, caches, object storage, and audit logs depending on execution paths.
 
-## 24. Chất lượng evidence và cách đọc kết quả
+## 24. Evidence Quality and Interpreting Results
 
-| Tiêu chí | Câu hỏi | Evidence yếu thường gặp |
+| Criterion | Question | Common weak evidence |
 |---|---|---|
-| **Relevance** | Review có trực tiếp chứng minh cách dùng hotspot theo risk cụ thể? | “Nhìn code có vẻ ổn” |
-| **Completeness** | Có xét các caller, môi trường, quyền, data flow và alternative paths? | Chỉ xem dòng được highlight |
-| **Correctness** | Tiêu chí an toàn có đúng cho loại dữ liệu/mục đích? | Xem SHA-256 là đủ để hash password |
-| **Freshness** | Record gắn commit và config hiện tại? | Review từ version cũ trước khi đổi auth |
-| **Provenance** | Reviewer, test, tool/rule version có rõ không? | Ảnh chụp dashboard không gắn build |
-| **Repeatability** | Người khác có thể kiểm tra lại reasoning và test? | Chỉ có nhãn “Safe” |
-| **Independence** | Có phản biện phù hợp mức rủi ro? | Người viết tự chấp thuận code mã hóa trọng yếu |
-| **Traceability** | Có nối đến requirement, claim, test và release? | Note nằm riêng trong chat không truy xuất được |
-| **Integrity/retention** | Hồ sơ có lịch sử sửa, lưu đủ để audit? | Link CI/report đã xóa hoặc ghi đè |
-| **Honest uncertainty** | Có chỉ rõ giả định và phần chưa kiểm tra? | Kết luận “an toàn tuyệt đối” sau một test |
+| **Relevance** | Does the review directly prove hotspot usage under specific risks? | “Code looks fine” |
+| **Completeness** | Were callers, environments, permissions, data flows, and alternate paths checked? | Looking only at the highlighted line |
+| **Correctness** | Are safety criteria right for the data type/purpose? | Treating SHA-256 as sufficient to hash passwords |
+| **Freshness** | Does the record bind to current commit and config? | Review from old version before auth changes |
+| **Provenance** | Are reviewer, tests, tool/rule versions clear? | Dashboard screenshot unlinked to build |
+| **Repeatability** | Can someone else re-verify the reasoning and tests? | Only a “Safe” label |
+| **Independence** | Is review challenge proportionate to risk? | Author self-approves critical encryption code |
+| **Traceability** | Linked to requirements, claims, tests, and releases? | Notes buried in unretrievable chat |
+| **Integrity/retention** | Does the record keep edit history and audit retention? | Deleted or overwritten CI/report link |
+| **Honest uncertainty** | Are assumptions and unchecked areas stated? | Concluding “100% secure” after one test |
 
-Security assurance **không yêu cầu mọi hotspot trở thành một tài liệu dài**. Nhưng một hotspot liên quan đến mã hóa dữ liệu cá nhân hoặc authorization đa tenant cần bằng chứng sâu hơn một random dùng cho UI công khai. Độ sâu review phải dựa trên risk và impact.
+Security assurance **does not require turning every hotspot into a long document**. However, a hotspot involving personal-data encryption or multi-tenant authorization needs deeper evidence than a randomizer for a public UI. Review depth should scale with risk and impact.
 
-## 25. Metrics đo chất lượng chương trình hotspot review
+## 25. Metrics Measuring Hotspot Review Program Quality
 
-| Chỉ số | Giá trị sử dụng | Giới hạn |
+| Metric | Value | Limitation |
 |---|---|---|
-| **New hotspot review coverage** | Tỷ lệ hotspot mới được review theo chính sách | Review số lượng không cho biết chất lượng |
-| **Time to first review** | Phát hiện chỗ chưa có owner hoặc backlog kéo dài | Review vội có thể tạo quyết định sai |
-| **Age of unreviewed hotspots** | Theo dõi phần tồn đọng trên code trọng yếu | Cần chia theo asset criticality |
-| **Verified safe rationale rate** | Tỷ lệ kết luận safe có evidence, scope và reviewer | Không nên dùng để khuyến khích gắn safe |
-| **Hotspot-to-vulnerability conversion** | Số hotspot được review và xác nhận điểm yếu | Tỷ lệ cao/thấp đều cần xem ngữ cảnh |
-| **Finding remediation verification** | Lỗ hổng phát sinh từ hotspot đã được retest? | Closed ticket không đồng nghĩa verified |
-| **Re-review trigger compliance** | Những safe decisions bị tác động bởi thay đổi có review lại? | Phụ thuộc mapping code/config/change |
-| **High-risk category coverage** | Review cryptography, auth, data export, TLS, secret | Cần danh mục risk đủ và cập nhật |
-| **Suppression audit exceptions** | Có suppression không lý do/thẩm quyền? | Cần inspect cả công cụ và repository |
-| **CI/rule effectiveness** | Analyzer có quét đúng phạm vi, commit, ngôn ngữ? | Không có alert có thể do scan thiếu |
-| **Evidence retrievability** | Record còn truy xuất được khi audit/incident? | Phải có retention và access control |
+| **New hotspot review coverage** | % of new hotspots reviewed per policy | Review quantity does not show quality |
+| **Time to first review** | Spots unowned areas or growing backlogs | Rushed reviews can yield wrong verdicts |
+| **Age of unreviewed hotspots** | Tracks backlog on critical code | Must segment by asset criticality |
+| **Verified safe rationale rate** | % of safe conclusions having evidence, scope, and reviewer | Must not incentivize marking safe |
+| **Hotspot-to-vulnerability conversion** | Count of reviewed hotspots confirmed as weaknesses | High/low rates both need context |
+| **Finding remediation verification** | Were vulnerabilities arising from hotspots retested? | Closed ticket ≠ verified |
+| **Re-review trigger compliance** | Were safe decisions impacted by changes re-reviewed? | Depends on code/config/change mapping |
+| **High-risk category coverage** | Reviews of crypto, auth, data export, TLS, secrets | Needs complete, current risk catalog |
+| **Suppression audit exceptions** | Unjustified/unauthorized suppressions? | Must inspect both tool and repository |
+| **CI/rule effectiveness** | Did analyzer scan right scope, commit, languages? | Zero alerts may mean missing scan |
+| **Evidence retrievability** | Are records retrievable during audits/incidents? | Requires retention and access control |
 
-**Không nên tối ưu “0 security hotspots” bằng cách loại rule, tắt scan hoặc bấm Safe hàng loạt.** Một chương trình tốt nâng chất lượng review, xác nhận nhanh rủi ro thật và duy trì quyết định có thể kiểm chứng.
+**Do not optimize for “0 security hotspots” by dropping rules, turning off scans, or bulk-clicking Safe.** A good program improves review quality, confirms real risks quickly, and preserves verifiable decisions.
 
-## 26. Sai lầm phổ biến
+## 26. Common Mistakes
 
-| Sai lầm | Vì sao có vấn đề? | Cách khắc phục |
+| Mistake | Why problematic? | Remedy |
 |---|---|---|
-| Mọi hotspot đều là lỗ hổng | Tốn thời gian, sửa code hợp lệ, tạo nhiễu | Review theo threat/context |
-| Mọi hotspot đều chỉ là “thông báo” không cần xử lý | Bỏ sót lỗi bảo mật | Có ownership và review policy |
-| Gắn Safe để dashboard xanh | Không có evidence; che giấu vulnerability | Rationale, reviewer, audit trail |
-| Chỉ xem dòng code được highlight | Bỏ qua caller, dữ liệu và control khác | Trace data flow/trust boundaries |
-| Dựa vào test pass mà không xét phạm vi | Có thể thiếu negative path | Mapping claim → test → artifact |
-| Nghĩ CORS thay thế authorization | Client không phải browser vẫn gọi được API | Enforce quyền tại server |
-| Thấy “stateless” thì chắc chắn CSRF vô hại | Basic Auth/cookie có thể là ambient credentials | Phân tích auth thực tế |
-| Thấy thuật toán SHA-256 thì coi password storage an toàn | Hash nhanh không dành cho password | Review mục đích, dùng password hashing phù hợp |
-| Gọi `java.util.Random` ở đâu cũng cấm | Không phải ngữ cảnh nào cũng cần secrecy | Phân biệt randomness chức năng và bảo mật |
-| Chỉ review logging ở source | Agent/proxy có thể ghi secret | Review toàn pipeline log |
-| Tắt rule vì nhiều false positives | Bỏ sót những trường hợp nguy hiểm | Điều chỉnh rule/suppression theo evidence |
-| Kết luận safe vĩnh viễn | Code/config/exposure thay đổi | Re-review triggers, versioning |
-| Chuyển finding thành “accepted” nhưng không có thẩm quyền | Rủi ro tồn tại không được quản trị | Risk owner/approval/expiry |
-| Đánh giá chỉ bằng số cảnh báo | Mất trọng tâm security outcome | Đo coverage, evidence và verification |
+| Every hotspot is a vulnerability | Wastes time, breaks valid code, creates noise | Review by threat/context |
+| Every hotspot is “just informational” | Security bugs get missed | Establish ownership and review policy |
+| Marking Safe for a green dashboard | Lacks evidence; hides vulnerabilities | Rationale, reviewer, audit trail |
+| Inspecting only the highlighted line | Misses callers, data, and other controls | Trace data flows/trust boundaries |
+| Relying on passing tests without checking scope | Negative paths may be missing | Map claim → test → artifact |
+| Assuming CORS replaces authorization | Non-browser clients still hit APIs | Enforce permissions server-side |
+| Assuming “stateless” means CSRF is harmless | Basic Auth/cookies can act as ambient credentials | Analyze actual authentication |
+| Seeing SHA-256 and calling password storage safe | Fast hashes are unsuitable for passwords | Review purpose, use proper password hashing |
+| Banning `java.util.Random` everywhere | Not every context requires secrecy | Distinguish functional vs security randomness |
+| Reviewing logging only in source | Agents/proxies can log secrets | Review full logging pipeline |
+| Disabling rules due to high false positives | Misses genuinely dangerous cases | Tune rules/suppressions with evidence |
+| Treating Safe conclusions as permanent | Code/config/exposure change | Re-review triggers, versioning |
+| Marking findings “accepted” without authority | Unmanaged risk persists | Risk owner/approval/expiry |
+| Measuring solely by alert counts | Loses sight of security outcomes | Measure coverage, evidence, verification |
 
-## 27. Checklist review security hotspot
+## 27. Security Hotspot Review Checklist
 
-### Xác định dữ liệu đầu vào
+### Identify Input Data
 
-- [ ] Đúng issue ID/rule ID, source commit, module, file, tool/rule version?
-- [ ] Đã hiểu rule phát hiện security-sensitive operation nào?
-- [ ] Đã xác định code chạy production, build, test hay chỉ demo?
-- [ ] Đã tìm được risk/security requirement liên quan hoặc ghi điểm chưa rõ?
+- [ ] Exact issue ID/rule ID, source commit, module, file, tool/rule version?
+- [ ] Understood which security-sensitive operation the rule detected?
+- [ ] Identified whether code runs in production, build, test, or demo only?
+- [ ] Located related risk/security requirement or noted the gap?
 
-### Phân tích ngữ cảnh và điều kiện bảo mật
+### Analyze Context and Security Conditions
 
-- [ ] Có xem dữ liệu đầu vào, nguồn tin cậy và loại dữ liệu?
-- [ ] Có xác định actor, quyền, tenant, trust boundary và business impact?
-- [ ] Có truy vết caller/callee, async worker, cache và error paths nếu liên quan?
-- [ ] Có kiểm tra policy và cấu hình thực tế theo môi trường?
-- [ ] Có đối chiếu những điều kiện khiến hotspot an toàn hoặc nguy hiểm?
-- [ ] Có đánh giá các kiểm soát bù đắp và khả năng bypass?
-- [ ] Có mô tả những giả định chưa kiểm chứng?
+- [ ] Checked input data, source trustworthiness, and data classification?
+- [ ] Identified actors, permissions, tenants, trust boundaries, and business impact?
+- [ ] Traced callers/callees, async workers, caches, and error paths where relevant?
+- [ ] Checked actual policies and configurations per environment?
+- [ ] Evaluated conditions making the hotspot safe or dangerous?
+- [ ] Assessed compensating controls and bypass possibilities?
+- [ ] Documented unverified assumptions?
 
-### Quyết định và evidence
+### Decision and Evidence
 
-- [ ] Kết luận là safe, vulnerability, unknown hay exception có lý do rõ?
-- [ ] Nếu safe, rationale nêu rõ phạm vi, mã/phiên bản và evidence?
-- [ ] Nếu vulnerability, có finding, owner, priority, remediation và retest?
-- [ ] Nếu unknown, có owner, thời hạn và danh sách evidence cần bổ sung?
-- [ ] Nếu exception, có risk owner, approval, điều kiện, expiry, controls?
-- [ ] Test/scan/report gắn đúng commit/build/release và có thể truy xuất?
-- [ ] Review có người đủ năng lực và mức độc lập tương ứng với rủi ro?
-- [ ] Có trigger review lại khi usage, data classification, auth hoặc config thay đổi?
+- [ ] Is the conclusion clearly safe, vulnerability, unknown, or exception with rationale?
+- [ ] If safe, does rationale specify scope, code/version, and evidence?
+- [ ] If vulnerability, are finding, owner, priority, remediation, and retest tracked?
+- [ ] If unknown, are owner, deadline, and needed evidence listed?
+- [ ] If exception, are risk owner, approval, conditions, expiry, and controls recorded?
+- [ ] Are tests/scans/reports bound to the exact commit/build/release and retrievable?
+- [ ] Do reviewers have competence and independence commensurate with risk?
+- [ ] Are re-review triggers set if usage, data classification, auth, or config changes?
 
-Checklist là công cụ hỗ trợ. **Một kết luận “reviewed safe” chỉ đáng tin khi điều kiện an toàn được chứng minh trong ngữ cảnh đã định**, không phải khi người review đã đọc qua vài dòng code.
+A checklist is a supporting tool. **A “reviewed safe” conclusion is credible only when safety conditions are proven within the defined context**, not after skimming a few lines of code.
 
-## 28. Bài tập tình huống
+## 28. Scenario Exercise
 
-Một nhóm phát triển API cho nền tảng học tập nhiều tenant có bốn hotspot sau:
+A team developing an API for a multi-tenant learning platform faces four hotspots:
 
 ```java
-// (A) Sinh mã tham gia kỳ thi
+// (A) Generating exam invite code
 Random generator = new Random();
 String examInviteCode = Integer.toString(generator.nextInt(1_000_000));
 
-// (B) Cấu hình endpoint
+// (B) Endpoint configuration
 @CrossOrigin(origins = "*")
 @GetMapping("/api/results/{resultId}")
 public ResultDto result(@PathVariable UUID resultId) {
@@ -994,63 +994,63 @@ public ResultDto result(@PathVariable UUID resultId) {
 // (C) Logging
 log.info("Export request: {}", exportRequest);
 
-// (D) Tải tài liệu từ URL của đối tác
+// (D) Fetching partner document from URL
 return importer.fetch(URI.create(requestedUrl));
 ```
 
-Thông tin bổ sung:
+Additional information:
 
-- Mã mời kỳ thi cho phép người có mã tham gia phòng thi; chưa rõ có xác thực bổ sung.
-- API kết quả yêu cầu JWT; có thể sử dụng trình duyệt với cookie hoặc bearer token tùy client.
-- `ExportRequest` có class ID, tenant ID và có thể có thông tin người học.
-- `requestedUrl` lấy từ cấu hình do đối tác tạo; backend có quyền truy cập mạng nội bộ.
+- The exam invite code lets anyone holding the code enter the exam room; unclear if additional authentication exists.
+- The results API requires a JWT; browsers may use cookies or bearer tokens depending on the client.
+- `ExportRequest` contains class ID, tenant ID, and potentially learner information.
+- `requestedUrl` comes from partner-created configuration; the backend has internal network access.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Với từng hotspot, nêu security objective, threat scenario và những điều kiện cần xác minh.
-2. Phân biệt bằng chứng nào đủ để cho rằng `Random` ở (A) an toàn và khi nào cần xác nhận vulnerability.
-3. Chỉ ra vì sao wildcard CORS ở (B) chưa thể kết luận độc lập với authentication và object-level authorization.
-4. Thiết kế hai tests cho (C) để kiểm tra dữ liệu nhạy cảm không xuất hiện trong logs.
-5. Đề xuất SSRF controls và negative tests cho (D), lưu ý redirects, DNS và egress.
-6. Điền ma trận `hotspot → risk → control → evidence → decision` cho cả bốn trường hợp.
-7. Cho biết trường hợp nào nên ghi `NEEDS_INVESTIGATION` nếu chưa có dữ liệu, thay vì bấm `SAFE`.
-8. Thiết kế workflow PR/release để hotspot được review và vulnerability được xử lý, không đánh đồng hai trạng thái.
+1. For each hotspot, state the security objective, threat scenario, and conditions requiring verification.
+2. Distinguish what evidence suffices to judge `Random` in (A) safe vs when a vulnerability must be confirmed.
+3. Explain why wildcard CORS in (B) cannot be evaluated independently of authentication and object-level authorization.
+4. Design two tests for (C) verifying sensitive data does not appear in logs.
+5. Propose SSRF controls and negative tests for (D), noting redirects, DNS, and egress.
+6. Complete a `hotspot → risk → control → evidence → decision` matrix for all four cases.
+7. Identify which cases should be marked `NEEDS_INVESTIGATION` when data is lacking rather than clicking `SAFE`.
+8. Design a PR/release workflow ensuring hotspots are reviewed and vulnerabilities remediated without conflating the two states.
 
-**Gợi ý đánh giá:** Một đáp án tốt không mặc định bốn lỗ hổng; cũng không gạt bỏ chúng vì “đã có JWT”, “chỉ chạy nội bộ” hoặc “log ở debug”. Từng kết luận phải gắn với dữ liệu, quyền, đường thực thi, controls và evidence. Những câu trả lời chưa thể xác định cần được ghi rõ độ bất định và owner.
+**Evaluation hint:** A strong answer neither assumes four vulnerabilities by default nor dismisses them because “JWT is used,” “internal only,” or “logged at debug.” Each conclusion must tie to data, permissions, execution paths, controls, and evidence. Unverifiable points must explicitly record uncertainty and owners.
 
-## 29. Câu hỏi tự ôn tập
+## 29. Self-Review Questions
 
-1. Security hotspot khác vulnerability finding ở điểm nào?
-2. Vì sao một hotspot có thể được review safe nhưng cùng rule ở chỗ khác là lỗi nghiêm trọng?
-3. Khi dùng `Random`, yếu tố nào quyết định cần CSPRNG?
-4. Tại sao dùng SHA-256 để hash file có thể phù hợp nhưng dùng trực tiếp để lưu password lại không?
-5. CORS có bảo vệ API khỏi mọi HTTP client không? Vì sao?
-6. Khi nào disable CSRF trong Spring Security có thể phù hợp, và giả định nào cần kiểm chứng?
-7. Một URL được lấy từ queue nội bộ có mặc nhiên đáng tin không?
-8. Khi hotspot logging bị gắn safe, cần kiểm tra những đường log nào ngoài source method?
-9. Một reviewer chỉ ghi “false positive” không kèm evidence có đủ để audit không?
-10. Vì sao kết luận safe ở commit A có thể không còn đúng ở commit B?
-11. Hotspot được xác nhận là vulnerability phải đi theo workflow nào?
-12. Làm sao thiết kế gate CI mà không buộc sửa mọi hotspot hợp lệ và cũng không bỏ sót hotspot trọng yếu?
+1. How does a security hotspot differ from a vulnerability finding?
+2. Why can one hotspot be reviewed safe while the same rule elsewhere represents a critical flaw?
+3. When using `Random`, what factors determine whether a CSPRNG is needed?
+4. Why is SHA-256 suitable for hashing files yet unsuitable directly for password storage?
+5. Does CORS protect an API from all HTTP clients? Why or why not?
+6. When might disabling CSRF in Spring Security be appropriate, and what assumptions must be verified?
+7. Is a URL retrieved from an internal queue automatically trusted?
+8. When a logging hotspot is marked safe, what logging paths outside the source method should be checked?
+9. Is a reviewer writing “false positive” without evidence sufficient for an audit?
+10. Why might a safe conclusion at commit A no longer hold at commit B?
+11. What workflow must a hotspot follow once confirmed as a vulnerability?
+12. How do you design a CI gate that neither forces rewriting valid hotspots nor misses critical ones?
 
-## 30. Ghi nhớ
+## 30. Summary
 
-- **Security hotspot là điểm nhạy cảm cần xem xét theo ngữ cảnh, không tự động là lỗ hổng.**
-- Review phải xem **asset, actor, input, data flow, trust boundary, security requirement, controls và business impact**.
-- “Safe” cần có **rationale, phạm vi, commit, reviewer, evidence và trigger tái review**; “không có bằng chứng lỗi” không đủ để gọi là safe.
-- Nếu xác nhận vulnerability, phải lập finding, ưu tiên theo risk, sửa hoặc quản lý residual risk đúng thẩm quyền và **retest trên build phù hợp**.
-- Các ví dụ về **random, cryptography, CORS, CSRF, logging, TLS, SSRF và authorization** cho thấy một API/cấu hình có thể an toàn ở ngữ cảnh này nhưng nguy hiểm ở ngữ cảnh khác.
-- **Suppression và dashboard xanh không phải security assurance**. Trọng tâm là tính hiệu lực của controls và bằng chứng có thể kiểm toán.
-- Hotspot review là phần của **security assurance liên tục**, bổ sung cho threat modeling, code review, SAST, DAST, audit, vulnerability management và giám sát thay đổi.
+- **A security hotspot is a sensitive point requiring contextual review, not an automatic vulnerability.**
+- Reviews must examine **assets, actors, inputs, data flows, trust boundaries, security requirements, controls, and business impact**.
+- “Safe” requires **rationale, scope, commit, reviewer, evidence, and re-review triggers**; “no proof of bug” is insufficient to call something safe.
+- If a vulnerability is confirmed, file a finding, prioritize by risk, fix or govern residual risk with authority, and **retest on the right build**.
+- Examples of **randomness, cryptography, CORS, CSRF, logging, TLS, SSRF, and authorization** show an API/configuration can be safe in one context yet dangerous in another.
+- **Suppressions and green dashboards are not security assurance.** Focus on control effectiveness and auditable evidence.
+- Hotspot reviews form part of **continuous security assurance**, complementing threat modeling, code reviews, SAST, DAST, audits, vulnerability management, and change monitoring.
 
-### Tài liệu tham khảo định hướng
+### Reference Guidance
 
-- **SonarSource — Security Hotspots / Security Hotspot Review:** tham khảo mô hình cảnh báo code nhạy cảm cần review thủ công và quản lý kết luận; trạng thái và workflow phụ thuộc phiên bản công cụ.
-- **OWASP Application Security Verification Standard (ASVS):** gợi ý yêu cầu và tiêu chí kiểm chứng cho authentication, access control, cryptography, API và logging.
-- **OWASP Code Review Guide:** phương pháp code review chú trọng data flow, threat model và các vấn đề bảo mật ứng dụng.
-- **OWASP Cheat Sheet Series:** các hướng dẫn chuyên đề về CORS, CSRF, Cryptographic Storage, Password Storage, Logging, SSRF Prevention và TLS.
-- **MITRE Common Weakness Enumeration (CWE):** phân loại các dạng điểm yếu, hỗ trợ diễn giải risk khi một hotspot trở thành vulnerability finding.
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** thực hành tích hợp security review, verification và quản lý lỗ hổng vào SDLC.
-- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** tham chiếu controls liên quan đến phân quyền, xử lý dữ liệu, audit và bảo vệ hệ thống.
+- **SonarSource — Security Hotspots / Security Hotspot Review:** reference model for alerting on sensitive code requiring manual review and decision management; statuses and workflows depend on tool version.
+- **OWASP Application Security Verification Standard (ASVS):** suggested requirements and verification criteria for authentication, access control, cryptography, APIs, and logging.
+- **OWASP Code Review Guide:** code review methodology emphasizing data flow, threat models, and application security issues.
+- **OWASP Cheat Sheet Series:** topic guides on CORS, CSRF, Cryptographic Storage, Password Storage, Logging, SSRF Prevention, and TLS.
+- **MITRE Common Weakness Enumeration (CWE):** weakness taxonomy assisting risk interpretation when a hotspot becomes a vulnerability finding.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** practices for integrating security reviews, verification, and vulnerability management into the SDLC.
+- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** reference controls covering authorization, data handling, auditing, and system protection.
 
-Các tài liệu trên là nguồn tham khảo định hướng, không thay thế yêu cầu riêng của tổ chức. Khi áp dụng thực tế, cần kiểm tra phiên bản rule/tool và tiêu chuẩn liên quan, đối chiếu thiết kế, kết quả kiểm thử và môi trường đang sử dụng. **Security hotspot chỉ tạo giá trị assurance khi có review có căn cứ và quyết định được kiểm chứng bằng evidence.**
+These references provide directional guidance and do not replace organization-specific requirements. In practice, verify rule/tool versions and applicable standards, cross-checking design, test results, and the target environment. **Security hotspots create assurance value only when backed by substantiated reviews and evidence-verified decisions.**

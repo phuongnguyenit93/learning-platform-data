@@ -1,227 +1,227 @@
-# MFA cho privileged session trong PAM
+# MFA for Privileged Sessions in PAM
 
-## 1. Mục tiêu của MFA ở cấp phiên đặc quyền
+## 1. Purpose of MFA at the Privileged Session Level
 
-**Privileged session** là phiên tương tác có khả năng thực hiện tác vụ quản trị trên hệ thống, ứng dụng, cơ sở dữ liệu hoặc hạ tầng nhạy cảm. Một phiên có thể bắt đầu từ cổng PAM rồi đi qua gateway tới tài nguyên bằng một tài khoản kỹ thuật khác với danh tính đăng nhập của con người.
+A **privileged session** is an interactive session capable of performing administrative tasks on sensitive systems, applications, databases, or infrastructure. A session may start from the PAM portal and traverse a gateway to a target resource using a technical account distinct from the human login identity.
 
-**Multi-factor authentication — MFA** yêu cầu kết hợp các yếu tố xác thực khác loại, chẳng hạn yếu tố biết và yếu tố sở hữu. Đối với phiên đặc quyền, mục tiêu không chỉ là bảo vệ lúc đăng nhập cổng PAM, mà còn bảo đảm việc mở hoặc tiếp tục sử dụng phiên đáp ứng yêu cầu xác thực của công việc đó.
+**Multi-factor authentication — MFA** requires combining authentication factors from different categories, such as something you know and something you have. For privileged sessions, the goal is not only to protect the initial sign-in to the PAM portal, but also to ensure that opening or resuming the session satisfies the authentication requirements of that work.
 
-Ví dụ, kỹ sư An đã đăng nhập cổng PAM vào buổi sáng. Đến chiều, An yêu cầu mở phiên quản trị production. Cờ “đã đăng nhập” không tự cho biết bằng chứng MFA trước đó còn đủ mới, dùng phương thức phù hợp hoặc có được policy cho phép dùng lại cho hành động này hay không.
+For example, engineer An signed in to the PAM portal in the morning. In the afternoon, An requests to open a production administrative session. A "logged in" flag does not by itself tell whether prior MFA evidence is still fresh enough, used an appropriate method, or is permitted by policy to be reused for this action.
 
-Thiết kế cần trả lời:
+The design must answer:
 
-- Ai được xác thực và bằng phương thức nào?
-- Bằng chứng xác thực được kiểm tra ở đâu?
-- Bằng chứng đó còn hiệu lực cho việc mở phiên cụ thể không?
-- Người đã xác thực được cấp quyền gì, tới target nào và trong bao lâu?
-- Khi phiên mất kết nối, được mở lại hoặc bị thu hồi, điều gì xảy ra?
-- Có bằng chứng nào liên kết danh tính, MFA, grant, phiên và hoạt động tại đích?
+- Who was authenticated and by what method?
+- Where is the authentication evidence verified?
+- Is that evidence still valid for opening this specific session?
+- What permissions is the authenticated user granted, to which target, and for how long?
+- When the session disconnects, resumes, or is revoked, what happens?
+- What evidence links identity, MFA, grant, session, and target activity?
 
-MFA là một lớp của PAM. Nó cần đi cùng least privilege, JIT/JEA, quản lý credential, hạn chế đường truy cập, giám sát và thu hồi.
+MFA is one layer of PAM. It must work alongside least privilege, JIT/JEA, credential management, access path restrictions, monitoring, and revocation.
 
-## 2. Phân biệt các lớp kiểm soát
+## 2. Distinguishing Control Layers
 
-| Lớp | Câu hỏi chính | Điều không thể suy ra chỉ từ lớp đó |
+| Layer | Core Question | What Cannot Be Inferred from This Layer Alone |
 |---|---|---|
-| Xác thực | Chủ thể là ai? | Chủ thể được quyền quản trị mọi tài nguyên |
-| MFA | Quá trình xác thực đáp ứng tổ hợp yếu tố nào? | Thiết bị đầu cuối hoặc phiên sau đó không thể bị chiếm |
-| Ủy quyền | Chủ thể được làm gì trên target nào? | Đường mạng và quyền tại đích đã được giới hạn đúng |
-| Cấp quyền JIT | Quyền được kích hoạt khi nào và bao lâu? | Mọi phiên đang mở tự dừng khi grant hết hạn |
-| JEA | Những tác vụ nào thực sự được phép? | Mọi hành động đều có đủ bằng chứng |
-| Credential | Danh tính tại đích được xác thực bằng gì? | Người dùng không còn cách dùng credential ngoài PAM |
-| Quản lý phiên | Phiên được mở, tiếp tục, giám sát và kết thúc ra sao? | Mọi tác vụ nền tại đích đã dừng khi gateway ngắt |
+| Authentication | Who is the subject? | The subject is authorized to administer every resource |
+| MFA | Which combination of factors did authentication satisfy? | The endpoint or subsequent session cannot be hijacked |
+| Authorization | What can the subject do on which target? | Network paths and target permissions are properly restricted |
+| JIT provisioning | When is access activated and for how long? | All open sessions automatically stop when the grant expires |
+| JEA | Which specific tasks are actually allowed? | Every action has sufficient audit evidence |
+| Credential | How is the target identity authenticated? | The user has no way to use the credential outside PAM |
+| Session management | How is the session opened, resumed, monitored, and terminated? | All background tasks on the target stopped when the gateway disconnected |
 
-Hai bước nhập thông tin chưa chắc tạo thành MFA. Mật khẩu và câu hỏi bí mật đều thuộc nhóm thông tin biết. Ngược lại, một thiết bị xác thực có thể kết hợp nhiều yếu tố trong cùng một lần tương tác nếu thiết kế và kết quả xác minh đáp ứng yêu cầu đó.
+Two steps of entering information do not necessarily constitute MFA. A password and a security question both belong to the knowledge category. Conversely, an authentication device can combine multiple factors in a single interaction if its design and verification results satisfy those requirements.
 
-Cũng cần phân biệt **xác thực người yêu cầu** với **xác thực tài khoản tại đích**. Người dùng có thể làm MFA với nguồn danh tính, còn gateway dùng credential từ vault để đăng nhập target. Liên kết giữa hai danh tính phải được giữ trong bằng chứng của phiên.
+It is also necessary to distinguish **requester authentication** from **target account authentication**. A user may complete MFA with an identity source, while the gateway uses a credential from the vault to sign in to the target. The link between both identities must be preserved in session evidence.
 
-## 3. Mô hình tham chiếu
+## 3. Reference Model
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Quản trị viên
+    participant U as Administrator
     participant P as PAM
-    participant I as Nguồn xác thực
-    participant G as Gateway phiên
-    participant V as Vault hoặc broker
+    participant I as Authentication Source
+    participant G as Session Gateway
+    participant V as Vault or Broker
     participant T as Target
-    U->>P: Yêu cầu phiên với target và role
-    P->>P: Kiểm tra entitlement và policy
-    P->>I: Yêu cầu xác thực hoặc step-up nếu cần
-    I->>U: Tương tác xác thực theo phương thức
-    U->>I: Hoàn thành tương tác
-    I-->>P: Kết quả có thể xác minh
-    P->>P: Kiểm tra danh tính, phương thức, độ mới và yêu cầu
-    P->>G: Quyền mở phiên có phạm vi và thời hạn
-    G->>V: Lấy credential theo quyền được cấp
-    V-->>G: Credential hoặc khả năng xác thực tới đích
-    G->>T: Kết nối tới target đã xác minh
-    G-->>P: Kết quả mở phiên và định danh liên quan
+    U->>P: Request session with target and role
+    P->>P: Check entitlement and policy
+    P->>I: Request authentication or step-up if needed
+    I->>U: Authentication interaction per method
+    U->>I: Complete interaction
+    I-->>P: Verifiable result
+    P->>P: Verify identity, method, freshness, and request
+    P->>G: Scoped and time-bounded session launch permission
+    G->>V: Retrieve credential per granted permission
+    V-->>G: Credential or authentication capability to target
+    G->>T: Connect to verified target
+    G-->>P: Session open result and related identifiers
 ~~~
 
-Đây là mô hình logic, không yêu cầu mọi triển khai có cùng luồng. PAM có thể tự thực hiện MFA, liên kết với nguồn danh tính hoặc dùng một dịch vụ xác thực chuyên biệt.
+This is a logical model and does not require every implementation to share the exact same flow. PAM may perform MFA itself, federate with an identity source, or use a dedicated authentication service.
 
-Trình tự cần giữ được các ranh giới:
+The sequence must preserve these boundaries:
 
-1. Yêu cầu phiên có chủ thể, target và role rõ ràng.
-2. Chỉ chấp nhận bằng chứng xác thực từ nguồn tin cậy theo policy.
-3. MFA thành công không bỏ qua kiểm tra quyền.
-4. Gateway nhận quyền mở đúng phiên, thay vì được phép tự chọn mọi đích.
-5. Credential chỉ được cấp theo luồng đã được ủy quyền.
-6. Log giữ liên kết từ danh tính con người tới tài khoản hiệu lực tại đích.
+1. A session request specifies a clear subject, target, and role.
+2. Only authentication evidence from a policy-trusted source is accepted.
+3. Successful MFA does not bypass authorization checks.
+4. The gateway receives permission to open a specific session rather than freely choosing arbitrary targets.
+5. Credentials are issued only through an authorized flow.
+6. Logs preserve the link from the human identity to the effective account at the target.
 
-Nếu kiến trúc cấp một credential trung gian trước khi MFA hoàn tất, phải bảo đảm credential đó chưa thể dùng để vượt cổng kiểm soát. Không để thứ tự xử lý tạo ra một đường sử dụng quyền trước khi điều kiện bắt buộc đạt.
+If an architecture issues an intermediate credential before MFA completes, it must ensure that credential cannot be used to bypass the control gate. Do not let processing order create a path to use privileges before mandatory conditions are met.
 
-## 4. Những thời điểm cần đánh giá MFA
+## 4. Moments Requiring MFA Evaluation
 
-### 4.1. Đăng nhập cổng PAM
+### 4.1. PAM Portal Sign-In
 
-MFA tại điểm vào bảo vệ khả năng truy cập cổng và tài khoản PAM. Đây có thể là điều kiện nền, nhưng policy vẫn cần quyết định mức xác thực này dùng được cho những thao tác nào.
+MFA at the entry point protects access to the portal and the PAM account. This can be a baseline requirement, yet policy must still decide which operations that authentication level covers.
 
-Một phiên SSO dài hạn không tự tương đương với xác thực mới cho một thao tác đặc quyền nhạy cảm.
+A long-lived SSO session is not automatically equivalent to fresh authentication for a sensitive privileged operation.
 
-### 4.2. Mở một phiên tới target
+### 4.2. Opening a Session to a Target
 
-Tại thời điểm mở, PAM cần xác minh bằng chứng MFA phù hợp với chủ thể, hành động và rủi ro theo policy.
+At launch time, PAM must verify MFA evidence appropriate to the subject, action, and risk per policy.
 
-Hệ thống có thể yêu cầu xác thực mới hoặc dùng lại bằng chứng đủ mới, đủ mạnh và được phép tái sử dụng. Không phải mọi phiên đều bắt buộc có một lần nhắc MFA riêng; điều đó phụ thuộc yêu cầu đã xác định.
+The system may require fresh authentication or reuse evidence that is sufficiently recent, sufficiently strong, and permitted for reuse. Not every session must trigger a separate MFA prompt; that depends on defined requirements.
 
-### 4.3. Nâng quyền hoặc mở chức năng nhạy cảm
+### 4.3. Privilege Escalation or Sensitive Functions
 
-Một phiên chẩn đoán chuyển sang thay đổi cấu hình, mở quyền quản trị khác hoặc xuất credential có thể làm thay đổi yêu cầu xác thực và phê duyệt.
+A diagnostic session transitioning to configuration changes, opening other administrative permissions, or exporting credentials can alter authentication and approval requirements.
 
-Step-up chỉ tăng mức xác thực. Nó không tự cấp thêm quyền, không tự thay role tại đích và không thay phê duyệt bắt buộc.
+Step-up only raises the authentication level. It does not automatically grant extra permissions, change the target role, or replace mandatory approvals.
 
-Nếu gateway không thể kiểm soát thao tác bên trong giao thức, không nên tuyên bố đã buộc MFA cho từng lệnh chỉ từ khả năng yêu cầu MFA trước khi mở phiên.
+If a gateway cannot inspect or control operations inside a protocol, do not claim per-command MFA enforcement solely from requiring MFA before session launch.
 
-### 4.4. Tiếp tục phiên
+### 4.4. Resuming a Session
 
-Reconnect, resume, mở lại tab và chuyển thiết bị có thể có semantics khác nhau:
+Reconnect, resume, reopening a tab, and switching devices can have different semantics:
 
-- Một kết nối truyền tải mới có thể quay lại cùng phiên tại đích.
-- Một phiên gateway mới có thể gắn lại desktop cũ.
-- Một tab mới có thể dùng lại cookie hoặc quyền mở phiên đang tồn tại.
-- Một đường reconnect có thể sử dụng token riêng.
+- A new transport connection may reattach to the same target session.
+- A new gateway session may reattach to an old desktop.
+- A new tab may reuse existing cookies or session launch permissions.
+- A reconnect path may use a separate token.
 
-Cần đánh giá liệu hành động tiếp tục có đáp ứng policy hiện tại, còn cùng chủ thể và có cần xác thực lại không. Không dùng nhãn “resume” để mặc định bỏ qua mọi kiểm tra.
+It is necessary to evaluate whether the continuation action meets current policy, still belongs to the same subject, and requires reauthentication. Do not use a "resume" label to bypass checks by default.
 
-## 5. Chọn phương thức theo đặc tính thực tế
+## 5. Selecting Methods by Practical Properties
 
-### 5.1. Yếu tố và phương thức không phải một khái niệm
+### 5.1. Factors and Methods Are Not the Same Concept
 
-Các nhóm yếu tố thường được diễn giải là thông tin biết, vật sở hữu và đặc điểm sinh học. Phương thức cụ thể sử dụng các yếu tố đó theo một giao thức và mô hình tin cậy.
+Factor categories are commonly interpreted as something you know, something you have, and biometrics. A specific method uses those factors according to a protocol and trust model.
 
-Ví dụ:
+For example:
 
-| Phương thức | Điều cần xem xét cho phiên đặc quyền |
+| Method | Considerations for Privileged Sessions |
 |---|---|
-| Mật khẩu kết hợp mã OTP | Khả năng bị lừa cung cấp mã và sử dụng mã trong thời gian còn hiệu lực |
-| Push xác nhận | Rủi ro xác nhận nhầm, yêu cầu không mong đợi và thông tin ngữ cảnh |
-| Thiết bị hoặc cơ chế khóa công khai gắn với bên xác minh | Ràng buộc giao thức, user verification và vòng đời khóa |
-| Cơ chế sinh trắc học cục bộ | Cách nó kích hoạt authenticator và bằng chứng bên xác minh thực sự nhận được |
+| Password combined with OTP code | Risk of phishing the code and relaying it while still valid |
+| Push confirmation | Risk of accidental approval, unsolicited prompts, and contextual information |
+| Public-key device or mechanism bound to verifier | Protocol binding, user verification, and key lifecycle |
+| Local biometric mechanism | How it unlocks the authenticator and what evidence the verifier actually receives |
 
-Không suy từ một nhãn giao diện như “biometric”, “passkey” hoặc “security key” rằng mọi triển khai đều có cùng mức bảo đảm.
+Do not infer from a UI label like "biometric", "passkey", or "security key" that all implementations carry the same assurance level.
 
-### 5.2. OTP và push cần nhìn đúng giới hạn
+### 5.2. OTP and Push Must Be Viewed with Their Limits
 
-OTP có thể giúp giảm việc chỉ cần biết mật khẩu, nhưng một luồng OTP thông thường có thể bị lừa chuyển mã tới bên khác. Push có thể bị lợi dụng bằng việc gửi nhiều yêu cầu hoặc tạo ngữ cảnh khiến người dùng xác nhận nhầm.
+OTP helps reduce reliance on password knowledge alone, but a standard OTP flow can be phished and relayed to another party. Push can be abused by sending repeated requests or creating confusing context that tricks users into approving by mistake.
 
-Thông tin rõ về yêu cầu và các biện pháp như đối chiếu số có thể giảm một số rủi ro xác nhận nhầm. Chúng không tự biến mọi luồng push thành phương thức chống phishing theo giao thức.
+Clear request details and measures such as number matching can reduce some accidental approval risks. They do not automatically turn every push flow into a protocol-level phishing-resistant method.
 
-Người dùng cần có cách từ chối và báo cáo yêu cầu không do mình khởi tạo. Hệ thống cũng cần giới hạn tần suất và phát hiện mẫu bất thường theo khả năng.
+Users need a way to deny and report requests they did not initiate. The system also needs rate limiting and anomaly pattern detection where feasible.
 
-### 5.3. Phương thức chống phishing và xác minh người dùng
+### 5.3. Phishing-Resistant Methods and User Verification
 
-Một số giao thức khóa công khai ràng buộc phản hồi với bên xác minh hợp lệ, giúp chống việc chuyển tiếp bằng chứng xác thực sang một bên giả mạo. Cần xác minh cấu hình và thuộc tính mà nền tảng thực sự kiểm tra.
+Some public-key protocols bind the response to a valid verifier, helping prevent authentication evidence from being relayed to a spoofed party. It is necessary to verify the configuration and attributes the platform actually checks.
 
-Cũng cần phân biệt sự hiện diện với xác minh người dùng. Một thao tác chạm để chứng minh người dùng đang tương tác không mặc nhiên chứng minh đã có PIN hoặc sinh trắc học theo yêu cầu.
+User presence must also be distinguished from user verification. A touch gesture proving the user is interacting does not implicitly prove a PIN or biometric was verified as required.
 
-Với passkey hoặc khóa có thể đồng bộ, cần đánh giá bảo vệ tài khoản đồng bộ, thiết bị được thêm, quy trình phục hồi và điều kiện sử dụng. Với khóa gắn thiết bị, cần quản lý cấp phát, mất thiết bị và khóa dự phòng.
+For passkeys or syncable keys, evaluate protection of the sync account, added devices, recovery processes, and usage conditions. For device-bound keys, manage provisioning, lost devices, and backup keys.
 
-Mục tiêu là chọn đặc tính đáp ứng policy, không chỉ chọn tên một công nghệ.
+The objective is choosing properties that satisfy policy, not merely choosing a technology name.
 
-### 5.4. MFA không sửa mọi vấn đề của endpoint
+### 5.4. MFA Does Not Fix Every Endpoint Issue
 
-Thiết bị đầu cuối đã bị kiểm soát có thể làm lộ dữ liệu, thay đổi tương tác hoặc chiếm phiên sau khi người dùng hoàn tất MFA.
+A compromised endpoint can leak data, alter interactions, or hijack sessions after the user completes MFA.
 
-Do đó, kiểm soát endpoint, hạn chế dữ liệu, phiên ngắn và quyền hẹp vẫn có vai trò. MFA mạnh không tự làm thiết bị người dùng trở thành môi trường quản trị an toàn.
+Therefore, endpoint controls, data restrictions, short sessions, and narrow permissions still matter. Strong MFA does not automatically turn a user's device into a secure administrative environment.
 
-## 6. Bằng chứng MFA phải được kiểm tra từ nguồn tin cậy
+## 6. MFA Evidence Must Be Verified from a Trusted Source
 
-### 6.1. Không nhận cờ do client tự khai
+### 6.1. Do Not Accept Client-Declared Flags
 
-Một tham số do trình duyệt gửi như “mfa_passed=true” không phải bằng chứng đủ. PAM cần dùng kết quả từ cơ chế có thể xác minh theo giao thức và cấu hình tin cậy.
+A browser-submitted parameter such as `mfa_passed=true` is not sufficient evidence. PAM must use results from a mechanism verifiable according to protocol and trust configuration.
 
-Tùy tích hợp, các kiểm tra có thể gồm:
+Depending on the integration, checks may include:
 
-- Nguồn phát hành và bên nhận dự kiến.
-- Tính xác thực, tính toàn vẹn và thời hạn của thông điệp.
-- Chủ thể được xác thực.
-- Liên kết với yêu cầu xác thực đã khởi tạo.
-- Phương thức hoặc mức xác thực được báo cáo.
-- Thời điểm thực hiện xác thực phù hợp.
-- Điều kiện chống dùng lại và các ràng buộc của giao thức.
+- Issuer and intended recipient.
+- Authenticity, integrity, and validity period of the message.
+- Authenticated subject.
+- Binding to the initiated authentication request.
+- Reported authentication method or level.
+- Appropriate timestamp of when authentication occurred.
+- Replay protection conditions and protocol constraints.
 
-Không tự triển khai một bộ xác minh rút gọn chỉ từ danh sách này. Cần dùng khả năng tích hợp được hỗ trợ và cấu hình theo giao thức cụ thể.
+Do not build a stripped-down custom verifier solely from this checklist. Use supported integration capabilities and configure them according to the specific protocol.
 
-### 6.2. Thời điểm cấp token không luôn là thời điểm MFA
+### 6.2. Token Issuance Time Is Not Always MFA Time
 
-Một token mới có thể được tạo từ một phiên SSO cũ. Việc token vừa được phát hành không tự chứng minh người dùng vừa thực hiện MFA.
+A new token can be minted from an older SSO session. The fact that a token was just issued does not prove the user just completed MFA.
 
-PAM cần hiểu semantics của dữ liệu thời gian và phương thức do nguồn xác thực cung cấp. Nếu không xác minh được bằng chứng đủ mới, không tự đổi “không biết” thành “đã đạt”.
+PAM must understand the semantics of timing and method data provided by the authentication source. If sufficiently fresh evidence cannot be verified, do not silently turn "unknown" into "passed".
 
-### 6.3. Nhãn mức xác thực cần có thỏa thuận
+### 6.3. Assurance Level Labels Require Agreement
 
-Hai hệ thống có thể dùng nhãn hoặc mã phương thức khác nhau. Cần xác định chính xác bằng chứng nào được chấp nhận cho từng loại phiên và kiểm tra cách nguồn danh tính tạo bằng chứng đó.
+Two systems may use different labels or method codes. It is necessary to define exactly which evidence is accepted for each session type and inspect how the identity source produces that evidence.
 
-Nếu một nguồn phát hành có nhiều luồng đăng nhập hoặc fallback, phải bảo đảm không có luồng yếu hơn vẫn được báo cáo như đã đáp ứng cùng một yêu cầu bảo mật.
+If an issuer has multiple login flows or fallbacks, ensure that no weaker flow is reported as satisfying the same security requirement.
 
-Không ánh xạ mọi kết quả xác thực thành “MFA mạnh” chỉ vì kết quả có một trường mang tên liên quan tới MFA.
+Do not map every authentication result to "strong MFA" merely because the payload contains a field named after MFA.
 
-## 7. Độ mới, phạm vi sử dụng và step-up
+## 7. Freshness, Scope of Use, and Step-Up
 
-### 7.1. Tách các loại thời gian
+### 7.1. Separating Time Limits
 
-Một thiết kế có thể có nhiều giới hạn độc lập:
+A design may have several independent limits:
 
-| Giới hạn | Ý nghĩa |
+| Limit | Meaning |
 |---|---|
-| Tuổi tối đa của bằng chứng MFA | Bằng chứng xác thực cũ đến đâu còn được dùng cho hành động |
-| Hạn của quyền mở phiên | Khoảng mà người dùng được phép khởi tạo phiên |
-| Cửa sổ truy cập | Thời gian công việc được phép diễn ra |
-| Thời lượng tuyệt đối của phiên | Giới hạn tổng thời gian phiên theo policy |
-| Idle timeout | Giới hạn không hoạt động theo định nghĩa của nền tảng |
-| Hạn của token hoặc cookie | Vòng đời một đối tượng kỹ thuật |
+| Maximum age of MFA evidence | How old authentication evidence can be and still be used for an action |
+| Lifetime of session launch permission | Window during which the user may initiate the session |
+| Access window | Time period during which the work is permitted to take place |
+| Absolute session duration | Total session time limit per policy |
+| Idle timeout | Inactivity limit as defined by the platform |
+| Lifetime of token or cookie | Lifecycle of a technical artifact |
 
-Các giới hạn này không thay thế nhau. Token chưa hết hạn có thể chứa bằng chứng xác thực quá cũ cho thao tác nhạy cảm. Phiên còn hoạt động cũng có thể đã vượt cửa sổ công việc nếu các lớp không phối hợp.
+These limits do not substitute for one another. An unexpired token may carry authentication evidence too old for a sensitive operation. An active session may also outlive the work window if layers are not coordinated.
 
-### 7.2. Ví dụ về policy độ mới
+### 7.2. Freshness Policy Example
 
-Giả sử tổ chức quy định, riêng cho một nhóm phiên production:
+Suppose an organization mandates, specifically for a group of production sessions:
 
-- Bằng chứng MFA dùng để mở phiên phải không quá 5 phút.
-- Quyền mở phiên chỉ dùng một lần trong 2 phút.
-- Phiên có thời lượng tối đa 30 phút và không vượt cửa sổ đã duyệt.
-- Resume sau một số điều kiện nhất định phải được đánh giá lại.
+- MFA evidence used to open the session must be no older than 5 minutes.
+- Session launch permission is single-use within 2 minutes.
+- The session has a maximum duration of 30 minutes and cannot exceed the approved window.
+- Resume after certain conditions must be re-evaluated.
 
-Đây là số liệu minh họa, không phải giá trị chuẩn cho mọi môi trường.
+These are illustrative numbers, not standard values for every environment.
 
-Nếu bằng chứng đã 20 phút, PAM yêu cầu step-up theo phương thức được chấp nhận. Nếu người dùng vừa đáp ứng điều kiện 1 phút trước và policy cho dùng lại, hệ thống có thể không cần nhắc lại.
+If the evidence is 20 minutes old, PAM requires step-up via an accepted method. If the user satisfied the condition 1 minute ago and policy allows reuse, the system may not need to prompt again.
 
-Thời điểm hết hiệu lực thực tế phải kết hợp các giới hạn áp dụng. Không đặt lại thời lượng tuyệt đối của phiên mỗi lần reconnect nếu policy không cho phép kéo dài như vậy.
+Actual expiration must combine applicable limits. Do not reset the absolute session duration on every reconnect if policy does not permit such extensions.
 
-### 7.3. Ràng buộc kết quả với đúng yêu cầu
+### 7.3. Binding Results to the Exact Request
 
-Khi có step-up cho một lần mở phiên, kết quả cần được liên kết với đúng chủ thể và yêu cầu theo cơ chế của hệ thống.
+When step-up occurs for opening a session, the result must be bound to the exact subject and request via the system's mechanism.
 
-Sau xác thực, người dùng không được tự đổi target, role hoặc account bằng cách sửa tham số rồi dùng kết quả cho một yêu cầu ngoài phạm vi.
+After authentication, the user must not be able to change the target, role, or account by tampering with parameters and reusing the result for an out-of-scope request.
 
-Việc hiển thị target giúp người dùng nhận biết ngữ cảnh, nhưng không tự chứng minh thiết bị xác thực đã ký xác nhận nội dung giao dịch. Cần phân biệt thông tin hiển thị với ràng buộc được giao thức thực sự bảo vệ.
+Displaying the target helps the user recognize context, but it does not prove the authenticator signed a confirmation of transaction contents. Distinguish displayed information from bindings actually enforced by the protocol.
 
-## 8. Policy minh họa cho phiên production
+## 8. Illustrative Policy for a Production Session
 
 ~~~yaml
-# Mã giả mô tả ý định, không phải cấu hình sản phẩm.
+# Pseudocode describing intent, not product configuration.
 policy:
   id: privileged-production-session-example
   applies_to:
@@ -259,255 +259,255 @@ policy:
     link_authentication_grant_and_session: true
 ~~~
 
-Các trường trên chỉ mô tả ý định cần được chuyển sang khả năng thực tế của PAM, nguồn xác thực, gateway và target.
+The fields above only describe intent that must be translated into the actual capabilities of PAM, the authentication source, the gateway, and the target.
 
-Một cấu hình có tên “require_mfa” chưa đủ để chứng minh tất cả hành vi trên. Cần xác định thuộc tính nào được kiểm tra, ở đâu, với semantics gì và xử lý thế nào khi thiếu bằng chứng.
+A setting named `require_mfa` is not enough to prove all of the above behaviors. It is necessary to determine which attributes are checked, where, with what semantics, and how missing evidence is handled.
 
-Policy về độ mới cũng cần hiểu thời gian, độ lệch đồng hồ được chấp nhận và cách xử lý dữ liệu bất hợp lý theo hệ thống. Không âm thầm chấp nhận thời điểm ở tương lai hoặc dữ liệu không xác định như bằng chứng luôn mới.
+Freshness policies must also account for time, acceptable clock skew, and system handling of invalid timestamps. Do not silently accept future timestamps or undefined values as perpetually fresh evidence.
 
-## 9. Luồng xử lý an toàn ở thời điểm mở phiên
+## 9. Secure Processing Flow at Session Launch
 
-Một luồng logic có thể được diễn giải như sau:
+A logical flow can be expressed as follows:
 
 ~~~text
-Nhận yêu cầu mở phiên với danh tính đã được thiết lập.
+Receive session launch request with an established identity.
 
-1. Kiểm tra target và role thuộc phạm vi được yêu cầu.
-2. Kiểm tra entitlement, phê duyệt và cửa sổ theo policy.
-3. Đánh giá bằng chứng xác thực hiện có.
-4. Nếu thiếu điều kiện, yêu cầu step-up được hỗ trợ.
-5. Xác minh kết quả và liên kết với đúng yêu cầu.
-6. Kiểm tra lại các điều kiện có thể đã thay đổi.
-7. Phát quyền mở phiên có phạm vi và thời hạn.
-8. Gateway xác minh quyền, target và điều kiện liên quan.
-9. Lấy credential, xác minh đích và mở phiên.
-10. Ghi kết quả cùng các ID để đối chiếu.
+1. Check that target and role are within the requested scope.
+2. Check entitlement, approvals, and window per policy.
+3. Evaluate existing authentication evidence.
+4. If conditions are missing, request a supported step-up.
+5. Verify the result and bind it to the exact request.
+6. Re-check conditions that may have changed.
+7. Issue a scoped and time-bounded session launch permission.
+8. Gateway verifies permission, target, and related conditions.
+9. Retrieve credential, verify target, and open session.
+10. Record the outcome along with IDs for correlation.
 ~~~
 
-Đây không phải mã triển khai. Cơ chế thật cần xử lý giao dịch, thay đổi đồng thời, retry và lỗi từng chặng.
+This is not implementation code. Real mechanisms must handle transactions, concurrent state changes, retries, and stage-by-stage failures.
 
-Ví dụ, một yêu cầu bị hủy trong lúc người dùng thực hiện MFA không được tự quay lại trạng thái được cấp chỉ vì MFA sau đó thành công. Tương tự, entitlement bị thu hồi giữa step-up và mở phiên phải được xử lý theo policy hiện hành.
+For instance, a request canceled while the user is completing MFA must not automatically return to granted status simply because MFA later succeeds. Likewise, an entitlement revoked between step-up and session open must be handled according to current policy.
 
-Các phản hồi trùng lặp cần có cách nhận diện. Retry không được tạo thêm phiên hoặc grant ngoài phạm vi dự kiến. Một quyền mở phiên đã dùng cần được quản lý đúng semantics, đồng thời không làm mất khả năng xác định kết quả nếu thao tác mở gặp lỗi.
+Duplicate responses must be identifiable. Retries must not create extra sessions or unintended grants. A consumed launch permission must be managed with proper semantics without losing the ability to determine the outcome if the open operation fails.
 
-## 10. Áp dụng với SSH, RDP và web quản trị
+## 10. Applying to SSH, RDP, and Administrative Web Consoles
 
-### 10.1. SSH qua gateway
+### 10.1. SSH via Gateway
 
-PAM có thể yêu cầu MFA trước khi cấp quyền dùng gateway. Gateway dùng credential hoặc chứng thư theo thiết kế để xác thực tới target.
+PAM may require MFA before granting gateway access. The gateway uses credentials or certificates per design to authenticate to the target.
 
-Cần kiểm tra các đường:
+Paths to check:
 
-- SSH trực tiếp ngoài gateway.
-- Kết nối lại bằng credential hoặc chứng thư đã được cấp.
-- Kênh forwarding, truyền file và các chức năng bổ sung.
-- Phiên ở target còn tồn tại sau khi kết nối bị ngắt.
+- Direct SSH bypassing the gateway.
+- Reconnecting using previously issued credentials or certificates.
+- Forwarding channels, file transfers, and auxiliary features.
+- Target sessions remaining active after the connection drops.
 
-Không cần buộc người dùng nhập OTP vào mọi nơi nếu kiến trúc đã có một điểm MFA phù hợp và được thực thi. Nhưng cũng không được coi MFA tại gateway bao phủ kết nối trực tiếp mà gateway không nhìn thấy.
+Users do not need to enter an OTP everywhere if the architecture already has one enforced MFA point. However, gateway MFA must not be assumed to cover direct connections invisible to the gateway.
 
-### 10.2. RDP hoặc desktop đặc quyền
+### 10.2. RDP or Privileged Desktops
 
-Một desktop có thể bị disconnect mà chưa logoff. Người dùng quay lại có thể được gắn vào cùng phiên hệ điều hành.
+A desktop session can be disconnected without logging off. A returning user may be reattached to the same OS session.
 
-Cần xác định vai trò của MFA tại cổng, gateway, reconnect và cơ chế khóa của desktop. Khóa màn hình hoặc xác thực cục bộ có thể bảo vệ một lớp, nhưng không mặc nhiên là bằng chứng MFA mà PAM có thể chấp nhận cho việc mở lại phiên.
+Define the roles of MFA at the portal, gateway, reconnect, and desktop locking mechanisms. Screen locks or local authentication can protect one layer, but they are not automatically MFA evidence acceptable to PAM for resuming a session.
 
-Không truyền quyền resume chỉ bằng một liên kết có thể dùng lại không được kiểm soát. Khả năng tiếp tục cần gắn với danh tính và điều kiện policy phù hợp.
+Do not pass resume capability solely through an uncontrolled reusable link. Continuation capability must be tied to identity and appropriate policy conditions.
 
-### 10.3. Web quản trị
+### 10.3. Administrative Web Consoles
 
-Web proxy hoặc remote browser có thể giúp quản lý đường vào và credential. Tuy nhiên, cookie hoặc phiên của ứng dụng đích vẫn có vòng đời riêng.
+A web proxy or remote browser can help manage entry paths and credentials. Nevertheless, cookies or sessions in the target application still have their own lifecycle.
 
-Đóng tab PAM không tự chứng minh cookie tại đích đã bị thu hồi. Nếu cookie hoặc token bị lấy ra ngoài đường proxy, cần hiểu nó còn có thể sử dụng ở đâu.
+Closing a PAM tab does not prove the target cookie has been revoked. If a cookie or token is extracted outside the proxy path, understand where it can still be used.
 
-MFA cho cổng PAM không tự thay MFA hoặc ủy quyền của ứng dụng đích nếu kiến trúc yêu cầu thêm các lớp đó. Cần thiết kế luồng phối hợp thay vì bỏ một lớp chỉ để giảm số lần nhắc người dùng.
+MFA at the PAM portal does not automatically replace the target application's own MFA or authorization if the architecture requires those additional layers. Design coordinated flows rather than dropping a layer merely to reduce user prompts.
 
-## 11. Credential checkout khác với phiên được môi giới
+## 11. Credential Checkout Differs from Brokered Sessions
 
-Một số workflow cho người dùng nhận secret để dùng bằng công cụ riêng. MFA trước checkout giúp kiểm soát thời điểm nhận secret, nhưng sau đó credential có thể được dùng ngoài phiên PAM nếu các lớp khác cho phép.
+Some workflows allow users to retrieve a secret to use with their own tools. MFA before checkout helps control when the secret is retrieved, but afterward the credential can be used outside a PAM session if other layers allow it.
 
-Do đó, cần phân biệt:
+Therefore, distinguish:
 
-| Mô hình | Phạm vi cần đánh giá |
+| Model | Scope to Evaluate |
 |---|---|
-| Gateway giữ secret và môi giới phiên | Quyền dùng secret của gateway, đường tới target, quan sát phiên |
-| Người dùng nhận secret | Thời gian sử dụng, nơi sử dụng, khả năng sao chép và rotation |
-| Credential hoặc chứng thư ngắn hạn | Phạm vi, hạn dùng, cơ chế thu hồi và phiên đã mở |
-| Danh tính liên kết tới target | Quyền hiệu lực, vòng đời token và khả năng ràng buộc phiên |
+| Gateway holds secret and brokers session | Gateway's permission to use secret, path to target, session visibility |
+| User receives secret | Usage window, where it is used, copyability, and rotation |
+| Short-lived credential or certificate | Scope, expiration, revocation mechanism, and already-open sessions |
+| Federated identity to target | Effective permissions, token lifecycle, and session binding capability |
 
-Không thể dùng log “MFA trước checkout thành công” để khẳng định mọi lần sử dụng credential sau đó đều có MFA mới.
+A log saying "MFA before checkout succeeded" cannot be used to assert that every subsequent use of that credential had fresh MFA.
 
-Rotation, hết hạn credential và kết thúc phiên là các cơ chế riêng. Credential hết hiệu lực có thể ngăn xác thực mới nhưng không nhất thiết làm phiên đang mở dừng ngay.
+Rotation, credential expiration, and session termination are separate mechanisms. An expired credential may block new authentications without necessarily halting an already-open session immediately.
 
-## 12. Chiếm phiên và giới hạn của MFA
+## 12. Session Hijacking and the Limits of MFA
 
-### 12.1. MFA mạnh vẫn cần bảo vệ session artifact
+### 12.1. Strong MFA Still Requires Protecting Session Artifacts
 
-Sau xác thực, hệ thống thường có cookie, token, quyền mở phiên hoặc đối tượng tương đương. Một số đối tượng có thể cho phép người sở hữu tiếp tục thao tác mà không cần thực hiện lại các yếu tố ban đầu.
+After authentication, systems typically hold cookies, tokens, launch permissions, or equivalent artifacts. Some artifacts may allow their holder to continue operations without repeating the initial factors.
 
-Cần bảo vệ chúng theo khả năng nền tảng:
+Protect them according to platform capabilities:
 
-- Không đưa secret hoặc quyền mở phiên vào log không cần thiết.
-- Hạn chế phạm vi và thời hạn.
-- Kiểm soát việc dùng lại hoặc chuyển sang thiết bị khác theo thiết kế.
-- Bảo vệ truyền tải và nơi lưu trữ.
-- Thu hồi hoặc vô hiệu theo sự kiện liên quan.
-- Phát hiện hoạt động bất thường và lưu bằng chứng.
+- Do not log secrets or launch permissions unnecessarily.
+- Restrict scope and lifetime.
+- Control reuse or transfer to other devices per design.
+- Protect transport and storage.
+- Revoke or invalidate on relevant events.
+- Detect anomalous activity and retain evidence.
 
-Không mặc định mọi token đều có thể ràng buộc mạnh với thiết bị hoặc kênh. Nếu nền tảng không hỗ trợ, phải ghi đúng giới hạn.
+Do not assume every token can be strongly bound to a device or channel. If the platform does not support this, document the limitation accurately.
 
-### 12.2. Xác thực lại không khôi phục trạng thái an toàn đã mất
+### 12.2. Reauthentication Does Not Restore Lost Security State
 
-Nếu endpoint đang bị kiểm soát, một lần MFA mới có thể vẫn diễn ra trong môi trường bị ảnh hưởng. Nếu target đã bị sửa cấu hình, MFA mới không đảo ngược thay đổi đó.
+If an endpoint is compromised, a fresh MFA interaction can still take place within the affected environment. If a target's configuration was altered, fresh MFA does not undo that change.
 
-Khi có dấu hiệu chiếm phiên, cần xem xét danh tính, endpoint, session artifact, quyền, credential và target theo quy trình ứng phó. Không chỉ yêu cầu người dùng nhập MFA lại rồi kết luận sự cố đã được xử lý.
+When signs of session hijacking appear, examine identity, endpoint, session artifacts, permissions, credentials, and targets per incident response procedures. Do not merely prompt the user for MFA again and conclude the incident is resolved.
 
-### 12.3. Thu hồi nhiều lớp
+### 12.3. Multi-Layer Revocation
 
-Khi cần dừng truy cập, có thể phải phối hợp:
+When access must be stopped, coordination may be required across:
 
-1. Chặn cấp phiên mới.
-2. Thu hồi entitlement hoặc grant liên quan.
-3. Vô hiệu quyền mở phiên chưa dùng.
-4. Kết thúc tương tác ở gateway.
-5. Xử lý phiên hoặc tác vụ tại đích theo khả năng.
-6. Xử lý credential, token hoặc cookie đã phát hành.
-7. Kiểm tra kết quả và phần còn chờ xác nhận.
+1. Blocking new session launches.
+2. Revoking related entitlements or grants.
+3. Invalidating unused session launch permissions.
+4. Terminating interactions at the gateway.
+5. Handling active target sessions or tasks as supported.
+6. Handling issued credentials, tokens, or cookies.
+7. Verifying outcomes and any pending confirmations.
 
-Đánh dấu một tài khoản “MFA reset” không tự thực hiện mọi bước trên.
+Marking an account "MFA reset" does not automatically perform all of the steps above.
 
-## 13. Đăng ký, thay thiết bị và phục hồi MFA
+## 13. Enrollment, Device Replacement, and MFA Recovery
 
-Chất lượng MFA phụ thuộc cả vòng đời authenticator. Một quy trình đăng ký hoặc phục hồi yếu có thể làm suy giảm bảo vệ của phương thức đăng nhập chính.
+MFA quality depends on the entire authenticator lifecycle. A weak enrollment or recovery process can undermine protection of the primary login method.
 
-Cần xác định:
+Define:
 
-- Ai được thêm, thay hoặc xóa phương thức xác thực.
-- Cách xác minh danh tính khi thực hiện thay đổi.
-- Điều kiện dùng phương thức dự phòng.
-- Cách thông báo và phát hiện thay đổi không mong đợi.
-- Cách xử lý thiết bị bị mất.
-- Liên hệ giữa thay đổi authenticator và các phiên đang hoạt động.
+- Who is allowed to add, replace, or remove authentication methods.
+- How identity is verified when making changes.
+- Conditions for using fallback methods.
+- How unexpected changes are notified and detected.
+- How lost devices are handled.
+- Relationship between authenticator changes and active sessions.
 
-Phục hồi tài khoản là một workflow đặc quyền, không chỉ một tác vụ hỗ trợ thông thường. Nếu người hỗ trợ có thể bỏ yêu cầu MFA hoặc thêm phương thức mới, quyền đó cần có phạm vi, thẩm quyền và bằng chứng phù hợp.
+Account recovery is a privileged workflow, not just a routine support task. If support staff can waive MFA requirements or add new methods, that privilege needs appropriate scope, authority, and evidence.
 
-Fallback yếu hơn không nên âm thầm được báo cáo là đáp ứng cùng một profile bảo mật nếu thực tế không đạt yêu cầu đó. Nếu policy cho ngoại lệ, cần ghi đúng ngoại lệ và thời hạn.
+Weaker fallbacks must not silently be reported as meeting the same security profile if they do not actually meet those requirements. If policy grants an exception, record the exception accurately along with its expiration.
 
-Không dùng một tài khoản con người với mã OTP chia sẻ cho cả đội để vận hành automation. Workload cần danh tính và cơ chế xác thực phù hợp vòng đời máy; việc không dùng MFA tương tác cho workload không phải lý do bỏ kiểm soát truy cập đặc quyền của nó.
+Do not use a single human account with shared OTP codes across an entire team to run automation. Workloads need identities and authentication mechanisms fitted to machine lifecycles; not using interactive MFA for a workload is not a reason to drop privileged access controls on it.
 
-## 14. Sự cố nguồn MFA và truy cập khẩn cấp
+## 14. MFA Source Outages and Emergency Access
 
-Khi nguồn MFA không hoạt động, cần có hành vi đã được xác định cho:
+When the MFA source is unavailable, defined behavior is needed for:
 
-- Yêu cầu mở phiên mới.
-- Quyền mở phiên đã cấp nhưng chưa dùng.
-- Phiên đang hoạt động.
-- Reconnect hoặc step-up.
-- Truy cập khẩn cấp.
+- New session launch requests.
+- Issued but unused session launch permissions.
+- Active sessions.
+- Reconnect or step-up.
+- Emergency access.
 
-Không mặc định mọi phiên phải dừng ngay, cũng không mặc định mọi yêu cầu mới được bỏ MFA. Hành vi phụ thuộc kiến trúc, loại bằng chứng còn hiệu lực và policy của từng luồng.
+Do not default to halting every session immediately, nor default to letting every new request bypass MFA. Behavior depends on architecture, valid remaining evidence, and flow-specific policy.
 
-Nếu có break-glass, cần danh tính chịu trách nhiệm, phạm vi tối thiểu, thời gian, credential được bảo vệ và bằng chứng phù hợp với điều kiện sự cố. Sau sử dụng cần rà soát hoạt động, đóng quyền tạm và xử lý credential theo thiết kế.
+If break-glass exists, it needs an accountable identity, minimal scope, time limits, protected credentials, and evidence suited to incident conditions. Afterward, review activities, close temporary privileges, and handle credentials per design.
 
-Một phiên được mở theo ngoại lệ khẩn cấp phải được ghi nhận đúng. Không gắn nhãn “MFA đạt” nếu không thực sự có bằng chứng tương ứng.
+A session opened under an emergency exception must be recorded accurately. Do not label it "MFA passed" if no corresponding evidence actually exists.
 
-## 15. Ví dụ xuyên suốt: mở phiên chẩn đoán production
+## 15. End-to-End Example: Opening a Production Diagnostic Session
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-An cần chẩn đoán máy chủ app-prod-a trong cửa sổ hỗ trợ đã duyệt. Role chỉ cho tác vụ chẩn đoán đã kiểm chứng. Gateway dùng credential từ vault và không xuất secret cho An.
+An needs to diagnose server `app-prod-a` during an approved maintenance window. The role only allows vetted diagnostic tasks. The gateway retrieves the credential from the vault without exposing the secret to An.
 
-Policy minh họa yêu cầu profile MFA được chấp nhận, bằng chứng không quá 5 phút tại thời điểm mở, phiên tối đa 30 phút và không vượt cửa sổ công việc.
+The illustrative policy requires an accepted MFA profile, evidence no older than 5 minutes at launch time, a maximum session duration of 30 minutes, and not exceeding the work window.
 
-### 15.2. Bằng chứng cũ
+### 15.2. Stale Evidence
 
-An đang có phiên SSO từ buổi sáng. Nguồn danh tính có thể cấp phản hồi mới mà không yêu cầu An tương tác lại.
+An has an SSO session from the morning. The identity source might issue a fresh response without requiring An to interact again.
 
-PAM kiểm tra dữ liệu xác thực và nhận thấy chưa có bằng chứng đủ mới cho hành động mở phiên production. Hệ thống thực hiện step-up được hỗ trợ thay vì chỉ nhìn thời điểm phản hồi được tạo.
+PAM inspects the authentication data and determines there is not yet sufficiently fresh evidence to open a production session. The system initiates a supported step-up rather than looking only at when the response was generated.
 
-### 15.3. Hoàn thành step-up
+### 15.3. Completing Step-Up
 
-An xác thực bằng phương thức được policy chấp nhận. PAM kiểm tra kết quả từ nguồn tin cậy, đúng chủ thể và đúng yêu cầu.
+An authenticates using a policy-accepted method. PAM verifies the result from the trusted source, for the right subject and right request.
 
-Trong lúc đó, target và role vẫn phải khớp yêu cầu. Nếu An đổi sang app-prod-b hoặc yêu cầu role toàn quyền, quyết định cấp cần được đánh giá lại theo phạm vi mới; MFA thành công không tự cho phép thay đổi đó.
+Meanwhile, target and role must still match the request. If An switches to `app-prod-b` or requests a full-privilege role, the grant decision must be re-evaluated for the new scope; successful MFA does not authorize that change on its own.
 
-### 15.4. Mở và tiếp tục phiên
+### 15.4. Opening and Resuming the Session
 
-Gateway nhận quyền mở app-prod-a với role đã định, lấy credential và xác minh target trước khi kết nối. Log liên kết request, sự kiện xác thực, grant, gateway session và tài khoản tại đích.
+The gateway receives permission to open `app-prod-a` with the designated role, retrieves the credential, and verifies the target before connecting. Logs link the request, authentication event, grant, gateway session, and target account.
 
-Nếu đường truyền mất sau 10 phút, thao tác resume được kiểm tra theo policy. Reconnect không tự kéo thời lượng tối đa thêm 30 phút.
+If connectivity drops after 10 minutes, the resume action is checked against policy. Reconnecting does not automatically extend the maximum duration by another 30 minutes.
 
-Nếu An đã mất quyền hoặc yêu cầu bị thu hồi, việc còn một desktop hay shell tại đích không được dùng làm lý do bỏ qua điều kiện tiếp tục.
+If An lost permissions or the request was revoked, an existing desktop or shell on the target must not be used as an excuse to skip continuation checks.
 
-### 15.5. Kết thúc
+### 15.5. Termination
 
-Hết cửa sổ, hệ thống xử lý grant và phiên theo thiết kế. Nếu gateway đã ngắt tương tác nhưng trạng thái tại đích chưa xác nhận được, hồ sơ phải giữ rõ phần đó.
+When the window expires, the system handles the grant and session per design. If the gateway terminated interaction while target state remains unconfirmed, the record must preserve that distinction clearly.
 
-Credential và các token liên quan được xử lý theo vòng đời riêng. Không suy rằng hoàn thành MFA và đóng tab đã chứng minh toàn bộ truy cập đặc quyền kết thúc.
+Credentials and related tokens are handled according to their respective lifecycles. Do not infer that completing MFA and closing a tab proves all privileged access has ended.
 
-## 16. Bằng chứng và chỉ số vận hành
+## 16. Evidence and Operational Metrics
 
-### 16.1. Bằng chứng cần liên kết
+### 16.1. Evidence to Correlate
 
-Một hồ sơ phiên nên có khả năng đối chiếu:
+A session record should be able to correlate:
 
 ~~~text
-Danh tính con người
-  → yêu cầu mở phiên
-  → nguồn và kết quả xác thực
-  → profile được chấp nhận, độ mới và quyết định policy
-  → grant hoặc quyền mở phiên
-  → gateway session và target
-  → tài khoản hiệu lực tại đích
-  → hoạt động quan sát được
-  → reconnect, hết hạn và thu hồi.
+Human identity
+  -> session launch request
+  -> authentication source and outcome
+  -> accepted profile, freshness, and policy decision
+  -> grant or session launch permission
+  -> gateway session and target
+  -> effective target account
+  -> observable activity
+  -> reconnect, expiration, and revocation.
 ~~~
 
-Không lưu mã OTP, private key, recovery code hoặc token đầy đủ vào log để làm bằng chứng. Ghi các định danh sự kiện và thuộc tính cần thiết với quyền truy cập phù hợp.
+Do not store OTP codes, private keys, recovery codes, or full tokens in logs as evidence. Record event identifiers and necessary attributes with appropriate access controls.
 
-Cần ghi rõ “không xác định” nếu thiếu dữ liệu. Không dùng một cờ “MFA=true” làm bằng chứng duy nhất cho phương thức, thời điểm và phạm vi áp dụng.
+Explicitly record "unknown" when data is missing. Do not use a single `MFA=true` flag as the sole evidence for method, timing, and applicable scope.
 
-### 16.2. Chỉ số có ý nghĩa
+### 16.2. Meaningful Metrics
 
-Có thể theo dõi:
+Trackable metrics include:
 
-- Phiên đặc quyền có liên kết được tới bằng chứng xác thực phù hợp.
-- Phiên mở với bằng chứng quá cũ hoặc profile không đúng.
-- Đường trực tiếp chưa thuộc phạm vi MFA của PAM.
-- Số yêu cầu step-up bất thường hoặc bị người dùng từ chối.
-- Reconnect không đáp ứng điều kiện policy.
-- Ngoại lệ và truy cập khẩn cấp chưa được xử lý sau sử dụng.
-- Thay đổi authenticator gắn với dấu hiệu truy cập bất thường.
-- Khoảng cách giữa thu hồi và kết quả thực thi tại các lớp.
+- Privileged sessions linked to appropriate authentication evidence.
+- Sessions opened with stale evidence or non-compliant profiles.
+- Direct paths not yet covered by PAM MFA scope.
+- Unusual numbers of step-up requests or user rejections.
+- Reconnects failing policy conditions.
+- Exceptions and emergency access not yet closed after use.
+- Authenticator changes associated with anomalous access indicators.
+- Latency between revocation and enforcement results across layers.
 
-Tỷ lệ MFA thành công cao không tự chứng minh các phiên đều an toàn. Cần xem đúng mẫu số và phạm vi: nhóm phiên qua gateway khác với toàn bộ đường quản trị trong hạ tầng.
+A high MFA success rate does not prove sessions are secure. Examine the right denominator and scope: sessions traversing the gateway differ from all administrative paths across the infrastructure.
 
-## 17. Kiểm chứng và xử lý lỗi
+## 17. Verification and Error Handling
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Chỉ có mật khẩu khi policy yêu cầu MFA | Không mở phiên bằng bằng chứng chưa đủ |
-| Client tự gửi cờ đã MFA | Không được chấp nhận như bằng chứng tin cậy |
-| Token mới nhưng MFA cũ | Đánh giá theo semantics thời gian xác thực |
-| Phương thức fallback không đạt profile | Không âm thầm coi là tương đương |
-| Kết quả thuộc chủ thể khác | Không cấp cho yêu cầu hiện tại |
-| Đổi target hoặc role sau step-up | Không vượt phạm vi bằng tham số đã sửa |
-| Yêu cầu bị hủy trong lúc MFA | Không mở lại quyền chỉ vì phản hồi đến muộn |
-| Phản hồi hoặc yêu cầu được retry | Không cấp trùng ngoài ý định |
-| Quyền mở phiên hết hạn hoặc đã dùng | Xử lý đúng vòng đời đã định |
-| Reconnect sau thu hồi | Không tiếp tục chỉ nhờ phiên cũ còn ở target |
-| Đường SSH, RDP hoặc web trực tiếp | Không bị bỏ sót khỏi phạm vi kiểm soát |
-| Nguồn MFA không hoạt động | Hành vi đúng policy và đường khẩn cấp đã thiết kế |
-| Thay authenticator | Có bằng chứng và xử lý rủi ro liên quan |
-| Gateway ngắt nhưng tác vụ nền còn chạy | Báo đúng kết quả từng lớp |
+| Password only when policy requires MFA | Session is not opened with insufficient evidence |
+| Client submits self-asserted MFA flag | Not accepted as trusted evidence |
+| Fresh token with stale MFA | Evaluated per authentication timestamp semantics |
+| Fallback method fails profile | Not silently treated as equivalent |
+| Result belongs to another subject | Not granted to the current request |
+| Target or role changed after step-up | Scope cannot be exceeded via modified parameters |
+| Request canceled during MFA | Access is not reopened simply because a delayed response arrives |
+| Response or request retried | No unintended duplicate grants |
+| Session launch permission expired or already used | Handled per defined lifecycle |
+| Reconnect after revocation | Does not continue solely due to an old session remaining on target |
+| Direct SSH, RDP, or web paths | Not omitted from control scope |
+| MFA source unavailable | Behavior follows designed policy and emergency path |
+| Authenticator change | Recorded with evidence and associated risks addressed |
+| Gateway disconnects while background tasks continue | Layer-specific outcomes reported accurately |
 
-Khi mở phiên thất bại, cần tách lỗi xác thực, thiếu quyền, hết hạn phê duyệt, đường mạng, credential và xác minh target. Không tắt MFA chỉ vì thông báo kết nối chung chưa được phân loại.
+When session launch fails, separate authentication errors, missing permissions, expired approvals, network paths, credentials, and target verification. Do not disable MFA merely because a generic connection error has not been triaged.
 
-Thử nghiệm cần dùng tài khoản và target trong phạm vi được phép. Không dùng OTP hoặc token thực trong tài liệu và log minh họa.
+Testing must use authorized lab accounts and targets. Do not put real OTPs or tokens into documentation and illustrative logs.
 
-## 18. Những điểm cần áp dụng
+## 18. Practical Takeaways
 
-MFA cho privileged session cần được thiết kế quanh hành động mở và tiếp tục phiên, thay vì chỉ quanh màn hình đăng nhập cổng PAM.
+MFA for privileged sessions must be designed around opening and continuing sessions, not solely around the PAM portal login screen.
 
-Một thiết kế có thể giải thích được phải chỉ ra bằng chứng nào được tin cậy, phương thức và độ mới nào được chấp nhận, quyết định gắn với phạm vi nào và lớp nào thực thi. Sau xác thực, quyền hẹp, vòng đời credential, bảo vệ session artifact và thu hồi vẫn phải hoạt động.
+A defensible design must show which evidence is trusted, which methods and freshness are accepted, which scope a decision binds to, and which layer enforces it. After authentication, narrow permissions, credential lifecycles, session artifact protection, and revocation must still operate.
 
-Để tự kiểm tra một thiết kế, hãy lần theo một yêu cầu từ danh tính con người tới tài khoản ở đích, rồi thử giải thích điều gì xảy ra khi bằng chứng cũ, target thay đổi, phiên reconnect hoặc chủ thể bị thu hồi. Phần nào chưa có cơ chế và bằng chứng thì cần được giữ rõ như một giới hạn cần xử lý.
+To self-audit a design, trace a request from human identity to target account, then explain what happens when evidence is stale, the target changes, the session reconnects, or the subject is revoked. Any gap lacking mechanism and evidence must be explicitly tracked as a limitation to address.

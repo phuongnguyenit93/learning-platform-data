@@ -1,55 +1,55 @@
 # Audit investigation workflow
 
-## 1. Điều tra audit trong khôi phục tài khoản nhằm trả lời gì?
+## 1. What does an audit investigation in account recovery aim to answer?
 
-Điều tra audit là quá trình đối chiếu sự kiện, trạng thái có thẩm quyền và bằng chứng liên quan để giải thích một luồng khôi phục tài khoản. Trong recovery mật khẩu, MFA, passkey hoặc thiết bị xác thực, mục tiêu không chỉ là tìm dòng log báo thành công hay thất bại.
+An audit investigation is the process of reconciling events, authoritative state, and related evidence to explain an account recovery flow. In recovering passwords, MFA, passkeys, or authenticator devices, the goal goes beyond finding a log line reporting success or failure.
 
-Một cuộc điều tra cần trả lời được:
+An investigation must be able to answer:
 
-- Ai hoặc thành phần nào đã khởi tạo, phê duyệt và thực thi các hành động?
-- Người yêu cầu đã có bằng chứng gì tại từng bước?
-- Quyền recovery nào được phát hành, sử dụng, hết hạn hoặc thu hồi?
-- Credential và session nào thực sự bị thay đổi?
-- Quyết định có tuân theo chính sách tại thời điểm đó không?
-- Điều gì đã được xác nhận, điều gì mới là giả thuyết và điều gì chưa đủ dữ liệu?
+- Who or which component initiated, approved, and executed the actions?
+- What evidence did the requester hold at each step?
+- Which recovery grants were issued, used, expired, or revoked?
+- Which credentials and sessions actually changed?
+- Did decisions comply with the policy in effect at that time?
+- What has been confirmed, what remains a hypothesis, and what lacks sufficient data?
 
-Ví dụ xuyên suốt: chủ tài khoản báo rằng họ bị đăng xuất sau một yêu cầu khôi phục MFA mà họ không nhận ra. Audit có sự kiện phê duyệt, thay đổi yếu tố xác thực và yêu cầu thu hồi session. Điều tra phải xác định tác động thực tế và các ranh giới bị vượt qua, đồng thời tránh tự kết luận rằng người tạo yêu cầu chắc chắn là kẻ tấn công.
+Running example: an account owner reports being signed out after an MFA recovery request they do not recognize. Audit records show an approval event, an authentication factor change, and a session revocation request. The investigation must determine the actual impact and crossed boundaries while avoiding automatically concluding that the requester was definitely an attacker.
 
-**Audit là bằng chứng về những gì hệ thống ghi nhận; nó cần được đối chiếu với nguồn có thẩm quyền để kết luận về tác động và danh tính.**
+**Audit is evidence of what the system recorded; it must be reconciled with authoritative sources to draw conclusions about impact and identity.**
 
-## 2. Tách ba luồng công việc
+## 2. Separating three workstreams
 
-| Luồng | Mục tiêu | Đầu ra |
+| Workstream | Goal | Output |
 | --- | --- | --- |
-| Điều tra | Xác định sự kiện, nguyên nhân và mức độ chắc chắn | Timeline, bằng chứng, giả thuyết và kết luận |
-| Xử lý sự cố | Giảm tác động đang diễn ra, bảo vệ tài khoản | Các hành động được cấp quyền và kết quả đã xác nhận |
-| Khắc phục hệ thống | Loại bỏ nguyên nhân hoặc giảm khả năng tái diễn | Thay đổi chính sách, kỹ thuật hoặc vận hành |
+| Investigation | Determine events, causes, and certainty levels | Timeline, evidence, hypotheses, and conclusions |
+| Incident containment | Reduce ongoing impact, protect the account | Authorized actions and confirmed results |
+| Systemic remediation | Eliminate root cause or reduce recurrence | Policy, technical, or operational changes |
 
-Ba luồng có thể tiến hành song song theo vai trò được phân công. Không cần chờ đủ mọi chi tiết mới thực hiện một biện pháp bảo vệ cần thiết đã được cho phép. Tuy nhiên, hành động bảo vệ cũng phải được ghi lại để không bị nhầm với hoạt động ban đầu.
+The three workstreams can run in parallel under assigned roles. Necessary authorized protective measures do not need to wait for every detail. However, protective actions must also be recorded so they are not confused with the original activity.
 
-Người điều tra có quyền đọc audit không mặc nhiên có quyền tắt MFA, đăng ký passkey hoặc phát hành token recovery. Mọi thay đổi nhạy cảm phải đi qua đúng cơ chế phân quyền và quy trình tương ứng.
+An investigator with audit read access does not automatically have authority to disable MFA, enroll passkeys, or issue recovery tokens. Every sensitive change must go through the proper authorization mechanism and corresponding workflow.
 
-## 3. Tổng thể quy trình
+## 3. Overall workflow
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận tín hiệu và tạo hồ sơ] --> B[Xác định phạm vi và quyền truy cập]
-    B --> C[Bảo toàn bằng chứng liên quan]
-    C --> D[Liên kết định danh và dựng timeline]
-    D --> E[Đối chiếu chính sách và trạng thái có thẩm quyền]
-    E --> F[Đánh giá giả thuyết và phạm vi tác động]
-    F --> G[Thực hiện biện pháp xử lý được cấp quyền]
-    G --> H[Xác nhận hiệu lực và hoàn thiện kết luận]
-    H --> I[Khắc phục nguyên nhân và đóng hồ sơ]
+    A[Intake signal and open case] --> B[Define scope and access permissions]
+    B --> C[Preserve relevant evidence]
+    C --> D[Correlate identifiers and build timeline]
+    D --> E[Reconcile policy and authoritative state]
+    E --> F[Evaluate hypotheses and impact scope]
+    F --> G[Execute authorized containment actions]
+    G --> H[Confirm effectiveness and finalize findings]
+    H --> I[Remediate root cause and close case]
 ```
 
-Đây không phải chuỗi một chiều cứng nhắc. Một thông tin mới có thể yêu cầu mở rộng khoảng thời gian, bổ sung nguồn dữ liệu hoặc sửa giả thuyết. Khi mở rộng phạm vi, cần ghi lý do và giữ ranh giới truy cập.
+This is not a rigid one-way chain. New information may require expanding the time window, adding data sources, or revising hypotheses. When expanding scope, record the reason and maintain access boundaries.
 
-## 4. Bước 1 — Tiếp nhận và xác định câu hỏi điều tra
+## 4. Step 1 — Intake and defining investigation questions
 
-Tín hiệu có thể đến từ phản ánh của người dùng, cảnh báo chống lạm dụng, hành vi session bất thường, thao tác hỗ trợ đáng ngờ hoặc chênh lệch giữa trạng thái recovery và credential.
+Signals may come from user reports, anti-abuse alerts, anomalous session behavior, suspicious support actions, or discrepancies between recovery state and credential state.
 
-Tạo hồ sơ với một case ID riêng. Hồ sơ ban đầu nên có:
+Open a case with a distinct case ID. The initial dossier should contain:
 
 ```text
 case_id
@@ -63,58 +63,58 @@ access_scope
 known_unknowns
 ```
 
-Không dùng nguyên nội dung email hoặc lời khai làm sự thật đã xác nhận. Ví dụ, “người dùng báo không thực hiện recovery” là một lời báo cần xem xét; “yêu cầu recovery do kẻ tấn công thực hiện” là kết luận đòi hỏi thêm bằng chứng.
+Do not treat verbatim email text or user statements as confirmed fact. For example, "user reported not performing recovery" is a report to examine; "recovery request was performed by an attacker" is a conclusion requiring further evidence.
 
-Các câu hỏi khởi đầu có thể là:
+Initial questions might include:
 
-1. Yêu cầu recovery nào liên quan tới tài khoản được báo?
-2. Yếu tố xác thực nào đã thay đổi, vào lúc nào?
-3. Yêu cầu có phê duyệt thủ công hay quyết định tự động?
-4. Session cũ đã hết hiệu lực theo chính sách chưa?
-5. Có dấu hiệu hoạt động còn đang tiếp diễn không?
+1. Which recovery requests relate to the reported account?
+2. Which authentication factors changed, and when?
+3. Did the request involve manual approval or an automated decision?
+4. Have old sessions expired or lost validity per policy?
+5. Are there signs of ongoing activity?
 
-Mức ưu tiên phụ thuộc tác động và khả năng tiếp diễn, không chỉ số lượng dòng log. Một lần thay passkey trái phép có thể nghiêm trọng hơn nhiều lần nhập sai mã không gây thay đổi trạng thái.
+Priority depends on impact and likelihood of ongoing activity, not merely log line counts. One unauthorized passkey replacement can be far more severe than many failed code entries that caused no state change.
 
-## 5. Bước 2 — Xác định phạm vi bằng định danh tin cậy
+## 5. Step 2 — Scoping with trusted identifiers
 
-Recovery có nhiều loại ID. Cần phân biệt ý nghĩa trước khi tra cứu:
+Recovery involves multiple ID types. Distinguish their meanings before querying:
 
-| Định danh | Dùng để liên kết |
+| Identifier | Used to correlate |
 | --- | --- |
-| Tenant và subject ID | Tài khoản trong đúng miền danh tính |
-| Recovery ID | Một yêu cầu khôi phục |
-| Attempt ID | Một lần thử ở một bước |
-| Operation ID | Một tác động nghiệp vụ có thể được retry |
-| Event ID | Một sự kiện audit |
-| Session hoặc credential reference | Đối tượng bị tác động, không phải secret |
-| Case ID | Hồ sơ điều tra |
+| Tenant and subject ID | Account within the exact identity domain |
+| Recovery ID | A recovery request |
+| Attempt ID | An attempt at a step |
+| Operation ID | A retryable business effect |
+| Event ID | An audit event |
+| Session or credential reference | Affected object, not the secret |
+| Case ID | Investigation dossier |
 
-Email và số điện thoại có thể thay đổi. Chuyển từ thông tin người báo cung cấp sang định danh nội bộ bằng nguồn tra cứu được phép, rồi giữ ràng buộc tenant và chủ thể trong toàn bộ điều tra.
+Emails and phone numbers can change. Resolve reporter-provided details to internal identifiers using permitted lookup sources, then keep tenant and subject bindings throughout the investigation.
 
-Một người có thể tồn tại trong nhiều tenant. Không nối dữ liệu chỉ vì tên hiển thị hoặc email trùng nhau nếu mô hình danh tính không khẳng định đó là cùng một chủ thể.
+A person may exist across multiple tenants. Do not merge data merely because display names or emails match unless the identity model asserts they are the same subject.
 
-Phạm vi thời gian nên bao gồm phần trước khi recovery bắt đầu và phần sau khi kết thúc, đủ để xem thay đổi kênh liên hệ, phát hành challenge và các tác động tiếp theo. Không chọn một khoảng quá ngắn chỉ vì cảnh báo xuất hiện tại một thời điểm.
+The time window should cover before recovery began and after it ended—wide enough to inspect contact-channel changes, challenge issuance, and subsequent effects. Do not pick an overly narrow window just because an alert fired at one timestamp.
 
-Mở rộng sang tài khoản khác chỉ khi có căn cứ và quyền phù hợp. Ví dụ, một actor hỗ trợ có thao tác tương tự trên nhiều tài khoản có thể tạo lý do mở rộng; cùng một IP dùng chung chưa đủ để kết luận mọi người thuộc cùng một chiến dịch.
+Expand to other accounts only with justification and appropriate authorization. For example, a support actor performing similar actions across multiple accounts can justify expansion; sharing a common IP alone is insufficient to conclude everyone belongs to one campaign.
 
-## 6. Bước 3 — Bảo toàn bằng chứng trước khi thay đổi làm mất dấu
+## 6. Step 3 — Preserving evidence before changes erase trails
 
-Nguồn dữ liệu có thể có vòng đời ngắn, bị xoay log hoặc thay đổi bởi tác vụ nền. Cần bảo toàn tập dữ liệu liên quan theo quyền và chính sách lưu giữ.
+Data sources may have short lifecycles, rotate logs, or be altered by background jobs. Preserve relevant datasets according to permissions and retention policies.
 
-Ưu tiên các nguồn sau:
+Prioritize the following sources:
 
-- Lịch sử trạng thái và audit của yêu cầu recovery.
-- Dấu vết phát hành, tiêu thụ, hết hạn và thu hồi challenge.
-- Quyết định xác minh danh tính, rủi ro và phê duyệt.
-- Thay đổi credential từ dịch vụ quản lý credential.
-- Trạng thái và quyết định thu hồi từ dịch vụ session.
-- Hoạt động quản trị hoặc hỗ trợ liên quan.
-- Sự kiện thông báo và kết quả vận chuyển.
-- Outbox, hàng đợi lỗi và dữ liệu định tuyến cần giải thích khoảng trống.
+- State history and audit events of the recovery request.
+- Trails of challenge issuance, consumption, expiration, and revocation.
+- Identity verification, risk, and approval decisions.
+- Credential changes from the credential management service.
+- Revocation status and decisions from the session service.
+- Related administrative or support activity.
+- Notification events and delivery outcomes.
+- Outboxes, dead-letter queues, and routing data needed to explain gaps.
 
-Lưu tham chiếu, phiên bản nguồn, tiêu chí truy vấn, thời điểm thu thập và người thu thập. Nếu tạo bản xuất, ghi phạm vi và dấu kiểm tra toàn vẹn của bản đó.
+Record references, source versions, query criteria, collection timestamps, and collector identity. If creating an export, record its scope and integrity checksum.
 
-Một bản ghi nguồn chứng cứ có thể gồm:
+An evidence source record may include:
 
 ```text
 artifact_id
@@ -130,147 +130,147 @@ storage_reference
 access_policy
 ```
 
-Dấu băm giúp phát hiện bản đã thu thập bị thay đổi về sau khi có điểm đối chiếu đáng tin cậy. Nó không tự chứng minh rằng nguồn ban đầu trung thực hoặc rằng tập truy vấn đã thu đủ mọi sự kiện.
+A digest helps detect later alteration of collected copies when a trusted reference exists. It does not prove the original source was truthful or that the query captured every event.
 
-Không sửa bản gốc để làm timeline dễ đọc. Giữ dữ liệu nguồn được bảo vệ và tạo bản phân tích hoặc bản đã che thông tin riêng, có liên kết tới nguồn.
+Do not edit raw artifacts to make timelines easier to read. Keep source data protected and build separate analysis or redacted views linked back to the source.
 
-Không sao chép token, OTP, recovery code, cookie, secret MFA hay ảnh giấy tờ vào ticket thông thường. Dùng tham chiếu tới kho được phân quyền. Nếu phát hiện audit đã chứa secret, vừa bảo vệ bằng chứng vừa xử lý sự cố lộ dữ liệu theo quyền; không phát tán thêm trong quá trình điều tra.
+Do not copy tokens, OTPs, recovery codes, cookies, MFA secrets, or document images into ordinary tickets. Use references to access-controlled stores. If audit records are found to contain secrets, both preserve evidence and handle the data-exposure incident under proper authorization—do not spread them further during investigation.
 
-## 7. Bước 4 — Kiểm tra nguồn, độ trễ và độ đầy đủ
+## 7. Step 4 — Checking sources, latency, and completeness
 
-Trước khi diễn giải lịch sử, cần biết dữ liệu đến từ đâu và có thể thiếu gì.
+Before interpreting history, understand where data came from and what might be missing.
 
-### 7.1. Nguồn nào xác nhận được điều gì?
+### 7.1. Which source can confirm what?
 
-| Nguồn | Điều có thể xác nhận | Điều không tự chứng minh |
+| Source | What it can confirm | What it does not prove on its own |
 | --- | --- | --- |
-| Recovery Service | Trạng thái và quyết định trong luồng recovery | Mọi tác động ở dịch vụ khác đã có hiệu lực |
-| Credential Service | Thay đổi credential mà dịch vụ đã commit | Actor ngoài đời là chủ tài khoản hợp lệ |
-| Session Service | Trạng thái hoặc phiên bản thu hồi thuộc miền session | Mọi điểm thực thi đã áp dụng nếu thiết kế còn độ trễ |
-| Dịch vụ thông báo | Ý định gửi và kết quả vận chuyển được báo | Người nhận thực tế đã đọc hoặc đồng ý |
-| Hệ thống hỗ trợ | Người thao tác và quyết định được ghi nhận | Tài khoản nhân viên không bị chiếm quyền |
-| Client hoặc lời báo | Góc nhìn và dữ liệu phía người báo | Trạng thái có thẩm quyền của backend |
+| Recovery Service | State and decisions within the recovery flow | That all effects in other services took effect |
+| Credential Service | Credential changes committed by that service | That the real-world actor is the legitimate account owner |
+| Session Service | Revocation status or epoch within the session domain | That all enforcement points applied it if latency exists |
+| Notification service | Send intent and reported delivery outcome | That the actual recipient read or consented |
+| Support system | Recorded operator and decision | That the staff account was not compromised |
+| Client or user report | Reporter's perspective and supplied data | Authoritative backend state |
 
-Nếu nguồn tạo sự kiện hoặc tài khoản ghi log bị nghi xâm phạm, cần hạ mức tin cậy và đối chiếu nguồn độc lập. Không chỉ nhìn thấy chữ ký hợp lệ rồi kết luận nội dung nghiệp vụ chắc chắn đúng; khóa ký cũng có thể nằm trong phạm vi bị ảnh hưởng.
+If an event-emitting source or logging account is suspected of compromise, lower trust in it and cross-check independent sources. Do not merely see a valid signature and conclude business content is definitely true; signing keys could also be within the impacted scope.
 
-### 7.2. Vắng sự kiện không chứng minh vắng hành động
+### 7.2. Absence of an event does not prove absence of action
 
-Một sự kiện có thể chưa tới kho tập trung vì outbox chậm, hàng đợi lỗi, mất dữ liệu hoặc khác chính sách lưu giữ. Tìm trạng thái có thẩm quyền và dấu vết tại nguồn trước khi kết luận thao tác chưa xảy ra.
+An event may not yet have reached the central store due to outbox lag, queue failures, data loss, or differing retention policies. Check authoritative state and trails at the source before concluding an operation did not occur.
 
-Ghi rõ khoảng trống:
+Explicitly record gaps:
 
 ```text
-Chưa thấy xác nhận thu hồi trong tập dữ liệu đã thu thập.
-Đang đối chiếu operation ID với dịch vụ session.
-Chưa đủ căn cứ kết luận session vẫn được chấp nhận.
+Revocation confirmation not yet seen in collected dataset.
+Reconciling operation ID with the session service.
+Insufficient basis to conclude sessions are still accepted.
 ```
 
-Cách diễn đạt này giữ khác biệt giữa “không có bằng chứng trong tập hiện tại” và “đã chứng minh không xảy ra”.
+This phrasing preserves the distinction between "no evidence in the current set" and "proven not to have occurred".
 
-## 8. Bước 5 — Dựng timeline theo quan hệ nhân quả
+## 8. Step 5 — Building a causal timeline
 
-Mỗi sự kiện nên có thời gian xảy ra, thời gian ghi nhận, nguồn và liên kết tới yêu cầu hoặc thao tác. Giữ thời gian gốc, đồng thời chuẩn hóa cách hiển thị để tránh nhầm múi giờ.
+Each event should have an occurrence time, recording time, source, and link to a request or operation. Preserve raw timestamps while normalizing display formats to avoid timezone confusion.
 
-Không chỉ sắp xếp theo thời gian nhận log. Sự kiện xảy ra trước có thể được vận chuyển sau. Đồng hồ giữa các máy cũng có thể lệch.
+Do not sort solely by log ingestion time. An earlier event may be transported later. Clocks across machines can also drift.
 
-Dùng phối hợp:
+Use in combination:
 
-- Phiên bản chuyển trạng thái trong cùng recovery aggregate.
-- Operation ID và các sự kiện yêu cầu, thực thi, xác nhận.
-- Causal event ID hoặc tham chiếu nguồn phát sinh.
-- Thời gian phía server và thông tin độ lệch nếu có.
-- Kết quả tra cứu từ nguồn có thẩm quyền.
+- State-transition versions within the same recovery aggregate.
+- Operation IDs and request, execution, and confirmation events.
+- Causal event IDs or originating source references.
+- Server-side timestamps and drift metadata if available.
+- Lookup results from authoritative sources.
 
-Phiên bản của hai dịch vụ khác nhau không tự tạo thứ tự toàn cục. Chỉ so sánh chúng theo quy tắc của từng nguồn.
+Versions from two different services do not establish a global order. Compare them only under each source's own rules.
 
-Ví dụ timeline giả lập:
+Simulated timeline example:
 
-| Thời gian nguồn | Sự kiện | Diễn giải ban đầu |
+| Source time | Event | Initial interpretation |
 | --- | --- | --- |
-| 08:01 | RECOVERY_REQUEST_CREATED | Có yêu cầu khôi phục MFA |
-| 08:04 | CHANNEL_VERIFIED | Một kênh đạt bước xác minh tương ứng |
-| 08:10 | RECOVERY_APPROVED | Có quyết định cho phép tiếp tục |
-| 08:11 | CREDENTIAL_CHANGE_CONFIRMED | Dịch vụ credential xác nhận thay đổi |
-| 08:11 | SESSION_REVOCATION_REQUESTED | Đã yêu cầu thu hồi, chưa đủ kết luận hiệu lực |
-| 08:12 | RECOVERY_COMPLETED | Recovery Service ghi hoàn tất |
-| 08:15 | Chủ tài khoản báo bất thường | Có phản ánh cần xác minh |
-| 08:18 | SESSION_REVOCATION_CONFIRMED | Nhận xác nhận liên quan thao tác thu hồi |
+| 08:01 | RECOVERY_REQUEST_CREATED | An MFA recovery request exists |
+| 08:04 | CHANNEL_VERIFIED | One channel passed its corresponding verification step |
+| 08:10 | RECOVERY_APPROVED | A decision allowed proceeding |
+| 08:11 | CREDENTIAL_CHANGE_CONFIRMED | Credential service confirmed the change |
+| 08:11 | SESSION_REVOCATION_REQUESTED | Revocation requested; insufficient to conclude effectiveness |
+| 08:12 | RECOVERY_COMPLETED | Recovery Service recorded completion |
+| 08:15 | Account owner reports anomaly | Report requiring verification |
+| 08:18 | SESSION_REVOCATION_CONFIRMED | Confirmation received regarding revocation operation |
 
-Timeline này đặt ra câu hỏi về hợp đồng hoàn tất: recovery có được phép hoàn tất trước xác nhận session không? Xác nhận lúc 08:18 mô tả thời điểm hiệu lực nào? Có thể sự kiện đến muộn, hoặc tác động thực sự xảy ra muộn.
+This timeline raises a question about the completion contract: was recovery allowed to complete before session confirmation? What effective time does the 08:18 confirmation describe? The event might have arrived late, or the effect might actually have occurred late.
 
-Không vội kết luận có lỗi chỉ từ thứ tự hiển thị. Cần đối chiếu thời gian nguồn, trạng thái, phiên bản và chính sách.
+Do not rush to conclude a bug solely from display order. Reconcile source timestamps, states, versions, and policies.
 
-Đánh dấu các khoảng chưa xác định thay vì tự điền diễn biến hợp lý nhưng không có chứng cứ.
+Mark undetermined intervals instead of filling in plausible narrative without evidence.
 
-## 9. Bước 6 — Kiểm tra các ranh giới xác minh và quyền hạn
+## 9. Step 6 — Checking verification and authorization boundaries
 
-### 9.1. Danh tính được tuyên bố và danh tính đã xác minh
+### 9.1. Claimed identity vs. verified identity
 
-Người nhập email hoặc recovery ID là một claimant. Chỉ gán actor đã xác thực khi có bằng chứng tương ứng.
+Someone entering an email or recovery ID is a claimant. Assign an authenticated actor only when corresponding evidence exists.
 
-Việc một kênh nhận được OTP không tự chứng minh đầy đủ quyền thay MFA, passkey hoặc thiết bị xác thực. Xem chính sách yêu cầu loại bằng chứng nào và bước nào đã thực sự hoàn thành.
+One channel receiving an OTP does not by itself prove full authority to replace MFA, passkeys, or authenticator devices. Check what evidence policy required and which steps actually completed.
 
-Cần đối chiếu:
+Reconcile:
 
-- Bằng chứng được dùng thuộc tài khoản và tenant nào.
-- Kênh liên hệ có vừa thay đổi trước recovery không.
-- Kênh hoặc thiết bị đó có nằm trong tình huống bị mất hay nghi chiếm đoạt không.
-- Quyết định rủi ro có dùng đúng phiên bản và đúng phạm vi không.
-- Phê duyệt có đáp ứng yêu cầu vai trò, thời gian chờ và phân tách trách nhiệm không.
+- Which account and tenant the used evidence belonged to.
+- Whether the contact channel changed shortly before recovery.
+- Whether that channel or device was part of a lost or suspected-compromised scenario.
+- Whether the risk decision used the right version and scope.
+- Whether approval met role, waiting-period, and separation-of-duties requirements.
 
-Không yêu cầu người báo gửi lại mật khẩu hoặc recovery code để “đối chiếu điều tra”. Điều tra không được tạo một đường thu thập secret mới.
+Do not ask the reporter to send back their password or recovery codes for "investigative comparison". Investigations must not create a new secret-collection channel.
 
-### 9.2. Quyền dùng một lần và mục đích
+### 9.2. One-time grants and purpose
 
-Kiểm tra quyền recovery đã được dùng cho đúng mục đích chưa. Token đặt lại mật khẩu không mặc nhiên cho phép bỏ MFA hoặc đăng ký passkey mới.
+Verify whether the recovery grant was used for the right purpose. A password reset token does not automatically permit bypassing MFA or enrolling a new passkey.
 
-Tìm dấu vết chuyển trạng thái của challenge, không chỉ sự kiện “token hợp lệ”. Với nghi vấn dùng lặp, đối chiếu các lần thử, phiên bản và kết quả commit tại miền ghi có thẩm quyền.
+Look for challenge state-transition trails, not just "token valid" events. For suspected reuse, reconcile attempts, versions, and commit outcomes in the authoritative write domain.
 
-Hai log kiểm tra token thành công không tự chứng minh hai lần tiêu thụ thành công. Cần biết những tác động nào đã commit và thao tác nào bị từ chối do tranh chấp.
+Two "token check succeeded" logs do not prove two successful consumptions. Determine which effects actually committed and which operations were rejected due to contention.
 
-### 9.3. Hoạt động hỗ trợ và dịch vụ
+### 9.3. Support and service activity
 
-Nếu nhân viên hỗ trợ tham gia, phân biệt người đề nghị, người phê duyệt và dịch vụ thực thi. Xem lịch sử phân quyền và ngữ cảnh thao tác được phép, không chỉ tên tài khoản nhân viên.
+If support staff participated, distinguish proposer, approver, and executing service. Inspect authorization history and permitted operation context, not just the staff account name.
 
-Một actor dịch vụ có thể thực thi đúng yêu cầu nhưng yêu cầu được cấp quyền sai từ trước. Điều tra cần lần theo chuỗi ủy quyền thay vì quy mọi hành vi cho worker cuối cùng.
+A service actor might execute a request properly while the request was improperly authorized upstream. Investigations must trace the delegation chain rather than blaming everything on the final worker.
 
-## 10. Bước 7 — Đối soát credential, session và tác động phụ
+## 10. Step 7 — Reconciling credentials, sessions, and side effects
 
-Một yêu cầu recovery có thể chạm nhiều dịch vụ. Audit điều phối cần được đối chiếu với trạng thái của từng miền.
+A recovery request can touch multiple services. Orchestration audits must be reconciled against each domain's state.
 
-| Tác động | Điều cần xác minh |
+| Effect | What to verify |
 | --- | --- |
-| Thay mật khẩu | Thay đổi nào đã commit, thuộc operation nào, phiên bản nào |
-| Xóa hoặc thay MFA | Yếu tố cũ và mới được xử lý theo quyết định nào |
-| Đăng ký passkey | Credential reference nào được thêm, actor và luồng nào cho phép |
-| Thu hồi session | Phạm vi session, phiên bản thu hồi và điều kiện hiệu lực |
-| Thu hồi quyền recovery | Challenge hoặc quyền tạm nào còn có thể được sử dụng |
-| Thay kênh liên hệ | Thay đổi nào xảy ra trước, trong hoặc sau recovery |
-| Gửi cảnh báo | Thông báo nào được tạo, gửi tới kênh nào theo chính sách |
+| Password change | Which change committed, under which operation and version |
+| MFA removal or replacement | Under which decision old and new factors were handled |
+| Passkey enrollment | Which credential reference was added, and which actor and flow permitted it |
+| Session revocation | Session scope, revocation version, and enforcement condition |
+| Recovery grant revocation | Which challenges or temporary grants remain usable |
+| Contact channel change | Which changes occurred before, during, or after recovery |
+| Alert dispatch | Which notifications were created and sent to which channels per policy |
 
-Không truy xuất hoặc thử đăng nhập bằng credential của người dùng để “kiểm tra”. Dùng trạng thái, phiên bản và cơ chế quan sát được cấp quyền.
+Do not retrieve or attempt to sign in with the user's credentials to "test". Use authorized state, versions, and observability mechanisms.
 
-Nếu API trước đó timeout, tra cứu bằng operation ID hoặc cơ chế đối soát tương ứng. Không phát lại một thay đổi nhạy cảm trong khi chưa biết lần đầu đã có tác động chưa.
+If a prior API call timed out, look up by operation ID or equivalent reconciliation mechanism. Do not replay a sensitive change without knowing whether the first call already took effect.
 
-Với session, “dịch vụ đã tiếp nhận yêu cầu thu hồi” và “mọi điểm truy cập liên quan đã từ chối session” có thể là hai điều kiện khác nhau. Kết luận phải phù hợp với thiết kế thực thi thực tế.
+For sessions, "the service accepted the revocation request" and "all relevant access points rejected the session" may be two distinct conditions. Conclusions must match the actual enforcement design.
 
-Nếu audit ghi hoàn tất nhưng tác động bắt buộc chưa đạt, ghi chênh lệch đó như một phát hiện. Không sửa log cũ để nó khớp với trạng thái hiện tại.
+If audit recorded completion while a mandatory effect was not achieved, record that discrepancy as a finding. Do not edit old logs to match current state.
 
-## 11. Bước 8 — Xây dựng giả thuyết và tìm bằng chứng phản bác
+## 11. Step 8 — Building hypotheses and seeking disconfirming evidence
 
-Một cuộc điều tra dễ lệch hướng nếu chỉ tìm dữ kiện phù hợp nhận định đầu tiên.
+An investigation easily goes off track if it only seeks facts fitting the initial hunch.
 
-Có thể lập bảng:
+A table can be constructed:
 
-| Giả thuyết | Bằng chứng cần tìm | Điều có thể phản bác |
+| Hypothesis | Evidence to seek | What could disconfirm it |
 | --- | --- | --- |
-| Người dùng hợp lệ khôi phục nhưng không nhận ra thông báo | Lịch sử bước xác minh và thiết bị phù hợp, xác nhận qua kênh tin cậy | Bằng chứng cho thấy kênh hoặc thao tác không thuộc họ |
-| Kênh recovery bị chiếm quyền | Thay đổi kênh, truy cập bất thường, sử dụng bằng chứng liên quan | Dữ liệu độc lập cho thấy kênh vẫn do người dùng kiểm soát |
-| Quy trình hỗ trợ bị lạm dụng | Chuỗi phê duyệt, actor, phạm vi quyền và hồ sơ hỗ trợ | Phê duyệt hợp lệ và bằng chứng đầy đủ được đối chiếu độc lập |
-| Race hoặc dùng lại quyền recovery | Nhiều tác động commit liên quan cùng quyền dùng một lần | Chỉ một tác động commit, các log khác là retry hoặc kiểm tra |
-| Log tới trễ gây hiểu nhầm | Chênh thời gian nguồn và ghi nhận, outbox tồn đọng | Nguồn có thẩm quyền xác nhận tác động thực sự xảy ra muộn |
+| Legitimate user recovered but did not recognize notification | Matching verification history and device, confirmation via trusted channel | Evidence showing channel or action did not belong to them |
+| Recovery channel was compromised | Channel changes, anomalous access, related evidence usage | Independent data showing the user still controlled the channel |
+| Support workflow was abused | Approval chain, actors, permission scope, and support dossier | Valid approvals and complete evidence independently reconciled |
+| Race condition or grant reuse | Multiple committed effects tied to the same one-time grant | Only one effect committed; other logs are retries or checks |
+| Delayed logs caused misunderstanding | Gap between source and recorded timestamps, outbox backlog | Authoritative source confirming the effect actually occurred late |
 
-Mức kết luận có thể dùng các nhãn nội bộ như:
+Conclusion levels can use internal labels such as:
 
 ```text
 CONFIRMED
@@ -279,136 +279,136 @@ NOT_SUPPORTED_BY_CURRENT_EVIDENCE
 UNRESOLVED
 ```
 
-Đây là nhãn diễn tả mức chắc chắn, không phải xác suất chuẩn hóa. Gắn mỗi nhận định với artifact hoặc sự kiện cụ thể.
+These are labels expressing certainty, not standardized probabilities. Tie each finding to specific artifacts or events.
 
-IP, vị trí gần đúng và user agent là tín hiệu hỗ trợ. NAT, VPN, mạng dùng chung hoặc dữ liệu client giả mạo có thể làm sai suy luận. Không gán danh tính con người chỉ từ một địa chỉ mạng.
+IPs, approximate locations, and user agents are supporting signals. NAT, VPNs, shared networks, or spoofed client data can skew inferences. Do not attribute human identity from a network address alone.
 
-Dữ liệu trong log cũng là dữ liệu đầu vào chưa chắc đáng tin. Ghi chú, URL hoặc trường do claimant cung cấp có thể chứa nội dung đánh lừa người đọc. Không chạy lệnh, mở đường dẫn hoặc làm theo chỉ dẫn chỉ vì chúng xuất hiện trong một artifact.
+Data inside logs is also untrusted input. Notes, URLs, or claimant-supplied fields may contain content meant to mislead readers. Do not run commands, open links, or follow instructions merely because they appear inside an artifact.
 
-## 12. Bước 9 — Mở rộng phạm vi có kiểm soát
+## 12. Step 9 — Controlled scope expansion
 
-Nếu đã có căn cứ cho một mẫu lạm dụng, mở rộng theo mối liên kết có ý nghĩa:
+Once there are grounds for an abuse pattern, expand along meaningful links:
 
-- Các recovery dùng cùng quyết định hoặc cùng actor hỗ trợ đáng ngờ.
-- Các yêu cầu cùng bị ảnh hưởng bởi một phiên bản chính sách lỗi.
-- Các thao tác credential liên quan cùng phạm vi ủy quyền.
-- Những tài khoản có cùng dấu hiệu sử dụng quyền recovery sai mục đích.
-- Cùng một khoảng sự cố hạ tầng gây mất hoặc trễ xác nhận.
+- Recoveries using the same decision or same suspicious support actor.
+- Requests similarly affected by a faulty policy version.
+- Credential operations tied to the same authorization scope.
+- Accounts showing the same pattern of recovery grant misuse.
+- The same infrastructure incident window causing lost or delayed confirmations.
 
-Giữ điều kiện tenant trong truy vấn và chỉ mở rộng chéo tenant khi được phép. Tài khoản điều tra phải có quyền phù hợp; một màn hình hỗ trợ thuận tiện không nên cho phép tra cứu mọi tenant.
+Keep tenant constraints in queries and expand cross-tenant only when authorized. Investigative accounts must hold appropriate permissions; a convenient support screen should not allow querying every tenant.
 
-Truy vấn cần có giới hạn thời gian và phạm vi. Dùng tham số được kiểm soát, tránh ghép trực tiếp dữ liệu người báo vào ngôn ngữ truy vấn.
+Queries require time and scope bounds. Use parameterized inputs, avoiding direct concatenation of reporter-supplied data into query languages.
 
-Kết quả mở rộng cần tách rõ:
+Expansion results must clearly separate:
 
 ```text
-Affected confirmed   = đã có bằng chứng tác động
-Potentially affected = nằm trong phạm vi có khả năng liên quan
-Reviewed unaffected = đã đối chiếu và không thấy tác động được xét
-Unknown             = chưa đủ dữ liệu
+Affected confirmed   = evidence of impact exists
+Potentially affected = within potentially related scope
+Reviewed unaffected = reconciled and observed impact absent
+Unknown             = insufficient data
 ```
 
-Không báo mọi tài khoản nằm trong cùng truy vấn là đã bị chiếm đoạt. Phạm vi rà soát và phạm vi ảnh hưởng là hai tập khác nhau.
+Do not report every account returned in the same query as compromised. Inspection scope and impacted scope are two different sets.
 
-## 13. Bước 10 — Xử lý sự cố và xác nhận hiệu lực
+## 13. Step 10 — Incident containment and effectiveness verification
 
-Biện pháp có thể gồm tạm giữ một yêu cầu recovery đáng ngờ, vô hiệu hóa quyền recovery còn hiệu lực, xử lý credential mới bị nghi trái phép hoặc thu hồi session theo phạm vi được duyệt.
+Measures may include placing a suspicious recovery request on hold, invalidating still-active recovery grants, handling suspected unauthorized new credentials, or revoking sessions within approved scope.
 
-Mỗi hành động cần có:
+Each action needs:
 
-- Người hoặc vai trò cấp quyền.
-- Phạm vi tài khoản, yêu cầu và đối tượng chịu tác động.
-- Lý do, thời điểm và operation ID.
-- Kết quả thực thi có thẩm quyền.
-- Điều còn chờ xác nhận và phương án tiếp theo.
+- Authorizing person or role.
+- Scope of account, request, and affected objects.
+- Reason, timestamp, and operation ID.
+- Authoritative execution outcome.
+- Pending confirmations and next steps.
 
-Không để một báo cáo chưa xác minh trở thành cách ép hệ thống khóa tài khoản nạn nhân tùy ý. Cân nhắc bằng chứng, mức khẩn cấp và tác động tới người dùng hợp lệ.
+Do not let an unverified report become a way to arbitrarily force the system to lock a victim's account. Weigh evidence, urgency, and impact on legitimate users.
 
-Nếu người dùng đã mất MFA, không giải quyết sự cố bằng cách tắt mọi xác minh rồi gửi quyền truy cập tới email mới chưa xác minh. Quy trình phục hồi sau sự cố vẫn phải giữ ranh giới danh tính.
+If a user lost MFA, do not resolve the incident by disabling all verification and sending access to a new unverified email. Post-incident recovery must still preserve identity boundaries.
 
-Nếu cần liên hệ người dùng, chọn kênh theo chính sách hiện hành và tình trạng nghi chiếm quyền. Thông báo không nên tiết lộ secret, hồ sơ bằng chứng hoặc chi tiết giúp đối thủ điều chỉnh lần thử.
+If the user must be contacted, choose channels per active policy and suspected-compromise status. Notifications should not disclose secrets, evidence dossiers, or details helping adversaries tune subsequent attempts.
 
-Một lệnh thu hồi được trả mã thành công chưa chắc chứng minh hiệu lực cuối cùng nếu API chỉ nhận công việc. Đóng bước xử lý sau khi đã kiểm tra điều kiện cần thiết theo hợp đồng dịch vụ.
+A revocation command returning a success code may not prove final effectiveness if the API only queued work. Close the containment step after checking required conditions per the service contract.
 
-Ghi mọi hành động điều tra và xử lý vào timeline riêng có liên kết. Nhờ vậy, một thay đổi credential do đội xử lý thực hiện không bị nhầm thành tác động của recovery ban đầu.
+Record all investigative and containment actions in a separate linked timeline. That way, a credential change performed by responders is not mistaken for an effect of the original recovery.
 
-## 14. Bước 11 — Hoàn thiện kết luận và báo cáo
+## 14. Step 11 — Finalizing conclusions and reporting
 
-Báo cáo nên cho người chưa tham gia điều tra hiểu được kết luận và giới hạn của nó.
+Reports should allow readers outside the investigation to understand conclusions and their limits.
 
-Một cấu trúc hữu ích:
+A useful structure:
 
 ```text
 Case summary
-  Câu hỏi điều tra và phạm vi
+  Investigation questions and scope
 
 Confirmed facts
-  Dữ kiện đã xác nhận, tham chiếu bằng chứng
+  Confirmed facts, evidence references
 
 Timeline
-  Quan hệ nhân quả, thời gian và khoảng chưa xác định
+  Causality, timestamps, and undetermined intervals
 
 Identity and authorization findings
-  Bằng chứng, chính sách, actor và chuỗi phê duyệt
+  Evidence, policy, actors, and approval chain
 
 Actual impact
-  Credential, session, quyền recovery và tài khoản liên quan
+  Credentials, sessions, recovery grants, and related accounts
 
 Containment
-  Hành động đã thực hiện, kết quả và phần còn chờ
+  Actions taken, results, and pending items
 
 Root cause and contributing conditions
-  Nguyên nhân đã có căn cứ và điều kiện góp phần
+  Substantiated causes and contributing conditions
 
 Uncertainties
-  Dữ liệu thiếu và giới hạn kết luận
+  Missing data and conclusion limits
 
 Follow-up
-  Chủ sở hữu, hành động khắc phục và điều kiện hoàn tất
+  Owners, remediation actions, and completion criteria
 ```
 
-Tách rõ dữ kiện khỏi suy luận. Ví dụ:
+Separate facts from inferences. For example:
 
-> Đã xác nhận credential mới được tạo bởi operation op-73. Bằng chứng hiện có chưa đủ xác định người ngoài đời điều khiển phiên recovery tại thời điểm đó.
+> Confirmed that a new credential was created by operation op-73. Available evidence is currently insufficient to determine the physical person controlling the recovery session at that time.
 
-Câu này hữu ích hơn việc viết “kẻ tấn công đã đăng ký passkey” khi chỉ có ID phiên.
+This phrasing is far more useful than writing "the attacker registered a passkey" when only a session ID is known.
 
-Kết quả có thể là hoạt động hợp lệ, lạm dụng được xác nhận, lỗi quy trình, lỗi kỹ thuật hoặc chưa đủ kết luận. Không ép mọi hồ sơ vào hai nhãn “an toàn” và “bị tấn công”.
+Outcomes may be legitimate activity, confirmed abuse, process failure, technical failure, or inconclusive. Do not force every case into two labels: "safe" and "attacked".
 
-Báo cáo chia sẻ rộng nên là bản đã giảm dữ liệu. Bằng chứng gốc và thông tin nhạy cảm vẫn nằm ở kho có phân quyền, với thời hạn truy cập và lưu giữ phù hợp.
+Widely shared reports should be data-minimized versions. Raw evidence and sensitive information stay in permissioned stores with appropriate access durations and retention.
 
-## 15. Ví dụ kết luận từ timeline ban đầu
+## 15. Example conclusion from the initial timeline
 
-Giả sử đối soát bổ sung cho thấy:
+Suppose supplemental reconciliation reveals:
 
-1. Credential Service xác nhận yếu tố mới được tạo lúc 08:11.
-2. Session Service xác nhận phiên bản thu hồi đã có hiệu lực lúc 08:11:30.
-3. Sự kiện xác nhận thu hồi tới kho audit lúc 08:18 vì hàng đợi bị chậm.
-4. Chính sách áp dụng yêu cầu phiên bản thu hồi có hiệu lực trước khi recovery hoàn tất.
-5. Recovery hoàn tất lúc 08:12, sau thời điểm hiệu lực được xác nhận tại nguồn.
+1. Credential Service confirmed the new factor was created at 08:11.
+2. Session Service confirmed the revocation epoch took effect at 08:11:30.
+3. The revocation confirmation event arrived at the central audit store at 08:18 due to queue lag.
+4. Applicable policy required the revocation epoch to take effect before recovery completed.
+5. Recovery completed at 08:12, after the effective time confirmed at the source.
 
-Có thể kết luận thứ tự hiển thị trong kho audit tập trung đã gây hiểu nhầm. Chưa có căn cứ từ những dữ kiện này để nói recovery hoàn tất trước thu hồi.
+It can be concluded that the display order in the central audit store was misleading. Based on these facts, there are no grounds to say recovery completed before revocation.
 
-Tuy nhiên, câu hỏi “người yêu cầu có phải chủ tài khoản hợp lệ không?” vẫn cần đối chiếu bằng chứng xác minh và chuỗi phê duyệt. Tính đúng của thứ tự kỹ thuật không tự chứng minh tính đúng của danh tính.
+However, the question "was the requester the legitimate account owner?" still requires reconciling verification evidence and the approval chain. Technical ordering correctness does not prove identity accuracy.
 
-Nếu nguồn session chỉ xác nhận đã nhận yêu cầu lúc 08:11 và hiệu lực thực sự bắt đầu lúc 08:18, kết luận về hợp đồng hoàn tất sẽ khác. Cùng một tên sự kiện có thể dẫn tới diễn giải sai nếu không hiểu điều nguồn đó xác nhận.
+If the session source only confirmed receiving the request at 08:11 and actual enforcement began at 08:18, the conclusion regarding the completion contract would differ. The exact same event name can lead to misinterpretation without understanding what that source confirms.
 
-## 16. Đóng hồ sơ và cải thiện khả năng điều tra
+## 16. Closing the case and improving investigability
 
-Chỉ đóng hồ sơ theo tiêu chí đã xác định: phạm vi đã được đánh giá, tác động cần xử lý đã được xác nhận, phần chưa rõ được ghi minh bạch và công việc tiếp theo có người chịu trách nhiệm.
+Close a case only by defined criteria: scope assessed, required impact addressed, unknowns transparently documented, and follow-up work assigned to owners.
 
-Các cải thiện có thể phát sinh:
+Improvements that may emerge:
 
-| Khoảng trống phát hiện | Hướng cải thiện |
+| Gap discovered | Improvement direction |
 | --- | --- |
-| Không liên kết được thay đổi credential với recovery | Bổ sung operation ID và tham chiếu nhân quả |
-| Không biết chính sách tại lúc quyết định | Lưu phiên bản và decision reference |
-| Lẫn “đã yêu cầu” với “đã có hiệu lực” | Tách sự kiện và định nghĩa kết quả rõ ràng |
-| Kho audit chậm nhưng không có tín hiệu | Theo dõi độ trễ, tồn đọng và khoảng trống vận chuyển |
-| Actor chưa xác minh bị ghi như chủ tài khoản | Tách claimant, authenticated actor và subject |
-| Hỗ trợ đọc được quá nhiều bằng chứng | Thu hẹp quyền và cung cấp bản hiển thị giảm dữ liệu |
-| Bản xuất điều tra bị lưu rải rác | Quản lý artifact, truy cập, thời hạn và việc xóa bản sao |
+| Unable to link credential changes to recovery | Add operation IDs and causal references |
+| Unknown policy at decision time | Store policy versions and decision references |
+| Confusing "requested" with "effective" | Separate events and define clear outcomes |
+| Audit store lagging without signals | Monitor latency, backlogs, and transport gaps |
+| Unverified actor recorded as account owner | Separate claimant, authenticated actor, and subject |
+| Support able to read excessive evidence | Narrow permissions and provide data-minimized views |
+| Investigation exports scattered | Manage artifacts, access, expiration, and copy deletion |
 
-Không tự xóa bằng chứng chỉ vì hồ sơ được đóng. Áp dụng vòng đời lưu giữ, hạn chế truy cập và cơ chế giữ lại được cấp quyền nếu có. Cũng không giữ mọi dữ liệu vô thời hạn chỉ vì có thể hữu ích về sau.
+Do not automatically delete evidence simply because the case closed. Apply retention lifecycles, access restrictions, and authorized preservation holds if applicable. Also do not keep all data indefinitely merely because it might be useful later.
 
-Một quy trình điều tra audit tốt giúp truy ra tác động thực tế, giữ rõ mức chắc chắn của từng kết luận và bảo vệ người dùng trong suốt quá trình xử lý. Giá trị của nó nằm ở khả năng nối các quyết định và bằng chứng thành một lịch sử có thể kiểm chứng, thay vì chỉ tập hợp nhiều dòng log.
+A sound audit investigation workflow traces actual impact, keeps the certainty level of each finding clear, and protects users throughout handling. Its value lies in connecting decisions and evidence into a verifiable history, rather than merely collecting numerous log lines.

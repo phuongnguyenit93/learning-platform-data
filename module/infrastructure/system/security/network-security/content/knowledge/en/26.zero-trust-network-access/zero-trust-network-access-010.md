@@ -1,12 +1,12 @@
-# Bảo vệ tài nguyên quản trị trong Zero Trust Network Access
+# Protecting Administrative Resources in Zero Trust Network Access
 
-## 1. Vì sao tài nguyên quản trị phải được bảo vệ khác biệt?
+## 1. Why Administrative Resources Must Be Protected Differently
 
-Trong hệ thống doanh nghiệp, một nhân viên có thể dùng trình duyệt truy cập trang nội bộ để xử lý công việc, nhưng một người quản trị lại có thể dùng **SSH**, **Remote Desktop Protocol (RDP)**, **Kubernetes API**, **cloud console**, bảng điều khiển firewall, hệ thống DNS, PKI hay backup để thay đổi cách cả hạ tầng hoạt động. Khi tài nguyên quản trị bị xâm nhập, tác động không chỉ là lộ một dữ liệu đơn lẻ: kẻ tấn công có thể tạo tài khoản đặc quyền, sửa chính sách mạng, lấy khóa ký, thay đổi route hoặc vô hiệu hóa giám sát.
+In an enterprise, a regular employee uses a browser to open an internal web page for daily work, whereas an administrator uses **SSH**, **Remote Desktop Protocol (RDP)**, the **Kubernetes API**, **cloud consoles**, firewall management UIs, DNS, PKI, or backup systems to alter how the entire infrastructure operates. When an administrative resource is compromised, impact extends well beyond leaking one dataset: an attacker can mint privileged accounts, rewrite network policies, steal signing keys, alter routing, or disable monitoring.
 
-**Zero Trust Network Access (ZTNA)** tiếp cận bài toán bằng nguyên tắc: **không cấp niềm tin lâu dài chỉ vì người dùng đang ở mạng nội bộ, đã kết nối VPN hoặc có địa chỉ IP cho phép**. Mỗi yêu cầu quản trị phải dựa trên **danh tính, thiết bị, ngữ cảnh, quyền đối với đúng tài nguyên và tín hiệu rủi ro**; được thực thi tại một điểm kiểm soát mà người dùng không thể đi vòng.
+**Zero Trust Network Access (ZTNA)** tackles this through a clear principle: **never grant standing trust solely because a user sits on the internal network, connected via VPN, or holds an allowlisted IP**. Every administrative request must evaluate **identity, device posture, context, exact resource entitlement, and risk signals**, enforced at a control point callers cannot bypass.
 
-Một mô hình yếu thường là:
+A weak traditional pattern looks like:
 
 ~~~text
 Administrator --VPN--> entire management subnet
@@ -17,79 +17,79 @@ Administrator --VPN--> entire management subnet
                         +-- Secrets and backup management
 ~~~
 
-Ở mô hình đó, VPN có thể bảo vệ kênh đến mạng doanh nghiệp, nhưng sau khi kết nối, **quyền kết nối ngang** có thể quá rộng và khó phân biệt hành động hợp lệ với lạm dụng. Mô hình ZTNA tốt hơn phải giới hạn **đúng người, đúng thiết bị, đúng thời gian, đúng hệ thống, đúng thao tác**, và duy trì tính sẵn sàng của đường khôi phục khẩn cấp.
+In that setup, the VPN secures the tunnel into the corporate network, yet post-connection **lateral reachability** stays overly broad and hard to separate from misuse. A sound ZTNA design restricts **exact person, exact device, exact window, exact target, and exact operation**, while keeping audited emergency recovery available.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện và phân loại các **tài sản quản trị trọng yếu** thuộc network/cloud/container infrastructure.
-2. Giải thích **control plane, management plane, data plane** và vùng tin cậy của đường quản trị.
-3. Áp dụng mô hình **Policy Decision Point (PDP), Policy Enforcement Point (PEP)** và signals liên tục của ZTNA.
-4. Phối hợp **phishing-resistant MFA**, device posture, conditional access, just-in-time access, PAM/PIM và least privilege.
-5. Thiết kế đường SSH/RDP, cloud console, Kubernetes API và thiết bị mạng **không lộ trực tiếp Internet** khi không cần.
-6. Phân biệt **network reachability, authentication, authorization, approval và audit**.
-7. Bảo vệ non-human identities, automation và các kênh quản trị ngoài băng.
-8. Xây quy trình **break-glass/recovery** không biến tài khoản khẩn cấp thành ngoại lệ luôn được mở rộng.
-9. Thiết kế **allow/deny tests**, theo dõi phiên và phản ứng sự cố khi nghi ngờ credential/device compromise.
-10. Triển khai theo từng giai đoạn có rollback, giảm rủi ro tự khóa đội vận hành khỏi hệ thống.
+1. Identify and classify **critical administrative assets** across network, cloud, and container infrastructure.
+2. Explain **control plane, management plane, data plane**, and trust boundaries along administrative paths.
+3. Apply the ZTNA **Policy Decision Point (PDP), Policy Enforcement Point (PEP)**, and continuous signal model.
+4. Combine **phishing-resistant MFA**, device posture, conditional access, Just-in-Time access, PAM/PIM, and least privilege.
+5. Architect SSH/RDP, cloud consoles, Kubernetes APIs, and network gear **without unnecessary direct Internet exposure**.
+6. Separate **network reachability, authentication, authorization, approvals, and auditing**.
+7. Secure non-human identities, automation pipelines, and out-of-band management channels.
+8. Design **break-glass/recovery** procedures without turning emergency accounts into permanently open backdoors.
+9. Build **allow/deny test suites**, session monitoring, and incident response playbooks for suspected credential/device compromise.
+10. Roll out changes in phases with safe rollbacks so operations teams never lock themselves out.
 
-Chủ đề nằm trong chương **Zero Trust Network Access** của module **SECURITY_NETWORK_SECURITY**: kết hợp phân đoạn, firewall, VPN, IDS/IPS, DNS, TLS/PKI, xác thực kết nối và bảo mật mạng cloud để hạn chế **quyền điều khiển hệ thống qua mặt phẳng quản trị**.
+This topic sits in the **Zero Trust Network Access** chapter of **SECURITY_NETWORK_SECURITY**, integrating segmentation, firewalls, VPNs, IDS/IPS, DNS, TLS/PKI, connection authentication, and cloud network security to constrain **privileged control across the management plane**.
 
-> **Giới hạn thực hành:** địa chỉ và tên miền ở ví dụ là địa chỉ giả lập; lệnh được phân loại rõ thành **chỉ đọc** hoặc **cấu hình minh họa**. Không thử đăng nhập vào tài nguyên, rà quét management ports, sửa IAM/firewall hay bật/tắt MFA ngoài hệ thống và thẩm quyền được giao. Các thay đổi trên quản trị từ xa phải có đường khôi phục được kiểm thử.
+> **Lab safety scope:** Addresses and domains in examples are synthetic; commands are explicitly labeled **read-only** or **illustrative config**. Never attempt unauthorized logins, management-port scanning, IAM/firewall edits, or MFA toggles outside explicitly authorized test systems. Remote management changes always require tested recovery paths.
 
-## 2. Định nghĩa và phân loại tài nguyên quản trị
+## 2. Defining and Classifying Administrative Resources
 
-**Tài nguyên quản trị** là giao diện, API, hệ thống, credential hoặc dịch vụ cho phép quan sát hay thay đổi trạng thái hạ tầng, chính sách truy cập, cấu hình bảo mật hoặc dữ liệu vận hành có quyền cao.
+**Administrative resources** include any UI, API, system, credential, or service capable of viewing or modifying infrastructure state, access policies, security settings, or high-privilege operational data.
 
-| Nhóm | Ví dụ | Hậu quả nếu lộ đặc quyền |
+| Category | Examples | Consequence If Privileged Access Leaks |
 |---|---|---|
-| **Máy chủ/hệ điều hành** | SSH, RDP, Windows Admin Center, WinRM, remote shell | Chạy lệnh, thay binary, lấy secrets, pivot |
-| **Kubernetes/container platform** | kube-apiserver, cluster admin, kubelet, runtime socket, GitOps | Tạo Pod đặc quyền, đọc Secrets, thay NetworkPolicy |
-| **Cloud control plane** | AWS/Azure/GCP consoles/APIs, IAM, organization policies | Tạo public exposure, thay IAM, xóa logs, lấy snapshots |
-| **Thiết bị mạng** | Firewall, router, switch, SD-WAN, VPN concentrator, Wi-Fi controller | Đổi ACL/routes, điều hướng lưu lượng, tắt inspection |
-| **Identity/trust infrastructure** | IdP, directory, SSO, MFA admin, CA/PKI, HSM/KMS | Phát identity/credential giả, phá chuỗi xác thực |
-| **DNS/secret infrastructure** | DNS control panel, Vault/secrets manager, certificate automation | Chuyển đích lưu lượng, lộ token/private key |
-| **Dữ liệu/backup** | Database admin, object storage admin, backup console, DR orchestration | Lộ/sửa dữ liệu, phá khả năng phục hồi |
-| **Ảo hóa/ngoài băng** | Hypervisor console, BMC/IPMI/Redfish, serial console | Chiếm quyền dưới OS, thay firmware hoặc boot |
-| **DevOps/observability** | CI/CD runners, deployment tokens, SIEM/EDR admin, logging config | Đưa mã độc vào supply chain, xóa bằng chứng |
-| **Network/security policy** | Security groups, NSG, transit gateway, network ACLs, WAF rules | Mở đường bypass, tạo lateral movement |
+| **Servers / OS** | SSH, RDP, Windows Admin Center, WinRM, remote shells | Execute commands, swap binaries, steal secrets, pivot |
+| **Kubernetes / containers** | `kube-apiserver`, cluster admin, kubelet, runtime sockets, GitOps | Launch privileged Pods, read Secrets, alter NetworkPolicies |
+| **Cloud control plane** | AWS/Azure/GCP consoles & APIs, IAM, org policies | Expose public endpoints, alter IAM, delete logs, take snapshots |
+| **Network gear** | Firewalls, routers, switches, SD-WAN, VPN concentrators, Wi-Fi controllers | Alter ACLs/routes, hijack traffic, disable inspection |
+| **Identity / trust infra** | IdP, directories, SSO, MFA admin, CA/PKI, HSM/KMS | Mint rogue identities/certs, subvert authentication |
+| **DNS / secrets infra** | DNS control panels, Vault/secrets managers, cert automation | Redirect traffic, leak tokens or private keys |
+| **Data / backups** | DB admin, object storage admin, backup consoles, DR orchestration | Steal/alter data, destroy recovery capability |
+| **Virtualization / OOB** | Hypervisor consoles, BMC/IPMI/Redfish, serial consoles | Take control below OS, reflash firmware or alter boot |
+| **DevOps / observability** | CI/CD runners, deploy tokens, SIEM/EDR admin, log configs | Poison supply chain, erase forensic evidence |
+| **Network / security policy** | Security groups, NSGs, transit gateways, NACLs, WAF rules | Open bypasses, permit lateral movement |
 
-**Không phải mọi đường quản trị đều là một cổng TCP/22 hoặc 3389.** Có những quyền nguy hiểm được thực thi qua web/API, automation token hoặc quyền điều hành **control plane** của cloud provider. Đổi cổng SSH/RDP hay đặt tên subnet `management-private` không tự bảo vệ những đường đó.
+**Not all management paths live on TCP/22 or 3389.** High-impact privileges travel through web portals, REST APIs, automation tokens, and cloud **control planes**. Moving SSH ports or naming a subnet `management-private` does not protect those paths.
 
-### 2.1. Nhóm theo mức tác động
+### 2.1. Impact-Based Tiering
 
-Một phân loại thực dụng:
+A practical tiering example:
 
-- **Tier 0 / quyền gốc:** IdP/SSO administration, CA/KMS, directory administrators, root cloud org, secrets root, hypervisor/BMC và hệ thống quản trị nền tảng quyết định danh tính/quyền của tất cả các tầng.
-- **Tier 1 / hạ tầng sản xuất:** cluster admins, network firewall controllers, production databases, deployment controls và security monitoring có quyền rộng.
-- **Tier 2 / quản trị ứng dụng:** service deployment trong một namespace, non-production admin, dashboard vận hành giới hạn.
+- **Tier 0 / root control:** IdP/SSO administration, CA/KMS, directory admins, root cloud orgs, secrets root stores, hypervisors/BMCs, and foundational platforms governing identity/privileges for every lower tier.
+- **Tier 1 / production infrastructure:** cluster admins, firewall controllers, production databases, deployment controls, and broad security tooling.
+- **Tier 2 / application operations:** single-namespace deploys, non-prod admin, scoped operational dashboards.
 
-Đây chỉ là **ví dụ phân tầng theo rủi ro**, không phải tiêu chuẩn tier áp dụng đồng nhất ở mọi tổ chức. Điểm quan trọng là: **không để một credential hoặc thiết bị ở tầng ít tin cậy hơn tự do quản trị tầng trọng yếu hơn**.
+This is a **risk-tiering example**, not a mandatory cross-industry standard. The principle holds universally: **never let lower-trust credentials or endpoints administer higher-criticality tiers directly**.
 
-### 2.2. Tài sản có tính “quyền dẫn xuất”
+### 2.2. Assets Carrying “Derived Privileges”
 
-Một hệ thống không trực tiếp mang tên “admin” vẫn có thể cho phép **quyền quản trị gián tiếp**, ví dụ:
+Systems without “admin” in their name can still confer **indirect administrative control**, such as:
 
-- Repository/pipeline có thể deploy IAM role đặc quyền.
-- Kubernetes Pod có thể mount runtime socket để điều khiển node.
-- Backup service có thể phục hồi/sửa image hệ thống trọng yếu.
-- DNS admin có thể đổi domain dùng cho SSO hoặc PKI validation.
-- Cloud automation runner có quyền thay route/firewall.
+- Repositories/pipelines able to deploy privileged IAM roles.
+- Kubernetes Pods able to mount container runtime sockets and take over nodes.
+- Backup tools capable of restoring or modifying critical system images.
+- DNS admins capable of redirecting domains used for SSO or PKI validation.
+- Cloud automation runners permitted to rewrite routes or firewalls.
 
-Vì vậy asset inventory phải mô hình hóa **quan hệ ai có thể cấp quyền cho ai**, không chỉ liệt kê URL quản trị.
+Asset inventories must map **who-can-grant-rights-to-whom graphs**, not merely a list of admin URLs.
 
-## 3. Control plane, management plane và data plane
+## 3. Control Plane, Management Plane, and Data Plane
 
-| Plane | Công việc điển hình | Ví dụ | Kiểm soát |
+| Plane | Typical Function | Examples | Controls |
 |---|---|---|---|
-| **Data plane** | Xử lý lưu lượng/nghiệp vụ thật | Web API, packet forwarding, database queries | WAF, L7 authz, segmentation, TLS |
-| **Control plane** | Định nghĩa desired state, cấp policy/route | Kubernetes API, cloud control APIs, SDN controller | Strong authn, PIM, RBAC, approval, audit |
-| **Management plane** | Quản trị, chẩn đoán, cập nhật, phục hồi | SSH/RDP, out-of-band console, monitoring/backup admin | ZTNA, PAM, PAW, isolation, session evidence |
+| **Data plane** | Handles live business/application traffic | Web APIs, packet forwarding, DB queries | WAF, L7 authZ, segmentation, TLS |
+| **Control plane** | Defines desired state, distributes policies/routes | Kubernetes API, cloud control APIs, SDN controllers | Strong authN, PIM, RBAC, approvals, audit |
+| **Management plane** | Administers, diagnoses, patches, recovers | SSH/RDP, OOB consoles, monitoring/backup admin | ZTNA, PAM, PAW, isolation, session evidence |
 
-Các khái niệm **có thể giao nhau**. Cloud console vừa là giao diện quản trị vừa là control plane. Kubernetes API là control plane nhưng cũng là tài nguyên quản trị. Không cần ép mỗi hệ thống thuộc đúng một nhãn; cần xác định **những thao tác có tác động điều khiển** và cách hạn chế quyền.
+These planes **overlap in practice**. A cloud console acts as both management UI and control plane; Kubernetes API is both control plane and an administrative target. Rather than arguing labels, identify **every control-bearing operation** and constrain it tightly.
 
-### 3.1. Kiến trúc truy cập theo quyết định và thực thi
+### 3.1. Decision and Enforcement Access Architecture
 
 ~~~mermaid
 flowchart LR
@@ -105,20 +105,20 @@ flowchart LR
     PEP --> LOG
 ~~~
 
-Mô hình trên minh họa **luồng quyết định logic**, không hàm ý mọi sản phẩm ZTNA đều có cùng portal, client agent hoặc cú pháp policy. Một số giải pháp đưa PEP vào application proxy, identity-aware gateway, service connector hoặc native IAM control của cloud.
+This models **logical decision flows** without implying uniform portals, agents, or policy syntax across ZTNA products. Solutions place PEPs inside app proxies, identity-aware gateways, connectors, or native cloud IAM controls.
 
-### 3.2. PDP và PEP làm gì?
+### 3.2. What PDP and PEP Do
 
-**PDP** tập hợp policy và ngữ cảnh (identity, MFA, device posture, sensitivity, approval, location/risk, time) để quyết định một yêu cầu có đủ điều kiện không. **PEP** phải thực thi quyết định trên đường truy cập tới tài nguyên: chỉ tạo/cho phép kênh và hành động phù hợp, giám sát hoặc ngắt khi chính sách yêu cầu.
+The **PDP** combines policy with context (identity, MFA, device posture, sensitivity, approvals, location/risk, time) to authorize or deny requests. The **PEP** enforces that decision inline on the path to the resource—permitting only approved channels/actions, monitoring activity, and terminating sessions when required.
 
-**Policy trong dashboard mà đường SSH/RDP vẫn mở trực tiếp ngoài PEP thì không phải enforcement hoàn chỉnh.** Cần chặn bypass ở firewall, private routing, identity/API policy và quyền trên endpoint, rồi kiểm thử từ nguồn không qua ZTNA.
+**Policies sitting in a dashboard while SSH/RDP stays directly reachable around the PEP provide incomplete enforcement.** Lock bypasses at firewalls, private routes, identity/API policies, and host rules, then verify from non-ZTNA sources.
 
-### 3.3. Session không phải quyền vĩnh viễn
+### 3.3. Sessions Are Never Permanent Rights
 
-Một quyết định cho phép có thể giới hạn:
+An allowed grant can constrain:
 
 ~~~text
-Subject: alice-admin@example.test (ví dụ)
+Subject: alice-admin@example.test (example)
 Device: managed privileged workstation, EDR healthy
 Resource: prod-db-admin-01
 Protocol: SSH
@@ -129,166 +129,166 @@ Session: auditable, no clipboard/file transfer unless approved
 Reevaluate: posture degradation, identity revocation, expiry
 ~~~
 
-Đây là **mô hình ý định**, không phải policy schema có thể áp dụng nguyên văn. Thời lượng và điều kiện re-evaluation phải phù hợp rủi ro và khả năng kỹ thuật, không mặc định mọi giao thức hỗ trợ ngắt phiên tức thời như nhau.
+This illustrates **policy intent**, not verbatim vendor syntax. Durations and re-evaluation hooks must fit risk and protocol capabilities without promising instant cutoff where transport limits apply.
 
-## 4. ZTNA không phải VPN đổi tên
+## 4. ZTNA Is Not Just a Rebranded VPN
 
-Một VPN site-to-site hoặc remote-access VPN thường xây dựng **kênh mạng** tới tổ chức. ZTNA tập trung vào **quyền đối với tài nguyên cụ thể** và ngữ cảnh từng phiên. Hai cơ chế có thể **kết hợp**, không phải lúc nào cũng thay thế một-một.
+Site-to-site or remote-access VPNs typically establish a **network tunnel** into the organization. ZTNA governs **access to specific resources** based on per-session context. Both frequently **coexist** rather than replacing each other one-for-one.
 
-| Câu hỏi | VPN truyền thống (mẫu tổng quát) | ZTNA theo tài nguyên |
+| Dimension | Traditional VPN (General Pattern) | Resource-Scoped ZTNA |
 |---|---|---|
-| Quyền được cấp | Có thể là một số network prefixes/routes | Một ứng dụng/hostname/port hoặc operation được duyệt |
-| Thiết bị | Có thể có certificate/MFA/posture nếu được cấu hình | Device/risk thường là tín hiệu policy trọng tâm |
-| Xác thực | Khi thiết lập tunnel, có thể thêm điều kiện | Theo ứng dụng/phiên/identity và chính sách |
-| Reachability | Có thể tạo nhiều đường east–west rộng | Giảm bề mặt bằng kết nối chỉ tới đích được duyệt |
-| Lateral movement | Rủi ro nếu routes/ACL quá rộng | Giảm nếu PEP không bị bypass và policies đủ hẹp |
-| Giám sát | Tunnel traffic, VPN auth/session | Quyết định user/device/resource + session telemetry |
+| Granted scope | Often network prefixes/routes | Approved app, hostname, port, or operation |
+| Device posture | Supports certs/MFA/posture if configured | Device/risk signals usually sit central to policy |
+| Authentication | At tunnel setup, optionally layered later | Per-app, per-session, identity- and policy-driven |
+| Reachability | Risks broad east–west network exposure | Minimizes surface by connecting only approved targets |
+| Lateral movement | Higher risk when routes/ACLs run broad | Reduced when PEPs lock bypasses and policies stay narrow |
+| Visibility | Tunnel flows and VPN auth events | User/device/resource verdicts + session telemetry |
 
-**Không mô tả mọi VPN là “không có MFA” hoặc “cho vào toàn bộ LAN”.** Nhiều VPN triển khai certificate, MFA và firewall phân đoạn tốt. Khác biệt cốt lõi là **mô hình cấp quyền và điểm thực thi**, không phải nhãn sản phẩm.
+**Never dismiss all VPNs as lacking MFA or exposing the whole LAN.** Hardened VPNs use certificates, MFA, and segmented firewalls. The real distinction lies in **grant model and enforcement granularity**, not product marketing labels.
 
-### 4.1. Ví dụ hai đường vào
+### 4.1. Contrasting Two Entry Paths
 
 ~~~mermaid
 flowchart TD
-    A["Remote administrator"] --> VPN["VPN / mạng công ty"]
-    VPN -. "Nếu routes rộng + ACL yếu" .-> ALL["Management subnet / nhiều hệ thống"]
+    A["Remote administrator"] --> VPN["VPN / corporate network"]
+    VPN -. "If broad routes + weak ACLs" .-> ALL["Management subnet / many systems"]
     A --> ZTNA["Identity-aware access broker"]
-    ZTNA --> ONE["Chỉ prod-db-admin-01:SSH"]
-    ZTNA -. "Không cấp mạng rộng" .-> BLOCK["Other management endpoints"]
+    ZTNA --> ONE["Only prod-db-admin-01:SSH"]
+    ZTNA -. "No broad network grant" .-> BLOCK["Other management endpoints"]
 ~~~
 
-Mục tiêu không phải cấm mọi IP routing, mà là **không xem VPN connectivity như quyền quản trị**. Dù có VPN, áp dụng **MFA, JIT role, firewall ACLs, server authn/authz và session audit** tại từng đích.
+The goal is not forbidding IP routing, but **never equating VPN connectivity with administrative authorization**. Even alongside a VPN, enforce **MFA, JIT roles, firewall ACLs, target authN/authZ, and session audits**.
 
-## 5. Xác thực danh tính quản trị: ưu tiên chống phishing
+## 5. Authenticating Administrative Identities: Prioritize Phishing Resistance
 
-Quyền quản trị cần được gắn với **danh tính cá nhân có thể truy vết** và cơ chế xác thực phù hợp rủi ro. Các tài khoản dùng chung như `admin`, `root` hoặc `administrator` khiến việc quy trách nhiệm khó hơn, đặc biệt khi mật khẩu được chia sẻ qua ticket hoặc chat.
+Administrative actions must bind to **traceable individual identities** using risk-appropriate authenticators. Shared accounts (`admin`, `root`, `administrator`) erase accountability—especially when passwords pass over tickets or chat.
 
-### 5.1. Những nguyên tắc nền tảng
+### 5.1. Foundational Principles
 
-- **Danh tính cá nhân:** một người dùng danh tính riêng để đề nghị phiên quản trị; quyền được cấp qua role/entitlement có thể thu hồi.
-- **MFA mạnh, chống phishing khi khả thi:** FIDO2/WebAuthn passkeys hoặc security keys được xác thực với đúng origin là ví dụ điển hình. TOTP/OTP vẫn có ích trong một số môi trường nhưng **không có cùng mức chống phishing** nếu người dùng có thể nhập mã vào trang giả.
-- **SSO và identity lifecycle:** joiner/mover/leaver processes; khóa tài khoản ngay khi offboard hoặc phát hiện rủi ro.
-- **Step-up authentication:** với hành động rủi ro cao (thay IAM, xuất khóa, xóa backup, đổi firewall), có thể cần xác thực lại theo chính sách và sản phẩm hỗ trợ.
-- **Đường khôi phục riêng:** IdP outage không nên dẫn đến cả đội mất toàn bộ khả năng khôi phục, nhưng break-glass phải được bảo vệ nghiêm ngặt.
+- **Individual identities:** each operator requests sessions under a personal account whose grants/roles can be cleanly revoked.
+- **Phishing-resistant MFA wherever feasible:** FIDO2/WebAuthn passkeys or hardware security keys bound to exact origins resist credential replay on lookalike sites—unlike TOTP/SMS codes users might type into phishing pages.
+- **SSO and identity lifecycle:** tight joiner/mover/leaver workflows locking accounts immediately on offboarding or threat signals.
+- **Step-up authentication:** high-risk operations (IAM edits, key exports, backup deletions, firewall changes) require fresh verification as supported.
+- **Independent recovery paths:** an IdP outage must not strand operations, yet break-glass accounts demand heavy protection.
 
-### 5.2. Phân biệt đăng nhập và được cấp quyền
+### 5.2. Separating Login from Authorization
 
 ~~~text
-IdP xác nhận:
-  Đây là tài khoản người quản trị thuộc tổ chức.
+IdP verifies:
+  This is an active organizational admin identity.
 
-Device checks xác nhận:
-  Thiết bị đạt điều kiện phù hợp tại thời điểm đánh giá.
+Device checks verify:
+  Workstation satisfies baseline posture at decision time.
 
-PAM/PIM xác nhận:
-  Người này có quyền tạm thời với tài nguyên cụ thể.
+PAM/PIM verifies:
+  Operator holds temporary approval for this specific target.
 
-Target xác nhận:
-  Session/role được phép chạy đúng nhóm lệnh hoặc API.
+Target verifies:
+  Session/role permits exact commands or API calls.
 
-Audit xác nhận:
-  Ai truy cập, điều kiện nào, lúc nào và đã làm gì.
+Audit records:
+  Who entered, under which conditions, when, and what ran.
 ~~~
 
-Một người đăng nhập SSO thành công **không được tự trở thành cloud account owner, Kubernetes cluster-admin hay quản trị firewall**. ZTNA không làm mất nhu cầu kiểm soát **RBAC/ABAC** tại đích.
+Passing SSO **never automatically turns an engineer into a cloud owner, Kubernetes cluster-admin, or firewall admin**. ZTNA does not replace target-native **RBAC/ABAC**.
 
-### 5.3. Quản trị các identity providers cũng là Tier 0
+### 5.3. Securing Identity Providers Is Also Tier 0
 
-Người có quyền sửa authentication policy, đăng ký MFA factors, reset credential hoặc tạo federation trust ở IdP có thể ảnh hưởng quyền vào **mọi tài nguyên đang tin IdP**. Đừng để chính đường quản trị IdP phụ thuộc hoàn toàn vào cấu hình mà một người khác có thể tự thay khi chưa có approval/quorum. Thiết kế tách nhiệm vụ và audit đặc biệt cho **reset MFA, đăng ký thiết bị bảo mật, cấp emergency roles và thay trust federation**.
+Anyone permitted to edit auth policies, enroll MFA factors, reset credentials, or modify federation trusts at the IdP controls access to **every resource trusting that IdP**. Never let IdP administration rely on single-person unreviewed changes. Enforce separation of duties and strict audits on **MFA resets, security-key enrollment, emergency role grants, and federation edits**.
 
-## 6. Device posture và Privileged Access Workstation (PAW)
+## 6. Device Posture and Privileged Access Workstations (PAW)
 
-**Danh tính mạnh không đủ** nếu thiết bị quản trị đã bị nhiễm mã độc. Một tài khoản có FIDO2 MFA vẫn có thể bị chiếm quyền **phiên hợp lệ** bằng malware trên máy đã đăng nhập hoặc bị lạm dụng qua remote assistance. ZTNA cần xét **tư thế bảo mật thiết bị** (*device posture*) và mức độ tin cậy của workstation.
+**Strong identity alone fails** if the admin's endpoint is compromised. Even FIDO2 MFA cannot stop malware running inside an authenticated browser or hijacking active sessions. ZTNA requires verifying **device posture** and endpoint trustworthiness.
 
-### 6.1. Những tín hiệu thường dùng
+### 6.1. Common Posture Signals
 
-| Tín hiệu | Cách diễn giải | Giới hạn cần ghi nhớ |
+| Signal | Interpretation | Key Limitation |
 |---|---|---|
-| Device enrollment/certificate | Thiết bị thuộc inventory quản lý | Không tự chứng minh không bị xâm nhập |
-| EDR/anti-malware health | Agent đang hoạt động và báo trạng thái | Agent có thể bị bypass, mất kết nối hoặc báo trễ |
-| OS/security patch level | Hệ điều hành đáp ứng baseline tối thiểu | Không loại bỏ zero-day |
-| Disk encryption | Giảm rủi ro lộ dữ liệu khi thiết bị mất | Không bảo vệ hoàn toàn phiên đang mở |
-| Screen lock & local privilege | Hạn chế sử dụng trái phép thiết bị | Có thể bị malware vượt qua |
-| MDM/compliance state | Thiết bị tuân thủ một bộ policy | Compliance chỉ là **một tín hiệu** |
-| Hardware-backed key / secure boot | Bổ sung trust cho khóa và đường khởi động theo hỗ trợ | Phụ thuộc implementation và attestation |
-| Network/risk context | Kết nối mới, hành vi bất thường, impossible travel | Geolocation/IP có thể sai do VPN/NAT |
+| Device enrollment / certificate | Hardware belongs to managed inventory | Does not prove endpoint is malware-free |
+| EDR / anti-malware health | Agent runs and reports telemetry | Agents can be bypassed, disconnected, or delayed |
+| OS / patch level | Meets minimum security patch baseline | Zero-days remain possible |
+| Disk encryption | Protects stored secrets if lost/stolen | Does not protect unlocked active sessions |
+| Screen lock & local privileges | Limits unauthorized local use | Bypassable by active malware |
+| MDM / compliance state | Device passes policy bundle checks | Compliance is only **one signal** |
+| Hardware-backed keys / Secure Boot | Anchors platform keys and boot integrity | Depends on hardware/attestation support |
+| Network / risk context | Unfamiliar connections, anomalies, impossible travel | Geo-IP/NAT frequently introduce noise |
 
-**Không xem posture là chứng minh thiết bị sạch tuyệt đối.** Đó là đánh giá rủi ro có điều kiện; cần log provenance, freshness, tamper resistance và mô hình xử lý khi tín hiệu stale.
+**Never treat posture as absolute proof of a clean machine.** It is a bounded risk signal requiring provenance, freshness, tamper resistance, and stale-signal rules.
 
-### 6.2. PAW giảm giao thoa giữa duyệt web và quản trị
+### 6.2. PAWs Isolate Everyday Browsing from Administration
 
-**Privileged Access Workstation (PAW)** là thiết bị/môi trường dành cho thao tác đặc quyền, được harden và giới hạn ứng dụng/đường truy cập. Ý định:
+A **Privileged Access Workstation (PAW)** is a hardened endpoint/workspace dedicated solely to privileged operations:
 
-- Không dùng cùng profile/browser session để duyệt Internet không tin cậy và quản trị Tier 0.
-- Chỉ cài công cụ cần thiết, hạn chế local admin, bảo vệ secrets và clipboard theo risk.
-- Không cho máy không được quản lý truy cập thẳng BMC, firewall admin hoặc production SSH.
-- Có EDR, patching, secure boot, encryption và kiểm soát thiết bị ngoại vi phù hợp.
-- Tách credentials, sessions và audit của môi trường quản trị với công việc hằng ngày.
+- Never mix untrusted web browsing or email with Tier 0 administration in the same profile/device.
+- Install minimal tools, strip local admin rights, and protect secrets/clipboards per risk policy.
+- Block unmanaged devices from touching BMCs, firewall admins, or production SSH.
+- Enforce EDR, patching, Secure Boot, disk encryption, and peripheral restrictions.
+- Isolate administrative credentials, sessions, and audit trails from routine work.
 
-PAW có thể là workstation chuyên dụng, virtualized secure workspace hoặc giải pháp tương đương theo threat model; **tên “PAW” không tự tạo bảo mật** nếu nó dùng chung credential, thiếu quản lý thiết bị hoặc vẫn mở Internet rộng.
+Whether physical hardware or locked-down VDI, **calling a VM a “PAW” adds zero security** if credentials are shared, device posture goes unchecked, or full Internet browsing remains open.
 
-### 6.3. Chuyển trạng thái khi posture xấu
+### 6.3. Responding When Posture Degrades
 
 ~~~mermaid
 flowchart TD
-    START["User yêu cầu phiên admin"] --> CHECK{"Identity/MFA và device posture hợp lệ?"}
-    CHECK -- "Không" --> NO["Từ chối hoặc remediation route"]
-    CHECK -- "Có" --> JIT["Kiểm tra quyền JIT/approval"]
-    JIT --> PEP["Mở phiên resource-scoped"]
-    PEP --> RECHECK{"Có thay đổi risk/posture/session TTL?"}
-    RECHECK -- "Có" --> REVOKE["Re-evaluate / revoke theo khả năng kỹ thuật"]
-    RECHECK -- "Không" --> MON["Giám sát phiên"]
+    START["User requests admin session"] --> CHECK{"Valid identity/MFA and posture?"}
+    CHECK -- "No" --> NO["Deny or remediation path"]
+    CHECK -- "Yes" --> JIT["Check JIT entitlement/approval"]
+    JIT --> PEP["Open resource-scoped session"]
+    PEP --> RECHECK{"Risk/posture shift or TTL expired?"}
+    RECHECK -- "Yes" --> REVOKE["Re-evaluate / revoke per technical capability"]
+    RECHECK -- "No" --> MON["Monitor session"]
     MON --> RECHECK
 ~~~
 
-**Revoke trong portal không luôn chấm dứt lập tức một SSH shell hoặc RDP session đã thiết lập.** Cần kiểm thử cơ chế session termination, credential TTL, target logout, network enforcement và cache của từng sản phẩm.
+**Revoking in a portal does not automatically drop an already-established SSH shell or RDP session.** Test actual termination hooks, credential TTLs, target logouts, network blocks, and caches on every tool.
 
-## 7. Least privilege, JIT, JEA và quản lý đặc quyền
+## 7. Least Privilege, JIT, JEA, and Privilege Management
 
-**Privileged Access Management (PAM)** thường quản lý các tài khoản, credentials, session và thao tác đặc quyền. **Privileged Identity Management (PIM)** tập trung vào vòng đời/activation các vai trò đặc quyền. **Just-in-Time (JIT)** giới hạn thời gian có quyền, còn **Just Enough Administration (JEA)** giới hạn thao tác được thực hiện.
+**Privileged Access Management (PAM)** governs privileged accounts, credentials, sessions, and actions. **Privileged Identity Management (PIM)** manages role activation lifecycles. **Just-in-Time (JIT)** caps *duration*; **Just Enough Administration (JEA)** caps *permitted commands/operations*.
 
-### 7.1. Vì sao quyền thường trực làm tăng rủi ro?
+### 7.1. Why Standing Privileges Amplify Risk
 
-Một tài khoản có quyền `cluster-admin` hoặc sửa IAM production **24/7** vẫn nguy hiểm ngay cả khi hiếm dùng. Nếu token, session hoặc thiết bị bị chiếm lúc không ai quản trị, attacker có thể tận dụng quyền có sẵn mà không cần một bước cấp quyền mới.
+Holding `cluster-admin` or cloud IAM write rights **24/7** creates continuous risk even when rarely exercised. If a token, session, or laptop leaks overnight, attackers immediately inherit standing powers without triggering an activation workflow.
 
-JIT thay bằng quy trình:
+JIT replaces standing access with:
 
-1. Người quản trị gửi yêu cầu cho một **resource/role/action**.
-2. Hệ thống xác minh identity, MFA, device posture, business reason và rủi ro.
-3. Reviewer hoặc chính sách tự động duyệt theo mức nhạy cảm và **separation of duties**.
-4. Broker/PIM cấp quyền tạm thời hoặc session vào đúng target.
-5. Hết TTL, quyền/credential được thu hồi; log và evidence được lưu.
+1. Admin requests access to a **specific resource/role/action**.
+2. System checks identity, MFA, device posture, ticket justification, and risk.
+3. Reviewer or policy approves per sensitivity and **separation of duties**.
+4. Broker/PIM mints time-bounded access or session to that exact target.
+5. At TTL expiry, credentials/rights revoke and evidence logs retain the trail.
 
-### 7.2. Cấp quyền theo thao tác thay vì quyền tổng quát
+### 7.2. Grant by Task Rather Than Blanket Roles
 
-| Nhu cầu | Quyền phù hợp | Tránh |
+| Operational Need | Appropriate Permission | Avoid |
 |---|---|---|
-| Đọc log ứng dụng | `get/list` logs đúng scope | `cluster-admin`, quyền đọc mọi Secret |
-| Restart một Deployment | Patch/rollout đúng namespace/workload khi cho phép | Quyền deploy toàn cluster |
-| Điều tra lỗi firewall | Read-only config/flow logs | Quyền sửa rules toàn bộ thiết bị |
-| Đổi chứng thư một dịch vụ | Quyền quản lý certificate/Secret đã duyệt | Quyền đọc/export toàn bộ PKI private keys |
-| Khôi phục database | Role backup/restore theo quy trình | Tài khoản root DBA luôn trực tuyến |
-| Điều tra cloud incident | Read-only/audit forensic role và JIT escalation | Owner/admin thường trực mọi subscription/account |
+| Read app logs | `get/list` logs in target scope | `cluster-admin` or reading all Secrets |
+| Restart one Deployment | Patch/rollout in exact namespace/workload | Cluster-wide deploy powers |
+| Investigate firewall issue | Read-only config and flow logs | Global rule write rights |
+| Rotate one service cert | Scoped cert/Secret renewal rights | Exporting full PKI private keys |
+| Restore database | Workflow-gated backup/restore role | Permanent always-on root DBA |
+| Cloud incident triage | Read-only forensic role + JIT escalation | Standing owner/admin across all accounts |
 
-**Một quyền “read-only” có thể vẫn nhạy cảm** nếu cho phép đọc Secrets, private keys, customer data hoặc backup snapshots. Cần đánh giá data classification, không chỉ HTTP GET hay tên role.
+**“Read-only” does not mean harmless** when it exposes Secrets, private keys, customer records, or backup snapshots. Classify data exposure, not merely HTTP GET or role names.
 
-### 7.3. Approval không thay cho enforcement
+### 7.3. Approvals Do Not Enforce Themselves
 
-Một ticket đã duyệt chỉ chứng minh **quy trình có quyết định**; nếu PEP/IAM/target không buộc người dùng có đúng role và TTL, người đó vẫn có thể dùng một đường khác. Các yếu tố **approval, identity, resource entitlement, connection enforcement và audit** phải liên kết với cùng một session hoặc change.
+An approved ticket proves **process consent**; if PEPs, IAM, or targets fail to bind the session to that exact role and TTL, users can still act outside scope. Link **approval, identity, resource entitlement, enforcement, and audit** to the same session.
 
-### 7.4. Tách nhiệm vụ cho Tier 0
+### 7.4. Separation of Duties for Tier 0
 
-Ví dụ một kỹ sư có thể **đề xuất** thay đổi IdP trust hoặc CA policy, nhưng người khác phải **duyệt**, và hệ thống thực thi **chỉ phiên role đã duyệt**. Không để một người tự cấp quyền, duyệt chính mình, xóa audit và tạo break-glass credential mà không có kiểm soát bù trừ.
+For instance, one engineer **proposes** an IdP trust or CA policy change, a peer **approves**, and the system grants **only the approved change role for that window**. Never allow one user to grant, self-approve, wipe audit logs, and mint persistent break-glass credentials unchecked.
 
-## 8. Phân đoạn management network và chống bypass PEP
+## 8. Segmenting Management Networks and Stopping PEP Bypasses
 
-Mục tiêu ZTNA là **đúng đích có thể truy cập được khi được cấp quyền**, không phải một đường mặc định vào toàn bộ mạng quản trị.
+ZTNA aims for **authorized targets reachable only when entitled**—never a blanket path into the whole management subnet.
 
-### 8.1. Ba lớp cần phối hợp
+### 8.1. Three Coordinated Layers
 
-1. **Network control:** private subnets/VLAN/VRF, deny inbound mặc định, cloud SG/NSG, ACL, firewall, route tới management network qua gateway.
-2. **Identity/session control:** MFA, device posture, JIT/PAM/PIM, session broker, short-lived credentials.
-3. **Target control:** OS/SSH/RDP settings, local RBAC/sudo/JEA, IAM permissions, API authorization, audit và patch management.
+1. **Network controls:** private subnets/VLANs/VRFs, default-deny inbound, cloud SGs/NSGs, ACLs, firewalls routing management access strictly via gateways.
+2. **Identity/session controls:** MFA, device posture, JIT/PAM/PIM, session brokers, short-lived credentials.
+3. **Target controls:** OS/SSH/RDP hardening, local RBAC/`sudo`/JEA, IAM policies, API authZ, auditing, patching.
 
 ~~~mermaid
 flowchart LR
@@ -302,33 +302,33 @@ flowchart LR
     FW["Cloud/on-prem firewall"] -. "Enforce source/destination" .-> ZTNA
 ~~~
 
-### 8.2. Public IP không phải điều kiện cần cho quản trị
+### 8.2. Public IPs Are Unnecessary for Remote Administration
 
-Một VM không cần public IPv4/IPv6 chỉ để SSH từ xa nếu tổ chức có **ZTNA connector, private relay, cloud-managed session broker, site-to-site link hoặc bastion** phù hợp. Tuy nhiên việc “không có public IP” **không tự đủ**: VPN/peering/transit, misconfigured LB hoặc một compromised Pod cùng VPC vẫn có thể kết nối.
+A VM needs zero public IPv4/IPv6 addresses for SSH when **ZTNA connectors, private relays, cloud session brokers, site-to-site links, or private bastions** exist. Still, “no public IP” **is not enough**: VPNs, peering, transit hubs, rogue LBs, or breached Pods in the same VPC may still reach it.
 
-### 8.3. Source network không phải identity
+### 8.3. Source Network Is Not Identity
 
-Cloud security group chỉ cho phép SSH từ IP của broker giúp giảm surface, nhưng **IP đó không chứng minh quản trị viên nào đã đăng nhập hoặc họ có quyền chạy sudo**. Broker phải liên kết session tới identity mạnh và target tiếp tục enforce role/credentials.
+Allowlisting a broker's IP in a cloud SG reduces exposure, yet **that IP never proves which human logged in or whether they deserve `sudo`**. Brokers must tie sessions to individual identities while targets enforce local roles/credentials.
 
-### 8.4. Kiểm tra đường ngoài dự kiến
+### 8.4. Auditing Unintended Paths
 
-| Đường bypass | Nguy cơ | Kiểm soát |
+| Bypass Vector | Risk | Control |
 |---|---|---|
-| Public SSH/RDP trên NIC phụ | Người dùng vào thẳng không qua broker | Inventory tất cả NIC/public IP/firewall |
-| VPN route đến toàn management CIDR | Có thể lateral movement sau VPN | Destination ACL + app-specific PEP |
-| Jump host có hai NIC | Có thể bridge/proxy qua vùng ít tin cậy | Hardening, egress allowlist, host firewall |
-| Kubernetes Pod hostNetwork/privileged | Có thể tới node/admin endpoints | Admission, CNI/host firewall, identity |
-| Cloud console role thường trực | Vượt ZTNA network gateway qua public cloud API | Native IAM conditional access/PIM |
-| BMC management interface | Bypass OS firewall/hypervisor access control | OOB VRF/VLAN, separate credentials, PEP |
-| DR site mạng quản trị mở rộng | Policy chỉ áp primary region | Kiểm thử tương đương mọi site |
+| Public SSH/RDP on secondary NIC | Direct entry skipping broker | Inventory all NICs, public IPs, firewalls |
+| VPN routes to whole management CIDR | Post-VPN lateral pivot | Destination ACLs + per-resource PEP |
+| Dual-homed jump hosts | Bridging/proxying from lower-trust zones | Hardening, egress allowlists, host firewalls |
+| `hostNetwork`/privileged K8s Pods | Reach node/admin APIs | Admission control, CNI/host firewalls, identity |
+| Standing cloud console roles | Accessing public cloud APIs around network PEPs | Native IAM conditional access/PIM |
+| Exposed BMC interfaces | Bypassing OS firewalls/hypervisors completely | Dedicated OOB VRF/VLAN, separate creds, PEP |
+| Lax DR management policies | Controls applied solely to primary region | Equivalent testing across all sites |
 
-**Điểm kiểm soát phải nằm trên tất cả đường vào thực tế**, kể cả cloud-native APIs và đường cứu hộ. Một policy trong ZTNA portal không thể chặn tài khoản IAM vẫn được đăng nhập trực tiếp vào cloud control plane nếu native IAM không có điều kiện tương ứng.
+**Enforcement must cover every real entry path**, including cloud-native APIs and recovery channels. ZTNA portal rules cannot stop leaked IAM credentials hitting public cloud APIs without native IAM conditions.
 
-## 9. SSH: bảo vệ shell quản trị Linux/Unix
+## 9. SSH: Securing Linux/Unix Administrative Shells
 
-SSH là giao thức bảo vệ kênh truyền và xác thực server/client theo cấu hình. Với tài nguyên quản trị Linux, một thiết kế ZTNA cần bổ sung **session-level authorization, short-lived credentials và phân đoạn**.
+SSH encrypts transport and authenticates servers/clients per config. Zero Trust management adds **session-level authorization, short-lived credentials, and network segmentation**.
 
-### 9.1. Kiến trúc truy cập ưu tiên
+### 9.1. Preferred Access Chain
 
 ~~~text
 Administrator on managed PAW
@@ -339,25 +339,25 @@ Administrator on managed PAW
   -> OS identity / sudo policy / command restrictions
 ~~~
 
-Trên Linux server, broker nên kết nối bằng account/credential có **quyền tối thiểu**; target SSH daemon vẫn cần xác thực server host key, client identity, file permissions và audit. Nếu sản phẩm cung cấp SSH certificate ngắn hạn, phải quản lý **CA signing keys, principal mapping, TTL, revocation và target trust**.
+On Linux targets, brokers should connect under **least-privilege OS accounts** while `sshd` continues checking server host keys, client credentials, permissions, and logs. Short-lived SSH certificates require governing **CA signing keys, principal mappings, TTLs, revocation, and host trust**.
 
-### 9.2. SSH host keys và user keys/certificates
+### 9.2. SSH Host Keys and User Keys/Certificates
 
-| Thành phần | Xác thực điều gì? | Rủi ro nếu thiếu |
+| Component | What It Verifies | Risk If Missing |
 |---|---|---|
-| **Server host key** | Client nhận diện đúng máy đích SSH | MITM/đăng nhập nhầm host |
-| **User public key/certificate** | Server xác minh credential của client | Password spraying/key theft nếu quản lý yếu |
-| **PAM/IdP/broker entitlement** | Account có quyền quản trị target/session không | Một key hợp lệ có thể đi quá nhiều máy |
-| **Sudo/JEA/OS authorization** | Lệnh nào được thực thi sau khi vào máy | SSH thành công thành root toàn hệ thống |
-| **Session audit** | Ai vào, lúc nào, lệnh/hoạt động nào được ghi | Khó điều tra, đặc biệt với shared account |
+| **Server host key** | Client verifies exact destination server | MITM / connecting to spoofed hosts |
+| **User public key / certificate** | Server authenticates client credential | Password spraying / stolen static key reuse |
+| **PAM/IdP/broker entitlement** | Account approved for target/session | Single valid key unlocks excessive hosts |
+| **Sudo / JEA / OS authorization** | Permitted commands post-login | SSH login escalates straight to full root |
+| **Session audit** | Who connected, when, and commands run | Zero forensic attribution, especially on shared accounts |
 
-**Không dùng `StrictHostKeyChecking=no` chỉ để bỏ cảnh báo host key.** Một kết nối ZTNA hợp lệ vẫn cần kiểm tra danh tính host và phát hiện key rotation trái phép.
+**Never set `StrictHostKeyChecking=no` just to silence host-key prompts.** Legitimate ZTNA paths still validate host identities and catch unexpected key changes.
 
-### 9.3. Mẫu cấu hình SSH hardening để review
+### 9.3. Sample SSH Hardening Config for Review
 
 ~~~text
-# MẪU THAM KHẢO cho sshd_config; KHÔNG tự áp dụng trên máy từ xa.
-# Luôn xác minh alternative admin access và rollback trước khi thay đổi.
+# REFERENCE EXAMPLE for sshd_config; DO NOT blindly apply remotely.
+# Always confirm fallback admin access and rollback plans first.
 PermitRootLogin no
 PubkeyAuthentication yes
 PasswordAuthentication no
@@ -366,42 +366,42 @@ X11Forwarding no
 AllowTcpForwarding no
 ~~~
 
-**Các lựa chọn trên không phù hợp mọi môi trường.** Ví dụ bật `PasswordAuthentication no` khi chưa triển khai public-key/certificate login hợp lệ sẽ tự khóa người quản trị; `AllowGroups` sai có thể loại tất cả users; một số automation/tunnel cần TCP forwarding theo thiết kế đã duyệt. Kiểm tra `sshd -T`/config test theo runbook và có **console/out-of-band recovery** trước khi reload dịch vụ.
+**Settings do not apply identically everywhere.** Enabling `PasswordAuthentication no` before working key/cert auth locks admins out; wrong `AllowGroups` locks everyone out; some approved tunnels require TCP forwarding. Test via `sshd -T` with **verified out-of-band/console recovery** before reloading `sshd`.
 
-### 9.4. Vấn đề agent forwarding, file transfer và port forwarding
+### 9.4. Agent Forwarding, File Transfers, and Port Forwarding
 
-SSH hỗ trợ **agent forwarding**, local/remote/dynamic port forwarding, SCP/SFTP. Những khả năng này có thể được dùng hợp lệ, nhưng cũng tạo đường **đi vòng phân đoạn mạng, chuyển file nhạy cảm hoặc lạm dụng SSH agent**. Chỉ bật theo nhu cầu và scope; nếu cần bắt buộc một lệnh, dùng **forced commands, certificate restrictions hoặc broker policy** thích hợp.
+SSH supports **agent forwarding**, local/remote/dynamic port forwarding, and SCP/SFTP. Useful legitimately, yet prime vehicles to **tunnel around segmentation, exfiltrate files, or hijack forwarded agents**. Disable by default and permit strictly as scoped; enforce single commands via **forced commands, cert extensions, or broker controls**.
 
-**Một shell SSH đầy đủ không đồng nghĩa “just enough administration”.** Nếu người dùng có `sudo ALL=(ALL) ALL`, giới hạn cổng ở gateway không ngăn họ thay đổi hệ thống sau khi đăng nhập.
+**A full interactive SSH shell is not “Just Enough Administration”.** With `sudo ALL=(ALL) ALL`, locking gateway ports stops nothing once logged in.
 
-## 10. RDP/Windows và quản trị từ xa có đặc quyền
+## 10. RDP/Windows and Privileged Remote Administration
 
-RDP phục vụ desktop/console remote access trên Windows và một số môi trường khác. Như SSH, RDP dùng authentication/encryption theo cấu hình, nhưng **có đường RDP không có nghĩa được cấp quyền hợp lệ**.
+RDP provides graphical remote access for Windows and similar hosts. Like SSH, RDP enforces transport encryption/auth as configured, yet **network reachability to 3389 never equals authorized administration**.
 
-### 10.1. Các lớp nên phối hợp
+### 10.1. Coordinated Controls
 
-- Hạn chế **direct Internet RDP**; dùng broker/gateway/managed remote access tới đúng máy.
-- Xác minh **server identity/TLS certificate** và cấu hình Network Level Authentication (NLA) theo Windows policy/phiên bản.
-- Bắt buộc đăng nhập bằng account có quyền cụ thể, MFA tại gateway/identity layer và có thể step-up cho tác vụ nhạy cảm.
-- Hạn chế **clipboard, drive redirection, printer/USB, file transfer** theo data classification.
-- Áp dụng **Windows LAPS/managed local admin credentials**, local group policy và JEA/PowerShell remoting delegation phù hợp.
-- Bảo vệ credential delegation, session lock, EDR và remote desktop session logs.
+- Block **direct Internet RDP**; route strictly through authenticated brokers/gateways to approved hosts.
+- Validate **server TLS identity** and require Network Level Authentication (NLA) per Windows policy.
+- Enforce per-user privileged accounts, gateway MFA, and step-up auth for sensitive actions.
+- Restrict **clipboard, drive mapping, printers/USB, and file transfer** by data classification.
+- Enforce **Windows LAPS / managed local admin**, GPOs, and JEA/PowerShell remoting delegation.
+- Monitor credential delegation, session idle locks, EDR, and Windows remote-session event logs.
 
-### 10.2. Khi nào cần privileged desktop?
+### 10.2. Risks of Privileged Jump Desktops
 
-RDP tới một host được ủy quyền có thể cho phép sử dụng **trình quản trị cloud, Active Directory, firewall web console** ngay từ host đó. Đây là **jump path** đặc biệt nhạy cảm: người vận hành có thể đăng nhập qua broker đúng quy trình, sau đó từ máy đích **đi sang những hệ thống khác không qua PEP ban đầu**.
+RDP onto an approved jump host often grants access to **cloud consoles, Active Directory, and firewall UIs**. This **jump path** lets users clear the initial broker properly, then **pivot elsewhere bypassing initial ZTNA policies**.
 
-Phòng vệ gồm **egress restrictions từ jump host, web allowlist, application control, PAW role separation, short-lived credentials, không lưu reusable tokens trên jump host và ghi nhận phiên**. Không sử dụng một jump server dùng chung có quyền truy cập mọi Tier 0 asset chỉ vì thuận tiện.
+Defenses include **jump-host egress restrictions, web allowlists, application control, PAW role separation, short-lived credentials, banning persistent token caches on jump hosts, and full session logging**. Never run one shared jump server touching all Tier 0 assets for convenience.
 
-### 10.3. Khác biệt giữa kết nối và phiên người dùng
+### 10.3. Network Disconnect vs. Windows User Session
 
-Gateway có thể đóng đường mạng nhưng một tài khoản Windows vẫn còn session/token/quyền trong một số tình huống. Cần kiểm tra cách **logoff session, thu hồi role, vô hiệu hóa token và cập nhật endpoint** thực sự hoạt động, thay vì coi kết thúc VPN là đủ.
+Closing a gateway socket can leave a Windows user session, Kerberos ticket, or token alive locally. Verify how **session logoffs, role revocations, token invalidations, and endpoint policies** behave—never equate closing the VPN with ending privileges.
 
-## 11. Kubernetes API và hệ sinh thái container
+## 11. Kubernetes API and Container Platforms
 
-Kubernetes API là control plane trọng yếu. Với đủ quyền, một actor có thể **tạo Pod đặc quyền, thay Service/Ingress/NetworkPolicy, đọc Kubernetes Secrets hoặc sửa RBAC**, từ đó mở đường kiểm soát workloads/nodes.
+The Kubernetes API is a Tier-0/1 control plane. Sufficient rights allow **launching privileged Pods, altering Services/Ingresses/NetworkPolicies, reading Kubernetes Secrets, or editing RBAC**, opening nodes and workloads completely.
 
-### 11.1. Threat model
+### 11.1. Threat Model
 
 ~~~mermaid
 flowchart LR
@@ -413,15 +413,15 @@ flowchart LR
     OTHER["Unapproved network or Pod"] -. "No admin API entitlement" .-> APIS
 ~~~
 
-**Kubernetes NetworkPolicy thông thường kiểm soát Pod traffic theo CNI; nó không tự bảo vệ toàn bộ Kubernetes API server hoặc cloud-managed control plane.** Phải dùng **API endpoint exposure settings, identity provider integration, RBAC, admission policies, audit và network allowlists** theo môi trường.
+**Standard Kubernetes NetworkPolicy filters Pod traffic via CNI; it does not lock down the Kubernetes API server or cloud-managed control planes.** Enforce **API endpoint exposure locks, IdP integration, scoped RBAC, admission policies, audit logging, and network allowlists**.
 
-### 11.2. RBAC chỉ đủ khi phạm vi hẹp
+### 11.2. RBAC Works Only When Narrowly Scoped
 
-Ví dụ role **chỉ đọc pod metadata** ở namespace lab:
+Sample Role granting **read-only Pod metadata** in a lab namespace:
 
 ~~~yaml
-# MẪU KUBERNETES ROLE: tạo/sửa resource nếu kubectl apply.
-# Không triển khai production nếu chưa review, không cấp quyền Secrets.
+# SAMPLE KUBERNETES ROLE: mutates cluster only if applied.
+# Review before production; grants zero Secrets access.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -433,10 +433,10 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Một Role **không cấp quyền cho ai** cho tới khi có RoleBinding thích hợp:
+A Role grants **nothing** until bound by a RoleBinding:
 
 ~~~yaml
-# MẪU LAB: group identity phải được xác nhận đến từ IdP hợp lệ.
+# LAB EXAMPLE: group claim must come from a verified IdP.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -452,26 +452,26 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-**Ranh giới:** `get/list/watch pods` không cho đọc `pods/log`, `secrets` hay `pods/exec` theo ví dụ này. Nhưng **pod metadata cũng có thể nhạy cảm**; đánh giá cụ thể trước khi cấp quyền.
+**Boundary:** `get/list/watch pods` omits `pods/log`, `secrets`, and `pods/exec`. Even so, **Pod metadata can leak environment info**; weigh sensitivity carefully.
 
-### 11.3. Những quyền dễ bị đánh giá thấp
+### 11.3. Commonly Underestimated Kubernetes Permissions
 
-| Quyền Kubernetes | Vì sao có thể nguy hiểm |
+| Kubernetes Permission | Why Dangerous |
 |---|---|
-| `create pods`, `patch deployments` | Có thể chạy code dưới service account/host privileges nếu admission yếu |
-| `get secrets` | Có thể lấy credentials/khóa và pivot |
-| `create/patch rolebindings` | Có thể cấp quyền IAM/RBAC cho chủ thể khác |
-| `pods/exec` | Có thể truy cập môi trường đang chạy, secrets và dữ liệu |
-| `nodes/proxy`, kubelet APIs | Có thể truy cập API/agent ở node theo quyền cụ thể |
-| `impersonate` | Có thể thực hiện thao tác nhân danh chủ thể khác theo phạm vi |
-| `create tokenreviews` và access review APIs | Cần giới hạn theo mục đích; không đồng nghĩa quyền admin |
+| `create pods`, `patch deployments` | Can launch code under privileged service accounts/host settings if admission is weak |
+| `get secrets` | Extracts credentials/keys for lateral movement |
+| `create/patch rolebindings` | Grants IAM/RBAC privileges to self or peers |
+| `pods/exec` | Opens shells inside live workloads with mounted secrets/data |
+| `nodes/proxy`, kubelet APIs | Reaches node-level APIs/agents within granted scope |
+| `impersonate` | Acts as another user/group/SA within policy scope |
+| `create tokenreviews` / access reviews | Scope tightly to purpose; not admin alone, yet sensitive |
 
-Không dùng danh sách này để suy mọi quyền đều dẫn đến toàn quyền. Rủi ro phụ thuộc **admission, PodSecurity, network policy, service account, cluster add-ons và namespace isolation**; cần đánh giá đường leo quyền cụ thể.
+Never claim every verb automatically equals full cluster takeover—actual impact depends on **admission controllers, PodSecurity, network policies, service accounts, add-ons, and isolation**. Trace concrete escalation paths.
 
-### 11.4. Chỉ đọc xác minh người đang có quyền nào
+### 11.4. Read-Only Permission Checks
 
 ~~~bash
-# Chỉ đọc trên cluster lab được phép.
+# Read-only on an authorized lab cluster.
 kubectl config current-context
 kubectl auth can-i --list -n ztna-lab
 kubectl auth can-i get pods -n ztna-lab
@@ -479,51 +479,51 @@ kubectl auth can-i get secrets -n ztna-lab
 kubectl get roles,rolebindings -n ztna-lab
 ~~~
 
-`kubectl auth can-i` kiểm tra **quyền theo Kubernetes authorization** của identity hiện tại (và quyền được cluster cung cấp theo ngữ cảnh). Nó **không chứng minh** thiết bị đã compliant, MFA đã dùng, mạng không có bypass hoặc phiên được duyệt qua PAM. Những yếu tố này phải thu từ các lớp khác.
+`kubectl auth can-i` checks **Kubernetes API authorization** for the current identity. It **proves neither device compliance, MFA, network lockouts, nor PAM approvals**—verify those separately.
 
-### 11.5. Service accounts và automation
+### 11.5. Service Accounts and Automation
 
-Không phát một kubeconfig `cluster-admin` dùng vô hạn cho tất cả pipeline. Tách **CI identities theo repository/environment/action**, quyền chỉ đúng namespace/resource, token TTL/rotation phù hợp, tránh lưu kubeconfig trong image/artifact. Audit quyền `serviceAccountName`, workload identity và quyền đọc secrets.
+Never hand a static `cluster-admin` kubeconfig to all CI pipelines. Scope **CI identities by repository, environment, and action**, bind tightly to exact namespaces/resources, enforce short token TTLs/rotation, and exclude kubeconfigs from images/artifacts. Audit `serviceAccountName`, workload identity trusts, and secret access.
 
-## 12. Cloud management APIs và console
+## 12. Cloud Management APIs and Consoles
 
-Cloud IAM và API quản trị thường **truy cập qua control plane công khai của provider** và không nhất thiết đi qua một private ZTNA gateway do tổ chức vận hành. Vì vậy một kiến trúc ZTNA đúng phải áp thêm **native identity/conditional access, PIM, organization guardrails và audit**.
+Cloud IAM and control-plane APIs typically live on **provider-hosted public endpoints** rather than behind private company ZTNA gateways. Complete ZTNA architectures pair gateway access with **native identity/conditional access, PIM, organization guardrails, and auditing**.
 
-### 12.1. Các lớp kiểm soát cần có
+### 12.1. Essential Control Layers
 
-| Lớp | Mục tiêu | Ví dụ thực hành |
+| Layer | Objective | Practical Examples |
 |---|---|---|
-| **Federated identity** | Đăng nhập cloud bằng identity có lifecycle rõ | SSO, MFA chống phishing, short sessions |
-| **Native IAM** | Cho phép đúng resource/actions | Scoped roles/policies, deny guardrails |
-| **JIT activation** | Giảm đặc quyền thường trực | PIM/PAM workflow, approval, TTL |
-| **Organization boundary** | Giới hạn những hành động không được phép dù role bị mở quá rộng | Org policies/SCP/management groups theo provider |
-| **Resource/network security** | Ngăn public exposure/đường bypass | SG/NSG/firewall, private endpoints, audit |
-| **Detection/audit** | Nhìn được quản trị API changes | Cloud audit logs, identity events, alerts |
+| **Federated identity** | Cloud logins backed by lifecycle-managed IdP | SSO, phishing-resistant MFA, short sessions |
+| **Native IAM** | Exact resource/action permissions | Scoped roles/policies, explicit deny guardrails |
+| **JIT activation** | Eliminate standing privileges | PIM/PAM workflows, approvals, TTLs |
+| **Org boundaries** | Block prohibited actions even on broad roles | Provider org policies / SCPs / management groups |
+| **Resource/network security** | Prevent public exposure and bypass paths | SGs/NSGs/firewalls, private endpoints, audits |
+| **Detection/audit** | Visibility into control-plane mutations | Cloud audit logs, identity alerts |
 
-### 12.2. Một ví dụ quyền “nhìn không đổi” chưa chắc an toàn
+### 12.2. “Read-Only” Permissions Can Still Be Sensitive
 
-Người có quyền list VM instances có thể xem IPs/tags; người có quyền đọc snapshot hoặc Secret có thể lấy dữ liệu thực. Cần phân biệt **read-only metadata, read-only sensitive data và control-plane write actions**. Không tự cấp toàn bộ `*ReadOnlyAccess*` rồi kết luận không có rủi ro tiết lộ thông tin.
+Listing VM instances leaks IPs/tags; reading snapshots or Secrets leaks live data. Separate **metadata reads, sensitive data reads, and control-plane writes**. Never hand out blanket `*ReadOnlyAccess*` assuming zero confidentiality impact.
 
-### 12.3. Những sự kiện phải giám sát đặc biệt
+### 12.3. High-Priority Events to Monitor
 
-- Tạo/sửa service principals, access keys, trust relationships hoặc federation config.
-- Gán owner/administrator role và mở rộng quyền ở organization/subscription/account/project.
-- Tắt audit logs, thay retention, xóa immutable storage/backup policy.
-- Thêm public IP/LB, mở security group/NSG `0.0.0.0/0` hoặc `::/0` cho admin ports.
-- Sửa route để bypass firewall/egress inspection.
-- Export/download secrets, KMS/PKI admin changes và snapshot sharing.
+- Creating/editing service principals, access keys, trust policies, or federation configs.
+- Assigning owner/administrator roles or widening org/subscription/account/project scope.
+- Disabling audit logs, shortening retention, or unlocking immutable storage/backups.
+- Attaching public IPs/LBs or opening `0.0.0.0/0` / `::/0` on management ports.
+- Editing routes to bypass firewall/egress inspection.
+- Exporting Secrets, modifying KMS/PKI admins, or sharing snapshots externally.
 
-**Kết nối an toàn đến console không đủ** khi API credentials đã bị lộ. Tất cả **human và non-human API paths** phải nằm trong chính sách IAM/guardrails, không chỉ portal web.
+**A secured browser console means little if leaked API credentials call cloud APIs directly.** Cover all **human and non-human API paths** with native IAM and org guardrails.
 
-## 13. Thiết bị mạng, hypervisor và hệ thống ngoài băng
+## 13. Network Devices, Hypervisors, and Out-of-Band Systems
 
-Router, firewall, switch, VPN concentrator, wireless controller, hypervisor và **Baseboard Management Controller (BMC)** có khả năng làm thay đổi **luồng kết nối vật lý/ảo hóa** hoặc trạng thái boot của máy. Với tài sản này, **chỉ một thao tác sai** có thể ngắt quản trị từ xa hay mở đường vượt qua segmentation.
+Routers, firewalls, switches, VPN concentrators, wireless controllers, hypervisors, and **Baseboard Management Controllers (BMCs)** reshape **physical/virtual packet paths** or host boot states. One mistake here can sever remote management or drop segmentation.
 
-### 13.1. Management VLAN/VRF và out-of-band
+### 13.1. Management VLANs/VRFs and Out-of-Band
 
 ~~~mermaid
 flowchart TD
-    PAW["PAW được quản lý"] --> PEP["Admin broker / PAM"]
+    PAW["Managed PAW"] --> PEP["Admin broker / PAM"]
     PEP -->|"Authenticated management path"| MGMT["Dedicated management VRF/VLAN"]
     MGMT --> R["Router / firewall admin"]
     MGMT --> H["Hypervisor admin"]
@@ -532,102 +532,102 @@ flowchart TD
     OPS["Emergency site access"] -. "Break-glass, audited" .-> BMC
 ~~~
 
-Một vùng **out-of-band (OOB)** hỗ trợ quản trị khi hệ thống dữ liệu chính gặp lỗi, nhưng vẫn có thể là **một mạng rất nhạy cảm**. Tách OOB khỏi Internet và tenant networks; kiểm soát routing, ACL, firmware, TLS, default credentials, session logs và đường khôi phục.
+An **out-of-band (OOB)** network keeps management reachable when data planes fail, making it **extremely sensitive**. Isolate OOB from the Internet and tenant networks; lock routing, ACLs, firmware, TLS, default passwords, session logs, and physical recovery.
 
-### 13.2. Thiết bị cũ và giao thức quản trị yếu
+### 13.2. Legacy Gear and Weak Management Protocols
 
-Một số thiết bị chỉ hỗ trợ giao thức quản trị cũ, certificate validation hạn chế, hoặc không có MFA native. Có thể cần **secure jump gateway, console server, network isolation và maintenance procedures** làm compensating controls. Không vì thiết bị cũ mà mở Telnet/HTTP plaintext công khai; nếu không thể nâng cấp, giảm nguồn truy cập và lưu bằng chứng/rủi ro chấp nhận có thời hạn.
+Older appliances sometimes rely on outdated protocols, limited TLS validation, or lack native MFA. Layer compensating controls—**hardened jump gateways, serial console servers, tight network isolation, and formal maintenance procedures**. Never expose plaintext Telnet/HTTP publicly out of legacy convenience; minimize allowed sources and maintain time-bounded risk acceptances.
 
-### 13.3. Tránh tự khóa khỏi thiết bị mạng
+### 13.3. Avoiding Locking Yourself Out of Network Gear
 
-Thay ACL cho firewall đang kiểm soát chính đường ZTNA có thể **cắt luôn phiên quản trị và đường rollback**. Các thay đổi nguy hiểm phải có:
+Editing ACLs on the very firewall carrying your ZTNA session can **cut off both management and rollback**. Before risky changes, prepare:
 
-1. Kênh OOB/physical recovery được kiểm tra trước.
-2. Candidate configuration và diff đã review.
-3. Cơ chế **commit-confirmed/timed rollback** nếu thiết bị hỗ trợ.
-4. Kiểm thử đường hợp lệ và đường bị cấm ngay sau thay đổi.
-5. Người giám sát thứ hai hoặc approval khi thay Tier 0 network policy.
+1. Pre-tested OOB or physical recovery channel.
+2. Peer-reviewed candidate config and diff.
+3. **`commit-confirmed` / timed auto-rollback** where supported by firmware.
+4. Immediate allow + deny validation post-change.
+5. Second engineer or peer approval on Tier-0 network edits.
 
-**Commit-confirmed không phổ quát** trên mọi vendor/firmware, nên không dựa vào cú pháp giả định.
+**`commit-confirmed` is not universal** across vendors/firmware; verify exact device behavior rather than assuming syntax.
 
-## 14. PKI, secrets, DNS và backup: nơi đặc quyền có thể lan tỏa
+## 14. PKI, Secrets, DNS, and Backups: Where Privileges Cascade
 
-### 14.1. Hạ tầng định danh và khóa
+### 14.1. Identity and Key Infrastructure
 
-PKI CA, HSM/KMS, vault và certificate automation có thể cấp/truy cập **khóa dùng để xác thực hệ thống khác**. Một người có quyền export CA signing key hoặc cấp chứng thư arbitrary host có thể làm suy yếu mô hình identity của toàn mạng.
+PKI CAs, HSM/KMS platforms, vaults, and cert automation mint credentials trusted across the network. Exporting a CA signing key or issuing arbitrary host certs collapses trust globally.
 
-Kiểm soát đề xuất:
+Recommended controls:
 
-- Tách **CA administrator, certificate requester, certificate approver và key custodian**.
-- Bảo vệ key bằng HSM/KMS hoặc cơ chế tương ứng theo threat model; hạn chế export.
-- JIT role cho key policy changes, CA enrollment policies và trust bundle updates.
-- Logging phát hành/revoke certificate và thay đổi trusted CA.
-- Định kỳ kiểm tra **certificate templates, wildcard issuance và quyền đọc private keys**.
-- Có key compromise/revocation runbook và khả năng phục hồi trust anchors.
+- Separate **CA administrators, certificate requesters, approvers, and key custodians**.
+- Protect keys inside HSM/KMS per threat model; block raw key export.
+- Gate key-policy edits, CA templates, and trust-bundle updates with JIT roles.
+- Log all cert issuance/revocation and CA trust changes.
+- Periodically audit **templates, wildcard certs, and private-key read rights**.
+- Maintain key-compromise revocation runbooks and trust-anchor recovery.
 
-**mTLS không thể giữ vững danh tính** nếu chính CA hoặc quy trình cấp identity đã bị chiếm quyền.
+**mTLS cannot guarantee identity** if the issuing CA or minting pipeline is compromised.
 
-### 14.2. Quản trị DNS và tuyến mạng
+### 14.2. DNS Administration and Traffic Steering
 
-Đổi DNS record cho `login.example.test` hoặc API nội bộ có thể làm người dùng truy cập endpoint khác. DNS admin là quyền có tác động **routing và trust**; cần role hẹp theo zone/record, change review, audit, DNSSEC khi phù hợp và monitoring các record nhạy cảm. DNSSEC xác thực dữ liệu DNS trong mô hình hỗ trợ, **không thay TLS certificate verification hoặc quyền sửa zone**.
+Changing DNS for `login.example.test` or internal APIs hijacks endpoints seamlessly. DNS admin carries **routing and trust impact**: scope roles per zone/record, enforce change reviews and auditing, enable DNSSEC where suitable, and alert on sensitive records. Note DNSSEC validates DNS records where supported—**never replacing TLS cert checks or zone write locks**.
 
-### 14.3. Backup/DR và quyền xóa bằng chứng
+### 14.3. Backups/DR and Destruction of Evidence
 
-Backup consoles có thể phục hồi, xuất hoặc xóa toàn bộ dữ liệu; tài khoản quản trị backup có thể phá kế hoạch khôi phục sau ransomware. Nên áp:
+Backup consoles restore, export, or wipe entire environments—making them prime targets during ransomware attacks. Enforce:
 
-- Phân quyền **backup operator, restore operator, delete/retention administrator** rõ ràng.
-- Immutable/offline/air-gapped copies theo khả năng, retention lock và bảo vệ quyền xóa.
-- JIT + approval hai bên cho destructive operations theo mức rủi ro.
-- MFA/PAW cho backup admin console, audit thay đổi và giám sát thất bại của backup jobs.
-- Định kỳ **thử restore** bằng môi trường tách biệt, kiểm tra RPO/RTO.
+- Separation among **backup operators, restore operators, and delete/retention admins**.
+- Immutable/offline/air-gapped copies where supported, retention locks, and deletion guards.
+- JIT + dual-party approval for destructive operations.
+- MFA/PAW access to backup consoles, audit logging, and backup job failure alerts.
+- Regular isolated **restore drills** validating real RPO/RTO.
 
-**Một bản backup hiện hữu không có nghĩa khả năng khôi phục đã được chứng minh.** ZTNA phải bảo vệ cả **người có quyền phá hoặc làm lệch quá trình khôi phục**.
+**Seeing “backup succeeded” does not prove clean recovery.** ZTNA must also guard **who can delete or corrupt recovery points**.
 
-## 15. Machine identities và automation không có người ngồi trước màn hình
+## 15. Machine Identities and Unattended Automation
 
-Không phải mọi hành động quản trị do con người đăng nhập qua browser. Terraform, GitOps, CI/CD, configuration management, security agents và scheduled jobs thường gọi control APIs bằng **workload identities**.
+Not all admin actions come from humans clicking browsers. Terraform, GitOps, CI/CD, config tools, security agents, and cron jobs call control APIs using **workload identities**.
 
-### 15.1. Nguy cơ với token lâu hạn
+### 15.1. Dangers of Long-Lived Static Tokens
 
-Một token CI có quyền `Administrator` không hết hạn có thể bị lấy từ repository secret, runner logs, máy build hoặc artifact. Nếu đường API cloud/Kubernetes nằm ngoài ZTNA broker cho người dùng, **token đó vẫn có quyền quản trị** dù mọi nhân viên đều bật MFA.
+An unexpired CI `Administrator` token leaked from repo secrets, runner logs, build VMs, or artifacts lets attackers call cloud/Kubernetes APIs **even while every human enforces phishing-resistant MFA**.
 
-Mục tiêu:
+Goals:
 
-- Dùng **workload identity federation hoặc short-lived credentials** khi provider hỗ trợ.
-- Scope theo project/repository/workflow/environment/resource/action.
-- Tách **plan/read** với **apply/write** và prod với staging.
-- Không để untrusted pull request nhận production deploy credential.
-- Bảo vệ runner/agent, artifact, outbound network và secret mounting.
-- Gắn audit identity tới **job ID, commit/revision, actor, approval và target**.
+- Prefer **workload identity federation or short-lived credentials** where supported.
+- Scope trusts to exact project, repo, workflow, branch, environment, resource, and action.
+- Separate **plan/read** from **apply/write**, and staging from production.
+- Never expose production deploy credentials to unreviewed pull requests.
+- Harden runners/agents, artifact stores, outbound egress, and secret mounts.
+- Bind audit trails to **job ID, commit/revision, triggering actor, approval, and target**.
 
-### 15.2. Non-human identities cũng cần ZTNA principles
+### 15.2. Non-Human Identities Still Follow Zero Trust Principles
 
-| Nguyên tắc | Áp dụng cho automation |
+| Principle | Automation Application |
 |---|---|
-| Identity rõ | Service principal/workload identity riêng cho mỗi pipeline có quyền khác nhau |
-| Least privilege | Chỉ actions/resource được duyệt, không cấp `*` vô hạn |
-| Temporal access | Token ngắn hạn, rotation/revocation |
-| Context | Workflow/environment/branch/runner attestation khi được hỗ trợ |
-| Policy enforcement | IAM/admission/API policies, không dựa VPN-only |
-| Audit | Provenance của API calls, build/job ID và change approval |
-| Recovery | Thu hồi token, rotate key, pipeline rollback, forensic evidence |
+| Distinct identity | Dedicated service principal/workload ID per pipeline privilege tier |
+| Least privilege | Exact approved actions/resources; avoid `*` wildcards |
+| Temporal bounds | Short-lived tokens with clean rotation/revocation |
+| Context | Attested workflow, environment, branch, and runner claims where supported |
+| Policy enforcement | IAM, admission, and API rules—never VPN-only assumptions |
+| Audit | Provenance tracing API calls to build/job IDs and approvals |
+| Recovery | Token revocation, key rotation, pipeline rollback, forensics |
 
-### 15.3. Không dùng human session để chạy automation
+### 15.3. Never Run Automation on Human Sessions
 
-Một pipeline không nên giữ refresh token hoặc browser cookie của quản trị viên cá nhân. Nếu nhân viên rời tổ chức hoặc tài khoản bị khóa, pipeline mất ổn định; còn nếu token bị lộ, khó phân biệt hoạt động máy với con người. Sử dụng **machine identity riêng** và có lifecycle owner.
+Pipelines must never embed personal admin refresh tokens or browser cookies. Offboarding the employee breaks production, and leaked tokens blur human vs. machine activity. Provision **dedicated machine identities** with explicit owners.
 
-### 15.4. Token relay và identity federation
+### 15.4. Token Federation Boundaries
 
-Federation có thể xác nhận workload identity từ CI provider, Kubernetes ServiceAccount hoặc identity provider khác. Nhưng phải xác minh **issuer, audience, subject restrictions, token lifetime và trust configuration**; chỉ tin mọi token từ một issuer rộng có thể cấp quyền cho các repository/workflows không được phê duyệt.
+OIDC federation lets cloud/Kubernetes trust CI providers or external IdPs. Lock **issuer, audience, subject filters, token lifetime, and trust conditions**—accepting every token from a broad issuer lets unapproved repos or branches assume production admin roles.
 
-## 16. Session monitoring, audit trail và bảo vệ riêng tư
+## 16. Session Monitoring, Audit Trails, and Privacy
 
-Một hệ thống quản trị an toàn cần **quan sát được quyền đã cấp và hành động đã làm**, không chỉ ghi nhận “login success”.
+Secure administration provides **visibility into granted privileges and executed actions**, not merely “login succeeded”.
 
-### 16.1. Bộ dữ liệu theo phiên
+### 16.1. Session Metadata Bundle
 
 ~~~yaml
-# Mẫu record tổng hợp minh họa; không phải schema của một sản phẩm.
+# Synthetic illustrative record; not a specific vendor schema.
 session_id: pam-lab-session-0001
 time_start_utc: "2026-11-28T06:00:00Z"
 human_identity: admin-lab-01
@@ -646,168 +646,167 @@ artifact_links:
   - restricted-session-audit-reference
 ~~~
 
-Các giá trị ở trên là **giả lập**. Những trường như `device_posture` cần **timestamp, nguồn và TTL freshness**, không chỉ một chuỗi compliant do client tự khai. Không nhúng passwords, token, MFA seed, clipboard chứa dữ liệu khách hàng vào log.
+Values above are **synthetic**. Fields like `device_posture` require **timestamps, trusted sources, and freshness TTLs**, never client-asserted strings. Never log passwords, bearer tokens, MFA seeds, or clipboards carrying customer data.
 
-### 16.2. Ba luồng log phải liên kết
+### 16.2. Three Log Streams That Must Correlate
 
-| Nguồn | Thông tin chính | Điều chưa chứng minh riêng lẻ |
+| Stream | Primary Facts | What It Cannot Prove Alone |
 |---|---|---|
-| **IdP/MFA** | Ai đã đăng nhập, factor/phương thức, sự kiện rủi ro | Quyền nào được thực thi tại target |
-| **ZTNA/PAM/PEP** | Quyết định, tài nguyên, phiên, TTL, approval, device | Lệnh thực tế trên OS nếu không có target logs |
-| **Target/cloud API** | SSH commands/sudo, Windows events, Kubernetes audit, cloud control-plane changes | Người dùng con người nếu chỉ ghi một shared service account |
+| **IdP/MFA** | Who signed in, auth factor/method, risk alerts | What commands or roles ran on target |
+| **ZTNA/PAM/PEP** | Access verdict, target, session, TTL, approval, device | Exact OS commands absent target logs |
+| **Target/Cloud API** | SSH/`sudo` commands, Windows events, K8s/cloud mutations | Individual human if using a shared local account |
 
-Correlate bằng **session ID, trace/request ID, target resource, actor identity và UTC timestamps**. Nếu dùng một shared local admin account trên target, broker cần giữ ánh xạ có kiểm toán từ **human identity → issued/checked-out credential → target session**, đồng thời hướng tới tài khoản cá nhân khi có thể.
+Correlate via **session ID, trace/request ID, target resource, actor identity, and UTC timestamps**. Where shared target accounts remain unavoidable, brokers must keep auditable **human → checked-out credential → target session** mappings while migrating toward personal accounts.
 
-### 16.3. Ghi hình phiên có lợi ích và giới hạn
+### 16.3. Benefits and Limits of Session Recording
 
-Session recording giúp điều tra hoạt động tương tác qua SSH/RDP khi được pháp luật/chính sách cho phép, nhưng không bảo đảm bắt được **mọi tác vụ background, API call từ token hoặc dữ liệu qua đường bypass**. Bản ghi có thể chứa secrets và dữ liệu nhạy cảm, nên phải được mã hóa, phân quyền, lưu theo retention và bảo vệ khỏi sửa/xóa.
+SSH/RDP session capture aids forensics when policy/law permit, yet **misses background tasks, API tokens used outside the terminal, and bypass paths**. Recordings frequently capture passwords or secrets on screen, demanding encryption, strict RBAC, retention limits, and immutability.
 
-### 16.4. Cảnh báo sự kiện rủi ro cao
+### 16.4. High-Risk Alerts Worth Prioritizing
 
-- JIT admin activation trái thời gian làm việc hoặc không có ticket phù hợp.
-- Đăng ký mới MFA factor/security key cho tài khoản Tier 0.
-- Đăng nhập admin từ thiết bị chưa quản lý hoặc posture thay đổi giữa phiên.
-- Tạo API key/role vượt phạm vi, sửa federation hoặc tắt logging.
-- Phiên SSH/RDP cấp cao kéo dài ngoài TTL hoặc sử dụng port forwarding bất thường.
-- Sửa firewall/VPN/route/IdP/PKI để mở đường quản trị ngoài policy.
-- Truy cập BMC/OOB từ mạng không thuộc danh sách nguồn được duyệt.
-- Thay backup retention/immutable settings hoặc xóa recovery points.
+- JIT admin activations off-hours or missing valid change tickets.
+- Enrolling new MFA factors/security keys on Tier-0 accounts.
+- Admin logins from unmanaged devices or mid-session posture drops.
+- Out-of-scope API keys/roles, federation edits, or disabled audit logs.
+- SSH/RDP sessions outliving TTLs or opening unexpected port forwarding.
+- Firewall, VPN, route, IdP, or PKI edits opening non-policy admin paths.
+- BMC/OOB traffic from unauthorized source networks.
+- Backup retention/immutability downgrades or recovery-point deletions.
 
-**Không tự phán đoán malicious chỉ từ một tín hiệu đơn lẻ** như địa lý IP hay giờ truy cập. Kết hợp context, change approval và telemetry của chính tài nguyên.
+**Never judge malicious intent from one standalone signal** like GeoIP or time of day; correlate context, change tickets, and target telemetry.
 
-## 17. Break-glass và đường khôi phục khi IdP/ZTNA gặp sự cố
+## 17. Break-Glass and Recovery When IdP/ZTNA Fails
 
-Đối với management plane, **chính sách từ chối mọi người không có đường cứu hộ** có thể dẫn tới mất khả năng khắc phục sự cố, kể cả khi nguyên nhân chỉ là lỗi IdP/DNS/CA hoặc policy deploy sai. Một thiết kế Zero Trust trưởng thành cần **break-glass có giám sát**.
+For management planes, **strict deny policies with zero recovery escape hatch** risk locking engineers out during IdP, DNS, CA, or bad-policy outages. Mature Zero Trust builds **tightly controlled break-glass paths**.
 
-### 17.1. Đặc điểm tài khoản khẩn cấp an toàn hơn
+### 17.1. Safer Emergency Account Design
 
-- Chỉ sử dụng để **khôi phục hệ thống**, không dùng cho công việc hằng ngày.
-- Số lượng tối thiểu; có owner, người giám sát và quy trình activation rõ.
-- Credentials được bảo vệ bằng vault/HSM/offline secure handling theo nguy cơ; tránh password chung dán trên wiki.
-- **Tách phụ thuộc** khỏi đúng hệ thống đang cần phục hồi ở mức khả thi; ví dụ nếu IdP down, không để mọi đường cứu hộ đều yêu cầu IdP đó.
-- Nếu không thể áp dụng MFA giống tài khoản thường trong một sự cố, phải có **compensating controls** như custody, multi-person approval, restricted source, session recording và immediate alerts.
-- Sau dùng: rotate/reseal credentials, review actions, xác minh không tạo persistence, ghi post-incident report.
+- Reserved solely for **system recovery**, never daily work.
+- Minimal account count with assigned owners, custodians, and clear activation runbooks.
+- Credentials sealed in vaults, HSMs, or secure offline custody—never shared in wikis.
+- **Decoupled dependencies** wherever feasible: if the IdP fails, recovery cannot depend solely on that same IdP.
+- Where standard MFA fails during an outage, enforce **compensating controls**: split custody, dual-person approval, restricted source networks, session recording, and immediate alerts.
+- Post-use: rotate/reseal credentials, audit every action, check for persistence, and file a postmortem.
 
-### 17.2. Break-glass không đồng nghĩa permanent bypass
+### 17.2. Break-Glass Is Not a Permanent Bypass
 
 ~~~mermaid
 flowchart TD
-    OUT["Sự cố mất IdP/ZTNA hoặc mất liên lạc"] --> ACT["Kích hoạt quy trình khẩn cấp được duyệt"]
-    ACT --> VALID["Xác minh danh tính/custody ngoài đường lỗi"]
-    VALID --> OOB["Mở đúng OOB/console recovery path"]
-    OOB --> FIX["Khôi phục policy, mạng hoặc identity"]
-    FIX --> CLOSE["Đóng emergency access + rotate"]
+    OUT["IdP/ZTNA outage or lockout"] --> ACT["Invoke approved emergency workflow"]
+    ACT --> VALID["Verify identity/custody outside broken path"]
+    VALID --> OOB["Open exact OOB/console recovery path"]
+    OOB --> FIX["Restore policy, network, or identity"]
+    FIX --> CLOSE["Close emergency access + rotate"]
     CLOSE --> AUDIT["Independent audit/post-incident review"]
 ~~~
 
-Nếu một tài khoản break-glass luôn có thể đăng nhập cloud/SSH từ Internet mà không có monitoring và có credential dài hạn dễ lấy, đó là **đường tấn công thường trực**, không phải giải pháp tin cậy.
+A break-glass account sitting reachable over Internet SSH/cloud with unmonitored static passwords is an **always-on backdoor**, not resilience.
 
-### 17.3. Diễn tập recovery là bắt buộc
+### 17.3. Mandatory Recovery Drills
 
-Thử ở môi trường được phê duyệt:
+Rehearse in authorized environments:
 
-- IdP và ZTNA broker unavailable;
-- MFA enrollment/service bị gián đoạn;
-- Firewall ACL mới vô tình chặn broker;
-- Cloud IAM policy bị deploy sai;
-- Certificate CA/trust bundle hết hạn hoặc thay đổi lỗi;
-- Thiết bị mạng cần OOB khi data-plane connectivity không hoạt động.
+- IdP and ZTNA broker outages;
+- MFA service interruptions;
+- Firewall ACL edits accidentally blocking the broker;
+- Broken cloud IAM policy deployments;
+- Expired/corrupted CA or trust bundles;
+- Network gear needing OOB recovery during data-plane outages.
 
-**Test kết quả khôi phục và đóng đường cứu hộ**; không chỉ xác nhận “có mật khẩu khẩn cấp trong vault”. Các diễn tập nên tránh làm mất tính sẵn sàng production khi chưa có phương án an toàn.
+**Test actual recovery AND cleanup/closure**—never stop at checking “password still sits in vault”. Schedule drills safely without jeopardizing production availability.
 
-## 18. Threat modeling cho đường quản trị
+## 18. Threat Modeling Administrative Paths
 
-Tài nguyên quản trị thường có **blast radius lớn** vì một account/console có thể thay đổi mạng, IAM, backup hoặc logging. Threat model phải kiểm tra cả **con người, máy quản trị, credential, kết nối, PEP và API path**.
+Administrative systems carry massive **blast radii** since a single compromised console rewrites networks, IAM, backups, and logging. Threat models must cover **operators, endpoints, credentials, transport paths, PEPs, and native APIs**.
 
-### 18.1. Ma trận tài sản, rủi ro, phòng vệ
+### 18.1. Asset, Risk, and Control Matrix
 
-| Tài sản/rủi ro | Con đường tấn công khả dĩ | Kiểm soát chính | Evidence |
+| Asset / Risk | Potential Attack Path | Primary Controls | Evidence |
 |---|---|---|---|
-| **Cloud global admin** bị phishing | Trang SSO giả, session/token theft | Phishing-resistant MFA, conditional access, JIT, token limits | IdP events, role activation logs |
-| **SSH server** lộ Internet | Public IP + SG/firewall mở | Private route/PEP, host key verification, short-lived SSH certs | Effective routes, public exposure, SSH audit |
-| **RDP jump host** bị lạm dụng | Shared credentials, clipboard/drive redirection | Broker, PAW, managed local admin, restriction, recording | PAM session + Windows events |
-| **Kubernetes API** bị takeover | Leaked kubeconfig, broad RBAC, public API | Federated identity, network restrictions, RBAC/admission, audit | API audit, `can-i`, control endpoint settings |
-| **Firewall admin** bị chiếm | Weak device password/legacy management | OOB network, MFA broker, least privilege, config review | Config diff, admin logs, OOB ACL |
-| **BMC/hypervisor** trực tiếp từ user LAN | Management VLAN/VRF không cách ly | Dedicated management network + PEP, firmware hardening | Reachability tests, route/ACL |
-| **PKI signing key** bị export | CA admin scope rộng hoặc vault IAM yếu | Key custody, HSM, role separation, audit | CA/KMS access events |
-| **Backup bị xóa** | Backup admin role thường trực | Immutable retention, JIT destructive approval | Retention policy, delete events |
-| **CI/CD service principal** bị lộ | Long-lived token, untrusted PR runner | Federation, workflow-scoped identity, no prod secrets in forks | Pipeline audit, IAM trust conditions |
-| **ZTNA connector/PEP** bị bypass | NIC/NodePort/alternate route ngoài broker | Network allowlist, route coverage, target RBAC | Negative direct-path tests |
-| **Quyền ở target** rộng hơn ticket | SSH login role có sudo root hoặc cloud IAM wildcard | JEA/sudo restrictions, native IAM least privilege | Permission test, command/API audit |
-| **Thiết bị mất compliance giữa phiên** | Stale posture, active session tồn tại | Re-evaluation, session TTL/revocation, EDR response | Posture timeline, session termination test |
-| **Break-glass bị lạm dụng** | Credential luôn mở, ít audit | Custody, dual control, limited source/alert | Emergency activation records |
-| **DNS/IdP outage** khóa đội vận hành | Phụ thuộc duy nhất vào SSO/broker | OOB recovery, redundancy, rehearsed runbook | Recovery exercise, RTO |
-| **Cross-site DR** nới lỏng policy | Backup site không áp cùng firewall/IAM | Policy-as-code, multi-site regression tests | Effective controls mỗi site |
+| **Cloud global admin** phished | Lookalike SSO portal, token theft | Phishing-resistant MFA, conditional access, JIT, short tokens | IdP logs, role activation events |
+| **SSH server** Internet-exposed | Public IP + open SG/firewall | Private route/PEP, host key checks, short SSH certs | Effective routes, exposure scans, SSH logs |
+| **RDP jump host** abused | Shared creds, clipboard/drive transfer | Broker, PAW, managed local admin, disabled redirection, recording | PAM session + Windows logs |
+| **Kubernetes API** compromised | Leaked kubeconfig, broad RBAC, public endpoint | Federated identity, network locks, RBAC/admission, audits | API audits, `can-i`, endpoint settings |
+| **Firewall admin** hijacked | Weak local password / legacy UI | OOB network, MFA broker, least privilege, config diffs | Config diffs, admin logs, OOB ACLs |
+| **BMC/hypervisor** exposed to user LAN | Unisolated management VLAN/VRF | Dedicated OOB network + PEP, firmware hardening | Reachability checks, routes/ACLs |
+| **PKI signing key** exported | Broad CA admin rights or weak vault IAM | Key custody, HSM, role separation, audits | CA/KMS audit events |
+| **Backups wiped** | Standing backup-admin deletion rights | Immutable retention, JIT destructive approval | Retention locks, deletion events |
+| **CI/CD service principal** leaked | Static tokens, untrusted PR runners | Federation, branch/env scopes, no prod secrets on forks | Pipeline audits, IAM trust policies |
+| **ZTNA connector/PEP** bypassed | Secondary NIC, NodePort, alternate route | Network allowlists, route parity, target RBAC | Negative direct-path tests |
+| **Target privileges** exceed ticket | SSH role grants `sudo` root or wildcard IAM | JEA/`sudo` limits, native IAM least privilege | Permission tests, command/API logs |
+| **Device compliance drops mid-session** | Stale posture, lingering active session | Re-evaluation, TTL/revocation, EDR response | Posture timeline, termination tests |
+| **Break-glass abused** | Always-open credentials, missing alerts | Custody, dual control, narrow source, immediate alerts | Emergency activation audits |
+| **DNS/IdP outage** locks out ops | Single dependency on SSO/broker | Decoupled OOB recovery, HA, drilled runbooks | Recovery exercises, measured RTO |
+| **Cross-site DR** loosens security | Standby lacks primary firewall/IAM parity | Policy-as-code, multi-site regression checks | Effective controls per site |
 
-### 18.2. Sơ đồ đường tấn công và các chốt chặn
+### 18.2. Attack Chain and Control Gates
 
 ~~~mermaid
 flowchart TD
-    ATT["Attacker / compromised endpoint"] --> CRED["Credential hoặc session bị chiếm"]
+    ATT["Attacker / compromised endpoint"] --> CRED["Compromised credential or session"]
     CRED --> MFA{"Phishing-resistant auth / active session policy"}
-    MFA -- "Deny" --> STOP["Không mở phiên mới"]
-    MFA -- "Pass hoặc session đã có" --> PEP{"PEP + posture + JIT"}
+    MFA -- "Deny" --> STOP["Block new session"]
+    MFA -- "Pass or existing session" --> PEP{"PEP + posture + JIT"}
     PEP -- "Deny" --> STOP
     PEP -- "Permit specific target" --> TGT["Management endpoint"]
-    ALT["Direct network path nếu tồn tại"] -. "Bypass PEP" .-> TGT
+    ALT["Direct network path if present"] -. "Bypass PEP" .-> TGT
     TGT --> AUTH{"Native target authorization"}
     AUTH -- "Deny" --> STOP
     AUTH -- "Allow action" --> CTRL["Control-plane change"]
     CTRL --> LOG["Audit + detection + rollback"]
 ~~~
 
-Rủi ro không biến mất khi một chốt kiểm soát hoạt động: session đã cấp có thể bị chiếm, quyền target có thể sai hoặc một đường mạng khác có thể bypass. Do đó nên đánh giá **phòng vệ theo chuỗi** và kiểm thử từng lối vào.
+Risk remains even when one gate holds: valid sessions leak, target permissions drift, or alternate paths bypass the PEP. Evaluate **the full defense chain** across every entry point.
 
-### 18.3. Đánh giá theo khả năng tác động
+### 18.3. Impact-Driven Prioritization
 
-Khi ưu tiên triển khai, cân nhắc:
+When prioritizing hardening:
 
-- **Impact:** quyền sửa IAM/PKI/router/backup có thể ảnh hưởng bao nhiêu tài sản?
-- **Exposure:** management endpoint có public listener, VPN-only, private PEP hay OOB?
-- **Credential lifetime:** session/bearer token/SSH key có thể dùng bao lâu?
-- **Lateral path:** một máy bị chiếm có gọi tiếp management plane khác không?
-- **Detectability:** có logs/response owners và rollback không?
-- **Recoverability:** mất IdP/PEP thì tổ chức phục hồi ra sao?
+- **Impact:** how many assets break if IAM/PKI/routers/backups are tampered?
+- **Exposure:** public listener, VPN-only, private PEP, or isolated OOB?
+- **Credential lifetime:** how long do sessions, bearer tokens, or SSH keys survive?
+- **Lateral paths:** can one breached admin target pivot into another management plane?
+- **Detectability:** are logs, alert owners, and rollback steps ready?
+- **Recoverability:** how does operations recover if IdP/PEP goes offline?
 
-Không dùng một điểm số tổng hợp duy nhất để bỏ qua một rủi ro nghiêm trọng như **CA key export không được kiểm toán** hoặc **Tier 0 console public**.
+Never let an aggregate score mask single catastrophic gaps like **unaudited CA key export** or **Internet-exposed Tier-0 consoles**.
 
-## 19. Quan sát cấu hình bằng lệnh chỉ đọc
+## 19. Read-Only Configuration Inspection
 
-Các lệnh sau chỉ phục vụ **thiết bị/cluster/account lab được quản lý hoặc được phép kiểm tra**. Không quét các IP hoặc dải port bên ngoài. Các API read operations có thể trả dữ liệu nhạy cảm; hạn chế quyền và redaction khi chia sẻ evidence.
+Commands below apply strictly to **authorized labs, devices, clusters, and accounts**. Never scan external IPs or unapproved ranges. Read operations can expose sensitive configs; safeguard and redact evidence when sharing.
 
-### 19.1. Kiểm tra listener và route trên Linux lab
+### 19.1. Checking Listeners and Routes on Linux Labs
 
 ~~~bash
-# Chạy trên Linux server/lab được cấp quyền.
-# Các lệnh chỉ xem cấu hình mạng/socket, không sửa firewall.
+# Run solely on authorized Linux labs/servers.
+# Inspects sockets/routes read-only; modifies no firewall rules.
 ip -br address
 ip route show
 ip -6 route show
 ss -lnt
 
-# Xem process/bind port có thể cần quyền quản trị và phải được cho phép.
+# Showing owning processes requires elevated privileges when authorized.
 sudo ss -lntp
 ~~~
 
-Nếu SSH lắng nghe `0.0.0.0:22` hoặc `[::]:22`, đó là **bind trên các interfaces của host**, chưa đủ kết luận Internet có thể kết nối. Cần xem **public IP, cloud route, SG/NSG/host firewall và đường tới target**.
+Seeing SSH bound to `0.0.0.0:22` or `[::]:22` means **local interface wildcard binding**, not proof of Internet reachability. Also check **public IPs, cloud routes, SGs/NSGs/host firewalls, and upstream paths**.
 
-### 19.2. Quan sát cấu hình SSH mà không thay đổi trạng thái
+### 19.2. Inspecting SSH Config Without Altering State
 
 ~~~bash
-# Trên lab host có OpenSSH server và được quyền quan sát.
+# On an authorized OpenSSH lab host.
 sudo sshd -T
 
-# Xem fingerprint public host key theo đường file của host lab.
-# Ví dụ này có thể cần quyền đọc; KHÔNG xuất private host key.
+# View public host-key fingerprint; NEVER export private host keys.
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ~~~
 
-`sshd -T` hiển thị effective configuration tổng quát; những rule `Match` có thể phụ thuộc user/host/source và tham số `-C` của phiên bản OpenSSH. Không dùng một output làm bằng chứng mọi account có cùng chính sách. **Không xuất `/etc/ssh/ssh_host_*_key` private keys** vào ticket hoặc log.
+`sshd -T` prints global effective defaults; `Match` blocks vary by user/host/source (`-C`). Never assume every user shares identical SSH restrictions. **Never paste `/etc/ssh/ssh_host_*_key` private keys** into tickets or logs.
 
-### 19.3. Kiểm tra khả năng của identity Kubernetes
+### 19.3. Checking Kubernetes Identity Permissions
 
 ~~~bash
-# Chỉ đọc trên Kubernetes cluster lab.
+# Read-only on authorized Kubernetes lab clusters.
 kubectl config current-context
 kubectl auth can-i --list -n ztna-lab
 kubectl auth can-i get pods -n ztna-lab
@@ -816,24 +815,24 @@ kubectl auth can-i get secrets -n ztna-lab
 kubectl get rolebindings,roles -n ztna-lab
 ~~~
 
-Đọc kết quả `kubectl auth can-i` **không nên thay cho kiểm tra actual API endpoint exposure, MFA, session source, admission controls hoặc impersonation rights**. Một account không thể đọc Secrets trực tiếp vẫn có thể có quyền deploy một Pod với khả năng đọc dữ liệu nếu admission và service account controls yếu.
+Never treat `kubectl auth can-i` as proof of **API network isolation, MFA, device posture, admission rules, or impersonation safety**. An account blocked from `get secrets` directly can still read secrets by deploying a Pod if admission/SA permissions stay weak.
 
-### 19.4. Kiểm tra một SSH endpoint được phê duyệt
+### 19.4. Probing an Authorized SSH Lab Endpoint
 
 ~~~bash
-# Chỉ thử trên một host lab đã được cấp quyền.
-# Không nhập mật khẩu trên host không được xác minh.
+# Target solely authorized lab hosts.
+# Never enter passwords on unverified hosts.
 ssh -o BatchMode=yes \
     -o ConnectTimeout=5 \
     -o StrictHostKeyChecking=yes \
     admin-readonly@ssh.lab.example.test "id"
 ~~~
 
-Lệnh mở một SSH session thật để thực hiện `id`, nên **không thuộc nhóm chỉ đọc về mạng thuần túy**, dù command trên target chỉ truy vấn identity. Nó có thể thất bại do thiếu key hoặc known_hosts; **không tắt host key checking để làm test vượt qua**. Nếu lab chưa thiết lập DNS/account/key được phê duyệt, chỉ dùng dữ liệu cấu hình và reachability analysis.
+Because this establishes a live SSH session executing `id`, it is **not purely passive network inspection**, even though `id` only reads identity. Failures can come from missing keys or `known_hosts`—**never disable host-key checking to force a test green**. Where DNS/accounts/keys are absent, rely on config and reachability analysis.
 
-### 19.5. Read-only inventory của cloud management surfaces
+### 19.5. Read-Only Cloud Management Surface Inventory
 
-Trên cloud, không có một lệnh chung portable cho AWS/Azure/GCP. Để đánh giá bằng API có quyền, cần thu:
+Cloud platforms lack one portable CLI across AWS/Azure/GCP. Through authorized read-only APIs, collect:
 
 ~~~text
 Cloud account/project/subscription scope
@@ -848,62 +847,62 @@ Cloud audit logs, retention and alerting status
 Emergency users and recovery paths (metadata only)
 ~~~
 
-Không trích nguyên **access keys, client secrets, refresh tokens hoặc private key material** để “chứng minh đã kiểm toán”. Dùng metadata/credential identifiers, age/owner và audit events.
+Never dump raw **access keys, client secrets, refresh tokens, or private keys** “as audit proof”—record metadata IDs, ages, owners, and audit trails.
 
-### 19.6. Không chạy network scanners bừa bãi
+### 19.6. Avoid Indiscriminate Network Scanning
 
-Khi muốn chứng minh “SSH/RDP không phơi Internet”, **inventory + effective route/firewall analysis** là bằng chứng nền tảng. Một phép kết nối giới hạn từ nguồn Internet test do tổ chức sở hữu có thể bổ sung, nhưng không chạy scan hàng loạt lên public IP hoặc đối tác khi chưa được phê duyệt. Không coi một timeout là bằng chứng tuyệt đối do target có thể tắt hoặc kiểm tra sai đường.
+To verify “no Internet-facing SSH/RDP”, **inventories + effective route/firewall analyses** serve as baseline proof. Bounded checks from organization-owned test hosts can validate findings—never scan broad public or partner ranges without approval. Never trust a timeout alone when targets may be shut down or routed wrongly.
 
-## 20. Ma trận kiểm thử bảo vệ tài nguyên quản trị
+## 20. Administrative Resource Protection Test Matrix
 
-Mỗi test cần ghi **source identity, device identity, resource, protocol/action, conditions, enforcement point và expected result**. Đặc biệt với test DENY, phải có **positive control** và evidence từ đúng lớp thay vì chỉ quan sát timeout.
+Document **source identity, device identity, target resource, protocol/action, conditions, enforcement point, and expected outcome** per test. Every DENY check needs a **positive control** and layer-specific evidence rather than relying solely on timeouts.
 
-| Test ID | Chính sách cần chứng minh | Cách thử trong lab được phép | PASS khi |
+| Test ID | Policy to Verify | Authorized Lab Method | PASS Criteria |
 |---|---|---|---|
-| **INV-01** | Inventory đầy đủ management entry points | So cloud, SSH/RDP, OOB, K8s, network device inventory | Không có endpoint ngoài owner/policy |
-| **INV-02** | Không có public management port ngoài phê duyệt | Effective route, NIC, listener, firewall review | Không có Internet direct path sai policy |
-| **ID-01** | Người quản trị được xác thực danh tính riêng | IdP log và login flow lab | Phân biệt từng human actor |
-| **ID-02** | MFA chống phishing được dùng ở Tier 0 | Verify IdP authentication method từ sự kiện test | Factor/method thỏa policy |
-| **ID-03** | Account đã thu hồi không đăng nhập mới | Test disabled lab identity | Không có session mới |
-| **DEV-01** | Thiết bị chưa quản lý không vào admin app | Request từ unmanaged test device | PDP/PEP từ chối |
-| **DEV-02** | Posture không đạt ngăn mở phiên | Simulate noncompliance được phê duyệt | PEP deny hoặc remediation route |
-| **DEV-03** | Posture degrade trong phiên được xử lý | Diễn tập TTL/recheck trong lab | Re-evaluate/revoke theo capability và policy |
-| **JIT-01** | Không có standing admin access | Kiểm tra entitlement trước activation | Không thực hiện admin actions |
-| **JIT-02** | JIT quyền đúng target/action | Activate role có approval và test | Chỉ đúng resource/action được phép |
-| **JIT-03** | Quyền hết hạn được thu hồi | Test sau TTL theo phiên lab | Không cấp phiên mới; existing session theo policy |
-| **JIT-04** | Tách người yêu cầu và người duyệt | Review approval workflow | Không tự duyệt trường hợp yêu cầu dual control |
-| **SSH-01** | Không có direct-to-SSH bypass | Test network path ngoài broker có phép | Bị chặn tại network control |
-| **SSH-02** | SSH host identity được xác minh | Kiểm tra host key fingerprint/cert | Không bỏ qua host key verification |
-| **SSH-03** | Role quản trị OS có phạm vi giới hạn | Test approved read-only command | Không có `sudo`/shell quyền vượt role |
-| **SSH-04** | Port/agent forwarding không vượt scope | Review policy và controlled lab tunnel behavior | Không tạo đường lateral ngoài approval |
-| **RDP-01** | Direct RDP public bị chặn | Review LB/firewall/source test | Chỉ broker/đường được duyệt |
-| **RDP-02** | RDP session data redirection đúng policy | Test clipboard/drive theo môi trường test | Không copy tài liệu nhạy cảm sai quyền |
-| **K8S-01** | Kubernetes admin API chỉ có authorized identities | RBAC + endpoint exposure review | Unapproved actor bị deny |
-| **K8S-02** | Không dùng cluster-admin ngoài nhu cầu | `kubectl auth can-i` và role audit | Namespace-admin không leo quyền |
-| **CLOUD-01** | Cloud IAM admin actions cần điều kiện | Test lab role activation/missing MFA | Unapproved action bị native IAM từ chối |
-| **CLOUD-02** | Nonhuman token không có wildcard write | Audit service principal trust/action scope | Chỉ pipeline và resource được duyệt |
-| **NET-01** | Firewall/network device admin path chỉ từ broker | Review ACL/VRF/source tests | Guest/VPN không tự tới console |
-| **OOB-01** | OOB recovery không public ngoài quyền | Network inventory/ACL test | BMC/console không reachable từ Internet |
-| **PKI-01** | CA/KMS key operations cần quyền tách biệt | Role/audit review, test non-export | Unapproved principal không export/change key |
-| **BKP-01** | Destructive backup operations có bảo vệ | Test policy trên backup lab | Không xóa/đổi retention không đủ approval |
-| **BYPASS-01** | Alternate NIC/IPv6 không vượt PEP | IPv4/IPv6 effective path review | Không có secondary entry point ngoài policy |
-| **BYPASS-02** | VPN không mở full management CIDR | VPN routes/ACL + negative test | Chỉ designated assets/ports |
-| **BYPASS-03** | Jump host không tạo unrestricted pivot | Egress policy/route inspection | Không proxy tiếp tới mọi privileged assets |
-| **AUD-01** | Session gắn với người thật | IdP→PAM→target events correlation | Actor/session/target/action truy vết |
-| **AUD-02** | Log không thể bị user admin dễ dàng xóa | Separation/storage/immutability review | Audit controls hoạt động |
-| **BRK-01** | Break-glass dùng được khi IdP lỗi | Recovery simulation có quyền | Khôi phục đúng RTO |
-| **BRK-02** | Emergency credential được đóng sau dùng | Review rotation/alerts/ticket | Không còn phiên/quyền khẩn cấp thừa |
-| **DR-01** | Failover không mở management path | So chính sách primary/DR và test | Deny/allow parity, không tự public |
+| **INV-01** | Complete inventory of management endpoints | Reconcile cloud, SSH/RDP, OOB, K8s, network inventories | Zero unowned or unlisted endpoints |
+| **INV-02** | Zero unapproved public management ports | Inspect effective routes, NICs, listeners, firewalls | Zero unintended Internet direct paths |
+| **ID-01** | Admins authenticate individually | Review IdP logs and lab logins | Every human action resolves to an individual |
+| **ID-02** | Phishing-resistant MFA enforced on Tier 0 | Inspect auth method claims on test logins | Factor/method satisfies policy |
+| **ID-03** | Disabled/revoked accounts cannot open sessions | Test disabled lab account | Zero new sessions issued |
+| **DEV-01** | Unmanaged devices blocked from admin apps | Request from unmanaged test endpoint | Denied by PDP/PEP |
+| **DEV-02** | Noncompliant posture blocks sessions | Approved noncompliance simulation | PEP denies or forces remediation |
+| **DEV-03** | Mid-session posture drop handled | Lab TTL/recheck drill | Re-evaluated/revoked per product capability & policy |
+| **JIT-01** | Zero standing admin privileges | Check rights prior to activation | Admin mutations blocked |
+| **JIT-02** | JIT scopes strictly to target/action | Activate approved role and verify | Only approved resource/action works |
+| **JIT-03** | Expired JIT rights revoked | Test past lab TTL | New sessions denied; open ones follow policy |
+| **JIT-04** | Requester separated from approver | Review approval workflows | Self-approval blocked where dual control applies |
+| **SSH-01** | No direct-to-SSH bypass around broker | Test non-broker network path | Blocked at network controls |
+| **SSH-02** | SSH host identity verified | Verify host-key fingerprint/cert | Host-key verification never bypassed |
+| **SSH-03** | OS admin role narrowly scoped | Run allowed read-only vs. forbidden commands | No excessive `sudo`/shell escalation |
+| **SSH-04** | Port/agent forwarding constrained | Review configs and bounded lab tunnel tests | No unauthorized lateral tunneling |
+| **RDP-01** | Public direct RDP blocked | Inspect LBs/firewalls/source probes | Accessible strictly via broker/approved path |
+| **RDP-02** | Session data redirection enforced | Test clipboard/drive rules in lab | Sensitive data stays inside policy bounds |
+| **K8S-01** | K8s admin API restricted to authorized callers | Review RBAC + API endpoint exposure | Unapproved callers denied |
+| **K8S-02** | Avoid unnecessary `cluster-admin` | Audit `kubectl auth can-i` and roles | Namespace admins cannot escalate cluster-wide |
+| **CLOUD-01** | Cloud IAM admin calls require conditions | Test lab role activation without MFA | Unapproved mutations denied natively |
+| **CLOUD-02** | Non-human tokens lack wildcard write | Audit service-principal trusts/actions | Strictly scoped to target pipeline/resource |
+| **NET-01** | Firewall/network UI reachable only via broker | Audit ACLs/VRFs and source probes | Guests/VPN users cannot reach consoles directly |
+| **OOB-01** | OOB recovery isolated from Internet | Network inventory + ACL verification | BMC/console unreachable externally |
+| **PKI-01** | CA/KMS operations separated by role | Audit roles and non-export tests | Unapproved callers cannot export/edit keys |
+| **BKP-01** | Destructive backup edits gated | Test policy in backup lab | Deletions/retention drops blocked lacking approvals |
+| **BYPASS-01** | Secondary NICs/IPv6 do not bypass PEP | Dual-stack effective path checks | Zero unintended secondary entry paths |
+| **BYPASS-02** | VPN does not open whole management CIDR | Check VPN routes/ACLs + negative probes | Reachable strictly to designated targets/ports |
+| **BYPASS-03** | Jump hosts block arbitrary pivoting | Inspect jump egress policies/routes | Cannot proxy arbitrarily to privileged tiers |
+| **AUD-01** | Sessions trace back to humans | Correlate IdP → PAM → target logs | Actor, session, target, and action fully traceable |
+| **AUD-02** | Admins cannot trivially delete audit logs | Review separation/storage/immutability | Audit tampering blocked |
+| **BRK-01** | Break-glass functions during IdP failure | Authorized recovery drill | Recovery succeeds within RTO |
+| **BRK-02** | Emergency credentials resealed post-use | Check rotation, alerts, tickets | Zero lingering emergency sessions/rights |
+| **DR-01** | Standby failover preserves lockdowns | Compare primary/DR policies and test | Allow/deny parity maintained; no public leak |
 
-### 20.1. Kết quả PASS / FAIL / INCONCLUSIVE
+### 20.1. Interpreting PASS / FAIL / INCONCLUSIVE
 
-- **PASS:** chứng minh *request hợp lệ được xử lý đúng* và *request không hợp lệ bị chính sách dự định từ chối*, cùng resource/actor/policy revision, trạng thái device và evidence.
-- **FAIL:** có một đường quản trị trái phép thành công, privileged role được cấp vượt scope/TTL hoặc không có bằng chứng đáng tin về identity.
-- **INCONCLUSIVE:** target tắt, DNS lỗi, sai địa chỉ/source, không có logs, device/posture chưa được xác minh, hoặc test bị firewall chặn **trước điểm PEP mà bài test muốn đánh giá**.
+- **PASS:** *valid requests succeed* and *invalid requests fail at the intended policy control*, documented with resource, actor, policy revision, device state, and logs.
+- **FAIL:** an unauthorized management path works, privileges exceed scope/TTL, or identity attribution fails.
+- **INCONCLUSIVE:** target offline, broken DNS, wrong test source, missing logs, unverified posture, or blocked by an upstream firewall **before reaching the PEP under evaluation**.
 
-**Ví dụ:** SSH timeout từ Internet không đủ kết luận “ZTNA policy hoạt động”. Nếu firewalld đã drop traffic trước broker hoặc server không chạy, phép thử không chứng minh việc **ZTNA PEP từ chối một người dùng không có quyền**. Cần một test khác tại đúng PEP.
+**Example:** Timing out on SSH from the Internet does not prove “ZTNA authN passed”. If an outer firewall dropped packets before the broker or `sshd` stopped, the test never evaluated **whether the ZTNA PEP rejected an unentitled caller**. Test directly against the PEP.
 
-### 20.2. Mẫu bằng chứng cho một phép thử
+### 20.2. Sample Evidence Record
 
 ~~~yaml
 test_id: JIT-SSH-DENY-LAB-01
@@ -934,23 +933,23 @@ evidence:
 result: pending-execution
 ~~~
 
-Không ghi password, bearer token, MFA seed, private key hoặc bản ghi dữ liệu khách hàng trong hồ sơ test. Đây là **mẫu dự kiến**, không phải bằng chứng thực thi.
+Never record passwords, bearer tokens, MFA seeds, private keys, or customer payloads in test logs. This is an **intended template**, not executed evidence.
 
-## 21. Case study 1 — VPN hợp lệ nhưng quản trị firewall bị lạm dụng
+## 21. Case Study 1 — Legitimate VPN Yet Exposed Firewall Administration
 
-### 21.1. Bối cảnh giả định
+### 21.1. Hypothetical Context
 
-Một doanh nghiệp cho đội kỹ thuật kết nối VPN để hỗ trợ từ xa. Người dùng có MFA VPN; sau khi vào tunnel, firewall cho phép các client trong VPN subnet tới toàn bộ **management VLAN** trên SSH, HTTPS và RDP. Một kỹ sư dùng chung local admin account của firewall và một hệ thống monitoring.
+An enterprise gives engineers remote VPN access with MFA. Once inside the tunnel, firewall rules route the entire VPN subnet to the whole **management VLAN** across SSH, HTTPS, and RDP. Engineers also share one local firewall admin account and a monitoring host.
 
-Trong diễn tập được cấp phép, một laptop quản trị bị coi là không đáng tin cậy (posture fail) vẫn có thể đi qua VPN đến giao diện quản lý firewall vì **chính sách VPN chỉ xác minh tại kết nối tunnel**, còn đường management chưa có broker/resource-level policy.
+During an authorized drill, an unhealthy laptop (failing posture) still reaches the firewall admin UI over VPN because **VPN policy checked auth only at tunnel connect**, while management lacked per-resource broker policies.
 
-**Tình huống giả định này không khẳng định VPN/MFA luôn yếu.** Điểm sai là **scope route và quyền sau khi VPN kết nối** không đủ hẹp.
+**This scenario does not argue VPNs/MFA are inherently weak.** The flaw was overly broad **post-VPN routing and privileges**.
 
-### 21.2. Con đường rủi ro
+### 21.2. Risk Path
 
 ~~~mermaid
 flowchart LR
-    LAP["Laptop đã có VPN"] --> VPN["VPN authenticated"]
+    LAP["VPN-connected laptop"] --> VPN["VPN authenticated"]
     VPN --> CIDR["Full management subnet route"]
     CIDR --> FW["Firewall admin UI"]
     CIDR --> BMC["BMC console"]
@@ -958,85 +957,85 @@ flowchart LR
     PAM["No resource JIT/target audit"] -. "Management gap" .-> CIDR
 ~~~
 
-### 21.3. Sai lệch và lớp bảo vệ cần bổ sung
+### 21.3. Gaps and Controls Needed
 
-| Sai lệch | Tác động | Biện pháp |
+| Gap | Impact | Control |
 |---|---|---|
-| VPN client có route tới cả VLAN | Mở lateral movement tới nhiều assets | ACL từ đúng broker tới đúng target |
-| User có quyền admin thường trực | Tài khoản bị chiếm có thể sửa config | JIT role + approval và timeout |
-| Local account dùng chung | Không truy vết được actor thực | Personal identities hoặc PAM credential mapping |
-| Không kiểm tra device posture | Thiết bị nguy cơ cao vẫn dùng quyền | Managed PAW + conditional access |
-| Không có log tại thiết bị | Khó kiểm tra thay đổi policy | Device config audit, central logs, session ID |
-| BMC chung VLAN với SSH | Một client VPN có thể gọi console thấp hơn OS | Dedicated OOB segmentation |
+| VPN routes to whole VLAN | Exposes lateral reach across assets | Firewall ACLs solely from broker to target |
+| Standing admin roles | Compromised accounts modify configs immediately | JIT roles + approvals + timeouts |
+| Shared local admin account | Eliminates individual accountability | Personal accounts or PAM credential mapping |
+| Missing device posture checks | Compromised laptops keep admin power | Managed PAW + conditional access |
+| Missing device audit logs | Obscures policy tampering | Config audit, central logs, session IDs |
+| BMC sharing VLAN with SSH | VPN clients reach below-OS consoles | Dedicated OOB segmentation |
 
-### 21.4. Phương án thay đổi
+### 21.4. Migration Steps
 
-1. Inventory toàn bộ assets trên management VLAN, các đường truy cập cloud/VPN/peering và users.
-2. Phân loại Tier 0/1/2, tách VLAN/VRF/OOB theo rủi ro.
-3. Thiết lập resource-specific PEP/broker và native endpoint RBAC.
-4. Chuyển khỏi shared local admin khi có thể, dùng PIM/PAM và MFA/PAW.
-5. Giới hạn firewall: chỉ designated broker source tới target ports, không để VPN user subnet gọi trực tiếp.
-6. Đảm bảo console recovery ngoài đường đang bị thay đổi, có rollback.
-7. Canary cho một nhóm admins/thiết bị, đo operational latency/SLO và test các luồng bị cấm.
-8. Thu hồi quyền cũ, tắt direct routes còn thừa, theo dõi session/ACL logs.
+1. Inventory every management-VLAN asset, cloud/VPN/peering path, and user.
+2. Tier Tier 0/1/2 systems, separating VLANs/VRFs/OOB by risk.
+3. Deploy resource-specific PEP/brokers alongside native endpoint RBAC.
+4. Retire shared local accounts via PIM/PAM and MFA/PAW.
+5. Lock firewalls strictly to designated broker → target ports, blocking direct VPN subnets.
+6. Verify independent out-of-band console recovery with rollback before cutting over.
+7. Canary with a subset of admins/devices, measuring latency/SLOs and testing negative paths.
+8. Revoke old access, delete leftover direct routes, and monitor session/ACL telemetry.
 
-### 21.5. Before/after matrix
+### 21.5. Before/After Matrix
 
-| Luồng | Trước (giả định) | Sau (mục tiêu cần kiểm chứng) |
+| Flow | Before (Hypothetical) | After (Target to Verify) |
 |---|---|---|
-| Approved PAW → broker → firewall admin | Có thể truy cập | ALLOW với MFA + JIT + audit |
-| User VPN → firewall admin direct | Có thể truy cập | DENY |
-| Unmanaged laptop → broker | Có thể không được xét posture | DENY/remediation |
-| Approved user → BMC ngoài scope | Có thể truy cập | DENY |
-| Emergency OOB recovery | Chưa được kiểm thử | AVAILABLE với break-glass controls |
+| Approved PAW → broker → firewall admin | Reachable | ALLOW with MFA + JIT + audit |
+| Direct VPN user → firewall admin | Reachable | DENY |
+| Unmanaged laptop → broker | Unchecked posture | DENY / remediation |
+| Approved admin → out-of-scope BMC | Reachable | DENY |
+| Emergency OOB recovery | Untested | AVAILABLE under break-glass controls |
 
-**Bài học:** tunnel authentication là một lớp quan trọng nhưng **không tự phân quyền mọi tài nguyên sau tunnel**. ZTNA bảo vệ management plane khi có **enforcement tại từng tài nguyên và đóng các tuyến bypass**.
+**Lesson:** Tunnel authentication matters, yet **never authorizes every destination beyond the tunnel**. ZTNA shields management planes only with **per-resource enforcement and closed bypasses**.
 
-## 22. Case study 2 — Con người bị khóa, pipeline vẫn có cloud admin token
+## 22. Case Study 2 — Humans Locked Down While CI Holds Cloud Admin Tokens
 
-### 22.1. Bối cảnh giả định
+### 22.1. Hypothetical Context
 
-Một nhóm cloud đã triển khai phishing-resistant MFA, PAW và JIT approval cho **đăng nhập console bằng người dùng**. Tuy nhiên deployment pipeline vẫn giữ một service principal token dài hạn, cho phép sửa cloud IAM và security groups. Pipeline được cấu hình để mọi job từ một repository có quyền truy cập secret này, kể cả những nhánh chưa được review.
+A cloud team rolls out phishing-resistant MFA, PAWs, and JIT approvals for **human console logins**. Yet their deployment pipeline retains a long-lived service-principal token able to rewrite cloud IAM and security groups—accessible to every job in a repo, including unreviewed branches.
 
-Một contributor không có cloud admin entitlement có thể đưa một thay đổi hạ tầng vào quy trình CI trong lab; runner sẽ dùng **machine credential có quyền quá rộng** để gọi API. Dù họ không hề đăng nhập cloud console và không có phishing-resistant MFA của admin, **control plane vẫn nhận request được ký bằng machine credential**.
+An unentitled contributor in a lab could edit infrastructure code inside CI; the runner calls cloud APIs using that **over-privileged machine credential**. Despite zero human console logins or FIDO2 MFA, **the control plane accepts the machine-signed mutation**.
 
-> Đây là một kịch bản để phân tích trust boundary, không phải hướng dẫn khai thác CI hay vượt cơ chế xác thực. Không thử trên repository hoặc cloud account không được cấp quyền.
+> This analyzes a trust boundary, not how to exploit CI or bypass auth. Never test on unauthorized repos or cloud accounts.
 
-### 22.2. Đường quyền bị bỏ sót
+### 22.2. Overlooked Privilege Path
 
 ~~~mermaid
 flowchart LR
     USER["Human admins"] --> MFA["SSO/FIDO2 + PAW"]
     MFA --> PIM["JIT cloud role"]
     PIM --> API["Cloud management API"]
-    PR["Unreviewed pipeline input"] -. "Vào CI job" .-> CI["Build/deploy runner"]
+    PR["Unreviewed pipeline input"] -. "Enters CI job" .-> CI["Build/deploy runner"]
     CI -->|"Standing privileged machine token"| API
     GUARD["Missing workflow/branch/environment restrictions"] -. "Authorization gap" .-> CI
 ~~~
 
-### 22.3. Root cause
+### 22.3. Root Cause Analysis
 
-| Lớp | Cấu hình đúng mong muốn | Lỗi giả định |
+| Layer | Desired State | Hypothetical Flaw |
 |---|---|---|
-| Identity | Human và machine identities tách biệt, lifecycle rõ | Pipeline dùng quyền admin không giới hạn |
-| Authentication | Token federation theo job và context | Long-lived static client secret |
-| Authorization | Role chỉ đúng resources/actions | Có quyền IAM + network admin quá rộng |
-| CI trust | Protected branches, review, environment approval | Unreviewed workflow có thể gọi prod |
-| Network | API path và resource guardrails | Public cloud API chỉ tin credential, không có guardrail |
-| Audit | Repo/commit/job/actor/approval correlation | Chỉ ghi service principal chung |
+| Identity | Human & machine IDs separated with clean lifecycles | Pipeline holds unlimited admin rights |
+| Authentication | Federated short-lived tokens per job context | Static long-lived client secret |
+| Authorization | Scoped strictly to needed resources/actions | Combined IAM + broad network admin |
+| CI trust | Protected branches, reviews, environment approvals | Unreviewed workflows reach prod |
+| Network | API paths and org guardrails | Public cloud API trusts static credential blindly |
+| Audit | Correlated repo/commit/job/actor/approval | Logged only as generic service principal |
 
-### 22.4. Thiết kế cải thiện
+### 22.4. Improved Architecture
 
-1. Phân loại jobs: **lint/plan/read-only** khác **production apply**.
-2. Dùng **short-lived federated workload identity** có restrictions theo repository, branch/tag/workflow/environment và audience khi provider hỗ trợ.
-3. Chỉ những protected deployment environments đã có approval mới được assume production role.
-4. Scope IAM theo resource/action; tách quyền đọc, deploy, IAM administration và security policy changes.
-5. Dùng organization-wide guardrails để ngăn việc tắt audit logs hoặc mở admin ports sai policy.
-6. Bảo vệ runner/container, không tiết lộ tokens trong logs/artifacts hoặc cache không đáng tin.
-7. Liên kết cloud audit event với **CI job, commit, reviewer và change ID**.
-8. Thu hồi long-lived token, theo dõi các lần dùng cũ và chạy regression tests.
+1. Separate **lint/plan/read-only** jobs from **production apply** jobs.
+2. Adopt **short-lived federated workload identities** scoped to repository, branch/tag/workflow/environment, and audience.
+3. Require protected, reviewed deployment environments before assuming production roles.
+4. Scope IAM by resource/action, separating read, deploy, IAM admin, and security policy edits.
+5. Enforce org guardrails stopping log tampering or out-of-policy public admin ports.
+6. Harden runners/containers and scrub tokens from logs, artifacts, and shared caches.
+7. Correlate cloud audits with **CI job, commit, reviewer, and change ID**.
+8. Revoke static tokens, monitor lingering usage, and run regression tests.
 
-### 22.5. Expected test evidence
+### 22.5. Expected Test Evidence
 
 ~~~yaml
 case: pipeline-control-plane-privilege-lab
@@ -1051,94 +1050,94 @@ expected:
 result: pending-execution
 ~~~
 
-**Bài học:** nếu ZTNA chỉ kiểm soát **con người vào console** mà bỏ **máy tự động gọi API**, một đường quản trị quyền cao vẫn còn. Zero Trust phải áp dụng cho cả **human và non-human access**.
+**Lesson:** Securing **human console logins** while ignoring **automated API callers** leaves high-privilege paths wide open. Zero Trust applies equally to **human and non-human access**.
 
-## 23. Troubleshooting và ứng phó sự cố liên quan quản trị
+## 23. Troubleshooting and Administrative Incident Response
 
-### 23.1. Những triệu chứng thường gặp
+### 23.1. Common Symptoms
 
-| Triệu chứng | Giả thuyết | Kiểm tra có kiểm soát |
+| Symptom | Likely Hypothesis | Controlled Check |
 |---|---|---|
-| IdP cho đăng nhập nhưng PEP deny | Role/JIT/approval/device không đạt | PDP decision ID, TTL, posture, target |
-| MFA thành công nhưng SSH không vào | Host key, credential mapping, host firewall, target auth | IdP/PEP log, SSH auth log, route |
-| VPN vào được nhưng ZTNA không mở target | VPN connectivity khác resource authorization | PEP policy/entitlement, path và app health |
-| SSH hoạt động từ Internet ngoài broker | Secondary NIC, firewall mở, public IPv6, route bypass | Public IP/route/firewall + approved negative test |
-| RDP thành công nhưng local admin bị từ chối | Windows group/role/JEA/LAPS policy | Target OS authorization events |
-| Kubernetes API 403 | Native RBAC/admission hoặc token scope thiếu | `kubectl auth can-i`, K8s audit |
-| Cloud API AccessDenied | IAM explicit deny, missing role, MFA/conditions, scope | Identity and audit event policy result |
-| Cấp JIT nhưng target vẫn deny | Delay propagation, role mismatch, cached session | Activation timestamp, native target entitlements |
-| Hết TTL nhưng phiên vẫn dùng được | Session không bị terminate, local credential còn tồn tại | PEP termination capabilities và target logs |
-| PAW bị đánh dấu không compliant | EDR offline, MDM stale, OS baseline, certificate | Device signal freshness/owner |
-| Người dùng mới được reset MFA nhưng không vào được | Policy factor attestation/registration chưa hoàn tất | IdP authentication methods, activation ticket |
-| Broker outage làm admin mất quyền | Không có HA, dependency DNS/IdP/PKI lỗi | Broker health, runbook, approved break-glass |
-| OOB console không truy cập được | Management VRF/ACL/power/vendor console lỗi | OOB route, physical recovery test |
-| Tài khoản khẩn cấp vào được từ mọi nơi | Emergency path quá rộng | Firewall source restrictions, audit/rotation |
-| Admin actions không có người thật trong log | Shared account/service principal, thiếu correlation | PAM session mapping, cloud audit |
-| SSH key/cert hết hạn | TTL đúng nhưng rotation thất bại | CA cert issuance, trust and clock sync |
-| Công cụ agent tự ngắt sau thay route | Traffic đi qua firewall/PEP đang thay đổi | Session path, rollback route, OOB |
-| Một số assets không hiện trong ZTNA portal | Inventory/connector enrollment hoặc class sai | Target inventory vs route/LB metadata |
-| DR site cho quản trị viên bypass MFA | Khác IdP, emergency fallback hoặc policy drift | DR access policies, source tests |
-| Pipeline thay firewall nhưng human admin không có quyền | Machine identity có role khác | CI federation/IAM scope, job audit |
-| Session recording không thấy thao tác | Không đi qua broker, recording chưa bật hoặc API actions | Effective session path và audit logging |
-| Truy cập đã bị chặn nhưng vẫn có cloud API calls | Long-lived tokens/session reuse/nonhuman path | Token/role inventory và API audit events |
+| IdP login passes, PEP denies | Failed role, JIT, approval, or device posture | PDP decision ID, TTL, posture, target |
+| MFA passes, SSH fails | Host key, credential mapping, host firewall, target auth | IdP/PEP logs, SSH auth logs, routes |
+| VPN connects, ZTNA denies target | VPN reachability ≠ resource authorization | PEP policy/entitlements, path, app health |
+| SSH reachable directly from Internet | Secondary NIC, open firewall, public IPv6, bypass route | Public IPs/routes/firewalls + authorized negative test |
+| RDP succeeds, local admin denied | Windows group/role/JEA/LAPS policy | Target OS authorization logs |
+| Kubernetes API returns 403 | Native RBAC/admission or missing token scope | `kubectl auth can-i`, K8s audit logs |
+| Cloud API returns `AccessDenied` | IAM explicit deny, missing role, MFA/conditions, scope | IAM simulation & audit event verdicts |
+| JIT granted yet target still denies | Sync lag, role mismatch, cached session | Activation timestamps, native target grants |
+| TTL expired yet open session survives | Session not killed or local creds persist | PEP termination features and target logs |
+| PAW flagged noncompliant | Offline EDR, stale MDM, OS baseline, certs | Signal freshness and device owner |
+| Newly reset MFA fails login | Factor enrollment/attestation incomplete | IdP auth methods and ticket state |
+| Broker outage strands admins | Missing HA or DNS/IdP/PKI dependency fault | Broker health, runbook, approved break-glass |
+| OOB console unreachable | Management VRF/ACL/power/vendor fault | OOB route and physical recovery tests |
+| Emergency account works from everywhere | Over-broad emergency path | Source firewall bounds, audits, rotation |
+| Admin edits lack human attribution | Shared account/service principal lacking correlation | PAM session mapping, cloud audits |
+| SSH key/cert expired prematurely | Expected TTL hit with failed rotation | CA issuance logs, trust, NTP clock sync |
+| Agent drops mid-firewall/route edit | Session rode path being mutated | Path analysis, timed rollback, OOB recovery |
+| Assets missing from ZTNA portal | Enrollment gap or misclassification | Inventory vs. route/LB metadata |
+| DR site lets admins skip MFA | Divergent IdP, fallback, or policy drift | DR policies and direct tests |
+| CI edits firewalls humans cannot | Distinct machine-identity scope | CI federation/IAM scopes, job audits |
+| Session recording misses actions | Bypassed broker, disabled recording, or API edits | Actual path and API audit logs |
+| Human blocked yet cloud API calls run | Reused long-lived tokens or non-human path | Token/role inventory and API audits |
 
-### 23.2. Trình tự chẩn đoán một request quản trị
+### 23.2. Diagnostic Sequence for Administrative Requests
 
-1. **Ai?** Human identity hay machine workload? IdP issuer, role, group và session ID nào?
-2. **Từ đâu?** Thiết bị nào, posture gần nhất, nguồn mạng và thời gian UTC?
-3. **Tới đâu?** Resource ID, management interface, protocol, action và sensitivity tier?
-4. **Quyền?** Standing entitlement, JIT activation, approval, effective target IAM/RBAC?
-5. **Đường mạng?** DNS, private/public address, route, firewall, VPN/PEP và IPv6 path?
-6. **Xác thực kênh?** TLS certificate, SSH host key, device/agent trust, JWT/session token?
-7. **PEP có xử lý request không?** Có session/decision log hay traffic đi vòng?
-8. **Target có cho phép không?** SSH/RDP/OS/Cloud/Kubernetes API authorization logs?
-9. **Tình trạng phiên?** TTL, active sessions, revocation propagation, reused credentials?
-10. **Khôi phục và xác nhận:** đúng runbook, test luồng ALLOW và DENY, log evidence và rollback.
+1. **Who?** Human identity or machine workload? Which IdP issuer, role, group, and session ID?
+2. **From where?** Which device, latest posture, source network, UTC timestamp?
+3. **To where?** Resource ID, management UI, protocol, action, and sensitivity tier?
+4. **Entitlement?** Standing rights, JIT activation, approval, effective target IAM/RBAC?
+5. **Network path?** DNS, private/public IP, routes, firewalls, VPN/PEP, IPv6 paths?
+6. **Channel auth?** TLS certs, SSH host keys, device/agent trust, JWT/session tokens?
+7. **Did PEP inspect it?** Present in session/decision logs or bypassed?
+8. **Did target authorize it?** SSH/RDP/OS/Cloud/Kubernetes authorization logs?
+9. **Session lifecycle?** TTL, open sessions, revocation propagation, lingering credentials?
+10. **Recovery and validation:** runbook execution, ALLOW + DENY tests, evidence logs, rollback.
 
-### 23.3. Không mở quyền rộng để giải quyết một lỗi
+### 23.3. Never Widen Privileges Just to Silence an Error
 
-Nếu người quản trị không vào được target, **không tự thêm `0.0.0.0/0` vào firewall, bật password login, tắt MFA, cấp cluster-admin hoặc lưu một API key không hết hạn** chỉ để khôi phục nhanh. Dùng đường khôi phục được duyệt và điều tra đúng lớp:
+When an admin is blocked, **never open `0.0.0.0/0`, enable passwords, turn off MFA, grant `cluster-admin`, or drop static unexpired API keys** as a quick fix. Use approved recovery paths and isolate the exact layer:
 
-- DNS resolution thất bại khác policy deny.
-- TLS/SSH host key mismatch khác JIT authorization deny.
-- PEP allow nhưng native IAM deny khác CNI/firewall drop.
-- Network timeout không chứng minh MFA/identity policy đã quyết định.
-- Cloud API 403 không chắc do ZTNA gateway; có thể do IAM guardrail.
+- DNS failures differ from policy denies.
+- TLS/SSH host-key mismatches differ from JIT denials.
+- PEP allow + native IAM deny differs from CNI/firewall drops.
+- Network timeouts never prove MFA/identity policy evaluated the request.
+- Cloud API 403s may reflect IAM guardrails rather than ZTNA gateways.
 
-### 23.4. Nếu nghi ngờ phiên quản trị bị chiếm
+### 23.4. Suspected Compromise of an Administrative Session
 
-Ưu tiên theo incident response runbook và quyền được giao:
+Follow incident response playbooks within your authority:
 
-1. Thu giữ **IdP/PAM/PEP/target/cloud audit events** có liên quan, đồng bộ timestamp.
-2. Xác định identity, device, sessions, access keys và resources có thể bị ảnh hưởng.
-3. **Ngăn mở phiên mới** và thu hồi những credentials/roles nghi vấn theo chính sách.
-4. Đánh giá **các phiên đã mở** có cần terminate tại target không; token/key có còn hiệu lực?
-5. Kiểm tra IAM grants, persistence, firewall/route changes, PKI/Secrets và backup retention.
-6. Khôi phục đúng cấu hình và quyền bằng change control; rotate credentials khi cần.
-7. Kiểm tra lại negative paths/bypass, báo cáo tác động và bài học phòng ngừa.
+1. Preserve **IdP, PAM, PEP, target, and cloud audit logs** aligned on UTC timestamps.
+2. Scope affected identities, devices, sessions, keys, and resources.
+3. **Block new sessions** and revoke suspected credentials/roles per policy.
+4. Check **open sessions** requiring termination at targets and remaining valid tokens/keys.
+5. Audit IAM grants, persistence backdoors, firewall/route edits, PKI/Secrets, and backup retention.
+6. Restore clean configs under change control and rotate affected credentials.
+7. Re-test negative/bypass paths, assess impact, and document lessons learned.
 
-**Không xóa logs hay “dọn máy” trước khi bảo toàn bằng chứng** theo quy trình điều tra của tổ chức.
+**Never purge logs or “reimage hosts” before preserving forensic evidence** per IR procedures.
 
-## 24. Runbook triển khai bảo vệ management plane bằng ZTNA
+## 24. Runbook for Securing the Management Plane with ZTNA
 
-### Bước 1 — Lập inventory tài sản và quyền dẫn xuất
+### Step 1 — Inventory Assets and Derived Privileges
 
-Thu phạm vi:
+Scope:
 
-- Tất cả SSH/RDP/WinRM, web admin panels, Kubernetes/cloud APIs và thiết bị mạng.
-- Management subnets/VLAN/VRF, public IPs, secondary NICs, VPN/peering routes, IPv4/IPv6.
-- PKI/IdP, backup, BMC/OOB và mọi đường break-glass.
-- Human roles, shared accounts, machine identities, CI pipelines và permanent tokens.
-- System owners, impact tier, business recovery priority, SLO và data classification.
+- All SSH/RDP/WinRM hosts, web admin UIs, Kubernetes/cloud APIs, and network gear.
+- Management subnets/VLANs/VRFs, public IPs, secondary NICs, VPN/peering routes, IPv4/IPv6.
+- PKI/IdP, backups, BMC/OOB, and all break-glass paths.
+- Human roles, shared accounts, machine identities, CI pipelines, and standing tokens.
+- System owners, impact tiers, recovery priorities, SLOs, and data classifications.
 
-Ưu tiên **Tier 0 và những đường Internet-facing** có tác động lớn. Đừng bắt đầu bằng chính sách chặn hàng loạt khi chưa biết đường quản trị hiện có.
+Prioritize **Tier 0 and Internet-facing paths** first. Never flip mass blocking policies before mapping real management dependencies.
 
-### Bước 2 — Vẽ kiến trúc trust boundaries
+### Step 2 — Map Trust Boundaries
 
-Với mỗi tài nguyên, mô tả:
+Document each resource:
 
 ~~~yaml
-# Policy-as-intent cho design review; KHÔNG phải schema ZTNA có thể apply.
+# Policy-as-intent for design review; NOT directly deployable ZTNA schema.
 resource: linux-prod-lab-01
 owner: platform-team
 classification: high-privilege
@@ -1165,36 +1164,36 @@ evidence_required:
   - direct-path-negative-test
 ~~~
 
-Phải định rõ **PDP, PEP, target-native authorization và emergency path**. Nếu cloud console không thể đi qua proxy của bạn, native IAM/conditional-access phải là một PEP tương ứng cho API đó.
+Explicitly identify **PDP, PEP, target-native authorization, and emergency recovery**. Whenever cloud consoles skip private proxies, native IAM/conditional access must serve as that API's PEP.
 
-### Bước 3 — Chuẩn hóa identities và device assurance
+### Step 3 — Standardize Identities and Device Assurance
 
-1. Bỏ tài khoản dùng chung khi có thể; phân quyền theo human identity hoặc giữ PAM mapping/audit bù trừ.
-2. Triển khai phishing-resistant MFA cho Tier 0 theo khả năng, với enrollment/recovery được kiểm soát.
-3. Thiết lập PAW, MDM/EDR baseline và posture freshness.
-4. Tách machine identities; chuyển khỏi token lâu hạn sang short-lived federation nếu có thể.
-5. Kiểm tra offboarding, device compromise và cách revoke active session thực sự.
+1. Eliminate shared accounts where possible; tie rights to personal identities or keep audited PAM checkout mappings.
+2. Roll out phishing-resistant MFA on Tier 0 with tightly governed enrollment/resets.
+3. Establish PAWs, MDM/EDR baselines, and posture freshness limits.
+4. Separate machine identities and migrate static tokens to short-lived federation.
+5. Verify offboarding, device compromise locks, and live active-session termination.
 
-### Bước 4 — Thiết lập role và quyền tạm thời
+### Step 4 — Implement Roles and Just-in-Time Privileges
 
-- Mô hình **read-only, operational, security-policy-change, emergency** roles theo resource.
-- Loại bỏ standing high-privilege access, dùng JIT/JEA và approval khi cần.
-- Đặt session/credential TTL, giới hạn phạm vi **host, port, application hoặc API action**.
-- Giới hạn tác vụ đặc biệt như **export key, sửa IAM trust, xóa backup, mở public firewall**.
-- Áp dụng quy trình separation of duties cho high-risk changes.
+- Model **read-only, operational, security-policy-change, and emergency** roles per resource.
+- Remove standing high-privilege grants in favor of JIT/JEA and approvals.
+- Bound session/credential TTLs and restrict **host, port, app, and API actions**.
+- Gate high-risk actions: **key export, IAM trust edits, backup deletion, public firewall openings**.
+- Enforce separation of duties on high-risk changes.
 
-### Bước 5 — Chặn các đường đi vòng
+### Step 5 — Close Bypass Paths
 
-- Giới hạn public IPv4/IPv6, security group/NSG, host firewall, network ACL.
-- Không mở cả management CIDR qua VPN nếu chỉ cần một target.
-- Kiểm soát egress từ jump hosts và connectors; xác minh không tạo proxy pivot.
-- Giới hạn direct access tới BMC, hypervisor, Kubernetes API, cloud control APIs.
-- Phối hợp **native RBAC/IAM và admission/guardrails** vì network PEP không kiểm soát mọi hành động.
-- Đảm bảo không làm mất **OOB recovery path** trước khi bật deny.
+- Restrict public IPv4/IPv6, SGs/NSGs, host firewalls, and NACLs.
+- Never route whole management CIDRs over VPN when one target suffices.
+- Constrain egress from jump hosts and connectors so they never act as open proxies.
+- Lock direct access to BMCs, hypervisors, Kubernetes APIs, and cloud control APIs.
+- Pair network PEPs with **native RBAC/IAM and admission/guardrails**.
+- Test **OOB recovery paths** before turning on strict denials.
 
-### Bước 6 — Canary và kiểm thử dương/âm
+### Step 6 — Canary and Positive/Negative Testing
 
-Triển khai trước trên **một tập tài nguyên lab/canary**:
+Validate first on a **lab/canary resource subset**:
 
 ~~~text
 Positive:
@@ -1211,242 +1210,234 @@ Negative:
   Wrong network path/IPv6 alternate -> target: DENY
 ~~~
 
-**Positive control phải có backend khỏe và quyền hợp lệ**; nếu SSH daemon không chạy, một negative test timeout không chứng minh PEP hoạt động. Sau khi được phép, còn phải kiểm tra user không thực hiện được những **tác vụ ngoài role**.
+**Positive controls require healthy targets and valid rights**; if `sshd` is dead, a timeout proves nothing about the PEP. Once inside, also test that operators cannot run **out-of-role commands**.
 
-### Bước 7 — Triển khai theo nhóm có rollback
+### Step 7 — Staged Rollout with Rollback
 
 ~~~mermaid
 flowchart TD
-    A["Asset + identity inventory"] --> B["Threat model và trust boundaries"]
+    A["Asset + identity inventory"] --> B["Threat model & trust boundaries"]
     B --> C["PDP/PEP, IAM/RBAC, PAM/JIT design"]
     C --> D["Network isolation + break-glass review"]
-    D --> E["Lab allow/deny tests và recovery drill"]
-    E --> F{"Security và RTO/SLO đạt?"}
-    F -- "Không" --> G["Sửa thiết kế / rollback"]
+    D --> E["Lab allow/deny tests & recovery drill"]
+    E --> F{"Security & RTO/SLO met?"}
+    F -- "No" --> G["Fix design / rollback"]
     G --> D
-    F -- "Có" --> H["Canary theo tier/resource"]
+    F -- "Yes" --> H["Canary by tier/resource"]
     H --> I["Monitor identity, sessions, target audit"]
-    I --> J{"Bypass hoặc operational regression?"}
-    J -- "Có" --> G
-    J -- "Không" --> K["Mở rộng rollout + periodic review"]
+    I --> J{"Bypass or operational regression?"}
+    J -- "Yes" --> G
+    J -- "No" --> K["Expand rollout + periodic review"]
 ~~~
 
-Mỗi thay đổi phải có **scope asset/role, approver, policy version, expected allow/deny, time window, OOB recovery contact, rollback steps và post-deployment review**. Chú ý thay đổi firewall, VPN route, IdP policies hoặc CA trust có thể **ngắt luôn đường quản trị để phục hồi chúng**.
+Every change requires **affected assets/roles, approvers, policy version, expected allow/deny, window, OOB contact, rollback steps, and post-deploy checks**. Remember edits to firewalls, VPN routes, IdP policies, or CA trusts can **cut off the very path needed to roll them back**.
 
-### Bước 8 — Giám sát lâu dài và thu hồi quyền thừa
+### Step 8 — Continuous Monitoring and Privilege Cleanup
 
-Định kỳ so sánh desired state và effective state:
+Regularly reconcile desired vs. effective state:
 
-- Có public management endpoint mới hay policy drift?
-- Những admin nào còn standing rights không dùng?
-- Service account/CI role nào không có owner hoặc đã quá tuổi?
-- MFA method, device posture và session termination có theo baseline?
-- Bản ghi ZTNA/PAM có correlate được target/cloud audit không?
-- Có emergency credential nào vừa được dùng nhưng chưa rotate?
-- DR region, OOB và hybrid VPN có giữ cùng security posture?
-- Những chính sách exception có ngày hết hạn và chủ trách nhiệm?
+- Any new public management endpoints or policy drift?
+- Which admins retain unused standing privileges?
+- Any ownerless or aged service accounts/CI roles?
+- Are MFA methods, posture, and session terminations meeting baselines?
+- Do ZTNA/PAM records correlate cleanly with target/cloud audits?
+- Did any emergency credentials get used without subsequent rotation?
+- Do DR regions, OOB, and hybrid VPNs maintain matching security posture?
+- Do all exceptions carry expiration dates and owners?
 
-Kết thúc một đợt triển khai không có nghĩa bảo vệ vĩnh viễn: workload, nhân sự, routes, cloud API và device posture tiếp tục thay đổi. **Continuous verification** cần là hoạt động vận hành có owner và metrics cụ thể.
+Deploying once never secures forever: workloads, staff, routes, cloud APIs, and posture evolve constantly. **Continuous verification** requires ongoing owners and concrete metrics.
 
-## 25. Bài tập tự kiểm tra và tình huống thiết kế
+## 25. Self-Check Exercises and Design Scenarios
 
-### Bài 1 — VPN có tương đương ZTNA?
+### Exercise 1 — Does VPN Equal ZTNA?
 
-Một nhân viên đã đăng nhập VPN với MFA và có route tới `10.40.40.0/24` chứa toàn bộ management hosts. Đã đủ để khẳng định họ chỉ có quyền quản trị các hệ thống được phép chưa?
+An engineer connects to VPN with MFA and receives routes to `10.40.40.0/24`, housing all management hosts. Is that enough to say they can administer only authorized systems?
 
-*Đáp án gợi ý:* chưa. VPN xác thực/thiết lập kênh và có thể có ACL, nhưng route tới cả subnet không tự giới hạn **resource/action**. Cần firewall, target RBAC, ZTNA/PAM JIT và kiểm thử đường trực tiếp.
+*Suggested answer:* No. VPN authenticates the tunnel and may use ACLs, yet subnet routing does not constrain **specific resources/actions**. Add firewalls, target RBAC, ZTNA/PAM JIT, and direct-path negative tests.
 
-### Bài 2 — Phân biệt authentication và authorization
+### Exercise 2 — Distinguishing Authentication and Authorization
 
-Một quản trị viên có FIDO2 MFA thành công nhưng không có role sửa IAM cloud. Họ có nên gọi được API `CreateAccessKey` không?
+An admin passes FIDO2 MFA yet holds no cloud IAM edit role. Should they be allowed to call `CreateAccessKey`?
 
-*Đáp án:* không. Xác thực mạnh chứng minh danh tính, còn quyền thao tác phải do native IAM/PIM policy quyết định.
+*Answer:* No. Strong auth verifies identity; operation rights depend on native IAM/PIM policy.
 
-### Bài 3 — Device posture
+### Exercise 3 — Device Posture
 
-Thiết bị đã được MDM đăng ký nhưng EDR mất kết nối từ hôm trước. Có thể coi `managed = compliant` và cấp quyền Tier 0 không?
+A laptop is MDM-enrolled, yet EDR stopped checking in yesterday. Can `managed = compliant` automatically grant Tier-0 access?
 
-*Gợi ý:* không mặc định. Posture phải xét **freshness, EDR/OS baseline, device risk** và chính sách của loại tài nguyên; có thể deny hoặc yêu cầu remediation.
+*Suggested guidance:* Not automatically. Posture requires **freshness, EDR/OS baselines, device risk**, and resource-tier policy—denying or requiring remediation.
 
-### Bài 4 — PAW
+### Exercise 4 — PAW
 
-Người quản trị sử dụng cùng laptop để mở các website không tin cậy và đăng nhập CA administration. PAW giúp giảm rủi ro nào?
+An engineer browses untrusted websites and opens CA admin on the same laptop. What risk does a PAW mitigate?
 
-*Gợi ý:* giảm nguy cơ malware/credential theft/phishing trên workstation đa mục đích ảnh hưởng quyền Tier 0; cần cùng device management, role separation, identity và session controls.
+*Suggested guidance:* Stops general workstation malware, credential theft, and phishing compromising Tier-0 actions—paired with device management, role isolation, identity, and session controls.
 
-### Bài 5 — Source IP trong SSH allowlist
+### Exercise 5 — Source IP in SSH Allowlist
 
-SSH server chỉ nhận IP của ZTNA broker. Như vậy user nào kết nối qua broker cũng được root shell không?
+An SSH server permits connections solely from the ZTNA broker IP. Does every user connecting via the broker get a root shell?
 
-*Đáp án:* không. IP chỉ giúp hạn chế network path; broker và SSH server vẫn cần **xác thực human/credential, phân quyền OS/sudo và session audit**.
+*Answer:* No. IP filtering constrains only the network path; broker and SSH daemon still enforce **human/credential auth, OS/`sudo` rules, and session audits**.
 
-### Bài 6 — JIT expiry
+### Exercise 6 — JIT Expiry
 
-Một user kích hoạt admin role trong 15 phút. Sau khi hết TTL, một SSH session đã mở vẫn chạy được. Có thể kết luận toàn bộ cơ chế JIT bị vô hiệu không?
+An admin activates a 15-minute role. After TTL expiry, an already-open SSH shell stays responsive. Is the entire JIT control broken?
 
-*Gợi ý:* phải xem policy có yêu cầu **active-session termination** hay chỉ chặn cấp phiên mới; kiểm tra khả năng kỹ thuật và target credential validity. Nếu yêu cầu chấm dứt tức thời mà không thực thi, đó là FAIL cần sửa.
+*Suggested guidance:* Verify whether policy mandates **active-session termination** or solely blocking new sessions, plus technical caps and credential lifetimes. If policy demands immediate cutoff yet fails, log FAIL and fix.
 
-### Bài 7 — SCP/SSH port forwarding
+### Exercise 7 — SCP / SSH Port Forwarding
 
-Người quản trị chỉ được phép SSH tới một server, nhưng đã được mở khả năng remote port forwarding. Điều gì cần đánh giá?
+An engineer allowed SSH to one host retains remote port forwarding enabled. What must be evaluated?
 
-*Gợi ý:* khả năng tạo tunnel/pivot vượt qua mạng phân đoạn, agent forwarding, SFTP/file transfer, egress của target, host firewall và broker audit.
+*Suggested guidance:* Tunneling/pivoting past network segmentation, agent forwarding, SFTP transfers, target egress, host firewalls, and broker logging.
 
-### Bài 8 — RDP clipboard
+### Exercise 8 — RDP Clipboard
 
-Một PAW truy cập jump host có quyền xem cấu hình PKI; người dùng có thể copy private key về desktop. Chỉ có MFA ở gateway đủ chưa?
+A PAW accesses a jump host viewing PKI configs and can copy private keys back to the desktop. Does gateway MFA suffice?
 
-*Đáp án:* chưa. Cần JEA, phân quyền key export, clipboard/drive redirection controls, target authorization, session monitoring, HSM/no-export khi phù hợp.
+*Answer:* No. Require JEA, key-export locks, disabled clipboard/drive redirection, target authZ, session monitoring, and HSM non-exportable keys.
 
-### Bài 9 — Kubernetes API
+### Exercise 9 — Kubernetes API
 
-Một người chỉ cần xem Pod status trong `ztna-lab` nhưng được cấp `cluster-admin`. Sai ở đâu?
+Someone needing Pod status in `ztna-lab` receives `cluster-admin`. What went wrong?
 
-*Gợi ý:* quyền quá rộng so với nhu cầu. Dùng Role/RoleBinding đúng namespace/resource/verbs và chặn quyền leo quyền ngoài ý định.
+*Suggested guidance:* Severely over-privileged. Bind a narrow Role/RoleBinding scoped to the exact namespace, resource, and verbs, blocking escalation paths.
 
-### Bài 10 — Cloud API ngoài portal
+### Exercise 10 — Cloud APIs Bypassing Portals
 
-Doanh nghiệp bắt buộc quản trị viên dùng ZTNA portal để vào cloud console, nhưng một access key dài hạn vẫn gọi API admin trực tiếp. Đây là vấn đề gì?
+A company forces admins through a ZTNA portal for cloud consoles, yet a static access key still calls admin APIs directly. What is this flaw?
 
-*Đáp án:* non-human/direct API bypass; cần native IAM, short-lived credentials, conditional access, org guardrails và pipeline identity controls.
+*Answer:* Non-human/direct API bypass; requires native IAM, short-lived credentials, conditional access, org guardrails, and CI identity governance.
 
-### Bài 11 — Read-only không có nghĩa vô hại
+### Exercise 11 — Read-Only Is Not Always Harmless
 
-Tại sao một account “read-only cloud backup” vẫn có thể gây ảnh hưởng bảo mật?
+Why can a “read-only cloud backup” account still trigger severe security impact?
 
-*Gợi ý:* có thể đọc bản sao dữ liệu nhạy cảm hoặc metadata chứa secrets. Phải xem resource permissions và data sensitivity, không chỉ verbs GET/List.
+*Suggested guidance:* It may read sensitive snapshots or metadata containing secrets. Evaluate data sensitivity and exact resources, not merely `GET`/`List` verbs.
 
-### Bài 12 — BMC và OOB
+### Exercise 12 — BMC and Out-of-Band
 
-Server đã tắt public SSH và sử dụng broker, nhưng BMC/Redfish console vẫn mở từ user LAN. Tài nguyên đã an toàn chưa?
+A server turns off public SSH behind a broker, yet its BMC/Redfish UI stays open on the employee LAN. Is it secured?
 
-*Đáp án:* chưa. BMC có quyền dưới OS, cần network isolation/PEP, credentials riêng, firmware hardening và OOB audit.
+*Answer:* No. BMCs control hardware beneath the OS and need network isolation/PEPs, dedicated credentials, firmware hardening, and OOB audits.
 
-### Bài 13 — Break-glass
+### Exercise 13 — Break-Glass
 
-IdP down khiến ZTNA broker không xác thực được người quản trị. Có nên bật công khai SSH với password mặc định để khôi phục không?
+An IdP outage locks ZTNA brokers out. Should admins open public SSH with a default password to restore access?
 
-*Đáp án:* không. Sử dụng **break-glass/OOB đã được bảo vệ và diễn tập**, custody, emergency verification, restricted source, logging, post-use rotation.
+*Answer:* No. Use **pre-hardened, rehearsed break-glass/OOB paths** with custody, independent verification, restricted sources, logging, and post-use rotation.
 
-### Bài 14 — Tài khoản dùng chung
+### Exercise 14 — Shared Accounts
 
-Ba kỹ sư đăng nhập một firewall bằng `admin` chung. Logs chỉ ghi `admin changed ACL`. Thiếu gì để điều tra trách nhiệm?
+Three engineers log into a firewall as shared `admin`. Logs say `admin changed ACL`. What is missing for accountability?
 
-*Gợi ý:* danh tính từng người, approval/JIT session ID, PAM credential checkout mapping, IP/device provenance và audit tại target.
+*Suggested guidance:* Individual identities, approval/JIT session IDs, PAM checkout mappings, device/IP provenance, and target-side logs.
 
-### Bài 15 — CI quyền production
+### Exercise 15 — CI Production Access
 
-Một CI job nhận production cloud role ở mọi branch và mọi event. Các điều kiện trust nào cần thiết?
+A CI job obtains a production cloud role on every branch and event. Which trust controls are required?
 
-*Gợi ý:* short-lived federation, giới hạn issuer/audience/subject, protected branch/environment, approval, role/action/resource scope, runner isolation và API audit.
+*Suggested guidance:* Short-lived federation, strict issuer/audience/subject filters, protected branches/environments, approvals, scoped role/actions/resources, runner isolation, and API audits.
 
-### Bài 16 — Backup immutable
+### Exercise 16 — Immutable Backups
 
-Backup service có immutable storage nhưng backup administrator vẫn có quyền sửa retention lock policy. Những kiểm soát nào bổ sung?
+Backup storage supports immutability, yet backup admins can shorten retention locks. Which extra controls apply?
 
-*Gợi ý:* separation of duties, high-risk JIT approval, IAM deny guardrails, tamper-resistant audit, recovery tests và credential custody.
+*Suggested guidance:* Separation of duties, dual-approved JIT for high-risk edits, IAM deny guardrails, tamper-resistant audits, restore drills, and credential custody.
 
-### Bài 17 — Negative test sai
+### Exercise 17 — Flawed Negative Test
 
-Một tester truy cập SSH từ Internet và bị timeout, sau đó đánh dấu “ZTNA authentication DENY: PASS”. Nhận định này có đúng không?
+A tester gets an SSH timeout from the Internet and marks “ZTNA authentication DENY: PASS”. Is that valid?
 
-*Đáp án:* không. Timeout có thể do route/firewall/server down. Muốn chứng minh **ZTNA authentication/authorization**, cần test ở đúng PEP với target healthy và logs quyết định.
+*Answer:* No. Timeouts may stem from routing, firewalls, or a dead daemon. To prove **ZTNA authN/authZ**, test directly at the PEP against a healthy target and verify decision logs.
 
-### Bài 18 — Đường IPv6
+### Exercise 18 — IPv6 Paths
 
-Một VM có private IPv4 nhưng có global IPv6 và firewall IPv6 cho TCP/22 từ `::/0`. Thiết kế “không Internet SSH” đã đạt chưa?
+A VM holds only a private IPv4 address, yet keeps a global IPv6 address open on TCP/22 from `::/0`. Does “no Internet SSH” hold?
 
-*Đáp án:* chưa. Phải xét IPv6 route/interface/security policy riêng, đóng đường trực tiếp nếu ngoài phạm vi và kiểm thử nguồn không được phép.
+*Answer:* No. Evaluate IPv6 routes, interfaces, and firewall rules explicitly, close direct paths, and run negative dual-stack probes.
 
-### Bài 19 — Policy của máy thay đổi giữa phiên
+### Exercise 19 — Mid-Session Posture Change
 
-Một PAW lúc vào phiên đạt EDR health, nhưng sau đó agent bị vô hiệu hóa. ZTNA nên có hành vi gì?
+A PAW passes EDR health at login, then someone disables the EDR agent mid-session. How should ZTNA react?
 
-*Gợi ý:* thu tín hiệu posture mới, đánh giá session risk, re-auth/revoke/terminate theo khả năng PEP và yêu cầu bảo mật; có logs và kế hoạch xử lý session còn sống.
+*Suggested guidance:* Ingest fresh posture signals, re-evaluate risk, and re-auth, revoke, or terminate sessions per PEP capability and policy, logging and managing lingering connections.
 
-### Bài 20 — Thiết kế tổng hợp
+### Exercise 20 — Capstone Design
 
-Thiết kế bảo vệ **cloud IAM console, Kubernetes API, firewall UI, Linux SSH và BMC** cho đội Platform gồm ba administrator, có CI/CD pipeline và DR site. Hãy đề xuất **bốn ALLOW flows, sáu DENY flows**, break-glass path và tiêu chí test.
+Design protections for **cloud IAM console, Kubernetes API, firewall UI, Linux SSH, and BMC** for a 3-admin Platform team with CI/CD and a DR site. Propose **four ALLOW flows, six DENY flows**, a break-glass path, and test criteria.
 
-*Gợi ý:* ALLOW managed PAW+FIDO2+JIT→một target, CI scoped role→một deployment API, approved auditor→read-only audit, emergency operator→OOB theo quy trình. DENY unmanaged device, direct public SSH/RDP/BMC, VPN-only lateral access, unapproved role elevation, CI unreviewed branch→prod, role expired→new session, DR bypass. Ghi rõ PEP, IAM/RBAC, identity, TTL, logs và positive controls.
+*Suggested guidance:* ALLOW: managed PAW+FIDO2+JIT → exact target; CI scoped role → single deployment API; approved auditor → read-only logs; emergency operator → audited OOB drill. DENY: unmanaged device; direct public SSH/RDP/BMC; VPN lateral pivot; unapproved role escalation; unreviewed CI branch → prod; expired JIT → new session; DR bypass. Specify PEPs, IAM/RBAC, identities, TTLs, logs, and positive controls.
 
-## 26. Checklist bảo vệ tài nguyên quản trị theo Zero Trust
+## 26. Zero Trust Administrative Resource Checklist
 
-### 26.1. Inventory và phân tầng
+### 26.1. Inventory and Tiering
 
-- [ ] Liệt kê mọi management interfaces: **SSH, RDP, WinRM, Kubernetes/cloud APIs, network devices, BMC/hypervisor, IdP, PKI, DNS, backups và CI systems**.
-- [ ] Ghi **owner, impact tier, public/private exposure, protocol, IPv4/IPv6, connection path, dependencies và RTO/RPO**.
-- [ ] Phân loại quyền dẫn xuất: asset nào có thể cấp quyền, sửa route, phát chứng thư, đọc Secret hoặc xóa backup?
-- [ ] Có ownership cho machine identities, shared/service accounts và emergency accounts.
+- [ ] Inventoried all management interfaces: **SSH, RDP, WinRM, Kubernetes/cloud APIs, network gear, BMC/hypervisors, IdP, PKI, DNS, backups, and CI systems**.
+- [ ] Recorded **owners, impact tiers, public/private exposure, protocols, IPv4/IPv6, paths, dependencies, and RTO/RPO**.
+- [ ] Classified derived privileges: which assets mint rights, edit routes, issue certs, read Secrets, or wipe backups?
+- [ ] Assigned owners to machine identities, shared/service accounts, and emergency credentials.
 
-### 26.2. Danh tính, thiết bị và quyền
+### 26.2. Identity, Device, and Entitlements
 
-- [ ] Ưu tiên **phishing-resistant MFA** cho tài khoản đặc quyền; bảo vệ enrollment/reset.
-- [ ] Mỗi human admin có identity riêng và lifecycle offboarding/revocation được thực thi.
-- [ ] Tier 0 admins sử dụng **PAW/managed privileged workspace** theo rủi ro.
-- [ ] PDP có posture, source, risk và freshness từ nguồn tin cậy; không chỉ một cờ `compliant` tự khai.
-- [ ] Sử dụng **JIT/PIM/PAM** và role/action scope thay standing admin khi có thể.
-- [ ] Có step-up/dual control cho IAM, PKI, backup, route/firewall và high-risk operations.
-- [ ] Không cấp quyền đọc Secret/backup chỉ vì role có tên “read-only”.
-- [ ] Hạn chế local admin, sudo, PowerShell remoting và quyền file transfer/port forwarding theo nhiệm vụ.
+- [ ] Enforced **phishing-resistant MFA** on privileged accounts with protected factor enrollment/resets.
+- [ ] Provisioned unique human admin identities tied to offboarding/revocation workflows.
+- [ ] Mandated **PAWs / hardened privileged workspaces** for Tier-0 admins per risk policy.
+- [ ] Fed PDPs with trusted, fresh posture/risk signals rather than self-asserted `compliant` flags.
+- [ ] Replaced standing admin roles with **JIT/PIM/PAM** scoped by resource and action.
+- [ ] Enforced step-up/dual control for IAM, PKI, backups, routes/firewalls, and destructive ops.
+- [ ] Blocked Secret/backup reads under generic “read-only” roles.
+- [ ] Restricted local admin, `sudo`, PowerShell remoting, file transfers, and port forwarding by task.
 
-### 26.3. Chặn bypass và bảo vệ target
+### 26.3. Blocking Bypasses and Hardening Targets
 
-- [ ] Không có **public direct SSH/RDP/BMC** ngoài ngoại lệ đã được duyệt và kiểm soát.
-- [ ] Cloud SG/NSG/firewall, private routes/VRF/VLAN/OOB giới hạn đúng **source broker và target**.
-- [ ] VPN không tự mở toàn bộ management CIDR/ports sau khi vào tunnel.
-- [ ] ZTNA/PAM PEP nằm trên các đường vào thực, kể cả **secondary NIC/IPv6, DR, VPN/peering và jump hosts**.
-- [ ] Cloud console/API có **native IAM/conditional access/organization guardrails**, kể cả khi không đi qua broker.
-- [ ] Kubernetes API dùng RBAC/admission/audit và bảo vệ API endpoint; không nhầm CNI NetworkPolicy là control toàn API server.
-- [ ] Server có SSH host key verification, TLS certificates và OS/application authorization thích hợp.
-- [ ] OOB/BMC có network isolation, credentials riêng, firmware baseline và emergency audit.
-- [ ] CI/CD và workloads dùng **short-lived machine identities**, permissions hẹp, workflow/environment approval và audit.
-- [ ] Không để credentials/token lâu hạn trong image, repository, CI logs hoặc shared chat.
+- [ ] Eliminated **public direct SSH/RDP/BMC** except tightly controlled, approved exceptions.
+- [ ] Restricted cloud SGs/NSGs/firewalls and private routes/VRFs/VLANs/OOB strictly to **broker → target**.
+- [ ] Prevented VPN tunnels from opening broad management CIDRs/ports.
+- [ ] Placed ZTNA/PAM PEPs across all real entry paths: **secondary NICs/IPv6, DR sites, VPN/peering, and jump hosts**.
+- [ ] Applied **native IAM, conditional access, and org guardrails** to cloud consoles/APIs outside brokers.
+- [ ] Secured Kubernetes APIs with RBAC, admission, auditing, and endpoint restrictions—never relying on CNI NetworkPolicy alone.
+- [ ] Verified SSH host keys, TLS certs, and target OS/app authorization.
+- [ ] Isolated OOB/BMCs with dedicated networks, unique credentials, updated firmware, and emergency audits.
+- [ ] Migrated CI/CD and workloads to **short-lived machine identities**, tight scopes, branch/env approvals, and auditing.
+- [ ] Kept long-lived tokens/secrets out of images, repos, CI logs, and team chats.
 
-### 26.4. Phiên và giám sát
+### 26.4. Sessions and Monitoring
 
-- [ ] Session ID liên kết **human, device, resource, approval, TTL, role và native target action**.
-- [ ] Phân biệt **PDP decision, PEP enforcement và target authorization**, không coi portal allow là target allow.
-- [ ] Đã kiểm tra khả năng **kết thúc phiên còn sống** khi quyền hết hạn/thiết bị không compliant.
-- [ ] Logs có timestamps UTC, ownership, không ghi passwords, private keys, tokens hay dữ liệu khách hàng không cần thiết.
-- [ ] Central audit được bảo vệ khỏi sửa/xóa bởi đúng đối tượng đang được giám sát.
-- [ ] Alert các sự kiện rủi ro: **high-privilege grants, MFA reset, key export, route/firewall changes, backup delete, unapproved OOB access**.
-- [ ] Bản ghi màn hình/phiên được quản lý retention và quyền riêng tư; API/noninteractive actions cũng được audit.
+- [ ] Linked session IDs across **human, device, target, approval, TTL, role, and target-side actions**.
+- [ ] Distinguished **PDP verdicts, PEP enforcement, and native target authZ**—never treating portal login as target authorization.
+- [ ] Tested **live session termination** upon entitlement expiry or posture noncompliance.
+- [ ] Logged UTC timestamps and owners while redacting passwords, private keys, tokens, and excess PII.
+- [ ] Protected central audit logs from modification or deletion by monitored admins.
+- [ ] Alerted on high-risk events: **privileged grants, MFA resets, key exports, route/firewall edits, backup wipes, unapproved OOB hits**.
+- [ ] Applied privacy and retention controls to session recordings while also auditing non-interactive API mutations.
 
-### 26.5. Kiểm thử, vận hành và khôi phục
+### 26.5. Testing, Operations, and Recovery
 
-- [ ] Có **positive tests** chứng minh admins và CI jobs hợp lệ vẫn thực hiện đúng việc.
-- [ ] Có **negative tests** cho wrong identity, unmanaged device, expired JIT, wrong target, direct path và IPv6 bypass.
-- [ ] Có test cho **least privilege tại target**, không chỉ khả năng mở network socket.
-- [ ] Có **break-glass/OOB recovery path** tách phụ thuộc hợp lý, diễn tập và đóng/rotate sau sử dụng.
-- [ ] Khi rollout firewall/IdP/PEP policy, đã chuẩn bị **canary, config diff, approver, rollback và kênh cứu hộ**.
-- [ ] Periodic review thu hồi quyền thừa, kiểm tra policy drift, service account age và DR parity.
-- [ ] Incident response có phương pháp revoke active sessions, rotating credentials, điều tra persistence và bảo toàn evidence.
+- [ ] Maintained **positive tests** confirming valid admins and CI jobs operate smoothly.
+- [ ] Maintained **negative tests** covering wrong identities, unmanaged devices, expired JIT, wrong targets, direct paths, and IPv6 bypasses.
+- [ ] Verified **target-level least privilege** beyond network socket checks.
+- [ ] Maintained **decoupled break-glass/OOB recovery paths**, drilled regularly and resealed/rotated post-use.
+- [ ] Prepared **canaries, config diffs, approvers, rollbacks, and OOB rescue** for firewall/IdP/PEP edits.
+- [ ] Reviewed stale rights, policy drift, aged service accounts, and DR parity periodically.
+- [ ] Validated IR steps for dropping active sessions, rotating credentials, hunting persistence, and preserving evidence.
 
-**Kết luận:** bảo vệ tài nguyên quản trị theo Zero Trust không chỉ là đặt SSH/RDP sau VPN hoặc đăng nhập console bằng MFA. Cần **xác minh danh tính và thiết bị, cấp đúng quyền theo tài nguyên/tác vụ/thời gian, bắt buộc mọi đường truy cập qua điểm kiểm soát phù hợp, thực thi quyền ngay tại target và theo dõi được hoạt động**. Đồng thời phải bảo vệ cloud APIs, pipeline automation, OOB/PKI/backup và duy trì **đường khôi phục an toàn khi hệ thống kiểm soát gặp sự cố**. Chỉ khi kiểm thử cả **truy cập được phép lẫn bị cấm**, các ranh giới quản trị mới có giá trị thực tiễn.
+**Conclusion:** Protecting administrative resources under Zero Trust takes far more than putting SSH/RDP behind a VPN or adding MFA to a console. It requires **verifying identity and device posture, scoping permissions by resource, action, and time, routing every path through proper PEPs, enforcing least privilege at the target, and maintaining full visibility**. Equally critical are securing cloud APIs, automation pipelines, OOB/PKI/backups, and keeping **tested recovery channels ready when controls fail**. Only by testing **both allowed operations and forbidden paths** do management boundaries hold up in practice.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): nguyên tắc zero trust, PDP/PEP, policy decision và enforcement.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): nhóm kiểm soát access control, identity, audit, incident response và contingency.
-- [NIST SP 800-63B — Digital Identity Guidelines: Authentication](https://pages.nist.gov/800-63-4/sp800-63b.html): xác thực, phishing resistance và authenticator assurance.
-- [CISA — Zero Trust Maturity Model](https://www.cisa.gov/zero-trust-maturity-model): identity, devices, networks, applications/workloads và data.
-- [CISA — Secure Cloud Business Applications (SCuBA)](https://www.cisa.gov/resources-tools/services/secure-cloud-business-applications-scuba-project): baseline quản trị cloud SaaS và identity.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): xác thực chống phishing theo chuẩn FIDO2/WebAuthn.
-- [OpenSSH Manual — sshd_config](https://man.openbsd.org/sshd_config): cấu hình SSH server và giới hạn authentication/forwarding.
-- [OpenSSH Manual — ssh](https://man.openbsd.org/ssh): host key verification, key-based authentication và session options.
-- [Kubernetes Documentation — Role-Based Access Control](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): Roles, RoleBindings và phép kiểm tra quyền.
-- [Kubernetes Documentation — Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/): audit events của Kubernetes API.
-- [Microsoft — Securing privileged access](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-strategy): chiến lược bảo vệ tài khoản và thiết bị đặc quyền.
-- [AWS IAM — Security best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html): federated identity, MFA, temporary credentials và least privilege.
-- [Google Cloud — Identity and Access Management](https://cloud.google.com/iam/docs/overview): quản lý IAM roles và principal access.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ credentials/secrets và lifecycle.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): audit và dữ liệu nhạy cảm trong log.
-
-
-
-
-
-
-
-
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): Zero Trust tenets, PDP/PEP, policy decisions, and enforcement.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): access control, identity, audit, incident response, and contingency controls.
+- [NIST SP 800-63B — Digital Identity Guidelines: Authentication](https://pages.nist.gov/800-63-4/sp800-63b.html): authentication assurance and phishing resistance.
+- [CISA — Zero Trust Maturity Model](https://www.cisa.gov/zero-trust-maturity-model): pillars for identity, devices, networks, applications/workloads, and data.
+- [CISA — Secure Cloud Business Applications (SCuBA)](https://www.cisa.gov/resources-tools/services/secure-cloud-business-applications-scuba-project): baselines for cloud SaaS and identity governance.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): phishing-resistant authentication based on FIDO2/WebAuthn.
+- [OpenSSH Manual — sshd_config](https://man.openbsd.org/sshd_config): SSH daemon configuration and authentication/forwarding restrictions.
+- [OpenSSH Manual — ssh](https://man.openbsd.org/ssh): host-key checking, key-based authentication, and session options.
+- [Kubernetes Documentation — Role-Based Access Control](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): Roles, RoleBindings, and permission checks.
+- [Kubernetes Documentation — Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/): Kubernetes API audit event design.
+- [Microsoft — Securing Privileged Access](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-strategy): strategies for privileged accounts and workstations.
+- [AWS IAM — Security Best Practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html): federated identity, MFA, temporary credentials, and least privilege.
+- [Google Cloud — Identity and Access Management](https://cloud.google.com/iam/docs/overview): managing IAM roles and principal access.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): protecting credentials/secrets and their lifecycle.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): auditing and sensitive-data hygiene in logs.

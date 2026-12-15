@@ -1,92 +1,92 @@
-# Authenticator binding
+# Authenticator Binding
 
-## 1. Authenticator binding là gì?
+## 1. What Is Authenticator Binding?
 
-Authenticator binding là việc thiết lập mối liên hệ giữa một authenticator cụ thể và một tài khoản, để authenticator đó có thể được dùng xác thực cho tài khoản ấy. Tạo khóa, cài ứng dụng OTP hoặc cắm một security key vào máy chưa tự tạo ra mối liên hệ này ở dịch vụ.
+Authenticator binding is the process of establishing an association between a specific authenticator and an account so that the authenticator can be used to authenticate for that account. Generating a key, installing an OTP app, or plugging a security key into a machine does not automatically establish this association at the service.
 
-NIST phân biệt authenticator do nhà cung cấp cấp phát và authenticator do người dùng mang tới; cả hai đều cần được gắn với tài khoản qua quy trình phù hợp. [NIST SP 800-63B-4 — Authenticator Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#binding)
+NIST distinguishes provider-issued authenticators from user-supplied authenticators; both must be bound to the account through an appropriate process. [NIST SP 800-63B-4 — Authenticator Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#binding)
 
-Ví dụ, An đã đăng nhập vào ứng dụng công việc và muốn thêm security key. Máy chủ phải xác định tài khoản của An, cho phép thao tác thêm, xử lý đăng ký credential và lưu quan hệ với đúng tài khoản. Nếu máy chủ gắn nhầm public key của người khác, những lần xác thực sau có thể đúng về mật mã nhưng sai về chủ tài khoản.
+For example, An has logged into a work application and wants to add a security key. The server must identify An's account, authorize the add operation, process credential registration, and store the relationship under the right account. If the server mistakenly binds someone else's public key, subsequent authentications may be cryptographically valid yet resolve to the wrong account owner.
 
-Bài học tập trung vào ba câu hỏi:
+This lesson focuses on three questions:
 
-- Ai có quyền tạo quan hệ binding này?
-- Bằng chứng đăng ký có hợp lệ và thuộc đúng giao dịch không?
-- Quan hệ đã tạo sẽ được quản lý, thay thế và thu hồi như thế nào?
+- Who has authority to create this binding relationship?
+- Is the registration evidence valid and scoped to the right transaction?
+- How will the created relationship be managed, replaced, and revoked?
 
-Đó là phần nối giữa quản lý danh tính và khả năng sử dụng authenticator trong thực tế.
+This is the bridge between identity management and using authenticators in practice.
 
-## 2. Phân biệt binding với các khái niệm gần nhau
+## 2. Distinguishing Binding from Related Concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary Question | Example |
 |---|---|---|
-| Identity proofing | Danh tính được đăng ký đã được xác minh theo mức nào? | Kiểm tra bằng chứng danh tính trong enrollment |
-| Authenticator binding | Authenticator nào được chấp nhận cho tài khoản nào? | Lưu credential của security key dưới account nội bộ |
-| Authentication | Lần này người gọi có đưa ra bằng chứng hợp lệ không? | Xác minh chữ ký với credential đã được gắn |
-| Authorization | Người đã xác thực được làm gì? | Có được duyệt chứng từ thuộc tenant này không? |
-| Device enrollment | Thiết bị đã tham gia hệ thống quản lý nào? | Đưa máy tính vào quản lý thiết bị của tổ chức |
-| Token/key binding | Token được ràng buộc với khóa hoặc bên sử dụng nào? | Yêu cầu chứng minh kiểm soát khóa khi sử dụng token |
+| Identity proofing | To what level has the enrolled identity been verified? | Checking identity evidence during enrollment |
+| Authenticator binding | Which authenticator is accepted for which account? | Storing a security key credential under an internal account |
+| Authentication | Did the caller present valid evidence this time? | Verifying a signature against a bound credential |
+| Authorization | What is the authenticated user allowed to do? | May they approve documents in this tenant? |
+| Device enrollment | Which management system has the device joined? | Enrolling a laptop into organizational device management |
+| Token/key binding | Which key or presenter is a token bound to? | Requiring proof of key control when using a token |
 
-Các quan hệ này có thể phối hợp nhưng không thay thế nhau. Một laptop đã được quản lý không tự cho phép mọi credential trên máy trở thành authenticator của người dùng. Một credential được gắn thành công cũng không tự cấp role quản trị hoặc tenant membership.
+These relationships can work together, yet they do not replace one another. A managed laptop does not automatically make every credential on that machine an authenticator for the user. A successfully bound credential also does not automatically grant administrative roles or tenant membership.
 
-Trong hệ thống nhiều tenant, cần xác định binding thuộc tài khoản toàn cục hay danh tính riêng của một miền. Nếu cùng một tài khoản đăng nhập nhiều tenant, thêm credential cho tài khoản đó có thể ảnh hưởng mọi tenant sử dụng nó. Không đặt mặc định rằng credential chỉ có hiệu lực trong tenant đang hiển thị ở giao diện.
+In a multi-tenant system, determine whether the binding belongs to a global account or a domain-specific identity. If the same account logs into multiple tenants, adding a credential to that account can affect every tenant using it. Never assume a credential is valid only inside the tenant currently displayed in the UI.
 
-## 3. Hai phần bằng chứng phải tách riêng
+## 3. Two Parts of Evidence Must Stay Separate
 
-### 3.1. Thẩm quyền đối với tài khoản hiện có
+### 3.1. Authority Over the Existing Account
 
-Dịch vụ cần biết người đang thao tác có quyền thêm authenticator cho tài khoản đích. Với người dùng đã có authenticator, đây thường là một lần xác thực lại hoặc step-up được thiết kế cho hành động nhạy cảm.
+The service needs to know the actor is authorized to add an authenticator to the target account. For users who already have authenticators, this is usually a reauthentication or step-up check designed for sensitive actions.
 
-Một cookie phiên còn hạn chưa đủ để kết luận việc thêm credential mới là an toàn. Kẻ đã lấy được phiên có thể dùng trang cài đặt bảo mật để gắn authenticator của chính chúng, biến quyền truy cập tạm thời thành khả năng đăng nhập lâu dài.
+An unexpired session cookie alone is insufficient to conclude adding a new credential is safe. Someone who hijacked a session can use the security settings page to bind their own authenticator, turning temporary access into persistent login capability.
 
-NIST quy định mức xác thực khi thêm authenticator dựa trên mức cao nhất tài khoản hiện có và mức cao nhất authenticator mới sẽ được dùng, lấy mức thấp hơn trong hai mức đó. Đây là quy tắc theo AAL, không phải phép đếm số màn hình đăng nhập. [NIST — Post-Enrollment Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#post-enroll)
+NIST specifies the authentication level when adding an authenticator based on the lower of the highest level the account currently has and the highest level the new authenticator will be used at. That rule is based on AAL, not counting login screens. [NIST — Post-Enrollment Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#post-enroll)
 
-Ứng dụng cần ánh xạ yêu cầu của mình sang bằng chứng cụ thể: phương thức đã dùng, thời điểm xác thực, tài khoản, phiên và hành động đang được phê duyệt. Một access token vừa được refresh không tự chứng minh người dùng vừa hoàn tất xác thực tăng cường.
+The application must map its requirement to concrete evidence: method used, authentication timestamp, account, session, and the action being approved. A recently refreshed access token does not by itself prove the user just completed step-up authentication.
 
-### 3.2. Tính hợp lệ của đăng ký authenticator mới
+### 3.2. Validity of the New Authenticator Registration
 
-Dịch vụ cũng cần kiểm tra dữ liệu đăng ký theo đúng loại authenticator. Người dùng được phép thêm authenticator không có nghĩa máy chủ có thể chấp nhận một public key hoặc một số điện thoại bất kỳ trong request body.
+The service must also validate registration data according to the specific authenticator type. Being authorized to add an authenticator does not mean the server may accept an arbitrary public key or phone number in the request body.
 
-Ví dụ:
+For example:
 
-| Loại | Dữ liệu/liên hệ cần thiết lập | Bằng chứng hoặc kiểm tra liên quan |
+| Type | Data/Association to Establish | Related Evidence or Checks |
 |---|---|---|
-| TOTP | Secret chung và tham số cho một đăng ký | Xác minh mã từ đăng ký đang chờ, giới hạn thử sai |
-| WebAuthn | Credential ID, public key và tài khoản RP | Xác minh registration ceremony và chính sách RP |
-| Out-of-band | Đầu cuối/kênh đã được xác nhận | Kiểm tra khả năng kiểm soát kênh theo cơ chế chấp nhận |
-| Chứng thư/khóa | Khóa được chấp nhận cho tài khoản | Kiểm tra khóa, chứng thư và bằng chứng theo giao thức |
+| TOTP | Shared secret and parameters for one registration | Verify a code from the pending registration, with attempt limits |
+| WebAuthn | Credential ID, public key, and RP account | Verify registration ceremony and RP policy |
+| Out-of-band | Confirmed endpoint/channel | Verify channel control per accepted mechanism |
+| Certificate/key | Key accepted for the account | Verify key, certificate, and protocol proof |
 
-Quét được QR hoặc trả về một mã hợp lệ chỉ trả lời một phần câu hỏi. Người có secret TOTP của một giao dịch có thể tạo mã, nhưng điều đó không chứng minh họ là chủ tài khoản đang bị gắn nhầm.
+Scanning a QR code or returning a valid code answers only part of the question. Someone holding the TOTP secret of a transaction can generate codes, yet that does not prove they own the account being bound to.
 
-## 4. Binding lúc enrollment và binding về sau
+## 4. Binding at Enrollment vs. Post-Enrollment Binding
 
-### 4.1. Authenticator đầu tiên
+### 4.1. First Authenticator
 
-Khi tài khoản chưa có authenticator, không thể yêu cầu xác thực bằng một yếu tố chưa tồn tại. Binding đầu tiên phải gắn với một quy trình enrollment có thẩm quyền: tạo tài khoản, xác minh các bằng chứng cần thiết và chuyển quyền kiểm soát ban đầu.
+When an account has no authenticator yet, you cannot require authentication with a factor that does not exist. The first binding must tie to an authorized enrollment process: creating the account, verifying required evidence, and transferring initial control.
 
-Một lời mời có thể khởi tạo quy trình, nhưng cần xác định ai được phát hành, đối tượng nhận, phạm vi, thời hạn và cách tiêu thụ. Không thiết kế một endpoint công khai chỉ nhận `email + publicKey` rồi gắn khóa cho bất kỳ tài khoản nào tìm thấy qua email.
+An invitation can initiate the workflow, yet you must define who may issue it, the recipient, scope, expiration, and consumption rules. Never design a public endpoint that merely accepts `email + publicKey` and attaches a key to whichever account matches that email.
 
-Đối với nhân viên, quy trình có thể dựa trên hồ sơ được bộ phận có thẩm quyền phê duyệt. Đối với sản phẩm tự đăng ký, quy trình có thể khác. Không suy luận mức identity proofing cao chỉ vì người dùng đã xác nhận một email.
+For employees, the process may rely on a record approved by an authorized department. For self-signup products, the flow may differ. Do not infer a high level of identity proofing simply because a user confirmed an email address.
 
-### 4.2. Thêm authenticator dự phòng
+### 4.2. Adding a Backup Authenticator
 
-Người dùng đã xác thực có thể thêm phương thức khác để giảm phụ thuộc vào một thiết bị duy nhất. Tuy nhiên, hai nhãn trong giao diện chưa chắc là hai phương tiện độc lập.
+An authenticated user can add another method to reduce reliance on a single device. However, two labels in the UI are not necessarily two independent authenticators.
 
-Hai ứng dụng TOTP dùng chung một seed tạo ra cùng loại bằng chứng từ cùng bí mật. Một passkey được đồng bộ trên nhiều thiết bị cũng cần được hiểu theo mô hình credential và nền tảng đồng bộ của nó. Không đếm số điện thoại hoặc số thiết bị hiển thị để tự kết luận khả năng phục hồi độc lập.
+Two TOTP apps sharing the same seed produce the same category of evidence from the same secret. A passkey synced across multiple devices must also be understood in terms of its credential model and sync platform. Do not count phones or displayed devices to assume independent recovery capability.
 
-### 4.3. Thay thế sau mất thiết bị
+### 4.3. Replacing After Device Loss
 
-Nếu vẫn còn phương thức hợp lệ, người dùng có thể xác thực theo chính sách rồi thêm authenticator mới. Nếu không còn đủ phương thức, họ cần đi qua account recovery được phê duyệt.
+If a valid method remains, the user can authenticate per policy and add a new authenticator. If insufficient methods remain, they must go through approved account recovery.
 
-Recovery không được rút gọn thành “biết username và nói rằng đã mất điện thoại”. Quy trình hỗ trợ thủ công cũng cần ràng buộc người xử lý, bằng chứng, phê duyệt và audit. Quyền quản trị hệ thống không mặc nhiên cho phép gắn khóa tùy ý vào mọi tài khoản mà không có hồ sơ tương ứng.
+Recovery must never be reduced to "knowing a username and saying I lost my phone." Manual support workflows also require actor accountability, evidence, approvals, and auditing. System admin privileges do not inherently permit attaching arbitrary keys to any account without a corresponding record.
 
-## 5. Thiết kế một giao dịch binding
+## 5. Designing a Binding Transaction
 
-### 5.1. Khởi tạo bằng ngữ cảnh máy chủ đã xác minh
+### 5.1. Initiating with a Server-Verified Context
 
-Với luồng tự phục vụ, tài khoản đích phải lấy từ ngữ cảnh xác thực đã được máy chủ kiểm chứng. Nếu client gửi `accountId`, máy chủ vẫn phải đối chiếu; không dùng nó làm nguồn thẩm quyền.
+In self-service flows, the target account must come from the server-verified authentication context. If the client sends an `accountId`, the server must still validate it rather than treating it as authoritative.
 
-Một request bắt đầu có thể chỉ nêu loại authenticator và tên gợi nhớ:
+An initial request might only specify the authenticator type and a friendly name:
 
 ```http
 POST /security/authenticator-bindings HTTP/1.1
@@ -94,17 +94,17 @@ Content-Type: application/json
 
 {
   "type": "WEBAUTHN",
-  "displayName": "Security key dự phòng"
+  "displayName": "Backup security key"
 }
 ```
 
-Endpoint và payload là thiết kế minh họa. Request còn phải đáp ứng cơ chế bảo vệ phiên, chống giả mạo request và yêu cầu xác thực lại của ứng dụng. Tên gợi nhớ do client cung cấp là nhãn người dùng, không phải chứng cứ về model phần cứng hoặc owner.
+The endpoint and payload are illustrative design choices. The request must also satisfy session protection, anti-forgery controls, and the application's reauthentication requirements. The client-supplied display name is a user label, not evidence of hardware model or ownership.
 
-Đối với luồng quản trị hỗ trợ, phải có action và quyền riêng, lý do, tài khoản đích được định vị chính xác và quy trình phê duyệt phù hợp. Không tái sử dụng endpoint tự phục vụ với một cờ `admin=true` do client gửi.
+For support-assisted admin flows, dedicated actions and permissions, a reason, a precisely identified target account, and appropriate approvals are required. Do not reuse a self-service endpoint with a client-sent `admin=true` flag.
 
-### 5.2. Tạo ngữ cảnh chờ có thời hạn
+### 5.2. Creating a Time-Limited Pending Context
 
-Máy chủ lưu một đối tượng giao dịch, chẳng hạn:
+The server stores a transaction object, such as:
 
 ```yaml
 bindingId: bind-9b17
@@ -121,11 +121,11 @@ createdAt: '2026-12-01T09:00:00+07:00'
 expiresAt: '2026-12-01T09:05:00+07:00'
 ```
 
-Đây là schema nội bộ mẫu. Thời hạn 5 phút là lựa chọn của ví dụ, không phải yêu cầu chung của mọi giao thức. `authorizationEvidenceRef` tham chiếu kết quả đã xác minh, không phải nội dung token do client tự khai.
+This is a sample internal schema. The 5-minute lifetime is an example choice, not a universal requirement for every protocol. `authorizationEvidenceRef` references a verified outcome, not client-asserted token contents.
 
-Challenge hoặc mã binding cần được sinh phù hợp, gắn với tài khoản, mục đích và giao dịch. ID khó đoán hỗ trợ chống đoán, nhưng không thay thế kiểm tra quyền. Nếu người dùng đăng xuất rồi đăng nhập tài khoản khác, giao dịch cũ không được chuyển theo người dùng mới.
+Challenges or binding codes must be generated properly and bound to the account, purpose, and transaction. Unpredictable IDs help resist guessing, yet do not replace permission checks. If a user logs out and logs into another account, the old transaction must not carry over to the new user.
 
-Trạng thái máy chủ có thể có các nhánh:
+Server state may branch as:
 
 ```text
 PENDING -> COMMITTED
@@ -134,131 +134,131 @@ PENDING -> COMMITTED
         -> REJECTED
 ```
 
-`COMMITTED` chỉ xuất hiện sau kiểm chứng và ghi nhận quan hệ thành công. Dữ liệu candidate đang chờ không được dùng để đăng nhập như một authenticator `ACTIVE`.
+`COMMITTED` appears only after verification and successful recording of the binding. Pending candidate data must never be usable for logging in as an `ACTIVE` authenticator.
 
-### 5.3. Xác minh và commit
+### 5.3. Verification and Commit
 
-Khi nhận phản hồi, máy chủ cần kiểm tra lại ngữ cảnh chứ không chỉ kiểm tra mật mã:
+When receiving the response, the server must re-check context rather than only cryptography:
 
 ```text
-- Đúng bindingId và đúng mục đích.
-- Giao dịch đang chờ, chưa hết hạn và chưa bị tiêu thụ.
-- Người thực hiện còn có thẩm quyền với đúng tài khoản.
-- Bằng chứng xác thực lại vẫn đáp ứng yêu cầu.
-- Tài khoản chưa bị khóa hoặc thay đổi trạng thái bảo mật liên quan.
-- Dữ liệu đăng ký hợp lệ theo loại authenticator và chính sách.
-- Không có xung đột credential hoặc quan hệ tài khoản.
+- Matching bindingId and purpose.
+- Transaction is pending, unexpired, and unconsumed.
+- Actor still holds authority over the right account.
+- Reauthentication evidence still satisfies requirements.
+- Account has not been locked or undergone relevant security-state changes.
+- Registration data is valid for the authenticator type and policy.
+- No credential or account-binding conflict exists.
 ```
 
-Việc tiêu thụ giao dịch và kích hoạt credential phải chống race condition. Hai request hoàn tất đồng thời không được tạo hai binding khác nhau hoặc khiến một giao dịch được dùng lại.
+Transaction consumption and credential activation must prevent race conditions. Two concurrent completion requests must not create two distinct bindings or let one transaction be reused.
 
-Nếu có yêu cầu idempotent, request lặp sau một commit có thể nhận lại kết quả đã ghi khi toàn bộ ngữ cảnh khớp; nó không được thực thi lại quá trình gắn một credential khác.
+If idempotency is required, a repeated request after commit may return the recorded result when the entire context matches; it must not re-execute binding another credential.
 
-## 6. Ví dụ với TOTP
+## 6. Example with TOTP
 
-TOTP dựa trên secret dùng chung và tham số thời gian thống nhất giữa bên tạo mã và verifier. RFC 6238 yêu cầu secret riêng cho từng prover và bảo vệ khóa khỏi truy cập, sử dụng trái phép. [RFC 6238 — Algorithm Requirements](https://www.rfc-editor.org/rfc/rfc6238.html#section-3)
+TOTP relies on a shared secret and agreed time parameters between the code generator and verifier. RFC 6238 requires a distinct secret per prover and protection of the key against unauthorized access and use. [RFC 6238 — Algorithm Requirements](https://www.rfc-editor.org/rfc/rfc6238.html#section-3)
 
-Một luồng thiết lập mẫu:
+Sample setup flow:
 
-1. Người dùng hoàn tất yêu cầu xác thực lại để thêm TOTP.
-2. Máy chủ tạo một đăng ký đang chờ với seed riêng và thời hạn.
-3. Máy chủ hiển thị dữ liệu provisioning cho đúng giao dịch qua kênh được bảo vệ.
-4. Người dùng thêm secret vào ứng dụng authenticator và nhập một mã được tạo ra.
-5. Máy chủ xác minh mã với seed của đúng đăng ký đang chờ và giới hạn số lần thử.
-6. Chỉ khi đạt yêu cầu mới commit binding và cho phép sử dụng trong đăng nhập.
+1. User completes reauthentication required to add TOTP.
+2. Server creates a pending registration with a distinct seed and expiration.
+3. Server displays provisioning data for that exact transaction over a protected channel.
+4. User adds the secret to an authenticator app and submits a generated code.
+5. Server verifies the code against the pending registration's seed with attempt limits.
+6. Only upon meeting requirements does it commit the binding and enable use at login.
 
-Chỉ tải trang hoặc nhìn thấy QR không đủ để đánh dấu `mfaEnabled=true`. Người dùng có thể chưa cấu hình ứng dụng, quét nhầm QR hoặc bỏ dở quy trình.
+Simply loading the page or displaying the QR code is insufficient to set `mfaEnabled=true`. The user may not have configured the app, scanned the wrong QR code, or abandoned the process.
 
-QR chứa dữ liệu seed phải được xem là bí mật. Không đưa nó vào analytics, log, ảnh chụp hỗ trợ hoặc cache công khai. Khi giao dịch hết hạn/hủy, xử lý dữ liệu pending theo chính sách để nó không trở thành credential còn dùng được ngoài ý muốn.
+QR codes containing seed data must be treated as secrets. Keep them out of analytics, logs, support screenshots, and public caches. When a transaction expires or cancels, clean up or mark pending data per policy so it cannot accidentally remain usable as a credential.
 
-Verifier TOTP cần seed hoặc khả năng tính toán tương đương để kiểm tra mã. Vì vậy, không áp dụng nguyên mô hình lưu password hash cho seed rồi mong vẫn xác minh TOTP như cũ. Cần bảo vệ secret bằng cơ chế mã hóa/quản lý khóa và phân quyền phù hợp với kiến trúc.
+A TOTP verifier needs the seed or equivalent computation capability to check codes. Therefore, do not apply a raw password-hashing model to the seed and expect TOTP verification to keep working. Protect the secret via encryption/key management and access controls suited to the architecture.
 
-Một mã TOTP hợp lệ cho pending registration chỉ chứng minh người gửi có khả năng tạo mã với secret tương ứng trong điều kiện kiểm tra đó. Nếu một phiên bị chiếm đã khởi tạo đăng ký cho tài khoản nạn nhân, bước nhập mã mới không tự sửa được việc thiếu thẩm quyền ban đầu.
+A valid TOTP code for a pending registration only proves the sender can generate codes with that secret under that test. If a hijacked session initiated registration on a victim's account, entering the new code does not cure the missing initial authority.
 
-Sau khi kích hoạt, việc chặn tái sử dụng mã và kiểm soát cửa sổ thời gian thuộc luồng xác thực TOTP. Không để một cơ chế kiểm tra lỏng ở bước binding trở thành cách thử mã không giới hạn hoặc bỏ qua trạng thái credential về sau.
+After activation, replay prevention and time-window controls belong to the TOTP authentication flow. Do not let a lax check in the binding step become an unlimited code-guessing endpoint or bypass later credential status checks.
 
-## 7. Ví dụ với WebAuthn
+## 7. Example with WebAuthn
 
-### 7.1. Gắn credential của RP với account nội bộ
+### 7.1. Binding an RP Credential to an Internal Account
 
-Trong đăng ký WebAuthn, RP cung cấp challenge và thông tin tài khoản; client và authenticator thực hiện ceremony, rồi máy chủ kiểm chứng phản hồi trước khi lưu credential.
+In WebAuthn registration, the RP provides a challenge and account details; the client and authenticator perform the ceremony, and then the server verifies the response before storing the credential.
 
-Các kiểm tra quan trọng gồm loại ceremony, challenge, origin, RP ID hash, yêu cầu user verification, thuật toán và attestation theo chính sách. Danh sách này là điểm định hướng, không thay thế toàn bộ thuật toán xác minh chuẩn hoặc thư viện đã triển khai nó. [W3C WebAuthn — Registering a New Credential](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential)
+Key checks include ceremony type, challenge, origin, RP ID hash, user verification requirements, algorithms, and attestation per policy. This list serves as orientation, not a substitute for the full standard verification algorithm or the library implementing it. [W3C WebAuthn — Registering a New Credential](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential)
 
-Máy chủ cần giữ tài khoản đích trong ngữ cảnh đã khởi tạo. Không chọn account chỉ dựa trên tên hoặc email mà client gửi ở bước hoàn tất. User handle do RP quản lý phải có quan hệ ổn định với account; nhãn hiển thị không phải khóa định danh đáng tin cậy.
+The server must hold the target account in the initiated context. Never pick the account based solely on a name or email sent by the client during completion. An RP-managed user handle should maintain a stable relationship with the account; display labels are not reliable identifier keys.
 
-Sau khi thành công, bản ghi có thể chứa:
+Upon success, the record might contain:
 
 ```text
 authenticatorRecordId
 identityRealm + accountId
 RP ID + credential ID
 credential public key
-trạng thái ACTIVE
-các thuộc tính đã xác minh cần cho policy và authentication
+ACTIVE state
+verified attributes needed for policy and authentication
 createdAt + bindingEventRef
-nhãn người dùng và metadata vận hành phù hợp
+user label and appropriate operational metadata
 ```
 
-Không lưu private key của authenticator tại RP. Cũng không cần gửi mẫu vân tay hoặc khuôn mặt lên RP chỉ vì authenticator dùng sinh trắc học để mở khóa cục bộ.
+Never store the authenticator's private key at the RP. Nor is there any need to send fingerprint or face samples to the RP merely because the authenticator uses biometrics to unlock locally.
 
-### 7.2. User presence, user verification và attestation
+### 7.2. User Presence, User Verification, and Attestation
 
-User presence và user verification có ý nghĩa khác nhau; một lần chạm không tự chứng minh danh tính thật của người chạm. Attestation hỗ trợ đánh giá đặc tính authenticator theo chính sách, không thay thế thẩm quyền gắn vào tài khoản. Không phải mọi đăng ký đều cung cấp cùng mức attestation. [W3C WebAuthn — Registration Verification](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential)
+User presence and user verification have different meanings; a touch does not prove the true identity of the person touching. Attestation helps evaluate authenticator properties per policy, not substitute for authority to bind to the account. Not all registrations provide the same level of attestation. [W3C WebAuthn — Registration Verification](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential)
 
-Do đó, đừng lấy kết quả “registration hợp lệ” để tự gán một AAL cao hoặc role đặc biệt. Ứng dụng phải đánh giá những thuộc tính thực sự được xác minh và toàn bộ luồng liên quan.
+Therefore, do not take "valid registration" and automatically assign a high AAL or special role. The application must evaluate the attributes actually verified and the entire related flow.
 
-Với tài khoản giá trị cao, sản phẩm có thể chọn thêm một lần xác thực bằng credential mới để xác nhận khả năng sử dụng sau đăng ký. Đây là một bước bổ sung của thiết kế sản phẩm; không mô tả nó như một yêu cầu giống nhau cho mọi WebAuthn deployment.
+For high-value accounts, a product may choose to add one verification login using the new credential to confirm usability after registration. That is an additional product design step; do not describe it as an identical requirement across every WebAuthn deployment.
 
-### 7.3. Một thiết bị không đồng nghĩa một credential
+### 7.3. One Device Does Not Equal One Credential
 
-Một authenticator có thể phục vụ nhiều tài khoản hoặc nhiều RP; một tài khoản cũng có thể có nhiều credential. Credential được đồng bộ có thể xuất hiện qua nhiều thiết bị. Vì vậy, không dùng serial thiết bị, tên laptop hoặc số thiết bị hiển thị làm khóa duy nhất để quản lý binding.
+One authenticator can serve multiple accounts or multiple RPs; one account can also hold multiple credentials. Synced credentials can appear across multiple devices. Therefore, do not use device serials, laptop names, or displayed device counts as unique keys to manage bindings.
 
-Khi xóa một credential record ở RP, phải chặn credential đó theo trạng thái dịch vụ. Chỉ xóa passkey trên một thiết bị không chứng minh bản ghi RP và các bản sao liên quan đã bị vô hiệu hóa.
+When removing a credential record at the RP, block that credential via service state. Deleting a passkey on one device does not prove the RP record and related copies have been disabled.
 
-## 8. Các tình huống tấn công vào binding
+## 8. Attack Scenarios Against Binding
 
-### 8.1. Gắn authenticator của kẻ chiếm phiên
+### 8.1. Session Hijacker Attaches Their Authenticator
 
-Kẻ tấn công lấy cookie của Bình, mở cài đặt bảo mật và thêm khóa của chúng. Những lần đăng nhập sau có thể không cần cookie bị lấy trước đó nữa.
+An attacker steals Binh's cookie, opens security settings, and adds their own key. Subsequent logins may no longer need the previously stolen cookie.
 
-Cần xác thực lại bằng phương thức hiện có phù hợp, đánh giá rủi ro và thông báo thay đổi qua kênh độc lập. OWASP nhấn mạnh rằng thay yếu tố MFA là hành động rủi ro cao và không nên chỉ dựa vào phiên đang mở. [OWASP Multifactor Authentication — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
+Require appropriate reauthentication using an existing method, assess risk, and notify of changes via an independent channel. OWASP emphasizes that changing MFA factors is a high-risk action and should not rely solely on an active session. [OWASP Multifactor Authentication — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
 
-Thông báo giúp phát hiện sự cố, nhưng không thay thế kiểm soát trước commit. Một email đến sau khi kẻ tấn công đã gắn khóa vẫn cần cơ chế xử lý nhanh để chủ tài khoản phản đối sự kiện.
+Notifications help detect incidents, yet do not replace pre-commit controls. An email arriving after the attacker bound a key still requires a rapid mechanism for the account owner to contest the event.
 
-### 8.2. Trộn giao dịch giữa hai tài khoản
+### 8.2. Cross-Account Transaction Mixing
 
-Người dùng mở binding của tài khoản A, chuyển tab sang tài khoản B rồi gửi phản hồi cũ. Hoặc một request bị sửa `accountId` để đưa dữ liệu đăng ký sang người khác.
+A user starts binding for account A, switches tabs to account B, and submits the old response. Or a request modifies `accountId` to route registration data to someone else.
 
-Máy chủ phải đối chiếu giao dịch với account và phiên/ngữ cảnh đã được phê duyệt. Không lấy account hiện đang hiển thị trên frontend làm bằng chứng rằng phản hồi thuộc account đó.
+The server must match the transaction against the approved account and session/context. Do not treat whichever account is currently displayed on the frontend as proof that the response belongs to that account.
 
-Trong nhiều miền danh tính, cùng một chuỗi email ở hai realm không có nghĩa cùng tài khoản. Cần định vị bằng ID nội bộ và miền đã xác minh.
+Across multiple identity domains, the same email string in two realms does not mean the same account. Locate targets using internal IDs and verified realms.
 
-### 8.3. Replay, CSRF và mã binding qua thiết bị khác
+### 8.3. Replay, CSRF, and Cross-Device Binding Codes
 
-Challenge hay mã đã dùng không được tạo binding mới. Cần thời hạn, mục đích và việc tiêu thụ được kiểm soát ở phía máy chủ, cùng bảo vệ chống request giả mạo theo mô hình ứng dụng.
+Used challenges or codes must not create new bindings. Server-enforced expiration, purpose, and consumption are needed, along with anti-forgery protections matching the application model.
 
-Một mã QR dùng nối thiết bị có thể bị tráo để người dùng chấp thuận giao dịch của người khác. Giao diện nên hiển thị rõ tài khoản, mục đích, thiết bị/đầu cuối liên quan và hướng dẫn hủy khi có nghi ngờ. Không dùng chung một loại mã mơ hồ cho login, thêm authenticator và recovery.
+A QR code used to link devices can be swapped so a user approves someone else's transaction. UIs should clearly show the account, purpose, related device/endpoint, and instructions to cancel if suspicious. Do not share one vague code type across login, adding an authenticator, and recovery.
 
-Người biết mã binding không vì thế có quyền chọn lại account đích hoặc loại thao tác. Mã cần trỏ tới ngữ cảnh mà máy chủ đã cố định, thay vì mang ý nghĩa “ai gửi mã trước thì được gắn vào account tùy chọn”.
+Knowing a binding code does not grant authority to re-choose the target account or operation type. The code should point to a server-fixed context rather than meaning "whoever submits the code first gets bound to an arbitrary account."
 
-### 8.4. Thay đồng thời authenticator và kênh thông báo
+### 8.4. Simultaneously Changing Authenticator and Notification Channel
 
-Nếu kẻ chiếm phiên có thể đổi email khôi phục rồi gắn khóa, mọi cảnh báo có thể chỉ đến địa chỉ mới của chúng. Thay notification/recovery address cũng cần bảo vệ riêng và đánh giá ảnh hưởng tới luồng binding.
+If a session hijacker can change the recovery email and then bind a key, alerts might go solely to their new address. Changing notification/recovery addresses also requires dedicated protection and evaluation of its effect on binding flows.
 
-Một thiết kế mẫu gửi thông báo sự kiện tới kênh đã được xác nhận trước thay đổi và hướng dẫn cách phản đối. Không coi một địa chỉ vừa được client nhập là kênh độc lập đã đáng tin cậy.
+A sample design sends event notifications to channels verified prior to the change along with instructions to dispute it. Do not treat an address freshly submitted by the client as an already-trusted independent channel.
 
-## 9. Commit, lưu vết và thông báo
+## 9. Commit, Audit Trail, and Notification
 
-Mô hình dữ liệu cần tách ít nhất ba đối tượng:
+The data model should separate at least three objects:
 
-| Đối tượng | Mục đích | Trạng thái tiêu biểu |
+| Object | Purpose | Typical States |
 |---|---|---|
-| Binding request | Theo dõi giao dịch thêm/thay thế | Pending, committed, expired, cancelled |
-| Authenticator record | Theo dõi quan hệ được dùng xác thực | Active, suspended, revoked |
-| Security event | Lưu dấu vết và công việc thông báo | Đã ghi, chờ gửi, đã gửi, cần retry |
+| Binding request | Tracks add/replace transactions | Pending, committed, expired, cancelled |
+| Authenticator record | Tracks relationships used for authentication | Active, suspended, revoked |
+| Security event | Retains audit trails and notification jobs | Recorded, pending delivery, sent, needs retry |
 
-Pseudocode cho phần commit:
+Pseudocode for the commit portion:
 
 ```java
 BindingResult completeBinding(Context context, BindingId id, Proof proof) {
@@ -284,54 +284,54 @@ BindingResult completeBinding(Context context, BindingId id, Proof proof) {
 }
 ```
 
-Các kiểu và hàm là ký hiệu thiết kế, không phải một thư viện Java hoàn chỉnh. Adapter xác minh phải thực hiện đúng quy trình cho từng loại; `Proof` không có nghĩa mọi loại authenticator đều có cùng định dạng hoặc cùng bằng chứng mật mã.
+Types and functions are design notation, not a complete Java library. Verification adapters must execute proper flows per type; `Proof` does not imply all authenticator types share the same format or cryptographic evidence.
 
-Việc kiểm tra trạng thái và phiên bản tài khoản tại commit ngăn tình huống tài khoản bị offboard trong lúc người dùng đang thao tác với authenticator. Sau commit, luồng authentication vẫn phải kiểm tra trạng thái tài khoản và credential; không chỉ dựa vào sự tồn tại của public key hay seed.
+Checking account state and version at commit prevents an account offboarded while the user was interacting with the authenticator from completing binding. After commit, authentication flows must still check account and credential status rather than relying solely on the presence of a public key or seed.
 
-Thông báo độc lập khi thêm authenticator là một phần quản lý sự kiện binding theo NIST. [NIST SP 800-63B-4 — Post-Enrollment Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#post-enroll)
+Independent notification when adding an authenticator is part of binding event management under NIST. [NIST SP 800-63B-4 — Post-Enrollment Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#post-enroll)
 
-Nếu dịch vụ gửi thông báo tạm lỗi, không lặp lại việc tạo credential chỉ để gửi lại email. Lưu công việc thông báo bền vững, retry và đưa vào xử lý vận hành nếu không hoàn tất. Chính sách phải quy định rõ trạng thái nào được xem là hoàn tất toàn bộ workflow và cách xử lý việc không thông báo được.
+If the notification service temporarily fails, do not repeat credential creation just to resend an email. Persist the notification job durably, retry, and escalate operationally if uncompleted. Policy must clearly define what state counts as full workflow completion and how notification failures are handled.
 
-Audit event có thể lưu actor, account, loại authenticator, binding ID, thời điểm, nguồn phù hợp, bằng chứng xác thực tham chiếu và kết quả. Không ghi seed TOTP, QR provisioning, private key, OTP nguyên văn hoặc token phiên vào log.
+Audit events can record actor, account, authenticator type, binding ID, timestamp, appropriate source, referenced authentication evidence, and outcome. Never log TOTP seeds, provisioning QR codes, private keys, plaintext OTPs, or session tokens.
 
-## 10. Thay thế, thu hồi và recovery
+## 10. Replacement, Revocation, and Recovery
 
-Với thay thế theo kế hoạch, giữ authenticator cũ hoạt động trong thời gian thiết lập phương thức mới theo chính sách. Xác nhận phương thức mới dùng được rồi thu hồi phương thức cũ. Không xóa phương thức cuối cùng trước khi người dùng hoàn tất một đường truy cập thay thế hợp lệ.
+For planned replacement, keep the old authenticator active while setting up the new method per policy. Confirm the new method works before revoking the old one. Do not delete the last method before the user completes a valid replacement path.
 
-Nếu authenticator cũ bị mất hoặc nghi bị chiếm, ưu tiên vô hiệu hóa nó qua luồng được phê duyệt; không giữ nó hoạt động chỉ để làm quy trình thay thế thuận tiện. Khi thiếu phương thức xác thực còn lại, chuyển sang recovery với thẩm quyền và bằng chứng riêng.
+If the old authenticator is lost or suspected compromised, prioritize disabling it through an approved flow; do not leave it active merely to make replacement convenient. When remaining authentication methods are insufficient, transition to recovery with dedicated authority and evidence.
 
-Thu hồi cần tác động tới khả năng dùng credential ở verifier. Xóa một tên thiết bị trên giao diện mà backend vẫn chấp nhận credential ID cũ không đạt mục tiêu. Tương tự, thu hồi một authenticator không tự chứng minh mọi phiên đã được tạo bởi nó đều kết thúc; cần chính sách phiên riêng.
+Revocation must affect credential usability at the verifier. Deleting a device name in the UI while the backend still accepts the old credential ID fails the objective. Likewise, revoking an authenticator does not prove all sessions created by it have ended; dedicated session policy is needed.
 
-Với TOTP bị lộ seed, đổi nhãn hoặc cài lại ứng dụng mà giữ cùng seed không tạo ra bí mật mới. Với passkey, phân biệt việc xóa ở RP, xóa khỏi thiết bị và xử lý nền tảng đồng bộ. Quy trình phải phản ánh những đối tượng mà từng thao tác thực sự kiểm soát.
+For TOTP with an exposed seed, renaming or reinstalling the app with the same seed does not create a new secret. For passkeys, distinguish RP deletion, device deletion, and sync-platform handling. Procedures must reflect what each operation actually controls.
 
-Recovery cũng là cơ hội hình thành binding mới, nên phải tránh đường vòng hạ thấp toàn bộ bảo vệ. Sau khi phục hồi cần đánh giá authenticator cũ, credential dự phòng, phiên đang có và các thay đổi recovery liên quan.
+Recovery is also an opportunity to form new bindings, so bypasses that lower overall protection must be avoided. After recovery, review old authenticators, backup credentials, active sessions, and related recovery changes.
 
-## 11. Các phép kiểm tra cần thiết khi triển khai
+## 11. Verification Cases Needed During Implementation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Có phiên nhưng không đáp ứng yêu cầu xác thực lại | Không tạo binding active |
-| Bắt đầu với account A, hoàn tất khi ngữ cảnh là account B | Bị từ chối; không gắn nhầm tài khoản |
-| Client sửa account hoặc realm trong request | Không vượt được đối tượng đã cố định ở máy chủ |
-| Giao dịch hết hạn hoặc bị hủy | Không kích hoạt candidate |
-| Gửi hai phản hồi hoàn tất đồng thời | Một kết quả nhất quán, không tạo hai credential ngoài ý muốn |
-| Tái gửi challenge hoặc proof đã tiêu thụ | Không tạo binding mới |
-| TOTP hiển thị QR nhưng chưa có xác minh mã | Chưa cho sử dụng như yếu tố đã đăng ký |
-| TOTP nhập sai liên tiếp | Có giới hạn thử; không trở thành endpoint đoán không hạn chế |
-| WebAuthn sai challenge, origin hoặc RP ID | Registration bị từ chối |
-| WebAuthn không đáp ứng policy user verification/thuộc tính | Không gán khả năng đảm bảo không được chứng minh |
-| Credential xung đột với quan hệ tài khoản hiện có | Không chuyển owner âm thầm |
-| Tài khoản bị vô hiệu hóa trong lúc binding đang chờ | Commit không tạo khả năng đăng nhập hoạt động |
-| Gửi thông báo lỗi tạm thời | Có retry thông báo; không lặp tạo credential |
-| Thu hồi credential rồi thử đăng nhập bằng nó | Verifier từ chối theo chính sách |
-| Kiểm tra log, tracing và dữ liệu hỗ trợ | Không lộ secret provisioning hoặc token |
+| Has session but fails reauthentication requirement | Does not create active binding |
+| Started with account A, completed under account B context | Rejected; does not bind to wrong account |
+| Client tampers with account or realm in request | Cannot override server-fixed target |
+| Transaction expired or cancelled | Does not activate candidate |
+| Two concurrent completion responses submitted | Single consistent outcome; does not create two unintended credentials |
+| Replaying a consumed challenge or proof | Does not create new binding |
+| TOTP QR shown without code verification | Not usable as a registered factor |
+| Consecutive wrong TOTP inputs | Rate-limited; does not become an unlimited guessing endpoint |
+| WebAuthn wrong challenge, origin, or RP ID | Registration rejected |
+| WebAuthn fails user verification or attribute policy | Does not assign unproven assurance capabilities |
+| Credential conflicts with existing account binding | Does not silently transfer ownership |
+| Account disabled while binding is pending | Commit does not produce active login capability |
+| Temporary notification delivery failure | Notification retried; credential creation not repeated |
+| Credential revoked then login attempted with it | Verifier rejects per policy |
+| Logs, tracing, and support data inspected | No provisioning secrets or tokens exposed |
 
-Các phép kiểm tra trên là yêu cầu thiết kế kiểm thử cho hệ thống sẽ triển khai. Chúng giúp đánh giá cả quan hệ account, quản lý trạng thái và kiểm chứng giao thức; không chỉ việc trình duyệt đã hiện hộp thoại thành công.
+These checks are test design requirements for the system to be implemented. They validate account relationships, state management, and protocol verification—not merely whether the browser displayed a success dialog.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Hãy thiết kế luồng thêm authenticator dự phòng cho một ứng dụng công việc. Người dùng hiện có password và TOTP, muốn thêm security key. Xác định bằng chứng cần có trước khi bắt đầu, account/realm đích, trạng thái pending, điều kiện commit và kênh thông báo.
+Design a flow to add a backup authenticator for a workforce application. The user currently has a password and TOTP, and wants to add a security key. Identify required pre-initiation evidence, target account/realm, pending states, commit conditions, and notification channels.
 
-Sau đó bổ sung hai biến thể: tài khoản bị offboard khi đăng ký chưa hoàn tất; người dùng mất điện thoại và chỉ còn một phiên trình duyệt cũ. Giải thích trường hợp nào có thể tiếp tục binding tự phục vụ và trường hợp nào cần recovery, cùng cách tránh biến phiên bị lấy cắp thành quyền sở hữu credential mới.
+Then add two variants: the account is offboarded while registration is incomplete; the user lost their phone and holds only an old browser session. Explain which case can proceed with self-service binding and which requires recovery, plus how to avoid turning a stolen session into ownership of a new credential.
 
-Sản phẩm cần có sơ đồ giao dịch, cấu trúc bản ghi, một ca thành công và các ca từ chối cho nhầm tài khoản, replay, hết hạn, thiếu thẩm quyền và xung đột trạng thái. Thiết kế phải cho thấy cả việc đăng ký hợp lệ lẫn lý do credential đó được phép đại diện cho đúng tài khoản.
+Deliverables must include a transaction diagram, record structure, one happy path, and rejection cases for wrong account, replay, expiration, missing authority, and state conflicts. The design must demonstrate both valid registration and why that credential is permitted to represent the right account.

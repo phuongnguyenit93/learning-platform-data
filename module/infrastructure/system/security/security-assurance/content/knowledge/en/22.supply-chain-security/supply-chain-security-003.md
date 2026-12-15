@@ -1,49 +1,49 @@
 # SBOM
 
-**SBOM (Software Bill of Materials)** là danh mục có cấu trúc mô tả **các thành phần phần mềm** tạo nên một sản phẩm hoặc artifact, cùng thông tin định danh, phiên bản, quan hệ phụ thuộc và metadata liên quan. Có thể hình dung SBOM như “bảng kê nguyên vật liệu” cho phần mềm: muốn đánh giá một ứng dụng chịu ảnh hưởng thế nào khi xuất hiện lỗ hổng trong một thư viện, trước hết cần biết **thư viện nào thực sự có mặt**, đến từ đâu, nằm trong bản phát hành nào và được dùng trong phạm vi nào.
+An **SBOM (Software Bill of Materials)** is a structured inventory describing the **software components** that make up a product or artifact, along with identifiers, versions, dependency relationships, and related metadata. Think of an SBOM as an "ingredient list" for software: to assess how an application is affected when a vulnerability is disclosed in a library, you first need to know **which libraries are actually present**, where they came from, which release they reside in, and in what scope they are used.
 
-Ví dụ, hệ thống học trực tuyến viết bằng Java/Spring có Maven dependencies, thư viện transitively pulled, JAR đã đóng gói, container base image, Java Runtime, native libraries và một worker xử lý báo cáo. Một tập tin build mô tả dependencies **không chắc chứa đủ** mọi thành phần có trong image chạy production; một image scan phát hiện thư viện **không chắc phản ánh** mọi code path đang có thể bị khai thác. SBOM giúp tạo một **inventory có thể kiểm chứng**, nhưng phải được liên kết với build, deployment và bằng chứng đánh giá khác.
+For example, an online learning platform written in Java/Spring has Maven dependencies, transitively pulled libraries, packaged JARs, container base images, a Java Runtime, native libraries, and a report-processing worker. A build file declaring dependencies **may not capture** every component inside the production image; an image scan detecting libraries **may not reflect** every exploitable code path. An SBOM helps establish a **verifiable inventory**, but it must be linked with build, deployment, and other assessment evidence.
 
-Trong chương **Supply chain security** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không chỉ biết SBOM là gì mà còn **chứng minh bằng evidence** rằng danh mục thành phần đáng tin và đủ cho phạm vi đã tuyên bố. Tư duy xuyên suốt:
+In the **Supply chain security** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the objective is not merely knowing what an SBOM is, but **proving with evidence** that the component inventory is trustworthy and sufficient for the declared scope. Guiding mindset:
 
 **Asset/risk → SBOM requirement → generation/validation control → artifact/version binding → vulnerability/exposure analysis → test/evidence → findings/remediation → continuous reassessment.**
 
-Một SBOM tốt là nền tảng của quản trị rủi ro chuỗi cung ứng, vulnerability response, license governance và incident scoping. **SBOM không phải chứng chỉ an toàn, không thay SCA, không thay provenance/attestation và không chứng minh không có mã độc.**
+A good SBOM is a cornerstone of supply chain risk governance, vulnerability response, license governance, and incident scoping. **An SBOM is not a security certificate, does not replace SCA, does not replace provenance/attestation, and does not prove the absence of malware.**
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích SBOM, component, dependency, transitive dependency, artifact, supplier, namespace, identifier và relationship.
-2. Phân biệt SBOM với package manifest, lockfile, SCA report, vulnerability report, VEX, build provenance và source attestation.
-3. Xác định **scope** cho SBOM của source, build artifact, container, deployed workload, một sản phẩm đa service và một nhà cung cấp.
-4. Hiểu vai trò của các trường như name, version, supplier, identifiers, hashes, licenses, dependencies, creation metadata và tool provenance.
-5. Nhận diện hai hệ sinh thái tiêu biểu là **SPDX** và **CycloneDX**, cũng như nhu cầu interoperability và phiên bản schema.
-6. Đọc một SBOM nhỏ, kiểm tra quan hệ direct/transitive dependencies và phát hiện bản ghi thiếu định danh.
-7. Hiểu cách tạo SBOM từ Maven/Gradle, JAR, container, OS package manager, binary scanner và build pipeline.
-8. Thiết kế cơ chế gắn SBOM vào đúng source revision, build digest, image digest, deploy environment và release.
-9. Đánh giá completeness, accuracy, freshness, authenticity, integrity và reproducibility của SBOM.
-10. Kết hợp SBOM với advisory/SCA/VEX, khả năng khai thác, exposure, ownership và residual risk.
-11. Thiết kế requirements và test matrix để đánh giá cả pipeline tạo SBOM lẫn người dùng SBOM.
-12. Xây Claim–Argument–Evidence, phân biệt design, implementation và operating effectiveness.
-13. Quản lý findings, exceptions, missing components, vendor gaps và trigger cập nhật.
-14. Vận hành continuous SBOM assurance trong SDLC và incident response.
+1. Explain SBOM, component, dependency, transitive dependency, artifact, supplier, namespace, identifier, and relationship.
+2. Distinguish an SBOM from a package manifest, lockfile, SCA report, vulnerability report, VEX, build provenance, and source attestation.
+3. Define **scope** for an SBOM of source, build artifact, container, deployed workload, a multi-service product, and a vendor.
+4. Understand the roles of fields such as name, version, supplier, identifiers, hashes, licenses, dependencies, creation metadata, and tool provenance.
+5. Recognize the two prominent ecosystems—**SPDX** and **CycloneDX**—as well as interoperability needs and schema versions.
+6. Read a small SBOM, inspect direct/transitive dependency relationships, and spot records lacking identifiers.
+7. Understand how to generate SBOMs from Maven/Gradle, JARs, containers, OS package managers, binary scanners, and build pipelines.
+8. Design mechanisms binding SBOMs to the exact source revision, build digest, image digest, deploy environment, and release.
+9. Evaluate SBOM completeness, accuracy, freshness, authenticity, integrity, and reproducibility.
+10. Combine SBOMs with advisory/SCA/VEX, exploitability, exposure, ownership, and residual risk.
+11. Design requirements and test matrices to evaluate both SBOM-producing pipelines and SBOM consumers.
+12. Build Claim–Argument–Evidence, distinguishing design, implementation, and operating effectiveness.
+13. Manage findings, exceptions, missing components, vendor gaps, and update triggers.
+14. Operate continuous SBOM assurance across the SDLC and incident response.
 
-## 2. SBOM là gì và không phải là gì?
+## 2. What is an SBOM and what is it not?
 
-### 2.1. Cấu trúc tư duy
+### 2.1. Conceptual structure
 
-Một sản phẩm phần mềm có thể gồm:
+A software product may consist of:
 
-- **Component:** một library, package, framework, module, OS package, executable hoặc phần mềm con được xác định theo mô hình SBOM.
-- **Identity:** tên, supplier/author khi biết, loại, package URL hoặc định danh tương đương, version và metadata.
-- **Relationship:** sản phẩm **depends on**, **contains**, **generated from** hoặc quan hệ khác, tùy format và loại SBOM.
-- **Provenance của SBOM:** ai/công cụ nào tạo, lúc nào, trên dữ liệu nguồn nào, với config/version nào.
-- **Artifact binding:** SBOM nói về **bản nào**: source tree, resolved build, JAR, container image, firmware hoặc deployed service.
+- **Component:** a library, package, framework, module, OS package, executable, or sub-software defined under the SBOM model.
+- **Identity:** name, supplier/author when known, type, package URL or equivalent identifier, version, and metadata.
+- **Relationship:** product **depends on**, **contains**, **generated from**, or other relationships depending on the SBOM format and type.
+- **SBOM provenance:** who/which tool generated it, when, from which source data, and with which config/version.
+- **Artifact binding:** **which build** the SBOM describes—source tree, resolved build, JAR, container image, firmware, or deployed service.
 
-SBOM không nhất thiết công bố source code và không bắt buộc tiết lộ mọi bí mật của sản phẩm. Nó là một biểu diễn có cấu trúc về **thành phần phần mềm trong phạm vi cụ thể**.
+An SBOM does not necessarily publish source code and is not required to disclose all product secrets. It is a structured representation of **software components within a defined scope**.
 
-### 2.2. Minh họa dependency graph
+### 2.2. Dependency graph illustration
 
 ~~~mermaid
 flowchart TD
@@ -61,54 +61,54 @@ flowchart TD
     IM2 --> RT2["Java Runtime"]
 ~~~
 
-Mô hình cần cho thấy cả:
-- **Trùng component nhưng khác phiên bản:** parser trong API có thể không giống parser trong worker.
-- **Transitive dependencies:** API không khai báo trực tiếp nhưng vẫn chứa package được framework kéo vào.
-- **Runtime layering:** application library khác runtime/base OS packages.
-- **Nhiều artifact:** release R có thể gồm các image và workload riêng; một SBOM duy nhất không đủ nếu chỉ phản ánh một module.
+The model should reveal:
+- **Duplicate component, different versions:** the parser in the API may differ from the parser in the worker.
+- **Transitive dependencies:** the API does not declare them directly yet contains packages pulled in by the framework.
+- **Runtime layering:** application libraries differ from runtime/base OS packages.
+- **Multiple artifacts:** release R may include distinct images and workloads; a single SBOM is insufficient if it only reflects one module.
 
-### 2.3. SBOM không trả lời tất cả câu hỏi
+### 2.3. An SBOM does not answer every question
 
-| Câu hỏi | SBOM có hỗ trợ? | Bằng chứng bổ sung |
+| Question | Does an SBOM help? | Supplemental evidence |
 |---|---|---|
-| Sản phẩm có thành phần X phiên bản Y? | Có, nếu scope/completeness đủ | Binary inventory, artifact inspection |
-| Thành phần X có advisory/CVE? | Là input cho đối chiếu | SCA/advisory feed, version mapping |
-| Lỗ hổng X có exploitable trong môi trường này? | Không tự kết luận | VEX, reachability, config, runtime, threat model |
-| SBOM được tạo từ đúng build đã phát hành? | Không tự động | Provenance, digest binding, CI/deploy records |
-| Library bị cài vào image nhưng không chạy? | Có thể thấy có mặt | Runtime/use analysis |
-| Mã nguồn có backdoor chưa công bố? | Không | Review, testing, provenance, threat intelligence |
-| Có license obligations? | Có thể cung cấp license metadata | Legal/license analysis, policy |
-| Nhà cung cấp thật sự kiểm soát dependency chain? | Không đầy đủ | Supplier attestation, contracts, build evidence |
-| Ứng dụng đang được bảo vệ bởi runtime controls? | Không | Config, IAM, runtime tests, monitoring |
+| Does the product contain component X version Y? | Yes, if scope/completeness suffice | Binary inventory, artifact inspection |
+| Does component X have an advisory/CVE? | Serves as input for matching | SCA/advisory feeds, version mapping |
+| Is vulnerability X exploitable in this environment? | Does not conclude on its own | VEX, reachability, config, runtime, threat model |
+| Was the SBOM generated from the exact released build? | Not automatically | Provenance, digest binding, CI/deploy records |
+| Is a library installed in the image but unused? | May show presence | Runtime/usage analysis |
+| Does the source contain an undisclosed backdoor? | No | Review, testing, provenance, threat intelligence |
+| Are there license obligations? | Can supply license metadata | Legal/license analysis, policy |
+| Does the vendor truly control its dependency chain? | Not completely | Supplier attestation, contracts, build evidence |
+| Is the app protected by runtime controls? | No | Config, IAM, runtime tests, monitoring |
 
-### 2.4. Những nhầm lẫn thường gặp
+### 2.4. Common confusions
 
-- **Không phải lockfile:** lockfile mô tả resolution của một package manager/build context; SBOM có thể bao phủ runtime, image và embedded binaries ngoài lockfile.
-- **Không phải SCA report:** SCA đối chiếu inventory với vulnerability/license intelligence và policies; SBOM là dữ liệu inventory có thể dùng làm đầu vào.
-- **Không phải CVE list:** một component chưa có CVE được biết đến vẫn có thể có risk.
-- **Không phải VEX:** VEX nêu trạng thái ảnh hưởng của vulnerability đối với sản phẩm có scope cụ thể, thường dùng cùng SBOM.
-- **Không phải provenance:** SBOM nói *có những gì*; provenance/attestation hỗ trợ trả lời *được tạo ra như thế nào, từ nguồn nào, bởi ai/hệ thống nào*.
-- **Không phải “SBOM file tồn tại = đủ”:** còn cần kiểm tra độ phủ, cập nhật, schema, định danh, integrity và gắn đúng artifact.
+- **Not a lockfile:** a lockfile describes resolution for one package manager/build context; an SBOM can cover runtime, images, and embedded binaries beyond lockfiles.
+- **Not an SCA report:** SCA matches inventory against vulnerability/license intelligence and policies; an SBOM is inventory data usable as input.
+- **Not a CVE list:** a component without a known CVE can still carry risk.
+- **Not a VEX:** VEX states the impact status of a vulnerability for a scoped product, typically paired with an SBOM.
+- **Not provenance:** an SBOM states *what is inside*; provenance/attestation helps answer *how it was built, from what source, and by whom/which system*.
+- **Not "SBOM file exists = sufficient":** you must still verify coverage, freshness, schema, identifiers, integrity, and exact artifact binding.
 
-## 3. Vì sao SBOM quan trọng với security assurance?
+## 3. Why are SBOMs important for security assurance?
 
-### 3.1. Incident: một thư viện có lỗ hổng mới
+### 3.1. Incident: a library has a new vulnerability
 
-Giả sử xuất hiện advisory về parser JSON phiên bản bị ảnh hưởng. Tổ chức cần trả lời nhanh:
+Suppose an advisory appears for affected versions of a JSON parser. The organization must quickly answer:
 
-1. Những products/services/artifacts nào chứa parser này?
-2. Phiên bản chính xác là gì? Có bị shade/repackage/rename không?
-3. Có nằm trong runtime đang triển khai, image cũ, job batch hoặc plugin không?
-4. Component là dependency trực tiếp hay transitive?
-5. Các images/releases bị ảnh hưởng đang chạy ở môi trường/tenant nào?
-6. Có sử dụng tính năng/vulnerable code path hay config bị ảnh hưởng không?
-7. Ai sở hữu service, ai phê duyệt remediation hoặc risk acceptance?
-8. Cần cập nhật dependency nào và retest những workflow nào?
-9. Sau fix, bằng chứng nào chứng minh deployment đã chuyển sang artifact khác?
+1. Which products/services/artifacts contain this parser?
+2. What is the exact version? Was it shaded/repackaged/renamed?
+3. Is it in deployed runtimes, old images, batch jobs, or plugins?
+4. Is the component a direct or transitive dependency?
+5. In which environments/tenants are affected images/releases running?
+6. Is the affected feature/vulnerable code path or config in use?
+7. Who owns the service, and who approves remediation or risk acceptance?
+8. Which dependency needs updating and which workflows need retesting?
+9. Post-fix, what evidence proves deployment moved to a different artifact?
 
-SBOM có độ bao phủ tốt biến câu hỏi “chúng ta có dùng thư viện đó không?” từ kiểm tra thủ công mọi repo thành **query inventory có truy vết**. Nhưng quyết định impact/priority vẫn cần analysis bên ngoài SBOM.
+An SBOM with solid coverage turns "do we use that library?" from manual inspection across every repo into a **traceable inventory query**. Still, impact/priority decisions require analysis outside the SBOM.
 
-### 3.2. Security assurance program sử dụng SBOM
+### 3.2. Security assurance program using SBOMs
 
 ~~~mermaid
 flowchart LR
@@ -124,53 +124,53 @@ flowchart LR
     M --> R
 ~~~
 
-Trong claim an toàn, SBOM là **một phần bằng chứng**, không phải bằng chứng độc lập chứng minh mọi control hiệu quả.
+In a security claim, an SBOM is **one piece of evidence**, not standalone proof that all controls are effective.
 
-### 3.3. Mục tiêu bảo mật liên quan
+### 3.3. Related security objectives
 
-| Mục tiêu | Ứng dụng SBOM | Giới hạn |
+| Objective | SBOM application | Limitation |
 |---|---|---|
-| **Confidentiality** | Tìm thành phần mã hóa/truyền dữ liệu có lỗi | Không tự chứng minh ACL/authz đúng |
-| **Integrity** | Tìm package có rủi ro tampering/supply chain | Không thay artifact signature/provenance |
-| **Availability** | Xác định service dùng package dễ gây DoS | Không tự kiểm tra resilience |
-| **Accountability** | Gắn component với supplier/owner/release | Không chứng minh actor đã thực hiện build |
-| **Maintainability** | Đánh giá outdated/EOL components | Không xác định toàn bộ chi phí fix |
-| **Compliance/license** | Cung cấp license metadata và inventory | Không tự giải quyết nghĩa vụ license |
-| **Incident response** | Truy vấn blast radius các bản phát hành | Cần deploy/runtime source of truth |
+| **Confidentiality** | Locate flawed crypto/transport components | Does not prove ACL/authz is correct |
+| **Integrity** | Identify packages with tampering/supply-chain risk | Does not replace artifact signature/provenance |
+| **Availability** | Identify services using DoS-prone packages | Does not test resilience |
+| **Accountability** | Link components to suppliers/owners/releases | Does not prove which actor ran the build |
+| **Maintainability** | Assess outdated/EOL components | Does not determine full remediation cost |
+| **Compliance/license** | Supply license metadata and inventory | Does not resolve legal license obligations |
+| **Incident response** | Query blast radius across releases | Needs deploy/runtime source of truth |
 
-### 3.4. Điều kiện để SBOM có giá trị
+### 3.4. Conditions for an SBOM to have value
 
-Một bảng kê tạo hôm nay nhưng không rõ version/source/image digest có thể làm tăng **niềm tin sai lệch**. Những điều tối thiểu:
-- Scope, target artifact và lifecycle stage rõ.
-- Định danh thành phần đủ phân giải.
-- Có direct/transitive relationships khi format/tool hỗ trợ.
-- Có timestamp, generator/tool version và provenance phù hợp.
-- Có cấu trúc parse được, schema version và validity.
-- Có độ phủ được đo và ghi exclusions.
-- Gắn được vào build/release/deployed asset.
-- Có quy trình cập nhật và xử lý discrepancies.
+A manifest generated today without clear version/source/image digest can foster **false confidence**. Minimum conditions:
+- Clear scope, target artifact, and lifecycle stage.
+- Sufficiently granular component identifiers.
+- Direct/transitive relationships where format/tool supports them.
+- Appropriate timestamp, generator/tool version, and provenance.
+- Parseable structure, schema version, and validity.
+- Measured coverage and documented exclusions.
+- Bindable to build/release/deployed assets.
+- Process for updates and handling discrepancies.
 
-## 4. Thành phần và quan hệ phụ thuộc
+## 4. Components and dependency relationships
 
 ### 4.1. Direct dependency
 
-Component được project khai báo trực tiếp để sử dụng. Ví dụ một Gradle/Maven project khai báo thư viện JSON hoặc HTTP client. Nó có thể tồn tại trong **compile**, **test** hoặc **runtime** scopes khác nhau.
+A component declared directly for use by the project. For instance, a Gradle/Maven project declares a JSON library or HTTP client. It may exist in different **compile**, **test**, or **runtime** scopes.
 
 ### 4.2. Transitive dependency
 
-Component được kéo vào vì một dependency khác yêu cầu. Project không khai báo trực tiếp nhưng binary/packaging vẫn có thể chứa nó. Các lỗ hổng chuỗi cung ứng thường liên quan transitive dependencies bị bỏ qua bởi review thủ công chỉ nhìn manifest.
+A component pulled in because another dependency requires it. The project does not declare it directly, yet the binary/package can still contain it. Supply-chain vulnerabilities often involve transitive dependencies overlooked by manual manifest-only reviews.
 
-### 4.3. Dependency graph khác danh sách phẳng
+### 4.3. Dependency graph vs. flat list
 
-Một danh sách:
+A flat list:
 - learning-api;
 - library A v1;
 - library B v2;
 - library C v3;
 
-không cho biết A kéo B hay C được dùng trực tiếp. Graph giúp trả lời **đường giới thiệu** và thứ tự remediation.
+does not show whether A pulls in B or C is used directly. A graph answers **introduction paths** and remediation order.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -181,70 +181,70 @@ flowchart TD
     D --> E["utility vY"]
 ~~~
 
-Graph có thể có một component được tham chiếu bởi nhiều parents; tránh đếm thành phần trùng như nhiều vulnerability instances nếu mục tiêu là xác định artifact affected. Nhưng nếu cùng package có **nhiều bản phiên bản** trong các classloaders/modules khác nhau thì cần biểu diễn đầy đủ.
+A graph may have a component referenced by multiple parents; avoid counting duplicate components as multiple vulnerability instances if the goal is identifying affected artifacts. However, if **multiple versions** of the same package exist in distinct classloaders/modules, represent all of them accurately.
 
-### 4.4. Dependency scope và optionality
+### 4.4. Dependency scopes and optionality
 
-Trong Java:
-- **Compile:** được dùng khi biên dịch và có thể được đóng gói/runtime tùy build.
-- **Runtime:** cần khi chạy; có thể không cần tại compile.
-- **Test:** dùng trong test; thường không nằm trong production artifact, trừ lỗi packaging.
-- **Provided:** kỳ vọng môi trường cung cấp; vẫn có thể xuất hiện trong runtime container/platform.
-- **Optional:** có thể không kéo vào dependency graph mặc định.
-- **Plugin/build-time:** tham gia quá trình build dù không được đưa vào artifact.
+In Java:
+- **Compile:** used during compilation and potentially packaged/runtime depending on build.
+- **Runtime:** required at runtime; may not be needed at compile time.
+- **Test:** used in tests; typically absent from production artifacts unless mispackaged.
+- **Provided:** expected from the runtime environment; may still appear in the runtime container/platform.
+- **Optional:** may not be pulled into the default dependency graph.
+- **Plugin/build-time:** participates in the build process without entering the output artifact.
 
-Không được coi **test-only** luôn là hoàn toàn vô hại: build pipeline/test runner vẫn có threat model riêng. Đối với **production runtime SBOM**, phải chỉ rõ build-time/test components có nằm trong scope hay được theo dõi bằng một SBOM/build inventory riêng.
+Never assume **test-only** is always harmless: build pipelines/test runners have their own threat model. For a **production runtime SBOM**, state whether build-time/test components are in scope or tracked via a separate build inventory/SBOM.
 
-### 4.5. “Component” không luôn là một package registry entry
+### 4.5. A "component" is not always a package registry entry
 
-Trong thực tế có:
-- Shaded/repackaged Java JAR.
-- Native shared libraries và JNI/JNA.
-- Generated binaries và vendored source.
+In practice there are:
+- Shaded/repackaged Java JARs.
+- Native shared libraries and JNI/JNA.
+- Generated binaries and vendored source.
 - OS packages, libc/openssl, Java Runtime.
-- Embedded third-party code không có package metadata.
-- JavaScript assets trong cùng backend artifact.
-- Plugin tải động hoặc runtime classpath ngoài container.
-- Base image layers và sidecar agents.
-- SaaS dependencies mà nhà cung cấp không tiết lộ ở mức package.
+- Embedded third-party code lacking package metadata.
+- JavaScript assets bundled inside the same backend artifact.
+- Dynamically loaded plugins or runtime classpaths outside the container.
+- Base image layers and sidecar agents.
+- SaaS dependencies whose package-level details the vendor does not disclose.
 - Proprietary internal libraries.
 
-Vì vậy **không thấy trên Maven dependency tree** không có nghĩa thành phần không có trong artifact.
+Therefore, **not appearing in a Maven dependency tree** does not mean a component is absent from the artifact.
 
-## 5. Metadata và định danh quan trọng
+## 5. Key metadata and identifiers
 
-### 5.1. Các trường cốt lõi
+### 5.1. Core fields
 
-Một danh mục SBOM thường cần, tùy format, profile và requirement:
+An SBOM inventory typically requires, depending on format, profile, and requirements:
 
-| Trường | Vai trò | Câu hỏi kiểm tra |
+| Field | Role | Verification question |
 |---|---|---|
-| Document/BOM ID | Định danh tài liệu | Có unique/versioned và link tới artifact? |
-| Format/spec version | Parser hiểu cấu trúc nào? | Có được hỗ trợ bởi consumers? |
-| Component name | Tên component | Có ambiguous/confusable không? |
-| Component version | Phiên bản hiện diện | Là declared/resolved/observed version? |
-| Supplier/author | Bên cung cấp hoặc tác giả khi biết | Có được xác minh hay chỉ suy đoán? |
-| Component type | Library, application, OS package, file, container, ... | Có đúng thực tế? |
-| Unique identifier | purl, SPDXID, bom-ref, CPE khi thích hợp | Có canonical và tương thích ecosystem? |
-| Hash/digest | Liên kết bytes của artifact/component khi có | Algorithm, scope, bytes và method rõ? |
-| License data | Declared/concluded/license expression theo model | Có “unknown” được xử lý không? |
-| Dependencies/relationships | Component nào phụ thuộc/chứa component nào? | Có direct, transitive và completeness? |
-| Creation time | Thời điểm BOM được sinh | Có phản ánh rebuild/update không? |
-| Tool/creator metadata | Generator/provenance của BOM | Version/config/source known? |
-| Scope/lifecycle | Source/build/runtime/deployed artifact | Không đánh đồng các stages? |
-| External references | Registry, repository, advisories, websites | Links có đáng tin và còn giá trị? |
+| Document/BOM ID | Identifies the document | Unique/versioned and linked to artifact? |
+| Format/spec version | Which structure parsers expect | Supported by consumers? |
+| Component name | Component name | Ambiguous/confusable? |
+| Component version | Present version | Declared/resolved/observed version? |
+| Supplier/author | Supplier or author when known | Verified or merely guessed? |
+| Component type | Library, application, OS package, file, container, ... | Matches reality? |
+| Unique identifier | purl, SPDXID, bom-ref, CPE where appropriate | Canonical and ecosystem-compatible? |
+| Hash/digest | Binds bytes of artifact/component when present | Algorithm, scope, bytes, and method clear? |
+| License data | Declared/concluded/license expression per model | Is "unknown" handled? |
+| Dependencies/relationships | Which component depends on/contains which? | Direct, transitive, and completeness? |
+| Creation time | When the BOM was generated | Reflects rebuilds/updates? |
+| Tool/creator metadata | BOM generator/provenance | Version/config/source known? |
+| Scope/lifecycle | Source/build/runtime/deployed artifact | Stages not conflated? |
+| External references | Registries, repositories, advisories, websites | Links trustworthy and still valid? |
 
-Không phải mọi trường đều là **bắt buộc trong mọi schema/version**. Chúng là điểm cần xem khi viết acceptance criteria và assurance.
+Not every field is **mandatory in every schema/version**. They are checkpoints when writing acceptance criteria and assurance reviews.
 
-### 5.2. Minimum elements và yêu cầu nâng cao
+### 5.2. Minimum elements and advanced requirements
 
-Các sáng kiến về SBOM thường nhắc đến các minimum data elements như supplier name, component name, version, unique identifiers, dependency relationship, author và timestamp, bên cạnh các quy trình và thực hành chia sẻ. Tuy nhiên một chương trình thực tế phải quyết định **profile/format/version và các thuộc tính bổ sung cần thiết cho use case**, không coi bất kỳ danh sách tối thiểu nào là đủ để quản lý rủi ro trên mọi hệ thống.
+SBOM initiatives often cite minimum data elements such as supplier name, component name, version, unique identifiers, dependency relationships, author, and timestamp, alongside sharing practices. However, a practical program must define **the profile/format/version and additional attributes required for its use cases**, rather than treating any minimum list as sufficient for risk management across all systems.
 
-Ví dụ một tổ chức cần query CVEs theo container digest sẽ phải thu **build/image identity, component identifiers và deployed workload mapping** ngoài các field nhận diện đơn giản.
+For instance, an organization querying CVEs by container digest will need **build/image identity, component identifiers, and deployed workload mapping** beyond basic identification fields.
 
 ### 5.3. Package URL (purl)
 
-**purl** là định danh package có cấu trúc, hữu ích cho ecosystem-aware matching. Ví dụ minh họa:
+**purl** is a structured package identifier useful for ecosystem-aware matching. Illustrative examples:
 
 ~~~text
 pkg:maven/org.example/learning-core@1.4.2
@@ -253,105 +253,105 @@ pkg:npm/example-ui@2.3.0
 pkg:deb/debian/openssl@3.x?arch=amd64
 ~~~
 
-Các giá trị phiên bản có chữ x và package ví dụ **không phải** những artifact cụ thể được xác minh. Với bài toán thật, phải dùng **resolved exact version**, namespace, qualifiers đúng và canonical encoding theo purl specification.
+Version values containing `x` and example packages **are not** verified real artifacts. In real problems, use the **resolved exact version**, correct namespace, qualifiers, and canonical encoding per the purl specification.
 
 ### 5.4. CPE
 
-**CPE (Common Platform Enumeration)** là một cách định danh tên sản phẩm/platform thường dùng trong vulnerability data. Một package trong Maven không nhất thiết có CPE tương ứng chính xác. Mapping purl→CPE không nên coi là bằng chứng tuyệt đối; có thể tạo false positive hoặc false negative do naming/version/edition khác nhau.
+**CPE (Common Platform Enumeration)** is a product/platform naming scheme commonly used in some vulnerability datasets. A Maven package does not necessarily have an exact corresponding CPE. Purl→CPE mapping should not be treated as absolute proof; it can yield false positives or false negatives due to differing naming/version/edition conventions.
 
-### 5.5. bom-ref và SPDXID
+### 5.5. bom-ref and SPDXID
 
-Các format có cách tham chiếu component nội bộ của tài liệu như **bom-ref** (CycloneDX) hoặc **SPDXID** (một số biểu diễn SPDX). Chúng giúp tạo graph relationships **trong phạm vi BOM**; không nên tự coi một internal ID là global persistent identity của package.
+Formats provide document-internal component references like **bom-ref** (CycloneDX) or **SPDXID** (certain SPDX representations). These construct graph relationships **within the BOM scope**; do not treat an internal ID as a global persistent package identity.
 
-### 5.6. Hash, checksum và chữ ký
+### 5.6. Hashes, checksums, and signatures
 
-- **Digest/hash** giúp xác định bytes (theo thuật toán và phạm vi) và hỗ trợ so khớp.
-- **Signature** giúp xác minh nguồn ký và integrity theo trust model.
-- **SBOM artifact digest** xác nhận file SBOM không đổi kể từ thời điểm được hash/ký.
-- **Component digest** hỗ trợ đối chiếu một JAR/package cụ thể.
-- **Image digest** giúp gắn deployed container với một image immutable reference.
+- **Digest/hash** identifies bytes (per algorithm and scope) and supports matching.
+- **Signature** verifies the signer and integrity under a trust model.
+- **SBOM artifact digest** confirms the SBOM file has not changed since hashing/signing.
+- **Component digest** supports verifying a specific JAR/package.
+- **Image digest** binds a deployed container to an immutable image reference.
 
-Dùng **hash không chứng minh nguồn đáng tin hoặc code không độc hại**. Ký một SBOM tạo từ dữ liệu thiếu sẽ chỉ xác nhận **tài liệu thiếu đó** do signer phát hành; không làm nội dung đầy đủ hơn.
+Using **hashes does not prove a source is trustworthy or code is non-malicious**. Signing an SBOM generated from incomplete data only confirms **that incomplete document** came from the signer; it does not make its contents more complete.
 
-## 6. SPDX và CycloneDX
+## 6. SPDX and CycloneDX
 
-### 6.1. Hai định dạng phổ biến
+### 6.1. Two common formats
 
-**SPDX** và **CycloneDX** là những tiêu chuẩn/mô hình máy đọc được dùng để biểu diễn SBOM và những thông tin liên quan. Cả hai có nhiều phiên bản với khả năng khác nhau; lựa chọn cần dựa vào **interoperability, yêu cầu tổ chức/khách hàng, đối tượng BOM, khả năng generator/validator và pipeline sử dụng**.
+**SPDX** and **CycloneDX** are machine-readable standards/models for representing SBOMs and related information. Both have multiple versions with differing capabilities; selection should rely on **interoperability, organizational/customer requirements, BOM subject, generator/validator support, and pipeline consumers**.
 
-| Khía cạnh | SPDX | CycloneDX |
+| Aspect | SPDX | CycloneDX |
 |---|---|---|
-| Điểm mạnh thường dùng | Component relationships, package metadata, license/compliance, supply-chain data | Component inventory, dependency graph, security-oriented extensions và tích hợp toolchain |
-| Định dạng | Các serialization được hỗ trợ tùy phiên bản | JSON/XML và dạng được schema hỗ trợ tùy phiên bản |
+| Common strengths | Component relationships, package metadata, license/compliance, supply-chain data | Component inventory, dependency graphs, security-oriented extensions, and toolchain integration |
+| Serializations | Supported serializations depending on version | JSON/XML and schema-supported forms depending on version |
 | Identifiers | SPDX document IDs, package IDs, external refs | bom-ref, purl, CPE/external references |
-| Relationships | Relationship model theo version | Dependency graph cùng metadata/components |
-| License | License expressions và metadata theo model | License identifiers/expressions theo version/profile |
-| Vulnerability-related | Khả năng tùy version/model | Có cấu trúc hỗ trợ vulnerability/VEX-related data tùy phiên bản |
-| Validation | Schema/spec/profile phù hợp | Schema/spec/profile phù hợp |
-| Lưu ý | Không suy schema mới từ ví dụ version cũ | Không giả định consumer hỗ trợ field mới nhất |
+| Relationships | Version-specific relationship model | Dependency graph alongside component metadata |
+| License | License expressions and metadata per model | License identifiers/expressions per version/profile |
+| Vulnerability-related | Capabilities depend on version/model | Built-in structures for vulnerability/VEX-related data depending on version |
+| Validation | Appropriate schema/spec/profile | Appropriate schema/spec/profile |
+| Caution | Do not infer new schemas from old version examples | Do not assume consumers support the latest fields |
 
-Không nên khẳng định một format “an toàn hơn” format kia chỉ vì tên hoặc popularity. **Coverage và integrity của dữ liệu thực** quan trọng hơn extension của file.
+Never claim one format is "more secure" than the other solely by name or popularity. **Coverage and integrity of actual data** matter more than file extension.
 
-### 6.2. Format version là một phần của contract
+### 6.2. Format version is part of the contract
 
-Một parser hỗ trợ CycloneDX 1.4 không nhất thiết xử lý chính xác mọi field trong bản mới hơn; tương tự SPDX 2.x và 3.x có sự khác biệt mô hình. Requirement phải nêu:
+A parser supporting CycloneDX 1.4 will not necessarily process every field from newer versions accurately; similarly, SPDX 2.x and 3.x have modeling differences. Requirements must specify:
 - Accepted standards/versions.
 - Required/optional profile fields.
 - Validation tool/version.
-- Cách xử lý unknown extensions.
+- Handling of unknown extensions.
 - Backward compatibility/migration.
-- Cách báo lỗi nếu consumer không đọc được schema.
+- Error behavior if consumers cannot parse the schema.
 
-### 6.3. Chuyển đổi giữa formats
+### 6.3. Converting between formats
 
-Chuyển từ CycloneDX sang SPDX hoặc ngược lại có thể:
-- Mất một số trường chỉ có ở nguồn.
-- Gộp/đổi relationship semantics.
-- Không có mapping hoàn hảo cho supplier, license, pedigree hoặc annotations.
-- Thay đổi IDs nội bộ.
-- Làm giảm độ chính xác vulnerability/asset binding nếu không có metadata kèm theo.
+Converting from CycloneDX to SPDX or vice versa can:
+- Lose fields unique to the source format.
+- Merge/alter relationship semantics.
+- Lack exact mappings for supplier, license, pedigree, or annotations.
+- Change internal IDs.
+- Degrade vulnerability/asset binding accuracy if metadata is dropped.
 
-**File sau chuyển đổi parse được không đồng nghĩa bảo toàn tất cả ý nghĩa**. Test interoperability cần so sánh scope, component count/identity, relationships, required fields và evidence of information loss.
+**A converted file being parseable does not mean all semantics were preserved.** Interoperability tests must compare scope, component counts/identities, relationships, required fields, and evidence of information loss.
 
-## 7. SBOM có nhiều “thời điểm nhìn”
+## 7. SBOMs have multiple "points of view"
 
 ### 7.1. Source SBOM
 
-Inventory dựa trên source manifests/lockfiles và vendored code. Tốt cho planning, PR review, early vulnerability detection. Hạn chế là build resolution có thể đổi theo profiles, platform/architecture, dynamic versions hoặc plugins.
+Inventory based on source manifests/lockfiles and vendored code. Good for planning, PR review, and early vulnerability detection. Limitations: build resolution can vary by profiles, platform/architecture, dynamic versions, or plugins.
 
 ### 7.2. Build SBOM
 
-Inventory từ resolved dependency graph và build process. Có thể phản ánh dependencies thực tế hơn source declaration. Nhưng vẫn có thể thiếu OS/runtime/native components, hoặc khác artifact sau repackaging.
+Inventory from the resolved dependency graph and build process. Can reflect actual dependencies better than source declarations. Still may miss OS/runtime/native components, or differ from the artifact after repackaging.
 
 ### 7.3. Artifact SBOM
 
-BOM sinh hoặc kiểm chứng từ JAR/WAR, container image hoặc binary đã đóng gói. Hữu ích cho đối chiếu **bytes sắp release**. Có thể khó định danh component được shade, compile/static link hoặc không còn manifest; cần công bố unknowns.
+BOM generated or verified from the packaged JAR/WAR, container image, or binary. Useful for checking **bytes about to be released**. May struggle to identify shaded, statically linked, or metadata-stripped components; declare unknowns.
 
 ### 7.4. Deployment/runtime SBOM
 
-BOM mô tả những thành phần có trong deployed workloads hoặc quan sát runtime. Có thể bổ sung dynamic plugins, JRE/base image, injected agents, sidecars và environment differences. Runtime inventory **không nhất thiết** nhận diện đầy đủ các thành phần chỉ nằm dormant/offline.
+BOM describing components present in deployed workloads or observed at runtime. Can capture dynamic plugins, JRE/base image, injected agents, sidecars, and environment differences. Runtime inventory **does not necessarily** detect components that lie dormant/offline.
 
 ### 7.5. Product/system SBOM
 
-Một nền tảng có nhiều services cần **aggregation với boundaries**:
+A platform with multiple services requires **aggregation with boundaries**:
 - learning-api image digest A;
 - report-worker image digest B;
 - frontend static bundle digest C;
 - identity service/version D;
 - database extensions/runtime E;
-- service mesh and monitoring agents trong scope.
+- in-scope service mesh and monitoring agents.
 
-Nếu gộp mọi component vào danh sách phẳng mà bỏ links tới artifact/service, sẽ khó xác định **component nằm ở đâu** và release nào bị ảnh hưởng.
+Flattening all components into one list while dropping links to artifacts/services makes it hard to tell **where a component lives** and which release is affected.
 
-### 7.6. Build vs deployed reconciliation
+### 7.6. Build vs. deployed reconciliation
 
-Một nguyên tắc quan trọng cho assurance:
+A key principle for assurance:
 
-> Không kết luận production đang dùng component X dựa duy nhất vào dependency manifest của main branch; cần nối **deployed workload → image/artifact digest → build provenance → SBOM revision** và kiểm tra các thành phần runtime ngoài phạm vi build.
+> Never conclude production uses component X based solely on the main branch dependency manifest; trace **deployed workload → image/artifact digest → build provenance → SBOM revision** and check runtime components outside build scope.
 
-## 8. Threat model của chính quy trình tạo và phân phối SBOM
+## 8. Threat model of the SBOM generation and distribution process
 
-### 8.1. Chuỗi tin cậy
+### 8.1. Trust chain
 
 ~~~mermaid
 flowchart LR
@@ -368,73 +368,73 @@ flowchart LR
     X --> C
 ~~~
 
-Mỗi bước có trust boundary: repo/dependency registry, CI runner, generator, signer, SBOM storage, consumer, deployed platform.
+Each step crosses a trust boundary: repo/dependency registry, CI runner, generator, signer, SBOM storage, consumer, deployed platform.
 
-### 8.2. Các kịch bản rủi ro
+### 8.2. Risk scenarios
 
-| Threat | Ví dụ | Controls |
+| Threat | Example | Controls |
 |---|---|---|
-| **Tampering** | Attacker sửa BOM để xóa package bị ảnh hưởng | Build-linked digest/signature, protected registry |
-| **Incomplete inventory** | Generator bỏ OS/native dependencies | Artifact scanning, multi-source coverage, reconciliation |
-| **Wrong binding** | SBOM của image A gắn nhầm image B | Digest binding, release metadata, negative tests |
-| **Stale BOM** | Deploy bản mới nhưng dùng SBOM cũ | CI gate và deployment mapping |
-| **Generator compromise** | Tool/plugin tự bỏ component hoặc chèn false data | Pinned/verified tool, isolated CI, independent spot-checks |
-| **Registry substitution** | BOM bị thay ở nơi phân phối | Immutable refs, signatures/verification, access controls |
-| **Identity confusion** | purl/CPE mapping sai hoặc trùng tên | Canonicalization, reviewed matching, uncertainty flags |
-| **SBOM leakage** | BOM công khai tiết lộ technology stack/versions/internal paths | Classification, audience-scoped distribution |
-| **Dependency confusion** | Package resolve nhầm nguồn public thay private | Registry priority/policies, provenance, reproducible builds |
-| **Opaque vendor gap** | Vendor không cung cấp danh mục thành phần | Contract/evidence, risk treatment, explicit exclusions |
-| **False assurance** | Dashboard báo 100% SBOM nhưng chỉ scan manifests | Coverage definition, artifact tests, limitations |
+| **Tampering** | Attacker edits BOM to remove an affected package | Build-linked digest/signature, protected registry |
+| **Incomplete inventory** | Generator omits OS/native dependencies | Artifact scanning, multi-source coverage, reconciliation |
+| **Wrong binding** | Image A's SBOM accidentally bound to image B | Digest binding, release metadata, negative tests |
+| **Stale BOM** | Deploying new release while reusing old SBOM | CI gate and deployment mapping |
+| **Generator compromise** | Tool/plugin drops components or injects false data | Pinned/verified tool, isolated CI, independent spot-checks |
+| **Registry substitution** | BOM swapped at distribution store | Immutable refs, signatures/verification, access controls |
+| **Identity confusion** | Incorrect purl/CPE mapping or name collision | Canonicalization, reviewed matching, uncertainty flags |
+| **SBOM leakage** | Public BOM exposes tech stack/versions/internal paths | Classification, audience-scoped distribution |
+| **Dependency confusion** | Package resolves from public instead of private source | Registry priority/policies, provenance, reproducible builds |
+| **Opaque vendor gap** | Vendor provides no component inventory | Contract/evidence, risk treatment, explicit exclusions |
+| **False assurance** | Dashboard claims 100% SBOMs while scanning only manifests | Coverage definition, artifact tests, limitations |
 
-### 8.3. Tamper-proof tuyệt đối là tuyên bố quá rộng
+### 8.3. Absolute tamper-proofing is an overbroad claim
 
-Dùng signatures, immutable storage, transparency logs hoặc access separation giúp hạn chế rủi ro. Nhưng nếu builder hoặc generator đầu vào đã bị chiếm, BOM có thể sai ngay từ lúc sinh. Assurance cần xem **data source reliability** và dùng independent verification phù hợp với mức quan trọng.
+Using signatures, immutable storage, transparency logs, or access separation reduces risk. Yet if the builder or generator inputs are already compromised, the BOM can be wrong at creation time. Assurance must examine **data source reliability** and apply independent verification commensurate with criticality.
 
-## 9. Sinh SBOM cho dự án Java
+## 9. Generating SBOMs for Java projects
 
-### 9.1. Nguồn dữ liệu ở Maven
+### 9.1. Data sources in Maven
 
-Maven project có thể sử dụng:
-- **pom.xml**: khai báo dependencies, plugins, profiles, repositories và management.
-- **Resolved dependency tree**: dependency thực tế với scopes, conflict resolution và transitive graph.
-- **Effective POM**: kết quả kết hợp inherited configuration, properties/profiles.
-- **Build outputs**: JAR/WAR và thư viện kèm theo.
-- **Repository metadata**: package group, artifact, version, checksums, license metadata.
-- **JDK/JRE**: môi trường runtime, đôi khi nằm ngoài application dependency graph.
+A Maven project can leverage:
+- **pom.xml:** declared dependencies, plugins, profiles, repositories, and management.
+- **Resolved dependency tree:** actual dependencies with scopes, conflict resolution, and transitive graph.
+- **Effective POM:** combined result of inherited configs, properties/profiles.
+- **Build outputs:** JAR/WAR and bundled libraries.
+- **Repository metadata:** group, artifact, version, checksums, license metadata.
+- **JDK/JRE:** runtime environment, often outside the application dependency graph.
 
-Để tạo SBOM phục vụ assurance, phải xác định **profiles, settings, repositories, platform, build options và artifacts** được dùng khi phát hành. Nếu CI build với một profile riêng mà developer tạo BOM bằng profile mặc định, kết quả có thể khác.
+To generate an assurance-grade SBOM, specify **profiles, settings, repositories, platforms, build options, and artifacts** used for release. If CI builds with a release profile while a developer runs BOM generation with default settings, results may diverge.
 
-### 9.2. Ví dụ Maven command (minh họa)
+### 9.2. Illustrative Maven commands
 
 ~~~bash
-# Quan sát dependency graph đã resolve của module hiện tại.
+# Inspect the resolved dependency graph of the current module.
 mvn dependency:tree
 
-# Ví dụ goal của CycloneDX Maven plugin.
-# Plugin/version/config và output cần được pin và xác minh theo CI thực tế.
+# Example CycloneDX Maven plugin goal.
+# Plugin/version/config and output must be pinned and verified per actual CI.
 mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom
 
-# Không dùng output của lệnh ví dụ như chứng cứ production
-# khi chưa gắn với commit, Maven/JDK/config và artifact digest.
+# Do not use example command output as production evidence
+# until bound to commit, Maven/JDK/config, and artifact digest.
 ~~~
 
-Đây là câu lệnh gợi ý để hình dung workflow, **không phải yêu cầu đã được thực thi** và không ngầm tuyên bố một plugin version cụ thể. Một dự án multi-module cần xác định **module aggregation, optional dependencies, plugins, excluded scopes** và xử lý duplicate components.
+These are suggested commands to visualize the workflow, **not executed requirements**, and do not endorse a specific plugin version. Multi-module projects must define **module aggregation, optional dependencies, plugins, excluded scopes**, and deduplication.
 
-### 9.3. Các yếu tố gây khác biệt trong Maven
+### 9.3. Factors causing variance in Maven
 
-- dependencyManagement có thể chỉ định version nhưng **không đồng nghĩa package thực sự xuất hiện**.
-- Profiles thay dependency tree theo môi trường/flag.
-- Dependency exclusions làm mất hoặc thay transitive packages.
-- BOM import trong Maven (dependency version management) **khác SBOM**; cùng từ “BOM” nhưng vai trò khác.
-- Classifier/packaging có thể thay bytes và runtime dependencies.
-- System-scope local JAR và private repository dependencies có thể thiếu metadata nguồn.
-- Shading/relocation có thể giấu package identity.
-- Build plugins/code generators có supply-chain exposure dù không vào runtime artifact.
-- JDK version và native libraries thay đổi theo runtime image.
+- `dependencyManagement` can specify a version without **meaning the package actually appears**.
+- Profiles alter the dependency tree by environment/flag.
+- Dependency exclusions remove or swap transitive packages.
+- Maven BOM imports (dependency version management) **differ from SBOMs**; same acronym, different role.
+- Classifiers/packaging can alter bytes and runtime dependencies.
+- System-scope local JARs and private repository dependencies may lack origin metadata.
+- Shading/relocation can obscure package identity.
+- Build plugins/code generators carry supply-chain exposure even if absent from the runtime artifact.
+- JDK versions and native libraries vary with the runtime image.
 
-### 9.4. Scope cho một project Spring
+### 9.4. Scope for a Spring project
 
-Một Spring-based Learning API có thể bao gồm:
+A Spring-based Learning API may include:
 - Spring Web/Security/Data.
 - JSON serialization.
 - Database driver.
@@ -443,169 +443,169 @@ Một Spring-based Learning API có thể bao gồm:
 - Validation library.
 - Observability/telemetry agent.
 - Embedded servlet container.
-- JRE, OS packages trong image.
+- JRE, OS packages in the image.
 - Internal shared libraries.
-- Additional plugins/assets nếu có.
+- Additional plugins/assets if present.
 
-BOM từ Maven có thể **đúng** đối với resolved application dependencies nhưng **chưa đầy đủ** đối với toàn container/runtime. Cần ghi rõ claim: *Maven build dependency SBOM* hay *deployed image SBOM*.
+A Maven-generated BOM may be **accurate** for resolved application dependencies yet **incomplete** for the full container/runtime. State the claim clearly: *Maven build dependency SBOM* vs. *deployed image SBOM*.
 
-## 10. Gradle, lockfiles và multi-project builds
+## 10. Gradle, lockfiles, and multi-project builds
 
 ### 10.1. Gradle dependency resolution
 
-Gradle có configurations (ví dụ compileClasspath, runtimeClasspath, testRuntimeClasspath) và có thể dùng version catalogs, platforms/BOMs, constraints, variant selection và dependency locking.
+Gradle uses configurations (e.g., `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`) and may employ version catalogs, platforms/BOMs, constraints, variant selection, and dependency locking.
 
-SBOM cho runtime nên xét:
-- Configuration nào được resolve.
-- Modules/subprojects nào thuộc release.
-- Composite builds và included builds.
-- Resolved versions vs dynamic/range declarations.
-- Platform/architecture và toolchain.
-- Gradle plugin/build-time dependencies có được inventoried riêng không.
-- Dependency graph có file/local/project dependencies được định danh không.
+A runtime SBOM should examine:
+- Which configuration is resolved.
+- Which modules/subprojects belong to the release.
+- Composite builds and included builds.
+- Resolved versions vs. dynamic/range declarations.
+- Platform/architecture and toolchain.
+- Whether Gradle plugins/build-time dependencies are inventoried separately.
+- Whether file/local/project dependencies in the graph are identified.
 
-### 10.2. Ví dụ lệnh (minh họa)
+### 10.2. Illustrative commands
 
 ~~~bash
 # Inspect resolved runtime dependencies.
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Ví dụ task của CycloneDX Gradle plugin khi đã cấu hình.
+# Example task of the CycloneDX Gradle plugin when configured.
 ./gradlew cyclonedxBom
 ~~~
 
-Tên task/configuration và output có thể khác theo phiên bản plugin, Gradle và cấu trúc multi-project. CI phải pin tool versions và kiểm tra file đầu ra/metadata thực tế; không nên copy một lệnh rồi cho rằng BOM đạt completeness.
+Task/configuration names and outputs vary by plugin version, Gradle version, and multi-project layout. CI must pin tool versions and inspect actual outputs/metadata; never copy a command and assume BOM completeness.
 
-### 10.3. Lockfile là input, không phải kết luận
+### 10.3. A lockfile is an input, not a conclusion
 
-Locking giúp reproducible resolution, nhưng:
-- Lockfile có thể không bao gồm base OS/image.
-- Một artifact có thể chứa thư viện vendored/shaded không xuất hiện trong lockfile.
-- Lockfile có thể khác theo configuration/platform.
-- Runtime có thể tải plugin hoặc code ngoài artifact build.
-- Một dependency khóa phiên bản cũ vẫn có thể vulnerable.
-- Lockfile không tự chứng minh artifacts được tải từ registry đúng nguồn.
+Locking aids reproducible resolution, yet:
+- Lockfiles may exclude base OS/images.
+- Artifacts may include vendored/shaded libraries absent from the lockfile.
+- Lockfiles can differ by configuration/platform.
+- Runtime may load plugins or code outside the build artifact.
+- A locked old dependency can still be vulnerable.
+- Lockfiles do not prove artifacts came from the right registry source.
 
-Cần kết hợp resolved dependencies, artifact inspection và provenance.
+Combine resolved dependencies, artifact inspection, and provenance.
 
 ### 10.4. Multi-module graph
 
-Ví dụ:
-- learning-api phụ thuộc learning-domain;
-- learning-domain phụ thuộc permission-library;
-- report-worker phụ thuộc document-converter;
-- cả hai sử dụng shared-client.
+Example:
+- `learning-api` depends on `learning-domain`;
+- `learning-domain` depends on `permission-library`;
+- `report-worker` depends on `document-converter`;
+- both use `shared-client`.
 
-Một aggregate SBOM có thể hữu ích cho toàn release, nhưng security response cần biết **thành phần nào nằm trong artifact/service nào**. Hãy giữ mối liên hệ giữa module → build artifact → image → deployment, thay vì chỉ tạo một file tổng rồi mất containment boundaries.
+An aggregate SBOM can help for the whole release, but security response needs to know **which component resides in which artifact/service**. Preserve module → build artifact → image → deployment links instead of producing one flat aggregate file that loses containment boundaries.
 
-## 11. Fat JAR, shading, native libraries và hidden components
+## 11. Fat JARs, shading, native libraries, and hidden components
 
-### 11.1. Khi manifest không khớp bytes
+### 11.1. When manifests do not match bytes
 
-Java executable fat JAR/WAR thường bao gồm nhiều nested JAR hoặc bytecode được repackage. Công cụ dựa trên dependency graph có thể:
-- Liệt kê package không thực sự đóng gói.
-- Bỏ sót một JAR copy thủ công.
-- Gộp những component có cùng metadata nhưng bytes khác.
-- Không nhận ra shaded/relocated classes.
-- Không nhận dạng binary native libs.
-- Không phát hiện plugin/runtime agent được thêm sau build.
+Java executable fat JARs/WARs often embed nested JARs or repackaged bytecode. Dependency-graph tools may:
+- List packages not actually packaged.
+- Miss manually copied JARs.
+- Merge components sharing metadata but having different bytes.
+- Fail to recognize shaded/relocated classes.
+- Fail to identify native binary libraries.
+- Miss plugins/runtime agents added post-build.
 
-### 11.2. Shaded JAR
+### 11.2. Shaded JARs
 
-Shading có thể trộn nhiều dependencies vào một artifact và đổi package names. Khi gặp advisory ảnh hưởng bản gốc, tên class trong JAR có thể không còn map trực tiếp tới Maven coordinates. Cần:
-1. Lưu build dependency graph và shading rules.
-2. Theo dõi source packages và versions.
-3. Inspect artifact khi cần bằng công cụ phù hợp.
-4. Ghi uncertainties nếu không map được component.
-5. Đánh giá impact theo vulnerable code/config, không chỉ tên tệp.
-6. Nêu provenance của shaded artifact.
-7. Test detection bằng fixture có shaded dependency đại diện.
+Shading merges multiple dependencies into one artifact and renames packages. When an advisory hits the upstream library, class names inside the JAR may no longer map directly to Maven coordinates. You must:
+1. Store the build dependency graph and shading rules.
+2. Track source packages and versions.
+3. Inspect artifacts when needed with appropriate tools.
+4. Record uncertainties when components cannot be mapped.
+5. Assess impact by vulnerable code/config, not just filenames.
+6. Document provenance of the shaded artifact.
+7. Test detection using a fixture containing a representative shaded dependency.
 
-Không dựa vào absence of a package name trong archive để kết luận source code đó hoàn toàn không xuất hiện.
+Never rely on the absence of a package name in an archive to conclude its source code is completely absent.
 
-### 11.3. Native binaries và JRE
+### 11.3. Native binaries and JRE
 
-Java service có thể dùng:
-- JNI/JNA library.
-- OpenSSL hoặc system TLS library qua tool/sidecar.
-- OS packages và libc.
+A Java service may use:
+- JNI/JNA libraries.
+- OpenSSL or system TLS libraries via tools/sidecars.
+- OS packages and libc.
 - Database/native drivers.
 - JDK/JRE modules.
-- Chromium/headless browser hoặc PDF converter cho report worker.
+- Chromium/headless browser or PDF converters for report workers.
 - Third-party command-line tools.
 
-Để có inventory **runtime image**, cần nhìn thêm binary/OS package layers và cách deployment cấu hình các công cụ ngoài JVM.
+For a **runtime image** inventory, also inspect binary/OS package layers and how deployment configures tools outside the JVM.
 
-### 11.4. Test cho completeness
+### 11.4. Testing for completeness
 
-Tạo một controlled fixture:
-- Một direct dependency.
-- Một transitive dependency.
-- Một vendored JAR.
-- Một shaded library.
-- Một native library.
-- Một OS package trong image.
-- Một runtime-injected agent.
+Build a controlled fixture containing:
+- One direct dependency.
+- One transitive dependency.
+- One vendored JAR.
+- One shaded library.
+- One native library.
+- One OS package in the image.
+- One runtime-injected agent.
 
-So sánh SBOM generated theo từng source với expected test inventory. Các trường hợp không nhận dạng được phải được **báo Unknown/Unidentified**, không tự lờ đi để đạt coverage 100%.
+Compare generated SBOMs per source against the expected test inventory. Unidentifiable cases must be **reported as Unknown/Unidentified**, not silently ignored to achieve 100% coverage.
 
-## 12. SBOM cho container và hệ điều hành
+## 12. SBOMs for containers and operating systems
 
-### 12.1. Vì sao image SBOM bổ sung cho Java SBOM?
+### 12.1. Why image SBOMs complement Java SBOMs
 
-Một container image chứa:
+A container image contains:
 - Base image layers.
 - OS packages.
 - Java runtime.
 - Application JAR/WAR.
-- Native dependencies hoặc tools.
+- Native dependencies or tools.
 - Config/assets.
-- Agents và binaries bổ sung.
+- Supplemental agents and binaries.
 
-Công cụ quét image có thể tìm packages không xuất hiện trong pom.xml, nhưng đôi khi không thể nhận diện **nguồn và version chính xác** của compiled/static/shaded code. Kết hợp **build-generated BOM và image-scanned BOM** giúp bù đắp blind spots.
+Image scanners find packages absent from `pom.xml`, yet sometimes cannot identify the **exact source and version** of compiled/static/shaded code. Combining **build-generated BOMs and image-scanned BOMs** closes blind spots.
 
-### 12.2. Image digest vs mutable tag
+### 12.2. Image digest vs. mutable tag
 
-**Tag** như learning-api:latest hoặc learning-api:prod có thể thay đổi theo thời gian. **Digest** định danh nội dung image trong mô hình registry. Để assurance:
-- Gắn SBOM với **immutable image digest** thay vì chỉ tag.
-- Lưu image architecture/platform (amd64, arm64...) khi multi-platform.
-- Theo dõi registry/repository/source.
-- Tách SBOM theo từng platform-specific image khi bytes/components khác.
-- Xác nhận deployed runtime image digest đúng digest đã scan.
-- Không coi rebuild cùng version/tag tạo cùng bytes.
-- Định nghĩa cách xử lý image đã bị xóa khỏi registry nhưng còn chạy.
+A **tag** like `learning-api:latest` or `learning-api:prod` can change over time. A **digest** identifies image content in the registry model. For assurance:
+- Bind SBOMs to **immutable image digests**, not just tags.
+- Record image architecture/platform (`amd64`, `arm64`, etc.) for multi-platform images.
+- Track registry/repository/source.
+- Separate SBOMs per platform-specific image when bytes/components differ.
+- Confirm the deployed runtime image digest matches the scanned digest.
+- Do not assume rebuilding the same version/tag produces identical bytes.
+- Define handling for images deleted from the registry yet still running.
 
-### 12.3. Ví dụ minh họa quy trình
+### 12.3. Illustrative workflow
 
 ~~~bash
-# Pseudocode workflow — thay bằng công cụ/version đã được phê duyệt.
-# 1) Build image và nhận digest immutable.
-# 2) Generate SBOM từ image digest, không chỉ tag.
-# 3) Validate schema và required component metadata.
-# 4) Bind BOM digest, image digest, commit và CI build ID.
-# 5) Sign/attest rồi lưu vào protected artifact registry.
-# 6) Chỉ deploy digests có attestation hợp lệ theo policy.
-# 7) Reconcile runtime image digest với release mapping.
+# Pseudocode workflow — replace with approved tools/versions.
+# 1) Build image and obtain immutable digest.
+# 2) Generate SBOM from image digest, not just tag.
+# 3) Validate schema and required component metadata.
+# 4) Bind BOM digest, image digest, commit, and CI build ID.
+# 5) Sign/attest and store in a protected artifact registry.
+# 6) Deploy only digests with valid policy-compliant attestations.
+# 7) Reconcile runtime image digests against release mappings.
 ~~~
 
-Công cụ như **Syft** hoặc image scanners hỗ trợ tạo inventory từ filesystem/image; công cụ như **Trivy** có khả năng inventory/scan theo chế độ và phiên bản. Mỗi tool có **coverage model và blind spots** riêng, phải ghi version/config và kiểm tra thực tế. Không coi một câu lệnh generic là bằng chứng mọi embedded component đều được phát hiện.
+Tools like **Syft** or image scanners help generate filesystem/image inventories; tools like **Trivy** provide inventory/scanning depending on mode and version. Each tool has its own **coverage model and blind spots**; record versions/configs and test in practice. Never treat a generic command as proof that all embedded components are detected.
 
-### 12.4. Container layers, multi-stage builds và distroless
+### 12.4. Container layers, multi-stage builds, and distroless
 
-- Multi-stage build có tool/dependency trong build stage không nằm trong final runtime image. Build supply-chain risk và runtime inventory là **hai phạm vi khác nhau**.
-- Distroless/minimal images giảm attack surface nhưng có thể gây khó định danh OS packages; không phải “0 package”.
-- Copy binary thủ công có thể không còn package manager metadata.
-- Multi-architecture manifests có thể trỏ tới images khác nhau.
-- Sidecars/init containers không thuộc application image nhưng có trong deployed system.
-- Runtime-installed packages hoặc writable layer changes có thể khiến deployed state khác image gốc.
+- Multi-stage builds have tools/dependencies in build stages absent from the final runtime image. Build supply-chain risk and runtime inventory are **two distinct scopes**.
+- Distroless/minimal images shrink attack surface but can make OS package identification harder; they do not mean "0 packages."
+- Manually copied binaries may lack package manager metadata.
+- Multi-architecture manifests can point to distinct images.
+- Sidecars/init containers sit outside the application image yet belong to the deployed system.
+- Runtime-installed packages or writable-layer edits cause deployed state to diverge from the base image.
 
 ### 12.5. Base image inheritance
 
-Nếu image của API dùng base image B và B có vulnerable library, sản phẩm có thể chịu ảnh hưởng. Cần lưu relationship/image ancestry khi phù hợp, nhưng tránh **đếm trùng** component từ layers và final filesystem. Hãy phân biệt component present in final image với package trong removed build stage.
+If an API image uses base image B and B contains a vulnerable library, the product may be affected. Record image ancestry/relationships where appropriate, while avoiding **double-counting** components across layers and final filesystems. Distinguish components present in the final image from packages in discarded build stages.
 
-## 13. Một ví dụ CycloneDX JSON
+## 13. A CycloneDX JSON example
 
-Ví dụ này **cố ý nhỏ và có dữ liệu hư cấu** để học cách đọc graph, không phải SBOM production, không khẳng định hoàn toàn conformant với mọi organizational profile. Các giá trị có thể cần cập nhật theo schema/tool version khi triển khai thật.
+This example is **deliberately small with fictional data** for learning how to read a graph; it is not a production SBOM and does not claim conformance with every organizational profile. Values may need updating for actual schema/tool versions in deployment.
 
 ~~~json
 {
@@ -670,31 +670,31 @@ Ví dụ này **cố ý nhỏ và có dữ liệu hư cấu** để học cách 
 }
 ~~~
 
-**Cách đọc:**
-- BOM metadata mô tả sản phẩm **learning-api 1.4.2**.
-- Hai thư viện được liệt kê trong components.
-- Dependency graph nói **learning-api → json-helper → core-util**.
-- Trong ví dụ này purl được dùng làm bom-ref, nhưng **bom-ref chỉ cần unique trong BOM theo rules của format**, không bắt buộc luôn là purl.
-- Timestamp là thời điểm minh họa; không nói lên release nào đã deploy.
-- Chưa có license, supplier, hash, dependency scope, provenance và actual image digest. Những thông tin đó phải được bổ sung theo **profile và mục đích đánh giá**, không kết luận file đã đầy đủ.
-- Không có vulnerability entry không có nghĩa package không có CVE.
+**How to read it:**
+- BOM metadata describes the product **learning-api 1.4.2**.
+- Two libraries are listed in `components`.
+- The dependency graph states **learning-api → json-helper → core-util**.
+- Here purl is used as `bom-ref`, though **bom-ref only needs to be unique within the BOM per format rules**, not necessarily a purl.
+- The timestamp is illustrative; it does not state which release was deployed.
+- License, supplier, hashes, dependency scopes, provenance, and actual image digest are absent. These must be added per **profile and assessment goal**; do not treat the file as complete.
+- Having no vulnerability entries does not mean packages have no CVEs.
 
-### 13.1. Các phép kiểm tra cho ví dụ
+### 13.1. Checks for the example
 
-1. BOM parse được với schema/version đã chọn.
-2. Component name/version có kiểu và giá trị hợp lệ.
-3. Mỗi relationship ref trỏ tới bom-ref hợp lệ (kể cả root metadata component theo spec).
-4. bom-ref unique trong tài liệu.
-5. Dependency graph không vô cớ bỏ relationship dự kiến.
-6. purl phù hợp ecosystem và version cụ thể.
-7. Không có credentials/private URLs.
-8. Timestamp/creator metadata tồn tại.
-9. Target artifact binding được bổ sung ở release package/attestation.
-10. Nếu một tool chuyển format, graph semantics không bị mất.
+1. BOM parses under the chosen schema/version.
+2. Component name/version have valid types and values.
+3. Every relationship `ref` points to a valid `bom-ref` (including root metadata component per spec).
+4. `bom-ref` values are unique within the document.
+5. Dependency graph does not silently drop expected relationships.
+6. purl matches ecosystem and exact version.
+7. No credentials/private URLs present.
+8. Timestamp/creator metadata exist.
+9. Target artifact binding is supplemented in the release package/attestation.
+10. If a tool converts formats, graph semantics are preserved.
 
-## 14. Một ví dụ SPDX JSON
+## 14. An SPDX JSON example
 
-Ví dụ **SPDX 2.3** sau thể hiện document, package entries và relationships ở mức rút gọn. Đây là dữ liệu hư cấu; khi cần đáp ứng kiểm thử conformant thực tế, phải dùng generator/validator chính thức với schema/profile đã phê duyệt.
+The following **SPDX 2.3** example shows document, package entries, and relationships in abbreviated form. This is fictional data; for real conformance testing, use official generators/validators with an approved schema/profile.
 
 ~~~json
 {
@@ -744,53 +744,53 @@ Ví dụ **SPDX 2.3** sau thể hiện document, package entries và relationshi
 }
 ~~~
 
-**Cách đọc:** document mô tả **learning-api** và quan hệ phụ thuộc tới **json-helper**. “NOASSERTION” không có nghĩa “không có license”; nó thể hiện **chưa có assertion** cho trường tương ứng. Nếu license/legal review cần thông tin chính xác, đây là **gap phải xử lý**, không phải Pass.
+**How to read it:** the document describes **learning-api** and its dependency relationship to **json-helper**. `"NOASSERTION"` does not mean "no license"; it indicates **no assertion was made** for that field. If license/legal review requires accurate information, this is a **gap to address**, not a Pass.
 
-### 14.1. Không ghép nhầm phiên bản SPDX
+### 14.1. Do not conflate SPDX versions
 
-SPDX 2.x và SPDX 3.x có cách mô hình hóa/serialization khác nhau. Không dùng ví dụ trường JSON của SPDX 2.3 để khẳng định đó là cấu trúc đúng của mọi SPDX 3.x document. Consumer contract phải nêu accepted versions và test conversion/migration.
+SPDX 2.x and SPDX 3.x differ in modeling/serialization. Never cite SPDX 2.3 JSON field examples as the valid structure for all SPDX 3.x documents. Consumer contracts must state accepted versions and test conversion/migration.
 
-## 15. SBOM requirements: biến inventory thành đối tượng kiểm thử
+## 15. SBOM requirements: turning inventory into a testable object
 
-### 15.1. Requirement tốt cần rõ
+### 15.1. Good requirements must be explicit
 
-Một câu mơ hồ: “Mọi ứng dụng phải có SBOM”.
+A vague statement: "Every application must have an SBOM."
 
-Một yêu cầu có thể kiểm chứng:
+A verifiable requirement:
 
-> Với mọi containerized production release của các critical services trong inventory, CI phải tạo SBOM máy đọc được ở format/version được phê duyệt từ resolved build và/hoặc immutable final image; SBOM phải liên kết đúng source revision, artifact digest, build ID và release identity, có component/dependency identifiers theo required profile. Pipeline phải validate schema và completeness checks, publish SBOM với integrity/access controls và báo lỗi nếu generator/validation không chạy. Mọi exclusions hoặc unknown components được ghi rõ và xử lý theo risk policy.
+> For every containerized production release of critical services in inventory, CI must generate a machine-readable SBOM in an approved format/version from the resolved build and/or immutable final image; the SBOM must bind accurately to source revision, artifact digest, build ID, and release identity, containing component/dependency identifiers per the required profile. The pipeline must run schema validation and completeness checks, publish the SBOM with integrity/access controls, and fail if the generator/validation does not run. Any exclusions or unknown components are explicitly recorded and handled per risk policy.
 
-Requirement có:
-- **Population:** production releases của critical services.
+The requirement defines:
+- **Population:** production releases of critical services.
 - **Trigger:** build/release.
 - **Source:** resolved build/final image.
 - **Format:** accepted machine-readable schema/version.
 - **Identity/binding:** revision/digest/build.
 - **Fields/coverage:** component metadata/graph.
 - **Failure behavior:** reject/quarantine/exception.
-- **Evidence:** CI reports, artifact, signatures, comparisons.
+- **Evidence:** CI reports, artifacts, signatures, comparisons.
 - **Owner:** Build/Platform/Product Security.
-- **Risk:** dependency transparency và response.
+- **Risk:** dependency transparency and response.
 
-### 15.2. Functional vs nonfunctional requirements
+### 15.2. Functional vs. nonfunctional requirements
 
-| Nhóm | Ví dụ | Verification |
+| Category | Example | Verification |
 |---|---|---|
-| **Generation** | Sinh BOM mỗi production release | CI run và output |
-| **Inventory depth** | Direct/transitive/native/OS coverage theo scope | Seeded fixtures, artifact comparison |
-| **Identity quality** | Exact versions, purl/hash khi có | Field validation, resolution tests |
-| **Relationships** | Dependency graph đủ cho profile | Referential integrity, known graph tests |
-| **Freshness** | Mỗi release gắn BOM hiện hành | Commit/build/image digest match |
-| **Integrity/authenticity** | BOM được ký/attest và lưu có kiểm soát | Signature/auth policy tests |
-| **Availability** | SOC/SCA có thể lấy BOM đúng digest | Registry/query/API tests |
-| **Timeliness** | Query impacted assets trong response window | Drill với advisory giả định |
-| **Privacy/access** | External consumers chỉ nhận BOM đã phê duyệt | ACL, classification, redaction tests |
-| **Lifecycle** | BOM giữ/retire theo retention và release policy | Archive/deletion/restore tests |
-| **Exception handling** | Missing/failed generation không biến thành Pass | CI gate negative tests |
+| **Generation** | Generate BOM on every production release | CI run and output |
+| **Inventory depth** | Direct/transitive/native/OS coverage per scope | Seeded fixtures, artifact comparison |
+| **Identity quality** | Exact versions, purl/hash where available | Field validation, resolution tests |
+| **Relationships** | Dependency graph sufficient for profile | Referential integrity, known graph tests |
+| **Freshness** | Each release bound to current BOM | Commit/build/image digest match |
+| **Integrity/authenticity** | BOM signed/attested and stored under access control | Signature/auth policy tests |
+| **Availability** | SOC/SCA can fetch BOM by exact digest | Registry/query/API tests |
+| **Timeliness** | Query impacted assets within response window | Drill with hypothetical advisory |
+| **Privacy/access** | External consumers receive only approved BOMs | ACL, classification, redaction tests |
+| **Lifecycle** | BOMs retained/retired per retention and release policy | Archive/deletion/restore tests |
+| **Exception handling** | Missing/failed generation never becomes Pass | CI gate negative tests |
 
-### 15.3. Định nghĩa “complete” theo phạm vi
+### 15.3. Defining "complete" by scope
 
-Có thể đo những lớp:
+Layers measurable include:
 - Application declared/resolved packages.
 - Transitive dependencies.
 - Vendored/bundled libraries.
@@ -801,11 +801,11 @@ Có thể đo những lớp:
 - Runtime-loaded plugins.
 - SaaS/vendor-managed components.
 
-Một SBOM generation control có thể đạt hoàn toàn **trong scope Maven resolved dependencies**, nhưng **không đạt yêu cầu toàn deployed system**. Báo cáo cần chỉ rõ scope được kiểm tra và phần chưa được bao phủ.
+An SBOM generation control can pass completely **within the scope of Maven resolved dependencies**, yet **fail to cover the full deployed system**. Reports must state the tested scope and uncovered portions.
 
-## 16. Gắn SBOM với artifact và build provenance
+## 16. Binding SBOMs to artifacts and build provenance
 
-### 16.1. Chuỗi bằng chứng
+### 16.1. Chain of evidence
 
 ~~~mermaid
 flowchart TD
@@ -820,114 +820,114 @@ flowchart TD
     V --> Q["Assurance / vulnerability impact"]
 ~~~
 
-**Artifact digest là khóa đối chiếu chính** vì tag/version label có thể trùng hoặc mutable. Build provenance giúp biết source, builder, dependencies, process và subject theo mô hình được chọn. SBOM có thể được đóng gói cùng artifact hoặc publish như **related artifact/referrer/attestation** tùy registry/toolchain.
+**The artifact digest is the primary reconciliation key** because tags/version labels can collide or mutate. Build provenance reveals source, builder, dependencies, process, and subject per chosen model. SBOMs can be packaged alongside artifacts or published as **related artifacts/referrers/attestations** depending on registry/toolchain.
 
-### 16.2. Không nhầm generator identity với component supplier
+### 16.2. Do not confuse generator identity with component supplier
 
-- “SBOM generated by CI scanner” chỉ nói **ai tạo danh mục**.
-- “Package supplied by organization X” là một metadata của component.
-- “Artifact built by CI builder Y” thuộc provenance.
-- “Signed by key Z” nói ai/khóa nào ký.
-- “Deployed by platform P” nói về deployment.
+- "SBOM generated by CI scanner" only states **who generated the catalog**.
+- "Package supplied by organization X" is component metadata.
+- "Artifact built by CI builder Y" belongs to provenance.
+- "Signed by key Z" states who/which key signed.
+- "Deployed by platform P" describes deployment.
 
-Đây là **các trust statements khác nhau**, cần bằng chứng và policies riêng.
+These are **distinct trust statements**, requiring separate evidence and policies.
 
-### 16.3. In-toto/SLSA và SBOM
+### 16.3. In-toto/SLSA and SBOMs
 
-Khái niệm **attestation** có thể dùng để gắn statement về build/artifact với evidence và chữ ký. SLSA đề cập những thực hành/mức độ bảo đảm cho supply-chain/build provenance; in-toto cung cấp mô hình liên kết/signed statements cho chuỗi tạo artifact. SBOM là inventory và **không tự tương đương** một provenance statement hoặc điểm SLSA.
+The concept of **attestation** binds statements about builds/artifacts to evidence and signatures. SLSA addresses supply-chain/build provenance practices and assurance levels; in-toto provides a model for linking/signing statements across artifact creation steps. An SBOM is an inventory and **is not equivalent** to a provenance statement or a SLSA level.
 
-Không khẳng định “có SBOM = đạt SLSA” hoặc “provenance hợp lệ = không có vulnerability”. Kết hợp chúng để tăng khả năng truy vết và xác minh.
+Never claim "has SBOM = SLSA achieved" or "valid provenance = zero vulnerabilities." Combine them to improve traceability and verification.
 
-### 16.4. Verify trước release và sau deploy
+### 16.4. Verify pre-release and post-deployment
 
 1. Validate SBOM schema/profile.
-2. Check dependency graph và required fields.
+2. Check dependency graph and required fields.
 3. Compare SBOM target with immutable artifact digest.
-4. Verify signer/attestation theo trust policy (không chỉ signature cryptographic pass).
-5. Link source commit, build run và artifact digest.
-6. Xác nhận release tag/channel trỏ đúng digest.
-7. Verify workload đang chạy digest tương ứng.
-8. Kiểm tra runtime-added components/sidecars theo scope.
-9. Lưu evidence với thời gian, config, tool versions và reviewer.
-10. Reassess sau rebuild, patch base image, rollback hoặc plugin update.
+4. Verify signer/attestation per trust policy (not just cryptographic signature pass).
+5. Link source commit, build run, and artifact digest.
+6. Confirm release tag/channel points to the exact digest.
+7. Verify workloads are running the matching digest.
+8. Inspect runtime-added components/sidecars per scope.
+9. Store evidence with timestamp, config, tool versions, and reviewer.
+10. Reassess after rebuilds, base image patches, rollbacks, or plugin updates.
 
-Một release có version string không thay đổi nhưng được rebuild với base image mới **cần đánh giá BOM mới** nếu bytes/components đã thay.
+A release whose version string stays unchanged yet is rebuilt with a new base image **requires evaluating a new BOM** because bytes/components changed.
 
-## 17. SBOM và Software Composition Analysis (SCA)
+## 17. SBOM and Software Composition Analysis (SCA)
 
-### 17.1. Từ component inventory đến vulnerability intelligence
+### 17.1. From component inventory to vulnerability intelligence
 
-Một SCA workflow thường gồm:
-1. Lấy SBOM hoặc inventory trực tiếp từ source/build/image.
-2. Chuẩn hóa package identity/version.
-3. Đối chiếu advisory databases, vendor bulletins và policy.
-4. Xác định affected version ranges và mapping.
-5. Kiểm tra package/artifact thực sự có trong deployed scope.
-6. Phân tích exploitability/exposure/reachability khi có cơ sở.
-7. Ưu tiên theo impact, khả năng bị khai thác, context và controls.
-8. Fix/mitigate/risk accept theo quy trình.
-9. Rebuild, regenerate SBOM, scan, deploy và retest.
-10. Theo dõi advisory mới ngay cả khi BOM không đổi.
+An SCA workflow typically includes:
+1. Retrieve SBOM or inventory directly from source/build/image.
+2. Normalize package identity/version.
+3. Cross-reference against advisory databases, vendor bulletins, and policy.
+4. Determine affected version ranges and mappings.
+5. Verify the package/artifact actually exists in deployed scope.
+6. Analyze exploitability/exposure/reachability where grounded.
+7. Prioritize by impact, exploit likelihood, context, and controls.
+8. Fix/mitigate/risk-accept per process.
+9. Rebuild, regenerate SBOM, scan, deploy, and retest.
+10. Monitor new advisories even when the BOM remains unchanged.
 
-**SBOM không chứa trạng thái lỗ hổng hiện hành cố định**. Một BOM sinh tuần trước vẫn có thể là inventory đúng cho release đó, nhưng các advisory và đánh giá rủi ro phải được cập nhật khi có thông tin mới.
+**An SBOM does not hold static current vulnerability status.** A BOM generated last week may remain an accurate inventory for that release, but advisories and risk assessments must update as new intelligence arrives.
 
-### 17.2. Matching không luôn chính xác
+### 17.2. Matching is not always exact
 
-Tên package, namespace, vendor, version và CPE mapping có thể mơ hồ, nhất là:
-- Forks và repackaged packages.
-- Shaded JAR không giữ manifest nguồn.
-- Proprietary backports: version nhìn cũ nhưng chứa patch.
-- Version suffix/revision của OS vendor.
-- Runtime có nhiều phiên bản của cùng thư viện.
-- CPE product name trùng giữa sản phẩm khác.
-- Package được build tùy chọn bỏ một tính năng.
-- Source tarball vs binary package có khác patches.
+Package names, namespaces, vendors, versions, and CPE mappings can be ambiguous, especially for:
+- Forks and repackaged packages.
+- Shaded JARs lacking upstream manifests.
+- Proprietary backports: version looks old yet includes patches.
+- OS vendor version suffixes/revisions.
+- Runtimes containing multiple versions of the same library.
+- Colliding CPE product names across distinct products.
+- Packages built with optional flags omitting a feature.
+- Source tarballs vs. binary packages with differing patches.
 
-Một finding cần ghi **matching basis, confidence và uncertainty**, không mặc định exact match chỉ vì tên giống nhau.
+A finding should record **matching basis, confidence, and uncertainty**, never assuming an exact match solely on name similarity.
 
-### 17.3. Đầu ra SCA khác SBOM
+### 17.3. SCA outputs differ from SBOMs
 
 | SBOM | SCA / vulnerability analysis |
 |---|---|
-| Thành phần/phiên bản/quan hệ có trong phạm vi | Liên kết advisory và affected ranges |
-| Thường gắn với artifact hoặc release | Có thể thay đổi khi threat intelligence mới |
-| Có metadata định danh và license | Có severity, fix availability, status/rationale |
-| Giúp tìm owners/systems affected | Giúp quyết định remediation và tracking |
-| Cần accuracy, completeness và binding | Cần matching quality, exposure và risk prioritization |
+| Components/versions/relationships in scope | Links advisories and affected ranges |
+| Typically tied to artifact or release | Can change as new threat intelligence arrives |
+| Holds identity and license metadata | Holds severity, fix availability, status/rationale |
+| Helps locate owners/affected systems | Helps drive remediation decisions and tracking |
+| Needs accuracy, completeness, and binding | Needs matching quality, exposure, and risk prioritization |
 
-Để audit, lưu **cả SBOM snapshot và intelligence/analysis version/time**. Re-run scanner hôm nay có thể khác scan ngày phát hành dù binary không đổi.
+For auditing, retain **both the SBOM snapshot and the intelligence/analysis version/timestamp**. Re-running a scanner today can differ from release-day scans even when the binary is identical.
 
-## 18. VEX: SBOM cho biết có gì, VEX cho biết ảnh hưởng ra sao
+## 18. VEX: SBOM tells what is inside, VEX tells how it is affected
 
-### 18.1. VEX là gì?
+### 18.1. What is VEX?
 
-**Vulnerability Exploitability eXchange (VEX)** là cách trao đổi thông tin về **trạng thái ảnh hưởng của một lỗ hổng đối với một sản phẩm/phiên bản cụ thể**, thường kèm justification/rationale. VEX bổ sung cho SBOM khi một component có advisory nhưng product không bị ảnh hưởng trong điều kiện được đánh giá.
+**Vulnerability Exploitability eXchange (VEX)** communicates **the impact status of a vulnerability for a specific product/version**, typically with justification/rationale. VEX complements SBOMs when a component carries an advisory yet the product is unaffected under evaluated conditions.
 
-Các trạng thái trong những mô hình VEX phổ biến có thể gồm **affected, not_affected, fixed, under_investigation**, tùy chuẩn/version/profile được sử dụng. Không tự coi mọi tool/format có cùng tên trường và semantics.
+Statuses in common VEX models include **affected, not_affected, fixed, under_investigation**, depending on standard/version/profile. Never assume all tools/formats share identical field names and semantics.
 
-### 18.2. Ví dụ not affected có căn cứ
+### 18.2. Example of justified "not affected"
 
-Một thư viện bị ảnh hưởng chỉ trong một tùy chọn parser mà learning-api không sử dụng. Tổ chức có thể kết luận **not affected** *cho release R và cấu hình X* nếu có chứng cứ:
-- Vulnerable function/code path không được đóng gói hoặc không reachable theo mô hình được kiểm tra.
-- Hoặc configuration không kích hoạt vulnerable behavior.
-- Hoặc platform/architecture không chịu ảnh hưởng.
-- Hoặc phần code chứa vulnerability không có trong binary.
-- Hoặc có vendor patch/backport đã được xác minh.
+A library is affected only in a parser option unused by `learning-api`. The organization can conclude **not affected** *for release R and configuration X* given evidence that:
+- The vulnerable function/code path is not packaged or is unreachable under the verified model.
+- Or configuration disables the vulnerable behavior.
+- Or the platform/architecture is unaffected.
+- Or the vulnerable code portion is absent from the binary.
+- Or a verified vendor patch/backport is present.
 
-Một tuyên bố “not affected” cần **product scope, advisory ID, status, reason, evidence và reassessment trigger**. Chỉ vì unit tests không gây crash không đủ.
+A "not affected" statement requires **product scope, advisory ID, status, reason, evidence, and reassessment triggers**. Unit tests not crashing is insufficient.
 
-### 18.3. VEX status không thay remediation
+### 18.3. VEX status does not replace remediation
 
-| Status minh họa | Ý nghĩa thực hành | Câu hỏi assurance |
+| Illustrative status | Practical meaning | Assurance questions |
 |---|---|---|
-| **affected** | Sản phẩm được đánh giá chịu ảnh hưởng | Controls tạm và fix plan? |
-| **not_affected** | Có căn cứ chứng minh không ảnh hưởng trong scope | Evidence, assumption, config/release binding? |
-| **fixed** | Đã có fix cho product/version được nêu | Build/deploy digest, retest, remaining deployments? |
-| **under_investigation** | Chưa đủ kết luận | Owner, deadline, protective measures, monitoring? |
+| **affected** | Product assessed as impacted | Interim controls and fix plan? |
+| **not_affected** | Justified evidence of non-impact in scope | Evidence, assumptions, config/release binding? |
+| **fixed** | Fix present for stated product/version | Build/deploy digest, retest, remaining deployments? |
+| **under_investigation** | Insufficient evidence to conclude | Owner, deadline, protective measures, monitoring? |
 
-Một VEX statement của vendor có thể đáng tham khảo nhưng vẫn cần xem **đúng product/version/config/usage scope**. Nếu tổ chức build lại, enable feature, đổi JVM hoặc dependency, status cần được đánh giá lại.
+A vendor VEX statement is a useful reference yet must still be checked against **exact product/version/config/usage scope**. Rebuilding, enabling features, or changing JVM/dependencies requires reassessing the status.
 
-### 18.4. Ví dụ VEX-like record (không theo schema chuẩn)
+### 18.4. Example VEX-like record (non-standard schema)
 
 ~~~yaml
 assessment_id: "VEX-EXAMPLE-01"
@@ -950,66 +950,66 @@ reassessment_triggers:
   - "New deployed artifact digest"
 ~~~
 
-Ví dụ chỉ nhằm minh họa **quản trị thông tin impact**, không nên nộp YAML này như CycloneDX/SPDX/OpenVEX conformant document. Nếu cần VEX interoperability, dùng schema/version và validator của format được chọn.
+This example illustrates **impact information governance** only; do not submit this YAML as a CycloneDX/SPDX/OpenVEX conformant document. For VEX interoperability, use the schema/version and validator of the chosen format.
 
-## 19. Reachability, exploitability và severity
+## 19. Reachability, exploitability, and severity
 
-### 19.1. Có component không đồng nghĩa exploitable
+### 19.1. Presence does not mean exploitable
 
-Một library xuất hiện trong SBOM có thể:
-- Được dùng trực tiếp ở endpoint Internet-facing.
-- Chỉ nằm ở công cụ build.
-- Có trong binary nhưng chức năng vulnerable không được gọi.
-- Chạy trong service không exposed trực tiếp.
-- Bị ảnh hưởng bởi config/platform cụ thể.
-- Có patch backport chưa thể hiện trong upstream version number.
-- Đã được sandbox/isolated nhưng vẫn có residual risk.
+A library in an SBOM may be:
+- Used directly on an Internet-facing endpoint.
+- Present only in a build tool.
+- Present in the binary with the vulnerable function never invoked.
+- Running inside a non-exposed internal service.
+- Dependent on specific configs/platforms.
+- Patched via backport not reflected in upstream version numbers.
+- Sandboxed/isolated yet retaining residual risk.
 
-Ngược lại, **không tìm thấy call graph path** không tự chứng minh không thể bị khai thác: reflection, dynamic loading, native code, serialization, runtime config và indirect calls có thể làm static reachability yếu.
+Conversely, **not finding a call graph path** does not prove unexploitability: reflection, dynamic loading, native code, serialization, runtime configs, and indirect calls can render static reachability incomplete.
 
-### 19.2. Priority không chỉ dựa vào CVSS
+### 19.2. Priority depends on more than CVSS
 
-Các tín hiệu hữu ích gồm:
-- Severity/impact từ advisory (ví dụ CVSS trong scope).
-- Khả năng bị khai thác/đang bị khai thác (threat intelligence phù hợp).
-- Asset criticality và data sensitivity.
-- Exposure: Internet-facing, internal, authenticated only, privileged.
-- Reachability và code/config conditions.
-- Privilege requirements, compensating controls và blast radius.
+Useful signals include:
+- Advisory severity/impact (e.g., CVSS in scope).
+- Exploit likelihood/active exploitation (appropriate threat intelligence).
+- Asset criticality and data sensitivity.
+- Exposure: Internet-facing, internal, authenticated-only, privileged.
+- Reachability and code/config preconditions.
+- Privilege requirements, compensating controls, and blast radius.
 - Patch availability, workarounds, operational risk.
-- Confidence/uncertainty và response window.
+- Confidence/uncertainty and response window.
 
-Một sản phẩm có low-rated library vulnerability nhưng nằm ở trust boundary xử lý dữ liệu nhạy cảm vẫn cần xem risk. Một advisory được đánh giá rất nghiêm trọng nhưng không nằm trong runtime có thể được triage với evidence thay vì remediation bừa.
+A low-rated library vulnerability sitting on a trust boundary processing sensitive data still demands risk scrutiny. A critically rated advisory absent from runtime can be triaged with evidence rather than blind patching.
 
-### 19.3. Bằng chứng cần cho triage
+### 19.3. Evidence required for triage
 
-- SBOM component ID và artifact digest.
-- Advisory source/ID và affected ranges, ngày truy vấn.
-- Matching logic/metadata hoặc vendor patch confirmation.
+- SBOM component ID and artifact digest.
+- Advisory source/ID, affected ranges, and query date.
+- Matching logic/metadata or vendor patch confirmation.
 - Runtime deployment mapping.
 - Code path/config/feature usage.
 - Attack surface/threat model.
-- Negative tests/PoC được phép khi thích hợp và an toàn.
+- Safe, authorized negative tests/PoCs where appropriate.
 - Control mitigations, compensating controls.
-- Risk owner decision, review time và retest.
+- Risk owner decision, review window, and retest.
 
-## 20. SBOM cho ứng phó zero-day và incident
+## 20. SBOMs for zero-day and incident response
 
-### 20.1. Mục tiêu thời gian phản ứng
+### 20.1. Response time goals
 
-Khi có advisory nghiêm trọng, thời gian bị mất nhiều nếu không biết component đang ở đâu. Với SBOM inventory gắn deployed assets, SOC/PSIRT/AppSec có thể:
-1. Tra cứu component identity và version ranges.
-2. Truy ra affected artifacts, images và builds.
-3. Xác định deployments đang hoạt động.
-4. Tìm service/asset owners và data criticality.
-5. Thu thập VEX/exposure analysis.
-6. Thực hiện containment/mitigation khẩn cấp khi cần.
-7. Lên lịch fix và chuẩn bị regression tests.
-8. Verify build mới và deploy.
-9. Theo dõi remaining vulnerable deployments.
-10. Báo kết quả với evidence và limitations.
+During a critical advisory, much time is lost if component locations are unknown. With SBOM inventories bound to deployed assets, SOC/PSIRT/AppSec can:
+1. Look up component identity and version ranges.
+2. Trace affected artifacts, images, and builds.
+3. Identify active deployments.
+4. Locate service/asset owners and data criticality.
+5. Gather VEX/exposure analysis.
+6. Execute emergency containment/mitigation where needed.
+7. Schedule fixes and prepare regression tests.
+8. Verify new builds and deploy.
+9. Track remaining vulnerable deployments.
+10. Report outcomes with evidence and limitations.
 
-### 20.2. Impact query minh họa
+### 20.2. Illustrative impact query
 
 ~~~text
 Advisory: CVE-EXAMPLE
@@ -1033,243 +1033,243 @@ Join with ownership/threat model
 Create triage/remediation decisions per deployed artifact.
 ~~~
 
-Đây là dữ liệu giả định, không phải khẳng định về advisory hoặc thư viện thật. **Không tự động cho rằng mọi component match chịu cùng impact**; cần context và VEX.
+This uses fictional data and makes no claims about real advisories or libraries. **Never assume every matching component suffers equal impact**; apply context and VEX.
 
-### 20.3. Tránh hai thất bại đối lập
+### 20.3. Avoiding opposite failures
 
-- **Underreaction:** chỉ search source manifest mà bỏ image/native/sidecars; cho rằng không dùng nên không phản ứng.
-- **Overreaction:** tất cả package cùng tên đều bị gắn critical mà không kiểm tra exact version, fork/backport, platform và runtime exposure; làm tắc đội phát triển.
+- **Underreaction:** searching only source manifests while ignoring images/native/sidecars; assuming non-use without checking.
+- **Overreaction:** marking every package with the same name critical without checking exact version, fork/backport, platform, and runtime exposure; paralyzing engineering teams.
 
-Quy trình tốt **ưu tiên containment khi impact nghiêm trọng/uncertain**, đồng thời cập nhật evidence liên tục để điều chỉnh quyết định.
+A good workflow **prioritizes containment when impact is severe/uncertain**, while continuously refining evidence to adjust decisions.
 
-### 20.4. Giới hạn thông tin lúc đầu
+### 20.4. Initial information gaps
 
-Khi thiếu vendor SBOM, component ID sai hoặc artifact đã bị xóa:
-- Đánh dấu **Unknown/Insufficient evidence**.
-- Khai báo population chưa bao phủ.
-- Dùng các nguồn thay thế: runtime scanning, deployment manifests, repository evidence, vendor inquiry.
-- Không báo “not affected” từ việc query trả về zero rows nếu registry coverage chưa được chứng minh.
+When vendor SBOMs are missing, component IDs are wrong, or artifacts were deleted:
+- Flag **Unknown/Insufficient evidence**.
+- Declare the uncovered population.
+- Use alternate sources: runtime scanning, deployment manifests, repository evidence, vendor inquiries.
+- Never report "not affected" from a zero-row query if registry coverage is unproven.
 
-## 21. SBOM và license governance
+## 21. SBOM and license governance
 
-### 21.1. Vì sao license xuất hiện trong SBOM?
+### 21.1. Why licenses appear in SBOMs
 
-SBOM có thể cung cấp:
-- Component declared license.
-- License expression hoặc multiple licenses.
+An SBOM can provide:
+- Component declared licenses.
+- License expressions or multiple licenses.
 - Supplier/attribution information.
-- Source/download reference.
-- Package-specific notices khi được cung cấp.
-- Provenance của metadata license.
+- Source/download references.
+- Package-specific notices when supplied.
+- Provenance of license metadata.
 
-Với open-source governance, điều này giúp legal/product owners xác định obligations theo **cách sử dụng, phân phối, liên kết, sửa đổi và license terms**.
+For open-source governance, this helps legal/product owners determine obligations based on **usage, distribution, linking, modification, and license terms**.
 
-### 21.2. Declared vs concluded
+### 21.2. Declared vs. concluded
 
-Một package manifest có thể khai báo license nhưng artifact thật bao gồm các files theo license khác. SBOM metadata có thể phân biệt **declared** và **concluded** tùy format/version. Không coi “NOASSERTION”, “unknown” hay “unlicensed” đồng nghĩa nhau.
+A package manifest may declare one license while the actual artifact includes files under other licenses. SBOM metadata can distinguish **declared** and **concluded** licenses depending on format/version. Do not equate `"NOASSERTION"`, `"unknown"`, and `"unlicensed"`.
 
-### 21.3. Không suy nghĩa vụ pháp lý tự động
+### 21.3. Do not infer legal obligations automatically
 
-Một parser báo license “GPL” không đủ để kết luận toàn bộ ứng dụng phải phát hành source. Cần xem license text, code usage, linking/distribution, exception, dual licensing, jurisdiction/contract và legal review. SBOM hỗ trợ **inventory**, không thay legal analysis.
+A parser reporting a "GPL" license does not automatically mean the entire application must open-source its code. Examine license text, code usage, linking/distribution, exceptions, dual licensing, jurisdiction/contracts, and legal review. SBOMs aid **inventory**, not legal analysis.
 
-### 21.4. License drift trong release
+### 21.4. License drift across releases
 
-Nếu dependency được đổi transitive package, license obligations có thể đổi dù application code không đổi. Một release gate có thể yêu cầu:
-- License metadata cho critical/distributed components.
-- Flag incompatible/unknown license.
-- Approval từ legal/open-source program office khi cần.
-- Store notices/attribution evidence.
-- Re-check khi supplier/version/shading thay đổi.
+If a dependency swaps a transitive package, license obligations can shift without application code changing. A release gate may require:
+- License metadata for critical/distributed components.
+- Flagging incompatible/unknown licenses.
+- Legal/open-source program office approval when needed.
+- Storing notices/attribution evidence.
+- Re-checking when supplier/version/shading changes.
 
-## 22. SBOM từ và cho nhà cung cấp (vendor/third party)
+## 22. SBOMs from and for vendors (third parties)
 
-### 22.1. Supplier SBOM khác internal SBOM
+### 22.1. Supplier SBOMs differ from internal SBOMs
 
-Nhà cung cấp có thể cung cấp SBOM cho sản phẩm/phiên bản, còn bên mua cần kết nối với:
-- Đúng release/edition/build mà mình dùng.
-- Contractual support period.
-- Distribution channel và update cadence.
-- Fix/VEX advisory process.
-- Cách xử lý vulnerability disclosures.
-- Access/share conditions, confidentiality và license.
-- Subcomponents/phần software supplier không trực tiếp kiểm soát.
+A vendor may supply an SBOM for a product/version, while the buyer must reconcile it with:
+- The exact release/edition/build in use.
+- Contractual support periods.
+- Distribution channels and update cadence.
+- Fix/VEX advisory processes.
+- Vulnerability disclosure handling.
+- Access/sharing terms, confidentiality, and licenses.
+- Subcomponents the supplier does not directly control.
 
-**Vendor compliance report không tự chứng minh SBOM đủ cho build bạn đang chạy**.
+**A vendor compliance report does not prove the SBOM fits the exact build you run.**
 
-### 22.2. Một SBOM request tốt
+### 22.2. A well-structured SBOM request
 
-Yêu cầu có thể nêu:
-1. Product/version/edition và update cycle.
-2. SPDX/CycloneDX format/version chấp nhận.
-3. Identifiers, dependency relationships và license metadata tối thiểu.
-4. Cách gắn SBOM với artifact/release.
-5. Signatures/attestations và trust verification khi cần.
-6. Liệt kê known omissions/exclusions.
-7. VEX/impact notification khi xuất hiện advisory mới.
-8. Cơ chế tải/tiếp nhận, permissions và notification.
-9. Data handling, classification và retention của BOM.
-10. Contact/owner, incident handling và review cadence.
+Requests can specify:
+1. Product/version/edition and update cycle.
+2. Accepted SPDX/CycloneDX formats/versions.
+3. Minimum identifiers, dependency relationships, and license metadata.
+4. How the SBOM binds to the artifact/release.
+5. Signatures/attestations and trust verification when needed.
+6. Explicit list of known omissions/exclusions.
+7. VEX/impact notifications on new advisories.
+8. Delivery mechanism, permissions, and notifications.
+9. BOM data handling, classification, and retention.
+10. Contacts/owners, incident handling, and review cadence.
 
-### 22.3. Không phải mọi SaaS đều cung cấp package-level SBOM
+### 22.3. Not every SaaS provides package-level SBOMs
 
-Với SaaS, bên mua có thể không có binary và vendor có thể không chia sẻ đầy đủ component list vì phạm vi, hợp đồng hoặc an ninh. Khi đó cần risk-based alternatives:
-- Supplier assurance/questionnaire và independent reports đúng scope.
-- Vulnerability/patch management attestation.
+With SaaS, buyers lack the binary and vendors may withhold full component lists due to scope, contracts, or security. Apply risk-based alternatives:
+- Supplier assurance/questionnaires and properly scoped independent reports.
+- Vulnerability/patch management attestations.
 - Incident and disclosure commitments.
-- Architecture/data-flow controls và API security.
-- Contractual commitments, right-to-audit khi phù hợp.
-- Resilience/exit plan.
-- Record **evidence limitations** và residual risk.
+- Architecture/data-flow controls and API security.
+- Contractual commitments and right-to-audit where appropriate.
+- Resilience/exit plans.
+- Document **evidence limitations** and residual risk.
 
-Không được tự bịa một vendor SBOM hoặc đánh dấu “SBOM complete” từ bản marketing summary.
+Never fabricate a vendor SBOM or mark "SBOM complete" from a marketing summary.
 
-### 22.4. Phân phối SBOM cho khách hàng
+### 22.4. Distributing SBOMs to customers
 
-SBOM có thể tiết lộ danh sách versions và architecture components. Để chia sẻ:
-- Xác định classification, contractual obligations và authorized recipients.
-- Có kênh phân phối được xác thực/phân quyền.
-- Verify integrity, signatures và artifact version.
-- Không đưa secrets, repository credentials hoặc private CI paths.
-- Công bố exclusions, updates và contact.
-- Tài liệu VEX riêng cho impact analysis.
-- Theo dõi ai nhận và version nào nếu cần hỗ trợ update response.
+SBOMs can reveal version lists and architectural components. For sharing:
+- Define classification, contractual obligations, and authorized recipients.
+- Use authenticated/authorized distribution channels.
+- Verify integrity, signatures, and artifact version.
+- Strip secrets, repository credentials, and private CI paths.
+- Disclose exclusions, updates, and contacts.
+- Provide separate VEX documents for impact analysis.
+- Track who received which version to support update responses.
 
-Security-through-obscurity không phải thay cho patching; nhưng **data minimization và scope** của SBOM được chia sẻ vẫn cần thiết.
+Security-through-obscurity does not replace patching, yet **data minimization and scoping** of shared SBOMs remain necessary.
 
-## 23. Đánh giá chất lượng SBOM: coverage, accuracy, freshness
+## 23. Assessing SBOM quality: coverage, accuracy, freshness
 
 ### 23.1. Completeness
 
-Câu hỏi: trong **population đã định nghĩa**, có bao nhiêu component hoặc artifacts được đại diện đúng?
+Question: within a **defined population**, how many components or artifacts are accurately represented?
 
-Một metric có thể là:
-- % critical services có SBOM cho deployed digest.
-- % product release artifacts có linked SBOM.
-- % known reference components được phát hiện bởi generator.
-- % dependencies có unique identifiers và versions.
-- % relationships hợp lệ theo dependency graph.
-- % included native/OS/sidecar components theo scope.
+Possible metrics:
+- % of critical services having an SBOM for the deployed digest.
+- % of product release artifacts with linked SBOMs.
+- % of known reference components detected by the generator.
+- % of dependencies with unique identifiers and versions.
+- % of valid relationships per dependency graph.
+- % of included native/OS/sidecar components per scope.
 
-**Không có mẫu số đáng tin thì coverage % có thể gây hiểu nhầm.**
+**Without a reliable denominator, coverage % can be misleading.**
 
 ### 23.2. Accuracy
 
-SBOM có thể parse được nhưng có:
-- Version sai do đọc declared thay resolved.
-- OS package version mapping sai.
-- Fork bị gán upstream identifier.
-- Duplicate package đếm sai.
-- Library đã bị loại khỏi final image vẫn được liệt kê.
-- Shaded code không được nhận ra.
-- Supplier metadata không có nguồn xác minh.
+An SBOM may parse cleanly yet contain:
+- Wrong versions from reading declared instead of resolved dependencies.
+- Wrong OS package version mappings.
+- Forks labeled with upstream identifiers.
+- Miscounted duplicate packages.
+- Libraries stripped from the final image still listed.
+- Unrecognized shaded code.
+- Unverified supplier metadata.
 
-Dùng seeded fixtures, independent artifact scans, dependency tree comparisons và spot-checks theo risk. Những sai lệch phải được ghi thành **finding hoặc known limitation**.
+Use seeded fixtures, independent artifact scans, dependency tree comparisons, and risk-based spot checks. Log discrepancies as **findings or known limitations**.
 
 ### 23.3. Freshness
 
-Mỗi rebuild/redeploy có thể thay component set:
-- Base image được rebuild.
-- Dependency version thay do dynamic resolver.
-- CI toolchain hoặc plugin update.
-- JRE/OS patch.
-- Artifact được repackaging.
-- Feature-specific plugin được tải động.
+Every rebuild/redeploy can alter the component set:
+- Base image rebuilt.
+- Dependency version shifted by dynamic resolver.
+- CI toolchain or plugin updated.
+- JRE/OS patched.
+- Artifact repackaged.
+- Feature-specific plugin dynamically loaded.
 
-Vì vậy **SBOM timestamp mới không chứng minh đúng release** nếu target digest không khớp. Hãy theo dõi SBOM **per immutable artifact** và quản lý version của bom document riêng với version ứng dụng.
+Thus, **a fresh SBOM timestamp does not prove the right release** if the target digest mismatches. Track SBOMs **per immutable artifact** and version BOM documents separately from application versions.
 
-### 23.4. Authenticity và integrity
+### 23.4. Authenticity and integrity
 
-- SBOM được tạo bởi approved generator/build context?
-- Chữ ký có verify dưới signer trust policy?
-- Hash của BOM đúng bản published?
-- BOM có ràng buộc tới đúng artifact digest?
-- Ai có thể rewrite/delete BOM trong registry?
-- Có audit trail cho publish/replace/revoke?
-- Có phát hiện BOM bị thiếu hoặc giả mạo?
+- Was the SBOM produced by an approved generator/build context?
+- Does the signature verify under signer trust policy?
+- Does the BOM hash match the published version?
+- Is the BOM bound to the exact artifact digest?
+- Who can overwrite/delete BOMs in the registry?
+- Is there an audit trail for publish/replace/revoke?
+- Are missing or forged BOMs detected?
 
 ### 23.5. Reproducibility
 
-Một BOM generated từ cùng source/build config có thể khác về timestamp, serialNumber hoặc ordering dù dependency graph tương đương. Để test reproducibility cần phân biệt:
-- **Byte-for-byte equal SBOM** (khó nếu có timestamps/random identifiers).
+BOMs generated from identical source/build configs may differ in timestamp, serialNumber, or ordering despite equivalent dependency graphs. When testing reproducibility, distinguish:
+- **Byte-for-byte equal SBOM** (hard with timestamps/random IDs).
 - **Semantically equivalent inventory/graph**.
 - **Reproducible build artifact**.
-- **Same dependency resolution**.
+- **Identical dependency resolution**.
 
-Không gộp các yêu cầu trên thành một phép so hash duy nhất mà không kiểm soát inputs/normalization.
+Do not collapse these into a single hash check without controlling inputs/normalization.
 
-### 23.6. Maturity qua từng mức
+### 23.6. Maturity across stages
 
-| Mức minh họa | Đặc điểm | Rủi ro còn lại |
+| Illustrative level | Characteristics | Remaining risks |
 |---|---|---|
-| **Ad hoc** | Sinh thủ công khi audit yêu cầu | Stale/missing, không có ownership |
-| **Build integrated** | Tạo tại CI và validate schema | Có thể thiếu runtime components |
-| **Artifact bound** | Liên kết digest, source, build, signed/attested | Chưa chắc registry và runtime khớp |
-| **Deployment reconciled** | Đối chiếu production digests/images | Dynamic components/hidden native libs có thể thiếu |
-| **Response integrated** | SBOM→SCA/VEX/owners/findings tự động có review | Matching/reachability/quality limits |
-| **Continuous assurance** | Coverage, health, drills, exceptions/retests | Không phải bảo đảm zero vulnerabilities |
+| **Ad hoc** | Generated manually for audits | Stale/missing, no ownership |
+| **Build integrated** | Created in CI with schema validation | May omit runtime components |
+| **Artifact bound** | Linked to digest, source, build, signed/attested | Registry and runtime may diverge |
+| **Deployment reconciled** | Reconciled with production digests/images | Dynamic components/hidden native libs may be missed |
+| **Response integrated** | Automated SBOM→SCA/VEX/owners/findings with review | Matching/reachability/quality limits |
+| **Continuous assurance** | Coverage, health, drills, exceptions/retests | Does not guarantee zero vulnerabilities |
 
-Các mức này không phải “chuẩn chứng nhận”; chúng giúp tổ chức đánh giá năng lực theo evidence.
+These levels are not "certification standards"; they help organizations evaluate capability using evidence.
 
-## 24. Inventory storage, distribution và access control
+## 24. Inventory storage, distribution, and access control
 
 ### 24.1. SBOM registry/data model
 
-Một hệ thống lưu SBOM nên cho phép:
-- Lookup theo artifact digest, product/version, package identity/version.
-- Quản lý nhiều BOM per artifact cho source/build/image/runtime với scope riêng.
-- Graph queries về dependencies.
-- Truy vết SBOM generator/format/version/time.
-- Lưu provenance/signature và validation results.
-- Liên kết vulnerability/advisory, VEX assessment, findings/owners.
-- Historical lookup cho incident và release cũ.
-- Access control/retention theo classification.
-- APIs hoặc exports machine-readable.
-- Audit changes và exception approvals.
+An SBOM storage system should support:
+- Lookups by artifact digest, product/version, package identity/version.
+- Managing multiple BOMs per artifact (source/build/image/runtime) with explicit scopes.
+- Graph queries over dependencies.
+- Tracing SBOM generator/format/version/timestamp.
+- Storing provenance/signatures and validation results.
+- Linking vulnerabilities/advisories, VEX assessments, findings/owners.
+- Historical lookup for incidents and older releases.
+- Access control/retention per classification.
+- Machine-readable APIs or exports.
+- Auditing changes and exception approvals.
 
-### 24.2. Nhiều SBOM có thể đúng cho một product
+### 24.2. Multiple SBOMs can be valid for one product
 
-Một application có:
-- Source BOM vào lúc PR.
-- Build BOM tại CI.
-- Image BOM từ scanner.
-- Runtime bill of materials ở deployed environment.
-- Vendor-supplied component BOM cho một binary/SDK.
+An application may have:
+- Source BOM at PR time.
+- Build BOM in CI.
+- Image BOM from scanner.
+- Runtime bill of materials in deployed environment.
+- Vendor-supplied component BOM for a binary/SDK.
 
-Nếu các BOM có khác biệt, không nên tự động chọn một là đúng. Hãy làm **reconciliation**:
-- Scope nào khác nhau?
-- Thành phần xuất hiện thêm do OS/runtime?
-- Có declared dependency không được packed?
-- Có hidden/shaded/native packages chưa được nhận diện?
-- Có cấu hình platform/architecture khác?
-- Có scan tool/version differences?
-- Có risk gap cần điều tra?
+When BOMs differ, do not blindly pick one as true. Perform **reconciliation**:
+- Which scopes differ?
+- Did OS/runtime add components?
+- Was a declared dependency excluded from packaging?
+- Are there unrecognized hidden/shaded/native packages?
+- Did platform/architecture configs differ?
+- Did scan tools/versions differ?
+- Is there a risk gap needing investigation?
 
-### 24.3. SBOM access và confidentiality
+### 24.3. SBOM access and confidentiality
 
-Dù không thường chứa secret, BOM có thể lộ:
-- Internal package names và repository paths.
-- Technology stack và version fingerprints.
-- Topology qua module names.
-- Proprietary suppliers và product roadmap details.
-- File paths/URLs có credentials nếu generator thiếu sanitization.
+Though usually secret-free, BOMs can expose:
+- Internal package names and repository paths.
+- Tech stack and version fingerprints.
+- Topology via module names.
+- Proprietary suppliers and product roadmap clues.
+- File paths/URLs containing credentials if generators lack sanitization.
 
-Áp dụng classification, least-privilege read, external sharing review, retention, logging access và scrub secrets theo policy. Không hiển thị developer machine paths hoặc tokens trong file cấp cho customer.
+Enforce classification, least-privilege read access, external sharing reviews, retention, access logging, and secret scrubbing per policy. Never expose developer machine paths or tokens in customer-facing files.
 
-### 24.4. Retention và historical response
+### 24.4. Retention and historical response
 
-Khi một thư viện bị thông báo có lỗ hổng sau nhiều tháng, có thể cần biết **release trước đã dùng gì** dù hiện tại đã vá. Retention nên gắn:
-- Software support lifecycle.
-- Regulatory/contractual obligations khi áp dụng.
+When a library vulnerability is announced months later, you may need to know **what a prior release used** even if current builds are patched. Retention should align with:
+- Software support lifecycles.
+- Applicable regulatory/contractual obligations.
 - Incident investigation needs.
-- Release/archive policy.
-- Storage cost và privacy/security exposure.
+- Release/archive policies.
+- Storage costs and privacy/security exposure.
 - Legal hold/exception workflows.
 
-Không dùng một số ngày chung cho mọi sản phẩm; record owner, class, retention and disposal evidence.
+Avoid a single arbitrary day count for every product; document owners, classes, retention, and disposal evidence.
 
-## 25. Pipeline CI/CD: tạo, kiểm tra, phát hành và dùng SBOM
+## 25. CI/CD pipeline: generating, checking, publishing, and using SBOMs
 
-### 25.1. Luồng gợi ý
+### 25.1. Suggested flow
 
 ~~~mermaid
 flowchart TD
@@ -1293,37 +1293,37 @@ flowchart TD
 
 ### 25.2. Build-time controls
 
-- Pin generator/plugin version và kiểm soát source.
-- Dùng approved registries; verify dependency download rules khi phù hợp.
-- Tạo SBOM trong build environment có identity xác định.
+- Pin generator/plugin versions and control sources.
+- Use approved registries; verify dependency download rules where applicable.
+- Generate SBOMs in a build environment with an identifiable builder identity.
 - Record source revision, build ID, toolchain/JDK/OS/platform.
-- Validate schema và required fields.
-- Compare resolved dependency graph với expected sample/fixtures.
-- Phát hiện BOM generation failure, output empty/invalid, missing files.
-- Kiểm tra BOM không chứa secrets/private URLs.
+- Validate schema and required fields.
+- Compare resolved dependency graphs against expected samples/fixtures.
+- Detect BOM generation failures, empty/invalid outputs, or missing files.
+- Verify BOMs contain no secrets/private URLs.
 - Store artifact and BOM digests; signer identity/attestation.
-- Publish tới protected registry theo immutable refs.
+- Publish to protected registries via immutable references.
 
 ### 25.3. Release/deploy controls
 
-- Xác minh artifact digest có linked SBOM theo policy.
-- Verify provenance/signatures nếu scope yêu cầu.
-- Check applicable vulnerability/critical findings (theo policy và exception).
-- Không cho phép một tag mutable tự thay thế artifact đã scan.
-- Đối chiếu image digest sau deploy.
-- Quản lý rollback: rollback về image cũ nghĩa cần dùng **SBOM của image cũ**, không dùng BOM mới nhất.
-- Theo dõi multi-arch images và các workloads liên quan.
-- Có audit log release approvals/exceptions.
+- Verify artifact digest has a linked SBOM per policy.
+- Verify provenance/signatures if required by scope.
+- Check applicable vulnerability/critical findings (per policy and exceptions).
+- Block mutable tags from substituting scanned artifacts.
+- Reconcile image digests post-deployment.
+- Handle rollbacks: rolling back to an old image means using **the old image's SBOM**, not the latest BOM.
+- Track multi-arch images and associated workloads.
+- Maintain audit logs of release approvals/exceptions.
 
 ### 25.4. Fail behavior
 
-Nếu SBOM generator timeout hoặc schema validator crash, policy gate không được báo **“0 components, 0 vulnerabilities, Pass”**. Phải chuyển sang trạng thái:
-- **Failed gate**, hoặc
-- **Insufficient evidence/exception pending review**, tùy thẩm quyền và risk.
+If the SBOM generator times out or the schema validator crashes, the policy gate must never report **"0 components, 0 vulnerabilities, Pass."** Transition to:
+- **Failed gate**, or
+- **Insufficient evidence/exception pending review**, depending on authority and risk.
 
-Cần phân biệt **no finding** (tool chạy, trong scope không có finding) với **tool unavailable** (không có cơ sở kết luận).
+Distinguish **no findings** (tool ran; none found in scope) from **tool unavailable** (no basis to conclude).
 
-### 25.5. CI policy YAML minh họa
+### 25.5. Illustrative CI policy YAML
 
 ~~~yaml
 sbom_gate:
@@ -1364,252 +1364,252 @@ sbom_gate:
     - "release_approval"
 ~~~
 
-Đây là **policy data mẫu**, không phải YAML có thể nạp trực tiếp vào một CI server hoặc chứng cứ rằng pipeline đã có gate này. Trong triển khai thật, thay placeholder bằng version/profile/criteria cụ thể và test cả failure modes.
+This is **sample policy data**, not YAML directly loadable into a CI server or proof that a pipeline enforces this gate. In production, replace placeholders with exact versions/profiles/criteria and test failure modes.
 
-## 26. Catalog yêu cầu SBOM có thể kiểm chứng
+## 26. Verifiable SBOM requirements catalog
 
-Các mã **SBOM-REQ-001...SBOM-REQ-030** là ví dụ nội bộ trong bài, không phải mã control của SPDX, CycloneDX hay một standard pháp lý. Tổ chức cần đặt **scope, threshold, owner và risk decision** thật.
+Codes **SBOM-REQ-001...SBOM-REQ-030** are internal lesson examples, not control IDs from SPDX, CycloneDX, or legal standards. Organizations must define real **scopes, thresholds, owners, and risk decisions**.
 
-| ID | Yêu cầu | Acceptance criteria/evidence |
+| ID | Requirement | Acceptance criteria/evidence |
 |---|---|---|
-| **SBOM-REQ-001** | Mỗi release artifact thuộc population có SBOM | Release inventory và BOM registry đối chiếu theo digest |
-| **SBOM-REQ-002** | Target type/lifecycle/scope được nêu rõ | Source/build/image/runtime không bị đánh đồng |
-| **SBOM-REQ-003** | Format/schema version được phê duyệt | Validator thực thi với version/profile rõ |
-| **SBOM-REQ-004** | BOM có unique document identity và creation metadata | ID, timestamp, creator/tool/version có provenance |
-| **SBOM-REQ-005** | Components có name/version/type phù hợp | Exact resolved versions hoặc explicit unknown |
-| **SBOM-REQ-006** | Components có identifiers đủ cho matching | purl/CPE/other refs được chuẩn hóa theo ecosystem |
-| **SBOM-REQ-007** | Direct/transitive relationships có độ phủ theo scope | Referential integrity và fixture graph tests |
-| **SBOM-REQ-008** | Maven/Gradle scopes và multi-modules được xử lý | Build graph vs BOM comparisons |
-| **SBOM-REQ-009** | Vendored/shaded/native components được xem xét | Binary inspection và known exclusions |
-| **SBOM-REQ-010** | Runtime OS/JRE packages có coverage theo profile | Final image scanner & independent spot-check |
-| **SBOM-REQ-011** | Platform/architecture khác có BOM phù hợp | Per-platform image digest/scan evidence |
-| **SBOM-REQ-012** | Generator/toolchain được pin/truy vết | Tool version/config và build logs |
-| **SBOM-REQ-013** | BOM liên kết với immutable artifact digest | Digest binding verified; mismatch bị reject |
-| **SBOM-REQ-014** | Source/build/artifact/deploy mapping có evidence | Commit→build→BOM→image→runtime reconciliation |
-| **SBOM-REQ-015** | BOM authenticity/integrity được kiểm tra theo policy | Signature/attestation/access control tests |
-| **SBOM-REQ-016** | BOM registry bảo vệ read/write/delete theo risk | Unauthorized publish/replace/read tests |
-| **SBOM-REQ-017** | Không đưa secrets vào BOM | Synthetic secret/URL/path scans |
-| **SBOM-REQ-018** | Unknown/missing metadata được hiển thị rõ | Không tự đổi missing thành verified “safe” |
-| **SBOM-REQ-019** | SBOM generation failure không thành Pass | Forced tool failure -> failed/exception state |
-| **SBOM-REQ-020** | Vulnerability matching có nguồn/version và confidence | SCA reports, advisory snapshot, mapping rationale |
-| **SBOM-REQ-021** | Affected/not-affected decision có VEX/risk evidence | Product/version/config/reason/reviewer |
-| **SBOM-REQ-022** | Impact query nối deployed artifacts với owners | Advisory response exercise, lookup results |
-| **SBOM-REQ-023** | Critical dependencies có remediation/mitigation workflow | Findings, SLA theo risk, retest/deploy evidence |
-| **SBOM-REQ-024** | License metadata/gaps được quản trị theo policy | Legal/license review và exceptions |
-| **SBOM-REQ-025** | Vendor SBOM/evidence có scope và update cadence | Product/version binding, contract, sample validation |
-| **SBOM-REQ-026** | SBOM sharing có authorization/classification | Reader/recipient access tests |
-| **SBOM-REQ-027** | Historic SBOM lưu theo release lifecycle | Retention/restore/incident lookup evidence |
-| **SBOM-REQ-028** | Coverage/quality metrics có mẫu số và nguồn dữ liệu | Inventory reconciliation và drill results |
-| **SBOM-REQ-029** | Pipeline changes dẫn đến SBOM reassessment | Trigger, review records, affected artifacts |
-| **SBOM-REQ-030** | Assurance report nêu scope, exclusions và findings | Claim–Argument–Evidence, signed/approved review |
+| **SBOM-REQ-001** | Every release artifact in population has an SBOM | Release inventory and BOM registry reconciled by digest |
+| **SBOM-REQ-002** | Target type/lifecycle/scope clearly stated | Source/build/image/runtime not conflated |
+| **SBOM-REQ-003** | Format/schema version approved | Validator enforces explicit version/profile |
+| **SBOM-REQ-004** | BOM has unique document identity and creation metadata | ID, timestamp, creator/tool/version have provenance |
+| **SBOM-REQ-005** | Components have appropriate name/version/type | Exact resolved versions or explicit unknown |
+| **SBOM-REQ-006** | Components have identifiers sufficient for matching | purl/CPE/other refs normalized per ecosystem |
+| **SBOM-REQ-007** | Direct/transitive relationships meet scope coverage | Referential integrity and fixture graph tests |
+| **SBOM-REQ-008** | Maven/Gradle scopes and multi-modules handled | Build graph vs. BOM comparisons |
+| **SBOM-REQ-009** | Vendored/shaded/native components considered | Binary inspection and known exclusions |
+| **SBOM-REQ-010** | Runtime OS/JRE packages covered per profile | Final image scanner & independent spot-checks |
+| **SBOM-REQ-011** | Distinct platforms/architectures have matching BOMs | Per-platform image digest/scan evidence |
+| **SBOM-REQ-012** | Generator/toolchain pinned/traceable | Tool version/config and build logs |
+| **SBOM-REQ-013** | BOM bound to immutable artifact digest | Digest binding verified; mismatches rejected |
+| **SBOM-REQ-014** | Source/build/artifact/deploy mapping evidenced | Commit→build→BOM→image→runtime reconciliation |
+| **SBOM-REQ-015** | BOM authenticity/integrity verified per policy | Signature/attestation/access control tests |
+| **SBOM-REQ-016** | BOM registry protects read/write/delete per risk | Unauthorized publish/replace/read tests |
+| **SBOM-REQ-017** | No secrets embedded in BOM | Synthetic secret/URL/path scans |
+| **SBOM-REQ-018** | Unknown/missing metadata explicitly surfaced | Missing never auto-converted to verified "safe" |
+| **SBOM-REQ-019** | SBOM generation failure never becomes Pass | Forced tool failure -> failed/exception state |
+| **SBOM-REQ-020** | Vulnerability matching includes source/version and confidence | SCA reports, advisory snapshots, mapping rationale |
+| **SBOM-REQ-021** | Affected/not-affected decisions have VEX/risk evidence | Product/version/config/reason/reviewer |
+| **SBOM-REQ-022** | Impact queries link deployed assets to owners | Advisory response exercise, lookup results |
+| **SBOM-REQ-023** | Critical dependencies have remediation/mitigation workflows | Findings, risk-based SLAs, retest/deploy evidence |
+| **SBOM-REQ-024** | License metadata/gaps governed per policy | Legal/license reviews and exceptions |
+| **SBOM-REQ-025** | Vendor SBOMs/evidence have scope and update cadence | Product/version binding, contracts, sample validation |
+| **SBOM-REQ-026** | SBOM sharing enforces authorization/classification | Reader/recipient access tests |
+| **SBOM-REQ-027** | Historical SBOMs retained across release lifecycles | Retention/restore/incident lookup evidence |
+| **SBOM-REQ-028** | Coverage/quality metrics state denominators and data sources | Inventory reconciliation and drill results |
+| **SBOM-REQ-029** | Pipeline changes trigger SBOM reassessment | Triggers, review records, affected artifacts |
+| **SBOM-REQ-030** | Assurance reports state scope, exclusions, and findings | Claim–Argument–Evidence, signed/approved review |
 
-### 26.1. Phân cấp requirements theo criticality
+### 26.1. Tiering requirements by criticality
 
-Có thể chọn:
-- **Tier A:** Internet-facing services xử lý sensitive learner data: SBOM per deploy digest, image/native coverage, high-quality linkage, vulnerability response, negative gate tests.
-- **Tier B:** Internal business services: tương tự với review cadence/monitoring phù hợp.
-- **Tier C:** Internal tooling không phân phối: có thể build-time/dependency inventories và risk controls phù hợp thay vì mọi cơ chế ký/publish.
+Possible tiers:
+- **Tier A:** Internet-facing services handling sensitive learner data: SBOM per deploy digest, image/native coverage, high-quality linkage, vulnerability response, negative gate tests.
+- **Tier B:** Internal business services: similar with proportional review cadence/monitoring.
+- **Tier C:** Non-distributed internal tooling: build-time/dependency inventories and proportional risk controls rather than all signing/publishing mechanisms.
 
-Tier là **mô hình nội bộ minh họa**, không là nhãn pháp lý bắt buộc; risk assessment quyết định chi tiết.
+Tiers are an **illustrative internal model**, not mandatory regulatory labels; risk assessment drives specifics.
 
-### 26.2. Ví dụ requirement đầy đủ
+### 26.2. Complete requirement examples
 
 **SBOM-REQ-013 — Release artifact binding**
 
-- **Risk:** SBOM cũ/nhầm bản khiến tổ chức bỏ sót vulnerable deployments.
-- **Population:** tất cả production image digests thuộc services đã inventoried.
-- **Trigger:** release, rebuild, rollback và image promotion.
-- **Statement:** Chỉ được chấp nhận SBOM có target digest trùng image/artifact được deploy theo định nghĩa attestation đã chọn.
-- **Failure behavior:** mismatch/missing binding làm release gate fail hoặc chuyển exception có approval và giới hạn.
-- **Acceptance:** positive test đúng digest pass; tamper/swap SBOM giữa A/B bị reject; runtime reconciliation phát hiện image digest khác.
-- **Evidence:** registry refs, signed statement, image digest, BOM digest, validation logs, release IDs và reviewer.
-- **Owner:** Platform/Release Engineering, với Product Security assurance review.
+- **Risk:** Stale/mismatched SBOM causes the organization to miss vulnerable deployments.
+- **Population:** All production image digests belonging to inventoried services.
+- **Trigger:** Release, rebuild, rollback, and image promotion.
+- **Statement:** Only an SBOM whose target digest matches the deployed image/artifact per the chosen attestation definition may be accepted.
+- **Failure behavior:** Mismatch/missing binding fails the release gate or enters a bounded, approved exception.
+- **Acceptance:** Positive test with matching digest passes; swapped/tampered A/B SBOM rejected; runtime reconciliation detects differing image digests.
+- **Evidence:** Registry refs, signed statement, image digest, BOM digest, validation logs, release IDs, and reviewer.
+- **Owner:** Platform/Release Engineering, with Product Security assurance review.
 
 **SBOM-REQ-019 — Generator failure visibility**
 
-- **Risk:** scanner lỗi trả empty result rồi dashboard báo “0 components/0 vulnerabilities”.
-- **Acceptance:** injected timeout, invalid file, missing permissions phải báo Unhealthy/Failed/Unknown; không được mark Pass; có owner/action.
-- **Evidence:** simulated failure logs, CI gate decision, exception record và source heartbeat.
+- **Risk:** Scanner fails returning empty results, causing dashboard to show "0 components/0 vulnerabilities."
+- **Acceptance:** Injected timeout, invalid file, or missing permissions must report Unhealthy/Failed/Unknown; never mark Pass; assign owner/action.
+- **Evidence:** Simulated failure logs, CI gate decisions, exception records, and source heartbeats.
 
-## 27. Ma trận kiểm thử SBOM assurance
+## 27. SBOM assurance test matrix
 
-Mỗi test có test fixture, owner, tool/version, environment và expected/actual riêng. Đây là **catalog tham khảo**, không có test nào đã được chạy trên hệ thống người học.
+Each test specifies its fixture, owner, tool/version, environment, and expected/actual outcome. This is a **reference catalog**; no tests have been executed on a learner system.
 
-| Test ID | Chủ đề | Scenario | Expected |
+| Test ID | Topic | Scenario | Expected |
 |---|---|---|---|
-| **SBOM-T01** | Format | BOM hợp lệ theo accepted schema/version | Parser/validator pass |
-| **SBOM-T02** | Format | Sai schema version, malformed JSON | Reject/quarantine, không publish như Pass |
-| **SBOM-T03** | Identity | Name/version thiếu hoặc ambiguous | Flag missing/unknown theo policy |
-| **SBOM-T04** | Identifier | purl sai type/namespace/encoding | Parser/quality gate phát hiện |
-| **SBOM-T05** | Graph | Dependency ref tới component không tồn tại | Validation/quality gate flag |
-| **SBOM-T06** | Graph | Direct và transitive fixture có known edges | Inventory matches fixture |
-| **SBOM-T07** | Maven | BOM từ sai profile/config | Diff phát hiện disparity |
-| **SBOM-T08** | Gradle | Dynamic version resolve khác lock | Resolved version được ghi đúng |
-| **SBOM-T09** | Multi-module | Module/edge bị bỏ sót | Aggregate/per-module mapping checks fail |
-| **SBOM-T10** | Shading | Component shaded/repackaged | Evidence ghi nhận hoặc explicit unknown |
-| **SBOM-T11** | Vendored | JAR copy thủ công | Binary/artifact scan phát hiện hoặc coverage gap |
-| **SBOM-T12** | Native | Runtime OS/JRE/native package fixture | Có trong image scope |
-| **SBOM-T13** | Multi-arch | amd64 và arm64 khác package | BOM gắn đúng từng image digest |
-| **SBOM-T14** | Build binding | BOM đúng source/build/image | Signed/digest linkage pass |
-| **SBOM-T15** | Wrong binding | Gắn SBOM của image A cho image B | Reject |
-| **SBOM-T16** | Tamper | Sửa một component/version trong SBOM đã ký | Integrity verification fail |
-| **SBOM-T17** | Generator identity | Tool/plugin không được phê duyệt | Policy gate reject/require review |
-| **SBOM-T18** | Failure | SBOM generation timeout hoặc file rỗng | Fail/Unknown, không 0 findings giả |
-| **SBOM-T19** | Secrets | Synthetic token/private URL trong metadata | Không xuất trong BOM distributed sinks |
-| **SBOM-T20** | Access | Actor không được phép đọc/download | Deny theo sharing policy |
-| **SBOM-T21** | Registry | Actor không được phép replace/delete | Deny, audit |
-| **SBOM-T22** | Retention | Historical BOM/attestation retrieval | Đúng artifact và policy window |
-| **SBOM-T23** | Vulnerability | Advisory package/version fixture | Affected image/deploys được liệt kê |
-| **SBOM-T24** | Mapping | purl/CPE fork/backport ambiguity | Flag uncertainty; không auto-assert affected |
-| **SBOM-T25** | VEX | Vendor not-affected claim sai product/config | Không áp nhầm sang release khác |
-| **SBOM-T26** | Remediation | Rebuild dependency version và redeploy | New BOM/digest, vulnerability status reassessed |
-| **SBOM-T27** | Rollback | Quay lại image cũ | Historical BOM được restore/link đúng |
-| **SBOM-T28** | Runtime | Deploy khác image đã scan | Drift/reconciliation alert |
-| **SBOM-T29** | Vendor | Supplier BOM thiếu required metadata | Gap/risk follow-up |
-| **SBOM-T30** | License | Unknown/conflicting license fixture | Legal/license review trigger |
-| **SBOM-T31** | Format conversion | SPDX→CycloneDX (hoặc ngược lại) | Critical fields/relationships preserved or loss documented |
-| **SBOM-T32** | Performance | SBOM lớn có graph hàng nghìn node | Bounded processing; timeout/error visibility |
-| **SBOM-T33** | Registry outage | Consumer không lấy được SBOM | Unhealthy/exception, cached historical behavior theo policy |
-| **SBOM-T34** | SCA outage | Advisory data source lỗi | Unknown/Last-updated rõ, không “No CVE” giả |
-| **SBOM-T35** | Evidence | Test report không có target digest | Assessment đánh thiếu provenance |
-| **SBOM-T36** | Unknown scope | Binary không xác định được version | Ghi unresolved component/limit |
-| **SBOM-T37** | CI bypass | Release không chạy gate required | Block hoặc approval/audit theo emergency policy |
-| **SBOM-T38** | Change event | Patch base image không đổi application code | New image BOM và impact reassessment |
-| **SBOM-T39** | Incident drill | Giả advisory đối với transitive dependency | Tìm owners/deployed assets trong response window |
-| **SBOM-T40** | Missing asset | Image đang chạy không có BOM | Coverage report phát hiện, không 100% giả |
+| **SBOM-T01** | Format | Valid BOM per accepted schema/version | Parser/validator passes |
+| **SBOM-T02** | Format | Wrong schema version, malformed JSON | Reject/quarantine; never publish as Pass |
+| **SBOM-T03** | Identity | Missing or ambiguous name/version | Flag missing/unknown per policy |
+| **SBOM-T04** | Identifier | Invalid purl type/namespace/encoding | Parser/quality gate detects |
+| **SBOM-T05** | Graph | Dependency ref points to nonexistent component | Validation/quality gate flags |
+| **SBOM-T06** | Graph | Direct and transitive fixture with known edges | Inventory matches fixture |
+| **SBOM-T07** | Maven | BOM from wrong profile/config | Diff detects disparity |
+| **SBOM-T08** | Gradle | Dynamic version resolves differently from lock | Resolved version accurately recorded |
+| **SBOM-T09** | Multi-module | Omitted module/edge | Aggregate/per-module mapping checks fail |
+| **SBOM-T10** | Shading | Shaded/repackaged component | Evidence captures it or flags explicit unknown |
+| **SBOM-T11** | Vendored | Manually copied JAR | Binary/artifact scan detects or logs coverage gap |
+| **SBOM-T12** | Native | Runtime OS/JRE/native package fixture | Present within image scope |
+| **SBOM-T13** | Multi-arch | amd64 and arm64 contain differing packages | BOM bound accurately per image digest |
+| **SBOM-T14** | Build binding | BOM matches source/build/image | Signed/digest linkage passes |
+| **SBOM-T15** | Wrong binding | Image A's SBOM attached to image B | Reject |
+| **SBOM-T16** | Tamper | Alter one component/version inside signed SBOM | Integrity verification fails |
+| **SBOM-T17** | Generator identity | Unapproved tool/plugin | Policy gate rejects/requires review |
+| **SBOM-T18** | Failure | SBOM generation timeout or empty file | Fail/Unknown, never false 0 findings |
+| **SBOM-T19** | Secrets | Synthetic token/private URL in metadata | Absent from distributed BOM sinks |
+| **SBOM-T20** | Access | Unauthorized actor reads/downloads | Deny per sharing policy |
+| **SBOM-T21** | Registry | Unauthorized actor replaces/deletes | Deny, audit |
+| **SBOM-T22** | Retention | Historical BOM/attestation retrieval | Exact artifact within policy window |
+| **SBOM-T23** | Vulnerability | Advisory package/version fixture | Affected images/deployments listed |
+| **SBOM-T24** | Mapping | purl/CPE fork/backport ambiguity | Flag uncertainty; do not auto-assert affected |
+| **SBOM-T25** | VEX | Vendor not-affected claim for wrong product/config | Never misapplied to other releases |
+| **SBOM-T26** | Remediation | Rebuild updated dependency and redeploy | New BOM/digest, vulnerability status reassessed |
+| **SBOM-T27** | Rollback | Roll back to older image | Historical BOM restored/linked accurately |
+| **SBOM-T28** | Runtime | Deployed image differs from scanned image | Drift/reconciliation alert |
+| **SBOM-T29** | Vendor | Supplier BOM misses required metadata | Gap/risk follow-up |
+| **SBOM-T30** | License | Unknown/conflicting license fixture | Triggers legal/license review |
+| **SBOM-T31** | Format conversion | SPDX→CycloneDX (or reverse) | Critical fields/relationships preserved or loss documented |
+| **SBOM-T32** | Performance | Large SBOM with thousands of graph nodes | Bounded processing; timeout/error visibility |
+| **SBOM-T33** | Registry outage | Consumer cannot retrieve SBOM | Unhealthy/exception, cached historical behavior per policy |
+| **SBOM-T34** | SCA outage | Advisory data source fails | Clear Unknown/Last-updated, never false "No CVE" |
+| **SBOM-T35** | Evidence | Test report lacks target digest | Assessment marks missing provenance |
+| **SBOM-T36** | Unknown scope | Binary version unidentifiable | Record unresolved component/limitation |
+| **SBOM-T37** | CI bypass | Release skips required gate | Block or emergency approval/audit per policy |
+| **SBOM-T38** | Change event | Base image patched without app code changes | New image BOM and impact reassessment |
+| **SBOM-T39** | Incident drill | Simulated advisory for transitive dependency | Locate owners/deployed assets within response window |
+| **SBOM-T40** | Missing asset | Running image has no SBOM | Coverage report detects; no false 100% |
 
-### 27.1. Test generation khác test security response
+### 27.1. Testing generation differs from testing security response
 
-Nếu một fixture package xuất hiện đúng trong SBOM, điều đó **không chứng minh** SCA query advisory được chính xác, cũng không chứng minh đội incident response biết owner hoặc artifact nào đang chạy. Cần **separate test oracles** cho:
+If a fixture package appears accurately in an SBOM, that **does not prove** SCA queries advisories accurately, nor that the incident response team knows which owner or artifact is running. Maintain **separate test oracles** for:
 1. Inventory generation.
 2. Schema/identity/relationship quality.
 3. Artifact binding/provenance.
 4. Storage/distribution.
 5. SCA/advisory matching.
-6. Impact/risk decision.
-7. Remediation/retest.
+6. Impact/risk decisions.
+7. Remediation/retesting.
 8. Historical lookup/continuous monitoring.
 
-### 27.2. Không chỉ đếm số components
+### 27.2. Do not merely count components
 
-Ví dụ BOM A có 1.000 entries và BOM B có 700 entries. Không thể kết luận BOM A “đầy đủ hơn” nếu:
-- A đếm trùng packages/layers.
-- B dùng image tối giản.
-- A bao gồm test/build components, B chỉ runtime.
-- A đếm files thay packages.
-- B đã loại legacy code.
-- A chứa nhiều unknown/false identity matches.
+Suppose BOM A has 1,000 entries and BOM B has 700 entries. You cannot conclude BOM A is "more complete" if:
+- A double-counts packages/layers.
+- B uses a minimal image.
+- A includes test/build components while B covers runtime only.
+- A counts files instead of packages.
+- B removed legacy code.
+- A contains many unknown/false identity matches.
 
-Chất lượng phải được xem theo **scope, known expected population và correctness**, không chỉ số lượng entries.
+Evaluate quality against **scope, known expected population, and correctness**, not entry count.
 
-### 27.3. Negative tests phải gắn gate behavior
+### 27.3. Negative tests must verify gate behavior
 
-Một release gate có thể validate JSON schema nhưng không reject **BOM khác image digest**. Do đó bắt buộc test cả:
-- Valid SBOM cho image đúng.
-- Valid SBOM nhưng image sai.
-- Valid file nhưng không có dependency data.
-- Duplicate bom-ref và missing relationship references.
+A release gate might validate JSON schema yet fail to reject **an SBOM with a mismatched image digest**. Always test:
+- Valid SBOM for the right image.
+- Valid SBOM for the wrong image.
+- Valid file lacking dependency data.
+- Duplicate `bom-ref` and dangling relationship references.
 - BOM signed by wrong/untrusted signer.
 - Scanner silently skipped.
-- SCA feed bị lỗi nhưng dashboard báo zero findings.
-- Critical unknown component được xử lý theo exception policy.
+- SCA feed broken yet dashboard reports zero findings.
+- Critical unknown component handled per exception policy.
 
-## 28. Assurance evidence: yêu cầu chất lượng và bảo quản
+## 28. Assurance evidence: quality and preservation requirements
 
-### 28.1. Evidence cho một SBOM claim
+### 28.1. Evidence for an SBOM claim
 
-| Evidence | Chứng minh gì | Không tự chứng minh |
+| Evidence | What it proves | What it does not prove |
 |---|---|---|
-| Source commit | Code revision nguồn | Binary deploy dùng code đó |
-| Dependency manifest/lockfile | Intended/resolved declarations | Final image không có hidden packages |
-| Build log/toolchain | Build context/generator chạy | Generated inventory đã đủ |
-| SBOM file | Danh sách được ghi | Danh sách chính xác trên runtime |
-| Schema validation report | File conformant theo validator/spec | Product/component mapping đúng |
-| Image/JAR scan | Tool thấy những gì ở artifact | Tool không có false negatives |
-| Known fixture comparison | Coverage đối với case test | Coverage cho tất cả real packages |
-| Artifact/SBOM digest | Bằng chứng bytes được tham chiếu | Chữ ký/nguồn tốt và contents đúng |
-| Signed attestation | Trust policy kiểm tra signer/statement | Không có tampering trước lúc ký |
-| Deployment inventory | Workload chạy digest nào | Runtime plugins không đổi |
-| SCA/advisory report | Match theo source/time/rules | Vulnerability exploitable |
-| VEX/impact analysis | Rationale cho status product | Rationale luôn còn đúng sau thay đổi |
-| Finding/remediation/retest | Xử lý risk và fix được xác nhận | Không có risk khác ngoài scope |
-| Supplier evidence | Vendor khẳng định trong scope/kỳ | Khẳng định áp dụng đúng cấu hình khách hàng |
+| Source commit | Source code revision | Deployed binary uses that code |
+| Dependency manifest/lockfile | Intended/resolved declarations | Final image lacks hidden packages |
+| Build log/toolchain | Build context/generator execution | Generated inventory is complete |
+| SBOM file | Recorded component list | List matches runtime accurately |
+| Schema validation report | Conformance per validator/spec | Product/component mapping is accurate |
+| Image/JAR scan | What the tool saw in the artifact | Tool has zero false negatives |
+| Known fixture comparison | Coverage against test cases | Coverage for all real packages |
+| Artifact/SBOM digest | Evidence of exact referenced bytes | Good signer/origin and accurate contents |
+| Signed attestation | Trust policy verified signer/statement | No tampering prior to signing |
+| Deployment inventory | Which digest workloads run | Runtime plugins remained unchanged |
+| SCA/advisory report | Matches per source/time/rules | Vulnerability is exploitable |
+| VEX/impact analysis | Rationale for product status | Rationale stays valid after changes |
+| Finding/remediation/retest | Risk addressed and fix verified | No other risks exist out of scope |
+| Supplier evidence | Vendor assertions for scope/period | Assertions apply to customer configuration |
 
 ### 28.2. Evidence metadata
 
-Một artifact/review record nên có:
-- **Claim/control/requirement IDs**, test ID và risk link.
+An artifact/review record should capture:
+- **Claim/control/requirement IDs**, test IDs, and risk links.
 - **System, service, environment, asset criticality**, supplier.
-- **Source revision, build ID, builder identity**, toolchain and config.
+- **Source revision, build ID, builder identity**, toolchain, and config.
 - **SBOM format/version, generator/version, output digest**.
-- **Target artifact/image digest và platform/architecture**.
-- **Timestamp/period**, time source, version của vulnerability intelligence.
-- **Scope, exclusions và known limitations**.
+- **Target artifact/image digest and platform/architecture**.
+- **Timestamp/period**, time source, vulnerability intelligence version.
+- **Scope, exclusions, and known limitations**.
 - **Test method, fixtures, expected/actual, logs**.
-- **Signature/provenance verification** và outcome theo trust policy.
-- **Assessor/reviewer và access restrictions**.
-- **Findings, exceptions, owners, remediation/retest**.
+- **Signature/provenance verification** and trust-policy outcome.
+- **Assessor/reviewer and access restrictions**.
+- **Findings, exceptions, owners, remediation/retests**.
 - **Storage/retention/classification**.
 
-### 28.3. Evidence integrity và confidentiality
+### 28.3. Evidence integrity and confidentiality
 
-- Không nhét secrets, credentials hoặc private registry tokens vào metadata BOM.
-- Lưu scan reports/attestations trong repository có IAM và retention.
-- Không cho người tạo SBOM tự xóa evidence lịch sử nếu policy yêu cầu độc lập.
-- Đối với external sharing, dùng bản phát hành được duyệt, có thể tách BOM nội bộ và BOM shareable với giải thích scope.
-- Nếu evidence chứa proprietary names/version, đánh giá data classification và hợp đồng.
-- Digest/signatures cần được verify khi đọc, không chỉ khi upload.
-- Reconcile object version khi storage hỗ trợ mutable URLs/tags.
+- Never put secrets, credentials, or private registry tokens inside BOM metadata.
+- Store scan reports/attestations in repositories with IAM and retention.
+- Do not allow SBOM generators to delete historical evidence if policy requires independence.
+- For external sharing, use approved releases; optionally separate internal BOMs from shareable BOMs with scope explanations.
+- If evidence contains proprietary names/versions, evaluate data classification and contracts.
+- Verify digests/signatures on read, not just on upload.
+- Reconcile object versions if storage supports mutable URLs/tags.
 
-## 29. Claim–Argument–Evidence cho SBOM
+## 29. Claim–Argument–Evidence for SBOMs
 
-### 29.1. Claim có phạm vi
+### 29.1. Scoped claim
 
-> Trong kỳ đánh giá xác định, các image phát hành production thuộc danh sách critical Learning Platform services đều có SBOM máy đọc được theo accepted schema và required component profile, được tạo/kiểm tra trên artifact đã build, gắn với immutable image digest và lưu có kiểm soát. Các phép thử profile/negative binding và đối chiếu deployment được thực hiện cho những images trong population, với gaps được ghi nhận riêng.
+> Within the defined assessment period, production release images of critical Learning Platform services have machine-readable SBOMs conforming to an accepted schema and required component profile, generated/verified from built artifacts, bound to immutable image digests, and stored under access control. Profile/negative binding tests and deployment reconciliations were executed for images in the population, with gaps documented separately.
 
-Đây là **mẫu cách viết claim**; chưa có run result nên chưa được công nhận là evidence production.
+This is a **template for writing claims**; without run results, it is not accepted as production evidence.
 
 ### 29.2. Argument
 
-1. Có inventory của production services, release artifacts, images và platform variants.
-2. SBOM requirements được định nghĩa theo risk tier và scope.
-3. CI sử dụng approved generator từ resolved build và final artifact/image, có tool/version/config.
-4. Schema/profile/relationship và completeness tests được thực hiện.
-5. SBOM–artifact binding và signer trust verification được kiểm tra.
-6. Deployment inventory được reconcile với image/artifact digests.
-7. SCA/VEX và impacted asset lookup sử dụng đúng inventories.
-8. Unknown/unmapped components, vendor gaps và scanner failures không được tính Pass.
-9. Findings được quản lý, sửa, retest và reported limitations.
-10. Operating controls theo dõi changes, advisory updates và historical releases.
+1. Inventory exists for production services, release artifacts, images, and platform variants.
+2. SBOM requirements are defined by risk tier and scope.
+3. CI uses approved generators from resolved builds and final artifacts/images, recording tool/version/config.
+4. Schema/profile/relationship and completeness tests are executed.
+5. SBOM–artifact binding and signer trust verification are tested.
+6. Deployment inventories are reconciled with image/artifact digests.
+7. SCA/VEX and impacted asset lookups use accurate inventories.
+8. Unknown/unmapped components, vendor gaps, and scanner failures never count as Pass.
+9. Findings are tracked, fixed, retested, and limitations reported.
+10. Operating controls monitor changes, advisory updates, and historical releases.
 
 ### 29.3. Evidence
 
 - Asset/service/release/deployment inventory.
-- SBOM policy và requirements.
-- CI config/build history/source revision.
-- SBOM files đúng target digests.
-- Generator/validator versions và outputs.
-- Artifact/image digest và attestation/signature verification.
+- SBOM policies and requirements.
+- CI configs/build history/source revisions.
+- SBOM files matching target digests.
+- Generator/validator versions and outputs.
+- Artifact/image digests and attestation/signature verifications.
 - Independent fixture and artifact scan checks.
 - Registry access/retention evidence.
-- SCA/advisory matching và VEX decisions.
-- Incident drill/impact query.
+- SCA/advisory matching and VEX decisions.
+- Incident drills/impact queries.
 - Findings, exceptions, approvals, remediation/retests.
-- Assessor report scope/period/population/exclusions.
+- Assessor report with scope/period/population/exclusions.
 
-### 29.4. Design, implementation và operating effectiveness
+### 29.4. Design, implementation, and operating effectiveness
 
-| Lớp | Câu hỏi | Evidence phù hợp | Không tự chứng minh |
+| Layer | Question | Appropriate evidence | Does not by itself prove |
 |---|---|---|---|
-| **Design effectiveness** | Policy, coverage và data model có giải quyết supply-chain risks? | Threat model, requirements, workflow design | Pipeline đã chạy đúng |
-| **Implementation effectiveness** | CI/generator/validator/registry/binding thực thi theo yêu cầu? | Build/validation results, tests, ACL, signatures | Không có drift/incident trong cả kỳ |
-| **Operating effectiveness** | Mỗi release/advisory/change có được xử lý và monitor không? | Release trends, inventory reconciliation, drills, findings | Component ngoài scope cũng an toàn |
+| **Design effectiveness** | Do policy, coverage, and data model address supply-chain risks? | Threat model, requirements, workflow design | Pipeline actually ran properly |
+| **Implementation effectiveness** | Do CI/generator/validator/registry/binding enforce requirements? | Build/validation results, tests, ACLs, signatures | No drift/incidents occurred across the period |
+| **Operating effectiveness** | Is every release/advisory/change processed and monitored? | Release trends, inventory reconciliation, drills, findings | Out-of-scope components are safe |
 
-Một SBOM có format hợp lệ **không tự chứng minh implementation effectiveness**, và một release được kiểm tra không thể tự đại diện toàn bộ kỳ nếu có nhiều artifact changes.
+A schema-valid SBOM **does not prove implementation effectiveness**, and a single inspected release cannot represent the whole period if multiple artifact changes occurred.
 
-## 30. Mẫu hồ sơ SBOM assurance YAML
+## 30. Sample SBOM assurance YAML record
 
-Tất cả giá trị là **placeholder minh họa**, phải thay bằng evidence thật trước khi kết luận.
+All values are **illustrative placeholders** and must be replaced with real evidence before concluding.
 
 ~~~yaml
 evidence_id: "EVD-SBOM-LEARNING-2026-EXAMPLE"
@@ -1675,241 +1675,241 @@ review:
     - "Changes to generator, validator or deployment"
 ~~~
 
-Lưu ý mã **SBOM-REQ** và **SBOM-T** do bài học đặt để thực hành traceability; chúng không phải API keys hay mã đã đăng ký trong hệ thống thực tế.
+Note that **SBOM-REQ** and **SBOM-T** codes are created by this lesson to practice traceability; they are not API keys or registered codes in any real system.
 
-## 31. Case study: SBOM cho nền tảng học trực tuyến Java
+## 31. Case study: SBOM for a Java online learning platform
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Nền tảng có ba artifact triển khai:
+The platform deploys three artifacts:
 - **learning-api:** Spring-based Java API, PostgreSQL driver, JSON/logging libraries.
 - **report-worker:** Java worker, PDF processing/format conversion, queue client, object storage SDK.
-- **learning-web:** frontend bundle được phục vụ từ CDN.
+- **learning-web:** frontend bundle served from CDN.
 
-Mỗi service có image và runtime scope riêng. Ngoài ra:
-- Managed database và cloud IAM/logging.
+Each service has its own image and runtime scope. Additionally:
+- Managed database and cloud IAM/logging.
 - Base OS/JRE images.
 - Sidecar telemetry agent.
-- CI builder và artifact registry.
-- Vendor email/analytics API.
+- CI builder and artifact registry.
+- Vendor email/analytics APIs.
 
-Business risk: rò điểm học viên, sửa bài trái quyền, mất availability do dependency vulnerability, dependency confusion hoặc build artifact manipulation.
+Business risk: learner grade leaks, unauthorized submission tampering, availability loss from dependency vulnerabilities, dependency confusion, or build artifact manipulation.
 
-### 31.2. Inventory ban đầu và những lỗ hổng quan sát
+### 31.2. Initial inventory and observed gaps
 
-| Thành phần | Nguồn hiện có | SBOM gap cần kiểm tra |
+| Component | Existing source | SBOM gap to inspect |
 |---|---|---|
-| learning-api | pom.xml và resolved Maven tree | Runtime/JRE, shaded/optional packages |
-| report-worker | Maven dependencies | Native PDF converter và container OS packages |
+| learning-api | `pom.xml` and resolved Maven tree | Runtime/JRE, shaded/optional packages |
+| report-worker | Maven dependencies | Native PDF converter and container OS packages |
 | learning-web | package manifest/lockfile | Transitive npm, bundled assets, CDN artifact |
-| Base image | Registry image digest | OS packages, architecture, current rebuild |
-| Telemetry sidecar | Kubernetes deploy | Sidecar image SBOM và version mapping |
+| Base image | Registry image digest | OS packages, architecture, current rebuilds |
+| Telemetry sidecar | Kubernetes deploy | Sidecar image SBOM and version mapping |
 | Cloud DB | Managed service version | Shared responsibility/vendor evidence |
-| SaaS vendor | API contract | Opaque supplier inventory, incident notification |
-| CI builder | Pipeline YAML | Build-time plugins, runner image and provenance |
+| SaaS vendor | API contract | Opaque supplier inventory, incident notifications |
+| CI builder | Pipeline YAML | Build-time plugins, runner image, and provenance |
 
-### 31.3. Đề xuất release pipeline
+### 31.3. Proposed release pipeline
 
-1. Commit source/lockfiles trong protected repository.
-2. Build mỗi service trong approved CI context; pin toolchain và dependencies theo policy.
-3. Generate application/dependency BOM từ resolved build.
-4. Build immutable image và generate/image-scan BOM.
-5. Reconcile declared vs observed; flag unknown native/shaded components.
+1. Commit source/lockfiles in a protected repository.
+2. Build each service in an approved CI context; pin toolchains and dependencies per policy.
+3. Generate application/dependency BOM from the resolved build.
+4. Build an immutable image and generate/image-scan its BOM.
+5. Reconcile declared vs. observed; flag unknown native/shaded components.
 6. Validate accepted CycloneDX/SPDX schema/profile.
-7. Bind BOM digest và image digest trong trusted attestation.
-8. Publish BOM/reports tới protected registry.
-9. SCA/advisory/license policy gates, exceptions có approval.
-10. Deploy image digest đã được phê duyệt.
-11. Reconcile runtime images, sidecars và platform variants.
-12. Query impacted assets; maintain supplier/VEX/finding lifecycle.
-13. Archive historical BOMs theo release support/retention policy.
+7. Bind BOM digest and image digest inside a trusted attestation.
+8. Publish BOM/reports to a protected registry.
+9. Enforce SCA/advisory/license policy gates with approved exceptions.
+10. Deploy only approved image digests.
+11. Reconcile runtime images, sidecars, and platform variants.
+12. Query impacted assets; maintain supplier/VEX/finding lifecycles.
+13. Archive historical BOMs per release support/retention policy.
 
-### 31.4. Threat scenario A — Shaded parser bị bỏ sót
+### 31.4. Threat scenario A — Missed shaded parser
 
-Một vulnerability advisory ảnh hưởng library parser có trong report-worker nhưng đã được shade/relocate. Dependency scanner của pom.xml không nhận diện source package chính xác.
+A vulnerability advisory affects a parser library inside `report-worker`, but it was shaded/relocated. A `pom.xml` dependency scanner fails to identify the upstream package accurately.
 
-**Risks:** tool trả “not found”, đội vận hành kết luận worker không affected trong khi code vulnerable có trong binary.
+**Risks:** Tool returns "not found," ops concludes the worker is unaffected while vulnerable code resides in the binary.
 
 **Controls:**
-- Preserve dependency graph/build metadata trước shading.
-- Scan final artifact/container và inspect shaded contents theo risk.
+- Preserve dependency graph/build metadata pre-shading.
+- Scan final artifact/container and inspect shaded contents per risk.
 - Store source-to-shaded mapping/provenance.
-- Allow unknown component record và manual triage.
-- Test seeded shaded dependency fixture.
-- Record limitations của binary scanner.
+- Allow unknown component records and manual triage.
+- Test seeded shaded dependency fixtures.
+- Document binary scanner limitations.
 
-**Evidence:** build shading config, resolved dependency graph, artifact digest, manual/binary inspection, matching rationale, VEX/impact decision và retest.
+**Evidence:** build shading config, resolved dependency graph, artifact digest, manual/binary inspection, matching rationale, VEX/impact decision, and retest.
 
-**Assurance conclusion:** không được đánh dấu not affected chỉ vì search SBOM không có tên library gốc nếu độ phủ shaded packages chưa được kiểm chứng.
+**Assurance conclusion:** Never mark `not_affected` merely because searching the SBOM yields no original library name if coverage of shaded packages is unverified.
 
-### 31.5. Threat scenario B — Base image đổi nhưng SBOM cũ
+### 31.5. Threat scenario B — Base image changed, old SBOM reused
 
-learning-api:prod được rebuild với JRE/OS patches; tag vẫn giữ nguyên, CI vô tình reuse SBOM của image cũ.
+`learning-api:prod` is rebuilt with JRE/OS patches; the tag stays unchanged, and CI inadvertently reuses the old image's SBOM.
 
-**Risks:** record sai component versions, impact queries bỏ sót deployed image.
+**Risks:** Incorrect component version records; impact queries miss deployed images.
 
 **Controls:**
 - Generate SBOM per immutable digest.
-- Gate verify target digest match.
-- Store attestation signed theo approved signer policy.
-- Verify runtime image digest after deploy.
-- Test swap A/B SBOM negative case.
-- Log release/rollback mapping.
+- Gate verifies target digest match.
+- Store attestations signed per approved signer policy.
+- Verify runtime image digests post-deployment.
+- Test A/B SBOM swap negative case.
+- Log release/rollback mappings.
 
-**Evidence:** image A/B digest, SBOM A/B digest, verification logs, deployment manifest/runtime inventory và review.
+**Evidence:** image A/B digests, SBOM A/B digests, verification logs, deployment manifest/runtime inventory, and review.
 
-### 31.6. Threat scenario C — Advisory về transitive dependency
+### 31.6. Threat scenario C — Advisory on a transitive dependency
 
-Một advisory (giả định) công bố library bị ảnh hưởng. learning-api dùng transitive version 2.1.0; report-worker dùng version 2.3.0. Chỉ service A có vulnerable version range, nhưng cần xác minh actual artifact.
+A (hypothetical) advisory discloses an affected library. `learning-api` uses transitive version `2.1.0`; `report-worker` uses `2.3.0`. Only service A sits in the vulnerable range, yet actual artifacts must be verified.
 
 **Response:**
-1. Query BOM registry theo purl/version.
+1. Query BOM registry by purl/version.
 2. Join with deployed images and owners.
 3. Confirm match/version/fork/backport.
-4. Check exposed code path/config; create VEX/risk assessment.
-5. Contain/mitigate nếu risk yêu cầu.
-6. Update dependency; rebuild image digest mới.
-7. Regenerate SBOM, SCA/negative tests.
-8. Deploy/reconcile all active instances.
-9. Close finding chỉ sau retest và remaining image search.
+4. Check exposed code paths/configs; create VEX/risk assessment.
+5. Contain/mitigate if risk warrants.
+6. Update dependency; rebuild a new image digest.
+7. Regenerate SBOM and run SCA/negative tests.
+8. Deploy/reconcile across all active instances.
+9. Close finding only after retest and searching for remaining old images.
 10. Report unverified legacy/export paths as separate gaps.
 
-### 31.7. Threat scenario D — Vendor không cung cấp SBOM
+### 31.7. Threat scenario D — Vendor does not supply an SBOM
 
-Email service không cấp package-level BOM. Điều này không tự biến vendor thành “unsafe”, nhưng tạo **supply-chain evidence gap**.
+The email service provides no package-level BOM. This does not automatically make the vendor "unsafe," yet creates a **supply-chain evidence gap**.
 
-Possible response:
-- Record vendor functionality/data flows.
-- Review supplier security/patch/incident process.
-- Negotiate SBOM/VEX/notification scope nếu phù hợp.
+Possible responses:
+- Document vendor functionality/data flows.
+- Review supplier security/patch/incident processes.
+- Negotiate SBOM/VEX/notification scope where feasible.
 - Verify API authentication/data minimization, exit/resilience.
-- Approve residual risk bằng đúng authority/time limit.
-- Reassess khi vendor releases/incidents/contract changes.
+- Approve residual risk with proper authority and time limits.
+- Reassess on vendor releases/incidents/contract changes.
 
-Không tự tạo BOM với những package suy đoán để “đạt chỉ tiêu 100%”.
+Never invent a BOM with guessed packages just to "hit a 100% target."
 
-### 31.8. Kết luận có bằng chứng, giới hạn rõ
+### 31.8. Bounded conclusion with evidence
 
-**Claim minh họa:**
+**Illustrative claim:**
 
-> Trong phạm vi hai Java services và frontend release đã inventoried, các immutable production artifacts được kiểm tra có linked SBOM theo định dạng chấp nhận; resolved dependencies và final image inventories đã được đối chiếu theo các test cases xác định, và deploy mappings được xác minh tới đúng image digests.
+> Within the scope of the two inventoried Java services and frontend release, inspected immutable production artifacts have linked SBOMs in an accepted format; resolved dependencies and final image inventories were reconciled against defined test cases, and deployment mappings were verified to exact image digests.
 
-**Limitations minh họa:**
+**Illustrative limitations:**
 
-> Native PDF converter có opaque binary dependency, một legacy job chưa có coverage và managed SaaS components không có package-level data. Các trường hợp này được ghi là unknown/gap, không nằm trong coverage claim.
+> The native PDF converter contains opaque binary dependencies, one legacy job lacks coverage, and managed SaaS components lack package-level data. These are recorded as unknowns/gaps outside the coverage claim.
 
-**Next steps:** xác định vendor/legacy scope, bổ sung fixture tests, verify production deployment/rebuild và đo response drill theo advisory mới.
+**Next steps:** define vendor/legacy scope, add fixture tests, verify production deployments/rebuilds, and measure response drills for new advisories.
 
-Đây là **mẫu viết kết luận**, không phải đánh giá sản phẩm thật.
+This is a **conclusion-writing template**, not an assessment of a real product.
 
-## 32. Findings và root-cause remediation
+## 32. Findings and root-cause remediation
 
-### 32.1. Phân loại
+### 32.1. Classification
 
-| Loại | Observation | Hành động |
+| Type | Observation | Action |
 |---|---|---|
-| **Control failure** | Build artifact có dependency nhưng BOM chính thức bỏ sót | Fix generator/coverage, regenerate, retest |
-| **Binding failure** | Image digest D1 nhưng attach SBOM D2 | Block release, sửa attestation/pipeline |
-| **Integrity failure** | BOM bị replace trái policy | Contain, verify history/access, incident review |
-| **Evidence gap** | Chưa có runtime/native verification | Investigate, giới hạn claim, risk treatment |
-| **Identifier gap** | Component unknown version/purl sai | Enrichment/manual review và quality gate |
-| **Stale data** | Release mới dùng BOM cũ | Regenerate theo artifact digest, verify deploy |
-| **SCA matching failure** | Fork/backport mapping sai | Triage, improve matching, retest |
-| **Vendor gap** | Supplier BOM không đủ scope | Contract/evidence/risk review |
-| **License gap** | Package license unknown/conflicting | Legal review/exception, not automatic Pass |
-| **Operating failure** | Tool timeout nhưng dashboard báo 0 CVE | Monitor scan health, fix gate/report |
+| **Control failure** | Build artifact has dependency omitted by official BOM | Fix generator/coverage, regenerate, retest |
+| **Binding failure** | Image digest D1 attached to D2's SBOM | Block release, fix attestation/pipeline |
+| **Integrity failure** | BOM replaced against policy | Contain, check history/access, incident review |
+| **Evidence gap** | Missing runtime/native verification | Investigate, narrow claim, risk treatment |
+| **Identifier gap** | Unknown component version or bad purl | Enrichment/manual review and quality gate |
+| **Stale data** | New release uses old BOM | Regenerate per artifact digest, verify deploy |
+| **SCA matching failure** | Incorrect fork/backport mapping | Triage, improve matching, retest |
+| **Vendor gap** | Supplier BOM lacks sufficient scope | Contract/evidence/risk review |
+| **License gap** | Package license unknown/conflicting | Legal review/exception, never auto-Pass |
+| **Operating failure** | Tool timeout yields 0 CVEs on dashboard | Monitor scan health, fix gate/reporting |
 
-### 32.2. Finding mẫu: dependency bị bỏ sót
+### 32.2. Sample finding: omitted dependency
 
-**Finding:** report-worker image chứa thư viện PDF parser dạng native binary nhưng SBOM production chỉ có resolved Maven dependencies, không ghi exclusions.
+**Finding:** `report-worker` image contains a native binary PDF parser library, yet the production SBOM lists only resolved Maven dependencies without documenting exclusions.
 
-**Risk:** advisory/incident query bỏ sót potentially affected runtime, dẫn đến delayed response.
+**Risk:** Advisory/incident queries miss potentially affected runtimes, delaying response.
 
-**Evidence:** image digest, binary inventory, package inspection, BOM, generator config/version, release mapping và source trace.
+**Evidence:** image digest, binary inventory, package inspection, BOM, generator config/version, release mapping, and source trace.
 
-**Root cause:** design scope “all production components” không được dịch thành multi-source scanning; CI chỉ gọi Maven plugin.
+**Root cause:** The design scope "all production components" was not translated into multi-source scanning; CI invoked only the Maven plugin.
 
-**Remediation:** xác định SBOM profiles per source/image, image scanning, native binary identification/unknown handling, convergence quality gate, documentation, owner và exception policy.
+**Remediation:** Define per-source/image SBOM profiles, image scanning, native binary identification/unknown handling, convergence quality gate, documentation, owners, and exception policy.
 
-**Retest:** known fixture native package được phát hiện, BOM gắn đúng new image, advisory query tìm đúng owner, deployment mapping verified.
+**Retest:** Seeded native package fixture detected, BOM bound to new image, advisory query locates correct owner, deployment mapping verified.
 
-### 32.3. Finding mẫu: SCA tool fail-open
+### 32.3. Sample finding: SCA tool fails open
 
-**Finding:** scanner không lấy được vulnerability feed; pipeline chuyển JSON findings thành danh sách rỗng và báo PASS.
+**Finding:** Scanner failed to fetch vulnerability feed; pipeline turned JSON findings into an empty list and reported PASS.
 
-**Impact:** mất khả năng xác nhận trạng thái risk của release; không có cơ sở khẳng định “0 vulnerable dependencies”.
+**Impact:** Lost ability to confirm release risk posture; no basis to assert "0 vulnerable dependencies."
 
-**Remediation:** phân biệt SUCCESS_NO_FINDINGS với TOOL_ERROR/UNKNOWN; enforce fail/exception policy, monitoring/feed health, retry/recovery.
+**Remediation:** Distinguish `SUCCESS_NO_FINDINGS` from `TOOL_ERROR/UNKNOWN`; enforce fail/exception policy, feed health monitoring, and retry/recovery.
 
-**Retest:** simulated advisory source outage, malformed response và stale database; gate/alerts đúng; reviewer nhận được evidence của failure.
+**Retest:** Simulated advisory source outage, malformed responses, and stale databases; gates/alerts trigger accurately; reviewers receive failure evidence.
 
-### 32.4. Root cause hơn fix cục bộ
+### 32.4. Root cause over local patches
 
-Thay một dòng SBOM thủ công có thể chữa triệu chứng, nhưng không bảo đảm build kế tiếp đúng. Cần xử lý:
-- Pipeline generator source và version.
-- Coverage model và inventory reconciliation.
+Hand-editing one line in an SBOM treats a symptom without ensuring the next build is right. Address:
+- Pipeline generator source and version.
+- Coverage model and inventory reconciliation.
 - Test fixtures.
 - Artifact digest binding.
-- CI gate.
+- CI gates.
 - Deployment/runtime verification.
-- Supplier/exceptions.
-- Monitoring and owner.
+- Suppliers/exceptions.
+- Monitoring and owners.
 - Release and historical evidence.
 
-Một finding chỉ nên đóng sau **fix + retest đúng scope + deployed artifact mapping + reviewer confirmation**, không chỉ sau khi file BOM được chỉnh tay.
+Close a finding only after **fix + correctly scoped retest + deployed artifact mapping + reviewer confirmation**, never just after manually editing a BOM file.
 
-## 33. Continuous SBOM assurance và thay đổi theo thời gian
+## 33. Continuous SBOM assurance and changes over time
 
-### 33.1. SBOM là dữ liệu theo artifact, không là bản chụp repo vĩnh viễn
+### 33.1. An SBOM is per-artifact data, not a permanent repo snapshot
 
-Khi source commit không thay đổi, SBOM vẫn có thể cần mới nếu:
-- Base container image được cập nhật.
-- Build environment/JDK/OS khác.
-- Dependency resolver lấy phiên bản khác.
-- Build plugins/codegen thay.
-- Architecture target khác.
-- Image layers/artifacts được copy từ nguồn khác.
-- Runtime sidecars/agents thay.
-- Một plugin động được tải/cập nhật.
-- Release được rebuild theo patch/security advisory.
-- Vendor software được nâng cấp.
+Even without source commit changes, a new SBOM may be needed when:
+- Base container images update.
+- Build environments/JDKs/OS differ.
+- Dependency resolvers pick different versions.
+- Build plugins/codegen change.
+- Target architectures differ.
+- Image layers/artifacts are copied from new sources.
+- Runtime sidecars/agents change.
+- Dynamically loaded plugins update.
+- Releases rebuild for patches/security advisories.
+- Vendor software upgrades.
 
-Đối với mỗi **immutable artifact digest**, thông tin BOM nên được quản lý như artifact-linked evidence riêng. Không chỉ đặt “latest-sbom.json” và để release cũ/người tiêu dùng không biết nó ứng với phiên bản nào.
+Manage BOM data as separate artifact-linked evidence for each **immutable artifact digest**. Never keep just `latest-sbom.json` leaving older releases/consumers unable to tell which version it matches.
 
-### 33.2. Trigger cần tạo hoặc đánh giá lại
+### 33.2. Triggers for regeneration or reassessment
 
-- Dependency manifest hoặc lockfile thay đổi.
-- Maven/Gradle plugin, JDK, build profiles hoặc repository config thay đổi.
-- Container base image, build stage, OS packages, native lib thay đổi.
-- Thêm microservice, worker, frontend, plugin, sidecar.
-- Chuyển registry hoặc format/schema/version của BOM.
-- Đổi signer/attestation/CI builder identity.
-- New advisory/CVE, supplier notice hoặc discovered exploit.
-- VEX statement thay do code/config/exposure.
-- Audit finding, SBOM completeness gap, mapping error hoặc incident.
-- Rebuild/rollback/deploy khác digest.
-- Cập nhật license/supplier metadata hoặc điều khoản phân phối.
-- Mất quyền truy cập SBOM registry hoặc data feed.
-- Chuyển sản phẩm sang region/architecture/tenant khác làm scope đổi.
+- Dependency manifest or lockfile changes.
+- Maven/Gradle plugin, JDK, build profile, or repository config changes.
+- Container base image, build stage, OS package, or native library changes.
+- Adding microservices, workers, frontends, plugins, or sidecars.
+- Changing registries or BOM format/schema/version.
+- Changing signers/attestations/CI builder identities.
+- New advisories/CVEs, supplier notices, or discovered exploits.
+- VEX statements shifting due to code/config/exposure changes.
+- Audit findings, SBOM completeness gaps, mapping errors, or incidents.
+- Rebuilds/rollbacks/deploys of different digests.
+- Updated license/supplier metadata or distribution terms.
+- Loss of access to SBOM registry or data feeds.
+- Moving products across regions/architectures/tenants changing scope.
 
-### 33.3. Lịch trình trong SDLC
+### 33.3. SDLC schedule
 
-| Giai đoạn | Hoạt động | Evidence |
+| Stage | Activity | Evidence |
 |---|---|---|
-| **Architecture/threat model** | Phân loại sản phẩm, dependency boundaries và criticality | Asset inventory, risk scenarios |
-| **Development/PR** | Review new dependencies, pin/resolution policies | Manifest diff, owner review |
-| **Build** | Sinh BOM from resolved graph/artifacts | Tool version, build ID, BOM |
+| **Architecture/threat model** | Classify products, dependency boundaries, and criticality | Asset inventory, risk scenarios |
+| **Development/PR** | Review new dependencies, pin/resolution policies | Manifest diffs, owner reviews |
+| **Build** | Generate BOM from resolved graph/artifacts | Tool version, build ID, BOM |
 | **Test/CI** | Validate schema, fixtures, required fields, risk gates | Validation, negative tests |
-| **Release** | Bind BOM↔artifact digest và verify signer | Attestation/digests |
-| **Deployment** | Reconcile actual image/workload inventory | Runtime scan, deployment digest |
+| **Release** | Bind BOM↔artifact digest and verify signer | Attestations/digests |
+| **Deployment** | Reconcile actual image/workload inventories | Runtime scans, deployment digests |
 | **Operations** | Re-evaluate advisories, SCA/VEX, supplier changes | Scan history, impact queries |
-| **Incident response** | Query blast radius, verify affected builds | Impact record, containment |
-| **Periodic assessment** | Review coverage, exceptions, metrics, provenance | Assurance report |
-| **Retirement** | Revoke distribution access/retire release theo policy | Archive and retention evidence |
+| **Incident response** | Query blast radius, verify affected builds | Impact records, containment |
+| **Periodic assessment** | Review coverage, exceptions, metrics, provenance | Assurance reports |
+| **Retirement** | Revoke distribution access/retire releases per policy | Archive and retention evidence |
 
-### 33.4. Continuous monitoring không đồng nghĩa scan vô hạn
+### 33.4. Continuous monitoring does not mean infinite scanning
 
-Có thể có:
+Options include:
 - Per-build SBOM generation.
 - Per-deploy digest reconciliation.
 - Scheduled/advisory-triggered SCA.
@@ -1917,354 +1917,344 @@ Có thể có:
 - Runtime inventory drift checks.
 - Periodic manual sampling.
 - Incident-driven deep binary inspection.
-- Quarterly/periodic control reviews theo risk.
+- Quarterly/periodic control reviews per risk.
 
-Tần suất thực do tổ chức quyết định dựa trên **criticality, change rate, threat landscape và nguồn lực**, không lấy tần suất cao làm bằng chứng đầy đủ nếu source/coverage sai.
+Organizations decide cadence based on **criticality, change rate, threat landscape, and resources**, never mistaking high scan frequency for complete evidence if sources/coverage are flawed.
 
-### 33.5. Monitoring phải kiểm tra chính monitoring
+### 33.5. Monitoring must monitor monitoring itself
 
-Nếu SBOM generator, registry hoặc advisory feed không hoạt động:
-- Dashboard phải thể hiện **Unhealthy/Unknown**, không 0 findings.
-- Có heartbeat/liveness/last-successful-scan timestamps.
-- Có owner và escalation route.
-- Missing releases/images được phát hiện qua registry/deployment reconciliation.
-- Parse/validation errors có quarantine/triage.
-- Unmapped/unknown packages có backlog và timeout.
-- Scan output gắn đúng artifact/source, không dùng cache sai build.
-- Retest khi recovery và khi tool/version đổi.
+If the SBOM generator, registry, or advisory feed fails:
+- Dashboards must display **Unhealthy/Unknown**, not 0 findings.
+- Track heartbeats/liveness/last-successful-scan timestamps.
+- Assign owners and escalation routes.
+- Detect missing releases/images via registry/deployment reconciliation.
+- Quarantine/triage parse/validation errors.
+- Maintain backlogs and SLAs for unmapped/unknown packages.
+- Bind scan outputs to exact artifacts/sources; avoid stale wrong-build caches.
+- Retest upon recovery and tool/version changes.
 
-## 34. RACI và accountability của chương trình SBOM
+## 34. RACI and SBOM program accountability
 
-### 34.1. Các vai trò cần phối hợp
+### 34.1. Roles requiring coordination
 
-| Hoạt động | Product/Asset Owner | Development | Platform/DevOps | AppSec/Assurance | Risk/Vendor/Legal |
+| Activity | Product/Asset Owner | Development | Platform/DevOps | AppSec/Assurance | Risk/Vendor/Legal |
 |---|---|---|---|---|---|
-| Inventory scope và criticality | A/R | C | C | C | I |
-| Dependency choices và updates | C | A/R | C | C | I |
-| SBOM generation trong build | C | R | A/R | C | I |
-| Artifact/image scanning và runtime reconciliation | C | R | A/R | R/C | I |
+| Inventory scope & criticality | A/R | C | C | C | I |
+| Dependency choices & updates | C | A/R | C | C | I |
+| SBOM generation in build | C | R | A/R | C | I |
+| Artifact/image scanning & runtime reconciliation | C | R | A/R | R/C | I |
 | Format/profile/quality gate policy | C | R | R | A/R | C |
-| SBOM signing/attestation và registry rights | I | C | A/R | C | I |
+| SBOM signing/attestation & registry rights | I | C | A/R | C | I |
 | SCA vulnerability matching/triage | C | R | C | A/R | I |
-| Product impact/VEX decision | A/R về product | R kỹ thuật | C | R security review | C |
-| Supplier BOM/VEX request | C | C | I | C | A/R Vendor Owner |
+| Product impact/VEX decisions | A/R for product | R technical | C | R security review | C |
+| Supplier BOM/VEX requests | C | C | I | C | A/R Vendor Owner |
 | Open source license review | C | R input | I | C | A/R Legal/OSPO |
-| Finding remediation and retest | A về roadmap | R | R | A/R verification | C |
+| Finding remediation and retest | A for roadmap | R | R | A/R verification | C |
 | Residual risk acceptance | C | C | C | C | A/R Risk Owner |
-| Incident response and scope | A/R product | R technical | R infrastructure | R security | C |
+| Incident response and scoping | A/R product | R technical | R infrastructure | R security | C |
 | Periodic assurance and reporting | C | R evidence | R evidence | A/R | C |
 
-Đây là **RACI minh họa**, không thay quyết định phân quyền thực tế. Cần ghi rõ một người chịu trách nhiệm cuối cho từng control/scope; người được audit không nên là reviewer độc lập duy nhất nếu policy yêu cầu segregation of duties.
+This is an **illustrative RACI** and does not replace real delegation decisions. Name one accountable person per control/scope; those being audited should not act as the sole independent reviewer where separation of duties is required.
 
 ### 34.2. Product Security Incident Response Team
 
-Một chương trình có nhiều sản phẩm có thể dùng **PSIRT hoặc đội phụ trách vulnerability response** để:
-- Nhận disclosure/advisory.
-- Truy vấn sản phẩm/artifacts bị ảnh hưởng.
-- Điều phối owners, vendor contacts và fix.
-- Ban hành VEX/product notices khi phù hợp.
-- Theo dõi mitigation, deadlines và release availability.
-- Thu phản hồi từ khách hàng.
-- Bảo đảm evidence và incident review.
+Multi-product programs may use a **PSIRT or vulnerability response team** to:
+- Intake disclosures/advisories.
+- Query affected products/artifacts.
+- Coordinate owners, vendor contacts, and fixes.
+- Issue VEX/product notices when appropriate.
+- Track mitigations, deadlines, and release availability.
+- Handle customer feedback.
+- Ensure evidence and post-incident reviews.
 
-SBOM hỗ trợ PSIRT giảm thời gian định vị thành phần; nó **không tự thay communication, patch QA hay risk decision**.
+SBOMs help PSIRT locate components faster; they **do not replace communication, patch QA, or risk decisions**.
 
 ### 34.3. Who owns unknown components?
 
-Nếu một binary có phiên bản/nguồn không xác định:
-- App/Platform Owner sở hữu asset/artifact nơi binary xuất hiện.
-- Security/Vulnerability Team hỗ trợ identification và exposure analysis.
-- Supplier/Vendor Owner liên hệ bên cung cấp nếu cần.
-- Risk Owner quyết định residual risk và exception.
-- Release owner đảm bảo không tự bypass gate.
+When a binary has an unknown version/origin:
+- App/Platform Owner owns the asset/artifact where the binary appears.
+- Security/Vulnerability Team assists identification and exposure analysis.
+- Supplier/Vendor Owner contacts the vendor if applicable.
+- Risk Owner decides residual risk and exceptions.
+- Release owner ensures gates are not bypassed.
 
-“Không có owner” chính là một finding governance, không phải lý do bỏ qua.
+"No owner" is itself a governance finding, not a reason to ignore the component.
 
-## 35. Metrics và dashboard phục vụ quản trị
+## 35. Governance metrics and dashboards
 
-### 35.1. Metrics có thể hành động
+### 35.1. Actionable metrics
 
-| Metric | Mục đích | Giới hạn |
+| Metric | Purpose | Limitations |
 |---|---|---|
-| **% production artifacts có linked SBOM** | Coverage theo release | Cần population/digest đúng |
-| **% deployed image digests match approved BOM** | Build-to-runtime assurance | Không bao phủ dynamic plugins nếu không scan |
-| **% required components có exact version/identifier** | Identity quality | Version “unknown” không phải 0 |
-| **% known seeded fixtures detected** | Generator effectiveness | Fixture không đại diện mọi code type |
-| **Số unknown/unmapped components** | Technical debt/uncertainty | Số ít có thể do scanner không chạy |
-| **% BOMs validate schema/profile** | Format conformance | Không chứng minh inventory đầy đủ |
-| **% BOMs có verified provenance/signature** | Integrity/authenticity controls | Không chứng minh input đúng |
-| **% critical releases có image+build BOM reconciliation** | Cross-source coverage | Cần exception/known gap log |
-| **% high-risk advisories được impact queried** | Response readiness | Query không đồng nghĩa risk triage xong |
-| **Median time to identify affected deployments** | Incident scoping speed | Cần test trên real/populated inventory |
-| **Median time from advisory to affected decision** | Vulnerability triage | Phụ thuộc risk/availability of data |
-| **% VEX decisions có supporting evidence** | Confidence in status | Rationale có thể stale sau code change |
-| **Số high-risk vulnerable deployments chưa fix** | Residual exposure | SCA matching/versions có uncertainty |
-| **% vendor products có usable BOM/evidence** | Third-party assurance | SaaS có khả năng chia sẻ khác |
-| **% SBOM pipeline runs Healthy/valid** | Tooling health | Parser pass không = complete |
-| **% exceptions quá hạn** | Risk governance | Exception không làm failure thành Pass |
-| **% remediation đóng sau retest và digest verification** | Quality of closure | Ticket Done chưa đủ |
-| **% retired releases có historic SBOM retrievable** | Incident/history support | Retention access phải đúng policy |
+| **% production artifacts with linked SBOM** | Release coverage | Requires accurate population/digests |
+| **% deployed image digests matching approved BOM** | Build-to-runtime assurance | Misses dynamic plugins unless scanned |
+| **% required components with exact version/identifier** | Identity quality | "Unknown" version is not 0 |
+| **% known seeded fixtures detected** | Generator effectiveness | Fixtures do not cover every code type |
+| **Count of unknown/unmapped components** | Technical debt/uncertainty | Low counts could mean scanner failed to run |
+| **% BOMs passing schema/profile validation** | Format conformance | Does not prove inventory completeness |
+| **% BOMs with verified provenance/signatures** | Integrity/authenticity controls | Does not prove inputs were accurate |
+| **% critical releases with image+build BOM reconciliation** | Cross-source coverage | Needs exception/known gap logs |
+| **% high-risk advisories impact-queried** | Response readiness | Querying ≠ risk triage completed |
+| **Median time to identify affected deployments** | Incident scoping speed | Must test against real/populated inventories |
+| **Median time from advisory to affected decision** | Vulnerability triage | Depends on risk/data availability |
+| **% VEX decisions with supporting evidence** | Status confidence | Rationale can go stale after code changes |
+| **Count of unfixed high-risk vulnerable deployments** | Residual exposure | SCA matching/versions carry uncertainty |
+| **% vendor products with usable BOM/evidence** | Third-party assurance | SaaS disclosure abilities vary |
+| **% SBOM pipeline runs Healthy/valid** | Tooling health | Parser pass ≠ complete |
+| **% overdue exceptions** | Risk governance | Exceptions do not turn failures into Passes |
+| **% remediations closed after retest & digest verification** | Closure quality | Ticket "Done" is insufficient |
+| **% retired releases with retrievable historic SBOMs** | Incident/history support | Retention access must obey policy |
 
-### 35.2. Dashboard phải phân biệt trạng thái
+### 35.2. Dashboards must distinguish statuses
 
-- **Covered and verified:** có BOM đúng artifact, quality checks và evidence trong scope.
-- **Covered with limitations:** có BOM nhưng một số native/unknown/OS/runtime exclusions.
-- **Missing:** artifact không có BOM theo requirement.
-- **Invalid:** file không conformant hoặc binding sai.
-- **Unhealthy:** generator/validator/registry/SCA feed lỗi.
-- **Not assessed:** chưa kiểm tra.
-- **Exception approved:** noncompliance có approval, hạn và controls bù trừ.
-- **Affected / Under investigation / Not affected / Fixed:** vulnerability impact status riêng, không lẫn với chất lượng SBOM.
+- **Covered and verified:** BOM matches artifact, quality checks, and evidence in scope.
+- **Covered with limitations:** BOM exists but excludes some native/unknown/OS/runtime items.
+- **Missing:** artifact lacks a required SBOM.
+- **Invalid:** non-conformant file or broken binding.
+- **Unhealthy:** generator/validator/registry/SCA feed error.
+- **Not assessed:** uninspected.
+- **Exception approved:** approved noncompliance with expiration and compensating controls.
+- **Affected / Under investigation / Not affected / Fixed:** separate vulnerability impact statuses, never mixed with SBOM quality.
 
-Một chỉ số “100% SBOM coverage” không nói lên gì nếu BOMs chỉ sinh cho các repos được biết đến trong khi shadow services/old images vẫn chạy.
+A "100% SBOM coverage" figure means little if BOMs are generated only for known repos while shadow services/old images still run.
 
-### 35.3. Denominators và dữ liệu nguồn
+### 35.3. Denominators and source data
 
-Mỗi tỷ lệ cần:
+Every ratio needs:
 - Population source (CMDB, deployment inventory, artifact registry).
 - Time window.
-- Artifact/release identifiers và platform variants.
+- Artifact/release identifiers and platform variants.
 - Exclusions/unknowns.
 - Actual numerator/denominator.
-- Data freshness và last successful collection.
-- Reviewer hoặc automation owner.
-- Sự khác nhau giữa **artifact coverage** và **component coverage**.
+- Data freshness and last successful collection.
+- Reviewer or automation owner.
+- Distinction between **artifact coverage** and **component coverage**.
 
-## 36. Những sai lầm thường gặp
+## 36. Common mistakes
 
-**“Có pom.xml nghĩa có SBOM.”** Manifest chỉ là một nguồn; resolved, packaged và runtime components có thể khác.
+**"Having pom.xml means having an SBOM."** Manifests are just one source; resolved, packaged, and runtime components can differ.
 
-**“Maven BOM và SBOM là một.”** Maven BOM thường quản lý dependency versions; SBOM là danh mục thành phần có cấu trúc phục vụ transparency/assurance.
+**"Maven BOM and SBOM are the same."** Maven BOMs manage dependency versions; SBOMs are structured component catalogs for transparency/assurance.
 
-**“Một dependency tree đủ cho container.”** Nó thường bỏ JRE, OS packages, native tools và runtime sidecars.
+**"One dependency tree suffices for a container."** It typically omits JRE, OS packages, native tools, and runtime sidecars.
 
-**“SBOM là danh sách CVE.”** SBOM là inventory; advisory/SCA/VEX là các nguồn/analysis bổ sung.
+**"An SBOM is a CVE list."** An SBOM is an inventory; advisories/SCA/VEX are supplemental data/analyses.
 
-**“Không có CVE trong BOM nghĩa an toàn.”** Không có vulnerability entry không chứng minh không có vulnerabilities.
+**"No CVEs in BOM means safe."** Lack of vulnerability entries does not prove zero vulnerabilities.
 
-**“Có CVE match chắc chắn exploit được.”** Cần exact version, fork/backport, exposure, configuration và impact analysis.
+**"A CVE match definitely means exploitable."** Verify exact versions, forks/backports, exposure, config, and impact analysis.
 
-**“Không thấy package trong scan nghĩa không tồn tại.”** Tool có blind spots với shaded/native/embedded/packed components.
+**"Package absent from scan means nonexistent."** Tools have blind spots for shaded/native/embedded/packed components.
 
-**“Nhiều components hơn là BOM tốt hơn.”** Có thể do duplicates, scopes khác nhau hoặc false identifications.
+**"More components means a better BOM."** Could reflect duplicates, differing scopes, or false identifications.
 
-**“SBOM mới nhất mô tả mọi deployment.”** Bản rollback/region/image khác cần BOM gắn đúng digest.
+**"Latest SBOM describes all deployments."** Rollbacks/other regions/different images need BOMs bound to their exact digests.
 
-**“Image tag là định danh bất biến.”** Tag có thể thay; dùng image digest và release mapping.
+**"Image tags are immutable identifiers."** Tags can move; use image digests and release mappings.
 
-**“BOM được ký là đầy đủ và đúng.”** Chữ ký hỗ trợ source/integrity theo trust; input/generator có thể thiếu hoặc sai.
+**"A signed BOM is complete and accurate."** Signatures protect origin/integrity per trust policy; generator inputs may be wrong or incomplete.
 
-**“Hash chứng minh không có mã độc.”** Hash chỉ cho phép so bytes theo reference, không đánh giá semantics hoặc provenance.
+**"Hashes prove absence of malware."** Hashes only compare bytes against a reference, not semantics or provenance.
 
-**“Format pass nghĩa inventory chính xác.”** Schema validation chỉ kiểm tra cấu trúc/constraints.
+**"Format validation pass means accurate inventory."** Schema validation checks only structure/constraints.
 
-**“SPDX và CycloneDX chuyển đổi không mất dữ liệu.”** Một số fields/relationships có thể không map hoàn hảo; phải test.
+**"SPDX and CycloneDX convert losslessly."** Fields/relationships may lack exact mappings; test conversions.
 
-**“SPDX 2.x JSON áp dụng y hệt SPDX 3.x.”** Khác version/schema, cần kiểm chứng.
+**"SPDX 2.x JSON applies identically to SPDX 3.x."** Different versions/schemas; verify explicitly.
 
-**“Lưu SBOM ở một thư mục là đủ để phản ứng.”** Cần searchable identity, artifact binding, owners và deploy mappings.
+**"Saving SBOMs in a folder suffices for response."** Needs searchable identities, artifact binding, owners, and deployment mappings.
 
-**“Scanner 0 findings khi tool timeout vẫn là Pass.”** Không; scanner unavailable phải là gap/error.
+**"Scanner 0 findings on tool timeout is still Pass."** No; unavailable scanners are gaps/errors.
 
-**“VEX not_affected từ vendor áp cho mọi version/config.”** Trạng thái có scope, justification và thời hạn/reassessment.
+**"Vendor VEX not_affected applies to all versions/configs."** Statuses have specific scopes, justifications, and expiration/reassessment terms.
 
-**“CVSS tự quyết định mức ưu tiên.”** Cần exposure, impact, threat intelligence, controls và uncertainty.
+**"CVSS alone dictates priority."** Factor in exposure, impact, threat intelligence, controls, and uncertainty.
 
-**“Có SBOM nghĩa đạt SLSA.”** Build provenance/supply-chain practice khác inventory.
+**"Having an SBOM means achieving SLSA."** Build provenance/supply-chain practices differ from inventory.
 
-**“SaaS không có SBOM nên phải tự suy package list.”** Ghi evidence gap và risk-based supplier controls, không bịa.
+**"SaaS lacks SBOM so guess the package list."** Record an evidence gap and apply risk-based supplier controls; never fabricate.
 
-**“LicenseDeclared = NOASSERTION nghĩa không có license.”** Không; chưa có assertion, cần review.
+**"LicenseDeclared = NOASSERTION means no license."** No; no assertion was made, requiring review.
 
-**“Ký SBOM là chia sẻ công khai an toàn.”** BOM có thể chứa proprietary metadata/internal paths, cần classification và access policy.
+**"Signing an SBOM makes public sharing safe."** BOMs can expose proprietary metadata/internal paths; enforce classification and access policies.
 
-**“Một PR fix dependency là finding đã đóng.”** Cần rebuild, BOM mới, deploy đúng digest và retest.
+**"PR fixing dependency closes the finding."** Rebuild, regenerate BOM, deploy the new digest, and retest.
 
-**“Risk acceptance biến missing SBOM thành Pass.”** Không; exception là quyết định riêng, không thay kết quả kỹ thuật.
+**"Risk acceptance turns a missing SBOM into Pass."** No; exceptions are separate decisions and do not alter technical results.
 
-**“SBOM phải giống nhau byte-for-byte mọi lần.”** Timestamps/IDs có thể khác; test semantic inventory và artifact reproducibility là các vấn đề riêng.
+**"SBOMs must be byte-for-byte identical every time."** Timestamps/IDs can vary; semantic inventory testing and artifact reproducibility are separate issues.
 
-## 37. Bài tập thực hành
+## 37. Practice exercises
 
-### Bài tập A — Đọc dependency graph
+### Exercise A — Reading a dependency graph
 
-Một API có:
-- library A v1 trực tiếp;
-- library B v2 được A kéo vào;
-- library C v3 được B kéo vào;
-- library D v4 trực tiếp;
-- OS package E trong image.
+An API has:
+- direct library A v1;
+- library B v2 pulled in by A;
+- library C v3 pulled in by B;
+- direct library D v4;
+- OS package E in the image.
 
-Vẽ graph với direct/transitive/image relationships và nêu loại SBOM/source nào có thể phát hiện mỗi thành phần. Thiết kế các checks để phát hiện component C bị bỏ sót.
+Draw the graph with direct/transitive/image relationships and state which SBOM/source type detects each component. Design checks to catch omitted component C.
 
-### Bài tập B — Maven/Gradle và resolved version
+### Exercise B — Maven/Gradle and resolved versions
 
-Một Gradle build khai báo version range cho thư viện JSON; developer tạo SBOM trong local environment và CI build artifact 2 ngày sau khi registry có version mới.
+A Gradle build declares a version range for a JSON library; a developer generates an SBOM locally and CI builds the artifact 2 days later after a new version hits the registry.
 
-Xác định nguyên nhân lệch BOM, cách pin/resolve/version lock, cần lưu những metadata nào và vì sao source manifest alone không đủ.
+Identify causes of BOM divergence, how to pin/resolve/lock versions, which metadata to store, and why source manifests alone are insufficient.
 
-### Bài tập C — Shaded JAR
+### Exercise C — Shaded JAR
 
-Một library parser được shade thành namespace nội bộ. SCA từ final image không tìm upstream purl, nhưng build dependency tree có.
+A parser library is shaded into an internal namespace. Final-image SCA misses the upstream purl, whereas the build dependency tree includes it.
 
-Viết kế hoạch đối chiếu source→shading→binary, ghi uncertainty và test fixture. Không sử dụng “not found” làm VEX not_affected khi chưa có evidence.
+Write a plan reconciling source→shading→binary, documenting uncertainty and a test fixture. Never use "not found" as VEX `not_affected` without evidence.
 
-### Bài tập D — Image digest mismatch
+### Exercise D — Image digest mismatch
 
-CI tạo SBOM cho image A, nhưng deployment vẫn dùng tag latest trỏ tới image B. Làm thế nào để gate phát hiện? Viết positive/negative tests, attestation subject/digest binding và runtime reconciliation plan.
+CI generates an SBOM for image A, while deployment still uses tag `latest` pointing to image B. How should gates catch this? Write positive/negative tests, attestation subject/digest binding, and a runtime reconciliation plan.
 
-### Bài tập E — SPDX và CycloneDX
+### Exercise E — SPDX and CycloneDX
 
-Từ hai JSON examples trong bài, lập bảng mapping document metadata, component IDs, versions và relationships. Xác định fields chưa có, thử chuyển đổi theo tool/version được duyệt và ghi thông tin bị mất. Không giả định mọi property có semantic tương đương.
+Using both JSON examples in this lesson, build a mapping table for document metadata, component IDs, versions, and relationships. Identify missing fields, test conversion with an approved tool/version, and note lost data. Do not assume all properties share equivalent semantics.
 
-### Bài tập F — Advisory mới
+### Exercise F — New advisory
 
-Advisory giả định ảnh hưởng một transitive dependency. Product có API và worker dùng các phiên bản khác nhau, một bản rollback vẫn chạy trên region khác.
+A hypothetical advisory hits a transitive dependency. The product has an API and worker on different versions, plus a rolled-back release still running in another region.
 
-Thiết kế response: package match, deploy query, owner, risk/exposure, VEX, mitigation, rebuild/deploy/retest, lịch sử và cách báo uncertainty.
+Design the response: package matching, deploy queries, owners, risk/exposure, VEX, mitigation, rebuild/deploy/retest, history, and reporting uncertainty.
 
-### Bài tập G — VEX not affected
+### Exercise G — VEX not affected
 
-Vendor tuyên bố not affected cho library có advisory vì vulnerable function disabled. Bạn cần xác minh:
-- Product/build/config có đúng scope?
-- Có runtime flag hoặc plugin thay đổi không?
-- Data processing paths nào có thể kích hoạt behavior?
-- Bằng chứng code/config/test có đủ không?
-- Khi nào phải reassess và ai phê duyệt?
-
-Viết một VEX-like assessment record có rationale, limitations và owner.
-
-### Bài tập H — SBOM tool failure
-
-SBOM generator bị timeout nhưng pipeline tiếp tục; SCA nhận file rỗng, dashboard báo “0 vulnerable packages”. Phân loại risk/control failures, định nghĩa gate, alert và tests để scanner unavailable không bị tính Pass.
-
-### Bài tập I — Supplier SaaS
-
-Một nhà cung cấp analytics không cung cấp package-level SBOM và đang xử lý dữ liệu học viên. Thiết kế supplier assurance plan: contract, security practices, VEX/advisory notification, data minimization, exit/resilience, owner, risk acceptance và limitations.
-
-### Bài tập J — License review
-
-SBOM có một package với dual license, một package license unknown, một modified vendored library và một component từ closed source SDK.
-
-Nhóm hãy xây license review queue, phân biệt declared/concluded, kiểm tra obligations theo distribution/usage và nêu lý do SBOM không thay legal analysis.
-
-### Bài tập K — Historical incident
-
-Sáu tháng sau release, một advisory mới xuất hiện. Một số image tag đã bị overwrite và SBOM registry chỉ lưu “latest”. Hãy phân tích vì sao không thể chứng minh scope quá khứ và thiết kế retention/immutable digest/archival controls.
-
-### Bài tập L — Metrics audit
-
-Báo cáo tuyên bố “100% codebases có SBOM” nhưng chỉ 40/50 production images nằm trong asset inventory, 15 image còn thiếu native scan và 6 BOM không có digest binding. Viết lại metrics theo population, nêu gaps, confidence và remediation priorities.
-
-### Bài tập M — Supply-chain threat model
-
-Vẽ threat boundaries từ source, dependency registries, CI runner, SBOM generator, signer, registry, deployment đến SCA/consumer. Dùng STRIDE hoặc cách phân loại risk tương đương để đề xuất controls và test evidence.
-
-### Bài tập N — Root-cause finding
-
-Một released report-worker chứa JAR copy thủ công ngoài Maven dependencies; SBOM scanner bỏ sót. Viết finding có observation/evidence/risk, root cause, containment, remediation, retest và residual risk decision.
-
-### Bài tập O — Thiết kế assurance program 90 ngày
-
-Lập kế hoạch:
-1. Inventory critical services/artifacts và xác định owner.
-2. Chọn accepted SBOM formats/profiles và required fields.
-3. Tích hợp generation với Maven/Gradle/CI.
-4. Thêm image/runtime/native checks theo risk.
-5. Gắn BOM với artifact digest và provenance.
-6. Thiết lập registry access và retention.
-7. Tích hợp SCA/advisory/VEX và supplier processes.
-8. Thử forced generation failure/mismatched digest.
-9. Tổ chức mock zero-day drill theo component purl.
-10. Xuất evidence quality/coverage metrics và report limitations.
-
-Yêu cầu bài làm có risk prioritization, measurable acceptance criteria, owners, CI/release/runtime mapping, negative tests và plan khi công cụ không hoạt động.
-
-### Bài tập P — Case study tổng hợp
-
-Learning Platform có:
-- 60 deployed images trong fleet;
-- 52 image có SBOM, nhưng chỉ 43 có verified digest mapping;
-- 8 image thiếu hoàn toàn;
-- 7 image chứa binary native unknown version;
-- một SCA rule đánh dấu vulnerability “not affected” cho mọi service chỉ dựa trên tên package;
-- một vendor SaaS không cung cấp inventory và không có incident notification SLA;
-- base image được rebuild nhưng release tag không đổi.
-
-Hãy:
-1. Phân loại **coverage, quality, binding, vulnerability assessment và supplier gaps**.
-2. Viết claim có scope/period/limitations, không nói “100% secure”.
-3. Đề xuất remediation và owners cho từng gap.
-4. Chọn 5 negative tests quan trọng nhất và nêu expected results.
-5. Thiết kế query tìm affected deployments khi advisory mới xuất hiện.
-6. Viết VEX assessment có trạng thái under_investigation khi chưa đủ chứng cứ.
-7. Nêu bằng chứng cần trước khi close findings.
-8. Đề xuất dashboard có Unhealthy/Unknown và retention đối với historical BOM.
-
-## 38. Checklist SBOM assurance
-
-Checklist này giúp đánh giá chương trình; **đánh dấu đủ ô không tự chứng minh sản phẩm không có vulnerability**.
-
-- [ ] Scope, sản phẩm, releases, criticality, data flows và supply-chain risks được xác định.
-- [ ] Có inventory các services/images/artifacts/deployments và owners.
-- [ ] Phân biệt source/build/artifact/image/runtime/product SBOM.
-- [ ] Chọn accepted SPDX/CycloneDX format/version/profile theo consumers.
-- [ ] BOM có document metadata, generator identity/time và target artifact.
-- [ ] Direct/transitive dependencies/relationships phù hợp scope.
-- [ ] Exact resolved versions và identifiers/purl được dùng khi có thể.
-- [ ] BOM có treatment rõ cho package unknown/ambiguous.
-- [ ] Maven/Gradle multi-module/profile/lockfile resolution được kiểm tra.
-- [ ] Shaded, vendored, native, JDK/JRE, OS/image packages được xem theo scope.
-- [ ] Multi-arch images/sidecars và dynamic plugins được inventoried hoặc ghi exclusions.
-- [ ] Có seeded fixtures/independent scans cho completeness/accuracy.
-- [ ] BOM được gắn với immutable artifact/image digest.
-- [ ] Source commit, build ID, CI builder và deployment mapping có evidence.
-- [ ] Authenticity/signature/attestation được verify theo trust policy khi áp dụng.
-- [ ] Registry cho SBOM có access control, audit, integrity và retention.
-- [ ] Không công khai secrets/private URLs/internal paths ngoài policy.
-- [ ] BOM format schema validation có công cụ/version và results.
-- [ ] Dependency graph references unique/hợp lệ và schema changes được test.
-- [ ] Generator/plugin/toolchain được pin, review và monitor.
-- [ ] Tool timeout/failure/empty output không thành “0 components, Pass”.
-- [ ] Release gate có positive/negative tests cho mismatch và tampering.
-- [ ] Runtime deployed digests được reconcile với BOM/release registry.
-- [ ] Historical BOMs tìm lại được cho incident/rollback theo retention policy.
-- [ ] SBOM được kết hợp SCA/advisory intelligence có thời gian/version rõ.
-- [ ] Matching ambiguity, forks/backports, purl/CPE khác biệt được quản lý.
-- [ ] VEX/product impact statuses có rationale và scope/version/config.
-- [ ] Không tự coi missing package trong SBOM là “not affected”.
-- [ ] Affected assets có owners, remediation/mitigation, retest và deadline theo risk.
-- [ ] License/obligations và vendor/SaaS evidence được quản trị đúng scope.
-- [ ] External SBOM distribution được phân quyền và kiểm tra integrity.
-- [ ] Coverage/quality metrics có numerator, denominator, period và exclusions.
-- [ ] Có security assurance Claim–Argument–Evidence với limits rõ.
-- [ ] Phân biệt design, implementation và operating effectiveness.
-- [ ] Findings/control failures khác evidence gaps và exceptions.
-- [ ] Risk acceptance không tự sửa Pass/Fail hoặc bỏ yêu cầu bắt buộc.
-- [ ] Dependency, builder, artifact, supplier và advisories thay đổi sẽ trigger reassessment.
-- [ ] Đã thực hiện response drill tìm affected deployments từ một advisory giả định.
-
-## 39. Ghi nhớ
-
-1. **SBOM là danh mục máy đọc được mô tả thành phần phần mềm và quan hệ phụ thuộc trong một phạm vi cụ thể**, không phải danh sách CVE hoặc chứng nhận an toàn.
-2. **Dependency manifest/lockfile, SCA, VEX, provenance và SBOM có vai trò khác nhau**; nên kết hợp, không đánh đồng.
-3. Chất lượng của BOM phụ thuộc **identity, scope, graph relationships, completeness, accuracy, freshness và traceability**.
-4. Một Java/Spring application còn có JAR shaded, native libraries, JDK/JRE, OS/base image, plugins và sidecars; chỉ scan Maven tree thường chưa đủ cho runtime.
-5. **SPDX/CycloneDX là các format hỗ trợ interoperability**; phải chọn version/profile và validate, không áp một ví dụ schema cho mọi phiên bản.
-6. **Immutable artifact/image digest binding** quan trọng hơn tag/version label; cần nối source→build→SBOM→release→deployment.
-7. **Signature/attestation bảo vệ một số khía cạnh integrity/provenance**, không bảo đảm dữ liệu inventory đầu vào chính xác hay không có mã độc.
-8. **SBOM + SCA/advisory giúp truy vấn ảnh hưởng của lỗ hổng mới**, nhưng exploitable/not-affected cần VEX/risk/technical evidence trong scope product/config.
-9. **Scanner unavailable, unknown component hoặc vendor gap là uncertainty/gap**, không phải “no vulnerability”.
-10. **License metadata trong SBOM không tự kết luận nghĩa vụ pháp lý**; cần review theo sử dụng/phân phối và điều kiện license.
-11. **Security assurance là claim có bằng chứng và giới hạn**: yêu cầu → generator/validator → artifact binding → impact query → finding/remediation/retest → monitoring.
-12. **Continuous SBOM assurance** phải đáp ứng mỗi thay đổi của code, dependency, build, image, runtime, supplier và threat intelligence xuyên suốt phát triển/vận hành.
-
-
-
-
-
-
-
-
-
-
+A vendor claims `not_affected` for an advisory-impacted library because the vulnerable function is disabled. Verify:
+- Do product/build/config match scope?
+- Can runtime flags or plugins re-enable it?
+- Which data processing paths might trigger the behavior?
+- Are code/config/test evidence sufficient?
+- When must it be reassessed and who approves?
+
+Write a VEX-like assessment record with rationale, limitations, and owner.
+
+### Exercise H — SBOM tool failure
+
+The SBOM generator times out yet the pipeline proceeds; SCA receives an empty file, and the dashboard reports "0 vulnerable packages." Classify risk/control failures, define gates, alerts, and tests ensuring unavailable scanners never count as Pass.
+
+### Exercise I — SaaS supplier
+
+An analytics vendor provides no package-level SBOM while processing learner data. Design a supplier assurance plan: contracts, security practices, VEX/advisory notifications, data minimization, exit/resilience, owners, risk acceptance, and limitations.
+
+### Exercise J — License review
+
+An SBOM lists one dual-licensed package, one unknown-license package, one modified vendored library, and one component from a closed-source SDK.
+
+Build a license review queue, distinguish declared/concluded, check obligations by distribution/usage, and explain why SBOMs do not replace legal analysis.
+
+### Exercise K — Historical incident
+
+Six months post-release, a new advisory emerges. Some image tags were overwritten and the SBOM registry kept only "latest." Analyze why past scope cannot be proven and design retention/immutable digest/archival controls.
+
+### Exercise L — Metrics audit
+
+A report claims "100% of codebases have SBOMs," yet only 40/50 production images are in the asset inventory, 15 images lack native scans, and 6 BOMs lack digest binding. Rewrite metrics by population, noting gaps, confidence, and remediation priorities.
+
+### Exercise M — Supply-chain threat model
+
+Diagram threat boundaries from source, dependency registries, CI runners, SBOM generators, signers, registries, and deployments to SCA/consumers. Use STRIDE or equivalent risk classification to propose controls and test evidence.
+
+### Exercise N — Root-cause finding
+
+A released `report-worker` contains a manually copied JAR outside Maven dependencies; the SBOM scanner missed it. Write a finding with observation/evidence/risk, root cause, containment, remediation, retest, and residual risk decision.
+
+### Exercise O — Designing a 90-day assurance program
+
+Plan:
+1. Inventory critical services/artifacts and assign owners.
+2. Select accepted SBOM formats/profiles and required fields.
+3. Integrate generation with Maven/Gradle/CI.
+4. Add image/runtime/native checks per risk.
+5. Bind BOMs to artifact digests and provenance.
+6. Establish registry access controls and retention.
+7. Integrate SCA/advisory/VEX and supplier workflows.
+8. Test forced generation failures/mismatched digests.
+9. Run a mock zero-day drill by component purl.
+10. Output evidence quality/coverage metrics and report limitations.
+
+Include risk prioritization, measurable acceptance criteria, owners, CI/release/runtime mappings, negative tests, and tool-outage plans.
+
+### Exercise P — Capstone case study
+
+Learning Platform has:
+- 60 deployed images in the fleet;
+- 52 images with SBOMs, yet only 43 have verified digest mapping;
+- 8 images missing entirely;
+- 7 images containing native binaries of unknown version;
+- an SCA rule marking vulnerabilities `not_affected` for all services based solely on package name;
+- a SaaS vendor providing no inventory and no incident notification SLA;
+- a base image rebuilt without changing the release tag.
+
+Tasks:
+1. Classify **coverage, quality, binding, vulnerability assessment, and supplier gaps**.
+2. Write a claim with scope/period/limitations—never say "100% secure."
+3. Propose remediations and owners per gap.
+4. Select the 5 most critical negative tests and expected results.
+5. Design a query locating affected deployments when a new advisory arrives.
+6. Write a VEX assessment with `under_investigation` where evidence is insufficient.
+7. Specify evidence required before closing findings.
+8. Propose a dashboard showing Unhealthy/Unknown and retention for historical BOMs.
+
+## 38. SBOM assurance checklist
+
+This checklist helps assess a program; **checking every box does not prove a product has zero vulnerabilities**.
+
+- [ ] Scope, products, releases, criticality, data flows, and supply-chain risks defined.
+- [ ] Inventory of services/images/artifacts/deployments and owners exists.
+- [ ] Source/build/artifact/image/runtime/product SBOMs distinguished.
+- [ ] Accepted SPDX/CycloneDX format/version/profile chosen per consumers.
+- [ ] BOM includes document metadata, generator identity/time, and target artifact.
+- [ ] Direct/transitive dependencies/relationships match scope.
+- [ ] Exact resolved versions and identifiers/purls used wherever possible.
+- [ ] BOM clearly handles unknown/ambiguous packages.
+- [ ] Maven/Gradle multi-module/profile/lockfile resolutions inspected.
+- [ ] Shaded, vendored, native, JDK/JRE, OS/image packages evaluated per scope.
+- [ ] Multi-arch images/sidecars and dynamic plugins inventoried or exclusions documented.
+- [ ] Seeded fixtures/independent scans validate completeness/accuracy.
+- [ ] BOM bound to immutable artifact/image digest.
+- [ ] Source commit, build ID, CI builder, and deployment mapping evidenced.
+- [ ] Authenticity/signatures/attestations verified per trust policy where applicable.
+- [ ] SBOM registry enforces access control, audit, integrity, and retention.
+- [ ] No secrets/private URLs/internal paths exposed against policy.
+- [ ] BOM schema validation includes tool/version and results.
+- [ ] Dependency graph references are unique/valid and schema changes tested.
+- [ ] Generators/plugins/toolchains pinned, reviewed, and monitored.
+- [ ] Tool timeouts/failures/empty outputs never become "0 components, Pass."
+- [ ] Release gate runs positive/negative tests for mismatches and tampering.
+- [ ] Runtime deployed digests reconciled against BOM/release registry.
+- [ ] Historical BOMs retrievable for incidents/rollbacks per retention policy.
+- [ ] SBOM paired with SCA/advisory intelligence having clear timestamps/versions.
+- [ ] Matching ambiguity, forks/backports, and purl/CPE differences managed.
+- [ ] VEX/product impact statuses include rationale and product/version/config scope.
+- [ ] Missing packages in an SBOM are never assumed `not_affected`.
+- [ ] Affected assets have owners, remediation/mitigation, retests, and risk-based deadlines.
+- [ ] Licenses/obligations and vendor/SaaS evidence governed within scope.
+- [ ] External SBOM distribution enforces authorization and integrity checks.
+- [ ] Coverage/quality metrics state numerators, denominators, periods, and exclusions.
+- [ ] Security assurance Claim–Argument–Evidence exists with clear limitations.
+- [ ] Design, implementation, and operating effectiveness distinguished.
+- [ ] Findings/control failures distinguished from evidence gaps and exceptions.
+- [ ] Risk acceptance does not flip Pass/Fail or drop mandatory requirements.
+- [ ] Dependency, builder, artifact, supplier, and advisory changes trigger reassessment.
+- [ ] Response drill locating affected deployments from a simulated advisory completed.
+
+## 39. Takeaways
+
+1. **An SBOM is a machine-readable catalog describing software components and dependency relationships within a specific scope**, not a CVE list or security certificate.
+2. **Dependency manifests/lockfiles, SCA, VEX, provenance, and SBOMs play distinct roles**; combine them rather than conflating them.
+3. BOM quality depends on **identity, scope, graph relationships, completeness, accuracy, freshness, and traceability**.
+4. A Java/Spring application also involves shaded JARs, native libraries, JDK/JRE, OS/base images, plugins, and sidecars; scanning only the Maven tree is rarely enough for runtime.
+5. **SPDX/CycloneDX are formats enabling interoperability**; select versions/profiles and validate them rather than forcing one schema example onto every version.
+6. **Immutable artifact/image digest binding** matters more than tags/version labels; connect source→build→SBOM→release→deployment.
+7. **Signatures/attestations protect aspects of integrity/provenance**, without guaranteeing input inventory accuracy or malware absence.
+8. **SBOM + SCA/advisories enable querying new vulnerability impact**, yet exploitable/not-affected conclusions require VEX/risk/technical evidence scoped to product/config.
+9. **Unavailable scanners, unknown components, or vendor gaps represent uncertainty/gaps**, not "no vulnerabilities."
+10. **License metadata in an SBOM does not determine legal obligations on its own**; review usage/distribution and license terms.
+11. **Security assurance is an evidence-backed, bounded claim**: requirements → generator/validator → artifact binding → impact queries → findings/remediation/retests → monitoring.
+12. **Continuous SBOM assurance** must respond to every change in code, dependencies, builds, images, runtime, suppliers, and threat intelligence throughout development and operations.

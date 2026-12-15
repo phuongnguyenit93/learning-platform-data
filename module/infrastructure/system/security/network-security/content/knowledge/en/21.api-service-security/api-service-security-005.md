@@ -1,89 +1,89 @@
-# Rate limiting theo client và identity: Kiểm soát công bằng, chống lạm dụng API và bảo vệ dịch vụ mạng
+# Client- and Identity-Based Rate Limiting: Enforcing Fairness, Preventing API Abuse, and Protecting Network Services
 
-## 1. Rate limiting là gì và giải quyết vấn đề nào?
+## 1. What Is Rate Limiting and What Problem Does It Solve?
 
-**Rate limiting** là cơ chế giới hạn **tần suất hoặc tổng chi phí yêu cầu** mà một thực thể được phép tạo ra trong một khoảng thời gian. Với API và dịch vụ mạng, thực thể ấy có thể là **địa chỉ IP nguồn**, **client ứng dụng**, **API key**, **tài khoản người dùng đã xác thực**, **service account**, **thiết bị** hoặc **tenant**. Cách chọn đối tượng bị giới hạn quan trọng không kém cách chọn con số.
+**Rate limiting** is a mechanism that caps the **frequency or total cost of requests** an entity may generate within a time window. For APIs and network services, that entity can be a **source IP address**, **client application**, **API key**, **authenticated user account**, **service account**, **device**, or **tenant**. Choosing what is limited matters just as much as choosing the numeric threshold.
 
-Một API có thể có nhiều backend, reverse proxy, load balancer và vùng mạng riêng. Nếu không có cơ chế điều tiết, một client lỗi hoặc một nhóm request tự động có thể tiêu thụ quá nhiều tài nguyên, làm tăng độ trễ và gây lỗi cho những người dùng khác. Ngược lại, nếu gom tất cả thiết bị chung một địa chỉ IP NAT vào cùng một hạn mức quá thấp, người dùng hợp lệ có thể bị chặn lẫn nhau.
+An API may sit behind multiple backends, reverse proxies, load balancers, and separate network zones. Without throttling, a buggy client or automated request burst can consume excessive resources, spike latency, and cause errors for other users. Conversely, lumping all devices behind a single NAT IP into an overly tight bucket can cause legitimate users to block one another.
 
-Trong chương **API và network service security** thuộc học phần **SECURITY_NETWORK_SECURITY**, rate limiting là lớp bảo vệ bổ sung cho **firewall, reverse proxy, WAF, bảo vệ DNS, phân đoạn mạng, IDS/IPS, xác thực kết nối và chống DDoS**. Nó góp phần bảo vệ tính sẵn sàng, hạn chế credential stuffing và lạm dụng API, nhưng **không tự thay thế xác thực, phân quyền, kiểm tra dữ liệu đầu vào hoặc phòng vệ upstream**.
+Within the **API and network service security** chapter of the **SECURITY_NETWORK_SECURITY** module, rate limiting complements **firewalls, reverse proxies, WAFs, DNS protection, network segmentation, IDS/IPS, connection authentication, and DDoS mitigation**. It helps protect availability and curb credential stuffing and API abuse, yet **does not replace authentication, authorization, input validation, or upstream defenses**.
 
-**Ví dụ:** API đăng nhập cho phép mỗi tài khoản có số lần thử hợp lý trong một khoảng thời gian, đồng thời giới hạn request theo IP trước khi biết tài khoản có thật hay không. Nếu chỉ dùng IP, một hệ thống có thể chặn cả văn phòng qua NAT; nếu chỉ dùng tài khoản, kẻ xấu có thể thử hàng nghìn tài khoản khác nhau từ một nguồn. Một chính sách bảo vệ tốt thường cần **nhiều lớp khóa giới hạn**, mỗi lớp phục vụ một mục tiêu.
+**Example:** A login API allows each account a reasonable number of attempts per period while also limiting requests by IP before knowing whether an account exists. Relying on IP alone can block an entire office behind NAT; relying on account alone lets attackers probe thousands of distinct accounts from one source. A strong protection policy typically requires **multiple layers of limit keys**, each serving a distinct objective.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **rate limit**, **quota**, **burst**, **concurrency limit**, **request size limit** và **throttling**.
-2. Chọn khóa giới hạn theo **IP, client, tài khoản đã xác thực, API key, tenant, endpoint** mà không tin nhầm header do client tự gửi.
-3. Diễn giải **fixed window, sliding window, token bucket và leaky bucket** cùng những đánh đổi về độ chính xác và tài nguyên.
-4. Tổ chức rate limiting nhiều lớp tại **CDN/WAF → API gateway → service**, kể cả trường hợp có nhiều instance hoặc vùng triển khai.
-5. Thiết kế HTTP **429 Too Many Requests**, **Retry-After**, backoff và phản ứng của API client.
-6. Thực hiện kiểm thử ranh giới, concurrency, IPv4/IPv6, NAT, retry và các tình huống phân tán bằng môi trường được phép.
-7. Giám sát tác động lên người dùng hợp lệ, phân tích false positive/false negative và xây runbook khi limit store bị lỗi.
+1. Distinguish **rate limit**, **quota**, **burst**, **concurrency limit**, **request size limit**, and **throttling**.
+2. Select limit keys by **IP, client, authenticated account, API key, tenant, and endpoint** without blindly trusting client-sent headers.
+3. Explain **fixed window, sliding window, token bucket, and leaky bucket** along with their accuracy and resource trade-offs.
+4. Organize multi-layer rate limiting across **CDN/WAF → API gateway → service**, including multi-instance or multi-region deployments.
+5. Design HTTP **`429 Too Many Requests`**, **`Retry-After`**, backoff, and API client behavior.
+6. Safely test boundary, concurrency, IPv4/IPv6, NAT, retry, and distributed scenarios in authorized environments.
+7. Monitor impact on legitimate users, analyze false positives/false negatives, and build runbooks when the limit store fails.
 
-## 2. Những khái niệm dễ nhầm
+## 2. Easily Confused Concepts
 
-| Khái niệm | Đơn vị/quy tắc | Mục tiêu | Ví dụ minh họa |
-| --- | --- | --- | --- |
-| **Rate limit** | Request/s, request/min hoặc đơn vị chi phí/thời gian | Giới hạn tốc độ tiêu thụ | 60 requests/phút/user |
-| **Burst allowance** | Số request có thể đến dồn trong thời gian ngắn | Cho phép đỉnh tải hợp lệ | Cho 20 request đến gần như đồng thời |
-| **Quota** | Tổng request/bytes/operations trong chu kỳ | Kiểm soát sử dụng theo gói hoặc ngân sách | 10.000 requests/ngày/tenant |
-| **Concurrency limit** | Số tác vụ đang hoạt động | Bảo vệ worker, DB pool và queue | 5 exports đồng thời/tenant |
-| **Body size limit** | Byte/request | Chặn payload quá lớn | 1 MiB JSON body |
-| **Bandwidth limit** | Byte hoặc bit/giây | Bảo vệ đường truyền | 5 Mbit/s/client |
-| **Timeout** | Thời gian xử lý/chờ | Tránh giữ tài nguyên quá lâu | 15 giây cho API thông thường |
-| **Throttling** | Làm chậm, xếp hàng hoặc từ chối theo chính sách | Điều tiết tải | Trì hoãn request hoặc trả 429 |
+| Concept | Unit / Rule | Goal | Illustrative Example |
+|---|---|---|---|
+| **Rate limit** | Requests/s, requests/min, or cost units/time | Cap consumption speed | 60 requests/min/user |
+| **Burst allowance** | Requests allowed to arrive clustered in a short span | Accommodate legitimate spikes | Allow 20 near-simultaneous requests |
+| **Quota** | Total requests/bytes/operations in a cycle | Control usage by plan or budget | 10,000 requests/day/tenant |
+| **Concurrency limit** | Active in-flight tasks | Protect workers, DB pools, and queues | 5 concurrent exports/tenant |
+| **Body size limit** | Bytes/request | Reject oversized payloads | 1 MiB JSON body |
+| **Bandwidth limit** | Bytes or bits/second | Protect network links | 5 Mbit/s/client |
+| **Timeout** | Processing/wait duration | Prevent holding resources too long | 15 seconds for typical APIs |
+| **Throttling** | Slow down, queue, or reject per policy | Regulate load | Delay requests or return 429 |
 
-Các cơ chế này **không tương đương nhau**. Một người dùng có thể gửi một request xuất báo cáo rất nặng nhưng không vượt giới hạn requests/minute; request ấy vẫn có thể giữ CPU và cơ sở dữ liệu quá lâu. Ngược lại, hàng nghìn request nhỏ có thể làm quá tải xác thực hoặc cache mà không vi phạm giới hạn kích thước body.
+These mechanisms **are not equivalent**. A user can send a single very heavy report-export request without exceeding a requests/minute cap; that request can still tie up CPU and database locks for too long. Conversely, thousands of tiny requests can overwhelm authentication or caches without violating body size limits.
 
-### 2.1. Giới hạn theo đơn vị nào?
+### 2.1. What Units Should Limits Measure?
 
-Một hệ thống cần định nghĩa rõ:
+A system must clearly define:
 
-- **Sự kiện tính phí:** trước hay sau xác thực, trước hay sau cache lookup, khi bắt đầu hay hoàn tất request?
-- **Khóa:** account ID, API key ID, tenant ID, địa chỉ IP, device ID hoặc tổ hợp.
-- **Phạm vi:** một route, nhóm route, toàn API, một region hay toàn tổ chức.
-- **Đơn vị:** một request, một operation, số byte hoặc **weighted cost**.
-- **Chu kỳ:** mỗi giây/phút hoặc một khoảng quota theo lịch.
-- **Hành vi khi vượt:** từ chối, đợi, xếp hàng, giảm chất lượng hoặc chuyển sang chế độ dự phòng.
+- **Charging point:** before or after authentication, before or after cache lookup, at request start or completion?
+- **Key:** account ID, API key ID, tenant ID, IP address, device ID, or a combination.
+- **Scope:** single route, route group, entire API, single region, or entire organization.
+- **Unit:** one request, one operation, byte count, or **weighted cost**.
+- **Cycle:** per second/minute or a calendar quota period.
+- **Exceeded action:** reject, delay, queue, degrade quality, or shift to fallback mode.
 
-Ví dụ **60 requests/phút/user** còn mơ hồ nếu không biết một user có nhiều API keys, request tới hai cluster khác nhau có được tính chung hay không, và token bucket có cho phép burst bao nhiêu.
+For example, **60 requests/min/user** remains ambiguous unless you know whether a user holds multiple API keys, whether requests across two clusters share counters, and how much burst a token bucket permits.
 
-### 2.2. Rate limiting không phải authorization
+### 2.2. Rate Limiting Is Not Authorization
 
-**Authentication** trả lời ai đang yêu cầu. **Authorization** quyết định người đó có quyền làm gì. **Rate limiting** giới hạn họ có thể yêu cầu nhanh và nhiều tới đâu. Một request dưới hạn mức nhưng **không được phép truy cập** vẫn phải bị từ chối; một tài khoản đã xác thực và có quyền vẫn có thể bị trả 429 nếu tiêu thụ vượt ngân sách.
+**Authentication** answers who is requesting. **Authorization** decides what they are allowed to do. **Rate limiting** caps how fast and how much they can request. An under-limit request that is **unauthorized** must still be rejected; an authenticated, authorized account can still receive 429 if it exceeds its budget.
 
-**Không dùng việc đã có quota để bỏ qua kiểm tra quyền trên từng tài nguyên.** Một API có lỗ hổng BOLA/IDOR có thể bị khai thác ngay với một vài request, dù rate limiting được cấu hình rất chặt.
+**Never skip per-resource permission checks because a quota exists.** An API with a BOLA/IDOR flaw can be exploited in just a few requests, regardless of how tight rate limiting is configured.
 
-## 3. “Client” và “identity” có thể là những đối tượng khác nhau
+## 3. "Client" and "Identity" Can Be Different Entities
 
-### 3.1. Các khóa rate limit thường gặp
+### 3.1. Common Rate-Limit Keys
 
-| Khóa giới hạn | Nguồn đáng tin phù hợp | Khi nào hữu ích | Giới hạn/rủi ro |
-| --- | --- | --- | --- |
-| **Source IP** | Remote peer được gateway nhìn thấy, hoặc nguồn đã xác minh qua proxy tin cậy | Trước xác thực, chặn burst từ một nguồn | CGNAT, shared proxy, IPv6 privacy, thay IP |
-| **IPv6 prefix / nhóm địa chỉ** | Địa chỉ nguồn đã xác minh và quy tắc nhóm phù hợp | Khi client thay nhiều IPv6 addresses | Gộp quá rộng có thể ảnh hưởng nhiều người hợp lệ |
-| **Account/user ID** | Kết quả xác thực của IdP/auth service | Hạn chế hoạt động trên một tài khoản | Kẻ xấu có thể phân tán qua nhiều accounts |
-| **API key ID** | Key đã được gateway xác minh, không dùng raw secret làm metric label | Bảo vệ tích hợp máy-máy | Một app có thể sở hữu nhiều keys |
-| **OAuth client ID** | Client đã được xác thực/ràng buộc theo OAuth policy | Hạn chế một ứng dụng tích hợp | Client ID công khai trong một số flow không chứng minh client đã được xác thực |
-| **Service identity / workload ID** | mTLS/SPIFFE hoặc identity system đã kiểm tra | Service-to-service APIs | Rotation/redeploy, identity cấp quá rộng |
-| **Tenant / organization ID** | Claim đã được xác thực và policy mapping từ hệ thống tin cậy | Công bằng giữa khách hàng doanh nghiệp | Một tenant có thể có nhiều users/keys |
-| **Device identity** | MDM, client certificate hoặc cơ chế ràng buộc thiết bị đã xác minh | Hạn chế thiết bị/tài nguyên nhạy cảm | BYOD, đổi thiết bị, spoofing nếu chỉ tin chuỗi tự khai |
-| **Session ID** | Session đã được tạo và xác minh bởi server | Chặn burst trong phiên | Có thể tạo phiên mới, hết hạn hoặc đăng nhập lại |
-| **Route / operation** | Router/API schema do server xác định | Phân loại chi phí nghiệp vụ | Một endpoint có thể có nhiều kiểu payload khác nhau |
+| Limit Key | Appropriate Trusted Source | When Useful | Limitations / Risks |
+|---|---|---|---|
+| **Source IP** | Remote peer seen by gateway, or source verified via trusted proxies | Pre-auth, curbing single-source bursts | CGNAT, shared proxies, IPv6 privacy, dynamic IPs |
+| **IPv6 prefix / address group** | Verified source address and suitable grouping rule | When clients rotate across many IPv6 addresses | Overly broad grouping affects multiple valid users |
+| **Account/user ID** | Authentication result from IdP/auth service | Curb activity on one account | Attackers can spread load across many accounts |
+| **API key ID** | Gateway-verified key; never use raw secret as metric label | Protect machine-to-machine integrations | One app may own multiple keys |
+| **OAuth client ID** | Client authenticated/bound per OAuth policy | Limit an integrated app | Public client IDs in some flows do not prove client authentication |
+| **Service identity / workload ID** | Verified mTLS/SPIFFE or identity system | Service-to-service APIs | Rotation/redeploys, overly broad identities |
+| **Tenant / organization ID** | Verified claim and policy mapping from trusted system | Fairness across enterprise customers | One tenant may have many users/keys |
+| **Device identity** | MDM, client certificate, or verified device binding | Restrict sensitive devices/resources | BYOD, device churn, spoofing if trusting self-asserted strings |
+| **Session ID** | Server-created and verified session | Curb per-session bursts | New sessions can be created, expire, or re-authenticate |
+| **Route / operation** | Server-determined router/API schema | Classify business cost | One endpoint can accept varied payload costs |
 
-Không có một khóa duy nhất phù hợp cho **mọi API**. Các hệ thống lớn thường kết hợp **giới hạn hạ tầng theo nguồn + giới hạn nghiệp vụ theo danh tính đã xác thực + giới hạn theo tenant + giới hạn tài nguyên đắt tiền**.
+No single key fits **every API**. Large systems typically combine **source infrastructure limits + verified-identity business limits + tenant limits + expensive-operation caps**.
 
-### 3.2. Một người dùng, nhiều thiết bị và nhiều API keys
+### 3.2. One User, Multiple Devices, and Multiple API Keys
 
-Nếu tài khoản A dùng điện thoại và laptop, **per-user limit** thường được chia sẻ giữa các thiết bị. Nếu muốn có hạn mức riêng theo thiết bị, cần có **device identity đáng tin** và quy tắc tổng hạn mức user/tenant để một người không nhân vô hạn quyền bằng cách tạo thêm thiết bị.
+If Account A uses a phone and a laptop, a **per-user limit** is typically shared across devices. If separate per-device limits are desired, you need a **trusted device identity** plus an aggregate user/tenant cap so one user cannot multiply allowances indefinitely by adding devices.
 
-Tương tự, nếu tenant X tạo 100 API keys, **per-key limit** đơn lẻ có thể cho phép tenant X sử dụng gấp 100 lần một tenant chỉ có một key. Cần có **parent budget theo tenant** và **child budget theo key/user** khi mục tiêu là công bằng và kiểm soát ngân sách.
+Similarly, if Tenant X creates 100 API keys, a standalone **per-key limit** could let Tenant X consume 100 times as much as a tenant with one key. Enforce a **parent tenant budget** alongside **child key/user budgets** when fairness and budget control are goals.
 
-### 3.3. Identity phải được xác minh, không lấy từ input tự khai
+### 3.3. Identity Must Be Verified, Never Taken from Self-Asserted Input
 
-Một header như:
+A header like:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -91,132 +91,132 @@ Host: api.lab.example
 X-User-ID: premium-customer
 ~~~
 
-**Không chứng minh** người gửi là khách hàng premium. Nếu gateway rate limit theo **X-User-ID** do Internet client tự đặt, người gửi có thể đổi chuỗi để né hạn mức hoặc đẩy request vào bucket của người khác.
+**Does not prove** the sender is a premium customer. If the gateway rate-limits by an Internet client's **`X-User-ID`**, callers can rotate values to evade limits or exhaust someone else's bucket.
 
-Cách thiết kế đúng là dùng danh tính do **auth middleware/IdP/API key verifier** xác nhận. Nếu gateway chuyển danh tính cho upstream bằng header nội bộ, điểm ingress phải **xóa hoặc ghi đè** bản header từ client, bảo vệ kênh gateway–service và bảo đảm backend **không thể được gọi trực tiếp** để giả mạo danh tính.
+The proper design uses identity verified by **auth middleware/IdP/API key verifier**. If the gateway passes identity upstream via internal headers, the ingress must **strip or overwrite** client-supplied copies, secure the gateway–service channel, and ensure the backend **cannot be called directly** to spoof identity.
 
-### 3.4. OAuth và claim không tự đáng tin nếu chưa xác minh
+### 3.4. OAuth and Claims Are Not Automatically Trusted Until Verified
 
-Đối với JWT access token, hệ thống cần kiểm tra **chữ ký, issuer, audience, thời gian hiệu lực và các ràng buộc liên quan** trước khi dùng claim như `sub`, `client_id` hoặc `tenant_id` làm khóa. Chỉ **base64-decode JWT payload** rồi đọc user ID là không đủ.
+For JWT access tokens, verify **signature, issuer, audience, validity timestamps, and related bindings** before using claims like `sub`, `client_id`, or `tenant_id` as keys. Simply **base64-decoding a JWT payload** to read a user ID is insufficient.
 
-Lưu ý OAuth **client_id** không nhất thiết là bằng chứng một confidential client đã tự xác thực trong mọi flow. Cần hiểu loại token, cơ chế cấp phát, audience và ứng dụng có quyền làm gì trước khi coi claim đó là định danh đã xác minh.
+Note that an OAuth **`client_id`** does not automatically prove a confidential client authenticated itself in every flow. Understand token type, issuance flow, audience, and application permissions before treating a claim as a verified identifier.
 
-### 3.5. Khóa phải ổn định nhưng không lộ bí mật
+### 3.5. Keys Must Be Stable Without Exposing Secrets
 
-Nên dùng **internal subject ID/tenant ID/key identifier** đã xác minh thay vì:
+Use verified **internal subject IDs/tenant IDs/key identifiers** rather than:
 
-- Email hoặc tên hiển thị có thể thay đổi.
-- API secret, access token, cookie phiên hoặc mật khẩu.
-- User-Agent hoặc hostname do client tự khai.
-- Chỉ raw public IP làm định danh người dùng lâu dài.
+- Emails or display names that can change.
+- API secrets, access tokens, session cookies, or passwords.
+- Client-supplied `User-Agent` or hostnames.
+- Raw public IPs alone as long-term user identifiers.
 
-Nếu phải dùng định danh nhạy cảm trong counter key, có thể **mã hóa biểu diễn khóa (ví dụ HMAC có secret được bảo vệ) hoặc chuẩn hóa định danh nội bộ** phù hợp chính sách. Không đặt raw token vào tên key Redis, log, metric label hoặc response headers.
+If a sensitive identifier must appear in counter keys, **transform its representation (e.g., HMAC with a protected secret) or normalize internal identifiers** per policy. Never place raw tokens into Redis key names, logs, metric labels, or response headers.
 
-## 4. Địa chỉ IP qua nhiều proxy: Ranh giới tin cậy
+## 4. Client IP Addresses Across Multiple Proxies: Trust Boundaries
 
-### 4.1. Vì sao địa chỉ IP nhìn thấy ở backend có thể sai với ý định?
+### 4.1. Why Can the IP Seen by the Backend Differ from Intent?
 
-Trong kiến trúc:
+In this architecture:
 
 ~~~mermaid
 flowchart LR
-    C["Client thực"] --> CDN["CDN / Edge"]
+    C["Real client"] --> CDN["CDN / Edge"]
     CDN --> LB["Load balancer"]
     LB --> GW["API Gateway / Auth"]
     GW --> APP["Service"]
     GW --> COUNTER["Rate-limit counter"]
 ~~~
 
-Backend có thể thấy **IP của API gateway** là remote peer. Nếu backend giới hạn theo remote IP này, toàn bộ người dùng sẽ bị dồn vào **một bucket**. Ngược lại, nếu gateway tự tin **X-Forwarded-For** do Internet gửi, client có thể tự đổi IP được dùng làm khóa.
+The backend may see the **API gateway's IP** as the remote peer. If the backend rate-limits by that remote IP, all users collapse into **one bucket**. Conversely, if the gateway blindly trusts **`X-Forwarded-For`** from the Internet, clients can forge the IP used as the key.
 
-### 4.2. X-Forwarded-For, Forwarded và các header riêng
+### 4.2. `X-Forwarded-For`, `Forwarded`, and Custom Headers
 
-Một số hệ thống dùng:
+Systems may use:
 
-- **Forwarded** theo cú pháp HTTP đã chuẩn hóa.
-- **X-Forwarded-For (XFF)** như quy ước phổ biến.
-- Header vendor như **True-Client-IP** hoặc header edge tương đương.
-- **PROXY protocol** khi load balancer và backend thống nhất dùng một cơ chế truyền metadata nguồn ở lớp kết nối.
+- **`Forwarded`** following standardized HTTP syntax.
+- **`X-Forwarded-For` (XFF)** as a widespread convention.
+- Vendor headers such as **`True-Client-IP`** or equivalent edge headers.
+- **PROXY protocol** when load balancers and backends agree on a transport-layer source metadata mechanism.
 
-Các giá trị này **chỉ tin cậy trong một trust boundary đã được bảo vệ**. Nếu backend được truy cập trực tiếp qua Internet, hoặc proxy cuối cùng không xác thực nguồn header, một client có thể gửi header giả rồi làm sai rate limit và audit log.
+These values are **trustworthy only within a protected trust boundary**. If a backend is reachable directly over the Internet, or the final proxy fails to verify header provenance, clients can inject spoofed headers and corrupt rate limits and audit logs.
 
-### 4.3. Quy trình xác định IP nguồn đúng
+### 4.3. Procedure for Determining True Source IP
 
-1. Xác định **trusted ingress**: CDN/LB/proxy nào thực sự nằm trong quyền quản trị và đã được bảo vệ đường vào.
-2. Chặn truy cập trực tiếp tới backend/gateway nếu policy yêu cầu mọi traffic qua ingress đã kiểm soát.
-3. Tại edge, **xóa/chuẩn hóa các client-IP headers không được tin**, sau đó tạo metadata nguồn đáng tin theo cấu hình của sản phẩm.
-4. Ở mỗi hop, chỉ tin remote peer khi nó thuộc **danh sách proxy tin cậy**; không chọn ngẫu nhiên phần tử đầu/cuối của XFF.
-5. Kiểm tra trường hợp có nhiều proxy, IPv4/IPv6, địa chỉ private, format không hợp lệ và proxy config thay đổi.
-6. Trong log, tách **remote_peer_ip**, **verified_client_ip**, **trusted_proxy_chain** để việc điều tra không bị nhầm.
+1. Define **trusted ingresses**: which CDNs/LBs/proxies are actually under your administration with protected entry paths.
+2. Block direct access to backends/gateways if policy requires all traffic to traverse controlled ingresses.
+3. At the edge, **strip/normalize untrusted client-IP headers**, then emit trusted source metadata per product configuration.
+4. At each hop, trust the remote peer only if it belongs to the **trusted proxy list**; never pick the first or last XFF element blindly.
+5. Test multiple proxies, IPv4/IPv6, private addresses, malformed formats, and proxy config changes.
+6. In logs, separate **`remote_peer_ip`**, **`verified_client_ip`**, and **`trusted_proxy_chain`** so investigations never confuse them.
 
-**Thứ tự xuất hiện trong XFF không tự quyết định độ tin cậy.** Phương pháp xác định client IP phải dựa trên trust policy và cách từng hop thêm/ghi đè giá trị thực tế.
+**Position in XFF does not determine trustworthiness.** Client IP extraction must reflect your trust policy and how each hop actually appends or overwrites values.
 
-### 4.4. NAT, CGNAT và người dùng bị chặn oan
+### 4.4. NAT, CGNAT, and Collateral Blocking
 
-Một trường học, văn phòng, Wi-Fi khách hoặc nhà mạng di động có thể dùng **NAT/CGNAT** khiến nhiều thiết bị chia sẻ một public IP. Một mức **10 requests/phút/IP** có thể chặn oan cả nhóm dù mỗi người chỉ gửi ít request.
+A school, office, guest Wi-Fi, or mobile carrier may use **NAT/CGNAT** so many devices share one public IP. A **10 requests/min/IP** cap can lock out the entire group even though each person sends only a few requests.
 
-Giải pháp cân bằng:
+Balanced approach:
 
-- Dùng IP limit trước xác thực như một **phòng vệ sơ cấp**, không coi IP là danh tính mạnh.
-- Sau xác thực, áp **per-user/per-client/per-tenant limits** có quota riêng.
-- Đặt ngân sách IP theo mô hình traffic và khả năng NAT của đối tượng sử dụng.
-- Theo dõi false positives theo ASN/điểm ra công cộng, không tự bỏ rate limit cho mọi nguồn NAT.
-- Với endpoint login, kết hợp khóa IP/source và khóa tài khoản/nhóm tài khoản để hạn chế lạm dụng phân tán.
+- Use pre-auth IP limits as a **coarse primary guard**, never treating IP as strong identity.
+- Post-auth, enforce **per-user/per-client/per-tenant limits** with separate quotas.
+- Size IP budgets based on expected traffic patterns and user NAT density.
+- Monitor false positives by ASN/public egress points rather than blindly exempting NAT ranges.
+- On login endpoints, combine IP/source keys with account/account-group keys to curb distributed abuse.
 
-### 4.5. IPv6 và rotating addresses
+### 4.5. IPv6 and Rotating Addresses
 
-Một thiết bị IPv6 có thể sử dụng **privacy addresses** hoặc nhiều địa chỉ theo thời gian. Nếu rate limit chỉ theo **địa chỉ IPv6 /128**, một client có thể đổi nguồn hợp lệ trong một số kiến trúc và làm bucket phân tán.
+An IPv6 device may use **privacy addresses** or rotate across addresses over time. Rate-limiting strictly per **`/128` IPv6 address** can let a client rotate sources cleanly in some setups and fragment buckets.
 
-Có thể cân nhắc nhóm theo **prefix** (chẳng hạn /64 trong một số thiết kế) với điều kiện:
+Consider grouping by **prefix** (e.g., `/64` in some designs) provided you evaluate:
 
-- Prefix thực sự đại diện đối tượng mạng nào và có khả năng thay đổi không?
-- Có NAT, VPN, ISP reassignment hoặc nhiều người dùng chung một prefix không?
-- Nguy cơ chặn oan nếu nhóm quá rộng là gì?
-- Chính sách IPv4/IPv6 có mức công bằng tương đương không?
+- Which network entity the prefix actually represents and whether it changes.
+- Whether NAT, VPNs, ISP reassignments, or multiple users share one prefix.
+- The risk of collateral blocking if grouping is too wide.
+- Whether IPv4 and IPv6 policies achieve comparable fairness.
 
-**Không mặc định /64 là định danh của đúng một người dùng**; điều đó phụ thuộc cấp phát prefix và topology. Sau đăng nhập, danh tính xác thực thường là khóa nghiệp vụ tốt hơn một địa chỉ IP bất kỳ.
+**Do not assume `/64` always equals a single user**; that depends on prefix allocation and topology. Post-login, verified identity is generally a better business key than any IP address.
 
-## 5. Rate limiting nhiều lớp theo thời điểm xác thực
+## 5. Multi-Layer Rate Limiting Around Authentication Timing
 
-Không phải request nào cũng có identity đáng tin trước khi xử lý. Một kiến trúc thực tế phân chia:
+Not every request carries a trustworthy identity before processing. Practical architectures split enforcement:
 
 ~~~mermaid
 flowchart TD
-    REQ["HTTP request đến API"] --> EDGE["Giới hạn edge theo nguồn đã xác minh<br/>Global / IP / ASN / connection"]
-    EDGE --> AUTH{"Xác thực thành công?"}
-    AUTH -->|Không| PRE["Giới hạn login/error theo nguồn,<br/>đối tượng tài khoản và chính sách auth"]
-    AUTH -->|Có| ID["Lấy verified user/client/tenant ID"]
-    ID --> BUDGET{"Đủ budget các lớp?"}
-    BUDGET -->|Không| REJECT["HTTP 429 hoặc hành động policy"]
-    BUDGET -->|Có| AUTHZ{"Được quyền gọi operation?"}
-    AUTHZ -->|Không| DENY["403/404 theo authz policy"]
-    AUTHZ -->|Có| SERVICE["Gọi service có timeout,<br/>concurrency và cost limits"]
-    PRE --> ERR["Phản hồi lỗi xác thực an toàn"]
+    REQ["HTTP request arrives at API"] --> EDGE["Edge limit by verified source<br/>Global / IP / ASN / connection"]
+    EDGE --> AUTH{"AuthN succeeded?"}
+    AUTH -->|No| PRE["Login/error limits by source,<br/>target account, and auth policy"]
+    AUTH -->|Yes| ID["Extract verified user/client/tenant ID"]
+    ID --> BUDGET{"Sufficient budgets across layers?"}
+    BUDGET -->|No| REJECT["HTTP 429 or policy action"]
+    BUDGET -->|Yes| AUTHZ{"Authorized for operation?"}
+    AUTHZ -->|No| DENY["403/404 per authz policy"]
+    AUTHZ -->|Yes| SERVICE["Call service with timeouts,<br/>concurrency, and cost limits"]
+    PRE --> ERR["Safe authentication error response"]
 ~~~
 
-**Sơ đồ đơn giản hóa thứ tự xử lý.** Trong thực tế có thể kiểm tra authorization trước khi trừ quota tính phí, hoặc áp một số counter trước parse/đọc body. Điều quan trọng là các **rate-limit keys phải đáng tin tại thời điểm sử dụng** và không tạo đường bypass.
+**Diagram simplifies execution order.** In practice, systems may check authorization before deducting billable quotas, or enforce some counters prior to parsing/reading bodies. What matters is that **rate-limit keys are trustworthy when evaluated** and leave no bypass paths.
 
-### 5.1. Edge pre-auth limit
+### 5.1. Edge Pre-Auth Limits
 
-Edge/CDN/WAF có thể dùng một giới hạn khá rộng theo IP/nhóm nguồn để giảm burst và request không cần đến hệ thống xác thực. Đây là **biện pháp giảm tải bước đầu**, không phù hợp làm cách duy nhất kiểm soát quota của tài khoản vì NAT và source IP rotation.
+Edge/CDN/WAF can apply a relatively generous IP/source-group cap to absorb bursts and junk traffic before it reaches auth systems. This is a **first-line load-shedding measure**, unsuitable as the sole quota control for accounts due to NAT and source IP rotation.
 
-### 5.2. Authentication endpoints
+### 5.2. Authentication Endpoints
 
-Đăng nhập, khôi phục mật khẩu, gửi OTP, xác minh MFA và API tạo token có đặc trưng riêng: **giới hạn quá chặt gây từ chối dịch vụ cho người hợp lệ**, còn giới hạn quá lỏng tăng rủi ro thử mật khẩu/OTP và chi phí SMS/email.
+Login, password recovery, OTP delivery, MFA verification, and token-issuance APIs face unique tension: **overly tight caps deny legitimate users**, while overly loose caps invite password/OTP guessing and SMS/email costs.
 
-Có thể dùng những ngân sách riêng:
+Maintain dedicated budgets:
 
-- Theo **source IP hoặc nguồn đã xác minh** để ngăn burst.
-- Theo **định danh tài khoản được yêu cầu** (đã chuẩn hóa theo chính sách auth), nhưng tránh tạo cơ chế lockout dễ bị lạm dụng để DoS người khác.
-- Theo **thiết bị/session đã xác minh** nếu hệ thống có cách nhận dạng đáng tin.
-- Theo **operation nhạy cảm** như gửi OTP, tạo reset link, yêu cầu gửi email.
-- Theo **toàn hệ thống/tenant** để bảo vệ tài nguyên downstream.
+- By **source IP or verified source** to stop bursts.
+- By **requested account identifier** (normalized per auth policy), while avoiding lockout rules easily weaponized to DoS others.
+- By **verified device/session** if reliably identifiable.
+- By **sensitive operation** such as sending OTPs, generating reset links, or dispatching emails.
+- **System-wide/per-tenant** to protect downstream resources.
 
-Không phản hồi khác biệt tiết lộ rõ tài khoản có tồn tại hay không chỉ vì counter cho một account chưa được tìm thấy. Việc chuẩn hóa account identifier, thông báo lỗi và quản lý lockout phải chống **account enumeration**.
+Never emit distinct responses revealing whether an account exists simply because an unfound account's counter behaves differently. Account identifier normalization, error messages, and lockout management must prevent **account enumeration**.
 
-### 5.3. Post-auth limit theo user, client và tenant
+### 5.3. Post-Auth Limits by User, Client, and Tenant
 
-Khi IdP/API key verifier đã xác thực, gateway có thể chọn các khóa:
+Once the IdP/API key verifier authenticates the request, the gateway can select keys such as:
 
 ~~~text
 global:api-service
@@ -226,75 +226,75 @@ user:<verified-user-id>
 operation:<route-family>
 ~~~
 
-Đây là **mô hình tên khóa**, không phải code chạy trong Redis. Trong triển khai thực tế cần **namespace theo môi trường/phiên bản policy**, bảo vệ định danh nhạy cảm và tránh raw secret.
+This is a **key-naming pattern**, not runnable Redis code. Production deployments must **namespace by environment/policy version**, protect sensitive identifiers, and avoid raw secrets.
 
-Một request có thể phải thỏa **đồng thời** ngân sách toàn service, tenant, user và operation. Ví dụ user còn 10 requests nhưng tenant đã hết quota tổng thì request vẫn có thể bị từ chối theo hợp đồng của tenant.
+A single request may need to satisfy global, tenant, user, and operation budgets **simultaneously**. For example, if a user has 10 requests remaining but the tenant exhausted its aggregate quota, the request can still be denied per tenant contract.
 
-### 5.4. Tránh lập danh sách “VIP bypass all”
+### 5.4. Avoid "VIP Bypass-All" Lists
 
-Một exception cho dịch vụ quan trọng không nên có nghĩa là **bỏ tất cả giới hạn**. Có thể nới riêng budget hợp đồng cho service account đã được xác thực, song vẫn cần **global safety guard, concurrency cap, parser/body limit và audit**.
+An exception for a critical service must never mean **disabling all limits**. Authenticated service accounts can receive higher contractual budgets while keeping **global safety guards, concurrency caps, parser/body limits, and auditing**.
 
-Exception cần có **owner, lý do, phạm vi route, mức tối đa, thời hạn và lịch rà soát**. Một khóa API bị lộ mà nằm trong danh sách bypass vô hạn có thể gây tiêu thụ tài nguyên rất lớn.
+Exceptions need an **owner, justification, route scope, ceiling, expiration, and review schedule**. A leaked API key sitting on an unlimited bypass list can drive massive resource consumption.
 
-## 6. Các thuật toán rate limiting phổ biến
+## 6. Common Rate-Limiting Algorithms
 
-Không có thuật toán nào đồng thời đạt độ chính xác, tính công bằng, chi phí bộ nhớ, tốc độ và khả năng phân tán tối ưu cho mọi trường hợp. Trước khi chọn thuật toán cần xác định **có cho phép burst hay không, giới hạn có chính xác tuyệt đối ở ranh giới thời gian không, có bao nhiêu khóa và hệ thống chạy một hay nhiều instance**.
+No single algorithm optimizes accuracy, fairness, memory cost, speed, and distribution for every case. Before choosing, decide **whether bursts are allowed, how strict window boundaries must be, how many keys exist, and whether the system runs single- or multi-instance**.
 
-### 6.1. Fixed window counter
+### 6.1. Fixed Window Counter
 
-**Fixed window** chia thời gian thành các khoảng cố định (ví dụ từng phút theo đồng hồ) và đếm request trong mỗi khoảng. Nếu đã dùng đủ budget, các request còn lại trong cùng window bị từ chối.
+**Fixed window** divides time into fixed intervals (e.g., clock minutes) and counts requests per interval. Once the budget is spent, remaining requests in that window are rejected.
 
 ~~~text
-Policy: 100 requests / phút / user
+Policy: 100 requests / minute / user
 
-12:00:00–12:00:59  nhận tối đa 100 requests
-12:01:00–12:01:59  bắt đầu window mới, nhận tiếp tối đa 100
+12:00:00–12:00:59  accepts up to 100 requests
+12:01:00–12:01:59  starts new window, accepts up to 100 more
 ~~~
 
-Ưu điểm: dễ hiểu, ít trạng thái (một counter cho mỗi khóa/window), thuận tiện khi dùng store hỗ trợ tăng counter nguyên tử. Nhược điểm: **hiệu ứng ranh giới cửa sổ** — client có thể gửi 100 request ngay cuối phút rồi 100 request ngay đầu phút tiếp theo, tức gần **200 request trong thời gian rất ngắn** dù policy quảng cáo 100/phút.
+Pros: simple to understand, minimal state (one counter per key/window), convenient with stores supporting atomic increments. Cons: **window boundary bursts**—a client can send 100 requests right before the minute ends and 100 immediately after, yielding nearly **200 requests in a tiny span** despite an advertised 100/min limit.
 
-Đặc biệt cần xem cách triển khai **TTL, reset và tăng counter nguyên tử**. Đọc giá trị rồi ghi lại theo hai lệnh tách rời dễ dẫn đến race condition ở nhiều worker.
+Pay close attention to **TTL, reset, and atomic counter increments**. Reading and writing back in two separate commands causes race conditions across workers.
 
-### 6.2. Sliding window log
+### 6.2. Sliding Window Log
 
-**Sliding window log** giữ timestamp của những request được tính trong khoảng trượt dài W giây. Khi request mới tới, xóa timestamp quá cũ, đếm các request còn thuộc khoảng, rồi quyết định allow/reject.
+**Sliding window log** stores timestamps of counted requests over a rolling W-second window. When a new request arrives, expired timestamps are pruned, remaining entries counted, and allow/reject decided.
 
 ~~~text
-Policy: tối đa 3 request trong 10 giây
+Policy: max 3 requests in 10 seconds
 
 t =  0s: request A -> allow
 t =  2s: request B -> allow
 t =  4s: request C -> allow
 t =  5s: request D -> reject
-t = 11s: request E -> allow (A tại 0s đã ra khỏi cửa sổ)
+t = 11s: request E -> allow (A at 0s aged out of window)
 ~~~
 
-Độ chính xác theo cửa sổ trượt cao hơn fixed window ở ranh giới, nhưng cần giữ **nhiều timestamp**, dọn dữ liệu cũ, và xử lý concurrency/clock một cách nhất quán. Nếu hệ thống có hàng triệu user và mỗi user rất nhiều request, lưu log từng request có thể tốn bộ nhớ và thao tác store.
+Boundary accuracy beats fixed windows, yet it requires storing **many timestamps**, pruning old entries, and handling concurrency/clocks consistently. With millions of high-volume users, per-request timestamp logs consume substantial memory and store ops.
 
-### 6.3. Sliding window counter (xấp xỉ)
+### 6.3. Sliding Window Counter (Approximation)
 
-Một lựa chọn khác lưu counter cho window hiện tại và window trước, rồi tính **phần đóng góp ước lượng** từ window trước dựa trên vị trí thời gian hiện tại. Nó thường rẻ hơn log từng request nhưng không chính xác tuyệt đối khi lượng request phân bố không đều trong window.
+Another option tracks counters for the current and previous windows, calculating an **estimated weighted contribution** from the prior window based on elapsed fraction of the current window. It is cheaper than logging every request, though approximate when traffic inside the window is uneven.
 
 ~~~text
-Ước lượng điển hình:
+Typical approximation:
   weighted_count =
       current_window_count
     + previous_window_count * remaining_fraction_of_previous_window
 
-Ví dụ:
+Example:
   previous = 80 requests
   current  = 10 requests
-  đã đi qua 25% cửa sổ hiện tại
-  weighted_count = 10 + 80 * 0,75 = 70 requests
+  25% into current window
+  weighted_count = 10 + 80 * 0.75 = 70 requests
 ~~~
 
-Đây là công thức **xấp xỉ**, giả định kiểu phân bổ của sự kiện trong window trước khi tính tỷ trọng; không được coi nó giống sliding log chính xác. Khi cần bảo vệ ngân sách đắt đỏ hoặc quy định cứng, phải đánh giá tác động của sai số.
+This is an **approximation** assuming uniform distribution in the prior window; do not equate it with an exact sliding log. When guarding costly budgets or hard compliance caps, evaluate the impact of approximation error.
 
-### 6.4. Token bucket
+### 6.4. Token Bucket
 
-**Token bucket** lưu một lượng token tối đa là **capacity C**. Token được thêm theo tốc độ **r token/giây**, tối đa bằng C. Mỗi request tiêu thụ **cost** token; request được cho qua nếu có đủ token và bị từ chối hoặc chờ nếu không đủ.
+A **token bucket** holds up to **capacity `C`** tokens. Tokens refill at rate **`r` tokens/second**, capped at `C`. Each request consumes **`cost`** tokens; it passes if enough tokens exist and is rejected or delayed otherwise.
 
-Mô hình cập nhật:
+Update model:
 
 ~~~text
 tokens_before = min(
@@ -307,163 +307,163 @@ if tokens_before >= request_cost:
     ALLOW
 else:
     tokens_after = tokens_before
-    REJECT hoặc DELAY theo policy
+    REJECT or DELAY per policy
 ~~~
 
-**Ví dụ:** capacity = **20 token**, refill = **5 token/giây**, cost = **1 token/request**. Bucket đầy ở thời điểm bắt đầu:
+**Example:** capacity = **20 tokens**, refill = **5 tokens/second**, cost = **1 token/request**. Bucket starts full:
 
-| Thời điểm | Hành vi | Số token |
-| --- | --- | --- |
-| 0 giây | Bắt đầu ở capacity | 20 |
-| 0 giây | 18 request đến gần như cùng lúc, đều được cho phép | 2 còn lại |
-| 3 giây | Sau 3 giây không có request, refill 15 token | 17 |
-| 3 giây | 19 request mới đến gần như cùng lúc | **17 allow, 2 reject** |
-| 4 giây | Nếu không có request khác, refill 5 token | 5 |
+| Time | Event | Token Count |
+|---|---|---|
+| 0s | Starts at capacity | 20 |
+| 0s | 18 near-simultaneous requests arrive, all allowed | 2 left |
+| 3s | After 3s idle, refills 15 tokens | 17 |
+| 3s | 19 new near-simultaneous requests arrive | **17 allowed, 2 rejected** |
+| 4s | After 1s idle, refills 5 tokens | 5 |
 
-**Ý nghĩa:** client có thể gửi burst tối đa theo lượng token đã tích lũy; về lâu dài tốc độ trung bình bị điều tiết về khoảng refill rate. **Capacity 20 không đồng nghĩa 20 requests/giây**, và **refill 5/s không đồng nghĩa luôn cho phép đúng 5 request trong từng giây đồng hồ**.
+**Meaning:** clients can burst up to accumulated tokens; over the long run, average rate converges toward the refill rate. **Capacity 20 does not mean 20 requests/second**, and **refill 5/s does not guarantee exactly 5 requests in every clock second**.
 
-Với request có **cost khác nhau**, token bucket có thể kiểm soát công bằng theo tài nguyên thay vì đếm mọi operation bằng một đơn vị.
+With variable **request costs**, token buckets enforce resource fairness instead of counting every operation identically.
 
-### 6.5. Leaky bucket và hàng đợi
+### 6.5. Leaky Bucket and Queuing
 
-Mô hình **leaky bucket** thường được dùng để làm phẳng dòng request ra với một tốc độ xử lý ổn định; dữ liệu mới đến có thể vào một **hàng đợi hữu hạn** và bị từ chối khi quá dung lượng. Một số tài liệu hoặc sản phẩm dùng tên leaky bucket cho biến thể cơ chế đo tải, vì vậy luôn kiểm tra semantics thật của nền tảng.
+A **leaky bucket** model is commonly used to smooth outgoing request execution to a steady rate; incoming requests can enter a **bounded queue** and get rejected when full. Some docs or products use "leaky bucket" for metering variants, so always verify your platform's exact semantics.
 
 ~~~text
-Input:  10 requests đến cùng lúc
-Output target: 2 requests/giây
-Queue capacity: 8 requests (minh họa)
+Input:  10 requests arrive together
+Output target: 2 requests/second
+Queue capacity: 8 requests (illustrative)
 
-Request được nhận có thể phải chờ.
-Request mới khi hàng đợi đầy bị reject theo policy.
+Accepted requests may wait.
+New requests when queue is full are rejected per policy.
 ~~~
 
-**Rủi ro:** không có hàng đợi miễn phí. Đợi quá lâu làm tăng latency, tốn RAM/connection và có thể vượt deadline ở client. Nếu mục tiêu là phản hồi nhanh cho API tương tác, **trả 429 có Retry-After phù hợp** đôi khi tốt hơn kéo dài hàng đợi không có kiểm soát.
+**Risk:** queues are never free. Long waits inflate latency, consume RAM/connections, and can miss client deadlines. For interactive APIs, **fast rejection with 429 and an appropriate `Retry-After`** is often healthier than unbounded queuing.
 
-### 6.6. GCRA và các biến thể
+### 6.6. GCRA and Variants
 
-Một số hệ thống dùng **Generic Cell Rate Algorithm (GCRA)** hoặc cơ chế tương đương để theo dõi thời điểm request tiếp theo được phép theo **virtual scheduling time**. Có thể biểu diễn hạn mức mà không lưu log của từng request. Việc hỗ trợ burst và phép tính có thể tương đương một số chính sách token bucket khi tham số được chọn đúng, nhưng triển khai khác nhau.
+Some systems use **Generic Cell Rate Algorithm (GCRA)** or equivalents to track when the next request is allowed via **virtual scheduling time**. This represents limits without storing per-request logs. Burst support and math can match certain token-bucket policies when parameters align, though implementations vary.
 
-**Không cần tự viết GCRA từ đầu** nếu gateway/store đã cung cấp thuật toán được kiểm thử. Điều quan trọng đối với kiến trúc là biết **burst semantics, atomicity, thời gian, bộ nhớ và hành vi khi store lỗi**.
+**There is no need to implement GCRA from scratch** if your gateway/store provides a battle-tested limiter. What matters architecturally is understanding **burst semantics, atomicity, timing, memory, and store-failure behavior**.
 
-### 6.7. So sánh và lựa chọn
+### 6.7. Comparison and Selection
 
-| Thuật toán | Có burst? | Trạng thái lưu | Điểm mạnh | Điểm yếu |
-| --- | --- | --- | --- | --- |
-| **Fixed window** | Có thể burst ở ranh giới | Counter/window | Đơn giản, dễ phân tán | Độ dồn tại boundary |
-| **Sliding log** | Theo giới hạn window | Timestamp từng event | Chính xác theo cửa sổ trượt | Tốn bộ nhớ và thao tác |
-| **Sliding counter** | Điều tiết xấp xỉ | Hai hoặc vài counters | Giảm tài nguyên so sliding log | Có sai số |
-| **Token bucket** | Có, theo capacity | Tokens + last update | Linh hoạt burst và weighted cost | Cần đồng bộ state/clock |
-| **Leaky bucket / queue** | Đầu ra thường được làm phẳng | Queue hoặc virtual state | Chống tăng tốc đột ngột vào backend | Dễ tăng latency/queue nếu cấu hình sai |
-| **GCRA** | Theo tolerance | Virtual time/state | Nhẹ trạng thái, phù hợp một số quota | Tham số ít trực quan với người vận hành |
+| Algorithm | Allows Bursts? | Stored State | Strengths | Weaknesses |
+|---|---|---|---|---|
+| **Fixed window** | Can burst at boundaries | Counter/window | Simple, easy to distribute | Boundary spikes |
+| **Sliding log** | Bounded across rolling window | Per-event timestamps | Exact rolling-window enforcement | Memory and operation overhead |
+| **Sliding counter** | Approximate smoothing | Two or a few counters | Lighter than sliding log | Approximation error |
+| **Token bucket** | Yes, up to capacity | Tokens + last update | Flexible bursts and weighted cost | Requires state/clock sync |
+| **Leaky bucket / queue** | Output rate smoothed | Queue or virtual state | Protects backend from spikes | Can add latency/queuing if misconfigured |
+| **GCRA** | Within tolerance | Virtual time/state | Lightweight state for some quotas | Parameters less intuitive for operators |
 
-**Không tự đồng nhất hai cấu hình có cùng “100/min”**: fixed window, sliding window và token bucket có thể tạo trải nghiệm và số request được phép khác nhau khi client gửi burst.
+**Never assume two configs reading "100/min" behave identically**: fixed window, sliding window, and token bucket yield different experiences and request counts under bursts.
 
-## 7. Hierarchical rate limiting và công bằng theo ngân sách
+## 7. Hierarchical Rate Limiting and Budget Fairness
 
-### 7.1. Kết hợp các tầng giới hạn
+### 7.1. Combining Limit Tiers
 
-Một API đa tenant có thể yêu cầu request đi qua các ngân sách:
+A multi-tenant API may require requests to clear stacked budgets:
 
 ~~~mermaid
 flowchart LR
-    REQ["Request đã xác thực"] --> G{"Global service budget"}
-    G -->|Đủ| T{"Tenant budget"}
-    G -->|Hết| X["Reject / shed load"]
-    T -->|Đủ| U{"User hoặc API-key budget"}
-    T -->|Hết| X
-    U -->|Đủ| O{"Operation cost / concurrency"}
-    U -->|Hết| X
-    O -->|Đủ| A["Backend thực thi"]
-    O -->|Hết| X
+    REQ["Authenticated request"] --> G{"Global service budget"}
+    G -->|Sufficient| T{"Tenant budget"}
+    G -->|Exhausted| X["Reject / shed load"]
+    T -->|Sufficient| U{"User or API-key budget"}
+    T -->|Exhausted| X
+    U -->|Sufficient| O{"Operation cost / concurrency"}
+    U -->|Exhausted| X
+    O -->|Sufficient| A["Backend executes"]
+    O -->|Exhausted| X
 ~~~
 
-Ví dụ **không phải ngưỡng production**:
+Example (**not production thresholds**):
 
-| Budget | Giới hạn minh họa | Mục tiêu |
-| --- | --- | --- |
-| Toàn dịch vụ | 20.000 đơn vị cost/giây | Tránh vượt năng lực hạ tầng |
-| Tenant A | 1.000 đơn vị cost/phút | Cân bằng giữa tenant |
-| User trong tenant A | 120 request/phút | Ngăn một user chiếm quota tenant |
-| API key cụ thể | 60 request/phút | Chặn app lỗi hoặc token bị lộ |
-| /reports/export | 2 tác vụ đồng thời/user | Giữ worker/DB ổn định |
+| Budget | Illustrative Limit | Goal |
+|---|---|---|
+| Global service | 20,000 cost units/sec | Avoid exceeding infrastructure capacity |
+| Tenant A | 1,000 cost units/min | Balance across tenants |
+| User in Tenant A | 120 requests/min | Stop one user from starving the tenant quota |
+| Specific API key | 60 requests/min | Curb a buggy app or leaked token |
+| `/reports/export` | 2 concurrent tasks/user | Keep workers/DB stable |
 
-Một request chỉ được phép nếu **tất cả budget bắt buộc** còn khả dụng và được trừ theo chính sách. Những hạn mức có đơn vị khác nhau phải được đánh giá riêng; không lấy **request/minute** cộng trực tiếp với **cost/second**.
+A request passes only if **all required budgets** have remaining capacity and deduct per policy. Budgets using different units must be evaluated independently; never add **requests/minute** directly to **cost/second**.
 
-### 7.2. Atomicity khi trừ nhiều ngân sách
+### 7.2. Atomicity Across Multiple Budgets
 
-Giả sử request còn 1 token ở budget user nhưng tenant đã hết. Nếu hệ thống **trừ token user trước** rồi phát hiện tenant hết và trả 429, client có thể mất quota user mà request chưa thực thi. Tùy chính sách, điều này có thể bị xem là không công bằng.
+Suppose 1 token remains in the user budget while the tenant budget is empty. If the system **deducts the user token first**, discovers the tenant is empty, and returns 429, the client loses user quota on an unexecuted request. Depending on policy, that can be considered unfair.
 
-Các hướng thiết kế:
+Design options:
 
-1. Kiểm tra và trừ **nguyên tử trong một operation** nếu cùng store/phạm vi hỗ trợ.
-2. Dùng **reserve/commit/cancel** với timeout/rollback có kiểm soát nếu chi phí thực tế chỉ biết sau xử lý.
-3. Chấp nhận tính phí cho **attempt** theo hợp đồng rõ ràng với các endpoint bảo vệ chống lạm dụng.
-4. Nếu kiểm tra nhiều vùng/cluster, xác định mức **xấp xỉ có chủ ý** và trần an toàn thay vì tuyên bố tuyệt đối.
+1. Check and deduct **atomically in one operation** if hosted in the same store/scope.
+2. Use **reserve/commit/cancel** with bounded timeouts/rollback when actual cost is known only post-execution.
+3. Explicitly charge per **attempt** under clear contract terms for anti-abuse endpoints.
+4. Across multiple regions/clusters, define **intentional approximation tolerances** and safety ceilings instead of claiming strict perfection.
 
-Không giải quyết bằng thao tác **GET rồi SET** trên shared counter khi nhiều instance cùng ghi; có thể xảy ra race condition, vượt quota hoặc trừ nhiều lần.
+Never implement shared counters with separate **`GET` then `SET`** commands across concurrent instances; race conditions will allow overshoots or double deductions.
 
-### 7.3. Charge on attempt hay charge on success?
+### 7.3. Charge on Attempt or Charge on Success?
 
-| Chiến lược | Lợi ích | Vấn đề cần giải quyết |
-| --- | --- | --- |
-| **Tính phí ngay lúc nhận request** | Bảo vệ trước khi backend tốn tài nguyên | Request bị 401/403/5xx có thể vẫn tiêu quota |
-| **Tính phí sau xác thực** | Phân phối theo verified identity | Chi phí xử lý auth trước limit có thể cao |
-| **Tính phí sau khi xử lý thành công** | Gần quota tiêu thụ nghiệp vụ | Request thất bại vẫn có thể tiêu tốn CPU/DB |
-| **Reserve cost trước, settle sau** | Hỗ trợ operation cost khác nhau | Cần reconciliation, idempotency và timeout |
+| Strategy | Benefit | Trade-off to Address |
+|---|---|---|
+| **Charge immediately on receipt** | Protects before backend spends resources | 401/403/5xx requests may consume quota |
+| **Charge after auth** | Attributes to verified identity | Pre-limit auth work can still be costly |
+| **Charge after success** | Aligns closely with billable consumption | Failed requests still burn CPU/DB |
+| **Reserve upfront, settle after** | Supports variable operation costs | Needs reconciliation, idempotency, timeouts |
 
-Trong thực tế có thể dùng **hai budget**: guard theo số attempts ở edge/auth và quota nghiệp vụ cho operations đã được xác thực. Cần công bố quy tắc tính phí cho khách hàng khi quota là thành phần hợp đồng.
+In practice, **two budgets** can coexist: an attempt-based guard at edge/auth and a business quota for verified operations. Publish charging rules clearly when quotas are contractual.
 
-## 8. Weighted-cost limiting: Một request không phải lúc nào cũng bằng một request
+## 8. Weighted-Cost Limiting: Not All Requests Are Equal
 
-Một API trả danh sách 10 phần tử có chi phí khác API xuất 100.000 dòng dữ liệu. GraphQL cũng có thể có query ngắn về số byte nhưng yêu cầu thực hiện nhiều nested operations. Đếm mọi request bằng **1** có thể không phản ánh chi phí.
+An API returning 10 items costs far less than one exporting 100,000 rows. Likewise, a GraphQL query can be tiny in bytes yet trigger deep nested operations. Counting every request as **1** can miss real cost.
 
-### 8.1. Ví dụ weight theo operation
+### 8.1. Example Weights by Operation
 
-| Operation | Cost minh họa | Điều kiện bổ sung |
-| --- | --- | --- |
-| GET /health | 1 | Monitor được phép, health checks không phụ thuộc auth phức tạp |
-| GET /items?pageSize=20 | 1 | Giới hạn pageSize tối đa |
-| GET /items?pageSize=200 | 5 | Hạn chế số trang và DB scan |
-| POST /search/complex | 10 | Complexity budget, timeout |
-| POST /reports/export | 25 | Queue/concurrency và quota export |
-| POST /upload | Tùy MiB hoặc object size | Per-file, total body và storage quota |
+| Operation | Illustrative Cost | Additional Conditions |
+|---|---|---|
+| `GET /health` | 1 | Approved monitors; health checks independent of complex auth |
+| `GET /items?pageSize=20` | 1 | Cap max `pageSize` |
+| `GET /items?pageSize=200` | 5 | Bound pagination and DB scans |
+| `POST /search/complex` | 10 | Complexity budget, timeout |
+| `POST /reports/export` | 25 | Queue/concurrency and export quota |
+| `POST /upload` | Based on MiB or object size | Per-file, total body, and storage quotas |
 
-Các weight này chỉ để **luyện tư duy thiết kế**, không phải công thức chuẩn. Chi phí thực tế có thể dựa trên query plan, độ sâu GraphQL, số dòng trả về, CPU time, external API calls hoặc giới hạn hợp đồng.
+These weights are **design-thinking exercises**, not standard formulas. Real costs may derive from query plans, GraphQL depth, rows returned, CPU time, external API calls, or contract tiers.
 
-### 8.2. Ví dụ tính ngân sách
+### 8.2. Budget Calculation Example
 
-Tenant có **100 cost units/phút**, user A thực hiện:
+A tenant has **100 cost units/minute**; User A executes:
 
 ~~~text
-20 lần GET /items?pageSize=20  ×  1 =  20 units
- 5 lần GET /items?pageSize=200 ×  5 =  25 units
- 3 lần POST /search/complex  × 10 =  30 units
+20x GET /items?pageSize=20  x  1 =  20 units
+ 5x GET /items?pageSize=200 x  5 =  25 units
+ 3x POST /search/complex    x 10 =  30 units
                                    ---------
-Tổng đã dùng =                         75 units
-Ngân sách còn =                        25 units
+Total used =                        75 units
+Remaining budget =                  25 units
 ~~~
 
-Nếu một yêu cầu export tốn 25 units đến tiếp thì có thể được chấp nhận theo policy; một export thứ hai ngay sau đó sẽ vượt quota nếu không có refill/reconciliation. **Số requests đã gửi là 28**, nhưng chi phí được tính là **75 units**.
+If an export request costing 25 units arrives next, it can be accepted per policy; a second export immediately after would exceed the quota without refill/reconciliation. **Request count is 28**, yet consumed cost is **75 units**.
 
-### 8.3. Complexity cap khác weighted budget
+### 8.3. Complexity Caps Differ from Weighted Budgets
 
-Ngay cả khi tenant còn nhiều quota, một GraphQL query hoặc SQL filter có độ phức tạp cực lớn vẫn cần **per-request maximum cost/depth/rows/time** để bảo vệ backend. Token bucket theo average cost không thay thế **hard per-operation limit**.
+Even when a tenant has ample remaining quota, an extremely complex GraphQL query or SQL filter still needs **per-request maximum cost/depth/row/time caps** to protect the backend. An average-cost token bucket does not replace **hard per-operation limits**.
 
-### 8.4. Pagination, batch và streaming
+### 8.4. Pagination, Batching, and Streaming
 
-- **Pagination:** giới hạn pageSize, tránh client dùng một request lấy khối dữ liệu vô hạn.
-- **Batch API:** đếm cost theo số phần tử hoặc tác vụ, không để batch 1.000 items tính như một request đơn giản.
-- **Long-running export:** dùng queue/concurrency và quota theo job; một HTTP request trả 202 không có nghĩa chi phí backend đã kết thúc.
-- **gRPC streaming/WebSocket:** giới hạn messages/bytes/operations trên luồng, số connections và thời gian; mỗi connection có thể chở rất nhiều tác vụ.
-- **Retries:** quyết định request retry có tính thêm quota hay được miễn theo idempotency/contract, tránh vừa bị 429 vừa tạo retry storm.
+- **Pagination:** cap `pageSize` so clients cannot fetch unbounded datasets in one request.
+- **Batch APIs:** charge cost per item or task rather than treating a 1,000-item batch as a single request.
+- **Long-running exports:** apply queue/concurrency and per-job quotas; returning HTTP 202 does not end backend cost.
+- **gRPC streaming/WebSockets:** cap messages/bytes/operations per stream, connection counts, and duration; one connection can carry huge workloads.
+- **Retries:** decide whether retries consume quota or are exempted under idempotency/contract rules so 429s do not trigger retry storms.
 
-## 9. HTTP 429 Too Many Requests và hành vi client
+## 9. HTTP `429 Too Many Requests` and Client Behavior
 
-### 9.1. Khi nào dùng 429?
+### 9.1. When to Use `429`
 
-**HTTP 429 Too Many Requests** chỉ ra client đang gửi quá nhiều requests trong khoảng thời gian hoặc theo chính sách áp dụng. Đây là mã HTTP quen thuộc cho việc một request bị rate limiting từ chối. Các trường hợp **không xác thực** hoặc **không đủ quyền** vẫn cần xử lý bằng **401/403** theo semantics riêng, dù hệ thống có thể áp rate limit để giảm chi phí.
+**HTTP `429 Too Many Requests`** signals that the client sent too many requests in a given time or under active policy. It is the standard HTTP status for rate-limit rejections. **Unauthenticated** or **unauthorized** requests should still use **401/403** per their semantics, though systems may apply pre-auth rate limits to shed load.
 
-Một response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -474,68 +474,68 @@ Cache-Control: no-store
 {"error":"rate_limit_exceeded","retry_after_seconds":10}
 ~~~
 
-Ở đây **Retry-After: 10** là số **giây** được gợi ý để client đợi trước khi thử lại, không phải thông báo chắc chắn lần thử kế tiếp sẽ được cấp quyền. Retry-After cũng có dạng **HTTP-date** theo semantics HTTP. Với các ngân sách chia sẻ, cửa sổ động và cạnh tranh giữa request, kết quả tại thời điểm thử lại vẫn có thể là 429.
+Here **`Retry-After: 10`** advises waiting **10 seconds** before retrying; it is not a guarantee the next attempt will succeed. `Retry-After` can also use an **HTTP-date** per HTTP semantics. With shared budgets, sliding windows, and concurrent callers, a retry at that time can still hit 429.
 
-### 9.2. RateLimit fields và hợp đồng API
+### 9.2. `RateLimit` Fields and API Contracts
 
-Một số sản phẩm hỗ trợ các trường **RateLimit** để truyền thông tin policy/budget, nhưng tên trường và cách diễn giải cần theo chuẩn/profile **được nền tảng thực tế hỗ trợ**; không trộn các biến thể header cũ và mới rồi giả định client hiểu đúng.
+Some products support **`RateLimit`** response fields conveying policy/budget metadata, yet field names and interpretation must follow the standard/profile **actually supported by your platform**; never mix legacy and newer header variants assuming clients interpret them accurately.
 
-Hợp đồng API nên làm rõ:
+API contracts should clarify:
 
-- Đơn vị giới hạn (requests hoặc cost units).
-- Scope của quota (user, key, tenant, route), ở mức đủ để client sử dụng đúng mà không lộ thông tin nội bộ.
-- Cách tính reset hoặc refill, và thời điểm nên thử lại.
-- Các trường hợp ưu tiên dùng Retry-After và xử lý 429.
-- Các giới hạn không được công khai vì lý do chống lạm dụng, nếu có.
+- Limit units (requests or cost units).
+- Quota scope (user, key, tenant, route), with enough detail for proper client use without exposing internals.
+- Reset or refill calculation, and when clients should retry.
+- Priority of `Retry-After` and 429 handling.
+- Which anti-abuse limits remain undisclosed, if any.
 
-**Đừng công bố raw API key, tenant secret, ID nhạy cảm hoặc thông tin chi tiết về rule phòng vệ** trong response. Không tự khẳng định một trường Remaining bằng 0 luôn đồng nghĩa tất cả request của client bị chặn vì có thể tồn tại nhiều bucket/operation với cost khác nhau.
+**Never leak raw API keys, tenant secrets, sensitive IDs, or internal defensive rule specifics** in responses. Never assume `Remaining: 0` guarantees all client requests are blocked, since multiple buckets/operations with different costs may apply.
 
-### 9.3. Phân biệt 429, 503 và các lỗi khác
+### 9.3. Distinguishing `429`, `503`, and Other Errors
 
-| Mã hoặc trạng thái | Ngữ nghĩa thường gặp | Hướng xử lý client |
-| --- | --- | --- |
-| **429 Too Many Requests** | Quá hạn mức theo rate/quota policy | Tuân Retry-After/backoff; giảm tốc độ |
-| **503 Service Unavailable** | Server tạm không sẵn sàng/quá tải | Backoff và kiểm tra khả năng retry an toàn |
-| **401 Unauthorized** | Thiếu/không hợp lệ thông tin xác thực theo HTTP semantics | Sửa/quay lại flow xác thực, tránh retry vô hạn |
-| **403 Forbidden** | Không được phép thực hiện | Không đổi tốc độ để vượt authorization |
-| **413 Content Too Large** | Body request vượt giới hạn | Giảm payload hoặc dùng upload flow hợp lệ |
-| **408 / timeout** | Không hoàn thành request kịp | Xem retry policy, idempotency, mạng và server |
-| **gRPC RESOURCE_EXHAUSTED** | Hết quota/tài nguyên theo gRPC status semantics | Dùng backoff/trailer metadata đúng client library |
+| Code or Status | Typical Semantics | Client Handling |
+|---|---|---|
+| **`429 Too Many Requests`** | Exceeded rate/quota policy | Honor `Retry-After`/backoff; slow down |
+| **`503 Service Unavailable`** | Server temporarily unavailable/overloaded | Backoff and check safe retry eligibility |
+| **`401 Unauthorized`** | Missing/invalid auth credentials per HTTP semantics | Fix/re-run auth flow; avoid infinite retries |
+| **`403 Forbidden`** | Unauthorized operation | Do not alter request speed to bypass AuthZ |
+| **`413 Content Too Large`** | Request body exceeds size limit | Shrink payload or use supported upload flow |
+| **`408` / timeout** | Request did not complete in time | Check retry policy, idempotency, network, server |
+| **gRPC `RESOURCE_EXHAUSTED`** | Quota/resource exhausted per gRPC semantics | Apply backoff/trailer handling per client library |
 
-Không dùng 429 làm cách che mọi lỗi backend: nếu store quota bị lỗi, hành vi **fail-open, fail-closed hoặc local fallback** phải được thiết kế và ghi nhận cụ thể; trả một status nào còn phụ thuộc loại lỗi và hợp đồng dịch vụ.
+Never use 429 to mask arbitrary backend errors: when a quota store fails, **fail-open, fail-closed, or local fallback** must be explicitly designed and logged; the returned status depends on error type and service contract.
 
-### 9.4. Backoff với jitter
+### 9.4. Backoff with Jitter
 
-Khi nhiều client cùng bị rate limit, chúng có thể đồng loạt retry sau đúng một khoảng và tạo **thundering herd**. Client cần cân nhắc:
+When many clients get rate-limited simultaneously, retrying after the exact same delay creates a **thundering herd**. Clients should:
 
-1. Tuân **Retry-After** nếu được cung cấp và phù hợp deadline.
-2. Dùng **exponential backoff có jitter** khi không có hướng dẫn cụ thể.
-3. Đặt **số lần thử tối đa**, tổng timeout/deadline và cơ chế hủy.
-4. Với thao tác gây tác dụng phụ, dùng **idempotency key** hoặc cơ chế tránh chạy trùng được server hỗ trợ.
-5. Không retry vô hạn với 401/403 hay một request payload chắc chắn không hợp lệ.
+1. Honor **`Retry-After`** when present and within deadline.
+2. Use **exponential backoff with jitter** when no explicit guidance is given.
+3. Enforce **max attempts**, overall timeout/deadline, and cancellation.
+4. For side-effecting operations, use server-supported **idempotency keys** or deduplication.
+5. Never retry 401/403 or clearly invalid payloads endlessly.
 
 ~~~text
-Ví dụ backoff cơ bản (minh họa):
-  base = 1 giây, cap = 30 giây
+Basic backoff example (illustrative):
+  base = 1 second, cap = 30 seconds
   delay_cap_n = min(30, 2^n)
   actual_delay = random(0, delay_cap_n)  # full jitter
 
-Client vẫn phải tuân Retry-After và deadline riêng.
+Clients must still obey Retry-After and their own deadlines.
 ~~~
 
-Phép tính minh họa không phải code thư viện production. Không giảm độ trễ bằng cách **tạo nhiều client identities/API keys** để bỏ qua quota theo hợp đồng.
+This illustration is not production library code. Never try to reduce latency by **creating multiple client identities/API keys** to bypass contractual quotas.
 
-### 9.5. Khi nào chờ, khi nào từ chối ngay?
+### 9.5. When to Queue vs. Reject Immediately?
 
-Một gateway có thể **xếp hàng ngắn** các request có độ ưu tiên phù hợp, nhưng phải giới hạn hàng đợi và **tránh giữ kết nối lâu**. Với API tương tác, từ chối nhanh bằng 429 thường dễ kiểm soát hơn khi backend gần quá tải. Với batch jobs, một queue có quota và theo dõi trạng thái có thể hợp lý hơn.
+A gateway can **briefly queue** prioritized requests, provided queue size is bounded and **connections are not held open excessively**. For interactive APIs, failing fast with 429 is usually easier to control near saturation. For batch jobs, bounded queues with quotas and status tracking may fit better.
 
-**Từ chối nhanh không thay thế chống DDoS:** một cuộc tấn công chiếm băng thông upstream vẫn có thể làm nghẽn đường truyền trước khi HTTP gateway trả 429.
+**Failing fast does not replace DDoS protection:** upstream bandwidth floods can still saturate links before HTTP gateways ever emit 429.
 
-## 10. Local và distributed rate limiting
+## 10. Local and Distributed Rate Limiting
 
-### 10.1. Khi API có nhiều instance
+### 10.1. When an API Runs Multiple Instances
 
-Giả sử API gateway có **4 instance**, mỗi instance độc lập cho tối đa **100 requests/phút/user**. Nếu client phân phối đều request tới cả bốn instance và mỗi instance chỉ giữ counter cục bộ, tổng số request có thể được cho phép xấp xỉ **400 requests/phút**, chứ không phải 100/phút cho toàn dịch vụ.
+Suppose an API gateway runs **4 instances**, each independently allowing **100 requests/min/user**. If a client distributes requests across all four instances and counters stay local, roughly **400 requests/min** could pass instead of 100/min service-wide.
 
 ~~~mermaid
 flowchart TD
@@ -544,16 +544,16 @@ flowchart TD
     LB --> G2["Gateway B / local counter"]
     LB --> G3["Gateway C / local counter"]
     LB --> G4["Gateway D / local counter"]
-    G1 -. "Không tự chia sẻ state" .- G2
-    G2 -. "Không tự chia sẻ state" .- G3
-    G3 -. "Không tự chia sẻ state" .- G4
+    G1 -. "Do not share state automatically" .- G2
+    G2 -. "Do not share state automatically" .- G3
+    G3 -. "Do not share state automatically" .- G4
 ~~~
 
-**Local rate limiter** hữu ích để bảo vệ gần nguồn, xử lý tốc độ cao hoặc làm lớp safety khi store chung bị lỗi. Tuy nhiên, nếu hợp đồng là **100 requests cho một user trên toàn cluster**, cần **shared state, consistent sharding hoặc cơ chế cấp phát budget toàn cục**.
+**Local rate limiters** are useful for close-to-source guards, high-speed protection, or fallback safety when shared stores fail. However, if the contract promises **100 requests per user cluster-wide**, you need **shared state, consistent sharding, or global budget allocation**.
 
-### 10.2. Shared counter store
+### 10.2. Shared Counter Store
 
-Một cách triển khai phổ biến là gateway dùng **shared store** hoặc **global rate-limit service**. State logic của một token bucket có thể gồm:
+A common approach uses a **shared store** or **global rate-limit service**. Logical state for a token bucket might look like:
 
 ~~~text
 Key:
@@ -569,15 +569,15 @@ State:
   ttl=...
 ~~~
 
-Đây là ví dụ dữ liệu, không phải schema chuẩn Redis. **Version/namespace** giúp hạn chế nhầm counter khi đổi policy, nhưng cần quản lý TTL, migration và memory growth.
+This is an illustrative data model, not a canonical Redis schema. **Versioning/namespacing** avoids counter collisions during policy updates, while requiring careful TTL, migration, and memory-growth management.
 
-### 10.3. Atomicity và race condition
+### 10.3. Atomicity and Race Conditions
 
-Hai gateway có thể xử lý cùng user **đồng thời**. Nếu đều đọc thấy một token cuối cùng rồi ghi lại, cả hai request có thể được allow và làm vượt hạn mức.
+Two gateways can handle the same user **concurrently**. If both read the final remaining token and write back separately, both requests pass and exceed the limit.
 
-Một triển khai đúng cần operation cập nhật state **nguyên tử** theo khóa hoặc tập khóa liên quan, chẳng hạn atomic script/transaction được datastore hỗ trợ.
+Proper implementations update state **atomically** per key or key group, such as atomic scripts/transactions supported by the datastore.
 
-**Pseudocode token bucket trong một atomic operation:**
+**Pseudocode for an atomic token bucket operation:**
 
 ~~~text
 function check_and_consume(key, now, cost, capacity, refill_rate):
@@ -595,7 +595,7 @@ function check_and_consume(key, now, cost, capacity, refill_rate):
         return REJECT_HARD_COST_LIMIT
 
     if tokens < cost:
-        # refill_rate phải > 0 hoặc có xử lý riêng.
+        # refill_rate must be > 0 or handled separately.
         wait_seconds = (cost - tokens) / refill_rate
         atomic_store.set(key, tokens, last_time, ttl)
         return REJECT(wait_seconds)
@@ -605,78 +605,78 @@ function check_and_consume(key, now, cost, capacity, refill_rate):
     return ALLOW
 ~~~
 
-Đây là **giả mã**, chưa phải chương trình production. Một bản thực tế phải xử lý **refill_rate=0, timestamps lỗi, overflow, TTL, policy version, atomicity của nhiều keys và lỗi kết nối**. Thời gian cần lấy từ nguồn nhất quán với state update; không tin timestamp do client tự gửi.
+This is **pseudocode**, not production software. Real implementations must handle **`refill_rate=0`, invalid timestamps, overflow, TTLs, policy versioning, multi-key atomicity, and connection errors**. Time must come from a source consistent with state updates; never trust client-submitted timestamps.
 
-### 10.4. Redis và TTL
+### 10.4. Redis and TTLs
 
-Nếu dùng Redis hoặc một shared key/value store:
+When using Redis or a shared key/value store:
 
-- Dùng thao tác **nguyên tử** cho kiểm tra và cập nhật budget.
-- Áp **TTL hợp lý** để thu hồi buckets không hoạt động.
-- Theo dõi **hot keys** (global/tenant), latency, memory, eviction và command errors.
-- Với sharding/cluster, kiểm tra giới hạn của **atomic multi-key operations**; các khóa ở những shard khác nhau không tự tạo transaction chung.
-- Không dùng raw API tokens/email nhạy cảm làm tên key hoặc metric label.
-- Có kế hoạch failover và xác minh hành vi khi store unavailable.
+- Use **atomic** operations to check and update budgets.
+- Set **sensible TTLs** to evict idle buckets.
+- Watch **hot keys** (global/tenant), latency, memory, evictions, and command errors.
+- With sharding/clusters, respect limits of **atomic multi-key operations**; keys on different shards do not automatically share transactions.
+- Never use raw API tokens or sensitive emails as key names or metric labels.
+- Have a failover plan and verify behavior when the store is unavailable.
 
-**Một Redis instance trung tâm không tự bảo đảm high availability.** Nếu store được gọi cho mọi request, sự cố tại đây có thể trở thành sự cố của toàn API.
+**A single central Redis instance does not guarantee high availability.** If invoked on every request, an outage there becomes a full API outage.
 
-### 10.5. Quota theo nhiều region
+### 10.5. Multi-Region Quotas
 
-Hệ thống multi-region có thể chọn:
+Multi-region systems may choose:
 
-1. **Regional budgets:** mỗi region cấp một phần quota; ít phụ thuộc cross-region latency nhưng có thể từ chối ở region này khi region khác còn quota.
-2. **Global shared budget:** nhiều region phối hợp để tính chung; gần strict global contract hơn nhưng tăng độ trễ và phụ thuộc hạ tầng liên vùng.
-3. **Budget leasing:** cấp trước một số tokens/quota cho từng region rồi cân đối; tăng khả năng sẵn sàng nhưng có thể có overshoot/underutilization tạm thời.
+1. **Regional budgets:** each region allocates a slice of quota; avoids cross-region latency, though one region may reject while another still has headroom.
+2. **Global shared budget:** regions coordinate a unified pool; closer to strict global contracts, at the cost of cross-region latency and infrastructure coupling.
+3. **Budget leasing:** pre-allocates batches of tokens/quota to regions and reconciles periodically; boosts availability with possible temporary overshoots/underutilization.
 
-Ví dụ quota toàn cầu **1.000 units/phút** được phân **600 cho Region A, 400 cho Region B**. Nếu A đã dùng 600 còn B dùng 50, A có thể reject mặc dù toàn dịch vụ mới tiêu thụ 650. Muốn dùng phần quota còn lại cần cơ chế điều chuyển đủ an toàn.
+For instance, a **1,000 units/min** global quota split **600 for Region A, 400 for Region B** could reject in A after 600 even though B only used 50 (650 total). Shifting unused quota requires safe reallocation mechanisms.
 
-### 10.6. Fail-open, fail-closed và local fallback
+### 10.6. Fail-Open, Fail-Closed, and Local Fallback
 
-Khi shared limiter không sẵn sàng:
+When the shared limiter is unavailable:
 
-| Phương án | Hành vi | Đánh đổi |
-| --- | --- | --- |
-| **Fail-open** | Tạm cho qua dù chưa kiểm tra quota | Bảo vệ availability, tăng rủi ro lạm dụng và chi phí |
-| **Fail-closed** | Tạm từ chối vì không xác minh được ngân sách | Bảo vệ operation nhạy cảm, nguy cơ outage |
-| **Local fallback** | Áp hạn mức riêng tại gateway | Giữ một lớp phòng vệ nhưng có thể vượt strict global quota |
-| **Degraded mode** | Chỉ cho thao tác ưu tiên, giảm quota hoặc tạm hoãn job | Cân bằng availability/tài nguyên, đòi hỏi policy rõ |
+| Approach | Behavior | Trade-off |
+|---|---|---|
+| **Fail-open** | Temporarily allow without quota check | Preserves availability; increases abuse and cost risk |
+| **Fail-closed** | Temporarily reject when budget cannot be verified | Protects sensitive operations; outage risk |
+| **Local fallback** | Enforce per-gateway local limits | Preserves a guard layer, though strict global quota may be exceeded |
+| **Degraded mode** | Allow priority ops only, cut quotas, or defer jobs | Balances availability/resources; requires clear policy |
 
-Không áp một fail policy cho mọi route: **GET công khai**, **gửi OTP trả phí**, **thanh toán** và **thao tác quản trị** có rủi ro khác nhau. Nếu store lỗi, một request được từ chối **không nhất thiết là vì client đã vượt quota**; phải thể hiện đúng nguyên nhân trong telemetry và xử lý theo hợp đồng API.
+Never apply one failure policy to every route: **public GETs**, **paid OTP sends**, **payments**, and **admin actions** carry different risks. If a store error causes rejection, **it is not because the client exceeded its quota**; reflect that accurately in telemetry and API contracts.
 
-### 10.7. Clock skew và counter consistency
+### 10.7. Clock Skew and Counter Consistency
 
-Các limiter có thể tính sai khi:
+Limiters can miscalculate when:
 
-- Đồng hồ gateway/region lệch nhau hoặc client tự gửi timestamp.
-- Counter replication trễ, race condition hoặc store failover làm mất state.
-- Cache eviction khiến bucket được tạo lại ở trạng thái đầy.
-- Chính sách capacity/refill thay đổi trong khi bucket cũ chưa hết TTL.
-- Một request bị retry sau timeout nhưng lần đầu đã trừ quota.
+- Gateway/region clocks drift or client timestamps are trusted.
+- Counter replication lags, race conditions hit, or store failovers lose state.
+- Cache evictions recreate buckets at full capacity.
+- Capacity/refill policies change before old bucket TTLs expire.
+- Timed-out retries double-charge already-deducted quota.
 
-Cần chọn nguồn thời gian được kiểm soát, giới hạn drift, có chính sách đổi version và theo dõi các sự kiện **counter reset, partial reservation, duplicate charge** để vận hành minh bạch.
+Pick a controlled time source, bound drift, version policy changes, and track **`counter reset`, `partial reservation`, and `duplicate charge`** events for transparent operations.
 
-## 11. Ví dụ Nginx: IP-based rate limit tại reverse proxy
+## 11. Nginx Example: IP-Based Rate Limiting at Reverse Proxy
 
-Nginx HTTP module có **limit_req_zone** để khai báo shared memory zone, khóa và rate, cùng **limit_req** để áp chính sách tại ngữ cảnh được hỗ trợ. Ví dụ dưới minh họa **giới hạn theo IP tại một Nginx deployment**, chưa phải per-user/tenant limit dựa trên danh tính đã xác minh.
+The Nginx HTTP module provides **`limit_req_zone`** to declare a shared memory zone, key, and rate, plus **`limit_req`** to apply the policy in supported contexts. The example below illustrates **IP-based limiting on one Nginx deployment**—not verified-identity per-user/tenant limiting.
 
-### 11.1. Cấu hình lab
+### 11.1. Lab Configuration
 
 ~~~nginx
-# Ví dụ dùng trong nginx.conf có context http.
-# Backend lab chạy loopback 127.0.0.1:8080.
+# Example for nginx.conf inside http context.
+# Lab backend runs on loopback 127.0.0.1:8080.
 http {
     upstream lab_api {
         server 127.0.0.1:8080;
     }
 
-    # Một bucket cho mỗi địa chỉ nguồn mà Nginx xác định.
+    # One bucket per source address identified by Nginx.
     limit_req_zone $binary_remote_addr zone=api_per_ip:10m rate=10r/s;
 
     server {
         listen 127.0.0.1:8088;
         server_name api.lab.example;
 
-        # Mặc định limit_req dùng 503; minh họa đổi thành 429.
+        # By default limit_req uses 503; illustrating override to 429.
         limit_req_status 429;
 
         location /api/ {
@@ -687,88 +687,88 @@ http {
 }
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-- **$binary_remote_addr** là địa chỉ peer theo semantics Nginx. Nếu Nginx ở sau CDN/LB, đây có thể là IP của proxy trước, không phải client cuối.
-- **zone=api_per_ip:10m** là tên/dung lượng shared memory state, **không phải giới hạn 10 MiB request body**.
-- **rate=10r/s** là tốc độ xử lý/ghi nhận theo thuật toán leaky bucket của module; không phải fixed window “10 request ở đầu mỗi giây”.
-- **burst=20 nodelay** cho phép burst vượt tốc độ nền được xử lý không trì hoãn trong giới hạn được cấu hình; vượt nữa có thể bị reject.
-- **limit_req_status 429** đổi HTTP status từ chối của module theo ngữ cảnh đang áp dụng.
+- **`$binary_remote_addr`** is the peer address per Nginx semantics. Behind a CDN/LB, this may be the upstream proxy's IP rather than the end client's.
+- **`zone=api_per_ip:10m`** names and sizes the shared memory state—**not a 10 MiB request body limit**.
+- **`rate=10r/s`** is the processing/admission rate under the module's leaky-bucket algorithm—not a fixed window allowing "10 requests at the start of every second."
+- **`burst=20 nodelay`** allows bursts above the base rate to be served without artificial delay within the configured burst slot; exceeding it can trigger rejection.
+- **`limit_req_status 429`** changes the module's rejection HTTP status in the active context.
 
-Không coi đây là cấu hình production. Nó chưa có **TLS, verified identity, bảo vệ endpoint login, quan sát phân tán, authz, WAF, header handling và high availability**.
+Do not treat this as production configuration. It lacks **TLS, verified identity, login endpoint protections, distributed observability, AuthZ, WAF, header handling, and high availability**.
 
-### 11.2. Nginx ở sau CDN và rủi ro XFF
+### 11.2. Nginx Behind a CDN and XFF Risks
 
-Nếu CDN chuyển mọi traffic qua một vài IP edge, limiter theo remote_addr có thể khiến khách dùng chung bucket. Có thể cấu hình **real IP module** để lấy IP client từ metadata đã được ingress tin cậy, nhưng chỉ khi:
+If a CDN routes all traffic through a handful of edge IPs, limiting on `remote_addr` lumps customers into shared buckets. You can configure the **real IP module** to extract client IPs from trusted ingress metadata, but only when:
 
-1. Có danh sách **trusted proxy addresses/networks** chính xác.
-2. Edge xóa/ghi đè header nguồn từ client và quản trị chain đúng cách.
-3. Backend không thể bị gọi trực tiếp bằng đường đi bỏ qua CDN.
-4. Mọi proxy hop xử lý IPv4/IPv6 nhất quán.
+1. An exact list of **trusted proxy addresses/networks** is configured.
+2. The edge strips/overwrites client-sent source headers and manages the chain properly.
+3. Backends cannot be reached directly via paths bypassing the CDN.
+4. Every proxy hop handles IPv4/IPv6 consistently.
 
-**Ví dụ không an toàn — không triển khai:**
+**Unsafe example — do not deploy:**
 
 ~~~nginx
-# X-Forwarded-For có thể do client tự chọn nếu không được chuẩn hóa.
-# Không dùng raw header như security identity.
+# X-Forwarded-For can be chosen arbitrarily by clients if unnormalized.
+# Never use raw headers as security identity.
 limit_req_zone $http_x_forwarded_for zone=unsafe:10m rate=10r/s;
 ~~~
 
-Nếu client thay header trên mỗi request, hệ thống có thể tạo hàng nghìn buckets hoặc tránh giới hạn theo nguồn. Vấn đề không phải bản thân header XFF xấu mà là **tin dữ liệu từ bên ngoài ranh giới bảo vệ**.
+If a client varies the header on each request, the system can create thousands of buckets or evade source limits. The issue is not XFF itself, but **trusting data from outside the protection boundary**.
 
-### 11.3. Nginx local khác global limit
+### 11.3. Local Nginx Limits Differ from Global Limits
 
-Shared memory zone thường chia sẻ giữa các **worker trên cùng một Nginx instance**, không tự đồng bộ giữa nhiều gateway hosts. Nếu có ba ingress replicas, một rule giống nhau trên ba máy **không đồng nghĩa** strict global quota.
+Shared memory zones generally share state across **workers on a single Nginx instance**, without syncing across multiple gateway hosts. With three ingress replicas, identical rules on three machines **do not equal** a strict global quota.
 
-Để giới hạn theo **user/client/tenant đã xác thực** và shared state, cần cơ chế ở **API gateway/auth middleware/global limiter** phù hợp. Không lấy một user ID thô do Internet client tự gửi rồi đặt làm key trong limit_req_zone.
+To enforce limits by **authenticated user/client/tenant** with shared state, use an appropriate **API gateway/auth middleware/global limiter**. Never take a raw user ID sent by an Internet client as the key in `limit_req_zone`.
 
-### 11.4. Validation khi triển khai
+### 11.4. Validation Before Rollout
 
-Trong lab có Nginx và quyền đọc cấu hình:
+In a lab with Nginx and read permissions:
 
 ~~~bash
-# Chỉ kiểm tra cú pháp và tham chiếu cấu hình.
+# Validates syntax and config references only.
 nginx -t
 ~~~
 
-**nginx -t thành công chưa chứng minh rate limit hoạt động đúng.** Cần gửi các request thử nghiệm có kiểm soát, xem status/log, kiểm tra location match, tải cục bộ, đường proxy thật, trạng thái reload và hành vi trên các replicas.
+**`nginx -t` succeeding does not prove rate limits work as intended.** Send controlled test requests, check statuses/logs, verify location matching, local load, real proxy paths, reload state, and multi-replica behavior.
 
-## 12. Policy mẫu cho API nhiều tenant
+## 12. Sample Policy for a Multi-Tenant API
 
-Bảng dưới là **con số luyện tập**, không phải khuyến nghị cố định cho production.
+Values below are **practice figures**, not fixed production recommendations.
 
-| Route / nghiệp vụ | Khóa primary | Budget minh họa | Kiểm soát bổ sung |
-| --- | --- | --- | --- |
-| **GET /public/catalog** | Verified client IP trước auth | 120 requests/phút/IP | Edge global, cache, response-size limit |
-| **POST /auth/login** | IP/source + account được yêu cầu | 10 attempts/phút/source cùng ngưỡng bảo vệ account | Chống enumeration, MFA, theo dõi spraying |
-| **POST /auth/send-otp** | Account/session theo policy | 3 sends/10 phút/account | Chi phí SMS, anti-abuse, khôi phục hợp lệ |
-| **GET /api/products** | Verified user + tenant | 100 requests/phút/user | Tenant aggregate và pagination |
-| **POST /api/orders** | User + tenant + operation | 30 operations/phút/user | Authz, idempotency, giao dịch |
-| **POST /api/search** | Tenant + weighted cost | 500 units/phút/tenant | Query depth/rows/timeout |
-| **POST /api/reports/export** | Tenant + user | 2 jobs đồng thời/user | Queue, job timeout, quota |
-| **Service-to-service inventory API** | Verified workload identity | Theo hợp đồng của service | mTLS, retry budget, safety cap |
+| Route / Operation | Primary Key | Illustrative Budget | Additional Controls |
+|---|---|---|---|
+| **`GET /public/catalog`** | Verified client IP pre-auth | 120 requests/min/IP | Global edge, caching, response-size limit |
+| **`POST /auth/login`** | IP/source + requested account | 10 attempts/min/source plus account guard | Anti-enumeration, MFA, spraying detection |
+| **`POST /auth/send-otp`** | Account/session per policy | 3 sends/10 min/account | SMS cost guard, anti-abuse, safe recovery |
+| **`GET /api/products`** | Verified user + tenant | 100 requests/min/user | Tenant aggregate and pagination |
+| **`POST /api/orders`** | User + tenant + operation | 30 operations/min/user | AuthZ, idempotency, transaction safety |
+| **`POST /api/search`** | Tenant + weighted cost | 500 units/min/tenant | Query depth/rows/timeout caps |
+| **`POST /api/reports/export`** | Tenant + user | 2 concurrent jobs/user | Queue, job timeout, quota |
+| **Service-to-service inventory API** | Verified workload identity | Per service contract | mTLS, retry budget, safety cap |
 
-### 12.1. Login và rủi ro khóa tài khoản hộ người khác
+### 12.1. Login and Account Lockout Abuse Risk
 
-Nếu policy **hard-lock account sau 5 lần sai** mà bất cứ người nào cũng có thể gửi username, một tác nhân xấu có thể cố ý khiến người dùng hợp lệ bị khóa. Rate limiting bảo vệ auth nhưng cũng có thể tạo **denial of service theo tài khoản** nếu thiết kế thô.
+If a policy **hard-locks an account after 5 failures** while anyone can submit any username, malicious actors can intentionally lock out legitimate users. Rate limiting protects auth, yet crude designs create **per-account denial of service**.
 
-Cần cân nhắc:
+Consider:
 
-1. Giới hạn theo nguồn và phát hiện pattern password spraying **trên nhiều accounts**.
-2. Chậm dần hoặc **risk-based challenges** theo IdP, thay vì khóa cứng vô điều kiện.
-3. Hạn chế tiết lộ account existence từ mã lỗi/thời gian phản hồi.
-4. Xác minh trạng thái MFA, client/device và login context.
-5. Cơ chế khôi phục tài khoản hợp lệ khi người dùng bị chặn oan.
+1. Limiting by source and detecting **multi-account** password spraying patterns.
+2. Progressive delays or **risk-based challenges** via the IdP instead of unconditional hard lockouts.
+3. Avoiding leaking account existence via error codes or response timings.
+4. Checking MFA status, client/device, and login context.
+5. Providing safe account-recovery paths if legitimate users get blocked.
 
-Giới hạn theo account chưa được xác thực phải xử lý **input chuẩn hóa và case folding theo chính sách nhận dạng**, tránh tạo nhiều buckets cho cùng tài khoản hoặc để client chọn khóa tùy ý.
+Unauthenticated per-account limits must apply **canonical input normalization and case folding per identity policy** to avoid creating duplicate buckets for one account or letting clients pick arbitrary keys.
 
-### 12.2. Rotation API key không được nhân quota
+### 12.2. API Key Rotation Must Not Multiply Quotas
 
-Khi một client thay API key, bucket per-key có thể khởi tạo mới. Nếu muốn kiểm soát tổng ngân sách của tích hợp, **client/tenant budget** phải bao phủ cả key cũ và mới trong giai đoạn rotation. Key rotation là thực hành tốt, không phải cách nhận thêm quota ngoài hợp đồng.
+When a client rotates an API key, the per-key bucket may start fresh. To enforce total integration budgets, the **client/tenant budget** must span both old and new keys during rotation overlap. Key rotation is good hygiene, not a loophole for extra contractual quota.
 
-### 12.3. Route canonicalization
+### 12.3. Route Canonicalization
 
-Một API có thể xuất hiện dưới những đường dẫn:
+An API may be reachable via variants:
 
 ~~~text
 /api/v1/orders
@@ -778,84 +778,84 @@ Một API có thể xuất hiện dưới những đường dẫn:
 /api/v1/orders?limit=1000
 ~~~
 
-Đừng tự coi các URL này chắc chắn trùng hoặc khác route. Proxy, framework và backend có thể xử lý **chữ hoa/thường, slash, percent-encoding, query string và rewrite** khác nhau. Nên áp key theo **route ID / operation ID được server xác định sau canonicalization đáng tin**, thay vì dùng nguyên URL do client cung cấp khiến số bucket tăng vô hạn hoặc tạo đường bypass.
+Never assume these URLs always match or differ. Proxies, frameworks, and backends can handle **case, trailing slashes, percent-encoding, query strings, and rewrites** differently. Key limits by **server-determined `route_id` / `operation_id` after trusted canonicalization**, rather than raw client-supplied URLs that can explode bucket cardinality or bypass rules.
 
-### 12.4. Global safety guard và gói dịch vụ cao cấp
+### 12.4. Global Safety Guards and Premium Tiers
 
-Tenant doanh nghiệp có thể có rate/quota cao hơn, nhưng vẫn cần **global safety guard, concurrency cap, request cost cap và backend overload protection**. Việc trả phí không nên làm một token bị lộ có thể tiêu thụ vô hạn CPU/DB hoặc làm gián đoạn các tenant khác.
+Enterprise tenants may purchase higher rates/quotas, yet still require **global safety guards, concurrency caps, request cost caps, and backend overload protection**. Paying more should never let a leaked token consume unbounded CPU/DB or disrupt other tenants.
 
-## 13. Threat modeling: Lạm dụng API và né rate limit
+## 13. Threat Modeling: API Abuse and Rate-Limit Evasion
 
-### 13.1. Những tình huống cần bảo vệ
+### 13.1. Scenarios to Defend Against
 
-| Tình huống | Vì sao limiter đơn giản có thể thiếu? | Kiểm soát bổ sung |
-| --- | --- | --- |
-| **Brute force** trên một account | Attacker đổi source IP | Counter/risk policy theo account cùng source |
-| **Password spraying** trên nhiều accounts | Per-account threshold ít bị chạm | Phân tích nguồn, mẫu thời gian, nhiều account, global auth budget |
-| **Credential stuffing phân tán** | Nhiều IP/ASN/thiết bị tham gia | Bot/risk signals, MFA, identity-aware detection và upstream protection |
-| **Token/API key rotation để né cap** | Mỗi key mới có bucket mới | Verified client/tenant parent budget |
-| **XFF spoofing** | Header nguồn do client tự đặt | Trusted proxy chain và normalization tại ingress |
-| **IPv6 source rotation** | Mỗi /128 một bucket | Phân nhóm theo kiến trúc prefix khi phù hợp và identity budget |
-| **Path encoding/case bypass** | Raw URL khác nhưng backend cùng operation | Canonical route ID và policy ở mọi biến thể route |
-| **Bypass CDN qua origin IP** | Limiter chỉ có ở edge | Origin ACL/private link, gateway enforcement, IPv6 |
-| **API batch amplification** | Một request thực hiện hàng trăm hành động | Weighted operation cost, batch/field count cap |
-| **GraphQL deep query** | Body nhỏ nhưng tốn CPU/DB | Complexity/depth/timeout cap |
-| **Retry storm** | Clients cùng retry khi lỗi 429/503 | Retry-After, jitter, retry budget, circuit breaker |
-| **Shared NAT gây false positive** | Nhiều users dùng một IP | Post-auth identity limits, ngân sách edge hợp lý |
-| **WebSocket/gRPC streaming abuse** | Một kết nối chở nhiều messages | Per-message/cost limits, concurrent streams và duration |
-| **High-cardinality bucket exhaustion** | Client gửi vô số giá trị key tự khai | Verified/normalized keys, key TTL, cap số buckets và memory |
+| Scenario | Why Simple Limiters Fall Short | Additional Controls |
+|---|---|---|
+| **Brute force** against one account | Attacker rotates source IPs | Per-account counters/risk policies alongside source guards |
+| **Password spraying** across many accounts | Per-account thresholds rarely trigger | Source analytics, timing patterns, cross-account, global auth budget |
+| **Distributed credential stuffing** | Many IPs/ASNs/devices participate | Bot/risk signals, MFA, identity-aware detection, upstream defenses |
+| **Token/API key rotation to evade caps** | Each new key starts a fresh bucket | Verified client/tenant parent budgets |
+| **XFF spoofing** | Client supplies fake source headers | Trusted proxy chains and ingress normalization |
+| **IPv6 source rotation** | Each `/128` gets its own bucket | Architecture-fit prefix grouping and identity budgets |
+| **Path encoding/case bypass** | Raw URL differs while backend hits same operation | Canonical route IDs and policies across all variants |
+| **Bypassing CDN via origin IP** | Limiters exist only at the edge | Origin ACLs/private links, gateway enforcement, IPv6 |
+| **API batch amplification** | One request performs hundreds of actions | Weighted operation cost, batch/field count caps |
+| **GraphQL deep queries** | Small body yet massive CPU/DB cost | Complexity/depth/timeout caps |
+| **Retry storms** | Clients retry simultaneously on 429/503 | `Retry-After`, jitter, retry budgets, circuit breakers |
+| **Shared NAT false positives** | Many users share one IP | Post-auth identity limits, sensible edge budgets |
+| **WebSocket/gRPC streaming abuse** | One connection carries many messages | Per-message/cost limits, concurrent stream and duration caps |
+| **High-cardinality bucket exhaustion** | Clients send endless self-asserted keys | Verified/normalized keys, key TTLs, bucket and memory caps |
 
-**Không có “một thuật toán chống mọi bot”.** Token bucket, rate limit theo nguồn và WAF có thể giảm một số kiểu abuse nhưng một tác nhân phân tán vẫn có thể dùng nhiều identity hợp lệ hoặc hoạt động dưới ngưỡng của từng bucket. Cần kết hợp **phân tích hành vi, danh tính, authorization, upstream mitigation và observability**.
+**No single algorithm stops every bot.** Token buckets, source limits, and WAFs curb common abuse, yet distributed actors can still use multiple valid identities or stay under individual bucket thresholds. Combine **behavioral analytics, identity, authorization, upstream mitigation, and observability**.
 
-### 13.2. Bypass bằng API key/identity giả
+### 13.2. Evasion via Fake API Keys/Identities
 
-Một API nhận khóa trong header có thể phân biệt:
+An API accepting header keys should distinguish:
 
-- **Raw API key:** bí mật dùng để chứng minh quyền, tuyệt đối không dùng làm metric label hoặc error response.
-- **API key ID:** định danh được tìm từ bản ghi key sau xác minh; có thể dùng làm limiter key.
-- **Client application ID:** định danh ứng dụng được ánh xạ từ key/token và auth policy.
-- **Tenant ID:** định danh tổ chức chủ quản key đã được hệ thống tin cậy xác nhận.
+- **Raw API key:** secret proving authorization—never use as a metric label or error response.
+- **API key ID:** identifier looked up from the key record post-verification; safe as a limiter key.
+- **Client application ID:** application identity mapped from key/token and auth policy.
+- **Tenant ID:** owning organization confirmed by a trusted system.
 
-Nếu frontend tự gửi tenant ID mà gateway chưa kiểm tra nó có thuộc về principal đã xác thực không, attacker có thể **dịch chuyển request sang bucket của tenant khác** hoặc tạo bucket vô hạn. **Đối tượng của limiter phải đi từ kết quả authorization/identity mapping**, không phải tham số tùy ý.
+If a frontend sends a tenant ID without the gateway checking ownership against the verified principal, attackers can **shift requests into another tenant's bucket** or spawn infinite buckets. **Limiter subjects must come from authorization/identity mapping**, never arbitrary parameters.
 
-### 13.3. Denial of wallet và quota có thể trở thành vũ khí
+### 13.3. Denial of Wallet and Weaponized Quotas
 
-Một API được tính tiền theo request hoặc operation có thể bị lạm dụng để tăng chi phí (ví dụ gửi OTP/SMS, truy vấn dữ liệu có phí, gọi AI model, tạo report). Rate limiting và quota cần tính đúng **cost thực tế**, phân biệt attempts với billable operations và có budget bất biến ở mức account/tenant.
+APIs billed per request or operation can be abused to inflate costs (e.g., sending OTP/SMS, paid data lookups, AI model calls, report generation). Rate limits and quotas must track **true cost**, separate unauthenticated attempts from billable operations, and enforce immutable account/tenant budgets.
 
-Ngược lại, kẻ xấu có thể **cố ý làm hết quota của người khác** nếu hệ thống trừ token của tenant chỉ dựa trên tenant ID tự khai trước khi xác thực. Hãy kiểm tra identity binding và bảo đảm những failure không được phép bị tính vào quota của nạn nhân.
+Conversely, attackers can **intentionally drain someone else's quota** if tenant tokens are deducted solely from self-asserted tenant IDs pre-auth. Enforce identity binding so unauthorized failures never burn a victim's quota.
 
-### 13.4. Hạn mức an ninh và chống DDoS là các phạm vi khác nhau
+### 13.4. Security Limits vs. DDoS Defense Scope
 
-- **Volumetric DDoS:** có thể bão hòa đường truyền tới origin trước khi proxy trả 429; cần upstream/CDN/ISP.
-- **L7 high-rate abuse:** có thể được kiểm soát bằng edge/WAF/API rate limits và auth.
-- **Low-and-slow:** không nhất thiết vượt RPS; cần timeout, connection/stream caps và resource monitoring.
-- **Expensive requests:** request rate thấp nhưng cost cao; cần backend cost/concurrency budgets.
+- **Volumetric DDoS:** can saturate links to the origin before proxies ever emit 429; requires upstream/CDN/ISP mitigation.
+- **L7 high-rate abuse:** controllable via edge/WAF/API rate limits and authentication.
+- **Low-and-slow:** may stay below RPS caps; requires timeouts, connection/stream caps, and resource monitoring.
+- **Expensive requests:** low RPS yet high cost; requires backend cost/concurrency budgets.
 
-Một chiến lược tốt phối hợp **network protection và application-aware limits**, đồng thời phân biệt tác động tới client hợp lệ.
+Strong strategies combine **network protection with application-aware limits**, tracking impact on legitimate clients.
 
-## 14. Observability: Biết limiter đang bảo vệ hay đang chặn nhầm
+## 14. Observability: Knowing Whether Limiters Protect or Misblock
 
-### 14.1. Các trường log nên có
+### 14.1. Recommended Log Fields
 
-Một sự kiện rate limit được chuẩn hóa có thể chứa:
+A normalized rate-limit event can include:
 
-| Trường | Mục đích | Bảo mật |
-| --- | --- | --- |
-| event_time_utc, service, environment, region | Xác định thời điểm và scope | Đồng bộ clock |
-| request_id / trace_id | Đối chiếu proxy, gateway, backend | Không dùng request ID như bằng chứng danh tính |
-| route_id / operation_id | Biết nhóm chức năng bị hạn chế | Tránh ghi raw path có PII không cần thiết |
-| authenticated_principal_type | user, service, API key, tenant | Không lộ raw tokens |
-| limiter_key_type | IP / user / client / tenant / operation | Có thể hash/pseudonymize key value |
-| policy_id, policy_version | Xác định ngưỡng đang có hiệu lực | Cần bảo vệ quyền sửa policy |
-| algorithm, cost, capacity, available_budget | Giải thích quyết định | Không công khai hết nội bộ cho client |
-| decision, reject_reason, status | ALLOW/REJECT/DELAY/fallback | Phân biệt lỗi store với thực sự quá hạn |
-| upstream_request_status | Có chuyển request đến backend không | Tránh nhầm nguồn HTTP 429 |
-| verified_client_ip / proxy context | Tìm lỗi source IP trust | IP có thể là dữ liệu cá nhân |
-| store_latency / fallback_mode | Chẩn đoán outage limiter | Giám sát hot key và region |
+| Field | Purpose | Security Note |
+|---|---|---|
+| `event_time_utc`, `service`, `environment`, `region` | Identify timing and scope | Synchronize clocks |
+| `request_id` / `trace_id` | Correlate proxy, gateway, backend | Never treat request IDs as proof of identity |
+| `route_id` / `operation_id` | Identify restricted function group | Avoid logging raw paths with unnecessary PII |
+| `authenticated_principal_type` | `user`, `service`, `api_key`, `tenant` | Never expose raw tokens |
+| `limiter_key_type` | `IP` / `user` / `client` / `tenant` / `operation` | Hash/pseudonymize key values if needed |
+| `policy_id`, `policy_version` | Identify active threshold | Protect policy modification rights |
+| `algorithm`, `cost`, `capacity`, `available_budget` | Explain decision | Avoid exposing full internals to clients |
+| `decision`, `reject_reason`, `status` | `ALLOW`/`REJECT`/`DELAY`/fallback | Distinguish store errors from real exhaustion |
+| `upstream_request_status` | Whether request reached backend | Avoid misattributing HTTP 429 origin |
+| `verified_client_ip` / proxy context | Troubleshoot source IP trust | IPs may be personal data |
+| `store_latency` / `fallback_mode` | Diagnose limiter outages | Monitor hot keys and regions |
 
-**Không ghi Authorization header, cookie, raw API key, OTP, mật khẩu hoặc toàn bộ request body** vào log rate limiting. Các trường IP, session và user có thể liên quan tới cá nhân; cần retention, audit và quyền truy cập theo chính sách.
+**Never log `Authorization` headers, cookies, raw API keys, OTPs, passwords, or full request bodies** in rate-limiting logs. IP, session, and user fields may constitute personal data requiring retention, auditing, and access controls.
 
-### 14.2. Ví dụ log minh họa
+### 14.2. Illustrative Log Example
 
 ~~~json
 {
@@ -878,149 +878,149 @@ Một sự kiện rate limit được chuẩn hóa có thể chứa:
 }
 ~~~
 
-Đây là **log giả lập**, không phải schema thực tế của nhà cung cấp. Định danh user đã được ẩn danh, không có API secret hoặc token.
+This is a **synthetic log**, not a specific vendor schema. User identity is anonymized, with no API secrets or tokens.
 
-### 14.3. Metric nên theo dõi
+### 14.3. Metrics to Monitor
 
-| Chỉ số | Mục đích | Điều cần tránh |
-| --- | --- | --- |
-| **Allow/deny counts theo policy/route** | Theo dõi tác động của giới hạn | Không coi mọi deny là tấn công |
-| **429 rate và top affected routes** | Phát hiện sai policy hoặc client abuse | Phân biệt tầng nào tạo 429 |
-| **Budget utilization / reject reason** | Xác định bucket nào hết | Không trộn budget theo các đơn vị khác nhau |
-| **p50/p95/p99 limiter lookup latency** | Giám sát chi phí middleware | Limiter chậm làm toàn API chậm |
-| **Limiter store errors/fallbacks** | Phát hiện fail-open/closed | Không đánh đồng lỗi store với quota exhausted |
-| **Counter keys và memory usage** | Phát hiện high-cardinality/eviction | Không để vô số metric labels theo user ID |
-| **Retry traffic/attempt amplification** | Đo retry storm | Phân biệt retries với operations mới |
-| **Authenticated active identities / NAT context** | Phân tích công bằng | IP không bằng user |
-| **Backend saturation: CPU/DB pool/queue/5xx** | Kiểm tra limiter thực sự giảm tải | 429 giảm không đồng nghĩa backend khỏe |
-| **Appeals/tickets/FP vs verified abuse** | Đánh giá chất lượng policy | Cần ground truth, không kết luận từ dashboard |
+| Metric | Purpose | Pitfalls to Avoid |
+|---|---|---|
+| **Allow/deny counts by policy/route** | Track limit impact | Do not treat every deny as an attack |
+| **429 rate and top affected routes** | Spot misconfigured policies or client abuse | Distinguish which layer emitted 429 |
+| **Budget utilization / reject reason** | Identify exhausted buckets | Never mix budgets with different units |
+| **p50/p95/p99 limiter lookup latency** | Monitor middleware overhead | Slow limiters slow the whole API |
+| **Limiter store errors/fallbacks** | Detect fail-open/closed transitions | Never equate store errors with quota exhaustion |
+| **Counter keys and memory usage** | Spot high cardinality/evictions | Never emit per-user-ID metric labels |
+| **Retry traffic/attempt amplification** | Measure retry storms | Separate retries from fresh operations |
+| **Authenticated active identities / NAT context** | Analyze fairness | IP does not equal user |
+| **Backend saturation: CPU/DB pool/queue/5xx** | Verify limiter actually relieves load | Fewer 429s does not mean healthy backend |
+| **Appeals/tickets/FP vs. verified abuse** | Assess policy quality | Require ground truth, not dashboard guesses |
 
-**High-cardinality metrics:** không thêm một metric label riêng cho **mỗi user/IP/token** trên toàn bộ thời gian dài. Điều đó có thể làm bùng nổ chi phí và tài nguyên của hệ thống metrics; dùng thống kê tổng hợp, log tìm kiếm có kiểm soát hoặc sampling khi cần.
+**High-cardinality metrics:** never add a separate metric label per **user/IP/token** long term. That explodes time-series storage costs and memory; use aggregates, controlled searchable logs, or sampling where appropriate.
 
-### 14.4. False positive và false negative
+### 14.4. False Positives and False Negatives
 
-**False positive (FP) vận hành** trong ngữ cảnh này có thể hiểu là request bị giới hạn nhưng hành vi được xác minh là hợp lệ và nằm trong nhu cầu/policy mong muốn. **False negative (FN)** là hành vi cần ngăn theo threat model vẫn qua được vì route/key/counter/coverage sai.
+An operational **false positive (FP)** here means a request was throttled even though the behavior is verified legitimate and within intended demand/policy. A **false negative (FN)** means behavior intended to be curbed under the threat model bypassed controls due to missing routes, keys, counters, or coverage.
 
-| Tình huống | Loại lỗi | Hướng khắc phục |
-| --- | --- | --- |
-| 50 nhân viên chung NAT bị chặn khi mỗi người dùng ít | FP | Post-auth user limits và edge NAT-aware budget |
-| Mỗi API key được quota mới, client tạo nhiều keys | FN | Parent budget theo verified client/tenant |
-| IPv6 /128 thay đổi liên tục bỏ qua source cap | FN | IPv6 policy và identity controls phù hợp |
-| Auth service lỗi khiến login thất bại hàng loạt | FP nếu cảnh báo nhầm bot | Tương quan IdP outage/reason codes |
-| Route /api/v2 mới quên gắn limiter | FN | Policy-as-code và route coverage tests |
-| Client gửi batch lớn nhưng chỉ tốn một token | FN | Weighted cost và batch constraints |
-| Người dùng upload lớn hợp lệ nhưng body cap quá thấp | Không phải rate limit FP trực tiếp | Chỉnh size limit theo hợp đồng khác |
+| Situation | Error Type | Remediation |
+|---|---|---|
+| 50 employees behind NAT blocked despite light individual use | FP | Post-auth user limits and NAT-aware edge budgets |
+| Each API key gets a fresh quota; client spawns many keys | FN | Parent budget by verified client/tenant |
+| Rotating IPv6 `/128` addresses bypass source cap | FN | Appropriate IPv6 prefix policy and identity controls |
+| Auth service outage triggers mass login failures | FP if misalerted as bots | Correlate IdP outage/reason codes |
+| New `/api/v2` route missing limiter attachment | FN | Policy-as-code and route coverage tests |
+| Client sends huge batch costing only 1 token | FN | Weighted costs and batch caps |
+| Legitimate large upload fails low body cap | Not a rate-limit FP directly | Tune size limits per separate contract |
 
-**Một kết quả 429 không tự là false positive** nếu hợp đồng đã công bố giới hạn và client thực sự vượt ngưỡng, kể cả người dùng không thích bị chặn. Khi đánh giá FP phải có **tiêu chuẩn và ground truth được định nghĩa**.
+**A `429` is not automatically a false positive** if contractual limits are published and the client genuinely exceeded them—even if the user dislikes being blocked. Evaluating FPs requires **defined criteria and ground truth**.
 
-## 15. Triển khai theo giai đoạn và quản trị thay đổi
+## 15. Phased Rollout and Change Governance
 
-### Bước 1 — Chọn tài nguyên và use case
+### Step 1 — Identify Resources and Use Cases
 
-Xác định API công khai, login/MFA, endpoint đắt tiền, internal services, service accounts và tenant có cam kết riêng. Cần có owner của mỗi route/operation, công suất backend và giả định về client behavior.
+Catalog public APIs, login/MFA, expensive endpoints, internal services, service accounts, and tenants with SLAs. Identify route/operation owners, backend capacity, and client behavior assumptions.
 
-### Bước 2 — Xác lập danh tính đáng tin
+### Step 2 — Establish Trustworthy Identities
 
-Kiểm tra điểm kết thúc TLS, chuỗi trusted proxies, cơ chế xác thực JWT/API key/mTLS, tenant mapping và quyền truy cập. Đừng tạo counter dựa trên header hoặc account string chưa xác minh.
+Verify TLS termination, trusted proxy chains, JWT/API key/mTLS authentication, tenant mappings, and permissions. Never key counters off unverified headers or account strings.
 
-### Bước 3 — Chọn key, phạm vi và thuật toán
+### Step 3 — Choose Keys, Scope, and Algorithms
 
-Định nghĩa **key hierarchy**, algorithm, refill/window, burst, cost, concurrency, scope region/global và hành vi với unauthenticated/unknown identities.
+Define **key hierarchies**, algorithms, refill/windows, bursts, costs, concurrency, regional/global scopes, and handling of unauthenticated/unknown identities.
 
-### Bước 4 — Xác định quota/budget dựa trên dữ liệu
+### Step 4 — Size Quotas/Budgets from Data
 
-Đo tải hợp lệ, traffic pattern, cao điểm, phân bố NAT và những operation hiếm nhưng cần thiết. Đối chiếu backend concurrency, DB pool, downstream rate limits và yêu cầu hợp đồng. Không chọn một con số tùy tiện chỉ vì cấu hình ví dụ dùng con số ấy.
+Measure legitimate load, traffic patterns, peaks, NAT distribution, and rare-but-critical operations. Cross-check backend concurrency, DB pools, downstream limits, and contract terms. Never pick numbers blindly just because an example used them.
 
-### Bước 5 — Chạy quan sát
+### Step 5 — Run Observation Mode
 
-Nếu nền tảng cho phép **shadow mode / log-only**, ghi nhận các request **sẽ bị giới hạn** nhưng chưa từ chối, để phân tích false positives. Phải hạn chế chi phí ghi log và bảo đảm quan sát không làm tăng thời gian đáp ứng quá mức.
+Where supported, enable **shadow mode / log-only**, recording requests that **would have been limited** without rejecting them, to measure false positives. Cap logging overhead so observation does not unduly raise latency.
 
-### Bước 6 — Kiểm thử và rollout
+### Step 6 — Test and Roll Out
 
-Thực hiện thử ranh giới theo thuật toán, login/tenant/API key, NAT/IPv6, concurrency, global store outage, nhiều gateway và route bypass. Bật enforcement theo canary hoặc traffic slice có kế hoạch, giám sát **429, 5xx, latency, retry storms và ticket hỗ trợ**.
+Run boundary tests per algorithm, login/tenant/API key, NAT/IPv6, concurrency, global store outage, multi-gateway, and route bypass scenarios. Enforce via planned canary or traffic slices while monitoring **429s, 5xx, latency, retry storms, and support tickets**.
 
-### Bước 7 — Rollback có điều kiện
+### Step 7 — Conditional Rollback
 
-Có version policy cũ, ngưỡng được phê duyệt, cách tắt riêng một rule mà vẫn giữ **global safety guard**, và cảnh báo khi store lỗi. **Không vô hiệu hóa tất cả limiter** chỉ để khôi phục một route, nếu có thể giảm phạm vi và duy trì phòng vệ cơ bản.
+Keep prior policy versions, approved thresholds, ways to disable an individual rule while preserving **global safety guards**, and alerts on store failures. **Never disable all limiters** to restore one route when you can narrow scope and maintain baseline protection.
 
-### Bước 8 — Rà soát định kỳ
+### Step 8 — Periodic Reviews
 
-Khi thêm route, đổi tier, tăng số replica, thay CDN hoặc chuyển IPv6/region, cần chạy lại route coverage tests. Xóa exception hết hạn, theo dõi identity spoofing và sửa client retry behavior khi cần.
+Whenever adding routes, changing tiers, scaling replicas, swapping CDNs, or changing IPv6/regions, re-run route coverage tests. Expire stale exceptions, watch for identity spoofing, and fix client retry loops when spotted.
 
-## 16. Bài thực hành lab: Kiểm tra limit theo IP và identity
+## 16. Lab Practice: Checking IP- and Identity-Based Limits
 
-**Phạm vi:** chỉ dùng một API gateway/service ở máy lab hoặc môi trường đã được cấp quyền. Không gửi burst lớn, không thử password guessing vào tài khoản thật và không kiểm tra giới hạn của dịch vụ công cộng mà bạn không được phép đánh giá.
+**Scope:** use only an API gateway/service in a lab or authorized environment. Never send large bursts, test password guessing on real accounts, or probe public service limits you are not authorized to assess.
 
-### 16.1. Bài A — Mô phỏng token bucket trên giấy
+### 16.1. Exercise A — Paper Simulation of a Token Bucket
 
-Giả định một bucket có:
+Assume a bucket with:
 
 ~~~text
 Capacity:          5 tokens
-Refill rate:       1 token / giây
+Refill rate:       1 token / second
 Request cost:      1 token
 Initial tokens:    5
-Time origin:       t = 0 giây
+Time origin:       t = 0 seconds
 ~~~
 
-| Thời điểm | Yêu cầu | Token trước xử lý | Kết quả | Token sau |
-| --- | --- | --- | --- | --- |
-| t = 0 | 3 requests gần như cùng lúc | 5 | 3 allow | 2 |
-| t = 0 | 3 requests nữa | 2 | 2 allow, 1 reject | 0 |
-| t = 2 | 1 request | 2 (refill 2) | 1 allow | 1 |
-| t = 2 | 2 requests nữa | 1 | 1 allow, 1 reject | 0 |
-| t = 6 | 5 requests gần như cùng lúc | 4 (refill 4) | 4 allow, 1 reject | 0 |
+| Time | Requests | Tokens Before | Outcome | Tokens After |
+|---|---|---|---|---|
+| `t = 0` | 3 near-simultaneous requests | 5 | 3 allowed | 2 |
+| `t = 0` | 3 more requests | 2 | 2 allowed, 1 rejected | 0 |
+| `t = 2` | 1 request | 2 (refilled 2) | 1 allowed | 1 |
+| `t = 2` | 2 more requests | 1 | 1 allowed, 1 rejected | 0 |
+| `t = 6` | 5 near-simultaneous requests | 4 (refilled 4) | 4 allowed, 1 rejected | 0 |
 
-**Giải thích:** tại t=6, nếu không có traffic từ t=2, bucket nhận thêm 4 token; vì capacity=5 và trạng thái trước đó bằng 0, lượng còn lúc đó là 4. Không có “reset mọi giây”. Nếu request cost lớn hơn 1, các kết quả cần tính lại theo số token tương ứng.
+**Explanation:** at `t=6`, with no traffic since `t=2`, the bucket refills 4 tokens; since `capacity=5` and prior balance was `0`, available tokens equal `4`. There is no "reset every second." If request cost exceeds `1`, recalculate according to token cost.
 
-### 16.2. Bài B — Fixed window và burst boundary
+### 16.2. Exercise B — Fixed Window and Burst Boundary
 
-Giới hạn **5 requests/10 giây** theo fixed windows [0,10), [10,20):
+Limit **5 requests/10 seconds** on fixed windows `[0,10)`, `[10,20)`:
 
 ~~~text
-t = 9.90 giây: 5 requests -> allow (đủ 5 trong window đầu)
-t = 10.01 giây: 5 requests -> allow (window mới)
+t =  9.90s: 5 requests -> allow (5 used in first window)
+t = 10.01s: 5 requests -> allow (new window)
 
-Tổng 10 requests trong khoảng thời gian ~0,11 giây,
-dù bảng cấu hình ghi 5 requests mỗi 10 giây.
+Total 10 requests in ~0.11 seconds,
+even though config reads 5 requests per 10 seconds.
 ~~~
 
-**Bài học:** nếu endpoint quá nhạy cảm với burst ngắn, fixed window đơn thuần có thể không đáp ứng mục tiêu. Có thể dùng token bucket, sliding window hoặc lớp concurrency/in-flight guard.
+**Takeaway:** if an endpoint is sensitive to short bursts, pure fixed windows may fall short. Consider token buckets, sliding windows, or concurrency/in-flight guards.
 
-### 16.3. Bài C — Mô hình giới hạn theo danh tính
+### 16.3. Exercise C — Identity-Based Limit Model
 
-Giả sử hai user **A** và **B** cùng đi qua một public IP của văn phòng:
+Suppose two users **A** and **B** share a single office public IP:
 
 ~~~text
-Shared IP: 198.51.100.50 (địa chỉ ví dụ)
-Per-IP edge budget:      50 requests/phút
-Per-user budget A:       20 requests/phút
-Per-user budget B:       20 requests/phút
-Tenant shared budget:   100 requests/phút
+Shared IP: 198.51.100.50 (documentation example)
+Per-IP edge budget:      50 requests/minute
+Per-user budget A:       20 requests/minute
+Per-user budget B:       20 requests/minute
+Tenant shared budget:   100 requests/minute
 ~~~
 
-Trong cùng một phút, A gửi **18 requests** và B gửi **17 requests**: tổng **35** nên chưa chạm ngưỡng per-IP=50 hay các user budgets. Nếu A gửi thêm **5 requests**, giới hạn user A có thể từ chối **3 requests** dù edge IP còn room. Nếu một nhóm 100 người cùng dùng IP ấy, **per-IP budget 50** có thể chặn người dùng hợp lệ ngay cả khi budget từng user chưa hết. Điều này cho thấy **các hạn mức độc lập có tác động kết hợp**.
+Within one minute, A sends **18 requests** and B sends **17 requests**: total **35**, hitting neither the `per-IP=50` cap nor individual user budgets. If A sends **5 more**, User A's limit can reject **3 requests** even though edge IP room remains. Conversely, if 100 people share that IP, the **per-IP budget of 50** can block valid users even before individual budgets expire. This demonstrates how **independent limits interact**.
 
-Địa chỉ **198.51.100.50** chỉ dành cho tài liệu (RFC 5737), không phải IP truy cập tới một hệ thống ngoài thực tế.
+Address **`198.51.100.50`** is reserved for documentation (RFC 5737), not a live external endpoint.
 
-### 16.4. Bài D — Thử Nginx trên loopback
+### 16.4. Exercise D — Testing Nginx on Loopback
 
-Trong một Nginx lab đã cấu hình **đúng route**, bạn có thể dùng mức rất thấp để thử:
+In a lab Nginx configured for the **proper route**, you can set a very low test rate:
 
 ~~~nginx
-# Chỉ là biến thể test ngưỡng thấp của ví dụ ở mục 11.
-# Đặt trong http, không tự đưa vào production.
+# Low-threshold test variant of Section 11 example.
+# Place in http block; do not copy blindly to production.
 limit_req_zone $binary_remote_addr zone=lab_very_small:1m rate=1r/s;
 
-# Đặt trong server/location được phép.
+# Place in authorized server/location.
 limit_req_status 429;
 limit_req zone=lab_very_small burst=1 nodelay;
 ~~~
 
-Sau khi **người vận hành lab** đã cấu hình và áp dụng thay đổi đúng quy trình, một script thử nhỏ trên loopback:
+After the **lab operator** configures and reloads safely, run a tiny loopback check:
 
 ~~~bash
-# Tối đa 5 request tuần tự trong lab; không dùng cho Internet.
+# Maximum 5 sequential requests in lab; never run against the Internet.
 for i in 1 2 3 4 5; do
   curl --silent --output /dev/null \
        --write-out "request=$i http=%{http_code}\n" \
@@ -1029,113 +1029,113 @@ for i in 1 2 3 4 5; do
 done
 ~~~
 
-Kết quả status phụ thuộc thời gian thực giữa các lệnh, upstream route và các policy khác; **không hứa một dãy cố định 200/429**. Cần đối chiếu access/error log và tránh gán 404/401 của backend thành lỗi limiter. Lệnh này chỉ gửi **5 request** tới loopback, phù hợp kiểm tra sơ bộ; không phải stress test hay phép đo thông lượng.
+Observed statuses depend on real timing between commands, upstream routing, and other policies; **never expect a rigid 200/429 sequence**. Cross-check access/error logs and avoid misreading a backend 404/401 as a limiter fault. Sending just **5 requests** to loopback suits a quick sanity check—not stress testing or throughput measurement.
 
-### 16.5. Ma trận test quan trọng hơn một script
+### 16.5. A Test Matrix Matters More Than One Script
 
-| Test case | Cách mô phỏng trong lab | Kỳ vọng |
-| --- | --- | --- |
-| Dưới limit | Các request hợp lệ không quá ngân sách | Không bị limiter từ chối |
-| Đúng ngưỡng | Sử dụng hết budget mà không vượt | Quyết định đúng thuật toán đã chọn |
-| Vượt ngưỡng | Thêm 1 request có cost hợp lệ | 429/reject theo policy |
-| Refill/window reset | Chờ đúng khoảng rồi thử lại | Budget được phục hồi như thiết kế |
-| Hai user sau NAT | A và B có user identities khác nhau, cùng outer IP | Per-user budgets riêng; edge budget vẫn chung |
-| Một user nhiều API keys | Hai keys cùng client/tenant | Parent budget không bị bỏ qua |
-| Header IP/User giả | Gửi metadata không đáng tin qua lab ingress | Không thay đổi verified limiter key |
-| IPv6 addresses thay đổi | Hai IPv6 nguồn được phép trong lab | Áp chính sách nhóm/identity đúng |
-| Hai gateway replicas | Cùng user gửi request qua cả hai | Global limit chính xác theo mode đã công bố |
-| IdP hoặc limiter store lỗi | Mô phỏng dependency failure trong lab | Fail policy/fallback và telemetry đúng |
-| Route mới hoặc rewrite | Cùng operation qua đường dẫn khác | Không bypass theo URL biến thể |
-| GraphQL/batch | Một request có nhiều operations | Cost tính theo nội dung/operation |
-| Concurrent jobs | Nhiều export jobs nhỏ có quyền | Giới hạn số job đang chạy |
-| Retry sau 429 | Client tôn trọng Retry-After, jitter | Không tạo storm hoặc retry vô hạn |
-| gRPC/WebSocket | Các messages trên một connection lab | Rate/cost theo message hoặc operation phù hợp |
+| Test Case | Lab Simulation | Expected |
+|---|---|---|
+| Below limit | Valid requests within budget | Not rejected by limiter |
+| At threshold | Consume full budget without exceeding | Matches chosen algorithm semantics |
+| Over threshold | Add 1 valid-cost request | 429/reject per policy |
+| Refill/window reset | Wait exact interval and retry | Budget replenishes as designed |
+| Two users behind NAT | A and B with distinct user identities, same outer IP | Independent per-user budgets; edge budget still shared |
+| One user, multiple API keys | Two keys under same client/tenant | Parent budget cannot be bypassed |
+| Spoofed IP/User header | Send untrusted metadata via lab ingress | Does not alter verified limiter key |
+| Rotating IPv6 addresses | Two authorized lab IPv6 sources | Grouping/identity policy applied accurately |
+| Two gateway replicas | Same user sends requests across both | Global limit matches declared mode |
+| IdP or limiter store failure | Simulate dependency failure in lab | Fail policy/fallback and telemetry accurate |
+| New route or rewrite | Same operation via alternate path | No URL-variant bypass |
+| GraphQL/batch | One request containing many operations | Cost charged per content/operation |
+| Concurrent jobs | Multiple authorized light export jobs | Active job concurrency capped |
+| Retry after 429 | Client honors `Retry-After` and jitter | No retry storm or infinite loop |
+| gRPC/WebSocket | Multiple messages on one lab connection | Rate/cost per message or operation enforced |
 
-### 16.6. Test khác biệt giữa IP và identity
+### 16.6. Testing IP vs. Identity Separation
 
-Kiểm thử đơn giản theo tình huống giả định:
+Simple synthetic scenario tests:
 
-1. Hai phiên đã xác thực khác user ID, dùng cùng địa chỉ NAT. Xác nhận limiter biết phân biệt **user identity** nhưng vẫn tính chung nếu edge IP budget bị chạm.
-2. Một user sử dụng hai API keys nhưng cùng **verified tenant**. Xác minh tenant budget chung.
-3. Một request chưa xác thực gắn **X-User-ID: admin**. Xác minh request **không được hưởng quota của admin** và không chặn quota người đó.
-4. Thay source IP tại network simulator hoặc hai client lab hợp lệ. Xác minh identity limit không reset nếu user vẫn là một.
-5. Thử token bị vô hiệu hóa: gateway phải **không dùng claim từ token không hợp lệ** làm identity đã xác minh.
+1. Two authenticated sessions with different user IDs behind the same NAT IP. Confirm the limiter separates **user identities** while still sharing the edge IP budget if reached.
+2. One user with two API keys under the same **verified tenant**. Verify the shared tenant budget caps combined usage.
+3. Unauthenticated request carrying **`X-User-ID: admin`**. Verify it **neither receives admin quota** nor exhausts the admin's quota.
+4. Switch source IP in a network simulator or two valid lab clients. Verify the identity limit does not reset while the user stays the same.
+5. Present an invalidated token: the gateway must **never extract claims from invalid tokens** as verified identities.
 
-Không cần thử tấn công trên Internet hay gửi rất nhiều request để kiểm chứng logic khóa. Một bộ **identity fixtures và logs** có thể chứng minh sai lệch chính sách mà không gây ảnh hưởng người dùng thật.
+You do not need Internet attacks or massive traffic floods to prove keying logic. **Identity fixtures and logs** expose policy drift safely without harming real users.
 
-## 17. Xử lý sự cố rate limiting
+## 17. Troubleshooting Rate-Limiting Incidents
 
 ~~~mermaid
 flowchart TD
-    A["Client báo lỗi 429 hoặc API chậm"] --> B{"Xác định tầng trả status"}
-    B --> C["CDN/WAF, proxy, gateway hay backend?"]
-    C --> D{"Policy/bucket nào quyết định?"}
-    D --> E["Kiểm tra verified key: IP, user, client, tenant"]
-    E --> F{"Client thật sự vượt budget?"}
-    F -->|Có| G["Xem traffic/retry/burst, quota hợp đồng"]
-    F -->|Không hoặc không chắc| H["Kiểm tra NAT, headers, route, store, reset, replica"]
-    G --> I["Điều chỉnh client behavior hoặc policy theo owner"]
+    A["Client reports 429 or slow API"] --> B{"Identify status-emitting layer"}
+    B --> C["CDN/WAF, proxy, gateway, or backend?"]
+    C --> D{"Which policy/bucket decided?"}
+    D --> E["Inspect verified key: IP, user, client, tenant"]
+    E --> F{"Did client genuinely exceed budget?"}
+    F -->|Yes| G["Inspect traffic/retries/bursts, contract quota"]
+    F -->|No or unsure| H["Check NAT, headers, routes, store, resets, replicas"]
+    G --> I["Tune client behavior or policy with owner"]
     H --> I
     I --> J["Retest allow/deny + latency + backend health"]
 ~~~
 
-### 17.1. Một IP bị 429 dù mỗi người dùng ít
+### 17.1. One IP Gets 429 Despite Light Individual Usage
 
-**Khả năng:** nhiều người dùng chung NAT hoặc API gateway đang dùng IP của CDN làm key. Kiểm tra **remote peer, verified client IP, trusted proxies**, số users cùng nguồn và route. Giải pháp không phải bỏ hết rate limiting mà là **đặt budget edge hợp lý và dùng verified identity sau auth**.
+**Possibilities:** many users share NAT, or the API gateway keys off the CDN IP. Inspect **remote peer, verified client IP, trusted proxies**, users per source, and routes. The fix is not removing rate limits, but **sizing edge budgets appropriately and using post-auth verified identities**.
 
-### 17.2. Một user vượt quota khi gửi qua nhiều node
+### 17.2. One User Exceeds Quota Across Multiple Nodes
 
-**Khả năng:** counter local, không shared state, sticky session khiến kết quả khác nhau, hoặc quota bị trừ hai lần khi retry. Kiểm tra **gateway instance, request IDs, store key, policy version và điều kiện atomicity**.
+**Possibilities:** local counters without shared state, sticky-session gaps skewing counts, or retries double-deducting quota. Inspect **gateway instance, request IDs, store keys, policy version, and atomicity**.
 
-### 17.3. Tài khoản bị 429 dù không gửi nhiều request
+### 17.3. Account Receives 429 Despite Sending Few Requests
 
-**Khả năng:** API key/tenant dùng chung, một ứng dụng nền đang retry, user bị chia sẻ session, quota tính theo **weighted cost** chứ không phải request count, hoặc một kẻ xấu có token hợp lệ.
+**Possibilities:** shared API key/tenant, a background app retrying, shared user sessions, **weighted cost** accounting rather than raw request counts, or a malicious actor holding a valid token.
 
-**Kiểm tra:** cost breakdown, source/device, các keys liên quan, log ứng dụng, quyền hoạt động và thời gian. Không kết luận kẻ xấu chỉ dựa trên counter tăng.
+**Checks:** cost breakdown, source/device, linked keys, app logs, active permissions, and timing. Never accuse a user solely from rising counters.
 
-### 17.4. Client tiếp tục nhận 429 dù đã chờ
+### 17.4. Client Keeps Getting 429 Even After Waiting
 
-**Khả năng:** có nhiều buckets (IP, user, tenant, global) và chỉ một bucket được client nhìn thấy; Retry-After không phản ánh tất cả; client khác đang tiêu budget chung; thời gian/refill không được cập nhật do store lỗi.
+**Possibilities:** multiple buckets (IP, user, tenant, global) where the client sees only one; `Retry-After` reflects only one bucket; other callers consume the shared budget; or store failures prevent refills.
 
-**Kiểm tra:** policy ID, all applicable budgets, retry-after calculation, remaining/reset semantics, clock drift và request cost. **Retry-After là hướng dẫn thời gian**, không phải giấy đảm bảo request được phép khi đúng giây đó.
+**Checks:** policy ID, all applicable budgets, `Retry-After` math, remaining/reset semantics, clock drift, and request cost. **`Retry-After` is advisory guidance**, never a guarantee the exact next second will succeed.
 
-### 17.5. Tăng replicas lại làm vượt quota
+### 17.5. Scaling Replicas Unexpectedly Raises Allowed Quota
 
-**Khả năng:** limiter chỉ theo từng instance. Việc scale từ 2 lên 5 gateway làm tổng allowance tăng nếu client cân bằng tải qua nhiều nodes. Cần quyết định **strict global vs local safety** và cấu hình shared-state/allocated budgets phù hợp.
+**Possibilities:** per-instance local limiters. Scaling from 2 to 5 gateways multiplies total allowance if clients load-balance across nodes. Decide **strict global vs. local safety** and configure shared-state or allocated budgets accordingly.
 
-### 17.6. 429 tăng ngay sau một lần deploy
+### 17.6. 429s Spike Immediately After a Deploy
 
-**Khả năng:** policy mới áp ngưỡng thấp hơn, route mapping thay đổi, store key namespace đổi làm reset state, batch cost được tính lại, một node dùng cấu hình sai hoặc client mới tạo retry loop.
+**Possibilities:** tighter new policy threshold, changed route mappings, store key namespace change resetting state, recalculated batch costs, config skew on one node, or a newly deployed client retry loop.
 
-**Hướng xử lý:** đối chiếu **policy version, deploy timestamp, per-route metrics và backend health**. Cân nhắc rollback rule ảnh hưởng riêng thay vì tắt toàn bộ bảo vệ.
+**Actions:** correlate **policy version, deploy timestamp, per-route metrics, and backend health**. Consider rolling back the specific affected rule rather than disabling all protection.
 
-### 17.7. Backend vẫn quá tải dù limiter báo allow hợp lệ
+### 17.7. Backend Overloaded Despite Limiters Reporting Healthy Allows
 
-**Khả năng:** requests rất đắt về CPU/DB, connection concurrency cao, queue dài, cache miss, downstream quota, payload lớn hoặc DDoS không đi qua limiter.
+**Possibilities:** CPU/DB-heavy requests, high connection concurrency, long queues, cache misses, downstream quotas, large payloads, or DDoS bypassing limiters.
 
-**Hướng xử lý:** xem **per-operation cost cap, concurrency, body size, timeouts, cache, WAF/edge và khả năng backend**. Một RPS cap không thể thay thế capacity planning.
+**Actions:** review **per-operation cost caps, concurrency, body size, timeouts, caching, WAF/edge, and backend capacity**. An RPS cap never replaces capacity planning.
 
-### 17.8. Không còn 429 sau khi store bị lỗi
+### 17.8. 429s Vanish After Store Failure
 
-**Khả năng:** limiter đang fail-open. Đây có thể là hành vi được thiết kế cho availability, nhưng phải có **fallback, metric và cảnh báo**. Không kết luận traffic đã “trở lại bình thường” khi counter store đang unavailable.
+**Possibilities:** the limiter failed open. That may be intentional for availability, yet requires **fallbacks, metrics, and alerts**. Never assume traffic "returned to normal" while the counter store is down.
 
-### 17.9. API trả 503 khi bị giới hạn bởi Nginx
+### 17.9. API Returns 503 When Limited by Nginx
 
-**Khả năng:** Nginx limit_req module sử dụng **status mặc định 503** nếu không thay đổi policy trả status. Khi API cần 429, có thể cấu hình **limit_req_status 429** theo ngữ cảnh được hỗ trợ và kiểm tra lại.
+**Possibilities:** Nginx's `limit_req` module defaults to **503** unless overridden. When the API requires 429, configure **`limit_req_status 429`** in supported contexts and retest.
 
-**Không mặc định mọi 503 là rate limiting:** 503 còn có thể do upstream outage, maintenance hoặc backend overload.
+**Never assume every 503 is rate limiting:** 503 can also signal upstream outages, maintenance, or backend saturation.
 
-## 18. Tình huống tổng hợp: API đa tenant và một sự cố chặn oan
+## 18. Synthesis Scenario: Multi-Tenant API and Collateral Blocking
 
-**Bối cảnh:** doanh nghiệp phục vụ ba nhóm:
+**Context:** an enterprise serves three groups:
 
-- **Khách chưa đăng nhập** gọi catalog công khai.
-- **Nhân viên đã đăng nhập** dùng trang quản lý đơn hàng.
-- **Ứng dụng đối tác** gọi API bằng API keys đã được xác minh, thuộc các tenant.
+- **Anonymous guests** browsing a public catalog.
+- **Authenticated employees** using an order-management portal.
+- **Partner apps** calling APIs with verified tenant API keys.
 
-Hạ tầng: **CDN/WAF → Nginx reverse proxy → API gateway/IdP → hai backend instances → Redis/DB**.
+Infrastructure: **CDN/WAF → Nginx reverse proxy → API gateway/IdP → two backend instances → Redis/DB**.
 
-Policy ban đầu:
+Initial policy:
 
 ~~~text
 CDN:
@@ -1151,163 +1151,163 @@ No tenant-level aggregate budget
 No explicit concurrency cap for report exports
 ~~~
 
-### 18.1. Sự kiện quan sát
+### 18.1. Observed Events
 
-1. Một văn phòng đối tác có **80 người dùng chung public IP** bắt đầu bị trả 429 mặc dù mỗi người chỉ truy vấn vài lần.
-2. Một hệ thống tích hợp thay API key liên tục nên có vẻ không chạm hạn mức per-key.
-3. Endpoint **/reports/export** chỉ có 20 requests/phút nhưng backend liên tục quá tải do nhiều job đắt tiền đồng thời.
-4. Sau khi scale Nginx từ 2 lên 4 nodes, số requests được chấp nhận tăng bất thường.
-5. Một số requests trực tiếp tới hostname origin không qua CDN vẫn được backend xử lý.
+1. A partner office with **80 users behind one public IP** starts receiving 429s even though each person sends only a few queries.
+2. An integration continuously rotates API keys and appears to evade per-key caps.
+3. Endpoint **`/reports/export`** receives only 20 requests/minute yet repeatedly overloads the backend with concurrent heavy jobs.
+4. Scaling Nginx from 2 to 4 nodes unexpectedly increases accepted traffic.
+5. Some requests sent directly to the origin hostname bypassing the CDN still hit the backend.
 
-### 18.2. Phân tích nguyên nhân
+### 18.2. Root-Cause Analysis
 
-| Quan sát | Phân tích | Hướng giải quyết |
-| --- | --- | --- |
-| Nhiều user chung IP bị chặn | Per-IP cap ở edge quá thấp cho NAT | Tinh chỉnh guard theo nguồn; thêm verified identity budget |
-| API key rotation giúp tăng allowance | Chỉ có per-key, thiếu parent tenant/client | Thêm tenant aggregate và verified app identity |
-| Report export làm quá tải | RPS không đo chi phí jobs đang chạy | Concurrency, queue, cost/job quota |
-| Scale nodes làm allowance tăng | Local counters độc lập | Shared/global limiter hoặc phân bổ budget nhất quán |
-| Origin bypass CDN | Chỉ edge enforcement không phủ mọi đường | Origin ACL/private connectivity và gateway enforcement |
+| Observation | Analysis | Resolution |
+|---|---|---|
+| Multiple users sharing IP blocked | Edge per-IP cap too tight for NAT | Tune source guard; add verified identity budgets |
+| API key rotation raises allowance | Per-key limits lack parent tenant/client cap | Add tenant aggregate and verified app identity |
+| Report export overloads backend | RPS fails to measure active job cost | Concurrency, queue, and per-job cost quotas |
+| Scaling nodes increases allowance | Independent local counters | Shared/global limiter or consistent budget allocation |
+| Origin bypasses CDN | Edge-only enforcement leaves alternate paths open | Origin ACLs/private links and gateway enforcement |
 
-### 18.3. Policy cải tiến ở mức kiến trúc
+### 18.3. Improved Architecture Policy
 
-1. **CDN/WAF** áp coarse burst protection theo source và các tín hiệu hạ tầng có độ tin cậy; không dùng IP làm identity nghiệp vụ duy nhất.
-2. **Nginx** có local safety guard nhưng sử dụng source IP được xác định đúng chuỗi proxy.
-3. **Gateway** xác minh token/key, lấy user/client/tenant ID đáng tin và dùng shared counter.
-4. **Service** giới hạn cost, đồng thời số export jobs, batch size, DB query complexity.
-5. **Redis/store** có atomic operations, HA/fallback rõ, tránh raw secrets và unbounded key growth.
-6. **Observability** gắn request ID, policy ID, reject reason, tầng tạo 429 và tác động tới khách.
-7. **Network firewall** hạn chế direct access tới origin, bảo vệ IPv4/IPv6 và các đường route phụ.
+1. **CDN/WAF** enforces coarse burst guards by trusted source and infrastructure signals—never treating IP as the sole business identity.
+2. **Nginx** keeps local safety guards using client IPs properly resolved via the trusted proxy chain.
+3. **Gateway** verifies tokens/keys, extracts trusted user/client/tenant IDs, and uses shared counters.
+4. **Service** caps cost, concurrent export jobs, batch sizes, and DB query complexity.
+5. **Redis/store** uses atomic ops, clear HA/fallbacks, avoids raw secrets, and bounds key growth.
+6. **Observability** records request IDs, policy IDs, reject reasons, 429-emitting layers, and customer impact.
+7. **Network firewall** blocks direct origin access across IPv4/IPv6 and secondary routes.
 
-### 18.4. Kết quả nghiệm thu mong đợi
+### 18.4. Expected Acceptance Outcomes
 
-- Hai user cùng NAT được **hưởng per-user budget độc lập** sau auth, trong khi edge guard vẫn giới hạn tổng tải hợp lý.
-- Nhiều API keys cùng tenant **không làm tăng tenant aggregate budget**.
-- Thêm replicas **không tự tăng strict global quota**.
-- Một report job tốn tài nguyên bị hạn chế bởi **concurrency/cost**, dù RPS thấp.
-- Client xử lý 429 bằng **Retry-After/backoff**, không tạo retry storm.
-- Khi store lỗi, hành vi fallback phù hợp và có telemetry rõ.
-- Tất cả ingress paths được kiểm tra, không có đường bypass chính sách.
+- Two users behind the same NAT receive **independent post-auth per-user budgets**, while the edge guard caps overall load sensibly.
+- Multiple API keys within one tenant **do not expand the aggregate tenant budget**.
+- Adding replicas **does not inflate strict global quotas**.
+- Heavy report jobs are bounded by **concurrency/cost**, even at low RPS.
+- Clients handle 429 via **`Retry-After`/backoff** without retry storms.
+- Store outages trigger planned fallback behavior with clear telemetry.
+- Every ingress path is tested with zero policy bypasses.
 
-## 19. Câu hỏi tự kiểm tra và gợi ý giải
+## 19. Self-Check Questions and Suggested Answers
 
-**1. Vì sao một API không nên chỉ giới hạn theo source IP nếu đã có xác thực người dùng?**
+**1. Why shouldn't an API limit strictly by source IP once users are authenticated?**
 
-Vì một IP có thể đại diện cho nhiều người qua NAT/CGNAT, còn một người có thể thay IP. IP phù hợp làm tín hiệu coarse pre-auth, nhưng **verified user/client/tenant** thường công bằng hơn cho quota nghiệp vụ.
+Because one IP can represent many users behind NAT/CGNAT, and one user can change IPs. IP works as a coarse pre-auth signal, whereas **verified user/client/tenant** provides fairer business quotas.
 
-**2. Có thể dùng X-User-ID do client gửi làm limiter key không?**
+**2. Can client-sent `X-User-ID` be used as a limiter key?**
 
-Không, nếu header chưa được xác minh và ràng buộc với danh tính đã xác thực. Client có thể tự thay giá trị để tạo buckets mới hoặc làm người khác hết quota.
+No, unless verified and bound by a trusted gateway. Unverified client headers can be spoofed to evade caps or starve other users.
 
-**3. Một OAuth client_id luôn chứng minh ứng dụng đã được xác thực?**
+**3. Does an OAuth `client_id` always prove an app authenticated itself?**
 
-Không. Điều này tùy flow và cơ chế xác thực client. Phải dùng identity **được authorization server/gateway xác nhận theo profile phù hợp**, không tin chuỗi client_id tự khai.
+No. That depends on the flow and client authentication method. Use identity **verified by the authorization server/gateway per appropriate profile**, never trusting self-asserted `client_id` strings.
 
-**4. Cùng một user dùng hai API keys, tại sao cần thêm parent tenant budget?**
+**4. When one user holds two API keys, why add a parent tenant budget?**
 
-Để đổi/thêm key không làm nhân tổng quyền sử dụng; per-key limit giải quyết app/token cụ thể, còn **tenant limit** giải quyết tổng ngân sách.
+So rotating or adding keys cannot multiply total consumption; per-key limits govern specific apps/tokens, while **tenant limits** enforce total budgets.
 
-**5. Fixed window 100 requests/phút có thể cho 200 requests trong một thời gian rất ngắn không?**
+**5. Can a fixed window of 100 requests/min allow 200 requests in a very short span?**
 
-Có. Nếu request được dồn sát hai phía của ranh giới cửa sổ, hai windows độc lập có thể cho phép tổng gần 200 trong thời gian ngắn.
+Yes. If requests cluster right on either side of a window boundary, two adjacent windows can allow nearly 200 requests in seconds.
 
-**6. Token bucket capacity=20, refill=5/s có nghĩa mỗi giây cho phép tối đa đúng 5 requests không?**
+**6. Does a token bucket with capacity=20 and refill=5/s allow at most exactly 5 requests per second?**
 
-Không. Client có thể burst tối đa theo tokens đã tích lũy; về lâu dài refill rate mới là thước đo tốc độ duy trì.
+No. Clients can burst up to accumulated tokens; over time, refill rate governs the sustained average rate.
 
-**7. Vì sao đếm quota bằng GET rồi SET ở Redis có thể sai khi nhiều gateway cùng gửi request?**
+**7. Why does Redis `GET` then `SET` break quotas under concurrent gateways?**
 
-Vì race condition: nhiều worker đọc cùng một giá trị rồi ghi đè. Cần thao tác **atomic** theo thuật toán đã chọn.
+Because of race conditions: multiple workers read the same value and overwrite each other. Use **atomic** operations tailored to the algorithm.
 
-**8. Tại sao tăng số API gateway replicas có thể làm tăng allowance bất ngờ?**
+**8. Why can adding API gateway replicas unexpectedly raise allowed quotas?**
 
-Mỗi replica có **local counter độc lập**, khiến hạn mức toàn cluster trở thành tổng các hạn mức riêng nếu client có thể đi qua nhiều nodes.
+Each replica holds an **independent local counter**, making the cluster limit the sum of local limits when clients spread across nodes.
 
-**9. Một gói GraphQL query nhỏ về byte có thể gây quá tải dù dưới requests/minute không?**
+**9. Can a tiny GraphQL query in bytes overload a system despite staying below requests/minute?**
 
-Có. Query có thể có **depth/complexity** lớn hoặc tạo nhiều database calls. Cần complexity và per-operation cost caps.
+Yes. Queries can have excessive **depth/complexity** or trigger many database calls. Enforce complexity and per-operation cost caps.
 
-**10. Vì sao không nên trả 403 cho mọi request vượt rate limit?**
+**10. Why shouldn't 403 be returned for every rate-limit rejection?**
 
-403 biểu thị vấn đề về quyền truy cập; **429** phù hợp hơn khi nguyên nhân là quá nhiều requests theo policy. Phân biệt giúp client biết cần backoff chứ không phải tìm cách đổi quyền.
+403 indicates access permission failure; **`429`** accurately signals excess requests under policy. Distinguishing them tells clients to back off rather than seek new permissions.
 
-**11. Retry-After: 5 có đảm bảo client thử lại sau 5 giây sẽ được allow không?**
+**11. Does `Retry-After: 5` guarantee a retry in 5 seconds will succeed?**
 
-Không. Đây là hướng dẫn chờ; bucket có thể vẫn bị tiêu bởi những request khác hoặc giới hạn khác đang áp dụng.
+No. It is a wait hint; other requests or overlapping budgets may still exhaust capacity.
 
-**12. Tại sao API key rotation nên giữ nguyên tenant quota?**
+**12. Why should API key rotation preserve the existing tenant quota?**
 
-Vì rotation là việc thay secret để cải thiện an toàn, không phải lý do tự có một tổng ngân sách mới.
+Because rotation replaces secrets to improve security, not to grant a fresh consumption budget.
 
-**13. Rate limiting chống được volumetric DDoS làm bão hòa ISP link không?**
+**13. Can rate limiting stop volumetric DDoS saturating an ISP link?**
 
-Không đủ. Khi traffic đã làm nghẽn uplink trước khi đến API gateway, cần phòng vệ **upstream/CDN/ISP**.
+Not on its own. Once traffic chokes the uplink before reaching the API gateway, **upstream/CDN/ISP** mitigation is required.
 
-**14. Khi Redis limiter bị lỗi, phải luôn fail-open?**
+**14. When a Redis limiter fails, must systems always fail-open?**
 
-Không. Chính sách phụ thuộc mức nhạy cảm của route, khả năng backend, business impact và fallback. Cần kiểm thử **fail-open/fail-closed/local fallback** và báo log chính xác.
+No. Policy depends on route sensitivity, backend capacity, business impact, and fallbacks. Test **fail-open/fail-closed/local fallback** and log accurately.
 
-**15. Vì sao 429 của CDN không xuất hiện trong log backend?**
+**15. Why don't CDN 429s appear in backend logs?**
 
-Vì request có thể đã bị chặn ở edge và chưa từng tới backend. Phải quan sát logs theo **từng hop** và correlation ID.
+Because requests were stopped at the edge and never forwarded to the backend. Correlate logs across **every hop** via correlation IDs.
 
-**16. Một request export gây 30 giây CPU nhưng chỉ tính một token có đủ bảo vệ backend không?**
+**16. Is counting one export request taking 30s of CPU as 1 token sufficient to protect the backend?**
 
-Không. Nên có **weighted cost**, concurrency/queue limit, timeout và resource budget.
+No. Add **weighted costs**, concurrency/queue limits, timeouts, and resource budgets.
 
-**17. IPv6 /128 có phải là một user ổn định?**
+**17. Is an IPv6 `/128` a stable single-user identifier?**
 
-Không. Privacy addressing và thay đổi prefix có thể làm nhiều địa chỉ gắn với một thiết bị/user; ngược lại một prefix có thể chứa nhiều người dùng. Cần quy tắc nhóm phù hợp và verified identity.
+No. Privacy addressing and prefix shifts map many addresses to one device/user, while shared prefixes can host many users. Use appropriate grouping and verified identities.
 
-**18. Nếu người dùng hợp lệ bị 429 theo đúng quota công bố, có luôn là false positive không?**
+**18. If a legitimate user gets 429 under published quotas, is it always a false positive?**
 
-Không. Cần định nghĩa tiêu chí FP theo hợp đồng và mong đợi nghiệp vụ. Vượt quota thực sự vẫn có thể là một kết quả enforcement đúng; yêu cầu thay quota là câu chuyện capacity/product policy.
+No. Define FP criteria against contracts and business expectations. Truly exceeding a quota is correct enforcement; raising quotas is a capacity/product policy decision.
 
-## 20. Những hiểu lầm cần tránh
+## 20. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
-| --- | --- |
-| “Rate limit và bandwidth limit là một.” | Một bên đếm request/cost theo thời gian, bên kia kiểm soát lưu lượng dữ liệu. |
-| “Limit theo IP chính là limit theo user.” | NAT/CGNAT, proxy và IP rotation làm hai đại lượng khác nhau. |
-| “X-Forwarded-For luôn là IP thật.” | Chỉ tin metadata nguồn qua chuỗi proxy được cấu hình và bảo vệ. |
-| “User ID trong header là verified identity.” | Phải có xác thực và binding ở gateway/auth service. |
-| “JWT decode được sub là đủ.” | Phải xác minh signature, issuer, audience, thời hạn và policy. |
-| “OAuth client_id luôn là một secret.” | Một số OAuth flows có client ID công khai, không đủ làm bằng chứng tự xác thực. |
-| “Mỗi API key một quota là đủ công bằng cho tenant.” | Nhiều keys có thể nhân tổng allowance nếu thiếu parent budget. |
-| “Fixed window 100/phút đảm bảo mọi 60 giây trượt đều không quá 100.” | Burst qua ranh giới window có thể gần 200 trong khoảng rất ngắn. |
-| “Token bucket capacity=20 nghĩa là 20 requests mỗi giây.” | Capacity là lượng burst tích lũy tối đa; refill quyết định tốc độ bền vững. |
-| “Nginx limit_req_zone tự đồng bộ giữa các máy.” | Shared memory zone thông thường không chia state qua các instances. |
-| “Redis GET rồi SET là đủ cho limiter.” | Race condition có thể cho phép vượt quota; cần atomic update. |
-| “Gắn thêm replicas luôn giữ nguyên quota toàn dịch vụ.” | Local limit có thể nhân lên khi scale. |
-| “HTTP 429 luôn là tấn công.” | Có thể là app lỗi, retry storm hoặc người dùng hợp lệ vượt hạn mức. |
-| “HTTP 429 và 403 có cùng ngữ nghĩa.” | 429 là giới hạn số request; 403 là vấn đề quyền truy cập. |
-| “Retry-After bảo đảm phép thử kế tiếp thành công.” | Các buckets khác hoặc người dùng khác vẫn có thể tiêu budget. |
-| “Limit 100 RPS giúp ngăn mọi DoS.” | Không chống hết payload nặng, slow upload, concurrency và volumetric DDoS. |
-| “Một GraphQL request luôn bằng một request đơn giản.” | Chi phí có thể phụ thuộc depth và số operations. |
-| “Fail-open nghĩa là limiter khỏe.” | Store có thể lỗi và traffic không được kiểm tra; cần telemetry và fallback. |
-| “Mỗi log request có user ID thật là cần thiết.” | Ưu tiên định danh được ẩn/giảm thiểu PII và không log tokens. |
-| “Chặn ở CDN thì không cần bảo vệ origin.” | Direct origin, IPv6 hoặc ingress phụ có thể bypass nếu không kiểm soát. |
-| “Không thấy 429 nghĩa là API đang được bảo vệ tốt.” | Có thể rule không gắn route, store lỗi fail-open, hoặc requests quá đắt nhưng RPS thấp. |
+| Misconception | Correct Understanding |
+|---|---|
+| "Rate limits and bandwidth limits are the same." | One meters requests/cost over time; the other caps data transfer rate. |
+| "Limiting by IP equals limiting by user." | NAT/CGNAT, proxies, and IP rotation decouple them. |
+| "`X-Forwarded-For` is always the real IP." | Trust source metadata only through configured, protected proxy chains. |
+| "User ID in a header is verified identity." | Requires authentication and binding at gateway/auth service. |
+| "Decoding `sub` from a JWT is enough." | Must verify signature, issuer, audience, lifetime, and policy. |
+| "OAuth `client_id` is always a secret." | Some OAuth flows use public client IDs that do not prove self-authentication. |
+| "One quota per API key is fair to tenants." | Spawning keys multiplies allowances without a parent budget. |
+| "Fixed window 100/min guarantees ≤100 in any 60s span." | Boundary bursts can allow nearly 200 in a short interval. |
+| "Token bucket capacity=20 means 20 req/s." | Capacity caps accumulated burst; refill governs sustained rate. |
+| "Nginx `limit_req_zone` syncs across servers automatically." | Standard shared memory zones do not sync across instances. |
+| "Redis `GET` then `SET` works fine for limiters." | Race conditions allow quota overshoots; use atomic updates. |
+| "Adding replicas keeps total service quota constant." | Local limits multiply as instances scale. |
+| "HTTP 429 always means an attack." | Could be a buggy client, retry storm, or legitimate user hitting caps. |
+| "HTTP 429 and 403 mean the same thing." | 429 is request throttling; 403 is authorization denial. |
+| "`Retry-After` guarantees the next try succeeds." | Other buckets or callers can still consume capacity. |
+| "A 100 RPS cap stops all DoS." | Does not cover heavy payloads, slow uploads, concurrency, or volumetric DDoS. |
+| "Every GraphQL request equals one simple request." | Cost varies widely by depth and operation count. |
+| "Fail-open means the limiter is healthy." | The store may be down leaving traffic unchecked; monitor and configure fallbacks. |
+| "Every request log needs real user IDs." | Prefer pseudonymized/minimized PII and never log tokens. |
+| "Blocking at CDN eliminates origin protection needs." | Direct origin, IPv6, or secondary ingresses can bypass if unprotected. |
+| "Zero 429s means the API is well protected." | Rules might be detached, stores failing open, or costly requests slipping under RPS caps. |
 
-## 21. Tổng kết
+## 21. Summary
 
-**Rate limiting theo client và identity** không chỉ là một công thức **N requests/phút**. Nó bắt đầu từ việc xác định **đối tượng được giới hạn** và **nguồn danh tính nào có thể tin** tại từng điểm trên đường đi request. Trước xác thực, IP/nguồn mạng có ích cho bảo vệ sơ cấp nhưng có giới hạn do NAT, proxy, IPv6 và nguồn phân tán. Sau xác thực, **user, API client, workload và tenant identities đã được xác minh** cho phép áp ngân sách công bằng và chính xác hơn.
+**Client- and identity-based rate limiting** is far more than a **`N requests/minute`** formula. It starts with defining **what entity is bounded** and **which identity sources are trustworthy** at each step along the request path. Pre-auth, IP/network source serves as a coarse first guard despite NAT, proxies, IPv6, and distributed sources. Post-auth, **verified user, API client, workload, and tenant identities** enable far fairer and more accurate budgets.
 
-Đối với thuật toán, **fixed window** đơn giản nhưng có burst boundary; **sliding windows** hạn chế dồn tại ranh giới; **token bucket** cân bằng tốc độ bền vững với burst; **leaky bucket/queue** làm phẳng đầu ra nhưng cần giới hạn thời gian chờ. Trong hệ thống nhiều instance, **atomic shared state, clock consistency, quota scope và fail policy** quyết định limiter có thực sự giữ được cam kết toàn cluster hay không.
+Algorithmically, **fixed windows** are simple with boundary bursts; **sliding windows** smooth edges; **token buckets** balance sustained rates with controlled bursts; **leaky buckets/queues** smooth output at the cost of bounded wait times. Across distributed instances, **atomic shared state, clock consistency, quota scope, and failure policies** determine whether cluster-wide promises actually hold.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, rate limiting là một lớp bảo vệ phục vụ **API gateway, WAF, proxy/load balancer L7, hệ thống xác thực, dịch vụ mạng và backend**. Để hiệu quả, hãy kết hợp **identity-aware budgets, per-operation cost, concurrency, size/time limits, network segmentation, upstream DDoS protection và giám sát**. Thành công phải được kiểm chứng bằng **hành vi allow/deny ở ranh giới, độ công bằng cho người dùng hợp lệ, khả năng chịu lỗi và tác động thật tới tài nguyên backend**.
+In **SECURITY_NETWORK_SECURITY**, rate limiting operates alongside **API gateways, WAFs, L7 proxies/load balancers, authentication systems, network services, and backends**. To succeed, combine **identity-aware budgets, per-operation costs, concurrency, size/time limits, network segmentation, upstream DDoS mitigation, and observability**. Success must be verified by **boundary allow/deny behavior, fairness for legitimate users, fault resilience, and measurable protection of backend resources**.
 
-### Tài liệu tham khảo và hướng đọc thêm
+### References and Further Reading
 
-- **RFC 6585 — Additional HTTP Status Codes:** định nghĩa HTTP **429 Too Many Requests**.
-- **RFC 9110 — HTTP Semantics:** ngữ nghĩa status, Retry-After và cơ chế xử lý HTTP.
-- **RFC 7239 — Forwarded HTTP Extension:** thông tin proxy và các trường Forwarded; phải dùng trong trust boundary phù hợp.
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc token và các claim như subject/audience/issuer.
-- **RFC 8725 — JSON Web Token Best Current Practices:** yêu cầu an toàn khi xác minh và sử dụng JWT.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** các vai trò client, authorization và access token.
-- **NGINX Documentation — ngx_http_limit_req_module:** limit_req_zone, limit_req, burst, nodelay và limit_req_status.
-- **NGINX Documentation — ngx_http_realip_module:** định nghĩa nguồn IP tin cậy qua chuỗi reverse proxy.
-- **OWASP API Security Top 10 (2023), API4: Unrestricted Resource Consumption:** rủi ro tiêu thụ tài nguyên qua API.
-- **OWASP Authentication Cheat Sheet:** hướng dẫn bảo vệ xác thực, lỗi đăng nhập và các biện pháp chống tự động hóa.
-- **OWASP Denial of Service Cheat Sheet:** kiểm soát tài nguyên, concurrency và phòng vệ nhiều lớp.
-- **Tài liệu chính thức của API gateway, CDN/WAF và shared counter store đang vận hành:** thuật toán cụ thể, hạn mức, hành vi fallback và khả năng phân tán theo phiên bản sản phẩm.
+- **RFC 6585 — Additional HTTP Status Codes:** defines HTTP **`429 Too Many Requests`**.
+- **RFC 9110 — HTTP Semantics:** status semantics, `Retry-After`, and HTTP processing rules.
+- **RFC 7239 — Forwarded HTTP Extension:** proxy metadata and `Forwarded` fields; use strictly within trusted boundaries.
+- **RFC 7519 — JSON Web Token (JWT):** token structure and claims like subject/audience/issuer.
+- **RFC 8725 — JSON Web Token Best Current Practices:** security requirements when verifying and using JWTs.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** client, authorization, and access token roles.
+- **NGINX Documentation — `ngx_http_limit_req_module`:** `limit_req_zone`, `limit_req`, `burst`, `nodelay`, and `limit_req_status`.
+- **NGINX Documentation — `ngx_http_realip_module`:** defining trusted client IP extraction across reverse proxies.
+- **OWASP API Security Top 10 (2023), API4: Unrestricted Resource Consumption:** API resource exhaustion risks.
+- **OWASP Authentication Cheat Sheet:** defending authentication, login errors, and anti-automation measures.
+- **OWASP Denial of Service Cheat Sheet:** resource controls, concurrency, and defense in depth.
+- **Official documentation of your deployed API gateway, CDN/WAF, and shared counter store:** exact algorithms, limits, fallback behavior, and distribution guarantees per product version.

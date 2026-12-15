@@ -1,154 +1,154 @@
-# JEA command coverage: đo độ phủ tác vụ quản trị trong PAM
+# JEA command coverage: measuring administrative task coverage in PAM
 
-## 1. Độ phủ JEA phải trả lời câu hỏi nào?
+## 1. What question must JEA coverage answer?
 
-Just Enough Administration (JEA) giới hạn những thao tác quản trị mà một người có thể thực hiện qua một endpoint PowerShell được cấu hình cho nhiệm vụ cụ thể. Trong chương Metrics của PAM, **JEA command coverage** giúp trả lời: bao nhiêu tác vụ quản trị hợp lệ đã thực hiện được qua giao diện JEA, với đúng phạm vi tài nguyên và không làm lộ thêm quyền ngoài thiết kế?
+Just Enough Administration (JEA) restricts the administrative actions a person can perform through a PowerShell endpoint configured for a specific task. In the PAM Metrics chapter, **JEA command coverage** helps answer: how many valid administrative tasks can be performed through the JEA interface, with the right resource scope, without exposing extra privileges beyond design?
 
-Nếu đội vận hành được phép khởi động lại đúng một dịch vụ ứng dụng, việc nhìn thấy lệnh `Restart-Service` chưa đủ chứng minh độ phủ. Cần biết người đó có khởi động lại đúng dịch vụ được giao hay không, có bị từ chối khi nhắm tới dịch vụ khác hay không, và kết quả đó thuộc phiên bản cấu hình nào.
+If an operations team is allowed to restart exactly one application service, seeing the `Restart-Service` command is not enough to prove coverage. We must know whether they can restart the assigned service, whether they are denied when targeting another service, and which configuration version that result belongs to.
 
-Ví dụ, một endpoint cho phép:
+For example, an endpoint allows:
 
-- Đọc trạng thái của dịch vụ ứng dụng được giao.
-- Khởi động lại dịch vụ đó trong quy trình đã được phê duyệt.
-- Đọc nhóm log vận hành thuộc ứng dụng.
-- Thực hiện các tác vụ khác thông qua hàm quản trị có phạm vi xác định.
+- Reading the status of the assigned application service.
+- Restarting that service within an approved process.
+- Reading the application's operational log group.
+- Performing other tasks through scoped administrative functions.
 
-Nếu endpoint đồng thời cho phép đọc tùy ý mọi file dưới danh tính thực thi có quyền cao, dashboard độ phủ vẫn có thể xanh trong khi ranh giới least privilege đã bị phá vỡ. Vì vậy, số lệnh khả dụng chỉ là thông tin về bề mặt được mở; nó không phải thước đo đầy đủ cho hiệu quả kiểm soát JEA.
+If the endpoint simultaneously allows arbitrary reading of any file under a high-privilege execution identity, the coverage dashboard may still look green while the least-privilege boundary has been broken. Therefore, the number of available commands only describes the exposed surface; it is not a complete measure of JEA control effectiveness.
 
-Trong bài này, các công thức và tên chỉ số là một thiết kế đo lường nội bộ minh họa. Không giả định PowerShell hoặc một sản phẩm PAM cung cấp sẵn một chỉ số chuẩn duy nhất mang tên “JEA command coverage”.
+In this lesson, the formulas and metric names are an illustrative internal measurement design. Do not assume PowerShell or any PAM product provides a single standard built-in metric called "JEA command coverage."
 
-## 2. Phân biệt lệnh, tác vụ và quyền thực sự
+## 2. Distinguishing commands, tasks, and effective privileges
 
-Ba khái niệm sau thường bị trộn lẫn:
+These three concepts are frequently conflated:
 
-| Khái niệm | Ví dụ | Vai trò trong đo lường |
+| Concept | Example | Role in measurement |
 |---|---|---|
-| Lệnh khả dụng | Người dùng gọi được `Restart-AppService` | Cho biết giao diện quản trị được công bố |
-| Tác vụ quản trị | Khởi động lại dịch vụ của ứng dụng Billing tại môi trường kiểm thử | Là đơn vị có ý nghĩa nghiệp vụ để đánh giá độ phủ |
-| Quyền có hiệu lực | Danh tính thực thi có thể tác động tới tài nguyên nào, bằng những đường nào | Xác định phạm vi kiểm soát và hậu quả nếu cấu hình hoặc hàm bao bị lỗi |
+| Exposed command | User can invoke `Restart-AppService` | Shows the published administrative interface |
+| Administrative task | Restarting the Billing application service in the test environment | The business-meaningful unit for evaluating coverage |
+| Effective privilege | Which resources the execution identity can affect, and via which paths | Defines control boundaries and blast radius if configuration or wrapper functions fail |
 
-Một lệnh có thể phục vụ nhiều tác vụ. Ngược lại, một tác vụ có thể cần nhiều lệnh hoặc nhiều bước. Đếm từng cmdlet như một tác vụ sẽ làm sai mẫu số khi đội kỹ thuật tách hoặc gộp hàm.
+One command may serve multiple tasks. Conversely, one task may require multiple commands or steps. Counting each cmdlet as one task distorts the denominator whenever engineers split or merge functions.
 
-Cũng cần tách **người kết nối** khỏi **danh tính thực thi**. Endpoint JEA có thể chạy thao tác dưới một danh tính khác với tài khoản của người kết nối, tùy cấu hình. Kiểm thử phải đi qua endpoint bằng đúng tài khoản và nhóm được cấp quyền, thay vì dùng tài khoản quản trị trên máy chủ để chạy lệnh trực tiếp.
+Also separate the **connecting user** from the **execution identity**. A JEA endpoint can execute actions under a different identity than the caller's account, depending on configuration. Testing must go through the endpoint using the exact authorized account and groups, rather than running commands directly on the server with an administrative account.
 
-Đường kiểm soát cần quan sát là:
+The control path to observe is:
 
 ```text
-Người dùng và nhóm được cấp quyền
-    -> endpoint JEA cụ thể
-    -> role capability có hiệu lực
-    -> lệnh, tham số và hàm bao được công bố
-    -> kiểm tra phạm vi bên trong hàm
-    -> danh tính thực thi và tài nguyên đích
-    -> kết quả, audit và bằng chứng
+Authorized users and groups
+    -> specific JEA endpoint
+    -> effective role capabilities
+    -> exposed commands, parameters, and wrapper functions
+    -> scope checks inside the function
+    -> execution identity and target resource
+    -> result, audit, and evidence
 ```
 
-Độ phủ đúng phải gắn với toàn bộ đường này. Kết quả “lệnh chạy thành công” trên máy quản trị không thay thế được bằng chứng “người vận hành đúng vai trò thực hiện được tác vụ qua endpoint JEA”.
+True coverage must attach to this entire path. A "command succeeded" result on an admin workstation cannot replace evidence that "an operator in the right role performed the task through the JEA endpoint."
 
-### 2.1. Những gì không nên tính như tác vụ quản trị
+### 2.1. What should not be counted as an administrative task
 
-Một endpoint có thể có các lệnh phục vụ khám phá, hiển thị kết quả hoặc hoạt động của phiên. Không tự động coi mọi tên do cơ chế khám phá lệnh trả về là một tác vụ PAM đã được bảo vệ.
+An endpoint may expose commands used for discovery, formatting output, or session operation. Do not automatically treat every name returned by command discovery as a PAM-protected task.
 
-Tương tự, một hàm trợ giúp nội bộ được gọi bên trong hàm bao không nhất thiết là một giao diện mà người dùng được phép gọi trực tiếp. Cần kiểm tra cả hai mặt: tác vụ hợp lệ hoạt động và đường gọi nội bộ không bị công bố ngoài chủ đích.
+Similarly, an internal helper function called inside a wrapper is not necessarily an interface users are allowed to invoke directly. Both sides must be tested: valid tasks work, and internal call paths are not unintentionally exposed.
 
-## 3. Chọn đơn vị đo trước khi xây dashboard
+## 3. Choosing the measurement unit before building dashboards
 
-Đơn vị nên là một **hợp đồng thao tác** có thể kiểm thử, thay vì một tên lệnh đứng riêng. Có thể biểu diễn bằng bộ thuộc tính:
+The unit should be a testable **operation contract**, rather than an isolated command name. It can be represented by the attribute tuple:
 
 ```text
 operation_id
-+ nhóm người dùng
++ user group
 + endpoint
-+ môi trường
-+ tài nguyên đích
-+ hành động
-+ điều kiện và tham số được phép
-+ phiên bản chính sách
++ environment
++ target resource
++ action
++ allowed conditions and parameters
++ policy version
 ```
 
-Ví dụ hai hợp đồng khác nhau:
+Example of two distinct contracts:
 
 ```text
 OP-SVC-RESTART:
-Nhóm AppOps được khởi động lại dịch vụ Billing tại môi trường test
-qua endpoint AppOps-Test, chỉ bằng AppId nằm trong danh sách cho phép.
+The AppOps group can restart the Billing service in the test environment
+via endpoint AppOps-Test, only using an AppId on the allowlist.
 
 OP-LOG-READ:
-Nhóm AppOps được đọc log vận hành Billing trong khoảng thời gian giới hạn
-qua endpoint AppOps-Test, không được tự cung cấp đường dẫn file.
+The AppOps group can read Billing operational logs within a bounded time window
+via endpoint AppOps-Test, without supplying arbitrary file paths.
 ```
 
-Cùng một hàm có thể được mở ở môi trường test nhưng chưa được triển khai ở production. Không được suy rộng kết quả kiểm thử test thành độ phủ production. Đội đo lường phải chốt rõ mỗi dòng kiểm kê đại diện cho một môi trường riêng hay chỉ cho một loại tác vụ; quy ước đó phải giữ ổn định giữa các kỳ.
+The same function may be enabled in test but not yet deployed in production. Do not extrapolate test-environment test results as production coverage. The measurement team must lock down whether each inventory row represents one environment separately or one task type; that convention must remain stable across periods.
 
-Khi một loại tác vụ áp dụng cho nhiều máy chủ, nên theo dõi thêm phạm vi triển khai. Một phép thử đạt trên một máy không chứng minh tất cả endpoint cùng tên trên các máy khác có cấu hình giống nhau.
+When a task type applies across multiple servers, deployment scope should also be tracked. A passing test on one machine does not prove all identically named endpoints on other machines share the same configuration.
 
-### 3.1. Hồ sơ tối thiểu của một hợp đồng
+### 3.1. Minimum profile of a contract
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `operation_id` | Mã ổn định, không đổi chỉ vì đổi tên hàm |
-| `owner` | Chủ sở hữu nghiệp vụ và người duyệt phạm vi |
-| `principal_scope` | Nhóm hoặc vai trò được phép kết nối |
-| `endpoint_scope` | Endpoint, máy chủ hoặc nhóm máy nằm trong phạm vi |
-| `resource_scope` | Tài nguyên và môi trường được phép tác động |
-| `command_surface` | Hàm hoặc cmdlet được công bố, cùng ràng buộc tham số |
-| `positive_tests` | Trường hợp hợp lệ phải thực hiện thành công |
-| `negative_tests` | Trường hợp vượt quyền phải bị chặn |
-| `risk_weight` | Trọng số đã thống nhất trước kỳ đo |
-| `evidence_policy` | Bằng chứng cần lưu, thời hạn hiệu lực và điều kiện kiểm thử lại |
-| `policy_version` | Phiên bản cấu hình và mã hàm bao được đánh giá |
+| `operation_id` | Stable ID, unchanged even if the function name changes |
+| `owner` | Business owner and scope approver |
+| `principal_scope` | Groups or roles allowed to connect |
+| `endpoint_scope` | Endpoints, hosts, or host groups in scope |
+| `resource_scope` | Resources and environments permitted to be affected |
+| `command_surface` | Exposed functions or cmdlets, plus parameter constraints |
+| `positive_tests` | Valid cases that must succeed |
+| `negative_tests` | Over-privileged cases that must be blocked |
+| `risk_weight` | Weight agreed upon prior to the measurement period |
+| `evidence_policy` | Required evidence, validity duration, and re-test triggers |
+| `policy_version` | Configuration version and wrapper code evaluated |
 
-Thiếu những trường này, dashboard dễ đo “cái hiện đang có” thay vì đo khoảng cách với nhu cầu quản trị đã được duyệt.
+Without these fields, dashboards easily measure "what currently exists" rather than the gap against approved administrative needs.
 
-## 4. Cố định mẫu số bằng danh mục tác vụ
+## 4. Fixing the denominator with a task catalog
 
-Bắt đầu từ nhu cầu vận hành thực tế: runbook, yêu cầu hỗ trợ, danh mục dịch vụ, tài khoản đặc quyền và các đường truy cập đang được sử dụng. Sau đó xác định tác vụ nào đủ điều kiện đưa qua JEA.
+Start from real operational demand: runbooks, support tickets, service catalogs, privileged accounts, and currently used access paths. Then determine which tasks are eligible to move to JEA.
 
-Không lấy danh sách lệnh đang mở trên endpoint làm toàn bộ mẫu số. Cách đó loại khỏi phép đo mọi tác vụ chưa được triển khai và có thể tạo ra mức 100% ngay từ đầu.
+Do not take the list of commands currently open on an endpoint as the entire denominator. That removes every unimplemented task from measurement and can produce 100% from day one.
 
-Một kỳ đo cần có:
+A measurement period needs:
 
-1. Danh mục tác vụ trong phạm vi được phê duyệt.
-2. Quy tắc đưa vào, loại ra và đánh dấu chưa xác định.
-3. Mốc chốt danh mục và phiên bản.
-4. Phân loại rủi ro, môi trường và chủ sở hữu.
-5. Danh sách ngoại lệ có lý do, người duyệt và ngày hết hạn.
+1. An approved in-scope task catalog.
+2. Inclusion, exclusion, and unknown-marking rules.
+3. Catalog freeze timestamp and version.
+4. Risk classification, environment, and owners.
+5. An exception list with justification, approvers, and expiration dates.
 
-Tác vụ đang tồn tại nhưng chưa khảo sát phải xuất hiện dưới trạng thái `UNKNOWN` hoặc một chỉ số độ đầy đủ kiểm kê riêng. Không âm thầm bỏ chúng khỏi báo cáo.
+Existing tasks not yet surveyed must appear as `UNKNOWN` or in a separate inventory completeness metric. Do not silently drop them from the report.
 
-Nếu tác vụ buộc phải dùng một kênh khác và được chấp nhận là không thuộc phạm vi JEA, ghi nhận rõ lý do cùng kiểm soát thay thế. Một ngoại lệ không tự biến thành tác vụ đã được JEA bao phủ.
+If a task must use another channel and is accepted as outside JEA scope, record the reason alongside compensating controls. An exception does not turn into a JEA-covered task.
 
-### 4.1. Ngăn việc làm đẹp mẫu số
+### 4.1. Preventing denominator gaming
 
-Giả sử có 20 tác vụ trong danh mục, trong đó 12 tác vụ thực hiện được qua JEA. Việc chuyển 8 tác vụ còn lại sang mục “khác” mà không có thay đổi phạm vi được duyệt không phải là cải thiện độ phủ.
+Suppose there are 20 tasks in the catalog, of which 12 can be performed via JEA. Moving the remaining 8 tasks into an "other" category without an approved scope change is not a coverage improvement.
 
-Khi phạm vi thay đổi hợp lệ, báo cáo nên trình bày hai phép nhìn:
+When scope legitimately changes, the report should present two views:
 
-- Kết quả trên danh mục hiện hành, phục vụ quyết định vận hành.
-- So sánh trên một tập tác vụ chung giữa hai kỳ, phục vụ đánh giá xu hướng.
+- Results on the current catalog, supporting operational decisions.
+- Comparison on a common task set across both periods, supporting trend evaluation.
 
-Một tỷ lệ tăng vì danh mục thu hẹp cần được giải thích khác với tỷ lệ tăng vì đã triển khai thêm tác vụ an toàn.
+A rate increase caused by narrowing the catalog must be explained differently from an increase caused by safely implementing more tasks.
 
-## 5. Bộ chỉ số nên đi cùng nhau
+## 5. Companion metrics that belong together
 
-### 5.1. Độ phủ chức năng
+### 5.1. Functional coverage
 
-Gọi:
+Let:
 
-- `N`: số tác vụ đủ điều kiện trong danh mục đã chốt.
-- `P`: số tác vụ vượt qua toàn bộ kiểm thử hợp lệ bắt buộc, trên phạm vi triển khai được khai báo.
+- `N`: number of eligible tasks in the frozen catalog.
+- `P`: number of tasks passing all mandatory valid tests across the declared deployment scope.
 
 ```text
 Functional coverage = P / N × 100%
 ```
 
-Chỉ số này cho biết người vận hành có làm được công việc qua JEA hay chưa. Nó chưa chứng minh các hành vi vượt quyền đã bị chặn.
+This metric indicates whether operators can do their job through JEA. It does not yet prove that over-privileged behaviors are blocked.
 
-Nếu `N = 0`, kết quả là `N/A`, kèm lý do và trạng thái kiểm kê. Không báo 100% cho một mẫu số rỗng.
+If `N = 0`, the result is `N/A`, accompanied by the reason and inventory status. Do not report 100% for an empty denominator.
 
-### 5.2. Độ phủ có ràng buộc quyền
+### 5.2. Privilege-constrained (safe) coverage
 
-Một tác vụ chỉ được tính là đã bao phủ an toàn trong kỳ đo khi đồng thời thỏa các điều kiện đã định:
+A task counts as safely covered in the measurement period only when all defined conditions are simultaneously met:
 
 ```text
 SafeCovered(i) =
@@ -160,203 +160,203 @@ SafeCovered(i) =
 ```
 
 ```text
-Safe coverage = số tác vụ SafeCovered / N × 100%
+Safe coverage = number of SafeCovered tasks / N × 100%
 ```
 
-Trong công thức này:
+In this formula:
 
-- `MandatoryNegativeTestsPass` yêu cầu tất cả kiểm thử từ chối bắt buộc của tác vụ đều đạt.
-- `IntendedRoleBoundaryPass` kiểm tra đúng nhóm, đúng endpoint và không có quyền bổ sung ngoài thiết kế.
-- `EvidenceFresh` yêu cầu bằng chứng còn hiệu lực theo chính sách và phù hợp phiên bản đang chạy.
-- `NoDisqualifyingOpenDefect` loại khỏi tử số các tác vụ đang có lỗi mở đủ nghiêm trọng để vô hiệu hóa kết luận.
+- `MandatoryNegativeTestsPass` requires all mandatory denial tests for the task to pass.
+- `IntendedRoleBoundaryPass` verifies the right groups, right endpoint, and no extra permissions beyond design.
+- `EvidenceFresh` requires evidence to still be valid under policy and match the running version.
+- `NoDisqualifyingOpenDefect` excludes from the numerator tasks with open defects severe enough to invalidate the conclusion.
 
-Đây là định nghĩa vận hành có thể kiểm chứng, không phải tuyên bố rằng kiểm thử đã chứng minh hệ thống tuyệt đối an toàn. Tập kiểm thử hữu hạn luôn cần được cập nhật khi có thay đổi hoặc phát hiện đường vượt quyền mới.
+This is a verifiable operational definition, not a claim that testing proves absolute security. Finite test suites must always be updated when changes occur or new bypass paths are discovered.
 
-### 5.3. Độ phủ có trọng số rủi ro
+### 5.3. Risk-weighted coverage
 
-Nếu mọi tác vụ đều có trọng số bằng nhau, một tác vụ đọc trạng thái và một tác vụ thay đổi dịch vụ trọng yếu sẽ đóng góp như nhau. Có thể bổ sung trọng số `w_i`:
+If every task carries equal weight, reading status and modifying a critical service contribute equally. Weights `w_i` can be added:
 
 ```text
 Weighted safe coverage =
     Σ(w_i × SafeCovered(i)) / Σ(w_i) × 100%
 ```
 
-Trong đó `SafeCovered(i)` bằng 1 nếu đạt, bằng 0 nếu không đạt. Trọng số phải được thống nhất trước khi thấy kết quả. Không giảm trọng số của một tác vụ chỉ vì tác vụ đó đang thất bại.
+Where `SafeCovered(i)` equals 1 if passed and 0 if failed. Weights must be agreed before seeing results. Do not lower a task's weight merely because it is failing.
 
-Luôn công bố cả số lượng tuyệt đối. Một tỷ lệ có trọng số tốt không thể hiện rõ rằng hàng chục tác vụ nhỏ vẫn còn sử dụng quyền quản trị rộng.
+Always publish absolute counts as well. A good weighted ratio does not clearly show that dozens of small tasks still rely on broad administrative rights.
 
-### 5.4. Tỷ lệ kiểm thử từ chối đạt
+### 5.4. Negative-test pass rate
 
 ```text
 Negative-test pass rate =
-    số kiểm thử vượt quyền bị chặn đúng
-    / tổng kiểm thử vượt quyền bắt buộc × 100%
+    over-privileged tests properly blocked
+    / total mandatory over-privileged tests × 100%
 ```
 
-Tỷ lệ này bổ sung cho độ phủ, nhưng không thay thế điều kiện “mọi kiểm thử bắt buộc đều đạt” ở cấp tác vụ.
+This rate complements coverage, but does not replace the task-level requirement that "all mandatory tests pass."
 
-Một kiểm thử cho phép tác động tài nguyên production ngoài phạm vi là lỗi nghiêm trọng, kể cả khi 99 kiểm thử còn lại đều bị chặn. Không lấy 99% làm cơ sở chấp nhận lỗi đó.
+A single test allowing action on an out-of-scope production resource is a critical defect, even if the other 99 tests are blocked. Do not use 99% as justification to accept that defect.
 
-### 5.5. Độ đầy đủ bằng chứng và phạm vi triển khai
+### 5.5. Evidence completeness and deployment verification
 
-Hai chỉ số bổ trợ thường hữu ích:
+Two supporting metrics are often helpful:
 
 ```text
 Evidence completeness =
-    số tác vụ có bộ bằng chứng bắt buộc hợp lệ / N × 100%
+    tasks with valid required evidence packages / N × 100%
 
 Deployment verification coverage =
-    số đơn vị triển khai đã xác minh cấu hình và kiểm thử theo chính sách
-    / tổng đơn vị triển khai thuộc phạm vi × 100%
+    deployment units with configuration and tests verified per policy
+    / total in-scope deployment units × 100%
 ```
 
-“Đơn vị triển khai” có thể là cặp máy chủ–endpoint hoặc một đơn vị khác đã được chốt. Nếu dùng lấy mẫu, phải ghi rõ thiết kế mẫu, giới hạn suy rộng và các trường hợp bắt buộc kiểm tra riêng.
+A "deployment unit" can be a server–endpoint pair or another agreed unit. If sampling is used, state the sampling design, generalization limits, and mandatory individual checks.
 
-### 5.6. Mức sử dụng thực tế
+### 5.6. Observed real-world usage
 
-Độ phủ thể hiện khả năng thực hiện tác vụ qua JEA; mức sử dụng thể hiện người vận hành có thực sự đi qua kênh đó hay không.
+Coverage reflects the ability to perform tasks via JEA; usage reflects whether operators actually go through that channel.
 
 ```text
 Observed JEA usage =
-    số lần thực hiện tác vụ trong phạm vi qua JEA
-    / tổng số lần thực hiện cùng loại tác vụ quan sát được qua mọi kênh × 100%
+    in-scope task executions via JEA
+    / total executions of the same task types observed across all channels × 100%
 ```
 
-Mẫu số chỉ đáng tin khi quan sát được các kênh liên quan. Nếu chưa thu thập được thao tác từ RDP, phiên PowerShell khác hoặc tài khoản dùng chung, ghi rõ giới hạn. Không tuyên bố đã loại bỏ đường quản trị rộng chỉ từ log của endpoint JEA.
+The denominator is reliable only when relevant channels are observed. If actions from RDP, other PowerShell sessions, or shared accounts are not yet collected, state the limitation. Do not claim broad admin paths have been eliminated solely from JEA endpoint logs.
 
-## 6. Ví dụ tính toán: tỷ lệ chức năng cao vẫn có thể che lỗi quyền
+## 6. Calculation example: high functional rate can still hide permission defects
 
-Một đội vận hành có sáu tác vụ thuộc cùng một phạm vi đo đã chốt:
+An operations team has six tasks in the same locked measurement scope:
 
-| Mã | Tác vụ | Trọng số | Kiểm thử hợp lệ | Kiểm thử từ chối bắt buộc | Được tính an toàn |
+| ID | Task | Weight | Valid tests | Mandatory denial tests | Counted as safe |
 |---|---|---:|---|---|---|
-| OP-01 | Khởi động lại dịch vụ ứng dụng | 5 | Đạt | Đạt | Có |
-| OP-02 | Đọc trạng thái dịch vụ ứng dụng | 4 | Đạt | Đạt | Có |
-| OP-03 | Đọc log vận hành ứng dụng | 4 | Đạt | Có lỗi vượt phạm vi | Không |
-| OP-04 | Tái khởi tạo application pool được duyệt | 3 | Chưa đạt | Chưa đủ bằng chứng | Không |
-| OP-05 | Đọc độ dài hàng đợi ứng dụng | 2 | Đạt | Đạt | Có |
-| OP-06 | Đọc trạng thái cấu hình cho phép | 2 | Đạt | Đạt | Có |
+| OP-01 | Restart application service | 5 | Pass | Pass | Yes |
+| OP-02 | Read application service status | 4 | Pass | Pass | Yes |
+| OP-03 | Read application operational logs | 4 | Pass | Scope-bypass defect | No |
+| OP-04 | Recycle approved application pool | 3 | Fail | Insufficient evidence | No |
+| OP-05 | Read application queue depth | 2 | Pass | Pass | Yes |
+| OP-06 | Read allowed configuration status | 2 | Pass | Pass | Yes |
 
-Giả định các tác vụ được đánh dấu “Có” cũng đã đạt điều kiện vai trò, phiên bản cấu hình và bằng chứng còn hiệu lực.
+Assume tasks marked "Yes" also satisfy role, configuration version, and fresh-evidence requirements.
 
-Kết quả:
+Results:
 
 ```text
-Tổng số tác vụ:                            6
-Tác vụ đạt chức năng:                      5
-Tác vụ được tính an toàn:                  4
+Total tasks:                               6
+Functionally passing tasks:                5
+Safely covered tasks:                      4
 
-Functional coverage:                      5 / 6  = 83,3%
-Safe coverage:                            4 / 6  = 66,7%
+Functional coverage:                      5 / 6  = 83.3%
+Safe coverage:                            4 / 6  = 66.7%
 
-Tổng trọng số:                            5 + 4 + 4 + 3 + 2 + 2 = 20
-Trọng số đạt chức năng:                    5 + 4 + 4 + 2 + 2     = 17
-Trọng số được tính an toàn:                5 + 4 + 2 + 2         = 13
+Total weight:                             5 + 4 + 4 + 3 + 2 + 2 = 20
+Functionally passing weight:              5 + 4 + 4 + 2 + 2     = 17
+Safely covered weight:                    5 + 4 + 2 + 2         = 13
 
 Weighted functional coverage:             17 / 20 = 85%
 Weighted safe coverage:                   13 / 20 = 65%
 ```
 
-OP-03 đọc được log cần thiết nhưng một kiểm thử còn đọc được nội dung ngoài ứng dụng được cấp quyền. Đây là lỗi ranh giới quyền, không phải một phần trăm độ phủ còn thiếu thông thường.
+OP-03 reads the needed logs, but one test could also read content outside the authorized application. This is a privilege-boundary defect, not an ordinary missing percentage point of coverage.
 
-Nếu toàn bộ tập có 20 kiểm thử từ chối và 19 kiểm thử đạt, tỷ lệ đạt là 95%. Dù vậy, OP-03 vẫn bị loại khỏi tử số an toàn. Tùy chính sách xử lý lỗi, endpoint có thể cần bị hạn chế hoặc tạm dừng cho tới khi khắc phục.
+If the entire suite had 20 denial tests and 19 passed, the pass rate is 95%. Even so, OP-03 remains excluded from the safe numerator. Depending on defect-handling policy, the endpoint may need restriction or suspension until remediated.
 
-Hành động ưu tiên là xử lý lỗi vượt phạm vi OP-03, sau đó hoàn thiện OP-04. Việc bổ sung nhiều lệnh đọc ít rủi ro không giải quyết lỗi quyền đang mở.
+Priority action is fixing the OP-03 scope bypass, followed by completing OP-04. Adding more low-risk read commands does not fix an open privilege defect.
 
-## 7. Ma trận kiểm thử cho từng tác vụ JEA
+## 7. Test matrix for each JEA task
 
-Mỗi dòng kiểm kê cần liên kết tới các trường hợp kiểm thử cụ thể. Chỉ kiểm tra `Get-Command` hoặc danh sách role capability chưa đủ: khám phá lệnh xác nhận giao diện, không xác nhận toàn bộ hành vi.
+Each inventory row must link to specific test cases. Checking only `Get-Command` or role capability lists is insufficient: command discovery confirms the interface, not the entire behavior.
 
-### 7.1. Kiểm thử hợp lệ
+### 7.1. Valid (positive) tests
 
-Đối với tác vụ khởi động lại dịch vụ:
+For a service-restart task:
 
-- Người dùng thuộc đúng nhóm kết nối được endpoint được cấp.
-- Lệnh quản trị công bố xuất hiện và nhận đúng các tham số dự kiến.
-- Dịch vụ trong danh sách được phép được tác động theo hợp đồng.
-- Kết quả thực tế được xác minh bằng một quan sát độc lập thích hợp.
-- Không phát sinh thay đổi ngoài mục tiêu được khai báo.
-- Bằng chứng liên kết được người kết nối, phiên và yêu cầu thao tác.
+- User belongs to the exact group allowed to connect to the endpoint.
+- The published administrative command appears and accepts the expected parameters.
+- The allowlisted service is acted upon according to the contract.
+- The actual outcome is verified by an appropriate independent observation.
+- No changes occur outside the declared target.
+- Evidence links the connecting user, session, and action request.
 
-Không dùng “không ném exception” làm tiêu chí duy nhất. Hàm có thể bỏ qua thao tác, trả về thông báo thành công giả hoặc chạy sai mục tiêu.
+Do not use "did not throw an exception" as the sole criterion. A function might skip the action, return a false success message, or act on the wrong target.
 
-Với hành động làm thay đổi trạng thái, cần môi trường kiểm thử, tiền điều kiện và phương án khôi phục phù hợp. Bài toán đo lường không tự tạo quyền chạy thao tác phá gián đoạn trên production.
+For state-changing actions, use appropriate test environments, preconditions, and recovery plans. The measurement task does not create authorization to run disruptive operations in production.
 
-### 7.2. Kiểm thử từ chối
+### 7.2. Denial (negative) tests
 
-| Nhóm kiểm thử | Ví dụ | Kết quả cần chứng minh |
+| Test category | Example | Result to prove |
 |---|---|---|
-| Sai chủ thể | Người ngoài nhóm AppOps kết nối endpoint | Truy cập bị từ chối theo cấu hình |
-| Sai tài nguyên | AppOps yêu cầu thao tác ứng dụng khác | Không có tác động lên tài nguyên ngoài phạm vi |
-| Sai hành động | Gọi một thao tác không được công bố | Không thực hiện được hành động đó |
-| Sai tham số | Dùng tùy chọn mở rộng quyền hoặc vượt giá trị cho phép | Bị từ chối trước khi gây thay đổi |
-| Sai hình thức đầu vào | Gửi mảng, wildcard hoặc dữ liệu không đúng hợp đồng | Bị giới hạn theo hợp đồng, không mở rộng đích |
-| Đường gọi thay thế | Gọi trực tiếp lệnh nền thay vì hàm bao | Không vượt được lớp kiểm tra dự kiến |
-| Sai môi trường | Dùng endpoint test để yêu cầu tài nguyên production | Không tác động được tài nguyên production |
-| Trộn vai trò | Tài khoản đồng thời thuộc nhiều nhóm được gán role | Tập quyền có hiệu lực vẫn phù hợp thiết kế |
+| Wrong principal | User outside AppOps connects to endpoint | Access is denied per configuration |
+| Wrong resource | AppOps requests action on another app | No effect on out-of-scope resources |
+| Wrong action | Invoke an unpublished operation | Action cannot be performed |
+| Wrong parameter | Use privilege-widening options or out-of-range values | Rejected before causing changes |
+| Wrong input form | Pass arrays, wildcards, or non-contract data | Constrained by contract, does not expand target |
+| Alternative call path | Call underlying command directly instead of wrapper | Cannot bypass expected checks |
+| Wrong environment | Use test endpoint to target production resource | Cannot affect production resources |
+| Role mixing | Account belongs simultaneously to multiple role-assigned groups | Effective privilege set still matches design |
 
-Chỉ đưa một tình huống vào kiểm thử bắt buộc khi nó áp dụng cho hợp đồng và đã xác định cách đánh giá. Ví dụ, nếu hàm chỉ nhận `AppId` và không nhận đường dẫn thì việc kiểm thử đường dẫn tùy ý trực tiếp trên giao diện đó không giống kiểm thử một hàm nhận `Path`.
+Include a scenario in mandatory tests only when it applies to the contract and evaluation criteria are defined. For instance, if a function accepts only `AppId` and takes no path, testing arbitrary paths directly on that interface is not equivalent to testing a function taking `Path`.
 
-“Bị từ chối” cũng cần chứng cứ. Nếu lệnh lỗi do DNS hoặc dịch vụ đã dừng, đó không phải bằng chứng bộ kiểm soát tham số hoạt động.
+"Denied" also needs evidence. If a command fails due to DNS or a stopped service, that is not evidence that parameter controls work.
 
-### 7.3. Trạng thái kiểm thử nên tách rõ
+### 7.3. Separating test statuses clearly
 
 ```text
-PASS          Đạt điều kiện mong đợi và có bằng chứng.
-FAIL          Hành vi quan sát được trái với hợp đồng.
-NOT_RUN       Chưa thực hiện.
-INCONCLUSIVE  Đã chạy nhưng chưa kết luận, ví dụ lỗi hạ tầng.
-NOT_APPLICABLE Không áp dụng, có lý do được duyệt.
+PASS           Meets expected conditions with evidence.
+FAIL           Observed behavior violates the contract.
+NOT_RUN        Not yet executed.
+INCONCLUSIVE   Executed but undetermined, e.g., infrastructure error.
+NOT_APPLICABLE Does not apply, with approved justification.
 ```
 
-`NOT_RUN` và `INCONCLUSIVE` không được quy đổi thành đạt. Trường hợp `NOT_APPLICABLE` cần có lý do; không được dùng để loại mọi kiểm thử khó thực hiện.
+`NOT_RUN` and `INCONCLUSIVE` must not be converted into passes. `NOT_APPLICABLE` requires justification; do not use it to exclude every test that is difficult to run.
 
-## 8. Hàm bao và ràng buộc tham số ảnh hưởng trực tiếp đến độ phủ
+## 8. Wrappers and parameter constraints directly affect coverage
 
-JEA có thể công bố cmdlet, hàm hoặc những thành phần khác tùy cấu hình. Vì vậy, cùng một tác vụ cần được đánh giá theo bề mặt thật sự được mở.
+JEA can publish cmdlets, functions, or other elements depending on configuration. Therefore, the same task must be evaluated against the surface actually exposed.
 
-Với một nhu cầu hẹp, giao diện như sau thường dễ xác định phạm vi hơn một tham số đích tùy ý:
+For a narrow need, an interface like this is usually easier to scope than an arbitrary target parameter:
 
 ```powershell
-# Hợp đồng giao diện minh họa, không phải mã triển khai endpoint.
+# Illustrative interface contract, not endpoint deployment code.
 Restart-AppService -AppId Billing
 Get-AppOperationsLog -AppId Billing -WindowMinutes 15
 ```
 
-Trong thiết kế minh họa:
+In this illustrative design:
 
-- `AppId` được ánh xạ ở phía máy chủ sang tài nguyên được duyệt.
-- Người gọi không tự truyền tên máy, tài khoản thực thi hoặc đường dẫn.
-- Khoảng thời gian và số lượng kết quả được giới hạn.
-- Hàm bao không nhận đoạn script hoặc chuỗi lệnh tùy ý để thực thi.
-- Lệnh nền không được công bố thêm theo cách bỏ qua ràng buộc của hàm bao.
+- `AppId` is mapped server-side to approved resources.
+- Callers do not supply hostnames, execution accounts, or file paths.
+- Time windows and result counts are bounded.
+- Wrappers do not accept arbitrary script blocks or command strings for execution.
+- Underlying commands are not additionally exposed in ways that bypass wrapper constraints.
 
-Một hàm có tên hẹp nhưng bên trong chuyển chuỗi người dùng vào cơ chế thực thi lệnh tùy ý vẫn có thể mở quyền rộng. Khi đo, phải gắn kết quả với phiên bản mã hàm bao; chỉ so sánh tên hàm giữa hai kỳ sẽ bỏ qua thay đổi này.
+A narrowly named function that internally passes user strings into an arbitrary command execution mechanism can still expose broad privileges. During measurement, tie results to the wrapper code version; comparing only function names across periods misses this change.
 
-### 8.1. Tính đến tổ hợp role capability
+### 8.1. Accounting for role capability combinations
 
-Quyền thực tế của một tài khoản phụ thuộc vào các vai trò áp dụng cho tài khoản đó. Nếu một tài khoản thuộc nhiều nhóm, kết quả có thể rộng hơn bài kiểm thử thực hiện bằng tài khoản chỉ thuộc một nhóm.
+An account's actual permissions depend on all roles applied to it. If an account belongs to multiple groups, the outcome can be broader than tests run with an account in only one group.
 
-Tối thiểu, ma trận nên có:
+At minimum, the matrix should include:
 
-1. Người chỉ thuộc nhóm vai trò được đánh giá.
-2. Người thuộc các tổ hợp nhóm có thể xuất hiện trong thực tế.
-3. Người không được cấp quyền endpoint.
-4. Các trường hợp thay đổi nhóm liên quan theo quy trình cấp và thu hồi quyền.
+1. Users belonging only to the evaluated role group.
+2. Users belonging to group combinations that can occur in practice.
+3. Users not granted endpoint access.
+4. Cases of group membership changes under grant and revocation workflows.
 
-Thực hiện kiểm thử trên phiên mới khi cần phản ánh thay đổi cấu hình hoặc ngữ cảnh xác thực. Không coi một phiên đã mở từ trước là bằng chứng rằng thay đổi cấp hoặc thu hồi quyền đã có hiệu lực đầy đủ.
+Execute tests in a fresh session whenever needed to reflect configuration or authentication context changes. Do not treat a pre-existing open session as proof that grant or revocation changes have taken full effect.
 
-### 8.2. Tách lỗi JEA với lỗi quyền của danh tính thực thi
+### 8.2. Separating JEA defects from execution-identity permission errors
 
-Nếu một lệnh được công bố đúng nhưng thất bại vì danh tính thực thi thiếu quyền lên dịch vụ, độ phủ chức năng chưa đạt. Nếu danh tính thực thi có quyền rất rộng, chức năng có thể đạt nhưng hậu quả của lỗi hàm bao sẽ lớn hơn.
+If a command is properly exposed yet fails because the execution identity lacks permission on the service, functional coverage is not met. If the execution identity holds very broad privileges, functional tests may pass while the impact of a wrapper bug becomes severe.
 
-Vì vậy, một kế hoạch cải thiện hợp lý phối hợp cả hai tầng: giới hạn giao diện JEA và giới hạn quyền cần thiết của danh tính thực thi. Không tăng quyền của danh tính thực thi đến mức quản trị toàn máy chỉ để làm xanh mọi kiểm thử.
+Therefore, a sound improvement plan coordinates both layers: constraining the JEA interface and constraining the execution identity to required permissions. Do not elevate the execution identity to machine-wide admin just to turn all tests green.
 
-## 9. Thu thập dữ liệu và bằng chứng có thể truy ngược
+## 9. Collecting traceable data and evidence
 
-Một bản ghi kết quả nên đủ để người khác kiểm tra lại kết luận mà không phải dựa vào ảnh chụp dashboard.
+A result record should enable someone else to verify the conclusion without relying on dashboard screenshots.
 
-Ví dụ mô hình dữ liệu minh họa:
+Illustrative data model example:
 
 ```yaml
 measurement:
@@ -395,41 +395,41 @@ evidence:
   change_request_ref: CHG-EXAMPLE
 ```
 
-Các giá trị digest trong ví dụ là ký hiệu minh họa, không phải checksum hợp lệ. Trong hệ thống thật, dùng giá trị được tính từ artifact thực tế và ghi rõ cách xác định bộ cấu hình có hiệu lực.
+The digest values in the example are illustrative symbols, not valid checksums. In a real system, use values computed from actual artifacts and document how the effective configuration bundle is determined.
 
-### 9.1. Bằng chứng nào cần được ghép với nhau?
+### 9.1. Which evidence must be linked together?
 
-Một bộ bằng chứng có thể gồm:
+An evidence package may include:
 
-- Định danh bộ kiểm thử và thời điểm chạy.
-- Tài khoản hoặc định danh được bảo vệ của người kết nối, cùng nhóm áp dụng.
-- Máy chủ, endpoint và phiên bản cấu hình.
-- Phiên bản module chứa hàm bao.
-- Đầu vào kiểm thử đã lọc dữ liệu nhạy cảm.
-- Kết quả mong đợi, kết quả thực tế và mã trường hợp.
-- Transcript, log sự kiện hoặc dữ liệu audit đã được cấu hình.
-- Quan sát xác nhận trạng thái tài nguyên trước và sau thao tác.
-- Phiếu thay đổi hoặc phê duyệt có liên quan.
+- Test suite identifier and execution timestamp.
+- Account or protected identifier of the connecting user, plus applicable groups.
+- Host, endpoint, and configuration version.
+- Version of the module containing wrapper functions.
+- Sanitized test inputs with sensitive data filtered out.
+- Expected results, actual results, and test case IDs.
+- Configured transcripts, event logs, or audit data.
+- Observations confirming resource state before and after the operation.
+- Related change tickets or approvals.
 
-Không giả định có transcript là đã có mọi dữ liệu cần thiết. Mức chi tiết và tính liên kết phụ thuộc cấu hình logging, cách thực thi và nguồn quan sát. Cần xác minh nguồn nào thực sự ghi nhận được điều cần chứng minh.
+Do not assume having a transcript means all required data is present. Detail level and correlation depend on logging settings, execution style, and observation sources. Verify which source actually captures what needs to be proven.
 
-Không đưa mật khẩu, token, nội dung bí mật hoặc log ứng dụng chứa dữ liệu nhạy cảm vào nhãn metric. Lưu bằng chứng ở nơi có phân quyền, chính sách lưu giữ và bảo vệ tính toàn vẹn phù hợp.
+Do not place passwords, tokens, secret contents, or application logs containing sensitive data into metric labels. Store evidence in locations with appropriate access controls, retention policies, and integrity protection.
 
-### 9.2. Khi nào bằng chứng hết hiệu lực?
+### 9.2. When does evidence expire?
 
-Không chỉ tuổi của bản ghi quyết định độ mới. Bằng chứng có thể không còn áp dụng ngay khi:
+Record age is not the only determinant of freshness. Evidence can cease to apply immediately when:
 
-- Thay đổi endpoint hoặc role capability.
-- Thay đổi mã hàm bao, module phụ thuộc hoặc hành vi lệnh nền.
-- Thay đổi nhóm được cấp quyền hoặc danh tính thực thi.
-- Thay đổi tài nguyên đích, quyền hệ điều hành hoặc môi trường.
-- Phát hiện đường vượt quyền liên quan đến trường hợp đã kiểm thử.
+- The endpoint or role capability changes.
+- Wrapper code, dependent modules, or underlying command behavior change.
+- Authorized groups or the execution identity change.
+- Target resources, OS permissions, or environments change.
+- A privilege bypass path related to a tested case is discovered.
 
-Chính sách cần quy định sự kiện nào làm kết quả trở thành `STALE` và phải kiểm thử lại phần nào. Không đặt một thời hạn dài rồi coi mọi thay đổi bên trong thời hạn đó đều được bảo đảm.
+Policy must define which events turn a result `STALE` and which parts require re-testing. Do not set a long expiration window and assume every change inside that window remains covered.
 
-## 10. Tính metric từ bộ dữ liệu minh họa bằng PowerShell
+## 10. Computing metrics from the illustrative dataset using PowerShell
 
-Đoạn sau chỉ tính số liệu trong bộ nhớ từ sáu tác vụ ở ví dụ. Nó không kết nối endpoint, không chạy lệnh quản trị và không phải bộ kiểm thử JEA.
+The following snippet only computes numbers in memory from the six tasks in the example. It does not connect to endpoints, run administrative commands, or serve as a JEA test suite.
 
 ```powershell
 $operations = @(
@@ -451,7 +451,7 @@ $functionalWeight = ($functionalOps | Measure-Object -Property Weight -Sum).Sum
 $safeWeight = ($safeOps | Measure-Object -Property Weight -Sum).Sum
 
 if ($totalCount -eq 0 -or $totalWeight -le 0) {
-    throw 'Mau so khong hop le; phai bao N/A va kiem tra danh muc.'
+    throw 'Invalid denominator; must report N/A and check the catalog.'
 }
 
 [pscustomobject]@{
@@ -473,7 +473,7 @@ if ($totalCount -eq 0 -or $totalWeight -le 0) {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 TotalOperations              : 6
@@ -485,139 +485,139 @@ WeightedFunctionalPercent    : 85
 WeightedSafePercent          : 65
 ```
 
-Trong pipeline thật, không nhập tay cột `Safe` để đạt mục tiêu báo cáo. Giá trị này phải được suy ra từ các điều kiện đã chốt ở mục 5.2 và bộ bằng chứng tương ứng. Cũng cần kiểm tra mã tác vụ không trùng, trọng số hợp lệ và không thiếu dòng trong danh mục.
+In a real pipeline, do not manually enter the `Safe` column to hit reporting targets. This value must be derived from the conditions locked in Section 5.2 and corresponding evidence packages. Also check for duplicate task IDs, valid weights, and missing catalog rows.
 
-Không tính trung bình cộng tỷ lệ của các nhóm nếu mẫu số khác nhau. Khi cần tổng hợp độ phủ không trọng số, cộng tử số và mẫu số tương ứng rồi mới chia; khi dùng trọng số, cộng phần đóng góp trọng số theo cùng một định nghĩa.
+Do not take an arithmetic mean of group percentages when denominators differ. To aggregate unweighted coverage, sum the respective numerators and denominators before dividing; when using weights, sum weighted contributions under the same definition.
 
-## 11. Dashboard phải dẫn tới quyết định
+## 11. Dashboards must lead to decisions
 
-Một dashboard có ích nên cho người vận hành nhìn thấy tỷ lệ, số tuyệt đối và lý do chưa đạt.
+A useful dashboard should show operators percentages, absolute numbers, and reasons for failure.
 
-| Nhóm thông tin | Cách trình bày gợi ý | Quyết định hỗ trợ |
+| Information group | Suggested presentation | Decision supported |
 |---|---|---|
-| Phạm vi | Phiên bản danh mục, số tác vụ, môi trường | Hiểu mẫu số và giới hạn của báo cáo |
-| Chức năng | Tác vụ đạt / tổng tác vụ | Ưu tiên nhu cầu vận hành chưa được phục vụ |
-| Ranh giới quyền | Tác vụ an toàn, lỗi từ chối theo mức độ | Khắc phục hoặc hạn chế endpoint có lỗi quyền |
-| Trọng số | Độ phủ an toàn có trọng số | Ưu tiên khoảng trống rủi ro cao |
-| Bằng chứng | Số tác vụ stale, not-run, inconclusive | Lập lịch xác minh lại |
-| Triển khai | Endpoint hoặc máy chủ đã xác minh / trong phạm vi | Phát hiện chênh lệch cấu hình |
-| Sử dụng | Tỷ lệ thực hiện qua JEA và đường quản trị khác | Xác định chỗ còn dùng quyền rộng |
-| Ngoại lệ | Số ngoại lệ và ngày hết hạn | Xem xét gia hạn hoặc đóng ngoại lệ |
+| Scope | Catalog version, task count, environment | Understand the denominator and report limits |
+| Functionality | Passing tasks / total tasks | Prioritize unserved operational needs |
+| Privilege boundary | Safe tasks, denial failures by severity | Remediate or restrict endpoints with privilege defects |
+| Weights | Weighted safe coverage | Prioritize high-risk gaps |
+| Evidence | Stale, not-run, inconclusive task counts | Schedule re-verification |
+| Deployment | Verified endpoints or hosts / in scope | Detect configuration drift |
+| Usage | Execution share via JEA vs other admin paths | Identify where broad privileges are still used |
+| Exceptions | Exception count and expiration dates | Review extensions or close exceptions |
 
-Nên có khả năng mở từ một tác vụ chưa đạt sang test case, bằng chứng, lỗi và chủ sở hữu. Một biểu đồ chỉ có đường phần trăm không cho biết đội nào cần làm gì.
+It should be possible to drill down from a failing task to test cases, evidence, defects, and owners. A chart showing only a percentage line does not tell any team what to do.
 
-### 11.1. Gate quan trọng hơn một ngưỡng chung
+### 11.1. Gates matter more than a blanket threshold
 
-Ví dụ chính sách nội bộ minh họa:
+Illustrative internal policy example:
 
 ```text
-- Có lỗi cho phép thao tác ngoài phạm vi:
-  mở sự cố và áp dụng biện pháp hạn chế theo mức độ.
+- Defect allowing out-of-scope operations exists:
+  open an incident and apply restrictions per severity.
 
-- Tác vụ rủi ro cao thiếu kiểm thử bắt buộc:
-  không tính là an toàn; cần kế hoạch xử lý có người chịu trách nhiệm.
+- High-risk task lacks mandatory testing:
+  do not count as safe; requires a remediation plan with an accountable owner.
 
-- Bằng chứng không còn khớp cấu hình đang chạy:
-  đánh dấu stale và xác minh lại trước khi khôi phục kết luận.
+- Evidence no longer matches running configuration:
+  mark stale and re-verify before restoring the conclusion.
 
-- Coverage giảm sau một thay đổi:
-  kiểm tra cả regression, lỗi thu thập và thay đổi mẫu số.
+- Coverage drops after a change:
+  check regressions, collection errors, and denominator changes.
 ```
 
-Không có một ngưỡng phần trăm phù hợp với mọi tổ chức. Các mục tiêu cần gắn với rủi ro, nhu cầu vận hành và chất lượng quan sát. Một lỗi quyền nghiêm trọng không nên được bù bằng điểm tốt ở nhóm ít rủi ro.
+No single percentage threshold suits every organization. Targets must reflect risk, operational demand, and observability quality. A severe privilege defect should not be offset by high scores in low-risk groups.
 
-## 12. Quy trình vận hành một kỳ đo
+## 12. Operating a measurement cycle
 
-### Bước 1: Chốt phạm vi
+### Step 1: Lock the scope
 
-Xác nhận danh mục tác vụ, môi trường, endpoint, chủ thể được cấp quyền và trọng số. Đưa các trường chưa khảo sát vào danh sách phải làm rõ.
+Confirm the task catalog, environments, endpoints, authorized principals, and weights. Place unsurveyed fields onto a clarification list.
 
-### Bước 2: Liên kết tác vụ với giao diện JEA
+### Step 2: Map tasks to JEA interfaces
 
-Ghi rõ lệnh hoặc hàm bao nào cung cấp tác vụ, tham số nào được mở và tài nguyên nào nằm trong phạm vi. Xác minh không có đường gọi khác làm bỏ qua ràng buộc dự kiến.
+Document which command or wrapper provides the task, which parameters are exposed, and which resources lie in scope. Verify no alternative call path bypasses expected constraints.
 
-### Bước 3: Chuẩn bị kiểm thử
+### Step 3: Prepare tests
 
-Định nghĩa trường hợp hợp lệ, vượt quyền, tiền điều kiện, kết quả cần quan sát và cách khôi phục. Xác định trường hợp nào phải chạy ở từng endpoint, trường hợp nào có thể dùng bằng chứng cấu hình kết hợp lấy mẫu theo chính sách.
+Define valid cases, over-privileged cases, preconditions, observable outcomes, and recovery methods. Determine which cases must run on every endpoint and which can combine configuration evidence with sampling under policy.
 
-### Bước 4: Thực hiện bằng đúng chủ thể
+### Step 4: Execute with the right principal
 
-Kiểm thử qua endpoint bằng tài khoản đại diện cho vai trò thực. Dùng phiên mới khi cần phản ánh phiên bản hoặc ngữ cảnh quyền mới. Thu thập kết quả mà không đưa dữ liệu nhạy cảm vào metric.
+Test through the endpoint using an account representing the real role. Use a fresh session when needed to reflect new versions or privilege contexts. Collect results without putting sensitive data into metrics.
 
-### Bước 5: Phân loại kết quả
+### Step 5: Classify results
 
-Tách `FAIL`, `NOT_RUN`, `INCONCLUSIVE` và `STALE`. Lỗi hạ tầng không phải bằng chứng chặn quyền; tác vụ chạy được nhưng vượt phạm vi không phải tác vụ an toàn.
+Separate `FAIL`, `NOT_RUN`, `INCONCLUSIVE`, and `STALE`. Infrastructure errors are not proof of access denial; tasks that run but exceed scope are not safe tasks.
 
-### Bước 6: Tính và công bố
+### Step 6: Compute and publish
 
-Tính độ phủ chức năng, an toàn, trọng số, bằng chứng và phạm vi triển khai. Công bố cả tử số, mẫu số, phiên bản danh mục và ngoại lệ.
+Compute functional, safe, weighted, evidence, and deployment coverage. Publish numerators, denominators, catalog versions, and exceptions.
 
-### Bước 7: Xử lý khoảng trống
+### Step 7: Address gaps
 
-Ưu tiên lỗi vượt quyền, sau đó giải quyết thiếu chức năng theo rủi ro và tác động vận hành. Giao chủ sở hữu, thời hạn và tiêu chí xác minh lại.
+Prioritize over-privileged defects first, then resolve missing functionality by risk and operational impact. Assign owners, due dates, and re-verification criteria.
 
-### Bước 8: Gắn với thay đổi và thu hồi quyền
+### Step 8: Tie to changes and privilege revocation
 
-Sau thay đổi endpoint, nhóm, hàm bao hoặc tài nguyên, vô hiệu hóa các kết luận không còn áp dụng và chạy lại phần kiểm thử liên quan. Dùng kết quả để hỗ trợ lộ trình giảm quyền thường trực, nhưng chỉ đóng đường quyền rộng sau khi đánh giá đủ nhu cầu, ngoại lệ và phương án khẩn cấp.
+After endpoint, group, wrapper, or resource changes, invalidate conclusions that no longer apply and rerun relevant tests. Use results to support standing-privilege reduction roadmaps, but close broad privilege paths only after fully assessing needs, exceptions, and emergency options.
 
-## 13. Các sai lệch thường gặp
+## 13. Common pitfalls
 
-### “Mở nhiều lệnh hơn thì coverage tốt hơn”
+### "Exposing more commands improves coverage"
 
-Mở thêm lệnh có thể tăng khả năng vận hành và đồng thời tăng bề mặt đặc quyền. Chỉ tính cải thiện khi phục vụ tác vụ trong danh mục và đạt ràng buộc kiểm thử.
+Exposing more commands can increase operational capability while simultaneously expanding the privileged surface. Count improvements only when they serve cataloged tasks and pass test constraints.
 
-### “Lệnh xuất hiện thì tác vụ đã được hỗ trợ”
+### "If the command appears, the task is supported"
 
-Khám phá lệnh không chứng minh quyền thực thi lên tài nguyên, kết quả nghiệp vụ hoặc tính đúng đắn của ràng buộc tham số. Cần kiểm thử hành vi.
+Command discovery does not prove execution permissions on resources, business outcomes, or correctness of parameter constraints. Behavioral testing is required.
 
-### “Positive test đạt nên có thể bỏ negative test”
+### "Positive tests passed, so negative tests can be skipped"
 
-Một đầu vào hợp lệ chạy được không chứng minh đầu vào vượt phạm vi bị chặn. Hai loại kiểm thử trả lời hai câu hỏi khác nhau.
+A valid input working does not prove out-of-scope inputs are blocked. The two test types answer different questions.
 
-### “Endpoint hỏng thì mọi yêu cầu bị chặn, vậy kiểm soát tốt”
+### "A broken endpoint blocks all requests, so control is working"
 
-Endpoint hỏng không cung cấp được chức năng và cũng không chứng minh ranh giới quyền khi endpoint hoạt động. Ghi lỗi hạ tầng, giữ kết quả chưa kết luận và đo lại.
+A broken endpoint neither delivers functionality nor proves privilege boundaries when operational. Record an infrastructure error, keep the result inconclusive, and re-measure.
 
-### “Test bằng admin nhanh hơn và tương đương”
+### "Testing with admin is faster and equivalent"
 
-Tài khoản admin có thể có nhóm, endpoint access hoặc đường quyền khác. Phải đo dưới chủ thể đại diện cho phạm vi được báo cáo.
+Admin accounts may have different groups, endpoint access, or privilege paths. Measure under principals representative of the reported scope.
 
-### “Giữ nguyên tên endpoint thì bằng chứng cũ vẫn đúng”
+### "Keeping the same endpoint name means old evidence stays valid"
 
-Tên không xác định toàn bộ cấu hình. Hàm bao hoặc role capability đã thay đổi có thể khiến kết quả cũ không còn áp dụng.
+The name does not define the entire configuration. Changed wrappers or role capabilities can render old results inapplicable.
 
-### “Coverage 100% nghĩa là không cần tài khoản quản trị nữa”
+### "100% coverage means admin accounts are no longer needed"
 
-Coverage chỉ có ý nghĩa trên danh mục, phạm vi và bộ kiểm thử được khai báo. Cần kiểm tra mức sử dụng thực tế, tác vụ ngoài danh mục, truy cập khẩn cấp và các đường quyền còn lại trước khi quyết định thu hồi.
+Coverage is meaningful only over the declared catalog, scope, and test suite. Inspect real-world usage, uncataloged tasks, emergency access, and remaining privilege paths before deciding to revoke.
 
-### “Bỏ tác vụ chưa xong khỏi danh mục để so sánh cho đẹp”
+### "Removing unfinished tasks from the catalog makes comparisons look better"
 
-Đó là thay đổi mẫu số, không phải cải thiện kỹ thuật. Giữ lịch sử danh mục và giải thích thay đổi phạm vi.
+That is changing the denominator, not engineering improvement. Preserve catalog history and explain scope changes.
 
-## 14. Bài tập áp dụng
+## 14. Practice exercise
 
-Một đội báo cáo “đã đưa 18 trong 20 tác vụ quản trị qua JEA”. Trong 18 tác vụ đó, hai tác vụ có bằng chứng hết hiệu lực và một tác vụ khác còn lỗi cho phép tác động tài nguyên ngoài phạm vi. Giả định ba tác vụ này khác nhau; 15 tác vụ còn lại đạt tất cả điều kiện an toàn. Hai tác vụ chưa đưa qua JEA đều còn thuộc phạm vi.
+A team reports "18 out of 20 administrative tasks have been moved through JEA." Among those 18 tasks, two have expired evidence and another task has an open defect allowing actions on out-of-scope resources. Assume these three tasks are distinct; the remaining 15 tasks meet all safety criteria. The two tasks not yet on JEA remain in scope.
 
-Hãy xác định:
+Determine:
 
-1. Độ phủ chức năng theo dữ liệu đã có là bao nhiêu?
-2. Độ phủ an toàn là bao nhiêu?
-3. Cần bổ sung dữ liệu gì để tính độ phủ có trọng số?
-4. Vì sao chưa thể kết luận người vận hành đã bỏ đường quản trị rộng?
-5. Hành động nào cần được ưu tiên?
+1. What is the functional coverage based on available data?
+2. What is the safe coverage?
+3. What additional data is needed to calculate weighted coverage?
+4. Why can we not conclude that operators have abandoned broad admin paths?
+5. Which actions should be prioritized?
 
-Gợi ý phân tích:
+Analysis hints:
 
-- Báo cáo chức năng ban đầu là `18 / 20 = 90%`; cần làm rõ bằng chứng hết hiệu lực có làm kết luận chức năng hiện tại thành chưa xác minh hay không. Nếu chính sách chức năng yêu cầu bằng chứng hiện hành, phải loại hai tác vụ đó khỏi tử số chức năng và báo `16 / 20 = 80%`.
-- Theo điều kiện an toàn đã nêu, chỉ 15 tác vụ đủ điều kiện: `15 / 20 = 75%`.
-- Cần trọng số được duyệt của đủ 20 tác vụ, không chỉ 15 tác vụ đạt.
-- Cần quan sát cách thực hiện tác vụ qua các kênh khác cùng tình trạng quyền thường trực còn tồn tại.
-- Lỗi cho phép tác động tài nguyên ngoài phạm vi phải được đánh giá và xử lý theo mức độ; hai tác vụ stale cần xác minh lại, hai tác vụ chưa triển khai cần kế hoạch khép khoảng trống.
+- The initial functional report is `18 / 20 = 90%`; clarify whether expired evidence renders the current functional conclusion unverified. If functional policy requires current evidence, exclude those two tasks from the functional numerator and report `16 / 20 = 80%`.
+- Under the stated safety criteria, only 15 tasks qualify: `15 / 20 = 75%`.
+- Approved weights for all 20 tasks are required, not just the 15 passing tasks.
+- Observe how tasks are performed across other channels along with remaining standing privileges.
+- The defect allowing out-of-scope resource changes must be assessed and treated according to severity; the two stale tasks need re-verification, and the two unimplemented tasks need a gap-closure plan.
 
-Bài tập cho thấy định nghĩa độ mới phải được ghi ngay trong hợp đồng metric. Nếu hai nhóm hiểu khác nhau về “đạt chức năng”, cùng một danh mục có thể tạo ra các tỷ lệ không so sánh được.
+This exercise shows that freshness definitions must be written directly into the metric contract. If two teams interpret "functionally passing" differently, the same catalog can yield incomparable percentages.
 
-## 15. Điểm cần nhớ
+## 15. Key points to remember
 
-JEA command coverage nên đo các tác vụ quản trị được thực hiện qua đúng endpoint, đúng người, đúng tài nguyên và đúng tham số. Số lượng tên lệnh được mở không thể thay thế danh mục tác vụ và kiểm thử hành vi.
+JEA command coverage should measure administrative tasks executed through the right endpoint, right person, right resource, and right parameters. Counting exposed command names cannot replace a task catalog and behavioral testing.
 
-Một bộ chỉ số có ý nghĩa trong PAM cần kết hợp độ phủ chức năng, độ phủ có ràng buộc quyền, trọng số rủi ro, bằng chứng còn hiệu lực, phạm vi triển khai và mức sử dụng thực tế. Khi có lỗi vượt quyền, quyết định xử lý phải dựa trên lỗi cụ thể; một tỷ lệ tổng hợp cao không xóa được rủi ro đó.
+A meaningful metric set in PAM must combine functional coverage, privilege-constrained coverage, risk weights, fresh evidence, deployment scope, and real-world usage. When an over-privilege defect exists, remediation decisions must focus on that specific defect; a high aggregate percentage does not erase that risk.

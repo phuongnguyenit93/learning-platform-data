@@ -1,120 +1,120 @@
-# Thiết kế key recovery
+# Designing Key Recovery
 
-Một hệ thống mã hóa dữ liệu chỉ có thể phục hồi sau sự cố khi dữ liệu, metadata và khóa cần thiết để giải mã vẫn còn sẵn sàng và có thể được sử dụng an toàn. **Key recovery** là khả năng khôi phục quyền sử dụng đúng key material hoặc khôi phục một đường đi mật mã tương đương đã được thiết kế trước, để workload được phép tiếp tục giải mã, xác minh chữ ký hoặc thực hiện thao tác cần thiết sau sự cố.
+An encrypted data system can recover after an incident only when the data, metadata, and keys required for decryption remain available and can be used securely. **Key recovery** is the ability to restore access to the right key material or an equivalent pre-designed cryptographic path so authorized workloads can continue decrypting, verifying signatures, or performing required operations after an outage or incident.
 
-Case study này thiết kế key recovery cho một nền tảng SaaS đa tenant lưu hồ sơ khách hàng và giao dịch. Nền tảng dùng envelope encryption, KMS/HSM, nhiều vùng triển khai và backup dữ liệu độc lập. Tình huống chính là vùng KMS chính bị gián đoạn hoặc một thao tác quản trị làm khóa không thể sử dụng. Thiết kế cũng xem xét mất key material, lỗi backup, compromise và khôi phục sau thảm họa.
+This case study designs key recovery for a multi-tenant SaaS platform storing customer profiles and transactions. The platform uses envelope encryption, KMS/HSM, multiple deployment regions, and independent data backups. The primary scenario is a primary KMS region outage or an administrative action rendering a key unusable. The design also addresses lost key material, backup corruption, compromise, and disaster recovery.
 
-Điểm quan trọng của bài toán là khôi phục khả năng truy cập dữ liệu mà vẫn giữ nguyên ranh giới bảo mật. Việc tạo một khóa mới cùng tên không khôi phục key material cũ; nếu ciphertext hoặc wrapped DEK phụ thuộc vào khóa cũ, khóa mới không thể giải mã chúng. Vì vậy, recovery phải được chuẩn bị từ lúc thiết kế key hierarchy, replication, backup, metadata, phân quyền và quy trình diễn tập.
+A key aspect of this problem is restoring data access while keeping security boundaries intact. Creating a new key with the same name does not recover old key material; if ciphertexts or wrapped DEKs depend on the old key, a new key cannot decrypt them. Therefore, recovery must be engineered upfront into key hierarchy, replication, backups, metadata, access control, and rehearsal procedures.
 
-## 1. Bối cảnh case study
+## 1. Case Study Context
 
-Công ty giả định **Mây Việt** cung cấp nền tảng SaaS quản lý hồ sơ và thanh toán cho nhiều doanh nghiệp. Mỗi tenant có dữ liệu riêng; ứng dụng lưu ciphertext trong object storage và database. Dữ liệu nhạy cảm được mã hóa bằng AES-GCM, còn key material được quản lý qua KMS/HSM.
+A hypothetical company, **Mây Việt**, operates a SaaS platform managing customer records and payments for multiple enterprises. Each tenant owns isolated data; the application stores ciphertext in object storage and a database. Sensitive data is encrypted with AES-GCM, while key material is managed via KMS/HSM.
 
-Kiến trúc hiện tại có các thành phần:
+The current architecture has these components:
 
-- API và worker chạy trong vùng chính `region-a`.
-- Một vùng dự phòng `region-b` có thể tiếp nhận traffic khi vùng chính gặp sự cố.
-- KMS được bảo vệ bởi HSM và có cơ chế replica đa vùng cho các key được chọn.
-- DEK dùng mã hóa dữ liệu; KEK trong KMS bảo vệ các DEK theo envelope encryption.
-- Ciphertext, wrapped DEK và metadata được lưu cùng tham chiếu phiên bản khóa.
-- Audit log được gửi tới tài khoản lưu trữ độc lập.
-- Backup dữ liệu và cấu hình được quản lý theo lịch, có kiểm thử restore.
+- APIs and workers run in primary region `region-a`.
+- A standby region `region-b` can take over traffic if the primary region fails.
+- KMS is HSM-backed and provides multi-region replication for selected keys.
+- DEKs encrypt data; KEKs inside KMS protect DEKs under envelope encryption.
+- Ciphertext, wrapped DEKs, and metadata are stored with key version references.
+- Audit logs are shipped to an independent storage account.
+- Data and configuration backups are scheduled and restore-tested.
 
-Một sự cố ở vùng chính có thể khiến ứng dụng không gọi được KMS, dù object storage và database vẫn còn hoạt động. Nếu không có replica hoặc đường recovery cho đúng key material, dữ liệu vẫn tồn tại nhưng không thể giải mã. Đây là rủi ro cần giải quyết.
+A primary-region outage may prevent applications from calling KMS even while object storage and databases remain up. Without a replica or recovery path for the exact key material, data still exists yet becomes undecryptable. This is the core risk to mitigate.
 
-## 2. Yêu cầu nghiệp vụ và giả định thiết kế
+## 2. Business Requirements and Design Assumptions
 
-Case study dùng các mục tiêu minh họa sau. Đây là giả định của bài toán, không phải giá trị bắt buộc do NIST quy định:
+This case study uses the following illustrative targets. These are scenario assumptions, not mandatory values prescribed by NIST:
 
-| Yêu cầu | Mục tiêu giả định | Lý do |
+| Requirement | Hypothetical Target | Rationale |
 |---|---:|---|
-| RTO cho đọc dữ liệu quan trọng | 60 phút | Khôi phục khả năng đọc sau khi KMS vùng chính gián đoạn |
-| RPO cho metadata và wrapped DEK | Tối đa 5 phút | Giảm số object không thể giải mã do metadata chưa được sao lưu |
-| RPO cho ciphertext | Tối đa 5 phút | Phù hợp với cơ chế replication dữ liệu của nền tảng |
-| Khả năng đọc dữ liệu lịch sử | Toàn bộ dữ liệu còn trong retention | Key version cũ phải còn khả năng decrypt hoặc có bản chuyển đổi đã xác minh |
-| Quyền recovery | Dual control | Không một cá nhân đơn lẻ có thể tự phục hồi root/KEK nhạy cảm |
-| Audit | Có thể truy vết end-to-end | Ghi actor, key ID/version, hành động, approval và kết quả |
+| RTO for reading critical data | 60 minutes | Restore read capability after primary KMS disruption |
+| RPO for metadata and wrapped DEKs | Up to 5 minutes | Minimize objects undecryptable due to unbacked metadata |
+| RPO for ciphertext | Up to 5 minutes | Aligns with platform data replication mechanisms |
+| Historical data readability | All data within retention | Prior key versions must remain decryptable or have verified migrations |
+| Recovery authorization | Dual control | No single individual can unilaterally recover sensitive root/KEKs |
+| Auditing | End-to-end traceability | Logs actor, key ID/version, action, approvals, and outcome |
 
-RTO là thời gian mục tiêu để khôi phục dịch vụ; RPO là lượng dữ liệu hoặc trạng thái có thể mất tính theo thời gian. Đối với key recovery, cần xác định rõ RPO áp dụng cho key metadata, policy, wrapped DEK và ciphertext. Chỉ nói “KMS có backup” là chưa đủ để chứng minh đạt RTO/RPO.
+RTO is the target time to restore service; RPO is the maximum tolerable data or state loss measured in time. For key recovery, explicitly define the RPO applicable to key metadata, policies, wrapped DEKs, and ciphertext. Merely stating "KMS has backups" does not prove RTO/RPO can be met.
 
-Giả định kỹ thuật:
+Technical assumptions:
 
-- Mỗi tenant hoặc nhóm dữ liệu có KEK riêng hoặc có phạm vi tách biệt theo phân loại rủi ro.
-- DEK được sinh ngẫu nhiên bằng KMS/provider phù hợp và dùng cho một phạm vi dữ liệu giới hạn.
-- KEK không được export dạng plaintext về ứng dụng.
-- KMS replica tại vùng dự phòng phải đại diện cho đúng key material hoặc có cơ chế migration đã chuẩn bị trước.
-- Ứng dụng lưu key ID/version và thông tin thuật toán cần thiết trong metadata của ciphertext.
-- Khóa bị compromise sẽ đi theo quy trình forward recovery, không tự động bật lại chỉ để phục hồi dịch vụ.
+- Each tenant or data group has its own KEK or is isolated by risk classification.
+- DEKs are randomly generated by an approved KMS/provider and scoped to a bounded data unit.
+- KEKs are never exported in plaintext to applications.
+- KMS replicas in the standby region must represent the exact same key material or have pre-staged migration paths.
+- Applications store key IDs/versions and required algorithm parameters in ciphertext metadata.
+- Compromised keys follow forward recovery and are never automatically re-enabled just to restore service.
 
-## 3. Phân biệt key recovery, data recovery và disaster recovery
+## 3. Distinguishing Key Recovery, Data Recovery, and Disaster Recovery
 
-Ba hoạt động này liên quan nhưng không đồng nghĩa:
+These three activities are related but distinct:
 
-| Hoạt động | Khôi phục điều gì? | Ví dụ |
+| Activity | What It Restores | Example |
 |---|---|---|
-| Key recovery | Khả năng sử dụng đúng key material hoặc key version cần thiết | Khôi phục HSM backup vào HSM dự phòng hoặc chuyển sang KMS replica chứa cùng key material |
-| Data recovery | Ciphertext, wrapped DEK và metadata | Restore object storage, database và metadata từ backup |
-| Disaster recovery (DR) | Toàn bộ dịch vụ và dependency để tiếp tục nghiệp vụ | Chuyển API, worker, database, KMS endpoint và traffic sang vùng dự phòng |
+| Key recovery | Ability to use the required key material or key version | Restoring an HSM backup into a standby HSM or switching to a KMS replica holding identical key material |
+| Data recovery | Ciphertext, wrapped DEKs, and metadata | Restoring object storage, databases, and metadata from backups |
+| Disaster recovery (DR) | Entire service and dependencies to continue business | Failing over APIs, workers, databases, KMS endpoints, and traffic to a standby region |
 
-Một hệ thống có thể restore ciphertext thành công nhưng vẫn không đọc được dữ liệu vì KEK đã mất. Ngược lại, key material còn nguyên nhưng metadata bị mất có thể khiến ứng dụng không biết ciphertext dùng key version, nonce, tag hoặc AAD schema nào. Recovery plan phải xử lý cả ba lớp.
+A system can restore ciphertext cleanly yet remain unable to read data because the KEK is lost. Conversely, intact key material without metadata can leave applications unable to tell which key version, nonce, tag, or AAD schema a ciphertext used. Recovery plans must address all three layers.
 
-## 4. Tài sản và dependency cần phục hồi
+## 4. Assets and Dependencies Required for Recovery
 
-Trước khi thiết kế, cần lập danh sách những thành phần mà một lần giải mã phụ thuộc vào:
+Before designing, enumerate every component a decryption operation depends upon:
 
-| Tài sản | Vai trò trong recovery | Nếu thiếu |
+| Asset | Role in Recovery | If Missing |
 |---|---|---|
-| KEK/key material | Unwrap DEK hoặc thực hiện crypto operation | Không mở được DEK được bảo vệ bởi KEK đó |
-| Wrapped DEK | Bản DEK đã được bảo vệ để lưu cùng dữ liệu | Không có đầu vào để lấy lại DEK |
-| Ciphertext | Payload đã mã hóa | Không có dữ liệu để phục hồi |
-| Key ID/version | Chọn đúng khóa và phiên bản | Có thể gọi nhầm key hoặc không tìm được khóa |
-| Algorithm/format metadata | Xác định cách giải mã | Không thể tái tạo chính xác thao tác decrypt |
-| Nonce/IV, tag và AAD | Tham số cần cho AEAD | Xác thực thất bại hoặc không giải mã được |
-| KMS policy/grant | Cho phép recovery identity sử dụng key | Key còn nhưng không ai được phép gọi |
-| HSM domain/backup metadata | Phục hồi key object trong miền HSM | Không thể restore bản backup đúng cách |
-| Identity và credential recovery | Xác thực operator/workload | Không thể truy cập control plane khi DR |
-| Audit và approval record | Chứng minh ai đã thực hiện recovery | Không đủ bằng chứng kiểm toán và điều tra |
+| KEK/key material | Unwraps DEKs or runs crypto operations | DEKs protected by that KEK cannot be unwrapped |
+| Wrapped DEKs | Protected DEKs stored beside data | No input to recover DEKs |
+| Ciphertext | Encrypted payloads | No data to recover |
+| Key ID/version | Selects the right key and version | Risks calling wrong key or failing lookup |
+| Algorithm/format metadata | Determines how to decrypt | Cannot reconstruct exact decryption parameters |
+| Nonce/IV, tag, and AAD | Required AEAD parameters | Authentication fails or decryption fails |
+| KMS policy/grants | Authorizes recovery identities to use keys | Key exists, yet nobody can invoke it |
+| HSM domain/backup metadata | Restores key objects inside HSM domain | Backup cannot be restored properly |
+| Recovery identity and credentials | Authenticates operators/workloads | Cannot reach control plane during DR |
+| Audit and approval records | Proves who executed recovery | Insufficient audit and forensic evidence |
 
-Inventory cần thể hiện dependency giữa dữ liệu, DEK, KEK, key version, tenant và backup. Chỉ có danh sách key ID mà không biết dữ liệu nào phụ thuộc vào từng key sẽ khiến recovery khó kiểm soát.
+Inventory must capture dependencies across data, DEKs, KEKs, key versions, tenants, and backups. Having a list of key IDs without knowing which data depends on each key makes recovery hard to govern.
 
-Ứng dụng cần có quy tắc commit nhất quán cho ciphertext, wrapped DEK và metadata. Nếu không thể ghi cả ba trong một transaction, hãy dùng manifest/version pointer hoặc trạng thái object như `PENDING` rồi chỉ đánh dấu `COMMITTED` sau khi mọi thành phần đã được lưu bền vững. Khi recovery, chỉ phục hồi object ở trạng thái hoàn tất; object dở dang phải được đối soát hoặc xử lý riêng. Điều này tránh trường hợp ciphertext đã được replicate nhưng wrapped DEK hoặc metadata tương ứng chưa có trong snapshot DR.
+Applications need a consistent commit rule for ciphertext, wrapped DEKs, and metadata. If all three cannot commit in one transaction, use a manifest/version pointer or object state like `PENDING`, transitioning to `COMMITTED` only once all components are durably saved. During recovery, restore only completed objects; incomplete objects must be reconciled or handled separately. This avoids scenarios where ciphertext replicated to DR while its wrapped DEK or metadata did not.
 
-## 5. Threat model và tình huống sự cố
+## 5. Threat Model and Incident Scenarios
 
-Thiết kế cần xem xét cả sự cố sẵn sàng lẫn sự cố mất độ tin cậy:
+The design must address both availability disruptions and loss-of-trust incidents:
 
-| Tình huống | Tác động | Hướng xử lý chính |
+| Scenario | Impact | Primary Response |
 |---|---|---|
-| KMS vùng chính outage | Workload không gọi được KEK | Failover sang replica đã xác minh |
-| KMS account hoặc policy bị cấu hình sai | Request hợp lệ bị deny | Khôi phục policy/config đã phê duyệt sau khi xác minh nguyên nhân |
-| Key bị disable nhầm | Không thể unwrap DEK | Xác minh không compromise rồi enable/cancel theo quy trình |
-| Key scheduled for deletion | Cửa sổ phục hồi có giới hạn | Hủy lịch xóa nếu được phép và key còn đáng tin cậy |
-| Key material bị destroy | Không còn key material tại hệ thống chính | Restore từ HSM backup hợp lệ hoặc dùng bản đã replicate; nếu không có thì dữ liệu có thể mất |
-| HSM cluster hoặc domain bị mất | Không truy cập được key object | Phục hồi vào HSM tương thích trong cùng trust domain hoặc DR domain được thiết kế |
-| Backup bị hỏng hoặc không nhất quán | Restore không hoàn chỉnh | Dùng bản backup/checkpoint khác và đối soát integrity |
-| KEK bị compromise | Attacker có thể unwrap DEK đã lấy được | Cô lập key, tạo KEK sạch, đánh giá rewrap và re-encrypt |
-| Recovery credential bị lộ | Attacker có thể truy cập key recovery | Thu hồi credential, kích hoạt incident response và kiểm tra thao tác đã thực hiện |
+| Primary KMS region outage | Workloads cannot call KEK | Fail over to verified replica |
+| Misconfigured KMS account or policy | Valid requests denied | Restore approved policy/config after verifying root cause |
+| Key accidentally disabled | Cannot unwrap DEKs | Confirm no compromise, then re-enable per procedure |
+| Key scheduled for deletion | Bounded recovery window | Cancel deletion if permitted and key remains trustworthy |
+| Key material destroyed | Key material gone in primary system | Restore from valid HSM backup or replicated copy; otherwise data may be lost |
+| HSM cluster or domain lost | Key objects unreachable | Restore into compatible HSM in the same trust domain or designed DR domain |
+| Corrupted or inconsistent backup | Incomplete restore | Use earlier verified backup/checkpoint and reconcile integrity |
+| KEK compromised | Attacker can unwrap captured DEKs | Isolate key, provision clean KEK, assess rewrap and re-encryption |
+| Recovery credentials exposed | Attacker could access key recovery | Revoke credentials, trigger incident response, and audit executed operations |
 
-Không được dùng cùng một quy trình cho outage và compromise. Outage có thể cần failover sang replica chứa cùng key material; compromise yêu cầu ngăn sử dụng khóa cũ và chuyển sang khóa sạch.
+Never use the same procedure for an outage and a compromise. An outage may require failing over to a replica holding identical key material; a compromise requires blocking old key usage and moving to clean keys.
 
-## 6. Nguyên tắc thiết kế key recovery
+## 6. Key Recovery Design Principles
 
-Các nguyên tắc chính:
+Core principles:
 
-1. **Recoverability by design:** khả năng phục hồi phải được quyết định trước khi tạo khóa, không đợi tới khi mất khóa mới tìm cách backup.
-2. **Không làm lộ key material:** ưu tiên KMS/HSM replication hoặc backup được bảo vệ trong miền mật mã.
-3. **Tách biệt vùng lỗi:** primary và DR không cùng phụ thuộc một credential, một vùng, một tài khoản quản trị hoặc một đường mạng duy nhất.
-4. **Dual control:** thao tác phục hồi khóa nhạy cảm cần nhiều người/đơn vị phê duyệt.
-5. **Metadata đầy đủ:** ciphertext phải chỉ ra đúng key ID/version và tham số giải mã.
-6. **Fail closed:** nếu không xác minh được nguồn gốc hoặc integrity của key backup, không sử dụng nó.
-7. **Test thường xuyên:** backup chưa từng restore không phải bằng chứng có thể phục hồi.
-8. **Forward recovery khi compromise:** không tái kích hoạt key material đã mất độ tin cậy.
+1. **Recoverability by design:** recovery capabilities must be decided before creating keys rather than scrambling to back them up after loss.
+2. **Never expose key material:** prefer KMS/HSM replication or backups protected within cryptographic domains.
+3. **Separate failure domains:** primary and DR must not share a single credential, region, administrative account, or network path.
+4. **Dual control:** sensitive key recovery actions require multi-party/multi-unit approval.
+5. **Complete metadata:** ciphertext must identify exact key IDs/versions and decryption parameters.
+6. **Fail closed:** if backup origin or integrity cannot be verified, do not use it.
+7. **Test regularly:** an untested backup is not proof of recoverability.
+8. **Forward recovery on compromise:** never reactivate compromised key material.
 
-Recovery không được tạo ra một con đường vòng bỏ qua IAM, audit hoặc HSM policy. Quy trình khẩn cấp vẫn phải xác thực actor, phê duyệt và ghi bằng chứng.
+Recovery must not create a bypass around IAM, auditing, or HSM policies. Emergency workflows still authenticate actors, require approvals, and record evidence.
 
-## 7. Kiến trúc khóa: envelope encryption
+## 7. Key Architecture: Envelope Encryption
 
-Mây Việt dùng envelope encryption để tránh dùng KEK trực tiếp mã hóa toàn bộ payload. DEK mã hóa dữ liệu; KEK bảo vệ DEK. Ứng dụng lưu ciphertext, wrapped DEK và metadata.
+Mây Việt uses envelope encryption to avoid encrypting full payloads directly with KEKs. DEKs encrypt data; KEKs protect DEKs. Applications persist ciphertext, wrapped DEKs, and metadata.
 
 ```mermaid
 flowchart TD
@@ -135,113 +135,113 @@ flowchart TD
     DEC --> OUT[Recovered plaintext]
 ```
 
-Trong mô hình này:
+In this model:
 
-- KEK được tạo và quản lý trong KMS/HSM.
-- DEK được sinh bằng cơ chế mật mã được duyệt và dùng để mã hóa một object hoặc một phạm vi dữ liệu giới hạn.
-- DEK được wrap bằng KEK; wrapped DEK có thể lưu cùng ciphertext.
-- Metadata ghi key ID/version của KEK và DEK, thuật toán, nonce/IV, tag, AAD version và format version.
-- Khi đọc, workload có quyền yêu cầu KMS unwrap DEK rồi giải mã payload theo metadata.
+- KEKs are created and managed in KMS/HSM.
+- DEKs are generated via approved cryptographic mechanisms to encrypt single objects or bounded data scopes.
+- DEKs are wrapped by KEKs; wrapped DEKs can be stored next to ciphertext.
+- Metadata records KEK and DEK key IDs/versions, algorithm, nonce/IV, tag, AAD version, and format version.
+- On read, authorized workloads ask KMS to unwrap the DEK and decrypt payloads per metadata.
 
-Nếu dùng API kiểu `GenerateDataKey`, plaintext DEK có thể xuất hiện tạm thời trong memory của ứng dụng. Cần giảm thời gian tồn tại, giới hạn dump/telemetry, không ghi vào log và xóa best-effort sau khi sử dụng. Mảng byte bị ghi đè trong Java không bảo đảm mọi bản sao trong heap/JIT/GC đều bị xóa; nếu yêu cầu không cho key material rời HSM, cần chọn API hoặc kiến trúc thực hiện crypto operation bên trong ranh giới đó.
+With `GenerateDataKey`-style APIs, plaintext DEKs appear briefly in application memory. Minimize lifetime, restrict dumps/telemetry, never log them, and apply best-effort clearing after use. Overwriting a byte array in Java does not guarantee every heap/JIT/GC copy is wiped; if security mandates keeping key material out of application memory, select APIs or architectures executing crypto operations inside the protected boundary.
 
-## 8. Kiến trúc DR cho KMS/HSM
+## 8. DR Architecture for KMS/HSM
 
-Case study chọn KMS có khả năng tạo replica đa vùng cho key material được chọn. Replica vùng `region-b` phải đại diện cho cùng logical key và có khả năng thực hiện đúng thao tác unwrap đối với wrapped DEK được tạo ở `region-a`. Đây là semantics cần xác minh theo tài liệu và API của nhà cung cấp; không thể giả định hai key cùng tên ở hai vùng là cùng key material.
+This case study uses a KMS capable of multi-region replication for selected key material. The `region-b` replica must represent the same logical key and be able to unwrap wrapped DEKs created in `region-a`. Verify these semantics against vendor documentation and APIs; never assume two identically named keys in two regions share key material.
 
-Các lớp kiến trúc:
+Architectural layers:
 
-- **Primary KMS/HSM:** tạo và sử dụng KEK trong vận hành bình thường.
-- **DR KMS/HSM replica:** duy trì khả năng sử dụng cùng logical key theo cơ chế replication được hỗ trợ.
-- **Data replication:** sao chép ciphertext, wrapped DEK và metadata sang vùng DR.
-- **Policy replication:** duy trì IAM, key policy, grants, aliases và role cần thiết theo cấu hình được kiểm soát.
-- **Independent recovery identity:** danh tính break-glass được bảo vệ riêng, không phụ thuộc hoàn toàn vào primary identity provider.
-- **Audit archive:** lưu audit event và approval record ở miền độc lập.
-- **HSM backup domain:** nếu dùng HSM do tổ chức quản lý, backup được bảo vệ bằng cơ chế backup/domain key và quorum theo hướng dẫn thiết bị.
+- **Primary KMS/HSM:** creates and uses KEKs during normal operations.
+- **DR KMS/HSM replica:** maintains usability of the same logical key via supported replication mechanisms.
+- **Data replication:** copies ciphertext, wrapped DEKs, and metadata to the DR region.
+- **Policy replication:** maintains required IAM, key policies, grants, aliases, and roles under controlled configuration.
+- **Independent recovery identity:** break-glass identities protected separately without full reliance on the primary identity provider.
+- **Audit archive:** stores audit events and approval records in an independent domain.
+- **HSM backup domain:** for organization-managed HSMs, backups are protected by backup/domain keys and quorum per device guidance.
 
-Nếu nhà cung cấp không hỗ trợ replica chứa cùng key material, phải có kế hoạch khác trước sự cố: rewrap DEK sang KEK DR, dual-wrap DEK trong giai đoạn chuyển tiếp hoặc di chuyển khóa bằng cơ chế wrapped export/import được hỗ trợ. Một KEK mới độc lập không thể tự unwrap các DEK đã wrap bằng KEK cũ.
+If a provider does not support replicas sharing identical key material, prepare pre-incident alternatives: rewrapping DEKs to a DR KEK, dual-wrapping DEKs during transitions, or migrating keys via supported wrapped export/import mechanisms. An independent new KEK cannot unwrap DEKs wrapped by the old KEK.
 
-## 9. Chọn mô hình recovery
+## 9. Selecting a Recovery Model
 
-Có ba mô hình thường gặp. Tổ chức cần chọn dựa trên khả năng provider, yêu cầu kiểm soát và mức độ di động.
+Three common models exist. Organizations select based on provider capabilities, control requirements, and portability.
 
-| Mô hình | Cách hoạt động | Ưu điểm | Rủi ro/giới hạn |
+| Model | How It Works | Pros | Risks / Limitations |
 |---|---|---|---|
-| Managed KMS replication | Provider duy trì replica của cùng logical key trong vùng DR | Không cần export key material; failover nhanh | Phụ thuộc semantics, availability và control plane của provider |
-| HSM secure backup/restore | Backup key object trong HSM domain, restore vào HSM tương thích | Có thể kiểm soát backup và quorum ở cấp tổ chức | Cần quản lý backup domain, thiết bị tương thích, custodians và diễn tập |
-| Rewrap/dual-wrap migration | DEK được bảo vệ trước bởi KEK đích hoặc nhiều wrapping key đã duyệt | Có thể chuyển đổi sang miền khóa khác | Phải triển khai trước; tăng metadata và độ phức tạp; không cứu được dữ liệu đã mất key material trước khi rewrap |
+| Managed KMS replication | Provider maintains replicas of the same logical key in DR region | No key material export; fast failover | Depends on provider semantics, availability, and control plane |
+| HSM secure backup/restore | Backs up key objects in HSM domain, restores into compatible HSM | Organizational control over backups and quorum | Requires managing backup domains, compatible hardware, custodians, and drills |
+| Rewrap/dual-wrap migration | DEKs pre-protected by destination KEK or multiple approved wrapping keys | Supports transitioning to another key domain | Must execute upfront; adds metadata and complexity; cannot rescue data whose key material was lost pre-rewrap |
 
-Không có mô hình nào tự động phù hợp cho mọi loại khóa. Ví dụ, khóa ký root có thể cần HSM và quy trình quorum; KEK mã hóa dữ liệu có thể dùng KMS replica; khóa tạm thời cho dữ liệu ngắn hạn có thể không cần backup nếu dữ liệu cũng không cần phục hồi.
+No single model automatically fits every key class. For example, root signing keys may require HSMs and quorum ceremonies; data encryption KEKs may use KMS replicas; ephemeral keys for short-lived data may skip backups if the data itself needs no recovery.
 
-## 10. Backup những gì?
+## 10. What to Back Up?
 
-Backup cho key recovery phải bao gồm toàn bộ dependency cần để sử dụng khóa đúng cách:
+Key recovery backups must include every dependency required to use keys accurately:
 
-| Thành phần | Cách bảo vệ/backup | Kiểm tra khi restore |
+| Component | Protection / Backup Method | Restore Verification |
 |---|---|---|
-| Key material | KMS replication hoặc HSM secure backup theo khả năng nền tảng | Đúng key ID/version và khả năng crypto operation |
-| KMS/HSM metadata | Export cấu hình được phép hoặc lưu inventory versioned | Algorithm, usage, state, origin, owner và version |
-| IAM/key policy/grants | Policy-as-code và snapshot cấu hình đã phê duyệt | Recovery identity có đúng quyền; workload không được cấp rộng hơn |
-| Wrapped DEK | Backup cùng dữ liệu hoặc trong metadata store | Unwrap được bằng KEK version tương ứng |
-| Ciphertext | Replication/backup dữ liệu theo RPO | Integrity, completeness và khả năng giải mã |
-| Nonce/IV, tag, AAD metadata | Lưu cùng object theo format version | Decrypt và xác thực AEAD thành công |
-| Alias/key mapping | Inventory và cấu hình định tuyến versioned | Alias trỏ đúng logical key; không thay thế key ID/version gốc |
-| HSM backup domain/config | Lưu theo quy trình bảo mật của thiết bị | Có đủ quorum, domain key và HSM tương thích |
-| Recovery identity/approval | Backup cấu hình IAM và danh sách custodian độc lập | Có thể xác thực trong DR mà không mở quyền quá rộng |
-| Audit/checkpoint | Archive độc lập, immutable theo policy | Có thể truy vấn timeline và xác minh integrity |
+| Key material | KMS replication or HSM secure backup per platform capability | Exact key ID/version and crypto operation capability |
+| KMS/HSM metadata | Permitted config export or versioned inventory | Algorithm, usage, state, origin, owner, and version |
+| IAM/key policies/grants | Policy-as-code and approved configuration snapshots | Recovery identity holds right permissions; workloads not overprivileged |
+| Wrapped DEKs | Backed up with data or in metadata store | Unwrappable using corresponding KEK version |
+| Ciphertext | Data replication/backups within RPO | Integrity, completeness, and decryptability |
+| Nonce/IV, tag, AAD metadata | Stored with objects per format version | AEAD decryption and authentication succeed |
+| Aliases/key mappings | Versioned inventory and routing configs | Aliases point to right logical keys without replacing original key ID/version |
+| HSM backup domain/config | Stored per device security procedures | Sufficient quorum, domain keys, and compatible HSM |
+| Recovery identities/approvals | Backed up IAM configs and independent custodian roster | Can authenticate in DR without opening overly broad access |
+| Audits/checkpoints | Independent, immutable archive per policy | Queryable timeline and verified integrity |
 
-Với managed KMS, khách hàng có thể không được phép export key material hoặc tự tạo backup dạng file. Khi đó, cần dựa vào tính năng replication/durability và cam kết phục hồi đã được xác minh của nhà cung cấp, đồng thời backup cấu hình, policy, metadata và dữ liệu. Không được tạo bản sao plaintext bằng cách tìm cách vượt qua giới hạn non-exportable.
+With managed KMS, customers may be disallowed from exporting key material or making file-based backups. Rely instead on verified provider replication/durability commitments while backing up configs, policies, metadata, and data. Never create plaintext copies by trying to bypass non-exportability restrictions.
 
-## 11. HSM backup, quorum và dual control
+## 11. HSM Backups, Quorum, and Dual Control
 
-Nếu tổ chức tự quản lý HSM, backup phải tuân theo cơ chế bảo vệ của thiết bị và trust domain. Không sao chép file chứa key material rõ ra USB, shared folder hoặc máy chủ backup thông thường.
+When self-managing HSMs, backups must follow device protection mechanisms and trust domains. Never copy raw key material files to USB drives, shared folders, or general backup servers.
 
-Một mô hình quản trị có thể gồm:
+A governance model may include:
 
-- Backup được tạo bằng chức năng secure backup/clone được nhà sản xuất hỗ trợ.
-- Backup được bảo vệ bằng backup domain key hoặc cơ chế wrapping của HSM.
-- Các thành phần khôi phục được chia cho nhiều custodian theo cơ chế M-of-N/quorum nếu thiết bị hỗ trợ.
-- Mỗi custodian được định danh riêng; không dùng một PIN hoặc smart card dùng chung.
-- Backup được lưu ở vị trí vật lý và miền quản trị độc lập với HSM primary.
-- Việc mở backup/restore cần change hoặc incident ticket, approval và audit.
-- Thử restore trên HSM DR tương thích định kỳ để phát hiện backup hỏng hoặc thiếu thành phần.
+- Backups created via manufacturer-supported secure backup/clone functions.
+- Backups protected by backup domain keys or HSM wrapping mechanisms.
+- Recovery shares distributed across multiple custodians via M-of-N/quorum if supported by the device.
+- Individually identified custodians; never share a single PIN or smart card.
+- Backups stored in physical locations and administrative domains independent of the primary HSM.
+- Opening backups/restoring requires a change or incident ticket, approval, and auditing.
+- Periodic restore tests onto compatible DR HSMs to catch corrupted backups or missing shares.
 
-Quorum không chỉ là số người ký vào biểu mẫu. Cần kiểm tra cơ chế kỹ thuật thực sự yêu cầu đủ thành phần mới cho phép restore hoặc mở backup. Nếu một người có thể tự lấy đủ mọi share, dual control chỉ tồn tại trên giấy.
+Quorum is more than signatures on a form. Verify technical enforcement actually requires enough shares before allowing restores or opening backups. If one person can collect all shares alone, dual control exists only on paper.
 
-## 12. Recovery identity và break-glass access
+## 12. Recovery Identities and Break-Glass Access
 
-Trong DR, identity provider hoặc hệ thống IAM chính cũng có thể bị gián đoạn. Vì vậy, recovery identity cần được chuẩn bị độc lập nhưng bị giới hạn rất chặt.
+During DR, the primary identity provider or IAM system may also be disrupted. Therefore, recovery identities must be prepared independently yet tightly constrained.
 
-Yêu cầu thiết kế:
+Design requirements:
 
-- Có danh tính break-glass riêng cho KMS/HSM recovery, không dùng chung với tài khoản vận hành hàng ngày.
-- Credential được lưu theo cơ chế bảo vệ offline hoặc vault có kiểm soát và MFA mạnh.
-- Kích hoạt cần ticket/incident, xác nhận hai người và lý do cụ thể.
-- Quyền chỉ giới hạn vào key, region, action và thời gian cần thiết.
-- Credential có thời hạn hoặc được rotate ngay sau khi kết thúc recovery.
-- Mọi lần sử dụng được audit và gửi cảnh báo tới nhóm độc lập.
-- Recovery identity không được mặc định có quyền export plaintext hoặc destroy key.
+- Dedicated break-glass identities for KMS/HSM recovery, separate from daily operations accounts.
+- Credentials stored via offline protection or controlled vaults with strong MFA.
+- Activation requires a ticket/incident, two-person confirmation, and stated justification.
+- Permissions scoped solely to needed keys, regions, actions, and durations.
+- Credentials expire or are rotated immediately after recovery ends.
+- Every usage is audited and alerts an independent team.
+- Recovery identities do not by default hold plaintext export or key destruction rights.
 
-Không nên tạo một tài khoản super-admin duy nhất có thể khôi phục mọi key, sửa policy và xóa audit. Nếu bắt buộc có quyền khẩn cấp rộng, cần quorum, giới hạn thời gian, giám sát độc lập và kiểm tra sau sự cố.
+Avoid creating a single super-admin account capable of recovering all keys, altering policies, and deleting audits. If broad emergency authority is unavoidable, enforce quorum, time limits, independent monitoring, and post-incident review.
 
-## 13. Runbook: KMS vùng chính bị outage
+## 13. Runbook: Primary KMS Region Outage
 
-Đây là tình huống phục hồi thường gặp nhất trong case study. Dữ liệu và wrapped DEK vẫn tồn tại, nhưng workload không thể gọi KMS ở `region-a`.
+This is the most common recovery scenario in the case study. Data and wrapped DEKs remain intact, yet workloads cannot reach KMS in `region-a`.
 
-Quy trình:
+Procedure:
 
-1. **Declare incident:** xác nhận outage từ monitoring và mở incident record.
-2. **Freeze key changes:** dừng tạo, rotate, disable, schedule deletion và policy change không cần thiết để tránh trạng thái split-brain.
-3. **Identify affected keys:** truy vấn inventory để xác định KEK/version và workload phụ thuộc.
-4. **Verify DR replica:** kiểm tra replica ở `region-b` có cùng logical key material, đúng state và key usage.
-5. **Verify permissions:** kiểm tra workload identity và KMS policy ở vùng DR; không cấp quyền wildcard để chữa cháy.
-6. **Run canary:** dùng một object test có wrapped DEK và ciphertext đã biết để unwrap/decrypt.
-7. **Switch endpoint/config:** chuyển workload sang KMS DR endpoint bằng thay đổi có version và audit.
-8. **Refresh consumers:** cập nhật cache, worker, connection pool và job nền.
-9. **Validate service:** đọc dữ liệu cũ, ghi dữ liệu mới nếu policy cho phép và kiểm tra audit.
-10. **Monitor:** theo dõi decrypt failure, latency, throttling, deny event và trạng thái replica.
-11. **Reconcile:** khi primary phục hồi, đối soát key state, policy, metadata và event trước khi failback.
-12. **Close incident:** lưu bằng chứng, thời gian phục hồi và các vấn đề còn lại.
+1. **Declare incident:** confirm outage via monitoring and open an incident record.
+2. **Freeze key changes:** halt unnecessary key creation, rotation, disablement, scheduled deletion, and policy edits to avoid split-brain state.
+3. **Identify affected keys:** query inventory for dependent KEKs/versions and workloads.
+4. **Verify DR replica:** confirm the `region-b` replica holds identical logical key material, valid state, and key usage.
+5. **Verify permissions:** check workload identities and KMS policies in DR; never grant wildcard permissions as a quick fix.
+6. **Run canary:** unwrap/decrypt a test object with a known wrapped DEK and ciphertext.
+7. **Switch endpoint/config:** point workloads to the KMS DR endpoint via versioned, audited configuration change.
+8. **Refresh consumers:** update caches, workers, connection pools, and background jobs.
+9. **Validate service:** read historical data, write new data if policy permits, and verify audits.
+10. **Monitor:** watch decryption failures, latency, throttling, deny events, and replica status.
+11. **Reconcile:** when primary recovers, reconcile key states, policies, metadata, and events prior to failback.
+12. **Close incident:** archive evidence, recovery duration, and remaining follow-ups.
 
 ```mermaid
 sequenceDiagram
@@ -263,69 +263,69 @@ sequenceDiagram
     O->>A: Enable approved traffic
 ```
 
-Chỉ chuyển traffic sau khi xác minh replica thật sự có thể unwrap dữ liệu đã tạo ở vùng chính. Việc endpoint phản hồi hoặc key ID giống nhau chưa đủ chứng minh cùng key material.
+Shift traffic only after verifying the replica can actually unwrap data created in the primary region. A responsive endpoint or matching key ID alone does not prove identical key material.
 
-## 14. Runbook: khóa bị disable hoặc scheduled for deletion nhầm
+## 14. Runbook: Key Accidentally Disabled or Scheduled for Deletion
 
-Nếu khóa bị disable hoặc lên lịch xóa do lỗi vận hành, cần xác minh nguyên nhân trước khi bật lại.
+If a key is disabled or scheduled for deletion due to operator error, verify root cause before re-enabling.
 
-Quy trình:
+Procedure:
 
-1. Xác định key ID/version, actor, thời điểm và audit event gây thay đổi.
-2. Xác nhận đây không phải thao tác ứng phó compromise hoặc yêu cầu pháp lý.
-3. Kiểm tra trạng thái thật tại KMS/HSM, không chỉ đọc metadata cache.
-4. Nếu key chỉ bị disable và còn an toàn, phê duyệt enable theo quy trình.
-5. Nếu đang pending deletion, kiểm tra có API cancel/restore và thời hạn chờ theo provider.
-6. Kiểm tra policy, grants, aliases và usage attributes sau khi khôi phục.
-7. Chạy canary unwrap/decrypt và kiểm tra dữ liệu mẫu.
-8. Theo dõi workload, audit và các request bị deny.
-9. Ghi lại nguyên nhân gốc và bổ sung guardrail ngăn thao tác lặp lại.
+1. Identify key ID/version, actor, timestamp, and the audit event that triggered the change.
+2. Confirm the change was not a compromise response or legal directive.
+3. Inspect true state at KMS/HSM rather than relying on cached metadata.
+4. If merely disabled and still trustworthy, approve re-enabling per procedure.
+5. If pending deletion, check provider cancel/restore APIs and waiting windows.
+6. Verify policies, grants, aliases, and usage attributes post-restoration.
+7. Run canary unwrap/decrypt and inspect sample data.
+8. Monitor workloads, audits, and denied requests.
+9. Document root cause and add guardrails to prevent recurrence.
 
-Không giả định mọi KMS/HSM có cùng trạng thái hoặc thời gian chờ deletion. Nếu key material đã bị destroy không thể đảo ngược, không thể phục hồi chỉ bằng cách tạo một key mới có cùng alias.
+Never assume all KMS/HSM systems share identical states or deletion waiting windows. If key material was irreversibly destroyed, creating a new key under the same alias cannot recover it.
 
-## 15. Runbook: mất key material hoặc HSM primary
+## 15. Runbook: Lost Key Material or Primary HSM
 
-Nếu key material không còn khả dụng ở thiết bị chính, chỉ có thể phục hồi nếu có replica hoặc backup hợp lệ chứa đúng material.
+When key material is gone on the primary device, recovery is possible only from a valid replica or backup holding identical material.
 
-Các bước:
+Steps:
 
-1. Cô lập thiết bị hoặc account bị sự cố để tránh tiếp tục ghi trạng thái không nhất quán.
-2. Xác minh backup ID, nguồn, thời điểm, key ID/version và integrity metadata.
-3. Xác nhận backup domain key, quorum shares và custodian sẵn sàng.
-4. Chuẩn bị HSM đích đúng model/firmware/configuration theo yêu cầu tương thích.
-5. Thực hiện restore trong maintenance window với dual control.
-6. Xác minh key object, usage, attributes và check value/fingerprint theo cơ chế được thiết bị hỗ trợ.
-7. Kiểm tra quyền của workload và audit trước khi mở traffic.
-8. Chạy decrypt test với ciphertext/wrapped DEK đã biết.
-9. Cập nhật inventory, endpoint, alias và recovery record.
-10. Bảo vệ lại backup, rotate credential quản trị nếu có khả năng bị lộ và điều tra nguyên nhân.
+1. Isolate the failed device or account to prevent writing inconsistent state.
+2. Verify backup ID, origin, timestamp, key ID/version, and integrity metadata.
+3. Confirm backup domain keys, quorum shares, and custodians are ready.
+4. Prepare a destination HSM matching model/firmware/configuration compatibility rules.
+5. Execute restore during a maintenance window under dual control.
+6. Verify key objects, usage, attributes, and key check values/fingerprints per device-supported mechanisms.
+7. Verify workload permissions and audits before reopening traffic.
+8. Run decryption tests with known ciphertexts/wrapped DEKs.
+9. Update inventory, endpoints, aliases, and recovery records.
+10. Re-protect backups, rotate administrative credentials if potentially exposed, and investigate root cause.
 
-Với khóa đối xứng, không được export key bytes chỉ để tính fingerprint tùy tiện. Có thể dùng key check value hoặc phép kiểm tra được HSM/provider hỗ trợ; với khóa bất đối xứng, public key fingerprint có thể giúp xác minh cặp khóa. Cần dùng phương thức phù hợp với loại khóa và chính sách thiết bị.
+For symmetric keys, never export key bytes just to compute an ad-hoc fingerprint. Use key check values or HSM/provider-supported checks; for asymmetric keys, public key fingerprints help verify key pairs. Use methods suited to key type and device policy.
 
-Nếu không có backup/replica chứa đúng key material, một khóa mới không thể thay thế khóa cũ để giải mã ciphertext cũ. Khi đó phải xác định dữ liệu có bản plaintext/backup khác hay không; nếu không, cần ghi nhận khả năng mất dữ liệu và thực hiện quy trình xử lý sự cố.
+If no backup/replica holds the exact key material, a new key cannot replace the old key to decrypt old ciphertext. Determine whether alternate plaintext/backup copies exist; if not, record potential data loss and invoke incident procedures.
 
-## 16. Runbook: KEK bị compromise
+## 16. Runbook: Compromised KEK
 
-Compromise khác outage. Nếu attacker lấy được KEK hoặc có quyền unwrap trái phép, việc failover sang replica cùng key material sẽ tiếp tục dùng một khóa đã mất độ tin cậy.
+Compromise differs from an outage. If an attacker obtains a KEK or unauthorized unwrap privileges, failing over to a replica holding the same key material keeps using an untrusted key.
 
-Hướng xử lý:
+Response:
 
-1. Kích hoạt incident response và bảo toàn audit/log/bằng chứng.
-2. Chặn principal, session và API operation liên quan; disable hoặc revoke KEK theo quyết định incident commander.
-3. Xác định phạm vi ciphertext, wrapped DEK, backup và dữ liệu attacker có thể đã lấy.
-4. Tạo KEK sạch mới trong KMS/HSM được kiểm soát.
-5. Rewrap DEK sang KEK mới nếu DEK và ciphertext chưa bị lộ theo phạm vi đánh giá.
-6. Nếu DEK hoặc plaintext có thể đã bị lộ, tạo DEK mới và re-encrypt payload; rewrap đơn thuần không đủ.
-7. Cập nhật metadata version, policy, workload và recovery replica.
-8. Kiểm tra mọi backup có chứa wrapped DEK cũ và đánh giá thời gian lưu giữ.
-9. Thu hồi/destroy key cũ và các bản sao theo quy trình khi dependency được xử lý.
-10. Thông báo và xử lý dữ liệu bị ảnh hưởng theo nghĩa vụ của tổ chức.
+1. Trigger incident response and preserve audits/logs/evidence.
+2. Block affected principals, sessions, and API operations; disable or revoke the KEK per incident commander decision.
+3. Scope ciphertexts, wrapped DEKs, backups, and data the attacker could have captured.
+4. Provision a clean new KEK inside a controlled KMS/HSM.
+5. Rewrap DEKs under the new KEK if assessment shows DEKs and ciphertexts remained unexposed.
+6. If DEKs or plaintext may have been exposed, generate fresh DEKs and re-encrypt payloads; rewrapping alone is insufficient.
+7. Update metadata versions, policies, workloads, and recovery replicas.
+8. Inspect all backups holding old wrapped DEKs and evaluate retention periods.
+9. Revoke/destroy old keys and copies per procedure once dependencies are resolved.
+10. Notify and remediate affected data per organizational obligations.
 
-Nếu attacker đã lấy ciphertext, wrapped DEK và KEK, họ có thể giải mã bản sao đã lấy. Re-encrypt dữ liệu hiện tại không thể làm cho bản sao đã bị đánh cắp trở lại bí mật. Cần xác định phạm vi phơi lộ, thời điểm, dữ liệu liên quan và nghĩa vụ thông báo; không tuyên bố sự cố đã được đảo ngược chỉ vì đã rotate KEK.
+If an attacker captured ciphertext, wrapped DEKs, and the KEK, they can decrypt stolen copies offline. Re-encrypting live data does not make stolen copies secret again. Determine exposure scope, window, affected data, and notification duties; never claim an incident was undone solely by rotating the KEK.
 
-## 17. Khôi phục metadata và dữ liệu phụ thuộc
+## 17. Recovering Metadata and Dependent Data
 
-Sau khi key service sẵn sàng, ứng dụng vẫn cần metadata chính xác để chọn đúng thao tác. Metadata tối thiểu cho một encrypted object có thể như sau:
+Once the key service is up, applications still need accurate metadata to select the right operation. Minimal metadata for an encrypted object may look like:
 
 ```json
 {
@@ -348,21 +348,21 @@ Sau khi key service sẵn sàng, ứng dụng vẫn cần metadata chính xác �
 }
 ```
 
-Khi restore, cần xác minh metadata khớp với ciphertext và wrapped DEK. Không được tự thay `wrappingKeyVersion` bằng version mới chỉ vì alias đã được cập nhật. Nếu metadata có thể bị sửa độc lập, cần bảo vệ integrity của nó, ví dụ dùng authenticated metadata/AAD hoặc audit/checksum được kiểm soát.
+During restore, verify metadata aligns with ciphertext and wrapped DEKs. Never silently substitute `wrappingKeyVersion` with a newer version simply because an alias updated. If metadata can be altered independently, protect its integrity—for example, via authenticated metadata/AAD or controlled audit/checksums.
 
-Data restore nên theo thứ tự:
+Data restore sequence:
 
-1. Khôi phục metadata schema và inventory.
-2. Khôi phục ciphertext và wrapped DEK từ snapshot tương thích.
-3. Khôi phục/định tuyến KMS key version.
-4. Chạy integrity check trên object và metadata.
-5. Thử unwrap DEK và decrypt canary object.
-6. Đối soát số lượng object, tenant và key version.
-7. Mở traffic theo từng nhóm dữ liệu sau khi xác minh.
+1. Restore metadata schemas and inventory.
+2. Restore ciphertext and wrapped DEKs from compatible snapshots.
+3. Restore/route KMS key versions.
+4. Run integrity checks on objects and metadata.
+5. Test DEK unwrapping and decrypt a canary object.
+6. Reconcile object counts, tenants, and key versions.
+7. Reopen traffic per data group after verification.
 
-## 18. Ví dụ Java: khôi phục DEK qua KMS abstraction
+## 18. Java Example: Recovering a DEK via KMS Abstraction
 
-Ví dụ dưới đây minh họa cách ứng dụng dùng metadata để yêu cầu KMS unwrap đúng wrapped DEK. Ứng dụng không tự tìm một key mới cùng tên để thay thế key version cũ.
+The example below illustrates how an application uses metadata to ask KMS to unwrap the right wrapped DEK. The application never looks up a new key with the same name to substitute for an old key version.
 
 ```java
 import java.util.Arrays;
@@ -409,128 +409,128 @@ public final class EncryptedObjectRecovery {
 }
 ```
 
-Đây là abstraction minh họa. Trong triển khai thực tế, KMS API có thể yêu cầu `keyId`, encryption context và ciphertext blob theo định dạng riêng. Phải xác minh `keyVersion`, tenant và AAD trước khi gọi unwrap. `Arrays.fill()` chỉ là best-effort trong JVM; runtime có thể đã tạo bản sao trong heap, register hoặc buffer. Giảm thời gian giữ DEK, tránh heap dump, không log byte array và ưu tiên xử lý trong HSM/crypto boundary nếu yêu cầu bảo mật không cho plaintext key rời thiết bị.
+This is an illustrative abstraction. In real implementations, KMS APIs may require `keyId`, encryption context, and ciphertext blobs in provider-specific formats. Validate `keyVersion`, tenant, and AAD before calling unwrap. `Arrays.fill()` is best-effort in the JVM; the runtime may retain copies in heaps, registers, or buffers. Minimize DEK lifetime, restrict heap dumps, never log byte arrays, and prefer executing inside HSM/crypto boundaries if policy prohibits plaintext keys from leaving devices.
 
-Nếu KMS trả lỗi `AccessDenied`, `KeyDisabled`, `NotFound` hoặc `InvalidCiphertext`, ứng dụng không được thử lần lượt các key khác một cách mù quáng. Cần phân loại lỗi, kiểm tra metadata và audit; chỉ thử key version khác khi inventory xác nhận đó là version hợp lệ cho object.
+If KMS returns `AccessDenied`, `KeyDisabled`, `NotFound`, or `InvalidCiphertext`, never try other keys blindly. Classify errors, check metadata and audits, and try another key version only when inventory confirms it is valid for the object.
 
-## 19. Kiểm soát truy cập trong recovery
+## 19. Access Control During Recovery
 
-Recovery là thao tác đặc quyền và có thể mở rộng phạm vi truy cập dữ liệu. Policy nên tách rõ:
+Recovery is a privileged action that can widen data access. Policies should clearly separate:
 
-| Vai trò | Quyền trong recovery |
+| Role | Recovery Permissions |
 |---|---|
-| Incident commander | Kích hoạt incident và phê duyệt phạm vi khôi phục |
-| Key custodian | Thực hiện thao tác KMS/HSM theo ticket và quorum |
-| Data/platform operator | Khôi phục ciphertext, metadata và workload |
-| Security approver | Xác nhận key state, trust status và điều kiện mở quyền |
-| Auditor/observer | Theo dõi và xác minh audit; không có quyền thay key material |
+| Incident commander | Activates incident and approves recovery scope |
+| Key custodian | Executes KMS/HSM actions per ticket and quorum |
+| Data/platform operator | Restores ciphertext, metadata, and workloads |
+| Security approver | Validates key states, trust status, and permission-opening conditions |
+| Auditor/observer | Monitors and verifies audits; cannot modify key material |
 
-Các kiểm soát:
+Controls:
 
-- Dual control/quorum cho restore key material và break-glass.
-- Least privilege theo key ID, region, action và thời hạn.
-- Credential tạm thời, MFA và xác thực workload.
-- Không dùng recovery identity cho hoạt động ứng dụng thường ngày.
-- Không cho operator tự phê duyệt và tự thực hiện cùng một thao tác rủi ro cao nếu policy yêu cầu phân tách.
-- Audit event được gửi tới kho độc lập và cảnh báo khi có recovery.
-- Sau recovery, thu hồi quyền tạm thời và rotate credential quản trị nếu cần.
+- Dual control/quorum for restoring key material and break-glass access.
+- Least privilege by key ID, region, action, and duration.
+- Temporary credentials, MFA, and workload authentication.
+- Never use recovery identities for routine application traffic.
+- Prevent operators from self-approving and executing the same high-risk operation where policy mandates separation.
+- Audit events shipped to an independent store with alerts whenever recovery occurs.
+- Post-recovery, revoke temporary permissions and rotate administrative credentials if needed.
 
-## 20. Bảo vệ integrity và tính nhất quán của backup
+## 20. Protecting Backup Integrity and Consistency
 
-Backup có thể bị hỏng, bị sửa hoặc không khớp giữa key metadata và ciphertext. Trước khi restore cần xác minh:
+Backups can become corrupted, tampered with, or mismatched between key metadata and ciphertext. Before restoring, verify:
 
-- Nguồn backup, snapshot ID, thời gian tạo và người/role tạo.
-- Checksum hoặc integrity metadata của ciphertext và wrapped DEK.
-- Phiên bản schema, thuật toán và format được hỗ trợ.
-- Key ID/version có tồn tại trong inventory và đúng owner/tenant.
-- Backup domain key/HSM configuration đúng trust domain.
-- Policy và grant không bị mở rộng ngoài ý muốn trong quá trình restore.
-- Checkpoint và audit record có thể xác minh tính toàn vẹn.
+- Backup origin, snapshot ID, creation time, and creating user/role.
+- Checksums or integrity metadata of ciphertext and wrapped DEKs.
+- Supported schema versions, algorithms, and formats.
+- Key ID/version exists in inventory and matches owner/tenant.
+- Backup domain keys/HSM configs match the trust domain.
+- Policies and grants are not inadvertently broadened during restore.
+- Checkpoints and audit records pass integrity verification.
 
-Không restore một backup không xác minh được chỉ vì đó là bản gần nhất. Chọn bản backup trước đó đã được xác minh, ghi nhận RPO thực tế và điều tra bản hỏng. Nếu backup key material bị compromise, không dùng nó để phục hồi vận hành bình thường.
+Never restore an unverified backup merely because it is the most recent. Pick an earlier verified backup, document actual RPO, and investigate the corrupted backup. If backup key material is compromised, do not use it to restore normal operations.
 
-## 21. Monitoring và tiêu chí hoàn tất recovery
+## 21. Monitoring and Recovery Completion Criteria
 
-Một lần recovery chỉ được coi là hoàn tất khi có bằng chứng cả về kỹ thuật và vận hành.
+A recovery is complete only with both technical and operational evidence.
 
-Metrics nên theo dõi:
+Metrics to monitor:
 
-- Thời gian từ declare incident đến KMS/HSM ready.
-- Thời gian tới lần unwrap/decrypt canary thành công.
-- Tỷ lệ decrypt success/failure theo key ID/version.
-- KMS latency, throttling, authorization deny và HSM health.
-- Số object/tenant được đối soát và còn thiếu.
-- Số wrapped DEK không unwrap được hoặc metadata không hợp lệ.
-- Thời gian propagation của policy và config tới mọi workload.
-- Số recovery credential còn active sau incident.
+- Time from incident declaration to KMS/HSM readiness.
+- Time to first successful canary unwrap/decrypt.
+- Decryption success/failure rates by key ID/version.
+- KMS latency, throttling, authorization denials, and HSM health.
+- Reconciled vs. missing object/tenant counts.
+- Count of unwrappable DEKs or invalid metadata records.
+- Policy and config propagation time across all workloads.
+- Number of recovery credentials still active post-incident.
 
-Tiêu chí hoàn tất:
+Completion criteria:
 
-- Replica/restore chứa đúng key material và state cần thiết.
-- Recovery identity đã được sử dụng đúng approval và thu hồi/giới hạn sau thao tác.
-- Canary unwrap và decrypt thành công với dữ liệu mẫu đã biết.
-- Workload đọc dữ liệu lịch sử và ghi dữ liệu mới theo policy.
-- Key metadata, policy, grant, alias và inventory nhất quán.
-- Audit đầy đủ, có thể truy vấn và không chứa bí mật.
-- Data integrity và tenant isolation được xác minh.
-- RTO/RPO thực tế được ghi lại và so với mục tiêu.
-- Có kế hoạch failback hoặc duy trì DR nếu primary chưa an toàn.
+- Replicas/restores hold the right key material and required state.
+- Recovery identities were used with proper approval and revoked/scoped afterward.
+- Canary unwraps and decrypts succeed on known test data.
+- Workloads read historical data and write new data per policy.
+- Key metadata, policies, grants, aliases, and inventory are consistent.
+- Audits are complete, queryable, and free of secrets.
+- Data integrity and tenant isolation are verified.
+- Actual RTO/RPO are recorded and compared against targets.
+- A failback plan or sustained DR posture exists if primary remains unsafe.
 
-## 22. Kiểm thử và diễn tập key recovery
+## 22. Testing and Rehearsing Key Recovery
 
-Không chờ tới sự cố thật mới kiểm tra backup. Một chương trình diễn tập nên bao gồm:
+Do not wait for a real outage to test backups. A rehearsal program should cover:
 
-| Bài diễn tập | Mục tiêu | Bằng chứng |
+| Drill | Objective | Evidence |
 |---|---|---|
-| KMS regional outage | Chuyển sang replica cùng key material | Thời gian failover, canary decrypt, audit |
-| Key disable nhầm | Khôi phục trạng thái khi key còn tin cậy | Approval, state transition và decrypt test |
-| Scheduled deletion | Hủy lịch trong cửa sổ cho phép | KMS response, audit và dependency check |
-| HSM restore | Restore backup vào thiết bị DR | Quorum record, key check/fingerprint và test vector |
-| Metadata restore | Khôi phục key mapping và format metadata | Schema validation và object reconciliation |
-| Recovery identity unavailable | Kiểm tra break-glass độc lập | Kết quả MFA/quorum và audit |
-| KEK compromise tabletop | Không failover sang key đã compromise | Incident decision, key replacement và rewrap/re-encrypt plan |
-| Backup corruption | Phát hiện và chọn bản backup hợp lệ | Integrity report và RPO thực tế |
+| KMS regional outage | Fail over to replica holding identical key material | Failover time, canary decrypt, audit |
+| Accidental key disablement | Restore state when key remains trusted | Approvals, state transition, decryption tests |
+| Scheduled deletion | Cancel within allowed waiting window | KMS response, audit, dependency check |
+| HSM restore | Restore backup onto DR device | Quorum records, key check/fingerprint, test vectors |
+| Metadata restore | Restore key mappings and format metadata | Schema validation and object reconciliation |
+| Recovery identity unavailable | Test independent break-glass access | MFA/quorum logs and audits |
+| KEK compromise tabletop | Avoid failing over to compromised key | Incident decision, key replacement, rewrap/re-encrypt plan |
+| Backup corruption | Detect and fall back to valid backup | Integrity report and actual RPO |
 
-Diễn tập cần có phạm vi được phê duyệt và dùng dữ liệu/key test hoặc production-safe procedure. Không thử destroy production key thật để chứng minh quy trình; thao tác không thể đảo ngược cần được kiểm tra trong môi trường cô lập hoặc qua mô phỏng có kiểm soát.
+Rehearsals require approved scope and test keys/data or production-safe procedures. Never destroy live production keys just to prove a procedure; irreversible operations must be tested in isolated environments or controlled simulations.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-- **Chỉ backup ciphertext:** dữ liệu còn nhưng không có KEK để unwrap DEK.
-- **Backup key mà thiếu metadata:** không biết key version, algorithm, nonce hoặc AAD cần thiết.
-- **Tạo key mới cùng alias:** nhầm tên logic với key material; key mới không giải mã ciphertext cũ.
-- **Dùng key khác ở DR:** KEK độc lập không unwrap được wrapped DEK cũ nếu chưa rewrap.
-- **Phụ thuộc một admin identity:** khi identity provider chính outage, không ai có thể thực hiện recovery.
-- **Quorum chỉ trên giấy:** một người vẫn có thể lấy đủ thành phần hoặc bypass approval.
-- **Không kiểm thử restore:** backup tồn tại nhưng thiếu domain key, firmware tương thích hoặc quyền cần thiết.
-- **Failover khi key compromise:** chuyển sang replica cùng key material bị xâm phạm làm tăng phạm vi thiệt hại.
-- **Xóa khóa quá sớm:** còn ciphertext, archive hoặc backup phụ thuộc vào key version cũ.
-- **Không đối soát replication:** replica tồn tại nhưng policy, grant hoặc metadata chưa đồng bộ.
-- **Không bảo vệ audit:** recovery được thực hiện nhưng không có bằng chứng đáng tin cậy.
+- **Backing up only ciphertext:** data survives, yet no KEK exists to unwrap DEKs.
+- **Backing up keys without metadata:** missing required key versions, algorithms, nonces, or AAD.
+- **Creating a new key with the same alias:** confusing logical names with key material; new keys cannot decrypt old ciphertexts.
+- **Using a different key in DR:** an independent KEK cannot unwrap old wrapped DEKs without prior rewrapping.
+- **Relying on one admin identity:** when the primary identity provider goes down, nobody can execute recovery.
+- **Paper-only quorum:** one person can still assemble all shares or bypass approval.
+- **Never testing restores:** backups exist yet lack domain keys, compatible firmware, or required permissions.
+- **Failing over during key compromise:** shifting to a replica holding compromised key material widens damage.
+- **Deleting keys too early:** ciphertexts, archives, or backups still depend on prior key versions.
+- **Not reconciling replication:** replicas exist while policies, grants, or metadata remain unsynchronized.
+- **Not protecting audits:** recovery happens without reliable forensic evidence.
 
-## 24. Checklist thiết kế key recovery
+## 24. Key Recovery Design Checklist
 
-- Xác định RTO/RPO cho key service, key metadata, wrapped DEK và ciphertext.
-- Lập inventory và dependency map từ object/tenant tới DEK, KEK và key version.
-- Chọn KMS replica, HSM secure backup/restore hoặc mô hình rewrap/dual-wrap phù hợp.
-- Xác minh DR key có đúng key material cần thiết; không chỉ cùng alias hoặc cùng tên.
-- Backup policy, grants, metadata, wrapped DEK, ciphertext và audit theo phạm vi.
-- Bảo vệ HSM backup bằng domain key, quorum và custodian độc lập.
-- Thiết kế recovery identity độc lập, MFA, dual control và quyền tạm thời.
-- Có runbook riêng cho outage, disable nhầm, pending deletion, mất key và compromise.
-- Không khôi phục khóa bị compromise vào vận hành bình thường; dùng forward recovery.
-- Xác minh integrity của backup, metadata, ciphertext và key version trước restore.
-- Thực hiện canary unwrap/decrypt trước khi mở traffic.
-- Kiểm tra cache, replica, workload, tenant isolation và audit sau failover.
-- Diễn tập định kỳ và đo RTO/RPO thực tế.
-- Có tiêu chí failback, cleanup recovery credential và post-incident review.
+- Define RTO/RPO for key services, key metadata, wrapped DEKs, and ciphertext.
+- Build an inventory and dependency map from objects/tenants to DEKs, KEKs, and key versions.
+- Select appropriate KMS replicas, HSM secure backup/restore, or rewrap/dual-wrap models.
+- Verify DR keys hold the right key material—not merely matching aliases or names.
+- Back up policies, grants, metadata, wrapped DEKs, ciphertext, and audits within scope.
+- Protect HSM backups with domain keys, quorum, and independent custodians.
+- Design independent recovery identities with MFA, dual control, and temporary permissions.
+- Maintain separate runbooks for outages, accidental disablement, pending deletion, lost keys, and compromise.
+- Never restore compromised keys into normal operations; use forward recovery.
+- Verify integrity of backups, metadata, ciphertext, and key versions before restoring.
+- Run canary unwraps/decrypts prior to reopening traffic.
+- Check caches, replicas, workloads, tenant isolation, and audits post-failover.
+- Rehearse periodically and measure real RTO/RPO.
+- Define failback criteria, recovery credential cleanup, and post-incident review.
 
-## 25. Kết luận case study
+## 25. Case Study Conclusion
 
-Thiết kế key recovery của Mây Việt dựa trên envelope encryption, KMS/HSM có replica đa vùng, backup cấu hình và metadata, backup dữ liệu độc lập, recovery identity được bảo vệ và quy trình dual control. Khi KMS vùng chính outage, hệ thống có thể chuyển sang replica chỉ sau khi xác minh replica chứa đúng key material và thực hiện thành công canary unwrap/decrypt. Khi HSM mất key object, chỉ backup secure có đúng trust domain mới phục hồi được key material. Khi KEK bị compromise, hệ thống phải cô lập khóa cũ và tiến hành forward recovery; failover sang replica cùng khóa không phải giải pháp an toàn.
+Mây Việt's key recovery design rests on envelope encryption, multi-region KMS/HSM replicas, configuration and metadata backups, independent data backups, protected recovery identities, and dual-control procedures. When the primary KMS region fails, the system shifts to the replica only after confirming it holds identical key material and passing canary unwrap/decrypt checks. When an HSM loses key objects, only secure backups matching the trust domain can restore the material. When a KEK is compromised, old keys must be isolated for forward recovery; failing over to a replica holding the same key is unsafe.
 
-Kết quả quan trọng nhất của thiết kế là khả năng khôi phục được chứng minh bằng diễn tập: ciphertext, wrapped DEK, metadata, key version, policy và identity cùng sẵn sàng; thao tác recovery có phê duyệt và audit; dữ liệu mẫu giải mã thành công; RTO/RPO thực tế được đo. Nếu thiếu key material hoặc bản backup hợp lệ, không có thao tác đổi alias hay tạo key mới nào có thể tái tạo khóa cũ. Vì vậy, recoverability phải là một thuộc tính được thiết kế, kiểm thử và quản trị xuyên suốt vòng đời khóa.
+The decisive outcome of this design is drill-proven recoverability: ciphertext, wrapped DEKs, metadata, key versions, policies, and identities are ready together; recovery actions are approved and audited; sample data decrypts cleanly; and actual RTO/RPO are measured. Without the exact key material or valid backups, no alias swap or new key creation can regenerate lost keys. Consequently, recoverability must be engineered, tested, and governed throughout the entire key lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [NIST SP 800-130: A Framework for Designing Cryptographic Key Management Systems](https://csrc.nist.gov/pubs/sp/800/130/final)

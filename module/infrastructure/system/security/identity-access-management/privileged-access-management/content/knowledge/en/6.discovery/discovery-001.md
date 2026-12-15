@@ -1,150 +1,150 @@
-# Phát hiện tài khoản đặc quyền
+# Privileged Account Discovery
 
-## 1. Discovery là bước xác định quyền đang thực sự tồn tại
+## 1. Discovery Determines Which Privileges Actually Exist
 
-Trong quản lý quyền truy cập đặc biệt (Privileged Access Management — PAM), **discovery** là quá trình tìm, chuẩn hóa và xác minh các tài khoản cùng đường cấp quyền có thể tác động đến tài nguyên nhạy cảm. Kết quả cần cho biết tài khoản nào có khả năng gì, trên tài nguyên nào, nhờ cơ chế nào, ai chịu trách nhiệm và bằng chứng còn đủ mới hay không.
+In Privileged Access Management (PAM), **discovery** is the process of finding, normalizing, and verifying accounts and privilege-granting paths that can impact sensitive resources. Results need to show which account has what capabilities, on which resources, through which mechanisms, who is accountable, and whether the evidence is still sufficiently fresh.
 
-Một danh sách người dùng có chữ admin trong tên chưa phải kết quả discovery đáng tin cậy. Tài khoản tên bình thường có thể là thành viên của nhiều nhóm lồng nhau rồi nhận quyền quản trị. Một tài khoản dịch vụ có thể sửa pipeline triển khai, từ đó tác động đến một danh tính triển khai mạnh hơn. Ngược lại, tài khoản tên admin-report có thể chỉ được xem báo cáo.
+A list of users with "admin" in their names is not a reliable discovery result. A normal-looking account may be a member of nested groups and thereby inherit administrative privileges. A service account may modify a deployment pipeline, thereby impacting a more powerful deployment identity. Conversely, an account named `admin-report` may only have permission to view reports.
 
-Discovery phục vụ các quyết định thực tế trong PAM:
+Discovery supports practical PAM decisions:
 
-- Kiểm kê quyền đặc biệt của con người, tài khoản dịch vụ và workload.
-- Tìm quyền thường trực để thu hẹp theo least privilege hoặc chuyển sang JIT/JEA.
-- Xác định credential và phụ thuộc cần quản lý bằng vault, luân chuyển hoặc cơ chế credential tạm thời.
-- Xác định phiên và thao tác cần giám sát.
-- Cung cấp bằng chứng cho kiểm toán và khoanh vùng khi ứng phó sự cố.
+- Inventorying privileged access of humans, service accounts, and workloads.
+- Identifying standing privileges to narrow under least privilege or transition to JIT/JEA.
+- Identifying credentials and dependencies that require vaulting, rotation, or ephemeral credential mechanisms.
+- Identifying sessions and operations that require monitoring.
+- Providing evidence for audits and scoping during incident response.
 
-Phát hiện là bước tạo ra hiểu biết và bằng chứng. Nó không tự đồng nghĩa với việc đã thu hồi quyền, đưa credential vào vault hay bật giám sát phiên. Những việc đó cần được triển khai và xác minh riêng trên các hệ thống liên quan.
+Discovery is the step that builds visibility and evidence. It does not by itself mean privileges have been revoked, credentials have been vaulted, or session monitoring has been enabled. Those actions must be implemented and verified separately on the relevant systems.
 
-## 2. Phân biệt danh tính, tài khoản, credential và quyền
+## 2. Distinguishing Identity, Account, Credential, and Privilege
 
-Nếu mô hình dữ liệu gộp các khái niệm này thành một cột “user”, discovery sẽ dễ trùng lặp hoặc bỏ sót.
+If a data model collapses these concepts into a single "user" column, discovery will easily suffer from duplicates or blind spots.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Danh tính chủ thể | Con người hoặc workload mà tổ chức cần nhận diện | Nhân viên Lan; workload sao lưu dữ liệu |
-| Tài khoản hoặc principal | Biểu diễn kỹ thuật được hệ thống dùng để xác thực hoặc phân quyền | Tài khoản cục bộ; tài khoản directory; service principal |
-| Credential | Phương tiện chứng minh hoặc sử dụng danh tính | Mật khẩu, khóa, chứng thư, token |
-| Nhóm hoặc role | Cấu trúc tập hợp chủ thể hoặc định nghĩa tập quyền | Nhóm vận hành; role quản trị cơ sở dữ liệu |
-| Gán quyền | Quan hệ trao quyền trong một phạm vi và điều kiện cụ thể | Tài khoản được gán role trên một dự án |
-| Quyền hiệu lực | Khả năng được hệ thống cho phép sau khi xét các quy tắc liên quan | Được thay đổi cấu hình xác thực trên máy đích |
-| Chủ sở hữu chịu trách nhiệm | Cá nhân hoặc nhóm phải giải trình và quyết định vòng đời sử dụng | Nhóm nền tảng sở hữu tài khoản triển khai |
+| Subject identity | Human or workload that the organization needs to identify | Employee Lan; data backup workload |
+| Account or principal | Technical representation used by a system for authentication or authorization | Local account; directory account; service principal |
+| Credential | Means of proving or using an identity | Password, key, certificate, token |
+| Group or role | Structure aggregating subjects or defining a set of permissions | Operations group; database admin role |
+| Role assignment / permission grant | Granting relationship within a specific scope and set of conditions | Account assigned a role on a project |
+| Effective privilege | Capability permitted by the system after evaluating relevant rules | Allowed to modify authentication settings on target host |
+| Accountable owner | Individual or group accountable for justifying and deciding lifecycle usage | Platform team owning the deployment account |
 
-Một người có thể sở hữu nhiều tài khoản. Một tài khoản dùng chung có thể được nhiều người sử dụng. Một tài khoản dịch vụ có thể có nhiều credential. Do đó, số người, số tài khoản và số credential không thể thay thế cho nhau trong báo cáo.
+One person can own multiple accounts. One shared account can be used by multiple people. One service account can have multiple credentials. Therefore, counts of people, accounts, and credentials cannot be used interchangeably in reports.
 
-Nhóm và role cần được kiểm kê để giải thích đường cấp quyền, nhưng không mặc nhiên được tính như các tài khoản đăng nhập. Một role có thể được nhận tạm thời; phiên phát sinh từ role cần được liên kết với chủ thể gốc thay vì bị coi là một người hoàn toàn mới.
+Groups and roles must be inventoried to explain privilege paths, but should not automatically be counted as interactive login accounts. A role can be assumed temporarily; a session originating from a role should be linked back to the original subject rather than treated as an entirely new person.
 
-Credential là một đối tượng cần quản trị, không phải lúc nào cũng là một danh tính độc lập. Ví dụ, nhiều khóa cùng thuộc một tài khoản không nên làm tài khoản đó bị đếm thành nhiều tài khoản đặc quyền khác nhau.
+A credential is an object that needs governance, not always an independent identity. For example, multiple keys belonging to the same account should not cause that account to be counted as multiple distinct privileged accounts.
 
-## 3. Định nghĩa “đặc quyền” trước khi tìm
+## 3. Defining "Privileged" Before Searching
 
-Tài khoản đặc quyền là tài khoản có khả năng thực hiện các hành động với mức tác động cần được kiểm soát đặc biệt trong phạm vi đang xét. Không chỉ những quyền mang tên “administrator” mới thuộc phạm vi PAM.
+A privileged account is an account capable of performing actions with an impact level requiring special control within the scope under consideration. Not only permissions named "administrator" fall within PAM scope.
 
-Các nhóm khả năng đáng quan tâm gồm:
+Key capability groups to consider include:
 
-| Nhóm khả năng | Ví dụ về tác động |
+| Capability group | Examples of impact |
 |---|---|
-| Quản trị hệ thống | Thay cấu hình hệ điều hành, quản lý dịch vụ, cài phần mềm |
-| Quản trị danh tính | Tạo tài khoản, đặt lại credential, thêm người vào nhóm quản trị |
-| Quản trị quyền | Gán role, sửa chính sách truy cập, thay điều kiện cấp quyền |
-| Kiểm soát bí mật | Đọc, phát hành, thay đổi hoặc sử dụng credential nhạy cảm |
-| Kiểm soát dữ liệu nhạy cảm | Đọc diện rộng, xuất dữ liệu, sửa hoặc xóa dữ liệu quan trọng |
-| Kiểm soát cơ chế bảo vệ | Tắt log, đổi cấu hình giám sát, sửa chính sách bảo mật |
-| Điều khiển hạ tầng và triển khai | Sửa pipeline, điều khiển agent, triển khai mã vào môi trường quan trọng |
-| Khả năng mạo danh hoặc chuyển vai trò | Thực thi dưới danh tính khác hoặc nhận role mạnh hơn |
+| System administration | Changing OS configuration, managing services, installing software |
+| Identity administration | Creating accounts, resetting credentials, adding members to admin groups |
+| Access / privilege administration | Assigning roles, modifying access policies, changing grant conditions |
+| Secret control | Reading, issuing, modifying, or using sensitive credentials |
+| Sensitive data control | Broad reads, data export, modifying or deleting critical data |
+| Security control administration | Disabling logs, altering monitoring configuration, modifying security policies |
+| Infrastructure and deployment control | Modifying pipelines, controlling agents, deploying code into critical environments |
+| Impersonation or role assumption | Executing under another identity or assuming a stronger role |
 
-Cần gắn mỗi khả năng với tài nguyên và phạm vi. Quyền quản trị một môi trường thử nghiệm không tự trở thành quyền quản trị môi trường sản xuất. Quyền đọc một bảng công khai cũng khác quyền xuất toàn bộ dữ liệu khách hàng.
+Each capability must be tied to a resource and scope. Administrative privilege in a test environment does not automatically become administrative privilege in production. Read access to a public table is also different from exporting an entire customer dataset.
 
-### 3.1. Quyền trực tiếp và quyền gián tiếp
+### 3.1. Direct and Indirect Privileges
 
-**Quyền trực tiếp** được gán thẳng cho tài khoản, chẳng hạn một role quản trị trên máy chủ.
+**Direct privileges** are assigned straight to an account, such as an administrative role on a server.
 
-**Quyền gián tiếp** đến qua nhóm, role kế thừa, quan hệ nhận vai trò hoặc khả năng điều khiển thành phần đang dùng quyền mạnh hơn.
-
-~~~text
-Tài khoản Lan
-  -> thành viên nhóm Vận hành
-  -> nhóm Vận hành thuộc nhóm Quản trị máy chủ
-  -> nhóm Quản trị máy chủ được quản trị máy S1
-~~~
-
-Chỉ liệt kê thành viên trực tiếp của nhóm Quản trị máy chủ có thể bỏ sót Lan. Discovery cần thu thập đủ các cạnh quan hệ để giải thích đường đi này.
-
-Một đường khác có tính điều kiện:
+**Indirect privileges** arise through groups, inherited roles, role-assumption relationships, or the ability to control a component running with stronger privileges.
 
 ~~~text
-Tài khoản build-bot
-  -> sửa được nội dung pipeline
-  -> pipeline có thể chạy bằng danh tính triển khai
-  -> danh tính triển khai có quyền trên môi trường sản xuất
+Account Lan
+  -> member of Operations group
+  -> Operations group belongs to Server-Admins group
+  -> Server-Admins group administers host S1
 ~~~
 
-Đường thứ hai cần xác minh thêm: thay đổi có bắt buộc duyệt không, người sửa có kích hoạt được không, credential có được cung cấp cho nhánh đó không, môi trường đích có giới hạn riêng không? Chỉ thấy hai đầu của đường đi chưa đủ khẳng định tài khoản đã có quyền thực thi toàn bộ hành động ở cuối đường.
+Listing only direct members of the Server-Admins group would miss Lan. Discovery needs to collect enough relationship edges to explain this path.
 
-### 3.2. Ứng viên khác với quyền đã xác minh
+Another path is conditional:
 
-Một mô hình kết luận rõ ràng có thể gồm:
+~~~text
+Account build-bot
+  -> can modify pipeline definition
+  -> pipeline can run using deployment identity
+  -> deployment identity has privileges in production environment
+~~~
 
-- **Ứng viên:** có dấu hiệu liên quan đến đặc quyền nhưng chưa đủ dữ liệu.
-- **Đã xác minh theo bằng chứng:** dữ liệu và quy tắc liên quan đủ để kết luận có khả năng cụ thể trong phạm vi đã xét.
-- **Chưa xác định:** thiếu chính sách, điều kiện hoặc dữ liệu cần thiết để kết luận.
-- **Không thuộc định nghĩa đặc quyền đang áp dụng:** đã đánh giá và không đáp ứng tiêu chí đó trong phạm vi, thời điểm đã ghi nhận.
+This second path requires further verification: are changes required to be approved, can the editor trigger execution, are credentials provided to that branch, and does the target environment enforce separate restrictions? Seeing only the two endpoints of a path is not enough to assert that the account can execute every action at the end of the path.
 
-Không dùng một trạng thái “không đặc quyền” để chứa cả kết quả đã đánh giá và trường hợp chưa đọc được dữ liệu. Hai trường hợp này có ý nghĩa rủi ro khác nhau.
+### 3.2. Candidates vs. Verified Privileges
 
-## 4. Xác định phạm vi và nguồn dữ liệu
+A clear conclusion model can include:
 
-Discovery nên bắt đầu bằng một danh sách nguồn đã được phép khảo sát: môi trường, tenant, directory, dự án, cụm, máy chủ, cơ sở dữ liệu hoặc thiết bị. Với mỗi nguồn, cần ghi phạm vi, người phụ trách, phương thức kết nối và giới hạn thu thập.
+- **Candidate:** indicators suggest privilege relevance, but data is insufficient.
+- **Verified from evidence:** relevant data and rules are sufficient to conclude a specific capability within the evaluated scope.
+- **Undetermined:** missing policies, conditions, or data needed to reach a conclusion.
+- **Outside the applied privilege definition:** evaluated and does not meet the criteria within the recorded scope and point in time.
 
-Danh sách tài sản hiện có giúp tạo phạm vi ban đầu nhưng có thể thiếu hệ thống. Vì vậy, cần đối chiếu với nhiều nguồn quản trị sẵn có như danh mục tài sản, nền tảng cấp phát, cấu hình kết nối và thông tin từ đội vận hành. Không diễn giải việc thiếu một tài sản trong danh mục thành bằng chứng tài sản đó không tồn tại.
+Do not use a single "non-privileged" status to hold both evaluated results and cases where data could not be read. These two cases carry different risk meanings.
 
-Các nhóm nguồn thường cần xem xét:
+## 4. Defining Scope and Data Sources
 
-| Nguồn | Đối tượng cần phát hiện | Quan hệ hoặc thông tin quan trọng |
+Discovery should begin with an authorized list of sources to inspect: environments, tenants, directories, projects, clusters, servers, databases, or devices. For each source, record the scope, accountable owner, connection method, and collection limits.
+
+An existing asset inventory helps establish the initial scope but may miss systems. Therefore, cross-reference against multiple available authoritative sources such as asset catalogs, provisioning platforms, connection configurations, and input from operations teams. Do not interpret the absence of an asset in a catalog as proof that the asset does not exist.
+
+Common source categories to review include:
+
+| Source | Objects to discover | Key relationships or metadata |
 |---|---|---|
-| Directory hoặc nhà cung cấp danh tính | Tài khoản người dùng, nhóm, danh tính ứng dụng | Thành viên nhóm, nhóm lồng nhau, role, trạng thái tài khoản |
-| Hệ điều hành và máy chủ | Tài khoản cục bộ, nhóm quản trị, tài khoản chạy dịch vụ | Quyền quản trị cục bộ, cơ chế nâng quyền, chủ thể thực thi dịch vụ |
-| Nền tảng cloud | Principal, role, danh tính workload | Gán quyền, phạm vi tài nguyên, điều kiện và quan hệ nhận role |
-| Cơ sở dữ liệu | Tài khoản, role và nhóm truy cập | Quyền quản trị, kế thừa role, phạm vi dữ liệu |
-| Nền tảng container hoặc điều phối | Tài khoản dịch vụ, chủ thể được gán quyền | Role binding, phạm vi cụm hoặc namespace, khả năng điều khiển workload |
-| CI/CD và tự động hóa | Tài khoản bot, agent, danh tính triển khai | Ai sửa được pipeline, ai kích hoạt được, danh tính thực thi |
-| Thiết bị mạng và quản trị hạ tầng | Tài khoản quản trị thiết bị, nguồn xác thực tập trung | Mức quyền, phương thức truy cập, tài khoản khẩn cấp |
-| Vault và hệ thống PAM hiện có | Tài khoản hoặc credential đã được quản lý | Chủ sở hữu, tài nguyên liên kết, trạng thái quản lý và luân chuyển |
+| Directory or identity provider | User accounts, groups, application identities | Group membership, nested groups, roles, account status |
+| Operating systems and hosts | Local accounts, admin groups, service execution accounts | Local admin rights, privilege elevation mechanisms, service execution principals |
+| Cloud platforms | Principals, roles, workload identities | Role assignments, resource scopes, conditions, and role assumption relationships |
+| Databases | Accounts, roles, and access groups | Administrative rights, role inheritance, data scope |
+| Container or orchestration platforms | Service accounts, subjects granted permissions | Role bindings, cluster or namespace scope, workload control capabilities |
+| CI/CD and automation | Bot accounts, agents, deployment identities | Who can edit pipelines, who can trigger runs, execution identities |
+| Network and infrastructure management devices | Device admin accounts, centralized auth sources | Privilege levels, access methods, emergency accounts |
+| Existing vaults and PAM systems | Managed accounts or credentials | Owners, linked resources, management and rotation status |
 
-Một tài khoản đã nằm trong vault chưa chắc là toàn bộ tài khoản đặc quyền của tài nguyên. Ngược lại, một tài khoản đặc quyền được phát hiện nhưng chưa có trong vault không mặc nhiên là sai phạm; có thể hệ thống dùng credential tạm thời hoặc cơ chế quản lý khác. Cần đối chiếu với chính sách áp dụng cho loại tài khoản đó.
+An account already in a vault is not necessarily the only privileged account on a resource. Conversely, a discovered privileged account not yet in a vault is not automatically a violation; the system might use ephemeral credentials or another management mechanism. Cross-check against the policy applicable to that account type.
 
-Thông tin đăng nhập và log sử dụng giúp biết tài khoản có hoạt động gần đây hay không. Chúng không thay thế dữ liệu cấu hình quyền: không có log sử dụng chưa chứng minh rằng quyền không tồn tại.
+Sign-in records and usage logs help show whether an account has been active recently. They do not replace permission configuration data: the absence of usage logs does not prove a privilege does not exist.
 
-## 5. Thiết kế luồng discovery có thể kiểm chứng
+## 5. Designing a Verifiable Discovery Flow
 
 ~~~mermaid
 flowchart TD
-    A[Xác định phạm vi và tiêu chí đặc quyền] --> B[Thu thập từ nguồn được phép]
-    B --> C[Chuẩn hóa tài khoản và quan hệ]
-    C --> D[Đánh giá quyền và điều kiện]
-    D --> E[Liên kết chủ sở hữu và ngữ cảnh]
-    E --> F[Đối soát kết quả và khoảng trống]
-    F --> G[Ưu tiên xử lý và theo dõi thay đổi]
+    A[Define scope and privilege criteria] --> B[Collect from authorized sources]
+    B --> C[Normalize accounts and relationships]
+    C --> D[Evaluate privileges and conditions]
+    D --> E[Link owners and context]
+    E --> F[Reconcile results and gaps]
+    F --> G[Prioritize remediation and track changes]
     G --> B
 ~~~
 
-### 5.1. Thu thập bằng danh tính phù hợp
+### 5.1. Collecting with an Appropriate Identity
 
-Dùng danh tính thu thập có quyền đọc cần thiết trong đúng phạm vi. Một số hệ thống yêu cầu quyền đọc dữ liệu bảo mật cao hơn quyền đọc thông thường; cần ghi nhận và giới hạn quyền đó thay vì mặc định cấp quyền quản trị toàn bộ cho collector.
+Use a collection identity with the necessary read permissions within the exact scope. Some systems require higher read permissions for security data than ordinary reads; document and restrict those permissions rather than granting full administrative rights to the collector by default.
 
-Collector cần được quản lý như một danh tính dịch vụ có độ nhạy cao:
+The collector should be managed as a high-sensitivity service identity:
 
-- Có người hoặc nhóm chịu trách nhiệm.
-- Được giới hạn nguồn, tài nguyên và thao tác.
-- Credential được bảo vệ, có vòng đời phù hợp.
-- Hoạt động được ghi log để phân biệt với truy cập quản trị của con người.
-- Không có quyền thay đổi cấu hình chỉ vì công việc hiện tại là đọc cấu hình.
+- Has an accountable person or group.
+- Restricted in sources, resources, and operations.
+- Credentials protected with an appropriate lifecycle.
+- Activity logged to distinguish it from human administrative access.
+- Has no configuration modification permissions just because its current job is reading configuration.
 
-Không kiểm chứng một đường đặc quyền bằng cách tự ý đăng nhập mạo danh, tạo tài khoản mới hoặc thực thi thay đổi trên hệ thống đích. Đánh giá cấu hình và bằng chứng là bước đầu; thử nghiệm chủ động chỉ thực hiện trong phạm vi được phép và có phương án vận hành riêng.
+Do not verify a privilege path by arbitrarily logging in via impersonation, creating new accounts, or executing changes on the target system. Evaluating configuration and evidence is the first step; active testing is only performed within authorized scope with a separate operational plan.
 
-### 5.2. Thu thập cả trạng thái của lần thu thập
+### 5.2. Collecting the Status of the Collection Run
 
-Ngoài các tài khoản và quan hệ, cần biết lần thu thập thành công đến đâu:
+Beyond accounts and relationships, you need to know how completely the collection succeeded:
 
 ~~~text
 source_id
@@ -159,26 +159,26 @@ collector_identity_reference
 error_reference
 ~~~
 
-Đây là mô hình trường thông tin minh họa. Trạng thái complete phải có ý nghĩa được định nghĩa, chẳng hạn đã đọc đủ tất cả trang dữ liệu của phạm vi đó theo khả năng API và quyền của collector. Nó không chứng minh rằng ngoài phạm vi không còn tài sản nào khác.
+This is an illustrative field model. A `complete` status must have a defined meaning—for example, all pages of data for that scope were read within the capabilities of the API and the collector's permissions. It does not prove that no other assets exist outside the scope.
 
-Nếu API chỉ trả về trang đầu hoặc bỏ qua đối tượng không đủ quyền đọc, kết quả không nên được công bố như một kiểm kê hoàn chỉnh. “Không có bản ghi” và “không đọc được bản ghi” phải có cách biểu diễn khác nhau.
+If an API returns only the first page or skips objects lacking read permission, the result should not be published as a complete inventory. "No records exist" and "records could not be read" must be represented differently.
 
-### 5.3. Chuẩn hóa trước khi kết luận
+### 5.3. Normalizing Before Concluding
 
-Dữ liệu từ nguồn khác nhau cần được chuyển về mô hình chung nhưng vẫn giữ dấu vết nguồn. Không bỏ mất điều kiện cấp quyền, tên miền hoặc phạm vi tài nguyên chỉ để có một bảng ngắn hơn.
+Data from different sources must be mapped to a common model while preserving source provenance. Do not drop grant conditions, domain names, or resource scopes just to make a table shorter.
 
-Ví dụ, hai bản ghi sau không nên bị gộp theo tên:
+For example, the following two records should not be merged by name:
 
 ~~~text
 source = host-A, account_id = local-1001, account_name = operator
 source = host-B, account_id = local-1001, account_name = operator
 ~~~
 
-Cả tên lẫn mã cục bộ có thể giống nhau trên hai máy khác nhau nhưng vẫn là hai tài khoản riêng biệt. Khóa nhận diện phải bao gồm phạm vi nguồn và loại đối tượng thích hợp.
+Both the name and local ID can be identical on two different hosts while still being two separate accounts. Identification keys must include the source scope and appropriate object type.
 
-## 6. Mô hình một bản ghi phát hiện
+## 6. Modeling a Discovery Finding
 
-Một bản ghi hữu ích cần giữ được bằng chứng cho kết luận. Đoạn YAML dưới đây mô tả dữ liệu minh họa, không phải cấu hình cho một sản phẩm cụ thể:
+A useful record must preserve the evidence supporting the conclusion. The YAML below illustrates the data model, not configuration for a specific product:
 
 ~~~yaml
 finding:
@@ -218,68 +218,68 @@ finding:
     management_state: not_yet_assessed
 ~~~
 
-Giá trị verified_from_configuration chỉ nêu loại bằng chứng, không giả vờ đã thực hiện đăng nhập thành công. Nếu đã có kiểm chứng được phép tại điểm đích, cần ghi loại bằng chứng bổ sung đó riêng.
+The value `verified_from_configuration` states only the evidence type; it does not pretend a successful login was performed. If authorized verification was conducted at the target, record that additional evidence type separately.
 
-Những nhóm dữ liệu thường cần có:
+Data groups typically required:
 
-| Nhóm | Câu hỏi mà dữ liệu phải trả lời |
+| Group | Question the data must answer |
 |---|---|
-| Định danh ổn định | Đây là đối tượng nào tại nguồn nào? |
-| Tài nguyên và phạm vi | Quyền áp dụng trên đâu, trong môi trường nào? |
-| Khả năng và đường cấp quyền | Làm được gì, trực tiếp hay qua những quan hệ nào? |
-| Điều kiện và giới hạn | Có cửa sổ thời gian, phê duyệt, điều kiện ngữ cảnh hoặc giới hạn khác không? |
-| Trách nhiệm | Ai chịu trách nhiệm, đã xác nhận hay mới suy đoán? |
-| Bằng chứng và độ mới | Dựa trên nguồn nào, quan sát lúc nào, nguồn có đọc đủ không? |
-| Trạng thái xử lý | Đã được xét duyệt, quản lý hoặc chấp nhận ngoại lệ chưa? |
+| Stable identifier | Which object is this at which source? |
+| Resource and scope | Where does the privilege apply, and in which environment? |
+| Capability and grant path | What can it do, directly or through which relationships? |
+| Conditions and limits | Are there time windows, approvals, contextual conditions, or other limits? |
+| Accountability | Who is accountable, and is it confirmed or inferred? |
+| Evidence and freshness | Based on which sources, observed when, and was the source read completely? |
+| Remediation state | Has it been reviewed, managed, or granted an approved exception? |
 
-Không lưu giá trị mật khẩu, private key hoặc token vào bản ghi discovery. Nếu cần nối với vault hoặc hệ thống cấp credential, dùng mã tham chiếu và metadata được phép đọc.
+Do not store password values, private keys, or tokens in discovery records. When linking to a vault or credential issuance system, use reference IDs and authorized metadata.
 
-## 7. Nhận diện trùng lặp và liên kết danh tính
+## 7. Deduplication and Identity Linking
 
-### 7.1. Khóa kỹ thuật và tên hiển thị
+### 7.1. Technical Keys vs. Display Names
 
-Tên tài khoản có thể đổi; địa chỉ thư có thể thay đổi hoặc được tái sử dụng; tài khoản bị xóa có thể được tạo lại với tên cũ. Cần ưu tiên mã đối tượng ổn định do nguồn cung cấp và giữ kèm phạm vi nguồn.
+Account names can change; email addresses can change or be reused; a deleted account can be recreated with the old name. Prefer stable object IDs provided by the source and keep them paired with the source scope.
 
-Ví dụ khóa logic:
+Example logical key:
 
 ~~~text
 account_key = (source_scope, object_type, source_object_id)
 ~~~
 
-Ngay cả với mã ổn định, phải hiểu quy tắc vòng đời tại nguồn. Nếu hệ thống cho phép tái sử dụng mã sau khi xóa, cần thêm bằng chứng tạo mới hoặc thông tin phiên bản để không nối nhầm lịch sử.
+Even with stable IDs, you must understand source lifecycle rules. If a system allows ID reuse after deletion, add creation evidence or version metadata so histories are not mistakenly linked.
 
-### 7.2. Một người có nhiều tài khoản
+### 7.2. One Person with Multiple Accounts
 
-Lan có thể có tài khoản làm việc thông thường, tài khoản quản trị directory và tài khoản cục bộ khẩn cấp được giao trách nhiệm. Liên kết chúng với Lan giúp xét quyền tổng thể, nhưng các tài khoản vẫn cần vòng đời và bằng chứng độc lập.
+Lan may have a standard work account, a directory admin account, and an assigned emergency local account. Linking them to Lan helps assess overall privileges, but the accounts still need independent lifecycles and evidence.
 
-Không gộp tất cả thành một dòng khiến mất thông tin tài khoản nào được khóa, tài khoản nào đang hoạt động và tài khoản nào còn credential chưa được quản lý.
+Do not collapse everything into a single row, which loses track of which account is locked, which is active, and which still has unmanaged credentials.
 
-### 7.3. Tài khoản dịch vụ và tài khoản dùng chung
+### 7.3. Service Accounts and Shared Accounts
 
-Tên svc-backup là một dấu hiệu, không phải chứng minh đầy đủ về loại tài khoản. Cần đối chiếu với dịch vụ sử dụng, cấu hình triển khai và đội sở hữu. Một tài khoản dịch vụ vẫn có thể bị con người dùng để đăng nhập nếu hệ thống không giới hạn.
+The name `svc-backup` is an indicator, not complete proof of account type. Cross-check against the consuming service, deployment configuration, and owning team. A service account can still be used by humans for interactive login if the system does not restrict it.
 
-Với tài khoản dùng chung, cần phân biệt:
+For shared accounts, distinguish:
 
-- Chủ sở hữu chịu trách nhiệm về tài khoản.
-- Những người được phép sử dụng.
-- Người thực sự đã sử dụng trong một phiên cụ thể.
+- The accountable owner of the account.
+- Those authorized to use it.
+- Who actually used it in a specific session.
 
-Không lấy người đăng nhập gần nhất làm chủ sở hữu mặc định. Việc gán sai chủ sở hữu có thể làm quy trình xét duyệt quyền trở nên hình thức.
+Do not take the most recent signer-in as the default owner. Misassigning ownership can reduce access reviews to a rubber-stamp exercise.
 
-## 8. Đánh giá quyền hiệu lực và đường đặc quyền
+## 8. Evaluating Effective Privileges and Privilege Paths
 
-Một phép hợp đơn giản của tất cả role chưa chắc phản ánh quyền hiệu lực. Nhiều hệ thống còn xét điều kiện, giới hạn phạm vi, trạng thái kích hoạt, quy tắc từ chối hoặc cơ chế phân quyền riêng.
+A simple union of all roles does not necessarily reflect effective privileges. Many systems also evaluate conditions, scope limits, activation state, deny rules, or custom authorization mechanisms.
 
-Một cách đánh giá có cấu trúc:
+A structured evaluation approach:
 
-1. Bắt đầu từ tài khoản hoặc principal cần xét.
-2. Mở rộng các quan hệ thành viên nhóm và kế thừa trong phạm vi được phép.
-3. Xác định role, khả năng nhận role và gán quyền liên quan.
-4. Gắn từng quyền với tài nguyên và điều kiện áp dụng.
-5. Đánh giá theo ngữ nghĩa của hệ thống đích, gồm các cơ chế giới hạn liên quan.
-6. Ghi lại đường cấp quyền, kết luận và phần dữ liệu còn thiếu.
+1. Start from the account or principal under evaluation.
+2. Expand group memberships and inheritance within the authorized scope.
+3. Identify roles, role-assumption capabilities, and related permission grants.
+4. Bind each permission to its resource and applicable conditions.
+5. Evaluate according to target system semantics, including relevant restriction mechanisms.
+6. Record the grant path, conclusion, and missing data.
 
-Mã giả để tìm các đường ứng viên:
+Pseudocode to find candidate paths:
 
 ~~~text
 for principal in discovered_principals:
@@ -303,195 +303,195 @@ for principal in discovered_principals:
         record_assessment(candidate_path, evaluation, evidence_references)
 ~~~
 
-Đây là mô tả thuật toán, không phải một bộ đánh giá quyền dùng chung cho mọi nền tảng. Cần xử lý vòng lặp nhóm, phân trang và giới hạn độ sâu. Nếu dừng duyệt vì giới hạn kỹ thuật, ghi là đường đi chưa được khảo sát đủ; không kết luận rằng không còn quyền gián tiếp.
+This is an algorithmic illustration, not a universal authorization evaluator for all platforms. Group cycles, pagination, and depth limits must be handled. If traversal stops due to a technical limit, record the path as insufficiently explored; do not conclude that no further indirect privileges exist.
 
-### 8.1. Quyền đủ điều kiện kích hoạt khác quyền đang hoạt động
+### 8.1. Eligible Privileges Differ from Active Privileges
 
-Một người có thể đủ điều kiện nhận role JIT nhưng chưa kích hoạt. Discovery nên lưu cả hai trạng thái:
+A person may be eligible for a JIT role without having activated it yet. Discovery should store both states:
 
-- Có khả năng yêu cầu hoặc kích hoạt quyền theo chính sách.
-- Quyền hiện đang hoạt động, với hạn cuối nếu có.
+- Capability to request or activate the privilege under policy.
+- Currently active privilege, with expiration time if applicable.
 
-Cả hai đều quan trọng, nhưng không nên báo cáo mọi quyền đủ điều kiện như quyền quản trị thường trực đang hoạt động. Đồng thời, khả năng tự kích hoạt một role mạnh vẫn cần được xét về điều kiện, kiểm soát và bằng chứng.
+Both matter, but eligible privileges should not all be reported as active standing administrative privileges. At the same time, the ability to self-activate a powerful role still requires evaluation of conditions, controls, and evidence.
 
-### 8.2. Đường điều khiển gián tiếp cần mô tả điều kiện
+### 8.2. Indirect Control Paths Must Describe Conditions
 
-Một tài khoản sửa được pipeline chưa chắc sửa được pipeline chạy trên sản xuất. Một người quản trị một kho mã chưa chắc đọc được credential triển khai. Cần ghi rõ các điều kiện nối đường đi thay vì biến đồ thị ứng viên thành một kết luận chắc chắn.
+An account that can edit a pipeline cannot necessarily edit a pipeline running in production. Someone administering a code repository cannot necessarily read deployment credentials. Document the conditions connecting the path instead of turning a candidate graph into a guaranteed conclusion.
 
-Nếu chưa đọc được cấu hình bảo vệ nhánh, quy tắc phê duyệt hoặc phạm vi cấp bí mật, giữ đường đi ở trạng thái chưa xác định và yêu cầu xác minh. Không cần thực hiện hành vi khai thác để mô tả điều kiện còn thiếu.
+If branch protection rules, approval rules, or secret issuance scopes could not be read, keep the path in an undetermined state and request verification. Exploitation is not required to describe missing conditions.
 
-## 9. Tìm chủ sở hữu và ưu tiên xử lý
+## 9. Finding Owners and Prioritizing Remediation
 
-Kết quả discovery cần có người tiếp nhận. Một phát hiện đặc quyền không có chủ sở hữu dễ nằm mãi trong báo cáo mà không được xử lý.
+Discovery results need recipients to act on them. A privilege finding without an owner tends to sit indefinitely in reports without remediation.
 
-Nguồn liên kết chủ sở hữu có thể gồm danh mục ứng dụng, hồ sơ cấp tài khoản, cấu hình triển khai, nhóm vận hành và xác nhận của quản lý tài nguyên. Cần ghi mức độ xác nhận: đã xác nhận, suy đoán từ nguồn nào hoặc chưa xác định.
+Ownership correlation sources can include application catalogs, account provisioning records, deployment configurations, operations groups, and resource manager confirmation. Record the confirmation level: confirmed, inferred from which source, or undetermined.
 
-**Không xác định được chủ sở hữu** là một trạng thái cần điều tra, không tự động là lệnh xóa tài khoản. Tài khoản đó có thể đang phục vụ sao lưu, khôi phục, tích hợp hoặc tác vụ định kỳ quan trọng.
+**Owner undetermined** is a state requiring investigation, not an automatic account deletion order. That account might be serving backups, recovery, integrations, or critical scheduled jobs.
 
-Ưu tiên nên xét nhiều chiều:
+Prioritization should consider multiple dimensions:
 
-| Yếu tố | Ví dụ cần chú ý |
+| Factor | Examples to watch for |
 |---|---|
-| Mức tác động | Có thể đổi quyền, đọc bí mật, tắt giám sát hoặc tác động nhiều tài nguyên |
-| Phạm vi tài nguyên | Hạ tầng sản xuất, danh tính trung tâm, dữ liệu nhạy cảm |
-| Khả năng truy cập | Đường đăng nhập trực tiếp, đường quản trị qua nhiều hệ thống |
-| Mức tồn tại | Quyền thường trực, credential dài hạn, tài khoản dùng chung |
-| Quản trị vòng đời | Không có chủ sở hữu, người sở hữu đã rời tổ chức, thiếu mục đích sử dụng |
-| Dấu hiệu sử dụng | Hoạt động bất thường hoặc không phù hợp chức năng được khai báo |
-| Chất lượng bằng chứng | Nguồn chưa đủ hoặc quá cũ khiến mức phơi nhiễm chưa xác định |
+| Impact level | Can change permissions, read secrets, disable monitoring, or affect many resources |
+| Resource scope | Production infrastructure, central identity systems, sensitive data |
+| Accessibility | Direct login paths, administrative paths spanning multiple systems |
+| Persistence | Standing privileges, long-lived credentials, shared accounts |
+| Lifecycle governance | No owner, owner has left the organization, missing business purpose |
+| Usage signals | Anomalous activity or mismatch with declared function |
+| Evidence quality | Insufficient or stale sources leaving exposure undetermined |
 
-Không có dấu hiệu sử dụng gần đây không đồng nghĩa không cần tài khoản. Tài khoản khẩn cấp có thể hiếm khi dùng nhưng vẫn phải được quản lý chặt. Ngược lại, hoạt động thường xuyên không chứng minh rằng quyền rộng là hợp lý.
+Lack of recent usage signals does not mean an account is unneeded. Emergency accounts may rarely be used yet still require tight governance. Conversely, frequent activity does not prove broad privileges are justified.
 
-Các hướng xử lý sau xác nhận có thể là: giữ quyền với phạm vi hẹp hơn, chuyển sang JIT/JEA, quản lý credential bằng vault, dùng danh tính workload phù hợp, giám sát phiên hoặc loại bỏ quyền không còn cần thiết. Với tài khoản dịch vụ, phải xác định phụ thuộc và phương án khôi phục trước khi đổi credential hoặc thu hồi quyền.
+Post-confirmation remediation options can include: keeping privileges with a narrower scope, moving to JIT/JEA, managing credentials in a vault, using appropriate workload identities, monitoring sessions, or removing unnecessary privileges. For service accounts, dependencies and recovery plans must be identified before changing credentials or revoking permissions.
 
-## 10. Discovery liên tục và đối soát thay đổi
+## 10. Continuous Discovery and Change Reconciliation
 
-Discovery một lần chỉ mô tả các nguồn đã quan sát tại thời điểm đó. Tài khoản mới, role mới, quyền tạm thời và thay đổi nhóm có thể xuất hiện ngay sau lần thu thập.
+One-time discovery describes only the observed sources at that point in time. New accounts, new roles, temporary permissions, and group changes can appear immediately after collection.
 
-Nên phối hợp:
+Combine the following approaches:
 
-- **Thu thập theo sự kiện:** nhận thay đổi từ nguồn hỗ trợ để giảm độ trễ phát hiện.
-- **Đối soát định kỳ:** đọc lại trạng thái trong phạm vi để phát hiện sự kiện bị bỏ lỡ và sửa sai lệch.
-- **Khảo sát theo yêu cầu:** cập nhật các nguồn liên quan khi có thay đổi lớn hoặc sự cố.
+- **Event-driven collection:** ingest changes from supporting sources to reduce detection latency.
+- **Periodic reconciliation:** re-read state within scope to catch missed events and correct drift.
+- **On-demand inspection:** refresh relevant sources during major changes or incidents.
 
-Sự kiện có thể đến trễ, trùng hoặc sai thứ tự. Mỗi lần cập nhật cần giữ dấu thời gian, mã đối tượng và khả năng nhận diện sự kiện đã xử lý. Một sự kiện cũ không nên tự ghi đè trạng thái mới hơn mà không có quy tắc đối soát.
+Events can arrive late, duplicated, or out of order. Every update should preserve timestamps, object IDs, and idempotent event identification. An older event should not overwrite newer state without reconciliation rules.
 
-### 10.1. Không thấy lại không có nghĩa đã bị xóa
+### 10.1. Not Seeing an Account Again Does Not Mean It Was Deleted
 
-Giả sử lần trước có svc-backup, lần sau không thấy. Các khả năng gồm:
+Suppose `svc-backup` appeared in the previous run and is missing in the next. Possibilities include:
 
-- Tài khoản đã được xóa.
-- Tài khoản chuyển sang phạm vi khác.
-- Collector mất quyền đọc.
-- API lỗi hoặc trả thiếu trang.
-- Bộ lọc hoặc cấu hình thu thập thay đổi.
+- The account was deleted.
+- The account moved to another scope.
+- The collector lost read permission.
+- The API errored or returned incomplete pages.
+- Filters or collection configuration changed.
 
-Chỉ nên kết luận xóa hoặc mất quyền khi có bằng chứng phù hợp: sự kiện xóa đáng tin cậy, phản hồi xác nhận tại nguồn hoặc một lần đối soát hoàn chỉnh với ngữ nghĩa nguồn cho phép kết luận đó. Trong thời gian chưa rõ, giữ bản ghi lịch sử và đánh dấu cần xác minh.
+Only conclude deletion or loss of privilege when appropriate evidence exists: a reliable deletion event, confirmation response from the source, or a complete reconciliation run whose source semantics support that conclusion. While unclear, retain historical records and flag for verification.
 
-### 10.2. Quyền ngắn hạn và danh tính tạm thời
+### 10.2. Short-Lived Privileges and Ephemeral Identities
 
-Một role JIT tồn tại vài phút có thể không xuất hiện trong một lần quét hàng ngày. Với trường hợp này, cần khai thác dữ liệu cấp quyền hoặc sự kiện kích hoạt bên cạnh ảnh chụp trạng thái.
+A JIT role lasting a few minutes may not show up in a daily scan. In such cases, ingest grant or activation events alongside state snapshots.
 
-Không đếm mỗi phiên tạm thời như một tài khoản quản trị lâu dài. Nên liên kết phiên với danh tính gốc, lần cấp quyền, thời hạn và tài nguyên. Mặt khác, không bỏ qua sự tồn tại của phiên đặc quyền chỉ vì principal gốc có vẻ không có quyền thường trực.
+Do not count each temporary session as a long-term admin account. Link the session to the original identity, grant instance, duration, and resource. On the other hand, do not overlook privileged sessions merely because the original principal appears to hold no standing privileges.
 
-## 11. Độ bao phủ và chất lượng kết quả
+## 11. Coverage and Result Quality
 
-“Đã tìm thấy 200 tài khoản” là số lượng quan sát, không cho biết đã khám phá được bao nhiêu phần của môi trường.
+"Found 200 accounts" is an observation count; it does not tell you how much of the environment was explored.
 
-Một báo cáo độ bao phủ cần phân biệt:
+A coverage report needs to distinguish:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Tài nguyên trong phạm vi đã biết | Mẫu số theo danh sách nguồn đang được quản lý |
-| Tài nguyên thu thập hoàn chỉnh | Đọc đủ dữ liệu cần thiết theo tiêu chí đã định nghĩa |
-| Tài nguyên thu thập một phần | Đã có dữ liệu nhưng thiếu đối tượng, quyền đọc hoặc quan hệ |
-| Tài nguyên thu thập thất bại | Không có lần thu thập hợp lệ cho kỳ quan sát |
-| Phát hiện chưa rõ chủ sở hữu | Đã tìm thấy nhưng chưa gắn trách nhiệm xác nhận |
-| Phát hiện chưa đánh giá đủ quyền | Có đường ứng viên nhưng thiếu điều kiện hoặc bằng chứng |
-| Bản ghi quá thời gian làm mới | Bằng chứng cũ hơn ngưỡng phù hợp với rủi ro của nguồn |
+| Resources in known scope | Denominator based on the managed source list |
+| Resources with complete collection | Sufficient data read per defined criteria |
+| Resources with partial collection | Data obtained, but missing objects, read permissions, or relationships |
+| Resources with failed collection | No valid collection for the observation period |
+| Findings with undetermined owner | Found, but no confirmed accountability attached |
+| Findings with incomplete privilege evaluation | Candidate path exists, but conditions or evidence are missing |
+| Stale records | Evidence older than the threshold appropriate for the source's risk |
 
-Ví dụ, có 12 máy chủ trong phạm vi đã biết: 9 máy thu thập hoàn chỉnh, 2 máy một phần và 1 máy thất bại. Tỷ lệ hoàn chỉnh của phạm vi đó là 9 / 12 = 75%. Không nên cộng 2 máy một phần rồi công bố đã hoàn chỉnh hơn 90%.
+For example, suppose there are 12 servers in known scope: 9 completely collected, 2 partially, and 1 failed. The completeness rate for that scope is 9 / 12 = 75%. Do not add the 2 partial servers and claim over 90% completeness.
 
-Con số 75% cũng không mô tả các máy chủ chưa có trong danh sách phạm vi. Báo cáo cần nêu cơ sở hình thành mẫu số và thời điểm cập nhật danh sách tài sản.
+Nor does 75% describe servers not yet in the scope list. Reports should state the basis for the denominator and when the asset list was updated.
 
-Trong 9 máy thu thập hoàn chỉnh, nếu có 8 tài khoản có quyền trực tiếp và thêm 4 tài khoản khác chỉ có quyền gián tiếp, có thể báo 12 tài khoản đặc quyền khác nhau trong tập đã quan sát. Nếu một tài khoản xuất hiện ở cả hai nhóm thì phải khử trùng theo định danh trước khi tính tổng.
+Across the 9 completely collected servers, if 8 accounts have direct privileges and 4 additional accounts have only indirect privileges, you can report 12 distinct privileged accounts in the observed set. If an account appears in both groups, deduplicate by identifier before totaling.
 
-Không nên dùng một điểm tin cậy duy nhất để che mất các thiếu hụt quan trọng. Một kết quả có đầy đủ chủ sở hữu nhưng thiếu dữ liệu quyền đích vẫn chưa đủ để xác nhận quyền hiệu lực.
+Do not use a single confidence score to mask critical gaps. A record with confirmed ownership but missing target permission data is still insufficient to verify effective privileges.
 
-## 12. Thu thập an toàn và bảo vệ dữ liệu discovery
+## 12. Safe Collection and Protecting Discovery Data
 
-Dữ liệu discovery là bản đồ các điểm quyền lực của hệ thống. Nếu bị lộ, nó có thể giúp người khác biết tài khoản nào có khả năng quản trị, tài nguyên nào quan trọng và đường cấp quyền nào đáng chú ý.
+Discovery data is a map of the system's points of power. If exposed, it can reveal which accounts hold administrative capabilities, which resources are critical, and which privilege paths stand out.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-1. **Giới hạn phạm vi:** chỉ kết nối nguồn đã được phép; không tự mở rộng sang mạng, tenant hoặc môi trường khác khi thấy quan hệ tham chiếu.
-2. **Ưu tiên truy vấn đọc:** dùng API và kênh quản trị phù hợp để đọc cấu hình. Không tự đổi membership, đặt lại mật khẩu hoặc thử credential trong luồng discovery thông thường.
-3. **Không thu bí mật không cần thiết:** thu metadata và tham chiếu. Tránh kéo toàn bộ nội dung cấu hình hoặc biến môi trường khi chỉ cần tên chủ thể và quan hệ quyền.
-4. **Kiểm soát tải:** giới hạn đồng thời, phân trang đúng và thử lại có giới hạn để không làm nghẽn directory, thiết bị hoặc dịch vụ quản trị.
-5. **Tôn trọng lỗi xác thực:** không lặp vô hạn một credential lỗi; việc thử lại không kiểm soát có thể gây khóa tài khoản hoặc nhiễu cảnh báo.
-6. **Bảo vệ kết quả:** giới hạn người xem, bảo vệ đường truyền và nơi lưu, ghi log truy cập, đặt thời gian lưu phù hợp.
-7. **Giữ dấu vết thay đổi:** mọi quyết định sau discovery cần nối được với phát hiện, bằng chứng và người xét duyệt.
+1. **Scope restriction:** connect only to authorized sources; do not automatically expand into other networks, tenants, or environments upon seeing references.
+2. **Read-first querying:** use appropriate APIs and management channels to read configuration. Never modify membership, reset passwords, or test credentials in normal discovery flows.
+3. **Avoid unnecessary secret collection:** collect metadata and references. Avoid pulling entire config files or environment variables when only principal names and permission relationships are needed.
+4. **Load control:** limit concurrency, paginate properly, and use bounded retries so directories, devices, or management services are not overloaded.
+5. **Respect authentication errors:** do not infinitely retry a failing credential; uncontrolled retries can lock out accounts or generate alert noise.
+6. **Protect outputs:** restrict viewer access, protect transit and storage, log access, and set appropriate retention periods.
+7. **Maintain change traceability:** every post-discovery decision should link back to the finding, evidence, and reviewer.
 
-Nếu phải đọc một cấu hình có thể chứa bí mật, cần có cơ chế chỉ lấy trường cần thiết hoặc loại bỏ dữ liệu nhạy cảm trước khi lưu vào kết quả và log. Không đưa credential vào báo cáo để “chứng minh có quyền”.
+If you must read a configuration that may contain secrets, extract only needed fields or scrub sensitive data before saving to results and logs. Never include credentials in reports to "prove access."
 
-## 13. Ví dụ xử lý một đợt discovery
+## 13. Example: Handling a Discovery Campaign
 
-Một đội nền tảng muốn kiểm kê quyền trên máy chủ ứng dụng, cơ sở dữ liệu và hệ thống triển khai. Mục tiêu là tìm quyền thường trực, tài khoản dịch vụ chưa có người chịu trách nhiệm và các đường truy cập ngoài cơ chế PAM đang có.
+A platform team wants to inventory privileges across application servers, databases, and deployment systems. The goal is to find standing privileges, unowned service accounts, and access paths outside existing PAM controls.
 
-### 13.1. Những phát hiện ban đầu
+### 13.1. Initial Findings
 
-| Phát hiện | Bằng chứng hiện có | Kết luận ban đầu |
+| Finding | Available evidence | Initial conclusion |
 |---|---|---|
-| ops-lan quản trị máy ứng dụng | Đường nhóm lồng nhau và gán quyền tại máy | Đặc quyền gián tiếp đã được xác minh từ cấu hình |
-| svc-backup có quyền quản trị cơ sở dữ liệu | Gán role trực tiếp; chưa có chủ sở hữu xác nhận | Đặc quyền đã xác minh, trách nhiệm chưa rõ |
-| build-bot sửa được pipeline triển khai | Có quyền sửa pipeline; chưa đọc đủ điều kiện chạy sản xuất | Đường đặc quyền ứng viên, cần bổ sung bằng chứng |
-| admin-report chỉ xem trạng thái | Đã đọc đủ chính sách cho phạm vi xem trạng thái | Không phân loại là quản trị chỉ dựa vào tên |
-| break-glass-01 ít khi sử dụng | Tài khoản khẩn cấp được khai báo; quyền tại đích đã xác minh | Vẫn là tài khoản đặc quyền cần quản lý |
+| `ops-lan` administers application servers | Nested group path and host permission grant | Indirect privilege verified from configuration |
+| `svc-backup` has database admin rights | Direct role assignment; no confirmed owner | Verified privilege, unclear accountability |
+| `build-bot` can edit deployment pipeline | Pipeline edit permission; production run conditions not fully read | Candidate privilege path, needs more evidence |
+| `admin-report` only views status | Full policy read for status-view scope | Not classified as administrative based on name alone |
+| `break-glass-01` rarely used | Declared emergency account; target permissions verified | Still a privileged account requiring management |
 
-### 13.2. Xác minh và chuyển sang xử lý
+### 13.2. Verification and Transition to Remediation
 
-Với ops-lan, đội cần xác nhận mục đích công việc và phạm vi quyền. Nếu nhiệm vụ chỉ cần khởi động lại một dịch vụ, có thể đề xuất JEA thay cho quyền quản trị toàn máy và JIT thay cho membership thường trực.
+For `ops-lan`, the team must confirm business purpose and permission scope. If the task only requires restarting one service, JEA can be proposed instead of full-host admin and JIT instead of standing membership.
 
-Với svc-backup, chưa vội khóa hoặc đổi mật khẩu. Đội xác định ứng dụng, lịch chạy, các nơi sử dụng credential và người chịu trách nhiệm. Sau đó mới lập phương án giảm role hoặc quản lý credential có kiểm chứng phục hồi.
+For `svc-backup`, do not rush to lock or rotate the password. The team identifies the application, schedule, credential usage locations, and accountable owner. Only then should they plan role reduction or credential management with recovery verification.
 
-Với build-bot, thu thập tiếp các điều kiện pipeline trong đúng phạm vi được phép. Nếu thiếu quyền đọc, phát hiện vẫn giữ trạng thái chưa xác định; không nâng thành “đã kiểm soát sản xuất” hoặc đóng là “an toàn”.
+For `build-bot`, collect remaining pipeline conditions within authorized scope. If read permissions are missing, the finding stays undetermined; do not promote it to "production-controlled" or close it as "safe."
 
-Với break-glass-01, mục tiêu là xác nhận cơ chế kiểm soát truy cập khẩn cấp, người chịu trách nhiệm, giám sát sử dụng và xử lý credential sau sử dụng. Việc không có đăng nhập gần đây không phải lý do đủ để loại khỏi kiểm kê.
+For `break-glass-01`, the goal is to confirm emergency access controls, accountable owner, usage monitoring, and post-use credential handling. Absence of recent logins is not sufficient reason to exclude it from inventory.
 
-### 13.3. Theo dõi thay đổi sau xử lý
+### 13.3. Tracking Changes After Remediation
 
-Sau khi áp dụng thay đổi, cần đọc lại nguồn đích để xác nhận quyền đã giảm, cơ chế JIT/JEA hoạt động đúng hoặc credential đã được quản lý theo thiết kế. Một ticket được đóng chưa đủ chứng minh trạng thái quyền tại đích đã thay đổi.
+After applying changes, re-read the target source to confirm privileges were reduced, JIT/JEA works properly, or credentials are managed as designed. A closed ticket alone is not enough to prove target permission state changed.
 
-Discovery tiếp tục quan sát để phát hiện membership bị thêm lại, tài khoản dịch vụ mới hoặc một đường truy cập khác thay thế đường vừa loại bỏ.
+Discovery continues observing to catch re-added memberships, new service accounts, or alternative access paths replacing the removed one.
 
-## 14. Bài thực hành với dữ liệu giả lập
+## 14. Practice Exercise with Synthetic Data
 
-Bài thực hành này có thể làm bằng bảng và sơ đồ, không cần quét mạng hay sử dụng credential thật.
+This exercise can be done with tables and diagrams without network scanning or real credentials.
 
-### 14.1. Dữ liệu đầu vào
+### 14.1. Input Data
 
-Có ba tài nguyên: máy S1, cơ sở dữ liệu D1 và pipeline P1. Mọi mã dưới đây đều là giả lập.
+There are three resources: host `S1`, database `D1`, and pipeline `P1`. All identifiers below are synthetic.
 
-| Chủ thể | Quan hệ đã quan sát | Thông tin bổ sung |
+| Subject | Observed relationships | Additional information |
 |---|---|---|
-| ops-lan | Thành viên nhóm G-ops; G-ops thuộc G-admin; G-admin quản trị S1 | Đã đọc đủ các quan hệ liên quan |
-| svc-backup | Được gán role quản trị trên D1 | Chưa xác nhận chủ sở hữu |
-| build-bot | Sửa được P1; P1 có thể dùng danh tính triển khai | Chưa thu thập quy tắc phê duyệt và điều kiện cấp credential |
-| admin-report | Chỉ đọc trạng thái S1 | Đã đánh giá đủ quyền trong phạm vi bài tập |
-| orphan-ops | Được gán quyền quản trị trực tiếp trên S1 | Hồ sơ người phụ trách không còn hợp lệ |
-| break-glass-01 | Có quyền quản trị trực tiếp trên S1 | Được khai báo dùng khẩn cấp, hiếm hoạt động |
+| `ops-lan` | Member of `G-ops`; `G-ops` belongs to `G-admin`; `G-admin` administers `S1` | All relevant relationships completely read |
+| `svc-backup` | Assigned admin role on `D1` | Owner not yet confirmed |
+| `build-bot` | Can edit `P1`; `P1` can run using deployment identity | Approval rules and credential grant conditions not collected |
+| `admin-report` | Read-only status on `S1` | Privileges sufficiently evaluated within exercise scope |
+| `orphan-ops` | Assigned direct admin rights on `S1` | Custodian record no longer valid |
+| `break-glass-01` | Has direct admin rights on `S1` | Declared emergency use, rarely active |
 
-### 14.2. Yêu cầu thực hiện
+### 14.2. Tasks
 
-1. Tạo bản ghi riêng cho từng tài khoản, giữ mã nguồn và tài nguyên liên quan.
-2. Vẽ đường quyền gián tiếp của ops-lan và nêu bằng chứng cần có ở từng cạnh.
-3. Phân loại kết luận về đặc quyền; không dùng tên tài khoản làm tiêu chí quyết định.
-4. Tách trạng thái đánh giá quyền khỏi trạng thái xác nhận chủ sở hữu.
-5. Đề xuất dữ liệu cần bổ sung cho build-bot.
-6. Chọn thứ tự xác minh tiếp và giải thích bằng mức tác động, độ rõ của bằng chứng và trách nhiệm sở hữu.
+1. Create a separate record for each account, keeping source IDs and related resources.
+2. Draw the indirect privilege path of `ops-lan` and state the evidence required at each edge.
+3. Classify privilege conclusions; do not use account names as decision criteria.
+4. Separate privilege evaluation status from owner confirmation status.
+5. Propose additional data needed for `build-bot`.
+6. Choose the next verification order and explain using impact level, evidence clarity, and ownership accountability.
 
-Kết quả mong đợi là có bốn tài khoản đã được xác minh có quyền quản trị theo dữ liệu bài tập: ops-lan, svc-backup, orphan-ops và break-glass-01. Tài khoản build-bot là đường ứng viên chưa đủ điều kiện để kết luận. Tài khoản admin-report không bị gắn nhãn quản trị chỉ vì có chữ admin.
+Expected outcome: four accounts are verified to have administrative privileges from the exercise data: `ops-lan`, `svc-backup`, `orphan-ops`, and `break-glass-01`. `build-bot` is a candidate path lacking sufficient conditions to conclude. `admin-report` is not labeled administrative merely because it contains "admin".
 
-### 14.3. Tình huống đối soát
+### 14.3. Reconciliation Scenario
 
-Ở lần thu thập kế tiếp, collector không đọc được danh sách tài khoản của D1, đồng thời không thấy svc-backup trong kết quả mới.
+In the next collection run, the collector fails to read the account list of `D1`, and `svc-backup` does not appear in the new results.
 
-Kết luận phù hợp là trạng thái mới của tài khoản tại D1 chưa xác định vì thu thập thất bại. Giữ bằng chứng lần trước, đánh dấu độ mới và xử lý lỗi nguồn. Không ghi tài khoản đã bị xóa, đã hết quyền hoặc đã được khắc phục chỉ vì nó vắng mặt trong kết quả mới.
+The appropriate conclusion is that the new state of accounts at `D1` is undetermined because collection failed. Retain previous evidence, flag freshness, and resolve the source error. Do not record the account as deleted, de-privileged, or remediated simply because it is absent in the new results.
 
-Sau đó, giả sử một lần đọc hoàn chỉnh xác nhận role quản trị của svc-backup đã được thay bằng role hẹp hơn. Bản ghi mới cần giữ sự thay đổi cùng mốc thời gian và bằng chứng; lịch sử trước đó vẫn hữu ích cho kiểm toán và điều tra.
+Later, suppose a complete read confirms that `svc-backup`'s admin role was replaced with a narrower role. The new record should preserve the change with timestamps and evidence; previous history remains useful for audits and investigations.
 
-## 15. Những lỗi làm discovery mất giá trị
+## 15. Mistakes That Devalue Discovery
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Tìm theo tên admin, root, svc là chính | Bỏ sót tài khoản tên bình thường và báo nhầm tài khoản tên gợi ý | Dựa trên khả năng, gán quyền và đường quan hệ |
-| Chỉ đọc tài khoản con người | Bỏ sót bot, dịch vụ, danh tính triển khai và workload | Kiểm kê cả danh tính phi con người |
-| Chỉ đọc nhóm trực tiếp | Bỏ sót quyền qua nhóm lồng nhau hoặc role kế thừa | Thu thập và đánh giá đầy đủ đường cấp quyền |
-| Gộp theo username | Nối nhầm tài khoản giữa các máy, tenant hoặc lần tạo mới | Dùng định danh có phạm vi nguồn và giữ lịch sử vòng đời |
-| Coi mọi role được liệt kê là quyền hiệu lực | Không phản ánh điều kiện, trạng thái và giới hạn | Đánh giá theo ngữ nghĩa hệ thống đích; ghi phần chưa rõ |
-| Coi lỗi đọc là không có quyền | Tạo kết quả âm tính giả | Báo rõ partial, failed và dữ liệu thiếu |
-| Chỉ báo số tài khoản đã tìm thấy | Không thể đánh giá độ bao phủ | Báo cả phạm vi, chất lượng thu thập và độ mới |
-| Tự đổi credential ngay sau phát hiện | Có thể làm hỏng dịch vụ và tác vụ nền | Xác định phụ thuộc, chủ sở hữu và phương án thay đổi trước |
-| Tuyên bố đã quản lý vì đã phát hiện | Nhầm kiểm kê với kiểm soát đang thực thi | Theo dõi riêng trạng thái discovery và trạng thái quản lý PAM |
+| Searching primarily by names like `admin`, `root`, `svc` | Misses ordinary-named accounts and misreports suggestive names | Base on capabilities, assignments, and relationship paths |
+| Reading only human accounts | Misses bots, services, deployment identities, and workloads | Inventory non-human identities too |
+| Reading only direct groups | Misses privileges via nested groups or inherited roles | Collect and evaluate full grant paths |
+| Merging by username | Confuses accounts across hosts, tenants, or recreations | Use source-scoped identifiers and preserve lifecycle history |
+| Treating every listed role as effective privilege | Fails to reflect conditions, state, and limits | Evaluate per target semantics; record unknowns |
+| Treating read errors as no privilege | Produces false negatives | Clearly report `partial`, `failed`, and missing data |
+| Reporting only the count of accounts found | Cannot evaluate coverage | Report scope, collection quality, and freshness |
+| Rotating credentials immediately upon discovery | Can break services and background jobs | Identify dependencies, owners, and change plans first |
+| Claiming "managed" because it was discovered | Confuses inventory with enforced controls | Track discovery state and PAM management state separately |
 
-Một kết quả discovery dùng được phải nối được tài khoản với khả năng cụ thể, tài nguyên, đường cấp quyền, trách nhiệm và bằng chứng. Khi còn thiếu dữ liệu, việc chỉ ra chính xác khoảng trống giúp đội vận hành đưa ra quyết định đáng tin cậy hơn một danh sách tài khoản dài nhưng không giải thích được quyền đến từ đâu.
+A usable discovery output must connect an account to specific capabilities, resources, grant paths, accountability, and evidence. When data is missing, pinpointing the exact gaps helps operations teams make more reliable decisions than a long list of accounts that cannot explain where privileges come from.

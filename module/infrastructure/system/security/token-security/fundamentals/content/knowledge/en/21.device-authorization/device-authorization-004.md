@@ -1,74 +1,74 @@
 # Polling interval
 
-Một chiếc TV cần đăng nhập vào ứng dụng xem nội dung nhưng không thuận tiện nhập mật khẩu trên điều khiển từ xa. TV hiển thị một **mã cho người dùng** và một địa chỉ xác minh; người dùng dùng điện thoại mở trang của authorization server (AS), đăng nhập rồi phê duyệt. Trong khi chờ, TV gửi yêu cầu định kỳ đến **token endpoint** để hỏi trạng thái. Nếu TV gửi yêu cầu liên tục mỗi 100 ms, hàng nghìn thiết bị có thể làm quá tải AS. Nếu TV dừng hỏi quá sớm, người dùng vừa phê duyệt xong cũng không đăng nhập được.
+A TV needs to sign in to a content streaming app, yet entering a password with a remote control is inconvenient. The TV displays a **user code** and a verification address; the user opens the authorization server (AS) page on a phone, signs in, and approves. While waiting, the TV sends periodic requests to the **token endpoint** to ask for the status. If the TV fires requests continuously every 100 ms, thousands of devices could overload the AS. If the TV stops asking too early, the user will still fail to log in right after approving.
 
-**`Polling interval`** là khoảng chờ tối thiểu giữa các lần client kiểm tra trạng thái cấp token trong **OAuth 2.0 Device Authorization Grant (RFC 8628)**. Nó không phải thời gian hết hạn access token, không phải `expires_in` của `device_code` và không phải một “thời gian chờ cố định 5 giây bất kể server nói gì”. Client cần xử lý **`authorization_pending`**, **`slow_down`**, timeout mạng, thời hạn phiên và hủy từ người dùng theo đúng trạng thái.
+**`Polling interval`** is the minimum waiting time between client checks for token issuance status in the **OAuth 2.0 Device Authorization Grant (RFC 8628)**. It is not the access token expiration time, not the `expires_in` of `device_code`, and not a "fixed 5-second wait regardless of what the server says". Clients must handle **`authorization_pending`**, **`slow_down`**, network timeouts, session expiry, and user cancellation according to state.
 
-Bài thuộc chương **Device authorization** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Trọng tâm là thiết kế polling đúng chuẩn trong OAuth 2.0/OIDC, từ yêu cầu cấp `device_code` tới khi nhận access token JWT/opaque, bảo vệ scope–audience và trạng thái token, giảm nguy cơ token/code bị đánh cắp hoặc phát lại, cùng ví dụ Java/Spring và các ca kiểm thử.
+This lesson belongs to the **Device authorization** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. It focuses on designing compliant polling in OAuth 2.0/OIDC, from requesting `device_code` to receiving JWT/opaque access tokens, protecting scope–audience and token state, reducing token/code theft or replay risks, with Java/Spring examples and test cases.
 
-## 1. Device Authorization Grant dành cho trường hợp nào?
+## 1. When is the Device Authorization Grant meant to be used?
 
-**Device Authorization Grant** phục vụ thiết bị có kết nối Internet nhưng hạn chế khả năng nhập liệu hoặc không có browser thích hợp, ví dụ:
+The **Device Authorization Grant** serves Internet-connected devices with constrained input capabilities or lacking a suitable browser, for example:
 
-- TV thông minh, thiết bị phát media, máy chơi game.
-- Thiết bị IoT có màn hình nhỏ hoặc bàn phím hạn chế.
-- CLI chạy trên máy không thuận tiện mở browser.
-- Một số ứng dụng đăng nhập qua thiết bị thứ hai theo chính sách AS.
+- Smart TVs, media players, game consoles.
+- IoT devices with small screens or limited keypads.
+- CLIs running on machines where opening a browser is inconvenient.
+- Certain apps signing in via a second device per AS policy.
 
-Đây là **một OAuth grant riêng**, không đồng nghĩa:
+This is **a distinct OAuth grant**, not synonymous with:
 
-- **Authorization Code + PKCE:** browser redirect về client với `code` rồi client đổi code; device flow không cần redirect authorization code về TV.
-- **Client Credentials:** client tự xác thực và xin token phục vụ danh tính dịch vụ, không cần người dùng phê duyệt phiên thiết bị theo device flow.
-- **Refresh Token grant:** dùng refresh token đã cấp để xin access token mới; không dùng `device_code` để làm mới access token.
-- **OIDC ID token:** dùng để xác nhận người dùng với client khi OIDC được sử dụng; không được gửi thay access token đến resource API.
+- **Authorization Code + PKCE:** browser redirects back to the client with `code` and the client exchanges it; device flow requires no authorization code redirect back to the TV.
+- **Client Credentials:** client authenticates itself and requests tokens for a service identity, without user approval of a device session per the device flow.
+- **Refresh Token grant:** uses an issued refresh token to obtain a new access token; never use `device_code` to refresh an access token.
+- **OIDC ID token:** confirms user identity to the client when OIDC is used; never send it in place of an access token to a resource API.
 
-Thiết bị thường thuộc loại **public client** vì một client secret nhúng vào firmware hoặc gói ứng dụng có thể bị trích xuất. Tuy nhiên, một số client có khả năng bảo vệ credential và được AS đăng ký như confidential client; khi đó phải tuân thủ client authentication của AS. **`client_id` tự nó không phải secret**.
+Devices are typically **public clients** because a client secret embedded in firmware or an app bundle can be extracted. However, some clients able to protect credentials are registered with the AS as confidential clients; in that case, AS client authentication must be followed. **`client_id` by itself is not a secret**.
 
-### Vai trò trong luồng
+### Roles in the flow
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Resource owner / người dùng | Đăng nhập và phê duyệt hoặc từ chối yêu cầu trên thiết bị thứ hai. |
-| Device client | Xin mã thiết bị, hiển thị hướng dẫn, thực hiện polling theo `interval` và nhận token khi thành công. |
-| Authorization server (AS) | Cấp mã, hiển thị màn hình xác minh, quản lý trạng thái phiên, kiểm tra polling và phát token đúng grant. |
-| Resource server (RS) | Nhận access token, kiểm tra issuer/audience/scope, thời hạn và quyền tài nguyên. |
+| Resource owner / user | Signs in and approves or denies the request on a second device. |
+| Device client | Requests device code, displays instructions, polls at `interval`, and receives tokens on success. |
+| Authorization server (AS) | Issues codes, renders verification screen, manages session state, checks polling, and issues tokens per grant. |
+| Resource server (RS) | Receives access tokens, validates issuer/audience/scope, expiration, and resource permissions. |
 
-## 2. Toàn bộ luồng và vị trí của polling
+## 2. Full flow and where polling fits
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant D as TV / Device Client
     participant AS as Authorization Server
-    participant B as Browser trên điện thoại
+    participant B as Phone Browser
     participant RS as Resource Server
     D->>AS: POST device_authorization (client_id, scope)
     AS-->>D: device_code, user_code, verification_uri, expires_in, interval
-    D-->>U: Hiển thị URL xác minh và user_code
-    Note over D,AS: Chờ ít nhất polling interval theo chính sách
+    D-->>U: Display verification URL and user_code
+    Note over D,AS: Wait at least polling interval per policy
     D->>AS: POST /token (device_code grant)
     AS-->>D: authorization_pending
-    U->>B: Truy cập verification_uri và nhập user_code
-    B->>AS: Đăng nhập, kiểm tra thông tin và phê duyệt
-    AS-->>B: Xác nhận kết quả
-    Note over D,AS: Device tiếp tục polling đúng nhịp
+    U->>B: Visit verification_uri and enter user_code
+    B->>AS: Sign in, review details, and approve
+    AS-->>B: Confirm outcome
+    Note over D,AS: Device continues polling on cadence
     D->>AS: POST /token (device_code grant)
-    AS-->>D: Access token và token khác nếu được cấp
+    AS-->>D: Access token and other tokens if issued
     D->>RS: Authorization: Bearer access token
-    RS->>RS: Validate JWT/opaque, aud, scope, quyền
-    RS-->>D: Dữ liệu được phép
+    RS->>RS: Validate JWT/opaque, aud, scope, permissions
+    RS-->>D: Permitted data
 ```
 
-**Polling chỉ diễn ra giữa device client và token endpoint**. Người dùng nhập `user_code` tại **verification URI**, không phải gửi mã đó trong mỗi token request. Thiết bị gửi **`device_code`**, là chuỗi dành cho giao tiếp với AS và phải được bảo vệ như credential tạm thời.
+**Polling occurs only between the device client and the token endpoint**. The user enters `user_code` at the **verification URI**, rather than sending that code in every token request. The device sends **`device_code`**, a string for communicating with the AS that must be protected as a temporary credential.
 
-### Tại sao AS không tự đẩy access token cho TV?
+### Why doesn't the AS push the access token directly to the TV?
 
-RFC 8628 giả định thiết bị phê duyệt (điện thoại/browser) **không có một kênh phản hồi trực tiếp đáng tin cậy** tới TV. Polling hoạt động khi TV chỉ tạo được kết nối outbound tới AS. Nếu môi trường có một kênh notification đáng tin, có thể thiết kế cơ chế ngoài phạm vi polling cơ bản; không tự biến callback không được xác minh thành nguồn token.
+RFC 8628 assumes the approving device (phone/browser) **has no reliable direct return channel** to the TV. Polling works when the TV can only make outbound connections to the AS. If an environment has a trusted notification channel, a mechanism outside basic polling may be designed; never turn an unverified callback into a token source.
 
-## 3. Device authorization response: đọc đúng các trường
+## 3. Device authorization response: reading the fields accurately
 
-Device client khởi tạo yêu cầu, ví dụ:
+The device client initiates the request, for example:
 
 ```http
 POST /oauth2/device_authorization HTTP/1.1
@@ -78,9 +78,9 @@ Content-Type: application/x-www-form-urlencoded
 client_id=tv-orders&scope=orders.read
 ```
 
-Địa chỉ endpoint chỉ là minh họa; AS có thể công bố `device_authorization_endpoint` trong RFC 8414 metadata.
+The endpoint URL is illustrative; the AS may advertise `device_authorization_endpoint` in RFC 8414 metadata.
 
-Response JSON:
+JSON response:
 
 ```http
 HTTP/1.1 200 OK
@@ -98,46 +98,46 @@ Cache-Control: no-store
 }
 ```
 
-| Trường | Bắt buộc? | Ý nghĩa |
+| Field | Required? | Meaning |
 |---|---|---|
-| `device_code` | Có | Credential tạm thời mà **device client** dùng ở token endpoint. Không hiển thị nó như mã để user gõ. |
-| `user_code` | Có | Mã người dùng nhập để liên kết phiên xác minh trên thiết bị thứ hai. |
-| `verification_uri` | Có | Địa chỉ người dùng mở tại AS và nhập `user_code`. |
-| `verification_uri_complete` | Không | URI đã chứa thông tin mã dùng trong trải nghiệm QR hoặc chuyển URI phi văn bản. |
-| `expires_in` | Có | Thời hạn sống tính bằng **giây** của `device_code` và `user_code`. |
-| `interval` | Không | Khoảng chờ polling tối thiểu tính bằng **giây**; khi không có, client phải dùng **5 giây**. |
+| `device_code` | Yes | Temporary credential used by the **device client** at the token endpoint. Never display it as a user-entry code. |
+| `user_code` | Yes | Code entered by the user to link the verification session on the second device. |
+| `verification_uri` | Yes | Address the user opens at the AS to enter `user_code`. |
+| `verification_uri_complete` | No | URI pre-populated with code info for QR or non-text URI transfer experiences. |
+| `expires_in` | Yes | Lifetime in **seconds** of `device_code` and `user_code`. |
+| `interval` | No | Minimum polling wait in **seconds**; when omitted, client must use **5 seconds**. |
 
-**Không trộn lẫn hai bộ định thời**: `expires_in=900` cho biết phiên xác minh sống tối đa khoảng 15 phút từ thời điểm cấp; `interval=5` cho biết nhịp polling. Một phiên có thể hết hạn trước khi người dùng phê duyệt dù client đã polling đều đặn.
+**Do not mix the two timers**: `expires_in=900` means the verification session lives at most about 15 minutes from issuance; `interval=5` sets the polling cadence. A session can expire before the user approves even if the client polled steadily.
 
-Tất cả các URL và codes trên là **dữ liệu giả lập**. Khi triển khai, dùng AS tin cậy, kết nối TLS và không đưa mã thật vào tài liệu, log hoặc hệ thống phân tích.
+All URLs and codes above are **mock data**. In production, use a trusted AS, TLS connections, and never put real codes in documentation, logs, or analytics systems.
 
-## 4. Quy tắc chuẩn của `interval` trong RFC 8628
+## 4. Standard `interval` rules in RFC 8628
 
-RFC 8628 §§3.2 và 3.5 định nghĩa:
+RFC 8628 §§3.2 and 3.5 define:
 
-1. AS **có thể** gửi trường `interval` trong response device authorization; đơn vị là **giây**.
-2. Nếu trường này **vắng mặt**, client **phải dùng mặc định 5 giây**.
-3. Khi token endpoint trả `authorization_pending`, client có thể tiếp tục hỏi, nhưng **phải chờ ít nhất khoảng `interval` đang áp dụng trước mỗi yêu cầu polling kế tiếp**.
-4. Khi nhận `slow_down`, client **phải tăng khoảng chờ thêm 5 giây**, áp dụng cho lần polling kế tiếp và mọi lần sau.
-5. Sau timeout kết nối, client **phải tự giảm tần suất polling**; exponential backoff như nhân đôi khoảng chờ sau mỗi timeout là phương án RFC khuyến nghị.
-6. Chỉ `authorization_pending` và `slow_down` có ý nghĩa **tiếp tục polling** theo RFC; các lỗi khác phải làm vòng polling dừng, trừ khi có một protocol extension riêng được thiết kế và thỏa thuận.
+1. The AS **may** include `interval` in the device authorization response; the unit is **seconds**.
+2. If this field is **absent**, the client **must default to 5 seconds**.
+3. When the token endpoint returns `authorization_pending`, the client may keep asking, yet **must wait at least the applicable `interval` before each subsequent polling request**.
+4. Upon receiving `slow_down`, the client **must increase the wait by 5 seconds**, applying to the next poll and all subsequent polls.
+5. After a connection timeout, the client **must reduce its polling frequency**; exponential backoff such as doubling the wait after each timeout is recommended by the RFC.
+6. Only `authorization_pending` and `slow_down` mean **continue polling** per RFC; other errors must stop the polling loop unless a dedicated protocol extension has been designed and agreed upon.
 
-### Ví dụ `interval` có hoặc không có
+### Examples with or without `interval`
 
-| Response của AS | Khoảng chờ ban đầu |
+| AS response | Initial wait |
 |---|---:|
-| `"interval": 5` | Ít nhất 5 giây |
-| `"interval": 10` | Ít nhất 10 giây |
-| Không có field `interval` | **5 giây** theo RFC 8628 |
-| `"interval": 2` | Ít nhất 2 giây theo field; client có thể chọn chờ lâu hơn theo chính sách |
-| `"interval": "5"` (string thay vì số) | Dữ liệu không đúng kiểu theo hợp đồng; không ép kiểu tùy tiện |
-| Giá trị âm hoặc phi thực tế | Xử lý như metadata không hợp lệ, không biến thành vòng lặp liên tục |
+| `"interval": 5` | At least 5 seconds |
+| `"interval": 10` | At least 10 seconds |
+| Missing `interval` field | **5 seconds** per RFC 8628 |
+| `"interval": 2` | At least 2 seconds per field; client may wait longer by policy |
+| `"interval": "5"` (string instead of number) | Data violates type contract; do not coerce arbitrarily |
+| Negative or unrealistic value | Treat as invalid metadata, never turn into a tight loop |
 
-**Không suy rằng `interval=0` là lời khuyên gửi request không giới hạn.** Với dữ liệu 0 hoặc giá trị thiếu an toàn, client nên áp dụng guardrails bảo thủ hoặc từ chối giao dịch theo hợp đồng AS, tránh busy loop. Đây là **chính sách phòng vệ bổ sung**, khác với quy tắc mặc định 5 giây dành riêng cho trường hợp `interval` **vắng mặt**.
+**Do not interpret `interval=0` as advice to fire unlimited requests.** For 0 or unsafe values, the client should enforce conservative guardrails or reject the transaction per the AS contract, avoiding a busy loop. This is an **additional defensive policy**, distinct from the 5-second default rule reserved specifically for when `interval` is **absent**.
 
-## 5. Polling request dùng `device_code`, không dùng `user_code`
+## 5. Polling requests use `device_code`, not `user_code`
 
-Mỗi lần polling, device client gửi POST tới **token endpoint của AS đã chọn**, với extension grant type chuẩn:
+On each poll, the device client sends a POST to the **selected AS's token endpoint**, with the standard extension grant type:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -147,27 +147,27 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=DEVICE_CODE_SECRET_EXAMPLE&client_id=tv-orders
 ```
 
-- `grant_type` phải là **`urn:ietf:params:oauth:grant-type:device_code`**.
-- `device_code` là mã thiết bị AS đã cấp ở bước trước.
-- `client_id` là bắt buộc theo RFC 8628 khi client **không xác thực với AS**; confidential client có credential/xác thực phải tuân thủ yêu cầu AS.
-- Yêu cầu được gửi qua TLS; không gửi secret trong URL query.
-- Không gửi `user_code` tới token endpoint để thay `device_code`.
-- Không tự chuyển sang `grant_type=authorization_code` hoặc `grant_type=refresh_token` khi vẫn đang chờ người dùng.
+- `grant_type` must be **`urn:ietf:params:oauth:grant-type:device_code`**.
+- `device_code` is the device code issued by the AS in the previous step.
+- `client_id` is required by RFC 8628 when the client **does not authenticate with the AS**; confidential clients with credentials/authentication must follow AS requirements.
+- Requests go over TLS; never put secrets in URL query strings.
+- Never send `user_code` to the token endpoint in place of `device_code`.
+- Never switch to `grant_type=authorization_code` or `grant_type=refresh_token` while still waiting for the user.
 
-Với public client, một chuỗi `client_id` nhận diện ứng dụng **không đủ** để chứng minh chính thiết bị đáng tin; AS phải liên kết đúng device code, client, hạn dùng và phê duyệt. Với confidential client, client authentication phải được thực thi đúng; không tin client secret cứng được rải trong firmware.
+For public clients, a `client_id` string identifying the app is **insufficient** to prove the device itself is trusted; the AS must bind the device code, client, expiry, and approval. For confidential clients, client authentication must be properly enforced; never trust a hardcoded client secret distributed in firmware.
 
-## 6. Bốn phản hồi quyết định của token endpoint
+## 6. Four decisive responses from the token endpoint
 
-Trong lúc chờ, token endpoint có thể trả một trong bốn mã lỗi được RFC 8628 quy định:
+While waiting, the token endpoint may return one of the four error codes specified by RFC 8628:
 
-| `error` | Ý nghĩa | Device client phải làm gì? |
+| `error` | Meaning | What must the device client do? |
 |---|---|---|
-| **`authorization_pending`** | Người dùng chưa hoàn tất bước phê duyệt. | Tiếp tục polling, **chờ ít nhất interval hiện hành**. |
-| **`slow_down`** | Vẫn đang chờ nhưng AS yêu cầu giảm tốc. | **Tăng interval thêm 5 giây**, giữ mức mới cho các yêu cầu tiếp theo. |
-| **`access_denied`** | Người dùng/AS từ chối yêu cầu. | **Dừng polling**, thông báo trạng thái phù hợp. |
-| **`expired_token`** | `device_code` hết hạn, phiên device authorization kết thúc. | **Dừng polling**, không dùng lại mã; có thể khởi tạo flow mới sau tương tác người dùng. |
+| **`authorization_pending`** | User has not completed the approval step. | Continue polling, **waiting at least the current interval**. |
+| **`slow_down`** | Still pending, yet AS demands slowing down. | **Increase interval by 5 seconds**, keep new level for subsequent requests. |
+| **`access_denied`** | User/AS denied the request. | **Stop polling**, report appropriate status. |
+| **`expired_token`** | `device_code` expired, device authorization session ended. | **Stop polling**, do not reuse code; may start a new flow after user interaction. |
 
-Ví dụ phản hồi trong lúc chưa được cấp quyền:
+Example response while not yet authorized:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -177,7 +177,7 @@ Cache-Control: no-store
 {"error":"authorization_pending"}
 ```
 
-Khi tốc độ polling quá cao hoặc chính sách AS cần giảm tải:
+When polling rate is too high or AS policy needs load reduction:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -187,11 +187,11 @@ Cache-Control: no-store
 {"error":"slow_down"}
 ```
 
-Lỗi khác, ví dụ `invalid_client`, `invalid_grant`, `invalid_request` hoặc error không được hỗ trợ trong RFC/device profile, **không được mặc định retry polling như `authorization_pending`**. RFC 8628 quy định gặp **mã lỗi khác** thì dừng polling và xử lý theo tình huống. Những quy tắc riêng của một nhà cung cấp, ví dụ `HTTP 429 Retry-After`, cần được đánh giá theo **hợp đồng extension**; không tự thay thế hành vi `slow_down` trong implementation portable.
+Other errors, such as `invalid_client`, `invalid_grant`, `invalid_request`, or errors unsupported by the RFC/device profile, **must not be retried by default like `authorization_pending`**. RFC 8628 specifies stopping polling upon encountering **other error codes** and handling them by situation. Provider-specific rules, such as `HTTP 429 Retry-After`, must be evaluated per the **extension contract**; never substitute them for `slow_down` behavior in portable implementations.
 
-### Response thành công
+### Success response
 
-Sau khi người dùng phê duyệt và device code vẫn hợp lệ, AS có thể trả:
+Once the user approves and the device code remains valid, the AS may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -207,120 +207,120 @@ Pragma: no-cache
 }
 ```
 
-Khi thành công, **dừng polling ngay** và bảo vệ access token được cấp. Tùy AS, grant và OIDC profile, response có thể có ID token hoặc refresh token; **không mặc định luôn có**.
+On success, **stop polling immediately** and protect the issued access token. Depending on the AS, grant, and OIDC profile, the response may contain an ID token or refresh token; **never assume they are always present**.
 
-Đặc biệt, `expires_in=600` trong **token response** là thời hạn sống của **access token**, khác `expires_in=900` ở response **device authorization** (thời hạn mã thiết bị).
+Specifically, `expires_in=600` in **the token response** is the lifetime of the **access token**, distinct from `expires_in=900` in the **device authorization** response (device code lifetime).
 
-## 7. Lịch polling đúng với `interval=5`
+## 7. Proper polling schedule with `interval=5`
 
-Giả sử response device authorization đến lúc T=0, AS gửi `interval=5` và `expires_in=30`.
+Suppose the device authorization response arrives at T=0, with the AS sending `interval=5` and `expires_in=30`.
 
-Một client chọn **chờ interval trước cả lần polling đầu tiên** — cách bảo thủ, tránh request vội — có lịch:
+A client choosing to **wait `interval` even before the first poll** — a conservative approach avoiding eager requests — has this schedule:
 
-| Thời điểm dự kiến | Hành động | Kết quả |
+| Expected time | Action | Result |
 |---:|---|---|
-| T=0 s | Nhận `device_code`, hiển thị `user_code`. | Bắt đầu đếm hạn 30 giây. |
+| T=0 s | Receive `device_code`, display `user_code`. | Start 30-second deadline countdown. |
 | T=5 s | Poll #1. | `authorization_pending`. |
 | T=10 s | Poll #2. | `authorization_pending`. |
-| T=15 s | Poll #3. | Người dùng vừa phê duyệt, AS có thể cấp token. |
-| T=15 s | Nhận token, ngừng polling. | Thành công. |
+| T=15 s | Poll #3. | User just approved; AS can issue token. |
+| T=15 s | Receive token, stop polling. | Success. |
 
-**Lưu ý về thời điểm poll đầu tiên:** `interval` được chuẩn mô tả là **khoảng chờ giữa các polling requests**; việc client chờ một nhịp trước lần đầu là **lựa chọn bảo thủ của ví dụ**, không phải tuyên bố RFC bắt buộc poll đầu tiên phải đợi đúng 5 giây. Mọi request liên tiếp vẫn phải tôn trọng khoảng cách tối thiểu hiện hành.
+**Note on first poll timing:** `interval` is described in the spec as the **wait time between polling requests**; the client waiting one beat before the first poll is **an example's conservative choice**, not a claim that the RFC mandates waiting 5 seconds before the very first poll. Every consecutive pair of requests must still respect the active minimum spacing.
 
-Với mạng thực, các response có độ trễ và không phải luôn vào đúng giây nguyên. Client nên đặt lịch **sau response trước** để chắc chắn request tiếp theo không đến sớm; điều này có thể làm thời gian giữa hai request dài hơn interval nhưng an toàn cho AS.
+On real networks, responses have latency and do not always land on exact integer seconds. Clients should schedule **after the previous response** to guarantee the next request never arrives early; this may make gaps between requests longer than `interval` while remaining safe for the AS.
 
-## 8. `slow_down`: cộng thêm 5 giây có tính tích lũy
+## 8. `slow_down`: adding 5 seconds cumulatively
 
-Giả sử AS trả `interval=5`. Client đang chờ người dùng xác minh:
+Suppose the AS returns `interval=5`. The client is waiting for user verification:
 
-| Thời điểm minh họa | Response vừa nhận | Khoảng chờ **trước request tiếp theo** |
+| Illustrative time | Response just received | Wait **before next request** |
 |---:|---|---:|
 | T=5 s | `authorization_pending` | 5 s |
 | T=10 s | `slow_down` | **10 s** |
 | T=20 s | `authorization_pending` | **10 s** |
 | T=30 s | `slow_down` | **15 s** |
 | T=45 s | `authorization_pending` | **15 s** |
-| T=60 s | Người dùng đã phê duyệt → token. | Dừng polling |
+| T=60 s | User approved → token. | Stop polling |
 
-Đây là lịch **không tính thời gian mạng** nhằm minh họa mức chờ. Nếu response đến muộn, request kế tiếp cũng muộn hơn, không được “bù tiến độ” bằng một loạt request nhanh.
+This schedule **ignores network time** to illustrate the wait durations. If a response arrives late, the next request is also later; never "make up lost time" with a burst of rapid requests.
 
-### Hai lỗi cần tránh
+### Two mistakes to avoid
 
-**Lỗi 1 — chỉ cộng 5 giây một lần:**
-
-```text
-AS interval ban đầu: 5
-Lần 1 slow_down -> client 10
-Lần 2 slow_down -> client vẫn 10   // SAI
-```
-
-Phải tăng **thêm 5 giây cho mỗi `slow_down`**, tức 5 → 10 → 15 → 20, miễn phiên vẫn còn hạn.
-
-**Lỗi 2 — trở về 5 giây sau `authorization_pending`:**
+**Mistake 1 — adding 5 seconds only once:**
 
 ```text
-slow_down -> client nâng interval lên 10
-authorization_pending -> client đặt lại 5   // SAI
+Initial AS interval: 5
+1st slow_down -> client 10
+2nd slow_down -> client still 10   // WRONG
 ```
 
-Mức đã tăng **tiếp tục áp dụng cho những lần sau**, không giảm chỉ vì response tiếp theo là `authorization_pending`. Đây là quy tắc **bắt buộc** của RFC 8628.
+You must add **5 more seconds for every `slow_down`**, i.e., 5 → 10 → 15 → 20, as long as the session remains unexpired.
 
-## 9. Timeout kết nối: backoff khác `slow_down`
+**Mistake 2 — reverting to 5 seconds after `authorization_pending`:**
 
-Khi client gọi token endpoint nhưng **connection timeout**, có thể AS đang quá tải hoặc mạng chập chờn. RFC 8628 yêu cầu client **tự giảm tần suất polling** trước khi retry, và **khuyến nghị exponential backoff**, ví dụ nhân đôi khoảng chờ trên mỗi connection timeout.
+```text
+slow_down -> client raises interval to 10
+authorization_pending -> client resets to 5   // WRONG
+```
 
-Ví dụ:
+The increased level **continues to apply to all subsequent polls**, never dropping just because the next response is `authorization_pending`. This is a **mandatory** rule of RFC 8628.
 
-| Sự kiện | Khoảng chờ hiện hành |
+## 9. Connection timeouts: backoff differs from `slow_down`
+
+When the client calls the token endpoint and hits a **connection timeout**, the AS may be overloaded or the network unstable. RFC 8628 requires the client to **reduce its polling frequency** before retrying, and **recommends exponential backoff**, such as doubling the wait on consecutive timeouts.
+
+Example:
+
+| Event | Active wait duration |
 |---|---:|
-| Ban đầu, AS interval 5 s | 5 s |
-| Một connection timeout | 10 s (backoff ×2) |
-| Timeout tiếp theo | 20 s |
-| Response `authorization_pending` | Không tự giảm xuống 5 s; giữ ít nhất mức an toàn đã nâng |
-| Response `slow_down` | Tăng tiếp thêm 5 s: 25 s |
-| `device_code` hết hạn | Dừng, không tiếp tục chỉ vì đang backoff |
+| Initially, AS interval 5 s | 5 s |
+| One connection timeout | 10 s (backoff ×2) |
+| Next timeout | 20 s |
+| `authorization_pending` response | Do not drop back down to 5 s; keep at least the raised safe floor |
+| `slow_down` response | Add 5 more seconds: 25 s |
+| `device_code` expired | Stop, do not continue just because backoff is active |
 
-**Phân biệt:**
+**Distinction:**
 
-- `slow_down` là **mã lỗi giao thức từ AS**; bắt buộc **cộng 5 giây**.
-- **Connection timeout** là **sự cố truyền thông**, không khẳng định AS đã xử lý request hay chưa; cần **giảm tần suất**, ví dụ nhân đôi.
-- `authorization_pending` không phải timeout và không phải HTTP 5xx; nó là trạng thái nghiệp vụ bình thường của device flow.
-- Một kết nối chậm hoặc response tới muộn không cho phép client lập tức phát nhiều poll để “bắt kịp” lịch cũ.
-- Backoff không cho phép vượt qua hạn của device code.
+- `slow_down` is an **AS protocol error code**; mandates **adding 5 seconds**.
+- **Connection timeout** is a **transport failure**, leaving uncertain whether the AS processed the request; requires **reducing frequency**, e.g., doubling.
+- `authorization_pending` is neither a timeout nor HTTP 5xx; it is the normal business state of the device flow.
+- A slow connection or late response does not permit firing multiple polls immediately to "catch up" with the old schedule.
+- Backoff must never extend past the device code's expiration.
 
-Có thể thêm **positive jitter** để tránh nhiều thiết bị cùng polling một nhịp. Jitter phải **chỉ làm chờ lâu hơn hoặc bằng** khoảng tối thiểu; không được trừ ngẫu nhiên khiến request sớm hơn `interval`.
+You can add **positive jitter** to keep many devices from polling in lockstep. Jitter must **only make the wait longer than or equal to** the minimum interval; never subtract randomly and make a request arrive earlier than `interval`.
 
-## 10. `expires_in` là deadline, không phải khoảng polling
+## 10. `expires_in` is a deadline, not a polling interval
 
-`expires_in` ở device authorization response là số giây mã còn hợp lệ. Khi hết hạn:
+`expires_in` in the device authorization response is the number of seconds the codes remain valid. Upon expiration:
 
-- AS có thể trả `expired_token`.
-- Client nên **ngừng polling theo deadline local** để không tiếp tục gọi AS vô ích.
-- Người dùng phê duyệt quá trễ không làm mã cũ sống lại.
-- Client muốn tạo phiên mới nên có **tương tác người dùng** hoặc một yêu cầu rõ, tránh tự động tạo device codes vô hạn.
+- The AS can return `expired_token`.
+- The client should **stop polling at its local deadline** to avoid calling the AS needlessly.
+- Late user approval does not revive an old code.
+- A client wanting to create a new session should require **user interaction** or a clear trigger, avoiding infinite automatic device-code creation.
 
-### Nên lưu deadline như thế nào?
+### How should the deadline be stored?
 
-Một cách phổ biến:
+A common approach:
 
 ```text
-receivedAt = thời điểm nhận device authorization response
-deadline   = receivedAt + expires_in giây
+receivedAt = timestamp when device authorization response arrived
+deadline   = receivedAt + expires_in seconds
 ```
 
-Tính deadline khi nhận response **có thể hơi muộn hơn thời điểm AS thực sự tạo mã**, vì mạng có độ trễ. Vì vậy:
+Computing the deadline on response arrival **may be slightly later than when the AS actually created the code**, due to network latency. Therefore:
 
-1. Dùng đồng hồ **monotonic** cho bộ đếm trong runtime nếu có, tránh đồng hồ hệ thống nhảy làm thay đổi timer.
-2. Cân nhắc **safety margin** khi gần hết hạn; không gửi token request nếu khoảng thời gian còn lại không đủ cho request theo chính sách.
-3. Xem AS là nguồn quyết định cuối cùng: nếu `expired_token` xuất hiện sớm hơn deadline local, **dừng ngay**.
-4. Sau ứng dụng sleep/restart, không tự cho rằng mã vẫn hợp lệ; đối chiếu thời gian và trạng thái phiên.
-5. Hủy polling khi người dùng chọn Cancel hoặc thiết bị/ngữ cảnh đăng nhập bị chuyển.
+1. Use a **monotonic** clock for runtime timers if available, avoiding system clock jumps shifting timers.
+2. Consider a **safety margin** near expiry; do not send a token request if remaining time is insufficient for the request per policy.
+3. Treat the AS as final authority: if `expired_token` appears before the local deadline, **stop immediately**.
+4. After app sleep/restart, never assume the code is still valid; reconcile elapsed time and session state.
+5. Cancel polling when the user selects Cancel or the device/login context changes.
 
-**Không phải access-token TTL.** Một access token được cấp lúc cuối device flow có thể sống 10 phút dù device code chỉ còn 5 giây tại thời điểm cấp.
+**Not the access-token TTL.** An access token issued at the end of a device flow may live 10 minutes even if the device code had only 5 seconds left at issuance time.
 
-## 11. State machine của polling client
+## 11. Polling client state machine
 
-Một state machine giúp tránh vòng `while(true)` không có điều kiện dừng:
+A state machine prevents unbounded `while(true)` loops with no exit conditions:
 
 ```mermaid
 stateDiagram-v2
@@ -346,13 +346,13 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-**Không tồn tại chuyển trạng thái từ DENIED hoặc EXPIRED về WAITING bằng chính mã cũ.** Nếu cần thử lại, tạo **một device authorization transaction mới** theo tương tác người dùng và chính sách AS.
+**There is no transition from DENIED or EXPIRED back to WAITING using the old code.** To retry, create **a new device authorization transaction** driven by user interaction and AS policy.
 
-Khi nhận token thành công, **hủy timer**; không để callback polling trước đó tiếp tục gửi thêm request hoặc ghi đè token.
+When tokens are received successfully, **cancel timers**; do not let an earlier polling callback fire another request or overwrite tokens.
 
-## 12. Thuật toán polling tham khảo
+## 12. Reference polling algorithm
 
-Pseudocode áp dụng cho một session/device code:
+Pseudocode for a single session/device code:
 
 ```text
 device = requestDeviceAuthorization()
@@ -396,13 +396,13 @@ while currentSession == sessionId AND not cancelled:
         finish DENIED/EXPIRED/FAILED as appropriate
 ```
 
-**Quan trọng:** chỉ dùng method `increaseByBackoff` làm tăng hoặc giữ khoảng chờ, không giảm dưới interval mà AS đã yêu cầu. Sau mỗi response, đặt lịch dựa trên **thời điểm hiện tại** (hoặc một điểm thời gian bảo thủ), không dùng công thức “từ T0 cứ phát mọi 5 giây” bất chấp response trả chậm.
+**Important:** `increaseByBackoff` must only increase or preserve the wait, never dropping below the AS-mandated interval. After each response, schedule relative to **the current time** (or a conservative timestamp), never using a "fire every 5 seconds from T0" formula regardless of slow responses.
 
-Đây là thuật toán minh họa; sản phẩm cần xử lý async cancellation, đồng hồ, timeout, parsing JSON, client authentication, token storage và AS endpoint discovery.
+This is an illustrative algorithm; production needs async cancellation, clock handling, timeouts, JSON parsing, client authentication, token storage, and AS endpoint discovery.
 
-## 13. Java: bộ chính sách nhịp polling tách khỏi HTTP
+## 13. Java: separating polling cadence policy from HTTP
 
-Ta có thể tách quy tắc thời gian khỏi kết nối HTTP để dễ unit test. Ví dụ Java 17:
+Timing rules can be separated from HTTP transport for clean unit testing. Java 17 example:
 
 ```java
 import java.time.Duration;
@@ -412,7 +412,7 @@ public final class DevicePollPolicy {
 
     public DevicePollPolicy(Long intervalSeconds) {
         long seconds = intervalSeconds == null ? 5L : intervalSeconds;
-        // Guardrail riêng của ứng dụng, không phải RFC bắt buộc nếu interval=1.
+        // Application-specific guardrail, not RFC-mandated if interval=1.
         if (seconds < 1 || seconds > 3_600) {
             throw new IllegalArgumentException("Unsupported polling interval");
         }
@@ -424,7 +424,7 @@ public final class DevicePollPolicy {
     }
 
     public void onAuthorizationPending() {
-        // Giữ nguyên; không reset về 5 giây sau slow_down.
+        // Keep unchanged; never reset to 5 seconds after slow_down.
     }
 
     public void onSlowDown() {
@@ -432,15 +432,15 @@ public final class DevicePollPolicy {
     }
 
     public void onConnectionTimeout() {
-        // Ví dụ exponential backoff: tăng, không bao giờ giảm nhịp.
+        // Exponential backoff example: increase, never reduce pace.
         delay = delay.multipliedBy(2);
     }
 }
 ```
 
-**Chức năng:** `DevicePollPolicy` giữ khoảng chờ hiện hành, tăng 5 giây mỗi `slow_down` và nhân đôi sau connection timeout. Nó **chưa** xử lý deadline, timer, nhiều phiên, token parsing hoặc HTTP. Guardrail `1..3600` giây là **quy tắc riêng của ví dụ**, không phải giới hạn do RFC 8628 định nghĩa.
+**Purpose:** `DevicePollPolicy` holds the current wait duration, adds 5 seconds on each `slow_down`, and doubles on connection timeout. It does **not yet** handle deadlines, timers, multiple sessions, token parsing, or HTTP. The `1..3600` second guardrail is **an example-specific rule**, not a bound defined by RFC 8628.
 
-### Unit test Java/JUnit 5 với thời gian giả lập
+### Java/JUnit 5 unit tests with simulated time
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -480,14 +480,14 @@ class DevicePollPolicyTest {
 }
 ```
 
-Unit test này **không chứng minh** token endpoint thực thi RFC 8628 hoặc deadline thực sự được tôn trọng. Integration tests cần ghi timestamp từng request, trả responses giả lập của AS và kiểm tra không request nào đến sớm.
+These unit tests **do not prove** that the token endpoint enforces RFC 8628 or that deadlines are honored end-to-end. Integration tests must record timestamps of each request, return simulated AS responses, and verify no request arrives early.
 
-## 14. Java: vòng polling trên worker riêng và deadline
+## 14. Java: polling loop on a dedicated worker with deadline
 
-Đoạn dưới là **pseudocode Java gần mã thật**, giả định đã có `DeviceSession` và `TokenEndpointClient` do ứng dụng định nghĩa. Không chạy blocking loop trên JavaFX/Swing UI thread, request thread của server hoặc event loop phản ứng.
+The snippet below is **near-real Java pseudocode**, assuming application-defined `DeviceSession` and `TokenEndpointClient`. Never run a blocking loop on a JavaFX/Swing UI thread, server request thread, or reactive event loop.
 
 ```java
-// Pseudocode: các lớp, enum và method này do ứng dụng triển khai.
+// Pseudocode: these classes, enums, and methods are application-implemented.
 DeviceSession session = deviceAuthorizationClient.start();
 DevicePollPolicy policy = new DevicePollPolicy(session.intervalSeconds());
 long startedNanos = System.nanoTime();
@@ -510,7 +510,7 @@ while (!session.isCancelled()) {
         break;
     }
 
-    // Dùng executor/scheduler có thể hủy trong triển khai thật.
+    // Use a cancellable executor/scheduler in real implementations.
     java.util.concurrent.TimeUnit.NANOSECONDS.sleep(delayNanos);
     if (session.isCancelled() || System.nanoTime() >= deadlineNanos) {
         break;
@@ -547,16 +547,16 @@ while (!session.isCancelled()) {
 }
 ```
 
-**Giới hạn của ví dụ:** phép cộng deadline cần xác minh `expires_in` hợp lệ và tránh overflow; trong code production nên dùng một lớp time source/monotonic deadline được kiểm thử, timeout request nhỏ hơn thời hạn còn lại và giao diện hủy hợp lý. `ConnectionTimeoutException` là placeholder, không phải exception Java chuẩn. Phải phân biệt **connection timeout** với OAuth error response đã parse; không catch mọi lỗi rồi retry.
+**Example limitations:** deadline addition must validate `expires_in` and avoid overflow; production code should use a tested time source/monotonic deadline abstraction, request timeouts smaller than remaining lifetime, and clean cancellation interfaces. `ConnectionTimeoutException` is a placeholder, not a standard Java exception. Distinguish **connection timeout** from parsed OAuth error responses; never catch everything and retry.
 
-Nếu người dùng hủy **đúng lúc HTTP response thành công trở về**, phải kiểm tra generation/session ID trước khi lưu token. Nếu request trước đã hoàn tất nhưng state đã chuyển CANCELLED, không được “hồi sinh phiên” chỉ vì callback đến muộn.
+If the user cancels **right as a successful HTTP response returns**, verify the generation/session ID before storing tokens. If an earlier request completed after state became CANCELLED, never "resurrect the session" because of a late callback.
 
-## 15. Spring Boot: cấu hình HTTP và phản hồi `slow_down`
+## 15. Spring Boot: HTTP setup and `slow_down` responses
 
-Với Java/Spring, có thể dùng `WebClient` hoặc `RestClient` để gọi token endpoint. Ví dụ dưới minh họa **một request polling**, không phải scheduler:
+In Java/Spring, `WebClient` or `RestClient` can call the token endpoint. The snippet below illustrates **one polling request**, not the scheduler:
 
 ```java
-// Spring WebFlux client style; phản hồi OAuth lỗi cần parse riêng.
+// Spring WebFlux client style; OAuth error responses need separate parsing.
 Mono<String> pollOnce(
         WebClient asClient,
         String deviceCode,
@@ -575,67 +575,67 @@ Mono<String> pollOnce(
 }
 ```
 
-Đoạn ví dụ **cố ý chưa parse và chưa xác minh HTTP status/body**. Khi triển khai:
+The snippet **intentionally omits parsing and HTTP status/body validation**. In implementation:
 
-- Dùng AS/token endpoint được cấu hình từ **issuer tin cậy** hoặc metadata RFC 8414, không lấy endpoint do user nhập.
-- Xác minh TLS, timeout, response size và Content-Type.
-- Phân biệt HTTP `200` token response với HTTP `400` có OAuth error JSON, không biến `authorization_pending` thành exception retry vô hạn.
-- Không tự dùng `retryWhen` chung cho mọi HTTP 4xx/5xx; `slow_down` cần tăng interval, `access_denied`/`expired_token` phải dừng.
-- Không log request body thô chứa `device_code` hoặc response có access/refresh token.
-- Dùng scheduler dành riêng cho long-running device flow, hủy theo session/generation và giới hạn concurrency.
-- Nếu client là confidential, áp dụng client authentication đã đăng ký thay vì chỉ gửi `client_id`.
+- Use an AS/token endpoint configured from a **trusted issuer** or RFC 8414 metadata, never user-supplied endpoints.
+- Verify TLS, timeouts, response size, and Content-Type.
+- Distinguish HTTP `200` token responses from HTTP `400` with OAuth error JSON; never turn `authorization_pending` into an infinitely retried exception.
+- Do not blindly apply a generic `retryWhen` across all HTTP 4xx/5xx; `slow_down` must lengthen the interval, while `access_denied`/`expired_token` must stop.
+- Never log raw request bodies containing `device_code` or responses containing access/refresh tokens.
+- Use a dedicated scheduler for long-running device flows, cancelling by session/generation and bounding concurrency.
+- If the client is confidential, use registered client authentication instead of sending `client_id` alone.
 
-**Spring Security OAuth2 Client thông thường không nên được giả định tự triển khai đầy đủ Device Authorization Grant chỉ nhờ cấu hình `authorization-grant-type`.** Cần kiểm tra phiên bản/framework, hoặc triển khai một component tích hợp RFC 8628 với AS theo hợp đồng thực tế; không tự “chế” bằng client credentials.
+**Regular Spring Security OAuth2 Client should not be assumed to implement the full Device Authorization Grant automatically solely from `authorization-grant-type` configuration.** Verify framework version/support, or implement an RFC 8628 integration component matching the AS contract; never fake it using client credentials.
 
-## 16. Polling nhiều thiết bị: jitter, fairness và chống quá tải
+## 16. Multi-device polling: jitter, fairness, and overload protection
 
-Giả sử một đội triển khai 20.000 TV bắt đầu đăng nhập ngay sau khi firmware được cập nhật. Nếu mọi TV cùng poll vào T=5,10,15,... giây, AS có thể gặp **thundering herd**.
+Suppose a fleet of 20,000 TVs starts signing in right after a firmware update. If every TV polls at T=5, 10, 15... seconds, the AS can suffer a **thundering herd**.
 
-Các biện pháp hữu ích:
+Helpful measures:
 
-| Biện pháp | Đối tượng thực hiện | Lưu ý |
+| Measure | Owner | Notes |
 |---|---|---|
-| Positive jitter | Device client | Cộng một khoảng ngẫu nhiên không âm vào interval; không làm request sớm hơn tối thiểu. |
-| Giới hạn concurrent polling sessions | Client và gateway | Không để một thiết bị mở vô hạn session/device codes. |
-| Rate limiting theo client/device/session | AS/token endpoint | Không chỉ theo IP chung của NAT; theo nhiều tín hiệu và threat model. |
-| `slow_down` theo giao thức | AS → client | Client phải cộng 5 giây cho tất cả lần sau. |
-| Timeout backoff | Client | Giảm tần suất khi kết nối timeout, tránh retry storm. |
-| TTL và cleanup | AS/client | Hết hạn device code/session thì ngừng polling. |
-| Client telemetry không chứa codes | Cả hai | Theo dõi requests/s, latency, pending duration, slow_down ratio. |
+| Positive jitter | Device client | Add a non-negative random offset to `interval`; never make a request earlier than minimum. |
+| Cap concurrent polling sessions | Client and gateway | Prevent one device from opening unbounded sessions/device codes. |
+| Rate limiting by client/device/session | AS/token endpoint | Not solely by shared NAT IP; use multiple signals and threat model. |
+| Protocol `slow_down` | AS → client | Client must add 5 seconds to all subsequent polls. |
+| Timeout backoff | Client | Reduce frequency on connection timeout, avoiding retry storms. |
+| TTL and cleanup | AS/client | Stop polling once device code/session expires. |
+| Code-free client telemetry | Both | Track requests/s, latency, pending duration, `slow_down` ratio. |
 
-### Jitter chỉ được làm chậm
+### Jitter must only slow down
 
 ```text
 minDelay = 10 seconds
 positiveJitter = random between 0 and 2 seconds
-nextDelay = 10..12 seconds          // ĐÚNG
+nextDelay = 10..12 seconds          // RIGHT
 
 nextDelay = random between 8 and 12 seconds
-                                  // SAI: có thể nhỏ hơn minDelay
+                                  // WRONG: can be below minDelay
 ```
 
-Nếu device code sắp hết hạn, không nên bỏ qua minDelay để “tranh thủ poll một lần cuối”. Có thể kết thúc nhẹ nhàng và hướng dẫn người dùng bắt đầu lại. Nếu đã có một đường thông báo đáng tin sau khi user phê duyệt, nó phải được thiết kế/đánh giá riêng thay vì tự coi notification là proof of authorization.
+If the device code is about to expire, do not skip `minDelay` to "squeeze in one last poll". End gracefully and guide the user to restart. If a trusted notification path exists after user approval, it must be designed/evaluated separately rather than treating a notification itself as proof of authorization.
 
-## 17. Phía authorization server: theo dõi trạng thái phiên và polling
+## 17. Authorization server side: tracking session state and polling
 
-AS cần duy trì một bản ghi logic cho device authorization session:
+The AS needs to maintain a logical record for the device authorization session:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `device_code_digest` | Tra cứu device code an toàn, tránh lưu plaintext nếu thiết kế cho phép. |
-| `user_code_digest` hoặc lookup phù hợp | Liên kết mã nhập của người dùng với đúng session. |
-| `client_id` / client authentication binding | Không cho client khác đổi mã. |
-| `requested_scope` / granted scope | Ngăn cấp scope vượt quyền/consent. |
-| `resource/audience policy` | Giới hạn resource server nhận token. |
-| `issued_at`, `expires_at` | Vòng đời của device/user codes. |
+| `device_code_digest` | Secure lookup for device code, avoiding plaintext storage if design permits. |
+| `user_code_digest` or safe lookup | Links user-entered code to the right session. |
+| `client_id` / client authentication binding | Prevents another client from exchanging the code. |
+| `requested_scope` / granted scope | Prevents issuing scopes beyond permissions/consent. |
+| `resource/audience policy` | Restricts which resource server accepts the token. |
+| `issued_at`, `expires_at` | Lifetime of device/user codes. |
 | `status` | `PENDING`, `APPROVED`, `DENIED`, `CONSUMED`, `EXPIRED`. |
-| `last_poll_at`, `poll_count`, policy flags | Rate limiting, phát hiện bất thường và phản hồi slow_down. |
-| `subject_ref` sau phê duyệt | Người phê duyệt đã được xác minh từ AS. |
-| `grant_ref` / `audit_ref` | Theo dõi grant, reuse và thu hồi. |
+| `last_poll_at`, `poll_count`, policy flags | Rate limiting, anomaly detection, and `slow_down` responses. |
+| `subject_ref` after approval | Approver verified by the AS. |
+| `grant_ref` / `audit_ref` | Tracks grants, reuse, and revocation. |
 
-Không có yêu cầu chuẩn rằng tất cả các trường phải lưu y hệt tên trên; đây là **thiết kế server-side minh họa**. Dữ liệu phải được bảo vệ, có TTL/cleanup và ràng buộc issuer, client, session.
+There is no standard requirement that all fields be saved with these exact names; this is an **illustrative server-side design**. Data must be protected, have TTL/cleanup, and bind issuer, client, and session.
 
-### AS kiểm tra một request polling
+### AS validating a polling request
 
 ```text
 receive grant_type=device_code on trusted token endpoint
@@ -659,39 +659,39 @@ otherwise:
     reject request and audit
 ```
 
-**Tránh race:** nếu hai requests đồng thời nhìn thấy `APPROVED` và cùng phát token, hệ thống cần **atomic consume** hoặc cơ chế tương đương theo chính sách. Không nên cho một device code đã hoàn thành tiếp tục phát access token vô hạn.
+**Preventing races:** if two concurrent requests both observe `APPROVED` and try to issue tokens, the system needs **atomic consume** or an equivalent policy-compliant mechanism. Never allow a completed device code to keep issuing access tokens indefinitely.
 
-AS cần **rate limit `user_code` attempts** ở trang xác minh vì user code thường ngắn để dễ gõ. `device_code` phải có entropy cao, không hiển thị cho user và không lọt vào log/tracing.
+The AS must **rate limit `user_code` attempts** on the verification page because user codes are short for typing. `device_code` must have high entropy, never be shown to users, and never leak into logs/tracing.
 
-## 18. Polling interval và an toàn người dùng: tránh device-flow phishing
+## 18. Polling interval and user safety: avoiding device-flow phishing
 
-Polling interval không trực tiếp chống **phishing**, nhưng những luồng device authorization bị lạm dụng có thể dùng mã thật để dụ người dùng phê duyệt phiên của attacker.
+Polling interval does not directly stop **phishing**, yet abused device authorization flows can use real codes to trick users into approving an attacker's session.
 
-Ví dụ rủi ro:
+Risk example:
 
-1. Attacker khởi tạo device authorization cho client/ứng dụng mà họ kiểm soát hoặc có thể quan sát mã thiết bị.
-2. Attacker gửi đường dẫn và mã xác minh cho nạn nhân, yêu cầu nạn nhân đăng nhập/phê duyệt.
-3. Nếu nạn nhân phê duyệt mà không nhận ra phiên không do mình khởi tạo, attacker có thể nhận token khi polling.
+1. Attacker initiates device authorization for a client/app they control or whose device code they can observe.
+2. Attacker sends the verification URL and code to a victim, telling the victim to sign in/approve.
+3. If the victim approves without noticing they did not start the session, the attacker can receive tokens when polling.
 
-Vì vậy:
+Therefore:
 
-- Chỉ bắt đầu device flow theo **tác động rõ ràng của người dùng trên thiết bị**; không tự khởi tạo hàng loạt lúc app start.
-- Màn hình xác minh tại AS phải hiển thị **tên ứng dụng, yêu cầu quyền và ngữ cảnh thiết bị/phiên** theo khả năng.
-- Hướng dẫn người dùng **chỉ nhập mã từ thiết bị chính mình đang đăng nhập**, không dùng mã do người lạ gửi qua chat/email.
-- Kiểm tra domain của `verification_uri`: phải thuộc **AS tin cậy**, dùng HTTPS; không tin QR code/URL bất kỳ.
-- Nếu dùng `verification_uri_complete` trong QR, người dùng vẫn cần **kiểm tra user code/chi tiết phê duyệt** theo thiết kế bảo mật, không chỉ bấm “Approve” vì QR đã mở sẵn trang.
-- Không hiển thị `device_code` cho người dùng như một mật khẩu hoặc trộn nó vào link chia sẻ.
-- Trên AS, giới hạn nhập thử `user_code`, TTL ngắn và audit những phê duyệt bất thường.
+- Initiate the device flow only upon **explicit user action on the device**; never auto-initiate en masse on app startup.
+- The AS verification screen must display **the app name, requested permissions, and device/session context** as far as possible.
+- Educate users to **only enter codes from their own device they are signing into**, never codes sent by strangers over chat/email.
+- Check the `verification_uri` domain: it must belong to a **trusted AS** using HTTPS; never trust arbitrary QR codes/URLs.
+- If using `verification_uri_complete` in a QR, users still must **verify the user code/approval details** per security design, rather than clicking "Approve" just because QR opened the page.
+- Never show `device_code` to users like a password or mix it into shareable links.
+- On the AS, cap `user_code` attempts, enforce short TTLs, and audit anomalous approvals.
 
-**Không nhầm `user_code` với access token.** `user_code` là đầu vào liên kết phiên xác minh; `device_code` là credential polling tạm thời; cả hai có vòng đời giới hạn và không được dùng gọi business API.
+**Do not confuse `user_code` with an access token.** `user_code` is an input linking the verification session; `device_code` is a temporary polling credential; both have bounded lifetimes and must never be used to call business APIs.
 
-## 19. Hoàn thành device flow rồi mới áp dụng JWT/opaque token validation
+## 19. After completing device flow, still apply JWT/opaque token validation
 
-Sau polling thành công, device có thể nhận access token dành cho API. Định dạng JWT hay opaque **không do interval quyết định**.
+After successful polling, the device receives an access token for APIs. Whether it is JWT or opaque is **not determined by interval**.
 
 ### JWT access token
 
-Một payload minh họa:
+An illustrative payload:
 
 ```json
 {
@@ -704,11 +704,11 @@ Một payload minh họa:
 }
 ```
 
-Đây **không phải JWT đã được ký**, chỉ mô tả claims. Resource server phải kiểm tra chữ ký và thuật toán từ issuer đã tin, token type/profile, `iss`, `exp`/`nbf`, `aud` và scope, rồi kiểm tra quyền tenant/owner của dữ liệu.
+This is **not a signed JWT**, only describing claims. The resource server must validate signature and algorithm from the trusted issuer, token type/profile, `iss`, `exp`/`nbf`, `aud`, and scope, then check tenant/owner permissions on the data.
 
 ### Opaque access token
 
-Với opaque token, RS có thể dùng introspection RFC 7662 từ AS tin cậy:
+For opaque tokens, the RS can use RFC 7662 introspection against a trusted AS:
 
 ```json
 {
@@ -721,207 +721,207 @@ Với opaque token, RS có thể dùng introspection RFC 7662 từ AS tin cậy:
 }
 ```
 
-HTTP 200 từ introspection endpoint **không tự chứng minh token active**; response `{"active":false}` phải bị từ chối. RS cần kiểm tra đúng audience/scope, không lấy quyền từ `scope` người dùng đã yêu cầu trong device authorization request.
+HTTP 200 from the introspection endpoint **does not itself prove the token is active**; an `{"active":false}` response must be rejected. The RS must verify the exact audience/scope, rather than deriving permissions from the `scope` requested in the device authorization request.
 
-### Tương quan với OIDC ID token và refresh token
+### Relationship to OIDC ID tokens and refresh tokens
 
-- **ID token** khi dùng OIDC dành cho client/relying party; API không chấp nhận nó thay access token.
-- **Refresh token** có thể được AS cấp theo chính sách; không mặc định luôn có. Với public clients, cần rotation hoặc sender constraint phù hợp theo OAuth Security BCP.
-- **Device code** không phải refresh token và **không được dùng lại** sau khi đã hoàn thành.
-- Kể cả khi device flow và polling đều đúng, Bearer access token bị đánh cắp vẫn có thể bị phát lại trong phạm vi `aud` và `scope` đến khi hết hạn hoặc bị chặn bởi revocation/sender constraint.
+- **ID token** when using OIDC is for the client/relying party; APIs must not accept it in place of an access token.
+- **Refresh token** may be issued by the AS per policy; never assume it is always issued. For public clients, apply rotation or appropriate sender constraints per OAuth Security BCP.
+- **Device code** is not a refresh token and **must not be reused** after completion.
+- Even when device flow and polling are implemented properly, a stolen Bearer access token can still be replayed within `aud` and `scope` until expiry or blocked by revocation/sender constraints.
 
-## 20. Sự khác biệt giữa interval, timeout, TTL và retry
+## 20. Differences among interval, timeout, TTL, and retry
 
-| Tham số/khái niệm | Áp dụng ở đâu? | Vai trò | Không được nhầm |
+| Parameter/concept | Where does it apply? | Role | Must not confuse with |
 |---|---|---|---|
-| `interval` | Device authorization response | Tối thiểu giữa polling requests. | Không phải access-token TTL. |
-| `expires_in` của device authorization | Device/user codes | Deadline cho một phiên xác minh. | Không phải khoảng chờ giữa hai polls. |
-| HTTP connection timeout | HTTP client | Giới hạn một request bị treo quá lâu. | Không phải một OAuth error code. |
-| `slow_down` | Token endpoint error | Tăng nhịp chờ +5 giây cho polling tiếp theo. | Không đồng nghĩa `HTTP 429`. |
-| Exponential backoff | Client khi timeout | Giảm tải mạng/AS sau sự cố. | Không được làm chờ ít hơn interval yêu cầu. |
-| `expires_in` của access token | Token response | TTL access token mới được cấp. | Không kéo dài device code. |
-| Refresh token lifetime | Grant/token policy | Có thể xin access token mới trong tương lai. | Không phải lý do tiếp tục poll device code cũ. |
+| `interval` | Device authorization response | Minimum between polling requests. | Not access-token TTL. |
+| Device authorization `expires_in` | Device/user codes | Deadline for a verification session. | Not spacing between two polls. |
+| HTTP connection timeout | HTTP client | Bounds a single hanging request. | Not an OAuth error code. |
+| `slow_down` | Token endpoint error | Adds +5 seconds to wait for subsequent polls. | Not synonymous with `HTTP 429`. |
+| Exponential backoff | Client on timeouts | Reduces network/AS load after failures. | Must not wait less than required interval. |
+| Access token `expires_in` | Token response | TTL of newly issued access token. | Does not extend device code. |
+| Refresh token lifetime | Grant/token policy | Allows getting new access tokens in the future. | Not a reason to keep polling old device codes. |
 
-Một thiết kế tốt quản lý **ít nhất ba thời gian độc lập**: deadline device code, khoảng chờ giữa polls, timeout của mỗi HTTP request. Sau thành công còn có TTL riêng của access token và có thể refresh token.
+A solid design manages **at least three independent timers**: device code deadline, wait between polls, and each HTTP request timeout. After success, there is also the separate TTL of the access token and possibly a refresh token.
 
-## 21. Lỗi thiết kế hay gặp
+## 21. Common design mistakes
 
-| Sai lầm | Tác động | Cách sửa |
+| Mistake | Impact | Fix |
 |---|---|---|
-| Poll mỗi 100 ms vì giao diện muốn cập nhật tức thì. | Overload AS, bị rate limit hoặc từ chối. | Tôn trọng `interval`, mặc định 5 s nếu vắng mặt. |
-| Không nhận `slow_down` là trạng thái tiếp tục. | Dừng đăng nhập sai hoặc retry quá nhanh. | Cộng thêm 5 s và tiếp tục cho đến deadline. |
-| Chỉ tăng +5 một lần dù AS trả `slow_down` nhiều lần. | Vi phạm yêu cầu giảm tốc tích lũy. | Cộng 5 s cho **mỗi** response slow_down. |
-| Reset về base interval khi gặp `authorization_pending`. | Poll sớm sau slow_down. | Giữ khoảng chờ đã tăng. |
-| Timeout mạng rồi retry ngay. | Retry storm, gây thêm quá tải. | Giảm polling frequency, ví dụ exponential backoff. |
-| Dùng negative jitter. | Có request ngắn hơn khoảng tối thiểu. | Chỉ dùng positive jitter hoặc chờ dài hơn. |
-| Quên `expires_in`. | Poll vô hạn khi người dùng đã rời phiên. | Đặt deadline và chặn retry sau hạn. |
-| Nhận `access_denied` vẫn polling. | Trái ý định từ chối, tốn tài nguyên. | Dừng ngay, hiển thị kết quả. |
-| Nhận `expired_token` rồi dùng lại device code. | Mã hết hạn bị phát lại, có thể gây nhầm phiên. | Chờ tương tác người dùng để tạo flow mới. |
-| Các HTTP errors đều được generic retry policy retry. | 4xx được lặp, phá protocol. | Phân loại lỗi RFC 8628 và dừng với lỗi khác. |
-| Tự tạo device flow mới mỗi lần app mở. | Tăng device sessions và phishing surface. | Chỉ tạo khi người dùng yêu cầu. |
-| Dùng một `device_code` trong nhiều phiên/tài khoản. | Nhầm grant, token response có thể ghi sai phiên. | Isolation bằng session/generation. |
-| Cho polling response đến muộn ghi token sau Cancel. | Phiên bị “hồi sinh” ngoài ý muốn. | Cancel token/ignore stale response. |
-| Log raw `device_code` hoặc token response. | Credential bị đánh cắp và phát lại. | Redact, lưu correlation ID/tham chiếu an toàn. |
-| Coi `device_code` là access token. | Token confusion và bypass API. | Chỉ access token đúng profile/audience được gọi RS. |
-| Chỉ kiểm JWT signature, bỏ audience/scope. | Nhận token của API khác hoặc vượt quyền. | Validation và authorization đầy đủ. |
-| Hệ thống cấp refresh token cho public client mà không bảo vệ. | Credential dài hạn bị reuse. | Rotation/sender constraint, storage và revocation. |
-| AS chỉ đếm poll theo IP, khóa nhầm hàng nghìn TV sau NAT. | Availability kém/DoS gián tiếp. | Rate limit theo nhiều tín hiệu và client/session policy. |
+| Polling every 100 ms because UI wants instant updates. | AS overload, rate limiting, or rejection. | Respect `interval`, default 5 s if absent. |
+| Failing to treat `slow_down` as a continue state. | Premature login failure or retrying too fast. | Add 5 s and continue until deadline. |
+| Adding +5 only once even when AS returns `slow_down` repeatedly. | Violates cumulative slowdown requirement. | Add 5 s for **each** `slow_down` response. |
+| Resetting to base interval on `authorization_pending`. | Polls too soon after `slow_down`. | Keep the increased wait duration. |
+| Retrying immediately on network timeout. | Retry storm, worsening overload. | Reduce polling frequency, e.g., exponential backoff. |
+| Using negative jitter. | Sends requests faster than minimum spacing. | Use positive jitter only or wait longer. |
+| Forgetting `expires_in`. | Infinite polling after user walked away. | Enforce deadline and stop retries past expiry. |
+| Continuing to poll after `access_denied`. | Ignores user refusal, wastes resources. | Stop immediately, display outcome. |
+| Reusing device code after `expired_token`. | Expired code replayed, risking session mix-ups. | Wait for user interaction to start a new flow. |
+| Generic retry policy retrying all HTTP errors. | 4xx errors retried, breaking protocol. | Classify RFC 8628 errors and stop on other errors. |
+| Auto-creating a new device flow every time app opens. | Multiplies device sessions and phishing surface. | Create only when user requests. |
+| Using one `device_code` across multiple sessions/accounts. | Grant mix-up, token response saved to wrong session. | Isolate by session/generation. |
+| Letting a late polling response save tokens after Cancel. | Unintended session "resurrection". | Cancel token / ignore stale responses. |
+| Logging raw `device_code` or token responses. | Credentials stolen and replayed. | Redact, store safe correlation IDs/references. |
+| Treating `device_code` as an access token. | Token confusion and API bypass. | Only profile/audience-matched access tokens call RS. |
+| Checking JWT signature only, skipping audience/scope. | Accepts another API's token or over-privileges. | Full validation and authorization. |
+| Issuing refresh tokens to public clients without protection. | Long-lived credential reuse. | Rotation/sender constraint, storage, and revocation. |
+| AS counting polls solely by IP, locking out thousands of TVs behind NAT. | Poor availability / indirect DoS. | Rate-limit using multiple signals and client/session policies. |
 
-## 22. Ma trận kiểm thử polling interval
+## 22. Polling interval test matrix
 
-Giả sử AS trả `interval=5`, `expires_in=120` giây trừ khi test ghi khác; client có một scheduler và device code riêng mỗi phiên.
+Assume the AS returns `interval=5`, `expires_in=120` seconds unless stated otherwise; the client has one scheduler and separate device code per session.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| P01 | AS trả `interval=5`. | Client không gửi requests liên tiếp cách nhau dưới 5 s. |
-| P02 | AS **không có** `interval`. | Client áp dụng mặc định **5 s**. |
-| P03 | AS trả `interval=10`. | Client chờ ít nhất 10 s. |
-| P04 | AS trả `interval=2` hợp lệ theo hợp đồng. | Client chờ ít nhất 2 s, có thể chờ dài hơn theo policy. |
-| P05 | AS trả `interval` âm hoặc sai kiểu. | Client từ chối dữ liệu hoặc áp dụng guardrail bảo thủ; không busy loop. |
-| P06 | Poll trả `authorization_pending`. | Tiếp tục với interval hiện hành, không reset. |
-| P07 | Poll #1 trả `slow_down`. | Interval 5 → 10 s. |
-| P08 | Poll #2 tiếp tục trả `slow_down`. | Interval 10 → 15 s, có tính tích lũy. |
-| P09 | Sau `slow_down`, response `authorization_pending`. | Interval vẫn 10/15 s, không trở về 5 s. |
-| P10 | Connection timeout lần đầu. | Giảm tần suất polling, ví dụ 5 → 10 s. |
-| P11 | Connection timeout liên tiếp. | Backoff tăng theo policy, ví dụ 10 → 20 s. |
-| P12 | Timeout rồi nhận `slow_down`. | Vẫn tăng thêm 5 s từ nhịp chờ hiện hành. |
-| P13 | HTTP request trả chậm 8 s. | Không cố “bù lịch” bằng poll ngay, giữ spacing hợp lệ. |
-| P14 | Positive jitter khi interval=10. | Không request nào sớm hơn 10 s. |
-| P15 | Negative jitter có thể làm poll sau 8 s. | Test phải phát hiện và từ chối scheduler sai. |
-| P16 | User đã phê duyệt trước poll tiếp theo. | Token chỉ được nhận tại polling thành công (trừ extension riêng). |
-| P17 | Token endpoint trả access token. | Dừng timer, bảo vệ token, không poll tiếp. |
-| P18 | Token endpoint trả `access_denied`. | Dừng ngay, hiển thị từ chối. |
-| P19 | Token endpoint trả `expired_token`. | Dừng, không dùng lại device code. |
-| P20 | Local deadline kết thúc trước lần poll dự kiến. | Dừng, không gửi request quá hạn. |
-| P21 | Người dùng bấm Cancel trong lúc chờ. | Hủy session/timer, không phát request mới. |
-| P22 | Poll response SUCCESS đến sau Cancel. | Response thuộc session cũ không ghi token. |
-| P23 | Token endpoint trả `invalid_client` hoặc mã lỗi không hỗ trợ. | Dừng polling, không generic retry vô hạn. |
-| P24 | HTTP 429 không có extension được thỏa thuận. | Không tự coi là `authorization_pending`; xử lý theo hợp đồng an toàn. |
-| P25 | Client gửi sai `grant_type`. | AS từ chối; không tự fallback grant khác. |
-| P26 | Public client không có `client_id`. | Token endpoint từ chối theo RFC 8628. |
-| P27 | Client khác dùng `device_code` của phiên hiện tại. | AS từ chối do client binding/authentication policy. |
-| P28 | Device code bị replay sau khi đổi thành công. | AS không cấp tiếp access token không hạn chế. |
-| P29 | AS rate limit user_code nhập sai liên tục. | Chặn brute force theo policy mà không lộ trạng thái không cần thiết. |
-| P30 | Màn hình hiển thị `device_code` thay `user_code`. | UX/security test thất bại, sửa hiển thị. |
-| P31 | Hướng dẫn người dùng tới phishing domain thay `verification_uri` tin cậy. | Test xác minh domain/issuer và phát hiện URL sai. |
-| P32 | `verification_uri_complete` có QR prefilled user code. | User vẫn phải có thông tin/phê duyệt rõ ràng; không tự cấp token. |
-| P33 | Hai luồng đăng nhập đồng thời trên một thiết bị. | Mỗi flow có session/generation riêng, không ghi token chéo. |
-| P34 | 20.000 thiết bị poll đồng loạt. | Positive jitter, rate limiting và AS capacity đạt mục tiêu. |
-| P35 | AS/JWKS/introspection tạm lỗi sau khi cấp token. | Không bỏ signature/status validation để giữ UX. |
-| P36 | Access token đúng issuer/chữ ký nhưng sai `aud`. | RS từ chối. |
-| P37 | Access token đúng `aud` nhưng thiếu scope. | RS từ chối `403` theo policy. |
-| P38 | Opaque token introspection `active=false`. | RS từ chối. |
-| P39 | Access token Bearer bị sao chép sau polling thành công. | Test phản ánh rủi ro replay trong aud/scope và biện pháp bổ sung. |
-| P40 | Raw device_code/access token xuất hiện trong logs/tracing. | Redaction/security test thất bại. |
+| P01 | AS returns `interval=5`. | Client sends consecutive requests no less than 5 s apart. |
+| P02 | AS **omits** `interval`. | Client applies **5 s** default. |
+| P03 | AS returns `interval=10`. | Client waits at least 10 s. |
+| P04 | AS returns `interval=2` valid per contract. | Client waits at least 2 s, may wait longer per policy. |
+| P05 | AS returns negative or wrong-type `interval`. | Client rejects data or applies conservative guardrail; no busy loop. |
+| P06 | Poll returns `authorization_pending`. | Continue with current interval, never reset. |
+| P07 | Poll #1 returns `slow_down`. | Interval 5 → 10 s. |
+| P08 | Poll #2 also returns `slow_down`. | Interval 10 → 15 s, cumulative. |
+| P09 | After `slow_down`, response is `authorization_pending`. | Interval remains 10/15 s, never reverts to 5 s. |
+| P10 | First connection timeout. | Reduce polling frequency, e.g., 5 → 10 s. |
+| P11 | Consecutive connection timeouts. | Backoff increases per policy, e.g., 10 → 20 s. |
+| P12 | Timeout followed by `slow_down`. | Still adds 5 s to current wait interval. |
+| P13 | HTTP request takes 8 s to respond. | Do not "catch up" by polling immediately; keep valid spacing. |
+| P14 | Positive jitter when interval=10. | No request earlier than 10 s. |
+| P15 | Negative jitter could poll after 8 s. | Test must detect and reject faulty scheduler. |
+| P16 | User approves before next poll. | Tokens received only on successful poll (unless separate extension). |
+| P17 | Token endpoint returns access token. | Stop timer, protect token, stop polling. |
+| P18 | Token endpoint returns `access_denied`. | Stop immediately, show denial. |
+| P19 | Token endpoint returns `expired_token`. | Stop, do not reuse device code. |
+| P20 | Local deadline elapses before scheduled next poll. | Stop, do not send overdue request. |
+| P21 | User clicks Cancel while waiting. | Cancel session/timer, emit no new requests. |
+| P22 | Late SUCCESS poll response arrives after Cancel. | Old session response does not store tokens. |
+| P23 | Token endpoint returns `invalid_client` or unsupported error code. | Stop polling, no infinite generic retry. |
+| P24 | HTTP 429 without agreed extension. | Do not treat as `authorization_pending`; handle per safe contract. |
+| P25 | Client sends wrong `grant_type`. | AS rejects; never fall back to another grant. |
+| P26 | Public client omits `client_id`. | Token endpoint rejects per RFC 8628. |
+| P27 | Different client uses current session's `device_code`. | AS rejects due to client binding/auth policy. |
+| P28 | Device code replayed after successful exchange. | AS does not issue unlimited extra access tokens. |
+| P29 | AS rate limits repeated wrong `user_code` entries. | Blocks brute force per policy without leaking unnecessary state. |
+| P30 | Screen displays `device_code` instead of `user_code`. | UX/security test fails, fix display. |
+| P31 | Directs user to phishing domain instead of trusted `verification_uri`. | Test verifies domain/issuer and catches bad URL. |
+| P32 | `verification_uri_complete` has QR with pre-filled user code. | User still sees clear info/approval; no auto-token issuance. |
+| P33 | Two concurrent sign-in flows on one device. | Separate session/generation each, no cross-writing tokens. |
+| P34 | 20,000 devices polling simultaneously. | Positive jitter, rate limiting, and AS capacity meet targets. |
+| P35 | AS/JWKS/introspection temporarily fails after token issuance. | Never skip signature/status validation to preserve UX. |
+| P36 | Access token has valid issuer/signature yet wrong `aud`. | RS rejects. |
+| P37 | Access token has right `aud` yet lacks scope. | RS rejects `403` per policy. |
+| P38 | Opaque token introspection `active=false`. | RS rejects. |
+| P39 | Bearer access token copied after successful polling. | Test reflects replay risk within `aud`/scope and extra controls. |
+| P40 | Raw `device_code`/access token appears in logs/tracing. | Redaction/security test fails. |
 
-### Các tầng test nên tách
+### Test layers to separate
 
-- **Unit test timing:** dùng monotonic fake clock hoặc injected scheduler để kiểm tra khoảng cách, slow_down tích lũy, backoff, deadline và cancel **không cần `Thread.sleep` thật**.
-- **Protocol integration test:** mô phỏng/triển khai AS với HTTP `authorization_pending`, `slow_down`, `access_denied`, `expired_token` và token response; xác nhận timestamps của polling requests.
-- **Concurrency test:** cùng device code trên nhiều threads/nodes, hủy request khi logout, late response sau cancel và atomic consume phía AS.
-- **Security test:** brute force user code/device code, trusted verification URI, QR/phishing, TLS, log redaction và token storage.
-- **RS integration test:** JWT signature/issuer/audience/scope, opaque introspection, principal/tenant, expiry/revocation và sender constraint khi áp dụng.
+- **Timing unit tests:** use a monotonic fake clock or injected scheduler to test spacing, cumulative `slow_down`, backoff, deadlines, and cancellation **without real `Thread.sleep`**.
+- **Protocol integration tests:** mock/run AS returning HTTP `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, and token responses; assert timestamps of polling requests.
+- **Concurrency tests:** same device code across threads/nodes, cancellation on logout, late responses after cancel, and atomic AS consumption.
+- **Security tests:** brute force on user/device codes, trusted verification URI, QR/phishing, TLS, log redaction, and token storage.
+- **RS integration tests:** JWT signature/issuer/audience/scope, opaque introspection, principal/tenant, expiry/revocation, and sender constraints when applicable.
 
-**Không dùng một test UI “người dùng đăng nhập thành công” làm bằng chứng polling đúng chuẩn.** Nó có thể che giấu việc client gửi 100 requests/s hoặc lặp mã hết hạn; cần đo lịch request thực tế.
+**Do not use a "user signed in successfully" UI test as proof that polling complies with the standard.** It can mask a client firing 100 requests/s or looping expired codes; measure actual request schedules.
 
-## 23. Audit và quan sát hệ thống không lộ mã
+## 23. Auditing and system observability without leaking codes
 
-Nên ghi những sự kiện như:
+Record events such as:
 
-| Sự kiện | Trường gợi ý |
+| Event | Suggested fields |
 |---|---|
-| `DEVICE_FLOW_STARTED` | Correlation ID, client ID, issuer, requested scope/resource, time. |
-| `DEVICE_CODE_ISSUED` | Session reference/HMAC, thời hạn, configured interval, policy. |
-| `DEVICE_POLL_PENDING` | Session reference, count, elapsed time, không log code. |
+| `DEVICE_FLOW_STARTED` | Correlation ID, client ID, issuer, requested scope/resource, timestamp. |
+| `DEVICE_CODE_ISSUED` | Session reference/HMAC, lifetime, configured interval, policy. |
+| `DEVICE_POLL_PENDING` | Session reference, count, elapsed time, never log code. |
 | `DEVICE_POLL_SLOW_DOWN` | Old interval/new interval, reason/policy version. |
 | `DEVICE_POLL_TIMEOUT` | Retry count, next safe delay, network error class. |
 | `DEVICE_FLOW_APPROVED` | Verified subject reference, client, grant reference. |
-| `DEVICE_FLOW_DENIED_OR_EXPIRED` | Reason code, thời điểm terminal. |
-| `DEVICE_TOKEN_ISSUED` | Grant reference, audience và granted scope, không ghi raw token. |
+| `DEVICE_FLOW_DENIED_OR_EXPIRED` | Reason code, terminal timestamp. |
+| `DEVICE_TOKEN_ISSUED` | Grant reference, audience, and granted scope, never log raw tokens. |
 
-Theo dõi các metrics như polls/s, p95/p99 token endpoint latency, tỷ lệ `slow_down`, phân phối polling interval, expired sessions, tỷ lệ phê duyệt, timeout và số session đồng thời. Phát hiện bất thường theo client, issuer, user_code verification endpoint, IP/device tín hiệu hợp lý.
+Track metrics like polls/s, p95/p99 token endpoint latency, `slow_down` ratio, polling interval distribution, expired sessions, approval rate, timeouts, and concurrent sessions. Detect anomalies by client, issuer, `user_code` verification endpoint, and sensible IP/device signals.
 
-**Không log** raw `device_code`, `user_code` khi có rủi ro bị lạm dụng, access token, refresh token, ID token, client secret, Authorization header hoặc payload đầy đủ của token response. Dùng reference/HMAC có kiểm soát khóa, scope access và retention để điều tra.
+**Never log** raw `device_code`, `user_code` when open to abuse, access tokens, refresh tokens, ID tokens, client secrets, Authorization headers, or full token response payloads. Use key-controlled references/HMACs, scoped access, and retention policies for investigation.
 
-## 24. Các tình huống thực hành
+## 24. Practical scenarios
 
-### A. Không có `interval`, developer nghĩ phải poll ngay lập tức
+### A. No `interval`, developer thinks they should poll immediately
 
-AS trả `expires_in=900`, không có `interval`. Client đặt scheduler mỗi 200 ms vì muốn trải nghiệm “tức thì”.
+The AS returns `expires_in=900`, omitting `interval`. The client configures a scheduler every 200 ms for an "instant" feel.
 
-**Kết luận:** Sai. RFC 8628 yêu cầu **mặc định 5 giây** khi `interval` vắng mặt. Không dùng `expires_in` như gợi ý về tần suất polling.
+**Verdict:** Wrong. RFC 8628 requires a **5-second default** when `interval` is absent. Never treat `expires_in` as a polling frequency hint.
 
-### B. Hai lần `slow_down`
+### B. Two `slow_down` responses
 
-AS ban đầu yêu cầu 5 giây. Poll thứ hai trả `slow_down`, poll sau lại trả `slow_down`.
+The AS initially specifies 5 seconds. The second poll returns `slow_down`, and the following poll also returns `slow_down`.
 
-**Kết luận:** Tăng khoảng chờ **5 → 10 → 15 giây**. Response `authorization_pending` xen giữa không làm interval trở lại 5 giây.
+**Verdict:** Increase the wait **5 → 10 → 15 seconds**. An `authorization_pending` response in between does not revert the interval to 5 seconds.
 
-### C. Internet bị timeout ba lần
+### C. Internet times out three times
 
-Client chưa nhận được OAuth error, chỉ thấy kết nối đến AS liên tục timeout.
+The client receives no OAuth error, only repeated connection timeouts reaching the AS.
 
-**Kết luận:** Client phải **giảm tần suất polling**, ví dụ exponential backoff, đồng thời tôn trọng deadline. Retry ngay sau mỗi timeout có thể biến sự cố mạng thành DoS.
+**Verdict:** The client must **reduce polling frequency**, e.g., exponential backoff, while honoring the deadline. Retrying immediately after each timeout can turn a network blip into a DoS.
 
-### D. User phê duyệt ngay trước khi hết hạn
+### D. User approves right before expiration
 
-Device code hết hạn ở T=60 s. User bấm Approve ở T=59 s nhưng client dự kiến poll tiếp ở T=65 s.
+The device code expires at T=60 s. The user clicks Approve at T=59 s, yet the client's next scheduled poll is at T=65 s.
 
-**Kết luận:** Client không được bỏ qua khoảng chờ để cố lấy token từ mã hết hạn. AS quyết định trạng thái cuối; nếu phiên hết hạn, cần flow mới theo tương tác user.
+**Verdict:** The client must not skip its wait duration to try grabbing a token from an expired code. The AS decides final status; if the session expired, a user-driven new flow is needed.
 
-### E. User chọn Cancel nhưng polling response đến muộn
+### E. User clicks Cancel yet a polling response arrives late
 
-Client hủy flow ở T=20 s. Một request đang bay trả access token thành công ở T=21 s.
+The client cancels the flow at T=20 s. An in-flight request returns a successful access token at T=21 s.
 
-**Kết luận:** Client phải **kiểm tra session/generation đã bị hủy** trước khi lưu token. Response hợp lệ về giao thức không tự có quyền hồi sinh phiên mà người dùng đã bỏ.
+**Verdict:** The client must **check whether the session/generation was cancelled** before saving the token. A protocol-valid response does not authorize resurrecting a session the user abandoned.
 
-### F. Device flow cấp token cho API khác
+### F. Device flow issues a token for a different API
 
-TV nhận access token có `aud=payments-api` nhưng dùng ở Orders API; token endpoint đã trả success đúng theo device code.
+The TV receives an access token with `aud=payments-api` and uses it against the Orders API; the token endpoint returned success for the device code.
 
-**Kết luận:** Orders API phải từ chối audience sai. Polling đúng không thay token validation/authorization. Cần sửa resource/scope policy ở AS/client, không sửa JWT payload tại TV.
+**Verdict:** The Orders API must reject the wrong audience. Proper polling does not replace token validation/authorization. Fix the resource/scope policy at the AS/client, never tamper with JWT payloads on the TV.
 
-### Tự kiểm tra
+### Self-check
 
-1. `interval` được trả ở endpoint nào? Đơn vị là gì?
-2. Khi AS không gửi `interval`, RFC 8628 quy định mặc định bao nhiêu giây?
-3. `slow_down` khác `authorization_pending` ở tác động lên lịch polling ra sao?
-4. Hai response `slow_down` liên tiếp tác động thế nào đến interval?
-5. Khi connection timeout, vì sao client phải tự giảm tần suất thay vì retry ngay?
-6. `expires_in` của device authorization khác `expires_in` của access token ở đâu?
-7. Khi nào polling phải dừng ngay dù device code còn hạn?
-8. Mã nào người dùng nhập và mã nào device client gửi token endpoint?
-9. Vì sao client public vẫn phải gửi `client_id` dù không có client secret?
-10. Vì sao polling phải có session/generation guard khi user Cancel?
-11. Positive jitter giúp gì và tại sao không được trừ vào khoảng chờ tối thiểu?
-12. Tại sao người dùng phê duyệt một user code do kẻ lạ gửi có thể nguy hiểm?
-13. Vì sao `JWT aud`/scope vẫn cần kiểm tra sau khi device polling thành công?
-14. Để test đúng interval, nên dùng fake clock hay chờ thời gian thật trong hàng trăm test cases?
+1. Which endpoint returns `interval`? What is its unit?
+2. When the AS omits `interval`, how many seconds does RFC 8628 mandate as default?
+3. How does `slow_down` differ from `authorization_pending` in its effect on the polling schedule?
+4. How do two consecutive `slow_down` responses affect `interval`?
+5. On a connection timeout, why must the client reduce its frequency rather than retrying immediately?
+6. How does device authorization `expires_in` differ from access token `expires_in`?
+7. When must polling stop immediately even if the device code is still unexpired?
+8. Which code does the user enter and which code does the device client send to the token endpoint?
+9. Why must a public client still send `client_id` even without a client secret?
+10. Why must polling enforce a session/generation guard when the user cancels?
+11. What does positive jitter help prevent and why must it never subtract from the minimum wait?
+12. Why can approving a `user_code` sent by a stranger be dangerous?
+13. Why must `JWT aud`/scope still be checked after device polling succeeds?
+14. To test exact intervals, should you use a fake clock or wait real wall time across hundreds of test cases?
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-- **Polling interval trong RFC 8628** điều tiết số lần device client hỏi **token endpoint** khi chờ người dùng phê duyệt.
-- **`interval` là số giây tùy chọn** trong device authorization response; **thiếu field thì dùng mặc định 5 giây**.
-- **`authorization_pending` → tiếp tục chờ**, không đổi khoảng chờ đã được tăng.
-- **`slow_down` → cộng 5 giây cho mỗi lần nhận**, áp dụng cho tất cả những lần polling tiếp theo; không reset khi pending.
-- **Connection timeout → tự giảm tần suất**, exponential backoff là cách được RFC khuyến nghị.
-- **`access_denied`, `expired_token` và các OAuth errors khác ngoài hai trạng thái tiếp tục → dừng polling**.
-- **`expires_in` là hạn của device/user codes**, không phải interval; client phải ngừng khi deadline hoặc khi user Cancel, tránh loop vô hạn.
-- **`device_code` và `user_code` có vai trò khác nhau**. Bảo vệ cả hai, tránh brute force/phishing và không làm lộ tokens vào URL/logs.
-- **Sau thành công vẫn phải xác minh access token ở RS**: JWT/opaque, issuer, audience, scope, thời hạn, quyền đối tượng và revocation theo chính sách.
-- **PKCE, client credentials, refresh token và device polling là các cơ chế khác nhau**. Không lấy kết quả polling làm bằng chứng cho mọi quyền hay người dùng cuối.
-- **Dùng state machine, scheduler có hủy, positive jitter, audit an toàn và integration tests đo timestamps** để giữ cả bảo mật lẫn khả năng chịu tải.
+- **Polling interval in RFC 8628** throttles how often the device client asks the **token endpoint** while awaiting user approval.
+- **`interval` is an optional number of seconds** in the device authorization response; **if omitted, default to 5 seconds**.
+- **`authorization_pending` → keep waiting**, without changing any already-increased wait duration.
+- **`slow_down` → add 5 seconds each time received**, applying to all subsequent polls; never reset on pending.
+- **Connection timeout → reduce frequency**, with exponential backoff recommended by the RFC.
+- **`access_denied`, `expired_token`, and OAuth errors other than the two continue states → stop polling**.
+- **`expires_in` is the lifetime of device/user codes**, not `interval`; the client must stop at deadline or user Cancel, avoiding infinite loops.
+- **`device_code` and `user_code` play distinct roles.** Protect both, prevent brute force/phishing, and never leak tokens into URLs/logs.
+- **After success, still verify the access token at the RS:** JWT/opaque, issuer, audience, scope, lifetime, object permissions, and revocation per policy.
+- **PKCE, client credentials, refresh tokens, and device polling are distinct mechanisms.** Never treat polling completion as proof of arbitrary permissions or end-user entitlement.
+- **Use a state machine, cancellable scheduler, positive jitter, safe auditing, and timestamp-measuring integration tests** to preserve both security and resilience.
 
-### Tài liệu chuẩn tham khảo
+### Reference standards
 
-- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): §§3.2–3.5 về `device_code`, `interval`, polling errors; §5 về bảo mật.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, token endpoint, access/refresh token và grant types.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): discovery và `device_authorization_endpoint` extension khi AS hỗ trợ RFC 8628.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ authorization flow, refresh tokens, giới hạn quyền và giảm replay.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền access token, `invalid_token` và `insufficient_scope`.
+- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): §§3.2–3.5 on `device_code`, `interval`, polling errors; §5 on security.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, token endpoint, access/refresh tokens, and grant types.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): discovery and `device_authorization_endpoint` extension when the AS supports RFC 8628.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting authorization flows, refresh tokens, scoping privileges, and reducing replay.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): passing access tokens, `invalid_token`, and `insufficient_scope`.
 - [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token type/issuer/audience/scope validation.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662) và [RFC 7009 — Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): trạng thái opaque token và thu hồi.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): chỉ định resource/audience khi AS hỗ trợ.
-- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449) và [RFC 8705 — OAuth 2.0 mTLS](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained tokens theo profile tương ứng.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token và phạm vi OIDC khi device grant được AS/OP hỗ trợ.
-- [Spring Security — OAuth 2.0 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): OAuth client integration và token lifecycle; device polling cần bảo đảm RFC 8628 theo phiên bản/implementation.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662) and [RFC 7009 — Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): opaque token status and revocation.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): specifying resource/audience when supported by the AS.
+- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449) and [RFC 8705 — OAuth 2.0 mTLS](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained tokens per corresponding profile.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token and OIDC scope when device grant is supported by the AS/OP.
+- [Spring Security — OAuth 2.0 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html): OAuth client integration and token lifecycle; device polling must comply with RFC 8628 per version/implementation.

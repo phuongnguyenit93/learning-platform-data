@@ -1,29 +1,29 @@
-# Lưu trữ public verification key — Bảo vệ khóa công khai dùng để xác minh chữ ký số
+# Storing public verification keys — Protecting public keys used to verify digital signatures
 
-## 1. Public verification key là gì?
+## 1. What is a public verification key?
 
-**Public verification key** là **khóa công khai được dùng để xác minh chữ ký số** tương ứng với một khóa riêng (private signing key). Một bên tạo chữ ký bằng khóa riêng, các bên khác dùng khóa công khai đúng cặp để kiểm tra chữ ký trên **chính xác dữ liệu đã được ký**.
+A **public verification key** is the **public key used to verify a digital signature** corresponding to a private signing key. One party creates a signature with the private key, and other parties use the paired public key to check the signature over the **exact signed data**.
 
-Điểm đặc biệt: **public verification key không phải bí mật**. Tuy nhiên, hệ thống cần bảo đảm khóa **đúng nguồn gốc, đúng người ký, không bị đánh tráo và còn được phép sử dụng**. Nếu kẻ tấn công thay khóa công khai trong kho xác minh bằng khóa của họ, họ có thể ký dữ liệu giả bằng private key của mình rồi khiến ứng dụng chấp nhận như dữ liệu từ người ký hợp lệ.
+Distinctive property: **a public verification key is not a secret**. However, the system must ensure the key has the **right origin, right signer, has not been substituted, and remains permitted for use**. If an attacker replaces the public key inside the verification store with their own key, they can sign forged data with their private key and trick the application into accepting it as coming from the legitimate signer.
 
-Ví dụ, nền tảng cập nhật phần mềm nhận một gói ứng dụng cùng chữ ký số của nhà phát hành. Máy khách giữ public verification key đã được xác thực và chỉ cài đặt gói khi chữ ký hợp lệ dưới **khóa nhà phát hành đã tin cậy**. Nếu máy khách tải một public key bất kỳ từ cùng nơi cung cấp gói mà không xác thực khóa, kẻ tấn công có thể thay cả gói, chữ ký và khóa để vượt qua kiểm tra.
+For example, a software update platform receives an application package along with the publisher's digital signature. The client holds an authenticated public verification key and installs the package only when the signature is valid under the **trusted publisher key**. If the client downloads an arbitrary public key from the same package source without authenticating the key, an attacker can swap the package, signature, and key together to pass verification.
 
-Trong chương **Chữ ký số** của học phần **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, lưu trữ khóa công khai là một mắt xích của vòng đời khóa: **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy**. Nội dung liên hệ mật mã bất đối xứng, chữ ký số, mô hình tin cậy, KMS/HSM, kiểm soát truy cập và kiểm toán để thiết kế hệ thống xác minh chữ ký an toàn.
+In the **Digital signatures** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, public key storage is a link in the key lifecycle: **generation, provisioning, storage, usage, rotation, revocation, and destruction**. This content connects asymmetric cryptography, digital signatures, trust models, KMS/HSM, access control, and auditing to design a secure signature verification system.
 
-> **Nguyên tắc:** Có thể công bố public key rộng rãi, nhưng không được tin một public key chỉ vì nó đọc được, có định dạng hợp lệ hoặc đi kèm một chữ ký xác minh thành công. Phải có **căn cứ tin cậy độc lập** liên kết khóa đó với danh tính và mục đích của người ký.
+> **Principle:** Public keys can be shared broadly, yet you must never trust a public key merely because it is readable, validly formatted, or accompanies a signature that verifies successfully. There must be an **independent trust basis** linking that key to the signer's identity and purpose.
 
-## 2. Phân biệt khóa xác minh, khóa ký và các khóa khác
+## 2. Distinguishing verification keys, signing keys, and other keys
 
-| Thành phần | Vai trò | Yêu cầu bảo mật chính |
+| Component | Role | Primary security requirement |
 | --- | --- | --- |
-| **Private signing key** | Tạo chữ ký số | Bí mật tuyệt đối, giới hạn quyền Sign, bảo vệ trong KMS/HSM khi phù hợp |
-| **Public verification key** | Kiểm tra chữ ký được tạo bởi private key tương ứng | Không cần bí mật; cần bảo đảm tính toàn vẹn, tính xác thực, liên kết danh tính và trạng thái tin cậy |
-| **Public encryption key** | Mã hóa/đóng gói bí mật cho người nhận trong sơ đồ được hỗ trợ | Phải xác thực đúng người nhận, nhưng công dụng khác khóa xác minh chữ ký |
-| **DEK** | Mã hóa dữ liệu bằng thuật toán đối xứng, ví dụ AES-GCM | Phải bí mật; thường được wrap khi lưu trữ |
-| **KEK** | Bảo vệ hoặc wrap các khóa khác | Kiểm soát quyền Wrap/Unwrap, có thể quản lý qua KMS/HSM |
-| **MAC key** | Tạo/kiểm tra mã xác thực thông điệp như HMAC | Bí mật chung giữa các bên được phép; không có đặc tính xác minh công khai như chữ ký số |
+| **Private signing key** | Generates digital signatures | Strict secrecy, restrict `Sign` rights, protect in KMS/HSM when appropriate |
+| **Public verification key** | Checks signatures created by corresponding private key | Need not be secret; requires integrity, authenticity, identity binding, and trust status |
+| **Public encryption key** | Encrypts/encapsulates secrets for recipient in supported schemes | Must authenticate recipient, yet serves a different role from signature verification keys |
+| **DEK** | Encrypts data using symmetric algorithms, e.g., AES-GCM | Must stay secret; typically wrapped at rest |
+| **KEK** | Protects or wraps other keys | Control `Wrap`/`Unwrap` permissions, manageable via KMS/HSM |
+| **MAC key** | Creates/verifies message authentication codes like HMAC | Shared secret among authorized parties; lacks public-verifiability properties of digital signatures |
 
-Khi dùng chữ ký số, phép kiểm tra khái niệm là:
+When using digital signatures, the conceptual check is:
 
 ~~~text
 signature = Sign(privateSigningKey, messageBytes, signingParameters)
@@ -36,176 +36,176 @@ valid = Verify(
 )
 ~~~
 
-Kết quả **valid = true** chỉ có giá trị nghiệp vụ khi **trustedPublicVerificationKey** đã được liên kết với đúng người ký và được cho phép với loại thông điệp đó. Một chữ ký hợp lệ dưới khóa công khai bất kỳ **không chứng minh** người ký đúng danh tính.
+A result of **`valid = true`** has business value only when **`trustedPublicVerificationKey`** is bound to the right signer and permitted for that message type. A valid signature under an arbitrary public key **does not prove** the signer's true identity.
 
-Không gọi chữ ký số là “mã hóa bằng private key”: chữ ký và mã hóa là các primitive khác nhau, có thuật toán, định dạng và mục tiêu bảo mật riêng. Public verification key được dùng cho **Verify**, không dùng để giải mã dữ liệu bí mật.
+Never call digital signatures "encrypting with the private key": signing and encryption are distinct primitives with separate algorithms, formats, and security goals. A public verification key is used for **`Verify`**, never to decrypt confidential data.
 
-## 3. Mục tiêu bảo mật khi lưu public verification key
+## 3. Security objectives when storing public verification keys
 
-### 3.1. Tính xác thực (authenticity)
+### 3.1. Authenticity
 
-Hệ thống phải biết **khóa thuộc về ai**, tổ chức hay ứng dụng nào được quyền tạo chữ ký, và khóa đó được cấp phát qua quy trình tin cậy nào.
+The system must know **whom the key belongs to**, which organization or application is authorized to generate signatures, and through which trusted workflow the key was provisioned.
 
-Ví dụ, khóa xác minh chữ ký của dịch vụ A cần gắn với danh tính **service-A/production** thay vì chỉ ghi “RSA public key”. Nếu chỉ gắn một khóa tùy ý với tên A, mọi kết quả Verify về sau đều có thể bị hiểu sai.
+For example, service A's verification key should bind to **`service-A/production`** rather than merely `"RSA public key"`. Binding an arbitrary key to name A makes every subsequent `Verify` result misleading.
 
-### 3.2. Tính toàn vẹn (integrity)
+### 3.2. Integrity
 
-Các byte của khóa, định danh khóa và metadata quan trọng không được thay đổi trái phép. Cần bảo vệ cả:
+Key bytes, key identifiers, and critical metadata must not be modified illegitimately. Protect all of:
 
-- Vật liệu public key và định dạng của nó;
-- **Key ID (kid), phiên bản, thuật toán, mục đích (Verify), danh tính người ký**;
-- Thông tin hiệu lực, thu hồi, chính sách chấp nhận và đường dẫn tới nguồn cung cấp khóa.
+- The public key material and its encoding format;
+- **Key ID (`kid`), version, algorithm, purpose (`Verify`), signer identity**;
+- Validity info, revocation status, acceptance policies, and the path to the key provisioning source.
 
-Đây là lý do public key tuy không bí mật nhưng **không nên cho mọi tài khoản sửa** trong cơ sở dữ liệu, kho cấu hình hoặc key registry.
+This is why public keys, though non-secret, **must not be writable by arbitrary accounts** in databases, config stores, or key registries.
 
-### 3.3. Tính sẵn sàng và khả năng xác minh lại
+### 3.3. Availability and re-verifiability
 
-Hệ thống cần truy xuất được đúng khóa công khai khi kiểm tra chữ ký hiện tại và trong các tình huống nghiệp vụ cần **xác minh chữ ký lịch sử**. Mất khóa công khai, certificate chain hoặc metadata phiên bản có thể khiến dữ liệu đã ký khó được xác minh, dù chữ ký và tài liệu vẫn tồn tại.
+The system must be able to retrieve the exact public key when checking current signatures and in business scenarios requiring **historical signature verification**. Losing public keys, certificate chains, or version metadata can make signed data hard to verify even though the signature and document still exist.
 
-Tùy chính sách, cần duy trì bản sao khóa công khai, chứng chỉ, chuỗi tin cậy, trạng thái thu hồi và bằng chứng thời gian cho các giao dịch cần lưu trữ lâu dài.
+Depending on policy, retain copies of public keys, certificates, trust chains, revocation statuses, and time evidence for transactions requiring long-term archival.
 
-### 3.4. Kiểm soát quyền và truy vết
+### 3.4. Access control and auditability
 
-Nên tách quyền **đọc khóa để Verify** khỏi quyền **đăng ký, thay thế, đánh dấu tin cậy, thu hồi hoặc xóa khóa**. Ghi nhận ai thay đổi ánh xạ danh tính–khóa và thời điểm thay đổi; đây thường là sự kiện rủi ro cao hơn một lần đọc public key.
+Separate permission to **read keys for `Verify`** from permission to **register, replace, mark trusted, revoke, or delete keys**. Log who changed key–identity mappings and when; that is typically a higher-risk event than reading a public key.
 
-Khóa công khai không đòi hỏi bảo mật nội dung như private key, nhưng thông tin về tenant, tổ chức, quan hệ đối tác hoặc sơ đồ hạ tầng đi cùng metadata vẫn có thể cần phân quyền xem theo chính sách.
+Public keys do not require content secrecy like private keys, yet information about tenants, organizations, partner relationships, or infrastructure topology accompanying metadata may still require read access controls per policy.
 
-## 4. Nguồn tin cậy quyết định cách lưu khóa
+## 4. Trust origins determine how keys are stored
 
-“Lưu khóa công khai” không chỉ là ghi một file PEM. Cần làm rõ **vì sao file đó được tin**.
+"Storing a public key" is more than writing a PEM file. You must clarify **why that file is trusted**.
 
-| Mô hình tin cậy | Khóa được lấy từ đâu? | Điều phải xác thực |
+| Trust model | Where does the key come from? | What must be authenticated? |
 | --- | --- | --- |
-| **Provisioning trực tiếp** | Khóa được quản trị viên hoặc pipeline đáng tin cậy đưa vào cấu hình | Quy trình phê duyệt, dấu vân tay/fingerprint, nguồn cấp, quyền sửa và lịch sử phiên bản |
-| **Key pinning** | Ứng dụng lưu fingerprint hoặc public key đã xác minh từ trước | Tham chiếu pin đến từ nguồn tin cậy độc lập; có kế hoạch thay pin khi xoay vòng |
-| **PKI / X.509** | Chứng chỉ chứa public key, có thể đi kèm chuỗi CA | Trust anchor, chữ ký chuỗi, danh tính, Key Usage, thời hạn và trạng thái thu hồi theo chính sách |
-| **JWKS được quản lý** | Tập JSON Web Key công bố bởi nhà phát hành token | Endpoint và issuer được cấu hình tin cậy, TLS, key ID, thuật toán, vòng đời và quyền thay đổi JWKS |
-| **Trust anchor phần cứng** | Public key hoặc hash khóa được ghi vào phần cứng / vùng boot đáng tin cậy | Chuỗi khởi động tin cậy, cơ chế cập nhật khóa và chống rollback theo kiến trúc thiết bị |
+| **Direct provisioning** | Key placed in configuration by administrators or a trusted pipeline | Approval process, fingerprint, provisioning source, edit rights, and version history |
+| **Key pinning** | App stores a pre-verified fingerprint or public key | Pin reference comes from an independent trusted source; plan pin updates on rotation |
+| **PKI / X.509** | Certificate containing public key, possibly with CA chain | Trust anchor, chain signatures, identity, Key Usage, expiration, and revocation status per policy |
+| **Managed JWKS** | JSON Web Key Set published by token issuer | Configured trusted endpoint and issuer, TLS, key ID, algorithm, lifecycle, and JWKS edit rights |
+| **Hardware trust anchor** | Public key or key hash burned into hardware / trusted boot region | Trusted boot chain, key update mechanism, and anti-rollback per device architecture |
 
-**Không có mô hình nào an toàn chỉ vì định dạng đẹp hoặc đường dẫn có chữ “trusted”.** Cần quản lý nguồn gốc khóa ở lúc **đăng ký ban đầu (bootstrap trust)** và mỗi lần cập nhật.
+**No model is secure merely because the format looks clean or the path contains the word `"trusted"`.** Govern key origin at **initial registration (bootstrap trust)** and on every update.
 
-### 4.1. Lưu khóa trực tiếp trong cấu hình hoặc cơ sở dữ liệu
+### 4.1. Storing keys directly in configuration or databases
 
-Phương án này thường phù hợp khi số người ký ít và quan hệ tin cậy ổn định, ví dụ một ứng dụng Java chỉ nhận file ký bởi một nhà cung cấp đã biết.
+This approach usually fits when there are few signers and trust relationships are stable—e.g., a Java app accepting files signed only by one known provider.
 
-Cần có bước **xác minh out-of-band** (qua kênh độc lập đáng tin cậy) hoặc quy trình phát hành được phê duyệt trước khi lưu khóa. Sau khi đăng ký, lưu kèm danh tính người ký, key ID, phiên bản, thuật toán được phép, mục đích sử dụng và fingerprint.
+Require an **out-of-band verification step** (via an independent trusted channel) or an approved issuance workflow before saving the key. Upon registration, store signer identity, key ID, version, permitted algorithm, usage purpose, and fingerprint alongside it.
 
-Kho lưu trữ phải có quyền ghi hạn chế, lịch sử thay đổi, sao lưu và khả năng phát hiện sửa trái phép. Đặt public key trong Git có thể phù hợp khi repository, quy trình review và pipeline triển khai được bảo vệ; **chỉ commit vào Git không tự chứng minh khóa đúng chủ thể**.
+The repository must have restricted write rights, change history, backups, and unauthorized-modification detection. Keeping public keys in Git can be appropriate when the repository, review workflow, and deployment pipeline are protected; **merely committing to Git does not prove the key belongs to the right subject**.
 
-### 4.2. Lưu chứng chỉ X.509 và chuỗi tin cậy
+### 4.2. Storing X.509 certificates and trust chains
 
-Trong PKI, một **chứng chỉ X.509** chứa public key cùng thông tin danh tính, hiệu lực, mục đích sử dụng và chữ ký CA. Ứng dụng cần xác minh chứng chỉ theo **trust anchor** tin cậy và các chính sách áp dụng.
+In PKI, an **X.509 certificate** holds a public key along with identity info, validity period, intended usage, and a CA signature. Applications must validate certificates against a trusted **trust anchor** and applicable policies.
 
-Các bước thường gồm:
+Typical steps include:
 
-1. Khởi tạo **truststore** chứa root CA hoặc trust anchor được phê duyệt, được phân phối và cập nhật an toàn.
-2. Kiểm tra chứng chỉ liên quan và chữ ký trong chuỗi CA, độ dài/thuật toán được phép, ràng buộc CA, hiệu lực và đường đi tin cậy.
-3. Ràng buộc **danh tính người ký** với subject/SAN hoặc identifier theo mô hình chứng chỉ ứng dụng; không mặc định chỉ có chứng chỉ hợp lệ là có quyền ký mọi loại tài liệu.
-4. Kiểm tra **Key Usage** thích hợp (ví dụ digitalSignature) và **Extended Key Usage** nếu ứng dụng/chính sách yêu cầu.
-5. Xử lý **CRL/OCSP** hoặc bằng chứng thu hồi theo chính sách và mô hình online/offline; không coi “chữ ký chứng chỉ CA hợp lệ” là đủ trong mọi trường hợp.
+1. Initialize a **truststore** holding approved root CAs or trust anchors, distributed and updated securely.
+2. Validate relevant certificates and signatures along the CA chain, allowed key lengths/algorithms, CA constraints, validity period, and trust path.
+3. Bind **signer identity** to subject/SAN or identifier per application certificate model; never assume a valid certificate grants authority to sign every document type.
+4. Check appropriate **Key Usage** (e.g., `digitalSignature`) and **Extended Key Usage** if required by application/policy.
+5. Handle **CRL/OCSP** or revocation evidence per policy and online/offline model; never treat "valid CA certificate signature" as sufficient in all cases.
 
-**Chứng chỉ tự ký** (self-signed) không tự trở thành đáng tin. Độ tin cậy đến từ việc trust anchor được chấp nhận theo quy trình phù hợp.
+**Self-signed certificates** do not become trustworthy on their own. Trust comes from accepting the trust anchor through an appropriate process.
 
-### 4.3. Công bố khóa qua JWKS
+### 4.3. Publishing keys via JWKS
 
-Trong hệ thống OAuth/OIDC hoặc JWT có chữ ký, nhà phát hành (issuer) có thể công bố public verification key qua **JWKS (JSON Web Key Set)**. Ứng dụng xác minh có thể tải JWKS từ một endpoint **đã cấu hình tin cậy** và giữ cache.
+In OAuth/OIDC or signed JWT systems, an issuer may publish public verification keys via **JWKS (JSON Web Key Set)**. Verifying apps can fetch JWKS from a **configured trusted endpoint** and maintain a cache.
 
-Việc chỉ tìm thấy **kid** trong một JWKS không đủ để chấp nhận chữ ký. Phải xác định **đúng issuer**, chính sách thuật toán, đúng key type và phạm vi token, rồi kiểm tra các claim nghiệp vụ liên quan.
+Merely finding a **`kid`** inside a JWKS is insufficient to accept a signature. You must determine the **right issuer**, algorithm policy, matching key type, and token scope, then validate relevant business claims.
 
-Không tự động truy cập URL do một token chưa xác thực cung cấp trong các trường như **jku** hoặc **x5u**. Đây có thể là đường dẫn do kẻ tấn công kiểm soát, dẫn đến **key substitution**, SSRF hoặc nhầm miền tin cậy.
+Never automatically fetch URLs supplied by an unauthenticated token in fields like **`jku`** or **`x5u`**. Those can be attacker-controlled paths leading to **key substitution**, SSRF, or trust-domain confusion.
 
-## 5. Các định dạng và metadata cần lưu
+## 5. Formats and metadata to store
 
-### 5.1. SPKI/DER, PEM, chứng chỉ và JWK khác nhau thế nào?
+### 5.1. How do SPKI/DER, PEM, certificates, and JWK differ?
 
-| Định dạng | Nội dung điển hình | Khi nào dùng? |
+| Format | Typical contents | When to use? |
 | --- | --- | --- |
-| **SubjectPublicKeyInfo (SPKI) ở DER** | Cấu trúc ASN.1 mã hóa thuật toán và public key | Lưu/trao đổi public key, phù hợp với **X509EncodedKeySpec** trong Java |
-| **PEM PUBLIC KEY** | SPKI/DER được Base64 và bọc bằng dòng BEGIN/END PUBLIC KEY | File cấu hình hoặc trao đổi public key dạng văn bản |
-| **X.509 certificate (DER/PEM)** | Chứng chỉ chứa SPKI, danh tính và chữ ký CA | Mô hình PKI, xác thực chuỗi chứng chỉ và chính sách danh tính |
-| **JWK / JWKS** | Biểu diễn public key bằng JSON theo kiểu RSA, EC hoặc OKP; JWKS là tập các JWK | API, token có chữ ký, tích hợp OAuth/OIDC |
-| **Fingerprint (SHA-256 của SPKI/DER)** | Giá trị băm cố định của byte SPKI đã được xác thực | Pinning/đối chiếu đúng khóa, hỗ trợ quản trị và phát hiện thay thế |
+| **SubjectPublicKeyInfo (SPKI) in DER** | ASN.1 structure encoding algorithm and public key | Storing/exchanging public keys; matches **`X509EncodedKeySpec`** in Java |
+| **PEM PUBLIC KEY** | Base64-encoded SPKI/DER wrapped in BEGIN/END PUBLIC KEY lines | Config files or text-based public key exchange |
+| **X.509 certificate (DER/PEM)** | Certificate holding SPKI, identity, and CA signature | PKI models, certificate chain validation, and identity policies |
+| **JWK / JWKS** | JSON representation of public key in RSA, EC, or OKP form; JWKS is a set of JWKs | APIs, signed tokens, OAuth/OIDC integrations |
+| **Fingerprint (SHA-256 of SPKI/DER)** | Fixed hash of authenticated SPKI bytes | Pinning/matching exact keys, governance, and substitution detection |
 
-Đặc biệt, **X509EncodedKeySpec không nhận nguyên một chứng chỉ X.509**. Tên lớp “X509” dễ gây nhầm: dữ liệu nó nhận là **SPKI public key encoding**; khi có chứng chỉ, cần parse/kiểm tra chứng chỉ trước rồi trích public key.
+Specifically, **`X509EncodedKeySpec` does not accept a full X.509 certificate**. The class name `"X509"` is misleading: the data it expects is **SPKI public key encoding**; when given a certificate, parse/validate the certificate first and then extract the public key.
 
-Ví dụ cấu trúc PEM chứa public key (chỉ là mẫu định dạng, không phải khóa hợp lệ):
+Example PEM structure for a public key (format template only, not a valid key):
 
 ~~~text
 -----BEGIN PUBLIC KEY-----
-<Base64 của SubjectPublicKeyInfo DER>
+<Base64 of SubjectPublicKeyInfo DER>
 -----END PUBLIC KEY-----
 ~~~
 
-Với RSA JWK, khóa công khai thường gồm **kty = RSA**, **n** (modulus) và **e** (public exponent). Với EC JWK là **kty = EC**, **crv**, **x**, **y**; với Ed25519 thường là **kty = OKP**, **crv = Ed25519**, **x**. **Không được vô tình công bố các thành phần private key** như **d** hoặc các tham số private RSA trong JWKS.
+For an RSA JWK, the public key typically contains **`kty = RSA`**, **`n`** (modulus), and **`e`** (public exponent). For EC JWK, **`kty = EC`**, **`crv`**, **`x`**, **`y`**; for Ed25519, typically **`kty = OKP`**, **`crv = Ed25519`**, **`x`**. **Never accidentally publish private key components** such as **`d`** or RSA private parameters in JWKS.
 
-Các trường metadata như **alg**, **use**, **key_ops**, **kid**, **x5c** có thể có trong JWK. Chúng giúp biểu diễn ý định sử dụng, nhưng việc xuất hiện trong JSON **không tự cấp quyền tin cậy** cho khóa. Nếu dùng **x5c**, cần kiểm tra chứng chỉ và bảo đảm public key trong chứng chỉ khớp với vật liệu JWK.
+Metadata fields like **`alg`**, **`use`**, **`key_ops`**, **`kid`**, **`x5c`** may appear in a JWK. They express intended usage, yet their presence in JSON **does not grant trust** to the key. If using **`x5c`**, validate the certificate and confirm its public key matches the JWK material.
 
-### 5.2. Metadata tối thiểu cho một key registry
+### 5.2. Minimum metadata for a key registry
 
-Một bản ghi khóa xác minh có thể chứa:
+A verification key record may contain:
 
-| Trường | Ví dụ | Tại sao cần? |
+| Field | Example | Why needed? |
 | --- | --- | --- |
-| **keyId / kid** | signer-prod-2026-02 | Chọn đúng khóa trong tập khóa, đặc biệt khi xoay vòng |
-| **owner / signerId** | service-invoice-prod | Ràng buộc khóa với chủ thể được phép ký |
-| **purpose** | verify-invoice | Ngăn khóa của mục đích khác được chấp nhận |
-| **algorithm / parameters** | RSASSA-PSS, SHA-256, MGF1 SHA-256, salt 32 | Không tự lấy thuật toán từ payload chưa tin cậy |
-| **publicKeyEncoding** | SPKI DER / PEM / JWK | Parse và kiểm tra theo đúng định dạng |
-| **fingerprint** | SHA-256(SPKI DER) | Kiểm tra tính nhất quán và quản lý thay đổi |
-| **trustSource** | PKI chain / pinned config / trusted JWKS issuer | Chứng minh nguồn gốc của khóa |
-| **activatedAt, retiredAt, status** | active / verify-only / revoked | Quản lý thời điểm cho phép ký mới hoặc chỉ xác minh cũ |
-| **policyVersion / audit references** | policy-v4 | Truy vết quyết định cấp phát, thay quyền và thu hồi |
+| **keyId / kid** | `signer-prod-2026-02` | Picks the right key within a key set, especially during rotation |
+| **owner / signerId** | `service-invoice-prod` | Binds key to entity permitted to sign |
+| **purpose** | `verify-invoice` | Prevents keys from other purposes from being accepted |
+| **algorithm / parameters** | RSASSA-PSS, SHA-256, MGF1 SHA-256, salt 32 | Avoids taking algorithm from untrusted payloads |
+| **publicKeyEncoding** | SPKI DER / PEM / JWK | Parses and validates in the exact format |
+| **fingerprint** | SHA-256(SPKI DER) | Consistency verification and change governance |
+| **trustSource** | PKI chain / pinned config / trusted JWKS issuer | Proves origin of the key |
+| **activatedAt, retiredAt, status** | active / verify-only / revoked | Governs when new signing vs. historical-only verification applies |
+| **policyVersion / audit references** | `policy-v4` | Traces provisioning, permission changes, and revocation decisions |
 
-**Key ID không phải bí mật và không phải bằng chứng tin cậy.** Hai hệ thống hoặc hai issuer có thể sử dụng cùng một **kid**. Không nên dùng mỗi kid để tìm khóa trong một kho toàn cục rồi bỏ qua owner, issuer, tenant và mục đích.
+**Key IDs are neither secrets nor proof of trust.** Two systems or two issuers can use the same **`kid`**. Never look up keys in a global store by `kid` alone while ignoring owner, issuer, tenant, and purpose.
 
-### 5.3. Nên lưu bao nhiêu bản sao?
+### 5.3. How many copies should be stored?
 
-Vì public verification key không bí mật, việc sao lưu hoặc phân phối nhiều bản sao **có thể hỗ trợ sẵn sàng**. Nhưng bản sao vẫn cần bảo vệ tính toàn vẹn và xác thực nguồn: một cache bị thay khóa cũng nguy hiểm như kho dữ liệu gốc bị sửa.
+Because public verification keys are not secret, replicating or caching multiple copies **can support availability**. Yet copies still require integrity protection and source authentication: a tampered cache is just as dangerous as a modified primary store.
 
-Đối với chữ ký cần kiểm tra nhiều năm sau, có thể cần giữ **khóa công khai cũ, chứng chỉ, chuỗi xác minh, bằng chứng thời gian và trạng thái thu hồi tại thời điểm ký** theo chính sách lưu trữ dài hạn, thay vì chỉ lưu key “đang active”.
+For signatures needing verification years later, you may need to retain **old public keys, certificates, validation chains, time evidence, and revocation status at signing time** per long-term retention policy, rather than storing only `"currently active"` keys.
 
-## 6. Kiến trúc lưu trữ và xác minh an toàn
+## 6. Secure storage and verification architecture
 
 ~~~mermaid
 flowchart TD
-    SRC["Nguồn cấp khóa đáng tin cậy<br/>PKI / quản trị / JWKS của issuer"]
-    REG["Kho public verification key<br/>keyId + signer + thuật toán + trạng thái"]
-    AUD["Audit log<br/>cấp phát, sửa, thu hồi, truy xuất"]
-    MSG["Thông điệp + chữ ký + keyId"]
-    VER["Dịch vụ xác minh Java"]
-    POLICY["Chính sách tin cậy<br/>issuer, tenant, purpose, version"]
-    DEC{"Verify hợp lệ<br/>và người ký được phép?"}
-    OK["Chấp nhận và xử lý nghiệp vụ"]
-    REJ["Từ chối, ghi nhận lý do phù hợp"]
-    SRC -->|"Đăng ký / cập nhật đã xác thực"| REG
-    REG -->|"Thay đổi có kiểm soát"| AUD
+    SRC["Trusted key provisioning source<br/>PKI / admin / issuer JWKS"]
+    REG["Public verification key store<br/>keyId + signer + algorithm + status"]
+    AUD["Audit log<br/>provision, edit, revoke, access"]
+    MSG["Message + signature + keyId"]
+    VER["Java verification service"]
+    POLICY["Trust policy<br/>issuer, tenant, purpose, version"]
+    DEC{"Verify valid<br/>and signer authorized?"}
+    OK["Accept and process business logic"]
+    REJ["Reject, log appropriate reason"]
+    SRC -->|"Authenticated registration / update"| REG
+    REG -->|"Controlled changes"| AUD
     MSG --> VER
     REG --> VER
     POLICY --> VER
     VER --> DEC
-    DEC -->|"Có"| OK
-    DEC -->|"Không"| REJ
+    DEC -->|"Yes"| OK
+    DEC -->|"No"| REJ
 ~~~
 
-Luồng an toàn nên diễn ra như sau:
+The secure flow should proceed as follows:
 
-1. **Bootstrap trust:** Quản trị viên, pipeline được kiểm soát hoặc dịch vụ PKI xác thực nguồn public verification key trước khi đưa vào kho.
-2. **Bảo vệ đăng ký khóa:** Chỉ vai trò được phép mới có thể tạo/thay/tháo khóa và thay trạng thái tin cậy; thao tác quan trọng nên có kiểm toán, phê duyệt và lịch sử phiên bản.
-3. **Chọn đúng khóa:** Từ đối tượng và ngữ cảnh đã xác thực, xác định tập khóa được phép. Key ID từ thông điệp chỉ là **gợi ý chọn trong tập này**.
-4. **Ràng buộc thuật toán:** Xác minh bằng thuật toán và tham số được cấu hình an toàn cho khóa; không tin tùy ý vào giá trị **alg** do bên gửi cung cấp.
-5. **Xác minh chữ ký:** Kiểm tra chữ ký trên **đúng byte** mà giao thức quy định, không tự sửa nội dung sau khi ký hay áp dụng canonicalization khác người gửi.
-6. **Kiểm tra quyền nghiệp vụ:** Chữ ký đúng chỉ chứng minh một khóa trong tập tin cậy đã ký; vẫn phải kiểm tra người ký có quyền phát hành loại lệnh/tài liệu đó hay không.
-7. **Lưu vết:** Ghi fingerprint/keyId/owner, thời điểm, quyết định và chính sách; hạn chế ghi nội dung nhạy cảm trong log.
+1. **Bootstrap trust:** Administrators, a controlled pipeline, or a PKI service authenticate the public verification key source before adding it to the store.
+2. **Protect key registration:** Only authorized roles can create/swap/remove keys and alter trust status; critical operations require auditing, approval, and version history.
+3. **Select right key:** From the authenticated object and context, narrow down the allowed key set. The message's key ID is only a **hint to select within this set**.
+4. **Bind algorithm:** Verify using the securely configured algorithm and parameters for the key; never blindly trust sender-supplied **`alg`** values.
+5. **Verify signature:** Check the signature over the **exact bytes** prescribed by the protocol, without altering content after signing or applying different canonicalization from the sender.
+6. **Check business authorization:** A valid signature only proves a key in the trusted set signed it; still check whether the signer is authorized to issue that command/document type.
+7. **Audit:** Record fingerprint/`keyId`/owner, timestamp, decision, and policy; avoid logging sensitive content.
 
-Hệ thống có thể dùng **KMS/HSM** để lưu và sử dụng private signing key, trong khi public verification key nằm ở kho cấu hình hoặc registry có kiểm soát. **Không bắt buộc phải cất public key vào HSM chỉ để giữ bí mật**. Giá trị chính của HSM nằm ở bảo vệ private key và thao tác Sign; một số hệ thống cũng cung cấp Verify qua HSM, nhưng vẫn phải giải quyết vấn đề nguồn tin cậy của public key.
+A system may use **KMS/HSM** to store and operate the private signing key while keeping public verification keys in a controlled configuration store or registry. **Storing public keys in an HSM for secrecy is unnecessary.** An HSM's primary value lies in protecting private keys and `Sign` operations; some systems also expose `Verify` via HSM, yet you still must solve the public key's trust origin.
 
-## 7. Thực hành Java: lưu SPKI public key và xác minh RSA-PSS
+## 7. Java practice: storing SPKI public keys and verifying RSA-PSS
 
-Ví dụ sau minh họa cách ứng dụng Java:
+The example below illustrates how a Java application:
 
-- Đọc public verification key **SPKI/DER** đã được cấp phát qua kênh tin cậy.
-- Đối chiếu **SHA-256 fingerprint** với giá trị kỳ vọng được bảo vệ độc lập.
-- Parse khóa RSA và xác minh chữ ký **RSASSA-PSS/SHA-256**, với tham số PSS cố định theo chính sách.
+- Reads an **SPKI/DER** public verification key provisioned via a trusted channel.
+- Compares its **SHA-256 fingerprint** against an independently protected expected value.
+- Parses the RSA key and verifies an **RSASSA-PSS/SHA-256** signature with policy-fixed PSS parameters.
 
 ~~~java
 import java.nio.file.Files;
@@ -225,7 +225,7 @@ public final class TrustedSignatureVerifier {
                     "SHA-256",
                     "MGF1",
                     MGF1ParameterSpec.SHA256,
-                    32, // Salt length 32 byte.
+                    32, // Salt length 32 bytes.
                     1   // Trailer field.
             );
 
@@ -252,8 +252,8 @@ public final class TrustedSignatureVerifier {
             throw new SecurityException("Public key fingerprint mismatch");
         }
 
-        // X509EncodedKeySpec nhận SubjectPublicKeyInfo DER,
-        // không nhận một chứng chỉ X.509 đầy đủ.
+        // X509EncodedKeySpec expects SubjectPublicKeyInfo DER,
+        // not a full X.509 certificate.
         X509EncodedKeySpec keySpec = new X509EncodedKeySpec(spkiDer);
         return KeyFactory.getInstance("RSA").generatePublic(keySpec);
     }
@@ -272,181 +272,181 @@ public final class TrustedSignatureVerifier {
 }
 ~~~
 
-Ví dụ sử dụng **theo luồng khái niệm**:
+Conceptual usage flow:
 
 ~~~text
-expectedFingerprint = đọc từ cấu hình triển khai đã được xác thực
+expectedFingerprint = read from authenticated deployment config
 trustedKey = loadPinnedRsaPublicKey(
-    đường dẫn SPKI DER,
+    path to SPKI DER,
     expectedFingerprint
 )
 
-message = đúng byte payload mà giao thức quy định
-signatureBytes = chữ ký đã giải mã từ định dạng truyền tải
+message = exact payload bytes specified by protocol
+signatureBytes = signature decoded from transport format
 
 if verifyRsaPss(trustedKey, message, signatureBytes)
-   và signer có quyền thực hiện hành động này
-   và version/keyId/status hợp lệ:
-    xử lý thông điệp
+   and signer is authorized to perform this action
+   and version/keyId/status are valid:
+    process message
 else:
-    từ chối
+    reject
 ~~~
 
-**Ý nghĩa của bước fingerprint:** Nếu kẻ tấn công chỉ thay **file SPKI DER** nhưng không thay được **expectedFingerprint** được cấp phát độc lập, hệ thống phát hiện sai lệch. Nếu cả file lẫn fingerprint nằm trong cùng một kho không được bảo vệ và kẻ tấn công sửa được cả hai, phép so sánh **không mang lại căn cứ tin cậy**. Việc xác minh danh tính người ký vẫn phải xuất phát từ quy trình provisioning hoặc PKI đúng.
+**Significance of the fingerprint check:** If an attacker modifies only the **SPKI DER file** without being able to alter the independently provisioned **`expectedFingerprint`**, the system catches the discrepancy. If both the file and fingerprint sit in the same unprotected store and an attacker can modify both, the comparison **provides no basis for trust**. Signer identity verification still must originate from proper provisioning or PKI.
 
-**Lưu ý triển khai:**
+**Implementation notes:**
 
-- Đây là ví dụ xác minh khóa **RSA** được cấu hình cho **RSASSA-PSS/SHA-256**; với ECDSA hoặc Ed25519 phải dùng API, định dạng và chính sách khác phù hợp.
-- Tham số PSS, thuật toán và độ dài khóa cần phù hợp với cặp khóa thực tế, thư viện và giao thức của hai bên. Chỉ đặt một thuật toán là chưa đủ nếu hệ thống không có chính sách chấp nhận người ký.
-- Không cấp public key dựa vào dữ liệu **đi kèm chữ ký** mà chưa xác thực nguồn. Tránh tải khóa mới theo URL do message chưa đáng tin cậy tự chỉ định.
-- Đối với chứng chỉ X.509, phải **xác minh chuỗi chứng chỉ và ràng buộc danh tính** bằng PKI trước khi trích public key. Đọc **certificate.getPublicKey()** từ một chứng chỉ tự cung cấp **không tự làm khóa trở nên tin cậy**.
-- Với dữ liệu JSON/XML, hai bên phải thống nhất canonicalization hoặc xác minh đúng **raw bytes** theo giao thức; chữ ký đúng có thể thất bại nếu bên nhận tự thay đổi biểu diễn.
+- This example verifies an **RSA** key configured for **RSASSA-PSS/SHA-256**; ECDSA or Ed25519 require their respective appropriate APIs, formats, and policies.
+- PSS parameters, algorithm, and key length must match the actual key pair, library, and agreed protocol. Setting an algorithm alone is insufficient without a signer-acceptance policy.
+- Never load a public key from data **accompanying the signature** without authenticating its source. Avoid fetching new keys from URLs specified by untrusted messages.
+- For X.509 certificates, **validate the certificate chain and identity binding** via PKI before extracting the public key. Calling **`certificate.getPublicKey()`** on a self-supplied certificate **does not make the key trustworthy**.
+- For JSON/XML data, both sides must agree on canonicalization or verify exact **raw bytes** per protocol; valid signatures fail if the recipient alters the representation.
 
-### 7.1. Chọn kho public key trong Java
+### 7.1. Choosing a public key store in Java
 
-| Cách lưu | Ưu điểm | Điều cần kiểm soát |
+| Storage option | Advantages | Controls needed |
 | --- | --- | --- |
-| File SPKI PEM/DER trong cấu hình ứng dụng | Đơn giản, dễ triển khai với ít người ký | Quyền sửa file, checksum/fingerprint tin cậy, release và rotation |
-| Java truststore (PKCS#12 hoặc JKS) | Phù hợp các trust anchor/chứng chỉ cần quản lý trong hệ sinh thái Java | Quyền sửa kho, phân phối trust anchor, cập nhật chứng chỉ và kiểm tra PKI |
-| Key registry qua database | Quản lý nhiều signer, key ID/version, audit tập trung | Quyền ghi, trạng thái, tenant isolation, bảo vệ trước sửa bản ghi hoặc rollback |
-| JWKS cache | Thuận tiện để xác minh JWT/OIDC nhiều key và xoay vòng | Issuer/endpoint cố định, refresh, TTL, xử lý key không tìm thấy và chống key confusion |
+| SPKI PEM/DER files in app config | Simple, easy to deploy with few signers | File write rights, trusted checksum/fingerprint, release and rotation |
+| Java truststore (PKCS#12 or JKS) | Suits trust anchors/certificates managed in Java ecosystem | Store write rights, trust anchor distribution, certificate updates, and PKI checks |
+| Key registry via database | Manages many signers, key IDs/versions, centralized audit | Write rights, state, tenant isolation, protection against record edits or rollback |
+| JWKS cache | Convenient for verifying multi-key JWT/OIDC with rotation | Fixed issuer/endpoint, refresh, TTL, unknown-key handling, and anti-key-confusion |
 
-Không nên mặc định truststore chứa chứng chỉ public key đồng nghĩa private key cũng nằm ở đó. **Truststore** chủ yếu lưu các thành phần tin cậy cho Verify; **keystore** có thể chứa private key phục vụ Sign và cần mức bảo vệ bí mật cao hơn.
+Never assume a truststore containing public-key certificates also holds private keys. A **truststore** primarily stores trusted components for `Verify`; a **keystore** may contain private keys for `Sign` and requires stronger secrecy protection.
 
-## 8. JWKS và JWT: kiểm tra khóa trong hệ thống nhiều dịch vụ
+## 8. JWKS and JWT: checking keys in multi-service systems
 
-Với JWT có chữ ký, một luồng xác minh đúng thường là:
+With signed JWTs, a proper verification flow normally looks like:
 
 ~~~mermaid
 sequenceDiagram
-    participant API as API Java
-    participant Config as Cấu hình issuer tin cậy
-    participant JWKS as JWKS endpoint được phép
-    participant Cache as Cache khóa đã xác minh nguồn
-    API->>Config: Lấy issuer, alg và JWKS URL theo policy
-    API->>Cache: Tìm key theo issuer + kid + kty + alg
-    alt Key chưa có hoặc cần refresh
-        API->>JWKS: Tải từ endpoint đã cấu hình qua TLS
-        JWKS-->>API: Danh sách JWK
-        API->>Cache: Parse, kiểm tra giới hạn và cập nhật có kiểm soát
+    participant API as Java API
+    participant Config as Trusted issuer config
+    participant JWKS as Allowed JWKS endpoint
+    participant Cache as Source-verified key cache
+    API->>Config: Fetch issuer, alg, and JWKS URL per policy
+    API->>Cache: Look up key by issuer + kid + kty + alg
+    alt Key missing or refresh needed
+        API->>JWKS: Fetch from configured endpoint over TLS
+        JWKS-->>API: JWK list
+        API->>Cache: Parse, check limits, and update under control
     end
     Cache-->>API: Candidate public key
-    Note over API: Kiểm tra signature và claim iss, aud, exp, nbf,...
-    API->>API: Kiểm tra quyền của subject / scope / tenant
+    Note over API: Verify signature and claims iss, aud, exp, nbf,...
+    API->>API: Check subject permissions / scope / tenant
 ~~~
 
-### 8.1. Các quy tắc cần giữ
+### 8.1. Rules to enforce
 
-1. **Trust theo issuer:** Chỉ chấp nhận token từ issuer đã được cấu hình hoặc phát hiện bằng quy trình đáng tin cậy; key từ issuer khác không được dùng để xác minh token này.
-2. **Trust theo thuật toán:** Danh sách thuật toán được phép phải đến từ chính sách máy chủ. Không cho JWT header tự quyết định dùng **none**, đổi từ bất đối xứng sang HMAC hay đổi cách giải mã key một cách không kiểm soát.
-3. **Kid là nhãn, không là quyền:** Tìm key theo **issuer + kid + loại khóa + mục đích**, không chỉ kid. Kiểm tra key trùng kid hoặc dữ liệu mâu thuẫn theo chính sách.
-4. **URL JWKS cố định:** Không lấy địa chỉ JWKS từ **jku/x5u** không tin cậy của token rồi tự tải. Nếu thực sự hỗ trợ các tham chiếu này, cần allowlist và xác thực nghiêm ngặt theo thiết kế.
-5. **Kiểm tra claims:** Chữ ký hợp lệ chỉ là một bước. Với JWT, thường cần kiểm tra **iss, aud, exp, nbf** và các ràng buộc thời gian, nonce/token type, scope hay tenant theo ngữ cảnh.
-6. **Chống chuyển ngữ cảnh:** Không dùng cùng một tập khóa tin cậy cho mọi token mà bỏ qua mục đích: ID token, access token, token reset mật khẩu và sự kiện đăng nhập có chính sách khác nhau.
-7. **Cache và giới hạn nguồn:** Xác định TTL, timeout, kích thước JWKS, số lượng khóa, refresh khi gặp kid chưa biết và cách xử lý lỗi nguồn. Giới hạn refresh để tránh biến token giả thành tấn công làm cạn tài nguyên.
+1. **Trust by issuer:** Accept tokens only from issuers configured or discovered through a trusted process; keys from another issuer must never verify this token.
+2. **Trust by algorithm:** Permitted algorithms must come from server policy. Never let the JWT header dictate **`none`**, switch from asymmetric to HMAC, or alter key decoding uncontrollably.
+3. **`kid` is a label, not an entitlement:** Look up keys by **issuer + `kid` + key type + purpose**, not `kid` alone. Handle duplicate `kid`s or conflicting data per policy.
+4. **Fixed JWKS URLs:** Never grab a JWKS address from untrusted token **`jku`/`x5u`** fields and fetch it blindly. If such references are truly supported, enforce strict allowlists and validation by design.
+5. **Validate claims:** A valid signature is just one step. For JWTs, normally check **`iss`, `aud`, `exp`, `nbf`** plus time constraints, nonce/token type, scope, or tenant per context.
+6. **Prevent cross-context reuse:** Do not share one trusted key set across all tokens while ignoring purpose: ID tokens, access tokens, password-reset tokens, and login events carry distinct policies.
+7. **Caching and source limits:** Define TTLs, timeouts, JWKS size limits, key count limits, refresh behavior on unknown `kid`, and source error handling. Rate-limit refreshes so fake tokens cannot trigger resource-exhaustion attacks.
 
-Khi JWKS endpoint tạm thời không truy cập được, một hệ thống có thể tiếp tục dùng **last-known-good keys** đã xác thực nguồn trong giới hạn cache/chính sách được phê duyệt. Không được tự động tin một khóa mới, tắt kiểm tra chữ ký hoặc chấp nhận thuật toán bất kỳ để duy trì availability.
+When a JWKS endpoint is temporarily unreachable, a system may keep using source-verified **last-known-good keys** within approved cache/policy bounds. Never trust a brand-new key automatically, disable signature checks, or accept arbitrary algorithms just to preserve availability.
 
-## 9. Xoay vòng, thu hồi và lưu khóa xác minh cũ
+## 9. Rotation, revocation, and retaining old verification keys
 
-### 9.1. Phân biệt vòng đời của private signing key và public verification key
+### 9.1. Separating private signing key and public verification key lifecycles
 
-Trong cặp khóa chữ ký số, **private key** có thể được đưa về trạng thái không còn ký mới, trong khi **public key tương ứng vẫn cần thiết** để xác minh các chữ ký đã phát hành trước đó. Nhưng mức độ có thể chấp nhận chữ ký cũ sau khi khóa bị thu hồi phụ thuộc **thời điểm ký, lý do thu hồi, bằng chứng thời gian và chính sách nghiệp vụ/PKI**.
+In a digital signature key pair, the **private key** may transition to no longer creating new signatures while the **corresponding public key remains needed** to verify previously issued signatures. Yet how far old signatures remain acceptable after key revocation depends on **signing time, revocation reason, time evidence, and business/PKI policy**.
 
-| Trạng thái | Private signing key | Public verification key |
+| State | Private signing key | Public verification key |
 | --- | --- | --- |
-| **Active** | Được phép Sign theo chính sách | Được Verify cho mục đích và thời gian áp dụng |
-| **Retiring** | Ngừng ký mới sau mốc chuyển đổi | Vẫn có thể cần để kiểm tra message trong cửa sổ chuyển tiếp |
-| **Verify-only / historical** | Không còn dùng Sign | Có thể lưu để xác minh chữ ký lịch sử nếu chính sách cho phép |
-| **Revoked / compromised** | Phải chặn quyền ký và ứng phó sự cố | Cần ghi lý do, thời điểm ảnh hưởng và áp dụng quy tắc xử lý chữ ký liên quan |
-| **Destroyed / retired metadata** | Xóa private key theo chính sách | Public key hoặc chứng chỉ/bằng chứng có thể vẫn được lưu để phục vụ kiểm toán dài hạn |
+| **Active** | Permitted to `Sign` per policy | Verified for applicable purpose and timeframe |
+| **Retiring** | Stopped new signing after cutover | May still be needed to check messages in transition window |
+| **Verify-only / historical** | No longer used to `Sign` | Retained to verify historical signatures if policy permits |
+| **Revoked / compromised** | Must block signing rights and run incident response | Record reason, impact window, and apply rules for affected signatures |
+| **Destroyed / retired metadata** | Private key deleted per policy | Public key or certificate/evidence may still be retained for long-term audits |
 
-### 9.2. Quy trình rotation theo giai đoạn
+### 9.2. Phased rotation workflow
 
-Ví dụ dịch vụ phát hành tài liệu đang ký bằng **private key v1**, muốn chuyển sang **v2**:
+Suppose a document-issuing service currently signs with **private key v1** and wants to transition to **v2**:
 
-1. Sinh cặp khóa mới bằng cơ chế đáng tin cậy; private key v2 được bảo vệ, thường trong KMS/HSM. Xác định thuật toán, key ID và chính sách Verify.
-2. Công bố **public key v2** qua nguồn được xác thực (registry, chứng chỉ hoặc JWKS); ghi nhận fingerprint, người sở hữu, phạm vi và thời điểm kích hoạt.
-3. Phân phối/refresh cache của bên Verify và kiểm thử toàn bộ luồng trước khi chuyển sang ký v2.
-4. Tại mốc chuyển đổi, dừng tạo chữ ký mới bằng v1 và bắt đầu ký bằng v2.
-5. Bên Verify chỉ chấp nhận v1/v2 theo key ID, loại chữ ký, thời gian và trạng thái đã được quy định. Theo dõi tỷ lệ xác minh lỗi và các bên chưa cập nhật.
-6. Duy trì public key v1 hoặc chứng cứ liên quan nếu cần kiểm tra tài liệu cũ; ngừng chấp nhận v1 cho giao dịch mới theo lịch.
-7. Vô hiệu hóa/hủy private key v1 khi nghĩa vụ lưu trữ/khôi phục cho phép; log đầy đủ thay đổi và xác minh lại kết quả.
+1. Generate a new key pair using a trusted mechanism; private key v2 is protected, typically in KMS/HSM. Define algorithm, key ID, and `Verify` policy.
+2. Publish **public key v2** via an authenticated source (registry, certificate, or JWKS); record fingerprint, owner, scope, and activation time.
+3. Distribute/refresh verifier caches and test the entire flow before switching signing to v2.
+4. At cutover, stop creating new signatures with v1 and begin signing with v2.
+5. Verifiers accept v1/v2 only per specified key ID, signature type, timing, and state. Monitor verification error rates and un-updated consumers.
+6. Retain public key v1 or related evidence if old documents need checking; retire v1 from new transactions on schedule.
+7. Disable/destroy private key v1 when retention/recovery obligations permit; log all changes thoroughly and re-verify results.
 
-**Public key không cần bí mật khi “hủy”**, nhưng việc xóa nó khỏi mọi kho có thể làm mất khả năng chứng minh chữ ký lịch sử. Trước khi xóa, cần kiểm tra chính sách lưu giữ và nghĩa vụ kiểm toán.
+**Public keys need no secrecy upon "destruction,"** yet deleting them from all stores can destroy the ability to prove historical signatures. Before deleting, check retention policies and audit obligations.
 
-### 9.3. Khi khóa ký bị nghi xâm phạm
+### 9.3. When a signing key is suspected of compromise
 
-Nếu **private signing key v1 bị lộ**, đối thủ có thể tạo chữ ký giả với v1. Chỉ công bố public key v2 **không làm mất hiệu lực chữ ký giả đã được tạo** và không giải quyết hết các bản sao private key v1.
+If **private signing key v1 leaks**, adversaries can forge signatures with v1. Merely publishing public key v2 **does not invalidate forged signatures already created** and does not eliminate remaining copies of private key v1.
 
-Quy trình ứng phó thường gồm: thu hồi hoặc chặn v1, phát hành/chuyển sang khóa mới, cập nhật bộ xác minh, kiểm tra các chữ ký trong khoảng ảnh hưởng, rà soát nguồn lộ và bản ghi kiểm toán, đồng thời áp dụng quy trình xử lý chứng chỉ/khóa bị xâm phạm theo chính sách.
+Incident response typically includes: revoking or blocking v1, issuing/switching to a new key, updating verifiers, inspecting signatures within the impact window, investigating the leak source and audit records, and executing compromised certificate/key handling per policy.
 
-Với các chữ ký cũ có giá trị pháp lý hoặc cần kiểm chứng nhiều năm, phải xem xét **bằng chứng thời gian ký và trạng thái chứng chỉ tại thời điểm ký**, không suy luận đơn giản rằng thu hồi hôm nay làm mọi chữ ký quá khứ luôn vô hiệu hoặc luôn hợp lệ.
+For older signatures with legal value or multi-year auditability, examine **signing-time evidence and certificate status at signing time**, rather than simplistically concluding that revoking today invalidates or validates all historical signatures.
 
-## 10. Những rủi ro thường gặp khi lưu public verification key
+## 10. Common risks when storing public verification keys
 
-| Tình huống | Rủi ro | Cách phòng tránh |
+| Situation | Risk | Prevention |
 | --- | --- | --- |
-| Lưu khóa trong database cho phép mọi dịch vụ cập nhật | Đối thủ thay khóa của signer để xác minh chữ ký giả | Giới hạn quyền ghi, phê duyệt, audit và đối chiếu nguồn |
-| Tải public key từ đường dẫn do message chưa xác thực chỉ định | Key substitution, SSRF hoặc chuyển miền tin cậy | Endpoint cố định/allowlist và xác minh nguồn |
-| Kiểm tra chữ ký với public key đính kèm message mà không có trust anchor | Kẻ giả mạo tạo cặp khóa riêng và tự ký | Xác minh danh tính/key fingerprint qua nguồn đáng tin cậy |
-| Chỉ chọn theo kid mà bỏ qua issuer/tenant | Có thể dùng khóa của một issuer/tenant để kiểm tra dữ liệu của bên khác | Ràng buộc issuer + key ID + thuật toán + mục đích |
-| Tin vào alg do token tự khai báo | Dễ xuất hiện algorithm confusion, cấu hình yếu | Dùng allowlist thuật toán được cấu hình ở máy chủ |
-| Lấy public key từ chứng chỉ tự ký rồi chấp nhận ngay | Bất kỳ ai có thể tạo self-signed certificate | Xây chuỗi tin cậy từ trust anchor đã phê duyệt |
-| Không kiểm tra hạn sử dụng/trạng thái thu hồi | Tin khóa hoặc chứng chỉ đã hết thời hạn được phép | Chính sách hiệu lực/thu hồi, kiểm chứng theo thời điểm liên quan |
-| Xóa public key cũ ngay khi xoay vòng | Tài liệu cũ không kiểm tra được | Giữ khóa, chứng chỉ và bằng chứng cần thiết theo retention |
-| Cache JWKS quá lâu hoặc cache không phân vùng | Chấp nhận key đã bị thu hồi, lẫn issuer | TTL, invalidation, refresh và phân vùng theo issuer |
-| Xem chữ ký hợp lệ như đủ quyền nghiệp vụ | Một signer có thể ký thông điệp ngoài phạm vi cho phép | Kiểm tra quyền signer–resource–action sau Verify |
-| Không ràng buộc byte được ký | Thay serialization gây lỗi hoặc nhầm nội dung | Quy định canonicalization/raw bytes và định dạng giao thức rõ ràng |
-| Không ghi log thay đổi key registry | Khó phát hiện đánh tráo khóa và truy vết sự cố | Audit các sự kiện đăng ký, thay, thu hồi, quyền và fingerprint |
+| Storing keys in a database writable by any service | Adversary swaps signer's key to verify forged signatures | Restrict write permissions, approvals, audits, and source checks |
+| Fetching public key from a path specified by an unauthenticated message | Key substitution, SSRF, or trust-domain redirection | Fixed/allowlisted endpoints and source verification |
+| Verifying signature with message-attached public key without trust anchor | Impostor creates own key pair and self-signs | Verify identity/key fingerprint via trusted source |
+| Selecting only by `kid` while ignoring issuer/tenant | One issuer/tenant's key might verify another's data | Bind issuer + key ID + algorithm + purpose |
+| Trusting token-declared `alg` | Algorithm confusion, weak configurations | Use server-configured algorithm allowlists |
+| Extracting public key from self-signed cert and accepting immediately | Anyone can generate a self-signed certificate | Build trust chain from an approved trust anchor |
+| Ignoring expiration/revocation status | Trusts keys or certificates past permitted lifetime | Validity/revocation policy, point-in-time checks |
+| Deleting old public keys immediately upon rotation | Old documents cannot be verified | Retain keys, certificates, and needed evidence per retention |
+| Caching JWKS too long or without partitioning | Accepts revoked keys, mixes issuers | TTL, invalidation, refresh, and per-issuer partitioning |
+| Treating a valid signature as full business authorization | A signer can sign messages outside permitted scope | Check signer–resource–action permissions after `Verify` |
+| Failing to bind signed bytes | Serialization changes cause failures or content mismatch | Explicit canonicalization/raw bytes and protocol format |
+| Not logging key registry modifications | Hard to detect key swapping and trace incidents | Audit registration, edits, revocations, permissions, and fingerprints |
 
-## 11. Tình huống thiết kế: xác minh chữ ký gói cập nhật phần mềm
+## 11. Design scenario: verifying software update package signatures
 
-Một công ty có dịch vụ **phát hành bản cập nhật** dùng private signing key được giữ trong HSM. Khách hàng tải gói cập nhật cùng chữ ký, dùng public verification key đã lưu để quyết định có cài đặt hay không.
+A company operates a **release distribution service** using a private signing key kept in an HSM. Clients download update packages alongside signatures and use a stored public verification key to decide whether to install.
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-1. Ứng dụng khách được cài sẵn **trust anchor hoặc public key fingerprint** qua quy trình phát hành đáng tin cậy, được bảo vệ khỏi thay đổi trái phép.
-2. Gói cập nhật đi kèm thông tin **phiên bản, sản phẩm, kênh phát hành, hash nội dung và key ID**; tất cả thông tin quyết định cài đặt cần nằm trong nội dung được ký hoặc được ràng buộc an toàn.
-3. Client kiểm tra chữ ký bằng public key thuộc **nhà phát hành được phép cho sản phẩm đó**, không chỉ kiểm tra có thể Verify dưới bất kỳ key nào.
-4. Cần chống **rollback**: một gói cập nhật cũ có chữ ký hợp lệ vẫn có thể không được phép cài đặt nếu nó thấp hơn phiên bản bảo mật tối thiểu. Kiểm tra số phiên bản hoặc mức rollback floor bằng trạng thái đáng tin cậy.
-5. Khi chuyển signer key v1 → v2, client phải có cơ chế **nhận và xác thực thông tin khóa mới** trước khi v1 bị ngừng tin cậy. Có thể cần gói chuyển đổi được ký theo chính sách và đường phục hồi khi khóa bị thu hồi.
-6. Log theo dõi keyId, fingerprint, phiên bản gói, kết quả Verify và chính sách; không cần lưu private key tại client.
+1. Client applications come pre-installed with a **trust anchor or public key fingerprint** via a trusted release process, protected from unauthorized modification.
+2. Update packages carry **version, product, release channel, content hash, and key ID**; all install-deciding info must sit inside signed content or be securely bound.
+3. Clients check signatures using the public key belonging to the **authorized publisher for that product**, rather than checking whether any key verifies it.
+4. Defend against **rollback**: an older update with a valid signature still must not install if it falls below the minimum security version. Check version numbers or rollback floors using trusted state.
+5. When rotating signer key v1 → v2, clients need a mechanism to **receive and authenticate the new key info** before v1 is distrusted. Policy-signed transition bundles and key-revocation recovery paths may be needed.
+6. Log `keyId`, fingerprint, package version, `Verify` outcome, and policy; clients do not store any private key.
 
-**Phân tích tình huống:**
+**Scenario analysis:**
 
-| Kiểm tra | Nếu bỏ qua sẽ xảy ra điều gì? |
+| Check | What happens if skipped? |
 | --- | --- |
-| Public key lấy từ nguồn tin cậy | Kẻ tấn công thay gói, chữ ký và public key cùng lúc |
-| Chữ ký bao phủ version/product/channel | Gói hợp lệ có thể bị chuyển sang kênh, sản phẩm hoặc ngữ cảnh khác |
-| Kiểm tra rollback | Phiên bản có lỗ hổng nhưng chữ ký vẫn đúng có thể được cài lại |
-| Key version và kế hoạch rotation | Client cũ không xác minh được bản cập nhật ký bằng khóa mới |
-| Chính sách thu hồi và bản ghi kiểm toán | Không biết client nào còn tin khóa đã bị xâm phạm |
+| Public key from trusted source | Attacker swaps package, signature, and public key simultaneously |
+| Signature covers version/product/channel | Valid package can be transplanted to another channel, product, or context |
+| Rollback check | Vulnerable older version with valid signature can be reinstalled |
+| Key versioning and rotation plan | Old clients fail to verify updates signed with the new key |
+| Revocation policy and audit logs | Unknown which clients still trust a compromised key |
 
-Đây cũng là bài học cho hệ thống phát hành hóa đơn, ký báo cáo, xác minh JWT, webhook có chữ ký bất đối xứng và phần mềm nội bộ: **khóa công khai phải được lưu với bằng chứng nguồn gốc và chính sách sử dụng**, vì tính hợp lệ toán học của chữ ký chỉ là một phần quyết định tin cậy.
+This also applies to invoice issuance, report signing, JWT verification, asymmetrically signed webhooks, and internal software: **public keys must be stored with origin evidence and usage policies**, because mathematical signature validity is only part of the trust decision.
 
-## 12. Checklist kiểm tra thiết kế lưu trữ public verification key
+## 12. Design checklist for storing public verification keys
 
-1. **Danh tính:** Public key thuộc signer nào, tenant nào, môi trường nào, được phép ký loại nội dung nào?
-2. **Bootstrap trust:** Lần đầu ứng dụng nhận public key qua kênh hoặc chứng chỉ đáng tin cậy nào?
-3. **Định dạng:** SPKI DER, PEM, chứng chỉ X.509 hay JWK/JWKS? Parser có giới hạn đầu vào và nhận đúng cấu trúc không?
-4. **Metadata:** Có key ID, thuật toán/tham số, fingerprint, source, mục đích, owner, version, trạng thái và mốc thời gian phù hợp?
-5. **Toàn vẹn:** Ai có thể đăng ký hoặc sửa ánh xạ signer–key? Có review, audit và phát hiện thay đổi trái phép?
-6. **Chính sách Verify:** Bộ xác minh có chỉ dùng thuật toán/key type trong allowlist, xác thực issuer/danh tính và đúng byte đã ký không?
-7. **PKI:** Nếu dùng chứng chỉ, có kiểm tra trust anchor, chuỗi, Key Usage, hiệu lực, danh tính và trạng thái thu hồi theo yêu cầu không?
-8. **JWKS:** Có khóa cấu hình issuer/endpoint và giới hạn cache/refresh, tránh tin URL do token chưa xác thực chỉ định?
-9. **Quyền nghiệp vụ:** Sau Verify thành công, có kiểm tra signer có quyền phát hành thông điệp hoặc tài liệu đó không?
-10. **Rotation:** Đã có kế hoạch phát khóa mới, giai đoạn chồng lấn, xác minh khóa cũ cho lịch sử và quy trình ngừng tin cậy?
-11. **Khôi phục:** Có sao lưu bản ghi khóa, certificate chain và bằng chứng thời gian cho các chữ ký cần xác minh lâu dài?
-12. **Sự cố:** Nếu private key bị lộ hoặc registry bị đánh tráo, có thể thu hồi, điều tra, cập nhật cache/clients và xử lý chữ ký bị ảnh hưởng?
+1. **Identity:** Which signer, tenant, and environment does the public key belong to, and which content types may it sign?
+2. **Bootstrap trust:** Through which trusted channel or certificate does the application initially obtain the public key?
+3. **Format:** SPKI DER, PEM, X.509 certificate, or JWK/JWKS? Does the parser enforce input bounds and accept the exact structure?
+4. **Metadata:** Are key ID, algorithm/parameters, fingerprint, source, purpose, owner, version, status, and timestamps properly recorded?
+5. **Integrity:** Who can register or modify signer–key mappings? Are reviews, audits, and tamper detection active?
+6. **`Verify` policy:** Does the verifier use only allowlisted algorithms/key types, authenticate issuer/identity, and check exact signed bytes?
+7. **PKI:** If using certificates, are trust anchor, chain, Key Usage, validity, identity, and revocation status checked as required?
+8. **JWKS:** Are issuer/endpoint configs locked down and cache/refresh bounded, avoiding URLs dictated by unauthenticated tokens?
+9. **Business rights:** After `Verify` succeeds, do you check whether the signer is authorized to issue that message or document?
+10. **Rotation:** Do you have a plan for publishing new keys, overlap windows, old-key historical verification, and distrust cutoffs?
+11. **Recovery:** Are key records, certificate chains, and time evidence backed up for signatures needing long-term verification?
+12. **Incidents:** If the private key leaks or the registry is tampered with, can you revoke, investigate, refresh caches/clients, and handle affected signatures?
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **Public verification key có thể công khai nhưng phải xác thực được nguồn gốc và không bị đánh tráo.** Bảo mật của kho khóa tập trung vào **tính xác thực, toàn vẹn, sẵn sàng và kiểm soát thay đổi**.
-- **Public key và private signing key có mức bảo vệ khác nhau:** private key phải giữ bí mật và giới hạn Sign; public key cần được phân phối đúng danh tính và mục đích để Verify.
-- **PEM, SPKI/DER, X.509 và JWKS là các dạng biểu diễn/cấp phát khác nhau.** Một khóa đúng định dạng chưa chắc đã được tin cậy.
-- **Key ID hoặc fingerprint chỉ có ý nghĩa khi ràng buộc với nguồn tin cậy.** Xác minh chữ ký dưới một khóa do đối thủ tự cung cấp không chứng minh nguồn gốc thông điệp.
-- **KMS/HSM, phân quyền, kiểm toán và vòng đời khóa** giúp hệ thống tạo, phân phối, lưu, sử dụng, xoay vòng, thu hồi và hủy khóa có kiểm soát.
-- **Luôn tính đến chữ ký lịch sử:** Khi private signing key dừng hoạt động, public verification key và chứng cứ liên quan vẫn có thể cần được lưu theo chính sách.
+- **Public verification keys can be public, yet their origin must be authenticated and protected against substitution.** Key-store security centers on **authenticity, integrity, availability, and change control**.
+- **Public keys and private signing keys require different protection levels:** private keys must remain secret with restricted `Sign` rights; public keys must be distributed with the right identity and purpose for `Verify`.
+- **PEM, SPKI/DER, X.509, and JWKS are different representation/provisioning formats.** A properly formatted key is not necessarily trusted.
+- **Key IDs or fingerprints are meaningful only when bound to a trusted source.** Verifying a signature under an adversary-supplied key does not prove message origin.
+- **KMS/HSM, authorization, auditing, and key lifecycles** enable controlled key generation, distribution, storage, usage, rotation, revocation, and destruction.
+- **Always account for historical signatures:** Once a private signing key stops operating, its public verification key and related evidence may still need retention per policy.
 
-Trước mỗi quyết định chấp nhận chữ ký, hãy trả lời ba câu hỏi: **“Khóa xác minh này đến từ đâu?”, “Nó được tin cậy để xác minh loại nội dung nào?”, “Nó còn hợp lệ theo chính sách và thời điểm liên quan không?”** Trả lời đúng ba câu hỏi đó mới biến phép Verify từ một kiểm tra toán học thành một quyết định bảo mật có căn cứ.
+Before every decision to accept a signature, answer three questions: **"Where did this verification key come from?", "What content types is it trusted to verify?", and "Is it still valid under policy and at the relevant time?"** Answering all three turns `Verify` from a mathematical check into a grounded security decision.

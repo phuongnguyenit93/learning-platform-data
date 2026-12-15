@@ -1,252 +1,252 @@
-# Chính sách phát triển an toàn trong Security Assurance
+# Secure Development Policy in Security Assurance
 
-## 1. Chính sách phát triển là gì?
+## 1. What Is a Secure Development Policy?
 
-**Chính sách phát triển an toàn (secure development policy)** là tập hợp nguyên tắc, yêu cầu và trách nhiệm được tổ chức phê duyệt, quy định cách bảo vệ hệ thống **trong toàn bộ vòng đời phát triển phần mềm**: từ hình thành yêu cầu, thiết kế, lập trình, kiểm thử, tích hợp, phát hành đến vận hành, bảo trì và ngừng sử dụng. Chính sách cần tạo ra các quy tắc có thể áp dụng, đo lường, kiểm chứng và xử lý khi không đạt.
+A **secure development policy** is an organizationally approved set of principles, requirements, and responsibilities governing how systems are protected **across the entire software development lifecycle**: from requirements elicitation, design, coding, testing, integration, and release through operations, maintenance, and decommissioning. Policy must establish rules that are actionable, measurable, verifiable, and enforceable when unmet.
 
-Ví dụ, câu “nhóm phát triển cần lưu ý bảo mật” là lời khuyên chung, chưa phải quy định có thể kiểm tra. Một phát biểu hữu ích hơn là:
+For instance, saying "the development team should keep security in mind" is general advice, not a testable rule. A more useful statement is:
 
-> **Mỗi chức năng truy cập dữ liệu theo tenant phải có yêu cầu phân quyền tại backend và ca kiểm thử âm cho truy cập sai tenant trước khi được phép đưa vào production. Kết quả kiểm thử phải gắn với phiên bản phát hành.**
+> **Every feature accessing tenant-scoped data must have a backend authorization requirement and a negative test verifying cross-tenant access fails before entering production. Test results must be tied to the release version.**
 
-Quy định thứ hai trả lời được **ai thực hiện, yêu cầu nào, phạm vi nào, khi nào phải hoàn thành và cần bằng chứng gì**. Nếu kiểm thử không đạt, nhóm biết phải mở finding, sửa, kiểm tra lại hoặc chuyển cấp xin quyết định theo cơ chế được phép.
+The second statement specifies **who executes, which requirement, which scope, when it must finish, and what evidence is required**. If tests fail, the team knows to file a finding, remediate, retest, or escalate for an authorized decision.
 
-Trong chương **Security policy** của module **SECURITY_SECURITY_ASSURANCE**, chính sách phát triển không chỉ nhằm giảm số lỗi bảo mật. Mục tiêu là tổ chức có thể **đánh giá bằng bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật**, từ phân tích rủi ro và yêu cầu, thiết kế security controls, kiểm thử, audit, khắc phục phát hiện cho đến cải tiến chương trình security assurance liên tục trong phát triển và vận hành.
+In the **Security policy** chapter of the **SECURITY_SECURITY_ASSURANCE** module, development policy aims beyond merely reducing bug counts. Its goal is enabling the organization to **substantiate with evidence that systems meet security objectives**—from risk analysis and requirements, security control design, testing, and auditing through finding remediation and continuous security assurance improvement in development and operations.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt chính sách phát triển với tiêu chuẩn kỹ thuật, quy trình và hướng dẫn triển khai.
-2. Xác lập phạm vi, vai trò, trách nhiệm, ngưỡng áp dụng và cơ chế ngoại lệ của một chính sách phát triển an toàn.
-3. Viết yêu cầu có thể kiểm chứng cho các giai đoạn của Secure Software Development Lifecycle (Secure SDLC).
-4. Ánh xạ yêu cầu chính sách với rủi ro, security controls, phép thử, hồ sơ bằng chứng và quyết định phát hành.
-5. Tổ chức kiểm tra việc tuân thủ, xử lý sai lệch và cập nhật chính sách theo phản hồi từ kiểm thử, audit, sự cố và thay đổi công nghệ.
+1. Distinguish a secure development policy from technical standards, procedures, and implementation guidelines.
+2. Establish scope, roles, responsibilities, applicability thresholds, and exception mechanisms for a secure development policy.
+3. Write verifiable requirements across every phase of the Secure Software Development Lifecycle (Secure SDLC).
+4. Map policy clauses to risks, security controls, tests, evidence records, and release decisions.
+5. Organize compliance verification, deviation handling, and policy updates based on feedback from testing, audits, incidents, and technology changes.
 
-## 2. Phân biệt policy, standard, procedure và guideline
+## 2. Distinguishing Policy, Standard, Procedure, and Guideline
 
-Một chính sách hiệu quả cần đủ ổn định để định hướng nhiều dự án nhưng không quá chung chung đến mức không thể kiểm chứng. Vì vậy tổ chức thường tách các cấp tài liệu:
+An effective policy must stay stable enough to guide many projects without becoming too vague to verify. Organizations therefore separate document tiers:
 
-| Cấp | Trả lời câu hỏi | Ví dụ cho việc kiểm soát truy cập |
+| Tier | Question Answered | Access Control Example |
 | --- | --- | --- |
-| **Policy – Chính sách** | Tổ chức **bắt buộc đạt điều gì**, ai chịu trách nhiệm và điều kiện phê duyệt là gì? | Mọi chức năng đọc/sửa dữ liệu nhạy cảm phải kiểm tra quyền ở phía server, được xác minh trước phát hành. |
-| **Standard – Tiêu chuẩn nội bộ** | **Yêu cầu cụ thể và mức tối thiểu** để chứng minh tuân thủ là gì? | Định nghĩa cơ chế kiểm tra tenant, quy tắc quản lý session, định dạng log, yêu cầu test theo loại dữ liệu. |
-| **Procedure – Quy trình** | **Các bước thực hiện, người duyệt và điểm kiểm soát** là gì? | Cách tạo threat model, yêu cầu review, chạy test, xử lý finding và lưu evidence. |
-| **Guideline – Hướng dẫn** | Có những **cách làm khuyến nghị** nào để đáp ứng yêu cầu? | Mẫu kiểm tra quyền trong Spring Security, ví dụ test MockMvc, checklist pull request. |
-| **Record/Evidence – Hồ sơ, bằng chứng** | Quy định **đã được thực hiện và có hiệu lực** trong phạm vi nào? | Report test phân quyền theo commit, log phê duyệt, biên bản quyết định release. |
+| **Policy** | What **must the organization achieve**, who is accountable, and what are the approval terms? | Every feature reading/modifying sensitive data must enforce server-side authorization, verified pre-release. |
+| **Standard** | What are the **specific rules and minimum criteria** proving compliance? | Defines tenant-check patterns, session management rules, log formats, and testing levels per data tier. |
+| **Procedure** | What are the **execution steps, approvers, and checkpoints**? | How to build a threat model, request reviews, run tests, handle findings, and archive evidence. |
+| **Guideline** | What **recommended practices** help meet requirements? | Spring Security authorization patterns, MockMvc test examples, pull-request checklists. |
+| **Record / Evidence** | Within what scope was the rule **implemented and effective**? | Commit-linked authorization test reports, approval logs, release-decision minutes. |
 
-Không phải tổ chức nào cũng dùng đúng các tên trên; điều quan trọng là **tài liệu có hiệu lực bắt buộc, quyền phê duyệt và cách kiểm chứng rõ ràng**. Policy có thể nói “phải xác minh quyền theo tài nguyên”; standard quy định cách thiết kế và tiêu chí tối thiểu; procedure chỉ cách thực hiện; evidence cho thấy kết quả trên phiên bản thực tế.
+Not every organization uses identical names; what matters is **mandatory force, approval authority, and clear verification**. Policy states "permissions must be checked per resource"; standards specify design and minimum criteria; procedures detail steps; evidence demonstrates results on the real release.
 
-### 2.1. Phân biệt từ ngữ để tránh chính sách không thể audit
+### 2.1. Distinguishing Normative Terms to Keep Policy Auditable
 
-- **Phải / bắt buộc (MUST):** yêu cầu cần đạt trong phạm vi đã định, chỉ có ngoại lệ hợp lệ nếu chính sách cho phép.
-- **Nên (SHOULD):** khuyến nghị mạnh; nếu không thực hiện cần nêu lý do theo quy trình áp dụng.
-- **Có thể (MAY):** lựa chọn được phép.
+- **MUST:** mandatory requirement within the defined scope, permitting exceptions only if policy allows.
+- **SHOULD:** strong recommendation; deviations require documented justification per process.
+- **MAY:** permitted option.
 
-Chỉ dùng từ “phải” khi tổ chức **có cơ chế triển khai, bằng chứng và thẩm quyền xử lý sai lệch**. Đừng gọi một sở thích kỹ thuật là quy định bắt buộc toàn doanh nghiệp nếu chưa được cấp có thẩm quyền phê duyệt.
+Use "MUST" only where the organization has **enforcement mechanisms, evidence, and authority to handle deviations**. Never label an engineering preference an enterprise-wide mandate without formal approval.
 
-### 2.2. Chính sách không tự động bằng chứng hệ thống an toàn
+### 2.2. Policy Alone Does Not Prove a System Is Secure
 
-Một chính sách được ký duyệt chỉ chứng minh **tổ chức đã thiết lập yêu cầu**. Việc gắn check trong CI chứng minh **có kiểm tra ở phạm vi đó**. Để kết luận biện pháp đạt hiệu quả cần xem:
+An approved policy proves only that **the organization established requirements**. Adding a CI check proves **that check runs in that scope**. Concluding a control is effective requires checking:
 
-1. Yêu cầu có áp dụng cho đúng sản phẩm, tài sản và luồng dữ liệu không?
-2. Cơ chế được triển khai ở môi trường và phiên bản nào?
-3. Bằng chứng có cho thấy hành vi bảo mật mong muốn không?
-4. Những chức năng chưa được kiểm tra hoặc ngoại lệ đang mở là gì?
-5. Ai xác nhận rủi ro còn lại và quyết định phát hành trong đúng thẩm quyền?
+1. Does the requirement apply to the right products, assets, and data flows?
+2. On which environment and version is the mechanism deployed?
+3. Does evidence demonstrate the desired security behavior?
+4. Which features remain untested or carry open exceptions?
+5. Who verified residual risk and authorized the release within proper authority?
 
-## 3. Những thành phần cần có trong chính sách phát triển
+## 3. Essential Components of a Secure Development Policy
 
-Một văn bản chính sách nên quy định **tối thiểu**:
+A policy document should specify **at minimum**:
 
-| Thành phần | Nội dung cần làm rõ |
+| Component | Content to Clarify |
 | --- | --- |
-| **Mục đích** | Những mục tiêu bảo mật, hậu quả và yêu cầu nghiệp vụ chính sách muốn bảo vệ. |
-| **Phạm vi áp dụng** | Dự án mới, hệ thống đang vận hành, phần mềm nội bộ, API, mobile, cloud, mã nguồn bên thứ ba, tích hợp thuê ngoài và môi trường phát triển/kiểm thử/production. |
-| **Đối tượng thực hiện** | Product owner, chủ sở hữu rủi ro, engineering, QA, security, operations, nhà cung cấp. |
-| **Yêu cầu bắt buộc** | Các kiểm soát Secure SDLC, tiêu chí trước phát hành, bảo vệ dữ liệu và phụ thuộc. |
-| **Tiêu chuẩn và quy trình tham chiếu** | Nơi tra cứu các yêu cầu chi tiết, mẫu threat model, checklist, test plan, quy trình sự cố và khắc phục. |
-| **Bằng chứng cần lưu** | Loại hồ sơ, người tạo, nguồn, phạm vi, phiên bản, thời điểm, quyền truy cập và thời hạn lưu theo chính sách liên quan. |
-| **Xử lý sai lệch và ngoại lệ** | Điều kiện được xem xét ngoại lệ, thẩm quyền, biện pháp giảm phơi nhiễm, thời hạn, giám sát và quyền từ chối. |
-| **Theo dõi hiệu lực** | Chỉ số, kiểm tra tuân thủ, trách nhiệm phản hồi, tần suất rà soát, các sự kiện cần cập nhật. |
-| **Quản lý phiên bản** | Chủ sở hữu văn bản, người phê duyệt, ngày hiệu lực, phạm vi thay đổi và lịch sử tài liệu. |
+| **Purpose** | Security objectives, consequences, and business needs the policy protects. |
+| **Applicability scope** | New projects, live systems, internal apps, APIs, mobile, cloud, third-party code, outsourced integrations, and dev/test/prod environments. |
+| **Target roles** | Product owners, risk owners, engineering, QA, security, operations, suppliers. |
+| **Mandatory requirements** | Secure SDLC controls, pre-release gates, data and dependency protections. |
+| **Referenced standards & procedures** | Where to find detailed criteria, threat-model templates, checklists, test plans, incident/remediation flows. |
+| **Evidence to retain** | Record types, authors, provenance, scope, versions, timestamps, access controls, and retention rules. |
+| **Deviations & exceptions** | Eligibility criteria, authority, exposure mitigations, expirations, monitoring, and refusal rights. |
+| **Effectiveness monitoring** | Metrics, compliance checks, response duties, review cadence, and update triggers. |
+| **Version control** | Document owner, approver, effective date, change scope, and revision history. |
 
-Chính sách nên áp dụng theo **mức độ rủi ro và phân loại hệ thống**, nhưng không được tạo khoảng trống tùy tiện. Ví dụ, một trang giới thiệu công khai và dịch vụ chuyển tiền có thể cần độ sâu kiểm thử khác nhau; cả hai vẫn phải đáp ứng các nghĩa vụ tối thiểu được xác định cho phạm vi của chúng.
+Policy should scale by **risk severity and system tier**, without leaving arbitrary blind spots. A public brochure site and a funds-transfer service may require different test depths, yet both must fulfill baseline duties defined for their scopes.
 
-### 3.1. Phạm vi bao gồm cả phần việc ngoài đội lập trình
+### 3.1. Scope Extends Beyond Coders
 
-Một hệ thống còn phụ thuộc vào pipeline, registry, artifact, tài khoản CI, công cụ code review, dependency package, hạ tầng, log và nhà cung cấp. Chính sách phát triển an toàn không thể chỉ yêu cầu “lập trình viên viết code đúng”. Cần phân công các điều kiện mà engineering, vận hành, security, pháp chế và chủ sở hữu nghiệp vụ cùng phải thực hiện.
+A system also depends on pipelines, registries, artifacts, CI accounts, code-review tools, dependency packages, infrastructure, logs, and vendors. Secure development policy cannot merely tell "developers to write safe code." It must assign conditions across engineering, operations, security, legal, and business owners.
 
-**Đối với nhà cung cấp**, trách nhiệm phải được ghi trong hợp đồng/phụ lục hoặc quy trình đánh giá bên thứ ba. Việc thuê ngoài công đoạn phát triển không có nghĩa tổ chức sử dụng hệ thống hết trách nhiệm xem xét bằng chứng, rủi ro và điều kiện tích hợp.
+**For suppliers**, embed obligations in contracts/addenda or third-party assessments. Outsourcing development never relieves the buyer from reviewing evidence, risks, and integration conditions.
 
-## 4. Các nguyên tắc nền tảng của chính sách phát triển an toàn
+## 4. Foundational Principles of Secure Development Policy
 
-### 4.1. Security by design và theo rủi ro
+### 4.1. Security by Design and Risk-Driven
 
-Bảo mật phải được đưa vào **yêu cầu và kiến trúc** trước khi viết code, không chỉ quét lỗ hổng ở cuối dự án. Bắt đầu bằng tài sản, mục tiêu **bí mật – toàn vẹn – sẵn sàng**, các yêu cầu truy vết/quyền riêng tư, data flow và threat scenarios. Mức độ đánh giá phải tương xứng với hậu quả; nếu thiếu bằng chứng về ảnh hưởng, phải xác minh thay vì tự đánh giá thấp.
+Build security into **requirements and architecture** before writing code, rather than scanning only at project end. Start with assets, **confidentiality – integrity – availability**, traceability/privacy needs, data flows, and threat scenarios. Review rigor should match consequence; where impact lacks evidence, verify rather than guessing low.
 
-### 4.2. Least privilege, defense in depth và secure defaults
+### 4.2. Least Privilege, Defense in Depth, and Secure Defaults
 
-- **Quyền tối thiểu:** danh tính người dùng, dịch vụ, CI và nhà cung cấp chỉ có quyền cần cho nhiệm vụ đã được duyệt.
-- **Phòng thủ nhiều lớp:** kiểm soát ở backend, database, hạ tầng, monitoring và quy trình; không phụ thuộc một biện pháp không đủ phạm vi.
-- **Mặc định an toàn:** chức năng, quyền và kênh chia sẻ nhạy cảm không được mở rộng tự động khi chưa có yêu cầu; từ chối truy cập không được phép.
-- **Tách môi trường:** dữ liệu production và bí mật sản xuất không được tùy tiện chuyển vào dev/test; phân biệt quyền triển khai và quyền phê duyệt.
-- **Kiểm soát thay đổi:** thay đổi code, cấu hình, schema và quyền đều có người review, truy vết và phương án xử lý sai lệch.
+- **Least privilege:** users, services, CI runners, and vendors hold only permissions required for approved tasks.
+- **Defense in depth:** layer controls across backend, database, infrastructure, monitoring, and workflows—never rely on one partial barrier.
+- **Secure defaults:** sensitive features, permissions, and sharing paths remain closed unless explicitly requested; deny unauthorized access.
+- **Environment separation:** never copy production data or production secrets casually into dev/test; separate deployment privileges from approval authority.
+- **Change control:** code, config, schema, and permission edits undergo review, leave trails, and define deviation handling.
 
-### 4.3. Evidence-based assurance
+### 4.3. Evidence-Based Assurance
 
-Một security control chỉ có giá trị assurance khi có thể xác minh **nó làm giảm đúng kịch bản rủi ro**. Chẳng hạn bật mã hóa ổ đĩa không giải quyết lỗi API trả dữ liệu ngoài quyền sau khi giải mã; “có backup” không chứng minh đạt khả năng khôi phục. Bằng chứng cần phù hợp với rủi ro và yêu cầu, có **phiên bản, môi trường, thời điểm, phạm vi và kết quả**.
+A security control provides assurance value only when verified **to mitigate the exact risk scenario**. Disk encryption does not fix an API leaking unauthorized data post-decryption; "backups exist" does not prove recoverability. Evidence must match risk and requirements, carrying **version, environment, timestamp, scope, and outcome**.
 
-### 4.4. Không tự chấp nhận rủi ro ngoài thẩm quyền
+### 4.4. No Unauthorized Risk Acceptance
 
-Engineering có thể chịu trách nhiệm triển khai control, QA chịu trách nhiệm kiểm chứng, security hỗ trợ đánh giá, nhưng **risk owner** hoặc cấp có thẩm quyền mới được đưa ra quyết định chấp nhận phần rủi ro còn lại theo quy định. Không được dùng ngoại lệ để hợp thức hóa việc vi phạm nghĩa vụ pháp lý, hợp đồng hoặc điều kiện bắt buộc đang áp dụng.
+Engineering owns implementation, QA owns verification, security supports assessment—yet only the **risk owner** or authorized leadership may accept residual risk per rules. Never use exceptions to legitimize violating mandatory laws, contracts, or non-waivable obligations.
 
-## 5. Các yêu cầu chính sách theo từng giai đoạn Secure SDLC
+## 5. Policy Requirements Across Secure SDLC Phases
 
-### 5.1. Giai đoạn khởi tạo và phân tích yêu cầu
+### 5.1. Initiation and Requirements Analysis
 
-**Yêu cầu chính sách đề xuất:**
+**Proposed policy clauses:**
 
-1. **Mọi sản phẩm hoặc thay đổi trọng yếu phải xác định chủ sở hữu dịch vụ/rủi ro**, nhóm dữ liệu, tác động nghiệp vụ và các nghĩa vụ bắt buộc liên quan trước khi thiết kế.
-2. **Yêu cầu bảo mật phải được mô tả theo hành vi có thể kiểm chứng**, không chỉ ghi “an toàn” hay “tuân thủ”.
-3. Phải lập hoặc cập nhật đánh giá rủi ro/threat model khi thêm đường dữ liệu, quyền đặc biệt, nhà cung cấp, chức năng thanh toán, xử lý dữ liệu nhạy cảm hay điều kiện được tổ chức xác định là trọng yếu.
-4. Mỗi yêu cầu phải có **ID, người sở hữu, tiêu chí chấp nhận và nơi lưu bằng chứng**.
+1. **Every product or material change must identify a service/risk owner**, data classes, business impact, and applicable mandatory obligations prior to design.
+2. **Security requirements must describe verifiable behavior**, not merely "be secure" or "comply."
+3. Create or update a risk assessment / threat model when adding data paths, elevated privileges, vendors, payments, sensitive data, or organization-defined triggers.
+4. Every requirement must carry an **ID, owner, acceptance criteria, and evidence repository**.
 
-**Ví dụ:**
+**Examples:**
 
-| Yêu cầu yếu | Yêu cầu có thể kiểm chứng |
+| Weak Requirement | Verifiable Requirement |
 | --- | --- |
-| “Bảo vệ dữ liệu nhân sự.” | “Người thuộc tenant A không thể đọc, tìm kiếm, xuất hoặc tải hồ sơ tenant B qua các API thuộc phạm vi.” |
-| “Chức năng thanh toán phải an toàn.” | “Thay đổi tài khoản nhận tiền chỉ có hiệu lực sau khi được đúng vai trò và trạng thái phê duyệt xác nhận tại backend.” |
-| “Hệ thống có dự phòng.” | “Khả năng khôi phục được kiểm thử theo RTO/RPO do chủ sở hữu nghiệp vụ phê duyệt.” |
+| "Protect HR data." | "Users in tenant A cannot read, search, export, or download tenant B records across any in-scope API." |
+| "Payment features must be safe." | "Payout-account edits take effect only after backend verification of authorized role and approval state." |
+| "System has backups." | "Recoverability is tested against RTO/RPO approved by the business owner." |
 
-**Evidence tối thiểu:** danh mục tài sản, phân loại dữ liệu, danh sách yêu cầu, risk ID và người phê duyệt, ghi nhận các điều kiện chưa xác minh.
+**Minimum evidence:** asset inventory, data classification, requirements list, risk IDs and approvers, and logged unverified conditions.
 
-### 5.2. Giai đoạn kiến trúc và thiết kế
+### 5.2. Architecture and Design
 
-Chính sách nên yêu cầu review bảo mật đối với các thay đổi có rủi ro, bao gồm:
+Policy should mandate security reviews for risky changes, covering:
 
-- Sơ đồ data flow và **trust boundary** khi dữ liệu đi qua trình duyệt, API, dịch vụ, database, đối tác và kho tệp.
-- Thiết kế **authentication, authorization, session**, quản lý danh tính dịch vụ và nguyên tắc phân vùng tenant.
-- Cách xử lý dữ liệu trong truyền tải/lưu trữ, mã hóa và quản lý khóa, bí mật, backup, log, export và quyền truy cập.
-- Điểm vào của dữ liệu không tin cậy, cơ chế kiểm tra đầu vào, chống injection, kiểm soát lỗi và giới hạn tài nguyên.
-- Phụ thuộc vào bên thứ ba, các giả định về khả năng sẵn sàng, quy trình ứng phó và phương án khôi phục.
+- Data-flow diagrams and **trust boundaries** across browsers, APIs, services, databases, partners, and file stores.
+- Design of **authentication, authorization, sessions**, service identities, and tenant isolation rules.
+- Handling of data in transit/at rest, encryption and key management, secrets, backups, logs, exports, and access controls.
+- Untrusted input entry points, validation, injection defenses, error handling, and resource bounds.
+- Third-party dependencies, availability assumptions, incident workflows, and recovery plans.
 
-**Cổng đánh giá thiết kế** không nên chỉ hỏi “có sơ đồ chưa?”. Cần kiểm tra **các threat chính đã được gắn với control và kế hoạch kiểm thử chưa**. Nếu một rủi ro chưa có biện pháp đủ tin cậy, phải ghi người sở hữu và quyết định xử lý.
+**Design gates** must ask more than "do you have a diagram?" Verify **major threats map to controls and test plans**. Unmitigated risks require an assigned owner and explicit treatment decision.
 
-### 5.3. Giai đoạn lập trình và quản lý mã nguồn
+### 5.3. Coding and Source Code Management
 
-Các quy định thực tiễn:
+Practical rules:
 
-1. Mã nguồn và thay đổi cấu hình được quản lý trong kho có quyền truy cập phù hợp và lịch sử thay đổi.
-2. Các nhánh bảo vệ hoặc cơ chế tương đương yêu cầu **review bởi người đủ thẩm quyền**; tác giả không được tự bỏ qua những bước phê duyệt bắt buộc.
-3. Đưa **secure coding standard** phù hợp ngôn ngữ và nền tảng vào công việc: kiểm tra đầu vào, encode đầu ra theo ngữ cảnh, query tham số hóa, kiểm soát quyền ở server, quản lý lỗi, bảo vệ secrets.
-4. Không hard-code token, mật khẩu, khóa sản xuất, credential hay dữ liệu cá nhân thật trong source, commit, test fixture và log.
-5. Security review phải ưu tiên những thay đổi có ảnh hưởng tới danh tính, phân quyền, thanh toán, mã hóa, quản lý bí mật, dữ liệu nhạy cảm và ranh giới tenant.
-6. Ngoại lệ đối với code review, kiểm tra secret hoặc yêu cầu quan trọng phải theo cơ chế phê duyệt có thời hạn; không cho phép bỏ qua không lưu dấu vết.
+1. Manage code and config edits in access-controlled repositories with full history.
+2. Protected branches or equivalents enforce **authorized peer reviews**; authors cannot bypass mandatory approvals.
+3. Apply language- and platform-appropriate **secure coding standards**: input validation, contextual output encoding, parameterized queries, server-side authorization, safe error handling, and secret protection.
+4. Never hardcode tokens, passwords, production keys, credentials, or real personal data in source, commits, test fixtures, or logs.
+5. Prioritize security reviews for changes touching identity, authorization, payments, cryptography, secrets, sensitive data, and tenant boundaries.
+6. Exceptions to code review, secret checks, or critical gates require time-bound approval; prohibit untracked bypasses.
 
-**Bằng chứng:** pull request, reviewer, commit, kết quả kiểm tra tự động, bản ghi quyết định và liên kết risk/requirement. Số lượng reviewer hoặc số cảnh báo lint bằng 0 **không đủ** chứng minh logic phân quyền đáp ứng yêu cầu.
+**Evidence:** pull requests, reviewers, commits, automated check outputs, decision logs, and risk/requirement links. Reviewer counts or zero lint warnings **do not prove** authorization logic meets requirements.
 
-### 5.4. Phụ thuộc phần mềm và software supply chain
+### 5.4. Software Dependencies and Supply Chain
 
-Chính sách phát triển cần bao phủ cả **thư viện, container image, công cụ build, CI runner, package registry và artifact phát hành**:
+Development policy must cover **libraries, container images, build tools, CI runners, package registries, and release artifacts**:
 
-- Chỉ sử dụng nguồn dependency và registry được cho phép theo quy chế tổ chức.
-- Có cách kiểm kê thành phần và phiên bản, xác định người sở hữu việc cập nhật; có thể dùng **Software Bill of Materials (SBOM)** khi phù hợp với loại sản phẩm và yêu cầu.
-- Quét và đánh giá lỗ hổng dependency/image theo rủi ro thực tế của đường khai thác, phiên bản và phạm vi sử dụng; không chỉ dựa duy nhất vào một điểm severity.
-- Giới hạn quyền CI/CD và secrets, bảo vệ artifact và provenance theo mức quan trọng của hệ thống.
-- Có quy trình tiếp nhận cảnh báo lỗ hổng, xác minh ảnh hưởng, ưu tiên sửa, xử lý phiên bản không còn được hỗ trợ và kiểm tra lại.
+- Consume dependencies and registries solely from organization-approved sources.
+- Maintain component/version inventories with update owners; generate a **Software Bill of Materials (SBOM)** where warranted by product and obligations.
+- Scan and triage dependency/image vulnerabilities by real exploitability, version, and usage scope—never solely by raw severity scores.
+- Restrict CI/CD privileges and secrets; protect artifacts and provenance commensurate with system criticality.
+- Operate workflows to ingest advisories, verify impact, prioritize patches, handle unsupported versions, and retest.
 
-**Ví dụ:** một thư viện có lỗ hổng nghiêm trọng trên lý thuyết nhưng mã ứng dụng không dùng đường chức năng bị ảnh hưởng. Nhóm vẫn phải **đánh giá và lưu căn cứ**, không được đánh dấu “không áp dụng” chỉ vì chưa thấy exploit. Ngược lại, một lỗ hổng có điểm kỹ thuật trung bình nhưng nằm trên API Internet phục vụ dữ liệu rất nhạy cảm có thể cần ưu tiên cao.
+**Example:** A library carries a theoretically critical flaw whose vulnerable function is never invoked by the app. The team must still **evaluate and document rationale**, never dismissing it as "not applicable" blindly. Conversely, a medium-scored flaw sitting on an internet-facing API serving sensitive records may demand urgent priority.
 
-### 5.5. Kiểm thử bảo mật và tiêu chí chấp nhận
+### 5.5. Security Testing and Acceptance Criteria
 
-Chính sách cần xác định **loại kiểm thử nào bắt buộc cho loại hệ thống hoặc thay đổi nào**, chứ không chỉ viết “chạy security scan”:
+Policy must define **which test types are mandatory for which systems or changes**, rather than merely saying "run a security scan":
 
-| Nhóm kiểm chứng | Mục tiêu | Bằng chứng cần lưu |
+| Verification Category | Objective | Evidence to Retain |
 | --- | --- | --- |
-| **Code/dependency/secret scanning** | Phát hiện sớm mẫu code nguy hiểm, dependency và bí mật lộ trong nguồn. | Kết quả scan gắn commit, phạm vi, cấu hình công cụ, trạng thái triage. |
-| **Unit/integration security tests** | Kiểm tra logic xác thực, quyền, validation, xử lý lỗi và tính toàn vẹn. | Test case, dữ liệu thử, expected/actual, build và môi trường. |
-| **Authorization negative tests** | Chứng minh chủ thể không đủ quyền bị từ chối ở backend, nhất là giữa tenant và trên từng đối tượng. | Báo cáo test thiếu quyền, sai tenant, sai trạng thái, role ngoài phạm vi. |
-| **API/DAST hoặc kiểm tra động phù hợp** | Kiểm chứng hành vi từ các điểm vào và trường hợp bất thường. | Phạm vi endpoint, bản triển khai, kết quả, finding và giới hạn. |
-| **Kiểm tra cấu hình/IaC và runtime** | Phát hiện quyền rộng, thành phần phơi nhiễm, cấu hình không theo standard. | Configuration snapshot, policy-check và xác minh môi trường. |
-| **Restore/failover/incident drills** | Kiểm chứng sẵn sàng và năng lực ứng phó, không chỉ sự tồn tại của kế hoạch. | Thời gian thực đo, mất dữ liệu, kết quả so với tiêu chí đã duyệt. |
-| **Review độc lập khi cần** | Kiểm tra giả định, thiết kế và phát hiện ngoài bộ test thường xuyên. | Báo cáo review/pentest/audit theo phạm vi và quyết định khắc phục. |
+| **Code / dependency / secret scanning** | Catch risky patterns, vulnerable dependencies, and leaked secrets early. | Commit-linked scan outputs, scope, tool configs, triage status. |
+| **Unit / integration security tests** | Verify auth, authorization, validation, error handling, and integrity logic. | Test cases, test data, expected/actual outputs, build and environment. |
+| **Authorization negative tests** | Prove insufficient-privilege subjects are denied backend-side, especially cross-tenant and per-object. | Test reports for missing roles, wrong tenant, invalid state, out-of-scope roles. |
+| **API / DAST or appropriate dynamic checks** | Verify runtime behavior across entry points and malformed cases. | Endpoint scope, deployed build, results, findings, and limits. |
+| **Config / IaC and runtime checks** | Detect overly broad privileges, exposed services, baseline drift. | Config snapshots, policy-check outputs, environment verification. |
+| **Restore / failover / incident drills** | Verify availability and response capability, not just written plans. | Measured timings, data loss, results against approved targets. |
+| **Independent review (where needed)** | Challenge assumptions, design, and flaws beyond routine test suites. | Scoped review/pentest/audit reports and remediation decisions. |
 
-**Quy định mẫu:** nếu một security requirement trọng yếu chưa có bằng chứng kiểm chứng phù hợp, trạng thái của yêu cầu là **chưa được xác minh**, không mặc nhiên là “đạt”. Phát hiện lỗi phải có mức độ, người chịu trách nhiệm, action, hạn, biện pháp giảm phơi nhiễm và **retest** trước khi xác nhận đóng.
+**Sample rule:** if a critical security requirement lacks suitable verification evidence, its status is **unverified**—never default to "pass." Confirmed flaws require severity, owner, action, deadline, exposure mitigation, and **retest** before closure.
 
-### 5.6. Cổng trước phát hành (release gate)
+### 5.6. Release Gate
 
-Chính sách phải trả lời rõ **điều kiện nào ngăn phát hành hoặc yêu cầu phê duyệt có thẩm quyền**, ví dụ:
+Policy must clearly specify **what blocks a release or requires authorized sign-off**, e.g.:
 
-1. Có bản release xác định được commit/artifact, người đề xuất và người phê duyệt.
-2. Các yêu cầu bảo mật bắt buộc áp dụng cho phạm vi release được kiểm tra và có evidence đủ phù hợp.
-3. Những finding/rủi ro vượt ngưỡng hoặc chưa xử lý phải được đưa ra quyết định theo chính sách; các vi phạm nghĩa vụ bắt buộc không thể bỏ qua bằng ngoại lệ tùy tiện.
-4. Quy trình triển khai có phân tách quyền phù hợp, phương án rollback/giảm phơi nhiễm và người chịu trách nhiệm khi phát hiện vấn đề.
-5. Mọi quyết định đặc biệt, giới hạn còn lại và action sau phát hành được ghi lại.
+1. Identifiable release commit/artifact, proposer, and approver.
+2. Mandatory security requirements for the release scope are verified with suitable evidence.
+3. Findings/risks exceeding thresholds or unresolved undergo policy-defined decisions; violations of mandatory non-waivable rules cannot be bypassed arbitrarily.
+4. Deployment enforces segregation of duties, rollback/containment plans, and accountable responders.
+5. Special decisions, remaining limitations, and post-release actions are recorded.
 
-**“Pipeline xanh” là tín hiệu, không phải sự bảo đảm tuyệt đối.** Nếu pipeline không bao phủ API xuất mới hoặc chỉ chạy test trên môi trường cấu hình khác production, đó là một khoảng trống cần ghi rõ, không phải kết luận release đạt toàn bộ mục tiêu.
+**"Green pipeline" is a signal, not an absolute guarantee.** If the pipeline misses a new export API or runs against configs diverging from production, document that gap rather than claiming all objectives passed.
 
-### 5.7. Sau phát hành: vận hành, bảo trì và ngừng sử dụng
+### 5.7. Post-Release: Operations, Maintenance, and Decommissioning
 
-- Giám sát những cơ chế trọng yếu (quyền đặc biệt, cấu hình drift, lỗ hổng dependency, tỷ lệ test thất bại, audit log, backup/restore, cảnh báo an ninh) theo nhu cầu và năng lực.
-- Có kênh báo cáo lỗ hổng và quy trình phối hợp xử lý sự cố, bao gồm người trực/đường chuyển cấp.
-- Mọi bản vá hoặc thay đổi nóng vẫn phải có ghi nhận, phê duyệt theo thẩm quyền và kiểm tra hồi quy/rà soát sau khi khẩn cấp kết thúc.
-- Đánh giá lại threat model và risk register khi thay đổi kiến trúc, nhà cung cấp, dữ liệu, giao diện hoặc thời điểm nghiệp vụ quan trọng.
-- Khi ngừng sử dụng thành phần, xác định kế hoạch quản lý dữ liệu, khóa, backup, quyền truy cập, log và phụ thuộc còn tồn tại theo chính sách lưu giữ áp dụng.
+- Monitor critical controls (privileged access, config drift, dependency CVEs, test failure rates, audit logs, backups/restores, security alerts) per risk and capacity.
+- Maintain vulnerability reporting channels and coordinated incident response including on-call/escalation paths.
+- Emergency hotfixes still require logging, authorized approval, and post-emergency regression checks/reviews.
+- Re-evaluate threat models and risk registers when architectures, vendors, data, interfaces, or business milestones shift.
+- At decommissioning, plan disposition of data, keys, backups, access rights, logs, and surviving dependencies per retention policy.
 
-Đây là vòng phản hồi: **dữ liệu vận hành và audit** phải làm thay đổi yêu cầu, control, test và chính sách nếu chứng minh các giả định ban đầu không đúng.
+This closes the feedback loop: **operational and audit data** must update requirements, controls, tests, and policies when initial assumptions fail.
 
-## 6. Mẫu ma trận chính sách – rủi ro – bằng chứng
+## 6. Sample Policy – Risk – Evidence Matrix
 
-Giả sử hệ thống HR SaaS nhiều tenant có dữ liệu nhân viên, bảng lương và chức năng xuất hồ sơ. Ma trận sau cho thấy chính sách cần được **chuyển thành tiêu chí kiểm tra**:
+Suppose a multi-tenant HR SaaS stores employee records, payroll, and file exports. The matrix shows how policy must **translate into testable criteria**:
 
-| Policy ID | Nghĩa vụ phát triển | Rủi ro/mục tiêu | Kiểm soát thực thi | Bằng chứng assurance | Chủ thể giải trình |
+| Policy ID | Development Obligation | Risk / Objective | Enforcing Control | Assurance Evidence | Accountable Party |
 | --- | --- | --- | --- | --- | --- |
-| **SDP-01** | Cập nhật threat model cho luồng dữ liệu nhạy cảm mới. | Bỏ sót đường lộ dữ liệu; bí mật. | Review data flow và trust boundary. | Threat model có phiên bản, risk ID và quyết định review. | Chủ sở hữu sản phẩm/rủi ro. |
-| **SDP-02** | Kiểm tra quyền server-side theo tenant và đối tượng. | BOLA/IDOR; bí mật và toàn vẹn. | Authorization tại API/service/data access. | Test âm trên detail/list/export/download gắn build. | Engineering lead cho triển khai; QA cho test. |
-| **SDP-03** | Bảo vệ thay đổi tài khoản nhận tiền bằng quyền và phê duyệt. | Gian lận; toàn vẹn. | Kiểm tra role, trạng thái, tách nhiệm vụ, audit. | Test không đủ quyền, bỏ qua bước, đối chiếu sự kiện audit. | Product/risk owner của luồng thanh toán. |
-| **SDP-04** | Không đưa secrets vào source, artifact hoặc log. | Lộ credential; bí mật và ảnh hưởng lan rộng. | Secret scanning, secret manager, redaction và quyền tối thiểu. | Scan theo commit và test log với dữ liệu giả định. | Control owner và security verifier. |
-| **SDP-05** | Kiểm tra dependency mới và xử lý phát hiện theo rủi ro. | Vulnerable component, supply-chain compromise. | Dependency inventory, scan, review nguồn và cập nhật. | Manifest/SBOM phù hợp, finding triage và xác minh bản sửa. | Engineering/supply-chain owner. |
-| **SDP-06** | Thử khôi phục sau thay đổi cơ chế backup trọng yếu. | Không thể khôi phục; sẵn sàng. | Backup, diễn tập restore và review quyền/khóa. | Restore drill đo RTO/RPO so với mục tiêu đã duyệt. | Operations và service owner. |
-| **SDP-07** | Không cho phép release vượt điều kiện kiểm soát đã phê duyệt. | Rủi ro chưa xử lý hoặc thiếu evidence. | Release gate, phân cấp ngoại lệ, decision record. | Báo cáo gate, danh sách finding, phê duyệt và điều kiện. | Release authority/risk owner. |
+| **SDP-01** | Update threat model for new sensitive data flows. | Missed exposure path; confidentiality. | Data-flow & trust-boundary review. | Versioned threat model, risk IDs, review decision. | Product / risk owner. |
+| **SDP-02** | Enforce server-side tenant & object authorization. | BOLA/IDOR; confidentiality & integrity. | API/service/data-tier authorization. | Build-linked negative tests across detail/list/export/download. | Engineering lead (impl); QA (tests). |
+| **SDP-03** | Guard payout-account edits with roles & approvals. | Fraud; integrity. | Role, state, segregation-of-duties, audit checks. | Unauthorized/step-skip tests, audit event reconciliation. | Payment-flow product/risk owner. |
+| **SDP-04** | Exclude secrets from source, artifacts, or logs. | Credential leak; confidentiality & blast radius. | Secret scanning, secrets manager, redaction, least privilege. | Commit scans and synthetic-data log tests. | Control owner & security verifier. |
+| **SDP-05** | Vet new dependencies & triage findings by risk. | Vulnerable components, supply-chain compromise. | Dependency inventory, scans, source reviews, patching. | Matching manifest/SBOM, finding triage, fix verification. | Engineering / supply-chain owner. |
+| **SDP-06** | Test recovery after major backup changes. | Unrecoverable data; availability. | Backups, restore drills, permission/key reviews. | Restore drill measuring RTO/RPO against approved targets. | Operations & service owner. |
+| **SDP-07** | Block releases bypassing approved control gates. | Unaddressed risk or missing evidence. | Release gate, exception hierarchy, decision records. | Gate reports, finding lists, approvals, and conditions. | Release authority / risk owner. |
 
-**Đừng gộp quyền phê duyệt:** người triển khai control, người xác minh test và người chấp nhận rủi ro có thể là các vai trò khác nhau. Ma trận minh họa phải được điều chỉnh theo quy chế RACI và trách nhiệm đã phân cấp của tổ chức.
+**Do not collapse approval authorities:** control implementer, test verifier, and risk acceptor can be separate roles. Adapt this illustrative matrix to your organization's approved RACI and delegations.
 
-### 6.1. Chuỗi truy vết để phục vụ audit
+### 6.1. Audit Traceability Chain
 
 ```mermaid
 flowchart TD
-    P["SDP-02: chính sách kiểm soát quyền ở backend"] --> R["R-01: lộ dữ liệu chéo tenant"]
-    R --> Q["REQ-AUTH-01: yêu cầu truy cập theo tenant/đối tượng"]
-    Q --> C["CTRL-AUTH-01: authorization ở API/service"]
-    C --> T["TEST-AUTH-01: test sai tenant, thiếu quyền, export"]
-    T --> E["EVIDENCE: build, môi trường, kết quả kiểm thử"]
-    E --> D{"Đạt tiêu chí?"}
-    D -->|"Có"| A["Cập nhật assurance và quyết định release đúng thẩm quyền"]
-    D -->|"Không"| F["Finding: giảm phơi nhiễm, sửa và retest"]
+    P["SDP-02: backend authorization policy"] --> R["R-01: cross-tenant data exposure"]
+    R --> Q["REQ-AUTH-01: tenant/object access requirement"]
+    Q --> C["CTRL-AUTH-01: API/service authorization"]
+    C --> T["TEST-AUTH-01: wrong tenant, missing role, export tests"]
+    T --> E["EVIDENCE: build, environment, test outcomes"]
+    E --> D{"Criteria met?"}
+    D -->|"Yes"| A["Update assurance and authorized release decision"]
+    D -->|"No"| F["Finding: contain exposure, fix, and retest"]
     F --> T
 ```
 
-Nếu không thể lần theo chuỗi từ **policy đến evidence và decision**, tổ chức khó chứng minh việc ban hành chính sách đã tạo ra kết quả bảo mật thực tế.
+Without tracing **policy to evidence and decision**, an organization cannot prove issuing policies produced real security outcomes.
 
-## 7. Biến chính sách thành cổng kiểm soát có thể tự động hóa
+## 7. Turning Policy into Automatable Control Gates
 
-### 7.1. Những gì có thể kiểm tra tự động
+### 7.1. What Can Be Checked Automatically?
 
-Một số điều kiện thích hợp cho automation hoặc *policy-as-code*:
+Some conditions suit automation or *policy-as-code*:
 
-- Pull request vào nhánh được bảo vệ phải có review theo quy tắc.
-- Build chạy unit/integration/security tests liên quan tới thay đổi.
-- Secret/dependency/static scan chạy trong phạm vi được xác định và lưu kết quả.
-- Artifact phải có định danh và nguồn build có thể truy xuất.
-- Hệ thống chặn hoặc chuyển cấp release khi thiếu evidence bắt buộc hoặc có finding chưa được xử lý theo ngưỡng.
-- Các quyền CI và artifact registry được kiểm tra theo chuẩn cấu hình.
+- Pull requests into protected branches require rule-compliant reviews.
+- Builds run unit/integration/security tests relevant to the change.
+- Secret/dependency/static scans execute across defined scope and store results.
+- Artifacts carry traceable identifiers and build provenance.
+- Gates block or escalate releases lacking required evidence or carrying over-threshold findings.
+- CI permissions and artifact registry settings are checked against configuration baselines.
 
-Tự động hóa giảm sai sót lặp lại, nhưng **không thay việc phân tích logic nghiệp vụ, tác động dữ liệu, khả năng khai thác và thẩm quyền chấp nhận rủi ro**.
+Automation cuts repetitive errors, yet **never replaces analyzing business logic, data impact, exploitability, and risk-acceptance authority**.
 
-### 7.2. Pseudocode một release gate
+### 7.2. Conceptual Release Gate Pseudocode
 
-Đoạn sau là **pseudocode để minh họa chính sách**, không phải cấu hình CI có thể chạy nguyên văn:
+The following is **pseudocode illustrating policy**, not runnable CI config:
 
 ```text
 function evaluateRelease(release):
@@ -267,247 +267,247 @@ function evaluateRelease(release):
     return ELIGIBLE_FOR_AUTHORIZED_RELEASE_DECISION
 ```
 
-Ý nghĩa: pipeline xác minh điều kiện máy có thể kiểm tra và trả về **đủ điều kiện để người có thẩm quyền quyết định**, không nhất thiết là tự động phát hành. Những phát hiện nghiêm trọng có thể yêu cầu xử lý hoặc quyết định bổ sung; có sự khác nhau giữa **bằng chứng test đạt** và **quyết định release**.
+Meaning: the pipeline verifies machine-checkable conditions and reports **eligibility for an authorized human decision**, not necessarily blind auto-release. Severe findings may still demand extra action; **passing automated tests** differs from a **release decision**.
 
-### 7.3. Tránh làm đẹp chỉ số bằng cách cấu hình sai gate
+### 7.3. Avoid Gaming Metrics via Misconfigured Gates
 
-Một pipeline có thể luôn xanh nếu test không được chạy, kết quả scan bị bỏ qua, hoặc báo cáo tìm lỗi được đánh dấu “warning” dù chính sách yêu cầu chặn. Cần kiểm tra:
+A pipeline stays green if tests are skipped, scan failures are ignored, or blockers are downgraded to "warning." Verify:
 
-1. Gate bao phủ **đúng repo, nhánh, artifact và môi trường** hay không?
-2. Những test bắt buộc có **thực sự chạy** và thất bại có làm gate phản hồi chính xác không?
-3. Có thể sửa rule, tắt check hoặc thay quyền phê duyệt mà không để lại dấu vết không?
-4. Báo cáo security scan có phản ánh đầy đủ phạm vi hay chỉ quét các tệp dễ kiểm tra?
-5. Kết quả có được giữ lại đủ để QA, risk owner và auditor tái dựng quyết định không?
+1. Does the gate cover the **right repo, branch, artifact, and environment**?
+2. Do mandatory tests **actually run**, and do failures trip the gate properly?
+3. Can rules be edited, checks disabled, or approvals altered without an audit trail?
+4. Do security scans cover the full target scope rather than easy-to-scan directories only?
+5. Are outputs retained well enough for QA, risk owners, and auditors to reconstruct decisions?
 
-## 8. Ví dụ thực hành: chính sách cho thay đổi tính năng xuất bảng lương
+## 8. Practice Example: Policy for a Payroll Export Change
 
-**Bối cảnh giả định:** một HR SaaS nhiều tenant chuẩn bị phát hành tính năng “Xuất bảng lương CSV”. Trước đây HR chỉ xem từng hồ sơ qua API detail. Đường export mới gom hàng nghìn bản ghi, tạo file trên object storage, rồi trả liên kết tải về.
+**Hypothetical context:** a multi-tenant HR SaaS is releasing "CSV Payroll Export." Previously HR viewed single records via a detail API. The new export gathers thousands of rows, writes a file to object storage, and returns a download link.
 
-### 8.1. Nhận diện yêu cầu chính sách áp dụng
+### 8.1. Identifying Applicable Policy Requirements
 
-| Giai đoạn | Yêu cầu bắt buộc cần áp dụng | Bằng chứng minh họa |
+| Phase | Mandatory Requirements to Apply | Illustrative Evidence |
 | --- | --- | --- |
-| **Intake** | Phân loại dữ liệu lương; xác định người có quyền xuất và hạn chế chia sẻ. | Data classification, yêu cầu nghiệp vụ và chủ sở hữu. |
-| **Thiết kế** | Phân tích trust boundary giữa API, job export, object storage và link tải. | Threat model cập nhật, risk register có kịch bản xuất chéo tenant. |
-| **Triển khai** | Kiểm tra tenant/quyền ở backend, giới hạn dữ liệu theo trường, bảo vệ tệp xuất, quản lý thời hạn truy cập. | Thiết kế control, review PR, cấu hình storage theo môi trường. |
-| **Kiểm thử** | Test người sai tenant, sai role, thay ID, liên kết hết hạn và lỗi log. | Report test âm/dương có build, môi trường, kết quả. |
-| **Phát hành** | Giải quyết hoặc chuyển cấp finding, lưu quyết định với rủi ro còn lại. | Release gate report, decision record và action được giao. |
-| **Vận hành** | Theo dõi truy cập export, quyền object storage, drift và các endpoint mới. | Log theo quyền, kiểm tra cấu hình và lịch đánh giá lại. |
+| **Intake** | Classify payroll data; define authorized exporters and sharing limits. | Data classification, business requirements, owner. |
+| **Design** | Analyze trust boundaries across API, export job, object storage, and download links. | Updated threat model, risk register with cross-tenant export scenario. |
+| **Implementation** | Enforce backend tenant/role checks, field allowlists, file protection, link TTLs. | Control design, PR reviews, per-environment storage configs. |
+| **Testing** | Test wrong tenant, wrong role, ID tampering, expired links, and log hygiene. | Positive/negative test reports with build, environment, and outcomes. |
+| **Release** | Resolve or escalate findings; log decision with residual risk. | Release gate report, decision record, assigned actions. |
+| **Operations** | Monitor export accesses, object-storage permissions, drift, and new endpoints. | Role-attributed logs, config checks, reassessment schedule. |
 
-### 8.2. Tình huống test thất bại
+### 8.2. Failed Test Scenario
 
-Giả sử QA dùng token của tenant A để yêu cầu tệp export thuộc tenant B và nhận được CSV. Đây là **finding quan sát được**, không chỉ là threat giả định. Nếu đã có dữ liệu khách hàng thực có thể bị truy cập trái phép, nhóm phải đánh giá dấu hiệu sự cố và kích hoạt quy trình ứng phó tương ứng.
+Suppose QA uses a tenant A token to request tenant B's export and receives the CSV. This is an **observed finding**, not merely a theoretical threat. If real customer data could have been exposed, evaluate incident indicators and trigger incident response.
 
-Theo chính sách:
+Per policy:
 
-1. **QA** ghi bằng chứng tái hiện với dữ liệu thử, endpoint, build và response đã che thông tin.
-2. **Security/assessor** liên kết finding với rủi ro lộ dữ liệu và yêu cầu phân quyền, xác định các đường export/list/download liên quan.
-3. **Product/risk owner** cùng engineering đánh giá hậu quả và yêu cầu giảm phơi nhiễm; nếu vượt thẩm quyền thì chuyển cấp.
-4. **Engineering** sửa kiểm tra quyền trên đối tượng và tenant, không chỉ ẩn nút “Export” ở giao diện.
-5. **QA** thực hiện retest trong phạm vi đã chốt; bằng chứng phải chỉ rõ phiên bản và môi trường.
-6. **Người có thẩm quyền release** xem kết quả test, những đường chưa kiểm chứng, rủi ro còn lại và điều kiện ngoại lệ; không để tác giả code tự duyệt vượt quy định.
+1. **QA** logs reproduction evidence with synthetic data, endpoint, build, and redacted response.
+2. **Security/assessor** links the finding to data-leak risk and authorization requirements, identifying related export/list/download paths.
+3. **Product/risk owner** and engineering assess impact and contain exposure; escalate if beyond authority.
+4. **Engineering** fixes object- and tenant-level checks—not merely hiding an "Export" button in UI.
+5. **QA** retests within agreed scope; evidence explicitly names version and environment.
+6. **Release authority** inspects test outputs, untested paths, residual risk, and exception terms—never letting code authors self-approve past policy.
 
-**Điểm phân biệt:** việc merge bản sửa chỉ chứng minh **có thay đổi code**. Muốn kết luận control hiệu quả phải có bằng chứng test và đánh giá phù hợp. Không tự giảm mức rủi ro hiện tại chỉ vì công việc đã chuyển sang “Done”.
+**Key distinction:** merging a fix proves only **code changed**. Concluding the control works requires appropriate tests and evaluation evidence. Never lower current risk ratings merely because a task moved to "Done."
 
-### 8.3. Một hồ sơ kiểm tra tuân thủ có thể truy vết
+### 8.3. Traceable Compliance Record
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 | --- | --- |
-| Release | `HR-EXPORT-2026-11`, commit/build được lưu trong hệ thống CI. |
+| Release | `HR-EXPORT-2026-11`, commit/build stored in CI. |
 | Policy | `SDP-01` (threat model), `SDP-02` (authorization), `SDP-07` (release gate). |
-| Risk | `R-HR-EXPORT-01`: tiết lộ dữ liệu lương giữa tenant. |
-| Requirement | `REQ-AUTH-EXPORT-01`: user sai tenant hoặc không đủ quyền bị từ chối. |
-| Control | Kiểm tra backend theo tenant và đối tượng; storage chỉ cung cấp tệp đúng phạm vi. |
-| Test | `TEST-EXPORT-NEG-01`: token A không tải được tệp B; test trên nhiều vai trò/đường truy cập. |
-| Evidence | ID report, build, timestamp, môi trường, expected/actual, reviewer. |
-| Finding/action | `F-EXPORT-01` và `ACT-EXPORT-01`: sửa và retest. |
-| Decision | Tạm chặn/giới hạn release đến khi đạt tiêu chí hoặc quyết định xử lý hợp lệ theo thẩm quyền. |
-| Follow-up | Đánh giá lại khi thêm endpoint, thay storage policy hoặc có finding/sự cố. |
+| Risk | `R-HR-EXPORT-01`: cross-tenant payroll exposure. |
+| Requirement | `REQ-AUTH-EXPORT-01`: wrong-tenant or unauthorized users are denied. |
+| Control | Backend tenant/object checks; storage serves strictly scoped files. |
+| Test | `TEST-EXPORT-NEG-01`: token A cannot download file B; tested across roles/paths. |
+| Evidence | Report ID, build, timestamp, environment, expected/actual, reviewer. |
+| Finding / action | `F-EXPORT-01` and `ACT-EXPORT-01`: fix and retest. |
+| Decision | Block/restrict release until criteria pass or an authorized treatment decision exists. |
+| Follow-up | Re-evaluate on new endpoints, storage policy edits, or findings/incidents. |
 
-Không nên nhúng URL tải tệp production còn hiệu lực, token và dữ liệu bảng lương thật vào hồ sơ; dùng mã bằng chứng và kho tài liệu hạn chế quyền truy cập.
+Never embed live production download URLs, tokens, or real payroll data in records; use evidence IDs and access-controlled repositories.
 
-## 9. Mẫu chính sách phát triển an toàn có thể tùy chỉnh
+## 9. Customizable Secure Development Policy Template
 
-Đoạn sau là **mẫu YAML mang tính giảng dạy**, mô tả các trường nên có của chính sách. Đây không phải định dạng bắt buộc hay tệp cấu hình thực thi tự động; tổ chức cần đánh giá và phê duyệt nội dung trước khi áp dụng.
+The YAML below is a **pedagogical template** outlining recommended policy fields. It is neither a mandatory format nor executable automation; organizations must review and approve content before adoption.
 
 ```yaml
 policy_id: "POL-SEC-DEV-001"
-title: "Chính sách phát triển phần mềm an toàn"
+title: "Secure Software Development Policy"
 version: "1.0"
 owner_role: "Security governance lead"
-approver_role: "Lãnh đạo có thẩm quyền"
-effective_date: "Theo quyết định phê duyệt"
-review_cycle: "Theo lịch quản trị và trigger thay đổi"
+approver_role: "Authorized executive"
+effective_date: "Per approval decision"
+review_cycle: "Per governance schedule and change triggers"
 scope:
-  services: ["Ứng dụng nội bộ", "API", "Hệ thống khách hàng"]
+  services: ["Internal apps", "APIs", "Customer-facing systems"]
   stages: ["requirements", "design", "development", "test", "release", "operations"]
-  third_party_development: "Áp dụng theo nghĩa vụ hợp đồng phù hợp"
+  third_party_development: "Applies per appropriate contractual obligations"
 principles:
   - "security-by-design"
   - "least-privilege"
   - "evidence-based-assurance"
 mandatory_requirements:
   - id: "SDP-01"
-    rule: "Đánh giá threat model khi có thay đổi trọng yếu"
+    rule: "Update threat model on material changes"
     evidence: ["threat_model_ref", "risk_register_ref", "review_decision"]
   - id: "SDP-02"
-    rule: "Xác minh authorization ở server trên tài nguyên nhạy cảm"
+    rule: "Enforce server-side authorization on sensitive resources"
     evidence: ["requirement_ref", "negative_test_report", "build_id"]
   - id: "SDP-04"
-    rule: "Không đưa bí mật sản xuất vào source, artifact hoặc log"
+    rule: "Keep production secrets out of source, artifacts, and logs"
     evidence: ["secret_scan_result", "log_review_ref"]
   - id: "SDP-07"
-    rule: "Ghi quyết định release dựa trên evidence và risk status"
+    rule: "Record release decisions grounded in evidence and risk status"
     evidence: ["release_gate_result", "approval_record"]
 exceptions:
   request_requirements:
-    - "Lý do nghiệp vụ và phạm vi áp dụng"
-    - "Rủi ro, biện pháp giảm phơi nhiễm và evidence"
-    - "Người có thẩm quyền, hạn hiệu lực và trigger thu hồi"
-  non_waivable: "Không được bỏ qua nghĩa vụ bắt buộc đang áp dụng"
+    - "Business justification and applicable scope"
+    - "Risk, exposure mitigations, and evidence"
+    - "Authorized approver, expiration, and revocation triggers"
+  non_waivable: "Mandatory applicable obligations cannot be waived"
 governance:
   measures: ["coverage", "overdue_findings", "evidence_validity"]
   change_triggers: ["incident", "audit_finding", "major_architecture_change"]
 ```
 
-**Điểm cần điều chỉnh trước khi dùng thật:** xác định tiêu chí “thay đổi trọng yếu”, ranh giới phạm vi từng sản phẩm, tiêu chuẩn kỹ thuật liên kết, thời hạn xử lý và phân cấp phê duyệt. Không dùng ngày/ID minh họa làm quy định áp dụng toàn công ty.
+**Tailor before real use:** define "material change," per-product boundaries, linked technical standards, remediation SLAs, and approval tiers. Never treat illustrative dates/IDs as enterprise mandates.
 
-## 10. Vai trò, trách nhiệm và cơ chế phê duyệt
+## 10. Roles, Responsibilities, and Approval Mechanisms
 
-Ma trận dưới đây là ví dụ **RACI**: R là người thực hiện, A chịu trách nhiệm giải trình cuối cùng cho hoạt động, C được tham vấn, I được thông báo. `A/R` nghĩa là một vai trò vừa chịu trách nhiệm vừa trực tiếp làm. Mỗi hàng có một A để rõ người quyết định; tổ chức phải đối chiếu ma trận với phân cấp thực tế.
+The matrix below illustrates **RACI**: R = Responsible, A = Accountable ultimately, C = Consulted, I = Informed. `A/R` means one role is both accountable and executes directly. Each row assigns one `A` for clear decision ownership; align with your organization's actual hierarchy.
 
-| Hoạt động | Lãnh đạo (LD) | Product/risk owner (PO) | Security/GRC (SEC) | Engineering (ENG) | QA | Operations (OPS) |
+| Activity | Leadership (LD) | Product / Risk Owner (PO) | Security / GRC (SEC) | Engineering (ENG) | QA | Operations (OPS) |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Phê duyệt chính sách và phạm vi áp dụng | **A** | C | **R** | C | C | C |
-| Phân loại dữ liệu, xác định tác động và yêu cầu | I | **A** | **R** | R | C | C |
-| Threat modeling và xác định security controls | I | **A** | **R** | R | C | C |
-| Triển khai control, review code và cấu hình | I | I | C | **A/R** | C | R |
-| Thiết kế/chạy test bảo mật và retest | I | I | C | R | **A/R** | C |
-| Đối chiếu bằng chứng và tình trạng tuân thủ | I | C | **A** | R | **R** | R |
-| Phê duyệt release trong quyền được giao | I | **A** | C | **R** | C | C |
-| Ra quyết định ngoại lệ/rủi ro vượt quyền sản phẩm | **A** | **R** | **R** | C | C | C |
-| Vận hành giám sát và ứng phó thông thường | I | I | C | R | I | **A/R** |
-| Rà soát hiệu lực chính sách và đề xuất sửa đổi | **A** | C | **R** | C | C | C |
+| Approve policy and applicability scope | **A** | C | **R** | C | C | C |
+| Classify data, assess impact, define requirements | I | **A** | **R** | R | C | C |
+| Threat modeling and security control selection | I | **A** | **R** | R | C | C |
+| Implement controls, review code and configs | I | I | C | **A/R** | C | R |
+| Design/run security tests and retests | I | I | C | R | **A/R** | C |
+| Reconcile evidence and compliance posture | I | C | **A** | R | **R** | R |
+| Approve release within delegated authority | I | **A** | C | **R** | C | C |
+| Decide exceptions/risks exceeding product authority | **A** | **R** | **R** | C | C | C |
+| Operate monitoring and routine response | I | I | C | R | I | **A/R** |
+| Review policy effectiveness and propose updates | **A** | C | **R** | C | C | C |
 
-**Engineering là A của hoạt động triển khai, không tự động là A của quyết định chấp nhận rủi ro.** QA kiểm chứng hành vi theo phạm vi test nhưng không quyết định thay risk owner. SEC có thể có quyền phản biện hoặc yêu cầu chuyển cấp theo chính sách; điều này cần ghi rõ, không chỉ suy từ một ô C.
+**Engineering is `A` for implementation, not automatically `A` for risk acceptance.** QA verifies behavior within test scope yet does not decide on behalf of the risk owner. SEC may hold challenge or escalation rights per policy—state this explicitly rather than inferring it from a `C` cell.
 
-### 10.1. Xung đột quyền lợi và sự độc lập
+### 10.1. Conflicts of Interest and Independence
 
-Đặc biệt với thay đổi quan trọng, tránh việc một người vừa viết code, vừa tự bỏ qua kiểm thử, vừa ký chấp nhận rủi ro mà không có kiểm tra độc lập. Nếu nguồn lực nhỏ khiến vai trò kiêm nhiệm, cần **review bổ sung, approval riêng hoặc test có thể tái lập** và nêu rõ biện pháp bù đắp.
+Especially for critical changes, prevent one person from writing code, skipping tests, and signing risk acceptance without independent review. In small teams with overlapping hats, add **secondary reviews, separate approvals, or reproducible tests** and document those compensating safeguards.
 
-### 10.2. Trách nhiệm của nhà cung cấp
+### 10.2. Supplier Responsibilities
 
-Đội phát triển thuê ngoài có thể là R cho việc triển khai và chạy test theo hợp đồng. Tổ chức vẫn cần người sở hữu yêu cầu, nhận hồ sơ evidence, xem xét rủi ro và phê duyệt tích hợp/phát hành trong hệ thống của mình. Không dùng RACI nội bộ để thay thế nghĩa vụ hợp đồng hoặc cơ chế đánh giá bảo đảm của bên thứ ba.
+Outsourced teams may hold `R` for coding and testing under contract. The organization still owns requirements, receives evidence, evaluates risk, and approves integration/release in its systems. Never substitute an internal RACI for contractual obligations or third-party assurance.
 
-## 11. Quản lý ngoại lệ và sai lệch chính sách
+## 11. Managing Exceptions and Policy Deviations
 
-Không phải mọi hệ thống kế thừa hoặc tình huống khẩn đều có thể hoàn thành mọi yêu cầu đúng lịch. Chính sách có thể cho phép **ngoại lệ có kiểm soát** trong phạm vi được cấp thẩm quyền:
+Legacy systems or emergencies cannot always meet every rule on time. Policy may allow **controlled exceptions** within authorized limits:
 
-1. **Ghi yêu cầu ngoại lệ:** policy ID, điều khoản, hệ thống, phiên bản, tài sản, hạn áp dụng và lý do thực tế.
-2. **Đánh giá rủi ro:** kịch bản, tác động, khả năng, kiểm soát hiện có và độ tin cậy của bằng chứng.
-3. **Đề xuất biện pháp bù đắp:** giới hạn tính năng, giảm quyền, tăng giám sát, chặn truy cập công khai, công việc sửa và test bổ sung.
-4. **Phân cấp quyết định:** người sở hữu rủi ro hoặc cấp được ủy quyền xem xét; chuyển cấp nếu vượt ngưỡng, không tự phê duyệt.
-5. **Ghi điều kiện và thời hạn:** người chịu trách nhiệm, thời hạn khắc phục, giới hạn hiệu lực, tiêu chí thu hồi và trigger đánh giá lại.
-6. **Theo dõi và xác minh đóng:** có retest/evidence và quyết định kết thúc ngoại lệ, không gia hạn âm thầm.
+1. **Log exception request:** policy ID, clause, system, version, asset, scope, and factual justification.
+2. **Assess risk:** scenario, impact, likelihood, existing controls, and evidence reliability.
+3. **Propose compensating controls:** restrict features, tighten permissions, boost monitoring, block public access, add workarounds and tests.
+4. **Enforce approval hierarchy:** risk owner or authorized level reviews; escalate if above threshold—never self-approve.
+5. **Set conditions and expiration:** accountable owner, fix deadline, validity bounds, revocation criteria, and reassessment triggers.
+6. **Track and verify closure:** require retest/evidence and formal closure—never silently auto-renew.
 
-**Không phải mọi yêu cầu đều có thể miễn trừ.** Nếu một điều kiện bắt buộc theo pháp luật, hợp đồng hoặc chính sách cấp trên không cho phép ngoại lệ, phương án hợp lệ có thể là **không phát hành, giới hạn tính năng hoặc thay đổi giải pháp** chứ không phải ký chấp nhận.
+**Not every requirement can be waived.** Where laws, contracts, or parent policies forbid exceptions, valid options are **holding release, disabling the feature, or changing the solution**—never signing a waiver.
 
-### 11.1. Phân biệt waiver với risk acceptance
+### 11.1. Distinguishing Waiver vs. Risk Acceptance
 
-- **Waiver/exception:** cho phép không thực hiện một yêu cầu chính sách cụ thể trong phạm vi và thời hạn được phép.
-- **Risk acceptance:** quyết định có thẩm quyền chấp nhận mức rủi ro còn lại của một kịch bản.
+- **Waiver / exception:** permits omitting a specific policy requirement within approved scope and duration.
+- **Risk acceptance:** authorized decision to retain a scenario's residual risk.
 
-Hai hồ sơ liên quan nhưng không đồng nhất. Một ngoại lệ cần đánh giá rủi ro, nhưng việc ký ngoại lệ không đương nhiên chấp nhận mọi rủi ro của hệ thống. Ngược lại, chấp nhận rủi ro không hợp thức hóa việc vi phạm nghĩa vụ không thể miễn trừ.
+These records relate yet differ. Every exception requires risk assessment, yet signing an exception does not blindly accept every system risk. Conversely, accepting risk never legalizes violating non-waivable obligations.
 
-## 12. Đo tuân thủ và hiệu lực chính sách
+## 12. Measuring Policy Compliance and Effectiveness
 
-Đo lường cần kết hợp **đã thực hiện quy trình chưa** và **kiểm soát có hiệu quả không**. Dùng chỉ số có tử số, mẫu số, phạm vi và nguồn để tránh số đẹp nhưng vô nghĩa.
+Metrics must pair **process adherence** with **control effectiveness**. Define numerators, denominators, scope, and sources to prevent vanity numbers.
 
-| Chỉ số minh họa | Cách tính/quan sát | Cạm bẫy cần tránh |
+| Illustrative Metric | Calculation / Observation | Pitfalls to Avoid |
 | --- | --- | --- |
-| **Bao phủ threat model cho thay đổi trọng yếu** | Số thay đổi thuộc phạm vi có review được chấp thuận / tổng thay đổi trọng yếu trong kỳ. | Nhỏ mẫu số vì không ghi nhận thay đổi API mới. |
-| **Bao phủ test phân quyền của API nhạy cảm** | API nhạy cảm thuộc phạm vi có test âm đạt / toàn bộ API nhạy cảm đã kiểm kê. | Tỷ lệ cao nhưng các API export rủi ro lớn nằm ngoài kiểm kê. |
-| **Kiểm soát có evidence còn hiệu lực** | Yêu cầu bắt buộc có bằng chứng đúng build/môi trường / số yêu cầu cần xác minh. | Có tài liệu thiết kế không đồng nghĩa control hoạt động. |
-| **Finding nghiêm trọng quá hạn** | Finding còn mở quá hạn theo tiêu chí phê duyệt / số finding nghiêm trọng còn mở. | Đóng ticket khi chưa retest để làm đẹp tỷ lệ. |
-| **Ngoại lệ sắp hết hạn/quá hạn** | Số ngoại lệ thiếu quyết định cập nhật trong khoảng giám sát. | Gia hạn không đánh giá lại rủi ro và nghĩa vụ. |
-| **Tỷ lệ release có quyết định đủ bằng chứng** | Release thuộc phạm vi có gate report + approval/exception hợp lệ / tổng release thuộc phạm vi. | Pipeline xanh dù test bắt buộc không được thực thi. |
-| **Lỗi tái diễn sau khắc phục** | Finding lặp lại cùng nguyên nhân trong các release tiếp theo. | Nhầm tăng khả năng phát hiện với tăng rủi ro thực tế. |
+| **Threat-model coverage on material changes** | In-scope changes with approved reviews / total material changes in period. | Shrinking denominator by omitting new API changes. |
+| **Authorization test coverage on sensitive APIs** | In-scope sensitive APIs with passing negative tests / total inventoried sensitive APIs. | High % achieved by leaving risky export APIs out of inventory. |
+| **Controls with valid, current evidence** | Mandatory requirements with build/env-matched evidence / total requirements needing verification. | Treating design docs as operational proof. |
+| **Overdue critical findings** | Open findings past approved SLA / total open critical findings. | Closing tickets pre-retest to flatter ratios. |
+| **Expiring / overdue exceptions** | Exceptions lacking renewal decisions within monitoring window. | Renewing without reassessing risk and obligations. |
+| **Releases with evidence-backed decisions** | In-scope releases with gate report + valid approval/exception / total in-scope releases. | Green pipeline despite disabled mandatory tests. |
+| **Post-fix regressions** | Findings recurring with the same root cause in subsequent releases. | Confusing better detection with higher true risk. |
 
-**Ví dụ:** “47/50 API nhạy cảm có test = 94%”. Nếu ba API thiếu test là tính năng xuất toàn bộ dữ liệu khách hàng, giá trị 94% không nói lên mức rủi ro còn lại. Rà soát phải nêu **đường chưa kiểm chứng, hậu quả và hành động ưu tiên**.
+**Example:** "47/50 sensitive APIs have tests = 94%." If the three untested APIs export full customer datasets, 94% conveys nothing about residual risk. Reporting must highlight **untested paths, impact, and priority actions**.
 
-### 12.1. Rà soát chính sách dựa trên thông tin thực tế
+### 12.1. Fact-Based Policy Review
 
-Nguồn để sửa chính sách gồm:
+Inputs for updating policy include:
 
-- Kết quả kiểm thử, audit, pentest, code review và các findings lặp lại.
-- Sự cố, near-miss và bài học từ ứng phó, khôi phục.
-- Mức rủi ro hiện tại, thay đổi dữ liệu, kiến trúc, quyền và nhà cung cấp.
-- Chất lượng evidence và những lần không thể đưa ra kết luận vì tiêu chí mơ hồ.
-- Phản hồi từ đội phát triển, vận hành, QA và chủ sở hữu nghiệp vụ.
-- Nghĩa vụ pháp lý/hợp đồng hoặc thay đổi ưu tiên quản trị được xác định áp dụng.
+- Testing, audit, pentest, code-review results, and recurring findings.
+- Incidents, near-misses, and response/recovery lessons.
+- Current risk posture and shifts in data, architecture, access, and vendors.
+- Evidence quality and cases stalled by ambiguous criteria.
+- Feedback from engineering, operations, QA, and business owners.
+- Applicable legal/contractual shifts or governance priority changes.
 
-Kết quả rà soát là quyết định **giữ, điều chỉnh, bổ sung hoặc loại bỏ** quy định; phải ghi lý do, người phê duyệt, ngày hiệu lực, cách truyền thông, kế hoạch đào tạo và cập nhật các chuẩn/quy trình liên quan.
+Reviews produce decisions to **retain, adjust, add, or retire** rules; record rationale, approver, effective date, communication plan, training, and updates to linked standards/procedures.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chính sách chỉ viết “bảo mật là ưu tiên hàng đầu”. | Không thể biết hành vi nào đạt/chưa đạt. | Dùng điều khoản có đối tượng, phạm vi, điều kiện và evidence rõ. |
-| Chỉ xem security ở cuối dự án. | Threat phát hiện muộn, khó sửa kiến trúc. | Đặt cổng tại yêu cầu, thiết kế, phát triển, test, release và vận hành. |
-| Chọn một công cụ scan rồi coi đã tuân thủ mọi yêu cầu. | Bỏ sót logic nghiệp vụ, quyền, cấu hình, sẵn sàng. | Kết hợp test, review, diễn tập theo từng loại rủi ro. |
-| Không phân biệt policy và hướng dẫn kỹ thuật. | Chính sách đổi liên tục theo công cụ, khó thực thi. | Tách yêu cầu bắt buộc ổn định khỏi procedure/standard có thể cập nhật. |
-| Cho phép bypass CI không ghi nhận. | Mất khả năng kiểm toán, rủi ro tăng. | Bảo vệ gate, audit log, ngoại lệ có thời hạn và thẩm quyền. |
-| “Có PR approval” đồng nghĩa code an toàn. | Không biết reviewer đã xét gì, test có đạt không. | Review theo phạm vi rủi ro, evidence theo yêu cầu, kiểm tra độc lập khi cần. |
-| Đưa bí mật thật vào report hoặc fixture. | Bằng chứng trở thành kênh lộ dữ liệu. | Dùng dữ liệu giả, che payload, lưu evidence có phân quyền. |
-| Merge bản sửa là đóng finding. | Lỗi có thể còn ở runtime hoặc đường khác. | Retest, xác minh bản triển khai, đánh giá lại rủi ro. |
-| Ký ngoại lệ không hạn hoặc thiếu owner. | Ngoại lệ tồn tại mãi, mất trách nhiệm giải trình. | Giới hạn phạm vi, thời hạn, biện pháp bù đắp và trigger thu hồi. |
-| Không xem cập nhật dependency/cloud là thay đổi bảo mật. | Control cũ không còn tương thích, xuất hiện đường rủi ro mới. | Đánh giá lại theo sự kiện và review cấu hình thực tế. |
-| Báo cáo “100% compliant” không có mẫu số. | Che giấu thành phần không được kiểm kê. | Chốt phạm vi, nêu tài sản thiếu, nguồn chỉ số và giới hạn. |
+| Writing only "security is top priority." | Impossible to judge pass vs. fail. | Use clauses with clear targets, scope, conditions, and evidence. |
+| Checking security only at project end. | Late threat discovery; costly architecture fixes. | Place gates at requirements, design, coding, test, release, and ops. |
+| Running one scan tool and claiming full compliance. | Misses business logic, authorization, configs, availability. | Combine tests, reviews, and drills matched to risk types. |
+| Mixing policy and tool-level instructions. | Policy churns constantly with tooling, hindering enforcement. | Separate stable mandatory rules from updatable standards/procedures. |
+| Permitting unlogged CI bypasses. | Breaks auditability and elevates risk. | Protect gates, audit logs, and time-bound authorized exceptions. |
+| Equating "PR approved" with secure code. | Unclear what reviewers checked or whether tests passed. | Scope reviews to risk, gather requirement evidence, add independent checks where needed. |
+| Embedding real secrets in reports or fixtures. | Evidence itself becomes a leak vector. | Use synthetic data, redact payloads, restrict evidence store access. |
+| Closing findings upon PR merge. | Flaws may persist at runtime or in sibling paths. | Retest, verify live deployments, reassess risk. |
+| Open-ended or ownerless exceptions. | Temporary waivers become permanent; accountability vanishes. | Bound scope, duration, compensating controls, and revocation triggers. |
+| Ignoring dependency/cloud updates as security changes. | Old controls break; new exposure paths emerge. | Reassess on events and inspect live configurations. |
+| Reporting "100% compliant" without denominators. | Hides uninventoried systems. | Lock scope, disclose gaps, sources, and limitations. |
 
-## 14. Bài tập thực hành: xây dựng chính sách phát triển cho dịch vụ mới
+## 14. Practice Exercise: Building a Secure Development Policy for a New Service
 
-**Bối cảnh:** một công ty xây dựng nền tảng thanh toán và quản lý giao dịch đa tenant. Sản phẩm có API tạo giao dịch, điều chỉnh tài khoản thụ hưởng, webhook từ đối tác, log tập trung, cơ sở dữ liệu và backup. Đội engineering muốn release mỗi ngày. Một nhà cung cấp bên ngoài xây dựng thành phần webhook.
+**Context:** A company is building a multi-tenant payment and transaction platform. It exposes APIs to create transactions, edit beneficiary accounts, ingest partner webhooks, emit central logs, and run databases/backups. Engineering wants daily releases. An external vendor builds the webhook module.
 
-Trong bản thử nghiệm, QA tìm thấy endpoint cho phép người thiếu quyền thay đổi tài khoản nhận tiền. Công cụ scanning cũng cảnh báo một dependency, nhưng chưa rõ có sử dụng đường mã bị ảnh hưởng không. Bài diễn tập restore chưa được thực hiện.
+In staging, QA finds an endpoint letting under-privileged users edit payout accounts. Scanners flag a dependency CVE, though reachability is unknown. No restore drill has been run.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. **Soạn khung policy:** mục đích, phạm vi, đối tượng áp dụng, chủ sở hữu, người phê duyệt, ngày hiệu lực, lịch rà soát, định nghĩa các từ “phải/nên/có thể”.
-2. **Chọn các yêu cầu Secure SDLC:** viết tối thiểu tám điều khoản cụ thể trải qua requirements, threat modeling, design, code review, dependency/secrets, tests, release và operations. Mỗi điều khoản phải có ID và cách kiểm chứng.
-3. **Lập ma trận truy vết:** nối ba rủi ro (thay đổi tài khoản, dependency, restore) với requirement, control, test/audit, evidence và owner.
-4. **Thiết kế release gate:** nêu điều kiện nào chặn release, điều kiện nào cần phê duyệt ngoại lệ và trường hợp không thể miễn trừ; xác định ai được quyết định khi QA không đạt.
-5. **Kiểm tra nhà cung cấp:** chỉ rõ evidence cần nhận về việc review code, quản lý webhook secret, quyền triển khai và kiểm thử; quy định ai trong nội bộ chịu trách nhiệm nghiệm thu.
-6. **Mô phỏng ngoại lệ:** product owner xin phát hành trong khi ca test quyền chưa đạt. Viết quyết định với đánh giá rủi ro, biện pháp giảm phơi nhiễm, thẩm quyền, hạn và điều kiện; giải thích khi nào phải dừng tính năng.
-7. **Báo cáo hiệu lực chính sách:** xây dựng ít nhất năm chỉ số có tử số/mẫu số/nguồn và cách phát hiện tỷ lệ “đạt” giả do thiếu test hoặc thiếu phạm vi.
-8. **Quy trình cải tiến:** giả sử một sự cố cho thấy API webhook chấp nhận request giả mạo; mô tả cách sửa policy/standard, thêm ca test, thay đổi gate và chứng minh biện pháp có hiệu lực.
+1. **Draft a policy outline:** purpose, scope, target audience, owner, approver, effective date, review schedule, definitions of "must/should/may."
+2. **Select Secure SDLC requirements:** write at least eight concrete clauses spanning requirements, threat modeling, design, code review, dependencies/secrets, tests, release, and ops—each with an ID and verification method.
+3. **Build a traceability matrix:** link the three risks (account edit, dependency, restore) to requirements, controls, tests/audits, evidence, and owners.
+4. **Design the release gate:** specify release blockers, exception approval criteria, non-waivable cases, and who decides when QA fails.
+5. **Govern the vendor:** specify evidence required for code review, webhook secret handling, deployment privileges, and testing; assign internal acceptance accountability.
+6. **Simulate an exception:** the product owner asks to ship while authorization tests fail. Draft a decision covering risk assessment, exposure limits, authority, expiration, and terms; explain when the feature must be halted.
+7. **Report policy effectiveness:** define at least five metrics with numerator, denominator, source, and how to catch false "pass" rates from missing tests or scope.
+8. **Improvement workflow:** suppose an incident reveals the webhook API accepted forged requests; describe how to revise policy/standards, add tests, update gates, and prove controls work.
 
-**Tiêu chí đánh giá:** người ngoài nhóm phát triển có thể hiểu quy định nào áp dụng, ai có thẩm quyền, điều kiện pass/fail, bằng chứng thuộc phiên bản nào và xử lý ra sao nếu không đạt. Không đưa token, dữ liệu sản xuất thật hoặc hướng dẫn khai thác gây hại không cần thiết vào hồ sơ đào tạo.
+**Evaluation criteria:** someone outside the dev team can tell which rules apply, who holds authority, pass/fail criteria, which version evidence covers, and how failures are handled. Exclude real tokens, production data, or unnecessary harmful exploit instructions from training records.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Chính sách phát triển có cần chỉ định một công cụ SAST cụ thể không?**  
-Không nhất thiết. Policy nên quy định mục tiêu/điều kiện bắt buộc, phạm vi, owner và evidence; tiêu chuẩn hoặc quy trình có thể chỉ định công cụ và cấu hình triển khai, giúp thay công cụ mà vẫn giữ mục tiêu.
+**1. Must a secure development policy mandate a specific SAST tool?**  
+Not necessarily. Policy should state mandatory objectives, scope, owners, and evidence; standards or procedures can name tools and configs so tooling can evolve without rewriting policy.
 
-**2. Pipeline xanh có nghĩa đã đáp ứng mọi mục tiêu bảo mật không?**  
-Không. Pipeline chỉ phản ánh những điều kiện đã được thiết lập và chạy trong phạm vi đó. Cần xem bao phủ rủi ro, test thực sự thực thi, độ tin cậy của evidence và phần chưa được đánh giá.
+**2. Does a green pipeline mean all security objectives are met?**  
+No. Pipelines reflect only checks configured and executed in that scope. Verify risk coverage, actual test execution, evidence trustworthiness, and unassessed areas.
 
-**3. Ai quyết định chấp nhận rủi ro trước phát hành?**  
-Risk owner hoặc cấp có thẩm quyền theo chính sách và ngưỡng đã phê duyệt; người viết code hoặc người chạy test không mặc nhiên có quyền chấp nhận mọi rủi ro.
+**3. Who decides pre-release risk acceptance?**  
+The risk owner or authorized role per policy and thresholds; coders or testers do not automatically hold authority to accept every risk.
 
-**4. Vì sao phải bao phủ cả thư viện, image và CI pipeline?**  
-Vì phần mềm có thể bị ảnh hưởng qua phụ thuộc, artifact, secrets và quyền build/deploy dù code nghiệp vụ đã được review.
+**4. Why cover libraries, images, and CI pipelines?**  
+Software can be compromised through dependencies, artifacts, secrets, and build/deploy permissions even if business code passed review.
 
-**5. Một ngoại lệ được phê duyệt có thể kéo dài vô thời hạn không?**  
-Không nên. Ngoại lệ cần có phạm vi, điều kiện, người có thẩm quyền, thời hạn và trigger đánh giá lại; một số nghĩa vụ bắt buộc không cho phép ngoại lệ.
+**5. Can an approved exception last indefinitely?**  
+No. Exceptions require scope, conditions, authorized approval, expiration, and reassessment triggers; some mandatory obligations forbid exceptions entirely.
 
-**6. Sau khi sửa lỗi phân quyền, có thể đóng finding ngay khi merge PR không?**  
-Không mặc định. Cần retest trong phạm vi và bản triển khai liên quan, đối chiếu yêu cầu và cập nhật phần rủi ro còn lại.
+**6. After fixing an authorization bug, can the finding close immediately upon PR merge?**  
+Not by default. Retest in the target scope and deployment, verify against requirements, and update residual risk.
 
-**7. Làm sao chứng minh chính sách đang có hiệu quả thay vì chỉ “đã ban hành”?**  
-Đo sự tuân thủ có đủ mẫu số/phạm vi, gắn policy ID đến requirement, control và evidence theo build, phân tích finding/sự cố, xác minh khắc phục và rà soát điều khoản không còn phù hợp.
+**7. How do we prove policy is effective rather than merely "published"?**  
+Measure compliance with valid denominators/scope, link policy IDs to requirements, controls, and build-tied evidence, analyze findings/incidents, verify fixes, and revise ineffective rules.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Chính sách phát triển an toàn** xác lập nghĩa vụ bảo mật có thể kiểm chứng từ đầu đến cuối vòng đời phần mềm. Nó cần phân biệt rõ nguyên tắc bắt buộc với tiêu chuẩn và quy trình kỹ thuật; phân vai chịu trách nhiệm; bảo vệ mã nguồn, dependency, secrets, CI/CD, dữ liệu và cấu hình; xác định cổng kiểm thử/phát hành và cách xử lý ngoại lệ đúng thẩm quyền.
+A **secure development policy** establishes verifiable security obligations across the entire software lifecycle. It cleanly separates mandatory principles from technical standards and procedures; assigns accountable roles; protects source code, dependencies, secrets, CI/CD, data, and configs; and defines test/release gates alongside properly authorized exception handling.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, giá trị của chính sách không nằm ở số trang hay số lần ký phê duyệt mà ở chuỗi **policy → rủi ro → yêu cầu → security control → kiểm thử/audit → bằng chứng → finding → khắc phục/retest → quyết định và rà soát lại**. Khi mỗi mắt xích có người chịu trách nhiệm, tiêu chí đánh giá và hồ sơ truy vết, tổ chức mới có cơ sở để khẳng định các mục tiêu bảo mật được thực thi, đánh giá và cải tiến liên tục trong phát triển lẫn vận hành.
+In **SECURITY_SECURITY_ASSURANCE**, policy value lies not in page count or signatures, but in the chain **policy → risk → requirement → security control → test/audit → evidence → finding → remediation/retest → decision and reassessment**. Only when each link has an owner, clear criteria, and traceable records can an organization justify claiming its security objectives are continuously executed, verified, and improved across development and operations.

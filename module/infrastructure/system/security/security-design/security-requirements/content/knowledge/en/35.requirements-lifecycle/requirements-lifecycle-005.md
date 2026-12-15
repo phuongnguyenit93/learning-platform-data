@@ -1,179 +1,179 @@
-# Viết requirement kiểm chứng được
+# Writing Verifiable Requirements
 
-## 1. Từ mong muốn bảo mật đến điều có thể đánh giá
+## 1. From Security Desires to Assessable Statements
 
-“Hệ thống phải an toàn”, “phân quyền chặt chẽ” hoặc “phục hồi nhanh” thể hiện mong muốn bảo vệ nhưng chưa cho người triển khai và người đánh giá một cách hiểu thống nhất. Nếu mỗi nhóm tự diễn giải, hệ thống có thể vượt qua kiểm thử đã viết mà vẫn không giải quyết rủi ro ban đầu.
+"The system must be secure," "strict authorization," or "fast recovery" express protective desires but give implementers and assessors no shared understanding. If each team interprets them differently, the system can pass written tests without ever resolving the original risk.
 
-Một **yêu cầu bảo mật kiểm chứng được** mô tả đủ rõ đối tượng, phạm vi, điều kiện và kết quả cần đạt để người đánh giá có thể dùng bằng chứng phù hợp kết luận yêu cầu được đáp ứng hay chưa.
+A **verifiable security requirement** describes the target object, scope, conditions, and required outcome clearly enough that an assessor can use appropriate evidence to conclude whether the requirement is met.
 
-Ví dụ:
+Example:
 
-- Phát biểu ban đầu: “thu hồi phiên nhanh khi khóa tài khoản”.
-- Phát biểu có thể kiểm chứng: “không muộn hơn 60 giây sau khi thao tác khóa tài khoản được hệ thống quản lý danh tính xác nhận thành công, mọi yêu cầu mới dùng phiên hoặc token cũ của tài khoản đó đến API quản trị phải bị từ chối”.
-- Nội dung còn phải định nghĩa: API nào thuộc phạm vi, cách xác định mốc thời gian, xử lý yêu cầu đang chạy và bằng chứng nào chứng minh không có tác động quản trị.
+- Initial statement: "revoke sessions quickly when locking an account."
+- Verifiable statement: "no later than 60 seconds after an account-lock operation is confirmed successful by the identity management system, all new requests using old sessions or tokens of that account to admin APIs must be denied."
+- Items still requiring definition: which APIs are in scope, how timestamps are determined, handling of in-flight requests, and what evidence proves no administrative effect occurred.
 
-Ngưỡng **60 giây** trong bài là giả định minh họa, không phải mặc định của tiêu chuẩn. Giá trị thực tế cần có căn cứ rủi ro, nhu cầu nghiệp vụ và xác nhận của người có trách nhiệm.
+The **60-second** threshold in this lesson is an illustrative assumption, not a standard default. Actual values require risk rationale, business need, and confirmation from the responsible person.
 
-Trong chương **Requirement lifecycle**, viết yêu cầu kiểm chứng được là bước chuyển từ thông tin đã thu thập sang một thỏa thuận kỹ thuật có thể thiết kế, triển khai và đánh giá. Mỗi yêu cầu cần giữ liên kết với mục tiêu an toàn thông tin, kịch bản đe dọa và rủi ro đã làm phát sinh nó.
+In the **Requirement lifecycle** chapter, writing verifiable requirements is the transition from gathered information to a technical agreement that can be designed, implemented, and assessed. Each requirement must stay linked to the information security objectives, threat scenarios, and risks that gave rise to it.
 
-[NASA — Technical Requirements Definition](https://www.nasa.gov/reference/4-2-technical-requirements-definition/) xem tính kiểm chứng được là một tiêu chí của yêu cầu: cần đủ thông tin để có thể xác minh sau khi sản phẩm được triển khai. Bài học áp dụng nguyên tắc này vào yêu cầu bảo mật phần mềm.
+[NASA — Technical Requirements Definition](https://www.nasa.gov/reference/4-2-technical-requirements-definition/) treats verifiability as a requirement criterion: sufficient information must exist to verify after product deployment. This lesson applies that principle to software security requirements.
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Chuyển một phát biểu mơ hồ thành yêu cầu có phạm vi và kết quả rõ.
-2. Phân biệt yêu cầu, lý do, giải pháp, tiêu chí chấp nhận và thủ tục kiểm tra.
-3. Viết yêu cầu về hành vi được phép, bị cấm, ngoại lệ và lỗi phụ thuộc.
-4. Đặc tả ngưỡng đo mà không để trống cách tính hoặc điều kiện đo.
-5. Xác định bằng chứng cần có cho xác thực, phân quyền, dữ liệu, logging và phục hồi.
+1. Turn a vague statement into a requirement with clear scope and outcome.
+2. Distinguish requirement, rationale, solution, acceptance criteria, and test procedure.
+3. Write requirements for allowed behavior, prohibited behavior, exceptions, and dependency failures.
+4. Specify measurement thresholds without leaving calculation methods or measurement conditions blank.
+5. Identify required evidence for authentication, authorization, data, logging, and recovery.
 
-## 2. “Kiểm chứng được” có nghĩa gì?
+## 2. What Does "Verifiable" Mean?
 
-### 2.1. Có cơ sở để phân biệt đạt và không đạt
+### 2.1. Having a Basis to Distinguish Pass from Fail
 
-Một yêu cầu đủ rõ khi người đánh giá trả lời được:
+A requirement is clear enough when an assessor can answer:
 
-- Đang đánh giá thành phần, giao diện, dữ liệu và môi trường nào?
-- Hành vi được kích hoạt trong điều kiện nào?
-- Chủ thể nào được phép hoặc không được phép?
-- Kết quả đúng phải quan sát được ở đâu?
-- Điều gì làm kết luận không đạt?
-- Cần loại bằng chứng nào và những giới hạn của bằng chứng là gì?
+- Which component, interface, data, and environment are being evaluated?
+- Under what condition is the behavior triggered?
+- Which subjects are permitted or prohibited?
+- Where must the correct outcome be observed?
+- What causes a failing conclusion?
+- What kind of evidence is needed and what are the limits of that evidence?
 
-Nếu không trả lời được, vấn đề có thể nằm ở yêu cầu chứ không chỉ ở công cụ kiểm thử.
+If these cannot be answered, the issue may lie in the requirement rather than just the test tool.
 
-“Không có lỗ hổng” không xác định được phạm vi lỗi, giả định đe dọa hoặc phương pháp chứng minh. Một nhóm yêu cầu về kiểm soát cụ thể cùng kế hoạch đánh giá phù hợp tạo cơ sở thực tế hơn để kết luận về mức đáp ứng.
+"Zero vulnerabilities" does not define error scope, threat assumptions, or proof methods. A set of requirements for concrete controls paired with an appropriate evaluation plan creates a more practical basis to conclude compliance.
 
-### 2.2. Không phải yêu cầu nào cũng cần con số
+### 2.2. Not Every Requirement Needs a Number
 
-Các yêu cầu sau có thể kiểm chứng bằng kết quả phân loại:
+The following requirements are verifiable by categorical outcomes:
 
-- Người dùng tenant A không được đọc tài liệu thuộc tenant B khi không có quyền được cấp theo quy trình đã xác định.
-- Token truy cập không được xuất hiện trong các trường log thuộc phạm vi đã định nghĩa.
-- Khi không xác định được quyền đối với tài nguyên, hệ thống không được cấp quyền truy cập tài nguyên đó.
+- Users of tenant A must not read documents belonging to tenant B without permission granted through the defined process.
+- Access tokens must not appear in log fields within the defined scope.
+- When permissions on a resource cannot be determined, the system must not grant access to that resource.
 
-Các yêu cầu về độ trễ, thời hạn hoặc khả năng phục hồi thường cần ngưỡng định lượng:
+Requirements on latency, deadlines, or recoverability typically need quantitative thresholds:
 
-- Thu hồi quyền có hiệu lực trong thời gian tối đa đã thống nhất.
-- Sự kiện được chuyển đến kho log trong giới hạn thời gian đã định nghĩa.
-- Khôi phục chức năng thiết yếu trong RTO và giới hạn mất dữ liệu trong RPO.
+- Permission revocation takes effect within the agreed maximum time.
+- Events are delivered to the log store within the defined time limit.
+- Critical functions recover within RTO and data loss is bounded within RPO.
 
-Không thêm tỷ lệ hoặc thời hạn chỉ để câu có vẻ đo được. Mỗi ngưỡng phải giải quyết một nhu cầu bảo vệ cụ thể.
+Do not add percentages or deadlines merely to make a sentence look measurable. Each threshold must solve a specific protection need.
 
-### 2.3. Kiểm chứng và xác nhận nhu cầu là hai việc liên quan
+### 2.3. Verification and Validation Are Related Tasks
 
-- **Kiểm chứng việc đáp ứng yêu cầu:** hệ thống có thực hiện điều đã đặc tả không?
-- **Xác nhận yêu cầu phù hợp:** điều đã đặc tả có giải quyết đúng nhu cầu và rủi ro của các bên liên quan không?
+- **Verifying requirement fulfillment:** does the system perform what was specified?
+- **Validating requirement suitability:** does what was specified actually address stakeholders' needs and risks?
 
-Ví dụ, hệ thống thu hồi phiên trong 60 giây đúng như yêu cầu nhưng chủ dữ liệu thực sự cần chặn một hành động rút tiền trước khi nó được xác nhận. Yêu cầu có thể đã được triển khai đúng mà vẫn chưa bảo vệ đúng thời điểm quan trọng.
+For example, the system revokes sessions in 60 seconds as required, yet the data owner actually needed to block a withdrawal action before confirmation. The requirement may have been implemented accurately while failing to protect the critical moment.
 
-Vì vậy, trước khi chốt yêu cầu cần kiểm tra cả tính rõ ràng lẫn lý do tồn tại của nó.
+Therefore, before locking a requirement, check both its clarity and the reason it exists.
 
-## 3. Phân biệt các phần của một đặc tả
+## 3. Distinguishing Parts of a Specification
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question It Answers | Example |
 | --- | --- | --- |
-| Mục tiêu bảo vệ | Cần tránh tổn thất nào? | Ngăn lộ hồ sơ dự án giữa các tenant |
-| Kịch bản đe dọa | Điều xấu có thể xảy ra bằng cách nào? | Người đã đăng nhập đổi mã tài liệu để tải tệp của tenant khác |
-| Yêu cầu | Hệ thống phải có hành vi hoặc thuộc tính nào? | Chỉ trả nội dung cho chủ thể đáp ứng chính sách truy cập của tài liệu |
-| Lý do | Vì sao yêu cầu cần thiết? | Tệp chứa thông tin thuộc phạm vi khách hàng riêng biệt |
-| Ràng buộc | Điều kiện nào phải tuân theo khi thiết kế? | Tích hợp với IdP do tổ chức chỉ định |
-| Giải pháp thiết kế | Sẽ thực hiện yêu cầu bằng cách nào? | Dùng thành phần quyết định quyền và cơ chế thực thi phù hợp |
-| Tiêu chí chấp nhận | Những quan sát nào đủ để kết luận trong phạm vi đã định? | Có trường hợp đúng quyền, sai vai trò, chéo tenant và không xác định được quyền |
-| Thủ tục kiểm tra | Các bước đánh giá cụ thể là gì? | Tạo hai tenant, cấp quyền, gửi yêu cầu và kiểm tra phản hồi lẫn tác động |
-| Bằng chứng | Kết quả đánh giá được lưu ở đâu? | Báo cáo kiểm thử, cấu hình, phân tích mã và log đã giảm dữ liệu nhạy cảm |
+| Protection goal | What loss must be avoided? | Prevent exposure of project records across tenants |
+| Threat scenario | How could harm happen? | Authenticated user swaps document ID to download another tenant's file |
+| Requirement | What behavior or property must the system have? | Return content only to subjects satisfying the document's access policy |
+| Rationale | Why is the requirement necessary? | Files contain information belonging to distinct customer scopes |
+| Constraint | What condition must design obey? | Integrate with the organization-designated IdP |
+| Design solution | How will the requirement be realized? | Use a policy decision component and suitable enforcement mechanism |
+| Acceptance criteria | What observations suffice to conclude within scope? | Include right permission, wrong role, cross-tenant, and indeterminate permission cases |
+| Test procedure | What are the concrete evaluation steps? | Create two tenants, grant permissions, send requests, and inspect responses and side effects |
+| Evidence | Where are evaluation results stored? | Test reports, configs, code analysis, and redacted logs |
 
-Một yêu cầu có thể tham chiếu chính sách hoặc cấu hình đã được kiểm soát phiên bản. Tham chiếu đó phải truy cập được, rõ phạm vi và chứa các giá trị cần thiết. Câu “mã hóa theo chính sách phù hợp” vẫn mơ hồ nếu không xác định được chính sách nào.
+A requirement may reference a version-controlled policy or configuration. That reference must be accessible, clearly scoped, and contain the required values. Saying "encrypt per appropriate policy" remains vague if which policy is unidentified.
 
-Không đưa toàn bộ các bước dùng một công cụ cụ thể vào câu yêu cầu. Có thể thay công cụ đánh giá mà vẫn giữ nguyên kết quả bảo vệ cần đạt.
+Do not put all steps for using a specific tool inside the requirement statement. Evaluation tools can change while keeping the required protection outcome intact.
 
-## 4. Cấu trúc của một yêu cầu kiểm chứng được
+## 4. Structure of a Verifiable Requirement
 
-Có thể dùng cấu trúc:
+This structure can be used:
 
-**Trong [phạm vi], khi [điều kiện hoặc sự kiện], [hệ thống/thành phần] phải [hành vi bảo vệ] đối với [chủ thể, hành động, tài nguyên], đáp ứng [kết quả và giới hạn cần thiết].**
+**Within [scope], when [condition or event], [system/component] must [protective behavior] for [subject, action, resource], satisfying [required outcome and limits].**
 
-Không cần ép mọi câu theo một mẫu ngữ pháp cứng. Mục đích là phát hiện những phần đang bị bỏ trống.
+Do not force every sentence into a rigid grammatical mold. The goal is spotting missing parts.
 
-| Thành phần | Điều cần làm rõ | Lỗi thường gặp |
+| Component | What to Clarify | Common Mistake |
 | --- | --- | --- |
-| Phạm vi | Giao diện, dữ liệu, môi trường và phiên bản áp dụng | Chỉ ghi “ứng dụng” nhưng bỏ tác vụ nền và tải tệp |
-| Chủ thể chịu trách nhiệm | Thành phần hoặc hệ thống phải đáp ứng | Ghi “người dùng cần được bảo vệ” mà không rõ ai thực hiện |
-| Điều kiện | Trạng thái hoặc sự kiện làm yêu cầu có hiệu lực | Không xét token cũ, quyền thay đổi hoặc dịch vụ lỗi |
-| Hành vi | Một nghĩa vụ bảo vệ có ý nghĩa độc lập | Ghép mã hóa, logging, backup và MFA vào cùng một câu |
-| Đối tượng | Chủ thể, hành động, tài nguyên liên quan | “Dữ liệu nhạy cảm” nhưng không có danh mục hoặc tiêu chí |
-| Kết quả | Quan sát được cho phép, từ chối, khôi phục hoặc cảnh báo | Chỉ quy định mã HTTP, không xét dữ liệu đã bị trả |
-| Giới hạn | Ngưỡng, thời hạn, độ trễ hoặc điều kiện chất lượng | “Nhanh”, “đủ”, “thường xuyên” |
-| Ngoại lệ | Điều kiện áp dụng, người có thẩm quyền và giới hạn | “Trừ khi cần thiết” |
-| Tham chiếu | Chính sách, nguồn, rủi ro và phiên bản | Dẫn tài liệu không có tên hoặc đã lỗi thời |
+| Scope | Interfaces, data, environments, and applicable versions | Writing only "application" while omitting background jobs and file downloads |
+| Accountable subject | Component or system that must comply | Writing "users must be protected" without clarifying who acts |
+| Condition | State or event activating the requirement | Ignoring old tokens, permission changes, or service failures |
+| Behavior | One independently meaningful protection obligation | Packing encryption, logging, backup, and MFA into one sentence |
+| Target | Relevant subject, action, resource | "Sensitive data" without a catalog or criteria |
+| Outcome | Observable allow, deny, recover, or alert | Specifying only HTTP code without checking returned data |
+| Limits | Thresholds, deadlines, latency, or quality conditions | "Fast", "sufficient", "regularly" |
+| Exceptions | Applicability conditions, authority, and limits | "Unless necessary" |
+| References | Policies, sources, risks, and versions | Citing unnamed or outdated documents |
 
-### Một nghĩa vụ chính cho mỗi mã yêu cầu
+### One Primary Obligation per Requirement ID
 
-Câu “hệ thống phải dùng MFA, mã hóa dữ liệu, ghi log và phục hồi trong bốn giờ” có thể được đáp ứng một phần nhưng không có cách quản lý kết quả rõ ràng. Nên tách thành các yêu cầu độc lập và liên kết chúng với mục tiêu chung.
+The sentence "the system must use MFA, encrypt data, log events, and recover within four hours" can be partially met with no clear way to manage outcomes. Split into independent requirements and link them to a common goal.
 
-Một yêu cầu vẫn có thể có nhiều tiêu chí chấp nhận để kiểm tra cùng một nghĩa vụ ở các điều kiện khác nhau. Ví dụ, chính sách cách ly tenant cần được đánh giá trên API chi tiết, tìm kiếm và tải tệp; các tiêu chí đó hỗ trợ cùng một thuộc tính bảo vệ.
+One requirement can still have multiple acceptance criteria to test the same obligation under different conditions. For instance, a tenant isolation policy must be evaluated on detail APIs, search, and file downloads; those criteria support the same protection property.
 
-Hướng dẫn về sự rõ ràng và một ý chính trong mỗi yêu cầu cũng xuất hiện trong [NASA Systems Engineering Handbook — Requirements Validation Checklist](https://www.nasa.gov/reference/system-engineering-handbook-appendix/).
+Guidance on clarity and one main idea per requirement also appears in [NASA Systems Engineering Handbook — Requirements Validation Checklist](https://www.nasa.gov/reference/system-engineering-handbook-appendix/).
 
-## 5. Từ câu mơ hồ đến yêu cầu có thể đánh giá
+## 5. From Vague Sentences to Assessable Requirements
 
-Các phát biểu trong bảng là ví dụ về cách làm rõ. Những phạm vi và ngưỡng minh họa cần được điều chỉnh theo hệ thống thực tế.
+Statements in the table illustrate how to clarify. Illustrative scopes and thresholds must be tuned to the real system.
 
-| Phát biểu ban đầu | Phần còn thiếu | Cách viết cụ thể hơn |
+| Initial Statement | Missing Part | More Concrete Phrasing |
 | --- | --- | --- |
-| Hệ thống phải phân quyền chặt chẽ | Ai, tài nguyên nào, quy tắc nào? | Với yêu cầu đọc tài liệu, chỉ trả nội dung khi chủ thể thuộc tenant của tài liệu và có vai trò được phép trên dự án sở hữu tài liệu |
-| Phải ghi đầy đủ log | Sự kiện, trường, dữ liệu cấm và điểm quan sát? | Mỗi thay đổi quyền dự án phải tạo sự kiện chứa chủ thể, tenant, dự án, quyền trước/sau, thời gian, kết quả và mã tương quan theo lược đồ đã xác định |
-| Phiên phải hết hạn nhanh | Hết hạn do nhàn rỗi, thời gian tuyệt đối hay bị thu hồi? | Với API quản trị, yêu cầu mới dùng phiên của tài khoản đã khóa phải bị từ chối không muộn hơn giới hạn thu hồi đã xác nhận |
-| Dữ liệu phải được mã hóa | Dữ liệu nào, khi truyền hay khi lưu, bằng chính sách nào? | Các vị trí lưu trong danh mục dữ liệu thuộc phạm vi phải dùng cấu hình mã hóa được liệt kê trong baseline đã duyệt; đánh giá cả bản chính và backup |
-| Backup phải an toàn | Quyền đọc, mã hóa, tính toàn vẹn hay khả năng phục hồi? | Tách yêu cầu bảo vệ backup khỏi yêu cầu khôi phục dịch vụ và dữ liệu theo RTO/RPO |
-| Không được lộ thông tin | Lộ cho ai, qua đường nào, thông tin nào? | Phản hồi cho chủ thể không đủ quyền không được chứa nội dung tài liệu, liên kết tải hoặc thuộc tính bị hạn chế đã được liệt kê |
-| Phải chống mọi cuộc tấn công | Mô hình đe dọa và giới hạn ở đâu? | Xác định từng kịch bản gây hại, thuộc tính cần bảo vệ và yêu cầu tương ứng |
-| Phải tuân thủ tiêu chuẩn | Phiên bản, mục áp dụng, cách đánh giá? | Ghi danh mục yêu cầu áp dụng, phiên bản tham chiếu, ánh xạ sang hệ thống và bằng chứng cần có |
+| The system must enforce strict authorization | Who, which resource, which rule? | For document read requests, return content only when the subject belongs to the document's tenant and holds an allowed role on the project owning the document |
+| Must log comprehensively | Events, fields, banned data, and observation point? | Every project permission change must emit an event containing actor, tenant, project, before/after permissions, timestamp, outcome, and correlation ID per defined schema |
+| Sessions must expire quickly | Idle expiry, absolute lifetime, or revocation? | For admin APIs, new requests using sessions of a locked account must be denied no later than the confirmed revocation limit |
+| Data must be encrypted | Which data, in transit or at rest, per which policy? | Storage locations in the scoped data catalog must use an encryption config listed in the approved baseline; evaluate both primary stores and backups |
+| Backups must be safe | Read permissions, encryption, integrity, or recoverability? | Separate backup protection requirements from service and data recovery requirements per RTO/RPO |
+| Must not leak info | Leaked to whom, via which path, which info? | Responses to unauthorized subjects must not include document content, effective download links, or listed restricted attributes |
+| Must stop all attacks | Where are the threat model and boundaries? | Identify each harmful scenario, properties to protect, and corresponding requirements |
+| Must comply with standards | Version, applicable items, evaluation method? | Record list of applicable requirements, reference version, system mapping, and required evidence |
 
-Không biến một câu rất ngắn thành một đoạn dài chứa mọi điều về bảo mật. Khi cần nhiều nghĩa vụ, tách mã và dùng bảng phạm vi, chính sách hoặc tài liệu tham chiếu để giữ tính rõ ràng.
+Do not turn a very short sentence into a massive paragraph containing everything about security. When multiple obligations are needed, split IDs and use scope tables, policies, or clearly versioned references to maintain clarity.
 
-## 6. Ví dụ xuyên suốt: bảo vệ tài liệu dự án nhiều tenant
+## 6. Running Example: Protecting Multi-Tenant Project Documents
 
-### 6.1. Bối cảnh và chính sách nghiệp vụ
+### 6.1. Context and Business Policy
 
-Giả sử nền tảng quản lý tài liệu phục vụ nhiều tổ chức khách hàng. Mỗi tài liệu thuộc một dự án; mỗi dự án thuộc đúng một tenant.
+Suppose a document management platform serves multiple customer organizations. Each document belongs to one project; each project belongs to exactly one tenant.
 
-Chính sách giả định của ví dụ:
+Hypothetical policy for the example:
 
-- Viewer, Editor và Owner của một dự án được đọc tài liệu của dự án đó.
-- Editor và Owner được thay đổi nội dung theo chính sách chỉnh sửa riêng.
-- Người không thuộc tenant của dự án không có quyền đọc chỉ vì biết mã tài liệu.
-- Quản trị hạ tầng không tự động có quyền đọc nội dung nghiệp vụ.
-- Nếu có hỗ trợ xuyên tenant, quyền đó phải thuộc một quy trình đặc quyền riêng được đặc tả.
+- Viewer, Editor, and Owner of a project may read that project's documents.
+- Editor and Owner may modify content per a separate editing policy.
+- Users outside the project's tenant gain no read permission merely by knowing a document ID.
+- Infrastructure administrators do not automatically have permission to read business content.
+- If cross-tenant support exists, that permission must belong to a separate specified privileged procedure.
 
-Các giao diện cần xem xét gồm danh sách, chi tiết, tìm kiếm, tải tệp, xuất dữ liệu và tác vụ nền liên quan.
+Interfaces to examine include list, detail, search, file download, data export, and related background jobs.
 
-### 6.2. Yêu cầu về kiểm soát đọc
+### 6.2. Read-Control Requirements
 
-**SEC-AC-01 — Giới hạn đọc tài liệu:** Trong các giao diện cung cấp nội dung tài liệu, hệ thống chỉ được trả nội dung khi chủ thể đã được xác thực, thuộc tenant sở hữu tài liệu và có một trong các vai trò Viewer, Editor hoặc Owner trên dự án sở hữu tài liệu. Khi không xác định được một điều kiện cần thiết, hệ thống phải từ chối trả nội dung.
+**SEC-AC-01 — Restrict document reading:** Across interfaces serving document content, the system must return content only when the subject is authenticated, belongs to the tenant owning the document, and holds one of the Viewer, Editor, or Owner roles on the project owning the document. When any required condition cannot be determined, the system must deny returning content.
 
-Phạm vi “giao diện cung cấp nội dung” phải có danh mục được quản lý, gồm đường đọc trực tiếp và đường xuất dữ liệu có liên quan. Một đường mới cần được phân tích tác động và đưa vào danh mục trước khi dựa vào kết quả đánh giá cũ.
+The scope "interfaces serving content" must have a managed inventory, including direct read paths and related data export paths. A new path requires impact analysis and addition to the inventory before relying on old evaluation results.
 
-**SEC-ERROR-01 — Giới hạn thông tin trong phản hồi từ chối:** Với yêu cầu không đáp ứng SEC-AC-01, phản hồi không được chứa nội dung tài liệu, liên kết tải có hiệu lực hoặc các trường metadata bị hạn chế theo danh mục dữ liệu của hệ thống.
+**SEC-ERROR-01 — Limit information in denial responses:** For requests failing SEC-AC-01, responses must not contain document content, active download links, or restricted metadata fields per the system's data catalog.
 
-Yêu cầu thứ hai tách vấn đề lộ dữ liệu qua phản hồi lỗi. Không bắt buộc mọi ứng dụng dùng cùng mã trạng thái HTTP; hợp đồng API cần quy định cách biểu diễn từ chối mà vẫn đáp ứng mục tiêu bảo vệ.
+The second requirement isolates data exposure through error responses. Not every application must use the same HTTP status code; API contracts must specify how denials are represented while satisfying the protection objective.
 
-### 6.3. Tiêu chí chấp nhận cho SEC-AC-01
+### 6.3. Acceptance Criteria for SEC-AC-01
 
-| Mã tình huống | Điều kiện | Kết quả cần quan sát |
+| Case ID | Condition | Outcome to Observe |
 | --- | --- | --- |
-| AC-POS-01 | Chủ thể thuộc đúng tenant, có vai trò Viewer trên đúng dự án | Trả nội dung đúng tài liệu |
-| AC-NEG-01 | Chủ thể tenant A dùng mã tài liệu của tenant B | Không trả nội dung |
-| AC-NEG-02 | Chủ thể cùng tenant nhưng không có vai trò trên dự án | Không trả nội dung |
-| AC-NEG-03 | Token không hợp lệ hoặc không có danh tính được xác nhận | Không trả nội dung |
-| AC-NEG-04 | Không xác định được dữ liệu quyền cần thiết | Không cấp quyền từ dữ liệu thiếu |
-| AC-PATH-01 | Gọi trực tiếp đường tải tệp thay vì qua giao diện web | Áp dụng cùng chính sách đọc |
-| AC-PATH-02 | Tìm kiếm hoặc xuất dữ liệu chứa nhiều tài liệu | Không đưa tài liệu ngoài phạm vi quyền vào kết quả |
+| AC-POS-01 | Subject belongs to right tenant, holds Viewer role on right project | Returns the right document content |
+| AC-NEG-01 | Tenant A subject uses tenant B's document ID | Returns no content |
+| AC-NEG-02 | Same-tenant subject without a role on the project | Returns no content |
+| AC-NEG-03 | Invalid token or unverified identity | Returns no content |
+| AC-NEG-04 | Required permission data cannot be determined | Does not grant access from missing data |
+| AC-PATH-01 | Calling direct file download path instead of web UI | Applies the same read policy |
+| AC-PATH-02 | Search or data export spanning multiple documents | Does not include out-of-scope documents in results |
 
-Phải có tình huống được phép để phát hiện một triển khai từ chối mọi thứ. Đồng thời phải có tình huống bị từ chối để phát hiện triển khai chỉ kiểm tra người dùng đã đăng nhập.
+Allowed cases are needed to catch an implementation that denies everything. Denied cases are equally needed to catch implementations that check only whether a user is logged in.
 
-Mã trạng thái 403 chưa đủ chứng minh yêu cầu được đáp ứng nếu phần thân, tệp đính kèm hoặc phản hồi trước đó đã chứa dữ liệu bị cấm.
+A 403 status code alone does not prove the requirement is met if the body, attachment, or prior response already contained prohibited data.
 
-### 6.4. Minh họa một kịch bản kiểm tra
+### 6.4. Illustrating a Test Scenario
 
 ~~~gherkin
 Feature: Document read authorization
@@ -187,324 +187,324 @@ Feature: Document read authorization
     And no effective download link is returned
 ~~~
 
-Kịch bản là một cách diễn đạt tiêu chí, chưa phải toàn bộ kế hoạch đánh giá. Cần bao phủ các đường truy cập và các tổ hợp quyền có ý nghĩa, đồng thời kiểm tra thiết kế hoặc mã khi cần để đánh giá phạm vi thực thi.
+Scenarios are one way to express criteria, not the entire evaluation plan. Meaningful access paths and permission combinations must be covered, alongside design or code inspection when needed to assess enforcement scope.
 
-## 7. Viết yêu cầu về xác thực, phiên và thay đổi quyền
+## 7. Writing Requirements for Authentication, Sessions, and Permission Changes
 
-### 7.1. Xác thực đặc quyền phải gắn với hành động được bảo vệ
+### 7.1. Privileged Authentication Must Tie to Protected Actions
 
-Phát biểu yếu:
+Weak statement:
 
-> Người quản trị phải dùng MFA.
+> Administrators must use MFA.
 
-Phát biểu cụ thể hơn:
+More concrete statement:
 
-**SEC-AUTH-01:** Trước khi cho phép hành động quản trị thuộc danh mục ADMIN-ACTIONS-v1, hệ thống phải xác minh phiên có bằng chứng xác thực đa yếu tố hợp lệ từ IdP được cấu hình tin cậy. Phiên không có hoặc có bằng chứng không hợp lệ không được thực hiện hành động đó.
+**SEC-AUTH-01:** Before allowing an administrative action listed in catalog ADMIN-ACTIONS-v1, the system must verify the session holds valid multi-factor authentication evidence from the trusted configured IdP. Sessions lacking it or holding invalid evidence must not perform that action.
 
-Để đánh giá, cần xác định:
+To evaluate, define:
 
-- Danh mục hành động quản trị cụ thể.
-- Thuộc tính hoặc bằng chứng mà IdP cung cấp và điều kiện hợp lệ.
-- Các đường đăng nhập thông thường, khôi phục và truy cập trực tiếp.
-- Tài khoản khẩn cấp hoặc tài khoản dịch vụ nếu có.
-- Cách quan sát rằng hành động quản trị không xảy ra.
+- Concrete catalog of administrative actions.
+- Attributes or evidence supplied by the IdP and validity conditions.
+- Normal login, recovery, and direct access paths.
+- Emergency or service accounts, if any.
+- How to observe that the administrative action did not occur.
 
-Hiển thị màn hình MFA không chứng minh phía máy chủ đã kiểm tra bằng chứng. Tiêu chí cần đánh giá hành vi thực thi ở nơi hành động được quyết định.
+Showing an MFA screen does not prove the server verified evidence. Criteria must assess enforcement behavior where actions are decided.
 
-Tên ADMIN-ACTIONS-v1 là tham chiếu minh họa. Trong hồ sơ thực tế, tài liệu tương ứng phải tồn tại và có nội dung đã được xác nhận.
+The name ADMIN-ACTIONS-v1 is an illustrative reference. In actual records, the corresponding document must exist with confirmed content.
 
-### 7.2. Định nghĩa mốc và giới hạn thu hồi
+### 7.2. Defining Milestones and Revocation Limits
 
-**SEC-SESSION-01:** Với API quản trị, không muộn hơn 60 giây sau khi thao tác khóa tài khoản được hệ thống quản lý danh tính xác nhận thành công, mọi yêu cầu mới dùng phiên hoặc token đã cấp cho tài khoản đó phải bị từ chối thực hiện hành động quản trị.
+**SEC-SESSION-01:** For admin APIs, no later than 60 seconds after an account-lock operation is confirmed successful by the identity management system, all new requests using previously issued sessions or tokens for that account must be denied from executing administrative actions.
 
-Điều kiện đo của ví dụ:
+Measurement conditions for the example:
 
-- Mốc bắt đầu là xác nhận thành công của thao tác khóa, không phải lúc người dùng bấm nút.
-- Mốc kết thúc là thời điểm yêu cầu mới được tiếp nhận tại biên API thuộc phạm vi.
-- Các nút xử lý đang hoạt động và các loại phiên được hỗ trợ đều thuộc phạm vi.
-- Phương pháp đo phải kiểm soát sai lệch đồng hồ và độ chính xác cần thiết.
-- Không dùng giá trị trung bình để thay cho giới hạn tối đa 60 giây.
-- Một yêu cầu mới sau giới hạn vẫn tạo được tác động quản trị là kết quả không đạt.
+- Start mark is successful confirmation of the lock operation, not when the user clicked the button.
+- End mark is when the new request arrives at the in-scope API boundary.
+- Active processing nodes and supported session types are in scope.
+- Measurement methods must control clock skew and required precision.
+- Do not substitute averages for the 60-second maximum limit.
+- A single new request after the limit that still causes an administrative effect fails the criterion.
 
-SEC-SESSION-01 chưa quyết định cách xử lý yêu cầu đã bắt đầu trước khi khóa tài khoản. Điều đó cần yêu cầu riêng nếu có tác động đến nghiệp vụ hoặc rủi ro.
+SEC-SESSION-01 does not yet decide how to handle requests started prior to the lock. That needs a separate requirement if it impacts business operations or risk.
 
-### 7.3. Đừng bỏ quên tác vụ dài
+### 7.3. Do Not Overlook Long-Running Jobs
 
-**SEC-JOB-01:** Trước khi bàn giao bản xuất tài liệu cho người nhận, tác vụ xuất phải kiểm tra lại quyền hiện hành của người nhận đối với từng tài liệu. Tài liệu không còn được phép đọc không được xuất hiện trong phần dữ liệu bàn giao.
+**SEC-JOB-01:** Before delivering a document export to a recipient, the export job must re-check the recipient's current permissions for each document. Documents no longer permitted to read must not appear in the delivered data.
 
-Đây là yêu cầu về thời điểm bảo vệ. Chỉ kiểm tra quyền khi xếp hàng có thể không đáp ứng nó nếu quyền đã bị thu hồi trong lúc tác vụ chờ hoặc chạy.
+This is a timing-of-protection requirement. Checking permissions only at queue submission may fail to satisfy it if permissions are revoked while the job waits or runs.
 
-Cần đặc tả thêm hành vi với bản xuất đã tạo nhưng chưa bàn giao, thông báo lỗi và tệp tạm nếu các vấn đề đó thuộc phạm vi. Mỗi nghĩa vụ nên có mã riêng để theo dõi kết quả.
+Further specify behavior for already-generated but undelivered exports, error notifications, and temp files if within scope. Each obligation should have its own ID to track results.
 
-## 8. Viết yêu cầu bảo vệ dữ liệu và logging
+## 8. Writing Data Protection and Logging Requirements
 
-### 8.1. Đặc tả phạm vi dữ liệu trước khi nói về mã hóa
+### 8.1. Specify Data Scope Before Discussing Encryption
 
-“Dữ liệu được mã hóa” có thể chỉ đề cập database, trong khi tệp xuất và backup vẫn chưa được xem xét.
+"Data is encrypted" might mention only the database while exports and backups remain unexamined.
 
-Một đặc tả cần xác định:
+A specification needs to identify:
 
-1. Danh mục dữ liệu và nơi lưu thuộc phạm vi.
-2. Kênh truyền hoặc trạng thái lưu trữ cần bảo vệ.
-3. Baseline cấu hình mật mã và phiên bản áp dụng.
-4. Trách nhiệm quản lý khóa và quyền sử dụng khóa.
-5. Cách kiểm tra cấu hình thực tế, vị trí phát sinh mới và bản sao.
-6. Các giới hạn không được giải quyết chỉ bằng mã hóa.
+1. Scoped data catalog and storage locations.
+2. Transit channels or storage states needing protection.
+3. Cryptographic configuration baseline and applicable version.
+4. Key management responsibilities and key usage permissions.
+5. How actual configs, newly created locations, and copies are checked.
+6. Limits not solved by encryption alone.
 
-Ví dụ cấu trúc:
+Structured example:
 
-**SEC-DATA-01:** Mỗi vị trí lưu dữ liệu trong DATA-STORES-v1 phải sử dụng một cấu hình mã hóa nằm trong CRYPTO-BASELINE-v1 đã được phê duyệt cho loại vị trí đó. Vị trí lưu mới không được đưa vào xử lý dữ liệu thuộc phạm vi trước khi được bổ sung và xác minh theo cùng cơ chế.
+**SEC-DATA-01:** Each data store in DATA-STORES-v1 must use an encryption configuration listed in the approved CRYPTO-BASELINE-v1 for that store type. New storage locations must not process in-scope data before being added and verified via the same mechanism.
 
-Đây là mẫu yêu cầu có tham chiếu. Nó chỉ đủ kiểm chứng khi DATA-STORES-v1 liệt kê các vị trí thực tế và CRYPTO-BASELINE-v1 liệt kê cấu hình được phép cùng điều kiện áp dụng. Hai tên tài liệu đứng một mình chưa tạo ra đặc tả hoàn chỉnh.
+This is a reference-based requirement pattern. It is verifiable only when DATA-STORES-v1 lists actual stores and CRYPTO-BASELINE-v1 lists permitted configurations and applicability conditions. Two document names standing alone do not make a complete specification.
 
-Mã hóa lưu trữ không chứng minh người dùng ứng dụng đã được phân quyền đúng. Quyền truy cập dữ liệu và quyền sử dụng khóa cần các yêu cầu tương ứng.
+Storage encryption does not prove application users are properly authorized. Data access rights and key usage permissions require corresponding requirements.
 
-### 8.2. Tách nội dung sự kiện khỏi việc chuyển và lưu log
+### 8.2. Separating Event Content from Log Transport and Storage
 
-Có thể chia một mong muốn “logging đầy đủ” thành các nghĩa vụ:
+A desire for "comprehensive logging" can split into obligations:
 
-| Mã minh họa | Nghĩa vụ |
+| Illustrative ID | Obligation |
 | --- | --- |
-| SEC-LOG-01 | Tạo sự kiện cho nhóm hành động đã xác định với các trường bắt buộc |
-| SEC-LOG-02 | Chuyển sự kiện đến điểm tiếp nhận trong giới hạn đã định |
-| SEC-LOG-03 | Ngăn đưa các loại bí mật và dữ liệu bị cấm vào log |
-| SEC-LOG-04 | Giới hạn quyền đọc, sửa hoặc xóa dữ liệu log |
-| SEC-LOG-05 | Phát hiện và xử lý gián đoạn logging theo chính sách vận hành |
+| SEC-LOG-01 | Emit events with mandatory fields for defined action groups |
+| SEC-LOG-02 | Deliver events to ingestion point within defined limit |
+| SEC-LOG-03 | Prevent prohibited secrets and data types from entering logs |
+| SEC-LOG-04 | Restrict read, modify, or delete access to log data |
+| SEC-LOG-05 | Detect and handle logging interruptions per operational policy |
 
-Ví dụ:
+Examples:
 
-**SEC-LOG-01:** Mỗi thay đổi thành viên hoặc vai trò dự án phải tạo một sự kiện theo AUDIT-EVENT-v1, chứa mã chủ thể, tenant, dự án, quyền trước/sau, thời gian, kết quả và mã tương quan của thao tác.
+**SEC-LOG-01:** Every project membership or role change must emit an event conforming to AUDIT-EVENT-v1 containing actor ID, tenant, project, before/after permissions, timestamp, outcome, and operation correlation ID.
 
-**SEC-LOG-03:** Các trường sự kiện thuộc AUDIT-EVENT-v1 không được chứa mật khẩu, giá trị token truy cập, cookie phiên hoặc nội dung tệp tài liệu.
+**SEC-LOG-03:** Event fields in AUDIT-EVENT-v1 must not contain passwords, access token values, session cookies, or document file contents.
 
-Để kiểm tra SEC-LOG-03, có thể dùng giá trị đánh dấu trong dữ liệu thử và xem xét các nhánh thành công, bị từ chối, lỗi hoặc ngoại lệ. Chỉ kiểm tra một dòng log của luồng thành công không đủ đánh giá mọi nhánh quan trọng.
+To test SEC-LOG-03, use marker values in test data and inspect success, denied, error, and exception branches. Checking a single log line on the happy path does not cover all critical branches.
 
-Đối với quyền riêng tư, mã người dùng hoặc mã tài nguyên vẫn có thể liên kết đến cá nhân. Không tự coi chúng là dữ liệu vô danh chỉ vì không chứa tên.
+For privacy, user IDs or resource IDs can still link to individuals. Do not assume they are anonymous merely because they omit names.
 
-### 8.3. Nêu rõ hành vi khi logging lỗi
+### 8.3. Stating Behavior When Logging Fails
 
-Câu “nếu mất log thì vẫn hoạt động bình thường” hoặc “mất log thì dừng toàn hệ thống” đều cần phân tích tác động.
+Statements like "continue normally if logs fail" or "halt the entire system if logs fail" both need impact analysis.
 
-Cần xác định riêng:
+Define separately:
 
-- Hành động nào được tiếp tục.
-- Hành động nào phải bị chặn nếu không ghi nhận được sự kiện cần thiết.
-- Có cho phép bộ đệm không, giới hạn và cách phát hiện đầy bộ đệm.
-- Ai nhận cảnh báo và phản ứng trong thời gian nào.
-- Cách xử lý khoảng trống bằng chứng sau phục hồi.
+- Which actions may continue.
+- Which actions must be blocked if required events cannot be recorded.
+- Whether buffering is allowed, its limits, and how buffer-full states are detected.
+- Who receives alerts and responds within what timeframe.
+- How evidence gaps are handled after recovery.
 
-Lựa chọn phải dựa vào loại hành động và nhu cầu nghiệp vụ. Không mặc định cùng một chính sách lỗi cho thao tác đọc công khai và thao tác cấp quyền đặc quyền.
+Choices must reflect action type and business need. Do not default to the same failure policy for public reads and privileged permission grants.
 
-## 9. Viết yêu cầu phục hồi có điểm bắt đầu và kết thúc
+## 9. Writing Recovery Requirements with Start and End Marks
 
-Phát biểu “backup mỗi giờ và phục hồi nhanh” chưa xác định được dịch vụ nào cần hoạt động trở lại hoặc dữ liệu được phép mất đến đâu.
+Saying "hourly backups and fast recovery" fails to define which services must resume or how much data loss is tolerated.
 
-Trong ví dụ, giả sử tổ chức đã xác nhận:
+In the example, suppose the organization confirmed:
 
-- RTO của chức năng đọc và cập nhật tài liệu thiết yếu: 4 giờ.
-- RPO cho dữ liệu thuộc phạm vi: 1 giờ.
-- Tình huống đánh giá: mất kho dữ liệu chính; vùng phục hồi cùng các nguồn backup được xác định vẫn khả dụng.
-- Những tình huống mất đồng thời các phụ thuộc khác được phân tích trong phạm vi khác.
+- RTO for critical document read and update functions: 4 hours.
+- RPO for scoped data: 1 hour.
+- Assessment scenario: loss of primary data store; recovery region and designated backup sources remain available.
+- Simultaneous loss of other dependencies is analyzed in a separate scope.
 
-Các giá trị và điều kiện này là giả định của bài học.
+These values and conditions are lesson assumptions.
 
-**SEC-REC-01:** Trong tình huống phục hồi đã xác định, hệ thống phải khôi phục chức năng đọc và cập nhật tài liệu thiết yếu trong tối đa 4 giờ, tính từ mốc dịch vụ thuộc phạm vi mất khả năng sử dụng theo tiêu chí đã thống nhất đến khi bộ kiểm tra chấp nhận phục hồi hoàn tất.
+**SEC-REC-01:** Under the defined recovery scenario, the system must restore critical document read and update functions within at most 4 hours, measured from when in-scope services become unusable per agreed criteria until the recovery acceptance test suite completes.
 
-**SEC-REC-02:** Dữ liệu khôi phục phải đáp ứng RPO tối đa 1 giờ theo mốc sự cố và cách xác định điểm dữ liệu nhất quán đã thống nhất; các dữ liệu đã được hệ thống xác nhận ghi nhận trước giới hạn đó phải được kiểm tra trong kết quả khôi phục.
+**SEC-REC-02:** Restored data must meet a maximum RPO of 1 hour per the agreed incident mark and consistent data-point definition; data confirmed written by the system before that cutoff must be verified in the restored outcome.
 
-Trong đó:
+Where:
 
-- **RTO — Recovery Time Objective:** mục tiêu về thời gian khôi phục hoạt động.
-- **RPO — Recovery Point Objective:** mục tiêu về khoảng mất dữ liệu có thể chấp nhận, thể hiện bằng thời gian.
+- **RTO — Recovery Time Objective:** target time to restore operations.
+- **RPO — Recovery Point Objective:** target acceptable data loss window, expressed in time.
 
-Hồ sơ đánh giá cần định nghĩa rõ điểm dữ liệu nhất quán đối với database, tệp và các hệ thống phụ thuộc. Một database khôi phục được nhưng tham chiếu đến tệp không tồn tại có thể chưa đáp ứng chức năng phục hồi.
+Assessment records must clearly define consistent data points across databases, files, and dependent systems. A restored database referencing nonexistent files may fail functional recovery.
 
-Bộ kiểm tra chấp nhận nên bao gồm:
+The acceptance suite should cover:
 
-- Người dùng hợp lệ thực hiện được các chức năng thiết yếu.
-- Quyền truy cập và cách ly tenant vẫn đúng.
-- Dữ liệu mẫu kiểm tra có tính toàn vẹn và quan hệ phù hợp.
-- Khóa và thông tin cấu hình cần thiết đã khả dụng đúng quyền.
-- Những giới hạn hoặc dữ liệu chưa phục hồi được ghi nhận.
+- Valid users performing critical functions.
+- Access permissions and tenant isolation remain intact.
+- Test sample data retains integrity and proper relationships.
+- Needed keys and configuration are available with correct permissions.
+- Remaining limits or unrecovered data are recorded.
 
-Mốc đo không nên bắt đầu muộn ở thời điểm kỹ sư bắt tay vào thao tác nếu mục tiêu nghiệp vụ bao gồm cả thời gian phát hiện và huy động. Cách đo phải được thống nhất trước diễn tập.
+Measurement must not start late when an engineer begins typing if the business objective includes detection and mobilization time. Measurement rules must be agreed before the drill.
 
-## 10. Đặc tả phép đo để tránh kết quả “đạt” gây hiểu nhầm
+## 10. Specifying Measurements to Prevent Misleading "Pass" Results
 
-### 10.1. Một ngưỡng cần đi cùng định nghĩa
+### 10.1. A Threshold Must Accompany Definitions
 
-Với yêu cầu định lượng, cần ghi:
+For quantitative requirements, record:
 
-| Nội dung | Ví dụ điều phải làm rõ |
+| Element | Example of What to Clarify |
 | --- | --- |
-| Đại lượng | Độ trễ tiếp nhận log, thời gian thu hồi hay thời gian phục hồi? |
-| Đơn vị | Giây, phút, số yêu cầu hay số bản ghi? |
-| Mốc bắt đầu/kết thúc | Phát sinh sự kiện đến tiếp nhận bền vững tại kho log |
-| Phạm vi mẫu | Loại sự kiện, loại chủ thể, giao diện và môi trường |
-| Tải và trạng thái | Tải dự kiến, trạng thái suy giảm hoặc lỗi phụ thuộc |
-| Cửa sổ đo | Đo trong lần đánh giá, khoảng vận hành hay từng sự kiện |
-| Cách tính | Giá trị tối đa, tỷ lệ hoặc phân vị |
-| Ngoại lệ | Trường hợp nào được loại khỏi phép đo và căn cứ |
-| Bằng chứng | Nguồn thời gian, bản ghi đầu vào/đầu ra và phương pháp đối chiếu |
-| Điều kiện không đạt | Ngưỡng nào bị vượt, thiếu dữ liệu nào làm chưa thể kết luận |
+| Metric | Log ingestion latency, revocation time, or recovery duration? |
+| Unit | Seconds, minutes, request count, or record count? |
+| Start/end marks | Event emission to durable ingestion at the log store |
+| Sample scope | Event types, subject types, interfaces, and environments |
+| Load and state | Expected load, degraded states, or dependency failures |
+| Measurement window | During test run, operational interval, or per event |
+| Calculation | Maximum value, percentage, or percentile |
+| Exceptions | Which cases are excluded from measurement and rationale |
+| Evidence | Time sources, input/output records, and reconciliation method |
+| Failure condition | Which threshold breach or missing data prevents a passing conclusion |
 
-“P99 không quá 60 giây” và “mọi sự kiện không quá 60 giây” là hai nghĩa vụ khác nhau. Yêu cầu về phân vị không tự đặt giới hạn cho phần còn lại.
+"P99 no more than 60 seconds" and "every event no more than 60 seconds" are two different obligations. A percentile requirement sets no bound on the remaining tail.
 
-### 10.2. Ví dụ độ trễ log
+### 10.2. Log Latency Example
 
-Một đề xuất minh họa có thể quy định: ít nhất 99% sự kiện thay đổi quyền trong mỗi cửa sổ đo 60 phút được kho log tiếp nhận bền vững trong vòng 60 giây; mọi sự kiện còn lại phải được tiếp nhận trong 300 giây.
+An illustrative proposal might require: at least 99% of permission-change events in each 60-minute measurement window are durably ingested by the log store within 60 seconds; all remaining events must be ingested within 300 seconds.
 
-Để dùng được, phải làm rõ thêm:
+To make this usable, clarify further:
 
-- Điểm phát sinh và điểm tiếp nhận bền vững.
-- Cách đối chiếu số sự kiện duy nhất, tránh đếm bản sao như sự kiện mới.
-- Tải thử và cấu hình hệ thống thuộc phạm vi.
-- Xử lý sự kiện bị mất, thiếu timestamp hoặc không đối chiếu được.
-- Sai lệch đồng hồ và cách tính ở ranh giới cửa sổ.
-- Cách đánh giá khi số mẫu rất nhỏ hoặc không có sự kiện.
+- Emission point and durable ingestion point.
+- How unique events are matched to avoid counting duplicates as new events.
+- Test load and in-scope system configuration.
+- Handling lost events, missing timestamps, or unreconcilable events.
+- Clock skew and window-boundary calculation.
+- How to evaluate when sample size is very small or zero events occur.
 
-Không loại sự kiện bị mất khỏi mẫu chỉ vì không có thời gian kết thúc. Theo mục tiêu bảo vệ, đó là thiếu bằng chứng hoặc vi phạm cần được xử lý theo tiêu chí đã xác định.
+Do not exclude lost events from the sample merely because they lack an end timestamp. Under protection objectives, that represents missing evidence or a violation handled per defined criteria.
 
-Các tỷ lệ ở trên chỉ phục vụ minh họa kỹ thuật đặc tả. Không dùng tỷ lệ thành công tương tự để cho phép một phần yêu cầu trái quyền đọc được dữ liệu. Một ca truy cập trái quyền thành công là phát hiện bảo mật, không phải sai số bình thường được bỏ qua.
+Percentages above illustrate specification technique only. Do not use similar success rates to permit some fraction of unauthorized requests to read data. A single successful unauthorized access is a security finding, not normal statistical noise to ignore.
 
-### 10.3. Thử nghiệm và vận hành phải có quan hệ rõ
+### 10.3. Testing and Operations Must Relate Clearly
 
-Một lần thử trong môi trường kiểm tra chỉ cung cấp bằng chứng cho điều kiện đã thực hiện. Nếu yêu cầu áp dụng liên tục trong vận hành, cần có kế hoạch theo dõi và bằng chứng tương ứng.
+One test in a test environment supplies evidence only for the executed conditions. If a requirement applies continuously in operations, an operational monitoring plan and corresponding evidence are needed.
 
-Khi môi trường đánh giá khác môi trường thật, phải nêu khác biệt có thể ảnh hưởng kết quả: số tenant, tải, cấu hình khóa, topology, độ trễ phụ thuộc hoặc cơ chế quản lý phiên.
+When the test environment differs from production, document differences that can affect results: tenant count, load, key config, topology, dependency latency, or session handling.
 
-## 11. Chọn bằng chứng phù hợp với điều cần chứng minh
+## 11. Selecting Evidence Appropriate to What Must Be Proven
 
-[NIST SP 800-53A Rev. 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53Ar5.pdf) mô tả ba phương pháp đánh giá: examine, interview và test. Có thể phối hợp xem xét đối tượng đánh giá, trao đổi để làm rõ và thực hiện kiểm tra trong điều kiện xác định.
+[NIST SP 800-53A Rev. 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53Ar5.pdf) describes three assessment methods: examine, interview, and test. Combining inspection of assessment objects, discussions for clarification, and testing under defined conditions works well.
 
-Áp dụng vào bài học:
+Applying to this lesson:
 
-| Điều cần đánh giá | Bằng chứng phù hợp | Giới hạn cần nhận biết |
+| Item to Assess | Suitable Evidence | Limitations to Recognize |
 | --- | --- | --- |
-| Chính sách quyền được thực thi trên các đường đọc | Danh mục giao diện, phân tích thiết kế/mã, kiểm thử nhiều vai trò và tenant | Một ca API không chứng minh mọi đường truy cập |
-| MFA bảo vệ hành động quản trị | Cấu hình IdP, kiểm tra bằng chứng xác thực và ca bỏ qua/thiếu bằng chứng | Ảnh chụp màn hình MFA không chứng minh kiểm soát phía máy chủ |
-| Vị trí lưu dùng cấu hình mã hóa đúng | Kiểm kê, cấu hình triển khai, thông tin khóa và kiểm tra quyền liên quan | Tuyên bố của nhà cung cấp chưa chứng minh cấu hình ứng dụng cụ thể |
-| Không đưa token vào log | Kiểm thử giá trị đánh dấu, xem lược đồ, cấu hình và các nhánh ghi log | Tìm chuỗi trong một mẫu nhỏ chưa bao phủ hết nhánh |
-| Có thể phục hồi dịch vụ | Diễn tập, mốc thời gian, đối chiếu dữ liệu và chức năng sau phục hồi | Trạng thái “backup thành công” chưa đủ |
-| Quy trình truy cập khẩn cấp được quản lý | Hồ sơ cấp quyền, bằng chứng hết hạn, log sử dụng và phỏng vấn người phụ trách | Một tài liệu quy trình không chứng minh đã được thực hiện |
+| Authorization policy enforced on read paths | Interface inventory, design/code analysis, multi-role and multi-tenant tests | One API test does not prove all access paths |
+| MFA protects administrative actions | IdP config, auth-evidence checks, and bypass/missing-evidence cases | An MFA screenshot does not prove server-side enforcement |
+| Storage locations use right encryption config | Inventory, deployment config, key info, and related permission checks | Provider claims alone do not prove specific app config |
+| No tokens placed in logs | Marker-data tests, schema review, configs, and logging branches | Searching a small sample misses uncovered branches |
+| Service is recoverable | Drills, timestamps, data and functional checks post-recovery | "Backup succeeded" status is insufficient |
+| Emergency access process is managed | Grant records, expiry evidence, usage logs, and owner interviews | A process document does not prove execution |
 
-Với mỗi bằng chứng, nên lưu:
+For each piece of evidence, store:
 
-- Mã và phiên bản yêu cầu được đánh giá.
-- Phiên bản phần mềm, cấu hình và môi trường.
-- Dữ liệu và điều kiện thử có ý nghĩa.
-- Thời điểm, phương pháp và người thực hiện.
-- Kết quả, giới hạn và phát hiện.
-- Tham chiếu tới hiện vật được bảo vệ phù hợp.
+- Requirement ID and version evaluated.
+- Software version, configuration, and environment.
+- Meaningful test data and conditions.
+- Timestamp, method, and executor.
+- Outcomes, limits, and findings.
+- References to appropriately protected artifacts.
 
-Không nhất thiết lưu nguyên dữ liệu nhạy cảm để chứng minh kết quả. Cần chọn dữ liệu mẫu, che giảm thông tin và giới hạn quyền truy cập vào bằng chứng.
+It is unnecessary to store raw sensitive data just to prove results. Choose sample data, redact/minimize details, and restrict access permissions to evidence.
 
-Một tập kiểm thử hữu hạn hỗ trợ kết luận trong phạm vi đã đánh giá; nó không tự chứng minh không tồn tại mọi lỗ hổng. Khi rủi ro yêu cầu, cần bổ sung phân tích thiết kế, mã, cấu hình hoặc phương pháp có mức bảo đảm cao hơn.
+A finite test suite supports conclusions within the evaluated scope; it does not prove all vulnerabilities are absent. When risk demands, supplement with design, code, and config analysis or higher-assurance methods.
 
-## 12. Bản ghi yêu cầu và truy vết
+## 12. Requirement Records and Traceability
 
-### 12.1. Mẫu bản ghi
+### 12.1. Record Template
 
 ~~~text
-Mã: SEC-SESSION-01
-Tên: Thu hồi quyền dùng phiên quản trị sau khi khóa tài khoản
-Phiên bản: 1.0
+ID: SEC-SESSION-01
+Name: Revoke admin session permissions after account lock
+Version: 1.0
 
-Phát biểu:
-Không muộn hơn 60 giây sau khi thao tác khóa tài khoản được hệ thống
-quản lý danh tính xác nhận thành công, mọi yêu cầu mới dùng phiên
-hoặc token cũ đến API quản trị phải bị từ chối thực hiện hành động.
+Statement:
+No later than 60 seconds after an account-lock operation is confirmed
+successful by the identity management system, all new requests using
+old sessions or tokens to admin APIs must be denied from executing actions.
 
-Phạm vi:
-- Các API quản trị trong danh mục đã xác nhận.
-- Các loại phiên và token được hỗ trợ.
-- Các nút xử lý đang hoạt động trong cấu hình đánh giá.
+Scope:
+- Admin APIs in the confirmed catalog.
+- Supported session and token types.
+- Active processing nodes in the evaluated configuration.
 
-Nguồn:
-- Quy trình vô hiệu hóa tài khoản và quyết định ngưỡng của chủ nghiệp vụ.
-- Kịch bản tài khoản đã khóa vẫn thực hiện hành động đặc quyền.
+Sources:
+- Account deactivation workflow and business owner's threshold decision.
+- Scenario of a locked account continuing privileged actions.
 
-Lý do:
-Giới hạn thời gian quyền cũ tiếp tục tạo tác động quản trị.
+Rationale:
+Limit the window in which old permissions can create administrative effects.
 
-Ý định kiểm chứng:
-- Xác định mốc khóa thành công.
-- Gửi yêu cầu bằng phiên và token đã cấp trước đó.
-- Đánh giá trên các đường xử lý có liên quan.
-- Kiểm tra kết quả từ chối và không có tác động nghiệp vụ.
+Verification intent:
+- Establish the successful lock timestamp.
+- Send requests using previously issued sessions and tokens.
+- Evaluate across relevant processing paths.
+- Check denial results and absence of business side effects.
 
-Điều kiện không đạt:
-Yêu cầu mới sau giới hạn vẫn thực hiện được hành động quản trị.
+Failure condition:
+Any new request after the limit still causes an administrative action.
 
-Giới hạn:
-Yêu cầu đang chạy trước mốc khóa được đặc tả riêng.
+Boundaries:
+Requests already in flight before the lock mark are specified separately.
 
-Người xác nhận:
-Chủ nghiệp vụ và người phụ trách bảo mật theo thẩm quyền của tổ chức.
+Confirmers:
+Business owner and security lead per organizational authority.
 
-Bằng chứng:
-Liên kết tới kết quả đánh giá của đúng bản phát hành và cấu hình.
+Evidence:
+Links to evaluation results for the exact release and configuration.
 ~~~
 
-Mẫu trên là ví dụ nội dung tài liệu. Ngưỡng và phạm vi phải được xác nhận thực sự trước khi xem yêu cầu là baseline dùng để nghiệm thu.
+The template above is an illustrative document. Thresholds and scope must actually be confirmed before treating the requirement as an acceptance baseline.
 
-### 12.2. Ma trận truy vết ngắn
+### 12.2. Compact Traceability Matrix
 
-| Rủi ro | Yêu cầu | Hướng thiết kế cần đáp ứng | Bằng chứng dự kiến |
+| Risk | Requirement | Design Direction to Meet | Expected Evidence |
 | --- | --- | --- | --- |
-| Đọc tài liệu tenant khác | SEC-AC-01 | Thực thi chính sách trên các đường cung cấp nội dung | Phân tích phạm vi và kiểm thử quyền |
-| Rò dữ liệu qua phản hồi từ chối | SEC-ERROR-01 | Hợp đồng lỗi và giới hạn dữ liệu phản hồi | Kiểm tra response, tệp và liên kết |
-| Phiên cũ còn quyền sau khi khóa | SEC-SESSION-01 | Cơ chế thu hồi đáp ứng giới hạn thời gian | Dữ liệu thời gian và kiểm tra tác động |
-| Tác vụ xuất dùng quyền đã mất | SEC-JOB-01 | Xét quyền tại thời điểm bàn giao | Kiểm tra đổi quyền trong lúc tác vụ chạy |
-| Không điều tra được thay đổi quyền | SEC-LOG-01 | Sự kiện theo lược đồ đã xác định | Đối chiếu thao tác và sự kiện |
-| Bí mật xuất hiện trong log | SEC-LOG-03 | Loại bỏ dữ liệu cấm ở các nhánh ghi log | Kiểm tra dữ liệu đánh dấu và phân tích mã |
-| Gián đoạn hoặc mất dữ liệu vượt mức chấp nhận | SEC-REC-01, SEC-REC-02 | Phương án phục hồi có phụ thuộc và điểm đo rõ | Biên bản diễn tập và đối chiếu dữ liệu |
+| Read another tenant's documents | SEC-AC-01 | Enforce policy on content-serving paths | Scope analysis and authorization tests |
+| Data leak via denial responses | SEC-ERROR-01 | Error contract and response data limits | Inspect responses, files, and links |
+| Old sessions keep access after lock | SEC-SESSION-01 | Revocation mechanism meeting time limit | Timing data and impact checks |
+| Export job uses lost permissions | SEC-JOB-01 | Evaluate permissions at delivery time | Test permission change during job run |
+| Cannot investigate permission changes | SEC-LOG-01 | Events matching defined schema | Reconcile operations and events |
+| Secrets appear in logs | SEC-LOG-03 | Scrub prohibited data across logging branches | Marker-data checks and code analysis |
+| Outage or data loss exceeds tolerance | SEC-REC-01, SEC-REC-02 | Recovery plan with clear dependencies and measurement points | Drill records and data reconciliation |
 
-Một yêu cầu có thể giảm nhiều rủi ro và một rủi ro có thể cần nhiều yêu cầu. Không ép quan hệ một-một nếu điều đó làm mất bản chất.
+One requirement can mitigate multiple risks, and one risk may need multiple requirements. Do not force a one-to-one mapping if it distorts reality.
 
-Khi tham chiếu yêu cầu chuẩn, ghi cả phiên bản. [OWASP ASVS](https://asvs.owasp.org/) hướng dẫn dùng định danh có phiên bản vì mã và nội dung có thể thay đổi giữa các bản.
+When referencing standard requirements, include the version. [OWASP ASVS](https://asvs.owasp.org/) recommends versioned identifiers because IDs and content can change between releases.
 
-## 13. Những dấu hiệu cần sửa trước khi chốt đặc tả
+## 13. Warning Signs to Fix Before Locking a Specification
 
-- Câu chứa “an toàn”, “đầy đủ”, “thích hợp”, “nhanh” nhưng không có định nghĩa.
-- Không biết người nào hoặc thành phần nào phải đáp ứng.
-- Không rõ áp dụng cho API, tác vụ nền, tệp trực tiếp hay chỉ giao diện.
-- Có ngưỡng nhưng không có điểm đo và điều kiện đo.
-- Ghi “không bao giờ” nhưng chưa xác định đối tượng, trạng thái và giới hạn đánh giá.
-- Chỉ có ca từ chối, khiến triển khai chặn mọi người vẫn được coi là đạt.
-- Chỉ kiểm tra phản hồi, bỏ qua tác động đã xảy ra ở phía sau.
-- Dùng con số trung bình cho một yêu cầu về giới hạn tối đa.
-- Coi “chưa đủ bằng chứng” là đạt.
-- Có ngoại lệ không xác định người quyết định, thời hạn và điều kiện.
-- Tham chiếu baseline hoặc chính sách không tìm được nội dung.
-- Gộp nhiều nghĩa vụ khiến một phát hiện không xác định được yêu cầu nào chưa đạt.
-- Chọn công nghệ nhưng chưa nêu rủi ro hoặc kết quả cần bảo vệ.
-- Kết quả chỉ đúng trên bản cũ nhưng không có phân tích tác động thay đổi.
+- Sentences containing "secure," "comprehensive," "appropriate," or "fast" without definitions.
+- Unclear which person or component must comply.
+- Unclear whether it applies to APIs, background jobs, direct files, or UI only.
+- Thresholds stated without measurement points and measurement conditions.
+- Saying "never" without defining targets, states, and evaluation boundaries.
+- Only denial cases exist, allowing an implementation that blocks everyone to pass.
+- Checking only responses while ignoring backend side effects that occurred.
+- Using averages for a maximum-limit requirement.
+- Treating "insufficient evidence" as a pass.
+- Exceptions lacking decision-maker, duration, and conditions.
+- References to baselines or policies whose content cannot be found.
+- Packing multiple obligations so one finding cannot identify which requirement failed.
+- Selecting technology without stating the risk or outcome to protect.
+- Results valid only on an old release without change impact analysis.
 
-Không cần làm yêu cầu dài hơn chỉ để xử lý các dấu hiệu này. Có thể tách nghĩa vụ, bổ sung bảng phạm vi, định nghĩa thuật ngữ hoặc dẫn đến một tài liệu phiên bản rõ ràng.
+Do not make requirements longer merely to fix these warning signs. Obligations can be split, scope tables added, terms defined, or references pointed to clearly versioned documents.
 
-## 14. Tiêu chí sẵn sàng để chuyển sang triển khai và đánh giá
+## 14. Readiness Criteria to Move to Implementation and Evaluation
 
-Đây là kiểm tra mức rõ của đặc tả, chưa phải kết luận hệ thống đã đáp ứng yêu cầu.
+This checks specification clarity, not whether the system meets the requirement.
 
-- [ ] Có mã và phiên bản để truy vết.
-- [ ] Có nguồn, mục tiêu bảo vệ và rủi ro liên quan.
-- [ ] Có một nghĩa vụ chính rõ ràng.
-- [ ] Xác định được chủ thể, hành động, tài nguyên và điều kiện cần thiết.
-- [ ] Phạm vi bao phủ các đường xử lý liên quan hoặc nêu rõ phần ngoài phạm vi.
-- [ ] Có kết quả quan sát được và điều kiện không đạt.
-- [ ] Các ngưỡng có căn cứ, đơn vị, điểm đo và cách tính.
-- [ ] Có tình huống được phép, bị từ chối, ngoại lệ và lỗi có ý nghĩa.
-- [ ] Có cách đánh giá phù hợp, không chỉ dựa vào tuyên bố hoặc ảnh chụp.
-- [ ] Tài liệu tham chiếu tồn tại và có phiên bản.
-- [ ] Giả định chưa xác nhận không bị trình bày như sự thật.
-- [ ] Người có trách nhiệm đã xác nhận nội dung trong phạm vi thẩm quyền.
-- [ ] Biết bằng chứng nào phải được tạo và gắn với phiên bản triển khai nào.
-- [ ] Có thể xác định phần cần đánh giá lại khi yêu cầu, cấu hình hoặc kiến trúc thay đổi.
+- [ ] Has an ID and version for traceability.
+- [ ] Has sources, protection goals, and related risks.
+- [ ] Contains one clear primary obligation.
+- [ ] Identifies subjects, actions, resources, and required conditions.
+- [ ] Scope covers relevant processing paths or explicitly states exclusions.
+- [ ] Has observable outcomes and failure conditions.
+- [ ] Thresholds have rationale, units, measurement marks, and calculation methods.
+- [ ] Includes meaningful allowed, denied, exception, and error cases.
+- [ ] Has appropriate evaluation methods, not relying solely on claims or screenshots.
+- [ ] Referenced documents exist and are versioned.
+- [ ] Unconfirmed assumptions are not presented as facts.
+- [ ] Responsible persons confirmed content within their authority.
+- [ ] Clear what evidence must be generated and tied to which deployment version.
+- [ ] Possible to identify what needs re-evaluation when requirements, configs, or architecture change.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [NASA — Technical Requirements Definition](https://www.nasa.gov/reference/4-2-technical-requirements-definition/): tính phù hợp, khả thi và kiểm chứng được của yêu cầu.
-- [NASA Systems Engineering Handbook — Appendix](https://www.nasa.gov/reference/system-engineering-handbook-appendix/): danh sách kiểm tra về sự rõ ràng và cấu trúc yêu cầu.
-- [NIST SP 800-53A Rev. 5 — Assessing Security and Privacy Controls](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53Ar5.pdf): phương pháp thu thập và đánh giá bằng chứng kiểm soát.
-- [OWASP Application Security Verification Standard](https://asvs.owasp.org/): yêu cầu kiểm chứng bảo mật ứng dụng và cách tham chiếu phiên bản.
+- [NASA — Technical Requirements Definition](https://www.nasa.gov/reference/4-2-technical-requirements-definition/): suitability, feasibility, and verifiability of requirements.
+- [NASA Systems Engineering Handbook — Appendix](https://www.nasa.gov/reference/system-engineering-handbook-appendix/): checklist for requirement clarity and structure.
+- [NIST SP 800-53A Rev. 5 — Assessing Security and Privacy Controls](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53Ar5.pdf): methods for collecting and evaluating control evidence.
+- [OWASP Application Security Verification Standard](https://asvs.owasp.org/): application security verification requirements and version citation practices.

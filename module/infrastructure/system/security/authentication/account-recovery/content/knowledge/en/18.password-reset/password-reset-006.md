@@ -1,108 +1,108 @@
-# Password reset session — Phiên giới hạn cho việc đặt lại mật khẩu
+# Password Reset Session — Scoped Session for Resetting Passwords
 
-## 1. Password reset session giải quyết vấn đề gì?
+## 1. What Problem Does a Password Reset Session Solve?
 
-Trong chương **Password Reset** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, password reset session là một phiên có phạm vi hẹp, được tạo sau khi người yêu cầu đã cung cấp bằng chứng khôi phục được hệ thống chấp nhận. Phiên này cho phép hoàn tất việc đặt lại mật khẩu cho một tài khoản xác định.
+In the **Password Reset** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, a password reset session is a narrowly scoped session created after a requester has provided recovery proof accepted by the system. This session permits completing a password reset for an identified account.
 
-Ví dụ, Mai quên mật khẩu nhưng vẫn kiểm soát một kênh khôi phục đã thiết lập. Sau khi Mai xác minh liên kết hoặc mã gửi qua kênh đó, ứng dụng tạo một phiên chỉ có quyền `RESET_PASSWORD`. Mai được nhập mật khẩu mới, nhưng phiên này không cho đọc hồ sơ, đổi email, xóa MFA hay tạo khóa API.
+For example, Mai forgot her password but still controls an established recovery channel. After Mai verifies the link or code sent through that channel, the application creates a session possessing only `RESET_PASSWORD` permission. Mai can enter a new password, yet this session cannot read profiles, change email, delete MFA, or create API keys.
 
-Đây là một cách tổ chức luồng, không phải thành phần bắt buộc của mọi triển khai. Hệ thống đơn giản có thể xác minh token và đổi mật khẩu trong cùng một lần gửi cuối. Khi tách thành nhiều bước, reset session giúp giữ quyền đã xác minh ở phía máy chủ, giảm việc truyền lại token gốc và quản lý tiến trình rõ ràng hơn.
+This is one way to structure the flow, not a mandatory component for every implementation. A simpler system might verify the token and change the password in a single final submission. When split across multiple steps, a reset session keeps verified authority on the server side, reduces retransmission of the original token, and manages workflow progress more cleanly.
 
-OWASP mô tả việc tạo một phiên giới hạn từ PIN hoặc URL token, chỉ cho phép đặt lại mật khẩu. Tài liệu cũng khuyến nghị đăng nhập qua cơ chế thông thường sau khi đặt lại, thay vì tự động đăng nhập. Bài học áp dụng hướng thiết kế đó để giữ ranh giới giữa recovery và truy cập ứng dụng. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP describes creating a restricted session from a PIN or URL token that allows only resetting the password. It also recommends signing in through normal mechanisms after resetting rather than signing in automatically. This lesson adopts that design direction to preserve the boundary between recovery and application access. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Quyền của reset session phải phản ánh bằng chứng thực sự đã được chấp nhận. Một token từ email không tự chứng minh người yêu cầu còn kiểm soát MFA hoặc passkey; nếu tài khoản cần tổ hợp bằng chứng khác, luồng phải đáp ứng chính sách trước khi cấp quyền tương ứng.
+The permissions of a reset session must reflect the proof actually accepted. An email token does not itself prove the requester still controls MFA or a passkey; if the account requires another proof combination, the flow must satisfy policy before granting corresponding authority.
 
-## 2. Phân biệt ba loại bằng chứng và phiên
+## 2. Distinguishing Three Types of Proof and Sessions
 
-| Thành phần | Mục đích | Có thể làm gì trong thiết kế minh họa? | Không được suy ra |
+| Component | Purpose | What Can It Do in the Illustrative Design? | What Must Not Be Inferred |
 | --- | --- | --- | --- |
-| Password reset token | Mang bằng chứng khôi phục ban đầu, thường qua liên kết hoặc mã | Được đổi một lần thành quyền reset nếu hợp lệ | Không phải access token cho ứng dụng |
-| Password reset session | Giữ quyền tạm thời sau xác minh | Xem trạng thái luồng, gửi mật khẩu mới, hủy luồng | Không phải phiên đăng nhập đầy đủ |
-| Authentication session | Duy trì truy cập sau đăng nhập theo chính sách | Dùng các chức năng được phân quyền | Không tự có quyền recovery nếu thiếu xác thực lại cần thiết |
+| Password reset token | Carries initial recovery proof, typically via link or code | Exchanged once for reset authority if valid | Not an access token for the application |
+| Password reset session | Holds temporary authority after verification | View flow status, submit new password, cancel flow | Not a full login session |
+| Authentication session | Maintains post-login access per policy | Use authorized application features | Does not automatically hold recovery authority without required re-authentication |
 
-Một người có thể đang đăng nhập tài khoản B trong trình duyệt nhưng mở liên kết đặt lại mật khẩu cho tài khoản A. Tài khoản đích của reset phải được lấy từ dữ liệu khôi phục đã xác minh, không lấy từ session đăng nhập đang tồn tại hoặc từ trường `accountId` do client tùy ý gửi.
+Someone might be signed into account B in their browser while opening a password reset link for account A. The target account for reset must come from verified recovery data, never from an existing login session or a client-supplied `accountId` field.
 
-Không dùng chung một cờ như `authenticated = true` cho cả reset session và authentication session. Nếu middleware chỉ thấy cờ đó rồi mở mọi API, một luồng quên mật khẩu sẽ trở thành đường đăng nhập ngoài ý muốn.
+Never share a single flag like `authenticated = true` across both a reset session and an authentication session. If middleware sees that flag and opens every API, a forgot-password flow becomes an unintended login path.
 
-Nên dùng loại principal hoặc cơ chế kiểm tra quyền tách biệt. Ví dụ, `PasswordResetPrincipal` chỉ được chấp nhận tại các endpoint phục vụ reset; API nghiệp vụ vẫn yêu cầu principal đăng nhập thông thường và các quyền tương ứng.
+Use separate principal types or authorization checks. For instance, `PasswordResetPrincipal` is accepted only at reset endpoints; business APIs continue requiring an ordinary authenticated principal and corresponding permissions.
 
-## 3. Vòng đời và các bất biến
+## 3. Lifecycle and Invariants
 
-Có thể thiết kế vòng đời như sau:
+A lifecycle can be designed as follows:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu gửi hướng dẫn khôi phục] --> B[Phát token theo chính sách]
-    B --> C[Mở trang hướng dẫn; chưa thay đổi tài khoản]
-    C --> D[Gửi yêu cầu xác minh và đổi token]
-    D --> E{Bằng chứng và trạng thái hợp lệ?}
-    E -- Không --> F[Từ chối; không cấp quyền reset]
-    E -- Có --> G[Tiêu thụ token; tạo reset session]
-    G --> H[Nhập mật khẩu mới]
-    H --> I{Phiên còn quyền và mật khẩu đạt chính sách?}
-    I -- Không --> J[Thông báo phù hợp hoặc bắt đầu lại]
-    I -- Có --> K[Commit mật khẩu mới; đóng quyền reset]
-    K --> L[Thực thi chính sách phiên; gửi thông báo]
-    L --> M[Đăng nhập qua luồng thông thường]
+    A[Request recovery instructions] --> B[Issue token per policy]
+    B --> C[Open instruction page; account unchanged yet]
+    C --> D[Submit verification and token-exchange request]
+    D --> E{Proof and state valid?}
+    E -- No --> F[Reject; do not grant reset authority]
+    E -- Yes --> G[Consume token; create reset session]
+    G --> H[Enter new password]
+    H --> I{Session still authorized and password meets policy?}
+    I -- No --> J[Appropriate message or restart]
+    I -- Yes --> K[Commit new password; close reset authority]
+    K --> L[Enforce session policy; send notification]
+    L --> M[Sign in through normal flow]
 ```
 
-Trong mô hình này, reset token có thể có trạng thái `ISSUED`, `EXCHANGED`, `EXPIRED` hoặc `REVOKED`. Reset session có thể là `ACTIVE`, `COMPLETED`, `EXPIRED`, `REVOKED` hoặc `CANCELLED`. Hai vòng đời khác nhau: token đã được tiêu thụ để đổi quyền không còn sử dụng lại, còn session vừa tạo vẫn có thể đang `ACTIVE`.
+In this model, a reset token may have states `ISSUED`, `EXCHANGED`, `EXPIRED`, or `REVOKED`. A reset session may be `ACTIVE`, `COMPLETED`, `EXPIRED`, `REVOKED`, or `CANCELLED`. These are two distinct lifecycles: a token consumed to exchange for authority can no longer be reused, while the newly created session may still be `ACTIVE`.
 
-Những điều kiện cần giữ:
+Invariants to preserve:
 
-1. Mỗi reset session gắn với đúng một tài khoản, một mục đích và một nguồn bằng chứng đã được xác minh.
-2. Không tạo reset session chỉ từ yêu cầu “quên mật khẩu” chưa có bằng chứng hợp lệ.
-3. Một token không tạo được nhiều reset session độc lập qua các lần dùng lại.
-4. Một reset session chỉ hoàn tất việc đổi mật khẩu một lần.
-5. Kiểm tra hạn dùng, trạng thái và phiên bản bảo mật ở máy chủ trước tác động nhạy cảm.
-6. Không nâng reset session thành quyền đổi MFA, passkey hoặc kênh khôi phục.
-7. Không coi việc xóa cookie là bằng chứng quyền ở máy chủ đã bị thu hồi.
-8. Ghi mật khẩu mới và đóng quyền reset phải có ranh giới commit nhất quán.
+1. Each reset session binds to exactly one account, one purpose, and one verified proof source.
+2. Never create a reset session solely from a "forgot password" request without valid proof.
+3. One token cannot generate multiple independent reset sessions through repeated use.
+4. One reset session completes a password change at most once.
+5. Check expiration, state, and security versions on the server before sensitive effects.
+6. Never escalate a reset session into authority to change MFA, passkeys, or recovery channels.
+7. Never treat deleting a cookie as proof that server-side authority was revoked.
+8. Writing the new password and closing reset authority must share a consistent commit boundary.
 
-Ở các phần tiếp theo, thời hạn, tên cookie, cấu trúc dữ liệu và chính sách thu hồi là lựa chọn minh họa của ứng dụng. Chúng cần được điều chỉnh theo rủi ro và kiến trúc thực tế.
+In the sections below, lifetimes, cookie names, data structures, and revocation policies are illustrative application choices. They must be tailored to real-world risks and architecture.
 
-## 4. Đổi token thành quyền reset có kiểm soát
+## 4. Exchanging a Token for Reset Authority Under Control
 
-### 4.1. Mở liên kết chưa phải tiêu thụ quyền
+### 4.1. Opening the Link Is Not Consuming Authority
 
-Hệ thống email, trình duyệt hoặc phần mềm bảo vệ có thể tự mở liên kết trước người dùng. Vì vậy, nên để `GET` hiển thị trang bắt đầu mà không đổi mật khẩu, không đóng token và không thu hồi session đăng nhập của tài khoản.
+Email systems, browsers, or security software may automatically open links before the user. Therefore, let `GET` render a landing page without changing the password, closing the token, or revoking the account's login sessions.
 
-Một thiết kế có thể yêu cầu người dùng chủ động gửi `POST` để đổi token thành reset session. Cách này giảm việc tiêu thụ liên kết bởi thao tác xem trước, nhưng không tự chứng minh chủ tài khoản: tính hợp lệ vẫn dựa vào token, các bằng chứng bổ sung và chính sách của hệ thống.
+A design may require the user to actively send a `POST` to exchange the token for a reset session. This reduces link consumption by previews, though it does not by itself prove account ownership: validity still rests on the token, additional proofs, and system policy.
 
-Nếu token nằm trong query string, cần kiểm soát việc ghi URL ở reverse proxy, máy chủ, APM và công cụ phân tích. Trang chứa token không nên tải tài nguyên bên thứ ba có thể thu dữ liệu. Sau khi đổi quyền thành công, chuyển đến URL sạch không còn token.
+If the token sits in the query string, control URL logging at reverse proxies, servers, APM, and analytics tools. Pages containing tokens should not load third-party resources capable of harvesting data. After a successful authority exchange, redirect to a clean URL without the token.
 
-Không tạo liên kết khôi phục từ một `Host` tùy ý do người gọi gửi. Địa chỉ đích cần dựa trên cấu hình đáng tin cậy để tránh đưa token đến tên miền do người khác kiểm soát.
+Never construct recovery links from an arbitrary caller-supplied `Host` header. Target hosts must come from trusted configuration to avoid sending tokens to attacker-controlled domains.
 
-### 4.2. Những gì máy chủ cần kiểm tra
+### 4.2. What the Server Must Verify
 
-Trước khi cấp reset session, cần xác định token có đúng tài khoản, đúng mục đích, còn hạn, chưa sử dụng và chưa bị thu hồi không. Đồng thời kiểm tra trạng thái tài khoản, phiên bản mật khẩu hoặc phiên bản bảo mật liên quan và những bằng chứng đi kèm mà chính sách yêu cầu.
+Before issuing a reset session, verify the token matches the account and purpose, is unexpired, unused, and unrevoked. Also check account state, relevant password or security versions, and any accompanying proofs required by policy.
 
-Client không được quyết định tài khoản đích, phạm vi quyền, thời hạn hoặc nhãn “đã qua MFA”. Những giá trị đó được suy ra từ bản ghi đã xác minh tại máy chủ.
+The client must never dictate target account, permission scope, lifetime, or an "MFA passed" label. Those values are derived from server-verified records.
 
-Một giao dịch đổi quyền có thể thực hiện:
+An authority-exchange transaction can perform:
 
 ```text
-Khóa trạng thái khôi phục của tài khoản
-  -> kiểm tra lại token và chính sách hiện hành
-  -> đổi token từ ISSUED sang EXCHANGED bằng ghi có điều kiện
-  -> tạo reset session ACTIVE với bí mật mới
-  -> liên kết session với token và phiên bản bảo mật
+Lock account recovery state
+  -> re-check token and current policy
+  -> transition token from ISSUED to EXCHANGED via conditional write
+  -> create ACTIVE reset session with a fresh secret
+  -> bind session to token and security version
   -> commit
-  -> gửi cookie reset cho trình duyệt
+  -> send reset cookie to browser
 ```
 
-Chỉ ghi token thành `EXCHANGED` khi đồng thời có thể lưu quyền tiếp tục bền vững. Ngược lại, không trả cookie hoặc token phiên dùng được trước khi giao dịch commit.
+Only record the token as `EXCHANGED` when continuation authority can simultaneously be persisted durably. Conversely, never return a usable session cookie or token before the transaction commits.
 
-Nếu mã PIN có không gian giá trị nhỏ, cần giới hạn thử phù hợp. Việc nhập sai làm tăng bộ đếm thất bại chứ không xác minh thành công hoặc tạo một session có quyền thấp hơn để “thử tiếp” trên API đổi mật khẩu.
+If a PIN has a small value space, enforce appropriate attempt limits. Incorrect entries increment failure counters rather than verifying successfully or issuing a lower-privileged session to "keep guessing" on the password-change API.
 
-## 5. Dữ liệu của reset session
+## 5. Data of a Reset Session
 
-Trong một triển khai sử dụng phiên có trạng thái ở máy chủ, có thể lưu:
+In an implementation using server-side stateful sessions, you may store:
 
 ```text
 PasswordResetSession
-  id                         // định danh nội bộ, không phải bí mật bearer
-  secretHash                 // dữ liệu kiểm tra bí mật phiên
+  id                         // internal identifier, not the bearer secret
+  secretHash                 // verifier data for session secret
   accountId
   sourceResetTokenId
   purpose = RESET_PASSWORD
@@ -119,34 +119,34 @@ PasswordResetSession
   completionOperationId
 ```
 
-Giá trị cookie có thể là một bí mật ngẫu nhiên mạnh, ví dụ 32 byte sinh từ CSPRNG rồi mã hóa Base64URL. Đây là lựa chọn minh họa. Máy chủ chỉ cần lưu giá trị kiểm tra một chiều của bí mật phiên; không đưa mật khẩu, email hoặc quyền quản trị vào nội dung cookie.
+The cookie value can be a strong random secret, such as 32 bytes generated from a CSPRNG and Base64URL-encoded. This is an illustrative choice. The server only needs to store a one-way verifier of the session secret; never put passwords, emails, or administrative roles inside cookie contents.
 
-Phải phân biệt `id` nội bộ dùng đối soát với bí mật thực tế cấp quyền. Người biết session ID trong log nghiệp vụ không được mặc nhiên có khả năng đổi mật khẩu. Nếu thiết kế dùng cùng một giá trị cho cả hai, giá trị đó phải được bảo vệ như thông tin xác thực và không ghi thẳng vào log.
+Distinguish the internal `id` used for correlation from the actual secret granting authority. Someone seeing a session ID in operational logs must not automatically gain the ability to change passwords. If a design uses the same value for both, that value must be protected like a credential and never logged directly.
 
-JWT có thể biểu diễn quyền tương tự, nhưng chữ ký và `exp` chưa giải quyết việc dùng một lần hoặc thu hồi trước hạn. Vẫn cần trạng thái hoặc cơ chế kiểm tra phù hợp để không chấp nhận một quyền đã được tiêu thụ.
+JWTs can represent similar authority, yet signatures and `exp` do not solve single-use or early revocation. State or equivalent checking mechanisms are still needed to avoid accepting already-consumed authority.
 
-### Giới hạn tuyệt đối và giới hạn không hoạt động
+### Absolute and Idle Limits
 
-Ví dụ ứng dụng chọn session có thời hạn tuyệt đối tối đa 10 phút và thời gian không hoạt động 5 phút. Trong thiết kế bảo thủ này, thời hạn tuyệt đối còn bị chặn bởi thời điểm token gốc hết hạn:
+For instance, an application chooses a session with a maximum 10-minute absolute lifetime and a 5-minute idle timeout. In this conservative design, the absolute expiry is also bounded by the original token's expiration:
 
 ```text
-absoluteExpiresAt = min(tokenExpiresAt, exchangedAt + 10 phút)
+absoluteExpiresAt = min(tokenExpiresAt, exchangedAt + 10 minutes)
 
 usable = state == ACTIVE
          AND now < absoluteExpiresAt
-         AND now - lastActivityAt < 5 phút
-         AND phiên bản bảo mật còn phù hợp
+         AND now - lastActivityAt < 5 minutes
+         AND security version still matches
 ```
 
-Như vậy, đổi token ngay trước lúc hết hạn không tạo ra một cửa sổ mới dài hơn dự kiến. Đây là lựa chọn của ứng dụng, không phải quy tắc thời hạn bắt buộc cho mọi hệ thống.
+Thus, exchanging a token right before expiry does not create a longer new window than intended. This is an application choice, not a mandatory timing rule for all systems.
 
-Gọi API trạng thái hoặc tải lại trang không được kéo dài giới hạn tuyệt đối. Hoạt động nền tự động cũng không nên làm phiên sống mãi qua cơ chế idle timeout. Hạn cookie ở trình duyệt không thay thế kiểm tra thời gian tại máy chủ.
+Calling status APIs or reloading the page must not extend the absolute limit. Automated background activity should also never keep a session alive indefinitely via idle timeouts. Browser cookie expiration never replaces server-side time checks.
 
-Địa chỉ IP và User-Agent có thể hỗ trợ đánh giá rủi ro, nhưng không nên là bằng chứng duy nhất để ràng buộc chủ thể. IP có thể thay đổi trên mạng di động hoặc được nhiều người dùng chung.
+IP address and User-Agent can inform risk evaluation, but should not be the sole binding evidence for the principal. IPs can change on mobile networks or be shared among many users.
 
-## 6. Truyền reset session qua trình duyệt
+## 6. Transmitting the Reset Session via Browser
 
-Một cookie minh họa:
+An illustrative cookie:
 
 ```http
 Set-Cookie: __Host-reset_ctx=<random-secret>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600
@@ -154,58 +154,58 @@ Cache-Control: no-store
 Referrer-Policy: no-referrer
 ```
 
-Trong thực tế, `Max-Age` cần phù hợp với thời gian còn lại của phiên trên máy chủ; 600 giây chỉ minh họa một lần cấp đủ thời hạn tối đa.
+In practice, `Max-Age` should match the session's remaining server lifetime; 600 seconds merely illustrates granting the full maximum duration.
 
-Tiền tố `__Host-` yêu cầu cookie có `Secure`, có `Path=/` và không có thuộc tính `Domain` trên trình duyệt hỗ trợ. Vì vậy, không ghép tiền tố này với `Path=/reset`. `HttpOnly` hạn chế JavaScript đọc cookie; `SameSite` kiểm soát việc gửi cookie trong ngữ cảnh khác site. [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute on supporting browsers. Therefore, do not combine this prefix with `Path=/reset`. `HttpOnly` prevents JavaScript from reading the cookie; `SameSite` controls cross-site cookie transmission. [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-Vì cookie trên có `Path=/`, trình duyệt có thể gửi nó đến nhiều endpoint cùng host. Giới hạn quyền phải nằm trong kiểm tra mục đích và principal ở máy chủ, không dựa vào đường dẫn cookie.
+Because the cookie uses `Path=/`, browsers can send it to multiple endpoints on the same host. Access restriction must reside in server-side purpose and principal checks, not cookie path matching.
 
-`SameSite=Strict` cần được kiểm tra với hành trình mở liên kết từ email. Một luồng có thể mở trang đầu trước, rồi thực hiện trao đổi quyền trong ngữ cảnh cùng site và cấp cookie reset tại đó. Không giảm bảo vệ cookie tùy tiện để che một lỗi thiết kế chuyển hướng.
+`SameSite=Strict` must be tested against email link-opening journeys. A flow can open a landing page first, then perform the authority exchange in a same-site context and set the reset cookie there. Never arbitrarily weaken cookie protection to paper over a broken redirect design.
 
-Nếu dùng một host khôi phục riêng, cần xác định rõ host nào nhận token, host nào đặt cookie và cách chuyển kết quả. Không mong đợi cookie host-only tự được gửi sang một tên miền khác.
+If using a separate recovery host, explicitly define which host receives the token, which host sets the cookie, and how outcomes transfer. Do not expect host-only cookies to automatically travel to another domain.
 
-### Chống session fixation
+### Preventing Session Fixation
 
-Khi quyền thay đổi từ ngữ cảnh chưa xác minh sang reset session, phải cấp một định danh phiên mới do máy chủ tạo. Không tái sử dụng ID từ URL, trường form hoặc cookie tùy ý do client đề xuất.
+When privilege transitions from an unverified context to a reset session, issue a new server-generated session identifier. Never reuse an ID proposed via URL, form field, or arbitrary client cookie.
 
-OWASP khuyến nghị thay session ID khi mức quyền thay đổi và chỉ chấp nhận những ID hợp lệ đã được máy chủ cấp. Áp dụng nguyên tắc này giúp ngăn người tấn công cố định trước một ID rồi chờ nạn nhân hoàn tất xác minh. [OWASP — Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+OWASP recommends regenerating the session ID upon privilege transitions and accepting only valid server-issued IDs. Applying this principle prevents an attacker from pre-fixing an ID and waiting for the victim to verify. [OWASP — Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Cookie reset nên có tên và cách xử lý riêng với cookie đăng nhập. Việc gửi yêu cầu bằng cookie reset tới API hồ sơ, đổi email hoặc quản trị phải bị từ chối ngay cả khi cookie đó đang hợp lệ.
+The reset cookie should have a distinct name and handler separate from login cookies. Requests using a reset cookie against profile, email-change, or admin APIs must be rejected even when that cookie is valid.
 
-### Chống CSRF và nhầm ngữ cảnh tài khoản
+### Preventing CSRF and Account Context Confusion
 
-Yêu cầu tạo hoặc sử dụng reset session bằng cookie cần cơ chế chống CSRF phù hợp, ví dụ token chống CSRF gắn với luồng cùng kiểm tra nguồn yêu cầu theo chính sách. Chỉ dùng `POST`, CORS hay `SameSite` không tự thay thế toàn bộ kiểm tra này.
+Requests creating or using a cookie-backed reset session need appropriate anti-CSRF protection, such as a flow-bound CSRF token alongside policy-based request-origin checks. Using `POST`, CORS, or `SameSite` alone does not automatically replace all of these checks.
 
-Form đổi mật khẩu cần gắn với đúng giao dịch đang hiển thị. Nhiều tab có thể chia sẻ cùng một cookie; nếu tab khác bắt đầu reset tài khoản B và thay cookie, form của tài khoản A không được âm thầm áp dụng mật khẩu cho B. Có thể gửi một transaction ID để kiểm tra khớp với phiên ở máy chủ, nhưng ID đó không được trở thành nguồn quyết định quyền hoặc tài khoản đích.
+The password-change form must bind to the exact displayed transaction. Multiple tabs share cookies; if another tab starts resetting account B and replaces the cookie, account A's form must never silently apply the password to B. A transaction ID can be sent to check matching against the server session, though that ID must never decide authority or target account.
 
-Sau xác minh, giao diện có thể hiển thị thông tin tài khoản đích ở mức cần thiết để người dùng nhận biết ngữ cảnh. Tránh biến trang tra cứu công khai trước xác minh thành nơi liệt kê tài khoản.
+After verification, the UI may display target account details to the extent needed for context recognition. Avoid turning pre-verification public lookup pages into account enumeration surfaces.
 
-## 7. Đổi mật khẩu và tiêu thụ quyền trong cùng ranh giới commit
+## 7. Changing Password and Consuming Authority Within One Commit Boundary
 
-Một lỗi nghiêm trọng là cập nhật mật khẩu trước rồi mới đóng reset session. Nếu bước đóng lỗi, cùng một quyền có thể tiếp tục đổi mật khẩu lần nữa. Thứ tự ngược lại cũng có vấn đề: session bị đóng nhưng mật khẩu chưa đổi khiến người dùng mất quyền mà không hoàn tất.
+A critical flaw is updating the password first and closing the reset session afterward. If closing fails, the same authority can keep changing the password again. The reverse order is also problematic: the session closes while the password remains unchanged, costing the user their authority without completion.
 
-Trong một kiến trúc dùng chung cơ sở dữ liệu, có thể đặt các thay đổi sau vào cùng giao dịch:
+In a shared-database architecture, the following changes can share one transaction:
 
-- Cập nhật giá trị băm của mật khẩu mới bằng cơ chế lưu mật khẩu được ứng dụng lựa chọn.
-- Tăng phiên bản mật khẩu và phiên bản bảo mật cần thiết.
-- Đánh dấu reset session `COMPLETED` với operation ID và thời điểm.
-- Thu hồi token và reset session khác đã cũ theo chính sách tài khoản.
-- Ghi trạng thái thực thi chính sách thu hồi phiên và sự kiện outbox.
+- Update the new password hash using the application's chosen credential storage mechanism.
+- Increment required password version and security version.
+- Mark the reset session `COMPLETED` with operation ID and timestamp.
+- Revoke older tokens and reset sessions per account policy.
+- Record session-revocation enforcement state and outbox events.
 
-Không thay đổi mật khẩu nếu session đã hết hạn, bị thu hồi, sai mục đích hoặc được cấp trước một thay đổi bảo mật khiến quyền đó không còn hợp lệ.
+Never change the password if the session has expired, been revoked, has the wrong purpose, or was issued prior to a security change rendering that authority invalid.
 
-### 7.1. Ví dụ mã giả Java
+### 7.1. Java Pseudocode Example
 
 ```java
-// Mã giả: ResetContext được tạo sau kiểm tra bí mật cookie ở máy chủ.
-// Nó chỉ hỗ trợ precheck; trạng thái quyền vẫn được đọc lại trong tx.
+// Pseudocode: ResetContext is built after server-side cookie secret verification.
+// It aids precheck only; authority state is still re-read inside tx.
 ResetResult completePasswordReset(ResetContext context, NewPassword input) {
     resetGuard.precheckContextAndRateLimit(context);
     csrfGuard.requireValidBinding(context);
     requireExpectedTransaction(context);
     passwordPolicy.validate(input);
 
-    // Tính toán tốn tài nguyên sau precheck và trước khi giữ khóa dài.
+    // Expensive computation after precheck and before holding long locks.
     var encodedPassword = passwordEncoder.encode(input.value());
 
     return tx.required(() -> {
@@ -220,7 +220,7 @@ ResetResult completePasswordReset(ResetContext context, NewPassword input) {
         }
 
         resetPolicy.requireActiveAuthority(account, reset, clock.instant());
-        // Kiểm tra mục đích, hạn dùng, trạng thái, phiên bản và chính sách.
+        // Check purpose, expiry, state, versions, and policy.
 
         repository.updatePasswordHash(account, encodedPassword);
         repository.incrementPasswordVersion(account);
@@ -236,156 +236,156 @@ ResetResult completePasswordReset(ResetContext context, NewPassword input) {
 }
 ```
 
-Ví dụ lược bỏ chi tiết HTTP, định dạng lỗi, việc xóa dữ liệu nhạy cảm khỏi bộ nhớ và triển khai password encoder. Nó không định nghĩa một thuật toán băm mới và không phải mã sản xuất có thể sao chép chạy ngay.
+The example omits HTTP details, error formatting, clearing sensitive data from memory, and password encoder implementation. It does not define a new hashing algorithm and is not copy-paste production code.
 
-Các kiểm tra trước giao dịch giúp loại yêu cầu không có quyền và hạn chế tấn công tiêu tốn CPU của hàm băm. Tuy nhiên, trong lúc tính toán, session có thể hết hạn hoặc trạng thái tài khoản thay đổi; vì vậy kiểm tra lại dưới khóa hoặc bằng ghi có điều kiện vẫn bắt buộc.
+Pre-transaction checks filter out unauthorized requests and curb CPU-exhaustion attacks against hashing. However, during hashing, the session may expire or account state may change; therefore re-checking under lock or conditional writes remains mandatory.
 
-Không giữ mật khẩu rõ trong reset session, bản ghi idempotency hoặc audit log. Chỉ lưu dữ liệu mật khẩu theo cơ chế lưu credential của ứng dụng. Lỗi xác thực đầu vào cần được phản hồi mà không in nội dung mật khẩu ra log.
+Never keep plaintext passwords in the reset session, idempotency records, or audit logs. Store password data strictly via the application's credential storage mechanism. Input validation errors must be returned without printing password contents into logs.
 
-Nhánh trả receipt trong mã giả chỉ trả một kết quả đã hoàn tất cho đúng ngữ cảnh còn được phép xem kết quả. Nó không cấp quyền reset, không kéo dài hạn và không đăng nhập. Có thể giữ quyền xem receipt trong một khoảng hữu hạn; không để session `COMPLETED` trở thành credential có thể sử dụng lâu dài.
+The receipt branch in the pseudocode returns only an already-completed outcome for a context still permitted to view results. It does not grant reset authority, extend lifetimes, or sign in. Receipt viewing may remain open for a finite duration; never let a `COMPLETED` session become a long-lived usable credential.
 
-### 7.2. Hai yêu cầu cùng hoàn tất
+### 7.2. Two Requests Completing Together
 
-Nếu hai tab cùng gửi mật khẩu mới cho một reset session, chỉ một lần chuyển từ `ACTIVE` sang `COMPLETED` được phép thành công. Yêu cầu sau nhận kết quả đã hoàn tất hoặc lỗi trạng thái phù hợp, không ghi đè bằng mật khẩu khác.
+If two tabs submit new passwords for the same reset session, only one transition from `ACTIVE` to `COMPLETED` is allowed to succeed. The later request receives the completed result or an appropriate state error, never overwriting with a different password.
 
-Nếu hai reset session khác nhau cùng thuộc một tài khoản, cần tuần tự hóa quyết định trên trạng thái tài khoản. Trong thiết kế dùng `passwordVersionAtIssue`, lần reset đầu tiên tăng phiên bản; session còn lại được cấp theo phiên bản cũ bị từ chối.
+If two different reset sessions belong to the same account, decisions on account state must be serialized. In a design using `passwordVersionAtIssue`, the first reset increments the version; the remaining session issued for the older version is rejected.
 
-Mọi đường đặt lại hoặc thay đổi mật khẩu liên quan phải tuân thủ quy tắc phiên bản. Chỉ khóa một endpoint trong khi endpoint quản trị bỏ qua nó vẫn để lại cạnh tranh dữ liệu.
+All related password reset or change paths must obey version rules. Locking only one endpoint while an administrative endpoint ignores it still leaves data races.
 
-## 8. Xử lý phiên đăng nhập sau khi đặt lại
+## 8. Handling Login Sessions After Reset
 
-Password reset session và những phiên đăng nhập có từ trước cần được xử lý riêng. Đóng phiên reset chỉ chấm dứt quyền tạm thời; nó không tự kết thúc các phiên khác của người đang giữ cookie hoặc token cũ.
+The password reset session and pre-existing login sessions must be handled separately. Closing the reset session ends only temporary authority; it does not automatically terminate other sessions held by anyone with old cookies or tokens.
 
-Trong thiết kế minh họa, một lần quên mật khẩu hoàn tất sẽ vô hiệu toàn bộ phiên đăng nhập cũ của tài khoản và yêu cầu đăng nhập lại. Đây là lựa chọn chính sách của ứng dụng. Với sản phẩm chọn cách thu hồi khác, phải ghi rõ các trường hợp, tác động và mức rủi ro chấp nhận.
+In the illustrative design, a completed forgot-password reset invalidates all prior login sessions of the account and requires signing in again. This is an application policy choice. For products choosing different revocation rules, explicitly document scenarios, impacts, and accepted risks.
 
-| Loại quyền đang tồn tại | Cách thực thi thu hồi cần xem xét |
+| Existing Authority Type | Revocation Enforcement to Consider |
 | --- | --- |
-| Session có trạng thái ở máy chủ | Xóa hoặc đánh dấu thu hồi; hoặc kiểm tra phiên bản xác thực tại mỗi lần sử dụng |
-| Refresh token | Thu hồi token hoặc cả họ token liên quan theo mô hình của hệ thống |
-| Access token tự chứa | Kiểm tra trạng thái/epoch, introspection hoặc cơ chế thu hồi đáp ứng yêu cầu |
-| Cookie ghi nhớ đăng nhập | Vô hiệu dữ liệu tương ứng ở máy chủ và ngăn tạo phiên mới từ cookie đó |
-| Reset token và reset session cũ | Vô hiệu hoặc từ chối do phiên bản mật khẩu/bảo mật đã thay đổi |
+| Server-stateful sessions | Delete or mark revoked; or check authentication version on every use |
+| Refresh tokens | Revoke token or related token family per system model |
+| Self-contained access tokens | Check status/epoch, introspection, or revocation meeting requirements |
+| Remember-me cookies | Invalidate corresponding server data and block minting new sessions from that cookie |
+| Old reset tokens and reset sessions | Invalidate or reject due to changed password/security version |
 
-Thu hồi refresh token không tự làm access token đã phát hết hiệu lực ngay. Một JWT vẫn có chữ ký hợp lệ có thể tiếp tục dùng đến `exp` nếu dịch vụ chỉ kiểm tra chữ ký và hạn dùng. Nếu yêu cầu ngắt quyền ngay, cơ chế kiểm tra quyền phải hỗ trợ điều đó trên các đường cần bảo vệ.
+Revoking a refresh token does not immediately invalidate already-issued access tokens. A JWT with a valid signature can remain accepted until `exp` if services check only signature and expiry. If immediate cutoff is required, authorization checks must support it on protected paths.
 
-Trong hệ thống phân tán, sự kiện bất đồng bộ hữu ích cho việc dọn session nhưng có độ trễ. Có thể cần epoch trong một kho đủ nhất quán được kiểm tra tại điểm cấp quyền, thay vì chỉ chờ mọi dịch vụ xử lý sự kiện. Khi không xác minh được trạng thái thu hồi cho một thao tác nhạy cảm, không nên mặc định cho phép bằng dữ liệu cũ.
+In distributed systems, asynchronous events help clean up sessions but introduce lag. Checking an epoch in a sufficiently consistent store at authorization points may be necessary rather than waiting for every service to process events. When revocation state cannot be verified for a sensitive action, do not allow by default using stale data.
 
-### Không bỏ qua MFA và passkey
+### Do Not Bypass MFA and Passkeys
 
-Sau khi đổi mật khẩu, người dùng đăng nhập qua quy trình thông thường, bao gồm MFA nếu tài khoản yêu cầu. Reset session không chứng minh đã qua yếu tố đó.
+After changing the password, users sign in through the normal workflow, including MFA if required by the account. A reset session does not prove having passed that factor.
 
-Nếu người dùng đồng thời mất MFA hoặc passkey, cần chuyển sang luồng recovery tương ứng với bằng chứng phù hợp. Không gắn chức năng “xóa MFA” vào endpoint đổi mật khẩu chỉ vì người dùng không đăng nhập được sau reset.
+If the user also lost MFA or passkeys, route to the corresponding recovery flow with appropriate proof. Never attach "remove MFA" functionality onto the password-change endpoint just because the user cannot sign in after resetting.
 
-Các authenticator độc lập đã đăng ký hợp lệ không nhất thiết phải bị xóa chỉ vì đặt lại mật khẩu. Nếu có nghi ngờ tài khoản bị chiếm đoạt, phải đánh giá authenticator, kênh khôi phục và thay đổi đáng ngờ trong quy trình xử lý sự cố riêng.
+Validly registered independent authenticators do not necessarily need to be deleted solely due to a password reset. If account compromise is suspected, review authenticators, recovery channels, and suspicious changes in a dedicated incident workflow.
 
-### Chỉ thu hồi theo thời điểm được phép
+### Revoke Only at Permitted Points
 
-Yêu cầu gửi thư quên mật khẩu chưa xác minh không được tự động làm tất cả phiên đăng nhập hết hiệu lực. Nếu có hành vi đó, người chỉ biết email có thể liên tục đẩy chủ tài khoản ra khỏi hệ thống.
+Unverified forgot-password email requests must never automatically invalidate all active login sessions. With such behavior, anyone knowing an email could repeatedly kick the account owner out of the system.
 
-Ranh giới áp dụng chính sách thu hồi trong ví dụ là lúc đặt lại mật khẩu thành công, hoặc một sự kiện an ninh khác đã được xác minh và định nghĩa riêng.
+The boundary for applying revocation policy in this example is a successful password reset, or another separately verified and defined security event.
 
-## 9. Lỗi mạng, retry và nhiều liên kết khôi phục
+## 9. Network Errors, Retries, and Multiple Recovery Links
 
-### 9.1. Mất phản hồi khi đổi token
+### 9.1. Lost Response During Token Exchange
 
-Máy chủ có thể commit việc tiêu thụ token và tạo reset session, nhưng cookie mới không đến được trình duyệt. Không được coi timeout là bằng chứng giao dịch rollback rồi bật lại token đã dùng.
+The server may commit consuming the token and creating the reset session, while the new cookie never reaches the browser. Never treat a timeout as proof the transaction rolled back and re-enable the spent token.
 
-Nếu hệ thống có một ngữ cảnh trình duyệt đã được ràng buộc bền vững với giao dịch, có thể thiết kế cơ chế tiếp tục an toàn cho cùng client. Ngữ cảnh đó phải được kiểm tra trước khi trả quyền tiếp tục; request ID hoặc token đã tiêu thụ không đủ để cấp lại quyền từ một máy khác.
+If the system has a browser context durably bound to the transaction, a safe continuation mechanism can be designed for that exact client. That context must be verified before returning continuation authority; a request ID or spent token alone is insufficient to re-grant authority from another machine.
 
-Nếu không có cách chứng minh quyền tiếp tục, người dùng cần yêu cầu liên kết mới theo chính sách. Không đọc bí mật phiên dạng rõ từ log hoặc cho phép dùng lại token vô hạn để sửa trải nghiệm mất phản hồi.
+If no proof of continuation authority exists, the user must request a new link per policy. Never read plaintext session secrets from logs or allow unlimited token reuse to work around lost responses.
 
-### 9.2. Mất phản hồi sau khi mật khẩu đã đổi
+### 9.2. Lost Response After Password Changed
 
-Một lần gửi cuối có thể commit thành công rồi mất kết nối. Retry đúng ngữ cảnh có thể nhận receipt rằng giao dịch đã hoàn tất; không thực hiện lần đổi thứ hai.
+A final submission may commit successfully and then lose connectivity. A retry in the valid context can receive a receipt that the transaction already completed; never execute a second change.
 
-Nếu người dùng nhập một mật khẩu khác trong lần retry, kết quả “đã hoàn tất” chỉ nói rằng giao dịch cũ đã thành công, không có nghĩa mật khẩu nhập lại được áp dụng. Giao diện cần hướng dẫn đăng nhập hoặc bắt đầu quy trình mới khi thực sự cần thay đổi tiếp.
+If the user entered a different password in the retry, "already completed" means only that the earlier transaction succeeded, not that the re-entered password took effect. The UI should instruct signing in or starting a new flow if another change is genuinely needed.
 
-Idempotency phải có phạm vi rõ ràng, ràng buộc tài khoản và giao dịch, thời hạn lưu kết quả hữu hạn và cơ chế xử lý yêu cầu không nhất quán. Không lưu mật khẩu rõ để so sánh các lần gửi.
+Idempotency must have explicit scope, account and transaction binding, finite result retention, and handling for inconsistent requests. Never store plaintext passwords to compare submissions.
 
-### 9.3. Nhiều thư và nhiều phiên reset
+### 9.3. Multiple Emails and Multiple Reset Sessions
 
-Sản phẩm cần định nghĩa liên kết mới có thu hồi liên kết cũ ngay không, cho tồn tại bao nhiêu yêu cầu và khi nào các quyền cũ cùng bị đóng. Một lựa chọn là giới hạn số yêu cầu đang hoạt động, gắn chúng với phiên bản mật khẩu hiện tại và vô hiệu tất cả khi một lần đổi hoàn tất.
+The product must define whether a new link immediately revokes old links, how many requests may coexist, and when old authorities close together. One option is capping active requests, binding them to the current password version, and invalidating all when one change completes.
 
-Nếu mọi yêu cầu gửi lại chưa xác minh đều làm liên kết trước hết hiệu lực, người ngoài có thể liên tục phá liên kết hợp lệ mà chủ tài khoản vừa nhận. Cần đánh giá hành vi đó trong chính sách resend và chống lạm dụng, thay vì coi “chỉ liên kết mới nhất dùng được” luôn tốt hơn.
+If every unverified resend invalidates the previous link, an outsider can continuously break valid links the owner just received. Evaluate that behavior within resend and abuse policies rather than assuming "only the newest link works" is always better.
 
-Yêu cầu cấp token mới chạy đồng thời với việc đổi mật khẩu cũng cần đọc phiên bản tài khoản nhất quán. Không phát một quyền có phiên bản cũ ngay sau commit rồi xử lý như một quyền mới hợp lệ.
+New token issuance running concurrently with password changes must also read a consistent account version. Never issue authority carrying an old version right after commit and treat it as newly valid.
 
-## 10. Chống lạm dụng và quan sát vòng đời
+## 10. Abuse Prevention and Lifecycle Observability
 
-Các bước cấp token, đổi token, kiểm tra trạng thái và hoàn tất mật khẩu có chi phí, bằng chứng và nguy cơ khác nhau. Nên giới hạn theo từng bước, phối hợp tài khoản, giao dịch và nguồn yêu cầu thay vì chỉ dùng một hạn mức IP cho toàn bộ luồng.
+Token issuance, token exchange, status checks, and password completion have different costs, proofs, and risks. Rate-limit per step, combining account, transaction, and request source rather than using one IP limit for the entire flow.
 
-Trước xác minh, phản hồi không nên tiết lộ tài khoản có tồn tại hay đang có bao nhiêu reset session. Bên trong hệ thống vẫn cần reason code đủ rõ để phân biệt hết hạn, dùng lại, sai phiên bản, thiếu quyền và lỗi hạ tầng.
+Before verification, responses should not disclose whether an account exists or how many reset sessions are active. Internally, systems still need reason codes clear enough to distinguish expired, reused, version mismatch, unauthorized, and infrastructure errors.
 
-Không ghi mật khẩu, token từ URL, bí mật cookie, header `Cookie` hoặc `Set-Cookie` vào log. Cần kiểm tra cả proxy, APM, trace, error tracker và session replay; chỉ lọc log trong controller là chưa đủ.
+Never log passwords, tokens from URLs, cookie secrets, `Cookie` headers, or `Set-Cookie` headers. Check proxies, APM, traces, error trackers, and session replay too; filtering logs solely in controllers is not enough.
 
-Một bộ sự kiện minh họa:
+An illustrative event set:
 
-| Sự kiện | Trường nghiệp vụ có thể ghi | Điều cần tránh |
+| Event | Operational Fields Safe to Log | What to Avoid |
 | --- | --- | --- |
-| `RESET_SESSION_CREATED` | ID nội bộ, transaction ID, thời điểm, loại bằng chứng, hạn dùng | Bí mật dùng trong cookie hoặc token gốc |
-| `RESET_SESSION_REJECTED` | Reason code, policy version, correlation ID | Phản chiếu token sai từ request vào log |
-| `RESET_SESSION_EXPIRED` | Loại timeout, ID nội bộ, thời điểm | Dùng URL có token làm nhãn metric |
-| `PASSWORD_RESET_COMPLETED` | Account ID nội bộ, operation ID, phiên bản mới, chính sách phiên | Mật khẩu mới hoặc giá trị băm của mật khẩu |
-| `AUTH_SESSIONS_REVOKED` | Phạm vi thu hồi, epoch, kết quả thực thi | Token còn hiệu lực của các phiên bị thu hồi |
+| `RESET_SESSION_CREATED` | Internal ID, transaction ID, timestamp, proof type, expiry | Secrets used in cookies or raw tokens |
+| `RESET_SESSION_REJECTED` | Reason code, policy version, correlation ID | Reflecting invalid tokens from requests into logs |
+| `RESET_SESSION_EXPIRED` | Timeout type, internal ID, timestamp | Using token-bearing URLs as metric labels |
+| `PASSWORD_RESET_COMPLETED` | Internal account ID, operation ID, new version, session policy | New password or password hash values |
+| `AUTH_SESSIONS_REVOKED` | Revocation scope, epoch, enforcement outcome | Still-valid tokens of revoked sessions |
 
-Có thể theo dõi tỷ lệ đổi token thành công nhưng không hoàn tất mật khẩu, số lần thất bại do hết hạn, tỷ lệ retry nhận lại kết quả và độ trễ thực thi thu hồi ở các dịch vụ. Các chỉ số này giúp tìm vấn đề thiết kế mà không cần xem bí mật.
+Track rates of successful token exchanges that never complete a password change, expiration failures, receipt-returning retries, and revocation enforcement latency across services. These metrics surface design flaws without inspecting secrets.
 
-Thông báo sau hoàn tất nên nói rằng mật khẩu đã được đặt lại, thời điểm và cách báo hoạt động không nhận ra. Không gửi mật khẩu mới. Nếu gửi thông báo thất bại, sự kiện cần được retry bền vững; không rollback mật khẩu hoặc mở lại quyền reset chỉ vì nhà cung cấp email lỗi.
+Post-completion notifications should state that the password was reset, the timestamp, and how to report unrecognized activity. Never send the new password. If notification delivery fails, retry the event durably; never roll back the password or reopen reset authority just because the email provider errored.
 
-Job dọn dữ liệu hết hạn chỉ giúp giảm lưu trữ. Reset session phải bị từ chối theo thời gian và trạng thái ngay cả khi job chưa chạy. Tương tự, đóng trình duyệt không phải cơ chế thu hồi đáng tin cậy.
+Expired-data cleanup jobs only reduce storage. Reset sessions must be rejected by time and state even when cleanup jobs have not run. Similarly, closing the browser is not a reliable revocation mechanism.
 
-## 11. Ví dụ xuyên suốt
+## 11. End-to-End Example
 
-Giả sử ứng dụng của Mai đã chọn một nhánh đặt lại mật khẩu qua kênh khôi phục phù hợp với chính sách tài khoản. Phiên reset không có quyền thay MFA và mọi phiên đăng nhập cũ sẽ bị vô hiệu khi đổi mật khẩu thành công.
+Suppose Mai's application selected a password-reset branch via an account-policy-approved recovery channel. The reset session lacks permission to alter MFA, and all old login sessions are invalidated upon successful password change.
 
-1. Mai yêu cầu hướng dẫn khôi phục. Hệ thống phản hồi chung; tài khoản và các phiên đang dùng chưa bị thay đổi.
-2. Mai mở liên kết. `GET` chỉ hiển thị trang bắt đầu; chương trình quét liên kết mở trước cũng không làm token bị tiêu thụ.
-3. Mai gửi bước xác minh. Máy chủ đổi token một lần, tạo reset session mới và đưa trình duyệt đến URL sạch.
-4. Mai nhập mật khẩu mới. Hệ thống kiểm tra cookie reset, CSRF, giao dịch, chính sách mật khẩu và trạng thái quyền hiện hành.
-5. Một giao dịch ghi mật khẩu mới, tăng phiên bản, hoàn tất reset và vô hiệu các quyền cũ liên quan. Sự kiện thông báo được lưu cùng ranh giới commit.
-6. Phản hồi bị mất. Trình duyệt retry trong ngữ cảnh hợp lệ và nhận kết quả hoàn tất; không có lần ghi mật khẩu thứ hai.
-7. Mai đến trang đăng nhập, dùng mật khẩu mới và hoàn thành MFA đang được yêu cầu. Phiên đăng nhập mới được cấp qua luồng đăng nhập đó.
+1. Mai requests recovery instructions. The system returns a generic response; her account and active sessions remain unchanged.
+2. Mai opens the link. `GET` only displays the start page; link scanners opening it beforehand do not consume the token.
+3. Mai submits the verification step. The server exchanges the token once, creates a new reset session, and moves the browser to a clean URL.
+4. Mai enters the new password. The system checks the reset cookie, CSRF, transaction, password policy, and current authority state.
+5. One transaction writes the new password, increments versions, completes the reset, and invalidates related old authorities. The notification event is persisted at the commit boundary.
+6. The response drops. The browser retries within the valid context and receives the completed result; no second password write occurs.
+7. Mai visits the sign-in page, uses the new password, and completes the required MFA. A new login session is issued through that login flow.
 
-Nếu Mai mất cả thiết bị MFA, bước 7 không được giải quyết bằng cách dùng cookie reset để bỏ qua MFA. Mai phải sử dụng phương thức khác còn hợp lệ hoặc một nhánh khôi phục yếu tố được chấp nhận.
+If Mai also lost her MFA device, step 7 is not solved by using the reset cookie to skip MFA. Mai must use another valid method or an accepted factor-recovery branch.
 
-Nếu người tấn công giữ access token cũ, hiệu quả ngắt quyền phụ thuộc vào cơ chế thực thi thu hồi đã được thiết kế. Việc mật khẩu mới đã lưu thành công không tự làm mọi token cũ biến mất.
+If an attacker holds an old access token, cutoff effectiveness depends on the designed revocation enforcement. Saving the new password successfully does not make every old token vanish automatically.
 
-## 12. Các tình huống cần kiểm thử khi triển khai
+## 12. Scenarios to Test During Implementation
 
-Bảng dưới là tiêu chí thiết kế cho một hệ thống hiện thực, không phải kết quả đã chạy kiểm thử của một ứng dụng cụ thể.
+The table below lists design criteria for a concrete implementation, not executed test results of a specific application.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Yêu cầu gửi thư nhưng chưa xác minh | Không có reset session có quyền; phiên đăng nhập không bị thu hồi |
-| Trình quét email gọi `GET` liên kết | Không đổi mật khẩu, không tiêu thụ token trong thiết kế minh họa |
-| Token đúng, còn hạn, đủ bằng chứng | Một lần đổi token tạo một quyền reset đúng tài khoản |
-| Hai yêu cầu đổi cùng token | Không tạo hai reset session độc lập |
-| Cookie phiên do client tự đặt | Không được chấp nhận chỉ vì có đúng tên cookie |
-| Gọi API hồ sơ hoặc đổi email bằng cookie reset | Bị từ chối vì sai loại quyền |
-| Client sửa `accountId`, scope hoặc thời hạn | Quyền và tài khoản vẫn lấy từ trạng thái đã xác minh ở máy chủ |
-| Form tài khoản A nhưng cookie bị tab B thay | Phát hiện không khớp giao dịch, không đổi nhầm tài khoản |
-| Gửi yêu cầu từ nguồn không được phép hoặc thiếu CSRF | Bị từ chối theo cơ chế bảo vệ đã chọn |
-| Phiên hết hạn trong lúc tính giá trị băm mật khẩu | Kiểm tra trong giao dịch từ chối trước khi ghi |
-| Hai lần hoàn tất cùng reset session | Tối đa một lần ghi mật khẩu; lần sau không đổi lại |
-| Hai reset session cùng phiên bản mật khẩu | Lần thành công đầu làm quyền cũ còn lại không hợp lệ |
-| Cập nhật mật khẩu lỗi giữa giao dịch | Không tồn tại trạng thái hoàn tất giả hoặc quyền tiếp tục đổi nhiều lần |
-| Mất phản hồi sau commit | Retry đúng ngữ cảnh chỉ nhận kết quả cũ, không phát phiên đăng nhập |
-| Access token cũ còn chữ ký hợp lệ | Bị xử lý đúng chính sách thu hồi đã công bố, không giả định refresh token đủ giải quyết |
-| Reset mật khẩu của tài khoản có MFA | Đăng nhập mới vẫn phải đáp ứng MFA; không tự xóa authenticator |
-| Cookie còn nhưng bản ghi đã bị thu hồi | Máy chủ từ chối, không tin thời hạn cookie phía client |
-| Kho reset session hoặc kho epoch không đọc được | Không mặc định cho phép đổi mật khẩu bằng trạng thái chưa xác định |
-| Thông báo sau reset gửi thất bại | Retry thông báo; mật khẩu và trạng thái đóng quyền giữ nguyên |
-| Job dọn session hết hạn chưa chạy | Quyền hết hạn vẫn bị từ chối |
-| Restore bản sao lưu chứa token và session trước khi bị thu hồi | Đối chiếu trạng thái bảo mật trước khi phục vụ lại, không làm quyền cũ sống lại |
+| Requesting email without verification | No privileged reset session created; login sessions unrevoked |
+| Email scanner invokes `GET` on link | Password unchanged; token unconsumed in illustrative design |
+| Valid, unexpired token with sufficient proof | One token exchange creates one reset grant for the exact account |
+| Two requests exchanging the same token | Never creates two independent reset sessions |
+| Client-forged session cookie | Rejected rather than accepted merely for matching cookie name |
+| Calling profile or email-change API with reset cookie | Rejected due to wrong authority type |
+| Client modifies `accountId`, scope, or expiry | Authority and account still come from server-verified state |
+| Account A form while cookie replaced by tab B | Transaction mismatch detected; never updates wrong account |
+| Request from disallowed origin or missing CSRF | Rejected by chosen protection mechanism |
+| Session expires while computing password hash | In-transaction check rejects before writing |
+| Two completions on the same reset session | At most one password write; later request does not rewrite |
+| Two reset sessions sharing password version | First completion invalidates remaining older authority |
+| Password update fails mid-transaction | No fake completion state or reusable multi-change authority |
+| Response lost after commit | Valid-context retry receives only old result, issues no login session |
+| Old access token still has valid signature | Handled per published revocation policy, not assuming refresh tokens suffice |
+| Password reset on account with MFA | New sign-in still enforces MFA; authenticators not auto-deleted |
+| Cookie present while server record revoked | Server rejects; never trusts client cookie expiry |
+| Reset session store or epoch store unreadable | Never defaults to allowing password change with unknown state |
+| Post-reset notification delivery fails | Retry notification; password and closed authority state unchanged |
+| Expired-session cleanup job has not run | Expired authority still rejected |
+| Restoring backup containing pre-revocation tokens/sessions | Reconcile security state before serving again; never resurrect old rights |
 
-Kiểm thử cần bao phủ nhiều instance và các đường thay mật khẩu khác, không chỉ một controller. Với hệ thống có cache hoặc JWT, phải kiểm tra thời điểm quyết định quyền thực tế sau reset, thay vì chỉ kiểm tra một sự kiện “đã gửi yêu cầu thu hồi”.
+Tests must cover multiple instances and other password-change paths, not just one controller. In systems with caches or JWTs, verify actual authorization decisions after reset rather than checking only a "revocation requested" event.
 
-Khi phục hồi dữ liệu từ bản sao lưu, các phiên bản bảo mật và trạng thái thu hồi có thể bị lùi. Quy trình vận hành phải tái áp dụng hoặc đối chiếu quyết định mới hơn từ nguồn đáng tin cậy trước khi mở lại luồng; nếu không làm được, cần vô hiệu quyền bị ảnh hưởng theo phương án đã định nghĩa.
+When restoring data from backups, security versions and revocation states can roll back. Operational procedures must reapply or reconcile newer decisions from authoritative sources before reopening flows; otherwise, affected authorities must be invalidated via a defined plan.
 
-## 13. Những quyết định phải được ghi rõ
+## 13. Decisions That Must Be Documented Explicitly
 
-Một bản thiết kế password reset session cần trả lời được các câu hỏi thực tế: bằng chứng nào cho phép tạo phiên, phiên có đúng những quyền nào, khi nào hết hạn, quyền được tiêu thụ ở giao dịch nào và các session cũ bị xử lý ra sao.
+A password reset session design must answer practical questions: what proof allows session creation, what exact permissions the session holds, when it expires, which transaction consumes the authority, and how old sessions are handled.
 
-Đồng thời phải mô tả hành vi khi token đã được đổi nhưng cookie thất lạc, khi nhiều tab cùng thao tác, khi mật khẩu đã đổi nhưng phản hồi mất và khi dịch vụ thu hồi chậm hoặc lỗi. Những trường hợp này quyết định liệu quyền tạm thời có thật sự giới hạn hay trở thành một đường truy cập ngoài dự kiến.
+It must also specify behavior when a token was exchanged yet the cookie was lost, when multiple tabs act simultaneously, when the password changed yet the response dropped, and when revocation services are slow or failing. These edge cases determine whether temporary authority stays truly bounded or becomes an unintended access path.
 
-Password reset session hoàn thành nhiệm vụ khi cho phép đúng người có bằng chứng được chấp nhận đặt lại mật khẩu một lần, rồi chấm dứt quyền đó. Quyền truy cập ứng dụng sau cùng phải được thiết lập qua quá trình đăng nhập và chính sách xác thực của tài khoản.
+A password reset session fulfills its purpose when it lets the right person holding accepted proof reset the password once, and then terminates that authority. Ultimate application access must be established through login and the account's authentication policy.

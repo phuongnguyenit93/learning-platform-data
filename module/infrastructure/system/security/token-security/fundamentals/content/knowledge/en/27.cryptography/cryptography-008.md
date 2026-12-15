@@ -1,71 +1,71 @@
 # Constant-time comparison
 
-Một API nhận mã xác thực (MAC) đi kèm request. Server tự tính lại MAC từ dữ liệu request và khóa bí mật, sau đó kiểm tra mã khách hàng gửi có đúng hay không. Một lập trình viên viết vòng lặp so sánh hai mảng byte và **trả về ngay khi gặp byte đầu tiên khác nhau**. Kết quả logic hoàn toàn đúng: MAC sai bị từ chối, MAC đúng được chấp nhận. Tuy nhiên, thời gian chạy có thể vô tình tiết lộ **bao nhiêu byte đầu của MAC đã khớp**.
+An API receives a message authentication code (MAC) alongside a request. The server recomputes the expected MAC from the request data and a secret key, then checks whether the client-supplied code matches. A developer writes a loop comparing two byte arrays and **returns immediately upon encountering the first differing byte**. The logical result is completely right: invalid MACs are rejected, valid MACs are accepted. However, execution time may inadvertently reveal **how many leading bytes of the MAC matched**.
 
-Đó là một dạng **timing side channel**: một thông tin phụ về bí mật được phản ánh qua thời gian thực thi. Nếu kẻ tấn công có thể gửi nhiều giá trị tự chọn và phân biệt các mức thời gian đủ chính xác, một phép so sánh tưởng chừng vô hại có thể trở thành **oracle** để tìm dần dữ liệu cần được bảo vệ.
+This is a form of **timing side channel**: secondary information about a secret reflected through execution timing. If an attacker can submit many chosen inputs and distinguish timing differences accurately enough, a seemingly harmless comparison can become an **oracle** for gradually recovering protected data.
 
-**Constant-time comparison** là kỹ thuật thiết kế phép kiểm tra sao cho, đối với đầu vào có kích thước công khai đã được xác định, đường thực thi **không phụ thuộc vào vị trí byte đầu tiên khác nhau hoặc giá trị bí mật đang so sánh**. Trong ứng dụng Java, nên ưu tiên primitive hoặc thư viện mật mã đã được duy trì và kiểm tra, chẳng hạn **`MessageDigest.isEqual`** cho các digest/MAC dạng byte array thích hợp, thay vì tự viết vòng lặp thoát sớm.
+**Constant-time comparison** is a technique for designing a check so that, for inputs of a known public length, the execution path **does not depend on the position of the first mismatching byte or the secret values being compared**. In Java applications, prefer a maintained, vetted cryptographic primitive or library, such as **`MessageDigest.isEqual`** for appropriate byte-array digests/MACs, instead of writing an early-exit loop by hand.
 
-> **Điều cần phân biệt:** “constant-time” không có nghĩa mọi HTTP request đều tốn chính xác số nanosecond bằng nhau. Scheduling, GC, JIT, I/O, cache CPU, độ dài đầu vào và đường xử lý ứng dụng vẫn có thể gây biến thiên. Mục tiêu là **không để nội dung bí mật điều khiển phép so sánh theo cách tiết lộ từng phần**.
+> **Important distinction:** "constant-time" does not mean every HTTP request takes the exact same number of nanoseconds. Scheduling, GC, JIT, I/O, CPU caches, input length, and application code paths still cause variance. The goal is **not to let secret content drive comparison control flow in a way that leaks partial matches**.
 
-Bài thuộc chương **Cryptography** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung liên hệ trực tiếp với việc bảo vệ JWT, opaque token, access token, refresh token, client authentication, OAuth 2.0/OIDC, claims, scope, audience, phát hành, xác minh, lưu trữ, thu hồi và chống token bị đánh cắp hoặc replay.
+This lesson belongs to the **Cryptography** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The material connects directly to protecting JWTs, opaque tokens, access tokens, refresh tokens, client authentication, OAuth 2.0/OIDC, claims, scopes, audiences, issuance, verification, storage, revocation, and preventing token theft or replay.
 
-Sau bài, bạn sẽ phân biệt đúng so sánh thường và so sánh giảm rò rỉ thời gian, sử dụng API Java phù hợp, xử lý trường hợp sai độ dài, đặt kỹ thuật này đúng chỗ trong luồng xác minh token và xây dựng kiểm thử cả về **tính đúng đắn** lẫn **rủi ro side channel**.
+After this lesson, you will accurately distinguish normal comparison from timing-leak-mitigated comparison, choose appropriate Java APIs, handle length mismatches, place this technique correctly within token verification flows, and build tests covering both **correctness** and **side-channel risk**.
 
-## 1. Vì sao thời gian chạy có thể trở thành thông tin bảo mật?
+## 1. Why can execution time become security-sensitive information?
 
-Lấy một bí mật dài bốn byte để dễ nhìn:
+Take a four-byte secret to make it easy to see:
 
 ~~~text
 expected = [0xA7, 0x10, 0x5C, 0xE2]
 
-request A = [0x00, 0x00, 0x00, 0x00]  -> sai ngay byte 0
-request B = [0xA7, 0x00, 0x00, 0x00]  -> sai tại byte 1
-request C = [0xA7, 0x10, 0x00, 0x00]  -> sai tại byte 2
-request D = [0xA7, 0x10, 0x5C, 0x00]  -> sai tại byte 3
+request A = [0x00, 0x00, 0x00, 0x00]  -> fails at byte 0
+request B = [0xA7, 0x00, 0x00, 0x00]  -> fails at byte 1
+request C = [0xA7, 0x10, 0x00, 0x00]  -> fails at byte 2
+request D = [0xA7, 0x10, 0x5C, 0x00]  -> fails at byte 3
 ~~~
 
-Nếu comparator duyệt lần lượt rồi dừng khi sai, số byte đã kiểm tra tương ứng khoảng **1, 2, 3, 4**. Trong môi trường thật, một lời gọi có thể quá nhanh và nhiễu để nhìn trực tiếp; nhưng việc gửi nhiều requests, đo nhiều lần hoặc khai thác một điểm kiểm tra nằm gần attacker có thể cải thiện khả năng phân biệt.
+If a comparator iterates sequentially and stops on mismatch, the number of inspected bytes corresponds roughly to **1, 2, 3, 4**. In a real environment, a single call may be too fast and noisy to observe directly; however, sending many requests, taking repeated measurements, or exploiting a check positioned close to the attacker can improve distinguishability.
 
 ~~~mermaid
 flowchart LR
-    A["Attacker gửi giá trị đoán"] --> B["Server so sánh bí mật"]
-    B --> C{"Sai ở byte thứ mấy?"}
-    C --> D["Trả lỗi với thời gian khác nhau"]
-    D --> E["Đo lặp lại / thống kê"]
-    E --> F["Suy đoán prefix bí mật"]
+    A["Attacker sends guessed value"] --> B["Server compares secret"]
+    B --> C{"Which byte fails?"}
+    C --> D["Returns error with varying timing"]
+    D --> E["Repeated measurement / statistics"]
+    E --> F["Infer secret prefix"]
     F --> A
 ~~~
 
-Sơ đồ minh họa **nguy cơ của phép so sánh thoát sớm** khi có oracle quan sát được. Nó không chứng minh mọi hệ thống có thể bị khai thác từ xa; khả năng khai thác phụ thuộc vào độ chính xác đo, nhiễu, rate limit, định dạng dữ liệu và cách server xử lý request.
+This diagram illustrates the **risk of an early-exit comparison** when an observable oracle exists. It does not prove every system is remotely exploitable; exploitability depends on measurement precision, noise, rate limits, data format, and how the server processes requests.
 
-### Phân biệt thông tin đầu vào công khai và bí mật
+### Distinguishing public input attributes from secrets
 
-Nếu server từ chối một token có cú pháp sai hoặc chuỗi dài hàng megabyte từ bước parse, thời gian xử lý có thể khác token đúng định dạng. Điều này không tự động là lỗ hổng timing: **độ dài/cú pháp của đầu vào do attacker gửi là công khai**. Điều nguy hiểm là **thời gian khác nhau theo nội dung bí mật chưa được phép tiết lộ**, chẳng hạn số byte đầu tiên của MAC dự kiến đã khớp.
+If a server rejects a syntactically invalid token or a multi-megabyte string during parsing, processing time may differ from well-formed tokens. That is not automatically a timing vulnerability: **the length/syntax of attacker-supplied input is public**. What is dangerous is **timing varying with undisclosed secret content**, such as how many leading bytes of the expected MAC matched.
 
-**Constant-time comparison không sửa được mọi side channel** của cả ứng dụng, nhưng là một lớp bảo vệ thiết thực ở điểm so sánh secret/MAC/digest.
+**Constant-time comparison does not eliminate all side channels** across an application, but it is a practical defense layer at the point where secrets/MACs/digests are compared.
 
-## 2. Mô hình đe dọa: kẻ tấn công biết và điều khiển những gì?
+## 2. Threat model: what does the attacker know and control?
 
-Không phải mọi phép so sánh đều cần cùng một biện pháp. Trước khi chọn API, hãy xác định:
+Not every comparison requires the same defense. Before choosing an API, determine:
 
-| Câu hỏi | Ví dụ | Ảnh hưởng tới thiết kế |
+| Question | Example | Design impact |
 |---|---|---|
-| Giá trị nào bí mật? | MAC dự kiến, token verifier, reset token, secret key | Không để nội dung ấy ảnh hưởng đường xử lý so sánh |
-| Đối thủ có chọn đầu vào không? | MAC tự đoán trong request | Có thể so nhiều giá trị để tìm quan hệ timing |
-| Đối thủ đo được ở đâu? | Trong cùng máy, cùng mạng, qua HTTP | Độ nhiễu và khả năng đo khác nhau |
-| Kích thước bí mật có cố định không? | HMAC-SHA-256 dài 32 byte | Có thể chuẩn hóa rồi so sánh cố định độ dài |
-| Kẻ tấn công được thử bao nhiêu lần? | Không rate limit hoặc một lần/giây | Rate limiting làm giảm cơ hội thu thập mẫu |
-| Có các lỗi khác tiết lộ thông tin không? | Khác HTTP status, account enumeration, log chứa token | CT compare đơn lẻ không đủ |
-| Bí mật có entropy cao không? | Token ngẫu nhiên 256 bit so với PIN sáu chữ số | CT compare không biến PIN ngắn thành bí mật khó đoán |
+| What value is secret? | Expected MAC, token verifier, reset token, secret key | Keep that content from influencing comparison control flow |
+| Does the adversary choose the input? | Guessed MAC in a request | May compare multiple values to detect timing correlations |
+| Where can the adversary measure? | Same machine, same network, over HTTP | Noise levels and measurement fidelity differ |
+| Is the secret size fixed? | HMAC-SHA-256 is 32 bytes | Can normalize and compare at fixed length |
+| How many attempts are allowed? | Unthrottled vs. 1 attempt/sec | Rate limiting reduces sample collection opportunity |
+| Do other signals leak information? | Distinct HTTP statuses, account enumeration, logs containing tokens | CT compare alone is insufficient |
+| Does the secret have high entropy? | 256-bit random token vs. 6-digit PIN | CT compare does not turn a short PIN into an unguessable secret |
 
-Ví dụ **MAC của chữ ký request** là trường hợp điển hình cần tránh timing oracle. Với **opaque bearer token** được sinh bằng CSPRNG và có entropy cao, việc attacker đoán ngẫu nhiên vẫn cực khó; tuy nhiên điểm xác minh token vẫn nên tránh so sánh bí mật thoát sớm, vì thực hành an toàn giúp giảm rủi ro nếu format hoặc entropy thay đổi về sau.
+For instance, a **request-signing MAC** is a classic case where a timing oracle must be avoided. For a **CSPRNG-generated opaque bearer token** with high entropy, random guessing remains infeasible; even so, token verification points should still avoid early-exit secret comparisons, as defensive coding mitigates risk if formats or entropy change later.
 
-**Không suy diễn “phép so sánh không constant-time = token chắc chắn bị lấy được”.** Nó là điểm yếu cần đánh giá theo threat model. Ngược lại, cũng không nói “request chạy qua Internet nên không ai đo được”: số lượng phép thử và chất lượng tín hiệu có thể thay đổi theo môi trường.
+**Do not infer "non-constant-time comparison = token is definitely stealable."** It is a weakness to evaluate under a threat model. Conversely, do not claim "requests traverse the Internet so nobody can measure them": trial counts and signal quality vary by environment.
 
-## 3. Mã so sánh thoát sớm sai ở đâu?
+## 3. Where does early-exit comparison go wrong?
 
-Một đoạn Java dễ viết:
+An easy-to-write Java snippet:
 
 ~~~java
 static boolean insecureEquals(byte[] expected, byte[] supplied) {
@@ -74,27 +74,27 @@ static boolean insecureEquals(byte[] expected, byte[] supplied) {
     }
     for (int i = 0; i < expected.length; i++) {
         if (expected[i] != supplied[i]) {
-            return false; // Dừng ngay tại byte khác đầu tiên
+            return false; // Stops immediately at the first differing byte
         }
     }
     return true;
 }
 ~~~
 
-**Kết quả boolean là đúng**, nhưng thời gian vòng lặp phụ thuộc vị trí byte sai. Các cách viết tương tự:
+**The boolean result is right**, yet loop duration depends on the first differing byte index. Similar pitfalls:
 
 ~~~java
-// Đều không nên tự xem là constant-time theo nội dung bí mật.
+// None of these should be assumed constant-time with respect to secret content.
 boolean a = java.util.Arrays.equals(expectedMac, suppliedMac);
 boolean b = expectedMacHex.equals(suppliedMacHex);
 boolean c = expectedTokenString.contentEquals(suppliedTokenString);
 ~~~
 
-**`Arrays.equals` và `String.equals` là API so sánh giá trị**, không mang cam kết mật mã về timing. Không lấy một benchmark ngẫu nhiên “thấy có vẻ đều nhanh” làm bằng chứng chúng constant-time.
+**`Arrays.equals` and `String.equals` are value-equality APIs**, carrying no cryptographic guarantee regarding timing. Never treat an ad-hoc benchmark that "looks equally fast" as proof that they are constant-time.
 
-### Không chỉ có vòng lặp rõ ràng
+### Beyond explicit loops
 
-Một vài kiểu sai khác:
+Other flawed patterns:
 
 ~~~text
 if (supplied.startsWith(expectedSecretPrefix)) ...
@@ -103,38 +103,38 @@ if (firstHalfMatches) then compareSecondHalf ...
 lookup(secretFromDatabase) then return error depending on matching prefix
 ~~~
 
-Những pattern này có thể làm lộ **một phần nội dung bí mật** hoặc tạo nhánh khác nhau theo từng giai đoạn. Trong hệ thống bảo mật, không nên tách MAC/tag thành từng phần để xác minh với logic tùy biến.
+These patterns can leak **portions of secret content** or create branched execution per stage. In security-critical systems, never split a MAC/tag into pieces for piecewise verification with custom logic.
 
-## 4. Constant-time comparison thực sự bảo đảm điều gì?
+## 4. What does constant-time comparison actually guarantee?
 
-Trong mô hình lý tưởng, đối với **cùng độ dài công khai**, số bước xử lý không phụ thuộc vào các byte bí mật.
+In an idealized model, for a **shared public length**, step count does not depend on the secret bytes.
 
 ~~~text
-Input A và B có độ dài cố định N.
+Inputs A and B have fixed length N.
 
 Naive comparison:
-  thời gian ~ vị trí byte khác đầu tiên
+  time ~ index of first differing byte
 
 Constant-time style:
-  thời gian không dựa trên vị trí byte khác đầu tiên
-  và không trả sớm dựa trên từng byte bí mật
+  time does not depend on index of first differing byte
+  and does not return early per secret byte
 ~~~
 
-Tính chất này không có nghĩa **thời gian tuyệt đối luôn cố định**: CPU caches, JIT compilation, interpreter, GC và system scheduling vẫn làm số đo biến thiên. Các primitive thư viện có thể cung cấp bảo đảm theo **nội dung digest** trong phạm vi API/implementation, không phải bảo đảm *toàn bộ endpoint* không lộ bất kỳ tín hiệu nào.
+This property does not mean **wall-clock time is strictly identical**: CPU caches, JIT compilation, interpreter execution, GC, and OS scheduling still introduce variance. Library primitives may offer guarantees over **digest contents** within the scope of their API/implementation, not a guarantee that the *entire endpoint* leaks zero signals.
 
-### Những điều không được lẫn lộn
+### Things not to confuse
 
-1. **Constant-time comparison**: hạn chế rò nội dung bí mật qua đường so sánh.
-2. **Constant-time cryptography**: thuật toán ký/xác minh hoặc xử lý khóa bí mật có thể cần chống side channel sâu hơn (nhánh, tra bảng, bộ nhớ, microarchitecture).
-3. **Uniform API errors**: giảm lộ thông tin qua mã lỗi, thông báo và response shape.
-4. **Rate limiting**: giảm số phép thử có thể quan sát.
-5. **Cryptographic strength**: HMAC, AEAD, digital signatures và entropy của token quyết định các bảo đảm khác; CT comparator không thay thế thuật toán mạnh.
+1. **Constant-time comparison**: reduces secret content leakage at the comparison point.
+2. **Constant-time cryptography**: signing/verification or secret-key handling may need deeper side-channel resistance (branching, table lookups, memory access, microarchitecture).
+3. **Uniform API errors**: prevents leaking information through error codes, messages, and response shapes.
+4. **Rate limiting**: caps observable attempts.
+5. **Cryptographic strength**: HMAC, AEAD, digital signatures, and token entropy govern the core security properties; a CT comparator never substitutes for strong algorithms.
 
-Ví dụ một endpoint trả **HTTP 401** giống nhau cho mọi MAC sai nhưng dùng comparator thoát sớm vẫn có thể lộ thời gian. Ngược lại, dùng comparator tốt nhưng trả **`first 6 bytes match`** trong lỗi vẫn tự tiết lộ bí mật qua nội dung.
+For example, an endpoint returning the same **HTTP 401** for every wrong MAC can still leak timing via an early-exit comparator. Conversely, using a solid comparator while returning **`first 6 bytes match`** in the error body still leaks the secret outright in content.
 
-## 5. Java: ưu tiên MessageDigest.isEqual cho byte arrays thích hợp
+## 5. Java: prefer MessageDigest.isEqual for appropriate byte arrays
 
-Trong Java, **`java.security.MessageDigest.isEqual(byte[] digesta, byte[] digestb)`** được dùng để so sánh hai digest. Tài liệu JDK hiện đại mô tả cách triển khai hướng tới thời gian **không phụ thuộc nội dung** các mảng được so sánh; thời gian có thể phụ thuộc **độ dài của đối số thứ nhất (`digesta`)**. Vì vậy nên dùng **digest dự kiến đã được chuẩn hóa và cố định độ dài ở đối số thứ nhất**.
+In Java, **`java.security.MessageDigest.isEqual(byte[] digesta, byte[] digestb)`** is provided to compare two digests. Modern JDK documentation states the implementation targets execution time **independent of the contents** of the compared arrays; execution time may still depend on **the length of the first argument (`digesta`)**. Therefore, pass the **normalized, fixed-length expected digest as the first argument**.
 
 ~~~java
 import java.security.MessageDigest;
@@ -143,8 +143,8 @@ public final class DigestChecks {
     private DigestChecks() {}
 
     public static boolean equalsMac(byte[] expectedMac, byte[] suppliedMac) {
-        // expectedMac nên có độ dài cố định đúng thuật toán,
-        // ví dụ HMAC-SHA-256 là 32 bytes.
+        // expectedMac should have the fixed length of the algorithm,
+        // e.g., 32 bytes for HMAC-SHA-256.
         if (expectedMac == null || expectedMac.length != 32
                 || suppliedMac == null || suppliedMac.length != 32) {
             return false;
@@ -154,7 +154,7 @@ public final class DigestChecks {
 }
 ~~~
 
-### Ví dụ dùng đúng với HMAC-SHA-256
+### Proper usage example with HMAC-SHA-256
 
 ~~~java
 import javax.crypto.Mac;
@@ -174,45 +174,45 @@ public final class HmacRequestVerifier {
         mac.init(new SecretKeySpec(key, "HmacSHA256"));
         byte[] expectedTag = mac.doFinal(canonicalRequestBytes);
 
-        // Với HmacSHA256, expectedTag có 32 bytes.
-        // Không dùng Arrays.equals hoặc String.equals với tag bí mật.
+        // For HmacSHA256, expectedTag is 32 bytes.
+        // Do not use Arrays.equals or String.equals on a secret tag.
         return suppliedTag != null && suppliedTag.length == 32
                 && MessageDigest.isEqual(expectedTag, suppliedTag);
     }
 }
 ~~~
 
-**Điều kiện quan trọng:** `canonicalRequestBytes` phải được hai bên định nghĩa **cùng một cách bất biến** (method, path, query, body hash, timestamp/nonce nếu có). Nếu cách canonicalization không đúng, comparator có an toàn về timing cũng không cứu được một giao thức xác thực request sai.
+**Crucial precondition:** `canonicalRequestBytes` must be constructed in the **exact same unambiguous way** by both sides (method, path, query, body hash, timestamp/nonce if any). If canonicalization is flawed, a timing-safe comparator cannot rescue a broken request-authentication protocol.
 
-Không tạo `SecretKeySpec` từ literal hard-coded trong code production. HMAC key cần đủ entropy, kho quản lý khóa, rotation và quyền sử dụng phù hợp. Tránh log **key**, raw request mang PII, expectedTag hoặc suppliedTag.
+Never build `SecretKeySpec` from hard-coded literals in production code. HMAC keys need sufficient entropy, a key management store, rotation, and proper usage scoping. Avoid logging **keys**, raw PII-bearing requests, `expectedTag`, or `suppliedTag`.
 
-### Giới hạn của phương thức
+### Method limitations
 
-- `MessageDigest.isEqual` không xác minh **nguồn gốc khóa**, **hết hạn request**, **nonce bị replay**, scope hay audience.
-- Nếu caller gửi `suppliedTag` sai độ dài, ứng dụng có thể **từ chối vì độ dài không đúng**; độ dài của mã thuật toán thường là **thông số giao thức công khai**.
-- Khi đặc tả yêu cầu tag cố định độ dài, **không được tự cắt ngắn tag** để so cho vừa đầu vào; chỉ chấp nhận dạng truncation nếu **giao thức xác định rõ** độ dài tag và mức an ninh còn phù hợp.
-- Dùng **implementation/JDK được duy trì**; đặc tính timing cụ thể phụ thuộc phạm vi cam kết của JDK và hệ thống thực thi, không phải chứng minh toàn bộ chương trình chạy constant-time.
+- `MessageDigest.isEqual` does not verify **key origin**, **request expiration**, **nonce replay**, scope, or audience.
+- If a caller sends a `suppliedTag` of the wrong length, the application may **reject it for invalid length**; the tag length of an algorithm is typically a **public protocol parameter**.
+- When a spec requires a fixed-length tag, **never truncate the tag** yourself to match input length; only allow truncation when the **protocol explicitly defines** the tag length and remaining security margin.
+- Use a **maintained implementation/JDK**; concrete timing properties depend on the JDK and runtime's stated contract, not a formal proof that the entire program is constant-time.
 
-## 6. Độ dài khác nhau: từ chối ngay có vi phạm constant-time không?
+## 6. Mismatched lengths: does rejecting immediately violate constant-time?
 
-Với MAC/AEAD tag có kích thước được giao thức quy định, **độ dài là thông tin công khai**. Một input 7 bytes gửi tới chỗ cần HMAC-SHA-256 32 bytes có thể bị từ chối tại lớp **validation**; điều đó không tiết lộ byte bí mật nào từ tag dự kiến.
+For a MAC/AEAD tag whose size is fixed by protocol, **length is public information**. Sending a 7-byte input where a 32-byte HMAC-SHA-256 tag is expected can be rejected at the **validation** layer; doing so reveals no secret bytes of the expected tag.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish carefully:
 
-| Độ dài | Bản chất | Cách xử lý |
+| Length | Nature | Handling |
 |---|---|---|
-| Độ dài MAC theo thuật toán (32 bytes cho HMAC-SHA-256) | Công khai | Validate rõ, không chấp nhận mã thiếu |
-| Độ dài token format do server thiết kế | Có thể công khai nếu format cố định | Giới hạn input để chống DoS và lỗi parser |
-| Độ dài mật khẩu của người dùng | **Thông tin nhạy cảm trong nhiều ngữ cảnh** | Không tạo endpoint tiết lộ thông tin độ dài password |
-| Độ dài private key, plaintext hay dữ liệu bên trong cryptographic operation | Có thể nhạy cảm theo protocol | Dựa vào thư viện/protocol chống side channel |
-| Độ dài digest expected trong JDK | Cần ổn định theo thuật toán | Đặt digest fixed-length ở đối số thứ nhất |
+| Protocol MAC length (32 bytes for HMAC-SHA-256) | Public | Validate explicitly; never accept short tags |
+| Server-designed token format length | May be public if fixed format | Bound input to prevent DoS and parser bugs |
+| User password length | **Sensitive in many contexts** | Avoid creating endpoints that leak password length |
+| Private key, plaintext, or inner crypto-op data length | May be sensitive per protocol | Rely on side-channel-hardened libraries/protocols |
+| Expected digest length in JDK | Should stay constant per algorithm | Place fixed-length expected digest as first argument |
 
-### Không tự viết thuật toán xử lý độ dài bằng bí mật
+### Do not hand-roll length-hiding secret comparisons
 
-Một đoạn “constant time” tự chế:
+A homemade "constant-time" loop:
 
 ~~~java
-// KHÔNG khuyến nghị dùng như primitive mật mã:
+// NOT recommended as a cryptographic primitive:
 int diff = a.length ^ b.length;
 for (int i = 0; i < Math.min(a.length, b.length); i++) {
     diff |= a[i] ^ b[i];
@@ -220,13 +220,13 @@ for (int i = 0; i < Math.min(a.length, b.length); i++) {
 return diff == 0;
 ~~~
 
-Đoạn này có thể không thoát sớm theo byte, nhưng **thời gian phụ thuộc `min(length)`**, độ dài có thể thuộc secret-dependent input, và JIT/compiler/hardware không cung cấp bảo đảm constant-time tổng quát cho code Java tự viết. Hãy ưu tiên primitive đã được duy trì/thử nghiệm.
+This snippet avoids early exit on byte mismatch, yet **runtime depends on `min(length)`**, which may depend on secret inputs, and neither the JIT compiler nor hardware provides general constant-time guarantees for hand-written Java code. Prefer maintained, vetted primitives.
 
-**Đừng tự điền zero để ép hai mảng khác độ dài thành giống nhau** rồi chấp nhận kết quả. Nếu tag bắt buộc 32 bytes, phải kiểm **đúng 32 bytes** trước khi xác minh; padding tự phát có thể gây chấp nhận nhiều biểu diễn của một credential.
+**Never zero-pad arrays of different lengths to force them equal** and accept the outcome. If a tag must be 32 bytes, enforce **exactly 32 bytes** before verification; ad-hoc padding can allow multiple encodings to validate for a single credential.
 
-## 7. So sánh bytes, hex, Base64URL: canonicalization trước hay sau?
+## 7. Comparing bytes, hex, Base64URL: canonicalize before or after?
 
-HMAC/JWT/token thường được vận chuyển dưới dạng **hex** hoặc **Base64URL**. Hai chuỗi văn bản có thể khác cách biểu diễn, trong khi bytes sau decode giống hoặc khác tùy quy tắc encoding.
+HMACs/JWTs/tokens are commonly transported as **hex** or **Base64URL**. Two text strings may differ in encoding representation while decoding to identical bytes—or vice versa depending on rules.
 
 ~~~text
 Wire format:
@@ -242,90 +242,90 @@ byte[] suppliedTag
 MessageDigest.isEqual(expectedFixedLengthTag, suppliedTag)
 ~~~
 
-### Nguyên tắc
+### Rules
 
-1. **Kiểm format và giới hạn độ dài đầu vào** để tránh DoS/parser ambiguity.
-2. Decode theo **một chuẩn được giao thức quy định** (ví dụ Base64URL không padding nếu đó là format đã chọn).
-3. Không tự động trim whitespace, đổi case, decode URL nhiều vòng hoặc chấp nhận encoding khác ngoài contract.
-4. Dùng **bytes đã decode** để so sánh MAC/digest, không dùng `String.equals` trên biểu diễn văn bản rồi coi là cryptographically safe.
-5. Nếu cần **canonical encoding**, yêu cầu input có dạng chính tắc và từ chối representation thay thế không được phép.
-6. Không phản hồi khác nhau để tiết lộ từng byte MAC đúng; format errors có thể phân loại riêng, nhưng cân nhắc uniform public failure tại boundary nhạy cảm.
+1. **Validate input format and max length** to prevent DoS and parser ambiguity.
+2. Decode under **a single protocol-defined encoding** (for example, unpadded Base64URL if chosen by the format).
+3. Do not silently trim whitespace, change casing, URL-decode multiple rounds, or accept alternate encodings outside the contract.
+4. Compare the **decoded bytes** for MAC/digest verification; do not call `String.equals` on text encodings and treat it as cryptographically safe.
+5. When **canonical encoding** is required, enforce the canonical representation and reject non-canonical alternatives.
+6. Never leak differing responses per matching MAC byte; format errors may be categorized separately, though uniform public failures are worth considering at sensitive boundaries.
 
-**Hex chữ hoa/thường và Base64URL padding** cần chính sách rõ. Một giao thức chấp nhận hai dạng tương đương có thể hợp lệ nếu được thiết kế như thế; nhưng khi token được dùng làm key trong cache, audit hoặc chữ ký, biểu diễn không canonical có thể gây khác biệt trạng thái và phát lại ngoài dự kiến.
+**Hex case sensitivity and Base64URL padding** need explicit policy. A protocol accepting equivalent variants may be valid if designed intentionally; however, when tokens serve as cache keys, audit references, or signature inputs, non-canonical forms can cause state divergence and unexpected replay.
 
-## 8. MAC, digital signature và AEAD tag cần cách xác minh khác nhau
+## 8. MACs, digital signatures, and AEAD tags require distinct verification methods
 
-Không dùng một hàm `equals` để thay thế mọi thuật toán mật mã.
+Never substitute an `equals` function for every cryptographic algorithm.
 
-| Đối tượng | Primitive xác minh nên dùng | Vai trò của constant-time comparison |
+| Target | Verification primitive to use | Role of constant-time comparison |
 |---|---|---|
-| **HMAC-SHA-256/HMAC-SHA-512** | Tính lại MAC bằng khóa đúng, so byte tag | Hữu ích khi kiểm tag dự kiến và tag nhận |
-| **HMAC chữ ký JWT `HS256`** | JOSE/JWT library với key và alg được cấu hình | Library xử lý thuật toán, canonical signing input và compare |
-| **RSA/ECDSA/EdDSA JWT signature** | **`Signature.verify`**/JOSE verifier phù hợp | Không tự so signature bytes với một digest tự tạo |
-| **AES-GCM/ChaCha20-Poly1305 tag** | AEAD decrypt+verify bằng thư viện mật mã | Không tự trích tag và so thủ công thay `Cipher.doFinal` |
-| **Opaque token handle** | Lookup/verify bằng AS, token binding/expiry | Nếu so secret verifier/digest, tránh early exit |
-| **Password** | Argon2id/scrypt/bcrypt/PBKDF2 theo policy + library verifier | CT compare ở một lớp không thay slow password hashing |
-| **One-time code (OTP)** | Giao thức TOTP/HOTP/step-up có giới hạn thử | Comparator tốt nhưng rate limit, TTL, single-use quan trọng hơn |
+| **HMAC-SHA-256/HMAC-SHA-512** | Recompute MAC with right key, compare tag bytes | Appropriate when comparing expected vs. received tag |
+| **JWT `HS256` HMAC signature** | JOSE/JWT library with configured key and alg | Library handles algorithm, canonical signing input, and comparison |
+| **RSA/ECDSA/EdDSA JWT signature** | Appropriate **`Signature.verify`** / JOSE verifier | Never compare signature bytes against a self-computed digest |
+| **AES-GCM/ChaCha20-Poly1305 tag** | AEAD decrypt+verify via crypto library | Never extract and manually compare tag instead of `Cipher.doFinal` |
+| **Opaque token handle** | AS lookup/verify, token binding/expiry | If comparing a secret verifier/digest, avoid early exit |
+| **Password** | Argon2id/scrypt/bcrypt/PBKDF2 per policy + library verifier | CT compare at one step never replaces slow password hashing |
+| **One-time code (OTP)** | TOTP/HOTP/step-up protocol with attempt limits | Good comparator, though rate limits, TTL, and single-use matter more |
 
-Đặc biệt, khi xác minh **JWT RS256**, không được làm:
+Specifically, when verifying **JWT RS256**, never do:
 
 ~~~text
 hash(payload) == jwt.signature
 ~~~
 
-RSA/ECDSA/EdDSA là các thuật toán xác minh chữ ký với encoding, key, hash và điều kiện riêng. JWT verifier phải kiểm **thuật toán được chấp nhận, key từ issuer tin cậy, chữ ký, iss, aud, exp, token type và scope**. Không chỉ so sánh một trường chữ ký bằng `MessageDigest.isEqual`.
+RSA/ECDSA/EdDSA are digital signature verification algorithms with their own encodings, keys, hashes, and constraints. A JWT verifier must check **accepted algorithm, key from trusted issuer, signature, `iss`, `aud`, `exp`, token type, and scope**. Never reduce verification to comparing a signature field with `MessageDigest.isEqual`.
 
-**Constant-time comparison là điểm cuối của một bước đối chiếu byte-secret cụ thể, không phải một cách viết lại toàn bộ cryptographic verification.**
+**Constant-time comparison sits at the end of a specific byte-secret check, not as a rewrite of full cryptographic verification.**
 
-## 9. JWT và OAuth: khi nào dùng, khi nào không cần?
+## 9. JWT and OAuth: when is it relevant and when is it not?
 
-Đối với access token JWT, Resource Server thường làm:
+For a JWT access token, a Resource Server typically performs:
 
 ~~~mermaid
 flowchart TD
-    A["Bearer JWT"] --> B["Parse cấu trúc, giới hạn kích thước"]
-    B --> C["Chọn issuer và key theo cấu hình tin cậy"]
-    C --> D["JOSE library verify signature"]
-    D --> E{"Signature và algorithm hợp lệ?"}
-    E -->|Không| X["Reject"]
-    E -->|Có| F["Kiểm iss, aud, exp, nbf và token profile"]
-    F --> G{"Scope và resource policy cho phép?"}
-    G -->|Không| X
-    G -->|Có| H["Allow resource access"]
+    A["Bearer JWT"] --> B["Parse structure, bound size"]
+    B --> C["Select issuer and key from trust config"]
+    C --> D["JOSE library verifies signature"]
+    D --> E{"Signature and algorithm valid?"}
+    E -->|No| X["Reject"]
+    E -->|Yes| F["Check iss, aud, exp, nbf, and token profile"]
+    F --> G{"Scope and resource policy allow?"}
+    G -->|No| X
+    G -->|Yes| H["Allow resource access"]
 ~~~
 
-**`iss`, `aud`, scope, HTTP method và resource IDs** thường là dữ liệu có ngữ nghĩa giao thức/ủy quyền, không phải secret cần so constant-time từng ký tự. So chúng bằng logic chuẩn hóa/cấu hình đúng là quan trọng hơn việc ép toàn bộ `String.equals` thành constant-time.
+**`iss`, `aud`, scopes, HTTP methods, and resource IDs** are protocol/authorization metadata, not secrets requiring per-character constant-time comparison. Comparing them with proper normalization and configuration matters far more than forcing every `String.equals` to be constant-time.
 
-**Vị trí constant-time hữu ích** ở JWT có thể là:
+**Useful places for constant-time comparison** around JWTs include:
 
-- Bên trong JOSE library khi kiểm **HMAC signature**.
-- Khi so một **nonce/state bí mật, cố định độ dài** theo protocol riêng.
-- Khi so digest được dẫn xuất từ token/credential sau khi parse đúng.
+- Inside the JOSE library when checking an **HMAC signature**.
+- When comparing a **secret, fixed-length nonce/state** in a custom protocol.
+- When comparing a digest derived from a token/credential after proper parsing.
 
-**Không được viết JWT verifier thủ công chỉ để dùng một comparator constant-time.** Dùng thư viện JOSE đáng tin; kiểm **alg allowlist**, key binding tới issuer, `kid` chỉ là gợi ý tìm key, không tải key từ URL chưa tin cậy, và tách ID token khỏi access token.
+**Never write a manual JWT verifier solely to plug in a constant-time comparator.** Use a trusted JOSE library; enforce an **alg allowlist**, issuer-to-key binding, `kid` purely as a lookup hint, never fetching keys from untrusted URLs, and separating ID tokens from access tokens.
 
-## 10. Opaque access token và refresh token: đừng so secret bằng String.equals
+## 10. Opaque access tokens and refresh tokens: do not compare secrets with String.equals
 
-Một opaque token là **giá trị bearer**: ai nắm nó có thể thử sử dụng nó theo quyền và thời hạn. Khi AS chọn cách phát token ngẫu nhiên entropy cao rồi lưu **hash/HMAC fingerprint**, nó có thể kiểm credential dựa trên giá trị dẫn xuất.
+An opaque token is a **bearer credential**: anyone holding it can attempt to use it within its permissions and lifetime. When an AS issues high-entropy random tokens and stores a **hash/HMAC fingerprint**, it verifies the credential using the derived value.
 
 ~~~text
-Client giữ:
+Client holds:
   raw opaque token T
 
-Authorization Server lưu:
+Authorization Server stores:
   token_ref / grant_ref / client_id
   protected token digest/fingerprint
   expires_at / revoked_at / token_type
 
-Khi client gửi T:
-  validate format/length -> derive digest -> tìm record
-  -> kiểm client/grant/purpose/exp/revocation
-  -> chỉ dùng constant-time compare nếu cần đối chiếu secret digest
+When client sends T:
+  validate format/length -> derive digest -> locate record
+  -> verify client/grant/purpose/exp/revocation
+  -> use constant-time compare only if matching a secret digest
 ~~~
 
-### Hash index và constant-time compare là hai vấn đề khác nhau
+### Hash indexes and constant-time comparison are separate concerns
 
-Một database query:
+A database query:
 
 ~~~sql
 SELECT token_id, client_id, token_type, expires_at, revoked_at
@@ -333,45 +333,45 @@ FROM oauth_tokens
 WHERE token_digest = :computed_digest;
 ~~~
 
-**SQL query, B-tree/hash index và I/O không được mặc định constant-time**. Tính thời gian truy vấn có thể phụ thuộc token có tìm thấy hay không. Nhưng với **random token đủ entropy**, kẻ tấn công không thể đoán từng prefix chỉ nhờ một lookup theo digest với thuộc tính mật mã tốt; query không trả ra “đã khớp bao nhiêu byte”.
+**SQL queries, B-tree/hash indexes, and I/O are not constant-time by default.** Query time may depend on whether a token is found. However, with a **sufficiently high-entropy random token**, an attacker cannot guess prefixes byte by byte through a cryptographically strong digest lookup; the query does not reveal "how many bytes matched".
 
-Khi hệ thống có **selector công khai + verifier bí mật** hoặc phải đối chiếu **expected digest với supplied digest** bên trong một record đã chọn, hãy dùng **constant-time byte comparison** ở bước đối chiếu.
+When a system pairs a **public selector + secret verifier** or compares an **expected digest against a supplied digest** inside a fetched record, use **constant-time byte comparison** at that step.
 
-Đừng tự hứa “gọi MessageDigest.isEqual sẽ làm toàn bộ database-backed token validation constant-time”. An toàn tổng thể còn phụ thuộc entropy token, kiểu index, lookup semantics, response errors, rate limiting và trạng thái token.
+Never promise that "calling `MessageDigest.isEqual` makes the entire database-backed token check constant-time". Overall safety still depends on token entropy, index behavior, lookup semantics, error responses, rate limiting, and token state.
 
-### Phân biệt access token và refresh token
+### Distinguishing access tokens from refresh tokens
 
-- **Access token** dùng tại Resource Server được chỉ định bởi audience/scope.
-- **Refresh token** dùng tại Authorization Server token endpoint để xin token mới theo grant/client binding.
-- **OIDC ID token** dùng tại RP để kiểm chứng kết quả đăng nhập, không thay access token.
+- **Access tokens** are used at Resource Servers designated by audience/scope.
+- **Refresh tokens** are used at the Authorization Server token endpoint to obtain new tokens under grant/client binding.
+- **OIDC ID tokens** are used at the RP to verify authentication results, never as an access token substitute.
 
-Một phép so sánh đúng không cho phép **refresh token** được chấp nhận làm Bearer ở API. Cần kiểm **token type/purpose**, `iss`, `aud`, scope, client/subject, time claims hoặc trạng thái introspection phù hợp.
+A sound comparison does not allow a **refresh token** to be accepted as a Bearer token at an API. Check **token type/purpose**, `iss`, `aud`, scope, client/subject, time claims, or introspection state as appropriate.
 
-## 11. Java: xác minh một token verifier tách khỏi selector công khai
+## 11. Java: verifying a token verifier separated from a public selector
 
-Một thiết kế cho token ngẫu nhiên có thể chia thành:
+A design for random tokens may split them as:
 
 ~~~text
-Token cấp cho client:
+Token issued to client:
     tk1.<public-selector>.<secret-verifier>
 
-Server lưu:
-    selector (index để tìm record)
+Server stores:
+    selector (index to locate record)
     expected_verifier_mac = HMAC(serverPepper, secret-verifier)
     client_id, token_type, grant_ref, expires_at, revoked_at
 ~~~
 
-**Selector không phải secret xác thực**: nó chỉ giúp tìm record. **Secret verifier** phải sinh bằng **CSPRNG, entropy đủ cao** và chỉ được client thấy ở lần cấp. Dạng hai phần là **một thiết kế nội bộ giả định**, không phải format bắt buộc của OAuth 2.0. Trong hệ thống chuẩn, có thể dùng opaque token dạng một chuỗi ngẫu nhiên và tra cứu trực tiếp bằng digest.
+The **selector is not a secret**: it merely locates the record. The **secret verifier** must be generated by a **CSPRNG with high entropy** and only shown to the client at issuance. This two-part format is a **hypothetical internal design**, not a mandatory OAuth 2.0 format. Standard systems often use single-string opaque tokens looked up directly by digest.
 
-### Pseudocode kiểu Java: một nơi dành riêng cho việc so bytes
+### Java-style pseudocode: one dedicated place for byte comparison
 
 ~~~java
 import java.security.MessageDigest;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-// PSEUDOCODE: các loại TokenRecord, TokenRepository,
-// ParsedOpaqueToken và PolicyEngine là thành phần của ứng dụng.
+// PSEUDOCODE: TokenRecord, TokenRepository,
+// ParsedOpaqueToken, and PolicyEngine are application components.
 public final class OpaqueVerifierService {
     private final TokenRepository repository;
     private final byte[] serverPepper;
@@ -387,7 +387,7 @@ public final class OpaqueVerifierService {
             ParsedOpaqueToken presented,
             TrustedRequestContext context
     ) throws Exception {
-        // Parser đã kiểm version, kích thước và encoding công khai.
+        // Parser already checked public version, size, and encoding.
         TokenRecord record = repository.findByPublicSelector(
                 presented.selector()
         );
@@ -396,9 +396,9 @@ public final class OpaqueVerifierService {
                 serverPepper, presented.verifierBytes()
         );
 
-        // Digest giả là fixed-length, giúp không phải bỏ qua
-        // bước so sánh chỉ vì selector chưa tìm thấy.
-        // Không tuyên bố cách này làm DB lookup constant-time.
+        // Dummy digest is fixed-length so comparison is not skipped
+        // just because the selector was missing.
+        // Does not claim this makes DB lookup constant-time.
         byte[] expected = record == null
                 ? repository.fixedDummyDigest32()
                 : record.expectedVerifierDigest32();
@@ -409,7 +409,7 @@ public final class OpaqueVerifierService {
             return TokenDecision.reject();
         }
 
-        // Phần dưới KHÔNG thuộc bảo đảm của constant-time comparison.
+        // Everything below is OUTSIDE constant-time comparison guarantees.
         if (!record.isActive()
                 || record.isExpired(context.clock())
                 || !record.isForClientAndPurpose(context)
@@ -429,31 +429,31 @@ public final class OpaqueVerifierService {
 }
 ~~~
 
-**Ví dụ không phải code production copy-paste**. Nó giả định repository trả về record được kiểm soát và **expectedVerifierDigest32** luôn đúng **32 bytes**, không chứa raw verifier. Trong thực tế:
+**This example is not copy-paste production code.** It assumes the repository returns a controlled record and **expectedVerifierDigest32** is always **32 bytes**, never storing the raw verifier. In practice:
 
-- **Tạo verifier ngẫu nhiên đủ entropy** khi phát token; không dùng password do người dùng đặt cho loại token handle này.
-- **Kiểm version/format/độ dài hợp lệ** trước HMAC để tránh memory/CPU DoS.
-- **Không lấy serverPepper từ client** hay gắn một secret của tenant khác vào phép kiểm.
-- **Không dùng `record == null` như bằng chứng mọi timing path đã được cân bằng**: query database, cache miss, client lookup, logging và policy khác nhau vẫn có thể được quan sát.
-- **Giữ các trường cần kiểm ở nguồn đáng tin**: token type, expiry, client binding, issuer, audience, grant và revocation. Selector chỉ chọn record, không quyết định quyền.
-- **Không dùng cùng một HMAC key cho nhiều mục đích tùy ý**; phân tách purpose/namespace hoặc dùng khóa dẫn xuất rõ ràng.
-- Khi policy cần thu hồi ngay, database/current-state hoặc introspection/cache phải có freshness thích hợp; phép so HMAC đúng không chứng minh token vẫn active.
+- **Generate the verifier with sufficient CSPRNG entropy** at issuance; never use user-chosen passwords for such token handles.
+- **Validate version/format/length** before HMAC computation to prevent memory/CPU DoS.
+- **Never take `serverPepper` from the client** or mix another tenant's secret into the check.
+- **Never treat `record == null` dummy digest fallback as proof all timing paths are equalized**: DB queries, cache misses, client lookups, logging, and policy branches remain observable.
+- **Keep checked attributes in the trusted store**: token type, expiry, client binding, issuer, audience, grant, and revocation. The selector only locates the record; it grants no authority.
+- **Never reuse the same HMAC key across unrelated purposes**; enforce purpose/namespace separation or derive separate keys cleanly.
+- When policy requires immediate revocation, database/current-state or introspection/cache must have suitable freshness; an HMAC match does not prove the token is still active.
 
-### Vì sao không dùng `equals` của object record?
+### Why not use an object record's `equals`?
 
-Một `record` Java tự sinh `equals` để kiểm các field theo thứ tự, không mang bảo đảm thời gian độc lập bí mật. Đừng gọi `storedToken.equals(presentedToken)` khi object chứa secret rồi kết luận đã có cryptographic verification. Tốt hơn là tạo **API verify riêng** không lộ raw token qua `toString()`, logs hoặc exception.
+A Java `record` generates an `equals` method that checks fields sequentially without secret-independent timing guarantees. Never call `storedToken.equals(presentedToken)` on secret-containing objects and claim cryptographic verification. Instead, build a **dedicated verification API** that never leaks raw tokens in `toString()`, logs, or exceptions.
 
-## 12. HMAC fingerprint và bảo vệ dữ liệu trong kho token
+## 12. HMAC fingerprints and protecting token stores
 
-Nhiều OAuth deployments lưu **HMAC-SHA-256 của token** làm key tra cứu thay vì lưu raw bearer token. Điều này có thể giảm hậu quả khi database/token index bị đọc trái phép, miễn là:
+Many OAuth deployments store an **HMAC-SHA-256 of the token** as the lookup key instead of the raw bearer token. This limits exposure if the database/token index is read without authorization, provided that:
 
-1. Token thực có **entropy cao và độc lập**.
-2. Khóa HMAC/pepper nằm ở **secret manager/KMS hoặc vùng quản lý thích hợp**, không cùng quyền truy cập với mọi bản sao database.
-3. Dùng **purpose separation** cho token fingerprint (access, refresh, recovery hoặc cache key) theo thiết kế.
-4. Không log raw token, secret key hay toàn bộ Authorization header.
-5. Tính đến **rotation** và cách kiểm các token còn hiệu lực khi đổi key.
+1. The actual token has **high, independent entropy**.
+2. The HMAC key/pepper lives in a **secret manager/KMS or restricted boundary**, not readable by every DB replica user.
+3. **Purpose separation** is enforced for token fingerprints (access, refresh, recovery, or cache keys) by design.
+4. Raw tokens, secret keys, and full Authorization headers are never logged.
+5. **Key rotation** and validating still-active tokens across key transitions are planned.
 
-### Ví dụ hàm tạo fingerprint
+### Example fingerprinting function
 
 ~~~java
 import javax.crypto.Mac;
@@ -476,9 +476,9 @@ public final class TokenFingerprint {
 }
 ~~~
 
-Hàm có tác dụng tạo **fingerprint**, **không phải comparator**. Một nơi khác có thể dùng fingerprint làm key tìm token record. Đối với một mật khẩu có entropy thấp, việc dùng HMAC đơn thuần **không thay thế password hashing** và không phải kết luận rằng kho credential đã đủ an toàn.
+This creates a **fingerprint**, **not a comparator**. Another layer can use it as a lookup key for token records. For low-entropy passwords, plain HMAC **never replaces slow password hashing** and does not make credential storage safe.
 
-### Cache key khác verifier
+### Cache keys differ from verifiers
 
 ~~~text
 introspection cache key:
@@ -490,67 +490,67 @@ database verifier:
     expiry + revocation checks
 ~~~
 
-Hai mục đích có thể dùng **key material khác nhau**. Cache entry của RS còn phải tách theo **issuer, audience và introspection caller context**, tránh dùng token state từ RS này cho một RS khác. Cache key có HMAC **không bảo đảm active=true vẫn tươi** sau revocation.
+The two purposes should use **separate key material**. An RS's cache entries must also be scoped by **issuer, audience, and introspection caller context** so state from one RS is never reused by another. An HMACed cache key **does not ensure `active=true` stays fresh** after revocation.
 
-**Không lấy một fingerprint SHA-256 không khóa, có thể đoán brute-force, làm định danh công khai cho mã OTP ngắn**. Dữ liệu có không gian nhỏ vẫn dễ bị dò nếu attacker có digest và biết thuật toán; dùng thiết kế dành riêng cho OTP với rate limits, TTL, one-time semantics và lưu trữ an toàn.
+**Never turn an unkeyed, brute-forceable SHA-256 fingerprint into a public identifier for short OTP codes.** Low-entropy spaces are trivially searchable if an attacker gets the digest and knows the algorithm; use dedicated OTP protections with rate limits, TTL, one-time semantics, and safe storage.
 
-## 13. Client authentication: secret, private_key_jwt và mTLS
+## 13. Client authentication: secrets, `private_key_jwt`, and mTLS
 
-Trong OAuth 2.0, một **confidential client** có thể được xác thực bằng:
+In OAuth 2.0, a **confidential client** can authenticate using:
 
-- **client_secret_basic/client_secret_post** theo profile và policy của AS.
-- **private_key_jwt**: client ký JWT assertion bằng private key; AS kiểm chữ ký với public key thuộc registration của đúng client.
-- **mTLS**: xác thực client bằng chứng thư/mutual TLS theo hợp đồng.
+- **client_secret_basic/client_secret_post** per AS profile and policy.
+- **private_key_jwt**: the client signs a JWT assertion with its private key; the AS verifies the signature using the public key registered for that specific client.
+- **mTLS**: client authentication via certificates/mutual TLS per the contract.
 
-### Không so sánh client secret dạng String đơn giản
+### Do not compare client secrets with plain String equality
 
-Một triển khai tự viết:
+A custom check:
 
 ~~~java
-// Không nên coi phép này là bảo đảm constant-time theo secret.
+// Do not assume this offers constant-time protection over the secret.
 if (configuredClientSecret.equals(suppliedClientSecret)) {
     authenticateClient();
 }
 ~~~
 
-Hướng phù hợp hơn là dùng **thành phần client authentication của Authorization Server framework**, có cơ chế kiểm secret/hashed secret được duy trì, policies, throttling và audit. Nếu có tình huống phải kiểm digest/MAC dạng byte array, dùng primitive thích hợp thay vì `String.equals` thoát sớm.
+A better approach is relying on the **Authorization Server framework's client authentication components**, which handle stored/hashed secrets, policies, throttling, and auditing cleanly. If a byte-array digest/MAC comparison is genuinely needed, use an appropriate primitive instead of early-exit `String.equals`.
 
-### Không áp dụng comparator cho private_key_jwt sai chỗ
+### Do not misapply byte comparators to `private_key_jwt`
 
-AS không xác thực private_key_jwt bằng cách so chuỗi JWT với một secret lưu sẵn:
+An AS does not authenticate `private_key_jwt` by comparing the JWT string with a stored secret:
 
 ~~~text
-Sai:
+Wrong:
   suppliedJwt.equals(registeredPublicKey)
 
-Đúng về mô hình:
+Conceptually right:
   parse JWT assertion
   -> validate allowed alg, JOSE header, iss=sub=client_id
-  -> validate aud đúng token endpoint/AS theo policy
+  -> validate aud matches token endpoint/AS per policy
   -> validate exp, iat, jti/replay protections
-  -> verify digital signature với public key của client
-  -> kiểm client registration và grant policy
+  -> verify digital signature with client's public key
+  -> check client registration and grant policy
 ~~~
 
-**Chữ ký số dùng primitive xác minh riêng**. Dùng **JOSE library/JCA Signature.verify** với alg/key binding đúng profile; không tự viết so sánh chữ ký để thay verification.
+**Digital signatures use dedicated verification primitives.** Use a **JOSE library/JCA `Signature.verify`** with profile-compliant alg/key binding; never replace signature verification with byte comparison.
 
-### mTLS không phải so chuỗi certificate
+### mTLS is not comparing certificate strings
 
-mTLS dựa vào TLS stack, chứng thư, trust anchors, key possession và client binding. So hai chuỗi **subject DN** hoặc bytes chứng thư bằng `MessageDigest.isEqual` không thay được path validation và possession proof. Constant-time comparator chỉ là một công cụ trong hệ thống mật mã, không phải cơ chế xác thực client đầy đủ.
+mTLS depends on the TLS stack, certificates, trust anchors, proof of key possession, and client binding. Comparing **subject DN** strings or certificate bytes via `MessageDigest.isEqual` does not replace path validation and possession checks. A constant-time comparator is just one tool inside a cryptographic system, not a complete client authentication mechanism.
 
-## 14. OAuth state, nonce và PKCE: so sánh đúng nhưng phải ràng buộc flow
+## 14. OAuth state, nonce, and PKCE: compare safely while binding the flow
 
-Trong **Authorization Code + PKCE** và OIDC:
+In **Authorization Code + PKCE** and OIDC:
 
-| Giá trị | Vai trò chính | Điều cần kiểm |
+| Value | Primary role | What must be checked |
 |---|---|---|
-| **state** | Client tương quan authorization response với yêu cầu đã tạo, chống mix-up/CSRF theo flow | Giữ nguyên, đúng browser/transaction, TTL và issuer binding |
-| **nonce (OIDC)** | Liên kết ID token với authentication request trong các flow áp dụng | ID token đã verify, nonce đúng request, chống replay |
-| **code_verifier** | Secret chứng minh client nắm verifier khi đổi authorization code | AS kiểm quan hệ với **code_challenge** đã lưu, code/client/redirect binding |
-| **code_challenge** | Dẫn xuất từ verifier theo phương thức PKCE được hỗ trợ | Phải kiểm **S256** theo policy, không chấp nhận downgrade |
-| **authorization code** | Credential ngắn hạn để đổi lấy token | Đúng client, redirect URI, TTL, single-use, PKCE |
+| **state** | Client correlates authorization response with its initiated request, mitigating mix-up/CSRF per flow | Preserved verbatim, tied to right browser/transaction, TTL, and issuer binding |
+| **nonce (OIDC)** | Binds the ID token to the authentication request where applicable | Verified ID token, nonce matches request, replay prevention |
+| **code_verifier** | Secret proving the client owns the verifier during code exchange | AS checks match against stored **code_challenge**, code/client/redirect binding |
+| **code_challenge** | Derived from verifier under supported PKCE method | Must enforce **S256** per policy; reject downgrades |
+| **authorization code** | Short-lived credential exchanged for tokens | Matches client, redirect URI, TTL, single-use, PKCE |
 
-Ví dụ PKCE S256:
+PKCE S256 example:
 
 \[
 \text{code\_challenge} =
@@ -558,85 +558,85 @@ Ví dụ PKCE S256:
 \operatorname{ASCII}(\text{code\_verifier}))\right)
 \]
 
-AS phải tính lại challenge từ code_verifier được trình bày, đối chiếu với **challenge đã ràng buộc với chính authorization code**, rồi kiểm các điều kiện còn lại. Nếu tự triển khai so bytes digest/challenge, tránh early-exit comparator; tốt hơn là dùng thư viện OAuth PKCE đáng tin và kiểm format theo RFC.
+The AS must recompute the challenge from the presented `code_verifier`, compare it against the **challenge bound to that specific authorization code**, and verify all remaining conditions. When comparing digest/challenge bytes directly, avoid early-exit comparators; better yet, use a trusted OAuth PKCE library with strict RFC format validation.
 
-### Constant-time không thay state binding
+### Constant-time does not replace state binding
 
-Giả sử `state` được so bằng `MessageDigest.isEqual` và khớp chính xác, nhưng client dùng nó trong transaction thuộc **issuer khác**, hoặc dùng một state chung cho mọi browser. Hệ thống vẫn có thể mắc **login CSRF, mix-up hoặc replay**.
+Suppose `state` is compared with `MessageDigest.isEqual` and matches byte for byte, yet the client accepts it in a transaction belonging to a **different issuer**, or shares one `state` across all browsers. The system still suffers from **login CSRF, mix-up, or replay**.
 
-**Sự khớp bằng byte là điều kiện cần trong một số bước, không phải chứng cứ toàn bộ OAuth flow hợp lệ.** Phải kiểm transaction chưa dùng, đúng session/browser, đúng issuer, redirect URI và các ràng buộc PKCE theo profile.
+**Byte equality is necessary in some steps, never proof that the entire OAuth flow is valid.** You must check that the transaction is unused, belongs to the current session/browser, matches the issuer, redirect URI, and PKCE constraints per profile.
 
-### Nếu state sai format?
+### What if `state` has an invalid format?
 
-Giới hạn độ dài và định dạng công khai ngay ở parser là bình thường. Không giữ state quá dài hoặc chứa dữ liệu nhạy cảm thô; tốt nhất dùng **giá trị random opaque**, lưu binding trong server-side state. Đừng biến một state có format khác nhau thành oracle tiết lộ cấu trúc session bí mật.
+Rejecting malformed public lengths and formats right in the parser is fine. Never keep `state` unbounded or pack raw sensitive data into it; ideally use an **opaque random value** with server-side transaction binding. Never turn format errors in `state` into an oracle revealing secret session structure.
 
-## 15. Password, PIN và OTP: constant-time không chữa entropy thấp
+## 15. Passwords, PINs, and OTPs: constant-time cannot cure low entropy
 
-Một hệ thống đăng nhập có thể kiểm password, PIN hoặc TOTP. Các credential này khác HMAC tag ngẫu nhiên 256-bit:
+A login flow may check passwords, PINs, or TOTP codes. These credentials differ fundamentally from 256-bit random HMAC tags:
 
-| Credential | Vấn đề trọng tâm | Hướng bảo vệ |
+| Credential | Core risk | Primary defense |
 |---|---|---|
-| **User password** | Entropy có thể thấp, bị brute force/credential stuffing | Password hashing có salt và cost phù hợp (Argon2id/bcrypt/scrypt/PBKDF2 theo policy), rate limits, MFA |
-| **PIN ngắn** | Không gian nhỏ | Giới hạn thử, lockout/challenge/risk signals, TTL khi thích hợp |
-| **TOTP/HOTP code** | Mã ngắn, có cửa sổ thời gian/counter | Rate limits, chống replay, kiểm time window, secret storage |
-| **Recovery token ngẫu nhiên** | Bearer credential có entropy cao | TTL ngắn, one-time use, HMAC/digest storage và đối chiếu an toàn |
-| **MAC/tag** | Có thể là secret-dependent expected bytes | Dùng HMAC/AEAD cryptographic verification, CT compare khi phù hợp |
+| **User password** | Potentially low entropy, brute-force / credential stuffing | Salted, memory/cost-hardened password hashing (Argon2id/bcrypt/scrypt/PBKDF2 per policy), rate limits, MFA |
+| **Short PIN** | Small search space | Attempt limits, lockouts/challenges/risk signals, short TTL where appropriate |
+| **TOTP/HOTP code** | Short numeric code with time/counter window | Rate limits, anti-replay, time-window validation, secure secret storage |
+| **Random recovery token** | High-entropy bearer credential | Short TTL, single-use, HMAC/digest storage, and timing-safe comparison |
+| **MAC/tag** | Secret-dependent expected bytes | HMAC/AEAD cryptographic verification, CT compare where appropriate |
 
-### Không so plaintext password bằng equals
+### Never compare plaintext passwords with `equals`
 
 ~~~java
-// Sai: không được lưu password dưới dạng plaintext.
+// Wrong: never store plaintext passwords.
 if (storedPassword.equals(inputPassword)) {
     login();
 }
 ~~~
 
-Đúng về nguyên tắc:
+Sound architecture in principle:
 
 ~~~text
-User nhập password
-    -> password hashing verifier từ thư viện uy tín
-    -> xác minh hash có salt/cost đúng profile
-    -> kết hợp account status, rate limits, MFA và session policy
+User enters password
+    -> password hashing verifier from trusted library
+    -> verify salted/cost-configured hash per profile
+    -> combine with account status, rate limits, MFA, and session policy
 ~~~
 
-**Không chỉ SHA-256 password rồi so bằng constant-time**: một hash nhanh dù so đúng timing vẫn có nguy cơ brute-force offline khi database bị lộ. Dùng **password hashing có cost**, salt và cấu hình được cập nhật. Nếu username không tồn tại và server bỏ qua hoàn toàn bước password hashing, khác biệt thời gian có thể góp phần tạo **account enumeration**; chính sách có thể dùng dummy verifier đúng cost để giảm khác biệt, đồng thời dùng generic errors và throttling. Điều đó **không bảo đảm** mọi đường DB/network có thời gian giống nhau.
+**Do not simply SHA-256 hash a password and compare in constant time**: fast hashes remain vulnerable to offline brute force if the database leaks. Use **costed, salted password hashing** with maintained parameters. When a username does not exist and the server skips hashing entirely, the timing gap can contribute to **account enumeration**; policy may run a dummy verification with equivalent cost to narrow the gap alongside generic errors and throttling. Even then, this **does not guarantee** identical DB/network timings across all paths.
 
-### OTP cần kiểm single-use
+### OTPs require single-use enforcement
 
-Giả sử TOTP của user đúng, comparator constant-time trả true. Nếu server cho dùng cùng code 20 lần trong cửa sổ 30 giây mà không có chính sách replay, attacker có thể phát lại mã. Vì vậy **time window, attempt budget, one-time/replay detection và atomicity** quan trọng song song với việc so mã.
+Suppose a user submits a valid TOTP and a constant-time comparator returns true. If the server lets the same code be reused 20 times inside the 30-second window without replay controls, an attacker can replay it. Thus **time window, attempt budget, one-time/replay tracking, and atomicity** matter alongside checking the code.
 
-Không dùng constant-time comparison để né thiết kế **rate limiting** cho mã 6 chữ số — một attacker vẫn có thể đoán một mã bất kỳ trong không gian nhỏ qua nhiều attempts nếu server cho phép.
+Never use constant-time comparison as an excuse to skip **rate limiting** on 6-digit codes—an attacker can still brute-force a tiny space over permitted attempts.
 
-## 16. Thời gian tổng thể của endpoint vẫn có thể tiết lộ thông tin
+## 16. Whole-endpoint timing can still leak information
 
-Một lỗi kiến trúc:
+An architectural flaw:
 
 ~~~text
 1. Parse token.
 2. Database lookup.
-3. Nếu không tìm thấy token: trả 401 trong 1 ms.
-4. Nếu tìm thấy: tính HMAC, kiểm expiry, gọi policy service.
-5. Trả 401 trong 20 ms nếu secret sai.
+3. If token not found: return 401 in 1 ms.
+4. If found: compute HMAC, check expiry, call policy service.
+5. Return 401 in 20 ms if secret fails.
 ~~~
 
-Dù bước kiểm HMAC ở mục 4 là constant-time, attacker có thể quan sát **hai nhóm thời gian**. Điều đó có thể tiết lộ **selector/token ID tồn tại hay không**, hoặc khác biệt giữa account còn hoạt động và account bị khóa.
+Even if the HMAC check in step 4 is constant-time, an attacker can observe **two distinct timing clusters**. That can expose **whether a selector/token ID exists**, or distinguish active accounts from locked accounts.
 
-### Phân loại những rò rỉ cần đánh giá
+### Leak classes to evaluate
 
-- **Token/account existence** qua query miss/hit.
-- **Credential prefix match** qua comparator thoát sớm.
-- **Trạng thái token** (unknown/expired/revoked) qua HTTP code hoặc thông báo quá chi tiết.
-- **Tenant/client membership** qua policy service I/O.
-- **Cache state** (valid token cache hit nhanh, invalid token cache miss chậm).
-- **Trạng thái signing key** qua lựa chọn nhánh crypto khác nhau.
-- **Server error/timeout** qua dependency hoặc fallback bất thường.
+- **Token/account existence** via query miss vs. hit.
+- **Credential prefix match** via early-exit comparator.
+- **Token state** (unknown/expired/revoked) via overly specific HTTP codes or messages.
+- **Tenant/client membership** via policy service I/O.
+- **Cache state** (fast valid-token cache hit vs. slow invalid-token miss).
+- **Signing key status** via differing crypto code paths.
+- **Server errors/timeouts** via abnormal dependency behavior or fallbacks.
 
-Không phải mọi khác biệt đều có thể loại bỏ hoàn toàn hoặc nhất thiết là lỗ hổng có thể khai thác. Điều cần làm là **đánh giá bí mật nào bị lộ, mức độ đo được và hậu quả**, sau đó thiết kế lớp phòng thủ phù hợp.
+Not every discrepancy can be eliminated or constitutes an exploitable vulnerability. What matters is **assessing which secrets could leak, how measurable the signal is, and the impact**, then deploying matching defenses.
 
-### Không biến mọi request thành sleep cố định
+### Do not turn every invalid request into a fixed `sleep`
 
-Một biện pháp phổ biến nhưng yếu là:
+A common yet weak workaround:
 
 ~~~text
 if invalid:
@@ -644,56 +644,56 @@ if invalid:
     return 401
 ~~~
 
-Sleep cố định **không làm các đường xử lý trước đó biến mất**; attacker vẫn có thể thống kê phần chênh lệch, còn hệ thống bị tăng latency và chi phí DoS. **Random sleep** cũng không thay thế comparator mật mã hay response policy. Hãy sửa điểm rò chính, dùng thư viện an toàn, áp dụng rate limits và giới hạn số phép thử.
+Fixed sleeps **do not erase earlier branching variance**; attackers can still extract differences statistically, while the system pays higher latency and DoS amplification costs. **Random sleep** likewise never replaces a proper cryptographic comparator or response policy. Fix the underlying leak, use safe libraries, enforce rate limits, and cap retry budgets.
 
-## 17. Timing attack khi so MAC: vì sao một byte lại quan trọng?
+## 17. Timing attacks on MAC comparison: why can a single byte matter?
 
-Xét một server tự so MAC dài 32 byte:
+Consider a server comparing 32-byte MACs manually:
 
 ~~~text
 expected HMAC tag:
-  [b0, b1, b2, ... b31]  (không cho attacker biết)
+  [b0, b1, b2, ... b31]  (unknown to attacker)
 
-Attacker đoán:
+Attacker guesses:
   [g0, g1, g2, ... g31]
 
 Naive comparator:
-  dừng khi gi != bi lần đầu
+  stops on the first gi != bi
 ~~~
 
-Nếu thời gian có tương quan đủ rõ với **số byte đầu khớp**, attacker về mặt mô hình có thể:
+If execution time correlates noticeably with **how many leading bytes match**, conceptually an attacker can:
 
-1. Cố định các byte đầu đã suy ra.
-2. Thử các giá trị khác nhau cho byte kế tiếp.
-3. Lặp nhiều mẫu để phân biệt giá trị có thời gian so sánh dài hơn.
-4. Tiếp tục tới hết tag nếu oracle và attempt budget cho phép.
+1. Fix the prefix bytes already inferred.
+2. Sweep candidate values for the next byte.
+3. Repeat measurements across many samples to distinguish the longest-running candidate.
+4. Continue across the tag if the oracle and attempt budget permit.
 
-Đây là **mô hình phân tích điểm yếu**, không phải cam kết một tấn công từ xa luôn thực hiện được; khác biệt vài instruction thường bị nhiễu, một số cách triển khai so sánh đã được tối ưu/chống rò, và rate limits có thể cắt khả năng lấy mẫu.
+This is a **weakness analysis model**, not a promise that remote exploitation always succeeds; a difference of a few instructions is often buried in noise, certain comparisons are already guarded/optimized, and rate limits cut off sampling.
 
-**Trọng tâm phòng thủ:** dùng một cryptographic verifier không có đường thoát theo byte đầu tiên khác và không cho attacker thử vô hạn. Không cần viết một tấn công thật vào production để chứng minh đoạn `return false` trong vòng lặp theo secret là thiết kế không phù hợp.
+**Defensive priority:** use a cryptographic verifier without an early-exit branch on the first mismatching byte and do not let attackers probe without limits. You do not need to write a live production exploit to conclude that `return false` inside a secret-byte loop is bad design.
 
-## 18. Những gì constant-time comparison không bảo vệ
+## 18. What constant-time comparison does not protect against
 
-| Rủi ro | Comparator tốt có giải quyết không? | Lớp cần bổ sung |
+| Risk | Solved by a good comparator? | Layers still required |
 |---|---|---|
-| Token bị lộ qua **log/analytics** | **Không** | Redaction từ nguồn, không lưu raw credential |
-| Token bị đánh cắp và **replay** | **Không** | TTL, scope/audience, sender-constraining và revoke |
-| JWT dùng **alg/key sai** | **Không** | JOSE verifier, issuer/key binding, alg allowlist |
-| Opaque token đã **expired/revoked** | **Không** | AS/RS state validation, introspection và cache freshness |
-| Access token gửi tới **sai audience** | **Không** | Audience và resource policy enforcement |
-| Refresh token bị dùng làm **access token** | **Không** | Token purpose validation và đúng endpoint |
-| OTP entropy thấp | **Không** | Rate limits, TTL, single-use và MFA policy |
-| Password yếu/brute-force offline | **Không** | Slow password KDF, salt, MFA và password policy |
-| Open redirect sau OAuth logout | **Không** | Exact registered redirect URI và state binding |
-| CSRF/OIDC state mix-up | **Không** | Session/transaction/issuer binding |
-| DB lookup tiết lộ token existence | **Không tự động** | Query/error policy và threat modeling |
-| Spectre/cache-timing/microarchitectural attacks | **Không thể mặc định** | Crypto implementations và hạ tầng có bảo vệ thích hợp |
+| Token leaked via **logs/analytics** | **No** | Redact at source; never store raw credentials |
+| Stolen token **replayed** | **No** | TTL, scope/audience, sender constraints, revocation |
+| JWT uses **wrong `alg`/key** | **No** | JOSE verifier, issuer/key binding, alg allowlist |
+| Opaque token **expired/revoked** | **No** | AS/RS state validation, introspection, cache freshness |
+| Access token sent to **wrong audience** | **No** | Audience and resource policy enforcement |
+| Refresh token presented as **access token** | **No** | Token purpose validation and endpoint isolation |
+| Low OTP entropy | **No** | Rate limits, TTL, single-use, MFA policy |
+| Weak password / offline brute force | **No** | Slow salted password KDF, MFA, password policy |
+| Open redirect after OAuth logout | **No** | Exact registered redirect URI and state binding |
+| CSRF/OIDC state mix-up | **No** | Session/transaction/issuer binding |
+| DB lookup leaking token existence | **Not automatically** | Query/error policy and threat modeling |
+| Spectre / cache-timing / microarchitectural attacks | **Not guaranteed by default** | Side-channel-hardened crypto implementations and platform controls |
 
-**Đừng nhầm một thuộc tính của hàm so sánh với sự an toàn của cả giao thức**. Hệ thống OAuth/OIDC còn phụ thuộc token issuance, validation, storage, transport, consent, revocation và phân quyền API.
+**Never mistake a comparison primitive's property for full protocol security.** OAuth/OIDC security still depends on token issuance, validation, storage, transport, consent, revocation, and API authorization.
 
-## 19. Java: verify HMAC tag theo định dạng Base64URL cố định
+## 19. Java: verifying a fixed-format Base64URL HMAC tag
 
-Đây là ví dụ **Java 17+** nhỏ có thể đặt trong một class để kiểm **HMAC-SHA-256** trên một thông điệp đã được canonicalize. Nó tách **validation của wire format** (độ dài/cú pháp công khai) khỏi **đối chiếu tag theo nội dung**.
+Here is a concise **Java 17+** example checking **HMAC-SHA-256** over a canonicalized message. It separates **wire-format validation** (public length/syntax) from **tag content comparison**.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -733,9 +733,9 @@ public final class FixedLengthHmacVerifier {
             return false;
         }
 
-        // Bảo đảm một dạng biểu diễn Base64URL không padding duy nhất.
-        // Đây là so sánh biểu diễn công khai do client gửi,
-        // KHÔNG phải so expected secret MAC.
+        // Enforce a single canonical unpadded Base64URL representation.
+        // This compares the public client-supplied encoding,
+        // NOT the expected secret MAC.
         String canonicalTag =
                 Base64.getUrlEncoder().withoutPadding()
                         .encodeToString(supplied);
@@ -750,33 +750,33 @@ public final class FixedLengthHmacVerifier {
             throw new GeneralSecurityException("Unexpected HMAC output");
         }
 
-        // expected là digest có kích thước cố định từ thuật toán.
+        // expected is the fixed-length digest from the algorithm.
         return MessageDigest.isEqual(expected, supplied);
     }
 }
 ~~~
 
-### Các giới hạn phải hiểu trước khi dùng
+### Limitations to understand before using
 
-1. Đầu vào **canonicalMessage** phải được xây từ **giao thức có định nghĩa rõ**. Nếu attacker thay đổi JSON whitespace, HTTP header hoặc đường dẫn để cả hai bên hiểu khác, constant-time compare không giải quyết được.
-2. **HMAC key** phải đến từ trusted key management và thuộc đúng client/issuer/purpose. Không tin key được gửi trong request.
-3. Định dạng ví dụ là **HMAC-SHA-256 đầy đủ 32 bytes**, encode Base64URL **không padding** thành 43 ký tự. Không tự cắt tag nếu không có profile cụ thể quy định tag truncation.
-4. Nhánh từ chối do sai format/length không tiết lộ expected tag; đó là **quy tắc giao thức công khai**. Tuy nhiên, ứng dụng vẫn cần giới hạn request size trước khi allocate/parse.
-5. `Mac` không nên được chia sẻ tự do giữa các threads vì đối tượng có trạng thái; ví dụ tạo instance cho mỗi lần verify.
-6. Không phản hồi **expected HMAC**, không log **hmacKey, suppliedTag** hay raw data nhạy cảm trong exception.
-7. Hàm chỉ xác minh MAC, **không chứng minh authorization của token**. Cần kiểm timestamp, nonce, replay protection, client binding, scope/audience và resource policy khi protocol yêu cầu.
+1. **`canonicalMessage`** must come from a **well-defined protocol specification**. If an attacker can alter JSON whitespace, HTTP headers, or paths so both sides parse differently, constant-time comparison will not help.
+2. **`hmacKey`** must come from trusted key management bound to the exact client/issuer/purpose. Never trust a key sent in the request.
+3. The format above is **full 32-byte HMAC-SHA-256**, unpadded Base64URL encoded to 43 chars. Never truncate tags without an explicit profile specifying truncation.
+4. Rejecting invalid length/format leaks no expected tag; those are **public protocol rules**. Still, bound total request size before allocating or parsing.
+5. `Mac` instances are stateful and not thread-safe; instantiate or obtain per verification call.
+6. Never return **expected HMAC**, and never log **`hmacKey`, `suppliedTag`**, or sensitive raw inputs in exceptions.
+7. This verifies only the MAC, **not token authorization**. Check timestamp, nonce, replay protection, client binding, scope/audience, and resource policy whenever required by the protocol.
 
-**Một MAC hợp lệ nhưng bị replay có thể vẫn được nhận lại** nếu request không gắn timestamp/nonce hoặc server không ngăn reuse. Constant-time giúp bảo vệ quá trình đối chiếu, không thay anti-replay state.
+**A valid yet replayed MAC can still be accepted** if the request lacks a timestamp/nonce or the server fails to reject reuse. Constant-time protects comparison, not anti-replay state.
 
-## 20. Java/JUnit: test đúng-sai, không dùng stopwatch chứng minh constant-time
+## 20. Java/JUnit: test functional correctness, do not use a stopwatch to prove constant-time
 
-Một bộ unit test cơ bản có thể kiểm:
+A basic unit test suite should verify:
 
-- MAC đúng được chấp nhận.
-- MAC sai từ byte đầu, giữa hoặc cuối đều bị từ chối.
-- Tag không đúng độ dài, Base64URL lỗi hoặc không canonical bị từ chối.
-- Cùng dữ liệu nhưng khác key bị từ chối.
-- Request thay đổi nội dung phải bị từ chối.
+- Matching MACs are accepted.
+- MACs corrupted in the first, middle, or last byte are rejected.
+- Wrong length, malformed Base64URL, or non-canonical tags are rejected.
+- Same message under a different key is rejected.
+- Modified request content is rejected.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -832,51 +832,51 @@ final class FixedLengthHmacVerifierTest {
 }
 ~~~
 
-Các test này **chỉ kiểm kết quả logic**. Chúng **không thể chứng minh constant-time** và không kiểm AS/Resource Server integration. Trong một bài kiểm thử thực tế còn phải xác minh key không có giá trị test-only, không được dùng dữ liệu toàn byte 0 làm khóa thật, và xử lý các lỗi parse theo contract.
+These tests **check logical outputs only**. They **cannot prove constant-time behavior** and do not verify AS/Resource Server integration. Real test suites should also confirm no test-only keys or all-zero byte keys appear in production, and verify parse error handling matches the contract.
 
-### Vì sao không assert thời gian bằng `System.nanoTime()` trong JUnit?
+### Why not assert timing via `System.nanoTime()` in JUnit?
 
 ~~~java
-// Không nên dùng làm chứng minh bảo mật:
+// Do not use as a security proof:
 long start = System.nanoTime();
 boolean ok = MessageDigest.isEqual(expected, supplied);
 assertTrue(System.nanoTime() - start < 1000);
 ~~~
 
-Kết quả chạy trên CI chịu **JIT, GC, OS scheduling, CPU frequency và test runner noise**. Một giới hạn nanosecond có thể flake hoặc bị bỏ qua nguy cơ thật. Phép đo performance/timing cần **thiết kế thí nghiệm riêng**; unit tests chứng minh API trả kết quả đúng, không chứng minh tính không phụ thuộc secret của machine code.
+CI measurements suffer from **JIT, GC, OS scheduling, CPU frequency scaling, and runner noise**. A nanosecond threshold either flakes randomly or masks genuine risks. Performance/timing measurements need **dedicated experimental setups**; unit tests prove functional behavior, not secret-independence of machine instructions.
 
-## 21. Phân tích side channel: đo hiệu năng khác chứng minh an toàn
+## 21. Side-channel analysis: measuring performance differs from proving safety
 
-Các công cụ benchmark như **JMH** có ích để đo performance trong JVM, nhưng bản thân một benchmark ngắn **không chứng minh** hàm constant-time. Tình huống cần đánh giá side channel nghiêm túc đòi quy trình threat modeling và phân tích thống kê phù hợp.
+Benchmarking tools like **JMH** help measure JVM throughput, yet a quick microbenchmark **does not prove** constant-time execution. Serious side-channel assessment demands threat modeling and proper statistical methodology.
 
-### Điều gì nên được so sánh?
+### What should be compared?
 
-| Nhóm thử | Dữ liệu đầu vào | Mục tiêu |
+| Test group | Input setup | Goal |
 |---|---|---|
-| **Equal** | Hai MAC bytes giống nhau | Kiểm đường thành công |
-| **First-byte mismatch** | Cùng length, khác byte 0 | Phát hiện early-exit ở đầu |
-| **Middle-byte mismatch** | Cùng length, khác byte giữa | So với đường sai khác ở đầu |
-| **Last-byte mismatch** | Cùng length, khác byte cuối | Phát hiện timing tăng theo prefix |
-| **Different length** | Giá trị đầu vào sai length công khai | Kiểm parsing/format behavior |
-| **Different key/config** | Client có key version khác | Kiểm path selection, không chỉ comparator |
-| **Unknown token/account** | Lookup không tồn tại | Phân tích endpoint enumeration risks |
-| **Valid but expired/revoked** | MAC đúng, trạng thái bị cấm | Phân biệt crypto verification với lifecycle checks |
+| **Equal** | Identical MAC bytes | Check success path |
+| **First-byte mismatch** | Same length, differs at byte 0 | Detect early exit at start |
+| **Middle-byte mismatch** | Same length, differs in middle | Compare against initial mismatch |
+| **Last-byte mismatch** | Same length, differs at end | Detect timing growth with prefix length |
+| **Different length** | Wrong public input length | Inspect parsing/format behavior |
+| **Different key/config** | Client with different key version | Check key-selection path, not just comparator |
+| **Unknown token/account** | Missing lookup record | Analyze endpoint enumeration risks |
+| **Valid but expired/revoked** | Valid MAC, blocked status | Separate crypto verification from lifecycle checks |
 
-### Những điều cần thận trọng
+### Measurement cautions
 
-1. Chạy **warmup đủ** để giảm lệch giữa interpreter và JIT-compiled code.
-2. Cố định **public input size** khi đánh giá phụ thuộc nội dung bí mật.
-3. Tránh phụ thuộc dữ liệu cached của một trường hợp mà nhóm khác không có.
-4. Đo trong môi trường được kiểm soát; **remote timing** có nhiễu khác local timing.
-5. Dùng phương pháp thống kê được thiết kế cho side-channel analysis khi mức rủi ro đủ cao (ví dụ phương pháp test leakage), không chỉ so trung bình của vài request.
-6. Duyệt **source và dependency version**, xem primitive nào cung cấp contract mật mã; khi cần assurance cao, dùng thư viện/provider có tài liệu và đánh giá thích hợp.
-7. Đọc kết quả như **bằng chứng hỗ trợ**, không biến “không thấy khác biệt trong 100 lần đo” thành kết luận an toàn tuyệt đối.
+1. Run **sufficient warmup** to separate interpreter execution from JIT-compiled code.
+2. Keep **public input size** constant when evaluating dependence on secret content.
+3. Avoid cache bias where one test group hits warm memory and another misses.
+4. Measure in a controlled environment; **remote timing** differs from local timing in noise profile.
+5. Apply statistical leakage tests designed for side-channel analysis when risk warrants it, rather than comparing raw averages of a few requests.
+6. Audit **source code and dependency versions** to see which primitives provide cryptographic contracts; for high assurance, use documented and vetted libraries/providers.
+7. Treat results as **supporting evidence**, never concluding "no difference observed in 100 runs" means absolute security.
 
-**Cách phòng thủ ưu tiên vẫn là loại bỏ comparator thoát sớm và dùng cryptographic libraries đã được kiểm chứng**, sau đó áp dụng giới hạn giao thức, rate limit, logging và policy để giảm các kênh khác.
+**The primary defense remains eliminating early-exit comparators and adopting vetted cryptographic libraries**, backed by protocol bounds, rate limits, safe logging, and policy controls.
 
-## 22. Constant-time comparison trong môi trường đa phiên bản khóa
+## 22. Constant-time comparison with multiple key versions
 
-Một Authorization Server có thể xoay HMAC key hoặc lưu nhiều key versions. Đoạn code sau tạo rủi ro:
+An Authorization Server might rotate HMAC keys or keep several versions active. This pattern introduces risk:
 
 ~~~text
 for key in allActiveKeys:
@@ -885,47 +885,47 @@ for key in allActiveKeys:
 return false
 ~~~
 
-Nếu dừng ở key đầu tiên khớp, thời gian có thể tiết lộ **key version** hoặc thành công sau bao nhiêu lần thử. Điều đó có thể không phải secret theo mọi giao thức, nhưng cần tránh khi version hoặc key status là thông tin cần bảo vệ. Quan trọng hơn, việc **thử mọi key** có thể vô tình chấp nhận một key cũ đã bị thu hồi.
+Returning on the first matching key can reveal the **key version** or attempt index. That might not always be secret under every protocol, yet should be avoided when key version or status is sensitive. Worse, **trying every key** can accidentally accept an older key that should be restricted or retired.
 
-### Cách thiết kế đúng ranh giới
+### Drawing clean boundaries
 
-- Dùng **key ID/kid công khai** khi profile cho phép để chọn khóa **từ trusted registry**; không lấy key material từ URL do attacker tự khai.
-- Chỉ chọn key có **purpose/issuer/algorithm/client binding** đúng và còn được phép xác minh.
-- Nếu cần hỗ trợ nhiều key trong rotation, **quy định rõ thời gian overlap** và loại token được phép tiếp tục dùng key cũ.
-- Dùng primitive xác minh đúng cho từng thuật toán; không trộn HS256 với RS256 hoặc tin header **alg** như quyền tự chọn cách verify.
-- Có thể cần **độ dài/đường xử lý tương đương** giữa các key candidates trong threat model đặc biệt; không tự khẳng định một vòng lặp Java là constant-time toàn bộ.
+- Use a **public key ID / `kid`** where permitted by profile to select a key **from a trusted registry**; never load key material from attacker-supplied URLs.
+- Select only keys whose **purpose/issuer/algorithm/client binding** matches and are still authorized for verification.
+- During rotation, **explicitly bound the overlap window** and which token classes may still verify under old keys.
+- Use the right primitive per algorithm; never mix HS256 and RS256 or trust a header's **alg** to pick the verifier arbitrarily.
+- Consider **balanced path work** across key candidates in stricter threat models, without claiming an arbitrary Java loop is globally constant-time.
 
-**Constant-time comparison không phải biện pháp thay thế key rotation, HSM/KMS hay kiểm key compromise.** Khi issuer signing key bị xâm phạm, phải xử lý niềm tin của key/token lineage; một comparator tốt không ngăn việc attacker dùng khóa thật để tạo MAC hoặc chữ ký hợp lệ.
+**Constant-time comparison is no substitute for key rotation, HSM/KMS, or key-compromise response.** If an issuer signing key is compromised, trust for that key/token lineage must be addressed; a sound comparator cannot stop an attacker holding the real key from generating valid MACs or signatures.
 
-## 23. Từ code review tới threat model: các câu hỏi cần hỏi
+## 23. From code review to threat model: questions to ask
 
-Khi review một điểm xác minh bí mật:
+When auditing a secret comparison point:
 
-1. **Đang xác minh cái gì?** MAC bytes, password hash, JWT signature, opaque token verifier, OTP hay public claim?
-2. **Đầu vào nào do attacker kiểm soát?** Value, length, encoding, algorithm, key ID, issuer URL, HTTP method?
-3. **Giá trị expected đến từ đâu?** Trusted key store, client registration, AS introspection, DB record hay raw header chưa tin?
-4. **Có return/break sớm theo nội dung bí mật không?** `String.equals`, `Arrays.equals`, `startsWith` hoặc vòng lặp thủ công?
-5. **Library/primitive có hỗ trợ timing-safe comparison không?** Java `MessageDigest.isEqual`, JOSE/JCA verifier hoặc password/AEAD library?
-6. **Có khóa ràng buộc đúng client/issuer/purpose không?** Một tag đúng với key sai context không tạo quyền.
-7. **Kích thước/encoding có contract cố định không?** Cấm tag thiếu, format mơ hồ, double decoding.
-8. **Đường xử lý thành công/sai có tiết lộ metadata không?** Status, error body, cache hit, user existence?
-9. **Có rate limiting và replay protection không?** Đặc biệt với OTP/nonce/refresh tokens.
-10. **Có kiểm thời hạn, revocation và scope/audience không?** Comparator đúng vẫn có thể chấp nhận token đã revoked nếu logic bỏ qua state.
-11. **Raw secret đi đâu?** Logs, exceptions, tracing, cache key, analytics, crash dumps?
-12. **Có test đúng-sai và kiểm thử hệ thống không?** Đừng chỉ assert Boolean mà quên token lifecycle và quyền API.
+1. **What is being verified?** MAC bytes, password hash, JWT signature, opaque token verifier, OTP, or a public claim?
+2. **Which inputs does the attacker control?** Value, length, encoding, algorithm, key ID, issuer URL, HTTP method?
+3. **Where does the expected value originate?** Trusted key store, client registration, AS introspection, DB record, or unverified header?
+4. **Is there a secret-dependent early return/break?** `String.equals`, `Arrays.equals`, `startsWith`, or a custom loop?
+5. **Does the library/primitive support timing-safe comparison?** Java `MessageDigest.isEqual`, JOSE/JCA verifier, or password/AEAD library?
+6. **Is the key bound to the right client/issuer/purpose?** A valid tag under the wrong context grants no rights.
+7. **Are size and encoding governed by a strict contract?** Reject truncated tags, ambiguous formats, and double decoding.
+8. **Do success and failure paths leak metadata?** Status codes, error bodies, cache hits, user existence?
+9. **Are rate limiting and replay protection enforced?** Especially for OTPs, nonces, and refresh tokens.
+10. **Are expiry, revocation, and scope/audience checked?** A valid byte match still accepts a revoked token if state checks are skipped.
+11. **Where do raw secrets go?** Logs, exceptions, traces, cache keys, analytics, crash dumps?
+12. **Do tests verify both correctness and integration?** Never assert only booleans while forgetting token lifecycles and API authorization.
 
-Ví dụ một PR chỉ đổi:
+For example, a PR changing:
 
 ~~~diff
 - if (expectedMac.equals(suppliedMac)) {
 + if (MessageDigest.isEqual(expectedBytes, suppliedBytes)) {
 ~~~
 
-có thể là **cải tiến đúng** nếu code trước đó so MAC bytes, nhưng cần kiểm **expectedBytes có được tính từ key đúng**, **suppliedBytes có decode/length đúng**, **MAC có gắn request/nonce** và **không còn đường khác chấp nhận request sai**. Bảo mật không hoàn thành chỉ vì đổi tên method.
+may be a **real improvement** if comparing MAC bytes, yet reviewers must still check that **`expectedBytes` uses the right key**, **`suppliedBytes` is strictly decoded/sized**, **the MAC binds request/nonce**, and **no fallback path accepts invalid requests**. Security is not done merely by swapping a method name.
 
-## 24. Ứng cứu nếu phát hiện comparator thoát sớm
+## 24. Incident response when an early-exit comparator is found
 
-Giả sử kiểm tra bảo mật phát hiện endpoint webhook dùng:
+Suppose a security audit finds a webhook endpoint using:
 
 ~~~java
 String supplied = request.getHeader("X-Webhook-Signature");
@@ -934,76 +934,76 @@ if (!expectedHexSignature.equals(supplied)) {
 }
 ~~~
 
-Không thể từ đoạn này suy ngay “HMAC key đã bị lộ”. Nhưng cần xử lý nghiêm túc:
+You cannot immediately conclude "the HMAC key was stolen." Still, treat it seriously:
 
-1. **Xác định phạm vi:** endpoint nào, thuật toán MAC, secret/key được lưu ở đâu, có bao nhiêu client hoặc tenants chịu ảnh hưởng.
-2. **Kiểm khả năng khai thác:** attacker có thể chọn tag, thử bao nhiêu lần, đo local/remote, có log/status khác rò thông tin không.
-3. **Chuyển sang verifier/library phù hợp**, kiểm raw/canonical request và fixed-length tag; triển khai version an toàn.
-4. **Giới hạn thử** và giám sát abuse trong giai đoạn chuyển đổi; không phá dịch vụ hợp lệ một cách tùy tiện.
-5. **Kiểm nhật ký an toàn**: có bất thường về tỷ lệ MAC sai, attempts nhiều, API side effects hay token issuance trái phép không; không trích raw tag/key lên dashboard.
-6. **Đánh giá credential exposure**: nếu có bằng chứng khóa bị lấy hoặc MAC forgery thành công, thực hiện **key rotation/revocation** theo phạm vi và ảnh hưởng.
-7. **Kiểm replay**: ngay cả MAC hợp lệ cũng phải bị ngăn dùng lại nếu protocol yêu cầu nonce/timestamp.
-8. **Regression tests:** sai byte đầu/giữa/cuối, malformed input, wrong key/client, replay, expiry, shared cache/issuer boundaries.
+1. **Scope it:** which endpoint, MAC algorithm, key storage, and how many clients or tenants are affected.
+2. **Assess exploitability:** can an attacker choose tags, how many attempts are allowed, is measurement local or remote, do logs/statuses leak more details?
+3. **Migrate to a proper verifier/library**, checking raw/canonical requests and fixed-length tags; roll out the fixed version.
+4. **Throttle attempts** and monitor for abuse during rollout without needlessly breaking legitimate traffic.
+5. **Audit safely:** look for anomalous MAC failure rates, high attempt counts, unexpected API side effects, or unauthorized token issuance—without pulling raw tags/keys into dashboards.
+6. **Evaluate credential exposure:** if evidence points to key theft or successful MAC forgery, execute **key rotation/revocation** matched to scope and impact.
+7. **Verify replay defenses:** even a valid MAC must be blocked from replay if the protocol specifies nonces/timestamps.
+8. **Add regression tests:** first/middle/last byte mismatches, malformed inputs, wrong key/client, replay, expiry, and shared cache/issuer isolation.
 
-**Không tự rotate toàn bộ issuer signing keys chỉ vì có một comparator thường** nếu chưa có bằng chứng hoặc chính sách yêu cầu; và không trì hoãn sửa comparator chỉ vì chưa chứng minh được exploitation qua Internet.
+**Do not panic-rotate all issuer signing keys solely over a standard comparator** absent evidence or policy requirements; equally, never delay fixing the comparator just because remote Internet exploitation has not been demonstrated.
 
-### Đừng dùng log để “tái dựng MAC”
+### Do not use logs to "reconstruct MACs"
 
-Không ghi full expected tag/supplied tag để điều tra: chính các log ấy có thể trở thành nguồn credential leakage. Sử dụng request ID, error reason codes chuẩn hóa, trusted client reference, counts và thời gian theo buckets/histogram.
+Never log full expected or supplied tags to investigate: those logs themselves become credential leaks. Rely on request IDs, standardized error reason codes, trusted client references, counters, and timing histograms.
 
-## 25. Ba tình huống xuyên suốt trong hệ thống OAuth và API
+## 25. Three end-to-end scenarios in OAuth and API systems
 
-### Tình huống A — BFF ký webhook với HMAC
+### Scenario A — BFF signing a webhook with HMAC
 
-Một **BFF** gọi tới dịch vụ Billing API bằng webhook. Billing API yêu cầu HMAC-SHA-256 của **canonical request**, kèm timestamp và nonce.
+A **BFF** calls the Billing API via webhook. Billing API requires HMAC-SHA-256 over a **canonical request**, including timestamp and nonce.
 
 ~~~text
 Trusted configuration:
-  key_for_client = secret từ KMS của billing-webhook-client
+  key_for_client = KMS secret for billing-webhook-client
   algorithm      = HMAC-SHA-256
   tag_length     = 32 bytes
 
 Request:
   method         = POST
   target         = /billing/events
-  timestamp      = thời gian từ protocol
+  timestamp      = protocol timestamp
   nonce          = random unique value
   signature      = Base64URL(HMAC(canonicalMessage))
 
 Verification:
-  1. Xác định client từ trusted registration.
-  2. Kiểm TLS, format, body size, timestamp window.
-  3. Tạo canonicalMessage theo đúng giao thức.
-  4. Tính expected HMAC bằng key đúng client.
+  1. Identify client from trusted registration.
+  2. Check TLS, format, body size, timestamp window.
+  3. Build canonicalMessage per exact protocol.
+  4. Compute expected HMAC with that client's key.
   5. MessageDigest.isEqual(expectedBytes, suppliedBytes).
-  6. Nếu MAC hợp lệ, kiểm và tiêu thụ nonce atomically.
-  7. Áp dụng policy nghiệp vụ trước side effect.
+  6. If MAC passes, check and consume nonce atomically.
+  7. Enforce business policy before side effects.
 ~~~
 
-**Nếu dùng `String.equals` cho MAC**, có thể tạo timing signal theo vị trí byte khác đầu tiên. **Nếu chỉ sửa comparator nhưng bỏ timestamp/nonce**, một request hợp lệ bị chặn trên đường truyền vẫn có thể bị phát lại. **Nếu key từ tenant-A bị dùng để xác minh tenant-B**, constant-time không ngăn việc xác thực sai miền tin cậy.
+**Using `String.equals` for the MAC** can expose a timing signal tied to the first differing byte. **Fixing only the comparator while omitting timestamp/nonce** still lets an intercepted valid request be replayed. **Using tenant-A's key to verify tenant-B** means constant-time execution still authenticates the wrong trust domain.
 
-### Tình huống B — Opaque refresh token được revoke
+### Scenario B — Revoked opaque refresh token
 
-Authorization Server phát **RT-42** có entropy cao và lưu protected fingerprint/verifier. Client đã ngắt kết nối, nên AS đánh dấu RT-42 **REVOKED**.
+The Authorization Server issues high-entropy **RT-42** and stores its protected fingerprint/verifier. The user disconnects, so the AS marks RT-42 **REVOKED**.
 
 ~~~text
-Token endpoint nhận refresh(RT-42):
+Token endpoint receives refresh(RT-42):
   parse/lookup/verify token secret
   -> token record found
   -> check status: REVOKED
   -> reject refresh (no new AT)
 
-Revocation endpoint nhận revoke(RT-42) lần nữa:
+Revocation endpoint receives revoke(RT-42) again:
   client authentication/ownership
-  -> request hợp lệ với token đã invalid
-  -> no-op idempotent theo RFC 7009
+  -> valid request against already invalid token
+  -> idempotent no-op per RFC 7009
 ~~~
 
-**Constant-time verifier giúp ngăn rò prefix bí mật khi đối chiếu token**, nhưng **revocation state** mới quyết định token đã được dùng tiếp hay chưa. Nếu token RT-42 trước đó bị **rotate**, lần gửi nó tới **token endpoint** có thể là refresh-token reuse cần xem xét; lần gửi nó tới **revocation endpoint** để xóa quyền lại là thao tác idempotent, không được trộn hai semantics.
+**A constant-time verifier protects secret prefixes during matching**, whereas **revocation state** decides whether the token remains usable. If RT-42 had previously been **rotated**, sending it to the **token endpoint** may indicate refresh-token reuse requiring family action; sending it to the **revocation endpoint** is idempotent—do not conflate those two semantics.
 
-### Tình huống C — JWT access token hợp chữ ký nhưng sai audience
+### Scenario C — JWT access token with valid signature but wrong audience
 
-Một access token JWT được ký hợp lệ bởi AS, có claims:
+A JWT access token is validly signed by the AS with claims:
 
 ~~~json
 {
@@ -1016,187 +1016,187 @@ Một access token JWT được ký hợp lệ bởi AS, có claims:
 }
 ~~~
 
-**Đây là payload minh họa, không phải JWT đã ký.** Payments API nhận token này. Kể cả JOSE library xác minh chữ ký bằng một thuật toán chống side channel và có MAC comparator tốt, **Payments API phải từ chối** vì **audience không dành cho payments-api**.
+**This is an illustrative payload, not a signed JWT.** Payments API receives this token. Even if the JOSE library verifies the signature with side-channel-resistant math and a sound MAC comparator, **Payments API must reject it** because **its audience is not `payments-api`**.
 
-Tương tự, Orders API vẫn phải từ chối yêu cầu đọc đơn không thuộc quyền user/tenant hiện tại. **Chữ ký đúng và phép so sánh đúng không đồng nghĩa cấp quyền đúng.**
+Similarly, Orders API must still reject reading an order outside the user/tenant's authority. **A valid signature and proper comparison never equal valid authorization.**
 
-## 26. Ma trận kiểm thử Constant-time comparison
+## 26. Constant-time comparison test matrix
 
-Ma trận dưới đây chủ ý phân biệt **functional unit tests**, **side-channel review** và **system integration tests**. Không có một assert boolean đơn lẻ nào chứng minh được toàn bộ chương trình constant-time.
+The matrix below intentionally separates **functional unit tests**, **side-channel reviews**, and **system integration tests**. No single boolean assertion proves an entire program is constant-time.
 
-| ID | Loại | Trường hợp | Kết quả mong đợi |
+| ID | Category | Case | Expected outcome |
 |---|---|---|---|
-| **S01** | Unit | Hai digest HMAC-SHA-256 cùng 32 byte và cùng giá trị | `MessageDigest.isEqual` trả true |
-| **S02** | Unit | Khác byte đầu của tag | Trả false |
-| **S03** | Unit | Khác byte giữa của tag | Trả false |
-| **S04** | Unit | Khác byte cuối của tag | Trả false |
-| **S05** | Unit | HMAC từ payload và key hợp lệ | Request được xác minh nếu các policy khác đạt |
-| **S06** | Integration | Opaque token hợp lệ, đúng type/issuer/audience/scope | AS/RS có thể chấp nhận theo grant/policy |
-| **S07** | Integration | Client xác thực bằng private_key_jwt đúng profile | AS xác minh chữ ký bằng public key đúng client |
-| **F01** | Unit | HMAC sai byte đầu, code dùng `Arrays.equals` | Code review nhận diện thiếu bảo đảm CT; thay bằng primitive phù hợp |
-| **F02** | Unit | HMAC sai byte cuối, code dùng vòng lặp return false sớm | Code review đánh dấu timing-dependent prefix |
-| **F03** | Unit | Hai digest khác độ dài | Từ chối; không chấp nhận tag cắt ngắn |
-| **F04** | Unit | Tag Base64URL malformed | Từ chối, không throw lộ stack trace/secret |
-| **F05** | Unit | Tag Base64URL có biểu diễn không canonical | Từ chối theo strict encoding policy |
-| **F06** | Unit | HMAC đúng bytes nhưng key của client khác | Từ chối |
-| **F07** | Unit | HMAC đúng key nhưng request body bị sửa | Từ chối |
-| **F08** | Unit | HMAC đúng key nhưng HTTP path/method bị sửa | Từ chối nếu được đưa vào canonical request |
-| **F09** | Security | MAC hợp lệ bị phát lại với nonce đã dùng | Từ chối theo anti-replay policy |
-| **F10** | Security | MAC hợp lệ nhưng timestamp ngoài cửa sổ | Từ chối |
-| **F11** | Security | Attacker gửi tag quá dài/hàng MB | Parser giới hạn kích thước; không OOM/CPU DoS |
-| **F12** | Security | Attacker gửi quá nhiều tag sai | Rate limit/throttling và bảo vệ hạ tầng hoạt động |
-| **F13** | Security | Server trả lỗi khác nhau theo byte prefix khớp | Không rò số byte matching trong error response |
-| **F14** | Review | User account không tồn tại bỏ qua password KDF | Đánh giá account-enumeration timing, không coi CT digest là đủ |
-| **F15** | Review | Password được hash một lần bằng SHA-256 nhanh | Bị coi là không đủ password-hardening |
-| **F16** | Security | OTP đúng được gửi lại nhiều lần | One-time/replay protection ngăn dùng lại theo policy |
-| **F17** | Security | OTP sai được đoán liên tục | Rate limits/lockout hoạt động, không dựa duy nhất vào CT |
-| **F18** | OAuth | OIDC nonce đúng bytes nhưng thuộc auth transaction khác | Từ chối do transaction binding |
-| **F19** | OAuth | State đúng nhưng issuer khác với transaction | Từ chối mix-up |
-| **F20** | OAuth | PKCE verifier sai được gửi đổi authorization code | Token endpoint từ chối |
-| **F21** | OAuth | Code bị dùng lại sau một lần đổi thành công | Token endpoint từ chối replay |
-| **F22** | OAuth | Refresh token dùng làm Bearer ở Resource Server | RS từ chối sai token purpose |
-| **F23** | OAuth | ID token dùng làm access token | RS từ chối sai token purpose/audience |
-| **F24** | OAuth | JWT signature đúng nhưng `aud` sai API | RS từ chối |
-| **F25** | OAuth | JWT đúng signature nhưng hết `exp` | RS từ chối |
-| **F26** | OAuth | Opaque token verifier khớp nhưng token revoked | AS/RS từ chối theo state |
-| **F27** | OAuth | Access token đúng scope nhưng sai tenant/resource | RS từ chối theo object-level authorization |
-| **F28** | Crypto | JWT header `alg` yêu cầu thuật toán không allowlist | JOSE verifier từ chối, không downgrade |
-| **F29** | Crypto | JWT `kid` trỏ nguồn key không tin cậy | Không fetch/accept untrusted key |
-| **F30** | Crypto | HMAC key version đã revoke vẫn được thử | Không nhận key không còn được phép |
-| **F31** | Token store | DB lookup theo public selector khác biệt thời gian | Phân tích enumeration threat; CT byte compare không bị coi là đủ |
-| **F32** | Token store | Token raw bị ghi vào Redis key/log/metric label | Kiểm thử phát hiện lộ credential |
-| **F33** | Cache | Token AT bị revoke, positive cache introspection còn stale | Độ trễ ngừng truy cập không vượt policy |
-| **F34** | Cache | Cùng token string thử dưới hai issuer/RS context | Cache không trộn trusted contexts |
-| **F35** | Review | Dev viết vòng lặp `diff |= a[i] ^ b[i]` | Không tự tuyên bố có CT guarantee cho JVM/hardware |
-| **F36** | Review | Unit test đo nanoTime rồi assert dưới ngưỡng | Không coi đó là chứng minh CT |
-| **F37** | Review | Code so raw JWT signature bằng digest tự tạo thay JCA | Dùng cryptographic verifier đúng thuật toán/profile |
-| **F38** | Review | AES-GCM tag tự tách và so bằng equals | Dùng AEAD implementation thay so tag thủ công |
-| **F39** | Review | Secret được dùng làm dynamic substring/prefix search | Loại bỏ secret-dependent early-exit path |
-| **F40** | Operations | Log/exception in `expectedTag` hoặc HMAC key | Không để credential bí mật rời trusted boundary |
+| **S01** | Unit | Two identical 32-byte HMAC-SHA-256 digests | `MessageDigest.isEqual` returns true |
+| **S02** | Unit | First byte of tag differs | Returns false |
+| **S03** | Unit | Middle byte of tag differs | Returns false |
+| **S04** | Unit | Last byte of tag differs | Returns false |
+| **S05** | Unit | Valid HMAC for payload and key | Request verifies if remaining policies pass |
+| **S06** | Integration | Valid opaque token with matching type/issuer/audience/scope | AS/RS may accept per grant/policy |
+| **S07** | Integration | Client authenticates via `private_key_jwt` per profile | AS verifies signature with client's registered public key |
+| **F01** | Unit | First byte wrong, code uses `Arrays.equals` | Code review flags lack of CT guarantee; replace with proper primitive |
+| **F02** | Unit | Last byte wrong, loop returns false early | Code review flags timing-dependent prefix |
+| **F03** | Unit | Digests have different lengths | Reject; never accept truncated tag |
+| **F04** | Unit | Malformed Base64URL tag | Reject without throwing stack traces/secrets |
+| **F05** | Unit | Non-canonical Base64URL tag | Reject per strict encoding policy |
+| **F06** | Unit | Valid HMAC bytes under another client's key | Reject |
+| **F07** | Unit | Right key, modified request body | Reject |
+| **F08** | Unit | Right key, modified HTTP path/method | Reject if included in canonical request |
+| **F09** | Security | Valid MAC replayed with already-used nonce | Reject per anti-replay policy |
+| **F10** | Security | Valid MAC with out-of-window timestamp | Reject |
+| **F11** | Security | Attacker sends multi-MB oversized tag | Parser enforces bounds; no OOM/CPU DoS |
+| **F12** | Security | Attacker floods invalid tags | Rate limiting/throttling and infrastructure protections trigger |
+| **F13** | Security | Server error varies with matched prefix bytes | No matched-byte leak in error response |
+| **F14** | Review | Missing user account skips password KDF | Assess account-enumeration timing; do not treat CT digest as sufficient |
+| **F15** | Review | Password hashed once with fast SHA-256 | Flagged as inadequate password hardening |
+| **F16** | Security | Valid OTP submitted repeatedly | One-time/replay protection blocks reuse per policy |
+| **F17** | Security | Wrong OTPs guessed continuously | Rate limits/lockout enforce caps rather than relying only on CT |
+| **F18** | OAuth | OIDC nonce matches bytes of another auth transaction | Rejected by transaction binding |
+| **F19** | OAuth | Matching state with wrong transaction issuer | Rejected for mix-up |
+| **F20** | OAuth | Wrong PKCE verifier sent for authorization code | Token endpoint rejects |
+| **F21** | OAuth | Authorization code reused after successful exchange | Token endpoint rejects replay |
+| **F22** | OAuth | Refresh token used as Bearer at Resource Server | RS rejects wrong token purpose |
+| **F23** | OAuth | ID token used as access token | RS rejects wrong token purpose/audience |
+| **F24** | OAuth | Valid JWT signature with wrong API `aud` | RS rejects |
+| **F25** | OAuth | Valid JWT signature past `exp` | RS rejects |
+| **F26** | OAuth | Opaque token verifier matches, token revoked | AS/RS rejects per state |
+| **F27** | OAuth | Access token right scope, wrong tenant/resource | RS rejects via object-level authorization |
+| **F28** | Crypto | JWT header `alg` requests non-allowlisted algorithm | JOSE verifier rejects without downgrade |
+| **F29** | Crypto | JWT `kid` points to untrusted key source | Does not fetch/accept untrusted key |
+| **F30** | Crypto | Revoked HMAC key version still tried | Disallowed key rejected |
+| **F31** | Token store | DB lookup by public selector shows timing variance | Analyze enumeration threat; CT byte comparison not assumed sufficient |
+| **F32** | Token store | Raw token written to Redis key/log/metric label | Test flags credential leak |
+| **F33** | Cache | Access token revoked while positive introspection cache stays stale | Access shutoff latency respects policy |
+| **F34** | Cache | Same token string tested under two issuer/RS contexts | Cache never mixes trusted contexts |
+| **F35** | Review | Dev writes `diff |= a[i] ^ b[i]` loop | Does not claim JVM/hardware CT guarantee |
+| **F36** | Review | Unit test measures `nanoTime` and asserts threshold | Not accepted as proof of CT |
+| **F37** | Review | Code compares raw JWT signature against custom digest instead of JCA | Replace with proper cryptographic signature verifier |
+| **F38** | Review | AES-GCM tag extracted and compared with equals | Use AEAD implementation rather than manual tag compare |
+| **F39** | Review | Secret compared via dynamic substring/prefix search | Remove secret-dependent early-exit path |
+| **F40** | Operations | Logs/exceptions print `expectedTag` or HMAC key | Keep secret credentials inside trust boundary |
 
-### Integration test A — MAC đúng nhưng nonce đã dùng
-
-~~~text
-Given:
-  Client C1 và AS/API chia sẻ key HMAC theo policy.
-  Client tạo request R với timestamp T, nonce N và MAC M.
-  Request lần đầu được xác minh và nonce N được consume atomically.
-When:
-  Client/attacker gửi lại nguyên R, T, N, M.
-Then:
-  MAC comparison vẫn có thể trả true.
-  Server từ chối request lần hai do nonce đã dùng.
-  Không có side effect nghiệp vụ thứ hai.
-~~~
-
-**Mục tiêu của test:** chứng minh **constant-time MAC verification khác replay prevention**, không kiểm oracle timing bằng cách gọi cùng một request hai lần rồi so nanoseconds.
-
-### Integration test B — Token verifier khớp nhưng token revoked
+### Integration test A — Valid MAC with already-used nonce
 
 ~~~text
 Given:
-  Opaque access token AT1 được AS phát hợp lệ.
-  AS lưu verifier digest và trạng thái ACTIVE.
+  Client C1 and AS/API share an HMAC key per policy.
+  Client builds request R with timestamp T, nonce N, and MAC M.
+  The first request verifies cleanly and consumes nonce N atomically.
 When:
-  AT1 bị revoke tại AS.
-  Client gửi lại AT1 tới RS/token introspection path.
+  Client/attacker replays the identical R, T, N, M.
 Then:
-  Digest/secret comparison có thể khớp.
-  AS trả inactive theo chính sách đối với AT1.
-  RS từ chối token theo introspection/current-state policy.
-  Không ghi raw AT1 trong debug log hoặc audit.
+  MAC comparison may still return true.
+  Server rejects the second request because the nonce was already used.
+  No second business side effect occurs.
 ~~~
 
-**Mục tiêu của test:** kiểm **token lifecycle** tách khỏi cryptographic equality. Nếu RS cache `active=true`, phải kiểm thêm revocation freshness SLO và invalidation, không quy trách nhiệm sai cho comparator.
+**Test objective:** demonstrate that **constant-time MAC verification is distinct from replay prevention**, rather than testing timing oracles by running the same request twice and subtracting nanoseconds.
 
-### Integration test C — So sánh MAC không được phụ thuộc byte sai đầu tiên
+### Integration test B — Matching token verifier on a revoked token
 
 ~~~text
 Given:
-  Server kiểm HMAC-SHA-256 tag cố định 32 bytes.
-  Tester chuẩn bị tags sai ở byte 0, 15, 31.
+  AS validly issues opaque access token AT1.
+  AS stores verifier digest and ACTIVE status.
 When:
-  Gửi các tags trong một môi trường kiểm soát.
+  AT1 is revoked at the AS.
+  Client resends AT1 to RS / introspection path.
 Then:
-  Cả ba bị từ chối nhất quán về logic và public error.
-  Source/code review xác nhận dùng primitive có contract phù hợp.
-  Nếu mức assurance yêu cầu, thực hiện kiểm tra side-channel
-  chuyên dụng trong môi trường đo có thiết kế thống kê.
-  Không chỉ dựa vào JUnit nanoTime hay một vài mẫu HTTP.
+  Digest/secret comparison may match.
+  AS returns inactive per policy for AT1.
+  RS rejects token per introspection/current-state policy.
+  Raw AT1 is absent from debug and audit logs.
 ~~~
 
-**Quan trọng:** Không đặt kỳ vọng “ba request phải có cùng thời gian chính xác”. Đồng đều tuyệt đối qua mạng là yêu cầu không thực tế; xác minh tập trung vào primitive, thiết kế secret-independent và bằng chứng đo chuyên dụng theo mức rủi ro.
+**Test objective:** test **token lifecycle** separately from cryptographic equality. If the RS caches `active=true`, test revocation freshness SLO and cache invalidation too rather than misattributing the issue to the comparator.
 
-## 27. Checklist triển khai Constant-time comparison
+### Integration test C — MAC comparison independent of first mismatching byte
 
-1. **Đúng đối tượng:** Có xác định đây là MAC, secret verifier, password/OTP, JWT signature hay public claim?
-2. **Threat model:** Có biết attacker điều khiển gì, đo được ở đâu, có bao nhiêu attempts và bí mật entropy bao nhiêu?
-3. **Không early exit theo bí mật:** Tránh `String.equals`, `Arrays.equals`, `startsWith` và vòng lặp tự thoát sớm cho MAC/digest.
-4. **Thư viện chuẩn:** Với digest/MAC fixed-length dùng `MessageDigest.isEqual` phù hợp; chữ ký số/AEAD/password dùng verifier chuyên biệt.
-5. **Thứ tự đối số:** Khi dùng Java `MessageDigest.isEqual`, expected digest cố định độ dài đứng trước.
-6. **Format:** Input có max size, encoding strict, expected byte length và canonicalization rõ?
-7. **Không chấp nhận tag cắt ngắn:** Trừ khi giao thức có profile truncation được phê duyệt riêng.
-8. **Key material:** Secret/HMAC key đến từ key manager đúng issuer/client/purpose; không hard-code, không log?
-9. **Request binding:** MAC gắn đúng method/path/body/timestamp/nonce nếu giao thức dùng các trường đó?
-10. **Replay:** OTP, nonce, PKCE code và refresh token reuse được kiểm độc lập so với MAC equality?
-11. **JWT:** Sử dụng JOSE library, alg allowlist, đúng key, iss, aud, exp/nbf và token profile?
-12. **OAuth:** Phân biệt access/refresh/ID token, đúng RS audience và scope, grant/client binding?
-13. **Status:** Expired/revoked token phải bị từ chối dù digest/verifier khớp?
-14. **Storage:** Token raw không nằm trong log, cache key, analytics, error response hoặc ORM `toString`?
-15. **High-entropy secrets:** Random bearer token do CSPRNG tạo, không xây từ username/timestamp/counter?
-16. **Password:** Dùng slow password hashing, salt, MFA và chống account enumeration; không chỉ HMAC/CT compare.
-17. **OTP:** Rate limit, giới hạn thời gian và one-time semantics; không dựa chỉ vào CT compare.
-18. **Error policy:** Public failures không tiết lộ số byte khớp hoặc sensitive metadata không cần thiết?
-19. **Dependency paths:** DB lookup/cache/token existence timing được đánh giá riêng, không mặc nhiên constant-time?
-20. **Concurrency:** One-time state và revocation được thực thi atomic nếu có nhiều AS/RS instances?
-21. **Tests:** Có valid/invalid, first/middle/last mismatch, wrong key/client, malformed/length, replay và revoked cases?
-22. **Measurement:** Không dùng stopwatch unit test làm chứng minh; khi cần dùng controlled side-channel methodology?
-23. **Dependency versions:** JDK, JOSE, cryptography provider được duy trì và theo dõi cảnh báo lỗ hổng?
-24. **Operations:** Có rate limits, logging redaction, incident handling và quy trình key rotation phù hợp?
+~~~text
+Given:
+  Server verifies a fixed 32-byte HMAC-SHA-256 tag.
+  Tester prepares tags corrupted at byte 0, 15, and 31.
+When:
+  Submitting those tags in a controlled environment.
+Then:
+  All three are rejected consistently in logic and public error.
+  Source/code review confirms a primitive with a suitable contract.
+  If assurance level warrants it, run dedicated side-channel testing
+  in a measurement harness with proper statistical design.
+  Never rely solely on JUnit nanoTime or a handful of HTTP samples.
+~~~
 
-## 28. Câu hỏi tự đánh giá
+**Important:** Never expect "all three requests must have identical wall-clock timings." Absolute network uniformity is unrealistic; verification focuses on primitives, secret-independent design, and specialized measurement commensurate with risk.
 
-**1. Constant-time comparison nhằm loại bỏ tín hiệu nào?** Sự khác biệt đường xử lý phụ thuộc **nội dung bí mật**, đặc biệt vị trí byte đầu tiên khác nhau khi so MAC/digest.
+## 27. Constant-time comparison implementation checklist
 
-**2. `String.equals` và `Arrays.equals` có được xem là constant-time cryptographic comparators không?** Không nên xem như vậy. Chúng là API kiểm giá trị, không mang bảo đảm chống timing leak theo secret.
+1. **Right target:** Have you distinguished MAC, secret verifier, password/OTP, JWT signature, and public claim?
+2. **Threat model:** Do you know what the attacker controls, where they measure, attempt budget, and secret entropy?
+3. **No early exit on secrets:** Avoid `String.equals`, `Arrays.equals`, `startsWith`, and manual early-return loops for MACs/digests.
+4. **Standard libraries:** For fixed-length digests/MACs, use `MessageDigest.isEqual` appropriately; use specialized verifiers for signatures/AEAD/passwords.
+5. **Argument order:** With Java `MessageDigest.isEqual`, put the fixed-length expected digest first.
+6. **Format:** Are max size, strict encoding, expected byte length, and canonicalization enforced?
+7. **Reject truncated tags:** Unless the protocol explicitly defines an approved truncation profile.
+8. **Key material:** Does the secret/HMAC key come from a key manager bound to issuer/client/purpose, never hard-coded or logged?
+9. **Request binding:** Does the MAC cover method/path/body/timestamp/nonce when required by the protocol?
+10. **Replay:** Are OTPs, nonces, PKCE codes, and refresh-token reuse checked independently of MAC equality?
+11. **JWT:** Are you using a JOSE library, alg allowlist, right key, `iss`, `aud`, `exp`/`nbf`, and token profile?
+12. **OAuth:** Are access/refresh/ID tokens separated, with RS audience, scope, and grant/client binding enforced?
+13. **Status:** Are expired/revoked tokens rejected even when their digest/verifier matches?
+14. **Storage:** Are raw tokens excluded from logs, cache keys, analytics, error responses, and ORM `toString`?
+15. **High-entropy secrets:** Are random bearer tokens generated via CSPRNG rather than built from usernames/timestamps/counters?
+16. **Passwords:** Use slow password hashing, salt, MFA, and account-enumeration defenses—never just HMAC/CT compare.
+17. **OTPs:** Enforce rate limits, time windows, and single-use semantics—never rely only on CT compare.
+18. **Error policy:** Do public failures withhold matched-byte counts and unnecessary sensitive metadata?
+19. **Dependency paths:** Have DB lookup, cache, and token-existence timings been assessed separately rather than assumed constant-time?
+20. **Concurrency:** Are single-use state and revocation atomic across multiple AS/RS instances?
+21. **Tests:** Do tests cover valid/invalid, first/middle/last mismatch, wrong key/client, malformed/length, replay, and revoked cases?
+22. **Measurement:** Avoid stopwatch unit tests as proofs; use controlled side-channel methodology when warranted.
+23. **Dependency versions:** Are JDK, JOSE, and crypto providers maintained and patched for vulnerabilities?
+24. **Operations:** Are rate limits, log redaction, incident response, and key rotation procedures in place?
 
-**3. Java có API nào phù hợp để so digest/MAC dạng byte array?** **`MessageDigest.isEqual`** trong phạm vi contract của JDK; nên đặt **expected digest fixed-length ở đối số thứ nhất** và xác minh toàn bộ protocol conditions.
+## 28. Self-assessment questions
 
-**4. Nếu MAC có độ dài 32 bytes, từ chối một input 7 bytes trước khi so có sai không?** Không mặc định, vì độ dài tag theo thuật toán là **tham số công khai**. Nhưng không dùng sai độ dài để tiết lộ nội dung bí mật hoặc chấp nhận tag thiếu.
+**1. What signal is constant-time comparison designed to remove?** Control-flow differences driven by **secret content**, especially the index of the first differing byte when comparing MACs/digests.
 
-**5. Dùng `MessageDigest.isEqual` có xác minh được JWT RS256 không?** Không. Cần **JCA/JOSE digital signature verifier**, đúng key, algorithm allowlist và các claims/profile.
+**2. Should `String.equals` and `Arrays.equals` be treated as constant-time cryptographic comparators?** No. They are value-equality APIs without guarantees against secret-dependent timing leaks.
 
-**6. Nếu tag HMAC đúng nhưng request bị replay, server có nên chấp nhận không?** Không nếu protocol yêu cầu one-time/nonce/timestamp. MAC equality không thay chống replay.
+**3. What Java API is suitable for comparing byte-array digests/MACs?** **`MessageDigest.isEqual`** within the JDK's contract; place the **fixed-length expected digest as the first argument** and enforce all protocol checks around it.
 
-**7. Nếu bearer access token khớp verifier nhưng đã revoked thì sao?** Token phải bị từ chối theo AS/RS state policy. Xác minh secret không tự chứng minh token còn hiệu lực.
+**4. If a MAC is 32 bytes, is rejecting a 7-byte input before comparison inherently wrong?** Not by default, because algorithm tag size is a **public parameter**. Just ensure length checks do not reveal secret content or accept short tags.
 
-**8. Vì sao cần canonicalize request trước khi tính HMAC?** Để hai bên ký/kiểm **cùng bytes có ý nghĩa**, tránh parser ambiguity và việc chỉ bảo vệ một phần request.
+**5. Can `MessageDigest.isEqual` verify a JWT RS256 signature?** No. Use a **JCA/JOSE digital signature verifier**, the right key, an algorithm allowlist, and claim/profile validation.
 
-**9. HMAC-SHA-256 có thay password hashing chuyên dụng được không?** Không. Password cần slow/adaptive KDF và salt; HMAC comparator không giải quyết brute-force offline của password yếu.
+**6. If the HMAC tag matches yet the request is a replay, should the server accept it?** No, when the protocol requires single-use/nonce/timestamp checks. MAC equality never replaces anti-replay protection.
 
-**10. Vì sao 6-digit OTP vẫn cần rate limit nếu dùng constant-time?** Vì không gian OTP nhỏ. Attacker vẫn có thể thử nhiều mã nếu server không giới hạn.
+**7. What if a bearer access token matches its verifier but has been revoked?** It must be rejected per AS/RS state policy. Verifying the secret does not prove the token remains active.
 
-**11. Có thể kết luận toàn endpoint constant-time chỉ vì một hàm MessageDigest.isEqual không?** Không. DB lookup, parsing, cache, policy, status/errors và hạ tầng cũng tạo tín hiệu.
+**8. Why canonicalize a request before computing an HMAC?** So both sides sign/verify the **exact same meaningful bytes**, preventing parser ambiguity and partial coverage gaps.
 
-**12. Unit test nanoTime có chứng minh constant-time không?** Không. JIT, GC và nhiễu khiến số đo ngắn hạn thiếu giá trị xác nhận bảo mật.
+**9. Can HMAC-SHA-256 replace dedicated password hashing?** No. Passwords require a slow/adaptive salted KDF; HMAC comparison does not protect weak passwords from offline brute force.
 
-**13. `kid` trong JWT có được dùng để tải public key từ URL bất kỳ không?** Không. Chỉ chọn key từ **issuer/trusted key registry** và kiểm thuật toán/profiles phù hợp.
+**10. Why does a 6-digit OTP still need rate limiting even with constant-time comparison?** Because the OTP space is tiny. An attacker can simply try many guesses if the server leaves attempts unbounded.
 
-**14. Xác minh chữ ký hoặc MAC đúng có tự cấp quyền API không?** Không. Resource Server vẫn kiểm **issuer, audience, thời hạn, token type, scope và quyền của tài nguyên cụ thể**.
+**11. Can you claim an entire endpoint is constant-time solely because it calls `MessageDigest.isEqual`?** No. DB lookups, parsing, caching, policy checks, HTTP errors, and infrastructure also produce signals.
 
-**15. Nên làm gì khi phát hiện vòng lặp thoát sớm trong code xác minh MAC?** Thay bằng primitive phù hợp, rà format/key/purpose, đánh giá oracle và rate limit, kiểm test, logging và ảnh hưởng; chỉ rotate key theo chứng cứ/chính sách.
+**12. Does a `nanoTime` unit test prove constant-time behavior?** No. JIT, GC, and noise render short timing assertions meaningless as security proofs.
 
-## 29. Tài liệu tham khảo và kết luận
+**13. Should JWT `kid` be used to download a public key from an arbitrary URL?** No. Select keys exclusively from the **issuer/trusted key registry** and validate allowed algorithms/profiles.
 
-Khi triển khai cho hệ thống thật, hãy đối chiếu tài liệu API/tiêu chuẩn được dùng:
+**14. Does verifying a signature or MAC automatically authorize an API call?** No. The Resource Server must still check **issuer, audience, lifetime, token type, scope, and resource-specific authorization**.
 
-- **Java SE `java.security.MessageDigest.isEqual`**: so sánh digest byte arrays và phạm vi hành vi timing do JDK cung cấp.
-- **Java Cryptography Architecture (JCA/JCE)**: **`Mac`**, **`Signature.verify`** và **`Cipher`** cho các primitive khác nhau.
-- **RFC 2104 / HMAC**: nguyên tắc xác minh MAC và cấu tạo HMAC.
-- **RFC 7515 / JSON Web Signature (JWS)** và **RFC 7518 / JSON Web Algorithms (JWA)**: chữ ký/MAC trong JOSE.
-- **RFC 8725 / JSON Web Token Best Current Practices**: kiểm thuật toán, tránh algorithm confusion và kiểm chéo ngữ cảnh.
-- **RFC 7636 / PKCE**: `code_verifier`, `code_challenge` và xác minh S256.
-- **RFC 6749 / OAuth 2.0**, **RFC 7009 / Token Revocation**, **RFC 7662 / Introspection**: vai trò của token issuance, revocation và Resource Server.
-- **OWASP Authentication Cheat Sheet / Password Storage Cheat Sheet**: lớp bảo vệ liên quan account enumeration, rate limiting và password hashing.
+**15. What should you do upon spotting an early-exit loop in MAC verification code?** Switch to an appropriate primitive, review format/key/purpose binding, assess oracle risk and rate limits, check tests, logging, and impact; rotate keys only as warranted by evidence or policy.
 
-**Không có một “so sánh constant-time” duy nhất thay thế thiết kế an toàn của hệ thống mật mã.** Đối với secrets/MAC/digest có format và độ dài cố định, hãy **tránh đường thoát sớm theo byte bí mật, dùng primitive/thư viện được duy trì**, và không dùng `String.equals` hoặc vòng lặp tự chế như bằng chứng chống side channel. Sau phép so sánh, mọi tầng khác vẫn phải thực hiện đúng vai trò: **JWT signature verification, OAuth client binding, token purpose, issuer, audience, scope, expiration, revocation, replay protection, key lifecycle và Resource Server authorization**. **Constant-time comparison bảo vệ một bước đối chiếu; mô hình tin cậy và vòng đời token mới quyết định request được phép hay bị từ chối.**
+## 29. References and conclusion
+
+When implementing real systems, consult the documentation for your APIs and standards:
+
+- **Java SE `java.security.MessageDigest.isEqual`**: byte-array digest comparison and the JDK's stated timing contract.
+- **Java Cryptography Architecture (JCA/JCE)**: **`Mac`**, **`Signature.verify`**, and **`Cipher`** for distinct primitives.
+- **RFC 2104 / HMAC**: MAC verification principles and HMAC construction.
+- **RFC 7515 / JSON Web Signature (JWS)** and **RFC 7518 / JSON Web Algorithms (JWA)**: signatures/MACs in JOSE.
+- **RFC 8725 / JSON Web Token Best Current Practices**: algorithm validation, preventing algorithm confusion, and cross-context checks.
+- **RFC 7636 / PKCE**: `code_verifier`, `code_challenge`, and S256 verification.
+- **RFC 6749 / OAuth 2.0**, **RFC 7009 / Token Revocation**, **RFC 7662 / Introspection**: token issuance, revocation, and Resource Server roles.
+- **OWASP Authentication Cheat Sheet / Password Storage Cheat Sheet**: related protections for account enumeration, rate limiting, and password hashing.
+
+**No single "constant-time comparison" makes a cryptographic system secure on its own.** For fixed-length, fixed-format secrets/MACs/digests, **eliminate early exits on secret bytes, use maintained primitives/libraries**, and never treat `String.equals` or hand-rolled loops as proof against side channels. Beyond comparison, every other layer must still do its job: **JWT signature verification, OAuth client binding, token purpose, issuer, audience, scope, expiration, revocation, replay protection, key lifecycle, and Resource Server authorization**. **Constant-time comparison protects one matching step; the trust model and token lifecycle determine whether a request is allowed or denied.**

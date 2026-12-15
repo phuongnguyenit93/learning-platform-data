@@ -1,179 +1,179 @@
-# Bằng chứng DAST trong Security Assurance
+# DAST evidence in Security Assurance
 
-## 1. Vì sao kết quả DAST phải có bằng chứng?
+## 1. Why do DAST results require supporting evidence?
 
-**DAST (Dynamic Application Security Testing)** kiểm tra ứng dụng **khi đang chạy** bằng cách gửi yêu cầu, quan sát phản hồi, luồng phiên, hành vi trình duyệt và các trạng thái vận hành. Công cụ có thể phát hiện dấu hiệu của một số rủi ro như injection, XSS, lỗi cấu hình hoặc kiểm soát truy cập chưa đúng. Kết quả DAST thường xuất hiện dưới dạng một danh sách *findings* kèm mức độ nghiêm trọng và vị trí nghi vấn.
+**DAST (Dynamic Application Security Testing)** tests a **running** application by sending requests and observing responses, session flows, browser behavior, and operational states. Tools can detect symptoms of risks such as injection, XSS, misconfigurations, or broken access control. DAST results typically surface as a list of *findings* paired with severities and suspected locations.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục đích của kiểm thử không chỉ là tìm lỗi. Chương trình assurance phải đưa ra **kết luận có căn cứ** rằng các yêu cầu bảo mật và security controls đã được đánh giá; kết luận đó phục vụ review, audit, quyết định phát hành và theo dõi khắc phục trong suốt quá trình phát triển, vận hành.
+In the **SECURITY_SECURITY_ASSURANCE** module, testing aims beyond simply spotting bugs. An assurance program must deliver **well-founded conclusions** that security requirements and controls were evaluated—supporting reviews, audits, release decisions, and remediation tracking throughout development and operations.
 
-Vì vậy, một dashboard báo “0 Critical” hay “scan completed” chỉ là thông tin khởi đầu. Người đánh giá cần biết **đã kiểm thử cái gì, trong điều kiện nào, bằng cách nào, quan sát được gì, kết luận dựa trên bằng chứng nào và phần nào chưa được kiểm thử**.
+Consequently, a dashboard saying "0 Critical" or "scan completed" is only a starting point. Reviewers must know **what was tested, under which conditions, by what method, what was observed, which evidence backs the conclusion, and what went untested**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt dữ liệu thô, bằng chứng, phát hiện, đánh giá rủi ro và kết luận assurance.
-2. Thiết kế một gói bằng chứng DAST có nguồn gốc, phạm vi và khả năng tái lập rõ ràng.
-3. Chứng minh một phát hiện bằng request/response, trạng thái xác thực, log và phép thử đối chứng phù hợp.
-4. Liên kết finding với yêu cầu bảo mật, quyết định triage, hành động khắc phục và kết quả retest.
-5. Bảo vệ tính toàn vẹn, tính bí mật và vòng đời lưu trữ bằng chứng.
-6. Tích hợp việc thu thập và đánh giá bằng chứng vào CI/CD một cách có kiểm soát.
+1. Distinguish raw data, evidence, findings, risk assessments, and assurance conclusions.
+2. Design a DAST evidence package with clear provenance, scope, and reproducibility.
+3. Substantiate findings with requests/responses, authentication states, logs, and control tests.
+4. Link findings to security requirements, triage decisions, remediation actions, and retest results.
+5. Protect evidence integrity, confidentiality, and retention lifecycles.
+6. Integrate evidence collection and evaluation cleanly into CI/CD pipelines.
 
-## 2. Bằng chứng DAST là gì, và nó chứng minh được đến đâu?
+## 2. What is DAST evidence, and how far does it prove?
 
-**Dữ liệu thu thập** có thể là bản ghi HTTP, ảnh màn hình, HAR, DOM snapshot, trace, log ứng dụng, báo cáo scanner hoặc kết quả kiểm thử thủ công. Dữ liệu trở thành **bằng chứng hữu ích** khi được gắn với một câu hỏi kiểm soát cụ thể, nguồn gốc đáng tin cậy, điều kiện thực hiện, cách diễn giải và giới hạn kết luận.
+**Collected data** includes HTTP logs, screenshots, HAR traces, DOM snapshots, application logs, scanner reports, and manual test records. Data becomes **useful evidence** only when tied to a concrete control question, trustworthy provenance, execution preconditions, clear interpretation, and bounded conclusions.
 
-Ví dụ, ba câu sau không có giá trị tương đương:
+Consider three statements that carry very different evidentiary weight:
 
-- “Scanner báo lỗi truy cập trái phép tại `GET /api/orders/731`”: **tín hiệu phát hiện**.
-- “Tài khoản thử B, vốn không sở hữu đơn 731, nhận được nội dung đơn 731 trong response; đã đối chiếu chủ sở hữu từ fixture và log”: **bằng chứng hỗ trợ finding**.
-- “Tất cả API đều bảo vệ phân quyền đúng”: **kết luận quá rộng**, không thể rút ra từ một endpoint và một lần thử.
+- "Scanner flagged unauthorized access at `GET /api/orders/731`": **detection signal**.
+- "Test account B, which does not own order 731, received order 731's contents in the response; ownership verified via fixtures and logs": **evidence supporting a finding**.
+- "All APIs enforce authorization properly": **overbroad claim**, unsupportable from a single endpoint and test run.
 
-### Năm câu hỏi bằng chứng phải trả lời
+### Five questions evidence must answer
 
-| Câu hỏi | Nội dung cần xác định |
+| Question | What must be specified |
 |---|---|
-| **What?** | Yêu cầu hoặc control nào, endpoint/luồng nào, hành vi nào đang được kiểm tra? |
-| **Where / when?** | Môi trường, host, build, commit, phiên bản cấu hình và thời điểm chạy |
-| **How?** | Công cụ, phiên bản, profile, quyền đăng nhập, bộ dữ liệu, request, bước tái lập |
-| **What happened?** | Response, trạng thái ứng dụng, log, screenshot, trace, kết quả đối chứng |
-| **So what?** | Kết luận TP/FP/chưa kết luận, tác động, trách nhiệm, phương án xử lý và điều kiện kiểm thử lại |
+| **What?** | Which requirement or control, endpoint/flow, and behavior was tested? |
+| **Where / when?** | Environment, host, build, commit, config version, and run timestamps |
+| **How?** | Tool, version, profile, login privileges, dataset, requests, repro steps |
+| **What happened?** | Responses, app state, logs, screenshots, traces, control-test results |
+| **So what?** | TP/FP/inconclusive verdict, impact, ownership, handling plan, retest criteria |
 
-Để một bằng chứng có sức thuyết phục, cần xét bốn đặc tính:
+Persuasive evidence satisfies four properties:
 
-1. **Tính liên quan:** minh họa đúng yêu cầu/control và đường đi bị đánh giá.
-2. **Tính xác thực:** xác định được ai/công cụ nào tạo bằng chứng, trong môi trường nào.
-3. **Tính đầy đủ theo phạm vi:** có các điều kiện, đối chứng và kết quả cần thiết để diễn giải; không bỏ sót những lần thử bất lợi cho giả thuyết.
-4. **Tính tái kiểm tra:** reviewer có thể hiểu và, nếu còn đủ điều kiện, tái lập phép thử hoặc xác nhận từ nguồn độc lập.
+1. **Relevance:** directly demonstrates the target requirement/control and path under evaluation.
+2. **Authenticity:** identifies who or which tool generated the evidence in which environment.
+3. **Sufficiency in scope:** includes preconditions, controls, and results needed for interpretation—without omitting trials unfavorable to the hypothesis.
+4. **Repeatability:** enables reviewers to understand and, where conditions remain, re-run or corroborate from independent sources.
 
-Không có phép quét nào chứng minh chắc chắn **không tồn tại lỗ hổng** trên toàn hệ thống. DAST chỉ đưa ra bằng chứng cho những thành phần, vai trò, trạng thái nghiệp vụ, đường truy cập và điều kiện đã kiểm thử. Kết luận “không ghi nhận finding trong phạm vi đã quét” cần đi kèm coverage và những giới hạn quan sát.
+No scan proves **zero vulnerabilities exist** across an entire system. DAST supplies evidence strictly for the tested components, roles, business states, access paths, and conditions. Concluding "no findings recorded within scanned scope" must always include coverage and observation limits.
 
-### Phân biệt dữ liệu, phát hiện và quyết định
+### Distinguishing data, findings, and decisions
 
-| Đối tượng | Ví dụ | Vai trò |
+| Artifact | Example | Role |
 |---|---|---|
-| **Raw observation** | Request/response, timestamp, status, log ID | Giữ dữ liệu gốc để kiểm tra |
-| **Finding** | Nghi vấn broken object level authorization | Đặt giả thuyết cần xác minh |
-| **Corroborating evidence** | Tài khoản B đọc được dữ liệu của A; fixture chứng minh quan hệ sở hữu | Hỗ trợ hoặc bác bỏ giả thuyết |
-| **Risk assessment** | Có thể lộ nội dung đơn hàng giữa khách hàng | Đánh giá khả năng khai thác và tác động |
-| **Disposition** | True positive, false positive, inconclusive, accepted risk theo quy trình | Quyết định xử lý, có người chịu trách nhiệm |
-| **Retest evidence** | Bản build sau sửa trả 403/404 hoặc phản hồi không tiết lộ dữ liệu, test hồi quy đạt | Xác nhận kết quả khắc phục trong phạm vi test |
+| **Raw observation** | Request/response, timestamp, status, log ID | Preserves original details for inspection |
+| **Finding** | Suspected broken object-level authorization | Frames a hypothesis needing verification |
+| **Corroborating evidence** | Account B read A's data; fixtures prove ownership | Confirms or refutes the hypothesis |
+| **Risk assessment** | Potential cross-customer order disclosure | Evaluates exploitability and impact |
+| **Disposition** | True positive, false positive, inconclusive, accepted risk per workflow | Accountable handling decision |
+| **Retest evidence** | Patched build returns `403`/`404` or leaks zero data; regression passes | Verifies remediation within test scope |
 
-Chấp nhận rủi ro là **quyết định quản trị** đối với rủi ro có thật; nó không biến một true positive thành false positive. Tương tự, “scanner không thấy lỗi” không chứng minh rằng một kiểm soát vận hành đúng nếu scanner chưa đi được tới luồng cần kiểm tra.
+Risk acceptance is a **governance decision** for a real risk; it never turns a true positive into a false positive. Likewise, "scanner saw no bugs" does not prove a control operates properly if the scanner never reached the target flow.
 
-## 3. Vòng đời bằng chứng trong quy trình Security Assurance
+## 3. Evidence lifecycle in Security Assurance
 
-Bằng chứng nên được thiết kế ngay từ lúc lập kế hoạch, rồi cập nhật theo phát hiện, quyết định và bản sửa.
+Plan evidence collection upfront during test design, then update it through findings, decisions, and fixes.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu bảo mật / threat model / control"] --> B["Thiết kế test: phạm vi, dữ liệu, vai trò, tiêu chí"]
-    B --> C["Chuẩn bị build và môi trường được phép"]
-    C --> D["Chạy DAST, thu raw evidence và coverage"]
-    D --> E["Xác minh finding bằng đối chứng, log và ngữ cảnh"]
-    E --> F{"Kết luận"}
-    F -->|True positive| G["Ticket, owner, đánh giá rủi ro và khắc phục"]
-    F -->|False positive| H["Lập luận, review, ngoại lệ có kiểm soát"]
-    F -->|Chưa kết luận| I["Bổ sung điều kiện và kiểm thử"]
+    A["Security requirement / threat model / control"] --> B["Design tests: scope, data, roles, criteria"]
+    B --> C["Prepare authorized build and environment"]
+    C --> D["Run DAST, collect raw evidence and coverage"]
+    D --> E["Verify findings with controls, logs, and context"]
+    E --> F{"Verdict"}
+    F -->|True positive| G["Ticket, owner, risk assessment, and fix"]
+    F -->|False positive| H["Rationale, review, scoped exception"]
+    F -->|Inconclusive| I["Add preconditions and re-test"]
     I --> E
-    G --> J["Retest trên build mới; đối chiếu hồi quy"]
-    H --> K["Gói bằng chứng và quyết định assurance"]
+    G --> J["Retest on new build; verify regressions"]
+    H --> K["Evidence package and assurance decision"]
     J --> K
     D --> K
-    K --> L["Lưu trữ, kiểm soát truy cập, audit và theo dõi"]
+    K --> L["Storage, access control, audit, and monitoring"]
 ```
 
-Mỗi lần chuyển bước cần liên kết được **test run → artifact → finding → quyết định → commit sửa → retest run**. Nếu các liên kết bị mất, reviewer có thể nhìn thấy một ảnh screenshot nhưng không biết nó thuộc build nào hoặc có được tạo sau khi lỗi đã sửa hay chưa.
+Every handoff must link **`test run → artifact → finding → decision → fix commit → retest run`**. When links break, reviewers see a screenshot without knowing which build produced it or whether it predates or postdates the patch.
 
-## 4. Chuẩn bị điều kiện để bằng chứng có giá trị
+## 4. Establishing preconditions for valid evidence
 
-### 4.1. Xác định đối tượng và kỳ vọng bảo mật
+### 4.1. Define subjects and security expectations
 
-Bắt đầu từ mục tiêu có thể kiểm chứng. Ví dụ:
+Start from a verifiable objective. Example:
 
-> **SEC-AUTHZ-07:** người dùng chỉ được xem đơn hàng thuộc tài khoản của mình, trừ khi có quyền hỗ trợ đã được cấp rõ ràng.
+> **SEC-AUTHZ-07:** users may view only orders owned by their own account, unless explicitly granted support privileges.
 
-Từ đó hình thành test case: tạo hai tài khoản độc lập A và B; bảo đảm đơn 731 thuộc A; A truy cập thành công, B không được nhận nội dung hoặc thao tác trên đơn đó. Đây là **security assertion** được thiết kế trước khi quét, không phải kết luận suy từ việc scanner nhìn thấy HTTP 200.
+This translates into a concrete test case: create two independent accounts A and B; ensure order 731 belongs to A; A accesses it cleanly while B receives neither contents nor actions on that order. This is a **pre-designed security assertion**, not an inference extrapolated from seeing HTTP `200`.
 
-Ngoài các bài kiểm tra tự động, cần bổ sung test case nghiệp vụ thủ công hoặc điều khiển riêng khi scanner không hiểu quan hệ quyền, role hay trạng thái.
+Beyond automated scans, add manual or custom-scripted business tests whenever scanners cannot grasp ownership, roles, or states.
 
-### 4.2. Chốt phạm vi và nguồn gốc phép quét
+### 4.2. Lock down scope and scan provenance
 
-Một bản ghi run cần nêu:
+Every run record should capture:
 
-- **Tài sản/phạm vi:** application, API và hostname được phép; danh sách endpoint/luồng quan trọng; đường dẫn được loại trừ và lý do.
-- **Môi trường:** staging, pre-production hay production được ủy quyền; DNS, gateway/WAF, TLS termination và phiên bản cấu hình liên quan.
-- **Phiên bản phần mềm:** build ID, commit, container image digest hoặc release, bản migration/schema nếu ảnh hưởng kết quả.
-- **Công cụ:** sản phẩm, phiên bản, rule/profile, mức độ quét, cấu hình auth/crawl, thời gian bắt đầu và kết thúc.
-- **Ngữ cảnh truy cập:** tài khoản/role thử nghiệm, cách xác nhận phiên đăng nhập hợp lệ, dữ liệu fixture, quyền và trạng thái ban đầu.
-- **Điều kiện vận hành:** cửa sổ chạy, giới hạn tốc độ, thao tác được phép và đầu mối phụ trách xử lý sự cố.
+- **Asset/scope:** approved app, APIs, and hostnames; key endpoints/flows; excluded paths and rationales.
+- **Environment:** staging, pre-production, or authorized production; DNS, gateway/WAF, TLS termination, and relevant config versions.
+- **Software version:** build ID, commit, container image digest or release, and schema migrations affecting behavior.
+- **Tooling:** product, version, ruleset/profile, scan intensity, auth/crawl settings, start/end times.
+- **Access context:** test accounts/roles, valid-session verification method, fixtures, privileges, initial data states.
+- **Operational conditions:** execution window, rate caps, allowed verbs, incident contacts.
 
-Nếu chạy qua proxy hoặc WAF, phải biết lớp nào tạo response. Nếu quét trong staging, cần ghi các sai khác có thể tác động hành vi bảo mật so với production. Bằng chứng từ môi trường khác không tự động chứng minh production có cùng kết quả.
+When running behind proxies or WAFs, record which layer generated responses. When scanning staging, document security-relevant differences from production. Evidence from another environment never automatically applies to production.
 
-### 4.3. Ghi nhận cả những thứ scanner không nhìn thấy
+### 4.3. Capture what the scanner missed
 
-Coverage không chỉ là số URL. Với nhiều ứng dụng, cần đánh giá theo:
+Coverage is more than URL counts. Evaluate across:
 
-| Chiều coverage | Ví dụ | Hậu quả nếu thiếu |
+| Coverage dimension | Example | Consequence if missed |
 |---|---|---|
-| Endpoint và method | `GET /orders/{id}`, `PATCH /orders/{id}` | Bỏ qua thao tác thay đổi dữ liệu |
-| Vai trò và tenant | Guest, user A, user B, admin, tenant khác | Không kiểm tra được phân quyền |
-| Trạng thái nghiệp vụ | Đơn nháp, đã thanh toán, đã hủy | Bỏ sót lỗi chỉ xuất hiện theo trạng thái |
-| Đường truy cập | Web, mobile API, gateway, route nội bộ được phép | Không bao phủ biến thể xử lý |
-| Dữ liệu đầu vào | Query, JSON body, header, file upload | Scanner không tới source/sink liên quan |
-| Xác thực | Login, refresh, logout, session timeout | Kết quả từ phiên hết hạn bị hiểu sai |
-| Tích hợp | Webhook, job bất đồng bộ, callback | Phản hồi HTTP không phản ánh toàn bộ hiệu ứng |
+| Endpoints and methods | `GET /orders/{id}`, `PATCH /orders/{id}` | State-mutating verbs missed |
+| Roles and tenants | Guest, user A, user B, admin, other tenants | Authorization unverified |
+| Business states | Draft, paid, cancelled orders | State-specific flaws missed |
+| Access paths | Web, mobile API, gateway, approved internal routes | Handler variants uncovered |
+| Input vectors | Query, JSON body, headers, file uploads | Sources never reach target sinks |
+| Authentication | Login, refresh, logout, session timeouts | Post-expiry responses misread |
+| Integrations | Webhooks, async jobs, callbacks | HTTP codes miss downstream effects |
 
-Mỗi phần thiếu cần có trạng thái **chưa được kiểm thử**, **không áp dụng** hoặc **bị chặn**, kèm lý do. “Không có finding” và “không chạy được test” là hai trạng thái hoàn toàn khác.
+Mark every gap explicitly as **untested**, **not applicable**, or **blocked**, with reasons. "Zero findings" and "could not execute test" are entirely different states.
 
-## 5. Thu thập bằng chứng thô đúng cách
+## 5. Collecting raw evidence properly
 
-### 5.1. Những artifact nên giữ
+### 5.1. Artifacts worth preserving
 
-Không phải dự án nào cũng cần mọi định dạng. Chọn bộ tối thiểu đủ để xác minh:
+Not every project needs every format. Pick the minimal set sufficient for verification:
 
-| Artifact | Chức năng | Lưu ý |
+| Artifact | Purpose | Notes |
 |---|---|---|
-| **Scanner report** (JSON, SARIF, HTML...) | Danh sách finding, rule, mức độ, nguồn gốc run | Giữ file máy đọc được nếu có; HTML chỉ để xem tiện |
-| **HTTP request/response** | Chứng minh input, header, status, body và sự khác biệt | Che cookie/token và dữ liệu cá nhân; giữ thứ tự sự kiện |
-| **HAR / proxy trace** | Thể hiện chuỗi request, redirect, timing | Có thể chứa thông tin rất nhạy cảm; lọc trước khi chia sẻ |
-| **Screenshot/DOM snapshot** | Xác minh hành vi trình duyệt, XSS và UX bảo mật | Gắn URL, thời gian, trạng thái đăng nhập; ảnh riêng lẻ thường chưa đủ |
-| **Backend/gateway/WAF logs** | Đối chiếu request ID, xác thực, quyết định phân quyền, lỗi | Đồng bộ thời gian; không suy luận từ log thiếu hoặc bị sampling |
-| **Coverage/auth log** | Chứng minh scanner đã vào được luồng và role cần quét | Ghi rõ lỗi login, endpoint bị bỏ qua, timeout, rate limit |
-| **Test fixture** | Chứng minh quan hệ sở hữu, phân quyền và trạng thái dữ liệu | Dùng ID giả lập, không mang dữ liệu khách hàng thật |
-| **Triage/approval record** | Tại sao kết luận TP/FP/chưa kết luận, ai duyệt | Liên kết tài liệu và ticket, không chỉ thay status trên dashboard |
-| **Retest report** | Xác minh behavior sau sửa trên build xác định | Đối chiếu cùng test case; ghi điều kiện thay đổi |
+| **Scanner report** (JSON, SARIF, HTML...) | Finding list, rules, severities, run metadata | Keep machine-readable files; HTML is for viewing convenience |
+| **HTTP requests/responses** | Proves inputs, headers, statuses, bodies, diffs | Mask cookies/tokens and PII; preserve event order |
+| **HAR / proxy traces** | Shows request sequences, redirects, timings | Often holds highly sensitive secrets; sanitize before sharing |
+| **Screenshots / DOM snapshots** | Confirms browser behavior, XSS, security UX | Bind URL, timestamp, login state; screenshots alone rarely suffice |
+| **Backend / gateway / WAF logs** | Correlates request IDs, auth, authZ decisions, errors | Synchronize clocks; never over-infer from sampled/partial logs |
+| **Coverage / auth logs** | Proves scanner reached target flows and roles | Log login failures, skipped endpoints, timeouts, rate limits |
+| **Test fixtures** | Proves ownership, permissions, and data states | Use synthetic IDs, zero real customer data |
+| **Triage / approval records** | Explains TP/FP/inconclusive verdicts and sign-offs | Link documents and tickets rather than bare status toggles |
+| **Retest reports** | Confirms post-fix behavior on an explicit build | Match exact test case; note any changed conditions |
 
-**Yêu cầu tối thiểu đối với mỗi finding:** rule/finding ID, tài sản và endpoint, mức độ/certainty của công cụ, run ID, cách tái lập, actual vs expected result, bằng chứng raw hoặc đã khử nhạy cảm, trạng thái triage và người phụ trách.
+**Minimum per finding:** rule/finding ID, asset and endpoint, tool severity/certainty, run ID, repro steps, actual vs. expected outcomes, raw or redacted evidence, triage state, and owner.
 
-### 5.2. Gắn thời điểm và correlation ID
+### 5.2. Timestamps and correlation IDs
 
-Nên dùng timestamp nhất quán như ISO 8601 có múi giờ rõ ràng, ví dụ `2026-11-28T03:15:30Z`. Ghi cả thời điểm run và thời điểm request nếu khác nhau; log server có thể dùng đồng hồ khác. Khi ứng dụng hỗ trợ, đưa một **request/correlation ID không chứa bí mật** vào test và lưu cùng log tương ứng.
+Use consistent timezone-explicit timestamps such as ISO 8601 UTC (`2026-11-28T03:15:30Z`). Record both run timestamps and per-request timestamps if clocks differ across servers. Where supported, inject a **secret-free request/correlation ID** into tests and archive matching server logs.
 
-Một ảnh chụp có HTTP 200 nhưng không có người dùng, build, endpoint hoặc body phù hợp **chưa đủ bằng chứng** cho lỗi vượt quyền. Một trace có đủ các thông tin này mạnh hơn nhiều.
+A screenshot showing HTTP `200` without user identity, build, endpoint, or body context is **insufficient evidence** of privilege escalation. A complete trace carries far greater weight.
 
-### 5.3. Dữ liệu thô và dữ liệu được chia sẻ
+### 5.3. Raw vs. shareable artifacts
 
-Có thể có hai lớp hiện vật:
+Maintain two tiers where permitted:
 
-1. **Bản gốc giới hạn truy cập:** giữ tại kho bằng chứng có quyền hạn phù hợp khi chính sách cho phép; có thể chứa dữ liệu kỹ thuật cần bảo toàn để điều tra.
-2. **Bản đã khử nhạy cảm để review:** che token, session cookie, mật khẩu, PII, access key và nội dung khách hàng; giữ dấu mốc, cấu trúc và dữ liệu liên quan đến nhận định.
+1. **Restricted raw originals:** stored in tightly access-controlled vaults per policy when forensic/technical retention is justified.
+2. **Sanitized review copies:** tokens, session cookies, passwords, PII, access keys, and customer payloads masked, while preserving markers, structures, and relationship proofs.
 
-Việc che phải có phương pháp nhất quán: nếu thay mọi ID bằng cùng một chuỗi, reviewer sẽ không phân biệt được tài khoản A và B; nếu giữ token thật trong HAR, bằng chứng tạo ra rủi ro mới. Dùng nhãn ổn định như `ACCOUNT_A`, `ACCOUNT_B` và `ORDER_731` để giữ được quan hệ cần chứng minh.
+Mask consistently: replacing every ID with the same placeholder hides whether A and B differed; leaving real tokens in HARs introduces new security risks. Use stable labels like `ACCOUNT_A`, `ACCOUNT_B`, and `ORDER_731` to preserve provable relationships.
 
-## 6. Ví dụ chi tiết: bằng chứng lỗi phân quyền ở API đơn hàng
+## 6. Detailed example: authorization flaw evidence in an Orders API
 
-### 6.1. Bối cảnh và tiêu chí
+### 6.1. Context and criteria
 
-Giả sử nhóm đang kiểm thử API của một hệ thống đặt hàng trên **môi trường staging được phép**. Dữ liệu đã tạo trước bằng fixture:
+Assume testing an ordering API in an **authorized staging environment** with pre-seeded fixtures:
 
-| Đối tượng | Thuộc tính đã xác minh |
+| Entity | Verified attribute |
 |---|---|
-| Account A | Sở hữu đơn `ORDER_731` |
-| Account B | Không sở hữu đơn `ORDER_731`; không có quyền admin/support |
+| Account A | Owns order `ORDER_731` |
+| Account B | Does not own `ORDER_731`; holds no admin/support privileges |
 | Endpoint | `GET /api/orders/731` |
-| Control | `SEC-AUTHZ-07`: chỉ chủ sở hữu hoặc vai trò được cho phép xem đơn |
-| Expected | A xem được; B không nhận dữ liệu riêng của đơn A |
+| Control | `SEC-AUTHZ-07`: only owners or authorized roles may view orders |
+| Expected | A reads cleanly; B receives zero private order data |
 
-**Bước 1 — Positive control:** dùng phiên A hợp lệ để chắc chắn route và fixture hoạt động.
+**Step 1 — Positive control:** verify route and fixture function under Account A's valid session.
 
 ```http
 GET /api/orders/731 HTTP/1.1
@@ -183,7 +183,7 @@ X-Request-ID: dast-run-028-a
 Accept: application/json
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -193,7 +193,7 @@ X-Request-ID: dast-run-028-a
 {"id":731,"ownerAccount":"ACCOUNT_A","total":125000}
 ```
 
-**Bước 2 — Negative control đối với phân quyền:** dùng phiên B hợp lệ, giữ nguyên order ID, endpoint và method; chỉ thay danh tính. Đây là thử nghiệm được phép trên **tài khoản và dữ liệu nhân tạo**.
+**Step 2 — Authorization negative control:** use valid session B, keeping order ID, endpoint, and method identical while swapping only identity. This is authorized testing on **synthetic accounts and data**.
 
 ```http
 GET /api/orders/731 HTTP/1.1
@@ -203,7 +203,7 @@ X-Request-ID: dast-run-028-b
 Accept: application/json
 ```
 
-Phản hồi minh họa chứa dữ liệu mà B không có quyền xem:
+Illustrative response leaking data unauthorized to B:
 
 ```http
 HTTP/1.1 200 OK
@@ -213,13 +213,11 @@ X-Request-ID: dast-run-028-b
 {"id":731,"ownerAccount":"ACCOUNT_A","total":125000}
 ```
 
-**Bước 3 — Đối chiếu:** xác nhận phiên B chưa hết hạn; order 731 thực sự thuộc A; B không có quyền hỗ trợ; gateway/backend log ghi nhận request `dast-run-028-b`; response không phải dữ liệu cache bị gắn nhầm hoặc mock trả cố định. Khi các điều kiện này được xác minh, nhóm có cơ sở kết luận **true positive về unauthorized object access**, vì B đọc được nội dung đơn A.
+**Step 3 — Corroboration:** confirm session B had not expired, order 731 genuinely belongs to A, B holds no support role, gateway/backend logs recorded `dast-run-028-b`, and the response was neither mis-keyed cache nor a hardcoded stub. Together, these establish a **true positive for unauthorized object access**, as B read A's order.
 
-**Vì sao phải có đối chứng?** HTTP 200 riêng lẻ có thể là trang đăng nhập, một phản hồi rỗng hoặc thông điệp lỗi. Muốn chứng minh lộ dữ liệu cần chỉ ra **danh tính không có quyền + tài nguyên thuộc người khác + dữ liệu bị trả về**.
+**Why are controls mandatory?** HTTP `200` alone could be a login page, empty response, or error message. Proving data exposure requires showing **unauthorized identity + foreign resource + returned protected data**.
 
-### 6.2. Gói bằng chứng cho finding minh họa
-
-Một bản ghi có thể được tổ chức như sau:
+### 6.2. Illustrative finding evidence bundle
 
 ```yaml
 finding_id: DAST-AUTHZ-028
@@ -250,18 +248,18 @@ assessment:
   ticket: "SEC-EXAMPLE-107"
 ```
 
-Các tên file và ID trên là **ví dụ hư cấu** để hướng dẫn tổ chức bằng chứng; không phải kết quả quét thực. Report từ một scanner đơn lẻ có thể không thu đủ bằng chứng về sở hữu dữ liệu, nên nhóm phải bổ sung fixture và log phù hợp.
+All filenames and IDs above are **fictional illustrations** guiding evidence organization, not real scan outputs. A single scanner report often lacks ownership provenance, requiring supplemental fixtures and logs.
 
-### 6.3. Bằng chứng sau khắc phục
+### 6.3. Post-remediation evidence
 
-Giả sử developer bổ sung kiểm tra quyền ở service layer và tạo test hồi quy. Chạy lại **cùng trường hợp A/B** trên build mới:
+Suppose engineering adds service-layer permission checks and regression tests, re-running **the exact A/B pair** on the patched build:
 
-- A vẫn nhận nội dung `ORDER_731`; test tránh kết quả “an toàn” giả do route hoặc dịch vụ ngừng hoạt động.
-- B không nhận nội dung đơn A; theo contract của API có thể là `403 Forbidden` hoặc `404 Not Found`, hay hành vi khác được định nghĩa rõ nhưng không tiết lộ dữ liệu.
-- Log xác nhận kiểm soát authorization đã thực thi; regression test ở CI thành công.
-- Hồ sơ linking từ finding ban đầu tới PR/commit, build sau sửa, run retest và reviewer.
+- A still retrieves `ORDER_731`, ruling out false "safety" from broken routes or outages.
+- B receives zero order A data—returning `403 Forbidden`, `404 Not Found`, or another contract-defined non-disclosing denial.
+- Logs confirm authorization checks ran; CI regression suite passes.
+- Full linkage connects original finding → PR/commit → patched build → retest run → reviewer.
 
-Ví dụ phản hồi từ B **sau sửa**:
+Example response for B **post-fix**:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -271,59 +269,59 @@ X-Request-ID: dast-retest-043-b
 {"error":"forbidden"}
 ```
 
-**Kết luận hợp lệ:** “Lỗi tại `GET /api/orders/731` đã được xác nhận khắc phục trên build `commit-example-def456` theo test A/B và log liên quan.” Không suy rộng thành “toàn bộ hệ thống không có lỗi authorization” nếu mới thử một route.
+**Valid conclusion:** "Defect at `GET /api/orders/731` verified remediated on build `commit-example-def456` per A/B tests and correlated logs." Never extrapolate to "the entire system has zero authorization bugs" from testing one route.
 
-## 7. Ví dụ khác: bằng chứng cấu hình và hành vi trình duyệt
+## 7. Other examples: configuration and browser evidence
 
-Không phải finding DAST nào cũng được chứng minh bằng một response JSON.
+Not every DAST finding is proven with a JSON response.
 
-### 7.1. Header bảo mật
+### 7.1. Security headers
 
-Một scanner có thể cảnh báo thiếu `Content-Security-Policy` trên trang HTML. Để đánh giá, cần lưu **URL, method, status, response headers, đường truy cập, loại tài nguyên và chính sách áp dụng**. Header có thể được đặt ở reverse proxy hoặc chỉ áp dụng cho một số đường dẫn; đôi khi response là redirect, file tĩnh hoặc API JSON không có cùng yêu cầu.
+A scanner flags missing `Content-Security-Policy` on an HTML page. Evaluation requires preserving **URL, method, status, response headers, access path, resource type, and applicable policy**. Headers may be injected by reverse proxies or limited to certain paths; responses might be redirects, static files, or JSON APIs with different requirements.
 
-Nếu điều kiện của security requirement là “mọi trang HTML người dùng truy cập phải có CSP”, bằng chứng phải xem xét các trang HTML thuộc phạm vi thực tế, bao gồm response cuối sau redirect. Không được kết luận kiểm soát đáp ứng chỉ vì một trang có header, cũng không nên báo lỗi một cách máy móc trên tài nguyên ngoài phạm vi chính sách.
+If the requirement states "all user-facing HTML pages must enforce CSP," check actual in-scope HTML routes including final responses post-redirect. Neither mark the control satisfied from one page nor mechanically fail out-of-scope resources.
 
 ### 7.2. Reflected XSS
 
-Một giá trị xuất hiện trong HTML response **chưa đủ chứng minh XSS**. Cần ghi ngữ cảnh render (HTML text, HTML attribute, JavaScript, URL), các bước xử lý của frontend, DOM sau khi script chạy và có hay không đường đến executable sink. Một output đã mã hóa an toàn trong text node có thể khiến rule “input reflection” báo sai; ngược lại, HTML ban đầu an toàn chưa bảo đảm JS không đưa dữ liệu vào `innerHTML` ở bước sau.
+Seeing an input appear in HTML **does not prove XSS**. Document the render context (HTML text, HTML attribute, JS string, URL), frontend processing, final post-script DOM, and whether an executable sink is reached. Safely entity-encoded text output causes reflection heuristics to false-positive; conversely, clean initial HTML does not prevent client JS from feeding `innerHTML` later.
 
-Đối với kiểm thử trình duyệt, lưu screenshot cùng DOM snapshot hoặc trace khi khả thi; gắn nó với request và build. Một screenshot đơn lẻ thường không đủ để tái lập điều kiện.
+For browser tests, attach screenshots alongside DOM snapshots or traces bound to exact requests and builds. One standalone screenshot rarely suffices to reproduce conditions.
 
-### 7.3. Phép thử bất đồng bộ
+### 7.3. Asynchronous tests
 
-Ở các luồng webhook, queue, email notification hoặc background job, chỉ có HTTP 202/200 ở bước khởi tạo chưa cho thấy thao tác được phép hay trái phép có thực sự xảy ra. Cần correlation ID xuyên qua hàng đợi, log xử lý và trạng thái nghiệp vụ cuối. Nêu rõ giới hạn nếu không có quyền quan sát hệ thống downstream.
+In webhook, queue, email, or background-job flows, HTTP `202`/`200` on submission proves nothing about whether authorized or unauthorized processing actually ran. Thread correlation IDs across queues, worker logs, and final business states. Disclose limitations whenever downstream visibility is restricted.
 
-## 8. Phân loại chất lượng bằng chứng và kết luận finding
+## 8. Classifying evidence quality and finding verdicts
 
-Một kết quả DAST nên được phân loại theo **mức độ tin cậy của bằng chứng**, bên cạnh mức độ nghiêm trọng của lỗ hổng.
+Pair vulnerability severity with **evidence confidence**.
 
-| Mức bằng chứng (gợi ý) | Dấu hiệu | Quyết định phù hợp |
+| Suggested confidence level | Indicators | Appropriate decision |
 |---|---|---|
-| **Yếu** | Chỉ có tên rule, một status code hoặc screenshot thiếu ngữ cảnh | Giữ trạng thái nghi vấn, yêu cầu bổ sung dữ liệu |
-| **Trung bình** | Có request/response và điều kiện quét nhưng chưa đủ đối chứng | Xác minh thêm; không đánh dấu chắc chắn TP/FP |
-| **Mạnh** | Có test tái lập, đối chứng, fixture, log/DOM phù hợp, build và scope rõ | Có cơ sở cho kết luận kỹ thuật với phạm vi xác định |
-| **Đã xác nhận sau sửa** | Có hồ sơ TP trước sửa, liên kết code fix và retest trên build mới | Có cơ sở xác nhận khắc phục trong phạm vi test |
+| **Weak** | Rule name, single status code, or contextless screenshot alone | Hold as suspected; request more evidence |
+| **Moderate** | Requests/responses and scan metadata present, yet controls incomplete | Verify further; avoid definitive TP/FP |
+| **Strong** | Reproducible steps, controls, fixtures, matching logs/DOM, clear build and scope | Ground for scoped technical verdict |
+| **Verified post-fix** | Pre-fix TP record, linked fix commit, and passing retest on new build | Ground for scoped closure |
 
-Đây là thang gợi ý cho quy trình nội bộ, **không phải chuẩn chứng nhận hay điểm số của một công cụ cụ thể**. Một bằng chứng mạnh không tự làm finding nghiêm trọng hơn; confidence và severity phải được đánh giá tách biệt.
+This is an internal process scale, **not a certification standard or vendor score**. Strong evidence never increases severity; evaluate confidence and severity independently.
 
-### Trạng thái triage cần giữ rõ
+### Triage statuses to keep clear
 
-| Trạng thái | Điều kiện |
+| Status | Condition |
 |---|---|
-| **True positive** | Điều kiện lỗi được xác nhận bằng bằng chứng |
-| **False positive** | Bằng chứng chứng minh logic cảnh báo không đúng trong phạm vi test |
-| **Inconclusive** | Không đủ dữ liệu hoặc các phép thử mâu thuẫn |
-| **Not applicable** | Test hoặc control không áp dụng theo phạm vi đã xác định |
-| **Risk accepted** | Rủi ro thật đã được chấp nhận bởi người có thẩm quyền và có điều kiện |
-| **Remediated / verified** | Đã sửa và có kết quả xác minh lại trên build xác định |
+| **True positive** | Defect conditions proven with evidence |
+| **False positive** | Evidence proves alert logic misfired within test scope |
+| **Inconclusive** | Insufficient data or conflicting test results |
+| **Not applicable** | Test or control inapplicable within defined scope |
+| **Risk accepted** | Real risk formally accepted with authority and conditions |
+| **Remediated / verified** | Fixed and retested on an explicitly identified build |
 
-Nếu scanner không đăng nhập được, endpoint trả 429, kết nối timeout hoặc run bị hỏng, ghi là **scan incomplete / inconclusive** với nguyên nhân và scope bị ảnh hưởng. Không biến lỗi vận hành thành kết quả “0 finding”.
+Whenever scanners fail login, hit `429`s, time out, or abort, mark **`scan incomplete / inconclusive`** stating causes and impacted scope. Never mask operational failures as "0 findings."
 
-## 9. Gói bằng chứng (evidence package) có thể kiểm tra
+## 9. Auditable evidence packages
 
-Một gói bằng chứng chuẩn giúp reviewer/kiểm toán viên hiểu kết quả mà không cần phụ thuộc hoàn toàn vào dashboard của một nhà cung cấp.
+Standardized packages help reviewers and auditors understand outcomes independently of vendor dashboards.
 
-### 9.1. Thành phần đề xuất
+### 9.1. Recommended structure
 
 ```text
 dast-evidence/
@@ -341,9 +339,9 @@ dast-evidence/
   checksums.sha256
 ```
 
-Cấu trúc minh họa; không phải scanner nào cũng có SARIF. Có thể thay bằng JSON/XML/HTML chính thức của công cụ, miễn giữ đủ thông tin nguồn gốc và khả năng truy vết. Nếu kết quả nhiều và chứa dữ liệu nhạy cảm, ưu tiên lưu artifact trong kho kiểm soát truy cập rồi liên kết đến vị trí đó.
+Illustrative layout; not every scanner emits SARIF. Substitute native JSON/XML/HTML outputs provided provenance and traceability hold. For large or sensitive datasets, store artifacts in access-controlled vaults and link securely.
 
-### 9.2. Manifest ghi rõ nguồn gốc
+### 9.2. Provenance-rich manifest
 
 ```yaml
 evidence_package_id: DAST-EV-EXAMPLE-2026-11-28-01
@@ -381,153 +379,153 @@ finding_refs:
 owner: "Security assurance team"
 ```
 
-Các mốc thời gian, phiên bản, ID và giá trị trong manifest đều là **giả lập**. Trong triển khai thực tế, phải lấy từ run và build đã thực sự diễn ra, không tự điền theo mẫu cho đẹp hồ sơ.
+All timestamps, versions, IDs, and values here are **synthetic**. In practice, populate directly from real runs and builds—never fabricate template fields to polish records.
 
-### 9.3. Kiểm tra toàn vẹn
+### 9.3. Integrity verification
 
-Đối với artifact đã lưu, có thể tính digest SHA-256 để phát hiện thay đổi:
+Compute SHA-256 digests on preserved artifacts to detect tampering:
 
 ```bash
-# Ví dụ trên hệ thống có công cụ sha256sum; chạy từ thư mục gói bằng chứng
+# Example on systems with sha256sum; run inside the evidence package directory
 sha256sum scan-results.sarif coverage.json > checksums.sha256
 sha256sum -c checksums.sha256
 ```
 
-Digest chỉ cho phép kiểm tra **tính nhất quán giữa file và giá trị đối chiếu**. Nếu kẻ tấn công sửa được cả artifact lẫn file checksum, hash riêng lẻ không chứng minh nguồn gốc hay chống giả mạo. Để tăng giá trị audit, lưu manifest/hash trong hệ thống có kiểm soát sửa đổi, lịch sử truy cập hoặc cơ chế ký số theo chính sách. Không lưu mật khẩu hay khóa ký trong repo/ticket.
+Digests verify **consistency between files and reference checksums**. If an attacker can alter both artifacts and checksum files, hashes alone prove neither origin nor anti-tampering. Store manifests and hashes in append-protected, audited systems or sign digitally per policy. Never commit passwords or signing keys into repos or tickets.
 
-Một điểm cần kiểm soát: nếu tạo bản đã khử nhạy cảm **sau khi** tính hash bản gốc, checksum của bản gốc sẽ không bằng checksum bản đã che. Phải ghi rõ bản nào được hash và lưu dấu vết chuyển đổi, tránh diễn giải nhầm là file bị sửa trái phép.
+Watch order of operations: redacting a file **after** hashing the original breaks checksum matching. Record clearly which artifact version was hashed and log transformations to prevent false tampering alarms.
 
-## 10. Truy vết đến yêu cầu bảo mật và quyết định assurance
+## 10. Traceability to security requirements and assurance decisions
 
-DAST có ích nhất khi finding được nối với yêu cầu/control và kết quả xử lý, thay vì tồn tại như một nhóm alert tách rời.
+DAST adds greatest value when findings connect to requirements, controls, and dispositions rather than sitting as isolated alert lists.
 
-| Security requirement / control | Test case | Bằng chứng | Kết luận | Hành động |
+| Security requirement / control | Test case | Evidence | Verdict | Action |
 |---|---|---|---|---|
-| `SEC-AUTHZ-07`: chỉ chủ sở hữu xem đơn | A/B truy cập đơn 731 | Hai request, fixture, log | TP tại build abc123 | Fix và retest |
-| `SEC-INPUT-03`: đầu vào không làm thay đổi cấu trúc SQL | So sánh input và quan sát query/response | Trace, timing có đối chứng, log được phép | Chưa kết luận nếu thiếu log và phép thử đáng tin cậy | Bổ sung kiểm tra |
-| `SEC-WEB-05`: các trang HTML thuộc phạm vi phải có CSP | Kiểm tra response cuối của các route HTML | Response headers, coverage | Đạt/không đạt trên route đã thử | Sửa cấu hình hoặc ghi ngoại lệ hợp lệ |
+| `SEC-AUTHZ-07`: owner-only order access | A/B access order 731 | Paired requests, fixtures, logs | TP on build abc123 | Fix and retest |
+| `SEC-INPUT-03`: inputs cannot alter SQL syntax | Compare inputs and query/response behavior | Traces, controlled timing, allowed logs | Inconclusive if lacking logs/reliable probes | Add deeper tests |
+| `SEC-WEB-05`: in-scope HTML pages enforce CSP | Inspect final responses on HTML routes | Response headers, coverage | Pass/fail across tested routes | Update config or document approved exception |
 
-**Chuỗi truy vết mẫu:**
+**Sample traceability chain:**
 
-`SEC-AUTHZ-07 → DAST-AUTHZ-028 → evidence run 028 → ticket SEC-EXAMPLE-107 → PR sửa lỗi → commit def456 → retest run 043 → reviewer approval.`
+`SEC-AUTHZ-07 → DAST-AUTHZ-028 → evidence run 028 → ticket SEC-EXAMPLE-107 → fix PR → commit def456 → retest run 043 → reviewer approval.`
 
-Gói bằng chứng giúp trả lời những câu hỏi quan trọng trong audit:
+Evidence packages answer key audit questions:
 
-- Control nào được kiểm thử và trường hợp nào chưa có coverage?
-- Kết quả được tạo trên build/môi trường nào, có tương ứng bản phát hành không?
-- Phát hiện nghiêm trọng có được xác minh và xử lý theo policy không?
-- False positive và accepted risk có được phân biệt và phê duyệt đúng không?
-- Sau sửa có bằng chứng hồi quy và điều kiện nào có thể làm kết quả hết hiệu lực?
+- Which controls were tested and which lack coverage?
+- Which build/environment produced results, and does it match the release?
+- Were serious findings verified and handled per policy?
+- Are false positives and accepted risks properly separated and approved?
+- Do post-fix regressions exist, and what events invalidate current results?
 
-### Cấp độ kết luận
+### Scope of conclusions
 
-Một bài kiểm thử đơn lẻ có thể kết luận về **endpoint + vai trò + build + dữ liệu + điều kiện thử**. Một chương trình assurance có thể đưa ra nhận định rộng hơn khi tổng hợp DAST, SAST, SCA, threat modeling, kiểm thử thủ công, audit cấu hình, quản lý lỗ hổng và risk acceptance. Khi tổng hợp, phải giữ lại các khoảng trống coverage, tránh đồng nhất “đã chạy DAST” với “đã đáp ứng mọi mục tiêu bảo mật”.
+A single test supports claims strictly for **endpoint + role + build + data + test conditions**. Broader assurance programs synthesize DAST, SAST, SCA, threat modeling, manual testing, config audits, vulnerability management, and risk acceptances—always retaining explicit coverage gaps rather than equating "ran DAST" with "met all security objectives."
 
-## 11. Tự động hóa thu thập bằng chứng trong CI/CD
+## 11. Automating evidence collection in CI/CD
 
-Tích hợp DAST vào pipeline giúp chuẩn hóa thời điểm quét và gắn kết quả với build. Tuy nhiên, pipeline cần chứng minh rằng scanner **đã thực sự chạy đúng phạm vi**, đã đăng nhập thành công nếu cần và không bỏ qua phần đáng kể của ứng dụng.
+Pipeline integration standardizes scan timing and build binding, yet pipelines must prove scanners **hit the right scope**, logged in properly where needed, and did not skip major app areas.
 
-Luồng logic minh họa:
+Illustrative logical flow:
 
 ```text
-1. Deploy đúng build lên môi trường được cấp quyền kiểm thử
-2. Khởi tạo fixture và kiểm tra sức khỏe ứng dụng
-3. Xác minh phiên test cho từng role; ghi rõ auth thành công/thất bại
-4. Chạy scanner với policy, scope và giới hạn tốc độ được duyệt
-5. Export report, request/response cần thiết, trạng thái run và coverage
-6. Khử nhạy cảm artifact; tạo manifest và checksum
-7. Phân biệt scan-failed, incomplete, findings-pending-review và completed
-8. Áp dụng quality gate theo chính sách và trạng thái finding đã xác minh
-9. Gắn package vào build/PR/release; lưu artifact theo chính sách
+1. Deploy exact target build to authorized test environment
+2. Seed fixtures and verify application health
+3. Verify test sessions per role; explicitly log auth pass/fail
+4. Run scanner with approved policy, scope, and rate caps
+5. Export reports, key requests/responses, run status, and coverage
+6. Sanitize artifacts; generate manifest and checksums
+7. Distinguish scan-failed, incomplete, findings-pending-review, and completed
+8. Enforce quality gate per policy and verified finding states
+9. Bind package to build/PR/release; archive per retention policy
 ```
 
-Đây là **pseudoworkflow**, không phải lệnh của một scanner cụ thể. Trong pipeline thực tế, cần xử lý exit code và artifact theo tài liệu của công cụ đang dùng. Job có thể thất bại do network hoặc authentication ngay cả khi không phát hiện lỗ hổng; phải báo đúng bản chất lỗi.
+This is a **pseudoworkflow**, not commands for any specific scanner. Handle exit codes and artifacts according to your pinned tool's documentation. Jobs failing from network or auth errors must report the true failure rather than zero alerts.
 
-### Quality gate dựa trên bằng chứng
+### Evidence-driven quality gates
 
-Ví dụ một tổ chức đặt rule “không phát hành với finding High/Critical mới chưa có quyết định hợp lệ”. Khi đó cần:
+Suppose policy states "block releases with unresolved High/Critical findings." Gates must:
 
-1. Xác minh scan hoàn tất với **coverage tối thiểu** được định nghĩa.
-2. Đối chiếu finding mới, trùng và baseline; phân biệt lỗ hổng đã tồn tại với lỗ hổng phát sinh.
-3. Chỉ xem một finding đã xử lý nếu có bản sửa và retest hoặc quyết định FP/risk acceptance có thẩm quyền.
-4. Ghi rõ lý do fail/pending/pass và liên kết evidence package.
+1. Confirm the scan met **defined minimum coverage**.
+2. Reconcile new, duplicate, and baseline findings to separate legacy from newly introduced flaws.
+3. Count findings resolved only with verified fixes/retests or authorized FP/risk-acceptance decisions.
+4. Record explicit fail/pending/pass reasons linked to the evidence package.
 
-Không nên dùng “số alert bằng 0” làm điều kiện duy nhất. Một scanner mất quyền đăng nhập có thể có rất ít cảnh báo trong khi coverage giảm nghiêm trọng.
+Never gate solely on "alert count equals 0"—a scanner that failed login emits few alerts while coverage collapses.
 
-## 12. Bảo mật và quản trị vòng đời bằng chứng
+## 12. Securing and governing the evidence lifecycle
 
-Một báo cáo DAST có thể chứa đường dẫn nội bộ, token, cookie phiên, payload, dữ liệu người dùng và thông tin cấu trúc hạ tầng. Chính bằng chứng bảo mật cũng là tài sản cần bảo vệ.
+DAST reports often capture internal paths, tokens, session cookies, payloads, customer data, and topology metadata. Security evidence is itself an asset needing protection.
 
-**Nguyên tắc quản lý:**
+**Governance principles:**
 
-- **Phân loại:** xác định loại dữ liệu được phép giữ, mức nhạy cảm, nơi lưu và mục đích sử dụng.
-- **Tối thiểu hóa:** tạo tài khoản/fixture giả, che bí mật trước khi đưa vào PR, issue, wiki hoặc công cụ bên ngoài.
-- **Quyền truy cập:** giới hạn theo vai trò; phân quyền riêng cho bản gốc và bản phục vụ review; lưu lịch sử truy cập khi cần.
-- **Tính toàn vẹn:** hash, version, immutable retention hoặc log sửa đổi phù hợp; ghi ai tạo, ai review, ai phê duyệt.
-- **Vòng đời:** thời gian lưu, điều kiện mở lại, xóa khi hết hạn và cách xử lý khi phải giữ phục vụ audit/sự cố.
-- **Tính tái lập:** giữ cấu hình, run ID, build, fixture và đường dẫn kiểm thử; không phụ thuộc vào việc scanner còn giữ report trên dashboard hay không.
+- **Classification:** define permitted retention types, sensitivity tiers, storage locations, and allowed uses.
+- **Minimization:** use synthetic accounts/fixtures and redact secrets before posting into PRs, issues, wikis, or external tools.
+- **Access control:** enforce RBAC, separating raw originals from sanitized review copies, auditing reads where needed.
+- **Integrity:** apply hashes, versioning, immutable storage, or audit logs tracking creators, reviewers, and approvers.
+- **Lifecycle:** enforce retention schedules, reopen conditions, expiry deletion, and legal/incident holds.
+- **Repeatability:** retain configs, run IDs, builds, fixtures, and test paths rather than relying on ephemeral vendor dashboards.
 
-**Điểm cân bằng:** không cần đính kèm nguyên HAR có credential thật vào mỗi ticket. Nên trích xuất phần liên quan và lưu bản nguồn ở kho an toàn nếu được phép. Nếu không thể lưu dữ liệu gốc, ghi nhận việc khử dữ liệu đã làm mất khả năng kiểm tra nào để reviewer hiểu giới hạn chứng cứ.
+**Practical balance:** avoid pasting raw HAR files holding live credentials into every ticket. Extract relevant excerpts and store raw sources in restricted vaults where allowed. When redaction removes details, note which verification checks became impossible so reviewers understand evidence limits.
 
-## 13. Các chỉ số đánh giá chất lượng evidence
+## 13. Metrics for evaluating evidence quality
 
-Để cải tiến chương trình, có thể đo các chỉ số sau trong một kỳ rõ ràng:
+Track these across clear reporting windows to improve the program:
 
-| Chỉ số | Cách hiểu | Rủi ro diễn giải |
+| Metric | Interpretation | Misinterpretation risk |
 |---|---|---|
-| **Tỷ lệ run có manifest đầy đủ** | Run có scope, build, tool, auth status, timestamp, owner | Manifest đủ trường nhưng giá trị sai vẫn không đáng tin |
-| **Tỷ lệ finding có bằng chứng tái lập** | Có request/response, điều kiện, đối chứng và kết luận tương ứng | Không phải loại finding nào cũng tái lập được 100% |
-| **Tỷ lệ endpoint/role được kiểm thử** | So với inventory và scope đã thống nhất | Chỉ đếm URL mà bỏ qua role/state sẽ phóng đại coverage |
-| **Thời gian triage trung vị** | Từ khi phát hiện tới khi có quyết định kỹ thuật | Phân tầng theo severity và độ phức tạp |
-| **Tỷ lệ retest có liên kết tới bản sửa** | Finding đã fix có build, commit, test case và kết quả | Test thành công trên môi trường khác có thể chưa đủ |
-| **Số finding inconclusive / scan incomplete** | Đo chỗ thiếu khả năng đánh giá | Không coi giảm số lượng này là thành công nếu chỉ đóng tùy tiện |
-| **Tỷ lệ ngoại lệ được rà soát đúng hạn** | FP/risk acceptance còn phù hợp với code và policy | Phải ghi điều kiện thay đổi làm quyết định mất hiệu lực |
+| **% runs with complete manifest** | Runs recording scope, build, tool, auth health, timestamps, owner | Complete fields filled with stale/wrong values remain untrustworthy |
+| **% findings with reproducible evidence** | Includes requests/responses, preconditions, controls, verdict | Not every finding class is 100% reproducible |
+| **% endpoints/roles tested** | Measured against agreed inventory and scope | Counting URLs without roles/states inflates coverage |
+| **Median time to triage** | Discovery to technical verdict | Segment by severity and complexity |
+| **% remediations linked to fixes** | Fixed findings tied to builds, commits, test cases, results | Passing in a non-representative env may fall short |
+| **Inconclusive / incomplete scan count** | Quantifies evaluation blind spots | Shrinking counts via arbitrary closures is fake progress |
+| **% exceptions reviewed on time** | FPs and risk acceptances still valid against code/policy | Document triggers that invalidate prior decisions |
 
-Ví dụ minh họa: trong 40 finding đã xác minh, có 32 finding lưu đủ request, đối chứng, build và đánh giá kỹ thuật; tỷ lệ đầy đủ theo tiêu chí đó là `32/40 = 80%`. Chỉ số này đánh giá **chất lượng hồ sơ**, không nói rằng 80% hệ thống đã an toàn.
+Illustrative example: out of 40 verified findings, 32 preserve complete requests, controls, builds, and technical reviews—yielding `32/40 = 80%` **record completeness**. That measures **documentation quality**, not that 80% of the system is secure.
 
-## 14. Bài thực hành: tạo gói bằng chứng DAST
+## 14. Hands-on exercise: building a DAST evidence package
 
-**Bối cảnh:** bạn tham gia Security Assurance cho ứng dụng thử nghiệm có API đơn hàng. Scanner nghi ngờ lỗi phân quyền ở `GET /api/orders/{id}` và vừa chạy trên build thử nghiệm.
+**Context:** you support Security Assurance for a test ordering API. A scanner suspects an authorization flaw on `GET /api/orders/{id}` during a test build run.
 
-**Yêu cầu thực hiện:**
+**Deliverables required:**
 
-1. Viết một security requirement và expected result cho bài kiểm tra truy cập đơn hàng.
-2. Chuẩn bị hai tài khoản/fixture nhân tạo, xác minh tài nguyên thuộc tài khoản A.
-3. Tạo positive control từ A và negative control từ B; ghi request/response, status, correlation ID và điều kiện phiên.
-4. Gắn kết quả với build, môi trường, phạm vi, phiên bản scanner và chính sách quét.
-5. Tạo finding record và một quyết định có lập luận: TP, FP hoặc inconclusive; nêu rõ bằng chứng thiếu nếu chưa đủ.
-6. Giả định developer đã sửa lỗi: thiết kế retest xác minh cả A còn truy cập hợp lệ và B không đọc được dữ liệu.
-7. Tổ chức manifest cùng các artifact đã che nhạy cảm; tính checksum và mô tả nơi lưu, ai có quyền review.
-8. Viết kết luận assurance không vượt quá scope đã kiểm thử, liệt kê coverage chưa được kiểm tra.
+1. Write a security requirement and expected outcome for order-access testing.
+2. Provision two synthetic accounts/fixtures, proving resource ownership by account A.
+3. Execute positive control A and negative control B; capture requests, responses, statuses, correlation IDs, and session states.
+4. Bind results to build, environment, scope, scanner version, and scan policy.
+5. Create a finding record and reasoned verdict (TP, FP, or inconclusive), listing missing evidence if insufficient.
+6. Assume a fix landed: design a retest verifying A keeps valid access while B receives zero data.
+7. Assemble a manifest with sanitized artifacts, compute checksums, and specify storage and reviewer access controls.
+8. Draft an assurance conclusion bounded strictly to tested scope, listing uncovered areas.
 
-**Sản phẩm cần nộp:** một manifest, một finding/triage record, hai request/response đã làm sạch, bằng chứng về ownership và role, một retest record (thực tế hoặc mô phỏng có ghi rõ), và bản nhận định ngắn.
+**Artifacts to submit:** one manifest, one finding/triage record, two sanitized request/response pairs, ownership/role proof, one retest record (real or explicitly labeled simulated), and a brief conclusion.
 
-**Tiêu chí đánh giá:**
+**Grading criteria:**
 
-- Có thể truy vết requirement → test case → run → finding → quyết định → retest.
-- Có đối chứng hợp lệ; không dùng HTTP status một mình để suy ra lỗ hổng.
-- Phân biệt TP/FP/inconclusive và accepted risk.
-- Ghi cụ thể build, role, scope, timestamp, tool/ruleset và những gì chưa bao phủ.
-- Không làm lộ token hoặc dữ liệu thật trong artifact chia sẻ.
-- Kết luận có giới hạn, kiểm tra được và phù hợp với bằng chứng.
+- End-to-end traceability: `requirement → test case → run → finding → decision → retest`.
+- Valid controls included; never inferring flaws solely from HTTP status.
+- Clean separation of TP, FP, inconclusive, and accepted risk.
+- Explicit build, role, scope, timestamp, tool/ruleset, and uncovered gaps.
+- Zero leaked tokens or live customer data in shared artifacts.
+- Bounded, verifiable conclusions aligned strictly with evidence.
 
-## 15. Sai lầm phổ biến
+## 15. Common mistakes
 
-| Sai lầm | Vì sao gây vấn đề | Cách khắc phục |
+| Mistake | Why it hurts | Remedy |
 |---|---|---|
-| Đưa ảnh dashboard làm bằng chứng duy nhất | Không rõ input, điều kiện, build và phương pháp | Lưu run metadata và raw evidence liên quan |
-| Ghi “pass” vì scanner không có alert | Có thể chưa đăng nhập, chưa crawl được hoặc đã bị chặn | Kiểm tra execution state và coverage độc lập |
-| Tập trung vào số lượng URL | Không bao phủ role, trạng thái và luồng nghiệp vụ | Thiết kế ma trận endpoint × role × state |
-| Kết luận từ HTTP 200/403 đơn lẻ | Status chưa chứng minh quyền hay dữ liệu bị lộ | Dùng đối chứng, body/effect, fixture và log |
-| Quên commit/build của run | Không biết lỗi thuộc phiên bản nào | Gắn artifact với source revision và deployment |
-| Sửa xong rồi xóa finding cũ | Mất dấu vết đã tồn tại lỗ hổng và hiệu quả khắc phục | Giữ before/after evidence, triage và liên kết retest |
-| Coi false positive là rủi ro được chấp nhận | Trộn hai quyết định có bản chất khác nhau | Tách xác minh kỹ thuật khỏi phê duyệt rủi ro |
-| Chia sẻ toàn bộ HAR chứa credential | Tạo nguy cơ lộ bí mật và dữ liệu người dùng | Khử nhạy cảm và lưu bản gốc trong phạm vi hạn chế |
-| Tính hash nhưng lưu cùng nơi có thể sửa tùy ý | Không bảo đảm nguồn gốc nếu cả file và hash cùng bị thay | Dùng kho có lịch sử, kiểm soát sửa đổi/ký số phù hợp |
-| Dùng bằng chứng staging để khẳng định mọi điều kiện production | Khác biệt auth, WAF, config hoặc dữ liệu có thể làm kết quả đổi | Ghi sai khác và xác minh bổ sung theo chính sách |
+| Using a dashboard screenshot as sole proof | Omits inputs, conditions, builds, and methods | Preserve run metadata and relevant raw evidence |
+| Marking "pass" from zero alerts | Scanner may lack login, crawl paths, or hit blocks | Check execution health and coverage independently |
+| Focusing solely on URL counts | Misses roles, states, and business flows | Build `endpoint × role × state` matrices |
+| Concluding from lone `200`/`403` codes | Status alone proves neither rights nor leaks | Pair controls, bodies/side effects, fixtures, and logs |
+| Forgetting run commit/build | Cannot attribute bugs to releases | Bind artifacts to commits and deployments |
+| Deleting old findings post-fix | Erases audit trail of flaw and remediation | Keep before/after evidence, triage, and retest links |
+| Equating false positive with accepted risk | Confuses two fundamentally different decisions | Separate technical verification from risk approvals |
+| Sharing full HARs with credentials | Leaks secrets and user data | Redact shares; store raw originals in restricted vaults |
+| Storing hashes beside editable artifacts | Fails tamper detection if both change | Use history-tracked, access-controlled, or signed stores |
+| Citing staging evidence for all prod behavior | Auth, WAF, configs, or data differ in prod | Document differences and add policy-aligned prod checks |
 
-## 16. Tổng kết
+## 16. Summary
 
-**Bằng chứng DAST** là tập thông tin có nguồn gốc và ngữ cảnh đủ rõ để chứng minh hoặc bác bỏ một nhận định bảo mật **trong phạm vi đã kiểm thử**. Nó gồm dữ liệu quan sát, cấu hình và điều kiện quét, đối chứng, đánh giá kỹ thuật, quyết định triage, kết quả khắc phục và khả năng truy vết.
+**DAST evidence** is provenance-rich, contextualized information sufficient to prove or refute a security claim **within tested scope**. It combines raw observations, scan configurations and preconditions, control tests, technical analysis, triage verdicts, remediation outcomes, and traceability.
 
-Trong một chương trình **Security Assurance** liên tục, giá trị lớn nhất của DAST nằm ở việc nối **mục tiêu bảo mật → phép thử thực tế → bằng chứng đáng tin → quyết định có trách nhiệm → hành động khắc phục → xác minh lại**. Bằng chứng phải giữ được tính toàn vẹn, được bảo vệ khỏi lộ dữ liệu và diễn đạt trung thực cả những phần **đã kiểm tra** lẫn **chưa được kiểm tra**.
+In a continuous **Security Assurance** program, DAST achieves maximum value by connecting **security objectives → live tests → trustworthy evidence → accountable decisions → remediation → re-verification**. Evidence must maintain integrity, stay protected from disclosure, and report honestly on both **what was tested** and **what went untested**.

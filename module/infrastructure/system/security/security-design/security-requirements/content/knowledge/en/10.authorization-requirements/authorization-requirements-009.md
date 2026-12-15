@@ -1,44 +1,44 @@
 # Object-level authorization
 
-## 1. Vì sao quyền gọi API chưa đủ?
+## 1. Why API-calling permission is not enough
 
-**Object-level authorization** là việc kiểm tra chủ thể có được thực hiện một hành động trên **đúng đối tượng cụ thể** hay không. Đối tượng có thể là bài nộp, hóa đơn, tệp, hồ sơ, khóa học hoặc một bản ghi nghiệp vụ khác.
+**Object-level authorization** is checking whether a subject is permitted to perform an action on **a specific target object**. Objects can be submissions, invoices, files, profiles, courses, or other business records.
 
-Một người dùng có quyền sử dụng chức năng “xem bài nộp” chưa chắc được xem mọi bài nộp trong hệ thống. Máy chủ cần phân biệt bài của chính người đó, bài của người khác, bài thuộc lớp mà người đó phụ trách và bài ở tổ chức khác.
+A user permitted to use the “view submissions” function is not necessarily permitted to view every submission in the system. The server must distinguish the user's own submissions, others' submissions, submissions in classes they oversee, and submissions in other organizations.
 
-Ví dụ:
+Example:
 
 ```http
 GET /courses/course-demo-a/submissions/submission-demo-17
 ```
 
-Người gọi thay `submission-demo-17` bằng mã bài nộp của một học viên khác. Nếu máy chủ chỉ kiểm tra phiên đăng nhập rồi lấy bản ghi theo mã, dữ liệu có thể bị lộ dù cơ chế xác thực hoạt động đúng.
+The caller replaces `submission-demo-17` with another learner's submission ID. If the server checks only the login session and fetches the record by ID, data can leak even when authentication works properly.
 
-Lỗ hổng do thiếu hoặc sai kiểm tra quyền trên đối tượng thường được gọi là **broken object-level authorization**. Việc thay tham chiếu trực tiếp tới đối tượng là một cách khai thác phổ biến, thường được nhắc tới dưới tên **insecure direct object reference**. Tham chiếu có thể nằm trong URL, query, body, header, thông điệp hàng đợi hoặc liên kết tải tệp, không chỉ trong một tham số có tên `id`.
+Vulnerabilities caused by missing or flawed object permission checks are often called **broken object-level authorization**. Altering direct references to objects is a common exploitation pattern, often referred to as **insecure direct object reference**. References can appear in URLs, query parameters, bodies, headers, queue messages, or file download links—not only in a parameter named `id`.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu là chuyển câu “người dùng chỉ được truy cập dữ liệu của mình” thành quy tắc cụ thể: dữ liệu nào, hành động nào, quan hệ nào tạo quyền, nguồn nào xác minh quan hệ và kiểm thử nào chứng minh không thể vượt ranh giới.
+In security requirements design, the goal is turning “users may access only their own data” into concrete rules: which data, which actions, which relationships grant access, which sources verify relationships, and which tests prove boundaries cannot be bypassed.
 
-## 2. Phân biệt các lớp kiểm soát quyền
+## 2. Distinguishing permission control layers
 
-| Lớp kiểm soát | Câu hỏi cần trả lời | Ví dụ |
+| Control layer | Question to answer | Example |
 |---|---|---|
-| Xác thực | Chủ thể nào đang yêu cầu và bằng chứng có hợp lệ không? | Phiên thuộc học viên A |
-| Quyền ở mức chức năng | Chủ thể có được dùng chức năng này không? | Học viên được gọi chức năng xem bài nộp |
-| Quyền ở mức đối tượng | Chủ thể có được thực hiện hành động trên bản ghi này không? | A chỉ được đọc bài nộp phù hợp với quan hệ học tập của A |
-| Quyền ở mức thuộc tính | Những trường nào được đọc hoặc sửa? | Học viên không được tự sửa điểm hoặc chủ sở hữu |
-| Điều kiện nghiệp vụ | Trạng thái hiện tại có cho phép hành động không? | Chỉ sửa bài nháp trước hạn nộp |
+| Authentication | Which subject is requesting and is evidence valid? | Session belongs to learner A |
+| Function-level permission | May the subject use this function? | Learner may call the view-submission function |
+| Object-level permission | May the subject perform the action on this record? | A may read only submissions matching A's enrollment relationships |
+| Attribute-level permission | Which fields may be read or edited? | Learner cannot edit their own score or owner |
+| Business conditions | Does current state permit the action? | Only edit drafts before the submission deadline |
 
-Các lớp này bổ sung cho nhau. Kiểm tra vai trò `STUDENT` không thay thế kiểm tra bài nộp thuộc học viên nào. Kiểm tra chủ sở hữu cũng không tự cho phép sửa mọi trường hoặc bỏ qua trạng thái đã chấm điểm.
+These layers complement one another. Checking role `STUDENT` does not replace checking which learner owns the submission. Checking owner also does not automatically allow editing all fields or bypassing graded status.
 
-Không đồng nhất “đối tượng do người dùng tạo” với “người dùng có toàn quyền”. Một người tạo yêu cầu có thể không được tự phê duyệt yêu cầu đó; một học viên tạo bài nộp có thể không được xóa sau khi đã chấm điểm.
+Do not equate “object created by user” with “user holds full permissions.” A request creator may not self-approve that request; a learner creating a submission may not delete it after grading.
 
-Tương tự, vai trò quản trị không mặc nhiên có quyền truy cập mọi đối tượng ở mọi tenant. Phạm vi quản trị phải là một phần của chính sách, bao gồm cả quyền hỗ trợ hoặc hành động thay người dùng nếu có.
+Similarly, admin roles do not automatically grant access to every object across every tenant. Administrative scope must be part of policy, including support rights or on-behalf-of-user actions if any.
 
-## 3. Xác định chủ thể, hành động, đối tượng và quan hệ
+## 3. Identifying subject, action, object, and relationships
 
-### 3.1. Mô hình quyết định
+### 3.1. Decision model
 
-Một quyết định có thể được biểu diễn như sau:
+A decision can be expressed as:
 
 ```text
 authorize(
@@ -46,135 +46,135 @@ authorize(
     action,
     resource,
     trusted_context
-) → Permit hoặc không cho phép
+) → Permit or not permitted
 ```
 
-Để quyết định có ý nghĩa, cần biết:
+For the decision to be meaningful, know:
 
-- **Chủ thể:** mã nội bộ ổn định, trạng thái tài khoản, tenant được phép hoạt động và các quan hệ quyền cần thiết.
-- **Hành động:** đọc nội dung, sửa bài nháp, chấm điểm, xóa, xuất, chia sẻ hoặc chuyển quyền sở hữu.
-- **Đối tượng:** mã, loại, tenant, quan hệ cha–con, chủ thể liên quan, trạng thái và phiên bản.
-- **Quan hệ tạo quyền:** sở hữu, được phân công phụ trách, được chia sẻ, là thành viên hợp lệ hoặc nhận ủy quyền.
-- **Ngữ cảnh:** thời điểm, hạn nộp, điều kiện xác thực bổ sung hoặc phạm vi của một tác vụ.
+- **Subject:** stable internal ID, account status, active permitted tenants, and required permission relationships.
+- **Action:** read content, edit draft, grade, delete, export, share, or transfer ownership.
+- **Object:** ID, type, tenant, parent–child relations, associated subjects, state, and version.
+- **Permission-granting relationships:** ownership, assigned oversight, shared access, valid membership, or received delegation.
+- **Context:** timestamp, deadline, step-up authentication conditions, or task scope.
 
-Các quan hệ phải được lấy từ nguồn có thẩm quyền. Trường `owner_id`, `role` hoặc `tenant_id` do trình duyệt gửi không tự chứng minh người gọi có quyền tương ứng.
+Relationships must come from authoritative sources. `owner_id`, `role`, or `tenant_id` fields sent by the browser never prove the caller holds corresponding permissions.
 
-### 3.2. Một chính sách mẫu cho bài nộp
+### 3.2. A sample policy for submissions
 
-Giả sử hệ thống quản lý bài nộp trong các khóa học của nhiều tổ chức. Chính sách minh họa được chọn như sau:
+Suppose a system manages submissions in courses across multiple organizations. The illustrative policy chosen is:
 
-| Chủ thể | Hành động | Điều kiện trên đối tượng và quan hệ |
+| Subject | Action | Conditions on object and relationships |
 |---|---|---|
-| Học viên | `SUBMISSION_READ` | Bài nộp của chính học viên, cùng tenant hợp lệ và còn quan hệ học viên hoạt động trong khóa học |
-| Học viên | `SUBMISSION_UPDATE_DRAFT` | Thỏa điều kiện đọc, bài ở trạng thái `DRAFT`, chưa qua hạn nộp và phiên bản còn khớp |
-| Giảng viên | `SUBMISSION_READ` | Được phân công hoạt động trong đúng khóa học và tenant của bài nộp |
-| Giảng viên | `SUBMISSION_GRADE` | Được phân công trong đúng khóa học, bài ở trạng thái cho phép chấm và đáp ứng điều kiện chấm điểm |
-| Dịch vụ xuất dữ liệu | `SUBMISSION_EXPORT` | Có quyền kỹ thuật và ủy quyền hợp lệ cho đúng tác vụ, tenant, khóa học và tập đối tượng |
-| Nhân viên hỗ trợ | Hành động hỗ trợ được chỉ định | Có quyền riêng theo phạm vi, mục đích và thời hạn; không suy quyền từ việc là nhân viên nội bộ |
+| Learner | `SUBMISSION_READ` | Learner's own submission, matching valid tenant, and still holds active learner enrollment in the course |
+| Learner | `SUBMISSION_UPDATE_DRAFT` | Meets read conditions, submission in `DRAFT` state, before deadline, and version matches |
+| Instructor | `SUBMISSION_READ` | Actively assigned to the exact course and tenant of the submission |
+| Instructor | `SUBMISSION_GRADE` | Assigned to the exact course, submission in gradable state, and meets grading conditions |
+| Data export service | `SUBMISSION_EXPORT` | Technical permission and valid delegation for the exact task, tenant, course, and object set |
+| Support staff | Designated support actions | Dedicated permission scoped by purpose and duration; never infer permissions from being internal staff |
 
-Đây là quyết định của hệ thống giả định, không phải quy tắc bắt buộc cho mọi nền tảng học tập. Chẳng hạn, một sản phẩm khác có thể cho học viên đã kết thúc khóa vẫn đọc bài của mình; khi đó phải đặc tả quan hệ quyền tương ứng thay vì vô tình dùng dữ liệu cũ để cho qua.
+These are decisions for the hypothetical system, not mandatory rules for every learning platform. For instance, another product might let learners who finished a course still read their submissions; in that case, specify the corresponding permission relationship rather than accidentally using stale data to pass traffic.
 
-Các trường hợp không có quyền cho phép phù hợp phải bị từ chối. Không dùng “có cùng tenant” như một quyền đọc toàn bộ dữ liệu của mọi thành viên trong tenant đó.
+Cases lacking a matching allow rule must be denied. Never use “shares the same tenant” as permission to read every member's data in that tenant.
 
-### 3.3. Ranh giới tenant và ranh giới người dùng là hai lớp
+### 3.3. Tenant boundaries and user boundaries are two layers
 
-Có hai học viên A và B trong cùng tổ chức, học viên C ở tổ chức khác. A cần bị chặn khi đọc bài của B nếu không có quyền chia sẻ, và cũng cần bị chặn khi đọc bài của C.
+Suppose learners A and B are in the same organization, and learner C is in another organization. A must be blocked from reading B's submission without sharing permission, and also blocked from reading C's submission.
 
-Một kiểm tra chỉ có `resource.tenant_id == currentTenant` có thể ngăn chéo tổ chức nhưng vẫn cho phép truy cập ngang trong cùng tổ chức. Một kiểm tra chỉ có `resource.owner_id == subjectId` có thể bỏ sót điều kiện tenant hoặc quan hệ học tập theo chính sách.
+Checking only `resource.tenant_id == currentTenant` prevents cross-organization access yet still allows horizontal access within the same organization. Checking only `resource.owner_id == subjectId` might omit tenant or course-enrollment conditions required by policy.
 
-Cần xác định đầy đủ tổ hợp điều kiện. Thiết kế có thể sử dụng vai trò, thuộc tính hoặc quan hệ, nhưng không được bỏ một ranh giới bắt buộc vì một ranh giới khác đã thỏa mãn.
+Specify the full combination of conditions. Designs can use roles, attributes, or relationships, yet must never drop a mandatory boundary just because another boundary passed.
 
-## 4. Nhận diện mọi tham chiếu tới đối tượng
+## 4. Identifying all references to objects
 
-### 4.1. Mã định danh không phải bằng chứng cấp quyền
+### 4.1. Identifiers are not authorization evidence
 
-Số thứ tự, UUID hay chuỗi khó đoán đều có thể là mã đối tượng. Dùng mã khó đoán có thể giảm khả năng dò tìm, nhưng không thay kiểm tra quyền: mã vẫn có thể xuất hiện trong email, lịch sử trình duyệt, log hoặc liên kết chia sẻ.
+Sequential numbers, UUIDs, or unpredictable strings can all serve as object IDs. Unpredictable IDs reduce enumeration, yet never replace permission checks: IDs can still appear in emails, browser history, logs, or share links.
 
-Tương tự, việc mã đã được mã hóa hoặc ký không tự chứng minh người đang gửi mã được quyền thực hiện mọi hành động trên đối tượng. Phải biết mã chỉ bảo vệ tính toàn vẹn của tham chiếu hay thực sự biểu diễn một quyền được ủy quyền có phạm vi.
+Likewise, an encrypted or signed ID does not prove the sender is permitted to perform every action on the object. Know whether the token merely protects reference integrity or genuinely represents a scoped delegated capability.
 
-Nếu thiết kế cố ý dùng liên kết như một quyền truy cập, cần đặc tả hành động, đối tượng, thời hạn, khả năng chuyển tiếp và cách thu hồi. Một URL chỉ cho phép tải một tệp không tự cấp quyền sửa bài nộp chứa tệp đó.
+If the design intentionally uses links as access capabilities, specify action, object, expiration, transferability, and revocation. A URL allowing download of one file does not automatically grant permission to edit the submission containing it.
 
-### 4.2. Kiểm tra quan hệ cha–con
+### 4.2. Checking parent–child relationships
 
-Xét đường dẫn:
+Consider the path:
 
 ```http
 GET /courses/course-demo-a/submissions/submission-demo-b
 ```
 
-Máy chủ không được chỉ kiểm tra người gọi có quyền trên `course-demo-a`, rồi lấy `submission-demo-b` theo mã mà không xác minh bài đó thuộc đúng khóa học A.
+The server must not check only that the caller has permissions on `course-demo-a`, and then fetch `submission-demo-b` by ID without verifying that submission belongs to course A.
 
-Cần kiểm tra cả:
+Verify all of:
 
-1. Chủ thể có quyền thực hiện hành động trong khóa học tương ứng.
-2. Bài nộp thực sự thuộc khóa học được tham chiếu.
-3. Tenant và các quan hệ khác nhất quán theo dữ liệu có thẩm quyền.
-4. Hành động được phép trên chính bài nộp và trạng thái hiện tại của nó.
+1. Subject has permission to perform the action within the corresponding course.
+2. Submission genuinely belongs to the referenced course.
+3. Tenant and other relationships are consistent per authoritative data.
+4. Action is permitted on the submission itself and its current state.
 
-Nguyên tắc này tiếp tục áp dụng cho tài nguyên lồng sâu như khóa học → bài nộp → tệp đính kèm → phiên bản tệp. Quyền trên một cha không tự lan xuống mọi con nếu chính sách không quy định việc kế thừa đó.
+This principle continues for deeper nesting like course → submission → attachment → file version. Permission on a parent does not automatically cascade down to every child unless policy specifies that inheritance.
 
-### 4.3. Tham chiếu gián tiếp và đối tượng mới
+### 4.3. Indirect references and new objects
 
-Một yêu cầu sao chép bài, gắn tệp, nhập dữ liệu hoặc tạo bản xuất có thể chứa nhiều mã đối tượng dù không có mã trong URL. Mỗi tham chiếu cần được đánh giá theo hành động tương ứng.
+A request to copy submissions, attach files, import data, or generate exports may contain multiple object IDs even with no ID in the URL. Each reference must be evaluated for its corresponding action.
 
-Khi tạo đối tượng mới, đối tượng chưa tồn tại không có nghĩa được bỏ phân quyền. Cần kiểm tra quyền tạo trong phạm vi cha hoặc tenant, xác minh các tham chiếu đầu vào và đặt thuộc tính nhạy cảm theo chính sách phía máy chủ.
+When creating new objects, nonexistence of the object does not mean skipping authorization. Check creation permissions within the parent or tenant scope, validate input references, and set sensitive attributes per server-side policy.
 
-Ví dụ, học viên tạo bài nộp không được tự chọn `student_id` của người khác hoặc một `course_id` ngoài quan hệ được phép. Nếu có chức năng tạo thay người khác, đó phải là một quyền riêng có điều kiện rõ ràng.
+For example, a learner creating a submission must not self-select someone else's `student_id` or an unauthorized `course_id`. If creating on behalf of others is supported, it must be a dedicated permission with clear conditions.
 
-## 5. Kiến trúc thực thi quyền trên đối tượng
+## 5. Architecture for enforcing object permissions
 
-### 5.1. Kiểm tra tại nơi có đủ thông tin đáng tin cậy
+### 5.1. Checking where sufficient trusted information exists
 
 ```mermaid
 sequenceDiagram
-    actor U as Người gọi
+    actor U as Caller
     participant API as API
-    participant S as Dịch vụ nghiệp vụ
-    participant P as Chính sách
-    participant DB as Kho dữ liệu
-    U->>API: Gửi hành động và tham chiếu đối tượng
-    API->>API: Xác minh danh tính và cấu trúc yêu cầu
-    API->>S: Chuyển ngữ cảnh đã xác minh
-    S->>DB: Tra thuộc tính và quan hệ cần thiết
-    DB-->>S: Tenant, khóa học, chủ thể, trạng thái và phiên bản
-    S->>P: Đánh giá quyền trên đúng đối tượng
-    alt Có quyền hợp lệ và đủ điều kiện
-        P-->>S: Permit có phạm vi
-        S->>DB: Đọc hoặc ghi trong phạm vi đã cho phép
-        S-->>API: Dữ liệu được phép hoặc kết quả thao tác
-        API-->>U: Phản hồi thành công
-    else Không có quyền hoặc không đánh giá được
-        P-->>S: Không cho phép
-        S-->>API: Không trả dữ liệu, không tạo tác dụng nghiệp vụ
-        API-->>U: Phản hồi từ chối theo hợp đồng
+    participant S as Business Service
+    participant P as Policy
+    participant DB as Data Store
+    U->>API: Send action and object reference
+    API->>API: Verify identity and request structure
+    API->>S: Pass verified context
+    S->>DB: Query required attributes and relationships
+    DB-->>S: Tenant, course, subject, state, and version
+    S->>P: Evaluate permissions on exact object
+    alt Valid permission and conditions met
+        P-->>S: Scoped Permit
+        S->>DB: Read or write within permitted scope
+        S-->>API: Permitted data or operation result
+        API-->>U: Success response
+    else Unauthorized or unable to evaluate
+        P-->>S: Not permitted
+        S-->>API: Return no data, create no business side effects
+        API-->>U: Denial response per contract
     end
 ```
 
-Giao diện có thể giúp người dùng chọn đối tượng được phép, nhưng người gọi có thể sửa yêu cầu sau đó. API gateway có thể xác minh phiên và tuyến, nhưng thường chưa có đủ quan hệ nghiệp vụ để quyết định quyền trên từng bản ghi.
+The UI can help users pick permitted objects, yet callers can alter requests afterward. An API gateway can verify sessions and routes, yet typically lacks sufficient business relationships to decide per-record permissions.
 
-Thành phần thực thi cần nằm trên mọi đường tới dữ liệu hoặc tác dụng nghiệp vụ được bảo vệ. Nếu cùng một thao tác có thể gọi qua HTTP, tác vụ nền và công cụ hỗ trợ, cả ba đường phải tuân chính sách tương ứng.
+Enforcement components must sit on every path to protected data or business side effects. If the same operation is callable via HTTP, background tasks, and support tools, all three paths must obey corresponding policies.
 
-### 5.2. Hai cách tổ chức tra cứu thường gặp
+### 5.2. Two common lookup patterns
 
-**Tra cứu đã giới hạn phạm vi** chỉ tìm đối tượng trong tập mà chủ thể được phép thao tác. **Tra cứu ngữ cảnh bảo mật rồi đánh giá** lấy những thuộc tính tối thiểu để kiểm tra chính sách trước khi trả hoặc sửa dữ liệu.
+**Scoped lookup** queries only objects within the set the subject is permitted to touch. **Security-context lookup then evaluate** fetches minimal attributes to check policy before returning or mutating data.
 
-Cả hai cách đều có thể phù hợp. Cần bảo đảm việc lấy dữ liệu nội bộ để đánh giá quyền không làm lộ nội dung ra phản hồi, log hoặc cache trước khi quyết định cho phép.
+Either approach can work. Ensure fetching internal data to evaluate permissions does not leak content into responses, logs, or caches before an allow decision is reached.
 
-Không dùng một hàm `findById` không giới hạn ở nhiều nơi rồi dựa vào trí nhớ của từng người gọi để tự thêm kiểm tra sau đó. Hợp đồng của tầng nghiệp vụ và kho dữ liệu phải làm rõ thao tác nào đã kiểm tra quyền, thao tác nào chỉ phục vụ kiểm tra và ai chịu trách nhiệm thực thi.
+Do not expose an unscoped `findById` across the codebase and rely on each caller remembering to add checks afterward. Contracts of the business and repository layers must clarify which operations already enforce permissions, which serve only for checks, and who owns enforcement.
 
-### 5.3. Tách ngữ cảnh quyền khỏi dữ liệu tự khai
+### 5.3. Separating permission context from self-declared data
 
-Ngữ cảnh chủ thể cần bắt nguồn từ cơ chế xác thực đã được xác minh. Tenant hoạt động có thể được người dùng lựa chọn, nhưng máy chủ phải kiểm tra người đó có quan hệ phù hợp với tenant đã chọn.
+Subject context must originate from verified authentication mechanisms. Active tenant can be selected by the user, yet the server must check whether the person holds an eligible relationship with that chosen tenant.
 
-Thuộc tính chủ sở hữu, tenant, khóa học và trạng thái của bài nộp phải được đọc hoặc xác minh từ dữ liệu quản lý. Không đối chiếu hai giá trị cùng do người gọi tự gửi rồi coi là đã xác thực quan hệ.
+Owner, tenant, course, and submission state attributes must be read or verified from managed data. Never compare two values both supplied by the caller and treat that as verifying a relationship.
 
-Nếu một dịch vụ phía trước gửi ngữ cảnh quyền cho dịch vụ phía sau, cần bảo vệ nguồn gửi, tính toàn vẹn, đích sử dụng và phạm vi của thông tin đó. Một header mang tên `X-User-Id` không tự đáng tin chỉ vì tên của nó trông như dữ liệu nội bộ.
+If an upstream service sends permission context downstream, protect sender authenticity, integrity, target usage, and scope of that info. A header named `X-User-Id` is not trustworthy merely because its name looks internal.
 
-## 6. Ví dụ tra cứu có phạm vi và cập nhật an toàn
+## 6. Scoped lookup and safe update examples
 
-### 6.1. Truy vấn minh họa cho học viên đọc bài của mình
+### 6.1. Illustrative query for a learner reading their own submission
 
-Với chính sách mẫu, có thể giới hạn truy vấn theo chủ thể, tenant, khóa học trong đường dẫn và quan hệ học tập:
+Under the sample policy, queries can restrict by subject, tenant, path course, and enrollment relationships:
 
 ```sql
 SELECT s.id, s.course_id, s.status, s.version, s.content
@@ -203,139 +203,139 @@ WHERE s.id = :submission_id
   );
 ```
 
-Đây là ví dụ cấu trúc dữ liệu giả định, không phải câu SQL áp dụng nguyên trạng cho mọi hệ thống. Các giá trị phải được truyền bằng tham số phù hợp; ngữ cảnh chủ thể và tenant phải do máy chủ xác minh.
+This is a hypothetical data-structure example, not verbatim SQL for every system. Values must be passed via bound parameters; subject and tenant contexts must be server-verified.
 
-Nếu không có hàng trả về, ứng dụng không được tự chuyển sang truy vấn chỉ theo `submission_id` để “thử tìm lại”. Một bước dự phòng như vậy có thể bỏ toàn bộ phạm vi quyền vừa thiết lập.
+If no rows return, the application must never fall back to querying solely by `submission_id` to “try again.” Such a fallback strips away the entire permission scope just established.
 
-Truy vấn trên chỉ mô tả nhánh học viên. Nhánh giảng viên cần điều kiện phân công phụ trách tương ứng. Không được bỏ điều kiện học viên rồi coi mọi người có vai trò `TEACHER` là được đọc mọi bài nộp.
+The query above describes only the learner branch. The instructor branch needs corresponding oversight assignment conditions. Never drop the learner condition and let everyone with role `TEACHER` read all submissions.
 
-Việc truy vấn không trả hàng có thể là do đối tượng không tồn tại hoặc không nằm trong phạm vi được phép. Phản hồi công khai và mức phân biệt nội bộ cần theo hợp đồng tránh lộ thông tin của hệ thống.
+Returning no rows can mean the object does not exist or falls outside permitted scope. Public responses and internal differentiation levels must follow the system's anti-disclosure contract.
 
-### 6.2. Cập nhật cần ràng buộc cả quyền và trạng thái
+### 6.2. Updates must bind both permissions and state
 
-Với hành động sửa bài nháp, hệ thống cần kiểm tra chủ thể, quan hệ học tập, tenant, khóa học, trạng thái `DRAFT`, hạn nộp và phiên bản dữ liệu.
+For editing drafts, the system must check subject, enrollment, tenant, course, `DRAFT` state, deadline, and data version.
 
-Một điều kiện cập nhật có thể yêu cầu phiên bản hiện tại khớp phiên bản đã được kiểm tra. Nếu số hàng bị cập nhật không đúng kỳ vọng, không được coi thao tác là thành công hoặc tự ghi lại bằng một câu lệnh không có điều kiện.
+An update condition can require current version to match checked version. If updated row count misses expectations, never treat the operation as successful or automatically re-issue an unconditional write.
 
-Chỉ điều kiện phiên bản của bài nộp chưa chắc bảo vệ được thay đổi đồng thời của quan hệ quyền. Ví dụ, phân công giảng viên có thể bị thu hồi mà phiên bản bài nộp không đổi. Thiết kế phải xác định cách giữ nhất quán giữa dữ liệu quyền và dữ liệu đối tượng theo mức bảo đảm đã cam kết.
+Submission version alone may not protect against concurrent changes to permission relationships. For instance, an instructor assignment can be revoked without the submission version changing. Designs must specify how consistency between permission data and object data is maintained per committed guarantees.
 
-Có thể cần giao dịch với cách khóa phù hợp, phiên bản của quan hệ quyền, cập nhật có điều kiện hoặc một cơ chế phối hợp khác. Việc gọi kiểm tra quyền rồi gọi `save` trong hai bước rời rạc không tự tạo ra tính nguyên tử.
+Transactions with suitable locks, permission-relationship versions, conditional updates, or other coordination mechanisms may be needed. Calling a permission check and then `save` in two disconnected steps does not create atomicity.
 
-Thời gian dùng để kiểm tra hạn nộp phải lấy từ nguồn phía máy chủ theo chính sách, không dựa vào trường `current_time` mà người gọi gửi. Các trường điểm, chủ sở hữu và tenant không nằm trong tập thuộc tính được cập nhật bởi hành động sửa bài nháp.
+Time used to check submission deadlines must come from server-side sources per policy, never relying on a caller-sent `current_time` field. Score, owner, and tenant fields must stay out of attributes updatable by draft editing.
 
-## 7. Danh sách, tìm kiếm, hàng loạt và dữ liệu dẫn xuất
+## 7. Lists, searches, bulk actions, and derived data
 
-### 7.1. Mỗi đường trả dữ liệu phải giữ cùng ranh giới quyền
+### 7.1. Every data-returning path must preserve the same boundaries
 
-API đọc từng bài có thể đúng nhưng API danh sách lại trả toàn bộ bài trong khóa học. Vì vậy, cần đặc tả quyền cho:
+A single-submission read API might be right while a list API returns every submission in the course. Therefore, specify permissions for:
 
-- Danh sách và kết quả tìm kiếm.
-- Tổng số bản ghi, phân trang, bộ lọc gợi ý và tự động hoàn thành.
-- Báo cáo, thống kê và tệp xuất.
-- Nội dung xem trước, ảnh thu nhỏ, tệp đính kèm và phiên bản cũ.
-- Dữ liệu được trả qua sự kiện, thông báo hoặc luồng kết nối dài.
+- Lists and search results.
+- Record totals, pagination, suggested filters, and autocomplete.
+- Reports, statistics, and export files.
+- Previews, thumbnails, attachments, and prior revisions.
+- Data returned via events, notifications, or long-lived streams.
 
-Ví dụ, học viên không được nhìn thấy bài của người khác thì một kết quả tìm kiếm cũng không nên trả tiêu đề, tác giả hoặc đoạn trích của những bài đó. Một API `count` không được tính toàn bộ dữ liệu rồi trả số lượng làm lộ hoạt động của lớp khác.
+For instance, if learners cannot view others' submissions, search results must also exclude titles, authors, or snippets of those submissions. A `count` API must not count all data and return numbers exposing another class's activity.
 
-Nên giới hạn tập dữ liệu được phép trước khi thực hiện những phép tính hoặc phân trang có thể làm lộ thông tin. Nếu kiến trúc dùng chỉ mục tìm kiếm hoặc kho phân tích riêng, cần cơ chế truyền và thực thi phạm vi quyền tại đó; kiểm tra ở cơ sở dữ liệu chính không tự bảo vệ mọi bản sao.
+Restrict the permitted dataset before running calculations or pagination that can leak information. If architecture uses dedicated search indexes or analytics stores, propagate and enforce permission scopes there; primary database checks do not protect replicas.
 
-### 7.2. Hàng loạt phải có hợp đồng theo từng đối tượng
+### 7.2. Bulk operations require per-object contracts
 
-Một yêu cầu chấm hoặc xóa nhiều bài cần đánh giá quyền cho từng đối tượng. Không kiểm tra bài đầu tiên rồi áp dụng kết quả cho cả danh sách, cũng không giả định mọi mã trong body thuộc cùng khóa học.
+A request to grade or delete multiple submissions needs per-object permission evaluation. Never check the first submission and apply the outcome to the whole list, nor assume all IDs in the body belong to the same course.
 
-Có thể chọn một trong hai hợp đồng:
+One of two contracts can be chosen:
 
-| Hợp đồng | Hành vi bắt buộc |
+| Contract | Mandatory behavior |
 |---|---|
-| Toàn bộ hoặc không có gì | Nếu một đối tượng không được phép, không tạo thay đổi trên bất kỳ đối tượng nào trong tập |
-| Kết quả từng phần | Chỉ thao tác trên đối tượng được phép; phản hồi từng phần không làm lộ nội dung hoặc trạng thái bí mật của đối tượng bị từ chối |
+| All or nothing | If one object is unauthorized, create no changes on any object in the set |
+| Partial results | Operate only on permitted objects; partial responses disclose no secret contents or states of denied objects |
 
-Dự án phải chọn rõ cho từng hành động. Các tác dụng bên ngoài như gửi thông báo hoặc tạo tệp cũng cần nằm trong thiết kế, tránh thông báo đã được gửi dù giao dịch dữ liệu sau đó bị hủy.
+Projects must pick explicitly per action. External side effects like sending notifications or creating files must also be part of the design, avoiding sent notifications when the data transaction subsequently aborts.
 
-### 7.3. Dữ liệu dẫn xuất vẫn có quyền truy cập
+### 7.3. Derived data still carries access rights
 
-Một bản xuất ZIP hoặc PDF được tạo từ nhiều bài nộp là một tài nguyên mới có nội dung chịu ràng buộc quyền. Nó không được trở thành tệp công khai chỉ vì việc tạo tệp đã được thực hiện bởi một worker.
+A ZIP or PDF export created from multiple submissions is a new resource whose contents carry permission constraints. It does not become a public file merely because a worker created it.
 
-Cần quản lý ai được tải, tệp chứa tập dữ liệu nào, thời hạn tồn tại, cách thu hồi và tác động khi quyền đối với dữ liệu nguồn thay đổi. Một kho tệp chỉ biết khóa lưu trữ không tự biết quan hệ giảng viên, học viên hoặc tenant.
+Manage who may download, which dataset the file holds, retention time, revocation methods, and impacts when source permissions change. A file store knowing only storage keys does not know instructor, learner, or tenant relationships.
 
-Ứng dụng nên ánh xạ tham chiếu nghiệp vụ tới tệp qua metadata có thẩm quyền. Không nhận một khóa lưu trữ tùy ý từ người gọi rồi tải dữ liệu bằng quyền hệ thống.
+Applications should map business references to files via authoritative metadata. Never accept an arbitrary storage key from callers and fetch data using system permissions.
 
-## 8. Vòng đời đối tượng, cache và xử lý bất đồng bộ
+## 8. Object lifecycle, caching, and asynchronous processing
 
-### 8.1. Thay đổi đối tượng có thể làm thay đổi quyền
+### 8.1. Object changes can alter permissions
 
-Chuyển khóa học, đổi người phụ trách, thay tenant, chia sẻ, thu hồi chia sẻ, khóa tài khoản, kết thúc quan hệ học tập hoặc xóa mềm đều có thể tác động tới quyết định truy cập.
+Switching courses, changing assignees, changing tenants, sharing, revoking shares, locking accounts, ending enrollments, or soft-deleting can all affect access decisions.
 
-Cần đặc tả quyền đối với đối tượng đã xóa, phiên bản cũ và bản sao được khôi phục. Khôi phục dữ liệu không nên tự phục hồi một quyền chia sẻ đã bị thu hồi nếu chính sách không cho phép điều đó.
+Specify permissions on deleted objects, old versions, and restored backups. Restoring data should not automatically reactivate revoked sharing rights unless policy allows it.
 
-Chuyển chủ sở hữu hoặc chuyển tenant là hành động nhạy cảm riêng. Không cho phép người chỉ có quyền sửa nội dung tự thay các trường làm biến đổi ranh giới phân quyền.
+Transferring owners or tenants are separate sensitive actions. Never let users with only content-edit permissions alter fields that shift authorization boundaries.
 
-### 8.2. Cache phải gắn với ngữ cảnh đủ chi tiết
+### 8.2. Caches must bind to sufficiently granular context
 
-Cache quyết định hoặc cache dữ liệu có thể làm lộ đối tượng nếu khóa chỉ có mã tài nguyên mà bỏ qua chủ thể, tenant, hành động hoặc phạm vi trường được phép.
+Decision caches or data caches can leak objects if keys hold only resource ID while omitting subject, tenant, action, or permitted field scope.
 
-Ví dụ, giảng viên được xem bài và điểm nội bộ, còn học viên chỉ được xem một tập trường hạn chế. Cache chung theo `submission_id` có thể trả bản phản hồi của giảng viên cho học viên dù lần kiểm tra quyền đọc đối tượng đã thành công.
+For example, instructors view submissions and internal scores, whereas learners view a restricted field set. A shared cache keyed by `submission_id` could return the instructor view to a learner even though the object read check passed.
 
-Cần phân biệt cache dữ liệu thô nội bộ với cache phản hồi đã phân quyền. Bản phản hồi phải được ràng buộc với phạm vi truy cập phù hợp, hoặc được kiểm tra và lọc lại trước khi trả.
+Distinguish internal raw data caches from authorized response caches. Response caches must bind to matching access scopes, or be re-checked and filtered before returning.
 
-Đặc tả cần quy định thời hạn, phiên bản, sự kiện vô hiệu hóa và độ trễ thu hồi tối đa. Khi không chứng minh được độ mới bắt buộc, không dùng một kết quả `Permit` cũ để cho qua chỉ vì dịch vụ chính sách đang lỗi.
+Specifications must define lifetimes, versions, invalidation events, and maximum revocation latency. When required freshness cannot be proven, never reuse a stale `Permit` to pass traffic just because the policy service is failing.
 
-### 8.3. Worker phải biết mình đang hành động với quyền nào
+### 8.3. Workers must know which permissions they act under
 
-Worker có thể có quyền kỹ thuật để đọc nhiều dữ liệu nhưng chỉ được thực hiện một tác vụ trong phạm vi đã được cho phép. Cần xác định danh tính dịch vụ, người khởi tạo nếu có, nội dung ủy quyền, tenant, tập đối tượng và thời hạn.
+A worker may hold technical rights to read broad data yet execute a single task within a permitted scope. Identify service identity, initiator if any, delegation content, tenant, object set, and expiration.
 
-Chính sách phải nêu quyền được xét khi nhận tác vụ, khi worker đọc dữ liệu và khi người dùng nhận kết quả. Không tự coi một thông điệp đã vào hàng đợi là một quyền không hết hạn.
+Policy must state permissions checked at intake, when the worker reads data, and when the user retrieves results. Never treat a message sitting in a queue as an unexpired permission.
 
-Trong hệ thống mẫu, worker xuất bài nộp kiểm tra lại quyền từ nguồn có thẩm quyền trước khi đọc; endpoint tải kết quả cũng kiểm tra lại quyền hiện tại. Hai bước này không tái sử dụng một `Permit` từ lúc tạo yêu cầu.
+In the sample system, submission export workers re-check permissions from authoritative sources before reading; result download endpoints also re-check current permissions. Neither reuses a `Permit` from request creation time.
 
-Đối với tác vụ hệ thống độc lập với người dùng, cần một quyền dịch vụ được cấp có chủ đích. Không giả lập một người dùng quản trị chỉ để tránh xác định chính sách của tác vụ.
+For user-independent system tasks, use an intentionally granted service permission. Never impersonate an admin user just to avoid defining the task's policy.
 
-### 8.4. Liên kết tải và luồng kéo dài
+### 8.4. Download links and long-lived streams
 
-Nếu dùng liên kết tải có thời hạn thay cho kiểm tra lại tại mỗi lần tải, đó là một lựa chọn ủy quyền khác. Cần làm rõ liệu thu hồi quyền có chặn được liên kết ngay hay chỉ khi liên kết hết hạn.
+Using time-limited download links instead of re-checking on every download is a different delegation choice. Clarify whether revoking permissions blocks the link immediately or only when the link expires.
 
-Không hứa thu hồi ngay nếu cơ chế thực tế chỉ kiểm tra chữ ký và thời hạn mà không tra trạng thái thu hồi. Thời hạn liên kết, khả năng chuyển tiếp và giới hạn số lần sử dụng phải khớp với mô hình đe dọa.
+Never promise immediate revocation if the real mechanism checks only signatures and expiration without checking revocation state. Link duration, forwardability, and usage count limits must match the threat model.
 
-Với tải tệp lớn hoặc luồng sự kiện kéo dài, cần xác định quyền được kiểm tra tại lúc bắt đầu hay được đánh giá lại trong quá trình chạy. Một lần kiểm tra đầu kết nối không tự đáp ứng yêu cầu thu hồi giữa luồng.
+For large downloads or long-running event streams, define whether permissions are checked only at start or re-evaluated mid-stream. One check at connection start does not satisfy mid-stream revocation requirements.
 
-## 9. Bộ yêu cầu mẫu có thể đo và kiểm chứng
+## 9. Sample measurable and verifiable requirements set
 
-Bối cảnh áp dụng là chính sách bài nộp ở mục 3. Hệ thống dùng định danh nội bộ ổn định, dữ liệu tenant và quan hệ học tập có thẩm quyền. Các yêu cầu sau là đặc tả minh họa, không phải chính sách mặc định cho mọi sản phẩm.
+Applicable context is the submission policy in section 3. The system uses stable internal IDs, authoritative tenant data, and enrollment relationships. Requirements below are illustrative specifications, not default policies for every product.
 
-| Mã | Yêu cầu bảo mật | Bằng chứng chấp nhận |
+| ID | Security requirement | Acceptance evidence |
 |---|---|---|
-| OA-01 | Mọi hành động đọc, sửa, chấm, xóa, xuất và chia sẻ phải có điều kiện quyền trên từng đối tượng liên quan; thiếu quy tắc phù hợp thì từ chối | Đăng nhập hợp lệ và gọi được chức năng vẫn không truy cập được đối tượng ngoài phạm vi |
-| OA-02 | Chủ thể dùng đánh giá quyền phải lấy từ ngữ cảnh xác thực đã xác minh; thuộc tính quyền không được tin chỉ vì có trong body hoặc header | Tự gửi mã chủ thể, vai trò hoặc tenant khác không thay đổi quyền thực tế |
-| OA-03 | Học viên chỉ được đọc bài của mình khi thỏa quan hệ tenant và khóa học theo chính sách mẫu | A đọc được bài của A; không đọc được bài của B cùng tenant hoặc C khác tenant |
-| OA-04 | Giảng viên chỉ được đọc hoặc chấm bài thuộc khóa học mà họ được phân công hợp lệ, với điều kiện trạng thái tương ứng | Đổi sang mã bài ở khóa học khác bị từ chối dù người gọi vẫn có vai trò giảng viên |
-| OA-05 | Mọi tham chiếu cha–con phải được đối chiếu với dữ liệu có thẩm quyền trước khi cấp quyền trên đối tượng con | Dùng khóa học được phép với mã bài hoặc mã tệp của khóa học khác không trả dữ liệu |
-| OA-06 | Hành động tạo hoặc sửa bài không được tự thay chủ thể sở hữu, tenant, điểm hoặc thuộc tính nhạy cảm ngoài quyền riêng | Gửi thêm các trường này không tạo thay đổi trái quyền; không có đường ghi dữ liệu trước khi từ chối |
-| OA-07 | Danh sách, tìm kiếm, đếm, báo cáo và tệp xuất phải giữ cùng ranh giới đối tượng; trường trả về còn phải đúng quyền thuộc tính | Dữ liệu thử nghiệm trộn nhiều người và tenant không làm lộ nội dung, số lượng hoặc trường ngoài phạm vi |
-| OA-08 | Thao tác hàng loạt của hệ thống mẫu dùng hợp đồng toàn bộ hoặc không có gì; từng đối tượng phải được kiểm tra trước tác dụng nghiệp vụ | Trộn một bài được phép và một bài không được phép không làm thay đổi bài nào |
-| OA-09 | Cập nhật bài nháp phải kiểm tra quyền, trạng thái, hạn nộp và phiên bản theo cơ chế nhất quán đã thiết kế | Bài chuyển trạng thái, quá hạn hoặc đổi phiên bản trước lúc ghi không bị cập nhật bằng quyết định cũ |
-| OA-10 | Hệ thống mẫu không tái sử dụng cache `Permit` giữa các yêu cầu trên bài nộp; mỗi yêu cầu phải đánh giá từ nguồn có thẩm quyền | Sau khi xác nhận thu hồi quan hệ quyền, yêu cầu mới bị từ chối thay vì dùng quyết định thành công trước đó |
-| OA-11 | Worker phải kiểm tra lại quyền trước khi đọc; tải tệp kết quả phải kiểm tra quyền hiện tại; cả hai không dùng quyết định từ lúc xếp hàng | Thu hồi quyền trước khi worker bắt đầu hoặc trước khi tải làm bước tương ứng bị chặn |
-| OA-12 | Không xác định được đối tượng, quan hệ bắt buộc hoặc quyết định chính sách hợp lệ thì không trả dữ liệu hoặc tạo tác dụng nghiệp vụ | Giả lập lỗi phụ thuộc, quan hệ thiếu và quyết định sai phạm vi đều không mở quyền |
-| OA-13 | Mọi đường truy cập, gồm API trực tiếp, tác vụ nền và công cụ hỗ trợ, phải tuân chính sách trên đối tượng | Bỏ qua giao diện hoặc gọi một tuyến thay thế vẫn không vượt quyền |
-| OA-14 | Sự kiện từ chối và thay đổi quan hệ quyền phải ghi được chủ thể, hành động, tham chiếu đối tượng, phiên bản chính sách và mã liên kết phù hợp | Có thể giải thích một quyết định mà không ghi token, nội dung bài hoặc dữ liệu thừa |
+| OA-01 | Every read, edit, grade, delete, export, and share action must have permission conditions on each involved object; deny if no matching rule exists | Validly logged-in user able to call the function still cannot access out-of-scope objects |
+| OA-02 | Subject used for evaluation must come from verified auth context; permission attributes must not be trusted merely for appearing in body or header | Self-sending another subject ID, role, or tenant does not alter effective permissions |
+| OA-03 | Learners may read only own submissions meeting tenant and course relationships per sample policy | A reads A's submission; cannot read B's in same tenant or C's in another tenant |
+| OA-04 | Instructors may read or grade only submissions in courses to which they are validly assigned, with matching state conditions | Swapping to a submission ID from another course is rejected despite holding instructor role |
+| OA-05 | All parent–child references must be verified against authoritative data before granting child access | Pairing a permitted course with a submission or file ID from another course returns no data |
+| OA-06 | Create or edit actions must not alter owner, tenant, score, or sensitive attributes outside separate permissions | Sending these extra fields produces no unauthorized changes; no write path before denial |
+| OA-07 | Lists, searches, counts, reports, and export files must preserve identical object boundaries; returned fields must also obey attribute permissions | Mixed-user and mixed-tenant test data leaks no out-of-scope content, counts, or fields |
+| OA-08 | Bulk operations in sample system use all-or-nothing contract; every object must be checked before business side effects | Mixing one permitted and one unpermitted submission modifies neither |
+| OA-09 | Draft updates must check permissions, state, deadline, and version per designed consistency mechanism | Submissions transitioning state, passing deadline, or changing version before write are not updated via old decision |
+| OA-10 | Sample system does not reuse cached `Permit` across requests on submissions; each request evaluates from authoritative sources | After confirming relationship revocation, new requests are denied instead of reusing previous allow decision |
+| OA-11 | Workers must re-check permissions before reading; result file downloads must check current permissions; neither reuses queue-time decisions | Revoking permissions before worker starts or before download blocks the respective step |
+| OA-12 | Inability to identify object, mandatory relationships, or valid policy decision must return no data or cause business side effects | Simulated dependency errors, missing relationships, and out-of-scope decisions never open permissions |
+| OA-13 | All access paths, including direct APIs, background tasks, and support tools, must obey object policies | Bypassing UI or calling alternate routes still cannot bypass permissions |
+| OA-14 | Denial events and relationship changes must record subject, action, object reference, policy version, and correlation ID appropriately | A decision can be explained without logging tokens, submission contents, or excess data |
 
-OA-10 quy định hành vi đối với yêu cầu mới sau khi thay đổi quyền đã được xác nhận tại nguồn có thẩm quyền. Yêu cầu đang chạy phải theo hợp đồng nhất quán của OA-09 hoặc quy tắc về luồng kéo dài; việc không dùng cache không tự làm mọi thao tác phân tán trở nên nguyên tử.
+OA-10 defines behavior for new requests after permission changes commit at the authoritative source. In-flight requests must follow OA-09's consistency contract or long-lived stream rules; omitting caches alone does not make distributed operations atomic.
 
-Nếu dự án cho phép cache quyền, phải thay OA-10 bằng giới hạn tuổi quyết định và thời gian thu hồi cụ thể, kèm cơ chế đo. Không dùng các từ “cập nhật nhanh” hoặc “thu hồi ngay” khi chưa xác định được ranh giới bảo đảm.
+If a project allows permission caching, replace OA-10 with concrete decision lifetime bounds and revocation times, plus measurement mechanisms. Never use vague phrases like “fast updates” or “immediate revocation” before defining guarantee boundaries.
 
-## 10. Phản hồi, logging và xử lý từ chối
+## 10. Responses, logging, and denial handling
 
-### 10.1. Không để phản hồi làm lộ đối tượng
+### 10.1. Do not let responses disclose objects
 
-Ứng dụng cần chọn hợp đồng cho trường hợp đối tượng không tồn tại và đối tượng tồn tại nhưng người gọi không được phép biết. Tùy mô hình rủi ro, có thể dùng phản hồi chung để giảm khả năng dò sự tồn tại.
+Applications must pick a contract for nonexistent objects vs. existing objects the caller may not know about. Depending on the threat model, a uniform response can reduce existence probing.
 
-Điều quan trọng là không trả nội dung bài, tên học viên, tên tệp hoặc thuộc tính nhạy cảm trong một thông báo lỗi. Ví dụ “Bạn không được đọc bài của học viên B thuộc lớp X” có thể đã làm lộ thông tin dù body chính không chứa nội dung bài.
+Crucially, never return submission content, learner names, filenames, or sensitive attributes inside an error message. For instance, “You may not read learner B's submission in class X” already leaks info even if the main body holds no submission content.
 
-Cần kiểm tra cả mã trạng thái, cấu trúc body, header, URL chuyển hướng, nội dung xem trước và hành vi cache. Chỉ đổi câu hiển thị ở giao diện không che được dữ liệu mà API đã trả.
+Check status codes, body structures, headers, redirect URLs, previews, and cache headers. Changing only UI display text cannot hide data already returned by the API.
 
-Không ghi thay đổi nghiệp vụ trước rồi trả lỗi để thể hiện đã từ chối. Với thao tác bị chặn, có thể ghi sự kiện bảo mật hoặc tăng bộ đếm lạm dụng theo chính sách, nhưng không được tạo tác dụng nghiệp vụ trái quyền.
+Never write business changes first and then return an error to appear as a denial. For blocked operations, emit security events or increment abuse counters per policy, yet create no unauthorized business side effects.
 
-### 10.2. Sự kiện cần đủ để giải thích quyết định
+### 10.2. Events must suffice to explain decisions
 
 ```json
 {
@@ -352,93 +352,93 @@ Không ghi thay đổi nghiệp vụ trước rồi trả lỗi để thể hi�
 }
 ```
 
-Đây là ví dụ cấu trúc sự kiện với dữ liệu giả lập. Khi có đủ dữ liệu đáng tin cậy, có thể thêm tham chiếu tenant, khóa học hoặc phiên bản quan hệ quyền theo nhu cầu kiểm toán.
+This is an example event structure using dummy data. When trusted data exists, add tenant, course, or permission-relationship version references as needed for auditing.
 
-Không ghi cookie, bearer token, liên kết tải còn hiệu lực, toàn bộ nội dung bài hoặc toàn bộ body chỉ để tiện điều tra. Tham chiếu đối tượng và định danh trong log vẫn có thể là dữ liệu nhạy cảm; cần quyền đọc, thời hạn lưu và cách bảo vệ phù hợp.
+Never log cookies, bearer tokens, still-valid download links, full submission contents, or full request bodies just for investigation convenience. Object references and IDs in logs can still be sensitive data; apply suitable read permissions, retention, and protection.
 
-Mã tham chiếu do người gọi cung cấp phải được ghi theo cấu trúc an toàn, giới hạn độ dài và xử lý ký tự điều khiển. Cần phân biệt dữ liệu tự khai với thuộc tính đối tượng đã được máy chủ xác minh để tránh điều tra dựa trên một tenant hoặc chủ sở hữu giả.
+Caller-provided references must be logged in safe structures with length limits and control-character sanitization. Distinguish self-declared data from server-verified object attributes to avoid investigating based on a spoofed tenant or owner.
 
-### 10.3. Quan sát và phục hồi
+### 10.3. Observation and recovery
 
-Có thể theo dõi nhiều lần đổi mã đối tượng, truy cập chéo tenant, dùng quyết định sai phạm vi hoặc tăng đột biến lỗi quan hệ quyền. Tuy nhiên, một đợt từ chối tăng cao cũng có thể do thay đổi phân công, dữ liệu quan hệ lỗi hoặc triển khai thiếu chính sách.
+Monitor repeated object ID swapping, cross-tenant attempts, out-of-scope decision usage, or spikes in permission-relationship errors. However, a denial spike can also stem from assignment changes, corrupt relationship data, or missing policies in a rollout.
 
-Khi người hợp lệ bị chặn, cần sửa đúng quan hệ, dữ liệu hoặc chính sách qua quy trình có quyền. Không xử lý bằng cách bỏ kiểm tra đối tượng ở một endpoint hoặc cấp quyền toàn tenant ngoài nhu cầu.
+When legitimate users are blocked, fix the exact relationship, data, or policy via authorized workflows. Never resolve by removing object checks on an endpoint or granting tenant-wide permissions beyond need.
 
-Phục hồi dữ liệu và phân công cũng phải tạo dấu vết thay đổi. Nhóm vận hành cần biết việc sửa có ảnh hưởng tới cache, worker đang chờ, tệp đã xuất và liên kết đã phát hành hay không.
+Restoring data and assignments must also leave change trails. Operations must know whether fixes impact caches, queued workers, exported files, and issued links.
 
-## 11. Bộ dữ liệu và ma trận kiểm thử chấp nhận
+## 11. Test dataset and acceptance test matrix
 
-### 11.1. Tạo các quan hệ khác nhau có chủ đích
+### 11.1. Creating distinct relationships intentionally
 
-Một bộ dữ liệu giả lập có thể gồm:
+A mock dataset can include:
 
-- Tenant T1 có khóa học K1 và K2; tenant T2 có khóa học K3.
-- Học viên A và B thuộc T1, có quan hệ học tập hoạt động trong K1; C thuộc T2 và K3.
-- A sở hữu bài S-A trong K1; B sở hữu S-B trong K1; C sở hữu S-C trong K3.
-- Giảng viên I1 phụ trách K1, I2 chỉ phụ trách K2, I3 chỉ phụ trách K3.
-- Mỗi bài có tệp đính kèm và phiên bản riêng; có một số bài nháp, bài đã nộp và bài đã chấm.
-- Một quan hệ bị thu hồi và một quyền chia sẻ có thời hạn để kiểm tra vòng đời nếu sản phẩm hỗ trợ chia sẻ.
+- Tenant T1 with courses K1 and K2; tenant T2 with course K3.
+- Learners A and B in T1 with active enrollments in K1; C in T2 and K3.
+- A owns submission S-A in K1; B owns S-B in K1; C owns S-C in K3.
+- Instructor I1 oversees K1; I2 oversees only K2; I3 oversees only K3.
+- Each submission has its own attachments and versions; include drafts, submitted, and graded items.
+- One revoked relationship and one time-bound share if the product supports sharing.
 
-Bộ dữ liệu cần có cả khác chủ sở hữu trong cùng khóa học, khác khóa học trong cùng tenant và khác tenant. Nếu chỉ dùng một người hoặc một tổ chức, nhiều lỗi phân quyền sẽ không xuất hiện.
+Datasets must include different owners within the same course, different courses in the same tenant, and different tenants. Using one person or one organization hides many authorization flaws.
 
-### 11.2. Kiểm tra cả quyền hợp lệ và cách vượt ranh giới
+### 11.2. Testing both valid permissions and boundary bypasses
 
-| Ca kiểm thử | Yêu cầu hoặc thay đổi | Kết quả mong đợi |
+| Test case | Request or alteration | Expected outcome |
 |---|---|---|
-| Quyền học viên hợp lệ | A đọc S-A khi mọi quan hệ còn hợp lệ | Chỉ trả các trường A được phép đọc |
-| Truy cập ngang | A đọc S-B trong cùng K1 | Từ chối, không lộ nội dung hoặc thuộc tính bí mật của S-B |
-| Chéo tenant | A đọc S-C hoặc đổi tenant đầu vào sang T2 | Không tạo quyền trên T2 từ dữ liệu tự khai |
-| Giảng viên đúng phân công | I1 đọc hoặc chấm bài K1 theo trạng thái cho phép | Thực thi đúng hành động và phạm vi được cấp |
-| Giảng viên sai khóa học | I2 đọc bài K1 hoặc I1 đọc bài K3 | Từ chối dù người gọi có vai trò giảng viên |
-| Sai quan hệ cha–con | Dùng K1 trong URL nhưng mã bài thuộc K3 | Không trả bài K3 và không dùng quyền trên K1 để cho qua |
-| Tệp con không khớp | Dùng S-A với mã tệp của S-B | Không trả tệp ngoài quan hệ được phép |
-| Đổi nơi chứa tham chiếu | Thay mã trong query, body, thông điệp hoặc tuyến thay thế | Vẫn kiểm tra cùng chính sách trên đối tượng |
-| Giả mạo thuộc tính | Gửi `student_id`, vai trò hoặc tenant của người khác | Không thay đổi chủ thể hiệu lực hoặc quyền thực tế |
-| Sửa trường ngoài quyền | A gửi thêm điểm, chủ sở hữu hoặc trạng thái đặc quyền | Không ghi các trường ngoài hành động được cấp |
-| Tạo thay người khác | A tạo bài với mã học viên B hoặc khóa học không được phép | Không tạo đối tượng trái phạm vi |
-| Trạng thái và thời gian | Sửa bài đã nộp hoặc bài quá hạn theo chính sách mẫu | Không cập nhật nội dung bằng quyền sửa bài nháp |
-| Đồng thời | Đổi trạng thái, phiên bản hoặc quan hệ quyền giữa các bước | Đúng hợp đồng nhất quán; quyết định cũ không tạo thay đổi trái quyền |
-| Danh sách và tìm kiếm | A tìm kiếm hoặc đếm trên dữ liệu trộn A, B và C | Không lộ hàng, đoạn trích, số lượng hoặc trường ngoài phạm vi |
-| Hàng loạt | Tập yêu cầu chứa cả S-A và S-B do A gửi | Theo hợp đồng mẫu, không có bài nào bị thay đổi |
-| Thu hồi quyền | Thu hồi phân công hoặc quan hệ học tập rồi gửi yêu cầu mới | Không dùng một `Permit` trước đó để cho qua |
-| Worker và tệp xuất | Thu hồi quyền trước khi worker đọc hoặc trước khi tải tệp | Bước tương ứng bị từ chối bằng kiểm tra mới |
-| Cache phản hồi | Giảng viên đọc trước, sau đó học viên đọc cùng bài được phép | Học viên không nhận các trường chỉ giảng viên được xem |
-| Lỗi phụ thuộc | Không lấy được quan hệ, chính sách hoặc thuộc tính bắt buộc | Không tự cho phép và không trả dữ liệu đã tra nội bộ |
-| Logging và lỗi | Gửi yêu cầu bị từ chối với mã đối tượng giả lập | Có dấu vết phù hợp; phản hồi và log không chứa bí mật hoặc dữ liệu thừa |
+| Valid learner permission | A reads S-A while all relationships are valid | Returns only fields A is allowed to read |
+| Horizontal access | A reads S-B in same K1 | Denied; leaks no content or secret attributes of S-B |
+| Cross-tenant | A reads S-C or swaps input tenant to T2 | Gains no access to T2 from self-declared data |
+| Correctly assigned instructor | I1 reads or grades K1 submission in permitted state | Executes exact granted action and scope |
+| Wrong-course instructor | I2 reads K1 submission or I1 reads K3 submission | Denied despite holding instructor role |
+| Wrong parent–child relation | Use K1 in URL with submission ID belonging to K3 | Returns no K3 submission and does not use K1 rights to pass |
+| Mismatched child file | Use S-A with attachment ID of S-B | Returns no unauthorized file |
+| Moving reference location | Swap ID in query, body, message, or alternate route | Still checks identical policy on object |
+| Attribute spoofing | Send someone else's `student_id`, role, or tenant | Does not change effective subject or actual permissions |
+| Unauthorized field modification | A sends extra score, owner, or privileged status | Does not write fields outside granted action |
+| Creating on behalf | A creates submission with B's learner ID or unauthorized course | Does not create out-of-scope object |
+| State and time | Edit submitted or overdue submission per sample policy | Does not update content via draft-edit permission |
+| Concurrency | Change state, version, or permission relationship mid-flow | Matches consistency contract; old decision makes no unauthorized change |
+| Lists and search | A searches or counts across mixed A, B, and C data | Leaks no out-of-scope rows, snippets, counts, or fields |
+| Bulk | Batch containing both S-A and S-B sent by A | Per sample contract, neither submission is altered |
+| Revocation | Revoke assignment or enrollment then send new request | Does not reuse a prior `Permit` to pass |
+| Workers and export files | Revoke permission before worker reads or before file download | Corresponding step denied by fresh check |
+| Response cache | Instructor reads first, then learner reads same permitted submission | Learner receives no instructor-only fields |
+| Dependency failure | Unable to fetch relationship, policy, or mandatory attributes | Never auto-allows and never returns internally fetched data |
+| Logging and errors | Send denied request with mock object IDs | Trail exists; responses and logs contain no secrets or excess data |
 
-Nên kiểm tra bằng cách thay quan hệ giữa các tài khoản và đối tượng đã chuẩn bị sẵn. Không cần dò tài nguyên của người dùng thật để chứng minh cơ chế kiểm soát.
+Test by varying relationships among prepared accounts and objects. Never probe real user resources to prove controls work.
 
-Với thao tác ghi, kết quả cần được xác nhận ở dữ liệu hoặc tác dụng thực tế, không chỉ qua mã HTTP. Với truy cập đọc, cần kiểm tra cả body, trường phụ, metadata và bản xuất. Một mã lỗi đúng không chứng minh dữ liệu chưa bị thay đổi hoặc chưa bị gửi qua một kênh khác.
+For write operations, verify outcomes in stored data or actual side effects, not merely HTTP codes. For reads, inspect bodies, secondary fields, metadata, and exports. A proper error code does not prove data was not altered or sent via another channel.
 
-## 12. Liên kết yêu cầu với rủi ro và vòng đời phát triển
+## 12. Linking requirements to risks and the development lifecycle
 
-Có thể truy vết các yêu cầu như sau:
+Requirements can be traced as:
 
 ```text
-Rủi ro: học viên đọc bài của người khác
-  → Yêu cầu: OA-01, OA-02 và OA-03
-  → Thiết kế: chủ thể đã xác minh, quan hệ sở hữu và truy vấn có phạm vi
-  → Kiểm thử: A đọc S-A được phép, A đọc S-B bị từ chối
+Risk: learner reads someone else's submission
+  → Requirements: OA-01, OA-02, and OA-03
+  → Design: verified subject, ownership relation, and scoped query
+  → Testing: A reads S-A allowed, A reads S-B denied
 
-Rủi ro: dùng quyền trên cha để truy cập con không liên quan
-  → Yêu cầu: OA-04 và OA-05
-  → Thiết kế: quan hệ khóa học, bài nộp và tệp từ nguồn có thẩm quyền
-  → Kiểm thử: trộn mã khóa học, bài nộp và tệp giữa các phạm vi
+Risk: using parent permission to access unrelated child
+  → Requirements: OA-04 and OA-05
+  → Design: course, submission, and file relations from authoritative sources
+  → Testing: mix course, submission, and file IDs across scopes
 
-Rủi ro: bản xuất còn truy cập được sau khi mất quyền
-  → Yêu cầu: OA-10 và OA-11
-  → Thiết kế: đánh giá mới ở worker và endpoint tải, bảo vệ tệp dẫn xuất
-  → Kiểm thử: thu hồi trước khi chạy và trước khi tải
+Risk: export remains accessible after losing permission
+  → Requirements: OA-10 and OA-11
+  → Design: fresh checks in worker and download endpoint, derived-file protection
+  → Testing: revoke before execution and before download
 ```
 
-Khi thêm API, trường tham chiếu, hành động hàng loạt hoặc loại tệp mới, cần cập nhật danh mục đối tượng và những quan hệ tạo quyền. Đừng chỉ thêm kiểm tra vào endpoint từng bị phát hiện lỗi; cùng một đối tượng có thể được truy cập qua nhiều chức năng.
+When adding APIs, reference fields, bulk actions, or new file types, update the object catalog and permission-granting relationships. Never patch checks solely into the endpoint where a bug was spotted; the same object can be accessed via multiple functions.
 
-Thay đổi schema, chuyển tenant, tách dịch vụ hoặc thêm kho tìm kiếm đều có thể ảnh hưởng nơi kiểm tra quyền và độ mới của quan hệ. Yêu cầu, thiết kế dữ liệu và kiểm thử phải cùng phản ánh ranh giới mới.
+Schema changes, tenant migrations, service splits, or adding search indexes can all affect where checks sit and relationship freshness. Requirements, data design, and tests must reflect new boundaries together.
 
-Dữ liệu phân quyền cũng cần cơ chế bảo vệ thay đổi. Nếu người dùng có thể tự thêm quan hệ sở hữu, phân công giảng viên hoặc quyền chia sẻ mà không kiểm soát, một bộ máy kiểm tra đúng vẫn có thể cấp quyền từ dữ liệu đã bị sửa trái phép.
+Authorization data itself also needs change protection. If users can freely add ownership, instructor assignments, or share grants without control, a correct policy engine will still grant access from tampered data.
 
-## 13. Mẫu đặc tả cho một loại đối tượng
+## 13. Specification template for an object type
 
-> Với hành động **[action]** trên **[loại và mã đối tượng]**, hệ thống phải xác minh **[chủ thể]** từ **[nguồn xác thực]**, lấy **[tenant, quan hệ cha–con, chủ sở hữu, trạng thái và phiên bản cần thiết]** từ **[nguồn có thẩm quyền]**, rồi kiểm tra **[quan hệ và điều kiện tạo quyền]**. Quyền chỉ áp dụng cho **[phạm vi đối tượng và thuộc tính]** tại **[thời điểm kiểm tra hoặc thực thi]**. Không có quyền phù hợp, thiếu dữ liệu bắt buộc hoặc lỗi đánh giá phải dẫn tới **[phản hồi và hành vi không tạo tác dụng nghiệp vụ]**. Quy tắc này áp dụng cho **[đọc đơn lẻ, danh sách, hàng loạt, tệp và tác vụ nền]**, với **[cơ chế nhất quán, cache và thu hồi]**, và được chứng minh bằng **[ca kiểm thử cùng sự kiện kiểm toán]**.
+> For action **[action]** on **[object type and ID]**, the system must verify **[subject]** from **[authentication source]**, obtain **[required tenant, parent–child relations, owner, state, and version]** from **[authoritative sources]**, and then check **[permission-granting relationships and conditions]**. Permission applies only to **[object and attribute scope]** at **[check or execution time]**. Lacking matching permission, missing mandatory data, or evaluation errors must lead to **[response and non-effect behavior]**. This rule applies to **[single read, lists, bulk, files, and background tasks]**, with **[consistency, caching, and revocation mechanisms]**, proven by **[test cases and audit events]**.
 
-Đặc tả tốt làm rõ vì sao một chủ thể được phép tác động tới một đối tượng cụ thể, thay vì chỉ mô tả cách tìm đối tượng theo mã. Khi quan hệ quyền, nguồn dữ liệu, thời điểm kiểm tra và tiêu chí chấp nhận đều rõ ràng, object-level authorization trở thành một yêu cầu bảo mật có thể triển khai và kiểm chứng.
+A good specification clarifies why a subject may act on a specific object, rather than merely describing how to fetch the object by ID. When permission relationships, data sources, check timing, and acceptance criteria are all explicit, object-level authorization becomes an implementable and verifiable security requirement.

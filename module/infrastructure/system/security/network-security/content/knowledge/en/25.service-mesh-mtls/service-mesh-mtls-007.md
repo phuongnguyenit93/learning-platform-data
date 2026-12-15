@@ -1,53 +1,53 @@
-# Traffic policy và retry an toàn trong service mesh và mTLS
+# Traffic Policies and Safe Retries in a Service Mesh and mTLS
 
-**Traffic policy** là tập quy tắc điều khiển cách một yêu cầu được định tuyến, cân bằng tải, giới hạn thời gian, thử lại, chuyển vùng, giới hạn tốc độ và xử lý khi dịch vụ đích gặp lỗi. **Retry an toàn** là việc thử lại một yêu cầu theo điều kiện đã được đánh giá về **ngữ nghĩa nghiệp vụ, trạng thái giao dịch, ngân sách thời gian, tải hệ thống và ranh giới bảo mật**, thay vì lặp lại vô điều kiện mỗi khi gặp HTTP 5xx hoặc timeout.
+A **traffic policy** is a set of rules controlling how a request is routed, load-balanced, time-bounded, retried, steered across zones, rate-limited, and handled when the destination service fails. A **safe retry** means retrying a request only under evaluated conditions regarding **business semantics, transaction state, time budget, system load, and security boundaries**, rather than retrying unconditionally on every HTTP 5xx or timeout.
 
-Trong một **service mesh**, các proxy ở cạnh workload, trên node hoặc tại gateway có thể thực thi một phần traffic policy tập trung. **mTLS** giúp xác thực peer và bảo vệ dữ liệu trên chặng kết nối do mesh quản lý; **NetworkPolicy/firewall** giới hạn đường mạng; **OAuth/workload identity và ứng dụng** tiếp tục quyết định quyền truy cập tài nguyên. Không lớp nào trong số đó tự biến một lệnh thanh toán hoặc cập nhật dữ liệu thành thao tác có thể retry tùy ý.
+In a **service mesh**, proxies beside workloads, on nodes, or at gateways can enforce part of traffic policies centrally. **mTLS** authenticates peers and protects data on mesh-managed connection segments; **NetworkPolicy/firewalls** constrain network paths; **OAuth/workload identity and applications** continue deciding resource access rights. None of these layers automatically turns a payment charge or data mutation into an operation safe to retry arbitrarily.
 
-Bài học thuộc chương **Service mesh và mTLS**, trong mô-đun **SECURITY_NETWORK_SECURITY**. Người học sẽ liên hệ traffic policy với **phân đoạn mạng, firewall, VPN, IDS/IPS, TLS/PKI, DNS security, cloud/Kubernetes networking, phân tích lưu lượng và threat modeling**, sau đó áp dụng để thiết kế hệ thống vừa **an toàn, có khả năng phục hồi, có khả năng quan sát**, vừa tránh làm một sự cố nhỏ lan rộng.
+This lesson belongs to the **Service mesh and mTLS** chapter of the **SECURITY_NETWORK_SECURITY** module. Learners will connect traffic policies with **network segmentation, firewalls, VPNs, IDS/IPS, TLS/PKI, DNS security, cloud/Kubernetes networking, traffic analysis, and threat modeling**, then apply them to design systems that are **secure, resilient, and observable** while preventing small faults from cascading.
 
-Ví dụ sử dụng các dịch vụ giả định **orders-api**, **inventory-api**, **payments-api**, **recommendation-api** và **external-partner-api**. Một số cấu hình mang dáng dấp Istio/Envoy để minh họa; **CRD, trường và ngữ nghĩa mặc định phụ thuộc phiên bản/triển khai**. Chỉ áp dụng sau khi xác minh cấu hình mesh đang chạy, chính sách tổ chức và kết quả kiểm thử ở môi trường được phép.
+Examples use hypothetical services **`orders-api`**, **`inventory-api`**, **`payments-api`**, **`recommendation-api`**, and **`external-partner-api`**. Some configurations resemble Istio/Envoy for illustration; **exact CRDs, fields, and default semantics depend on version and deployment**. Apply only after verifying your running mesh configuration, organizational policies, and test results in an authorized environment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **routing, load balancing, traffic splitting, timeout, deadline, retry, rate limit, circuit breaking, outlier detection và failover**.
-2. Phân tích luồng **client → ingress → proxy → service → downstream** và xác định chính sách nào tác động ở mỗi hop.
-3. Giải thích tại sao **mTLS xác thực kênh và workload** nhưng không bảo đảm một retry an toàn về nghiệp vụ.
-4. Chọn **những lỗi có thể retry** theo HTTP/gRPC, ngữ cảnh request, tình trạng kết nối và trạng thái commit.
-5. Thiết kế **overall deadline**, **per-try timeout**, **maximum attempts**, **backoff, jitter và retry budget**.
-6. Ngăn **retry amplification**, retry storm, thác lỗi giữa nhiều service và phân phối tải sai khi upstream đã quá tải.
-7. Giới hạn retry đối với **POST/PUT/PATCH/DELETE, thao tác chuyển tiền, ghi dữ liệu, tạo tài nguyên và event processing**, sử dụng idempotency khi thích hợp.
-8. Phối hợp retry với **circuit breaker, connection pool, bulkhead, overload protection và rate limits**.
-9. Dùng **workload identity/mTLS, JWT/AuthorizationPolicy, egress gateway và NetworkPolicy** mà không cho phép retry vượt qua trust boundary.
-10. Hiểu tính chất **traffic policy ở sidecar, ambient/sidecarless mesh, ingress và egress proxy**, cũng như rủi ro đường bypass.
-11. Đọc ví dụ policy mang phong cách **Istio VirtualService, DestinationRule và PeerAuthentication**, phân biệt quy tắc minh họa và manifest dùng thật.
-12. Xây dựng **metrics, traces, audit logs, failure-injection tests và runbook** để chứng minh policy hoạt động khi lỗi xảy ra.
+1. Distinguish **routing, load balancing, traffic splitting, timeouts, deadlines, retries, rate limiting, circuit breaking, outlier detection, and failover**.
+2. Analyze the **client → ingress → proxy → service → downstream** flow and identify which policies act at each hop.
+3. Explain why **mTLS authenticates channels and workloads** without guaranteeing that a retry is business-safe.
+4. Select **retryable errors** based on HTTP/gRPC semantics, request context, connection state, and commit status.
+5. Design **overall deadlines**, **per-try timeouts**, **maximum attempts**, **backoff, jitter, and retry budgets**.
+6. Prevent **retry amplification**, retry storms, multi-service cascading failures, and misrouted load onto overloaded upstreams.
+7. Restrict retries for **POST/PUT/PATCH/DELETE, money transfers, data writes, resource creation, and event processing**, using idempotency where appropriate.
+8. Coordinate retries with **circuit breakers, connection pools, bulkheads, overload protection, and rate limits**.
+9. Apply **workload identity/mTLS, JWT/AuthorizationPolicy, egress gateways, and NetworkPolicy** without allowing retries to cross trust boundaries.
+10. Understand **traffic policy behavior across sidecars, ambient/sidecarless meshes, ingress, and egress proxies**, as well as bypass path risks.
+11. Read **Istio-style `VirtualService`, `DestinationRule`, and `PeerAuthentication`** examples, distinguishing illustrative rules from production manifests.
+12. Build **metrics, traces, audit logs, failure-injection tests, and runbooks** proving policies behave properly under failures.
 
-## 2. Traffic policy gồm những gì?
+## 2. What Does a Traffic Policy Include?
 
-Một service mesh thường cung cấp nhiều nhóm tính năng liên quan nhưng khác bản chất:
+A service mesh typically offers several related yet distinct feature groups:
 
-| Nhóm | Quyết định chính | Ví dụ |
+| Category | Core decision | Example |
 | --- | --- | --- |
-| **Routing** | Request được đưa tới phiên bản/destination nào? | orders-api gọi inventory-v2 |
-| **Load balancing** | Instance nào nhận request hợp lệ? | Round robin, least requests, consistent hash |
-| **Traffic splitting** | Tỷ lệ request tới từng subset? | 95% stable, 5% canary |
-| **Timeout / deadline** | Chờ một request/attempt tối đa bao lâu? | 800 ms tổng, 300 ms mỗi attempt |
-| **Retry** | Khi nào thử lại, thử bao nhiêu lần? | Chỉ khi connect failure trước khi upstream xử lý |
-| **Backoff / jitter** | Khoảng cách các lần thử? | Exponential backoff có độ ngẫu nhiên |
-| **Circuit breaking** | Khi nào ngừng gửi thêm tải vào dependency lỗi/quá tải? | Giới hạn connection và pending requests |
-| **Outlier detection** | Loại endpoint bất thường khỏi tập nhận traffic khi đủ bằng chứng? | Endpoint liên tiếp báo lỗi |
-| **Rate limiting / quotas** | Ai được sử dụng bao nhiêu năng lực? | Theo caller/tenant/API |
-| **Locality / failover** | Vùng hoặc zone nào nhận traffic khi zone khác lỗi? | Prefer same zone, failover có điều kiện |
-| **Mirroring / shadowing** | Sao chép request đến nhánh quan sát? | Chỉ khi dữ liệu và side effect an toàn |
-| **Security policy** | Danh tính/kênh và quyền nào được chấp nhận? | Strict mTLS, service identity allowlist |
-| **Observability** | Đo và truy vết quyết định nào? | attempt count, timeout, retry reason, authz deny |
+| **Routing** | Which version/destination receives the request? | `orders-api` calls `inventory-v2` |
+| **Load balancing** | Which instance receives a valid request? | Round robin, least requests, consistent hash |
+| **Traffic splitting** | What percentage goes to each subset? | 95% stable, 5% canary |
+| **Timeout / deadline** | How long to wait for a request/attempt? | 800 ms total, 300 ms per attempt |
+| **Retry** | When to retry, and how many times? | Only on connect failures prior to upstream processing |
+| **Backoff / jitter** | Spacing between attempts? | Exponential backoff with controlled randomness |
+| **Circuit breaking** | When to stop sending extra load to a failing/overloaded dependency? | Connection and pending-request limits |
+| **Outlier detection** | Eject an anomalous endpoint from the pool with sufficient evidence? | Endpoint returning consecutive errors |
+| **Rate limiting / quotas** | Who may consume how much capacity? | By caller/tenant/API |
+| **Locality / failover** | Which zone/region receives traffic when another fails? | Prefer same zone, conditional failover |
+| **Mirroring / shadowing** | Copy requests to an observation branch? | Only when data and side effects are safe |
+| **Security policy** | Which identities/channels and permissions are accepted? | Strict mTLS, service identity allowlist |
+| **Observability** | Which decisions are measured and traced? | Attempt count, timeouts, retry reasons, authZ denies |
 
-**Không đặt mọi trách nhiệm vào một policy.** Ví dụ một route rule chọn canary không thay Kubelet/Pod network isolation; mTLS không đặt deadline; circuit breaker không đảm bảo chính xác-một-lần với request thanh toán.
+**Do not cram every responsibility into a single policy.** A canary route rule does not replace Kubelet/Pod network isolation; mTLS does not enforce deadlines; circuit breakers do not guarantee exactly-once payment processing.
 
-## 3. Sơ đồ kiến trúc: chính sách được thực thi ở đâu?
+## 3. Architecture Diagram: Where Are Policies Enforced?
 
 ```mermaid
 flowchart LR
@@ -74,25 +74,25 @@ flowchart LR
     PI -. "peer identity" .-> S
 ```
 
-Sơ đồ lược bớt việc traffic ingress cũng có thể qua data-plane proxy riêng, và mỗi mô hình mesh có cách chặn traffic khác nhau. **Điểm đặt policy** là yếu tố sống còn:
+The diagram abstracts away the fact that ingress traffic may traverse its own data-plane proxy, and meshes intercept traffic differently. **Policy placement** is critical:
 
-- **Client library** có thể retry trước khi proxy biết đến request mới.
-- **Ingress gateway** có thể retry đến orders-api.
-- **Outbound proxy của orders-api** có thể retry đến inventory-api.
-- **Inventory-api** có thể retry truy vấn database.
-- **External API client** có thể có retry mặc định riêng.
+- **Client libraries** may retry before the proxy sees a new request.
+- **Ingress gateways** may retry calls to `orders-api`.
+- **`orders-api`'s outbound proxy** may retry calls to `inventory-api`.
+- **`inventory-api`** may retry database queries.
+- **External API clients** may carry their own default retries.
 
-Nếu mỗi tầng đều thử lại, tổng số request có thể tăng mạnh dù từng tầng chỉ đặt một số nhỏ.
+If every layer retries independently, total request volume multiplies dramatically even with small per-layer numbers.
 
-### 3.1. Data plane không phải control plane
+### 3.1. Data plane is not control plane
 
-**Data plane** xử lý những connection/packets/HTTP streams thực tế. **Control plane** phân phối route, certificate, trust bundles và policy. Control plane mất liên lạc có thể làm thay đổi khả năng rollout/renewal, nhưng **không mặc định đồng nghĩa mọi connection data plane lập tức thất bại**; hành vi phụ thuộc cấu hình cache, certificate TTL và triển khai mesh.
+The **data plane** processes live connections/packets/HTTP streams. The **control plane** distributes routes, certificates, trust bundles, and policies. Losing the control plane impacts rollouts/renewals, yet **does not automatically mean all data-plane connections fail immediately**; behavior depends on cached config, certificate TTLs, and mesh implementation.
 
-Không nên “khắc phục outage control plane” bằng cách **tắt mTLS hoặc mở route bypass không kiểm soát**.
+Never "resolve a control plane outage" by **turning off mTLS or opening uncontrolled route bypasses**.
 
-## 4. Luồng request và những điểm có thể phát sinh retry
+## 4. Request Flow and Where Retries Can Originate
 
-Một lời gọi tưởng đơn giản có thể chứa nhiều bước:
+An apparently simple call can involve multiple steps:
 
 ```mermaid
 sequenceDiagram
@@ -114,124 +114,124 @@ sequenceDiagram
     G-->>C: Response
 ```
 
-Cần phân biệt **logical operation** với **transport attempt**:
+Distinguish a **logical operation** from a **transport attempt**:
 
-- Một user tạo **1 yêu cầu nghiệp vụ**.
-- Proxy có thể tạo **2 hoặc nhiều upstream attempts**.
-- Service đích có thể **đã xử lý một phần hoặc hoàn toàn** attempt trước, ngay cả khi proxy chưa thấy response.
-- Log ở caller và server có thể khác số lượng do retry, hedging hoặc connection failure.
+- A user issues **1 business request**.
+- Proxies may issue **2 or more upstream attempts**.
+- The destination service may **have partially or fully processed** the prior attempt even if the proxy never saw a response.
+- Caller and server log counts can differ due to retries, hedging, or connection failures.
 
-**Mất response không đồng nghĩa server chưa thực hiện hành động.** Đây là nguyên tắc quan trọng nhất khi quyết định retry writes.
+**A lost response does not mean the server did not execute the action.** This is the single most important principle when deciding whether to retry writes.
 
-## 5. mTLS là lớp nhận diện peer, không phải bảo đảm retry
+## 5. mTLS Is a Peer Identification Layer, Not a Retry Guarantee
 
-**Mutual TLS** cho phép hai đầu được hỗ trợ xác thực peer qua chứng chỉ workload và bảo vệ transport. Trong mesh, identity có thể gắn với service account, workload certificate hoặc SPIFFE-compatible identity.
+**Mutual TLS** lets supporting endpoints authenticate peers via workload certificates and protect transport. In a mesh, identities may tie to service accounts, workload certificates, or SPIFFE-compatible identities.
 
-### 5.1. Các điều mTLS làm được
+### 5.1. What mTLS can do
 
-- Xác minh **peer certificate chain, validity, expected identity và trust domain** khi policy đúng.
-- Bảo vệ tính bí mật/toàn vẹn của dữ liệu trên chặng TLS do mesh quản lý.
-- Hỗ trợ **identity-based authorization** ở proxy hoặc dịch vụ.
-- Giảm khả năng spoof một service chỉ bằng địa chỉ IP/Pod labels.
-- Giúp audit caller identity cho từng connection/request theo khả năng telemetry.
+- Verify **peer certificate chains, validity, expected identities, and trust domains** when policies are correct.
+- Protect confidentiality/integrity of data on mesh-managed TLS hops.
+- Support **identity-based authorization** at proxies or services.
+- Reduce spoofing based merely on IP addresses or Pod labels.
+- Aid auditing of caller identity per connection/request within telemetry limits.
 
-### 5.2. Các điều mTLS không tự làm
+### 5.2. What mTLS does not do automatically
 
-- Xác định **POST /charge** đã commit hay chưa sau khi timeout.
-- Kiểm tra người dùng cuối được phép chuyển tiền hay không.
-- Chọn số lần retry tối ưu khi backend quá tải.
-- Đảm bảo dịch vụ dùng certificate hợp lệ không có lỗi business logic.
-- Tự bảo vệ đường **sidecar bypass, hostNetwork, egress bên ngoài mesh hoặc plaintext local hop**.
-- Tự loại trừ lỗ hổng application SSRF, token forwarding hoặc SQL injection.
+- Determine whether **`POST /charge`** committed after a timeout.
+- Verify whether the end user is permitted to transfer funds.
+- Pick optimal retry counts when backends overload.
+- Ensure a service holding a valid certificate has bug-free business logic.
+- Automatically protect **sidecar bypasses, `hostNetwork`, out-of-mesh egress, or plaintext local hops**.
+- Eliminate application SSRF, token forwarding flaws, or SQL injection.
 
-Vì vậy chính sách **Strict mTLS + AuthZ + safe retry** là ba lớp khác nhau, cần kiểm tra độc lập.
+Thus **`STRICT` mTLS + AuthZ + safe retry** are three separate layers requiring independent verification.
 
-## 6. Phân biệt timeout, deadline, retry và cancellation
+## 6. Distinguishing Timeouts, Deadlines, Retries, and Cancellation
 
-| Khái niệm | Định nghĩa | Điểm cần lưu ý |
+| Concept | Definition | Points to watch |
 | --- | --- | --- |
-| **Connection timeout** | Giới hạn thời gian thiết lập kết nối TCP/TLS hoặc connection tới upstream | Không nhất thiết là timeout của toàn request |
-| **Request timeout** | Thời gian tối đa chờ một request theo proxy/service | Tùy điểm bắt đầu và cách tính |
-| **Per-try timeout** | Thời gian tối đa cho một attempt | Phải nhỏ hơn hoặc phù hợp tổng budget |
-| **End-to-end deadline** | Thời điểm cuối cùng toàn thao tác còn có ích | Bao gồm nhiều hops, retries và thời gian xử lý |
-| **Idle timeout** | Đóng kết nối/stream khi không có hoạt động trong khoảng giới hạn | Đặc biệt quan trọng với HTTP/2/gRPC/streaming |
-| **Retry** | Tạo attempt mới sau một thất bại đủ điều kiện | Có thể nhân tải/side effects |
-| **Cancellation** | Tín hiệu caller không còn cần xử lý | Backend có thể vẫn commit nếu không hỗ trợ hủy |
-| **Hedging** | Gửi attempt song song khi request quá chậm | Không tương đương retry tuần tự; tăng tải mạnh |
+| **Connection timeout** | Time limit to establish a TCP/TLS connection to upstream | Not necessarily the full request timeout |
+| **Request timeout** | Maximum wait for a request per proxy/service | Depends on start point and accounting |
+| **Per-try timeout** | Maximum time allowed for one attempt | Must fit comfortably within overall budget |
+| **End-to-end deadline** | Final point at which the whole operation remains useful | Spans multiple hops, retries, and processing time |
+| **Idle timeout** | Closes connection/stream after inactivity threshold | Especially critical for HTTP/2/gRPC/streaming |
+| **Retry** | Issues a fresh attempt after a qualifying failure | Can multiply load and side effects |
+| **Cancellation** | Signal that the caller no longer needs the result | Backend may still commit if cancellation is unsupported |
+| **Hedging** | Sends parallel attempts when a request is slow | Differs from sequential retries; sharply boosts load |
 
-### 6.1. Deadline phải đi từ nhu cầu nghiệp vụ
+### 6.1. Deadlines must derive from business needs
 
-Nếu endpoint ở frontend có ngân sách phục vụ **1 giây**, không thể để:
+If a frontend endpoint has a **1-second** budget, you cannot allow:
 
-- Ingress chờ 3 giây.
-- orders-api chờ inventory-api 2 giây.
-- inventory-api tiếp tục chờ database 5 giây.
+- Ingress to wait 3 seconds.
+- `orders-api` to wait 2 seconds on `inventory-api`.
+- `inventory-api` to wait 5 seconds on the database.
 
-Ngay cả khi mỗi tầng cục bộ “hợp lý”, tổng thời gian vượt **SLO của người dùng**. Cần đặt deadline từ tầng ngoài và truyền/bảo toàn ngữ cảnh hạn chót ở các thư viện/giao thức hỗ trợ.
+Even if each tier looks locally "reasonable," combined time exceeds the **user's SLO**. Set deadlines at the outer edge and propagate/honor deadline context across supporting libraries/protocols.
 
-### 6.2. Deadline không phải nút undo
+### 6.2. A deadline is not an undo button
 
-Caller hủy request hoặc proxy timeout **không có nghĩa transaction trên backend bị rollback**. Nếu backend đã commit ghi dữ liệu, một attempt sau phải dùng **idempotency/deduplication hoặc query trạng thái giao dịch**.
+Caller cancellation or proxy timeout **does not roll back a backend transaction**. If the backend committed a write, subsequent attempts must use **idempotency/deduplication or transaction status queries**.
 
-## 7. Lỗi nào nên retry và lỗi nào không?
+## 7. Which Errors Should Be Retried and Which Should Not?
 
-Một policy an toàn cần phân biệt **nguyên nhân thất bại** và **tính an toàn của thao tác**.
+A safe policy separates **failure cause** from **operation safety**.
 
-| Loại lỗi | Retry mặc định? | Lý do |
+| Error type | Retry by default? | Reason |
 | --- | --- | --- |
-| **DNS NXDOMAIN cho hostname sai** | Thường không | Sai cấu hình hoặc tên không tồn tại |
-| **TCP connect failure trước khi request được chuyển đến upstream** | Có thể, có giới hạn | Chưa chắc có side effect; cần xác minh vị trí lỗi |
-| **TLS certificate invalid / mTLS identity mismatch** | Không để chữa bằng retry | Vấn đề trust/configuration cần sửa |
-| **HTTP 401** | Không tự retry bằng cùng credential | AuthN không hợp lệ; cần xử lý token lifecycle riêng |
-| **HTTP 403** | Không | AuthZ từ chối; thử lại có thể tạo abuse |
-| **HTTP 400/422** | Thường không | Input/schema/nghiệp vụ sai |
-| **HTTP 404** | Thường không | Không phải tín hiệu transient chung |
-| **HTTP 409** | Tùy protocol nghiệp vụ | Có thể cần điều phối trạng thái, không blind retry |
-| **HTTP 408** | Có thể trong tình huống an toàn | Cần xem server đã xử lý gì |
-| **HTTP 429** | Chỉ theo quota và Retry-After/budget | Retry ngay có thể làm rate limit tệ hơn |
-| **HTTP 500** | Không tự áp mọi request | Backend có thể đã thực hiện side effect rồi lỗi khi phản hồi |
-| **HTTP 502/503/504 từ proxy** | Có thể cho operation an toàn và trong budget | Phải xác định upstream đã nhận request chưa |
-| **gRPC UNAVAILABLE** | Có thể cho call retryable, có budget | Không đủ chỉ nhìn status |
-| **gRPC DEADLINE_EXCEEDED** | Thận trọng | Deadline có thể đã hết và server vẫn đang xử lý |
-| **gRPC PERMISSION_DENIED / UNAUTHENTICATED** | Không retry vô điều kiện | Lỗi identity/authorization |
-| **Backend overload / circuit open** | Thường giảm retries | Tăng attempt làm sập hệ thống nhanh hơn |
+| **DNS NXDOMAIN for bad hostname** | Usually no | Misconfiguration or nonexistent name |
+| **TCP connect failure before request sent upstream** | Potentially, bounded | Unlikely to have side effects; verify failure point |
+| **TLS invalid certificate / mTLS identity mismatch** | Never fix via retry | Trust/config issue needing remediation |
+| **HTTP 401** | Never blindly retry same credential | AuthN invalid; handle token lifecycle separately |
+| **HTTP 403** | No | AuthZ denied; retrying risks abuse noise |
+| **HTTP 400/422** | Usually no | Invalid input/schema/business rules |
+| **HTTP 404** | Usually no | Not a generic transient signal |
+| **HTTP 409** | Depends on business protocol | May need state reconciliation, not blind retries |
+| **HTTP 408** | Possibly in safe scenarios | Check what the server already processed |
+| **HTTP 429** | Only per quota and `Retry-After`/budget | Immediate retries worsen rate limits |
+| **HTTP 500** | Never apply globally | Backend may have executed side effects before failing on response |
+| **HTTP 502/503/504 from proxy** | Possible for safe ops within budget | Must determine whether upstream received request |
+| **gRPC `UNAVAILABLE`** | Possible for retryable calls within budget | Status alone is insufficient |
+| **gRPC `DEADLINE_EXCEEDED`** | With caution | Deadline may have expired while server kept processing |
+| **gRPC `PERMISSION_DENIED` / `UNAUTHENTICATED`** | Never retry unconditionally | Identity/authorization errors |
+| **Backend overload / circuit open** | Generally reduce retries | Extra attempts crash the system faster |
 
-Đây là **ma trận hướng dẫn**, không phải quy tắc chung bắt buộc. Quyết định cuối cùng dựa trên **HTTP semantics, business idempotency, request body, response lifecycle, hop visibility, SLO và dependency contract**.
+This is a **guidance matrix**, not a universal mandate. Final choices depend on **HTTP semantics, business idempotency, request bodies, response lifecycles, hop visibility, SLOs, and dependency contracts**.
 
-## 8. HTTP methods và idempotency
+## 8. HTTP Methods and Idempotency
 
-**Idempotent** có nghĩa một thao tác được lặp lại cùng điều kiện không làm thay đổi tác động dự kiến so với một lần thực hiện; không đồng nghĩa request luôn không có side effects nhỏ như log hoặc metrics.
+**Idempotent** means repeating an operation under the same conditions produces the same intended state impact as executing it once; it does not imply zero minor side effects like logs or metrics.
 
-### 8.1. Những nhóm phương thức
+### 8.1. Method categories
 
-| Method | HTTP semantics thông thường | Hành vi cần kiểm tra |
+| Method | Standard HTTP semantics | Behavior to verify |
 | --- | --- | --- |
-| **GET** | Safe/read-oriented, idempotent theo giao ước HTTP | Không retry nếu API vi phạm chuẩn và GET gây side effect quan trọng |
-| **HEAD** | Safe/read-oriented | Cần backend thực sự hỗ trợ |
-| **PUT** | Idempotent về trạng thái resource theo semantics chuẩn | Phải xác định concurrency, version/ETag và workflow |
-| **DELETE** | Idempotent về tác động dự kiến theo semantics chuẩn | Response lần 2 có thể khác; vẫn kiểm tra nghiệp vụ |
-| **POST** | Thường không idempotent | Không retry tự động khi chưa có idempotency contract |
-| **PATCH** | Không mặc định idempotent | Tùy patch document và concurrency logic |
+| **GET** | Safe/read-oriented, idempotent by HTTP spec | Do not retry if an API violates spec and GET causes key side effects |
+| **HEAD** | Safe/read-oriented | Requires genuine backend support |
+| **PUT** | Idempotent on resource state per standard semantics | Must clarify concurrency, versions/ETags, and workflows |
+| **DELETE** | Idempotent in intended effect per standard semantics | Second response may differ; still check business logic |
+| **POST** | Typically non-idempotent | Never auto-retry without an idempotency contract |
+| **PATCH** | Not idempotent by default | Depends on patch document and concurrency logic |
 
-**Không chỉ xem method rồi cấu hình mesh retry.** Ví dụ một API đặt “GET /send-email” là sai thiết kế nhưng vẫn có side effect. Ngược lại, **POST /payments** có thể được thiết kế retry-safe nếu sử dụng idempotency key và server-side deduplication chính xác.
+**Do not configure mesh retries based solely on HTTP method.** An API exposing `GET /send-email` is poorly designed yet still causes side effects. Conversely, **`POST /payments`** can be designed retry-safe using idempotency keys and proper server-side deduplication.
 
-### 8.2. Các yêu cầu đọc cũng có nguy cơ
+### 8.2. Read requests also carry risks
 
-Retry GET đọc dữ liệu có thể làm:
+Retrying read GETs can:
 
-- Vượt rate limit hoặc quota đối tác.
-- Đẩy dữ liệu lên hệ thống logging quá mức.
-- Tạo truy vấn nặng tới database vốn đang quá tải.
-- Nhận kết quả từ **replica stale** hoặc tenant khác nếu route sai.
-- Vi phạm deadline và gây timeout dây chuyền.
+- Exhaust partner rate limits or quotas.
+- Flood logging pipelines.
+- Hammer an already overloaded database with heavy queries.
+- Read from a **stale replica** or wrong tenant if routing drifts.
+- Breach deadlines and cause cascading timeouts.
 
-Do đó **idempotency là điều kiện cần nhưng chưa đủ**.
+Therefore, **idempotency is necessary but not sufficient**.
 
-## 9. Idempotency key cho thao tác ghi
+## 9. Idempotency Keys for Write Operations
 
-Khi một thao tác có side effect cần retry, ứng dụng nên cung cấp **idempotency contract** rõ ràng, không phó mặc cho proxy.
+When an operation with side effects needs retries, the application should provide an explicit **idempotency contract** rather than leaving safety to proxies.
 
-Ví dụ một yêu cầu tạo giao dịch:
+Example transaction creation request:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -242,31 +242,31 @@ Idempotency-Key: 8c61f833-demo-unique-operation
 {"order_id":"order-001","amount_minor":25000,"currency":"VND"}
 ```
 
-Đây là ví dụ cấu trúc, không phải giao dịch thật. **Idempotency-Key** là một cơ chế API phổ biến, nhưng cách đặt header, kích thước, TTL, phạm vi và cách thực thi phụ thuộc hợp đồng của service.
+This is a structural example, not a real transaction. **`Idempotency-Key`** is a common API pattern, while exact header naming, size, TTL, scope, and enforcement depend on the service contract.
 
-### 9.1. Server cần làm gì?
+### 9.1. What must the server do?
 
-1. Ràng buộc key với **authenticated caller/tenant/operation**.
-2. Lưu **key + fingerprint của request + trạng thái xử lý** tại kho có tính nhất quán phù hợp.
-3. Bảo đảm **concurrent requests cùng key** không tạo hai thao tác.
-4. Khi request hoàn thành, trả lại kết quả đã ghi nhận theo policy.
-5. Nếu cùng key nhưng body khác, **từ chối** thay vì coi là một tác vụ khác.
-6. TTL đủ cho retry window và thời gian khôi phục, nhưng không kéo dài vô hạn thiếu lý do.
-7. Có audit và quan sát số deduplicated requests.
+1. Bind the key to **authenticated caller/tenant/operation**.
+2. Store **key + request fingerprint + processing state** in an appropriately consistent store.
+3. Guarantee **concurrent requests sharing the key** cannot execute twice.
+4. Once complete, return the recorded outcome per policy.
+5. If the same key arrives with a different body, **reject** rather than treating it as another operation.
+6. Set TTL long enough for retry windows and recovery, without retaining indefinitely for no reason.
+7. Maintain audits and visibility into deduplicated requests.
 
-### 9.2. Điều kiện quyết định nằm ở transaction
+### 9.2. The decisive check sits in the transaction
 
-Nếu server commit thanh toán rồi mất response, proxy tạo attempt thứ hai với cùng key có thể nhận kết quả đã thực hiện **mà không charge lại**. Nếu idempotency chỉ nằm trong memory của một replica, failover sang replica khác vẫn có thể tạo double-charge. Vì vậy cần **persistent/concurrent-safe semantics**, không chỉ thêm header.
+If the server commits a payment and loses the response, a second proxy attempt with the same key receives the recorded outcome **without double-charging**. If idempotency lives only in one replica's memory, failing over to another replica still risks double-charging. Thus **persistent/concurrency-safe semantics** are needed, not just adding a header.
 
-### 9.3. Retry key khác trace ID
+### 9.3. Retry keys differ from trace IDs
 
-**Trace ID** dùng theo dõi một luồng; **idempotency key** nhận diện thao tác nghiệp vụ cần chống lặp. Chúng có thể tương quan nhưng không nên coi mọi trace ID là khóa idempotency, vì trace ID có thể thay qua retry/caller context.
+A **Trace ID** tracks a flow; an **idempotency key** identifies a business operation to deduplicate. They may correlate, yet never treat trace IDs as idempotency keys, as trace IDs can vary across retries or caller contexts.
 
-## 10. Thiết kế ngân sách thời gian: overall timeout và per-try timeout
+## 10. Designing Time Budgets: Overall Timeout and Per-Try Timeout
 
-Giả sử API dành tối đa **900 ms** để lấy tồn kho. Sau khi trừ thời gian network, parsing và business logic, proxy chỉ có một phần để gọi inventory.
+Suppose an API allocates at most **900 ms** to check inventory. After subtracting network, parsing, and business logic, the proxy gets only part of that budget to call `inventory`.
 
-Một mô hình ngân sách minh họa:
+Illustrative budget model:
 
 ```text
 User-facing deadline:                  1200 ms
@@ -284,27 +284,27 @@ inventory call:
   <= total 800 ms
 ```
 
-Các số trên chỉ là **mô hình minh họa**, không phải recommended defaults. Trong thiết kế thật phải đo **p50/p95/p99 latency, SLO, phương sai theo zone, authentication overhead và connection reuse**.
+These numbers are an **illustrative model**, not recommended defaults. Real designs must measure **p50/p95/p99 latency, SLOs, cross-zone variance, authentication overhead, and connection reuse**.
 
-### 10.1. Quy tắc điều kiện
+### 10.1. Conditional rules
 
-- **Per-try timeout** không được khiến tổng attempts vượt **remaining deadline**.
-- Thử tiếp chỉ khi còn **đủ thời gian có ích**, không vì bộ đếm retries chưa hết.
-- Retry policy cần cân nhắc **elapsed time + backoff + queueing + upstream response time**.
-- Deadline từ client cần được xử lý an toàn, không cho client không đáng tin đặt **timeout vô hạn** hoặc buộc tài nguyên tồn tại quá lâu.
-- Khi deadline đã hết, **đừng bắt đầu attempt mới**.
+- **Per-try timeout** must never push total attempts past the **remaining deadline**.
+- Retry only while **useful time remains**, not simply because retry counters remain non-zero.
+- Retry policies must account for **elapsed time + backoff + queueing + upstream response time**.
+- Client-supplied deadlines must be bounded safely so untrusted clients cannot force **infinite timeouts** or pin resources too long.
+- Once the deadline expires, **never start a new attempt**.
 
-### 10.2. Timeout quá ngắn cũng không an toàn
+### 10.2. Overly short timeouts are also unsafe
 
-Nếu đặt timeout thấp hơn latency p99 bình thường, các request hợp lệ bị retry hàng loạt, khiến upstream quá tải và làm latency càng tăng. **Timeout là công cụ bảo vệ ngân sách**, không phải cách ép backend xử lý nhanh hơn.
+Setting timeouts below normal p99 latency triggers mass retries of healthy requests, overloading upstreams and worsening latency further. **Timeouts protect budgets**, rather than forcing slow backends to run faster.
 
-## 11. Backoff và jitter chống đồng bộ retry
+## 11. Backoff and Jitter to Prevent Synchronized Retries
 
-Một service có 10.000 clients nhận lỗi 503 cùng thời điểm. Nếu tất cả retry ngay sau **100 ms cố định**, hệ thống có thể nhận một đỉnh tải lớn ngay sau đó.
+Suppose 10,000 clients receive 503 simultaneously. If all retry after a **fixed 100 ms**, the system takes another massive spike right afterward.
 
-**Exponential backoff** tăng khoảng cách theo số lần thất bại. **Jitter** thêm ngẫu nhiên có kiểm soát để các clients không cùng đồng bộ.
+**Exponential backoff** widens spacing across failures. **Jitter** adds controlled randomness so clients desynchronize.
 
-### 11.1. Mô hình tính toán
+### 11.1. Calculation model
 
 ```text
 base_delay = 50 ms
@@ -320,30 +320,30 @@ Stop retrying if:
   - operation is not retry-safe
 ```
 
-Đây là **pseudocode minh họa**, không phải thuật toán ngẫu nhiên bắt buộc của mọi service mesh. Cần xem implementation hỗ trợ backoff/jitter thế nào, đặc biệt nếu app và proxy cùng retry.
+This is **illustrative pseudocode**, not a mandatory randomization algorithm across all service meshes. Check how your implementation handles backoff/jitter, especially if both apps and proxies retry.
 
-### 11.2. Retry-After và rate limit
+### 11.2. `Retry-After` and rate limits
 
-Khi server trả **429 Too Many Requests** hoặc **503 Service Unavailable** có **Retry-After**, client có thể dùng thông tin này theo giao thức khi phù hợp. Nhưng cần:
+When a server returns **429 Too Many Requests** or **503 Service Unavailable** with **`Retry-After`**, clients may honor it per protocol where suitable. Still:
 
-- Chỉ tin **header từ server/gateway đáng tin** và giới hạn giá trị hợp lý.
-- Không vượt **client deadline**.
-- Không dùng Retry-After để cho phép retry **non-idempotent request** nếu chưa có contract.
-- Áp tổng quota retry để tránh request chờ hàng loạt chiếm memory/connection.
-- Tôn trọng policy **tenant fairness** và có observability.
+- Trust the header **only from trusted servers/gateways** and cap it reasonably.
+- Never exceed the **client deadline**.
+- Never use `Retry-After` to justify retrying **non-idempotent requests** lacking a contract.
+- Enforce total retry quotas so queued waiting requests do not exhaust memory/connections.
+- Preserve **tenant fairness** and observability.
 
-Một lỗi 429 thường là tín hiệu **giảm tải**, không phải lời mời thử lại liên tục.
+A 429 is typically a **shed-load signal**, not an invitation to keep hammering.
 
-## 12. Retry budget: giới hạn bằng năng lực hệ thống
+## 12. Retry Budgets: Bounding by System Capacity
 
-Chỉ đặt **maxAttempts = 3** chưa đủ. Nếu base traffic là 20.000 requests/s và 80% request bị retry 2 lần, tổng upstream load có thể tăng rất mạnh trong lúc backend suy yếu.
+Setting **`maxAttempts = 3`** alone is insufficient. With 20,000 req/s baseline traffic and 80% failing twice, upstream load spikes dangerously while the backend is already degraded.
 
-### 12.1. Hai loại giới hạn
+### 12.1. Two kinds of limits
 
-1. **Per-request limit:** mỗi logical operation có tối đa bao nhiêu attempts và deadline.
-2. **Global/rolling retry budget:** trong một khoảng thời gian, retries chỉ chiếm một tỷ lệ/giới hạn so với original requests hoặc tổng năng lực.
+1. **Per-request limit:** maximum attempts and deadline for each logical operation.
+2. **Global/rolling retry budget:** within a window, retries stay capped at a fixed ratio/limit relative to original requests or total capacity.
 
-Ví dụ chủ trương:
+Policy intent example:
 
 ```text
 logical_request:
@@ -358,15 +358,15 @@ service_retry_budget:
   monitor_retry_to_original_request_ratio: true
 ```
 
-Đây là **policy intent**, không phải file cấu hình chuẩn Envoy/Istio/Linkerd. Các sản phẩm hỗ trợ retry budgets theo cách khác nhau, có thể cần SDK hoặc gateway bổ sung.
+This is **policy intent**, not a ready Envoy/Istio/Linkerd config file. Products support retry budgets differently and may require SDK or gateway enforcement.
 
-### 12.2. Retry budget và fairness
+### 12.2. Retry budgets and fairness
 
-Một tenant hoặc client lỗi không nên chiếm hết retry capacity của cả dịch vụ. Tách **budgets theo caller/service/tenant hoặc priority class** khi yêu cầu đa tenant. Khi ngân sách cạn, nên trả lỗi có thể quan sát và bảo vệ upstream thay vì tiếp tục retry ẩn dưới proxy.
+One misbehaving tenant or client must not consume the entire service's retry capacity. Separate **budgets by caller/service/tenant or priority class** in multi-tenant setups. When budgets run dry, return observable errors and protect upstreams rather than hiding retries inside proxies.
 
-## 13. Retry amplification trong kiến trúc nhiều tầng
+## 13. Retry Amplification in Multi-Tier Architectures
 
-Giả sử mỗi tầng retry thêm hai lần, tức tối đa **3 attempts** cho một request ở tầng đó:
+Suppose each tier retries twice—up to **3 attempts** per request at that tier:
 
 ```text
 Gateway -> orders-api:     up to 3 attempts
@@ -378,28 +378,28 @@ Worst-case downstream database attempts:
 for 1 original logical user request.
 ```
 
-**27 là trường hợp xấu nhất nếu các attempts thực sự đi tới các tầng và cùng gặp lỗi retryable**, không phải số liệu đo hoặc chắc chắn mọi request sẽ tạo 27 thao tác.
+**27 is the worst case if attempts reach every tier and encounter retryable errors at each**, not a measured figure or guarantee that every request generates 27 calls.
 
-### 13.1. Chọn một tầng chủ sở hữu retry
+### 13.1. Designate a single retry-owning layer
 
-Một chiến lược hữu ích là xác định **một tầng chính chịu trách nhiệm retry cho mỗi dependency**:
+A practical strategy is assigning **one primary retry owner per dependency**:
 
-- Gateway có thể retry khi **connection tới upstream fail trước khi dispatch**, với chính sách chặt.
-- Service client library có thể biết **idempotency và deadline** rõ hơn mesh.
-- Mesh proxy có thể xử lý **transport retries** nếu ứng dụng không thể tự giải quyết, với giới hạn.
-- DB driver có thể có retry logic riêng cho transaction errors; không cộng vô hạn với tầng trên.
+- Gateways may retry when **upstream connects fail before dispatch**, under tight policy.
+- Service client libraries often understand **idempotency and deadlines** better than the mesh.
+- Mesh proxies can handle **transport retries** with strict bounds when apps cannot.
+- DB drivers may have transaction retry logic; never stack them blindly with upper layers.
 
-Phải document **retry ownership**, không để mỗi đội tự bật defaults mà không biết tầng khác đang retry.
+Document **retry ownership** so teams do not independently enable defaults unaware of other layers retrying.
 
-### 13.2. Một request có thể hoàn tất nhiều lần
+### 13.2. One request can complete multiple times
 
-Nếu orders-api nhận cùng user request từ gateway retry và tự thực hiện side effect, chỉ chặn retry ở inventory vẫn **không đủ**. **Idempotency ở entrypoint của operation** và transaction boundary cần được xét xuyên mọi hops.
+If `orders-api` receives duplicate gateway retries of the same user request and executes side effects itself, blocking retries solely at `inventory` is **still insufficient**. **Entrypoint idempotency** and transaction boundaries must span every hop.
 
-## 14. Circuit breaker và retry không đối nghịch nhưng phải phối hợp
+## 14. Circuit Breakers and Retries Must Coordinate
 
-**Circuit breaker** giúp giảm gửi requests tới dependency liên tục lỗi hoặc quá tải theo ngưỡng và trạng thái. Các biến thể có thể dùng **max active connections, pending requests, concurrency, ejection hoặc adaptive concurrency**.
+**Circuit breakers** curb sending requests to consistently failing or overloaded dependencies based on thresholds and state. Variants use **max active connections, pending requests, concurrency, ejection, or adaptive concurrency**.
 
-### 14.1. Mô hình trạng thái khái niệm
+### 14.1. Conceptual state model
 
 ```mermaid
 stateDiagram-v2
@@ -410,110 +410,110 @@ stateDiagram-v2
     HalfOpen --> Open: Probe fails
 ```
 
-Sơ đồ là **mẫu circuit breaker cổ điển**; một số triển khai Envoy/mesh áp **resource limits và outlier ejection** thay vì cung cấp đúng state machine ba trạng thái cho mọi policy. Không coi mọi tính năng có tên “circuit breaker” là cùng semantics.
+This diagram shows the **classic circuit breaker pattern**; Envoy/mesh implementations often use **resource limits and outlier ejection** rather than providing identical three-state machines for every policy. Never assume every feature named "circuit breaker" shares identical semantics.
 
-### 14.2. Khi circuit breaker mở
+### 14.2. When the circuit breaker opens
 
-Đừng tiếp tục retry cùng dependency theo cách đẩy thêm tải vào nó. Cần:
+Do not keep retrying the same dependency in ways that pile on load. Instead:
 
-- Trả lỗi nhanh hoặc fallback được kiểm soát nếu nghiệp vụ cho phép.
-- Chặn request mới khi đã chạm concurrency/queue thresholds.
-- Cho **recovery probes** ở tần suất giới hạn khi có cơ chế tương ứng.
-- Bảo vệ **critical traffic priority** nếu service có ưu tiên.
-- Ghi rõ **circuit open/overflow/outlier ejected** thay vì chỉ log “503”.
+- Fail fast or return a controlled fallback if business logic permits.
+- Reject new requests once concurrency/queue thresholds hit.
+- Permit **recovery probes** at bounded rates where supported.
+- Protect **critical traffic priorities** if tiered.
+- Log explicitly **`circuit open`/`overflow`/`outlier ejected`** rather than generic "503."
 
-### 14.3. Tránh fallback không an toàn
+### 14.3. Avoid unsafe fallbacks
 
-Không được chuyển payment call sang **test processor**, khác tenant/region hoặc endpoint không có mTLS chỉ để tránh circuit breaker. **Fallback destination phải nằm trong cùng chính sách trust, dữ liệu và nghiệp vụ**.
+Never route payment calls to a **test processor**, another tenant/region, or an endpoint lacking mTLS just to sidestep a circuit breaker. **Fallback targets must stay inside the same trust, data, and business policies.**
 
-## 15. Connection pool, queue và giới hạn đồng thời
+## 15. Connection Pools, Queues, and Concurrency Limits
 
-Một service mesh proxy có thể giữ **TCP connection pools** và multiplex **HTTP/2 streams**. Điều này ảnh hưởng latency, capacity và behavior khi retry.
+Service mesh proxies maintain **TCP connection pools** and multiplex **HTTP/2 streams**, impacting latency, capacity, and retry behavior.
 
-| Tham số ý niệm | Rủi ro nếu quá thấp | Rủi ro nếu quá cao |
+| Conceptual parameter | Risk if too low | Risk if too high |
 | --- | --- | --- |
-| **Max connections** | Hàng đợi và connect timeout | Tốn file descriptors/socket/memory |
-| **Max pending requests** | Reject sớm khi service chưa quá tải | Queue tích lũy, latency vượt deadline |
-| **Max active HTTP requests/streams** | Không dùng hết năng lực | Quá tải backend, memory/CPU |
-| **Requests per connection** | Tạo connections mới quá nhiều | Giữ connection lâu, imbalance tới instances |
-| **Idle connection timeout** | Connection churn, SNAT pressure | Socket rảnh tốn tài nguyên |
-| **Max request duration** | Cắt request hợp lệ | Giữ tài nguyên ngoài deadline |
+| **Max connections** | Queues and connect timeouts | Exhausts file descriptors/sockets/memory |
+| **Max pending requests** | Premature rejections before true overload | Growing queues push latency past deadlines |
+| **Max active HTTP requests/streams** | Underutilized capacity | Overloads backend memory/CPU |
+| **Requests per connection** | Excessive new connection churn | Long-lived connections unbalance instances |
+| **Idle connection timeout** | Connection churn, SNAT pressure | Idle sockets waste resources |
+| **Max request duration** | Cuts valid long requests | Holds resources past deadlines |
 
-### 15.1. Queueing trước retry
+### 15.1. Queueing before retrying
 
-Một request mất 400 ms trong queue rồi bị retry thêm 400 ms không thể đạt user-facing deadline 500 ms. **Retry policy cần nhìn tổng thời gian**. Nếu overload đang tạo hàng đợi, ưu tiên **reject sớm có kiểm soát** thay vì gom thêm yêu cầu vào hàng chờ.
+A request sitting 400 ms in a queue and retrying 400 ms more cannot meet a 500 ms user deadline. **Retry policies must account for total elapsed time.** Under queue overload, prefer **controlled fast rejection** rather than piling more requests into queues.
 
-### 15.2. HTTP/2 không miễn nhiễm overload
+### 15.2. HTTP/2 is not immune to overload
 
-HTTP/2 cho phép multiplex nhiều streams trên connection, giúp giảm TCP churn nhưng tăng **concurrency trên cùng upstream**. Cần giới hạn streams/requests theo năng lực thật; khi một connection bị reset, số streams bị ảnh hưởng và retry behavior cũng cần đánh giá.
+HTTP/2 multiplexes many streams onto one connection, reducing TCP churn while concentrating **concurrency on the same upstream**. Bound streams/requests to real capacity; when a connection resets, assess how many streams fail and how retries react.
 
-## 16. Outlier detection: tránh endpoint lỗi mà không tạo cô lập giả
+## 16. Outlier Detection: Avoiding Failing Endpoints Without False Isolation
 
-**Outlier detection** nhận diện một endpoint có nhiều lỗi bất thường và **tạm loại khỏi tập load balancing** theo chính sách.
+**Outlier detection** spots endpoints exhibiting anomalous failure rates and **temporarily ejects them from load balancing** per policy.
 
-Ví dụ:
+Example:
 
-- inventory-v2 replica-1 liên tiếp trả 503 vì kết nối DB lỗi.
-- Các replicas khác bình thường.
-- Data plane có thể ngừng chọn replica-1 trong một khoảng thời gian và kiểm tra khả năng phục hồi.
+- `inventory-v2` `replica-1` returns consecutive 503s due to DB connection errors.
+- Other replicas remain healthy.
+- The data plane stops selecting `replica-1` for a window and periodically checks recovery.
 
-### 16.1. Những nguy cơ
+### 16.1. Risks
 
-- Ngưỡng quá thấp dẫn tới **eject hàng loạt** khi backend đồng loạt chậm.
-- Số replicas ít → eject một replica làm giảm capacity đáng kể.
-- Một lỗi **RBAC/mTLS policy** ở mọi replica có thể bị chẩn đoán nhầm thành endpoint unhealthy.
-- Nếu tất cả endpoints bị loại, một số implementations có thể **panic mode hoặc fallback behavior**; phải biết chính xác sản phẩm xử lý thế nào.
-- Metric dựa trên 5xx từ application không đủ phân biệt **bug của client**, overload và server failure.
+- Overly sensitive thresholds cause **mass ejection** when backends slow down together.
+- Small replica counts mean ejecting one replica cuts capacity sharply.
+- Universal **RBAC/mTLS policy** errors across all replicas can be misdiagnosed as unhealthy endpoints.
+- If every endpoint gets ejected, some implementations enter **panic mode or fallback behavior**; know exact product behavior.
+- App-level 5xx metrics alone fail to distinguish **client bugs**, overload, and server failures.
 
-### 16.2. Kết hợp readiness
+### 16.2. Pairing with readiness
 
-Kubernetes **readiness probes** nói Pod có nên nằm trong endpoint set theo tiêu chí kiểm tra. Outlier detection là **nhận định của proxy dựa trên traffic**. Chúng bổ trợ nhưng không thay nhau. Nếu một endpoint không Ready do sai dependency, không cố bù bằng retry vô hạn.
+Kubernetes **readiness probes** decide whether a Pod belongs in endpoints per health checks. Outlier detection is the **proxy's traffic-driven judgment**. They complement rather than replace each other. If an endpoint is unready due to broken dependencies, do not mask it with infinite retries.
 
-## 17. Rate limiting, quotas và load shedding
+## 17. Rate Limiting, Quotas, and Load Shedding
 
-**Rate limit** kiểm soát tốc độ request, **concurrency limit** kiểm soát số request chạy đồng thời, và **load shedding** từ chối bớt khi hệ thống quá tải.
+**Rate limits** bound request frequency, **concurrency limits** bound simultaneous execution, and **load shedding** drops excess work under overload.
 
-### 17.1. Đặt limit theo đâu?
+### 17.1. Where to enforce limits?
 
-- **Public ingress:** client/user/IP/credential, ngăn abuse và giữ công bằng.
-- **Service-to-service:** workload identity, namespace, tenant, API route, priority.
-- **External partner egress:** giới hạn theo contract/quota của đối tác.
-- **Sensitive operations:** amount/transaction velocity hoặc business-specific guardrails.
-- **Dependency concurrency:** tối đa số request đồng thời có ích với DB/API.
+- **Public ingress:** per client/user/IP/credential, curbing abuse and keeping fairness.
+- **Service-to-service:** per workload identity, namespace, tenant, API route, and priority.
+- **External partner egress:** bounded by partner contracts/quotas.
+- **Sensitive operations:** amount/transaction velocity or business-specific guardrails.
+- **Dependency concurrency:** cap simultaneous active work against DBs/APIs.
 
-### 17.2. 429, 503 và phản ứng của retry
+### 17.2. 429, 503, and retry reactions
 
-Khi rate limit trả **429**, một client có thể giảm request rate và retry có điều kiện theo budget. Khi overload trả **503**, retry storm từ proxy có thể làm tình hình tồi hơn. Nên:
+When rate limiting returns **429**, clients should slow down and retry conditionally within budgets. When overload returns **503**, proxy retry storms worsen matters. Always:
 
-1. Duy trì **retry budget**.
-2. Chọn lỗi retryable theo **ngữ nghĩa**.
-3. Tôn trọng **Retry-After** khi đáng tin và còn thời gian.
-4. Thực hiện **backpressure** upstream; không gom request chờ vô hạn.
-5. Giữ **fairness** giữa tenants/critical traffic.
-6. Quan sát **original request rate so với attempt rate**.
+1. Enforce **retry budgets**.
+2. Retry only **semantically eligible errors**.
+3. Honor **`Retry-After`** when trusted and within remaining time.
+4. Apply **upstream backpressure** rather than unbounded queues.
+5. Preserve **fairness** across tenants/critical flows.
+6. Monitor **original request rate vs. attempt rate**.
 
-## 18. Load balancing và retries thay đổi phân phối tải
+## 18. Load Balancing and Retries Shift Load Distribution
 
-Thuật toán chọn endpoint thường gặp: **round robin, least requests, random, locality-aware, consistent hashing** hoặc những tùy chọn khác. Mỗi thuật toán có lợi ích và giới hạn.
+Common endpoint selection algorithms include **round robin, least requests, random, locality-aware, and consistent hashing**. Each has trade-offs.
 
-### 18.1. Retry có thể đi cùng hoặc sang endpoint khác
+### 18.1. Retries can target the same or a different endpoint
 
-Một attempt retry có thể được gửi tới **endpoint khác** nếu policy/upstream LB cho phép. Điều này giúp tránh replica lỗi nhưng không đảm bảo dữ liệu nhất quán nếu:
+A retry attempt may hit a **different endpoint** if policy/upstream LB permits. That avoids a sick replica yet risks inconsistency if:
 
-- Các replicas có **local state** không đồng bộ.
-- Application dùng **session affinity** mà state không được lưu chung.
-- Request có tenant pinning hoặc data residency restriction.
-- Outlier detection/traffic split đưa retry sang subset khác.
+- Replicas hold unsynchronized **local state**.
+- Apps rely on **session affinity** without shared state.
+- Requests have tenant pinning or data residency constraints.
+- Outlier detection/traffic splitting sends retries to another subset.
 
-**Retry routing phải giữ đúng trust domain, tenant, dữ liệu và side-effect semantics.** Không cho attempt thứ hai bỏ qua AuthZ hoặc đi tới cluster khác không được cấp quyền.
+**Retry routing must preserve trust domains, tenants, data bounds, and side-effect semantics.** Never let a second attempt bypass AuthZ or jump to an unauthorized cluster.
 
-### 18.2. Consistent hashing không phải identity policy
+### 18.2. Consistent hashing is not an identity policy
 
-Một cookie/header được dùng để chọn backend trong sticky session có thể đến từ client. Nếu không kiểm soát, nó có thể bị thao túng hoặc làm lệch tải. **Không dùng consistent hash key như bằng chứng người dùng có quyền**.
+A cookie or header used for sticky-session hashing may come from the client. Unchecked, it can be manipulated to skew load. **Never treat a consistent-hash key as proof of user authorization.**
 
-## 19. Locality, zone-aware routing và failover
+## 19. Locality, Zone-Aware Routing, and Failover
 
-Định tuyến ưu tiên cùng zone có thể giảm latency và cross-zone cost, nhưng khi một zone lỗi phải có kế hoạch **failover**.
+Preferring the local zone reduces latency and cross-zone costs, yet zone failures require a **failover** plan.
 
 ```mermaid
 flowchart TD
@@ -528,132 +528,132 @@ flowchart TD
     P -. "DR only if approved" .-> IC
 ```
 
-### 19.1. Trước khi bật cross-region failover
+### 19.1. Before enabling cross-region failover
 
-- Dữ liệu/tenant có được xử lý ở region dự phòng không?
-- **mTLS trust bundles và service identities** có hợp lệ xuyên vùng?
-- JWT **issuer/audience/tenant** có còn đúng?
-- Route, NetworkPolicy, cloud SG, firewall và DNS có cho phép đường dự phòng?
-- Có yêu cầu **data residency, privacy hoặc compliance**?
-- Giao dịch có cần **idempotency store/DB state đồng bộ giữa regions**?
-- Chi phí và latency có còn trong SLO?
+- Is the data/tenant permitted in the backup region?
+- Are **mTLS trust bundles and service identities** valid cross-region?
+- Do JWT **issuers/audiences/tenants** stay valid?
+- Do routes, NetworkPolicy, cloud SGs, firewalls, and DNS permit the failover path?
+- Are there **data residency, privacy, or compliance** restrictions?
+- Do transactions need **cross-region synchronized idempotency stores/DB state**?
+- Do costs and latency stay inside SLOs?
 
-**Failover không được biến thành quyền truy cập mặc định tới bất cứ endpoint nào có thể trả 200.**
+**Failover must never become blanket access to any endpoint capable of returning 200.**
 
-## 20. Traffic splitting, canary và chính sách retry
+## 20. Traffic Splitting, Canaries, and Retry Policies
 
-Service mesh thường cho phép chia traffic giữa **stable và canary**. Ví dụ 95% đi stable, 5% đi canary.
+Service meshes commonly split traffic between **stable and canary** subsets, e.g., 95% stable and 5% canary.
 
-### 20.1. Đọc đúng con số
+### 20.1. Interpreting the percentages accurately
 
-- Tỷ lệ 95/5 thường áp trên **routing decisions** do proxy thực hiện theo quy tắc.
-- Nếu request bị retry, có thể phát sinh **attempts bổ sung** làm tỷ lệ upstream attempts lệch tỷ lệ logical requests.
-- Nếu canary trả nhiều lỗi hơn, retries có thể làm nó nhận thêm tải không dự kiến hoặc đẩy tải sang stable.
-- Phân phối quan sát ở số lượng mẫu nhỏ có thể không chính xác 95/5.
+- The 95/5 ratio typically governs **routing decisions** made by proxies per rules.
+- If requests retry, **extra attempts** skew upstream attempt ratios away from logical request ratios.
+- If the canary emits more errors, retries can redirect extra load onto it or push extra load onto stable.
+- Small sample sizes will not reflect an exact 95/5 split.
 
-### 20.2. Chính sách canary
+### 20.2. Canary policies
 
-1. Xác định **logical request** hay **upstream attempt** là đơn vị đo tỷ lệ.
-2. Giữ **safe retry rules** giống nhau hoặc có tài liệu riêng cho canary.
-3. Không dùng retries để che toàn bộ 5xx của canary khi đánh giá chất lượng.
-4. Quan sát metrics theo **subset, destination workload, attempt number và final user response**.
-5. Có stop/rollback thresholds rõ, không chỉ nhìn tỷ lệ error sau retries.
-6. Kiểm tra authz/mTLS với mỗi subset.
-7. Tránh mirror các thao tác **có side effects** nếu không cô lập dữ liệu và thiết kế shadow-safe.
+1. Define whether **logical requests** or **upstream attempts** measure split ratios.
+2. Keep **safe retry rules** aligned or explicitly documented for the canary.
+3. Never let retries mask all canary 5xx errors during quality evaluation.
+4. Track metrics by **subset, destination workload, attempt number, and final user response**.
+5. Set clear stop/rollback thresholds rather than looking solely at post-retry error rates.
+6. Verify authZ/mTLS on every subset.
+7. Avoid mirroring **side-effecting operations** without data isolation and shadow-safe design.
 
-### 20.3. Request mirroring là thao tác mới
+### 20.3. Request mirroring creates new traffic
 
-Mirroring có thể gửi **bản sao request** đến một service khác để quan sát; nếu backend đó ghi database/gửi email/thanh toán, tác động nghiệp vụ có thể bị lặp dù response bị bỏ. Chỉ mirror request khi hệ thống đích được thiết kế **không thực hiện side effect thật** hoặc có sandbox/policy phù hợp.
+Mirroring dispatches **request copies** to another service for observation; if that backend writes databases, sends emails, or charges cards, business effects duplicate even though mirrored responses are dropped. Mirror requests only when targets are designed **not to cause real side effects** or sit inside isolated sandboxes.
 
-## 21. gRPC: retry còn tùy trạng thái stream
+## 21. gRPC: Retries Depend on Stream State
 
-gRPC thường dùng HTTP/2 và có các **status codes** riêng như UNAVAILABLE, DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED, INTERNAL, PERMISSION_DENIED.
+gRPC runs over HTTP/2 with distinct **status codes** like `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `INTERNAL`, and `PERMISSION_DENIED`.
 
-### 21.1. Unary RPC so với streaming
+### 21.1. Unary RPC vs. streaming
 
-- **Unary RPC:** một request, một response; có thể retry nếu phương thức được định nghĩa **idempotent/retry-safe**.
-- **Client streaming:** caller đã gửi một phần dữ liệu; tự retry có nguy cơ gửi lại hoặc lặp side effect.
-- **Server streaming:** đã nhận một phần response; restart từ đầu có thể tạo duplicate records.
-- **Bidirectional streaming:** trạng thái hai chiều có thể phức tạp, thường cần **resume protocol/application semantics**.
+- **Unary RPC:** one request, one response; retryable if the method is explicitly **idempotent/retry-safe**.
+- **Client streaming:** caller already sent partial data; automatic retries risk resending or repeating side effects.
+- **Server streaming:** caller already received partial responses; restarting from scratch creates duplicate records.
+- **Bidirectional streaming:** two-way state is complex, usually requiring **application resume protocols**.
 
-### 21.2. Commitment và transparent retries
+### 21.2. Commitment and transparent retries
 
-Một số gRPC client có khả năng retry theo cấu hình hoặc thực hiện transparent retry trong những điều kiện nhất định. Nhưng **không áp cùng một quy tắc retry cho mọi gRPC method**, và không cho rằng proxy hiểu nội dung stream/business commit.
+Some gRPC clients support configurable retries or transparent retries under narrow conditions. Still, **never apply one retry rule across all gRPC methods**, and do not assume proxies understand stream contents or business commits.
 
-**Stream đã có response một phần** cần đặc biệt thận trọng. Nếu muốn phục hồi, ứng dụng thường cần **sequence number, offset, checkpoint, deduplication hoặc resume token**.
+**Partially streamed responses** require extreme care. Recovery typically requires **sequence numbers, offsets, checkpoints, deduplication, or resume tokens**.
 
-### 21.3. gRPC deadline
+### 21.3. gRPC deadlines
 
-gRPC hỗ trợ deadline và propagation theo ngôn ngữ/runtime. Cần phối hợp **caller deadline, proxy timeout và server cancellation** để tránh backend tiếp tục xử lý công việc vô ích. Một thông báo **DEADLINE_EXCEEDED** không chứng minh server chưa commit tác động.
+gRPC supports deadlines and propagation across languages/runtimes. Coordinate **caller deadlines, proxy timeouts, and server cancellation** so backends stop wasted work. **`DEADLINE_EXCEEDED`** does not prove the server never committed changes.
 
-## 22. WebSocket, SSE và long-lived connections
+## 22. WebSockets, SSE, and Long-Lived Connections
 
-Các luồng như **WebSocket**, **Server-Sent Events (SSE)**, gRPC streaming hoặc long polling không giống HTTP request ngắn.
+Flows like **WebSockets**, **Server-Sent Events (SSE)**, gRPC streaming, and long polling behave differently from short HTTP requests.
 
-### 22.1. Vấn đề với retry ở proxy
+### 22.1. Issues with proxy-level retries
 
-- Kết nối đã upgrade/streaming có **state và dữ liệu trao đổi**.
-- Proxy không thể tạo lại toàn bộ stream với cùng semantics bằng retry một TCP connection tùy ý.
-- Idle timeout và connection lifetime ảnh hưởng heartbeat/reconnect.
-- Một client reconnect có thể nhận **duplicate messages** hoặc bỏ sót sự kiện nếu không có offset.
-- Load balancing với sticky sessions và draining khi rollout cần kiểm thử.
+- Upgraded/streaming connections hold **state and exchanged data**.
+- Proxies cannot recreate full stream semantics by blindly retrying a TCP connection.
+- Idle timeouts and connection lifetimes affect heartbeats/reconnects.
+- Reconnecting clients may receive **duplicate messages** or miss events without offsets.
+- Load balancing with sticky sessions and rollout draining must be tested.
 
-### 22.2. Phương án đúng thường ở ứng dụng
+### 22.2. Application-owned recovery
 
-Thiết kế **reconnect protocol, resume token, last-event ID, idempotent handling và bounded backoff**, thay vì bật retry HTTP chung trên mọi route streaming.
+Design **reconnect protocols, resume tokens, last-event IDs, idempotent handling, and bounded backoff** in the application rather than turning on generic HTTP retries for streaming routes.
 
 ### 22.3. HTTP/3/QUIC
 
-Nếu ingress hỗ trợ HTTP/3/QUIC, retry và connection migration ở transport có semantics khác với HTTP/1.1 TCP. Mesh có thể kết thúc QUIC ở gateway rồi dùng HTTP/2/TCP ở upstream. Cần xác định **protocol termination** và những giới hạn retry thực tế của từng hop.
+If ingress supports HTTP/3/QUIC, transport retries and connection migration follow different semantics than HTTP/1.1 over TCP. The mesh may terminate QUIC at the gateway and use HTTP/2/TCP upstream. Map **protocol termination** and exact retry limits per hop.
 
-## 23. Security traffic policy: không retry sai danh tính
+## 23. Security Traffic Policy: Never Retry Wrong Identities
 
-Một service mesh có thể kiểm tra **mTLS peer identity** và **JWT/authz policies** ở ingress/sidecar/ztunnel/waypoint tùy kiến trúc.
+A service mesh can check **mTLS peer identities** and **JWT/authZ policies** at ingress/sidecar/ztunnel/waypoint depending on architecture.
 
-### 23.1. Những lỗi tuyệt đối không nên “chữa” bằng retry
+### 23.1. Failures you must never "fix" via retries
 
 - **TLS certificate unknown CA / expired / SAN mismatch**.
-- **mTLS principal không được policy cho phép**.
-- **JWT invalid signature, issuer/audience mismatch hoặc token hết hạn**.
-- **HTTP 401/403** do thiếu quyền.
-- **Tenant mismatch** hoặc user chưa được phép.
-- **Destination khác trust domain** hoặc backup region không được duyệt.
+- **mTLS principal disallowed by policy**.
+- **JWT invalid signature, issuer/audience mismatch, or expired token**.
+- **HTTP 401/403** from insufficient permissions.
+- **Tenant mismatch** or unauthorized user.
+- **Destination outside trust domain** or unapproved backup region.
 
-Nếu retry vào endpoint khác và nhận 200, cần bảo đảm **endpoint đó áp cùng mô hình xác thực, quyền và ranh giới dữ liệu**. Không dùng “fallback insecure” kiểu chuyển sang plaintext khi mTLS lỗi.
+If retrying against another endpoint returns 200, ensure **that endpoint enforces identical authentication, authorization, and data boundaries**. Never use "insecure fallback" to plaintext when mTLS fails.
 
 ### 23.2. Token forwarding
 
-Một access token được phát cho **inventory-api** không được tự động gửi đến **external-partner-api** trong retry hoặc failover. Kiểm tra **audience, issuer, scope, holder-of-key/sender constraint** và outbound header sanitation tại proxy.
+An access token issued for **`inventory-api`** must never be forwarded automatically to **`external-partner-api`** during a retry or failover. Check **audience, issuer, scope, holder-of-key/sender constraints**, and outbound header sanitization at proxies.
 
-### 23.3. Host/SNI và certificate identity
+### 23.3. Host/SNI and certificate identity
 
-Khi route nhiều upstream dưới cùng service, phải biết **SNI/Host/authority, TLS server certificate và expected destination identity**. Retry sang IP khác nhưng không xác minh đúng hostname/identity có thể tạo nguy cơ MITM hoặc gửi dữ liệu sang sai ứng dụng.
+When routing multiple upstreams under one service, know **SNI/Host/authority, TLS server certificates, and expected destination identities**. Retrying onto a different IP without validating hostname/identity risks MITM or misdelivery to the wrong app.
 
-## 24. NetworkPolicy, firewall và traffic policy phối hợp
+## 24. Coordinating NetworkPolicy, Firewalls, and Traffic Policies
 
-**Kubernetes NetworkPolicy** thường thực thi L3/L4 theo Pod/namespace selectors. **Mesh route/retry policy** có thể thực thi L7 trong data plane được bảo vệ. Chúng cần phối hợp.
+**Kubernetes NetworkPolicy** enforces L3/L4 rules by Pod/namespace selectors. **Mesh routing/retry policies** operate at L7 within protected data planes. Both must align.
 
-| Lớp | Quyết định | Ví dụ |
+| Layer | Decision | Example |
 | --- | --- | --- |
-| **Cloud network firewall/SG** | Cluster/node/subnet có đường đến nhau? | Chỉ gateway → private node/service path |
-| **Kubernetes NetworkPolicy** | Pod nào được kết nối tới Pod nào/cổng nào? | orders-api → inventory-api TCP/8080 |
-| **mTLS** | Peer có phải workload identity đáng tin? | orders/prod principal |
-| **Mesh authorization** | Service identity có được gọi route? | orders được GET stock |
-| **Traffic routing/retry** | Chọn endpoint, số attempts, deadline | Không retry POST /charge thiếu idempotency |
-| **App AuthZ** | Request có quyền với tài nguyên/tenant? | order belongs to user |
-| **DB/transaction protection** | Có chống double commit khi retries? | Unique operation key + transactional state |
+| **Cloud network firewall/SG** | Can clusters/nodes/subnets reach one another? | Only gateway → private node/service path |
+| **Kubernetes NetworkPolicy** | Which Pods connect to which Pods/ports? | `orders-api → inventory-api` TCP/8080 |
+| **mTLS** | Is the peer a trusted workload identity? | `orders/prod` principal |
+| **Mesh authorization** | May that service identity call the route? | `orders` may GET stock |
+| **Traffic routing/retry** | Endpoint selection, attempt count, deadline | No retry on `POST /charge` lacking idempotency |
+| **App AuthZ** | Does the request have rights to the resource/tenant? | Order belongs to user |
+| **DB/transaction protection** | Prevent double commits on retries? | Unique operation key + transactional state |
 
-### 24.1. Không dùng NetworkPolicy làm L7 retry policy
+### 24.1. Never treat NetworkPolicy as an L7 retry policy
 
-NetworkPolicy chuẩn không định nghĩa retry attempts, HTTP statuses hoặc per-try timeout. Ngược lại, traffic policy của mesh không tự chặn **hostNetwork, unmanaged workloads, NodePort, secondary interfaces** hoặc mọi đường bypass.
+Standard NetworkPolicy does not define retry attempts, HTTP statuses, or per-try timeouts. Conversely, mesh traffic policies do not inherently stop **`hostNetwork`, unmanaged workloads, `NodePort`, secondary interfaces**, or all bypasses.
 
-### 24.2. Cổng và Service routing
+### 24.2. Ports and Service routing
 
-Khi Pod gọi Kubernetes Service **port: 80** và backend dùng **targetPort: 8080**, điểm enforcement có thể thấy các ports/IP khác nhau do proxy/service NAT. Cần kiểm tra **actual CNI dataplane, sidecar interception, endpoint discovery và Service port mapping** trước khi kết luận một rule là đúng.
+When a Pod calls Kubernetes Service **port 80** backed by **targetPort 8080**, enforcement points can observe different ports/IPs due to proxy/service NAT. Inspect **actual CNI dataplane, sidecar interception, endpoint discovery, and Service port mapping** before declaring rules correct.
 
-## 25. Egress gateway và kết nối đối tác
+## 25. Egress Gateways and Partner Connectivity
 
-Một tổ chức có thể yêu cầu tất cả traffic tới đối tác đi qua **egress gateway** để áp DNS/TLS, service identity, audit và source-IP chính sách.
+Organizations may mandate all partner traffic traverse an **egress gateway** for DNS/TLS controls, service identity, auditing, and source-IP policies.
 
 ```mermaid
 flowchart LR
@@ -665,25 +665,25 @@ flowchart LR
     A --> L --> E --> N --> P
 ```
 
-### 25.1. Retry ở egress cần thêm điều kiện
+### 25.1. Additional retry checks at egress
 
-- Đối tác có **rate limit/quota** và Retry-After không?
-- Có **idempotency contract** cho POST/charge không?
-- Có **source IP allowlist** áp cho toàn bộ HA/DR gateways không?
-- Credential gửi đi có đúng **audience và trust** của đối tác?
-- DNS/CDN IP thay đổi có được policy hỗ trợ không?
-- Route qua egress gateway có thật sự **bắt buộc**, hay Pod vẫn có đường direct Internet?
-- Logging ở gateway có vô tình ghi **Bearer tokens, API keys hoặc PII** không?
+- Does the partner enforce **rate limits/quotas** and `Retry-After`?
+- Is there an **idempotency contract** for POST/charge calls?
+- Does the **source IP allowlist** cover all HA/DR gateways?
+- Do outbound credentials match the partner's **audience and trust**?
+- Does policy accommodate changing DNS/CDN IPs?
+- Is routing through the egress gateway truly **enforced**, or can Pods hit the Internet directly?
+- Do gateway logs accidentally capture **Bearer tokens, API keys, or PII**?
 
-### 25.2. Egress gateway không tự là Internet firewall hoàn chỉnh
+### 25.2. An egress gateway alone is not a complete Internet firewall
 
-Nếu NetworkPolicy/cloud route còn cho Pods truy cập Internet trực tiếp, ứng dụng bị chiếm có thể bỏ qua gateway. Cần **chặn bypass bằng dataplane và network policy**, kiểm thử bằng test workload đã được cấp phép.
+If NetworkPolicy/cloud routes still permit direct Pod Internet access, a compromised app can skip the gateway. **Block bypasses via dataplane and network policies**, verified using authorized test workloads.
 
-## 26. Istio VirtualService: minh họa routing, timeout và retry
+## 26. Istio `VirtualService`: Illustrating Routing, Timeouts, and Retries
 
-Ví dụ dưới đây dùng **cấu trúc mang tính minh họa theo Istio VirtualService**, không đảm bảo các trường, phiên bản API và mặc định áp nguyên trạng trên mọi cụm. Hãy xác nhận **CRD có sẵn, API version, destination host, service ports, traffic policy và mesh visibility** của bản đang dùng.
+The example below uses **illustrative Istio `VirtualService` structure**, without guaranteeing identical fields, API versions, or defaults across all clusters. Verify **installed CRDs, API versions, destination hosts, service ports, traffic policies, and mesh visibility** in your cluster.
 
-Mục tiêu: requests tới inventory-api qua namespace orders được định tuyến đến Kubernetes Service tương ứng, có timeout có giới hạn và chỉ thử lại trên một số lỗi transport.
+Goal: requests to `inventory-api` from `orders` route to the matching Kubernetes Service with a bounded timeout and retries limited to specific transport errors.
 
 ```yaml
 apiVersion: networking.istio.io/v1
@@ -710,30 +710,30 @@ spec:
         retryOn: connect-failure,refused-stream
 ```
 
-**Đọc kỹ:**
+**Read carefully:**
 
-- Trong ví dụ, **attempts** được hiểu theo cấu hình retry của sản phẩm/phiên bản tương ứng; đừng tự suy nó luôn là tổng số network attempts giữa mọi tầng.
-- **timeout** là giới hạn do route policy áp, cần phối hợp **caller deadline** và các hops khác.
-- **connect-failure/refused-stream** vẫn cần xem **upstream đã nhận request chưa** trong từng giao thức/tình huống.
-- Rule match **prefix: /v1/stock** có thể bao gồm những phương thức/đường khác nhau; **không áp blindly cho POST/PATCH/DELETE có side effects**. Trong triển khai thật phải tách rõ **method và route retry-safe**; nếu policy không đủ biểu đạt hãy để application chịu trách nhiệm.
-- Policy không thay **PeerAuthentication, AuthorizationPolicy hoặc API resource authorization**.
-- Chỉ dùng cho endpoints mà business contract đã xác nhận retry an toàn.
+- In the example, **`attempts`** follows that product/version's retry semantics; never assume it automatically caps total network attempts across all layers.
+- **`timeout`** is the route-level limit and must coordinate with **caller deadlines** and other hops.
+- **`connect-failure`/`refused-stream`** still require checking **whether the upstream received the request** per protocol/scenario.
+- Matching **`prefix: /v1/stock`** can span multiple HTTP methods/paths; **never apply blindly to side-effecting POST/PATCH/DELETE**. In real deployments, separate **retry-safe methods and routes** explicitly; if policy lacks expressiveness, let the application own retries.
+- This policy does not replace **`PeerAuthentication`, `AuthorizationPolicy`, or API resource authorization**.
+- Use only on endpoints whose business contract confirms retry safety.
 
-### 26.1. Cần tách method/route
+### 26.1. Separate methods and routes
 
-Nếu /v1/stock có cả GET và PATCH, một retry rule chung theo prefix có thể khiến PATCH bị thử lại ngoài ý định. Nên thiết kế:
+If `/v1/stock` serves both GET and PATCH, one prefix-wide retry rule risks retrying PATCH unintentionally. Design instead:
 
-- Route **GET /v1/stock** với retry bounded.
-- Route **PATCH /v1/stock** không có proxy auto-retry trừ khi hệ thống đã thiết kế idempotency và điều kiện lỗi rõ.
-- Catch-all route có **timeout hữu hạn**, không mặc định áp cùng retry rule.
+- Route **`GET /v1/stock`** with bounded retries.
+- Route **`PATCH /v1/stock`** with zero automatic proxy retries unless idempotency and failure modes are explicitly handled.
+- Catch-all routes get **finite timeouts**, without inheriting retries by default.
 
-### 26.2. Đừng chỉ nhìn YAML
+### 26.2. Do not look only at YAML
 
-Khi test, phải xem **config đã được push tới đúng proxy, route có match và mesh workload thực đi qua proxy hay không**, không chỉ Kubernetes chấp nhận CRD.
+When testing, verify **configs reached the right proxies, routes matched, and actual mesh traffic traversed proxies**, not merely that Kubernetes accepted the CRD.
 
-## 27. Istio DestinationRule: connection limits và outlier detection
+## 27. Istio `DestinationRule`: Connection Limits and Outlier Detection
 
-Một **DestinationRule** có thể mô tả traffic policy ở cấp destination như load balancing, connection pool và outlier detection, tùy phiên bản/cấu hình Istio.
+A **`DestinationRule`** specifies destination-level traffic policies such as load balancing, connection pools, and outlier detection, depending on Istio version/config.
 
 ```yaml
 apiVersion: networking.istio.io/v1
@@ -759,19 +759,19 @@ spec:
       maxEjectionPercent: 50
 ```
 
-**Các con số là giả định học thuật**, không phải ngưỡng tốt cho production. Từng tham số cần được benchmark và kiểm thử với số replicas, connections/streams, SLO và hành vi outlier của Envoy phiên bản triển khai.
+**These numbers are academic placeholders**, not production recommendations. Benchmark and test every parameter against replica counts, connections/streams, SLOs, and your Envoy version's outlier behavior.
 
-### 27.1. Khi nào cần suy nghĩ lại?
+### 27.1. When to reconsider settings?
 
-- Inventory chỉ có **1 replica**: eject endpoint có thể làm service mất backend.
-- Các replicas cùng bị lỗi authorization: outlier ejection không chữa policy sai.
-- Upstream có **long-running gRPC streams**: max requests/streams phải tương thích.
-- Retry load đang tăng: cần **retry budgets** và giảm concurrency chứ không chỉ ejection.
-- Cluster nhiều zone: locality/outlier có thể chuyển traffic sang zone khác, gây chi phí và vấn đề data residency.
+- Inventory runs **1 replica**: ejecting that endpoint leaves zero backends.
+- All replicas share authorization errors: outlier ejection cannot fix bad policies.
+- Upstreams hold **long-running gRPC streams**: max requests/streams must fit.
+- Retry load is surging: **retry budgets** and concurrency throttling are needed, not just ejection.
+- Multi-zone clusters: locality/outlier ejection can shift traffic cross-zone, affecting cost and data residency.
 
-## 28. Istio PeerAuthentication và AuthorizationPolicy: độc lập với retry
+## 28. Istio `PeerAuthentication` and `AuthorizationPolicy`: Independent from Retries
 
-Một policy mTLS chặt cho namespace theo mô hình Istio:
+Strict namespace mTLS in Istio's model:
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -784,7 +784,7 @@ spec:
     mode: STRICT
 ```
 
-Một ví dụ authorization theo workload identity cho endpoint đọc tồn kho:
+Workload-identity-based authorization for reading stock:
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -809,82 +809,82 @@ spec:
             ports: ["8080"]
 ```
 
-**Không copy hai manifests mà chưa kiểm chứng.** Phải xác minh:
+**Never copy these two manifests unchecked.** Verify:
 
-- Workload identity format/trust domain thực (không mặc định mọi mesh là **cluster.local**).
-- App/ServiceAccount/labels/ports/path match thực.
-- Sidecar/ambient/waypoint enforcement hỗ trợ các kiểm tra L7 **methods/paths** ở vị trí dự kiến.
-- Rule **ALLOW** có tác động gì khi nhiều policy cùng chọn workload.
-- Plaintext/bypass network có bị ngăn ở các đường khác.
-- Các đường DNS/metrics/health cần thiết không bị ảnh hưởng.
-- **Request retry không được lấy một danh tính khác hoặc gửi token sang đích khác**.
+- Real workload identity format/trust domain (never assume all meshes use **`cluster.local`**).
+- Exact app/ServiceAccount/labels/ports/paths matching.
+- Sidecar/ambient/waypoint enforcement supports L7 **`methods`/`paths`** checks at the expected location.
+- How the **`ALLOW`** rule interacts when multiple policies select the workload.
+- Plaintext/network bypasses are blocked along alternate paths.
+- Essential DNS/metrics/health traffic is unaffected.
+- **Retried requests never assume a different identity or forward tokens to the wrong target.**
 
-### 28.1. L7 AuthZ không thay business AuthZ
+### 28.1. L7 AuthZ does not replace business AuthZ
 
-Một proxy có thể cho orders-api gọi GET /v1/stock/***, nhưng inventory-api vẫn phải kiểm tra **SKU/tenant/resource ownership** nếu nghiệp vụ yêu cầu. Retry một request đã được mesh cho phép không tự cấp quyền cao hơn.
+A proxy may let `orders-api` call `GET /v1/stock/*`, yet `inventory-api` must still verify **SKU/tenant/resource ownership** if required by business logic. Retrying a mesh-allowed request never grants higher privileges.
 
-## 29. Linkerd, Envoy và các mô hình mesh khác
+## 29. Linkerd, Envoy, and Other Mesh Models
 
-Không phải mọi service mesh dùng cùng CRD hoặc cùng mặc định retry:
+Not every service mesh uses identical CRDs or retry defaults:
 
-| Chủ đề | Điều cần xác minh ở sản phẩm |
+| Topic | What to verify in your product |
 | --- | --- |
-| **Istio/Envoy** | VirtualService/HTTPRoute, DestinationRule, proxy route config, retry predicates, stats, outlier |
-| **Linkerd** | Retry policy được triển khai ở bản và API nào, route matching, timeout, mTLS identity, policy enforcement |
-| **Gateway API/service mesh integrations** | HTTPRoute/GRPCRoute và retry/filter support của implementation/version |
-| **Ambient/sidecarless mesh** | L4 identity ở node-level proxy và L7 enforcement tại waypoint/gateway |
-| **Client-side SDK** | Built-in retries/deadlines, gRPC retry service config, backoff |
-| **Cloud API gateway/LB** | Upstream retry defaults, timeout behavior, rate limits và logs |
-| **External egress firewall/proxy** | TLS origination/passthrough, route restrictions, retries ở chặng ngoài |
+| **Istio/Envoy** | `VirtualService`/`HTTPRoute`, `DestinationRule`, proxy route configs, retry predicates, stats, outliers |
+| **Linkerd** | Which version/API implements retry policies, route matching, timeouts, mTLS identity, policy enforcement |
+| **Gateway API/mesh integrations** | `HTTPRoute`/`GRPCRoute` and retry/filter support per implementation/version |
+| **Ambient/sidecarless mesh** | L4 identity at node-level proxy and L7 enforcement at waypoints/gateways |
+| **Client-side SDKs** | Built-in retries/deadlines, gRPC retry service configs, backoff |
+| **Cloud API gateways/LBs** | Upstream retry defaults, timeout behavior, rate limits, and logs |
+| **External egress firewalls/proxies** | TLS origination/passthrough, route limits, external-hop retries |
 
-**Tên tính năng không chứng minh semantics tương đương.** Một sản phẩm có thể không hỗ trợ retry budget/native FQDN hoặc không áp per-route L7 policy trong mọi dataplane mode. Cần kiểm tra tài liệu/khả năng của **phiên bản đang dùng** và positive/negative tests.
+**Feature names do not prove identical semantics.** One product may lack retry budgets/native FQDNs or skip per-route L7 policies in certain dataplane modes. Check docs/capabilities of **your exact version** and run positive/negative tests.
 
-### 29.1. Không chồng retry policies mà không kiểm toán
+### 29.1. Never stack retry policies without auditing
 
-Khi chuyển từ sidecar sang ambient hoặc đổi gateway, một policy tưởng còn hiệu lực có thể **không được áp vào đường traffic mới**. Phải xác minh thực hiện ở **data plane** và quan sát attempts/latency, không chỉ tồn tại CRD.
+When migrating from sidecar to ambient or changing gateways, a policy assumed active might **not apply to the new traffic path**. Verify enforcement at the **data plane** and watch attempts/latency, not merely CRD presence.
 
-## 30. Security: retry, replay và dấu vết bất thường
+## 30. Security: Retries, Replay, and Anomaly Trails
 
-Retry tự động là một dạng lặp request có chủ đích. Trong bảo mật, cần phân biệt nó với **malicious replay**, dù cả hai có thể tạo request trùng nhau.
+Automatic retries intentionally repeat requests. In security, distinguish them from **malicious replay**, though both produce duplicate requests.
 
-### 30.1. Replay protection và idempotency
+### 30.1. Replay protection and idempotency
 
-- **Idempotency key:** chống tạo lại một thao tác nghiệp vụ khi request được gửi lại.
-- **Nonce/jti/replay cache:** giúp hạn chế tái sử dụng một assertion/request đã ký theo protocol.
-- **Token expiry/audience/sender binding:** bảo vệ credential ở chặng đã định.
-- **Trace/request IDs:** hỗ trợ tương quan và điều tra, không tự chặn replay.
-- **Rate/concurrency limits:** giảm khả năng bị abuse hoặc retry storm.
+- **Idempotency keys:** stop re-executing business actions when requests repeat.
+- **Nonces/`jti`/replay caches:** restrict reuse of signed assertions/requests per protocol.
+- **Token expiry/audience/sender binding:** protect credentials on intended hops.
+- **Trace/request IDs:** assist correlation and investigation without blocking replay themselves.
+- **Rate/concurrency limits:** curb abuse and retry storms.
 
-Những cơ chế này có thể kết hợp, nhưng **không thay thế nhau**. Một token bearer hợp lệ có thể bị replay trong thời gian sống nếu bị lộ và hệ thống không có sender constraint hoặc biện pháp tương ứng.
+These controls complement each other rather than **replacing one another**. A leaked valid bearer token can still be replayed within its lifetime unless sender-constrained or otherwise mitigated.
 
-### 30.2. Không retry AuthN/AuthZ denial
+### 30.2. Never retry AuthN/AuthZ denials
 
-Nếu lần đầu bị **401/403**, cùng request/token gửi lại nhiều lần thường không tăng khả năng thành công, chỉ tăng tải và che lỗi identity. Nếu token hết hạn, client có thể **refresh token bằng cơ chế riêng được bảo vệ** rồi tạo request mới khi nghiệp vụ cho phép; không để proxy tự bỏ qua authentication hoặc thay token cho caller.
+When an initial attempt returns **401/403**, resending the exact same request/token rarely helps, instead adding load and masking identity errors. If a token expired, the client can **refresh tokens via a protected mechanism** and issue a new request when business rules allow; never let proxies bypass authentication or swap tokens silently.
 
-### 30.3. Audit logical request và attempts
+### 30.3. Auditing logical requests and attempts
 
-Log nên có **operation ID** và **attempt number**. Nếu một POST được xử lý hai lần, phải biết đó là retry hợp lệ, client duplicate, proxy double-dispatch, asynchronous redelivery hay hành vi gian lận.
+Logs should include **operation IDs** and **attempt numbers**. If a POST executes twice, you must be able to tell whether it was a valid retry, client duplicate, proxy double-dispatch, async redelivery, or fraudulent behavior.
 
-## 31. Bảo vệ dữ liệu và chính sách failover
+## 31. Data Protection and Failover Policies
 
-Retry và chuyển upstream có thể làm **dữ liệu đi sang endpoint khác**. Một service mesh có thể được tin cậy trong cùng cluster nhưng policy có route dự phòng sang môi trường khác.
+Retries and upstream failover can send **data to a different endpoint**. A mesh may be trusted inside one cluster while failover routes point into another environment.
 
-Các câu hỏi an toàn:
+Safety questions:
 
-1. Mọi endpoints được chọn có cùng **data classification và tenant boundary** không?
-2. Tất cả đều thực thi **mTLS identity verification và API AuthZ**?
-3. Credentials chỉ được dùng với **audience/destination** phù hợp?
-4. Có khác biệt **DNS, certificate SAN, SNI hoặc trust bundle** giữa vùng?
-5. Dữ liệu user/payment có được phép qua region đó?
-6. Log/trace ở vùng dự phòng có tuân thủ **retention và privacy**?
-7. Idempotency store có đồng bộ đủ để tránh double commit sau failover?
-8. Có kiểm soát **fallback plaintext hoặc direct IP** ngoài gateway không?
+1. Do all selectable endpoints share the same **data classification and tenant boundaries**?
+2. Do all enforce **mTLS identity verification and API AuthZ**?
+3. Are credentials used only with matching **audiences/destinations**?
+4. Are there **DNS, certificate SAN, SNI, or trust bundle** differences across regions?
+5. Is user/payment data legally allowed in that failover region?
+6. Do logs/traces in the backup region honor **retention and privacy** policies?
+7. Is the idempotency store synchronized tightly enough to avoid double commits after failover?
+8. Are **plaintext fallbacks or direct IPs** outside gateways blocked?
 
-**Không coi failover sang destination yếu an ninh hơn là một kỹ thuật phục hồi hợp lệ.**
+**Never treat failing over to a less-secure destination as a valid recovery technique.**
 
-## 32. Pseudopolicy: định nghĩa ranh giới cho một API an toàn
+## 32. Pseudopolicy: Defining Boundaries for a Safe API
 
-Cấu hình dưới đây là **mẫu thiết kế độc lập vendor**, không phải Kubernetes/Istio manifest thực thi:
+The config below is a **vendor-neutral design pattern**, not an executable Kubernetes/Istio manifest:
 
 ```yaml
 policy_id: INVENTORY-READ-RETRY-SAFE
@@ -920,42 +920,42 @@ observability:
   redact_tokens_and_sensitive_payloads: true
 ```
 
-Đối với **POST /charge**, phải có policy riêng; không thể chỉ đổi method trong mẫu trên. Thiết kế thường ưu tiên **application-level idempotency + server-side transaction state** và kiểm soát chính xác thời điểm retry sau mất response.
+For **`POST /charge`**, a separate policy is mandatory; you cannot simply change the method in the template above. Designs normally favor **application-level idempotency + server-side transaction state** and strict control over retrying after lost responses.
 
-## 33. Observability: đo logical operation khác upstream attempt
+## 33. Observability: Measuring Logical Operations Separately from Upstream Attempts
 
-Một dashboard có thể báo **99,9% requests thành công** sau retry, trong khi backend đang nhận gấp đôi traffic. Nếu chỉ đo final result, hệ thống có thể che giấu một sự cố âm ỉ.
+A dashboard can report **99.9% request success** post-retry while the backend absorbs double the traffic. Measuring only final results hides simmering incidents.
 
-### 33.1. Metrics tối thiểu
+### 33.1. Minimum metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| **Logical request rate** | Số thao tác từ caller/người dùng |
-| **Upstream attempt rate** | Tổng số lần proxy gửi upstream, gồm retries |
-| **Retry attempts / original requests** | Mức khuếch đại và retry budget |
-| **Retry success rate** | Retry đã phục hồi lỗi transient thực sự? |
-| **Retry reason distribution** | connect failure, reset, 503, timeout, gRPC status |
-| **End-to-end latency p50/p95/p99** | User experience, không chỉ proxy per-attempt |
-| **Per-attempt latency** | Chậm ở lần nào/hop nào? |
-| **Timeout and deadline exceeded** | Ngân sách bị tiêu ở đâu? |
-| **Circuit breaker overflow/open** | Dependency bị bảo vệ hay đang quá tải? |
-| **Outlier ejections** | Replica nào bị loại và tại sao? |
-| **Pending requests / active connections** | Queueing và concurrency |
-| **Rate limited / rejected counts** | Backpressure và fairness |
-| **mTLS handshake/identity failures** | Lỗi trust, certificate hoặc mesh |
-| **AuthN/AuthZ deny per caller and route** | Traffic bị từ chối đúng hay sai? |
-| **Locality/subset distribution** | Canary/failover có lệch mục tiêu? |
-| **Resource/tenant duplicate operations** | Side effect có bị thực hiện nhiều lần? |
+| **Logical request rate** | Operations initiated by callers/users |
+| **Upstream attempt rate** | Total upstream dispatches from proxies, including retries |
+| **Retry attempts / original requests** | Amplification factor and retry budget consumption |
+| **Retry success rate** | Are retries genuinely recovering transient errors? |
+| **Retry reason distribution** | Connect failures, resets, 503s, timeouts, gRPC statuses |
+| **End-to-end latency p50/p95/p99** | User experience, not merely per-attempt proxy latency |
+| **Per-attempt latency** | Which attempt/hop is slow? |
+| **Timeouts and deadlines exceeded** | Where is the budget being burned? |
+| **Circuit breaker overflows/opens** | Is the dependency protected or overloaded? |
+| **Outlier ejections** | Which replicas were ejected and why? |
+| **Pending requests / active connections** | Queueing and concurrency |
+| **Rate-limited / rejected counts** | Backpressure and fairness |
+| **mTLS handshake/identity failures** | Trust, certificate, or mesh configuration errors |
+| **AuthN/AuthZ denies by caller and route** | Are requests rejected legitimately or erroneously? |
+| **Locality/subset distribution** | Is canary/failover drifting from targets? |
+| **Resource/tenant duplicate operations** | Were side effects executed multiple times? |
 
-### 33.2. Metrics cần nhãn nhưng tránh cardinality nổ
+### 33.2. Label metrics without cardinality explosions
 
-Nên dùng **service, route template, status class, source identity đã chuẩn hóa, locality, policy ID**. Không đẩy **raw user ID, arbitrary URL, request ID hoặc idempotency key** vào metric labels có cardinality cao. Dùng logs/traces cho correlation theo request riêng.
+Use **service, route template, status class, normalized source identity, locality, and policy ID**. Never push **raw user IDs, arbitrary URLs, request IDs, or idempotency keys** into high-cardinality metric labels. Use logs/traces for per-request correlation.
 
-### 33.3. Đừng chỉ xem HTTP 200
+### 33.3. Never look only at HTTP 200
 
-Một proxy có thể chuyển request từ canary lỗi sang stable rồi trả 200. User không thấy lỗi nhưng **canary vẫn không khỏe**. Theo dõi **attempt-level errors**, không chỉ final HTTP status.
+A proxy might fail over from an unhealthy canary to stable and return 200. Users see no error yet **the canary remains broken**. Monitor **attempt-level errors**, not just final HTTP statuses.
 
-## 34. Event log minh họa
+## 34. Illustrative Event Log
 
 ```json
 {
@@ -981,108 +981,108 @@ Một proxy có thể chuyển request từ canary lỗi sang stable rồi trả
 }
 ```
 
-Đây là **schema ví dụ tự dựng**, không phải định dạng log mặc định của Envoy/Istio. Thực tế có thể cần **tracing spans per attempt, proxy access log, application operation log, service identity và business transaction state** để xác định chính xác điều gì đã xảy ra.
+This is a **custom illustrative schema**, not default Envoy/Istio log output. Real investigations often require **per-attempt tracing spans, proxy access logs, application operation logs, service identities, and business transaction states** to reconstruct exact events.
 
-### 34.1. Không log credentials
+### 34.1. Never log credentials
 
-Không ghi nguyên **JWT/access token, API key, mTLS private key, idempotency key nếu nhạy cảm, full payment payload hoặc PII** vào log/trace. Nếu cần tương quan, dùng hash/ID đã quản lý theo chính sách và kiểm soát retention/access.
+Never log raw **JWT/access tokens, API keys, mTLS private keys, sensitive idempotency keys, full payment payloads, or PII**. For correlation, use managed hashes/IDs with tight retention and access controls.
 
-## 35. Chẩn đoán lỗi route, mTLS hay retry?
+## 35. Diagnosing Route, mTLS, or Retry Failures
 
 ```mermaid
 flowchart TD
-    A["User/API báo timeout, 503 hoặc request duplicate"]
-    B{"Route đến đúng\nservice/subset/zone?"}
+    A["User/API reports timeout, 503, or duplicate request"]
+    B{"Routed to right\nservice/subset/zone?"}
     C{"mTLS + identity +\nJWT/AuthZ pass?"}
-    D{"Request đã được\nupstream xử lý?"}
-    E{"Failure có\nretry-safe không?"}
-    F{"Còn deadline/budget\nvà backend capacity?"}
-    G["Retry có giới hạn hoặc\ntrả lỗi theo contract"]
-    X["Sửa route/DNS/Service discovery,\nkhông mở wildcard bypass"]
-    Y["Sửa cert/trust/permissions,\nkhông retry 401/403"]
-    Z["Điều tra transaction state,\nidempotency/replay"]
-    N["Trả lỗi/fallback an toàn;\nkhông retry"]
-    V["Correlate proxy metrics,\napp logs và traces"]
+    D{"Already processed\nupstream?"}
+    E{"Is failure\nretry-safe?"}
+    F{"Deadline/budget and\nbackend capacity remain?"}
+    G["Bounded retry or\nerror per contract"]
+    X["Fix route/DNS/Service discovery,\nnever open wildcard bypass"]
+    Y["Fix certs/trust/permissions,\nnever retry 401/403"]
+    Z["Investigate transaction state,\nidempotency/replay"]
+    N["Return safe error/fallback;\ndo not retry"]
+    V["Correlate proxy metrics,\napp logs, and traces"]
     A --> B
-    B -- Không --> X --> V
-    B -- Có --> C
-    C -- Không --> Y --> V
-    C -- Có --> D
-    D -- Đã commit hoặc chưa rõ --> Z --> V
-    D -- Chưa xử lý có bằng chứng --> E
-    E -- Không --> N --> V
-    E -- Có --> F
-    F -- Không --> N --> V
-    F -- Có --> G --> V
+    B -- No --> X --> V
+    B -- Yes --> C
+    C -- No --> Y --> V
+    C -- Yes --> D
+    D -- Committed or uncertain --> Z --> V
+    D -- Proven unprocessed --> E
+    E -- No --> N --> V
+    E -- Yes --> F
+    F -- No --> N --> V
+    F -- Yes --> G --> V
 ```
 
-**Nhánh “chưa xử lý có bằng chứng” là tiêu chuẩn rất chặt**. Trong nhiều lỗi mạng, proxy **không biết chắc** backend đã commit hay chưa. Khi bất định, chỉ retry nếu thao tác có **idempotency contract** hoặc điều kiện không có side effect được chứng minh.
+**The "proven unprocessed" branch is a very high bar.** On many network failures, the proxy **cannot be certain** whether the backend committed. Under uncertainty, retry only if the operation holds an **idempotency contract** or zero side effects are proven.
 
-### 35.1. Phân biệt theo triệu chứng
+### 35.1. Distinguishing by symptom
 
-| Triệu chứng | Khả năng | Điều cần xem |
+| Symptom | Possibility | What to inspect |
 | --- | --- | --- |
-| **503 từ sidecar ngay lập tức** | Không có endpoint, circuit overflow hoặc route lỗi | Proxy response flags, endpoint discovery |
-| **TLS handshake failure** | CA/SAN/trust domain, cert expired | mTLS peer identity/trust bundle |
-| **401/403 sau network connect thành công** | AuthN/AuthZ policy | JWT issuer/aud, mesh policy, app RBAC |
-| **504 hoặc DEADLINE_EXCEEDED** | Overall/per-try timeout, slow backend | Deadline propagation, attempts, queue time |
-| **Retry attempts tăng khi 5xx tăng** | Retry storm | Original vs attempt rate và budgets |
-| **200 cuối nhưng DB tăng tải** | Hidden retries hoặc retry nhiều tầng | Trace spans/connection counts |
-| **POST bị xử lý hai lần** | Missing idempotency/double dispatch | Operation ID, DB transaction journal |
-| **Chỉ lỗi canary** | Canary config hoặc dependency | Subset metrics, mTLS/AuthZ |
-| **Chỉ lỗi một AZ** | Locality/route/cert/firewall/health | Zone endpoints, failover rules |
-| **Sau rollout mất gRPC streams** | Timeout/connection draining/retry mismatch | Stream lifecycle, gRPC status |
-| **429 từ partner API** | Rate limit/quota | Retry-After, allowed rate, egress logs |
+| **Immediate 503 from sidecar** | Missing endpoints, circuit overflow, or route error | Proxy response flags, endpoint discovery |
+| **TLS handshake failure** | CA/SAN/trust domain, expired cert | mTLS peer identity/trust bundle |
+| **401/403 after successful network connect** | AuthN/AuthZ policy | JWT issuer/aud, mesh policy, app RBAC |
+| **504 or `DEADLINE_EXCEEDED`** | Overall/per-try timeout, slow backend | Deadline propagation, attempts, queue time |
+| **Retry attempts spike as 5xx rises** | Retry storm | Original vs. attempt rate and budgets |
+| **Final 200 yet DB load surges** | Hidden retries or multi-tier retries | Trace spans/connection counts |
+| **POST executed twice** | Missing idempotency/double dispatch | Operation ID, DB transaction journal |
+| **Only canary fails** | Canary config or dependency | Subset metrics, mTLS/AuthZ |
+| **Only one AZ fails** | Locality/route/cert/firewall/health | Zone endpoints, failover rules |
+| **gRPC streams drop post-rollout** | Timeout/connection draining/retry mismatch | Stream lifecycle, gRPC status |
+| **429 from partner API** | Rate limit/quota | `Retry-After`, allowed rate, egress logs |
 | **Connection pool overflow** | Queue/concurrency/capacity | Pending/active requests, circuit metrics |
 
-## 36. Kiểm tra cấu hình/quan sát chỉ đọc
+## 36. Read-Only Configuration Inspection and Observation
 
-Các ví dụ dùng cluster hoặc mesh được **cấp quyền quản trị**. Mục đích quan sát, không sửa policy hoặc tạo traffic ngoài phạm vi. Tên tài nguyên và lệnh phụ thuộc phiên bản công cụ.
+Examples apply to a cluster or mesh where you hold **authorized admin read access**. Goals are observation only, without altering policies or generating out-of-scope traffic. Resource names and commands vary by tool version.
 
-### 36.1. Kubernetes: xem các policy và endpoints
+### 36.1. Kubernetes: inspect policies and endpoints
 
 ```bash
-# Kiểm kê resources có liên quan tới traffic policy ở cụm có CRDs tương ứng.
+# Inventory traffic-policy resources in a cluster with matching CRDs.
 kubectl -n inventory get virtualservices
 kubectl -n inventory get destinationrules
 kubectl -n inventory get peerauthentications
 kubectl -n inventory get authorizationpolicies
 
-# Xem YAML cấu hình được lưu, không thay đổi cluster state.
+# Read stored config YAML without altering cluster state.
 kubectl -n inventory get virtualservice inventory-route -o yaml
 kubectl -n inventory get destinationrule inventory-destination -o yaml
 
-# Kiểm tra Pods và service endpoints để đối chiếu route.
+# Inspect Pods and service endpoints to match against routes.
 kubectl -n inventory get pods -o wide --show-labels
 kubectl -n inventory get services -o wide
 kubectl -n inventory get endpointslices
 ```
 
-**Các CRDs chỉ tồn tại nếu mesh hỗ trợ/đã cài.** Một resource CRD tồn tại không chứng minh policy đã được push hoặc match traffic; cần quan sát proxy data plane.
+**CRDs exist only if the mesh supports/installed them.** A CRD existing does not prove proxies received or matched the policy; inspect the proxy data plane.
 
-### 36.2. Istio-specific inspection khi có công cụ được cấp phép
+### 36.2. Istio-specific inspection with authorized tools
 
 ```bash
-# Ví dụ lệnh quan sát; cú pháp và khả năng có thể thay đổi theo phiên bản.
+# Illustrative observation commands; syntax and flags vary by version.
 istioctl proxy-status
 
-# Đọc route config được push tới proxy đã chọn trong môi trường được phép.
+# Read route config pushed to the selected proxy in an authorized environment.
 istioctl proxy-config routes deploy/orders-api -n orders
 
-# Xem clusters/endpoints để đối chiếu destination và locality.
+# Inspect clusters/endpoints to verify destinations and locality.
 istioctl proxy-config clusters deploy/orders-api -n orders
 istioctl proxy-config endpoints deploy/orders-api -n orders
 ```
 
-Lệnh **istioctl proxy-config** có thể yêu cầu tham số Pod thay vì workload theo phiên bản/cách dùng. Nếu command không chấp nhận tên deployment, chọn **tên Pod cụ thể** theo hướng dẫn của công cụ; không suy ra route không tồn tại chỉ vì cú pháp CLI bị lỗi.
+`istioctl proxy-config` may require a specific Pod name rather than a Deployment depending on version/usage. If a command rejects a Deployment name, pick an **exact Pod name** per tool guidance; never assume a route does not exist merely because of a CLI syntax error.
 
-### 36.3. Kiểm tra ứng dụng đích trong lab
+### 36.3. Testing destination apps in the lab
 
 ```bash
-# Request đọc trạng thái từ endpoint lab đã được phê duyệt.
+# Status read request against an approved lab endpoint.
 curl -I -v https://inventory.lab.example/health
 
-# Kiểm tra TLS server identity với hostname/SNI được phê duyệt.
+# Verify TLS server identity with approved hostname/SNI.
 openssl s_client \
   -connect inventory.lab.example:443 \
   -servername inventory.lab.example \
@@ -1090,282 +1090,282 @@ openssl s_client \
   -verify_return_error
 ```
 
-- **curl -I** gửi HEAD; endpoint không hỗ trợ HEAD có thể trả 405.
-- Cần trusted CA bundle phù hợp với private PKI để verify đầy đủ.
-- Không bật **insecure TLS verification** để làm cho phép thử “pass”.
-- Không gửi real payment POST hoặc cố gây outage để đo retries.
+- `curl -I` sends `HEAD`; endpoints disallowing `HEAD` may return `405`.
+- Supply an appropriate trusted CA bundle for private PKIs to validate fully.
+- Never enable **insecure TLS verification** just to make tests "pass."
+- Never send real payment POSTs or intentionally trigger outages to count retries.
 
-## 37. Runbook khi retry storm hoặc lỗi phục hồi
+## 37. Runbook for Retry Storms or Recovery Failures
 
-### Bước 1 — Xác định bản chất
+### Step 1 — Identify the nature of the failure
 
-- User-facing error rate/latency tăng hay chỉ backend attempts tăng?
-- Có deployment, route policy, gateway version hoặc certificate rotation vừa thay?
-- Lỗi ở **một destination, subset, zone, tenant hay toàn mesh**?
-- Backend đang **overload**, còn capacity, hay bị TLS/AuthZ deny?
-- Có duplicate side effects cần xử lý sự cố nghiệp vụ không?
+- Did user-facing error rates/latency spike, or only backend attempt counts?
+- Did a deployment, route policy, gateway version, or certificate rotation just occur?
+- Is the failure confined to **one destination, subset, zone, tenant, or mesh-wide**?
+- Is the backend **overloaded**, still within capacity, or rejecting via TLS/AuthZ?
+- Are there duplicate side effects requiring business incident handling?
 
-### Bước 2 — Giữ bằng chứng
+### Step 2 — Preserve evidence
 
-Thu thập **logical request IDs, traces per attempt, proxy response flags, mTLS peer identities, retry reason, route version, circuit/connection limits, endpoint health, application commit status và timestamps**.
+Collect **logical request IDs, per-attempt traces, proxy response flags, mTLS peer identities, retry reasons, route versions, circuit/connection limits, endpoint health, application commit status, and timestamps**.
 
-Không sao chép tokens, private keys hay full sensitive bodies vào ticket.
+Never copy tokens, private keys, or full sensitive payloads into tickets.
 
-### Bước 3 — Giảm khuếch đại tải
+### Step 3 — Curb load amplification
 
-Khi được phê duyệt theo incident runbook:
+When approved under the incident runbook:
 
-1. **Giảm hoặc tắt retries gây khuếch đại**, ưu tiên giữ nguyên mTLS/AuthZ.
-2. Kiểm soát upstream concurrency/queue và request rate.
-3. Chặn caller/tenant gây traffic bất thường nếu policy và impact cho phép.
-4. Sửa dependency lỗi thực sự, không chỉ retry để giấu 503.
-5. Kiểm tra circuit breaker/outlier behavior và năng lực endpoints còn lại.
-6. Giữ **deadline hữu hạn**; không bỏ timeout hoàn toàn.
-7. Không chuyển traffic tới insecure/different-tenant endpoint để “phục hồi”.
+1. **Reduce or disable amplifying retries**, keeping mTLS/AuthZ intact.
+2. Bound upstream concurrency/queues and request rates.
+3. Throttle anomalous callers/tenants if policy and impact allow.
+4. Fix the actual failing dependency instead of hiding 503s with retries.
+5. Inspect circuit breaker/outlier behavior and remaining endpoint capacity.
+6. Retain **finite deadlines**; never remove timeouts entirely.
+7. Never divert traffic to insecure or cross-tenant endpoints to "recover."
 
-### Bước 4 — Xử lý side effects
+### Step 4 — Handle side effects
 
-Nếu request thanh toán/ghi dữ liệu có nguy cơ chạy lặp:
+If payment/write requests may have run multiple times:
 
-- Tạm dừng những **automatic retries không có idempotency contract**.
-- Kiểm tra **transaction journal và deduplication store**.
-- Phân biệt double request, double charge, double event và duplicate response.
-- Xác định phương án **reconciliation/compensation** theo nghiệp vụ, không tự phát gửi lại hoặc rollback tài chính.
-- Thông báo incident owner và giữ audit trail.
+- Pause **automatic retries lacking idempotency contracts**.
+- Inspect **transaction journals and deduplication stores**.
+- Distinguish duplicate requests, double charges, duplicate events, and duplicate responses.
+- Execute business-approved **reconciliation/compensation**, never ad-hoc re-sending or manual financial rollbacks.
+- Notify incident owners and preserve audit trails.
 
-### Bước 5 — Khôi phục có kiểm soát
+### Step 5 — Controlled recovery
 
-- Test route/mTLS/AuthZ với caller hợp lệ và caller phải bị deny.
-- Xác minh original rate, attempt rate, p95/p99 latency, 5xx/429, backend CPU/DB connections.
-- Test canary hoặc workload subset trước khi rollout toàn bộ.
-- Xác minh idempotency/deduplication với request trùng trong lab.
-- Ghi policy/incident timeline, thresholds, owner, rollback và follow-up actions.
+- Test routes/mTLS/AuthZ with both valid callers and callers expected to be denied.
+- Verify original request rate, attempt rate, p95/p99 latency, 5xx/429s, backend CPU, and DB connections.
+- Test on a canary or workload subset before broad rollout.
+- Verify idempotency/deduplication using duplicate requests in the lab.
+- Record policy/incident timeline, thresholds, owners, rollback steps, and follow-up actions.
 
-## 38. Tám tình huống thực tế
+## 38. Eight Real-World Scenarios
 
-### 38.1. Case A — Retry GET giúp vượt lỗi connect transient
+### 38.1. Case A — Retrying GET overcomes a transient connect failure
 
-**Bối cảnh:** một inventory-api replica restart; request GET bị connect failure trước khi upstream nhận request. Mesh có policy retry giới hạn vào endpoint khác.
+**Context:** an `inventory-api` replica restarts; a GET encounters a connect failure before the upstream receives the request. Mesh policy allows bounded retries onto another endpoint.
 
-**Phân tích:** thao tác đọc có contract an toàn, còn budget/deadline, endpoint khác cùng trust domain/tenant.
+**Analysis:** read operation has a safe contract, budget/deadline remain, and the alternate endpoint shares trust domain/tenant.
 
-**Kết quả mong đợi:** người dùng nhận response hợp lệ, metrics ghi **original operation=1, upstream attempts=2**, không có side effect ngoài ý định. Theo dõi lỗi replica thật và không coi retry success là đã sửa gốc.
+**Expected result:** user receives a valid response; metrics record **`original operation=1`, `upstream attempts=2`** with zero unintended side effects. Investigate why the replica failed instead of treating retry success as a root fix.
 
-### 38.2. Case B — POST thanh toán bị charge hai lần
+### 38.2. Case B — Payment POST double-charges
 
-**Bối cảnh:** payments-api commit giao dịch rồi timeout lúc trả response; proxy retry POST vì một policy toàn namespace.
+**Context:** `payments-api` commits a transaction then times out returning the response; a namespace-wide policy causes the proxy to retry the POST.
 
-**Nguyên nhân:** không có idempotency key/deduplication hoặc route matcher quá rộng.
+**Cause:** missing idempotency key/deduplication or overly broad route matcher.
 
-**Khắc phục:** ngừng auto-retry POST không idempotent, tách route theo method/operation; triển khai **idempotency transaction-safe** và reconciliation. Không đánh đồng HTTP 504 với “request chưa xử lý”.
+**Remediation:** stop auto-retrying non-idempotent POSTs, split routes by method/operation; implement **transaction-safe idempotency** and reconciliation. Never equate HTTP 504 with "unprocessed request."
 
-### 38.3. Case C — 503 làm retry storm giữa ba tầng
+### 38.3. Case C — 503 triggers a three-tier retry storm
 
-**Bối cảnh:** gateway retry 2 lần, orders-api retry 2 lần, inventory client retry 2 lần; inventory bị quá tải và response latency tăng.
+**Context:** gateway retries 2 times, `orders-api` retries 2 times, `inventory` client retries 2 times; `inventory` overloads and latency climbs.
 
-**Nguyên nhân:** retry ownership không rõ, tổng attempts khuếch đại.
+**Cause:** unclear retry ownership, amplified total attempts.
 
-**Khắc phục:** chọn một tầng owner, global budget, backoff/jitter, concurrency limits, overload shedding, dashboard original-vs-attempt rate. Kiểm tra không mở catch-all fallback chỉ vì muốn giảm lỗi.
+**Remediation:** pick one owning layer, global budgets, backoff/jitter, concurrency caps, load shedding, and original-vs-attempt dashboards. Ensure no catch-all fallback bypasses controls just to lower errors.
 
-### 38.4. Case D — mTLS lỗi nhưng proxy liên tục retry
+### 38.4. Case D — Proxies keep retrying mTLS failures
 
-**Bối cảnh:** inventory-api vừa rotate certificate và một số callers gặp **unknown_ca**; retry policy áp rộng khiến nhiều TLS handshakes thất bại.
+**Context:** `inventory-api` rotates its certificate and some callers hit **`unknown_ca`**; a broad retry policy triggers floods of failing TLS handshakes.
 
-**Nguyên nhân:** trust bundle/issuer propagation sai, retry không chữa credential mismatch.
+**Cause:** trust bundle/issuer propagation mismatch; retries cannot fix credential mismatches.
 
-**Khắc phục:** phục hồi **CA/trust bundle, certificate SAN và identity**; không bỏ TLS verification và không đổi sang plaintext. Exclude mTLS failures khỏi retry predicates theo cơ chế phù hợp.
+**Remediation:** restore **CA/trust bundles, certificate SANs, and identities**; never drop TLS verification or switch to plaintext. Exclude mTLS errors from retry predicates where supported.
 
-### 38.5. Case E — Canary 5% che lỗi bởi retries
+### 38.5. Case E — Retries mask a 5% canary's failures
 
-**Bối cảnh:** canary trả nhiều 503; mesh thử lại về stable, final response 200. Dashboard chỉ nhìn end-user 200 nên đánh giá canary đạt chất lượng.
+**Context:** canary emits frequent 503s; the mesh retries onto stable and returns 200. Dashboards showing only end-user 200s pass the canary.
 
-**Nguyên nhân:** thiếu **attempt-level/subset telemetry**.
+**Cause:** lacking **attempt-level/subset telemetry**.
 
-**Khắc phục:** theo dõi lỗi và attempts theo subset, quy định criteria rollback, tránh cho retry làm sai kết luận release.
+**Remediation:** track errors and attempts per subset, define rollback criteria, and prevent retries from masking release regressions.
 
-### 38.6. Case F — Partner trả 429 nhưng egress retry liên tục
+### 38.6. Case F — Partner returns 429 yet egress keeps retrying
 
-**Bối cảnh:** external partner giới hạn request/s, gateway retry ngay 429 theo chính sách broad 5xx/429.
+**Context:** an external partner enforces req/s caps, and the gateway immediately retries 429s under a broad 5xx/429 policy.
 
-**Phân tích:** retry lặp tạo thêm quota pressure và có thể bị chặn lâu hơn.
+**Analysis:** repeated retries deepen quota exhaustion and risk longer blocks.
 
-**Khắc phục:** thực hiện client-side quota, tôn trọng Retry-After có giới hạn, rate/fairness/retry budget và dừng khi deadline không còn. Không gửi token sang endpoint thay thế ngoài hợp đồng.
+**Remediation:** enforce client-side quotas, bounded `Retry-After`, rate/fairness/retry budgets, and stop when deadlines expire. Never forward tokens to unauthorized alternate endpoints.
 
-### 38.7. Case G — Failover sang region không được phép
+### 38.7. Case G — Failover into an unauthorized region
 
-**Bối cảnh:** region chính quá tải; destination failover vào DR region có database chưa đồng bộ idempotency hoặc không được xử lý dữ liệu tenant đó.
+**Context:** primary region overloads; destinations fail over to a DR region whose database lacks synced idempotency state or cannot legally process that tenant's data.
 
-**Rủi ro:** duplicate transaction, data residency và authorization violation.
+**Risks:** duplicate transactions, data residency breaches, and authorization violations.
 
-**Khắc phục:** ràng buộc allowed locality/trust domains/tenant data policy; test DR với **idempotency store consistency, cert trust và IAM** trước khi bật.
+**Remediation:** constrain allowed localities/trust domains/tenant data policies; test DR for **idempotency store consistency, cert trust, and IAM** before enabling.
 
-### 38.8. Case H — gRPC stream bị cắt sau timeout rollout
+### 38.8. Case H — Timeout rollout severs gRPC streams
 
-**Bối cảnh:** nhóm triển khai một HTTP route timeout chung cho cả unary và streaming RPC, làm gRPC stream dài bị đóng; clients reconnect đồng loạt.
+**Context:** a team applies one HTTP route timeout across both unary and streaming RPCs, cutting long-lived gRPC streams and triggering mass simultaneous client reconnects.
 
-**Nguyên nhân:** không tách semantics long-lived streams và per-request deadlines.
+**Cause:** failing to separate long-lived stream semantics from per-request deadlines.
 
-**Khắc phục:** route-specific timeout/stream handling, reconnect budget có jitter, resume tokens/checkpoint; test connection draining và tránh nhân messages khi replay.
+**Remediation:** route-specific timeout/stream handling, jittered reconnect budgets, resume tokens/checkpoints; test connection draining and avoid message duplication on replay.
 
-## 39. Ma trận kiểm thử traffic policy và retry an toàn
+## 39. Traffic Policy and Safe Retry Testing Matrix
 
-| ID | Điều kiện thử ở lab/phạm vi được phép | Kết quả mong đợi |
+| ID | Lab/authorized test condition | Expected result |
 | --- | --- | --- |
-| **T01** | Một GET inventory bình thường | Một logical request, một upstream attempt |
-| **T02** | Connect failure trước khi upstream nhận GET | Retry có giới hạn, result/trace đúng |
-| **T03** | GET liên tục bị connection failures | Dừng ở max attempts/budget, không loop vô hạn |
-| **T04** | Overall deadline rất ngắn so với per-try timeout | Không khởi tạo attempt vượt remaining deadline |
-| **T05** | Per-try timeout xảy ra | Retry chỉ khi business semantics và budget cho phép |
-| **T06** | Upstream trả 401 | Không retry cùng token; AuthN logs rõ |
-| **T07** | Upstream trả 403 | Không retry/fallback qua endpoint thiếu AuthZ |
-| **T08** | Upstream certificate sai CA/SAN | TLS reject, không bỏ verification |
-| **T09** | Client không đúng mTLS principal | Mesh policy deny, retry không thay identity |
-| **T10** | POST charge không có idempotency contract | Không bật mesh automatic retry |
-| **T11** | POST charge có idempotency key trùng | Backend chỉ thực hiện side effect một lần |
-| **T12** | Key trùng nhưng body khác | Backend từ chối theo contract |
-| **T13** | Hai concurrent requests cùng idempotency key | Transaction-safe deduplication |
-| **T14** | Backend đã commit rồi response bị mất | Caller có cơ chế truy trạng thái/replay an toàn |
-| **T15** | Gateway và application cùng retry trong lab | Phát hiện và giới hạn amplification |
-| **T16** | Hàng loạt clients nhận 503 đồng thời | Jitter/budget tránh synchronized retry storm |
-| **T17** | Backend trả 429 với Retry-After phù hợp | Giảm tốc, không vượt budget/deadline |
-| **T18** | Backend overload và circuit limits chạm | Load shedding thay vì tăng retries |
-| **T19** | Outlier endpoint lỗi liên tiếp | Eject theo policy nhưng giữ năng lực còn lại |
-| **T20** | Toàn bộ endpoints cùng lỗi | Không failover sang insecure/unapproved destination |
-| **T21** | Request qua canary stable split | Phân biệt logical ratio và attempt distribution |
-| **T22** | Canary 5xx cao nhưng final 200 sau retry | Canary attempt-level errors vẫn được cảnh báo |
-| **T23** | Retried request chuyển sang zone khác | Tenant, data residency và mTLS đều hợp lệ |
-| **T24** | Cross-region DR route thiếu idempotency state | Block/guardrail hoặc an toàn theo contract |
-| **T25** | Client token có audience chỉ cho service A | Không forward token sang service B khi fallback |
-| **T26** | Gateway egress policy, Pod thử direct outbound | Không bypass được theo network restrictions |
-| **T27** | Kubernetes NetworkPolicy deny destination | Mesh retry không vượt được L3/L4 deny |
-| **T28** | gRPC UNAVAILABLE với unary read-only RPC | Retry bounded khi còn deadline |
-| **T29** | gRPC DEADLINE_EXCEEDED sau potential commit | Không blind retry non-idempotent RPC |
-| **T30** | Streaming RPC bị ngắt giữa dữ liệu | Resume/dedup thay vì vô điều kiện replay stream |
-| **T31** | WebSocket idle/connection draining | Reconnect có budget/jitter, không duplicate events |
-| **T32** | Connection pool overflow | Proxy trả đúng lỗi, không giữ queue vô hạn |
-| **T33** | Một zone giảm capacity | Locality/failover metrics, SLO và trust đúng |
-| **T34** | CNI/mesh sidecar bị bypass theo topology test | Đường không được kiểm soát bị phát hiện/chặn |
-| **T35** | Certificate rotation của mesh | Retry/AuthZ/requests không lỗi ngoài SLO |
-| **T36** | Mesh control plane unavailable tạm thời | Policy/cache/renewal theo thiết kế, không fail-open trái ý |
-| **T37** | Policy được apply nhưng proxy config chưa nhận | Detection và reconcile data plane |
-| **T38** | Tracing một request có 3 upstream attempts | Correlate cùng logical operation + attempt count |
-| **T39** | Request bị rate limited theo tenant | Tenant khác không bị chiếm retry capacity |
-| **T40** | Rollback retry policy lỗi | Phục hồi đường hợp lệ mà vẫn giữ mTLS/AuthZ |
+| **T01** | Normal `inventory` GET | One logical request, one upstream attempt |
+| **T02** | Connect failure prior to upstream receiving GET | Bounded retry succeeds, accurate trace |
+| **T03** | Continuous connection failures on GET | Stops at max attempts/budget, no infinite loop |
+| **T04** | Overall deadline shorter than per-try timeout | Never initiates attempts exceeding remaining deadline |
+| **T05** | Per-try timeout occurs | Retries only if business semantics and budget permit |
+| **T06** | Upstream returns 401 | Never retries same token; clear AuthN logs |
+| **T07** | Upstream returns 403 | Never retries or falls back to an un-authorized endpoint |
+| **T08** | Upstream cert has wrong CA/SAN | TLS rejects without dropping verification |
+| **T09** | Client lacks allowed mTLS principal | Mesh denies; retries do not change identity |
+| **T10** | Charge POST lacks idempotency contract | Mesh automatic retry stays disabled |
+| **T11** | Charge POST with duplicate idempotency key | Backend executes side effect only once |
+| **T12** | Duplicate key with altered body | Backend rejects per contract |
+| **T13** | Two concurrent requests sharing idempotency key | Transaction-safe deduplication |
+| **T14** | Backend commits then loses response | Caller safely queries status or replays |
+| **T15** | Gateway and app both retry in lab | Amplification detected and capped |
+| **T16** | Mass clients receive 503 simultaneously | Jitter/budget prevents synchronized retry storm |
+| **T17** | Backend returns 429 with reasonable `Retry-After` | Backs off within budget/deadline |
+| **T18** | Backend overload hits circuit limits | Sheds load instead of inflating retries |
+| **T19** | Outlier endpoint fails repeatedly | Ejected per policy while preserving remaining capacity |
+| **T20** | All endpoints fail | Never fails over to insecure/unapproved target |
+| **T21** | Requests hit canary/stable split | Distinguishes logical ratio from attempt distribution |
+| **T22** | Canary 5xx high yet post-retry final 200 | Canary attempt-level errors still trigger alerts |
+| **T23** | Retried request hits another zone | Tenant, data residency, and mTLS remain valid |
+| **T24** | Cross-region DR lacks idempotency state | Blocked/guarded or safe per contract |
+| **T25** | Client token scoped only to service A | Never forwarded to service B on fallback |
+| **T26** | Gateway egress policy while Pod tries direct outbound | Blocked by network restrictions |
+| **T27** | Kubernetes NetworkPolicy denies destination | Mesh retries cannot bypass L3/L4 deny |
+| **T28** | gRPC `UNAVAILABLE` on unary read-only RPC | Bounded retry while deadline holds |
+| **T29** | gRPC `DEADLINE_EXCEEDED` after potential commit | Never blindly retries non-idempotent RPC |
+| **T30** | Streaming RPC drops mid-stream | Resumes/dedups rather than blindly replaying stream |
+| **T31** | WebSocket idle/connection draining | Reconnects with budget/jitter, zero duplicate events |
+| **T32** | Connection pool overflow | Proxy returns clean error without unbounded queues |
+| **T33** | One zone loses capacity | Locality/failover metrics, SLOs, and trust hold |
+| **T34** | Topology test bypassing CNI/mesh sidecar | Uncontrolled path detected/blocked |
+| **T35** | Mesh certificate rotation | Retries/AuthZ/requests stay within SLO |
+| **T36** | Temporary mesh control plane outage | Policy/cache/renewal behaves as designed, never fails open |
+| **T37** | Policy applied yet proxy missed config | Detected and reconciled at data plane |
+| **T38** | Trace request with 3 upstream attempts | Correlates one logical operation + attempt count |
+| **T39** | One tenant hits rate limit | Other tenants' retry capacity remains intact |
+| **T40** | Rollback faulty retry policy | Restores valid paths while retaining mTLS/AuthZ |
 
-**Thử nghiệm lỗi và tải cần được phê duyệt**, giới hạn phạm vi/cường độ, có rollback. Không dùng API đối tác thật để tạo retry storm, không gửi giao dịch tài chính thật lặp lại để chứng minh idempotency.
+**Fault and load tests require approval**, bounded scope/intensity, and rollbacks. Never generate retry storms against real partner APIs or send repeated real financial transactions to test idempotency.
 
-## 40. Quy trình triển khai traffic policy an toàn
+## 40. Safe Traffic Policy Deployment Process
 
-### 40.1. Thu thập dữ liệu trước khi đặt ngưỡng
+### 40.1. Gather data before setting thresholds
 
-1. Lập sơ đồ dependency và trust boundary.
-2. Ghi SLO/deadline của **logical operation** ở cấp người dùng.
-3. Xác định HTTP methods/gRPC calls nào thật sự idempotent.
-4. Kiểm kê **mọi tầng đang retry**: SDK, ingress, mesh, service, DB, queue.
-5. Đo baseline latency p50/p95/p99, error classes, request concurrency, resource utilization.
-6. Định nghĩa **rate limits, quotas, retry budget và failure policy**.
-7. Kiểm tra mTLS/workload identity/AuthZ và allowed failover localities.
-8. Ghi rõ owner từng route/policy và điều kiện rollback.
+1. Map source–destination dependency graphs and trust boundaries.
+2. Document user-level **logical operation** SLOs/deadlines.
+3. Determine which HTTP methods/gRPC calls are truly idempotent.
+4. Inventory **every layer that retries**: SDKs, ingress, mesh, services, DBs, queues.
+5. Measure baseline p50/p95/p99 latency, error classes, concurrency, and resource usage.
+6. Define **rate limits, quotas, retry budgets, and failure policies**.
+7. Check mTLS/workload identity/AuthZ and permitted failover localities.
+8. Assign an owner and rollback criteria for every route/policy.
 
-### 40.2. Thiết kế policy theo loại API
+### 40.2. Tailor policy per API class
 
-- **Read-only short HTTP:** có thể bounded retry cho transient transport errors.
-- **Write with idempotency:** chỉ retry theo contract và có transaction-safe server-side key.
-- **Non-idempotent write:** ưu tiên **no automatic retry** ở proxy; ứng dụng xử lý kết quả bất định.
-- **Streaming:** dùng reconnect/resume protocol thay vì generic HTTP retry.
-- **External partner:** theo quota/deadline, credentials, public egress IP và Retry-After contract.
-- **Critical low-latency APIs:** ít attempts, deadline chặt, ưu tiên fail fast hoặc fallback an toàn.
-- **Batch/queue consumer:** retry thuộc workflow queue với backoff, dead-letter và dedup, không mở retry vô hạn ở mesh.
+- **Short read-only HTTP:** bounded retries for transient transport errors.
+- **Idempotent writes:** retry only per contract with transaction-safe server-side keys.
+- **Non-idempotent writes:** prefer **no automatic proxy retry**; let the app handle uncertain outcomes.
+- **Streaming:** use reconnect/resume protocols instead of generic HTTP retries.
+- **External partners:** align with quotas/deadlines, credentials, public egress IPs, and `Retry-After` contracts.
+- **Critical low-latency APIs:** minimal attempts, tight deadlines, prefer failing fast or safe fallbacks.
+- **Batch/queue consumers:** handle retries in queue workflows with backoff, dead-lettering, and dedup, not infinite mesh retries.
 
-### 40.3. Deploy an toàn
+### 40.3. Safe deployment
 
-1. Chạy staging **positive/negative tests**.
-2. Kiểm tra mesh data-plane config đã nhận, route match đúng và không có bypass.
-3. Canary một subset/namespace/route.
-4. Theo dõi **original requests so với upstream attempts**, latency và errors.
-5. Đánh giá circuit breaker/outlier ejection cùng capacity.
-6. Đo mTLS/AuthZ deny, certificate rotation và failover.
-7. Rollout theo approval; không đẩy policy retry rộng tới mọi service.
-8. Lưu policy version, dashboards, alert thresholds, owner và runbook.
+1. Run staging **positive/negative tests**.
+2. Verify mesh data-plane proxies received configs, routes match, and no bypass exists.
+3. Canary a subset/namespace/route.
+4. Monitor **original requests vs. upstream attempts**, latency, and errors.
+5. Tune circuit breakers/outlier ejection alongside capacity.
+6. Verify mTLS/AuthZ denies, certificate rotation, and failover.
+7. Roll out per approval; never push broad retry policies across all services.
+8. Record policy versions, dashboards, alert thresholds, owners, and runbooks.
 
-## 41. Những hiểu lầm phổ biến
+## 41. Common Misconceptions
 
-| Hiểu lầm | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Accurate understanding |
 | --- | --- | --- |
-| “Retry luôn tăng độ tin cậy” | Có thể nhân tải và side effects | Retry có điều kiện và budget |
-| “HTTP 500 nghĩa server chưa commit” | Có thể commit rồi lỗi response | Xác minh operation state/idempotency |
-| “Timeout nghĩa request bị rollback” | Server có thể tiếp tục xử lý | Deadline/cancellation không là undo |
-| “POST không bao giờ retry được” | Có thể nếu API có contract idempotency | Server-side dedup có tính nhất quán |
-| “PUT luôn an toàn để retry vô hạn” | Concurrency/quota và SLO vẫn bị ảnh hưởng | Idempotency + deadline/budget |
-| “GET luôn rẻ” | Một GET có thể truy vấn rất nặng | Rate/latency/capacity limits |
-| “Ba retries ở mỗi tầng nghĩa ba requests” | Nhiều tầng có thể nhân attempts | Retry ownership toàn chuỗi |
-| “Tăng timeout sẽ sửa backend chậm” | Chỉ tăng queueing và hold resources | Đo bottleneck và deadline |
-| “Cứ retry 503 ngay sẽ hồi phục” | Backend quá tải có thể sập hơn | Backoff/jitter/load shedding |
-| “Retry-After là quyền thử lại vô hạn” | Có quota/deadline/idempotency | Giới hạn ngữ cảnh |
-| “Circuit breaker luôn có ba trạng thái” | Product implementation có resource limits khác | Xác minh semantics sản phẩm |
-| “Outlier detection luôn cải thiện HA” | Có thể eject hết capacity | Đặt threshold và test |
-| “Traffic split 5% nghĩa 5% mọi attempts” | Retries/mirroring làm lệch attempt counts | Theo dõi logical/attempt metrics |
-| “mTLS giúp retry payment an toàn” | mTLS xác thực/kênh, không chống double charge | Idempotency/transaction state |
-| “403 có thể retry sang endpoint khác” | Là policy denial, không lỗi transient | Sửa AuthZ/identity |
-| “Mesh tự động bảo vệ mọi cổng” | Có bypass/hostNetwork/egress ngoài mesh | Kiểm thử dataplane và network firewall |
-| “Sidecar policy luôn còn hiệu lực khi sang ambient” | Điểm thực thi L7 có thể thay đổi | Xác nhận waypoint/gateway policy |
-| “ServiceAccount label là proof of identity” | Label có thể bị sửa bởi principal có quyền | mTLS/workload identity attestation |
-| “Một JWT dùng được cho mọi downstream” | Audience/issuer/tenant khác | Per-resource tokens và authz |
-| “Retry có thể chuyển request sang DR bất kỳ” | Data residency và trust boundary | Failover allowlist |
-| “Hedging không tạo thêm tải” | Requests chạy song song | Cân nhắc capacity và business semantics |
-| “Streaming tự hồi phục nếu proxy retry” | Stream state/offset không được bảo toàn | Reconnect + resume/dedup |
-| “Chỉ HTTP 200 là đủ theo dõi canary” | 5xx có thể bị retry che | Attempt-level metrics |
-| “Có VirtualService nghĩa route đã áp” | Data plane có thể không nhận hoặc match | Proxy config và flow tests |
-| “Một retry policy chung cho mọi HTTP route là tiện và an toàn” | Methods và business semantics khác | Route-specific policies |
-| “Gặp outage thì tắt mTLS” | Mất identity/trust, mở đường lạm dụng | Sửa CA/policy/route đúng lớp |
-| “Mở NetworkPolicy all egress để retries hoạt động” | Bỏ phân đoạn và tăng blast radius | Allow dependencies tối thiểu |
-| “Rate limit 429 là dấu hiệu phải retry ngay” | Server đang báo giảm tải | Backoff/Retry-After/budget |
-| “Trace ID là idempotency key” | Tracing khác transaction dedup | Tách hai khái niệm |
-| “Số retry thành công cao là tốt” | Có thể che backend suy yếu | Đo failure cause, attempt amplification |
+| "Retries always increase reliability" | Can multiply load and side effects | Retry conditionally within budgets |
+| "HTTP 500 means the server did not commit" | May have committed before response failed | Check operation state/idempotency |
+| "Timeout means the request rolled back" | Server may continue processing | Deadlines/cancellations are not undo |
+| "POST can never be retried" | Possible if API holds an idempotency contract | Consistent server-side deduplication |
+| "PUT is always safe to retry infinitely" | Concurrency/quotas and SLOs still suffer | Idempotency + deadlines/budgets |
+| "GET is always cheap" | A GET may run heavy queries | Rate/latency/capacity limits |
+| "Three retries per tier equals three requests" | Multiple tiers multiply attempts | End-to-end retry ownership |
+| "Increasing timeouts fixes slow backends" | Only lengthens queues and holds resources | Fix bottlenecks and enforce deadlines |
+| "Retrying 503s immediately helps recovery" | Overloaded backends collapse further | Backoff/jitter/load shedding |
+| "`Retry-After` grants unlimited retries" | Quotas/deadlines/idempotency still apply | Contextual bounds |
+| "Circuit breakers always have three states" | Implementations vary (e.g., resource limits) | Verify product semantics |
+| "Outlier detection always improves HA" | Can eject entire pool capacity | Tune thresholds and test |
+| "5% traffic split means 5% of all attempts" | Retries/mirroring skew attempt counts | Track logical vs. attempt metrics |
+| "mTLS makes payment retries safe" | mTLS protects channels/identities, not double charges | Idempotency/transaction state |
+| "403 can be retried on another endpoint" | It is a policy denial, not transient | Fix AuthZ/identity |
+| "Meshes automatically protect all ports" | Bypasses/`hostNetwork`/out-of-mesh egress exist | Test dataplanes and firewalls |
+| "Sidecar policies stay active in ambient mode" | L7 enforcement points move | Verify waypoint/gateway policies |
+| "ServiceAccount labels prove identity" | Labels can be altered by privileged actors | mTLS/workload identity attestation |
+| "One JWT works for every downstream" | Audiences/issuers/tenants differ | Per-resource tokens and authZ |
+| "Retries can jump to any DR region" | Data residency and trust boundaries matter | Failover allowlists |
+| "Hedging adds zero extra load" | Parallel requests consume capacity | Evaluate capacity and semantics |
+| "Streaming recovers if proxies retry" | Stream state/offsets are lost | Reconnect + resume/dedup |
+| "HTTP 200 suffices to judge a canary" | Retries can hide 5xx errors | Attempt-level metrics |
+| "`VirtualService` existing means route applies" | Data planes may not sync or match | Proxy configs and flow tests |
+| "One shared retry policy for all HTTP routes is safe" | Methods and business semantics vary | Route-specific policies |
+| "During an outage, turn off mTLS" | Loses identity/trust and invites abuse | Fix CA/policy/route at exact layer |
+| "Open NetworkPolicy all-egress to fix retries" | Breaks segmentation and widens blast radius | Allow minimal dependencies |
+| "429 rate limit means retry immediately" | Server is signaling load reduction | Backoff/`Retry-After`/budgets |
+| "Trace ID is an idempotency key" | Tracing differs from transaction dedup | Keep both concepts distinct |
+| "High retry success counts are good" | Can mask degrading backends | Measure failure causes and amplification |
 
-## 42. Checklist trước khi đưa traffic policy vào production
+## 42. Pre-Production Traffic Policy Checklist
 
-- [ ] Có dependency graph nguồn–đích, route, service/tenant identity và owner.
-- [ ] Biết tất cả các tầng đang retry (SDK, ingress, mesh, app, DB, queue).
-- [ ] Có deadline của logical user operation; timeout/per-try timeout được lập ngân sách.
-- [ ] Có maximum attempts và global/per-service retry budget có giám sát.
-- [ ] Retry chỉ áp cho lỗi **đủ điều kiện**; không retry 401/403/TLS identity failures.
-- [ ] Phân loại HTTP methods và gRPC calls theo **ngữ nghĩa nghiệp vụ**.
-- [ ] POST/charge/write có idempotency contract nếu cần thử lại.
-- [ ] Idempotency key ràng buộc tenant/caller, body fingerprint và transaction state.
-- [ ] Có concurrency-safe dedup và TTL phù hợp qua failover.
-- [ ] Không bắt đầu attempts mới khi hết deadline.
-- [ ] Có backoff/jitter, tôn trọng Retry-After trong phạm vi budget.
-- [ ] Không retry vô hạn khi backend overload/circuit open.
-- [ ] Có connection/concurrency/pending request limits phù hợp SLO.
-- [ ] Outlier detection được test khi ít replicas hoặc lỗi toàn cluster.
-- [ ] Load balancing/locality/failover chỉ đến endpoints trong trust/data policy.
-- [ ] Retry không đẩy token/header sang sai audience/destination.
-- [ ] mTLS peer certificates và trust domain được verify, không plaintext fallback.
-- [ ] Mesh authorization và application resource-level AuthZ độc lập vẫn hoạt động.
-- [ ] NetworkPolicy/cloud firewall chặn đường bypass và egress không được phê duyệt.
-- [ ] Gateway/sidecar/ambient/waypoint thực sự áp policy ở đường request cần thiết.
-- [ ] Có DNS/Service discovery/endpoint health đủ bằng chứng trước khi failover.
-- [ ] Không mirror writes/transactions thật vào canary thiếu cô lập side effects.
-- [ ] Có route-specific policy cho streaming/WebSocket/SSE/gRPC.
-- [ ] Có owner cho external partner quota và egress IP/certificate.
-- [ ] Metrics tách **logical request** khỏi **upstream attempts**.
-- [ ] Theo dõi retry reasons, timeout, p95/p99 latency, circuit, outlier, rate limit.
-- [ ] Canary dashboards không giấu attempt-level errors bởi retries.
-- [ ] Logs có operation ID/attempt count/policy version/peer identity, không log credentials.
-- [ ] Có positive/negative tests cho transient network, 401/403, mTLS, expired cert và writes.
-- [ ] Có load/failure-injection tests được phê duyệt với giới hạn rõ ràng.
-- [ ] Có test canary/failover cross-zone, idempotency state và data residency.
-- [ ] Có runbook ngăn retry storm, xử lý duplicate transactions và khôi phục policy.
-- [ ] Có GitOps/IaC policy review, chủ sở hữu, môi trường, thời hạn exception.
-- [ ] Có rollback đã xác minh và không phụ thuộc vào tắt AuthZ/mTLS.
-- [ ] Đã đối chiếu CRD và retry semantics với đúng mesh/product version.
-- [ ] Mọi bài test chỉ chạy trên endpoints/tài sản được phép, không gây ảnh hưởng đối tác.
+- [ ] Source–destination dependency graph, routes, service/tenant identities, and owners exist.
+- [ ] All retrying layers are known (SDKs, ingress, mesh, apps, DBs, queues).
+- [ ] Logical user operation deadlines exist; timeouts and per-try timeouts are budgeted.
+- [ ] Maximum attempts and monitored global/per-service retry budgets are set.
+- [ ] Retries target **eligible** errors only; never retry 401/403/TLS identity failures.
+- [ ] HTTP methods and gRPC calls are classified by **business semantics**.
+- [ ] POST/charge/write operations have idempotency contracts if retried.
+- [ ] Idempotency keys bind tenant/caller, body fingerprint, and transaction state.
+- [ ] Concurrency-safe deduplication and failover-safe TTLs exist.
+- [ ] New attempts never start once deadlines expire.
+- [ ] Backoff/jitter are used and `Retry-After` is honored within budgets.
+- [ ] Infinite retries are disabled when backends overload or circuits open.
+- [ ] Connection/concurrency/pending-request limits align with SLOs.
+- [ ] Outlier detection is tested for small replica counts and cluster-wide failures.
+- [ ] Load balancing/locality/failover route only to endpoints inside trust/data policies.
+- [ ] Retries never leak tokens/headers to wrong audiences or destinations.
+- [ ] mTLS peer certificates and trust domains are verified without plaintext fallback.
+- [ ] Independent mesh authorization and application resource-level AuthZ stay active.
+- [ ] NetworkPolicy/cloud firewalls block bypasses and unapproved egress.
+- [ ] Gateways/sidecars/ambient/waypoints actually enforce policies on intended paths.
+- [ ] DNS/Service discovery/endpoint health evidence exists prior to failover.
+- [ ] Real writes/transactions are never mirrored to canaries lacking side-effect isolation.
+- [ ] Streaming/WebSocket/SSE/gRPC routes have dedicated policies.
+- [ ] Owners exist for external partner quotas and egress IPs/certificates.
+- [ ] Metrics separate **logical requests** from **upstream attempts**.
+- [ ] Retry reasons, timeouts, p95/p99 latency, circuits, outliers, and rate limits are tracked.
+- [ ] Canary dashboards never let retries hide attempt-level errors.
+- [ ] Logs capture operation IDs/attempt counts/policy versions/peer identities without credentials.
+- [ ] Positive/negative tests cover transient network faults, 401/403s, mTLS, expired certs, and writes.
+- [ ] Load/failure-injection tests are approved with clear bounds.
+- [ ] Cross-zone canary/failover, idempotency state, and data residency are tested.
+- [ ] Runbooks exist to stop retry storms, reconcile duplicate transactions, and restore policies.
+- [ ] GitOps/IaC reviews, owners, environments, and exception expiration dates exist.
+- [ ] Verified rollbacks exist without relying on disabling AuthZ/mTLS.
+- [ ] CRDs and retry semantics match your exact mesh/product version.
+- [ ] Tests execute strictly on authorized endpoints/assets without impacting partners.
 
-## 43. Tổng kết
+## 43. Summary
 
-**Traffic policy** trong service mesh quyết định cách lưu lượng được định tuyến, cân bằng, giới hạn thời gian, thử lại và xử lý khi dependency suy giảm. **Retry an toàn** không phải “lặp request cho đến khi thành công”, mà là lựa chọn **lỗi thật sự có thể phục hồi**, bảo đảm **ngữ nghĩa/idempotency**, giới hạn **thời gian, số attempts và tổng năng lực**, đồng thời tránh retry storm và double commit.
+**Traffic policies** in a service mesh govern how traffic is routed, balanced, time-bounded, retried, and handled during dependency degradation. **Safe retries** never mean "repeat until it works"—they target **genuinely recoverable errors**, enforce **business semantics/idempotency**, bound **time, attempt counts, and total capacity**, and prevent retry storms and double commits.
 
-**mTLS, NetworkPolicy và authorization** giải quyết các ranh giới tin cậy khác với retry. Một connection được mesh xác thực đúng vẫn có thể thực hiện **thao tác nghiệp vụ nguy hiểm khi bị lặp**, còn một retry sang endpoint khác phải giữ nguyên **trusted identity, audience, tenant, data residency và API permissions**. Với sự cố TLS/AuthZ, phải sửa đúng certificate/trust/policy thay vì retry vô hạn hoặc fallback insecure.
+**mTLS, NetworkPolicy, and authorization** address different trust boundaries from retries. A properly mesh-authenticated connection can still execute **dangerous business operations if repeated blindly**, and a retry onto an alternate endpoint must preserve **trusted identities, audiences, tenants, data residency, and API permissions**. On TLS/AuthZ failures, fix the exact certificate/trust/policy rather than retrying endlessly or falling back insecurely.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, traffic policy đạt yêu cầu khi được thiết kế cùng **TLS/PKI, phân đoạn mạng, cloud/Kubernetes routing, firewall, workload identity, egress controls, giám sát và threat modeling**. Tiêu chí thành công là **yêu cầu hợp lệ có khả năng phục hồi khi lỗi transient, backend không bị khuếch đại tải, giao dịch không bị lặp ngoài ý định, đường không có quyền luôn bị từ chối và mọi attempt đều có bằng chứng để điều tra**.
+In **SECURITY_NETWORK_SECURITY**, traffic policies succeed when engineered alongside **TLS/PKI, network segmentation, cloud/Kubernetes routing, firewalls, workload identities, egress controls, monitoring, and threat modeling**. The success standard is that **legitimate requests recover cleanly from transient faults, backends avoid amplified overload, transactions never duplicate unintentionally, unauthorized paths always fail closed, and every attempt leaves investigable evidence**.

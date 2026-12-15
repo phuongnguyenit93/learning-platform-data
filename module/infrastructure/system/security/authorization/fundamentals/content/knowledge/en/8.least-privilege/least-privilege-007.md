@@ -1,186 +1,186 @@
-# Least privilege cho database
+# Least privilege for databases
 
-Một API quản lý hóa đơn chỉ cần đọc hóa đơn của người dùng và đổi trạng thái của một số hóa đơn được duyệt. Nhưng ứng dụng lại kết nối database bằng tài khoản có thể đọc mọi bảng, xóa dữ liệu, tạo người dùng và thay đổi schema. Nếu API có lỗ hổng hoặc credential bị lộ, kẻ tấn công thừa hưởng những quyền quá rộng ấy.
+An invoice management API only needs to read a user's invoices and update the status of certain approved invoices. Yet the application connects to the database using an account that can read every table, delete data, create users, and alter schemas. If the API has a vulnerability or its credentials are leaked, an attacker inherits those overly broad privileges.
 
-**Least privilege (đặc quyền tối thiểu) cho database** là nguyên tắc cấp cho mỗi danh tính kết nối cơ sở dữ liệu **chỉ quyền cần thiết cho tác vụ đã xác định, trên đúng dữ liệu, trong đúng môi trường và khoảng thời gian phù hợp**. Phạm vi quyền bao gồm kết nối, schema, bảng, cột, hàng dữ liệu, function, sequence, view và các thao tác quản trị.
+**Least privilege for databases** is the principle of granting each database identity **only the privileges required for its defined task, on the right data, in the right environment, and for an appropriate duration**. Privilege scope covers connections, schemas, tables, columns, rows, functions, sequences, views, and administrative operations.
 
-Trong chương **Least privilege** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài này kết nối cách quản lý quyền SQL với nền tảng authorization theo **subject – action – resource – context**. Chúng ta sẽ phân quyền cho API, worker và migration; thực hành GRANT/REVOKE, Row-Level Security (RLS); và thiết kế kiểm toán, kiểm thử quyền trên dữ liệu đa tenant.
+Within the **Least privilege** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson connects SQL privilege management with the **subject – action – resource – context** authorization foundation. We will design privileges for APIs, workers, and migrations; practice GRANT/REVOKE and Row-Level Security (RLS); and design auditing and permission tests over multi-tenant data.
 
-> **Phạm vi ví dụ:** SQL sử dụng PostgreSQL. MySQL, SQL Server, Oracle và dịch vụ database quản lý có quy tắc role, đặc quyền và cơ chế lọc theo hàng riêng. Ví dụ cần được điều chỉnh và kiểm thử với nền tảng thực tế.
+> **Example scope:** SQL examples use PostgreSQL. MySQL, SQL Server, Oracle, and managed database services have their own role rules, privileges, and row-filtering mechanisms. Examples must be adapted and tested on your actual platform.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện database principal và phân biệt nó với principal của user/workload trong ứng dụng.
-2. Thiết kế role cho API đọc, API ghi, worker xuất dữ liệu, migration, backup và quản trị theo nhiệm vụ cụ thể.
-3. Cấp quyền đúng database, schema, table, column, function và sequence; phát hiện quyền rộng qua role membership, PUBLIC hoặc ownership.
-4. Giải thích rủi ro khi runtime dùng superuser, owner, role có BYPASSRLS hoặc credential của migration.
-5. Kết hợp quyền SQL với RLS, kiểm tra tenant và authorization cấp đối tượng phía server; hiểu giới hạn bảo mật của custom session setting.
-6. Triển khai kiểm soát credential, quyền tạm thời, audit và quy trình thay đổi quyền.
-7. Xây dựng các ca kiểm thử chứng minh hành động hợp lệ được cho phép, còn truy cập vượt quyền bị chặn và không gây tác dụng phụ.
+1. Identify a database principal and distinguish it from user/workload principals in the application.
+2. Design task-specific roles for read APIs, write APIs, export workers, migrations, backups, and administration.
+3. Grant exact privileges on databases, schemas, tables, columns, functions, and sequences; detect broad permissions inherited via role membership, PUBLIC, or ownership.
+4. Explain the risks of runtime connections using superuser, owner, BYPASSRLS roles, or migration credentials.
+5. Combine SQL privileges with RLS, tenant checks, and server-side object-level authorization; understand the security limitations of custom session settings.
+6. Implement credential controls, temporary privileges, auditing, and privilege change workflows.
+7. Build test cases proving legitimate actions are allowed while unauthorized access is blocked with no side effects.
 
-## 2. Vì sao database cần đặc quyền tối thiểu?
+## 2. Why do databases need least privilege?
 
-Một service có thể chịu lỗi lập trình, SQL injection hoặc bị xâm nhập. Database account của service xác định phần dữ liệu và thao tác mà kẻ tấn công có thể thực hiện khi vượt qua lớp ứng dụng.
+A service may suffer from coding bugs, SQL injection, or compromise. The service's database account defines what data and operations an attacker can reach once they bypass the application layer.
 
-| Tình huống | Credential quá rộng | Credential tối thiểu |
+| Scenario | Overly broad credential | Least-privilege credential |
 |---|---|---|
-| API đọc đơn hàng bị khai thác | Đọc được bảng nhân sự, khóa cấu hình hoặc mọi tenant | Chỉ có SELECT trên bảng/cột cần thiết, dữ liệu vẫn chịu ràng buộc tenant |
-| Worker xuất báo cáo bị lộ mật khẩu | Có thể sửa hoặc xóa dữ liệu nguồn | Chỉ đọc qua phạm vi được phép |
-| Lỗi code gọi DELETE | Xóa hàng loạt bản ghi | DB từ chối nếu role thiếu DELETE |
-| API bị thực thi SQL bất ngờ | Có thể ALTER/DROP bảng | Runtime role không có DDL |
-| Credential staging bị lộ | Có thể kết nối production nếu dùng chung | Môi trường và danh tính DB tách riêng |
-| Người vận hành cần xử lý sự cố | Dùng admin toàn quyền thường trực | Cấp quyền có thời hạn và audit theo tác vụ |
+| Order-reading API is exploited | Can read HR tables, config keys, or all tenants | Has only SELECT on required tables/columns; data remains tenant-constrained |
+| Report export worker password leaks | Can modify or delete source data | Read-only within the allowed scope |
+| Code bug calls DELETE | Mass-deletes records | DB rejects because role lacks DELETE |
+| API executes unexpected SQL | Can ALTER/DROP tables | Runtime role has no DDL privileges |
+| Staging credential leaks | Can connect to production if shared | Environments and DB identities are isolated |
+| Operator needs to handle an incident | Uses permanent full admin | Time-bound privileges audited per task |
 
-**Least privilege giảm bán kính ảnh hưởng**, nhưng không thay thế parameterized queries, kiểm tra input, kiểm soát truy cập ứng dụng, mã hóa kết nối và giám sát. Nếu role vẫn có SELECT trên mọi hóa đơn của tenant, kẻ có quyền chạy SQL tùy ý có thể khai thác chính phạm vi đã được cấp đó.
+**Least privilege reduces blast radius**, though it does not replace parameterized queries, input validation, application access control, encrypted connections, or monitoring. If a role still has SELECT on all tenant invoices, an attacker able to run arbitrary SQL can still exploit that granted scope.
 
-## 3. Hai loại principal: ứng dụng và database
+## 3. Two types of principals: application and database
 
-Trong ứng dụng web thông thường:
+In a typical web application:
 
-- **Application principal:** User U-17 hoặc workload invoice-export-worker đã được xác thực. Authorization ứng dụng xét quyền xem/sửa **Invoice I-500** theo tenant, owner, trạng thái, role và ngữ cảnh.
-- **Database principal:** Role như **billing_api_read** mà service sử dụng để kết nối PostgreSQL. Database kiểm tra role có quyền SQL trên **billing.invoices** không.
+- **Application principal:** Authenticated user U-17 or workload invoice-export-worker. Application authorization evaluates permission to view/edit **Invoice I-500** by tenant, owner, status, role, and context.
+- **Database principal:** A role such as **billing_api_read** used by the service to connect to PostgreSQL. The database checks whether that role has SQL privileges on **billing.invoices**.
 
-Một người dùng đăng nhập hợp lệ không mặc nhiên được xem mọi hóa đơn. Tương tự, service có quyền SELECT trên một bảng không có nghĩa được trả toàn bộ hàng và cột cho mọi user.
+A validly logged-in user is not implicitly allowed to view all invoices. Likewise, a service having SELECT on a table does not mean it may return every row and column to every user.
 
 ~~~mermaid
 flowchart TD
-    A["User hoặc workload gửi API request"] --> B["AuthN tại server"]
+    A["User or workload sends API request"] --> B["Server-side AuthN"]
     B --> C["AuthZ: subject, action, resource, context"]
-    C --> D{"Policy cho phép?"}
-    D -- "Không" --> E["Từ chối trước khi trả hoặc ghi dữ liệu"]
-    D -- "Có" --> F["Dùng database role tối thiểu"]
-    F --> G{"GRANT và RLS cho phép?"}
-    G -- "Không" --> H["Database từ chối"]
-    G -- "Có" --> I["Thực hiện query, lọc dữ liệu trả về"]
+    C --> D{"Policy permits?"}
+    D -- "No" --> E["Deny before returning or writing data"]
+    D -- "Yes" --> F["Use least-privilege database role"]
+    F --> G{"GRANT and RLS permit?"}
+    G -- "No" --> H["Database denies"]
+    G -- "Yes" --> I["Execute query, filter returned data"]
 ~~~
 
-**Role nghiệp vụ RBAC** như InvoiceApprover và **role PostgreSQL** như billing_api_write thuộc hai tầng khác nhau. Có thể ánh xạ có kiểm soát, nhưng không coi tên role giống nhau là bằng chứng cho cùng phạm vi quyền.
+**Business RBAC roles** such as InvoiceApprover and **PostgreSQL roles** such as billing_api_write belong to different layers. They can be mapped in a controlled way, but identical role names must never be treated as proof of identical permission scope.
 
-## 4. Lập ma trận quyền theo tác vụ
+## 4. Build a task-based privilege matrix
 
-Trước khi cấp quyền, hãy liệt kê mọi workload, query và đối tượng dữ liệu cần thiết.
+Before granting privileges, list every workload, query, and required data object.
 
-| Danh tính | Nhiệm vụ | Quyền DB mục tiêu | Quyền cần tránh |
+| Identity | Responsibility | Target DB privileges | Privileges to avoid |
 |---|---|---|---|
-| **billing_api_read** | Xem danh sách và chi tiết hóa đơn | CONNECT, USAGE schema, SELECT trên cột/view cần thiết | UPDATE, DELETE, DDL |
-| **billing_api_write** | Đổi trạng thái hóa đơn hợp lệ | SELECT cột phục vụ điều kiện; UPDATE(status) | UPDATE tenant_id, amount; DROP; TRUNCATE |
-| **billing_export_worker** | Xuất báo cáo đã được phê duyệt | SELECT theo job/tenant hoặc qua view/API chuyên biệt | Quyền sửa nguồn; toàn bộ dữ liệu ngoài scope |
-| **billing_migrator** | Thay đổi schema theo migration đã review | Quyền DDL cần thiết trong schema được sở hữu | Credential nằm trong web API |
-| **billing_backup** | Sao lưu theo kế hoạch | Quyền do phương thức backup yêu cầu | Quyền sửa/xóa không cần thiết |
-| **billing_analyst** | Truy vấn thống kê | SELECT qua view/aggregate đã kiểm soát | Đọc cột PII nếu không cần |
-| **billing_security_admin** | Cấp/thu hồi quyền DB | Quyền quản trị theo quy trình | Là tài khoản runtime dùng mỗi request |
+| **billing_api_read** | List and view invoice details | CONNECT, schema USAGE, SELECT on required columns/views | UPDATE, DELETE, DDL |
+| **billing_api_write** | Transition valid invoice statuses | SELECT on condition columns; UPDATE(status) | UPDATE tenant_id, amount; DROP; TRUNCATE |
+| **billing_export_worker** | Export approved reports | SELECT per job/tenant or via dedicated view/API | Source write permissions; out-of-scope data |
+| **billing_migrator** | Apply reviewed schema migrations | Required DDL within owned schemas | Credentials placed inside the web API |
+| **billing_backup** | Scheduled backups | Privileges required by the backup method | Unnecessary modify/delete privileges |
+| **billing_analyst** | Analytical queries | SELECT via controlled views/aggregates | Reading PII columns when unnecessary |
+| **billing_security_admin** | Grant/revoke DB privileges | Governed administrative privileges | Being used as the per-request runtime account |
 
-Một câu hỏi cho từng GRANT: **nếu không cấp quyền này, tác vụ cụ thể nào không chạy được?** Nếu không chỉ ra được, cần xem lại yêu cầu. Khi gặp lỗi permission, đừng vội GRANT ALL: xem SQL thật cần quyền bảng, cột, sequence hay function nào.
+Ask one question for every GRANT: **if this privilege is not granted, which specific task fails to run?** If you cannot name one, reconsider the request. When hitting a permission error, do not rush to `GRANT ALL`: check which specific table, column, sequence, or function privilege the actual SQL needs.
 
-### 4.1. Tài khoản tách theo môi trường
+### 4.1. Separate accounts by environment
 
-Production, staging và development nên có credential và quyền riêng. Một worker ở staging không nên đăng nhập được DB production chỉ vì có cùng mật khẩu hoặc tên tài khoản. Cấp quyền tại cấp database/network, lưu secret riêng và kiểm soát cả IAM của dịch vụ cloud.
+Production, staging, and development should have distinct credentials and privileges. A staging worker must not be able to log into the production DB simply because it shares a password or account name. Enforce separation at the database/network level, store secrets separately, and control cloud service IAM as well.
 
-### 4.2. Tài khoản tách theo nhiệm vụ
+### 4.2. Separate accounts by responsibility
 
-Một service đọc hóa đơn không cần quyền ALTER TABLE. Một pipeline migration không nên xử lý API request. Một job xuất dữ liệu có thể chỉ cần đọc một tập report; không được tự xóa hóa đơn. Tách role giúp quản lý quyền, rotation, thu hồi credential và điều tra chính xác hơn.
+An invoice-reading service does not need ALTER TABLE. A migration pipeline should not serve API requests. An export job may only need to read a set of reports and must not be able to delete invoices. Separating roles makes privilege management, rotation, credential revocation, and investigation far more accurate.
 
-## 5. Quyền trong PostgreSQL có nhiều tầng
+## 5. PostgreSQL privileges span multiple layers
 
-| Đối tượng DB | Một số quyền | Ý nghĩa |
+| DB object | Example privileges | Meaning |
 |---|---|---|
-| Database | CONNECT, CREATE, TEMPORARY | Kết nối, tạo schema, đối tượng tạm nếu được phép |
-| Schema | USAGE, CREATE | Tra cứu object trong schema hoặc tạo object mới |
-| Table/View | SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | Các thao tác SQL và cấu hình liên quan |
-| Column | SELECT, INSERT, UPDATE, REFERENCES | Thu hẹp một số thao tác xuống cột cụ thể |
-| Sequence | USAGE, SELECT, UPDATE | Truy cập sequence phục vụ ID hoặc tác vụ khác |
-| Function/Procedure | EXECUTE | Gọi routine, có thể gây tác động ngoài quyền SQL trực tiếp |
-| Object owner | Quyền của người sở hữu | Có khả năng quản lý object, ảnh hưởng RLS |
-| Row-Level Security | Chính sách USING/WITH CHECK | Hạn chế các hàng được xem hoặc thay đổi |
+| Database | CONNECT, CREATE, TEMPORARY | Connect, create schemas, create temporary objects if allowed |
+| Schema | USAGE, CREATE | Look up objects in schema or create new objects |
+| Table/View | SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | SQL operations and related constraints/triggers |
+| Column | SELECT, INSERT, UPDATE, REFERENCES | Narrow certain operations down to specific columns |
+| Sequence | USAGE, SELECT, UPDATE | Access sequences for IDs or other operations |
+| Function/Procedure | EXECUTE | Invoke routines, which may have effects beyond direct SQL privileges |
+| Object owner | Owner privileges | Can manage the object; affects RLS |
+| Row-Level Security | USING / WITH CHECK policies | Restrict which rows can be viewed or modified |
 
-**USAGE trên schema không tự cấp SELECT trên bảng.** Tương tự, GRANT SELECT bảng không tự cấp quyền sửa bảng. Nhưng đặc quyền cũng có thể được thừa hưởng từ **membership role**, PUBLIC, default privileges hoặc ownership. Vì vậy, chỉ nhìn lệnh GRANT cuối cùng là chưa đủ để hiểu quyền thực tế.
+**USAGE on a schema does not automatically grant SELECT on tables.** Likewise, GRANT SELECT on a table does not automatically grant write privileges. However, privileges can also be inherited from **role membership**, PUBLIC, default privileges, or ownership. Therefore, reading only the last GRANT statement is not enough to know effective privileges.
 
-Đặc biệt chú ý:
+Pay special attention to:
 
-- **TRUNCATE** khác DELETE, có thể loại bỏ toàn bộ hàng và không chịu ngữ nghĩa lọc hàng thông thường của RLS.
-- Các bảng dùng **sequence** có thể yêu cầu quyền sequence riêng khi INSERT.
-- **EXECUTE** trên function có quyền đặc biệt có thể nguy hiểm dù role không có quyền trực tiếp trên bảng nguồn.
-- Chủ bảng, superuser hoặc role có **BYPASSRLS** có thể được miễn RLS; FORCE RLS có thể buộc owner thông thường chịu policy nhưng không vô hiệu hóa quyền superuser/BYPASSRLS.
+- **TRUNCATE** differs from DELETE: it can remove all rows and is not subject to normal RLS row-filtering semantics.
+- Tables using **sequences** such as serial columns may require separate sequence privileges on INSERT.
+- **EXECUTE** on privileged functions can be dangerous even if the role lacks direct privileges on the underlying tables.
+- Table owners, superusers, or roles with **BYPASSRLS** may be exempt from RLS; FORCE RLS subjects normal table owners to policies, but does not disable superuser/BYPASSRLS.
 
-## 6. Ví dụ GRANT/REVOKE giới hạn quyền
+## 6. Example GRANT/REVOKE restricting privileges
 
-Giả sử DBA đã tạo database **billingdb**, schema **billing**, bảng **billing.invoices** với các cột **id, tenant_id, owner_id, status, amount**. Những lệnh sau minh họa cấu hình cho hai role runtime; cần chạy từ danh tính quản trị thích hợp trong môi trường đã được kiểm soát.
+Suppose a DBA has created database **billingdb**, schema **billing**, and table **billing.invoices** with columns **id, tenant_id, owner_id, status, amount**. The following statements illustrate configuring two runtime roles; run them from an appropriate administrative identity in a controlled environment.
 
 ~~~sql
--- Credential được cấp riêng qua IAM hoặc secret manager,
--- không lưu mật khẩu thật trong file migration hay source code.
+-- Credentials are provisioned separately via IAM or a secret manager;
+-- do not store real passwords in migration files or source code.
 CREATE ROLE billing_api_read LOGIN;
 CREATE ROLE billing_api_write LOGIN;
 
--- Chỉ điều chỉnh PUBLIC sau khi khảo sát các kết nối khác.
+-- Adjust PUBLIC only after auditing other connections.
 REVOKE CONNECT ON DATABASE billingdb FROM PUBLIC;
 GRANT CONNECT ON DATABASE billingdb
   TO billing_api_read, billing_api_write;
 
--- Cho phép tra cứu object của schema, không cấp CREATE.
+-- Allow schema object lookup; do not grant CREATE.
 GRANT USAGE ON SCHEMA billing
   TO billing_api_read, billing_api_write;
 
--- Không cho PUBLIC có quyền chung trên bảng mục tiêu.
+-- Prevent PUBLIC from holding general privileges on the target table.
 REVOKE ALL PRIVILEGES ON TABLE billing.invoices FROM PUBLIC;
 
--- API đọc chỉ cần những cột được công bố.
+-- Read API only needs published columns.
 GRANT SELECT (id, tenant_id, owner_id, status, amount)
   ON TABLE billing.invoices TO billing_api_read;
 
--- API ghi chỉ cần đọc khóa/điều kiện và sửa cột status.
+-- Write API only needs key/condition reads and updates to status.
 GRANT SELECT (id, tenant_id, owner_id, status),
       UPDATE (status)
   ON TABLE billing.invoices TO billing_api_write;
 ~~~
 
-**Không chạy REVOKE FROM PUBLIC mù quáng trên database production đang chia sẻ.** Cần xác minh các kết nối phụ thuộc và có kế hoạch thay đổi quyền. Một GRANT mới giới hạn hơn **không tự thu hồi** quyền rộng đã được cấp trước đây cho role qua đường khác.
+**Do not blindly run REVOKE FROM PUBLIC on a shared production database.** Verify dependent connections and plan privilege changes carefully. A narrower new GRANT **does not automatically revoke** broad privileges previously granted to the role through another path.
 
-Sau cấu hình, kỳ vọng:
+After this configuration, expected behavior:
 
-- **billing_api_read** đọc được cột cho phép, nhưng không có DELETE, UPDATE, DROP hoặc ALTER.
-- **billing_api_write** chỉ được sửa **status**, không thể tự đổi **tenant_id/owner_id/amount** với quyền cột được cấp.
-- Hai role vẫn phải chịu policy theo tenant và các điều kiện nghiệp vụ, vì đặc quyền cột không đủ giới hạn hàng.
+- **billing_api_read** can read allowed columns, but has no DELETE, UPDATE, DROP, or ALTER.
+- **billing_api_write** can only update **status**, and cannot alter **tenant_id/owner_id/amount** with its granted column privileges.
+- Both roles remain subject to tenant policies and business conditions, since column privileges alone do not restrict rows.
 
-Nếu ứng dụng dùng câu lệnh **UPDATE ... WHERE**, **RETURNING**, JOIN hay tính toán trên cột khác, PostgreSQL có thể yêu cầu SELECT trên các cột được tham chiếu. Hãy kiểm tra query thật và cấp quyền cụ thể cần thiết.
+If the application uses **UPDATE ... WHERE**, **RETURNING**, JOINs, or expressions referencing other columns, PostgreSQL may require SELECT on the referenced columns. Test the actual queries and grant only the specific privileges needed.
 
-### 6.1. INSERT và quyền sequence
+### 6.1. INSERT and sequence privileges
 
-Khi một service cần thêm bản ghi, hãy cấp INSERT trên đúng bảng/cột. Nếu khóa chính dùng sequence như kiểu serial, hoạt động tạo ID có thể cần **USAGE** hoặc quyền tương ứng trên sequence. Không suy luận rằng GRANT INSERT bảng đương nhiên cấp mọi quyền sequence.
+When a service needs to insert records, grant INSERT on the exact table/columns. If the primary key uses a sequence such as a serial type, ID generation may require **USAGE** or equivalent privileges on the sequence. Do not assume GRANT INSERT on a table automatically grants all sequence privileges.
 
-Đừng cấp quyền cập nhật tùy ý **tenant_id** hoặc **owner_id** chỉ để việc tạo record thuận tiện. Backend cần lấy và xác minh tenant/owner từ principal, policy và nghiệp vụ trước khi ghi.
+Do not grant arbitrary update privileges on **tenant_id** or **owner_id** merely for convenience during record creation. The backend must derive and verify tenant/owner from the principal, policy, and business rules before writing.
 
-### 6.2. Runtime, owner và migration phải tách biệt
+### 6.2. Runtime, owner, and migration roles must be separated
 
-Role runtime không nên là **table owner**, superuser hoặc có quyền **BYPASSRLS**. Một thiết kế dùng role owner **NOLOGIN** sở hữu đối tượng, và một danh tính migration được phép thực hiện thay đổi cần thiết theo pipeline. Cách phân quyền membership/SET ROLE cần được xét đúng phiên bản PostgreSQL và quy trình vận hành.
+Runtime roles should not be **table owners**, superusers, or have **BYPASSRLS**. One design uses a **NOLOGIN** owner role to own objects and a migration identity authorized to apply required changes via the pipeline. Membership/SET ROLE rules must be evaluated for your exact PostgreSQL version and operational workflow.
 
-Migration có thể cần ALTER, CREATE, DROP đối tượng trong phạm vi rõ; API thường chỉ cần DML. Không đặt mật khẩu migrator/admin trong biến môi trường của web server.
+Migrations may need ALTER, CREATE, or DROP within a clear scope; APIs usually only need DML. Never place migrator/admin passwords in the web server's environment variables.
 
-### 6.3. Bảng mới và default privileges
+### 6.3. New tables and default privileges
 
-Khi migration tạo bảng mới, hãy review GRANT và RLS của bảng cùng thay đổi schema. PostgreSQL hỗ trợ **ALTER DEFAULT PRIVILEGES**, nhưng tự động cấp SELECT trên mọi bảng mới có thể mở rộng quyền khi xuất hiện dữ liệu nhạy cảm. Nếu dùng, giới hạn chính xác theo owner/schema và kiểm soát những đặc quyền mà phiên bản tương lai sẽ nhận.
+When a migration creates a new table, review its GRANTs and RLS alongside the schema change. PostgreSQL supports **ALTER DEFAULT PRIVILEGES**, but automatically granting SELECT on every new table can expand access when sensitive data appears. If used, scope it strictly by owner/schema and control which privileges future tables inherit.
 
-## 7. Kết hợp quyền DB với authorization theo hàng và tenant
+## 7. Combining DB privileges with row- and tenant-level authorization
 
-Hệ thống nhiều tenant có thể lưu tất cả hóa đơn trong một bảng. **SELECT trên bảng** không tự ngăn một query đọc hàng của tenant khác. Ứng dụng cần scope và kiểm tra quyền trên đối tượng, còn RLS có thể bổ sung bảo vệ theo hàng.
+A multi-tenant system may store all invoices in one table. **SELECT on the table** does not by itself prevent a query from reading another tenant's rows. The application must scope queries and enforce object-level permissions, while RLS can add row-level protection.
 
-| Tầng | Câu hỏi | Cách kiểm soát |
+| Layer | Question | Control mechanism |
 |---|---|---|
-| Authentication API | Caller là ai? | Xác minh session/token, tạo principal tin cậy |
-| Authorization API | Caller có được đọc I-500 không? | RBAC/ABAC, owner, tenant, trạng thái và action |
-| Query/repository | Query giới hạn dữ liệu nào? | Filter theo tenant và chính sách từ server |
-| SQL privileges | DB account có quyền trên table/column không? | GRANT/REVOKE |
-| RLS | Những hàng nào role được xem/thay đổi? | Policy theo hàng và context đáng tin cậy |
-| Response | Field nào được tiết lộ? | DTO, kiểm soát theo trường, không trả SELECT * tùy tiện |
+| API Authentication | Who is the caller? | Verify session/token, build trusted principal |
+| API Authorization | Is the caller allowed to read I-500? | RBAC/ABAC, owner, tenant, status, and action |
+| Query/repository | Which data does the query restrict? | Server-side tenant and policy filters |
+| SQL privileges | Does the DB account have table/column rights? | GRANT/REVOKE |
+| RLS | Which rows can the role view/modify? | Row policies and trusted context |
+| Response | Which fields are disclosed? | DTOs, field-level controls, never arbitrary `SELECT *` |
 
-### 7.1. PostgreSQL RLS: một lớp bảo vệ theo tenant
+### 7.1. PostgreSQL RLS: a tenant protection layer
 
-Giả sử tenant_id của bảng có kiểu UUID. Hai role runtime không là table owner và không có BYPASSRLS.
+Assume `tenant_id` is of type UUID. Both runtime roles are neither table owners nor granted BYPASSRLS.
 
 ~~~sql
--- Role quản trị/owner thực hiện phần định nghĩa policy.
+-- Admin/owner role defines the policies.
 ALTER TABLE billing.invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE billing.invoices FORCE ROW LEVEL SECURITY;
 
@@ -206,26 +206,26 @@ WITH CHECK (
 );
 ~~~
 
-**USING** hạn chế hàng hiện tại được đọc/cập nhật, còn **WITH CHECK** giới hạn hàng mới sau UPDATE. Role writer chỉ có UPDATE(status), nên không thể cập nhật tenant_id qua quyền cột trong ví dụ. Khi context tenant chưa có, **current_setting(..., true)** trả NULL và điều kiện so sánh không được xem là TRUE, nên chính sách không cho thấy hàng nào.
+**USING** restricts existing rows that can be read or updated, while **WITH CHECK** constrains new row values after UPDATE. The writer role only has UPDATE(status), so it cannot change `tenant_id` via column privileges in this example. When the tenant context is unset, **current_setting(..., true)** returns NULL and the comparison does not evaluate to TRUE, so the policy exposes no rows.
 
-Các điểm cần chú ý:
+Key caveats:
 
-- RLS **không cấp SELECT cho role thiếu quyền SQL**: role vẫn cần GRANT phù hợp.
-- Khi bật RLS nhưng không có policy cho thao tác và role, hành vi mặc định với role phải chịu RLS là chặn hàng.
-- Khi có nhiều policy, **permissive policies** có thể cộng phạm vi bằng OR, còn **restrictive policies** có thể áp dụng AND; kiểm tra kỹ policy thêm vào.
-- FORCE RLS làm owner thông thường chịu RLS nhưng không vô hiệu hóa superuser/BYPASSRLS.
-- RLS theo tenant chỉ giải quyết một điều kiện. Quy tắc “chỉ owner đọc”, “không tự duyệt” hoặc “approved không được sửa” cần được thực thi thêm trong policy thích hợp.
-- Cơ chế constraint, FK, unique, TRUNCATE và view có các ngữ nghĩa riêng; không coi RLS là rào chắn tuyệt đối cho mọi loại truy cập hay suy luận thông tin.
+- RLS **does not grant SELECT to roles lacking SQL privileges**: the role still needs appropriate GRANTs.
+- When RLS is enabled with no policy for an operation and role, the default behavior for RLS-subject roles is to deny rows.
+- With multiple policies, **permissive policies** combine with OR while **restrictive policies** apply AND; carefully check any added policy.
+- FORCE RLS subjects normal owners to RLS, but does not disable superuser/BYPASSRLS.
+- Tenant-based RLS solves only one condition. Rules like "owner-only read," "no self-approval," or "approved cannot be edited" must be enforced through appropriate policies as well.
+- Constraints, foreign keys, unique indexes, TRUNCATE, and views have their own semantics; do not treat RLS as an absolute barrier against all forms of access or data inference.
 
-### 7.2. Đặt tenant context trong transaction
+### 7.2. Setting tenant context within a transaction
 
-Một backend đã xác thực tenant của user có thể truyền tenant context vào transaction DB:
+Once the backend verifies the user's tenant, it can pass the tenant context into the DB transaction:
 
 ~~~sql
 BEGIN;
 
--- :verified_tenant_id được lấy từ principal/membership đã xác minh.
--- Gắn context chỉ trong transaction để tránh rò qua pool.
+-- :verified_tenant_id comes from the verified principal/membership.
+-- Scope context to the transaction only to prevent leaking across a pool.
 SELECT set_config('app.tenant_id', :verified_tenant_id, true);
 
 SELECT id, status, amount
@@ -237,70 +237,70 @@ LIMIT 50;
 COMMIT;
 ~~~
 
-Tham số **true** yêu cầu setting ở phạm vi transaction. Khi lỗi, cần ROLLBACK và trả connection về pool trong trạng thái sạch; không dùng setting session tồn tại qua request của tenant khác.
+The **true** argument scopes the setting to the transaction. On error, ROLLBACK and return the connection to the pool in a clean state; never leave session-wide settings persisting across requests from other tenants.
 
-**Giới hạn quan trọng:** Custom setting **app.tenant_id** là giá trị do tài khoản SQL đặt được, **không phải chứng cứ mật mã về danh tính tenant**. Nếu attacker chạy được SQL tùy ý bằng database role (qua SQL injection hoặc credential bị đánh cắp), họ có thể tự đổi setting và cố đọc tenant khác. Vì vậy giải pháp này chỉ phù hợp trong threat model nơi backend kiểm soát cách tạo câu SQL và principal; không được coi là cách ly tenant chống lại sự xâm nhập hoàn toàn của credential DB.
+**Critical limitation:** The custom setting **app.tenant_id** is a value settable by the SQL account itself—**not cryptographic proof of tenant identity**. If an attacker can run arbitrary SQL under the database role (via SQL injection or stolen credentials), they can change the setting themselves and attempt to read another tenant. Therefore, this mechanism fits only a threat model where the backend controls SQL construction and the principal; it must not be treated as tenant isolation against full DB credential compromise.
 
-Khi cần cách ly mạnh hơn, cân nhắc tách database/role theo tenant, mô hình xác thực/ủy quyền mà caller SQL không tự giả mạo được, hoặc một tầng dịch vụ trung gian hạn chế quyền truy cập DB trực tiếp. Mỗi lựa chọn có chi phí, khả năng mở rộng và rủi ro riêng.
+When stronger isolation is required, consider separate databases/roles per tenant, an authentication/authorization model where the SQL caller cannot forge context, or an intermediary service layer restricting direct DB access. Each option carries its own cost, scalability, and risk trade-offs.
 
-### 7.3. Quyền theo owner và trạng thái tài nguyên
+### 7.3. Owner- and resource-state permissions
 
-Giả sử U-17 có permission **invoice:approve:tenant** nhưng chính họ tạo invoice I-500. Dù DB role có UPDATE(status) và invoice nằm trong tenant hợp lệ, policy nghiệp vụ có thể **Deny tự duyệt**.
+Suppose U-17 has the **invoice:approve:tenant** permission, but created invoice I-500 themselves. Even if the DB role has UPDATE(status) and the invoice is in a valid tenant, business policy may **Deny self-approval**.
 
-Tương tự, người có quyền đọc hóa đơn của mình có thể không được đọc hóa đơn của đồng nghiệp trong cùng tenant. Nếu đặt ràng buộc theo user tại RLS, cần nguồn nhận dạng user đáng tin; custom setting **app.user_id** do cùng SQL role tự đặt có giới hạn tương tự app.tenant_id. Kiểm tra ứng dụng và DB phải có ngữ nghĩa nhất quán.
+Similarly, a user permitted to read their own invoices may not be permitted to read a colleague's invoices in the same tenant. If enforcing user-level constraints in RLS, a trustworthy user identity source is needed; a custom setting **app.user_id** set by the same SQL role has the same limitation as `app.tenant_id`. Application and DB checks must share consistent semantics.
 
-## 8. Quyền trên cột, view, routine và dữ liệu dẫn xuất
+## 8. Privileges on columns, views, routines, and derived data
 
-### 8.1. Cột nhạy cảm
+### 8.1. Sensitive columns
 
-Bảng customers có thể chứa id, name, email, tax_identifier và internal_notes. API list chỉ cần id/name/email. Cấp **SELECT theo cột**, một view giới hạn hoặc tách bảng chứa thông tin nhạy cảm sẽ giảm nguy cơ lộ dữ liệu không cần thiết.
+A `customers` table might contain `id`, `name`, `email`, `tax_identifier`, and `internal_notes`. A list API needs only `id`/`name`/`email`. Granting **column-level SELECT**, using a restricted view, or splitting sensitive columns into a separate table reduces unnecessary exposure risk.
 
-Tuy nhiên, filter và sort trên trường nhạy cảm cũng có thể làm lộ thông tin qua kết quả hoặc thứ tự. Quyền SQL theo cột cần đi cùng chính sách query và response.
+However, filtering and sorting on sensitive fields can still leak information through result sets or ordering. Column-level SQL privileges must work alongside query and response policies.
 
-### 8.2. View và quyền của owner
+### 8.2. Views and owner privileges
 
-PostgreSQL có ngữ nghĩa quyền khi truy vấn view phụ thuộc cách view được định nghĩa và phiên bản DB. Một view có thể được đánh giá dưới quyền của owner hoặc caller; tùy bản PostgreSQL có tùy chọn như **security_invoker**.
+PostgreSQL view evaluation semantics depend on how the view is defined and the DB version. A view may execute with the owner's or caller's privileges; depending on PostgreSQL version, options such as **security_invoker** exist.
 
-Một view do role đặc quyền sở hữu có thể vô tình tiết lộ dữ liệu ngoài phạm vi caller. Vì vậy hãy kiểm thử view **dưới chính database role runtime**, với dữ liệu từ nhiều tenant và trường nhạy cảm.
+A view owned by a privileged role can inadvertently expose data beyond the caller's scope. Always test views **under the actual runtime database role**, using multi-tenant data and sensitive fields.
 
-### 8.3. Function và SECURITY DEFINER
+### 8.3. Functions and SECURITY DEFINER
 
-Quyền **EXECUTE** cho function cũng cần được review. Function **SECURITY DEFINER** có thể chạy với quyền của owner function, tạo đường truy cập dữ liệu mà caller không có quyền SELECT trực tiếp.
+**EXECUTE** privileges on functions also require review. A **SECURITY DEFINER** function runs with the privileges of the function owner, creating a data access path even when the caller lacks direct SELECT on the underlying table.
 
-Khi thật sự cần SECURITY DEFINER, hãy thu hẹp EXECUTE, xác thực input, cố định search_path an toàn, review SQL động, hạn chế tác động phụ và kiểm tra quyền nghiệp vụ. Đặc biệt xem xét các quyền EXECUTE được cấp từ PUBLIC hoặc default privileges trong môi trường của bạn.
+When SECURITY DEFINER is truly required, restrict EXECUTE, validate inputs, pin a safe `search_path`, audit any dynamic SQL, limit side effects, and enforce business authorization checks. Pay particular attention to EXECUTE privileges granted via PUBLIC or default privileges in your environment.
 
-### 8.4. Search, export, reporting và backup
+### 8.4. Search, export, reporting, and backups
 
-Search index, materialized view, CSV export và bản sao lưu là các nguồn dữ liệu dẫn xuất. Mỗi nguồn có thể chứa bản ghi/cột không xuất hiện trong API chi tiết.
+Search indexes, materialized views, CSV exports, and backups are derived data sources. Each can contain records or columns absent from the detail API.
 
-- Search index phải lọc hoặc tái kiểm tra quyền trước khi tiết lộ snippet, title hay metadata.
-- Export worker phải xác minh quyền trên job và tập invoice được phép, không chỉ danh tính SQL có SELECT.
-- Reporting view và aggregate cần chính sách riêng về mức độ tiết lộ.
-- Backup role có thể cần quyền rộng theo đặc thù sao lưu; credential, dữ liệu backup và quyền phục hồi phải được quản lý riêng.
+- Search indexes must filter or re-check permissions before disclosing snippets, titles, or metadata.
+- Export workers must verify authorization on the job and allowed invoice set, not merely that the SQL identity has SELECT.
+- Reporting views and aggregates need explicit disclosure policies.
+- Backup roles may require broad privileges specific to the backup method; credentials, backup data, and restore privileges must be governed separately.
 
-## 9. Workload identity và quản lý credential DB
+## 9. Workload identity and DB credential management
 
-Least privilege cần gắn với **workload thực sự đang sử dụng role**, không chỉ với một bảng SQL.
+Least privilege must be tied to **the actual workload using the role**, not merely to a SQL table.
 
-1. **Tách danh tính giữa service:** API, worker, migration, CI và công cụ hỗ trợ nên có account/credential phù hợp trách nhiệm.
-2. **Tách môi trường:** Secret production không được dùng ở staging hay dev.
-3. **Ưu tiên credential có vòng đời rõ:** IAM/database authentication, token ngắn hạn hoặc secret manager nếu nền tảng hỗ trợ; vẫn cần GRANT đúng.
-4. **Rotation và revocation:** Có quy trình thay credential, thu hồi credential cũ, xử lý kết nối đang tồn tại và xác minh ứng dụng hoạt động đúng.
-5. **Bảo vệ đường truyền:** TLS và xác minh endpoint database phù hợp; không ghi secret trong log, trace hoặc image.
-6. **Kiểm soát mạng và tài nguyên:** Chỉ workload được phép kết nối; hạn chế connection và tài nguyên để giảm tác động lạm dụng.
-7. **Không tin tên service/tenant tự khai báo:** Header HTTP hoặc tên pod không tự chứng minh principal hay scope khi vào DB.
+1. **Separate identities across services:** APIs, workers, migrations, CI, and support tools should have accounts/credentials matching their responsibilities.
+2. **Isolate environments:** Production secrets must never be used in staging or dev.
+3. **Prefer well-scoped credential lifecycles:** IAM/database authentication, short-lived tokens, or a secret manager where supported; proper GRANTs are still required.
+4. **Rotation and revocation:** Maintain procedures to rotate credentials, revoke old ones, drain/handle active connections, and verify application health.
+5. **Protect transport:** Enforce TLS and verify the database endpoint appropriately; never log secrets in logs, traces, or container images.
+6. **Network and resource controls:** Allow connections only from authorized workloads; cap connections and resources to limit abuse impact.
+7. **Never trust self-declared service/tenant names:** HTTP headers or pod names do not prove principal or scope when entering the DB.
 
-Với job chạy thay người dùng, ghi nhận **actor workload** và **người khởi tạo đã được xác minh**. Worker có credential DB hợp lệ không mặc nhiên được xuất mọi hóa đơn hoặc bỏ qua quyền của job.
+For jobs running on behalf of a user, record both the **workload actor** and the **verified initiator**. A worker holding valid DB credentials is not implicitly allowed to export all invoices or bypass the job's authorization scope.
 
-### 9.1. Quyền quản trị theo thời hạn
+### 9.1. Time-bound administrative privileges
 
-Khi vận hành cần nâng quyền tạm thời để xử lý sự cố, hãy quản lý yêu cầu, người duyệt, phạm vi, thời hạn, audit và thu hồi. Có thể áp dụng **just-in-time access** thay cho quyền admin tồn tại vĩnh viễn. Không dùng tài khoản khẩn cấp làm credential web API hay CI thường trực.
+When operations require temporary privilege elevation for incident response, govern the request, approver, scope, duration, audit log, and revocation. **Just-in-time access** can replace standing admin privileges. Never use emergency accounts as permanent web API or CI credentials.
 
-## 10. Kiểm tra đặc quyền thực tế và audit
+## 10. Inspecting effective privileges and auditing
 
-Việc review phải xét quyền trực tiếp, membership, PUBLIC, owner, default privileges và các object được tạo gần đây.
+Reviews must account for direct grants, role memberships, PUBLIC, ownership, default privileges, and recently created objects.
 
-Ví dụ kiểm tra trong PostgreSQL:
+Example checks in PostgreSQL:
 
 ~~~sql
 SELECT
@@ -320,138 +320,138 @@ SELECT
   ) AS can_read_amount;
 ~~~
 
-**Quan trọng:** Khi cấp SELECT chỉ trên cột, kiểm tra quyền ở mức bảng không diễn đạt hết quyền đọc theo cột. Cần kết hợp **has_column_privilege** và chạy query thật dưới đúng role để kết luận.
+**Important:** When SELECT is granted only at the column level, table-level privilege checks do not reflect column read privileges. Combine **has_column_privilege** with running real queries under the target role before drawing conclusions.
 
-Kiểm tra RLS cần chạy dưới role runtime (không phải owner/superuser), đặt context và dữ liệu test nhiều tenant. Đồng thời rà soát catalog quyền, membership, policy và các tác vụ có thể bypass.
+RLS tests must run under the runtime role (not owner/superuser), with context set and multi-tenant test data. Also inspect privilege catalogs, memberships, policies, and operations that can bypass RLS.
 
-### 10.1. Audit ứng dụng và database
+### 10.1. Application and database auditing
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| applicationPrincipalId | U-17 | User/workload khởi tạo |
-| databasePrincipal | billing_api_write | Role thực thi SQL |
-| action | invoice:approve | Hành động nghiệp vụ |
-| resourceId / tenantId | I-500 / T-ALPHA | Đối tượng và phạm vi |
-| decision | DENY | Kết quả authorization |
-| policyVersion | v8 | Giải thích quyết định |
-| requestId / jobId | req-21c | Liên kết API, worker, DB |
+| applicationPrincipalId | U-17 | Initiating user/workload |
+| databasePrincipal | billing_api_write | Role executing SQL |
+| action | invoice:approve | Business action |
+| resourceId / tenantId | I-500 / T-ALPHA | Target object and scope |
+| decision | DENY | Authorization outcome |
+| policyVersion | v8 | Explains the decision |
+| requestId / jobId | req-21c | Correlates API, worker, and DB |
 
-Nếu mọi request dùng chung một database account, log DB chỉ biết DB role, **không tự biết user nào đứng sau request**. Cần liên kết audit ứng dụng với DB hoạt động. Chỉ ghi dữ liệu tối thiểu cần thiết; không log password, access token, secret hoặc nội dung nhạy cảm của invoice.
+If all requests share one database account, DB logs only see the DB role and **do not know which user initiated the request**. Correlate application audits with DB activity. Log only minimal necessary data; never log passwords, access tokens, secrets, or sensitive invoice contents.
 
-### 10.2. Dấu hiệu quyền quá rộng
+### 10.2. Signs of overly broad privileges
 
-- Runtime là superuser, owner, role có BYPASSRLS, CREATEROLE hoặc CREATEDB không cần thiết.
-- GRANT ALL PRIVILEGES trên mọi bảng/schema cho tài khoản API.
-- Một credential được chia sẻ giữa nhiều service hoặc nhiều môi trường.
-- Function SECURITY DEFINER có EXECUTE quá rộng.
-- Role không còn dùng vẫn tồn tại quyền và secret.
-- Bảng mới tạo thiếu RLS, GRANT review hoặc test cross-tenant.
-- Credential migration/admin nằm trong ứng dụng runtime.
-- Quyền tạm thời tồn tại sau thời gian cần thiết.
+- Runtime role is superuser, owner, or holds BYPASSRLS, CREATEROLE, or CREATEDB unnecessarily.
+- GRANT ALL PRIVILEGES across all tables/schemas for an API account.
+- One credential shared across multiple services or environments.
+- SECURITY DEFINER functions with overly broad EXECUTE.
+- Decommissioned roles still retaining privileges and secrets.
+- Newly created tables missing RLS, GRANT review, or cross-tenant tests.
+- Migration/admin credentials embedded in the runtime application.
+- Temporary privileges persisting past their needed duration.
 
-Thay đổi quyền production nên qua review, có kế hoạch triển khai và kiểm tra dependency; REVOKE có thể làm gián đoạn tác vụ hợp lệ nếu không hiểu quyền đang sử dụng.
+Production privilege changes should go through review, a rollout plan, and dependency checks; REVOKE can break legitimate workloads if active privileges are poorly understood.
 
-## 11. Quy trình cấp và thu hồi quyền
+## 11. Privilege grant and revocation workflow
 
-1. **Xác định yêu cầu:** Role nào cần chạy SQL gì, trên object nào và trong môi trường nào?
-2. **Đánh giá rủi ro:** Nếu credential bị lộ, quyền mới cho phép đọc/sửa/xóa thêm dữ liệu nào?
-3. **Soạn thay đổi:** Dùng GRANT/REVOKE có phạm vi hẹp, kèm thay đổi RLS, view hoặc permission routine nếu cần.
-4. **Kiểm tra ở staging:** Chạy với đúng role; có ca hợp lệ và ca phải bị từ chối.
-5. **Review và phê duyệt:** Người phụ trách nghiệp vụ/bảo mật xem quyền cấp thêm hoặc bị xóa.
-6. **Triển khai và audit:** Theo dõi lỗi permission, quyền runtime và các truy cập bất thường.
-7. **Thu hồi quyền cũ:** Gỡ role bỏ hoang, secret cũ và quyền không còn cần.
-8. **Kiểm thử lại:** Xác minh thao tác bị cấm thực sự không tạo tác dụng phụ.
+1. **Identify requirements:** Which role needs to run which SQL, on which objects, and in which environment?
+2. **Assess risk:** If the credential leaks, what additional data can the new privilege read, modify, or delete?
+3. **Author the change:** Use narrowly scoped GRANT/REVOKE statements along with RLS, view, or routine privilege updates as needed.
+4. **Verify in staging:** Run under the actual role, covering both allowed cases and cases that must be denied.
+5. **Review and approve:** Security/business owners review added or removed privileges.
+6. **Deploy and audit:** Monitor permission errors, runtime privileges, and anomalous access.
+7. **Revoke legacy access:** Remove abandoned roles, old secrets, and unneeded privileges.
+8. **Re-test:** Verify forbidden operations produce no side effects.
 
-Một quyền mới có thể vô tình mở đường truy cập qua view, function hoặc job nền; test chỉ một endpoint chưa đủ. Thay đổi policy và GRANT nên được version, có người chịu trách nhiệm và kiểm thử hồi quy.
+A new privilege can inadvertently open access through views, functions, or background jobs; testing a single endpoint is insufficient. Policy and GRANT changes should be versioned, owned, and regression-tested.
 
-## 12. Sai lầm thường gặp
+## 12. Common pitfalls
 
-### Sai lầm 1: Dùng superuser cho API
+### Pitfall 1: Using superuser for the API
 
-Nếu web API kết nối bằng superuser, nhiều lớp giới hạn ở DB có thể bị vượt qua. Một lỗ hổng SQL injection có thể gây ảnh hưởng toàn hệ thống. Dùng role runtime không có quyền quản trị và giới hạn theo tác vụ.
+If the web API connects as superuser, many DB enforcement layers can be bypassed. A single SQL injection flaw can compromise the entire system. Use runtime roles with no administrative privileges and scoped by task.
 
-### Sai lầm 2: GRANT ALL để sửa lỗi permission
+### Pitfall 2: GRANT ALL to fix permission errors
 
 ~~~sql
--- KHÔNG NÊN: ví dụ lệnh mở quyền quá rộng cho role chỉ cần đọc.
+-- DO NOT DO THIS: overly broad privilege grant for a read-only role.
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA billing
 TO billing_api_read;
 ~~~
 
-Thay bằng GRANT đúng table/column/action đã xác định. Cần kiểm tra role membership và PUBLIC để biết quyền thực tế, không chỉ một câu lệnh.
+Replace with explicit GRANTs for the identified tables, columns, and actions. Check role memberships and PUBLIC to determine effective privileges rather than inspecting a single statement.
 
-### Sai lầm 3: Coi SELECT bảng là quyền xem toàn bộ dữ liệu nghiệp vụ
+### Pitfall 3: Treating table SELECT as full business read permission
 
-User U-17 có thể chỉ được đọc invoice mình sở hữu, dù service dùng DB role có SELECT. Server phải kiểm tra subject, action, resource và context. Không trả toàn bộ bảng cho frontend rồi lọc.
+User U-17 may only be allowed to read invoices they own, even though the service uses a DB role with SELECT. The server must check subject, action, resource, and context. Never return the entire table to the frontend to filter client-side.
 
-### Sai lầm 4: Dùng tenantId từ header để lọc
+### Pitfall 4: Filtering using a header-supplied tenantId
 
-Client có thể tự đổi header tenantId và gửi request mới. Tenant đang hoạt động phải được server xác minh qua membership/ủy quyền, dùng làm phạm vi query và policy. Nếu SQL role có thể tự đổi custom setting RLS, cần hiểu giới hạn bảo vệ.
+A client can alter a `tenantId` header and resend the request. The active tenant must be verified server-side via membership/authorization and used to scope queries and policies. If the SQL role can modify RLS custom settings itself, understand that protection boundary.
 
-### Sai lầm 5: Bật RLS nhưng kết nối bằng owner/BYPASSRLS
+### Pitfall 5: Enabling RLS while connecting as owner or BYPASSRLS
 
-Với role được miễn RLS, những filter theo tenant không hoạt động như mong muốn. Test quyền với chính role runtime, kiểm tra owner, FORCE RLS và những đặc quyền miễn trừ.
+For roles exempt from RLS, tenant filters do not behave as expected. Test privileges under the exact runtime role, and audit ownership, FORCE RLS, and bypass attributes.
 
-### Sai lầm 6: Chỉ bảo vệ bảng gốc
+### Pitfall 6: Protecting only the base table
 
-View, SECURITY DEFINER function, materialized view, index tìm kiếm, job export hoặc báo cáo vẫn có thể làm lộ dữ liệu. Kiểm thử tất cả đường truy cập dữ liệu nhạy cảm.
+Views, SECURITY DEFINER functions, materialized views, search indexes, export jobs, or reports can still leak data. Test every path to sensitive data.
 
-### Sai lầm 7: Không tách runtime với migration
+### Pitfall 7: Failing to separate runtime and migration roles
 
-Credential API không nên có ALTER/DROP/CREATE TABLE khi ứng dụng không cần. Migration/CI sử dụng danh tính khác với quyền và vòng đời kiểm soát riêng.
+API credentials must not hold ALTER/DROP/CREATE TABLE when the application does not need them. Migration/CI pipelines must use a distinct identity with its own privilege and lifecycle controls.
 
-### Sai lầm 8: Coi Deny ở HTTP là đủ
+### Pitfall 8: Assuming an HTTP Deny is sufficient
 
-Một endpoint trả HTTP 403 sau khi đã UPDATE DB vẫn là lỗi nghiêm trọng. Kiểm tra authorization phải xảy ra trước tác động; với dữ liệu thay đổi đồng thời, cần transaction hoặc cập nhật có điều kiện.
+An endpoint returning HTTP 403 after already executing a DB UPDATE is still a severe bug. Authorization checks must precede side effects; under concurrent changes, use transactions or conditional updates.
 
-### Sai lầm 9: Lưu DB secret trong mã nguồn hoặc log
+### Pitfall 9: Storing DB secrets in source code or logs
 
-Secret bị sao chép qua repository, image, hệ thống build hay trace. Dùng secret manager, hạn chế quyền đọc, rotation và theo dõi lộ lọt.
+Secrets get copied across repositories, container images, build systems, or traces. Use a secret manager, restrict read access, rotate secrets, and monitor for leaks.
 
-### Sai lầm 10: Không kiểm tra quyền sau migration
+### Pitfall 10: Skipping privilege checks after migrations
 
-Schema mới hoặc default privileges có thể cấp quyền ngoài dự kiến. Kèm GRANT/RLS/test trong migration review và rà soát sau release.
+New schemas or default privileges can grant unexpected access. Include GRANT/RLS/test checks in migration reviews and post-release audits.
 
-## 13. Ma trận kiểm thử least privilege cho database
+## 13. Database least-privilege test matrix
 
-Giả sử **billing.invoices** có Invoice I-101 thuộc T-ALPHA và I-201 thuộc T-BETA; role đọc chỉ có SELECT cột cho phép; role ghi có SELECT cột điều kiện và UPDATE(status); RLS theo tenant đang bật. AuthZ ứng dụng vẫn kiểm tra quyền theo owner và action.
+Assume **billing.invoices** holds Invoice I-101 in T-ALPHA and I-201 in T-BETA; the read role has SELECT only on allowed columns; the write role has SELECT on condition columns and UPDATE(status); tenant RLS is enabled. Application AuthZ still enforces owner and action rules.
 
-| # | Tình huống | Kết quả kỳ vọng |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Read role kết nối đúng database | CONNECT thành công theo chính sách |
-| 2 | Role không có CONNECT trong cấu hình đã khóa PUBLIC | Kết nối bị từ chối |
-| 3 | Read role SELECT cột được cấp | Thành công trên các hàng được RLS cho phép |
+| 1 | Read role connects to the right database | CONNECT succeeds per policy |
+| 2 | Role without CONNECT when PUBLIC is locked down | Connection denied |
+| 3 | Read role SELECTs granted columns | Succeeds on RLS-permitted rows |
 | 4 | Read role UPDATE(status) | Permission denied |
-| 5 | Read role DELETE invoice | Permission denied |
-| 6 | Read role ALTER/DROP bảng | Permission denied |
-| 7 | Write role UPDATE(status) của invoice draft hợp lệ | Thành công khi AuthZ nghiệp vụ cho phép |
+| 5 | Read role DELETEs an invoice | Permission denied |
+| 6 | Read role ALTER/DROP table | Permission denied |
+| 7 | Write role UPDATE(status) on a valid draft invoice | Succeeds when business AuthZ permits |
 | 8 | Write role UPDATE(amount) | Permission denied |
 | 9 | Write role UPDATE(tenant_id) | Permission denied |
-| 10 | Read role SELECT cột chưa được GRANT | Permission denied |
-| 11 | Role truy vấn bảng payroll không được cấp | Permission denied |
-| 12 | Tenant context T-ALPHA, SELECT không có WHERE tenant | Không trả hàng T-BETA |
-| 13 | Tenant context T-ALPHA, query WHERE tenant=T-BETA | Không trả hàng T-BETA |
-| 14 | Transaction không đặt tenant context | RLS không trả hàng do thiếu context hợp lệ |
-| 15 | SQL role tự thay app.tenant_id | Xác nhận giới hạn của custom setting trong threat model |
-| 16 | User U-17 yêu cầu invoice T-BETA qua API | Từ chối theo tenant, không lộ dữ liệu |
-| 17 | User cùng tenant thiếu quyền đọc invoice của đồng nghiệp | Từ chối ở AuthZ ứng dụng |
-| 18 | Runtime role sở hữu bảng, chưa FORCE RLS | Test phát hiện nguy cơ bypass |
-| 19 | Runtime role có BYPASSRLS | Test phát hiện cấu hình đặc quyền không chấp nhận |
-| 20 | Function SECURITY DEFINER có EXECUTE rộng | Phát hiện đường truy cập ngoài ý muốn |
-| 21 | View đọc bằng quyền owner đặc biệt | Không lộ hàng/cột trái phép |
-| 22 | Pool tái sử dụng connection giữa T-ALPHA và T-BETA | Không rò tenant context giữa request |
-| 23 | Export worker nhận job sai tenant | Không xuất dữ liệu trái phép |
-| 24 | Credential staging gọi database production | Không có quyền theo thiết kế |
-| 25 | Runtime cố CREATE trong schema | Permission denied |
-| 26 | Migration tạo bảng mới | Role runtime không tự nhận quyền vượt scope |
-| 27 | Role bị thu hồi quyền SELECT | Query ngoài scope bị từ chối sau khi thu hồi có hiệu lực |
-| 28 | Invoice chuyển sang approved trước khi UPDATE | Không sửa dựa trên trạng thái draft cũ |
-| 29 | Có role cũ không sử dụng | Phát hiện và thu hồi credential/quyền |
-| 30 | Request bị từ chối sau khi vào server | Không có dữ liệu đọc trái phép hoặc tác dụng phụ DB |
+| 10 | Read role SELECTs ungranted column | Permission denied |
+| 11 | Role queries ungranted `payroll` table | Permission denied |
+| 12 | Tenant context T-ALPHA, SELECT without WHERE tenant | No T-BETA rows returned |
+| 13 | Tenant context T-ALPHA, query with WHERE tenant=T-BETA | No T-BETA rows returned |
+| 14 | Transaction without tenant context set | RLS returns no rows due to missing valid context |
+| 15 | SQL role sets `app.tenant_id` itself | Confirms custom setting limit under the threat model |
+| 16 | User U-17 requests T-BETA invoice via API | Denied by tenant, no data leaked |
+| 17 | User in same tenant lacks permission to read colleague's invoice | Denied at application AuthZ |
+| 18 | Runtime role owns table without FORCE RLS | Test catches bypass risk |
+| 19 | Runtime role has BYPASSRLS | Test catches unacceptable privilege configuration |
+| 20 | SECURITY DEFINER function has broad EXECUTE | Catches unintended access path |
+| 21 | View runs with privileged owner rights | No unauthorized rows/columns exposed |
+| 22 | Connection pool reuses connection between T-ALPHA and T-BETA | No tenant context leaks across requests |
+| 23 | Export worker receives wrong-tenant job | No unauthorized data exported |
+| 24 | Staging credential targets production database | Denied by design |
+| 25 | Runtime attempts CREATE in schema | Permission denied |
+| 26 | Migration creates a new table | Runtime role does not automatically gain out-of-scope access |
+| 27 | Role's SELECT privilege is revoked | Out-of-scope queries fail once revocation takes effect |
+| 28 | Invoice transitions to approved before UPDATE | Not modified based on stale draft status |
+| 29 | Stale unused role exists | Detected and credentials/privileges revoked |
+| 30 | Request denied after reaching server | No unauthorized data read or DB side effects |
 
-Chạy các lệnh kiểm thử có thể phá hủy dữ liệu **chỉ trên database/schema test**. Kiểm tra cả SQLSTATE/permission error, hàng và cột được trả, thay đổi trong DB, response API, file export và audit. Test cả các query thực tế dưới role runtime; việc đọc catalog quyền thôi chưa chứng minh được hành vi đúng.
+Run destructive test statements **only against test databases/schemas**. Verify SQLSTATE/permission errors, returned rows and columns, DB state changes, API responses, export files, and audit logs. Test real queries under the runtime role; reading privilege catalogs alone does not prove runtime behavior.
 
-### 13.1. Ví dụ bộ quyết định cho kiểm thử
+### 13.1. Example decision table for testing
 
 ~~~text
 database_role      action                target                        expected
@@ -464,39 +464,39 @@ billing_api_write  DELETE invoice        invoices                       Deny by 
 billing_api_read   SELECT row T-BETA     RLS context T-ALPHA           No row returned
 ~~~
 
-Với ca UPDATE draft thành approved, cần kiểm tra cả điều kiện **USING** trên hàng cũ và **WITH CHECK** trên hàng mới; trong ví dụ này writer không được đổi owner/tenant.
+When updating `draft` to `approved`, test both **USING** on the existing row and **WITH CHECK** on the new row; in this example the writer cannot modify owner/tenant.
 
-## 14. Bài tập tình huống
+## 14. Case study exercise
 
-Một SaaS phục vụ hai tenant T-ALPHA và T-BETA trong cùng bảng invoices. Backend dùng tài khoản **app_root** có quyền superuser cho API đọc, API duyệt hóa đơn, export worker và migration. TenantId lấy từ frontend và đẩy vào SQL. Đội phát triển muốn bật RLS theo **app.tenant_id**.
+A SaaS serves two tenants, T-ALPHA and T-BETA, in the same `invoices` table. The backend uses a superuser account **app_root** for its read API, invoice approval API, export worker, and migrations. `tenantId` is taken from the frontend and passed into SQL. The team plans to enable RLS using **app.tenant_id**.
 
-**Yêu cầu:** (1) Nêu ít nhất năm rủi ro; (2) đề xuất ma trận role và GRANT; (3) giải thích giới hạn của RLS theo biến phiên; (4) nêu ba ca kiểm thử quan trọng; (5) đề xuất audit khi worker xuất hóa đơn thay người dùng.
+**Tasks:** (1) List at least five risks; (2) propose a role and GRANT matrix; (3) explain the limitations of session-variable-based RLS; (4) specify three key test cases; (5) propose audit fields when a worker exports invoices on behalf of a user.
 
-**Gợi ý giải quyết:**
+**Suggested approach:**
 
-1. Một credential có quyền quá rộng, nhiều workload dùng chung, không tách staging/production, tin tenantId client, superuser bypass RLS, khả năng DDL/DELETE và khó truy vết actor.
-2. Tách billing_api_read, billing_api_write, billing_export_worker, billing_migrator và admin; grant theo bảng/cột/action, không dùng admin cho request thường ngày.
-3. RLS theo custom setting có thể giúp chống query thiếu tenant nếu backend giữ quyền kiểm soát SQL, nhưng **không chống được người có thể tự đặt setting**. Bảo vệ thêm bằng AuthZ server và cơ chế cách ly mạnh hơn tùy threat model.
-4. Kiểm thử read role không thể DELETE; query T-BETA trong context T-ALPHA không trả dữ liệu; user thiếu quyền trên invoice trong cùng tenant bị chặn tại API.
-5. Ghi workload principal, user khởi tạo đã xác minh, DB role, jobId, tenant, resource, action, decision và policyVersion; không log mật khẩu/token.
+1. One overly broad credential, shared across multiple workloads, no staging/production separation, trusting client-supplied `tenantId`, superuser bypassing RLS, DDL/DELETE capability, and difficulty tracing actors.
+2. Separate `billing_api_read`, `billing_api_write`, `billing_export_worker`, `billing_migrator`, and admin; grant by table/column/action, never using admin for routine requests.
+3. Custom-setting RLS can help guard against queries missing a tenant filter if the backend retains control over SQL, but **cannot stop someone who can set the setting themselves**. Reinforce with server AuthZ and stronger isolation depending on your threat model.
+4. Test that the read role cannot DELETE; querying T-BETA under T-ALPHA context returns no rows; a user lacking permission on an invoice within the same tenant is blocked at the API.
+5. Record workload principal, verified initiating user, DB role, jobId, tenant, resource, action, decision, and policyVersion; never log passwords/tokens.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-- [ ] Kiểm kê mọi account DB của user, API, worker, CI, migration, backup và admin.
-- [ ] Xác định action và dữ liệu cần thiết cho từng workload.
-- [ ] Tách runtime, migration, môi trường và quyền khẩn cấp.
-- [ ] Không cấp superuser/owner/BYPASSRLS cho runtime khi không cần.
-- [ ] GRANT đúng CONNECT, USAGE và quyền table/column/function/sequence đã review.
-- [ ] Xem xét quyền qua PUBLIC, membership, owner và default privileges.
-- [ ] Rà soát view, SECURITY DEFINER, bảng mới, search, export và backup.
-- [ ] Xác thực principal, kiểm tra RBAC/ABAC, owner và tenant tại server.
-- [ ] RLS được thử bằng đúng role runtime, có kiểm tra multiple policies/FORCE RLS.
-- [ ] Không coi tenantId do client hoặc custom setting SQL tự đặt là chứng cứ không thể giả mạo.
-- [ ] Connection pool không rò trạng thái giữa các tenant.
-- [ ] Credential được bảo vệ, luân phiên, tách môi trường và thu hồi.
-- [ ] Có review, audit, kiểm thử quyền và kế hoạch xử lý lỗi khi thay đổi GRANT/REVOKE.
-- [ ] Ca kiểm thử Deny xác minh không có dữ liệu hoặc tác dụng phụ trái phép.
+- [ ] Inventory all DB accounts across users, APIs, workers, CI, migrations, backups, and admins.
+- [ ] Identify required actions and data for each workload.
+- [ ] Separate runtime, migration, environment, and emergency privileges.
+- [ ] Avoid granting superuser/owner/BYPASSRLS to runtime roles unless truly required.
+- [ ] Grant reviewed CONNECT, USAGE, and table/column/function/sequence privileges.
+- [ ] Audit privileges inherited via PUBLIC, role memberships, ownership, and default privileges.
+- [ ] Review views, SECURITY DEFINER routines, new tables, search, exports, and backups.
+- [ ] Authenticate principals and enforce RBAC/ABAC, owner, and tenant checks on the server.
+- [ ] Test RLS under the actual runtime role, checking multiple policies and FORCE RLS.
+- [ ] Never treat client-supplied `tenantId` or self-settable SQL custom settings as unforgeable proof.
+- [ ] Ensure connection pools do not leak state across tenants.
+- [ ] Protect, rotate, environment-isolate, and revoke credentials.
+- [ ] Enforce review, auditing, permission tests, and error-handling plans for GRANT/REVOKE changes.
+- [ ] Verify Deny test cases produce no unauthorized data or side effects.
 
-## Ghi nhớ
+## Key takeaways
 
-**Least privilege cho database** giới hạn mỗi database principal ở **đúng database, schema, bảng, cột và action** cần cho nhiệm vụ, đồng thời tách runtime khỏi migration và quản trị. RLS có thể bổ sung bảo vệ từng hàng, nhưng cần nhận thức rõ khả năng miễn RLS của role đặc quyền và giới hạn của context do tài khoản SQL tự đặt. **Authorization nghiệp vụ tại server** vẫn phải xét subject, action, resource, tenant và các điều kiện thực tế; kết hợp với credential an toàn, audit và kiểm thử truy cập bị từ chối.
+**Least privilege for databases** restricts each database principal to the **exact database, schema, table, column, and action** needed for its task, while separating runtime roles from migrations and administration. RLS can add row-level defense, provided you account for privileged-role exemptions and the limits of SQL-account-settable context. **Server-side business authorization** must still evaluate subject, action, resource, tenant, and real conditions, paired with secure credentials, auditing, and negative access testing.

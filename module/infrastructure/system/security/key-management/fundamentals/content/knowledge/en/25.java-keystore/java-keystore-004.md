@@ -1,79 +1,79 @@
 # JCEKS
 
-Java cung cấp `KeyStore` như một API thống nhất để lưu và truy xuất khóa mật mã cùng chứng thư số. Khi một ứng dụng cần giữ khóa AES, khóa riêng của một cặp khóa hoặc chứng thư CA, nó có thể dùng API này thay vì tự xây dựng định dạng lưu trữ. **JCEKS** là một loại keystore gắn với hệ sinh thái Java, từng được dùng để lưu cả khóa bí mật đối xứng và khóa riêng.
+Java provides `KeyStore` as a unified API for storing and retrieving cryptographic keys as well as digital certificates. When an application needs to hold an AES key, the private key of a key pair, or a CA certificate, it can use this API rather than inventing a custom storage format. **JCEKS** is a keystore type tied to the Java ecosystem that has historically been used to store both symmetric secret keys and private keys.
 
-JCEKS hữu ích khi phải duy trì một ứng dụng Java cũ hoặc đọc một kho khóa đã tồn tại. Tuy nhiên, đây là định dạng độc quyền của Java và cơ chế bảo vệ khóa trong triển khai truyền thống đã cũ. Khi thiết kế mới, cần đánh giá PKCS12, KMS hoặc HSM theo yêu cầu tương thích, khả năng bảo vệ khóa và vận hành của hệ thống.
+JCEKS is useful when maintaining a legacy Java application or reading an existing keystore. However, it is a proprietary Java format, and the key protection mechanism in traditional implementations is outdated. For new designs, evaluate PKCS12, KMS, or HSM against the system's compatibility, key protection, and operational requirements.
 
-## 1. KeyStore trong Java dùng để làm gì?
+## 1. What is KeyStore used for in Java?
 
-`java.security.KeyStore` là lớp API cho phép ứng dụng thao tác với một kho chứa các entry có tên định danh. Mỗi entry được truy xuất thông qua một **alias**. Ứng dụng có thể nạp kho từ tệp, tạo kho mới, thêm hoặc lấy entry, rồi lưu lại.
+`java.security.KeyStore` is an API class that allows an application to operate on a store containing named entries. Each entry is accessed via an **alias**. An application can load a store from a file, create a new store, add or retrieve entries, and save it back.
 
-Các loại entry quan trọng gồm:
+The core entry types include:
 
-| Loại entry | Nội dung | Ví dụ sử dụng |
+| Entry type | Contents | Usage example |
 |---|---|---|
-| `PrivateKeyEntry` | Khóa riêng và chuỗi chứng thư xác nhận khóa công khai tương ứng | Khóa riêng TLS, khóa ký số |
-| `SecretKeyEntry` | Khóa bí mật đối xứng | Khóa AES dùng mã hóa dữ liệu ứng dụng |
-| `TrustedCertificateEntry` | Một chứng thư được tin cậy, không kèm khóa riêng | Chứng thư CA gốc hoặc chứng thư đối tác |
+| `PrivateKeyEntry` | Private key and certificate chain certifying the corresponding public key | TLS private key, digital signing key |
+| `SecretKeyEntry` | Symmetric secret key | AES key used to encrypt application data |
+| `TrustedCertificateEntry` | A trusted certificate without an accompanying private key | Root CA certificate or partner certificate |
 
-KeyStore là API và mô hình lưu trữ. Định dạng tệp, thuật toán bảo vệ entry và khả năng hỗ trợ từng loại entry phụ thuộc vào **loại keystore** cùng provider triển khai nó. Vì vậy, gọi `KeyStore.getInstance("JCEKS")` có ý nghĩa chọn một định dạng và cách triển khai cụ thể, không chỉ là đặt tên tệp có đuôi `.jceks`.
+KeyStore is an API and storage model. The file format, entry protection algorithms, and support for each entry type depend on the **keystore type** and the provider implementing it. Therefore, calling `KeyStore.getInstance("JCEKS")` means selecting a specific format and implementation, not merely naming a file with a `.jceks` extension.
 
-## 2. JCEKS là gì?
+## 2. What is JCEKS?
 
-JCEKS là viết tắt của *Java Cryptography Extension KeyStore*. Đây là loại keystore độc quyền do provider SunJCE trong các bản JDK của Oracle/OpenJDK cung cấp. JCEKS mở rộng khả năng của JKS truyền thống, đặc biệt ở việc lưu `SecretKeyEntry` bên cạnh khóa riêng và chứng thư.
+JCEKS stands for *Java Cryptography Extension KeyStore*. It is a proprietary keystore type provided by the `SunJCE` provider in Oracle/OpenJDK JDK distributions. JCEKS extends the capabilities of traditional JKS, notably by storing `SecretKeyEntry` alongside private keys and certificates.
 
-JCEKS thường được nhận diện bằng:
+JCEKS is typically identified by:
 
-- Loại keystore được chọn bằng tên `JCEKS` trong Java API hoặc `-storetype JCEKS` trong `keytool`.
-- Tệp lưu trữ có cấu trúc nhị phân riêng của hệ sinh thái Java, không phải định dạng trao đổi chuẩn phổ biến như PKCS12.
-- Có thể chứa khóa bí mật đối xứng, khóa riêng và chứng thư tin cậy.
-- Việc đọc tệp phụ thuộc vào provider có hỗ trợ JCEKS và khả năng tương thích của phiên bản Java.
+- A keystore type selected by the name `JCEKS` in the Java API or `-storetype JCEKS` in `keytool`.
+- A storage file with a binary structure specific to the Java ecosystem, rather than a widely adopted standard interchange format like PKCS12.
+- The ability to contain symmetric secret keys, private keys, and trusted certificates.
+- File readability depending on a provider that supports JCEKS and Java version compatibility.
 
-Tên tệp thường dùng phần mở rộng `.jceks`, nhưng phần mở rộng không quyết định loại keystore. Khi nạp tệp, ứng dụng phải chỉ định đúng loại và provider tương ứng.
+Files typically use the `.jceks` extension, though the extension does not determine the keystore type. When loading a file, the application must specify the right type and corresponding provider.
 
-### JCEKS, JKS và PKCS12
+### JCEKS, JKS, and PKCS12
 
-| Tiêu chí | JKS | JCEKS | PKCS12 |
+| Criterion | JKS | JCEKS | PKCS12 |
 |---|---|---|---|
-| Bản chất | Định dạng keystore truyền thống của Java | Định dạng keystore độc quyền của Java Cryptography Extension | Định dạng trao đổi mật mã được chuẩn hóa |
-| Khóa riêng và chứng thư | Có | Có | Có |
-| Khóa bí mật đối xứng | Triển khai JKS truyền thống không hỗ trợ `SecretKeyEntry` theo cách chuẩn của KeyStore API | Hỗ trợ `SecretKeyEntry` | Khả năng lưu khóa bí mật phụ thuộc JDK/provider và mức tương thích cần kiểm chứng |
-| Khả năng trao đổi với công cụ khác | Hạn chế | Hạn chế hơn do tính đặc thù của Java | Rộng hơn, được nhiều nền tảng và công cụ hỗ trợ |
-| Vai trò hiện nay | Chủ yếu gặp trong hệ thống cũ | Thường gặp khi duy trì kho khóa Java cũ có khóa đối xứng | Lựa chọn phổ biến cho kho khóa cần tương thích rộng |
+| Nature | Traditional Java keystore format | Proprietary keystore format of the Java Cryptography Extension | Standardized cryptographic exchange format |
+| Private keys and certificates | Yes | Yes | Yes |
+| Symmetric secret keys | Traditional JKS implementations do not support `SecretKeyEntry` in the standard KeyStore API way | Supports `SecretKeyEntry` | Secret key storage capability depends on JDK/provider and requires compatibility verification |
+| Interoperability with other tools | Limited | More limited due to Java specificity | Broader, supported across many platforms and tools |
+| Current role | Mostly seen in legacy systems | Commonly seen when maintaining legacy Java keystores containing symmetric keys | Common choice for keystores requiring broad compatibility |
 
-Từ Java 9, PKCS12 trở thành loại keystore mặc định khi ứng dụng không chỉ định loại khác. Điều này không làm JCEKS tự động biến mất: ứng dụng cũ vẫn có thể cần đọc hoặc ghi JCEKS. Tuy nhiên, khi tạo hệ thống mới, nên chọn định dạng dựa trên yêu cầu hiện tại thay vì mặc định chọn JCEKS chỉ vì ứng dụng được viết bằng Java.
+Since Java 9, PKCS12 is the default keystore type when an application does not specify another type. This does not make JCEKS vanish automatically: legacy applications may still need to read or write JCEKS. However, when building new systems, choose a format based on current requirements rather than defaulting to JCEKS simply because the application is written in Java.
 
-## 3. Alias, entry và các lớp bảo vệ
+## 3. Aliases, entries, and protection layers
 
-Một keystore có thể chứa nhiều entry với alias khác nhau. Ví dụ, một ứng dụng có thể dùng alias `tls-server` cho khóa riêng TLS, `data-encryption` cho khóa AES và `partner-ca` cho chứng thư CA đối tác. Alias giúp ứng dụng định vị entry, nhưng bản thân alias không phải cơ chế phân quyền.
+A keystore can contain multiple entries with different aliases. For example, an application might use the alias `tls-server` for a TLS private key, `data-encryption` for an AES key, and `partner-ca` for a partner CA certificate. An alias helps the application locate an entry, but the alias itself is not an authorization mechanism.
 
-Khi làm việc với JCEKS, cần phân biệt hai lớp mật khẩu:
+When working with JCEKS, distinguish two password layers:
 
-| Mật khẩu | Mục đích |
+| Password | Purpose |
 |---|---|
-| Keystore password | Được dùng khi nạp và lưu kho; triển khai JCEKS kiểm tra tính toàn vẹn của dữ liệu kho bằng mật khẩu này. |
-| Entry password | Bảo vệ khóa của một entry, chẳng hạn `SecretKeyEntry` hoặc `PrivateKeyEntry`, khi ghi và đọc entry đó. |
+| Keystore password | Used when loading and saving the store; the JCEKS implementation verifies the integrity of the store data using this password. |
+| Entry password | Protects the key of an entry, such as `SecretKeyEntry` or `PrivateKeyEntry`, when writing and reading that entry. |
 
-Hai mật khẩu có thể được đặt giống nhau, nhưng tách biệt giúp giới hạn phạm vi khi một thông tin xác thực bị lộ. Ứng dụng cần quản lý cả hai bằng cơ chế cấp phát bí mật phù hợp, không ghi mật khẩu vào mã nguồn, tệp cấu hình công khai, log hoặc tham số dòng lệnh có thể bị quan sát.
+The two passwords can be set to the same value, but separating them limits blast radius if one credential is exposed. The application must manage both via an appropriate secret-provisioning mechanism and never write passwords in source code, public configuration files, logs, or observable command-line arguments.
 
-`TrustedCertificateEntry` chỉ chứa chứng thư công khai nên không có khóa riêng cần bảo vệ bằng entry password. Dù vậy, ứng dụng vẫn phải kiểm tra nguồn gốc và chính sách tin cậy của chứng thư trước khi thêm nó vào kho.
+`TrustedCertificateEntry` contains only a public certificate and therefore has no private key to protect with an entry password. Even so, the application must still verify the certificate's provenance and trust policy before adding it to the store.
 
-## 4. Cơ chế bảo vệ và giới hạn bảo mật của JCEKS
+## 4. Protection mechanisms and security limitations of JCEKS
 
-JCEKS bảo vệ dữ liệu kho và mã hóa khóa được lưu trong các entry. Trong triển khai SunJCE truyền thống, cơ chế bảo vệ khóa gắn với thuật toán password-based encryption `PBEWithMD5AndTripleDES`. Đây là lựa chọn lịch sử; MD5 và Triple DES không nên được xem là nền tảng mật mã hiện đại cho một thiết kế mới.
+JCEKS protects store data and encrypts keys stored in entries. In the traditional `SunJCE` implementation, the key protection mechanism is tied to the password-based encryption algorithm `PBEWithMD5AndTripleDES`. This is a historical choice; MD5 and Triple DES should not be regarded as a modern cryptographic foundation for a new design.
 
-Một số hệ quả cần hiểu rõ:
+Several implications must be clearly understood:
 
-- Mật khẩu mạnh làm tăng chi phí đoán mật khẩu, nhưng không biến một thuật toán bảo vệ cũ thành thuật toán hiện đại.
-- Mã hóa tệp keystore không bảo vệ khóa nếu ứng dụng hoặc tiến trình đang chạy đã bị chiếm quyền và có thể lấy mật khẩu hoặc yêu cầu provider giải mã entry.
-- JCEKS là kho lưu trữ phần mềm. Nó không cung cấp ranh giới bảo vệ vật lý và khả năng chống trích xuất khóa như HSM.
-- Quyền truy cập tệp, bản sao lưu, snapshot, quyền của tài khoản chạy ứng dụng và cách phân phối mật khẩu đều ảnh hưởng đến mức an toàn thực tế.
+- A strong password increases the cost of password guessing, but does not turn a legacy protection algorithm into a modern one.
+- Keystore file encryption does not protect keys if the running application or process has already been compromised and can obtain the password or ask the provider to decrypt entries.
+- JCEKS is a software storage mechanism. It does not provide a physical protection boundary or hardware resistance against key extraction like an HSM.
+- File permissions, backups, snapshots, privileges of the account running the application, and password distribution all affect actual security.
 
-Do đó, JCEKS có thể đáp ứng nhu cầu tương thích của một hệ thống cũ, nhưng không nên được coi là giải pháp thay thế KMS/HSM cho các khóa có yêu cầu bảo vệ cao. Với hệ thống mới, hãy đánh giá PKCS12 cho nhu cầu lưu trữ tệp và KMS/HSM cho nhu cầu kiểm soát khóa tập trung, audit, phân quyền và thao tác mật mã trong ranh giới bảo vệ chuyên dụng.
+Therefore, JCEKS may satisfy compatibility needs for a legacy system, but should not be treated as a replacement for a KMS/HSM for keys with high protection requirements. For new systems, evaluate PKCS12 for file-based storage needs and KMS/HSM for centralized key control, auditing, authorization, and cryptographic operations inside a dedicated security boundary.
 
-## 5. Tạo và kiểm tra JCEKS bằng keytool
+## 5. Creating and inspecting JCEKS with keytool
 
-`keytool` là công cụ dòng lệnh của JDK để quản lý keystore. Ví dụ sau tạo một khóa AES 256 bit và lưu nó dưới dạng `SecretKeyEntry` trong JCEKS:
+`keytool` is the JDK command-line utility for managing keystores. The following example generates a 256-bit AES key and stores it as a `SecretKeyEntry` in JCEKS:
 
 ```bash
 keytool -genseckey \
@@ -84,9 +84,9 @@ keytool -genseckey \
   -storetype JCEKS
 ```
 
-Khi được hỏi, nhập keystore password và key password theo chính sách của tổ chức. Có thể đặt hai mật khẩu khác nhau để tách quyền mở kho và quyền sử dụng khóa của entry. Không đưa mật khẩu thật trực tiếp vào câu lệnh hoặc lưu câu lệnh có chứa mật khẩu trong lịch sử shell.
+When prompted, enter the keystore password and key password per organizational policy. You can set two different passwords to separate store-opening privileges from entry key-usage privileges. Do not put real passwords directly in the command or save commands containing passwords in shell history.
 
-Liệt kê các entry để xác nhận alias và loại entry:
+List entries to confirm aliases and entry types:
 
 ```bash
 keytool -list -v \
@@ -94,24 +94,24 @@ keytool -list -v \
   -storetype JCEKS
 ```
 
-Kết quả giúp kiểm tra loại keystore, alias, loại entry và một số metadata. Không dùng việc liệt kê thành công làm bằng chứng duy nhất rằng khóa có thể thực hiện đúng thao tác mã hóa hoặc giải mã trong ứng dụng; cần kiểm tra khả năng nạp entry và thực hiện thao tác dự kiến trong môi trường kiểm thử.
+The output helps verify the keystore type, aliases, entry types, and some metadata. Do not treat a successful listing as the sole proof that the key can perform the intended encryption or decryption operations in the application; verify loading the entry and executing the expected operation in a test environment.
 
-Một số lệnh quản trị khác:
+Other administrative commands:
 
 ```bash
-# Xem danh sách entry
+# View entry list
 keytool -list -keystore application-keys.jceks -storetype JCEKS
 
-# Xóa một alias khỏi kho
+# Delete an alias from the store
 keytool -delete -alias application-aes \
   -keystore application-keys.jceks -storetype JCEKS
 ```
 
-Xóa alias chỉ loại bỏ entry khỏi cấu trúc keystore đang được cập nhật. Nó không bảo đảm mọi bản sao của khóa đã biến mất khỏi ổ đĩa, journal, snapshot, bản sao lưu hoặc hệ thống lưu trữ bên dưới. Khi cần hủy khóa, phải xử lý toàn bộ bản sao và quy trình lưu trữ theo chính sách vòng đời khóa.
+Deleting an alias only removes the entry from the keystore structure being updated. It does not guarantee all copies of the key have disappeared from disk, journals, snapshots, backups, or underlying storage systems. When key destruction is required, all copies and storage workflows must be handled according to key lifecycle policy.
 
-## 6. Đọc và ghi SecretKeyEntry bằng Java
+## 6. Reading and writing SecretKeyEntry with Java
 
-Ví dụ sau minh họa cách tạo một keystore mới hoặc nạp keystore hiện có, lưu một khóa AES và đọc lại khóa theo alias. Đoạn mã dùng Java 11 trở lên và nhận mật khẩu từ bên gọi để ứng dụng có thể lấy chúng từ một nguồn bí mật được kiểm soát.
+The following example demonstrates creating a new keystore or loading an existing one, storing an AES key, and reading it back by alias. The code targets Java 11 or later and accepts passwords from the caller so the application can obtain them from a controlled secret source.
 
 ```java
 import java.io.InputStream;
@@ -192,23 +192,23 @@ public final class JceksExample {
 }
 ```
 
-Trong ứng dụng thực tế, bên gọi cần xóa nội dung các mảng `char[]` khi không còn cần dùng, chẳng hạn bằng `java.util.Arrays.fill(password, '\0')` trong khối `finally`. Việc xóa mảng giảm thời gian bí mật tồn tại trong bộ nhớ do ứng dụng kiểm soát, nhưng không bảo đảm xóa mọi bản sao do JVM hoặc provider có thể đã tạo.
+In production applications, the caller should clear the contents of `char[]` arrays when no longer needed, such as with `java.util.Arrays.fill(password, '\0')` inside a `finally` block. Clearing the array reduces how long secrets remain in application-controlled memory, but does not guarantee the erasure of every copy that the JVM or provider may have created.
 
-Các điểm cần chú ý trong ví dụ:
+Key points to note in the example:
 
-1. `KeyStore.getInstance("JCEKS")` chọn đúng loại keystore; nếu provider không có sẵn hoặc bị cấu hình loại bỏ, ứng dụng cần xử lý lỗi khởi tạo.
-2. `load(null, storePassword)` khởi tạo kho mới. Khi tệp đã tồn tại, phải nạp kho bằng mật khẩu tương ứng thay vì tạo lại và ghi đè dữ liệu.
-3. `SecretKeyEntry` biểu diễn khóa đối xứng; `PasswordProtection` cung cấp entry password để bảo vệ khóa khi lưu và truy xuất.
-4. `store(output, storePassword)` ghi kho xuống tệp và áp dụng cơ chế bảo vệ toàn vẹn của keystore.
-5. Ứng dụng không nên log đối tượng khóa, `getEncoded()` hoặc nội dung mật khẩu trong quá trình xử lý.
+1. `KeyStore.getInstance("JCEKS")` selects the right keystore type; if the provider is unavailable or configured out, the application must handle initialization failure.
+2. `load(null, storePassword)` initializes an empty store. When the file already exists, load the store with its password instead of recreating and overwriting data.
+3. `SecretKeyEntry` represents a symmetric key; `PasswordProtection` provides the entry password to protect the key during storage and retrieval.
+4. `store(output, storePassword)` writes the store to disk and applies the keystore's integrity protection mechanism.
+5. The application should never log key objects, `getEncoded()`, or password contents during processing.
 
-Trong hệ thống cần độ sẵn sàng cao, thao tác cập nhật tệp nên được thiết kế để tránh ghi dở dang, ví dụ ghi ra tệp tạm trong cùng filesystem, đồng bộ dữ liệu theo yêu cầu rồi thay thế tệp đích bằng thao tác phù hợp với nền tảng. Đồng thời cần khóa đồng bộ khi nhiều tiến trình cùng cập nhật một keystore để tránh mất thay đổi.
+In systems requiring high availability, file update operations should be designed to prevent partial writes—for example, writing to a temporary file on the same filesystem, syncing data as required, and then replacing the target file using a platform-appropriate operation. Concurrent updates from multiple processes must also be synchronized via locking to avoid lost changes.
 
-## 7. Dùng JCEKS để lưu khóa riêng và chứng thư
+## 7. Using JCEKS to store private keys and certificates
 
-JCEKS cũng có thể lưu `PrivateKeyEntry`. Entry này gồm khóa riêng và chuỗi chứng thư liên quan. Ứng dụng có thể đọc khóa riêng sau khi xác minh mật khẩu entry và dùng chứng thư đi kèm để xây dựng danh tính hoặc chuỗi chứng thư.
+JCEKS can also store a `PrivateKeyEntry`. This entry consists of a private key and its associated certificate chain. An application can read the private key after verifying the entry password and use the accompanying certificates to establish an identity or certificate chain.
 
-Ví dụ khởi tạo một keystore từ tệp hiện có:
+Example initializing a keystore from an existing file:
 
 ```java
 KeyStore keyStore = KeyStore.getInstance("JCEKS");
@@ -225,31 +225,31 @@ try {
     }
     KeyStore.PrivateKeyEntry identity =
             (KeyStore.PrivateKeyEntry) entry;
-    // Dùng private key và certificate chain theo mục đích đã được cấp quyền.
+    // Use private key and certificate chain for the authorized purpose.
 } finally {
     protection.destroy();
 }
 ```
 
-Không phải cứ lấy được `PrivateKeyEntry` là có thể sử dụng khóa an toàn. Ứng dụng cần kiểm tra chuỗi chứng thư, mục đích sử dụng, thời hạn, thuật toán, độ dài khóa và chính sách tin cậy. Quyền sử dụng khóa riêng cũng cần được giới hạn theo vai trò và mục đích nghiệp vụ.
+Retrieving a `PrivateKeyEntry` does not automatically mean using the key is safe. The application must verify the certificate chain, key usage, validity period, algorithm, key length, and trust policy. Permissions to use the private key must also be restricted by role and business purpose.
 
-## 8. Quản lý mật khẩu và tệp JCEKS trong vận hành
+## 8. Managing JCEKS passwords and files in operations
 
-JCEKS thường được lưu dưới dạng tệp, do đó bảo mật phụ thuộc đáng kể vào hệ điều hành và quy trình triển khai. Các biện pháp vận hành cần có gồm:
+JCEKS is typically stored as a file, so security depends significantly on the operating system and deployment processes. Required operational measures include:
 
-- Đặt quyền đọc/ghi tệp chỉ cho tài khoản dịch vụ thực sự cần truy cập; hạn chế quyền của người dùng và tiến trình khác.
-- Không commit keystore hoặc mật khẩu vào Git, image container, artifact công khai hay hệ thống log.
-- Lấy mật khẩu từ secret manager hoặc cơ chế cấp phát bí mật được kiểm soát; giới hạn người và dịch vụ có thể truy cập.
-- Bảo vệ bản sao lưu, snapshot và bản sao trong pipeline triển khai với mức kiểm soát tương đương tệp gốc.
-- Ghi nhận ai hoặc dịch vụ nào đã truy cập, thay thế, sao lưu hay khôi phục keystore; cảnh báo các thay đổi bất thường.
-- Phân tách môi trường phát triển, kiểm thử và sản xuất; không dùng chung một khóa giữa các môi trường.
-- Có quy trình xoay vòng khóa, thay mật khẩu, thu hồi chứng thư và phục hồi khi tệp hoặc mật khẩu bị lộ.
+- Set file read/write permissions only for the service account that truly needs access; restrict permissions for other users and processes.
+- Never commit keystores or passwords to Git, container images, public artifacts, or logging systems.
+- Obtain passwords from a secret manager or controlled secret-provisioning mechanism; restrict which people and services can access them.
+- Protect backups, snapshots, and copies in deployment pipelines with controls equivalent to the original file.
+- Log which user or service accessed, replaced, backed up, or restored the keystore; alert on anomalous changes.
+- Separate development, testing, and production environments; never share a key across environments.
+- Maintain procedures for key rotation, password changes, certificate revocation, and recovery if a file or password is exposed.
 
-Đổi keystore password không đồng nghĩa với xoay vòng khóa mật mã. Nếu khóa AES đã bị lộ, cần tạo khóa mới, chuyển dữ liệu hoặc quy trình mã hóa sang khóa mới, xác định cách xử lý dữ liệu cũ và thu hồi khóa cũ theo kế hoạch. Tương tự, sao chép tệp sang vị trí mới không tạo ra một khóa mới.
+Changing the keystore password is not the same as rotating cryptographic keys. If an AES key is exposed, you must generate a new key, transition data or encryption workflows to the new key, determine how to handle old data, and retire the old key according to plan. Similarly, copying the file to a new location does not create a new key.
 
-## 9. Di chuyển từ JCEKS sang định dạng hoặc dịch vụ khác
+## 9. Migrating from JCEKS to another format or service
 
-Việc di chuyển thường cần thiết khi ứng dụng cần trao đổi kho khóa với công cụ ngoài Java, muốn dùng chuẩn phổ biến hơn hoặc chuyển sang quản lý khóa tập trung. Với entry khóa riêng và chứng thư, `keytool` có thể hỗ trợ nhập kho từ JCEKS sang PKCS12:
+Migration is often necessary when an application needs to exchange keystores with non-Java tools, adopt a more standard format, or move to centralized key management. For private key and certificate entries, `keytool` can assist in importing a store from JKS/JCEKS to PKCS12:
 
 ```bash
 keytool -importkeystore \
@@ -259,45 +259,45 @@ keytool -importkeystore \
   -deststoretype PKCS12
 ```
 
-Lệnh sẽ yêu cầu thông tin xác thực của kho nguồn và kho đích. Trước khi áp dụng trong sản xuất, cần kiểm tra phiên bản JDK/provider và khả năng chuyển đổi của từng loại entry. Đặc biệt, không được giả định mọi triển khai PKCS12 đều giữ được `SecretKeyEntry` theo cùng cách JCEKS đã lưu.
+The command will prompt for credentials for both the source and destination stores. Before applying in production, verify the JDK/provider version and the convertibility of each entry type. In particular, do not assume every PKCS12 implementation preserves `SecretKeyEntry` in the same way JCEKS stored it.
 
-Quy trình di chuyển nên gồm các bước:
+A migration procedure should include:
 
-1. Kiểm kê alias, loại entry, mục đích sử dụng, chủ sở hữu và ứng dụng đang phụ thuộc vào từng khóa.
-2. Sao lưu kho nguồn và kiểm soát quyền truy cập bản sao.
-3. Tạo kho đích, chuyển các entry được hỗ trợ và ghi nhận lỗi hoặc entry không thể chuyển.
-4. Đọc lại từng alias, xác minh loại entry, chuỗi chứng thư và khả năng sử dụng khóa bằng thao tác kiểm thử phù hợp.
-5. Cập nhật ứng dụng để chỉ định rõ loại keystore và provider; chạy thử trên môi trường tương đương sản xuất.
-6. Chuyển lưu lượng hoặc ứng dụng theo kế hoạch có khả năng quay lui; chỉ ngừng dùng kho cũ khi đã xác nhận mọi phụ thuộc.
-7. Xử lý bản sao cũ theo chính sách lưu trữ và hủy khóa khi vòng đời của chúng kết thúc.
+1. Inventory aliases, entry types, intended purposes, owners, and applications depending on each key.
+2. Back up the source store and restrict access to the backup copy.
+3. Create the destination store, migrate supported entries, and record any errors or non-convertible entries.
+4. Read back each alias, verify entry types, certificate chains, and key usability with appropriate test operations.
+5. Update applications to explicitly specify the keystore type and provider; test in a production-equivalent environment.
+6. Cut over traffic or applications under a plan with rollback capability; retire the old store only after confirming all dependencies.
+7. Handle old copies per retention policy and destroy keys when their lifecycle ends.
 
-Nếu mục tiêu là chuyển khóa sang KMS/HSM, cần đánh giá API import hoặc cơ chế tạo khóa trực tiếp trong dịch vụ đích. Một số khóa có thể không được phép xuất khỏi ranh giới bảo vệ; khi đó phải tạo khóa mới trong KMS/HSM và mã hóa lại dữ liệu hoặc thay đổi quy trình sử dụng khóa.
+If the goal is to migrate keys to a KMS/HSM, evaluate import APIs or generating keys directly inside the target service. Some keys may not be permitted to leave a security boundary; in that case, generate new keys inside the KMS/HSM and re-encrypt data or update key-usage workflows.
 
-## 10. Khi nào nên tiếp tục dùng JCEKS?
+## 10. When should you continue using JCEKS?
 
-JCEKS có thể vẫn cần thiết khi một ứng dụng Java hiện hữu phụ thuộc vào `SecretKeyEntry`, định dạng lưu trữ này đã được kiểm thử và tổ chức có kế hoạch duy trì tương thích trong một giai đoạn xác định. Khi đó, cần giới hạn phạm vi sử dụng, kiểm soát tệp và mật khẩu, kiểm kê khóa, giám sát truy cập và có lộ trình thay thế.
+JCEKS may still be necessary when an existing Java application depends on `SecretKeyEntry`, this storage format has been tested, and the organization plans to maintain compatibility for a defined period. In that case, limit usage scope, control files and passwords, inventory keys, monitor access, and maintain a replacement roadmap.
 
-Với hệ thống mới, hãy chọn theo nhu cầu:
+For new systems, choose according to requirements:
 
-| Nhu cầu | Hướng lựa chọn nên đánh giá |
+| Requirement | Recommended option to evaluate |
 |---|---|
-| Lưu khóa riêng và chứng thư theo định dạng dễ trao đổi giữa các nền tảng | PKCS12 |
-| Duy trì tương thích với ứng dụng Java cũ có `SecretKeyEntry` trong JCEKS | JCEKS trong phạm vi được kiểm soát, kèm kế hoạch chuyển đổi |
-| Quản lý khóa tập trung, audit, phân quyền và xoay vòng | KMS |
-| Bảo vệ khóa trong phần cứng chuyên dụng, hạn chế trích xuất khóa | HSM hoặc dịch vụ KMS được hỗ trợ bởi HSM |
+| Store private keys and certificates in a cross-platform interoperable format | PKCS12 |
+| Maintain compatibility with legacy Java applications holding `SecretKeyEntry` in JCEKS | JCEKS within a controlled scope, accompanied by a migration plan |
+| Centralized key management, auditing, authorization, and rotation | KMS |
+| Protect keys in dedicated hardware, restricting key extraction | HSM or HSM-backed KMS |
 
-Không nên chọn JCEKS chỉ vì tên gọi có chữ “Cryptography Extension”. Mức bảo vệ thực tế phụ thuộc vào thuật toán của provider, cách quản lý mật khẩu, quyền truy cập tệp, khả năng kiểm toán và nơi khóa được sử dụng. Khi khóa có giá trị cao hoặc cần kiểm soát chặt, hãy đưa việc bảo vệ khóa vào kiến trúc KMS/HSM và chính sách quản lý khóa tổng thể.
+Do not choose JCEKS simply because its name includes "Cryptography Extension." Actual protection depends on the provider's algorithms, password management, file access permissions, auditability, and where keys are used. When keys are high-value or require strict control, incorporate key protection into a KMS/HSM architecture and overall key management policy.
 
-## 11. Checklist rà soát một kho JCEKS
+## 11. JCEKS store review checklist
 
-- Xác định rõ provider, phiên bản JDK và loại keystore mà ứng dụng đang sử dụng.
-- Liệt kê alias, loại entry, chủ sở hữu, mục đích và ứng dụng phụ thuộc.
-- Phân biệt keystore password với entry password; lưu chúng trong hệ thống quản lý bí mật.
-- Xác minh quyền truy cập tệp, bản sao lưu, snapshot và log triển khai.
-- Kiểm tra thuật toán, độ dài khóa, chuỗi chứng thư và mục đích sử dụng của từng entry.
-- Không ghi mật khẩu, dữ liệu khóa hoặc kết quả `getEncoded()` vào log.
-- Kiểm thử nạp, đọc, ghi và sử dụng khóa sau khi triển khai hoặc nâng cấp JDK/provider.
-- Có quy trình sao lưu, khôi phục, xoay vòng, thu hồi và xử lý khi mật khẩu hoặc khóa bị lộ.
-- Đánh giá chuyển đổi sang PKCS12 hoặc KMS/HSM khi có yêu cầu tương thích hay bảo vệ cao hơn.
+- Explicitly identify the provider, JDK version, and keystore type the application uses.
+- List aliases, entry types, owners, purposes, and dependent applications.
+- Separate the keystore password from the entry password; store them in a secret management system.
+- Verify access permissions on files, backups, snapshots, and deployment logs.
+- Inspect the algorithm, key length, certificate chain, and intended usage of each entry.
+- Never log passwords, key data, or `getEncoded()` output.
+- Test loading, reading, writing, and using keys after deployment or JDK/provider upgrades.
+- Maintain procedures for backup, recovery, rotation, revocation, and handling exposed passwords or keys.
+- Evaluate migration to PKCS12 or KMS/HSM when higher interoperability or protection is required.
 
-JCEKS là một phần của lịch sử quản lý khóa trong Java và vẫn có thể xuất hiện trong các hệ thống đang vận hành. Hiểu đúng loại entry, cách bảo vệ mật khẩu và giới hạn của định dạng giúp đội ngũ duy trì hệ thống cũ an toàn hơn, đồng thời có cơ sở lập kế hoạch chuyển sang cơ chế quản lý khóa phù hợp với yêu cầu hiện đại.
+JCEKS is part of Java's key management history and still appears in running systems. Understanding entry types, password protection, and format limitations helps teams maintain legacy systems more safely while establishing a basis to plan migration toward key management mechanisms suited to modern requirements.

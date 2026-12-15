@@ -1,92 +1,92 @@
 # Algorithm agility
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong chương **Cryptography** của học phần **Token Security Fundamentals**, **algorithm agility** (*khả năng chuyển đổi thuật toán mật mã an toàn*) là năng lực **thay đổi có kiểm soát** thuật toán, tham số, khóa, thư viện và giao thức khi có rủi ro mới, yêu cầu tuân thủ mới hoặc nhu cầu vận hành mới — **mà không để đầu vào không tin cậy tự hạ cấp cơ chế bảo vệ**.
+In the **Cryptography** chapter of the **Token Security Fundamentals** module, **algorithm agility** (*the ability to transition cryptographic algorithms safely*) is the capability to **make controlled changes** to algorithms, parameters, keys, libraries, and protocols when new risks, compliance mandates, or operational needs arise—**without letting untrusted inputs downgrade protections**.
 
-Trong OAuth 2.0 và OpenID Connect (OIDC), vấn đề này đặc biệt rõ ở JWT/JWS/JWE: một access token hoặc ID token có thể tự khai `alg` trong phần header, nhưng **header chưa được xác minh không được quyền quyết định thuật toán mà ứng dụng sẽ tin**. Việc “hỗ trợ mọi thuật toán để dễ tương thích” có thể mở lại thuật toán yếu, tạo nhầm lẫn giữa khóa đối xứng và bất đối xứng hoặc cho token của issuer khác vượt qua ranh giới xác thực.
+In OAuth 2.0 and OpenID Connect (OIDC), this is especially clear in JWT/JWS/JWE: an access token or ID token can declare `alg` in its header, yet **an unverified header has no authority to decide which algorithm the application will trust**. "Supporting every algorithm for easy compatibility" can reopen weak algorithms, confuse symmetric and asymmetric keys, or let another issuer's tokens cross authentication boundaries.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **algorithm agility khác algorithm negotiation tùy ý** và khác với việc chỉ đổi `kid`/khóa ký.
-2. Phân biệt hash, MAC, digital signature, authenticated encryption, key agreement và TLS trong hệ thống token.
-3. Thiết kế **allowlist thuật toán theo issuer, token purpose, Client/Resource Server và trust domain**, không dựa vào header chưa verify.
-4. So sánh `HS256`, `RS256`, `PS256`, `ES256` và `EdDSA` cùng các ràng buộc key type, key size, thư viện, profile.
-5. Phân tích `alg=none`, **RS256↔HS256 confusion**, downgrade, key confusion, `kid` injection, `jku`/`x5u` và cross-JWT confusion.
-6. Hiểu sự khác nhau giữa **JWS `alg`**, **JWE `alg`/`enc`**, JOSE `kid`/JWK/JWKS và cipher suite TLS.
-7. Lập kế hoạch migration theo giai đoạn: inventory, chuẩn bị verifier, publish key, đổi issuer signing, theo dõi, vô hiệu thuật toán cũ, rollback có hạn.
-8. Áp dụng trong Java/Spring Security, phân biệt signed ID token, JWT/opaque access token, Client assertion, DPoP proof và mTLS.
-9. Kiểm thử cả **happy path, downgrade, lỗi vận hành, rotation, incident và quyền trên từng object/tenant**.
+1. Explain how **algorithm agility differs from arbitrary algorithm negotiation** and from merely swapping `kid`/signing keys.
+2. Distinguish hashes, MACs, digital signatures, authenticated encryption, key agreement, and TLS in token systems.
+3. Design **algorithm allowlists per issuer, token purpose, Client/Resource Server, and trust domain**, independent of unverified headers.
+4. Compare `HS256`, `RS256`, `PS256`, `ES256`, and `EdDSA` along with key-type, key-size, library, and profile constraints.
+5. Analyze `alg=none`, **RS256↔HS256 confusion**, downgrades, key confusion, `kid` injection, `jku`/`x5u`, and cross-JWT confusion.
+6. Understand the differences among **JWS `alg`**, **JWE `alg`/`enc`**, JOSE `kid`/JWK/JWKS, and TLS cipher suites.
+7. Plan phased migrations: inventory, prepare verifiers, publish keys, switch issuer signing, monitor, disable legacy algorithms, and bound rollbacks.
+8. Apply these patterns in Java/Spring Security, separating signed ID tokens, JWT/opaque access tokens, Client assertions, DPoP proofs, and mTLS.
+9. Test **happy paths, downgrades, operational failures, rotation, incidents, and per-object/tenant authorization**.
 
-## 1. Thuật toán mật mã không được bất biến mãi mãi
+## 1. Cryptographic algorithms are not immutable forever
 
-Một dịch vụ phát access token năm nay có thể dùng khóa RSA và `RS256`; trong tương lai muốn chuyển sang `PS256` hoặc `ES256` để đáp ứng policy/khả năng vận hành. Nếu mã nguồn hardcode một thuật toán mà không có kế hoạch cập nhật, hệ thống có thể gặp downtime khi issuer đổi cách ký. Ngược lại, nếu verifier chấp nhận **bất kỳ `alg` nào JWT tự khai**, hệ thống có nguy cơ bị mạo danh.
+An access-token issuer may use RSA keys with `RS256` today, and later need to move to `PS256` or `ES256` for policy or operational reasons. If code hardcodes a single algorithm with no update plan, the system can hit downtime when the issuer changes signing schemes. Conversely, if a verifier accepts **whatever `alg` the JWT claims**, the system risks impersonation.
 
-**Algorithm agility** là khả năng **chuyển đổi qua cơ chế an toàn được quản trị và kiểm thử**, không phải khả năng **tự động tin cơ chế yếu hơn**.
+**Algorithm agility** is the ability to **migrate through governed, tested mechanisms**, not the ability to **automatically trust weaker mechanisms**.
 
 ~~~text
-Trước migration:
-  AS ký JWT bằng RS256 + private key A.
-  RS chỉ chấp nhận RS256 và public key A thuộc issuer tin cậy.
+Before migration:
+  AS signs JWTs with RS256 + private key A.
+  RS accepts only RS256 and public key A from the trusted issuer.
 
-Giai đoạn chuyển tiếp có kiểm soát:
-  AS công bố public key B phù hợp PS256.
-  RS tạm chấp nhận {RS256, PS256} từ issuer đã tin
-    với key type, key ID, token profile và deadline cụ thể.
-  AS bắt đầu phát JWT PS256 bằng private key B.
+Controlled transition phase:
+  AS publishes public key B suitable for PS256.
+  RS temporarily accepts {RS256, PS256} from the trusted issuer
+    with explicit key types, key IDs, token profiles, and a deadline.
+  AS starts issuing PS256 JWTs with private key B.
 
-Sau migration:
-  RS chỉ chấp nhận PS256 theo policy.
-  RS256 bị gỡ khỏi allowlist; khóa A không còn được dùng.
+After migration:
+  RS accepts only PS256 per policy.
+  RS256 is removed from the allowlist; key A is retired.
 ~~~
 
-**Ví dụ là một kịch bản lựa chọn**, không khẳng định PS256 luôn là thuật toán tốt nhất cho mọi hệ thống hoặc mọi OP. Nếu thư viện, tiêu chuẩn ngành hay AS không hỗ trợ, cần chọn đường di chuyển phù hợp thay vì tự tạo thuật toán.
+**The example shows one transition option**, not a claim that PS256 is always optimal for every system or OP. If libraries, industry standards, or the AS lack support, choose an appropriate migration path rather than inventing an algorithm.
 
-### Ba chữ “đổi” không giống nhau
+### Three "changes" that are not the same
 
-| Hoạt động | Thay đổi chính | Có phải đổi thuật toán? | Ví dụ |
+| Activity | Primary change | Changes the algorithm? | Example |
 |---|---|---|---|
-| **Key rotation** | Thay **key pair/secret** nhưng giữ thuật toán. | Không nhất thiết. | `RS256/key-A` → `RS256/key-B`. |
-| **Algorithm migration** | Đổi thuật toán hoặc tham số mật mã được phép. | Có. | `RS256` → `PS256`. |
-| **Protocol/format migration** | Đổi profile hoặc biểu diễn credential. | Có thể liên quan nhưng rộng hơn. | JWT access token → opaque token với introspection. |
-| **Crypto provider migration** | Đổi thư viện/JCA provider, KMS/HSM, phần cứng. | Có thể vẫn dùng cùng alg. | Đổi signing service nhưng giữ `PS256`. |
+| **Key rotation** | Swap **key pair/secret** while keeping the algorithm. | Not necessarily. | `RS256/key-A` → `RS256/key-B`. |
+| **Algorithm migration** | Change allowed cryptographic algorithm or parameters. | Yes. | `RS256` → `PS256`. |
+| **Protocol/format migration** | Change credential profile or representation. | May relate, though broader. | JWT access token → opaque token with introspection. |
+| **Crypto provider migration** | Change library/JCA provider, KMS/HSM, hardware. | May keep the same `alg`. | Switch signing service while keeping `PS256`. |
 
-Mỗi hoạt động cần kiểm thử khác nhau. **Chỉ thay `kid` trong JWT không chứng minh thuật toán hay khóa đã thay**, và **chỉ thêm thuật toán mới vào allowlist không bảo đảm issuer đã phát token bằng thuật toán mới**.
+Each activity requires different tests. **Changing `kid` alone in a JWT does not prove the algorithm or key material changed**, and **adding a new algorithm to an allowlist does not ensure the issuer actually emits tokens under it**.
 
-## 2. Lập bản đồ mật mã trước khi thiết kế agility
+## 2. Map your cryptography before designing agility
 
-Trong một nền tảng token, các primitive thường có mục đích riêng:
+In a token platform, primitives serve distinct roles:
 
-| Cơ chế | Ví dụ | Chứng minh/bảo vệ điều gì? | Không tự bảo đảm |
+| Mechanism | Example | What does it prove/protect? | Does not automatically guarantee |
 |---|---|---|---|
-| **Hash** | SHA-256 | Tạo digest có tính chất chống va chạm/tiền ảnh theo giả định an toàn. | Không chứng minh người phát thông điệp. |
-| **HMAC/MAC** | HMAC-SHA-256 (`HS256` trong JOSE). | Toàn vẹn/xác thực giữa các bên cùng giữ secret. | Không phân biệt được bên nào nắm shared secret đã tạo MAC. |
-| **Chữ ký bất đối xứng** | RSA-PSS, ECDSA, EdDSA. | Private key ký; public key tương ứng xác minh. | JWT payload được giữ bí mật; issuer/audience/scope đã hợp lệ. |
-| **Mã hóa có xác thực (AEAD)** | AES-GCM. | Bí mật nội dung và phát hiện sửa ciphertext/tag khi dùng đúng. | Chủ thể của JWT có quyền gọi API nào. |
-| **Key agreement/encapsulation** | ECDH-ES trong JOSE profile thích hợp. | Thiết lập/bao bọc khóa phục vụ mã hóa. | Chính sách phân quyền của Client/RS. |
-| **CSPRNG** | `SecureRandom`/KMS RNG. | Sinh nonce, token, secret hoặc key material khó đoán. | Secret sẽ được lưu trữ an toàn sau khi tạo. |
-| **TLS** | TLS 1.2/1.3 với cipher suites phù hợp. | Bảo vệ kênh truyền và xác thực endpoint theo trust store. | Nội dung JWT tự động hợp lệ hoặc Client được cấp scope. |
+| **Hash** | SHA-256 | Produces digest with collision/preimage properties under security assumptions. | Does not prove who issued the message. |
+| **HMAC/MAC** | HMAC-SHA-256 (`HS256` in JOSE). | Integrity/authenticity among parties holding the same secret. | Does not distinguish which shared-secret holder created the MAC. |
+| **Asymmetric signature** | RSA-PSS, ECDSA, EdDSA. | Private key signs; matching public key verifies. | That the JWT payload is confidential or issuer/audience/scope are valid. |
+| **Authenticated encryption (AEAD)** | AES-GCM. | Content confidentiality and ciphertext/tag tamper detection when used properly. | Which APIs the JWT subject may call. |
+| **Key agreement/encapsulation** | ECDH-ES in an appropriate JOSE profile. | Establishes/wraps keys for encryption. | Client/RS authorization policies. |
+| **CSPRNG** | `SecureRandom`/KMS RNG. | Generates unpredictable nonces, tokens, secrets, or key material. | That secrets will be stored safely afterward. |
+| **TLS** | TLS 1.2/1.3 with appropriate cipher suites. | Protects transport channel and authenticates endpoints per trust store. | That JWT contents are valid or the Client was granted scopes. |
 
-### Những lớp thường xuất hiện trong Authorization Code + PKCE
+### Layers commonly appearing in Authorization Code + PKCE
 
 ~~~mermaid
 flowchart TD
     C["OAuth Client"] -->|"Authorization Code + PKCE S256"| AS["Authorization Server"]
     AS -->|"JWS: private signing key"| AT["JWT access token"]
-    AS -->|"Opaque access token tùy profile"| OP["Opaque token"]
+    AS -->|"Opaque access token per profile"| OP["Opaque token"]
     AT --> RS["Resource Server"]
     OP --> IN["Trusted introspection"]
     IN --> RS
-    RS -->|"JWK public key + JOSE policy"| V["Verify issuer/signature hoặc trạng thái"]
+    RS -->|"JWK public key + JOSE policy"| V["Verify issuer/signature or status"]
     V --> A["Validate aud, type, exp, scope, tenant/object"]
-    A --> R["Permit hoặc deny"]
+    A --> R["Permit or deny"]
 ~~~
 
-**PKCE `S256` không có nghĩa Access Token phải dùng `HS256` hoặc `RS256`.** PKCE dùng SHA-256 tạo **code challenge** từ code verifier; đây không phải thuật toán ký JWT. Thuật toán trong `JWS alg` là lựa chọn khác với thuật toán TLS, thuật toán mã hóa storage hoặc hàm hash của PKCE.
+**PKCE `S256` does not mean Access Tokens must use `HS256` or `RS256`.** PKCE uses SHA-256 to derive the **code challenge** from the code verifier; it is not the JWT signing algorithm. The `JWS alg` is an independent choice from TLS algorithms, storage encryption, or PKCE's hash function.
 
-## 3. Ranh giới tin cậy: ai được chọn thuật toán?
+## 3. Trust boundary: who gets to choose the algorithm?
 
-Một JWT có protected header:
+A JWT has a protected header:
 
 ~~~json
 {
@@ -96,43 +96,43 @@ Một JWT có protected header:
 }
 ~~~
 
-Các trường header được bảo vệ **bởi chữ ký**, nhưng **trước khi xác minh chữ ký**, chúng vẫn chỉ là dữ liệu do bên gửi token cung cấp. Verifier có thể đọc `alg` và `kid` để **định tuyến tới thuật toán/khóa đã được chính sách cho phép**, chứ không được coi chúng là **mệnh lệnh mở quyền**.
+Header fields are **signature-protected**, yet **before signature verification**, they are merely sender-supplied data. The verifier may read `alg` and `kid` to **route to a policy-approved algorithm/key**, never treating them as **commands granting privileges**.
 
-### Phân quyền quyết định
+### Decision authority
 
-| Thuộc tính | Ai có thẩm quyền quyết định? |
+| Property | Who holds decision authority? |
 |---|---|
-| Issuer nào được tin | Cấu hình/tín nhiệm quản trị của RP hoặc RS. |
-| Token profile nào được nhận | RP/RS theo OIDC/OAuth và hợp đồng nghiệp vụ. |
-| Allowed signing algorithms | Chính sách của verifier theo issuer/profile, phù hợp đăng ký/metadata đã kiểm tra. |
-| Dùng key set nào | Trusted issuer → trusted metadata/`jwks_uri` hoặc key registration đáng tin. |
-| `kid` chọn khóa nào | Verifier tìm **trong đúng key set đã tin**, kiểm tra tính duy nhất/compatibility. |
-| Token `aud`, `scope`, `exp` có hợp lệ | Verifier theo resource/client policy sau khi verify chữ ký. |
-| User có quyền đối với order cụ thể | Resource Server và dữ liệu/quy tắc nghiệp vụ đáng tin. |
+| Which issuers are trusted | Administrative trust configuration of the RP or RS. |
+| Which token profiles are accepted | RP/RS per OIDC/OAuth and business contract. |
+| Allowed signing algorithms | Verifier policy per issuer/profile, aligned with verified registrations/metadata. |
+| Which key set to use | Trusted issuer → trusted metadata/`jwks_uri` or trusted key registration. |
+| Which key `kid` selects | Verifier looks up **inside that trusted key set**, checking uniqueness/compatibility. |
+| Whether `aud`, `scope`, `exp` are valid | Verifier per resource/client policy after signature verification. |
+| Whether user can access a specific order | Resource Server and trusted business data/rules. |
 
-### Quy tắc một chiều
-
-~~~text
-Policy đáng tin -> quyết định thuật toán/khóa/token type được chấp nhận
-JWT header chưa verify -> chỉ được cung cấp gợi ý chọn trong chính sách
-JWS signature hợp lệ -> mới cho phép tin claims dưới policy
-Validated claims -> tiếp tục authorization, không tự phát quyền rộng hơn
-~~~
-
-Không dùng:
+### One-way flow rule
 
 ~~~text
-JWT header alg -> tự bật thuật toán đó
-JWT header jku -> tải public key tùy ý rồi tin
-JWT payload iss -> tự tin issuer chưa được đăng ký
-JWT payload scope -> bỏ qua Resource Server policy
+Trusted policy -> decides accepted algorithms/keys/token types
+Unverified JWT header -> may only hint selection within policy
+Valid JWS signature -> permits trusting claims under policy
+Validated claims -> proceeds to authorization, never auto-widens rights
 ~~~
 
-## 4. `alg=none`: khả năng thuật toán không có chữ ký không phải “tính linh hoạt”
+Never do:
 
-JOSE có định nghĩa `alg="none"` cho một số ngữ cảnh **unsecured JWS**, nhưng **OAuth/OIDC token yêu cầu xác thực nguồn ký** không được chấp nhận nội dung unsigned chỉ vì JWT khai `alg=none`.
+~~~text
+JWT header alg -> automatically enable that algorithm
+JWT header jku -> fetch arbitrary public key and trust it
+JWT payload iss -> automatically trust an unregistered issuer
+JWT payload scope -> bypass Resource Server policy
+~~~
 
-### Token do attacker tự tạo
+## 4. `alg=none`: unsigned tokens are not "flexibility"
+
+JOSE defines `alg="none"` for specific **unsecured JWS** contexts, yet **OAuth/OIDC tokens requiring signer authentication** must not accept unsigned content merely because a JWT declares `alg=none`.
+
+### Attacker-crafted token
 
 ~~~json
 {
@@ -151,117 +151,117 @@ JOSE có định nghĩa `alg="none"` cho một số ngữ cảnh **unsecured JWS
 }
 ~~~
 
-Nếu verifier chỉ decode payload và bỏ qua signature do header khai `none`, attacker có thể **tự viết claims**. Đường phòng thủ là:
+If a verifier simply decodes the payload and skips signature verification because the header says `none`, an attacker can **write arbitrary claims**. Defenses:
 
-1. **Token profile phải yêu cầu chữ ký** nếu đó là hợp đồng AS/RP/RS.
-2. Chỉ allowlist signing alg đã duyệt.
-3. Không để JWT header chuyển sang mode “không verify”.
-4. Sau verify, tiếp tục kiểm tra issuer, audience, loại token và thời hạn.
-5. Test token unsigned, missing signature và malformed compact serialization.
+1. **The token profile must require signatures** when that is the AS/RP/RS contract.
+2. Allowlist only approved signing algorithms.
+3. Never let a JWT header switch into an "unverified" mode.
+4. After verifying, continue checking issuer, audience, token type, and expiration.
+5. Test unsigned tokens, missing signatures, and malformed compact serializations.
 
-Không thể sửa lỗi bằng cách “ẩn `alg` khỏi JSON”. JWT/JWS processor phải chủ động **reject** trường hợp ngoài profile, dù token đã được cấu trúc để trông giống token thật.
+You cannot fix this by "hiding `alg` from JSON." The JWT/JWS processor must actively **reject** anything outside the profile, even when structured to mimic a real token.
 
-## 5. Algorithm confusion: RSA public key bị dùng nhầm làm HMAC secret
+## 5. Algorithm confusion: RSA public key misused as HMAC secret
 
-Một lỗ hổng kinh điển xuất hiện khi thư viện hoặc code custom nhận **`HS256` và `RS256`** mà không ràng buộc đúng key type.
+A classic flaw arises when a library or custom code accepts both **`HS256` and `RS256`** without enforcing proper key-type binding.
 
-### Mô hình lỗi
+### Vulnerability model
 
 ~~~text
-Hệ thống hợp lệ:
-  AS ký RS256 bằng RSA private key.
-  RS verify bằng RSA public key công khai từ JWKS.
+Valid system:
+  AS signs RS256 using an RSA private key.
+  RS verifies using the public RSA key from JWKS.
 
 Attacker:
-  Lấy RSA public key (vốn công khai).
-  Tạo JWT với alg=HS256.
-  Dùng bytes của RSA public key làm HMAC "secret".
+  Fetches the RSA public key (which is public).
+  Creates a JWT with alg=HS256.
+  Uses the RSA public key bytes as an HMAC "secret".
 
-Verifier lỗi:
-  Thấy header alg=HS256 nên gọi HMAC verify
-  với cùng biến key vốn chứa RSA public key.
-  Nếu code sai, nó có thể chấp nhận MAC do attacker tạo.
+Flawed verifier:
+  Sees header alg=HS256 and calls HMAC verify
+  using the same key variable holding the RSA public key.
+  If misconfigured, it may accept the attacker-forged MAC.
 ~~~
 
-**Đây không phải yếu điểm của RSA hay HMAC khi dùng đúng.** Đây là lỗi **trộn lẫn hai lớp thuật toán và kiểu khóa** ở verifier.
+**This is not a flaw in RSA or HMAC when used properly.** It is a bug from **mixing two algorithm classes and key types** at the verifier.
 
-### Biện pháp
+### Countermeasures
 
-| Quy tắc | Lý do |
+| Rule | Reason |
 |---|---|
-| Nếu issuer ký bằng `RS256`, verifier **chỉ cho phép `RS256`** trong giai đoạn policy đó. | Header attacker không thể chọn HS256. |
-| Public RSA/EC key chỉ dùng làm **verification key bất đối xứng** phù hợp. | Không thể vô tình dùng làm HMAC secret. |
-| JWK `kty`/`use`/`key_ops`/`alg` phải khớp profile. | Chặn key type/usage confusion. |
-| Thư viện JOSE được bảo trì, cấu hình algorithm allowlist rõ. | Tránh nhánh xử lý crypto tự viết. |
-| Test token HS256 giả ký bằng bytes public key. | Phát hiện regression. |
+| If the issuer signs `RS256`, verifier **allows only `RS256`** during that policy phase. | Attacker header cannot pick HS256. |
+| Public RSA/EC keys serve strictly as **asymmetric verification keys**. | Cannot accidentally be fed as an HMAC secret. |
+| JWK `kty`/`use`/`key_ops`/`alg` must match profile. | Blocks key-type/usage confusion. |
+| Maintained JOSE library with explicit algorithm allowlists. | Avoids hand-rolled cryptographic branching. |
+| Negative test with forged HS256 token signed with public key bytes. | Catches regressions. |
 
-**Không viết `verifySignature(jwt, key)` rồi để hàm tự đoán mọi thuật toán từ header**. Kiểu key, mục đích và thuật toán phải được quyết định bởi một **trusted verification policy**.
+**Never write `verifySignature(jwt, key)` and let it guess every algorithm from the header.** Key type, purpose, and algorithm must be dictated by a **trusted verification policy**.
 
-## 6. Downgrade attack trong quá trình migration
+## 6. Downgrade attacks during migration
 
-Algorithm agility có thể vô tình tạo downgrade:
+Algorithm agility can inadvertently enable downgrades:
 
 ~~~text
-Tháng 1:
-  Verifier chấp nhận RS256.
+Month 1:
+  Verifier accepts RS256.
 
-Tháng 2:
-  Verifier chấp nhận RS256 + PS256 để chuyển tiếp.
-  Issuer bắt đầu ký PS256.
+Month 2:
+  Verifier accepts RS256 + PS256 for transition.
+  Issuer begins signing PS256.
 
-Tháng 6:
-  Verifier vẫn cho RS256 vì "để đề phòng".
-  Một Client cũ còn được phép phát/hợp thức token RS256
-  hoặc khóa yếu/cũ bị lộ.
+Month 6:
+  Verifier still allows RS256 "just in case."
+  An old Client is still permitted to issue/accept RS256 tokens,
+  or an old/weak key leaks.
 
-=> Chính sách chuyển tiếp không bao giờ kết thúc.
+=> Transition policy never ends.
 ~~~
 
-### Những dạng downgrade
+### Forms of downgrade
 
-- **Algorithm fallback không có deadline**: một thuật toán cũ tiếp tục được chấp nhận vô hạn.
-- **“Try all algorithms”**: nếu alg mới lỗi, verifier thử alg khác để nhận bằng được token.
-- **Key fallback cross-issuer**: không có `kid` phù hợp thì dùng khóa từ một issuer khác.
-- **HMAC fallback**: từ bất đối xứng chuyển sang shared secret vì thuận tiện.
-- **Unsigned fallback**: khi verify thất bại thì decode claims và tiếp tục xử lý.
-- **TLS fallback**: bỏ certificate validation hoặc dùng HTTP khi endpoint JWKS/token gặp lỗi.
-- **Tenant-specific bypass**: thêm ngoại lệ cho “tenant legacy” mà không kiểm soát scope/token type/thời hạn.
+- **Open-ended algorithm fallback**: legacy algorithm remains accepted indefinitely.
+- **"Try all algorithms"**: if the new `alg` fails, the verifier tries others to make the token pass.
+- **Cross-issuer key fallback**: when `kid` is missing, try keys from another issuer.
+- **HMAC fallback**: switching from asymmetric to shared secrets for convenience.
+- **Unsigned fallback**: decoding claims and continuing when verification fails.
+- **TLS fallback**: disabling certificate validation or falling back to HTTP when JWKS/token endpoints error.
+- **Tenant-specific bypass**: adding an exception for a "legacy tenant" without scoping/typing/expiring it.
 
-### Đề phòng
+### Prevention
 
-Giai đoạn chuyển tiếp phải có **owner, allowlist, danh sách signer được phép, deadline và chỉ số sử dụng**. Khi signer cuối cùng chuyển xong và token cũ hết hạn/hết được tin theo policy, **loại thuật toán cũ khỏi verifier**. Nếu cần tương thích lâu dài với bên phát token legacy, cô lập trong trust domain/adapter riêng với rủi ro được chấp thuận, không biến exception thành mặc định toàn hệ thống.
+A transition phase must have an **owner, allowlist, permitted signer list, deadline, and usage metrics**. Once the last signer moves and old tokens expire/leave trust per policy, **remove the old algorithm from verifiers**. If long-term compatibility with a legacy token producer is unavoidable, isolate it inside a dedicated trust domain/adapter with formal risk acceptance rather than making the exception a system-wide default.
 
-## 7. So sánh thuật toán chữ ký JOSE thường gặp
+## 7. Comparing common JOSE signature algorithms
 
-| `alg` JOSE | Primitive | Key type | Điểm mạnh | Điều kiện/cẩn trọng |
+| JOSE `alg` | Primitive | Key type | Strengths | Conditions/cautions |
 |---|---|---|---|---|
-| **`HS256`** | HMAC-SHA-256. | Shared symmetric secret, `kty=oct`. | Hiệu quả, đơn giản giữa các bên cùng tin và bảo vệ secret. | Mọi verifier nắm secret **cũng có thể tạo token**; không phù hợp mô hình RS công khai chỉ cần verify. |
-| **`RS256`** | RSASSA-PKCS1-v1_5 + SHA-256. | RSA private/public. | Tương thích phổ biến; verifier chỉ cần public key. | Quản lý RSA key size, padding đúng profile, library support; không nhầm sang HMAC. |
-| **`PS256`** | RSASSA-PSS + SHA-256. | RSA private/public. | Chữ ký PSS với security properties phù hợp khi triển khai đúng. | Cần kiểm tra PSS parameters/JWA, thư viện, HSM, issuer/RS support. |
-| **`ES256`** | ECDSA P-256 + SHA-256. | EC key trên P-256. | Public key/chữ ký thường gọn, phổ biến trong JOSE. | Curve validation, ECDSA nonce bảo mật, JOSE signature format khác DER; dùng thư viện đúng. |
-| **`EdDSA`** | Edwards-curve signature theo JOSE profile. | OKP (ví dụ Ed25519). | Thuận lợi trong một số hệ thống/phần cứng, không cần signer tự quản ECDSA nonce. | Chỉ dùng khi AS/RP/RS, crypto provider, profile và chuẩn nội bộ thực sự hỗ trợ. |
+| **`HS256`** | HMAC-SHA-256. | Shared symmetric secret, `kty=oct`. | Efficient and simple among mutually trusting parties protecting the secret. | Any verifier holding the secret **can also mint tokens**; unsuitable for public RSs needing verify-only. |
+| **`RS256`** | RSASSA-PKCS1-v1_5 + SHA-256. | RSA private/public. | Broad compatibility; verifiers need only the public key. | Manage RSA key size, proper profile padding, library support; never confuse with HMAC. |
+| **`PS256`** | RSASSA-PSS + SHA-256. | RSA private/public. | PSS signature with sound security properties when implemented properly. | Verify JWA PSS parameters, library, HSM, and issuer/RS support. |
+| **`ES256`** | ECDSA P-256 + SHA-256. | EC key on P-256. | Compact public keys/signatures, popular in JOSE. | Curve validation, secure ECDSA nonces, JOSE signature encoding differs from DER; use proper library. |
+| **`EdDSA`** | Edwards-curve signature per JOSE profile. | OKP (e.g., Ed25519). | Convenient in some systems/hardware; signers avoid manual ECDSA nonce handling. | Use only when AS/RP/RS, crypto providers, profiles, and internal standards actually support it. |
 
-### Đừng chọn thuật toán chỉ theo độ dài chữ ký
+### Do not pick algorithms by signature length alone
 
-Quyết định còn phụ thuộc:
+The decision also depends on:
 
-1. **Threat model**: ai phát token, ai chỉ verify, số lượng RS và ranh giới tin cậy.
+1. **Threat model**: who issues tokens, who only verifies, number of RSs, and trust boundaries.
 2. **Profile**: OIDC ID token, RFC 9068 access token, Client assertion, DPoP.
-3. **KMS/HSM/JCA provider** và availability của thuật toán trong hạ tầng hiện tại.
-4. **Thuật toán và tham số được cơ quan/tổ chức phê duyệt**, đặc biệt các môi trường kiểm soát tuân thủ.
-5. **Tốc độ signing/verification, kích thước JWT, network/CDN cache và năng lực thiết bị**.
-6. **Lộ trình migration và rollback**: cách phát và kiểm tra token cũ trong cửa sổ TTL.
-7. **Khả năng cập nhật Client và Resource Server**, nhất là bên ngoài tổ chức.
+3. **KMS/HSM/JCA providers** and algorithm availability in current infrastructure.
+4. **Approved algorithms and parameters** per organizational/regulatory compliance.
+5. **Signing/verification speed, JWT size, network/CDN caching, and device capability**.
+6. **Migration and rollback roadmap**: issuing and validating older tokens during TTL windows.
+7. **Upgradeability of Clients and Resource Servers**, especially external ones.
 
-RSA tối thiểu thường cần kích thước khóa đáp ứng mức an ninh được chính sách chấp nhận (chẳng hạn RSA 2048-bit trở lên trong nhiều triển khai), nhưng yêu cầu cụ thể tùy profile, thời hạn sử dụng khóa và policy. **Không sinh RSA 1024-bit mới** chỉ để “token nhỏ và ký nhanh”. Không tự suy rằng EdDSA/ES256 được tất cả thư viện hoặc bên nhận hỗ trợ.
+Minimum RSA key sizes must satisfy policy-approved security strength (e.g., 2048-bit RSA or higher in many deployments), though exact requirements depend on profile, key cryptoperiod, and policy. **Never generate new 1024-bit RSA keys** just for "smaller tokens and faster signing." Never assume every library or recipient supports EdDSA/ES256.
 
-### Shared-secret JWT không mặc định là lựa chọn tốt cho nhiều RS
+### Shared-secret JWTs are rarely ideal for many RSs
 
-Nếu AS ký JWT bằng `HS256` và đưa **cùng HMAC key** cho 10 Resource Server để verify, bất kỳ RS nào lộ key có thể **tạo JWT mới trông như do AS ký**. Với hệ thống tách AS/RS, **bất đối xứng** thường thuận lợi hơn: RS chỉ có public key. Nếu dùng HS*, phải có **trusted secret distribution**, ranh giới giữa signer/verifier và khả năng rotate an toàn.
+If an AS signs JWTs with `HS256` and distributes **the same HMAC key** to 10 Resource Servers to verify, any compromised RS can **mint new JWTs appearing signed by the AS**. With separate AS/RSs, **asymmetric** signing is usually preferable: RSs hold only public keys. If `HS*` is used, enforce **trusted secret distribution**, strict signer/verifier boundaries, and safe rotation.
 
-## 8. JWK/JWKS: thuật toán phải phù hợp khóa
+## 8. JWK/JWKS: algorithms must match keys
 
-Một JWK trong JWKS có thể như:
+A JWKS might look like:
 
 ~~~json
 {
@@ -295,22 +295,22 @@ Một JWK trong JWKS có thể như:
 }
 ~~~
 
-**Các giá trị khóa trong ngoặc nhọn là placeholder**, không thể verify token thật. JWKS public chỉ nên chứa **public key parameters** phục vụ verification, không có RSA `d/p/q`, EC private `d` hay symmetric HMAC secret.
+**Bracketed key values are placeholders** and cannot verify real tokens. Public JWKSs must contain only **public key parameters** for verification—never RSA `d/p/q`, EC private `d`, or symmetric HMAC secrets.
 
-### Thông tin cần khớp
+### Fields that must align
 
-| Thuộc tính | Cách sử dụng đúng |
+| Attribute | Proper usage |
 |---|---|
-| **`kid`** | Gợi ý chọn **đúng key trong key set của issuer**. Không phải bí mật, không phải identity toàn cầu. |
-| **`kty`** | `RSA` cho RS*/PS*, `EC` với curve phù hợp cho ES*, `OKP` cho EdDSA tùy profile, `oct` cho symmetric key. |
-| **`use`** | `sig` cho signature, `enc` cho encryption khi có. Không dùng khóa encryption để verify chữ ký sai policy. |
-| **`key_ops`** | Hoạt động được mô tả như `sign`, `verify`, `encrypt`, `decrypt`; phải nhất quán `use` nếu cả hai có mặt. |
-| **`alg`** | Thuật toán dự kiến cho key nếu được công bố; **không tự mở allowlist của verifier**. |
-| **`crv`** | Kiểm tra curve tương thích, ví dụ `ES256` với `P-256`. |
-| **`x5c`/`x5t#S256`** | Metadata chứng chỉ/thumbprint, không thay trusted issuer/key-source policy. |
-| **Private parameters** | Chỉ ở nơi giữ khóa ký/giải mã; **không công bố JWKS public**. |
+| **`kid`** | Hint to pick the **right key in the issuer's key set**. Not a secret, not a global identity. |
+| **`kty`** | `RSA` for `RS*`/`PS*`, `EC` with matching curve for `ES*`, `OKP` for EdDSA per profile, `oct` for symmetric keys. |
+| **`use`** | `sig` for signatures, `enc` for encryption when present. Never verify signatures with an encryption key outside policy. |
+| **`key_ops`** | Described operations like `sign`, `verify`, `encrypt`, `decrypt`; must be consistent with `use` if both appear. |
+| **`alg`** | Intended algorithm for the key if published; **does not widen the verifier's allowlist**. |
+| **`crv`** | Verify curve compatibility, e.g., `ES256` with `P-256`. |
+| **`x5c`/`x5t#S256`** | Certificate/thumbprint metadata; does not replace trusted issuer/key-source policy. |
+| **Private parameters** | Stay strictly at signing/decryption holders; **never publish in public JWKS**. |
 
-### Không mặc định `kid` toàn cục
+### Never assume `kid` is globally unique
 
 ~~~text
 Issuer A:
@@ -319,19 +319,19 @@ Issuer A:
 Issuer B:
   kid=signing-v2, key=B2
 
-Sai:
-  globalKeys["signing-v2"] = bất kỳ key nào đến trước.
+Wrong:
+  globalKeys["signing-v2"] = whichever key arrived first.
 
-Đúng:
-  verifier giữ key set tách theo issuer/trust domain,
-  chỉ so kid trong bộ khóa của issuer tương ứng.
+Right:
+  verifier maintains separate key sets per issuer/trust domain,
+  matching kid only within the corresponding issuer's keys.
 ~~~
 
-Nếu không có `kid` hoặc có hai khóa `kid` trùng gây mơ hồ, xử lý theo profile đã đăng ký, **không chọn tùy ý phần tử đầu tiên**. Một số profile/issuer có thể cho phép chọn một khóa duy nhất phù hợp khi `kid` vắng mặt; quyết định này cần được cấu hình rõ ràng.
+If `kid` is absent or duplicate `kid`s create ambiguity, follow the registered profile rather than **arbitrarily picking the first array element**. Some profiles/issuers may allow selecting a single matching key when `kid` is omitted; configure this explicitly.
 
-## 9. Discovery metadata và nguồn khóa đáng tin
+## 9. Discovery metadata and trusted key sources
 
-Một OIDC Client/RP có thể khám phá cấu hình OP:
+An OIDC Client/RP can discover OP configuration:
 
 ~~~http
 GET /.well-known/openid-configuration HTTP/1.1
@@ -349,27 +349,27 @@ Accept: application/json
 }
 ~~~
 
-Đây là **metadata minh họa**. `id_token_signing_alg_values_supported` cho biết khả năng ký **ID token** mà OP công bố; không tự bảo đảm một Resource Server được phép nhận mọi thuật toán đó cho **access token**. Thuật toán được Client đăng ký/đàm phán, key policy và token profile cần được đối chiếu riêng.
+This is **illustrative metadata**. `id_token_signing_alg_values_supported` advertises OP signing capabilities for **ID tokens**; it does not automatically authorize a Resource Server to accept all those algorithms for **access tokens**. Client-registered/negotiated algorithms, key policies, and token profiles must be checked separately.
 
-### Tin theo chuỗi
+### Trust in a chain
 
 ~~~mermaid
 flowchart TD
-    I["Trusted issuer đã đăng ký"] --> M["Fetch discovery/AS metadata qua HTTPS"]
-    M --> Q{"Metadata issuer đúng expected issuer?"}
-    Q -- Không --> D["Reject"]
-    Q -- Có --> J["jwks_uri từ metadata tin cậy"]
-    J --> K["Fetch/cache JWKS với TLS và giới hạn"]
-    K --> P["Lọc key type/use/kid/alg theo verifier policy"]
+    I["Registered trusted issuer"] --> M["Fetch discovery/AS metadata over HTTPS"]
+    M --> Q{"Metadata issuer matches expected issuer?"}
+    Q -- No --> D["Reject"]
+    Q -- Yes --> J["jwks_uri from trusted metadata"]
+    J --> K["Fetch/cache JWKS with TLS and bounds"]
+    K --> P["Filter key type/use/kid/alg per verifier policy"]
     P --> V{"Verify JWS signature?"}
-    V -- Không --> D
-    V -- Có --> C["Validate claims + token purpose + audience/scope"]
-    C --> A["Authorization tại API/RP"]
+    V -- No --> D
+    V -- Yes --> C["Validate claims + token purpose + audience/scope"]
+    C --> A["Authorization at API/RP"]
 ~~~
 
-**Không lấy URL JWKS từ claim `iss` của token chưa verify rồi tự tin issuer mới.** Trust anchor bắt đầu từ **issuer đã cấu hình**, không bắt đầu từ chuỗi do attacker đưa vào payload.
+**Never extract a JWKS URL from an unverified token's `iss` claim and automatically trust a new issuer.** Trust anchors begin from **configured issuers**, never from attacker-supplied payload strings.
 
-### `jku`/`x5u` injection và SSRF
+### `jku`/`x5u` injection and SSRF
 
 ~~~json
 {
@@ -380,20 +380,20 @@ flowchart TD
 }
 ~~~
 
-Nếu verifier tự tải `jku`/`x5u` do JWS header cung cấp, attacker có thể tạo khóa của mình rồi yêu cầu verifier tin khóa đó, hoặc gây **server-side request forgery (SSRF)**. Mặc định **không follow** các URL này ngoài một profile có allowlist/trust validation chặt chẽ. Cần giới hạn URL, DNS/IP/redirect, response size/time và source trust nếu profile buộc fetch.
+If a verifier automatically fetches `jku`/`x5u` from a JWS header, an attacker can serve their own keys and force the verifier to trust them, or trigger **server-side request forgery (SSRF)**. By default, **do not follow** these URLs outside a profile enforcing strict allowlists/trust validation. Enforce URL, DNS/IP/redirect, response size/time, and source-trust limits if a profile requires fetching.
 
-## 10. Ràng buộc thuật toán với đúng token purpose
+## 10. Bind algorithms to the exact token purpose
 
-Chấp nhận cùng một thuật toán chữ ký từ một issuer **không đồng nghĩa chấp nhận mọi JWT do issuer ký**. JWT là một container; **ID token, access token, Client assertion, DPoP proof và logout token** có mục đích khác nhau.
+Accepting the same signing algorithm from an issuer **does not mean accepting every JWT signed by that issuer**. JWT is a container; **ID tokens, access tokens, Client assertions, DPoP proofs, and logout tokens** serve different purposes.
 
-| Token/JWS | Người nhận | Header/profile đáng chú ý | Các điều kiện ngoài chữ ký |
+| Token/JWS | Recipient | Notable header/profile | Non-signature checks |
 |---|---|---|---|
-| **OIDC ID token** | Relying Party/Client. | Signing alg được OP/RP chấp nhận; profile OIDC. | `iss`, `aud` chứa `client_id`, `exp`/`iat`, `azp`/`nonce`/hash khi áp dụng. |
-| **JWT access token** | Resource Server được nêu trong `aud`. | RFC 9068 yêu cầu xử lý token type, thường `typ=at+jwt`. | `iss`, `aud`, thời gian, scope và object/tenant authorization. |
-| **JWT Client assertion** | AS token endpoint. | RFC 7523 và client auth profile. | `iss`/`sub`, `aud` của AS, exp/iat/jti khi policy yêu cầu, client-key registration. |
-| **DPoP proof JWT** | AS/RS cần proof theo RFC 9449. | `typ=dpop+jwt`, thuật toán bất đối xứng cho phép, JWK public trong header. | `htm`, `htu`, `iat`, `jti`, `ath`/nonce khi áp dụng, key-token binding. |
-| **OIDC Logout Token** | RP back-channel logout consumer. | Logout Token profile, key trust của OP. | Issuer/audience, events claim, thời gian/ID, không nhầm với ID/access token. |
-| **Refresh token** | AS token endpoint. | Thường opaque; nếu có JWT format thì profile riêng. | Grant/family/client binding, expiry, rotation/revocation; không gọi RS. |
+| **OIDC ID token** | Relying Party/Client. | Signing `alg` accepted by OP/RP; OIDC profile. | `iss`, `aud` containing `client_id`, `exp`/`iat`, `azp`/`nonce`/hashes when applicable. |
+| **JWT access token** | Resource Server named in `aud`. | RFC 9068 mandates token type handling, typically `typ=at+jwt`. | `iss`, `aud`, timestamps, scope, and object/tenant authorization. |
+| **JWT Client assertion** | AS token endpoint. | RFC 7523 and client auth profile. | `iss`/`sub`, AS `aud`, `exp`/`iat`/`jti` per policy, registered client keys. |
+| **DPoP proof JWT** | AS/RS requiring proof per RFC 9449. | `typ=dpop+jwt`, allowed asymmetric `alg`, public JWK in header. | `htm`, `htu`, `iat`, `jti`, `ath`/nonce when applicable, key-token binding. |
+| **OIDC Logout Token** | RP back-channel logout consumer. | Logout Token profile, OP key trust. | Issuer/audience, `events` claim, time/ID; never confuse with ID/access tokens. |
+| **Refresh token** | AS token endpoint. | Usually opaque; if JWT-formatted, its own profile. | Grant/family/client binding, expiry, rotation/revocation; never sent to RS. |
 
 ### Cross-JWT confusion
 
@@ -402,22 +402,22 @@ ID token:
   iss = https://auth.example.test
   aud = shop-web
   sub = user-123
-  chữ ký RS256 hợp lệ
+  valid RS256 signature
 
-Resource Server Orders:
+Orders Resource Server:
   Expected audience = orders-api
   Expected token type = access token
 
-=> REJECT. Không dùng ID token để gọi Orders API.
+=> REJECT. Never use an ID token to call Orders API.
 ~~~
 
-**Algorithm agility không được phá vỡ type separation**: dù issuer chuyển từ RS256 sang PS256, verifier vẫn phải phân biệt **đúng loại token và đối tượng nhận**. Token có signature valid và `sub` hợp lệ nhưng thiếu `aud` phù hợp vẫn phải bị từ chối.
+**Algorithm agility must never break type separation**: even as an issuer shifts from RS256 to PS256, verifiers must enforce **exact token type and intended audience**. A token with a valid signature and valid `sub` but wrong `aud` must still be rejected.
 
-## 11. ID token và OIDC algorithm policy
+## 11. ID tokens and OIDC algorithm policy
 
-### Các yếu tố cần kiểm tra
+### Checks required
 
-Khi RP nhận ID token ký bất đối xứng:
+When an RP receives an asymmetrically signed ID token:
 
 ~~~json
 {
@@ -430,28 +430,28 @@ Khi RP nhận ID token ký bất đối xứng:
 }
 ~~~
 
-1. RP xác định **trusted OP/issuer gắn với authorization transaction**, không tin issuer tùy ý từ token.
-2. Lấy **signing key đáng tin** theo `jwks_uri` từ OIDC metadata đã xác minh.
-3. Chỉ cho phép **OIDC ID token signing alg** theo registration/policy và key type tương ứng.
-4. Xác minh JWS signature trước khi tin claims.
-5. Kiểm tra `iss` khớp, `aud` chứa **Client ID**, và `azp` khi quy tắc OIDC yêu cầu.
-6. Kiểm tra `exp`/`iat`, `nonce` nếu request/profile cần, `auth_time` khi `max_age` hoặc policy cần.
-7. Kiểm tra `at_hash`/`c_hash` khi flow/profile yêu cầu; không bắt vô điều kiện đối với mọi Code flow.
-8. Không dùng ID token làm authorization credential của Orders API.
+1. RP determines the **trusted OP/issuer bound to the authorization transaction**, never trusting arbitrary token issuers.
+2. Fetches **trusted signing keys** from `jwks_uri` in verified OIDC metadata.
+3. Permits only **OIDC ID token signing `alg`** per registration/policy and matching key type.
+4. Verifies the JWS signature before trusting claims.
+5. Verifies `iss` matches, `aud` contains the **Client ID**, and `azp` when OIDC rules require it.
+6. Validates `exp`/`iat`, `nonce` if sent/required by profile, and `auth_time` when `max_age` or policy requires it.
+7. Validates `at_hash`/`c_hash` when required by flow/profile; do not mandate unconditionally across all Code flows.
+8. Never uses the ID token as an authorization credential for the Orders API.
 
-### Migration ID token có yếu tố Client
+### ID token migration involving Client registration
 
-Một OP có thể công bố nhiều thuật toán, nhưng **Client cụ thể** có thể đăng ký dùng một ID token signing algorithm. Khi đổi thuật toán, phải bảo đảm:
+An OP may advertise multiple algorithms, while a **specific Client** registers a single ID token signing algorithm. When changing algorithms, ensure:
 
-- Client library/JWK processor hỗ trợ.
-- Client registration/metadata không mâu thuẫn.
-- HSM/issuer thực sự phát token mới với alg dự kiến.
-- RP kiểm tra phiên bản key cache mới trước khi tắt alg cũ.
-- Các quy tắc OIDC như `nonce`, `aud`, `azp` không thay đổi vì đã đổi alg.
+- Client libraries/JWK processors support it.
+- Client registration/metadata stay consistent.
+- The HSM/issuer actually signs new tokens with the expected `alg`.
+- The RP verifies new key caches are warm before disabling the old `alg`.
+- OIDC rules such as `nonce`, `aud`, and `azp` remain intact across the `alg` change.
 
-## 12. JWT access token và chính sách ở Resource Server
+## 12. JWT access tokens and Resource Server policy
 
-Ví dụ Orders API chỉ nhận JWT access token từ `https://auth.example.test`:
+Suppose Orders API accepts JWT access tokens only from `https://auth.example.test`:
 
 ~~~json
 {
@@ -466,24 +466,24 @@ Ví dụ Orders API chỉ nhận JWT access token từ `https://auth.example.tes
 }
 ~~~
 
-**Payload chỉ minh họa**, không phải token có chữ ký. Nếu issuer đổi `alg`, RS cần:
+**The payload is illustrative**, not a signed token. If the issuer changes `alg`, the RS must:
 
-1. Chỉ nhận issuer đã cấu hình; key/JWKS của issuer đó.
-2. Chỉ nhận thuật toán chữ ký **allowlisted cho JWT access token của Orders**.
-3. Nếu theo **RFC 9068**, kiểm tra token type `at+jwt`/tương đương profile và các claims bắt buộc tương ứng.
-4. Verify signature và khóa/`kid`/key use phù hợp.
-5. Kiểm tra `aud=orders-api`, `exp`, `nbf`, `iss`, các điều kiện thời gian.
-6. Kiểm tra `scope=orders:read` cho thao tác đọc; quyền tenant, owner, object-level còn do Orders quyết định.
-7. Nếu RS yêu cầu revocation state, thêm introspection/denylist/grant version; chữ ký đúng không chứng minh token chưa bị thu hồi.
-8. Nếu token là DPoP/mTLS-bound, enforce sender proof/certificate khi tương ứng.
+1. Accept only the configured issuer and that issuer's keys/JWKS.
+2. Accept only signing algorithms **allowlisted for Orders JWT access tokens**.
+3. If following **RFC 9068**, check token type `at+jwt`/profile equivalent and mandatory claims.
+4. Verify the signature and matching key/`kid`/key use.
+5. Validate `aud=orders-api`, `exp`, `nbf`, `iss`, and time constraints.
+6. Validate `scope=orders:read` for read actions; tenant, owner, and object-level permissions remain Orders' responsibility.
+7. If the RS requires revocation state, add introspection/denylist/grant version checks; a valid signature does not prove the token was not revoked.
+8. If the token is DPoP/mTLS-bound, enforce sender proof/certificate checks accordingly.
 
-### Một thông điệp dành cho người kiểm thử
+### A note for testers
 
-**Chữ ký JWT hợp lệ không đồng nghĩa authorization hợp lệ**. Bất kỳ thay đổi nào trong thuật toán/khóa cũng phải **giữ nguyên chính sách audience, token type và phân quyền** — không được chuyển từ validator cũ sang “decode claims only” để tiện tương thích.
+**A valid JWT signature does not mean valid authorization.** Any change in algorithms or keys must **preserve audience, token-type, and authorization policies**—never switch an old validator to "decode claims only" for migration convenience.
 
-## 13. Opaque token và khả năng thay đổi thuật toán phía AS
+## 13. Opaque tokens and AS-side algorithm agility
 
-OAuth 2.0 **không bắt buộc** access token là JWT. Một hệ thống dùng **opaque access token** có thể hỏi trạng thái qua **RFC 7662 introspection**:
+OAuth 2.0 **does not require** access tokens to be JWTs. A system using **opaque access tokens** can query status via **RFC 7662 introspection**:
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -505,23 +505,23 @@ token=<OPAQUE_ACCESS_TOKEN>
 }
 ~~~
 
-Với opaque token, **RS không thể tự đọc JWS alg/kid để xác minh token**, vì không có JWS để decode. Algorithm agility của AS có thể diễn ra ở storage/token generator, kết nối RS→AS, token verifier hoặc cơ chế ký token nội bộ, nhưng **không biến chuỗi opaque thành một JWT**.
+With opaque tokens, the **RS cannot inspect JWS `alg`/`kid` to verify the token**, because there is no JWS to decode. AS algorithm agility can happen inside storage/token generators, RS→AS transport, internal token verifiers, or internal signing mechanisms, yet **does not turn an opaque string into a JWT**.
 
-### Những sai lầm khi chuyển token format
+### Mistakes when changing token formats
 
-- **JWT → opaque:** nếu RS còn cố decode JWT, hệ thống thất bại; cần introspection/state contract và quyền của RS.
-- **Opaque → JWT:** nếu RS chỉ kiểm tra `exp` mà bỏ signature/issuer/audience, migration mở lỗ hổng nghiêm trọng.
-- **Cùng RS chấp nhận cả hai dạng**: cần policy rõ, lựa chọn parser không được làm giảm xác thực hoặc tạo fallback “unknown token = trusted”.
-- Introspection response có thể bị cache; revocation/TTL và audience vẫn phải được RS kiểm tra.
+- **JWT → opaque:** if RSs keep trying to decode JWTs, requests break; establish an introspection/state contract and RS credentials.
+- **Opaque → JWT:** if RSs check only `exp` while skipping signature/issuer/audience, migration opens severe vulnerabilities.
+- **RS accepting both formats:** enforce explicit policy so parser selection cannot weaken authentication or create an `"unknown token = trusted"` fallback.
+- Introspection responses may be cached; revocation/TTL and audience must still be enforced by the RS.
 
-## 14. JWE: có hai loại thuật toán cần quản trị
+## 14. JWE: two algorithm dimensions to govern
 
-**JWS** bảo vệ tính toàn vẹn và xác thực nguồn ký; **JWE** bảo vệ tính bí mật của nội dung bằng mã hóa có xác thực. Trong JWE, header thường có **hai** tham số quan trọng:
+**JWS** protects integrity and signer authenticity; **JWE** protects content confidentiality via authenticated encryption. In JWE, headers normally contain **two** key algorithm fields:
 
-- **`alg`**: thuật toán **quản lý/thỏa thuận khóa** (ví dụ `RSA-OAEP-256` hoặc một profile `ECDH-ES`).
-- **`enc`**: thuật toán **mã hóa nội dung có xác thực** (ví dụ `A256GCM`).
+- **`alg`**: **key management/agreement algorithm** (e.g., `RSA-OAEP-256` or an `ECDH-ES` profile).
+- **`enc`**: **authenticated content encryption algorithm** (e.g., `A256GCM`).
 
-### Header minh họa
+### Illustrative header
 
 ~~~json
 {
@@ -532,7 +532,7 @@ Với opaque token, **RS không thể tự đọc JWS alg/kid để xác minh to
 }
 ~~~
 
-JWE Compact Serialization thường có **năm thành phần**:
+JWE Compact Serialization normally has **five components**:
 
 ~~~text
 BASE64URL(protected_header)
@@ -546,23 +546,23 @@ BASE64URL(ciphertext)
 BASE64URL(authentication_tag)
 ~~~
 
-**Không nhầm `alg=RSA-OAEP-256` trong JWE với `alg=RS256` trong JWS**. Một thuật toán dùng public key để mã hóa/bao bọc khóa, thuật toán kia dùng private key để ký dữ liệu.
+**Never confuse `alg=RSA-OAEP-256` in JWE with `alg=RS256` in JWS.** One uses a public key to encrypt/wrap a key; the other uses a private key to sign data.
 
-### Nguyên tắc cho JWE agility
+### Principles for JWE agility
 
-1. Chỉ chấp nhận **cặp `alg`/`enc` đã được profile/policy cho phép**, không tin header bất kỳ.
-2. Dùng **authenticated encryption** và kiểm tra tag đầy đủ; tránh triển khai unauthenticated CBC không có MAC tương ứng.
-3. Với AES-GCM, đảm bảo **không reuse nonce/IV với cùng key** theo yêu cầu của cơ chế; lựa chọn thư viện có quản lý đúng.
-4. Tách **signing keys** và **recipient decryption keys** theo mục đích, không công bố private decryption key trong public JWKS.
-5. Đánh giá kỹ các thuật toán key management cũ, ví dụ `RSA1_5`, theo khuyến nghị bảo mật/profile; không giữ thuật toán yếu chỉ vì có trong JWA registry.
-6. Khi đổi `enc`/`alg`, kiểm thử interoperability, key IDs, KMS/HSM support, kích thước token, canonicalization và thông báo lỗi không lộ dữ liệu nhạy cảm.
-7. Nếu JWT được **ký rồi mã hóa** hoặc **mã hóa rồi ký** theo profile, cần kiểm tra **đúng tất cả các lớp bắt buộc**; decrypt thành công không tự chứng minh claims/issuer đáng tin.
-8. Cẩn trọng với **compression + secret + attacker-controlled plaintext** vì có thể tạo side-channel; không tự bật `zip` để giảm kích thước token nếu threat model chưa đánh giá.
+1. Accept only **profile/policy-approved `alg`/`enc` pairs**, never arbitrary headers.
+2. Use **authenticated encryption** and validate tags strictly; avoid unauthenticated CBC without an accompanying MAC.
+3. With AES-GCM, ensure **no nonce/IV reuse under the same key** per scheme rules; pick libraries that manage this properly.
+4. Separate **signing keys** from **recipient decryption keys** by purpose; never publish private decryption keys in public JWKS.
+5. Carefully evaluate legacy key-management algorithms such as `RSA1_5` against security recommendations/profiles; never keep weak algorithms merely because they exist in the JWA registry.
+6. When changing `enc`/`alg`, test interoperability, key IDs, KMS/HSM support, token size, canonicalization, and error messages that do not leak sensitive data.
+7. If a JWT is **signed then encrypted** or **encrypted then signed** per profile, verify **all mandatory layers**; successful decryption does not automatically authenticate claims/issuer.
+8. Be cautious with **compression + secrets + attacker-controlled plaintext** due to side-channel risks; never enable `zip` merely to shrink tokens without threat modeling.
 
-### Ví dụ phân tách policy
+### Policy separation example
 
 ~~~yaml
-# Policy minh họa; KHÔNG phải cấu hình mặc định của Spring/Jose.
+# Illustrative policy; NOT a default Spring/JOSE config.
 trusted_issuer: https://auth.example.test
 token_type: id_token_encrypted
 allowed_key_management_algorithms: [RSA-OAEP-256]
@@ -572,21 +572,21 @@ inner_signed_jwt_algorithms: [PS256]
 recipient_private_key_source: protected-keystore
 ~~~
 
-Đây là **pseudoconfig** cho tư duy policy; các profile có thể yêu cầu trật tự ký/mã hóa và claims khác nhau. Không dùng trực tiếp một file YAML tự đặt field để giả định framework sẽ tự enforce.
+This is **pseudoconfig** for policy thinking; profiles may stipulate different sign/encrypt ordering and claims. Never pass custom-named YAML fields expecting a framework to enforce them automatically.
 
-## 15. Client authentication bằng JWT assertion có policy thuật toán riêng
+## 15. Client authentication via JWT assertions has its own algorithm policy
 
-OAuth Client có thể xác thực với AS tại token endpoint bằng các phương thức được đăng ký, ví dụ:
+OAuth Clients can authenticate to the AS token endpoint via registered methods such as:
 
-| Phương thức | Credential chính | Chính sách thuật toán |
+| Method | Primary credential | Algorithm policy |
 |---|---|---|
-| **`client_secret_basic`** | Client ID và shared secret qua HTTPS Basic. | Không phải JWT signing alg; phải bảo vệ secret/TLS. |
-| **`client_secret_post`** | Shared secret trong POST body qua HTTPS. | Không phải JOSE alg; hạn chế log body. |
-| **`client_secret_jwt`** | JWT client assertion ký HMAC bằng shared secret. | Chỉ HMAC algorithms/profile được Client/AS hỗ trợ; secret đủ entropy và không lộ. |
-| **`private_key_jwt`** | JWT client assertion ký bằng private key của Client. | AS allowlist bất đối xứng alg và xác minh bằng **public key đăng ký cho đúng Client**. |
-| **mTLS client authentication** | TLS client certificate và private key của Client. | TLS/X.509 policy, khác với `alg` của JWT access token. |
+| **`client_secret_basic`** | Client ID and shared secret via HTTPS Basic. | Not a JWT signing `alg`; must protect secret/TLS. |
+| **`client_secret_post`** | Shared secret in POST body over HTTPS. | Not a JOSE `alg`; restrict body logging. |
+| **`client_secret_jwt`** | JWT client assertion HMAC-signed with shared secret. | Only HMAC algorithms/profiles supported by Client/AS; high-entropy unexposed secret. |
+| **`private_key_jwt`** | JWT client assertion signed with Client's private key. | AS allowlists asymmetric `alg` and verifies with the **public key registered for that exact Client**. |
+| **mTLS client authentication** | Client's TLS client certificate and private key. | TLS/X.509 policy, distinct from JWT access-token `alg`. |
 
-### Ví dụ `private_key_jwt` assertion
+### Example `private_key_jwt` assertion
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -599,7 +599,7 @@ client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-
 client_assertion=<URL_FORM_ENCODED_SIGNED_CLIENT_ASSERTION>
 ~~~
 
-Client assertion có thể có protected header:
+The client assertion might have the protected header:
 
 ~~~json
 {
@@ -609,7 +609,7 @@ Client assertion có thể có protected header:
 }
 ~~~
 
-Và payload minh họa:
+And illustrative payload:
 
 ~~~json
 {
@@ -622,27 +622,27 @@ Và payload minh họa:
 }
 ~~~
 
-**Các giá trị và thời gian đều là ví dụ**, không phải JWT đã ký. Theo profile được dùng, AS cần kiểm tra issuer/subject đại diện cho Client, audience phù hợp AS, hạn dùng, thuật toán/key đăng ký, và chống replay `jti`/assertion theo policy. Không chấp nhận JWT assertion của Client A chỉ vì signature đúng bằng một khóa từ **OP JWKS**.
+**All values and timestamps are examples**, not a signed JWT. Depending on profile, the AS must verify `iss`/`sub` representing the Client, `aud` matching the AS, expiration, registered algorithm/key, and replay defense on `jti`/assertions per policy. Never accept Client A's JWT assertion merely because its signature verifies against a key in the **OP JWKS**.
 
-### Ranh giới khóa của Client và AS
+### Key boundaries between Client and AS
 
 ~~~text
-AS ký access token:
+AS signs access tokens:
   AS private signing key
-  -> Resource Server verify bằng trusted AS public JWKS.
+  -> Resource Server verifies via trusted AS public JWKS.
 
-Client xác thực bằng private_key_jwt:
+Client authenticates via private_key_jwt:
   Client private signing key
-  -> AS verify bằng public key đã đăng ký cho đúng client_id.
+  -> AS verifies via public key registered for that exact client_id.
 ~~~
 
-Hai nguồn khóa **không được trộn**. Khi chuyển signing algorithm của **access token**, không nhất thiết phải đổi thuật toán của **Client assertion**. Ngược lại, đổi `private_key_jwt` algorithm ở Client cần AS hỗ trợ và cập nhật registration/key policy, không mặc định tác động RS.
+These two key sources **must never be mixed**. Switching the **access token** signing algorithm does not necessarily require changing the **Client assertion** algorithm. Conversely, changing a Client's `private_key_jwt` algorithm requires AS support and updating registration/key policy, without automatically affecting RSs.
 
-## 16. DPoP proof: một JWT nữa với ranh giới tin cậy khác
+## 16. DPoP proof: another JWT with a distinct trust boundary
 
-**Demonstrating Proof of Possession (DPoP, RFC 9449)** sử dụng JWT proof để chứng minh Client có khả năng sử dụng private key liên quan và ràng buộc request. DPoP proof không phải access token và không phải OIDC ID token.
+**Demonstrating Proof of Possession (DPoP, RFC 9449)** uses a JWT proof to prove the Client can use the associated private key and bind the request. A DPoP proof is neither an access token nor an OIDC ID token.
 
-### Protected header DPoP minh họa
+### Illustrative DPoP protected header
 
 ~~~json
 {
@@ -657,7 +657,7 @@ Hai nguồn khóa **không được trộn**. Khi chuyển signing algorithm c�
 }
 ~~~
 
-### DPoP proof payload minh họa
+### Illustrative DPoP proof payload
 
 ~~~json
 {
@@ -669,90 +669,90 @@ Hai nguồn khóa **không được trộn**. Khi chuyển signing algorithm c�
 }
 ~~~
 
-Ở DPoP, public JWK có thể được cung cấp ngay trong proof header theo RFC 9449. Điều này **khác** cơ chế lấy AS signing keys từ trusted OP JWKS:
+In DPoP, the public JWK may be embedded directly in the proof header per RFC 9449. This **differs** from fetching AS signing keys from a trusted OP JWKS:
 
-1. RS/AS chỉ chấp nhận **DPoP signing alg bất đối xứng phù hợp profile**, không chấp nhận `none` hoặc HMAC cho proof.
-2. Verifier kiểm tra proof signature bằng **public key trong proof** theo cơ chế DPoP.
-3. Quan trọng nhất: với **DPoP-bound access token**, khóa trong proof phải **khớp key binding** của token (thường `cnf.jkt` theo JWK thumbprint), và token phải đúng issuer/audience/scope.
-4. Xác minh `htm`, `htu`, `iat`, `jti`, `ath` và `nonce` khi được yêu cầu, cùng replay cache/độ lệch thời gian.
-5. **Đúng chữ ký DPoP bằng một khóa bất kỳ chưa đủ**. Nếu không kiểm tra binding, attacker có thể tự tạo proof với khóa của họ cho token không thuộc khóa đó.
+1. RS/AS accept only **profile-appropriate asymmetric DPoP signing algorithms**, rejecting `none` or HMAC for proofs.
+2. The verifier verifies the proof signature using the **public key inside the proof** per the DPoP mechanism.
+3. Crucially: for a **DPoP-bound access token**, the key in the proof must **match the token's key binding** (normally `cnf.jkt` via JWK thumbprint), and the token must match issuer/audience/scope.
+4. Verify `htm`, `htu`, `iat`, `jti`, `ath`, and `nonce` when required, alongside replay caches and clock skew.
+5. **A valid DPoP signature under any arbitrary key is insufficient.** Without binding checks, an attacker can craft proofs with their own key for a token bound to a different key.
 
-### Migration DPoP
+### DPoP migration
 
-Chuyển từ `ES256` sang một thuật toán DPoP khác (khi profile và thư viện hỗ trợ) có thể cần **thay key pair, JWK thumbprint và token binding**. Không giả định DPoP proof mới dùng khóa khác vẫn chứng minh quyền dùng access token cũ ràng buộc `cnf.jkt` của khóa trước. Có thể cần xin access token mới và lập kế hoạch tồn tại song song của các phiên đã được ràng buộc.
+Switching from `ES256` to another DPoP algorithm (where supported by profile and libraries) may require **changing the key pair, JWK thumbprint, and token binding**. Never assume a new DPoP proof using a different key proves possession of an old access token bound to the prior key's `cnf.jkt`. You may need to request fresh access tokens and plan parallel validity for existing bound sessions.
 
-### DPoP cũng không thay revocation
+### DPoP does not replace revocation either
 
-Nếu attacker điều khiển thiết bị/khóa có khả năng ký proof, sender constraint không tự ngăn lạm dụng. Cần quản lý key storage, logout, grant revocation, TTL, replay cache và authorization tại RS.
+If an attacker controls the device/key capable of signing proofs, sender constraints alone cannot prevent misuse. Key storage protection, logout, grant revocation, TTLs, replay caches, and RS authorization remain mandatory.
 
-## 17. TLS/mTLS cũng cần agility nhưng độc lập với JOSE `alg`
+## 17. TLS/mTLS also need agility, independently of JOSE `alg`
 
-JWKS được tải qua HTTPS và token gửi qua TLS; mTLS có thể xác thực Client và ràng buộc access token với chứng chỉ. Các thuật toán trong:
+JWKS are fetched over HTTPS and tokens travel over TLS; mTLS can authenticate Clients and bind access tokens to certificates. The algorithms in:
 
-- TLS key exchange/cipher suite.
-- Chữ ký chứng chỉ và X.509 chain.
-- Client authentication bằng mTLS.
+- TLS key exchange / cipher suites.
+- Certificate signatures and X.509 chains.
+- mTLS client authentication.
 - JWT/JWS `alg`.
 - JWE `alg`/`enc`.
 
-**không phải cùng một trường điều khiển**.
+**are not the same control field.**
 
-### Ví dụ
+### Example
 
 ~~~text
-AS phát JWT access token:
+AS issues JWT access token:
   JWS alg = PS256
 
-Client kết nối RS:
-  TLS 1.3 được thương lượng theo policy
-  mTLS certificate dùng khóa/alg phù hợp PKI
+Client connects to RS:
+  TLS 1.3 negotiated per policy
+  mTLS certificate uses PKI-appropriate key/alg
 
-RS xác minh:
+RS verifies:
   JWT signature PS256, issuer, aud, exp, scope
-  certificate thumbprint khớp cnf["x5t#S256"] khi token mTLS-bound
-  quyền trên object/tenant
+  certificate thumbprint matches cnf["x5t#S256"] when mTLS-bound
+  object/tenant permissions
 ~~~
 
-Thuật toán chữ ký JWT có thể chuyển từ `RS256` sang `PS256` mà **không** cần thay cipher suite TLS; nhưng nếu certificate-bound access token chuyển sang chứng chỉ Client mới, cần kiểm tra token binding, session/cert rollover riêng.
+JWT signing can migrate from `RS256` to `PS256` **without** changing TLS cipher suites; yet if a certificate-bound access token rolls over to a new Client certificate, token binding and session/cert rollover must be handled separately.
 
-### Những nguyên tắc bất biến
+### Non-negotiable invariants
 
-1. Không tắt TLS hostname/certificate verification khi JWKS endpoint mới lỗi.
-2. Không fallback sang HTTP plaintext vì thuật toán signing/token endpoint chưa tương thích.
-3. Không coi **mTLS client auth ở AS** tự động làm access token **certificate-bound tại RS**; AS phải phát binding và RS enforce.
-4. Không cho reverse proxy/TLS terminator làm mất hoặc giả **verified client certificate identity**; chỉ tin metadata cert từ proxy đáng tin.
-5. Quản lý CA chain, expiration, renewal, trust store, cipher suites và protocol versions theo policy TLS riêng.
-6. Chỉ cho phép thuật toán X.509/TLS mà thư viện/PKI được phê duyệt; không tự bật mọi legacy cipher.
+1. Never disable TLS hostname/certificate verification when a new JWKS endpoint fails.
+2. Never fall back to plaintext HTTP because a signing/token endpoint algorithm is incompatible.
+3. Never treat **mTLS client auth at the AS** as automatically making access tokens **certificate-bound at the RS**; the AS must issue the binding and the RS must enforce it.
+4. Never let a reverse proxy/TLS terminator drop or spoof **verified client certificate identity**; trust certificate metadata only from trusted proxies over authenticated internal paths.
+5. Manage CA chains, expiration, renewal, trust stores, cipher suites, and protocol versions under a separate TLS policy.
+6. Allow only X.509/TLS algorithms approved by libraries/PKI; never turn on all legacy ciphers blindly.
 
-## 18. Crypto inventory: biết mình đang dùng thuật toán ở đâu
+## 18. Crypto inventory: knowing where algorithms are used
 
-Trước migration, lập inventory không chỉ ở AS:
+Before migrating, inventory more than just the AS:
 
-| Thành phần | Cần thu thập | Ví dụ |
+| Component | What to collect | Example |
 |---|---|---|
-| **AS/OP token issuer** | JWT types, signing alg, `kid`, key size, KMS/HSM, TTL, JWKS rotation. | ID token RS256; access token RS256. |
-| **OIDC Relying Parties** | Client đăng ký, thư viện, accepted ID token alg, cache/JWKS source. | `shop-web` chỉ nhận RS256. |
-| **Resource Servers** | JWT/opaque, issuer/audience/type allowlist, signature provider. | Orders RS hỗ trợ RS256 và PS256 sau nâng cấp. |
-| **Service Clients** | `private_key_jwt`/`client_secret_jwt`/mTLS, key registry, rotation. | Billing Worker dùng PS256 assertion. |
-| **DPoP Clients/RS** | Accepted proof alg, key binding, thumbprint, replay cache. | DPoP ES256, `cnf.jkt`. |
-| **Encryption recipients** | JWE `alg`/`enc`, private decryption key, profile interoperability. | RSA-OAEP-256 / A256GCM. |
-| **TLS/PKI** | TLS versions, cert algorithms, trust store, terminators. | mTLS ở API gateway. |
-| **Build/runtime** | JDK/JCA provider, crypto library version, FIPS policy, HSM support. | Java 17+ và Nimbus/Jose. |
-| **Key stores** | Owner, usage, creation, activation, expiry, revocation và backup. | signing-key A/B trong KMS. |
-| **Client/RS không cập nhật được ngay** | Đối tác, mobile, IoT, external API consumers. | Mobile app cũ không hỗ trợ PS256. |
+| **AS/OP token issuer** | JWT types, signing `alg`, `kid`, key sizes, KMS/HSM, TTL, JWKS rotation. | ID token RS256; access token RS256. |
+| **OIDC Relying Parties** | Registered clients, libraries, accepted ID token `alg`, cache/JWKS source. | `shop-web` accepts only RS256. |
+| **Resource Servers** | JWT/opaque, issuer/audience/type allowlists, signature provider. | Orders RS supports RS256 and PS256 after upgrade. |
+| **Service Clients** | `private_key_jwt`/`client_secret_jwt`/mTLS, key registries, rotation. | Billing Worker uses PS256 assertions. |
+| **DPoP Clients/RS** | Accepted proof `alg`, key binding, thumbprints, replay caches. | DPoP ES256, `cnf.jkt`. |
+| **Encryption recipients** | JWE `alg`/`enc`, private decryption keys, profile interoperability. | RSA-OAEP-256 / A256GCM. |
+| **TLS/PKI** | TLS versions, cert algorithms, trust stores, terminators. | mTLS at API gateway. |
+| **Build/runtime** | JDK/JCA providers, crypto library versions, FIPS policies, HSM support. | Java 17+ and Nimbus/JOSE. |
+| **Key stores** | Owners, usage, creation, activation, expiry, revocation, backups. | signing-key A/B in KMS. |
+| **Clients/RS unable to update immediately** | Partners, mobile, IoT, external API consumers. | Legacy mobile app lacks PS256 support. |
 
-### Phân loại theo trust domain
+### Classify by trust domain
 
-Đừng viết inventory kiểu:
+Avoid inventory entries like:
 
 ~~~text
 all-services: allowedAlgorithms = [HS256, RS256, PS256, ES256, EdDSA]
 ~~~
 
-Nên cụ thể hóa:
+Be specific:
 
 ~~~yaml
-# Ví dụ POLICY MODEL, không phải config Spring có hiệu lực.
+# Illustrative POLICY MODEL, not an active Spring config.
 trusted_issuer: https://auth.example.test
 token_profiles:
   oidc_id_token_for_shop:
@@ -769,60 +769,60 @@ token_profiles:
     allowed_asymmetric_algorithms: [ES256]
 ~~~
 
-**Mỗi entry phải gắn với thành phần kiểm tra thực tế**. Một allowlist đẹp trong tài liệu không có giá trị nếu mã production vẫn xử lý `alg` từ token bằng thuật toán bất kỳ.
+**Every entry must map to a real enforcement component.** A neat allowlist in documentation is worthless if production code still processes any `alg` read from the token.
 
-## 19. Quy trình migration thuật toán an toàn theo giai đoạn
+## 19. Phased algorithm migration process
 
-Không bật một thuật toán mới và tắt thuật toán cũ trên toàn hệ thống trong cùng thời điểm nếu còn token/các bên nhận chưa tương thích. Một lộ trình có kiểm soát:
+Never enable a new algorithm and disable the old one simultaneously across the entire system while live tokens or un-upgraded recipients remain. A controlled roadmap:
 
-### Giai đoạn 0 — Xác định mục tiêu và đường lùi
+### Phase 0 — Define target and rollback path
 
-- Ghi lý do thay thuật toán: security review, compliance, thư viện/HSM mới hoặc chính sách tương thích.
-- Xác định **token types**, issuer, RS/RP, Client, key IDs, TTL và đặc tả profile.
-- Định nghĩa **thuật toán đích**, điều kiện chấp nhận, risk owner và deadline tắt thuật toán cũ.
-- Chốt **rollback plan**: trong hoàn cảnh nào có thể quay về signer cũ; trường hợp khóa đã bị compromise thì **không được rollback sang khóa bị lộ**.
-- Thiết kế observability không lộ token/private key.
+- Document why the algorithm is changing: security review, compliance, new library/HSM, or interoperability policy.
+- Identify **token types**, issuers, RS/RPs, Clients, key IDs, TTLs, and profile specs.
+- Define the **target algorithm**, acceptance criteria, risk owner, and legacy sunset deadline.
+- Finalize the **rollback plan**: under what conditions you may revert to the old signer; if a key was compromised, **never roll back to the exposed key**.
+- Design observability that never leaks tokens or private keys.
 
-### Giai đoạn 1 — Chuẩn bị bên xác minh
+### Phase 1 — Prepare verifiers
 
-- Nâng cấp thư viện JOSE/JWT, crypto providers, trust store, KMS/HSM tương thích.
-- Cấu hình allowlist **cũ + mới** chỉ ở **issuer/profile cụ thể**, trong thời gian chuyển tiếp.
-- Kiểm tra chữ ký, key type, `kid`, issuer/audience/typ/expiration/scope.
-- Test malformed, none/HS confusion, unknown kid và dependency failure.
-- Triển khai canary/rolling update với monitoring rõ ràng.
+- Upgrade JOSE/JWT libraries, crypto providers, trust stores, and KMS/HSM compatibility.
+- Configure **old + new** allowlists scoped strictly to **specific issuers/profiles** during the transition.
+- Enforce signature, key type, `kid`, issuer/audience/`typ`/expiration/scope checks.
+- Test malformed, `none`/HS confusion, unknown `kid`, and dependency failures.
+- Roll out via canary/rolling deployment with clear monitoring.
 
-### Giai đoạn 2 — Chuẩn bị signing key mới
+### Phase 2 — Prepare the new signing key
 
-- Sinh key pair mới trong **KMS/HSM/keystore** được bảo vệ.
-- Gán `kid` mới, không tái sử dụng `kid` cũ cho material khác.
-- Công bố **public key mới** trong trusted JWKS trước khi AS bắt đầu ký, nếu có thể.
-- Để verifier có thời gian refresh cache; giới hạn số key và cache TTL.
-- Không đưa private key, `d` hoặc symmetric secret ra JWKS public.
+- Generate the new key pair inside a protected **KMS/HSM/keystore**.
+- Assign a fresh `kid`; never reuse an old `kid` for different key material.
+- Publish the **new public key** in the trusted JWKS before the AS begins signing, if possible.
+- Allow verifiers time to refresh caches; bound key counts and cache TTLs.
+- Never publish private keys, `d`, or symmetric secrets in public JWKS.
 
-### Giai đoạn 3 — Bắt đầu phát token bằng thuật toán mới
+### Phase 3 — Begin issuing tokens with the new algorithm
 
-- Cho **canary issuers/clients/regions** nhận token ký bằng alg đích.
-- Quan sát tỷ lệ verify success theo thuật toán đã được verify, `kid` và từng RS/RP.
-- Tăng dần tỉ lệ traffic, kiểm tra mobile/offline Client và external partners.
-- Không dùng "nếu signature PS256 fail thì thử HS256/none" làm fallback.
-- Token đã cấp bằng alg cũ còn có thể được verify trong **overlap đã định**, nếu không có compromise.
+- Route **canary issuers/clients/regions** to receive tokens signed with the target `alg`.
+- Observe verification success rates broken down by verified algorithm, `kid`, and RS/RP.
+- Gradually ramp traffic; verify mobile/offline Clients and external partners.
+- Never use `"if PS256 fails, try HS256/none"` as a fallback.
+- Tokens already issued under the old `alg` may still verify within the **defined overlap**, assuming no compromise.
 
-### Giai đoạn 4 — Ngừng ký cũ, kết thúc overlap
+### Phase 4 — Stop old signing, end overlap
 
-- Ngừng **tạo token mới** bằng algorithm/key cũ.
-- Chờ đủ token TTL, skew, cache propagation và consumer lag theo profile; cân nhắc token có thời hạn dài.
-- Tắt thuật toán cũ ở **verifier allowlist** khi đã chứng minh không còn token hợp lệ cần nó.
-- Gỡ public key cũ khỏi JWKS và xóa/retire private key theo key policy.
-- Chặn cấu hình/Client tự bật lại thuật toán cũ mà không có change control.
+- Stop **minting new tokens** with the legacy algorithm/key.
+- Wait out full token TTL, clock skew, cache propagation, and consumer lag per profile; account for long-lived tokens.
+- Remove the legacy algorithm from **verifier allowlists** once verified no valid tokens remain needing it.
+- Remove the old public key from JWKS and destroy/retire the private key per key policy.
+- Prevent configs/Clients from re-enabling the old algorithm without change control.
 
-### Giai đoạn 5 — Hậu kiểm
+### Phase 5 — Post-migration verification
 
-- Kiểm tra RS chỉ nhận thuật toán đích cho từng issuer/token type.
-- Kiểm tra không còn **legacy issuers, signing key, test-only bypass, debug flag** hoặc môi trường staging nhầm production.
-- Tổng hợp evidence triển khai, test results, key usage metrics và policy approval.
-- Đặt lịch kiểm tra crypto dependencies/key lifecycle trong các phiên bảo trì sau.
+- Confirm RSs accept only the target algorithm per issuer/token type.
+- Confirm zero **legacy issuers, signing keys, test-only bypasses, debug flags**, or staging settings leaking into production.
+- Archive rollout evidence, test results, key usage metrics, and policy approvals.
+- Schedule ongoing crypto dependency/key lifecycle reviews in future maintenance cycles.
 
-## 20. Sơ đồ migration: không đổi signer trước khi verifier sẵn sàng
+## 20. Migration diagram: never switch the signer before verifiers are ready
 
 ~~~mermaid
 sequenceDiagram
@@ -831,50 +831,50 @@ sequenceDiagram
     participant JWKS as Trusted JWKS endpoint
     participant R1 as Orders Resource Server
     participant RP as Shop OIDC Relying Party
-    Ops->>R1: Cập nhật allowlist RS256+PS256, issuer/aud/type giữ nguyên
-    Ops->>RP: Cập nhật ID-token policy RS256+PS256 nếu profile cần
-    Ops->>AS: Sinh signing key B, kid B (PS256)
-    AS->>JWKS: Công bố public key A và B
-    R1->>JWKS: Refresh key set có giới hạn
-    RP->>JWKS: Refresh key set có giới hạn
-    Ops->>AS: Bắt đầu ký PS256 bằng B cho profile đã sẵn sàng
+    Ops->>R1: Update allowlist RS256+PS256; keep issuer/aud/type
+    Ops->>RP: Update ID-token policy RS256+PS256 if profile needs
+    Ops->>AS: Generate signing key B, kid B (PS256)
+    AS->>JWKS: Publish public keys A and B
+    R1->>JWKS: Bounded key set refresh
+    RP->>JWKS: Bounded key set refresh
+    Ops->>AS: Start signing PS256 with B for ready profiles
     AS-->>R1: JWT access token PS256, kid B
     R1->>R1: Verify PS256 + iss/aud/typ/scope/tenant
-    AS-->>RP: ID token PS256 nếu Client registration đã chấp thuận
+    AS-->>RP: PS256 ID token if Client registration approved
     RP->>RP: Verify PS256 + OIDC claims/nonce/audience
-    Ops->>Ops: Đo token cũ, TTL/cache và consumer compatibility
-    Ops->>AS: Ngừng ký RS256/key A
-    Ops->>R1: Sau deadline: chỉ cho PS256
-    Ops->>RP: Sau deadline: chỉ cho PS256
-    AS->>JWKS: Gỡ public key A sau khi hết overlap hợp lệ
+    Ops->>Ops: Measure old tokens, TTL/cache, and consumer compatibility
+    Ops->>AS: Stop signing RS256/key A
+    Ops->>R1: After deadline: allow PS256 only
+    Ops->>RP: After deadline: allow PS256 only
+    AS->>JWKS: Remove public key A after valid overlap expires
 ~~~
 
-**Không có một thứ tự “tất cả Client trước” áp dụng mọi deployment.** Nếu Client registration chỉ cho một signing alg, cần **điều phối thay registration** trước khi OP thay token algorithm. Khi có nhiều issuer/tenants, chỉ migrate phần nào verifier đã sẵn sàng; đảm bảo token không bị nhận chéo trust domain.
+**There is no universal "all Clients first" order across all deployments.** If Client registration specifies a single signing `alg`, **coordinate updating registration** before the OP switches token algorithms. With multiple issuers/tenants, migrate only subsets whose verifiers are ready; prevent cross-trust-domain token acceptance.
 
-### Tại sao phải tính TTL?
+### Why calculate TTL?
 
 ~~~text
-T1: AS phát access JWT A bằng RS256, exp=T1+10m.
-T2: AS chuyển sang ký PS256, T2=T1+2m.
-T3: RS loại RS256 ngay ở T2.
+T1: AS issues access JWT A with RS256, exp=T1+10m.
+T2: AS switches to signing PS256, T2=T1+2m.
+T3: RS immediately removes RS256 at T2.
 
-=> JWT A có thể bị từ chối trước hạn dù hợp lệ theo thiết kế cũ.
+=> JWT A may be prematurely rejected despite being valid under the prior design.
 
-Trong planned migration (không compromise):
-  Giữ RS256 verifier trong cửa sổ kết thúc tính theo
+In a planned migration (no compromise):
+  Keep RS256 verifier open for a window calculated from
   token TTL + clock skew + propagation/cache lag + safety margin.
 ~~~
 
-**Không có con số overlap cố định cho mọi hệ thống.** Refresh token có thể tồn tại lâu dài nhưng **không nhất thiết** được ký cùng thuật toán JWT; phải inventory đúng profile và thời gian sống thực tế trước khi chọn mốc loại bỏ.
+**There is no universal fixed overlap duration for every system.** Refresh tokens can live much longer yet are **not necessarily** signed with the same JWT algorithm; inventory exact profiles and real lifetimes before setting sunset dates.
 
-## 21. Overlap không có nghĩa verifier được “thử mọi khóa”
+## 21. Overlap does not mean verifiers may "try every key"
 
-Một verifier hỗ trợ hai thuật toán trong giai đoạn migration nên có **policy hai nhánh rõ ràng**, không tự tìm mọi đường để cho token qua.
+A verifier supporting two algorithms during migration must follow an **explicit two-branch policy**, not search blindly for any path to accept the token.
 
 ~~~text
-Input JWT (chưa tin): protected header alg, kid
+Input JWT (untrusted): protected header alg, kid
 
-Trusted policy cho Orders:
+Trusted policy for Orders:
   issuer = https://auth.example.test
   type = at+jwt
   algorithms = {RS256 until retirement, PS256}
@@ -882,61 +882,61 @@ Trusted policy cho Orders:
   required aud = orders-api
 
 Selection:
-  1. Header alg có trong allowlist? Không -> reject.
-  2. kid trỏ key phù hợp trong JWKS issuer? Không -> bounded refresh/reject.
-  3. kty/use/curve/alg khớp? Không -> reject.
-  4. Signature verify? Không -> reject.
-  5. iss/aud/type/exp/scope/tenant/object? Không -> reject.
+  1. Is header alg in allowlist? No -> reject.
+  2. Does kid point to matching key in issuer JWKS? No -> bounded refresh/reject.
+  3. Do kty/use/curve/alg match? No -> reject.
+  4. Signature verifies? No -> reject.
+  5. iss/aud/type/exp/scope/tenant/object valid? No -> reject.
 ~~~
 
-### Những “fallback” cần từ chối
+### "Fallbacks" to reject
 
-| Khi lỗi | Fallback nguy hiểm | Thay bằng |
+| On failure | Dangerous fallback | Replace with |
 |---|---|---|
-| PS256 signature fail | Tự thử HS256 với RSA public key. | Từ chối và log mã lỗi an toàn. |
-| Unknown `kid` | Tải `jku` bất kỳ từ JWT. | Refresh trusted JWKS có giới hạn rồi reject nếu vẫn unknown. |
-| `iss` không khớp | Chỉ so hostname bằng `startsWith`. | Exact issuer trust check theo profile. |
-| Thuật toán không được hỗ trợ | Bỏ signature, chỉ decode claims. | Nâng thư viện/hoàn tất migration hoặc fail closed. |
-| JWKS endpoint 503 | Tin key từ cache không còn hợp lệ vô hạn. | Dùng cache hợp lệ theo policy; fail closed nếu thiếu key tin cậy. |
-| API audience sai | Bỏ audience check để “tương thích”. | Phát token đúng resource/audience. |
-| ID token được gửi thay access token | Nhận vì dùng cùng key/alg. | Kiểm tra token purpose, `typ`/claims và audience. |
-| Token không có scope | Cho quyền mặc định khi signature đúng. | Áp dụng explicit authorization, mặc định deny. |
+| PS256 signature fails | Try HS256 with RSA public key. | Reject and log safe error code. |
+| Unknown `kid` | Fetch arbitrary `jku` from JWT. | Bounded refresh of trusted JWKS, then reject if still unknown. |
+| `iss` mismatch | Compare hostname via `startsWith`. | Exact issuer trust check per profile. |
+| Unsupported algorithm | Skip signature, decode claims only. | Upgrade library/complete migration or fail closed. |
+| JWKS endpoint 503 | Trust cached keys indefinitely. | Use valid cached keys per policy; fail closed without trusted keys. |
+| Wrong API audience | Skip audience check for "compatibility." | Issue tokens for the right resource/audience. |
+| ID token sent instead of access token | Accept because same key/`alg` used. | Check token purpose, `typ`/claims, and audience. |
+| Token lacks scope | Grant default access because signature valid. | Enforce explicit authorization, default deny. |
 
-### Các ngoại lệ legacy
+### Legacy exceptions
 
-Nếu một thiết bị IoT cũ không nâng cấp được và vẫn cần RS256, **không mở RS256 cho tất cả issuers/tokens**. Có thể cân nhắc cô lập Client/issuer/RS endpoint, scope và TTL, hạn chế exposure, có owner và ngày khai tử. Nếu rủi ro không thể chấp nhận, giải pháp đúng là **ngừng hỗ trợ** thay vì mở downgrade.
+If a legacy IoT device cannot upgrade and still needs RS256, **never open RS256 across all issuers/tokens**. Consider isolating the Client/issuer/RS endpoint, narrowing scopes and TTLs, limiting exposure, and assigning an owner and sunset date. If risk is unacceptable, the right answer is **decommissioning support**, not enabling a downgrade.
 
-## 22. Emergency key compromise khác planned algorithm migration
+## 22. Emergency key compromise vs. planned algorithm migration
 
-Khi **private signing key bị lộ**, attacker có thể ký JWT giả bằng khóa đó. Không thể áp dụng cửa sổ overlap dài như kế hoạch đổi thuật toán thông thường.
+When a **private signing key is leaked**, an attacker can forge JWTs with that key. You cannot wait out a long overlap window as in a routine algorithm upgrade.
 
-### Quy trình ứng phó
+### Response procedure
 
-1. **Dừng signing bằng key bị lộ**, khóa quyền dùng trong KMS/HSM, bảo vệ bằng chứng.
-2. Tạo/activate key mới; nếu thuật toán cũ cũng bị đánh giá yếu, chọn algorithm mới **theo policy**.
-3. Cập nhật JWKS/trust policy; **invalidate cache** tại RP/RS càng nhanh càng phù hợp mức rủi ro.
-4. Gỡ/deny key bị lộ, không chỉ đổi `kid` nhưng giữ private material cũ.
-5. Đánh giá **JWT còn hạn ký bằng key bị lộ**; có thể phải từ chối/cấp lại theo chính sách, ngay cả nếu user gặp gián đoạn.
-6. Kiểm tra issuance/audit/RS access logs để xác định token giả/hoạt động trái phép.
-7. Xử lý các credentials khác bị ảnh hưởng: refresh token, Client assertion keys, mTLS keys, DPoP keys theo đúng chủ sở hữu.
-8. Công bố trạng thái sự cố và xác minh không còn verifier nào nhận compromised key.
+1. **Stop signing with the compromised key**, revoke usage permissions in KMS/HSM, and preserve evidence.
+2. Generate/activate a new key; if the old algorithm was also deemed weak, select a new algorithm **per policy**.
+3. Update JWKS/trust policy; **invalidate caches** at RP/RS as quickly as risk demands.
+4. Remove/deny the exposed key—never just change `kid` while reusing the old private material.
+5. Assess **unexpired JWTs signed by the exposed key**; you may need to reject/reissue per policy even if users face disruption.
+6. Audit issuance/audit/RS access logs for forged tokens and unauthorized activity.
+7. Address other affected credentials: refresh tokens, Client assertion keys, mTLS keys, DPoP keys per respective owners.
+8. Communicate incident status and verify zero verifiers still accept the compromised key.
 
 ~~~mermaid
 flowchart TD
-    A["Nghi private signing key bị lộ"] --> B["Khoanh vùng issuer, key ID, token types"]
-    B --> C["Stop use/key; tạo key mới an toàn"]
-    C --> D["Thay trusted JWKS/key policy và purge caches"]
-    D --> E["Đánh giá revoke/reissue tokens ký bằng key cũ"]
-    E --> F["Theo dõi mọi RS/RP xác minh key mới"]
-    F --> G["Điều tra nguồn lộ và audit quyền truy cập key"]
-    G --> H["Đóng sự cố sau khi test compromised key bị từ chối"]
+    A["Suspected private signing key compromise"] --> B["Scope issuer, key ID, token types"]
+    B --> C["Stop key usage; generate new secure key"]
+    C --> D["Update trusted JWKS/key policy and purge caches"]
+    D --> E["Assess revoking/reissuing tokens signed by old key"]
+    E --> F["Monitor all RS/RP verifying new key"]
+    F --> G["Investigate leak source and audit key access"]
+    G --> H["Close incident after testing compromised key rejection"]
 ~~~
 
-**Một JWT ký bằng compromised key có thể có chữ ký toán học hợp lệ**, nên chỉ kiểm tra signature không phát hiện token giả trong trường hợp này. Cần cập nhật **trust state, key revocation, grant/token policy và điều tra**.
+**A JWT signed by a compromised key can carry a mathematically valid signature**, so signature checking alone cannot spot forged tokens here. Update **trust state, key revocation, grant/token policies, and investigate**.
 
-## 23. Multi-issuer, multi-tenant và cross-algorithm confusion
+## 23. Multi-issuer, multi-tenant, and cross-algorithm confusion
 
-Nền tảng multi-tenant có thể dùng nhiều AS/OP hoặc cùng OP với nhiều issuer path:
+Multi-tenant platforms may operate multiple ASs/OPs or one OP with multiple issuer paths:
 
 ~~~text
 Tenant A:
@@ -950,47 +950,47 @@ Tenant B:
   key IDs = b-2026-1, b-2026-2
 ~~~
 
-### Không dùng một allowlist quá rộng toàn tổ chức
+### Never use an overly broad organization-wide allowlist
 
 ~~~yaml
-# Anti-pattern: policy global không phân token/issuer.
+# Anti-pattern: global policy ignoring token/issuer.
 all_jwt_accepted_algorithms: [HS256, RS256, PS256, ES256, EdDSA]
 accept_key_from_any_jwks: true
 ~~~
 
-Thay vào đó:
+Instead:
 
-1. **Trusted issuer registration** được quản trị, không tự trust issuer từ token.
-2. Mỗi issuer có key source/JWKS cache **riêng**, allowlist thuật toán, token profiles và thời hạn migration riêng.
-3. Kiểm tra `kid` trong **key set của issuer đó**, không chia sẻ global map dựa trên `kid`.
-4. Token `iss=A` và `aud=orders-api-B` không tự hợp lệ dù ký bằng thuật toán được hỗ trợ.
-5. Không dùng `HS256` với cùng secret cho nhiều tenants/clients trừ khi trust boundaries được đánh giá và chấp thuận.
-6. Dữ liệu owner/tenant phải được RS xác minh, không tin header `X-Tenant-Id` caller tự cung cấp.
-7. Với OIDC callback nhiều OP, triển khai issuer/authorization-response binding chống AS mix-up.
+1. **Trusted issuer registrations** are governed centrally; never trust issuers dynamically from tokens.
+2. Each issuer has its **own** key source/JWKS cache, algorithm allowlist, token profiles, and migration deadlines.
+3. Look up `kid` strictly within **that issuer's key set**, never a shared global map keyed by `kid`.
+4. A token with `iss=A` and `aud=orders-api-B` is invalid even if signed by a supported algorithm.
+5. Never share the same `HS256` secret across tenants/clients unless trust boundaries are explicitly evaluated and approved.
+6. Owner/tenant data must be verified by the RS; never trust a caller-supplied `X-Tenant-Id` header.
+7. For multi-OP OIDC callbacks, implement issuer/authorization-response binding against AS mix-up.
 
-### Một token có thể hợp lệ về crypto nhưng sai quyền
+### A token can be cryptographically valid yet unauthorized
 
 ~~~text
 JWT:
   iss = tenant-a OP
-  alg = PS256 (được phép)
+  alg = PS256 (allowed)
   signature = valid
   aud = orders-api
   scope = orders:read
   sub = user-123
 
-Order đang yêu cầu:
+Requested order:
   owner = user-999
   tenant = tenant-b
 
-=> DENY nếu không có quyền cross-tenant/owner override rõ.
+=> DENY unless explicit cross-tenant/owner override exists.
 ~~~
 
-**Algorithm agility không được làm nới lỏng quyền nghiệp vụ**. Việc thay key signer và thuật toán chỉ giúp token được xác minh mật mã theo cách mới.
+**Algorithm agility must never relax business authorization.** Changing signing keys and algorithms only changes how cryptographic verification is performed.
 
-## 24. Spring Security: chỉ chấp nhận thuật toán ký JWT đã đăng ký
+## 24. Spring Security: accepting only registered JWT signing algorithms
 
-Ví dụ một **Spring Security Resource Server** nhận JWT access token cho Orders API. Trong cửa sổ migration từ `RS256` sang `PS256`, cấu hình cho phép **đúng hai thuật toán** cho **issuer đã tin**, không thêm `HS256` hoặc `none`.
+Example **Spring Security Resource Server** accepting JWT access tokens for Orders API. During an `RS256` → `PS256` migration window, config permits **strictly those two algorithms** for the **trusted issuer**, never adding `HS256` or `none`.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -1038,17 +1038,17 @@ class OrdersAlgorithmMigrationConfig {
 }
 ~~~
 
-### Giới hạn và điều kiện sử dụng
+### Limitations and conditions of use
 
-- Đây là ví dụ **Spring Security 6-style** khi API `NimbusJwtDecoder.withJwkSetUri` và `jwsAlgorithm` tương ứng được hỗ trợ; dùng phiên bản và dependency thực tế của dự án.
-- **`TRUSTED_JWKS` không được lấy từ JWT header hoặc request user**; phải được xác minh khớp trusted issuer/metadata. Ví dụ cấu hình trực tiếp để tránh nhầm source.
-- Khi migration xong, **xóa dòng cho phép RS256**, redeploy, kiểm thử và loại key cũ khi đủ điều kiện.
-- **Issuer và audience** được kiểm tra tường minh. **Ví dụ chưa triển khai đầy đủ `typ=at+jwt` validation theo RFC 9068, DPoP/mTLS sender proof, scope, tenant và object authorization.** Cần thêm các validator/authorization layer tương ứng.
-- Nếu thư viện xử lý `typ` mặc định khác profile access-token, phải thiết lập và kiểm thử type validation đúng theo phiên bản framework, **không tắt luôn token-type checking**.
-- Nếu token là **opaque**, không sử dụng `NimbusJwtDecoder` để phân tích một chuỗi opaque.
-- Nếu AS bắt đầu phát `ES256` thay vì `PS256`, **không tự thêm ES256 chỉ vì thấy lỗi signature**. Cần change control: policy, key type, curve và khả năng thư viện.
+- This is a **Spring Security 6-style** example where the corresponding `NimbusJwtDecoder.withJwkSetUri` and `jwsAlgorithm` APIs are supported; match your project's actual version and dependencies.
+- **`TRUSTED_JWKS` must never come from a JWT header or user request**; verify it matches the trusted issuer/metadata. This example configures it directly to avoid source confusion.
+- Once migration finishes, **delete the line allowing RS256**, redeploy, test, and retire old keys once eligible.
+- **Issuer and audience** are checked explicitly. **This example does not yet implement full RFC 9068 `typ=at+jwt` validation, DPoP/mTLS sender proofs, scope, tenant, or object authorization.** Add the corresponding validators and authorization layers.
+- If the library handles `typ` differently from your access-token profile by default, configure and test token-type validation per framework version—**never simply disable token-type checking**.
+- If tokens are **opaque**, never pass an opaque string into `NimbusJwtDecoder`.
+- If the AS begins issuing `ES256` instead of `PS256`, **never casually add ES256 just because signatures fail**. Go through change control: policy, key type, curve, and library support.
 
-### Sau khi kết thúc migration
+### After migration completes
 
 ~~~java
 NimbusJwtDecoder decoder = NimbusJwtDecoder
@@ -1056,15 +1056,15 @@ NimbusJwtDecoder decoder = NimbusJwtDecoder
         .jwsAlgorithm(SignatureAlgorithm.PS256)
         .build();
 
-// Giữ nguyên validators issuer, audience, type/profile,
-// scope và authorization policy đã được kiểm thử.
+// Keep tested issuer, audience, type/profile,
+// scope, and authorization policy validators intact.
 ~~~
 
-**Quan trọng:** Phương thức `jwsAlgorithm` quyết định thuật toán verifier chấp nhận; nó **không** làm AS tự phát token bằng PS256. AS signing configuration phải được triển khai và kiểm chứng riêng.
+**Important:** `jwsAlgorithm` controls what the verifier accepts; it **does not** make the AS sign tokens with PS256. AS signing configuration must be deployed and verified independently.
 
-## 25. Java: policy thuật toán phải được gắn với token profile
+## 25. Java: algorithm policy must bind to a token profile
 
-Khi cần thêm kiểm soát ở tầng ứng dụng, nên biểu diễn algorithm policy **bằng cấu hình kiểu rõ ràng** thay vì lắp chuỗi khi xử lý request.
+When adding application-level checks, express algorithm policy **as strongly typed configuration** rather than assembling strings per request.
 
 ~~~java
 import java.util.Map;
@@ -1090,7 +1090,7 @@ record TrustedAlgorithmPolicy(
     }
 
     boolean canAttemptVerification(String untrustedHeaderAlg) {
-        // Đây CHỈ là bước loại trước, không phải signature verification.
+        // This is ONLY a pre-filter, NOT signature verification.
         return allowedAlgs.contains(untrustedHeaderAlg);
     }
 }
@@ -1100,7 +1100,7 @@ final class TokenAlgorithmPolicies {
             new TrustedAlgorithmPolicy(
                 "https://auth.example.test",
                 TokenPurpose.OAUTH_ACCESS_TOKEN,
-                Set.of("PS256")); // Trạng thái SAU migration.
+                Set.of("PS256")); // POST-migration state.
 
     static final TrustedAlgorithmPolicy SHOP_ID =
             new TrustedAlgorithmPolicy(
@@ -1110,7 +1110,7 @@ final class TokenAlgorithmPolicies {
 }
 ~~~
 
-### Cách dùng đúng
+### Proper usage
 
 ~~~text
 trustedPolicy = resolveTrustedPolicyFromConfiguredEndpointAndTokenPurpose()
@@ -1125,12 +1125,12 @@ validateClaimsAfterSignature(iss, aud, typ, exp, nonce, ...)
 authorizeActionOnObjectAndTenant()
 ~~~
 
-**Đoạn trên là pseudocode sau Java policy class**, không phải code gọi thư viện JOSE. Không lấy `TokenPurpose` từ một `purpose` claim chưa verify rồi coi nó là chính sách tin cậy; resource endpoint và giao dịch OIDC quyết định token purpose trước. Header có thể bị parse để phân luồng sơ bộ nhưng **chưa tạo quyền** cho tới khi signature và claims được validate.
+**The block above is pseudocode following the Java policy class**, not runnable JOSE library code. Never take `TokenPurpose` from an unverified `purpose` claim as a trust policy; the resource endpoint and OIDC transaction determine token purpose upfront. Headers can be parsed for initial routing yet **grant zero authority** until signature and claims are validated.
 
-### Tách signing policy và verification policy
+### Separate signing policy and verification policy
 
 ~~~yaml
-# Policy mô hình, không phải schema framework có sẵn.
+# Model policy, not a built-in framework schema.
 issuer:
   name: https://auth.example.test
   signing:
@@ -1143,77 +1143,77 @@ issuer:
     legacy_acceptance_deadline: disabled
 ~~~
 
-**Signer** nên có **một thuật toán hiện hành chính xác theo token profile**, còn **verifier** có thể tạm nhận nhiều thuật toán trong cửa sổ migration. Không để signer tự phát token cũ mới tùy header do Client gửi, trừ khi profile registration/migration policy được thiết kế rõ và kiểm thử.
+A **signer** should have **one exact active algorithm per token profile**, whereas a **verifier** may temporarily accept multiple algorithms during a migration window. Never let a signer switch between old and new algorithms based on a Client-supplied header unless a profile registration/migration policy explicitly designs and tests it.
 
-## 26. Quản lý khóa, secret và thư viện theo vòng đời
+## 26. Lifecycle management of keys, secrets, and libraries
 
-**Algorithm agility không tách rời key management**. Có thể chọn thuật toán tốt nhưng thất bại nếu private signing key bị commit vào Git, được chia sẻ cho mọi service hoặc tồn tại trong image registry.
+**Algorithm agility cannot be separated from key management.** You can pick a great algorithm and still fail if private signing keys get committed to Git, shared across every service, or baked into container registries.
 
-### Vòng đời khóa
+### Key lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Chọn algorithm/profile + security level"] --> B["Generate key trong KMS/HSM/keystore"]
+    A["Select algorithm/profile + security level"] --> B["Generate key in KMS/HSM/keystore"]
     B --> C["Register key ID, usage, owner, activation time"]
-    C --> D["Publish đúng public material/trust metadata"]
+    C --> D["Publish matching public material/trust metadata"]
     D --> E["Activate signer / verifier policy"]
-    E --> F["Audit usage, expiration và dependencies"]
-    F --> G["Rotate / migrate với overlap có hạn"]
-    G --> H["Revoke, retire, destroy private material theo policy"]
+    E --> F["Audit usage, expiration, and dependencies"]
+    F --> G["Rotate / migrate with bounded overlap"]
+    G --> H["Revoke, retire, destroy private material per policy"]
 ~~~
 
-### Quy tắc quản lý
+### Management rules
 
-| Loại khóa/secret | Ai nắm material nhạy cảm? | Phải tránh |
+| Key/secret type | Who holds sensitive material? | What to avoid |
 |---|---|---|
-| **AS JWT signing private key** | KMS/HSM/signing service đáng tin. | Đưa `d`/private key vào public JWKS; cho RS giữ private signing key. |
-| **AS JWT public key** | Có thể công bố trong trusted JWKS. | Coi public key là secret HMAC hoặc tải từ header `jku` tùy ý. |
-| **Client `private_key_jwt` key** | Confidential Client và keystore của nó. | AS dùng OP JWKS thay Client registration để verify. |
-| **Client `client_secret_jwt` HMAC secret** | Client/AS theo mô hình shared secret. | Phân phối cho public SPA, ghi vào log, dùng chung tất cả Clients. |
-| **JWE recipient private key** | Recipient giữ để giải mã. | Công bố trong JWK Set public; dùng lại làm signing key bất chấp policy. |
-| **DPoP private key** | Client giữ; AS/RS kiểm tra proof/binding. | Đổi key mà không đổi token ràng buộc, log/xuất private material. |
-| **TLS/mTLS private key** | Endpoint/load balancer/workload được tin. | Để mọi container dùng một khóa chung không kiểm soát, bỏ hostname validation. |
+| **AS JWT signing private key** | KMS/HSM/trusted signing service. | Putting `d`/private key in public JWKS; giving private signing keys to RSs. |
+| **AS JWT public key** | May be published in trusted JWKS. | Treating public keys as HMAC secrets or fetching from arbitrary `jku` headers. |
+| **Client `private_key_jwt` key** | Confidential Client and its keystore. | AS verifying with OP JWKS instead of Client registration. |
+| **Client `client_secret_jwt` HMAC secret** | Client/AS per shared-secret model. | Distributing to public SPAs, logging, sharing one secret across all Clients. |
+| **JWE recipient private key** | Held by recipient to decrypt. | Publishing in public JWK Set; reusing as a signing key contrary to policy. |
+| **DPoP private key** | Held by Client; AS/RS verify proof/binding. | Swapping keys without rebinding tokens; logging/exporting private material. |
+| **TLS/mTLS private key** | Trusted endpoint/load balancer/workload. | Letting every container share one uncontrolled key; skipping hostname validation. |
 
-### Vì sao `kid` và thuật toán không thể thay việc quản lý secret?
+### Why `kid` and algorithms cannot replace secret management
 
-`kid` là **identifier do issuer đặt cho khóa**, không có tính chất bảo mật độc lập. Thay `kid=A` thành `kid=B` nhưng **vẫn dùng cùng private key** không loại bỏ tác hại nếu key đó đã lộ. Tương tự, đổi cấu hình `alg` trên giấy mà không bảo đảm HSM đang ký theo thuật toán mới và verifier enforce đúng thì không có migration thực sự.
+`kid` is an **issuer-assigned identifier for a key**, carrying no standalone security guarantee. Renaming `kid=A` to `kid=B` while **keeping the same private key** does nothing to eliminate exposure if that key leaked. Likewise, editing `alg` on paper without verifying the HSM signs under the new algorithm and verifiers enforce it is not a real migration.
 
-### Mức độ an ninh và crypto provider
+### Security assurance and crypto providers
 
-Khi chọn phương án mới, cần xem:
+When selecting a new option, evaluate:
 
-- **Key generation:** CSPRNG/hardware key generation, chính sách kích thước khóa, định dạng/curve được duyệt.
-- **Key protection:** quyền ký, rate limits, audit, dual control, non-exportable key nếu khả thi.
-- **Algorithm parameterization:** không tự thêm salt/IV/nonce không chuẩn vào JWS; để thư viện JOSE được kiểm chứng quản lý định dạng và tham số.
-- **JCA/JCE provider:** thuật toán thật sự hoạt động trên JDK/HSM đã triển khai, không chỉ compile trong IDE.
-- **FIPS/compliance requirements:** chỉ dùng thuật toán/provider được policy cụ thể phê duyệt; **không gắn nhãn FIPS cho cả hệ thống chỉ vì alg có tên AES/RSA**.
-- **Crypto library maintenance:** version an toàn, test vectors, xử lý `crit` và algorithm/key constraints đúng, có SBOM/vulnerability response.
-- **Backup/restore:** khóa khôi phục phải có quyền/retention riêng; restore không được vô tình bật lại khóa đã revoke.
+- **Key generation:** CSPRNG/hardware generation, key-size policies, approved formats/curves.
+- **Key protection:** signing permissions, rate limits, auditing, dual control, non-exportable keys where feasible.
+- **Algorithm parameterization:** never inject custom salts/IVs/nonces into JWS; let a vetted JOSE library handle formats and parameters.
+- **JCA/JCE provider:** verify the algorithm actually runs on the deployed JDK/HSM, not just compiles in the IDE.
+- **FIPS/compliance requirements:** use only policy-approved algorithms/providers; **never label an entire system FIPS-compliant merely because an `alg` includes AES or RSA**.
+- **Crypto library maintenance:** patched versions, test vectors, proper `crit` and algorithm/key constraint handling, SBOM/vulnerability response.
+- **Backup/restore:** recovery keys need dedicated permissions/retention; restores must never inadvertently re-enable revoked keys.
 
-### Tính sẵn sàng trước những đợt thay đổi xa hơn
+### Readiness for longer-term shifts
 
-Cryptographic agility còn hữu ích khi cần thay primitive do tiến bộ mật mã, bao gồm các lộ trình **post-quantum cryptography** trong tương lai. Không tự gắn một tên thuật toán hậu lượng tử chưa được JOSE/OIDC profile và các bên triển khai hỗ trợ vào allowlist production. Đầu tiên cần inventory, threat model, approved profile, interoperability và kế hoạch kiểm thử như mọi đợt migration khác.
+Cryptographic agility also helps when replacing primitives due to cryptographic advances, including future **post-quantum cryptography** roadmaps. Never insert unstandardized post-quantum algorithm names lacking JOSE/OIDC profile and ecosystem support into production allowlists. Start with inventory, threat model, approved profiles, interoperability, and a test plan like any migration.
 
-## 27. Quan sát vận hành và lỗi triển khai thuật toán
+## 27. Operational observability and algorithm rollout failures
 
-Một migration chỉ hoàn thành khi có thể chứng minh **token mới được phát đúng, các bên nhận xác minh đúng và thuật toán cũ đã hết hiệu lực**.
+A migration is complete only when you can prove **new tokens are issued properly, recipients verify them properly, and the old algorithm is dead**.
 
-### Metric nên theo dõi
+### Metrics to track
 
-| Metric/điểm quan sát | Cần trả lời |
+| Metric/observation | Question to answer |
 |---|---|
-| **Signing operation by issuer/profile/algorithm/key version** | AS đang ký bằng thuật toán nào và có còn ký cũ không? |
-| **Verified JWT by issuer/profile/alg/`kid`** | RS/RP thực sự chấp nhận alg mới tới đâu? |
-| **Rejected JWT: unsupported_algorithm** | Đối tác nào còn dùng thuật toán cũ hoặc attacker đang thử downgrade? |
-| **Rejected JWT: signature_invalid** | Có key mismatch, lỗi signing hoặc token bị sửa không? |
-| **Rejected JWT: unknown_kid** | JWKS cache/chuyển khóa/DoS có vấn đề không? |
-| **Rejected JWT: issuer/audience/type_invalid** | Migration có vô tình làm hỏng chính sách authn/authz không? |
-| **JWKS fetch/cache age/error** | Verifier có key mới và trusted source ổn định không? |
-| **Token age/time-to-expiry per legacy algorithm** | Còn bao nhiêu token cũ hợp lệ cần overlap? |
-| **KMS/HSM signing failure/latency** | Thuật toán mới gây lỗi vận hành hoặc tăng tải không? |
-| **Legacy algorithm accepted after deadline** | Có node/tenant chưa xóa allowlist cũ không? |
+| **Signing operations by issuer/profile/algorithm/key version** | Which algorithm is the AS signing with, and are legacy signatures still emitted? |
+| **Verified JWTs by issuer/profile/`alg`/`kid`** | How broadly are RSs/RPs actually accepting the new `alg`? |
+| **Rejected JWTs: `unsupported_algorithm`** | Which partners still send old algorithms, or is an attacker probing downgrades? |
+| **Rejected JWTs: `signature_invalid`** | Are there key mismatches, signing bugs, or tampered tokens? |
+| **Rejected JWTs: `unknown_kid`** | Are JWKS caches, key rollover, or DoS causing issues? |
+| **Rejected JWTs: `issuer`/`audience`/`type_invalid`** | Did the migration accidentally break authn/authz policies? |
+| **JWKS fetch/cache age/errors** | Do verifiers hold fresh keys and stable trusted sources? |
+| **Token age/time-to-expiry per legacy algorithm** | How many valid legacy tokens remain in the overlap window? |
+| **KMS/HSM signing failures/latency** | Does the new algorithm introduce operational failures or load spikes? |
+| **Legacy algorithm accepted past deadline** | Did a node or tenant miss removing the old allowlist? |
 
-### Log đúng cách
+### Logging properly
 
 ~~~json
 {
@@ -1229,19 +1229,19 @@ Một migration chỉ hoàn thành khi có thể chứng minh **token mới đư
 }
 ~~~
 
-**`claimed_alg` là thông tin từ header chưa tin** nếu token verify thất bại. Khi dùng nó để thống kê, phải **giới hạn chiều dài/nhóm giá trị**, không để attacker tạo hàng triệu label Prometheus bằng chuỗi `kid`/`alg` tùy ý. Tránh log raw JWT, ID/access/refresh token, Client secret, DPoP private key, authorization code hoặc session cookie.
+**`claimed_alg` comes from an untrusted header** whenever verification fails. When aggregating it in metrics, **bound string length/cardinality** so attackers cannot blow up Prometheus with millions of arbitrary `kid`/`alg` labels. Avoid logging raw JWTs, ID/access/refresh tokens, Client secrets, DPoP private keys, authorization codes, or session cookies.
 
-### Những điều số liệu không tự chứng minh
+### What telemetry alone does not prove
 
-- **`JWKS fetch 200`** không có nghĩa JWKS thuộc trusted issuer hoặc có đúng private-key pair đang ký.
-- **`signature_success`** không có nghĩa audience, token type, scope, owner/tenant đúng.
-- **`0 RS256 tokens today`** không chứng minh hết token cũ ở thiết bị offline nếu token TTL dài hoặc log thiếu vùng.
-- **`AS already signs PS256`** không chứng minh toàn bộ RP/RS đã đủ thuật toán mới.
-- **`key removed from JWKS`** không chứng minh mọi verifier đã purge cache hoặc không còn pin key cũ.
+- **`JWKS fetch 200`** does not prove the JWKS belongs to the trusted issuer or matches the active private signing key.
+- **`signature_success`** does not prove audience, token type, scope, or owner/tenant are valid.
+- **`0 RS256 tokens today`** does not prove no old tokens remain on offline devices if TTLs are long or logs miss regions.
+- **`AS already signs PS256`** does not prove all RPs/RSs already support the new algorithm.
+- **`key removed from JWKS`** does not prove every verifier purged caches or stopped pinning the old key.
 
-### Khi JWKS không truy cập được
+### When JWKS is unreachable
 
-Verifier có thể sử dụng **cached public keys còn hợp lệ theo policy**, nhưng không được:
+Verifiers may use **policy-valid cached public keys**, yet must never:
 
 ~~~text
 JWKS timeout -> skip signature check
@@ -1249,171 +1249,171 @@ unknown kid -> accept payload if exp looks fresh
 invalid signature -> retry against unrelated key URLs
 ~~~
 
-Nếu không còn cơ sở xác minh an toàn, cần **fail closed** với thông báo lỗi phù hợp và bảo đảm hệ thống có cơ chế recovery/availability rõ ràng. Đừng tự giữ cached key bị thu hồi vô hạn.
+When safe verification is impossible, **fail closed** with an appropriate error and maintain clear availability/recovery procedures. Never retain revoked cached keys indefinitely.
 
-## 28. Ma trận kiểm thử Algorithm agility
+## 28. Algorithm agility test matrix
 
-Giả sử AS `https://auth.example.test` chuyển JWT access token cho `orders-api` từ `RS256/key-A` sang `PS256/key-B`; dự kiến kết thúc overlap tại T4. OIDC Client `shop-web` được cập nhật signing-alg policy tương ứng. Mỗi test dưới đây cần sử dụng **JWT test data có chữ ký thật hoặc bị sửa có chủ đích**, không chỉ decode payload.
+Assume AS `https://auth.example.test` migrates JWT access tokens for `orders-api` from `RS256/key-A` to `PS256/key-B`, ending overlap at T4. OIDC Client `shop-web` updates its signing-`alg` policy accordingly. Every test below should use **genuinely signed or intentionally modified JWT test data**, never merely decoding payloads.
 
-| # | Kịch bản | Kết quả mong đợi | Mục tiêu |
+| # | Scenario | Expected outcome | Goal |
 |---|---|---|---|
-| 1 | JWT `RS256`, đúng A, trước migration | Verify nếu issuer/aud/type/claims hợp lệ. | Baseline. |
-| 2 | JWT `PS256`, đúng B, trước khi verifier sẵn sàng | Từ chối; không bỏ verify. | Migration ordering. |
-| 3 | Public key B được công bố trước khi AS ký | Verifier có thể preload/cache B. | JWKS staging. |
-| 4 | Trong overlap, JWT hợp lệ RS256/A | Chỉ chấp nhận trong phạm vi/deadline policy. | Controlled compatibility. |
-| 5 | Trong overlap, JWT hợp lệ PS256/B | Chấp nhận nếu claims và profile đúng. | New algorithm. |
-| 6 | Sau T4, JWT RS256/A chưa hết `exp` nhưng policy đã tắt | Từ chối theo chính sách mới, kiểm tra kế hoạch TTL. | Retirement enforcement. |
-| 7 | Sau T4, JWT PS256/B hợp lệ | Chấp nhận theo policy. | Post-migration baseline. |
-| 8 | JWT header `alg=none` | Từ chối trong profile yêu cầu signed token. | Unsigned JWT attack. |
-| 9 | JWT header `alg=HS256` với RSA public key làm HMAC secret | Từ chối. | RSA/HMAC confusion. |
-| 10 | JWT header `alg=rs256` viết sai case | Từ chối nếu không đúng registry/allowlist. | Strict alg matching. |
-| 11 | JWT alg không nằm trong allowlist, dù signature được tạo đúng với alg đó | Từ chối. | Policy precedence. |
-| 12 | JWT đổi header `alg=PS256` nhưng vẫn ký RS256 | Từ chối. | Header tamper/mismatched signature. |
-| 13 | `kid` không tồn tại | Bounded trusted JWKS refresh/reject, không fail-open. | Unknown key handling. |
-| 14 | Hàng nghìn `kid` ngẫu nhiên | Rate-limit/collapse refresh, không DoS. | Unknown-kid flood. |
-| 15 | JWT trỏ `jku` đến attacker host | Không tin/fetch URL ngoài policy; từ chối token giả. | Key substitution. |
-| 16 | JWT `x5u` trỏ metadata IP nội bộ | Không SSRF/tự tải. | Network trust boundary. |
-| 17 | JWKS chứa JWK `use=enc` nhưng JWT ký `PS256` | Từ chối dùng khóa sai mục đích. | Key usage separation. |
-| 18 | JWK `kty=EC` nhưng JWT `alg=PS256` | Từ chối. | Key type/algorithm binding. |
-| 19 | JWK `crv=P-384` nhưng JWT `alg=ES256` | Từ chối theo mapping profile. | Curve constraint. |
-| 20 | JWKS có hai signing keys trùng `kid` gây mơ hồ | Không chọn phần tử tùy ý. | Deterministic selection. |
-| 21 | Issuer A/B có cùng `kid` | Mỗi token chỉ được verify bằng keys issuer của chính nó. | Multi-issuer isolation. |
-| 22 | `iss` của JWT khác exact trusted issuer | Từ chối. | Issuer validation. |
-| 23 | JWT access token có `aud=billing-api` gửi Orders | Từ chối. | Audience check. |
-| 24 | OIDC ID token `aud=shop-web` gửi Orders | Từ chối dù signature đúng. | Cross-JWT confusion. |
-| 25 | JWT access token có `typ` sai profile RFC 9068 | Từ chối theo profile RS. | Token type enforcement. |
-| 26 | JWT đúng issuer/aud/alg nhưng `exp` đã hết | Từ chối. | Expiration validation. |
-| 27 | JWT đúng issuer/aud/alg nhưng thiếu `orders:read` | Từ chối thao tác đọc. | Scope policy. |
-| 28 | JWT đúng scope nhưng order khác tenant | Từ chối. | Object/tenant authorization. |
-| 29 | JWT có `crit` extension mà thư viện không hiểu | Từ chối. | JOSE critical headers. |
-| 30 | JWT JWS `b64=false` mà profile không hỗ trợ | Từ chối thay vì parse mơ hồ. | Unencoded payload profile. |
-| 31 | JWKS endpoint trả JSON sai cấu trúc hoặc rất lớn | Bounded parse/reject, không crash/DoS. | Robustness. |
-| 32 | JWKS endpoint TLS certificate sai | Không bỏ certificate validation. | Transport trust. |
-| 33 | JWKS 503 với key còn trong cache hợp lệ | Chỉ dùng cache theo policy, không tin khóa mới. | Resilience. |
-| 34 | JWKS 503 với unknown key | Từ chối token. | Fail closed. |
-| 35 | AS phát PS256 nhưng một RS chỉ biết RS256 | RS từ chối; phát hiện canary trước rollout rộng. | Compatibility. |
-| 36 | AS đã ngừng ký RS256 nhưng RP vẫn cho phép mãi | Cảnh báo vi phạm deadline, sửa policy. | Eliminate legacy acceptance. |
-| 37 | Private signing key A bị lộ khi overlap | Emergency revoke/purge cache, không giữ A vì TTL planned. | Compromise response. |
-| 38 | KMS PS256 key lỗi signing nhưng hệ thống tự đổi `alg=none` | Không được phép; fail closed/failover an toàn. | Unsafe fallback. |
-| 39 | `private_key_jwt` Client A có key đúng nhưng assertion `aud` sai | AS từ chối. | Client authentication policy. |
-| 40 | Client A assertion được verify bằng key Client B | AS từ chối. | Client key isolation. |
-| 41 | DPoP proof dùng `HS256` | Từ chối theo proof profile. | Asymmetric alg requirement. |
-| 42 | DPoP proof valid nhưng JWK không khớp `cnf.jkt` | Từ chối. | Token-key binding. |
-| 43 | DPoP proof valid nhưng `htu`/`htm`/`ath` sai | Từ chối. | Request binding. |
-| 44 | JWE `alg`/`enc` ngoài allowlist | Từ chối giải mã theo profile. | Encryption agility. |
-| 45 | JWE tag sai hoặc nonce policy vi phạm | Từ chối/đánh dấu lỗi; không xuất plaintext. | Authenticated encryption. |
-| 46 | JWE recipient decryption key bị công bố public | Incident + key revoke/rotation. | Private key secrecy. |
-| 47 | mTLS-bound access token có cert thumbprint không khớp | RS từ chối dù JWT signature hợp lệ. | Sender binding. |
-| 48 | Client Credentials token ký hợp lệ nhưng Client đã bị disable | Kiểm tra policy/trạng thái theo yêu cầu, không tự tái cấp grant. | Token lifecycle. |
-| 49 | Opaque access token gửi tới JWS decoder | Không decode giả; dùng introspection nếu token profile đó được phép. | Token format distinction. |
-| 50 | Hai phiên deployment có alg policy khác sau migration | Test phát hiện và sửa cấu hình không đồng nhất. | Rollout consistency. |
+| 1 | `RS256` JWT, valid A, pre-migration | Verifies if issuer/`aud`/type/claims valid. | Baseline. |
+| 2 | `PS256` JWT, valid B, before verifier ready | Rejected; never skip verify. | Migration ordering. |
+| 3 | Public key B published before AS signs | Verifier preloads/caches B. | JWKS staging. |
+| 4 | During overlap, valid RS256/A JWT | Accepted only within policy scope/deadline. | Controlled compatibility. |
+| 5 | During overlap, valid PS256/B JWT | Accepted if claims and profile valid. | New algorithm. |
+| 6 | After T4, unexpired RS256/A JWT with policy off | Rejected under new policy; verify TTL plan. | Retirement enforcement. |
+| 7 | After T4, valid PS256/B JWT | Accepted per policy. | Post-migration baseline. |
+| 8 | JWT header `alg=none` | Rejected in signed-token profile. | Unsigned JWT attack. |
+| 9 | JWT header `alg=HS256` with RSA public key as HMAC secret | Rejected. | RSA/HMAC confusion. |
+| 10 | JWT header `alg=rs256` wrong case | Rejected if outside exact registry/allowlist. | Strict `alg` matching. |
+| 11 | JWT `alg` outside allowlist even with valid signature for that `alg` | Rejected. | Policy precedence. |
+| 12 | JWT header altered to `alg=PS256` while signed RS256 | Rejected. | Header tamper / mismatched signature. |
+| 13 | Non-existent `kid` | Bounded trusted JWKS refresh/reject, never fail-open. | Unknown key handling. |
+| 14 | Thousands of random `kid`s | Rate-limit/coalesce refreshes, no DoS. | Unknown-`kid` flood. |
+| 15 | JWT `jku` points to attacker host | Neither trusted nor fetched outside policy; forged token rejected. | Key substitution. |
+| 16 | JWT `x5u` points to internal metadata IP | No SSRF / auto-fetch. | Network trust boundary. |
+| 17 | JWKS holds JWK `use=enc` while JWT signed `PS256` | Reject wrong key usage. | Key usage separation. |
+| 18 | JWK `kty=EC` while JWT `alg=PS256` | Rejected. | Key type/algorithm binding. |
+| 19 | JWK `crv=P-384` while JWT `alg=ES256` | Rejected per profile mapping. | Curve constraint. |
+| 20 | JWKS has two signing keys with duplicate `kid` | Never pick arbitrarily. | Deterministic selection. |
+| 21 | Issuers A and B share same `kid` | Verify only with each token's own issuer keys. | Multi-issuer isolation. |
+| 22 | JWT `iss` differs from exact trusted issuer | Rejected. | Issuer validation. |
+| 23 | JWT access token `aud=billing-api` sent to Orders | Rejected. | Audience check. |
+| 24 | OIDC ID token `aud=shop-web` sent to Orders | Rejected despite valid signature. | Cross-JWT confusion. |
+| 25 | JWT access token with wrong `typ` for RFC 9068 profile | Rejected per RS profile. | Token type enforcement. |
+| 26 | Valid issuer/`aud`/`alg`, expired `exp` | Rejected. | Expiration validation. |
+| 27 | Valid issuer/`aud`/`alg`, missing `orders:read` | Deny read operation. | Scope policy. |
+| 28 | Valid scope, order belongs to another tenant | Rejected. | Object/tenant authorization. |
+| 29 | JWT has `crit` extension library ignores/misunderstands | Rejected. | JOSE critical headers. |
+| 30 | JWS `b64=false` unsupported by profile | Rejected rather than ambiguous parse. | Unencoded payload profile. |
+| 31 | JWKS endpoint returns malformed or huge JSON | Bounded parse/reject, no crash/DoS. | Robustness. |
+| 32 | JWKS endpoint invalid TLS certificate | Never disable certificate validation. | Transport trust. |
+| 33 | JWKS 503 with valid cached key | Use cache per policy only; trust no new keys. | Resilience. |
+| 34 | JWKS 503 with unknown key | Reject token. | Fail closed. |
+| 35 | AS issues PS256 while one RS knows only RS256 | RS rejects; caught in canary before broad rollout. | Compatibility. |
+| 36 | AS stopped signing RS256 yet RP still permits it forever | Policy deadline violation alert; fix policy. | Eliminate legacy acceptance. |
+| 37 | Private signing key A leaked during overlap | Emergency revoke/purge caches; do not keep A for planned TTL. | Compromise response. |
+| 38 | KMS PS256 signing error triggers auto-switch to `alg=none` | Forbidden; fail closed/safe failover. | Unsafe fallback. |
+| 39 | `private_key_jwt` Client A valid key, wrong assertion `aud` | AS rejects. | Client authentication policy. |
+| 40 | Client A assertion verified with Client B's key | AS rejects. | Client key isolation. |
+| 41 | DPoP proof uses `HS256` | Rejected per proof profile. | Asymmetric `alg` requirement. |
+| 42 | Valid DPoP proof, JWK mismatches `cnf.jkt` | Rejected. | Token-key binding. |
+| 43 | Valid DPoP proof, wrong `htu`/`htm`/`ath` | Rejected. | Request binding. |
+| 44 | JWE `alg`/`enc` outside allowlist | Refuse decryption per profile. | Encryption agility. |
+| 45 | JWE invalid tag or violated nonce policy | Reject/flag error; emit no plaintext. | Authenticated encryption. |
+| 46 | JWE recipient decryption key published publicly | Incident + key revocation/rotation. | Private key secrecy. |
+| 47 | mTLS-bound access token with mismatched cert thumbprint | RS rejects despite valid JWT signature. | Sender binding. |
+| 48 | Validly signed Client Credentials token, Client disabled | Enforce policy/status; never blindly reissue grant. | Token lifecycle. |
+| 49 | Opaque access token sent to JWS decoder | Never fake-decode; use introspection if profile permits. | Token format distinction. |
+| 50 | Two deployed versions hold mismatched `alg` policies post-migration | Test detects and reconciles inconsistent configs. | Rollout consistency. |
 
-### Cách làm test chất lượng
+### How to build high-quality tests
 
-1. **Tách positive/negative test fixtures** theo issuer, profile, alg, key ID và expiration.
-2. Tạo JWT test token bằng thư viện JOSE được tin cậy; khi kiểm tra invalid signature/alg tampering, **chỉ dùng trong môi trường kiểm thử cách ly**.
-3. Chạy qua **AS signing pipeline, RP/RS verifier, JWKS cache, KMS/HSM integration**; không chỉ unit test một method Java.
-4. Đo **signing/verification success, rejected reasons, latency, cache refresh, TTL** trước, trong và sau migration.
-5. Kiểm tra policy của **mỗi region/tenant/deployment**, kể cả mobile/offline/partner Client.
-6. Test rollback **chỉ** với keys/algorithms vẫn được đánh giá an toàn; không thiết kế rollback khôi phục compromised keys.
-7. Ghi kết quả kiểm thử mà **không lưu raw tokens, secrets, private keys hoặc Authorization headers** vào CI/artifact.
+1. **Separate positive/negative test fixtures** by issuer, profile, `alg`, key ID, and expiration.
+2. Build JWT test tokens using a trusted JOSE library; when testing invalid signatures/`alg` tampering, **run strictly in isolated test environments**.
+3. Exercise the **AS signing pipeline, RP/RS verifiers, JWKS caches, and KMS/HSM integration**—not just a single Java method unit test.
+4. Measure **signing/verification successes, rejection reasons, latency, cache refreshes, and TTLs** before, during, and after migration.
+5. Verify policy across **every region/tenant/deployment**, including mobile/offline/partner Clients.
+6. Test rollbacks **strictly** with keys/algorithms still deemed secure; never design a rollback restoring compromised keys.
+7. Record test results **without saving raw tokens, secrets, private keys, or Authorization headers** in CI/artifacts.
 
-## 29. Tình huống tự luyện
+## 29. Self-practice scenarios
 
-**Tình huống A — “Đọc `alg` rồi tự xác minh.”** API nhận JWT chứa `alg=HS256`, trong khi AS được đăng ký ký `RS256`. Developer muốn thay thuật toán verifier theo header để linh hoạt. Sai ở đâu?
+**Scenario A — "Read `alg` and verify accordingly."** An API receives a JWT with `alg=HS256`, while the AS is registered to sign `RS256`. A developer wants the verifier to adapt dynamically to the header for flexibility. What is wrong?
 
-**Giải thích:** Header token là input chưa đáng tin. Verifier phải có allowlist/đúng key type theo trusted issuer/profile. Chấp nhận HS256 tùy header có thể tạo RSA/HMAC confusion.
+**Explanation:** Token headers are untrusted input. Verifiers must enforce allowlists and matching key types per trusted issuer/profile. Accepting HS256 dynamically from the header invites RSA/HMAC confusion.
 
-**Tình huống B — `alg=none`.** Một JWT không có signature nhưng chứa `sub=admin` và `scope=orders:write`. Parser decode được. Có nên tin?
+**Scenario B — `alg=none`.** An unsigned JWT claims `sub=admin` and `scope=orders:write`. The parser decodes it cleanly. Should it be trusted?
 
-**Giải thích:** Không. Nếu profile yêu cầu chữ ký, token unsigned phải bị reject; decode payload không tạo bằng chứng issuer hay quyền.
+**Explanation:** No. When the profile requires a signature, unsigned tokens must be rejected; decoding the payload proves neither issuer provenance nor authorization.
 
-**Tình huống C — Migration RS256 → PS256.** OP đã bắt đầu ký PS256, nhưng một Resource Server chưa nâng cấp nên trả 401. Có nên tắt kiểm tra chữ ký vài ngày?
+**Scenario C — RS256 → PS256 migration.** The OP begins signing PS256, yet an un-upgraded Resource Server returns 401. Should signature checks be disabled for a few days?
 
-**Giải thích:** Không. Cần điều phối verifier readiness trước signer cutover, hoặc quay lại cách ký an toàn theo rollback có kiểm soát khi key chưa bị compromise. Không cho token không verify.
+**Explanation:** No. Coordinate verifier readiness before signer cutover, or roll back safely to a known-secure signing scheme when keys are uncompromised. Never admit unverified tokens.
 
-**Tình huống D — Public JWKS đã chứa key mới.** Token có `kid=B` nhưng chữ ký được tạo bằng private key A. JWK B có trong JSON nên có được nhận?
+**Scenario D — Public JWKS already contains the new key.** A token carries `kid=B`, yet was signed with private key A. Since JWK B is in the JSON, should it be accepted?
 
-**Giải thích:** Không. `kid` chỉ giúp chọn khóa; chữ ký phải verify bằng key tương ứng thực sự. Key metadata không thay signature validation.
+**Explanation:** No. `kid` only selects a key; the signature must actually verify against the corresponding key. Key metadata never replaces signature validation.
 
-**Tình huống E — Hai issuer chung `kid`.** Tenant A và B cùng dùng `kid=key1`, nhưng khác key. API cache khóa theo `kid` toàn cục. Nguy cơ?
+**Scenario E — Two issuers share `kid`.** Tenants A and B both use `kid=key1` with different keys. The API caches keys globally by `kid`. What is the risk?
 
-**Giải thích:** Cross-issuer key confusion, nhận nhầm hoặc từ chối token không ổn định. Cache/key selection phải tách theo trusted issuer/trust domain.
+**Explanation:** Cross-issuer key confusion, accepting wrong tokens or causing flaky rejections. Caches/key selection must be isolated per trusted issuer/trust domain.
 
-**Tình huống F — Alg cũ được giữ vô hạn.** Sau sáu tháng, mọi token mới đã ký PS256 nhưng verifier vẫn chấp nhận RS256 trên toàn hệ thống. Đã xong agility chưa?
+**Scenario F — Legacy `alg` retained forever.** Six months later, all new tokens use PS256, yet verifiers still accept RS256 system-wide. Is agility complete?
 
-**Giải thích:** Chưa. Migration phải có deadline, bằng chứng token cũ hết thời hạn và loại algorithm/key cũ khỏi allowlist. Hỗ trợ alg cũ vô hạn tăng attack surface.
+**Explanation:** No. Migrations require a deadline, proof that old tokens expired, and removing the old algorithm/key from allowlists. Keeping old algorithms indefinitely enlarges the attack surface.
 
-**Tình huống G — Key bị lộ.** Private key A dùng RS256 bị đánh cắp, nhưng team muốn giữ public key A trong JWKS đến khi JWT cũ hết hạn. Có phù hợp?
+**Scenario G — Key compromised.** RS256 private key A is stolen, yet the team wants to leave public key A in JWKS until old JWTs expire. Is that appropriate?
 
-**Giải thích:** Không nên áp dụng planned overlap như bình thường. Phải kích hoạt incident response, thu hồi key/trust, purge cache, đánh giá revoke/reissue JWT và điều tra.
+**Explanation:** Do not follow normal planned overlap. Trigger incident response, revoke key/trust, purge caches, evaluate revoking/reissuing JWTs, and investigate.
 
-**Tình huống H — ID token gọi API.** Token có issuer/signature PS256 hợp lệ nhưng `aud=shop-web`, Client dùng để gọi Orders API `aud=orders-api`. Kết quả?
+**Scenario H — ID token calling an API.** A token has a valid PS256 issuer/signature with `aud=shop-web`, and the Client calls Orders API (`aud=orders-api`). What happens?
 
-**Giải thích:** Orders phải từ chối. Dùng cùng issuer/JWKS/alg không đổi ID token thành access token.
+**Explanation:** Orders must reject it. Sharing an issuer/JWKS/`alg` does not turn an ID token into an access token.
 
-**Tình huống I — DPoP proof có khóa riêng.** Attacker tự tạo DPoP key, ký proof hoàn hảo rồi trình kèm access token DPoP-bound của người khác. Có hợp lệ?
+**Scenario I — DPoP proof with its own key.** An attacker generates a DPoP key, signs a perfect proof, and attaches someone else's DPoP-bound access token. Is it valid?
 
-**Giải thích:** Không, vì public key/thumbprint của proof phải khớp binding `cnf.jkt` của access token và các claims request/nonce/replay checks phải đúng.
+**Explanation:** No—the proof's public key/thumbprint must match the access token's `cnf.jkt` binding, and request/nonce/replay checks must pass.
 
-**Tình huống J — Client assertion sai nguồn key.** AS verify `private_key_jwt` bằng OP JWKS thay vì public key của Client đã đăng ký. Có đúng?
+**Scenario J — Client assertion using wrong key source.** The AS verifies `private_key_jwt` with the OP JWKS instead of the Client's registered public key. Is this right?
 
-**Giải thích:** Không. JWT client assertion được ký bởi Client; AS phải xác minh bằng Client keys/registration và các claims audience/issuer/subject phù hợp.
+**Explanation:** No. JWT client assertions are signed by the Client; the AS must verify with the Client's registered keys alongside proper audience/issuer/subject claims.
 
-**Tình huống K — Chuyển JWE `enc`.** Một team đổi từ cơ chế content encryption cũ sang `A256GCM`, nhưng chỉ thay chuỗi header `enc` và giữ ciphertext/tag cũ. Có đúng?
+**Scenario K — Switching JWE `enc`.** A team upgrades content encryption to `A256GCM`, yet edits only the `enc` header string while keeping the old ciphertext/tag. Is this right?
 
-**Giải thích:** Không. JWE encryption algorithm phải được **thực thi thực tế** với key/nonce/tag format tương ứng; thay header không biến ciphertext sang thuật toán khác.
+**Explanation:** No. The JWE encryption algorithm must actually be **executed** with matching key/nonce/tag formats; altering a header does not transform ciphertext into another algorithm.
 
-**Tình huống L — JWT signature đúng, tenant sai.** JWT `PS256` hợp lệ, `scope=orders:read` nhưng user xin order thuộc tenant khác. Có trả dữ liệu không?
+**Scenario L — Valid JWT signature, wrong tenant.** A valid `PS256` JWT has `scope=orders:read`, yet the user requests an order belonging to a different tenant. Should data be returned?
 
-**Giải thích:** Không nếu thiếu cross-tenant authorization. Algorithm agility không miễn kiểm tra owner/tenant/object.
+**Explanation:** Not without explicit cross-tenant authorization. Algorithm agility does not waive owner/tenant/object checks.
 
-**Tình huống M — JWKS 503.** Token có `kid` lạ, AS JWKS endpoint không truy cập được. Kỹ sư đề xuất nhận token rồi kiểm tra sau. Có nên?
+**Scenario M — JWKS 503.** A token has an unknown `kid`, and the AS JWKS endpoint is unreachable. An engineer suggests accepting the token and verifying later. Should you?
 
-**Giải thích:** Không. Không có trusted key để verify thì phải từ chối hoặc xử lý availability theo policy; không cho phép request đi qua với claims chưa xác minh.
+**Explanation:** No. Without a trusted key to verify, reject the token or handle availability per policy; never pass unverified claims through.
 
-**Tình huống N — FIPS.** Một tổ chức bật alg `EdDSA` vì hiệu năng, nhưng môi trường HSM/JCA/compliance chưa có profile được chấp thuận. Có đưa thẳng production không?
+**Scenario N — FIPS.** An organization turns on `EdDSA` for performance, yet HSM/JCA/compliance environments lack an approved profile. Should it go straight to production?
 
-**Giải thích:** Không. Cần xác minh requirements, provider hỗ trợ, interoperability, test vectors, audit và phê duyệt trước migration.
+**Explanation:** No. Confirm requirements, provider support, interoperability, test vectors, auditing, and sign-off before migration.
 
-**Tình huống O — Rollback gặp compromised key.** Thuật toán mới gây tăng lỗi 401. Key cũ đã bị lộ trong incident tuần trước. Có thể quay lại key cũ không?
+**Scenario O — Rollback hits compromised key.** A new algorithm causes a spike in 401s. Last week's old key leaked in an incident. Can you roll back to the old key?
 
-**Giải thích:** Không. Rollback phải chỉ dùng **khóa/thuật toán còn an toàn**. Nếu không có phương án an toàn, chọn fail-closed/khôi phục bằng key mới khác và xử lý availability.
+**Explanation:** No. Rollbacks may only return to **keys/algorithms still deemed safe**. Without a safe fallback, fail closed or recover with a different new key while handling availability.
 
-**Tình huống P — Public RSA key bị dùng làm HMAC secret.** Một developer nói “public key vốn công khai nên có thể dùng làm HMAC secret”. Sai ở đâu?
+**Scenario P — Public RSA key used as HMAC secret.** A developer says "public keys are public anyway, so they can be used as HMAC secrets." What is wrong?
 
-**Giải thích:** HMAC yêu cầu **secret chỉ bên được phép nắm giữ**; RSA public key công khai, nên nếu verifier dùng nó làm HMAC key, attacker có thể tạo MAC tương ứng. Phải ràng buộc `HS*` với secret mạnh và `RS*/PS*` với RSA key đúng kiểu.
+**Explanation:** HMAC requires a **secret known only to authorized parties**; an RSA public key is public, so if a verifier uses it as an HMAC key, an attacker can compute matching MACs. Bind `HS*` to strong secrets and `RS*/PS*` to proper RSA keys.
 
-## Checklist triển khai Algorithm agility
+## Algorithm agility implementation checklist
 
-1. **Inventory đầy đủ:** AS/OP, RP, RS, Client assertions, DPoP, JWE, TLS/mTLS, HSM/KMS, key sizes, thư viện và đối tác.
-2. **Xác định token profiles:** ID token, JWT access token, opaque access token, Client assertion, DPoP proof và logout token; không dùng một verifier cho mọi JWT.
-3. **Chốt trust anchor:** trusted issuer, Client registration và key source đáng tin, exact issuer matching.
-4. **Pin allowlist theo issuer/profile:** `alg` của JWT chỉ được chọn trong allowlist, không bật theo header chưa verify.
-5. **Chống `alg=none`/RS↔HS confusion:** chữ ký bắt buộc, kiểm tra key type/algorithm, không coi public key là symmetric secret.
-6. **Chống key injection:** `kid` chỉ chọn trong đúng key set, không theo `jku`/`x5u` tùy ý; giới hạn JWKS refresh và SSRF.
-7. **Kiểm tra JWK constraints:** `kty`, `use`, `key_ops`, `alg`, curve, key size, `kid` uniqueness, private-material protection.
-8. **Tách signing, encryption và transport:** JWS `alg` khác JWE `alg`/`enc` và TLS algorithms; kiểm thử từng lớp.
-9. **Tách khóa theo vai trò:** AS signing key, Client assertion key, JWE decryption key, DPoP key và mTLS private key.
-10. **Bảo toàn validation:** verify signature, issuer, audience, token type, thời gian, nonce/claims theo profile, scope và object/tenant authorization.
-11. **Lập migration plan có deadline:** verifier readiness trước signer cutover, canary, publish-new-key-before-sign, planned overlap hữu hạn.
-12. **Không downgrade để khắc phục sự cố:** token sai alg/kid/signature/JWKS thì reject theo policy; không fallback unsigned/HS/public-key confusion.
-13. **Quản lý key lifecycle:** CSPRNG/KMS/HSM, non-exportability khi phù hợp, activation, key ID, audit, rotation, revocation và destruction.
-14. **Quản lý cached JWKS:** TTL/ETag, unknown-kid refresh rate limit, fail closed khi thiếu key, purge khẩn cấp khi key compromise.
-15. **Theo dõi từng consumer:** verified alg/`kid` theo issuer/token type/region, legacy usage, cache failure, authorization regression.
-16. **Không bật alg cũ vô hạn:** tắt signer cũ, chờ token TTL/clock skew hợp lệ, loại khỏi allowlist, gỡ public key cũ.
-17. **Incident khác planned migration:** private key lộ cần revoke/purge/trust update sớm, không chờ overlap theo lịch.
-18. **Cô lập multi-tenant:** key cache và policy theo trusted issuer, grant/client/tenant, không dùng `kid` hoặc `alg` làm định danh toàn cục.
-19. **Kiểm tra Client/RS compatibility:** library/JDK/HSM, mobile/IoT, external consumers, compliance, TLS và encrypted-token recipients.
-20. **Kiểm thử đường âm tính:** none/HS confusion, bad iss/aud/typ, duplicate kid, jku SSRF, invalid signature, JWE tag, DPoP binding, key compromise.
-21. **Vận hành không lộ credential:** log metadata đã giới hạn, không lưu raw JWT, refresh token, Client secret hoặc private key vào tracing/CI.
-22. **Chỉ tuyên bố hoàn tất sau kiểm chứng:** mọi RS/RP đúng policy, không còn ký/nhận alg cũ ngoài exception có kiểm soát, quyền nghiệp vụ không bị nới.
+1. **Complete inventory:** AS/OP, RPs, RSs, Client assertions, DPoP, JWE, TLS/mTLS, HSM/KMS, key sizes, libraries, and partners.
+2. **Define token profiles:** ID tokens, JWT access tokens, opaque access tokens, Client assertions, DPoP proofs, and logout tokens; never share one verifier across all JWTs.
+3. **Lock trust anchors:** trusted issuers, Client registrations, and trusted key sources with exact issuer matching.
+4. **Pin allowlists per issuer/profile:** JWT `alg` must come from allowlists, never enabled by unverified headers.
+5. **Block `alg=none`/RS↔HS confusion:** mandatory signatures, key-type/algorithm checks, never treat public keys as symmetric secrets.
+6. **Prevent key injection:** `kid` looks up only within the right key set; ignore arbitrary `jku`/`x5u`; bound JWKS refreshes and prevent SSRF.
+7. **Validate JWK constraints:** `kty`, `use`, `key_ops`, `alg`, curve, key size, `kid` uniqueness, and private-material protection.
+8. **Separate signing, encryption, and transport:** JWS `alg` differs from JWE `alg`/`enc` and TLS algorithms; test each layer.
+9. **Separate keys by role:** AS signing keys, Client assertion keys, JWE decryption keys, DPoP keys, and mTLS private keys.
+10. **Preserve full validation:** verify signature, issuer, audience, token type, timestamps, profile `nonce`/claims, scope, and object/tenant authorization.
+11. **Time-bound migration plans:** verifier readiness before signer cutover, canary, publish-new-key-before-sign, finite planned overlap.
+12. **Never downgrade during incidents:** tokens failing `alg`/`kid`/signature/JWKS checks reject per policy; no unsigned/HS/public-key-confusion fallbacks.
+13. **Manage key lifecycles:** CSPRNG/KMS/HSM, non-exportability where applicable, activation, key IDs, auditing, rotation, revocation, and destruction.
+14. **Govern cached JWKS:** TTL/ETag, unknown-`kid` refresh rate limits, fail closed without trusted keys, emergency purges on compromise.
+15. **Monitor per consumer:** verified `alg`/`kid` by issuer/token type/region, legacy usage, cache failures, and authorization regressions.
+16. **Never leave legacy `alg` on indefinitely:** turn off old signer, wait out valid token TTL/clock skew, drop from allowlist, remove old public keys.
+17. **Distinguish incidents from planned migrations:** leaked private keys need immediate revocation/cache purge/trust updates rather than waiting out planned overlap.
+18. **Isolate multi-tenant boundaries:** key caches and policies scoped by trusted issuer, grant/client/tenant; never use `kid` or `alg` as global identifiers.
+19. **Verify Client/RS compatibility:** libraries/JDK/HSM, mobile/IoT, external consumers, compliance, TLS, and encrypted-token recipients.
+20. **Test negative paths:** `none`/HS confusion, bad `iss`/`aud`/`typ`, duplicate `kid`, `jku` SSRF, invalid signatures, JWE tags, DPoP binding, key compromise.
+21. **Operate without credential leaks:** log bounded metadata; never write raw JWTs, refresh tokens, Client secrets, or private keys to tracing/CI.
+22. **Declare complete only after verification:** all RS/RPs enforce policy, legacy `alg`s are neither signed nor accepted outside controlled exceptions, and business permissions remain intact.
 
-## Ghi nhớ
+## Key takeaways
 
-**Algorithm agility là khả năng chuyển thuật toán mật mã có kiểm soát, không phải chấp nhận mọi giá trị `alg` do JWT tự khai.** Đối với OAuth 2.0/OIDC, chính sách phải gắn với **trusted issuer, token purpose, Client/Resource Server, thuật toán và loại khóa**, rồi mới dùng `kid`/JWK/JWKS để xác minh chữ ký. Phải chặn **`alg=none` ngoài profile, RS256↔HS256 confusion, `jku`/`x5u` key substitution, SSRF, cross-issuer/cross-JWT confusion và downgrade kéo dài**. Key rotation, algorithm migration, JWE encryption agility, DPoP Client proof và mTLS có vòng đời **khác nhau**. Một đợt chuyển đổi tốt có **inventory, allowlist, triển khai verifier trước signer, công bố public key, overlap hữu hạn, telemetry, test âm tính, deadline loại thuật toán cũ và phương án xử lý compromised key**. Sau cùng, **chữ ký/thuật toán hợp lệ chưa chứng minh token đúng audience, scope, còn hiệu lực hay người dùng được phép truy cập object/tenant đó**.
+**Algorithm agility is the ability to transition cryptographic algorithms in a controlled manner—not accepting whatever `alg` value a JWT declares.** For OAuth 2.0/OIDC, policies must bind to **trusted issuer, token purpose, Client/Resource Server, algorithm, and key type**, before using `kid`/JWK/JWKS to verify signatures. Block **`alg=none` outside special profiles, RS256↔HS256 confusion, `jku`/`x5u` key substitution, SSRF, cross-issuer/cross-JWT confusion, and indefinite downgrades**. Key rotation, algorithm migration, JWE encryption agility, DPoP Client proofs, and mTLS each have **distinct lifecycles**. A solid transition has an **inventory, allowlist, verifiers deployed before signers, pre-published public keys, finite overlap, telemetry, negative tests, a sunset deadline for legacy algorithms, and a compromised-key playbook**. Ultimately, **a valid signature/algorithm still does not prove the token has the right audience, scope, lifetime, or user permissions on the target object/tenant**.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
@@ -1431,8 +1431,8 @@ Giả sử AS `https://auth.example.test` chuyển JWT access token cho `orders-
 - [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449)
 - [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700)
 - [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662)
-- [OpenID Connect Core 1.0 — ID Token, client auth và thuật toán](https://openid.net/specs/openid-connect-core-1_0.html)
-- [OpenID Connect Discovery 1.0 — Provider metadata và JWKS URI](https://openid.net/specs/openid-connect-discovery-1_0.html)
+- [OpenID Connect Core 1.0 — ID Token, client auth, and algorithms](https://openid.net/specs/openid-connect-core-1_0.html)
+- [OpenID Connect Discovery 1.0 — Provider metadata and JWKS URI](https://openid.net/specs/openid-connect-discovery-1_0.html)
 - [OWASP — JSON Web Token for Java Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html)
 - [OWASP — OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html)
 - [Spring Security Reference — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
